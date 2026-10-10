@@ -28,6 +28,22 @@
     "k1": {"id":"k1","title":"沈砚","type":"人物","description":"初始沈砚","snapshots":{"t3":"沈砚的第三章版本"},"existsFrom":null,"existsUntil":null},
     "rel1": {"id":"rel1","aId":"k1","bId":"k5","type":"怀疑","directed":true,"description":"关系初始","snapshots":{"t3":"关系第三章版本","t5":"关系第五章版本"},"existsFrom":"t3","existsUntil":null}
   },
+  "field_cards": {
+    "per_field": {"description":"初始描述","snapshots":{"t3":"第三刻的描述"},"existsFrom":null,"existsUntil":null,"fieldValues":{"fa":{"":"o-zheng","t1":"o-fan"},"fb":{"":"炼气","t3":"金丹"},"fc":{"t-gone":["o-x"]},"fd":{"t2":""}}},
+    "tree_order": {"description":"初始描述","snapshots":{},"existsFrom":null,"existsUntil":null,"fieldValues":{"fa":{"":"o-zheng","t7":"o-fan"}}},
+    "narrow": {"description":"初始描述","snapshots":{},"existsFrom":"t1","existsUntil":"t2","fieldValues":{"fa":{"":"o-zheng","t0":"o-early","t1":"o-fan","t3":"o-late"}}}
+  },
+  "field_defs": [{"id":"fa","type":"single"},{"id":"fb","type":"text"},{"id":"fc","type":"multi"},{"id":"fd","type":"text"},{"id":"fe","type":"single"}],
+  "field_cases": [
+    {"name":"each field resolves on its own","card":"per_field","time":"t2","expected":{"fa":"o-fan","fb":"炼气","fc":[],"fd":"","fe":null}},
+    {"name":"later moment takes each field's latest","card":"per_field","time":"t4","expected":{"fa":"o-fan","fb":"金丹","fc":[],"fd":"","fe":null}},
+    {"name":"initial moment takes the first values","card":"per_field","time":null,"expected":{"fa":"o-zheng","fb":"炼气","fc":[],"fd":"","fe":null}},
+    {"name":"before the only change keeps the initial","card":"per_field","time":"t0","expected":{"fa":"o-zheng","fb":"炼气","fc":[],"fd":"","fe":null}},
+    {"name":"cleared from a moment reads empty after it","card":"per_field","time":"t5","expected":{"fa":"o-fan","fb":"金丹","fc":[],"fd":"","fe":null}},
+    {"name":"tree preorder beats id order for values","card":"tree_order","time":"t0","expected":{"fa":"o-fan","fb":"","fc":[],"fd":"","fe":null}},
+    {"name":"values outside the existence range are silenced","card":"narrow","time":"t3","expected":{"fa":"o-fan","fb":"","fc":[],"fd":"","fe":null}},
+    {"name":"before the range falls back to the initial value","card":"narrow","time":"t0","expected":{"fa":"o-zheng","fb":"","fc":[],"fd":"","fe":null}}
+  ],
   "version_cases": [
     {"name":"narrow version after range","card":"narrow","time":"t3","expected":{"text":"退场那一刻","as_of":"t2"}},
     {"name":"narrow version before range","card":"narrow","time":"t0","expected":{"text":"初始描述","as_of":null}}

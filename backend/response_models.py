@@ -172,11 +172,32 @@ class PlanNode(ResponseModel):
     time_point_id: str | None
 
 
+FieldValue = str | list[str] | None
+"""一格字段值（C2）：任意值是字符串，单选是选项 id 或 null，多选是选项 id 的数组。"""
+
+
+class FieldOption(ResponseModel):
+    id: str
+    label: str
+
+
+class FieldDef(ResponseModel):
+    """模板里的一个字段（设定卡分类、故事线共用）。值按 `id` 存，改名不动值；任意值字段 `options` 恒为空表。"""
+
+    id: str
+    name: str
+    type: Literal["text", "single", "multi"]
+    options: list[FieldOption]
+
+
 class Tensed(ResponseModel):
     description: str
     snapshots: dict[str, str]
     exists_from: str | None
     exists_until: str | None
+    field_values: dict[str, dict[str, FieldValue]] = Field(
+        description="卡上的字段值（C2）：字段 id → {时间点 id → 值}，空串键是「最初那一份」。按某一刻读，每个字段各自取那一刻之前（含）最近的一次。",
+    )
 
 
 class Concept(Tensed):
@@ -204,6 +225,8 @@ class CardCategory(ResponseModel):
     name: str
     template: str = Field(description="正文模板：新建这一类的卡、换成这一类时按规矩套进卡的正文；空串 = 没有模板。")
     position: int
+    description: str = Field(description="分类描述：这一类卡记什么、怎么写（C2）；空串 = 没写。")
+    fields: list[FieldDef] = Field(description="这一类卡的字段表（C2），有先后。")
 
 
 class CardCategories(ResponseModel):
@@ -297,6 +320,28 @@ class CardCategoryCreated(RevisionResponse):
 
 class CardCategoryDeleted(RevisionResponse):
     cleared: int = Field(description="变成未分类的卡有几张。")
+
+
+class FieldImpactField(ResponseModel):
+    id: str
+    name: str
+    cards: int
+
+
+class FieldImpactOption(ResponseModel):
+    field_id: str
+    field_name: str
+    option_id: str
+    label: str
+    cards: int
+
+
+class CardCategoryFieldsImpact(ResponseModel):
+    """把分类的字段表换成给的那一份，会清掉哪些值（确认框用）。只列有值的字段 / 选项。"""
+
+    cards: int = Field(description="会被清掉值的卡一共几张（连各时间点的历史一起算，同一张卡几格都要清只算一张）。")
+    fields: list[FieldImpactField]
+    options: list[FieldImpactOption]
 
 
 class WritingRule(ResponseModel):
@@ -545,6 +590,14 @@ class RestoredSnapshot(ResponseModel):
     text: str
 
 
+class RestoredFieldValue(ResponseModel):
+    card_id: str
+    card_kind: Literal["concept", "relation"]
+    field_id: str
+    time_point_id: str = Field(description="空串 = 最初那一份。")
+    value: FieldValue
+
+
 class RestoredTimeLink(ResponseModel):
     kind: Literal["planNode", "textRef", "chapter"]
     id: str
@@ -580,6 +633,7 @@ class RestoredRows(ResponseModel):
     snapshots: list[RestoredSnapshot]
     time_links: list[RestoredTimeLink]
     existence: list[RestoredExistence]
+    field_values: list[RestoredFieldValue]
 
 
 class RestoreRemovedResponse(ResponseModel):

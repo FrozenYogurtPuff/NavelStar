@@ -48,7 +48,7 @@ def test_card_writes_round_trip_and_overwrite_snapshots(seeded: Path) -> None:
     card = next(item for item in work["concepts"] if item["id"] == CONCEPT_ID)
     assert card == {
         "id": CONCEPT_ID, "title": "改名", "type": "人物", "description": "初始",
-        "aliases": ["沈砚"], "snapshots": {"t3": "版本二"}, "existsFrom": "t1", "existsUntil": "t3",
+        "aliases": ["沈砚"], "snapshots": {"t3": "版本二"}, "existsFrom": "t1", "existsUntil": "t3", "fieldValues": {},
     }
     assert client.delete(f"/cards/concept/{CONCEPT_ID}/snapshots/t3").json() == {"revision": 6}
     assert next(item for item in load_work(seeded)["concepts"] if item["id"] == CONCEPT_ID)["snapshots"] == {}

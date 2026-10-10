@@ -32,6 +32,26 @@ def test_context_list_matches_every_golden_case() -> None:
         assert actual == case["expect"], case["id"]
 
 
+def test_card_entries_carry_a_field_line_per_version() -> None:
+    """卡上的字段值（C2）：合同 `fieldCase` 给 world 补上「人物」的字段和沈砚的值，每个版本带一行那一刻的值（前端读同一份）。"""
+    import copy
+
+    field_case = GOLDEN["fieldCase"]
+    case = next(item for item in GOLDEN["cases"] if item["id"] == field_case["caseId"])
+    work = copy.deepcopy(GOLDEN["work"])
+    work["cardCategories"] = field_case["cardCategories"]
+    for card in work["concepts"]:
+        if card["id"] in field_case["fieldValues"]:
+            card["fieldValues"] = field_case["fieldValues"][card["id"]]
+    actual = build_context_list(work, case["focus"], case["now"], case["options"])
+    setting = next(section for section in actual["sections"] if section["id"] == "setting")
+    versions = {entry["id"]: entry["detail"]["versions"] for entry in setting["entries"] if entry["id"] in field_case["expectVersions"]}
+    assert versions == field_case["expectVersions"]
+    # 前后两刻境界不一样；没填的「门派」不列；k5 一格都没填，没有 fields 这个键。
+    assert [version["fields"] for version in versions["card:k1"]] == ["阵营：正派；境界：炼气；标签：甲、乙", "阵营：正派；境界：金丹；标签：甲、乙"]
+    assert all("fields" not in version for version in versions["card:k5"])
+
+
 def test_writing_rules_lead_the_list_and_only_the_enabled_ones_go() -> None:
     """写作守则那一节：排在最前、只收启用的、不跟着落点变。
 

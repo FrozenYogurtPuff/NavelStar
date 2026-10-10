@@ -321,7 +321,7 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
         items = client.get(
             "/change-items", params={"threadId": result["thread_id"]},
         ).json()
-        assert len(items) == 47
+        assert len(items) == 48
         by_id = {item["id"]: item for item in items}
         assert by_id[second["id"]]["derivedFromItemId"] == first["id"]
         response = client.patch(

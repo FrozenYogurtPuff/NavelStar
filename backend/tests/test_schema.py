@@ -55,10 +55,10 @@ def test_root_plan_nodes_cannot_share_a_position_within_one_line(seeded: Path) -
     with connect(seeded) as conn:
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
-                "INSERT INTO plan_node VALUES('dup', 'l1', NULL, 0, '撞位', '', NULL)"
+                "INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES('dup', 'l1', NULL, 0, '撞位', '', NULL)"
             )
         # Different lines are independent trees, so the same position is fine.
-        conn.execute("INSERT INTO plan_node VALUES('ok', 'l2', NULL, 9, '不撞', '', NULL)")
+        conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES('ok', 'l2', NULL, 9, '不撞', '', NULL)")
 
 
 def test_volume_less_chapters_cannot_share_a_position(seeded: Path) -> None:

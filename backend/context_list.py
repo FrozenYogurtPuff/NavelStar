@@ -3,7 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
-from .projection import project, version_at
+from .field_templates import summary_line
+from .projection import field_values_at, project, version_at
 from .skills import resident_skills
 from .text_metrics import manuscript_character_count
 
@@ -173,8 +174,13 @@ def _card_entry(work: Work, c: Mapping[str, Any], kind: str, moments: list[str |
     for p,i in enumerate(future):
         if ordered[i]!=now: words[i]='将来' if len(future)==1 or p==0 else '更远'
     vs=[]
+    # 卡上的字段值（C2）：每个版本那一刻的值拼成一行（`field_templates.summary_line`），一格都没填就不带这个键——黄金合同里的老用例一个字不动。
+    fields=next((list(x.get('fields') or []) for x in _items(work,'cardCategories') if x.get('kind')==kind and x.get('name')==c.get('type') and c.get('type')),[])
     for i,at in enumerate(ordered):
-        v=version_at(work,c,at); labelled=len(ordered)>1 or at!=now; vs.append({'at':at,'asOf':v['as_of'],'order':words[i] if labelled else '','name':_time_title(work,at) if labelled else '','text':v['text']})
+        v=version_at(work,c,at); labelled=len(ordered)>1 or at!=now; version={'at':at,'asOf':v['as_of'],'order':words[i] if labelled else '','name':_time_title(work,at) if labelled else '','text':v['text']}
+        line=summary_line(fields,field_values_at(work,c,fields,at)) if fields else ''
+        if line: version['fields']=line
+        vs.append(version)
     label=c.get('title','') if kind=='concept' else _relation_title(work,c)
     send_label=label if kind=='concept' else _relation_send_title(work,c)
     return {'id':f'card:{c["id"]}','section':'setting','title':label,'sendTitle':send_label,'badge':'◷ '+'+'.join(_time_title(work,v['asOf']) for v in vs),'included':True,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'card','cardId':c['id'],'cardKind':kind,'standing':project(work,c,now).get('state'),'moments':ordered,'versions':vs}}

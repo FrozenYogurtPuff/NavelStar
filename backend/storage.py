@@ -23,7 +23,7 @@ from urllib.parse import quote
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 11
+CURRENT_SCHEMA_VERSION = 12
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -330,6 +330,45 @@ def _migration_11(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (11, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+def _migration_12(conn: sqlite3.Connection) -> None:
+    """自定义模板的结构化字段（作者 2026-10-10，C2）：设定卡分类、故事线各加「描述」和一份字段表，卡上的字段值随时间变。
+
+    - `card_category` 加 `description`（这一类卡记什么、怎么写）、`fields`（字段表 JSON，`field_templates.normalize_template` 那个形状）；
+    - `story_line` 加 `description`（这条线管什么）、`fields`（节点模板）；`plan_node` 加 `fields_json`（字段 id → 值，不随时间）——
+      故事线这三格是 C2 B 步用的，这一步只把列加好（同一次迁移，免得 B 步再迁一次）；
+    - **新表 `card_field_value`**：卡上每个字段在每个时间点的值，`time_point_id` 用 `''` 表示「最初那一份」，值按字段 id 存
+      （`value_json`：任意值是字符串，单选是选项 id 或 null，多选是选项 id 的数组）。按某一刻读，每个字段各自取那一刻之前（含）
+      最近的一次，同描述快照（`card_snapshot`）一套判法（`projection.latest_version_key`）。
+
+    别的表一个字节不动：加的列都带默认值，老行读出来就是「没有描述、没有字段」。重跑是空操作（列已经在就不加，表 `IF NOT EXISTS`）。
+    """
+    for table, columns in (
+        ("card_category", (("description", "TEXT NOT NULL DEFAULT ''"), ("fields", "TEXT NOT NULL DEFAULT '[]'"))),
+        ("story_line", (("description", "TEXT NOT NULL DEFAULT ''"), ("fields", "TEXT NOT NULL DEFAULT '[]'"))),
+        ("plan_node", (("fields_json", "TEXT NOT NULL DEFAULT '{}'"),)),
+    ):
+        existing = _columns(conn, table)
+        # 一本只有 `work` 的残书（测试里造的）没有这几张表，就没有可加的。
+        if not existing:
+            continue
+        for column, declaration in columns:
+            if column not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS card_field_value (
+          card_id TEXT NOT NULL,
+          card_kind TEXT NOT NULL CHECK(card_kind IN ('concept','relation')),
+          field_id TEXT NOT NULL,
+          time_point_id TEXT NOT NULL,
+          value_json TEXT NOT NULL,
+          PRIMARY KEY(card_id, card_kind, field_id, time_point_id)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_card_field_value_time_point ON card_field_value(time_point_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_card_field_value_field ON card_field_value(field_id)")
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (12, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -396,6 +435,7 @@ MIGRATIONS: dict[int, Migration] = {
     9: _migration_9,
     10: _migration_10,
     11: _migration_11,
+    12: _migration_12,
 }
 
 
@@ -701,12 +741,12 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
         )
     for i, item in enumerate(seed.get("lines", [])):
         conn.execute(
-            "INSERT INTO story_line VALUES(?,?,?,?)",
+            "INSERT INTO story_line(id,position,title,color) VALUES(?,?,?,?)",
             (item["id"], item.get("position", i), item["title"], item.get("color", "#64748b")),
         )
     for i, item in enumerate(seed.get("nodes", [])):
         conn.execute(
-            "INSERT INTO plan_node VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES(?,?,?,?,?,?,?)",
             (
                 item["id"],
                 item["lineId"],
@@ -737,11 +777,26 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
     concept_columns = _columns(conn, "concept")
     relation_columns = _columns(conn, "relation")
     # 分类清单：样例 / 夹具里写了模板的那几个先进来（照给的先后），卡上用到的其余名字在卡都插完之后补（`list_card_types`）。
+    category_columns = _columns(conn, "card_category") if has_categories else set()
     for i, item in enumerate(seed.get("cardCategories", []) if has_categories else []):
-        conn.execute(
-            "INSERT INTO card_category(id,kind,name,template,position) VALUES(?,?,?,?,?)",
-            (item.get("id") or new_ulid(), item["kind"], item["name"], item.get("template", ""), item.get("position", i)),
-        )
+        _insert_present(conn, "card_category", category_columns, {
+            "id": item.get("id") or new_ulid(), "kind": item["kind"], "name": item["name"],
+            "template": item.get("template", ""), "position": item.get("position", i),
+            # 迁移 12 之后才有的两格（描述、字段表）；之前的书 `_insert_present` 不插。
+            "description": item.get("description", ""), "fields": json.dumps(item.get("fields", []), ensure_ascii=False),
+        })
+    # 卡上的字段值（迁移 12）：`fieldValues` 是 `{字段 id: {时间点 id 或 "": 值}}`，同 `GET /work` 那一格。
+    has_field_values = _has_table(conn, "card_field_value")
+
+    def insert_field_values(card_kind: str, item: dict[str, Any]) -> None:
+        if not has_field_values:
+            return
+        for field_id, history in item.get("fieldValues", {}).items():
+            for time_point_id, value in history.items():
+                conn.execute(
+                    "INSERT INTO card_field_value(card_id,card_kind,field_id,time_point_id,value_json) VALUES(?,?,?,?,?)",
+                    (item["id"], card_kind, field_id, time_point_id, json.dumps(value, ensure_ascii=False)),
+                )
     for item in seed.get("concepts", []):
         concept = {
             "id": item["id"],
@@ -759,6 +814,7 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                 "INSERT INTO card_snapshot VALUES(?,?,?,?)",
                 (item["id"], "concept", time_point_id, text),
             )
+        insert_field_values("concept", item)
     for item in seed.get("relations", []):
         relation = {
             "id": item["id"],
@@ -781,6 +837,7 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                 "INSERT INTO card_snapshot VALUES(?,?,?,?)",
                 (item["id"], "relation", time_point_id, text),
             )
+        insert_field_values("relation", item)
     if has_categories:
         list_card_types(conn)
     for i, item in enumerate(seed.get("materials", [])):

@@ -104,7 +104,8 @@
     "exists_until",
     "rationale",
     "title",
-    "card_type"
+    "card_type",
+    "fields"
   ],
   "propose_writing_rule": [
     "text",

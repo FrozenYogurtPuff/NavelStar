@@ -113,7 +113,7 @@ def _new(word: str, key: str = "title") -> Subject:
     return lambda target, payload, base, state: _named(f"新{word}", _str(payload, key) or "")
 
 
-# 四十五类提议各怎么说（`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
+# 四十六类提议各怎么说（`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
 # （`agent_tools.py` 的 `propose_*`）：正文、章纲是 snake_case 的 `chapter_id`，结构那几类是 camelCase。
 SUBJECTS: dict[str, Subject] = {
     "text.replace": lambda t, p, b, s: _chapter(s, t.get("chapter_id"), "正文"),
@@ -159,6 +159,8 @@ SUBJECTS: dict[str, Subject] = {
     "card.description": lambda t, p, b, s: _card(s, t, b),
     "card.existence": lambda t, p, b, s: _card(s, t, b),
     "card.fields": lambda t, p, b, s: _card(s, t, b),
+    # 改字段值（C2）：说的是哪张卡的「字段」那一格（同卷纲那一句的说法）。
+    "card.field_values": lambda t, p, b, s: _aspect(_card(s, t, b), "字段"),
     "card.add": _new("设定卡"),
     "relation.add": lambda t, p, b, s: _named(
         "新关系卡", _pair(s, t.get("a_id"), t.get("b_id"), directed=p.get("directed") is True)

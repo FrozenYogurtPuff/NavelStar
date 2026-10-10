@@ -337,6 +337,9 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/card-categories/{category_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/card-categories/{category_id}"): ("CardCategoryDeleted", {"revision", "cleared"}),
         ("put", "/card-categories/order"): ("RevisionResponse", {"revision"}),
+        # 字段表换掉会清掉几张卡上的值（只算不写，C2）；卡上从某一刻起改几格字段值。
+        ("post", "/card-categories/{category_id}/fields-impact"): ("CardCategoryFieldsImpact", {"cards", "fields", "options"}),
+        ("put", "/cards/{kind}/{card_id}/field-values"): ("RevisionResponse", {"revision"}),
         ("put", "/cards/{kind}/{card_id}/text"):  ("RevisionResponse", {"revision"}),
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),

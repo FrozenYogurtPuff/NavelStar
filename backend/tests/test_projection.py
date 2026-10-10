@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from backend.projection import point_rank, point_ranks, project, version_at
+from backend.projection import field_values_at, point_rank, point_ranks, project, version_at
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = json.loads((ROOT / "contracts/projection-golden.json").read_text(encoding="utf-8"))
@@ -39,6 +39,15 @@ def test_every_version_golden_case() -> None:
     work = _work()
     for case in GOLDEN["version_cases"]:
         actual = version_at(work, GOLDEN["cards"][case["card"]], case["time"])
+        assert actual == case["expected"], case["name"]
+
+
+def test_every_field_value_golden_case() -> None:
+    """卡上的字段值（C2）：每个字段各自按那一刻取最近一次，同描述快照一套判法（`latest_version_key`）。前端 `model.test.ts` 读同一份。"""
+    work = _work()
+    assert len(GOLDEN["field_cases"]) >= 8
+    for case in GOLDEN["field_cases"]:
+        actual = field_values_at(work, GOLDEN["field_cards"][case["card"]], GOLDEN["field_defs"], case["time"])
         assert actual == case["expected"], case["name"]
 
 

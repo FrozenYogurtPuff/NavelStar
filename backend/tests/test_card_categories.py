@@ -110,10 +110,22 @@ def v10_book(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return package
 
 
+def _open_at(package: Path, version: int) -> None:
+    """只迁到 `version` 就停（迁移 12 之后还有迁移，钉迁移 11 的整库对账不能让后面的一起跑，`database-guidelines.md`
+    「Testing migration N」）。用 `connect` 不用 `load_work`：后来的读卡那一段要后来的表。"""
+    original_version, original_migrations = storage.CURRENT_SCHEMA_VERSION, storage.MIGRATIONS
+    storage.CURRENT_SCHEMA_VERSION = version
+    storage.MIGRATIONS = {step: run for step, run in original_migrations.items() if step <= version}
+    try:
+        storage.connect(package).close()
+    finally:
+        storage.CURRENT_SCHEMA_VERSION, storage.MIGRATIONS = original_version, original_migrations
+
+
 def test_a_v10_book_opens_as_v11_moving_the_word_on_the_line_and_dropping_address_forms(v10_book: Path) -> None:
     before = _dump(v10_book)
     assert before["integrity"] == "ok"
-    load_work(v10_book)
+    _open_at(v10_book, 11)
     after = _dump(v10_book)
     assert after["integrity"] == "ok"
 
@@ -234,7 +246,7 @@ def test_create_a_category_ahead_of_any_card(seeded: Path) -> None:
     body = response.json()
     assert body["revision"] == revision + 1
     created = next(row for row in _categories(client) if row["id"] == body["id"])
-    assert created == {"id": body["id"], "kind": "concept", "name": "官职", "template": "品级：\n职掌：", "position": 4}
+    assert created == {"id": body["id"], "kind": "concept", "name": "官职", "template": "品级：\n职掌：", "position": 4, "description": "", "fields": []}
     # 没卡也没模板的手动新建：照常建、留着；关系那一类同名的照样能建（两类各自一串）。
     assert client.post("/card-categories", json={"kind": "relation", "name": "官职"}).status_code == 200
     assert client.post("/card-categories", json={"kind": "concept", "name": "空着的"}).status_code == 200
@@ -602,15 +614,15 @@ def test_list_card_categories_shows_names_templates_counts_and_uncategorized(see
     assert returns == [{
         "concept": {
             "categories": [
-                {"name": "人物", "template": "籍贯：\n性情：", "card_count": 2, "declared": True},
-                {"name": "势力", "template": "", "card_count": 1, "declared": True},
-                {"name": "物件", "template": "", "card_count": 1, "declared": True},
-                {"name": "地点", "template": "", "card_count": 1, "declared": True},
+                {"name": "人物", "description": "", "template": "籍贯：\n性情：", "fields": [], "card_count": 2, "declared": True},
+                {"name": "势力", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
+                {"name": "物件", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
+                {"name": "地点", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
             ],
             "uncategorized": 1,
         },
         "relation": {
-            "categories": [{"name": "人物关系", "template": "", "card_count": 1, "declared": True}],
+            "categories": [{"name": "人物关系", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True}],
             "uncategorized": 1,
         },
     }]
@@ -773,7 +785,7 @@ def test_read_card_shows_a_relation_with_its_value_on_the_line(seeded: Path, mon
 def test_the_prompt_says_when_to_look_at_the_categories() -> None:
     agent_module._agent = None
     prompts = "\n".join(agent_module._get_agent()._system_prompts)
-    assert "list_card_categories：新建设定卡、换分类之前先看现在有哪些分类、各自的正文模板" in prompts
+    assert "list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段" in prompts
     assert "分类和模板用 list_card_categories 看" in agent_module.opening_inventory(sample_seed())
 
 

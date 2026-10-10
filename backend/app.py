@@ -34,8 +34,10 @@ from .app_requests import StrictRequest
 from .card_categories import (
     CategoryConflictError,
     CategoryConstraintError,
+    FieldValuesWouldDropError,
     create_category,
     delete_category,
+    fields_impact,
     load_card_categories,
     reorder_categories,
     update_category,
@@ -52,6 +54,7 @@ from .cards import (
     set_card_existence,
     update_concept,
     update_relation,
+    write_card_field_values,
     write_card_text,
 )
 from .change_set import (
@@ -69,6 +72,7 @@ from .collab import (
     delete_thread,
     load_thread,
 )
+from .field_templates import FieldTemplateError
 from .history import (
     ITEM_SOURCES,
     MAX_ITEM_ID_LENGTH,
@@ -169,6 +173,7 @@ from .response_models import (
     CardCategories,
     CardCategoryCreated,
     CardCategoryDeleted,
+    CardCategoryFieldsImpact,
     CardExistenceImpact,
     CascadeDeletionResponse,
     ChangeItemView,
@@ -522,12 +527,18 @@ class WorkPatch(StrictRequest):
     title: str
 
 
+# 一格字段值（C2）：任意值是字符串，单选是选项 id 或 null，多选是选项 id 的数组。按卡的分类的字段表校验（`field_templates`）。
+FieldValueBody = str | list[str] | None
+
+
 class ConceptCreate(StrictRequest):
     id: str
     title: str
     # 分类名；空串 = 未分类（作者 10-06 定的第 4 条）。清单里没有的名字后端自动加进清单。
     type: str
     description: str = ""
+    # 最初那一份字段值（字段 id → 值），按 `type` 那个分类的字段表校验；不带 = 一格都没填。
+    fieldValues: dict[str, FieldValueBody] | None = None
 
 
 class ConceptPatch(StrictRequest):
@@ -545,6 +556,7 @@ class RelationCreate(StrictRequest):
     value: str = ""
     directed: bool = False
     description: str = ""
+    fieldValues: dict[str, FieldValueBody] | None = None
 
 
 class RelationPatch(StrictRequest):
@@ -556,15 +568,48 @@ class RelationPatch(StrictRequest):
     aliases: list[str] | None = None
 
 
+class FieldOptionBody(StrictRequest):
+    id: str
+    label: str
+
+
+class FieldDefBody(StrictRequest):
+    """模板里的一个字段（C2）：id 前端发（ULID），值按它存；任意值字段 `options` 给空表。别的规矩（名字不空不重、选项文字不重）在
+    `field_templates.normalize_template` 里判，不合 422。"""
+
+    id: str
+    name: str
+    type: Literal["text", "single", "multi"]
+    options: list[FieldOptionBody]
+
+
 class CardCategoryCreate(StrictRequest):
     kind: Literal["concept", "relation"]
     name: str
     template: str = ""
+    description: str | None = None
+    fields: list[FieldDefBody] | None = None
 
 
 class CardCategoryPatch(StrictRequest):
     name: str | None = None
     template: str | None = None
+    description: str | None = None
+    # 整份换。删掉的字段 / 选项在卡上有值时要带 `dropValues: true`（作者在确认框里点了），不然 409。
+    fields: list[FieldDefBody] | None = None
+    dropValues: bool | None = None
+
+
+class CardCategoryFieldsBody(StrictRequest):
+    fields: list[FieldDefBody]
+
+
+class CardFieldValuesBody(StrictRequest):
+    """从某一刻起改卡上的几格（C2）：`timePointId` 空 = 最初那一份；`unset` 撤掉那一刻自己的几格（回到接着用前面的值）。"""
+
+    timePointId: str | None = None
+    values: dict[str, FieldValueBody]
+    unset: list[str] | None = None
 
 
 class CardCategoryOrder(StrictRequest):
@@ -891,10 +936,11 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")):
         # Preview and collaboration-only actions must not create work history.
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
+        # `/card-categories/{id}/fields-impact` only counts what a field-table change would clear (POST for the body); nothing is written.
         return
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
         package = request.query_params.get("package") or request.app.state.default_package
@@ -1086,6 +1132,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.exception_handler(TimeNodeConstraintError)
     @app.exception_handler(CategoryConstraintError)
+    @app.exception_handler(FieldTemplateError)
     @app.exception_handler(HistoryConstraintError)
     @app.exception_handler(PlanConstraintError)
     @app.exception_handler(MaterialConstraintError)
@@ -1862,9 +1909,26 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def get_card_categories(package: str | None = None) -> dict[str, Any]:
         return load_card_categories(str(selected_package(package)))
 
+    @app.exception_handler(FieldValuesWouldDropError)
+    async def field_values_would_drop_handler(_: Any, exc: FieldValuesWouldDropError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409, content={"error": "field_values_would_drop", "detail": str(exc), "impact": exc.impact}
+        )
+
     @app.post("/card-categories", response_model=None, responses={200: {"model": CardCategoryCreated}})
     def post_card_category(body: CardCategoryCreate, package: str | None = None) -> dict[str, Any]:
-        return create_category(str(selected_package(package)), body.kind, body.name, body.template)
+        return create_category(
+            str(selected_package(package)), body.kind, body.name, body.template, body.description or "",
+            [field.model_dump() for field in body.fields or []],
+        )
+
+    @app.post(
+        "/card-categories/{category_id}/fields-impact", response_model=None,
+        responses={200: {"model": CardCategoryFieldsImpact}},
+    )
+    def post_card_category_fields_impact(category_id: str, body: CardCategoryFieldsBody, package: str | None = None) -> dict[str, Any]:
+        """把这个分类的字段表换成 `fields`，会清掉几张卡上的值（只算，不写）。删字段 / 删选项的确认框用。"""
+        return fields_impact(str(selected_package(package)), category_id, [field.model_dump() for field in body.fields])
 
     # 先后那一条写在 `/{category_id}` 前面：方法不同（PUT / PATCH）本来就不会认错，写在前面读的人也不用想。
     @app.put("/card-categories/order", response_model=None, responses={200: {"model": RevisionResponse}})
@@ -1882,6 +1946,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.put("/cards/{kind}/{card_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_card_text(kind: CardKind, card_id: str, body: CardTextBody, package: str | None = None) -> dict[str, int]:
         return write_card_text(str(selected_package(package)), kind, card_id, time_point_id=body.timePointId, text=body.text)
+
+    @app.put("/cards/{kind}/{card_id}/field-values", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_card_field_values(kind: CardKind, card_id: str, body: CardFieldValuesBody, package: str | None = None) -> dict[str, int]:
+        return write_card_field_values(
+            str(selected_package(package)), kind, card_id, time_point_id=body.timePointId, values=dict(body.values),
+            unset=list(body.unset or []),
+        )
 
     @app.delete("/cards/{kind}/{card_id}/snapshots/{time_point_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def remove_card_snapshot(kind: CardKind, card_id: str, time_point_id: str, package: str | None = None) -> dict[str, int]:

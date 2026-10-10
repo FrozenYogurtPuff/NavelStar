@@ -257,6 +257,9 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     ("card.existence", {"id": "r1"}, {}, {"kind": "relation", "id": "r1"}, "关系卡「沈砚 → 青绫纸」"),
     # 改设定卡的几格（换分类 / 改关系线上的字，作者 10-06）：同描述、在场区间，说的是哪一张卡。
     ("card.fields", {"kind": "concept", "id": "k1"}, {"cardType": "物件"}, {"kind": "concept", "id": "k1"}, "设定卡「青绫纸」"),
+    # 从某一刻起改字段值（C2）：说的是哪一张卡的「字段」那一格。
+    ("card.field_values", {"kind": "concept", "id": "k1"}, {"at": "t3", "values": {"01JC2A00000000000000000002": "金丹"}},
+     {"kind": "concept", "id": "k1"}, "设定卡「青绫纸」字段"),
     ("card.add", {"kind": "concept", "id": "k9"}, {"id": "k9", "title": "铜镜", "type": "物品"}, {}, "新设定卡「铜镜」"),
     ("relation.add", {"a_id": "k2", "b_id": "k1"}, {"id": "r9", "type": "", "value": "认得", "directed": False}, {},
      "新关系卡「沈砚 — 青绫纸」"),
@@ -269,7 +272,7 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那四十五类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那四十六类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)

@@ -30,8 +30,8 @@ def test_restore_handles_deep_nested_time_and_plan_trees(seeded: Path) -> None:
     with connect(seeded) as conn:
         conn.execute("INSERT INTO time_node VALUES ('t-deep', 't1', 0, 'point', 'deep', '')")
         conn.execute("INSERT INTO time_node VALUES ('t-deeper', 't-deep', 0, 'point', 'deeper', '')")
-        conn.execute("INSERT INTO plan_node VALUES ('n-deep', 'l1', 'n2', 1, 'deep', '', NULL)")
-        conn.execute("INSERT INTO plan_node VALUES ('n-deeper', 'l1', 'n-deep', 0, 'deeper', '', NULL)")
+        conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES ('n-deep', 'l1', 'n2', 1, 'deep', '', NULL)")
+        conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES ('n-deeper', 'l1', 'n-deep', 0, 'deeper', '', NULL)")
         conn.commit()
     for kind, delete, target, table in (("timePointRemove", delete_time_node, "t1", "time_node"), ("planNodeRemove", delete_plan_node, "n1", "plan_node")):
         before_rows = _rows(seeded, table)
@@ -223,7 +223,7 @@ def test_legacy_tombstone_without_root_id_restores_each_row(seeded: Path, kind: 
             if table == "time_node":
                 conn.execute("INSERT INTO time_node VALUES (?, ?, ?, 'point', ?, 'body')", (node, parent, position, node))
             else:
-                conn.execute("INSERT INTO plan_node VALUES (?, 'l1', ?, ?, ?, 'body', NULL)", (node, parent, position, node))
+                conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES (?, 'l1', ?, ?, ?, 'body', NULL)", (node, parent, position, node))
         # 使用连续根位置，复原不应顺便改变原来的位置。
         count = conn.execute(
             f"SELECT COUNT(*) FROM {table} WHERE parent_id IS NULL"
@@ -274,7 +274,7 @@ def test_restore_route_root_id_preserves_deep_tree(seeded: Path, kind: str) -> N
             if kind == "timePointRemove":
                 conn.execute("INSERT INTO time_node VALUES (?, ?, ?, 'point', ?, 'body')", (node, parent, position, node))
             else:
-                conn.execute("INSERT INTO plan_node VALUES (?, 'l1', ?, ?, ?, 'body', NULL)", (node, parent, position, node))
+                conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES (?, 'l1', ?, ?, ?, 'body', NULL)", (node, parent, position, node))
         count = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE parent_id IS NULL" + (" AND line_id='l1'" if kind == "planNodeRemove" else "")).fetchone()[0]
         conn.execute(f"UPDATE {table} SET position=? WHERE id='tz'", (count - 1,))
         conn.commit()
@@ -643,7 +643,7 @@ def test_restored_rows_required_groups() -> None:
     from backend.response_models import RestoredRows
 
     schema = RestoredRows.model_json_schema(by_alias=True)
-    groups = {"timeNodes", "planNodes", "relations", "chapters", "beats", "textRefs", "snapshots", "timeLinks", "existence"}
+    groups = {"timeNodes", "planNodes", "relations", "chapters", "beats", "textRefs", "snapshots", "timeLinks", "existence", "fieldValues"}
     assert set(schema.get("required", [])) == groups
 
 

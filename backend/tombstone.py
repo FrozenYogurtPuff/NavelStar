@@ -185,6 +185,13 @@ def capture_time(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
         references["chapters"].append(_row(row))
     for row in conn.execute(f"SELECT card_id,card_kind,time_point_id,text FROM card_snapshot WHERE time_point_id IN ({marks})", doomed):
         references["snapshots"].append(_row(row))
+    # 卡上在这几刻写的字段值（迁移 12，C2）：删时间点一起删（`cards._clear_card_field_values`），复原一起放回。老墓碑没有这一格。
+    references["fieldValues"] = [
+        _row(row) for row in conn.execute(
+            f"SELECT card_id,card_kind,field_id,time_point_id,value_json FROM card_field_value WHERE time_point_id IN ({marks}) "
+            "ORDER BY card_kind,card_id,field_id,time_point_id", doomed,
+        )
+    ]
     for table, card_kind in (("concept", "concept"), ("relation", "relation")):
         for row in conn.execute(f"SELECT id,exists_from,exists_until FROM {table} WHERE exists_from IN ({marks}) OR exists_until IN ({marks})", [*doomed, *doomed]):
             
@@ -217,7 +224,14 @@ def capture_relation(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]
     if row is None:
         raise NotFoundError("no such relation")
     snapshots = [_row(item) for item in conn.execute("SELECT * FROM card_snapshot WHERE card_kind='relation' AND card_id=? ORDER BY time_point_id", (target_id,))]
-    return {"relation": _row(row), "snapshots": snapshots}
+    # 关系卡上的字段值（迁移 12）：删关系一起删，复原一起放回（各时间点的历史原样）。老墓碑没有这一格。
+    field_values = [
+        _row(item) for item in conn.execute(
+            "SELECT card_id,card_kind,field_id,time_point_id,value_json FROM card_field_value WHERE card_kind='relation' AND card_id=? "
+            "ORDER BY field_id,time_point_id", (target_id,),
+        )
+    ]
+    return {"relation": _row(row), "snapshots": snapshots, "fieldValues": field_values}
 
 
 def capture_chapter(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
@@ -325,6 +339,9 @@ def validate_time(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
         card_table = row["card_kind"]
         if conn.execute(f"SELECT 1 FROM {card_table} WHERE id=?", (row["card_id"],)).fetchone() is None:
             reasons.append("card snapshot card is missing")
+    for row in refs.get("fieldValues", []):
+        if conn.execute(f"SELECT 1 FROM {row['card_kind']} WHERE id=?", (row["card_id"],)).fetchone() is None:
+            reasons.append("card field value card is missing")
     for row in refs["existence"]:
         current = conn.execute(f"SELECT exists_from,exists_until FROM {row['cardKind']} WHERE id=?", (row["id"],)).fetchone()
         # The deletion cleared these fields.  Any later non-empty value is a
@@ -373,6 +390,9 @@ def validate_relation(conn: sqlite3.Connection, payload: dict[str, Any]) -> list
     for row in payload["snapshots"]:
         if conn.execute("SELECT 1 FROM time_node WHERE id=?", (row["time_point_id"],)).fetchone() is None:
             reasons.append("snapshot time point is missing")
+    for row in payload.get("fieldValues", []):
+        if row["time_point_id"] and conn.execute("SELECT 1 FROM time_node WHERE id=?", (row["time_point_id"],)).fetchone() is None:
+            reasons.append("field value time point is missing")
     return reasons
 
 
@@ -580,8 +600,10 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
         "snapshots": [],
         "timeLinks": [],
         "existence": [],
+        "fieldValues": [],
     }
     snapshots: list[dict[str, Any]] = []
+    field_values: list[dict[str, Any]] = []
     if kind in ("timePointRemove", "planNodeRemove"):
         root = _root_node(payload)
         is_time = kind == "timePointRemove"
@@ -631,6 +653,7 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
                     }
                 )
         snapshots = refs["snapshots"]
+        field_values = refs.get("fieldValues", [])
         for row in refs["existence"]:
             sets = ",".join(f"{field}=?" for field, _ in row["fields"])
             conn.execute(
@@ -659,6 +682,7 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
         ensure_category(conn, "relation", str(row.get("type", "")))
         relation_ids.add(row["id"])
         snapshots = payload["snapshots"]
+        field_values = payload.get("fieldValues", [])
     elif kind == "chapterRemove":
         chapter = payload["chapter"]
         volume_id = chapter["volumeId"]
@@ -742,6 +766,21 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
                 "cardKind": row["card_kind"],
                 "timePointId": row["time_point_id"],
                 "text": row["text"],
+            }
+        )
+    for row in field_values:
+        # 删掉之后那一刻（卡、格）要是又被写过，以复原时放回的为准——它就是删之前的样子（同快照那一段的「复原 = 放回原样」）。
+        conn.execute(
+            "INSERT OR REPLACE INTO card_field_value(card_id,card_kind,field_id,time_point_id,value_json) VALUES(?,?,?,?,?)",
+            (row["card_id"], row["card_kind"], row["field_id"], row["time_point_id"], row["value_json"]),
+        )
+        restored["fieldValues"].append(
+            {
+                "cardId": row["card_id"],
+                "cardKind": row["card_kind"],
+                "fieldId": row["field_id"],
+                "timePointId": row["time_point_id"],
+                "value": json.loads(row["value_json"]),
             }
         )
     # 与 GET /work 共用转换，并在写入的同一连接上读取，避免另开连接造成快照漂移。

@@ -1,0 +1,19 @@
+{
+  "why": "自定义模板的预设（作者 10-10，派单 C2 第二版「故事线」一节）。选项文字一字不差（技能照这些字写）；「故事卡」CONTROL 定用任意值（故事卡一百多张，选项表维护不过来）；示意里的「爆点」是写岔，用「爽点」。套用预设 = 照这一份铸一组新字段（新 id），之后作者随便改，和预设再无关系。后端 backend/field_templates.py 的 PRESETS、前端 frontend/src/fieldTemplates.ts 的 FIELD_TEMPLATE_PRESETS 各有一份，测试钉着和这里逐字相等。type：text 任意值 / single 单选 / multi 多选。",
+  "presets": [
+    {"name": "情绪折线", "fields": [
+      {"name": "方向", "type": "single", "options": ["↗ 上行", "↘ 下行", "→ 平"]},
+      {"name": "作用", "type": "single", "options": ["铺垫", "悬念", "冲突", "转折", "爽点", "反应", "收获", "余韵", "日常", "过渡", "钩子"]}
+    ]},
+    {"name": "期待账", "fields": [
+      {"name": "类型", "type": "single", "options": ["确定", "悬念"]},
+      {"name": "期待卡", "type": "text", "options": []},
+      {"name": "阶段", "type": "single", "options": ["埋", "加码", "兑现"]},
+      {"name": "尺度", "type": "single", "options": ["短线", "长线"]}
+    ]},
+    {"name": "单元故事", "fields": [
+      {"name": "结构", "type": "single", "options": ["七步法", "阻碍", "危机", "装B", "探明", "取得", "义举", "好感变化", "受益", "争风吃醋", "发展受阻", "关系危机", "狗粮", "其他"]},
+      {"name": "故事卡", "type": "text", "options": []}
+    ]}
+  ]
+}

@@ -163,7 +163,7 @@ def create_story_line(package: str | Path, data: dict[str, Any]) -> dict[str, in
     with _write_package(package) as conn:
         _insert_at(
             conn, "story_line", "1=1", (), line_id, position,
-            "INSERT INTO story_line VALUES(?,?,?,?)",
+            "INSERT INTO story_line(id,position,title,color) VALUES(?,?,?,?)",
             (line_id, position, str(data["title"]), str(data["color"])),
         )
         revision = _bump(conn)
@@ -250,7 +250,7 @@ def create_plan_node(package: str | Path, data: dict[str, Any]) -> dict[str, int
         validate_plan_node_landing(conn, line_id, None if parent_id is None else str(parent_id), None)
         _insert_at(
             conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id),
-            node_id, position, "INSERT INTO plan_node VALUES(?,?,?,?,?,?,?)",
+            node_id, position, "INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES(?,?,?,?,?,?,?)",
             (node_id, line_id, parent_id, position, str(data["title"]),
              str(data.get("body", "")), _validate_time_point(conn, data.get("timePointId"))),
         )

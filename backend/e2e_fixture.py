@@ -320,6 +320,8 @@ def _adjacent_chapter_pair(
 # 这一卷空卷，调用表里的删除就指向它们（纯种子上生成调用表时它们还不存在，只是 id）。
 EMPTY_STORY_LINE_ID = "01M3T11000000000000000000A"
 EMPTY_VOLUME_ID = "01M3T11000000000000000000B"
+# 「势力」分类上的一个任意值字段「驻地」（C2）：给巡夜司（k2）提一条「从某一刻起改字段值」（`card.field_values`）用。
+FACTION_BASE_FIELD_ID = "01M3T11000000000000000000C"
 
 
 def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -534,6 +536,11 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "action": "set_type", "id": "k5", "at": None, "description": None, "exists_from": None, "exists_until": None,
             "card_type": "嫌疑人", "rationale": "T11 各类夹具",
         }},
+        # 改字段值（`card.field_values`，C2）：巡夜司（k2，势力）最初那一份的「驻地」；上面几条设定卡提议都没碰 k2。
+        {"tool": "propose_card", "kind": "card.field_values", "args": {
+            "action": "set_fields", "id": "k2", "at": "origin", "description": None, "exists_from": None, "exists_until": None,
+            "card_type": None, "fields": {"驻地": "南城"}, "rationale": "T11 各类夹具",
+        }},
         {"tool": "propose_relation", "kind": "relation.add", "args": {"action": "add", "id": None,
             "a_id": "k2", "b_id": "k3", "value": "关联", "card_type": None, "description": "T11 关系新增。",
             "directed": False, "rationale": "T11 各类夹具",
@@ -642,6 +649,12 @@ def create_all_kinds_fixture(
         create_story_line(resolved_package, {"id": EMPTY_STORY_LINE_ID, "position": len(work.get("lines", [])), "title": "T11待删的线", "color": "#5b8def"})
     if not any(volume.get("id") == EMPTY_VOLUME_ID for volume in work.get("volumes", [])):
         create_volume(str(resolved_package), {"id": EMPTY_VOLUME_ID, "position": len(work.get("volumes", [])), "title": "T11待删的卷"})
+    faction = next((item for item in work.get("cardCategories", []) if item.get("kind") == "concept" and item.get("name") == "势力"), None)
+    if faction is not None and not any(field.get("id") == FACTION_BASE_FIELD_ID for field in faction.get("fields", [])):
+        from .card_categories import update_category
+        update_category(resolved_package, str(faction["id"]), {
+            "fields": [*faction.get("fields", []), {"id": FACTION_BASE_FIELD_ID, "name": "驻地", "type": "text", "options": []}],
+        })
     work = load_work(resolved_package)
     chapters = [item for item in work.get("chapters", []) if isinstance(item, Mapping)]
     if not chapters:

@@ -41,6 +41,10 @@
       "fields": ["after", "before", "cardId", "cardKind", "kind"],
       "proposalKind": "card.fields"
     },
+    "cardFieldValues": {
+      "fields": ["after", "at", "before", "cardId", "cardKind", "hadOwnValues", "kind"],
+      "proposalKind": "card.field_values"
+    },
     "chapter": {
       "fields": ["after", "before", "chapterId", "contextAfter", "contextBefore", "kind"],
       "proposalKind": null

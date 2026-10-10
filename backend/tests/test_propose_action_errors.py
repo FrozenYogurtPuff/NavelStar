@@ -40,6 +40,7 @@ LEGAL: dict[str, dict[str, set[str]]] = {
         "add": {"title", "card_type"}, "set_description": {"id", "at", "description"},
         "set_existence": {"id", "at", "exists_from", "exists_until"},
         "set_type": {"id", "card_type"},
+        "set_fields": {"id", "at", "fields"},
     },
     "propose_material": {
         "add": {"title", "body", "use_when"}, "edit": {"id", "body", "use_when"},

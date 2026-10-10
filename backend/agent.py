@@ -23,6 +23,7 @@ from .agent_tools import (
     _paragraphs,
     _search_chunk_spans,
     card_category_template,
+    card_named_values,
     check_draft,
     generate_chapter_summary,
     list_card_categories,
@@ -37,6 +38,7 @@ from .agent_tools import (
     propose_beat_remove,
     propose_beat_split,
     propose_card_existence,
+    propose_card_field_values,
     propose_card_type,
     propose_chapter_add,
     propose_chapter_merge,
@@ -220,7 +222,7 @@ def _get_agent() -> Any:
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
             "不许拿 propose_* 试参数——参数不确定先看工具说明或报错里列出的合法值。"
             "改已有章节 / 卷的章纲、卷纲用 propose_outline；propose_chapter 的 outline 只在新增章节时用。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类之前先看现在有哪些分类、各自的正文模板，沿用已有的分类名，不另造近义的；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条时再读（和 read_skill 读「写作守则」是同一份），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条时再读（和 read_skill 读「写作守则」是同一份），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
@@ -664,10 +666,11 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "remove": "要填 id",
     }),
     "propose_card": ("卡片", {
-        "add": "要填 title；card_type 是分类，可空，空着就是未分类，先用 list_card_categories 看有哪些、沿用已有的名字；不给 id；description、exists_from、exists_until 可选，description 不填而分类有模板时照模板填",
+        "add": "要填 title；card_type 是分类，可空，空着就是未分类，先用 list_card_categories 看有哪些、沿用已有的名字；不给 id；description、exists_from、exists_until 可选，description 不填而分类有模板时照模板填；fields 可选，是这个分类的字段值",
         "set_description": "要填 id、at、description；at 写 now、origin 或时间点 id",
         "set_existence": "要填 id、at；exists_from、exists_until 至少改一端，不改的那端写 unchanged",
         "set_type": "要填 id、card_type；id 是概念卡或关系卡；card_type 是新分类，写空串改成未分类；不填 at",
+        "set_fields": "要填 id、at、fields；id 是概念卡或关系卡；at 写 now、origin 或时间点 id，从这一刻起生效；fields 只给要改的那几格，给 null 或空串是从这一刻起清掉",
     }),
     "propose_material": ("参考资料", {
         "add": "要填 title、body、use_when；不给 id；after_id 为空放在最前",
@@ -1170,7 +1173,7 @@ def list_chapters_tool(
 
 
 def list_card_categories_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """列出设定卡的分类：概念卡、关系卡两类各有哪些分类，每个分类的正文模板全文、有几张卡用它，外加各有几张未分类。新建设定卡、换分类之前先看一眼：沿用已有的分类名；那个分类有模板、你又没写正文，记进清单时会照模板填上。"""
+    """列出设定卡的分类：概念卡、关系卡两类各有哪些分类，每个分类的描述（这一类卡记什么、怎么写）、正文模板全文、字段（名字、类型 text 任意值 / single 单选 / multi 多选、选项文字）、有几张卡用它，外加各有几张未分类。新建设定卡、换分类、填字段值之前先看一眼：沿用已有的分类名；那个分类有模板、你又没写正文，记进清单时会照模板填上；字段名和选项文字要一字不差。"""
     return ctx.deps.call("list_card_categories", {}, list_card_categories(ctx.deps.work))
 
 
@@ -1384,24 +1387,27 @@ def propose_text_ref_tool(
 @_lists_actions("propose_card")
 def propose_card_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新建一张概念卡；set_description 改某一刻起的描述；set_existence 改它从哪一刻出现、到哪一刻退场；set_type 换分类。", list(PROPOSE_ACTIONS["propose_card"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新建一张概念卡；set_description 改某一刻起的描述；set_existence 改它从哪一刻出现、到哪一刻退场；set_type 换分类；set_fields 改某一刻起的字段值。", list(PROPOSE_ACTIONS["propose_card"][1]))],
     *,
-    id: Annotated[str | None, Field(description="set_description / set_existence / set_type 用：要改的设定卡 id（概念卡或关系卡）；add 时不填。")] = None,
-    at: Annotated[str | None, Field(description='set_description / set_existence 用：从哪一刻起生效，时间点 id、"now"（此刻）或 "origin"（故事开始时，也就是初始描述）。')] = None,
+    id: Annotated[str | None, Field(description="set_description / set_existence / set_type / set_fields 用：要改的设定卡 id（概念卡或关系卡）；add 时不填。")] = None,
+    at: Annotated[str | None, Field(description='set_description / set_existence / set_fields 用：从哪一刻起生效，时间点 id、"now"（此刻）或 "origin"（故事开始时，也就是初始描述、最初的字段值）。')] = None,
     description: Annotated[str | None, Field(description="add / set_description 用：从这一刻起的完整描述，整段替换。add 时可不填。")] = None,
     exists_from: Annotated[str | None, Field(description='出现的时刻：时间点 id、"now" 或 "origin"（一开始就在）。set_existence 时不改这一端写 unchanged；add 时可不填。')] = None,
     exists_until: Annotated[str | None, Field(description='退场的时刻：时间点 id、"now" 或 "forever"（一直都在）。set_existence 时不改这一端写 unchanged；add 时可不填。')] = None,
     rationale: Rationale,
     title: Annotated[str | None, Field(description="add 用：新卡的名字，如人名、地名。")] = None,
     card_type: Annotated[str | None, Field(description="add / set_type 用：分类，就是卡上的小标签，如人物、地点、物件、势力；可以空着（未分类）。先用 list_card_categories 看现在有哪些分类，沿用已有的名字。set_type 时写空串就是改成未分类。")] = None,
+    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add / set_fields 用：字段值，字段名 → 值。字段是分类上的（list_card_categories 里每个分类的 fields）：任意值给一段字；单选给一个选项文字；多选给选项文字的数组。只能用那个分类里有的字段名和选项文字，一字不差。set_fields 时只给要改的那几格，给 null 或空串是从这一刻起清掉。")] = None,
 ) -> dict[str, Any]:
     """提议新建设定卡，或改已有设定卡在某一刻的描述、在场区间、分类，只记进变更清单。设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。正文里出现了还没有卡的人物、地点、物件、势力，用 add 先建卡；别名不在这里改。
 
-分类可以带正文模板（list_card_categories 里能看到）。新建卡时分类有模板、你没写 description，记进清单时正文照模板填上；换分类（set_type）时卡的初始描述是空的、或者还是旧分类的模板原样，正文跟着换成新分类的模板，同一条提议里一起给作者看；描述改过的不动。"""
+分类可以带正文模板（list_card_categories 里能看到）。新建卡时分类有模板、你没写 description，记进清单时正文照模板填上；换分类（set_type）时卡的初始描述是空的、或者还是旧分类的模板原样，正文跟着换成新分类的模板，同一条提议里一起给作者看；描述改过的不动。
+
+分类还可以带字段（如「阵营」单选、「境界」任意值），字段值和描述一样随故事时间变：add 时用 fields 填最初的值；之后某一刻起变了，用 set_fields 写明从哪一刻起改哪几格。字段名、选项文字照 list_card_categories 一字不差，不在里面的会被拒；分类的字段只有作者能加、能改。"""
     resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
     resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id) if exists_from not in (None, "unchanged", "forever") else exists_from
     resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
-    args = {"action": action, "id": id, "at": resolved_at, "description": description, "exists_from": resolved_from, "exists_until": resolved_until, "title": title, "card_type": card_type, "rationale": rationale}
+    args = {"action": action, "id": id, "at": resolved_at, "description": description, "exists_from": resolved_from, "exists_until": resolved_until, "title": title, "card_type": card_type, "fields": fields, "rationale": rationale}
     # card_type 不在这里：set_type 写空串就是改成未分类。
     id, title, description, exists_from, exists_until, resolved_at, resolved_from, resolved_until = (
         value or None for value in (id, title, description, exists_from, exists_until, resolved_at, resolved_from, resolved_until)
@@ -1419,15 +1425,19 @@ def propose_card_tool(
                 ctx.deps.package, exists_from, exists_until, ctx.deps.now_time_id,
                 reject_unchanged=True,
             )
+            book = load_work(ctx.deps.package)
             payload = {
                 "id": card_id,
                 "title": title,
                 "type": new_type,
                 # 套模板：分类有模板、没写正文，正文 = 模板（提议里的正文就是要落进作品的那一份，live 预览直接看得到）。
-                "description": templated_on_create(card_category_template(load_work(ctx.deps.package), "concept", new_type), description or ""),
+                "description": templated_on_create(card_category_template(book, "concept", new_type), description or ""),
                 "exists_from": existence.get("exists_from"),
                 "exists_until": existence.get("exists_until"),
             }
+            if fields:
+                # 字段值（C2）：按这个分类的字段表换成 id 存，最初那一份；对不上回话逐字列出字段和合法选项。
+                payload["values"] = card_named_values(book, "concept", new_type, fields)
             result = {"message": "已记入清单", "item": append_item(ctx.deps.package, thread_id=ctx.deps.thread_id, round_id=ctx.deps.round_id, kind="card.add", target={"kind": "concept", "id": card_id}, payload=payload, rationale=rationale, base={})}
         elif not id:
             raise InvalidTarget("卡片操作必须提供 id")
@@ -1437,6 +1447,8 @@ def propose_card_tool(
             result = propose_card_type(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, card_type.strip(), rationale)
         elif resolved_at is None:
             raise InvalidTarget("卡片操作必须显式提供 at")
+        elif action == "set_fields":
+            result = propose_card_field_values(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, resolved_at, fields or {}, rationale)
         elif action == "set_description":
             if description is None:
                 raise InvalidTarget("设置卡片描述必须提供 description")

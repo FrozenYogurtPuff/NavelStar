@@ -5449,5 +5449,6 @@
     ]
    }
   }
- ]
+ ],
+  "fieldCase": {"why": "卡上的字段值（C2，作者 10-10）：卡的条目每个版本带一行 fields（那一刻每一格的值，模板次序，没填的不列，一格都没填就没有这个键）。cases 里的 world 一个分类字段都没有，所以那十二例一字不动；这一例把 world 补上「人物」的三个字段和沈砚（k1）的值，套在 caseId 那一例上，只比设定那一节里 k1、k5 两条。前后端各读这一份。", "caseId": "several-plan-chains-disagree-about-when", "cardCategories": [{"id": "cat-person", "kind": "concept", "name": "人物", "template": "", "position": 0, "description": "写人", "fields": [{"id": "fa", "name": "阵营", "type": "single", "options": [{"id": "o1", "label": "正派"}, {"id": "o2", "label": "反派"}]}, {"id": "fb", "name": "境界", "type": "text", "options": []}, {"id": "fc", "name": "标签", "type": "multi", "options": [{"id": "o3", "label": "甲"}, {"id": "o4", "label": "乙"}]}, {"id": "fd", "name": "门派", "type": "text", "options": []}]}], "fieldValues": {"k1": {"fa": {"": "o1"}, "fb": {"": "炼气", "t3": "金丹"}, "fc": {"": ["o3", "o4"]}}}, "expectVersions": {"card:k1": [{"at": null, "asOf": null, "order": "先前", "name": "初始", "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。", "fields": "阵营：正派；境界：炼气；标签：甲、乙"}, {"at": "t3", "asOf": "t3", "order": "此刻", "name": "青绫抵司", "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。", "fields": "阵营：正派；境界：金丹；标签：甲、乙"}], "card:k5": [{"at": "t3", "asOf": null, "order": "", "name": "", "text": "北衙录事。名册第三十七行的墨点出自他手。"}]}}
 }

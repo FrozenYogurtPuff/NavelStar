@@ -970,6 +970,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/card-categories/{category_id}/fields-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Card Category Fields Impact
+         * @description 把这个分类的字段表换成 `fields`，会清掉几张卡上的值（只算，不写）。删字段 / 删选项的确认框用。
+         */
+        post: operations["post_card_category_fields_impact_card_categories__category_id__fields_impact_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/card-categories/order": {
         parameters: {
             query?: never;
@@ -1015,6 +1035,23 @@ export interface paths {
         get?: never;
         /** Put Card Text */
         put: operations["put_card_text_cards__kind___card_id__text_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cards/{kind}/{card_id}/field-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Card Field Values */
+        put: operations["put_card_field_values_cards__kind___card_id__field_values_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2128,6 +2165,16 @@ export interface components {
             template: string;
             /** Position */
             position: number;
+            /**
+             * Description
+             * @description 分类描述：这一类卡记什么、怎么写（C2）；空串 = 没写。
+             */
+            description: string;
+            /**
+             * Fields
+             * @description 这一类卡的字段表（C2），有先后。
+             */
+            fields: components["schemas"]["FieldDef"][];
         };
         /** CardCategoryCreate */
         CardCategoryCreate: {
@@ -2143,6 +2190,10 @@ export interface components {
              * @default
              */
             template: string;
+            /** Description */
+            description?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["FieldDefBody"][] | null;
         };
         /** CardCategoryCreated */
         CardCategoryCreated: {
@@ -2161,6 +2212,26 @@ export interface components {
              */
             cleared: number;
         };
+        /** CardCategoryFieldsBody */
+        CardCategoryFieldsBody: {
+            /** Fields */
+            fields: components["schemas"]["FieldDefBody"][];
+        };
+        /**
+         * CardCategoryFieldsImpact
+         * @description 把分类的字段表换成给的那一份，会清掉哪些值（确认框用）。只列有值的字段 / 选项。
+         */
+        CardCategoryFieldsImpact: {
+            /**
+             * Cards
+             * @description 会被清掉值的卡一共几张（连各时间点的历史一起算，同一张卡几格都要清只算一张）。
+             */
+            cards: number;
+            /** Fields */
+            fields: components["schemas"]["FieldImpactField"][];
+            /** Options */
+            options: components["schemas"]["FieldImpactOption"][];
+        };
         /** CardCategoryOrder */
         CardCategoryOrder: {
             /**
@@ -2177,6 +2248,12 @@ export interface components {
             name?: string | null;
             /** Template */
             template?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["FieldDefBody"][] | null;
+            /** Dropvalues */
+            dropValues?: boolean | null;
         };
         /** CardExistenceImpact */
         CardExistenceImpact: {
@@ -2192,6 +2269,20 @@ export interface components {
             existsFrom?: string | null;
             /** Existsuntil */
             existsUntil?: string | null;
+        };
+        /**
+         * CardFieldValuesBody
+         * @description 从某一刻起改卡上的几格（C2）：`timePointId` 空 = 最初那一份；`unset` 撤掉那一刻自己的几格（回到接着用前面的值）。
+         */
+        CardFieldValuesBody: {
+            /** Timepointid */
+            timePointId?: string | null;
+            /** Values */
+            values: {
+                [key: string]: string | string[] | null;
+            };
+            /** Unset */
+            unset?: string[] | null;
         };
         /** CardTextBody */
         CardTextBody: {
@@ -2532,6 +2623,15 @@ export interface components {
             existsFrom: string | null;
             /** Existsuntil */
             existsUntil: string | null;
+            /**
+             * Fieldvalues
+             * @description 卡上的字段值（C2）：字段 id → {时间点 id → 值}，空串键是「最初那一份」。按某一刻读，每个字段各自取那一刻之前（含）最近的一次。
+             */
+            fieldValues: {
+                [key: string]: {
+                    [key: string]: string | string[] | null;
+                };
+            };
             /** Id */
             id: string;
             /** Title */
@@ -2560,6 +2660,10 @@ export interface components {
              * @default
              */
             description: string;
+            /** Fieldvalues */
+            fieldValues?: {
+                [key: string]: string | string[] | null;
+            } | null;
         };
         /** ConceptDeleteImpact */
         ConceptDeleteImpact: {
@@ -2615,6 +2719,77 @@ export interface components {
         EmbeddingSettingsBody: {
             /** Model */
             model?: string | null;
+        };
+        /**
+         * FieldDef
+         * @description 模板里的一个字段（设定卡分类、故事线共用）。值按 `id` 存，改名不动值；任意值字段 `options` 恒为空表。
+         */
+        FieldDef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "text" | "single" | "multi";
+            /** Options */
+            options: components["schemas"]["FieldOption"][];
+        };
+        /**
+         * FieldDefBody
+         * @description 模板里的一个字段（C2）：id 前端发（ULID），值按它存；任意值字段 `options` 给空表。别的规矩（名字不空不重、选项文字不重）在
+         *     `field_templates.normalize_template` 里判，不合 422。
+         */
+        FieldDefBody: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "text" | "single" | "multi";
+            /** Options */
+            options: components["schemas"]["FieldOptionBody"][];
+        };
+        /** FieldImpactField */
+        FieldImpactField: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Cards */
+            cards: number;
+        };
+        /** FieldImpactOption */
+        FieldImpactOption: {
+            /** Fieldid */
+            fieldId: string;
+            /** Fieldname */
+            fieldName: string;
+            /** Optionid */
+            optionId: string;
+            /** Label */
+            label: string;
+            /** Cards */
+            cards: number;
+        };
+        /** FieldOption */
+        FieldOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** FieldOptionBody */
+        FieldOptionBody: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3395,6 +3570,15 @@ export interface components {
             existsFrom: string | null;
             /** Existsuntil */
             existsUntil: string | null;
+            /**
+             * Fieldvalues
+             * @description 卡上的字段值（C2）：字段 id → {时间点 id → 值}，空串键是「最初那一份」。按某一刻读，每个字段各自取那一刻之前（含）最近的一次。
+             */
+            fieldValues: {
+                [key: string]: {
+                    [key: string]: string | string[] | null;
+                };
+            };
             /** Id */
             id: string;
             /** Aid */
@@ -3444,6 +3628,10 @@ export interface components {
              * @default
              */
             description: string;
+            /** Fieldvalues */
+            fieldValues?: {
+                [key: string]: string | string[] | null;
+            } | null;
         };
         /** RelationDeletionResponse */
         RelationDeletionResponse: {
@@ -3516,6 +3704,25 @@ export interface components {
             /** Existsuntil */
             existsUntil?: string | null;
         };
+        /** RestoredFieldValue */
+        RestoredFieldValue: {
+            /** Cardid */
+            cardId: string;
+            /**
+             * Cardkind
+             * @enum {string}
+             */
+            cardKind: "concept" | "relation";
+            /** Fieldid */
+            fieldId: string;
+            /**
+             * Timepointid
+             * @description 空串 = 最初那一份。
+             */
+            timePointId: string;
+            /** Value */
+            value: string | string[] | null;
+        };
         /** RestoredRows */
         RestoredRows: {
             /** Timenodes */
@@ -3536,6 +3743,8 @@ export interface components {
             timeLinks: components["schemas"]["RestoredTimeLink"][];
             /** Existence */
             existence: components["schemas"]["RestoredExistence"][];
+            /** Fieldvalues */
+            fieldValues: components["schemas"]["RestoredFieldValue"][];
         };
         /** RestoredSnapshot */
         RestoredSnapshot: {
@@ -6286,6 +6495,43 @@ export interface operations {
             };
         };
     };
+    post_card_category_fields_impact_card_categories__category_id__fields_impact_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardCategoryFieldsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardCategoryFieldsImpact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     put_card_category_order_card_categories_order_put: {
         parameters: {
             query?: {
@@ -6406,6 +6652,44 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CardTextBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_card_field_values_cards__kind___card_id__field_values_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: "concept" | "relation";
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardFieldValuesBody"];
             };
         };
         responses: {

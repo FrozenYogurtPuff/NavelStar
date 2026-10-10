@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from . import card_categories
+from . import card_categories, field_templates
 from .aggregate import aggregate_assembler, cascade_registry
 from .manuscript import DuplicateIdError
 from .projection import standing_at
@@ -125,6 +125,7 @@ def create_concept(package_path: str | Path, data: dict[str, Any]) -> dict[str, 
             (card_id, data["title"], card_type, data.get("description", "")),
         )
         card_categories.ensure(conn, "concept", card_type)
+        _write_field_values(conn, "concept", card_id, card_type, None, data.get("fieldValues") or {}, [])
         revision = _bump_revision(conn)
     return {"revision": revision}
 
@@ -154,6 +155,7 @@ def create_relation(package_path: str | Path, data: dict[str, Any]) -> dict[str,
             ),
         )
         card_categories.ensure(conn, "relation", card_type)
+        _write_field_values(conn, "relation", card_id, card_type, None, data.get("fieldValues") or {}, [])
         revision = _bump_revision(conn)
     return {"revision": revision}
 
@@ -215,8 +217,10 @@ def _update_card_fields(
             (*values, card_id),
         )
         if "type" in changes and changes["type"] != old_type:
-            # 换分类：新名字不在清单里就加；旧分类因此再没有卡、又没写模板，就从清单拿掉（同一个事务）。
+            # 换分类：新名字不在清单里就加；旧分类因此再没有卡、又没写模板，就从清单拿掉（同一个事务）。字段值先按旧分类的字段表
+            # 搬（prune 可能把旧分类拿掉，但它有字段就不会被拿掉）。
             card_categories.ensure(conn, kind, changes["type"])
+            carry_field_values(conn, kind, card_id, old_type, changes["type"])
             card_categories.prune(conn, kind, old_type)
         revision = _bump_revision(conn)
     return {"revision": revision}
@@ -247,6 +251,103 @@ def write_card_text(
             )
         revision = _bump_revision(conn)
     return {"revision": revision}
+
+
+# ---------------------------------------------------------------------------
+# 卡上的字段值（C2，作者 10-10）：随时间变，同描述快照
+# ---------------------------------------------------------------------------
+
+
+def _set_field_value(conn: sqlite3.Connection, kind: CardKind, card_id: str, field_id: str, time_key: str, value: Any) -> None:
+    """写一格：最初那一份写空值就是删掉那一行（没填）；某个时间点写空值要留一行（「从这一刻起清掉」，不然会接着用前面的值）。"""
+    key = (card_id, kind, field_id, time_key)
+    if time_key == "" and field_templates.is_empty(value):
+        conn.execute("DELETE FROM card_field_value WHERE card_id=? AND card_kind=? AND field_id=? AND time_point_id=?", key)
+        return
+    conn.execute(
+        """
+        INSERT INTO card_field_value(card_id,card_kind,field_id,time_point_id,value_json) VALUES(?,?,?,?,?)
+        ON CONFLICT(card_id,card_kind,field_id,time_point_id) DO UPDATE SET value_json=excluded.value_json
+        """,
+        (*key, json.dumps(value, ensure_ascii=False)),
+    )
+
+
+def _write_field_values(
+    conn: sqlite3.Connection, kind: CardKind, card_id: str, card_type: str, time_point_id: str | None,
+    values: dict[str, Any], unset: list[str],
+) -> None:
+    """按卡**现在的分类**的字段表校验 `values`（字段 id → 值）再写进 `time_point_id` 那一刻（None = 最初那一份）；`unset` 里的字段删掉
+    那一刻自己的一行（回到接着用前面的值）。"""
+    if not values and not unset:
+        return
+    if time_point_id is not None:
+        _require_time_point(conn, time_point_id)
+    fields = card_categories.fields_of(conn, kind, card_type)
+    try:
+        normalized = field_templates.normalize_values(fields, values)
+    except field_templates.FieldValueError as exc:
+        raise CardConstraintError(str(exc)) from exc
+    time_key = time_point_id or ""
+    for field_id in unset:
+        if field_id in normalized:
+            raise CardConstraintError("a field cannot be both written and unset")
+        conn.execute(
+            "DELETE FROM card_field_value WHERE card_id=? AND card_kind=? AND field_id=? AND time_point_id=?",
+            (card_id, kind, field_id, time_key),
+        )
+    for field_id, value in normalized.items():
+        _set_field_value(conn, kind, card_id, field_id, time_key, value)
+
+
+def write_card_field_values(
+    package_path: str | Path, kind: CardKind, card_id: str, *, time_point_id: str | None,
+    values: dict[str, Any], unset: list[str] | None = None,
+) -> dict[str, int]:
+    """`PUT /cards/{kind}/{id}/field-values`：从 `time_point_id` 那一刻起改几格（None = 最初那一份），`unset` 撤掉那一刻自己的几格。"""
+    if not values and not unset:
+        raise CardConstraintError("field value update is empty")
+    with _write_package(package_path) as conn:
+        _require_card(conn, kind, card_id)
+        card_type = card_categories.card_types(conn, kind, [card_id])[0]
+        _write_field_values(conn, kind, card_id, card_type, time_point_id, values, list(unset or []))
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
+def _carried_value(old_field: dict[str, Any], new_field: dict[str, Any], value: Any) -> Any:
+    """同名同类型的字段之间搬一个值：单选 / 多选按选项文字（空白折叠）换成新字段的选项 id；对不上的单选成空、多选丢掉那一项。"""
+    if old_field["type"] == "text":
+        return value
+    labels = {str(option["id"]): field_templates.fold(str(option["label"])) for option in old_field.get("options", [])}
+    targets = {field_templates.fold(str(option["label"])): str(option["id"]) for option in new_field.get("options", [])}
+    if old_field["type"] == "single":
+        return targets.get(labels.get(value, "")) if isinstance(value, str) else None
+    chosen = {targets[labels[item]] for item in value if item in labels and labels[item] in targets} if isinstance(value, list) else set()
+    return [str(option["id"]) for option in new_field.get("options", []) if str(option["id"]) in chosen]
+
+
+def carry_field_values(conn: sqlite3.Connection, kind: CardKind, card_id: str, old_type: str, new_type: str) -> None:
+    """换分类时搬字段值（spec「二、换分类」）：新分类里**同名（空白折叠）且同类型**的字段，旧字段在各个时间点的值抄过去（新字段原有的
+    那几行先删）。旧字段的值**一行都不删**：不在新分类里的那几格留着、不显示，换回原分类又出现（换回去也是走这一条，把这边改过的
+    搬回去）。"""
+    old_fields = card_categories.fields_of(conn, kind, old_type)
+    new_fields = card_categories.fields_of(conn, kind, new_type)
+    new_by_name = {field_templates.fold(str(field["name"])): field for field in new_fields}
+    for old_field in old_fields:
+        new_field = new_by_name.get(field_templates.fold(str(old_field["name"])))
+        if new_field is None or new_field["type"] != old_field["type"] or new_field["id"] == old_field["id"]:
+            continue
+        rows = conn.execute(
+            "SELECT time_point_id, value_json FROM card_field_value WHERE card_id=? AND card_kind=? AND field_id=?",
+            (card_id, kind, str(old_field["id"])),
+        ).fetchall()
+        conn.execute(
+            "DELETE FROM card_field_value WHERE card_id=? AND card_kind=? AND field_id=?", (card_id, kind, str(new_field["id"]))
+        )
+        for row in rows:
+            value = _carried_value(old_field, new_field, json.loads(row["value_json"]))
+            _set_field_value(conn, kind, card_id, str(new_field["id"]), str(row["time_point_id"]), value)
 
 
 def delete_card_snapshot(
@@ -355,6 +456,10 @@ def delete_card(
             f"DELETE FROM card_snapshot WHERE card_kind IN ('concept','relation') AND card_id IN ({marks})",
             snapshot_ids,
         )
+        conn.execute(
+            f"DELETE FROM card_field_value WHERE card_kind IN ('concept','relation') AND card_id IN ({marks})",
+            snapshot_ids,
+        )
         conn.execute(f"DELETE FROM {_table(kind)} WHERE id=?", (card_id,))
         for doomed_kind, name in doomed_types:
             card_categories.prune(conn, doomed_kind, name)
@@ -371,6 +476,19 @@ def delete_card(
     return result
 
 
+def _load_field_values(conn: sqlite3.Connection) -> dict[tuple[str, str], dict[str, dict[str, Any]]]:
+    """每张卡的 `fieldValues`：`{字段 id: {时间点 id 或 "": 值}}`（`""` = 最初那一份）。没写过的卡不在里面。"""
+    values: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for row in conn.execute(
+        "SELECT card_id,card_kind,field_id,time_point_id,value_json FROM card_field_value "
+        "ORDER BY card_kind,card_id,field_id,time_point_id"
+    ):
+        values.setdefault((row["card_kind"], row["card_id"]), {}).setdefault(row["field_id"], {})[
+            row["time_point_id"]
+        ] = json.loads(row["value_json"])
+    return values
+
+
 def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
     snapshots: dict[tuple[str, str], dict[str, str]] = {}
     for row in conn.execute(
@@ -379,6 +497,7 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
         snapshots.setdefault((row["card_kind"], row["card_id"]), {})[row["time_point_id"]] = row[
             "text"
         ]
+    field_values = _load_field_values(conn)
     concepts = [
         {
             "id": row["id"],
@@ -387,6 +506,7 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "description": row["description"],
             "aliases": json.loads(row["aliases_json"]),
             "snapshots": snapshots.get(("concept", row["id"]), {}),
+            "fieldValues": field_values.get(("concept", row["id"]), {}),
             "existsFrom": row["exists_from"],
             "existsUntil": row["exists_until"],
         }
@@ -405,6 +525,7 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "description": row["description"],
             "aliases": json.loads(row["aliases_json"]),
             "snapshots": snapshots.get(("relation", row["id"]), {}),
+            "fieldValues": field_values.get(("relation", row["id"]), {}),
             "existsFrom": row["exists_from"],
             "existsUntil": row["exists_until"],
         }
@@ -436,6 +557,11 @@ def card_ids_referencing_time_nodes(
           AND ((s.card_kind='concept' AND EXISTS (SELECT 1 FROM concept c WHERE c.id=s.card_id))
             OR (s.card_kind='relation' AND EXISTS (SELECT 1 FROM relation r WHERE r.id=s.card_id)))
         UNION
+        SELECT v.card_kind || ':' || v.card_id AS card_key FROM card_field_value v
+        WHERE v.time_point_id IN ({marks})
+          AND ((v.card_kind='concept' AND EXISTS (SELECT 1 FROM concept c WHERE c.id=v.card_id))
+            OR (v.card_kind='relation' AND EXISTS (SELECT 1 FROM relation r WHERE r.id=v.card_id)))
+        UNION
         SELECT 'concept:' || id FROM concept
         WHERE exists_from IN ({marks}) OR exists_until IN ({marks})
         UNION
@@ -444,6 +570,7 @@ def card_ids_referencing_time_nodes(
         ORDER BY card_key
         """,
         [
+            *time_node_ids,
             *time_node_ids,
             *time_node_ids,
             *time_node_ids,
@@ -458,6 +585,11 @@ def _clear_card_snapshots(conn: sqlite3.Connection, time_node_id: str) -> None:
     conn.execute("DELETE FROM card_snapshot WHERE time_point_id=?", (time_node_id,))
 
 
+def _clear_card_field_values(conn: sqlite3.Connection, time_node_id: str) -> None:
+    """删时间点：卡上在那一刻写的字段值一起删（同描述快照）。最初那一份的键是空串，不会撞上时间点 id。"""
+    conn.execute("DELETE FROM card_field_value WHERE time_point_id=?", (time_node_id,))
+
+
 def _clear_card_existence_bounds(conn: sqlite3.Connection, time_node_id: str) -> None:
     for table in ("concept", "relation"):
         conn.execute(f"UPDATE {table} SET exists_from=NULL WHERE exists_from=?", (time_node_id,))
@@ -465,5 +597,5 @@ def _clear_card_existence_bounds(conn: sqlite3.Connection, time_node_id: str) ->
 
 
 aggregate_assembler.register(_load_cards)
-for _action in (_clear_card_snapshots, _clear_card_existence_bounds):
+for _action in (_clear_card_snapshots, _clear_card_field_values, _clear_card_existence_bounds):
     cascade_registry.register(_action)

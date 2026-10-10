@@ -12,12 +12,14 @@
 """
 from __future__ import annotations
 
+import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+from . import field_templates
 from .aggregate import aggregate_assembler
 from .storage import NotFoundError, PackageError, new_ulid, open_package
 
@@ -34,6 +36,14 @@ class CategoryConstraintError(PackageError):
 
 class CategoryConflictError(PackageError):
     """同一类里已经有这个名字的分类。"""
+
+
+class FieldValuesWouldDropError(PackageError):
+    """改字段表要删掉有值的字段 / 选项，但没带 `dropValues: true`（作者没确认）。`impact` 是确认框要的那几个数。"""
+
+    def __init__(self, impact: dict[str, Any]) -> None:
+        super().__init__("removing these fields or options would clear values on cards; confirm with dropValues")
+        self.impact = impact
 
 
 def _kind(kind: str) -> CardKind:
@@ -77,11 +87,12 @@ def ensure(conn: sqlite3.Connection, kind: CardKind, name: str) -> None:
 
 
 def prune(conn: sqlite3.Connection, kind: CardKind, name: str) -> None:
-    """`name` 这个分类在这一类里刚刚少了一张卡：再没有卡、且模板为空，就从清单拿掉。有模板的留着。"""
+    """`name` 这个分类在这一类里刚刚少了一张卡：再没有卡、且模板为空，就从清单拿掉。有模板的留着；有描述、有字段的也留着（C2）。"""
     if not name:
         return
-    row = conn.execute("SELECT id, template FROM card_category WHERE kind=? AND name=?", (kind, name)).fetchone()
-    if row is None or row["template"] != "":
+    row = conn.execute("SELECT id, template, description, fields FROM card_category WHERE kind=? AND name=?", (kind, name)).fetchone()
+    # 作者在上面写过东西的（模板、描述、字段，C2 起后两样）都留着——同「有模板的留着」。
+    if row is None or row["template"] != "" or row["description"] != "" or field_templates.loads(row["fields"]):
         return
     if conn.execute(f"SELECT 1 FROM {kind} WHERE type=? LIMIT 1", (name,)).fetchone() is not None:
         return
@@ -120,6 +131,14 @@ def template_of(conn: sqlite3.Connection, kind: CardKind, name: str) -> str:
     return "" if row is None else str(row["template"])
 
 
+def fields_of(conn: sqlite3.Connection, kind: CardKind, name: str) -> list[dict[str, Any]]:
+    """这一类里叫 `name` 的分类的字段表；未分类、没有这个分类、没写字段都是空表。"""
+    if not name:
+        return []
+    row = conn.execute("SELECT fields FROM card_category WHERE kind=? AND name=?", (kind, name)).fetchone()
+    return [] if row is None else field_templates.loads(row["fields"])
+
+
 def templated_on_create(template: str, description: str) -> str:
     """新建卡：分类有模板、正文空，正文 = 模板。"""
     return template if description == "" and template else description
@@ -142,9 +161,12 @@ def templated_on_retype(old_template: str, new_template: str, description: str) 
 def _rows(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """完整清单：概念那一串在前、关系那一串在后，各按作者排的先后。"""
     return [
-        {"id": row["id"], "kind": row["kind"], "name": row["name"], "template": row["template"], "position": row["position"]}
+        {
+            "id": row["id"], "kind": row["kind"], "name": row["name"], "template": row["template"], "position": row["position"],
+            "description": row["description"], "fields": field_templates.loads(row["fields"]),
+        }
         for row in conn.execute(
-            "SELECT id, kind, name, template, position FROM card_category "
+            "SELECT id, kind, name, template, position, description, fields FROM card_category "
             "ORDER BY CASE kind WHEN 'concept' THEN 0 ELSE 1 END, position, id"
         )
     ]
@@ -190,39 +212,134 @@ def _bump_revision(conn: sqlite3.Connection) -> int:
 
 
 def _require_category(conn: sqlite3.Connection, category_id: str) -> sqlite3.Row:
-    row = conn.execute("SELECT id, kind, name, template FROM card_category WHERE id=?", (category_id,)).fetchone()
+    row = conn.execute("SELECT id, kind, name, template, description, fields FROM card_category WHERE id=?", (category_id,)).fetchone()
     if row is None:
         raise NotFoundError("no such card category")
     return row
 
 
-def create_category(package_path: str | Path, kind: str, name: str, template: str = "") -> dict[str, Any]:
-    """作者手动建一个分类（往往先写好模板、还没有卡）。没卡也没模板的照样建、留着（作者自己建的）。"""
+def create_category(
+    package_path: str | Path, kind: str, name: str, template: str = "", description: str = "",
+    fields: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """作者手动建一个分类（往往先写好模板、还没有卡）。没卡也没模板的照样建、留着（作者自己建的）。可以一并带描述、字段表（C2）。"""
     card_kind = _kind(kind)
     _require_name(name)
+    normalized = field_templates.normalize_template(list(fields or []))
     with _write_package(package_path) as conn:
         if conn.execute("SELECT 1 FROM card_category WHERE kind=? AND name=?", (card_kind, name)).fetchone() is not None:
             raise CategoryConflictError("category already exists")
         category_id = new_ulid()
+        _require_fresh_field_ids(conn, category_id, [str(field["id"]) for field in normalized])
         position = int(conn.execute(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM card_category WHERE kind=?", (card_kind,)
         ).fetchone()[0])
         conn.execute(
-            "INSERT INTO card_category(id, kind, name, template, position) VALUES(?,?,?,?,?)",
-            (category_id, card_kind, name, template, position),
+            "INSERT INTO card_category(id, kind, name, template, position, description, fields) VALUES(?,?,?,?,?,?,?)",
+            (category_id, card_kind, name, template, position, description, field_templates.dumps(normalized)),
         )
         revision = _bump_revision(conn)
     return {"revision": revision, "id": category_id}
 
 
+# ---------------------------------------------------------------------------
+# 字段表（C2）：改模板不悄悄丢值
+# ---------------------------------------------------------------------------
+
+
+def _require_fresh_field_ids(conn: sqlite3.Connection, category_id: str, field_ids: list[str]) -> None:
+    """新加进这个分类的字段 id 不许在别的分类里用着、也不许在卡上已经有值（删掉的分类留下的）：值按字段 id 存，撞了就会读到别人的值。"""
+    for row in conn.execute("SELECT id, fields FROM card_category WHERE id<>?", (category_id,)):
+        if {str(field["id"]) for field in field_templates.loads(row["fields"])} & set(field_ids):
+            raise field_templates.FieldTemplateError("field id is already used by another category")
+    for field_id in field_ids:
+        if conn.execute("SELECT 1 FROM card_field_value WHERE field_id=? LIMIT 1", (field_id,)).fetchone() is not None:
+            raise field_templates.FieldTemplateError("field id already holds values")
+
+
+def _card_keys_with_value(conn: sqlite3.Connection, field_id: str, option_id: str | None = None) -> set[tuple[str, str]]:
+    """有这个字段（`option_id` 给了：值里有这个选项）的**非空**值的卡，连各时间点的历史一起算。"""
+    keys: set[tuple[str, str]] = set()
+    for row in conn.execute("SELECT card_id, card_kind, value_json FROM card_field_value WHERE field_id=?", (field_id,)):
+        value = json.loads(row["value_json"])
+        if option_id is None:
+            hit = not field_templates.is_empty(value)
+        else:
+            hit = value == option_id or (isinstance(value, list) and option_id in value)
+        if hit:
+            keys.add((str(row["card_kind"]), str(row["card_id"])))
+    return keys
+
+
+def _fields_impact(conn: sqlite3.Connection, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> dict[str, Any]:
+    removed_fields, removed_options = field_templates.removal(old, new)
+    every: set[tuple[str, str]] = set()
+    fields = []
+    for field in removed_fields:
+        keys = _card_keys_with_value(conn, str(field["id"]))
+        every |= keys
+        if keys:
+            fields.append({"id": field["id"], "name": field["name"], "cards": len(keys)})
+    options = []
+    for field, option in removed_options:
+        keys = _card_keys_with_value(conn, str(field["id"]), str(option["id"]))
+        every |= keys
+        if keys:
+            options.append({"fieldId": field["id"], "fieldName": field["name"], "optionId": option["id"], "label": option["label"], "cards": len(keys)})
+    return {"cards": len(every), "fields": fields, "options": options}
+
+
+def fields_impact(package_path: str | Path, category_id: str, fields: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """`POST /card-categories/{id}/fields-impact`：把这个分类的字段表换成 `fields`，会清掉几张卡上的值（确认框说
+    「N 张卡上有这一格的值，删掉会一起清掉」用）。`cards` 是总张数（同一张卡几格都要清只算一张），`fields` / `options` 逐个列
+    有值的那几个。字段表本身不合规矩照样 422（同真去改）。"""
+    normalized = field_templates.normalize_template(list(fields))
+    with open_package(package_path) as conn:
+        row = _require_category(conn, category_id)
+        old = field_templates.loads(row["fields"])
+        field_templates.require_same_types(old, normalized)
+        return _fields_impact(conn, old, normalized)
+
+
+def _drop_values(conn: sqlite3.Connection, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
+    """删掉的字段：它在所有卡上、所有时间点的值一起删。删掉的选项：单选那一行删；多选从值里去掉那一项，去空了的那一行也删。"""
+    removed_fields, removed_options = field_templates.removal(old, new)
+    for field in removed_fields:
+        conn.execute("DELETE FROM card_field_value WHERE field_id=?", (str(field["id"]),))
+    for field, option in removed_options:
+        field_id, option_id = str(field["id"]), str(option["id"])
+        rows = conn.execute(
+            "SELECT card_id, card_kind, time_point_id, value_json FROM card_field_value WHERE field_id=?", (field_id,)
+        ).fetchall()
+        for row in rows:
+            value = json.loads(row["value_json"])
+            key = (row["card_id"], row["card_kind"], field_id, row["time_point_id"])
+            if value == option_id or (isinstance(value, list) and value == [option_id]):
+                conn.execute(
+                    "DELETE FROM card_field_value WHERE card_id=? AND card_kind=? AND field_id=? AND time_point_id=?", key
+                )
+            elif isinstance(value, list) and option_id in value:
+                conn.execute(
+                    "UPDATE card_field_value SET value_json=? WHERE card_id=? AND card_kind=? AND field_id=? AND time_point_id=?",
+                    (json.dumps([item for item in value if item != option_id], ensure_ascii=False), *key),
+                )
+
+
 def update_category(package_path: str | Path, category_id: str, changes: dict[str, Any]) -> dict[str, int]:
-    """改名、改模板。**改名一起改**：同一类里分类名是旧名的卡全改成新名（另一类同名的卡不动），同一个事务。"""
+    """改名、改模板、改描述、改字段表。**改名一起改**：同一类里分类名是旧名的卡全改成新名（另一类同名的卡不动），同一个事务。
+
+    字段表整份换（C2）：同一个字段（同 id）改名、改选项文字，值不动（值按 id 存）；不许换类型（422）；删掉的字段 / 选项在卡上有值
+    （连各时间点的历史），没带 `dropValues: true` 回 409（`FieldValuesWouldDropError`，带着确认框要的数），带了就在同一个事务里
+    一起清掉（`_drop_values`）。
+    """
+    drop_values = bool(changes.pop("dropValues", False))
     changes = {key: value for key, value in changes.items() if value is not None}
     if not changes:
         raise CategoryConstraintError("category update is empty")
     name = changes.get("name")
     if name is not None:
         _require_name(name)
+    new_fields = field_templates.normalize_template(changes["fields"]) if "fields" in changes else None
     with _write_package(package_path) as conn:
         row = _require_category(conn, category_id)
         kind = _kind(str(row["kind"]))
@@ -237,6 +354,18 @@ def update_category(package_path: str | Path, category_id: str, changes: dict[st
             conn.execute("UPDATE card_category SET name=? WHERE id=?", (name, category_id))
         if changes.get("template") is not None:
             conn.execute("UPDATE card_category SET template=? WHERE id=?", (changes["template"], category_id))
+        if changes.get("description") is not None:
+            conn.execute("UPDATE card_category SET description=? WHERE id=?", (changes["description"], category_id))
+        if new_fields is not None:
+            old_fields = field_templates.loads(row["fields"])
+            field_templates.require_same_types(old_fields, new_fields)
+            old_ids = {str(field["id"]) for field in old_fields}
+            _require_fresh_field_ids(conn, category_id, [str(field["id"]) for field in new_fields if str(field["id"]) not in old_ids])
+            impact = _fields_impact(conn, old_fields, new_fields)
+            if impact["cards"] and not drop_values:
+                raise FieldValuesWouldDropError(impact)
+            _drop_values(conn, old_fields, new_fields)
+            conn.execute("UPDATE card_category SET fields=? WHERE id=?", (field_templates.dumps(new_fields), category_id))
         revision = _bump_revision(conn)
     return {"revision": revision}
 
