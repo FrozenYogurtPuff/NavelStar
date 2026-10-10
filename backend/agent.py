@@ -507,7 +507,7 @@ def read_timeline_tool(
     ctx: RunContext[AgentDeps],
     at: Annotated[str | None, Field(description='不填：列出整条时间轴（各时间点，以及挂在上面的章、计划节点、设定卡变化）。填时间点 id、"now"（此刻）或 "origin"（故事开始之前）：只看那一刻在场的设定卡和挂在那一刻的计划节点、章。')] = None,
 ) -> dict[str, Any]:
-    """读故事内部的时间轴。没有此刻时，"now" 等同 "origin"。这条对话里刚提议、还没采纳的新时间点也按次序摆在里面，标着待定。"""
+    """读故事内部的时间轴。没有此刻时，"now" 等同 "origin"。这条对话里刚提议、还没采纳的新时间点也按次序摆在里面，标着待定；提议要删、还没采纳的标着待删除（pending_removal）。"""
     at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"at": at}
     return ctx.deps.call(
@@ -662,9 +662,9 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
     }),
     "propose_time_point": ("时刻", {
         "add": "要填 title；不给 id；parent_id、after_id 定落点，after_id 为空排在最前；parent_id 只能填分组；after_id 可以填这条对话里刚提议、还没采纳的同一层的新时间点，一轮里能排出一串；description 可选",
-        "move": "要填 id；parent_id、after_id 定落点",
-        "edit": "要填 id，title、description 至少给一个",
-        "remove": "要填 id",
+        "move": "要填 id；parent_id 只能填分组，不填放最上层；after_id 填挪过去那一层里排在前面的那一个，为空排在最前；分组连同里面的一起挪，不能挪进它自己里面；挪完要和现在不一样",
+        "edit": "要填 id，title、description 至少给一个，改完要和现在不一样",
+        "remove": "要填 id；删分组连同里面的一起删",
     }),
     "propose_card": ("卡片", {
         "add": "要填 title；card_type 是分类，可空，空着就是未分类，先用 list_card_categories 看有哪些、沿用已有的名字；不给 id；description、exists_from、exists_until 可选，description 不填而分类有模板时照模板填；fields 可选，是这个分类的字段值",

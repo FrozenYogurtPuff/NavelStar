@@ -98,7 +98,8 @@ def _proposal_cases() -> dict[str, Proposal]:
         "card.add": lambda p, t, r, v: {"item": append_item(p, thread_id=t, round_id=r, kind="card.add", target={"kind": "concept", "id": f"k{v}"}, payload={"id": f"k{v}", "title": f"新人{v}", "type": "人物", "description": "", "exists_from": None, "exists_until": None}, rationale="r", base={})},
         "card.description": lambda p, t, r, v: propose_description_change(p, t, r, {"kind": "concept", "id": "k1"}, f"人物说明{v}", "r", at="origin"),
         "time.point.rename": lambda p, t, r, v: propose_time_point_rename(p, t, r, "t1", f"入司夜{v}", f"说明{v}", "r"),
-        "time.point.move": lambda p, t, r, v: propose_time_point_move(p, t, r, "t2", "sf2", "t1", "r"),
+        # ~~t2 挪到 sf2 里 t1 后面~~：它本来就在那儿，挪完没变，提议那一刻就拒（单子 fe-tp-validate）。
+        "time.point.move": lambda p, t, r, v: propose_time_point_move(p, t, r, "t2", "sf3", "t3", "r"),
         "time.point.remove": lambda p, t, r, v: propose_time_point_remove(p, t, r, "t2", "r"),
         "card.existence": lambda p, t, r, v: propose_card_existence(p, t, r, "k1", "t1", "t4" if v == 1 else "t5", "r"),
         "card.fields": lambda p, t, r, v: propose_card_type(p, t, r, "k5", f"嫌疑人{v}", "r"),

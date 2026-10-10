@@ -2748,7 +2748,8 @@ def test_t7_time_point_actions_keep_their_kinds(seeded: Path) -> None:
     time_id = work["timeNodes"][0]["id"]
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="tp", round_id="r1")
     added = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "add", id=None, parent_id=None, after_id=None, title="新时刻", description="说明", rationale="理由")
-    moved = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", id=time_id, parent_id="parent", after_id=None, title=None, description=None, rationale="理由")
+    # ~~parent_id="parent"~~：时间轴上没有这个分组，提议那一刻就拒（单子 fe-tp-validate）；挪到最上层 sf4 后面是真挪。
+    moved = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", id=time_id, parent_id=None, after_id="sf4", title=None, description=None, rationale="理由")
     edited = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id=time_id, parent_id=None, after_id=None, title="新名", description=None, rationale="理由")
     removed = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", id=time_id, parent_id=None, after_id=None, title=None, description=None, rationale="理由")
     assert [item["item"]["kind"] for item in (added, moved, edited, removed)] == ["time.point.add", "time.point.move", "time.point.rename", "time.point.remove"]

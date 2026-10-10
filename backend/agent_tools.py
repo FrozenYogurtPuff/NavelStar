@@ -260,6 +260,17 @@ def read_timeline(
         result: dict[str, Any] = {**_now(work, now_time_id), "found": True,
                                   "at": _time_shape(work, at_id)}
         point = next((node for node in nodes if node.get("id") == at_id), None)
+        removal = _removal_marks(nodes).get(str(at_id))
+        if point is not None and removal is not None:
+            result["at"].update({key: removal[key] for key in ("pending_removal", "removal_list_position")})
+            root = next((node for node in nodes if str(node.get("id")) == removal["removal_root"]), {})
+            number = removal["removal_list_position"]
+            result["message"] = (
+                f"这是清单第 {number} 条提议要删掉的时间点，作者还没采纳（待删除）：它现在还在时间轴上。"
+                if removal["removal_root"] == str(at_id) else
+                f"它所在的分组「{root.get('title', '')}」是清单第 {number} 条提议要删掉的（连同里面的一起删），作者还没采纳（待删除）："
+                "它现在还在时间轴上。"
+            )
         if point is not None and point.get("pending"):
             result["at"].update(_pending_marks(point))
             result["message"] = (f"这是清单第 {point.get('list_position')} 条提议的新时间点，作者还没采纳（待定）：设定卡的出场、退场和改版、计划节点的时间、"
@@ -273,6 +284,7 @@ def read_timeline(
             result[f"{name}_note"] = _bounded_note(total, len(selected))
         return result
     entries: list[dict[str, Any]] = []
+    removals = _removal_marks(nodes)
     for node in nodes:
         node_id = str(node["id"])
         shape = _time_shape(work, node_id) if node.get("kind") == "point" else None
@@ -284,6 +296,7 @@ def read_timeline(
             "parent_id": parent_id,
             "parent_title": parent.get("title", "") if parent is not None else None,
             "time": shape, "counts": _time_count(work, node_id), "items": items, **_pending_marks(node),
+            **{key: value for key, value in removals.get(node_id, {}).items() if key != "removal_root"},
         }
         counts = entry["counts"]
         item_totals = {
@@ -461,7 +474,10 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
             siblings.insert(next((index + 1 for index, n in enumerate(siblings) if n.get("id") == new_after), 0), time_node)
             time_node["parentId"] = new_parent
             for position, sibling in enumerate(siblings): sibling["position"] = position
-        else: time_node["removed"] = True
+        else:
+            # 待定的删除记下是清单第几条（单子 fe-tp-validate）：read_timeline 拿它标「待删除」，连同分组里面的（`_removal_marks`）。
+            time_node["removed"] = True
+            time_node["removal_list_position"] = int(item["position"]) + 1
         return work
     if kind == "story_line.add":
         # 待定的新故事线（C1 1.2 口径第 6 条）：摆进 `lines`、标着待定，挂在它上面的待定节点接着叠得上去。
@@ -1397,6 +1413,29 @@ NO_CHAPTERS_MESSAGE = (
 )
 
 
+def _removal_marks(nodes: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """叠加视图里有待定 `time.point.remove` 的时间点 / 分组，连同它底下的每一条：标「待删除」、是清单第几条提议删的（单子 fe-tp-validate，
+    CONTROL 10-10 更正定的形状）。~~只打一个没人读的 `removed`~~：read_timeline 照常列出来，读的人看不出它要没了。
+
+    按**读的那一刻**的树往上找最近的那一个待删除的（它自己或哪一层上级）：分组里面的跟着带那个分组的号，待定的挪动挪进去的也算。
+    不复用 `pending` / `list_position`：那两格说的是「待定的新添」。
+    """
+    by_id = {str(node.get("id")): node for node in nodes}
+    marks: dict[str, dict[str, Any]] = {}
+    for node in nodes:
+        at: Mapping[str, Any] | None = node
+        seen: set[str] = set()
+        while at is not None and str(at.get("id")) not in seen:
+            seen.add(str(at.get("id")))
+            if at.get("removed") is True:
+                marks[str(node.get("id"))] = {"pending_removal": True, "removal_list_position": at.get("removal_list_position"),
+                                              "removal_root": str(at.get("id"))}
+                break
+            parent = at.get("parentId", at.get("parent_id"))
+            at = by_id.get(str(parent)) if parent is not None else None
+    return marks
+
+
 def _pending_marks(row: Mapping[str, Any]) -> dict[str, Any]:
     """叠加视图里这条对话待定的那几样（`_merge_structural_into_work`）：标着待定、清单第几条；书里的什么都不加。"""
     return {"pending": True, "list_position": row.get("list_position")} if row.get("pending") else {}
@@ -2302,8 +2341,9 @@ class TimeLandings:
 
     def __init__(self, package: str, thread_id: str, work: Mapping[str, Any] | None = None) -> None:
         work = load_work(package) if work is None else work
+        self.book = _items(work, "timeNodes")
         self.spots: dict[str, _TimeSpot] = {}
-        for node in _items(work, "timeNodes"):
+        for node in self.book:
             self.spots[str(node.get("id"))] = _TimeSpot(
                 str(node.get("kind")), str(node.get("id")), str(node.get("title", "")), node.get("parentId", node.get("parent_id")),
             )
@@ -2395,6 +2435,50 @@ class TimeLandings:
         return (f"{slot} 填的「{spot_id}」：书里的时间轴上没有这个{wanted}，这条对话里也没有提议过它。先用 read_timeline 查"
                 "（kind 是 folder 的是分组；这条对话里刚提议、还没采纳的新时间点也查得到，标着待定）。")
 
+    def _subtree(self, root_id: str) -> set[str]:
+        """书里这个分组连同它里面一层层的（时间点自己就是它自己）。挪一个分组是连同里面的一起挪。"""
+        subtree, grown = {root_id}, True
+        while grown:
+            grown = False
+            for node in self.book:
+                node_id = str(node.get("id"))
+                if node.get("parentId", node.get("parent_id")) in subtree and node_id not in subtree:
+                    subtree.add(node_id)
+                    grown = True
+        return subtree
+
+    def _previous(self, node_id: str) -> str | None:
+        """书里同一层排在它前面的那一个（同 `proposal_base` 的 `time.point.move`）；它排最前就是 None。"""
+        node = self.spots[node_id]
+        siblings = _time_siblings([dict(item) for item in self.book], node.parent_id)
+        index = next(index for index, item in enumerate(siblings) if item.get("id") == node_id)
+        return str(siblings[index - 1].get("id")) if index > 0 else None
+
+    def check_move(self, node_id: str, parent_id: str | None, after_id: str | None) -> None:
+        """挪一个书里的时间点 / 分组（分组连同里面的）到 (parent_id, after_id) 成不成立（单子 fe-tp-validate）。落点只认书里的：
+        这一轮待定的新时间点在调用处先拦下（`_raise_if_pending`），走到这里的都不是待定的。"""
+        node = self.spots[node_id]
+        if parent_id is not None:
+            parent = self.spots.get(parent_id)
+            if parent is None or parent.kind != "folder":
+                raise InvalidTarget(self._problem("parent_id", parent_id))
+            if parent_id in self._subtree(node_id):
+                whose = "它自己" if parent_id == node_id else f"它里面的「{parent.title}」"
+                raise InvalidTarget(f"不能把分组「{node.title}」挪进{whose}里：分组连同里面的一起挪，上级不能是它自己或它里面的分组。")
+        if after_id is not None:
+            if after_id == node_id:
+                raise InvalidTarget(f"「{node.title}」不能排在它自己后面：after_id 填挪过去那一层里排在前面的那一个；排最前就不填。")
+            after = self.spots.get(after_id)
+            if after is None:
+                raise InvalidTarget(self._problem("after_id", after_id))
+            if after.parent_id != parent_id:
+                raise InvalidTarget(
+                    f"after_id 填的{after.label()}在{self._where(after.parent_id)}，「{node.title}」却要挪到{self._where(parent_id)}："
+                    "after_id 要填挪过去那一层里排在前面的那一个（时间点或分组）；排最前就不填。"
+                )
+        if (parent_id, after_id) == (node.parent_id, self._previous(node_id)):
+            raise InvalidTarget(f"「{node.title}」挪完和现在的位置一模一样，没有要改的。")
+
     def check(self, parent_id: str | None, after_id: str | None) -> None:
         """新时间点落在 (parent_id, after_id) 成不成立；不成立就说清是哪一格、它是什么（`InvalidTarget`）。"""
         if parent_id is not None:
@@ -2423,20 +2507,43 @@ def propose_time_point_add(package: str, thread_id: str, round_id: str, parent_i
     return result
 
 
+# 挪、改名、删**提之前就核**（单子 fe-tp-validate；规矩同计划节点那一段「提之前就核」：采纳不了的提议不许进清单）。~~照收不误~~：
+# 目标不在、落点不对、挪完没变、改完没变，模型拿到「已记入」，作者那边是一张点不动的卡。核的是书里现在的样子；指到这一轮刚提议的新时间点
+# 先说要等作者采纳（`_raise_if_pending`，单子 fe-tp-chain 口径第 2 条）。
+def _time_node_in_book(package: str, work: Mapping[str, Any], node_id: str) -> Mapping[str, Any]:
+    node = next((item for item in _items(work, "timeNodes") if item.get("id") == node_id), None)
+    if node is not None:
+        return node
+    _raise_if_pending(package, "time_point", node_id)
+    raise InvalidTarget(f"时间轴上没有这个时间点 / 分组：id 填的「{node_id}」，先用 read_timeline 查。")
+
+
 def propose_time_point_move(package: str, thread_id: str, round_id: str, id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
     # 挪的目标和落点只认书里：指到这一轮刚提议的新时间点，说清要等作者采纳（单子 fe-tp-chain 口径第 2 条）。
     _raise_if_pending(package, "time_point", id, parent_id, after_id)
+    work = load_work(package)
+    _time_node_in_book(package, work, id)
+    TimeLandings(package, thread_id, work).check_move(id, parent_id, after_id)
     return _append_structural(package, thread_id, round_id, "time.point.move", {"id": id}, {"parent_id": parent_id, "after_id": after_id}, rationale)
 
 
 def propose_time_point_rename(package: str, thread_id: str, round_id: str, id: str, title: str | None, description: str | None, rationale: str) -> dict[str, Any]:
+    """改名字或说明，记成 `time.point.rename`；名字去掉首尾空白（同计划节点的 set_title）。"""
     if title is None and description is None: raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
     _raise_if_pending(package, "time_point", id)
-    return _append_structural(package, thread_id, round_id, "time.point.rename", {"id": id}, {k: v for k, v in (("title", title), ("description", description)) if v is not None}, rationale)
+    node = _time_node_in_book(package, load_work(package), id)
+    what = "分组" if node.get("kind") == "folder" else "时间点"
+    cleaned = None if title is None else title.strip()
+    if cleaned == "":
+        raise InvalidTarget("名字不能是空的：title 写改完之后的整个名字；不改名就不填。")
+    if (cleaned is None or cleaned == node.get("title")) and (description is None or description == node.get("description", "")):
+        raise InvalidTarget(f"{what}「{node.get('title', '')}」改完和现在一样（名字、说明都已经是这样了），没有要改的。")
+    return _append_structural(package, thread_id, round_id, "time.point.rename", {"id": id}, {k: v for k, v in (("title", cleaned), ("description", description)) if v is not None}, rationale)
 
 
 def propose_time_point_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
     _raise_if_pending(package, "time_point", id)
+    _time_node_in_book(package, load_work(package), id)
     return _append_structural(package, thread_id, round_id, "time.point.remove", {"id": id}, {}, rationale)
 
 
