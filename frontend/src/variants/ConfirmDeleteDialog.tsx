@@ -16,12 +16,15 @@ export function ConfirmDeleteDialog({
   message,
   onCancel,
   onConfirm,
+  confirmLabel = "删除",
 }: {
   /** 读屏名（「删除文件夹」「删除笔记」）。 */
   title: string;
   message: string;
   onCancel: () => void;
   onConfirm: () => void;
+  /** 右下角那颗动手的按钮上的字；删有值的字段那一问用「删掉」（C2 spec 的说法），缺省「删除」。 */
+  confirmLabel?: string;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -87,7 +90,7 @@ export function ConfirmDeleteDialog({
             onClick={onConfirm}
             className="rounded-lg bg-[#9b4f45] px-4 py-2 text-[13px] text-white transition hover:bg-[#86433a]"
           >
-            删除
+            {confirmLabel}
           </button>
         </div>
       </div>

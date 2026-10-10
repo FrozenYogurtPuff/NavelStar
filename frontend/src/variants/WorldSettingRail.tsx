@@ -1,12 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import type { CardCategoryFieldsImpact } from "../api/writes";
 import { startAutoScroll } from "../dragAutoScroll";
 import { setAppearance, useWorldNowOnly } from "../appearance";
+import { fieldsLeftBehind, fieldsOfCategory, normalizeTemplate, templateProblem, valueDisplay } from "../fieldTemplates";
+import { ulid } from "../ids";
 import { conceptGhostsOf, liveFieldsOf, liveShadowOf, liveValueMarkOf, type LiveConceptGhost, type LiveFaint, type LiveRowMark } from "../liveShadow";
-import { conceptTitle, pointRank, project, relationLabel, relationsOf } from "../model";
+import { conceptTitle, fieldValuesAt, pointRank, project, relationLabel, relationsOf } from "../model";
 import { useSession, type CardCategoryChange, type CardKind } from "../session";
-import type { CardCategory, Concept, Relation, Work } from "../types";
+import type { CardCategory, Concept, FieldDef, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
+import { CardFieldValues, fieldLiveDiffs, fieldLiveKey } from "./CardFieldValues";
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { FieldTemplateEditor } from "./FieldTemplateEditor";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 
 /**
@@ -162,7 +168,17 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
         ? card.id === session.conceptId && session.settingView === "concept"
         : card.id === session.relationId && session.settingView === "relation";
     const label = titleOf(row);
-    const note = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title", "cardType", "value"]);
+    /*
+      字段值（C2，作者 10-10）：这张卡**在作者正看着的那一刻**（同「仅显示此刻」那个 `at`）每一格的值，摆在名字、分类标签后面；live 正画着
+      原地改这几格时，那几格「旧的划掉、新的绿」（`fieldLiveDiffs`）。画在这一行上的格子就不再另说「改动」。
+    */
+    const rowFields = fieldsOfCategory(currentWork.cardCategories, row.kind, card.type);
+    const rowValues = fieldValuesAt(currentWork, card, rowFields, at);
+    const rowLive = fieldLiveDiffs(liveFieldsOf(session.liveLayers, card.id)).filter((diff) =>
+      rowFields.some((field) => fieldLiveKey(field.id) === diff.key),
+    );
+    const showsValues = rowLive.length > 0 || rowFields.some((field) => valueDisplay(field, rowValues[field.id]) !== "");
+    const note = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title", "cardType", "value", ...rowLive.map((diff) => diff.key)]);
     return (
       <div key={`${row.kind}-${card.id}`} className="group relative">
         <button
@@ -191,6 +207,15 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
               </span>
             )}
             <CategoryTag kind={row.kind} name={card.type} mark={mark} />
+            {/*
+              行高不变：这一格 `basis-0` 不会把自己挤到下一行（折行按它的起始宽度 0 算），`flex-1` 吃掉这一行剩下的宽，放不下就截成「…」。
+              一格都没填（也没在画）就不摆，免得一格空的 `flex-1` 把后面那句「改动」推到行尾。
+            */}
+            {showsValues && (
+              <span data-row-field-values="" className="min-w-0 flex-1 basis-0 truncate font-normal">
+                <CardFieldValues compact fields={rowFields} values={rowValues} live={rowLive} />
+              </span>
+            )}
             {note !== undefined && (
               <span className="rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{note}</span>
             )}
@@ -785,11 +810,16 @@ function CategoryGroup({
  * ========================================================================== */
 
 /**
- * 点开一个分类，中间这一块：名字、正文模板、用它的卡、删除。
+ * 点开一个分类，中间这一块：名字、描述、正文模板、字段、用它的卡、删除。
  *
  * - **改名**：用这个分类的卡一起改名（作者定的第 3 条）。有卡用它时先确认「N 张卡会一起改名」，取消就回到原来的名字。回车或离开这一格才算
  *   改（同卡片的分类那一格：分类名一变卡上的名字跟着变，不跟着每一下键盘）。
+ * - **描述**（C2）：这一类卡记什么、怎么写。打字走合并器（`setCardCategoryDescription`，同模板）。
  * - **正文模板**：多行，和卡片正文同一个编辑框的样子（字体、行距、框）。打字走合并器（`setCardCategoryTemplate`）。
+ * - **字段**（C2）：共用的 `FieldTemplateEditor`（分类这里不给预设）。手上改着的那一份是草稿；增删、挪、改类型当场存，名字 / 选项文字
+ *   离开那一块时存，**不合规矩不存**（组件里就地说为什么）。删掉**已存的**字段 / 选项时先问后端会清掉几张卡上的值（`checkCardCategoryFields`，
+ *   这个数连各时间点的历史一起算，前端看不全）：有就弹确认框「N 张卡上有这一格的值，删掉会一起清掉」，确认了才带 `dropValues` 存，取消
+ *   草稿回到存着的那一份（值一格没动）；没有就直接存。
  * - **删除**：先确认「N 张卡会变成未分类」（CONTROL 补定），用它的卡变成未分类。
  */
 export function CategoryEditor({ currentWork, category }: { currentWork: Work; category: CardCategory }) {
@@ -809,10 +839,33 @@ export function CategoryEditor({ currentWork, category }: { currentWork: Work; c
   };
   const [refusal, setRefusal] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement | null>(null);
+
+  /**
+   * 字段表的草稿（`null` = 摆存着的那一份）。ref 里同一份：预检回来时要知道作者这会儿手上是不是还是送去预检的那一份。记着是哪个分类的：
+   * 换了分类那一拍、下面清草稿的 effect 还没跑，不拿上一个分类的草稿摆在这一个分类底下（闪一下）。
+   */
+  const [fieldsDraft, setFieldsDraftState] = useState<{ categoryId: string; fields: FieldDef[] } | null>(null);
+  const fieldsDraftRef = useRef<FieldDef[] | null>(null);
+  const setFieldsDraft = (next: FieldDef[] | null) => {
+    fieldsDraftRef.current = next;
+    setFieldsDraftState(next === null ? null : { categoryId: category.id, fields: next });
+  };
+  const shownFields = fieldsDraft !== null && fieldsDraft.categoryId === category.id ? fieldsDraft.fields : category.fields;
+  /** 字段那一块底下的一句：预检没问到（带「再试一次」）、会话这一侧挡下来的理由。 */
+  const [fieldsNote, setFieldsNote] = useState<{ text: string; retry: boolean } | null>(null);
+  /** 正问着作者「删掉会一起清掉」的那一份。 */
+  const [dropping, setDropping] = useState<{ fields: FieldDef[]; impact: CardCategoryFieldsImpact } | null>(null);
+  /** 每交一笔字段表加一：预检回来时已经不是最新那一笔（后来又交了一笔、换了一个分类），回来的数作废。 */
+  const fieldsTurn = useRef(0);
+
   // 换了一个分类：手上没定下来的字是上一个分类的，扔掉。
   useEffect(() => {
     setDraft(null);
     setRefusal(null);
+    setFieldsDraft(null);
+    setFieldsNote(null);
+    setDropping(null);
+    fieldsTurn.current += 1;
   }, [category.id]);
 
   const commitName = () => {
@@ -829,6 +882,44 @@ export function CategoryEditor({ currentWork, category }: { currentWork: Work; c
     if (count > 0 && !window.confirm(`「${category.name}」改名为「${next}」？${count} 张卡会一起改名。`)) return;
     const refused = session.renameCardCategory(category.id, next);
     setRefusal(refused === undefined ? null : refused.why);
+  };
+
+  const saveFields = (next: FieldDef[], dropValues: boolean) => {
+    const refused = session.setCardCategoryFields(category.id, next, dropValues ? { dropValues: true } : undefined);
+    if (refused !== undefined) {
+      setFieldsNote({ text: refused.why, retry: false });
+      return;
+    }
+    setFieldsNote(null);
+    // 存下去的就是手上这一份：草稿收起来，摆存着的。等预检那一会儿作者又打了字（手上已经不是这一份），草稿留着。
+    if (fieldsDraftRef.current === next) setFieldsDraft(null);
+  };
+
+  const commitFields = (next: FieldDef[]) => {
+    if (session.liveLocked) return;
+    // 不合规矩：草稿留着、组件里就地说那一句，不发（后端也会 422）。
+    if (templateProblem(next) !== null) return;
+    const saved = category.fields;
+    fieldsTurn.current += 1;
+    if (sameFields(normalizeTemplate(next), saved)) {
+      if (fieldsDraftRef.current === next) setFieldsDraft(null);
+      return;
+    }
+    if (!dropsSavedFields(saved, next)) {
+      saveFields(next, false);
+      return;
+    }
+    const turn = fieldsTurn.current;
+    setFieldsNote(null);
+    void session.checkCardCategoryFields(category.id, next).then((answer) => {
+      if (turn !== fieldsTurn.current) return;
+      if (!answer.ok) {
+        setFieldsNote({ text: "没问到有几张卡填了要删的这几格，先没存。", retry: true });
+        return;
+      }
+      if (answer.value.cards === 0) saveFields(next, false);
+      else setDropping({ fields: next, impact: answer.value });
+    });
   };
 
   const remove = () => {
@@ -883,6 +974,22 @@ export function CategoryEditor({ currentWork, category }: { currentWork: Work; c
       <div className="mt-2 text-[13px] text-[#a0958a]">{count} 张卡用这个分类</div>
 
       <div className="mt-7">
+        <div className="mb-2 text-[14px] font-medium text-[#4f4842]">描述</div>
+        <textarea
+          aria-label="分类描述"
+          readOnly={locked}
+          value={category.description}
+          placeholder="这一类卡记什么、怎么写。"
+          onChange={(event) => {
+            if (locked) return;
+            session.setCardCategoryDescription(category.id, event.target.value);
+          }}
+          onBlur={() => session.flushCardWrites()}
+          className="h-24 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-[14px] leading-7 text-[#3b3631] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
+        />
+      </div>
+
+      <div className="mt-7">
         {/* ~~标题右边「新建这个分类的卡……」、框底下「换分类时……」两句说明~~：作者 10-07「移除文案」。 */}
         <div className="mb-2 text-[14px] font-medium text-[#4f4842]">正文模板</div>
         <textarea
@@ -897,6 +1004,57 @@ export function CategoryEditor({ currentWork, category }: { currentWork: Work; c
           onBlur={() => session.flushCardWrites()}
           className="h-72 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none placeholder:font-sans placeholder:text-[14px] placeholder:text-[#b5aca2] focus:border-[#c69745]"
         />
+      </div>
+
+      <div className="mt-7" data-category-fields="">
+        <div className="mb-2 text-[14px] font-medium text-[#4f4842]">字段</div>
+        {/* 换一个分类整块重来：打着的字、要聚焦的那一格都是上一个分类的。 */}
+        <FieldTemplateEditor
+          key={category.id}
+          fields={shownFields}
+          onChange={(next) => {
+            if (locked) return;
+            setFieldsDraft(next);
+          }}
+          onCommit={commitFields}
+          newId={ulid}
+          savedIds={new Set(category.fields.map((field) => field.id))}
+          readOnly={locked}
+        />
+        {fieldsNote !== null && (
+          <p role="alert" className="mt-1 flex items-center gap-2 text-[13px] text-[#a4685c]">
+            {fieldsNote.text}
+            {fieldsNote.retry && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (fieldsDraftRef.current !== null) commitFields(fieldsDraftRef.current);
+                }}
+                className="font-medium text-[#9a5a00] hover:underline"
+              >
+                再试一次
+              </button>
+            )}
+          </p>
+        )}
+        {dropping !== null && (
+          <ConfirmDeleteDialog
+            title="删掉有值的字段"
+            confirmLabel="删掉"
+            message={fieldDropMessage(dropping.impact)}
+            onCancel={() => {
+              // 不删了：草稿回到存着的那一份，卡上的值一格没动（这一笔根本没发）。
+              setDropping(null);
+              setFieldsDraft(null);
+            }}
+            onConfirm={() => {
+              const held = dropping;
+              setDropping(null);
+              if (session.liveLocked) return;
+              saveFields(held.fields, true);
+            }}
+          />
+        )}
       </div>
 
       <div className="mt-7">
@@ -947,6 +1105,43 @@ export function CategoryEditor({ currentWork, category }: { currentWork: Work; c
   );
 }
 
+/** 两份字段表一字不差（同样的先后、id、名字、类型、选项）。 */
+function sameFields(a: readonly FieldDef[], b: readonly FieldDef[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((field, at) => {
+      const other = b[at];
+      return (
+        field.id === other.id &&
+        field.name === other.name &&
+        field.type === other.type &&
+        field.options.length === other.options.length &&
+        field.options.every((option, index) => option.id === other.options[index].id && option.label === other.options[index].label)
+      );
+    })
+  );
+}
+
+/** 换成 `next` 会不会删掉**已存的**字段或选项（只有这一种要先问后端会清掉几张卡上的值；新加没存过的删了就删了，卡上不可能有它的值）。 */
+function dropsSavedFields(saved: readonly FieldDef[], next: readonly FieldDef[]): boolean {
+  return saved.some((field) => {
+    const kept = next.find((one) => one.id === field.id);
+    return kept === undefined || field.options.some((option) => !kept.options.some((one) => one.id === option.id));
+  });
+}
+
+/**
+ * 删掉有值的字段 / 选项那一问（spec：「N 张卡上有这一格的值，删掉会一起清掉」）。N 是后端算的张数（连各时间点的历史一起算、一张卡几格
+ * 都要清只算一张），后面列是哪几格、哪几个选项，各几张。
+ */
+export function fieldDropMessage(impact: CardCategoryFieldsImpact): string {
+  const parts = [
+    ...impact.fields.map((one) => `「${one.name}」${one.cards} 张`),
+    ...impact.options.map((one) => `「${one.fieldName}」的选项「${one.label}」${one.cards} 张`),
+  ];
+  return `${impact.cards} 张卡上有这一格的值，删掉会一起清掉${parts.length > 0 ? `：${parts.join("、")}` : ""}。`;
+}
+
 export function EmptyCategoryPane() {
   return (
     <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
@@ -970,10 +1165,17 @@ export function EmptyCategoryPane() {
  * 照旧是那个框自己的撤回——那里撤的是作者刚打的字，不该被这一句抢走。
  *
  * 这一句只在「这张卡还是换完那一刻的样子」时挂着：换了卡、分类又改了、正文接着打了字，都收起来（再撤就会撤掉作者后来的字）。
+ *
+ * **换分类留下的格子**（C2，spec「换分类」）：旧分类里这张卡填过（哪一刻都算）、新分类里没有同名同类型的那几格（`fieldsLeftBehind`，用换
+ * 之前的卡和两份字段表算），值留着、不显示——同一处另说一句「换成「X」后，这几格不在新分类里：阵营、境界（值留着，换回来还在）」。和
+ * 模板那一句可以同时出现，挂着 / 收起照同一条规矩。「撤回」和 ⌘Z 只跟着模板那一句（那是换掉了作者的正文要能撤）；只留下格子时换回
+ * 原分类就回来了，那一句自己说了。
  */
+type HeldCategoryChange = CardCategoryChange & { leftBehind: string[] };
+
 export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Concept | Relation }) {
   const session = useSession();
-  const [change, setChange] = useState<CardCategoryChange | null>(null);
+  const [change, setChange] = useState<HeldCategoryChange | null>(null);
   const held =
     change !== null &&
     change.id === card.id &&
@@ -989,7 +1191,7 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
   };
   const undoRef = useRef(undo);
   undoRef.current = undo;
-  const holding = held !== null;
+  const holding = held !== null && held.templated !== null;
   /** live 正画着改这张卡的分类：分类那一格底下另起一行画前后（真实那一格照旧是作品里的名字，同描述那一块「候选另铺一块」）。 */
   const liveCategory = liveFieldsOf(session.liveLayers, card.id).find((one) => one.key === "cardType");
   useEffect(() => {
@@ -1018,8 +1220,19 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
         locked={session.liveLocked}
         onCommit={(name) => {
           if (session.liveLocked) return;
+          // 换之前算：这一下之后卡上的分类就是新的了。
+          const categories = session.planWork.cardCategories;
+          const left = fieldsLeftBehind(
+            card.fieldValues,
+            fieldsOfCategory(categories, kind, card.type),
+            fieldsOfCategory(categories, kind, name.trim()),
+          );
           const made = session.changeCardCategory(kind, card.id, name);
-          setChange(made !== null && made.templated !== null ? made : null);
+          setChange(
+            made !== null && (made.templated !== null || left.length > 0)
+              ? { ...made, leftBehind: left.map((field) => field.name) }
+              : null,
+          );
         }}
       />
       {liveCategory !== undefined && (
@@ -1030,12 +1243,22 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
         </LiveHit>
       )}
       {held !== null && (
-        <span role="status" data-template-hint="" className="flex items-center gap-2 text-[12px] text-[#8b7f72]">
-          正文换成了『{held.templated}』的模板
-          <button type="button" onClick={undo} className="font-medium text-[#9a5a00] hover:underline">
-            撤回
-          </button>
-        </span>
+        <div role="status" className="flex flex-col items-start gap-0.5 text-[12px] text-[#8b7f72]">
+          {held.templated !== null && (
+            <span data-template-hint="" className="flex items-center gap-2">
+              正文换成了『{held.templated}』的模板
+              <button type="button" onClick={undo} className="font-medium text-[#9a5a00] hover:underline">
+                撤回
+              </button>
+            </span>
+          )}
+          {held.leftBehind.length > 0 && (
+            <span data-fields-left-behind="">
+              换成「{held.after.type === "" ? UNCATEGORIZED : held.after.type}」后，这几格不在新分类里：{held.leftBehind.join("、")}
+              （值留着，换回来还在）
+            </span>
+          )}
+        </div>
       )}
     </div>
   );
