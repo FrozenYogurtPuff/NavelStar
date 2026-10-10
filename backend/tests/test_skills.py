@@ -796,6 +796,32 @@ def test_a_same_named_data_folder_replaces_the_builtin_one_in_the_list_and_for_r
     }
 
 
+@pytest.mark.parametrize(("text", "error"), [
+    (None, NO_SKILL_FILE),
+    ("name: 打斗场面\ndescription: 少了开头那一行 ---\n---\n作者的正文", skills_module.NO_OPENING),
+], ids=["no-skill-md", "broken-opening"])
+def test_an_unrecognised_same_named_data_folder_still_replaces_the_builtin_one(
+    builtin: Path, root: Path, text: str | None, error: str,
+) -> None:
+    """作者那份认不出（没有 ``SKILL.md``、开头那段坏了）也是作者那份：清单上那一项是它、写着哪里坏，``read_skill`` 读不到内置那份正文。
+    悄悄退回内置那份，作者看见 AI 照用旧的，不知道自己那份没生效。"""
+    put_skill(builtin, "fight-scenes", "---\nname: 内置打斗\ndescription: 内置的说明。\n---\n内置的正文", {"refs/招式.md": "内置的招式"})
+    put_skill(root, "fight-scenes", text, {"笔记.md": "作者的笔记"})
+
+    with TestClient(create_app()) as client:
+        listing = client.get("/skills").json()
+    [row] = [skill for skill in listing["skills"] if skill["id"] == "fight-scenes"]
+    assert (row["source"], row["folder"], row["error"]) == ("file", "fight-scenes", error)
+    assert row["name"] != "内置打斗" and row["description"] != "内置的说明。"
+
+    said = json.dumps([read_skill(None, ref) for ref in ("fight-scenes", "内置打斗")], ensure_ascii=False)
+    said += json.dumps(read_skill(None, "fight-scenes", "refs/招式.md"), ensure_ascii=False)
+    assert "内置的正文" not in said and "内置的招式" not in said
+    assert read_skill(None, "fight-scenes")["found"] is False
+    # 唯一那个内置技能被认不出的作者那份顶掉了：「可用技能」那一段整段不出现，不是退回去列内置那一行。
+    assert skills_module.skills_prompt_section() is None
+
+
 def test_turning_a_builtin_skill_off_drops_it_from_the_prompt_and_on_brings_it_back(
     builtin: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
