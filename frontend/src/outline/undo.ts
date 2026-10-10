@@ -1,4 +1,4 @@
-import type { PlanNode } from "../types";
+import type { FieldValue, PlanNode } from "../types";
 import type { Placement } from "./outlineModel";
 
 /**
@@ -6,8 +6,8 @@ import type { Placement } from "./outlineModel";
  * 往回换（原型那样只在内存里撤，正式版改的是书）。
  *
  * - `create`：撤 = 删掉它；重做 = 原 id、原位置、原标题再建。
- * - `fields`：标题 / 摘要 / 对应时间。撤 = PATCH 回 `before`；重做 = PATCH 成 `after`。连着打字算一步（`typing` 一样就并进上一步，
- *   只换 `after`），离开那个框（`endTyping`）就断开。
+ * - `fields`：标题 / 摘要 / 对应时间，和详情栏里改的字段值（C2 B 步，`fieldValues`）。撤 = PATCH 回 `before`；重做 = PATCH 成
+ *   `after`。连着打字算一步（`typing` 一样就并进上一步，只换 `after`），离开那个框（`endTyping`）就断开。
  * - `move`：缩进、提级、上下移、拖动。撤 = 挪回 `before`；重做 = 挪到 `after`。
  * - `delete`：删的时候要了墓碑（`tombstone`，删除落定时由写入链交回）。撤 = 照墓碑原样复原整棵子树连对应正文、时间点；重做 = 再删
  *   一次、换一张新墓碑。
@@ -21,7 +21,11 @@ export type FocusTarget = {
   caret: number | "end";
 };
 
-export type FieldPatch = Partial<Pick<PlanNode, "title" | "body" | "timePointId">>;
+/**
+ * `fieldValues`：只放改到的那几格 `{字段 id: 值}`（`before` 里没填的格子是那一类的空值，撤回发它就是清掉）。它不走 `updateNode`，走
+ * `setNodeFieldValues`（按线的模板校验），撤回 / 重做时分开发（`OutlineWorkbench` 的 `replay`）。
+ */
+export type FieldPatch = Partial<Pick<PlanNode, "title" | "body" | "timePointId">> & { fieldValues?: Record<string, FieldValue> };
 
 /** 删除那一刻的墓碑：`undefined` 是删除还没落定（id 还没交回来），`null` 是落定了但没拿到。 */
 export type TombstoneHold = { id: string | null | undefined };

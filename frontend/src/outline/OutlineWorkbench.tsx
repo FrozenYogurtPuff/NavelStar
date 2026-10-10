@@ -19,7 +19,8 @@ import { ulid } from "../ids";
 import { imeComposing } from "../ime";
 import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
 import { useSession, type WriteRefusal } from "../session";
-import type { FieldDef, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
+import type { FieldDef, FieldValue, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
+import { emptyValue } from "../fieldTemplates";
 import { LAYER } from "../layers";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph, Kicker } from "../ui";
@@ -31,6 +32,7 @@ import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
 import { NodeFieldTags, type NodeFieldsChange } from "./NodeFieldTags";
 import { OutlineDetails } from "./OutlineDetails";
 import * as model from "./outlineModel";
+import { StoryLineSettings } from "./StoryLineSettings";
 import { endTyping, record, takeRedo, takeUndo, type FieldPatch, type FocusTarget, type TombstoneHold, type UndoState, type UndoStep } from "./undo";
 import { useUndoSlot } from "./undoSlot";
 
@@ -63,6 +65,11 @@ export type DetailsEdit = {
   addTextRef: (nodeId: string, span: NarrativeSpan) => void;
   updateTextRef: (nodeId: string, refId: string, patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>) => void;
   removeTextRef: (nodeId: string, refId: string) => void;
+  /**
+   * 改节点的几格字段值（C2 B 步）：`{字段 id: 值}`，空值清掉那一格（`session.setNodeFieldValues`，按线的模板校验）。进大纲的撤回：任意值
+   * 是打字，同一格连着打的并成一步；单选 / 多选点一下一步。
+   */
+  setFieldValues: (nodeId: string, changes: Record<string, FieldValue>) => void;
 };
 
 /** 左栏和右边那一块交给外面摆（故事计划页那一层管换位置、挤窄那一套，`VariantA` 的 `PlanWorkbench`）。 */
@@ -917,6 +924,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const [hint, setHint] = useState<{ text: string; nonce: number } | null>(null);
   /** 等作者点头的那一次删除（非空节点）。 */
   const [confirming, setConfirming] = useState<{ node: PlanNode; descendants: number } | null>(null);
+  /** 开着设置框的那条线（`StoryLineSettings`：作用描述、节点模板）。线抬头上那颗「设置」、详情栏「这条线还没有节点模板」旁边那颗打开它。 */
+  const [settingsLineId, setSettingsLineId] = useState<string | null>(null);
   const [drag, setDrag] = useState<DragView | null>(null);
   const dragLive = useRef<DragLive | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -1190,10 +1199,13 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         if (direction === "undo") return session.deletePlanNode(step.node.id);
         session.insertPlanNode(step.node.lineId, step.node.parentId, step.node.position, step.node.id, step.node.title);
         return undefined;
-      case "fields":
+      case "fields": {
         if (model.findNode(present, step.id) === undefined) return refusal("这条计划节点已经不在了");
-        session.updateNode(step.id, direction === "undo" ? step.before : step.after);
-        return undefined;
+        const { fieldValues, ...patch } = direction === "undo" ? step.before : step.after;
+        if (Object.keys(patch).length > 0) session.updateNode(step.id, patch);
+        // 字段值（C2 B 步）走它自己那一条（按线的模板校验）：模板后来删了那一格、节点挪到了别的线上，交回为什么、一笔不发。
+        return fieldValues === undefined ? undefined : session.setNodeFieldValues(step.id, fieldValues);
+      }
       case "move":
         return relocate(step.id, direction === "undo" ? step.before : step.after);
       case "delete": {
@@ -1420,6 +1432,27 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       if (blocked()) return;
       const refused = session.removeTextRef(nodeId, refId);
       if (refused !== undefined) say(refused.why);
+    },
+    setFieldValues: (nodeId, changes) => {
+      if (blocked()) return;
+      const node = model.findNode(present, nodeId);
+      if (node === undefined) return;
+      const fields = present.lines.find((line) => line.id === node.lineId)?.fields ?? [];
+      // 撤回发回去的那一份：改之前那几格的值；没填的是那一类的空值（任意值 ""、单选 null、多选 []），发它就是清掉。
+      const before: Record<string, FieldValue> = {};
+      for (const fieldId of Object.keys(changes)) {
+        const type = fields.find((field) => field.id === fieldId)?.type;
+        before[fieldId] = node.fieldValues[fieldId] ?? (type === undefined ? null : emptyValue(type));
+      }
+      const refused = session.setNodeFieldValues(nodeId, changes);
+      if (refused !== undefined) {
+        say(refused.why);
+        return;
+      }
+      const ids = Object.keys(changes);
+      const typing =
+        ids.length === 1 && fields.find((field) => field.id === ids[0])?.type === "text" ? `details-field:${nodeId}:${ids[0]}` : null;
+      remember({ kind: "fields", id: nodeId, before: { fieldValues: before }, after: { fieldValues: changes }, focus: null }, typing);
     },
   };
   /**
@@ -1759,6 +1792,16 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           >
             ＋ 在末尾添节点
           </button>
+          {/* 故事线设置（C2 B 步）：作用描述、节点模板。画着影子时也能打开看（框里整块只读）。 */}
+          <button
+            type="button"
+            aria-label={`设置故事线「${line.title}」`}
+            title="作用描述、节点模板"
+            onClick={() => setSettingsLineId(line.id)}
+            className="grid h-6 w-6 place-items-center rounded-md text-[13px] text-[#bdb2a6] transition hover:bg-white hover:text-[#6f6459]"
+          >
+            <Glyph name="settings" />
+          </button>
           <button
             type="button"
             aria-label={`删除故事线「${line.title}」`}
@@ -1902,7 +1945,14 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-5 @min-[480px]:pt-5"
       >
         {selectedNode !== undefined ? (
-          <OutlineDetails work={work} node={selectedNode} number={nodeNumber(work, selectedNode.id)} edit={edit} onDelete={requestDelete} />
+          <OutlineDetails
+            work={work}
+            node={selectedNode}
+            number={nodeNumber(work, selectedNode.id)}
+            edit={edit}
+            onDelete={requestDelete}
+            onLineSettings={setSettingsLineId}
+          />
         ) : (
           <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] leading-6 text-[#a0958a]">
             点大纲里的一个节点，这里显示它的详情。
@@ -1943,6 +1993,10 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             deleteNode(target);
           }}
         />
+      )}
+      {/* 挂在大纲那一块（`onPaneKey`）的 React 树外面：框里按 ⌘Z 是输入框自己的撤回，不冒上去撤大纲的节点。 */}
+      {settingsLineId !== null && (
+        <StoryLineSettings key={settingsLineId} lineId={settingsLineId} onClose={() => setSettingsLineId(null)} />
       )}
     </RowCtx.Provider>
   );

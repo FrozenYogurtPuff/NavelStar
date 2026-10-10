@@ -14,7 +14,7 @@ import {
   timeTitle,
 } from "../model";
 import { useSession } from "../session";
-import type { NarrativePoint, PlanNode, Work } from "../types";
+import type { FieldDef, FieldValue, NarrativePoint, PlanNode, Work } from "../types";
 import { Chevron, Glyph } from "../ui";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
 import { usePicker } from "../variants/PickerHost";
@@ -38,6 +38,9 @@ import type { DetailsEdit } from "./OutlineWorkbench";
  * live mode（正式版第二步，从原来那一栏搬回来）：这一栏画它显示的那几格的全文对比——摘要那一框整段 diff（`plan.node.body`），对应正文
  * 那几枚加的绿影、删的罩红、改的那一枚原地逐字（`plan.node.ref.*`）；标题那一格逐字、对应时间那枚小签旧的划掉新的绿（`plan.node.fields`，
  * 作者 10-07）。写入走 `edit`（中间过一道撤回记账和 live 只读）。
+ *
+ * **字段**（C2 B 步，作者 10-10）：节点所在那条线有节点模板时，一格一行改值（`NodeFieldValues`，写入走 `edit.setFieldValues`）；没有模板
+ * 说一句「这条线还没有节点模板」、旁边一颗打开故事线设置（`onLineSettings`）。
  */
 export function OutlineDetails({
   work,
@@ -45,6 +48,7 @@ export function OutlineDetails({
   number,
   edit,
   onDelete,
+  onLineSettings,
 }: {
   work: Work;
   node: PlanNode;
@@ -52,6 +56,8 @@ export function OutlineDetails({
   number: string;
   edit: DetailsEdit;
   onDelete: (node: PlanNode) => void;
+  /** 打开这条线的设置（作用描述、节点模板，`StoryLineSettings`）。 */
+  onLineSettings: (lineId: string) => void;
 }) {
   const session = useSession();
   const locked = session.liveLocked;
@@ -200,6 +206,26 @@ export function OutlineDetails({
       )}
 
       <div className="mt-5 space-y-5 border-t border-[#ece4d9] pt-4">
+        {line !== undefined && (
+          <section data-node-fields="">
+            <div className={label}>字段</div>
+            {line.fields.length === 0 ? (
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-[#b3a89c]">
+                这条线还没有节点模板
+                <button
+                  type="button"
+                  onClick={() => onLineSettings(line.id)}
+                  className="text-[12.5px] text-[#9a5a00] transition hover:text-[#7a4700]"
+                >
+                  设置节点模板
+                </button>
+              </p>
+            ) : (
+              <FieldValueRows fields={line.fields} values={node.fieldValues} locked={locked} onChange={(changes) => edit.setFieldValues(node.id, changes)} />
+            )}
+          </section>
+        )}
+
         <section>
           <div className={label}>{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -379,6 +405,137 @@ export function OutlineDetails({
         </section>
       </div>
     </aside>
+  );
+}
+
+/**
+ * 节点详情里「字段」那一块（C2 B 步）：按这条线的节点模板次序，一格一行，名字在上、能改的在下。
+ *
+ * - **单选**：一排可点的选项，末尾一颗「未填」；点一个发 `{字段 id: 选项 id}`，点「未填」发 `null`（清掉那一格）。点已经选着的那一个不发。
+ * - **多选**：一排可勾的选项（按选项表次序）；勾 / 取消发整格新数组——按选项表次序排好、只留选项表里有的（认不出的 id 发出去会被挡下）。
+ * - **任意值**：单行输入，每一下都发（会话那一头是合并器，同标题、摘要）；清空 = 那一格没了。
+ * - 读屏 / e2e 认它们：单选、多选那一组都是 `group`，名字是「字段 {字段名}」（单选不用 `radiogroup`：e2e 按 `group` 找，两种一个找法），
+ *   里面每一颗按选项文字叫（单选 `radio`、多选 `checkbox`，`aria-checked`）；任意值那一格就叫字段名。用按钮不用藏起来的原生单选框：
+ *   整颗看得见、点得到，浏览器自查不用绕。
+ * - 值按字段 id 存、选项按 id 存。**不在模板里的格子（挪过线留下的）不摆**——只照模板走。
+ * - 选中的那一颗和大纲那一行的选项小标签同一个紫（`NodeFieldTags`）：选上就是大纲上会出现的那一枚。
+ * - 画着影子（`locked`）：照样摆，点不动、打不进（写入那一头 `edit.setFieldValues` 还有一道闸）。
+ */
+function FieldValueRows({
+  fields,
+  values,
+  locked,
+  onChange,
+}: {
+  fields: readonly FieldDef[];
+  values: Record<string, FieldValue>;
+  locked: boolean;
+  onChange: (changes: Record<string, FieldValue>) => void;
+}) {
+  return (
+    <div className="mt-1.5 space-y-3">
+      {fields.map((field) => (
+        <div key={field.id} data-node-field={field.id}>
+          <div className="text-[12.5px] text-[#7d7268]">{field.name}</div>
+          <FieldValueControl field={field} value={values[field.id]} locked={locked} onChange={onChange} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const CHOICE = "inline-flex min-h-7 items-center rounded-md px-2 py-0.5 text-[12.5px] ring-1 transition disabled:cursor-default";
+const CHOICE_ON = "bg-[#ece5f1] text-[#5d4d72] ring-[#cbbbd9]";
+const CHOICE_OFF = "bg-white text-[#6d635a] ring-[#e4ddd5] enabled:hover:ring-[#c9b9d6]";
+/** 「未填」选着时是灰的：它不是一个值，不该和选项一个颜色。 */
+const CHOICE_EMPTY = "bg-[#f3efea] text-[#8d8176] ring-[#e0d6c9]";
+
+function FieldValueControl({
+  field,
+  value,
+  locked,
+  onChange,
+}: {
+  field: FieldDef;
+  value: FieldValue | undefined;
+  locked: boolean;
+  onChange: (changes: Record<string, FieldValue>) => void;
+}) {
+  if (field.type === "text") {
+    return (
+      <input
+        aria-label={field.name}
+        readOnly={locked}
+        value={typeof value === "string" ? value : ""}
+        placeholder="未填"
+        onChange={(event) => {
+          if (locked) return;
+          onChange({ [field.id]: event.target.value });
+        }}
+        className="mt-1 block w-full rounded-lg bg-[#faf6ef] px-2.5 py-1.5 text-[13.5px] text-[#5a5048] outline-none ring-1 ring-[#ebe2d6] transition placeholder:text-[#c2b5a7] focus:bg-white focus:ring-[#d2ad6b]"
+      />
+    );
+  }
+  const known = new Set(field.options.map((option) => option.id));
+  if (field.type === "single") {
+    // 认不出的 id（不该有：删选项时值跟着清）当没填，同 `valueLabels`。
+    const chosen = typeof value === "string" && known.has(value) ? value : null;
+    const pick = (next: string | null) => {
+      if (locked || next === chosen) return;
+      onChange({ [field.id]: next });
+    };
+    return (
+      <div role="group" aria-label={`字段 ${field.name}`} className="mt-1 flex flex-wrap gap-1.5">
+        {field.options.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            role="radio"
+            aria-checked={chosen === option.id}
+            disabled={locked}
+            onClick={() => pick(option.id)}
+            className={`${CHOICE} ${chosen === option.id ? CHOICE_ON : CHOICE_OFF}`}
+          >
+            {option.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={chosen === null}
+          disabled={locked}
+          onClick={() => pick(null)}
+          className={`${CHOICE} ${chosen === null ? CHOICE_EMPTY : CHOICE_OFF}`}
+        >
+          未填
+        </button>
+      </div>
+    );
+  }
+  const chosen = new Set(Array.isArray(value) ? value.filter((id) => known.has(id)) : []);
+  const toggle = (id: string) => {
+    if (locked) return;
+    const next = new Set(chosen);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onChange({ [field.id]: field.options.map((option) => option.id).filter((one) => next.has(one)) });
+  };
+  return (
+    <div role="group" aria-label={`字段 ${field.name}`} className="mt-1 flex flex-wrap gap-1.5">
+      {field.options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          role="checkbox"
+          aria-checked={chosen.has(option.id)}
+          disabled={locked}
+          onClick={() => toggle(option.id)}
+          className={`${CHOICE} ${chosen.has(option.id) ? CHOICE_ON : CHOICE_OFF}`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
