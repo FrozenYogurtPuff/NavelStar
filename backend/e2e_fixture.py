@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import AsyncIterator, Mapping, Sequence
 from itertools import pairwise
@@ -915,7 +916,11 @@ def _echo_model() -> Any:
             else "这一轮钉在一章上" if "当前焦点是chapter" in instructions
             else "认不出这一轮钉在哪"
         )
-        yield f"收到：{question}（{where}）"
+        # 作者在「上下文」里点名直接带上的技能（作者 10-10）：正文真到了模型手上（这一轮那一段里的「【技能：名字】」），答话里报一句
+        # 读到了哪几项。没点名时这一句不出现，别的 e2e 照旧逐字对得上。
+        forced = re.findall(r"【技能：(.+?)】", instructions)
+        read = f"（读到技能正文：{'、'.join(forced)}）" if forced else ""
+        yield f"收到：{question}（{where}）{read}"
 
     return FunctionModel(stream_function=scripted_response)
 

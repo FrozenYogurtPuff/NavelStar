@@ -800,6 +800,13 @@ class AgentSegment(ResponseModel):
     call_id: str | None = None
 
 
+class AgentForcedSkill(ResponseModel):
+    """这一轮作者在「上下文」里点名直接带上的一项技能（作者 10-10）。"""
+
+    id: str
+    name: str
+
+
 class AgentRound(ResponseModel):
     id: str
     created_at: str
@@ -810,6 +817,7 @@ class AgentRound(ResponseModel):
     tool_calls: list[AgentToolCall]
     assistant_text: str
     assistant_text_unavailable: bool
+    forced_skills: list[AgentForcedSkill]
 
 
 class AgentThread(ResponseModel):

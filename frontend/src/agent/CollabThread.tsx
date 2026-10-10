@@ -61,10 +61,12 @@ import {
   loadStoredThread,
   makeChatFetch,
   NavelStarAgent,
+  NO_SEND_ONCE,
   probeModel,
   type ModelProbe,
   type RunParams,
 } from "./transport";
+import type { ForcedSkill } from "./forcedSkills";
 
 /**
  * 「协作」那一格 —— 一条能来回、agent 能调工具的对话。
@@ -168,6 +170,16 @@ export type CollabThreadProps = {
   contextText: string;
   /** 本轮送不送「前情提要」：清单里那一格勾着没有（T9-b）。 */
   includeRecap: boolean;
+  /**
+   * 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10，`forcedSkills.ts`）。按下发送那一下随这一轮走（`SendOnce.forcedSkillIds`），
+   * 「过程」第一步写出来。不传 = 没点名。
+   */
+  forcedSkills?: readonly ForcedSkill[];
+  /**
+   * 带着点名技能的那一轮**被后端收下了**（请求回 2xx）：交回那一轮带的那几项，上层把它们从选中里拿掉——只管这一轮。被拒（422：关掉了、
+   * 认不出……）时不叫，选中的留着，那句话照旧挂在失败那一处。
+   */
+  onForcedSkillsAccepted?: (skillIds: readonly string[]) => void;
   /** 已经确认还活着的时间点 id；「初始」是 `null`。 */
   nowTimeId: string | null;
   /**
@@ -395,6 +407,9 @@ export type CollabThreadProps = {
   onQuoteReveal?: () => void;
 };
 
+/** 没点名技能（`forcedSkills` 的缺省）：同一个空数组，免得每次渲染一个新的。 */
+const NO_FORCED_SKILLS: readonly ForcedSkill[] = [];
+
 export function CollabThread(props: CollabThreadProps) {
   if (props.focus === null) {
     return (
@@ -427,6 +442,8 @@ function PinnedThread({
   focus,
   contextText,
   includeRecap,
+  forcedSkills = NO_FORCED_SKILLS,
+  onForcedSkillsAccepted,
   nowTimeId,
   lookupChapterName,
   lookupTimePointTitle,
@@ -545,8 +562,7 @@ function PinnedThread({
     nowTimeId,
     contextText,
     includeRecap,
-    derivedFromItemId: null,
-    direction: null,
+    once: NO_SEND_ONCE,
   });
   params.current.threadId = threadId;
   params.current.focus = focus;
@@ -554,11 +570,17 @@ function PinnedThread({
   params.current.contextText = contextText;
   params.current.includeRecap = includeRecap;
   /*
-    **`derivedFromItemId` 故意不在这里赋值。** 上面四格每次渲染都从当下的 props 抄一遍；
-    这一格没有对应的 prop，它是「按下发送的那一下才知道」的东西，写在 `deliver()` 里
-    （下面 `send` 那一段）。要是也在这里抄一遍，「继续修改」送出去到 `requestInit` 拼
-    请求体之间随便一次重渲染就把它抹回 null，而那两拍之间本来就隔着好几次重渲染。
+    **`once` 故意不在这里赋值**（基于哪一条改、照哪个方向、点名带上的技能）。上面几格每次渲染都从当下的 props 抄一遍；这一格是
+    「按下发送的那一下才定」的东西，写在 `deliver()` 里（下面 `send` 那一段）。要是也在这里抄一遍，送出去到 `requestInit` 拼请求体之间
+    随便一次重渲染就把它换掉——点名的技能更是：后端一收下这一轮，上层就把选中的清空了。
   */
+  /** 点名的技能，当下那一份（发送那一下从这里取）。 */
+  const forcedRef = useRef(forcedSkills);
+  forcedRef.current = forcedSkills;
+  const onForcedAcceptedRef = useRef(onForcedSkillsAccepted);
+  onForcedAcceptedRef.current = onForcedSkillsAccepted;
+  /** 最近一次发出去那一轮带的技能 id，等那一下的回包：2xx 就交回给上层清掉（`onForcedSkillsAccepted`），一轮只交一次。 */
+  const forcedInFlight = useRef<readonly string[]>([]);
 
   const agent = useMemo(
     () =>
@@ -566,7 +588,11 @@ function PinnedThread({
         url: AGENT_CHAT_URL,
         threadId,
         params: params.current,
-        fetch: makeChatFetch(setFailure),
+        fetch: makeChatFetch(setFailure, undefined, () => {
+          const accepted = forcedInFlight.current;
+          forcedInFlight.current = [];
+          if (accepted.length > 0) onForcedAcceptedRef.current?.(accepted);
+        }),
       }),
     [threadId],
   );
@@ -683,6 +709,8 @@ function PinnedThread({
    * 「这一句跨没跨章」，每一轮的抬头照它印。库里读回来的轮次从服务端那一轮自己的 `focus` 认。
    */
   const sentFocus = useRef<(AgentFocus | null)[]>([]);
+  /** 第 n 次发送点名带上的技能，同上按位置配回——「过程」第一步「带上技能「…」」。库里读回来的轮次用服务端记下的。 */
+  const sentForcedSkills = useRef<(readonly ForcedSkill[])[]>([]);
   /** 接续那个框正悬着。发送键按不下去——回车按两下不许开出两个框。 */
   const [deciding, setDeciding] = useState(false);
   /** 同一件事的同步那一份：两下落在同一拍里时 state 还没来得及变，靠它挡住第二下（同 `waitingRef`）。 */
@@ -720,8 +748,13 @@ function PinnedThread({
           `params` 那一段）。每一次发送都写一遍：普通输入框那条路传的是 `null`，所以
           「继续修改」那一格不会漏到下一轮普通对话上去。
         */
-        params.current.derivedFromItemId = forwarded.derivedFromItemId ?? null;
-        params.current.direction = forwarded.direction ?? null;
+        const forced = forcedRef.current;
+        params.current.once = {
+          derivedFromItemId: forwarded.derivedFromItemId ?? null,
+          direction: forwarded.direction ?? null,
+          forcedSkillIds: forced.map((skill) => skill.id),
+        };
+        forcedInFlight.current = forced.map((skill) => skill.id);
         /*
           **一轮的边界就在这一下**（L11）。不看 `running` 由假转真：那一对转换常常落在
           同一批更新里，effect 只看得见落定之后的那一次，于是「新一轮开始了」一次都报
@@ -735,6 +768,7 @@ function PinnedThread({
         // 时顺手抄下来的一份。这三笔同一拍压进去，而且是在 `runtime.thread.append` **之前**——
         // 一轮就算之后失败了，它的时刻和章也已经记在那个位置上了（失败那一轮照样算「上一轮」）。
         sentFocus.current = [...sentFocus.current, params.current.focus];
+        sentForcedSkills.current = [...sentForcedSkills.current, forced];
         setContextRevision((value) => value + 1);
         setFailure(null);
         runtime.thread.append(text);
@@ -866,7 +900,7 @@ function PinnedThread({
   }, [pendingAsk, threadId, send, onPendingAskSent, reportAsk]);
 
   const liveRounds = useMemo(
-    () => buildRounds(messages, sentContexts.current, sentAt.current, sentFocus.current),
+    () => buildRounds(messages, sentContexts.current, sentAt.current, sentFocus.current, sentForcedSkills.current),
     // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来。
     [messages, contextRevision],
   );

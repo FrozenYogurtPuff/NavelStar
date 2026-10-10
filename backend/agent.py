@@ -101,7 +101,7 @@ from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
-from .skills import read_skill, skills_prompt_section
+from .skills import forced_skills, forced_skills_section, read_skill, skills_prompt_section
 from .storage import load_chapter_summary, load_work
 
 
@@ -1571,6 +1571,17 @@ def _custom_direction(payload: dict[str, Any]) -> bool:
     return isinstance(forwarded, dict) and forwarded.get("customDirection") is True
 
 
+def _forced_skill_ids(payload: dict[str, Any]) -> list[str]:
+    """作者在「上下文」里点名这一轮直接带上的技能（`forwardedProps.forcedSkillIds`，技能 id）。没有这一格就是没点名。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or "forcedSkillIds" not in forwarded:
+        return []
+    ids = forwarded["forcedSkillIds"]
+    if not isinstance(ids, list) or not all(isinstance(one, str) and one for one in ids):
+        raise ValueError("forwardedProps.forcedSkillIds must be a list of non-empty strings")
+    return list(ids)
+
+
 def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
@@ -2014,9 +2025,12 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
         )
+        # 作者点名的技能这一刻就核：带不上（关着、认不出、不存在、写作守则、超过 3 项）整轮不跑，detail 那句话前端原样上屏。
+        picked_skills = forced_skills(_forced_skill_ids(payload))
     except InvalidDerivedFromItem as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
+        # `ForcedSkillRefused` 也是 `ValueError`：同样 422，话是给作者的。
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     body = json.dumps(filtered, ensure_ascii=False).encode()
     sent = False
@@ -2062,6 +2076,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         focus_line,
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
+        # 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）：正文整段附上，**在这一段里、不在固定段里**——固定段（「可用技能」）
+        # 和历史照旧逐字一样，缓存前缀不作废；下一轮不点名就没有。
+        forced_skills_section(picked_skills),
         # 两个都带时以「其他」为准：作者最后做的是自己写要求。
         CUSTOM_DIRECTION_INSTRUCTION if _custom_direction(payload)
         else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
@@ -2078,7 +2095,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         nonlocal round_saved
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
-                   messages=messages, tool_calls=deps.tool_calls, opening_text=opening_text)
+                   messages=messages, tool_calls=deps.tool_calls, opening_text=opening_text,
+                   forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills])
         round_saved = True
         log_round_usage(thread_id, round_id, messages)
 

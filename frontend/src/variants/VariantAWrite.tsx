@@ -106,6 +106,8 @@ import {
   TinyButton,
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
+import { ForcedSkillsRow } from "../agent/ForcedSkillsRow";
+import type { ForcedSkill } from "../agent/forcedSkills";
 import { useFoldAnchor } from "../agent/foldAnchor";
 import { wroteChangeList } from "../agent/changeListReads";
 import { NameDialog } from "../NameDialog";
@@ -2303,6 +2305,11 @@ function CollabTab({
     在说的那一条」（各测试文件自己的渲染帮手），**产品这一侧不为测试开任何口子**。
   */
   const [view, setView] = useState<PaneView>({ kind: "index" });
+  /**
+   * 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10，`agent/forcedSkills.ts`）。挂在这一格（常驻、不跟着换对话重挂）：选好了
+   * 换一条对话再发，带的还是它们。后端收下那一轮之后，那一轮带的几项从这里拿掉（`onForcedSkillsAccepted`）。
+   */
+  const [forcedSkills, setForcedSkills] = useState<readonly ForcedSkill[]>([]);
   /** 正在说的那一条要换的落点（`CollabPane`）：新的那一轮顶端 +10、最底下，或者顶上（「＋ 新对话」）。 */
   const [landing, setLanding] = useState<LiveLanding | null>(null);
   const land = useCallback((kind: LiveLanding["kind"], threadId?: string) => {
@@ -2648,7 +2655,7 @@ function CollabTab({
       nextRound={
         <div className="flex flex-col gap-2">
           <LiveProgressCard />
-          <NextRoundCard list={list} basis={contextBasis} />
+          <NextRoundCard list={list} basis={contextBasis} forcedSkills={forcedSkills} onForcedSkills={setForcedSkills} />
         </div>
       }
       history={
@@ -2753,6 +2760,8 @@ function CollabTab({
         onQuoteReveal={() => session.requestSelection("reveal")}
         focus={focus}
         contextText={renderContextList(list)}
+        forcedSkills={forcedSkills}
+        onForcedSkillsAccepted={(sent) => setForcedSkills((current) => current.filter((skill) => !sent.includes(skill.id)))}
         /*
           送不送「前情提要」（T9-b）：**恒为 `true`**。那一块的正文由后端按预算拼（每章摘要不下发给前端，设计 §9），前端送的
           只有这个布尔。~~跟着清单里那一格的勾~~——作者 2026-09-23 让面板上那一格删掉（「上下文中『前情提要 1 项 / 前情提要 ·
@@ -4324,9 +4333,14 @@ export function CollabBody() {
 function NextRoundCard({
   list,
   basis,
+  forcedSkills,
+  onForcedSkills,
 }: {
   list: ContextList;
   basis: Record<string, string> | null;
+  /** 这一轮直接带上的技能（作者 10-10）：卡里一行「技能（本轮直接带上）」，收着摊开都在（`ForcedSkillsRow`）。 */
+  forcedSkills: readonly ForcedSkill[];
+  onForcedSkills: (next: readonly ForcedSkill[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const fold = useFoldAnchor<HTMLElement>(open);
@@ -4392,6 +4406,7 @@ function NextRoundCard({
           上下文约 {(size / 10000).toFixed(1)} 万字，有点长：AI 要读很久，也更费钱。用不上的可以展开取消勾选。
         </p>
       )}
+      <ForcedSkillsRow picked={forcedSkills} onChange={onForcedSkills} />
       {!open && summaries.length > 0 && (
         <div className="-mt-1 px-3 pb-2">
           {summaries.map((summary) => {
