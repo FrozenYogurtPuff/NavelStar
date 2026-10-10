@@ -71,22 +71,46 @@ async function setCategory(page: Page, name: string) {
   await field.press("Enter");
 }
 
-/** 卡片编辑里看哪一刻（版本轴上那一格；同描述那一套，字段值跟着它读写）。 */
+/**
+ * 卡片编辑里看哪一刻（版本轴上那一格；同描述那一套，字段值跟着它读写）。青绫抵司、南市火后在「青绫案发」那一组里，版本轴缺省把没有改动的
+ * 组折着——先展开（已经展开就没有这颗）。
+ */
 async function view(page: Page, title: string) {
+  const fold = rail(page).getByRole("button", { name: "展开 青绫案发" });
+  if (await fold.count()) await fold.click();
   await rail(page).getByRole("button", { name: new RegExp(`^查看 ${title}( · 更新)?$`) }).click();
   await expect(rail(page).getByRole("button", { name: new RegExp(`^查看 ${title}`) })).toHaveAttribute("aria-current", "true");
+}
+
+/** 截图时先把底下浮着的对话框收起来（它压在中间那一栏的下半截上，挡住字段那一块），截完放回来。只是截图，不改状态。 */
+async function withoutDock(page: Page, take: () => Promise<void>) {
+  const hide = (hidden: boolean) =>
+    page.evaluate((on) => {
+      for (const dock of document.querySelectorAll<HTMLElement>("[data-collab-dock], [data-collab-fab]")) {
+        dock.style.visibility = on ? "hidden" : "";
+      }
+    }, hidden);
+  await hide(true);
+  try {
+    await take();
+  } finally {
+    await hide(false);
+  }
 }
 
 async function shoot(page: Page, target: Locator, name: string, pad = 12, maxHeight = 900) {
   await mkdir(SHOTS, { recursive: true });
   await page.mouse.move(2, 2);
+  await target.evaluate((element) => element.scrollIntoView({ block: "start" }));
   const box = await target.boundingBox();
   if (box === null) throw new Error(`量不到 ${name}`);
-  await page.screenshot({
-    path: resolve(SHOTS, name),
-    animations: "disabled",
-    clip: { x: Math.max(0, box.x - pad), y: Math.max(0, box.y - pad), width: box.width + pad * 2, height: Math.min(box.height + pad * 2, maxHeight) },
-  });
+  await withoutDock(page, () =>
+    page.screenshot({
+      path: resolve(SHOTS, name),
+      animations: "disabled",
+      clip: { x: Math.max(0, box.x - pad), y: Math.max(0, box.y - pad), width: box.width + pad * 2, height: Math.min(box.height + pad * 2, maxHeight) },
+    }).then(() => undefined),
+  );
 }
 
 /** 「人物」分类：描述 + 单选「阵营」（正派 / 反派）+ 任意值「境界」，全走分类设置的界面。 */
@@ -122,7 +146,7 @@ async function addPeopleFields(page: Page, world: World) {
         ["境界", "text", []],
       ],
     });
-  await shoot(page, main(page), "1-category-fields.png");
+  await shoot(page, main(page).locator("[data-field-template-editor]"), "1-category-fields.png", 24);
   return (await categoryOf(page, world, "人物"))!;
 }
 
@@ -163,12 +187,12 @@ test("判据：分类加两个字段 → 建卡填值 → 后面某一刻改「�
   await view(page, "入司夜");
   await expect(realmInput).toHaveValue("炼气");
   await expect(fields.getByRole("combobox", { name: "阵营" })).toHaveValue(zheng.id);
-  await shoot(page, main(page), "3a-moment-before.png");
+  await shoot(page, main(page).locator("[data-card-fields]"), "3a-moment-before.png");
   await view(page, "南市火后");
   await expect(realmInput).toHaveValue("金丹");
   await expect(fields.getByRole("combobox", { name: "阵营" })).toHaveValue(zheng.id);
   await expect(fields.locator(`[data-card-field="${realm.id}"]`)).toContainText("沿用「青绫抵司」");
-  await shoot(page, main(page), "3b-moment-after.png");
+  await shoot(page, main(page).locator("[data-card-fields]"), "3b-moment-after.png");
 
   // 换分类：修士没有这两格 → 说一句、值留着；换回人物 → 都在，青绫抵司起还是金丹。
   await setCategory(page, "修士");
@@ -177,7 +201,7 @@ test("判据：分类加两个字段 → 建卡填值 → 后面某一刻改「�
   await expect(main(page).locator("[data-card-fields]")).toHaveCount(0);
   await expect.poll(async () => (await conceptNamed(page, world, "林照"))?.type).toBe("修士");
   expect((await conceptNamed(page, world, "林照"))?.fieldValues).toEqual({ [faction.id]: { "": zheng.id }, [realm.id]: { "": "炼气", t3: "金丹" } });
-  await shoot(page, main(page), "4-retype-hint.png");
+  await shoot(page, main(page).getByRole("status"), "4-retype-hint.png", 24);
   await setCategory(page, "人物");
   await expect.poll(async () => (await conceptNamed(page, world, "林照"))?.type).toBe("人物");
   await view(page, "南市火后");
@@ -274,7 +298,7 @@ test("AI 从某一刻起改字段值：live 里那一格旧的划掉、新的绿
   await expect(cardRow(page, "k1").locator('[data-card-field-values] [data-diff="added"]')).toHaveText("金丹");
   await page.mouse.move(2, 2);
   await mkdir(SHOTS, { recursive: true });
-  await page.screenshot({ path: resolve(SHOTS, "6-live-field-values.png"), animations: "disabled" });
+  await withoutDock(page, () => page.screenshot({ path: resolve(SHOTS, "6-live-field-values.png"), animations: "disabled" }).then(() => undefined));
 
   await expect(capsule.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
   await capsule.getByRole("button", { name: "应用", exact: true }).click();
