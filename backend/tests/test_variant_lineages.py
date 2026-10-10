@@ -11,7 +11,6 @@ import pytest
 
 import backend.change_set as change_set_module
 from backend.agent_tools import (
-    propose_card_field_values,
     propose_beat_add,
     propose_beat_merge,
     propose_beat_move,
@@ -19,6 +18,7 @@ from backend.agent_tools import (
     propose_beat_remove,
     propose_beat_split,
     propose_card_existence,
+    propose_card_field_values,
     propose_card_type,
     propose_chapter_add,
     propose_chapter_merge,
@@ -48,6 +48,7 @@ from backend.agent_tools import (
     propose_volume,
     propose_writing_rule,
 )
+from backend.card_categories import update_category
 from backend.change_set import (
     append_item,
     derived_from_item,
@@ -55,7 +56,6 @@ from backend.change_set import (
     revert_status,
     update_status,
 )
-from backend.card_categories import update_category
 from backend.manuscript import create_volume
 from backend.plan import create_story_line
 from backend.storage import load_work
