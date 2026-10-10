@@ -1,6 +1,6 @@
 /**
  * 一轮里搭起来的多层计划节点（C1 1.2，共用接口 `spec-c1b-pending-plan.md`）：新节点挂在**这条对话里还待定**的新故事线 / 新节点底下、
- * 排在待定的新节点后面时，它依赖谁、能不能连同那几条一起采纳、依赖的那条放弃了它该怎么说。
+ * 排在待定的新节点后面时，它依赖谁、能不能连同那几条一起采纳、依赖的那条拒绝了它该怎么说。
  *
  * ## 只沿三格往上找（口径第 4 条）
  *
@@ -34,14 +34,14 @@ export type PlanChain =
    */
   | { of: "needs"; itemIds: readonly string[]; hint: string; work: WorkText; steps: readonly { itemId: string; work: WorkText }[] }
   /**
-   * 依赖的那一条放弃了（或被替代了、过期了），链上再往下的跟着失效（口径第 5 条）；新故事线采纳后又撤回了、书里没了，挂在它上面还待定
-   * 的也一样（C3 第 4 条「共进退」）。采纳不了，卡上说这一句；**状态不自动改**，作者自己放弃。
+   * 依赖的那一条拒绝了（或被替代了、过期了），链上再往下的跟着失效（口径第 5 条），只往下游传、不往上游传（作者 10-10「共进退」）。
+   * 采纳不了，卡上说这一句；**状态不自动改**，作者自己拒绝它。
    */
   | {
       of: "blocked";
       why: string;
       /**
-       * 只给卡上「改成什么」那一块认名字用：清单上铸出来、书里还没有的线和节点都按提议里那几格摆进去（不管它们待定还是放弃了），所属
+       * 只给卡上「改成什么」那一块认名字用：清单上铸出来、书里还没有的线和节点都按提议里那几格摆进去（不管它们待定还是拒绝了），所属
        * 脉络、上级写名字、不写一串 id。**不拿它判能不能采纳**——这一条采纳不了，上面那句话说的就是为什么。
        */
       work: WorkText;
@@ -51,11 +51,15 @@ export type PlanChain =
 type Ref = { field: Field; item: ChangeItemView };
 
 /**
- * 依赖的那一条不待定了、书里又没有它（三格只查书里没有的，`refsOf`）：怎么说。放弃 / 替代 / 过期是它从没落下过；撤回是落下过又撤掉了
- * （CONTROL 10-10 C3 第 4 条「共进退」：L 采纳之后撤回，还待定的节点判成落点没了）；记着已采纳、书里却没有，是落下之后被删了。
+ * 依赖的那一条不待定了、书里又没有它（三格只查书里没有的，`refsOf`）：怎么说。拒绝 / 替代 / 过期是它从没落下过；记着已采纳、书里却
+ * 没有，是落下之后被删了。措辞照卡上状态那一格（作者 09-24：~~已放弃~~ → 已拒绝；CONTROL 10-10 定失效那一句也用「已拒绝」）。
+ *
+ * **撤回不在这里**：09-23 起撤回是把一条已采纳的提议放回待定（后端 `revert_status`，「撤销后可以再应用」）——撤回之后的 L 就是一条待定的
+ * 新故事线，挂在它上面的 A 照常依赖它、在 A 上点应用连 L 一起落（CONTROL 10-10 更正；~~撤回 → 判成落点没了~~）。`reverted` 只剩 09-23
+ * 之前写下的旧行，后端当终态（不重开），这里照它说「已撤回」。
  */
 const DEAD: Record<Exclude<ChangeItemView["status"], "pending">, string> = {
-  rejected: "已放弃",
+  rejected: "已拒绝",
   superseded: "已被替代",
   stale: "已过期",
   reverted: "已撤回",
@@ -75,7 +79,7 @@ function titleOf(item: ChangeItemView): string {
   return text(record(item.payload), "title") ?? "";
 }
 
-/** 这一格说的是哪种关系（「挂在「A」底下」）。`state` 是「待定的」「已放弃的」这类修饰；没有就空串。 */
+/** 这一格说的是哪种关系（「挂在「A」底下」）。`state` 是「待定的」「已拒绝的」这类修饰；没有就空串。 */
 function relation(field: Field, title: string, state: string): string {
   switch (field) {
     case "line":
@@ -88,8 +92,8 @@ function relation(field: Field, title: string, state: string): string {
 }
 
 /**
- * 依赖的那一条不在了：「挂在已放弃的「B」底下」「所在的新故事线「L」已放弃」「所在的故事线「L」已撤回」「挂在「A」底下，「A」不在了」。
- * 落下过的那条线（撤回了、采纳后被删了）不再叫「新故事线」。
+ * 依赖的那一条不在了：「挂在已拒绝的「B」底下」「所在的新故事线「L」已拒绝」「所在的故事线「L」不在了」「挂在「A」底下，「A」不在了」。
+ * 落下过的那条线（采纳后被删了、旧的撤回行）不再叫「新故事线」。
  */
 function deadSentence(field: Field, title: string, status: Exclude<ChangeItemView["status"], "pending">): string {
   const dead = DEAD[status];
@@ -100,7 +104,7 @@ function deadSentence(field: Field, title: string, status: Exclude<ChangeItemVie
   return status === "adopted" ? `${relation(field, title, "")}，「${title}」${dead}` : relation(field, title, `${dead}的`);
 }
 
-/** 链上待定的那几条，用的时候按「作者先看见的那一层」说：前一个兄弟、上级、线，挑最近的一格。 */
+/** 链上待定的那几条（含撤回之后放回待定的），用的时候按「作者先看见的那一层」说：前一个兄弟、上级、线，挑最近的一格。 */
 function hintOf(refs: readonly Ref[]): string {
   for (const field of ["after", "parent", "line"] as const) {
     const ref = refs.find((one) => one.field === field);

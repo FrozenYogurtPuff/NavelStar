@@ -20,7 +20,7 @@ vi.mock("../agent/cardDecisions", async (importOriginal) => {
  * 一轮七条：新故事线 L、L 上依次排列的 A、B、C、A 底下的 a1、a2（spec 判据那个场景）。判据：
  * - 在 a2 上点「应用」交给 `adoptTogether` 的是 [L, A, a1, a2]（B、C 不在里面）；A 上是 [L, A]；L 上是一颗普通的「应用」。
  * - 一路真落下去：先建线、再按 A、a1、a2 建节点，每一条的上级 / 线都是前面刚落下的那一条，状态按这个次序记成已采纳。
- * - 放弃 B 之后 C 的卡：说「排在已放弃的「误会」后面」，没有「应用」，「放弃」还在。
+ * - 放弃 B 之后 C 的卡：说「排在已拒绝的「误会」后面」，没有「应用」，「放弃」还在。
  */
 
 beforeEach(() => {
@@ -259,12 +259,12 @@ describe("一轮里搭多层：在下级上点应用，连同它依赖的那几�
 });
 
 describe("放弃上级之后：依赖它的那一条失效、说清为什么", () => {
-  it("B 放弃了：C 的卡说「排在已放弃的「误会」后面」，没有应用、也没有「连同……」；放弃照旧在；A、a2 照旧能一起采纳", async () => {
+  it("B 放弃了：C 的卡说「排在已拒绝的「误会」后面」，没有应用、也没有「连同……」；放弃照旧在；A、a2 照旧能一起采纳", async () => {
     stub(round({ "i-B": "rejected" }));
     open();
     await expandNodes();
     const c = card("i-C") as HTMLElement;
-    expect(c.querySelector("[data-chain-blocked]")?.textContent).toBe("排在已放弃的「误会」后面");
+    expect(c.querySelector("[data-chain-blocked]")?.textContent).toBe("排在已拒绝的「误会」后面");
     expect(within(c).queryByRole("button", { name: "应用" })).toBeNull();
     expect(within(c).queryByRole("button", { name: TOGETHER })).toBeNull();
     expect(within(c).getByRole("button", { name: "放弃" })).toBeInTheDocument();
@@ -280,13 +280,13 @@ describe("放弃上级之后：依赖它的那一条失效、说清为什么", (
 });
 
 describe("共进退（C3 第 4 条）：放弃新故事线 L，挂在它上面的全部失效", () => {
-  it("A、B、C、a1、a2 五张卡各自一句「所在的新故事线「第一卷感情线」已放弃」，一张都不给应用", async () => {
+  it("A、B、C、a1、a2 五张卡各自一句「所在的新故事线「第一卷感情线」已拒绝」，一张都不给应用", async () => {
     stub(round({ "i-L": "rejected" }));
     open();
     await expandNodes();
     for (const id of ["i-A", "i-B", "i-C", "i-a1", "i-a2"]) {
       const one = card(id) as HTMLElement;
-      expect(one.querySelector("[data-chain-blocked]")?.textContent).toBe("所在的新故事线「第一卷感情线」已放弃");
+      expect(one.querySelector("[data-chain-blocked]")?.textContent).toBe("所在的新故事线「第一卷感情线」已拒绝");
       expect(within(one).queryByRole("button", { name: "应用" })).toBeNull();
       expect(within(one).queryByRole("button", { name: TOGETHER })).toBeNull();
       expect(within(one).getByRole("button", { name: "放弃" })).toBeInTheDocument();
@@ -295,7 +295,7 @@ describe("共进退（C3 第 4 条）：放弃新故事线 L，挂在它上面�
 });
 
 describe("共进退的方向：只往下游传，不往上游传（作者 10-10）", () => {
-  it("放弃 a2 → a1、A 的卡照常给「连同……」，L 照常给「应用」，一张都不说「已放弃」", async () => {
+  it("放弃 a2 → a1、A 的卡照常给「连同……」，L 照常给「应用」，一张都不说「已拒绝」", async () => {
     stub(round({ "i-a2": "rejected" }));
     open();
     await expandNodes();
@@ -317,10 +317,10 @@ describe("共进退的方向：只往下游传，不往上游传（作者 10-10�
       ["i-B", "i-C", "i-a1", "i-a2"].map((id) => [id, card(id)?.querySelector("[data-chain-blocked]")?.textContent ?? null]),
     );
     expect(said).toEqual({
-      "i-B": "排在已放弃的「初遇」后面",
-      "i-C": "排在「误会」后面，「误会」排在已放弃的「初遇」后面",
-      "i-a1": "挂在已放弃的「初遇」底下",
-      "i-a2": "挂在已放弃的「初遇」底下",
+      "i-B": "排在已拒绝的「初遇」后面",
+      "i-C": "排在「误会」后面，「误会」排在已拒绝的「初遇」后面",
+      "i-a1": "挂在已拒绝的「初遇」底下",
+      "i-a2": "挂在已拒绝的「初遇」底下",
     });
     for (const id of ["i-B", "i-C", "i-a1", "i-a2"]) {
       expect(within(card(id) as HTMLElement).queryByRole("button", { name: TOGETHER })).toBeNull();

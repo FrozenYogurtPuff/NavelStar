@@ -144,24 +144,24 @@ describe("一轮里搭多层：依赖沿 line_id / parent_id / after_id 往上�
 });
 
 describe("放弃上级之后：依赖它的失效、不改挂，链上再往下的同理（口径第 5 条）", () => {
-  it("放弃 B → C 采纳不了，说「排在已放弃的「误会」后面」；A、a1、a2 不受影响", () => {
+  it("放弃 B → C 采纳不了，说「排在已拒绝的「误会」后面」；A、a1、a2 不受影响", () => {
     const chains = planChains(round({ "i-B": "rejected" }), book);
-    expect(needs(chains.get("i-C"))).toBe("blocked: 排在已放弃的「误会」后面");
+    expect(needs(chains.get("i-C"))).toBe("blocked: 排在已拒绝的「误会」后面");
     expect(needs(chains.get("i-a2"))).toEqual(["i-L", "i-A", "i-a1"]);
     expect(needs(chains.get("i-A"))).toEqual(["i-L"]);
   });
 
   it("再往下：挂在 C 底下的 c1 跟着失效，说清是哪一层断的", () => {
     const items = [...round({ "i-B": "rejected" }), node("i-c1", 6, "01J9PENDINGNODE00000000C1C1", "回信", C, null)];
-    expect(needs(planChains(items, book).get("i-c1"))).toBe("blocked: 挂在「和解」底下，「和解」排在已放弃的「误会」后面");
+    expect(needs(planChains(items, book).get("i-c1"))).toBe("blocked: 挂在「和解」底下，「和解」排在已拒绝的「误会」后面");
   });
 
   it("放弃 A → B、C（排在 A 后面）、a1、a2（挂在 A 底下）都失效、各自一句；a2 报最根上那一格（上级 A），不是前一个兄弟；L 照常", () => {
     const chains = planChains(round({ "i-A": "rejected" }), book);
-    expect(needs(chains.get("i-a1"))).toBe("blocked: 挂在已放弃的「初遇」底下");
-    expect(needs(chains.get("i-a2"))).toBe("blocked: 挂在已放弃的「初遇」底下");
-    expect(needs(chains.get("i-B"))).toBe("blocked: 排在已放弃的「初遇」后面");
-    expect(needs(chains.get("i-C"))).toBe("blocked: 排在「误会」后面，「误会」排在已放弃的「初遇」后面");
+    expect(needs(chains.get("i-a1"))).toBe("blocked: 挂在已拒绝的「初遇」底下");
+    expect(needs(chains.get("i-a2"))).toBe("blocked: 挂在已拒绝的「初遇」底下");
+    expect(needs(chains.get("i-B"))).toBe("blocked: 排在已拒绝的「初遇」后面");
+    expect(needs(chains.get("i-C"))).toBe("blocked: 排在「误会」后面，「误会」排在已拒绝的「初遇」后面");
     // 新线 L 不依赖 A：不在表里，照常一颗「应用」，也不是失败。
     expect(chains.has("i-L")).toBe(false);
     expect(failedProposals(round({ "i-A": "rejected" }), book).has("i-L")).toBe(false);
@@ -182,10 +182,10 @@ describe("放弃上级之后：依赖它的失效、不改挂，链上再往下�
     expect(needs(withoutC.get("i-a2"))).toEqual(["i-L", "i-A", "i-a1"]);
   });
 
-  it("放弃新线 L → 线上每一个都说「所在的新故事线「第一卷感情线」已放弃」", () => {
+  it("放弃新线 L → 线上每一个都说「所在的新故事线「第一卷感情线」已拒绝」", () => {
     const chains = planChains(round({ "i-L": "rejected" }), book);
     for (const id of ["i-A", "i-B", "i-C", "i-a1", "i-a2"]) {
-      expect(needs(chains.get(id))).toBe("blocked: 所在的新故事线「第一卷感情线」已放弃");
+      expect(needs(chains.get(id))).toBe("blocked: 所在的新故事线「第一卷感情线」已拒绝");
     }
   });
 
@@ -193,12 +193,19 @@ describe("放弃上级之后：依赖它的失效、不改挂，链上再往下�
     expect(needs(planChains(round({ "i-B": "superseded" }), book).get("i-C"))).toBe("blocked: 排在已被替代的「误会」后面");
   });
 
-  it("共进退（C3 第 4 条）：新线 L 采纳了又撤回、书里没了这条线 → 还待定的节点判成落点没了，各自一句", () => {
+  it("撤回是放回待定（CONTROL 10-10 更正）：L 采纳后又撤回、书里没了这条线 → L 又是待定的，A 照常依赖它、连 L 一起落", () => {
+    // 后端 `revert_status`：撤回把那一条放回 `pending`。~~撤回 → 判成落点没了~~。
+    const chains = planChains(round(), book);
+    expect(needs(chains.get("i-A"))).toEqual(["i-L"]);
+    expect(needs(chains.get("i-a2"))).toEqual(["i-L", "i-A", "i-a1"]);
+    expect(failedProposals(round(), book).size).toBe(0);
+  });
+
+  it("09-23 之前写下的旧 reverted 行（后端当终态、不重开）：挂在它上面的说「所在的故事线「第一卷感情线」已撤回」", () => {
     const chains = planChains(round({ "i-L": "reverted" }), book);
     for (const id of ["i-A", "i-B", "i-C", "i-a1", "i-a2"]) {
       expect(needs(chains.get(id))).toBe("blocked: 所在的故事线「第一卷感情线」已撤回");
     }
-    expect(failedProposals(round({ "i-L": "reverted" }), book).size).toBe(0);
   });
 
   it("新线 L 记着已采纳、书里却没有了（采纳后被删）→ 说「不在了」；上级 A 同理说「挂在「初遇」底下，「初遇」不在了」", () => {
