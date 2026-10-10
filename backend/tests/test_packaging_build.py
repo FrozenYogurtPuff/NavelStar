@@ -9,7 +9,7 @@ import importlib.util
 import stat
 import sys
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
 
@@ -53,6 +53,7 @@ def _stage_mac(root: Path) -> Any:
     (top / "app" / "web" / "index.html").write_text("<!doctype html>", encoding="utf-8")
     (top / "app" / "backend").mkdir(parents=True)
     (top / "app" / "backend" / "launcher.py").write_text("", encoding="utf-8")
+    build.copy_tree(build.BUILTIN_SKILLS, top / "app" / "backend" / "builtin_skills", build.BACKEND_SKIP_DIRS)
     (top / "NavelStar.command").write_bytes((ROOT / "packaging" / "macos" / "NavelStar.command").read_bytes())
     (top / "使用说明.txt").write_text("说明", encoding="utf-8")
     (top / "VERSION").write_text("20260929-0000000\n", encoding="utf-8")
@@ -115,3 +116,28 @@ def test_the_self_check_rejects_a_windows_zip_whose_bat_lost_its_crlf(tmp_path: 
             zf.writestr(name, data)
     with pytest.raises(build.BuildError, match="字节不一样"):
         build.check_zip(out, build.TARGETS["windows-x64"], raw)
+
+
+def test_the_staged_backend_carries_every_builtin_skill_file_byte_for_byte(tmp_path: Path) -> None:
+    """拼包拷后端那一步（``stage`` 调的就是 ``stage_backend``）：仓库 ``backend/builtin_skills`` 里每个文件都进了
+    ``app/backend/builtin_skills``，字节一样。往 ``BACKEND_SKIP_DIRS`` 里加一个 ``builtin_skills``，这里必须红。"""
+    expected = build.builtin_skill_files()
+    assert any(PurePosixPath(name).name == "SKILL.md" for name in expected), expected
+    app_backend = tmp_path / "app" / "backend"
+    build.stage_backend(app_backend)
+    for name in expected:
+        shipped = app_backend / "builtin_skills" / name
+        assert shipped.is_file(), f"包里没有 builtin_skills/{name}"
+        assert shipped.read_bytes() == (build.BUILTIN_SKILLS / name).read_bytes(), name
+    assert (app_backend / "skills.py").is_file() and not (app_backend / "tests").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
+def test_the_self_check_rejects_a_zip_that_lost_a_builtin_skill_file(tmp_path: Path) -> None:
+    staged = _stage_mac(tmp_path)
+    dropped = next(name for name in build.builtin_skill_files() if PurePosixPath(name).name == "SKILL.md")
+    (staged.root / "app" / "backend" / "builtin_skills" / dropped).unlink()
+    out = tmp_path / "NavelStar-macos-arm64.zip"
+    build.write_zip(staged, out)
+    with pytest.raises(build.BuildError, match=f"缺内置技能的文件 backend/builtin_skills/{dropped}"):
+        build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))

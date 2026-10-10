@@ -396,9 +396,9 @@ def read_writing_rules_tool(
 def read_skill_tool(
     ctx: RunContext[AgentDeps],
     skill: Annotated[str, Field(description="要读的技能：系统提示「可用技能」里列的名字，或者它的 id（技能文件夹名）。写作守则那一项写「写作守则」。")],
-    path: Annotated[str | None, Field(description="不填：读这个技能的说明全文。要读这个技能文件夹里别的文件（说明里点过名的参考资料、例子）时填它在文件夹里的相对路径，如 refs/招式.md；只能是这个文件夹里面的文件。")] = None,
+    path: Annotated[str | None, Field(description="不填：读这个技能的说明全文。要读这个技能文件夹里别的文件（说明里点过名的参考资料、例子）时填它在文件夹里的相对路径，如 refs/招式.md；只能是这个文件夹里面的文件。也可以读别的技能文件夹里的文件：skill 填那个技能的名字，path 填它的相对路径。")] = None,
 ) -> dict[str, Any]:
-    """读一项技能的全文：作者放进技能文件夹的某一类事的做法说明（如怎么写打斗场面、怎么规划一条感情线）。这一轮要做的事和「可用技能」里哪一项的说明对得上，先读它再照着做；对不上就别读。只读，不改作品。"""
+    """读一项技能的全文：作者放进技能文件夹的某一类事的做法说明（如怎么写打斗场面、怎么规划一条感情线）。这一轮要做的事和「可用技能」里哪几项的说明对得上，先读它们再照着做；对不上就别读。只读，不改作品。"""
     result = read_skill(ctx.deps.work.get("writingRules", []), skill, path)
     return ctx.deps.call("read_skill", {"skill": skill, "path": path}, result)
 

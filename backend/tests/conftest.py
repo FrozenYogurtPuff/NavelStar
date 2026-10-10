@@ -92,6 +92,9 @@ def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("NAVELSTAR_HOME", str(tmp_path / "navelstar-home"))
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(tmp_path / "works"))
+    # 内置技能（`backend/builtin_skills`）缺省一个都没有：仓库里那几个加了、改了字，别的用例看到的技能清单和系统提示
+    # 都不跟着变。要内置技能的用例自己往这里放，或者 delenv 读仓库里那一份（`test_skills.py`）。
+    monkeypatch.setenv("NAVELSTAR_BUILTIN_SKILLS", str(tmp_path / "builtin-skills"))
     yield
 
 

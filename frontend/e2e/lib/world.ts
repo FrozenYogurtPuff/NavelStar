@@ -34,6 +34,12 @@ export type World = {
    * 技能文件夹就是 `<runFolder>/data/skills`（`backend/skills.py` 的 `skills_root`）。
    */
   readonly runFolder: string;
+  /**
+   * `<tmp>/builtin-skills` —— 后端的内置技能文件夹（`NAVELSTAR_BUILTIN_SKILLS`，缺省是仓库的
+   * `backend/builtin_skills`）。指到这里，仓库里的内置技能加了几个、改了什么字，都不会改变别的用例
+   * 看到的技能清单和系统提示；要内置技能的用例自己往里放。
+   */
+  readonly builtinSkills: string;
   readonly backendBase: string;
   /** 浏览器要打开的地址。 */
   readonly baseURL: string;
@@ -119,7 +125,13 @@ function childEnv(configHome: string, runFolder: string): NodeJS.ProcessEnv {
     ...process.env,
     NAVELSTAR_CONFIG_HOME: configHome,
     NAVELSTAR_HOME: runFolder,
+    NAVELSTAR_BUILTIN_SKILLS: builtinSkillsOf(runFolder),
   };
+}
+
+/** 内置技能文件夹和运行文件夹并排放在本次的临时根目录里（`World.builtinSkills`）。 */
+function builtinSkillsOf(runFolder: string): string {
+  return path.join(path.dirname(runFolder), "builtin-skills");
 }
 
 async function waitForHttp(
@@ -322,6 +334,7 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     packagePath,
     configHome,
     runFolder,
+    builtinSkills: builtinSkillsOf(runFolder),
     backendBase,
     baseURL: "",
     gateDir,

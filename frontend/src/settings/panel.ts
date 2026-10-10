@@ -204,6 +204,9 @@ export const SKILLS_ENABLED_LABEL = "启用";
 /** 写作守则那一项的来源。 */
 export const SKILLS_MANAGED_SOURCE = "由写作守则管理（本书）";
 
+/** 内置技能的来源：随程序一起发的，不在作者的技能文件夹里。 */
+export const SKILLS_BUILTIN_SOURCE = "内置";
+
 /**
  * 主页上（没开书）列哪几项，按什么先后。
  *
@@ -222,7 +225,10 @@ export function skillsShown<T extends Pick<SkillSummary, "id" | "name" | "source
 ): T[] {
   const kept = scope === "home" ? skills.filter((skill) => skill.source !== "managed") : [...skills];
   return kept.sort((a, b) => {
-    if (a.source !== b.source) return a.source === "managed" ? -1 : 1;
+    // 只分「是不是写作守则那一项」：内置的和作者的混在一起按名字排。按 `source` 相不相等分，两项来源不同、又都不是写作守则时
+    // 两个方向都回 1，排出来的先后就看数组原来的顺序了。
+    const managed = Number(b.source === "managed") - Number(a.source === "managed");
+    if (managed !== 0) return managed;
     return BY_NAME.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   });
 }
@@ -232,14 +238,19 @@ export function skillsShown<T extends Pick<SkillSummary, "id" | "name" | "source
  *
  * 写作守则那一项没有（开不开由每条守则自己的开关定，设计 §3）；认不出的那一项有、但灰着
  * ——这个函数回答的是「点不点得动」，两种都是 `false`。画不画那一格由组件按 `source` 分。
+ * 内置技能和作者的技能一样有开关（开关按 id 记在全局设置里）。
  */
 export function skillToggleable(skill: Pick<SkillSummary, "source" | "error">): boolean {
-  return skill.source === "file" && skill.error === null;
+  return skill.source !== "managed" && skill.error === null;
 }
 
-/** 来源那一格：`skills/<文件夹>`（和磁盘上那个小写的文件夹同名），或者写作守则那一项的那一句。 */
+/**
+ * 来源那一格：`skills/<文件夹>`（和磁盘上那个小写的文件夹同名）、「内置」，或者写作守则那一项的那一句。
+ * 内置技能**不写文件夹名**：它不在上面那条路径底下，写成 `skills/…` 作者会去那里找。
+ */
 export function skillSourceLabel(skill: Pick<SkillSummary, "source" | "folder">): string {
   if (skill.source === "managed") return SKILLS_MANAGED_SOURCE;
+  if (skill.source === "builtin") return SKILLS_BUILTIN_SOURCE;
   return skill.folder === null ? "skills" : `skills/${skill.folder}`;
 }
 

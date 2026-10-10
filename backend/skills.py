@@ -1,9 +1,12 @@
-"""技能（`docs/skills-design.md`）：作者放进 ``<data>/skills/<文件夹>/SKILL.md`` 的做法说明，加上系统替作者管着的那一项（写作守则）。
+"""技能（`docs/skills-design.md`）：作者放进 ``<data>/skills/<文件夹>/SKILL.md`` 的做法说明、随程序一起发的内置技能，
+加上系统替作者管着的那一项（写作守则）。
 
-两种来源、两种用法，都在这一个注册表里定，别处只来这里取：
+三种来源、两种用法，都在这一个注册表里定，别处只来这里取：
 
-- **文件技能**（``source="file"``）：**按需**（``mode="on-demand"``）。系统提示里只列「名字：说明」（``skills_prompt_section``），
-  AI 觉得这一轮用得上才用 ``read_skill`` 读全文（``read_skill``）。
+- **文件技能**（``source="file"``，作者的 ``<data>/skills``）和**内置技能**（``source="builtin"``，仓库里的
+  ``backend/builtin_skills``）：**按需**（``mode="on-demand"``）。系统提示里只列「名字：说明」（``skills_prompt_section``），
+  AI 觉得这一轮用得上才用 ``read_skill`` 读全文（``read_skill``）。两边是同一种文件夹、同一套读法；同一个文件夹名两边都有时
+  **只认作者那份**（``scan_file_skills``）。
 - **写作守则**（``managed:writing-rules``）：**常驻**（``mode="always"``）。正文是这本书启用的那几条，每一轮整段进上下文清单的
   「写作守则」那一段（``context_list.build_context_list`` 从 ``resident_skills`` 取）。存储不变，还是每本书的 ``writing_rule`` 表；
   它没有开关，开不开由每条守则自己的开关定。
@@ -29,6 +32,7 @@ from .settings import app_data_dir, disabled_skills, set_skill_disabled
 # 作者那块盘不分大小写，写成 ``Skills`` 照样找得到——所以名字对不对只有字符串比较守得住
 # （``test_skills_live_in_the_run_folders_data_not_the_repo``），别拿「文件夹找不找得到」当判据。
 SKILLS_DIR_NAME = "skills"
+BUILTIN_SKILLS_DIR_NAME = "builtin_skills"
 SKILL_FILE = "SKILL.md"
 MANAGED_PREFIX = "managed:"
 WRITING_RULES_SKILL_ID = "managed:writing-rules"
@@ -53,7 +57,7 @@ NO_CLOSING = "开头那段格式不对：没有收尾的那一行 ---"
 MISSING_DESCRIPTION = "缺少说明（description）"
 RESERVED_FOLDER = "文件夹名不能以 managed: 开头（这是留给系统用的），换个名字"
 
-Source = Literal["file", "managed"]
+Source = Literal["file", "builtin", "managed"]
 Mode = Literal["on-demand", "always"]
 
 
@@ -160,6 +164,21 @@ def resident_skills(rules: Sequence[Mapping[str, Any]] | None) -> list[Skill]:
 def skills_root() -> Path:
     """技能文件夹：和书、``settings.json`` 同一个 ``data``（便携包里是解压目录下的 ``data``）。"""
     return app_data_dir() / SKILLS_DIR_NAME
+
+
+def builtin_skills_root() -> Path:
+    """内置技能文件夹：``backend/builtin_skills``，进 git、进便携包（作者 10-10：「内置进仓库」）。
+
+    放在 ``backend/`` 底下，是因为打包脚本把 ``backend/`` 整个拷成包里的 ``app/backend/``（``packaging/build.py`` 的
+    ``stage_backend``），这里跟着就进去了，``check_zip`` 再逐个文件核一遍；``data/`` 不进包、也不进 git，放不了。
+
+    ``NAVELSTAR_BUILTIN_SKILLS`` 只给测试用：pytest 和 e2e 把它指到临时目录，内置技能加了几个、改了什么字，都不会改变
+    别的用例看到的技能清单和系统提示。
+    """
+    override = os.getenv("NAVELSTAR_BUILTIN_SKILLS")
+    if override:
+        return Path(override).expanduser()
+    return Path(__file__).resolve().parent / BUILTIN_SKILLS_DIR_NAME
 
 
 class _BadOpening(ValueError):
@@ -303,12 +322,12 @@ def _read_text(path: Path) -> tuple[str, bool]:
     return text.replace("\r\n", "\n").replace("\r", "\n"), cut
 
 
-def _file_skill(directory: Path, enabled: bool) -> Skill:
+def _file_skill(directory: Path, enabled: bool, source: Source = "file") -> Skill:
     folder = directory.name
 
     def skill(error: str | None, name: str = folder, description: str = "", body: str = "") -> Skill:
         return Skill(
-            id=folder, name=name, description=description, source="file", mode="on-demand",
+            id=folder, name=name, description=description, source=source, mode="on-demand",
             enabled=enabled, error=error, folder=folder, directory=directory, body=body,
         )
 
@@ -339,18 +358,27 @@ def _file_skill(directory: Path, enabled: bool) -> Skill:
     return skill(None, name=name, description=description, body=body)
 
 
-def scan_file_skills(disabled: Collection[str] | None = None) -> list[Skill]:
-    """``skills`` 里每个文件夹一项（认不出的照样列），按名字排。文件夹不在就是一项都没有。"""
-    off = set(disabled_skills() if disabled is None else disabled)
+def _skill_folders(root: Path) -> dict[str, Path]:
+    """一个技能文件夹底下的每个技能文件夹（藏起来的、散放的文件不算），按文件夹名。文件夹不在就是一个都没有。"""
     try:
-        entries = list(skills_root().iterdir())
+        entries = list(root.iterdir())
     except OSError:
-        return []
-    skills = [
-        _file_skill(entry, entry.name not in off)
-        for entry in entries
-        if not entry.name.startswith(".") and entry.is_dir()
-    ]
+        return {}
+    return {entry.name: entry for entry in entries if not entry.name.startswith(".") and entry.is_dir()}
+
+
+def scan_file_skills(disabled: Collection[str] | None = None) -> list[Skill]:
+    """内置的和 ``<data>/skills`` 里的，每个文件夹一项（认不出的照样列），按名字排。
+
+    **同一个文件夹名两边都有时只列作者那份**（data）：id 就是文件夹名，开关按 id 记，两份同时列出来就是同一个 id 两行。
+    作者那份认不出也不退回内置那一份——退回去，作者改坏了自己那份却看见 AI 照用旧的，不知道自己那份没生效。
+    """
+    off = set(disabled_skills() if disabled is None else disabled)
+    found: dict[str, tuple[Path, Source]] = {
+        name: (path, "builtin") for name, path in _skill_folders(builtin_skills_root()).items()
+    }
+    found.update({name: (path, "file") for name, path in _skill_folders(skills_root()).items()})
+    skills = [_file_skill(path, name not in off, source) for name, (path, source) in found.items()]
     return sorted(skills, key=lambda item: (item.name, item.id))
 
 
@@ -422,8 +450,11 @@ def set_skill_enabled(skill_id: str, enabled: bool) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 SKILLS_RULE = (
-    "这一轮要做的事和哪个技能的说明对得上（尤其是规划情节、写某一类场面），先用 read_skill 读它的全文，再照着做；对不上就别读。"
-    "技能正文里点名的同一个技能文件夹里的文件，需要时用 read_skill 带 path 读。"
+    "技能是作者放进来的专家做法。"
+    "这一轮要做的事对得上哪几项技能的说明，先用 read_skill 把它们读了再动手，几项可以在同一次回复里一起读；规划剧情、写卷纲章纲、划节拍、设计人物和感情线、审稿这类事尤其要先读。"
+    "这条对话里已经读过的技能不用重读。"
+    "技能正文点名的参考文件（本技能或别的技能文件夹里的），需要时用 read_skill 带 path 读。"
+    "对不上就别读。"
 )
 
 

@@ -23,11 +23,12 @@
   - 正文：具体做法。同一个文件夹里可以放别的文件（参考资料、例子），正文里点名，AI 需要时可以读。
 - 这和通行的 Agent Skills 写法一致（作者往别处拷来的技能也能直接用）。
 - **认不出的照样列出来、不能启用**：文件夹里没有 `SKILL.md`、前言坏了、没写 `description`——列表里那一行写清楚哪里不对，用作者看得懂的话（「没有 SKILL.md」「开头那段格式不对」「缺少说明（description）」……）；~~「前言不是合法的 YAML」~~——这几句原样上屏，界面上不出现 YAML、frontmatter 这类词（CONTROL 10-02，fe 指出和第 4 节冲突）。
+- **内置技能**（skills agent 派单 C1 第二节，作者 10-10「内置进仓库」）：仓库里的 `backend/builtin_skills/<文件夹>/SKILL.md`，进 git、进便携包（打包把 `backend/` 整个拷成 `app/backend/`；`packaging/build.py` 的 `check_zip` 逐个文件核，冒烟第 3 步问 `GET /api/skills`）。和 `data/skills` 是同一种文件夹、同一套读法；**同一个文件夹名两边都有时只认作者那份**（data），作者那份认不出也不退回内置那份。接口里 `source: "builtin"`，设置面板来源一栏写「内置」；开关照样按 id 记在全局设置里。
 - **技能跟着人走、不跟着书走**（`data/skills` 是全程序一份，同设置、作品文件夹）。启用 / 禁用记在全局设置（`data/settings.json`）里：`"skills": {"disabled": ["<id>", ...]}`——**放进去默认启用**（作者是特意放进去的；不想用就在界面上关）。
 
 ## 2. AI 怎么用（按需取用）
 
-- **系统提示里列出所有启用的技能**：每个一行「名字：description」，外加一句规矩：「这一轮要做的事和哪个技能的说明对得上（尤其是规划情节、写某一类场面），先用 `read_skill` 读它的全文，再照着做；对不上就别读」。没有启用的技能时这一段不出现。
+- **系统提示里列出所有启用的技能**：每个一行「名字：description」，外加一句规矩：~~「这一轮要做的事和哪个技能的说明对得上（尤其是规划情节、写某一类场面），先用 `read_skill` 读它的全文，再照着做；对不上就别读」~~（10-10 换成 skills agent 写的那一段，派单 C1 第三节，原文在 `skills.SKILLS_RULE`）。没有启用的技能时这一段不出现。
 - **工具 `read_skill(skill, path?)`**：`skill` 给 id 或名字；不给 `path` 回 `SKILL.md` 正文（去掉前言）；给 `path` 回这个技能文件夹里那个文件的文字（只许在这个文件夹里，`..`、绝对路径、符号链接出去的一律拒；只读文字，太大的截断并说明）。技能关了 / 不存在 → 给一句人话，不抛。
 - **读过哪个技能，那一轮的「过程」里写出来**（「读了技能「打斗场面」」），作者看得见 AI 用了什么。
 - **技能不进上下文清单**（右栏「上下文」那张表不多一段）：它是 AI 按需自己读的，不是作者勾选送出去的。
@@ -52,7 +53,7 @@
 ## 5. 接口（前后端照这个写，be 落地，fe 先按这个形状写、合了再接）
 
 - `GET /skills` → `{ root: string, rootExists: boolean, skills: SkillSummary[] }`
-  - `SkillSummary = { id, name, description, source: "file" | "managed", folder: string | null, enabled: boolean, mode: "on-demand" | "always", error: string | null, manageIn: "writing-rules" | null, ruleCount: number | null }`
+  - `SkillSummary = { id, name, description, source: "file" | "builtin" | "managed", folder: string | null, enabled: boolean, mode: "on-demand" | "always", error: string | null, manageIn: "writing-rules" | null, ruleCount: number | null }`
   - 先后：写作守则那一项（开了书才有）在前，文件技能按 `name` 排。
 - `PUT /skills/{id}/enabled` body `{ enabled: boolean }` → 更新后的 `SkillSummary`；写作守则那一项、认不出的那一项 → 422（detail 写人话）；不存在 → 404。
 - `GET /skills/{id}` → `{ id, name, description, body: string, files: string[] }`（`files` 是文件夹里除 `SKILL.md` 以外的相对路径；写作守则那一项 `files` 为空、`body` 是启用的守则照发出去的样子）。

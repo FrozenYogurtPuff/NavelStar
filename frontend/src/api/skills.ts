@@ -21,8 +21,9 @@ export const WRITING_RULES_SKILL_ID = "managed:writing-rules";
 /**
  * 清单上的一项。
  *
- * - `source`：`"file"` 是 `skills/<文件夹>` 里的那种；`"managed"` 是系统替作者管着的那种
- *   （今天只有一个：写作守则，id `managed:writing-rules`）。
+ * - `source`：`"file"` 是 `skills/<文件夹>` 里的那种（作者放的）；`"builtin"` 是随程序一起发的
+ *   内置技能（同一个文件夹名作者也放了一份时，后端只列作者那份）；`"managed"` 是系统替作者管着的
+ *   那种（今天只有一个：写作守则，id `managed:writing-rules`）。
  * - `error`：认不出时那一句人话（「缺少说明（description）」……）；认得出是 `null`。**原样显示**，
  *   前端不另写一句——哪里不对只有后端读过那个文件。
  * - `manageIn`：这一项在哪一栏管（写作守则那一项是 `"writing-rules"`）；文件技能是 `null`。
@@ -68,7 +69,7 @@ function parseSummary(value: unknown): SkillSummary | null {
   if (held === null) return null;
   const { id, name, description, source, folder, enabled, mode, error, manageIn, ruleCount } = held;
   if (typeof id !== "string" || typeof name !== "string" || typeof description !== "string") return null;
-  if (source !== "file" && source !== "managed") return null;
+  if (source !== "file" && source !== "builtin" && source !== "managed") return null;
   if (!isNullableString(folder) || !isNullableString(error)) return null;
   if (typeof enabled !== "boolean") return null;
   if (mode !== "on-demand" && mode !== "always") return null;

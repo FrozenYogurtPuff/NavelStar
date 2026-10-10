@@ -3708,7 +3708,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "file" | "managed";
+            source: "file" | "builtin" | "managed";
             /** Folder */
             folder: string | null;
             /** Enabled */

@@ -6,7 +6,8 @@
 
   1 解压            Windows 用 Expand-Archive、Mac 用 ditto（和双击解压同一套），核中文文件名、可执行位
   2 起服务          <运行时 python> -m backend.launcher --home <根> --no-browser → 等 data/.running.json
-  3 页面和接口      GET / 出 index.html（连它引的脚本）、GET /api/work 答话（没开书 409 也算）
+  3 页面和接口      GET / 出 index.html（连它引的脚本）、GET /api/work 答话（没开书 409 也算）、
+                    GET /api/skills 列出仓库 backend/builtin_skills 里的每个内置技能（data/ 是空的，只能是包里带的）
   4 建书            用接口建一本中文名的书 → data/<书名>.navelstar；选中它、GET /api/work 出这本书
   5 存模型配置      存一个假密钥的模型配置 → data/settings.json 里有；用户目录下什么都没多
   6 单实例          服务开着再起一次 → 很快退出、端口不变、还是原来那一个服务
@@ -37,6 +38,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+REPO = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 BOOK = "冒烟 测试之书"
@@ -285,6 +287,20 @@ class Smoke:
         status, _, body = http("GET", self.url + "api/work")
         check(status in (200, 409), f"GET /api/work 回 {status}：{body[:200]!r}")
         say(f"  GET / → 200 html，{asset} → 200，GET /api/work → {status}")
+        # 内置技能：data/ 刚建、里面没有 skills/，列得出来的只能是包里 app/backend/builtin_skills 带的那几个。
+        expected = sorted(
+            entry.name for entry in (REPO / "backend" / "builtin_skills").iterdir()
+            if entry.is_dir() and not entry.name.startswith(".")
+        )
+        status, _, body = http("GET", self.url + "api/skills")
+        check(status == 200, f"GET /api/skills 回 {status}：{body.decode('utf-8', errors='replace')[:300]}")
+        skills = json.loads(body).get("skills", [])
+        usable = sorted(
+            str(skill.get("id")) for skill in skills
+            if skill.get("source") == "builtin" and skill.get("error") is None and skill.get("enabled") is True
+        )
+        check(usable == expected, f"GET /api/skills 列出的内置技能是 {usable}，仓库里是 {expected}：{skills}")
+        say(f"  GET /api/skills 列出内置技能 {'、'.join(usable)}")
 
     def step_create_book(self) -> None:
         status, _, body = http("POST", self.url + "api/packages", {"name": BOOK})
