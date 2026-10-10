@@ -35,8 +35,21 @@ let snapshot: SettingsSnapshot = LOADING;
 const listeners = new Set<() => void>();
 /** 有没有人已经去问过后端了。没有这一道，每多挂一个订阅者就多发一次读。 */
 let asked = false;
-/** 有没有一次读正在路上。两个订阅者同一拍挂上来时，只发一次。 */
+/**
+ * 最新那一次读回来了没有。两个订阅者同一拍挂上来时，只发一次。
+ *
+ * ~~有没有一次读正在路上（每一次读开始置 true、结束置 false）~~：两次重叠时，先结束的那一次把它清成 false，后发的那一次
+ * 其实还在路上，打开设置面板就又多发一次。所以它只跟着**最新那一次**（`reads` 那个号）走。
+ */
 let inFlight = false;
+/**
+ * 发过几次读：每一次读拿一个号，回来时号不是最新的就扔掉（同 `session.tsx` 的 `refreshCardCategories`）。
+ * ~~谁后回来谁算~~：两次重读同时在路上，先发的那一次晚回来，会把后发那一次的结果盖回先发那一刻的样子——同一类毛病已经
+ * 出过两处真毛病（协议下拉被读回盖掉编辑态 be 3d5442d、分类拖拽 fe 0cee151）。
+ */
+let reads = 0;
+/** 最新那一次读（`reads` 那个号的那一次）。被顶掉的那一次要等它落定才回调用者。 */
+let latest: Promise<void> = Promise.resolve();
 
 /**
  * `useSyncExternalStore` 要求同一份状态**返回同一个对象**，否则每次渲染都判成
@@ -66,16 +79,32 @@ function subscribe(listener: () => void): () => void {
  */
 export async function reloadModelSettings(): Promise<void> {
   asked = true;
+  const ticket = (reads += 1);
   inFlight = true;
-  try {
-    const result = await fetchModelSettings();
-    emit(
-      result.ok
-        ? { state: "ready", settings: result.settings }
-        : { state: "failed", detail: result.failure.detail },
-    );
-  } finally {
-    inFlight = false;
+  const read = (async () => {
+    try {
+      const result = await fetchModelSettings();
+      // 后发的那一次已经在路上：这一次是它之前问的，回来得再晚也不许盖它。
+      if (ticket !== reads) return;
+      emit(
+        result.ok
+          ? { state: "ready", settings: result.settings }
+          : { state: "failed", detail: result.failure.detail },
+      );
+    } finally {
+      if (ticket === reads) inFlight = false;
+    }
+  })();
+  latest = read;
+  await read;
+  /*
+    被顶掉的那一次：结果扔掉了，可调用者 `await` 它是要看「读回来之后」的设置（`ModelPanel` 保存后「读回来之后才锁」）。
+    这时就放它走，它看到的还是两次都没回来之前那一份——所以等最新那一次落定；等的时候又被顶掉，接着等新的那一次。
+  */
+  while (ticket !== reads) {
+    const waiting = latest;
+    await waiting.catch(() => undefined);
+    if (waiting === latest) break;
   }
 }
 
@@ -154,6 +183,8 @@ export function resetModelSettingsStore(): void {
   snapshot = LOADING;
   asked = false;
   inFlight = false;
+  reads = 0;
+  latest = Promise.resolve();
   listeners.clear();
   agentWrites = 0;
   agentListeners.clear();

@@ -2973,10 +2973,19 @@ function SessionState({
    * 那一个会顺手记下包的代次，这里只是看一眼清单，不该替写入链认一个新包。读不到就不动（屏幕上留着乐观改过的那一份，下一次写入落定再读）。
    */
   const categoryReadRef = useRef(0);
+  /**
+   * 分类那几样写入（`categoryWrite`）还有几笔没落定：入链 +1，落定（成了、失败、抛了、epoch 对不上没发，写入链的 `settled`）-1。
+   *
+   * 不为 0 时读回来的一律不认——它答的时候后面那几笔还没落库，读到的是它们之前那一份，认了屏幕就翻回去。号挡不住这一种：10-10 门槛里
+   * `category-drag.spec` 又多发一笔，是上一次 PUT 的回包晚到、晚过作者下一次 ↑（乐观改已经作废过号了），它落定时**才发**的那一次读回来
+   * 拿的是新号，赶在这一次 PUT 落库之前读到挪之前那一份。不认不会丢东西：还没落定的那几笔各自落定时都会再读一次，最后那一笔读的时候
+   * 这里是 0，读到的是全落定之后那一份。
+   */
+  const categoryUnsettledRef = useRef(0);
   const refreshCardCategories = () => {
     const ticket = (categoryReadRef.current += 1);
     void fetchCardCategories().then((loaded) => {
-      if (loaded === null || ticket !== categoryReadRef.current) return;
+      if (loaded === null || ticket !== categoryReadRef.current || categoryUnsettledRef.current > 0) return;
       setCardCategories(loaded.map((one) => ({ ...one })));
     });
   };
@@ -3566,18 +3575,21 @@ function SessionState({
 
   /**
    * 分类那几样写入走设定卡那一槽（改名、删除顺手改卡上的分类名，那几张卡的回滚跟着写入链走）。分类清单不在槽里：不管成没成，
-   * 落定之后整份读回来（失败了，屏幕上乐观改过的那一份由读回来的盖掉）。
+   * 落定之后整份读回来（失败了，屏幕上乐观改过的那一份由读回来的盖掉）。读在 `settled` 里发：四种收场都走那一处（失败回滚时排在后面的
+   * 那几笔压根不发，`send` 里那一句就轮不到它们），先把「还有几笔没落定」减掉再读（`categoryUnsettledRef`）。
    */
-  const categoryWrite = (send: () => Promise<WriteResult>, confirm: (held: CardState) => CardState, subject: string, action: WriteAction) =>
+  const categoryWrite = (send: () => Promise<WriteResult>, confirm: (held: CardState) => CardState, subject: string, action: WriteAction) => {
+    categoryUnsettledRef.current += 1;
     cards.write({
-      send: async () => {
-        const result = await send();
-        refreshCardCategories();
-        return result;
-      },
+      send,
       confirm,
       describe: { scope: "设定卡分类", subject, action },
+      settled: () => {
+        categoryUnsettledRef.current -= 1;
+        refreshCardCategories();
+      },
     });
+  };
 
   const createCardCategory = (kind: CardKind, name: string, template = ""): WriteRefusal | undefined => {
     const trimmed = name.trim();

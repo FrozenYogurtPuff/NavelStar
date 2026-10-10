@@ -386,6 +386,10 @@ def append_item(
             # 同一落点（线、上级、前一个）**且**同一标题才是互相替代的候选（C1 1.2 口径第 3 条）。~~只看落点~~：一轮里往一条空线上
             # 挂 A、B、C 时它们的落点常常一样（都排在最前、或都排在同一个后面），采纳一个其余全作废。
             group_target = {**target, "title": " ".join(str(payload.get("title", "")).split())}
+        elif kind == "time.point.add":
+            # 新时间点同上（单子 fe-tp-chain 口径第 3 条）：同一落点（上级、前一个）**且**同一标题才是候选。~~只看落点~~：一轮里排一串
+            # 新时间点时，排在同一个后面的两个不同的新时间点会被当成互相替代，采纳一个另一个作废。
+            group_target = {**target, "title": " ".join(str(payload.get("title", "")).split())}
         elif kind in {"chapter.rename", "chapter.move", "chapter.remove", "chapter.split", "beat.move", "beat.range", "beat.remove", "beat.split"}:
             group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
         elif kind == "chapter.merge":

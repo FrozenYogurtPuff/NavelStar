@@ -21,7 +21,7 @@ from typing import Any
 
 from .history import before_import
 from .settings import write_file_atomically
-from .storage import PackageError, closed_after, package_db_path
+from .storage import PackageError, closed_after, make_wal, package_db_path
 
 _SQLITE_ASSETS = ("work.sqlite3", "collab.sqlite3", "history/index.sqlite3")
 
@@ -191,6 +191,9 @@ def import_package(
             _extract_zip_safely(artifact, contents)
             _validate_import_staging(contents)
             _repair_dangling_card_existence_bounds(contents)
+            # Export wrote work.sqlite3 with VACUUM INTO (rollback-journal mode); go live already in WAL,
+            # same as a restore (`make_wal`).
+            make_wal(contents / "work.sqlite3")
             incoming = _portable_import_files(contents)
             backup = _backup_path(root)
             os.rename(root, backup)

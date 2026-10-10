@@ -12,7 +12,7 @@ import {
   type CardChange,
 } from "../model";
 import { timeSubtreeIds } from "../model";
-import { ghostsAfter, liveFieldsOf, liveShadowOf } from "../liveShadow";
+import { ghostsAfter, liveFieldsOf, liveShadowOf, type LiveFaint, type LiveGhost, type LiveShadow } from "../liveShadow";
 import { liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
@@ -97,6 +97,33 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "snapshots", label: "有快照" },
   { id: "unused", label: "无引用" },
 ];
+
+/**
+ * 一行绿影，连同排在它后面的那几行绿影（同一轮里接着排的新时间点，单子 fe-tp-chain）。~~只在真行后面问绿影~~：t1 排在待定的 T 后面，
+ * 它的「前一个」是 T 那一行绿影、不是哪一行真行，按真行问永远问不到它，链上第二个起就不画（同大纲的 `GhostBranch`，C1 1.2）。
+ */
+function TimeGhostRun({
+  ghost,
+  shadow,
+  indent,
+  depth = 0,
+}: {
+  ghost: LiveGhost & LiveFaint;
+  /** 它那一层的影子：排在它后面的也在这一层。 */
+  shadow: LiveShadow;
+  indent: string;
+  depth?: number;
+}) {
+  const next = ghost.newId === undefined || depth > 32 ? [] : ghostsAfter(shadow, ghost.newId);
+  return (
+    <>
+      <LiveGhostRow ghost={ghost} indent={indent} />
+      {next.map((one, at) => (
+        <TimeGhostRun key={`next-${at}`} ghost={one} shadow={shadow} indent={indent} depth={depth + 1} />
+      ))}
+    </>
+  );
+}
 
 function matchesFilter(work: Work, node: TimeNode, filter: Filter): boolean {
   if (node.kind === "folder") return true;
@@ -485,7 +512,7 @@ function TimelineList({
         )}
         {/* 顶层最前那几行绿影：它前面没有真行，只有这里问得到。 */}
         {ghostsAfter(shadowAt(null), null).map((ghost, at) => (
-          <LiveGhostRow key={`ghost-top-${at}`} ghost={ghost} indent="mx-2" />
+          <TimeGhostRun key={`ghost-top-${at}`} ghost={ghost} shadow={shadowAt(null)} indent="mx-2" />
         ))}
         {rows.map(({ node, depth }) => {
           const selected = session.timeNodeId === node.id;
@@ -567,9 +594,10 @@ function TimelineList({
                     整个不在，一行绿影摆在收起的文件夹下面读不出它属于谁。 */}
                 {open &&
                   ghostsAfter(shadowAt(node.id), null).map((ghost, at) => (
-                    <LiveGhostRow
+                    <TimeGhostRun
                       key={`ghost-in-${at}`}
                       ghost={ghost}
+                      shadow={shadowAt(node.id)}
                       indent="mx-2 ml-8"
                     />
                   ))}
@@ -600,7 +628,7 @@ function TimelineList({
                   </div>
                 )}
                 {after.map((ghost, at) => (
-                  <LiveGhostRow key={`ghost-${node.id}-${at}`} ghost={ghost} indent="mx-2" />
+                  <TimeGhostRun key={`ghost-${node.id}-${at}`} ghost={ghost} shadow={shadowAt(node.parentId)} indent="mx-2" />
                 ))}
               </Fragment>
             );
@@ -677,7 +705,7 @@ function TimelineList({
               {/* ~~`<LiveFields mark={mark} />`~~：同文件夹那一行——这一行显示名字和引用数，描述画在详情那一框里。 */}
               </div>
               {after.map((ghost, at) => (
-                <LiveGhostRow key={`ghost-${node.id}-${at}`} ghost={ghost} indent="mx-2" />
+                <TimeGhostRun key={`ghost-${node.id}-${at}`} ghost={ghost} shadow={shadowAt(node.parentId)} indent="mx-2" />
               ))}
             </Fragment>
           );

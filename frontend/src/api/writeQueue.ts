@@ -120,6 +120,8 @@ export type SlotWriteJob<T> = {
   describe: WriteDescription;
   /** `write` 不接受 `"keep"`，见 `slotWrite` 里的抛错。 */
   failureMode?: FailureMode;
+  /** 同 `QueueWriteJob.settled`：四种收场都会调（`session.tsx` 分类清单那几样写入数「还有几笔没落定」）。 */
+  settled?: () => void;
 };
 
 export type SlotPatchJob<T, M> = {
@@ -752,10 +754,12 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         () => {
           state.confirmed = job.confirm(state.confirmed);
         },
+        undefined,
+        job.settled,
       );
     };
 
-    const slotPatch = <M,>(job: SlotPatchJob<T, M>) => {
+    const slotPatch =<M,>(job: SlotPatchJob<T, M>) => {
       const key = `${slots.indexOf(state as SlotState<unknown>)} ${job.key}`;
       const previous = pending.get(key)?.merged as M | undefined;
       pending.set(key, {

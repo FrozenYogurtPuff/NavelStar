@@ -472,6 +472,23 @@ def _open_connection(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def make_wal(db_path: Path) -> None:
+    """Switch a database file that nobody has open yet into WAL mode, before it goes live.
+
+    The mode lives in the file header, so it outlasts this connection. Files made by
+    ``VACUUM INTO`` (history snapshots, export zips) come out in rollback-journal mode;
+    swapped in as the live ``work.sqlite3`` like that, the first requests to arrive
+    together each run ``_open_connection``'s ``PRAGMA journal_mode=WAL``, which needs an
+    exclusive lock, and the one that loses gets ``database is locked`` right away
+    (SQLite's deadlock avoidance skips the busy handler). That was a 500 on the
+    ``GET /work`` sent right after a restore.
+    """
+    with closed_after(sqlite3.connect(db_path)) as conn:
+        mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+    if str(mode).lower() != "wal":
+        raise PackageError(f"could not switch {db_path.name} to WAL mode (got {mode})")
+
+
 @contextmanager
 def _readonly_database(db_path: Path) -> Iterator[sqlite3.Connection]:
     """Read a package DB without SQLite creating sidecar files in the package."""

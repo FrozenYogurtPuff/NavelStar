@@ -29,7 +29,14 @@ from .history_compare import (
     summarize,
 )
 from .history_labels import items_label
-from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, closed_after, package_db_path
+from .storage import (
+    DERIVED_DIRNAME,
+    NotFoundError,
+    PackageError,
+    closed_after,
+    make_wal,
+    package_db_path,
+)
 from .text_metrics import manuscript_character_count
 
 RequestableHistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "before-revert", "session"]
@@ -677,6 +684,10 @@ def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
     replacement = db.with_name(f".{db.name}.{secrets.token_hex(8)}.tmp")
     try:
         shutil.copyfile(snapshot, replacement)
+        # The snapshot is a VACUUM INTO file (rollback-journal mode). Switch it to WAL while it is
+        # still private: requests arriving together right after the swap would otherwise race each
+        # other to switch it, and the loser gets "database is locked" (`make_wal`).
+        make_wal(replacement)
         replacement.replace(db)
         # Crash-window acceptance (single-user v1): a process stop between
         # rename and sidecar removal may let an old WAL replay on next open.

@@ -95,8 +95,9 @@ export type LiveGhost = {
    */
   node?: string;
   /**
-   * 新添的那一个计划节点 / 那一条故事线自己的 id（提议里铸好的，还不在书里，C1 1.2）。同一轮里别的新节点会挂在它底下、排在它后面、
-   * 落在这条新线上——那几行绿影的组和「排在谁后面」说的就是这个 id，渲染那一头拿它接着往下摆。挪来的、别的族不带。
+   * 新添的那一个计划节点 / 那一条故事线 / 那一个时间点自己的 id（提议里铸好的，还不在书里，C1 1.2；时间点是单子 fe-tp-chain）。同一轮
+   * 里别的新节点会挂在它底下、排在它后面、落在这条新线上，别的新时间点会排在它后面——那几行绿影的组和「排在谁后面」说的就是这个 id，
+   * 渲染那一头拿它接着往下摆。挪来的、别的族不带。
    */
   newId?: string;
   /**
@@ -741,7 +742,8 @@ function fieldsShadow(
       ...(color === null ? {} : { color }),
       ...(add === null ? {} : { add }),
       ...(moved && to.in === "planNodes" ? { node: subject } : {}),
-      ...(!moved && (to.in === "planNodes" || to.in === "storyLines") ? { newId: subject } : {}),
+      // 没铸 id 的旧时间点新增（`subject` 是空串，`liveTarget` 的 `subjectOf`）没有谁能排在它后面，不带。
+      ...(!moved && subject !== "" && (to.in === "planNodes" || to.in === "storyLines" || to.in === "timePoints") ? { newId: subject } : {}),
     });
   }
   return { rows, ghosts };
