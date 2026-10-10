@@ -226,8 +226,14 @@ def _card_title(work: Mapping[str, Any], kind: str, card: Mapping[str, Any]) -> 
 
 def read_timeline(
     work: Mapping[str, Any], at: str | None = None, now_time_id: str | None = None,
+    package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
-    """列出故事时间轴，或返回某一时刻的卡片、计划节点和章节详情。"""
+    """列出故事时间轴，或返回某一时刻的卡片、计划节点和章节详情。
+
+    叠上这条对话里待定的提议（`_merged_work`）：新时间点按落点摆进那一层、标着待定（单子 fe-tp-chain 口径第 6 条）。~~只读书里那一份~~：
+    模型提完 T、接着要把 t1 排在 T 后面，读回来的时间轴上没有 T，只能凭记忆填 id。
+    """
+    work, view = _merged_work(work, package, thread_id)
     nodes = _time_nodes(work)
     if at is not None:
         at = resolve_at_alias(at, now_time_id)
@@ -253,6 +259,13 @@ def read_timeline(
         lists = {"cards": cards, "plan_nodes": plan_nodes, "chapters": chapters}
         result: dict[str, Any] = {**_now(work, now_time_id), "found": True,
                                   "at": _time_shape(work, at_id)}
+        point = next((node for node in nodes if node.get("id") == at_id), None)
+        if point is not None and point.get("pending"):
+            result["at"].update(_pending_marks(point))
+            result["message"] = (f"这是清单第 {point.get('list_position')} 条提议的新时间点，作者还没采纳（待定）：设定卡的出场、退场和改版、计划节点的时间、"
+                                 "对应正文的时间还不能挂到它上面，要等作者采纳之后。")
+        if view["merged"]:
+            result["view"] = view
         for name, values in lists.items():
             selected, total, _, _ = _bounded(values)
             result[name] = selected
@@ -270,7 +283,7 @@ def read_timeline(
             "id": node_id, "kind": node.get("kind"), "title": node.get("title", ""),
             "parent_id": parent_id,
             "parent_title": parent.get("title", "") if parent is not None else None,
-            "time": shape, "counts": _time_count(work, node_id), "items": items,
+            "time": shape, "counts": _time_count(work, node_id), "items": items, **_pending_marks(node),
         }
         counts = entry["counts"]
         item_totals = {
@@ -286,7 +299,10 @@ def read_timeline(
                 for name in truncated
             )
         entries.append(entry)
-    return {**_now(work, now_time_id), "found": True, "timeline": entries}
+    listing: dict[str, Any] = {**_now(work, now_time_id), "found": True, "timeline": entries}
+    if view["merged"]:
+        listing["view"] = view
+    return listing
 
 
 # Keep catalogs compact enough for an agent context while reporting exact totals.
@@ -338,6 +354,12 @@ def _not_found(
 
 def _items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
     return list(work.get(key, []))
+
+
+def _time_siblings(nodes: Sequence[dict[str, Any]], parent_id: Any) -> list[dict[str, Any]]:
+    """时间轴上同一层（同一个分组、或最上层）的那几个，按先后排。"""
+    return sorted((n for n in nodes if n.get("parentId", n.get("parent_id")) == parent_id),
+                  key=lambda n: (n.get("position", 0), str(n.get("id", ""))))
 
 
 def _plan_subtree(nodes: Sequence[Mapping[str, Any]], root_id: str) -> set[str]:
@@ -407,7 +429,19 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
     if kind == "time.point.add":
         if "after_id" not in target or not isinstance(payload.get("title"), str) or not payload.get("title"):
             return TransformSkip("unrecognised")
-        node = {"id": payload.get("id", item["id"]), "title": payload["title"], "description": payload.get("description", ""), "parentId": target.get("parent_id"), "position": 0}
+        # 落点得在：上级是一个分组、前一个在同一层（同 `plan.node.add` 那一段）。~~落不上也照样摆、position 一律 0、不带 kind~~：
+        # read_timeline 读回来它排在那一层最前、`time` 一格是空的（不带 kind 就不当时间点）；前一个被拒绝了它也还摆着（单子 fe-tp-chain）。
+        parent_id, after_id = target.get("parent_id"), target.get("after_id")
+        live = [n for n in work.get("timeNodes", []) if n.get("removed") is not True]
+        if parent_id is not None and not any(n.get("id") == parent_id and n.get("kind") == "folder" for n in live):
+            return TransformSkip("missing")
+        siblings = _time_siblings(live, parent_id)
+        if after_id is not None and not any(n.get("id") == after_id for n in siblings):
+            return TransformSkip("missing")
+        node = {"id": payload.get("id", item["id"]), "kind": "point", "title": payload["title"], "description": payload.get("description", ""),
+                "parentId": parent_id, "pending": True, "list_position": int(item["position"]) + 1}
+        siblings.insert(next((index + 1 for index, n in enumerate(siblings) if n.get("id") == after_id), 0), node)
+        for position, sibling in enumerate(siblings): sibling["position"] = position
         work.setdefault("timeNodes", []).append(node)
         return work
     if kind in {"time.point.rename", "time.point.move", "time.point.remove"}:
@@ -417,7 +451,16 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         merged = merge_structural(kind, target, payload, before)
         if "skip" in merged: return TransformSkip(str(merged["skip"]))
         if kind == "time.point.rename": time_node.update({k: v for k, v in merged.items() if k in {"title", "description"}})
-        elif kind == "time.point.move": time_node.update({"parentId": merged.get("parent_id"), "after_id": merged.get("after_id")})
+        elif kind == "time.point.move":
+            # 挪到新的那一层、排在 after_id 后面，两层各自重排先后。~~只改 parentId、另记一格没人读的 after_id~~：read_timeline 读叠加
+            # 视图之后（单子 fe-tp-chain），它会按旧的 position 摆进新的那一层，次序是错的。落点不在了照旧摆着（同改之前）。
+            live = [n for n in work.get("timeNodes", []) if n.get("removed") is not True and n is not time_node]
+            new_parent, new_after = merged.get("parent_id"), merged.get("after_id")
+            for position, sibling in enumerate(_time_siblings(live, time_node.get("parentId"))): sibling["position"] = position
+            siblings = _time_siblings(live, new_parent)
+            siblings.insert(next((index + 1 for index, n in enumerate(siblings) if n.get("id") == new_after), 0), time_node)
+            time_node["parentId"] = new_parent
+            for position, sibling in enumerate(siblings): sibling["position"] = position
         else: time_node["removed"] = True
         return work
     if kind == "story_line.add":
@@ -654,6 +697,8 @@ def _skip_detail(kind: str, reason: str, target: Mapping[str, Any],
         return "这一条的 payload 里没有 description，形状不认识"
     if kind in {"story_line.add", "plan.node.add"} and reason == "missing":
         return "它挂的线、上级或排在它前面的那一个不在了（被拒绝、被替代、撤回，或者本来就采纳不了），这一条采纳不了"
+    if kind == "time.point.add" and reason == "missing":
+        return "它放进的分组或排在它前面的那一个不在了（被拒绝、被替代、撤回，或者本来就采纳不了），这一条采纳不了"
     return f"无法把这条提议叠到当前内容上：{reason}"
 
 
@@ -1565,6 +1610,7 @@ def read_note(
 # 下一步怎么做。被拒了、被替换了、过期了、撤回了的不算（它们都不是 `pending`），照旧回原来那句「找不到」。**不做链式提议**：这里只改回话。
 _PENDING_ADDS: dict[str, tuple[str, str]] = {
     "volume": ("volume.add", "volumeId"), "chapter": ("chapter.add", "chapterId"), "plan_node": ("plan.node.add", "id"),
+    "time_point": ("time.point.add", "id"),
 }
 
 
@@ -1593,6 +1639,11 @@ def pending_add_message(item: Mapping[str, Any], kind: str) -> str:
     if kind == "volume":
         return (f"这一卷是清单第 {number} 条「新建一卷：{title}」，作者还没采纳，书里还没有它，现在不能往里加章、挪章，也不能改它的卷纲、"
                 "排在它后面。新卷的卷纲直接写在 propose_volume add 的 outline 里；要拿它当目标，先请作者采纳那一条。")
+    if kind == "time_point":
+        # 单子 fe-tp-chain 口径第 2 条：除了「新时间点排在它后面」，别处一律只认书里的时间点。
+        return (f"这个时间点是清单第 {number} 条「新增时间点：{title}」，是这一轮刚提议的，作者还没采纳，时间轴上还没有它，"
+                "要等作者采纳之后才能用：挪它、改它、删它，把设定卡的出场、退场和改版、计划节点的时间、对应正文的时间挂到它上面，都要等。"
+                "同一轮里只有新时间点可以排在它后面（propose_time_point add 的 after_id 填它）。")
     if kind == "plan_node":
         return (f"这个计划节点是清单第 {number} 条「新增计划节点：{title}」，作者还没采纳，书里还没有它：要等作者采纳之后才能挪它、"
                 "改它的标题和时间，也才能把别的节点挪到它下面、排在它后面。新节点要挂在哪儿、叫什么，直接写在 propose_plan_node add 里。")
@@ -2223,20 +2274,169 @@ def propose_beat_add(package: str, thread_id: str, round_id: str, chapter_id: st
     return _recorded_beat(item, package, round_id, chapter)
 
 
+# ---------------------------------------------------------------------------
+# 一轮里排得出一串新时间点（单子 fe-tp-chain：C1 1.2 那一套原样套到时间点上）：新时间点的 `after_id` 认「书里 + **这条对话里**还待定的
+# 新时间点」。~~一概不核~~：parent_id 填书里的时间点、填不存在的 id、after_id 填别一层的，全都「已记入清单」，要到作者点应用才发现落不下去；
+# 填这一轮刚提的新时间点也一样记进去，作者那一侧却判它「目标已经找不到」。
+#
+# 时间轴上只有分组能挂下级（`timeline._validate_parent`），`time.point.add` 采纳后一律是一个时间点（CONTROL 10-10 更正，定 A）：所以
+# `parent_id` 只认书里的分组，待定的新时间点只能当 `after_id`；依赖只沿 `after_id` 往上找。~~parent_id 也认待定的新时间点~~：它采纳后
+# 是时间点，下级挂不上去。
+#
+# 只往下游传（作者 10-10「共进退」）：同 `PlanLandings`。只有 `propose_time_point add` 认待定的；挪、改名、删的目标和落点，设定卡的出场、退场和改版、
+# 计划节点的时间、对应正文的时间照旧只认书里（`_raise_if_pending(package, "time_point", …)`）。
+# ---------------------------------------------------------------------------
+class _TimeSpot:
+    """书里的一个时间点 / 分组（`kind` 是 point / folder），或这条对话里待定还采纳得了的一个新时间点（`item` 是那一条，书里的是 None）。"""
+
+    def __init__(self, kind: str, id: str, title: str, parent_id: str | None, item: Mapping[str, Any] | None = None) -> None:
+        self.kind, self.id, self.title, self.parent_id, self.item = kind, id, title, parent_id, item
+
+    def label(self) -> str:
+        return f"「{self.title}」" if self.item is None else f"清单第 {int(self.item['position']) + 1} 条「新时间点：{self.title}」"
+
+
+class TimeLandings:
+    """新时间点能落的地方：书里的时间轴 + 这条对话里待定的新时间点（`spots`）；另记采纳不了的（`broken`）、这条对话里已经关掉的
+    （`closed`）、别的对话里待定的（`elsewhere`），落点错的时候说得清是哪一种（照 `PlanLandings`）。"""
+
+    def __init__(self, package: str, thread_id: str, work: Mapping[str, Any] | None = None) -> None:
+        work = load_work(package) if work is None else work
+        self.spots: dict[str, _TimeSpot] = {}
+        for node in _items(work, "timeNodes"):
+            self.spots[str(node.get("id"))] = _TimeSpot(
+                str(node.get("kind")), str(node.get("id")), str(node.get("title", "")), node.get("parentId", node.get("parent_id")),
+            )
+        self.broken: dict[str, tuple[Mapping[str, Any], str]] = {}
+        self.closed: dict[str, Mapping[str, Any]] = {}
+        self.elsewhere: dict[str, Mapping[str, Any]] = {}
+        if not (Path(package).expanduser() / "collab.sqlite3").exists():
+            return
+        # 按提议先后：前一个一定提在它前面（id 是提的那一刻铸的），走到它时前一个已经分好类了。
+        for item in list_items_of_kinds(package, ("time.point.add",)):
+            payload, target = item.get("payload") or {}, item.get("target") or {}
+            spot_id = payload.get("id")
+            if not isinstance(spot_id, str) or spot_id in self.spots:
+                continue
+            if item.get("threadId") != thread_id:
+                if item.get("status") == "pending":
+                    self.elsewhere.setdefault(spot_id, item)
+                continue
+            if item.get("status") in _CLOSED_WORDS:
+                self.closed[spot_id] = item
+                continue
+            if item.get("status") != "pending":
+                continue
+            parent_id, after_id = target.get("parent_id"), target.get("after_id")
+            why = self._why_broken(parent_id, after_id)
+            if why is None:
+                self.spots[spot_id] = _TimeSpot("point", spot_id, str(payload.get("title", "")), parent_id, item)
+            else:
+                self.broken[spot_id] = (item, why)
+
+    def _title(self, spot_id: str) -> str:
+        item = self.closed.get(spot_id) or self.broken.get(spot_id, ({}, ""))[0]
+        return str((item.get("payload") or {}).get("title") or spot_id)
+
+    def _why_broken(self, parent_id: Any, after_id: Any) -> str | None:
+        """一条待定的新时间点为什么采纳不了：它放进的分组、排在它前面的那一个哪一个出了事；都在就是 None。"""
+        if parent_id is not None:
+            parent = self.spots.get(str(parent_id))
+            if parent is None:
+                return f"放进的分组「{parent_id}」不在了"
+            if parent.kind != "folder":
+                return f"放进的「{parent.title}」是时间点，不是分组"
+        if after_id is None:
+            return None
+        after = self.spots.get(str(after_id))
+        if after is None:
+            dep = str(after_id)
+            if dep in self.closed:
+                return f"排在{_CLOSED_WORDS[str(self.closed[dep].get('status'))]}的「{self._title(dep)}」后面"
+            if dep in self.broken:
+                return f"排在采纳不了的「{self._title(dep)}」后面"
+            return f"排在后面的那一个「{dep}」不在了"
+        if after.parent_id != parent_id:
+            return f"排在后面的那一个「{after.title}」已经不在同一层"
+        return None
+
+    def _where(self, parent_id: Any) -> str:
+        if parent_id is None:
+            return "时间轴最上层"
+        parent = self.spots.get(str(parent_id))
+        return f"分组「{parent.title if parent is not None else parent_id}」里"
+
+    def _problem(self, slot: str, spot_id: str) -> str:
+        """`slot` 填的 `spot_id` 不是一个能落的地方：它到底是什么。"""
+        doing = {"parent_id": "放进它里面", "after_id": "排到它后面"}[slot]
+        spot = self.spots.get(spot_id)
+        if spot is not None:
+            # 只有 parent_id 会走到这里：它是一个时间点（书里的、或这一轮刚提议的），不是分组。
+            layer = "parent_id 不填（它在时间轴最上层）" if spot.parent_id is None else (
+                f"parent_id 填它所在的分组「{self.spots[str(spot.parent_id)].title}」（{spot.parent_id}）")
+            if spot.item is None:
+                return (f"parent_id 填的「{spot.title}」是时间点：时间点底下不能再挂时间点，parent_id 要填分组。"
+                        f"要排在它后面，after_id 填 {spot_id}，{layer}。")
+            return (f"parent_id 填的是{spot.label()}：那是这一轮刚提议的新时间点，采纳后也是时间点，不能当分组。"
+                    f"要排在它后面，after_id 填 {spot_id}，{layer}。")
+        if spot_id in self.broken:
+            item, why = self.broken[spot_id]
+            return (f"{slot} 填的是清单第 {int(item['position']) + 1} 条「新时间点：{self._title(spot_id)}」，它{why}，"
+                    f"自己也采纳不了，不能再{doing}。")
+        if spot_id in self.closed:
+            item = self.closed[spot_id]
+            return (f"{slot} 填的是清单第 {int(item['position']) + 1} 条「新时间点：{self._title(spot_id)}」，"
+                    f"那一条{_CLOSED_WORDS[str(item.get('status'))]}，不能再{doing}。")
+        if spot_id in self.elsewhere:
+            item = self.elsewhere[spot_id]
+            return (f"{slot} 填的「{(item.get('payload') or {}).get('title', spot_id)}」是别的对话里提议的新时间点，还没采纳，"
+                    f"这条对话里不能{doing}。")
+        wanted = "分组" if slot == "parent_id" else "时间点或分组"
+        return (f"{slot} 填的「{spot_id}」：书里的时间轴上没有这个{wanted}，这条对话里也没有提议过它。先用 read_timeline 查"
+                "（kind 是 folder 的是分组；这条对话里刚提议、还没采纳的新时间点也查得到，标着待定）。")
+
+    def check(self, parent_id: str | None, after_id: str | None) -> None:
+        """新时间点落在 (parent_id, after_id) 成不成立；不成立就说清是哪一格、它是什么（`InvalidTarget`）。"""
+        if parent_id is not None:
+            parent = self.spots.get(parent_id)
+            if parent is None or parent.kind != "folder":
+                raise InvalidTarget(self._problem("parent_id", parent_id))
+        if after_id is None:
+            return
+        after = self.spots.get(after_id)
+        if after is None:
+            raise InvalidTarget(self._problem("after_id", after_id))
+        if after.parent_id != parent_id:
+            raise InvalidTarget(
+                f"after_id 填的{after.label()}在{self._where(after.parent_id)}，新时间点却要放在{self._where(parent_id)}："
+                "after_id 要填同一层里排在前面的那一个（时间点或分组）；不填就排在那一层最前。"
+            )
+
+
 def propose_time_point_add(package: str, thread_id: str, round_id: str, parent_id: str | None, after_id: str | None, title: str, description: str | None, rationale: str) -> dict[str, Any]:
-    return _append_structural(package, thread_id, round_id, "time.point.add", {"parent_id": parent_id, "after_id": after_id}, {"id": _new_ulid(), "title": title, "description": description or ""}, rationale)
+    # 落点在提议之前核（`TimeLandings`）：after_id 可以是这条对话里待定的新时间点（单子 fe-tp-chain）。
+    TimeLandings(package, thread_id).check(parent_id, after_id)
+    point_id = _new_ulid()
+    result = _append_structural(package, thread_id, round_id, "time.point.add", {"parent_id": parent_id, "after_id": after_id}, {"id": point_id, "title": title, "description": description or ""}, rationale)
+    result["message"] += (f"。新时间点的 id 是 {point_id}：同一轮里可以接着把同一层的下一个新时间点排在它后面（after_id 填它，"
+                          "parent_id 和它一样）；挂设定卡的出场、退场和改版、计划节点的时间要等作者采纳之后")
+    return result
 
 
 def propose_time_point_move(package: str, thread_id: str, round_id: str, id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    # 挪的目标和落点只认书里：指到这一轮刚提议的新时间点，说清要等作者采纳（单子 fe-tp-chain 口径第 2 条）。
+    _raise_if_pending(package, "time_point", id, parent_id, after_id)
     return _append_structural(package, thread_id, round_id, "time.point.move", {"id": id}, {"parent_id": parent_id, "after_id": after_id}, rationale)
 
 
 def propose_time_point_rename(package: str, thread_id: str, round_id: str, id: str, title: str | None, description: str | None, rationale: str) -> dict[str, Any]:
     if title is None and description is None: raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
+    _raise_if_pending(package, "time_point", id)
     return _append_structural(package, thread_id, round_id, "time.point.rename", {"id": id}, {k: v for k, v in (("title", title), ("description", description)) if v is not None}, rationale)
 
 
 def propose_time_point_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    _raise_if_pending(package, "time_point", id)
     return _append_structural(package, thread_id, round_id, "time.point.remove", {"id": id}, {}, rationale)
 
 
@@ -2269,6 +2469,8 @@ def resolve_card_existence_payload(
         if value is None or value == "unchanged" or (name == "exists_from" and value == "origin") or (name == "exists_until" and value == "forever"):
             continue
         if value not in nodes:
+            # 指到这一轮刚提议的新时间点：说清它还没采纳（单子 fe-tp-chain 口径第 2 条），~~一律「必须是真实时间点 id」~~。
+            _raise_if_pending(package, "time_point", value)
             raise InvalidTarget(f"查不到在场区间的时间点 {value}：{name} 必须是真实时间点 id")
     payload: dict[str, Any] = {}
     if exists_from is not None and exists_from != "unchanged":
@@ -2640,9 +2842,11 @@ def propose_plan_node_set_time(package: str, thread_id: str, round_id: str, id: 
     if time_point_id is not None:
         point = next((item for item in _items(work, "timeNodes") if item.get("id") == time_point_id), None)
         if point is None:
+            # ~~不管是不是，一律补一句「这一轮刚提议新增的时间点…要等作者采纳之后才能挂」~~：真是这一轮刚提的，就说清是清单第几条
+            # （单子 fe-tp-chain 口径第 2 条）；书里没有、也没提过的，那一句是猜的，不说。
+            _raise_if_pending(package, "time_point", time_point_id)
             raise InvalidTarget(
                 f"找不到时间点 {time_point_id}：time_point_id 要填时间轴上的时间点 id，先用 read_timeline 查；要清掉就不填。"
-                "这一轮刚用 propose_time_point 提议新增的时间点还不在时间轴上，要等作者采纳之后才能挂。"
             )
         if point.get("kind") != "point":
             raise InvalidTarget(f"「{point.get('title', '')}」是时间轴上的文件夹，不是时间点：要挂在文件夹里的某一个时间点上。")
@@ -2712,6 +2916,7 @@ def propose_card_field_values(
         raise InvalidTarget("set_fields 要给 fields：字段名 → 值，只给要改的那几格；给 null 或空串是从这一刻起清掉")
     at_id = None if at == "origin" else at
     if at_id is not None and not any(item.get("id") == at_id and item.get("kind") == "point" for item in work.get("timeNodes", [])):
+        _raise_if_pending(package, "time_point", at_id)
         raise InvalidTarget(f"查不到要写入的时间点：{at_id}")
     values = card_named_values(work, kind, str(card.get("type", "")), fields)
     base = card_field_values_base(work, kind, card, at_id, list(values))
@@ -2841,6 +3046,8 @@ def _text_ref_landing(
     if time_point_id is not None:
         point = next((item for item in _items(work, "timeNodes") if item.get("id") == time_point_id), None)
         if point is None:
+            if package is not None:
+                _raise_if_pending(package, "time_point", time_point_id)
             raise InvalidTarget(f"找不到时间点 {time_point_id}：先用 read_timeline 查；不挂对应时间就不填。")
         if point.get("kind") != "point":
             raise InvalidTarget(
@@ -2933,6 +3140,7 @@ def propose_description_change(
             item.get("id") == at and item.get("kind") == "point"
             for item in work.get("timeNodes", [])
         ):
+            _raise_if_pending(package, "time_point", at)
             raise InvalidTarget(f"查不到要写入的时间点：{at}")
         clean_target["at"] = at_id
     item = append_item(

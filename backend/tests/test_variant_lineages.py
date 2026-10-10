@@ -104,7 +104,8 @@ def _proposal_cases() -> dict[str, Proposal]:
         "card.fields": lambda p, t, r, v: propose_card_type(p, t, r, "k5", f"嫌疑人{v}", "r"),
         # 改字段值（C2）：同一张卡、同一刻、同一格的两版互为替代。
         "card.field_values": _realm_field_values,
-        "time.point.add": lambda p, t, r, v: propose_time_point_add(p, t, r, "sf2", "t1", f"新增时刻{v}", f"说明{v}", "r"),
+        # 新时间点同上（单子 fe-tp-chain 口径第 3 条）：同落点且同标题才同组，换一版改说明、标题照旧。
+        "time.point.add": lambda p, t, r, v: propose_time_point_add(p, t, r, "sf2", "t1", "新增时刻", f"说明{v}", "r"),
         # 新计划节点同落点**且**同标题才同组（C1 1.2 口径第 3 条），同 chapter.add / beat.add：换一版改正文、标题照旧。
         "plan.node.add": lambda p, t, r, v: propose_plan_node_add(p, t, r, "l1", None, "n1", "新增节点", f"正文{v}", "r"),
         "plan.node.remove": lambda p, t, r, v: propose_plan_node_remove(p, t, r, "n2", "r"),
