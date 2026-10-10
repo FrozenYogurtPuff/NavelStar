@@ -1,0 +1,145 @@
+import { act, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { ChangeItemView } from "../api/writes";
+import { work } from "../fixture";
+import { isUnlocatable, liveChainTargetOf, liveTargetOf } from "../liveTarget";
+import { planChains } from "../planChain";
+import { SessionProvider, useSession, type Session } from "../session";
+import type { Work } from "../types";
+import { VariantA } from "../variants/VariantA";
+import { workTextOf } from "../variants/VariantAWrite";
+
+/**
+ * live 在故事线大纲上画一轮里搭起来的那棵树（C1 1.2）：新节点挂在待定的新线 / 新节点上，对着作者的作品定位不住，照链叠出来的那一份
+ * 定得住，链上那几条一起画（`liveChainTargetOf` → `LiveTarget.chain` → `liveShadowOf`）。
+ *
+ * 判据（派单）：A 底下 a1、a2 的绿影缩进照目标层级；L 那一块是新故事线的绿影。从真会话、真 `VariantA` 进去（同 `OutlineLive.test.tsx`）。
+ */
+
+let current: Session | null = null;
+function Probe() {
+  current = useSession();
+  return null;
+}
+const session = (): Session => {
+  if (current === null) throw new Error("还没挂上");
+  return current;
+};
+
+function open(book: Work = work) {
+  current = null;
+  render(
+    <SessionProvider work={book} initialSurface="plan">
+      <Probe />
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+const L = "01J9PENDINGLINE00000000000L";
+const A = "01J9PENDINGNODE0000000000AA";
+const B = "01J9PENDINGNODE0000000000BB";
+const A1 = "01J9PENDINGNODE00000000A1A1";
+const A2 = "01J9PENDINGNODE00000000A2A2";
+
+function item(id: string, position: number, kind: string, target: Record<string, unknown>, payload: Record<string, unknown>): ChangeItemView {
+  return {
+    id,
+    setId: "s1",
+    position,
+    kind,
+    target,
+    payload,
+    rationale: "搭第一卷",
+    base: {},
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+function round(lineAfter: string | null): ChangeItemView[] {
+  const node = (itemId: string, position: number, id: string, title: string, parent: string | null, after: string | null) =>
+    item(itemId, position, "plan.node.add", { line_id: L, parent_id: parent, after_id: after }, { id, title, body: "" });
+  return [
+    item("i-L", 0, "story_line.add", { after_id: lineAfter }, { id: L, title: "第一卷感情线", color: "#d9822b" }),
+    node("i-A", 1, A, "初遇", null, null),
+    node("i-B", 2, B, "误会", null, A),
+    node("i-a1", 4, A1, "雨夜", A, null),
+    node("i-a2", 5, A2, "借伞", A, A1),
+  ];
+}
+
+/** 正看着某一条（live 走到它）：照面板报给会话的那一份算目标。 */
+function look(items: readonly ChangeItemView[], itemId: string) {
+  const book = workTextOf(session().planWork, session().drafts);
+  const chain = planChains(items, book).get(itemId);
+  if (chain?.of !== "needs") throw new Error(`夹具坏了：${itemId} 没有链`);
+  const one = items.find((entry) => entry.id === itemId) as ChangeItemView;
+  const target = liveChainTargetOf(one, chain, (id) => items.find((entry) => entry.id === id), book);
+  if (isUnlocatable(target)) throw new Error(`夹具坏了：定位不住（${target.unlocatable}）`);
+  // 对着作者的作品它自己定位不住——不走链就没有这一行绿影。
+  expect(isUnlocatable(liveTargetOf(one, book))).toBe(true);
+  act(() => session().toggleChangePreview(target));
+  return target;
+}
+
+const tree = () => screen.getByRole("tree", { name: "故事线大纲" });
+const ghostOf = (title: string) => tree().querySelector<HTMLElement>(`[data-live-ghost="${title}"]`);
+const depthOf = (title: string) => ghostOf(title)?.querySelector<HTMLElement>("[data-depth]")?.dataset.depth ?? null;
+const newLine = () => tree().querySelector<HTMLElement>(`[data-ghost-line="${L}"]`);
+
+describe("大纲 · live 画一轮里搭起来的那棵树", () => {
+  it("正看着 a2：新线 L 那一块是绿影，A 在它顶层，a1、a2 在 A 底下第二层、a1 在前；落点不选中一条书里没有的线", () => {
+    open();
+    const target = look(round("l2"), "i-a2");
+    expect(target.place).toMatchObject({ page: "plan", planPane: "tree", lineId: null });
+    expect(target.chain?.map((one) => one.itemId)).toEqual(["i-L", "i-A", "i-a1"]);
+
+    const section = newLine();
+    expect(section).not.toBeNull();
+    // 线的抬头那一行：线名 + 「提议新增」。
+    expect(section!.querySelector<HTMLElement>('[data-live-ghost="第一卷感情线"]')?.textContent).toBe("第一卷感情线提议新增");
+    // 那一块里从上到下：线的抬头、A、a1、a2。B 不在链上、也不是正看着的这一条，不画。
+    expect(Array.from(section!.querySelectorAll<HTMLElement>("[data-live-ghost]")).map((one) => one.dataset.liveGhost)).toEqual([
+      "第一卷感情线",
+      "初遇",
+      "雨夜",
+      "借伞",
+    ]);
+    expect(depthOf("初遇")).toBe("0");
+    expect(depthOf("雨夜")).toBe("1");
+    expect(depthOf("借伞")).toBe("1");
+    // a1、a2 在 A 底下那一组里（缩进照目标层级，作者 10-07），不是和 A 并排。
+    expect(ghostOf("雨夜")?.closest("[data-ghost-group]")?.getAttribute("data-ghost-group")).toBe(A);
+    expect(ghostOf("借伞")?.closest("[data-ghost-group]")?.getAttribute("data-ghost-group")).toBe(A);
+    // 正看着的是 a2（正常那一层），链上那几条画浅。
+    expect(ghostOf("借伞")?.querySelector("[data-live-current]")).not.toBeNull();
+    expect(ghostOf("初遇")?.querySelector("[data-live-current]")).toBeNull();
+    // L 那一块排在它「排在谁后面」的那条真线（北衙旧案）后面。
+    const sections = Array.from(tree().querySelectorAll<HTMLElement>("section")).map((one) => one.getAttribute("aria-label"));
+    expect(sections).toEqual(["主线", "北衙旧案", "第一卷感情线"]);
+    // 线那一栏也有一颗绿影胶囊。
+    expect(screen.getAllByText("第一卷感情线").length).toBeGreaterThan(1);
+  });
+
+  it("正看着 B：B 排在 A 后面，同在 L 的顶层（a1、a2 不在 B 的链上，不画）", () => {
+    open();
+    look(round("l2"), "i-B");
+    const section = newLine();
+    expect(Array.from(section!.querySelectorAll<HTMLElement>("[data-live-ghost]")).map((one) => one.dataset.liveGhost)).toEqual([
+      "第一卷感情线",
+      "初遇",
+      "误会",
+    ]);
+    expect(depthOf("误会")).toBe("0");
+  });
+
+  it("空书（一条线都没有）：不说「还没有故事线」，摆出新线那一块和挂在它上面的节点", () => {
+    open({ ...work, lines: [], nodes: [] });
+    look(round(null), "i-a2");
+    expect(newLine()).not.toBeNull();
+    expect(depthOf("雨夜")).toBe("1");
+  });
+});

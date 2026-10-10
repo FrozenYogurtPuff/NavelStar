@@ -19,6 +19,7 @@ from .agent_tools import (
     NO_CHAPTERS_MESSAGE,
     NO_STORY_LINES,
     TEXT_PROPOSAL_HEAD_LENGTH,
+    PlanLandings,
     _new_ulid,
     _paragraphs,
     _search_chunk_spans,
@@ -642,7 +643,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "merge": "ids 放至少两个相邻的节拍、按先后排；要填 keep_id，是 ids 里留下的那一个",
     }),
     "propose_plan_node": ("计划节点", {
-        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前",
+        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前；三格都可以填这条对话里刚提议、还没采纳的新故事线 / 新节点，一轮里能一层层搭下去",
         "edit_body": "要填 id、body",
         "move": "要填 id；只在同一层里换先后，不收 line_id、parent_id；after_id 为空排在同级最前",
         "indent": "要填 id；缩进：变成它前一个兄弟的最后一个子节点，连同它下面的节点",
@@ -1175,8 +1176,8 @@ def list_card_categories_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
 
 
 def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """列出全书的故事线：id、标题、各挂着几个计划节点。新增计划节点要的 line_id 从这里取，它不是章 id。"""
-    return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work))
+    """列出全书的故事线：id、标题、各挂着几个计划节点，每条线最上层的节点按先后排（各有几个子节点；再往下用 read_plan_node 读）。这条对话里刚提议、还没采纳的新线、新节点也摆在里面，标着待定。新增计划节点要的 line_id 从这里取，它不是章 id。"""
+    return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work, ctx.deps.package, ctx.deps.thread_id))
 
 
 @_lists_actions("propose_material")
@@ -1273,9 +1274,9 @@ def propose_plan_node_tool(
     action: Annotated[str, _choices("要做哪一种：add 新增计划节点；edit_body 改写节点正文；move 在同一层里换先后；indent 缩进成前一个兄弟的子节点；outdent 提级到上级后面；relocate 挪到指定的线、上级、位置；set_title 改标题；set_time 改挂的时间点；remove 删掉（连同它下面的节点）。", list(PROPOSE_ACTIONS["propose_plan_node"][1]))],
     *,
     id: Annotated[str | None, Field(description="除 add 以外都要填：要动的计划节点 id，用 read_plan_node 查；add 时不填。")] = None,
-    line_id: Annotated[str | None, Field(description="add / relocate 用：故事线 id（用 list_story_lines 查），不是章 id。add 是挂在哪条线上，relocate 是挪到哪条线上，同一条线里挪也要填。")] = None,
-    parent_id: Annotated[str | None, Field(description="add / relocate 用：挂在哪个计划节点下面（计划节点 id）；不填挂在那条线的最上层。")] = None,
-    after_id: Annotated[str | None, Field(description="add / move / relocate 用：排在那一层哪个计划节点后面；不填排在那一层最前。")] = None,
+    line_id: Annotated[str | None, Field(description="add / relocate 用：故事线 id（用 list_story_lines 查），不是章 id。add 是挂在哪条线上，relocate 是挪到哪条线上，同一条线里挪也要填。add 时也可以填这条对话里刚提议、还没采纳的新故事线的 id。")] = None,
+    parent_id: Annotated[str | None, Field(description="add / relocate 用：挂在哪个计划节点下面（计划节点 id）；不填挂在那条线的最上层。add 时也可以填这条对话里刚提议、还没采纳的新节点的 id，它得在同一条线上。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move / relocate 用：排在那一层哪个计划节点后面；不填排在那一层最前。add 时也可以填这条对话里刚提议、还没采纳的同一层的新节点。")] = None,
     title: Annotated[str | None, Field(description="add / set_title 用：节点标题，一句话说清这件事。set_title 时是改完之后的整个标题。")] = None,
     body: Annotated[str | None, Field(description="add / edit_body 用：节点正文，写这段情节具体要发生什么、要埋或要回收什么。edit_body 时是改完之后的整段。")] = None,
     rationale: Rationale,
@@ -1289,8 +1290,8 @@ def propose_plan_node_tool(
     )
     try:
         if action == "add":
-            # Before asking for a line_id: a book with no story line cannot supply one.
-            if not ctx.deps.work.get("lines"):
+            # Before asking for a line_id: a book with no story line cannot supply one. 这条对话里待定的新故事线也算（C1 1.2）。
+            if not ctx.deps.work.get("lines") and not PlanLandings(ctx.deps.package, ctx.deps.thread_id, ctx.deps.work).has_lines():
                 raise InvalidTarget(NO_STORY_LINES)
             if id is not None or line_id is None or title is None or body is None:
                 raise InvalidTarget("新增计划节点需要 line_id、title、body，且不接受 id")

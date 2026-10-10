@@ -278,6 +278,11 @@ export type LiveTarget = {
    * 拆 / 合那四类的 `drifted` 到不了这里——它们是定位不住的那一档。
    */
   drifted: boolean;
+  /**
+   * 它挂在这条对话里待定的新故事线 / 新节点上（C1 1.2，`planChain.ts`）：链上那几条各自的目标，按次序（线先、上级先、前一个兄弟先）。
+   * 下游（`liveShadowOf`）把它们和这一条一起画——不画，挂在待定上级底下的这一行绿影就没有地方挂。别的提议没有这一格。
+   */
+  chain?: readonly LiveTarget[];
 };
 
 /** 定位不住：一句给作者看的理由，**不给目标**。 */
@@ -323,6 +328,38 @@ const WHY = {
  *
  * `work` 就是判定层那一份（屏幕上的正文，不是落盘的那一份）。
  */
+/**
+ * 挂在待定的新故事线 / 新节点上的那一条新节点（C1 1.2）：对着作者的作品它定位不住（上级、线还不在书里），对着链叠出来的那一份
+ * （`chain.work`）定得住。目标照那一份算，链上每一条也各算一份（各自落下之前的那一份作品，`chain.steps`），挂在 `chain` 上一起交出去。
+ *
+ * **落点上的线是待定的那一条时不交出去**（`lineId: null`）：会话拿它去 `setLineId`，选中一条书里没有的线，大纲那一头没有这条线可摆。
+ * 绿影照旧画在 `paint.to` 那个位置上（同「故事线新增」那一类 `lineId` 为 `null` 的理由）。
+ */
+export function liveChainTargetOf(
+  item: ChangeItemView,
+  /** `planChain.ts` 的 `PlanChain`（`needs` 那一支）里这一层要的两格。按形状收，不 import 它：这一层只从判定层和类型那两处取东西。 */
+  chain: { readonly work: WorkText; readonly steps: readonly { readonly itemId: string; readonly work: WorkText }[] },
+  itemOf: (itemId: string) => ChangeItemView | undefined,
+  work: WorkText,
+): LiveTarget | LiveUnlocatable {
+  const inBook = (target: LiveTarget): LiveTarget =>
+    target.place.page === "plan" &&
+    target.place.planPane === "tree" &&
+    target.place.lineId !== null &&
+    work.storyLine(target.place.lineId) === undefined
+      ? { ...target, place: { ...target.place, lineId: null } }
+      : target;
+  const own = liveTargetOf(item, chain.work);
+  if (isUnlocatable(own)) return own;
+  const steps = chain.steps.flatMap((step) => {
+    const one = itemOf(step.itemId);
+    if (one === undefined) return [];
+    const located = liveTargetOf(one, step.work);
+    return isUnlocatable(located) ? [] : [inBook(located)];
+  });
+  return { ...inBook(own), chain: steps };
+}
+
 export function liveTargetOf(item: ChangeItemView, work: WorkText): LiveTarget | LiveUnlocatable {
   const verdict = assess(item, work);
   // 正文那两类的锚点位置，顺带也是「它是不是正文类」的判据：不是就回 `null`。
