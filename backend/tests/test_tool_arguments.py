@@ -144,6 +144,19 @@ def test_blank_strings_count_as_not_filled(seeded: Path, monkeypatch: pytest.Mon
     assert [item["kind"] for item in list_items(seeded)] == [kind]
 
 
+def test_set_type_with_a_blank_card_type_makes_the_card_uncategorized(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """空串当没填的唯一例外：propose_card 的 set_type 写 `card_type: ""` 是改成未分类（作者 10-06：分类可以空着），不是没给。"""
+    round_ = _dispatch(seeded, monkeypatch, "set-type-blank", [
+        ("propose_card", {"action": "set_type", "id": "k1", "card_type": "", "rationale": "沈砚不归人物那一类"}),
+    ])
+
+    assert round_.retries == []
+    assert "error" not in round_.returns["call-0"], round_.returns["call-0"]
+    items = list_items(seeded)
+    assert [(item["kind"], item["target"]["id"]) for item in items] == [("card.fields", "k1")]
+    assert items[0]["payload"]["cardType"] == ""
+
+
 @pytest.mark.parametrize(("name", "target"), [("propose_chapter_structure", "c3"), ("propose_beat_structure", "b6")])
 def test_a_blank_split_point_gets_the_same_answer_as_a_missing_one(
     seeded: Path, monkeypatch: pytest.MonkeyPatch, name: str, target: str,
