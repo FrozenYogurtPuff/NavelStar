@@ -16,10 +16,16 @@
  * （依赖的那几条按次序当成已经落下，`overlay`），在那上面把链上每一步、连同它自己再判一遍——每一步都落得下去，才给「连同它依赖的
  * 那几条一起采纳」；哪一步落不下去（落点对不上、线不对），就当没有这条链，照旧是失败。真采纳走 `adoptTogether`，每一步现判、对着
  * 那一刻作者的作品（`ChangeListPanel`），叠出来的这一份只决定「给不给这颗按钮、按什么次序」，和「同一处」那一串同一条规矩。
+ *
+ * ## 时间点也走这一套（单子 fe-tp-chain）
+ *
+ * `time.point.add` 的 `after_id` 指到这条对话里待定的新时间点（payload `id`）时，同上：连同排在前面的那几条一起采纳，前一个拒绝了它跟着
+ * 失效。**依赖只沿 `after_id` 一格**：时间轴上只有分组能挂下级，新时间点采纳后是时间点，后端不放行 `parent_id` 指到待定的新时间点
+ * （CONTROL 10-10 更正，定 A），这里也不认——旧清单里真有那种形状，照旧走自己的判定（「目标已经找不到」）。
  */
 
 import type { ChangeItemView } from "./api/writes";
-import { assess, type PlanNodeNow, type StoryLineNow, type WorkText } from "./changeList";
+import { assess, type PlanNodeNow, type StoryLineNow, type TimePointNow, type WorkText } from "./changeList";
 
 /** 链上这一格是哪一种依赖：所在的线、上级、前一个兄弟。 */
 type Field = "line" | "parent" | "after";
@@ -114,33 +120,53 @@ function hintOf(refs: readonly Ref[]): string {
   return "";
 }
 
+/** 假想作品里多出来的那几样：新故事线、新计划节点、新时间点（按 id）。 */
+type Shadow = { lines: Map<string, StoryLineNow>; nodes: Map<string, PlanNodeNow>; times: Map<string, TimePointNow> };
+
+function shadow(): Shadow {
+  return { lines: new Map(), nodes: new Map(), times: new Map() };
+}
+
+function copied(from: Shadow): Shadow {
+  return { lines: new Map(from.lines), nodes: new Map(from.nodes), times: new Map(from.times) };
+}
+
 /**
- * 依赖的那几条当成已经落下的作品。只盖 `storyLine` / `planNode` 两张表（新节点的落点只问这两张），别的照旧问作者的作品。
+ * 依赖的那几条当成已经落下的作品。只盖 `storyLine` / `planNode` / `timePoint` 三张表（新节点、新时间点的落点只问这三张），别的照旧问
+ * 作者的作品。
  */
-function overlay(work: WorkText, lines: ReadonlyMap<string, StoryLineNow>, nodes: ReadonlyMap<string, PlanNodeNow>): WorkText {
+function overlay(work: WorkText, extra: Shadow): WorkText {
   return {
     ...work,
-    storyLine: (id) => lines.get(id) ?? work.storyLine(id),
-    planNode: (id) => nodes.get(id) ?? work.planNode(id),
+    storyLine: (id) => extra.lines.get(id) ?? work.storyLine(id),
+    planNode: (id) => extra.nodes.get(id) ?? work.planNode(id),
+    timePoint: (id) => extra.times.get(id) ?? work.timePoint(id),
   };
 }
 
-/** 一条新添（故事线 / 节点）在 `work` 上判得成「能照原样应用」，就把它落进假想作品那两张表；判不成回 `false`。 */
-function landed(
-  item: ChangeItemView,
-  work: WorkText,
-  lines: Map<string, StoryLineNow>,
-  nodes: Map<string, PlanNodeNow>,
-): boolean {
+/** 一条新添（故事线 / 节点 / 时间点）在 `work` 上判得成「能照原样应用」，就把它落进假想作品那几张表；判不成回 `false`。 */
+function landed(item: ChangeItemView, work: WorkText, extra: Shadow): boolean {
   const verdict = assess(item, work);
   if (verdict.outcome !== "ready" || verdict.apply === null) return false;
   const apply = verdict.apply;
   if (apply.to === "storyLineAdd") {
-    lines.set(apply.id, { id: apply.id, title: apply.title, color: apply.color, afterId: apply.afterId, siblings: [], nodeCount: 0 });
+    extra.lines.set(apply.id, { id: apply.id, title: apply.title, color: apply.color, afterId: apply.afterId, siblings: [], nodeCount: 0 });
+    return true;
+  }
+  if (apply.to === "timePointAdd") {
+    // 没铸 id 的旧形状认不出谁排在它后面，进不了链（`refsOf` 只认铸出来的 id）。
+    if (apply.id === null) return false;
+    extra.times.set(apply.id, {
+      id: apply.id,
+      title: apply.title,
+      description: apply.description,
+      parentId: apply.parentId,
+      afterId: apply.afterId,
+    });
     return true;
   }
   if (apply.to === "planNodeAdd") {
-    nodes.set(apply.id, {
+    extra.nodes.set(apply.id, {
       id: apply.id,
       lineId: apply.lineId,
       title: apply.title,
@@ -155,21 +181,33 @@ function landed(
   return false;
 }
 
+/** 进链的那几类新添：清单上铸出 id、别的新添能挂在它上面 / 排在它后面的。 */
+const CHAINED: ReadonlySet<string> = new Set(["story_line.add", "plan.node.add", "time.point.add"]);
+/** 链从哪几类长出来（它自己有依赖）：新计划节点、新时间点。新故事线没有落点依赖（排在书里的线后面）。 */
+const DEPENDENT: ReadonlySet<string> = new Set(["plan.node.add", "time.point.add"]);
+
 /**
- * 清单上每一条待定的 `plan.node.add` 的链。只有「三格里有一格指到清单上一条新添、而那一条不在书里」的才在表里；别的（落点全在书里、
- * 或者指到的东西哪儿都找不到）不在——它们照旧走自己的判定。
+ * 清单上每一条待定的 `plan.node.add` / `time.point.add` 的链。只有「落点里有一格指到清单上一条新添、而那一条不在书里」的才在表里；别的
+ * （落点全在书里、或者指到的东西哪儿都找不到）不在——它们照旧走自己的判定。
  */
 export function planChains(items: readonly ChangeItemView[], work: WorkText): ReadonlyMap<string, PlanChain> {
   const minted = new Map<string, ChangeItemView>();
   for (const item of items) {
-    if (item.kind !== "story_line.add" && item.kind !== "plan.node.add") continue;
+    if (!CHAINED.has(item.kind)) continue;
     const id = text(record(item.payload), "id");
     if (id !== null && !minted.has(id)) minted.set(id, item);
   }
 
-  /** 这一条的三格里，指到清单上一条新添（书里还没有）的那几格。 */
+  /** 这一条的落点里，指到清单上一条新添（书里还没有）的那几格。 */
   const refsOf = (item: ChangeItemView): Ref[] => {
     const target = record(item.target);
+    if (item.kind === "time.point.add") {
+      // 新时间点只沿 `after_id`：排在一个待定的新时间点后面（见文件头「时间点也走这一套」）。
+      const id = text(target, "after_id");
+      if (id === null || work.timePoint(id) !== undefined) return [];
+      const source = minted.get(id);
+      return source === undefined || source.kind !== "time.point.add" ? [] : [{ field: "after", item: source }];
+    }
     const found: Ref[] = [];
     for (const [field, key] of [["line", "line_id"], ["parent", "parent_id"], ["after", "after_id"]] as const) {
       const id = text(target, key);
@@ -208,7 +246,7 @@ export function planChains(items: readonly ChangeItemView[], work: WorkText): Re
         blocked ??= deadSentence(field, title, status);
         continue;
       }
-      const above = ref.item.kind === "plan.node.add" ? walk(ref.item, next) : null;
+      const above = DEPENDENT.has(ref.item.kind) ? walk(ref.item, next) : null;
       if (above?.of === "blocked") {
         blocked ??= `${relation(field, title, "")}，「${title}」${above.why}`;
         continue;
@@ -228,18 +266,26 @@ export function planChains(items: readonly ChangeItemView[], work: WorkText): Re
   /** 认名字用的那一份（`blocked.work`）：清单上铸出来、书里没有的都摆进去。用到才算。 */
   const namedWork = (): WorkText => {
     if (named !== null) return named;
-    const lines = new Map<string, StoryLineNow>();
-    const nodes = new Map<string, PlanNodeNow>();
+    const extra = shadow();
     for (const [id, source] of minted) {
       const payload = record(source.payload);
       const target = record(source.target);
       const title = text(payload, "title") ?? "";
       if (source.kind === "story_line.add" && work.storyLine(id) === undefined) {
-        lines.set(id, { id, title, color: text(payload, "color") ?? "", afterId: text(target, "after_id"), siblings: [], nodeCount: 0 });
+        extra.lines.set(id, { id, title, color: text(payload, "color") ?? "", afterId: text(target, "after_id"), siblings: [], nodeCount: 0 });
+      }
+      if (source.kind === "time.point.add" && work.timePoint(id) === undefined) {
+        extra.times.set(id, {
+          id,
+          title,
+          description: text(payload, "description") ?? "",
+          parentId: text(target, "parent_id"),
+          afterId: text(target, "after_id"),
+        });
       }
       const lineId = text(target, "line_id");
       if (source.kind === "plan.node.add" && lineId !== null && work.planNode(id) === undefined) {
-        nodes.set(id, {
+        extra.nodes.set(id, {
           id,
           lineId,
           title,
@@ -251,11 +297,11 @@ export function planChains(items: readonly ChangeItemView[], work: WorkText): Re
         });
       }
     }
-    named = overlay(work, lines, nodes);
+    named = overlay(work, extra);
     return named;
   };
   for (const item of items) {
-    if (item.kind !== "plan.node.add" || item.status !== "pending") continue;
+    if (!DEPENDENT.has(item.kind) || item.status !== "pending") continue;
     const result = walk(item, new Set());
     if (result === null) continue;
     if (result.of === "blocked") {
@@ -263,21 +309,20 @@ export function planChains(items: readonly ChangeItemView[], work: WorkText): Re
       continue;
     }
     // 叠一遍：链上每一步、连同它自己，在前面几步都落下之后的作品上判得成「能照原样应用」，才给这条链。
-    const lines = new Map<string, StoryLineNow>();
-    const nodes = new Map<string, PlanNodeNow>();
+    const extra = shadow();
     const steps: { itemId: string; work: WorkText }[] = [];
     let viable = true;
     for (const id of result.itemIds) {
       const step = byId.get(id);
-      const before = overlay(work, new Map(lines), new Map(nodes));
-      if (step === undefined || !landed(step, before, lines, nodes)) {
+      const before = overlay(work, copied(extra));
+      if (step === undefined || !landed(step, before, extra)) {
         viable = false;
         break;
       }
       steps.push({ itemId: id, work: before });
     }
     if (!viable) continue;
-    const full = overlay(work, lines, nodes);
+    const full = overlay(work, extra);
     const own = assess(item, full);
     if (own.outcome !== "ready" || own.apply === null) continue;
     chains.set(item.id, { of: "needs", itemIds: result.itemIds, hint: hintOf(refsOf(item)), work: full, steps });
