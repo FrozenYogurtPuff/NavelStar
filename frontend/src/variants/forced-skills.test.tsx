@@ -5,6 +5,7 @@ import { work } from "../fixture";
 import type { Work } from "../types";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
+import { LANDING_MARGIN } from "../agent/roundTracking";
 import { VariantA } from "./VariantA";
 
 /**
@@ -296,7 +297,7 @@ describe("「添加技能」那一把全局框", () => {
   });
 });
 
-describe("「技能（本轮直接带上）」跟别的部分一个摆法", () => {
+describe("「技能」跟别的部分一个摆法", () => {
   it("摊开：技能那一块在摊开的那一段里，和别的区是兄弟（同一个容器），不在抬头下面；是「写作守则」那一块的下一个兄弟", () => {
     stubBackend();
     open();
@@ -334,6 +335,56 @@ describe("「技能（本轮直接带上）」跟别的部分一个摆法", () =
     fireEvent.click(within(line).getByRole("button", { name: "在上下文里查看技能「审稿」" }));
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
     expect(chips()).toEqual(["卷纲规划", "审稿"]);
+  });
+
+  it("收着时点摘要里技能的名字：摊开，并且把技能那一块滚进卡那一格的可视区（滚的只有卡自己那一格，对话那一片不动）", async () => {
+    /*
+      同别的系那一条（`VariantAWrite.test.tsx`「点折叠态里的条目：摊开，并且滚到那一条」）的测法。jsdom 不排版、矩形全是 0——不装尺寸
+      就量不出落点，判据会退化成「点了、摊开了」（CONTROL 复打 S1：删掉 `setRevealing({ kind: "skills" })` 只留 `setOpen(true)`，
+      原来那几条全绿）。所以装上：卡那一格顶 100、高 300、原本已经滚到 500；技能那一块（摊开后才挂上来）顶 700。量的是那一块本身。
+    */
+    stubBackend();
+    open();
+    openCard();
+    await pick("卷纲规划");
+    await pick("审稿");
+    closeCard();
+
+    const pane = card().closest<HTMLElement>("[data-collab-scroll]")!;
+    expect(pane.dataset.collabScroll).toBe("context");
+    const talk = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
+    if (talk === null) throw new Error("对话那一片不在");
+    talk.scrollTop = 123;
+    let scrollTop = 500;
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100, bottom: 400, height: 300 }) as DOMRect;
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function getRect(this: HTMLElement) {
+      if (this.dataset.forcedSkills !== undefined) return { top: 700, bottom: 760, height: 60 } as DOMRect;
+      return rect.call(this);
+    };
+
+    try {
+      fireEvent.click(within(summaryLine()!).getByRole("button", { name: "在上下文里查看技能「审稿」" }));
+
+      expect(toggle()).toHaveAttribute("aria-expanded", "true");
+      // 技能那一块在卡那一格里的位置（内容坐标）：块顶 - 格顶 + 点之前的 scrollTop。滚完之后它要落在 [scrollTop, scrollTop + 格高) 里。
+      const blockTop = 700 - 100 + 500;
+      expect(blockTop).toBeGreaterThanOrEqual(scrollTop);
+      expect(blockTop).toBeLessThan(scrollTop + 300);
+      // 落点按 `scrollRowIntoPane`：块顶对齐格顶，留 `LANDING_MARGIN`。
+      expect(scrollTop).toBe(blockTop - LANDING_MARGIN);
+      // 对话那一片一动不动。
+      expect(talk.scrollTop).toBe(123);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = rect;
+    }
   });
 
   it("没点：收着时没有技能那一行，抬头的 N 不算", () => {
