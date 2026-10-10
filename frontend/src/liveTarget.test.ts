@@ -27,7 +27,7 @@ import {
   type WorkText,
 } from "./changeList";
 import { isUnlocatable, liveTargetOf, type LivePaint, type LivePlace } from "./liveTarget";
-import type { FieldValue } from "./types";
+import type { FieldDef, FieldValue } from "./types";
 
 /**
  * **判定那一层包成 `vi.fn`，真实现照跑。**
@@ -1224,6 +1224,28 @@ const CASES: Record<string, Case> = {
     place: { page: "plan", planPane: "tree", lineId: "l2", nodeId: null },
     paint: { of: "fields", subject: "l2", from: { in: "storyLines", afterId: "l1" }, to: null },
   },
+  /*
+   * 改故事线的作用描述 / 节点模板（C2 B 步，第 47 类）：原地改，两头没有位置；跳到那条线（抬头底下画改了什么，`LineSettingsLive`）。
+   */
+  "story_line.settings": {
+    item: item({
+      id: "sls1",
+      kind: "story_line.settings",
+      target: { id: "l2" },
+      payload: { description: "旧案那一条" },
+      base: { exists: true, title: "北衙旧案", description: "", fields: [] },
+    }),
+    work: treeWork(),
+    place: { page: "plan", planPane: "tree", lineId: "l2", nodeId: null },
+    paint: {
+      of: "fields",
+      subject: "l2",
+      from: null,
+      to: null,
+      before: { description: { label: "作用描述", value: null } },
+      after: { description: { label: "作用描述", value: "旧案那一条" } },
+    },
+  },
 
   /* ---- 卷：大纲页的快速道，停在总览 ---- */
   "volume.add": {
@@ -1327,7 +1349,120 @@ describe("live target · 改字段值（card.field_values，C2）跟着那一刻
   });
 });
 
-describe("live target · 46 类一类不少", () => {
+/* ---- C2 B 步：节点字段值、新线的作用描述 / 模板，存 id 的那一份另带出去（大纲那一行的小标签、新线绿影要它） ---- */
+
+const LIVE_DIR: FieldDef = {
+  id: "f-dir",
+  name: "方向",
+  type: "single",
+  options: [
+    { id: "o-up", label: "↗ 上行" },
+    { id: "o-down", label: "↘ 下行" },
+  ],
+};
+
+/** `treeWork` 那一本，`l1` 套着「方向」那一份模板，`n4` 方向 ↗ 上行。 */
+function lineFieldWork(): WorkText {
+  const base = treeWork();
+  return treeWork({
+    storyLine: (id) => {
+      const line = base.storyLine(id);
+      return line === undefined ? undefined : { ...line, description: "", fields: id === "l1" ? [LIVE_DIR] : [] };
+    },
+    planNode: (id) => {
+      const node = base.planNode(id);
+      const values: Record<string, FieldValue> = id === "n4" ? { "f-dir": "o-up" } : {};
+      return node === undefined ? undefined : { ...node, fieldValues: values };
+    },
+  });
+}
+
+describe("live target · 节点字段值、新线的模板（C2 B 步）", () => {
+  it("改节点字段值：原地改、选中那个节点；画的几行是字段名 / 选项文字，`nodeValues` 是存 id 的前后（前是节点现在整份的值）", () => {
+    const got = located({
+      item: item({
+        id: "pv1",
+        kind: "plan.node.fields",
+        target: { id: "n4" },
+        payload: { values: { "f-dir": "o-down" } },
+        base: { exists: true, title: "当众揭穿", timePointId: null, values: { "f-dir": "o-up" } },
+      }),
+      work: lineFieldWork(),
+      place: atTree("l1", "n4"),
+      paint: {},
+    });
+    expect(got.place).toEqual(atTree("l1", "n4"));
+    expect(got.paint).toMatchObject({
+      of: "fields",
+      subject: "n4",
+      from: null,
+      to: null,
+      before: { "field:f-dir": { label: "方向", value: "↗ 上行" } },
+      after: { "field:f-dir": { label: "方向", value: "↘ 下行" } },
+      nodeValues: { before: { "f-dir": "o-up" }, after: { "f-dir": "o-down" } },
+    });
+  });
+
+  it("新添节点带值：`nodeValues` 只有 after；不带值的老样子没有这一格", () => {
+    const add = (values?: Record<string, FieldValue>) =>
+      located({
+        item: item({
+          id: "pa1",
+          kind: "plan.node.add",
+          target: { line_id: "l1", parent_id: null, after_id: "n1" },
+          payload: { id: MINTED, title: "新节点", body: "", ...(values === undefined ? {} : { values }) },
+          base: {},
+        }),
+        work: lineFieldWork(),
+        place: atTree("l1", null),
+        paint: {},
+      }).paint;
+    expect(add({ "f-dir": "o-down" })).toMatchObject({ nodeValues: { before: {}, after: { "f-dir": "o-down" } } });
+    expect("nodeValues" in add()).toBe(false);
+  });
+
+  it("新添故事线带作用描述和模板：`line` 带出去（字段连 id 原样）；老提议没有这一格", () => {
+    const add = (extra: Record<string, unknown>) =>
+      located({
+        item: item({
+          id: "sla1",
+          kind: "story_line.add",
+          target: { after_id: "l1" },
+          payload: { id: MINTED, title: "南市火案", color: "#d9822b", ...extra },
+          base: { siblings: ["l1", "l2"] },
+        }),
+        work: treeWork(),
+        place: { page: "plan", planPane: "tree", lineId: null, nodeId: null },
+        paint: {},
+      }).paint;
+    expect(add({ description: "火案那一条", fields: [LIVE_DIR] })).toMatchObject({
+      line: { description: "火案那一条", fields: [LIVE_DIR] },
+    });
+    expect("line" in add({})).toBe(false);
+  });
+
+  it("改模板会清掉值的那一条：卡上那一行「采纳后」跟着带出去（线的抬头那一块要说）", () => {
+    const got = located({
+      item: item({
+        id: "sls2",
+        kind: "story_line.settings",
+        target: { id: "l1" },
+        payload: { fields: [] },
+        base: { exists: true, title: "主线", description: "", fields: [LIVE_DIR], impact: { nodes: 1, fields: [{ id: "f-dir", name: "方向", nodes: 1 }], options: [] } },
+      }),
+      work: lineFieldWork(),
+      place: { page: "plan", planPane: "tree", lineId: "l1", nodeId: null },
+      paint: {},
+    });
+    expect(got.paint).toMatchObject({
+      of: "fields",
+      subject: "l1",
+      after: { template: { label: "节点模板", value: null }, impact: { label: "采纳后", value: "会清掉 1 个节点上的值：「方向」1 个节点" } },
+    });
+  });
+});
+
+describe("live target · 47 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
@@ -1336,8 +1471,8 @@ describe("live target · 46 类一类不少", () => {
     expect(new Set(Object.keys(CASES))).toEqual(new Set(registry));
     // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。43 → 44：改设定卡的
     // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。45 → 46：改设定卡的
-    // 字段值（`card.field_values`，C2，作者 10-10）。
-    expect(registry).toHaveLength(46);
+    // 字段值（`card.field_values`，C2，作者 10-10）。46 → 47：改故事线的作用描述 / 节点模板（`story_line.settings`，C2 B 步）。
+    expect(registry).toHaveLength(47);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {

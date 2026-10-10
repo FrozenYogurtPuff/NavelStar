@@ -1150,6 +1150,61 @@ describe("工具摘要 · propose_card（set_fields，C2）印的是「哪张卡
   });
 });
 
+describe("工具摘要 · 故事线的作用描述 / 节点模板、节点和关系的字段值（C2 B 步）", () => {
+  const say = (name: string, args: Record<string, unknown>): string | null =>
+    toolSummary(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  const line = (extra: Record<string, unknown>) =>
+    say("propose_story_line", { id: null, title: null, color: null, after_id: null, rationale: "因为", ...extra });
+
+  it("新建故事线：带预设模板说预设名、带字段表说「自定义」+ 字段名，作用描述截前十几个字；都不带就和从前一样", () => {
+    expect(line({ action: "add", title: "情绪线", template: "情绪折线", description: "记每一章读者的情绪起落和它的作用" })).toBe(
+      "故事线新增 · 「情绪线」 · 节点模板「情绪折线」 · 作用「记每一章读者的情绪起落和」",
+    );
+    expect(
+      line({ action: "add", title: "期待", template: [{ name: "方向", type: "single", options: ["上", "下"] }, { name: "作用", type: "text" }] }),
+    ).toBe("故事线新增 · 「期待」 · 节点模板自定义（方向、作用）");
+    expect(line({ action: "add", title: "主线", template: null, description: null })).toBe("故事线新增 · 「主线」");
+    // 空表、空描述：没有模板、没有描述，不说一句空的。
+    expect(line({ action: "add", title: "主线", template: [], description: "  " })).toBe("故事线新增 · 「主线」");
+  });
+
+  it("改已有线的设置：换模板 / 去掉模板 / 改作用描述 / 清掉作用描述，各说各的；该给的没给退回工具名", () => {
+    expect(line({ action: "set_template", id: "l1", template: "期待账" })).toBe("故事线设置修改 · 「l1」 · 节点模板换成「期待账」");
+    expect(line({ action: "set_template", id: "l1", template: [] })).toBe("故事线设置修改 · 「l1」 · 去掉节点模板");
+    expect(line({ action: "set_template", id: "l1", template: [{ name: "阶段", type: "single", options: ["埋"] }] })).toBe(
+      "故事线设置修改 · 「l1」 · 节点模板换成自定义（阶段）",
+    );
+    expect(line({ action: "set_description", id: "l1", description: "期待账：记每个期待的埋和兑现" })).toBe(
+      "故事线设置修改 · 「l1」 · 作用描述改成「期待账：记每个期待的埋和」",
+    );
+    expect(line({ action: "set_description", id: "l1", description: "" })).toBe("故事线设置修改 · 「l1」 · 清掉作用描述");
+    expect(line({ action: "set_template", id: "l1", template: null })).toBeNull();
+    expect(line({ action: "set_description", id: "l1", description: null })).toBeNull();
+    // 卷那一族没有这两种动作。
+    expect(say("propose_volume", { action: "set_template", id: "v1", template: "情绪折线" })).toBeNull();
+  });
+
+  it("计划节点：新建带字段说字段名（值不印），改字段值说哪个节点、哪几格；fields 不成形退回工具名", () => {
+    const node = (extra: Record<string, unknown>) =>
+      say("propose_plan_node", { line_id: "l1", parent_id: null, after_id: null, title: "转折", rationale: "因为", ...extra });
+    expect(node({ action: "add", fields: { 方向: "↘ 下行", 作用: "铺垫" } })).toBe(
+      "计划节点新增 · 转折 · 在最外层 · 排在最前 · 字段：方向、作用",
+    );
+    expect(node({ action: "add", fields: { 方向: "↘ 下行" } })).not.toContain("下行");
+    expect(node({ action: "add" })).toBe("计划节点新增 · 转折 · 在最外层 · 排在最前");
+    expect(node({ action: "set_fields", id: "n1", fields: { 作用: "转折" } })).toBe("计划节点修改 · 第三幕转折 · 改字段：作用");
+    for (const bad of [undefined, null, "作用", ["作用"], {}]) {
+      expect([bad, node({ action: "set_fields", id: "n1", fields: bad })]).toEqual([bad, null]);
+    }
+  });
+
+  it("新建关系带字段说字段名", () => {
+    expect(say("propose_relation", { action: "add", a_id: "k1", b_id: "k5", fields: { 信任: "低" } })).toBe(
+      "关系新增 · 沈砚 ↔ 程录事 · 字段：信任",
+    );
+  });
+});
+
 describe("工具摘要 · propose_card（set_description）/ propose_plan_node（edit_body）", () => {
   /*
     **T7 R2 把 `propose_description_change` 按目标拆成了两个工具。** 原来那一族有一整套
@@ -2289,16 +2344,16 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_time_point: ["add", "move", "edit", "remove"],
     // T7 R2。`add` 是第 16 类 `card.add` 那一笔补的（be `6c0cc38` 加的那一支）；`set_fields` 是 C2 改字段值（`card.field_values`）。
     propose_card: ["add", "set_description", "set_existence", "set_type", "set_fields"],
-    // 调整大纲那五支（indent / outdent / relocate / set_title / set_time）：作者 10-07。
-    propose_plan_node: ["add", "edit_body", "move", "indent", "outdent", "relocate", "set_title", "set_time", "remove"],
+    // 调整大纲那五支（indent / outdent / relocate / set_title / set_time）：作者 10-07。`set_fields`：C2 B 步改节点的字段值。
+    propose_plan_node: ["add", "edit_body", "move", "indent", "outdent", "relocate", "set_title", "set_time", "set_fields", "remove"],
     propose_text_change: ["insert_after", "replace_range", "delete_range", "replace_exact"],
     // T7 R3。
     propose_chapter: ["add", "rename", "move", "remove"],
     propose_chapter_structure: ["split", "merge"],
     propose_beat: ["add", "move", "set_range", "remove"],
     propose_beat_structure: ["split", "merge"],
-    // 故事线、卷（2026-09-24）。
-    propose_story_line: ["add", "rename", "move", "remove"],
+    // 故事线、卷（2026-09-24）。`set_description` / `set_template`：C2 B 步改线的作用描述 / 节点模板（`story_line.settings`）。
+    propose_story_line: ["add", "rename", "move", "remove", "set_description", "set_template"],
     propose_volume: ["add", "rename", "move", "remove"],
     // 对应正文（2026-10-05）。
     propose_text_ref: ["add", "update", "remove"],

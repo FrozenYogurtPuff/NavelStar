@@ -136,7 +136,17 @@ function landed(
   if (verdict.outcome !== "ready" || verdict.apply === null) return false;
   const apply = verdict.apply;
   if (apply.to === "storyLineAdd") {
-    lines.set(apply.id, { id: apply.id, title: apply.title, color: apply.color, afterId: apply.afterId, siblings: [], nodeCount: 0 });
+    // 作用描述、节点模板（C2 B 步）：挂在这条待定新线上的节点，字段值按这条提议里的模板认（同后端「按那条待定线提议里的模板校验」）。
+    lines.set(apply.id, {
+      id: apply.id,
+      title: apply.title,
+      color: apply.color,
+      afterId: apply.afterId,
+      siblings: [],
+      nodeCount: 0,
+      description: apply.description ?? "",
+      fields: apply.fields ?? [],
+    });
     return true;
   }
   if (apply.to === "planNodeAdd") {
@@ -149,6 +159,7 @@ function landed(
       afterId: apply.afterId,
       textRefs: [],
       timePointId: null,
+      fieldValues: apply.values ?? {},
     });
     return true;
   }

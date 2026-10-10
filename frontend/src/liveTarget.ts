@@ -43,7 +43,7 @@
 import type { ChangeItemView } from "./api/writes";
 import type { ChangeApply, ChangeDetail, Fields, StructureLine, StructureUnit, WorkText } from "./changeList";
 import { assess, beatAddShownAfter, beatMoveShows, parseApplication, textPlacement } from "./changeList";
-import type { PlanPane, SettingView, Surface, WorldPane } from "./types";
+import type { FieldDef, FieldValue, PlanPane, SettingView, Surface, WorldPane } from "./types";
 
 /* ==========================================================================
  * 落点
@@ -244,6 +244,17 @@ export type LivePaint =
        * 列表上不画「原位红 + 新位置绿」的挪动影子，只标出是哪一行；`from` / `to` 照旧给（那是提议说的，不是屏幕上会发生的）。
        */
       pinned?: true;
+      /**
+       * 计划节点的字段值（C2 B 步），**存 id 的那一份**：改字段值（`plan.node.fields` 的 `values`）是节点现在的值（`before`）和要写的那几格
+       * （`after`，键就是改了哪几格）；新添节点（`plan.node.add` 的 `values`）只有 `after`（`before` 是 `{}`）。大纲那一行的小标签按线的
+       * 模板把它画成一枚一枚的选项（`NodeFieldTags`）——`before` / `after` 那几行是拼好的字，画不出「一枚旧的划掉、一枚新的绿」。别的类没有。
+       */
+      nodeValues?: { before: Record<string, FieldValue>; after: Record<string, FieldValue> };
+      /**
+       * 新添的那条故事线带的作用描述、节点模板（`story_line.add`，C2 B 步）：大纲里新线那一块绿影写模板名和作用描述，挂在它上面的新节点
+       * 绿影按这份模板画字段小标签（线还不在书里，模板只有提议里这一份）。别的类没有。
+       */
+      line?: { description: string; fields: readonly FieldDef[] };
     }
   /**
    * 拆 / 合四类：整份前后结构。
@@ -681,6 +692,8 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
     case "storyLineRename":
     case "storyLineMove":
     case "storyLineRemove":
+    // 改故事线的作用描述 / 节点模板（C2 B 步）：跳到那条线，线的抬头上说清改了什么（`outline/LineSettingsLive.tsx`）。
+    case "storyLineSettings":
       return { page: "plan", planPane: "tree", lineId: apply.id, nodeId: null };
   }
 }
@@ -862,6 +875,7 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     case "chapterOutline":
     case "volumeOutline":
     case "storyLineRename":
+    case "storyLineSettings":
     case "volumeRename":
       return NOWHERE;
     case "storyLineAdd":
@@ -963,7 +977,27 @@ function paintOf(
     to: slots.to,
     ...band(apply, work),
     ...pinned(apply, work),
+    ...nodeValuesOf(apply, work),
+    ...lineOf(apply),
   };
+}
+
+/**
+ * 计划节点字段值那一份存 id 的前后（见 `LivePaint` 的 `nodeValues`）。`after` 就是 `apply` 上那一格（判定层放行的那一份，原样），`before` 是
+ * 节点现在整份的值（同判定那一层拿来比的那一份，`PlanNodeNow.fieldValues`）——小标签只在 `after` 有的那几格上画前后，别的格照常画。
+ */
+function nodeValuesOf(apply: ChangeApply, work: WorkText): { nodeValues?: { before: Record<string, FieldValue>; after: Record<string, FieldValue> } } {
+  if (apply.to === "planNodeFields" && apply.patch.values !== undefined) {
+    return { nodeValues: { before: { ...(work.planNode(apply.id)?.fieldValues ?? {}) }, after: { ...apply.patch.values } } };
+  }
+  if (apply.to === "planNodeAdd" && apply.values !== undefined) return { nodeValues: { before: {}, after: { ...apply.values } } };
+  return {};
+}
+
+/** 新添那条故事线带的作用描述、节点模板（见 `LivePaint` 的 `line`）。老提议两格都没有就不带。 */
+function lineOf(apply: ChangeApply): { line?: { description: string; fields: readonly FieldDef[] } } {
+  if (apply.to !== "storyLineAdd" || (apply.description === undefined && apply.fields === undefined)) return {};
+  return { line: { description: apply.description ?? "", fields: apply.fields ?? [] } };
 }
 
 /**
@@ -1051,6 +1085,7 @@ function subjectOf(apply: ChangeApply): string {
     case "storyLineRename":
     case "storyLineMove":
     case "storyLineRemove":
+    case "storyLineSettings":
       return apply.id;
     case "volumeOutline":
     case "volumeAdd":

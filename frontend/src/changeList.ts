@@ -14,7 +14,17 @@ import {
   type ManuscriptNow,
   type Structure,
 } from "./manuscriptStructure";
-import { emptyValue, fieldsOfCategory, sameValue, valueDisplay, valueProblem } from "./fieldTemplates";
+import {
+  droppedNodeValues,
+  emptyValue,
+  FIELD_TEMPLATE_PRESETS,
+  FIELD_TYPE_WORDS,
+  fieldsOfCategory,
+  fold,
+  sameValue,
+  valueDisplay,
+  valueProblem,
+} from "./fieldTemplates";
 import {
   beatsInTextOrder,
   chapterSiblings,
@@ -294,6 +304,17 @@ export type StoryLineNow = {
    * 就不给采纳、撤回「故事线新增」线下挂了节点就撤不回（be 接口说明 §2）。
    */
   nodeCount: number;
+  /**
+   * 作用描述（C2 B 步）。「改故事线的设置」（`story_line.settings`）比它。**可缺，缺了就是空串**：这一格是 B 步补的，别处早先写下的
+   * 夹具没有它。接线层（`workTextOf`）总给。
+   */
+  description?: string;
+  /**
+   * 节点模板（C2 B 步，`StoryLine.fields`）。改节点字段值（`plan.node.fields` 的 `values`）、带字段值的新添节点按它认那几格在不在、
+   * 值合不合；「改故事线的设置」比它。**可缺，缺了就是没有模板**（同 `WorkText.cardCategories` 的口径：没有模板，带字段值的那几条一律
+   * 落不下去，不是当成「字段都在」放行）。
+   */
+  fields?: readonly FieldDef[];
 };
 
 /**
@@ -338,6 +359,11 @@ export type PlanNodeNow = {
   textRefs: readonly TextRef[];
   /** 它自己的对应时间（时间轴上一个时间点的 id；`null` = 没指定）。「改时间」那一类（`plan.node.fields`，作者 10-07）比它。 */
   timePointId: string | null;
+  /**
+   * 字段值（C2 B 步，`PlanNode.fieldValues`，不随时间；没填的格子没有键）。「改字段值」（`plan.node.fields` 的 `values`）比它。
+   * **可缺，缺了就是一格都没填**（理由同 `StoryLineNow.fields`）。
+   */
+  fieldValues?: Readonly<Record<string, FieldValue>>;
 };
 
 /** 一条关系现在的样子。**两端存的是概念卡的 id**，不是时刻、也不是计划节点。 */
@@ -434,6 +460,12 @@ export type ChangeApply =
       afterId: string | null;
       title: string;
       body: string;
+      /**
+       * 新节点的字段值（C2 B 步：`propose_plan_node` 的 add 带了 `fields`，payload 多一格 `values`，字段 id → 值，只有填了的格子）。提议里
+       * 没有这一格就不在这里。采纳时随建节点那一笔一起发（`session.insertPlanNode` 第 6 个参数）；**不进采纳记录**（合同 `planNodeAdd`
+       * 的键集合没有它），撤回删节点连它一起删。
+       */
+      values?: Record<string, FieldValue>;
     }
   | { to: "planNodeRemove"; id: string }
   /**
@@ -459,6 +491,11 @@ export type ChangeApply =
       value: string;
       directed: boolean;
       description: string;
+      /**
+       * 最初那一份的字段值（C2 B 步：`propose_relation` 的 add 带了 `fields`，payload 多一格 `values`，同 `cardAdd` 那一格）。提议里没有
+       * 就不在这里；采纳时随建关系那一笔一起发（`POST /relations` 的 `fieldValues`），不进采纳记录。
+       */
+      values?: Record<string, FieldValue>;
     }
   | { to: "relationRemove"; id: string }
   /**
@@ -664,8 +701,28 @@ export type ChangeApply =
   /** 改一章的章纲 / 一卷的卷纲。`outline` 就是 payload 那一格（作者可能改过），写的是整段。 */
   | { to: "chapterOutline"; chapterId: string; outline: string }
   | { to: "volumeOutline"; volumeId: string; outline: string }
-  /** 新添一条故事线。`id` 是后端提议那一刻铸好的，接线层照着建、不重铸（同 `chapterAdd`）；`afterId` 为 `null` 是排在最前。 */
-  | { to: "storyLineAdd"; id: string; afterId: string | null; title: string; color: string }
+  /**
+   * 新添一条故事线。`id` 是后端提议那一刻铸好的，接线层照着建、不重铸（同 `chapterAdd`）；`afterId` 为 `null` 是排在最前。
+   *
+   * `description` / `fields`（C2 B 步）：作用描述、节点模板（字段连 id 原样，同一轮里挂在这条线上的节点的值按这些 id 存）。10-10 之后
+   * 新记的提议总带，老提议没有——没有就不在这里，建出来的线没有描述、没有模板，同从前。
+   */
+  | {
+      to: "storyLineAdd";
+      id: string;
+      afterId: string | null;
+      title: string;
+      color: string;
+      description?: string;
+      fields?: FieldDef[];
+    }
+  /**
+   * 改一条故事线的设置（`story_line.settings`，第 47 类，C2 B 步）：作用描述、节点模板（整份字段表，带 id）。一条只改其中一样（提议里
+   * 记的就是一样），两样的键都可缺，缺的意思是「这一样不动」。原样是 payload：后端采纳绑定比 `application.after == payload`。
+   *
+   * 换模板会清掉节点上的值（删掉的字段、删掉的选项）时，接线层带 `dropValues` 发——提议卡上说清了会清掉几处，作者点采纳就是确认。
+   */
+  | { to: "storyLineSettings"; id: string; description?: string; fields?: FieldDef[] }
   | { to: "storyLineRename"; id: string; title: string }
   | { to: "storyLineMove"; id: string; afterId: string | null }
   /**
@@ -718,7 +775,15 @@ const CARD_FIELDS_KEYS = ["cardType", "value", "description"] as const;
  * 子集）。**都可缺**，缺的意思是「这一格不写」；`timePointId: null` 不是缺，是「把对应时间清掉」。一条提议只改一格（`set_title` 一条、
  * `set_time` 一条），两格同在的形状这一层也收（spec 只说「至少一格」）。
  */
-export type PlanNodeFieldsPatch = { title?: string; timePointId?: string | null };
+export type PlanNodeFieldsPatch = {
+  title?: string;
+  timePointId?: string | null;
+  /**
+   * 几格字段值（C2 B 步，`propose_plan_node` 的 `set_fields`）：`{字段 id: 值}`，只改给了的那几格，空值（`""` / `null` / `[]`）= 清掉
+   * 那一格。采纳记录两侧也是这一格，`before` 和 `after` 同一组字段 id（没填的那一格记那一类的空值，`emptyValue`）。
+   */
+  values?: Record<string, FieldValue>;
+};
 
 /**
  * 计划树上一个位置：哪条线、哪个上级底下（`null` = 那条线的顶层）、排在哪个兄弟后面（`null` = 排第一个）。新形状的 `plan.node.move`
@@ -2437,19 +2502,36 @@ function assessPlanNodeAdd(
     return { outcome: "unrecognised", kind: "plan.node.add" };
   }
 
-  if (!planLandingExists(lineId, parentId, afterId, work)) {
-    return structuralMissing("plan.node.add", target, payload, work);
+  /*
+    字段值（C2 B 步）：payload 里**可以没有** `values`（不带字段的新节点，和从前一模一样）；有就得是「字段 id → 值」、至少一格，形状不对整条
+    认不出（同 `card.add` 那一格）。要写的那几格得都在**它要落进的那条线**的节点模板里、值也合那一格——`POST /plan-nodes` 按线的模板
+    校验，对不上整个节点建不出来（422）；选项外的值同样落不下去（`nodeValuesLand`）。挂在待定新线上的那一种，线是链叠出来的那一份
+    （`planChain.ts`），模板是那条 `story_line.add` 提议里的。卡上在原来那几行后面一格一行（照模板先后）。
+  */
+  const hasValues = Object.prototype.hasOwnProperty.call(payload, "values");
+  const values = hasValues ? fieldValuesSide(payload["values"]) : {};
+  if (values === null) return { outcome: "unrecognised", kind: "plan.node.add" };
+  const template = lineFieldsOf(lineId, work);
+  const valueFaces = templateFaces(values, template);
+
+  if (!planLandingExists(lineId, parentId, afterId, work) || !nodeValuesLand(values, template)) {
+    return withAfterFaces(structuralMissing("plan.node.add", target, payload, work), valueFaces);
   }
 
-  return structuralVerdict("plan.node.add", target, payload, {}, work, null, {
-    to: "planNodeAdd",
-    id,
-    lineId,
-    parentId,
-    afterId,
-    title,
-    body: str(payload, "body") ?? "",
-  });
+  return withAfterFaces(
+    structuralVerdict("plan.node.add", target, payload, {}, work, null, {
+      to: "planNodeAdd",
+      id,
+      lineId,
+      parentId,
+      afterId,
+      title,
+      body: str(payload, "body") ?? "",
+      // 原样往下递（采纳那一笔随建节点一起发，空值不存由会话那一层定）；没有这一格就不带。
+      ...(hasValues ? { values } : {}),
+    }),
+    valueFaces,
+  );
 }
 
 /**
@@ -2624,22 +2706,38 @@ function assessRelationAdd(
     return { outcome: "unrecognised", kind: "relation.add" };
   }
 
+  /*
+    字段值（C2 B 步，`propose_relation` 的 add 带 `fields`）：同 `card.add` 那一格——可以没有；有就得成形、至少一格；那几格得在**这条关系
+    要落进的分类**里、值合那一格（`POST /relations` 按分类校验），对不上是落不下去。卡上在原来那几行后面一格一行。
+  */
+  const hasValues = Object.prototype.hasOwnProperty.call(payload, "values");
+  const values = hasValues ? fieldValuesSide(payload["values"]) : {};
+  if (values === null) return { outcome: "unrecognised", kind: "relation.add" };
+  const template = fieldsOfCategory(work.cardCategories ?? [], "relation", type);
+  const valueIds = inTemplateOrder(Object.keys(values), template);
+  const valueFaces = fieldFaces(values, valueIds, (fieldId) => fieldDefIn(work.cardCategories, "relation", fieldId));
+
   // 卡上摆的也照迁移读过的那一份（分类、值两行），和采纳时写进去的是同一份。
   const shown = legacy ? { ...payload, type, value } : payload;
-  if (!conceptExists(aId, work) || !conceptExists(bId, work)) {
-    return structuralMissing("relation.add", target, shown, work);
+  if (!conceptExists(aId, work) || !conceptExists(bId, work) || !nodeValuesLand(values, template)) {
+    return withAfterFaces(structuralMissing("relation.add", target, shown, work), valueFaces);
   }
 
-  return structuralVerdict("relation.add", target, shown, {}, work, null, {
-    to: "relationAdd",
-    id,
-    aId,
-    bId,
-    type,
-    value,
-    directed: directedOf(payload),
-    description,
-  });
+  return withAfterFaces(
+    structuralVerdict("relation.add", target, shown, {}, work, null, {
+      to: "relationAdd",
+      id,
+      aId,
+      bId,
+      type,
+      value,
+      directed: directedOf(payload),
+      description,
+      // 原样往下递，没有这一格就不带（同 `card.add`）。
+      ...(hasValues ? { values } : {}),
+    }),
+    valueFaces,
+  );
 }
 
 // ~~`optValue`：键缺了当空串~~——缺了是迁移之前的老提议，照迁移的规矩读（见上）。
@@ -3441,20 +3539,64 @@ function assessPlanNodeFields(
     return { outcome: "unrecognised", kind };
   }
 
+  /*
+    字段值（C2 B 步，`set_fields`）那一格另算，标题 / 时间那两格照旧：`values` 是几格字段值，卡上一格一行（键 `field:<字段 id>`，同设定卡
+    那几格），不是一行「values：…」。
+  */
+  const { values, ...cells } = patch;
   const now = work.planNode(id);
-  const landed = patch.timePointId === undefined || patch.timePointId === null || work.timePoint(patch.timePointId) !== undefined;
-  if (!exists(base) || now === undefined || !landed) return recordMissing(kind, patch, work);
+  const template = lineFieldsOf(now?.lineId, work);
+  const defOf = (fieldId: string) => template.find((field) => field.id === fieldId);
+  const ids = values === undefined ? [] : inTemplateOrder(Object.keys(values), template);
+  /*
+    落不下去：要改成的那个时间点不在了；字段值有一格不在这个节点**所在那条线**的节点模板里了（换了模板、挪到了别的线上），或者值不合
+    那一格（选项被删了、选项外的值——`PATCH /plan-nodes` 按线的模板校验，当场 422；会话那一层也直接不发）。
+  */
+  const landed =
+    (cells.timePointId === undefined || cells.timePointId === null || work.timePoint(cells.timePointId) !== undefined) &&
+    (values === undefined || nodeValuesLand(values, template));
+  if (!exists(base) || now === undefined || !landed) {
+    const after = recordFaces(kind, {}, cells, work).after;
+    return { outcome: "missing", detail: { of: "structural", after: { ...after, ...(values === undefined ? {} : fieldFaces(values, ids, defOf)) } } };
+  }
 
-  const current: Required<PlanNodeFieldsPatch> = { title: now.title, timePointId: now.timePointId };
-  const keys = Object.keys(patch) as (keyof PlanNodeFieldsPatch)[];
-  const moved = keys.find((one) => current[one] !== (base[one] ?? null));
+  const current: Required<Omit<PlanNodeFieldsPatch, "values">> = { title: now.title, timePointId: now.timePointId };
+  const keys = Object.keys(cells) as (keyof typeof current)[];
+  const movedCell = keys.find((one) => current[one] !== (base[one] ?? null));
   const before: Record<string, unknown> = {};
   for (const one of keys) before[one] = current[one];
-  return recordVerdict(kind, before, patch, work, moved === undefined ? null : recordLabelOf(kind, moved), {
-    to: "planNodeFields",
-    id,
-    patch,
+  const faces = recordFaces(kind, before, cells, work);
+  if (values === undefined) {
+    return recordOutcome(faces, movedCell === undefined ? null : recordLabelOf(kind, movedCell), { to: "planNodeFields", id, patch });
+  }
+
+  /*
+    字段值那几格，同 `card.field_values`：**只比要改的那几格**（现在的值 vs `base.values` 里那一格，提议那一刻节点上整份的值），作者动过
+    别的格不碍事；空值之间不分（`sameValue`）。卡上只摆真的会变的那几格，几格都已经是要写的值了就全摆。
+  */
+  const nowValues = now.fieldValues ?? {};
+  const was = isRecord(base["values"]) ? base["values"] : {};
+  const movedValue = ids.find((fieldId) => {
+    const then = was[fieldId];
+    return !sameValue(nowValues[fieldId], isFieldValue(then) ? then : null);
   });
+  const changing = ids.filter((fieldId) => !sameValue(nowValues[fieldId], values[fieldId]));
+  const shown = changing.length > 0 ? changing : ids;
+  const drift =
+    movedCell !== undefined
+      ? recordLabelOf(kind, movedCell)
+      : movedValue === undefined
+        ? null
+        : defOf(movedValue)?.name ?? movedValue;
+  return recordOutcome(
+    {
+      of: "structural",
+      before: { ...faces.before, ...fieldFaces(nowValues, shown, defOf) },
+      after: { ...faces.after, ...fieldFaces(values, shown, defOf) },
+    },
+    drift,
+    { to: "planNodeFields", id, patch },
+  );
 }
 
 /**
@@ -3467,7 +3609,12 @@ function planNodeFieldsSide(source: unknown): PlanNodeFieldsPatch | null {
   for (const [key, one] of Object.entries(source)) {
     if (key === "title" && typeof one === "string") out.title = one;
     else if (key === "timePointId" && (one === null || typeof one === "string")) out.timePointId = one;
-    else return null;
+    else if (key === "values") {
+      // 字段值（C2 B 步）：「字段 id → 值」、至少一格（`fieldValuesSide`，同 `card.field_values`）。
+      const values = fieldValuesSide(one);
+      if (values === null) return null;
+      out.values = values;
+    } else return null;
   }
   return Object.keys(out).length === 0 ? null : out;
 }
@@ -3626,6 +3773,313 @@ function assessCardFieldValues(
     { of: "structural", before: fieldFaces(current, shown, defOf), after: fieldFaces(values, shown, defOf) },
     moved === undefined ? null : defOf(moved)?.name ?? moved,
     { to: "cardFieldValues", cardKind, id: cardId, at: at.value, values },
+  );
+}
+
+/* ==========================================================================
+ * 故事线的作用描述 / 节点模板、计划节点的字段值（C2 B 步，作者 10-10）：`story_line.settings`、`plan.node.fields` 的 `values`、
+ * 带字段值的 `plan.node.add` / `relation.add`、带描述和模板的 `story_line.add`
+ * ========================================================================== */
+
+/** 一条线的作用描述 / 节点模板（`story_line.settings` 的 payload、采纳记录 `storyLineSettings` 两侧）。两样都可缺，缺的意思是「这一样不动」。 */
+export type LineSettings = { description?: string; fields?: FieldDef[] };
+
+/** 「改故事线的设置」卡上那几行的标签。线那一族的名字叫「线名」（`RECORD_FIELD_LABELS_BY_KIND`），这几行同样按线自己的说法叫。 */
+const LINE_DESCRIPTION_LABEL = "作用描述";
+const LINE_TEMPLATE_LABEL = "节点模板";
+const LINE_TEMPLATE_FIELDS_LABEL = "字段";
+/** 不是任何一个预设的那一份模板叫什么（作者能在线的设置里随便改，改完和预设再无关系）。 */
+export const CUSTOM_TEMPLATE = "自定义模板";
+
+/**
+ * 一份字段表（带 id，C2）：同后端 `field_templates.normalize_template` 的规矩——字段 `{id, name, type, options}`，id 不空不重，名字空白折叠后
+ * 不空不重，类型三选一，任意值没有选项，选项 `{id, label}` 不空不重。不是这个形状回 `null`（同 `fieldValuesSide`：后端存不下的读成好的，
+ * 采纳那一步才在服务端炸）。空表是一份合法的模板（「去掉模板」）。
+ *
+ * **id 不查是不是 ULID**（后端查）：这一层只认形状，测试夹具里的字段 id 是读得懂的短名字。
+ */
+function templateSide(value: unknown): FieldDef[] | null {
+  if (!Array.isArray(value)) return null;
+  const fields: FieldDef[] = [];
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const one of value) {
+    if (!isRecord(one) || Object.keys(one).some((key) => !["id", "name", "type", "options"].includes(key))) return null;
+    const { id, name, type, options } = one;
+    if (!isString(id) || id === "" || ids.has(id)) return null;
+    if (!isString(name) || fold(name) === "" || names.has(fold(name))) return null;
+    if (type !== "text" && type !== "single" && type !== "multi") return null;
+    const rawOptions = options === undefined ? [] : options;
+    if (!Array.isArray(rawOptions) || (type === "text" && rawOptions.length > 0)) return null;
+    const kept: FieldDef["options"] = [];
+    const optionIds = new Set<string>();
+    const labels = new Set<string>();
+    for (const option of rawOptions) {
+      if (!isRecord(option) || !isString(option.id) || option.id === "" || !isString(option.label)) return null;
+      if (fold(option.label) === "" || optionIds.has(option.id) || labels.has(fold(option.label))) return null;
+      optionIds.add(option.id);
+      labels.add(fold(option.label));
+      kept.push({ id: option.id, label: option.label });
+    }
+    ids.add(id);
+    names.add(fold(name));
+    fields.push({ id, name, type, options: kept });
+  }
+  return fields;
+}
+
+/** 一个字段抄一份（选项那一层也抄：记录里那一份不许和作品里那一份共用对象）。 */
+function copyField(field: FieldDef): FieldDef {
+  return { id: field.id, name: field.name, type: field.type, options: field.options.map((option) => ({ id: option.id, label: option.label })) };
+}
+
+/** 两份模板逐字段、逐选项一样（id、名字、类型、选项 id 和文字、先后）。 */
+function sameTemplate(a: readonly FieldDef[], b: readonly FieldDef[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((field, at) => {
+      const other = b[at];
+      return (
+        field.id === other.id &&
+        field.name === other.name &&
+        field.type === other.type &&
+        field.options.length === other.options.length &&
+        field.options.every((option, index) => option.id === other.options[index].id && option.label === other.options[index].label)
+      );
+    })
+  );
+}
+
+/**
+ * 一份模板叫什么（卡上「节点模板」那一行、新线绿影上那一句）：空表回 `null`（没有模板）；和某个预设**逐字一样**（字段名、类型、选项文字、
+ * 先后，不看 id——套用预设就是照预设铸一份新 id 的）就是那个预设的名字（「情绪折线」）；别的都是「自定义模板」。
+ */
+export function templateTitle(fields: readonly FieldDef[]): string | null {
+  if (fields.length === 0) return null;
+  const preset = FIELD_TEMPLATE_PRESETS.find(
+    (one) =>
+      one.fields.length === fields.length &&
+      one.fields.every(
+        (field, at) =>
+          fields[at].name === field.name &&
+          fields[at].type === field.type &&
+          fields[at].options.length === field.options.length &&
+          field.options.every((label, index) => fields[at].options[index].label === label),
+      ),
+  );
+  return preset?.name ?? CUSTOM_TEMPLATE;
+}
+
+/**
+ * 一份模板的字段一行写完：「方向（单选：↗ 上行、↘ 下行、→ 平）；期待卡（任意值）」。作者要看清这几格各能填什么（选项外的值落不下去），
+ * 选项文字照抄。空表回 `null`。
+ */
+export function templateFieldsWords(fields: readonly FieldDef[]): string | null {
+  if (fields.length === 0) return null;
+  return fields
+    .map((field) =>
+      field.type === "text"
+        ? `${field.name}（${FIELD_TYPE_WORDS.text}）`
+        : `${field.name}（${FIELD_TYPE_WORDS[field.type]}：${field.options.map((option) => option.label).join("、")}）`,
+    )
+    .join("；");
+}
+
+/**
+ * 一条线的设置在卡上的几行：给了哪一样摆哪一样——作用描述一行（空串是「没有」，`null`）；节点模板两行（叫什么、有哪几格）。键是
+ * `description` / `template` / `templateFields`，live 那一头（线的抬头上那几行）按同一组键认。
+ */
+function lineSettingsFaces(settings: LineSettings): Fields {
+  const faces: Fields = {};
+  if (settings.description !== undefined) {
+    faces.description = { label: LINE_DESCRIPTION_LABEL, value: settings.description === "" ? null : settings.description };
+  }
+  if (settings.fields !== undefined) {
+    faces.template = { label: LINE_TEMPLATE_LABEL, value: templateTitle(settings.fields) };
+    faces.templateFields = { label: LINE_TEMPLATE_FIELDS_LABEL, value: templateFieldsWords(settings.fields) };
+  }
+  return faces;
+}
+
+/** payload / 采纳记录一侧的那几样：键 ⊆ `{description, fields}`、描述是字、模板合 `templateSide`，至少一样；不是这个形状回 `null`。 */
+function lineSettingsSide(source: unknown): LineSettings | null {
+  if (!isRecord(source)) return null;
+  const out: LineSettings = {};
+  for (const [key, one] of Object.entries(source)) {
+    if (key === "description" && typeof one === "string") {
+      out.description = one;
+      continue;
+    }
+    if (key !== "fields") return null;
+    const fields = templateSide(one);
+    if (fields === null) return null;
+    out.fields = fields;
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+
+/** 采纳记录的 `droppedValues`：节点 id → 不空的「字段 id → 值」。不是这个形状回 `null`；`{}` 是合法的（没清掉什么）。 */
+function droppedValuesSide(value: unknown): Record<string, Record<string, FieldValue>> | null {
+  if (!isRecord(value)) return null;
+  const out: Record<string, Record<string, FieldValue>> = {};
+  for (const [nodeId, cells] of Object.entries(value)) {
+    const read = fieldValuesSide(cells);
+    if (nodeId === "" || read === null) return null;
+    out[nodeId] = read;
+  }
+  return out;
+}
+
+/** 一条线现在的节点模板（`StoryLineNow.fields`）；线查不到、没有模板都是空表。 */
+function lineFieldsOf(lineId: string | null | undefined, work: WorkText): readonly FieldDef[] {
+  if (lineId === null || lineId === undefined) return [];
+  return work.storyLine(lineId)?.fields ?? [];
+}
+
+/** 一组节点值按模板校验：每一格都在模板里、值合那一格（`valueProblem`，后端 `normalize_value` 同一条规矩，选项外的值不放行）。 */
+function nodeValuesLand(values: Readonly<Record<string, FieldValue>>, fields: readonly FieldDef[]): boolean {
+  return Object.keys(values).every((fieldId) => {
+    const def = fields.find((field) => field.id === fieldId);
+    return def !== undefined && valueProblem(def, values[fieldId]) === null;
+  });
+}
+
+/** 字段值那几行（同设定卡那几格，`fieldFaces`，键 `field:<字段 id>`），按这一份模板排先后、翻名字和选项文字。 */
+function templateFaces(values: Readonly<Record<string, FieldValue>>, fields: readonly FieldDef[]): Fields {
+  const ids = inTemplateOrder(Object.keys(values), fields);
+  return fieldFaces(values, ids, (fieldId) => fields.find((field) => field.id === fieldId));
+}
+
+/** 判定交出去之前，在「改完之后」那一侧接上几行（新添节点、新建关系带的字段值）。别的档、别的族原样。 */
+function withAfterFaces(verdict: ChangeVerdict, faces: Fields): ChangeVerdict {
+  if (Object.keys(faces).length === 0) return verdict;
+  if ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.detail.of === "structural") {
+    return { ...verdict, detail: { ...verdict.detail, after: { ...verdict.detail.after, ...faces } } };
+  }
+  if (verdict.outcome === "missing" && verdict.detail.of === "structural") {
+    return { ...verdict, detail: { ...verdict.detail, after: { ...verdict.detail.after, ...faces } } };
+  }
+  return verdict;
+}
+
+/**
+ * 字段表从 `oldFields` 换成 `newFields`，这几个节点上**会被清掉 / 被改掉**的那几格原来的值：`{节点 id: {字段 id: 原来的值}}`（删掉的字段
+ * 那一格、删掉的选项那一格——多选去掉一项也算这一格变了，记原来那一整格）。没有就是 `{}`。规矩就是 `droppedNodeValues`（同后端
+ * `field_templates.dropped`），这里只是前后一比。
+ *
+ * 采纳「改故事线的设置」时拿它记采纳记录的 `droppedValues`、决定带不带 `dropValues`（`VariantAWrite`）——两处问的是同一件事，只有这一份。
+ */
+export function nodeValuesDropped(
+  nodes: readonly { id: string; fieldValues?: Readonly<Record<string, FieldValue>> }[],
+  oldFields: readonly FieldDef[],
+  newFields: readonly FieldDef[],
+): Record<string, Record<string, FieldValue>> {
+  const out: Record<string, Record<string, FieldValue>> = {};
+  for (const node of nodes) {
+    const values = { ...(node.fieldValues ?? {}) };
+    const kept = droppedNodeValues(values, oldFields, newFields);
+    const cells: Record<string, FieldValue> = {};
+    for (const [fieldId, value] of Object.entries(values)) {
+      if (!Object.prototype.hasOwnProperty.call(kept, fieldId) || !sameValue(kept[fieldId], value)) {
+        cells[fieldId] = Array.isArray(value) ? [...value] : value;
+      }
+    }
+    if (Object.keys(cells).length > 0) out[node.id] = cells;
+  }
+  return out;
+}
+
+/** 提议那一刻算好的「换模板会清掉几处」（`base.impact`，后端 `field_templates.values_impact`）。 */
+type LineValuesImpact = {
+  nodes: number;
+  fields: { name: string; nodes: number }[];
+  options: { fieldName: string; label: string; nodes: number }[];
+};
+
+function impactOf(value: unknown): LineValuesImpact | null {
+  if (!isRecord(value) || typeof value.nodes !== "number") return null;
+  const count = (one: Record<string, unknown>) => (typeof one.nodes === "number" ? one.nodes : 0);
+  const fields = (Array.isArray(value.fields) ? value.fields : []).filter(isRecord).map((one) => ({
+    name: str(one, "name") ?? "",
+    nodes: count(one),
+  }));
+  const options = (Array.isArray(value.options) ? value.options : []).filter(isRecord).map((one) => ({
+    fieldName: str(one, "fieldName") ?? "",
+    label: str(one, "label") ?? "",
+    nodes: count(one),
+  }));
+  return { nodes: value.nodes, fields, options };
+}
+
+/** 「采纳后会清掉 N 个节点上的值：「方向」3 个节点、「作用」的选项「爽点」1 个节点」——同后端 `impact_words` 的拼法。 */
+export const LINE_TEMPLATE_DROPS = (impact: LineValuesImpact): string => {
+  const parts = [
+    ...impact.fields.map((one) => `「${one.name}」${one.nodes} 个节点`),
+    ...impact.options.map((one) => `「${one.fieldName}」的选项「${one.label}」${one.nodes} 个节点`),
+  ];
+  return `会清掉 ${impact.nodes} 个节点上的值${parts.length === 0 ? "" : `：${parts.join("、")}`}`;
+};
+
+/** 那一句挂在「改完之后」那一侧的最后一行（`采纳后`），只有换模板、真的会清掉值的时候才有。 */
+function impactFaces(base: Record<string, unknown>): Fields {
+  const impact = impactOf(base["impact"]);
+  if (impact === null || impact.nodes <= 0) return {};
+  return { impact: { label: "采纳后", value: LINE_TEMPLATE_DROPS(impact) } };
+}
+
+/**
+ * `story_line.settings` —— 改一条故事线的作用描述 / 节点模板（第 47 类，C2 B 步；`propose_story_line` 的 `set_description` /
+ * `set_template`）。
+ *
+ * target `{id}`，payload `{description?, fields?}`（一条只改其中一样；`fields` 是铸好 id 的整份字段表），base
+ * `{exists, title, description, fields, impact?}`（`impact` 是换模板会清掉几个节点上的值，提议那一刻算的）。
+ *
+ * - **落不下去 → `missing`**：线不在了、提议那一刻就不在；新模板里有一格和现在模板里同 id 却换了类型（后端 422，作者那一侧也不许改类型）。
+ * - **只比要改的那一样**（现值 vs `base` 里那一样）→ `drifted`（「已经变过 · 作用描述 / 节点模板」），照给采纳，同 `card.fields`。
+ * - 卡上：作用描述旧 → 新；节点模板「旧模板名 → 新模板名」、字段那一行旧 → 新（只摆真的会变的那几行）；换模板会清掉值时最后一行
+ *   「采纳后 会清掉 N 个节点上的值：……」——作者点采纳就是确认，接线层据此带 `dropValues`。
+ */
+function assessStoryLineSettings(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "story_line.settings";
+  const id = str(target, "id");
+  const settings = lineSettingsSide(payload);
+  if (id === null || id === "" || settings === null) return { outcome: "unrecognised", kind };
+
+  const after = lineSettingsFaces(settings);
+  const impact = settings.fields === undefined ? {} : impactFaces(base);
+  const line = work.storyLine(id);
+  const current = { description: line?.description ?? "", fields: line?.fields ?? [] };
+  const retyped = (settings.fields ?? []).some((field) =>
+    current.fields.some((one) => one.id === field.id && one.type !== field.type),
+  );
+  if (!exists(base) || line === undefined || retyped) {
+    return { outcome: "missing", detail: { of: "structural", after: { ...after, ...impact } } };
+  }
+
+  const now: LineSettings = {};
+  if (settings.description !== undefined) now.description = current.description;
+  if (settings.fields !== undefined) now.fields = [...current.fields];
+  const before = lineSettingsFaces(now);
+  // 只摆真的会变的那几行；那几样现在都已经是要写的样子了就全摆（同 `card.field_values`：一张空卡读不出它想改什么）。
+  const changing = Object.keys(after).filter((key) => before[key]?.value !== after[key].value);
+  const keys = changing.length > 0 ? changing : Object.keys(after);
+  const pickFrom = (faces: Fields): Fields => Object.fromEntries(keys.map((key) => [key, faces[key]]));
+
+  const drift =
+    settings.description !== undefined && current.description !== (str(base, "description") ?? "")
+      ? LINE_DESCRIPTION_LABEL
+      : settings.fields !== undefined && !sameTemplate(current.fields, templateSide(base["fields"]) ?? [])
+        ? LINE_TEMPLATE_LABEL
+        : null;
+  return recordOutcome(
+    { of: "structural", before: pickFrom(before), after: { ...pickFrom(after), ...impact } },
+    drift,
+    { to: "storyLineSettings", id, ...settings },
   );
 }
 
@@ -5113,15 +5567,37 @@ function assessStoryLineAdd(
   if (id === null || id === "" || title === null || title.trim() === "" || color === null || after === null) {
     return { outcome: "unrecognised", kind };
   }
+  /*
+    作用描述、节点模板（C2 B 步）：10-10 之后新记的提议总带这两格（空也带），老提议没有。有就得成形（描述是字、模板合 `templateSide`），
+    不成形整条认不出。卡上：描述不空摆一行、模板不空摆两行（叫什么、有哪几格），接在原来那几行后面；空的不摆（一行空着的「作用描述」
+    读起来像是要把它清空，同卷纲那一格）。
+  */
+  const hasDescription = Object.prototype.hasOwnProperty.call(payload, "description");
+  const hasFields = Object.prototype.hasOwnProperty.call(payload, "fields");
+  const description = hasDescription ? str(payload, "description") : "";
+  const fields = hasFields ? templateSide(payload["fields"]) : [];
+  if (description === null || fields === null) return { outcome: "unrecognised", kind };
   return ownerAddVerdict(
     {
       title: { label: recordLabelOf(kind, "title"), value: title },
       color: { label: recordLabelOf(kind, "color"), value: color },
       afterId: ownerPlace(after.value, (lineId) => storyLineName(lineId, work)),
+      ...lineSettingsFaces({
+        ...(description === "" ? {} : { description }),
+        ...(fields.length === 0 ? {} : { fields }),
+      }),
     },
     after.value,
     (lineId) => work.storyLine(lineId) !== undefined,
-    { to: "storyLineAdd", id, afterId: after.value, title, color },
+    {
+      to: "storyLineAdd",
+      id,
+      afterId: after.value,
+      title,
+      color,
+      ...(hasDescription ? { description } : {}),
+      ...(hasFields ? { fields } : {}),
+    },
   );
 }
 
@@ -5895,6 +6371,18 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
+  /*
+   * 第 47 类（C2 B 步，作者 10-10）：改一条故事线的作用描述 / 节点模板。同故事线那四类走这一族（不进合并视图）。同一条线上改描述的几个
+   * 候选互相替代、改模板的几个互相替代——分组在后端（`variantGroup` 按「线 + 改的哪一样」）。
+   */
+  [
+    "story_line.settings",
+    {
+      shape: "record",
+      assess: assessStoryLineSettings,
+      locate: locateNothing,
+    },
+  ],
   [
     "volume.add",
     {
@@ -6207,6 +6695,17 @@ const KIND_NAMES = new Map<string, KindNaming>([
   ["story_line.move", { name: "故事线移动", title: ({ target }, work) => storyLineName(str(target, "id"), work) }],
   // 删除取提议那一刻的名字（`base.title`），不从作品里查：删掉之后查不到，采纳前后抬头不该跟着跳（同章节删除）。
   ["story_line.remove", { name: "故事线删除", title: ({ target, base }) => str(base, "title") ?? str(target, "id") ?? "" }],
+  /*
+   * 改故事线的作用描述 / 节点模板（C2 B 步）：标题名是那条线现在的名字（同挪线）；线已经不在了退回提议那一刻的名字（`base.title`），再退回 id。
+   * 改的是描述还是模板写在卡上那几行里。
+   */
+  [
+    "story_line.settings",
+    {
+      name: "故事线设置修改",
+      title: ({ target, base }, work) => storyLineName(str(target, "id"), work, str(base, "title")),
+    },
+  ],
   ["volume.add", { name: "卷新增", title: ({ payload }) => str(payload, "title") ?? "" }],
   [
     "volume.rename",
@@ -6337,6 +6836,7 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["story_line.rename", { family: "storyline", act: "edit" }],
   ["story_line.move", { family: "storyline", act: "move" }],
   ["story_line.remove", { family: "storyline", act: "remove" }],
+  ["story_line.settings", { family: "storyline", act: "edit" }],
   ["volume.add", { family: "outline", act: "add" }],
   ["volume.rename", { family: "outline", act: "edit" }],
   ["volume.move", { family: "outline", act: "move" }],
@@ -6553,8 +7053,35 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
         after: fieldFaces(application.after, ids, defOf),
       };
     }
-    case "planNodeFields":
-      return recordFaces("plan.node.fields", application.before, application.after, work);
+    case "planNodeFields": {
+      // 字段值那一格（C2 B 步）一格一行，名字、选项文字照节点现在那条线的模板翻（同 `cardFieldValues`）；标题 / 时间照旧。
+      const { values: afterValues, ...afterCells } = application.after;
+      const { values: beforeValues, ...beforeCells } = application.before;
+      const cells = recordFaces("plan.node.fields", beforeCells, afterCells, work);
+      if (afterValues === undefined) return cells;
+      const template = lineFieldsOf(work.planNode(application.planNodeId)?.lineId, work);
+      return {
+        of: "structural",
+        before: { ...cells.before, ...templateFaces(beforeValues ?? {}, template) },
+        after: { ...cells.after, ...templateFaces(afterValues, template) },
+      };
+    }
+    // 改故事线的设置（C2 B 步）：记录里那几样的前后，同判定那一层的几行（只摆变了的）；采纳时真清掉了值，说一句清掉了几个节点上的。
+    case "storyLineSettings": {
+      const before = lineSettingsFaces(application.before);
+      const after = lineSettingsFaces(application.after);
+      const changing = Object.keys(after).filter((key) => before[key]?.value !== after[key].value);
+      const keys = changing.length > 0 ? changing : Object.keys(after);
+      const dropped = Object.keys(application.droppedValues).length;
+      return {
+        of: "structural",
+        before: Object.fromEntries(keys.map((key) => [key, before[key]])),
+        after: {
+          ...Object.fromEntries(keys.map((key) => [key, after[key]])),
+          ...(dropped === 0 ? {} : { impact: { label: "采纳时", value: `清掉了 ${dropped} 个节点上的值` } }),
+        },
+      };
+    }
     /*
       挪节点（新形状，作者 10-07）记着前后两个位置：照它画「所属脉络 / 上级 / 排在谁后面」那几行（只摆变了的，同判定那一层的 `facesOf`）。
       不照现在的作品重判——采纳之后它已经在新位置上，重判出来是「没变」。老形状记的是兄弟次序，画不出这几行，照旧退回去。
@@ -8046,8 +8573,32 @@ export type Application =
   | { kind: "storyLineRename"; lineId: string; before: { title: string }; after: { title: string } }
   /** 挪动两类：两侧各**恰好** `{siblings}`，全书那一组完整的顺序、不重复、含它自己（后端 `_beat_siblings`）。 */
   | { kind: "storyLineMove"; lineId: string; before: { siblings: string[] }; after: { siblings: string[] } }
-  /** 删一条线：删之前它的名字、颜色和它排第几（`position` ≥ 0 的整数），撤回照这几格重建。 */
-  | { kind: "storyLineRemove"; lineId: string; title: string; color: string; position: number }
+  /**
+   * 删一条线：删之前它的名字、颜色和它排第几（`position` ≥ 0 的整数），撤回照这几格重建。C2 B 步起还记作用描述和节点模板（撤回照原样
+   * 建回来连这两样）；**之前记的老形状没有这两格**（合同 `legacyFields`），照旧认、照旧能撤，建回来没有描述和模板。
+   */
+  | {
+      kind: "storyLineRemove";
+      lineId: string;
+      title: string;
+      color: string;
+      position: number;
+      description?: string;
+      fields?: FieldDef[];
+    }
+  /**
+   * 改故事线的设置（`story_line.settings`，C2 B 步）。`before` / `after` 同一组键（`description` / `fields` 里那一样）：`after` 逐字是
+   * payload，`before` 是按下采纳那一刻线上的那一样。`droppedValues` 是换模板时被清掉 / 被改掉的那几格原来的值
+   * `{节点 id: {字段 id: 原来的值}}`（删掉的字段那一格、删掉的选项那一格），只改描述时是 `{}`——撤回时那几格还是采纳留下的样子就写回去：
+   * 改模板不悄悄丢值。
+   */
+  | {
+      kind: "storyLineSettings";
+      lineId: string;
+      before: LineSettings;
+      after: LineSettings;
+      droppedValues: Record<string, Record<string, FieldValue>>;
+    }
   | { kind: "volumeAdd"; volumeId: string; afterId: string | null; title: string; outline: string }
   | { kind: "volumeRename"; volumeId: string; before: { title: string }; after: { title: string } }
   | { kind: "volumeMove"; volumeId: string; before: { siblings: string[] }; after: { siblings: string[] } }
@@ -8221,13 +8772,14 @@ export function parseApplication(value: unknown): Application | null {
         ? (v as Application)
         : null;
     case "planNodeFields": {
-      // 同 `cardFields`：两侧同一组键、不空、⊆ 两格。
+      // 同 `cardFields`：两侧同一组键、不空、⊆ 三格。字段值那一格（C2 B 步）两侧同一组字段 id（后端 `set(before.values) == set(after.values)`）。
       const before = planNodeFieldsSide(v.before);
       const after = planNodeFieldsSide(v.after);
       return isString(v.planNodeId) &&
         before !== null &&
         after !== null &&
-        sameList(Object.keys(before).sort(), Object.keys(after).sort())
+        sameList(Object.keys(before).sort(), Object.keys(after).sort()) &&
+        sameList(Object.keys(before.values ?? {}).sort(), Object.keys(after.values ?? {}).sort())
         ? (v as Application)
         : null;
     }
@@ -8479,10 +9031,28 @@ export function parseApplication(value: unknown): Application | null {
         isSiblingList((side as Record<string, unknown>).siblings, owner);
       return order(v.before) && order(v.after) ? (v as Application) : null;
     }
-    case "storyLineRemove":
-      return isString(v.lineId) && isString(v.title) && isString(v.color) && isSlot(v.position)
+    case "storyLineRemove": {
+      // 老形状（C2 B 步之前记的）两格都没有；新形状两格都在、描述是字、模板合 `templateSide`（后端 `_is_template`）。只有一格的哪一种都不是。
+      const legacy = !("description" in v) && !("fields" in v);
+      const settled = legacy || (isString(v.description) && templateSide(v.fields) !== null);
+      return isString(v.lineId) && isString(v.title) && isString(v.color) && isSlot(v.position) && settled
         ? (v as Application)
         : null;
+    }
+    case "storyLineSettings": {
+      // 同后端 `_validate_application`：两侧同一组键、不空、⊆ 两样；`droppedValues` 是「节点 id → 不空的一组字段值」；只有换模板才会清掉值。
+      const before = lineSettingsSide(v.before);
+      const after = lineSettingsSide(v.after);
+      const dropped = droppedValuesSide(v.droppedValues);
+      return isString(v.lineId) &&
+        before !== null &&
+        after !== null &&
+        sameList(Object.keys(before).sort(), Object.keys(after).sort()) &&
+        dropped !== null &&
+        (after.fields !== undefined || Object.keys(dropped).length === 0)
+        ? (v as Application)
+        : null;
+    }
     case "volumeAdd":
       return isString(v.volumeId) &&
         isStringOrNull(v.afterId) &&
@@ -8549,12 +9119,22 @@ const ids = (rows: readonly { id: string }[]): string[] => rows.map((row) => row
  * - 最初那一份：逐格等于**提议里的那几格**（`payload.values`；没有这一格的老提议就是一格都没有）。采纳记录里没有字段值（合同 `cardAdd`
  *   的键集合不含它），比的是提议——建卡那一笔发的就是它。空值不存（`insertConcept` 同后端），所以「没有那一行」等于提议里的空值。
  */
-function newCardValuesUntouched(card: Concept, payload: unknown): boolean {
+function newCardValuesUntouched(card: Concept | Relation, payload: unknown): boolean {
   const proposed = (isRecord(payload) ? fieldValuesSide(payload["values"]) : null) ?? {};
   const history = card.fieldValues ?? {};
   if (Object.values(history).some((rows) => Object.keys(rows).some((at) => at !== INITIAL_VALUE_KEY))) return false;
   const ids = new Set([...Object.keys(history), ...Object.keys(proposed)]);
   return [...ids].every((fieldId) => sameValue(history[fieldId]?.[INITIAL_VALUE_KEY], proposed[fieldId]));
+}
+
+/**
+ * 撤回「新添计划节点」时节点上的字段值还是不是建节点那一份（C2 B 步，同 `newCardValuesUntouched`，节点的值不随时间）：逐格等于提议里那几格
+ * （`payload.values`，老提议没有就是一格都没有）；空值不存，所以「没有那一格」等于提议里的空值。
+ */
+function newValuesUntouched(values: Readonly<Record<string, FieldValue>>, payload: unknown): boolean {
+  const proposed = (isRecord(payload) ? fieldValuesSide(payload["values"]) : null) ?? {};
+  const ids = new Set([...Object.keys(values), ...Object.keys(proposed)]);
+  return [...ids].every((fieldId) => sameValue(values[fieldId], proposed[fieldId]));
 }
 
 function cardIn(work: UndoWork, kind: CardKind, id: string): Concept | Relation | undefined {
@@ -8726,11 +9306,28 @@ export function applicationOf(
       // 同 `cardFields`：`before` 只取这一笔真的要写的那几格，值从按下采纳那一刻的作品上取。
       const node = before.nodes.find((one) => one.id === apply.id);
       if (node === undefined) return null;
-      const now: Required<PlanNodeFieldsPatch> = { title: node.title, timePointId: node.timePointId };
+      const { values, ...cells } = apply.patch;
+      const now: Required<Omit<PlanNodeFieldsPatch, "values">> = { title: node.title, timePointId: node.timePointId };
+      const was = pick(now, Object.keys(cells)) as PlanNodeFieldsPatch;
+      if (values !== undefined) {
+        /*
+          字段值（C2 B 步）：`before` 同一组字段 id，记按下采纳那一刻节点上那一格的值；那一格没填，记那一类的空值（`emptyValue`：任意值
+          `""`、单选 `null`、多选 `[]`——撤回写回它就是清掉那一格）。类型照节点所在那条线的模板（判定那一层放行的前提就是那几格都在模板里）。
+        */
+        const template = before.lines.find((line) => line.id === node.lineId)?.fields ?? [];
+        const valuesBefore: Record<string, FieldValue> = {};
+        for (const fieldId of Object.keys(values)) {
+          const held = (node.fieldValues ?? {})[fieldId];
+          const def = template.find((field) => field.id === fieldId);
+          valuesBefore[fieldId] = held !== undefined ? held : def === undefined ? null : emptyValue(def.type);
+        }
+        was.values = valuesBefore;
+      }
       return {
         kind: "planNodeFields",
         planNodeId: apply.id,
-        before: pick(now, Object.keys(apply.patch)) as PlanNodeFieldsPatch,
+        before: was,
+        // 原样是 payload（后端绑定比 `after == payload`）。
         after: { ...apply.patch },
       };
     }
@@ -9044,7 +9641,41 @@ export function applicationOf(
       const at = order.findIndex((one) => one.id === apply.id);
       if (at < 0) return null;
       const line = order[at];
-      return { kind: "storyLineRemove", lineId: line.id, title: line.title, color: line.color, position: at };
+      // C2 B 步起的新形状：连作用描述、节点模板一起记，撤回照原样建回来（合同 `storyLineRemove` 的键集合）。
+      return {
+        kind: "storyLineRemove",
+        lineId: line.id,
+        title: line.title,
+        color: line.color,
+        position: at,
+        description: line.description ?? "",
+        fields: (line.fields ?? []).map(copyField),
+      };
+    }
+    case "storyLineSettings": {
+      /*
+        `before` 是按下采纳那一刻线上的那一样（同一组键），`after` 原样是 payload。换模板：`droppedValues` 用按下采纳那一刻**全书**节点上的值
+        现算（`nodeValuesDropped`，同会话那一层跟着清的那一份——字段 id 全书只属于这一条线，挪到别的线上的节点留着的值也一起算）。
+      */
+      const line = before.lines.find((one) => one.id === apply.id);
+      if (line === undefined) return null;
+      const was: LineSettings = {};
+      const will: LineSettings = {};
+      if (apply.description !== undefined) {
+        was.description = line.description ?? "";
+        will.description = apply.description;
+      }
+      if (apply.fields !== undefined) {
+        was.fields = (line.fields ?? []).map(copyField);
+        will.fields = apply.fields.map(copyField);
+      }
+      return {
+        kind: "storyLineSettings",
+        lineId: apply.id,
+        before: was,
+        after: will,
+        droppedValues: apply.fields === undefined ? {} : nodeValuesDropped(before.nodes, line.fields ?? [], apply.fields),
+      };
     }
     case "volumeAdd":
       return {
@@ -9145,8 +9776,29 @@ export type UndoApply =
    * 撤回一条「故事线删除」/「卷删除」= 照采纳记录重建（be 接口说明 §2）。**只在撤回里出现**：十类里的新增走的是
    * `storyLineAdd` / `volumeAdd`（给的是 `afterId`），这一支给的是记录里的槽号——删之前它排第几，就插回第几。
    */
-  | { to: "storyLineRestore"; id: string; position: number; title: string; color: string }
-  | { to: "volumeRestore"; volumeId: string; position: number; title: string; outline: string };
+  | {
+      to: "storyLineRestore";
+      id: string;
+      position: number;
+      title: string;
+      color: string;
+      /** C2 B 步起的记录带着作用描述、节点模板，照原样建回来；老记录没有这两格，建回来就没有（同从前）。 */
+      description?: string;
+      fields?: FieldDef[];
+    }
+  | { to: "volumeRestore"; volumeId: string; position: number; title: string; outline: string }
+  /**
+   * 撤回一条「改故事线的设置」（C2 B 步）：线上那一样写回 `before`（描述 / 模板），再把换模板时清掉的那几格写回去（`restore`：
+   * `{节点 id: {字段 id: 原来的值}}`，只含节点还在、还在这条线上、那一格还是采纳留下的样子的那几格）。**只在撤回里出现**：采纳那一笔
+   * 走 `storyLineSettings`（`ChangeApply`）。模板要先写回、那几格后写——节点的值按线的模板校验，模板里还没有那一格就写不进去。
+   */
+  | {
+      to: "storyLineSettingsRestore";
+      id: string;
+      description?: string;
+      fields?: FieldDef[];
+      restore: Record<string, Record<string, FieldValue>>;
+    };
 
 /** `GET /tombstones/{id}` 带回来的那一份（`api/writes.ts` 的 `getTombstone`）。内容由后端定义、后端解读，这里只读。 */
 export type TombstoneRead = { kind: string; targetId: string; payload: Record<string, unknown> };
@@ -9565,7 +10217,9 @@ export function assessUndo(
         node.body !== application.body ||
         node.lineId !== application.lineId ||
         node.parentId !== application.parentId ||
-        node.timePointId !== null
+        node.timePointId !== null ||
+        // 字段值（C2 B 步）：删节点连值一起删，所以同快照那一条——作者在这个节点上另填 / 改过值就不撤（D56）。比的是提议里那几格。
+        !newValuesUntouched(node.fieldValues ?? {}, item.payload)
       ) {
         return MODIFIED;
       }
@@ -9589,7 +10243,9 @@ export function assessUndo(
         relation.description !== application.description ||
         Object.keys(relation.snapshots).length > 0 ||
         relation.existsFrom !== null ||
-        relation.existsUntil !== null
+        relation.existsUntil !== null ||
+        // 字段值（C2 B 步）：删关系连值一起删，同「新建设定卡」那一条（`newCardValuesUntouched`）。
+        !newCardValuesUntouched(relation, item.payload)
       ) {
         return MODIFIED;
       }
@@ -9675,12 +10331,33 @@ export function assessUndo(
       */
       const node = now.nodes.find((one) => one.id === application.planNodeId);
       if (node === undefined) return MODIFIED;
-      const current: Required<PlanNodeFieldsPatch> = { title: node.title, timePointId: node.timePointId };
-      const unchanged = (Object.entries(application.after) as [keyof PlanNodeFieldsPatch, string | null][]).every(
+      const { values: wrote, ...cells } = application.after;
+      const current: Required<Omit<PlanNodeFieldsPatch, "values">> = { title: node.title, timePointId: node.timePointId };
+      const unchanged = (Object.entries(cells) as [keyof typeof current, string | null][]).every(
         ([key, value]) => current[key] === value,
       );
       const back = application.before.timePointId;
       if (!unchanged || (back !== undefined && back !== null && !now.timeNodes.some((one) => one.id === back))) return MODIFIED;
+      if (wrote !== undefined) {
+        /*
+          字段值那几格（C2 B 步），同 `card.field_values`（D56）：每一格**现在还是写进去的那个值**才撤（空值之间不分）；有一格被改过就整条
+          不撤、一格都不动，点名是哪几格。还要写得回去：那几格还在节点**现在那条线**的模板里、要写回的值也还合那一格（会话那一层按线的
+          模板收值，不合当场交回、后端 422）。
+        */
+        const template = now.lines.find((line) => line.id === node.lineId)?.fields ?? [];
+        const ids = inTemplateOrder(Object.keys(wrote), template);
+        // 字段名在哪条线的模板里都查不到（模板里删掉了）：不摆字段 id（作者认不出一串 ULID），说「已删掉的字段」。
+        const nameOf = (fieldId: string) =>
+          now.lines.flatMap((line) => line.fields ?? []).find((field) => field.id === fieldId)?.name ?? DELETED_FIELD;
+        const touched = ids.filter((fieldId) => !sameValue((node.fieldValues ?? {})[fieldId], wrote[fieldId]));
+        if (touched.length > 0) return modified(FIELD_VALUES_TOUCHED(touched.map(nameOf)));
+        const restore = application.before.values ?? {};
+        const homeless = ids.filter((fieldId) => {
+          const def = template.find((field) => field.id === fieldId);
+          return def === undefined || valueProblem(def, restore[fieldId] ?? emptyValue(def.type)) !== null;
+        });
+        if (homeless.length > 0) return modified(NODE_FIELD_VALUES_HOMELESS(homeless.map(nameOf)));
+      }
       return revertible({ to: "planNodeFields", id: application.planNodeId, patch: application.before });
     }
     case "chapterRename": {
@@ -10144,6 +10821,17 @@ export function assessUndo(
     case "storyLineAdd": {
       const line = now.lines.find((one) => one.id === application.lineId);
       if (line === undefined || line.title !== application.title || line.color !== application.color) return MODIFIED;
+      /*
+        作用描述、节点模板（C2 B 步）：删线连这两样一起删，所以同名字、颜色——还是提议里那一份才撤（D56）。采纳记录里没有这两格（合同
+        `storyLineAdd` 的键集合没有），比的是提议；老提议没有，就是空串、空表（作者后来给这条线写了描述、设了模板，也是改过）。
+      */
+      const proposed = isRecord(item.payload) ? item.payload : {};
+      if (
+        (line.description ?? "") !== (str(proposed, "description") ?? "") ||
+        !sameTemplate(line.fields ?? [], templateSide(proposed["fields"]) ?? [])
+      ) {
+        return MODIFIED;
+      }
       // `DELETE /story-lines/{id}` 会连线下的节点一起删：挂上了就撤不回（be 接口说明 §2）。
       const nodes = now.nodes.filter((node) => node.lineId === line.id).length;
       return nodes > 0 ? modified(LINE_ADD_HAS_NODES(nodes)) : revertible({ to: "storyLineRemove", id: line.id });
@@ -10173,8 +10861,13 @@ export function assessUndo(
         position: application.position,
         title: application.title,
         color: application.color,
+        // 新形状连作用描述、节点模板一起建回来（C2 B 步）；老形状没有这两格就不带。
+        ...(application.description === undefined ? {} : { description: application.description }),
+        ...(application.fields === undefined ? {} : { fields: application.fields.map(copyField) }),
       });
     }
+    case "storyLineSettings":
+      return undoLineSettings(application, now);
     case "volumeAdd": {
       const volume = now.volumes.find((one) => one.id === application.volumeId);
       if (volume === undefined || volume.title !== application.title || volume.outline !== application.outline) {
@@ -10234,4 +10927,67 @@ function undoOrder(
   if (members(now) !== members(after) || members(before) !== members(after)) return modified(ORDER_MEMBERS_CHANGED(what));
   if (!sameList(now, after)) return MODIFIED;
   return revertible(apply(previousOf(before, id)));
+}
+
+/** 撤回「改故事线的设置」撤不回时那两句（C2 B 步）。点名是哪一样 / 哪几格，同 `FIELD_VALUES_TOUCHED`。 */
+export const LINE_SETTINGS_TOUCHED = (what: readonly string[]): string => `${what.join("、")}采纳之后又改过，所以不能撤回`;
+export const LINE_TEMPLATE_UNDO_DROPS = (names: readonly string[]): string =>
+  `撤回会去掉${names.map((name) => `「${name}」`).join("、")}这几格，可节点上现在填着值，撤回会把这些值一起清掉，所以不能撤回`;
+/** 撤回那几句里，一格字段在哪条线的模板里都查不到了（删掉了）时叫什么。 */
+export const DELETED_FIELD = "已删掉的字段";
+/** 撤回「改计划节点的字段值」写不回去时那一句（C2 B 步）：那几格不在节点现在那条线的模板里了，或者要写回的选项被删了。 */
+export const NODE_FIELD_VALUES_HOMELESS = (names: readonly string[]): string =>
+  `${names.map((name) => `「${name}」`).join("、")}已经不在这个节点那条线的节点模板里了（换了模板、删了那个选项，或节点挪到了别的线上），写不回去，所以不能撤回`;
+
+/**
+ * 撤回一条「改故事线的设置」（D56 那一套，C2 B 步）：
+ *
+ * - 线在，而且记录写下的那一样（描述 / 模板）**现在还是 `after`**——作者后来又改过就整条不撤，说清是哪一样。
+ * - 模板撤回 = 写回 `before` 那一份，会去掉 `after` 里新加的字段（和 `after` 里新加的选项）：那几格**现在**在哪个节点上有值，就整条不撤、
+ *   说清哪几格——不悄悄丢值。判法就是「从 `after` 换回 `before` 会清掉什么」（`nodeValuesDropped`，全书节点都算，同会话那一层）。
+ * - 撤得了：写回 `before`，再把 `droppedValues` 里那几格写回去——只写节点还在、还在这条线上、那一格**现在还是采纳留下的样子**的那几格
+ *   （删掉的字段 / 单选删掉的选项那一格空着；多选是去掉那一项之后的样子）。作者后来自己填过的那一格不碰（那是作者的值）。
+ */
+function undoLineSettings(application: Application & { kind: "storyLineSettings" }, now: UndoWork): UndoVerdict {
+  const line = now.lines.find((one) => one.id === application.lineId);
+  if (line === undefined) return MODIFIED;
+  const { before, after } = application;
+  const current = { description: line.description ?? "", fields: line.fields ?? [] };
+  const touched = [
+    ...(after.description !== undefined && current.description !== after.description ? [LINE_DESCRIPTION_LABEL] : []),
+    ...(after.fields !== undefined && !sameTemplate(current.fields, after.fields) ? [LINE_TEMPLATE_LABEL] : []),
+  ];
+  if (touched.length > 0) return modified(LINE_SETTINGS_TOUCHED(touched));
+
+  const restore: Record<string, Record<string, FieldValue>> = {};
+  if (after.fields !== undefined && before.fields !== undefined) {
+    const back = before.fields;
+    const losing = nodeValuesDropped(now.nodes, after.fields, back);
+    const lost = new Set(Object.values(losing).flatMap((cells) => Object.keys(cells)));
+    if (lost.size > 0) {
+      const names = after.fields.filter((field) => lost.has(field.id)).map((field) => field.name);
+      return modified(LINE_TEMPLATE_UNDO_DROPS(names));
+    }
+    for (const [nodeId, cells] of Object.entries(application.droppedValues)) {
+      const node = now.nodes.find((one) => one.id === nodeId);
+      if (node === undefined || node.lineId !== line.id) continue;
+      const write: Record<string, FieldValue> = {};
+      for (const [fieldId, original] of Object.entries(cells)) {
+        const def = back.find((field) => field.id === fieldId);
+        if (def === undefined || valueProblem(def, original) !== null) continue;
+        // 采纳留下的那一格长什么样：照同一条规矩（`droppedNodeValues`）把原来的值从 `before` 换到 `after`。
+        const left = droppedNodeValues({ [fieldId]: original }, back, after.fields)[fieldId];
+        if (!sameValue((node.fieldValues ?? {})[fieldId], left)) continue;
+        write[fieldId] = Array.isArray(original) ? [...original] : original;
+      }
+      if (Object.keys(write).length > 0) restore[nodeId] = write;
+    }
+  }
+  return revertible({
+    to: "storyLineSettingsRestore",
+    id: line.id,
+    ...(before.description === undefined ? {} : { description: before.description }),
+    ...(before.fields === undefined ? {} : { fields: before.fields.map(copyField) }),
+    restore,
+  });
 }

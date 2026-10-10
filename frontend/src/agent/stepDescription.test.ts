@@ -192,6 +192,40 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("read_plan_node", result)).toBe("沈砚入巡夜司\n以夜试入职。\n子节点 3 个");
   });
 
+  it("读计划节点带字段值（C2 B 步）：填了的那几格一行（没填的不列），同读设定卡那一行；没模板 / 一格都没填不写", () => {
+    const result = json({
+      found: true,
+      title: "超市里的九条怜",
+      body: "",
+      fields: { 方向: "↘ 下行", 作用: "铺垫", 标签: ["甲", "乙"], 备注: "", 阶段: null },
+      children_total: 0,
+    });
+    expect(stepDescription("read_plan_node", result)).toBe("超市里的九条怜\n字段：方向：↘ 下行；作用：铺垫；标签：甲、乙");
+    expect(stepDescription("read_plan_node", json({ found: true, title: "超市里的九条怜", fields: {} }))).toBe("超市里的九条怜");
+  });
+
+  it("读故事线带作用描述和节点模板（C2 B 步）：写了描述标「有作用描述」，有模板列字段名；描述全文、选项文字不印", () => {
+    const result = json({
+      lines: [
+        {
+          id: "l1",
+          title: "情绪线",
+          description: "记每一章读者的情绪起落。",
+          template: [
+            { name: "方向", type: "single", options: ["↗ 上行", "↘ 下行", "→ 平"] },
+            { name: "作用", type: "single", options: ["铺垫", "悬念"] },
+          ],
+          plan_node_count: 3,
+        },
+        { id: "l2", title: "北衙旧案", description: "", template: [], plan_node_count: 0 },
+      ],
+      total: 2,
+    });
+    expect(stepDescription("list_story_lines", result)).toBe(
+      "共 2 条故事线\n情绪线（3 个计划节点，有作用描述，字段：方向、作用）\n北衙旧案（0 个计划节点）",
+    );
+  });
+
   it("读资料卡：标题、用在哪、正文", () => {
     const result = json({ found: true, title: "唐代巡夜职掌摘录", use_when: "写值夜程序", body: "夜漏尽，街使巡行。" });
     expect(stepDescription("read_material", result)).toBe("唐代巡夜职掌摘录\n用在：写值夜程序\n夜漏尽，街使巡行。");

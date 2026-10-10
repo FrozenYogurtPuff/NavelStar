@@ -251,7 +251,12 @@ export function toolSummary(
       const id = typeof args.id === "string" && args.id !== "" ? chapterName(args.id, lookupChapterName) : null;
       switch (args.action) {
         case "add":
-          return title === null ? null : `${named(`${family}.add`)} · 「${title}」`;
+          // 新线带的节点模板、作用描述（C2 B 步，故事线那一支才有这两格；卷那一支的 args 里没有，`lineSettingsClause` 回空串）。
+          return title === null ? null : `${named(`${family}.add`)} · 「${title}」${lineSettingsClause(args)}`;
+        // 改已有线的作用描述 / 节点模板（C2 B 步，`story_line.settings`）。卷那一支没有这两种 action，落到下面的 `default`。
+        case "set_description":
+        case "set_template":
+          return family === "story_line" && id !== null ? proposeLineSettingsSummary(args, id) : null;
         case "rename":
           return title === null || id === null ? null : `${named(`${family}.rename`)} · 「${id}」→「${title}」`;
         case "move": {
@@ -441,6 +446,14 @@ export function toolSummary(
       switch (requiredString(args, "action")) {
         case "add":
           return proposePlanNodeAddSummary(args, lookupCardLabel);
+        // 改节点的字段值（C2 B 步，`plan.node.fields` 的 `values`）：哪个节点、改哪几格（字段名）。值是内容，不进这一行。
+        case "set_fields": {
+          const id = requiredString(args, "id");
+          const names = fieldNames(args);
+          return id === null || names === null
+            ? null
+            : `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)} · 改字段：${names.join("、")}`;
+        }
         case "edit_body": {
           const id = requiredString(args, "id");
           /*
@@ -1726,7 +1739,71 @@ function proposePlanNodeAddSummary(args: Dict, lookupCardLabel: LookupCardLabel)
   if (under === null) return null;
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `${named("plan.node.add")} · ${title} · ${under} · ${after}`;
+  return `${named("plan.node.add")} · ${title} · ${under} · ${after}${fieldNamesClause(args)}`;
+}
+
+/**
+ * `fields`（C2：字段名 → 值）里的字段名，照模型给的先后；不是一张表、或者一格都没有回 `null`。**值不印**：填的是什么是内容，卡上逐格摆着
+ * （同 `proposeCardFieldsSummary`）。
+ */
+function fieldNames(args: Dict): string[] | null {
+  const fields = args.fields;
+  if (typeof fields !== "object" || fields === null || Array.isArray(fields)) return null;
+  const names = Object.keys(fields).filter((name) => name.trim() !== "");
+  return names.length === 0 ? null : names;
+}
+
+/** 新建时顺手带的字段值（`propose_plan_node` / `propose_relation` 的 add，C2 B 步）：「 · 字段：方向、作用」；没带就什么都不加。 */
+function fieldNamesClause(args: Dict): string {
+  const names = fieldNames(args);
+  return names === null ? "" : ` · 字段：${names.join("、")}`;
+}
+
+/**
+ * 节点模板那一格（`propose_story_line` 的 `template`，C2 B 步）说成几个字：预设名是「「情绪折线」」，字段表是「自定义（方向、作用）」，
+ * 空表是 `""`（没有模板 / 去掉模板，由调用的那一句说）。认不出的形状回 `null`。
+ */
+function templateWords(template: unknown): string | null {
+  if (typeof template === "string") return template.trim() === "" ? null : `「${template.trim()}」`;
+  if (!Array.isArray(template)) return null;
+  const names = template
+    .map((field) => (typeof field === "object" && field !== null && typeof (field as Dict).name === "string" ? String((field as Dict).name).trim() : ""))
+    .filter((name) => name !== "");
+  if (template.length === 0) return "";
+  return names.length === 0 ? null : `自定义（${names.join("、")}）`;
+}
+
+/** 作用描述那一格的前十几个字（同参考资料那几句截法）。 */
+const LINE_DESCRIPTION_CHARS = 12;
+
+/**
+ * 新建故事线顺手带的节点模板、作用描述（C2 B 步）：「 · 节点模板「情绪折线」 · 作用「记每个期待的埋和兑现」」。两格都是这条线**是一条什么线**，
+ * 一轮里连着提两条新线时，不印它们两行只差一个线名。描述截前十几个字（全文在卡上）。没带就什么都不加。
+ */
+function lineSettingsClause(args: Dict): string {
+  const template = templateWords(args.template);
+  const description = typeof args.description === "string" ? args.description.trim() : "";
+  return (
+    (template === null || template === "" ? "" : ` · 节点模板${template}`) +
+    (description === "" ? "" : ` · 作用「${description.slice(0, LINE_DESCRIPTION_CHARS)}」`)
+  );
+}
+
+/**
+ * 改已有线的作用描述 / 节点模板（`propose_story_line` 的 `set_description` / `set_template`，C2 B 步）：「故事线设置修改 · 「主线」 ·
+ * 节点模板换成「情绪折线」」「… · 作用描述改成「……」」。描述给空串是清掉、模板给空表是去掉（后端同一条）；该给的那一格没给、形状认不出，
+ * 整句退回工具名（后端那一刻也当场拒）。
+ */
+function proposeLineSettingsSummary(args: Dict, line: string): string | null {
+  const head = `${named("story_line.settings")} · 「${line}」`;
+  if (args.action === "set_description") {
+    if (typeof args.description !== "string") return null;
+    const description = args.description.trim();
+    return description === "" ? `${head} · 清掉作用描述` : `${head} · 作用描述改成「${description.slice(0, LINE_DESCRIPTION_CHARS)}」`;
+  }
+  const template = templateWords(args.template);
+  if (template === null) return null;
+  return template === "" ? `${head} · 去掉节点模板` : `${head} · 节点模板换成${template}`;
 }
 
 /**
@@ -1854,7 +1931,8 @@ function proposeRelationAddSummary(args: Dict, lookupCardLabel: LookupCardLabel)
   if (aId === null) return null;
   const bId = requiredString(args, "b_id");
   if (bId === null) return null;
-  return `${named("relation.add")} · ${cardLabel(aId, lookupCardLabel)} ↔ ${cardLabel(bId, lookupCardLabel)}`;
+  // 顺手带的字段值（C2 B 步）只说哪几格，值归卡上那几行（同新建计划节点那一句）。
+  return `${named("relation.add")} · ${cardLabel(aId, lookupCardLabel)} ↔ ${cardLabel(bId, lookupCardLabel)}${fieldNamesClause(args)}`;
 }
 
 /**

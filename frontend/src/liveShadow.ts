@@ -31,10 +31,10 @@
  * 都画一行绿影。
  */
 
-import type { Fields, StructureLine, StructureUnit } from "./changeList";
+import { CARD_FIELD_KEY_PREFIX, type Fields, type StructureLine, type StructureUnit } from "./changeList";
 import type { LiveSlot, LiveSpan, LiveTarget } from "./liveTarget";
 import { UNVOLUMED_TITLE, volumeBuckets, type VolumeBucket } from "./model";
-import type { Work } from "./types";
+import type { FieldDef, FieldValue, Work } from "./types";
 
 /**
  * 一行上一格字段的前后。下游拿它做逐字 diff（`diff.ts` 的 `diffChars`）。
@@ -99,6 +99,21 @@ export type LiveGhost = {
    * 落在这条新线上——那几行绿影的组和「排在谁后面」说的就是这个 id，渲染那一头拿它接着往下摆。挪来的、别的族不带。
    */
   newId?: string;
+  /**
+   * 新添的那一个计划节点带的字段值（C2 B 步，`plan.node.add` 的 `values`，存 id）：绿影那一行照真行的样子画字段小标签（`NodeFieldTags`，
+   * 模板是它那条线的；待定新线是那条 `story_line.add` 提议里的）。没带值的、挪来的、别的族不带。
+   */
+  values?: Readonly<Record<string, FieldValue>>;
+  /**
+   * 新添的那一条故事线带的作用描述、节点模板（C2 B 步，`story_line.add`）：大纲里新线那一块绿影写模板名和描述，挂在它上面的新节点绿影
+   * 按这份模板画小标签。老提议没有就不带。
+   */
+  line?: { description: string; fields: readonly FieldDef[] };
+  /**
+   * 新建的那一条关系带的字段值（C2 B 步，`relation.add` 的 `values`），已经翻成给人看的那几行（判定层 `Fields` 里键是 `field:<字段 id>`
+   * 的那几行：标签是字段名、值是选项文字）。关系那一段的绿影底下照卡片上那一格的样子画（`CardFieldValues`）。别的族不带。
+   */
+  fieldCells?: readonly { key: string; label: string; value: string }[];
 };
 
 /**
@@ -269,7 +284,8 @@ function oneShadowOf(
   }
   if (paint.of === "fields") {
     if (paint.pinned === true) return pinnedShadow(paint.subject, paint.from, group);
-    return fieldsShadow(paint.subject, paint.before, paint.after, paint.from, paint.to, group, nameOf);
+    const shadow = fieldsShadow(paint.subject, paint.before, paint.after, paint.from, paint.to, group, nameOf);
+    return withGhostExtras(shadow, paint);
   }
   // 正文那两类（`manuscript`）和一整格字那两类（`value`）不落在列表上。
   return { rows: {}, ghosts: [] };
@@ -729,6 +745,32 @@ function fieldsShadow(
     });
   }
   return { rows, ghosts };
+}
+
+/**
+ * 新添的那一个节点 / 那一条线的绿影带上提议里的字段值、作用描述和模板（C2 B 步，`LivePaint` 的 `nodeValues` / `line`）。只给**新添**的那一行
+ * （带 `newId` 的，同 `fieldsShadow` 认新添的那一句）；挪来的那一行画的是书里那一条，它的值在书里。
+ */
+function withGhostExtras(shadow: RawShadow, paint: Extract<LiveTarget["paint"], { of: "fields" }>): RawShadow {
+  if (shadow.ghosts.length === 0 || paint.from !== null) return shadow;
+  // 新建关系带的字段值：判定层那几行里键是 `field:<字段 id>` 的、有值的那几行（没填的不画，同卡片列表行那一格）。
+  const cells =
+    paint.to?.in === "relations"
+      ? Object.entries(paint.after)
+          .filter(([key, view]) => key.startsWith(CARD_FIELD_KEY_PREFIX) && view.value !== null && view.value !== "")
+          .map(([key, view]) => ({ key, label: view.label, value: view.value ?? "" }))
+      : [];
+  if (paint.nodeValues === undefined && paint.line === undefined && cells.length === 0) return shadow;
+  return {
+    ...shadow,
+    ghosts: shadow.ghosts.map((ghost) => {
+      if (cells.length > 0) return { ...ghost, fieldCells: cells };
+      if (ghost.newId === undefined) return ghost;
+      if (paint.to?.in === "planNodes" && paint.nodeValues !== undefined) return { ...ghost, values: paint.nodeValues.after };
+      if (paint.to?.in === "storyLines" && paint.line !== undefined) return { ...ghost, line: paint.line };
+      return ghost;
+    }),
+  };
 }
 
 /**

@@ -27,7 +27,9 @@ import { Caret, Glyph, Kicker } from "../ui";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { LiveGhostCapsule, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "../variants/liveShadowUi";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
-import { cameraOf, liveMoveOf, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
+import { cameraOf, liveMoveOf, liveNodeFieldsChange, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
+import { CUSTOM_TEMPLATE, templateFieldsWords, templateTitle } from "../changeList";
+import { LineSettingsLive } from "./LineSettingsLive";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
 import { NodeFieldTags, type NodeFieldsChange } from "./NodeFieldTags";
 import { OutlineDetails } from "./OutlineDetails";
@@ -190,7 +192,18 @@ function LiveLabel({ text }: { text: string }) {
  * **不是一行真的记录**——不可编辑、不可拖、没有任何写入口（同 `LiveGhostRow`，采纳了才算数）。正看着的那一条带 `data-live-current`（镜头
  * 滚到它）。
  */
-function OutlineGhost({ ghost, depth, below = 0 }: { ghost: LiveGhost & LiveFaint; depth: number; below?: number }) {
+function OutlineGhost({
+  ghost,
+  depth,
+  below = 0,
+  fields = [],
+}: {
+  ghost: LiveGhost & LiveFaint;
+  depth: number;
+  below?: number;
+  /** 它那条线的节点模板（C2 B 步）：新添的那一个带着字段值（`ghost.values`）就照真行的样子画小标签。待定新线是那条提议里的模板。 */
+  fields?: readonly FieldDef[];
+}) {
   const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
   /*
     缩进照**它落进的那一层**（作者 10-07：「缩进照目标层级」）：绿影画在目标那一组里（`liveShadowOf` 按线 + 上级认组），外面那几层
@@ -204,6 +217,10 @@ function OutlineGhost({ ghost, depth, below = 0 }: { ghost: LiveGhost & LiveFain
           <span className="block h-[9px] w-[9px] rounded-full border-[1.5px] border-[#3f8a58]" />
         </span>
         <span className="ml-1.5 min-w-0 flex-1 truncate py-0.5 text-[14.5px] leading-6">{ghost.title || "未命名节点"}</span>
+        {/* 新添的那一个带的字段值（C2 B 步）：同真行那一排小标签（`NodeFieldTags`），紧跟在标题后面，最多占四成。 */}
+        {ghost.values !== undefined && (
+          <NodeFieldTags fields={fields} values={ghost.values} className="max-w-[40%] shrink-0 overflow-hidden pr-1.5" />
+        )}
         {/* 挪来的那一个带着整棵子树一起来（`movePlanNode` 连子树挪）：说一句带了几个，不在这一处一行一行摆出来。 */}
         {ghost.moved && below > 0 && <span className="shrink-0 pr-1.5 text-[12px] leading-[18px] opacity-80">连同 {below} 个子节点</span>}
         <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]">{ghost.moved ? "挪到这里" : "提议新增"}</span>
@@ -223,31 +240,38 @@ function GhostBranch({
   parentId,
   depth,
   below = 0,
+  fields,
 }: {
   ghost: LiveGhost & LiveFaint;
   lineId: string;
   parentId: string | null;
   depth: number;
   below?: number;
+  /**
+   * 这条线的节点模板（C2 B 步）。不给就是书里那条线的（`ctx.lineFields`）；挂在待定新线上的那几行由 `GhostLineSection` 给那条
+   * `story_line.add` 提议里的模板——那条线还不在书里，`ctx.lineFields` 查不到。往下那几行原样接着递。
+   */
+  fields?: readonly FieldDef[];
 }) {
   const ctx = useRowCtx();
   const id = ghost.newId;
+  const template = fields ?? ctx.lineFields(lineId);
   // 一条链最深也就几层；防的是后端哪天给出一个绕成圈的形状，这里不跟着无限往下摆。
   const children = id === undefined || depth > 32 ? [] : ghostsAfter(ctx.shadowOf(lineId, id), null);
   const next = id === undefined || depth > 32 ? [] : ghostsAfter(ctx.shadowOf(lineId, parentId), id);
   return (
     <>
-      <OutlineGhost ghost={ghost} depth={depth} below={below} />
+      <OutlineGhost ghost={ghost} depth={depth} below={below} fields={template} />
       {id !== undefined && children.length > 0 && (
         <div role="group" data-ghost-group={id} className="relative" style={{ paddingLeft: INDENT }}>
           <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-[#cfe3d5]" style={{ left: 24.5 }} />
           {children.map((child, at) => (
-            <GhostBranch key={`in-${at}`} ghost={child} lineId={lineId} parentId={id} depth={depth + 1} />
+            <GhostBranch key={`in-${at}`} ghost={child} lineId={lineId} parentId={id} depth={depth + 1} fields={template} />
           ))}
         </div>
       )}
       {next.map((sibling, at) => (
-        <GhostBranch key={`next-${at}`} ghost={sibling} lineId={lineId} parentId={parentId} depth={depth} />
+        <GhostBranch key={`next-${at}`} ghost={sibling} lineId={lineId} parentId={parentId} depth={depth} fields={template} />
       ))}
     </>
   );
@@ -262,18 +286,39 @@ function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: s
   const ctx = useRowCtx();
   const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
   const nodes = ghostsAfter(ctx.shadowOf(ghost.newId, null), null);
+  /*
+    这条新线带的节点模板、作用描述（C2 B 步，`story_line.add` 的 `fields` / `description`）：模板和某个预设逐字一样就写预设名（「情绪折线」），
+    不一样写「自定义模板」+ 字段名；有作用描述也摆上（抬头底下一行，长了截断、悬停看全）。挂在它上面的那几行绿影照这份模板画字段小标签。
+  */
+  const template = ghost.line?.fields ?? [];
+  const templateName = templateTitle(template);
+  const description = ghost.line?.description ?? "";
   return (
     <section aria-label={ghost.title} data-ghost-line={ghost.newId} className="mb-8">
-      <LiveHit ghost={ghost.title} className={`mb-1.5 flex w-full items-center gap-2 rounded-lg border border-dashed ${tone} px-2 py-1.5 text-[#2f6b41]`}>
-        <span data-live-current={ghost.faint ? undefined : ""} className="flex min-w-0 flex-1 items-center gap-2">
+      <LiveHit ghost={ghost.title} className={`mb-1.5 flex w-full flex-col gap-0.5 rounded-lg border border-dashed ${tone} px-2 py-1.5 text-[#2f6b41]`}>
+        <span data-live-current={ghost.faint ? undefined : ""} className="flex w-full min-w-0 items-center gap-2">
           <span aria-hidden="true" className="h-5 w-[5px] shrink-0 rounded-full" style={{ backgroundColor: ghost.color }} />
           <span className="min-w-0 flex-1 truncate font-serif text-[19px]">{ghost.title}</span>
+          {templateName !== null && (
+            <span
+              data-ghost-line-template=""
+              title={templateFieldsWords(template) ?? undefined}
+              className="min-w-0 max-w-[45%] shrink truncate rounded bg-white/70 px-1.5 text-[11.5px] leading-[18px]"
+            >
+              {templateName === CUSTOM_TEMPLATE ? `${CUSTOM_TEMPLATE}：${template.map((field) => field.name).join("、")}` : templateName}
+            </span>
+          )}
           <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]">提议新增</span>
         </span>
+        {description !== "" && (
+          <span data-ghost-line-description="" title={description} className="w-full truncate pl-[13px] text-[12.5px] leading-5 opacity-85">
+            {description}
+          </span>
+        )}
       </LiveHit>
       <div data-outline-body={ghost.newId}>
         {nodes.map((node, at) => (
-          <GhostBranch key={`root-${at}`} ghost={node} lineId={ghost.newId} parentId={null} depth={0} />
+          <GhostBranch key={`root-${at}`} ghost={node} lineId={ghost.newId} parentId={null} depth={0} fields={template} />
         ))}
       </div>
     </section>
@@ -372,9 +417,16 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
   const time = ctx.show.time && !timeLive ? timeTag(ctx.work, node) : null;
   /** 它底下那几行跟着淡红：删的是这一行（连子树）、或它的上级。挪走不算——子树跟着它一起挪过去。 */
   const doomed = cascade || (mark?.of === "removed" && !mark.moved);
+  /*
+    改字段值（C2 B 步，`plan.node.fields` 的 `values`）：那一排字段小标签就在这一行上（线有模板才画），旧的划掉、新的绿画在小标签上——
+    这一行显示了这一处改动，不再说「改动」。
+  */
+  const fieldsChange = ctx.fieldsChange(node);
+  const fieldsLive = fieldsChange !== null && ctx.lineFields(node.lineId).length > 0;
   const shownDiff =
     titleDiff !== undefined ||
     timeLive ||
+    fieldsLive ||
     (valueMark !== undefined && ctx.show.summary) ||
     (refsChange !== null && ctx.show.refs);
   const label = move !== null ? undefined : liveMarkLabel(mark) ?? (mark?.of === "changed" && !shownDiff ? "改动" : undefined);
@@ -501,7 +553,7 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
             <NodeFieldTags
               fields={ctx.lineFields(node.lineId)}
               values={node.fieldValues}
-              change={ctx.fieldsChange(node)}
+              change={fieldsChange}
               className={`max-w-[40%] shrink-0 overflow-hidden pt-[3px] @max-[520px]/outline:max-w-full @max-[520px]/outline:basis-full @max-[520px]/outline:flex-wrap @max-[520px]/outline:pt-0 ${fade}`}
             />
             {label !== undefined && <LiveLabel text={label} />}
@@ -1396,8 +1448,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     valueMark: (id) => liveValueMarkOf(layers, id),
     refsChange: (node) => (layers.length === 0 ? null : liveRefsChange(work, node, layers)),
     lineFields: (lineId) => present.lines.find((line) => line.id === lineId)?.fields ?? [],
-    // live 里「改字段值」那一条的旧 / 新（C2 B 步）：判定层那一侧接上之前一律不画。
-    fieldsChange: () => null,
+    // live 里「改字段值」那一条的旧 / 新（C2 B 步，`plan.node.fields` 的 `values`）：小标签画旧的划掉、新的绿（`liveNodeFieldsChange`）。
+    fieldsChange: (node) => (layers.length === 0 ? null : liveNodeFieldsChange(layers, node.id)),
     moveOf: (id) => (layers.length === 0 ? null : liveMoveOf(layers, id)),
     descendantsOf: (id) => model.subtreeIds(present, id).size - 1,
     startDrag: (row, event) => startDrag(row, event),
@@ -1912,6 +1964,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                   <Fragment key={line.id}>
                     <section aria-label={line.title} className={grouped ? "mb-8" : ""}>
                       {lineHeader(line, grouped)}
+                      {/* live 里改这条线的作用描述 / 节点模板（C2 B 步，`story_line.settings`）：抬头底下说清改了什么。 */}
+                      <LineSettingsLive layers={layers} lineId={line.id} />
                       {!folded && <div data-outline-body={line.id}>{lineBody(line)}</div>}
                     </section>
                     {newLineSections(line.id)}

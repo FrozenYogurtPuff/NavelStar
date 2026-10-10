@@ -3,7 +3,13 @@ import type { ChangeItemView } from "./api/writes";
 import {
   applicationOf,
   assessUndo,
+  DELETED_FIELD,
+  FIELD_VALUES_TOUCHED,
   LINE_ADD_HAS_NODES,
+  LINE_SETTINGS_TOUCHED,
+  LINE_TEMPLATE_UNDO_DROPS,
+  NODE_FIELD_VALUES_HOMELESS,
+  nodeValuesDropped,
   ORDER_MEMBERS_CHANGED,
   parseApplication,
   VOLUME_ADD_HAS_CHAPTERS,
@@ -13,7 +19,20 @@ import {
   type TombstoneRead,
   type UndoWork,
 } from "./changeList";
-import type { Beat, CardCategory, Concept, Material, PlanNode, Relation, StoryLine, TimeNode, Volume, Work, WritingRule } from "./types";
+import type {
+  Beat,
+  CardCategory,
+  Concept,
+  FieldDef,
+  Material,
+  PlanNode,
+  Relation,
+  StoryLine,
+  TimeNode,
+  Volume,
+  Work,
+  WritingRule,
+} from "./types";
 import {
   beatOfRow,
   beatStructureNow,
@@ -2798,6 +2817,17 @@ describe("撤回 · 合并章 / 合并节拍（照后端 restore_chapter_merge /
  * 提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类的采纳记录与撤回（be 接口说明 §2）
  * ========================================================================== */
 
+/** 一个单选字段「阶段」（埋 / 兑现），故事线那几类的记录、撤回用（C2 B 步）。 */
+const STAGE: FieldDef = {
+  id: "f-stage",
+  name: "阶段",
+  type: "single",
+  options: [
+    { id: "o-bury", label: "埋" },
+    { id: "o-pay", label: "兑现" },
+  ],
+};
+
 const lineRow = (id: string, position: number, extra: Partial<StoryLine> = {}): StoryLine => ({
   id,
   position,
@@ -2853,9 +2883,20 @@ describe("提议卡 fe-newkinds · 采纳记录", () => {
     {
       name: "故事线删除",
       apply: { to: "storyLineRemove", id: "l2" },
-      before: work({ lines: lines(["l1", "l2"], { l2: { title: "北衙", color: "#aa3344" } }) }),
+      // C2 B 步起的新形状：连作用描述、节点模板一起记（撤回照原样建回来）。
+      before: work({
+        lines: lines(["l1", "l2"], { l2: { title: "北衙", color: "#aa3344", description: "旧案那一条", fields: [STAGE] } }),
+      }),
       after: work({ lines: lines(["l1"]) }),
-      recorded: { kind: "storyLineRemove", lineId: "l2", title: "北衙", color: "#aa3344", position: 1 },
+      recorded: {
+        kind: "storyLineRemove",
+        lineId: "l2",
+        title: "北衙",
+        color: "#aa3344",
+        position: 1,
+        description: "旧案那一条",
+        fields: [STAGE],
+      },
     },
     {
       name: "卷新增",
@@ -3135,6 +3176,305 @@ describe("对应正文那三类 · 采纳记录与撤回", () => {
       modified(refBook([REF_A, { ...NEW_REF, position: 1 }]));
       modified(afterRemoval(), null);
       modified(afterRemoval(), { ...stone(), targetId: "ref-a" });
+    });
+  });
+});
+
+/* ==========================================================================
+ * C2 B 步（作者 10-10）：故事线的作用描述 / 节点模板、计划节点的字段值——采纳记录与撤回
+ * ========================================================================== */
+
+/** 线 `l1` 的节点模板：单选「方向」、任意值「备注」、多选「标签」。 */
+const DIR: FieldDef = {
+  id: "f-dir",
+  name: "方向",
+  type: "single",
+  options: [
+    { id: "o-up", label: "↗ 上行" },
+    { id: "o-down", label: "↘ 下行" },
+    { id: "o-flat", label: "→ 平" },
+  ],
+};
+const NOTE: FieldDef = { id: "f-note", name: "备注", type: "text", options: [] };
+const TAGS: FieldDef = {
+  id: "f-tags",
+  name: "标签",
+  type: "multi",
+  options: [
+    { id: "o-a", label: "甲" },
+    { id: "o-b", label: "乙" },
+  ],
+};
+
+describe("改计划节点的字段值（plan.node.fields 的 values，C2 B 步）· 采纳记录与撤回", () => {
+  const lines = (fields: FieldDef[] = [DIR, NOTE, TAGS]) => [lineRow("l1", 0, { fields }), lineRow("l2", 1)];
+  const book = (values: PlanNode["fieldValues"], extra: Partial<UndoWork> = {}, node: Partial<PlanNode> = {}) =>
+    work({ lines: lines(), nodes: [plan("n1", null, 0, { fieldValues: values, ...node })], ...extra });
+  /** 这一笔：方向 ↗ 上行 → ↘ 下行、备注（原来没填）→「转折前夜」、标签（原来没填）→ 甲。 */
+  const APPLY: ChangeApply = {
+    to: "planNodeFields",
+    id: "n1",
+    patch: { values: { "f-dir": "o-down", "f-note": "转折前夜", "f-tags": ["o-a"] } },
+  };
+  const WAS = { "f-dir": "o-up" };
+  const WROTE = { "f-dir": "o-down", "f-note": "转折前夜", "f-tags": ["o-a"] };
+  const adoptedOne = (): ChangeItemView => adopt(APPLY, book(WAS), book(WROTE));
+
+  it("记录：before 同一组字段 id，有值记那个值、没填记那一类的空值（任意值 \"\"、多选 []）；after 原样是 payload；键集合逐字等于合同", () => {
+    const one = adoptedOne();
+    expect(one.application).toEqual({
+      kind: "planNodeFields",
+      planNodeId: "n1",
+      before: { values: { "f-dir": "o-up", "f-note": "", "f-tags": [] } },
+      after: { values: { "f-dir": "o-down", "f-note": "转折前夜", "f-tags": ["o-a"] } },
+    });
+    expect(Object.keys(one.application as object).sort()).toEqual([...applicationContract.kinds["planNodeFields"].fields].sort());
+    expect(parseApplication(one.application)).toEqual(one.application);
+    // 单选没填记 `null`。
+    const single = applicationOf({ ...APPLY, patch: { values: { "f-dir": "o-down" } } } as ChangeApply, book({}), book({}), NO_RECEIPT);
+    expect(single).toMatchObject({ before: { values: { "f-dir": null } } });
+  });
+
+  it("后端存不下的那几种，这一端也读不回来：两侧字段 id 不一样、values 空、值不是字段值的形状", () => {
+    const recorded = adoptedOne().application as Record<string, unknown>;
+    expect(parseApplication({ ...recorded, before: { values: { "f-dir": "o-up" } } })).toBeNull();
+    expect(parseApplication({ ...recorded, before: { values: {} }, after: { values: {} } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { values: { "f-dir": 1, "f-note": "", "f-tags": [] } } })).toBeNull();
+    expect(parseApplication({ ...recorded, before: { title: "x" } })).toBeNull();
+  });
+
+  it("撤回：那几格现在还是写进去的值 → 整条写回 before（空值就是清掉那一格）", () => {
+    expect(assessUndo(adoptedOne(), book(WROTE))).toEqual({
+      outcome: "revertible",
+      apply: { to: "planNodeFields", id: "n1", patch: { values: { "f-dir": "o-up", "f-note": "", "f-tags": [] } } },
+    });
+  });
+
+  it("撤回：有一格采纳之后又改过（改了值、清掉了）→ 整条不撤，一格都不动，点名是哪几格；动的是别的格不碍事", () => {
+    expect(assessUndo(adoptedOne(), book({ ...WROTE, "f-dir": "o-flat" }))).toEqual({
+      outcome: "modified",
+      why: FIELD_VALUES_TOUCHED(["方向"]),
+    });
+    expect(assessUndo(adoptedOne(), book({ "f-dir": "o-down" }))).toEqual({
+      outcome: "modified",
+      why: FIELD_VALUES_TOUCHED(["备注", "标签"]),
+    });
+    expect(assessUndo(adoptedOne(), book({ ...WROTE, "f-x": "别的线留下的" })).outcome).toBe("revertible");
+    expect(assessUndo(adoptedOne(), work({ lines: lines(), nodes: [] }))).toEqual({ outcome: "modified" });
+  });
+
+  it("撤回：写不回去（那一格不在节点现在那条线的模板里、要写回的选项被删了、节点挪到了没有那一格的线上）→ 撤不回、说为什么", () => {
+    // 「备注」在哪条线的模板里都没有了：不摆字段 id，说「已删掉的字段」。
+    expect(assessUndo(adoptedOne(), book(WROTE, { lines: lines([DIR, TAGS]) }))).toEqual({
+      outcome: "modified",
+      why: NODE_FIELD_VALUES_HOMELESS([DELETED_FIELD]),
+    });
+    // 「备注」挪到了 l2 的模板里（节点还在 l1）：叫得出名字，照样写不回去。
+    expect(
+      assessUndo(adoptedOne(), book(WROTE, { lines: [lineRow("l1", 0, { fields: [DIR, TAGS] }), lineRow("l2", 1, { fields: [NOTE] })] })),
+    ).toEqual({ outcome: "modified", why: NODE_FIELD_VALUES_HOMELESS(["备注"]) });
+    const pruned = { ...DIR, options: DIR.options.filter((option) => option.id !== "o-up") };
+    expect(assessUndo(adoptedOne(), book(WROTE, { lines: lines([pruned, NOTE, TAGS]) }))).toEqual({
+      outcome: "modified",
+      why: NODE_FIELD_VALUES_HOMELESS(["方向"]),
+    });
+    expect(assessUndo(adoptedOne(), book(WROTE, {}, { lineId: "l2" }))).toMatchObject({ outcome: "modified" });
+  });
+});
+
+describe("新添计划节点 / 新建关系带字段值（C2 B 步）· 撤回", () => {
+  it("新添计划节点带值：节点上的值还是提议里那几格才删；改过、另填过都撤不回（删节点连值一起删）", () => {
+    const adopted = item(
+      { kind: "planNodeAdd", planNodeId: "n9", lineId: "l1", parentId: null, afterId: null, title: "新节点", body: "" },
+      { kind: "plan.node.add", payload: { id: "n9", title: "新节点", body: "", values: { "f-dir": "o-down", "f-note": "" } } },
+    );
+    const node = (fieldValues: PlanNode["fieldValues"]) => plan("n9", null, 0, { title: "新节点", fieldValues });
+    expect(assessUndo(adopted, work({ nodes: [node({ "f-dir": "o-down" })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "planNodeRemove", id: "n9" },
+    });
+    const touchedOnes: PlanNode["fieldValues"][] = [{ "f-dir": "o-up" }, { "f-dir": "o-down", "f-note": "后来写的" }, {}];
+    for (const touched of touchedOnes) {
+      expect([touched, assessUndo(adopted, work({ nodes: [node(touched)] })).outcome]).toEqual([touched, "modified"]);
+    }
+    // 不带值的老样子：节点上冒出一格值，也是作者后来填的。
+    const plain = item(
+      { kind: "planNodeAdd", planNodeId: "n9", lineId: "l1", parentId: null, afterId: null, title: "新节点", body: "" },
+      { kind: "plan.node.add", payload: { id: "n9", title: "新节点", body: "" } },
+    );
+    expect(assessUndo(plain, work({ nodes: [node({ "f-dir": "o-up" })] })).outcome).toBe("modified");
+    expect(assessUndo(plain, work({ nodes: [node({})] })).outcome).toBe("revertible");
+  });
+
+  it("新建关系带值：最初那一份还是提议里那几格才删；改过、在某一刻另写过都撤不回", () => {
+    const adopted = item(
+      { kind: "relationAdd", relationId: "rel9", aId: "k1", bId: "k2", type: "人物关系", value: "", directed: false, description: "" },
+      { kind: "relation.add", payload: { id: "rel9", values: { "f-trust": "o-lo" } } },
+    );
+    const card = (fieldValues: Relation["fieldValues"]) => relation("rel9", { type: "人物关系", value: "", fieldValues });
+    expect(assessUndo(adopted, work({ relations: [card({ "f-trust": { "": "o-lo" } })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "relationRemove", id: "rel9" },
+    });
+    expect(assessUndo(adopted, work({ relations: [card({ "f-trust": { "": "o-hi" } })] })).outcome).toBe("modified");
+    expect(assessUndo(adopted, work({ relations: [card({ "f-trust": { "": "o-lo", t1: "o-hi" } })] })).outcome).toBe("modified");
+  });
+});
+
+describe("故事线新增 / 删除带作用描述和节点模板（C2 B 步）· 撤回", () => {
+  it("故事线新增：线上的描述、模板还是提议里那一份才删；改过（或老提议的线后来设了模板）就撤不回", () => {
+    const added = item(
+      { kind: "storyLineAdd", lineId: "l9", afterId: "l1", title: "南市", color: "#d9822b" },
+      { kind: "story_line.add", payload: { id: "l9", title: "南市", color: "#d9822b", description: "火案那一条", fields: [STAGE] } },
+    );
+    const now = (extra: Partial<StoryLine>) =>
+      work({ lines: [lineRow("l1", 0), lineRow("l9", 1, { title: "南市", color: "#d9822b", ...extra })] });
+    expect(assessUndo(added, now({ description: "火案那一条", fields: [STAGE] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "storyLineRemove", id: "l9" },
+    });
+    expect(assessUndo(added, now({ description: "作者改过", fields: [STAGE] })).outcome).toBe("modified");
+    expect(assessUndo(added, now({ description: "火案那一条", fields: [] })).outcome).toBe("modified");
+    const old = item({ kind: "storyLineAdd", lineId: "l9", afterId: "l1", title: "南市", color: "#d9822b" }, { kind: "story_line.add", payload: { id: "l9" } });
+    expect(assessUndo(old, now({ fields: [STAGE] })).outcome).toBe("modified");
+    expect(assessUndo(old, now({})).outcome).toBe("revertible");
+  });
+
+  it("故事线删除（新形状）：照原样建回来，连作用描述、节点模板；老形状照旧认、照旧能撤；只有一格的读不回来", () => {
+    const removed = item({
+      kind: "storyLineRemove",
+      lineId: "l2",
+      title: "北衙",
+      color: "#aa3344",
+      position: 1,
+      description: "旧案那一条",
+      fields: [STAGE],
+    });
+    expect(assessUndo(removed, work({ lines: [lineRow("l1", 0)] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "storyLineRestore", id: "l2", position: 1, title: "北衙", color: "#aa3344", description: "旧案那一条", fields: [STAGE] },
+    });
+    const legacy = { kind: "storyLineRemove", lineId: "l2", title: "北衙", color: "#aa3344", position: 1 };
+    expect(parseApplication(legacy)).toEqual(legacy);
+    expect(parseApplication({ ...legacy, description: "只有这一格" })).toBeNull();
+    expect(parseApplication({ ...legacy, description: "", fields: "情绪折线" })).toBeNull();
+    expect(Object.keys(legacy).sort()).toEqual([...(applicationContract.kinds["storyLineRemove"].legacyFields ?? [])].sort());
+  });
+});
+
+describe("改故事线的设置（story_line.settings，C2 B 步）· 采纳记录与撤回", () => {
+  /** 新模板：「阶段」去掉「兑现」那个选项，「备注」删掉，新加任意值「心情」。 */
+  const STAGE_BURY_ONLY: FieldDef = { ...STAGE, options: STAGE.options.filter((option) => option.id === "o-bury") };
+  const MOOD: FieldDef = { id: "f-mood", name: "心情", type: "text", options: [] };
+  const OLD = [STAGE, NOTE];
+  const NEW = [STAGE_BURY_ONLY, MOOD];
+  const APPLY: ChangeApply = { to: "storyLineSettings", id: "l1", fields: NEW };
+  /** 采纳之前：n1 阶段「兑现」、备注「x」；n2 阶段「埋」（不受影响）；n3 挪到了 l2 上、还留着 l1 的备注「y」（值按字段 id 存，一起清）。 */
+  const BEFORE_NODES = [
+    plan("n1", null, 0, { fieldValues: { "f-stage": "o-pay", "f-note": "x" } }),
+    plan("n2", null, 1, { fieldValues: { "f-stage": "o-bury" } }),
+    plan("n3", null, 0, { lineId: "l2", fieldValues: { "f-note": "y", "f-other": "z" } }),
+  ];
+  const AFTER_NODES = [
+    plan("n1", null, 0, { fieldValues: {} }),
+    plan("n2", null, 1, { fieldValues: { "f-stage": "o-bury" } }),
+    plan("n3", null, 0, { lineId: "l2", fieldValues: { "f-other": "z" } }),
+  ];
+  const book = (fields: FieldDef[], nodes: PlanNode[], extra: Partial<StoryLine> = {}) =>
+    work({ lines: [lineRow("l1", 0, { fields, ...extra }), lineRow("l2", 1)], nodes });
+  const adoptedOne = (): ChangeItemView => adopt(APPLY, book(OLD, BEFORE_NODES), book(NEW, AFTER_NODES));
+
+  it("换模板的记录：before 是按下采纳那一刻的模板，after 原样是 payload，droppedValues 记被清掉 / 被改掉的那几格原来的值（全书节点都算）", () => {
+    const one = adoptedOne();
+    expect(one.application).toEqual({
+      kind: "storyLineSettings",
+      lineId: "l1",
+      before: { fields: OLD },
+      after: { fields: NEW },
+      droppedValues: { n1: { "f-stage": "o-pay", "f-note": "x" }, n3: { "f-note": "y" } },
+    });
+    expect(Object.keys(one.application as object).sort()).toEqual([...applicationContract.kinds["storyLineSettings"].fields].sort());
+    expect(parseApplication(one.application)).toEqual(one.application);
+  });
+
+  it("改描述的记录：只有描述那一格，droppedValues 是 {}", () => {
+    const one = adopt(
+      { to: "storyLineSettings", id: "l1", description: "新的作用" },
+      book(OLD, BEFORE_NODES, { description: "旧的作用" }),
+      book(OLD, BEFORE_NODES, { description: "新的作用" }),
+    );
+    expect(one.application).toEqual({
+      kind: "storyLineSettings",
+      lineId: "l1",
+      before: { description: "旧的作用" },
+      after: { description: "新的作用" },
+      droppedValues: {},
+    });
+  });
+
+  it("nodeValuesDropped：多选去掉一项也算那一格变了，记原来那一整格；没变的格不记", () => {
+    const tagsLess = { ...TAGS, options: TAGS.options.filter((option) => option.id === "o-a") };
+    expect(
+      nodeValuesDropped([{ id: "n1", fieldValues: { "f-tags": ["o-a", "o-b"], "f-dir": "o-up" } }], [TAGS, DIR], [tagsLess, DIR]),
+    ).toEqual({ n1: { "f-tags": ["o-a", "o-b"] } });
+    expect(nodeValuesDropped([{ id: "n1", fieldValues: { "f-dir": "o-up" } }], [DIR], [DIR])).toEqual({});
+  });
+
+  it("后端存不下的那几种，这一端也读不回来", () => {
+    const recorded = adoptedOne().application as Record<string, unknown>;
+    expect(parseApplication({ ...recorded, before: { description: "" } })).toBeNull();
+    expect(parseApplication({ ...recorded, before: {}, after: {} })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { fields: "情绪折线" } })).toBeNull();
+    expect(parseApplication({ ...recorded, droppedValues: { n1: {} } })).toBeNull();
+    // 只改描述却清掉了值：不可能的记录。
+    expect(
+      parseApplication({ ...recorded, before: { description: "" }, after: { description: "x" }, droppedValues: { n1: { "f-note": "x" } } }),
+    ).toBeNull();
+  });
+
+  it("撤回模板：模板还是 after → 写回 before，再把清掉的那几格写回去（节点还在、还在这条线上、那一格还是采纳留下的样子）", () => {
+    expect(assessUndo(adoptedOne(), book(NEW, AFTER_NODES))).toEqual({
+      outcome: "revertible",
+      apply: { to: "storyLineSettingsRestore", id: "l1", fields: OLD, restore: { n1: { "f-stage": "o-pay", "f-note": "x" } } },
+    });
+    // 作者后来自己给 n1 的阶段选了「埋」：那一格是作者的值，不碰；备注那一格照旧写回去。
+    const refilled = [plan("n1", null, 0, { fieldValues: { "f-stage": "o-bury" } }), ...AFTER_NODES.slice(1)];
+    expect(assessUndo(adoptedOne(), book(NEW, refilled))).toMatchObject({
+      outcome: "revertible",
+      apply: { restore: { n1: { "f-note": "x" } } },
+    });
+    // n1 删了：没有可写回的。
+    expect(assessUndo(adoptedOne(), book(NEW, AFTER_NODES.slice(1)))).toMatchObject({ outcome: "revertible", apply: { restore: {} } });
+  });
+
+  it("撤回模板撤不回：模板采纳之后又改过；撤回会去掉的那一格（after 新加的字段）现在有值——不悄悄丢值，说清哪几格", () => {
+    expect(assessUndo(adoptedOne(), book([STAGE_BURY_ONLY], AFTER_NODES))).toEqual({
+      outcome: "modified",
+      why: LINE_SETTINGS_TOUCHED(["节点模板"]),
+    });
+    const filled = [plan("n1", null, 0, { fieldValues: { "f-mood": "紧张" } }), ...AFTER_NODES.slice(1)];
+    expect(assessUndo(adoptedOne(), book(NEW, filled))).toEqual({
+      outcome: "modified",
+      why: LINE_TEMPLATE_UNDO_DROPS(["心情"]),
+    });
+    expect(assessUndo(adoptedOne(), work({ lines: [lineRow("l2", 0)] }))).toEqual({ outcome: "modified" });
+  });
+
+  it("撤回描述：还是 after → 写回 before；改过 → 撤不回、说是作用描述", () => {
+    const one = item({
+      kind: "storyLineSettings",
+      lineId: "l1",
+      before: { description: "旧的作用" },
+      after: { description: "新的作用" },
+      droppedValues: {},
+    });
+    expect(assessUndo(one, book(OLD, [], { description: "新的作用" }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "storyLineSettingsRestore", id: "l1", description: "旧的作用", restore: {} },
+    });
+    expect(assessUndo(one, book(OLD, [], { description: "作者又改了" }))).toEqual({
+      outcome: "modified",
+      why: LINE_SETTINGS_TOUCHED(["作用描述"]),
     });
   });
 });

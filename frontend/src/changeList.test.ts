@@ -13,12 +13,15 @@ import {
   SB_TEXT,
   splitBook,
 } from "./structureSplit.testkit";
-import type { CardCategory, FieldValue, Work } from "./types";
+import { FIELD_TEMPLATE_PRESETS, mintPreset } from "./fieldTemplates";
+import type { CardCategory, FieldDef, FieldValue, Work } from "./types";
 import { fieldLiveKey } from "./variants/CardFieldValues";
 import {
   applyAtOccurrence,
   assess,
   cardFieldKey,
+  CUSTOM_TEMPLATE,
+  templateTitle,
   proposalsInCardOrder,
   beatAddShownAfter,
   BEAT_MOVE_PINNED,
@@ -3306,6 +3309,386 @@ describe("新建设定卡带字段值（card.add 的 values，C2）", () => {
   });
 });
 
+/* ==========================================================================
+ * C2 B 步（作者 10-10）：故事线的作用描述 / 节点模板、计划节点的字段值
+ * ========================================================================== */
+
+/** 「情绪折线」预设照样铸的一份（字段 id、选项 id 读得懂；名字、类型、选项文字和预设逐字一样）。 */
+const LINE_DIR: FieldDef = {
+  id: "f-dir",
+  name: "方向",
+  type: "single",
+  options: [
+    { id: "o-up", label: "↗ 上行" },
+    { id: "o-down", label: "↘ 下行" },
+    { id: "o-flat", label: "→ 平" },
+  ],
+};
+const ROLE_LABELS = ["铺垫", "悬念", "冲突", "转折", "爽点", "反应", "收获", "余韵", "日常", "过渡", "钩子"];
+const LINE_ROLE: FieldDef = {
+  id: "f-role",
+  name: "作用",
+  type: "single",
+  options: ROLE_LABELS.map((label, at) => ({ id: `o-role-${at}`, label })),
+};
+const EMOTION: FieldDef[] = [LINE_DIR, LINE_ROLE];
+
+/**
+ * 计划树那一本（`treeWork`），`l1` 套着「情绪折线」、`l2` 没有模板；节点上的值按 `values` 喂（缺省：`n2`「青绫私信」方向 ↗ 上行）。
+ */
+function fieldTreeWork(
+  values: Record<string, Record<string, FieldValue>> = { n2: { "f-dir": "o-up" } },
+  overrides: Partial<WorkText> = {},
+): WorkText {
+  const nodeOf = planTree(NODES);
+  return treeWork({
+    storyLine: (id) => {
+      const line = lineNow(LINES, id);
+      return line === undefined ? undefined : { ...line, description: "", fields: id === "l1" ? EMOTION : [] };
+    },
+    planNode: (id) => {
+      const node = nodeOf(id);
+      return node === undefined ? undefined : { ...node, fieldValues: values[id] ?? {} };
+    },
+    ...overrides,
+  });
+}
+
+/** 改 `n2` 的两格字段值：作用 → 铺垫、方向 ↗ 上行 → ↘ 下行（**模型给的先后是作用在前**，卡上照模板先后，方向在前）。 */
+function planValuesItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return planFieldsItem({
+    id: "pv1",
+    variantGroup: "g-pv1",
+    payload: { values: { "f-role": "o-role-0", "f-dir": "o-down" } },
+    base: { exists: true, title: "青绫私信", timePointId: null, values: { "f-dir": "o-up" } },
+    ...overrides,
+  });
+}
+
+describe("改计划节点的字段值（plan.node.fields 的 values，C2 B 步）· 判定", () => {
+  it("ready：一格一行、照模板先后；键同设定卡那几格 `field:<字段 id>`，标签是字段名、值是选项文字；采纳照 payload 原样写", () => {
+    const verdict = assess(planValuesItem(), fieldTreeWork());
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.before).toEqual({
+      "field:f-dir": { label: "方向", value: "↗ 上行" },
+      "field:f-role": { label: "作用", value: null },
+    });
+    expect(verdict.detail.after).toEqual({
+      "field:f-dir": { label: "方向", value: "↘ 下行" },
+      "field:f-role": { label: "作用", value: "铺垫" },
+    });
+    expect(Object.keys(verdict.detail.after)).toEqual(["field:f-dir", "field:f-role"]);
+    expect(verdict.apply).toEqual({ to: "planNodeFields", id: "n2", patch: { values: { "f-role": "o-role-0", "f-dir": "o-down" } } });
+    expect(cardTitle(planValuesItem(), fieldTreeWork())).toBe("计划节点修改：青绫私信");
+  });
+
+  it("落不下去 → 目标已经找不到：选项外的值、那一格不在节点那条线的模板里、线没有模板、节点不在、提议那一刻就不在", () => {
+    // 两侧一起断：好好的那一条是 ready，下面每一刀各自把它打成 missing。「选项外的值」那一刀守的是前端判定层也认值在不在模板里。
+    expect(assess(planValuesItem(), fieldTreeWork()).outcome).toBe("ready");
+    const n9 = planValuesItem({ target: { id: "n9" }, base: { exists: true, title: "北衙抄档旧事", timePointId: null, values: {} } });
+    const cuts: [string, ChangeItemView, WorkText][] = [
+      ["选项外的值", planValuesItem({ payload: { values: { "f-dir": "o-nope" } } }), fieldTreeWork()],
+      ["多选的值给单选", planValuesItem({ payload: { values: { "f-dir": ["o-up"] } } }), fieldTreeWork()],
+      ["不在模板里的一格", planValuesItem({ payload: { values: { "f-other": "x" } } }), fieldTreeWork()],
+      ["节点那条线没有模板", n9, fieldTreeWork()],
+      ["线上没有 fields 这一格", planValuesItem(), fieldTreeWork(undefined, { storyLine: (id) => lineNow(LINES, id) })],
+      ["节点不在", planValuesItem(), fieldTreeWork(undefined, { planNode: () => undefined })],
+      ["提议那一刻就不在", planValuesItem({ base: { exists: false } }), fieldTreeWork()],
+    ];
+    for (const [why, one, book] of cuts) expect([why, assess(one, book).outcome]).toEqual([why, "missing"]);
+    // 找不到那一档只摆本来想改成什么（照模板翻名字）。
+    const gone = assess(planValuesItem(), fieldTreeWork(undefined, { planNode: () => undefined }));
+    if (gone.outcome !== "missing" || gone.detail.of !== "structural") throw new Error("应该是几格字段的 missing");
+    expect(Object.keys(gone.detail.after)).toEqual(["field:f-role", "field:f-dir"]);
+  });
+
+  it("只比要改的那几格：那一格提议之后变过 → 已经变过 · 那一格（照给采纳）；变的是别的格 → 照样 ready；空值之间不分", () => {
+    expect(assess(planValuesItem(), fieldTreeWork({ n2: { "f-dir": "o-flat" } }))).toMatchObject({
+      outcome: "drifted",
+      changedField: "方向",
+      apply: { to: "planNodeFields", id: "n2" },
+    });
+    expect(assess(planValuesItem(), fieldTreeWork({ n2: { "f-dir": "o-up", "f-x": "别的线留下的" } })).outcome).toBe("ready");
+    const fromBlank = planValuesItem({ payload: { values: { "f-role": "o-role-3" } }, base: { exists: true, title: "青绫私信", timePointId: null, values: {} } });
+    expect(assess(fromBlank, fieldTreeWork({ n2: { "f-role": null } })).outcome).toBe("ready");
+  });
+
+  it("清掉一格（空值）：「后」是没有值；几格都已经是要写的值了就全摆", () => {
+    const clear = assess(planValuesItem({ payload: { values: { "f-dir": null } } }), fieldTreeWork());
+    if (clear.outcome !== "ready" || clear.detail.of !== "structural") throw new Error(`应该是 ready：${clear.outcome}`);
+    expect(clear.detail.after).toEqual({ "field:f-dir": { label: "方向", value: null } });
+    const done = assess(planValuesItem(), fieldTreeWork({ n2: { "f-dir": "o-down", "f-role": "o-role-0" } }));
+    if (done.outcome !== "drifted" || done.detail.of !== "structural") throw new Error(`应该是 drifted：${done.outcome}`);
+    expect(Object.keys(done.detail.after)).toEqual(["field:f-dir", "field:f-role"]);
+  });
+
+  it("形状不对的一律「我暂时不认识」：values 空 / 不是表 / 值不是字段值的形状；标题、时间那两格照旧", () => {
+    for (const values of [{}, "铺垫", { "f-dir": 1 }, { "f-dir": ["o-up", 2] }]) {
+      expect([values, assess(planValuesItem({ payload: { values } }), fieldTreeWork()).outcome]).toEqual([values, "unrecognised"]);
+    }
+    // 老的那两格没被这一格带坏。
+    expect(assess(planFieldsItem(), treeWork()).outcome).toBe("ready");
+  });
+
+  it("已采纳的画它自己记下的前后两版（采纳记录），名字、选项文字照节点那条线现在的模板翻", () => {
+    const shown = settledShow(
+      planValuesItem({
+        status: "adopted",
+        application: {
+          kind: "planNodeFields",
+          planNodeId: "n2",
+          before: { values: { "f-dir": "o-up", "f-role": null } },
+          after: { values: { "f-dir": "o-down", "f-role": "o-role-0" } },
+        },
+      }),
+      fieldTreeWork({ n2: { "f-dir": "o-down", "f-role": "o-role-0" } }),
+    );
+    expect(shown).toEqual({
+      of: "detail",
+      detail: {
+        of: "structural",
+        before: { "field:f-dir": { label: "方向", value: "↗ 上行" }, "field:f-role": { label: "作用", value: null } },
+        after: { "field:f-dir": { label: "方向", value: "↘ 下行" }, "field:f-role": { label: "作用", value: "铺垫" } },
+      },
+    });
+  });
+});
+
+describe("新添计划节点 / 新建关系带字段值（plan.node.add、relation.add 的 values，C2 B 步）", () => {
+  const withNodeValues = (values: unknown, target: Record<string, unknown> = { line_id: "l1", parent_id: null, after_id: "n1" }) =>
+    planAddItem({ target, payload: { ...planAddItem().payload, values } });
+
+  it("新添节点带字段值：原来那几行后面一格一行（照模板先后），采纳那一笔原样带上 `values`；不带的老样子一格不多", () => {
+    const verdict = assess(withNodeValues({ "f-role": "o-role-3", "f-dir": "o-down" }), fieldTreeWork());
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.after["field:f-dir"]).toEqual({ label: "方向", value: "↘ 下行" });
+    expect(verdict.detail.after["field:f-role"]).toEqual({ label: "作用", value: "转折" });
+    expect(Object.keys(verdict.detail.after).slice(-2)).toEqual(["field:f-dir", "field:f-role"]);
+    expect(verdict.apply).toMatchObject({ to: "planNodeAdd", id: MINTED, values: { "f-role": "o-role-3", "f-dir": "o-down" } });
+    const plain = assess(planAddItem(), fieldTreeWork());
+    if (plain.outcome !== "ready") throw new Error(`应该是 ready：${plain.outcome}`);
+    expect("values" in plain.apply).toBe(false);
+    expect(Object.keys(plain.detail.of === "structural" ? plain.detail.after : {}).some((key) => key.startsWith("field:"))).toBe(false);
+  });
+
+  it("值不合它要落进的那条线的模板 → 目标已经找不到；values 形状不对 → 我暂时不认识", () => {
+    expect(assess(withNodeValues({ "f-dir": "o-up" }), fieldTreeWork()).outcome).toBe("ready");
+    expect(assess(withNodeValues({ "f-dir": "o-nope" }), fieldTreeWork()).outcome).toBe("missing");
+    // l2 没有模板：同一格落到 l2 上就落不下去。
+    expect(assess(withNodeValues({ "f-dir": "o-up" }, { line_id: "l2", parent_id: null, after_id: null }), fieldTreeWork()).outcome).toBe("missing");
+    expect(assess(withNodeValues({}), fieldTreeWork()).outcome).toBe("unrecognised");
+    expect(assess(withNodeValues({ "f-dir": 3 }), fieldTreeWork()).outcome).toBe("unrecognised");
+  });
+
+  it("新建关系带字段值：按关系那个分类的模板认，卡上一格一行；采纳原样带上 `values`；选项外的值落不下去", () => {
+    const book = treeWork({ cardCategories: FIELD_CATEGORIES });
+    const withRelationValues = (values: unknown) =>
+      relationAddItem({ payload: { ...relationAddItem().payload, values } });
+    const verdict = assess(withRelationValues({ "f-trust": "o-lo" }), book);
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.after["field:f-trust"]).toEqual({ label: "信任", value: "低" });
+    expect(verdict.apply).toMatchObject({ to: "relationAdd", id: MINTED, values: { "f-trust": "o-lo" } });
+    expect(assess(withRelationValues({ "f-trust": "o-nope" }), book).outcome).toBe("missing");
+    expect(assess(withRelationValues({ "f-side": "o-good" }), book).outcome).toBe("missing");
+    expect(assess(withRelationValues({}), book).outcome).toBe("unrecognised");
+    const plain = assess(relationAddItem(), book);
+    expect(plain.outcome === "ready" && "values" in plain.apply).toBe(false);
+  });
+});
+
+/** 给 `l2` 套「情绪折线」（`set_template`），提议那一刻 `l2` 没有描述、没有模板。 */
+function lineSettingsItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "sls1",
+    variantGroup: "g-sls1",
+    kind: "story_line.settings",
+    target: { id: "l2" },
+    payload: { fields: EMOTION },
+    base: { exists: true, title: "北衙旧案", description: "", fields: [] },
+    ...overrides,
+  });
+}
+
+/** `lineWork` 那两根线，`l2` 现在的描述 / 模板照给的写。 */
+function settingsWork(l2: { description?: string; fields?: FieldDef[] } = {}): WorkText {
+  const base = lineWork();
+  return lineWork({}, {
+    storyLine: (id) => {
+      const line = base.storyLine(id);
+      return line === undefined ? undefined : id === "l2" ? { ...line, description: "", fields: [], ...l2 } : line;
+    },
+  });
+}
+
+const EMOTION_WORDS =
+  "方向（单选：↗ 上行、↘ 下行、→ 平）；作用（单选：铺垫、悬念、冲突、转折、爽点、反应、收获、余韵、日常、过渡、钩子）";
+
+describe("改故事线的设置（story_line.settings，第 47 类）· 判定", () => {
+  it("换模板 ready：卡上「节点模板」旧 → 新（预设名）、「字段」旧 → 新；采纳照 payload 原样写；类名、标题、两个 badge", () => {
+    const verdict = assess(lineSettingsItem(), settingsWork());
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.before).toEqual({
+      template: { label: "节点模板", value: null },
+      templateFields: { label: "字段", value: null },
+    });
+    expect(verdict.detail.after).toEqual({
+      template: { label: "节点模板", value: "情绪折线" },
+      templateFields: { label: "字段", value: EMOTION_WORDS },
+    });
+    expect(verdict.apply).toEqual({ to: "storyLineSettings", id: "l2", fields: EMOTION });
+    expect(cardTitle(lineSettingsItem(), settingsWork())).toBe("故事线设置修改：北衙旧案");
+    expect(kindBadges("story_line.settings")).toEqual({ family: "storyline", act: "edit" });
+  });
+
+  it("改作用描述 ready：旧 → 新，只摆这一样；清空是「后」没有值", () => {
+    const describeItem = lineSettingsItem({ payload: { description: "期待账：记每个期待的埋和兑现" } });
+    const verdict = assess(describeItem, settingsWork());
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.before).toEqual({ description: { label: "作用描述", value: null } });
+    expect(verdict.detail.after).toEqual({ description: { label: "作用描述", value: "期待账：记每个期待的埋和兑现" } });
+    expect(verdict.apply).toEqual({ to: "storyLineSettings", id: "l2", description: "期待账：记每个期待的埋和兑现" });
+    const clear = assess(
+      lineSettingsItem({ payload: { description: "" }, base: { exists: true, title: "北衙旧案", description: "旧的", fields: [] } }),
+      settingsWork({ description: "旧的" }),
+    );
+    expect(clear).toMatchObject({ outcome: "ready", detail: { after: { description: { value: null } } } });
+  });
+
+  it("模板和哪个预设都不逐字一样：写「自定义模板」；只换了一格的字段表只摆「字段」那一行", () => {
+    const custom = EMOTION.map((field) => (field.id === "f-dir" ? { ...field, name: "走向" } : field));
+    const verdict = assess(
+      lineSettingsItem({ payload: { fields: custom }, base: { exists: true, title: "北衙旧案", description: "", fields: EMOTION } }),
+      settingsWork({ fields: EMOTION }),
+    );
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.after.template).toEqual({ label: "节点模板", value: "自定义模板" });
+    expect(verdict.detail.before.template).toEqual({ label: "节点模板", value: "情绪折线" });
+    expect(templateTitle(custom)).toBe(CUSTOM_TEMPLATE);
+    expect(templateTitle(EMOTION)).toBe("情绪折线");
+    expect(templateTitle([])).toBeNull();
+    // 期待账那一份：名字、类型、选项文字照预设，id 随便。
+    expect(templateTitle(mintPreset(FIELD_TEMPLATE_PRESETS[1], (() => { let n = 0; return () => `x${(n += 1)}`; })()))).toBe("期待账");
+  });
+
+  it("换模板会清掉值：最后一行「采纳后 会清掉 N 个节点上的值：……」，数是提议那一刻算好的（base.impact）", () => {
+    const impact = {
+      nodes: 3,
+      fields: [{ id: "f-dir", name: "方向", nodes: 3 }],
+      options: [{ fieldId: "f-role", fieldName: "作用", optionId: "o-role-4", label: "爽点", nodes: 1 }],
+    };
+    const verdict = assess(
+      lineSettingsItem({ payload: { fields: [LINE_ROLE] }, base: { exists: true, title: "北衙旧案", description: "", fields: EMOTION, impact } }),
+      settingsWork({ fields: EMOTION }),
+    );
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.after.impact).toEqual({ label: "采纳后", value: "会清掉 3 个节点上的值：「方向」3 个节点、「作用」的选项「爽点」1 个节点" });
+    expect(Object.keys(verdict.detail.after).at(-1)).toBe("impact");
+    // 不清掉值（影响数是 0、或者改的是描述）就没有这一行。
+    const none = assess(lineSettingsItem({ base: { exists: true, title: "北衙旧案", description: "", fields: [], impact: { nodes: 0, fields: [], options: [] } } }), settingsWork());
+    expect(none.outcome === "ready" && none.detail.of === "structural" && "impact" in none.detail.after).toBe(false);
+  });
+
+  it("只比要改的那一样：模板提议之后变过 → 已经变过 · 节点模板；描述变过而改的是模板 → 照样 ready", () => {
+    expect(assess(lineSettingsItem(), settingsWork({ fields: [LINE_DIR] }))).toMatchObject({ outcome: "drifted", changedField: "节点模板" });
+    expect(assess(lineSettingsItem(), settingsWork({ description: "作者后来写的" })).outcome).toBe("ready");
+    const describeItem = lineSettingsItem({ payload: { description: "新的" } });
+    expect(assess(describeItem, settingsWork({ description: "作者后来写的" }))).toMatchObject({ outcome: "drifted", changedField: "作用描述" });
+    expect(assess(describeItem, settingsWork({ fields: [LINE_DIR] })).outcome).toBe("ready");
+  });
+
+  it("落不下去 → 目标已经找不到：线不在、提议那一刻就不在、新模板里有一格同 id 换了类型", () => {
+    expect(assess(lineSettingsItem({ target: { id: "l9" } }), settingsWork()).outcome).toBe("missing");
+    expect(assess(lineSettingsItem({ base: { exists: false } }), settingsWork()).outcome).toBe("missing");
+    const retyped = [{ ...LINE_DIR, type: "text" as const, options: [] }];
+    expect(
+      assess(lineSettingsItem({ payload: { fields: retyped }, base: { exists: true, title: "北衙旧案", description: "", fields: [LINE_DIR] } }), settingsWork({ fields: [LINE_DIR] }))
+        .outcome,
+    ).toBe("missing");
+  });
+
+  it("形状不对的一律「我暂时不认识」：两样都没有、多了别的键、描述不是字、模板不是一份合规矩的字段表", () => {
+    const bad: unknown[] = [
+      {},
+      { title: "x" },
+      { description: 1 },
+      { fields: "情绪折线" },
+      { fields: [{ id: "f", name: "  ", type: "single", options: [] }] },
+      { fields: [{ id: "f", name: "方向", type: "text", options: [{ id: "o", label: "x" }] }] },
+      { fields: [{ ...LINE_DIR }, { ...LINE_ROLE, name: "方向" }] },
+      { fields: [{ ...LINE_DIR, type: "rating" }] },
+    ];
+    for (const payload of bad) {
+      expect([payload, assess(lineSettingsItem({ payload: payload as Record<string, unknown> }), settingsWork()).outcome]).toEqual([payload, "unrecognised"]);
+    }
+  });
+
+  it("已采纳的画记录里那一份前后；采纳时清掉过值，说一句清掉了几个节点上的", () => {
+    const shown = settledShow(
+      lineSettingsItem({
+        status: "adopted",
+        application: {
+          kind: "storyLineSettings",
+          lineId: "l2",
+          before: { fields: [] },
+          after: { fields: EMOTION },
+          droppedValues: { n9: { "f-old": "x" } },
+        },
+      }),
+      settingsWork({ fields: EMOTION }),
+    );
+    expect(shown).toEqual({
+      of: "detail",
+      detail: {
+        of: "structural",
+        before: { template: { label: "节点模板", value: null }, templateFields: { label: "字段", value: null } },
+        after: {
+          template: { label: "节点模板", value: "情绪折线" },
+          templateFields: { label: "字段", value: EMOTION_WORDS },
+          impact: { label: "采纳时", value: "清掉了 1 个节点上的值" },
+        },
+      },
+    });
+  });
+});
+
+describe("新添故事线带作用描述和节点模板（story_line.add 的 description / fields，C2 B 步）", () => {
+  it("带了：原来那几行后面摆「作用描述」「节点模板」「字段」；采纳那一笔原样带上；空的不摆", () => {
+    const verdict = assess(
+      addLineItem({ payload: { id: "l9", title: "南市火案", color: "#d9822b", description: "记南市火案的线索", fields: EMOTION } }),
+      lineWork(),
+    );
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.after).toMatchObject({
+      description: { label: "作用描述", value: "记南市火案的线索" },
+      template: { label: "节点模板", value: "情绪折线" },
+      templateFields: { label: "字段", value: EMOTION_WORDS },
+    });
+    expect(verdict.apply).toEqual({
+      to: "storyLineAdd",
+      id: "l9",
+      afterId: "l1",
+      title: "南市火案",
+      color: "#d9822b",
+      description: "记南市火案的线索",
+      fields: EMOTION,
+    });
+    const blank = assess(addLineItem({ payload: { id: "l9", title: "南市火案", color: "#d9822b", description: "", fields: [] } }), lineWork());
+    if (blank.outcome !== "ready" || blank.detail.of !== "structural") throw new Error(`应该是 ready：${blank.outcome}`);
+    expect(Object.keys(blank.detail.after)).toEqual(["title", "color", "afterId"]);
+    expect(blank.apply).toMatchObject({ description: "", fields: [] });
+    // 老提议两格都没有：采纳那一笔也没有（建出来的线没有描述、没有模板，同从前）。
+    const old = assess(addLineItem(), lineWork());
+    expect(old.outcome === "ready" && ("description" in old.apply || "fields" in old.apply)).toBe(false);
+  });
+
+  it("两格不成形 → 我暂时不认识", () => {
+    for (const extra of [{ description: 1 }, { fields: "情绪折线" }, { fields: [{ id: "", name: "方向", type: "text", options: [] }] }]) {
+      const one = addLineItem({ payload: { ...addLineItem().payload, ...extra } });
+      expect([extra, assess(one, lineWork()).outcome]).toEqual([extra, "unrecognised"]);
+    }
+  });
+});
+
 describe("新增关系 · 迁移之前记下的老提议（payload 没有 `value`）", () => {
   const old = item({
     kind: "relation.add",
@@ -3859,6 +4242,8 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "story_line.rename": { item: renameLineItem(), work: lineWork() },
   "story_line.move": { item: moveLineItem(), work: lineWork() },
   "story_line.remove": { item: removeLineItem(), work: lineWork() },
+  // C2 B 步（作者 10-10）：改故事线的作用描述 / 节点模板（第 47 类，三十三 → 三十四）。
+  "story_line.settings": { item: lineSettingsItem(), work: lineWork() },
   "volume.add": { item: addVolumeItem(), work: volumeWork() },
   "volume.rename": { item: renameVolumeItem(), work: volumeWork() },
   "volume.move": { item: moveVolumeItem(), work: volumeWork() },
@@ -5301,12 +5686,13 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）；十六 → 二十六是提议卡 fe-newkinds（章纲 / 卷纲、故事线、
     // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）；三十 → 三十二是 `plan.node.fields`
     // 和 `plan.node.move`（作者 10-07 调整大纲那一单；挪动的 `proposalKind` 原来是 `null`，CONTROL 10-07 定改成它，好让逐类 e2e 采纳挪动）；
-    // 三十二 → 三十三是 `card.field_values`（C2 A 步，设定卡分类的结构化字段，作者 10-10）。
+    // 三十二 → 三十三是 `card.field_values`（C2 A 步，设定卡分类的结构化字段，作者 10-10）；三十三 → 三十四是 `story_line.settings`
+    // （C2 B 步，故事线的作用描述 / 节点模板）。
     // **数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(33);
+    expect(proposalKinds).toHaveLength(34);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -5343,7 +5729,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(33);
+    expect(checked).toBe(34);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {

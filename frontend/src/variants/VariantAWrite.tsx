@@ -150,7 +150,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey, categoryNameOf, failedProposals, sameSpotRuns } from "../changeList";
+import { cardDescriptionKey, categoryNameOf, failedProposals, nodeValuesDropped, sameSpotRuns } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
@@ -3113,6 +3113,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
         timePointId: node.timePointId,
         // 换算同样只有 `model.ts` 那一份，这一族的入口是 `planAfterIdOf`。
         afterId: planAfterIdOf(planWork.nodes, node.id),
+        // 「改字段值」那一格（C2 B 步，`plan.node.fields` 的 `values`）比它。
+        fieldValues: node.fieldValues,
       };
     };
     const relationNow: WorkText["relation"] = (id) => {
@@ -3226,6 +3228,9 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
         afterId: afterIdByPosition(planWork.lines, line.id),
         siblings: [...planWork.lines].sort((a, b) => a.position - b.position).map((one) => one.id),
         nodeCount: planWork.nodes.filter((node) => node.lineId === line.id).length,
+        // C2 B 步：作用描述、节点模板（「改故事线的设置」比它们；节点字段值那两类按模板认格子）。
+        description: line.description,
+        fields: line.fields,
       };
     };
     const conceptNow: WorkText["concept"] = (id) => {
@@ -3779,11 +3784,14 @@ function ChangeListTab({
         // 提议里铸好的那个 ULID。这一层另铸一个，第二条提议会落到一个不存在的节点上，
         // 而且是安静地落空——采纳链不报错，屏幕上只是少了一次改动。
         if (apply.to === "planNodeAdd") {
+          // 字段值（C2 B 步）：提议带了就随建节点那一笔一起发（第 6 个参数，`POST /plan-nodes` 的 `fieldValues`）；没带就和从前一样。
           const created = session.insertPlanNode(
             apply.lineId,
             apply.parentId,
             planSlotFor(apply.lineId, apply.parentId, apply.afterId),
             apply.id,
+            undefined,
+            apply.values,
           );
           session.updateNode(created, { title: apply.title, body: apply.body });
           echo.created?.(created);
@@ -3816,7 +3824,17 @@ function ChangeListTab({
           if (!planWork.nodes.some((node) => node.id === apply.id)) {
             return { why: "这条计划节点已经不在了", wait: false };
           }
-          session.updateNode(apply.id, apply.patch);
+          /*
+            字段值那一格（C2 B 步，`set_fields`）走 `setNodeFieldValues`——作者在节点详情里改值走的那一条（只改给了的几格、空值清掉、按线的模板
+            校验）；`values` 原样递（就是 payload，采纳记录的 `after` 要和它逐字相等）。会话那一层看见那几格不在模板里、选项外的值，一笔不写、
+            交回为什么，原样往上交（不许吞成 `true`）。标题 / 时间那两格照旧 `updateNode`。
+          */
+          const { values, ...cells } = apply.patch;
+          if (values !== undefined) {
+            const refused = session.setNodeFieldValues(apply.id, values);
+            if (refused !== undefined) return refused;
+          }
+          if (Object.keys(cells).length > 0) session.updateNode(apply.id, cells);
           return true;
         }
 
@@ -4115,11 +4133,62 @@ function ChangeListTab({
         if (apply.to === "storyLineAdd") {
           const position = positionAfterByPosition(planWork.lines, apply.afterId);
           if (position === null) return false;
-          session.addStoryLine({ id: apply.id, position, title: apply.title, color: apply.color });
+          // 作用描述、节点模板（C2 B 步）：提议里写好的、套好的（字段连 id 原样），随建线那一笔一起发；老提议没有就是空的。
+          session.addStoryLine({
+            id: apply.id,
+            position,
+            title: apply.title,
+            color: apply.color,
+            ...(apply.description === undefined ? {} : { description: apply.description }),
+            ...(apply.fields === undefined ? {} : { fields: apply.fields }),
+          });
           return true;
         }
         if (apply.to === "storyLineRestore") {
-          session.addStoryLine({ id: apply.id, position: apply.position, title: apply.title, color: apply.color });
+          // 撤回「故事线删除」照原样建回来，连作用描述、节点模板（C2 B 步起的记录才有这两格）。
+          session.addStoryLine({
+            id: apply.id,
+            position: apply.position,
+            title: apply.title,
+            color: apply.color,
+            ...(apply.description === undefined ? {} : { description: apply.description }),
+            ...(apply.fields === undefined ? {} : { fields: apply.fields }),
+          });
+          return true;
+        }
+        /*
+          改故事线的设置（`story_line.settings`，C2 B 步）：作用描述走 `setStoryLineDescription`，节点模板走 `setStoryLineFields`——作者在线的
+          设置里改走的那两条。换模板要清掉节点上的值（删了有值的字段 / 选项）就带 `dropValues`：提议卡上说清了会清掉几处，作者点采纳就是
+          确认（同作者自己在设置里点「一起清掉」）。清不清掉只问 `nodeValuesDropped` 一份（采纳记录的 `droppedValues` 也是它算的）。
+        */
+        if (apply.to === "storyLineSettings") {
+          const line = planWork.lines.find((one) => one.id === apply.id);
+          if (line === undefined) return { why: "这条故事线已经不在了", wait: false };
+          if (apply.fields !== undefined) {
+            const drops = Object.keys(nodeValuesDropped(planWork.nodes, line.fields, apply.fields)).length > 0;
+            const refused = session.setStoryLineFields(apply.id, apply.fields, drops ? { dropValues: true } : undefined);
+            if (refused !== undefined) return refused;
+          }
+          if (apply.description !== undefined) return session.setStoryLineDescription(apply.id, apply.description) ?? true;
+          return true;
+        }
+        /*
+          撤回一条「改故事线的设置」：先写回模板（节点的值按线的模板校验，模板里还没有那一格就写不进去），再写回描述，最后把换模板时清掉的那几格
+          写回去（`restore`，判定那一层只给了节点还在、那一格还是采纳留下的样子的那几格）。
+        */
+        if (apply.to === "storyLineSettingsRestore") {
+          if (apply.fields !== undefined) {
+            const refused = session.setStoryLineFields(apply.id, apply.fields);
+            if (refused !== undefined) return refused;
+          }
+          if (apply.description !== undefined) {
+            const refused = session.setStoryLineDescription(apply.id, apply.description);
+            if (refused !== undefined) return refused;
+          }
+          for (const [nodeId, cells] of Object.entries(apply.restore)) {
+            const refused = session.setNodeFieldValues(nodeId, cells);
+            if (refused !== undefined) return refused;
+          }
           return true;
         }
         if (apply.to === "storyLineRename") {
@@ -4167,6 +4236,22 @@ function ChangeListTab({
           // id 的理由同 `planNodeAdd`。描述走 `writeCardText` 而不是 `updateRelation`：
           // 关系卡的描述是**分时刻**的那一份（`session.tsx` 的写入分工），`at` 给 `null`
           // 就是写初始那一份——一条刚建出来的关系还没有任何一刻的分叉。
+          /*
+            字段值（C2 B 步，`propose_relation` 的 add 带 `fields`）：最初那一份随建关系那一笔一起发（`POST /relations` 的 `fieldValues`）——后端
+            按**这一笔里的分类**校验字段值，所以带值的那一种分类、线上的字、方向也在建的那一笔里一起给（`insertRelation` 第 4 个参数）。不带值的
+            照旧：先建一条空的，再 `updateRelation`。
+          */
+          if (apply.values !== undefined) {
+            const created = session.insertRelation(apply.aId, apply.bId, apply.id, {
+              type: apply.type,
+              value: apply.value,
+              directed: apply.directed,
+              fieldValues: apply.values,
+            });
+            session.writeCardText("relation", created, null, apply.description);
+            echo.created?.(created);
+            return true;
+          }
           const created = session.insertRelation(apply.aId, apply.bId, apply.id);
           // 作者 10-06：`type` 是分类（可空）、`value` 是线上的字，两格都写（空也写）。~~值空着就不带这一格~~：那是夹具阶段老后端不认这个键时的权宜。
           session.updateRelation(created, {

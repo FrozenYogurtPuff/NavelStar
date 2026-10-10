@@ -1238,8 +1238,18 @@ export type Session = {
   ) => string;
   updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;
   deleteConcept: (id: string) => void;
-  /** 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。新建的关系未分类、线上没有字（作者 10-06 起 `type` 是分类、`value` 是线上的字）。 */
-  insertRelation: (aId: string, bId: string, id?: string) => string;
+  /**
+   * 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。新建的关系未分类、线上没有字（作者 10-06 起 `type` 是分类、`value` 是线上的字）。
+   *
+   * `seed`（C2 B 步）：采纳一条带字段值的「新增关系」时，分类、线上的字、方向和最初那一份字段值随建关系那一笔一起发——后端按**这一笔里的
+   * 分类**校验字段值，先建一条未分类的再改分类就收不下那几格。作者在关系那一段点「新建关系」那条路不给，照旧建一条空的。空值不存（同后端）。
+   */
+  insertRelation: (
+    aId: string,
+    bId: string,
+    id?: string,
+    seed?: Partial<Pick<Relation, "type" | "value" | "directed">> & { fieldValues?: Record<string, FieldValue> },
+  ) => string;
   updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "value" | "directed">>) => void;
   deleteRelation: (id: string, option?: TombstoneWrite) => void;
   /**
@@ -4005,33 +4015,47 @@ function SessionState({
     });
   };
 
-  const insertRelation = (aId: string, bId: string, givenId?: string) => {
+  const insertRelation = (
+    aId: string,
+    bId: string,
+    givenId?: string,
+    seed?: Partial<Pick<Relation, "type" | "value" | "directed">> & { fieldValues?: Record<string, FieldValue> },
+  ) => {
     const id = givenId ?? ulid();
+    // 最初那一份字段值（C2 B 步，采纳一条带字段的「新增关系」那条路递进来）。空值不存（同 `insertConcept`、后端）。
+    const initialValues = Object.fromEntries(
+      Object.entries(seed?.fieldValues ?? {}).filter(([, value]) => !isEmptyValue(value)),
+    );
     // 作者 10-06：`type` 是分类（未分类 = 空串），`value` 是线上的字。~~缺省「关联」~~：那是旧的「线上的字兼分类」。
     const card: Relation = {
       aliases: [],
-      fieldValues: {},
+      fieldValues: Object.fromEntries(Object.entries(initialValues).map(([field, value]) => [field, { "": value }])),
       ...blankTensed(),
       id,
       aId,
       bId,
-      type: "",
-      value: "",
-      directed: false,
+      type: seed?.type ?? "",
+      value: seed?.value ?? "",
+      directed: seed?.directed ?? false,
     };
     setRelations([...relationsRef.current, card]);
     cards.write({
       send: () =>
-        createRelation({
-          id,
-          aId,
-          bId,
-          type: card.type,
-          // **总带**，空也带（生成类型里必填）。~~空的不带~~：那是夹具阶段老后端不认这一格时的权宜。
-          value: card.value,
-          directed: card.directed,
-          description: card.description,
-        }),
+        // 带着分类建：后端可能顺手把这个分类加进清单（自动跟着卡走），落定后读回清单（同 `insertConcept`）。
+        withCategoryRead(
+          createRelation({
+            id,
+            aId,
+            bId,
+            type: card.type,
+            // **总带**，空也带（生成类型里必填）。~~空的不带~~：那是夹具阶段老后端不认这一格时的权宜。
+            value: card.value,
+            directed: card.directed,
+            description: card.description,
+            ...(Object.keys(initialValues).length > 0 ? { fieldValues: initialValues } : {}),
+          }),
+          card.type !== "",
+        ),
       confirm: (held) => ({ ...held, relations: [...held.relations, card] }),
       describe: {
         scope: "关系卡",

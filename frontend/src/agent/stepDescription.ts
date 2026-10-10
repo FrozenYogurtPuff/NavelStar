@@ -265,6 +265,8 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     return joined([
       str(result.title),
       str(result.body),
+      // 字段值（C2 B 步，按所在那条线的节点模板）：「字段：方向：↘ 下行；作用：铺垫」，同读设定卡那一行；没填的不列，一格都没填不写。
+      cardFieldsLine(result),
       children > 0 ? `子节点 ${children} 个` : null,
       str(result.message),
     ]);
@@ -322,11 +324,23 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     是说给模型听的（「……再让你提」），不印给作者。
   */
   list_story_lines(result) {
+    /*
+      C2 B 步起每条线还带作用描述和节点模板：写了描述的标「有作用描述」（全文说给模型听），有模板的列出字段名（「字段：方向、作用」）——
+      作者在「过程」里看得出 AI 读到这条线的节点有哪几格，接下来它填的就是这几格。类型、选项文字不印（线的设置里有），同读分类那一行。
+    */
     const rows = list(result.lines).map((line) => {
       if (!isObject(line)) return null;
       const title = str(line.title) ?? str(line.id);
       if (title === null) return null;
-      return typeof line.plan_node_count === "number" ? `${title}（${line.plan_node_count} 个计划节点）` : title;
+      const fields = list(line.template)
+        .map((field) => (isObject(field) ? str(field.name) : null))
+        .filter((field): field is string => field !== null);
+      const notes = [
+        typeof line.plan_node_count === "number" ? `${line.plan_node_count} 个计划节点` : null,
+        str(line.description) === null ? null : "有作用描述",
+        fields.length === 0 ? null : `字段：${fields.join("、")}`,
+      ].filter((note) => note !== null);
+      return notes.length === 0 ? title : `${title}（${notes.join("，")}）`;
     });
     const total = typeof result.total === "number" ? result.total : null;
     if (total === 0) return "这本书还没有故事线";

@@ -1,5 +1,7 @@
 import { markClass } from "../diff";
 import type { Fields } from "../changeList";
+import type { FieldDef } from "../types";
+import { CardFieldValues, FIELD_LIVE_KEY_PREFIX } from "./CardFieldValues";
 import { ConceptCardLayout, MaterialCardLayout } from "./CardLayout";
 import { LiveCharDiff } from "./liveShadowUi";
 
@@ -91,8 +93,44 @@ export function ProposedCard({
               {cell("description")}
             </div>
           }
+          fields={fieldKeysOf(after).length === 0 ? undefined : <ProposedFieldValues before={before} after={after} />}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * 提议里那几格字段值（C2，CONTROL 追加第 6 条）：照真卡片上那一格画（`CardFieldValues`，同一个件），一格一行、字段名在前，整格画新的绿
+ * （新建的卡 / 关系：原来那一侧没有）。
+ *
+ * **从判定层那几行里取**，不另查分类：`after` 里键是 `field:<字段 id>` 的那几行就是提议带的字段值，标签已经是那个分类里的字段名、值已经是
+ * 选项文字，先后已经照分类的模板排好（`changeList.ts` 的 `assessCardAdd` / `assessRelationAdd`）——再按分类查一遍是第二份说法，而这一块
+ * 也拿不到作品（见本文件抬头：不 import 会话）。一格都没有就整块不画（不带字段值的提议和从前一模一样）。
+ *
+ * 关系那一段新建那一条的绿影底下也画它（`RelationSection`），同一个件。
+ */
+/** 判定层那几行里字段值那几行的键（`field:<字段 id>`），照原来的先后。 */
+function fieldKeysOf(after: Fields): string[] {
+  return Object.keys(after).filter((key) => key.startsWith(FIELD_LIVE_KEY_PREFIX));
+}
+
+export function ProposedFieldValues({ before = {}, after }: { before?: Fields; after: Fields }) {
+  const keys = fieldKeysOf(after);
+  if (keys.length === 0) return null;
+  const fields: FieldDef[] = keys.map((key) => ({
+    id: key.slice(FIELD_LIVE_KEY_PREFIX.length),
+    name: after[key].label,
+    type: "text",
+    options: [],
+  }));
+  const live = keys.map((key) => ({ key, label: after[key].label, before: before[key]?.value ?? "", after: after[key].value ?? "" }));
+  return (
+    <div data-proposed-fields="">
+      <div className="mb-2 text-[14px] font-medium text-[#4f4842]">字段</div>
+      <div className="rounded-xl border border-[#e4ddd5] bg-white px-4 py-3">
+        <CardFieldValues fields={fields} values={{}} live={live} />
+      </div>
     </div>
   );
 }

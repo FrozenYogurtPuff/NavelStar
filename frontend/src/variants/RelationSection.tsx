@@ -5,6 +5,7 @@ import type { Concept, Work } from "../types";
 import { CategoryTag, RelationArrow } from "./cardCategoryUi";
 import { LiveCell, LiveGhostRow, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePicker } from "./PickerHost";
+import { ProposedFieldValues } from "./ProposedCard";
 
 const STATE_NOTE = {
   active: "",
@@ -85,9 +86,24 @@ export function RelationSection({
         所以这一族的绿影一律落在「这一组最前」那一格上。它排在「还没有关系」那句话
         之前也成立——那句话说的是真实那一份，候选不改它。
       */}
-      {ghostsAfter(shadow, null).map((ghost, at) => (
-        <LiveGhostRow key={`rel-head-${at}`} ghost={ghost} indent="mb-2" />
-      ))}
+      {ghostsAfter(shadow, null).map((ghost, at) =>
+        /*
+          新建那一条带着字段值（C2 B 步，`relation.add` 的 `values`）：绿影底下照卡片上那一格画出来（`ProposedFieldValues`，同新建设定卡那张
+          预览卡），整格新的绿。没带字段值的照旧只有那一行绿影。
+        */
+        ghost.fieldCells === undefined || ghost.fieldCells.length === 0 ? (
+          <LiveGhostRow key={`rel-head-${at}`} ghost={ghost} indent="mb-2" />
+        ) : (
+          <div key={`rel-head-${at}`} data-ghost-relation-fields="" className="mb-2">
+            <LiveGhostRow ghost={ghost} indent="" />
+            <div className="rounded-lg border border-dashed border-[#a8cdb4] bg-[#f2faf4] px-3 py-2">
+              <ProposedFieldValues
+                after={Object.fromEntries(ghost.fieldCells.map((cell) => [cell.key, { label: cell.label, value: cell.value }]))}
+              />
+            </div>
+          </div>
+        ),
+      )}
 
       {related.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[#ded5cb] px-4 py-6 text-center text-[13px] text-[#b0a498]">

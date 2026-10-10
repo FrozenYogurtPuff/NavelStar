@@ -2,6 +2,7 @@ import { liveShadowOf, type LiveLayer, type LiveShadow } from "../liveShadow";
 import type { LiveSlot, LiveTarget } from "../liveTarget";
 import { derivedTextRefs, spanLabel } from "../model";
 import type { NarrativeSpan, PlanNode, Work } from "../types";
+import type { NodeFieldsChange } from "./NodeFieldTags";
 
 /**
  * live mode 在大纲上要的那几样，算法都是 `liveShadow.ts` 那一份（作者 10-06：「复用 `liveShadowOf`，不新写算法」），这里只是把它问成
@@ -49,6 +50,58 @@ export function liveRefsChange(
   // 浅不浅：这一组里有一处是正看着的那一层，就照正常画（同 `liveShadowOf`：浅的不许盖住正常的）。
   const faint = [...marks, ...shadow.ghosts].every((one) => one.faint);
   return { before, after, faint };
+}
+
+/**
+ * 大纲那一行字段小标签的「旧的划掉、新的绿」（C2 B 步）：画着的那几层里有一条在原地改这个节点的字段值（`plan.node.fields` 的 `values`，
+ * `LivePaint` 的 `nodeValues`，两头都没有位置）就是它——`before` 是节点现在的值、`after` 的键就是改了哪几格（`NodeFieldsChange`）。
+ * **正看着的那一层优先**，其次才是浅的里面最后那一条（同 `liveMoveOf`）；同一行上只画一层（一格叠两份前后读不通，同 `liveFieldsOf`）。
+ */
+export function liveNodeFieldsChange(layers: readonly LiveLayer[], nodeId: string): NodeFieldsChange | null {
+  let faintHit: NodeFieldsChange | null = null;
+  for (const layer of layers) {
+    const paint = layer.target.paint;
+    if (paint.of !== "fields" || paint.subject !== nodeId || paint.nodeValues === undefined) continue;
+    if (paint.from !== null || paint.to !== null) continue;
+    const hit = { before: paint.nodeValues.before, after: paint.nodeValues.after, faint: layer.faint };
+    if (!layer.faint) return hit;
+    faintHit = hit;
+  }
+  return faintHit;
+}
+
+/** 一条线的抬头底下那一块（「改故事线的设置」，C2 B 步）：改了哪几样、各自旧 → 新，换模板会清掉值时那一句。 */
+export type LineSettingsChange = {
+  rows: readonly { key: string; label: string; before: string; after: string }[];
+  /** 「会清掉 N 个节点上的值：……」（判定层「采纳后」那一行），没有就是 `null`。 */
+  note: string | null;
+  faint: boolean;
+};
+
+/** 判定层那几行里，线的设置那几样的键（`changeList.ts` 的 `lineSettingsFaces`）。 */
+const LINE_SETTING_KEYS = ["description", "template", "templateFields"] as const;
+
+/**
+ * 画着的那几层里，有没有一条在改这条线的作用描述 / 节点模板（`story_line.settings`）：落在这条线上、原地改（两头都没有位置），判定层那几行里
+ * 有线的设置那几样。行照判定层给的先后（作用描述、节点模板叫什么、有哪几格），旧值 / 新值是给人看的字（空串 = 那一侧没有）。**正看着的那一层
+ * 优先**，同 `liveMoveOf`。只认位置和那几个键，不认 kind 的名字（同 `liveShadow.ts` 抬头那一条）。
+ */
+export function liveLineSettingsChange(layers: readonly LiveLayer[], lineId: string): LineSettingsChange | null {
+  let faintHit: LineSettingsChange | null = null;
+  for (const layer of layers) {
+    const paint = layer.target.paint;
+    if (paint.of !== "fields" || paint.subject !== lineId || paint.from !== null || paint.to !== null) continue;
+    const rows = LINE_SETTING_KEYS.flatMap((key) => {
+      const after = paint.after[key];
+      if (after === undefined) return [];
+      return [{ key, label: after.label, before: paint.before[key]?.value ?? "", after: after.value ?? "" }];
+    });
+    if (rows.length === 0) continue;
+    const hit = { rows, note: paint.after["impact"]?.value ?? null, faint: layer.faint };
+    if (!layer.faint) return hit;
+    faintHit = hit;
+  }
+  return faintHit;
 }
 
 /** 挪计划节点那一类在这个节点身上：它要挪到哪（`to`，计划树上一个位置）、是不是浅的那一层。 */

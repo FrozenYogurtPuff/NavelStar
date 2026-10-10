@@ -84,12 +84,18 @@ export function ConceptCardLayout({
   existsFrom,
   existsUntil,
   description,
+  fields,
 }: {
   cardType: ReactNode;
   title: ReactNode;
   existsFrom: ReactNode;
   existsUntil: ReactNode;
   description: ReactNode;
+  /**
+   * 字段值那一块（C2）：真卡片上它在描述**下面**（`TensedEditor` 的 `FieldValuesSection`）。不给就没有这一块（分类没有字段、或者这一份
+   * 提议没带字段值）。同别的槽，收的是节点不是回调。
+   */
+  fields?: ReactNode;
 }) {
   return (
     <>
@@ -110,6 +116,7 @@ export function ConceptCardLayout({
         </div>
       </div>
       <div className="mt-6">{description}</div>
+      {fields === undefined ? null : <div className="mt-6">{fields}</div>}
     </>
   );
 }
