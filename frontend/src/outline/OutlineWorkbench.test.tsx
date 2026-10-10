@@ -448,6 +448,7 @@ function covering(id: string, lineId: string, timePointId: string | null, chapte
     title: `节点 ${id}`,
     body: "",
     timePointId: null,
+    fieldValues: {},
     textRefs: [{ id: `r-${id}`, position: 0, from: { chapterId, beatId: null }, to: { chapterId, beatId: null }, timePointId }],
   };
 }

@@ -1724,13 +1724,37 @@ export function createStoryLine(
 
 export type StoryLinePatchBody = Patch<
   "patch_story_line_story_lines__line_id__patch",
-  StoryLine
+  // `dropValues` 不是线上的一格，是这一次改模板「作者确认了一起清掉」的那一下（C2 B 步）。
+  StoryLine & { dropValues: boolean }
 >;
 export type StoryLineOrderBody = Body<"put_story_line_order_story_lines_order_put">;
 
+export type StoryLineFieldsImpact = components["schemas"]["StoryLineFieldsImpact"];
+
+function isStoryLineFieldsImpact(value: unknown): value is StoryLineFieldsImpact {
+  return typeof field(value, "nodes") === "number" && Array.isArray(field(value, "fields")) && Array.isArray(field(value, "options"));
+}
+
 /**
- * 改一条故事线（采纳 / 撤回「故事线修改」）。后端 `StoryLinePatch` 收 `title` / `color` 两格、都可缺；这一端只发
- * `title`——提议只改名。键集合由 `contract.ts` 的 `_StoryLinePatchKeys` 钉着。
+ * 把一条线的节点模板换成 `fields`，会清掉几个节点上的值（C2 B 步，删字段 / 删选项的确认框用；同分类那一套
+ * `fetchCardCategoryFieldsImpact`）。数由后端算——字段 id 全书唯一，挪到别的线上、留着不显示的那一格也算；PATCH 照同一个数判要不要确认。
+ * 只算不写。
+ */
+export async function fetchStoryLineFieldsImpact(
+  lineId: string,
+  fields: StoryLineFieldsImpactBody["fields"],
+): Promise<Fetched<StoryLineFieldsImpact>> {
+  const answered = await request(`/story-lines/${id(lineId)}/fields-impact`, "POST", { fields });
+  return checked(answered, isStoryLineFieldsImpact, "字段删除预检");
+}
+
+export type StoryLineFieldsImpactBody = Body<"post_story_line_fields_impact_story_lines__line_id__fields_impact_post">;
+
+/**
+ * 改一条故事线：改名（采纳 / 撤回「故事线修改」）、作用描述、节点模板（C2 B 步）。后端 `StoryLinePatch` 收 `title` / `color` /
+ * `description` / `fields` / `dropValues`，都可缺；`fields` 整份换，删掉的字段 / 选项在节点上有值又没带 `dropValues: true`，回 409
+ * `field_values_would_drop`（先 `fetchStoryLineFieldsImpact` 问清几处、作者确认了再带）。键集合由 `contract.ts` 的
+ * `_StoryLinePatchKeys` 钉着。
  */
 export function updateStoryLine(
   lineId: string,

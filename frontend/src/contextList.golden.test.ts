@@ -5,7 +5,7 @@ import type { ContextFocus, ContextListOptions } from "./contextList";
 // `?raw` 而非 JSON import —— tsconfig 没开 resolveJsonModule，照 model.test.ts
 // 读 projection-golden.json 的那条既有做法。
 import goldenRaw from "../../contracts/context-list-golden.json?raw";
-import type { CardCategory, Concept, Work } from "./types";
+import type { CardCategory, Concept, FieldDef, PlanNode, Work } from "./types";
 
 /**
  * 上下文清单的黄金合同 —— 前端这一侧的断言。
@@ -38,7 +38,14 @@ type FieldCase = {
   expectVersions: Record<string, unknown>;
 };
 
-const golden = JSON.parse(goldenRaw) as { why: string; work: Work; cases: Case[]; fieldCase: FieldCase };
+type PlanFieldCase = {
+  caseId: string;
+  lineFields: Record<string, FieldDef[]>;
+  nodeValues: Record<string, PlanNode["fieldValues"]>;
+  expectPlan: Record<string, unknown>;
+};
+
+const golden = JSON.parse(goldenRaw) as { why: string; work: Work; cases: Case[]; fieldCase: FieldCase; planFieldCase: PlanFieldCase };
 
 describe("上下文清单黄金合同", () => {
   it("用例表不是空的", () => {
@@ -76,5 +83,27 @@ describe("上下文清单黄金合同 · 字段值", () => {
     );
     expect(versions).toEqual(field.expectVersions);
     expect(Object.keys(versions).length).toBe(Object.keys(field.expectVersions).length);
+  });
+});
+
+/**
+ * 计划节点的字段值（C2 B 步）：合同 `planFieldCase` 给两条线补上节点模板、给几个节点填值，「计划」段节点的条目带一行值（后端
+ * `test_context_list.py::test_plan_entries_carry_a_field_line_from_their_lines_template` 读同一份）。
+ */
+describe("上下文清单黄金合同 · 计划节点的字段值", () => {
+  it("节点条目带它那条线模板拼出的一行，前后端一样；一格都没填的不带", () => {
+    const plan = golden.planFieldCase;
+    const one = golden.cases.find((item) => item.id === plan.caseId)!;
+    const work: Work = {
+      ...golden.work,
+      lines: golden.work.lines.map((line) => ({ ...line, fields: plan.lineFields[line.id] ?? [] })),
+      nodes: golden.work.nodes.map((node) => ({ ...node, fieldValues: plan.nodeValues[node.id] ?? {} })),
+    };
+    const section = buildContextList(work, one.focus, one.now, one.options).sections.find((item) => item.id === "plan")!;
+    const details = Object.fromEntries(
+      section.entries.filter((entry) => entry.id in plan.expectPlan).map((entry) => [entry.id, entry.detail]),
+    );
+    expect(details).toEqual(plan.expectPlan);
+    expect(Object.keys(details).length).toBe(Object.keys(plan.expectPlan).length);
   });
 });

@@ -40,9 +40,12 @@ type SeedWork = Omit<
 > & {
   volumes: (Omit<Volume, "position" | "outline"> & { outline?: string })[];
   chapters: SeedChapter[];
-  lines: Omit<StoryLine, "position">[];
-  nodes: (Omit<PlanNode, "textRefs"> & {
+  /** 作用描述、节点模板（C2 B 步）可省：省了就是空的（样例书里的线都没写）。 */
+  lines: (Omit<StoryLine, "position" | "description" | "fields"> & Partial<Pick<StoryLine, "description" | "fields">>)[];
+  nodes: (Omit<PlanNode, "textRefs" | "fieldValues"> & {
     textRefs: Omit<TextRef, "position">[];
+    /** 字段值（C2 B 步）可省：省了就是一格都没填。 */
+    fieldValues?: PlanNode["fieldValues"];
   })[];
   materials: Omit<Material, "position">[];
   writingRules: Work["writingRules"];
@@ -581,8 +584,9 @@ function normalize(source: SeedWork): Work {
       wordCount: manuscriptCharacterCount(chapter.text, 0, chapter.text.length),
       beats: placeBeats(chapter.text, chapter.beats),
     })),
-    lines: source.lines.map((line, position) => ({ ...line, position })),
+    lines: source.lines.map((line, position) => ({ description: "", fields: [], ...line, position })),
     nodes: source.nodes.map((node) => ({
+      fieldValues: {},
       ...node,
       textRefs: node.textRefs.map((ref, position) => ({ ...ref, position })),
     })),

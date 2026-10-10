@@ -128,6 +128,7 @@ function node(overrides: Partial<PlanNode> & { id: string }): PlanNode {
     body: "",
     textRefs: [],
     timePointId: null,
+    fieldValues: {},
     ...overrides,
   };
   // 「第 N / M 处」 counts array order; keep the stored positions agreeing.

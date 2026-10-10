@@ -19,7 +19,7 @@ import { ulid } from "../ids";
 import { imeComposing } from "../ime";
 import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
 import { useSession, type WriteRefusal } from "../session";
-import type { NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
+import type { FieldDef, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { LAYER } from "../layers";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph, Kicker } from "../ui";
@@ -28,6 +28,7 @@ import { LiveGhostCapsule, LiveHit, LiveName, liveMarkClass, liveMarkLabel, Live
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
 import { cameraOf, liveMoveOf, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
+import { NodeFieldTags, type NodeFieldsChange } from "./NodeFieldTags";
 import { OutlineDetails } from "./OutlineDetails";
 import * as model from "./outlineModel";
 import { endTyping, record, takeRedo, takeUndo, type FieldPatch, type FocusTarget, type TombstoneHold, type UndoState, type UndoStep } from "./undo";
@@ -130,6 +131,10 @@ type RowContext = {
   valueMark: (id: string) => (LiveRowMark & LiveFaint) | undefined;
   /** 这个节点「对应正文」那枚小签的「旧 → 新」（`plan.node.ref.*`）。 */
   refsChange: (node: PlanNode) => { before: string; after: string; faint: boolean } | null;
+  /** 这条线的节点模板（C2 B 步）：那一行的字段小标签（`NodeFieldTags`）按它画；没有模板是空表，整块不画。 */
+  lineFields: (lineId: string) => FieldDef[];
+  /** live 里这一行正亮着的「改字段值」（`plan.node.fields` 的 `values`）：小标签画旧的划掉、新的绿。没在 live、没改值是 null。 */
+  fieldsChange: (node: PlanNode) => NodeFieldsChange | null;
   /** live 里要把这个节点挪到哪（`plan.node.move`，作者 10-07）：原来那一行压淡、挂一枚小签说去哪。 */
   moveOf: (id: string) => LiveMove | null;
   /** 这个节点底下一共几个节点（不含它自己）：挪来的那一行绿影说「连同 N 个子节点」。 */
@@ -482,6 +487,16 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
               className={`min-w-0 flex-1 resize-none overflow-hidden bg-transparent leading-6 outline-none [field-sizing:content] placeholder:font-normal placeholder:text-[#c7bbae] ${toneAt(TITLE_TONE, depth)} ${fade}`}
             />
             )}
+            {/*
+              字段小标签（C2 B 步）：单选 / 多选的值一个选项一枚、任意值一枚淡色短签，紧跟在标题后面（作者看过的 `[↘] [铺垫]`）。最多占四成，
+              放不下的截掉（悬停看全）；大纲窄过 520 折到标题底下自己一行，同时间、对应正文那两枚。
+            */}
+            <NodeFieldTags
+              fields={ctx.lineFields(node.lineId)}
+              values={node.fieldValues}
+              change={ctx.fieldsChange(node)}
+              className={`max-w-[40%] shrink-0 overflow-hidden pt-[3px] @max-[520px]/outline:max-w-full @max-[520px]/outline:basis-full @max-[520px]/outline:flex-wrap @max-[520px]/outline:pt-0 ${fade}`}
+            />
             {label !== undefined && <LiveLabel text={label} />}
             {move !== null && <MoveTag text={moveTagText(ctx.work, node, move.to)} faint={move.faint} />}
             {(time !== null || refs !== null || refsLive || timeLive) && (
@@ -1368,6 +1383,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     shadowOf,
     valueMark: (id) => liveValueMarkOf(layers, id),
     refsChange: (node) => (layers.length === 0 ? null : liveRefsChange(work, node, layers)),
+    lineFields: (lineId) => present.lines.find((line) => line.id === lineId)?.fields ?? [],
+    // live 里「改字段值」那一条的旧 / 新（C2 B 步）：判定层那一侧接上之前一律不画。
+    fieldsChange: () => null,
     moveOf: (id) => (layers.length === 0 ? null : liveMoveOf(layers, id)),
     descendantsOf: (id) => model.subtreeIds(present, id).size - 1,
     startDrag: (row, event) => startDrag(row, event),

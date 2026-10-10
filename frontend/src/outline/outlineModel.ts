@@ -90,7 +90,7 @@ function regroup(
 
 /** 一个新节点该有的样子：标题空着、没摘要、没对应正文、没对应时间。 */
 export function blankNode(id: string, lineId: string, parentId: string | null, position: number): PlanNode {
-  return { id, lineId, parentId, position, title: "", body: "", textRefs: [], timePointId: null };
+  return { id, lineId, parentId, position, title: "", body: "", textRefs: [], timePointId: null, fieldValues: {} };
 }
 
 /**
@@ -269,7 +269,7 @@ export function removeTextRef(draft: OutlineDraft, nodeId: string, refId: string
 
 /** 新建一条线，排在最后。颜色照会话那边新建线的缺省色。 */
 export function addLine(draft: OutlineDraft, id: string, title: string, color: string): OutlineDraft {
-  return { ...draft, lines: [...draft.lines, { id, title, color, position: draft.lines.length }] };
+  return { ...draft, lines: [...draft.lines, { id, title, color, position: draft.lines.length, description: "", fields: [] }] };
 }
 
 /** 删一条线连它底下全部节点。 */

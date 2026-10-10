@@ -23,7 +23,7 @@ afterEach(() => {
 
 const book: Work = {
   ...work,
-  lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def" }],
+  lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def", description: "", fields: [] }],
   volumes: [...work.volumes, { id: "v3", position: work.volumes.length, title: "空卷", outline: "" }],
 };
 

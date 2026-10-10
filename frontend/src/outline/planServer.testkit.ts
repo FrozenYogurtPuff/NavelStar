@@ -1,6 +1,7 @@
 import { vi } from "vitest";
+import { droppedNodeValues, mergeNodeValues, normalizeValue, valueProblem } from "../fieldTemplates";
 import { insertNodeAt, planSiblings, relocatePlanNode, removeNodeSubtree, withSiblingOrder } from "../model";
-import type { PlanNode, Work } from "../types";
+import type { FieldDef, FieldValue, PlanNode, StoryLine, Work } from "../types";
 
 /**
  * 大纲测试用的假后端：照后端的规矩在内存里管一份计划节点（`backend/plan.py`、`backend/tombstone.py`），会话发出去的每一笔写入都落到
@@ -15,14 +16,48 @@ import type { PlanNode, Work } from "../types";
  *   `move_plan_node`）；
  * - `POST /tombstones/{id}/restore`（成功回 revision；不存在 404；复原过 409 `already_restored`；id 被占 / 上级没了 409
  *   `already_modified`，同 `backend/tombstone.py`）；
+ * - 故事线（C2 B 步）：`POST /story-lines`；`PATCH /story-lines/{id}`（`title` / `color` / `description` / `fields` / `dropValues`：
+ *   换模板删掉有值的字段 / 选项没带 `dropValues` 回 409 `field_values_would_drop` 带影响数，带了就一起清掉，同 `backend/plan.py` 的
+ *   `update_story_line`；同一个 id 换类型 422）；`POST /story-lines/{id}/fields-impact`（只算不写）。`PATCH /plan-nodes/{id}` 的
+ *   `fieldValues` 只改给了的几格、空值清掉，按线的模板校验（不在模板里 / 选项外 422）；
  * - `GET /work` 回书里此刻的样子（整本重读用）；别的写入一律回 `{ revision }`，别的 GET 一律 404。
  *
  * `fail(match)` 让匹配的那一笔回 500（或给的状态码）：测「写失败界面回到写之前」。
  */
 export type Sent = { method: string; path: string; body: unknown };
 
+/** 换模板会清掉哪几处的值（同后端 `field_templates.values_impact`，数的单位是节点）。 */
+function valuesImpact(before: FieldDef[], after: FieldDef[], nodes: readonly PlanNode[]) {
+  const kept = new Map(after.map((field) => [field.id, field]));
+  const every = new Set<string>();
+  const fields: { id: string; name: string; nodes: number }[] = [];
+  const options: { fieldId: string; fieldName: string; optionId: string; label: string; nodes: number }[] = [];
+  for (const field of before) {
+    const now = kept.get(field.id);
+    if (now === undefined) {
+      const hit = nodes.filter((node) => node.fieldValues[field.id] !== undefined).map((node) => node.id);
+      hit.forEach((id) => every.add(id));
+      if (hit.length > 0) fields.push({ id: field.id, name: field.name, nodes: hit.length });
+      continue;
+    }
+    for (const option of field.options) {
+      if (now.options.some((one) => one.id === option.id)) continue;
+      const hit = nodes
+        .filter((node) => {
+          const value = node.fieldValues[field.id];
+          return value === option.id || (Array.isArray(value) && value.includes(option.id));
+        })
+        .map((node) => node.id);
+      hit.forEach((id) => every.add(id));
+      if (hit.length > 0) options.push({ fieldId: field.id, fieldName: field.name, optionId: option.id, label: option.label, nodes: hit.length });
+    }
+  }
+  return { nodes: every.size, fields, options };
+}
+
 export function stubPlanServer(work: Work) {
   let nodes: PlanNode[] = work.nodes.map((node) => ({ ...node, textRefs: node.textRefs.map((ref) => ({ ...ref })) }));
+  let lines: StoryLine[] = work.lines.map((line) => ({ ...line, fields: line.fields.map((field) => ({ ...field })) }));
   const tombstones = new Map<string, { removed: PlanNode[]; restored: boolean }>();
   const log: Sent[] = [];
   let revision = 0;
@@ -64,14 +99,58 @@ export function stubPlanServer(work: Work) {
         body: String(body.body ?? ""),
         textRefs: [],
         timePointId: (body.timePointId as string | null) ?? null,
+        fieldValues: (body.fieldValues as PlanNode["fieldValues"] | undefined) ?? {},
       };
       nodes = insertNodeAt(nodes, node, node.position);
       return ok();
     }
     if (method === "PATCH" && (hit = /^\/plan-nodes\/([^/]+)$/.exec(path)) !== null) {
       const id = decodeURIComponent(hit[1]);
-      if (!nodes.some((node) => node.id === id)) return json(404, { detail: "plan node not found" });
-      nodes = nodes.map((node) => (node.id === id ? { ...node, ...body } : node));
+      const held = nodes.find((node) => node.id === id);
+      if (held === undefined) return json(404, { detail: "plan node not found" });
+      const { fieldValues, ...rest } = body as { fieldValues?: Record<string, FieldValue> } & Record<string, unknown>;
+      let values = held.fieldValues;
+      if (fieldValues !== undefined && fieldValues !== null) {
+        const template = lines.find((line) => line.id === held.lineId)?.fields ?? [];
+        const checked: Record<string, FieldValue> = {};
+        for (const [fieldId, value] of Object.entries(fieldValues)) {
+          const field = template.find((one) => one.id === fieldId);
+          if (field === undefined || valueProblem(field, value) !== null) {
+            return json(422, { error: "constraint_violated", detail: "value names a field that is not in this template" });
+          }
+          checked[fieldId] = normalizeValue(field, value);
+        }
+        values = mergeNodeValues(held.fieldValues, checked);
+      }
+      nodes = nodes.map((node) => (node.id === id ? { ...node, ...rest, fieldValues: values } : node));
+      return ok();
+    }
+    if (method === "POST" && path === "/story-lines") {
+      const line = body as unknown as StoryLine;
+      lines = [...lines, { ...line, description: line.description ?? "", fields: line.fields ?? [] }];
+      return ok();
+    }
+    if (method === "POST" && (hit = /^\/story-lines\/([^/]+)\/fields-impact$/.exec(path)) !== null) {
+      const line = lines.find((one) => one.id === decodeURIComponent(hit![1]));
+      if (line === undefined) return json(404, { detail: "story line not found" });
+      return json(200, valuesImpact(line.fields, body.fields as FieldDef[], nodes));
+    }
+    if (method === "PATCH" && (hit = /^\/story-lines\/([^/]+)$/.exec(path)) !== null) {
+      const id = decodeURIComponent(hit[1]);
+      const line = lines.find((one) => one.id === id);
+      if (line === undefined) return json(404, { detail: "story line not found" });
+      const { fields, dropValues, ...rest } = body as { fields?: FieldDef[]; dropValues?: boolean } & Record<string, unknown>;
+      if (fields !== undefined) {
+        if (fields.some((field) => line.fields.some((old) => old.id === field.id && old.type !== field.type))) {
+          return json(422, { error: "constraint_violated", detail: "a field's type cannot change; delete it and add a new one" });
+        }
+        const impact = valuesImpact(line.fields, fields, nodes);
+        if (impact.nodes > 0 && dropValues !== true) {
+          return json(409, { error: "field_values_would_drop", detail: "removing these fields or options would clear values", impact });
+        }
+        nodes = nodes.map((node) => ({ ...node, fieldValues: droppedNodeValues(node.fieldValues, line.fields, fields) }));
+      }
+      lines = lines.map((one) => (one.id === id ? { ...one, ...rest, ...(fields !== undefined ? { fields } : {}) } : one));
       return ok();
     }
     if (method === "DELETE" && (hit = /^\/plan-nodes\/([^/]+)$/.exec(path)) !== null) {
@@ -125,7 +204,7 @@ export function stubPlanServer(work: Work) {
       return ok();
     }
     // 整本重读（`reloadWork`）：书里此刻的样子。
-    if (method === "GET" && path === "/work") return json(200, { ...work, revision, nodes });
+    if (method === "GET" && path === "/work") return json(200, { ...work, revision, nodes, lines });
     if (method === "GET") return json(404, { detail: "not stubbed" });
     return ok();
   };
@@ -146,6 +225,9 @@ export function stubPlanServer(work: Work) {
     /** 书里此刻的计划节点（按线、上级、位置排好，方便比）。 */
     nodes: () => [...nodes].sort((a, b) => (a.lineId + (a.parentId ?? "") + a.position).localeCompare(b.lineId + (b.parentId ?? "") + b.position)),
     node: (id: string) => nodes.find((node) => node.id === id),
+    /** 书里此刻的故事线（C2 B 步：作用描述、节点模板跟着写入走）。 */
+    lines: () => lines,
+    line: (id: string) => lines.find((line) => line.id === id),
     /** 一条线在书里排出来的样子：「编号 标题」，从上到下。 */
     outline: (lineId: string) => {
       const out: string[] = [];

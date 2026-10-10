@@ -432,6 +432,7 @@ describe("故事计划 · 发出去的是哪一个请求", () => {
       title: "新节点",
       body: "",
       timePointId: null,
+      fieldValues: {},
     });
 
     // 逐项写全：`textRefs` 不在里面是这条断言的一部分，但「其余字段一个不少」
@@ -447,6 +448,7 @@ describe("故事计划 · 发出去的是哪一个请求", () => {
         title: "新节点",
         body: "",
         timePointId: null,
+        fieldValues: {},
       },
       contentType: "application/json",
     });

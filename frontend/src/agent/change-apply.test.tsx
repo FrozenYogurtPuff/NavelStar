@@ -3454,7 +3454,7 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
 
   const book: Work = {
     ...work,
-    lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def" }],
+    lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def", description: "", fields: [] }],
     volumes: [...work.volumes, { id: "v3", position: work.volumes.length, title: "空卷", outline: "" }],
   };
   const MINTED_LINE = "01ARZ3NDEKTSV4RRFFQ69G5LNE";
@@ -3633,7 +3633,7 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
 
   /** 采纳那一笔写完之后的书（撤回那一组从这里开始）。 */
   function afterAdopting(application: Record<string, unknown>): Work {
-    const lineAt = (id: string, title: string, color: string, position: number) => ({ id, title, color, position });
+    const lineAt = (id: string, title: string, color: string, position: number) => ({ id, title, color, position, description: "", fields: [] });
     switch (application.kind) {
       case "chapterOutline":
         return { ...book, chapters: book.chapters.map((one) => (one.id === "c3" ? { ...one, outline: String(application.after) } : one)) };
@@ -3807,7 +3807,7 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
   const book: Work = {
     ...work,
     chapters: work.chapters.map((one) => (one.id === "c5" ? { ...one, text: C5_TEXT } : one)),
-    lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def" }],
+    lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def", description: "", fields: [] }],
     volumes: [...work.volumes, { id: "v3", position: work.volumes.length, title: "空卷", outline: "" }],
   };
   const statusPatched = (wire: Wire[]) =>

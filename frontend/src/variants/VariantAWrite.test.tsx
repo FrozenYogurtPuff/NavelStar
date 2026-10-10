@@ -1198,6 +1198,7 @@ describe("current story time badge · conflict", () => {
       position: 0,
       title: "主线冲突源",
       body: "",
+      fieldValues: {},
       timePointId: null,
       textRefs: [
         {
@@ -1216,6 +1217,7 @@ describe("current story time badge · conflict", () => {
       position: 0,
       title: "支线冲突源",
       body: "",
+      fieldValues: {},
       timePointId: null,
       textRefs: [
         {
@@ -5697,6 +5699,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
       position: 0,
       title: "反复出现的一手",
       body: "同一手伏笔要在三个地方各露一次。",
+      fieldValues: {},
       timePointId: null,
       textRefs: [
         ref("r1", 0, "c3", "b4", "t3"),
@@ -5750,6 +5753,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
       position: 0,
       title: "上面那条安排",
       body: "它落在别的章。",
+      fieldValues: {},
       timePointId: null,
       textRefs: [ref("u1", 0, "c6", null, "t4"), ref("u2", 1, "c8", null, "t5")],
     },
@@ -5760,6 +5764,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
       position: 0,
       title: "下面那条安排",
       body: "它落在第三章和第六章。",
+      fieldValues: {},
       timePointId: null,
       textRefs: [ref("d1", 0, "c3", null, "t3"), ref("d2", 1, "c6", null, "t4")],
     },
@@ -5789,6 +5794,7 @@ describe("上下文清单 · 计划行上的「第 N / M 处」", () => {
       position: 0,
       title: "只落在一个地方的安排",
       body: "这一条只对应一段正文。",
+      fieldValues: {},
       timePointId: null,
       textRefs: [ref("s1", 0, "c3", null, "t3")],
     },

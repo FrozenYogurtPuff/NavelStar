@@ -114,6 +114,9 @@ describe("空包开工引导", () => {
       position: 0,
       title: "主线",
       color: expect.any(String),
+      // 作用描述、节点模板（C2 B 步）：左栏新建的线都是空的，照样发。
+      description: "",
+      fields: [],
     });
     // 建完切过去。这一句红了就说明「新建」只做了一半。
     expect(session().lineId).toBe(sent[0].body.id);

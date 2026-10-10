@@ -471,7 +471,7 @@ describe("chronology chart", () => {
  * - 有线、没卷没章，切到「全书章序」：说没有卷也没有章，不说「这条线」。
  */
 describe("时序图 · 空着的时候", () => {
-  const LINE = { id: "line-empty", position: 0, title: "空线", color: "#0f766e" };
+  const LINE = { id: "line-empty", position: 0, title: "空线", color: "#0f766e", description: "", fields: [] };
   /** 有章、没线：卷章照抄样例，线和节点全拿掉（节点挂在线上，线没了它们也不该在）。 */
   const chaptersOnly: Work = { ...work, lines: [], nodes: [] };
 

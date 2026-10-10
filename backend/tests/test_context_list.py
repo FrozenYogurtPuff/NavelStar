@@ -52,6 +52,25 @@ def test_card_entries_carry_a_field_line_per_version() -> None:
     assert all("fields" not in version for version in versions["card:k5"])
 
 
+def test_plan_entries_carry_a_field_line_from_their_lines_template() -> None:
+    """计划节点的字段值（C2 B 步）：合同 `planFieldCase` 给两条线补上节点模板、给几个节点填值，「计划」段节点的条目带一行值（前端读同一份）。"""
+    import copy
+
+    plan_case = GOLDEN["planFieldCase"]
+    case = next(item for item in GOLDEN["cases"] if item["id"] == plan_case["caseId"])
+    work = copy.deepcopy(GOLDEN["work"])
+    for line in work["lines"]:
+        line["fields"] = plan_case["lineFields"].get(line["id"], [])
+    for node in work["nodes"]:
+        node["fieldValues"] = plan_case["nodeValues"].get(node["id"], {})
+    actual = build_context_list(work, case["focus"], case["now"], case["options"])
+    plan = next(section for section in actual["sections"] if section["id"] == "plan")
+    details = {entry["id"]: entry["detail"] for entry in plan["entries"] if entry["id"] in plan_case["expectPlan"]}
+    assert details == plan_case["expectPlan"]
+    # 多选用顿号连、任意值原样；一格都没填的 n8 没有 fields 这个键。
+    assert "fields" not in details["plan:n8"]
+
+
 def test_writing_rules_lead_the_list_and_only_the_enabled_ones_go() -> None:
     """写作守则那一节：排在最前、只收启用的、不跟着落点变。
 

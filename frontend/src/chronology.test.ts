@@ -213,6 +213,7 @@ describe("chronologyAxis · chapter mode", () => {
       position: 0,
       title: id,
       body: "",
+      fieldValues: {},
       timePointId: null,
       textRefs: [
         {
@@ -372,6 +373,7 @@ describe("chronologyAxis · chapter mode · 同一节点的几处连成一条线
           position: 99,
           title: "打架的那一处",
           body: "",
+          fieldValues: {},
           textRefs: [
             {
               id: "ref-打架",
@@ -445,6 +447,7 @@ describe("chronologyAxis · edges", () => {
           position: 0,
           title: "主线",
           body: "",
+          fieldValues: {},
           timePointId: null,
           textRefs: [
             {
@@ -463,6 +466,7 @@ describe("chronologyAxis · edges", () => {
           position: 0,
           title: "支线",
           body: "",
+          fieldValues: {},
           timePointId: null,
           textRefs: [
             {

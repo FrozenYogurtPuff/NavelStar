@@ -221,6 +221,7 @@ describe("卡片底部：「链到」「被链到」", () => {
       body: "",
       textRefs: [],
       timePointId: "t1",
+      fieldValues: {},
     }));
     const crowded: Work = { ...cardsBook, nodes: [...cardsBook.nodes, ...extra] };
     const { root } = renderCard({ kind: "timeNode", id: "t1" }, cardsSource({ work: crowded }));

@@ -87,6 +87,7 @@ const plan = (id: string, parentId: string | null, position: number, extra: Part
   body: "",
   textRefs: [],
   timePointId: null,
+  fieldValues: {},
   ...extra,
 });
 
@@ -181,7 +182,7 @@ function work(overrides: Partial<UndoWork> = {}): UndoWork {
     chapterTexts: {},
     chapters: [chapterRow("c1")],
     timeNodes: [],
-    lines: [{ id: "l1", position: 0, title: "主线", color: "#5b8def" }],
+    lines: [{ id: "l1", position: 0, title: "主线", color: "#5b8def", description: "", fields: [] }],
     nodes: [],
     concepts: [concept("k1"), concept("k2")],
     relations: [],
@@ -2202,8 +2203,8 @@ describe("撤回 · 挪动那两类（两组兄弟先后严格没变）", () => 
 
 describe("撤回 · 挪计划节点（作者 10-07 起的新形状：前后各一个位置）", () => {
   const LINES = [
-    { id: "l1", position: 0, title: "主线", color: "#5b8def" },
-    { id: "l2", position: 1, title: "北衙旧案", color: "#c0634d" },
+    { id: "l1", position: 0, title: "主线", color: "#5b8def", description: "", fields: [] },
+    { id: "l2", position: 1, title: "北衙旧案", color: "#c0634d", description: "", fields: [] },
   ];
   /** `l1` 顶层 n1、n2、n3，`n1` 底下 n1a；`l2` 顶层 m1。 */
   const book = (nodes: PlanNode[]) => work({ lines: LINES, nodes });
@@ -2802,6 +2803,8 @@ const lineRow = (id: string, position: number, extra: Partial<StoryLine> = {}): 
   position,
   title: id,
   color: "#5b8def",
+  description: "",
+  fields: [],
   ...extra,
 });
 

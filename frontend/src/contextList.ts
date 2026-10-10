@@ -131,7 +131,12 @@ export type EntryDetail =
    */
   | { kind: "rule"; ruleId: string; text: string }
   | { kind: "selection"; where: string; text: string }
-  | { kind: "plan"; nodeId: string; body: string }
+  /**
+   * 计划节点。`fields`（C2 B 步）：按节点所在那条线的节点模板拼成的一行值（「方向：↘ 下行；作用：铺垫」，`fieldSummaryLine`），一行里
+   * 看得出方向和作用；线没有模板、或一格都没填，就没有这个键（`contracts/context-list-golden.json` 的十二例一字不动，`planFieldCase`
+   * 那一例钉着前后端一样）。
+   */
+  | { kind: "plan"; nodeId: string; body: string; fields?: string }
   /**
    * 卷纲 / 章纲。两支各带各的 id，而不是一支带一个 `scope` 加一个通用 `id`：
    * 一个卷 id 和一个章 id 在别处不通用，合成一支就得靠读 `scope` 才知道手里那串
@@ -719,6 +724,13 @@ function selectionSection(
   };
 }
 
+/** 节点那一行值（同后端 `context_list` 的拼法）：线没模板、一格都没填就什么都不带。 */
+function planFieldLine(work: Work, node: PlanNode): { fields?: string } {
+  const fields = work.lines.find((line) => line.id === node.lineId)?.fields ?? [];
+  const line = fields.length > 0 ? fieldSummaryLine(fields, node.fieldValues ?? {}) : "";
+  return line !== "" ? { fields: line } : {};
+}
+
 /**
  * 计划 — the node's whole ancestor chain, titles and descriptions.
  *
@@ -744,7 +756,7 @@ function planSection(
       pinned: false,
       note: "",
       reason: head ? "当前计划节点" : "上级安排",
-      detail: { kind: "plan", nodeId: node.id, body: node.body },
+      detail: { kind: "plan", nodeId: node.id, body: node.body, ...planFieldLine(work, node) },
     };
   });
 
@@ -1475,7 +1487,8 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
       if (detail.text.trim()) lines.push(`选区：${detail.text}`);
       break;
     case "plan":
-      lines.push(`${detail.nodeId} · ${entry.sendTitle}`);
+      // 字段值（C2 B 步）跟在名字后面一对【】里，同卡的那一行：「n5 · 1.2 北衙抄档旧事【方向：↘ 下行；作用：铺垫】」。
+      lines.push(`${detail.nodeId} · ${entry.sendTitle}${detail.fields !== undefined ? `【${detail.fields}】` : ""}`);
       if (detail.body.trim()) lines.push(detail.body);
       break;
     case "chapter": {

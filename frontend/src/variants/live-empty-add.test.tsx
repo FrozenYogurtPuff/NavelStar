@@ -261,7 +261,7 @@ describe("live · 新添一章（带章纲）落在空书 / 空卷里", () => {
 describe("live · 空线上新添第一个节点（故事线大纲）", () => {
   const book: Work = {
     ...sample,
-    lines: [...sample.lines, { id: "l3", position: sample.lines.length, title: "空线", color: "#5b8def" }],
+    lines: [...sample.lines, { id: "l3", position: sample.lines.length, title: "空线", color: "#5b8def", description: "", fields: [] }],
   };
   const outline = () => document.querySelector<HTMLElement>('[role="tree"]');
   const emptyLine = () => within(outline() as HTMLElement).queryByRole("button", { name: /这条线还没有节点/ });

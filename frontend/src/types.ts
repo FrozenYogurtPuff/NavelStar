@@ -353,6 +353,11 @@ export type PlanNode = {
   /** Node-level 对应时间. Still meaningful when textRefs is empty — an unwritten
    * plan node must be placeable in story time. */
   timePointId: string | null;
+  /**
+   * 字段值（C2 B 步，作者 10-10）：字段 id → 值，**不随时间**（卡上的值才随时间）。字段在节点所在那条线的节点模板里
+   * （`StoryLine.fields`）；没填的格子没有键。挪到别的线上，不在那条线模板里的格子留着、不显示（挪回来还在），同卡换分类。
+   */
+  fieldValues: Record<string, FieldValue>;
 };
 
 /** A top-level, author-named line. Its nodes' children form the sub-lines. */
@@ -361,6 +366,10 @@ export type StoryLine = {
   position: number;
   title: string;
   color: string;
+  /** 作用描述（C2 B 步）：这条线管什么，如「期待账：记每个期待的埋和兑现」；空串 = 没写。 */
+  description: string;
+  /** 节点模板（C2 B 步）：线上每个计划节点按它填字段值，有先后。和设定卡分类的字段表是同一套（`FieldDef`）。 */
+  fields: FieldDef[];
 };
 
 /**

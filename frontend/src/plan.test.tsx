@@ -171,7 +171,7 @@ function stubPackage(options: {
       if (node !== null && call.method === "PATCH") {
         const id = decodeURIComponent(node[1]);
         if (!nodes.has(id)) return missing("no such plan node");
-        const stray = extras(call.body, ["title", "body", "timePointId"]);
+        const stray = extras(call.body, ["title", "body", "timePointId", "fieldValues"]);
         if (stray !== null) return stray;
         return accept();
       }
@@ -201,6 +201,8 @@ function stubPackage(options: {
           "title",
           "body",
           "timePointId",
+          // 字段值（C2 B 步，`PlanNodeCreate.fieldValues`）。
+          "fieldValues",
         ]);
         if (stray !== null) return stray;
         const id = String(call.body?.id);
@@ -365,7 +367,7 @@ afterEach(() => {
 });
 
 describe("计划树 · 新建一个节点", () => {
-  it("请求体只带这个端点写的那七个键，textRefs 不在里面", async () => {
+  it("请求体只带这个端点写的那八个键，textRefs 不在里面", async () => {
     const calls = stubPackage();
     const session = open();
     act(() => {
@@ -382,6 +384,8 @@ describe("计划树 · 新建一个节点", () => {
      */
     expect(Object.keys(created.body ?? {}).sort()).toEqual([
       "body",
+      // 字段值（C2 B 步）：新节点一格都没填，照样发一个空表（后端 `PlanNodeCreate` 的这一格这一端必填）。
+      "fieldValues",
       "id",
       "lineId",
       "parentId",

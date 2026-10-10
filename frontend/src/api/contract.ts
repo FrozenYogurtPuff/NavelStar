@@ -189,11 +189,12 @@ type _BeatCreateBodyKeys = Assert<
 type _PlanNodeCreateBodyKeys = Assert<
   Same<
     keyof PlanNodeCreateBody,
-    "id" | "lineId" | "parentId" | "position" | "title" | "body" | "timePointId"
+    "id" | "lineId" | "parentId" | "position" | "title" | "body" | "timePointId" | "fieldValues"
   >
 >;
+/** 作用描述、节点模板（C2 B 步）：采纳「新建故事线」时提议里套好的一笔带上；作者在左栏新建是空的，照样要发（后端有默认值，这一端必填）。 */
 type _StoryLineCreateBodyKeys = Assert<
-  Same<keyof StoryLineCreateBody, "id" | "position" | "title" | "color">
+  Same<keyof StoryLineCreateBody, "id" | "position" | "title" | "color" | "description" | "fields">
 >;
 type _WorkPatchBodyKeys = Assert<Same<keyof WorkPatchBody, "title">>;
 type _TextRefCreateBodyKeys = Assert<
@@ -344,10 +345,10 @@ type _ChapterPatchKeys = Assert<Same<keyof ChapterPatchBody, "title">>;
  * 故事线、卷的补丁（提议卡 fe-newkinds）。线今天改得动名字和颜色两格（颜色这一端没有入口，提议只改名）；卷只有名字
  * ——后端哪天往 `VolumePatch` 里加一格卷纲，红在这里：卷纲另有 `PUT /volumes/{id}/outline` 那一条路。
  */
-type _StoryLinePatchKeys = Assert<Same<keyof StoryLinePatchBody, "title" | "color">>;
+type _StoryLinePatchKeys = Assert<Same<keyof StoryLinePatchBody, "title" | "color" | "description" | "fields" | "dropValues">>;
 type _VolumePatchKeys = Assert<Same<keyof VolumePatchBody, "title">>;
 type _PlanNodePatchKeys = Assert<
-  Same<keyof PlanNodePatchBody, "title" | "body" | "timePointId">
+  Same<keyof PlanNodePatchBody, "title" | "body" | "timePointId" | "fieldValues">
 >;
 type _TextRefPatchKeys = Assert<
   Same<keyof TextRefPatchBody, "from" | "to" | "timePointId">

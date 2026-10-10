@@ -247,3 +247,67 @@ export function droppedFieldValues(values: FieldValueMap, oldFields: readonly Fi
   }
   return next;
 }
+
+// ---------------------------------------------------------------------------
+// 计划节点上的值（C2 B 步）：`{字段 id: 值}`，**不随时间**；没填的格子没有键。字段表是节点所在那条线的节点模板（`StoryLine.fields`）。
+// ---------------------------------------------------------------------------
+
+/** 节点值那一张表（不随时间）。 */
+export type NodeFieldValues = Record<string, FieldValue>;
+
+/**
+ * 在一组节点值上改几格：空值 = 删掉那一格，别的格子（连同挪过线、不在现在模板里、留着不显示的那几格）原样。后端
+ * `field_templates.merge_values` / `PATCH /plan-nodes/{id}` 的 `fieldValues` 同一条规矩。多选照字段的选项表次序排好要调用的人先做
+ * （`normalizeValue`），这里不认识字段。
+ */
+export function mergeNodeValues(current: NodeFieldValues, changes: NodeFieldValues): NodeFieldValues {
+  const next: NodeFieldValues = { ...current };
+  for (const [fieldId, value] of Object.entries(changes)) {
+    if (isEmptyValue(value)) delete next[fieldId];
+    else next[fieldId] = Array.isArray(value) ? [...value] : value;
+  }
+  return next;
+}
+
+/**
+ * 节点模板从 `oldFields` 换成 `newFields`，一组节点值会变成什么样（确认了「一起清掉」之后本地跟着清的那一份，后端
+ * `field_templates.dropped` 同一条规矩）：删掉的字段那一格没了；删掉的选项，单选那一格没了、多选去掉那一项（去空了那一格也没了）。
+ */
+export function droppedNodeValues(values: NodeFieldValues, oldFields: readonly FieldDef[], newFields: readonly FieldDef[]): NodeFieldValues {
+  const kept = new Map(newFields.map((field) => [field.id, field]));
+  const next: NodeFieldValues = { ...values };
+  for (const field of oldFields) {
+    const after = kept.get(field.id);
+    if (after === undefined) {
+      delete next[field.id];
+      continue;
+    }
+    const gone = new Set(field.options.map((option) => option.id).filter((id) => !after.options.some((option) => option.id === id)));
+    const value = next[field.id];
+    if (gone.size === 0 || value === undefined) continue;
+    if (typeof value === "string" && gone.has(value)) delete next[field.id];
+    else if (Array.isArray(value) && value.some((item) => gone.has(item))) {
+      const left = value.filter((item) => !gone.has(item));
+      if (left.length === 0) delete next[field.id];
+      else next[field.id] = left;
+    }
+  }
+  return next;
+}
+
+/**
+ * 节点的一枚小标签（计划页大纲那一行，作者看过的样子 `└ 超市里的九条怜  [↘] [铺垫]`）：单选 / 多选每个选中的选项一枚（`option`，选项
+ * 文字），任意值一枚淡色短签（`text`，长了截断、悬停看全是画的那一侧的事）。按模板次序、多选按选项表次序；没填的格子不画。
+ */
+export type NodeFieldTag = { fieldId: string; name: string; kind: "option" | "text"; text: string };
+
+export function nodeFieldTags(fields: readonly FieldDef[], values: NodeFieldValues): NodeFieldTag[] {
+  return fields.flatMap((field) =>
+    valueLabels(field, values[field.id]).map((text) => ({
+      fieldId: field.id,
+      name: field.name,
+      kind: field.type === "text" ? ("text" as const) : ("option" as const),
+      text,
+    })),
+  );
+}

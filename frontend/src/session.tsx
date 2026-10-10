@@ -64,6 +64,7 @@ import {
   putCardText,
   putCardFieldValues,
   fetchCardCategoryFieldsImpact,
+  fetchStoryLineFieldsImpact,
   type CardCategoryFieldsImpact,
   type Fetched,
   patchWork,
@@ -93,6 +94,7 @@ import {
   type ChapterClearedRefs,
   type ChapterDeleteImpact,
   type StoryLineDeleteImpact,
+  type StoryLineFieldsImpact,
   type ClearedRefs,
   type BeatRangesBody,
   type MaterialPatch,
@@ -201,8 +203,10 @@ import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
 import {
   carriedFieldValues,
   droppedFieldValues,
+  droppedNodeValues,
   fieldsOfCategory,
   isEmptyValue,
+  mergeNodeValues,
   normalizeTemplate,
   normalizeValue,
   templateProblem,
@@ -1026,8 +1030,31 @@ export type Session = {
    * 提议卡 fe-newkinds 那七个写入口：采纳 / 撤回「故事线新增 / 修改 / 移动」「卷新增 / 修改 / 移动 / 删除」（「故事线删除」
    * 走现成的 `deleteStoryLine`）。id 与槽号由调用方给，建完不切过去；理由写在各自的实现头上。
    */
-  addStoryLine: (spec: { id: string; position: number; title: string; color: string }) => void;
+  /** `description` / `fields`（C2 B 步）：采纳「新建故事线」时提议里写好的作用描述、套好的节点模板（字段连 id 原样）；不给是空的。 */
+  addStoryLine: (spec: {
+    id: string;
+    position: number;
+    title: string;
+    color: string;
+    description?: string;
+    fields?: FieldDef[];
+  }) => void;
   renameStoryLine: (lineId: string, title: string) => WriteRefusal | undefined;
+  /**
+   * 故事线的作用描述（C2 B 步）：这条线管什么。作者在线的设置里打字走合并器（同分类描述）；采纳「改作用描述」也走这一条。线不在了交回
+   * 为什么、不发。
+   */
+  setStoryLineDescription: (lineId: string, description: string) => WriteRefusal | undefined;
+  /**
+   * 故事线的节点模板（C2 B 步）：整份换（共用编辑组件存的就是整份），同分类的字段表那一套（`setCardCategoryFields`）。同一个字段改名、
+   * 改选项文字，节点上的值不动（按 id 存）。
+   *
+   * **删掉有值的字段 / 选项要先问作者**：先 `checkStoryLineFields` 问后端会清掉几个节点上的值（这个数不在前端算），有就弹确认框，作者点了
+   * 「一起清掉」才带 `dropValues: true` 发；不带又有值要清，后端回 409，这一笔不落。确认了：本地节点上的值照同一条规矩跟着清
+   * （`droppedNodeValues`，全书的节点都算——字段 id 全书唯一）。字段表不合规矩（`templateProblem`）、改了类型，在这一侧就挡下。
+   */
+  setStoryLineFields: (lineId: string, fields: FieldDef[], options?: { dropValues?: boolean }) => WriteRefusal | undefined;
+  checkStoryLineFields: (lineId: string, fields: FieldDef[]) => Promise<Fetched<StoryLineFieldsImpact>>;
   reorderStoryLines: (orderedIds: readonly string[]) => void;
   addVolume: (spec: { id: string; position: number; title: string; outline: string }) => void;
   renameVolume: (volumeId: string, title: string) => WriteRefusal | undefined;
@@ -1090,6 +1117,8 @@ export type Session = {
     id?: string,
     /** 新节点的标题。不给是「新节点」（旧的横向卡片那一套）；大纲新建的是空标题，光标进去直接打字（`OutlineWorkbench`）。 */
     title?: string,
+    /** 新节点的字段值（C2 B 步）：采纳「新增计划节点」时提议里的值，随建节点那一笔一起发；空的格子不存。不给是一格都没填。 */
+    fieldValues?: Record<string, FieldValue>,
   ) => string;
   // ~~`ensureChildAndDrill`~~：横向卡片底下「建子节点并下钻」那颗钮用的，卡片 2026-10-06 换成大纲取消了（大纲里建子节点是 Tab）。
   reorderPlanNode: (nodeId: string, targetSlot: number) => WriteRefusal | undefined;
@@ -1114,6 +1143,12 @@ export type Session = {
   ) => void;
   deletePlanNode: (nodeId: string, option?: TombstoneWrite) => WriteRefusal | undefined;
   updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
+  /**
+   * 改一个节点的几格字段值（C2 B 步，不随时间）：只改给了的那几格，空值 = 清掉那一格，别的格子原样（`mergeNodeValues`，同后端）。按节点
+   * 所在那条线的节点模板校验：字段不在模板里、选项外的值，在这一侧就挡下、交回为什么，不发。多选按选项表次序排好再发。作者在节点详情里
+   * 改、采纳 / 撤回「改字段值」都走这一条；连着改几格走合并器（同标题、摘要）。
+   */
+  setNodeFieldValues: (nodeId: string, changes: Record<string, FieldValue>) => WriteRefusal | undefined;
   /**
    * 给一个节点加一段对应正文，排在最后。`option`：采纳「加对应正文」那一笔递提议里铸好的 id 和对应时间（同 `insertPlanNode`
    * 收 `id` 的理由：同一轮里后一条提议指名道姓改的就是这个 id），作者自己加不递，照旧现铸、不挂对应时间。
@@ -1527,6 +1562,8 @@ const copyTextRef = (ref: TextRef): TextRef => ({
 const copyPlanNode = (node: PlanNode): PlanNode => ({
   ...node,
   textRefs: node.textRefs.map(copyTextRef),
+  // 多选的值是数组：同 `textRefs`，本地那份被改到时不能顺着引用改到「磁盘上那份」。
+  fieldValues: mergeNodeValues({}, node.fieldValues ?? {}),
 });
 
 /**
@@ -4474,6 +4511,7 @@ function SessionState({
     position: number,
     givenId?: string,
     title = "新节点",
+    fieldValues: Record<string, FieldValue> = {},
   ): string => {
     // 给了就用给的那个（理由见契约上那一段）。校验留给服务端：`plan.py` 的写入模型
     // 只收 ULID，形状不对是一次 422，会走队列自己的报错路，不在这里悄悄换一个。
@@ -4487,6 +4525,8 @@ function SessionState({
       body: "",
       textRefs: [],
       timePointId: null,
+      // 空的格子不存（同后端 `create_plan_node`）。
+      fieldValues: mergeNodeValues({}, fieldValues),
     };
     const placed = insertNodeAt(nodesRef.current, nextNode, position);
     setPlanNodes(placed);
@@ -4518,6 +4558,7 @@ function SessionState({
           title: stored.title,
           body: stored.body,
           timePointId: stored.timePointId,
+          fieldValues: stored.fieldValues,
         }),
       confirm: (held) => insertNodeAt(held, copyPlanNode(stored), stored.position),
       describe: { scope: "计划树", subject: stored.title, action: "create" },
@@ -4572,11 +4613,14 @@ function SessionState({
       position: storyLinesRef.current.length,
       title,
       color: firstStoryLineColor,
+      // 作者在左栏新建的线：作用描述、节点模板都是空的，之后在线的设置里写（C2 B 步）。
+      description: "",
+      fields: [],
     };
     setStoryLines([...storyLinesRef.current, { ...line }]);
     setLineId(id);
     storyLineSlot.write({
-      // 四个字段全是必填（后端 `StoryLineCreate`），逐个点名而不是把 `line` 摊
+      // 六个字段全是必填（后端 `StoryLineCreate`），逐个点名而不是把 `line` 摊
       // 开：日后给领域对象加字段不会顺手捎进请求里。同 `insertPlanNode`。
       send: () =>
         sendCreateStoryLine({
@@ -4584,6 +4628,8 @@ function SessionState({
           position: line.position,
           title: line.title,
           color: line.color,
+          description: line.description,
+          fields: line.fields,
         }),
       confirm: (held) => [...held, { ...line }],
       describe: { scope: "故事线", subject: line.title, action: "create" },
@@ -4924,13 +4970,35 @@ function SessionState({
    * `position` 是槽号，后端 `create_story_line` 按它插入、其后顺延（`_insert_at`），本地照同一个规矩摆（`placeInOrder`）。
    * 「排在谁后面」换成槽号是接线层的事——会话这一层不认识那个词（同 `addChapter`）。
    */
-  const addStoryLine = (spec: { id: string; position: number; title: string; color: string }): void => {
-    const line: StoryLine = { id: spec.id, position: spec.position, title: spec.title, color: spec.color };
+  const addStoryLine = (spec: {
+    id: string;
+    position: number;
+    title: string;
+    color: string;
+    description?: string;
+    fields?: FieldDef[];
+  }): void => {
+    const line: StoryLine = {
+      id: spec.id,
+      position: spec.position,
+      title: spec.title,
+      color: spec.color,
+      // 提议里写好的作用描述、套好的节点模板（C2 B 步），字段 id 原样：同一轮里挂在这条线上的节点的值按这些 id 存。
+      description: spec.description ?? "",
+      fields: normalizeTemplate(spec.fields ?? []),
+    };
     setStoryLines(placeInOrder(storyLinesRef.current, line));
     storyLineSlot.write({
-      // 四个字段全是必填（后端 `StoryLineCreate`），逐个点名，理由同 `createStoryLine`。
+      // 六个字段全是必填（后端 `StoryLineCreate`），逐个点名，理由同 `createStoryLine`。
       send: () =>
-        sendCreateStoryLine({ id: line.id, position: line.position, title: line.title, color: line.color }),
+        sendCreateStoryLine({
+          id: line.id,
+          position: line.position,
+          title: line.title,
+          color: line.color,
+          description: line.description,
+          fields: line.fields,
+        }),
       confirm: (held) => placeInOrder(held, { ...line }),
       describe: { scope: "故事线", subject: line.title, action: "create" },
     });
@@ -4950,6 +5018,83 @@ function SessionState({
       confirm: (held) => held.map((line) => (line.id === targetLineId ? { ...line, title } : line)),
       describe: { scope: "故事线", subject: title, action: "update" },
     });
+  };
+
+  /**
+   * 故事线的作用描述（C2 B 步）。打字走合并器（同分类描述 `setCardCategoryDescription`）：静止 300ms 或失焦时发一次，同一条线上连着打的
+   * 合成一次 PATCH。**原样发**，不去首尾空白：采纳「改作用描述」的记录比的是 `after.description == payload.description`（提议那一侧已经
+   * 去过了）。
+   */
+  const setStoryLineDescription = (targetLineId: string, description: string): WriteRefusal | undefined => {
+    const line = storyLinesRef.current.find((one) => one.id === targetLineId);
+    if (line === undefined) return refuse("这条故事线已经不在了");
+    setStoryLines(storyLinesRef.current.map((one) => (one.id === targetLineId ? { ...one, description } : one)));
+    storyLineSlot.patch<{ description: string }>({
+      key: `story-line:${targetLineId}:description`,
+      merge: () => ({ description }),
+      send: (merged) => updateStoryLineWrite(targetLineId, merged),
+      confirm: (held, merged) => held.map((one) => (one.id === targetLineId ? { ...one, ...merged } : one)),
+      describe: { scope: "故事线", subject: line.title, action: "update" },
+    });
+    return undefined;
+  };
+
+  const checkStoryLineFields = (targetLineId: string, fields: FieldDef[]) =>
+    fetchStoryLineFieldsImpact(targetLineId, normalizeTemplate(fields));
+
+  /** 全书节点的值照 `droppedNodeValues` 清（删字段 / 删选项确认之后；纯函数，`confirm` 里也用它）。 */
+  const withDroppedNodeValues = (list: readonly PlanNode[], before: FieldDef[], after: FieldDef[]): PlanNode[] =>
+    // 值按字段 id 存，字段 id 全书只属于这一条线：挪到别的线上、还留着这条线的值的节点也一起清，同后端。
+    list.map((node) => {
+      const kept = droppedNodeValues(node.fieldValues, before, after);
+      return Object.keys(kept).length === Object.keys(node.fieldValues).length &&
+        Object.entries(kept).every(([key, value]) => node.fieldValues[key] === value)
+        ? node
+        : { ...node, fieldValues: kept };
+    });
+
+  const setStoryLineFields = (
+    targetLineId: string,
+    fields: FieldDef[],
+    options?: { dropValues?: boolean },
+  ): WriteRefusal | undefined => {
+    const line = storyLinesRef.current.find((one) => one.id === targetLineId);
+    if (line === undefined) return refuse("这条故事线已经不在了");
+    const problem = templateProblem(fields);
+    if (problem !== null) return refuse(problem);
+    const next = normalizeTemplate(fields);
+    const before = line.fields;
+    // 不许改类型（同一个 id 换类型）：编辑组件本来就不给改，这里再挡一道（后端也是 422）。
+    if (next.some((field) => before.some((old) => old.id === field.id && old.type !== field.type))) {
+      return refuse("字段的类型不能直接改：删掉这个字段再加一个新的。");
+    }
+    const dropValues = options?.dropValues === true;
+    queue.flush();
+    const nextLines = storyLinesRef.current.map((one) => (one.id === targetLineId ? { ...one, fields: next } : one));
+    setStoryLines(nextLines);
+    const send = () =>
+      updateStoryLineWrite(targetLineId, dropValues ? { fields: next, dropValues: true } : { fields: next });
+    const describe = { scope: "故事线", subject: line.title, action: "update" } as const;
+    if (!dropValues) {
+      storyLineSlot.write({
+        send,
+        confirm: (held) => held.map((one) => (one.id === targetLineId ? { ...one, fields: next } : one)),
+        describe,
+      });
+      return undefined;
+    }
+    /** **一次写入动到两个槽**（故事线的模板、全书节点上被清掉的值），同 `deleteStoryLine` 走 `queue.write`。 */
+    setPlanNodes(withDroppedNodeValues(nodesRef.current, before, next));
+    queue.write({
+      send,
+      // 拿着已确认值改那几格（`amend`）：本地状态里别的线、别的节点可能压着还没发出去的字，整份拼进去就替它们打了「已经进包」的包票。
+      confirm: () => {
+        storyLineSlot.amend((held) => held.map((one) => (one.id === targetLineId ? { ...one, fields: next } : one)));
+        planSlot.amend((held) => withDroppedNodeValues(held, before, next).map(copyPlanNode));
+      },
+      describe,
+    });
+    return undefined;
   };
 
   /**
@@ -5537,6 +5682,42 @@ function SessionState({
       confirm: (held) => removeNodeSubtree(held, targetNodeId).nodes,
       describe: { scope: "计划树", subject: name, action: "delete" },
     });
+  };
+
+  const setNodeFieldValues = (
+    targetNodeId: string,
+    changes: Record<string, FieldValue>,
+  ): WriteRefusal | undefined => {
+    const node = nodesRef.current.find((one) => one.id === targetNodeId);
+    if (node === undefined) return refuse("这个计划节点已经不在了");
+    const fields = storyLinesRef.current.find((line) => line.id === node.lineId)?.fields ?? [];
+    const checked: Record<string, FieldValue> = {};
+    for (const [fieldId, value] of Object.entries(changes)) {
+      const field = fields.find((one) => one.id === fieldId);
+      if (field === undefined) return refuse("这一格不在这条故事线的节点模板里了。");
+      const problem = valueProblem(field, value);
+      if (problem !== null) return refuse(problem);
+      checked[fieldId] = normalizeValue(field, value);
+    }
+    if (Object.keys(checked).length === 0) return undefined;
+    setPlanNodes(
+      nodesRef.current.map((one) =>
+        one.id === targetNodeId ? { ...one, fieldValues: mergeNodeValues(one.fieldValues, checked) } : one,
+      ),
+    );
+    planSlot.patch<{ fieldValues: Record<string, FieldValue> }>({
+      // 同一个节点上连着改几格合成一次 PATCH：后一下盖前一下的同一格，不同格子都带上（后端只改给了的几格）。键和标题 / 摘要那一份分开：
+      // 两份各自合并，谁也不吞谁。
+      key: `${targetNodeId}:fieldValues`,
+      merge: (previous) => ({ fieldValues: { ...previous?.fieldValues, ...checked } }),
+      send: (merged) => patchPlanNode(targetNodeId, merged),
+      confirm: (held, merged) =>
+        held.map((one) =>
+          one.id === targetNodeId ? { ...one, fieldValues: mergeNodeValues(one.fieldValues, merged.fieldValues) } : one,
+        ),
+      describe: { scope: "计划树", subject: nodeLabel(targetNodeId), action: "update" },
+    });
+    return undefined;
   };
 
   const updateNode = (
@@ -8006,6 +8187,9 @@ function SessionState({
       createVolume,
       addStoryLine,
       renameStoryLine,
+      setStoryLineDescription,
+      setStoryLineFields,
+      checkStoryLineFields,
       reorderStoryLines,
       addVolume,
       renameVolume,
@@ -8021,6 +8205,7 @@ function SessionState({
       restorePlanNode,
       deletePlanNode,
       updateNode,
+      setNodeFieldValues,
       addTextRef,
       updateTextRef,
       removeTextRef,
