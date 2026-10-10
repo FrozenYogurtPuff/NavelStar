@@ -1,5 +1,6 @@
 import { vi } from "vitest";
-import type { CardCategory, Concept, Relation, Work } from "../types";
+import { carriedFieldValues, droppedFieldValues, fold, isEmptyValue, normalizeValue, valueProblem } from "../fieldTemplates";
+import type { CardCategory, Concept, FieldDef, FieldValue, Relation, Work } from "../types";
 
 /**
  * 设定卡分类那一单（作者 10-06，`spec-card-categories.md`）的假后端：照 spec 的规矩在内存里管设定卡、关系卡和分类清单，会话发出去的
@@ -20,6 +21,14 @@ import type { CardCategory, Concept, Relation, Work } from "../types";
  * 那一份——测「前端套没套」问的正是它。
  *
  * 别的写入一律回 `{revision}`；别的 GET 只认登场区间预检（回 0），其余 404。
+ *
+ * **C2（作者 10-10）加的那几条**，照后端 `field_templates` / `card_categories` / `cards` 的规矩（spec-c2-field-templates）：
+ * - 分类的 `description`、`fields`（POST / PATCH 收；PATCH 的 `fields` 整份换）。删掉的字段 / 选项在卡上有非空值（连各时间点）而没带
+ *   `dropValues: true` → 409 `field_values_would_drop`（带 `impact`）；带了就清（`droppedFieldValues`）。同 id 换类型 422。
+ * - `POST /card-categories/{id}/fields-impact {fields}` → `{cards, fields, options}`：只算不写。
+ * - `POST /concepts` / `/relations` 的 `fieldValues`（最初那一份）、`PUT /cards/{kind}/{id}/field-values {timePointId, values, unset?}`：
+ *   按卡现在分类的字段表校验，不合 422；最初那一份写空值 = 删那一格，某一刻写空值留一格（从这一刻起清掉）。
+ * - 换分类（PATCH 的 `type` 变了）：同名同类型的值搬过去、其余留着（`carriedFieldValues`）。
  */
 export type Sent = { method: string; path: string; body: unknown };
 
@@ -39,6 +48,77 @@ export function stubCardServer(work: Work) {
   const ok = (extra: Record<string, unknown> = {}) => json(200, { revision: ++revision, ...extra });
 
   const cardsOf = (kind: "concept" | "relation"): readonly { type: string }[] => (kind === "concept" ? concepts : relations);
+  const fieldsOfType = (kind: "concept" | "relation", name: string): FieldDef[] =>
+    name === "" ? [] : categories.find((one) => one.kind === kind && one.name === name)?.fields ?? [];
+  /** 按字段表校验一组值：字段不在表里、值不合，回一句；合回 null。 */
+  const valuesProblem = (fields: FieldDef[], values: Record<string, FieldValue>): string | null => {
+    for (const [fieldId, value] of Object.entries(values)) {
+      const field = fields.find((one) => one.id === fieldId);
+      if (field === undefined) return "value names a field that is not in this template";
+      const problem = valueProblem(field, value);
+      if (problem !== null) return problem;
+    }
+    return null;
+  };
+  const writeValues = <T extends Concept | Relation>(
+    kind: "concept" | "relation",
+    card: T,
+    at: string,
+    values: Record<string, FieldValue>,
+    unset: string[],
+  ): T => {
+    const fields = fieldsOfType(kind, card.type);
+    const next: Record<string, Record<string, FieldValue>> = { ...card.fieldValues };
+    for (const fieldId of unset) {
+      const history = { ...(next[fieldId] ?? {}) };
+      delete history[at];
+      if (Object.keys(history).length === 0) delete next[fieldId];
+      else next[fieldId] = history;
+    }
+    for (const [fieldId, raw] of Object.entries(values)) {
+      const field = fields.find((one) => one.id === fieldId)!;
+      const value = normalizeValue(field, raw);
+      const history = { ...(next[fieldId] ?? {}) };
+      if (at === "" && isEmptyValue(value)) delete history[at];
+      else history[at] = value;
+      if (Object.keys(history).length === 0) delete next[fieldId];
+      else next[fieldId] = history;
+    }
+    return { ...card, fieldValues: next };
+  };
+  /** 字段表换成 `after` 会清掉哪些值（同后端 `_fields_impact`）：有非空值的卡，按字段 / 选项各列一行。 */
+  const fieldsImpact = (before: FieldDef[], after: FieldDef[]) => {
+    const every = new Set<string>();
+    const all = [...concepts.map((card) => ["concept", card] as const), ...relations.map((card) => ["relation", card] as const)];
+    const holders = (fieldId: string, optionId?: string) => {
+      const keys = new Set<string>();
+      for (const [kind, card] of all) {
+        const hit = Object.values(card.fieldValues[fieldId] ?? {}).some((value) =>
+          optionId === undefined ? !isEmptyValue(value) : value === optionId || (Array.isArray(value) && value.includes(optionId)),
+        );
+        if (hit) keys.add(`${kind}:${card.id}`);
+      }
+      return keys;
+    };
+    const fields = [];
+    const options = [];
+    for (const field of before) {
+      const kept = after.find((one) => one.id === field.id);
+      if (kept === undefined) {
+        const keys = holders(field.id);
+        keys.forEach((key) => every.add(key));
+        if (keys.size > 0) fields.push({ id: field.id, name: field.name, cards: keys.size });
+        continue;
+      }
+      for (const option of field.options) {
+        if (kept.options.some((one) => one.id === option.id)) continue;
+        const keys = holders(field.id, option.id);
+        keys.forEach((key) => every.add(key));
+        if (keys.size > 0) options.push({ fieldId: field.id, fieldName: field.name, optionId: option.id, label: option.label, cards: keys.size });
+      }
+    }
+    return { cards: every.size, fields, options };
+  };
   const ofKind = (kind: string) => categories.filter((one) => one.kind === kind).sort((a, b) => a.position - b.position);
 
   /** 自动加：名字非空、同一类清单里没有 → 加在最后，模板空。 */
@@ -51,7 +131,9 @@ export function stubCardServer(work: Work) {
   const autoRemove = (kind: "concept" | "relation", name: string) => {
     if (name === "") return;
     if (cardsOf(kind).some((card) => card.type === name)) return;
-    categories = categories.filter((one) => !(one.kind === kind && one.name === name && one.template === ""));
+    categories = categories.filter(
+      (one) => !(one.kind === kind && one.name === name && one.template === "" && one.description === "" && one.fields.length === 0),
+    );
   };
 
   const handle = (sent: Sent): Response => {
@@ -73,15 +155,22 @@ export function stubCardServer(work: Work) {
         existsFrom: null,
         existsUntil: null,
       };
-      concepts.push(card);
+      const initial = (body.fieldValues ?? {}) as Record<string, FieldValue>;
       autoAdd("concept", card.type);
+      const problem = valuesProblem(fieldsOfType("concept", card.type), initial);
+      if (problem !== null) return json(422, { error: "constraint_violated", detail: problem });
+      concepts.push(writeValues("concept", card, "", initial, []));
       return ok();
     }
     if (method === "PATCH" && (hit = /^\/concepts\/([^/]+)$/.exec(path)) !== null) {
       const id = decodeURIComponent(hit[1]);
       const was = concepts.find((card) => card.id === id);
       if (was === undefined) return json(404, { detail: "concept not found" });
-      concepts = concepts.map((card) => (card.id === id ? { ...card, ...(body as Partial<Concept>) } : card));
+      const carry = (card: Concept): Concept =>
+        typeof body.type === "string" && body.type !== was.type
+          ? { ...card, fieldValues: carriedFieldValues(card.fieldValues, fieldsOfType("concept", was.type), fieldsOfType("concept", body.type)) }
+          : card;
+      concepts = concepts.map((card) => (card.id === id ? carry({ ...card, ...(body as Partial<Concept>) }) : card));
       if (typeof body.type === "string" && body.type !== was.type) {
         autoAdd("concept", body.type);
         autoRemove("concept", was.type);
@@ -116,15 +205,22 @@ export function stubCardServer(work: Work) {
         existsFrom: null,
         existsUntil: null,
       };
-      relations.push(card);
+      const initial = (body.fieldValues ?? {}) as Record<string, FieldValue>;
       autoAdd("relation", card.type);
+      const problem = valuesProblem(fieldsOfType("relation", card.type), initial);
+      if (problem !== null) return json(422, { error: "constraint_violated", detail: problem });
+      relations.push(writeValues("relation", card, "", initial, []));
       return ok();
     }
     if (method === "PATCH" && (hit = /^\/relations\/([^/]+)$/.exec(path)) !== null) {
       const id = decodeURIComponent(hit[1]);
       const was = relations.find((card) => card.id === id);
       if (was === undefined) return json(404, { detail: "relation not found" });
-      relations = relations.map((card) => (card.id === id ? { ...card, ...(body as Partial<Relation>) } : card));
+      const carry = (card: Relation): Relation =>
+        typeof body.type === "string" && body.type !== was.type
+          ? { ...card, fieldValues: carriedFieldValues(card.fieldValues, fieldsOfType("relation", was.type), fieldsOfType("relation", body.type)) }
+          : card;
+      relations = relations.map((card) => (card.id === id ? carry({ ...card, ...(body as Partial<Relation>) }) : card));
       if (typeof body.type === "string" && body.type !== was.type) {
         autoAdd("relation", body.type);
         autoRemove("relation", was.type);
@@ -153,6 +249,22 @@ export function stubCardServer(work: Work) {
       return ok();
     }
 
+    /* ---- 卡上的字段值（C2） ---- */
+    if (method === "PUT" && (hit = /^\/cards\/(concept|relation)\/([^/]+)\/field-values$/.exec(path)) !== null) {
+      const kind = hit[1] as "concept" | "relation";
+      const id = decodeURIComponent(hit[2]);
+      const card = (kind === "concept" ? concepts : relations).find((one) => one.id === id);
+      if (card === undefined) return json(404, { detail: "no such card" });
+      const values = (body.values ?? {}) as Record<string, FieldValue>;
+      const unset = (body.unset ?? []) as string[];
+      const problem = valuesProblem(fieldsOfType(kind, card.type), values);
+      if (problem !== null) return json(422, { error: "constraint_violated", detail: problem });
+      const at = (body.timePointId as string | null) ?? "";
+      if (kind === "concept") concepts = concepts.map((one) => (one.id === id ? writeValues(kind, one, at, values, unset) : one));
+      else relations = relations.map((one) => (one.id === id ? writeValues(kind, one, at, values, unset) : one));
+      return ok();
+    }
+
     /* ---- 分类清单 ---- */
     if (method === "POST" && path === "/card-categories") {
       const kind = String(body.kind) as "concept" | "relation";
@@ -161,7 +273,15 @@ export function stubCardServer(work: Work) {
       if (categories.some((one) => one.kind === kind && one.name === name)) return json(409, { detail: "duplicate category" });
       const last = ofKind(kind).at(-1);
       const id = `cat-new-${++made}`;
-      categories.push({ id, kind, name, template: String(body.template ?? ""), position: last === undefined ? 0 : last.position + 1, description: "", fields: [] });
+      categories.push({
+        id,
+        kind,
+        name,
+        template: String(body.template ?? ""),
+        position: last === undefined ? 0 : last.position + 1,
+        description: String(body.description ?? ""),
+        fields: (body.fields ?? []) as FieldDef[],
+      });
       return ok({ id });
     }
     if (method === "PUT" && path === "/card-categories/order") {
@@ -183,16 +303,37 @@ export function stubCardServer(work: Work) {
         if (was.kind === "concept") concepts = concepts.map((card) => (card.type === was.name ? { ...card, type: name } : card));
         else relations = relations.map((card) => (card.type === was.name ? { ...card, type: name } : card));
       }
+      if (Array.isArray(body.fields)) {
+        const after = body.fields as FieldDef[];
+        const names = after.map((field) => fold(field.name));
+        if (names.some((name) => name === "") || new Set(names).size !== names.length) return json(422, { detail: "bad field names" });
+        if (after.some((field) => was.fields.some((old) => old.id === field.id && old.type !== field.type))) {
+          return json(422, { detail: "a field's type cannot change" });
+        }
+        const impact = fieldsImpact(was.fields, after);
+        if (impact.cards > 0 && body.dropValues !== true) {
+          return json(409, { error: "field_values_would_drop", detail: "confirm with dropValues", impact });
+        }
+        concepts = concepts.map((card) => ({ ...card, fieldValues: droppedFieldValues(card.fieldValues, was.fields, after) }));
+        relations = relations.map((card) => ({ ...card, fieldValues: droppedFieldValues(card.fieldValues, was.fields, after) }));
+      }
       categories = categories.map((one) =>
         one.id === id
           ? {
               ...one,
               ...(typeof body.name === "string" ? { name: body.name } : {}),
               ...(typeof body.template === "string" ? { template: body.template } : {}),
+              ...(typeof body.description === "string" ? { description: body.description } : {}),
+              ...(Array.isArray(body.fields) ? { fields: body.fields as FieldDef[] } : {}),
             }
           : one,
       );
       return ok();
+    }
+    if (method === "POST" && (hit = /^\/card-categories\/([^/]+)\/fields-impact$/.exec(path)) !== null) {
+      const was = categories.find((one) => one.id === decodeURIComponent(hit![1]));
+      if (was === undefined) return json(404, { detail: "category not found" });
+      return json(200, fieldsImpact(was.fields, (body.fields ?? []) as FieldDef[]));
     }
     if (method === "DELETE" && (hit = /^\/card-categories\/([^/]+)$/.exec(path)) !== null) {
       const id = decodeURIComponent(hit[1]);
