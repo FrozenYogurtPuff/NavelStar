@@ -145,7 +145,8 @@ def test_blank_strings_count_as_not_filled(seeded: Path, monkeypatch: pytest.Mon
 
 
 def test_set_type_with_a_blank_card_type_makes_the_card_uncategorized(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """空串当没填的唯一例外：propose_card 的 set_type 写 `card_type: ""` 是改成未分类（作者 10-06：分类可以空着），不是没给。"""
+    """空串当没填的例外之一：propose_card 的 set_type 写 `card_type: ""` 是改成未分类（作者 10-06：分类可以空着），不是没给。
+    另一个是 propose_time_point edit 的 `description: ""`：清掉说明（单子 fe-deferred-batch 第 3 条，`test_time_point_proposals_checked.py`）。"""
     round_ = _dispatch(seeded, monkeypatch, "set-type-blank", [
         ("propose_card", {"action": "set_type", "id": "k1", "card_type": "", "rationale": "沈砚不归人物那一类"}),
     ])

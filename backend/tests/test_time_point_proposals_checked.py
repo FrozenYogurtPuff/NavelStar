@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from backend.change_set import list_items
+from backend.storage import create_package, sample_seed
 
 from .test_pending_plan_layers import Call, _ask
 
@@ -136,6 +137,26 @@ def test_a_real_edit_is_recorded_with_the_title_trimmed(seeded: Path, monkeypatc
     assert all("error" not in round_.returns[name] for name in ("title", "folder")), round_.returns
     payloads = {item["target"]["id"]: item["payload"] for item in list_items(seeded)}
     assert payloads == {"t1": {"title": "初雪那夜"}, "sf3": {"description": "青绫一案从头到尾。"}}
+
+
+def test_an_edit_with_a_blank_description_clears_it(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """单子 fe-deferred-batch 第 3 条：description 给空串是清掉说明（~~工具层 `or None` 把它当没给，说明永远清不掉~~）。"""
+    round_ = _ask(seeded, monkeypatch, [lambda r: [_call("edit", id="t1", description="")]])
+    assert "error" not in round_.returns["call"], round_.returns["call"]
+    assert [(item["target"], item["payload"]) for item in list_items(seeded)] == [({"id": "t1"}, {"description": ""})]
+
+
+def test_clearing_a_description_that_is_already_blank_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """「改完没变」那道核照旧：说明本来就是空的又给空串，算没变。"""
+    seed = sample_seed()
+    for node in seed["timeNodes"]:
+        if node["id"] == "t1":
+            node["description"] = ""
+    package = tmp_path / "空说明.navelstar"
+    create_package(package, seed)
+    assert _refused(package, monkeypatch, "edit", id="t1", description="") == (
+        "时间点「入司夜」改完和现在一样（名字、说明都已经是这样了），没有要改的。"
+    )
 
 
 # ---- read_timeline 标待删除 ----

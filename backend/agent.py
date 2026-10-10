@@ -665,7 +665,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
     "propose_time_point": ("时刻", {
         "add": "要填 title；不给 id；parent_id、after_id 定落点，after_id 为空排在最前；parent_id 只能填分组；after_id 可以填这条对话里刚提议、还没采纳的同一层的新时间点，一轮里能排出一串；description 可选",
         "move": "要填 id；parent_id 只能填分组，不填放最上层；after_id 填挪过去那一层里排在前面的那一个，为空排在最前；分组连同里面的一起挪，不能挪进它自己里面；挪完要和现在不一样",
-        "edit": "要填 id，title、description 至少给一个，改完要和现在不一样",
+        "edit": "要填 id，title、description 至少给一个，改完要和现在不一样；description 给空串是清掉说明",
         "remove": "要填 id；删分组连同里面的一起删",
     }),
     "propose_card": ("卡片", {
@@ -1509,12 +1509,14 @@ def propose_time_point_tool(
     parent_id: Annotated[str | None, Field(description="add / move 用：放进时间轴上哪个分组（分组 id，read_timeline 里 kind 是 folder 的那种）；不填放在最上层。时间点底下不能再挂时间点。")] = None,
     after_id: Annotated[str | None, Field(description="add / move 用：排在同一层哪个时间点（或分组）后面；不填排在最前。add 时也可以填这条对话里刚提议、还没采纳的同一层的新时间点。")] = None,
     title: Annotated[str | None, Field(description="add / edit 用：时间点的名字，如「青绫抵司」。edit 时不改就不填。")] = None,
-    description: Annotated[str | None, Field(description="add / edit 用：这一刻发生了什么，可空。edit 时不改就不填。")] = None,
+    description: Annotated[str | None, Field(description="add / edit 用：这一刻发生了什么，可空。edit 时不改就不填，给空串是清掉说明。")] = None,
     rationale: Rationale,
 ) -> dict[str, Any]:
     """提议新增、移动、编辑或删除时间点，只记进变更清单。时间轴是故事内部的先后顺序，由时间点组成，可以分组；章、计划节点、设定卡的变化都挂在时间点上。"""
     args = {"action": action, "id": id, "parent_id": parent_id, "after_id": after_id, "title": title, "description": description, "rationale": rationale}
-    id, parent_id, after_id, title, description = (value or None for value in (id, parent_id, after_id, title, description))
+    # ~~description 也走 `or None`~~：edit 给空串是要清掉说明，当成没给就永远清不掉（单子 fe-deferred-batch 第 3 条）。只有它例外，别的
+    # 几格照旧「空串当没填」（C1 1.1）；add 那边空串和不给一样，都是没有说明。
+    id, parent_id, after_id, title = (value or None for value in (id, parent_id, after_id, title))
     try:
         if action == "add":
             if id is not None or title is None:
