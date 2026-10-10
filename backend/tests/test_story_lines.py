@@ -44,7 +44,13 @@ def test_list_story_lines_gives_id_title_and_plan_node_count_in_order(seeded: Pa
         {"id": line["id"], "title": line["title"], "plan_node_count": counts[line["id"]]}
         for line in sorted(seed["lines"], key=lambda line: line["position"])
     ]
-    assert result["lines"] == expected
+    assert [{key: line[key] for key in ("id", "title", "plan_node_count")} for line in result["lines"]] == expected
+    # 每条线最上层的节点按先后排、各有几个子节点（C1 1.2：读得回整条线上排成什么样）；书里的都不标待定。
+    assert [[(node["id"], node["title"], node["children_total"]) for node in line["top_nodes"]] for line in result["lines"]] == [
+        [("n1", "沈砚入巡夜司", 1), ("n3", "青绫私信", 1), ("n6", "当众揭穿", 0)],
+        [("n5", "北衙抄档旧事", 0), ("n8", "核心诡计 · 青绫辨伪", 0)],
+    ]
+    assert not any("pending" in line or any("pending" in node for node in line["top_nodes"]) for line in result["lines"])
     assert result["total"] == len(expected) > 1
     assert any(line["plan_node_count"] > 0 for line in expected)
 

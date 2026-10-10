@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -375,6 +375,10 @@ def append_item(
             # Two new lines (volumes) proposed after the same one are not alternatives;
             # two with the same name are.
             group_target = {"title": " ".join(str(payload.get("title", "")).split())}
+        elif kind == "plan.node.add":
+            # 同一落点（线、上级、前一个）**且**同一标题才是互相替代的候选（C1 1.2 口径第 3 条）。~~只看落点~~：一轮里往一条空线上
+            # 挂 A、B、C 时它们的落点常常一样（都排在最前、或都排在同一个后面），采纳一个其余全作废。
+            group_target = {**target, "title": " ".join(str(payload.get("title", "")).split())}
         elif kind in {"chapter.rename", "chapter.move", "chapter.remove", "chapter.split", "beat.move", "beat.range", "beat.remove", "beat.split"}:
             group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
         elif kind == "chapter.merge":
@@ -441,6 +445,20 @@ def list_thread_items(
             (thread_id, limit),
         ).fetchall()
         return [_row(row) for row in reversed(rows)]
+    finally:
+        conn.close()
+
+
+def list_items_of_kinds(package: str | Path, kinds: Sequence[str]) -> list[dict[str, Any]]:
+    """Every item of these kinds in every thread and status, in creation order, each with its `threadId`."""
+    conn = _open(package)
+    try:
+        rows = conn.execute(
+            "SELECT i.*, s.thread_id FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            f"WHERE i.kind IN ({','.join('?' for _ in kinds)}) ORDER BY s.created_at, s.rowid, i.position",
+            tuple(kinds),
+        ).fetchall()
+        return [_row(row) for row in rows]
     finally:
         conn.close()
 
