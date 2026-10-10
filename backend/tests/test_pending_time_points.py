@@ -280,3 +280,15 @@ def test_plan_node_add_still_refuses_a_pending_time_point_elsewhere(seeded: Path
     new = _pending_point(seeded, THREAD, "北上", after_id="sf4")
     with pytest.raises(Exception, match="书里没有这个计划节点"):
         propose_plan_node_add(str(seeded), THREAD, "r", "l1", new, None, "新节点", "", WHY)
+
+
+def test_a_pending_move_reads_back_in_its_new_place_and_order(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """read_timeline 读叠加视图之后，待定的挪动也照新落点排（~~只改 parentId、照旧的 position 摆进新的那一层~~）：t1 挪进 sf3、排在 t3 后面。"""
+    after = _ask(seeded, monkeypatch, [
+        lambda r: [("move", "propose_time_point", {"action": "move", "id": "t1", "parent_id": "sf3", "after_id": "t3", "rationale": WHY})],
+        lambda r: [("timeline", "read_timeline", {})],
+    ])
+    assert "error" not in after.returns["move"]
+    entries = after.returns["timeline"]["timeline"]
+    assert [entry["id"] for entry in entries if entry["parent_id"] == "sf2"] == ["t2", "sf3"]
+    assert [entry["id"] for entry in entries if entry["parent_id"] == "sf3"] == ["t3", "t1", "t4", "t5"]
