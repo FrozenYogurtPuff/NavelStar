@@ -320,3 +320,27 @@ def test_a_new_point_whose_predecessor_the_author_moved_away_breaks_and_so_does_
     # n1 还待定，但它落不下去了：叠加视图里不摆它。
     assert _items_by_new_id(seeded)[n1]["status"] == "pending"
     assert n1 not in [entry["id"] for entry in after.returns["timeline"]["timeline"]]
+
+
+@pytest.mark.parametrize(("landing", "deleted", "why"), [
+    ({"parent_id": "sf4"}, "sf4", "它放进的分组「sf4」不在了"),
+    ({"parent_id": "sf2", "after_id": "t2"}, "t2", "它排在后面的那一个「t2」不在了"),
+], ids=["its-folder-deleted", "its-predecessor-deleted"])
+def test_a_new_point_whose_folder_or_predecessor_the_author_deleted_breaks_and_so_does_the_next_one(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch, landing: dict[str, str], deleted: str, why: str,
+) -> None:
+    """同上一条，作者那一笔换成删：新时间点放进的分组、排在它前面的那一个，作者随后删掉了（`_why_broken` 另两句，同一次补的）。"""
+    first = _ask(seeded, monkeypatch, [lambda r: [_point("n1", "点名之后", **landing)]])
+    n1 = _new_id(first.returns, "n1")
+    client = TestClient(create_app(seeded))
+    assert client.delete(f"/time-nodes/{deleted}").status_code == 200
+
+    before = len(list_items(seeded))
+    # 下一个排在 n1 后面、和 n1 同一层（分组删了就是最上层）。
+    layer = None if deleted == landing["parent_id"] else landing["parent_id"]
+    after = _ask(seeded, monkeypatch, [lambda r: [_point("n2", "点名之后第二天", parent_id=layer, after_id=n1)]])
+    assert after.returns["n2"]["error"] == "invalid_target"
+    assert after.returns["n2"]["message"] == (
+        f"after_id 填的是清单第 1 条「新时间点：点名之后」，{why}，自己也采纳不了，不能再排到它后面。"
+    )
+    assert len(list_items(seeded)) == before
