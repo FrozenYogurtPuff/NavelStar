@@ -251,7 +251,7 @@ describe("左侧分类", () => {
    * 画上去；只断渲染，判断挪个地方就没人守。
    */
   it("主页上滤掉跟着书走的那几类，在书里面一类不少", () => {
-    // 「技能」留着：技能跟着人走，只有清单里写作守则那一项跟着书走（`skillsShown`）。
+    // 「技能」留着：技能跟着人走。~~只有清单里写作守则那一项跟着书走~~：作者 10-11 把那一项从技能列表里拿掉了（`skillsShown`）。
     expect(categoriesFor("home").map((category) => category.id)).toEqual([
       "model",
       "works",

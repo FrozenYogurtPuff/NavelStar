@@ -105,8 +105,8 @@ export const RULES_CATEGORY_LABEL = "写作守则";
 
 /**
  * 「技能」（`docs/skills-design.md` §4）。**两个页面上都画**：技能放在全程序一份的
- * `data/skills` 里，跟着人走、不跟着书走，同「协作」。只有清单里写作守则那一项跟着书走，
- * 那是一项的事、不是整栏的事——主页上滤掉的是那一项（`skillsShown`），不是这一栏。
+ * `data/skills` 里，跟着人走、不跟着书走，同「协作」。~~只有清单里写作守则那一项跟着书走，主页上滤掉那一项~~：作者 10-11
+ * 把写作守则从技能列表里拿掉了（`skillsShown`），清单里没有跟着书走的东西了。
  */
 export const SKILLS_CATEGORY_LABEL = "技能";
 
@@ -193,74 +193,83 @@ export const SKILLS_ROOT_MISSING = "还没有这个文件夹，建一个就行�
 
 export const SKILLS_RELOAD_LABEL = "重新读取";
 
-/** 文件夹在、里面一个技能都没有。 */
-export const SKILLS_EMPTY = "这个文件夹里还没有技能。";
-
-/** 写作守则那一项上那颗按钮：它没有开关，开不开由每条守则自己定，去那一栏管。 */
-export const SKILLS_MANAGE_LABEL = "去管理";
-
 export const SKILLS_ENABLED_LABEL = "启用";
-
-/** 写作守则那一项的来源。 */
-export const SKILLS_MANAGED_SOURCE = "由写作守则管理（本书）";
 
 /** 内置技能的来源：随程序一起发的，不在作者的技能文件夹里。 */
 export const SKILLS_BUILTIN_SOURCE = "内置";
 
 /**
- * 主页上（没开书）列哪几项，按什么先后。
+ * 技能分两类（作者 10-11：「所谓外部技能，就是用户在 data/skills 里自己放的技能」「内置技能是现在的这些技能」）：
  *
- * - **主页上滤掉写作守则那一项**：守则存在作品包里，主页上没有打开的书。后端那边可能还开着
- *   刚才那一本（退出作品回到主页时就是这样，同 `BOOK_BOUND_ON_HOME` 那一段），它回的写作守则
- *   那一项说的是**刚才那一本**——摆在主页上等于替一本没打开的书说话。
- * - **写作守则那一项在最上面**，然后文件技能按名字排（设计 §4）。后端也按这个排，这里再排
- *   一次，是因为「先后」是屏幕上的事、这一层验得动；名字按拼音排（`zh` 的排序规则），同名的
- *   按 id 兜底，不靠数组顺序。
+ * - **内置技能**：随程序一起发的（`source: "builtin"`，`backend/builtin_skills`）；
+ * - **外部技能**：作者放进技能文件夹的（`source: "file"`，`data/skills/<文件夹>`）。同一个文件夹名两边都有时后端只列作者那份，
+ *   它就是外部的（现有规矩，后端 `scan_file_skills`）。
+ *
+ * ~~写作守则那一项（`source: "managed"`）也列在技能里~~：作者 10-11「写作守则拆分回普通功能，在项目设置-写作守则中管理就好，不必硬凑
+ * skill」。后端照旧回它（常驻、进上下文清单那一段，作者「不用刻意去改掉其 skill 属性」），**前端两类里都不列**。
+ *
+ * 设置「技能」一栏分割线下面那一组（`SkillsPanel`）、上下文「技能」那一块底下那两颗（`ForcedSkillsBlock` → `PickerHost`）都按这两类分。
  */
-const BY_NAME = new Intl.Collator("zh-Hans-CN");
+export type SkillKind = "builtin" | "file";
 
-export function skillsShown<T extends Pick<SkillSummary, "id" | "name" | "source">>(
-  scope: SettingsScope,
-  skills: readonly T[],
-): T[] {
-  const kept = scope === "home" ? skills.filter((skill) => skill.source !== "managed") : [...skills];
-  return kept.sort((a, b) => {
-    // 只分「是不是写作守则那一项」：内置的和作者的混在一起按名字排。按 `source` 相不相等分，两项来源不同、又都不是写作守则时
-    // 两个方向都回 1，排出来的先后就看数组原来的顺序了。
-    const managed = Number(b.source === "managed") - Number(a.source === "managed");
-    if (managed !== 0) return managed;
-    return BY_NAME.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  });
+export const SKILL_KINDS: readonly { id: SkillKind; label: string }[] = [
+  { id: "builtin", label: "内置技能" },
+  { id: "file", label: "外部技能" },
+];
+
+/**
+ * 「内置技能总览」（作者 10-11：「在内置技能中，保证「技能总览」是在顶端第一个的。在添加内置技能的选择modal中也一样」「技能总览改名为
+ * 「内置技能总览」」）。按 id 认（id 就是文件夹名）、只在内置那一类里认：作者放一个同名文件夹盖掉它，那一份是外部的，不排第一。
+ */
+export const BUILTIN_OVERVIEW_ID = "内置技能总览";
+
+/** 内置那一类：「内置技能总览」挪到最前面，其余的先后不动。外部那一类原样。 */
+export function overviewFirst<T extends Pick<SkillSummary, "id" | "source">>(kind: SkillKind, skills: readonly T[]): T[] {
+  if (kind !== "builtin") return [...skills];
+  const isOverview = (skill: T) => skill.source === "builtin" && skill.id === BUILTIN_OVERVIEW_ID;
+  return [...skills.filter(isOverview), ...skills.filter((skill) => !isOverview(skill))];
 }
 
 /**
- * 这一项**有没有开关**。
+ * 外部那一类空着时那一句（作者 10-11 要的「外部技能」那一格，CONTROL 定的字）。设置里路径就摆在上面，说「上面的技能文件夹」；上下文
+ * 「添加外部技能」框里没有路径，把后端给的那一条整个写出来（`externalSkillsEmptyIn`）。叫法照这一栏：「技能文件夹」。
+ */
+export const SKILLS_FILE_EMPTY = "还没有外部技能：在上面的技能文件夹里建一个文件夹、放一个 SKILL.md，就会出现在这里。";
+
+export function externalSkillsEmptyIn(root: string): string {
+  return `还没有外部技能：在技能文件夹 ${root} 里建一个文件夹、放一个 SKILL.md，就会出现在这里。`;
+}
+
+/**
+ * 设置里这一类列哪几项、按什么先后：只列这一类的（写作守则那一项两类里都不在），按名字排；内置那一类「内置技能总览」在最前面。
  *
- * 写作守则那一项没有（开不开由每条守则自己的开关定，设计 §3）；认不出的那一项有、但灰着
- * ——这个函数回答的是「点不点得动」，两种都是 `false`。画不画那一格由组件按 `source` 分。
- * 内置技能和作者的技能一样有开关（开关按 id 记在全局设置里）。
+ * 名字按拼音排（`zh` 的排序规则），同名的按 id 兜底，不靠数组顺序。后端也按名字排（码位），这里再排一次，是因为「先后」是屏幕上的事、
+ * 这一层验得动。~~写作守则那一项在最上面~~、~~主页上滤掉写作守则那一项（`scope`）~~：作者 10-11 拿掉了这一项，两处都不列，也就不用分主页。
+ */
+const BY_NAME = new Intl.Collator("zh-Hans-CN");
+
+export function skillsShown<T extends Pick<SkillSummary, "id" | "name" | "source">>(kind: SkillKind, skills: readonly T[]): T[] {
+  const sorted = skills
+    .filter((skill) => skill.source === kind)
+    .sort((a, b) => BY_NAME.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return overviewFirst(kind, sorted);
+}
+
+/**
+ * 这一项**有没有开关**：认不出的那一项有、但灰着——这个函数回答的是「点不点得动」。内置技能和作者的技能一样有开关（开关按 id 记在
+ * 全局设置里）。写作守则那一项（后端照旧回、前端不列）也回 `false`：它没有总开关，开不开由每条守则自己定（设计 §3）。
  */
 export function skillToggleable(skill: Pick<SkillSummary, "source" | "error">): boolean {
   return skill.source !== "managed" && skill.error === null;
 }
 
 /**
- * 来源那一格：`skills/<文件夹>`（和磁盘上那个小写的文件夹同名）、「内置」，或者写作守则那一项的那一句。
- * 内置技能**不写文件夹名**：它不在上面那条路径底下，写成 `skills/…` 作者会去那里找。
+ * 来源那一格：`skills/<文件夹>`（和磁盘上那个小写的文件夹同名）或「内置」。内置技能**不写文件夹名**：它不在上面那条路径底下，
+ * 写成 `skills/…` 作者会去那里找。~~写作守则那一项写「由写作守则管理（本书）」~~：那一项不列了。
  */
 export function skillSourceLabel(skill: Pick<SkillSummary, "source" | "folder">): string {
-  if (skill.source === "managed") return SKILLS_MANAGED_SOURCE;
   if (skill.source === "builtin") return SKILLS_BUILTIN_SOURCE;
   return skill.folder === null ? "skills" : `skills/${skill.folder}`;
-}
-
-/**
- * 写作守则那一项上「启用了几条」。一条都没启用时**照样列着**，写这一句（设计 §3）——不是
- * 把这一项藏起来：藏了作者会以为守则这件事不见了。
- */
-export function skillRuleCountLine(ruleCount: number | null): string | null {
-  if (ruleCount === null) return null;
-  return ruleCount === 0 ? "本书没有启用的守则" : `启用了 ${ruleCount} 条`;
 }
 
 // ---------------------------------------------------------------------------

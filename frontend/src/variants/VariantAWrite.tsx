@@ -119,7 +119,8 @@ import {
   TinyButton,
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
-import { SKILL_PICKER, withForcedSkill, type ForcedSkill } from "../agent/forcedSkills";
+import { SKILL_PICKERS, withForcedSkill, type ForcedSkill } from "../agent/forcedSkills";
+import { SKILL_KINDS, type SkillKind } from "../settings/panel";
 import { useFoldAnchor } from "../agent/foldAnchor";
 import { wroteChangeList } from "../agent/changeListReads";
 import { NameDialog } from "../NameDialog";
@@ -4483,7 +4484,7 @@ function NextRoundCard({
   /**
    * 这一轮直接带上的技能（作者 10-10）。和别的部分一个摆法（作者 10-10：「上下文展开时，技能也应像其他部分一样在内部显示」「应该在
    * 写作守则的下面显示「技能」，然后下方一行有「＋ 添加技能」」）：摊开时是摊开那一段里的一块「技能」（`ForcedSkillsBlock`，紧跟在
-   * 「写作守则」下面，自己底下一颗「＋ 添加技能」），收着时摘要里一行「技能（N 条）：…」（`ForcedSkillsSummary`）；抬头的 N 也算它们。
+   * 「写作守则」下面，自己底下两颗「＋ 添加内置技能」「＋ 添加外部技能」，~~一颗「＋ 添加技能」~~），收着时摘要里一行「技能（N 条）：…」（`ForcedSkillsSummary`）；抬头的 N 也算它们。
    *
    * ~~收着摊开都在：一行「技能（本轮直接带上）」挂在抬头正下方，不跟着摊开收起走——点名带了什么，作者发送前得一眼看见（CONTROL
    * 10-10）~~：作者 10-10 23:4x 那一句推翻了它。「发送前一眼看见」改走摘要那一行。
@@ -4723,7 +4724,7 @@ function withSkillsLine<T extends { id: ContextSectionId }>(summaries: T[], show
  * 收着时技能那一行：「技能（2 条）：卷纲规划、审稿」（作者 10-10 23:4x「像其他部分一样」）。长相照上面那几系的一行——表题连冒号深一档、
  * 字重加一档（作者 09-18「表题加重」那一档），名字是按钮：点了摊开整张卡、滚到技能那一块。
  *
- * 和上一轮比不打圆点：点名的技能只管这一轮，发出去就清空，没有「上一轮」可比。收着时没有「＋ 添加技能」：和别的部分一样，增删在摊开里做。
+ * 和上一轮比不打圆点：点名的技能只管这一轮，发出去就清空，没有「上一轮」可比。收着时没有添加技能那两颗：和别的部分一样，增删在摊开里做。
  */
 function ForcedSkillsSummary({ skills, onReveal }: { skills: readonly ForcedSkill[]; onReveal: () => void }) {
   return (
@@ -5161,7 +5162,7 @@ function isCardPicker(section: AddSection): section is CardPicker {
  * 是一把选择器的名字，不是一个 `ContextSection["id"]`；两者同名会让人以为清单上
  * 该有第五段。挑卡的那四把（`CARD_PICKERS`）同理，名字是卡的类名，不是段名。
  */
-type AddSection = "plan" | "outline" | "setting" | "material" | CardPicker | "skill";
+type AddSection = "plan" | "outline" | "setting" | "material" | CardPicker | `skill:${SkillKind}`;
 
 function ContextPanel({ list, skills }: { list: ContextList; skills: ForcedSkillsSlot }) {
   const session = useSession();
@@ -5228,7 +5229,7 @@ function ContextPanel({ list, skills }: { list: ContextList; skills: ForcedSkill
             setNoting={setNoting}
             onAdd={openAdd}
           />
-          {section.id === SKILLS_AFTER && <ForcedSkillsBlock skills={skills} onAdd={() => openAdd("skill")} />}
+          {section.id === SKILLS_AFTER && <ForcedSkillsBlock skills={skills} onAdd={(kind) => openAdd(`skill:${kind}`)} />}
         </Fragment>
       ))}
 
@@ -5350,7 +5351,7 @@ function ContextSectionBlock({
   );
 }
 
-/** 这一轮直接带上的技能，从 `NextRoundCard` 递到摊开那一段里技能那一块（小签、底下那颗「＋ 添加技能」）。 */
+/** 这一轮直接带上的技能，从 `NextRoundCard` 递到摊开那一段里技能那一块（小签、底下那两颗「＋ 添加内置技能」「＋ 添加外部技能」）。 */
 type ForcedSkillsSlot = {
   picked: readonly ForcedSkill[];
   onChange: Dispatch<SetStateAction<readonly ForcedSkill[]>>;
@@ -5377,7 +5378,10 @@ function SectionHeading({ title, hint }: { title: string; hint: string }) {
  * - 和别的区是兄弟（`ContextPanel` 里同一层）：块头（`SectionHeading`）、块间距（`mb-4`）、空着时那一句（`EmptySection`）、底下右对齐
  *   那一排「＋ …」（`AddButton`）都是同一份。
  * - 点了的画成小签带 ×（点 × 这一轮不带它）；最多 3 项、只管这一轮（后端收下那一轮就清空，422 时留着），这些照旧。
- * - 「＋ 添加技能」点开是全局框（`PickerHost` 的 `kind: "skills"`），同别的区那几颗「＋ 添加…」。~~块里一颗「＋ 选技能」、点开一个
+ * - 底下两颗「＋ 添加内置技能」「＋ 添加外部技能」（作者 10-11：「「添加技能」改为「添加内置技能」，旁边再加上「添加外部技能」」，
+ *   ~~一颗「＋ 添加技能」~~），各点开一个全局框（`PickerHost` 的 `kind: "skills"`，`source` 分两类），同别的区那几颗「＋ 添加…」。
+ *   小签、块头的「N 项」、收着时摘要那一行不分类，两类混在一排。一轮最多 3 项是两类合起来算（`skillPickerRows`）。
+ *   ~~块里一颗「＋ 选技能」、点开一个
  *   贴着它的下拉~~（`ForcedSkillsRow`，已删：作者 10-10「选技能部分也弹出一个全局modal」）。~~按钮放进「计划」那一排~~：作者
  *   10-10 先这么说、随后更正「我看错了，按钮不应该放在一起」。
  * - **紧跟在「写作守则」下面**（`SKILLS_AFTER`，作者 10-10 更正）。这是「屏幕次序 = 送出次序」那条规矩（`contextSections`）的
@@ -5385,7 +5389,7 @@ function SectionHeading({ title, hint }: { title: string; hint: string }) {
  *   挪不到守则紧后面；它也不是清单上的一段，不在 `contextSections` 那张表里。屏幕上挨着守则，是因为两样都在说「这一轮照什么做」。
  *   ~~排在最后（「笔记」后面），照送出顺序~~：CONTROL 10-10 定过一次，作者更正推翻了。收着时摘要那一行同一个位置。
  */
-function ForcedSkillsBlock({ skills, onAdd }: { skills: ForcedSkillsSlot; onAdd: () => void }) {
+function ForcedSkillsBlock({ skills, onAdd }: { skills: ForcedSkillsSlot; onAdd: (kind: SkillKind) => void }) {
   const { picked, onChange } = skills;
   return (
     <section aria-label="技能" data-forced-skills="" className="mb-4">
@@ -5416,7 +5420,9 @@ function ForcedSkillsBlock({ skills, onAdd }: { skills: ForcedSkillsSlot; onAdd:
       )}
       {/* 同 `ContextSectionBlock` 底下那一排（右对齐）。动词照这一面板的「添加」（作者 09-11；CONTROL 10-10 不为它开例外）。 */}
       <div className="mt-1.5 flex flex-wrap justify-end gap-1">
-        <AddButton label={SKILL_PICKER.button} onClick={onAdd} />
+        {SKILL_KINDS.map((kind) => (
+          <AddButton key={kind.id} label={SKILL_PICKERS[kind.id].button} onClick={() => onAdd(kind.id)} />
+        ))}
       </div>
     </section>
   );
@@ -5874,9 +5880,9 @@ function useAddPicker(onNote: (id: string | null) => void, skills: ForcedSkillsS
   const session = useSession();
   const openPicker = usePicker();
   return (section) => {
-    if (section === "skill") {
+    if (section === "skill:builtin" || section === "skill:file") {
       /*
-        「＋ 添加技能」（作者 10-10 23:5x：「选技能部分也弹出一个全局modal」）。不进清单：点名的技能随这一轮走
+        「＋ 添加内置技能」「＋ 添加外部技能」（作者 10-10 23:5x：「选技能部分也弹出一个全局modal」；10-11 分两类）。不进清单：点名的技能随这一轮走
         （`forwardedProps.forcedSkillIds`），画在「技能」那一块（`ForcedSkillsBlock`）。行由框自己现读（`PickerHost` 的 `kind: "skills"`）。
         按函数改：框开着的时候这一轮刚被后端收下、清空了，不拿打开时那一份把清掉的几项带回来。
         ~~点上之后滚到技能那一块、新小签亮一下~~（CONTROL 10-10，那时按钮在「计划」那一排、和技能那一块隔着好几区）：作者 10-10 更正
@@ -5884,6 +5890,7 @@ function useAddPicker(onNote: (id: string | null) => void, skills: ForcedSkillsS
       */
       openPicker({
         kind: "skills",
+        source: section === "skill:builtin" ? "builtin" : "file",
         picked: skills.picked,
         onPick: (skill) => skills.onChange((current) => withForcedSkill(current, skill)),
       });

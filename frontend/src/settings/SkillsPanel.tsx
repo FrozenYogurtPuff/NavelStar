@@ -8,17 +8,16 @@ import {
   type SkillSummary,
 } from "../api/skills";
 import {
-  SKILLS_EMPTY,
+  SKILL_KINDS,
   SKILLS_ENABLED_LABEL,
+  SKILLS_FILE_EMPTY,
   SKILLS_HOW_TO,
-  SKILLS_MANAGE_LABEL,
   SKILLS_RELOAD_LABEL,
   SKILLS_ROOT_MISSING,
-  skillRuleCountLine,
   skillsShown,
   skillSourceLabel,
   skillToggleable,
-  type SettingsScope,
+  type SkillKind,
 } from "./panel";
 
 /**
@@ -27,12 +26,18 @@ import {
  * 形状照 `WorksRootPanel`：**后端说了什么，屏幕上就是什么**——技能文件夹的路径、在不在、
  * 每一项认不认得出、认不出为什么，全是后端读过磁盘才知道的事，这里一个字都不拼。
  *
- * 四件在这一栏上必须一直成立的事：
+ * 「技能文件夹」那一块（路径、怎么加）在上面；分割线以下并排两颗「内置技能」「外部技能」（作者 10-11：「技能文件夹下面的分割线
+ * 以下，改成两个section button group并排式的：内置技能 和 外部技能」），点哪颗列哪一类（`skillsShown`）。样子照世界观左栏「分类 /
+ * 卡片」那一组（`VariantA.tsx`，作者 10-07 说的「section button group」就是它）。选的是哪颗不记：那一组、「按标题 / 按分类」那一排
+ * 都不记，每次打开缺省「内置技能」。
+ *
+ * ~~写作守则那一项（没有开关，只有「去管理」，跳到「写作守则」那一栏）~~：作者 10-11「写作守则拆分回普通功能，在项目设置-写作守则中
+ * 管理就好，不必硬凑skill」。后端照旧回它，这一栏两类里都不列（`skillsShown`）。
+ *
+ * 三件在这一栏上必须一直成立的事：
  *
  * - **切到这一栏就读一次**，另有「重新读取」：作者刚往文件夹里放了东西，按一下就列出来。
  *   不轮询——磁盘上的变化只有作者自己知道什么时候发生。
- * - **写作守则那一项没有开关**，只有「去管理」：开不开由每条守则自己的开关定（设计 §3），
- *   这里再给一个开关就是同一件事两个开关、而它们会对不上。
  * - **认不出的那一项照样列着，开关灰着、写原因**：藏起来的话，作者放进去的东西没出现，他
  *   不知道是程序没读到还是他写错了。
  * - **开关先动、失败就退回去并说为什么**：一个停在「已关」却没关上的开关，比一个点了没反应
@@ -49,14 +54,10 @@ type Detail =
   | { id: string; state: "ready"; skill: SkillDetail }
   | { id: string; state: "failed"; detail: string };
 
-export type SkillsPanelProps = {
-  scope: SettingsScope;
-  /** 「去管理」：换到「写作守则」那一栏。 */
-  onManageRules: () => void;
-};
-
-export function SkillsPanel({ scope, onManageRules }: SkillsPanelProps) {
+export function SkillsPanel() {
   const [load, setLoad] = useState<Loading>({ state: "loading" });
+  /** 分割线以下列哪一类。不记：每次打开缺省「内置技能」。 */
+  const [kind, setKind] = useState<SkillKind>("builtin");
   const [reloading, setReloading] = useState(false);
   /** 正在等开关回话的那几项。等着的时候那一格不许再点：两次请求谁先回来不归这一侧管。 */
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
@@ -164,9 +165,7 @@ export function SkillsPanel({ scope, onManageRules }: SkillsPanelProps) {
   };
 
   const list = load.state === "ready" ? load.list : null;
-  const shown = list === null ? [] : skillsShown(scope, list.skills);
-  /* 只数作者文件夹里的：「这个文件夹里还没有技能」说的是上面那条路径，内置的不在那里。 */
-  const fileCount = shown.filter((skill) => skill.source === "file").length;
+  const shown = list === null ? [] : skillsShown(kind, list.skills);
 
   return (
     <div className="flex flex-col gap-4">
@@ -207,26 +206,45 @@ export function SkillsPanel({ scope, onManageRules }: SkillsPanelProps) {
       )}
 
       {list === null ? null : (
-        <ul aria-label="技能清单" className="flex flex-col gap-2 border-t border-[#e1d8ce] pt-4">
-          {shown.map((skill) => (
-            <SkillRow
-              key={skill.id}
-              skill={skill}
-              open={expanded === skill.id}
-              detail={detail !== null && detail.id === skill.id ? detail : null}
-              pending={pending.has(skill.id)}
-              failure={failures[skill.id] ?? null}
-              onExpand={() => expand(skill.id)}
-              onToggle={(enabled) => void toggle(skill, enabled)}
-              onManageRules={onManageRules}
-            />
-          ))}
-        </ul>
+        <div className="flex flex-col gap-3 border-t border-[#e1d8ce] pt-4">
+          <div role="tablist" aria-label="技能分类" data-skill-kinds="" className="flex gap-1 rounded-lg bg-[#f2eee8] p-1">
+            {SKILL_KINDS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={kind === option.id}
+                data-skill-kind={option.id}
+                onClick={() => setKind(option.id)}
+                className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${kind === option.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          {shown.length === 0 && kind === "file" ? (
+            /* 外部那一类空着：说一句怎么加（路径就在上面）。不只在文件夹在的时候说——不在的话上面那句「建一个就行」接得上这一句。 */
+            <p data-skills-empty="" className="text-[13px] leading-5 text-[#5c554e]">
+              {SKILLS_FILE_EMPTY}
+            </p>
+          ) : (
+            <ul aria-label="技能清单" className="flex flex-col gap-2">
+              {shown.map((skill) => (
+                <SkillRow
+                  key={skill.id}
+                  skill={skill}
+                  open={expanded === skill.id}
+                  detail={detail !== null && detail.id === skill.id ? detail : null}
+                  pending={pending.has(skill.id)}
+                  failure={failures[skill.id] ?? null}
+                  onExpand={() => expand(skill.id)}
+                  onToggle={(enabled) => void toggle(skill, enabled)}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
       )}
-
-      {list !== null && list.rootExists && fileCount === 0 ? (
-        <p className="text-[13px] leading-5 text-[#5c554e]">{SKILLS_EMPTY}</p>
-      ) : null}
     </div>
   );
 }
@@ -239,7 +257,6 @@ function SkillRow({
   failure,
   onExpand,
   onToggle,
-  onManageRules,
 }: {
   skill: SkillSummary;
   open: boolean;
@@ -248,11 +265,8 @@ function SkillRow({
   failure: string | null;
   onExpand: () => void;
   onToggle: (enabled: boolean) => void;
-  onManageRules: () => void;
 }) {
-  const managed = skill.source === "managed";
   const toggleable = skillToggleable(skill);
-  const ruleCount = skillRuleCountLine(skill.ruleCount);
   const bodyId = `skill-body-${skill.id}`;
   return (
     <li data-skill={skill.id} className="rounded-lg border border-[#e1d8ce] bg-white">
@@ -276,45 +290,30 @@ function SkillRow({
               {skill.description}
             </span>
           )}
-          <span className="mt-0.5 block text-[11.5px] leading-5 text-[#a09585]">
-            {skillSourceLabel(skill)}
-            {ruleCount === null ? null : ` · ${ruleCount}`}
-          </span>
+          <span className="mt-0.5 block text-[11.5px] leading-5 text-[#a09585]">{skillSourceLabel(skill)}</span>
           {skill.error === null ? null : (
             <span data-skill-error className="mt-0.5 block text-[12px] leading-5 text-[#a4685c]">
               认不出这个技能：{skill.error}
             </span>
           )}
         </button>
-        {managed ? (
-          skill.manageIn === "writing-rules" ? (
-            <button
-              type="button"
-              onClick={onManageRules}
-              className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
-            >
-              {SKILLS_MANAGE_LABEL}
-            </button>
-          ) : null
-        ) : (
-          <label
-            className={`flex shrink-0 items-center gap-1.5 pt-0.5 text-[12px] ${toggleable ? "text-[#5c554e]" : "text-[#b5aca2]"}`}
-          >
-            <input
-              type="checkbox"
-              aria-label={`启用技能「${skill.name}」`}
-              /*
-                认不出的那一项画成没勾、灰着：它这一轮**用不上**，不管设置里记的是开还是关。
-                画成勾着的灰开关，作者会以为它在用、只是改不了。
-              */
-              checked={toggleable && skill.enabled}
-              disabled={!toggleable || pending}
-              onChange={(event) => onToggle(event.target.checked)}
-              className="shrink-0"
-            />
-            <span>{SKILLS_ENABLED_LABEL}</span>
-          </label>
-        )}
+        <label
+          className={`flex shrink-0 items-center gap-1.5 pt-0.5 text-[12px] ${toggleable ? "text-[#5c554e]" : "text-[#b5aca2]"}`}
+        >
+          <input
+            type="checkbox"
+            aria-label={`启用技能「${skill.name}」`}
+            /*
+              认不出的那一项画成没勾、灰着：它这一轮**用不上**，不管设置里记的是开还是关。
+              画成勾着的灰开关，作者会以为它在用、只是改不了。
+            */
+            checked={toggleable && skill.enabled}
+            disabled={!toggleable || pending}
+            onChange={(event) => onToggle(event.target.checked)}
+            className="shrink-0"
+          />
+          <span>{SKILLS_ENABLED_LABEL}</span>
+        </label>
       </div>
 
       {failure === null ? null : (
@@ -323,13 +322,13 @@ function SkillRow({
         </p>
       )}
 
-      {open ? <SkillBody id={bodyId} managed={managed} detail={detail} /> : null}
+      {open ? <SkillBody id={bodyId} detail={detail} /> : null}
     </li>
   );
 }
 
 /** 展开那一块：`SKILL.md` 的正文（只读）和文件夹里还有哪些文件。 */
-function SkillBody({ id, managed, detail }: { id: string; managed: boolean; detail: Detail | null }) {
+function SkillBody({ id, detail }: { id: string; detail: Detail | null }) {
   return (
     <div id={id} data-skill-body className="border-t border-[#f0eae2] px-3 py-3">
       {detail === null || detail.state === "loading" ? (
@@ -349,14 +348,12 @@ function SkillBody({ id, managed, detail }: { id: string; managed: boolean; deta
             className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-[#fbf8f3] px-3 py-2 text-[12.5px] leading-6 text-[#3f3934]"
           >
             {detail.skill.body === "" ? (
-              /* 写作守则那一项正文空着 = 一条都没启用（后端照发出去的样子给，没有就是空串）。 */
-              <span className="text-[#a09585]">{managed ? "本书没有启用的守则。" : "（没有正文）"}</span>
+              <span className="text-[#a09585]">（没有正文）</span>
             ) : (
               detail.skill.body
             )}
           </div>
-          {/* 写作守则那一项没有文件夹，这一行不画。 */}
-          {managed ? null : detail.skill.files.length === 0 ? (
+          {detail.skill.files.length === 0 ? (
             <p className="mt-2 text-[12px] leading-5 text-[#a09585]">文件夹里没有别的文件。</p>
           ) : (
             <div className="mt-2 text-[12px] leading-5 text-[#a09585]">

@@ -168,10 +168,10 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
             */}
             {active === "rules" && <WritingRulesPanel />}
             {/*
-              「技能」两个页面上都画（技能跟着人走）。清单里写作守则那一项上的「去管理」换到左边
-              「写作守则」那一栏——主页上那一项本来就不列（`skillsShown`），那颗按钮也就不在。
+              「技能」两个页面上都画（技能跟着人走）。~~清单里写作守则那一项上的「去管理」换到左边「写作守则」那一栏~~：作者 10-11
+              把写作守则从技能列表里拿掉了（在「写作守则」那一栏管），那一项和那颗按钮都不在了，这一栏也就不用分主页、书里。
             */}
-            {active === "skills" && <SkillsPanel scope={scope} onManageRules={() => setActive("rules")} />}
+            {active === "skills" && <SkillsPanel />}
           </div>
         </div>
       </div>

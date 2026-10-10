@@ -20,6 +20,9 @@ import { VariantA } from "./VariantA";
  *
  * 照旧：清单只列开着、认得出的（关掉的、坏的、写作守则不在）；请求里带对 id；后端收下之后清空；422 时那句话显示出来、选中的不清；「过程」
  * 第一步「带上技能「…」」——本次发的那一轮、重开读回来的那一轮都有。
+ *
+ * 10-11 作者：「「添加技能」改为「添加内置技能」，旁边再加上「添加外部技能」」。块底下两颗、各开各的框：内置框只列内置的（「内置技能总览」
+ * 第一个），外部框只列作者文件夹里的（一项都没有时说怎么加）；一轮最多 3 项是两类合起来算，满了两个框都灰。小签、摘要那一行不分类。
  */
 
 afterEach(() => {
@@ -41,26 +44,35 @@ const skill = (id: string, name: string, extra: Partial<SkillSummary> = {}): Ski
   ...extra,
 });
 
+const MANAGED: SkillSummary = {
+  ...skill("managed:writing-rules", "写作守则"),
+  source: "managed",
+  folder: null,
+  mode: "always",
+  manageIn: "writing-rules",
+  ruleCount: 2,
+};
+
+/**
+ * 后端给的次序（按名字码位排）。「内置技能总览」故意不在内置的第一个：框里它要挪到最前面，其余照这个次序。外部的（`source: "file"`）
+ * 两项开着、一项关着。
+ */
 const LISTED: SkillSummary[] = [
-  {
-    ...skill("managed:writing-rules", "写作守则"),
-    source: "managed",
-    folder: null,
-    mode: "always",
-    manageIn: "writing-rules",
-    ruleCount: 2,
-  },
+  MANAGED,
   skill("卷纲规划", "卷纲规划"),
+  skill("内置技能总览", "内置技能总览"),
   skill("审稿", "审稿", { source: "file" }),
   skill("人设", "人设"),
+  skill("对白", "对白", { source: "file" }),
   skill("感情线", "感情线"),
   skill("关掉的", "关掉的", { enabled: false }),
+  skill("外部关掉的", "外部关掉的", { source: "file", enabled: false }),
   skill("坏的", "坏的", { error: "缺少说明（description）", description: "" }),
 ];
 
 type Chat = { forwardedProps: Record<string, unknown> };
 
-function stubBackend(options: { refuse?: string; skillsDown?: boolean } = {}) {
+function stubBackend(options: { refuse?: string; skillsDown?: boolean; skills?: SkillSummary[] } = {}) {
   const chats: Chat[] = [];
   const saved: Record<string, unknown>[] = [];
   const reads = { skills: 0 };
@@ -75,7 +87,9 @@ function stubBackend(options: { refuse?: string; skillsDown?: boolean } = {}) {
       const path = new URL(url, "http://localhost").pathname;
       if (path === "/api/skills") {
         reads.skills += 1;
-        return options.skillsDown ? json({ detail: "技能文件夹读不了" }, 500) : json({ root: "/data/skills", rootExists: true, skills: LISTED });
+        return options.skillsDown
+          ? json({ detail: "技能文件夹读不了" }, 500)
+          : json({ root: "/data/skills", rootExists: true, skills: options.skills ?? LISTED });
       }
       if (path === "/api/agent/chat") {
         if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
@@ -155,22 +169,31 @@ const chips = () => [...(block()?.querySelectorAll<HTMLElement>("[data-forced-sk
 const summaryLine = () => card().querySelector<HTMLElement>('[data-context-summary="skills"]');
 const region = (name: string) => within(card()).getByRole("region", { name });
 
-/** 点技能那一块底下的「＋ 添加技能」，等框里读回来的那几行。 */
-async function openPicker() {
-  fireEvent.click(within(block()!).getByRole("button", { name: "＋ 添加技能" }));
-  const dialog = screen.getByRole("dialog", { name: "添加技能" });
+type Kind = "builtin" | "file";
+const WORDS: Record<Kind, { button: string; title: string; placeholder: string }> = {
+  builtin: { button: "＋ 添加内置技能", title: "添加内置技能", placeholder: "搜索内置技能…" },
+  file: { button: "＋ 添加外部技能", title: "添加外部技能", placeholder: "搜索外部技能…" },
+};
+
+/** 点技能那一块底下那一颗（内置 / 外部），等框里读回来的那几行。 */
+async function openPicker(kind: Kind) {
+  fireEvent.click(within(block()!).getByRole("button", { name: WORDS[kind].button }));
+  const dialog = screen.getByRole("dialog", { name: WORDS[kind].title });
   await waitFor(() => expect(dialog.querySelector("button[data-row-id]")).not.toBeNull());
   return dialog;
 }
 
 const option = (dialog: HTMLElement, id: string) =>
   dialog.querySelector<HTMLButtonElement>(`button[data-row-id="${CSS.escape(id)}"]`);
+const rowIds = (dialog: HTMLElement) =>
+  [...dialog.querySelectorAll<HTMLElement>("button[data-row-id]")].map((one) => one.dataset.rowId);
 
-/** 开框、点一项（框随即关上）。 */
+/** 开那一类的框、点一项（框随即关上）。哪一类按夹具里它的来源。 */
 async function pick(id: string) {
-  const dialog = await openPicker();
+  const kind = LISTED.find((one) => one.id === id)?.source === "file" ? "file" : "builtin";
+  const dialog = await openPicker(kind);
   fireEvent.click(option(dialog, id)!);
-  expect(screen.queryByRole("dialog", { name: "添加技能" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: WORDS[kind].title })).toBeNull();
 }
 
 async function ask(text: string) {
@@ -216,42 +239,72 @@ function absorbRunRejection(expected: string) {
   };
 }
 
-describe("「添加技能」那一把全局框", () => {
-  it("「＋ 添加技能」在技能那一块底下那一排（同别的区的「＋ 添加…」）；「计划」那一排没有它", () => {
+describe("「添加内置技能」「添加外部技能」两把全局框", () => {
+  it("两颗在技能那一块底下那一排（同别的区的「＋ 添加…」），先内置、后外部；「计划」那一排没有；没有「＋ 添加技能」了", () => {
     stubBackend();
     open();
     openCard();
-    const add = within(block()!).getByRole("button", { name: "＋ 添加技能" });
-    // 块底下那一排：块里最后一个孩子，里面就这一颗。
-    expect(block()!.lastElementChild).toBe(add.parentElement);
-    expect(within(region("计划")).queryByRole("button", { name: "＋ 添加技能" })).toBeNull();
-    expect(within(card()).getAllByRole("button", { name: "＋ 添加技能" })).toHaveLength(1);
+    const row = block()!.lastElementChild as HTMLElement;
+    // 块底下那一排：块里最后一个孩子，里面就这两颗。
+    expect([...row.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["＋ 添加内置技能", "＋ 添加外部技能"]);
+    expect(within(region("计划")).queryByRole("button", { name: /添加.*技能/ })).toBeNull();
+    expect(within(card()).queryByRole("button", { name: "＋ 添加技能" })).toBeNull();
   });
 
-  it("点开是全局框：抬头「添加技能」、搜索框淡字「搜索技能…」；只列开着、认得出的（写作守则、关掉的、坏的都不在），每行名字 + 说明；能搜", async () => {
+  it("内置框：抬头「添加内置技能」、淡字「搜索内置技能…」；只列内置的、开着、认得出的（外部的、写作守则、关掉的、坏的都不在），「内置技能总览」第一个、其余照后端次序；能搜；每次点开现读", async () => {
     const backend = stubBackend();
     open();
     openCard();
-    const dialog = await openPicker();
+    const dialog = await openPicker("builtin");
     // 盖在整个页面上，不画在卡里（同那几把，`PickerHost`）。
     expect(dialog.closest("[data-next-round]")).toBeNull();
-    expect([...dialog.querySelectorAll<HTMLElement>("button[data-row-id]")].map((one) => one.dataset.rowId)).toEqual([
-      "卷纲规划",
-      "审稿",
-      "人设",
-      "感情线",
-    ]);
+    expect(rowIds(dialog)).toEqual(["内置技能总览", "卷纲规划", "人设", "感情线"]);
     expect(option(dialog, "卷纲规划")?.textContent).toBe("卷纲规划卷纲规划时用");
     expect(option(dialog, "卷纲规划")?.querySelector("[data-row-description]")?.textContent).toBe("卷纲规划时用");
-    const search = within(dialog).getByRole("textbox", { name: "添加技能搜索" });
-    expect(search).toHaveAttribute("placeholder", "搜索技能…");
-    fireEvent.change(search, { target: { value: "审" } });
-    expect([...dialog.querySelectorAll<HTMLElement>("button[data-row-id]")].map((one) => one.dataset.rowId)).toEqual(["审稿"]);
-    // 每次点开现读一遍。
+    const search = within(dialog).getByRole("textbox", { name: "添加内置技能搜索" });
+    expect(search).toHaveAttribute("placeholder", "搜索内置技能…");
+    fireEvent.change(search, { target: { value: "人" } });
+    expect(rowIds(dialog)).toEqual(["人设"]);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(backend.reads.skills).toBe(1);
-    await openPicker();
+    await openPicker("builtin");
     expect(backend.reads.skills).toBe(2);
+  });
+
+  it("外部框：抬头「添加外部技能」、淡字「搜索外部技能…」；只列作者文件夹里的、开着的（内置的、写作守则、关掉的都不在），照后端次序", async () => {
+    stubBackend();
+    open();
+    openCard();
+    const dialog = await openPicker("file");
+    expect(rowIds(dialog)).toEqual(["审稿", "对白"]);
+    expect(within(dialog).getByRole("textbox", { name: "添加外部技能搜索" })).toHaveAttribute("placeholder", "搜索外部技能…");
+    fireEvent.click(option(dialog, "对白")!);
+    expect(screen.queryByRole("dialog", { name: "添加外部技能" })).toBeNull();
+    expect(chips()).toEqual(["对白"]);
+  });
+
+  it("外部框一项都没有：那一格说怎么加，带上技能文件夹那条完整路径（逐字）；内置框照旧", async () => {
+    stubBackend({ skills: LISTED.filter((one) => one.source !== "file") });
+    open();
+    openCard();
+    fireEvent.click(within(block()!).getByRole("button", { name: "＋ 添加外部技能" }));
+    const dialog = screen.getByRole("dialog", { name: "添加外部技能" });
+    await waitFor(() =>
+      expect(dialog.textContent).toContain("还没有外部技能：在技能文件夹 /data/skills 里建一个文件夹、放一个 SKILL.md，就会出现在这里。"),
+    );
+    expect(dialog.querySelector("button[data-row-id]")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(rowIds(await openPicker("builtin"))).toEqual(["内置技能总览", "卷纲规划", "人设", "感情线"]);
+  });
+
+  it("外部的有、但都关着：不说「怎么加」（文件夹里明明有），说没有能带上的", async () => {
+    stubBackend({ skills: [...LISTED.filter((one) => one.source !== "file"), skill("外部关掉的", "外部关掉的", { source: "file", enabled: false })] });
+    open();
+    openCard();
+    fireEvent.click(within(block()!).getByRole("button", { name: "＋ 添加外部技能" }));
+    const dialog = screen.getByRole("dialog", { name: "添加外部技能" });
+    await waitFor(() => expect(dialog.textContent).toContain("没有能带上的技能：技能都关着，或者还没有。"));
+    expect(dialog.textContent).not.toContain("还没有外部技能");
   });
 
   it("点一项就带上、框关上；再开，已带上的那一项点不动，理由「已经带上了」", async () => {
@@ -260,38 +313,47 @@ describe("「添加技能」那一把全局框", () => {
     openCard();
     await pick("卷纲规划");
     expect(chips()).toEqual(["卷纲规划"]);
-    const dialog = await openPicker();
+    const dialog = await openPicker("builtin");
     const taken = within(dialog).getByRole("button", { name: "选择 卷纲规划 · 已经带上了" });
     expect(taken).toBeDisabled();
     fireEvent.click(taken);
-    expect(screen.getByRole("dialog", { name: "添加技能" })).toBe(dialog);
-    expect(within(dialog).getByRole("button", { name: "选择 审稿" })).toBeEnabled();
+    expect(screen.getByRole("dialog", { name: "添加内置技能" })).toBe(dialog);
+    expect(within(dialog).getByRole("button", { name: "选择 人设" })).toBeEnabled();
   });
 
-  it("满 3 项：其余的点不动，理由「一轮最多带 3 项」；小签上的 × 拿掉一项，又能选了", async () => {
+  it("满 3 项是两类合起来算：内置两项 + 外部一项，两个框里其余的都点不动，理由「一轮最多带 3 项」；小签上的 × 拿掉一项，两边又能选了", async () => {
     stubBackend();
     open();
     openCard();
     for (const id of ["卷纲规划", "审稿", "人设"]) await pick(id);
+    // 小签不分类，两类混在一排、按点的先后。
     expect(chips()).toEqual(["卷纲规划", "审稿", "人设"]);
-    let dialog = await openPicker();
+    let dialog = await openPicker("builtin");
     expect(within(dialog).getByRole("button", { name: "选择 感情线 · 一轮最多带 3 项" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "选择 内置技能总览 · 一轮最多带 3 项" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "选择 人设 · 已经带上了" })).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    dialog = await openPicker("file");
+    expect(within(dialog).getByRole("button", { name: "选择 对白 · 一轮最多带 3 项" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "选择 审稿 · 已经带上了" })).toBeDisabled();
     fireEvent.keyDown(document, { key: "Escape" });
 
     fireEvent.click(within(block()!).getByRole("button", { name: "这一轮不带技能「审稿」" }));
     expect(chips()).toEqual(["卷纲规划", "人设"]);
-    dialog = await openPicker();
-    expect(within(dialog).getByRole("button", { name: "选择 感情线" })).toBeEnabled();
+    dialog = await openPicker("file");
+    expect(within(dialog).getByRole("button", { name: "选择 对白" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "选择 审稿" })).toBeEnabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    dialog = await openPicker("builtin");
+    expect(within(dialog).getByRole("button", { name: "选择 感情线" })).toBeEnabled();
   });
 
   it("读不到技能：框照样开，列表那一格说为什么", async () => {
     stubBackend({ skillsDown: true });
     open();
     openCard();
-    fireEvent.click(within(block()!).getByRole("button", { name: "＋ 添加技能" }));
-    const dialog = screen.getByRole("dialog", { name: "添加技能" });
+    fireEvent.click(within(block()!).getByRole("button", { name: "＋ 添加内置技能" }));
+    const dialog = screen.getByRole("dialog", { name: "添加内置技能" });
     await waitFor(() => expect(dialog.textContent).toContain("没能读到技能："));
     expect(dialog.querySelector("button[data-row-id]")).toBeNull();
   });
@@ -308,13 +370,13 @@ describe("「技能」跟别的部分一个摆法", () => {
     expect(mine.parentElement).toBe(region("计划").parentElement);
     expect(mine.parentElement).not.toBe(card());
     expect(mine.previousElementSibling).toBe(region("写作守则"));
-    // 块头、空着那一句、底下那一颗同别的区（`SectionHeading` / `EmptySection` / `AddButton`）。
-    expect(mine.textContent).toBe("技能0 项这一区暂时没有内容＋ 添加技能");
+    // 块头、空着那一句、底下那两颗同别的区（`SectionHeading` / `EmptySection` / `AddButton`）。
+    expect(mine.textContent).toBe("技能0 项这一区暂时没有内容＋ 添加内置技能＋ 添加外部技能");
     closeCard();
     expect(block()).toBeNull();
   });
 
-  it("收着：点了两项，摘要里一行「技能（2 条）：卷纲规划、审稿」，紧跟在「写作守则」那一行下面；抬头的 N 多 2；没有「＋ 添加技能」", async () => {
+  it("收着：点了两项（一项内置、一项外部），摘要里一行「技能（2 条）：卷纲规划、审稿」，紧跟在「写作守则」那一行下面；抬头的 N 多 2；没有添加技能那两颗", async () => {
     stubBackend();
     open(RULED);
     const before = count();
@@ -328,7 +390,7 @@ describe("「技能」跟别的部分一个摆法", () => {
     expect(line.querySelector("[data-context-summary-label]")?.textContent).toBe("技能（2 条）");
     expect(line.previousElementSibling?.getAttribute("data-context-summary")).toBe("rule");
     expect(count()).toBe(before + 2);
-    expect(within(card()).queryByRole("button", { name: "＋ 添加技能" })).toBeNull();
+    expect(within(card()).queryByRole("button", { name: /添加.*技能/ })).toBeNull();
     expect(card().querySelector("[data-forced-skill]")).toBeNull();
 
     // 点名字：摊开，技能那一块在。

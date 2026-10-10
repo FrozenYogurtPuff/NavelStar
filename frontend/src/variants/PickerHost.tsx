@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { SKILL_PICKER, skillPickerRows, type ForcedSkill } from "../agent/forcedSkills";
+import { SKILL_PICKERS, skillPickerRows, type ForcedSkill } from "../agent/forcedSkills";
 import { fetchSkills, type SkillSummary } from "../api/skills";
 import {
   chapterPickerRows,
@@ -21,6 +21,7 @@ import {
 } from "../pickers";
 import { pointRank } from "../model";
 import { useSession } from "../session";
+import { externalSkillsEmptyIn, type SkillKind } from "../settings/panel";
 import type { NarrativePoint, Tensed, Work } from "../types";
 import { TreePicker } from "./TreePicker";
 
@@ -105,14 +106,17 @@ export type PickerRequest =
     }
   | {
       /**
-       * 「＋ 添加技能」那一把（作者 10-10 23:5x：「选技能部分也弹出一个全局modal」）。同「＋ 添加…」那几把是一个 `TreePicker`，差在
+       * 「＋ 添加内置技能」「＋ 添加外部技能」那两把（作者 10-10 23:5x：「选技能部分也弹出一个全局modal」；10-11 分成内置 / 外部两颗，
+       * `source`）。同「＋ 添加…」那几把是一个 `TreePicker`，差在
        * 行不由调用方算好交来：**每次打开现读一遍 `GET /skills`**——作者刚在设置里开关过、刚往文件夹里放了一个，这一下就是新的。所以
        * 框先开（抬头、搜索框都在），读回来之前说「正在读技能…」。
        *
        * 点一项就带上、框关上（同那几把）；已经带上的、点满 3 项时其余的，在原位灰掉、各说各的理由（`skillPickerRows`）。
        */
       kind: "skills";
-      /** 已经带上的那几项：哪几行点不动、满没满，按它算。 */
+      /** 哪一类：内置框只列内置的，外部框只列作者文件夹里的（`pickableSkills`）。 */
+      source: SkillKind;
+      /** 已经带上的那几项（两类都有）：哪几行点不动、满没满，按它算。 */
       picked: readonly ForcedSkill[];
       onPick: (skill: ForcedSkill) => void;
     };
@@ -409,12 +413,13 @@ function MomentPicker({
 
 type SkillListing =
   | { state: "loading" }
-  | { state: "ready"; skills: readonly SkillSummary[] }
+  | { state: "ready"; skills: readonly SkillSummary[]; root: string }
   | { state: "failed"; detail: string };
 
 /**
- * 「添加技能」那一把（`kind: "skills"`）。打开时现读一遍 `GET /skills`；读回来之前框里说「正在读技能…」，没读到说为什么，一项能带的
- * 都没有也说为什么（三句都落在列表那一格，`TreePicker` 的 `empty`，不是「没有符合的条目。」）。
+ * 「添加内置技能」「添加外部技能」那两把（`kind: "skills"`，`source` 分两类）。打开时现读一遍 `GET /skills`；读回来之前框里说「正在读
+ * 技能…」，没读到说为什么，一项能带的都没有也说为什么（几句都落在列表那一格，`TreePicker` 的 `empty`，不是「没有符合的条目。」）。
+ * 外部那一类**一项都没有**（不是都关着）时说怎么加，带上技能文件夹那条完整路径（`externalSkillsEmptyIn`，作者 10-11 要的那一格）。
  *
  * ~~`ForcedSkillsRow` 里的下拉~~（摊开着就现读、点一项勾一项、开着不关）：作者 10-10 23:5x 要的是「也弹出一个全局modal」，和
  * 「＋ 添加计划节点」那几把同一种——点一项就带上、框关上，要再带一项再点一次按钮。
@@ -427,25 +432,32 @@ function SkillPicker({ request, onClose }: { request: Extract<PickerRequest, { k
     let alive = true;
     void fetchSkills().then((result) => {
       if (!alive) return;
-      setListing(result.ok ? { state: "ready", skills: result.list.skills } : { state: "failed", detail: result.failure.detail });
+      setListing(
+        result.ok
+          ? { state: "ready", skills: result.list.skills, root: result.list.root }
+          : { state: "failed", detail: result.failure.detail },
+      );
     });
     return () => {
       alive = false;
     };
   }, []);
 
-  const rows = listing.state === "ready" ? skillPickerRows(listing.skills, request.picked) : [];
+  const words = SKILL_PICKERS[request.source];
+  const rows = listing.state === "ready" ? skillPickerRows(listing.skills, request.picked, request.source) : [];
   const empty =
     listing.state === "loading"
       ? "正在读技能…"
       : listing.state === "failed"
         ? `没能读到技能：${listing.detail}`
-        : "没有能带上的技能：技能都关着，或者还没有。";
+        : request.source === "file" && !listing.skills.some((skill) => skill.source === "file")
+          ? externalSkillsEmptyIn(listing.root)
+          : "没有能带上的技能：技能都关着，或者还没有。";
 
   return (
     <TreePicker
-      title={SKILL_PICKER.title}
-      placeholder={SKILL_PICKER.placeholder}
+      title={words.title}
+      placeholder={words.placeholder}
       rows={rows}
       empty={empty}
       selectedId={null}

@@ -203,7 +203,7 @@ export type TreeListProps = {
   minListHeight?: number;
   /**
    * 列表里**本来就一行都没有**时那一句（不是搜没了：搜没了照旧「没有符合的条目。」，由调用方判，`TreePicker` 只在行是空的时候往下传）。
-   * 「添加技能」那一把：读回来之前「正在读技能…」、没读到时说为什么、一项能带的都没有时说为什么。不给就是「没有符合的条目。」。
+   * 「添加内置技能」「添加外部技能」那两把：读回来之前「正在读技能…」、没读到时说为什么、一项能带的都没有时说为什么。不给就是「没有符合的条目。」。
    */
   empty?: string;
   insert?: {
@@ -612,7 +612,7 @@ export function TreeList({
                       {row.label}
                     </span>
                   ) : (
-                    // 名字一行（放不下收省略号，同上），说明折在下面、整段都在（`PickerRow.description`：「添加技能」那一把）。
+                    // 名字一行（放不下收省略号，同上），说明折在下面、整段都在（`PickerRow.description`：「添加内置技能」「添加外部技能」那两把）。
                     <span className="min-w-0 flex-1">
                       <span
                         className={`block truncate ${compact ? "text-[13px]" : "text-[14px]"} ${

@@ -30,7 +30,7 @@ export type PickerRow = {
   /** Trailing detail: granularity for chapters, reference counts for moments. */
   hint: string;
   /**
-   * 名字下面折行的一段说明（「添加技能」那一把：技能的 description，作者 10-10「每行是技能名字 + 说明」）。说明常有上百字，放进
+   * 名字下面折行的一段说明（「添加内置技能」「添加外部技能」那两把：技能的 description，作者 10-10「每行是技能名字 + 说明」）。说明常有上百字，放进
    * `hint` 那一格（靠右、不缩）会把名字挤没，所以另起一行。不给就没有这一行，DOM 一个字节不变。
    */
   description?: string;

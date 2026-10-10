@@ -5,13 +5,11 @@ import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { indexStatus } from "./indexStatus.fixture";
 import {
-  RULES_CATEGORY_LABEL,
-  RULES_EXPLANATION,
+  BUILTIN_OVERVIEW_ID,
   SKILLS_BUILTIN_SOURCE,
   SKILLS_CATEGORY_LABEL,
-  SKILLS_EMPTY,
+  SKILLS_FILE_EMPTY,
   SKILLS_HOW_TO,
-  SKILLS_MANAGE_LABEL,
   SKILLS_RELOAD_LABEL,
   SKILLS_ROOT_MISSING,
   skillsShown,
@@ -28,6 +26,9 @@ import { SkillsPanel } from "./SkillsPanel";
  *
  * 判据是**出到线上的那一份**（方法、路径、请求体）加**屏幕上那一行**：开关是先动的，屏幕会立刻
  * 变，设置里可能什么都没记下。
+ *
+ * 作者 10-11：分割线以下并排两颗「内置技能」「外部技能」，点哪颗列哪一类，缺省「内置技能」、不记；写作守则那一项两类里都不列（后端
+ * 照旧回它）；「内置技能总览」在内置那一类第一个。看作者自己的技能（`source: "file"`）的那几条，先点「外部技能」（`showKind`）。
  */
 
 const json = (status: number, body: unknown) =>
@@ -162,36 +163,56 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("技能 · 先后与哪一项列出来（skillsShown）", () => {
-  it("写作守则那一项在最上面，文件技能按名字的拼音排，不按后端给的数组顺序", () => {
+const kindTabs = () => screen.getAllByRole("tab").filter((tab) => tab.closest('[role="tablist"]')?.getAttribute("aria-label") === "技能分类");
+
+/** 分割线下面那一组里点一颗（清单读回来之后才画那一组，所以等它出来）。 */
+async function showKind(label: "内置技能" | "外部技能") {
+  const tablist = await screen.findByRole("tablist", { name: "技能分类" });
+  fireEvent.click(within(tablist).getByRole("tab", { name: label }));
+  expect(within(tablist).getByRole("tab", { name: label })).toHaveAttribute("aria-selected", "true");
+}
+
+/** 「内置技能总览」那一项（内置的）。 */
+const OVERVIEW: SkillSummary = { ...BUILTIN, id: BUILTIN_OVERVIEW_ID, folder: BUILTIN_OVERVIEW_ID, name: "内置技能总览", description: "先看分工。" };
+
+describe("技能 · 两类各列哪几项、先后（skillsShown）", () => {
+  it("内置那一类只列内置的、外部那一类只列外部的；写作守则那一项两类里都没有；各按名字的拼音排，不按后端给的数组顺序", () => {
     const PEOPLE = { ...FIGHT, id: "people", folder: "people", name: "人物出场" };
+    const PLAN = { ...BUILTIN, id: "卷纲规划", folder: "卷纲规划", name: "卷纲规划" };
     // 码位序是 人 < 对 < 打，拼音序是 打 < 对 < 人：喂的是码位序，排出来要是拼音序。
-    const shown = skillsShown("work", [PEOPLE, DIALOGUE, BROKEN, MANAGED, FIGHT]);
-    expect(shown.map((skill) => skill.name)).toEqual(["写作守则", "打斗场面", "对话", "旧笔记", "人物出场"]);
+    const all = [PEOPLE, BUILTIN, DIALOGUE, BROKEN, MANAGED, FIGHT, PLAN];
+    expect(skillsShown("file", all).map((skill) => skill.name)).toEqual(["打斗场面", "对话", "旧笔记", "人物出场"]);
+    // 拼音：卷 < 开。
+    expect(skillsShown("builtin", all).map((skill) => skill.name)).toEqual(["卷纲规划", "开书构思"]);
   });
 
-  it("主页上（没开书）没有写作守则那一项——后端手里还开着刚才那一本也一样", () => {
-    expect(skillsShown("home", [MANAGED, FIGHT]).map((skill) => skill.id)).toEqual(["fight-scenes"]);
+  it("内置那一类「内置技能总览」在第一个，其余照旧按名字；外部那一类里同 id 的那一份（作者盖掉了内置的）不排第一", () => {
+    const PLAN = { ...BUILTIN, id: "卷纲规划", folder: "卷纲规划", name: "卷纲规划" };
+    const REVIEW = { ...BUILTIN, id: "审稿", folder: "审稿", name: "审稿" };
+    // 拼音：卷 < 开 < 内 < 审——按名字它该排第三。
+    expect(skillsShown("builtin", [REVIEW, OVERVIEW, BUILTIN, PLAN]).map((skill) => skill.name)).toEqual([
+      "内置技能总览",
+      "卷纲规划",
+      "开书构思",
+      "审稿",
+    ]);
+    // 作者放了一个同名文件夹：后端只列作者那份，它是外部的，按名字排（打 < 内）。
+    const MINE = { ...OVERVIEW, source: "file" as const };
+    expect(skillsShown("file", [MINE, FIGHT]).map((skill) => skill.name)).toEqual(["打斗场面", "内置技能总览"]);
   });
 
-  it("只有认得出的文件技能点得动开关：写作守则那一项、认不出的那一项都不行", () => {
+  it("只有认得出的技能点得动开关：认不出的那一项不行（后端照旧回的写作守则那一项也不行）", () => {
     expect(skillToggleable(FIGHT)).toBe(true);
     expect(skillToggleable(BUILTIN)).toBe(true);
     expect(skillToggleable(MANAGED)).toBe(false);
     expect(skillToggleable(BROKEN)).toBe(false);
     expect(skillToggleable({ ...BUILTIN, error: "缺少说明（description）" })).toBe(false);
   });
-
-  it("内置技能和作者的技能混在一起按名字排，写作守则那一项照旧在最上面", () => {
-    const shown = skillsShown("work", [FIGHT, BUILTIN, MANAGED, DIALOGUE]);
-    // 拼音：打 < 对 < 开。
-    expect(shown.map((skill) => skill.name)).toEqual(["写作守则", "打斗场面", "对话", "开书构思"]);
-  });
 });
 
 describe("技能 · 这一栏在哪儿画", () => {
-  it("书里面：左边有「技能」，点进去是技能文件夹的路径、怎么加、和那几项", async () => {
-    const calls = stubBackend({ "GET /skills": listing([FIGHT, MANAGED, BROKEN]) });
+  it("书里面：左边有「技能」，点进去是技能文件夹的路径、怎么加；分割线下面并排「内置技能」「外部技能」，缺省内置那一类", async () => {
+    const calls = stubBackend({ "GET /skills": listing([FIGHT, MANAGED, BROKEN, BUILTIN, OVERVIEW]) });
     render(<SettingsModal onClose={() => {}} />);
     const dialog = await screen.findByRole("dialog", { name: "项目设置" });
     fireEvent.click(within(dialog).getByRole("button", { name: SKILLS_CATEGORY_LABEL }));
@@ -205,62 +226,83 @@ describe("技能 · 这一栏在哪儿画", () => {
     expect(root.textContent).toBe(ROOT);
     expect(root.className).toContain("select-all");
     expect(within(dialog).getByText(SKILLS_HOW_TO)).toBeInTheDocument();
-    expect(rowNames()).toEqual(["managed:writing-rules", "fight-scenes", "旧笔记"]);
-    // 切到这一栏读一次。
+
+    // 并排两颗（同世界观左栏「分类 / 卡片」那一组：等宽、一个浅底托着），在分割线下面；缺省「内置技能」。
+    const tablist = within(dialog).getByRole("tablist", { name: "技能分类" });
+    expect(kindTabs().map((tab) => [tab.textContent, tab.getAttribute("aria-selected")])).toEqual([
+      ["内置技能", "true"],
+      ["外部技能", "false"],
+    ]);
+    expect(kindTabs().every((tab) => tab.className.includes("flex-1"))).toBe(true);
+    expect(tablist.parentElement?.className).toContain("border-t");
+    expect(root.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rowNames()).toEqual([BUILTIN_OVERVIEW_ID, "开书构思"]);
+
+    await showKind("外部技能");
+    expect(rowNames()).toEqual(["fight-scenes", "旧笔记"]);
+    expect(kindTabs()[0]).toHaveAttribute("aria-selected", "false");
+    await showKind("内置技能");
+    expect(rowNames()).toEqual([BUILTIN_OVERVIEW_ID, "开书构思"]);
+    // 切到这一栏读一次；换类不另读。
     expect(calls.filter((call) => call.path === "/skills")).toHaveLength(1);
   });
 
-  it("主页上：「技能」一栏在，清单里没有写作守则那一项", async () => {
-    // 后端照样回了写作守则那一项（它手里还开着刚才那一本）——屏幕上不许出现。
-    stubBackend({ "GET /skills": listing([MANAGED, FIGHT]) });
-    render(<SettingsModal scope="home" initialCategory="skills" onClose={() => {}} />);
-    const dialog = await screen.findByRole("dialog", { name: "设置" });
-    expect(within(dialog).getByRole("button", { name: SKILLS_CATEGORY_LABEL })).toHaveAttribute("aria-current", "page");
-
-    await waitFor(() => expect(rowNames()).toEqual(["fight-scenes"]));
-    expect(within(dialog).queryByText("写作守则")).toBeNull();
-    expect(within(dialog).queryByRole("button", { name: SKILLS_MANAGE_LABEL })).toBeNull();
+  it("选的是哪颗不记：换到「外部技能」、关了再开，又是「内置技能」", async () => {
+    stubBackend({ "GET /skills": listing([FIGHT, BUILTIN]) });
+    const first = render(<SkillsPanel />);
+    await showKind("外部技能");
+    expect(rowNames()).toEqual(["fight-scenes"]);
+    first.unmount();
+    render(<SkillsPanel />);
+    const tablist = await screen.findByRole("tablist", { name: "技能分类" });
+    expect(within(tablist).getByRole("tab", { name: "内置技能" })).toHaveAttribute("aria-selected", "true");
+    expect(rowNames()).toEqual(["开书构思"]);
   });
-});
 
-describe("技能 · 每一行", () => {
-  it("写作守则那一项：没有开关，写来源和启用了几条，「去管理」跳到「写作守则」那一栏", async () => {
-    stubBackend({ "GET /skills": listing([MANAGED, FIGHT]) });
+  it("写作守则那一项（后端照旧回）：书里、主页上，两类里都不列，也没有「去管理」", async () => {
+    stubBackend({ "GET /skills": listing([MANAGED, FIGHT, BUILTIN]) });
     render(
       <SessionProvider work={work}>
         <SettingsModal initialCategory="skills" onClose={() => {}} />
       </SessionProvider>,
     );
     const dialog = await screen.findByRole("dialog", { name: "项目设置" });
-    await waitFor(() => expect(rowNames()).toEqual(["managed:writing-rules", "fight-scenes"]));
-
-    const managed = rowOf("managed:writing-rules");
-    expect(within(managed).queryByRole("checkbox")).toBeNull();
-    expect(managed.textContent).toContain("由写作守则管理（本书） · 启用了 3 条");
-    // 反面：文件技能那一行有开关。少了这一句，「整栏一个开关都不画」也能让上面那条绿。
-    expect(within(rowOf("fight-scenes")).getByRole("checkbox", { name: "启用技能「打斗场面」" })).toBeEnabled();
-    expect(rowOf("fight-scenes").textContent).toContain("skills/fight-scenes");
-
-    fireEvent.click(within(managed).getByRole("button", { name: SKILLS_MANAGE_LABEL }));
-    expect(within(dialog).getByRole("button", { name: RULES_CATEGORY_LABEL })).toHaveAttribute("aria-current", "page");
-    // 右边真的换成了写作守则那一栏，不是只挪了左边那颗按钮的高亮。
-    expect(within(dialog).getByText(RULES_EXPLANATION)).toBeInTheDocument();
+    await waitFor(() => expect(rowNames()).toEqual(["开书构思"]));
+    await showKind("外部技能");
+    expect(rowNames()).toEqual(["fight-scenes"]);
+    expect(dialog.querySelector('[data-skill="managed:writing-rules"]')).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "去管理" })).toBeNull();
+    expect(dialog.textContent).not.toContain("由写作守则管理");
   });
 
+  it("主页上：「技能」一栏在，两类里都没有写作守则那一项", async () => {
+    // 后端照样回了写作守则那一项（它手里还开着刚才那一本）——屏幕上不许出现。
+    stubBackend({ "GET /skills": listing([MANAGED, FIGHT]) });
+    render(<SettingsModal scope="home" initialCategory="skills" onClose={() => {}} />);
+    const dialog = await screen.findByRole("dialog", { name: "设置" });
+    expect(within(dialog).getByRole("button", { name: SKILLS_CATEGORY_LABEL })).toHaveAttribute("aria-current", "page");
+
+    await waitFor(() => expect(within(dialog).getByRole("tablist", { name: "技能分类" })).toBeInTheDocument());
+    expect(rowNames()).toEqual([]);
+    await showKind("外部技能");
+    expect(rowNames()).toEqual(["fight-scenes"]);
+    expect(within(dialog).queryByText("写作守则")).toBeNull();
+  });
+});
+
+describe("技能 · 每一行", () => {
   it("来源一栏：内置技能写「内置」，作者的写「skills/<文件夹>」；两种都有开关，内置的关掉也发 PUT", async () => {
     const calls = stubBackend({
       "GET /skills": listing([BUILTIN, FIGHT]),
       "PUT /skills/开书构思/enabled": { body: { ...BUILTIN, enabled: false } },
     });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
-    await waitFor(() => expect(rowNames()).toEqual(["fight-scenes", "开书构思"]));
+    render(<SkillsPanel />);
+    await waitFor(() => expect(rowNames()).toEqual(["开书构思"]));
 
     const builtin = rowOf("开书构思");
     expect(within(builtin).getByText(SKILLS_BUILTIN_SOURCE, { exact: true })).toBeInTheDocument();
     // 内置的不在上面那条路径底下：写成 `skills/…` 作者会去那里找。
     expect(builtin.textContent).not.toContain("skills/");
-    expect(within(rowOf("fight-scenes")).getByText("skills/fight-scenes", { exact: true })).toBeInTheDocument();
-    expect(rowOf("fight-scenes").textContent).not.toContain(SKILLS_BUILTIN_SOURCE);
 
     const toggle = within(builtin).getByRole("checkbox", { name: "启用技能「开书构思」" });
     expect(toggle).toBeEnabled();
@@ -270,18 +312,17 @@ describe("技能 · 每一行", () => {
     expect(calls.filter((call) => call.method === "PUT")).toEqual([
       { method: "PUT", path: "/skills/开书构思/enabled", body: { enabled: false } },
     ]);
-  });
 
-  it("写作守则一条都没启用：这一项照样列着，写「本书没有启用的守则」", async () => {
-    stubBackend({ "GET /skills": listing([{ ...MANAGED, ruleCount: 0 }]) });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
-    await waitFor(() => expect(rowNames()).toEqual(["managed:writing-rules"]));
-    expect(rowOf("managed:writing-rules").textContent).toContain("本书没有启用的守则");
+    await showKind("外部技能");
+    expect(within(rowOf("fight-scenes")).getByText("skills/fight-scenes", { exact: true })).toBeInTheDocument();
+    expect(rowOf("fight-scenes").textContent).not.toContain(SKILLS_BUILTIN_SOURCE);
+    expect(within(rowOf("fight-scenes")).getByRole("checkbox", { name: "启用技能「打斗场面」" })).toBeEnabled();
   });
 
   it("认不出的那一项：写原因，开关灰着、没勾——设置里没关过它也一样", async () => {
     stubBackend({ "GET /skills": listing([BROKEN]) });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
+    await showKind("外部技能");
     await waitFor(() => expect(rowNames()).toEqual(["旧笔记"]));
 
     const row = rowOf("旧笔记");
@@ -293,16 +334,20 @@ describe("技能 · 每一行", () => {
 
   it("说明一行：超出省略，悬停看全（title 是全文）", async () => {
     stubBackend({ "GET /skills": listing([FIGHT]) });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
+    await showKind("外部技能");
     const description = await screen.findByText(FIGHT.description);
     expect(description).toHaveAttribute("title", FIGHT.description);
     expect(description.className).toContain("truncate");
   });
 
   it("界面上不出现 frontmatter / YAML 这类词", async () => {
-    stubBackend({ "GET /skills": listing([MANAGED, FIGHT, BROKEN], false) });
-    const { container } = render(<SkillsPanel scope="work" onManageRules={() => {}} />);
-    await waitFor(() => expect(rowNames()).toHaveLength(3));
+    stubBackend({ "GET /skills": listing([MANAGED, FIGHT, BROKEN, BUILTIN], false) });
+    const { container } = render(<SkillsPanel />);
+    await waitFor(() => expect(rowNames()).toHaveLength(1));
+    expect(container.textContent).not.toMatch(/frontmatter|yaml/i);
+    await showKind("外部技能");
+    await waitFor(() => expect(rowNames()).toHaveLength(2));
     expect(container.textContent).not.toMatch(/frontmatter|yaml/i);
   });
 });
@@ -314,7 +359,8 @@ describe("技能 · 开关", () => {
       "GET /skills": listing([FIGHT]),
       "PUT /skills/fight-scenes/enabled": () => new Promise<Answer>((resolve) => (answer = resolve)),
     });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
+    await showKind("外部技能");
     const toggle = await screen.findByRole("checkbox", { name: "启用技能「打斗场面」" });
     expect(toggle).toBeChecked();
 
@@ -342,7 +388,8 @@ describe("技能 · 开关", () => {
         body: { detail: "这个技能认不出来（缺少说明（description）），改好了才能启用或停用。" },
       },
     });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
+    await showKind("外部技能");
     const toggle = await screen.findByRole("checkbox", { name: "启用技能「对话」" });
     expect(toggle).not.toBeChecked();
 
@@ -361,7 +408,8 @@ describe("技能 · 开关", () => {
       // 后端原话：普通 HTTPException，不带 `error`，前端按 `http_404` 认。
       "PUT /skills/fight-scenes/enabled": { status: 404, body: { detail: "没有这个技能" } },
     });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
+    await showKind("外部技能");
     fireEvent.click(await screen.findByRole("checkbox", { name: "启用技能「打斗场面」" }));
     const status = await within(rowOf("fight-scenes")).findByRole("status");
     expect(status.textContent).toContain("这个技能已经不在了");
@@ -376,7 +424,8 @@ describe("技能 · 展开看正文", () => {
       "GET /skills": listing([FIGHT]),
       "GET /skills/fight-scenes": { body: FIGHT_DETAIL },
     });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
+    await showKind("外部技能");
     const head = await screen.findByRole("button", { name: /打斗场面/ });
     expect(head).toHaveAttribute("aria-expanded", "false");
 
@@ -399,50 +448,44 @@ describe("技能 · 展开看正文", () => {
     expect(head).toHaveAttribute("aria-expanded", "false");
     expect(rowOf("fight-scenes").querySelector("[data-skill-body]")).toBeNull();
   });
-
-  it("写作守则那一项：正文是启用的守则，没有「文件夹里……」那一行", async () => {
-    stubBackend({
-      "GET /skills": listing([MANAGED]),
-      "GET /skills/managed:writing-rules": {
-        body: { id: MANAGED.id, name: "写作守则", description: MANAGED.description, body: "- 先写场景，再写心理。", files: [] },
-      },
-    });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: /由写作守则管理/ }));
-    await waitFor(() => expect(rowOf(MANAGED.id).querySelector("[data-skill-text]")?.textContent).toBe("- 先写场景，再写心理。"));
-    expect(rowOf(MANAGED.id).textContent).not.toContain("文件夹里");
-  });
 });
 
 describe("技能 · 技能文件夹", () => {
-  it("文件夹还不存在：照样写路径，说一句「建一个就行」；不替作者建——只发了那一条读", async () => {
+  it("文件夹还不存在：照样写路径，说一句「建一个就行」；外部那一类说怎么加；不替作者建——只发了那一条读", async () => {
     const calls = stubBackend({ "GET /skills": listing([], false) });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
     expect(await screen.findByText(SKILLS_ROOT_MISSING)).toBeInTheDocument();
     expect(document.querySelector("[data-skills-root]")?.textContent).toBe(ROOT);
-    // 不在的时候不再说「里面还没有技能」：那一句的前提是文件夹在。
-    expect(screen.queryByText(SKILLS_EMPTY)).toBeNull();
+    await showKind("外部技能");
+    // 「在上面的技能文件夹里建一个文件夹……」接在「还没有这个文件夹，建一个就行」后面说得通，文件夹不在也说。
+    expect(screen.getByText(SKILLS_FILE_EMPTY)).toBeInTheDocument();
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["GET /skills"]);
   });
 
-  it("文件夹在、一个文件技能都没有：说一句；写作守则那一项、内置技能都不算", async () => {
+  it("外部那一类一项都没有：那一格说怎么加（逐字）；内置那一类照旧列着，不说这一句", async () => {
     stubBackend({ "GET /skills": listing([MANAGED, BUILTIN]) });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
-    expect(await screen.findByText(SKILLS_EMPTY)).toBeInTheDocument();
-    // 那一句说的是上面那条路径（作者的文件夹），内置技能照样列着。
-    expect(rowNames()).toEqual(["managed:writing-rules", "开书构思"]);
+    render(<SkillsPanel />);
+    await waitFor(() => expect(rowNames()).toEqual(["开书构思"]));
+    expect(document.querySelector("[data-skills-empty]")).toBeNull();
+    await showKind("外部技能");
+    expect(document.querySelector("[data-skills-empty]")?.textContent).toBe(
+      "还没有外部技能：在上面的技能文件夹里建一个文件夹、放一个 SKILL.md，就会出现在这里。",
+    );
+    expect(rowNames()).toEqual([]);
   });
 
-  it("「重新读取」：再读一次 GET /skills，作者刚放进去的那个列出来", async () => {
+  it("「重新读取」：再读一次 GET /skills，作者刚放进去的那个列出来；停在原来那一类", async () => {
     let skills: SkillSummary[] = [FIGHT];
     const calls = stubBackend({ "GET /skills": () => listing(skills) });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
+    await showKind("外部技能");
     await waitFor(() => expect(rowNames()).toEqual(["fight-scenes"]));
 
     skills = [FIGHT, DIALOGUE];
     fireEvent.click(screen.getByRole("button", { name: SKILLS_RELOAD_LABEL }));
     await waitFor(() => expect(rowNames()).toEqual(["fight-scenes", "dialogue"]));
     expect(calls.filter((call) => call.path === "/skills")).toHaveLength(2);
+    expect(kindTabs()[1]).toHaveAttribute("aria-selected", "true");
   });
 
   it("读不到：说一声，「重新读取」照样点得动", async () => {
@@ -450,10 +493,11 @@ describe("技能 · 技能文件夹", () => {
     stubBackend({
       "GET /skills": () => (fail ? { status: 500, body: { detail: "磁盘读不了" } } : listing([FIGHT])),
     });
-    render(<SkillsPanel scope="work" onManageRules={() => {}} />);
+    render(<SkillsPanel />);
     expect(await screen.findByText("没能读到技能文件夹：磁盘读不了")).toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: SKILLS_RELOAD_LABEL }));
+    await showKind("外部技能");
     await waitFor(() => expect(rowNames()).toEqual(["fight-scenes"]));
   });
 });

@@ -10,7 +10,8 @@ import { disposeAllWorlds, startEchoWorld, startSampleWorld, type World } from "
 /**
  * 协作栏「上下文」里点名本轮直接带上的技能（作者 10-10：「在上下文中加一个可以选择本轮强制注入某个技能的入口……」）。
  *
- * 10-10 作者几句改了摆法：技能「像其他部分一样」——摊开时是「写作守则」下面那一块「技能」，块底下一颗「＋ 添加技能」、点开是全局框；
+ * 10-10 作者几句改了摆法：技能「像其他部分一样」——摊开时是「写作守则」下面那一块「技能」，块底下 ~~一颗「＋ 添加技能」~~ 两颗「＋ 添加内置
+ * 技能」「＋ 添加外部技能」（10-11）、点开是全局框（这一份只用内置的；两颗、外部框在 `skills-builtin-external.spec.ts`）；
  * 收着时摘要里一行「技能（N 条）：…」，排在「写作守则」那一行下面。第二条用例（样例书）走这一套，截图 `.tmp/be-skills-in-context/`。
  *
  * 真后端、真空包，模型换成回声模型（`backend/e2e_fixture.py` 的 `echo-server`）：它读后端真拼给模型的那一段，点名的技能正文到了，
@@ -54,16 +55,16 @@ const toggleOf = (page: Page): Locator => contextCard(page).getByRole("button", 
 /** 摊开时技能那一块。 */
 const block = (page: Page): Locator => contextCard(page).locator("[data-forced-skills]");
 const regionOf = (page: Page, name: string): Locator => contextCard(page).getByRole("region", { name, exact: true });
-const picker = (page: Page): Locator => page.getByRole("dialog", { name: "添加技能" });
+const picker = (page: Page): Locator => page.getByRole("dialog", { name: "添加内置技能" });
 
 async function setOpen(page: Page, open: boolean): Promise<void> {
   if ((await toggleOf(page).getAttribute("aria-expanded")) !== String(open)) await toggleOf(page).click();
   await expect(toggleOf(page)).toHaveAttribute("aria-expanded", String(open));
 }
 
-const addButton = (page: Page): Locator => block(page).getByRole("button", { name: "＋ 添加技能", exact: true });
+const addButton = (page: Page): Locator => block(page).getByRole("button", { name: "＋ 添加内置技能", exact: true });
 
-/** 技能那一块底下的「＋ 添加技能」→ 全局框 → 点一项（框随即关上）。 */
+/** 技能那一块底下的「＋ 添加内置技能」→ 全局框 → 点一项（框随即关上）。 */
 async function addSkill(page: Page, id: string): Promise<void> {
   await addButton(page).click();
   await picker(page).locator(`button[data-row-id="${id}"]`).click();
@@ -171,7 +172,7 @@ test.afterAll(async () => {
   await disposeAllWorlds();
 });
 
-test("技能像其他部分一样：摊开时在「写作守则」下面一块、块底下「＋ 添加技能」开全局框；满 3 项点不动；收着时摘要一行在守则那一行下面", async ({ page }) => {
+test("技能像其他部分一样：摊开时在「写作守则」下面一块、块底下「＋ 添加内置技能」开全局框；满 3 项点不动；收着时摘要一行在守则那一行下面", async ({ page }) => {
   sample = await startSampleWorld();
   await mkdir(LAYOUT_SHOTS, { recursive: true });
   for (const [folder, description] of [
@@ -199,7 +200,7 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
   const countNow = async () => Number(/^上下文 · (\d+) 项/.exec((await toggleOf(page).textContent()) ?? "")?.[1] ?? NaN);
   const before = await countNow();
 
-  // —— 摊开：「技能」那一块是「写作守则」的下一个兄弟（同一个容器，不在抬头下面）；「＋ 添加技能」在它里面，「计划」那一排照旧四颗 ——
+  // —— 摊开：「技能」那一块是「写作守则」的下一个兄弟（同一个容器，不在抬头下面）；「＋ 添加内置技能」在它里面，「计划」那一排照旧四颗 ——
   await setOpen(page, true);
   expect(
     await block(page).evaluate((node) => ({
@@ -228,13 +229,13 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
     });
   expect(await looksOf(block(page))).toEqual(await looksOf(regionOf(page, "关联参考资料")));
 
-  // —— 全局框：抬头「添加技能」、能搜、每行名字 + 说明；点一项带上、框关 ——
+  // —— 全局框：抬头「添加内置技能」、能搜、每行名字 + 说明；点一项带上、框关 ——
   await addButton(page).click();
   await expect(picker(page).locator("button[data-row-id]")).toHaveCount(4);
-  await expect(picker(page).getByRole("textbox", { name: "添加技能搜索" })).toHaveAttribute("placeholder", "搜索技能…");
+  await expect(picker(page).getByRole("textbox", { name: "添加内置技能搜索" })).toHaveAttribute("placeholder", "搜索内置技能…");
   await expect(picker(page).locator('button[data-row-id="人设"]')).toContainText("设计、打磨角色或做人物卡时用。");
   await shoot(picker(page), page, "1-picker.png", LAYOUT_SHOTS);
-  await picker(page).getByRole("textbox", { name: "添加技能搜索" }).fill("审");
+  await picker(page).getByRole("textbox", { name: "添加内置技能搜索" }).fill("审");
   await expect(picker(page).locator("button[data-row-id]")).toHaveCount(1);
   await picker(page).locator('button[data-row-id="审稿"]').click();
   await expect(picker(page)).toHaveCount(0);
@@ -258,7 +259,7 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
   await block(page).scrollIntoViewIfNeeded();
   await shoot(sidebar(page).locator('[data-collab-scroll="context"]'), page, "3-expanded-two.png", LAYOUT_SHOTS);
 
-  // —— 收着：摘要里「技能（2 条）：审稿、卷纲规划」紧跟在「写作守则」那一行下面，表题加重（量算出来的样式）；没有「＋ 添加技能」；N 多 2 ——
+  // —— 收着：摘要里「技能（2 条）：审稿、卷纲规划」紧跟在「写作守则」那一行下面，表题加重（量算出来的样式）；没有添加技能那两颗；N 多 2 ——
   await setOpen(page, false);
   const line = contextCard(page).locator('[data-context-summary="skills"]');
   await expect(line).toHaveText("技能（2 条）：审稿、卷纲规划");
@@ -276,7 +277,7 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
   expect(looks.label!.color).not.toBe(looks.name!.color);
   // 和「写作守则」那一行的表题同一档。
   expect(looks.rule).toEqual(looks.label);
-  await expect(contextCard(page).getByRole("button", { name: "＋ 添加技能" })).toHaveCount(0);
+  await expect(contextCard(page).getByRole("button", { name: /^＋ 添加.*技能$/ })).toHaveCount(0);
   await expect(block(page)).toHaveCount(0);
   expect(await countNow()).toBe(before + 2);
   await shoot(contextCard(page), page, "4-collapsed-two.png", LAYOUT_SHOTS);
