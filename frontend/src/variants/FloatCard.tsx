@@ -651,21 +651,29 @@ function EditableField({
 const LONG_TEXT_LINE = 21;
 
 /**
- * 光标那一行的下沿，从框的上边线量起（px）。量法：一个同宽、同样式的影子框，只装光标前面那一截字——它的 `scrollHeight` 就是那一截排出来
- * 多高（含上下内边距），折行和原框一模一样（同一种元素、同一份 class）。量完就拿掉。
+ * 这一截字放进这个框里排出来多高（含上下内边距，同 `scrollHeight` 的口径）。量法：一个同宽、同样式的影子框（同一种元素、同一份 class，
+ * 折行和原框一模一样），绝对定位、看不见、高度压成 0，装上这一截字读它的 `scrollHeight`，量完就拿掉。宽度照原框此刻排出来的宽（带小数，
+ * ~~`offsetWidth`~~ 是取整过的，差的那零点几 px 能让一行折不折换一个样）。原框没排版（浮窗最小化了）时影子框也没排版，读回 0。
+ *
+ * 影子框不占卡片里的位置：量的那一下，卡片滚动格里什么都不动——滚动条在不在、原框多宽，都是量完之后那个样子。
  */
-function caretLineBottom(node: HTMLTextAreaElement): number {
+function textHeight(node: HTMLTextAreaElement, text: string): number {
   const shadow = node.cloneNode(false) as HTMLTextAreaElement;
   shadow.removeAttribute("aria-label");
   shadow.setAttribute("aria-hidden", "true");
   shadow.tabIndex = -1;
-  shadow.value = node.value.slice(0, node.selectionEnd);
-  Object.assign(shadow.style, { position: "absolute", visibility: "hidden", left: "0", top: "0", width: `${node.offsetWidth}px`, height: "0px" });
+  shadow.value = text;
+  Object.assign(shadow.style, { position: "absolute", visibility: "hidden", left: "0", top: "0", width: getComputedStyle(node).width, height: "0px" });
   node.parentElement?.appendChild(shadow);
-  const style = getComputedStyle(node);
-  const bottom = parseFloat(style.borderTopWidth) + shadow.scrollHeight - parseFloat(style.paddingBottom);
+  const height = shadow.scrollHeight;
   shadow.remove();
-  return bottom;
+  return height;
+}
+
+/** 光标那一行的下沿，从框的上边线量起（px）：影子框只装光标前面那一截字（`textHeight`）。 */
+function caretLineBottom(node: HTMLTextAreaElement): number {
+  const style = getComputedStyle(node);
+  return parseFloat(style.borderTopWidth) + textHeight(node, node.value.slice(0, node.selectionEnd)) - parseFloat(style.paddingBottom);
 }
 
 /**
@@ -691,8 +699,15 @@ function keepCaretInView(node: HTMLTextAreaElement) {
  * 自动长高的 textarea：受控，值是 session 里那一份，改一个字调一次 `onWrite`（那一格的 session 写入函数）。不留本地副本——
  * 主界面同一条在另一处改了，这里下一拍就是新的；这里改了，主界面那一处下一拍也是新的。
  *
- * 长高的量法同底栏输入框（`CollabThread` 那一段）：先归 `auto` 再读 `scrollHeight`，不然删字时只涨不缩。宽度变了（拖窄浮窗）折行跟着变，
- * 所以宽度一变也量一次。
+ * 长高的量法：影子框按这个框此刻的宽装上全部的字，读它多高（`textHeight`）——删字时照样缩回去。宽度变了（拖窄浮窗、卡片滚动格出了
+ * 滚动条）折行跟着变，所以宽度一变也量一次。
+ *
+ * ~~同底栏输入框（`CollabThread` 那一段）：先把这个框归 `auto` 再读它的 `scrollHeight`~~——作者 10-10：「浮窗内，卷纲等部分文本框的视图
+ * 不能滚轮滚动且无侧边滚动条，导致显示不全」。框一归 `auto` 就缩成一行，卡片滚动格那一刻装得下了，滚动条占宽的系统上（Windows；mac 接着
+ * 鼠标、或设成总是显示滚动条）滚动条跟着没了，框变宽，量到的是**没有滚动条时**的高；设回去之后滚动条又出来，框窄回一条滚动条那么宽（mac 上量到 11px）、多折出几行，
+ * 框还是那个高——最后几行被框的 `overflow-hidden` 裁掉，框里滚不动、没有滚动条，外面那一格只滚到框的下沿。宽度一变本来会再量一次，
+ * 可那一次一样先归 `auto`，量到的又是没有滚动条的宽。卡上除了这一格还装得下窗口的那几类才会这样（缺省大小的笔记、拉高了的卷纲、章纲……）；
+ * 卡上别的东西本来就比窗口高，滚动条一直在，宽度不跳。e2e 的浏览器缺省藏起滚动条（不占宽），所以一直没看见，见 `float-long-text-scroll.spec.ts`。
  */
 function LongTextEditor({
   label,
@@ -716,9 +731,8 @@ function LongTextEditor({
   const fit = useCallback(() => {
     const node = boxRef.current;
     if (node === null) return;
-    node.style.height = "auto";
     const borders = node.offsetHeight - node.clientHeight;
-    node.style.height = `${Math.max(node.scrollHeight, LONG_TEXT_LINE) + Math.max(0, borders)}px`;
+    node.style.height = `${Math.max(textHeight(node, node.value), LONG_TEXT_LINE) + Math.max(0, borders)}px`;
     keepCaretInView(node);
   }, []);
   useLayoutEffect(fit, [fit, value]);
