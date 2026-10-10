@@ -1041,7 +1041,7 @@ def test_plan_node_add_null_line_keeps_actionable_agent_error(seeded: Path) -> N
     from backend.storage import load_work
 
     deps = AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="null-line", round_id="r")
-    result = propose_plan_node_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, None, None, None, "标题", "正文", "r")
+    result = propose_plan_node_tool(cast(Any, SimpleNamespace(deps=deps)), "add", id=None, line_id=None, parent_id=None, after_id=None, title="标题", body="正文", rationale="r")
     assert result["message"] == "新增计划节点需要 line_id、title、body，且不接受 id"
 
 

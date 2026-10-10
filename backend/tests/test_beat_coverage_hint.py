@@ -43,7 +43,7 @@ def _ctx(package: Path, round_id: str = "r") -> Any:
 
 
 def _add(ctx: Any, title: str, range_text: str | None) -> dict[str, Any]:
-    return agent_module.propose_beat_tool(ctx, "add", None, "c1", None, title, range_text, None, None, "划节拍")
+    return agent_module.propose_beat_tool(ctx, "add", id=None, chapter_id="c1", after_id=None, title=title, range_text=range_text, color=None, tail_following=None, rationale="划节拍")
 
 
 def test_system_prompt_and_propose_beat_say_beats_cover_the_whole_chapter() -> None:
@@ -98,9 +98,9 @@ def test_set_range_and_remove_in_this_round_are_counted(tmp_path: Path) -> None:
     ]
     ctx = _ctx(_book(tmp_path, beats))
     # 只是提了删、还没采纳时，k2 的范围照旧挡着别的节拍（现有的重叠检查只看已有节拍），所以这里不去扩 k1。
-    removed = agent_module.propose_beat_tool(ctx, "remove", "k2", None, None, None, None, None, None, "并掉")
+    removed = agent_module.propose_beat_tool(ctx, "remove", id="k2", chapter_id=None, after_id=None, title=None, range_text=None, color=None, tail_following=None, rationale="并掉")
     assert removed["message"] == f"已记入清单第 1 条。{HINT}第 2 段还空着，没有归进任何节拍。"
-    cleared = agent_module.propose_beat_tool(ctx, "set_range", "k3", None, None, None, None, None, None, "清掉范围")
+    cleared = agent_module.propose_beat_tool(ctx, "set_range", id="k3", chapter_id=None, after_id=None, title=None, range_text=None, color=None, tail_following=None, rationale="清掉范围")
     assert cleared["message"] == f"已记入清单第 2 条。{HINT}第 2–3 段还空着，没有归进任何节拍。"
 
 
@@ -115,5 +115,5 @@ def test_read_chapter_says_which_paragraphs_existing_beats_leave_open(tmp_path: 
 def test_no_reminder_when_no_beat_in_the_chapter_has_a_range_left(tmp_path: Path) -> None:
     # 删掉这一章唯一标了范围的节拍：那是把节拍清空，不是划出了空隙，不提醒。
     ctx = _ctx(_book(tmp_path, [{"id": "k1", "title": "开场", "range": {"start": 0, "end": 3}}]))
-    removed = agent_module.propose_beat_tool(ctx, "remove", "k1", None, None, None, None, None, None, "重划")
+    removed = agent_module.propose_beat_tool(ctx, "remove", id="k1", chapter_id=None, after_id=None, title=None, range_text=None, color=None, tail_following=None, rationale="重划")
     assert removed["message"] == "已记入清单第 1 条"

@@ -56,6 +56,10 @@ def test_list_story_lines_says_the_book_has_none(lineless: Path) -> None:
 
     assert result["lines"] == [] and result["total"] == 0
     assert "还没有故事线" in result["message"]
+    # 10-09 那一轮回的是旧的一句「在计划页左边点〔新建故事线〕建一条，再让你提」，模型就停下来叫作者去点（C1 派单 1.3）。
+    # 现在让它自己先提一条故事线。
+    assert "propose_story_line（action=add）" in result["message"]
+    assert "计划页左边点" not in result["message"]
     assert ctx.deps.tool_calls[-1]["name"] == "list_story_lines"
 
 
@@ -68,7 +72,8 @@ def test_plan_node_add_in_a_lineless_book_says_there_is_no_story_line(lineless: 
 
     assert result["error"] == "invalid_target"
     assert "这本书还没有故事线" in result["message"]
-    assert "新建故事线" in result["message"]
+    assert "propose_story_line（action=add）" in result["message"]
+    assert "计划页左边点" not in result["message"]
     assert "line_id" not in result["message"]
     assert list_items(lineless) == []
 

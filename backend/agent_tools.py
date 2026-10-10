@@ -1250,9 +1250,11 @@ def read_plan_node(
             "text_refs": refs, "message": _plan_node_message(work, node, now_time_id), "view": view}
 
 
+# ~~「照实告诉作者：在计划页左边点〔新建故事线〕建一条，再让你提。」~~：模型自己就能 propose_story_line add（总览里也这么教），
+# 10-09 那一轮 list_story_lines 回了旧的这句，模型就停下来叫作者去点（C1 派单 1.3）。
 NO_STORY_LINES = (
-    "这本书还没有故事线，计划节点得挂在故事线上，现在提不了。"
-    "照实告诉作者：在计划页左边点〔新建故事线〕建一条，再让你提。"
+    "这本书还没有故事线，计划节点得挂在故事线上。先用 propose_story_line（action=add）提议新建一条故事线，"
+    "作者采纳之后再往上挂计划节点。"
 )
 
 # 书里一章都没有时，要一章做目标的那几个工具（读一章、改正文、章纲、节拍、拆合章……）回的那一句（2026-10-01：空书也能协作）。

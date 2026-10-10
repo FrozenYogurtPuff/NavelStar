@@ -269,7 +269,7 @@ def seed() -> dict[str, Any]:
 
 def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: str,
                       context_text: str = "", focus: dict[str, Any] | None = None,
-                      derived_from_item_id: str | None = None) -> tuple[int, str]:
+                      derived_from_item_id: str | None = None, now_time_id: str | None = "t1") -> tuple[int, str]:
     """Drive one AG-UI round through the production dispatch path and return the stream.
 
     Keep the receive callable alive after the body; disconnect truncates the stream.
@@ -301,7 +301,7 @@ def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: 
         request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
                            "headers": [], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(package), thread_id=thread_id,
-                                               now_time_id="t1", focus=focus if focus is not None else {})
+                                               now_time_id=now_time_id, focus=focus if focus is not None else {})
         chunks: list[str] = []
         async for chunk in response.body_iterator:
             chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)

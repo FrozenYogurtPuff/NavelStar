@@ -32,7 +32,7 @@ from backend.app import create_app
 from backend.change_set import append_item, get_item, list_items, update_payload, update_status
 from backend.collab import load_history, save_round
 from backend.manuscript_structure import split_beat, split_chapter, utf16_len
-from backend.storage import load_work, save_chapter_summary
+from backend.storage import create_package, load_work, sample_seed, save_chapter_summary
 
 from .conftest import run_agui_dispatch
 
@@ -312,16 +312,16 @@ def test_load_history_restores_each_round_without_duplicating_leading_user_promp
 
 
 def _propose_card_description(ctx: Any, target: dict[str, Any], description: str, rationale: str, at: str | None = None) -> dict[str, Any]:
-    return agent_module.propose_card_tool(ctx, "set_description", str(target["id"]), at, description, None, None, rationale)
+    return agent_module.propose_card_tool(ctx, "set_description", id=str(target["id"]), at=at, description=description, exists_from=None, exists_until=None, rationale=rationale)
 
 
 def _propose_card_existence(ctx: Any, id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
-    return agent_module.propose_card_tool(ctx, "set_existence", id, "origin", None, exists_from, exists_until, rationale)
+    return agent_module.propose_card_tool(ctx, "set_existence", id=id, at="origin", description=None, exists_from=exists_from, exists_until=exists_until, rationale=rationale)
 
 
 def _propose_card_add(ctx: Any, title: str | None = "新人物", card_type: str | None = "人物", description: str | None = "初始描述", exists_from: str | None = None, exists_until: str | None = None) -> dict[str, Any]:
     return agent_module.propose_card_tool(
-        ctx, "add", None, None, description, exists_from, exists_until, "因为正文出现了新人物",
+        ctx, "add", id=None, at=None, description=description, exists_from=exists_from, exists_until=exists_until, rationale="因为正文出现了新人物",
         title=title, card_type=card_type,
     )
 
@@ -2300,11 +2300,11 @@ def test_t7_r3_missing_id_messages_are_distinguishable(seeded: Path, function_na
 def test_t7_chapter_and_beat_merged_actions_keep_distinct_kinds(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-kinds", round_id="t7-r3-kinds")
     context = cast(Any, SimpleNamespace(deps=deps))
-    renamed = agent_module.propose_chapter_tool(context, "rename", "c1", None, None, "新章名", None, None, "r")
+    renamed = agent_module.propose_chapter_tool(context, "rename", id="c1", volume_id=None, after_id=None, title="新章名", text=None, outline=None, rationale="r")
     from backend.manuscript import save_chapter_text
     save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
     assert TestClient(create_app(seeded)).patch("/beats/b1", json={"range": None}).status_code == 200
-    ranged = agent_module.propose_beat_tool(context, "set_range", "b1", None, None, None, "乙段二", None, None, "r")
+    ranged = agent_module.propose_beat_tool(context, "set_range", id="b1", chapter_id=None, after_id=None, title=None, range_text="乙段二", color=None, tail_following=None, rationale="r")
     assert renamed["item"]["kind"] == "chapter.rename"
     assert renamed["item"]["target"] == {"chapterId": "c1"}
     assert renamed["item"]["payload"]["title"] == "新章名"
@@ -2644,9 +2644,9 @@ def test_t7_r1_missing_id_messages_are_distinguishable(
 def test_t7_plan_node_move_names_missing_id_and_keeps_same_group_order(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-plan-id", round_id="t7-plan-id")
     context = cast(Any, SimpleNamespace(deps=deps))
-    missing_id = agent_module.propose_plan_node_tool(context, "move", None, None, None, None, None, None, "r")
+    missing_id = agent_module.propose_plan_node_tool(context, "move", id=None, line_id=None, parent_id=None, after_id=None, title=None, body=None, rationale="r")
     # ~~排在 n3 后面~~：样例书里 n6 本来就排在 n3 后面，10-07 起「挪完和现在一样」提之前就打回。
-    moved = agent_module.propose_plan_node_tool(context, "move", "n6", None, None, "n1", None, None, "r")
+    moved = agent_module.propose_plan_node_tool(context, "move", id="n6", line_id=None, parent_id=None, after_id="n1", title=None, body=None, rationale="r")
     assert missing_id["message"] == "移动计划节点必须提供 id"
     assert moved["item"]["kind"] == "plan.node.move"
     # 同一层换先后也记成落点三格（作者 10-07 起 `plan.node.move` 新记的总带），线、上级就是它现在的。
@@ -2656,9 +2656,9 @@ def test_t7_plan_node_move_names_missing_id_and_keeps_same_group_order(seeded: P
 def test_t7_plan_node_edit_body_uses_merged_route(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-plan-edit", round_id="t7-plan-edit")
     context = cast(Any, SimpleNamespace(deps=deps))
-    missing_id = agent_module.propose_plan_node_tool(context, "edit_body", None, "l1", None, None, None, "新正文", "r")
+    missing_id = agent_module.propose_plan_node_tool(context, "edit_body", id=None, line_id="l1", parent_id=None, after_id=None, title=None, body="新正文", rationale="r")
     assert missing_id["message"] == "编辑计划节点必须提供 id 和 body"
-    result = agent_module.propose_plan_node_tool(context, "edit_body", "n1", "l1", None, None, None, "新正文", "r")
+    result = agent_module.propose_plan_node_tool(context, "edit_body", id="n1", line_id="l1", parent_id=None, after_id=None, title=None, body="新正文", rationale="r")
     assert result["item"]["kind"] == "plan.node.body"
     assert result["item"]["target"] == {"type": "plan.node", "id": "n1"}
     assert result["item"]["payload"] == {"description": "新正文"}
@@ -2666,7 +2666,7 @@ def test_t7_plan_node_edit_body_uses_merged_route(seeded: Path) -> None:
 
 def test_t7_card_set_existence_uses_merged_route(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-existence", round_id="t7-card-existence")
-    result = agent_module.propose_card_tool(cast(Any, SimpleNamespace(deps=deps)), "set_existence", "k1", "t3", None, "t1", "forever", "r")
+    result = agent_module.propose_card_tool(cast(Any, SimpleNamespace(deps=deps)), "set_existence", id="k1", at="t3", description=None, exists_from="t1", exists_until="forever", rationale="r")
     assert result["item"]["kind"] == "card.existence"
     assert result["item"]["target"] == {"id": "k1"}
     assert result["item"]["payload"]["exists_from"] == "t1"
@@ -2674,7 +2674,7 @@ def test_t7_card_set_existence_uses_merged_route(seeded: Path) -> None:
 
 def test_t7_card_unknown_action_explains_allowed_actions(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-help", round_id="t7-card-help")
-    result = agent_module.propose_card_tool(cast(Any, SimpleNamespace(deps=deps)), "create", "k1", "t1", None, None, None, "r")
+    result = agent_module.propose_card_tool(cast(Any, SimpleNamespace(deps=deps)), "create", id="k1", at="t1", description=None, exists_from=None, exists_until=None, rationale="r")
     assert "set_description" in result["message"]
     assert "set_existence" in result["message"]
     assert "add" in result["message"]
@@ -2683,9 +2683,9 @@ def test_t7_card_unknown_action_explains_allowed_actions(seeded: Path) -> None:
 def test_t7_card_actions_require_id_at_and_known_action(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-guards", round_id="t7-card-guards")
     context = cast(Any, SimpleNamespace(deps=deps))
-    missing_id = agent_module.propose_card_tool(context, "set_description", "", "t1", "改", "unchanged", "unchanged", "r")
-    missing_at = agent_module.propose_card_tool(context, "set_description", "k1", None, "改", "unchanged", "unchanged", "r")
-    unknown = agent_module.propose_card_tool(context, "bogus", "k1", "t1", None, "unchanged", "unchanged", "r")
+    missing_id = agent_module.propose_card_tool(context, "set_description", id="", at="t1", description="改", exists_from="unchanged", exists_until="unchanged", rationale="r")
+    missing_at = agent_module.propose_card_tool(context, "set_description", id="k1", at=None, description="改", exists_from="unchanged", exists_until="unchanged", rationale="r")
+    unknown = agent_module.propose_card_tool(context, "bogus", id="k1", at="t1", description=None, exists_from="unchanged", exists_until="unchanged", rationale="r")
     assert missing_id["message"] == "卡片操作必须提供 id"
     assert missing_at["message"] == "卡片操作必须显式提供 at"
     assert "卡片 action 无效" in unknown["message"]
@@ -2703,7 +2703,7 @@ def test_t7_text_change_rejects_unknown_action_and_incomplete_range(seeded: Path
 
 def test_t7_material_edit_missing_id_is_rejected_without_append(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="t7-material-id", round_id="t7-material-id")
-    result = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", None, None, "正文", None, None, "理由")
+    result = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id=None, title=None, body="正文", use_when=None, after_id=None, rationale="理由")
     assert result["error"] == "invalid_target"
     assert len(list_items(seeded)) == 0
 
@@ -2714,11 +2714,11 @@ def test_t7_material_edit_keeps_unset_fields_and_time_move_keeps_parent_and_firs
         thread_id="t7-payload", round_id="t7-payload",
     )
     material = load_work(seeded)["materials"][0]
-    added = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, "新增", "正文", "提示", None, "r")
+    added = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "add", id=None, title="新增", body="正文", use_when="提示", after_id=None, rationale="r")
     assert added["item"]["payload"]["afterId"] is None
-    edited = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", material["id"], None, "只改正文", None, None, "r")
+    edited = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id=material["id"], title=None, body="只改正文", use_when=None, after_id=None, rationale="r")
     assert edited["item"]["payload"]["after"] == {"body": "只改正文"}
-    moved = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", "t5", "sf3", None, None, None, "r")
+    moved = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", id="t5", parent_id="sf3", after_id=None, title=None, description=None, rationale="r")
     assert moved["item"]["payload"] == {"parent_id": "sf3", "after_id": None}
     assert moved["item"]["target"] == {"id": "t5"}
 
@@ -2728,7 +2728,7 @@ def test_t7_relation_remove_requires_relation_id_not_endpoints(seeded: Path) -> 
         work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
         thread_id="t7-relation-id", round_id="t7-relation-id",
     )
-    result = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", None, "k1", "k2", None, None, None, None, "r")
+    result = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", id=None, a_id="k1", b_id="k2", value=None, card_type=None, description=None, directed=None, rationale="r")
     assert result["error"] == "invalid_target"
 
 
@@ -2736,9 +2736,9 @@ def test_t7_relation_add_and_remove_use_distinct_kinds(seeded: Path) -> None:
     work = load_work(seeded)
     a_id, b_id = work["concepts"][0]["id"], work["concepts"][1]["id"]
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="rel", round_id="r1")
-    added = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, a_id, b_id, "关联", None, "说明", False, "理由")
+    added = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "add", id=None, a_id=a_id, b_id=b_id, value="关联", card_type=None, description="说明", directed=False, rationale="理由")
     relation_id = added["item"]["payload"]["id"]
-    removed = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", relation_id, None, None, None, None, None, None, "理由")
+    removed = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", id=relation_id, a_id=None, b_id=None, value=None, card_type=None, description=None, directed=None, rationale="理由")
     assert added["item"]["kind"] == "relation.add"
     assert removed["item"]["kind"] == "relation.remove"
 
@@ -2747,10 +2747,10 @@ def test_t7_time_point_actions_keep_their_kinds(seeded: Path) -> None:
     work = load_work(seeded)
     time_id = work["timeNodes"][0]["id"]
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="tp", round_id="r1")
-    added = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, None, None, "新时刻", "说明", "理由")
-    moved = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", time_id, "parent", None, None, None, "理由")
-    edited = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", time_id, None, None, "新名", None, "理由")
-    removed = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", time_id, None, None, None, None, "理由")
+    added = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "add", id=None, parent_id=None, after_id=None, title="新时刻", description="说明", rationale="理由")
+    moved = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", id=time_id, parent_id="parent", after_id=None, title=None, description=None, rationale="理由")
+    edited = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id=time_id, parent_id=None, after_id=None, title="新名", description=None, rationale="理由")
+    removed = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", id=time_id, parent_id=None, after_id=None, title=None, description=None, rationale="理由")
     assert [item["item"]["kind"] for item in (added, moved, edited, removed)] == ["time.point.add", "time.point.move", "time.point.rename", "time.point.remove"]
 
 
@@ -3264,6 +3264,36 @@ def test_chapter_recap_marks_missing_or_stale_without_generating(seeded: Path, m
     assert "过期摘要不应出现" not in recap
     assert "章纲替代不应出现" not in recap
     assert calls == 0
+
+
+def test_chapter_recap_in_a_two_volume_book_follows_the_narrative_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C1 派单 1.5：position 是卷内序号，~~按 position 排全书~~会把两卷的章搅在一起、漏掉卷一的章。
+
+    章 id 故意让「按 position、再按 id」排出来的样子和叙事顺序不一样：那样排，卷二第 2 章前面是卷一 1、卷二 1、卷一 2。
+    """
+    package = tmp_path / "两卷.navelstar"
+    titles = {"a1": "卷一第一章", "a2": "卷一第二章", "a3": "卷一第三章", "b1": "卷二第一章", "b2": "卷二第二章"}
+    create_package(package, {
+        **sample_seed(), "lines": [], "nodes": [],
+        "volumes": [{"id": "v1", "position": 0, "title": "卷一"}, {"id": "v2", "position": 1, "title": "卷二"}],
+        "chapters": [
+            {"id": chapter_id, "volumeId": "v1" if chapter_id.startswith("a") else "v2", "position": int(chapter_id[1]) - 1,
+             "title": title, "text": f"{title}的正文。", "timePointId": None, "beats": []}
+            for chapter_id, title in titles.items()
+        ],
+    })
+    work = load_work(package)
+    for chapter in work["chapters"]:
+        save_chapter_summary(package, chapter["id"], chapter["version"], f"{chapter['title']}的摘要")
+
+    expected = "前情提要：\n" + "\n".join(f"{titles[chapter_id]}：{titles[chapter_id]}的摘要" for chapter_id in ("a1", "a2", "a3", "b1"))
+    assert agent_module._chapter_recap(work, str(package), "b2") == expected
+    sent = asyncio.run(_capture_dispatch_messages(
+        package, monkeypatch, context_text="", focus={"kind": "chapter", "id": "b2"}, include_recap=True,
+    ))
+    assert repr(expected)[1:-1] in sent
 
 
 def test_dispatch_recap_requires_true_include_recap_flag(
@@ -3833,27 +3863,27 @@ def test_identical_writing_rule_text_shares_variant_group(seeded: Path) -> None:
 
 
 def _material_add(deps: agent_module.AgentDeps, title: str, body: str, use_when: str, after_id: str | None = None, rationale: str = "") -> dict[str, Any]:
-    return agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, title, body, use_when, after_id, rationale)
+    return agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "add", id=None, title=title, body=body, use_when=use_when, after_id=after_id, rationale=rationale)
 
 
 def _material_edit(deps: agent_module.AgentDeps, id: str, body: str | None = None, use_when: str | None = None, rationale: str = "") -> dict[str, Any]:
-    return agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id, None, body, use_when, None, rationale)
+    return agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id=id, title=None, body=body, use_when=use_when, after_id=None, rationale=rationale)
 
 
 def _time_point_add(deps: agent_module.AgentDeps, parent_id: str | None, after_id: str | None, title: str, description: str | None = None, rationale: str = "") -> dict[str, Any]:
-    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, parent_id, after_id, title, description, rationale)
+    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "add", id=None, parent_id=parent_id, after_id=after_id, title=title, description=description, rationale=rationale)
 
 
 def _time_point_move(deps: agent_module.AgentDeps, id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
-    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", id, parent_id, after_id, None, None, rationale)
+    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", id=id, parent_id=parent_id, after_id=after_id, title=None, description=None, rationale=rationale)
 
 
 def _time_point_rename(deps: agent_module.AgentDeps, id: str, title: str | None = None, description: str | None = None, rationale: str = "") -> dict[str, Any]:
-    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id, None, None, title, description, rationale)
+    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id=id, parent_id=None, after_id=None, title=title, description=description, rationale=rationale)
 
 
 def _time_point_remove(deps: agent_module.AgentDeps, id: str, rationale: str) -> dict[str, Any]:
-    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", id, None, None, None, None, rationale)
+    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", id=id, parent_id=None, after_id=None, title=None, description=None, rationale=rationale)
 
 
 def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path) -> None:
@@ -4179,9 +4209,9 @@ def _chapter_structure_tool(ctx: Any, *args: Any, **kwargs: Any) -> dict[str, An
         return agent_module.propose_chapter_structure_tool(ctx, *args, **kwargs)
     if len(args) == 4:
         chapter_id, at_text, new_title, rationale = args
-        return agent_module.propose_chapter_structure_tool(ctx, "split", [chapter_id], at_text, new_title, None, rationale)
+        return agent_module.propose_chapter_structure_tool(ctx, "split", [chapter_id], split_at_text=at_text, new_title=new_title, keep_id=None, rationale=rationale)
     chapter_ids, keep_id, rationale = args
-    return agent_module.propose_chapter_structure_tool(ctx, "merge", chapter_ids, None, None, keep_id, rationale)
+    return agent_module.propose_chapter_structure_tool(ctx, "merge", chapter_ids, split_at_text=None, new_title=None, keep_id=keep_id, rationale=rationale)
 
 
 def _beat_structure_tool(ctx: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -4189,9 +4219,9 @@ def _beat_structure_tool(ctx: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return agent_module.propose_beat_structure_tool(ctx, *args, **kwargs)
     if len(args) == 4:
         beat_id, at_text, new_title, rationale = args
-        return agent_module.propose_beat_structure_tool(ctx, "split", [beat_id], at_text, new_title, None, rationale)
+        return agent_module.propose_beat_structure_tool(ctx, "split", [beat_id], split_at_text=at_text, new_title=new_title, keep_id=None, rationale=rationale)
     beat_ids, keep_id, rationale = args
-    return agent_module.propose_beat_structure_tool(ctx, "merge", beat_ids, None, None, keep_id, rationale)
+    return agent_module.propose_beat_structure_tool(ctx, "merge", beat_ids, split_at_text=None, new_title=None, keep_id=keep_id, rationale=rationale)
 
 
 def _chapter_split_tool(ctx: Any, chapter_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
@@ -4241,35 +4271,35 @@ def _read_card_versions_tool(ctx: Any, title_or_id: str, at_ids: list[str] | Non
 
 
 def _chapter_add_tool(ctx: Any, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
-    return agent_module.propose_chapter_tool(ctx, "add", None, volume_id, after_id, title, text, outline, rationale)
+    return agent_module.propose_chapter_tool(ctx, "add", id=None, volume_id=volume_id, after_id=after_id, title=title, text=text, outline=outline, rationale=rationale)
 
 
 def _chapter_rename_tool(ctx: Any, chapter_id: str, title: str, rationale: str) -> dict[str, Any]:
-    return agent_module.propose_chapter_tool(ctx, "rename", chapter_id, None, None, title, None, None, rationale)
+    return agent_module.propose_chapter_tool(ctx, "rename", id=chapter_id, volume_id=None, after_id=None, title=title, text=None, outline=None, rationale=rationale)
 
 
 def _chapter_move_tool(ctx: Any, chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
-    return agent_module.propose_chapter_tool(ctx, "move", chapter_id, volume_id, after_id, None, None, None, rationale)
+    return agent_module.propose_chapter_tool(ctx, "move", id=chapter_id, volume_id=volume_id, after_id=after_id, title=None, text=None, outline=None, rationale=rationale)
 
 
 def _chapter_remove_tool(ctx: Any, chapter_id: str, rationale: str) -> dict[str, Any]:
-    return agent_module.propose_chapter_tool(ctx, "remove", chapter_id, None, None, None, None, None, rationale)
+    return agent_module.propose_chapter_tool(ctx, "remove", id=chapter_id, volume_id=None, after_id=None, title=None, text=None, outline=None, rationale=rationale)
 
 
 def _beat_add_tool(ctx: Any, chapter_id: str, after_id: str | None, title: str, range_text: str | None = None, color: str | None = None, tail_following: bool = False, rationale: str = "") -> dict[str, Any]:
-    return agent_module.propose_beat_tool(ctx, "add", None, chapter_id, after_id, title, range_text, color, tail_following, rationale)
+    return agent_module.propose_beat_tool(ctx, "add", id=None, chapter_id=chapter_id, after_id=after_id, title=title, range_text=range_text, color=color, tail_following=tail_following, rationale=rationale)
 
 
 def _beat_move_tool(ctx: Any, beat_id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
-    return agent_module.propose_beat_tool(ctx, "move", beat_id, None, after_id, None, None, None, None, rationale)
+    return agent_module.propose_beat_tool(ctx, "move", id=beat_id, chapter_id=None, after_id=after_id, title=None, range_text=None, color=None, tail_following=None, rationale=rationale)
 
 
 def _beat_range_tool(ctx: Any, beat_id: str, range_text: str | None, rationale: str) -> dict[str, Any]:
-    return agent_module.propose_beat_tool(ctx, "set_range", beat_id, None, None, None, range_text, None, None, rationale)
+    return agent_module.propose_beat_tool(ctx, "set_range", id=beat_id, chapter_id=None, after_id=None, title=None, range_text=range_text, color=None, tail_following=None, rationale=rationale)
 
 
 def _beat_remove_tool(ctx: Any, beat_id: str, rationale: str) -> dict[str, Any]:
-    return agent_module.propose_beat_tool(ctx, "remove", beat_id, None, None, None, None, None, None, rationale)
+    return agent_module.propose_beat_tool(ctx, "remove", id=beat_id, chapter_id=None, after_id=None, title=None, range_text=None, color=None, tail_following=None, rationale=rationale)
 
 
 def _proposal_deps(seeded: Path, thread: str = "t5", round_id: str = "r") -> Any:
