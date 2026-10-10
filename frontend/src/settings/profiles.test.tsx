@@ -312,6 +312,12 @@ const profileRadio = (name: string | RegExp) => screen.getByRole("radio", { name
 /** 同一行上的另一个控件：那一档算不算数。**和上面那个不是一回事。** */
 const enableSwitch = (name: string) =>
   screen.getByRole("checkbox", { name: `启用档案「${name}」` });
+/**
+ * 等档案那一组停下来再点下一下：扳开关、删、建、改名都先置忙（`switching`），重读完再放开，忙着的时候开关和那几颗按钮是禁用的。
+ * 重读那一拍（列表、下拉跟着变）和放开那一拍是**两次渲染**——只等前一拍就去点，满负载下会点在禁用的开关上，一下都不发（10-10
+ * 门槛里「删掉的那一档又被读回来」等满 15 秒那一次：点下去那一刻开关是禁用的）。
+ */
+const settled = (name: string) => waitFor(() => expect(enableSwitch(name)).toBeEnabled());
 const keyInput = () => screen.getByLabelText("API key");
 const baseUrlInput = () => screen.getByLabelText("Base URL");
 const keylessBox = () => screen.getByLabelText(KEY_NOT_NEEDED);
@@ -383,6 +389,7 @@ describe("判据 1：启用/停用一档，选择器的选项跟着变，不刷�
     fireEvent.click(enableSwitch(OLLAMA));
     await waitFor(() => expect(options()).not.toContain(A_MODEL));
 
+    await settled(OLLAMA);
     fireEvent.click(enableSwitch(OLLAMA));
     await waitFor(() => expect(options()).toEqual(["未指定模型", A_MODEL, B_MODEL]));
   });
@@ -427,6 +434,7 @@ describe("判据 1：启用/停用一档，选择器的选项跟着变，不刷�
     // 停着的时候那一档的内容也一样都不许少。
     expect(storedB(state).enabledModels).toEqual(["qwen2.5-32b-instruct"]);
 
+    await settled(OPENAI);
     fireEvent.click(enableSwitch(OPENAI));
     await waitFor(() => expect(options()).toContain(B_MODEL));
 
@@ -1073,6 +1081,7 @@ describe("删掉一档", () => {
 
     // 另一个窗口又建回了同一个 id 的一档；扳一下 A 的开关，这一侧重读一次就把它读回来了。
     state.profiles.push(profileB());
+    await settled(OLLAMA);
     fireEvent.click(enableSwitch(OLLAMA));
     await waitFor(() => expect(profileRadio(OPENAI)).toBeInTheDocument());
 
