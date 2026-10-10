@@ -455,7 +455,8 @@ def test_a_node_on_a_pending_line_is_checked_against_that_lines_template(client:
     assert unknown["error"] == "invalid_target" and "没有「方向」这个字段" in unknown["message"]
     assert bare_refused["error"] == "invalid_target" and "没有节点模板" in bare_refused["message"]
     assert "error" not in good
-    assert [item["kind"] for item in list_items(package)] == ["story_line.add", "story_line.add", "plan.node.add"]
+    # 两轮各一份清单，跨清单的先后不定：只数各几条。
+    assert sorted(item["kind"] for item in list_items(package)) == ["plan.node.add", "story_line.add", "story_line.add"]
 
 
 def test_set_fields_on_a_book_node_records_ids_and_refuses_an_outside_choice(mainline: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
