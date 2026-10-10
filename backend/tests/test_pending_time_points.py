@@ -292,3 +292,31 @@ def test_a_pending_move_reads_back_in_its_new_place_and_order(seeded: Path, monk
     entries = after.returns["timeline"]["timeline"]
     assert [entry["id"] for entry in entries if entry["parent_id"] == "sf2"] == ["t2", "sf3"]
     assert [entry["id"] for entry in entries if entry["parent_id"] == "sf3"] == ["t3", "t1", "t4", "t5"]
+
+
+def test_a_new_point_whose_predecessor_the_author_moved_away_breaks_and_so_does_the_next_one(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """排在书里 X 后面的新时间点，作者随后把 X 挪进别的分组：它判成采纳不了（「排在后面的那一个「X」已经不在同一层」），再往它后面排
+    要拒掉、说它采纳不了（CONTROL 10-10 复打变异补的：`check()` 在提议那一刻就挡住同层不对的，`_why_broken` 那一句只有这一种走法）。"""
+    first = _ask(seeded, monkeypatch, [lambda r: [_point("n1", "点名之后", parent_id="sf2", after_id="t2")]])
+    n1 = _new_id(first.returns, "n1")
+
+    # 作者把 X（t2 名册被点）挪进 sf3，排在 t3 后面：走真路由，同前端拖动那一笔。
+    client = TestClient(create_app(seeded))
+    moved = client.put("/time-nodes/t2/location", json={"parentId": "sf3", "orderedSiblingIds": ["t3", "t2", "t4", "t5"]})
+    assert moved.status_code == 200, moved.json()
+
+    before = len(list_items(seeded))
+    after = _ask(seeded, monkeypatch, [
+        lambda r: [_point("n2", "点名之后第二天", parent_id="sf2", after_id=n1)],
+        lambda r: [("timeline", "read_timeline", {})],
+    ])
+    assert after.returns["n2"]["error"] == "invalid_target"
+    assert after.returns["n2"]["message"] == (
+        "after_id 填的是清单第 1 条「新时间点：点名之后」，它排在后面的那一个「名册被点」已经不在同一层，自己也采纳不了，不能再排到它后面。"
+    )
+    assert len(list_items(seeded)) == before
+    # n1 还待定，但它落不下去了：叠加视图里不摆它。
+    assert _items_by_new_id(seeded)[n1]["status"] == "pending"
+    assert n1 not in [entry["id"] for entry in after.returns["timeline"]["timeline"]]
