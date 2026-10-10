@@ -920,11 +920,11 @@ def test_structural_merge_view_recognises_all_new_kinds(seeded: Path) -> None:
 
 def test_plan_node_add_rejects_invalid_landing_targets_at_proposal_time(seeded: Path) -> None:
     cases = [
-        ("c1", None, None, "story line"),
-        ("missing-line", None, None, "story line"),
-        ("l1", "n5", None, "same story line"),
-        ("l1", None, "n5", "same story line"),
-        ("l1", "n1", "n3", "same parent"),
+        ("c1", None, None, "是章 id，不是故事线 id"),
+        ("missing-line", None, None, "书里没有这个故事线"),
+        ("l1", "n5", None, "子节点要和上级在同一条线上"),
+        ("l1", None, "n5", "after_id 要填同一个上级底下排在前面的那个兄弟"),
+        ("l1", "n1", "n3", "after_id 要填同一个上级底下排在前面的那个兄弟"),
     ]
     for line_id, parent_id, after_id, message in cases:
         with pytest.raises(change_set_module.InvalidTarget, match=message):
@@ -1021,7 +1021,8 @@ def test_plan_node_add_proposal_does_not_turn_a_storage_failure_into_invalid_tar
     def locked(*_: object) -> None:
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(agent_tools_module, "validate_plan_node_landing", locked)
+    # 核落点先读书（`PlanLandings` 里的 `load_work`）：读书出了存储层的错，照原样往上抛，不说成模型落点填错了。
+    monkeypatch.setattr(agent_tools_module, "load_work", locked)
     with pytest.raises(sqlite3.OperationalError):
         propose_plan_node_add(str(seeded), "locked", "r", "l1", None, None, "新节点", "正文", "r")
 
@@ -1030,8 +1031,8 @@ def test_plan_node_add_wrong_line_tells_the_model_what_to_pass(seeded: Path) -> 
     with pytest.raises(change_set_module.InvalidTarget) as caught:
         propose_plan_node_add(str(seeded), "chapter-as-line", "r", "c1", None, None, "新节点", "正文", "r")
     message = str(caught.value)
-    assert "story line" in message
-    assert "line_id 要填故事线 id，不是章 id" in message
+    assert "line_id 填的「c1」是章 id，不是故事线 id" in message
+    assert "list_story_lines" in message
 
 
 def test_plan_node_add_null_line_keeps_actionable_agent_error(seeded: Path) -> None:
@@ -1041,7 +1042,7 @@ def test_plan_node_add_null_line_keeps_actionable_agent_error(seeded: Path) -> N
     from backend.storage import load_work
 
     deps = AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="null-line", round_id="r")
-    result = propose_plan_node_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, None, None, None, "标题", "正文", "r")
+    result = propose_plan_node_tool(cast(Any, SimpleNamespace(deps=deps)), "add", id=None, line_id=None, parent_id=None, after_id=None, title="标题", body="正文", rationale="r")
     assert result["message"] == "新增计划节点需要 line_id、title、body，且不接受 id"
 
 

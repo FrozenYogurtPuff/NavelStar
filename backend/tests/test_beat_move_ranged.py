@@ -22,7 +22,7 @@ def _move(package: Path, beat_id: str, after_id: str | None) -> dict[str, Any]:
     ctx: Any = SimpleNamespace(deps=agent_module.AgentDeps(
         work=load_work(package), now_time_id=None, focus={}, package=str(package), thread_id="t", round_id="r",
     ))
-    return agent_module.propose_beat_tool(ctx, "move", beat_id, None, after_id, None, None, None, None, "调先后")
+    return agent_module.propose_beat_tool(ctx, "move", id=beat_id, chapter_id=None, after_id=after_id, title=None, range_text=None, color=None, tail_following=None, rationale="调先后")
 
 
 def test_moving_a_beat_with_a_range_is_refused_with_how_to_reorder_it(seeded: Path) -> None:

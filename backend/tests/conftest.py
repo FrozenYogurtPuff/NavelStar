@@ -92,6 +92,9 @@ def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("NAVELSTAR_HOME", str(tmp_path / "navelstar-home"))
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(tmp_path / "works"))
+    # 内置技能（`backend/builtin_skills`）缺省一个都没有：仓库里那几个加了、改了字，别的用例看到的技能清单和系统提示
+    # 都不跟着变。要内置技能的用例自己往这里放，或者 delenv 读仓库里那一份（`test_skills.py`）。
+    monkeypatch.setenv("NAVELSTAR_BUILTIN_SKILLS", str(tmp_path / "builtin-skills"))
     yield
 
 
@@ -266,7 +269,7 @@ def seed() -> dict[str, Any]:
 
 def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: str,
                       context_text: str = "", focus: dict[str, Any] | None = None,
-                      derived_from_item_id: str | None = None) -> tuple[int, str]:
+                      derived_from_item_id: str | None = None, now_time_id: str | None = "t1") -> tuple[int, str]:
     """Drive one AG-UI round through the production dispatch path and return the stream.
 
     Keep the receive callable alive after the body; disconnect truncates the stream.
@@ -298,7 +301,7 @@ def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: 
         request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
                            "headers": [], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(package), thread_id=thread_id,
-                                               now_time_id="t1", focus=focus if focus is not None else {})
+                                               now_time_id=now_time_id, focus=focus if focus is not None else {})
         chunks: list[str] = []
         async for chunk in response.body_iterator:
             chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)

@@ -51,7 +51,7 @@ def _add(package: Path, title: str, color: str | None = None, round_id: str = "r
     ctx = cast(Any, SimpleNamespace(deps=agent_module.AgentDeps(
         work=load_work(package), now_time_id="t1", focus={}, package=str(package), thread_id="t", round_id=round_id,
     )))
-    return agent_module.propose_beat_tool(ctx, "add", None, chapter_id, None, title, None, color, None, "配色")
+    return agent_module.propose_beat_tool(ctx, "add", id=None, chapter_id=chapter_id, after_id=None, title=title, range_text=None, color=color, tail_following=None, rationale="配色")
 
 
 def _colors(package: Path, count: int, chapter_id: str = "c1") -> list[str]:

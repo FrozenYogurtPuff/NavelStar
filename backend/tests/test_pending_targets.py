@@ -165,12 +165,12 @@ def _ctx(package: Path) -> Any:
 
 WRAPPER_CALLS: dict[str, Callable[[Any, str], Any]] = {
     "propose_chapter rename": lambda ctx, target: agent_module.propose_chapter_tool(
-        ctx, "rename", target, None, None, "新章名", None, None, "改名"),
+        ctx, "rename", id=target, volume_id=None, after_id=None, title="新章名", text=None, outline=None, rationale="改名"),
     "propose_outline chapter": lambda ctx, target: agent_module.propose_outline_tool(ctx, "chapter", target, "新章纲", "改章纲"),
     "propose_chapter_structure split": lambda ctx, target: agent_module.propose_chapter_structure_tool(
-        ctx, "split", [target], "雨", "后半", None, "拆"),
+        ctx, "split", [target], split_at_text="雨", new_title="后半", keep_id=None, rationale="拆"),
     "propose_beat add": lambda ctx, target: agent_module.propose_beat_tool(
-        ctx, "add", None, target, None, "开场", None, None, None, "加节拍"),
+        ctx, "add", id=None, chapter_id=target, after_id=None, title="开场", range_text=None, color=None, tail_following=None, rationale="加节拍"),
     "propose_text_change": lambda ctx, target: agent_module.propose_text_change_tool(
         ctx, target, "insert_after", "新的一段", "写正文", 0, None, None, "", None),
 }
@@ -200,7 +200,7 @@ def test_on_an_empty_book_adding_a_chapter_into_a_new_volume_not_yet_adopted_nam
     """作者那本书的真实一步：上一轮提了「新建一卷」，这一轮想往这一卷里加章。"""
     target = _new_volume(empty_book)
     before = _items(empty_book)
-    result = agent_module.propose_chapter_tool(_ctx(empty_book), "add", None, target, None, "雨夜", "", "", "往新卷里加章")
+    result = agent_module.propose_chapter_tool(_ctx(empty_book), "add", id=None, volume_id=target, after_id=None, title="雨夜", text="", outline="", rationale="往新卷里加章")
     assert result["error"] == "invalid_target"
     assert result["message"].startswith(VOLUME_WORDS), result
     assert _items(empty_book) == before

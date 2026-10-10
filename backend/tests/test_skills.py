@@ -1,9 +1,11 @@
-"""技能（`docs/skills-design.md`）：扫 ``data/skills``、启用状态、三条接口、``read_skill``、系统提示「可用技能」那一段、写作守则那一项。
+"""技能（`docs/skills-design.md`）：扫 ``data/skills`` 和内置的 ``backend/builtin_skills``、启用状态、三条接口、``read_skill``、
+系统提示「可用技能」那一段、写作守则那一项。
 
 每一条的判据都是「让这件事坏掉，这里必须红」：扫描认不出的各给一种原因、启用状态真的落进全局设置且别的格子不丢、
 ``read_skill`` 的每一种拒法各自守着（``..``、绝对路径、符号链接出去是三道不同的闸，各断各的话）、系统提示只列名字和说明。
 
 测试都在 conftest 隔开的临时运行文件夹里（``NAVELSTAR_HOME`` / ``NAVELSTAR_CONFIG_HOME``），仓库的 ``data/`` 一个字节都不碰。
+内置技能缺省也指到一个空的临时目录（``NAVELSTAR_BUILTIN_SKILLS``）；问仓库里那一份的几条自己 ``delenv``。
 """
 from __future__ import annotations
 
@@ -28,12 +30,14 @@ from backend.app import create_app
 from backend.context_list import build_context_list
 from backend.settings import user_settings_path
 from backend.skills import (
+    BUILTIN_SKILLS_DIR_NAME,
     MISSING_DESCRIPTION,
     NO_SKILL_FILE,
     READ_LIMIT,
     SKILLS_RULE,
     WRITING_RULES_HEADING,
     WRITING_RULES_SKILL_ID,
+    builtin_skills_root,
     list_skills,
     read_skill,
     scan_file_skills,
@@ -64,6 +68,15 @@ FIGHT_BODY = "# 打斗\n\n- 一招一行，别写招式名大全。\n- 伤势要
 @pytest.fixture
 def root() -> Path:
     path = skills_root()
+    path.mkdir(parents=True)
+    return path
+
+
+@pytest.fixture
+def builtin() -> Path:
+    """内置技能文件夹：conftest 指到的那个临时目录（不是仓库里那一份）。"""
+    path = builtin_skills_root()
+    assert path == Path(os.environ["NAVELSTAR_BUILTIN_SKILLS"]) and not path.is_relative_to(REPO)
     path.mkdir(parents=True)
     return path
 
@@ -692,3 +705,187 @@ def test_the_context_lists_writing_rules_section_comes_from_the_resident_skill(m
     monkeypatch.setattr("backend.context_list.resident_skills", lambda _rules: [fake])
     section = build_context_list(golden["work"], {"at": {"chapterId": "c1", "beatId": None}}, "t1")["sections"][0]
     assert [entry["detail"] for entry in section["entries"]] == [{"kind": "rule", "ruleId": "x", "text": "注册表给的"}]
+
+
+# ---------------------------------------------------------------------------
+# 内置技能（`backend/builtin_skills`，进 git、进便携包）
+# ---------------------------------------------------------------------------
+
+REPO_BUILTIN = REPO / "backend" / BUILTIN_SKILLS_DIR_NAME
+
+
+def _as_read(path: Path) -> str:
+    """一个文字文件交给 AI 时的样子：换行统一成 ``\n``、太长的截掉（``read_skill`` 的口径）。"""
+    text = path.read_bytes().decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    return text if len(text) <= READ_LIMIT else text[:READ_LIMIT]
+
+
+def test_builtin_skills_live_in_the_repos_backend_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """不设 ``NAVELSTAR_BUILTIN_SKILLS`` 时就是 ``backend/builtin_skills``：打包脚本把 ``backend/`` 整个拷进包，
+    换个地方放，包里就没有了（``test_packaging_build.py`` 那两条守着拷和查）。"""
+    monkeypatch.delenv("NAVELSTAR_BUILTIN_SKILLS")
+    assert builtin_skills_root() == REPO_BUILTIN
+    assert REPO_BUILTIN.is_dir()
+
+
+def test_with_an_empty_run_folder_every_repo_builtin_skill_is_listed_and_readable_with_its_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``NAVELSTAR_HOME`` 指着一个空目录（便携包刚解压、``data/`` 还没有）：仓库里的内置技能照样列出来、能读，参考文件也能读。
+
+    对仓库里**每一个**内置技能都问一遍：以后往里加的技能写坏了（开头那段不对、缺说明、两个同名），这里当场红，不会带着
+    「认不出这个技能」发到作者手里。
+    """
+    monkeypatch.delenv("NAVELSTAR_BUILTIN_SKILLS")
+    folders = sorted(entry.name for entry in REPO_BUILTIN.iterdir() if entry.is_dir() and not entry.name.startswith("."))
+    assert folders, "内置技能文件夹里一个技能都没有"
+    with TestClient(create_app()) as client:
+        listing = client.get("/skills").json()
+    assert listing["rootExists"] is False
+    builtins = [skill for skill in listing["skills"] if skill["source"] == "builtin"]
+    assert sorted(skill["id"] for skill in builtins) == folders
+    assert len(builtins) == len(listing["skills"])
+    for skill in builtins:
+        assert (skill["folder"], skill["error"], skill["enabled"], skill["mode"]) == (skill["id"], None, True, "on-demand")
+    names = [skill["name"] for skill in builtins]
+    assert len(set(names)) == len(names), f"内置技能里有同名的：{names}"
+
+    read_files = 0
+    for skill in builtins:
+        directory = REPO_BUILTIN / skill["id"]
+        _, body = split_opening(_as_read(directory / "SKILL.md"))
+        assert read_skill(None, skill["name"]) == {"found": True, "name": skill["name"], "body": body}
+        for relative in skills_module.skill_files(by_id(scan_file_skills(), skill["id"])):
+            result = read_skill(None, skill["name"], relative)
+            assert result["found"] is True, (skill["id"], relative, result)
+            assert result["body"].startswith(_as_read(directory / relative)), (skill["id"], relative)
+            read_files += 1
+    # 内置技能带参考文件（`refs/*.md`）是常态：一个都没读到，这条就没问到「参考文件读得到」。
+    assert read_files > 0
+
+
+def test_a_same_named_data_folder_replaces_the_builtin_one_in_the_list_and_for_read_skill(builtin: Path, root: Path) -> None:
+    put_skill(builtin, "fight-scenes", "---\nname: 内置打斗\ndescription: 内置的说明。\n---\n内置的正文", {"refs/招式.md": "内置的招式"})
+    put_skill(builtin, "dialogue", "---\nname: 对话\ndescription: 只有内置有。\n---\n对话正文")
+    put_skill(root, "fight-scenes", FIGHT, {"refs/招式.md": "作者的招式"})
+    put_skill(root, "zz-mine", "---\nname: 作者自己的\ndescription: d\n---\n")
+
+    with TestClient(create_app()) as client:
+        listing = client.get("/skills").json()
+        detail = client.get("/skills/fight-scenes").json()
+    rows = {skill["id"]: skill for skill in listing["skills"]}
+    # 两边混着按名字（码位）排：作者自己的 < 对话（内置）< 打斗场面（作者那份）。
+    assert [skill["id"] for skill in listing["skills"]] == ["zz-mine", "dialogue", "fight-scenes"]
+    assert (rows["fight-scenes"]["source"], rows["fight-scenes"]["name"]) == ("file", "打斗场面")
+    assert rows["fight-scenes"]["description"] == "写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。"
+    assert (rows["dialogue"]["source"], rows["dialogue"]["folder"]) == ("builtin", "dialogue")
+    assert rows["zz-mine"]["source"] == "file"
+    assert (detail["body"], detail["files"]) == (FIGHT_BODY, ["refs/招式.md"])
+
+    assert read_skill(None, "fight-scenes") == {"found": True, "name": "打斗场面", "body": FIGHT_BODY}
+    assert read_skill(None, "fight-scenes", "refs/招式.md")["body"] == "作者的招式"
+    assert read_skill(None, "内置打斗")["found"] is False  # 内置那一份整个让开了，按它的名字也找不到
+    assert read_skill(None, "对话")["body"] == "对话正文"
+
+    # 作者那份改坏了也还是它：不悄悄退回内置那一份。
+    (root / "fight-scenes" / "SKILL.md").write_text("---\nname: 打斗场面\n---\n", encoding="utf-8")
+    [mine] = [skill for skill in scan_file_skills() if skill.id == "fight-scenes"]
+    assert (mine.source, mine.error) == ("file", MISSING_DESCRIPTION)
+    assert read_skill(None, "fight-scenes") == {
+        "found": False, "message": f"技能「打斗场面」认不出来（{MISSING_DESCRIPTION}），读不了。",
+    }
+
+
+@pytest.mark.parametrize(("text", "error"), [
+    (None, NO_SKILL_FILE),
+    ("name: 打斗场面\ndescription: 少了开头那一行 ---\n---\n作者的正文", skills_module.NO_OPENING),
+], ids=["no-skill-md", "broken-opening"])
+def test_an_unrecognised_same_named_data_folder_still_replaces_the_builtin_one(
+    builtin: Path, root: Path, text: str | None, error: str,
+) -> None:
+    """作者那份认不出（没有 ``SKILL.md``、开头那段坏了）也是作者那份：清单上那一项是它、写着哪里坏，``read_skill`` 读不到内置那份正文。
+    悄悄退回内置那份，作者看见 AI 照用旧的，不知道自己那份没生效。"""
+    put_skill(builtin, "fight-scenes", "---\nname: 内置打斗\ndescription: 内置的说明。\n---\n内置的正文", {"refs/招式.md": "内置的招式"})
+    put_skill(root, "fight-scenes", text, {"笔记.md": "作者的笔记"})
+
+    with TestClient(create_app()) as client:
+        listing = client.get("/skills").json()
+    [row] = [skill for skill in listing["skills"] if skill["id"] == "fight-scenes"]
+    assert (row["source"], row["folder"], row["error"]) == ("file", "fight-scenes", error)
+    assert row["name"] != "内置打斗" and row["description"] != "内置的说明。"
+
+    said = json.dumps([read_skill(None, ref) for ref in ("fight-scenes", "内置打斗")], ensure_ascii=False)
+    said += json.dumps(read_skill(None, "fight-scenes", "refs/招式.md"), ensure_ascii=False)
+    assert "内置的正文" not in said and "内置的招式" not in said
+    assert read_skill(None, "fight-scenes")["found"] is False
+    # 唯一那个内置技能被认不出的作者那份顶掉了：「可用技能」那一段整段不出现，不是退回去列内置那一行。
+    assert skills_module.skills_prompt_section() is None
+
+
+def test_turning_a_builtin_skill_off_drops_it_from_the_prompt_and_on_brings_it_back(
+    builtin: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    put_skill(builtin, "fight-scenes", FIGHT)
+    put_skill(builtin, "dialogue", "---\nname: 对话\ndescription: 写多人对话时用。\n---\n")
+    line = "- 打斗场面：写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。"
+    assert line in _instructions(seeded, monkeypatch)
+
+    client = TestClient(create_app())
+    off = client.put("/skills/fight-scenes/enabled", json={"enabled": False})
+    assert off.status_code == 200, off.text
+    assert (off.json()["source"], off.json()["enabled"]) == ("builtin", False)
+    assert json.loads(user_settings_path().read_text(encoding="utf-8"))["skills"] == {"disabled": ["fight-scenes"]}
+    said = _instructions(seeded, monkeypatch)
+    assert line not in said and "打斗场面" not in said
+    assert "- 对话：写多人对话时用。" in said
+    assert read_skill(None, "打斗场面") == {"found": False, "message": "技能「打斗场面」作者关掉了，这一轮别用它。"}
+
+    on = client.put("/skills/fight-scenes/enabled", json={"enabled": True})
+    assert (on.json()["source"], on.json()["enabled"]) == ("builtin", True)
+    assert line in _instructions(seeded, monkeypatch)
+
+
+def test_read_skill_on_a_builtin_skill_keeps_to_its_folder(builtin: Path, tmp_path: Path) -> None:
+    """``..``、绝对路径、符号链接指出去：内置技能和作者的技能走同一套拒法，各断各的那句话。"""
+    directory = put_skill(builtin, "fight-scenes", FIGHT, {"refs/inside.md": "里面"})
+    (builtin / "secret.txt").write_text("不该读到", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("不该读到", encoding="utf-8")
+    for path in ("../secret.txt", "refs/../../secret.txt"):
+        result = read_skill(None, "fight-scenes", path)
+        assert (result["found"], "不能用 .. 跳出" in result["message"]) == (False, True), path
+    for path in (str(outside / "secret.txt"), "~/secret.txt"):
+        result = read_skill(None, "fight-scenes", path)
+        assert (result["found"], "不能写绝对路径" in result["message"]) == (False, True), path
+    symlink(directory / "file-out.txt", outside / "secret.txt")
+    symlink(directory / "dir-out", outside)
+    for path in ("file-out.txt", "dir-out/secret.txt"):
+        result = read_skill(None, "fight-scenes", path)
+        assert (result["found"], "指向技能「打斗场面」的文件夹外面" in result["message"]) == (False, True), path
+        assert "不该读到" not in json.dumps(result, ensure_ascii=False)
+    assert read_skill(None, "fight-scenes", "refs/inside.md")["body"] == "里面"
+
+
+# ---------------------------------------------------------------------------
+# 技能规矩（skills agent 派单 C1 第三节的字，逐字）
+# ---------------------------------------------------------------------------
+
+
+def test_the_skills_rule_and_read_skill_texts_are_word_for_word_the_dispatched_ones() -> None:
+    """三处字整句断，一个字不许差（派单 C1 第三节）：规矩那一段、``read_skill`` 的说明、``path`` 参数的说明。"""
+    assert SKILLS_RULE == (
+        "技能是作者放进来的专家做法。这一轮要做的事对得上哪几项技能的说明，先用 read_skill 把它们读了再动手，几项可以在同一次"
+        "回复里一起读；规划剧情、写卷纲章纲、划节拍、设计人物和感情线、审稿这类事尤其要先读。这条对话里已经读过的技能不用重读。"
+        "技能正文点名的参考文件（本技能或别的技能文件夹里的），需要时用 read_skill 带 path 读。对不上就别读。"
+    )
+    agent_module._agent = None
+    schema = agent_module._get_agent()._function_toolset.tools["read_skill"].function_schema
+    assert schema.description == (
+        "读一项技能的全文：作者放进技能文件夹的某一类事的做法说明（如怎么写打斗场面、怎么规划一条感情线）。"
+        "这一轮要做的事和「可用技能」里哪几项的说明对得上，先读它们再照着做；对不上就别读。只读，不改作品。"
+    )
+    assert schema.json_schema["properties"]["path"]["description"] == (
+        "不填：读这个技能的说明全文。要读这个技能文件夹里别的文件（说明里点过名的参考资料、例子）时填它在文件夹里的相对路径，"
+        "如 refs/招式.md；只能是这个文件夹里面的文件。也可以读别的技能文件夹里的文件：skill 填那个技能的名字，path 填它的相对路径。"
+    )

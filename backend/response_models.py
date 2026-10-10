@@ -344,7 +344,7 @@ class SkillSummary(ResponseModel):
     id: str
     name: str
     description: str
-    source: Literal["file", "managed"]
+    source: Literal["file", "builtin", "managed"]
     folder: str | None
     enabled: bool
     mode: Literal["on-demand", "always"]

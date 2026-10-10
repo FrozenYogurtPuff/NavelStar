@@ -165,6 +165,7 @@ export function SkillsPanel({ scope, onManageRules }: SkillsPanelProps) {
 
   const list = load.state === "ready" ? load.list : null;
   const shown = list === null ? [] : skillsShown(scope, list.skills);
+  /* 只数作者文件夹里的：「这个文件夹里还没有技能」说的是上面那条路径，内置的不在那里。 */
   const fileCount = shown.filter((skill) => skill.source === "file").length;
 
   return (

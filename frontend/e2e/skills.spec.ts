@@ -21,7 +21,10 @@ import type { World } from "./lib/world";
  *
  * 不拦网络（README 第 1 条）：开关发了什么用 `waitForRequest` 只听；改坏 / 挪走都是真的动磁盘。
  *
- * 截图放 `.tmp/skills-ui/`：书里的清单（写作守则 + 两个文件技能 + 一个认不出的）、展开看正文、主页那一版。
+ * 截图放 `.tmp/skills-ui/`：书里的清单（写作守则 + 两个文件技能 + 一个认不出的）、展开看正文、主页那一版、内置技能那一版。
+ *
+ * 内置技能（`backend/builtin_skills`）在这一套里指到本次的临时目录（`world.builtinSkills`，`NAVELSTAR_BUILTIN_SKILLS`）：
+ * 前两条一个内置技能都没有，第三条自己往里放。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -54,6 +57,14 @@ function skillsDir(world: World): string {
 function putSkill(world: World, folder: string, files: Record<string, string>) {
   for (const [name, text] of Object.entries(files)) {
     const file = join(skillsDir(world), folder, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text, "utf-8");
+  }
+}
+
+function putBuiltin(world: World, folder: string, files: Record<string, string>) {
+  for (const [name, text] of Object.entries(files)) {
+    const file = join(world.builtinSkills, folder, name);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text, "utf-8");
   }
@@ -218,4 +229,61 @@ test("技能：列出来之后磁盘上改坏了（422 后端那句原样上屏�
   await expect(fileRow(settings, "打斗场面")).toContainText("认不出这个技能：缺少说明（description）");
   await expect(fight).toBeDisabled();
   await expect(fight).not.toBeChecked();
+});
+
+const OPENING = ["---", "name: 开书构思", "description: 开一本新书、定核心卖点和主线时用。", "---", "先写一句话卖点，再定主角要什么。", ""].join(
+  "\n",
+);
+const FIGHT_BUILTIN = ["---", "name: 打斗（内置版）", "description: 内置的打斗写法。", "---", "内置那一份的正文。", ""].join("\n");
+
+test("内置技能：来源写「内置」、能关能开、展开看得到参考文件；作者放一个同名文件夹 → 换成作者那份", async ({ page, world }) => {
+  // 先核这一套的内置技能文件夹是临时的那一个，才往里写。
+  expect(world.builtinSkills.startsWith(world.dir)).toBe(true);
+  putBuiltin(world, "开书构思", { "SKILL.md": OPENING, "refs/卖点.md": "一句话说清这本书凭什么好看。\n" });
+  putBuiltin(world, "fight-scenes", { "SKILL.md": FIGHT_BUILTIN });
+  await page.goto("/");
+  await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+  const settings = await openSkills(page);
+
+  // —— 作者的技能文件夹还没有，内置的照样列出来，来源写「内置」，不写 skills/… ——
+  await expect(skillList(settings).getByRole("listitem")).toHaveText([/^写作守则/, /^打斗（内置版）/, /^开书构思/]);
+  await expect(settings.getByText("还没有这个文件夹，建一个就行。")).toBeVisible();
+  const opening = fileRow(settings, "开书构思");
+  await expect(opening.getByText("内置", { exact: true })).toBeVisible();
+  await expect(opening).not.toContainText("skills/");
+  await expect(fileRow(settings, "打斗（内置版）").getByText("内置", { exact: true })).toBeVisible();
+
+  // —— 展开：正文和 refs/卖点.md ——
+  await opening.getByRole("button", { name: /^开书构思/ }).click();
+  await expect(opening.getByText("先写一句话卖点，再定主角要什么。")).toBeVisible();
+  await expect(opening.getByText("refs/卖点.md", { exact: true })).toBeVisible();
+  await shoot(settings, page, "skills-builtin.png");
+  await opening.getByRole("button", { name: /^开书构思/ }).click();
+
+  // —— 关掉内置的「开书构思」：按 id 落进全局设置；重读还是关着 ——
+  const toggle = settings.getByRole("checkbox", { name: "启用技能「开书构思」" });
+  await expect(toggle).toBeChecked();
+  const sent = page.waitForRequest(
+    (request) => request.method() === "PUT" && decodeURIComponent(request.url()).endsWith("/api/skills/开书构思/enabled"),
+  );
+  await toggle.click();
+  expect((await sent).postDataJSON()).toEqual({ enabled: false });
+  await expect.poll(() => disabledOnDisk(world)).toEqual(["开书构思"]);
+  await settings.getByRole("button", { name: "重新读取" }).click();
+  await expect(skillList(settings).getByRole("listitem")).toHaveText([/^写作守则/, /^打斗（内置版）/, /^开书构思/]);
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect.poll(() => disabledOnDisk(world)).toEqual([]);
+  await expect(toggle).toBeChecked();
+
+  // —— 作者往自己的文件夹里放一个同名的 fight-scenes：内置那一份整个让开，来源换成 skills/fight-scenes、正文是作者的 ——
+  putSkill(world, "fight-scenes", { "SKILL.md": FIGHT });
+  await settings.getByRole("button", { name: "重新读取" }).click();
+  await expect(skillList(settings).getByRole("listitem")).toHaveText([/^写作守则/, /^打斗场面/, /^开书构思/]);
+  const fight = fileRow(settings, "打斗场面");
+  await expect(fight).toContainText("skills/fight-scenes");
+  await expect(fight).not.toContainText("内置");
+  await fight.getByRole("button", { name: /^打斗场面/ }).click();
+  await expect(fight.getByText("一招一行，动作写结果。", { exact: false })).toBeVisible();
+  await expect(fight).not.toContainText("内置那一份的正文。");
 });

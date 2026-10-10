@@ -140,7 +140,7 @@ def test_registered_description_names_every_legal_action(tool: str) -> None:
 def test_card_checks_the_action_before_asking_for_id(seeded: Path) -> None:
     # Before: an unknown action with no id was answered 「卡片操作必须提供 id」.
     result = agent_module.propose_card_tool(
-        _ctx(seeded, "card-order"), "edit", None, None, "新描述", None, None, "r",
+        _ctx(seeded, "card-order"), "edit", id=None, at=None, description="新描述", exists_from=None, exists_until=None, rationale="r",
     )
     assert "「edit」" in result["message"]
     assert set(_listed_actions(result["message"])) == set(LEGAL["propose_card"])

@@ -44,7 +44,13 @@ def test_list_story_lines_gives_id_title_and_plan_node_count_in_order(seeded: Pa
         {"id": line["id"], "title": line["title"], "plan_node_count": counts[line["id"]]}
         for line in sorted(seed["lines"], key=lambda line: line["position"])
     ]
-    assert result["lines"] == expected
+    assert [{key: line[key] for key in ("id", "title", "plan_node_count")} for line in result["lines"]] == expected
+    # 每条线最上层的节点按先后排、各有几个子节点（C1 1.2：读得回整条线上排成什么样）；书里的都不标待定。
+    assert [[(node["id"], node["title"], node["children_total"]) for node in line["top_nodes"]] for line in result["lines"]] == [
+        [("n1", "沈砚入巡夜司", 1), ("n3", "青绫私信", 1), ("n6", "当众揭穿", 0)],
+        [("n5", "北衙抄档旧事", 0), ("n8", "核心诡计 · 青绫辨伪", 0)],
+    ]
+    assert not any("pending" in line or any("pending" in node for node in line["top_nodes"]) for line in result["lines"])
     assert result["total"] == len(expected) > 1
     assert any(line["plan_node_count"] > 0 for line in expected)
 
@@ -56,6 +62,12 @@ def test_list_story_lines_says_the_book_has_none(lineless: Path) -> None:
 
     assert result["lines"] == [] and result["total"] == 0
     assert "还没有故事线" in result["message"]
+    # 10-09 那一轮回的是旧的一句「在计划页左边点〔新建故事线〕建一条，再让你提」，模型就停下来叫作者去点（C1 派单 1.3）。
+    # 现在让它自己先提一条故事线。
+    assert "propose_story_line（action=add）" in result["message"]
+    assert "计划页左边点" not in result["message"]
+    # C1 1.2：~~作者采纳之后再往上挂~~，同一轮里就能接着挂。
+    assert "同一轮里就可以接着用 propose_plan_node" in result["message"]
     assert ctx.deps.tool_calls[-1]["name"] == "list_story_lines"
 
 
@@ -68,7 +80,10 @@ def test_plan_node_add_in_a_lineless_book_says_there_is_no_story_line(lineless: 
 
     assert result["error"] == "invalid_target"
     assert "这本书还没有故事线" in result["message"]
-    assert "新建故事线" in result["message"]
+    assert "propose_story_line（action=add）" in result["message"]
+    assert "计划页左边点" not in result["message"]
+    # C1 1.2：~~作者采纳之后再往上挂~~，同一轮里就能接着挂。
+    assert "同一轮里就可以接着用 propose_plan_node" in result["message"]
     assert "line_id" not in result["message"]
     assert list_items(lineless) == []
 

@@ -15,7 +15,7 @@
       使用说明.txt
       VERSION                             日期 + 短 sha
       runtime/python/                     自带的 CPython（版本和 sha256 写死在下面）
-      app/backend/                        仓库 backend/，不带 tests、fixtures、__pycache__
+      app/backend/                        仓库 backend/，不带 tests、fixtures、__pycache__（内置技能 builtin_skills/ 跟着进来）
       app/web/                            前端 npm run build 的产物（不设 VITE_API_BASE）
       （data/ 不在包里：第一次运行时建）
 """
@@ -41,6 +41,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / "packaging"
 LOCKS = PACKAGING / "locks"
 REQUIREMENTS = ROOT / "backend" / "requirements-runtime.txt"
+# 内置技能（`backend/skills.py` 的 `builtin_skills_root`）：在 backend/ 底下，跟着 `stage_backend` 进包；`check_zip` 逐个文件核。
+BUILTIN_SKILLS = ROOT / "backend" / "builtin_skills"
 BUILD = ROOT / "build" / "portable"
 CACHE = ROOT / "build" / "cache"
 DIST = ROOT / "dist"
@@ -314,6 +316,25 @@ def copy_tree(src: Path, dst: Path, skip_dirs: set[str]) -> None:
             shutil.copyfile(entry, target)  # 按字节拷
 
 
+def stage_backend(app_backend: Path) -> None:
+    """仓库 backend/ → 包里的 app/backend/：跳过测试、夹具、缓存，内置技能那个文件夹照原样跟着进来。"""
+    app_backend.mkdir(parents=True)
+    copy_tree(ROOT / "backend", app_backend, BACKEND_SKIP_DIRS)
+
+
+def builtin_skill_files() -> list[str]:
+    """包里必须有的内置技能文件，相对 ``backend/builtin_skills``（``/`` 分隔）。藏起来的（``.`` 开头）和 SKIP_FILES 不算：
+    扫技能时它们本来就不认。"""
+    if not BUILTIN_SKILLS.is_dir():
+        return []
+    return sorted(
+        path.relative_to(BUILTIN_SKILLS).as_posix()
+        for path in BUILTIN_SKILLS.rglob("*")
+        if path.is_file() and path.name not in SKIP_FILES
+        and not any(part.startswith(".") for part in path.relative_to(BUILTIN_SKILLS).parts)
+    )
+
+
 def unpack_runtime(target: Target, archive: Path, runtime_dir: Path, staged: Staged) -> None:
     python_dir = runtime_dir / "python"
     if target.runtime.kind == "embed-zip":
@@ -379,8 +400,7 @@ def stage(target: Target, web_dist: Path, build_version: str) -> Staged:
     unpack_runtime(target, archive, root / "runtime", staged)
     install_dependencies(target, root / "runtime" / "python" / target.site_packages)
 
-    (root / "app" / "backend").mkdir(parents=True)
-    copy_tree(ROOT / "backend", root / "app" / "backend", BACKEND_SKIP_DIRS)
+    stage_backend(root / "app" / "backend")
     shutil.copytree(web_dist, root / "app" / "web", ignore=shutil.ignore_patterns(*SKIP_FILES))
 
     source = PACKAGING / target.system
@@ -474,6 +494,9 @@ def check_zip(out: Path, target: Target, source_launcher: bytes) -> dict[str, in
         ):
             if required not in infos:
                 problems.append(f"缺 {required}")
+        for relative in builtin_skill_files():
+            if f"{TOP}/app/backend/builtin_skills/{relative}" not in infos:
+                problems.append(f"缺内置技能的文件 backend/builtin_skills/{relative}")
         launcher = f"{TOP}/{target.launcher}"
         if launcher in infos and zf.read(launcher) != source_launcher:
             problems.append(f"{target.launcher} 和 packaging/{target.system}/ 里的字节不一样")
