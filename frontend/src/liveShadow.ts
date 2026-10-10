@@ -94,6 +94,11 @@ export type LiveGhost = {
    * 别的族、新添的都不带——新添的那一个还不在书里，没有子节点可数。
    */
   node?: string;
+  /**
+   * 新添的那一个计划节点 / 那一条故事线自己的 id（提议里铸好的，还不在书里，C1 1.2）。同一轮里别的新节点会挂在它底下、排在它后面、
+   * 落在这条新线上——那几行绿影的组和「排在谁后面」说的就是这个 id，渲染那一头拿它接着往下摆。挪来的、别的族不带。
+   */
+  newId?: string;
 };
 
 /**
@@ -212,7 +217,7 @@ export function liveShadowOf(
   if (layers.length === 0) return NO_SHADOW;
   const rows: Record<string, LiveRowMark & LiveFaint> = {};
   const ghosts: (LiveGhost & LiveFaint)[] = [];
-  for (const layer of layers) {
+  for (const layer of withChains(layers)) {
     const one = oneShadowOf(layer.target, group, nameOf);
     /*
       **同一行落在两层里时，浅的不许盖住正常的。**
@@ -231,6 +236,25 @@ export function liveShadowOf(
     for (const ghost of one.ghosts) ghosts.push({ ...ghost, faint: layer.faint });
   }
   return { rows, ghosts };
+}
+
+/**
+ * 挂在待定的新故事线 / 新节点上的那一条（C1 1.2，`LiveTarget.chain`）：链上那几条一起画，插在它前面、**画浅**（它们是这一条挂靠的
+ * 那几层，不是正看着的这一条）。链上那一条自己本来就在队里（作者在 live 里走到过、或者正看着它）就不再画第二份——它那一层自己画。
+ */
+function withChains(layers: readonly LiveLayer[]): readonly LiveLayer[] {
+  if (!layers.some((layer) => layer.target.chain !== undefined && layer.target.chain.length > 0)) return layers;
+  const drawn = new Set(layers.map((layer) => layer.target.itemId));
+  const out: LiveLayer[] = [];
+  for (const layer of layers) {
+    for (const step of layer.target.chain ?? []) {
+      if (drawn.has(step.itemId)) continue;
+      drawn.add(step.itemId);
+      out.push({ target: step, faint: true });
+    }
+    out.push(layer);
+  }
+  return out;
 }
 
 /** 一层自己那一份。层与层怎么叠是上面那一个的事。 */
@@ -701,6 +725,7 @@ function fieldsShadow(
       ...(color === null ? {} : { color }),
       ...(add === null ? {} : { add }),
       ...(moved && to.in === "planNodes" ? { node: subject } : {}),
+      ...(!moved && (to.in === "planNodes" || to.in === "storyLines") ? { newId: subject } : {}),
     });
   }
   return { rows, ghosts };

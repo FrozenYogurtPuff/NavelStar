@@ -15,6 +15,8 @@ import {
   type Structure,
 } from "./manuscriptStructure";
 import { beatsInTextOrder, chapterSiblings, normalizeChapterTitle, planAfterIdOf, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
+// 和 `planChain.ts` 互相引用：那边只在调用时用 `assess`，这边只在调用时用 `planChains`，模块求值那一刻谁都不碰谁。
+import { planChains } from "./planChain";
 import type {
   Chapter,
   Concept,
@@ -7368,6 +7370,8 @@ export function proposalsInCardOrder<T extends { id: string; position: number }>
  *   用上的路关掉，和「无法被利用」对不上，这一处照作者的原话读。
  * - 「同一处」里接在前一步后面的那一步：它单独判「找不到」，是在**等**前一步（「连同它依赖的那几条一起采纳」）。按变更集（一轮
  *   一个）叠一遍认出来，同「回复」里那一行。
+ * - 挂在这条对话里待定的新故事线 / 新节点底下、排在待定的新节点后面的新节点（C1 1.2，`planChain.ts`）：链叠得起来，它在**等**链上
+ *   那几条（「连同它依赖的那几条一起采纳」）；依赖的那条放弃了，它采纳不了、卡上说为什么，但**作者还要拿主意**（放弃它），不是失败。
  */
 export function failedProposals(items: readonly ChangeItemView[], work: WorkText): Set<string> {
   const bySet = new Map<string, ChangeItemView[]>();
@@ -7382,6 +7386,7 @@ export function failedProposals(items: readonly ChangeItemView[], work: WorkText
       for (const step of spot.steps.slice(1)) waiting.add(step.itemId);
     }
   }
+  for (const id of planChains(items, work).keys()) waiting.add(id);
   const failed = new Set<string>();
   for (const members of bySet.values()) {
     for (const item of members) {
