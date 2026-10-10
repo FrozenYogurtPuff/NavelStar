@@ -179,7 +179,10 @@ test("缺省大小的浮窗里打开目录：筛选最后一排小签完整（�
   await materials.click();
   await shotAround(page, win, `${process.env.SHOT_TAG ?? "after"}-default-float.png`);
   const measured = await reach(sidebar, "[data-float-filter]");
-  expect(measured.lastChipRoom, `最后一个小签被裁 ${(-measured.lastChipRoom).toFixed(1)}px，压在上面的是 ${measured.chipHit}`).toBeGreaterThanOrEqual(0);
+  expect(
+    measured.lastChipRoom,
+    `最后一个小签差 ${(-measured.lastChipRoom).toFixed(1)}px 才完整（出了目录的框，或被压住）；它下沿那一排点上最上面是 ${measured.chipHit}`,
+  ).toBeGreaterThanOrEqual(0);
   expect(measured.rowHeight).toBeGreaterThan(0);
   expect(measured.listShown, `清单只露出 ${measured.listShown.toFixed(1)}px，一行 ${measured.rowHeight.toFixed(1)}px`).toBeGreaterThanOrEqual(
     measured.rowHeight,
