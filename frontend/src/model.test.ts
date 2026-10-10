@@ -49,6 +49,7 @@ import {
   timeAt,
   timeTitle,
   versionAt,
+  fieldValuesAt,
 } from "./model";
 import type { Projection } from "./model";
 // 合同正文，不是 fixture：仓库根的 contracts/ 下那一份，后端读的是同一个文件。
@@ -61,6 +62,9 @@ import chapterTitleCasesRaw from "../../contracts/chapter-title-cases.json?raw";
 import type {
   Beat,
   Chapter,
+  FieldDef,
+  FieldValue,
+  Fielded,
   NarrativeSpan,
   PlanNode,
   Tensed,
@@ -843,6 +847,10 @@ type GoldenContract = {
     time: string | null;
     expected: { text: string; as_of: string | null };
   }[];
+  /** 卡上的字段值（C2）：每个字段各自按那一刻取，同描述快照一套判法。 */
+  field_cards: Record<string, Tensed & Fielded>;
+  field_defs: Pick<FieldDef, "id" | "type">[];
+  field_cases: { name: string; card: string; time: string | null; expected: Record<string, FieldValue> }[];
 };
 
 const golden = JSON.parse(goldenRaw) as GoldenContract;
@@ -913,6 +921,14 @@ describe("projection golden contract", () => {
       text: entry.expected.text,
       asOf: entry.expected.as_of,
     });
+  });
+
+  it("carries the field value cases", () => {
+    expect(golden.field_cases.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it.each(golden.field_cases)("fieldValuesAt · $name", (entry) => {
+    expect(fieldValuesAt(goldenWork, golden.field_cards[entry.card], golden.field_defs, entry.time)).toEqual(entry.expected);
   });
 });
 
@@ -1544,6 +1560,7 @@ describe("cards at a moment", () => {
 
   const concept = (id: string, overrides: Partial<Tensed>) => ({
     aliases: [],
+    fieldValues: {},
     ...tensed(overrides),
     id,
     title: `设定 ${id}`,
@@ -1593,6 +1610,7 @@ describe("cards at a moment", () => {
   it("keeps the three queries the same shape, relations included", () => {
     const relation = {
       aliases: [],
+      fieldValues: {},
       ...tensed({ existsFrom: "t3", existsUntil: "t4", snapshots: { t4: "改" } }),
       id: "rel",
       aId: "k1",

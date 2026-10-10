@@ -45,7 +45,7 @@ export function stubCardServer(work: Work) {
   const autoAdd = (kind: "concept" | "relation", name: string) => {
     if (name === "" || categories.some((one) => one.kind === kind && one.name === name)) return;
     const last = ofKind(kind).at(-1);
-    categories.push({ id: `cat-auto-${++made}`, kind, name, template: "", position: last === undefined ? 0 : last.position + 1 });
+    categories.push({ id: `cat-auto-${++made}`, kind, name, template: "", position: last === undefined ? 0 : last.position + 1, description: "", fields: [] });
   };
   /** 自动删：同一类里再没有卡用它、且模板空。 */
   const autoRemove = (kind: "concept" | "relation", name: string) => {
@@ -67,6 +67,7 @@ export function stubCardServer(work: Work) {
         title: String(body.title ?? ""),
         type: String(body.type ?? ""),
         aliases: [],
+        fieldValues: {},
         description: String(body.description ?? ""),
         snapshots: {},
         existsFrom: null,
@@ -109,6 +110,7 @@ export function stubCardServer(work: Work) {
         value: String(body.value ?? ""),
         directed: body.directed !== false,
         aliases: [],
+        fieldValues: {},
         description: String(body.description ?? ""),
         snapshots: {},
         existsFrom: null,
@@ -159,7 +161,7 @@ export function stubCardServer(work: Work) {
       if (categories.some((one) => one.kind === kind && one.name === name)) return json(409, { detail: "duplicate category" });
       const last = ofKind(kind).at(-1);
       const id = `cat-new-${++made}`;
-      categories.push({ id, kind, name, template: String(body.template ?? ""), position: last === undefined ? 0 : last.position + 1 });
+      categories.push({ id, kind, name, template: String(body.template ?? ""), position: last === undefined ? 0 : last.position + 1, description: "", fields: [] });
       return ok({ id });
     }
     if (method === "PUT" && path === "/card-categories/order") {

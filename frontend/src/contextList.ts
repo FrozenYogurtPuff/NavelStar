@@ -16,7 +16,9 @@ import {
   tensedCards,
   timeTitle,
   versionAt,
+  fieldValuesAt,
 } from "./model";
+import { fieldSummaryLine, fieldsOfCategory } from "./fieldTemplates";
 import { backlinks, cardTitle, type CardRef } from "./cardTemplates";
 import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import { defaultMoments } from "./pickers";
@@ -115,6 +117,11 @@ export type CardVersion = {
   /** Title of `at`. Empty when the version is unlabelled. */
   name: string;
   text: string;
+  /**
+   * 那一刻的字段值拼成的一行（C2：「阵营：正派；境界：金丹」，`fieldSummaryLine`）。卡的分类没有字段、或一格都没填，就没有这个键——
+   * `contracts/context-list-golden.json` 的十二例一字不动；`fieldCase` 那一例钉着前后端一样。
+   */
+  fields?: string;
 };
 
 export type EntryDetail =
@@ -370,14 +377,17 @@ export function buildCardEntry(
   const words = orderWordsFor(work, ordered, nowId);
   const labelled = ordered.length > 1 || ordered[0] !== nowId;
 
+  const fields = fieldsOfCategory(work.cardCategories ?? [], found.kind, found.type);
   const versions: CardVersion[] = ordered.map((at, index) => {
     const version = versionAt(work, found.card, at);
+    const line = fields.length > 0 ? fieldSummaryLine(fields, fieldValuesAt(work, found.card, fields, at)) : "";
     return {
       at,
       asOf: version.asOf,
       order: labelled ? words[index] : "",
       name: labelled ? timeTitle(work, at) : "",
       text: version.text,
+      ...(line !== "" ? { fields: line } : {}),
     };
   });
 
@@ -1489,15 +1499,18 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
       break;
     case "card": {
       const labelled = detail.versions.some((version) => version.order !== "");
+      // 字段值（C2）跟在名字 / 时刻后面一对【】里，一行看得清：「k1 · 沈砚【阵营：正派；境界：金丹】 —— 描述」。没字段就没有这一对。
+      const fieldsOf = (version: CardVersion | undefined) =>
+        version?.fields !== undefined ? `【${version.fields}】` : "";
       if (!labelled) {
         lines.push(
-          `${detail.cardId} · ${entry.sendTitle} —— ${detail.versions[0]?.text ?? ""}`,
+          `${detail.cardId} · ${entry.sendTitle}${fieldsOf(detail.versions[0])} —— ${detail.versions[0]?.text ?? ""}`,
         );
         break;
       }
       lines.push(`${detail.cardId} · ${entry.sendTitle}`);
       detail.versions.forEach((version) =>
-        lines.push(`  ${version.order}（${version.name}）—— ${version.text}`),
+        lines.push(`  ${version.order}（${version.name}）${fieldsOf(version)}—— ${version.text}`),
       );
       break;
     }

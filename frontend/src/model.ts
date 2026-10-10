@@ -4,6 +4,9 @@ import type {
   Concept,
   Relation,
   ContextItem,
+  FieldDef,
+  FieldValue,
+  Fielded,
   NarrativePoint,
   NarrativeSpan,
   PlanNode,
@@ -992,19 +995,72 @@ export function versionAt(
   card: Tensed,
   timeId: string | null,
 ): { text: string; asOf: string | null } {
+  const latest = latestVersionKey(work, card, timeId, Object.keys(card.snapshots));
+  return latest !== null
+    ? { text: card.snapshots[latest], asOf: latest }
+    : { text: card.description, asOf: null };
+}
+
+/**
+ * `keys`（写过东西的那几个时间点）里，按 `timeId` 那一刻读该用哪一个：那一刻之前（含）最近的、且卡在那一刻在场的；都没有回 `null`
+ * （用「最初那一份」）。
+ *
+ * **描述快照和字段值共用这一条**（作者 10-10，C2）：描述整段取一次（`versionAt`），字段值每个字段各自取一次（`fieldValuesAt`）——同一张卡
+ * 同一刻，两样东西不会一个按这套判、一个按那套判。后端 `projection.latest_version_key` 同一条，合同 `contracts/projection-golden.json`。
+ */
+export function latestVersionKey(
+  work: Work,
+  card: Tensed,
+  timeId: string | null,
+  keys: Iterable<string>,
+): string | null {
   const now = pointRank(work, timeId);
   const { rankOf } = timeOrder(work);
-  const latest = Object.keys(card.snapshots)
+  const latest = [...keys]
     // A snapshot keyed on a deleted time point can never be found again. It is
     // inert rather than an error, so it is skipped instead of throwing.
     .filter((id) => rankOf.has(id) && rankOf.get(id)! <= now)
     .filter((id) => standingAt(work, card, id) === "active")
     .sort((a, b) => rankOf.get(a)! - rankOf.get(b)!)
     .pop();
+  return latest ?? null;
+}
 
-  return latest
-    ? { text: card.snapshots[latest], asOf: latest }
-    : { text: card.description, asOf: null };
+/** `fieldValues[字段 id]` 里「最初那一份」的键（后端 `card_field_value.time_point_id` 也是空串）。 */
+export const INITIAL_VALUE_KEY = "";
+
+/**
+ * 一个字段在 `timeId` 那一刻的值：`written` 是写过没有，`asOf` 是从哪个时间点起（`null` = 最初那一份）。没写过 `value` 是 `null`。
+ */
+export function fieldValueAt(
+  work: Work,
+  card: Tensed & Partial<Fielded>,
+  fieldId: string,
+  timeId: string | null,
+): { written: boolean; value: FieldValue; asOf: string | null } {
+  const history = card.fieldValues?.[fieldId] ?? {};
+  const latest = latestVersionKey(work, card, timeId, Object.keys(history).filter((key) => key !== INITIAL_VALUE_KEY));
+  if (latest !== null) return { written: true, value: history[latest], asOf: latest };
+  if (INITIAL_VALUE_KEY in history) return { written: true, value: history[INITIAL_VALUE_KEY], asOf: null };
+  return { written: false, value: null, asOf: null };
+}
+
+/**
+ * 卡在 `timeId` 那一刻、`fields`（它分类里的字段表）每一格的值：**每个字段各自**取那一刻之前（含）最近的一次（`latestVersionKey`，同
+ * 描述快照），都没有就取最初那一份，再没有就是这一类的空值（任意值 `""`、单选 `null`、多选 `[]`）。后端 `projection.field_values_at`。
+ */
+export function fieldValuesAt(
+  work: Work,
+  card: Tensed & Partial<Fielded>,
+  fields: readonly Pick<FieldDef, "id" | "type">[],
+  timeId: string | null,
+): Record<string, FieldValue> {
+  const values: Record<string, FieldValue> = {};
+  for (const field of fields) {
+    const found = fieldValueAt(work, card, field.id, timeId);
+    values[field.id] = found.written ? found.value : field.type === "text" ? "" : field.type === "multi" ? [] : null;
+  }
+  return values;
 }
 
 /** Convenience for the setting page, which always renders something. */
@@ -1030,7 +1086,7 @@ export type CardIdentity = {
   type: string;
 };
 
-export type TensedCard = CardIdentity & { card: Tensed };
+export type TensedCard = CardIdentity & { card: Tensed & Fielded };
 
 /** A card looked up by id, as of a moment. `missing` is not a failure state. */
 export type ProjectedCard =

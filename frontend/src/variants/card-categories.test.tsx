@@ -88,7 +88,7 @@ function bookWith(change: { templates?: Record<string, string>; extra?: CardCate
     ],
   };
 }
-const RELATION_PERSON: CardCategory = { id: "cat-rel-person", kind: "relation", name: "人物关系", template: "", position: 0 };
+const RELATION_PERSON: CardCategory = { id: "cat-rel-person", kind: "relation", name: "人物关系", template: "", position: 0, description: "", fields: [] };
 
 /* ==========================================================================
  * 左栏：分类 / 卡片两段

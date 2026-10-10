@@ -62,6 +62,10 @@ import {
   patchWritingRule,
   putBeatRanges,
   putCardText,
+  putCardFieldValues,
+  fetchCardCategoryFieldsImpact,
+  type CardCategoryFieldsImpact,
+  type Fetched,
   patchWork,
   relocateNote,
   relocateNoteFolder,
@@ -194,6 +198,16 @@ import type { LiveDeckHandle } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
 import { cardReveal, type CardRef } from "./cardTemplates";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
+import {
+  carriedFieldValues,
+  droppedFieldValues,
+  fieldsOfCategory,
+  isEmptyValue,
+  normalizeTemplate,
+  normalizeValue,
+  templateProblem,
+  valueProblem,
+} from "./fieldTemplates";
 import type {
   ContextEntry,
   ContextList,
@@ -206,6 +220,9 @@ import type {
   BeatRangeUpdate,
   BeatTextRange,
   CardCategory,
+  FieldDef,
+  FieldValue,
+  Fielded,
   ChangePreviewTarget,
   Chapter,
   LiveShot,
@@ -1213,6 +1230,17 @@ export type Session = {
   createCardCategory: (kind: CardKind, name: string, template?: string) => WriteRefusal | undefined;
   renameCardCategory: (id: string, name: string) => WriteRefusal | undefined;
   setCardCategoryTemplate: (id: string, template: string) => void;
+  /** 分类描述（C2）：这一类卡记什么、怎么写。打字走合并器（同模板）。 */
+  setCardCategoryDescription: (id: string, description: string) => void;
+  /**
+   * 分类的字段表（C2）：整份换（共用编辑组件存的就是整份）。同一个字段改名、改选项文字，卡上的值不动（按 id 存）。
+   *
+   * **删掉有值的字段 / 选项要先问作者**：先 `checkCardCategoryFields` 问后端会清掉几张卡上的值（这个数不在前端算），有就弹确认框，
+   * 作者点了「一起清掉」才带 `dropValues: true` 发；不带又有值要清，后端回 409，这一笔不落。确认了：本地卡上的值照同一条规矩跟着清
+   * （`droppedFieldValues`）。字段表不合规矩（`templateProblem`）在这一侧就挡下，交回为什么、不发。
+   */
+  setCardCategoryFields: (id: string, fields: FieldDef[], options?: { dropValues?: boolean }) => WriteRefusal | undefined;
+  checkCardCategoryFields: (id: string, fields: FieldDef[]) => Promise<Fetched<CardCategoryFieldsImpact>>;
   deleteCardCategory: (id: string) => void;
   moveCardCategory: (id: string, direction: -1 | 1) => void;
   /** 这一类分类换成 `ids` 这个先后（必须恰好是这一类的全部分类）。和现在一样、或者给的不是这一类的全部，什么都不发。 */
@@ -1379,6 +1407,14 @@ export type Session = {
   /** Writes 初始 when `timeId` is null, otherwise that moment's own version. */
   writeCardText: (kind: CardKind, id: string, timeId: string | null, text: string) => void;
   /**
+   * 卡上的字段值（C2）：从 `timeId` 那一刻起改这几格（`null` = 最初那一份，同 `writeCardText`）。值按卡**现在的分类**的字段表存 id；
+   * 任意值是打字，所以走合并器——同一张卡同一刻反复改，合成一次 `PUT /cards/{kind}/{id}/field-values`。某一刻写空值 = 从这一刻起
+   * 清掉（留一行）；最初那一份写空值 = 没填。
+   */
+  writeCardFieldValues: (kind: CardKind, id: string, timeId: string | null, values: Record<string, FieldValue>) => void;
+  /** 撤掉某一刻自己的那几格，回到接着用前面的值（同 `clearCardVersion` 之于描述）。 */
+  clearCardFieldValues: (kind: CardKind, id: string, timeId: string, fieldIds: readonly string[]) => void;
+  /**
    * Sends the card text waiting behind its debounce right now — the same
    * commit-on-blur `flushMaterialWrites` performs for 资料, and for the same
    * reason: leaving a field should be a commit, not a promise that a timer
@@ -1468,10 +1504,15 @@ export type TombstoneWrite = { tombstone?: boolean; onTombstone?: (tombstoneId: 
 export type WriteRefusal = { readonly why: string; readonly wait: boolean };
 const refuse = (why: string, wait = false): WriteRefusal => ({ why, wait });
 
-const copyTensed = <T extends Tensed>(card: T): T => ({
-  ...card,
-  snapshots: { ...card.snapshots },
-});
+const copyTensed = <T extends Tensed>(card: T): T => {
+  const copy: T = { ...card, snapshots: { ...card.snapshots } };
+  // 卡上的字段值（C2）是两层的对象，同快照一个理由：浅拷一层，本地编辑会改到「已确认」那一份。
+  const values = (card as Partial<Fielded>).fieldValues;
+  if (values !== undefined) {
+    (copy as T & Fielded).fieldValues = Object.fromEntries(Object.entries(values).map(([field, history]) => [field, { ...history }]));
+  }
+  return copy;
+};
 
 /**
  * 同一条理由，换成计划节点：`textRefs` 与它两端的 `from` / `to` 都是对象，浅拷
@@ -3551,6 +3592,65 @@ function SessionState({
     });
   };
 
+  const setCardCategoryDescription = (id: string, description: string) => {
+    const category = cardCategoriesRef.current.find((one) => one.id === id);
+    if (category === undefined) return;
+    setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, description } : one)));
+    cards.patch<{ description: string }>({
+      key: `card-category:${id}:description`,
+      merge: () => ({ description }),
+      send: async (merged) => {
+        const result = await patchCardCategory(id, merged);
+        refreshCardCategories();
+        return result;
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡分类", subject: category.name, action: "update" },
+    });
+  };
+
+  /** 这一类里叫 `name` 的分类的字段表（换分类搬值、写值校验都照它）。 */
+  const fieldsOf = (kind: CardKind, name: string): FieldDef[] => fieldsOfCategory(cardCategoriesRef.current, kind, name);
+
+  /** 一类卡里用这个分类的那几张，值照 `droppedFieldValues` 清（删字段 / 删选项确认之后；纯函数，`confirm` 里也用它）。 */
+  const withDroppedValues = (list: CardState, kind: CardKind, before: FieldDef[], after: FieldDef[]): CardState => {
+    // 值按字段 id 存，字段 id 全书只属于这一个分类：用别的分类、但还留着这个分类的值的卡（换过分类）也一起清，同后端。
+    const drop = <C extends Concept | Relation>(card: C): C => ({ ...card, fieldValues: droppedFieldValues(card.fieldValues, before, after) });
+    return kind === "concept"
+      ? { ...list, concepts: list.concepts.map(drop) }
+      : { ...list, relations: list.relations.map(drop) };
+  };
+
+  const checkCardCategoryFields = (id: string, fields: FieldDef[]) => fetchCardCategoryFieldsImpact(id, normalizeTemplate(fields));
+
+  const setCardCategoryFields = (id: string, fields: FieldDef[], options?: { dropValues?: boolean }): WriteRefusal | undefined => {
+    const category = cardCategoriesRef.current.find((one) => one.id === id);
+    if (category === undefined) return refuse("这个分类已经不在了。");
+    const problem = templateProblem(fields);
+    if (problem !== null) return refuse(problem);
+    const next = normalizeTemplate(fields);
+    const before = category.fields;
+    // 不许改类型（同一个 id 换类型）：编辑组件本来就不给改，这里再挡一道（后端也是 422）。
+    if (next.some((field) => before.some((old) => old.id === field.id && old.type !== field.type))) {
+      return refuse("字段的类型不能直接改：删掉这个字段再加一个新的。");
+    }
+    const dropValues = options?.dropValues === true;
+    queue.flush();
+    setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, fields: next } : one)));
+    if (dropValues) {
+      const now = withDroppedValues({ concepts: conceptsRef.current, relations: relationsRef.current }, category.kind, before, next);
+      setConcepts(now.concepts);
+      setRelations(now.relations);
+    }
+    categoryWrite(
+      () => patchCardCategory(id, dropValues ? { fields: next, dropValues: true } : { fields: next }),
+      (held) => (dropValues ? withDroppedValues(held, category.kind, before, next) : held),
+      category.name,
+      "update",
+    );
+    return undefined;
+  };
+
   const deleteCardCategory = (id: string) => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
     if (category === undefined) return;
@@ -3714,15 +3814,20 @@ function SessionState({
    * `cardAdd` 那一支），不塞进这里：塞进来就成了「建卡」这个动作有时发一笔、有时发两笔。
    */
   const insertConcept = (
-    seed?: Partial<Pick<Concept, "id" | "title" | "type" | "description">>,
+    seed?: Partial<Pick<Concept, "id" | "title" | "type" | "description">> & { fieldValues?: Record<string, FieldValue> },
     options?: { template?: boolean },
   ) => {
     const id = seed?.id ?? ulid();
     // 作者 10-06：分类可以空着（未分类）。~~缺省「概念」~~：后端会把它当一个分类自动加进清单，作者没要过这个分类。
     const type = seed?.type ?? "";
     const given = seed?.description ?? "";
+    // 最初那一份字段值（C2，采纳一条带字段的「新建设定卡」那条路递进来；作者点「新建」那条路没有）。空值不存（同后端）。
+    const initialValues = Object.fromEntries(
+      Object.entries(seed?.fieldValues ?? {}).filter(([, value]) => !isEmptyValue(value)),
+    );
     const card: Concept = {
       aliases: [],
+      fieldValues: Object.fromEntries(Object.entries(initialValues).map(([field, value]) => [field, { "": value }])),
       ...blankTensed(),
       id,
       title: seed?.title ?? "新设定",
@@ -3739,6 +3844,7 @@ function SessionState({
             title: card.title,
             type: card.type,
             description: card.description,
+            ...(Object.keys(initialValues).length > 0 ? { fieldValues: initialValues } : {}),
           }),
           card.type !== "",
         ),
@@ -3748,13 +3854,29 @@ function SessionState({
     return id;
   };
 
+  /**
+   * 换分类时卡上的字段值怎么搬（C2，后端 `cards.carry_field_values` 同一条规矩，`carriedFieldValues`）：同名同类型的搬过去，其余留着。
+   * 分类的字段表在**这一下**取（换之前的旧分类、换之后的新分类），乐观那一份和 `confirm` 那一份用同一对。
+   */
+  const retypeCarry = (kind: CardKind, from: string, to: string) => {
+    const before = fieldsOf(kind, from);
+    const after = fieldsOf(kind, to);
+    return <C extends Concept | Relation>(card: C): C =>
+      before.length === 0 || after.length === 0 ? card : { ...card, fieldValues: carriedFieldValues(card.fieldValues, before, after) };
+  };
+
   const updateConcept = (
     id: string,
     patch: Partial<Pick<Concept, "title" | "type">>,
   ) => {
+    const was = conceptsRef.current.find((card) => card.id === id);
+    const carry =
+      was !== undefined && patch.type !== undefined && patch.type !== was.type
+        ? retypeCarry("concept", was.type, patch.type)
+        : <C extends Concept>(card: C) => card;
     setConcepts(
       conceptsRef.current.map((card) =>
-        card.id === id ? { ...card, ...patch } : card,
+        card.id === id ? carry({ ...card, ...patch }) : card,
       ),
     );
     cards.write({
@@ -3763,7 +3885,7 @@ function SessionState({
       confirm: (held) => ({
         ...held,
         concepts: held.concepts.map((card) =>
-          card.id === id ? { ...card, ...patch } : card,
+          card.id === id ? carry({ ...card, ...patch }) : card,
         ),
       }),
       describe: {
@@ -3851,6 +3973,7 @@ function SessionState({
     // 作者 10-06：`type` 是分类（未分类 = 空串），`value` 是线上的字。~~缺省「关联」~~：那是旧的「线上的字兼分类」。
     const card: Relation = {
       aliases: [],
+      fieldValues: {},
       ...blankTensed(),
       id,
       aId,
@@ -3886,9 +4009,14 @@ function SessionState({
     id: string,
     patch: Partial<Pick<Relation, "type" | "value" | "directed">>,
   ) => {
+    const was = relationsRef.current.find((card) => card.id === id);
+    const carry =
+      was !== undefined && patch.type !== undefined && patch.type !== was.type
+        ? retypeCarry("relation", was.type, patch.type)
+        : <C extends Relation>(card: C) => card;
     setRelations(
       relationsRef.current.map((card) =>
-        card.id === id ? { ...card, ...patch } : card,
+        card.id === id ? carry({ ...card, ...patch }) : card,
       ),
     );
     cards.write({
@@ -3896,7 +4024,7 @@ function SessionState({
       confirm: (held) => ({
         ...held,
         relations: held.relations.map((card) =>
-          card.id === id ? { ...card, ...patch } : card,
+          card.id === id ? carry({ ...card, ...patch }) : card,
         ),
       }),
       describe: {
@@ -6252,6 +6380,73 @@ function SessionState({
     });
   };
 
+  /** 一张卡的字段值改一刻（本地状态、已确认值共用的纯变换）：`unset` 删那一刻自己的那几格；最初那一份写空值就是删。 */
+  const withFieldValues = <C extends Concept | Relation>(
+    card: C,
+    timeId: string | null,
+    values: Record<string, FieldValue>,
+    unset: readonly string[] = [],
+  ): C => {
+    const key = timeId ?? "";
+    const next: Record<string, Record<string, FieldValue>> = { ...card.fieldValues };
+    const put = (field: string, value: FieldValue | undefined) => {
+      const history = { ...(next[field] ?? {}) };
+      if (value === undefined || (key === "" && isEmptyValue(value))) delete history[key];
+      else history[key] = value;
+      if (Object.keys(history).length === 0) delete next[field];
+      else next[field] = history;
+    };
+    for (const field of unset) put(field, undefined);
+    for (const [field, value] of Object.entries(values)) put(field, value);
+    return { ...card, fieldValues: next };
+  };
+
+  const patchCardValues = (held: CardState, kind: CardKind, id: string, change: <C extends Concept | Relation>(card: C) => C): CardState =>
+    kind === "concept"
+      ? { ...held, concepts: held.concepts.map((card) => (card.id === id ? change(card) : card)) }
+      : { ...held, relations: held.relations.map((card) => (card.id === id ? change(card) : card)) };
+
+  const writeCardFieldValues = (kind: CardKind, id: string, timeId: string | null, values: Record<string, FieldValue>) => {
+    const card = (kind === "concept" ? conceptsRef.current : relationsRef.current).find((one) => one.id === id);
+    if (card === undefined) return;
+    const fields = fieldsOf(kind, card.type);
+    // 多选按选项表次序（同后端）；不在这张卡分类里的字段不发（后端会 422 整笔拒掉）。
+    const normalized = Object.fromEntries(
+      Object.entries(values).flatMap(([fieldId, value]) => {
+        const field = fields.find((one) => one.id === fieldId);
+        return field === undefined || valueProblem(field, value) !== null ? [] : [[fieldId, normalizeValue(field, value)] as const];
+      }),
+    );
+    if (Object.keys(normalized).length === 0) return;
+    const now = patchCardValues({ concepts: conceptsRef.current, relations: relationsRef.current }, kind, id, (one) => withFieldValues(one, timeId, normalized));
+    if (kind === "concept") setConcepts(now.concepts);
+    else setRelations(now.relations);
+    cards.patch<{ timePointId: string | null; values: Record<string, FieldValue> }>({
+      key: `${kind}:${id}:fields:${timeId ?? ""}`,
+      // 同一刻接着改别的格子：攒成一笔（前面那几格还要发）；同一格后写的盖掉先写的。
+      merge: (previous) => ({ timePointId: timeId, values: { ...(previous?.values ?? {}), ...normalized } }),
+      send: (merged) => putCardFieldValues(kind, id, merged),
+      confirm: (held, merged) =>
+        patchCardValues(held, kind, id, (one) => withFieldValues(one, merged.timePointId, merged.values)),
+      describe: { scope: cardScope(kind), subject: cardLabel(kind, id), action: "update" },
+    });
+  };
+
+  const clearCardFieldValues = (kind: CardKind, id: string, timeId: string, fieldIds: readonly string[]) => {
+    if (fieldIds.length === 0) return;
+    // 同 `clearCardVersion`：要撤的那一刻可能还压在合并器里，不先发就会「先撤后写」，那几格自己活回来。
+    queue.flush();
+    const unset = [...fieldIds];
+    const now = patchCardValues({ concepts: conceptsRef.current, relations: relationsRef.current }, kind, id, (one) => withFieldValues(one, timeId, {}, unset));
+    if (kind === "concept") setConcepts(now.concepts);
+    else setRelations(now.relations);
+    cards.write({
+      send: () => putCardFieldValues(kind, id, { timePointId: timeId, values: {}, unset }),
+      confirm: (held) => patchCardValues(held, kind, id, (one) => withFieldValues(one, timeId, {}, unset)),
+      describe: { scope: cardScope(kind), subject: cardLabel(kind, id), action: "update" },
+    });
+  };
+
   /**
    * 别名。整份数组一次覆盖，形状照 `writeCardText`。
    *
@@ -7059,6 +7254,15 @@ function SessionState({
       if (entry.cardKind === "concept") nextConcepts = mapCards(nextConcepts, entry.id, withEnds);
       else nextRelations = mapCards(nextRelations, entry.id, withEnds);
     }
+    // 卡上在那几刻写的字段值（C2）：删时间点时一起删了，复原一起放回（删关系复原的那张卡自己带着 `fieldValues`，不走这里）。
+    for (const entry of rows.fieldValues ?? []) {
+      const withValue = <T extends Fielded>(card: T): T => ({
+        ...card,
+        fieldValues: { ...card.fieldValues, [entry.fieldId]: { ...(card.fieldValues[entry.fieldId] ?? {}), [entry.timePointId]: entry.value ?? null } },
+      });
+      if (entry.cardKind === "concept") nextConcepts = mapCards(nextConcepts, entry.cardId, withValue);
+      else nextRelations = mapCards(nextRelations, entry.cardId, withValue);
+    }
 
     setTimeNodes(nextTimeNodes);
     setPlanNodes(nextNodes);
@@ -7838,6 +8042,9 @@ function SessionState({
       createCardCategory,
       renameCardCategory,
       setCardCategoryTemplate,
+      setCardCategoryDescription,
+      setCardCategoryFields,
+      checkCardCategoryFields,
       deleteCardCategory,
       moveCardCategory,
       orderCardCategories,
@@ -7873,6 +8080,8 @@ function SessionState({
       retryWrite: writeRetryable ? () => queue.retry() : null,
       saveStatus,
       writeCardText,
+      writeCardFieldValues,
+      clearCardFieldValues,
       flushCardWrites,
       flushAllWrites: queue.flush,
       settleWrites: queue.settle,

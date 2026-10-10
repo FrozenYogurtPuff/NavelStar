@@ -5,7 +5,7 @@ import type { ContextFocus, ContextListOptions } from "./contextList";
 // `?raw` 而非 JSON import —— tsconfig 没开 resolveJsonModule，照 model.test.ts
 // 读 projection-golden.json 的那条既有做法。
 import goldenRaw from "../../contracts/context-list-golden.json?raw";
-import type { Work } from "./types";
+import type { CardCategory, Concept, Work } from "./types";
 
 /**
  * 上下文清单的黄金合同 —— 前端这一侧的断言。
@@ -31,7 +31,14 @@ type Case = {
   expect: unknown;
 };
 
-const golden = JSON.parse(goldenRaw) as { why: string; work: Work; cases: Case[] };
+type FieldCase = {
+  caseId: string;
+  cardCategories: CardCategory[];
+  fieldValues: Record<string, Concept["fieldValues"]>;
+  expectVersions: Record<string, unknown>;
+};
+
+const golden = JSON.parse(goldenRaw) as { why: string; work: Work; cases: Case[]; fieldCase: FieldCase };
 
 describe("上下文清单黄金合同", () => {
   it("用例表不是空的", () => {
@@ -43,5 +50,31 @@ describe("上下文清单黄金合同", () => {
     expect(buildContextList(golden.work, one.focus, one.now, one.options)).toEqual(
       one.expect,
     );
+  });
+});
+
+/**
+ * 卡上的字段值（C2）：合同 `fieldCase` 给 world 补上「人物」的字段和沈砚的值，套在 `caseId` 那一例上，只比设定那一节里点名的几条卡
+ * 的 `versions`——每个版本带一行那一刻的值（后端 `test_context_list.py::test_card_entries_carry_a_field_line_per_version` 读同一份）。
+ */
+describe("上下文清单黄金合同 · 字段值", () => {
+  it("每个版本带那一刻的字段那一行，前后端一样", () => {
+    const field = golden.fieldCase;
+    const one = golden.cases.find((item) => item.id === field.caseId)!;
+    const work: Work = {
+      ...golden.work,
+      cardCategories: field.cardCategories,
+      concepts: golden.work.concepts.map((card) =>
+        field.fieldValues[card.id] === undefined ? card : { ...card, fieldValues: field.fieldValues[card.id] },
+      ),
+    };
+    const setting = buildContextList(work, one.focus, one.now, one.options).sections.find((section) => section.id === "setting")!;
+    const versions = Object.fromEntries(
+      setting.entries
+        .filter((entry) => entry.id in field.expectVersions)
+        .map((entry) => [entry.id, entry.detail.kind === "card" ? entry.detail.versions : null]),
+    );
+    expect(versions).toEqual(field.expectVersions);
+    expect(Object.keys(versions).length).toBe(Object.keys(field.expectVersions).length);
   });
 });

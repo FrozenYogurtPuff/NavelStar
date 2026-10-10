@@ -65,10 +65,10 @@ const chapter3 = `雨落到第三更才停。沈砚站在巡夜司廊下，手�
 
 /** 样例书的分类清单：四张概念卡上用到的四个分类（照迁移的规矩：卡上已有的分类名全部进清单），模板都空着。关系卡都未分类。 */
 const SEED_CATEGORIES: CardCategory[] = [
-  { id: "cat-person", kind: "concept", name: "人物", template: "", position: 0 },
-  { id: "cat-faction", kind: "concept", name: "势力", template: "", position: 1 },
-  { id: "cat-object", kind: "concept", name: "物件", template: "", position: 2 },
-  { id: "cat-place", kind: "concept", name: "地点", template: "", position: 3 },
+  { id: "cat-person", kind: "concept", name: "人物", template: "", position: 0, description: "", fields: [] },
+  { id: "cat-faction", kind: "concept", name: "势力", template: "", position: 1, description: "", fields: [] },
+  { id: "cat-object", kind: "concept", name: "物件", template: "", position: 2, description: "", fields: [] },
+  { id: "cat-place", kind: "concept", name: "地点", template: "", position: 3, description: "", fields: [] },
 ];
 
 const seed: SeedWork = {
@@ -295,6 +295,7 @@ const seed: SeedWork = {
   concepts: [
     {
       aliases: [],
+      fieldValues: {},
       id: "k1",
       title: "沈砚",
       type: "人物",
@@ -307,6 +308,7 @@ const seed: SeedWork = {
     },
     {
       aliases: [],
+      fieldValues: {},
       id: "k2",
       title: "巡夜司",
       type: "势力",
@@ -317,6 +319,7 @@ const seed: SeedWork = {
     },
     {
       aliases: [],
+      fieldValues: {},
       id: "k3",
       title: "青绫纸",
       type: "物件",
@@ -329,6 +332,7 @@ const seed: SeedWork = {
     },
     {
       aliases: [],
+      fieldValues: {},
       id: "k4",
       title: "北衙",
       type: "地点",
@@ -340,6 +344,7 @@ const seed: SeedWork = {
     // 存在区间：写第一、二章时这个人还没出现，不该被当作既有事实注入。
     {
       aliases: [],
+      fieldValues: {},
       id: "k5",
       title: "程录事",
       type: "人物",
@@ -354,6 +359,7 @@ const seed: SeedWork = {
   relations: [
     {
       aliases: [],
+      fieldValues: {},
       id: "rel1",
       aId: "k1",
       bId: "k5",
@@ -371,6 +377,7 @@ const seed: SeedWork = {
     },
     {
       aliases: [],
+      fieldValues: {},
       id: "rel2",
       aId: "k1",
       bId: "k2",

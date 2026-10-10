@@ -377,6 +377,31 @@ export type Tensed = {
   existsUntil: string | null;
 };
 
+/**
+ * 卡上的字段值（C2，作者 10-10）：字段 id → {时间点 id → 值}，空串键是「最初那一份」。和描述一样随故事时间变：按某一刻读，**每个
+ * 字段各自**取那一刻之前（含）最近的一次（`model.ts` 的 `fieldValuesAt`，和 `versionAt` 走同一个 `latestVersionKey`）。字段表在卡的
+ * 分类上（`CardCategory.fields`）；不在现在分类里的字段的值留着、不显示（换回原分类又出现）。
+ *
+ * 不放进 `Tensed`：`Tensed` 是「随时间变的一段描述 + 在场区间」那套机制本身（`project` / `versionAt` 只要它），字段值是卡上另外一格。
+ */
+export type Fielded = {
+  fieldValues: Record<string, Record<string, FieldValue>>;
+};
+
+/** 自定义模板里字段的三种类型（C2）：任意值 / 单选 / 多选。 */
+export type FieldType = "text" | "single" | "multi";
+
+export type FieldOption = { id: string; label: string };
+
+/**
+ * 模板里的一个字段（设定卡分类和故事线共用，C2）。`id` 稳定：**值按字段 id 存**，改名不动值；选项也按 id 存，改选项文字不动值。
+ * 任意值字段 `options` 恒为空表。规矩（名字 / 选项文字不空不重，比较时空白折叠）见 `fieldTemplates.ts`，后端 `field_templates.py` 同一套。
+ */
+export type FieldDef = { id: string; name: string; type: FieldType; options: FieldOption[] };
+
+/** 一格的值：任意值是字符串（`""` = 没填）；单选是选项 id 或 `null`；多选是选项 id 的数组（按选项表次序，`[]` = 没填）。 */
+export type FieldValue = string | string[] | null;
+
 /*
   ~~`AddressForm`（称谓：说话人 / 被称呼人 / 称呼 / 备注）~~——作者 10-06：「彻底删除称谓字段」。概念卡上那一格（`addressForms`）连同
   它的界面、写入、历史对照一起删了。
@@ -385,7 +410,7 @@ export type Tensed = {
 /**
  * 概念卡。`type` 是**分类**（卡上那颗小标签；作者 10-06 起有分类清单和正文模板，`CardCategory`），可以是空串 = 「未分类」。
  */
-export type Concept = Tensed & {
+export type Concept = Tensed & Fielded & {
   aliases: string[];
   id: string;
   title: string;
@@ -396,7 +421,7 @@ export type Concept = Tensed & {
  * 关系卡。作者 10-06：「区分 badge 和线上字段」——`type` 是**分类**（卡上的小标签，如「人物关系」，可以是空串 = 未分类），`value` 是
  * **线上的那个字**（「怀疑」，写在箭头上，可以是空串）。~~`type` 既是线上的字又是分类~~：迁移把旧的 `type` 搬进了 `value`。
  */
-export type Relation = Tensed & {
+export type Relation = Tensed & Fielded & {
   aliases: string[];
   id: string;
   aId: string;
@@ -417,6 +442,10 @@ export type CardCategory = {
   name: string;
   template: string;
   position: number;
+  /** 分类描述（C2）：这一类卡记什么、怎么写；空串 = 没写。 */
+  description: string;
+  /** 这一类卡的字段表（C2），有先后。 */
+  fields: FieldDef[];
 };
 
 export type Material = {

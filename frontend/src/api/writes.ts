@@ -715,6 +715,8 @@ export type ConceptPatchBody = Body<"patch_concept_concepts__concept_id__patch">
 export type RelationCreateBody = Body<"post_relation_relations_post">;
 export type RelationPatchBody = Body<"patch_relation_relations__relation_id__patch">;
 export type CardTextBody = Body<"put_card_text_cards__kind___card_id__text_put">;
+/** 从某一刻起改卡上的几格字段值（C2）：`timePointId` 空 = 最初那一份；`unset` 撤掉那一刻自己的几格（回到接着用前面的值）。 */
+export type CardFieldValuesBody = Body<"put_card_field_values_cards__kind___card_id__field_values_put">;
 export type CardExistenceBody =
   Body<"patch_card_existence_cards__kind___card_id__existence_patch">;
 
@@ -801,6 +803,27 @@ export async function deleteCardCategory(
   return { ok: true, revision, cleared };
 }
 
+export type CardCategoryFieldsImpact = components["schemas"]["CardCategoryFieldsImpact"];
+
+function isCardCategoryFieldsImpact(value: unknown): value is CardCategoryFieldsImpact {
+  return typeof field(value, "cards") === "number" && Array.isArray(field(value, "fields")) && Array.isArray(field(value, "options"));
+}
+
+/**
+ * 把分类的字段表换成 `fields`，会清掉几张卡上的值（C2，删字段 / 删选项的确认框用）。**这个数不在前端算**：卡上各时间点的值后端
+ * 看得全，PATCH 也照同一个数判要不要确认（没带 `dropValues: true` 又有值要清，回 409 `field_values_would_drop`）。只算不写。
+ */
+export async function fetchCardCategoryFieldsImpact(
+  categoryId: string,
+  fields: CardCategoryFieldsImpactBody["fields"],
+): Promise<Fetched<CardCategoryFieldsImpact>> {
+  const answered = await request(`/card-categories/${id(categoryId)}/fields-impact`, "POST", { fields });
+  return checked(answered, isCardCategoryFieldsImpact, "字段删除预检");
+}
+
+export type CardCategoryFieldsImpactBody =
+  Body<"post_card_category_fields_impact_card_categories__category_id__fields_impact_post">;
+
 /** `PUT /card-categories/order`：一类分类在清单里的先后（整份 id）。 */
 export function putCardCategoryOrder(body: CardCategoryOrderBody): Promise<WriteResult> {
   return send("/card-categories/order", "PUT", body);
@@ -817,6 +840,15 @@ export function putCardText(
   body: CardTextBody,
 ): Promise<WriteResult> {
   return send(`/cards/${kind}/${id(cardId)}/text`, "PUT", body);
+}
+
+/** `PUT /cards/{kind}/{id}/field-values`：按卡**现在的分类**的字段表校验，选项外的 422（C2）。 */
+export function putCardFieldValues(
+  kind: CardKindPath,
+  cardId: string,
+  body: CardFieldValuesBody,
+): Promise<WriteResult> {
+  return send(`/cards/${kind}/${id(cardId)}/field-values`, "PUT", body);
 }
 
 export function deleteCardSnapshot(

@@ -203,6 +203,7 @@ describe("写作简报 · 此刻在场", () => {
           title: "后来才来的人",
           type: "人物",
           aliases: [],
+          fieldValues: {},
           description: "后半程才出现。",
           snapshots: {},
           existsFrom: "t4",
