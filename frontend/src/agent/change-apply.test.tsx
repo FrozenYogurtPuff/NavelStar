@@ -2020,6 +2020,7 @@ describe("采纳 · 落点已经不在了的那一支", () => {
     if (node === undefined) return undefined;
     return {
       id: node.id,
+      kind: node.kind,
       title: node.title,
       description: node.description,
       parentId: node.parentId,

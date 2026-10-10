@@ -965,10 +965,11 @@ const PLAN_NODES: PlanNodeNow[] = [
 
 /** 顶层 [p1 第一章, t1 那一夜, t2 第二天]，`p1` 底下挂一个 `t3`。 */
 const TIME_POINTS: TimePointNow[] = [
-  { id: "p1", title: "第一章", description: "", parentId: null, afterId: null },
-  { id: "t1", title: "那一夜", description: "", parentId: null, afterId: "p1" },
-  { id: "t2", title: "第二天", description: "", parentId: null, afterId: "t1" },
-  { id: "t3", title: "第三刻", description: "他们分开了。", parentId: "p1", afterId: null },
+  // t3 挂在 p1 底下：p1 是分组（只有分组能挂下级）。
+  { id: "p1", kind: "folder", title: "第一章", description: "", parentId: null, afterId: null },
+  { id: "t1", kind: "point", title: "那一夜", description: "", parentId: null, afterId: "p1" },
+  { id: "t2", kind: "point", title: "第二天", description: "", parentId: null, afterId: "t1" },
+  { id: "t3", kind: "point", title: "第三刻", description: "他们分开了。", parentId: "p1", afterId: null },
 ];
 
 const treeWork = (): WorkText =>

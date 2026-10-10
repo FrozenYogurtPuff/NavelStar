@@ -2457,6 +2457,8 @@ describe("面板 · 结构族摆出来的样子", () => {
 
   type Moment = {
     title: string;
+    /** 不写：有下级的是分组，别的是时间点（只有分组能挂下级）。 */
+    kind?: "point" | "folder";
     description?: string;
     parentId?: string | null;
     afterId?: string | null;
@@ -2469,6 +2471,7 @@ describe("面板 · 结构族摆出来的样子", () => {
       if (row === undefined) return undefined;
       return {
         id,
+        kind: row.kind ?? (Object.values(table).some((other) => other.parentId === id) ? "folder" : "point"),
         title: row.title,
         description: row.description ?? "",
         parentId: row.parentId ?? null,

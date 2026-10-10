@@ -168,6 +168,8 @@ function landed(item: ChangeItemView, work: WorkText, extra: Shadow): boolean {
     if (apply.id === null) return false;
     extra.times.set(apply.id, {
       id: apply.id,
+      // 新时间点采纳后一律是时间点（`insertTimeNode("point", …)`）。
+      kind: "point",
       title: apply.title,
       description: apply.description,
       parentId: apply.parentId,
@@ -288,6 +290,7 @@ export function planChains(items: readonly ChangeItemView[], work: WorkText): Re
       if (source.kind === "time.point.add" && work.timePoint(id) === undefined) {
         extra.times.set(id, {
           id,
+          kind: "point",
           title,
           description: text(payload, "description") ?? "",
           parentId: text(target, "parent_id"),

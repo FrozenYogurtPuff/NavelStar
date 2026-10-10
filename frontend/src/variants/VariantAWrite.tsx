@@ -3080,6 +3080,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       if (node === undefined) return undefined;
       return {
         id: node.id,
+        kind: node.kind,
         title: node.title,
         description: node.description,
         parentId: node.parentId,

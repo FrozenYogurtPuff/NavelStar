@@ -411,7 +411,8 @@ function headline(verdict: ChangeVerdict): string {
       // 会去正文里找那一段。两句都只说到它真的做的那件事。
       return verdict.detail.of === "text" ? "这一段可以照原样替换" : "这一条可以照原样应用";
     case "missing":
-      return "目标已经找不到";
+      // 说得出具体原因的那几种说那一句（时间点落在一个时间点底下，单子 fe-deferred-batch 第 4 条）。
+      return verdict.why ?? "目标已经找不到";
     case "ambiguous":
       return "目标不止一处";
     case "drifted":

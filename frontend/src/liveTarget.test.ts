@@ -129,11 +129,12 @@ function insertItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
 /* ---- 时间轴 / 计划树 / 关系 / 卡面 ---- */
 
 function point(one: Partial<TimePointNow> & { id: string; title: string }): TimePointNow {
-  return { description: "", parentId: null, afterId: null, ...one };
+  return { kind: "point", description: "", parentId: null, afterId: null, ...one };
 }
 
 const POINTS = [
-  point({ id: "p1", title: "第一章" }),
+  // t3 挂在它底下：它是分组（只有分组能挂下级）。
+  point({ id: "p1", title: "第一章", kind: "folder" }),
   point({ id: "t1", title: "那一夜" }),
   point({ id: "t2", title: "第二天", afterId: "t1" }),
   point({ id: "t3", title: "第三刻", parentId: "p1", description: "他们分开了。" }),

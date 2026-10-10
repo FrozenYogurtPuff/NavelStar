@@ -329,6 +329,11 @@ export type WritingRuleNow = { id: string; text: string; enabled: boolean };
 /** 时间轴上一条现在的样子。 */
 export type TimePointNow = {
   id: string;
+  /**
+   * 时间点还是分组。**只有分组能挂下级**（后端 `timeline._validate_parent`），落点那一道门（`landingExists`）要问它
+   * （单子 fe-deferred-batch 第 4 条）。~~不带 kind~~：一条 `parent_id` 指到时间点的老提议判成能应用，作者一点就 422。
+   */
+  kind: "point" | "folder";
   title: string;
   description: string;
   /** 它挂在谁底下；`null` 是顶层。 */
@@ -883,8 +888,13 @@ export type MissingDetail =
  */
 export type ChangeVerdict =
   | { outcome: "ready"; detail: ChangeDetail; apply: ChangeApply }
-  /** 目标已经找不到：把还说得出的东西给出来，作者自行安放。**不自动找相近的。** */
-  | { outcome: "missing"; detail: MissingDetail }
+  /**
+   * 目标已经找不到：把还说得出的东西给出来，作者自行安放。**不自动找相近的。**
+   *
+   * `why`：说得出具体原因的那几种才有，一句人话（同 `drifted` 的 `why`）——今天只有时间点落在一个时间点底下（单子
+   * fe-deferred-batch 第 4 条，`parentNotFolder`）。没有它的照旧说「目标已经找不到」（`headline`）。
+   */
+  | { outcome: "missing"; detail: MissingDetail; why?: string }
   /** 目标不止一处：列出各处让作者挑。**不猜。** */
   | { outcome: "ambiguous"; occurrences: Occurrence[]; proposed: string }
   /**
@@ -1865,16 +1875,29 @@ function endpointExists(end: string | null | undefined, work: WorkText): boolean
  * 永远成立。指名道姓的那两种要查：文件夹得还在，而且 `after_id` 那条得**真的在那一层**
  * ——它在别的层里，「排在它后面」根本不是这一层的一个位置。这两种也正是 `model.ts` 的
  * `positionAfter` 算不出槽号的情形。
+ *
+ * 上级还得**是分组**（单子 fe-deferred-batch 第 4 条）：~~只问在不在~~，老清单里 `parent_id` 指到时间点的那种判成能应用，
+ * 作者一点就 422（后端 `timeline._validate_parent`）。为什么落不下去由 `parentNotFolder` 说。
  */
 function landingExists(
   parentId: string | null,
   afterId: string | null,
   work: WorkText,
 ): boolean {
-  if (parentId !== null && work.timePoint(parentId) === undefined) return false;
+  if (parentId !== null && work.timePoint(parentId)?.kind !== "folder") return false;
   if (afterId === null) return true;
   const after = work.timePoint(afterId);
   return after !== undefined && after.parentId === parentId;
+}
+
+/**
+ * 上级在、却是一个时间点：落不下去的那一句，说法同后端 `TimeLandings._why_broken`。别的落不下去（上级不在、前一个不在那一层）
+ * 照旧不说话（`undefined`），卡上还是「目标已经找不到」那一档。
+ */
+function parentNotFolder(parentId: string | null, work: WorkText): string | undefined {
+  if (parentId === null) return undefined;
+  const parent = work.timePoint(parentId);
+  return parent !== undefined && parent.kind !== "folder" ? `放进的「${parent.title}」是时间点，不是分组` : undefined;
 }
 
 /**
@@ -2197,6 +2220,8 @@ function structuralMissing(
   target: Record<string, unknown>,
   payload: Record<string, unknown>,
   work: WorkText,
+  /** 落不下去的那一句人话；只有说得出具体原因的那几种给（`ChangeVerdict` 的 `missing.why`）。 */
+  why?: string,
 ): ChangeVerdict {
   // 和下面 `structuralVerdict` 同一道门：`mergeChange` 对表里没有的 kind 已经是
   // `skip`，所以 `family === null` 走到的是同一支，不多一种行为，只是把「哪一族」
@@ -2207,6 +2232,7 @@ function structuralMissing(
   return {
     outcome: "missing",
     detail: { of: "structural", after: facesOf({}, outcome.merged, work, family).after },
+    ...(why === undefined ? {} : { why }),
   };
 }
 
@@ -2300,7 +2326,7 @@ function assessTimePointMove(
 
   const now = work.timePoint(id);
   if (!exists(base) || now === undefined || !landingExists(parentId, afterId, work)) {
-    return structuralMissing("time.point.move", target, payload, work);
+    return structuralMissing("time.point.move", target, payload, work, parentNotFolder(parentId, work));
   }
 
   // 漂移是**逐字段比 `base` 与现值**，一个字段一句。删掉任意一句，那半边就不咬了。
@@ -2448,7 +2474,7 @@ function assessTimePointAdd(
   }
 
   if (!landingExists(parentId, afterId, work)) {
-    return structuralMissing("time.point.add", target, payload, work);
+    return structuralMissing("time.point.add", target, payload, work, parentNotFolder(parentId, work));
   }
 
   // 空串按「没铸」算，和缺键走同一支：一个空 id 建不出时刻，但它同样不该把这一条

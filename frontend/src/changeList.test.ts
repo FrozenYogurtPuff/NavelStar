@@ -1193,11 +1193,12 @@ function timeline(points: TimePointNow[]): WorkText["timePoint"] {
 }
 
 function point(one: Partial<TimePointNow> & { id: string; title: string }): TimePointNow {
-  return { description: "", parentId: null, afterId: null, ...one };
+  return { kind: "point", description: "", parentId: null, afterId: null, ...one };
 }
 
 const POINTS = [
-  point({ id: "p1", title: "第一章" }),
+  // t3 挂在它底下：它是分组（只有分组能挂下级）。
+  point({ id: "p1", title: "第一章", kind: "folder" }),
   point({ id: "t1", title: "那一夜" }),
   point({ id: "t2", title: "第二天", afterId: "t1" }),
   point({ id: "t3", title: "第三刻", parentId: "p1", description: "他们分开了。" }),
@@ -2861,9 +2862,9 @@ function cardAddWork(overrides: Partial<WorkText> = {}): WorkText {
   return work({
     timePoint: (id) =>
       id === "t1"
-        ? { id: "t1", title: "入司夜", description: "", parentId: null, afterId: null }
+        ? { id: "t1", kind: "point", title: "入司夜", description: "", parentId: null, afterId: null }
         : id === "t4"
-          ? { id: "t4", title: "南市火后", description: "", parentId: null, afterId: "t1" }
+          ? { id: "t4", kind: "point", title: "南市火后", description: "", parentId: null, afterId: "t1" }
           : undefined,
     ...overrides,
   });
@@ -3074,7 +3075,7 @@ function fieldValuesWork(
       id === "k1" ? { id, title: "沈砚", type: "人物" } : id === "k2" ? { id, title: "程录事", type: "势力" } : undefined,
     relation: (id) =>
       id === "rel1" ? { id, aId: "k1", bId: "k2", type: "人物关系", value: "怀疑", directed: true, description: "" } : undefined,
-    timePoint: (id) => (id === "t1" ? { id, title: "入司夜", description: "", parentId: null, afterId: null } : undefined),
+    timePoint: (id) => (id === "t1" ? { id, kind: "point", title: "入司夜", description: "", parentId: null, afterId: null } : undefined),
     cardCategories: FIELD_CATEGORIES,
     cardFieldValuesAt: (kind, id, at) =>
       types[`${kind}:${id}`] === undefined ? undefined : table[`${kind}:${id}@${at ?? ""}`] ?? {},
@@ -6480,5 +6481,30 @@ describe("已采纳的卡照它自己记下的前后画（挪节点新形状 / �
         after: { timePointId: { label: "时间", value: "第二天" } },
       },
     });
+  });
+});
+
+describe("时间点的落点要放进分组（单子 fe-deferred-batch 第 4 条）", () => {
+  /*
+    只有分组能挂下级（后端 `timeline._validate_parent`）。~~`landingExists` 只问上级在不在~~：老清单里 `parent_id` 指到时间点的
+    `time.point.add` 判成能应用，作者一点就 422。后端从 fe-tp-chain 起提议那一刻就拒，新的造不出来；这里守的是清单里已经有的那几行。
+  */
+  it("新增放进一个时间点底下：落点没了，说「放进的「那一夜」是时间点，不是分组」", () => {
+    const verdict = assess(addItem({ target: { parent_id: "t1", after_id: null } }), timeWork());
+    expect(verdict.outcome).toBe("missing");
+    expect(verdict.outcome === "missing" ? verdict.why : null).toBe("放进的「那一夜」是时间点，不是分组");
+  });
+
+  it("挪进一个时间点底下：同上", () => {
+    const verdict = assess(moveItem({ payload: { parent_id: "t2", after_id: null } }), timeWork());
+    expect(verdict.outcome).toBe("missing");
+    expect(verdict.outcome === "missing" ? verdict.why : null).toBe("放进的「第二天」是时间点，不是分组");
+  });
+
+  it("放进分组照常能应用；上级不在的照旧只说找不到、不带这一句", () => {
+    expect(assess(addItem(), timeWork()).outcome).toBe("ready");
+    const gone = assess(addItem({ target: { parent_id: "nope", after_id: null } }), timeWork());
+    expect(gone.outcome).toBe("missing");
+    expect(gone.outcome === "missing" ? gone.why : "（不是 missing）").toBeUndefined();
   });
 });
