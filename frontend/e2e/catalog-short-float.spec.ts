@@ -61,6 +61,8 @@ type Reach = {
   lastChipRoom: number;
   /** 卡片清单那一格露出来多高。 */
   listShown: number;
+  /** 清单里的东西全摊开有多高（行少的挑选框框跟着缩，露出来的就是这么高）。 */
+  listContent: number;
   /** 清单里一行多高（第一行）。 */
   rowHeight: number;
   /** 清单滚到底之后最后一行的下沿离清单可见下沿还差多少（≥ 0 才看得见）。 */
@@ -152,6 +154,7 @@ async function reach(root: Locator, chips: string | null): Promise<Reach> {
       return {
         lastChipRoom,
         listShown: Math.max(0, shownBottom - shownTop),
+        listContent: listBox.scrollHeight,
         rowHeight: rows[0]?.getBoundingClientRect().height ?? 0,
         lastRowRoom: last === undefined ? -1 : shownBottom - last.getBoundingClientRect().bottom,
         lastRow: last?.dataset.rowId ?? "",
@@ -188,8 +191,28 @@ test("缺省大小的浮窗里打开目录：筛选最后一排小签完整（�
   await shotAround(page, win, `${process.env.SHOT_TAG ?? "after"}-default-float-scrolled.png`);
 });
 
-test("上下文「＋ 添加时间点」挑选框照旧：清单露出不止一行、滚得到最后一行", async ({ page }) => {
+/** 上下文那张卡上「＋ 添加…」的全部九把（`VariantAWrite` 里的 `AddButton`），都是 `PickerHost` → `TreePicker` → `TreeList`，不传 `minListHeight`。 */
+const CONTEXT_PICKERS = [
+  "＋ 添加计划节点",
+  "＋ 添加大纲",
+  "＋ 添加故事线",
+  "＋ 添加时间点",
+  "＋ 添加正文",
+  "＋ 添加节拍",
+  "＋ 添加设定",
+  "＋ 添加参考资料",
+  "＋ 添加笔记",
+];
+
+test("上下文「＋ 添加…」九把挑选框照旧：清单露出不止三行、滚得到最后一行、最后一张卡点得到", async ({ page }) => {
   await openWrite(page);
+  // 样例书里没有笔记，「＋ 添加笔记」那一把只有一句「没有符合的条目。」，没有行可量：先在浮窗目录里新建一张，再把窗口收起来，不挡右边。
+  const win = await newWindow(page);
+  const floatSidebar = win.locator("[data-float-sidebar]");
+  await floatSidebar.getByRole("button", { name: "新建", exact: true }).click();
+  await floatSidebar.getByRole("menu", { name: "新建", exact: true }).getByRole("menuitem", { name: "新建笔记" }).click();
+  await expect(win.locator('[data-float-body] [data-card^="note:"] textarea')).toBeFocused();
+  await win.getByRole("button", { name: "最小化", exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   const card = page.getByRole("region", { name: "上下文" });
   if (!(await card.isVisible())) {
@@ -199,12 +222,22 @@ test("上下文「＋ 添加时间点」挑选框照旧：清单露出不止一�
   }
   const toggle = card.getByRole("button", { name: /^上下文/ });
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-  await card.getByRole("button", { name: "＋ 添加时间点", exact: true }).click();
-  const picker = page.getByRole("dialog", { name: "添加时间点或时间段" });
-  await expect(picker).toBeVisible();
-  const measured = await reach(picker, null);
-  expect(measured.listShown).toBeGreaterThanOrEqual(measured.rowHeight * 3);
-  expect(measured.lastRowRoom, `最后一行 ${measured.lastRow} 滚不到`).toBeGreaterThanOrEqual(0);
-  expect(measured.lastCardHit, `最后一张卡 ${measured.lastCard} 被别的东西压住`).toBe(true);
-  await picker.screenshot({ path: resolve(SHOTS, "context-picker-time.png"), animations: "disabled" });
+  // 卡上的「＋ 添加…」正好是这九把：多一把少一把都要有人来补这张单子。
+  await expect(card.getByRole("button", { name: /^＋ 添加/ })).toHaveText(CONTEXT_PICKERS);
+  for (const [index, name] of CONTEXT_PICKERS.entries()) {
+    await card.getByRole("button", { name, exact: true }).click();
+    const picker = page.getByRole("dialog");
+    await expect(picker).toHaveCount(1);
+    const measured = await reach(picker, null);
+    expect(measured.rowHeight, name).toBeGreaterThan(0);
+    // 至少三行；样例书里不到三行的（故事线只有两条）框跟着缩，那就得整份都露出来。
+    expect(measured.listShown, `${name}：清单只露出 ${measured.listShown.toFixed(1)}px`).toBeGreaterThanOrEqual(
+      Math.min(measured.rowHeight * 3, measured.listContent),
+    );
+    expect(measured.lastRowRoom, `${name}：最后一行 ${measured.lastRow} 滚不到`).toBeGreaterThanOrEqual(0);
+    expect(measured.lastCardHit, `${name}：最后一张卡 ${measured.lastCard} 被别的东西压住`).toBe(true);
+    await picker.screenshot({ path: resolve(SHOTS, `context-picker-${index + 1}-${name.replace("＋ ", "")}.png`), animations: "disabled" });
+    await picker.getByRole("button", { name: "Esc", exact: true }).click();
+    await expect(picker).toHaveCount(0);
+  }
 });
