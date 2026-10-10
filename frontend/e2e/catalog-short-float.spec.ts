@@ -1,0 +1,176 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
+
+/**
+ * 矮浮窗里的目录（C3 浮窗那一单量到的：作者 10-10「浮窗现在最后一行显示不全」，CONTROL 定修）。
+ *
+ * 缺省大小的浮窗（新建出来那么大，卡片区只有 90px 高）里打开目录：目录那一列（搜索框 + 类型筛选三排小签 + 卡片清单）装不下，从前外面
+ * 那一层不滚——筛选最后一排小签被下沿裁掉一半，卡片清单高度是 0，一张卡都点不到。
+ *
+ * 量的是会坏的那几样（memory「量会坏的那个元素」）：筛选**最后一个小签**的下沿、卡片清单那一格**露出来的高度**、清单里**最后一行**——
+ * 不是量目录外框。上下文「＋ 添加」那几个挑选框用的是同一个清单（`TreeList`），同样几样量一遍，照旧。截图 `.tmp/catalog-short-float/`。
+ */
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/catalog-short-float");
+
+let world: World;
+
+test.beforeAll(async () => {
+  world = await startSampleWorld();
+  await mkdir(SHOTS, { recursive: true });
+});
+
+test.afterAll(async () => {
+  await disposeAllWorlds();
+});
+
+async function openWrite(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(world.baseURL);
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+}
+
+/** 新建一个缺省大小的浮窗（空白标签页上目录是开着的）。 */
+async function newWindow(page: Page): Promise<Locator> {
+  const before = await page.locator("[data-float-window]").count();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
+  await expect(page.locator("[data-float-window]")).toHaveCount(before + 1);
+  return page.locator("[data-float-window]").last();
+}
+
+type Reach = {
+  /** 最后一个小签下沿离它能被看见的那一格下沿还差多少（≥ 0 才完整）；滚到看得见它之后量。 */
+  lastChipRoom: number;
+  /** 卡片清单那一格露出来多高。 */
+  listShown: number;
+  /** 清单里一行多高（第一行）。 */
+  rowHeight: number;
+  /** 清单滚到底之后最后一行的下沿离清单可见下沿还差多少（≥ 0 才看得见）。 */
+  lastRowRoom: number;
+  /** 最后一行是哪一行。 */
+  lastRow: string;
+  /** 滚到底之后最后一张卡（不是组头）那一行的下沿离清单可见下沿还差多少。 */
+  lastCardRoom: number;
+  lastCard: string;
+  /** 小签下沿那一排点上最上面是谁（看不全时说得出是被谁压住的）。 */
+  chipHit: string;
+};
+
+/**
+ * 在 `root` 里量：`chips` 是筛选那一格（可能没有）。清单滚动格从第一行往上找最近的 `overflow-y: auto` 那一层（改前改后都认得，不靠多加的
+ * 记号）。先把小签那一格卷进它最近的能滚的那一层（目录整列滚的话就是它），量它的下沿；再把整列和清单都滚到底，量最后一行。
+ */
+async function reach(root: Locator, chips: string | null): Promise<Reach> {
+  return root.evaluate(
+    (node, chipsSelector) => {
+      const scrollerOf = (element: Element): HTMLElement | null => {
+        for (let at = element.parentElement; at !== null; at = at.parentElement) {
+          const style = getComputedStyle(at);
+          if ((style.overflowY === "auto" || style.overflowY === "scroll") && at.scrollHeight > at.clientHeight) return at;
+          if (style.overflowY === "hidden" || style.overflowY === "clip") return at;
+        }
+        return null;
+      };
+      const visibleBottom = (element: Element): number => {
+        let bottom = Infinity;
+        for (let at = element.parentElement; at !== null; at = at.parentElement) {
+          const style = getComputedStyle(at);
+          if (style.overflowY !== "visible") bottom = Math.min(bottom, at.getBoundingClientRect().bottom);
+        }
+        return bottom;
+      };
+      let lastChipRoom = Infinity;
+      let chipHit = "";
+      if (chipsSelector !== null) {
+        const chip = node.querySelector(chipsSelector)?.lastElementChild;
+        if (chip === null || chip === undefined) throw new Error("没有筛选小签");
+        const scroller = scrollerOf(chip);
+        if (scroller !== null && getComputedStyle(scroller).overflowY !== "hidden") {
+          scroller.scrollTop += chip.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom + 1;
+        }
+        // 看得见 = 小签下沿往里 1px 那一排点上，最上面那一层就是它自己（溢出去的那一截会被下面那一行——透明度滑条那一行——压住，
+        // 外面没有哪一层裁它，光比框的下沿量不出来）。看不全就记成差了多少（负数）。
+        const rect = chip.getBoundingClientRect();
+        // 左右各往里 8px：小签是圆角，角上那一点浏览器不算它的（点到的是外面那一格），量不出被压没压。
+        const hits = [rect.left + 8, (rect.left + rect.right) / 2, rect.right - 8].map((x) => document.elementFromPoint(x, rect.bottom - 1));
+        const covered = hits.some((hit) => hit === null || !chip.contains(hit));
+        chipHit = hits.map((hit) => (hit === null ? "null" : `${hit.tagName}.${String(hit.className).slice(0, 40)}「${(hit.textContent ?? "").slice(0, 8)}」`)).join(" | ");
+        lastChipRoom = covered ? -Math.max(1, rect.bottom - visibleBottom(chip)) : visibleBottom(chip) - rect.bottom;
+      }
+      const firstRow = node.querySelector<HTMLElement>("[data-row-id]");
+      if (firstRow === null) throw new Error("清单里一行都没有");
+      let listBox: HTMLElement | null = firstRow.parentElement;
+      while (listBox !== null && getComputedStyle(listBox).overflowY !== "auto") listBox = listBox.parentElement;
+      if (listBox === null) throw new Error("没有清单滚动格");
+      const rows = [...listBox.querySelectorAll<HTMLElement>("[data-row-id]")];
+      const outer = scrollerOf(listBox);
+      if (outer !== null) outer.scrollTop = outer.scrollHeight;
+      listBox.scrollTop = listBox.scrollHeight;
+      const last = rows[rows.length - 1];
+      const cards = rows.filter((row) => !(row.dataset.rowId ?? "").startsWith("group:"));
+      const lastCard = cards[cards.length - 1];
+      const listRect = listBox.getBoundingClientRect();
+      const shownBottom = Math.min(listRect.bottom, visibleBottom(listBox));
+      const shownTop = listRect.top;
+      return {
+        lastChipRoom,
+        listShown: Math.max(0, shownBottom - shownTop),
+        rowHeight: rows[0]?.getBoundingClientRect().height ?? 0,
+        lastRowRoom: last === undefined ? -1 : shownBottom - last.getBoundingClientRect().bottom,
+        lastRow: last?.dataset.rowId ?? "",
+        lastCardRoom: lastCard === undefined ? -1 : shownBottom - lastCard.getBoundingClientRect().bottom,
+        lastCard: lastCard?.dataset.rowId ?? "",
+        chipHit,
+      };
+    },
+    chips,
+  );
+}
+
+test("缺省大小的浮窗里打开目录：筛选最后一排小签完整（滚得到）、卡片清单至少露出一行、滚得到最后一张卡", async ({ page }) => {
+  await openWrite(page);
+  const win = await newWindow(page);
+  const sidebar = win.locator("[data-float-sidebar]");
+  await expect(sidebar).toBeVisible();
+  // 摊开「参考资料」那一组：最后一张卡是它的第二张（再下面是「写作守则」那个空组头，样例书里没有守则）。
+  const materials = sidebar.locator('[data-row-id="group:material"]');
+  await materials.scrollIntoViewIfNeeded();
+  await materials.click();
+  await win.screenshot({ path: resolve(SHOTS, `${process.env.SHOT_TAG ?? "after"}-default-float.png`), animations: "disabled" });
+  const measured = await reach(sidebar, "[data-float-filter]");
+  expect(measured.lastChipRoom, `最后一个小签被裁 ${(-measured.lastChipRoom).toFixed(1)}px，压在上面的是 ${measured.chipHit}`).toBeGreaterThanOrEqual(0);
+  expect(measured.rowHeight).toBeGreaterThan(0);
+  expect(measured.listShown, `清单只露出 ${measured.listShown.toFixed(1)}px，一行 ${measured.rowHeight.toFixed(1)}px`).toBeGreaterThanOrEqual(
+    measured.rowHeight,
+  );
+  expect(measured.lastRowRoom, `最后一行 ${measured.lastRow} 滚不到`).toBeGreaterThanOrEqual(0);
+  expect(measured.lastCard).toMatch(/^material:/);
+  expect(measured.lastCardRoom, `最后一张卡 ${measured.lastCard} 滚不到`).toBeGreaterThanOrEqual(0);
+  await win.screenshot({ path: resolve(SHOTS, `${process.env.SHOT_TAG ?? "after"}-default-float-scrolled.png`), animations: "disabled" });
+});
+
+test("上下文「＋ 添加时间点」挑选框照旧：清单露出不止一行、滚得到最后一行", async ({ page }) => {
+  await openWrite(page);
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  const card = page.getByRole("region", { name: "上下文" });
+  if (!(await card.isVisible())) {
+    const current = sidebar.locator('[data-collab-scroll="index"] button[aria-current="true"]');
+    if ((await current.count()) > 0) await current.first().click();
+    else await sidebar.getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
+  }
+  const toggle = card.getByRole("button", { name: /^上下文/ });
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await card.getByRole("button", { name: "＋ 添加时间点", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "添加时间点或时间段" });
+  await expect(picker).toBeVisible();
+  const measured = await reach(picker, null);
+  expect(measured.listShown).toBeGreaterThanOrEqual(measured.rowHeight * 3);
+  expect(measured.lastRowRoom, `最后一行 ${measured.lastRow} 滚不到`).toBeGreaterThanOrEqual(0);
+  await picker.screenshot({ path: resolve(SHOTS, "context-picker-time.png"), animations: "disabled" });
+});
