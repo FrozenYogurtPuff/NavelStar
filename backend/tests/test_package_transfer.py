@@ -156,6 +156,26 @@ def test_http_import_round_trip_drives_untyped_json_route(tmp_path: Path) -> Non
     assert client.get("/work").status_code == 200
 
 
+def test_import_installs_the_work_database_already_in_wal_mode(tmp_path: Path) -> None:
+    """同还原（`test_history.py` 的 `test_restore_swaps_in_a_database_already_in_wal_mode`）：导出包里的 work.sqlite3 是
+    `VACUUM INTO` 出来的（回滚日志模式），导入原样换上去，导入之后同时到的那几个读会抢着把它切成 WAL、输的那个 500。
+    换上去之前就切好。变异：导入里不调 `make_wal` → 红在最后一句。"""
+    from backend.package_transfer import import_package
+
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    payload = _export_bytes(source)
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        exported = archive.read("work.sqlite3")[:20]
+    # 前提：包里那一份是回滚日志模式（文件头第 18、19 字节 1 = 回滚日志，2 = WAL）。
+    assert (exported[18], exported[19]) == (1, 1)
+    import_package(target, payload)
+    header = (target / "work.sqlite3").read_bytes()[:20]
+    assert (header[18], header[19]) == (2, 2)
+
+
 def _history_ids(package: Path) -> set[str]:
     return {row["id"] for row in list_versions(package)}
 

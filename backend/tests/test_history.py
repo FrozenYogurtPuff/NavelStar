@@ -251,6 +251,32 @@ def test_vacuum_snapshot_includes_uncheckpointed_wal_and_restore(tmp_path: Path)
         assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "WAL 内容"
 
 
+def _journal_mode_bytes(db: Path) -> tuple[int, int]:
+    """SQLite 文件头第 18、19 字节：1 = 回滚日志，2 = WAL（不开连接读，开了就会被切）。"""
+    header = db.read_bytes()[:20]
+    return header[18], header[19]
+
+
+def test_restore_swaps_in_a_database_already_in_wal_mode(tmp_path: Path) -> None:
+    """满负载 e2e 偶发红（`restore-confirmed-state.spec:181`）：还原后紧跟着的 `GET /work` 500，`database is locked`。
+
+    快照是 `VACUUM INTO` 出来的（回滚日志模式）。原样换上去，第一批同时到的请求各自在 `_open_connection` 里把它切成 WAL，
+    切要排他锁，输的那个 SQLite 当场回锁住（避免死锁，不走忙等）。换上去之前就切好：还原一落定、谁都还没开它，文件头就是 WAL。
+    变异：还原里不调 `make_wal` → 红在最后一句。
+    """
+    path = package(tmp_path)
+    version = create_version(path, label="检查点")
+    snapshot = path / "history" / f"{version['id']}.sqlite3"
+    # 前提：快照本身是回滚日志模式——不是的话，换不换都是 WAL，这一条分不出修没修。
+    assert _journal_mode_bytes(snapshot) == (1, 1)
+    restore_version(path, version["id"])
+    assert _journal_mode_bytes(path / "work.sqlite3") == (2, 2)
+    # 内容照旧是快照那一份，临时文件和它的附属文件都没留下。
+    with closed_after(connect(path)) as conn:
+        assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "初稿"
+    assert sorted(child.name for child in path.iterdir() if child.name.startswith(".work.sqlite3")) == []
+
+
 def test_restore_returns_all_five_content_categories_to_snapshot(tmp_path: Path) -> None:
     path = tmp_path / "all-content.navelstar"
     create_package(
