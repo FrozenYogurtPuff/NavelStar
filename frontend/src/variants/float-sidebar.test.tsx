@@ -597,12 +597,16 @@ describe("在主界面打开 ↗", () => {
     expect(shownCard(frame)).toBe("concept:k5");
   });
 
-  it("卡上说一句「想改去完整页面」；空白标签页和占位上没有这颗按钮", () => {
+  it("那颗按钮写着「跳转 ↗」（作者 10-10），读屏名字、悬停提示照旧是「在主界面打开」；卡上没有说明那一句；空白标签页上没有这颗按钮", () => {
     mount();
     const frame = newWindow();
     expect(within(frame).queryByRole("button", { name: "在主界面打开" })).toBeNull();
     openHere(frame, { kind: "concept", id: "k1" });
-    expect(frame.querySelector("[data-card-readonly-note]")!.textContent).toContain("想改，点右上角 ↗ 去完整页面");
+    const reveal = within(frame).getByRole("button", { name: "在主界面打开" });
+    expect(reveal.textContent).toBe("跳转↗");
+    expect(reveal.getAttribute("title")).toBe("在主界面打开（去完整页面改）");
+    expect(frame.querySelector("[data-card-readonly-note]")).toBeNull();
+    expect(frame.textContent).not.toMatch(/点右上角|去完整页面改，|能在这里直接改|浮窗里只看/);
   });
 });
 

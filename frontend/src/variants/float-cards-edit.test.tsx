@@ -224,17 +224,20 @@ describe("只有最核心的那一格正文能改（设计 §12）：标题、�
       const frame = openCard(SAMPLE[kind]);
       const card = cardOf(frame);
       const controls = [...card.querySelectorAll<HTMLElement>(EDITABLE)];
+      // 卡上没有「去完整页面」那几句说明（作者 10-10：删掉），三种说法一句都不剩。
+      expect(card.querySelector("[data-card-readonly-note]")).toBeNull();
+      expect(card.textContent).not.toMatch(/点右上角|去完整页面|能在这里直接改|浮窗里只看/);
+      // 右上角那颗写「跳转 ↗」；笔记主界面没有它的页面，没有这颗。
+      const reveal = within(frame).queryByRole("button", { name: "在主界面打开" });
+      if (kind === "note") expect(reveal).toBeNull();
+      else expect(reveal?.textContent).toBe("跳转↗");
       if (field === undefined) {
         expect(controls).toEqual([]);
-        expect(card.querySelector("[data-card-readonly-note]")!.textContent).toBe("浮窗里只看。想改，点右上角 ↗ 去完整页面。");
         return;
       }
       expect(controls).toHaveLength(1);
       expect(controls[0].closest("[data-field]")?.getAttribute("data-field")).toBe(field);
       expect(card.querySelector("[data-card-lock]")).toBeNull();
-      // 笔记（N2）主界面没有它的页面：那句「去完整页面」整句不出；别的几类说的是「只改这一格」。
-      if (kind === "note") expect(card.querySelector("[data-card-readonly-note]")).toBeNull();
-      else expect(card.querySelector("[data-card-readonly-note]")!.textContent).not.toContain("浮窗里只看");
     });
   }
 });

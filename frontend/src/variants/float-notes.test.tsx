@@ -139,7 +139,7 @@ describe("新建笔记：目录那一组最上面多一行、在当前标签页�
     expect(rowLabel(frame, { kind: "note", id })).toBe("选择 程录事知道多少");
   });
 
-  it("浮窗里的笔记卡：整张就是正文——不另印抬头、没有 ↗、没有「去完整页面改」那一句、没有链接那两段；参考资料卡照旧都有", () => {
+  it("浮窗里的笔记卡：整张就是正文——不另印抬头、没有 ↗、没有链接那两段；参考资料卡照旧有 ↗ 和链接", () => {
     mount();
     const frame = newWindow();
     openFromIndex(frame, { kind: "note", id: "nt1" });
@@ -156,7 +156,8 @@ describe("新建笔记：目录那一组最上面多一行、在当前标签页�
     fireEvent.click(ensureSidebar(frame).querySelector<HTMLElement>('[data-row-id="group:material"]')!);
     fireEvent.click(ensureSidebar(frame).querySelector<HTMLElement>('button[data-row-id="material:m1"]')!);
     expect(within(frame).getByRole("button", { name: "在主界面打开" })).toBeInTheDocument();
-    expect(frame.querySelector("[data-card-readonly-note]")!.textContent).toContain("点右上角 ↗");
+    // 参考资料卡也不再印「点右上角 ↗」那一句（作者 10-10）：右上角那颗自己写着「跳转 ↗」。
+    expect(frame.querySelector("[data-card-readonly-note]")).toBeNull();
     expect(frame.querySelector("[data-card-links]")).not.toBeNull();
   });
 });

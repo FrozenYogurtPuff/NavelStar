@@ -251,7 +251,11 @@ export function FloatPanel({
             onClick={() => onReveal(resolved.ref)}
             className="flex h-[22px] shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] text-[#8d8277] hover:bg-[#efe8df] hover:text-[#9a5a00]"
           >
-            {wide && <span aria-hidden="true">在主界面打开</span>}
+            {/*
+              作者 10-10：「将右上角 ↗ 直接改为『跳转 ↗』」。~~宽窗口才多印「在主界面打开」几个字~~：两个字窄窗口也放得下，一律印。读屏名字、
+              悬停提示照旧是「在主界面打开」。
+            */}
+            <span aria-hidden="true">跳转</span>
             <Glyph name="arrow" className="text-[12px]" />
           </button>
         )}
@@ -285,7 +289,12 @@ export function FloatPanel({
             opacity: "var(--float-text, 1)",
             clipPath: sidebarOpen && !wide ? `inset(0 0 0 ${FLOAT_SIDEBAR_OVERLAY_WIDTH})` : undefined,
           }}
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+          /*
+            `scroll-pt-2 scroll-pb-4`（作者 10-10：「浮窗现在最后一行显示不全」）：在卡上那一格正文（章纲、卷纲、节点正文、笔记……、章正文）
+            末尾接着打字，浏览器把光标那一行卷进来时只卷到「刚好看见」——那一行贴着这一格的下沿，框自己的下内边距和边线都在外面，看着
+            是一行没显示全。滚动内边距跟卡片自己的上下内边距（`pt-2` / `pb-4`）一样，光标那一行底下留出和滚到底时一样的空白。
+          */
+          className="min-h-0 min-w-0 flex-1 scroll-pt-2 scroll-pb-4 overflow-y-auto overscroll-contain"
         >
           {tab.card === null ? (
             <BlankTab work={source.work} recent={recent} sidebarOpen={sidebarOpen} onOpen={onOpen} />
@@ -467,7 +476,6 @@ export function FloatCard({
   })();
   // 按到镜像的正文上：另一个浮窗在写的那一章换到这里写。主界面那一章、live、冻着的时候不换。
   const claim = chapterId === null || lock?.kind !== "otherFloat" ? undefined : () => claimChapter(chapterId, who);
-  const others = fields.filter((field) => field !== writable && field.value.type !== "title");
 
   return (
     /*
@@ -480,10 +488,6 @@ export function FloatCard({
       aria-label={`${card.typeLabel}：${card.title}`}
       className="px-3 pb-4 pt-2 text-[13px] text-[#38332e]"
     >
-      {/*
-        作者 09-29（设计 §12）：浮窗以只显示为主，想改去完整页面。这一版每一格都只读，一张卡说一句就够（不逐格印）；F3′ 让几类的正文
-        能在卡上改之后，这一句只说正文以外的那几格。
-      */}
       {lock !== null && (
         <p
           role="status"
@@ -493,16 +497,10 @@ export function FloatCard({
           {lockWords(lock)}
         </p>
       )}
-      {/* 主界面没有这一类的页面（笔记）就不说「去完整页面」：没有那一页，整张在这里改。 */}
-      {card.revealable && (
-        <p data-card-readonly-note="" className="mb-1.5 text-[11px] text-[#b7aca1]">
-          {writable === undefined
-            ? "浮窗里只看。想改，点右上角 ↗ 去完整页面。"
-            : others.length > 0
-              ? `这里只改${writable.label}。其余的去完整页面改，点右上角 ↗。`
-              : `${writable.label}能在这里直接改。想看完整页面，点右上角 ↗。`}
-        </p>
-      )}
+      {/*
+        ~~「浮窗里只看。想改，点右上角 ↗ 去完整页面。」那一句（三种说法）~~——作者 10-10：「删除浮窗中『卷纲能在这里直接改。想看完整
+        页面，点右上角 ↗。』等描述文字」。右上角那颗改成了「跳转 ↗」，自己说得清去哪。锁着的那一句（`lockWords`）照旧在上面。
+      */}
       {/*
         没有「名字」那一格的几类（关系卡、章纲、写作守则）拿卡的标题当抬头；有的那一格自己就是抬头。整张就是一段正文的（笔记）不另印：
         标题就是正文第一行，第一行字已经在正文里了。
@@ -631,6 +629,43 @@ function EditableField({
 const LONG_TEXT_LINE = 21;
 
 /**
+ * 光标那一行的下沿，从框的上边线量起（px）。量法：一个同宽、同样式的影子框，只装光标前面那一截字——它的 `scrollHeight` 就是那一截排出来
+ * 多高（含上下内边距），折行和原框一模一样（同一种元素、同一份 class）。量完就拿掉。
+ */
+function caretLineBottom(node: HTMLTextAreaElement): number {
+  const shadow = node.cloneNode(false) as HTMLTextAreaElement;
+  shadow.removeAttribute("aria-label");
+  shadow.setAttribute("aria-hidden", "true");
+  shadow.tabIndex = -1;
+  shadow.value = node.value.slice(0, node.selectionEnd);
+  Object.assign(shadow.style, { position: "absolute", visibility: "hidden", left: "0", top: "0", width: `${node.offsetWidth}px`, height: "0px" });
+  node.parentElement?.appendChild(shadow);
+  const style = getComputedStyle(node);
+  const bottom = parseFloat(style.borderTopWidth) + shadow.scrollHeight - parseFloat(style.paddingBottom);
+  shadow.remove();
+  return bottom;
+}
+
+/**
+ * 光标那一行卷进卡片的滚动格里，底下留着滚动格的下滚动内边距（`scroll-pb-4`，和卡片自己的下内边距一样）。
+ *
+ * 为什么要自己卷（作者 10-10：「浮窗现在最后一行显示不全」）：打出新的一行时，浏览器先把光标卷进**框自己**（框还是旧的高度，多出来的那一行
+ * 在框里往上卷了一行），这时光标在框里看得见，外面那一格就不动；接着 `fit` 把框长高、框里卷回 0，光标那一行落到旧的下沿外面——再没有
+ * 谁去卷它。笔记那一类最明显：一直打下去，滚动格一下都不动，打的字全在下沿外面。所以长高之后、光标在这一格里时，由长高的这一步自己把
+ * 光标那一行卷进来。
+ */
+function keepCaretInView(node: HTMLTextAreaElement) {
+  if (document.activeElement !== node) return;
+  const scroller = node.closest<HTMLElement>("[data-float-card-scroll]");
+  if (scroller === null) return;
+  const view = scroller.getBoundingClientRect();
+  const room = getComputedStyle(scroller);
+  const lineBottom = node.getBoundingClientRect().top + caretLineBottom(node);
+  const limit = view.bottom - (parseFloat(room.scrollPaddingBottom) || 0);
+  if (lineBottom > limit) scroller.scrollTop += Math.ceil(lineBottom - limit);
+}
+
+/**
  * 自动长高的 textarea：受控，值是 session 里那一份，改一个字调一次 `onWrite`（那一格的 session 写入函数）。不留本地副本——
  * 主界面同一条在另一处改了，这里下一拍就是新的；这里改了，主界面那一处下一拍也是新的。
  *
@@ -662,6 +697,7 @@ function LongTextEditor({
     node.style.height = "auto";
     const borders = node.offsetHeight - node.clientHeight;
     node.style.height = `${Math.max(node.scrollHeight, LONG_TEXT_LINE) + Math.max(0, borders)}px`;
+    keepCaretInView(node);
   }, []);
   useLayoutEffect(fit, [fit, value]);
   const onFocusedRef = useRef(onFocused);
