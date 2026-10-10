@@ -1,7 +1,8 @@
 import { manuscriptParagraphRanges } from "./manuscript";
-import { beatsInTextOrder, project } from "./model";
+import { beatsInTextOrder, fieldValuesAt, project } from "./model";
 import type { ContextEntry, ContextSection } from "./contextList";
-import type { Beat, Chapter, Work } from "./types";
+import { fieldSummaryLine, fieldsOfCategory } from "./fieldTemplates";
+import type { Beat, Chapter, Concept, Work } from "./types";
 
 /**
  * 写作简报：开场清单里新加的四块（T5 / P5，作者 09-18 选的「一次给齐」）。
@@ -267,7 +268,8 @@ function beatWords(chapter: Chapter, beat: Beat): number {
  * （`check_draft`）判「此刻尚未登场 / 已经退场」用的是同一条规矩。拿初始那一版当在场
  * 名单，作者把此刻拨到第三卷时，送过去的还会是第一卷那批人——而屏幕上看不出来。
  *
- * ~~称谓（`addressForms`）跟着人物走：谁称呼谁作什么……~~——作者 10-06「彻底删除称谓字段」，卡上没有这一格了，这一块只说谁在场。
+ * ~~称谓（`addressForms`）跟着人物走：谁称呼谁作什么……~~——作者 10-06「彻底删除称谓字段」，卡上没有这一格了，这一块只说谁在场
+ * （C2 起每人那一条底下多一行此刻的字段值，`castFieldLine`；没有字段的书不变）。
  *
  * 和「关联设定与关系」那一段重叠是**有意的**，两段回答的不是同一个问题：那一段是「和
  * 这一段文字相关的卡」（按相关度打分挑，可能挑中不在场的，也可能漏掉在场但不相关的），
@@ -341,11 +343,27 @@ function castSection(work: Work, nowId: string | null): ContextSection {
         /*
           ~~这张卡自己那几条称呼（`addressLines`）~~：称谓 10-06 删了。只剩标题——「他此刻在场」本身就是这一条要说的事（原来没有称呼的
           那张卡本来就是这样）。
+
+          **字段值那一行**（C2，作者 10-10：「此刻在场」按此刻显示字段值）：标题底下一行「阵营：反派；境界：金丹」，见 `castFieldLine`。
         */
-        text: "",
+        text: castFieldLine(work, card, nowId),
       }),
     ),
   };
+}
+
+/**
+ * 「此刻在场」一人一条里的字段值那一行（C2）：**此刻那一刻**的值（`fieldValuesAt`，每个字段各自取最近一次，同卡片、浮窗），拼法同
+ * 上下文清单卡条目那一行（`fieldSummaryLine`）。分类没有字段、或一格都没填，是空串——`renderEntry` 的 `brief` 那一支见空不印，
+ * **没有字段的书送出去的字一个都不变**（`writingBrief.test.ts` 把样例书那一段原样写死了）。
+ *
+ * 和上面「不带描述」那一段不冲突：描述是一整段话，归「关联设定与关系」那一段按版本发；这一行是此刻的状态（阵营、境界），和「谁在台上」
+ * 是一回事，而且跟着这个人那一条走——勾掉这个人，这一行也不出去。
+ */
+function castFieldLine(work: Work, card: Concept, nowId: string | null): string {
+  const fields = fieldsOfCategory(work.cardCategories ?? [], "concept", card.type);
+  if (fields.length === 0) return "";
+  return fieldSummaryLine(fields, fieldValuesAt(work, card, fields, nowId));
 }
 
 // ~~`addressLines`：「他称呼 X 作「Y」」~~——称谓 10-06 删了。

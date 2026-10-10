@@ -236,6 +236,8 @@ export function FloatWindows() {
   const edit: CardEditing = {
     writers: session,
     liveLocked: session.liveLocked,
+    // 设定卡上的字段值（C2）：live 正画着改那几格时，浮窗那一块也画旧的划掉、新的绿（`FloatCard` 的 `TensedView`）。
+    liveLayers: session.liveLayers,
     frozenChapters: session.frozenChapters,
     // 主界面只有创作页在写正文；在故事计划 / 世界观页时没有哪一章「正在正文里写」，浮窗开哪一章都能写（回到创作页那一章就变镜像）。
     mainChapterId: session.surface === "write" ? session.chapterId : null,

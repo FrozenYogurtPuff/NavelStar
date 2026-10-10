@@ -27,12 +27,15 @@ import {
   type ResolvedField,
 } from "../cardTemplates";
 import { useDraftHistory } from "../draftHistory";
+import { fieldsOfCategory } from "../fieldTemplates";
 import { useFloatBackDepth, type FloatTab } from "../floatLayout";
+import { liveFieldsOf, type LiveLayer } from "../liveShadow";
 import { manuscriptParagraphRanges } from "../manuscript";
-import { standingAt, timeTitle, versionAt } from "../model";
+import { fieldValuesAt, standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
 import type { Tensed, Work } from "../types";
 import { Glyph } from "../ui";
+import { CardFieldValues, fieldLiveDiffs } from "./CardFieldValues";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { FLOAT_SIDEBAR_OVERLAY_WIDTH, FloatSidebar, type NoteTreeActions } from "./FloatSidebar";
 import { VersionRail } from "./VersionRail";
@@ -56,7 +59,8 @@ import { VersionRail } from "./VersionRail";
  *   正在写的那一章 → 这里是只读镜像；两个浮窗开同一章 → 最后点进去的那个写、别的变镜像（`claimChapter`）。能写的那一个自己一摞撤销，
  *   ⌘Z / ⇧⌘Z 只在焦点在它里面时接。**选区不报给 session**（协作的「当前选区」只认主界面的正文）。
  *
- * live 正画着 diff（`session.liveLocked`）、这一章冻着（`frozenChapters`）：能改的那一格也变只读，顶上一行说为什么；浮窗里不画 diff。
+ * live 正画着 diff（`session.liveLocked`）、这一章冻着（`frozenChapters`）：能改的那一格也变只读，顶上一行说为什么；浮窗里不画 diff——
+ * **设定 / 关系卡上的字段值那几格例外**（C2，spec：「卡片 / 浮窗 / 列表行上那几格画旧的划掉、新的绿」），画法是共用的 `CardFieldValues`。
  * 这些都要 `edit`（`FloatWindows` 从 session 交进来）；不给 `edit` 就是 F1 那一份纯只读的画法。
  *
  * 点链接 = 在本标签页打开那张卡（`onOpen`），顶上一颗「←」退回上一张。
@@ -73,6 +77,11 @@ export type CardEditing = {
   readonly frozenChapters: Readonly<Record<string, string>>;
   /** 主界面正文正开着哪一章（`session.chapterId`）。 */
   readonly mainChapterId: string | null;
+  /**
+   * live 正画着的那几层（`session.liveLayers`）：设定 / 关系卡上的字段值那几格照它画「旧的划掉、新的绿」（C2）。不给就不画——浮窗别的
+   * 格子本来就不画 diff。
+   */
+  readonly liveLayers?: readonly LiveLayer[];
 };
 
 /**
@@ -525,7 +534,15 @@ export function FloatCard({
                 onFocused={onBodyFocused}
               />
             ) : (
-              <FieldView key={field.key} field={field} work={work} onOpen={onOpen} bare={section.title === field.label} />
+              <FieldView
+                key={field.key}
+                field={field}
+                work={work}
+                onOpen={onOpen}
+                bare={section.title === field.label}
+                owner={card.ref}
+                liveLayers={edit?.liveLayers}
+              />
             ),
           )}
         </section>
@@ -541,12 +558,17 @@ function FieldView({
   work,
   onOpen,
   bare,
+  owner,
+  liveLayers,
 }: {
   field: ResolvedField;
   work: Work;
   onOpen: (card: CardRef, gesture?: OpenGesture) => void;
   /** 这一格的名字和 section 标题一样（「正文」「描述」），就不再印一遍。 */
   bare: boolean;
+  /** 这一格长在哪张卡上（按时刻那一格要拿它找卡的分类和字段值，C2）。 */
+  owner: CardRef;
+  liveLayers: readonly LiveLayer[] | undefined;
 }) {
   const value = field.value;
   if (value.type === "title") {
@@ -564,7 +586,7 @@ function FieldView({
     <div data-field={field.key} className={wide ? "mb-2" : "mb-1 flex items-baseline gap-2"}>
       <div className={`${bare ? "sr-only" : ""} ${wide ? "mb-0.5" : "w-14 shrink-0"} text-[11px] text-[#a0958a]`}>{field.label}</div>
       <div className="min-w-0 flex-1">
-        <FieldValueView value={value} empty={field.empty} work={work} onOpen={onOpen} />
+        <FieldValueView value={value} empty={field.empty} work={work} onOpen={onOpen} owner={owner} liveLayers={liveLayers} />
       </div>
     </div>
   );
@@ -838,11 +860,15 @@ function FieldValueView({
   empty,
   work,
   onOpen,
+  owner,
+  liveLayers,
 }: {
   value: Exclude<FieldValue, { type: "title" }>;
   empty: string | undefined;
   work: Work;
   onOpen: (card: CardRef, gesture?: OpenGesture) => void;
+  owner: CardRef;
+  liveLayers: readonly LiveLayer[] | undefined;
 }): ReactNode {
   switch (value.type) {
     case "text":
@@ -859,7 +885,7 @@ function FieldValueView({
     case "excerpt":
       return value.text === null || value.text.trim() === "" ? <Empty text={empty} /> : <ManuscriptView text={value.text} />;
     case "tensed":
-      return <TensedView work={work} card={value.card} now={value.now} />;
+      return <TensedView work={work} card={value.card} now={value.now} owner={owner} liveLayers={liveLayers} />;
     case "enum":
       return <span>{value.options.find((option) => option.value === value.value)?.label ?? value.value}</span>;
     case "toggle":
@@ -919,11 +945,38 @@ const ManuscriptView = memo(function ManuscriptView({ text }: { text: string }) 
 /**
  * 设定 / 关系卡的描述：一条版本轴 + 那一刻的正文。**从「此刻」起步**（适配器交来的 `now`，跟着正文光标），点版本轴只换这张卡自己看
  * 的那一刻——世界观页那一条（`worldTimeId`）不动（设计 §2.2）。
+ *
+ * 卡的分类有字段时（C2），那一刻的字段值摆在时刻那一行和正文之间：**跟着这张卡自己看的那一刻走**（`viewing`，描述用哪一刻、字段值就用
+ * 哪一刻），每一格各自取那一刻之前最近的一次（`fieldValuesAt`）。画法是卡片 / 列表行共用的 `CardFieldValues`；live 正画着这张卡的哪几格，
+ * 那几格旧的划掉、新的绿。只画现在这个分类里的字段。
  */
-function TensedView({ work, card, now }: { work: Work; card: Tensed; now: string | null }) {
+function TensedView({
+  work,
+  card,
+  now,
+  owner,
+  liveLayers,
+}: {
+  work: Work;
+  card: Tensed;
+  now: string | null;
+  owner: CardRef;
+  liveLayers: readonly LiveLayer[] | undefined;
+}) {
   const [viewing, setViewing] = useState<string | null>(now);
   const { text, asOf } = versionAt(work, card, viewing);
   const standing = standingAt(work, card, viewing);
+  // 字段表在卡的分类上，值在卡上：按 ref 从书里找回那张卡（`card` 这一格的类型只说它随时间变，不带分类）。
+  const fielded =
+    owner.kind === "concept"
+      ? work.concepts.find((one) => one.id === owner.id)
+      : owner.kind === "relation"
+        ? work.relations.find((one) => one.id === owner.id)
+        : undefined;
+  const fields =
+    fielded === undefined || (owner.kind !== "concept" && owner.kind !== "relation")
+      ? []
+      : fieldsOfCategory(work.cardCategories ?? [], owner.kind, fielded.type);
   return (
     <div data-card-tensed="">
       <VersionRail currentWork={work} card={card} viewingId={viewing} nowId={now} onView={setViewing} />
@@ -933,6 +986,15 @@ function TensedView({ work, card, now }: { work: Work; card: Tensed; now: string
         {standing === "not-yet" && <span>· 这一刻还没登场</span>}
         {standing === "ended" && <span>· 这一刻已经退场</span>}
       </div>
+      {fielded !== undefined && fields.length > 0 && (
+        <div data-card-fields-at={viewing ?? ""} className="mt-1.5">
+          <CardFieldValues
+            fields={fields}
+            values={fieldValuesAt(work, fielded, fields, viewing)}
+            live={liveLayers === undefined ? [] : fieldLiveDiffs(liveFieldsOf(liveLayers, owner.id))}
+          />
+        </div>
+      )}
       <div data-card-tensed-text="" className="mt-1 whitespace-pre-wrap break-words leading-relaxed">
         {text === "" ? <Empty text="还没写。" /> : text}
       </div>

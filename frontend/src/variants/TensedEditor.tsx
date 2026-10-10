@@ -1,9 +1,11 @@
 import { type ReactNode } from "react";
-import { project, timeTitle, versionAt } from "../model";
+import { fieldsOfCategory, isEmptyValue } from "../fieldTemplates";
+import { fieldValueAt, fieldValuesAt, project, timeTitle, versionAt } from "../model";
 import { liveFieldsOf, liveValueOf } from "../liveShadow";
 import { useSession, type CardKind } from "../session";
 import { LiveCharDiff, LiveHit } from "./liveShadowUi";
-import type { Concept, Relation, Work } from "../types";
+import type { Concept, FieldDef, FieldValue, Relation, Work } from "../types";
+import { CardFieldValues, FIELD_LIVE_KEY_PREFIX, fieldLiveDiffs, fieldLiveKey } from "./CardFieldValues";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { VersionDiff } from "./VersionDiff";
@@ -121,6 +123,226 @@ function AliasSection({
 // ~~`AddressFormSection`（称谓：「〔说话人▾〕叫〔被称呼人▾〕：〔称呼〕（〔备注〕）」）~~——作者 10-06「彻底删除称谓字段」，
 // 卡上、后端都没有这一格了（spec-card-categories）。
 
+/**
+ * 字段值（C2，作者 10-10）：这张卡的分类有字段时，按作者正看着的那一刻（`viewingId`，同描述那一套）一格一格显示、能改。
+ *
+ * - **每一格各自按那一刻取**（`fieldValueAt`，同描述快照共用 `latestVersionKey`）：同一刻里「阵营」可能是「名册被点」起改的、「境界」是
+ *   这一刻自己改的，所以「沿用谁」是逐格说的，不像描述那样整块说一句。
+ * - **从这一刻起改**：在某一刻改 = 写那一刻自己的一格（`writeCardFieldValues(kind, id, viewingId, …)`）；`viewingId` 为 null 改的是最初那
+ *   一份。前面那几刻、最初那一份都不动。~~沿用的那一格先只读、点一下「更新当前版本」才能改（描述那一套）~~：描述只读是怕作者「只是来
+ *   看看」时一敲键盘就分出一版；字段是下拉、勾选、一格短字，改它本来就是一个明确的动作，再隔一道按钮只是多点一下。改完那一格立刻变成
+ *   「从这一刻起改的」，旁边就是「撤掉这一刻的改动」，改错了一下就回去。
+ * - 这一刻自己写过的那一格能「撤掉这一刻的改动」（`clearCardFieldValues`，同描述的「删除当前版本」）：回到沿用前面的值。
+ * - 沿用的那一格说清沿用哪一刻；点那一刻的名字跳过去（同描述框角上那颗「跳转到当前版本起始位置」——读和改是两件事）。
+ * - **只画现在这个分类里的字段**：换过分类留下来的值（换回来还在）不显示。
+ * - live（`session.liveLocked`）时只读，同描述；正画着的那几格（`fieldLiveDiffs`）**另铺一块**画「旧的划掉、新的绿」，真实那几格照旧是
+ *   作品现在的样子——同描述那一块「提议改成」的理由：合成一块，作者会以为已经改了。
+ */
+function FieldValuesSection({
+  currentWork,
+  kind,
+  id,
+  card,
+  viewingId,
+  onView,
+}: {
+  currentWork: Work;
+  kind: CardKind;
+  id: string;
+  card: Concept | Relation;
+  viewingId: string | null;
+  onView: (timeId: string | null) => void;
+}) {
+  const session = useSession();
+  const locked = session.liveLocked;
+  const fields = fieldsOfCategory(currentWork.cardCategories ?? [], kind, card.type);
+  if (fields.length === 0) return null;
+  const values = fieldValuesAt(currentWork, card, fields, viewingId);
+  const live = fieldLiveDiffs(liveFieldsOf(session.liveLayers, id));
+  const liveShown = fields.filter((field) => live.some((diff) => diff.key === fieldLiveKey(field.id)));
+
+  /** 这一段**全部的写都从这里出去**，闸只要这一道（同别名那一段）。 */
+  const write = (field: FieldDef, value: FieldValue) => {
+    if (locked) return;
+    session.writeCardFieldValues(kind, id, viewingId, { [field.id]: value });
+  };
+
+  return (
+    <div data-card-fields="" className="mt-6">
+      <div className="mb-2 flex items-baseline gap-2">
+        <div className="text-[14px] font-medium text-[#4f4842]">字段</div>
+        <div className="text-[13px] text-[#a0958a]">
+          {viewingId === null ? "最初那一份，早于全部时间点" : `「${timeTitle(currentWork, viewingId)}」这一刻：改哪一格，就从这一刻起改那一格`}
+        </div>
+      </div>
+      {liveShown.length > 0 && (
+        <div
+          data-live-card-fields=""
+          className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-4 py-3"
+        >
+          <div className="mb-1 text-[12px] text-[#a0958a]">提议改这几格</div>
+          <CardFieldValues fields={liveShown} values={values} live={live} />
+        </div>
+      )}
+      <div className="space-y-3 rounded-xl border border-[#e4ddd5] bg-white px-4 py-3">
+        {fields.map((field) => (
+          <FieldValueRow
+            key={field.id}
+            currentWork={currentWork}
+            card={card}
+            field={field}
+            value={values[field.id]}
+            viewingId={viewingId}
+            locked={locked}
+            onWrite={(value) => write(field, value)}
+            onFlush={() => {
+              if (locked) return;
+              session.flushCardWrites();
+            }}
+            onClear={() => {
+              if (locked || viewingId === null) return;
+              session.clearCardFieldValues(kind, id, viewingId, [field.id]);
+            }}
+            onView={onView}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 一格：名字、改它的那个控件、这一格的值是哪一刻写的。 */
+function FieldValueRow({
+  currentWork,
+  card,
+  field,
+  value,
+  viewingId,
+  locked,
+  onWrite,
+  onFlush,
+  onClear,
+  onView,
+}: {
+  currentWork: Work;
+  card: Concept | Relation;
+  field: FieldDef;
+  value: FieldValue;
+  viewingId: string | null;
+  locked: boolean;
+  onWrite: (value: FieldValue) => void;
+  onFlush: () => void;
+  onClear: () => void;
+  onView: (timeId: string | null) => void;
+}) {
+  const from = fieldValueAt(currentWork, card, field.id, viewingId);
+  /** 这一刻自己写的那一格（最初那一份不算「这一刻」：那是 `viewingId === null` 的时候，整块都是它自己的）。 */
+  const own = viewingId !== null && from.written && from.asOf === viewingId;
+  const inputClass =
+    "rounded-lg border border-[#e4ddd5] bg-white px-3 py-1.5 text-[14px] text-[#3b3631] outline-none focus:border-[#c69745] read-only:bg-[#f7f4ef] disabled:bg-[#f7f4ef] disabled:text-[#7b736c]";
+
+  const control = (() => {
+    if (field.type === "text") {
+      return (
+        <input
+          aria-label={field.name}
+          value={typeof value === "string" ? value : ""}
+          readOnly={locked}
+          onChange={(event) => onWrite(event.target.value)}
+          onBlur={onFlush}
+          className={`w-full min-w-0 ${inputClass}`}
+        />
+      );
+    }
+    if (field.type === "single") {
+      return (
+        <select
+          aria-label={field.name}
+          value={typeof value === "string" ? value : ""}
+          // 下拉没有 `readOnly`：锁着就整个灰掉（同别处 live 时的下拉）。
+          disabled={locked}
+          onChange={(event) => onWrite(event.target.value === "" ? null : event.target.value)}
+          className={`max-w-full ${inputClass}`}
+        >
+          <option value="">未填</option>
+          {field.options.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    const chosen = Array.isArray(value) ? value : [];
+    return (
+      <div role="group" aria-label={field.name} className="flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
+        {field.options.length === 0 && <span className="text-[13px] text-[#b0a498]">这一格还没有选项</span>}
+        {field.options.map((option) => (
+          <label key={option.id} className="flex items-center gap-1.5 text-[14px] text-[#3b3631]">
+            <input
+              type="checkbox"
+              checked={chosen.includes(option.id)}
+              disabled={locked}
+              onChange={() =>
+                // 按选项表的先后交出去（同后端；session 也会再排一次）。
+                onWrite(
+                  field.options
+                    .map((one) => one.id)
+                    .filter((one) => (one === option.id ? !chosen.includes(one) : chosen.includes(one))),
+                )
+              }
+              className="accent-[#c69745]"
+            />
+            {option.label}
+          </label>
+        ))}
+      </div>
+    );
+  })();
+
+  return (
+    <div data-card-field={field.id} className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-x-3">
+      <div className="truncate pt-1.5 text-[13px] text-[#8a7f75]" title={field.name}>
+        {field.name}
+      </div>
+      <div className="min-w-0">
+        {control}
+        {viewingId !== null && (own || from.written) && (
+          <div data-card-field-from={own ? "own" : (from.asOf ?? "")} className="mt-1 flex flex-wrap items-center gap-x-3 text-[12px] text-[#a0958a]">
+            {own ? (
+              <>
+                {/* 同描述「更新 · 删除当前版本」那一行的样子：先一句这一格是什么，再一颗能做的事。 */}
+                <span>{isEmptyValue(from.value) ? "从这一刻起清空" : "从这一刻起改的"}</span>
+                <button
+                  type="button"
+                  onClick={onClear}
+                  className="font-medium text-[#a66060] hover:underline"
+                >
+                  撤掉这一刻的改动
+                </button>
+              </>
+            ) : from.asOf === null ? (
+              <span>沿用最初</span>
+            ) : (
+              <span>
+                沿用
+                <button
+                  type="button"
+                  aria-label={`跳到「${timeTitle(currentWork, from.asOf)}」`}
+                  onClick={() => onView(from.asOf)}
+                  className="text-[#8b5716] hover:underline"
+                >
+                  「{timeTitle(currentWork, from.asOf)}」
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function TensedEditor({
   currentWork,
   kind,
@@ -166,9 +388,12 @@ export function TensedEditor({
   const liveText = liveValueOf(session.liveLayers, id);
   /*
     分类（`cardType`）、关系的值（`value`）不画在这一行：它们画在**平时显示它们的地方**（分类那一格底下、关系那条线的箭头上），这一行只说登场 /
-    退场（作者 10-06，order-fe-card-categories「列表只画它显示的字段」那一条的同一个道理）。
+    退场（作者 10-06，order-fe-card-categories「列表只画它显示的字段」那一条的同一个道理）。字段值那几格（`field:` 开头，C2）同理，画在
+    下面字段那一块里（`FieldValuesSection`）。
   */
-  const liveFields = liveFieldsOf(session.liveLayers, id).filter((one) => one.key !== "cardType" && one.key !== "value");
+  const liveFields = liveFieldsOf(session.liveLayers, id).filter(
+    (one) => one.key !== "cardType" && one.key !== "value" && !one.key.startsWith(FIELD_LIVE_KEY_PREFIX),
+  );
 
   const inForce = versionAt(currentWork, card, viewingId);
   const own = viewingId !== null && viewingId in card.snapshots;
@@ -301,6 +526,18 @@ export function TensedEditor({
         </div>
       ) : (
         <>
+          {/*
+            字段值（C2）：别名之后、描述之前。和描述一样按此刻读写，所以关在「此刻成立」这一支里——此刻还没登场 / 已经退场的卡没有此刻的
+            值可说（同描述那一块整个关上）。摆在描述前面：几格短的状态（阵营、境界）先看见，长段描述在后。
+          */}
+          <FieldValuesSection
+            currentWork={currentWork}
+            kind={kind}
+            id={id}
+            card={card}
+            viewingId={viewingId}
+            onView={onView}
+          />
           <div className="relative mt-4">
             {/* Words carried forward from an earlier moment: say where they were
                 written, inside the box that is showing them, and make it the way

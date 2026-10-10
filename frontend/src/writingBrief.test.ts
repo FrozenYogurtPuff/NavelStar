@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { work as sample } from "./fixture";
 import { renderContextList, type ContextList, type ContextSection } from "./contextList";
 import { buildWritingBrief } from "./writingBrief";
-import type { Concept, Work } from "./types";
+import type { Concept, FieldDef, Work } from "./types";
 
 /**
  * 写作简报那四块（T5 / P5）。
@@ -274,6 +274,65 @@ describe("写作简报 · 此刻在场", () => {
     expect(cast.entries[0].included).toBe(true);
     expect(sent(cast)).toContain("【此刻在场的人");
     expect(sent({ ...cast, entries: cast.entries.map((one) => ({ ...one, included: false })) })).toBe("");
+  });
+
+  /*
+    字段值（C2，作者 10-10）：每人一条后面带一行**那一刻**的字段值（`fieldSummaryLine`，同上下文清单卡条目那一行的拼法），没填就不带。
+    「人物」分类两格：单选「阵营」、任意值「境界」。沈砚的阵营最初是正派、「名册被点」起反派；境界最初炼气、「青绫抵司」起金丹——两格
+    各自按那一刻取。程录事也是人物，但一格都没填。
+  */
+  const FACTION: FieldDef = {
+    id: "f-faction",
+    name: "阵营",
+    type: "single",
+    options: [
+      { id: "o-good", label: "正派" },
+      { id: "o-evil", label: "反派" },
+    ],
+  };
+  const REALM: FieldDef = { id: "f-realm", name: "境界", type: "text", options: [] };
+  const fielded: Work = {
+    ...sample,
+    cardCategories: sample.cardCategories.map((one) => (one.name === "人物" ? { ...one, fields: [FACTION, REALM] } : one)),
+    concepts: sample.concepts.map((card) =>
+      card.id === "k1"
+        ? { ...card, fieldValues: { "f-faction": { "": "o-good", t2: "o-evil" }, "f-realm": { "": "炼气", t3: "金丹" } } }
+        : card,
+    ),
+  };
+  const lineOf = (section: ContextSection, title: string) => {
+    const entry = section.entries.find((one) => one.title === title);
+    return entry?.detail.kind === "brief" ? entry.detail.text : undefined;
+  };
+
+  it("字段值：每人一条带一行**那一刻**的字段值，两格各自按那一刻取；送出去的那一段里就在名字底下", () => {
+    // 变异点：`castSection` 里字段那一行拿掉（`text` 恒为空）——这一条红；按初始那一刻取（忽略 `nowId`）——t1 / t3 两头对不上，红。
+    expect(lineOf(brief(fielded, C3, "t1", 0).cast, "沈砚")).toBe("阵营：正派；境界：炼气");
+    expect(lineOf(brief(fielded, C3, "t2", 0).cast, "沈砚")).toBe("阵营：反派；境界：炼气");
+    const atT3 = brief(fielded, C3, "t3", 0).cast;
+    expect(lineOf(atT3, "沈砚")).toBe("阵营：反派；境界：金丹");
+    expect(sent(atT3)).toContain("沈砚\n阵营：反派；境界：金丹");
+    // 分类有字段、这张卡一格没填：不带那一行（不送一行空的「阵营：；境界：」）。
+    expect(lineOf(atT3, "程录事")).toBe("");
+    // 别的分类没有字段：照旧只有名字。
+    expect(lineOf(atT3, "巡夜司")).toBe("");
+  });
+
+  it("字段值：勾掉那个人，他那一行字段值也不出去", () => {
+    const cast = brief(fielded, C3, "t3", 0).cast;
+    const without = { ...cast, entries: cast.entries.map((one) => (one.title === "沈砚" ? { ...one, included: false } : one)) };
+    expect(sent(without)).not.toContain("金丹");
+    expect(sent(cast)).toContain("金丹");
+  });
+
+  it("**没有字段的书，这一块送出去的字一个都不变**（同 C2 之前）", () => {
+    /*
+      这一块发给模型的字没有黄金合同钉着（文件头那一段），所以这里把样例书在「青绫抵司」那一刻的整段原样写死：改 C2 之前跑过、绿的。
+      变异点：没字段时也带一行（哪怕是空串拼出来的「【】」或一个换行）——这一条红。
+    */
+    const cast = brief(sample, C3, "t3", 0).cast;
+    expect(cast.entries.map((one) => (one.detail.kind === "brief" ? one.detail.text : null))).toEqual(["", "", "", "", ""]);
+    expect(sent(cast)).toBe("【此刻在场的人 —— 按此刻这一刻算】\n沈砚\n巡夜司\n青绫纸\n北衙\n程录事");
   });
 });
 
