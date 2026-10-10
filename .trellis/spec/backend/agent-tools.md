@@ -382,6 +382,16 @@
 - 上下文清单卡的条目：每个版本带 `fields` 一行（`summary_line`，没填的不列，一格都没填没有这个键）；合同 `context-list-golden.json` 的 `fieldCase`。
 - 判据：`backend/tests/test_card_fields.py`（真路由、`agent.dispatch`、整库对账）。
 
+## 结构化字段：故事线的作用描述、节点模板与计划节点的字段值（作者 2026-10-10，C2 B 步）
+
+同一套字段模型（`field_templates.py`）。线上存 `description`、`fields`（节点模板）；节点存 `fields_json`（字段 id → 值，**不随时间**，没填的格子不存键）。字段 id 全书唯一：新加进分类或线的字段 id 不许是别的分类 / 别的线在用的、也不许已经有值（`field_templates.require_fresh_field_ids`，两边共用）。
+
+- 写：`POST /story-lines` 可带 `description` / `fields`；`PATCH /story-lines/{id}` 整份换模板，删有值的字段 / 选项没带 `dropValues: true` 回 409 `field_values_would_drop`（`impact = {nodes, fields, options}`，数全书节点——挪到别的线上、留着不显示的那一格也算），带了一个事务清掉；`POST /story-lines/{id}/fields-impact` 只算不写；`POST /plan-nodes` 可带 `fieldValues`；`PATCH /plan-nodes/{id}` 的 `fieldValues` **只改给了的几格**、空值清掉、按节点所在线的模板校验。
+- 读给模型：`list_story_lines` 每条线多 `description`、`template: [{name, type, options: [选项文字]}]`，线有模板时最上层节点带 `fields`；`read_plan_node` 多 `fields`（字段名 → 值的文字，按线模板列全）、`story_line` 带 `description` / `template`（不带 id）；上下文清单「计划」段节点条目 `detail.fields` 一行（合同 `planFieldCase`）。
+- 提议：`propose_story_line` add 收 `description`、`template`（预设名或 `[{name, type, options}]`，`template_from_names` 铸 id）→ `story_line.add` payload 新记的总带 `description` / `fields`；新 action `set_template` / `set_description` → 新一类 **`story_line.settings`**（payload 只带改的那一样，base `{exists, title, description, fields, impact?}`）。`set_template` 同名同类型的字段、同样文字的选项**沿用原 id**（值不丢），别的算删了重建，有值要清时回话和 `base.impact` 说清几处。`propose_plan_node` add 收 `fields` → payload `values`（只存填了的），**挂在待定新线上的按那条 `story_line.add` 提议的模板校验**（`PlanLandings` 的线 spot 带 `fields`）；新 action `set_fields` → `plan.node.fields` 的 `values`（目标只认书里，按书里那条线的模板）。`propose_relation` add 收 `fields` → `relation.add` payload `values`。
+- 采纳记录：`storyLineSettings {lineId, before, after, droppedValues}`（after 等于 payload；只改描述时 `droppedValues` 必须是空；线不在 422 `story_line_missing`）；`planNodeFields` 的 before / after 可以是 `{values}`；`storyLineRemove` 新形状多 `description` / `fields`（老形状在 `LEGACY_APPLICATION_FIELDS`）。挑字符串格按这一条**实际的键集合**挑（老形状少几格）。
+- 判据：`backend/tests/test_line_fields.py`（真路由、`agent.dispatch` 真入口，含判据那一轮）。
+
 ## 全族参数口径：id、首位语义与显式时刻
 
 ### 我应该问什么
