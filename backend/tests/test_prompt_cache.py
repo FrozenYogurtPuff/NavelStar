@@ -193,24 +193,24 @@ def test_skills_section_is_the_same_text_in_the_same_place_every_round(
     skills = [messages[2] for messages in requests]
     assert skills[0]["role"] == "system"
     assert skills[0]["content"].startswith("可用技能（网文写作的专家做法和作者自己的做法说明，按需取用）：\n- 文风：写打斗时看\n- 起名：给新人物起名时看")
-    # 清单里没有「技能总览」：段尾只有规矩前后两段（派单 C6）。
+    # 清单里没有「内置技能总览」：段尾只有规矩前后两段（派单 C6）。
     assert skills[0]["content"].endswith(f"\n{SKILLS_RULE_HEAD}{SKILLS_RULE_TAIL}")
     assert all(one == skills[0] for one in skills)
 
 
 def test_with_a_skills_overview_the_sent_skills_section_points_to_it(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """真发出去的那一条「可用技能」（服务商收到的 messages）：清单里有能用的「技能总览」，段尾是 HEAD → HINT → TAIL（派单 C6）。"""
+    """真发出去的那一条「可用技能」（服务商收到的 messages）：清单里有能用的「内置技能总览」，段尾是 HEAD → HINT → TAIL（派单 C6；10-11 改名）。"""
     _put_skills()
     overview = app_data_dir() / "skills" / "overview"
     overview.mkdir(parents=True)
-    (overview / "SKILL.md").write_text("---\nname: 技能总览\ndescription: 各技能管哪一层\n---\n正文", encoding="utf-8")
+    (overview / "SKILL.md").write_text("---\nname: 内置技能总览\ndescription: 各技能管哪一层\n---\n正文", encoding="utf-8")
     requests: list[dict[str, Any]] = []
     monkeypatch.setattr(agent_module, "configured_model", lambda: _model(requests))
     _round(seeded, "run-1", "第1轮", "")
     [skills] = [message for message in _main(requests)[0] if str(message.get("content")).startswith("可用技能")]
     assert skills["role"] == "system"
-    # 清单按名字排，「技能总览」那一行不一定在最后；段尾是那三句。
-    assert "\n- 技能总览：各技能管哪一层\n" in skills["content"]
+    # 清单按名字排，「内置技能总览」那一行不一定在最后；段尾是那三句。
+    assert "\n- 内置技能总览：各技能管哪一层\n" in skills["content"]
     assert skills["content"].endswith(f"\n{SKILLS_RULE_HEAD}{SKILLS_OVERVIEW_HINT}{SKILLS_RULE_TAIL}")
 
 

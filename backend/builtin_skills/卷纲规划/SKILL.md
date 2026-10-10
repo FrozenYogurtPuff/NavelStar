@@ -92,7 +92,7 @@ description: 作者要规划一卷、写或敲定卷纲、排这一卷的起承�
 - 新卷：`propose_volume`（action=add），`title` + `outline`（卷纲全文）。
 - 已有卷改卷纲：`propose_outline`（scope=volume），**整份替换**；先读现在的卷纲（`list_chapters` 回包的 volumes），作者写过的内容保留。
 - 专家说的节点落到作品里，就是线上一层的计划节点（单元故事的父节点，标题写它要达成的状态）。单元故事落成计划节点见『单元故事』；作者认可卷纲后，可以在同一轮里把这一卷的单元故事按先后挂到线上（后一个的 `after_id` 填前一个回包里的新 id）。
-- 工具要点：一轮能搭整棵——先提线，再提节点，下一个节点的 `line_id` / `parent_id` / `after_id` 填上一条提议回包里的 `item.payload.id`（还没采纳也行），有先后依赖的一步一步提；线有节点模板（`list_story_lines` 的 `template`）就把方向、作用等填进 `fields`，新建线可以带 `template`（预设：情绪折线 / 期待账 / 单元故事）和作用描述 `description`，作者已有的线换模板先问；节点要采纳后才能对正文、挂时间点；用不上的参数填 null。细则见 `read_skill('技能总览', path='refs/工具规矩.md')`。
+- 工具要点：一轮能搭整棵——先提线，再提节点，下一个节点的 `line_id` / `parent_id` / `after_id` 填上一条提议回包里的 `item.payload.id`（还没采纳也行），有先后依赖的一步一步提；线有节点模板（`list_story_lines` 的 `template`）就把方向、作用等填进 `fields`，新建线可以带 `template`（预设：情绪折线 / 期待账 / 单元故事）和作用描述 `description`，作者已有的线换模板先问；节点要采纳后才能对正文、挂时间点；用不上的参数填 null。细则见 `read_skill('内置技能总览', path='refs/工具规矩.md')`。
 
 ## 自检
 - [ ] 一句话说得出这一卷：主角要解决什么、最后怎么赢、卷末变成什么样？

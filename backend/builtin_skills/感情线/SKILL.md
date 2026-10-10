@@ -101,7 +101,7 @@ description: 作者要规划或推进感情线时用：女主/男主怎么登场
 - 计划节点：顶层按四段骨架排，下一层放好感变化事件。节点正文写：发生什么、好感变化（谁对谁，从哪档到哪档）、结束时的关系阶段、埋了什么。
 - 关系卡：两人之间的关系卡，线上的字只写不随阶段变的关系（如「同门」「青梅竹马」）——线上的字没有时间版本；关系阶段写进关系卡在那个时间点的描述（`propose_card set_description` 带 `at`，时间点要是书里已有的）。
 - 关系卡的分类如果有字段（比如「关系阶段」单选、「好感」），把阶段和好感写进字段：新建关系卡 `propose_relation add` 带 `fields`，之后用 `propose_card set_fields` 带 `at` 从那一刻起改，比写在描述里更好查。
-- 工具要点：一轮能搭整棵——先提线，再提节点，下一个节点的 `line_id` / `parent_id` / `after_id` 填上一条提议回包里的 `item.payload.id`（还没采纳也行），有先后依赖的一步一步提；线有节点模板（`list_story_lines` 的 `template`）就把方向、作用等填进 `fields`，新建线可以带 `template`（预设：情绪折线 / 期待账 / 单元故事）和作用描述 `description`，作者已有的线换模板先问；节点要采纳后才能对正文、挂时间点；用不上的参数填 null。细则见 `read_skill('技能总览', path='refs/工具规矩.md')`。
+- 工具要点：一轮能搭整棵——先提线，再提节点，下一个节点的 `line_id` / `parent_id` / `after_id` 填上一条提议回包里的 `item.payload.id`（还没采纳也行），有先后依赖的一步一步提；线有节点模板（`list_story_lines` 的 `template`）就把方向、作用等填进 `fields`，新建线可以带 `template`（预设：情绪折线 / 期待账 / 单元故事）和作用描述 `description`，作者已有的线换模板先问；节点要采纳后才能对正文、挂时间点；用不上的参数填 null。细则见 `read_skill('内置技能总览', path='refs/工具规矩.md')`。
 
 ## 参考文件
 （别的技能的参考文件这样读：`read_skill` 的 skill 填那个技能的名字，path 填 `refs/…`。）

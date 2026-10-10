@@ -87,7 +87,7 @@ description: 作者要开新书、从灵感或设定推进到能动笔的大纲�
 - 势力、地点、等级体系 → 设定卡（先 `list_card_categories`，沿用已有分类）；全书通用的世界规则、等级表也可以做参考资料。
 - 主线 → 故事线「主线」（`propose_story_line add`，`description` 写一句这条线管什么），阶段 → 主线上的顶层计划节点（每个阶段一个，正文写阶段难题、等级地位范围、地图）。
 - 第一卷 → `propose_volume add` 带卷纲，或交给『卷纲规划』细排。
-- 工具要点：一轮能搭整棵——先提线，再提节点，下一个节点的 `line_id` / `parent_id` / `after_id` 填上一条提议回包里的 `item.payload.id`（还没采纳也行），有先后依赖的一步一步提；线有节点模板（`list_story_lines` 的 `template`）就把方向、作用等填进 `fields`，新建线可以带 `template`（预设：情绪折线 / 期待账 / 单元故事）和作用描述 `description`，作者已有的线换模板先问；节点要采纳后才能对正文、挂时间点；用不上的参数填 null。细则见 `read_skill('技能总览', path='refs/工具规矩.md')`。
+- 工具要点：一轮能搭整棵——先提线，再提节点，下一个节点的 `line_id` / `parent_id` / `after_id` 填上一条提议回包里的 `item.payload.id`（还没采纳也行），有先后依赖的一步一步提；线有节点模板（`list_story_lines` 的 `template`）就把方向、作用等填进 `fields`，新建线可以带 `template`（预设：情绪折线 / 期待账 / 单元故事）和作用描述 `description`，作者已有的线换模板先问；节点要采纳后才能对正文、挂时间点；用不上的参数填 null。细则见 `read_skill('内置技能总览', path='refs/工具规矩.md')`。
 
 ## 参考文件
 （别的技能的参考文件这样读：`read_skill` 的 skill 填那个技能的名字，path 填 `refs/…`。）
