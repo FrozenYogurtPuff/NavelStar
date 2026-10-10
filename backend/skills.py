@@ -449,26 +449,47 @@ def set_skill_enabled(skill_id: str, enabled: bool) -> dict[str, Any]:
 # AI 那一侧
 # ---------------------------------------------------------------------------
 
-SKILLS_RULE = (
-    "技能是作者放进来的专家做法。"
-    "这一轮要做的事对得上哪几项技能的说明，先用 read_skill 把它们读了再动手，几项可以在同一次回复里一起读；规划剧情、写卷纲章纲、划节拍、设计人物和感情线、审稿这类事尤其要先读。"
-    "这条对话里已经读过的技能不用重读。"
+# 「可用技能」那一段末尾的规矩（skills agent 派单 C6 的字，逐字；作者 10-11：「可以在现有提示词中添加邀请使用技能，并阅读「技能总览」
+# 以获得……的内容介绍」）。三段拼起来（`skills_rule`）：中间那句指向「技能总览」，只有清单里真有一项能用的「技能总览」时才带——作者关掉或
+# 删掉它，这句跟着消失，不指向一个读不到的技能。~~`SKILLS_RULE` 一整句~~（派单 C1 第三节那一版）：中间那句有了条件，拆成三段。
+SKILLS_RULE_HEAD = (
+    "协作写作时多用技能：规划剧情、写卷纲章纲、划节拍、设计人物和感情线、续写改写、审稿这类事，"
+    "先用 read_skill 把对得上的技能读了再动手，几项可以在同一次回复里一起读，照着技能里的做法和判据做。"
+)
+SKILLS_OVERVIEW_HINT = (
+    "一件事跨好几层、或者不确定该读哪几个时，先读「技能总览」：它讲各技能管哪一层、作者常见的请求该读哪几个、全套统一的记号和工具规矩。"
+)
+SKILLS_RULE_TAIL = (
+    "这条对话里已经读过的技能不用重读；作者在上下文里点名带上的技能，正文已经附在这一轮里，不用再读。"
     "技能正文点名的参考文件（本技能或别的技能文件夹里的），需要时用 read_skill 带 path 读。"
     "对不上就别读。"
 )
+# 「技能总览」认名字（同 `read_skill` 按名字认的那一路），不认文件夹：作者那份同名的会盖掉内置的那份，认的是清单上那一项。
+SKILLS_OVERVIEW_NAME = "技能总览"
+
+
+def skills_rule(listed: Sequence[Skill]) -> str:
+    """「可用技能」那一段末尾的规矩：``HEAD`` +（``listed`` 里有名字正好是「技能总览」的那一项时）``HINT`` + ``TAIL``。
+
+    ``listed`` 是那一段列出来的那几项（已经只剩能用的）：「技能总览」关掉了、认不出来，就不在里面，这句提示也就不出。
+    """
+    overview = any(skill.name == SKILLS_OVERVIEW_NAME for skill in listed)
+    return SKILLS_RULE_HEAD + (SKILLS_OVERVIEW_HINT if overview else "") + SKILLS_RULE_TAIL
 
 
 def skills_prompt_section() -> str | None:
-    """系统提示里「可用技能」那一段：启用的文件技能，每个一行「名字：说明」，外加那句规矩。一个都没有时整段不出现。
+    """系统提示里「可用技能」那一段：启用的文件技能，每个一行「名字：说明」，外加那句规矩（`skills_rule`）。一个都没有时整段不出现。
 
     只列名字和说明，**不放正文**：文件技能是按需的，正文由 AI 自己用 ``read_skill`` 读。写作守则不在这里列（只扫文件技能）——
     它是常驻的，每一轮已经整段带在上下文清单里（系统提示开头那段讲写作守则的那一句说的就是这个）。
+
+    段头 ~~「作者放进技能文件夹的做法说明」~~（派单 C6：现在大多数技能是内置的，不再都是作者放进技能文件夹的）。
     """
     listed = [skill for skill in scan_file_skills() if skill.usable]
     if not listed:
         return None
     lines = "\n".join(f"- {skill.name}：{skill.description}" for skill in listed)
-    return f"可用技能（作者放进技能文件夹的做法说明，按需取用）：\n{lines}\n{SKILLS_RULE}"
+    return f"可用技能（网文写作的专家做法和作者自己的做法说明，按需取用）：\n{lines}\n{skills_rule(listed)}"
 
 
 def _missing(ref: str, skills: Sequence[Skill]) -> dict[str, Any]:

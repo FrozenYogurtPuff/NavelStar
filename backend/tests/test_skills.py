@@ -34,7 +34,9 @@ from backend.skills import (
     MISSING_DESCRIPTION,
     NO_SKILL_FILE,
     READ_LIMIT,
-    SKILLS_RULE,
+    SKILLS_OVERVIEW_HINT,
+    SKILLS_RULE_HEAD,
+    SKILLS_RULE_TAIL,
     WRITING_RULES_HEADING,
     WRITING_RULES_SKILL_ID,
     builtin_skills_root,
@@ -627,13 +629,63 @@ def test_enabled_skills_are_listed_by_name_and_description_with_the_rule(
     skills_module.set_skill_disabled("off", True)
     said = _instructions(seeded, monkeypatch)
     section = (
-        "可用技能（作者放进技能文件夹的做法说明，按需取用）：\n"
+        "可用技能（网文写作的专家做法和作者自己的做法说明，按需取用）：\n"
         "- 对话：写多人对话时用。\n"
         "- 打斗场面：写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。\n"
-        f"{SKILLS_RULE}"
+        f"{SKILLS_RULE_HEAD}{SKILLS_RULE_TAIL}"
     )
     assert section in said
     assert "关掉的" not in said and "坏掉的" not in said
+
+
+# 「技能总览」那一句（派单 C6）：清单里有一项能用的「技能总览」才带，夹在规矩前后两段中间。走真的 dispatch 断模型读到的那一段。
+OVERVIEW = "---\nname: 技能总览\ndescription: 各技能管哪一层、作者常见的请求该读哪几个。\n---\n总览正文独有的一句"
+
+
+def test_with_a_usable_skills_overview_the_rule_points_to_it_between_head_and_tail(
+    root: Path, builtin: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """内置的那份「技能总览」开着（它是随程序带的）：段尾三句都在，次序 HEAD → HINT → TAIL，逐字。"""
+    put_skill(builtin, "技能总览", OVERVIEW)
+    put_skill(root, "fight-scenes", FIGHT)
+    said = _instructions(seeded, monkeypatch)
+    section = (
+        "可用技能（网文写作的专家做法和作者自己的做法说明，按需取用）：\n"
+        "- 打斗场面：写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。\n"
+        "- 技能总览：各技能管哪一层、作者常见的请求该读哪几个。\n"
+        f"{SKILLS_RULE_HEAD}{SKILLS_OVERVIEW_HINT}{SKILLS_RULE_TAIL}"
+    )
+    assert section in said
+    # 正文照旧不进系统提示（按需读）。
+    assert "总览正文独有的一句" not in said
+
+
+def test_an_overview_in_the_authors_own_folder_counts_too(root: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """认的是清单上那一项的名字，不认它是哪个文件夹来的：作者自己放的「技能总览」开着，也带那一句。"""
+    put_skill(root, "overview", OVERVIEW)
+    said = _instructions(seeded, monkeypatch)
+    assert f"{SKILLS_RULE_HEAD}{SKILLS_OVERVIEW_HINT}{SKILLS_RULE_TAIL}" in said
+
+
+@pytest.mark.parametrize("how", ["关掉", "没有", "认不出", "说明缺了"])
+def test_without_a_usable_skills_overview_the_rule_never_mentions_it(
+    how: str, root: Path, builtin: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """「技能总览」关掉了、清单里没有它、同名的那一份认不出来（坏的）：只有 HEAD + TAIL，整段（连同这一轮开场的别处）没有「技能总览」四个字。
+
+    不许指向一个读不到的技能（派单 C6）。
+    """
+    put_skill(root, "fight-scenes", FIGHT)
+    if how == "关掉":
+        put_skill(builtin, "技能总览", OVERVIEW)
+        skills_module.set_skill_disabled("技能总览", True)
+    elif how == "认不出":
+        put_skill(builtin, "技能总览", None)
+    elif how == "说明缺了":
+        put_skill(root, "overview", "---\nname: 技能总览\n---\n总览正文独有的一句")
+    said = _instructions(seeded, monkeypatch)
+    assert f"\n{SKILLS_RULE_HEAD}{SKILLS_RULE_TAIL}" in said
+    assert "技能总览" not in said
 
 
 def test_file_skill_bodies_are_never_injected_only_read_on_demand(
@@ -873,11 +925,21 @@ def test_read_skill_on_a_builtin_skill_keeps_to_its_folder(builtin: Path, tmp_pa
 
 
 def test_the_skills_rule_and_read_skill_texts_are_word_for_word_the_dispatched_ones() -> None:
-    """三处字整句断，一个字不许差（派单 C1 第三节）：规矩那一段、``read_skill`` 的说明、``path`` 参数的说明。"""
-    assert SKILLS_RULE == (
-        "技能是作者放进来的专家做法。这一轮要做的事对得上哪几项技能的说明，先用 read_skill 把它们读了再动手，几项可以在同一次"
-        "回复里一起读；规划剧情、写卷纲章纲、划节拍、设计人物和感情线、审稿这类事尤其要先读。这条对话里已经读过的技能不用重读。"
-        "技能正文点名的参考文件（本技能或别的技能文件夹里的），需要时用 read_skill 带 path 读。对不上就别读。"
+    """整句断，一个字不许差：规矩那三段（派单 C6），``read_skill`` 的说明、``path`` 参数的说明（派单 C1 第三节）。
+
+    ~~规矩一整句「技能是作者放进来的专家做法。……」~~（C1 第三节那一版）：C6 换成三段，中间那句指向「技能总览」、有条件才带。
+    """
+    assert SKILLS_RULE_HEAD == (
+        "协作写作时多用技能：规划剧情、写卷纲章纲、划节拍、设计人物和感情线、续写改写、审稿这类事，"
+        "先用 read_skill 把对得上的技能读了再动手，几项可以在同一次回复里一起读，照着技能里的做法和判据做。"
+    )
+    assert SKILLS_OVERVIEW_HINT == (
+        "一件事跨好几层、或者不确定该读哪几个时，先读「技能总览」：它讲各技能管哪一层、作者常见的请求该读哪几个、全套统一的记号和工具规矩。"
+    )
+    assert SKILLS_RULE_TAIL == (
+        "这条对话里已经读过的技能不用重读；作者在上下文里点名带上的技能，正文已经附在这一轮里，不用再读。"
+        "技能正文点名的参考文件（本技能或别的技能文件夹里的），需要时用 read_skill 带 path 读。"
+        "对不上就别读。"
     )
     agent_module._agent = None
     schema = agent_module._get_agent()._function_toolset.tools["read_skill"].function_schema
