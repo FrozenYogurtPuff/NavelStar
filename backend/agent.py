@@ -572,7 +572,7 @@ def read_plan_node_tool(
     ctx: RunContext[AgentDeps],
     title_or_id: Annotated[str, Field(description="计划节点 id；给不出 id 时可以给准确的节点标题（重名会被打回来）。")],
 ) -> dict[str, Any]:
-    """读一个计划节点：正文、所在故事线（连作用描述和节点模板）、字段值（fields：按那条线的模板，字段名 → 值；单选是选项文字，多选是选项文字的数组，没填是空）、上级和下级节点、挂的时间点（time_point_id 和名字 time_point_title，没挂就是 null）、写进了哪几章。message 会说明它是否已写进正文、它的时刻在此刻之前还是之后；没写进正文的仍只是计划，不当成已经发生的事。"""
+    """读一个计划节点：正文、所在故事线（连作用描述和节点模板）、字段值（fields：按那条线的模板，字段名 → 值；单选是选项文字，多选是选项文字的数组，没填是空）、上级和下级节点、挂的时间点（time_point_id 和名字 time_point_title，没挂就是 null）、写进了哪几章。message 会说明它是否已写进正文、它的时刻在此刻之前还是之后；没写进正文的仍只是计划，不当成已经发生的事。这条对话里提议要删、还没采纳的（连同它所在的上级要删的）标着待删除（pending_removal）。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
@@ -1202,7 +1202,7 @@ def list_card_categories_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
 
 
 def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """列出全书的故事线：id、标题、作用描述（description，这条线管什么）、节点模板（template：字段名、类型 text 任意值 / single 单选 / multi 多选、选项文字）、各挂着几个计划节点，每条线最上层的节点按先后排（各有几个子节点；线有模板时带着各自的字段值 fields；再往下用 read_plan_node 读）。这条对话里刚提议、还没采纳的新线、新节点也摆在里面，标着待定。新增计划节点要的 line_id 从这里取，它不是章 id；填节点的 fields 照这里的模板，字段名和选项文字一字不差。"""
+    """列出全书的故事线：id、标题、作用描述（description，这条线管什么）、节点模板（template：字段名、类型 text 任意值 / single 单选 / multi 多选、选项文字）、各挂着几个计划节点，每条线最上层的节点按先后排（各有几个子节点；线有模板时带着各自的字段值 fields；再往下用 read_plan_node 读）。这条对话里刚提议、还没采纳的新线、新节点也摆在里面，标着待定；提议要删、还没采纳的节点标着待删除（pending_removal）。新增计划节点要的 line_id 从这里取，它不是章 id；填节点的 fields 照这里的模板，字段名和选项文字一字不差。"""
     return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work, ctx.deps.package, ctx.deps.thread_id))
 
 

@@ -297,7 +297,7 @@ def read_timeline(
             "parent_id": parent_id,
             "parent_title": parent.get("title", "") if parent is not None else None,
             "time": shape, "counts": _time_count(work, node_id), "items": items, **_pending_marks(node),
-            **{key: value for key, value in removals.get(node_id, {}).items() if key != "removal_root"},
+            **_removal_fields(removals, node),
         }
         counts = entry["counts"]
         item_totals = {
@@ -530,6 +530,8 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
                     doomed.add(str(node.get("id"))); changed = True
         for node in work.get("nodes", []):
             if str(node.get("id")) in doomed: node["removed"] = True
+        # 待定的删除记下是清单第几条（单子 fe-deferred-batch 第 1 条，同时间点那一段）：读的那几个工具拿它标「待删除」，连同子树（`_removal_marks`）。
+        root["removal_list_position"] = int(item["position"]) + 1
         return work
     if kind == "plan.node.move":
         # 连同整棵子树挪到 payload 那三格（同 `plan.move_plan_node`）；迁移之前记的老提议只有 `after_id`：同一条线、同一个上级底下换先后。
@@ -1401,21 +1403,34 @@ def read_plan_node(
         (item for item in nodes if item.get("parentId", item.get("parent_id")) == node["id"]),
         key=lambda item: item.get("position", 0),
     )
+    removals = _removal_marks(nodes)
     child_entries, children_total, _, _ = _bounded([
-        {"id": item.get("id"), "title": item.get("title", ""), **_pending_marks(item)} for item in children
+        {"id": item.get("id"), "title": item.get("title", ""), **_pending_marks(item), **_removal_fields(removals, item)}
+        for item in children
     ])
     message = _plan_node_message(work, node, now_time_id)
     if node.get("pending"):
         # 这条对话里待定的新节点（C1 1.2）：说清它还在清单里，模型别当它已经在书里了，也别再提一遍。
         message = f"这是清单第 {node.get('list_position')} 条提议的新节点，作者还没采纳（待定）；{message}"
+    removal = removals.get(str(node["id"]))
+    if removal is not None:
+        # 有待定的删除（单子 fe-deferred-batch 第 1 条）：它自己要删、还是所在的上级要删（连同下面的），两种说法。
+        number = removal["removal_list_position"]
+        root = parents.get(removal["removal_root"], {})
+        message = (
+            f"这是清单第 {number} 条提议要删掉的计划节点（连同它下面的节点），作者还没采纳（待删除）：它现在还在书里；{message}"
+            if removal["removal_root"] == str(node["id"]) else
+            f"它所在的上级「{root.get('title', '')}」是清单第 {number} 条提议要删掉的（连同下面的节点一起删），作者还没采纳（待删除）："
+            f"它现在还在书里；{message}"
+        )
     line = lines.get(node.get("lineId", node.get("line_id")))
     return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
-            "body": node.get("body", ""), **_plan_node_time(work, node), **_pending_marks(node),
+            "body": node.get("body", ""), **_plan_node_time(work, node), **_pending_marks(node), **_removal_fields(removals, node),
             # 字段值（C2 B 步）：按所在那条线的节点模板，字段名 → 值的文字（任意值原样、单选是选项文字或 null、多选是选项文字的数组）。
             "fields": plan_node_fields_for_reader(line, node),
             "story_line": _line_for_reader(line) if line is not None else None,
             "parent": ({"id": parents[parent_id].get("id"), "title": parents[parent_id].get("title", ""),
-                        **_pending_marks(parents[parent_id])}
+                        **_pending_marks(parents[parent_id]), **_removal_fields(removals, parents[parent_id])}
                        if parent_id is not None and parent_id in parents else None),
             "children": child_entries, "children_total": children_total,
             "children_note": _bounded_note(children_total, len(child_entries)),
@@ -1453,11 +1468,13 @@ def plan_node_fields_for_reader(line: Mapping[str, Any] | None, node: Mapping[st
 
 
 def _removal_marks(nodes: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """叠加视图里有待定 `time.point.remove` 的时间点 / 分组，连同它底下的每一条：标「待删除」、是清单第几条提议删的（单子 fe-tp-validate，
-    CONTROL 10-10 更正定的形状）。~~只打一个没人读的 `removed`~~：read_timeline 照常列出来，读的人看不出它要没了。
+    """叠加视图里有待定删除（`time.point.remove` / `plan.node.remove`）的那一条，连同它底下的每一条：标「待删除」、是清单第几条提议删的
+    （时间点是单子 fe-tp-validate，计划节点是 fe-deferred-batch 第 1 条；形状是 CONTROL 10-10 更正定的）。~~只打一个没人读的
+    `removed`~~：读的工具照常列出来，读的人看不出它要没了。
 
-    按**读的那一刻**的树往上找最近的那一个待删除的（它自己或哪一层上级）：分组里面的跟着带那个分组的号，待定的挪动挪进去的也算。
-    不复用 `pending` / `list_position`：那两格说的是「待定的新添」。
+    按**读的那一刻**的树往上找最近的那一个带清单号的（它自己或哪一层上级）：底下的跟着带它那一条的号，待定的挪动挪进去的也算。
+    认的是 `removal_list_position`、不是 `removed`：计划节点那一族叠的时候整棵子树都打 `removed`，号只记在被删的那一个上。
+    不复用 `pending` / `list_position`：那两格说的是「待定的新添」。两族各自一张表、各自调，id 不串。
     """
     by_id = {str(node.get("id")): node for node in nodes}
     marks: dict[str, dict[str, Any]] = {}
@@ -1466,13 +1483,19 @@ def _removal_marks(nodes: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, An
         seen: set[str] = set()
         while at is not None and str(at.get("id")) not in seen:
             seen.add(str(at.get("id")))
-            if at.get("removed") is True:
+            if at.get("removed") is True and at.get("removal_list_position") is not None:
                 marks[str(node.get("id"))] = {"pending_removal": True, "removal_list_position": at.get("removal_list_position"),
                                               "removal_root": str(at.get("id"))}
                 break
             parent = at.get("parentId", at.get("parent_id"))
             at = by_id.get(str(parent)) if parent is not None else None
     return marks
+
+
+def _removal_fields(marks: Mapping[str, Mapping[str, Any]], row: Mapping[str, Any]) -> dict[str, Any]:
+    """读的工具回包里那两格（`pending_removal`、`removal_list_position`）；没有待定删除的什么都不加。"""
+    mark = marks.get(str(row.get("id")))
+    return {} if mark is None else {"pending_removal": True, "removal_list_position": mark["removal_list_position"]}
 
 
 def _pending_marks(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -1491,6 +1514,7 @@ def list_story_lines(work: Mapping[str, Any], package: str | None = None, thread
     nodes = _items(work, "nodes")
     counts = Counter(str(node.get("lineId", node.get("line_id"))) for node in nodes)
     children = Counter(str(node.get("parentId", node.get("parent_id"))) for node in nodes)
+    removals = _removal_marks(nodes)
     entries = []
     for line in lines:
         top = sorted((node for node in nodes if node.get("lineId", node.get("line_id")) == line.get("id")
@@ -1500,7 +1524,7 @@ def list_story_lines(work: Mapping[str, Any], package: str | None = None, thread
         top_entries, top_total, shown, _ = _bounded([
             {"id": node.get("id"), "title": node.get("title", ""), "children_total": children[str(node.get("id"))],
              **({"fields": plan_node_fields_for_reader(line, node)} if line.get("fields") else {}),
-             **_pending_marks(node)} for node in top
+             **_pending_marks(node), **_removal_fields(removals, node)} for node in top
         ])
         # 作用描述、节点模板（C2 B 步）：模型往这条线上挂节点、填字段值之前看一眼，字段名和选项文字照抄。
         entries.append({"id": line.get("id"), "title": line.get("title", ""), "description": str(line.get("description", "")),
