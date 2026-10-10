@@ -1,10 +1,13 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
+import { SKILL_PICKER, skillPickerRows, type ForcedSkill } from "../agent/forcedSkills";
+import { fetchSkills, type SkillSummary } from "../api/skills";
 import {
   chapterPickerRows,
   conceptPickerRows,
@@ -99,6 +102,19 @@ export type PickerRequest =
       /** 亮着的那一行（「移到…」：它现在在的那一层）。不给就一行都不亮（「＋ 添加…」那几把）。 */
       selectedId?: string | null;
       onPick: (id: string) => void;
+    }
+  | {
+      /**
+       * 「＋ 添加技能」那一把（作者 10-10 23:5x：「选技能部分也弹出一个全局modal」）。同「＋ 添加…」那几把是一个 `TreePicker`，差在
+       * 行不由调用方算好交来：**每次打开现读一遍 `GET /skills`**——作者刚在设置里开关过、刚往文件夹里放了一个，这一下就是新的。所以
+       * 框先开（抬头、搜索框都在），读回来之前说「正在读技能…」。
+       *
+       * 点一项就带上、框关上（同那几把）；已经带上的、点满 3 项时其余的，在原位灰掉、各说各的理由（`skillPickerRows`）。
+       */
+      kind: "skills";
+      /** 已经带上的那几项：哪几行点不动、满没满，按它算。 */
+      picked: readonly ForcedSkill[];
+      onPick: (skill: ForcedSkill) => void;
     };
 
 type MomentRequest = Extract<PickerRequest, { kind: "moments" }>;
@@ -149,6 +165,11 @@ export function PickerHost({ children }: { children: ReactNode }) {
           }}
           onClose={close}
         />
+      )}
+
+      {request?.kind === "skills" && (
+        // 关上就卸掉：下一次打开是一个新的组件，现读一遍。
+        <SkillPicker request={request} onClose={close} />
       )}
 
       {request?.kind === "concept" && (
@@ -382,6 +403,59 @@ function MomentPicker({
           </div>
         </div>
       }
+    />
+  );
+}
+
+type SkillListing =
+  | { state: "loading" }
+  | { state: "ready"; skills: readonly SkillSummary[] }
+  | { state: "failed"; detail: string };
+
+/**
+ * 「添加技能」那一把（`kind: "skills"`）。打开时现读一遍 `GET /skills`；读回来之前框里说「正在读技能…」，没读到说为什么，一项能带的
+ * 都没有也说为什么（三句都落在列表那一格，`TreePicker` 的 `empty`，不是「没有符合的条目。」）。
+ *
+ * ~~`ForcedSkillsRow` 里的下拉~~（摊开着就现读、点一项勾一项、开着不关）：作者 10-10 23:5x 要的是「也弹出一个全局modal」，和
+ * 「＋ 添加计划节点」那几把同一种——点一项就带上、框关上，要再带一项再点一次按钮。
+ */
+function SkillPicker({ request, onClose }: { request: Extract<PickerRequest, { kind: "skills" }>; onClose: () => void }) {
+  const [listing, setListing] = useState<SkillListing>({ state: "loading" });
+
+  useEffect(() => {
+    // 读回来时框已经关了（卸掉了）：不再往一个没人看的组件里写。
+    let alive = true;
+    void fetchSkills().then((result) => {
+      if (!alive) return;
+      setListing(result.ok ? { state: "ready", skills: result.list.skills } : { state: "failed", detail: result.failure.detail });
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const rows = listing.state === "ready" ? skillPickerRows(listing.skills, request.picked) : [];
+  const empty =
+    listing.state === "loading"
+      ? "正在读技能…"
+      : listing.state === "failed"
+        ? `没能读到技能：${listing.detail}`
+        : "没有能带上的技能：技能都关着，或者还没有。";
+
+  return (
+    <TreePicker
+      title={SKILL_PICKER.title}
+      placeholder={SKILL_PICKER.placeholder}
+      rows={rows}
+      empty={empty}
+      selectedId={null}
+      onPick={(id) => {
+        const skill = listing.state === "ready" ? listing.skills.find((one) => one.id === id) : undefined;
+        // 先关、再交出去（同 `kind: "rows"` 那一把）。
+        onClose();
+        if (skill !== undefined) request.onPick({ id: skill.id, name: skill.name });
+      }}
+      onClose={onClose}
     />
   );
 }

@@ -201,6 +201,11 @@ export type TreeListProps = {
    * （模态选择器都不给，框是定高的，用不着）。
    */
   minListHeight?: number;
+  /**
+   * 列表里**本来就一行都没有**时那一句（不是搜没了：搜没了照旧「没有符合的条目。」，由调用方判，`TreePicker` 只在行是空的时候往下传）。
+   * 「添加技能」那一把：读回来之前「正在读技能…」、没读到时说为什么、一项能带的都没有时说为什么。不给就是「没有符合的条目。」。
+   */
+  empty?: string;
   insert?: {
     onInsert: (target: InsertTarget, title: string) => void;
     /** Shown in the empty draft field, e.g. 「新时间点」. */
@@ -230,6 +235,7 @@ export function TreeList({
   dragMark,
   scrollRef,
   minListHeight,
+  empty,
   insert,
 }: TreeListProps) {
   const { query, setQuery, collapsed, toggle, visible, inserting, leaveInsert, draftAt, setDraftAt, draftTitle, setDraftTitle } =
@@ -447,7 +453,7 @@ export function TreeList({
       >
         {visible.length === 0 && (
           <p className="px-3 py-8 text-center text-[13px] leading-5 text-[#a0958a]">
-            没有符合的条目。
+            {empty ?? "没有符合的条目。"}
           </p>
         )}
 
@@ -597,13 +603,29 @@ export function TreeList({
                       }`}
                     />
                   )}
-                  <span
-                    className={`min-w-0 flex-1 truncate ${compact ? "text-[13px]" : "text-[14px]"} ${
-                      selected ? "font-medium text-[#8b5716]" : "text-[#4f4842]"
-                    }`}
-                  >
-                    {row.label}
-                  </span>
+                  {row.description === undefined ? (
+                    <span
+                      className={`min-w-0 flex-1 truncate ${compact ? "text-[13px]" : "text-[14px]"} ${
+                        selected ? "font-medium text-[#8b5716]" : "text-[#4f4842]"
+                      }`}
+                    >
+                      {row.label}
+                    </span>
+                  ) : (
+                    // 名字一行（放不下收省略号，同上），说明折在下面、整段都在（`PickerRow.description`：「添加技能」那一把）。
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={`block truncate ${compact ? "text-[13px]" : "text-[14px]"} ${
+                          selected ? "font-medium text-[#8b5716]" : "text-[#4f4842]"
+                        }`}
+                      >
+                        {row.label}
+                      </span>
+                      <span data-row-description="" className="block text-[12px] leading-[18px] text-[#a0958a]">
+                        {row.description}
+                      </span>
+                    </span>
+                  )}
                   {nowMark(row)}
                   {multi && selected && (
                     <span className="shrink-0 text-[12px] text-[#8b5716]">

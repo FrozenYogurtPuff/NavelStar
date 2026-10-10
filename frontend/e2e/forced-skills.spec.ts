@@ -5,10 +5,13 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
-import { startEchoWorld, type World } from "./lib/world";
+import { disposeAllWorlds, startEchoWorld, startSampleWorld, type World } from "./lib/world";
 
 /**
- * 协作栏「上下文」里「技能（本轮直接带上）」（作者 10-10：「在上下文中加一个可以选择本轮强制注入某个技能的入口……」）。
+ * 协作栏「上下文」里点名本轮直接带上的技能（作者 10-10：「在上下文中加一个可以选择本轮强制注入某个技能的入口……」）。
+ *
+ * 10-10 作者几句改了摆法：技能「像其他部分一样」——摊开时是「写作守则」下面那一块「技能」，块底下一颗「＋ 添加技能」、点开是全局框；
+ * 收着时摘要里一行「技能（N 条）：…」，排在「写作守则」那一行下面。第二条用例（样例书）走这一套，截图 `.tmp/be-skills-in-context/`。
  *
  * 真后端、真空包，模型换成回声模型（`backend/e2e_fixture.py` 的 `echo-server`）：它读后端真拼给模型的那一段，点名的技能正文到了，
  * 答话里就多一句「（读到技能正文：卷纲规划、审稿）」——浏览器里看见这一句，说明选的、发的、后端拼进去的是同一条链。没有 `page.route`。
@@ -34,6 +37,7 @@ const test = base.extend<{ world: World }>({
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/forced-skills");
+const LAYOUT_SHOTS = resolve(HERE, "../../.tmp/be-skills-in-context");
 
 const Q1 = "帮我排一下第一卷。";
 const Q2 = "接着说说第二幕。";
@@ -45,11 +49,30 @@ function putBuiltin(world: World, folder: string, name: string, description: str
 }
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
-const row = (page: Page): Locator => sidebar(page).locator("[data-forced-skills]");
+const contextCard = (page: Page): Locator => sidebar(page).getByRole("region", { name: "上下文" });
+const toggleOf = (page: Page): Locator => contextCard(page).getByRole("button", { name: /^上下文/ });
+/** 摊开时技能那一块。 */
+const block = (page: Page): Locator => contextCard(page).locator("[data-forced-skills]");
+const regionOf = (page: Page, name: string): Locator => contextCard(page).getByRole("region", { name, exact: true });
+const picker = (page: Page): Locator => page.getByRole("dialog", { name: "添加技能" });
 
-async function shoot(target: Locator, page: Page, name: string): Promise<void> {
+async function setOpen(page: Page, open: boolean): Promise<void> {
+  if ((await toggleOf(page).getAttribute("aria-expanded")) !== String(open)) await toggleOf(page).click();
+  await expect(toggleOf(page)).toHaveAttribute("aria-expanded", String(open));
+}
+
+const addButton = (page: Page): Locator => block(page).getByRole("button", { name: "＋ 添加技能", exact: true });
+
+/** 技能那一块底下的「＋ 添加技能」→ 全局框 → 点一项（框随即关上）。 */
+async function addSkill(page: Page, id: string): Promise<void> {
+  await addButton(page).click();
+  await picker(page).locator(`button[data-row-id="${id}"]`).click();
+  await expect(picker(page)).toHaveCount(0);
+}
+
+async function shoot(target: Locator, page: Page, name: string, dir: string = SHOTS): Promise<void> {
   await page.mouse.move(2, 2);
-  await target.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+  await target.screenshot({ path: resolve(dir, name), animations: "disabled" });
 }
 
 type StoredRound = { userMessage: string; forcedSkills: { id: string; name: string }[] };
@@ -73,23 +96,23 @@ test("选两项内置技能发一轮：模型读到正文、「过程」第一�
   const box = page.getByRole("textbox", { name: "对这本书说点什么" });
   await expect(box).toBeVisible();
 
-  // —— 上下文里那一行，空着 ——
-  await expect(row(page)).toContainText("技能（本轮直接带上）：");
-  await expect(row(page).locator("[data-forced-skill]")).toHaveCount(0);
-  await shoot(sidebar(page).locator("[data-next-round]"), page, "1-row-empty.png");
+  // —— 摊开「上下文」：技能那一块，空着 ——
+  await setOpen(page, true);
+  await expect(block(page)).toHaveAttribute("aria-label", "技能");
+  await expect(block(page)).toContainText("这一区暂时没有内容");
+  await expect(block(page).locator("[data-forced-skill]")).toHaveCount(0);
+  await shoot(block(page), page, "1-block-empty.png");
 
-  // —— 下拉：两项内置技能，名字 + 说明 ——
-  await row(page).getByRole("button", { name: "＋ 选技能" }).click();
-  const picker = row(page).locator("[data-forced-skill-picker]");
-  await expect(picker.locator("[data-forced-skill-option]")).toHaveCount(2);
-  await expect(picker.locator('[data-forced-skill-option="卷纲规划"]')).toContainText("规划一卷的主线、分幕和节奏时用。");
-  await shoot(sidebar(page).locator("[data-next-round]"), page, "2-picker.png");
-  await picker.locator('[data-forced-skill-option="卷纲规划"]').click();
-  await picker.locator('[data-forced-skill-option="审稿"]').click();
+  // —— 全局框：两项内置技能，名字 + 说明 ——
+  await addButton(page).click();
+  await expect(picker(page).locator("button[data-row-id]")).toHaveCount(2);
+  await expect(picker(page).locator('button[data-row-id="卷纲规划"]')).toContainText("规划一卷的主线、分幕和节奏时用。");
+  await shoot(picker(page), page, "2-picker.png");
   await page.keyboard.press("Escape");
-  await expect(picker).toHaveCount(0);
-  await expect(row(page).locator("[data-forced-skill]")).toHaveText(["卷纲规划×", "审稿×"]);
-  await shoot(sidebar(page).locator("[data-next-round]"), page, "3-row-two-picked.png");
+  await addSkill(page, "卷纲规划");
+  await addSkill(page, "审稿");
+  await expect(block(page).locator("[data-forced-skill]")).toHaveText(["卷纲规划×", "审稿×"]);
+  await shoot(block(page), page, "3-block-two-picked.png");
 
   // —— 发：模型读到了这两项正文；选中的清空 ——
   const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/agent/chat"));
@@ -97,7 +120,8 @@ test("选两项内置技能发一轮：模型读到正文、「过程」第一�
   await page.getByRole("button", { name: "发送" }).click();
   expect((await sent).postDataJSON().forwardedProps.forcedSkillIds).toEqual(["卷纲规划", "审稿"]);
   await expect(sidebar(page).getByText(`收到：${Q1}（这一轮钉在整本书上）（读到技能正文：卷纲规划、审稿）`)).toBeVisible();
-  await expect(row(page).locator("[data-forced-skill]")).toHaveCount(0);
+  await setOpen(page, true);
+  await expect(block(page).locator("[data-forced-skill]")).toHaveCount(0);
 
   // —— 「过程」第一步 ——
   const first = sidebar(page).locator("article[data-round-index]").filter({ hasText: Q1 });
@@ -135,4 +159,130 @@ test("选两项内置技能发一轮：模型读到正文、「过程」第一�
   const reread = sidebar(page).locator("article[data-round-index]").filter({ hasText: Q1 });
   await reread.getByRole("tab", { name: /^过程 · / }).click();
   await expect(reread.locator("[data-step-forced-skills]")).toHaveText("带上技能「卷纲规划」、「审稿」");
+});
+
+/* ------------------------------------------------------------------------------------------------------------------------------ */
+
+/** 样例书：别的区都有东西，「技能」那一块挨着「写作守则」才看得出摆在哪。 */
+let sample: World | null = null;
+
+test.afterAll(async () => {
+  sample = null;
+  await disposeAllWorlds();
+});
+
+test("技能像其他部分一样：摊开时在「写作守则」下面一块、块底下「＋ 添加技能」开全局框；满 3 项点不动；收着时摘要一行在守则那一行下面", async ({ page }) => {
+  sample = await startSampleWorld();
+  await mkdir(LAYOUT_SHOTS, { recursive: true });
+  for (const [folder, description] of [
+    ["卷纲规划", "规划一卷的主线、分幕和节奏时用。"],
+    ["审稿", "审读一章的节奏、人设和伏笔时用。"],
+    ["人设", "设计、打磨角色或做人物卡时用。"],
+    ["感情线", "规划或推进感情线时用。"],
+  ] as const) {
+    putBuiltin(sample, folder, folder, description, `${folder}的正文。`);
+  }
+  // 一条写作守则：收着时摘要里有「写作守则」那一行，才问得出技能那一行是不是紧跟在它下面。走真写入端点。
+  const ruled = await page.request.post(`${sample.baseURL}/api/writing-rules`, { data: { text: "对白少用感叹号" } });
+  expect(ruled.ok()).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(sample.baseURL);
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  if (!(await contextCard(page).isVisible())) {
+    const current = sidebar(page).locator('[data-collab-scroll="index"] button[aria-current="true"]');
+    if ((await current.count()) > 0) await current.first().click();
+    else await sidebar(page).getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
+  }
+  await expect(contextCard(page)).toBeVisible();
+  const countNow = async () => Number(/^上下文 · (\d+) 项/.exec((await toggleOf(page).textContent()) ?? "")?.[1] ?? NaN);
+  const before = await countNow();
+
+  // —— 摊开：「技能」那一块是「写作守则」的下一个兄弟（同一个容器，不在抬头下面）；「＋ 添加技能」在它里面，「计划」那一排照旧四颗 ——
+  await setOpen(page, true);
+  expect(
+    await block(page).evaluate((node) => ({
+      previous: node.previousElementSibling?.getAttribute("aria-label") ?? null,
+      underHeader: node.parentElement === node.closest("[data-next-round]"),
+      heading: node.firstElementChild?.firstElementChild?.textContent ?? null,
+    })),
+  ).toEqual({ previous: "写作守则", underHeader: false, heading: "技能" });
+  await expect(addButton(page)).toBeVisible();
+  await expect(regionOf(page, "计划").getByRole("button", { name: /^＋ 添加/ })).toHaveText([
+    "＋ 添加计划节点",
+    "＋ 添加大纲",
+    "＋ 添加故事线",
+    "＋ 添加时间点",
+  ]);
+  // 块头、块底下那一颗和别的区量出来一样（同一个 `SectionHeading` / `AddButton`）。
+  const looksOf = (region: Locator) =>
+    region.evaluate((node) => {
+      const heading = node.firstElementChild?.firstElementChild as HTMLElement;
+      const add = node.querySelector<HTMLElement>('button[aria-label^="＋"]')!;
+      const pick = (element: HTMLElement) => {
+        const style = getComputedStyle(element);
+        return { size: style.fontSize, weight: style.fontWeight, color: style.color, spacing: style.letterSpacing };
+      };
+      return { heading: pick(heading), add: pick(add), gap: getComputedStyle(node).marginBottom };
+    });
+  expect(await looksOf(block(page))).toEqual(await looksOf(regionOf(page, "关联参考资料")));
+
+  // —— 全局框：抬头「添加技能」、能搜、每行名字 + 说明；点一项带上、框关 ——
+  await addButton(page).click();
+  await expect(picker(page).locator("button[data-row-id]")).toHaveCount(4);
+  await expect(picker(page).getByRole("textbox", { name: "添加技能搜索" })).toHaveAttribute("placeholder", "搜索技能…");
+  await expect(picker(page).locator('button[data-row-id="人设"]')).toContainText("设计、打磨角色或做人物卡时用。");
+  await shoot(picker(page), page, "1-picker.png", LAYOUT_SHOTS);
+  await picker(page).getByRole("textbox", { name: "添加技能搜索" }).fill("审");
+  await expect(picker(page).locator("button[data-row-id]")).toHaveCount(1);
+  await picker(page).locator('button[data-row-id="审稿"]').click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(block(page).locator("[data-forced-skill]")).toHaveText(["审稿×"]);
+
+  // —— 满 3 项：其余点不动「一轮最多带 3 项」，已带上的「已经带上了」 ——
+  await addSkill(page, "卷纲规划");
+  await addSkill(page, "人设");
+  await expect(block(page).locator("[data-forced-skill]")).toHaveText(["审稿×", "卷纲规划×", "人设×"]);
+  await addButton(page).click();
+  await expect(picker(page).getByRole("button", { name: "选择 感情线 · 一轮最多带 3 项", exact: true })).toBeDisabled();
+  await expect(picker(page).getByRole("button", { name: "选择 审稿 · 已经带上了", exact: true })).toBeDisabled();
+  await shoot(picker(page), page, "2-picker-full.png", LAYOUT_SHOTS);
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toHaveCount(0);
+
+  // —— 小签 × 拿掉一项：摊开（点了两项）——
+  await block(page).getByRole("button", { name: "这一轮不带技能「人设」" }).click();
+  await expect(block(page).locator("[data-forced-skill]")).toHaveText(["审稿×", "卷纲规划×"]);
+  // 卡比它那一格高，在那一格里滚：截那一格（看得见的那一截），截整张卡会是一长条没画出来的空白。
+  await block(page).scrollIntoViewIfNeeded();
+  await shoot(sidebar(page).locator('[data-collab-scroll="context"]'), page, "3-expanded-two.png", LAYOUT_SHOTS);
+
+  // —— 收着：摘要里「技能（2 条）：审稿、卷纲规划」紧跟在「写作守则」那一行下面，表题加重（量算出来的样式）；没有「＋ 添加技能」；N 多 2 ——
+  await setOpen(page, false);
+  const line = contextCard(page).locator('[data-context-summary="skills"]');
+  await expect(line).toHaveText("技能（2 条）：审稿、卷纲规划");
+  expect(await line.evaluate((node) => node.previousElementSibling?.getAttribute("data-context-summary") ?? null)).toBe("rule");
+  const looks = await line.evaluate((node) => {
+    const of = (element: HTMLElement | null | undefined) =>
+      element ? { weight: Number(getComputedStyle(element).fontWeight), color: getComputedStyle(element).color } : null;
+    return {
+      label: of(node.querySelector<HTMLElement>("[data-context-summary-label]")),
+      name: of(node.querySelector<HTMLElement>("[data-context-summary-item] button")),
+      rule: of(node.previousElementSibling?.querySelector<HTMLElement>("[data-context-summary-label]")),
+    };
+  });
+  expect(looks.label!.weight).toBeGreaterThan(looks.name!.weight);
+  expect(looks.label!.color).not.toBe(looks.name!.color);
+  // 和「写作守则」那一行的表题同一档。
+  expect(looks.rule).toEqual(looks.label);
+  await expect(contextCard(page).getByRole("button", { name: "＋ 添加技能" })).toHaveCount(0);
+  await expect(block(page)).toHaveCount(0);
+  expect(await countNow()).toBe(before + 2);
+  await shoot(contextCard(page), page, "4-collapsed-two.png", LAYOUT_SHOTS);
+
+  // —— 点摘要里的名字：摊开，技能那一块在 ——
+  await line.getByRole("button", { name: "在上下文里查看技能「卷纲规划」" }).click();
+  await expect(toggleOf(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(block(page).locator("[data-forced-skill]")).toHaveText(["审稿×", "卷纲规划×"]);
 });

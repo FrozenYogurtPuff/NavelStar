@@ -2,16 +2,23 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillSummary } from "../api/skills";
 import { work } from "../fixture";
+import type { Work } from "../types";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
 import { VariantA } from "./VariantA";
 
 /**
- * 协作栏「上下文」里那一行「技能（本轮直接带上）」（作者 10-10：「在上下文中加一个可以选择本轮强制注入某个技能的入口……你设计一下」，
- * CONTROL 定的样子）。从 `VariantA` 进来，真会话、真协作格，只把网络换成一个记状态的假后端（同 `empty-book-collab.test.tsx`）。
+ * 协作栏「上下文」里点名本轮直接带上的技能（作者 10-10：「在上下文中加一个可以选择本轮强制注入某个技能的入口……你设计一下」）。从
+ * `VariantA` 进来，真会话、真协作格，只把网络换成一个记状态的假后端（同 `empty-book-collab.test.tsx`）。
  *
- * 判据：清单只列开着、认得出的（关掉的、坏的、写作守则不在）；多选、最多 3；小签 ×；请求里带对 id；后端收下之后清空；422 时那句话
- * 显示出来、选中的不清；「过程」第一步「带上技能「…」」——本次发的那一轮、重开读回来的那一轮都有。
+ * 10-10 作者几句改了摆法：「上下文展开时，技能也应像其他部分一样在内部显示」「选技能部分也弹出一个全局modal」「应该在写作守则的下面
+ * 显示「技能」，然后下方一行有「＋ 添加技能」」（~~按钮放进「计划」那一排~~：作者随后更正「我看错了，按钮不应该放在一起」）。所以：
+ * - 摊开：「写作守则」下一个兄弟就是「技能」那一块，小签带 ×，块底下一颗「＋ 添加技能」（「计划」那一排没有它）；点开全局框「添加技能」
+ *   （能搜；点一项带上、框关；已带上的、满 3 项时其余的点不动，理由逐字）。
+ * - 收着：摘要里一行「技能（N 条）：A、B」，排在「写作守则」那一行下面；没点不出；收着时没有「＋ 添加技能」。抬头的 N 算进去。
+ *
+ * 照旧：清单只列开着、认得出的（关掉的、坏的、写作守则不在）；请求里带对 id；后端收下之后清空；422 时那句话显示出来、选中的不清；「过程」
+ * 第一步「带上技能「…」」——本次发的那一轮、重开读回来的那一轮都有。
  */
 
 afterEach(() => {
@@ -52,9 +59,10 @@ const LISTED: SkillSummary[] = [
 
 type Chat = { forwardedProps: Record<string, unknown> };
 
-function stubBackend(options: { refuse?: string } = {}) {
+function stubBackend(options: { refuse?: string; skillsDown?: boolean } = {}) {
   const chats: Chat[] = [];
   const saved: Record<string, unknown>[] = [];
+  const reads = { skills: 0 };
   const json = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
   vi.stubGlobal(
@@ -64,7 +72,10 @@ function stubBackend(options: { refuse?: string } = {}) {
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       const path = new URL(url, "http://localhost").pathname;
-      if (path === "/api/skills") return json({ root: "/data/skills", rootExists: true, skills: LISTED });
+      if (path === "/api/skills") {
+        reads.skills += 1;
+        return options.skillsDown ? json({ detail: "技能文件夹读不了" }, 500) : json({ root: "/data/skills", rootExists: true, skills: LISTED });
+      }
       if (path === "/api/agent/chat") {
         if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
         const body = JSON.parse(raw) as Chat & { messages: { role: string; content: string }[] };
@@ -106,12 +117,20 @@ function stubBackend(options: { refuse?: string } = {}) {
       return json({});
     }),
   );
-  return { chats, saved };
+  return { chats, saved, reads };
 }
 
-function open() {
+/** 一条开着的写作守则：收着时摘要里有「写作守则」那一行，才问得出技能那一行是不是紧跟在它下面。 */
+const RULED: Work = {
+  ...work,
+  writingRules: [
+    { id: "r1", text: "对白少用感叹号", enabled: true, createdAt: "2026-10-10T00:00:00Z", updatedAt: "2026-10-10T00:00:00Z", sourceChangeItemId: null },
+  ],
+};
+
+function open(book: Work = work) {
   render(
-    <SessionProvider work={work} initialSurface="write">
+    <SessionProvider work={book} initialSurface="write">
       <VariantA />
     </SessionProvider>,
   );
@@ -119,20 +138,39 @@ function open() {
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
-const row = () => sidebar().querySelector<HTMLElement>("[data-forced-skills]") as HTMLElement;
-const chips = () => [...row().querySelectorAll<HTMLElement>("[data-forced-skill]")].map((one) => one.dataset.forcedSkill);
+const card = () => within(sidebar()).getByRole("region", { name: "上下文" });
+const toggle = () => within(card()).getByRole("button", { name: /^上下文/ });
+const count = () => Number(/^上下文 · (\d+) 项/.exec(toggle().textContent ?? "")?.[1] ?? NaN);
+function openCard() {
+  if (toggle().getAttribute("aria-expanded") === "false") fireEvent.click(toggle());
+}
+function closeCard() {
+  if (toggle().getAttribute("aria-expanded") === "true") fireEvent.click(toggle());
+}
+/** 摊开时技能那一块（收着时没有）。 */
+const block = () => card().querySelector<HTMLElement>("[data-forced-skills]");
+const chips = () => [...(block()?.querySelectorAll<HTMLElement>("[data-forced-skill]") ?? [])].map((one) => one.dataset.forcedSkill);
+/** 收着时摘要里技能那一行。 */
+const summaryLine = () => card().querySelector<HTMLElement>('[data-context-summary="skills"]');
+const region = (name: string) => within(card()).getByRole("region", { name });
 
+/** 点技能那一块底下的「＋ 添加技能」，等框里读回来的那几行。 */
 async function openPicker() {
-  fireEvent.click(within(row()).getByRole("button", { name: "＋ 选技能" }));
-  return waitFor(() => {
-    const picker = row().querySelector<HTMLElement>("[data-forced-skill-picker]");
-    expect(picker?.querySelector("[data-forced-skill-option]")).not.toBeNull();
-    return picker as HTMLElement;
-  });
+  fireEvent.click(within(block()!).getByRole("button", { name: "＋ 添加技能" }));
+  const dialog = screen.getByRole("dialog", { name: "添加技能" });
+  await waitFor(() => expect(dialog.querySelector("button[data-row-id]")).not.toBeNull());
+  return dialog;
 }
 
-const option = (picker: HTMLElement, id: string) =>
-  picker.querySelector<HTMLButtonElement>(`[data-forced-skill-option="${CSS.escape(id)}"]`);
+const option = (dialog: HTMLElement, id: string) =>
+  dialog.querySelector<HTMLButtonElement>(`button[data-row-id="${CSS.escape(id)}"]`);
+
+/** 开框、点一项（框随即关上）。 */
+async function pick(id: string) {
+  const dialog = await openPicker();
+  fireEvent.click(option(dialog, id)!);
+  expect(screen.queryByRole("dialog", { name: "添加技能" })).toBeNull();
+}
 
 async function ask(text: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "对这一章说点什么" }), { target: { value: text } });
@@ -177,46 +215,142 @@ function absorbRunRejection(expected: string) {
   };
 }
 
-describe("「技能（本轮直接带上）」那一行", () => {
-  it("下拉只列开着、认得出的技能（写作守则、关掉的、坏的都不在），每项名字 + 说明", async () => {
+describe("「添加技能」那一把全局框", () => {
+  it("「＋ 添加技能」在技能那一块底下那一排（同别的区的「＋ 添加…」）；「计划」那一排没有它", () => {
     stubBackend();
     open();
-    expect(row().textContent).toContain("技能（本轮直接带上）");
-    const picker = await openPicker();
-    expect([...picker.querySelectorAll<HTMLElement>("[data-forced-skill-option]")].map((one) => one.dataset.forcedSkillOption)).toEqual([
+    openCard();
+    const add = within(block()!).getByRole("button", { name: "＋ 添加技能" });
+    // 块底下那一排：块里最后一个孩子，里面就这一颗。
+    expect(block()!.lastElementChild).toBe(add.parentElement);
+    expect(within(region("计划")).queryByRole("button", { name: "＋ 添加技能" })).toBeNull();
+    expect(within(card()).getAllByRole("button", { name: "＋ 添加技能" })).toHaveLength(1);
+  });
+
+  it("点开是全局框：抬头「添加技能」、搜索框淡字「搜索技能…」；只列开着、认得出的（写作守则、关掉的、坏的都不在），每行名字 + 说明；能搜", async () => {
+    const backend = stubBackend();
+    open();
+    openCard();
+    const dialog = await openPicker();
+    // 盖在整个页面上，不画在卡里（同那几把，`PickerHost`）。
+    expect(dialog.closest("[data-next-round]")).toBeNull();
+    expect([...dialog.querySelectorAll<HTMLElement>("button[data-row-id]")].map((one) => one.dataset.rowId)).toEqual([
       "卷纲规划",
       "审稿",
       "人设",
       "感情线",
     ]);
-    expect(option(picker, "卷纲规划")?.textContent).toBe("卷纲规划卷纲规划时用");
+    expect(option(dialog, "卷纲规划")?.textContent).toBe("卷纲规划卷纲规划时用");
+    expect(option(dialog, "卷纲规划")?.querySelector("[data-row-description]")?.textContent).toBe("卷纲规划时用");
+    const search = within(dialog).getByRole("textbox", { name: "添加技能搜索" });
+    expect(search).toHaveAttribute("placeholder", "搜索技能…");
+    fireEvent.change(search, { target: { value: "审" } });
+    expect([...dialog.querySelectorAll<HTMLElement>("button[data-row-id]")].map((one) => one.dataset.rowId)).toEqual(["审稿"]);
+    // 每次点开现读一遍。
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(backend.reads.skills).toBe(1);
+    await openPicker();
+    expect(backend.reads.skills).toBe(2);
   });
 
-  it("多选、最多 3 项：第 4 项点不动、说一句；小签上的 × 拿掉一项，又能选了", async () => {
+  it("点一项就带上、框关上；再开，已带上的那一项点不动，理由「已经带上了」", async () => {
     stubBackend();
     open();
-    const picker = await openPicker();
-    for (const id of ["卷纲规划", "审稿", "人设"]) fireEvent.click(option(picker, id)!);
-    expect(chips()).toEqual(["卷纲规划", "审稿", "人设"]);
-    expect(option(picker, "感情线")).toBeDisabled();
-    expect(picker.querySelector("[data-forced-skills-full]")?.textContent).toBe("一轮最多带 3 项技能");
-    fireEvent.click(option(picker, "感情线")!);
-    expect(chips()).toEqual(["卷纲规划", "审稿", "人设"]);
-
-    fireEvent.click(within(row()).getByRole("button", { name: "这一轮不带技能「审稿」" }));
-    expect(chips()).toEqual(["卷纲规划", "人设"]);
-    expect(option(row(), "感情线")).toBeEnabled();
-    // 再点一次选中的那一项也是拿掉。
-    fireEvent.click(option(row(), "人设")!);
+    openCard();
+    await pick("卷纲规划");
     expect(chips()).toEqual(["卷纲规划"]);
+    const dialog = await openPicker();
+    const taken = within(dialog).getByRole("button", { name: "选择 卷纲规划 · 已经带上了" });
+    expect(taken).toBeDisabled();
+    fireEvent.click(taken);
+    expect(screen.getByRole("dialog", { name: "添加技能" })).toBe(dialog);
+    expect(within(dialog).getByRole("button", { name: "选择 审稿" })).toBeEnabled();
   });
 
+  it("满 3 项：其余的点不动，理由「一轮最多带 3 项」；小签上的 × 拿掉一项，又能选了", async () => {
+    stubBackend();
+    open();
+    openCard();
+    for (const id of ["卷纲规划", "审稿", "人设"]) await pick(id);
+    expect(chips()).toEqual(["卷纲规划", "审稿", "人设"]);
+    let dialog = await openPicker();
+    expect(within(dialog).getByRole("button", { name: "选择 感情线 · 一轮最多带 3 项" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "选择 审稿 · 已经带上了" })).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    fireEvent.click(within(block()!).getByRole("button", { name: "这一轮不带技能「审稿」" }));
+    expect(chips()).toEqual(["卷纲规划", "人设"]);
+    dialog = await openPicker();
+    expect(within(dialog).getByRole("button", { name: "选择 感情线" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "选择 审稿" })).toBeEnabled();
+  });
+
+  it("读不到技能：框照样开，列表那一格说为什么", async () => {
+    stubBackend({ skillsDown: true });
+    open();
+    openCard();
+    fireEvent.click(within(block()!).getByRole("button", { name: "＋ 添加技能" }));
+    const dialog = screen.getByRole("dialog", { name: "添加技能" });
+    await waitFor(() => expect(dialog.textContent).toContain("没能读到技能："));
+    expect(dialog.querySelector("button[data-row-id]")).toBeNull();
+  });
+});
+
+describe("「技能（本轮直接带上）」跟别的部分一个摆法", () => {
+  it("摊开：技能那一块在摊开的那一段里，和别的区是兄弟（同一个容器），不在抬头下面；是「写作守则」那一块的下一个兄弟", () => {
+    stubBackend();
+    open();
+    expect(block()).toBeNull();
+    openCard();
+    const mine = block()!;
+    expect(mine).toHaveAttribute("aria-label", "技能");
+    expect(mine.parentElement).toBe(region("计划").parentElement);
+    expect(mine.parentElement).not.toBe(card());
+    expect(mine.previousElementSibling).toBe(region("写作守则"));
+    // 块头、空着那一句、底下那一颗同别的区（`SectionHeading` / `EmptySection` / `AddButton`）。
+    expect(mine.textContent).toBe("技能0 项这一区暂时没有内容＋ 添加技能");
+    closeCard();
+    expect(block()).toBeNull();
+  });
+
+  it("收着：点了两项，摘要里一行「技能（2 条）：卷纲规划、审稿」，紧跟在「写作守则」那一行下面；抬头的 N 多 2；没有「＋ 添加技能」", async () => {
+    stubBackend();
+    open(RULED);
+    const before = count();
+    expect(summaryLine()).toBeNull();
+    openCard();
+    await pick("卷纲规划");
+    await pick("审稿");
+    closeCard();
+    const line = summaryLine()!;
+    expect(line.textContent).toBe("技能（2 条）：卷纲规划、审稿");
+    expect(line.querySelector("[data-context-summary-label]")?.textContent).toBe("技能（2 条）");
+    expect(line.previousElementSibling?.getAttribute("data-context-summary")).toBe("rule");
+    expect(count()).toBe(before + 2);
+    expect(within(card()).queryByRole("button", { name: "＋ 添加技能" })).toBeNull();
+    expect(card().querySelector("[data-forced-skill]")).toBeNull();
+
+    // 点名字：摊开，技能那一块在。
+    fireEvent.click(within(line).getByRole("button", { name: "在上下文里查看技能「审稿」" }));
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(chips()).toEqual(["卷纲规划", "审稿"]);
+  });
+
+  it("没点：收着时没有技能那一行，抬头的 N 不算", () => {
+    stubBackend();
+    open();
+    expect(summaryLine()).toBeNull();
+    expect(card().textContent).not.toContain("技能");
+  });
+});
+
+describe("只管这一轮", () => {
   it("发一轮：请求带对 id；后端收下之后选中的清空；下一轮不带；「过程」第一步「带上技能「卷纲规划」、「审稿」」", async () => {
     const backend = stubBackend();
     open();
-    const picker = await openPicker();
-    fireEvent.click(option(picker, "卷纲规划")!);
-    fireEvent.click(option(picker, "审稿")!);
+    openCard();
+    await pick("卷纲规划");
+    await pick("审稿");
     await ask("排一下第一卷");
     await waitFor(() => expect(backend.chats).toHaveLength(1));
     expect(backend.chats[0].forwardedProps["forcedSkillIds"]).toEqual(["卷纲规划", "审稿"]);
@@ -237,8 +371,8 @@ describe("「技能（本轮直接带上）」那一行", () => {
     const rejection = absorbRunRejection(`HTTP 422: ${JSON.stringify({ detail: "技能「审稿」作者关掉了" })}`);
     try {
       open();
-      const picker = await openPicker();
-      fireEvent.click(option(picker, "审稿")!);
+      openCard();
+      await pick("审稿");
       await ask("看看这一段");
       await waitFor(() => expect(backend.chats).toHaveLength(1));
       await waitFor(() => expect(sidebar().textContent).toContain("技能「审稿」作者关掉了"));
@@ -251,8 +385,8 @@ describe("「技能（本轮直接带上）」那一行", () => {
   it("重开读回来的那一轮：「过程」第一步照样写着带了哪几项", async () => {
     const backend = stubBackend();
     open();
-    const picker = await openPicker();
-    fireEvent.click(option(picker, "感情线")!);
+    openCard();
+    await pick("感情线");
     await ask("写感情线");
     await waitFor(() => expect(screen.getByText("收到第 1 句。")).toBeInTheDocument());
     expect(backend.saved).toHaveLength(1);

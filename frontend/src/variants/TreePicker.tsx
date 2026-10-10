@@ -58,6 +58,8 @@ type TreePickerProps = {
     ids: ReadonlySet<string>;
     reason: string;
   };
+  /** 一行都没有时那一句（`TreeList` 的 `empty`）。只在 `rows` 是空的时候用上；搜没了照旧「没有符合的条目。」。 */
+  empty?: string;
 } & (
   | {
       selectedId: string | null;
@@ -74,7 +76,7 @@ type TreePickerProps = {
 );
 
 export function TreePicker(props: TreePickerProps) {
-  const { title, rows, onClose, placeholder, leading, footer, insert, unavailable } =
+  const { title, rows, onClose, placeholder, leading, footer, insert, unavailable, empty } =
     props;
   // 搜索、折叠、插入草稿住在列表体的状态里（`TreeList.tsx`）；这一层是模态外壳：遮罩、框、标题栏（＋ / Esc）、Esc 分两步退。
   const state = useTreeListState(rows);
@@ -226,6 +228,7 @@ export function TreePicker(props: TreePickerProps) {
           blockedReason={blockedReason}
           onChoose={(id) => choose(id)}
           scrollRef={listRef}
+          empty={rows.length === 0 ? empty : undefined}
           insert={insert}
         />
 

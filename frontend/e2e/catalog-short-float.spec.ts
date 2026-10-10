@@ -1,5 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
@@ -24,6 +25,11 @@ let world: World;
 test.beforeAll(async () => {
   world = await startSampleWorld();
   await mkdir(SHOTS, { recursive: true });
+  // 「＋ 添加技能」那一把列的是内置技能文件夹里开着的技能；这一次的临时文件夹本来是空的，放四项进去，框里才有行可量。
+  for (const name of ["卷纲规划", "审稿", "人设", "感情线"]) {
+    mkdirSync(join(world.builtinSkills, name), { recursive: true });
+    writeFileSync(join(world.builtinSkills, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name}时用。\n---\n${name}的正文。\n`, "utf-8");
+  }
 });
 
 test.afterAll(async () => {
@@ -194,8 +200,12 @@ test("缺省大小的浮窗里打开目录：筛选最后一排小签完整（�
   await shotAround(page, win, `${process.env.SHOT_TAG ?? "after"}-default-float-scrolled.png`);
 });
 
-/** 上下文那张卡上「＋ 添加…」的全部九把（`VariantAWrite` 里的 `AddButton`），都是 `PickerHost` → `TreePicker` → `TreeList`，不传 `minListHeight`。 */
+/**
+ * 上下文那张卡上「＋ 添加…」的全部十把（`VariantAWrite` 里的 `AddButton`），都是 `PickerHost` → `TreePicker` → `TreeList`，不传 `minListHeight`。
+ * ~~九把~~：10-10 多了「技能」那一块底下的「＋ 添加技能」（那一块紧跟在「写作守则」下面，所以排第一）。
+ */
 const CONTEXT_PICKERS = [
+  "＋ 添加技能",
   "＋ 添加计划节点",
   "＋ 添加大纲",
   "＋ 添加故事线",
@@ -207,7 +217,7 @@ const CONTEXT_PICKERS = [
   "＋ 添加笔记",
 ];
 
-test("上下文「＋ 添加…」九把挑选框照旧：清单露出不止三行、滚得到最后一行、最后一张卡点得到", async ({ page }) => {
+test("上下文「＋ 添加…」十把挑选框照旧：清单露出不止三行、滚得到最后一行、最后一张卡点得到", async ({ page }) => {
   await openWrite(page);
   // 样例书里没有笔记，「＋ 添加笔记」那一把只有一句「没有符合的条目。」，没有行可量：先在浮窗目录里新建一张，再把窗口收起来，不挡右边。
   const win = await newWindow(page);
@@ -225,12 +235,14 @@ test("上下文「＋ 添加…」九把挑选框照旧：清单露出不止三�
   }
   const toggle = card.getByRole("button", { name: /^上下文/ });
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-  // 卡上的「＋ 添加…」正好是这九把：多一把少一把都要有人来补这张单子。
+  // 卡上的「＋ 添加…」正好是这十把：多一把少一把都要有人来补这张单子。
   await expect(card.getByRole("button", { name: /^＋ 添加/ })).toHaveText(CONTEXT_PICKERS);
   for (const [index, name] of CONTEXT_PICKERS.entries()) {
     await card.getByRole("button", { name, exact: true }).click();
     const picker = page.getByRole("dialog");
     await expect(picker).toHaveCount(1);
+    // 「添加技能」那一把打开时现读技能清单：等行到了再量（别的几把行是打开那一刻就有的，这一句当场过）。
+    await expect(picker.locator("button[data-row-id]").first()).toBeVisible();
     const measured = await reach(picker, null);
     expect(measured.rowHeight, name).toBeGreaterThan(0);
     // 至少三行；样例书里不到三行的（故事线只有两条）框跟着缩，那就得整份都露出来。

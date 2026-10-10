@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+} from "react";
 import { createPortal } from "react-dom";
 import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
@@ -108,8 +119,7 @@ import {
   TinyButton,
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
-import { ForcedSkillsRow } from "../agent/ForcedSkillsRow";
-import type { ForcedSkill } from "../agent/forcedSkills";
+import { SKILL_PICKER, withForcedSkill, type ForcedSkill } from "../agent/forcedSkills";
 import { useFoldAnchor } from "../agent/foldAnchor";
 import { wroteChangeList } from "../agent/changeListReads";
 import { NameDialog } from "../NameDialog";
@@ -4442,6 +4452,8 @@ export function CollabBody() {
  *   显示完整的条目名，如关联设定与关系（5条）：后面应该有完整的五条名字，不能只写两三条就……。」
  *   ~~放不下由 CSS 收成省略号~~——那正是作者看到的「只写两三条」：一行 `truncate` 把后面几条全吞了。
  *   一个名字尽量不从中间断开（`inline-block`：整颗挪到下一行），只有它自己比一行还宽时才在它里面断（`break-words`）。
+ *   **点了技能就多一行「技能（N 条）：…」**（作者 10-10「技能也应像其他部分一样」），排在「写作守则」那一行下面——同摊开时技能
+ *   那一块的位置（`SKILLS_AFTER`）；没点就没有这一行。
  * - ~~**下半段**：和上一轮比**变了的那几条**，画成摊开后的完整卡片（`ContextRow` 原样，能勾能改）。没有变化、或者
  *   判不出基准时，这一段不存在。~~ **作者 2026-09-26 撤掉了这一段**：「现在上下文修改的话也不在收缩状态显示卡片，收缩状态
  *   永远只显示现在的『当前选区（1 条）：第1章 …』『光标前后原文（3 条）：…』等一行一样的东西，卡片不再显示，不然太占地方。」
@@ -4468,14 +4480,25 @@ function NextRoundCard({
 }: {
   list: ContextList;
   basis: Record<string, string> | null;
-  /** 这一轮直接带上的技能（作者 10-10）：卡里一行「技能（本轮直接带上）」，收着摊开都在（`ForcedSkillsRow`）。 */
+  /**
+   * 这一轮直接带上的技能（作者 10-10）。和别的部分一个摆法（作者 10-10：「上下文展开时，技能也应像其他部分一样在内部显示」「应该在
+   * 写作守则的下面显示「技能」，然后下方一行有「＋ 添加技能」」）：摊开时是摊开那一段里的一块「技能」（`ForcedSkillsBlock`，紧跟在
+   * 「写作守则」下面，自己底下一颗「＋ 添加技能」），收着时摘要里一行「技能（N 条）：…」（`ForcedSkillsSummary`）；抬头的 N 也算它们。
+   *
+   * ~~收着摊开都在：一行「技能（本轮直接带上）」挂在抬头正下方，不跟着摊开收起走——点名带了什么，作者发送前得一眼看见（CONTROL
+   * 10-10）~~：作者 10-10 23:4x 那一句推翻了它。「发送前一眼看见」改走摘要那一行。
+   */
   forcedSkills: readonly ForcedSkill[];
-  onForcedSkills: (next: readonly ForcedSkill[]) => void;
+  onForcedSkills: Dispatch<SetStateAction<readonly ForcedSkill[]>>;
 }) {
   const [open, setOpen] = useState(false);
   const fold = useFoldAnchor<HTMLElement>(open);
-  /** 点了折叠态里的某一条：摊开之后要滚到它。摊开这一拍它还没挂上，所以记下来等下一拍。 */
-  const [revealing, setRevealing] = useState<string | null>(null);
+  /**
+   * 点了折叠态里的某一条：摊开之后要滚到它。摊开这一拍它还没挂上，所以记下来等下一拍。点的是技能那一行里的名字，滚到技能那一块
+   * （`skills`）。
+   */
+  const [revealing, setRevealing] = useState<{ kind: "entry"; id: string } | { kind: "skills" } | null>(null);
+  const skillsSlot: ForcedSkillsSlot = { picked: forcedSkills, onChange: onForcedSkills };
   /**
    * 「管理」点开的那个设置框（写作守则那一栏）。
    *
@@ -4484,17 +4507,26 @@ function NextRoundCard({
    * 上，就近给入口。
    */
   const [rulesOpen, setRulesOpen] = useState(false);
-  const count = sendableCount(list);
+  /*
+    点名的技能也算进 N（作者 10-10 23:4x「像其他部分一样」）：它们也是这一轮真的发出去的东西，摘要里「技能（N 条）」和这个 N 是同一把尺。
+    只这一个数加：这个 N 只画在抬头上，别处不拿它判断；长度提醒量的是清单那一段的字（`sentSize`），技能正文由后端附上、前端手里
+    没有——原来就不算，这一单不动。
+  */
+  const count = sendableCount(list) + forcedSkills.length;
   const size = useMemo(() => sentSize(list), [list]);
-  const summaries = sectionSummaries(list);
+  const summaries = withSkillsLine(sectionSummaries(list), forcedSkills.length > 0);
   const changed = new Set(changedEntries(list, basis).map((entry) => entry.id));
 
   useEffect(() => {
     if (!open || revealing === null) return;
-    // 按属性找，不按标题、不按行号：标题会重名，行号随清单重算而变（同 `CollabRound` 找步骤的那一处）。
-    const row = [...document.querySelectorAll<HTMLElement>("[data-context-entry]")].find(
-      (element) => element.dataset.contextEntry === revealing,
-    );
+    // 按属性找，不按标题、不按行号：标题会重名，行号随清单重算而变（同 `CollabRound` 找步骤的那一处）。技能滚到那一块（块头连小签
+    // 一起露出来），不滚到某一个小签：小签挤在一两行里，滚到哪一个都一样。
+    const row =
+      revealing.kind === "skills"
+        ? (document.querySelector<HTMLElement>("[data-forced-skills]") ?? undefined)
+        : [...document.querySelectorAll<HTMLElement>("[data-context-entry]")].find(
+            (element) => element.dataset.contextEntry === revealing.id,
+          );
     setRevealing(null);
     if (row !== undefined) scrollRowIntoPane(row);
   }, [open, revealing]);
@@ -4536,10 +4568,21 @@ function NextRoundCard({
           上下文约 {(size / 10000).toFixed(1)} 万字，有点长：AI 要读很久，也更费钱。用不上的可以展开取消勾选。
         </p>
       )}
-      <ForcedSkillsRow picked={forcedSkills} onChange={onForcedSkills} />
       {!open && summaries.length > 0 && (
         <div className="-mt-1 px-3 pb-2">
           {summaries.map((summary) => {
+            if (summary === "skills") {
+              return (
+                <ForcedSkillsSummary
+                  key="skills"
+                  skills={forcedSkills}
+                  onReveal={() => {
+                    setOpen(true);
+                    setRevealing({ kind: "skills" });
+                  }}
+                />
+              );
+            }
             // 列表型的那几系一条一行（作者 09-30，见 `LISTED_SUMMARIES`）；别的照旧「名字、名字、……」一路排下去。
             const listed = LISTED_SUMMARIES.has(summary.id);
             return (
@@ -4603,7 +4646,7 @@ function NextRoundCard({
                     aria-label={`在上下文里查看 ${entry.title}`}
                     onClick={() => {
                       setOpen(true);
-                      setRevealing(entry.id);
+                      setRevealing({ kind: "entry", id: entry.id });
                     }}
                     // `inline-block`：一个名字整颗挪到下一行，不从中间断开；`max-w-full` + `break-words` 只管
                     // 它自己比一行还宽那一种（那时候不断就横着溢出去了）。`text-left`：它自己折成几行时，每一行靠左
@@ -4637,7 +4680,7 @@ function NextRoundCard({
       )}
       {open && (
         <div className="border-t border-[#ece3d8] px-3 pb-3 pt-3">
-          <ContextPanel list={list} />
+          <ContextPanel list={list} skills={skillsSlot} />
         </div>
       )}
       {rulesOpen && (
@@ -4658,6 +4701,54 @@ function NextRoundCard({
  * 「名字、名字、……」一路排下去：作者 09-26 要的是收起时一系一行，不占地方。
  */
 const LISTED_SUMMARIES: ReadonlySet<ContextSectionId> = new Set(["beats"]);
+
+/**
+ * 摊开时技能那一块排在哪一区后面；收着时技能那一行同一个位置：「写作守则」（作者 10-10：「应该在写作守则的下面显示「技能」」）。
+ * 这是「屏幕次序 = 送出次序」的例外，理由写在 `ForcedSkillsBlock` 上。
+ */
+const SKILLS_AFTER: ContextSectionId = "rule";
+
+/**
+ * 收着时那几行，技能那一行（`"skills"`）插在 `SKILLS_AFTER` 那一区后面——那一区自己没有条目、不出行，也照样排在它该在的位置。
+ * 没点技能就原样交回。
+ */
+function withSkillsLine<T extends { id: ContextSectionId }>(summaries: T[], show: boolean): (T | "skills")[] {
+  if (!show) return summaries;
+  const rank = (id: ContextSectionId) => contextSections.findIndex((section) => section.id === id);
+  const cut = summaries.filter((summary) => rank(summary.id) <= rank(SKILLS_AFTER)).length;
+  return [...summaries.slice(0, cut), "skills", ...summaries.slice(cut)];
+}
+
+/**
+ * 收着时技能那一行：「技能（2 条）：卷纲规划、审稿」（作者 10-10 23:4x「像其他部分一样」）。长相照上面那几系的一行——表题连冒号深一档、
+ * 字重加一档（作者 09-18「表题加重」那一档），名字是按钮：点了摊开整张卡、滚到技能那一块。
+ *
+ * 和上一轮比不打圆点：点名的技能只管这一轮，发出去就清空，没有「上一轮」可比。收着时没有「＋ 添加技能」：和别的部分一样，增删在摊开里做。
+ */
+function ForcedSkillsSummary({ skills, onReveal }: { skills: readonly ForcedSkill[]; onReveal: () => void }) {
+  return (
+    <p data-context-summary="skills" className="text-left text-[11px] leading-5 text-[#8c7860]">
+      <span data-context-summary-label="" className="font-medium text-[#5b5047]">
+        技能（{skills.length} 条）
+      </span>
+      <span className="font-medium text-[#5b5047]">：</span>
+      {skills.map((skill, index) => (
+        <span key={skill.id} data-context-summary-item="">
+          {index > 0 && "、"}
+          <button
+            type="button"
+            // 带上「技能」两个字：一张设定卡也可能叫「审稿」，光写名字两颗按钮念出来一样。
+            aria-label={`在上下文里查看技能「${skill.name}」`}
+            onClick={onReveal}
+            className="inline-block max-w-full break-words text-left text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
+          >
+            {skill.name}
+          </button>
+        </span>
+      ))}
+    </p>
+  );
+}
 
 /**
  * 摘要里的一个名字。名字末尾的「（…）」（节拍的「（225 字）」、段的「（光标在这里）」）**连同它前面那一个字**不许拆开：名字太长折行时，
@@ -5070,12 +5161,12 @@ function isCardPicker(section: AddSection): section is CardPicker {
  * 是一把选择器的名字，不是一个 `ContextSection["id"]`；两者同名会让人以为清单上
  * 该有第五段。挑卡的那四把（`CARD_PICKERS`）同理，名字是卡的类名，不是段名。
  */
-type AddSection = "plan" | "outline" | "setting" | "material" | CardPicker;
+type AddSection = "plan" | "outline" | "setting" | "material" | CardPicker | "skill";
 
-function ContextPanel({ list }: { list: ContextList }) {
+function ContextPanel({ list, skills }: { list: ContextList; skills: ForcedSkillsSlot }) {
   const session = useSession();
   const [noting, setNoting] = useState<string | null>(null);
-  const openAdd = useAddPicker(setNoting);
+  const openAdd = useAddPicker(setNoting, skills);
 
   // ~~两本账的总条数~~——换章不跟着变（作者 2026-09-14）。数的是这一份清单上动过的行，见
   // `manualChangeCount` 头上。
@@ -5129,14 +5220,16 @@ function ContextPanel({ list }: { list: ContextList }) {
       {list.sections
         .filter((section) => section.id !== "passage")
         .map((section) => (
-        <ContextSectionBlock
-          key={section.id}
-          section={section}
-          at={list.focus}
-          noting={noting}
-          setNoting={setNoting}
-          onAdd={openAdd}
-        />
+        <Fragment key={section.id}>
+          <ContextSectionBlock
+            section={section}
+            at={list.focus}
+            noting={noting}
+            setNoting={setNoting}
+            onAdd={openAdd}
+          />
+          {section.id === SKILLS_AFTER && <ForcedSkillsBlock skills={skills} onAdd={() => openAdd("skill")} />}
+        </Fragment>
       ))}
 
       {/*
@@ -5181,14 +5274,7 @@ function ContextSectionBlock({
 
   return (
     <section aria-label={section.title} className="mb-4">
-      <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
-        <div className="text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81]">
-          {section.title}
-        </div>
-        {section.hint !== "" && (
-          <div className="text-[12px] text-[#a99e92]">{section.hint}</div>
-        )}
-      </div>
+      <SectionHeading title={section.title} hint={section.hint} />
 
       {section.id === "selection" ? (
         <SelectionCard section={section} />
@@ -5260,6 +5346,78 @@ function ContextSectionBlock({
           )}
         </div>
       )}
+    </section>
+  );
+}
+
+/** 这一轮直接带上的技能，从 `NextRoundCard` 递到摊开那一段里技能那一块（小签、底下那颗「＋ 添加技能」）。 */
+type ForcedSkillsSlot = {
+  picked: readonly ForcedSkill[];
+  onChange: Dispatch<SetStateAction<readonly ForcedSkill[]>>;
+};
+
+/** 清单每一区的块头：区名在左，提示（「3 项」「约 1.2 万字」）在右。技能那一块（`ForcedSkillsBlock`）也用这一个——同一个样子。 */
+function SectionHeading({ title, hint }: { title: string; hint: string }) {
+  return (
+    <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
+      <div className="text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81]">
+        {title}
+      </div>
+      {hint !== "" && (
+        <div className="text-[12px] text-[#a99e92]">{hint}</div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 摊开时「技能」那一块（作者 10-10：「上下文展开时，技能也应像其他部分一样在内部显示」「应该在写作守则的下面显示「技能」，然后下方
+ * 一行有「＋ 添加技能」」）。
+ *
+ * - 和别的区是兄弟（`ContextPanel` 里同一层）：块头（`SectionHeading`）、块间距（`mb-4`）、空着时那一句（`EmptySection`）、底下右对齐
+ *   那一排「＋ …」（`AddButton`）都是同一份。
+ * - 点了的画成小签带 ×（点 × 这一轮不带它）；最多 3 项、只管这一轮（后端收下那一轮就清空，422 时留着），这些照旧。
+ * - 「＋ 添加技能」点开是全局框（`PickerHost` 的 `kind: "skills"`），同别的区那几颗「＋ 添加…」。~~块里一颗「＋ 选技能」、点开一个
+ *   贴着它的下拉~~（`ForcedSkillsRow`，已删：作者 10-10「选技能部分也弹出一个全局modal」）。~~按钮放进「计划」那一排~~：作者
+ *   10-10 先这么说、随后更正「我看错了，按钮不应该放在一起」。
+ * - **紧跟在「写作守则」下面**（`SKILLS_AFTER`，作者 10-10 更正）。这是「屏幕次序 = 送出次序」那条规矩（`contextSections`）的
+ *   例外：技能正文是后端附在整份清单之后的（`backend/agent.py` 的 `round_text`，`forced_skills_section` 在 `context_text` 后面），
+ *   挪不到守则紧后面；它也不是清单上的一段，不在 `contextSections` 那张表里。屏幕上挨着守则，是因为两样都在说「这一轮照什么做」。
+ *   ~~排在最后（「笔记」后面），照送出顺序~~：CONTROL 10-10 定过一次，作者更正推翻了。收着时摘要那一行同一个位置。
+ */
+function ForcedSkillsBlock({ skills, onAdd }: { skills: ForcedSkillsSlot; onAdd: () => void }) {
+  const { picked, onChange } = skills;
+  return (
+    <section aria-label="技能" data-forced-skills="" className="mb-4">
+      <SectionHeading title="技能" hint={`${picked.length} 项`} />
+      {picked.length === 0 ? (
+        <EmptySection />
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {picked.map((skill) => (
+            <span
+              key={skill.id}
+              data-forced-skill={skill.id}
+              className="inline-flex max-w-full items-center gap-0.5 rounded-md bg-[#f1e6d5] py-0.5 pl-2 pr-0.5 text-[12px] leading-5 text-[#6b4f2a]"
+            >
+              <span className="min-w-0 truncate">{skill.name}</span>
+              <button
+                type="button"
+                aria-label={`这一轮不带技能「${skill.name}」`}
+                // 按函数改：同一拍里这一轮刚被后端收下、清空了，不拿一份旧的把清掉的几项写回来。
+                onClick={() => onChange((current) => current.filter((one) => one.id !== skill.id))}
+                className="grid h-5 w-5 shrink-0 place-items-center rounded text-[#a0866a] transition hover:bg-[#e8d8c1] hover:text-[#6b4f2a]"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {/* 同 `ContextSectionBlock` 底下那一排（右对齐）。动词照这一面板的「添加」（作者 09-11；CONTROL 10-10 不为它开例外）。 */}
+      <div className="mt-1.5 flex flex-wrap justify-end gap-1">
+        <AddButton label={SKILL_PICKER.button} onClick={onAdd} />
+      </div>
     </section>
   );
 }
@@ -5712,10 +5870,25 @@ function RowExcerpt({ entry }: { entry: ContextEntry }) {
  * `TreePicker`~~——它是 `absolute inset-0` 的一层，画在右栏里只盖得住右栏：520px 的框左边被栏裁掉一截、右边伸出屏幕（09-30 真浏览器里
  * 量的）。所以这里交回的是「按下哪一颗就开哪一把」，行在按下那一刻算。
  */
-function useAddPicker(onNote: (id: string | null) => void): (section: AddSection) => void {
+function useAddPicker(onNote: (id: string | null) => void, skills: ForcedSkillsSlot): (section: AddSection) => void {
   const session = useSession();
   const openPicker = usePicker();
   return (section) => {
+    if (section === "skill") {
+      /*
+        「＋ 添加技能」（作者 10-10 23:5x：「选技能部分也弹出一个全局modal」）。不进清单：点名的技能随这一轮走
+        （`forwardedProps.forcedSkillIds`），画在「技能」那一块（`ForcedSkillsBlock`）。行由框自己现读（`PickerHost` 的 `kind: "skills"`）。
+        按函数改：框开着的时候这一轮刚被后端收下、清空了，不拿打开时那一份把清掉的几项带回来。
+        ~~点上之后滚到技能那一块、新小签亮一下~~（CONTROL 10-10，那时按钮在「计划」那一排、和技能那一块隔着好几区）：作者 10-10 更正
+        之后按钮就在那一块底下，点完小签就出在按钮上面，不用滚，这一样撤了。
+      */
+      openPicker({
+        kind: "skills",
+        picked: skills.picked,
+        onPick: (skill) => skills.onChange((current) => withForcedSkill(current, skill)),
+      });
+      return;
+    }
     const work = session.planWork;
     const listed = new Set(session.contextAdditions.map((entry) => entry.id));
     /** 已经手动加过的那几行照旧在，只是挑不动（`idOf`：这一行挑中了会是哪一条条目；认不出是 `null`）。 */
