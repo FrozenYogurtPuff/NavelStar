@@ -239,7 +239,7 @@ describe("一轮里搭多层：在下级上点应用，连同它依赖的那几�
     open();
     await expandNodes();
     fireEvent.click(within(card("i-a2") as HTMLElement).getByRole("button", { name: TOGETHER }));
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["i-L", "i-A", "i-a1", "i-a2"]), { timeout: 5000 });
+    await waitFor(() => expect(statusPatches(sent)).toEqual(["i-L", "i-A", "i-a1", "i-a2"]));
     const created = sent
       .filter((one) => one.method === "POST" && (one.url.endsWith("/story-lines") || one.url.endsWith("/plan-nodes")))
       .map((one) => {
