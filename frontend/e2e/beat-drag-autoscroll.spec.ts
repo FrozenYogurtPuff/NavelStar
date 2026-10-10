@@ -181,8 +181,17 @@ test("把终点把手拖到正文下沿外停住：正文自己往下滚，松�
   const released = await view(page);
   await page.screenshot({ path: resolve(SHOTS, "1-dragged-down.png"), animations: "disabled" });
 
-  await expect.poll(() => readBeatsFromDisk(world.packagePath, CHAPTER)[0].rangeEnd).not.toBe(spanOf(0, 0).end);
+  /*
+    等的是**松手那一份落盘**，不是「盘上变了」。拖着的时候草稿和松手走的是同一条写入（`session.setBeatRanges`，合并器静止 300ms 才发），
+    帧一稀（满负载下两帧隔几百毫秒），防抖在拖到一半就到期，把中间那一份先写进盘里——~~等盘上的终点不再是原来那一段~~，读到的就是
+    它（门槛里两次：终点第 1 段、第 5 段，都在松手那一屏之上）。「已保存」= 写入链空了（在途 0、合并器空）；拖着时合并器里一直压着
+    草稿，松手之后要等最后那一份落下去它才回来。
+  */
+  await expect(page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存");
   const beat = readBeatsFromDisk(world.packagePath, CHAPTER)[0];
+  // 盘上的就是屏幕上把手停的那一段（`aria-valuenow` 从 1 数）。
+  const shownEnd = Number(await page.getByRole("slider", { name: `调整节拍「${title}」结束段落` }).getAttribute("aria-valuenow")) - 1;
+  expect(paragraphAt(beat.rangeEnd! - 1)).toBe(shownEnd);
   expect(beat.rangeStart).toBe(spanOf(0, 0).start); // 起点没动：只加了滚动，落下的语义照旧
   const end = paragraphAt(beat.rangeEnd! - 1);
   expect(end).toBeGreaterThan(before.last); // 原本看不见的那一段
@@ -219,8 +228,10 @@ test("把起点把手拖到正文上沿外停住：正文自己往上滚，松�
   const released = await view(page);
   await page.screenshot({ path: resolve(SHOTS, "2-dragged-up.png"), animations: "disabled" });
 
-  await expect.poll(() => readBeatsFromDisk(world.packagePath, CHAPTER)[0].rangeStart).not.toBe(spanOf(34, 37).start);
+  // 同上一条：等松手那一份落盘（「已保存」），不是等盘上变了——中间那几份也会先落盘。
+  await expect(page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存");
   const beat = readBeatsFromDisk(world.packagePath, CHAPTER)[0];
+  expect(paragraphAt(beat.rangeStart!)).toBe(Number(await handle.getAttribute("aria-valuenow")) - 1);
   expect(beat.rangeEnd).toBe(spanOf(34, 37).end);
   const start = paragraphAt(beat.rangeStart!);
   expect(start).toBeLessThan(before.first);
