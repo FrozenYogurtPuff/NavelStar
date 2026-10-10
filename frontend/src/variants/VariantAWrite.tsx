@@ -30,6 +30,7 @@ import {
   positionAfter,
   timeTitle,
   versionAt,
+  fieldValueAt,
   UNNAMED_CHAPTER,
   afterIdByPosition,
   chapterAfterIdOf,
@@ -83,6 +84,7 @@ import { cardPickerRows, rowCard } from "../cardDirectory";
 import { cardContext, type CardKind } from "../cardTemplates";
 import type {
   Chapter,
+  FieldValue,
   ManuscriptSelection,
   NarrativePoint,
   Work,
@@ -3048,6 +3050,20 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       if (card === undefined) return undefined;
       return at === null ? card.description : versionAt(planWork, card, at).text;
     };
+    // 卡上的字段值（C2，`card.field_values`）：写过的那几格，每格各自按 `at` 那一刻取最近一次——同 `cardTextAt` 用 `versionAt`，这里用
+    // `model.ts` 的 `fieldValueAt`（同一个 `latestVersionKey`），不在这里再写一遍「往前找」。
+    const cardFieldValuesAt: WorkText["cardFieldValuesAt"] = (kind, id, at) => {
+      const card = (kind === "concept" ? planWork.concepts : planWork.relations).find(
+        (item) => item.id === id,
+      );
+      if (card === undefined) return undefined;
+      const values: Record<string, FieldValue> = {};
+      for (const fieldId of Object.keys(card.fieldValues ?? {})) {
+        const found = fieldValueAt(planWork, card, fieldId, at);
+        if (found.written) values[fieldId] = found.value;
+      }
+      return values;
+    };
     // 结构族那一头的现值（§8.8）。两处都**不按 kind 挑**：文件夹也是一条时刻，
     // 一条提议指着文件夹时该说「这一条改的是文件夹」，而不是说「这条时刻不存在」。
     const timePointNow: WorkText["timePoint"] = (id) => {
@@ -3225,6 +3241,9 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       // 拆 / 合那几类现算结构要的整份书稿（`manuscriptStructure.ts`）：章表与计划节点直接是 `planWork` 上的，
       // 正文是上面那一份屏幕上的字。
       manuscript: { chapters: planWork.chapters, chapterTexts: chapters, nodes: planWork.nodes },
+      // 字段值那两类（C2）：分类清单（字段表挂在分类上）和上面那一格按时刻取值。
+      cardCategories: planWork.cardCategories,
+      cardFieldValuesAt,
     };
 }
 
@@ -3342,6 +3361,8 @@ function ChangeListTab({
       volumes: planWork.volumes,
       materials: planWork.materials,
       writingRules: planWork.writingRules,
+      // 撤回「改字段值」要问那几格还在不在卡现在的分类里、叫什么、是什么类型（C2）。
+      cardCategories: planWork.cardCategories,
     }),
     [work, planWork],
   );
@@ -3822,6 +3843,27 @@ function ChangeListTab({
           if (description !== undefined) session.writeCardText(apply.cardKind, apply.id, null, description);
           return true;
         }
+        /*
+          改字段值（`card.field_values`，C2）：那几格从 `apply.at` 那一刻起写（`null` = 最初那一份），**跟着提议说的那一刻走**，理由同上面
+          `card` 那一支。`values` 原样递下去——它就是 payload，采纳记录的 `after` 要和它逐字相等。
+        */
+        if (apply.to === "cardFieldValues") {
+          session.writeCardFieldValues(apply.cardKind, apply.id, apply.at, apply.values);
+          return true;
+        }
+        /*
+          撤回一条「改字段值」：原来有自己一行的那几格写回去（`write`；最初那一份原来没填的那几格，写的是那一类的空值——最初那一份写空值
+          就是删那一行），原来没有的那几格撤掉这一笔立的那一行（`unset`，回到接着用前面的，同作者在卡上撤掉某一刻自己那一格）。
+        */
+        if (apply.to === "cardFieldValuesRestore") {
+          if (Object.keys(apply.write).length > 0) {
+            session.writeCardFieldValues(apply.cardKind, apply.id, apply.at, apply.write);
+          }
+          if (apply.at !== null && apply.unset.length > 0) {
+            session.clearCardFieldValues(apply.cardKind, apply.id, apply.at, apply.unset);
+          }
+          return true;
+        }
         // 加进写作守则。**id 与来源都得给**：id 是后端提议那一刻铸好的（不给，服务端自己
         // 铸一个，和记录里那个对不上，撤回就找不到那一条）；`sourceChangeItemId` 指回这条
         // 变更条目，是「AI 提的这一条」和「作者自己写的那一条」唯一的分别。
@@ -3896,12 +3938,14 @@ function ChangeListTab({
          */
         if (apply.to === "cardAdd") {
           // 不套模板：后端记提议时已经套好了（spec「模板怎么套」最后一条），提议里的正文原样写。
+          // 字段值（C2）：提议带了最初那一份就随建卡那一笔一起发（`POST /concepts` 的 `fieldValues`）；没带就和从前一样。
           session.insertConcept(
             {
               id: apply.cardId,
               title: apply.title,
               type: apply.cardType,
               description: apply.description,
+              ...(apply.values === undefined ? {} : { fieldValues: apply.values }),
             },
             { template: false },
           );

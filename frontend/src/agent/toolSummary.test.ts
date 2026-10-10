@@ -1116,6 +1116,40 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
   });
 });
 
+describe("工具摘要 · propose_card（set_fields，C2）印的是「哪张卡、从哪一刻起、改哪几格」", () => {
+  const fields = (extra: Record<string, unknown> = {}): string | null =>
+    toolSummary(
+      "propose_card",
+      { action: "set_fields", id: "k1", at: "t1", fields: { 境界: "金丹", 阵营: "反派" }, rationale: "入司夜之后", ...extra },
+      lookup,
+      timeLookup,
+      cardLookup,
+      beatLookup,
+      descendantLookup,
+      noNow,
+    );
+
+  it("概念卡：类名、卡名、从哪一刻起、字段名照模型给的先后；值不印（那是内容，卡上逐格摆着前后）", () => {
+    expect(fields()).toBe("概念字段修改 · 沈砚 · 从「雨夜之后」起的字段：境界、阵营");
+    expect(fields()).not.toContain("金丹");
+  });
+
+  it("最初那一份：说「最初那一份」，不说「从「初始」起」", () => {
+    expect(fields({ at: "origin" })).toBe("概念字段修改 · 沈砚 · 最初那一份的字段：境界、阵营");
+  });
+
+  it("关系卡类名跟着卡的真身走；查不到的卡、查不到的时刻原样摆 id", () => {
+    expect(fields({ id: "r1", fields: { 信任: "低" } })).toBe("关系字段修改 · 沈砚 →怀疑→ 程录事 · 从「雨夜之后」起的字段：信任");
+    expect(fields({ id: "01J8ZC", at: "t9" })).toBe("概念字段修改 · 01J8ZC · 从「t9」起的字段：境界、阵营");
+  });
+
+  it("fields 不是一张「字段名 → 值」的表、或者一格都没有：整句退回工具名，不编半句", () => {
+    for (const bad of [undefined, null, "境界", ["境界"], {}]) {
+      expect([bad, fields({ fields: bad })]).toEqual([bad, null]);
+    }
+  });
+});
+
 describe("工具摘要 · propose_card（set_description）/ propose_plan_node（edit_body）", () => {
   /*
     **T7 R2 把 `propose_description_change` 按目标拆成了两个工具。** 原来那一族有一整套
@@ -2253,8 +2287,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // `set_value`、`propose_card` 的 `set_type`：作者 10-06 的设定卡分类那一单（`card.fields`）。
     propose_relation: ["add", "remove", "set_value"],
     propose_time_point: ["add", "move", "edit", "remove"],
-    // T7 R2。`add` 是第 16 类 `card.add` 那一笔补的（be `6c0cc38` 加的那一支）。
-    propose_card: ["add", "set_description", "set_existence", "set_type"],
+    // T7 R2。`add` 是第 16 类 `card.add` 那一笔补的（be `6c0cc38` 加的那一支）；`set_fields` 是 C2 改字段值（`card.field_values`）。
+    propose_card: ["add", "set_description", "set_existence", "set_type", "set_fields"],
     // 调整大纲那五支（indent / outdent / relocate / set_title / set_time）：作者 10-07。
     propose_plan_node: ["add", "edit_body", "move", "indent", "outdent", "relocate", "set_title", "set_time", "remove"],
     propose_text_change: ["insert_after", "replace_range", "delete_range", "replace_exact"],
@@ -2489,6 +2523,11 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 新建设定卡、换分类那一格分类。缺省那两个（`["—", "＝"]`）两道探针也照样咬得住，可句子会
     // 读成「分类「—」」——真红的时候那条报文没法读。同上面几条写出真值的理由。
     card_type: ["人物", "地点"],
+    /*
+      改字段值（`propose_card` 的 `set_fields`，C2）那一格是**一张「字段名 → 值」的表**。缺省样例是字符串 `"—"`，那一支收到它就说不出话
+      （同 `directions` 那条：样例要和参数的类型对得上）。两列**字段名不一样**——句子印的是字段名，只换值的话第二道探针看见的是同一句。
+    */
+    fields: [{ 境界: "金丹", 阵营: "反派" }, { 驻地: "南城" }],
     // 缺省那个 `"—"` 不是 dict，`propose_description_change` 拿到它就说不出话——
     // 而那会红在「乙」上，报成「合同里有、前端说不出话」。那是夹具的毛病，不是
     // 代码的。喂两条**在上面那棵夹具作品树里反查得到**的 target，而且两条的标签

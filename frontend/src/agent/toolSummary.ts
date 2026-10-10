@@ -426,6 +426,9 @@ export function toolSummary(
         // 换分类（`card.fields`，作者 10-06）：概念卡、关系卡都走这一支，类名按卡的真身分（同 `set_description`）。
         case "set_type":
           return `${named("card.fields", lookupCardLabel(id)?.kind)} · ${label} · 改成${categoryWords(args)}`;
+        // 改字段值（`card.field_values`，C2）：哪张卡、从哪一刻起、改的是哪几格。值是内容，不进这一行（卡上那几行有前后）。
+        case "set_fields":
+          return proposeCardFieldsSummary(args, id, label, lookupCardLabel, lookupTimePointTitle);
         default:
           return null;
       }
@@ -1868,6 +1871,31 @@ function proposeRelationValueSummary(args: Dict, lookupCardLabel: LookupCardLabe
  * 「分类「人物」」；没给、空串、只有空白都是「未分类」（作者 10-06 第 4 条，后端同一条）。新建设定卡、换分类两句共用。
  * ~~「类型「…」」~~：作者 10-06 起卡上那一格叫「分类」。
  */
+/**
+ * `propose_card` 的 `set_fields`（C2）：「概念字段修改 · 林照 · 从「青绫抵司」起的字段：境界、阵营」。
+ *
+ * - 定位三样：哪张卡（反查现名，同 `set_description`）、从哪一刻起（`at`；`origin` 是「最初那一份」——字段值没有「初始描述」那种说法，
+ *   卡片上那一格写的就是「最初」）、改的是哪几格（`fields` 的键，字段名，照模型给的先后）。
+ * - **值不印**：改成什么是内容，卡上那几行逐格摆着前后（同 `set_description` 不印描述）。
+ * - `fields` 不是一张「字段名 → 值」的表、或者一格都没有：整句退回工具名，不编半句（后端那一刻也当场拒：「set_fields 要给 fields」）。
+ */
+function proposeCardFieldsSummary(
+  args: Dict,
+  id: string,
+  label: string,
+  lookupCardLabel: LookupCardLabel,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const fields = args.fields;
+  if (typeof fields !== "object" || fields === null || Array.isArray(fields)) return null;
+  const names = Object.keys(fields).filter((name) => name.trim() !== "");
+  if (names.length === 0) return null;
+  const when = proposalTimePoint(args, lookupTimePointTitle);
+  if (when === null) return null;
+  const from = when === "初始" ? "最初那一份" : `从「${when}」起`;
+  return `${named("card.field_values", lookupCardLabel(id)?.kind)} · ${label} · ${from}的字段：${names.join("、")}`;
+}
+
 function categoryWords(args: Dict): string {
   const cardType = typeof args.card_type === "string" ? args.card_type.trim() : "";
   return cardType === "" ? "未分类" : `分类「${cardType}」`;

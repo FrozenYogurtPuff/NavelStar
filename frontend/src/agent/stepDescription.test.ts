@@ -134,6 +134,59 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("read_card", result)).toBe("青绫纸\n初始：北衙内库用纸。\n青绫抵司：浆色偏青一线。");
   });
 
+  it("读设定卡分类（C2）：写了描述的标「有描述」，有字段的列出字段名；描述全文、字段类型、选项文字不印", () => {
+    const result = json({
+      concept: {
+        categories: [
+          {
+            name: "人物",
+            description: "记人物的立场和修为，一张卡一个人。",
+            template: "",
+            fields: [
+              { name: "阵营", type: "single", options: ["正派", "反派"] },
+              { name: "境界", type: "text", options: [] },
+            ],
+            card_count: 2,
+            declared: true,
+          },
+          { name: "势力", description: "", template: "", fields: [], card_count: 1, declared: true },
+        ],
+        uncategorized: 0,
+      },
+      relation: { categories: [], uncategorized: 0 },
+    });
+    expect(stepDescription("list_card_categories", result)).toBe(
+      "概念卡：人物（2 张，有描述，字段：阵营、境界）、势力（1 张）\n关系卡：还没有分类",
+    );
+  });
+
+  it("读设定卡带字段值（C2）：那一刻填了的那几格一行（没填的不列）；带 versions 时各时间点写过的那几格各一行，清掉的说「清掉」", () => {
+    const result = json({
+      found: true,
+      title: "沈砚",
+      text: "巡夜司夜官。",
+      fields: { 阵营: "正派", 境界: "金丹", 标签: ["甲", "乙"], 籍贯: "", 师门: null, 法宝: [] },
+      versions: [{ at: { id: "origin", title: "初始" }, projection: { state: "active", text: "巡夜司夜官。" } }],
+      field_changes: [
+        { at: { id: "origin", title: "初始" }, fields: { 阵营: "正派", 境界: "练气" } },
+        { at: { id: "t3", title: "青绫抵司" }, fields: { 境界: "金丹", 阵营: null } },
+      ],
+    });
+    expect(stepDescription("read_card", result)).toBe(
+      [
+        "沈砚",
+        "巡夜司夜官。",
+        "字段：阵营：正派；境界：金丹；标签：甲、乙",
+        "初始：巡夜司夜官。",
+        "初始起：阵营：正派；境界：练气",
+        "青绫抵司起：境界：金丹；阵营：清掉",
+      ].join("\n"),
+    );
+    // 没字段（空表）、一格都没填：那一行不写，不印一个空壳「字段：」。
+    expect(stepDescription("read_card", json({ found: true, title: "沈砚", fields: {} }))).toBe("沈砚");
+    expect(stepDescription("read_card", json({ found: true, title: "沈砚", fields: { 境界: "" } }))).toBe("沈砚");
+  });
+
   it("读计划节点：标题、正文、子节点数", () => {
     const result = json({ found: true, title: "沈砚入巡夜司", body: "以夜试入职。", children: [{}], children_total: 3 });
     expect(stepDescription("read_plan_node", result)).toBe("沈砚入巡夜司\n以夜试入职。\n子节点 3 个");

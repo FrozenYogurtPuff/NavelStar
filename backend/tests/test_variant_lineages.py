@@ -11,6 +11,7 @@ import pytest
 
 import backend.change_set as change_set_module
 from backend.agent_tools import (
+    propose_card_field_values,
     propose_beat_add,
     propose_beat_merge,
     propose_beat_move,
@@ -54,6 +55,7 @@ from backend.change_set import (
     revert_status,
     update_status,
 )
+from backend.card_categories import update_category
 from backend.manuscript import create_volume
 from backend.plan import create_story_line
 from backend.storage import load_work
@@ -77,6 +79,17 @@ def _empty_volume(package: str) -> str:
     return EMPTY_VOLUME
 
 
+REALM_FIELD = "01JC2A00000000000000000002"
+
+
+def _realm_field_values(package: str, thread_id: str, round_id: str, version: int) -> dict[str, Any]:
+    """「人物」分类先有一个任意值字段「境界」（C2），再提「从最初那一份起改境界」：同一张卡同一刻同一格的两版互为替代。"""
+    people = next(item for item in load_work(package)["cardCategories"] if item["kind"] == "concept" and item["name"] == "人物")
+    if not people["fields"]:
+        update_category(package, people["id"], {"fields": [{"id": REALM_FIELD, "name": "境界", "type": "text", "options": []}]})
+    return propose_card_field_values(package, thread_id, round_id, "k1", "origin", {"境界": f"金丹{version}"}, "r")
+
+
 def _proposal_cases() -> dict[str, Proposal]:
     return {
         "text.replace": lambda p, t, r, v: propose_text_change(p, t, r, "c1", "沈砚", f"沈砚改{v}", "r", "t1"),
@@ -89,6 +102,8 @@ def _proposal_cases() -> dict[str, Proposal]:
         "time.point.remove": lambda p, t, r, v: propose_time_point_remove(p, t, r, "t2", "r"),
         "card.existence": lambda p, t, r, v: propose_card_existence(p, t, r, "k1", "t1", "t4" if v == 1 else "t5", "r"),
         "card.fields": lambda p, t, r, v: propose_card_type(p, t, r, "k5", f"嫌疑人{v}", "r"),
+        # 改字段值（C2）：同一张卡、同一刻、同一格的两版互为替代。
+        "card.field_values": _realm_field_values,
         "time.point.add": lambda p, t, r, v: propose_time_point_add(p, t, r, "sf2", "t1", f"新增时刻{v}", f"说明{v}", "r"),
         "plan.node.add": lambda p, t, r, v: propose_plan_node_add(p, t, r, "l1", None, "n1", f"新增节点{v}", f"正文{v}", "r"),
         "plan.node.remove": lambda p, t, r, v: propose_plan_node_remove(p, t, r, "n2", "r"),
@@ -143,8 +158,8 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
-    assert contract["expectedCount"] == len(cases) == 45
-    assert len(frontend_kinds) == 45
+    assert contract["expectedCount"] == len(cases) == 46
+    assert len(frontend_kinds) == 46
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases

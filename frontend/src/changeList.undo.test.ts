@@ -13,7 +13,7 @@ import {
   type TombstoneRead,
   type UndoWork,
 } from "./changeList";
-import type { Beat, Concept, Material, PlanNode, Relation, StoryLine, TimeNode, Volume, Work, WritingRule } from "./types";
+import type { Beat, CardCategory, Concept, Material, PlanNode, Relation, StoryLine, TimeNode, Volume, Work, WritingRule } from "./types";
 import {
   beatOfRow,
   beatStructureNow,
@@ -934,6 +934,204 @@ describe("改设定卡的几格（card.fields，作者 10-06）· 采纳记录�
   });
 });
 
+/**
+ * 字段值那一类（C2）的分类清单：「人物」有单选「阵营」（正派 / 反派）、任意值「境界」、多选「标签」（甲 / 乙）；「势力」只有「驻地」。
+ */
+const FIELD_CATEGORIES: CardCategory[] = [
+  {
+    id: "cat-person",
+    kind: "concept",
+    name: "人物",
+    template: "",
+    position: 0,
+    description: "",
+    fields: [
+      { id: "f-side", name: "阵营", type: "single", options: [{ id: "o-good", label: "正派" }, { id: "o-bad", label: "反派" }] },
+      { id: "f-rank", name: "境界", type: "text", options: [] },
+      { id: "f-tags", name: "标签", type: "multi", options: [{ id: "o-a", label: "甲" }, { id: "o-b", label: "乙" }] },
+    ],
+  },
+  {
+    id: "cat-faction",
+    kind: "concept",
+    name: "势力",
+    template: "",
+    position: 1,
+    description: "",
+    fields: [{ id: "f-base", name: "驻地", type: "text", options: [] }],
+  },
+];
+
+describe("改设定卡的字段值（card.field_values，C2）· 采纳记录与撤回", () => {
+  /** 时间轴：t1 入司夜、t2 南市火后。沈砚（k1，人物）从头就在。 */
+  const TIMELINE = [time("t1", null, 0), time("t2", null, 1)];
+  const book = (fieldValues: Concept["fieldValues"], extra: Partial<UndoWork> = {}) =>
+    work({
+      timeNodes: TIMELINE,
+      concepts: [concept("k1", { type: "人物", fieldValues }), concept("k2")],
+      cardCategories: FIELD_CATEGORIES,
+      ...extra,
+    });
+
+  /** 采纳前：境界最初「练气」、t1 起「筑基」；阵营最初「正派」，t1 没有自己的一行（接着用最初那一份）。 */
+  const WAS = { "f-rank": { "": "练气", t1: "筑基" }, "f-side": { "": "o-good" } };
+  /** 这一笔：从 t1 起境界「金丹」、阵营「反派」。 */
+  const APPLY = {
+    to: "cardFieldValues" as const,
+    cardKind: "concept" as const,
+    id: "k1",
+    at: "t1",
+    values: { "f-rank": "金丹", "f-side": "o-bad" },
+  };
+  const WROTE = { "f-rank": { "": "练气", t1: "金丹" }, "f-side": { "": "o-good", t1: "o-bad" } };
+  const adoptedOne = (): ChangeItemView => adopt(APPLY, book(WAS), book(WROTE));
+
+  it("记录：那一刻有自己一行的记那一行（境界「筑基」），没有的记那一刻接着用的值（阵营「正派」）；键集合逐字等于后端合同", () => {
+    const one = adoptedOne();
+    expect(Object.keys(one.application as object).sort()).toEqual(
+      [...applicationContract.kinds["cardFieldValues"].fields].sort(),
+    );
+    expect(one.application).toEqual({
+      kind: "cardFieldValues",
+      cardKind: "concept",
+      cardId: "k1",
+      at: "t1",
+      hadOwnValues: { "f-rank": true, "f-side": false },
+      before: { "f-rank": "筑基", "f-side": "o-good" },
+      // 原样是 payload（后端绑定比 `after == payload.values`）。
+      after: { "f-rank": "金丹", "f-side": "o-bad" },
+    });
+    expect(parseApplication(one.application)).toEqual(one.application);
+  });
+
+  it("记录：那一格哪一刻都没写过，「前」是 null；卡在 t1 之前不在场时，更早那一刻写的不算（同描述快照，走 model.ts 那一份）", () => {
+    const never = applicationOf({ ...APPLY, values: { "f-tags": ["o-a"] } }, book({}), book({}), NO_RECEIPT);
+    expect(never).toMatchObject({ hadOwnValues: { "f-tags": false }, before: { "f-tags": null } });
+    // 从 t2 起写：t2 没有自己的一行，接着用的是 t1 那一行（不是最初那一份）。
+    expect(applicationOf({ ...APPLY, at: "t2", values: { "f-rank": "金丹" } }, book(WAS), book(WAS), NO_RECEIPT)).toMatchObject({
+      hadOwnValues: { "f-rank": false },
+      before: { "f-rank": "筑基" },
+    });
+    /*
+      卡从 t1 才登场：t0 那一刻写的「元婴」那一行在 t1 那一刻不算数（卡在 t0 不在场），接着用的是最初那一份「练气」。这一刀守的是
+      「往前找」用的是 `model.ts` 那一份（`latestVersionKey` 带在场判断），不是这一层自己写一个「取最近一行」。
+    */
+    const late = work({
+      timeNodes: [time("t0", null, 0), ...TIMELINE.map((one) => ({ ...one, position: one.position + 1 }))],
+      concepts: [concept("k1", { type: "人物", existsFrom: "t1", fieldValues: { "f-rank": { "": "练气", t0: "元婴" } } })],
+      cardCategories: FIELD_CATEGORIES,
+    });
+    expect(applicationOf({ ...APPLY, values: { "f-rank": "金丹" } }, late, late, NO_RECEIPT)).toMatchObject({
+      hadOwnValues: { "f-rank": false },
+      before: { "f-rank": "练气" },
+    });
+  });
+
+  it("后端存不下的那几种，这一端也读不回来", () => {
+    const recorded = adoptedOne().application as Record<string, unknown>;
+    expect(parseApplication({ ...recorded, after: {} })).toBeNull();
+    expect(parseApplication({ ...recorded, before: { "f-rank": "筑基" } })).toBeNull();
+    expect(parseApplication({ ...recorded, hadOwnValues: { "f-rank": true } })).toBeNull();
+    expect(parseApplication({ ...recorded, hadOwnValues: { "f-rank": "yes", "f-side": false } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { "f-rank": 1, "f-side": "o-bad" } })).toBeNull();
+    expect(parseApplication({ ...recorded, at: 3 })).toBeNull();
+    expect(parseApplication({ ...recorded, cardKind: "plan.node" })).toBeNull();
+    // 最初那一份（`at: null`）、单选没选（`null`）、多选（数组）都收。
+    expect(parseApplication({ ...recorded, at: null, before: { "f-rank": null, "f-side": ["o-a"] } })).not.toBeNull();
+  });
+
+  it("撤回：那几格那一刻还是写进去的值 → 有自己一行的写回原值，原来没有的撤掉这一笔立的那一行", () => {
+    expect(assessUndo(adoptedOne(), book(WROTE))).toEqual({
+      outcome: "revertible",
+      apply: {
+        to: "cardFieldValuesRestore",
+        cardKind: "concept",
+        id: "k1",
+        at: "t1",
+        write: { "f-rank": "筑基" },
+        unset: ["f-side"],
+      },
+    });
+  });
+
+  it("撤回最初那一份：原来没填的那几格写那一类的空值（最初那一份写空值就是删那一行），没有「撤掉」一说", () => {
+    const initial = { ...APPLY, at: null, values: { "f-rank": "金丹", "f-side": "o-bad", "f-tags": ["o-a"] } };
+    const one = adopt(initial, book({ "f-rank": { "": "练气" } }), book({}));
+    expect(one.application).toMatchObject({
+      hadOwnValues: { "f-rank": true, "f-side": false, "f-tags": false },
+      before: { "f-rank": "练气", "f-side": null, "f-tags": null },
+    });
+    const now = book({ "f-rank": { "": "金丹" }, "f-side": { "": "o-bad" }, "f-tags": { "": ["o-a"] } });
+    expect(assessUndo(one, now)).toEqual({
+      outcome: "revertible",
+      apply: {
+        to: "cardFieldValuesRestore",
+        cardKind: "concept",
+        id: "k1",
+        at: null,
+        // 单选的空值是 `null`、多选是 `[]`、任意值是 `""`——按那一格的类型给，不是一律 `null`（任意值收不下 `null`，会话那一层直接不发）。
+        write: { "f-rank": "练气", "f-side": null, "f-tags": [] },
+        unset: [],
+      },
+    });
+    // 任意值那一格原来也没填：空值是 `""`。
+    const blank = adopt({ ...initial, values: { "f-rank": "金丹" } }, book({}), book({ "f-rank": { "": "金丹" } }));
+    expect(assessUndo(blank, book({ "f-rank": { "": "金丹" } }))).toMatchObject({
+      outcome: "revertible",
+      apply: { write: { "f-rank": "" }, unset: [] },
+    });
+  });
+
+  it("撤回：有一格那一刻被改过（改了值、撤掉了那一行）→ 整条撤不回，一格都不动，点名是哪几格（D56）", () => {
+    const changed = book({ "f-rank": { "": "练气", t1: "元婴" }, "f-side": { "": "o-good", t1: "o-bad" } });
+    expect(assessUndo(adoptedOne(), changed)).toEqual({ outcome: "modified", why: "「境界」采纳之后又改过，所以不能撤回" });
+    const cleared = book({ "f-rank": { "": "练气" }, "f-side": { "": "o-good" } });
+    expect(assessUndo(adoptedOne(), cleared)).toEqual({
+      outcome: "modified",
+      why: "「阵营」、「境界」采纳之后又改过，所以不能撤回",
+    });
+    /*
+      某一刻写的是「从这一刻起清掉」（那一行存的是空值）：作者后来把那一行撤掉了（回到接着用前面的，那一刻看到的又有字了）——这也是改过。
+      最初那一份不一样：写空值本来就是删那一行，没有那一行就是写进去的样子。
+    */
+    const clearing = adopt({ ...APPLY, values: { "f-rank": "" } }, book(WAS), book({ ...WAS, "f-rank": { "": "练气", t1: "" } }));
+    expect(assessUndo(clearing, book({ ...WAS, "f-rank": { "": "练气", t1: "" } })).outcome).toBe("revertible");
+    expect(assessUndo(clearing, book({ ...WAS, "f-rank": { "": "练气" } }))).toEqual({
+      outcome: "modified",
+      why: "「境界」采纳之后又改过，所以不能撤回",
+    });
+    const clearedAtOrigin = adopt({ ...APPLY, at: null, values: { "f-rank": "" } }, book(WAS), book({ ...WAS, "f-rank": { t1: "筑基" } }));
+    expect(assessUndo(clearedAtOrigin, book({ ...WAS, "f-rank": { t1: "筑基" } })).outcome).toBe("revertible");
+    // 作者动的是别的格、别的时刻：不碍事。
+    const elsewhere = book({ ...WROTE, "f-tags": { t2: ["o-b"] }, "f-rank": { "": "化神", t1: "金丹" } });
+    expect(assessUndo(adoptedOne(), elsewhere).outcome).toBe("revertible");
+    expect(assessUndo(adoptedOne(), work({ concepts: [] }))).toEqual({ outcome: "modified" });
+  });
+
+  it("撤回：写不回去（那几格不在卡现在的分类里、要写回的选项被删了、没有分类清单）→ 撤不回、说为什么", () => {
+    const retyped = work({
+      timeNodes: TIMELINE,
+      concepts: [concept("k1", { type: "势力", fieldValues: WROTE })],
+      cardCategories: FIELD_CATEGORIES,
+    });
+    // 不在「势力」的模板里，就照记录里的先后点名。
+    expect(assessUndo(adoptedOne(), retyped)).toMatchObject({ outcome: "modified", why: expect.stringContaining("「境界」、「阵营」已经不在") });
+    // 原来那一格是选了「正派」写回去——「正派」那一项删了，写不回。
+    const fromOwn = adopt({ ...APPLY, values: { "f-side": "o-bad" } }, book({ "f-side": { t1: "o-good" } }), book({ "f-side": { t1: "o-bad" } }));
+    const pruned = FIELD_CATEGORIES.map((one) =>
+      one.id !== "cat-person"
+        ? one
+        : { ...one, fields: one.fields.map((field) => (field.id === "f-side" ? { ...field, options: field.options.slice(1) } : field)) },
+    );
+    expect(assessUndo(fromOwn, book({ "f-side": { t1: "o-bad" } }, { cardCategories: pruned }))).toMatchObject({
+      outcome: "modified",
+      why: expect.stringContaining("「阵营」已经不在"),
+    });
+    expect(assessUndo(fromOwn, book({ "f-side": { t1: "o-bad" } })).outcome).toBe("revertible");
+    expect(assessUndo(adoptedOne(), book(WROTE, { cardCategories: undefined })).outcome).toBe("modified");
+  });
+});
+
 describe("撤回 · 加进写作守则", () => {
   // 里边**留一个空格**：折空白要折的不只是首尾，还有中间那几段。
   const RULE = "别写回忆杀， 交代过的事不再重述。";
@@ -1225,6 +1423,29 @@ describe("撤回 · 新建设定卡", () => {
     ] as Partial<Concept>[]) {
       expect(assessUndo(added(), now(written))).toEqual({ outcome: "modified" });
     }
+  });
+
+  it("新建设定卡 · 撤回：带字段值建的卡（C2）——最初那一份还是提议里那几格才撤；改过最初那一份、在某一刻另写过字段值都撤不回", () => {
+    /*
+      删卡连字段值一起删，所以同快照那一条：作者在这张卡上另写过就不撤（D56）。采纳记录里没有字段值（合同 `cardAdd` 不含它），比的是
+      提议里那几格（`payload.values`）——空值不存（建卡那一笔滤掉），所以提议里写空的那一格「卡上没有那一行」是对得上的。
+    */
+    const values = { "f-side": "o-good", "f-rank": "" };
+    const proposed = item(applicationOf(ADDED, work(), now(), NO_RECEIPT), { payload: { id: "k9", values } });
+    const cardRemove = { outcome: "revertible", apply: { to: "cardRemove", cardId: "k9" } };
+    expect(assessUndo(proposed, now({ fieldValues: { "f-side": { "": "o-good" } } }))).toEqual(cardRemove);
+    const touchedOnes: Concept["fieldValues"][] = [
+      { "f-side": { "": "o-bad" } },
+      { "f-side": { "": "o-good" }, "f-rank": { "": "金丹" } },
+      { "f-side": { "": "o-good", t1: "o-bad" } },
+      {},
+    ];
+    for (const touched of touchedOnes) {
+      expect([touched, assessUndo(proposed, now({ fieldValues: touched }))]).toEqual([touched, { outcome: "modified" }]);
+    }
+    // 不带字段值的老样子：卡上冒出一格字段值，也是作者后来写的。
+    expect(assessUndo(added(), now({ fieldValues: { "f-side": { "": "o-good" } } }))).toEqual({ outcome: "modified" });
+    expect(assessUndo(added(), now())).toEqual(cardRemove);
   });
 
   it("新建设定卡 · 撤回：有关系卡的一端落在它身上 → 级联不为空，撤不回（D58）", () => {

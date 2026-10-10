@@ -106,6 +106,40 @@ function settingCardBody(result: Json): string | null {
   ]);
 }
 
+/**
+ * 一组字段值（C2，后端 `card_fields_for_reader` / `card_field_changes` 给的「字段名 → 值的文字」：任意值是字、单选是选项文字或 `null`、
+ * 多选是选项文字的数组）拼成一行：「阵营：正派；境界：金丹；标签：甲、乙」——同卡片上、上下文清单里那一行的拼法（`fieldSummaryLine`）。
+ *
+ * `cleared`：没填的那几格怎么说。读卡那一刻的值里没填就是没填，不列（`null`）；「各时间点的变化」里一格写成空值是「从这一刻起清掉」，
+ * 那是一次真的改动，得说出来。一格都没有可说的回 `null`。
+ */
+function fieldValueLine(value: unknown, cleared: string | null): string | null {
+  if (!isObject(value)) return null;
+  const parts = Object.entries(value).flatMap(([name, one]) => {
+    const shown = Array.isArray(one) ? one.map(str).filter((item): item is string => item !== null).join("、") : str(one) ?? "";
+    if (shown !== "") return [`${name}：${shown}`];
+    return cleared === null ? [] : [`${name}：${cleared}`];
+  });
+  return parts.length === 0 ? null : parts.join("；");
+}
+
+/** 卡在读的那一刻的字段值（`result.fields`）：「字段：阵营：正派；境界：金丹」。没字段、一格都没填就不写。 */
+function cardFieldsLine(result: Json): string | null {
+  const line = fieldValueLine(result.fields, null);
+  return line === null ? null : `字段：${line}`;
+}
+
+/** 字段值在各时间点的变化（include 里带 versions 时的 `field_changes`）：一处一行，「初始起：驻地：南城」「青绫抵司起：境界：金丹」。 */
+function fieldChangeLines(result: Json): string | null {
+  return joined(
+    list(result.field_changes).map((change) => {
+      if (!isObject(change)) return null;
+      const line = fieldValueLine(change.fields, "清掉");
+      return line === null ? null : `${titleOf(change.at) ?? "初始"}起：${line}`;
+    }),
+  );
+}
+
 /** 历次改动那一截（include 里带 versions 时）：一刻一行。 */
 function versionLines(result: Json): string | null {
   return joined(
@@ -217,7 +251,10 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     return joined([
       str(result.title),
       settingCardBody(result),
+      // 字段值（C2）：读的那一刻每一格的值（`fields`），带 versions 时再加各时间点的变化（`field_changes`）。
+      cardFieldsLine(result),
       versionLines(result),
+      fieldChangeLines(result),
       appearanceLines(result),
       aliasesTermsBody(result),
     ]);
@@ -298,6 +335,9 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
   /*
     设定卡分类（作者 10-06）：概念卡、关系卡各一行，分类名后面跟几张卡、写了模板的标「有模板」，未分类的另说几张；那一类一个分类、
     一张未分类都没有，就说还没有分类。模板全文是说给模型听的，不印给作者。
+
+    C2 起每个分类还带描述和字段表：写了描述的标「有描述」（描述全文同模板，说给模型听），有字段的列出字段名（「字段：阵营、境界」）——
+    作者在「过程」里看得出 AI 读到这一类有哪几格，接下来它提的「改字段值」改的就是这几格。类型、选项文字不印（分类设置里有）。
   */
   list_card_categories(result) {
     const side = (label: string, value: unknown): string | null => {
@@ -306,9 +346,14 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
         if (!isObject(one)) return null;
         const name = str(one.name);
         if (name === null) return null;
+        const fields = list(one.fields)
+          .map((field) => (isObject(field) ? str(field.name) : null))
+          .filter((field): field is string => field !== null);
         const notes = [
           typeof one.card_count === "number" ? `${one.card_count} 张` : null,
+          str(one.description) === null ? null : "有描述",
           str(one.template) === null ? null : "有模板",
+          fields.length === 0 ? null : `字段：${fields.join("、")}`,
         ].filter((note) => note !== null);
         return notes.length === 0 ? name : `${name}（${notes.join("，")}）`;
       });

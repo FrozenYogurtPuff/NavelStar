@@ -2406,6 +2406,159 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
   });
 });
 
+/**
+ * 字段值（C2）那一本：样例书的「人物」分类加上单选「阵营」（正派 / 反派）和任意值「境界」；沈砚（k1）境界最初「练气」、从「t3」起
+ * 「筑基」，阵营最初「正派」（t3 没有自己的一行，接着用最初那一份）。
+ */
+const FIELD_BOOK: Work = {
+  ...work,
+  cardCategories: work.cardCategories.map((one) =>
+    one.name !== "人物"
+      ? one
+      : {
+          ...one,
+          fields: [
+            { id: "f-side", name: "阵营", type: "single", options: [{ id: "o-good", label: "正派" }, { id: "o-bad", label: "反派" }] },
+            { id: "f-rank", name: "境界", type: "text", options: [] },
+          ],
+        },
+  ),
+  concepts: work.concepts.map((card) =>
+    card.id !== "k1" ? card : { ...card, fieldValues: { "f-rank": { "": "练气", t3: "筑基" }, "f-side": { "": "o-good" } } },
+  ),
+};
+
+describe("采纳 / 撤回 · 改设定卡的字段值（card.field_values，C2）与带字段值的新建设定卡", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** 从 t3 起：境界「筑基」→「金丹」（t3 有自己的一行）、阵营「正派」→「反派」（t3 原来接着用最初那一份）。 */
+  const fieldItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "card.field_values",
+      target: { kind: "concept", id: "k1" },
+      payload: { at: "t3", values: { "f-rank": "金丹", "f-side": "o-bad" } },
+      base: {
+        exists: true,
+        kind: "concept",
+        id: "k1",
+        at: "t3",
+        values: { "f-rank": "筑基", "f-side": "o-good" },
+        own: { "f-rank": true, "f-side": false },
+      },
+      ...overrides,
+    });
+
+  it("卡上：标题是「卡名 · 从那一刻起」，收着的那两行逐格「字段名：旧 → 新」（选项文字，不是 id），给「应用」", async () => {
+    openChangeList([fieldItem()], {}, FIELD_BOOK);
+    await screen.findByRole("button", { name: "应用" });
+    const row = rowOf(fieldItem().rationale);
+    expect(within(row).getByText("沈砚 · 从青绫抵司起")).toBeInTheDocument();
+    const peek = row.querySelector("[data-card-peek]");
+    expect(peek?.textContent).toBe("阵营：正派 反派 · 境界：筑基 金丹");
+    expect(row.textContent).not.toContain("o-bad");
+  });
+
+  it("采纳：发的是那一刻那几格的 PUT field-values（照 payload 原样）；本地那张卡那一刻跟着变；记录分得清有自己一行的和接着用前面的", async () => {
+    const wire = await adoptOne(fieldItem(), FIELD_BOOK);
+    expect(await sentBody(wire, "PUT", "/cards/concept/k1/field-values")).toEqual({
+      timePointId: "t3",
+      values: { "f-rank": "金丹", "f-side": "o-bad" },
+    });
+    await adopted(wire, "i1");
+    // 屏幕那一侧也断：只断线上那一笔，接线层绕过 `session` 直接发也照样绿。
+    expect(session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues).toEqual({
+      "f-rank": { "": "练气", t3: "金丹" },
+      "f-side": { "": "o-good", t3: "o-bad" },
+    });
+    // 写的是提议说的那一刻（t3），不是最初那一份。
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/field-values") && one.body?.includes('"timePointId":null'))).toBe(false);
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardFieldValues",
+      cardKind: "concept",
+      cardId: "k1",
+      at: "t3",
+      hadOwnValues: { "f-rank": true, "f-side": false },
+      before: { "f-rank": "筑基", "f-side": "o-good" },
+      after: { "f-rank": "金丹", "f-side": "o-bad" },
+    });
+  });
+
+  it("撤回：有自己一行的那一格写回原值、原来接着用前面的那一格撤掉这一笔立的那一行，两笔都在记账之前", async () => {
+    const adoptedBook: Work = {
+      ...FIELD_BOOK,
+      concepts: FIELD_BOOK.concepts.map((card) =>
+        card.id !== "k1" ? card : { ...card, fieldValues: { "f-rank": { "": "练气", t3: "金丹" }, "f-side": { "": "o-good", t3: "o-bad" } } },
+      ),
+    };
+    const item = fieldItem({
+      status: "adopted",
+      application: {
+        kind: "cardFieldValues",
+        cardKind: "concept",
+        cardId: "k1",
+        at: "t3",
+        hadOwnValues: { "f-rank": true, "f-side": false },
+        before: { "f-rank": "筑基", "f-side": "o-good" },
+        after: { "f-rank": "金丹", "f-side": "o-bad" },
+      },
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList([item], {}, adoptedBook);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
+
+    const puts = wire.filter((one) => one.method === "PUT" && one.url.endsWith("/cards/concept/k1/field-values"));
+    expect(puts.map((one) => JSON.parse(String(one.body)))).toEqual(
+      expect.arrayContaining([
+        { timePointId: "t3", values: { "f-rank": "筑基" } },
+        { timePointId: "t3", values: {}, unset: ["f-side"] },
+      ]),
+    );
+    expect(puts).toHaveLength(2);
+    for (const one of puts) expect(wire.indexOf(one)).toBeLessThan(wire.findIndex(isRevert));
+    expect(session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues).toEqual({
+      "f-rank": { "": "练气", t3: "筑基" },
+      "f-side": { "": "o-good" },
+    });
+  });
+
+  it("新建设定卡带字段值：最初那一份随 POST /concepts 一起发（空值不发），那张卡建出来就带着", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "card.add",
+        target: { kind: "concept", id: "k9" },
+        payload: {
+          id: "k9",
+          title: "林照",
+          type: "人物",
+          description: "",
+          exists_from: null,
+          exists_until: null,
+          values: { "f-side": "o-bad", "f-rank": "" },
+        },
+        base: {},
+      }),
+      FIELD_BOOK,
+    );
+    expect(await sentBody(wire, "POST", "/concepts")).toEqual({
+      id: "k9",
+      title: "林照",
+      type: "人物",
+      description: "",
+      fieldValues: { "f-side": "o-bad" },
+    });
+    await adopted(wire, "i1");
+    expect(session().planWork.concepts.find((one) => one.id === "k9")?.fieldValues).toEqual({ "f-side": { "": "o-bad" } });
+    // 字段值不进采纳记录（合同 `cardAdd` 的键集合没有它），撤回删卡连它一起删。
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(Object.keys(status["application"] as object)).not.toContain("fieldValues");
+  });
+});
+
 describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建出来的那个 id", () => {
   /**
    * agent 一轮里常常先建一条、再接着改它：第二条提议里写的 id 是**提议那一刻铸好的

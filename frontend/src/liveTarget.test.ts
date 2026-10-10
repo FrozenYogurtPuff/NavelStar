@@ -27,6 +27,7 @@ import {
   type WorkText,
 } from "./changeList";
 import { isUnlocatable, liveTargetOf, type LivePaint, type LivePlace } from "./liveTarget";
+import type { FieldValue } from "./types";
 
 /**
  * **判定那一层包成 `vi.fn`，真实现照跑。**
@@ -202,6 +203,36 @@ function treeWork(overrides: Partial<WorkText> = {}): WorkText {
       "concept:k5@": "北衙录事。",
     }),
     nodeBodies: { n1: "以夜试入职。" },
+    ...overrides,
+  });
+}
+
+/**
+ * 字段值（C2）那一本：沈砚（k1）是「人物」，「人物」有单选「阵营」（正派 / 反派）和任意值「境界」；在「第三刻」（t3）那一刻境界「筑基」、
+ * 阵营「正派」，最初那一份只写了境界「练气」。
+ */
+function fieldWork(overrides: Partial<WorkText> = {}): WorkText {
+  const table: Record<string, Record<string, FieldValue>> = {
+    "concept:k1@t3": { "f-rank": "筑基", "f-side": "o-good" },
+    "concept:k1@": { "f-rank": "练气" },
+  };
+  return treeWork({
+    concept: (id) => (id === "k1" ? { id, title: "沈砚", type: "人物" } : undefined),
+    cardCategories: [
+      {
+        id: "cat-person",
+        kind: "concept",
+        name: "人物",
+        template: "",
+        position: 0,
+        description: "",
+        fields: [
+          { id: "f-side", name: "阵营", type: "single", options: [{ id: "o-good", label: "正派" }, { id: "o-bad", label: "反派" }] },
+          { id: "f-rank", name: "境界", type: "text", options: [] },
+        ],
+      },
+    ],
+    cardFieldValuesAt: (kind, id, at) => (kind === "concept" && id === "k1" ? table[`${kind}:${id}@${at ?? ""}`] ?? {} : undefined),
     ...overrides,
   });
 }
@@ -790,6 +821,38 @@ const CASES: Record<string, Case> = {
     },
   },
 
+  /*
+   * ---- 改设定卡的字段值（C2）：从某一刻起改几格 ----
+   * 跟着 `at` 走：停到提议说的那一刻（同 `card.description`）。一格一条，键是卡片 / 浮窗 / 列表行认的 `field:<字段 id>`，标签是字段名，
+   * 前后是给人看的字（选项文字），照模板先后（阵营在前，模型给的是境界在前）。原地改，没挪窝。
+   */
+  "card.field_values": {
+    item: item({
+      id: "fv1",
+      kind: "card.field_values",
+      target: { kind: "concept", id: "k1" },
+      payload: { at: "t3", values: { "f-rank": "金丹", "f-side": "o-bad" } },
+      base: {
+        exists: true,
+        kind: "concept",
+        id: "k1",
+        at: "t3",
+        values: { "f-rank": "筑基", "f-side": "o-good" },
+        own: { "f-rank": true, "f-side": false },
+      },
+    }),
+    work: fieldWork(),
+    place: atConcept("k1", "t3"),
+    paint: {
+      of: "fields",
+      subject: "k1",
+      from: null,
+      to: null,
+      before: { "field:f-side": { label: "阵营", value: "正派" }, "field:f-rank": { label: "境界", value: "筑基" } },
+      after: { "field:f-side": { label: "阵营", value: "反派" }, "field:f-rank": { label: "境界", value: "金丹" } },
+    },
+  },
+
   /* ---- 资料卡 2 ---- */
   "material.edit": {
     item: item({
@@ -1240,7 +1303,31 @@ function located(one: Case) {
  * 一、30 类逐类：跳到哪、拿什么画
  * ========================================================================== */
 
-describe("live target · 45 类一类不少", () => {
+describe("live target · 改字段值（card.field_values，C2）跟着那一刻走", () => {
+  it("改最初那一份：停到初始（`null`），画的「旧」是最初那一份的值，不是作者停着那一刻的", () => {
+    const origin = item({
+      id: "fv0",
+      kind: "card.field_values",
+      target: { kind: "concept", id: "k1" },
+      payload: { at: null, values: { "f-rank": "金丹" } },
+      base: { exists: true, kind: "concept", id: "k1", at: null, values: { "f-rank": "练气" }, own: { "f-rank": true } },
+    });
+    const got = located({ item: origin, work: fieldWork(), place: atConcept("k1", null), paint: {} });
+    expect(got.place).toEqual(atConcept("k1", null));
+    expect(got.paint).toMatchObject({
+      of: "fields",
+      before: { "field:f-rank": { label: "境界", value: "练气" } },
+      after: { "field:f-rank": { label: "境界", value: "金丹" } },
+    });
+  });
+
+  it("落不下去（那一格不在卡现在的分类里了）：定位不住，说的是「要改的东西已经不在书里了」", () => {
+    const retyped = fieldWork({ concept: (id) => (id === "k1" ? { id, title: "沈砚", type: "势力" } : undefined) });
+    expect(liveTargetOf(CASES["card.field_values"].item, retyped)).toEqual({ unlocatable: "这一条要改的东西已经不在书里了" });
+  });
+});
+
+describe("live target · 46 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
@@ -1248,8 +1335,9 @@ describe("live target · 45 类一类不少", () => {
 
     expect(new Set(Object.keys(CASES))).toEqual(new Set(registry));
     // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。43 → 44：改设定卡的
-    // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。
-    expect(registry).toHaveLength(45);
+    // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。45 → 46：改设定卡的
+    // 字段值（`card.field_values`，C2，作者 10-10）。
+    expect(registry).toHaveLength(46);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {

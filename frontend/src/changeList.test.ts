@@ -13,10 +13,12 @@ import {
   SB_TEXT,
   splitBook,
 } from "./structureSplit.testkit";
-import type { Work } from "./types";
+import type { CardCategory, FieldValue, Work } from "./types";
+import { fieldLiveKey } from "./variants/CardFieldValues";
 import {
   applyAtOccurrence,
   assess,
+  cardFieldKey,
   proposalsInCardOrder,
   beatAddShownAfter,
   BEAT_MOVE_PINNED,
@@ -2994,6 +2996,316 @@ describe("改设定卡的几格（card.fields）· 判定", () => {
   });
 });
 
+/**
+ * 字段值那两类（C2，作者 10-10）的分类清单：概念卡「人物」有单选「阵营」（正派 / 反派）、任意值「境界」、多选「标签」（甲 / 乙）；「势力」
+ * 只有任意值「驻地」；关系卡「人物关系」有单选「信任」（高 / 低）。字段 id、选项 id 都是稳定的那一种（值按 id 存）。
+ */
+const FIELD_CATEGORIES: CardCategory[] = [
+  {
+    id: "cat-person",
+    kind: "concept",
+    name: "人物",
+    template: "",
+    position: 0,
+    description: "",
+    fields: [
+      { id: "f-side", name: "阵营", type: "single", options: [{ id: "o-good", label: "正派" }, { id: "o-bad", label: "反派" }] },
+      { id: "f-rank", name: "境界", type: "text", options: [] },
+      { id: "f-tags", name: "标签", type: "multi", options: [{ id: "o-a", label: "甲" }, { id: "o-b", label: "乙" }] },
+    ],
+  },
+  {
+    id: "cat-faction",
+    kind: "concept",
+    name: "势力",
+    template: "",
+    position: 1,
+    description: "",
+    fields: [{ id: "f-base", name: "驻地", type: "text", options: [] }],
+  },
+  {
+    id: "cat-tie",
+    kind: "relation",
+    name: "人物关系",
+    template: "",
+    position: 0,
+    description: "",
+    fields: [{ id: "f-trust", name: "信任", type: "single", options: [{ id: "o-hi", label: "高" }, { id: "o-lo", label: "低" }] }],
+  },
+];
+
+/**
+ * 「从某一刻起改字段值」（`card.field_values`，第 46 类）：照后端 `propose_card_field_values` 记下的形状。缺省是「沈砚（k1）从入司夜（t1）起，
+ * 境界 筑基 → 金丹、阵营 正派 → 反派」——**模型给的先后是境界在前**（卡上照模板先后摆，阵营在前）。
+ */
+function fieldValuesItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "fv1",
+    variantGroup: "g-fv1",
+    kind: "card.field_values",
+    target: { kind: "concept", id: "k1" },
+    payload: { at: "t1", values: { "f-rank": "金丹", "f-side": "o-bad" } },
+    base: {
+      exists: true,
+      kind: "concept",
+      id: "k1",
+      at: "t1",
+      values: { "f-rank": "筑基", "f-side": "o-good" },
+      own: { "f-rank": false, "f-side": true },
+    },
+    ...overrides,
+  });
+}
+
+/**
+ * 字段值按 `${kind}:${id}@${at ?? ""}` 喂（同 `cardsAt`）：那一刻解析出来的、写过的那几格。卡在而表里没有那一刻 = 一格都没写过（`{}`）；
+ * 卡不在回 `undefined`。缺省：沈砚在入司夜那一刻境界「筑基」、阵营「正派」（就是提议那一刻记下的 base）。
+ */
+function fieldValuesWork(
+  table: Record<string, Record<string, FieldValue>> = { "concept:k1@t1": { "f-rank": "筑基", "f-side": "o-good" } },
+  overrides: Partial<WorkText> = {},
+): WorkText {
+  const types: Record<string, string> = { "concept:k1": "人物", "concept:k2": "势力", "relation:rel1": "人物关系" };
+  return work({
+    concept: (id) =>
+      id === "k1" ? { id, title: "沈砚", type: "人物" } : id === "k2" ? { id, title: "程录事", type: "势力" } : undefined,
+    relation: (id) =>
+      id === "rel1" ? { id, aId: "k1", bId: "k2", type: "人物关系", value: "怀疑", directed: true, description: "" } : undefined,
+    timePoint: (id) => (id === "t1" ? { id, title: "入司夜", description: "", parentId: null, afterId: null } : undefined),
+    cardCategories: FIELD_CATEGORIES,
+    cardFieldValuesAt: (kind, id, at) =>
+      types[`${kind}:${id}`] === undefined ? undefined : table[`${kind}:${id}@${at ?? ""}`] ?? {},
+    ...overrides,
+  });
+}
+
+describe("改设定卡的字段值（card.field_values，第 46 类）· 判定", () => {
+  it("ready：卡上一格一行、照模板先后；键是 live 认的 `field:<字段 id>`，标签是字段名、值是选项文字；采纳照 payload 原样写", () => {
+    const verdict = assess(fieldValuesItem(), fieldValuesWork());
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready 的几格字段：${verdict.outcome}`);
+    expect(verdict.detail.before).toEqual({
+      "field:f-side": { label: "阵营", value: "正派" },
+      "field:f-rank": { label: "境界", value: "筑基" },
+    });
+    expect(verdict.detail.after).toEqual({
+      "field:f-side": { label: "阵营", value: "反派" },
+      "field:f-rank": { label: "境界", value: "金丹" },
+    });
+    // 模板里阵营在前；模型给的先后（境界在前）不算数。
+    expect(Object.keys(verdict.detail.after)).toEqual(["field:f-side", "field:f-rank"]);
+    // `values` 原样（存 id、模型给的先后）：后端采纳绑定比的就是 `after == payload.values`。
+    expect(verdict.apply).toEqual({
+      to: "cardFieldValues",
+      cardKind: "concept",
+      id: "k1",
+      at: "t1",
+      values: { "f-rank": "金丹", "f-side": "o-bad" },
+    });
+  });
+
+  it("卡上那几格的键和卡片 / 浮窗 / 列表行认的 live 键是同一个（两边各写一份前缀，这一条钉住它们不漂开）", () => {
+    for (const id of ["f-rank", "01M3T11000000000000000000C"]) expect(cardFieldKey(id)).toBe(fieldLiveKey(id));
+  });
+
+  it("类名、标题、两个 badge：概念 / 关系各一个名字；从某一刻起写的标题后面跟那一刻，最初那一份只摆卡名", () => {
+    expect(cardTitle(fieldValuesItem(), fieldValuesWork())).toBe("概念字段修改：沈砚 · 从入司夜起");
+    const origin = fieldValuesItem({ payload: { at: null, values: { "f-rank": "金丹" } } });
+    expect(cardTitle(origin, fieldValuesWork())).toBe("概念字段修改：沈砚");
+    const tie = fieldValuesItem({
+      target: { kind: "relation", id: "rel1" },
+      payload: { at: null, values: { "f-trust": "o-lo" } },
+      base: { exists: true, kind: "relation", id: "rel1", at: null, values: { "f-trust": null }, own: { "f-trust": false } },
+    });
+    expect(cardTitle(tie, fieldValuesWork())).toBe("关系字段修改：沈砚 → 程录事");
+    expect(kindBadges("card.field_values")).toEqual({ family: "card", act: "edit" });
+  });
+
+  it("多选顿号连起来；清掉（空值）那一格「后」是没有值；没写过的那一格「前」是没有值", () => {
+    const verdict = assess(
+      fieldValuesItem({
+        payload: { at: "t1", values: { "f-tags": ["o-a", "o-b"], "f-rank": "" } },
+        base: { exists: true, kind: "concept", id: "k1", at: "t1", values: { "f-tags": null, "f-rank": "筑基" }, own: {} },
+      }),
+      fieldValuesWork(),
+    );
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.detail.before).toEqual({
+      "field:f-rank": { label: "境界", value: "筑基" },
+      "field:f-tags": { label: "标签", value: null },
+    });
+    expect(verdict.detail.after).toEqual({
+      "field:f-rank": { label: "境界", value: null },
+      "field:f-tags": { label: "标签", value: "甲、乙" },
+    });
+  });
+
+  it("只比要改的那几格：那一刻那一格变过 → 已经变过 · 那一格（照给采纳）；作者动的是别的格 → 照样 ready", () => {
+    const rewritten = assess(fieldValuesItem(), fieldValuesWork({ "concept:k1@t1": { "f-rank": "元婴", "f-side": "o-good" } }));
+    expect(rewritten).toMatchObject({ outcome: "drifted", changedField: "境界", apply: { to: "cardFieldValues", at: "t1" } });
+    const otherCell = assess(
+      fieldValuesItem(),
+      fieldValuesWork({ "concept:k1@t1": { "f-rank": "筑基", "f-side": "o-good", "f-tags": ["o-a"] } }),
+    );
+    expect(otherCell.outcome).toBe("ready");
+    // 空值之间不分：base 里没写过的 `null` 和那一刻写空的 `""` 是同一件事。
+    const blank = fieldValuesItem({
+      payload: { at: "t1", values: { "f-rank": "金丹" } },
+      base: { exists: true, kind: "concept", id: "k1", at: "t1", values: { "f-rank": null }, own: { "f-rank": false } },
+    });
+    expect(assess(blank, fieldValuesWork({ "concept:k1@t1": { "f-rank": "" } })).outcome).toBe("ready");
+  });
+
+  it("那一格那一刻已经是要写的值：不摆它（只摆真的会变的那几格）；几格都已经是了就全摆", () => {
+    const half = assess(fieldValuesItem(), fieldValuesWork({ "concept:k1@t1": { "f-rank": "金丹", "f-side": "o-good" } }));
+    if (half.outcome !== "drifted" || half.detail.of !== "structural") throw new Error(`应该是 drifted：${half.outcome}`);
+    expect(Object.keys(half.detail.after)).toEqual(["field:f-side"]);
+    const done = assess(fieldValuesItem(), fieldValuesWork({ "concept:k1@t1": { "f-rank": "金丹", "f-side": "o-bad" } }));
+    if (done.outcome !== "drifted" || done.detail.of !== "structural") throw new Error(`应该是 drifted：${done.outcome}`);
+    expect(Object.keys(done.detail.after)).toEqual(["field:f-side", "field:f-rank"]);
+  });
+
+  it("落不下去 → 目标已经找不到：卡不在、那一刻不在时间轴上、那一格不在卡现在的分类里、选项被删了、提议那一刻就不在、没有分类清单", () => {
+    // 两侧一起断：好好的那一条是 ready，下面每一刀各自把它打成 missing。
+    expect(assess(fieldValuesItem(), fieldValuesWork()).outcome).toBe("ready");
+    const retyped = fieldValuesWork(undefined, {
+      concept: (id) => (id === "k1" ? { id, title: "沈砚", type: "势力" } : undefined),
+    });
+    const optionGone = FIELD_CATEGORIES.map((one) =>
+      one.id !== "cat-person"
+        ? one
+        : { ...one, fields: one.fields.map((field) => (field.id === "f-side" ? { ...field, options: field.options.slice(0, 1) } : field)) },
+    );
+    const cuts: [string, ChangeItemView, WorkText][] = [
+      ["卡不在", fieldValuesItem(), fieldValuesWork(undefined, { concept: () => undefined })],
+      ["卡的值查不到", fieldValuesItem(), fieldValuesWork(undefined, { cardFieldValuesAt: () => undefined })],
+      ["那一刻不在时间轴上", fieldValuesItem(), fieldValuesWork(undefined, { timePoint: () => undefined })],
+      ["换了分类", fieldValuesItem(), retyped],
+      ["选项被删", fieldValuesItem(), fieldValuesWork(undefined, { cardCategories: optionGone })],
+      ["提议那一刻就不在", fieldValuesItem({ base: { exists: false, kind: "concept", id: "k1" } }), fieldValuesWork()],
+      ["没有分类清单", fieldValuesItem(), fieldValuesWork(undefined, { cardCategories: undefined })],
+    ];
+    for (const [why, one, book] of cuts) expect([why, assess(one, book).outcome]).toEqual([why, "missing"]);
+
+    // 换了分类：只摆本来想改成什么，字段名照样叫得出来（它还在「人物」里）。
+    const gone = assess(fieldValuesItem(), retyped);
+    if (gone.outcome !== "missing" || gone.detail.of !== "structural") throw new Error("应该是几格字段的 missing");
+    expect(gone.detail.after).toEqual({
+      "field:f-side": { label: "阵营", value: "反派" },
+      "field:f-rank": { label: "境界", value: "金丹" },
+    });
+    // 最初那一份不问时间轴（`null` 不是一个时间点）。
+    const origin = fieldValuesItem({ payload: { at: null, values: { "f-rank": "金丹" } }, base: { exists: true, kind: "concept", id: "k1", at: null, values: { "f-rank": null }, own: {} } });
+    expect(assess(origin, fieldValuesWork(undefined, { timePoint: () => undefined })).outcome).toBe("ready");
+  });
+
+  it("认卡只看 base：AI 把关系卡报成概念卡，照样认出是关系卡、按关系卡的分类比", () => {
+    const tie = fieldValuesItem({
+      target: { kind: "concept", id: "rel1" },
+      payload: { at: null, values: { "f-trust": "o-lo" } },
+      base: { exists: true, kind: "relation", id: "rel1", at: null, values: { "f-trust": "o-hi" }, own: { "f-trust": true } },
+    });
+    const verdict = assess(tie, fieldValuesWork({ "relation:rel1@": { "f-trust": "o-hi" } }));
+    expect(verdict).toMatchObject({
+      outcome: "ready",
+      detail: { before: { "field:f-trust": { label: "信任", value: "高" } }, after: { "field:f-trust": { label: "信任", value: "低" } } },
+      apply: { to: "cardFieldValues", cardKind: "relation", id: "rel1", at: null },
+    });
+  });
+
+  it("形状不对的一律「我暂时不认识」：没有 at 这一格、values 空 / 不是表 / 值不是字段值的形状、真身不是卡", () => {
+    const base = fieldValuesItem().base;
+    const bad = [
+      fieldValuesItem({ payload: { values: { "f-rank": "金丹" } } }),
+      fieldValuesItem({ payload: { at: "t1", values: {} } }),
+      fieldValuesItem({ payload: { at: "t1", values: "金丹" } }),
+      fieldValuesItem({ payload: { at: "t1", values: { "f-rank": 1 } } }),
+      fieldValuesItem({ payload: { at: "t1", values: { "f-tags": ["o-a", 2] } } }),
+      fieldValuesItem({ payload: { at: 3, values: { "f-rank": "金丹" } } }),
+      fieldValuesItem({ base: { ...base, kind: "plan.node" } }),
+      fieldValuesItem({ base: { ...base, id: "" } }),
+    ];
+    for (const one of bad) expect([one.payload, assess(one, fieldValuesWork()).outcome]).toEqual([one.payload, "unrecognised"]);
+  });
+
+  it("同一张卡同一刻同几格的候选（后端分进同一个 variantGroup）：合并视图整组不叠，一条一条摆回去让作者挑", () => {
+    const first = fieldValuesItem({ id: "fv1", variantGroup: "g-k1-t1-rank" });
+    const second = fieldValuesItem({ id: "fv2", variantGroup: "g-k1-t1-rank", payload: { at: "t1", values: { "f-rank": "元婴" } } });
+    const lone = fieldValuesItem({ id: "fv3", variantGroup: "g-k1-t1-side" });
+    const fold = foldChanges([first, second, lone], fieldValuesWork());
+    const reasons = Object.fromEntries(fold.skipped.map((one) => [one.itemId, one.reason]));
+    expect(reasons["fv1"]).toBe("variants");
+    expect(reasons["fv2"]).toBe("variants");
+    // 单独一条不是候选：它照这一族的规矩不进合并视图（不认识的那一档），不是被当成候选挡下。
+    expect(reasons["fv3"]).not.toBe("variants");
+  });
+
+  it("已采纳的画它自己记下的前后两版（采纳记录），字段名、选项文字照现在的分类清单翻", () => {
+    const shown = settledShow(
+      fieldValuesItem({
+        status: "adopted",
+        application: {
+          kind: "cardFieldValues",
+          cardKind: "concept",
+          cardId: "k1",
+          at: "t1",
+          hadOwnValues: { "f-side": true },
+          before: { "f-side": "o-good" },
+          after: { "f-side": "o-bad" },
+        },
+      }),
+      // 采纳之后作品里已经是改后的样子：照现在判会画成「没变化」。
+      fieldValuesWork({ "concept:k1@t1": { "f-side": "o-bad", "f-rank": "金丹" } }),
+    );
+    expect(shown).toEqual({
+      of: "detail",
+      detail: {
+        of: "structural",
+        before: { "field:f-side": { label: "阵营", value: "正派" } },
+        after: { "field:f-side": { label: "阵营", value: "反派" } },
+      },
+    });
+  });
+});
+
+describe("新建设定卡带字段值（card.add 的 values，C2）", () => {
+  const withValues = (values: unknown, type = "人物") =>
+    addCardItem({ payload: { ...addCardItem().payload, type, values } });
+
+  it("带了最初那一份字段值：描述后面一格一行（照模板先后）；采纳那一笔原样带上 `values`", () => {
+    const verdict = assess(withValues({ "f-rank": "练气", "f-side": "o-good" }), cardAddWork({ cardCategories: FIELD_CATEGORIES }));
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(Object.keys(verdict.detail.after)).toEqual([
+      "cardType",
+      "title",
+      "existsFrom",
+      "existsUntil",
+      "description",
+      "field:f-side",
+      "field:f-rank",
+    ]);
+    expect(verdict.detail.after["field:f-side"]).toEqual({ label: "阵营", value: "正派" });
+    expect(verdict.detail.after["field:f-rank"]).toEqual({ label: "境界", value: "练气" });
+    // 新建：「前」一行都不摆。
+    expect(verdict.detail.before).toEqual({});
+    expect(verdict.apply).toMatchObject({ to: "cardAdd", cardId: "k9", values: { "f-rank": "练气", "f-side": "o-good" } });
+  });
+
+  it("不带字段值的老样子：一格都不多，`values` 那一格压根不在", () => {
+    const verdict = assess(addCardItem(), cardAddWork({ cardCategories: FIELD_CATEGORIES }));
+    if (verdict.outcome !== "ready") throw new Error(`应该是 ready：${verdict.outcome}`);
+    expect(verdict.apply.to === "cardAdd" && "values" in verdict.apply).toBe(false);
+  });
+
+  it("那一格不在它要落进的分类里、或值不合那一格 → 目标已经找不到；values 形状不对 → 我暂时不认识", () => {
+    const book = cardAddWork({ cardCategories: FIELD_CATEGORIES });
+    expect(assess(withValues({ "f-side": "o-good" }), book).outcome).toBe("ready");
+    expect(assess(withValues({ "f-side": "o-good" }, "势力"), book).outcome).toBe("missing");
+    expect(assess(withValues({ "f-side": "o-nope" }), book).outcome).toBe("missing");
+    expect(assess(withValues({}), book).outcome).toBe("unrecognised");
+    expect(assess(withValues({ "f-rank": 1 }), book).outcome).toBe("unrecognised");
+  });
+});
+
 describe("新增关系 · 迁移之前记下的老提议（payload 没有 `value`）", () => {
   const old = item({
     kind: "relation.add",
@@ -3535,6 +3847,8 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "card.add": { item: addCardItem(), work: cardAddWork() },
   // 作者 10-06：改分类 / 改关系的值（第 44 类）。
   "card.fields": { item: cardFieldsItem(), work: cardFieldsWork() },
+  // C2（作者 10-10）：从某一刻起改设定卡的字段值（第 46 类，三十二 → 三十三）。
+  "card.field_values": { item: fieldValuesItem(), work: fieldValuesWork() },
   // 调整大纲（作者 10-07，三十 → 三十二）：改计划节点的标题 / 时间，和挪节点（新形状，跨线那一条）。
   "plan.node.fields": { item: planFieldsItem(), work: treeWork() },
   "plan.node.move": { item: planSpotItem(), work: treeWork() },
@@ -4986,12 +5300,13 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     // 点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
     // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）；十六 → 二十六是提议卡 fe-newkinds（章纲 / 卷纲、故事线、
     // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）；三十 → 三十二是 `plan.node.fields`
-    // 和 `plan.node.move`（作者 10-07 调整大纲那一单；挪动的 `proposalKind` 原来是 `null`，CONTROL 10-07 定改成它，好让逐类 e2e 采纳挪动）。
+    // 和 `plan.node.move`（作者 10-07 调整大纲那一单；挪动的 `proposalKind` 原来是 `null`，CONTROL 10-07 定改成它，好让逐类 e2e 采纳挪动）；
+    // 三十二 → 三十三是 `card.field_values`（C2 A 步，设定卡分类的结构化字段，作者 10-10）。
     // **数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(32);
+    expect(proposalKinds).toHaveLength(33);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -5028,7 +5343,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(32);
+    expect(checked).toBe(33);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {

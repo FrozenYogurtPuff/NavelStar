@@ -34,6 +34,7 @@ import {
   type LiveShadow,
 } from "./liveShadow";
 import { isUnlocatable, liveTargetOf, type LiveSpan, type LiveTarget } from "./liveTarget";
+import { fieldLiveDiffs, fieldLiveKey } from "./variants/CardFieldValues";
 
 /* ==========================================================================
  * 夹具：照 `liveTarget.test.ts` 那一份，同一本书
@@ -1348,6 +1349,48 @@ describe("不落在列表上的那两族：认的是哪一条记录", () => {
     expect(liveValueOf(shown(target), "k1")).toEqual({ before: `${CARD_TITLES["k1"]}的描述。`, after: "宗旨：", faint: false });
     expect(liveValueOf(shown(target), "k2")).toBeNull();
     expect(liveFieldsOf(shown(target), "k1").map((one) => one.key)).toEqual(["cardType"]);
+  });
+
+  it("改字段值（card.field_values，C2）：卡上那几格各一条，键是卡片组件认的 `field:<字段 id>`，标签字段名、前后是给人看的字；只认这一张卡", () => {
+    /*
+      卡片 / 浮窗 / 列表行（`variants/CardFieldValues.tsx`）拿 `fieldLiveDiffs(liveFieldsOf(层, 卡 id))` 取这几条、按 `fieldLiveKey(字段 id)`
+      对到那一格上画「旧的划掉、新的绿」。这一条从提议走到那一串，问的是那一串长什么样——键、标签、前后哪一样错了，那一格都画不出来。
+    */
+    const target = targetOf(
+      item({
+        kind: "card.field_values",
+        target: { kind: "concept", id: "k1" },
+        payload: { at: null, values: { "f-tags": ["o-a", "o-b"], "f-side": null } },
+        base: { exists: true, kind: "concept", id: "k1", at: null, values: { "f-tags": null, "f-side": "o-good" }, own: {} },
+      }),
+      {
+        ...cardWork(),
+        concept: (id) => (CARD_TITLES[id] === undefined ? undefined : { id, title: CARD_TITLES[id], type: "人物" }),
+        cardCategories: [
+          {
+            id: "cat-person",
+            kind: "concept",
+            name: "人物",
+            template: "",
+            position: 0,
+            description: "",
+            fields: [
+              { id: "f-side", name: "阵营", type: "single", options: [{ id: "o-good", label: "正派" }, { id: "o-bad", label: "反派" }] },
+              { id: "f-tags", name: "标签", type: "multi", options: [{ id: "o-a", label: "甲" }, { id: "o-b", label: "乙" }] },
+            ],
+          },
+        ],
+        cardFieldValuesAt: (kind, id) => (kind === "concept" && id === "k1" ? { "f-side": "o-good" } : undefined),
+      },
+    );
+    const diffs = liveFieldsOf(shown(target), "k1");
+    expect(fieldLiveDiffs(diffs)).toEqual([
+      // 清掉那一格：新的那一侧是空串（只画旧的划掉）。
+      { key: fieldLiveKey("f-side"), label: "阵营", before: "正派", after: "", faint: false },
+      // 多选顿号连。原来没填：旧的那一侧是空串（只画新的绿）。
+      { key: fieldLiveKey("f-tags"), label: "标签", before: "", after: "甲、乙", faint: false },
+    ]);
+    expect(liveFieldsOf(shown(target), "k2")).toEqual([]);
   });
 
   it("原地改几格字：同样只认这一条自己", () => {

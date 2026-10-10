@@ -14,10 +14,24 @@ import {
   type ManuscriptNow,
   type Structure,
 } from "./manuscriptStructure";
-import { beatsInTextOrder, chapterSiblings, normalizeChapterTitle, planAfterIdOf, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
+import { emptyValue, fieldsOfCategory, sameValue, valueDisplay, valueProblem } from "./fieldTemplates";
+import {
+  beatsInTextOrder,
+  chapterSiblings,
+  fieldValueAt,
+  INITIAL_VALUE_KEY,
+  normalizeChapterTitle,
+  planAfterIdOf,
+  planSiblings,
+  timeSiblings,
+  UNNAMED_CHAPTER,
+} from "./model";
 import type {
+  CardCategory,
   Chapter,
   Concept,
+  FieldDef,
+  FieldValue,
   Material,
   NarrativeSpan,
   PlanNode,
@@ -26,6 +40,7 @@ import type {
   TextRef,
   TimeNode,
   Volume,
+  Work,
   WritingRule,
 } from "./types";
 
@@ -152,6 +167,22 @@ export type WorkText = {
    * 查一眼拼不出来（同 `UndoWork` 头上那段）。接线层从 `planWork` 与屏幕上的正文拼它，不新取数据。
    */
   manuscript: ManuscriptNow;
+  /**
+   * 设定卡的分类清单（C2，`planWork.cardCategories`）。「改字段值」（`card.field_values`）和带字段值的「新建设定卡」要问：卡现在的分类
+   * 有哪几格字段、各叫什么、选项文字是什么——字段表只挂在分类上（`CardCategory.fields`），卡上存的是分类的**名字**（`ConceptNow.type`）。
+   *
+   * **可缺，缺了就是一个分类都没有**：这一格是 C2 补的，别处早先写下的 `WorkText` 夹具没有它。没有分类就没有字段，带字段值的那几条一律
+   * 落不下去（判「目标已经找不到」）——不是悄悄当成「字段都在」放行。接线层（`workTextOf`）总给。
+   */
+  cardCategories?: readonly CardCategory[];
+  /**
+   * 「这张卡在 `at` 那一刻每一格字段解析出来的值」（C2）。只含**写过**的那几格（哪一刻写过都算），每格各自按那一刻取最近一次；没写过的
+   * 不在里面。`at` 为 `null` 问的是最初那一份。卡查不到回 `undefined`。
+   *
+   * 是函数不是表，理由同 `cardTextAt`：卡 × 时刻铺不平。**「往前找最近一次」这一层不许自己再写一遍**：接线层用 `model.ts` 的
+   * `fieldValueAt`（和描述快照同一个 `latestVersionKey`，后端 `projection.field_value_at` 同一套）。可缺的理由同 `cardCategories`。
+   */
+  cardFieldValuesAt?: (kind: CardKind, id: string, at: string | null) => Readonly<Record<string, FieldValue>> | undefined;
 };
 
 /**
@@ -435,6 +466,12 @@ export type ChangeApply =
    */
   | { to: "cardFields"; cardKind: CardKind; id: string; patch: CardFieldsPatch }
   /**
+   * 从某一刻起改一张设定卡的几格字段值（`card.field_values`，第 46 类，C2）。`at` 是**往哪一刻写**：`null` 写最初那一份，否则写那一刻
+   * 自己的那几格——跟着提议说的那一刻走，不跟作者停在哪一刻（同 `card` 那一支）。`values` 原样是提议的 payload（字段 id → 值，存 id；
+   * 空值 = 从这一刻起清掉），后端采纳绑定比的就是 `application.after == payload.values`，这一层不补、不规整。
+   */
+  | { to: "cardFieldValues"; cardKind: CardKind; id: string; at: string | null; values: Record<string, FieldValue> }
+  /**
    * 稿子那一族。**`chapterId` 取自 `payload`，不是 `target`**：后端的采纳绑定拿
    * application 的字段和 payload 的**同名**字段逐个比（`change_set.py` 的
    * `update_status`），两处读的必须是同一格。
@@ -541,6 +578,12 @@ export type ChangeApply =
       existsFrom: string | null;
       existsUntil: string | null;
       afterId: string | null;
+      /**
+       * 最初那一份的字段值（C2：`propose_card` 的 add 带了 `fields`，payload 多一格 `values`，字段 id → 值）。提议里没有这一格就不在这里
+       * ——一张不带字段值的新卡和从前一模一样。采纳时随建卡那一笔一起发（`POST /concepts` 的 `fieldValues`）；**不进采纳记录**（合同
+       * `cardAdd` 的键集合没有它），撤回删卡连它一起删。
+       */
+      values?: Record<string, FieldValue>;
     }
   /**
    * 新添节拍。**八格逐个承重**（绑定比 `beatId` / `chapterId` / `afterId` / `title` /
@@ -3439,6 +3482,151 @@ function cardFieldsNow(cardKind: CardKind, id: string, work: WorkText): Required
   return now === undefined ? undefined : { cardType: now.type, value: "", description };
 }
 
+/* ==========================================================================
+ * 设定卡的字段值（C2，作者 10-10）：`card.field_values`、带字段值的 `card.add`
+ * ========================================================================== */
+
+/**
+ * 卡上一格字段在「前→后」那几行里的键：**和 live 那一头认的是同一个**（`variants/CardFieldValues.tsx` 的 `fieldLiveKey`：卡片、浮窗、
+ * 列表行按这个键把「旧的划掉、新的绿」画到那一格上）。判定层不 import 那个组件（它带着 React），所以前缀在这里另写一份，两份由
+ * `changeList.test.ts` 拿两个函数逐字比着钉住——哪边改了另一边没跟，那条红。
+ *
+ * 不拿字段 id 直接当键：`Fields` 的键和别的格（`cardType`、`title`、`description`……）同在一张表里，一个字段 id 碰巧叫 `title` 的话
+ * 两格就撞成一格。
+ */
+export const CARD_FIELD_KEY_PREFIX = "field:";
+export const cardFieldKey = (fieldId: string): string => `${CARD_FIELD_KEY_PREFIX}${fieldId}`;
+
+/** 一格字段值的形状（后端 `_is_field_value` 同一句）：字（任意值 / 单选的选项 id）、`null`（单选没选）、字的数组（多选）。 */
+const isFieldValue = (value: unknown): value is FieldValue =>
+  value === null || typeof value === "string" || (Array.isArray(value) && value.every((one) => typeof one === "string"));
+
+/**
+ * payload / 采纳记录里那一份「字段 id → 值」：键不空、值都是一格字段值的形状、**至少一格**；不是这个形状回 `null`（同 `cardFieldsSide`：
+ * 后端存不下的读成好的，采纳那一步才在服务端炸）。
+ */
+function fieldValuesSide(source: unknown): Record<string, FieldValue> | null {
+  if (!isRecord(source)) return null;
+  const out: Record<string, FieldValue> = {};
+  for (const [fieldId, one] of Object.entries(source)) {
+    if (fieldId === "" || !isFieldValue(one)) return null;
+    out[fieldId] = one;
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+
+/**
+ * 一个字段 id 在这一类的分类清单里是哪一格（字段 id 全局唯一，后端建字段时就拦着不许重）。查不到回 `undefined`。
+ *
+ * **不只查卡现在那个分类**：换过分类的卡，旧分类那几格的值留着（换回来还在）；采纳记录、目标找不到那一档要说的也可能是那几格，叫得出
+ * 名字就叫名字。「这一格在不在卡现在的分类里」是另一问，见 `cardFieldDefs`。
+ */
+function fieldDefIn(categories: readonly CardCategory[] | undefined, cardKind: CardKind, fieldId: string): FieldDef | undefined {
+  for (const category of categories ?? []) {
+    if (category.kind !== cardKind) continue;
+    const found = category.fields.find((field) => field.id === fieldId);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** 这张卡**现在的分类**里的字段表（`fieldsOfCategory`，卡片那一侧同一个）；卡查不到回 `undefined`。 */
+function cardFieldDefs(cardKind: CardKind, id: string, work: WorkText): FieldDef[] | undefined {
+  const type = cardKind === "concept" ? work.concept(id)?.type : work.relation(id)?.type;
+  return type === undefined ? undefined : fieldsOfCategory(work.cardCategories ?? [], cardKind, type);
+}
+
+/**
+ * 字段值那几行：一格一行，键 `cardFieldKey(字段 id)`，标签是字段名，值是给人看的字（`valueDisplay`：单选是选项文字、多选顿号连）。
+ * 没填（空值）是 `null`——卡上那一格摆「（无）」，live 那一头当空串画（只画新的绿）。
+ *
+ * 字段查不到（分类设置里删掉了）：标签摆字段 id、值原样摆，**不编名字**（同 `renderRecordValue`「翻不出来就原样摆 id」）。
+ * 先后就是 `keys` 的先后——调用方先按模板排好（`inTemplateOrder`）：卡片上那几格就是这个先后，两处读的是同一张卡。
+ */
+function fieldFaces(
+  values: Readonly<Record<string, FieldValue>>,
+  keys: readonly string[],
+  defOf: (fieldId: string) => FieldDef | undefined,
+): Fields {
+  const faces: Fields = {};
+  for (const fieldId of keys) {
+    const value = values[fieldId] ?? null;
+    const def = defOf(fieldId);
+    const shown = def === undefined ? (Array.isArray(value) ? value.join("、") : value ?? "") : valueDisplay(def, value);
+    faces[cardFieldKey(fieldId)] = { label: def?.name ?? fieldId, value: shown === "" ? null : shown };
+  }
+  return faces;
+}
+
+/** 这几个字段 id 按模板里的先后排（`fields` 是卡现在分类的字段表），不在模板里的保持原来的先后、排在最后。 */
+function inTemplateOrder(fieldIds: readonly string[], fields: readonly FieldDef[]): string[] {
+  const rank = new Map(fields.map((field, index) => [field.id, index]));
+  return [...fieldIds].sort((a, b) => (rank.get(a) ?? fields.length) - (rank.get(b) ?? fields.length));
+}
+
+/**
+ * `card.field_values` —— 从某一刻起改一张设定卡（概念卡或关系卡）的几格字段值（第 46 类，C2；`propose_card` 的 `set_fields`）。
+ *
+ * target `{kind, id}`，payload `{at（时间点 id；null = 最初那一份）, values: {字段 id: 值}}`（存 id；空值 = 从这一刻起清掉），
+ * base `{exists, kind, id, at, values: {字段 id: 那一刻解析出来的值，没写过是 null}, own: {字段 id: 那一刻有没有自己的一行}}`。
+ *
+ * - **认哪张卡只看 `base`**（后端按 id 反查出来的真身），同 `card.description` / `card.fields`。
+ * - **落不下去 → `missing`**（同 `plan.node.fields`「要改成的那个时间点不在了」那一档）：卡不在了；`at` 那个时间点不在时间轴上了；有一格
+ *   **不在卡现在的分类里**（作者换了分类、或在分类设置里删了那一格——后端 `PUT field-values` 按卡现在的分类收值，当场 422）；要写的值
+ *   不合那一格了（单选 / 多选的选项被删了）。
+ * - **只比要改的那几格**（`at` 那一刻现在解析出来的值 vs `base.values`），同 `card.fields`：作者动过别的格不妨碍这一笔落下去；有一格那一刻
+ *   已经变过 → `drifted`（「已经变过 · 那一格的名字」），照给采纳。比的是**解析出来的值**，不是那一刻自己那一行：作者在更早那一刻改了、
+ *   这一刻是接着用的，作者在这一刻看到的同样变了。空值之间不分（没写过的 `null` 和写空的 `""` 是同一件事，`sameValue`）。
+ *
+ * 卡上一格一行，只摆真的会变的那几格（同 `recordFaces`）；那几格那一刻都已经是要写的值了，就全摆——一张空卡读不出它想改什么。
+ */
+function assessCardFieldValues(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "card.field_values";
+  const cardKind = str(base, "kind");
+  const cardId = str(base, "id");
+  // `at` 可空（最初那一份）但键得在，不许拿 `str()` 读——理由写在 `optStr` 上。
+  const at = optStr(payload, "at");
+  const values = fieldValuesSide(payload["values"]);
+  if ((cardKind !== "concept" && cardKind !== "relation") || cardId === null || cardId === "" || at === null || values === null) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  const defOf = (fieldId: string) => fieldDefIn(work.cardCategories, cardKind, fieldId);
+  const fields = cardFieldDefs(cardKind, cardId, work);
+  const ids = inTemplateOrder(Object.keys(values), fields ?? []);
+  const now = work.cardFieldValuesAt?.(cardKind, cardId, at.value);
+  const landed =
+    exists(base) &&
+    fields !== undefined &&
+    now !== undefined &&
+    (at.value === null || work.timePoint(at.value) !== undefined) &&
+    ids.every((fieldId) => {
+      const def = fields.find((field) => field.id === fieldId);
+      return def !== undefined && valueProblem(def, values[fieldId]) === null;
+    });
+  if (!landed) return { outcome: "missing", detail: { of: "structural", after: fieldFaces(values, ids, defOf) } };
+
+  const current: Record<string, FieldValue> = {};
+  for (const fieldId of ids) current[fieldId] = now[fieldId] ?? null;
+  const was = isRecord(base["values"]) ? base["values"] : {};
+  const moved = ids.find((fieldId) => {
+    const then = was[fieldId];
+    return !sameValue(current[fieldId], isFieldValue(then) ? then : null);
+  });
+  const changing = ids.filter((fieldId) => !sameValue(current[fieldId], values[fieldId]));
+  const shown = changing.length > 0 ? changing : ids;
+  return recordOutcome(
+    { of: "structural", before: fieldFaces(current, shown, defOf), after: fieldFaces(values, shown, defOf) },
+    moved === undefined ? null : defOf(moved)?.name ?? moved,
+    { to: "cardFieldValues", cardKind, id: cardId, at: at.value, values },
+  );
+}
+
 /**
  * `writing.rule.add` —— 把一条规矩记进写作守则（`design.md §5`，C1）。
  *
@@ -3740,12 +3928,30 @@ function assessCardAdd(
     existsUntil: until.value,
     description,
   };
-  if (!endpointExists(from.value, work) || !endpointExists(until.value, work)) {
-    return recordMissing(kind, fields, work);
+  /*
+   * 字段值（C2）：payload 里**可以没有** `values` 这一格（不带字段的新卡，和从前一模一样）；有就得是「字段 id → 值」、至少一格，形状
+   * 不对是整条认不出（同上面那几格）。卡上照模板先后在描述后面一格一行（同卡片上那几格摆在正文底下）。
+   *
+   * 要写的那几格得都在**它要落进的那个分类**里、值也合那一格——`POST /concepts` 按分类校验字段值，对不上整张卡建不出来（422）。提议
+   * 之后作者在分类设置里删了那一格、删了那个选项，就是落不下去（`missing`），同在场区间那一头指着一条已经不在的时刻。
+   */
+  const hasValues = Object.prototype.hasOwnProperty.call(payload, "values");
+  const values = hasValues ? fieldValuesSide(payload["values"]) : {};
+  if (values === null) return { outcome: "unrecognised", kind };
+  const template = fieldsOfCategory(work.cardCategories ?? [], "concept", cardType);
+  const valueIds = inTemplateOrder(Object.keys(values), template);
+  const valueFaces = fieldFaces(values, valueIds, (fieldId) => fieldDefIn(work.cardCategories, "concept", fieldId));
+  const valuesLand = valueIds.every((fieldId) => {
+    const def = template.find((field) => field.id === fieldId);
+    return def !== undefined && valueProblem(def, values[fieldId]) === null;
+  });
+  if (!endpointExists(from.value, work) || !endpointExists(until.value, work) || !valuesLand) {
+    return { outcome: "missing", detail: { of: "structural", after: { ...recordFaces(kind, {}, fields, work).after, ...valueFaces } } };
   }
 
   // 「前」那一侧空着（`{}`）：这是一条新建，没有旧值可摆，同 `assessChapterAdd`。
-  return recordVerdict(kind, {}, fields, work, null, {
+  const faces = recordFaces(kind, {}, fields, work);
+  return recordOutcome({ ...faces, after: { ...faces.after, ...valueFaces } }, null, {
     to: "cardAdd",
     cardKind,
     cardId,
@@ -3756,6 +3962,8 @@ function assessCardAdd(
     existsUntil: until.value,
     // 恒 `null`，理由写在 `ChangeApply` 那一支抬头：这一类的 payload 里根本没有这一格。
     afterId: null,
+    // 原样往下递（不滤空值：滤不滤由建卡那一笔定，`insertConcept` 不存空值，同后端）；没有这一格就不带。
+    ...(hasValues ? { values } : {}),
   });
 }
 
@@ -5504,6 +5712,18 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
+  /*
+   * 第 46 类（C2，作者 10-10）：从某一刻起改一张设定卡的几格字段值。同 `card.fields` 走这一族（只比要改的那几格、卡上一格一行），不进
+   * 合并视图。同一张卡、同一刻、改的同一组格子的几条才是互相替代的候选——分组在后端（`variantGroup` 按「卡 + 时刻 + 哪几格」）。
+   */
+  [
+    "card.field_values",
+    {
+      shape: "record",
+      assess: assessCardFieldValues,
+      locate: locateNothing,
+    },
+  ],
   [
     "writing.rule.add",
     {
@@ -5864,6 +6084,24 @@ const KIND_NAMES = new Map<string, KindNaming>([
       title: ({ base }, work) => cardName(base, work),
     },
   ],
+  [
+    "card.field_values",
+    {
+      // C2：改的是哪几格写在卡上那几行里（字段名）；类名只说是概念卡还是关系卡的字段。
+      name: { concept: "概念字段修改", relation: "关系字段修改" },
+      /*
+        从某一刻起改：后面加「 · 从〈时间点名〉起」（同 `card.description` 加时间点名那一截；字段值是**从那一刻起**一直用到下一次改，说「起」
+        作者才知道后面那几刻也跟着变）。最初那一份只摆卡名；那一刻已经不在时间轴上也只摆卡名（判定那句另有说法）。`at` 取 payload——写的
+        就是那一刻。
+      */
+      title: ({ payload, base }, work) => {
+        const at = str(payload, "at");
+        const name = cardName(base, work);
+        const moment = at === null ? undefined : work.timePoint(at)?.title;
+        return moment === undefined ? name : `${name} · 从${moment}起`;
+      },
+    },
+  ],
   ["time.point.add", { name: "时间点新增", title: ({ payload }) => str(payload, "title") ?? "" }],
   [
     "time.point.rename",
@@ -6065,6 +6303,7 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["card.description", { family: "card", act: "edit" }],
   ["card.existence", { family: "card", act: "edit" }],
   ["card.fields", { family: "card", act: "edit" }],
+  ["card.field_values", { family: "card", act: "edit" }],
   ["time.point.add", { family: "time", act: "add" }],
   ["time.point.rename", { family: "time", act: "edit" }],
   ["time.point.move", { family: "time", act: "move" }],
@@ -6302,6 +6541,16 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
       return recordFaces("material.edit", application.before, application.after, work);
     case "cardFields":
       return recordFaces("card.fields", application.before, application.after, work);
+    // 改字段值（C2）：记录里那几格的前后，名字、选项文字照现在的分类清单翻（选项改了文字，值存的是 id，照样翻得出来）。
+    case "cardFieldValues": {
+      const defOf = (fieldId: string) => fieldDefIn(work.cardCategories, application.cardKind, fieldId);
+      const ids = Object.keys(application.after);
+      return {
+        of: "structural",
+        before: fieldFaces(application.before, ids, defOf),
+        after: fieldFaces(application.after, ids, defOf),
+      };
+    }
     case "planNodeFields":
       return recordFaces("plan.node.fields", application.before, application.after, work);
     /*
@@ -7447,6 +7696,14 @@ export type UndoWork = {
   volumes: readonly Volume[];
   materials: readonly Material[];
   writingRules: readonly WritingRule[];
+  /**
+   * 设定卡的分类清单（C2）。撤回一条「改字段值」要问：那几格还在不在卡现在的分类里（后端按卡现在的分类收字段值，不在就写不回去）、
+   * 叫什么（撤不回时那句话里说哪几格）、是什么类型（最初那一份原来没有那一格，撤回要写那一类的空值）。
+   *
+   * **可缺，缺了就是一个分类都没有**（同 `WorkText.cardCategories`）：别处早先写下的夹具没有它；没有分类，改字段值那一类一律撤不回，
+   * 不是当成「字段都在」放行。接线层总给。
+   */
+  cardCategories?: readonly CardCategory[];
 };
 
 type TimeEditFields = { title?: string; description?: string };
@@ -7618,6 +7875,23 @@ export type Application =
       cardId: string;
       before: CardFieldsPatch;
       after: CardFieldsPatch;
+    }
+  /**
+   * 改设定卡的字段值（`card.field_values`，C2）。`before` / `after` / `hadOwnValues` **同一组键**（字段 id），不空；`after` 原样是
+   * payload 的 `values`、`at` 是 payload 的 `at`（后端采纳绑定逐个比）。
+   *
+   * `hadOwnValues[f]` 是按下采纳那一刻、那一格在 `at` 那一刻**有没有自己的一行**；`before[f]` 有就是那一行的值，没有就是那一刻解析
+   * 出来的值（接着用前面的那一份；哪一刻都没写过是 `null`）。撤回照它分两种：有自己的一行就写回 `before`，没有就把这一笔立的那一行
+   * 撤掉、回到接着用前面的（同 `card` 的 `hadOwnVersion`，D44）。
+   */
+  | {
+      kind: "cardFieldValues";
+      cardKind: CardKind;
+      cardId: string;
+      at: string | null;
+      hadOwnValues: Record<string, boolean>;
+      before: Record<string, FieldValue>;
+      after: Record<string, FieldValue>;
     }
   /**
    * 加进写作守则。**没有 `before`**：这是一条新添，采纳之前那一条守则不存在，没有旧值
@@ -8002,6 +8276,23 @@ export function parseApplication(value: unknown): Application | null {
         ? (v as Application)
         : null;
     }
+    case "cardFieldValues": {
+      // 同后端 `_validate_application`：三格同一组键、`after` 不空、`hadOwnValues` 都是真假、两侧都是一格字段值的形状。
+      const after = fieldValuesSide(v.after);
+      const before = isRecord(v.before) && Object.values(v.before).every(isFieldValue) ? v.before : null;
+      const had = isRecord(v.hadOwnValues) && Object.values(v.hadOwnValues).every((one) => typeof one === "boolean") ? v.hadOwnValues : null;
+      const keys = after === null ? null : Object.keys(after).sort();
+      return isCardKind(v.cardKind) &&
+        isString(v.cardId) &&
+        isStringOrNull(v.at) &&
+        keys !== null &&
+        before !== null &&
+        had !== null &&
+        sameList(Object.keys(before).sort(), keys) &&
+        sameList(Object.keys(had).sort(), keys)
+        ? (v as Application)
+        : null;
+    }
     case "writingRuleAdd":
       // 空正文后端存不下（`_validate_application` 对这一类单查 `text.strip()`），
       // 这一端同一道判据。
@@ -8246,8 +8537,36 @@ export const UNDO_CONTEXT = 8;
 
 const ids = (rows: readonly { id: string }[]): string[] => rows.map((row) => row.id);
 
+/**
+ * 撤回「新建设定卡」时卡上的字段值还是不是建卡那一份（C2）——删卡会连字段值一起删，所以同快照、别名那几样：作者在这张卡上另写过就不撤（D56）。
+ *
+ * - 某一刻写过字段值：那是按时刻分版的另一份（同快照），一律算另写过。
+ * - 最初那一份：逐格等于**提议里的那几格**（`payload.values`；没有这一格的老提议就是一格都没有）。采纳记录里没有字段值（合同 `cardAdd`
+ *   的键集合不含它），比的是提议——建卡那一笔发的就是它。空值不存（`insertConcept` 同后端），所以「没有那一行」等于提议里的空值。
+ */
+function newCardValuesUntouched(card: Concept, payload: unknown): boolean {
+  const proposed = (isRecord(payload) ? fieldValuesSide(payload["values"]) : null) ?? {};
+  const history = card.fieldValues ?? {};
+  if (Object.values(history).some((rows) => Object.keys(rows).some((at) => at !== INITIAL_VALUE_KEY))) return false;
+  const ids = new Set([...Object.keys(history), ...Object.keys(proposed)]);
+  return [...ids].every((fieldId) => sameValue(history[fieldId]?.[INITIAL_VALUE_KEY], proposed[fieldId]));
+}
+
 function cardIn(work: UndoWork, kind: CardKind, id: string): Concept | Relation | undefined {
   return (kind === "concept" ? work.concepts : work.relations).find((card) => card.id === id);
+}
+
+/**
+ * 一格字段在某一刻解析出来的值——**就是 `model.ts` 的 `fieldValueAt`**，这一层不另写「往前找最近一次」。撤回那一层手上没有整份 `Work`，
+ * 而那一算只看时间轴那一张（先后、卡那一刻在不在场：`timeOrder` / `standingAt` 都只读 `timeNodes`），所以只递这一张进去。
+ */
+function fieldAtMoment(
+  timeNodes: readonly TimeNode[],
+  card: Concept | Relation,
+  fieldId: string,
+  at: string | null,
+): ReturnType<typeof fieldValueAt> {
+  return fieldValueAt({ timeNodes } as Pick<Work, "timeNodes"> as Work, card, fieldId, at);
 }
 
 function pick<T extends object>(source: T, keys: readonly string[]): Record<string, unknown> {
@@ -8450,6 +8769,38 @@ export function applicationOf(
         cardId: apply.id,
         before: pick(now, Object.keys(apply.patch)) as CardFieldsPatch,
         after: { ...apply.patch },
+      };
+    }
+    case "cardFieldValues": {
+      /*
+        同 `card` 那一支（D44）：每一格记**按下采纳那一刻**、在 `at` 那一刻有没有自己的一行。有，`before` 记那一行；没有，`before` 记那一刻
+        解析出来的值（接着用前面那一份，`fieldValueAt`，同判定那一层同一个算法）——撤回时要撤的是这一笔立的那一行，不是去写这个值，
+        记下来是为了卡上「采纳之前是什么」说得出。`after` 原样是 payload（后端绑定比 `after == payload.values`）。
+      */
+      const card = cardIn(before, apply.cardKind, apply.id);
+      if (card === undefined) return null;
+      const key = apply.at ?? INITIAL_VALUE_KEY;
+      const hadOwnValues: Record<string, boolean> = {};
+      const was: Record<string, FieldValue> = {};
+      for (const fieldId of Object.keys(apply.values)) {
+        const history = card.fieldValues?.[fieldId] ?? {};
+        const own = Object.prototype.hasOwnProperty.call(history, key);
+        hadOwnValues[fieldId] = own;
+        if (own) {
+          was[fieldId] = history[key];
+          continue;
+        }
+        const found = fieldAtMoment(before.timeNodes, card, fieldId, apply.at);
+        was[fieldId] = found.written ? found.value : null;
+      }
+      return {
+        kind: "cardFieldValues",
+        cardKind: apply.cardKind,
+        cardId: apply.id,
+        at: apply.at,
+        hadOwnValues,
+        before: was,
+        after: { ...apply.values },
       };
     }
     case "writingRuleAdd":
@@ -8771,6 +9122,21 @@ export type UndoApply =
    */
   | { to: "cardRemove"; cardId: string }
   /**
+   * 撤回一条「改字段值」（`card.field_values`，C2）：`at` 那一刻，`write` 那几格写回去、`unset` 那几格撤掉自己那一行（回到接着用前面的）。
+   *
+   * 两半各对着采纳记录的 `hadOwnValues`：原来有自己的一行 → 写回 `before`；原来没有 → 撤掉这一笔立的那一行。最初那一份没有「撤掉」
+   * 一说（没有更早的可接着用），原来没有就是没填——写那一类的空值（`emptyValue`，最初那一份写空值就是删那一行），所以 `at` 为 `null`
+   * 时 `unset` 恒空、全在 `write` 里。**只在撤回里出现**（同 `cardSnapshotRemove`）：采纳那一笔不会撤掉谁的一行。
+   */
+  | {
+      to: "cardFieldValuesRestore";
+      cardKind: CardKind;
+      id: string;
+      at: string | null;
+      write: Record<string, FieldValue>;
+      unset: string[];
+    }
+  /**
    * 撤回一条「故事线删除」/「卷删除」= 照采纳记录重建（be 接口说明 §2）。**只在撤回里出现**：十类里的新增走的是
    * `storyLineAdd` / `volumeAdd`（给的是 `afterId`），这一支给的是记录里的槽号——删之前它排第几，就插回第几。
    */
@@ -8802,6 +9168,14 @@ export const VOLUME_ADD_HAS_CHAPTERS = (count: number): string =>
 export const CHAPTER_WAS_UNNAMED = "这一章采纳之前没有名字，章名改不回「没有名字」，所以不能撤回";
 export const ORDER_MEMBERS_CHANGED = (what: "故事线" | "卷"): string =>
   `${what}的数目和采纳那时不一样了，排不回原来的顺序，所以不能撤回`;
+/**
+ * 撤回「改字段值」撤不回时那两句（C2）。**点名是哪几格**：一条提议常常改好几格，只说「已经修改」作者得自己一格一格去对。一格变过就
+ * 整条不撤（D56，同 `card.fields`），所以那几格一格都没动——说的是「为什么一格都没撤」。
+ */
+export const FIELD_VALUES_TOUCHED = (names: readonly string[]): string =>
+  `${names.map((name) => `「${name}」`).join("、")}采纳之后又改过，所以不能撤回`;
+export const FIELD_VALUES_HOMELESS = (names: readonly string[]): string =>
+  `${names.map((name) => `「${name}」`).join("、")}已经不在这张卡现在的分类里了（换了分类，或在分类设置里删掉了那一格、那个选项），写不回去，所以不能撤回`;
 const revertible = (apply: UndoApply): UndoVerdict => ({ outcome: "revertible", apply });
 
 function sameList(a: readonly string[], b: readonly string[]): boolean {
@@ -9356,6 +9730,55 @@ export function assessUndo(
           })
         : MODIFIED;
     }
+    case "cardFieldValues": {
+      /*
+        同 `card.fields`（D56）：卡在，且这一笔写的每一格在 `at` 那一刻**自己的那一行**还是写进去的那个值；有一格被改过（改了值、撤掉了
+        那一行、在那一刻又清掉了）就整条撤不回，一格都不动，卡上点名是哪几格。比的是那一刻自己那一行，不是解析出来的值：作者在更早那一刻
+        改了值不碍这一刻这一行——撤回动的只有这一行。最初那一份写空值就是删那一行，所以那里「没有那一行」等于写进去的空值。
+
+        还要写得回去：那几格还在卡**现在的分类**里、要写回的值也还合那一格（后端按卡现在的分类收值，不合当场 422；会话那一层直接不发）。
+      */
+      const card = cardIn(now, application.cardKind, application.cardId);
+      if (card === undefined) return MODIFIED;
+      const key = application.at ?? INITIAL_VALUE_KEY;
+      const fields = fieldsOfCategory(now.cardCategories ?? [], application.cardKind, card.type);
+      // 点名照卡上那几格的先后（模板里的先后），同判定那一层摆的那几行。
+      const ids = inTemplateOrder(Object.keys(application.after), fields);
+      const nameOf = (fieldId: string) => fieldDefIn(now.cardCategories, application.cardKind, fieldId)?.name ?? fieldId;
+      const touched = ids.filter((fieldId) => {
+        const history = card.fieldValues?.[fieldId] ?? {};
+        const own = Object.prototype.hasOwnProperty.call(history, key) ? history[key] : undefined;
+        if (key !== INITIAL_VALUE_KEY && own === undefined) return true;
+        return !sameValue(own, application.after[fieldId]);
+      });
+      if (touched.length > 0) return modified(FIELD_VALUES_TOUCHED(touched.map(nameOf)));
+
+      const write: Record<string, FieldValue> = {};
+      const unset: string[] = [];
+      const homeless: string[] = [];
+      for (const fieldId of ids) {
+        const def = fields.find((field) => field.id === fieldId);
+        if (def === undefined) {
+          homeless.push(fieldId);
+        } else if (application.hadOwnValues[fieldId]) {
+          if (valueProblem(def, application.before[fieldId]) === null) write[fieldId] = application.before[fieldId];
+          else homeless.push(fieldId);
+        } else if (application.at === null) {
+          write[fieldId] = emptyValue(def.type);
+        } else {
+          unset.push(fieldId);
+        }
+      }
+      if (homeless.length > 0) return modified(FIELD_VALUES_HOMELESS(homeless.map(nameOf)));
+      return revertible({
+        to: "cardFieldValuesRestore",
+        cardKind: application.cardKind,
+        id: application.cardId,
+        at: application.at,
+        write,
+        unset,
+      });
+    }
     case "writingRuleAdd": {
       // 判（§5.2）：守则在、正文**折空白后**相等、而且仍启用。
       //
@@ -9466,7 +9889,8 @@ export function assessUndo(
         card.existsFrom !== application.existsFrom ||
         card.existsUntil !== application.existsUntil ||
         Object.keys(card.snapshots).length > 0 ||
-        card.aliases.length > 0
+        card.aliases.length > 0 ||
+        !newCardValuesUntouched(card, item.payload)
         // ~~`|| card.addressForms.length > 0`~~：称谓那一格作者 10-06 删了。
       ) {
         return MODIFIED;

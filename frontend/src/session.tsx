@@ -1198,7 +1198,7 @@ export type Session = {
    * 作者看到的也是它）；这里再套一次，作者在提议之后才写的模板会悄悄改掉提议的正文、采纳记录也对不上。
    */
   insertConcept: (
-    seed?: Partial<Pick<Concept, "id" | "title" | "type" | "description">>,
+    seed?: Partial<Pick<Concept, "id" | "title" | "type" | "description">> & { fieldValues?: Record<string, FieldValue> },
     options?: { template?: boolean },
   ) => string;
   updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;

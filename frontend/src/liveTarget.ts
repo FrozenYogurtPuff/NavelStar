@@ -555,6 +555,12 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       // 分类、值是整张卡的（不分时刻），不动作者停的那一刻；带着模板正文的那一条写的是「最初那一份」——停到初始（`null`），描述那一块
       // 画的就是那一份（同 `card` 那一支跟着 `at` 走）。
       return settingCard(apply.cardKind, apply.id, apply.patch.description === undefined ? undefined : null);
+    case "cardFieldValues":
+      /*
+        改字段值（C2）**跟着 `at` 走**，同 `card` 那一支：停到提议说的那一刻（`null` = 最初那一份），卡片上那几格画的正是那一刻的值——
+        停在作者原来那一刻的话，那一刻的值可能接着用的是更晚写的另一行，画出来的「旧」不是这一笔要顶掉的那一个。
+      */
+      return settingCard(apply.cardKind, apply.id, apply.at);
 
     case "cardAdd":
       /*
@@ -673,6 +679,7 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     case "card":
     case "cardExistence":
     case "cardFields":
+    case "cardFieldValues":
     case "timePointEdit":
     case "chapterRename":
     case "materialEdit":
@@ -959,6 +966,8 @@ function subjectOf(apply: ChangeApply): string {
     case "card":
     case "cardExistence":
     case "cardFields":
+    // 改字段值（C2）：落在那张卡上，卡片 / 浮窗 / 列表行按卡 id 认这一层（`liveFieldsOf`），那几格按 `field:<字段 id>` 认。
+    case "cardFieldValues":
     case "planNodeFields":
       return apply.id;
     case "timePointAdd":

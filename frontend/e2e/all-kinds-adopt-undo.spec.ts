@@ -13,7 +13,8 @@ import { startSampleWorld, type World } from "./lib/world";
  * 16 → 26 是提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类；40 → 43、26 → 29 是对应正文那三类，2026-10-05；43 → 44、
  * 29 → 30 是改设定卡的几格 `card.fields`，作者 10-06 设定卡分类那一单；44 → 45、30 → 32 是调整大纲那一单，作者 10-07：新的一类
  * `plan.node.fields`，外加 `plan.node.move`——它原来就在那 45 类里，CONTROL 10-07 把它的 `proposalKind` 从 `null` 改成它自己，
- * 好让这里逐类「应用 → 撤回 → 再应用」走到挪动，同层、跨线各一条）。
+ * 好让这里逐类「应用 → 撤回 → 再应用」走到挪动，同层、跨线各一条；45 → 46、32 → 33 是改设定卡的字段值 `card.field_values`，
+ * C2 A 步，作者 10-10）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -61,6 +62,12 @@ const PROPOSALS = [
   { kind: "card.add", title: "T11新人物" },
   // 改设定卡的几格（`card.fields`，作者 10-06）：夹具给程录事（k5）换分类「嫌疑人」（没有模板，正文不动）。标题名是那张卡现在的名字。
   { kind: "card.fields", title: "程录事" },
+  /*
+    改设定卡的字段值（`card.field_values`，C2）：夹具给「势力」分类加了一格任意值「驻地」，提议巡夜司（k2）最初那一份的驻地写「南城」。
+    标题名是那张卡的名字；改的是最初那一份，后面不跟时间点名（同 `card.description`）。撤回：原来没填，写那一类的空值 = 删掉那一行，
+    `GET /work` 里 k2 的字段值回到应用之前（空的）。
+  */
+  { kind: "card.field_values", title: "巡夜司" },
   /*
     提议卡 fe-newkinds 那十类（夹具 `backend/e2e_fixture.py` 调用表末尾那十条）。新增、删除的标题名是夹具写死的名字；改纲、改名、
     挪动落在样例书的章 / 前两条线 / 前两卷上，标题名照真实作品现算（`visibleTitle`），不绑样例书今天的名字。
@@ -377,6 +384,8 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     "plan.node.ref.add", "plan.node.ref.remove", "plan.node.ref.update",
     // 改计划节点的标题 / 时间（作者 10-07）。
     "plan.node.fields",
+    // 改设定卡的字段值（C2，作者 10-10）。
+    "card.field_values",
   ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
@@ -386,7 +395,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("45 类样例闭集：32 类可应用", async ({ page, fixture }) => {
+test("46 类样例闭集：33 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);
