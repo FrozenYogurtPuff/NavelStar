@@ -154,24 +154,6 @@ class TextRef(ResponseModel):
     time_point_id: str | None
 
 
-class StoryLine(ResponseModel):
-    id: str
-    position: int
-    title: str
-    color: str
-
-
-class PlanNode(ResponseModel):
-    id: str
-    line_id: str
-    parent_id: str | None
-    position: int
-    title: str
-    body: str
-    text_refs: list[TextRef]
-    time_point_id: str | None
-
-
 FieldValue = str | list[str] | None
 """一格字段值（C2）：任意值是字符串，单选是选项 id 或 null，多选是选项 id 的数组。"""
 
@@ -188,6 +170,29 @@ class FieldDef(ResponseModel):
     name: str
     type: Literal["text", "single", "multi"]
     options: list[FieldOption]
+
+
+class StoryLine(ResponseModel):
+    id: str
+    position: int
+    title: str
+    color: str
+    description: str = Field(description="作用描述：这条线管什么（C2 B 步）；空串 = 没写。")
+    fields: list[FieldDef] = Field(description="节点模板（C2 B 步）：线上每个计划节点按它填字段值，有先后。")
+
+
+class PlanNode(ResponseModel):
+    id: str
+    line_id: str
+    parent_id: str | None
+    position: int
+    title: str
+    body: str
+    text_refs: list[TextRef]
+    time_point_id: str | None
+    field_values: dict[str, FieldValue] = Field(
+        description="字段值（C2 B 步）：字段 id → 值，不随时间；字段在节点所在那条线的模板里。没填的格子没有键。",
+    )
 
 
 class Tensed(ResponseModel):
@@ -334,6 +339,28 @@ class FieldImpactOption(ResponseModel):
     option_id: str
     label: str
     cards: int
+
+
+class NodeFieldImpactField(ResponseModel):
+    id: str
+    name: str
+    nodes: int
+
+
+class NodeFieldImpactOption(ResponseModel):
+    field_id: str
+    field_name: str
+    option_id: str
+    label: str
+    nodes: int
+
+
+class StoryLineFieldsImpact(ResponseModel):
+    """把故事线的节点模板换成给的那一份，会清掉哪些节点上的值（确认框用，C2 B 步）。只列有值的字段 / 选项。"""
+
+    nodes: int = Field(description="会被清掉值的节点一共几个（同一个节点几格都要清只算一个）。")
+    fields: list[NodeFieldImpactField]
+    options: list[NodeFieldImpactOption]
 
 
 class CardCategoryFieldsImpact(ResponseModel):

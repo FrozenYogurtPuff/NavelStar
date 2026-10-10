@@ -82,7 +82,8 @@
     "title",
     "body",
     "rationale",
-    "time_point_id"
+    "time_point_id",
+    "fields"
   ],
   "propose_text_ref": [
     "action",
@@ -142,7 +143,9 @@
     "title",
     "color",
     "after_id",
-    "rationale"
+    "rationale",
+    "description",
+    "template"
   ],
   "propose_volume": [
     "action",
@@ -197,6 +200,7 @@
     "card_type",
     "description",
     "directed",
-    "rationale"
+    "rationale",
+    "fields"
   ]
 }

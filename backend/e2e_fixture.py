@@ -579,6 +579,11 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_story_line", "kind": "story_line.remove", "args": {
             "action": "remove", "id": EMPTY_STORY_LINE_ID, "title": None, "color": None, "after_id": None, "rationale": "T11 各类夹具",
         }},
+        # 改故事线的设置（`story_line.settings`，C2 B 步）：给第二条线套「情绪折线」节点模板；改名、挪动只碰第一条线，删除碰的是空线。
+        {"tool": "propose_story_line", "kind": "story_line.settings", "args": {
+            "action": "set_template", "id": str(lines[1]["id"]), "title": None, "color": None, "after_id": None,
+            "description": None, "template": "情绪折线", "rationale": "T11 各类夹具",
+        }},
         {"tool": "propose_volume", "kind": "volume.add", "args": {
             "action": "add", "id": None, "title": "T11样例卷", "outline": "T11样例卷纲", "after_id": None, "rationale": "T11 各类夹具",
         }},

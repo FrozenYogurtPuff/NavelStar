@@ -150,16 +150,20 @@ from .plan import (
     reorder_story_lines,
     reorder_text_refs,
     story_line_delete_impact,
+    story_line_fields_impact,
     update_plan_node,
     update_story_line,
     update_text_ref,
 )
 from .plan_request_models import (
+    FieldDefBody,
+    FieldValueBody,
     PlanNodeCreate,
     PlanNodeMove,
     PlanNodeOrder,
     PlanNodePatch,
     StoryLineCreate,
+    StoryLineFieldsBody,
     StoryLineOrder,
     StoryLinePatch,
     TextRefCreate,
@@ -208,6 +212,7 @@ from .response_models import (
     SkillListResponse,
     SkillSummary,
     StoryLineDeleteImpact,
+    StoryLineFieldsImpact,
     TextRefDeletionResponse,
     TombstoneView,
     TxtImportResponse,
@@ -528,7 +533,6 @@ class WorkPatch(StrictRequest):
 
 
 # 一格字段值（C2）：任意值是字符串，单选是选项 id 或 null，多选是选项 id 的数组。按卡的分类的字段表校验（`field_templates`）。
-FieldValueBody = str | list[str] | None
 
 
 class ConceptCreate(StrictRequest):
@@ -566,21 +570,6 @@ class RelationPatch(StrictRequest):
     value: str | None = None
     directed: bool | None = None
     aliases: list[str] | None = None
-
-
-class FieldOptionBody(StrictRequest):
-    id: str
-    label: str
-
-
-class FieldDefBody(StrictRequest):
-    """模板里的一个字段（C2）：id 前端发（ULID），值按它存；任意值字段 `options` 给空表。别的规矩（名字不空不重、选项文字不重）在
-    `field_templates.normalize_template` 里判，不合 422。"""
-
-    id: str
-    name: str
-    type: Literal["text", "single", "multi"]
-    options: list[FieldOptionBody]
 
 
 class CardCategoryCreate(StrictRequest):
@@ -2169,6 +2158,14 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return update_story_line(
             selected_package(package), line_id, data.model_dump(exclude_unset=True)
         )
+
+    @app.post(
+        "/story-lines/{line_id}/fields-impact", response_model=None,
+        responses={200: {"model": StoryLineFieldsImpact}},
+    )
+    def post_story_line_fields_impact(line_id: str, body: StoryLineFieldsBody, package: str | None = None) -> dict[str, Any]:
+        """把这条线的节点模板换成 `fields`，会清掉几个节点上的值（只算，不写）。删字段 / 删选项的确认框用（C2 B 步）。"""
+        return story_line_fields_impact(selected_package(package), line_id, [field.model_dump() for field in body.fields])
 
     @app.get("/story-lines/{line_id}/delete-impact", response_model=None, responses={200: {"model": StoryLineDeleteImpact}})
     def get_story_line_delete_impact(line_id: str, package: str | None = None) -> dict[str, int]:

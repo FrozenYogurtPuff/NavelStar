@@ -1645,6 +1645,26 @@ export interface paths {
         patch: operations["patch_story_line_story_lines__line_id__patch"];
         trace?: never;
     };
+    "/story-lines/{line_id}/fields-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Story Line Fields Impact
+         * @description 把这条线的节点模板换成 `fields`，会清掉几个节点上的值（只算，不写）。删字段 / 删选项的确认框用（C2 B 步）。
+         */
+        post: operations["post_story_line_fields_impact_story_lines__line_id__fields_impact_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/story-lines/{line_id}/delete-impact": {
         parameters: {
             query?: never;
@@ -2752,7 +2772,7 @@ export interface components {
         /**
          * FieldDefBody
          * @description 模板里的一个字段（C2）：id 前端发（ULID），值按它存；任意值字段 `options` 给空表。别的规矩（名字不空不重、选项文字不重）在
-         *     `field_templates.normalize_template` 里判，不合 422。
+         *     `field_templates.normalize_template` 里判，不合 422。设定卡分类、故事线的节点模板共用。
          */
         FieldDefBody: {
             /** Id */
@@ -3275,6 +3295,28 @@ export interface components {
             /** Beatid */
             beatId: string | null;
         };
+        /** NodeFieldImpactField */
+        NodeFieldImpactField: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Nodes */
+            nodes: number;
+        };
+        /** NodeFieldImpactOption */
+        NodeFieldImpactOption: {
+            /** Fieldid */
+            fieldId: string;
+            /** Fieldname */
+            fieldName: string;
+            /** Optionid */
+            optionId: string;
+            /** Label */
+            label: string;
+            /** Nodes */
+            nodes: number;
+        };
         /**
          * Note
          * @description 一张笔记。标题不单独存：正文第一行非空的字就是（前端算）。
@@ -3450,6 +3492,13 @@ export interface components {
             textRefs: components["schemas"]["TextRef"][];
             /** Timepointid */
             timePointId: string | null;
+            /**
+             * Fieldvalues
+             * @description 字段值（C2 B 步）：字段 id → 值，不随时间；字段在节点所在那条线的模板里。没填的格子没有键。
+             */
+            fieldValues: {
+                [key: string]: string | string[] | null;
+            };
         };
         /** PlanNodeCreate */
         PlanNodeCreate: {
@@ -3470,6 +3519,13 @@ export interface components {
             body: string;
             /** Timepointid */
             timePointId?: string | null;
+            /**
+             * Fieldvalues
+             * @default {}
+             */
+            fieldValues: {
+                [key: string]: string | string[] | null;
+            };
         };
         /**
          * PlanNodeMove
@@ -3500,6 +3556,10 @@ export interface components {
             body?: string | null;
             /** Timepointid */
             timePointId?: string | null;
+            /** Fieldvalues */
+            fieldValues?: {
+                [key: string]: string | string[] | null;
+            } | null;
         };
         /** ProfileDeletedResponse */
         ProfileDeletedResponse: {
@@ -3956,6 +4016,16 @@ export interface components {
             title: string;
             /** Color */
             color: string;
+            /**
+             * Description
+             * @description 作用描述：这条线管什么（C2 B 步）；空串 = 没写。
+             */
+            description: string;
+            /**
+             * Fields
+             * @description 节点模板（C2 B 步）：线上每个计划节点按它填字段值，有先后。
+             */
+            fields: components["schemas"]["FieldDef"][];
         };
         /** StoryLineCreate */
         StoryLineCreate: {
@@ -3967,6 +4037,16 @@ export interface components {
             title: string;
             /** Color */
             color: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Fields
+             * @default []
+             */
+            fields: components["schemas"]["FieldDefBody"][];
         };
         /**
          * StoryLineDeleteImpact
@@ -3977,6 +4057,26 @@ export interface components {
             textRefs: number;
             /** Plannodes */
             planNodes: number;
+        };
+        /** StoryLineFieldsBody */
+        StoryLineFieldsBody: {
+            /** Fields */
+            fields: components["schemas"]["FieldDefBody"][];
+        };
+        /**
+         * StoryLineFieldsImpact
+         * @description 把故事线的节点模板换成给的那一份，会清掉哪些节点上的值（确认框用，C2 B 步）。只列有值的字段 / 选项。
+         */
+        StoryLineFieldsImpact: {
+            /**
+             * Nodes
+             * @description 会被清掉值的节点一共几个（同一个节点几格都要清只算一个）。
+             */
+            nodes: number;
+            /** Fields */
+            fields: components["schemas"]["NodeFieldImpactField"][];
+            /** Options */
+            options: components["schemas"]["NodeFieldImpactOption"][];
         };
         /** StoryLineOrder */
         StoryLineOrder: {
@@ -3989,6 +4089,12 @@ export interface components {
             title?: string | null;
             /** Color */
             color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["FieldDefBody"][] | null;
+            /** Dropvalues */
+            dropValues?: boolean | null;
         };
         /** TextBody */
         TextBody: {
@@ -8209,6 +8315,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_story_line_fields_impact_story_lines__line_id__fields_impact_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoryLineFieldsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoryLineFieldsImpact"];
                 };
             };
             /** @description Validation Error */

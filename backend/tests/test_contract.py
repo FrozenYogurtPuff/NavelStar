@@ -24,11 +24,11 @@ CHAPTER_FIELDS = {
 BEAT_FIELDS = {"id", "position", "title", "range", "color", "tailFollowing"}
 TIME_NODE_FIELDS = {"id", "parentId", "position", "kind", "title", "description"}
 PLAN_NODE_FIELDS = {
-    "id", "lineId", "parentId", "position", "title", "body", "textRefs", "timePointId",
+    "id", "lineId", "parentId", "position", "title", "body", "textRefs", "timePointId", "fieldValues",
 }
 TEXT_REF_FIELDS = {"id", "position", "from", "to", "timePointId"}
 VOLUME_FIELDS = {"id", "position", "title", "outline"}
-LINE_FIELDS = {"id", "position", "title", "color"}
+LINE_FIELDS = {"id", "position", "title", "color", "description", "fields"}
 MATERIAL_FIELDS = {"id", "position", "title", "useWhen", "body"}
 NOTE_FIELDS = {"id", "body", "createdAt", "updatedAt", "folderId"}
 NOTE_FOLDER_FIELDS = {"id", "parentId", "title"}
@@ -339,6 +339,7 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/card-categories/order"): ("RevisionResponse", {"revision"}),
         # 字段表换掉会清掉几张卡上的值（只算不写，C2）；卡上从某一刻起改几格字段值。
         ("post", "/card-categories/{category_id}/fields-impact"): ("CardCategoryFieldsImpact", {"cards", "fields", "options"}),
+        ("post", "/story-lines/{line_id}/fields-impact"): ("StoryLineFieldsImpact", {"nodes", "fields", "options"}),
         ("put", "/cards/{kind}/{card_id}/field-values"): ("RevisionResponse", {"revision"}),
         ("put", "/cards/{kind}/{card_id}/text"):  ("RevisionResponse", {"revision"}),
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),

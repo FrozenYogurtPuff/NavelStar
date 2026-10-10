@@ -1,6 +1,7 @@
 """Transactional write use cases for the story-plan tree."""
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -8,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from . import field_templates
 from .storage import NotFoundError, PackageError, closed_after, open_package
 
 
@@ -158,31 +160,104 @@ def _validate_point(conn: sqlite3.Connection, point: dict[str, Any]) -> tuple[st
 
 
 def create_story_line(package: str | Path, data: dict[str, Any]) -> dict[str, int]:
+    """建一条线。作用描述、节点模板可以一起带（C2 B 步：采纳「新建故事线」时提议里套好的模板一笔写进来）；不带就是空的。"""
     line_id = _validate_id(str(data["id"]))
     position = int(data["position"])
+    fields = field_templates.normalize_template(list(data.get("fields") or []))
     with _write_package(package) as conn:
+        field_templates.require_fresh_field_ids(conn, [str(field["id"]) for field in fields], line_id=line_id)
         _insert_at(
             conn, "story_line", "1=1", (), line_id, position,
-            "INSERT INTO story_line(id,position,title,color) VALUES(?,?,?,?)",
-            (line_id, position, str(data["title"]), str(data["color"])),
+            "INSERT INTO story_line(id,position,title,color,description,fields) VALUES(?,?,?,?,?,?)",
+            (line_id, position, str(data["title"]), str(data["color"]), str(data.get("description") or ""), field_templates.dumps(fields)),
         )
         revision = _bump(conn)
     return {"revision": revision}
 
 
+# ---------------------------------------------------------------------------
+# 故事线的节点模板（C2 B 步）：节点上的值按字段 id 存在 `plan_node.fields_json`，不随时间
+# ---------------------------------------------------------------------------
+
+
+def _line_fields(conn: sqlite3.Connection, line_id: str) -> list[dict[str, Any]]:
+    row = conn.execute("SELECT fields FROM story_line WHERE id=?", (line_id,)).fetchone()
+    return [] if row is None else field_templates.loads(row["fields"])
+
+
+def _node_values(conn: sqlite3.Connection) -> list[tuple[str, dict[str, Any]]]:
+    """全书每个填了值的节点：`(节点 id, {字段 id: 值})`。删字段 / 删选项数影响、清值都对着全书数（字段 id 全书唯一，挪到别的线上、
+    留着不显示的那一格也算）——同卡上那一套不看卡现在在哪个分类。"""
+    return [
+        (str(row["id"]), field_templates.loads_values(row["fields_json"]))
+        for row in conn.execute("SELECT id, fields_json FROM plan_node WHERE fields_json<>'{}' ORDER BY id")
+    ]
+
+
+def _checked_values(fields: list[dict[str, Any]], values: Any) -> dict[str, Any]:
+    """一组值按线的模板校验（字段 id → 值；空值照收，交给调用的人决定是清掉还是不存）。不合规矩是 422（`PlanConstraintError`）。"""
+    if not isinstance(values, dict):
+        raise PlanConstraintError("fieldValues must be an object")
+    try:
+        return field_templates.normalize_values(fields, values)
+    except field_templates.FieldValueError as exc:
+        raise PlanConstraintError(str(exc)) from exc
+
+
+def story_line_fields_impact(package: str | Path, line_id: str, fields: list[dict[str, Any]]) -> dict[str, Any]:
+    """`POST /story-lines/{id}/fields-impact`：把这条线的节点模板换成 `fields`，会清掉几个节点上的值（只算不写，删字段 / 删选项的
+    确认框用）：`{nodes, fields: [{id, name, nodes}], options: [{fieldId, fieldName, optionId, label, nodes}]}`。字段表本身不合规矩照样
+    422（同真去改）。"""
+    normalized = field_templates.normalize_template(fields)
+    with open_package(package) as conn:
+        _require(conn, "story_line", line_id, "story line")
+        old = _line_fields(conn, line_id)
+        field_templates.require_same_types(old, normalized)
+        return field_templates.values_impact(old, normalized, _node_values(conn))
+
+
 def update_story_line(package: str | Path, line_id: str, data: dict[str, Any]) -> dict[str, int]:
+    """改线名、颜色、作用描述、节点模板。
+
+    节点模板整份换（C2 B 步，同分类的字段表那一套）：同一个字段（同 id）改名、改选项文字，节点上的值不动；不许换类型（422）；删掉的
+    字段 / 选项在节点上有值，没带 `dropValues: true` 回 409（`FieldValuesWouldDropError`，带着确认框要的数），带了就在同一个事务里
+    一起清掉。
+    """
+    drop_values = bool(data.get("dropValues"))
+    new_fields = field_templates.normalize_template(list(data["fields"])) if data.get("fields") is not None else None
     with _write_package(package) as conn:
         _require(conn, "story_line", line_id, "story line")
-        fields: list[str] = []
+        columns: list[str] = []
         values: list[Any] = []
-        for key in ("title", "color"):
-            if key in data:
-                fields.append(f"{key}=?")
+        for key in ("title", "color", "description"):
+            if key in data and data[key] is not None:
+                columns.append(f"{key}=?")
                 values.append(str(data[key]))
-        if fields:
-            conn.execute(f"UPDATE story_line SET {', '.join(fields)} WHERE id=?", (*values, line_id))
+        if new_fields is not None:
+            old_fields = _line_fields(conn, line_id)
+            field_templates.require_same_types(old_fields, new_fields)
+            old_ids = {str(field["id"]) for field in old_fields}
+            field_templates.require_fresh_field_ids(
+                conn, [str(field["id"]) for field in new_fields if str(field["id"]) not in old_ids], line_id=line_id,
+            )
+            holders = _node_values(conn)
+            impact = field_templates.values_impact(old_fields, new_fields, holders)
+            if impact["nodes"] and not drop_values:
+                raise field_templates.FieldValuesWouldDropError(impact)
+            for node_id, node_values in holders:
+                kept = field_templates.dropped(old_fields, new_fields, node_values)
+                if kept != node_values:
+                    conn.execute("UPDATE plan_node SET fields_json=? WHERE id=?", (_dumps_values(kept), node_id))
+            columns.append("fields=?")
+            values.append(field_templates.dumps(new_fields))
+        if columns:
+            conn.execute(f"UPDATE story_line SET {', '.join(columns)} WHERE id=?", (*values, line_id))
         revision = _bump(conn)
     return {"revision": revision}
+
+
+def _dumps_values(values: dict[str, Any]) -> str:
+    return json.dumps(values, ensure_ascii=False, sort_keys=True)
 
 
 def reorder_story_lines(package: str | Path, line_ids: list[str]) -> dict[str, int]:
@@ -242,25 +317,33 @@ def validate_plan_node_landing(
 
 
 def create_plan_node(package: str | Path, data: dict[str, Any]) -> dict[str, int]:
+    """建一个节点。字段值可以一起带（`fieldValues`，C2 B 步：采纳「新增计划节点」时提议里的值一笔写进来），按那条线的模板校验，
+    空的那几格不存。"""
     node_id = _validate_id(str(data["id"]))
     line_id = str(data["lineId"])
     parent_id = data.get("parentId")
     position = int(data["position"])
     with _write_package(package) as conn:
         validate_plan_node_landing(conn, line_id, None if parent_id is None else str(parent_id), None)
+        values = {
+            key: value for key, value in _checked_values(_line_fields(conn, line_id), data.get("fieldValues") or {}).items()
+            if not field_templates.is_empty(value)
+        }
         _insert_at(
             conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id),
-            node_id, position, "INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES(?,?,?,?,?,?,?)",
+            node_id, position, "INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id,fields_json) VALUES(?,?,?,?,?,?,?,?)",
             (node_id, line_id, parent_id, position, str(data["title"]),
-             str(data.get("body", "")), _validate_time_point(conn, data.get("timePointId"))),
+             str(data.get("body", "")), _validate_time_point(conn, data.get("timePointId")), _dumps_values(values)),
         )
         revision = _bump(conn)
     return {"revision": revision}
 
 
 def update_plan_node(package: str | Path, node_id: str, data: dict[str, Any]) -> dict[str, int]:
+    """改标题、摘要、时间点、字段值。`fieldValues` 只改给了的那几格（C2 B 步）：每一格的字段得在节点所在那条线的模板里，空值 = 清掉
+    那一格；没给的格子（连同挪过线、留着不显示的那几格）原样。"""
     with _write_package(package) as conn:
-        _require(conn, "plan_node", node_id, "plan node")
+        node = _require(conn, "plan_node", node_id, "plan node")
         columns = {"title": "title", "body": "body", "timePointId": "time_point_id"}
         keys = [key for key in columns if key in data]
         if keys:
@@ -268,6 +351,10 @@ def update_plan_node(package: str | Path, node_id: str, data: dict[str, Any]) ->
                 f"UPDATE plan_node SET {', '.join(f'{columns[key]}=?' for key in keys)} WHERE id=?",
                 (*(data[key] if key != "timePointId" else _validate_time_point(conn, data[key]) for key in keys), node_id),
             )
+        if data.get("fieldValues") is not None:
+            changes = _checked_values(_line_fields(conn, str(node["line_id"])), data["fieldValues"])
+            merged = field_templates.merge_values(field_templates.loads_values(node["fields_json"]), changes)
+            conn.execute("UPDATE plan_node SET fields_json=? WHERE id=?", (_dumps_values(merged), node_id))
         revision = _bump(conn)
     return {"revision": revision}
 

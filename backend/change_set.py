@@ -14,6 +14,7 @@ from typing import Any, Literal, get_args
 from uuid import uuid4
 
 from . import cards as _cards  # noqa: F401  # register card aggregate loader
+from . import field_templates
 from .collab import _connect
 from .plan import PlanConstraintError, validate_plan_node_landing
 from .projection import INITIAL_VALUE_KEY, field_value_at, version_at
@@ -58,7 +59,13 @@ CARD_FIELD_KEYS: dict[str, str] = {"cardType": "type", "value": "value", "descri
 
 # 「改计划节点的几格」（`plan.node.fields`，作者 10-07 大纲那一单）：提议 payload 里的键 -> 节点上那一格。一条只改一格（改标题一条、
 # 改时间一条，不互相替代）；`timePointId` 可以是 null（清掉）。采纳记录 `planNodeFields` 的 before / after 用同一组键。
-PLAN_NODE_FIELD_KEYS: dict[str, str] = {"title": "title", "timePointId": "timePointId"}
+# `values`（C2 B 步，`propose_plan_node` 的 set_fields）：节点模板里的几格字段值 `{字段 id: 值}`，只改给了的那几格（空值 = 清掉那一格），
+# 不是整份换掉 `fieldValues`。
+PLAN_NODE_FIELD_KEYS: dict[str, str] = {"title": "title", "timePointId": "timePointId", "values": "fieldValues"}
+
+# 「改故事线的设置」（`story_line.settings`，C2 B 步）：作用描述、节点模板（整份字段表，带 id）。一条可以只改其中一样（set_description /
+# set_template 各记一条，不互相替代）。采纳记录 `storyLineSettings` 的 before / after 用同一组键。
+STORY_LINE_SETTING_KEYS: frozenset[str] = frozenset({"description", "fields"})
 # 挪计划节点的落点三格（`plan.node.move` 的 payload、base 用蛇形；采纳记录 `planNodeMove` 的 before / after 用驼峰）。
 PLAN_NODE_PLACE_CELLS: dict[str, str] = {"line_id": "lineId", "parent_id": "parentId", "after_id": "afterId"}
 
@@ -392,6 +399,12 @@ def append_item(
             group_target = {"id": target.get("id"), "fields": sorted(key for key in payload if key != "description")}
         elif kind == "plan.node.fields":
             # 改标题的几个候选互相替代，改时间的几个互相替代；同一个节点上一条改标题、一条改时间不是互相替代（同 `card.fields`）。
+            # 改字段值（C2 B 步）：同一个节点、改的同一组格子的几个候选互相替代（同 `card.field_values` 按「改的哪几格」分）。
+            group_target = {"id": target.get("id"), "fields": sorted(payload)}
+            if isinstance(payload.get("values"), Mapping):
+                group_target["values"] = sorted(payload["values"])
+        elif kind == "story_line.settings":
+            # 改作用描述的几个候选互相替代，改节点模板的几个互相替代；同一条线上一条改描述、一条改模板不是互相替代。
             group_target = {"id": target.get("id"), "fields": sorted(payload)}
         elif kind == "card.field_values":
             # 同一张卡、同一刻、改的同一组格子的几个候选互相替代；改的格子不一样、或从不同的时刻起改，不是互相替代（C2 spec）。
@@ -546,7 +559,7 @@ _APPLICATION_KINDS = {
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
     "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "cardAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
     "chapterOutline", "volumeOutline", "cardFields", "cardFieldValues",
-    "storyLineAdd", "storyLineRename", "storyLineMove", "storyLineRemove",
+    "storyLineAdd", "storyLineRename", "storyLineMove", "storyLineRemove", "storyLineSettings",
     "volumeAdd", "volumeRename", "volumeMove", "volumeRemove",
     "planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove",
     "planNodeFields",
@@ -595,7 +608,12 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "storyLineAdd": frozenset({"kind", "lineId", "afterId", "title", "color"}),
     "storyLineRename": frozenset({"kind", "lineId", "before", "after"}),
     "storyLineMove": frozenset({"kind", "lineId", "before", "after"}),
-    "storyLineRemove": frozenset({"kind", "lineId", "title", "color", "position"}),
+    # 删一条线（只对空线开放）：撤回照原样建回来，连作用描述、节点模板（C2 B 步）一起；迁移之前的老形状见 `LEGACY_APPLICATION_FIELDS`。
+    "storyLineRemove": frozenset({"kind", "lineId", "title", "color", "position", "description", "fields"}),
+    # 改故事线的设置（`story_line.settings`，C2 B 步）：before / after 是同一组键（`description` / `fields` 里的几个），撤回 = 写回前。
+    # `droppedValues` 是换模板时清掉的节点上的值 `{节点 id: {字段 id: 原来的值}}`（删掉的字段、删掉的选项那几格），撤回时那几格还空着
+    # 就写回去——改模板不悄悄丢值；没清掉什么是 `{}`。
+    "storyLineSettings": frozenset({"kind", "lineId", "before", "after", "droppedValues"}),
     "volumeAdd": frozenset({"kind", "volumeId", "afterId", "title", "outline"}),
     "volumeRename": frozenset({"kind", "volumeId", "before", "after"}),
     "volumeMove": frozenset({"kind", "volumeId", "before", "after"}),
@@ -612,6 +630,8 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
 # 前端靠 `before` 里有没有 `lineId` 分辨（合同 `contracts/change-applications.json` 的 `legacyFields`）。
 LEGACY_APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "planNodeMove": frozenset({"kind", "planNodeId", "parentId", "before", "after"}),
+    # C2 B 步之前：线上还没有作用描述、节点模板。
+    "storyLineRemove": frozenset({"kind", "lineId", "title", "color", "position"}),
 }
 
 
@@ -662,6 +682,15 @@ def _siblings(value: Any, *, parent: bool) -> bool:
 def _is_field_value(value: Any) -> bool:
     """一格字段值的形状（C2）：字符串（任意值）、null 或选项 id（单选）、选项 id 的数组（多选）。"""
     return value is None or isinstance(value, str) or (isinstance(value, list) and all(isinstance(item, str) for item in value))
+
+
+def _is_template(value: Any) -> bool:
+    """一份字段表（带 id，C2）：合 `field_templates.normalize_template` 的规矩。"""
+    try:
+        field_templates.normalize_template(value)
+    except field_templates.FieldTemplateError:
+        return False
+    return True
 
 
 def _is_int(value: Any) -> bool:
@@ -769,11 +798,12 @@ def _validate_application(application: Any) -> dict[str, Any]:
     if set(application) != APPLICATION_FIELDS[kind] and not legacy:
         raise ChangeApplicationError("bad_application")
 
-    string_fields = APPLICATION_FIELDS[kind] - {
+    # 照这一条实际的键集合（新形状或老形状）挑字符串格：老形状少几格（`storyLineRemove` 没有作用描述、模板），按新形状挑会去读不存在的键。
+    string_fields = set(application) - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
         "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil", "position",
-        "fromBeatId", "toBeatId", "timePointId", "hadOwnValues",
+        "fromBeatId", "toBeatId", "timePointId", "hadOwnValues", "fields", "droppedValues",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -874,6 +904,30 @@ def _validate_application(application: Any) -> dict[str, Any]:
             and all(_is_str(side["title"]) for side in (before, after) if "title" in side)
             and ("title" not in after or bool(after["title"].strip()))
             and all(_is_optional_str(side["timePointId"]) for side in (before, after) if "timePointId" in side)
+            # 字段值（C2 B 步）：两侧是同一组字段 id，值是字段值的形状。
+            and all(
+                isinstance(side["values"], dict) and bool(side["values"])
+                and all(_is_field_value(value) for value in side["values"].values())
+                for side in (before, after) if "values" in side
+            )
+            and ("values" not in after or set(before["values"]) == set(after["values"]))
+        )
+    elif kind == "storyLineSettings":
+        before, after, dropped = application["before"], application["after"], application["droppedValues"]
+        valid = (
+            _is_str(application["lineId"])
+            and isinstance(before, dict) and isinstance(after, dict)
+            and bool(before) and set(before) == set(after) and set(before) <= STORY_LINE_SETTING_KEYS
+            and all(_is_str(side["description"]) for side in (before, after) if "description" in side)
+            and all(_is_template(side["fields"]) for side in (before, after) if "fields" in side)
+            and isinstance(dropped, dict)
+            and all(
+                _is_str(node_id) and isinstance(cells, dict) and bool(cells)
+                and all(_is_str(field_id) and _is_field_value(value) for field_id, value in cells.items())
+                for node_id, cells in dropped.items()
+            )
+            # 只有换模板才会清掉值。
+            and ("fields" in after or not dropped)
         )
     elif kind in {"storyLineRename", "volumeRename"}:
         valid = all(
@@ -889,6 +943,8 @@ def _validate_application(application: Any) -> dict[str, Any]:
         valid = _is_int(application["position"]) and application["position"] >= 0
         if kind == "volumeRemove":
             valid = valid and _is_str(application["volumeId"])
+        elif not legacy:
+            valid = valid and _is_str(application["description"]) and _is_template(application["fields"])
     elif kind == "volumeAdd":
         valid = _is_str(application["volumeId"]) and bool(application["title"].strip())
     elif kind == "chapterRename":
@@ -961,7 +1017,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move"}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move"}
 
 
 _UNSET = object()
@@ -1232,6 +1288,14 @@ def update_status(
                 # 节点是 target 那一个，改后的那几格就是提议的那几格（键也一样：改标题的记录里不许带时间那一格）。
                 if application["planNodeId"] != json.loads(row["target_json"]).get("id") or application["after"] != payload:
                     raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "storyLineSettings":
+                # 线是 target 那一条，改后的那几样就是提议的那几样（作用描述逐字、节点模板连 id 一起）；线得还在（同改名、挪动）。
+                if application["lineId"] != json.loads(row["target_json"]).get("id") or application["after"] != payload:
+                    raise ChangeApplicationError("bad_application")
+                with open_package(package) as work_conn:
+                    found = work_conn.execute("SELECT 1 FROM story_line WHERE id=?", (application["lineId"],)).fetchone()
+                if found is None:
+                    raise ChangeApplicationError("story_line_missing")
             elif application["kind"] == "planNodeMove" and row["kind"] == "plan.node.move":
                 _check_plan_node_move_application(application, payload, json.loads(row["target_json"]), json.loads(row["base_json"]))
             elif application["kind"] == "planNodeAdd":
@@ -1485,8 +1549,14 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
     if kind == "plan.node.fields":
         node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
         if node is None:
-            return {"exists": False, "title": None, "timePointId": None}
-        return {"exists": True, "title": node.get("title", ""), "timePointId": node.get("timePointId")}
+            return {"exists": False, "title": None, "timePointId": None, "values": {}}
+        # `values`：提议那一刻节点上的字段值（整份，C2 B 步），live 画「旧的划掉」、判「作者后来改过没有」用。
+        return {"exists": True, "title": node.get("title", ""), "timePointId": node.get("timePointId"), "values": dict(node.get("fieldValues") or {})}
+    if kind == "story_line.settings":
+        line = next((item for item in work.get("lines", []) if item.get("id") == target.get("id")), None)
+        if line is None:
+            return {"exists": False, "title": None, "description": None, "fields": []}
+        return {"exists": True, "title": line.get("title", ""), "description": line.get("description", ""), "fields": list(line.get("fields") or [])}
     if kind in TEXT_REF_KINDS:
         # 对应正文：节点叫什么、加的时候它已经有哪几段；改 / 删的时候那一段现在的样子和它排第几（撤回删除照它放回原位）。
         node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("node_id")), None)

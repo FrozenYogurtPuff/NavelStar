@@ -135,12 +135,17 @@
       "proposalKind": "story_line.move"
     },
     "storyLineRemove": {
-      "fields": ["color", "kind", "lineId", "position", "title"],
+      "fields": ["color", "description", "fields", "kind", "lineId", "position", "title"],
+      "legacyFields": ["color", "kind", "lineId", "position", "title"],
       "proposalKind": "story_line.remove"
     },
     "storyLineRename": {
       "fields": ["after", "before", "kind", "lineId"],
       "proposalKind": "story_line.rename"
+    },
+    "storyLineSettings": {
+      "fields": ["after", "before", "droppedValues", "kind", "lineId"],
+      "proposalKind": "story_line.settings"
     },
     "timePointAdd": {
       "fields": ["afterId", "description", "kind", "parentId", "timeNodeId", "title"],

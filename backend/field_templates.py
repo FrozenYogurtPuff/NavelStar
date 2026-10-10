@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+import sqlite3
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal, cast
 
-from .storage import PackageError
+from .storage import PackageError, new_ulid
 
 FieldType = Literal["text", "single", "multi"]
 FIELD_TYPES: tuple[FieldType, ...] = ("text", "single", "multi")
@@ -60,6 +61,18 @@ class FieldTemplateError(PackageError):
 
 class FieldValueError(PackageError):
     """值不合这个字段：单选给了选项外的 id、多选里有选项外的、任意值给的不是字、字段不在模板里。"""
+
+
+class FieldValuesWouldDropError(PackageError):
+    """改字段表要删掉有值的字段 / 选项，但没带 `dropValues: true`（作者没确认）。`impact` 是确认框要的那几个数。
+
+    设定卡分类（`card_categories.update_category`，数的是卡）和故事线的节点模板（`plan.update_story_line`，数的是节点，B 步）共用，
+    都回 409 `field_values_would_drop`。
+    """
+
+    def __init__(self, impact: dict[str, Any]) -> None:
+        super().__init__("removing these fields or options would clear values; confirm with dropValues")
+        self.impact = impact
 
 
 def fold(text: str) -> str:
@@ -309,3 +322,196 @@ def values_from_names(fields: Sequence[Mapping[str, Any]], named: Mapping[str, A
             chosen = {options[fold(item)] for item in items}
             result[str(field["id"])] = [str(option["id"]) for option in field.get("options", []) if str(option["id"]) in chosen]
     return result
+
+
+# ---------------------------------------------------------------------------
+# 不随时间的一组值（计划节点，B 步）：`{字段 id: 值}`，没填的格子不存键
+# ---------------------------------------------------------------------------
+
+
+def clean_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> dict[str, Any]:
+    """按模板校验一组值（`normalize_values`），再把空的那几格去掉：节点上没填 = 没有这个键（存库、`GET /work` 都是这样）。"""
+    return {field_id: value for field_id, value in normalize_values(fields, values).items() if not is_empty(value)}
+
+
+def merge_values(current: Mapping[str, Any], changes: Mapping[str, Any]) -> dict[str, Any]:
+    """在一组值上改几格（已校验过的）：空值 = 删掉那一格，别的格子（含不在现在模板里、留着不显示的）原样。"""
+    merged = dict(current)
+    for field_id, value in changes.items():
+        if is_empty(value):
+            merged.pop(field_id, None)
+        else:
+            merged[field_id] = value
+    return merged
+
+
+def dropped(old: Sequence[Mapping[str, Any]], new: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> dict[str, Any]:
+    """字段表从 `old` 换成 `new`，这一组值会变成什么样：删掉的字段那一格没了；删掉的选项，单选那一格没了、多选去掉那一项（去空了
+    那一格也没了）。同卡上的 `card_categories._drop_values` 一个规矩。"""
+    removed_fields, removed_options = removal(old, new)
+    result = {key: value for key, value in values.items() if key not in {str(field["id"]) for field in removed_fields}}
+    for field, option in removed_options:
+        field_id, option_id = str(field["id"]), str(option["id"])
+        value = result.get(field_id)
+        if value == option_id:
+            result.pop(field_id)
+        elif isinstance(value, list) and option_id in value:
+            kept = [item for item in value if item != option_id]
+            if kept:
+                result[field_id] = kept
+            else:
+                result.pop(field_id)
+    return result
+
+
+def values_impact(
+    old: Sequence[Mapping[str, Any]], new: Sequence[Mapping[str, Any]], holders: Iterable[tuple[str, Mapping[str, Any]]],
+) -> dict[str, Any]:
+    """字段表从 `old` 换成 `new`，会清掉哪几处的值（不随时间的那一种：`holders` 是 `(节点 id, {字段 id: 值})`）：
+    `{nodes, fields: [{id, name, nodes}], options: [{fieldId, fieldName, optionId, label, nodes}]}`。`nodes` 是总数（同一个节点几格都要清
+    只算一个），`fields` / `options` 只列真有值的那几个——同分类那一套（`card_categories._fields_impact`），数的单位换成节点。"""
+    removed_fields, removed_options = removal(old, new)
+    rows = [(holder_id, values) for holder_id, values in holders]
+    every: set[str] = set()
+    fields = []
+    for field in removed_fields:
+        hit = {holder_id for holder_id, values in rows if not is_empty(values.get(str(field["id"])))}
+        every |= hit
+        if hit:
+            fields.append({"id": field["id"], "name": field["name"], "nodes": len(hit)})
+    options = []
+    for field, option in removed_options:
+        field_id, option_id = str(field["id"]), str(option["id"])
+        hit = {
+            holder_id for holder_id, values in rows
+            if values.get(field_id) == option_id or (isinstance(values.get(field_id), list) and option_id in values[field_id])
+        }
+        every |= hit
+        if hit:
+            options.append({"fieldId": field_id, "fieldName": field["name"], "optionId": option_id, "label": option["label"], "nodes": len(hit)})
+    return {"nodes": len(every), "fields": fields, "options": options}
+
+
+def impact_words(impact: Mapping[str, Any]) -> str:
+    """影响数说成一句：「「方向」3 个节点、「作用」的选项「爽点」1 个节点」。没有影响是空串。"""
+    parts = [f"「{item['name']}」{item['nodes']} 个节点" for item in impact.get("fields", [])]
+    parts += [f"「{item['fieldName']}」的选项「{item['label']}」{item['nodes']} 个节点" for item in impact.get("options", [])]
+    return "、".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# AI 给的模板（`propose_story_line` 的 template，B 步）：预设名，或字段表 `[{name, type, options}]`（不带 id）
+# ---------------------------------------------------------------------------
+
+# 模型有时把类型写成中文：照收，存的照旧是三个英文词。
+_TYPE_ALIASES: dict[str, FieldType] = {"text": "text", "single": "single", "multi": "multi", "任意值": "text", "单选": "single", "多选": "multi"}
+
+
+def preset_named(name: str) -> dict[str, Any] | None:
+    return next((preset for preset in PRESETS if fold(str(preset["name"])) == fold(name)), None)
+
+
+def preset_listing() -> str:
+    """回话里列预设：「情绪折线（方向（单选：↗ 上行 / ↘ 下行 / → 平）、作用（单选：…））；期待账（…）；…」。选项文字逐字。"""
+    return "；".join(f"{preset['name']}（{describe_fields(_preset_shape(preset))}）" for preset in PRESETS)
+
+
+def _preset_shape(preset: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"id": "", "name": field["name"], "type": field["type"], "options": [{"id": "", "label": label} for label in field["options"]]}
+        for field in preset["fields"]
+    ]
+
+
+def template_from_names(
+    spec: Any, existing: Sequence[Mapping[str, Any]] = (), *, new_id: Callable[[], str] = new_ulid,
+) -> list[dict[str, Any]]:
+    """AI 给的模板铸成存库的字段表（带 id）。`spec` 是预设名（「情绪折线」），或字段表 `[{name, type, options: [选项文字]}]`。
+
+    `existing` 是这条线现在的模板（`set_template` 时给）：**同名（空白折叠）且同类型**的字段沿用原来的 id，它的选项按文字沿用原来的
+    id——模型把模板整份重写一遍、只改了一两处时，没动的那几格值一个不丢；名字或类型变了的就是删了重建（新 id，有值的要清掉，提议里
+    说清几处）。别的照预设 / 照字段表铸新 id（套用预设 = 铸一份新的，之后和预设再无关系）。
+
+    不合规矩抛 `NamedValuesError`，消息是回给模型的那一句（中文，说清哪一格、怎么改）。
+    """
+    if isinstance(spec, str):
+        preset = preset_named(spec)
+        if preset is None:
+            raise NamedValuesError(
+                f"没有叫「{spec}」的预设。预设有：{preset_listing()}。也可以直接给字段表：[{{name, type, options}}]，"
+                "type 写 text（任意值）、single（单选）或 multi（多选）。"
+            )
+        raw: list[Any] = list(preset["fields"])
+    elif isinstance(spec, list):
+        raw = spec
+    else:
+        raise NamedValuesError(
+            f"template 要给预设名（{' / '.join(str(preset['name']) for preset in PRESETS)}），或者字段表 [{{name, type, options}}]。"
+        )
+    old_by_name = {fold(str(field["name"])): field for field in existing}
+    fields: list[dict[str, Any]] = []
+    names: set[str] = set()
+    for item in raw:
+        if not isinstance(item, Mapping):
+            raise NamedValuesError("字段表里每一项要写成 {name, type, options}。")
+        name = item.get("name")
+        if not isinstance(name, str) or not fold(name):
+            raise NamedValuesError("字段表里每个字段都要有名字（name）。")
+        if fold(name) in names:
+            raise NamedValuesError(f"字段名「{name.strip()}」重复了：同一个模板里字段名不能重复。")
+        names.add(fold(name))
+        field_type = _TYPE_ALIASES.get(str(item.get("type", "")).strip())
+        if field_type is None:
+            raise NamedValuesError(f"字段「{name.strip()}」的 type 要写 text（任意值）、single（单选）或 multi（多选）。")
+        labels = item.get("options") if item.get("options") is not None else []
+        if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+            raise NamedValuesError(f"字段「{name.strip()}」的 options 要给选项文字的数组。")
+        if field_type == "text" and labels:
+            raise NamedValuesError(f"字段「{name.strip()}」是任意值（text），没有选项；要从几个里选就写 single 或 multi。")
+        if field_type != "text" and not labels:
+            raise NamedValuesError(f"字段「{name.strip()}」是{FIELD_TYPE_WORDS[field_type]}，options 至少要给一个选项文字。")
+        if any(not fold(label) for label in labels):
+            raise NamedValuesError(f"字段「{name.strip()}」的选项文字不能是空的。")
+        if len({fold(label) for label in labels}) != len(labels):
+            raise NamedValuesError(f"字段「{name.strip()}」的选项文字重复了。")
+        old = old_by_name.get(fold(name))
+        kept = old if old is not None and old["type"] == field_type else None
+        old_options = {fold(str(option["label"])): str(option["id"]) for option in (kept or {}).get("options", [])}
+        fields.append({
+            "id": str(kept["id"]) if kept is not None else new_id(),
+            "name": name.strip(),
+            "type": field_type,
+            "options": [{"id": old_options.get(fold(label)) or new_id(), "label": label.strip()} for label in labels],
+        })
+    return normalize_template(fields)
+
+
+def require_fresh_field_ids(
+    conn: sqlite3.Connection, field_ids: Sequence[str], *, category_id: str | None = None, line_id: str | None = None,
+) -> None:
+    """新加进一个模板（`category_id` 那个分类，或 `line_id` 那条线）的字段 id：不许是别的分类、别的线的模板在用的，也不许已经有值（卡上
+    `card_field_value`、节点上 `plan_node.fields_json`——删掉的分类、改掉的模板留下的）。值按字段 id 存，撞了就会读到别人的值。"""
+    wanted = set(field_ids)
+    if not wanted:
+        return
+    for table, own in (("card_category", category_id), ("story_line", line_id)):
+        for row in conn.execute(f"SELECT id, fields FROM {table}"):
+            if row["id"] != own and {str(field["id"]) for field in loads(row["fields"])} & wanted:
+                raise FieldTemplateError("field id is already used by another category" if table == "card_category" else "field id is already used by another story line")
+    for field_id in wanted:
+        if conn.execute("SELECT 1 FROM card_field_value WHERE field_id=? LIMIT 1", (field_id,)).fetchone() is not None:
+            raise FieldTemplateError("field id already holds values")
+    for row in conn.execute("SELECT fields_json FROM plan_node WHERE fields_json<>'{}'"):
+        if set(loads_values(row["fields_json"])) & wanted:
+            raise FieldTemplateError("field id already holds values")
+
+
+def loads_values(text: str | None) -> dict[str, Any]:
+    """节点上存的一组值（`plan_node.fields_json`）读回来；空 / 坏了都当没填（库里只会有校验过的那一份）。"""
+    if not text:
+        return {}
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return {}
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}

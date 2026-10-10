@@ -204,7 +204,13 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
     pe=[]
     for chain_node in chain:
         label = _node_label(work, chain_node)
-        pe.append({'id':f'plan:{chain_node["id"]}','section':'plan','title':label,'sendTitle':label,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'当前计划节点' if chain_node['id'] in ids else '上级安排','detail':{'kind':'plan','nodeId':chain_node['id'],'body':chain_node.get('body','')}})
+        detail: dict[str, Any] = {'kind':'plan','nodeId':chain_node['id'],'body':chain_node.get('body','')}
+        # 节点的字段值（C2 B 步）：按所在那条线的节点模板拼成一行（`field_templates.summary_line`，一行里看得出方向和作用），一格都没填
+        # 就不带这个键——黄金合同里的老用例一个字不动。前端 `contextList.ts` 的 `planSection` 同一个拼法。
+        line_fields=next((list(x.get('fields') or []) for x in _items(work,'lines') if x.get('id')==chain_node.get('lineId')),[])
+        node_fields=summary_line(line_fields,chain_node.get('fieldValues') or {}) if line_fields else ''
+        if node_fields: detail['fields']=node_fields
+        pe.append({'id':f'plan:{chain_node["id"]}','section':'plan','title':label,'sendTitle':label,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'当前计划节点' if chain_node['id'] in ids else '上级安排','detail':detail})
     if ch:
         v=next((x for x in _items(work,'volumes') if x['id']==ch.get('volumeId')),None)
         if v:

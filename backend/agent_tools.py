@@ -21,6 +21,7 @@ from .card_categories import templated_on_create, templated_on_retype
 from .change_set import (
     CARD_FIELD_KEYS,
     PLAN_NODE_FIELD_KEYS,
+    STORY_LINE_SETTING_KEYS,
     TEXT_REF_KINDS,
     InvalidTarget,
     append_item,
@@ -354,10 +355,12 @@ def _plan_subtree(nodes: Sequence[Mapping[str, Any]], root_id: str) -> set[str]:
 
 
 def _plan_node_fields_ok(cells: Mapping[str, Any]) -> bool:
-    """改计划节点那几格的新值：标题是去掉首尾空白后不空的字符串，时间点是字符串或 null（清掉）。"""
+    """改计划节点那几格的新值：标题是去掉首尾空白后不空的字符串，时间点是字符串或 null（清掉），字段值（C2 B 步）是不空的
+    `{字段 id: 值}`。"""
     return (
         ("title" not in cells or (isinstance(cells["title"], str) and bool(cells["title"].strip())))
         and ("timePointId" not in cells or cells["timePointId"] is None or isinstance(cells["timePointId"], str))
+        and ("values" not in cells or (isinstance(cells["values"], Mapping) and bool(cells["values"])))
     )
 
 
@@ -428,8 +431,10 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         after_id = target.get("after_id")
         if after_id is not None and not any(line.get("id") == after_id for line in lines):
             return TransformSkip("missing")
+        # 作用描述、节点模板（C2 B 步）：同一轮里挂在这条线上的待定节点按它的模板读值；老提议没有这两格。
         lines.insert(next((index + 1 for index, line in enumerate(lines) if line.get("id") == after_id), 0),
                      {"id": payload["id"], "title": payload["title"], "color": payload.get("color", ""),
+                      "description": payload.get("description", ""), "fields": list(payload.get("fields") or []),
                       "pending": True, "list_position": int(item["position"]) + 1})
         for position, line in enumerate(lines):
             line["position"] = position
@@ -453,7 +458,7 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         for node in siblings:
             if node.get("position", 0) >= position:
                 node["position"] = node.get("position", 0) + 1
-        work.setdefault("nodes", []).append({"id": payload["id"], "lineId": line_id, "parentId": parent_id, "position": position, "title": payload["title"], "body": payload.get("body", ""), "textRefs": [], "timePointId": None, "pending": True, "list_position": int(item["position"]) + 1})
+        work.setdefault("nodes", []).append({"id": payload["id"], "lineId": line_id, "parentId": parent_id, "position": position, "title": payload["title"], "body": payload.get("body", ""), "textRefs": [], "timePointId": None, "fieldValues": dict(payload.get("values") or {}), "pending": True, "list_position": int(item["position"]) + 1})
         return work
     if kind == "plan.node.remove":
         root = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), cast(dict[str, Any] | None, None))
@@ -503,13 +508,30 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         if not payload or not set(payload) <= set(PLAN_NODE_FIELD_KEYS) or not _plan_node_fields_ok(payload):
             return TransformSkip("unrecognised")
         for key, field in PLAN_NODE_FIELD_KEYS.items():
-            if key in payload: holder[field] = payload[key]
+            if key == "values" and key in payload:
+                # 只改给了的那几格（空值 = 清掉那一格），别的格子原样（同 `plan.update_plan_node`）。
+                holder["fieldValues"] = field_templates.merge_values(holder.get("fieldValues") or {}, payload["values"])
+            elif key in payload: holder[field] = payload[key]
+        return work
+    if kind == "story_line.settings":
+        # 改作用描述 / 节点模板（C2 B 步）：叠到那条线上，list_story_lines、read_plan_node 读回来就是提过之后的样子。换模板时节点上被清掉
+        # 的那几格这里不动：读的时候只按模板里的字段列，删掉的字段自然不出现。
+        line = next((one for one in work.get("lines", []) if one.get("id") == target.get("id")), None)
+        if line is None: return TransformSkip("missing")
+        if not payload or not set(payload) <= STORY_LINE_SETTING_KEYS:
+            return TransformSkip("unrecognised")
+        if "description" in payload: line["description"] = payload["description"]
+        if "fields" in payload: line["fields"] = list(payload["fields"])
         return work
     if kind == "relation.add":
         if not isinstance(payload.get("id"), str) or not isinstance(payload.get("type"), str):
             return TransformSkip("unrecognised")
         card_type, value = relation_add_fields(payload)
-        work.setdefault("relations", []).append({"id": payload["id"], "aId": target.get("a_id"), "bId": target.get("b_id"), "type": card_type, "value": value, "directed": bool(payload.get("directed", False)), "description": payload.get("description", ""), "snapshots": {}, "existsFrom": None, "existsUntil": None})
+        values = payload.get("values") or {}
+        if not isinstance(values, Mapping):
+            return TransformSkip("unrecognised")
+        # 字段值（C2 追加：关系卡新建也能带）：最初那一份，同 `card.add`。
+        work.setdefault("relations", []).append({"id": payload["id"], "aId": target.get("a_id"), "bId": target.get("b_id"), "type": card_type, "value": value, "directed": bool(payload.get("directed", False)), "description": payload.get("description", ""), "snapshots": {}, "existsFrom": None, "existsUntil": None, "fieldValues": {str(field_id): {INITIAL_VALUE_KEY: field_value} for field_id, field_value in values.items()}})
         return work
     if kind == "relation.remove":
         relation = next((r for r in work.get("relations", []) if r.get("id") == target.get("id")), None)
@@ -562,7 +584,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "story_line.settings", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -604,7 +626,7 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in supported and kind in {"card.add", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
+        if kind in supported and kind in {"card.add", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "story_line.settings", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
             structural = _merge_structural_into_work(result, item)
             if isinstance(structural, TransformSkip):
                 outcome = structural
@@ -1325,9 +1347,12 @@ def read_plan_node(
     if node.get("pending"):
         # 这条对话里待定的新节点（C1 1.2）：说清它还在清单里，模型别当它已经在书里了，也别再提一遍。
         message = f"这是清单第 {node.get('list_position')} 条提议的新节点，作者还没采纳（待定）；{message}"
+    line = lines.get(node.get("lineId", node.get("line_id")))
     return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
             "body": node.get("body", ""), **_plan_node_time(work, node), **_pending_marks(node),
-            "story_line": lines.get(node.get("lineId", node.get("line_id"))),
+            # 字段值（C2 B 步）：按所在那条线的节点模板，字段名 → 值的文字（任意值原样、单选是选项文字或 null、多选是选项文字的数组）。
+            "fields": plan_node_fields_for_reader(line, node),
+            "story_line": _line_for_reader(line) if line is not None else None,
             "parent": ({"id": parents[parent_id].get("id"), "title": parents[parent_id].get("title", ""),
                         **_pending_marks(parents[parent_id])}
                        if parent_id is not None and parent_id in parents else None),
@@ -1352,6 +1377,20 @@ NO_CHAPTERS_MESSAGE = (
 )
 
 
+def _line_for_reader(line: Mapping[str, Any]) -> dict[str, Any]:
+    """给模型看的一条线：id、名字、颜色、先后、作用描述、节点模板（字段名、类型、选项文字，不给 id，C2 B 步），待定的标着待定。"""
+    shaped = {key: value for key, value in line.items() if key != "fields"}
+    shaped["description"] = str(line.get("description", ""))
+    shaped["template"] = [field_templates.field_for_reader(field) for field in line.get("fields") or []]
+    return shaped
+
+
+def plan_node_fields_for_reader(line: Mapping[str, Any] | None, node: Mapping[str, Any]) -> dict[str, Any]:
+    """节点的字段值，给模型看的：按它所在那条线的节点模板，字段名 → 值的文字。只列模板里的字段；线没有模板是空对象。"""
+    fields = list((line or {}).get("fields") or [])
+    return field_templates.values_to_names(fields, node.get("fieldValues") or {})
+
+
 def _pending_marks(row: Mapping[str, Any]) -> dict[str, Any]:
     """叠加视图里这条对话待定的那几样（`_merge_structural_into_work`）：标着待定、清单第几条；书里的什么都不加。"""
     return {"pending": True, "list_position": row.get("list_position")} if row.get("pending") else {}
@@ -1373,11 +1412,16 @@ def list_story_lines(work: Mapping[str, Any], package: str | None = None, thread
         top = sorted((node for node in nodes if node.get("lineId", node.get("line_id")) == line.get("id")
                       and node.get("parentId", node.get("parent_id")) is None),
                      key=lambda node: int(node.get("position", 0)))
+        # 线有节点模板时，最上层每个节点带上它的字段值（一眼看得出方向、作用排成什么样）；没模板的线不带这一格。
         top_entries, top_total, shown, _ = _bounded([
             {"id": node.get("id"), "title": node.get("title", ""), "children_total": children[str(node.get("id"))],
+             **({"fields": plan_node_fields_for_reader(line, node)} if line.get("fields") else {}),
              **_pending_marks(node)} for node in top
         ])
-        entries.append({"id": line.get("id"), "title": line.get("title", ""), "plan_node_count": counts[str(line.get("id"))],
+        # 作用描述、节点模板（C2 B 步）：模型往这条线上挂节点、填字段值之前看一眼，字段名和选项文字照抄。
+        entries.append({"id": line.get("id"), "title": line.get("title", ""), "description": str(line.get("description", "")),
+                        "template": [field_templates.field_for_reader(field) for field in line.get("fields") or []],
+                        "plan_node_count": counts[str(line.get("id"))],
                         **_pending_marks(line), "top_nodes": top_entries, "top_nodes_total": top_total,
                         "top_nodes_note": _bounded_note(top_total, shown)})
     result: dict[str, Any] = {"lines": entries, "total": len(entries)}
@@ -1901,14 +1945,29 @@ def _find(rows: list[Mapping[str, Any]], row_id: str | None) -> Mapping[str, Any
     return next((row for row in rows if row.get("id") == row_id), None)
 
 
+def _line_template(spec: Any, existing: Sequence[Mapping[str, Any]] = ()) -> list[dict[str, Any]]:
+    """AI 给的模板（预设名或字段表）铸成存库的字段表；不合规矩回 `InvalidTarget`（`field_templates.template_from_names` 那一句）。"""
+    try:
+        return field_templates.template_from_names(spec, existing)
+    except field_templates.NamedValuesError as exc:
+        raise InvalidTarget(str(exc)) from exc
+
+
 def propose_story_line(
     package: str, thread_id: str, round_id: str, action: str, id: str | None,
     title: str | None, color: str | None, after_id: str | None, rationale: str,
+    description: str | None = None, template: Any = None,
 ) -> dict[str, Any]:
-    """Add, rename, reorder or remove a story line; removing one is only for an empty line."""
+    """Add, rename, reorder or remove a story line; removing one is only for an empty line.
+
+    C2 B 步：add 可以带作用描述（`description`）和节点模板（`template`：预设名，或字段表 `[{name, type, options}]`，铸好 id 记进
+    payload 的 `fields`）；`set_template` / `set_description` 改已有线的模板 / 作用描述，记成 `story_line.settings`。换模板要清掉节点上的
+    值时，base 的 `impact` 记清掉几处，回话里说清。
+    """
     work = load_work(package)
     lines = _ordered(work, "lines")
     ids = [str(line["id"]) for line in lines]
+    impact_note = ""
     if action == "add":
         if id is not None:
             raise InvalidTarget("新增故事线不接受 id")
@@ -1920,7 +1979,11 @@ def propose_story_line(
             raise InvalidTarget("color 要写成 #RRGGBB，如 #5b8def；不给就按调色板轮流分配")
         chosen = color if color is not None else STORY_LINE_COLORS[len(lines) % len(STORY_LINE_COLORS)]
         kind, target = "story_line.add", {"after_id": after_id}
-        payload: dict[str, Any] = {"id": _new_ulid(), "title": title.strip(), "color": chosen}
+        payload: dict[str, Any] = {
+            "id": _new_ulid(), "title": title.strip(), "color": chosen,
+            # 作用描述、节点模板（C2 B 步）：新记的总带这两格（空也带）。
+            "description": (description or "").strip(), "fields": _line_template(template) if template is not None else [],
+        }
         base: dict[str, Any] = {"siblings": ids}
     else:
         line = _find(lines, id)
@@ -1949,14 +2012,52 @@ def propose_story_line(
                     "先用 propose_plan_node 的 remove 删掉这些节点（或请作者挪到别的线上），再删线"
                 )
             kind, payload = "story_line.remove", {}
-            base = {"exists": True, "title": line.get("title", ""), "color": line.get("color", ""), "position": int(line.get("position", 0))}
+            base = {
+                "exists": True, "title": line.get("title", ""), "color": line.get("color", ""), "position": int(line.get("position", 0)),
+                # 撤回照原样建回来，连作用描述、节点模板（C2 B 步）。
+                "description": line.get("description", ""), "fields": list(line.get("fields") or []),
+            }
+        elif action in {"set_template", "set_description"}:
+            current = list(line.get("fields") or [])
+            settings_base = {"exists": True, "title": line.get("title", ""), "description": line.get("description", ""), "fields": current}
+            if action == "set_description":
+                if description is None:
+                    raise InvalidTarget("set_description 要给 description：这条线管什么，整段替换；给空串是清掉")
+                if description.strip() == line.get("description", ""):
+                    raise InvalidTarget("作用描述没有变化")
+                kind, payload, base = "story_line.settings", {"description": description.strip()}, settings_base
+            else:
+                if template is None:
+                    raise InvalidTarget(
+                        "set_template 要给 template：预设名（"
+                        f"{' / '.join(str(preset['name']) for preset in field_templates.PRESETS)}），或者整份字段表 [{{name, type, options}}]；"
+                        "给空数组 [] 是去掉模板"
+                    )
+                fields = _line_template(template, current)
+                if fields == current:
+                    raise InvalidTarget("节点模板没有变化（同名同类型的字段、同样的选项文字原样沿用）")
+                holders = [
+                    (str(node.get("id")), node.get("fieldValues") or {})
+                    for node in _items(work, "nodes") if node.get("fieldValues")
+                ]
+                impact = field_templates.values_impact(current, fields, holders)
+                kind, payload, base = "story_line.settings", {"fields": fields}, {**settings_base, "impact": impact}
+                if impact["nodes"]:
+                    # 删掉有值的字段 / 选项：提议里带着这个数（base.impact），回话里说清，模型要照这一句告诉作者。
+                    impact_note = (
+                        f"。采纳后会清掉 {impact['nodes']} 个节点上的值（{field_templates.impact_words(impact)}）：删掉的字段、选项上的值"
+                        "跟着清掉，要向作者说清"
+                    )
         else:
             raise InvalidTarget(f"故事线 action「{action}」不认识")
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind=kind, target=target, payload=payload, rationale=rationale, base=base)
-    message = f"已记入清单第 {item['position'] + 1} 条"
+    message = f"已记入清单第 {item['position'] + 1} 条" + impact_note
     if kind == "story_line.add":
         # 新线的 id 说出来：同一轮里接着往它上面挂节点要用（C1 1.2）。
         message += f"。新故事线的 id 是 {payload['id']}：同一轮里可以接着用 propose_plan_node add 把节点挂到它上面（line_id 填它）"
+        if payload["fields"]:
+            # 节点模板说出来（C2 B 步）：挂上去的节点的 fields 要照这些字段名、选项文字填。
+            message += f"，节点的 fields 照它的模板填：{field_templates.describe_fields(payload['fields'])}"
     return {"message": message, "item": item}
 
 
@@ -2310,8 +2411,10 @@ class _PlanSpot:
     """书里的、或这条对话里待定还采纳得了的一条故事线（`line`）/ 一个计划节点（`node`）。`item` 是待定的那一条，书里的是 None。"""
 
     def __init__(self, kind: str, id: str, title: str, line_id: str | None = None, parent_id: str | None = None,
-                 item: Mapping[str, Any] | None = None) -> None:
+                 item: Mapping[str, Any] | None = None, fields: Sequence[Mapping[str, Any]] = ()) -> None:
         self.kind, self.id, self.title, self.line_id, self.parent_id, self.item = kind, id, title, line_id, parent_id, item
+        # 线的节点模板（C2 B 步）：书里的线是它现在的模板，待定的新线是那一条提议里套好的模板——挂在它上面的新节点按它校验字段值。
+        self.fields = list(fields)
 
     def label(self) -> str:
         what = "新故事线" if self.kind == "line" else "新计划节点"
@@ -2327,7 +2430,7 @@ class PlanLandings:
         self.chapters = {str(chapter.get("id")) for chapter in _items(work, "chapters")}
         self.spots: dict[str, _PlanSpot] = {}
         for line in _items(work, "lines"):
-            self.spots[str(line.get("id"))] = _PlanSpot("line", str(line.get("id")), str(line.get("title", "")))
+            self.spots[str(line.get("id"))] = _PlanSpot("line", str(line.get("id")), str(line.get("title", "")), fields=line.get("fields") or [])
         for node in _items(work, "nodes"):
             self.spots[str(node.get("id"))] = _PlanSpot(
                 "node", str(node.get("id")), str(node.get("title", "")),
@@ -2356,7 +2459,7 @@ class PlanLandings:
                 continue
             title = str(payload.get("title", ""))
             if item.get("kind") == "story_line.add":
-                self.spots[spot_id] = _PlanSpot("line", spot_id, title, item=item)
+                self.spots[spot_id] = _PlanSpot("line", spot_id, title, item=item, fields=payload.get("fields") or [])
                 continue
             line_id, parent_id = target.get("line_id"), target.get("parent_id")
             why = self._why_broken(line_id, parent_id, target.get("after_id"))
@@ -2462,14 +2565,40 @@ class PlanLandings:
                 )
 
 
-def propose_plan_node_add(package: str, thread_id: str, round_id: str, line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
+def line_named_values(line_title: str, fields: Sequence[Mapping[str, Any]], named: Mapping[str, Any]) -> dict[str, Any]:
+    """AI 给的「字段名 → 值」按一条线的节点模板换成「字段 id → 值」（存 id，C2 B 步）；对不上回 `InvalidTarget`，消息里逐字列出这条线
+    的字段和合法选项（同 `card_named_values`）。"""
+    owner = f"故事线「{line_title}」"
+    if not fields:
+        raise InvalidTarget(
+            f"{owner}没有节点模板，填不了字段值。要填先用 propose_story_line 的 set_template 给它设一个模板（作者采纳后才生效），"
+            "或者这一次不填 fields；list_story_lines 能看到各条线的模板"
+        )
+    try:
+        return field_templates.values_from_names(fields, named, owner=owner)
+    except field_templates.NamedValuesError as exc:
+        raise InvalidTarget(str(exc)) from exc
+
+
+def propose_plan_node_add(
+    package: str, thread_id: str, round_id: str, line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str,
+    rationale: str, fields: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     # Check the landing before the proposal exists: a chapter id passed as
     # `line_id` used to become a card that could never be placed (author
     # 2026-09-22: "判断下是工具问题还是LLM生成错误但是我们没有reject").  The landing
     # may be this thread's still-pending new line / node (C1 1.2, `PlanLandings`).
-    PlanLandings(package, thread_id).check(line_id, parent_id, after_id)
+    landings = PlanLandings(package, thread_id)
+    landings.check(line_id, parent_id, after_id)
     node_id = _new_ulid()
-    result = _append_structural(package, thread_id, round_id, "plan.node.add", {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}, {"id": node_id, "title": title, "body": body}, rationale)
+    payload: dict[str, Any] = {"id": node_id, "title": title, "body": body}
+    if fields:
+        # 字段值（C2 B 步）：按那条线的节点模板校验、换成 id 存；挂在待定新线上的，按那一条提议里套好的模板（`_PlanSpot.fields`）。
+        line = landings.spots[line_id]
+        values = {key: value for key, value in line_named_values(line.title, line.fields, fields).items() if not field_templates.is_empty(value)}
+        if values:
+            payload["values"] = values
+    result = _append_structural(package, thread_id, round_id, "plan.node.add", {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}, payload, rationale)
     result["message"] += (f"。新节点的 id 是 {node_id}：同一轮里可以接着把子节点挂到它下面（parent_id 填它），"
                           "或把同一层的下一个排在它后面（after_id 填它）")
     return result
@@ -2631,6 +2760,24 @@ def propose_plan_node_set_title(package: str, thread_id: str, round_id: str, id:
     return _append_structural(package, thread_id, round_id, "plan.node.fields", {"id": id}, {"title": cleaned}, rationale)
 
 
+def propose_plan_node_set_fields(package: str, thread_id: str, round_id: str, id: str, fields: Mapping[str, Any], rationale: str) -> dict[str, Any]:
+    """改已有节点的几格字段值（C2 B 步），记成 `plan.node.fields` 的 `values`：只给要改的那几格，null / 空串 = 清掉。按节点所在那条线
+    **书里现在的**节点模板校验（同挪动、改标题：目标只认书里）；那几格已经是这些值，没有要改的，拒。"""
+    work = load_work(package)
+    node = _plan_node_in_book(package, work, id, "id")
+    if not fields:
+        raise InvalidTarget("set_fields 要给 fields：字段名 → 值，只给要改的那几格；给 null 或空串是清掉那一格")
+    line = next((item for item in _items(work, "lines") if item.get("id") == node.get("lineId")), {})
+    values = line_named_values(str(line.get("title", "")), list(line.get("fields") or []), fields)
+    current = node.get("fieldValues") or {}
+    if all(
+        field_templates.is_empty(value) and field_templates.is_empty(current.get(field_id)) or value == current.get(field_id)
+        for field_id, value in values.items()
+    ):
+        raise InvalidTarget(f"计划节点「{node.get('title', '')}」的这几格已经是这些值，没有要改的。")
+    return _append_structural(package, thread_id, round_id, "plan.node.fields", {"id": id}, {"values": values}, rationale)
+
+
 def propose_plan_node_set_time(package: str, thread_id: str, round_id: str, id: str, time_point_id: str | None, rationale: str) -> dict[str, Any]:
     """改挂的时间点，记成 `plan.node.fields` 的 `timePointId`；null = 清掉。时间点得在时间轴上、是时间点不是文件夹（同 `update_plan_node`）。"""
     work = load_work(package)
@@ -2653,13 +2800,24 @@ def propose_plan_node_set_time(package: str, thread_id: str, round_id: str, id: 
     return _append_structural(package, thread_id, round_id, "plan.node.fields", {"id": id}, {"timePointId": time_point_id}, rationale)
 
 
-def propose_relation_add(package: str, thread_id: str, round_id: str, a_id: str, b_id: str, card_type: str, value: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
+def propose_relation_add(
+    package: str, thread_id: str, round_id: str, a_id: str, b_id: str, card_type: str, value: str, description: str, rationale: str,
+    directed: bool = False, fields: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """新增关系：分类（卡上的小标签，可空）和值（线上的字，可空）分开两格；`value` 那一格总记（空也记），见 `relation_add_fields`。
 
     正文空、分类有模板：正文 = 模板（套模板规矩，`card_categories.templated_on_create`）。
+
+    `fields`（C2 追加，同 `propose_card` add）：这个关系分类的字段值（字段名 → 值），按分类的字段表换成 id 记进 payload 的 `values`
+    （最初那一份，可省）；对不上回话逐字列出字段和合法选项。
     """
-    template = card_category_template(load_work(package), "relation", card_type)
-    payload = {"id": _new_ulid(), "type": card_type, "value": value, "directed": directed, "description": templated_on_create(template, description)}
+    work = load_work(package)
+    template = card_category_template(work, "relation", card_type)
+    payload: dict[str, Any] = {"id": _new_ulid(), "type": card_type, "value": value, "directed": directed, "description": templated_on_create(template, description)}
+    if fields:
+        values = {key: field_value for key, field_value in card_named_values(work, "relation", card_type, fields).items() if not field_templates.is_empty(field_value)}
+        if values:
+            payload["values"] = values
     return _append_structural(package, thread_id, round_id, "relation.add", {"a_id": a_id, "b_id": b_id}, payload, rationale)
 
 

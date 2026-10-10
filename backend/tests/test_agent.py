@@ -2172,7 +2172,7 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
-    assert len(contract["kinds"]) == 46
+    assert len(contract["kinds"]) == 47
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {

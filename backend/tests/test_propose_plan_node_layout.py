@@ -166,7 +166,7 @@ def test_set_title_trims_and_records_only_the_title(seeded: Path, monkeypatch: p
     assert item["kind"] == "plan.node.fields"
     assert item["target"] == {"id": "n6"}
     assert item["payload"] == {"title": "当众揭穿真凶"}
-    assert item["base"] == {"exists": True, "title": "当众揭穿", "timePointId": "t5"}
+    assert item["base"] == {"exists": True, "title": "当众揭穿", "timePointId": "t5", "values": {}}
 
 
 @pytest.mark.parametrize(("node", "time_point", "payload"), [

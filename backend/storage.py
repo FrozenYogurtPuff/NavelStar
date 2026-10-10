@@ -744,6 +744,12 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
             "INSERT INTO story_line(id,position,title,color) VALUES(?,?,?,?)",
             (item["id"], item.get("position", i), item["title"], item.get("color", "#64748b")),
         )
+        # 作用描述、节点模板（迁移 12 的列，C2 B 步）：种子里写了才另写一笔——迁移测试拿老版本的库种老种子，那时还没有这两列。
+        if item.get("description") or item.get("fields"):
+            conn.execute(
+                "UPDATE story_line SET description=?, fields=? WHERE id=?",
+                (item.get("description", ""), json.dumps(item.get("fields", []), ensure_ascii=False), item["id"]),
+            )
     for i, item in enumerate(seed.get("nodes", [])):
         conn.execute(
             "INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES(?,?,?,?,?,?,?)",
@@ -757,6 +763,11 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                 item.get("timePointId"),
             ),
         )
+        if item.get("fieldValues"):
+            conn.execute(
+                "UPDATE plan_node SET fields_json=? WHERE id=?",
+                (json.dumps(item["fieldValues"], ensure_ascii=False, sort_keys=True), item["id"]),
+            )
         for j, ref in enumerate(item.get("textRefs", [])):
             conn.execute(
                 "INSERT INTO text_ref VALUES(?,?,?,?,?,?,?,?)",
@@ -1070,15 +1081,23 @@ def _load_time_nodes(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _load_lines(conn: sqlite3.Connection) -> dict[str, Any]:
+    # 作用描述、节点模板（C2 B 步，迁移 12 加的两列）。
+    from .field_templates import loads
+
     return {
         "lines": [
-            {"id": r["id"], "position": r["position"], "title": r["title"], "color": r["color"]}
+            {
+                "id": r["id"], "position": r["position"], "title": r["title"], "color": r["color"],
+                "description": r["description"], "fields": loads(r["fields"]),
+            }
             for r in _rows(conn, "story_line")
         ]
     }
 
 
 def _load_plan_nodes(conn: sqlite3.Connection) -> dict[str, Any]:
+    from .field_templates import loads_values
+
     refs_by_node: dict[str, list[dict[str, Any]]] = {}
     for r in _rows(conn, "text_ref", "node_id, position"):
         refs_by_node.setdefault(r["node_id"], []).append(
@@ -1107,6 +1126,8 @@ def _load_plan_nodes(conn: sqlite3.Connection) -> dict[str, Any]:
                 "body": n["body"],
                 "textRefs": refs_by_node.get(n["id"], []),
                 "timePointId": n["time_point_id"],
+                # 字段值（C2 B 步）：字段 id → 值，不随时间；没填的格子没有键。
+                "fieldValues": loads_values(n["fields_json"]),
             }
             for n in nodes
         ]

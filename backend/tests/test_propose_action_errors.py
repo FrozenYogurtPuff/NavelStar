@@ -32,6 +32,8 @@ LEGAL: dict[str, dict[str, set[str]]] = {
         # 调整大纲（作者 10-07）。
         "indent": {"id"}, "outdent": {"id"}, "relocate": {"id", "line_id"},
         "set_title": {"id", "title"}, "set_time": {"id", "time_point_id"},
+        # 改字段值（C2 B 步）。
+        "set_fields": {"id", "fields"},
     },
     "propose_time_point": {
         "add": {"title"}, "move": {"id"}, "edit": {"id", "title", "description"}, "remove": {"id"},
@@ -62,6 +64,8 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     },
     "propose_story_line": {
         "add": {"title"}, "rename": {"id", "title"}, "move": {"id"}, "remove": {"id"},
+        # 作用描述、节点模板（C2 B 步）。
+        "set_template": {"id", "template"}, "set_description": {"id", "description"},
     },
     "propose_volume": {
         "add": {"title"}, "rename": {"id", "title"}, "move": {"id"}, "remove": {"id"},

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
 from uuid import uuid4
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
     from pydantic_ai import RunContext
@@ -57,6 +57,7 @@ from .agent_tools import (
     propose_plan_node_outdent,
     propose_plan_node_relocate,
     propose_plan_node_remove,
+    propose_plan_node_set_fields,
     propose_plan_node_set_time,
     propose_plan_node_set_title,
     propose_relation_add,
@@ -571,7 +572,7 @@ def read_plan_node_tool(
     ctx: RunContext[AgentDeps],
     title_or_id: Annotated[str, Field(description="计划节点 id；给不出 id 时可以给准确的节点标题（重名会被打回来）。")],
 ) -> dict[str, Any]:
-    """读一个计划节点：正文、所在故事线、上级和下级节点、挂的时间点（time_point_id 和名字 time_point_title，没挂就是 null）、写进了哪几章。message 会说明它是否已写进正文、它的时刻在此刻之前还是之后；没写进正文的仍只是计划，不当成已经发生的事。"""
+    """读一个计划节点：正文、所在故事线（连作用描述和节点模板）、字段值（fields：按那条线的模板，字段名 → 值；单选是选项文字，多选是选项文字的数组，没填是空）、上级和下级节点、挂的时间点（time_point_id 和名字 time_point_title，没挂就是 null）、写进了哪几章。message 会说明它是否已写进正文、它的时刻在此刻之前还是之后；没写进正文的仍只是计划，不当成已经发生的事。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
@@ -645,7 +646,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "merge": "ids 放至少两个相邻的节拍、按先后排；要填 keep_id，是 ids 里留下的那一个",
     }),
     "propose_plan_node": ("计划节点", {
-        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前；三格都可以填这条对话里刚提议、还没采纳的新故事线 / 新节点，一轮里能一层层搭下去",
+        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前；三格都可以填这条对话里刚提议、还没采纳的新故事线 / 新节点，一轮里能一层层搭下去；fields 可选，是那条线节点模板的字段值",
         "edit_body": "要填 id、body",
         "move": "要填 id；只在同一层里换先后，不收 line_id、parent_id；after_id 为空排在同级最前",
         "indent": "要填 id；缩进：变成它前一个兄弟的最后一个子节点，连同它下面的节点",
@@ -653,6 +654,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "relocate": "要填 id、line_id；挪到指定位置，跨线、跨层都用它，连同它下面的节点：parent_id 为空挂在那条线的最上层，after_id 为空排第一个",
         "set_title": "要填 id、title；title 是改完之后的整个标题",
         "set_time": "要填 id、time_point_id；time_point_id 是时间点 id，先用 read_timeline 查，给 null 是清掉",
+        "set_fields": "要填 id、fields；fields 只给要改的那几格，字段名和选项文字照 list_story_lines 里那条线的 template 一字不差，给 null 或空串是清掉那一格",
         "remove": "要填 id",
     }),
     "propose_text_ref": ("对应正文", {
@@ -678,15 +680,17 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "edit": "要填 id；body、use_when 至少给一个",
     }),
     "propose_relation": ("关系", {
-        "add": "要填 a_id、b_id、value；a_id、b_id 是两张概念卡的 id；不给 id；value 是关系线上的字；card_type 是分类，和 description、directed 一样可选，description 不填而分类有模板时照模板填",
+        "add": "要填 a_id、b_id、value；a_id、b_id 是两张概念卡的 id；不给 id；value 是关系线上的字；card_type 是分类，和 description、directed 一样可选，description 不填而分类有模板时照模板填；fields 可选，是这个分类的字段值",
         "remove": "要填 id，是关系 id，不用 a_id、b_id 推断",
         "set_value": "要填 id、value；id 是关系 id；value 是关系线上的新字。改关系卡的分类用 propose_card 的 set_type",
     }),
     "propose_story_line": ("故事线", {
-        "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前",
+        "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前；description 写这条线管什么，template 是节点模板，给预设名或字段表，两个都可选",
         "rename": "要填 id、title",
         "move": "要填 id；after_id 为空排在最前",
         "remove": "要填 id；只有这条线下面一个计划节点都没有时才能删",
+        "set_template": "要填 id、template；template 是预设名：情绪折线、期待账、单元故事，或整份字段表 [{name, type, options}]；同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉模板",
+        "set_description": "要填 id、description；description 是这条线管什么，整段替换",
     }),
     "propose_volume": ("卷", {
         "add": "要填 title；不给 id；outline 可选，是新卷的卷纲；after_id 为空排在最前",
@@ -798,26 +802,45 @@ def propose_outline_tool(
     return ctx.deps.call("propose_outline", args, result)
 
 
+class TemplateFieldArg(BaseModel):
+    """`propose_story_line` 的 template 写成字段表时的一项（C2 B 步）。type 不用 Literal：写错了交给工具回一句列出合法值的话（`_choices`）。"""
+
+    name: Annotated[str, Field(description="字段名，如方向、作用、阶段。")]
+    type: Annotated[str, _choices("text 任意值（一段字）；single 单选（从 options 里选一个）；multi 多选（选零到多个）。", ["text", "single", "multi"])]
+    options: Annotated[list[str] | None, Field(description="single / multi 的选项文字，有先后；text 不填。")] = None
+
+
 @_lists_actions("propose_story_line")
 def propose_story_line_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新建一条故事线；rename 改名；move 挪位置；remove 删掉一条空线。", list(PROPOSE_ACTIONS["propose_story_line"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新建一条故事线；rename 改名；move 挪位置；remove 删掉一条空线；set_template 设 / 换 / 改节点模板；set_description 改作用描述。", list(PROPOSE_ACTIONS["propose_story_line"][1]))],
     *,
-    id: Annotated[str | None, Field(description="rename / move / remove 用：故事线 id（用 list_story_lines 查）；add 时不填。")] = None,
+    id: Annotated[str | None, Field(description="rename / move / remove / set_template / set_description 用：故事线 id（用 list_story_lines 查）；add 时不填。")] = None,
     title: Annotated[str | None, Field(description="add / rename 用：故事线的名字，如主线、一条感情线、一桩旧案。")] = None,
     color: Annotated[str | None, Field(description="add 用：这条线在界面上的颜色，#RRGGBB；不填按调色板轮流分配。")] = None,
     after_id: Annotated[str | None, Field(description="add / move 用：排在哪条故事线后面；不填排在最前。")] = None,
     rationale: Rationale,
+    description: Annotated[str | None, Field(description="add / set_description 用：作用描述，这条线管什么，如「期待账：记每个期待的埋和兑现」。")] = None,
+    template: Annotated[str | list[TemplateFieldArg] | None, Field(description="add / set_template 用：节点模板，线上每个计划节点按它填字段值。写预设名（情绪折线 / 期待账 / 单元故事），或整份字段表 [{name, type, options}]。set_template 时同名同类型的字段、同样文字的选项原样沿用（值不丢），别的算删了重建；给 [] 是去掉模板。")] = None,
 ) -> dict[str, Any]:
-    """提议新建、改名、挪动或删除故事线，只记进变更清单。故事线是贯穿全书的一条情节线，计划节点都挂在故事线上；书里一条线都没有时，先提一条。删线只对下面一个计划节点都没有的线开放。"""
-    args = {"action": action, "id": id, "title": title, "color": color, "after_id": after_id, "rationale": rationale}
-    id, title, color, after_id = (value or None for value in (id, title, color, after_id))
+    """提议新建、改名、挪动或删除故事线，或改一条线的作用描述、节点模板，只记进变更清单。故事线是贯穿全书的一条情节线，计划节点都挂在故事线上；书里一条线都没有时，先提一条。删线只对下面一个计划节点都没有的线开放。
+
+线可以带作用描述（这条线管什么）和节点模板（如「情绪折线」：方向、作用两个单选）：模板定了线上每个计划节点能填哪些字段，节点的值用 propose_plan_node 的 fields（add）/ set_fields 填。预设三套：情绪折线、期待账、单元故事，字段和选项文字见回包或 list_story_lines。换模板时删掉的字段、选项上已经填了的值会跟着清掉，回包会说清几处，要照实告诉作者。"""
+    template_spec: Any = [field.model_dump() for field in template] if isinstance(template, list) else template
+    args = {"action": action, "id": id, "title": title, "color": color, "after_id": after_id, "description": description, "template": template_spec, "rationale": rationale}
+    # 空串当没填（同别的格子，10-09 那 6 次）：template 写 "" 不是叫「」的预设，description 写 "" 不是要清掉。
+    id, title, color, after_id, description = (value or None for value in (id, title, color, after_id, description))
+    if isinstance(template_spec, str) and not template_spec.strip():
+        template_spec = None
     try:
         if action not in PROPOSE_ACTIONS["propose_story_line"][1]:
             raise _invalid_action("propose_story_line", action)
         if action != "add" and not id:
-            raise InvalidTarget("改名、挪动、删除故事线都要给 id，用 list_story_lines 查")
-        result = propose_story_line(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, action, id, title, color, after_id, rationale)
+            raise InvalidTarget("改名、挪动、删除故事线、改模板和作用描述都要给 id，用 list_story_lines 查")
+        result = propose_story_line(
+            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, action, id, title, color, after_id, rationale,
+            description=description, template=template_spec,
+        )
     except InvalidTarget as exc:
         result = _proposal_error(exc)
     return ctx.deps.call("propose_story_line", args, result)
@@ -1179,7 +1202,7 @@ def list_card_categories_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
 
 
 def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """列出全书的故事线：id、标题、各挂着几个计划节点，每条线最上层的节点按先后排（各有几个子节点；再往下用 read_plan_node 读）。这条对话里刚提议、还没采纳的新线、新节点也摆在里面，标着待定。新增计划节点要的 line_id 从这里取，它不是章 id。"""
+    """列出全书的故事线：id、标题、作用描述（description，这条线管什么）、节点模板（template：字段名、类型 text 任意值 / single 单选 / multi 多选、选项文字）、各挂着几个计划节点，每条线最上层的节点按先后排（各有几个子节点；线有模板时带着各自的字段值 fields；再往下用 read_plan_node 读）。这条对话里刚提议、还没采纳的新线、新节点也摆在里面，标着待定。新增计划节点要的 line_id 从这里取，它不是章 id；填节点的 fields 照这里的模板，字段名和选项文字一字不差。"""
     return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work, ctx.deps.package, ctx.deps.thread_id))
 
 
@@ -1274,7 +1297,7 @@ def propose_text_change_tool(
 @_lists_actions("propose_plan_node")
 def propose_plan_node_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增计划节点；edit_body 改写节点正文；move 在同一层里换先后；indent 缩进成前一个兄弟的子节点；outdent 提级到上级后面；relocate 挪到指定的线、上级、位置；set_title 改标题；set_time 改挂的时间点；remove 删掉（连同它下面的节点）。", list(PROPOSE_ACTIONS["propose_plan_node"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新增计划节点；edit_body 改写节点正文；move 在同一层里换先后；indent 缩进成前一个兄弟的子节点；outdent 提级到上级后面；relocate 挪到指定的线、上级、位置；set_title 改标题；set_time 改挂的时间点；set_fields 改字段值；remove 删掉（连同它下面的节点）。", list(PROPOSE_ACTIONS["propose_plan_node"][1]))],
     *,
     id: Annotated[str | None, Field(description="除 add 以外都要填：要动的计划节点 id，用 read_plan_node 查；add 时不填。")] = None,
     line_id: Annotated[str | None, Field(description="add / relocate 用：故事线 id（用 list_story_lines 查），不是章 id。add 是挂在哪条线上，relocate 是挪到哪条线上，同一条线里挪也要填。add 时也可以填这条对话里刚提议、还没采纳的新故事线的 id。")] = None,
@@ -1284,9 +1307,12 @@ def propose_plan_node_tool(
     body: Annotated[str | None, Field(description="add / edit_body 用：节点正文，写这段情节具体要发生什么、要埋或要回收什么。edit_body 时是改完之后的整段。")] = None,
     rationale: Rationale,
     time_point_id: Annotated[str | None, Field(description="set_time 用：挂到哪个时间点上（时间点 id，用 read_timeline 查；read_plan_node 回包里的 time_point_id 是现在挂的那一个）；不填或给 null 是清掉。")] = None,
+    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add / set_fields 用：字段值，字段名 → 值。字段是节点所在那条线的节点模板（list_story_lines 里每条线的 template）：任意值给一段字；单选给一个选项文字；多选给选项文字的数组。只能用那条线模板里的字段名和选项文字，一字不差。挂在这条对话里刚提议的新线上，照那条提议的模板填。set_fields 时只给要改的那几格，给 null 或空串是清掉那一格。")] = None,
 ) -> dict[str, Any]:
-    """提议新增、改写、移动或删除计划节点，只记进变更清单。计划节点是挂在故事线上的情节安排，可以一层层往下细分；没写进正文的只是计划。调整大纲（缩进、提级、挪到别的上级或别的线）、改标题、改挂的时间点也用它；挪一个节点，它下面的节点跟着一起挪。"""
-    args = {"action": action, "id": id, "line_id": line_id, "parent_id": parent_id, "after_id": after_id, "title": title, "body": body, "rationale": rationale, "time_point_id": time_point_id}
+    """提议新增、改写、移动或删除计划节点，只记进变更清单。计划节点是挂在故事线上的情节安排，可以一层层往下细分；没写进正文的只是计划。调整大纲（缩进、提级、挪到别的上级或别的线）、改标题、改挂的时间点、改字段值也用它；挪一个节点，它下面的节点跟着一起挪。
+
+故事线可以带节点模板（如情绪折线的方向、作用）：新增节点时用 fields 填值，之后改用 set_fields。字段名、选项文字照那条线的模板一字不差，不在里面的会被拒；线的模板用 propose_story_line 的 set_template 改。"""
+    args = {"action": action, "id": id, "line_id": line_id, "parent_id": parent_id, "after_id": after_id, "title": title, "body": body, "rationale": rationale, "time_point_id": time_point_id, "fields": fields}
     # ~~挪动、改标题 / 时间这几支里几格 id 当没填，add / edit_body / remove 照旧~~：全族一个口径（`_proposal_error` 下面那段）。
     id, line_id, parent_id, after_id, title, body, time_point_id = (
         value or None for value in (id, line_id, parent_id, after_id, title, body, time_point_id)
@@ -1298,7 +1324,7 @@ def propose_plan_node_tool(
                 raise InvalidTarget(NO_STORY_LINES)
             if id is not None or line_id is None or title is None or body is None:
                 raise InvalidTarget("新增计划节点需要 line_id、title、body，且不接受 id")
-            result = propose_plan_node_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, line_id, parent_id, after_id, title, body, rationale)
+            result = propose_plan_node_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, line_id, parent_id, after_id, title, body, rationale, fields)
         elif action == "edit_body":
             if id is None or body is None:
                 raise InvalidTarget("编辑计划节点必须提供 id 和 body")
@@ -1328,6 +1354,10 @@ def propose_plan_node_tool(
             if id is None:
                 raise InvalidTarget("改计划节点的时间必须提供 id")
             result = propose_plan_node_set_time(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, time_point_id, rationale)
+        elif action == "set_fields":
+            if id is None:
+                raise InvalidTarget("改计划节点的字段值必须提供 id")
+            result = propose_plan_node_set_fields(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, fields or {}, rationale)
         elif action == "remove":
             if id is None:
                 raise InvalidTarget("删除计划节点必须提供 id")
@@ -1525,15 +1555,16 @@ def propose_relation_tool(
     description: Annotated[str | None, Field(description="add 用：这段关系的说明；不填而分类有模板时照模板填。")] = None,
     directed: Annotated[bool | None, Field(description="add 用：为真时关系有方向，从 a 指向 b（如 a 隶属 b）；不填为无方向。")] = None,
     rationale: Rationale,
+    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add 用：字段值，字段名 → 值。字段是关系分类上的（list_card_categories 里关系那一类每个分类的 fields）：任意值给一段字；单选给一个选项文字；多选给选项文字的数组。只能用那个分类里有的字段名和选项文字，一字不差。建好之后改用 propose_card 的 set_fields。")] = None,
 ) -> dict[str, Any]:
-    """提议新增或删除一张关系卡、改关系线上的字，只记进变更清单。关系卡连着两张概念卡，说明它们之间的关系，也随时间变化。关系卡有两样不同的东西：分类（卡上的小标签，如人物关系，可空）和值（关系线上的字，如怀疑）。改关系卡的分类用 propose_card 的 set_type。"""
-    args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "value": value, "card_type": card_type, "description": description, "directed": directed, "rationale": rationale}
+    """提议新增或删除一张关系卡、改关系线上的字，只记进变更清单。关系卡连着两张概念卡，说明它们之间的关系，也随时间变化。关系卡有两样不同的东西：分类（卡上的小标签，如人物关系，可空）和值（关系线上的字，如怀疑）。改关系卡的分类用 propose_card 的 set_type；分类带字段时，add 可以用 fields 填最初的值，之后某一刻起变了用 propose_card 的 set_fields。"""
+    args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "value": value, "card_type": card_type, "description": description, "directed": directed, "rationale": rationale, "fields": fields}
     id, a_id, b_id, value, card_type, description = (slot or None for slot in (id, a_id, b_id, value, card_type, description))
     try:
         if action == "add":
             if id is not None or a_id is None or b_id is None or value is None:
                 raise InvalidTarget("新增关系需要 a_id、b_id、value，且不接受 id")
-            result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, (card_type or "").strip(), value, description or "", rationale, bool(directed))
+            result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, (card_type or "").strip(), value, description or "", rationale, bool(directed), fields)
         elif action == "remove":
             if id is None:
                 raise InvalidTarget("删除关系必须提供 id")

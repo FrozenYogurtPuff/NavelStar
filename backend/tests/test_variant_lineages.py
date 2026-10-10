@@ -138,6 +138,8 @@ def _proposal_cases() -> dict[str, Proposal]:
         "story_line.rename": lambda p, t, r, v: propose_story_line(p, t, r, "rename", "l1", f"主线{v}", None, None, "r"),
         "story_line.move": lambda p, t, r, v: propose_story_line(p, t, r, "move", "l1", None, None, "l2", "r"),
         "story_line.remove": lambda p, t, r, v: propose_story_line(p, t, r, "remove", _empty_line(p), None, None, None, "r"),
+        # 改故事线的设置（C2 B 步）：同一条线改作用描述的两版互为替代。
+        "story_line.settings": lambda p, t, r, v: propose_story_line(p, t, r, "set_description", "l1", None, None, None, "r", description=f"作用{v}"),
         "volume.add": lambda p, t, r, v: propose_volume(p, t, r, "add", None, "新卷", "", None, "r"),
         "volume.rename": lambda p, t, r, v: propose_volume(p, t, r, "rename", "v1", f"卷一{v}", None, None, "r"),
         "volume.move": lambda p, t, r, v: propose_volume(p, t, r, "move", "v1", None, None, "v2", "r"),
@@ -159,8 +161,8 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
-    assert contract["expectedCount"] == len(cases) == 46
-    assert len(frontend_kinds) == 46
+    assert contract["expectedCount"] == len(cases) == 47
+    assert len(frontend_kinds) == 47
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases

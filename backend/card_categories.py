@@ -38,12 +38,8 @@ class CategoryConflictError(PackageError):
     """同一类里已经有这个名字的分类。"""
 
 
-class FieldValuesWouldDropError(PackageError):
-    """改字段表要删掉有值的字段 / 选项，但没带 `dropValues: true`（作者没确认）。`impact` 是确认框要的那几个数。"""
-
-    def __init__(self, impact: dict[str, Any]) -> None:
-        super().__init__("removing these fields or options would clear values on cards; confirm with dropValues")
-        self.impact = impact
+# 改字段表要删有值的格子、没带 `dropValues` 的那一种 409：故事线的节点模板（B 步）同一个，搬进了 `field_templates`；这里照旧认这个名字。
+FieldValuesWouldDropError = field_templates.FieldValuesWouldDropError
 
 
 def _kind(kind: str) -> CardKind:
@@ -248,13 +244,9 @@ def create_category(
 
 
 def _require_fresh_field_ids(conn: sqlite3.Connection, category_id: str, field_ids: list[str]) -> None:
-    """新加进这个分类的字段 id 不许在别的分类里用着、也不许在卡上已经有值（删掉的分类留下的）：值按字段 id 存，撞了就会读到别人的值。"""
-    for row in conn.execute("SELECT id, fields FROM card_category WHERE id<>?", (category_id,)):
-        if {str(field["id"]) for field in field_templates.loads(row["fields"])} & set(field_ids):
-            raise field_templates.FieldTemplateError("field id is already used by another category")
-    for field_id in field_ids:
-        if conn.execute("SELECT 1 FROM card_field_value WHERE field_id=? LIMIT 1", (field_id,)).fetchone() is not None:
-            raise field_templates.FieldTemplateError("field id already holds values")
+    """新加进这个分类的字段 id 不许在别的分类、故事线的模板里用着、也不许在卡上 / 节点上已经有值（删掉的分类留下的）：值按字段 id 存，
+    撞了就会读到别人的值。故事线那一头同一条（`field_templates.require_fresh_field_ids`）。"""
+    field_templates.require_fresh_field_ids(conn, field_ids, category_id=category_id)
 
 
 def _card_keys_with_value(conn: sqlite3.Connection, field_id: str, option_id: str | None = None) -> set[tuple[str, str]]:

@@ -59,7 +59,8 @@ def test_add_in_a_lineless_book_then_undo(lineless: Path) -> None:
     assert item["kind"] == "story_line.add"
     assert item["target"] == {"after_id": None}
     line_id = item["payload"]["id"]
-    assert item["payload"] == {"id": line_id, "title": "主线", "color": STORY_LINE_COLORS[0]}
+    # 作用描述、节点模板（C2 B 步）：新记的总带这两格，没给就是空的。
+    assert item["payload"] == {"id": line_id, "title": "主线", "color": STORY_LINE_COLORS[0], "description": "", "fields": []}
     assert item["base"] == {"siblings": []}
 
     client = TestClient(create_app(lineless))
@@ -124,7 +125,7 @@ def test_remove_only_an_empty_line_and_undo_brings_it_back(seeded: Path) -> None
     assert client.post("/story-lines", json={"id": empty["id"], "position": 0, "title": "空线", "color": empty["color"]}).status_code == 200
     item = _propose(seeded, thread="remove", action="remove", id=empty["id"])["item"]
     assert (item["kind"], item["target"], item["payload"]) == ("story_line.remove", {"id": empty["id"]}, {})
-    assert item["base"] == {"exists": True, "title": "空线", "color": empty["color"], "position": 0}
+    assert item["base"] == {"exists": True, "title": "空线", "color": empty["color"], "position": 0, "description": "", "fields": []}
     assert client.delete(f"/story-lines/{empty['id']}").status_code == 200
     application = {"kind": "storyLineRemove", "lineId": empty["id"], "title": "空线", "color": empty["color"], "position": 0}
     assert _adopt(client, item, application).status_code == 200
