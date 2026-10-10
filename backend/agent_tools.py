@@ -2914,6 +2914,11 @@ def propose_plan_node_add(
 
 
 def propose_plan_node_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    # 删之前核目标在不在（单子 fe-deferred-batch 第 2 条；同下面「提之前就核」那一段的规矩）。~~直接记~~：删一个书里没有的节点也
+    # 「已记入清单」，作者那边是一张点不动的卡。指到这一轮刚提议的新节点照旧说要等作者采纳（`_raise_if_pending`）。
+    if not any(node.get("id") == id for node in _items(load_work(package), "nodes")):
+        _raise_if_pending(package, "plan_node", id)
+        raise InvalidTarget(f"找不到计划节点 {id}：id 要填书里计划节点的 id，先用 read_plan_node / list_story_lines 查。")
     return _append_structural(package, thread_id, round_id, "plan.node.remove", {"id": id}, {}, rationale)
 
 
