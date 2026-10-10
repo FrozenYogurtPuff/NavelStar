@@ -141,24 +141,153 @@ describe("FieldTemplateEditor · 改类型、挪、删", () => {
     ]);
   });
 
-  it("字段上下挪、删，选项上下挪、删：每一下当场交；到头的那颗按不动", () => {
+  it("删字段、删选项：每一下当场交", () => {
     const { commits } = mount([SIDE, REALM, TITLE]);
-    expect(screen.getByRole("button", { name: "上移字段「阵营」" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "下移字段「称号」" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "下移字段「阵营」" }));
-    expect(commits.at(-1)!.map((field) => field.id)).toEqual(["f-realm", "f-side", "f-title"]);
-    fireEvent.click(screen.getByRole("button", { name: "上移字段「称号」" }));
-    expect(commits.at(-1)!.map((field) => field.id)).toEqual(["f-realm", "f-title", "f-side"]);
     fireEvent.click(screen.getByRole("button", { name: "删掉字段「境界」" }));
-    expect(commits.at(-1)!.map((field) => field.id)).toEqual(["f-title", "f-side"]);
-
-    const side = group("字段「阵营」");
-    expect(within(side).getByRole("button", { name: "上移选项「正派」" })).toBeDisabled();
-    fireEvent.click(within(side).getByRole("button", { name: "下移选项「正派」" }));
-    expect(commits.at(-1)!.find((field) => field.id === "f-side")!.options.map((option) => option.id)).toEqual(["o-evil", "o-good"]);
-    fireEvent.click(within(side).getByRole("button", { name: "删掉选项「反派」" }));
+    expect(commits.at(-1)!.map((field) => field.id)).toEqual(["f-side", "f-title"]);
+    fireEvent.click(within(group("字段「阵营」")).getByRole("button", { name: "删掉选项「反派」" }));
     expect(commits.at(-1)!.find((field) => field.id === "f-side")!.options).toEqual([{ id: "o-good", label: "正派" }]);
-    expect(commits).toHaveLength(5);
+    expect(commits).toHaveLength(2);
+  });
+});
+
+/* ==========================================================================
+ * 先后：六点手柄（单子 fe-deferred-batch 第 5 条，照分类列表 `card-categories.test.tsx` 那一套；~~↑ ↓ 两颗按钮~~）
+ * ========================================================================== */
+
+/*
+  jsdom 不排版：拖动要的位置在这里按 DOM 顺序摆出来（同 `card-categories.test.tsx` 的 `stubCategoryLayout`）。字段那一层顶在 100、
+  每个字段一块 60 高；一个字段的选项那一层顶在那一块顶上往下 36，每个选项一行 24 高。别的元素一律 0。
+*/
+const FIELDS_TOP = 100;
+const FIELD_H = 60;
+const OPTION_H = 24;
+const GRIP_X = 10;
+function stubEditorLayout() {
+  const box = (top: number, height: number) =>
+    ({ left: 0, top, right: 400, bottom: top + height, width: 400, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+  const fieldTop = (row: Element) => {
+    const rows = [...document.querySelectorAll("[data-field-row]")];
+    return FIELDS_TOP + rows.indexOf(row) * FIELD_H;
+  };
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this.matches("[data-field-template-editor] > ul")) return box(FIELDS_TOP, FIELD_H * 3);
+    if (this.hasAttribute("data-field-row")) return box(fieldTop(this), FIELD_H);
+    const field = this.closest("[data-field-row]");
+    if (field === null) return box(0, 0);
+    const optionsTop = fieldTop(field) + 36;
+    if (this.matches("ul")) return box(optionsTop, OPTION_H * 3);
+    if (this.hasAttribute("data-option-row")) {
+      const rows = [...field.querySelectorAll("[data-option-row]")];
+      return box(optionsTop + rows.indexOf(this) * OPTION_H, OPTION_H);
+    }
+    return box(0, 0);
+  });
+}
+const fieldMid = (index: number) => FIELDS_TOP + index * FIELD_H + FIELD_H / 2;
+const optionMid = (fieldIndex: number, index: number) => FIELDS_TOP + fieldIndex * FIELD_H + 36 + index * OPTION_H + OPTION_H / 2;
+const grip = (word: string) => screen.getByRole("button", { name: `拖动调整${word}的位置` });
+function dragGrip(word: string, fromY: number, toY: number) {
+  fireEvent.pointerDown(grip(word), { button: 0, clientX: GRIP_X, clientY: fromY });
+  fireEvent.pointerMove(window, { clientX: GRIP_X, clientY: toY });
+  fireEvent.pointerUp(window, { clientX: GRIP_X, clientY: toY });
+}
+const ids = (fields: readonly FieldDef[]) => fields.map((field) => field.id);
+const optionIds = (fields: readonly FieldDef[], id: string) => fields.find((field) => field.id === id)!.options.map((option) => option.id);
+
+describe("FieldTemplateEditor · 先后：六点手柄", () => {
+  it("没有 ↑ ↓ 了；每个字段、每个选项左边一个六点手柄（平时不实、指到这一块 / 焦点在这一块才实），× 还在", () => {
+    mount([SIDE, REALM]);
+    expect(screen.queryAllByRole("button", { name: /^(上移|下移)/ })).toEqual([]);
+    expect(document.querySelector("[data-field-template-editor]")?.textContent).not.toMatch(/[↑↓]/);
+    const field = grip("字段「阵营」");
+    expect(field.querySelectorAll("svg circle")).toHaveLength(6);
+    expect(field.className).toMatch(/(^| )opacity-0( |$)/);
+    expect(field.className).toContain("group-hover/field:opacity-100");
+    expect(field.className).toContain("!cursor-grab");
+    const option = grip("选项「正派」");
+    expect(option.querySelectorAll("svg circle")).toHaveLength(6);
+    expect(option.className).toContain("group-hover/option:opacity-100");
+    expect(document.querySelectorAll("[data-field-handle]")).toHaveLength(2);
+    expect(document.querySelectorAll("[data-option-handle]")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "删掉字段「阵营」" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删掉选项「正派」" })).toBeInTheDocument();
+  });
+
+  it("键盘：聚焦字段的手柄按 ↓ / ↑ 和下一个 / 上一个对调，当场交；焦点还在同一个手柄上；到头了不交", () => {
+    const { commits } = mount([SIDE, REALM, TITLE]);
+    grip("字段「阵营」").focus();
+    fireEvent.keyDown(grip("字段「阵营」"), { key: "ArrowDown" });
+    expect(ids(commits.at(-1)!)).toEqual(["f-realm", "f-side", "f-title"]);
+    expect(document.activeElement).toBe(grip("字段「阵营」"));
+    fireEvent.keyDown(grip("字段「称号」"), { key: "ArrowUp" });
+    expect(ids(commits.at(-1)!)).toEqual(["f-realm", "f-title", "f-side"]);
+    expect(document.activeElement).toBe(grip("字段「称号」"));
+    fireEvent.keyDown(grip("字段「境界」"), { key: "ArrowUp" });
+    fireEvent.keyDown(grip("字段「阵营」"), { key: "ArrowDown" });
+    expect(commits).toHaveLength(2);
+  });
+
+  it("键盘：聚焦选项的手柄按 ↓ / ↑，只在这个字段的选项里换；到头了不交", () => {
+    const { commits } = mount([SIDE, REALM]);
+    fireEvent.keyDown(grip("选项「正派」"), { key: "ArrowDown" });
+    expect(optionIds(commits.at(-1)!, "f-side")).toEqual(["o-evil", "o-good"]);
+    expect(ids(commits.at(-1)!)).toEqual(["f-side", "f-realm"]);
+    expect(document.activeElement).toBe(grip("选项「正派」"));
+    fireEvent.keyDown(grip("选项「正派」"), { key: "ArrowUp" });
+    expect(optionIds(commits.at(-1)!, "f-side")).toEqual(["o-good", "o-evil"]);
+    fireEvent.keyDown(grip("选项「正派」"), { key: "ArrowUp" });
+    expect(commits).toHaveLength(2);
+  });
+
+  it("拖字段：按住「称号」的手柄拖到最上面——拖着的时候那一块压淡、一条插入线；松手当场交整份新次序", () => {
+    const { commits } = mount([SIDE, REALM, TITLE]);
+    stubEditorLayout();
+    fireEvent.pointerDown(grip("字段「称号」"), { button: 0, clientX: GRIP_X, clientY: fieldMid(2) });
+    fireEvent.pointerMove(window, { clientX: GRIP_X, clientY: fieldMid(0) - 10 });
+    const line = document.querySelector<HTMLElement>("[data-field-template-editor] > ul > [data-drop-line]");
+    expect(line).not.toBeNull();
+    expect(line?.style.top).toBe(`${-1}px`);
+    expect(document.querySelector("[data-dragging]")?.getAttribute("data-field-row")).toBe("f-title");
+    expect(document.querySelector("[data-dragging]")?.className).toContain("opacity-40");
+    expect(commits).toEqual([]);
+    fireEvent.pointerUp(window, { clientX: GRIP_X, clientY: fieldMid(0) - 10 });
+    expect(commits.map(ids)).toEqual([["f-title", "f-side", "f-realm"]]);
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    expect(document.querySelector("[data-dragging]")).toBeNull();
+  });
+
+  it("拖选项：只在这个字段的选项里落；拖到组外停在组的头 / 尾", () => {
+    const { commits } = mount([SIDE, REALM]);
+    stubEditorLayout();
+    // 「正派」往下拖，指针拖出了选项那一组（到「境界」那一块上）：落在这一组的尾巴上。
+    dragGrip("选项「正派」", optionMid(0, 0), fieldMid(1) + 20);
+    expect(optionIds(commits.at(-1)!, "f-side")).toEqual(["o-evil", "o-good"]);
+    expect(ids(commits.at(-1)!)).toEqual(["f-side", "f-realm"]);
+  });
+
+  it("没过起步那几像素就松手、落回原位、按 Esc：都不交", () => {
+    const { commits } = mount([SIDE, REALM, TITLE]);
+    stubEditorLayout();
+    dragGrip("字段「境界」", fieldMid(1), fieldMid(1) + 2);
+    dragGrip("字段「境界」", fieldMid(1), fieldMid(1) + 12);
+    fireEvent.pointerDown(grip("字段「境界」"), { button: 0, clientX: GRIP_X, clientY: fieldMid(1) });
+    fireEvent.pointerMove(window, { clientX: GRIP_X, clientY: fieldMid(0) - 10 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { clientX: GRIP_X, clientY: fieldMid(0) - 10 });
+    expect(commits).toEqual([]);
+  });
+
+  it("只读（画着影子的时候）：拖不起来、↑ / ↓ 不挪", () => {
+    const { commits } = mount([SIDE, REALM], { readOnly: true });
+    stubEditorLayout();
+    expect(grip("字段「阵营」")).toHaveAttribute("aria-disabled", "true");
+    expect(grip("字段「阵营」").className).toContain("!cursor-default");
+    dragGrip("字段「境界」", fieldMid(1), fieldMid(0) - 10);
+    fireEvent.keyDown(grip("字段「阵营」"), { key: "ArrowDown" });
+    fireEvent.keyDown(grip("选项「正派」"), { key: "ArrowDown" });
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    expect(commits).toEqual([]);
   });
 });
 

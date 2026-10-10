@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { CardCategoryFieldsImpact } from "../api/writes";
-import { startAutoScroll } from "../dragAutoScroll";
 import { setAppearance, useWorldNowOnly } from "../appearance";
 import { fieldsLeftBehind, fieldsOfCategory, normalizeTemplate, templateProblem, valueDisplay } from "../fieldTemplates";
 import { ulid } from "../ids";
@@ -14,6 +13,7 @@ import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./card
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { FieldTemplateEditor } from "./FieldTemplateEditor";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { DropLine, gripClass, GripDots, reorderedIds, useRowDrag, type RowDrag } from "./rowDrag";
 
 /**
  * 世界观左栏「设定」那一侧（作者 10-06，order-fe-card-categories）：顶上分两段「分类 / 卡片」，取代原来的「概念 / 关系 / 此刻」三格。
@@ -380,211 +380,36 @@ export function CategoryList({ currentWork, query }: { currentWork: Work; query:
   );
 }
 
-/** 拖动起步前要挪过几个像素（同大纲 `DRAG_THRESHOLD`）：少于这个算点一下手柄——不打开、不挪。 */
-export const CATEGORY_DRAG_THRESHOLD = 4;
-
 /**
- * 把 `id` 挪到这一组画出来的那几行（`shown`，不含它自己）第 `gap` 道缝上，交回**这一组整份**新先后（`PUT` 要整份）。
- *
- * `gap` 是 0…`shown.length`：0 = 第一行上面，`shown.length` = 最后一行下面（「未分类」那一行之上）。搜索框滤掉了几个分类时，插在看得见的
- * 那两行之间：落在 `shown[gap]` 前面，最末那道缝落在最后一行后面。
+ * 把 `id` 挪到这一组画出来的那几行第 `gap` 道缝上，交回这一组整份新先后（`PUT` 要整份）。算法是共用的 `reorderedIds`（`rowDrag.tsx`）；
+ * 搜索框滤掉了几个分类时，插在看得见的那两行之间。
  */
-export function reorderedCategoryIds(all: readonly string[], shown: readonly string[], id: string, gap: number): string[] {
-  const others = shown.filter((one) => one !== id);
-  if (!all.includes(id) || others.length === 0) return [...all];
-  const rest = all.filter((one) => one !== id);
-  const at = gap < others.length ? rest.indexOf(others[Math.max(0, gap)]) : rest.indexOf(others[others.length - 1]) + 1;
-  return [...rest.slice(0, at), id, ...rest.slice(at)];
-}
+export const reorderedCategoryIds = reorderedIds;
 
-/** 一次拖动的现场：放在 ref 里，指针每动一下不必重渲（同大纲 `DragLive`）。 */
-type CategoryDragLive = {
-  id: string;
-  kind: CardKind;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  started: boolean;
-  stopScroll: (() => void) | null;
-};
-
-/** 画出来的那一份：哪一个在拖（那一行压淡），插入线落在它那一组的第几道缝、离那一组顶上多远。 */
-type CategoryDragView = { id: string; kind: CardKind; gap: number; lineTop: number | null };
-
-type CategoryDrag = {
-  view: CategoryDragView | null;
-  start: (kind: CardKind, id: string, event: ReactPointerEvent<HTMLElement>) => void;
-  /** 两组的 `section`，量插入线、找滚动区用。 */
-  sections: { current: Partial<Record<CardKind, HTMLElement | null>> };
-};
-
-/** 往上找第一个竖着能滚的祖先（左栏那一格）：贴边自动滚滚的就是它。 */
-function scrollParentOf(element: HTMLElement): HTMLElement | null {
-  for (let at = element.parentElement; at !== null; at = at.parentElement) {
-    const overflow = getComputedStyle(at).overflowY;
-    if (overflow === "auto" || overflow === "scroll") return at;
-  }
-  return null;
-}
+type CategoryDrag = RowDrag<CardKind>;
 
 /**
- * 按住手柄拖（作者 10-07，手感照大纲 `OutlineWorkbench` 的 `startDrag`）：
+ * 按住手柄拖（作者 10-07，手感照大纲 `OutlineWorkbench` 的 `startDrag`）。拖法本身（起步阈值、压淡、插入线、贴边自动滚、Esc 取消、拖完吞
+ * click）在共用的 `useRowDrag`（`rowDrag.tsx`，字段编辑器也用它，单子 fe-deferred-batch 第 5 条）；这里只说分类这一份的规矩：
  *
- * - 过了起步那几像素（`CATEGORY_DRAG_THRESHOLD`）才算拖；没过就松手是「点了一下手柄」——什么都不发、不打开那个分类；
- * - 拖着的那一行压淡，一条插入线说清会插在哪两行之间（行的中线为界）；靠近左栏上下边自动滚（共用的 `dragAutoScroll.ts`），滚了重算落点；
- * - **只在同一组里挪**：落点只在被拖那一组的那几行之间算，指针拖到组外（另一组、「未分类」底下），插入线停在这一组的头 / 尾，松手落在
- *   组内的头 / 尾；「未分类」「＋ 新建分类」不是落点；
- * - 松手发一次 `PUT /card-categories/order`（这一组整份，`session.orderCardCategories`）；落回原位不发；Esc、指针被系统收走是取消，什么都不发；
- * - **拖完松手不顺手打开那个分类**：手柄是那一行主按钮的兄弟，不在它里面；起过步的那一次松手之后紧跟着的那一下 click（Chrome 在按下、松开
- *   不在同一个元素上时派给两者共同的祖先）在捕获阶段吞掉，免得落到别的什么上。
- *
- * 用 pointer 事件 + 窗口上的监听，不用 HTML 拖放（同大纲：那一套在 Chrome 里拖完松手不派 click、拖影也画不了插入线）。
+ * - 两组（概念 / 关系）**只在同一组里挪**；「未分类」「＋ 新建分类」不是落点（它们不是 `data-category-item`）；
+ * - 松手发一次 `PUT /card-categories/order`（这一组整份，`session.orderCardCategories`）；落回原位不发；
+ * - **拖完松手不顺手打开那个分类**：手柄是那一行主按钮的兄弟，不在它里面；松手跟着的那一下 click 由 `useRowDrag` 吞掉。
  */
 function useCategoryDrag(currentWork: Work): CategoryDrag {
   const session = useSession();
-  const [view, setView] = useState<CategoryDragView | null>(null);
-  const live = useRef<CategoryDragLive | null>(null);
-  const sections = useRef<Partial<Record<CardKind, HTMLElement | null>>>({});
   const workRef = useRef(currentWork);
   workRef.current = currentWork;
-
-  const measure = (): CategoryDragView | null => {
-    const now = live.current;
-    const section = now === null ? null : sections.current[now.kind] ?? null;
-    if (now === null || section === null || !now.started) return null;
-    const rows = [...section.querySelectorAll<HTMLElement>("[data-category-item]")].filter(
-      (row) => row.dataset.categoryItem !== now.id,
-    );
-    const rects = rows.map((row) => row.getBoundingClientRect());
-    let gap = rects.findIndex((rect) => now.y < rect.top + rect.height / 2);
-    if (gap === -1) gap = rects.length;
-    const top = section.getBoundingClientRect().top;
-    const edge = rects.length === 0 ? null : gap < rects.length ? rects[gap].top : rects[rects.length - 1].bottom;
-    return { id: now.id, kind: now.kind, gap, lineTop: edge === null ? null : edge - top };
-  };
-
-  const shownIds = (kind: CardKind): string[] =>
-    [...(sections.current[kind]?.querySelectorAll<HTMLElement>("[data-category-item]") ?? [])].map(
-      (row) => row.dataset.categoryItem ?? "",
-    );
-
-  const refresh = () => {
-    const next = measure();
-    setView((current) =>
-      current !== null && next !== null && current.gap === next.gap && current.lineTop === next.lineTop ? current : next,
-    );
-  };
-
-  const finish = (drop: boolean) => {
-    const now = live.current;
-    const last = drop ? measure() : null;
-    now?.stopScroll?.();
-    live.current = null;
-    setView(null);
-    document.body.style.removeProperty("user-select");
-    document.body.style.removeProperty("cursor");
-    const on = listeners.current;
-    window.removeEventListener("pointermove", on.move);
-    window.removeEventListener("pointerup", on.up);
-    window.removeEventListener("pointercancel", on.cancel);
-    window.removeEventListener("keydown", on.key, true);
-    if (now === null || !now.started || !drop) return;
-    /*
-      起过步、松手落下的这一次：紧跟着松手的那一下 click 不许落到任何东西上（见上面那一段）。这一拍里没有 click 就在下一拍拆掉，不吞后来
-      真点的。**只在松手那一路装**：Esc / 指针被收走 / 拖到一半整块卸掉都不跟 click，装了反倒会吞掉同一拍里别处的一下真点。
-    */
-    const swallow = (event: MouseEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    window.addEventListener("click", swallow, { capture: true, once: true });
-    window.setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
-    if (last === null || session.liveLocked) return;
-    const all = categoriesOf(workRef.current, now.kind).map((one) => one.id);
-    const next = reorderedCategoryIds(all, shownIds(now.kind), now.id, last.gap);
-    if (next.every((id, at) => id === all[at])) return;
-    session.orderCardCategories(now.kind, next);
-  };
-
-  const fns = useRef({ refresh, finish });
-  fns.current = { refresh, finish };
-  /** 挂在窗口上的那几个监听：引用一直是同一份（拆得掉），里面转到这一拍的 `fns`。 */
-  const listeners = useRef({
-    move: (event: PointerEvent) => {
-      const now = live.current;
-      if (now === null) return;
-      now.x = event.clientX;
-      now.y = event.clientY;
-      if (!now.started) {
-        if (Math.hypot(now.x - now.startX, now.y - now.startY) < CATEGORY_DRAG_THRESHOLD) return;
-        now.started = true;
-        document.body.style.userSelect = "none";
-        document.body.style.cursor = "grabbing";
-        const section = sections.current[now.kind];
-        const container = section === null || section === undefined ? null : scrollParentOf(section);
-        if (container !== null) {
-          now.stopScroll = startAutoScroll({
-            container,
-            viewport: () => {
-              const box = container.getBoundingClientRect();
-              return { top: box.top, bottom: box.bottom };
-            },
-            pointer: () => (live.current === null ? null : { x: live.current.x, y: live.current.y }),
-            onEdgeFrame: () => fns.current.refresh(),
-          });
-        }
-      }
-      fns.current.refresh();
-    },
-    up: () => fns.current.finish(true),
-    cancel: () => fns.current.finish(false),
-    key: (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      fns.current.finish(false);
+  return useRowDrag<CardKind>({
+    rowAttr: () => "data-category-item",
+    locked: () => session.liveLocked,
+    onDrop: (kind, id, shown, gap) => {
+      const all = categoriesOf(workRef.current, kind).map((one) => one.id);
+      const next = reorderedIds(all, shown, id, gap);
+      if (next.every((one, at) => one === all[at])) return;
+      session.orderCardCategories(kind, next);
     },
   });
-
-  const start = (kind: CardKind, id: string, event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || live.current !== null) return;
-    // 不让按下去这一下选中字（焦点照旧给手柄：键盘接着能用 ↑ / ↓）。
-    event.preventDefault();
-    if (session.liveLocked) return;
-    live.current = {
-      id,
-      kind,
-      startX: event.clientX,
-      startY: event.clientY,
-      x: event.clientX,
-      y: event.clientY,
-      started: false,
-      stopScroll: null,
-    };
-    const on = listeners.current;
-    window.addEventListener("pointermove", on.move);
-    window.addEventListener("pointerup", on.up);
-    window.addEventListener("pointercancel", on.cancel);
-    window.addEventListener("keydown", on.key, true);
-  };
-  useEffect(
-    () => () => {
-      if (live.current !== null) fns.current.finish(false);
-    },
-    [],
-  );
-
-  return { view, start, sections };
-}
-
-/** 六点手柄：2 列 × 3 行小圆点，跟着字的颜色（`currentColor`）。 */
-function GripDots() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 8 12" width="8" height="12" fill="currentColor" className="block">
-      {[1.5, 6.5].flatMap((x) => [1.5, 6, 10.5].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.25" />))}
-    </svg>
-  );
 }
 
 /** 中间那一块该画哪个分类：点过的那个还在就是它，否则概念那一组第一个，再否则关系那一组第一个。 */
@@ -660,7 +485,7 @@ function CategoryGroup({
     const handle = drag.sections.current[kind]?.querySelector<HTMLElement>(`[data-category-handle="${id}"]`);
     if (handle !== null && handle !== undefined && document.activeElement !== handle) handle.focus();
   });
-  const dragging = drag.view !== null && drag.view.kind === kind ? drag.view : null;
+  const dragging = drag.view !== null && drag.view.group === kind ? drag.view : null;
 
   return (
     <section
@@ -723,25 +548,15 @@ function CategoryGroup({
                 refocus.current = category.id;
                 session.moveCardCategory(category.id, event.key === "ArrowUp" ? -1 : 1);
               }}
-              className={`absolute left-1.5 top-1/2 grid h-7 w-4 -translate-y-1/2 touch-none place-items-center rounded text-[#a79b90] opacity-0 transition hover:text-[#5a5149] focus-visible:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 ${locked ? "!cursor-default" : "!cursor-grab active:!cursor-grabbing"}`}
+              className={`absolute left-1.5 top-1/2 -translate-y-1/2 ${gripClass(locked)}`}
             >
               <GripDots />
             </button>
           </div>
         );
       })}
-      {dragging !== null && dragging.lineTop !== null && (
-        // 插入线：落在这一组的哪两行之间（拖出组外就停在组的头 / 尾，「未分类」那一行之上）。
-        <div
-          aria-hidden="true"
-          data-drop-line=""
-          className="pointer-events-none absolute left-2 right-2 z-20"
-          style={{ top: dragging.lineTop - 1 }}
-        >
-          <div className="h-[2px] rounded-full bg-[#b87819]" />
-          <span className="absolute -left-[5px] -top-[4px] h-[10px] w-[10px] rounded-full border-2 border-[#b87819] bg-[#fffdf9]" />
-        </div>
-      )}
+      {/* 插入线：落在这一组的哪两行之间（拖出组外就停在组的头 / 尾，「未分类」那一行之上）。 */}
+      {dragging !== null && dragging.lineTop !== null && <DropLine top={dragging.lineTop} />}
       {all.length === 0 && <p className="px-3 py-1.5 text-[12px] text-[#c2b6a9]">还没有分类。</p>}
       {/* 「未分类」不是一个分类（清单里没有它、改不了名、没有模板），只是一个数：分类那一格空着的卡几张。 */}
       <div

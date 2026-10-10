@@ -73,6 +73,21 @@ function setCategory(name: string) {
   fireEvent.keyDown(field, { key: "Enter" });
 }
 
+/*
+  jsdom 不排版：拖字段要的位置按 DOM 顺序摆出来（同 `field-template-editor.test.tsx` 的 `stubEditorLayout`）：字段那一层顶在 100、
+  每个字段一块 60 高，别的元素一律 0。
+*/
+function stubFieldRows() {
+  const box = (top: number, height: number) =>
+    ({ left: 0, top, right: 400, bottom: top + height, width: 400, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this.matches("[data-field-template-editor] > ul")) return box(100, 180);
+    if (!this.hasAttribute("data-field-row")) return box(0, 0);
+    return box(100 + [...document.querySelectorAll("[data-field-row]")].indexOf(this) * 60, 60);
+  });
+}
+const fieldMid = (index: number) => 100 + index * 60 + 30;
+
 /** 发给这个分类、带着字段表的那几笔 PATCH。 */
 const fieldWrites = (server: ReturnType<typeof stubCardServer>, id: string) =>
   server.log.filter(
@@ -320,6 +335,24 @@ describe("分类的字段 · 删有值的格子先确认", () => {
     expect(writes).toHaveLength(1);
     expect(writes[0].body.dropValues).toBeUndefined();
     expect(server.category("concept", "人物")?.fields.map((field) => field.id)).toEqual(["fld-side", "fld-realm"]);
+  });
+
+  it("拖「称号」的六点手柄到最上面：存下去的字段表就是新次序（一笔，书里跟着变；单子 fe-deferred-batch 第 5 条）", async () => {
+    const { server } = open(fieldedBook());
+    openCategory("人物");
+    stubFieldRows();
+    const grip = within(worldMain()).getByRole("button", { name: "拖动调整字段「称号」的位置" });
+    fireEvent.pointerDown(grip, { button: 0, clientX: 10, clientY: fieldMid(2) });
+    fireEvent.pointerMove(window, { clientX: 10, clientY: fieldMid(0) - 10 });
+    fireEvent.pointerUp(window, { clientX: 10, clientY: fieldMid(0) - 10 });
+    await settle();
+    expect(fieldWrites(server, "cat-person").map((one) => one.body.fields.map((field) => field.id))).toEqual([
+      ["fld-title", "fld-side", "fld-realm"],
+    ]);
+    expect(server.category("concept", "人物")?.fields.map((field) => field.id)).toEqual(["fld-title", "fld-side", "fld-realm"]);
+    expect(within(worldMain()).getAllByRole("group").map((one) => one.getAttribute("aria-label"))).toEqual([
+      "字段「称号」", "字段「阵营」", "字段「境界」",
+    ]);
   });
 
   it("预检没问到（网络）：说一句、草稿留着、一笔不发；「再试一次」问到了照常弹框", async () => {

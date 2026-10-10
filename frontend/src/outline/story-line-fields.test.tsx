@@ -113,6 +113,27 @@ const row = (id: string) => document.querySelector<HTMLElement>(`[data-outline-r
 const rowTags = (id: string) =>
   [...row(id).querySelectorAll<HTMLElement>("[data-node-field-tag]")].map((tag) => [tag.dataset.nodeFieldTag, tag.textContent]);
 
+/*
+  jsdom 不排版：拖手柄要的位置按 DOM 顺序摆出来（同 `field-template-editor.test.tsx` 的 `stubEditorLayout`）。字段那一层顶在 100、每个
+  字段一块 60 高；一个字段的选项那一层顶在那一块顶上往下 36，每个选项一行 24 高。别的元素一律 0。
+*/
+function stubFieldLayout() {
+  const box = (top: number, height: number) =>
+    ({ left: 0, top, right: 400, bottom: top + height, width: 400, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+  const fieldTop = (field: Element) => 100 + [...document.querySelectorAll("[data-field-row]")].indexOf(field) * 60;
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this.matches("[data-field-template-editor] > ul")) return box(100, 240);
+    if (this.hasAttribute("data-field-row")) return box(fieldTop(this), 60);
+    const field = this.closest("[data-field-row]");
+    if (field === null) return box(0, 0);
+    if (this.matches("ul")) return box(fieldTop(field) + 36, 72);
+    if (!this.hasAttribute("data-option-row")) return box(0, 0);
+    return box(fieldTop(field) + 36 + [...field.querySelectorAll("[data-option-row]")].indexOf(this) * 24, 24);
+  });
+}
+const fieldMid = (index: number) => 100 + index * 60 + 30;
+const optionMid = (fieldIndex: number, index: number) => 100 + fieldIndex * 60 + 36 + index * 24 + 12;
+
 /** 发给这条线、带着模板的那几笔 PATCH。 */
 const templateWrites = (server: ReturnType<typeof stubPlanServer>, lineId = "l1") =>
   server.log.filter(
@@ -264,6 +285,31 @@ describe("故事线设置 · 作用描述、节点模板", () => {
     expect(templateWrites(server).map((write) => [write.body.fields.map((field) => field.id), write.body.dropValues])).toEqual([
       [["fld-dir", "fld-role", "fld-tags"], undefined],
     ]);
+    expect(server.node("n1")?.fieldValues).toEqual({ "fld-dir": "opt-down", "fld-role": "opt-setup" });
+  });
+
+  it("拖六点手柄调先后：「期待卡」拖到最上面、「方向」的「→ 平」拖到第一个——存下去的模板就是新次序，值不动（单子 fe-deferred-batch 第 5 条）", async () => {
+    const { server } = open();
+    openSettings();
+    stubFieldLayout();
+    const drag = (name: string, fromY: number, toY: number) => {
+      const grip = within(settingsDialog()).getByRole("button", { name: `拖动调整${name}的位置` });
+      fireEvent.pointerDown(grip, { button: 0, clientX: 10, clientY: fromY });
+      fireEvent.pointerMove(window, { clientX: 10, clientY: toY });
+      fireEvent.pointerUp(window, { clientX: 10, clientY: toY });
+    };
+    drag("字段「期待卡」", fieldMid(3), fieldMid(0) - 10);
+    await settle();
+    // 「方向」现在是第 2 块；「→ 平」是它的第 3 个选项，拖到第一个上半截。
+    drag("选项「→ 平」", optionMid(1, 2), optionMid(1, 0) - 6);
+    await settle();
+    expect(templateWrites(server).map((write) => write.body.fields.map((field) => field.id))).toEqual([
+      ["fld-card", "fld-dir", "fld-role", "fld-tags"],
+      ["fld-card", "fld-dir", "fld-role", "fld-tags"],
+    ]);
+    const saved = server.line("l1")?.fields ?? [];
+    expect(saved.map((field) => field.id)).toEqual(["fld-card", "fld-dir", "fld-role", "fld-tags"]);
+    expect(saved.find((field) => field.id === "fld-dir")?.options.map((option) => option.id)).toEqual(["opt-flat", "opt-up", "opt-down"]);
     expect(server.node("n1")?.fieldValues).toEqual({ "fld-dir": "opt-down", "fld-role": "opt-setup" });
   });
 

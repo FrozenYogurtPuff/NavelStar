@@ -14,8 +14,8 @@ import { FieldTemplateEditor } from "../variants/FieldTemplateEditor";
  * 故事线设置（C2 B 步，作者 10-10：「可以给每条线设置一个添加自定义模板的功能（类似设定卡分类那样），在自定义模板中提供作用、方向等
  * 字段」；「故事计划线添加线作用的描述用来参考」）。大纲每条线抬头上那颗「设置」、节点详情里「这条线还没有节点模板」旁边那颗打开它。
  *
- * - **是一个盖满整页的框**（`LAYER.modal`，同设置、改名那一族），不是侧面板：节点模板那一块（`FieldTemplateEditor`）一行摆名字、类型、三颗
- *   按钮，右边详情栏那 348 宽摆不下；删有值的格子那一问（`ConfirmDeleteDialog`，`LAYER.confirm`）叠在它上面。外壳和键盘照
+ * - **是一个盖满整页的框**（`LAYER.modal`，同设置、改名那一族），不是侧面板：节点模板那一块（`FieldTemplateEditor`）一行摆手柄、名字、
+ *   类型、删除（~~三颗按钮~~：↑ ↓ 换成了六点手柄，单子 fe-deferred-batch 第 5 条），右边详情栏那 348 宽摆不下；删有值的格子那一问（`ConfirmDeleteDialog`，`LAYER.confirm`）叠在它上面。外壳和键盘照
  *   `NameDialog`：portal 到 `<body>`、点遮罩 / Esc 关、Tab 圈在框里、关掉焦点还给开框的那颗按钮。**挂在大纲那一块的 React 树外面**
  *   （`OutlineWorkbench` 最底下）：框里按 ⌘Z 是输入框自己的撤回，不冒到大纲的 `onPaneKey` 去撤节点。
  * - **线名**只读（改名不在这一单）。
