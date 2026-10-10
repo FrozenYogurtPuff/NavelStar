@@ -46,7 +46,6 @@ from .manuscript_structure import (
     plan_chapter_split,
     utf16_len,
 )
-from .plan import PlanConstraintError, validate_plan_node_landing
 from .projection import (
     INITIAL_VALUE_KEY,
     _time_nodes,
