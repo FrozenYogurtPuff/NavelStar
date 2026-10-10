@@ -1814,7 +1814,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const lineHeader = (line: StoryLine, grouped: boolean) => {
     const folded = grouped && collapsedLines.has(line.id) && !searching;
     return (
-      <header className={`group/line flex items-center gap-2 ${grouped ? "mb-1.5 border-b border-[#e7dfd5] pb-2" : "mb-3 pb-1"}`}>
+      /*
+        右边那一小块（添节点、设置、删除，平时透明）放不下时折到下一行（大纲窄过 520，同节点行上那几枚小签）：多了「设置」那一颗（C2 B 步）
+        之后，360 宽里线名会被挤成截断。折行只在真放不下时发生，宽的时候还是一行。
+      */
+      <header className={`group/line flex items-center gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0 ${grouped ? "mb-1.5 border-b border-[#e7dfd5] pb-2" : "mb-3 pb-1"}`}>
         {grouped ? (
           <button
             type="button"
