@@ -3439,12 +3439,16 @@ describe("改故事线的设置（story_line.settings，C2 B 步）· 采纳记�
     });
     // 作者后来自己给 n1 的阶段选了「埋」：那一格是作者的值，不碰；备注那一格照旧写回去。
     const refilled = [plan("n1", null, 0, { fieldValues: { "f-stage": "o-bury" } }), ...AFTER_NODES.slice(1)];
-    expect(assessUndo(adoptedOne(), book(NEW, refilled))).toMatchObject({
+    // `toEqual` 不是 `toMatchObject`：多写回一格（把作者选的「埋」盖成「兑现」）也得红。
+    expect(assessUndo(adoptedOne(), book(NEW, refilled))).toEqual({
       outcome: "revertible",
-      apply: { restore: { n1: { "f-note": "x" } } },
+      apply: { to: "storyLineSettingsRestore", id: "l1", fields: OLD, restore: { n1: { "f-note": "x" } } },
     });
     // n1 删了：没有可写回的。
-    expect(assessUndo(adoptedOne(), book(NEW, AFTER_NODES.slice(1)))).toMatchObject({ outcome: "revertible", apply: { restore: {} } });
+    expect(assessUndo(adoptedOne(), book(NEW, AFTER_NODES.slice(1)))).toEqual({
+      outcome: "revertible",
+      apply: { to: "storyLineSettingsRestore", id: "l1", fields: OLD, restore: {} },
+    });
   });
 
   it("撤回模板撤不回：模板采纳之后又改过；撤回会去掉的那一格（after 新加的字段）现在有值——不悄悄丢值，说清哪几格", () => {
