@@ -62,9 +62,9 @@ def test_every_action_offers_exactly_its_legal_values() -> None:
 
 
 def test_an_invalid_action_still_reaches_the_tool_instead_of_a_validation_retry() -> None:
-    """The enum is advertised, not enforced by pydantic: two schema-validation failures in a
-    row end the whole answer (pydantic-ai: "exceeded max retries count of 1") and never reach
-    the tool, which is what lists every legal action and records the call."""
+    """The enum is advertised, not enforced by pydantic: a schema-validation failure spends a
+    reply on a bare retry prompt, one more than `agent.TOOL_RETRIES` in a row ends the whole answer,
+    and none of them reach the tool, which is what lists every legal action and records the call."""
     tool = _tools()["propose_chapter"]
     validated = tool.function_schema.validator.validate_python({
         "action": "edit_outline", "id": None, "volume_id": None, "after_id": None,

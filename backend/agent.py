@@ -155,12 +155,24 @@ def _no_chapters(ctx: RunContext[AgentDeps], shape: str, *chapter_ids: str | Non
 Rationale = Annotated[str, Field(description="给作者看的一句话：为什么这样提。作者看这一句决定采不采纳。")]
 
 
+# 工具参数校验失败（缺必填、类型不对）时，pydantic-ai 回模型一条 retry-prompt 让它重来；一个工具连着失败超过这个数，整轮就断：
+# 抛「Tool … exceeded max retries count of N」，事件流 `on_error` 记一行 `agent run failed`（`log_run_failure`）、浏览器收到
+# RUN_ERROR，断掉之前跑出来的消息和已经记进清单的提议照样存下（dispatch 里 `scoped_body` 那段）。
+# 计数是**按步**的（pydantic-ai 2.34 `ToolManager.for_run_step`）：模型一次回复里同一个工具失败几次都只算一次，这一步只有成功就清零；
+# 每一步开头的计数到了 N 时这一步再失败才断——所以 N=3 是连着三次回复都错还能改，第四次还错才断。并行发几个同名工具不会一下用光。
+# ~~pydantic-ai 默认 1~~：第二次回复还错就断。10-09 那两轮，模型并行发了五六个 propose_story_line、几个同时缺参数（C1 1.1），第二次
+# 回复又有几个没改对，整轮断掉，看着像并发（C3 派单第 3 条，CONTROL 定「双保险」放到 3）。读工具、写错名字的工具一起放：断的时候
+# 一样是整轮回答没了，读不带副作用，按步计数下模型卡在错参数上最多多花两次请求。
+TOOL_RETRIES = 3
+
+
 def _choices(description: str, choices: list[str]) -> Any:
     """A parameter whose legal values show in the schema but are checked by the tool itself.
 
-    Not `Literal`: a pydantic validation failure goes through pydantic-ai's tool retry, and a
-    second one in a row ends the whole answer ("exceeded max retries count of 1") without
-    ever reaching the tool that lists every legal value and records the call.
+    Not `Literal`: a pydantic validation failure goes through pydantic-ai's tool retry, which
+    spends a reply on a bare "Input should be ..." and, at one more than `TOOL_RETRIES` such
+    replies in a row, ends the whole answer — without ever reaching the tool that lists every
+    legal value and records the call.
     """
     return Field(description=description, json_schema_extra={"enum": cast(Any, choices)})
 
@@ -201,7 +213,8 @@ def _get_agent() -> Any:
     if _agent is None:
         from pydantic_ai import Agent, RunContext
         globals()["RunContext"] = RunContext
-        _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(SYSTEM_OVERVIEW, (
+        # 只设工具那一类（`TOOL_RETRIES`）；输出校验那一类照旧（这里输出是纯文字，没有校验器）。
+        _agent = Agent(defer_model_check=True, deps_type=AgentDeps, retries={"tools": TOOL_RETRIES}, system_prompt=(SYSTEM_OVERVIEW, (
             "你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
