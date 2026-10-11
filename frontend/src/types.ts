@@ -4,6 +4,7 @@
  * 不会绕成一个真的循环依赖。
  */
 import type { DirectionPick } from "./agent/directions";
+import type { QuoteTarget } from "./agent/quote";
 import type { LiveTarget } from "./liveTarget";
 
 export type Surface = "write" | "plan" | "world";
@@ -289,6 +290,11 @@ export type PendingAskTarget = {
    * 静默地退回普通的一轮——AI 照旧自己挑方向，而屏幕上看不出差别。
    */
   direction: DirectionPick | null;
+  /**
+   * 这一句引用的是上文哪一块（作者 10-11，`agent/quote.ts`）：卡那一路（`onRefine`）是那张提议卡，方向那一路是那一块方向。`null` = 不引用
+   * （开新一条对话时带过去的那句话）。必填，理由同上：漏传一次，气泡上就少了那一条引用块，而发出去的那一轮看着一切正常。
+   */
+  quote: QuoteTarget | null;
 };
 
 /**

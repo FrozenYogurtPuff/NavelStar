@@ -38,6 +38,7 @@ import { continuationFor } from "./continuation";
 import type { ChatFailure } from "./errors";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
 import { focusChapterId, type AgentFocus } from "./focus";
+import { directionMarks, quoteHome, sentQuote, type QuoteTarget, type RoundQuote } from "./quote";
 import {
   buildRounds,
   mergeRounds,
@@ -109,6 +110,8 @@ export type PendingAsk = {
    * 条就该把它们并成一个口袋，理由写在 `transport.ts` 的 `RunParams` 上。
    */
   direction: DirectionPick | null;
+  /** 这一句引用的是上文哪一块（作者 10-11，`quote.ts`）。`null` = 不引用。同上走 `send` 的第二个参数。 */
+  quote: QuoteTarget | null;
 };
 
 export type CollabThreadProps = {
@@ -711,6 +714,8 @@ function PinnedThread({
   const sentFocus = useRef<(AgentFocus | null)[]>([]);
   /** 第 n 次发送点名带上的技能，同上按位置配回——「过程」第一步「带上技能「…」」。库里读回来的轮次用服务端记下的。 */
   const sentForcedSkills = useRef<(readonly ForcedSkill[])[]>([]);
+  /** 第 n 次发送引用的上文那一块（`quote.ts`），同上按位置配回——气泡顶上那一条引用块。库里读回来的轮次用服务端存下的。 */
+  const sentQuotes = useRef<(RoundQuote | null)[]>([]);
   /** 接续那个框正悬着。发送键按不下去——回车按两下不许开出两个框。 */
   const [deciding, setDeciding] = useState(false);
   /** 同一件事的同步那一份：两下落在同一拍里时 state 还没来得及变，靠它挡住第二下（同 `waitingRef`）。 */
@@ -738,7 +743,7 @@ function PinnedThread({
   const send = useCallback(
     (
       text: string,
-      forwarded: { derivedFromItemId?: string | null; direction?: DirectionPick | null } = {},
+      forwarded: { derivedFromItemId?: string | null; direction?: DirectionPick | null; quote?: QuoteTarget | null } = {},
     ): boolean | Promise<boolean> => {
       if (waitingRef.current) return false;
       const deliver = () => {
@@ -749,10 +754,12 @@ function PinnedThread({
           「继续修改」那一格不会漏到下一轮普通对话上去。
         */
         const forced = forcedRef.current;
+        const quote = forwarded.quote ?? null;
         params.current.once = {
           derivedFromItemId: forwarded.derivedFromItemId ?? null,
           direction: forwarded.direction ?? null,
           forcedSkillIds: forced.map((skill) => skill.id),
+          quote,
         };
         forcedInFlight.current = forced.map((skill) => skill.id);
         /*
@@ -769,6 +776,8 @@ function PinnedThread({
         // 一轮就算之后失败了，它的时刻和章也已经记在那个位置上了（失败那一轮照样算「上一轮」）。
         sentFocus.current = [...sentFocus.current, params.current.focus];
         sentForcedSkills.current = [...sentForcedSkills.current, forced];
+        // 气泡顶上那一条引用块（作者 10-11）：同一拍按发送顺序压一笔，选方向的那一路配上选的是哪一个。
+        sentQuotes.current = [...sentQuotes.current, sentQuote(quote, forwarded.direction ?? null)];
         setContextRevision((value) => value + 1);
         setFailure(null);
         runtime.thread.append(text);
@@ -883,6 +892,7 @@ function PinnedThread({
       const result = send(ask.text, {
         derivedFromItemId: ask.derivedFromItemId,
         direction: ask.direction,
+        quote: ask.quote,
       });
       onPendingAskSent?.();
       // 没发出去（写入没存上，或者正卡在上一次的等待里）：这句话落回输入框，不许丢。上层那一份已经
@@ -900,7 +910,15 @@ function PinnedThread({
   }, [pendingAsk, threadId, send, onPendingAskSent, reportAsk]);
 
   const liveRounds = useMemo(
-    () => buildRounds(messages, sentContexts.current, sentAt.current, sentFocus.current, sentForcedSkills.current),
+    () =>
+      buildRounds(
+        messages,
+        sentContexts.current,
+        sentAt.current,
+        sentFocus.current,
+        sentForcedSkills.current,
+        sentQuotes.current,
+      ),
     // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来。
     [messages, contextRevision],
   );
@@ -912,6 +930,13 @@ function PinnedThread({
   const [deletedRounds, setDeletedRounds] = useState<ReadonlySet<string>>(() => new Set());
   const allRounds = mergeRounds(storedRounds, liveRounds);
   const rounds = deletedRounds.size === 0 ? allRounds : allRounds.filter((round) => !deletedRounds.has(round.id));
+  /** 每一块方向最近那一次选的是哪一个（库里读回来的和本次发的一起按先后算，`quote.ts`）：刷新之后方向块上的记号照它标（作者 10-11）。 */
+  const marks = directionMarks(rounds);
+  /**
+   * 气泡顶上那条引用块点中了哪一轮里的哪一处（作者 10-11）：那一轮切到「回复」、滚过去、闪一下。`token` 每点一次换一个，同一处连点两次
+   * 也滚得动。只是跳过去看，不进 live、不改状态。
+   */
+  const [quoteReveal, setQuoteReveal] = useState<{ roundId: string; quote: QuoteTarget; token: number } | null>(null);
   // 报给上层：回答中、说过几轮。见 `onConversationState`。
   const roundCount = rounds.length;
   // 每次渲染赋一次值：发问那一刻读的是**此刻**屏幕上最后那一轮，不是某次渲染抄下来的一份。
@@ -1279,6 +1304,15 @@ function PinnedThread({
               <div ref={roundListRef} className="min-w-0 flex-1 space-y-3">
               {rounds.map((round, index) => {
                 const last = index === rounds.length - 1;
+                const quote = round.quote ?? null;
+                /*
+                  引用的那一处还在屏幕上（`quoteHome`）、而且这一格画得出它（卡要有 `renderProposedItem`，方向块要有 `onPickDirection`）
+                  才点得动；不然引用块照显示、点不动。
+                */
+                const quoteDrawn =
+                  quote !== null &&
+                  (quote.kind === "card" ? renderProposedItem !== undefined : onPickDirection !== undefined);
+                const home = quote === null || !quoteDrawn ? null : quoteHome(rounds, quote);
                 return (
                   <CollabRound
                     key={round.id}
@@ -1295,6 +1329,13 @@ function PinnedThread({
                     processRequest={processRequest?.index === index ? processRequest.token : null}
                     onCardOrder={onCardOrder}
                     onDelete={() => void askDeleteRound(round)}
+                    directionMarks={marks}
+                    onQuote={
+                      quote === null || home === null
+                        ? undefined
+                        : () => setQuoteReveal((was) => ({ roundId: home, quote, token: (was?.token ?? 0) + 1 }))
+                    }
+                    revealRequest={quoteReveal !== null && quoteReveal.roundId === round.id ? quoteReveal : null}
                     onRetry={
                       last && roundFailure !== null
                         ? () => {

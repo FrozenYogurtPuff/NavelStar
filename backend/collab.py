@@ -128,6 +128,13 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           id INTEGER PRIMARY KEY AUTOINCREMENT, round_id TEXT NOT NULL REFERENCES round(id),
           skill_id TEXT NOT NULL, name TEXT NOT NULL
         );
+        -- 这一轮作者那句话引用的是上文哪一块（作者 10-11）：一轮最多一条。`kind` 是 card（指一条提议，`target_id` 是 change_item 的 id）
+        -- 或 direction（指一次 offer_directions，`target_id` 是那一次的 tool_call_id）；`label` 是气泡上显示的那几个字，存当时的快照；
+        -- `choice` 只给 direction：点的是 AI 给的哪一个方向（id），「其他：我自己说」是 NULL。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_quote (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          kind TEXT NOT NULL, target_id TEXT NOT NULL, label TEXT NOT NULL, choice TEXT
+        );
         """
     )
     conn.commit()
@@ -264,6 +271,9 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                 forced = conn.execute(
                     "SELECT skill_id, name FROM round_forced_skill WHERE round_id=? ORDER BY id", (row["id"],)
                 ).fetchall()
+                quote = conn.execute(
+                    "SELECT kind, target_id, label, choice FROM round_quote WHERE round_id=?", (row["id"],)
+                ).fetchone()
                 segments, assistant_text_unavailable = _project_response(row["messages_json"])
                 if assistant_text_unavailable or (not segments and table_tools):
                     segments = [
@@ -283,6 +293,11 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     "assistantText": assistant_text,
                     "assistantTextUnavailable": assistant_text_unavailable,
                     "forcedSkills": [{"id": one["skill_id"], "name": one["name"]} for one in forced],
+                    # 旧轮、普通输入框发的轮没有这一行：`None`，不补。
+                    "quote": None if quote is None else {
+                        "kind": quote["kind"], "targetId": quote["target_id"],
+                        "label": quote["label"], "choice": quote["choice"],
+                    },
                 })
         except InvalidCollaborationHistoryError:
             raise
@@ -430,9 +445,13 @@ def save_round(
     package: str | Path, *, thread_id: str, round_id: str, focus: dict[str, Any],
     user_message: str, context_text: str, messages: list[Any], tool_calls: list[dict[str, Any]],
     opening_text: str | None = None, forced_skills: Sequence[Mapping[str, str]] = (),
+    quote: Mapping[str, str | None] | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
-    改 `updated_at`）——第一轮那一份就是它一直带着的那一份。"""
+    改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
+
+    `quote`：这一轮引用的上文那一块（`round_quote`，`{kind, targetId, label, choice}`），已经由 `agent.dispatch` 核过指向的东西在这条对话里；
+    `None` = 不引用。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -458,7 +477,38 @@ def save_round(
             "INSERT INTO round_forced_skill(round_id,skill_id,name) VALUES(?,?,?)",
             [(round_id, skill["id"], skill["name"]) for skill in forced_skills],
         )
+        if quote is not None:
+            conn.execute(
+                "INSERT INTO round_quote(round_id,kind,target_id,label,choice) VALUES(?,?,?,?,?)",
+                (round_id, quote["kind"], quote["targetId"], quote["label"], quote.get("choice")),
+            )
         conn.commit()
+
+
+def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool_name: str) -> bool:
+    """这条对话存下的某一轮里，有没有一次叫 `tool_name`、`tool_call_id` 是 `call_id` 的工具调用（引用方向块时核指向，作者 10-11）。
+
+    先按那个 id 在 JSON 里的写法筛出可能的几轮（`instr`），再逐条解开认：不是每一次发送都把整条对话解一遍。解不动的那一轮当没有。
+    """
+    needle = json.dumps(call_id, ensure_ascii=False)[1:-1]
+    with closed_after(_connect(package)) as conn:
+        rows = conn.execute(
+            "SELECT messages_json FROM round WHERE thread_id=? AND instr(messages_json, ?) > 0", (thread_id, needle)
+        ).fetchall()
+    for row in rows:
+        try:
+            messages = _decode_messages(row["messages_json"])
+        except InvalidCollaborationHistoryError:
+            continue
+        for message in messages:
+            for part in getattr(message, "parts", []):
+                if (
+                    getattr(part, "part_kind", None) == "tool-call"
+                    and getattr(part, "tool_call_id", None) == call_id
+                    and getattr(part, "tool_name", None) == tool_name
+                ):
+                    return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -483,7 +533,7 @@ def save_round(
 # 删到一条对话**一轮都不剩**，整条一起删（作者 09-17：「这一个空对话就不应该出现」）：留一条 0 轮的对话，目录里多一行空的；而且它的
 # 开场盘点只会放回「第一轮」前面，0 轮时下一轮发出去会少了那一份（`load_history`）。整条删掉，作者在原处接着说就是一条新对话、重新盘点。
 
-_ROUND_TABLES_DELETE_ORDER = ("tool_call", "context_snapshot", "round_forced_skill")
+_ROUND_TABLES_DELETE_ORDER = ("tool_call", "context_snapshot", "round_forced_skill", "round_quote")
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:

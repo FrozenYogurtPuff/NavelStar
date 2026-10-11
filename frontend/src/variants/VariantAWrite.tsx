@@ -120,6 +120,7 @@ import {
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { SKILL_PICKERS, withForcedSkill, type ForcedSkill } from "../agent/forcedSkills";
+import { cardQuote } from "../agent/quote";
 import { SKILL_KINDS, type SkillKind } from "../settings/panel";
 import { useFoldAnchor } from "../agent/foldAnchor";
 import { wroteChangeList } from "../agent/changeListReads";
@@ -2506,7 +2507,7 @@ function CollabTab({
   const startNewThreadWith = (text: string): boolean => {
     const id = newThreadId(focus);
     session.pinThread({ threadId: id });
-    session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null });
+    session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null });
     setView({ kind: "live" });
     land("top");
     return true;
@@ -2932,12 +2933,14 @@ function CollabTab({
           */
           threadId === null
             ? undefined
-            : (direction, text) =>
+            : (direction, text, quote) =>
                 session.askAgainAt({
                   threadId,
                   text,
                   derivedFromItemId: null,
                   direction,
+                  // 气泡顶上「方向：……」那一条引用块（作者 10-11），由那一块交出来（`directionsQuote`）。
+                  quote,
                 })
         }
       />
@@ -3677,9 +3680,20 @@ function ChangeListTab({
         原文再提一次，没有上下版关系；这一个是作者按着这一版说「再收一点」，出来的那
         几条要认得回来。两条路共用一条 `askAgainAt`，因为送话进对话的口子只有那一个。
       */
-      onRefine={(itemId, text) =>
-        session.askAgainAt({ threadId, text, derivedFromItemId: itemId, direction: null })
-      }
+      /*
+        气泡顶上「卡片：<标题>」那一条引用块（作者 10-11）：卡上、胶囊上、多选逐条、「让 agent 按新原文重出」都经这一条发，在这里一处带上。
+        标题是那张提议卡头上显示的那个（面板报上来的 `LiveFace.title`）；面板还没报过这一条（读不到）就不带引用，这一轮照发。
+      */
+      onRefine={(itemId, text) => {
+        const title = session.proposalTitle(itemId);
+        session.askAgainAt({
+          threadId,
+          text,
+          derivedFromItemId: itemId,
+          direction: null,
+          quote: title === null ? null : cardQuote(itemId, title),
+        });
+      }}
       onRevealItem={revealItem}
       timePoint={timePoint}
       applyToWork={async (apply: UndoApply, echo: ApplyEcho) => {
@@ -4424,6 +4438,7 @@ export function CollabBody() {
             text: pending.text,
             derivedFromItemId: pending.derivedFromItemId,
             direction: pending.direction,
+            quote: pending.quote,
           },
     [pending],
   );

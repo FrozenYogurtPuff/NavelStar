@@ -742,8 +742,10 @@ describe("提议记下的那一条的 id", () => {
       assistant([toolCall("t1", "propose_text_change", "{}", proposed)]),
     ]);
     const tool = rounds[0].tools[0];
+    // `callId`（作者 10-11）是这一次调用自己的 id，不是快照里的一格：气泡上的引用块指一块方向时认它。
     expect(Object.keys(tool).sort()).toEqual([
       "args",
+      "callId",
       "id",
       "missed",
       "name",

@@ -212,9 +212,11 @@ def create_tool_rounds_fixture(
                     raise RuntimeError(f"fixture agent request failed: {response.status_code}")
                 after = client.get("/change-items", params={"threadId": thread_id}).json()
                 fresh = [str(item["id"]) for item in after if str(item["id"]) not in before]
-                if len(fresh) != len(calls):
+                # 只有 `propose_*` 往清单里记东西；`offer_directions`（给方向）那一次只是一次工具调用（作者 10-11 气泡引用块的 e2e 要它）。
+                proposing = sum(1 for call in calls if str(call["tool"]).startswith("propose_"))
+                if len(fresh) != proposing:
                     raise RuntimeError(
-                        f"round {index + 1} created {len(fresh)} items, expected {len(calls)}"
+                        f"round {index + 1} created {len(fresh)} items, expected {proposing}"
                     )
                 created.append(fresh)
     finally:

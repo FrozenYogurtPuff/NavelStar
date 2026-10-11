@@ -18,6 +18,7 @@ import { focusLabel } from "./focus";
 import { forcedSkillsLine, type ForcedSkill } from "./forcedSkills";
 import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
+import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
 import { stepDescription } from "./stepDescription";
 import { toolDisplayName } from "./toolNames";
@@ -115,6 +116,21 @@ export type CollabRoundProps = {
    * 不传就不画；**这一轮还在跑也不画**（作者：「正在跑的那一轮（还在生成）不能删」，后端同样 409）。
    */
   onDelete?: () => void;
+  /**
+   * 点气泡顶上那一条引用块（作者 10-11）：跳回它引用的那张卡 / 那一块方向。由画轮次列表的那一层判那一处还在不在（`quoteHome`）。
+   * **不传 = 点不动**：指向的东西已经不在了（那一轮被删了），引用块照显示，不是按钮、不报错。
+   */
+  onQuote?: () => void;
+  /**
+   * 别的轮的引用块点中了**这一轮里的**那张卡 / 那一块方向：切到「回复」、滚过去、闪一下（同「过程」里点提议那一步，`revealProposedItem`）。
+   * `token` 每点一次换一个，同一处连点两次也滚得动。只是跳过去看：不进 live，不改状态。
+   */
+  revealRequest?: { readonly quote: QuoteTarget; readonly token: number } | null;
+  /**
+   * 这条对话里每一块方向（按工具调用 id）最近那一次选的是哪一个（`quote.ts` 的 `directionMarks`）。方向块照它标「已按这个方向」/
+   * 「你选了：其他——……」，刷新之后也在（作者 10-11）。不传 = 没有存下的记号。
+   */
+  directionMarks?: ReadonlyMap<string, DirectionMark>;
 };
 
 /**
@@ -366,6 +382,9 @@ export function CollabRound({
   showFocus = false,
   onCardOrder,
   onDelete,
+  onQuote,
+  revealRequest = null,
+  directionMarks,
 }: CollabRoundProps) {
   const [tab, setTab] = useState<RoundTab>("reply");
   /*
@@ -393,8 +412,17 @@ export function CollabRound({
   /**
    * 「过程」里点中的那条提议（作者 2026-09-18）：切到「回复」、滚到那张卡、闪一下。`token` 每点一次换一个，同一条连点两次也滚得动。
    * 作者自己点页签就撤掉——不然从「过程」点回「回复」，又被拽回一张早先点过的卡。
+   *
+   * 别的轮的引用块点中这一轮里的那张卡 / 那一块方向（`revealRequest`，作者 10-11）也走这一格：`kind` 分是卡还是方向块。
    */
-  const [proposalRequest, setProposalRequest] = useState<{ itemId: string; token: number } | null>(null);
+  const [proposalRequest, setProposalRequest] = useState<
+    { kind: QuoteTarget["kind"]; itemId: string; token: number } | null
+  >(null);
+  useEffect(() => {
+    if (revealRequest === null) return;
+    setTab("reply");
+    setProposalRequest({ kind: revealRequest.quote.kind, itemId: revealRequest.quote.targetId, token: revealRequest.token });
+  }, [revealRequest]);
   const shellRef = useRef<HTMLElement>(null);
 
   const steps = roundSteps(round);
@@ -439,12 +467,14 @@ export function CollabRound({
     return () => cancelAnimationFrame(frame);
   }, [tab, focusedTool]);
 
-  // 提议卡的 id 在整个侧栏里唯一，但这里只在这张卡里找：点的是这一轮的步骤，落点就该是这一轮「回复」里的那张。
+  // 提议卡的 id 在整个侧栏里唯一，但这里只在这张卡里找：点的是这一轮的步骤，落点就该是这一轮「回复」里的那张。引用块点过来的也一样：
+  // 滚对话里那一处，侧栏别处（live 那一块）不动。
   useEffect(() => {
     if (tab !== "reply" || proposalRequest === null) return;
     const shell = shellRef.current;
     if (shell === null) return;
-    return revealProposedItem(shell, proposalRequest.itemId) ?? undefined;
+    const reveal = proposalRequest.kind === "direction" ? revealDirections : revealProposedItem;
+    return reveal(shell, proposalRequest.itemId) ?? undefined;
   }, [tab, proposalRequest]);
 
   const showProcess = hasProcess && tab === "process";
@@ -488,7 +518,7 @@ export function CollabRound({
         )}
         {time !== null && ` · ${time}`}
       </div>
-      <UserBubble text={round.question} />
+      <UserBubble text={round.question} quote={round.quote ?? null} onQuote={onQuote} />
       <Sources
         sources={sources}
         onPick={(toolId) => {
@@ -525,7 +555,7 @@ export function CollabRound({
                 ? undefined
                 : (itemId) => {
                     setTab("reply");
-                    setProposalRequest((was) => ({ itemId, token: (was?.token ?? 0) + 1 }));
+                    setProposalRequest((was) => ({ kind: "card", itemId, token: (was?.token ?? 0) + 1 }));
                   }
             }
           />
@@ -536,6 +566,7 @@ export function CollabRound({
             grouping={grouping}
             groups={groups}
             onPickDirection={onPickDirection}
+            directionMarks={directionMarks}
             failure={failure}
             onRetry={onRetry}
           />
@@ -557,13 +588,54 @@ export const DELETE_X_CLASS =
 // 作者的话
 // ---------------------------------------------------------------------------
 
-function UserBubble({ text }: { text: string }) {
+/**
+ * 作者那句话。上面可以有一条引用块（作者 10-11）：左边一道竖线 +「卡片：星见 巡」/「方向：……」，淡一档、一行截断（照对话里 markdown
+ * 引用的样子，`markdown.tsx` 的 `blockquote`），下面才是作者写的那句——不写字的重新抽卡，就是那句默认的话。
+ *
+ * 引用块点得动（`onQuote`）时是一颗按钮，点了跳回上文那一处；指向的东西已经不在了就只是一行字，点不动。
+ */
+function UserBubble({
+  text,
+  quote,
+  onQuote,
+}: {
+  text: string;
+  quote: RoundQuote | null;
+  onQuote: (() => void) | undefined;
+}) {
   return (
     <div className="mt-1.5 flex justify-end">
-      <div className="max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-[#ebe2d4] px-3 py-2 text-[13px] leading-5 text-[#3a332d]">
-        {text}
+      <div className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md bg-[#ebe2d4] px-3 py-2 text-[13px] leading-5 text-[#3a332d]">
+        {quote !== null && <QuoteLine quote={quote} onQuote={onQuote} />}
+        <div className="whitespace-pre-wrap break-words">{text}</div>
       </div>
     </div>
+  );
+}
+
+const QUOTE_LINE_CLASS =
+  "mb-1 block w-full truncate border-l-2 border-[#cdbfac] pl-2 text-left text-[12px] leading-5 text-[#8b8177]";
+
+function QuoteLine({ quote, onQuote }: { quote: RoundQuote; onQuote: (() => void) | undefined }) {
+  const line = quoteText(quote);
+  if (onQuote === undefined) {
+    return (
+      <div data-round-quote="" data-quote-kind={quote.kind} title={line} className={QUOTE_LINE_CLASS}>
+        {line}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      data-round-quote=""
+      data-quote-kind={quote.kind}
+      title={`${line}（回到上文那一处）`}
+      onClick={onQuote}
+      className={`${QUOTE_LINE_CLASS} transition hover:border-[#b5a48e] hover:text-[#5a5149]`}
+    >
+      {line}
+    </button>
   );
 }
 
@@ -691,6 +763,7 @@ function Reply({
   grouping,
   groups,
   onPickDirection,
+  directionMarks,
   failure,
   onRetry,
 }: {
@@ -701,6 +774,7 @@ function Reply({
   /** 合成哪几行。`CollabRound` 那一层算好递下来（它还要拿同一份去数卡片的先后，见 `cardOrderOf`）。 */
   groups: ReturnType<typeof groupProposals>;
   onPickDirection: PickDirection | undefined;
+  directionMarks: ReadonlyMap<string, DirectionMark> | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
@@ -772,6 +846,8 @@ function Reply({
           <Directions
             key={segment.tool.id}
             args={segment.tool.args}
+            callId={segment.tool.callId ?? null}
+            mark={segment.tool.callId == null ? undefined : directionMarks?.get(segment.tool.callId)}
             onPick={onPickDirection}
           />
         ) : segment.kind === "tool" &&
@@ -1471,17 +1547,29 @@ function ToolStep({
  * ~~选过（方向或其他）整块锁住；只在对话最后一轮、这一轮最后一次给的方向点得动（`directionsOpen`）~~——CONTROL 09-28 撤回：派单时
  * 把现有规矩写错了。每一轮的方向块都点得动、允许改选，是 T8-b 的设计取舍，作者这次没要求锁。
  *
- * **这个选中记号只活在这次打开里**（组件自己的 state）：那一次工具调用的记录里没有
- * 「作者选了哪个」这一格（设计 §3：不写库、不加字段），所以刷新之后没有记号。
+ * ~~**这个选中记号只活在这次打开里**（组件自己的 state）：那一次工具调用的记录里没有「作者选了哪个」这一格（设计 §3：不写库、不加字段），
+ * 所以刷新之后没有记号。~~——作者 10-11 那一单（气泡上的引用块）起，选方向发出去的那一轮存了「引用的是哪一块、选的是哪一个」
+ * （`round_quote`），**刷新之后照存的标出来**（`mark`，`quote.ts` 的 `directionMarks`）。改选照旧允许，记号跟最近那一轮走。这一次打开里
+ * 刚点的（组件自己的 state）先算：点下去当场有反馈，不等那一轮真发出去。
+ *
+ * 点下去交出去的还有一条引用（`directionsQuote`）：气泡顶上「方向：……」，点了跳回这一块（`data-directions-call`）。这一块的工具调用 id
+ * 不知道（`callId` 是 `null`）就不带引用，照旧发。
  */
 function Directions({
   args,
+  callId,
+  mark,
   onPick,
 }: {
   args: string;
+  /** 这一次 `offer_directions` 的工具调用 id（`ToolTrace.callId`）。 */
+  callId: string | null;
+  /** 存下的那几轮里，这一块最近那一次选的是哪一个。 */
+  mark: DirectionMark | undefined;
   onPick: PickDirection | undefined;
 }) {
-  const [picked, setPicked] = useState<{ kind: "offered"; id: string } | { kind: "custom"; text: string } | null>(null);
+  const [chosen, setPicked] = useState<DirectionMark | null>(null);
+  const picked = chosen ?? mark ?? null;
   /** 「其他」那个框开着没有、里面写着什么。 */
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
@@ -1491,6 +1579,7 @@ function Directions({
   // 不画：摆一排点了没反应的按钮，比不摆更糟。
   if (directions.length === 0 || onPick === undefined) return null;
 
+  const quote = callId === null ? null : directionsQuote(callId, directions);
   const empty = draft.trim() === "";
   const sendOwn = () => {
     if (empty) return;
@@ -1499,7 +1588,7 @@ function Directions({
     // 框清空：再点开「其他」是要另说一句（改选），不是把刚发过的那句再发一遍。
     setDraft("");
     // 原样：作者写的就是这一轮的消息，不裁、不包一句「按……写」。
-    onPick({ kind: "custom" }, draft);
+    onPick({ kind: "custom" }, draft, quote);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // 输入法选字时的键是给输入法的（`ime.ts`）。~~只认 `isComposing`~~：Safari 那一下只剩 keyCode 229。
@@ -1519,7 +1608,7 @@ function Directions({
   const ownPicked = picked?.kind === "custom" ? picked : null;
 
   return (
-    <div data-directions="" className="my-2.5 space-y-1.5">
+    <div data-directions="" data-directions-call={callId ?? undefined} className="my-2.5 space-y-1.5">
       <p className="text-[12px] leading-5 text-[#a0958a]">挑一个方向，我照它写全文：</p>
       {directions.map((one) => {
         const on = picked?.kind === "offered" && picked.id === one.id;
@@ -1532,7 +1621,7 @@ function Directions({
             onClick={() => {
               setPicked({ kind: "offered", id: one.id });
               setWriting(false);
-              onPick({ kind: "offered", id: one.id }, directionSentence(one.title));
+              onPick({ kind: "offered", id: one.id }, directionSentence(one.title), quote);
             }}
             className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
               on
@@ -1610,6 +1699,20 @@ function Directions({
       )}
     </div>
   );
+}
+
+/**
+ * 按工具调用 id 找到那一块方向（`Directions` 上的 `data-directions-call`）、滚过去、闪一圈光晕——气泡上「方向：……」那条引用块点过来用
+ * （作者 10-11）。滚、盯、闪和提议卡那一处同一套（`holdInPane` + `flashRing`），不另写。找不到 → `null`，什么都不动。
+ */
+export function revealDirections(root: ParentNode, callId: string): (() => void) | null {
+  const block = [...root.querySelectorAll<HTMLElement>("[data-directions-call]")].find(
+    (element) => element.dataset.directionsCall === callId,
+  );
+  if (block === undefined) return null;
+  const release = holdInPane(block);
+  flashRing(block);
+  return release;
 }
 
 /**

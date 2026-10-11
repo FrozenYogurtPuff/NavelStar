@@ -3,6 +3,7 @@ import { API_BASE } from "../api/client";
 import type { DirectionPick } from "./directions";
 import { classifyChatFailure, type ChatFailure } from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
+import type { QuoteTarget } from "./quote";
 import { parseStoredThread, type StoredThread } from "./rounds";
 
 /**
@@ -69,9 +70,11 @@ export type SendOnce = {
   readonly direction: DirectionPick | null;
   /** 作者在「上下文」里点名这一轮直接带上的技能 id（作者 10-10）。空 = 没点名。 */
   readonly forcedSkillIds: readonly string[];
+  /** 这一句引用的是上文哪一块（作者 10-11，`quote.ts`）：气泡顶上那一条引用块。`null` = 不引用（底下输入框发的一律是这个）。 */
+  readonly quote: QuoteTarget | null;
 };
 
-export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null, forcedSkillIds: [] };
+export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null };
 
 /**
  * `HttpAgent` 加上这条路要的 header 与 `forwardedProps`。
@@ -97,7 +100,7 @@ export class NavelStarAgent extends HttpAgent {
 
   protected override requestInit(input: RunAgentInput): RequestInit {
     const { threadId, focus, nowTimeId, contextText, includeRecap, once } = this.params;
-    const { derivedFromItemId, direction, forcedSkillIds } = once;
+    const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
@@ -139,6 +142,11 @@ export class NavelStarAgent extends HttpAgent {
               : { customDirection: true }),
           // 同上：没点名就整格不带（后端按「键在不在」判，空的也当没点名）。
           ...(forcedSkillIds.length === 0 ? {} : { forcedSkillIds: [...forcedSkillIds] }),
+          /*
+            同上：不引用就整格不带。三格原样交（`kind`、`targetId`、`label`），后端核过指向的东西在这条对话里才存；对不上它只是不存，
+            这一轮照发（`backend/agent.py` 的 `_round_quote`）。模型那一侧不读它。
+          */
+          ...(quote === null ? {} : { quote: { kind: quote.kind, targetId: quote.targetId, label: quote.label } }),
         },
       }),
       signal: this.abortController.signal,

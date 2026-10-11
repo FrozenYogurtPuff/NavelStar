@@ -858,6 +858,19 @@ class AgentForcedSkill(ResponseModel):
     name: str
 
 
+class AgentRoundQuote(ResponseModel):
+    """这一轮作者那句话引用的上文那一块（作者 10-11）：气泡顶上那一条引用块，点了跳回上文。
+
+    `kind`：`card` 指一条提议（`targetId` 是它的 id），`direction` 指一次 `offer_directions`（`targetId` 是那一次的工具调用 id）。
+    `label` 是存下时的那几个字（卡以后改名也照旧显示当时的）。`choice` 只给 `direction`：点的是哪一个方向的 id，「其他：我自己说」是 `null`。
+    """
+
+    kind: Literal["card", "direction"]
+    target_id: str
+    label: str
+    choice: str | None
+
+
 class AgentRound(ResponseModel):
     id: str
     created_at: str
@@ -869,6 +882,8 @@ class AgentRound(ResponseModel):
     assistant_text: str
     assistant_text_unavailable: bool
     forced_skills: list[AgentForcedSkill]
+    # 没有引用的轮（旧轮、底下输入框发的）是 `null`，格子照在。
+    quote: AgentRoundQuote | None
 
 
 class AgentThread(ResponseModel):

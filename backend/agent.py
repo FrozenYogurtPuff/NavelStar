@@ -99,6 +99,7 @@ from .collab import (
     load_history,
     mark_round_running,
     save_round,
+    thread_has_tool_call,
     thread_opening,
 )
 from .projection import point_ranks
@@ -1628,6 +1629,43 @@ def _forced_skill_ids(payload: dict[str, Any]) -> list[str]:
     return list(ids)
 
 
+def _round_quote(
+    payload: dict[str, Any], package: str, thread_id: str, chosen_direction_id: str | None,
+) -> dict[str, str | None] | None:
+    """这一轮作者那句话引用的是上文哪一块（`forwardedProps.quote`，作者 10-11：气泡上「卡片：星见 巡」「方向：……」，点了跳回上文）。
+
+    `{kind, targetId, label}` 由前端交：`card` 指一条提议（重新抽卡那一路），`direction` 指一次 `offer_directions`（选方向那一路）。
+    **只是给作者看的那一格**：模型那一侧不读它（照旧认 `derivedFromItemId` / `chosenDirectionId` / `customDirection`），`user_message` 也不拼它。
+
+    核指向，口径同 `derivedFromItemId must name an item in this thread`：提议要是这条对话里的，方向块要是这条对话存下的某一轮里的那一次
+    `offer_directions`。**对不上就不存这一格，这一轮照发**（CONTROL 10-11）；形状不对（缺格、不是字符串、`kind` 认不出）同样当没有，
+    不像 `derivedFromItemId` 那样整轮 422——一格显示用的字不该把作者这一轮打死。
+
+    `choice` 只给方向：点的是 AI 给的哪一个（`chosenDirectionId`）；「其他：我自己说」是 `None`（两样都带时以「其他」为准，同开场那一句）。
+    刷新之后方向块上「选了哪个」的记号照它标。
+    """
+    forwarded = payload.get("forwardedProps")
+    quote = forwarded.get("quote") if isinstance(forwarded, dict) else None
+    if not isinstance(quote, dict):
+        return None
+    kind, target_id, label = quote.get("kind"), quote.get("targetId"), quote.get("label")
+    if not isinstance(target_id, str) or not target_id or not isinstance(label, str) or not label.strip():
+        return None
+    if kind == "card":
+        try:
+            validate_derived_from_item(package, thread_id, target_id)
+        except InvalidDerivedFromItem:
+            return None
+        choice = None
+    elif kind == "direction":
+        if not thread_has_tool_call(package, thread_id, target_id, "offer_directions"):
+            return None
+        choice = None if _custom_direction(payload) else chosen_direction_id
+    else:
+        return None
+    return {"kind": kind, "targetId": target_id, "label": label.strip(), "choice": choice}
+
+
 def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
@@ -2078,6 +2116,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     except ValueError as exc:
         # `ForcedSkillRefused` 也是 `ValueError`：同样 422，话是给作者的。
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # 引用那一格对不上不拦这一轮（见 `_round_quote`），所以不在上面那一串核验里。
+    quote = _round_quote(payload, package, thread_id, chosen_direction_id)
     body = json.dumps(filtered, ensure_ascii=False).encode()
     sent = False
 
@@ -2142,7 +2182,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
                    messages=messages, tool_calls=deps.tool_calls, opening_text=opening_text,
-                   forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills])
+                   forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills],
+                   quote=quote)
         round_saved = True
         log_round_usage(thread_id, round_id, messages)
 

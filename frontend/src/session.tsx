@@ -813,6 +813,11 @@ export type Session = {
   /** 发出去了。收话那一头发完同步调它，跟 `clearWritingTarget` 同一个意思。 */
   clearPendingAsk: () => void;
   /**
+   * 一条提议卡头上显示的那个标题（`ChangeListPanel` 的 `cardSubject`，面板报落点 / 结论时一起报上来的 `LiveFace.title`）。重新抽卡那一路的
+   * 气泡引用块「卡片：<标题>」用它（作者 10-11）。面板还没报过这一条是 `null`。
+   */
+  proposalTitle: (itemId: string) => string | null;
+  /**
    * 等一句「在此基础上修改」（`derivedFromItemId` 是这一条）那一轮的结局（`AskOutcome`）。live 面板多选「✎」逐条发、前一轮回完
    * 再发下一轮（作者 09-26）。**要在拟话之前挂上**：拟话那一拍之后的下一拍就可能发出去。
    */
@@ -8098,6 +8103,8 @@ function SessionState({
         setSurface("write");
       },
       clearPendingAsk: () => setPendingAsk(null),
+      // 读的是 ref 当下那一份（面板每次重读都会报一遍），不进 memo 的依赖。
+      proposalTitle: (itemId) => liveCardsRef.current.get(itemId)?.face?.title ?? null,
       waitForAsk: (derivedFromItemId) =>
         new Promise<AskOutcome>((resolve) => {
           askWaitersRef.current.set(derivedFromItemId, [

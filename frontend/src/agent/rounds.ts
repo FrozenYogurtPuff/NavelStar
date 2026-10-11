@@ -23,6 +23,7 @@
 import { isChangeItemView, type ChangeItemView } from "../api/writes";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
+import { parseRoundQuote, type RoundQuote } from "./quote";
 
 export type RoundMessagePart = { readonly type: string };
 
@@ -34,6 +35,12 @@ export type RoundMessage = {
 
 export type ToolTrace = {
   readonly id: string;
+  /**
+   * 模型给这一次调用的 id（`tool_call_id`）：本次会话里是流过来的 `toolCallId`，读回来的是后端那一段的 `callId`——两边是同一个串。
+   * 气泡上的引用块指一块方向时认它（`quote.ts`，作者 10-11），后端也照它核「这一块在这条对话里」。不知道（读回来那一段没给）是 `null`；
+   * 不传等于 `null`。**`id` 不换成它**：读回来的轮次 `id` 按段的位置编（理由见 `storedSegment`）。
+   */
+  readonly callId?: string | null;
   readonly name: string;
   /** 模型送进去的参数，原样的 JSON 文本。 */
   readonly args: string;
@@ -169,6 +176,11 @@ export type Round = {
    * `sentForcedSkills`，同 `contextText` 那一种按发送顺序配回的办法）。没有这一格 = 这一轮没带。
    */
   readonly forcedSkills?: readonly ForcedSkill[];
+  /**
+   * 作者这一句引用的是上文哪一块（作者 10-11，`quote.ts`）：气泡顶上那一条引用块。库里读回来的轮次从服务端那一轮的 `quote` 认；本次会话
+   * 里的轮次用发送那一刻交出去的那一份（`buildRounds` 的 `sentQuotes`，同 `contextText` 按发送顺序配回）。没有这一格 = 没引用。
+   */
+  readonly quote?: RoundQuote | null;
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -345,6 +357,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
         kind: "tool",
         tool: {
           id: part.toolCallId,
+          callId: part.toolCallId,
           name: part.toolName,
           args: typeof part.argsText === "string" ? part.argsText : "",
           result: renderToolValue(part.result),
@@ -388,6 +401,7 @@ function toolsOfSegments(segments: readonly RoundSegment[]): ToolTrace[] {
  *                     按位置配回的办法。少于轮数时，多出来的那些轮的 `createdAt` 是 `null`。
  * @param sentFocus    第 n 次发送时钉在哪（某一章 / 整本书），同上按位置配回。少于轮数时是 `null`
  *                     ——接续规则据此当「判不出是不是跨章」，按不打断走。
+ * @param sentQuotes   第 n 次发送引用的上文那一块（`quote.ts`），同上按位置配回。少于轮数时是 `null`（不画引用块）。
  */
 /**
  * 第 `index` 轮的抬头上印不印「这一轮钉在哪」。
@@ -411,6 +425,7 @@ export function buildRounds(
   sentAt: readonly string[] = [],
   sentFocus: readonly (AgentFocus | null)[] = [],
   sentForcedSkills: readonly (readonly ForcedSkill[])[] = [],
+  sentQuotes: readonly (RoundQuote | null)[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -428,6 +443,7 @@ export function buildRounds(
       createdAt: index < sentAt.length ? sentAt[index] : null,
       focus: index < sentFocus.length ? sentFocus[index] : null,
       forcedSkills: index < sentForcedSkills.length ? sentForcedSkills[index] : [],
+      quote: index < sentQuotes.length ? sentQuotes[index] : null,
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -506,6 +522,7 @@ type StoredSegment = {
   name?: unknown;
   args?: unknown;
   result?: unknown;
+  callId?: unknown;
 };
 
 /**
@@ -514,9 +531,9 @@ type StoredSegment = {
  * 认不出的 kind、或者该有的字段不是该有的类型 —— **整段跳过**，返回 `null`。
  * 与活路径同一条姿态：一段读不动不能让同一轮别的段跟着消失。
  *
- * `callId` 读了也不用：它在后端只用于把 call 和 return 配对（`design.md` §2.3），
- * 到了这一层已经配好，**不出现在界面上**，也不拿来当 React key —— 段的位置本身
- * 就是唯一的，用它做 key 少一个「后端哪天不给 callId 了」的失效点。
+ * ~~`callId` 读了也不用~~（作者 10-11 起读：气泡上的引用块指一块方向时认它，`ToolTrace.callId`）。**照旧不出现在界面上，也不拿来当
+ * React key、不当 `id`**——段的位置本身就是唯一的，用它做 key 少一个「后端哪天不给 callId 了」的失效点；没给就是 `null`，那一块方向
+ * 只是引用不了。
  */
 function storedSegment(value: unknown, index: number): RoundSegment | null {
   if (typeof value !== "object" || value === null) return null;
@@ -534,6 +551,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
       kind: "tool",
       tool: {
         id: `stored-segment-${index}`,
+        callId: typeof segment.callId === "string" && segment.callId !== "" ? segment.callId : null,
         name: segment.name,
         args: renderToolValue(segment.args) ?? "",
         result: renderToolValue(segment.result),
@@ -604,6 +622,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         segments?: unknown;
         focus?: unknown;
         forcedSkills?: unknown;
+        quote?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
       const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";
@@ -635,6 +654,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         // 服务端那个 `focus` 在生成出来的类型里是一个自由字典，钉在哪只能在运行时认。
         focus: parseFocus(record.focus),
         forcedSkills: parseForcedSkills(record.forcedSkills),
+        quote: parseRoundQuote(record.quote),
         source: "stored",
       };
     }),

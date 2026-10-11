@@ -17,6 +17,8 @@
  * 碰 `ChangeItemView`，也不碰 `liveTarget` 那一族——它只是一次工具调用的记录。
  */
 
+import type { QuoteTarget } from "./quote";
+
 /** 工具名。**只有这一处写死它**：认这一次调用靠的就是这个串。 */
 export const OFFER_DIRECTIONS = "offer_directions";
 
@@ -43,8 +45,10 @@ export type DirectionPick = { kind: "offered"; id: string } | { kind: "custom" }
 /**
  * 作者在这一块上点定了：选的是哪个（`pick`），这一轮要说的话（`text`）。话由这一块拼好交出去——点方向是
  * `directionSentence(标题)`，「其他」是作者写的那段原样。
+ *
+ * `quote`：气泡顶上那一条引用块（作者 10-11，`quote.ts` 的 `directionsQuote`），指着这一块；这一块的工具调用 id 不知道时是 `null`。
  */
-export type PickDirection = (pick: DirectionPick, text: string) => void;
+export type PickDirection = (pick: DirectionPick, text: string, quote: QuoteTarget | null) => void;
 
 /** 方向后面**固定**多出来的那一项（不来自工具参数，永远排在最后）。 */
 export const OWN_DIRECTION = "其他：我自己说";
