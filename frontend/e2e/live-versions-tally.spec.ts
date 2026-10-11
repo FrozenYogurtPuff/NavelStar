@@ -12,7 +12,7 @@ import { startReviseWorld, type World } from "./lib/world";
  * 真后端、真浏览器，不拦网络。后端是每一轮都提议的确定模型（`startReviseWorld`，`backend/e2e_fixture.py` 的 `_revise_model`）：
  * - 作者发一句 → 第 3 章那三处各流过来一条（A「被潮气浸透一角」、B「浆色也对不上」、C「南市方向有火光」），live 自己进预览；
  * - live 面板上走到 B，「重新抽卡」（~~「在此基础上修改」~~，作者 10-11 改名）写一句带着「浆色也对不上」→ 这一轮流过来 B 的第 2 版 B2，并进 B 那一处；
- * - 采纳 B2（B 跟着作废）/ 反过来切回第 1 版采纳 B（B2 作废）/ 两处的队列里第 2 处有两版。
+ * - 采纳 B2（B 跟着作废）/ 反过来切回第 1 版采纳 B（B2 作废；10-12 起 B 是更早一轮处理过的，这一处整格拿掉）/ 两处的队列里第 2 处有两版。
  *
  * 每一步记下胶囊「n/M」、各档的数（`data-live-panel-counts`）、队列里每一处的状态（`data-live-queue-status`）、拖动条按章分的那几段
  * （`data-live-scrub-segment` 的标题）：`.tmp/be-live-versions-tally/seen-*.json`（报告最前面那张表）。截图同一个目录。
@@ -159,6 +159,7 @@ async function showRound(page: Page, index: number) {
 }
 
 const PENDING_3 = "待处理 3 · 已采纳 0 · 已拒绝 0 · 失败 0";
+const PENDING_2 = "待处理 2 · 已采纳 0 · 已拒绝 0 · 失败 0";
 const ONE_ADOPTED_OF_3 = "待处理 2 · 已采纳 1 · 已拒绝 0 · 失败 0";
 
 /** 采纳了一版之后那一处该是的样子：总数不变、已采纳 +1、待处理 −1、没有多出一档、那一处是「已采纳」、拖动条还是同一章一段。 */
@@ -171,6 +172,15 @@ async function expectOneAdopted(page: Page, at: number, total: number, counts: s
   expect(now.rows.filter((one) => one === "superseded")).toEqual([]);
   expect(new Set(now.segments).size).toBe(1);
   expect(now.segments).toHaveLength(1);
+}
+
+/** 那一处整格拿掉之后：剩下两处（A、C）都待处理，没有「已作废」那一档，拖动条还是同一章一段。 */
+async function expectRemoved(page: Page) {
+  await expect.poll(() => countsOf(page), { timeout: 15_000 }).toBe(PENDING_2);
+  const now = await seen(page);
+  expect(now.position.endsWith("/2")).toBe(true);
+  expect(now.rows).toEqual(["pending", "pending"]);
+  expect(new Set(now.segments).size).toBe(1);
 }
 
 test("三处、中间那一处有两版：采纳 B2（B 作废）→ 那一处「已采纳」、总数 3 不变、各档的数对、拖动条不多出一段；重读之后照旧；撤回 → 回到待处理", async ({
@@ -214,25 +224,29 @@ test("三处、中间那一处有两版：采纳 B2（B 作废）→ 那一处�
   expect(undone.position).toBe("2/3");
 });
 
-test("反过来：切回第 1 版采纳 B（B2 作废）→ 那一处「已采纳」、画 B、总数不变", async ({ page }) => {
+/*
+  ~~反过来：切回第 1 版采纳 B（B2 作废）→ 那一处「已采纳」、画 B、总数不变~~（作者 10-11 那一版）——作者 10-12：「此前所有轮次接受/拒绝的
+  从队列（胶囊数字以及清单）中移除，所有已作废的移除」。B 是第 1 轮提的，最近一轮是 B2 流过来的那一轮（第 2 轮）：采纳 B 之后这一处整格
+  拿掉（B2 作废、从花名册里拿掉，剩下的 B 是更早一轮处理过的），总数 3 → 2。采纳 B2 那一场（上面）B2 是最近一轮的，这一处照旧在。
+*/
+test("反过来：切回第 1 版采纳 B（B2 作废）→ B 是第 1 轮的，这一处整格拿掉：总数 3 → 2、各档的数「待处理 2」、没有「已作废」「已采纳」；重读之后照旧", async ({
+  page,
+}) => {
   test.setTimeout(120_000);
   await open(page, "把这三句改一下", 3);
   await revise(page, 2, 3, "再收一点「浆色也对不上」");
   await head(page).getByRole("button", { name: "看第 1 版" }).click();
   await expect(head(page).getByRole("button", { name: "看第 1 版" })).toHaveAttribute("aria-pressed", "true");
   await deckButton(page, "应用").click();
-  await expect.poll(async () => (await rowsOf(page))[1], { timeout: 15_000 }).not.toBe("pending");
+  await expect.poll(() => countsOf(page), { timeout: 15_000 }).toBe(PENDING_2);
   note("3r-1-B-adopted", await seen(page));
   await shoot(page, "after-B-adopted.png");
-  await expectOneAdopted(page, 2, 3, ONE_ADOPTED_OF_3);
-  // 面板重读之后：B2 那一张卡（第 2 轮）重挂、再报一遍「B2 已作废」。
+  await expectRemoved(page);
+  // 面板重读之后：B2 那一张卡（第 2 轮）重挂、再报一遍「B2 已作废」——它已经不在队里，照旧拿掉。
   await hideRound(page, 1);
   await showRound(page, 1);
   note("3r-2-B-adopted-after-reread", await seen(page));
-  await expectOneAdopted(page, 2, 3, ONE_ADOPTED_OF_3);
-  // 画的是采纳的那一版（第 1 版）。
-  await goTo(page, 2, 3);
-  await expect(head(page).getByRole("button", { name: "看第 1 版" })).toHaveAttribute("aria-pressed", "true");
+  await expectRemoved(page);
 });
 
 test("两处、第 2 处有两版：采纳 B2 → 那一处「已采纳」、总数 2 不变", async ({ page }) => {

@@ -160,18 +160,23 @@ test("胶囊 ✓ 之后跳到下一条：协作历史从最上面滚到那张卡
     await expect.poll(async () => (await inPane(page, proposed(page, last))).inside).toBe(false);
 
     await head(page).getByRole("button", { name: "应用", exact: true }).click();
-    await expect(count(page)).toHaveText("2/2", { timeout: 15_000 });
+    // ~~「2/2」~~：第 1 处是第 1 轮的、最近一轮是第 10 轮，采纳之后从队列里拿掉（作者 2026-10-12），只剩第 10 轮那一处。
+    await expect(count(page)).toHaveText("1/1", { timeout: 15_000 });
     // 变异「拿掉跟着滚那一句」：卡一直在视野外面，这一句等到超时红。
     await expect.poll(async () => inPane(page, proposed(page, last)), { timeout: 10_000 }).toMatchObject({ inside: true });
     await freezeFlash(page);
     await shoot(page, sidebar(page), "5-after-check-history-on-next-card-flash.png", { pad: 0, keepAnimations: true });
 
-    // 第 1 处已应用：退回去，胶囊上是「撤销」那一颗（往左的钩），和上面「重新抽卡」那一颗（整个环）不是一个样子。
+    /*
+      已应用的那一处，胶囊上是「撤销」那一颗（往左的钩），和上面「重新抽卡」那一颗（整个环）不是一个样子。~~第 1 处已应用：退回去看~~——
+      它已经拿掉了（作者 2026-10-12）；第 10 轮那一处是最近一轮的，应用之后留在原位、光标停在它身上（没有下一条了）。
+    */
     await page.evaluate(() => {
       for (const animation of document.getAnimations()) animation.finish();
     });
-    await head(page).getByRole("button", { name: "上一处", exact: true }).click();
-    await expect(count(page)).toHaveText("1/2");
+    await expect(head(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+    await head(page).getByRole("button", { name: "应用", exact: true }).click();
+    await expect(count(page)).toHaveText("1/1");
     const undo = head(page).getByRole("button", { name: "撤销", exact: true });
     await expect(undo).toBeVisible({ timeout: 15_000 });
     await expect(undo.locator('svg[data-icon="undo"]')).toHaveCount(1);

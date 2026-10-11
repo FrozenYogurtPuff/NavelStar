@@ -2859,6 +2859,8 @@ function CollabTab({
         onRoundStart={session.noteRoundStart}
         // 一轮的另一头（流完、停掉、出错）：live 拿它收掉「轮播中」、跳回第一条待处理的（作者 2026-10-11）。
         onRoundEnd={session.noteRoundEnd}
+        // 最新那一轮在后端叫什么：live 重算队列时认「最近一轮」处理过的留、更早的拿掉（作者 2026-10-12）。
+        onLatestRound={session.noteLatestRound}
         // 「第 N 条提议到了」——live 的排队顺序只有这一头知道（L10）。
         onProposed={session.noteProposalArrived}
         // 每一轮的卡从上往下按什么先后画（回复里调用的先后）：live 队列照它排，不照落库的 `position`（作者 09-27）。

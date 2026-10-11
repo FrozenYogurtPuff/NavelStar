@@ -240,6 +240,11 @@ export type ChangeListPanelProps = {
     failed?: boolean,
     /** 哪一类、卡上标题是什么：live 面板那张紧凑列表一行摆一个（作者 2026-09-23 P4）。和卡上那个标题同一个（`cardSubject`）。 */
     face?: LiveFace,
+    /**
+     * 哪一轮提的：这一条所在变更集的 id（就是那一轮的 id，`change_set.id = round_id`）。live 重算队列时拿它认「更早几轮里处理过的」
+     * （作者 2026-10-12）。
+     */
+    round?: string,
   ) => void;
   /**
    * 「这一条已经有结论了」——作者应用 / 放弃过了，或者它被同组另一条顶掉了（L11 补）。
@@ -273,6 +278,8 @@ export type ChangeListPanelProps = {
     readAt: number,
     /** 同 `onLocated` 的 `face`。 */
     face?: LiveFace,
+    /** 同 `onLocated` 的 `round`。 */
+    round?: string,
   ) => void;
   /**
    * 把一张卡登记给 live 胶囊（胶囊上批阅光标停着的那一条）。回收回登记的那一下。
@@ -2605,7 +2612,7 @@ export function ChangeListPanel({
           状态机那一支是幂等的（已经收口的再报一次原地返回），而记一本账就得有人负责
           换脉络时清空它。
         */
-        settled?.(one.id, one.status, liveAppliedTargetOf(one, work), rank, readAt, faceOf(one));
+        settled?.(one.id, one.status, liveAppliedTargetOf(one, work), rank, readAt, faceOf(one), one.setId);
         return;
       }
       if (report === undefined) return;
@@ -2636,6 +2643,7 @@ export function ChangeListPanel({
         // 失败的那几条用不上，不进 live 队列（作者 2026-09-23）：会话记着它，进入预览时不排它、流过来也不追加。
         unusable,
         faceOf(one),
+        one.setId,
       );
     });
     // `readAt` 和 `itemsBySet` 同一次提交里一起写，`ordered` 跟着变；列进来只为不漏。

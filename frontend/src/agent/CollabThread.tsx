@@ -313,6 +313,13 @@ export type CollabThreadProps = {
    */
   onRoundEnd?: () => void;
   /**
+   * 这条对话**最新那一轮**在后端叫什么（作者 2026-10-12：live 队列里「最近一轮已经确认接受/拒绝的仍然保留，此前所有轮次接受/拒绝的
+   * 从队列中移除」）。库里读回来的那一轮就是它自己的 id；本次会话里跑的那一轮，提过提议的是提议那一组的 id（`change_set.id =
+   * round_id`），还一条没提的给它屏幕上的 id——和哪一组都对不上，正好就是「这一轮还没有处理过的」。提了、却从返回里认不出那一组的
+   * （返回里没带整条）报 `null` = 不知道，那头就不按轮拿掉。变了才报；一轮都还没有（历史还没读回来）不报。
+   */
+  onLatestRound?: (threadId: string, roundId: string | null) => void;
+  /**
    * 一条提议**刚生出来**，id 是这个（L10）。按段流上出现的顺序报，一条只报一次。
    *
    * 和上面那个无参的 `onCollabActivity` 分开，是因为它们回答的是两个问题：那一个说
@@ -472,6 +479,7 @@ function PinnedThread({
   onCollabActivity,
   onRoundStart,
   onRoundEnd,
+  onLatestRound,
   onProposed,
   onCardOrder,
   proposalVersion = 0,
@@ -1033,6 +1041,16 @@ function PinnedThread({
     if (settled > seen.settled || (seen.running && !running)) onCollabActivity?.();
   }, [liveRounds, running, onCollabActivity]);
 
+  /** 最新那一轮在后端叫什么（见 `onLatestRound`）。`undefined` = 一轮都还没有，不报。 */
+  const lastRound = rounds.length > 0 ? rounds[rounds.length - 1] : null;
+  const latestRoundId = lastRound === null ? undefined : serverIdOfLatest(lastRound);
+  const onLatestRoundRef = useRef(onLatestRound);
+  onLatestRoundRef.current = onLatestRound;
+  useEffect(() => {
+    if (latestRoundId === undefined) return;
+    onLatestRoundRef.current?.(threadId, latestRoundId);
+  }, [threadId, latestRoundId]);
+
   /**
    * 段流上新冒出来的 `proposedItemId`，按出现顺序往上报一次（L10）。
    *
@@ -1579,6 +1597,17 @@ const COMPOSER_LABEL_WHOLE_BOOK = "对这本书说点什么";
  */
 export const UNSAVED_BEFORE_ASK =
   "刚才的改动还没存进包里，这句话先没发——现在问，agent 读到的是改动之前的样子。存好了再发一次。";
+
+/**
+ * 最新那一轮在后端叫什么（`onLatestRound`）：库里读回来的是它自己的 id；本次会话里的，提过提议的取提议那一组的 id（就是轮 id），
+ * 提了却认不出那一组的是 `null`（不知道），一条没提的是屏幕上的 id（和哪一组都对不上）。
+ */
+function serverIdOfLatest(round: Round): string | null {
+  if (round.source === "stored") return round.id;
+  const proposals = round.tools.filter((tool) => tool.proposedItemId !== null);
+  if (proposals.length === 0) return round.id;
+  return proposals.find((tool) => tool.proposedItem !== null)?.proposedItem?.setId ?? null;
+}
 
 /**
  * 发出去那一句（第 `from` 条）后面已经有一条回答了：对话里在它后面还有东西，最后一条是 assistant 的。`onRoundEnd` 那一段拿它补

@@ -62,9 +62,9 @@ export type LiveQueued<T> = {
   itemId: string;
   /**
    * 画什么。**`null` = 这一处画不出来**：定位不住的待处理，已放弃 / 已作废 / 已撤回的，
-   * 以及已应用但对不上、或者这一族还没有「已应用」画法的。它们照样占一个位置——这一次
-   * 预览的队列进来了几张卡，总数就是几（作者 2026-09-23）；走到那一处不画、不锁，胶囊上
-   * 说一句为什么（`liveNote`）。
+   * 以及已应用但对不上、或者这一族还没有「已应用」画法的。还在队里的照样占一个位置，走到那一处不画、不锁，胶囊上
+   * 说一句为什么（`liveNote`）。~~这一次预览的队列进来了几张卡，总数就是几（作者 2026-09-23）~~——作者 2026-10-12 起
+   * 队列随时重算（`recount`）：作废的、更早几轮里处理过的拿掉。
    */
   target: T | null;
   /**
@@ -107,8 +107,10 @@ export type LiveQueued<T> = {
    * 这一条现在的结论；`null` 是还待处理。
    *
    * ~~`settled: boolean`，处理掉的那一条跳转时跳过去~~——作者 2026-09-23：「完成的卡片不
-   * 自动从队列中去除，也就是说在当前次的队列中显示的卡片不变」。处理过的留在原位、总数
-   * 不变、前进后退照样经过它；已应用的画淡一档，别的只标一句。
+   * 自动从队列中去除，也就是说在当前次的队列中显示的卡片不变」。~~处理过的留在原位、总数
+   * 不变、前进后退照样经过它~~——**作者 2026-10-12 推翻**：「最近一轮已经确认接受/拒绝的仍然保留，此前所有轮次接受/拒绝的从队列
+   * （胶囊数字以及清单）中移除，所有已作废的移除」。结论一变由外面送一次重算（`recount`）：**最近一轮**里处理过的留在原位、前进后退
+   * 照样经过它；更早几轮里处理过的、作废的拿掉。留着的已应用画淡一档，别的只标一句。
    */
   outcome: LiveOutcome | null;
   /**
@@ -131,6 +133,14 @@ export type LiveSeed<T> = {
   outcome: LiveOutcome | null;
 };
 
+/**
+ * 重算时外面带进来的一条（`recount`）：这条对话此刻每一条的结论、**属于哪一轮**（作者 2026-10-12）。
+ *
+ * `round` 是提它的那一轮在后端的 id（变更集的 id 就是轮 id，`change_set.id = round_id`）；不知道（面板没报、老测试）是 `null`，
+ * 这一条就**不按轮拿掉**——宁可多留一条，也不凭一个不知道的值把作者刚处理的那一条从清单上抹掉。
+ */
+export type LiveFact<T> = LiveSeed<T> & { round: string | null };
+
 export type LiveState<T> = {
   /** 全局持久化偏好；退出当前预览不会改它。 */
   enabled: boolean;
@@ -141,12 +151,19 @@ export type LiveState<T> = {
   active: boolean;
   /**
    * 这一次预览的队列**算过没有**（作者 2026-09-23：「当每次离开 preview，重新进入时，会计算
-   * 新的待处理队列」）。进入那一刻算一次：这条对话里所有还待处理的，按卡片次序；之后只往里
-   * 加（AI 新提的接在后面），处理过的不拿掉。退出、换对话、设置里关掉，回到没算过。
+   * 新的待处理队列」）。进入那一刻算一次：这条对话里所有还待处理的，按卡片次序；之后 AI 新提的接进来，~~处理过的不拿掉~~——作者
+   * 2026-10-12 起每次有变化都重算一遍（`recount`：作废的、更早几轮处理过的拿掉，撤销回到待处理的放回来）。退出、换对话、设置里关掉，
+   * 回到没算过。
    *
    * 首次打开页面时预览是开着的（`active`）但队列没算过：第一条流过来的提议到了才算。
    */
   open: boolean;
+  /**
+   * 这一次的队列是**重算拿空的**：原来有几处，处理完、都拿掉了（CONTROL 2026-10-12：「队列空了就没有光标、胶囊照『全部处理完』
+   * 那一套」）。只在队列空着时有人读（`livePosition` / `liveAllHandled`）——进入预览时就没有一条（设置里重新打开、没有待处理的）
+   * 照旧不画胶囊，那不是「处理完了」，是「本来就没有」。
+   */
+  emptied: boolean;
   /**
    * 本轮的提议，**按 `rank` 排**——也就是卡片从上往下那一份次序。
    *
@@ -255,10 +272,21 @@ export type LiveEvent<T> =
    * 这一条的结论变了：作者（在侧栏或胶囊上）应用 / 放弃 / 撤销了它，或者同组另一版被采纳、
    * 它被顶掉了。`target` 是它此刻该怎么画（已应用且对得上 → 淡一档的那一份；别的 → `null`）。
    *
-   * **原位不动、光标不动、不往下跳**（作者 2026-09-23：「完成的卡片不自动从队列中去除」）。
+   * **这一下只换结论和画法：原位不动、光标不动、不往下跳**。~~（作者 2026-09-23：「完成的卡片不自动从队列中去除」）~~——作者
+   * 2026-10-12 起拿不拿掉归紧跟着的那一次重算（`recount`）管：它要知道「这一条是哪一轮的、最近一轮是哪一轮」，这一下手上没有。
    * ~~应用完就放行下一条，不再等满 5 秒~~——那是「处理掉的离队」那一版的规矩。
    */
   | { kind: "decided"; itemId: string; outcome: LiveOutcome | null; target: T | null; now: number }
+  /**
+   * **重算这一次的队列**（作者 2026-10-12：「每一轮对话结束、生成了新的条目，以及每次一点击接受/拒绝导致旧的条目失效等等后，就重新
+   * 计算……当点击撤销等，导致发生变化的时候，也要重新计算」）。外面带一份这条对话此刻**每一条**的结论和轮次（`items`，目录里有的全部）
+   * 和「最近一轮是哪一轮」（`latestRound`，`null` = 不知道，不按轮拿掉）进来，这里不读钟、不自己去读清单（CONTROL 定的第 5 条）。
+   *
+   * 留什么（CONTROL 2026-10-12 第 1 条）：待处理的不管哪一轮都留（预览中途变得定位不住、判成「失败」的也算待处理）；**最近一轮**里处理
+   * 过的留；更早几轮里处理过的拿掉；作废的不管哪一轮都拿掉——几版合成一格时只把作废那一版从花名册里拿掉，这一格照剩下那一版算。撤销
+   * 之后回到待处理、已经不在队里的那几条按名次放回原位。光标怎么落见 `recount` 那个函数。
+   */
+  | { kind: "recount"; items: readonly LiveFact<T>[]; latestRound: string | null; now: number }
   /**
    * 这一条要改画另一份，别的一概不动（不记「这一处变了」、不闪）：作品在它底下变了（同一章
    * 前面一条刚被应用），判定层给它重新定了位。见会话里 `noteProposalLocated` 那一段。
@@ -295,6 +323,7 @@ export function liveInit<T>(enabled: boolean): LiveState<T> {
     enabled,
     active: enabled,
     open: false,
+    emptied: false,
     queue: [],
     showing: -1,
     manual: false,
@@ -335,6 +364,7 @@ export function liveReduce<T>(
         ...state,
         active: true,
         open: true,
+        emptied: false,
         manual: event.manual,
         queue: [],
         showing: -1,
@@ -573,9 +603,14 @@ export function liveReduce<T>(
           target: event.target,
         }),
       };
-      // `showing` 是作者停在第几处这个光标，**不动**：「胶囊停在它身上」。
+      // `showing` 是作者停在第几处这个光标，**不动**：「胶囊停在它身上」。拿不拿掉、光标落到哪归紧跟着的那一次 `recount`。
       return { state: marked, effects };
     }
+
+    case "recount":
+      // 队列还没算过（首次打开、退出之后）就没有可重算的：进入预览那一下自己算。
+      if (!state.enabled || !state.open) return { state, effects };
+      return { state: recount(state, event.items, event.latestRound, event.now, effects), effects };
 
     case "retarget": {
       const at = indexOfItem(state.queue, event.itemId);
@@ -674,10 +709,12 @@ export function liveNextPending<T>(state: LiveState<T>): number | null {
  *
  * 「待处理」就是 live 面板上「待处理 X」那个数的口径：逐格问 `liveSlotStatus`，是 `pending` 的才算，**不另起一套**。所以已采纳、
  * 已拒绝、失败（预览中途变得定位不住的，本来就没法再应用）都算处理完；撤销一条（结论清回 `null`、回到待处理）、AI 新提的一条进了
- * 这次队列，它就又是 `false`。队列是空的不算：没有东西可完成。
+ * 这次队列，它就又是 `false`。~~队列是空的不算：没有东西可完成~~——**重算拿空的算**（`emptied`，CONTROL 2026-10-12：「队列空了就
+ * 没有光标、胶囊照『全部处理完』那一套」）：处理过的拿掉之后一条不剩，就是全部处理完了。进入预览时本来就空着的照旧不算。
  */
 export function liveAllHandled<T>(state: LiveState<T>): boolean {
-  return state.queue.length > 0 && state.queue.every((slot) => liveSlotStatus(slot) !== "pending");
+  if (state.queue.length === 0) return state.emptied;
+  return state.queue.every((slot) => liveSlotStatus(slot) !== "pending");
 }
 
 /**
@@ -761,17 +798,19 @@ export function liveTrail<T>(
 /**
  * 胶囊上那句「第 n / N 处」。
  *
- * `total` 是**这一次预览的队列有几处**——进入时算的待处理，加上之后流过来的；这一次里处理
- * 掉的**照旧算在里面**（作者 2026-09-23：「在当前次的队列中显示的卡片不变」）。`at` 是从 1
+ * `total` 是**这一次预览的队列此刻有几处**——进入时算的待处理，加上之后流过来的，每次重算之后的那个数（`recount`）。~~这一次里处理
+ * 掉的**照旧算在里面**（作者 2026-09-23：「在当前次的队列中显示的卡片不变」）~~——作者 2026-10-12：更早几轮处理过的、作废的「从
+ * 队列（胶囊数字以及清单）中移除」，最近一轮处理过的照旧算。`at` 是从 1
  * 数起的第几处，**没有光标时是 0**（走开了）——胶囊这时候照旧在，退回「共 N 处」。光标停在
  * 画不出来的那一处上照样报它的位置：它是一张卡，只是屏幕上没有 diff。
  *
- * 队列空着回 `null`：这一次还没有可看的，胶囊整个不画。
+ * 队列空着回 `null`：这一次还没有可看的，胶囊整个不画。**重算拿空的例外**（`emptied`）：回 `0 / 0`，胶囊照「全部处理完」那一套
+ * 画（`liveAllHandled`，CONTROL 2026-10-12）——作者刚把最后一条处理掉，胶囊不该一下子不见了、连「退出」都没处按。
  */
 export function livePosition<T>(
   state: LiveState<T>,
 ): { at: number; total: number } | null {
-  if (state.queue.length === 0) return null;
+  if (state.queue.length === 0) return state.emptied ? { at: 0, total: 0 } : null;
   return {
     at: liveCursor(state) === null ? 0 : state.showing + 1,
     total: state.queue.length,
@@ -896,6 +935,104 @@ function seed<T>(
     next = enqueue(next, { ...one, streamed }, now, []);
     if (one.target === null && one.outcome === null) next = markUnlocatable(next, one.itemId);
   }
+  return next;
+}
+
+/**
+ * **重算这一次的队列**（`recount` 事件；作者 2026-10-12，口径 CONTROL 同日定）。三步：
+ *
+ * 1. 走一遍现在的队列：作废的那一版从花名册里拿掉（一版不剩就整格拿掉）；这一格画的那一版有结论、又不是最近一轮的，整格拿掉。
+ *    「哪一轮」认的是画的那一版（`LiveFact.round`）：几版合成一格时，作者采纳的是哪一版，这一处就算哪一轮的。
+ * 2. 回到待处理、不在队里的（撤销了一条已经拿掉的）按名次放回去——它同一处的另几版还在队里，就只并进那一格的花名册，那一格画哪一版
+ *    不动（同撤销之前那一处的样子：撤销那一下 `decided` 已经把画着的那一版清回待处理）。「同一处」顺着 `derivedFrom` 往上认到头，
+ *    不只看直接上一版：第 3 版留在队里、第 1 版和第 2 版一起放回来时，第 1 版的直接下一版还不在队里。
+ * 3. 光标（CONTROL 第 3 条）：停着的那一格还在就跟着它（下标变了，「第 N 处」跟着变）；它被拿掉了就落到它原来后面的第一格，后面没有了
+ *    落到前一格，队列空了就没有光标——落到的那一格照「亮一处」那样跳过去画（`reveal`），光标和屏幕上画着的不许是两处。**不置
+ *    `manual`、不问 `advance`**：重算不是作者翻过，也不替他自动跳到别处去。
+ *
+ * 什么都没变就原样返回同一个对象：面板每重读一次就重算一次，不该每次都重画。
+ */
+function recount<T>(
+  state: LiveState<T>,
+  items: readonly LiveFact<T>[],
+  latestRound: string | null,
+  now: number,
+  effects: LiveEffect<T>[],
+): LiveState<T> {
+  const facts = new Map(items.map((one) => [one.itemId, one]));
+  const voided = (itemId: string) => facts.get(itemId)?.outcome === "superseded";
+  /** 有结论、属于更早的一轮：拿掉。哪一边不知道都不拿（见 `LiveFact.round`）。 */
+  const earlier = (itemId: string) => {
+    const round = facts.get(itemId)?.round ?? null;
+    return latestRound !== null && round !== null && round !== latestRound;
+  };
+  let changed = false;
+  const queue: LiveQueued<T>[] = [];
+  let showing = -1;
+  /** 光标那一格被拿掉时：它原来后面第一格留下来的，落在新队列的第几格。 */
+  let after = -1;
+  state.queue.forEach((slot, index) => {
+    const versions = slot.versions.filter((itemId) => !voided(itemId));
+    if (versions.length === 0) {
+      changed = true;
+      return;
+    }
+    let held = slot;
+    if (versions.length !== slot.versions.length) {
+      changed = true;
+      held = { ...slot, versions };
+      if (!versions.includes(slot.itemId)) {
+        /*
+          画着的那一版作废了、同一处还剩别的版（两版的结论各自报到、先后不定时会有这一拍）：改画剩下里采纳了的那一版，没有就画
+          最后那一版。
+        */
+        const drawn = versions.find((itemId) => facts.get(itemId)?.outcome === "adopted") ?? versions[versions.length - 1];
+        const fact = facts.get(drawn);
+        held = { ...held, itemId: drawn, target: fact?.target ?? null, outcome: fact?.outcome ?? null };
+      }
+    }
+    if (held.outcome !== null && earlier(held.itemId)) {
+      changed = true;
+      return;
+    }
+    if (index === state.showing) showing = queue.length;
+    else if (state.showing >= 0 && index > state.showing && after < 0) after = queue.length;
+    queue.push(held);
+  });
+  const relocated = state.showing >= 0 && showing < 0;
+  if (relocated) showing = after >= 0 ? after : queue.length - 1;
+  let next: LiveState<T> = { ...state, queue, showing };
+
+  const rankOf = (itemId: string) => facts.get(itemId)?.rank ?? Number.MAX_SAFE_INTEGER;
+  const rootOf = (itemId: string) => {
+    const seen = new Set<string>([itemId]);
+    let at = itemId;
+    for (;;) {
+      const up = facts.get(at)?.derivedFrom ?? null;
+      if (up === null || seen.has(up)) return at;
+      seen.add(up);
+      at = up;
+    }
+  };
+  const back = items
+    .filter((one) => one.outcome === null && one.target !== null && indexOfItem(next.queue, one.itemId) < 0)
+    .sort((left, right) => left.rank - right.rank);
+  for (const one of back) {
+    changed = true;
+    const root = rootOf(one.itemId);
+    const family = next.queue.findIndex((slot) => slot.versions.some((itemId) => rootOf(itemId) === root));
+    if (family >= 0) {
+      const slot = next.queue[family];
+      const versions = [...slot.versions, one.itemId].sort((left, right) => rankOf(left) - rankOf(right));
+      next = { ...next, queue: replaceAt(next.queue, family, { ...slot, versions }) };
+      continue;
+    }
+    // 放回来的不算这一轮流过来的（`streamed: false`）：不自动跳过去，作者自己点撤销的，光标照旧停在他那一处。
+    next = enqueue(next, { ...one, streamed: false }, now, []);
+  }
+  if (!changed) return state;
+  next = { ...next, emptied: next.queue.length === 0 && (state.queue.length > 0 || state.emptied) };
+  if (relocated && next.showing >= 0) return reveal(next, next.showing, now, effects);
   return next;
 }
 

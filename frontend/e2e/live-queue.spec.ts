@@ -73,12 +73,21 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: resolve(SHOTS, name), fullPage: false });
 }
 
-test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用、自己跳到下一条待处理的 3/3，以新正文为底 → 退回 2/3 淡一档 → 撤销（回到待处理、原位）→ 再应用又跳到 3/3 → 退出再点 1/2", async ({
+/*
+  ~~作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用、自己跳到下一条待处理的 3/3，以新正文为底 → 退回 2/3 淡一档 → 撤销（回到
+  待处理、原位）→ 再应用又跳到 3/3 → 退出再点 1/2~~——作者 2026-10-12：「此前所有轮次接受/拒绝的从队列（胶囊数字以及清单）中移除」。
+  第 2 张是第 1 轮的、最近一轮是第 2 轮：采纳之后当场拿掉（3 处变 2 处），胶囊上停不到它了——撤回改在侧栏那张卡上点，回来排回原位；
+  「留在原位、淡一档、胶囊上撤销」那几步改在第 2 轮（最近一轮）那一张上走。
+*/
+test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用：第 1 轮的当场拿掉、跳到下一条待处理的 2/2，以新正文为底 → 卡上撤回：排回原位 3/3 → 再应用 → 第 2 轮那一张应用：留在原位、退回去淡一档 → 胶囊上撤销（回到待处理、原位）→ 退出再点 1/2", async ({
   page,
   world,
 }) => {
   const created = await twoRoundsOfThree(world);
   expect(created.map((round) => round.length)).toEqual([2, 1]);
+  const secondId = created[0]?.[1];
+  const thirdId = created[1]?.[0];
+  if (secondId === undefined || thirdId === undefined) throw new Error("夹具没造出第 2、3 条");
 
   await page.goto("/");
   let sidebar = await openConversation(page);
@@ -112,51 +121,72 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await shot(page, "live-queue-1-second-card-2of3.png");
 
   /*
-    胶囊上应用：总数不变；侧栏那张卡变「已采纳」；**记下之后自己跳到下一条待处理的**（作者 2026-09-27：「胶囊上审批当前条目后会自动
+    胶囊上应用：侧栏那张卡变「已采纳」；**记下之后自己跳到下一条待处理的**（作者 2026-09-27：「胶囊上审批当前条目后会自动
     跳转到下一个需要审批的条目」）。~~切到这一条的正式页面、留在 2/3~~（作者 2026-09-26）——正式页面只在没有下一条时才停，见本文件
     最后那一条。第 3 条的 diff 以应用过第 2 条之后的正文为底。
+    ~~总数不变~~——第 2 张是第 1 轮的：采纳之后从队列里拿掉，3 处变 2 处，光标停在第 3 条上（「2/2」）。侧栏协作历史里那张卡照旧在
+    （那是对话记录，作者 2026-10-12 那一单只管 live 的队列）。
   */
+  const deck = capsule.getByRole("group", { name: "批阅这一条" });
   await capsule.getByRole("button", { name: "应用" }).click();
-  await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
-  await expect(position).toHaveText("3/3", { timeout: 15_000 });
-  await shot(page, "live-queue-2-applied-jumped-3of3.png");
+  await expect(sidebar.locator(`[data-proposed-item-id="${secondId}"] [data-settled-tag]`)).toHaveText("已采纳", { timeout: 15_000 });
+  await expect(position).toHaveText("2/2", { timeout: 15_000 });
+  await shot(page, "live-queue-2-applied-removed-2of2.png");
   const preview = page.getByLabel("正文预览");
   await expect(preview).toContainText("浆色怎么也仿不出来");
   const struck = (await preview.locator(".line-through").allTextContents()).join("");
   expect(struck).not.toMatch(/[仿怎么出来]/);
   expect(struck).toContain("市");
-  await shot(page, "live-queue-3-next-on-new-base-3of3.png");
+  await shot(page, "live-queue-3-next-on-new-base-2of2.png");
 
   /*
-    退回第 2 条，胶囊上撤销（撤回前会问一句，作者按「是」）。~~撤完标「已撤回」~~——作者 2026-09-23：
-    「撤销后可以再应用，这个没关系的。」撤销 = 回到采纳之前：它留在原位、回到待处理，胶囊上又是
-    应用 / 放弃 / 重新抽卡（~~在此基础上修改~~，作者 10-11），正文上的 diff 恢复正常画法（不淡）。
+    撤回第 2 张：它不在队里了，在侧栏那张卡上撤回（撤回前会问一句，作者按「是」）。~~撤完标「已撤回」~~——作者 2026-09-23：「撤销后可以
+    再应用，这个没关系的。」撤销 = 回到采纳之前：回到待处理，**按名次排回原位**（第 2 处），光标还停在第 3 条上——「3/3」（CONTROL
+    2026-10-12：「撤回 A → A 回到待处理、排回原位」）。
   */
+  page.once("dialog", (dialog) => void dialog.accept());
+  await sidebar.locator(`[data-proposed-item-id="${secondId}"]`).getByRole("button", { name: "撤回", exact: true }).click();
+  await expect(position).toHaveText("3/3", { timeout: 15_000 });
+  await expect(heads()).toHaveCount(3);
+  await expect(sidebar.getByText("已撤回")).toHaveCount(0);
+  await shot(page, "live-queue-3b-undone-back-in-place-3of3.png");
+
+  // 再应用一次（真后端：撤回之后 PATCH 不再回 409）：退回第 2 处应用，又拿掉、跳到第 3 条。
   await capsule.getByRole("button", { name: "上一处" }).click();
   await expect(position).toHaveText("2/3");
-  // 走开再回来看它：已应用的那一份淡一档；停在已采纳的条目上胶囊整枚变绿、不摆「已应用」小签（作者 2026-09-27，`data-live-adopted`）。
+  await expect(deck.getByRole("button", { name: "应用" })).toBeEnabled({ timeout: 15_000 });
+  await deck.getByRole("button", { name: "应用" }).click();
+  await expect(sidebar.locator(`[data-proposed-item-id="${secondId}"] [data-settled-tag]`)).toHaveText("已采纳", { timeout: 15_000 });
+  await expect(position).toHaveText("2/2", { timeout: 15_000 });
+
+  /*
+    第 3 条是第 2 轮（最近一轮）的：应用之后**留在原位**，跳到下一条待处理的（绕回第 1 条：「1/2」）。走回去看它：已应用的那一份淡一档；
+    停在已采纳的条目上胶囊整枚变绿、不摆「已应用」小签（作者 2026-09-27，`data-live-adopted`）。胶囊上撤销（撤回前会问一句）：留在原位、
+    回到待处理，胶囊上又是应用 / 放弃 / 重新抽卡（~~在此基础上修改~~，作者 10-11），正文上的 diff 恢复正常画法（不淡）。
+  */
+  await expect(deck.getByRole("button", { name: "应用" })).toBeEnabled({ timeout: 15_000 });
+  await deck.getByRole("button", { name: "应用" }).click();
+  await expect(sidebar.locator(`[data-proposed-item-id="${thirdId}"] [data-settled-tag]`)).toHaveText("已采纳", { timeout: 15_000 });
+  await expect(position).toHaveText("1/2", { timeout: 15_000 });
+  await capsule.getByRole("button", { name: "下一处" }).click();
+  await expect(position).toHaveText("2/2");
   await expect(page.locator("[aria-label='正文预览'] [data-faint]").first()).toBeVisible();
   await expect(capsule).toHaveAttribute("data-live-adopted", "");
   await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
   await expect(page.getByText("这一条已经采纳了")).toBeVisible();
-  await shot(page, "live-queue-3b-back-applied-faint-2of3.png");
+  await shot(page, "live-queue-3c-latest-round-applied-faint-2of2.png");
   page.once("dialog", (dialog) => void dialog.accept());
   await capsule.getByRole("button", { name: "撤销" }).click();
-  const deck = capsule.getByRole("group", { name: "批阅这一条" });
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
   await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
   await expect(deck.getByRole("button", { name: "重新抽卡" })).toBeVisible();
-  await expect(position).toHaveText("2/3");
+  await expect(position).toHaveText("2/2");
   await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
   await expect(page.locator("[aria-label='正文预览'] [data-faint]")).toHaveCount(0);
-  await expect(heads()).toHaveCount(3);
+  // 第 1、3 条待处理（第 2 条已采纳）。
+  await expect(heads()).toHaveCount(2);
   await expect(sidebar.getByText("已撤回")).toHaveCount(0);
-  await shot(page, "live-queue-4-undone-pending-2of3.png");
-
-  // 再应用一次（真后端：撤回之后 PATCH 不再回 409）：又跳到下一条待处理的 3/3。
-  await deck.getByRole("button", { name: "应用" }).click();
-  await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
-  await expect(position).toHaveText("3/3", { timeout: 15_000 });
+  await shot(page, "live-queue-4-undone-pending-2of2.png");
 
   // 退出，再点一张卡：重新算队列，处理过的那一条不在了。
   await capsule.getByRole("button", { name: "退出 live mode" }).click();
@@ -197,8 +227,11 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   await shot(page, "live-r1-card-not-rendered-capsule-three-buttons.png");
 
   await deck.getByRole("button", { name: "应用" }).click();
-  // 记下之后跳到下一条待处理的（作者 2026-09-27）。
-  await expect(position).toHaveText("3/3", { timeout: 15_000 });
+  /*
+    记下之后跳到下一条待处理的（作者 2026-09-27）。~~「3/3」~~——第 2 张是第 1 轮的、最近一轮是第 2 轮：采纳之后从队列里拿掉（作者
+    2026-10-12），3 处变 2 处，光标停在第 3 条上。
+  */
+  await expect(position).toHaveText("2/2", { timeout: 15_000 });
   // 真的落盘：后端那一章的正文是改过的，那一条记成了已采纳。
   await expect
     .poll(async () => {
@@ -220,7 +253,12 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   await shot(page, "live-r1-back-to-reply-adopted.png");
 });
 
-test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；跳到下一条待处理的；那一条留在原位标「已拒绝」；撤销 → 回到待处理 → ✓ 应用真的落盘", async ({
+/*
+  ~~胶囊上 ✕ 点一下就放弃（不开框、不带理由）；跳到下一条待处理的；那一条留在原位标「已拒绝」；撤销 → 回到待处理 → ✓ 应用真的落盘~~——
+  作者 2026-10-12：第 1 轮拒绝的那一条从队列里拿掉（最近一轮是第 2 轮）。撤回改在侧栏那张卡上点；「留在原位标『已拒绝』、胶囊上撤销」
+  改在第 2 轮那一张上走。
+*/
+test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；第 1 轮的那一条拿掉、跳到下一条待处理的；卡上撤回 → 排回原位；第 2 轮的那一条放弃之后留在原位标「已拒绝」、胶囊上撤销 → 回到待处理 → ✓ 应用真的落盘", async ({
   page,
   world,
 }) => {
@@ -230,7 +268,8 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；跳到下
   */
   const created = await twoRoundsOfThree(world);
   const firstId = created[0]?.[0];
-  if (firstId === undefined) throw new Error("夹具没造出第 1 条");
+  const thirdId = created[1]?.[0];
+  if (firstId === undefined || thirdId === undefined) throw new Error("夹具没造出第 1、3 条");
   await page.goto("/");
   const sidebar = await openConversation(page);
   const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
@@ -239,6 +278,7 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；跳到下
   await heads().first().click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   const position = capsule.locator("span.tabular-nums");
+  const rows = page.getByRole("region", { name: "live mode 进度" }).locator("[data-live-queue-row]");
   await expect(position).toHaveText("1/3");
   const patches: unknown[] = [];
   page.on("request", (request) => {
@@ -252,34 +292,53 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；跳到下
   expect(patches).toEqual([{ status: "rejected" }]);
   await expect(sidebar.getByText(/放弃理由：/)).toHaveCount(0);
 
-  // 记下之后跳到下一条待处理的（作者 2026-09-27）；退回去，那一条留在原位标「已拒绝」、不画预览。
-  await expect(position).toHaveText("2/3", { timeout: 15_000 });
-  await capsule.getByRole("button", { name: "上一处" }).click();
-  await expect(position).toHaveText("1/3");
-  // 已拒绝：整枚淡红、读屏说「已拒绝」（~~胶囊上一颗「已拒绝」小签~~，作者 2026-09-27：「不再显示状态小签」）。
-  await expect(capsule).toHaveAttribute("data-live-tone", "rejected");
-  await expect(capsule.locator("[data-live-status]")).toHaveText("已拒绝");
-  await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
-  await expect(page.getByLabel("正文预览")).toHaveCount(0);
+  // 记下之后跳到下一条待处理的（作者 2026-09-27）；第 1 条是第 1 轮的，拿掉：3 处变 2 处，光标停在原来的第 2 条上。
+  await expect(position).toHaveText("1/2", { timeout: 15_000 });
+  await expect(rows).toHaveCount(2);
 
-  // —— 撤销：回到待处理，留在原位，胶囊又给应用 / 放弃 / 重新抽卡（不问确认：拒绝没碰过作品）。——
   let confirmed = 0;
   page.on("dialog", (dialog) => {
     confirmed += 1;
     void dialog.accept();
   });
+  // —— 卡上撤回（不问确认：拒绝没碰过作品）：回到待处理、排回原位（第 1 处），光标还停在原来那一条上：「2/3」。——
+  await sidebar.locator(`[data-proposed-item-id="${firstId}"]`).getByRole("button", { name: "撤回", exact: true }).click();
+  await expect(position).toHaveText("2/3", { timeout: 15_000 });
+  await expect(heads()).toHaveCount(3);
+  expect(confirmed).toBe(0);
+
+  /*
+    第 3 条是第 2 轮（最近一轮）的：✕ 之后**留在原位**标「已拒绝」，跳到下一条待处理的（绕回第 1 条）。走回去：整枚淡红、读屏说「已拒绝」
+    （~~胶囊上一颗「已拒绝」小签~~，作者 2026-09-27：「不再显示状态小签」）、不画预览。
+  */
+  await capsule.getByRole("button", { name: "下一处" }).click();
+  await expect(position).toHaveText("3/3");
+  await capsule.getByRole("button", { name: "放弃" }).click();
+  await expect(sidebar.locator(`[data-proposed-item-id="${thirdId}"] [data-settled-tag]`)).toHaveText("已拒绝", { timeout: 15_000 });
+  await expect(position).toHaveText("1/3", { timeout: 15_000 });
+  await rows.nth(2).click();
+  await expect(position).toHaveText("3/3");
+  await expect(capsule).toHaveAttribute("data-live-tone", "rejected");
+  await expect(capsule.locator("[data-live-status]")).toHaveText("已拒绝");
+  await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
+  await expect(page.getByLabel("正文预览")).toHaveCount(0);
+
+  // —— 胶囊上撤销：回到待处理，留在原位，胶囊又给应用 / 放弃 / 重新抽卡（不问确认：拒绝没碰过作品）。——
   const deck = capsule.getByRole("group", { name: "批阅这一条" });
   await deck.getByRole("button", { name: "撤销" }).click();
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
   await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
   await expect(deck.getByRole("button", { name: "撤销" })).toHaveCount(0);
-  await expect(position).toHaveText("1/3");
+  await expect(position).toHaveText("3/3");
   await expect(capsule).toHaveAttribute("data-live-tone", "plain");
   await expect(heads()).toHaveCount(3);
   expect(confirmed).toBe(0);
-  await shot(page, "live-queue-6-rejected-undone-pending-1of3.png");
+  await shot(page, "live-queue-6-rejected-undone-pending-3of3.png");
 
-  // —— ✓：真的应用成功、落盘。——
+  // —— ✓（第 1 条，撤回之后回到待处理的那一条）：真的应用成功、落盘。——
+  await rows.nth(0).click();
+  await expect(position).toHaveText("1/3");
+  await expect(deck.getByRole("button", { name: "应用" })).toBeEnabled({ timeout: 15_000 });
   await deck.getByRole("button", { name: "应用" }).click();
   await expect(sidebar.locator(`[data-proposed-item-id="${firstId}"] [data-settled-tag]`)).toHaveText("已采纳", { timeout: 15_000 });
   await expect

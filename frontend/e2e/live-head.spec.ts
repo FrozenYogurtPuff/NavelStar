@@ -200,23 +200,29 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(head(page).getByRole("button", { name: "展开队列", exact: true })).toHaveAttribute("aria-expanded", "false");
       await shootCard(page, "4-collapsed.png");
 
-      // 收着按 ✓：真的采纳（侧栏那张卡变「已采纳」），记下之后自己跳到下一条待处理的。
+      /*
+        收着按 ✓：真的采纳（侧栏那张卡变「已采纳」），记下之后自己跳到下一条待处理的。~~「2/3」~~——第 1 条是第 1 轮的、最近一轮是
+        第 2 轮：采纳之后从队列里拿掉（作者 2026-10-12），光标停在原来的第 2 条上：「1/2」。
+      */
       await head(page).getByRole("button", { name: "应用", exact: true }).click();
       await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(1, { timeout: 15_000 });
-      await expect(count(page)).toHaveText("2/3", { timeout: 15_000 });
+      await expect(count(page)).toHaveText("1/2", { timeout: 15_000 });
       // 收着按下一处：真的跳。
       await head(page).getByRole("button", { name: "下一处", exact: true }).click();
-      await expect(count(page)).toHaveText("3/3");
+      await expect(count(page)).toHaveText("2/2");
       await expect(card(page).locator("[data-live-queue]")).toHaveCount(0);
 
-      // —— ✓✓：第 1–3 处里还待处理的两条一次写进去；全部处理完：抬头换成完成那一档、退出钮写着「退出」。——
+      /*
+        —— ✓✓：第 1–2 处里还待处理的两条一次写进去；全部处理完：抬头换成完成那一档、退出钮写着「退出」。——
+        ~~「已采纳 3」~~：第 1 轮那两条采纳之后拿掉，队列里只剩第 2 轮（最近一轮）那一条、留着（作者 2026-10-12）。侧栏三张卡照旧都是「已采纳」。
+      */
       await expect(head(page).getByRole("button", { name: "一次同意到这一条", exact: true })).toBeEnabled({ timeout: 15_000 });
       await head(page).getByRole("button", { name: "一次同意到这一条", exact: true }).click();
       await expect(head(page)).toHaveAttribute("data-live-done", "", { timeout: 30_000 });
       await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(3);
       await expect(head(page).getByRole("button", { name: "退出 live mode", exact: true })).toHaveText("退出");
       await head(page).getByRole("button", { name: "展开队列", exact: true }).click();
-      await expect(card(page).locator("[data-live-panel-counts]")).toHaveText("待处理 0 · 已采纳 3 · 已拒绝 0 · 失败 0");
+      await expect(card(page).locator("[data-live-panel-counts]")).toHaveText("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0");
       await shootCard(page, "3-all-done.png");
 
       // —— 退出：真的退了，卡回到「没有待处理的提议」。——
@@ -250,10 +256,10 @@ test("协作栏拖到最窄（260）：抬头不横滚、不撑宽页面，批�
     expect(seen.exitTop, JSON.stringify(seen)).toBe(seen.countTop);
     await shootCard(page, "5-260-wide.png");
 
-    // 第二行那几颗照样按得到：✓ 真的采纳。
+    // 第二行那几颗照样按得到：✓ 真的采纳。~~「2/3」~~：第 1 轮的那一条采纳之后拿掉（作者 2026-10-12）。
     await head(page).getByRole("button", { name: "应用", exact: true }).click();
     await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(1, { timeout: 15_000 });
-    await expect(count(page)).toHaveText("2/3", { timeout: 15_000 });
+    await expect(count(page)).toHaveText("1/2", { timeout: 15_000 });
     expectNoSideways(await measureHead(head(page)));
   } finally {
     await world.dispose();

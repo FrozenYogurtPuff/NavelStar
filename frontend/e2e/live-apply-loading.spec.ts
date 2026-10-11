@@ -120,7 +120,11 @@ async function watch(page: Page) {
 
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { __seen: Seen }).__seen);
 
-test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写成跳到下一条；走到第 4 处按 ✓✓，胶囊下面「正在应用 k / 3」一条条往上走，全部写成那一行消失，跳到后面第一条待处理的第 5 处的预览", async ({
+/*
+  五轮各一条：最近一轮是第 5 轮。作者 2026-10-12 起前四轮里采纳的那几条当场从队列里拿掉（「此前所有轮次接受/拒绝的从队列（胶囊数字以及
+  清单）中移除」），胶囊上的数跟着变：~~「2/5」「4/5」「5/5」~~ → 「1/4」「3/4」「1/1」。
+*/
+test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写成跳到下一条（第 1 轮的那一条拿掉，1/4）；走到原来的第 4 处按 ✓✓，胶囊下面「正在应用 k / 3」一条条往上走，全部写成那一行消失，跳到后面第一条待处理的那一处（原来的第 5 处，1/1）的预览", async ({
   page,
   world,
 }) => {
@@ -130,7 +134,8 @@ test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写�
 
   // 单条 ✓：按下去到落定之间，它转圈、这一组别的都按不下去；落定之后跳到下一条待处理的。
   await capsule.getByRole("button", { name: "应用", exact: true }).click();
-  await expect(count).toHaveText("2/5", { timeout: 15_000 });
+  // ~~「2/5」~~：第 1 条是第 1 轮的，采纳之后拿掉，光标停在原来的第 2 条上。
+  await expect(count).toHaveText("1/4", { timeout: 15_000 });
   const single = await seen(page);
   // 每一拍都是这样：转的只有「应用」，一颗都按不下去（没有哪一拍转着圈、别的还能点）；胶囊是平常的底色——正文先写进去、状态后记上，
   // 中间那一拍它对着新正文判「找不到」，不许跟着闪成失败的淡灰。
@@ -146,21 +151,25 @@ test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写�
   // 单条不走「正在应用」那一行。
   expect(single.progress).toEqual([]);
 
-  // 走到第 4 处，✓✓：第 2–4 处里待处理的 3 条。
+  // 走到原来的第 4 处，✓✓：从头到这里待处理的 3 条（原来的第 2–4 处；~~「3/5」「4/5」~~）。
   await capsule.getByRole("button", { name: "下一处" }).click();
-  await expect(count).toHaveText("3/5");
+  await expect(count).toHaveText("2/4");
   await capsule.getByRole("button", { name: "下一处" }).click();
-  await expect(count).toHaveText("4/5");
+  await expect(count).toHaveText("3/4");
   await expect(capsule.getByRole("button", { name: "一次同意到这一条" })).toBeEnabled();
   await watch(page);
   await capsule.getByRole("button", { name: "一次同意到这一条" }).click();
 
-  // 全部写成：跳到当前（第 4 处）之后第一条待处理的——第 5 处，显示它的预览；那一行没了、不留话。
-  await expect(count).toHaveText("5/5", { timeout: 30_000 });
+  /*
+    全部写成：跳到当前（原来的第 4 处）之后第一条待处理的——原来的第 5 处，显示它的预览；那一行没了、不留话。~~「5/5」~~：写成的那三条
+    都是更早几轮的，一条条拿掉，只剩它：「1/1」。
+  */
+  await expect(count).toHaveText("1/1", { timeout: 30_000 });
   await expect(page.getByLabel("正文预览")).toBeVisible();
   await expect(page.locator("[data-live-applying]")).toHaveCount(0);
   await expect(page.locator("[data-live-check-all-note]")).toHaveCount(0);
-  await expect(panel.locator("[data-live-panel-counts]")).toHaveText("待处理 1 · 已采纳 4 · 已拒绝 0 · 失败 0");
+  // ~~「已采纳 4」~~：采纳的四条都是更早几轮的，都拿掉了。
+  await expect(panel.locator("[data-live-panel-counts]")).toHaveText("待处理 1 · 已采纳 0 · 已拒绝 0 · 失败 0");
   // 预览是以写成之后的正文为底画的：前四处都已经是改过的样子。
   for (const edit of EDITS.slice(0, 4)) await expect(page.getByLabel("正文预览")).toContainText(edit.text);
 
@@ -181,7 +190,8 @@ test("减少动态效果（prefers-reduced-motion）：转圈不转、藏掉，�
   await watch(page);
   await capsule.getByRole("button", { name: "一次同意到这一条" }).click();
 
-  await expect(count).toHaveText("3/3", { timeout: 30_000 });
+  // ~~「3/3」~~：写成的那两条是第 1、2 轮的（最近一轮是第 3 轮），拿掉，只剩第 3 条（作者 2026-10-12）。
+  await expect(count).toHaveText("1/1", { timeout: 30_000 });
   await expect(page.locator("[data-live-applying]")).toHaveCount(0);
   const reduced = await seen(page);
   expect(reduced.progress).toEqual(["正在应用 0 / 2", "正在应用 1 / 2"]);

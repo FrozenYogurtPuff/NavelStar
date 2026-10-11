@@ -349,12 +349,14 @@ describe("live mode · 同一条提议又更新了", () => {
 });
 
 /**
- * 作者 2026-09-23：「完成的卡片不自动从队列中去除，也就是说在当前次的队列中显示的卡片不变」。
+ * ~~作者 2026-09-23：「完成的卡片不自动从队列中去除，也就是说在当前次的队列中显示的卡片不变」~~——作者 2026-10-12 推翻：更早几轮处理
+ * 过的、作废的从队列里拿掉。拿掉归重算（`recount`，见文件末「队列重算」那一组）；**`decided` 这一下照旧只在原位换结论和画法**，下面
+ * 这几条问的就是这一下（同一轮里处理过的，重算之后也照旧留在原位）。
  *
  * ~~处理完就放行下一条，不再等满 5 秒~~、~~处理完最后一条就回普通模式~~——那是「处理掉的离队、
  * 光标跳走」那一版的规矩，下面四条原来钉的就是它。
  */
-describe("live mode · 作者应用 / 放弃了这一条：留在原位", () => {
+describe("live mode · 作者应用 / 放弃了这一条：`decided` 原位换结论（留不留归重算）", () => {
   it("应用之后停在原处（状态机这一层不跳，跳是会话那一层批阅之后的事）：总数不变；光标那一条的状态是已采纳（胶囊整枚变绿），那个词只留给读屏", () => {
     /*
       b 到了当场就亮（2026-10-11），所以先退回 a 再应用它。~~变异点：`decided` 里照旧走 `advance`（放行下一条），这里会多出 "b"~~——
@@ -488,10 +490,11 @@ describe("live mode · 作者自己点了前进 / 后退", () => {
     expect(state.manual).toBe(true);
   });
 
-  it("前进经过已经处理掉的那一条，不跳过它", () => {
+  it("前进经过已经处理掉的那一条（还在队里的：最近一轮里的），不跳过它", () => {
     /*
       ~~前进跳过已经处理掉的那一条~~：作者 2026-09-23 之后处理过的留在原位，前进后退照样
-      经过它（CONTROL 补充单一 C）——停在它身上，胶囊上说一句它的结论。
+      经过它（CONTROL 补充单一 C）——停在它身上，胶囊上说一句它的结论。2026-10-12 起还在队里的处理过的只剩最近一轮里的（更早的由
+      `recount` 拿掉），经过的规矩不变。
     */
     const { state } = drive([
       proposed("a", t0),
@@ -759,8 +762,9 @@ describe("live mode · 胶囊上那句「第几处」", () => {
     expect(livePosition(state)).toEqual({ at: 2, total: 3 });
   });
 
-  it("处理掉的那一条照旧算在总数里", () => {
+  it("处理掉的那一条：`decided` 这一下不改总数；同一轮里的，重算之后也照旧算在总数里", () => {
     const { state } = drive([
+      { kind: "entered", items: [], manual: false, now: t0 },
       proposed("a", t0),
       proposed("b", t0 + 100),
       decided("a", t0 + 200),
@@ -769,6 +773,25 @@ describe("live mode · 胶囊上那句「第几处」", () => {
     // 分母缩一格的话，「2/3」会在作者眼皮底下跳成「2/2」，看着像
     // 少提了一条。变异点：`total` 改成数没处理掉的那几条，这一句红。
     expect(livePosition(state)?.total).toBe(2);
+    /*
+      ~~处理掉的那一条照旧算在总数里~~（作者 2026-09-23）——2026-10-12 起只有**最近一轮**里处理过的照旧算（更早几轮的、作废的拿掉，
+      见文件末「队列重算」那一组）。a、b 都是这一轮的：重算之后 a 照旧在。
+    */
+    const recounted = drive(
+      [
+        {
+          kind: "recount",
+          items: [
+            { itemId: "a", target: null, derivedFrom: null, rank: 0, outcome: "adopted", round: "r1" },
+            { itemId: "b", target: { where: "b" }, derivedFrom: null, rank: 0, outcome: null, round: "r1" },
+          ],
+          latestRound: "r1",
+          now: t0 + 300,
+        },
+      ],
+      state,
+    ).state;
+    expect(livePosition(recounted)?.total).toBe(2);
   });
 
   it("没有正在看的那一处时 `at` 是 0，不是上一处的号", () => {
@@ -970,7 +993,8 @@ describe("live mode · 全部处理完", () => {
     expect(liveAllHandled(more.state)).toBe(false);
   });
 
-  it("队列是空的不算完（没有东西可完成）", () => {
+  // 重算拿空的（作者处理完、都拿掉了）算完，见文件末「队列重算」那一组（CONTROL 2026-10-12）。
+  it("队列本来就空着不算完（没有东西可完成）", () => {
     expect(liveAllHandled(liveInit<Spot>(true))).toBe(false);
   });
 });
@@ -1272,5 +1296,218 @@ describe("live mode · 同一处两版，采纳一版、另一版作废", () => 
       { kind: "restored", items: [seed("a", "superseded", null), seed("a2", "adopted", "a")], now: t0 },
     ]).state;
     expect(second.queue[0]).toMatchObject({ itemId: "a2", outcome: "adopted", versions: ["a", "a2"], target: { where: "a2 已应用" } });
+  });
+});
+
+/**
+ * **队列随时重算**（作者 2026-10-12：「最近一轮已经确认接受/拒绝的仍然保留，此前所有轮次接受/拒绝的从队列（胶囊数字以及清单）中移除，
+ * 所有已作废的移除。当点击撤销等，导致发生变化的时候，也要重新计算」）。口径 CONTROL 同日定：待处理的不管哪一轮都留；最近一轮里处理过的
+ * 留；更早几轮里处理过的、作废的拿掉；撤销回到待处理的排回原位；光标停着的那一条拿掉了就落到后一条，后面没有落到前一条。
+ *
+ * 重算由外面带「每一条的结论、属于哪一轮」和「最近一轮是哪一轮」进来（`recount`），这一层不读钟、不去读清单。
+ */
+describe("live mode · 队列重算（作者 2026-10-12）", () => {
+  const RANK: Record<string, number> = { a: 0, b: 1, c: 2, c2: 3, d: 4 };
+  /** 外面带进来的一条：哪一轮、此刻什么结论。落点照「待处理画它自己、有结论的不画」给（这一组不问画法）。 */
+  const fact = (
+    itemId: string,
+    round: string | null,
+    outcome: "adopted" | "rejected" | "superseded" | "stale" | "reverted" | null = null,
+    derivedFrom: string | null = null,
+  ) => ({
+    itemId,
+    target: outcome === null ? { where: itemId } : null,
+    derivedFrom,
+    rank: RANK[itemId],
+    outcome,
+    round,
+  });
+  const recount = (
+    items: ReturnType<typeof fact>[],
+    latestRound: string | null,
+    now: number,
+  ): LiveEvent<Spot> => ({ kind: "recount", items, latestRound, now });
+  const ids = (state: LiveState<Spot>) => state.queue.map((slot) => slot.itemId);
+  const at = (itemId: string, now: number) => proposed(itemId, now, itemId, RANK[itemId]);
+  /** 预览开着（这条对话的队列算过了），这一轮在生成。 */
+  const opened: LiveEvent<Spot>[] = [
+    { kind: "entered", items: [], manual: false, now: t0 },
+    { kind: "round", now: t0 },
+  ];
+
+  /** 两轮：第 1 轮 a 采纳、b 待处理；第 2 轮 c 采纳、d 待处理。光标照流过来的样子停在 d。 */
+  const twoRounds = () =>
+    drive([
+      ...opened,
+      at("a", t0 + 100),
+      at("b", t0 + 200),
+      decided("a", t0 + 300, "adopted", { where: "a 已应用" }),
+      { kind: "roundEnd", now: t0 + 400 },
+      { kind: "round", now: t0 + 500 },
+      at("c", t0 + 600),
+      at("d", t0 + 700),
+      decided("c", t0 + 800, "adopted", { where: "c 已应用" }),
+    ]);
+  const twoRoundFacts = () => [fact("a", "r1", "adopted"), fact("b", "r1"), fact("c", "r2", "adopted"), fact("d", "r2")];
+
+  it("两轮：第 1 轮 a（已采纳）、b（待处理），第 2 轮 c（已采纳）、d（待处理）→ 队列是 b、c、d（a 拿掉），M = 3；光标跟着 d、「第 3 处」", () => {
+    const before = twoRounds().state;
+    expect(ids(before)).toEqual(["a", "b", "c", "d"]);
+    expect(liveCursor(before)?.itemId).toBe("d");
+
+    const { state, effects } = drive([recount(twoRoundFacts(), "r2", t0 + 900)], before);
+    // 刀「不拿更早几轮的」：a 还在，这一句红。
+    expect(ids(state)).toEqual(["b", "c", "d"]);
+    expect(livePosition(state)).toEqual({ at: 3, total: 3 });
+    expect(liveCursor(state)?.itemId).toBe("d");
+    // 光标那一条还在：不跳、不算作者翻过。
+    expect(revealed(effects)).toEqual([]);
+    expect(state.manual).toBe(before.manual);
+    // 最近一轮处理过的 c 留着、照旧是「已采纳」。
+    expect(state.queue.map((slot) => liveSlotStatus(slot))).toEqual(["pending", "adopted", "pending"]);
+  });
+
+  it("没变就原样返回（面板每重读一次就重算一次，不该每次都重画）", () => {
+    const once = drive([recount(twoRoundFacts(), "r2", t0 + 900)], twoRounds().state).state;
+    expect(drive([recount(twoRoundFacts(), "r2", t0 + 1000)], once).state).toBe(once);
+  });
+
+  it("第 2 轮里 c2 采纳、c 作废（同一处的另一条，各占一格）→ c 拿掉、只剩 c2，M 减一；第 3 轮开始 → c2（上一轮处理过）拿掉，b、d 留", () => {
+    const base = drive([
+      ...opened,
+      at("b", t0 + 100),
+      { kind: "roundEnd", now: t0 + 200 },
+      { kind: "round", now: t0 + 300 },
+      at("c", t0 + 400),
+      at("c2", t0 + 500),
+      at("d", t0 + 600),
+    ]).state;
+    expect(ids(base)).toEqual(["b", "c", "c2", "d"]);
+    const decidedState = drive(
+      [decided("c2", t0 + 700, "adopted", { where: "c2 已应用" }), decided("c", t0 + 710, "superseded")],
+      base,
+    ).state;
+    // `decided` 这一下只换结论，不拿掉。
+    expect(ids(decidedState)).toEqual(["b", "c", "c2", "d"]);
+
+    const round2 = [fact("b", "r1"), fact("c", "r2", "superseded"), fact("c2", "r2", "adopted"), fact("d", "r2")];
+    const second = drive([recount(round2, "r2", t0 + 800)], decidedState).state;
+    // 刀「不拿作废的」：c 还在，这一句红。
+    expect(ids(second)).toEqual(["b", "c2", "d"]);
+    expect(livePosition(second)?.total).toBe(3);
+
+    // 第 3 轮开始：「最近一轮」换成第 3 轮（这一轮还没提东西），c2 是上一轮处理过的。
+    const third = drive([{ kind: "round", now: t0 + 900 }, recount(round2, "r3", t0 + 900)], second).state;
+    expect(ids(third)).toEqual(["b", "d"]);
+    expect(third.queue.every((slot) => liveSlotStatus(slot) === "pending")).toBe(true);
+  });
+
+  it("几版合成一格时（c2 由 c 改出）：采纳 c2、c 作废 → 只从花名册里拿掉 c，这一格还在、画 c2，M 不变、不再摆「第 1 / 2 版」；撤销 c2 → c 回到花名册，还是一格", () => {
+    const merged = drive([
+      ...opened,
+      at("b", t0 + 100),
+      at("c", t0 + 200),
+      derived("c2", "c", t0 + 300),
+      decided("c2", t0 + 400, "adopted", { where: "c2 已应用" }),
+      decided("c", t0 + 410, "superseded"),
+    ]).state;
+    expect(merged.queue.map((slot) => slot.versions)).toEqual([["b"], ["c", "c2"]]);
+    const facts = [fact("b", "r1"), fact("c", "r1", "superseded"), fact("c2", "r1", "adopted", "c")];
+    const kept = drive([recount(facts, "r1", t0 + 500)], merged).state;
+    expect(kept.queue.map((slot) => [slot.itemId, slot.versions])).toEqual([
+      ["b", ["b"]],
+      ["c2", ["c2"]],
+    ]);
+    expect(liveVersions(kept)).toBeNull();
+
+    // 撤销 c2：后端把 c2 放回待处理、c 也从作废放回待处理。那一下 `decided` 只报到画着的 c2；c 已经不在队里，靠重算并回同一格。
+    const undone = drive(
+      [
+        decided("c2", t0 + 600, null, { where: "c2" }),
+        recount([fact("b", "r1"), fact("c", "r1"), fact("c2", "r1", null, "c")], "r1", t0 + 600),
+      ],
+      kept,
+    ).state;
+    expect(undone.queue.map((slot) => [slot.itemId, slot.versions, liveSlotStatus(slot)])).toEqual([
+      ["b", ["b"], "pending"],
+      ["c2", ["c", "c2"], "pending"],
+    ]);
+  });
+
+  it("撤回 a（更早一轮、已经拿掉）→ a 回到待处理、按名次排回原位；光标不动，不自动跳过去", () => {
+    const pruned = drive([recount(twoRoundFacts(), "r2", t0 + 900)], twoRounds().state).state;
+    expect(ids(pruned)).toEqual(["b", "c", "d"]);
+
+    const facts = [fact("a", "r1"), fact("b", "r1"), fact("c", "r2", "adopted"), fact("d", "r2")];
+    const { state, effects } = drive([recount(facts, "r2", t0 + 1000)], pruned);
+    // 刀「撤回不放回」：a 不在，这一句红。
+    expect(ids(state)).toEqual(["a", "b", "c", "d"]);
+    expect(liveSlotStatus(state.queue[0])).toBe("pending");
+    expect(liveCursor(state)?.itemId).toBe("d");
+    expect(livePosition(state)).toEqual({ at: 4, total: 4 });
+    expect(revealed(effects)).toEqual([]);
+    // 放回来的不算这一轮流过来的：之后 `round` 放开自动跳也不会跳到它。
+    expect(state.queue[0]).toMatchObject({ streamed: false, revealedAt: null });
+  });
+
+  it("光标停在被拿掉的那一条上 → 落到它后面那一条（跳过去画）；后面没有了 → 落到前一条；队列空了 → 没有光标、胶囊照「全部处理完」", () => {
+    // 光标挪到 c（第 2 轮采纳的），第 3 轮开始：c 拿掉，落到它后面的 d。
+    const onC = drive([recount(twoRoundFacts(), "r2", t0 + 900), { kind: "stepped", delta: -1, now: t0 + 950 }], twoRounds().state).state;
+    expect(liveCursor(onC)?.itemId).toBe("c");
+    const after = drive([recount(twoRoundFacts(), "r3", t0 + 1000)], onC);
+    // 刀「光标不重落」：光标没了（或者还指着第 2 格、换成了别的那一条却没跳过去），这几句红。
+    expect(ids(after.state)).toEqual(["b", "d"]);
+    expect(liveCursor(after.state)?.itemId).toBe("d");
+    expect(livePosition(after.state)).toEqual({ at: 2, total: 2 });
+    expect(revealed(after.effects)).toEqual(["d"]);
+    // 重算不算作者翻过：`manual` 原样（光标挪到 c 是作者按的，那一下置的）。
+    expect(after.state.manual).toBe(onC.manual);
+
+    // 光标停在 d，d 也处理掉了（拒绝）：第 3 轮开始，c、d 都拿掉，后面没有了，落到前一条 b。
+    const onD = drive([decided("d", t0 + 1100, "rejected")], drive([recount(twoRoundFacts(), "r2", t0 + 900)], twoRounds().state).state).state;
+    expect(liveCursor(onD)?.itemId).toBe("d");
+    const back = drive(
+      [recount([fact("a", "r1", "adopted"), fact("b", "r1"), fact("c", "r2", "adopted"), fact("d", "r2", "rejected")], "r3", t0 + 1200)],
+      onD,
+    );
+    expect(ids(back.state)).toEqual(["b"]);
+    expect(liveCursor(back.state)?.itemId).toBe("b");
+    expect(revealed(back.effects)).toEqual(["b"]);
+
+    // b 也处理掉了、又换了一轮：一条不剩。没有光标，胶囊照「全部处理完」那一套（0 / 0、算完）。
+    const empty = drive(
+      [
+        decided("b", t0 + 1300, "rejected"),
+        recount([fact("a", "r1", "adopted"), fact("b", "r1", "rejected"), fact("c", "r2", "adopted"), fact("d", "r2", "rejected")], "r4", t0 + 1400),
+      ],
+      back.state,
+    ).state;
+    expect(empty.queue).toEqual([]);
+    expect(liveCursor(empty)).toBeNull();
+    expect(livePosition(empty)).toEqual({ at: 0, total: 0 });
+    expect(liveAllHandled(empty)).toBe(true);
+    // 进入预览时本来就空着的不是「处理完了」：照旧不画胶囊、不算完。
+    const never = drive([{ kind: "entered", items: [], manual: true, now: t0 }]).state;
+    expect(livePosition(never)).toBeNull();
+    expect(liveAllHandled(never)).toBe(false);
+  });
+
+  it("待处理的不管哪一轮都留，预览中途变得定位不住（失败）的也算待处理；不知道哪一轮、不知道最近一轮是哪一轮：不按轮拿掉", () => {
+    const failing = drive([{ kind: "retarget", itemId: "b", target: null }], twoRounds().state).state;
+    expect(liveSlotStatus(failing.queue[1])).toBe("failed");
+    const pruned = drive([recount([fact("a", "r1", "adopted"), { ...fact("b", "r1"), target: null }, fact("c", "r2", "adopted"), fact("d", "r2")], "r9", t0 + 900)], failing).state;
+    expect(ids(pruned)).toEqual(["b", "d"]);
+
+    const unknownLatest = drive([recount(twoRoundFacts(), null, t0 + 900)], twoRounds().state).state;
+    expect(ids(unknownLatest)).toEqual(["a", "b", "c", "d"]);
+    const unknownRound = drive([recount([fact("a", null, "adopted"), fact("b", "r1"), fact("c", "r2", "adopted"), fact("d", "r2")], "r2", t0 + 900)], twoRounds().state).state;
+    expect(ids(unknownRound)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("队列还没算过（首次打开、退出之后）：重算什么都不做", () => {
+    const closed = liveInit<Spot>(true);
+    expect(drive([recount([fact("a", "r1")], "r1", t0)], closed).state).toBe(closed);
+    const exited = drive([{ kind: "exit", now: t0 + 1 }], twoRounds().state).state;
+    expect(drive([recount(twoRoundFacts(), "r2", t0 + 2)], exited).state.queue).toEqual([]);
   });
 });

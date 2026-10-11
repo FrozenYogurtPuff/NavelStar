@@ -912,11 +912,16 @@ export type Session = {
     readAt: number,
     /**
      * 用不上（卡上写「失败」）：记在目录里，但**不进 live 队列**——进入预览时不排它，流过来也不追加（作者 2026-09-23）。已经在这一次
-     * 队列里、之后才变成失败的，照旧留在原位（「这一次的队列不变」），换成定位不住的画法。不传 = 不是。
+     * 队列里、之后才变成失败的，照旧留在原位（它算待处理，重算也不拿掉它，CONTROL 2026-10-12），换成定位不住的画法。不传 = 不是。
      */
     failed?: boolean,
     /** 这一条是哪一类、卡上标题是什么（live 面板那一行上摆的，作者 2026-09-23 P4）。不传就沿用上一次报的。 */
     face?: LiveFace,
+    /**
+     * 这一条是**哪一轮**提的：它那个变更集的 id，就是那一轮在后端的 id（`change_set.id = round_id`）。live 重算队列时拿它认「更早几轮里
+     * 处理过的」（作者 2026-10-12，`liveMode.ts` 的 `recount`）。不传就沿用上一次报的；一次都没报过 = 不知道，不按轮拿掉。
+     */
+    round?: string,
   ) => void;
   /**
    * 一条提议**已经有结论了**（应用 / 放弃，或者被同组另一条顶掉）——`ChangeListPanel`
@@ -924,8 +929,8 @@ export type Session = {
    *
    * 和 `noteProposalLocated` 是一对：那一个只报还待处理的，处理掉的那一条从此没人再
    * 提起。缺了这一只，这一次预览里它就一直画着待处理的红绿、还锁着作品，胶囊上也说不出
-   * 「已应用」「已放弃」（作者 2026-09-23：处理过的留在原位、换个画法）。~~「下一处」会一头
-   * 撞回它（`neighbour` 只跳过收了口的）~~——09-23 起前进后退本来就经过它。
+   * 「已应用」「已放弃」（作者 2026-09-23：处理过的留在原位、换个画法——10-12 起只有最近一轮的留，更早几轮的、作废的由重算拿掉）。
+   * ~~「下一处」会一头撞回它（`neighbour` 只跳过收了口的）~~——09-23 起前进后退本来就经过它。
    */
   noteProposalSettled: (
     itemId: string,
@@ -938,7 +943,17 @@ export type Session = {
     readAt: number,
     /** 同 `noteProposalLocated` 的 `face`。 */
     face?: LiveFace,
+    /** 同 `noteProposalLocated` 的 `round`。 */
+    round?: string,
   ) => void;
+  /**
+   * 这条对话**最新那一轮**在后端叫什么（`CollabThread` 报：库里读回来的那一轮是它自己的 id；本次会话里跑的那一轮，提过提议的是提议那一组
+   * 的 id，还没提的给它屏幕上的 id——那个 id 和哪一组都对不上，正好就是「最近一轮里还没有处理过的」）。新的一轮一开始它就换了。
+   *
+   * live 拿它重算队列：最近一轮里处理过的留、更早几轮处理过的拿掉（作者 2026-10-12）。`null`、没报过（那一格没挂、历史还没读回来）
+   * = 不知道，不按轮拿掉。
+   */
+  noteLatestRound: (threadId: string, roundId: string | null) => void;
   /**
    * **新的一轮 AI 回答开始了**（L11 补）。live 拿它放开「作者接管了本轮」那道闸：手动
    * 前进 / 后退之后本轮不再自动跳，下一轮恢复（prd 第 38 行）。
@@ -2162,10 +2177,11 @@ function SessionState({
   const liveArrivedRef = useRef<Set<string>>(new Set());
   /**
    * **这条对话里面板报上来的每一张卡**：待处理的带落点（`null` = 定位不住），有结论的带
-   * 结论和「已应用」那一份画法。进入预览那一刻就从这里算队列（待处理的全部，按名次）。
+   * 结论和「已应用」那一份画法。进入预览那一刻就从这里算队列（待处理的全部，按名次）；之后每次重算（`recountLive`）也从这里取
+   * 「每一条的结论、属于哪一轮」（作者 2026-10-12）。
    *
    * ~~只记待处理的，有结论的一报上来就删掉~~：那时处理过的离队。作者 2026-09-23 之后它们
-   * 留在这一次预览的原位上，得知道它们现在怎么画。
+   * 留在这一次预览的原位上，得知道它们现在怎么画；10-12 起最近一轮的留、别的由重算拿掉，拿掉的撤销之后要放回来，也得从这里取。
    *
    * `sig` 是判定层那一份画法的指纹，用来认「这一条的提议本身变没变」（变了才算「这一处
    * 变了」、闪一下）；底稿变了而画法没变的，走 `retarget` 悄悄换掉。
@@ -2185,6 +2201,8 @@ function SessionState({
         failed: boolean;
         /** live 面板那一行上摆的（哪一类、标题）。 */
         face: LiveFace | null;
+        /** 哪一轮提的（变更集的 id = 轮 id）；`null` = 面板没报过。重算拿它认「更早几轮」（`recountLive`）。 */
+        round: string | null;
       }
     >
   >(new Map());
@@ -2446,9 +2464,13 @@ function SessionState({
   /** 这一轮流过来的里头还有没读到的（目录里还没有它，见 `roundArrivalsRef`）。 */
   const roundStillLocating = () =>
     [...roundArrivalsRef.current].some((itemId) => !liveCardsRef.current.has(itemId));
-  /** 送「生成完」那一下（`liveMode.ts` 的 `roundEnd`）：「轮播中」收掉、跳回第一条待处理的。 */
+  /**
+   * 送「生成完」那一下（`liveMode.ts` 的 `roundEnd`）：「轮播中」收掉、跳回第一条待处理的。先重算一遍（作者 2026-10-12：「每一轮对话
+   * 结束、生成了新的条目……就重新计算」），跳回去的那一下落在重算之后的队列上。
+   */
   const endRoundNow = () => {
     cancelRoundEndWait();
+    recountLive();
     runLiveFollowing({ kind: "roundEnd", now: Date.now() });
   };
   /** 正等着这一轮读完的：面板每报上来一条问一次，读完了就结束。 */
@@ -2974,6 +2996,31 @@ function SessionState({
   }, []);
   const [collabRevealToken, setCollabRevealToken] = useState(0);
   const liveThreadRef = useRef<string | null>(null);
+  /**
+   * 每条对话最新那一轮在后端叫什么（`noteLatestRound`，`CollabThread` 报）。按对话记、不在换对话时清：新对话第一句时这一份比「钉上」
+   * 先到（见下面换对话那一段的草稿那一支），按对话查就不怕谁先谁后。
+   */
+  const liveLatestRoundRef = useRef(new Map<string, string | null>());
+  /**
+   * **重算这一次的队列**（作者 2026-10-12，`liveMode.ts` 的 `recount`）：把目录里每一条此刻的结论、属于哪一轮，连同这条对话最新那一轮，
+   * 一起交给状态机。什么时候送：面板报上来一条（结论变了、撤销回到待处理、读到新的）、最新那一轮换了（新的一轮开始、它的第一条提议
+   * 落了库）、一轮回答结束。没变的话状态机原样返回，不重画。
+   *
+   * 失败的那几条落点按 `null` 给（同 `seedOf`）：它们回到待处理也不放回队列。
+   */
+  const recountLive = () => {
+    const items = [...liveCardsRef.current].map(([itemId, card]) => ({
+      itemId,
+      target: card.failed ? null : card.shot,
+      derivedFrom: card.derivedFrom,
+      rank: card.rank,
+      outcome: card.outcome,
+      round: card.round,
+    }));
+    const thread = liveThreadRef.current;
+    const latestRound = thread === null ? null : (liveLatestRoundRef.current.get(thread) ?? null);
+    runLive({ kind: "recount", items, latestRound, now: Date.now() });
+  };
   // 面板在 passive effect 上报定位；父级若也用 passive，会在子级报告之后误清新缓存。
   useLayoutEffect(() => {
     const id = threadPin?.threadId ?? null;
@@ -7821,6 +7868,7 @@ function SessionState({
     readAt: number,
     failed: boolean,
     face: LiveFace | undefined,
+    round: string | undefined,
   ) => {
     /*
       面板每次重读都会把整批原样报一遍，所以这里比的是**那一份变没变**，不是「报过没有」。
@@ -7871,6 +7919,7 @@ function SessionState({
       readAt,
       failed,
       face: face ?? had?.face ?? null,
+      round: round ?? had?.round ?? null,
     });
     const state = liveRef.current;
     const queued = state.queue.some((one) => one.versions.includes(itemId));
@@ -7922,6 +7971,12 @@ function SessionState({
       return;
     }
     /*
+      **撤销之后回到待处理、而它已经被重算拿掉了**（更早一轮的、或者作废了的，作者 2026-10-12）：交给外面紧跟着的那一次重算放回去
+      （`recountLive`）。不在这里照「晚到的一条」插：它同一处的另一版可能还在队里（采纳了第 2 版、第 1 版作废拿掉，撤销第 2 版两版都回来），
+      重算认得出同一处、并进那一格的花名册；这里插就是另占一格，胶囊上同一处数成两处。
+    */
+    if (reopened) return;
+    /*
       **预览开着时晚一步读回来的待处理，接进这一次的队列**：面板分批读、重读都会晚到，不接
       的话作者进来那一刻面板只读回了一半，总数就少了后一半。预览没开就只记在目录里——首次
       打开一条对话不被历史提议拽着走（CONTROL 2026-09-23 第 5 条）。
@@ -7940,13 +7995,14 @@ function SessionState({
     rank: number,
     readAt: number,
     face: LiveFace | undefined,
+    round: string | undefined,
   ) => {
     /*
-      **有结论的那一条留在目录里**，记着它现在是哪一档、怎么画（作者 2026-09-23：「完成的
-      卡片不自动从队列中去除」）。~~结论一落就从目录里删掉，重开时不复活~~——「不复活」
+      **有结论的那一条留在目录里**，记着它现在是哪一档、怎么画、是哪一轮的。~~（作者 2026-09-23：「完成的卡片不自动从队列中去除」）~~
+      ——10-12 起队列里留不留由重算定（`recountLive`，它要的就是目录里这一份）。~~结论一落就从目录里删掉，重开时不复活~~——「不复活」
       今天由「进入预览只收待处理的」守着（`enterPreview`），不靠删。
 
-      在这一次的队列里就原位换画法：已应用、对得上的画淡一档，别的不画、胶囊上说一句。
+      在这一次的队列里就先原位换画法（已应用、对得上的画淡一档，别的不画、胶囊上说一句），拿不拿掉归紧跟着的那一次重算。
     */
     const had = liveCardsRef.current.get(itemId);
     // 旧清单报的结论同样不认：撤回之后它已经回到待处理，还拿着「已采纳」那一份的面板不许把它按回去。
@@ -7962,6 +8018,7 @@ function SessionState({
     ) {
       had.readAt = readAt;
       if (face !== undefined) had.face = face;
+      if (round !== undefined) had.round = round;
       return;
     }
     liveCardsRef.current.set(itemId, {
@@ -7974,6 +8031,7 @@ function SessionState({
       // 有了结论就不再是「用不上的待处理」。
       failed: false,
       face: face ?? had?.face ?? null,
+      round: round ?? had?.round ?? null,
     });
     liveArrivedRef.current.delete(itemId);
     if (liveRef.current.queue.some((one) => one.versions.includes(itemId))) {
@@ -8111,7 +8169,8 @@ function SessionState({
           对话时预览本来就开着，那一支走不进去，作者点第二张卡看到的就是 1/1——作者 09-22
           连着报了三次的「每点一个卡片才把这个卡片加到显示列表中」。
 
-          预览已经开着就不重算：这一次的队列不变（「在当前次的队列中显示的卡片不变」）。
+          预览已经开着就不重新进入：~~这一次的队列不变（「在当前次的队列中显示的卡片不变」）~~——作者 2026-10-12 起队列随时重算
+          （`recountLive`），点一张卡不另算一次。
         */
         const state = liveRef.current;
         if (state.enabled && (!state.active || !state.open)) enterPreview(true);
@@ -8129,7 +8188,7 @@ function SessionState({
       */
       clearChangePreview: () => runLive({ kind: "exit", now: Date.now() }),
       releasePreview: () => {
-        // live 预览开着：处理过的留在原位，由 `noteProposalSettled` 交代怎么画；这里不动。
+        // live 预览开着：处理过的怎么画、留不留由 `noteProposalSettled` 和紧跟着的重算交代（作者 2026-10-12）；这里不动。
         if (liveRef.current.open) return;
         runLive({ kind: "dismiss" });
       },
@@ -8286,18 +8345,19 @@ function SessionState({
         roundArrivalsRef.current.add(itemId);
         fireReadyProposals();
       },
-      noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt, failed = false, face) => {
-        // 下面几支各自早早 `return`；不管走哪一支，目录变了就重数一遍「待处理 N 条」（live 面板）。
+      noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt, failed = false, face, round) => {
+        // 下面几支各自早早 `return`；不管走哪一支，目录变了就重数一遍「待处理 N 条」（live 面板）、重算一遍队列（作者 2026-10-12）。
         try {
-          noteLocated(itemId, target, derivedFromItemId, rank, readAt, failed, face);
+          noteLocated(itemId, target, derivedFromItemId, rank, readAt, failed, face, round);
         } finally {
           recountLivePending();
+          recountLive();
           settleRoundEnd();
         }
       },
-      noteProposalSettled: (itemId, outcome, applied, rank, readAt, face) => {
+      noteProposalSettled: (itemId, outcome, applied, rank, readAt, face, round) => {
         try {
-          noteSettled(itemId, outcome, applied, rank, readAt, face);
+          noteSettled(itemId, outcome, applied, rank, readAt, face, round);
         } finally {
           recountLivePending();
           settleRoundEnd();
@@ -8311,6 +8371,17 @@ function SessionState({
         ) {
           landAfterDecision(want);
         }
+        /*
+          **跳完再重算**（作者 2026-10-12）。先重算的话，它是更早一轮的那一条时当场被拿掉、光标落到后面那一格——`landAfterDecision` 看见
+          光标换了，当成「作者按完走开了」不跳；跳完再算，光标已经停在下一条待处理的上，拿掉的那一格不碍事。
+        */
+        recountLive();
+      },
+      noteLatestRound: (threadId, roundId) => {
+        if (liveLatestRoundRef.current.get(threadId) === roundId) return;
+        liveLatestRoundRef.current.set(threadId, roundId);
+        // 换了「最近一轮」：上一轮处理过的这时拿掉（CONTROL 2026-10-12：「新的一轮开始」）。不是正看着的这条对话就只记下。
+        if (threadId === liveThreadRef.current) recountLive();
       },
       noteRoundStart: () => {
         // 新一轮开了：上一轮要是还在等着读完再结束，不等了（`round` 会把「在生成」「这一轮流进来过」重新记一遍）。
