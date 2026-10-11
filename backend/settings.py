@@ -98,7 +98,14 @@ def works_root() -> Path:
 
 
 def works_root_setting() -> dict[str, Any]:
-    """Describe the stored works root and the effective configured location."""
+    """Describe the stored works root and the effective configured location.
+
+    ``defaultPackageCount``：不填作品文件夹时用的那个（运行文件夹的 ``data/``）里有几本书。作者朋友 10-11 换版本：
+    旧设置里的作品文件夹是一条绝对路径，跟着 data 复制过来，指的地方没了，选书那一页一本都没有；书其实就在新版的
+    data 里。选书那一页拿它说「data 里有 N 本书，要改回用 data 吗？」，改不改由作者点，这里不动设置。
+    """
+    from .storage import package_names
+
     settings = user_settings()
     stored = settings.get("worksRoot")
     stored_text = stored if isinstance(stored, str) else ""
@@ -115,6 +122,7 @@ def works_root_setting() -> dict[str, Any]:
         "effective": str(effective),
         "source": source,
         "exists": effective.is_dir(),
+        "defaultPackageCount": len(package_names(app_data_dir().expanduser().resolve())),
     }
 
 

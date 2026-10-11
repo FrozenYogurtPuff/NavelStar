@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import signal
@@ -200,7 +201,8 @@ def test_a_leftover_record_of_a_dead_instance_is_cleared(tmp_path: Path) -> None
     port = closed.getsockname()[1]
     closed.close()
     (home / "data" / ".running.json").write_text(
-        json.dumps({"pid": dead.pid, "port": port, "url": f"http://127.0.0.1:{port}/"}), encoding="utf-8",
+        json.dumps({"pid": dead.pid, "port": port, "url": f"http://127.0.0.1:{port}/", "home": str(home.resolve())}),
+        encoding="utf-8",
     )
     thread, result = _start(home, open_page=False)
     try:
@@ -220,7 +222,10 @@ def test_a_record_whose_pid_lives_but_whose_address_is_silent_is_cleared(tmp_pat
     stale_port = silent.getsockname()[1]
     silent.close()
     (home / "data" / ".running.json").write_text(
-        json.dumps({"pid": os.getpid(), "port": stale_port, "url": f"http://127.0.0.1:{stale_port}/"}), encoding="utf-8",
+        json.dumps({
+            "pid": os.getpid(), "port": stale_port, "url": f"http://127.0.0.1:{stale_port}/", "home": str(home.resolve()),
+        }),
+        encoding="utf-8",
     )
     thread, result = _start(home, open_page=False)
     try:
@@ -233,6 +238,79 @@ def test_a_record_whose_pid_lives_but_whose_address_is_silent_is_cleared(tmp_pat
     finally:
         _stop(thread)
     assert result == {"code": 0} and _running(home) is None
+
+
+class _Answers(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *_args: Any) -> None:
+        pass
+
+
+def _answering_server() -> http.server.HTTPServer:
+    """一个真在答话的服务（站在「旧版那个还开着的 NavelStar」的位置上）。"""
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Answers)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.mark.parametrize("recorded_home", ["elsewhere", "missing"])
+def test_a_live_record_copied_over_from_another_folder_does_not_get_the_page(
+    tmp_path: Path, opened: list[str], recorded_home: str,
+) -> None:
+    # 作者朋友 10-11 换版本：旧版还开着，就把整个 data 复制进了新版。记录跟着过来，pid 活着、地址也答话——可那是
+    # 旧版的服务、开的是旧版那份 data。交给它，浏览器开到旧版那里，新版从来没起过。要：照常起自己的服务、写自己的
+    # 记录、开自己的页面。记录里没写运行文件夹的（出过的版本都写，只有手造的才缺）同样认不出是这儿的。
+    home = tmp_path / "新版" / "NavelStar"
+    (home / "data").mkdir(parents=True)
+    old = _answering_server()
+    try:
+        old_url = f"http://127.0.0.1:{old.server_address[1]}/"
+        assert launcher.answers(old_url)
+        record: dict[str, Any] = {"pid": os.getpid(), "port": old.server_address[1], "url": old_url}
+        if recorded_home == "elsewhere":
+            record["home"] = str((tmp_path / "旧版" / "NavelStar").resolve())
+        (home / "data" / ".running.json").write_text(json.dumps(record), encoding="utf-8")
+        thread, result = _start(home)
+        try:
+            _wait(lambda: (_running(home) or {}).get("url") not in (None, old_url) or "code" in result)
+            assert "code" not in result, "把页面交给了别的文件夹的那个服务，自己没起"
+            mine = _running(home)
+            assert mine is not None and mine["home"] == str(home.resolve())
+            assert launcher.answers(mine["url"])
+            _wait(lambda: bool(opened))
+            assert opened == [mine["url"]]
+        finally:
+            _stop(thread)
+        assert result == {"code": 0} and _running(home) is None
+    finally:
+        old.shutdown()
+        old.server_close()
+    assert "written for another folder" in (home / "data" / "logs" / "navelstar.log").read_text(encoding="utf-8")
+
+
+def test_a_record_of_this_same_folder_spelled_another_way_still_gets_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[str],
+) -> None:
+    # 同一个文件夹照旧只开一个服务：记录里的运行文件夹换个写法（这里带一段「data/..」），解析之后是同一个，就交给它。
+    home = tmp_path / "NavelStar"
+    (home / "data").mkdir(parents=True)
+    running = _answering_server()
+    try:
+        url = f"http://127.0.0.1:{running.server_address[1]}/"
+        record = {"pid": os.getpid(), "port": running.server_address[1], "url": url, "home": str(home / "data" / "..")}
+        (home / "data" / ".running.json").write_text(json.dumps(record), encoding="utf-8")
+        started: list[str] = []
+        monkeypatch.setattr(launcher, "start_service", lambda app: started.append("service"))
+        assert launcher.run(home) == 0
+        assert started == []
+        assert opened == [url]
+        assert _running(home) == record
+    finally:
+        running.shutdown()
+        running.server_close()
 
 
 def test_the_no_browser_switch_opens_nothing(tmp_path: Path, opened: list[str]) -> None:

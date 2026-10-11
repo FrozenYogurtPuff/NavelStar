@@ -67,6 +67,18 @@ def test_a_missing_bundled_python_is_explained_instead_of_flashing_away(tmp_path
     assert "找不到" in finished.stdout and "解压" in finished.stdout
 
 
+def test_the_mac_guide_says_how_to_change_versions_without_losing_the_books() -> None:
+    # 作者朋友 10-11 换新版本时出过事：旧版还开着就复制 data、或者用鼠标拖（同一个盘里拖是移动）。这三句写在「换新版本」那一节里。
+    text = (MACOS / "使用说明.txt").read_text(encoding="utf-8")
+    changing = text[text.index("三、换新版本"):text.index("四、")]
+    for sentence in (
+        "先把旧版本的终端窗口关掉，再复制。",
+        "用复制、粘贴，别用鼠标拖：同一个盘里拖动是移动，不是复制。",
+        "复制之前先把旧的 data 另外备份一份",
+    ):
+        assert sentence in changing, sentence
+
+
 def test_the_mac_guide_says_how_to_let_it_open_the_first_time() -> None:
     text = (MACOS / "使用说明.txt").read_text(encoding="utf-8")
     for essential in (

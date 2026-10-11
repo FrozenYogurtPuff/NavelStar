@@ -408,6 +408,8 @@ class WorksRootResponse(ResponseModel):
     effective: str
     source: Literal["env", "settings", "default"]
     exists: bool
+    # 不填作品文件夹时用的那个（运行文件夹的 data/）里有几本书：作品文件夹找不到了，选书那一页拿它问要不要改回去。
+    default_package_count: int
 
 
 class SkillSummary(ResponseModel):

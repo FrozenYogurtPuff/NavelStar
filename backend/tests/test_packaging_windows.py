@@ -27,6 +27,20 @@ def test_the_guide_is_utf8_with_bom_and_says_the_essentials() -> None:
         assert essential in text, essential
 
 
+def test_the_guide_says_how_to_change_versions_without_losing_the_books() -> None:
+    # 作者朋友 10-11 换新版本时出过事：旧版还开着就复制 data、或者用鼠标拖（同一个盘里拖是移动）。这三句写在「换新版本」那一节里。
+    raw = (WINDOWS / "使用说明.txt").read_bytes()
+    assert b"\n" not in raw.replace(b"\r\n", b""), "说明要整份 CRLF（记事本里不乱行）"
+    text = raw[3:].decode("utf-8")
+    changing = text[text.index("三、换新版本"):text.index("四、")]
+    for sentence in (
+        "先把旧版本的小黑窗口关掉，再复制。",
+        "用复制、粘贴，别用鼠标拖：同一个盘里拖动是移动，不是复制。",
+        "复制之前先把旧的 data 另外备份一份",
+    ):
+        assert sentence in changing, sentence
+
+
 def test_the_embedded_python_path_file_puts_app_on_sys_path() -> None:
     lines = (WINDOWS / "python._pth.template").read_text(encoding="ascii").splitlines()
     assert "..\\..\\app" in lines and "Lib\\site-packages" in lines and "import site" in lines

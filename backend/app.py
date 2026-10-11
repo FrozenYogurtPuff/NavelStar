@@ -251,6 +251,7 @@ from .storage import (
     load_work,
     load_writing_rules,
     package_db_path,
+    package_names,
     package_schema_version,
 )
 from .timeline import (
@@ -1233,15 +1234,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
     def list_packages_route() -> dict[str, Any]:
         root = works_root().expanduser().resolve()
-        packages = (
-            sorted(
-                entry.name
-                for entry in root.iterdir()
-                if entry.is_dir() and entry.name.endswith(PACKAGE_SUFFIX)
-            )
-            if root.is_dir()
-            else []
-        )
+        packages = package_names(root)
         current = None
         selected = app.state.default_package
         if selected is not None:

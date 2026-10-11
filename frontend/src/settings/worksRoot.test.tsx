@@ -56,12 +56,13 @@ function stubWorksRoot(get: Answer, put?: Answer): Call[] {
   return calls;
 }
 
-/** 一份好的响应，四个字段齐。每条测试只改自己要问的那几个。 */
+/** 一份好的响应，五个字段齐。每条测试只改自己要问的那几个。 */
 const STORED = {
   worksRoot: "/Users/x/书",
   effective: "/Users/x/书",
   source: "settings",
   exists: true,
+  defaultPackageCount: 0,
 };
 
 const input = () => screen.getByLabelText(WORKS_ROOT_LABEL) as HTMLInputElement;
@@ -163,8 +164,8 @@ describe("作品文件夹这一格", () => {
    */
   it("保存后「现在去这儿找」是后端展开过的那条路径，不是输入框里的原文", async () => {
     stubWorksRoot(
-      { payload: { worksRoot: "", effective: "/Users/x/NavelStar", source: "default", exists: true } },
-      { payload: { worksRoot: "~/书", effective: "/Users/x/书", source: "settings", exists: true } },
+      { payload: { worksRoot: "", effective: "/Users/x/NavelStar", source: "default", exists: true, defaultPackageCount: 0 } },
+      { payload: { worksRoot: "~/书", effective: "/Users/x/书", source: "settings", exists: true, defaultPackageCount: 0 } },
     );
 
     render(<WorksRootPanel />);
@@ -189,7 +190,7 @@ describe("作品文件夹这一格", () => {
   it("清空再保存，body 里带着一个空串——不是省略这个键，也不是 null", async () => {
     const calls = stubWorksRoot(
       { payload: STORED },
-      { payload: { worksRoot: "", effective: "/Users/x/NavelStar", source: "default", exists: true } },
+      { payload: { worksRoot: "", effective: "/Users/x/NavelStar", source: "default", exists: true, defaultPackageCount: 0 } },
     );
 
     render(<WorksRootPanel />);

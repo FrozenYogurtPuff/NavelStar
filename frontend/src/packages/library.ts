@@ -6,6 +6,7 @@ import type {
   PackageSelection,
   WriteFailure,
 } from "../api/writes";
+import type { WorksRoot } from "../api/settings";
 import { HISTORY_TITLE } from "../history/versions";
 import { GENERAL_SETTINGS_TITLE, SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
 
@@ -561,4 +562,47 @@ export function leaveGate({
 export function openFailureMessage(result: Fetched<PackageSelection>): string | null {
   if (result.ok) return null;
   return `没能打开：${switchReason(result.failure)}`;
+}
+
+// ---------------------------------------------------------------------------
+// 作品文件夹找不到了（选书那一页）
+// ---------------------------------------------------------------------------
+
+/**
+ * 那颗按钮上的字。按下去是 `PUT /settings/works-root` 传空串：把设置里那条作品文件夹删掉，退回运行文件夹的 data
+ * （同设置里「作品文件夹」那一格清空再保存）。
+ */
+export const WORKS_ROOT_BACK_TO_DATA = "改回用 data";
+
+/** 选书那一页上，作品文件夹找不到时说的那句话；`offer` 为真时后面跟一颗「改回用 data」。 */
+export type WorksRootGone = { sentence: string; offer: boolean };
+
+/**
+ * 作品文件夹指着一个不存在的地方时，选书那一页说什么（作者朋友 10-11 换版本时撞上的，CONTROL 派单）。
+ *
+ * 旧设置里的作品文件夹是一条绝对路径，跟着 data 复制到新版之后照旧指着旧的地方；那里没了，书单一本都没有。屏幕上原来
+ * 只有那句泛泛的「一部都没有列出来，去设置里看看」，要点进设置才看得到「这个文件夹现在不存在」，而且没人告诉他书其实就在
+ * 新版的 data 里——他以为书丢了。
+ *
+ * - 文件夹在：`null`，这一页照旧。
+ * - 不在、是设置里填的、data 里有书：说出路径和 data 里的本数，问要不要改回去（`offer`）。
+ * - 别的不在：只说找不到。data 里没书时改回去也是空的；环境变量指的（`source` 是 `env`），删设置里那一项也不生效。
+ *
+ * **不自动改设置、不挪书**：只说，由作者点。路径用后端那一份 `effective`（`~` 展开过，程序真去找的那一条）。
+ */
+export function worksRootGone(root: WorksRoot): WorksRootGone | null {
+  if (root.exists) return null;
+  const missing = `作品文件夹 ${root.effective} 找不到了。`;
+  if (root.source === "settings" && root.defaultPackageCount > 0) {
+    return {
+      sentence: `${missing}这台电脑上 data 里有 ${root.defaultPackageCount} 本书，要改回用 data 吗？`,
+      offer: true,
+    };
+  }
+  return { sentence: missing, offer: false };
+}
+
+/** 「改回用 data」没存上：后端那句原样带上（同设置里那一格的「没能保存：…」）。 */
+export function backToDataFailureMessage(failure: WriteFailure): string {
+  return `没能改回用 data：${failure.detail}`;
 }

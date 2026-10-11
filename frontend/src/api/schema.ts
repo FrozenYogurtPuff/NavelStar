@@ -4412,6 +4412,8 @@ export interface components {
             source: "env" | "settings" | "default";
             /** Exists */
             exists: boolean;
+            /** Defaultpackagecount */
+            defaultPackageCount: number;
         };
         /** WritingRule */
         WritingRule: {

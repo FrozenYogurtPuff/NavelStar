@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { fetchWorksRoot, saveWorksRoot, type WorksRootLoad } from "../api/settings";
 import { createPackage, selectPackage } from "../api/writes";
 import { SettingsModal } from "../settings/SettingsModal";
 import { Glyph } from "../ui";
@@ -9,6 +10,7 @@ import {
   type ShelfBook,
 } from "./bookshelf";
 import {
+  backToDataFailureMessage,
   createFailureMessage,
   HOME_SETTINGS_LABEL,
   HOME_TITLE,
@@ -18,6 +20,8 @@ import {
   packageNameProblem,
   ROSTER_LABEL,
   rosterEmptySentence,
+  WORKS_ROOT_BACK_TO_DATA,
+  worksRootGone,
 } from "./library";
 import { NewPackageDialog, useRoster } from "./PackageRoster";
 
@@ -48,15 +52,38 @@ import { NewPackageDialog, useRoster } from "./PackageRoster";
  *
  * **这一页不碰 `lastPackage`**：退出回到这里是前端的事，后端那个记号不清——所以作者退出之后刷新页面，
  * 打开的还是刚才那一本（作者：「启动时默认加载上次选择」）。
+ *
+ * **作品文件夹找不到了**（作者朋友 10-11 换版本时撞上的）：这一页另读一次 `GET /settings/works-root`，文件夹不在就
+ * 在书架上方明说路径找不到；data 里有书时问要不要改回用 data，给一颗按钮（判断和字都在 `library.ts` 的
+ * `worksRootGone`）。按了才改设置——这一页自己从不改。这句话顶替泛泛的那句「一部都没有列出来」：原因已经知道了。
  */
 export function WorkHome({ onOpened }: { onOpened: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const { roster, details, reload } = useRoster(setNotice);
+  const { root, reloadRoot, setRoot } = useWorksRoot();
   const [opening, setOpening] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [naming, setNaming] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const busy = opening !== null || creating;
+  const busy = opening !== null || creating || clearing;
+  // 读不回来（或者还没读回来）就当不知道原因：不说找不到，照旧那句泛泛的。
+  const gone = root !== null && root.ok ? worksRootGone(root.worksRoot) : null;
+
+  const backToData = async () => {
+    if (busy) return;
+    setClearing(true);
+    setNotice(null);
+    // 空串 = 把设置里那条作品文件夹删掉、退回默认（同设置里那一格清空再保存）。
+    const result = await saveWorksRoot("");
+    setClearing(false);
+    if (!result.ok) {
+      setNotice(backToDataFailureMessage(result.failure));
+      return;
+    }
+    setRoot(result);
+    reload();
+  };
 
   const openPackage = async (name: string) => {
     setOpening(name);
@@ -119,7 +146,26 @@ export function WorkHome({ onOpened }: { onOpened: () => void }) {
           </button>
         </div>
 
-        {roster !== null && roster.length === 0 && (
+        {gone !== null && (
+          <div
+            data-works-root-gone=""
+            className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-[#f0ece6] px-3 py-2"
+          >
+            <p className="min-w-0 flex-1 break-words text-[13px] leading-6 text-[#5c554e]">{gone.sentence}</p>
+            {gone.offer && (
+              <button
+                type="button"
+                onClick={() => void backToData()}
+                disabled={busy}
+                className="shrink-0 rounded-lg bg-[#172c2a] px-3 py-1.5 text-[13px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+              >
+                {WORKS_ROOT_BACK_TO_DATA}
+              </button>
+            )}
+          </div>
+        )}
+        {/* 等作品文件夹那一读回来（或者读不回来）再说：先闪一下泛泛那句、再换成「找不到了」，作者读到的头一句是错的。 */}
+        {root !== null && gone === null && roster !== null && roster.length === 0 && (
           <p className="mt-5 text-[13px] leading-6 text-[#8d8277]">{rosterEmptySentence(HOME_SETTINGS_LABEL)}</p>
         )}
         {notice !== null && (
@@ -156,11 +202,31 @@ export function WorkHome({ onOpened }: { onOpened: () => void }) {
           onClose={() => {
             setSettingsOpen(false);
             reload();
+            reloadRoot();
           }}
         />
       )}
     </div>
   );
+}
+
+/**
+ * 作品文件夹现在是什么样（`GET /settings/works-root`）。`root` 为 `null` 是还没读回来。`reloadRoot` 给关设置框之后用
+ * （作者可能刚在那儿改了文件夹）；「改回用 data」存完直接拿 PUT 回来的那一份（`setRoot`），不再读一次。
+ */
+function useWorksRoot() {
+  const [root, setRoot] = useState<WorksRootLoad | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    void fetchWorksRoot().then((result) => {
+      if (alive) setRoot(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [round]);
+  return { root, reloadRoot: () => setRound((count) => count + 1), setRoot };
 }
 
 // ---------------------------------------------------------------------------

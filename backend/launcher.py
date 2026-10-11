@@ -10,7 +10,8 @@
 - 端口：绑 127.0.0.1:0 让系统给一个空闲的，同一个套接字直接交给 uvicorn（没有「挑完端口又被人占了」的空档）。
 - 浏览器：服务答话之后用默认浏览器开一个普通标签页，之后不管浏览器。
 - 退出：关掉启动器的窗口、Ctrl+C、或收到终止信号；退出时删 ``data/.running.json``。
-- 单实例：``data/.running.json`` 记 pid 和端口；再双击时那个还活着、也答话，就只在浏览器里再开一次页面。
+- 单实例：``data/.running.json`` 记 pid、端口和运行文件夹；再双击时那个还活着、也答话，就只在浏览器里再开一次页面。
+  记录里的运行文件夹不是这一个（data 从别的文件夹复制过来的），就当没有这份记录。
 - ``--no-browser``：不开浏览器（给自动打包的冒烟测试用），其余一样。
 
 ~~上一版（同一天）：找 Edge / Chrome 用 ``--app`` 开独立窗口、等窗口进程退出就停服务；窗口进程一开就退当成
@@ -201,9 +202,22 @@ def answers(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
+def same_home(recorded: object, home: Path) -> bool:
+    """记录里的运行文件夹就是这一次的（``home`` 已经 ``resolve()`` 过；Windows 上不分大小写）。"""
+    if not isinstance(recorded, str) or not recorded:
+        return False
+    return os.path.normcase(str(Path(recorded).resolve())) == os.path.normcase(str(home))
+
+
 def live_instance(home: Path) -> dict[str, Any] | None:
     record = read_running(home)
     if record is None:
+        return None
+    if not same_home(record.get("home"), home):
+        # 别的运行文件夹写的：旧版开着时把整个 data 复制到新版，记录跟着过来了（作者朋友 10-11 换版本）。pid 活着、
+        # 地址也答话，可那是旧版的服务、开的是旧版那份 data——交给它，新版就从来没起过。不清它（它说的那个实例可能
+        # 真活着，只是不在这儿）；照常起自己的服务，写自己的记录。
+        LOG.info("ignoring a %s written for another folder (home=%s pid=%s)", RUNNING_FILE, record.get("home"), record.get("pid"))
         return None
     pid, url = record.get("pid"), record.get("url")
     if isinstance(pid, int) and isinstance(url, str) and pid_alive(pid) and answers(url):

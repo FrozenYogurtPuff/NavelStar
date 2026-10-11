@@ -439,6 +439,16 @@ MIGRATIONS: dict[int, Migration] = {
 }
 
 
+def package_names(root: Path) -> list[str]:
+    """一个文件夹里算作一本书的那些（以 ``.navelstar`` 结尾的文件夹）的名字，按名字排；文件夹不在就是空的。
+
+    书单（``GET /packages``）和「data 里有几本书」（``GET /settings/works-root``）数的是同一样，只此一处。
+    """
+    if not root.is_dir():
+        return []
+    return sorted(entry.name for entry in root.iterdir() if entry.is_dir() and entry.name.endswith(PACKAGE_SUFFIX))
+
+
 def _package_root(package_path: str | Path) -> Path:
     path = Path(package_path).expanduser().resolve()
     if path.suffix != PACKAGE_SUFFIX:

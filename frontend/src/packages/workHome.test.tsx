@@ -23,6 +23,7 @@ import {
   rosterEmptySentence,
   SWITCH_ACTION,
   SWITCH_BLOCKED,
+  WORKS_ROOT_BACK_TO_DATA,
 } from "./library";
 import { TRANSFER_TITLE } from "./transfer";
 
@@ -73,8 +74,26 @@ function stubBackend(start: {
   details?: unknown[];
   /** 作品文件夹里有哪几部。缺省两部。 */
   packages?: string[];
+  /** `GET /settings/works-root` 回什么。缺省：没填过、用 data、文件夹在。 */
+  worksRoot?: Record<string, unknown>;
+  /**
+   * 「改回用 data」（`PUT /settings/works-root` 传空）之后书单是哪几部；回的那一份是「用 data、文件夹在、data 里这几本」。
+   * `onClear` 给了就由它回（拿来造存不上）。
+   */
+  dataPackages?: string[];
+  onClear?: () => Response;
 }) {
-  const state = { current: start.current };
+  const state = {
+    current: start.current,
+    packages: start.packages ?? [work.packageName, OTHER],
+    worksRoot: start.worksRoot ?? {
+      worksRoot: "",
+      effective: "/Users/x/NavelStar/data",
+      source: "default",
+      exists: true,
+      defaultPackageCount: (start.packages ?? [work.packageName, OTHER]).length,
+    },
+  };
   let revision = work.revision;
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -98,7 +117,7 @@ function stubBackend(start: {
       }
       if (method === "GET" && path === "/api/packages") {
         return json(200, {
-          packages: start.packages ?? [work.packageName, OTHER],
+          packages: state.packages,
           current: state.current,
           ...(start.details === undefined ? {} : { details: start.details }),
         });
@@ -109,6 +128,21 @@ function stubBackend(start: {
       }
       if (method === "POST" && path === "/api/packages") {
         return json(200, { name: `${String(body?.name ?? "")}.navelstar` });
+      }
+      if (method === "GET" && path === "/api/settings/works-root") return json(200, state.worksRoot);
+      if (method === "PUT" && path === "/api/settings/works-root") {
+        if (start.onClear !== undefined) return start.onClear();
+        if (body?.worksRoot === "") {
+          state.packages = start.dataPackages ?? [];
+          state.worksRoot = {
+            worksRoot: "",
+            effective: "/Users/x/NavelStar/data",
+            source: "default",
+            exists: true,
+            defaultPackageCount: state.packages.length,
+          };
+        }
+        return json(200, state.worksRoot);
       }
       if (method === "PUT" && path === "/api/settings") {
         if (body !== null && "lastPackage" in body) {
@@ -403,6 +437,89 @@ describe("书架", () => {
     openApp();
     await screen.findByRole("list", { name: ROSTER_LABEL });
     expect(coverTones()).toEqual(before);
+  });
+});
+
+/**
+ * 作品文件夹找不到了（作者朋友 10-11 换版本）：旧设置里的作品文件夹是一条绝对路径，跟着 data 复制到新版，指的地方没了，
+ * 书单一本都没有——书其实在新版的 data 里。选书那一页得明说，并且由作者点了才改设置。
+ *
+ * 断言里的话是逐字写出来的，不从 `worksRootGone` 拿：把那句话拿掉或者说丢一半，这几条要红。
+ */
+describe("作品文件夹找不到了", () => {
+  const GONE = "/Volumes/旧U盘/NavelStar/data";
+  const gone = (source: string, defaultPackageCount: number) => ({
+    worksRoot: GONE,
+    effective: GONE,
+    source,
+    exists: false,
+    defaultPackageCount,
+  });
+  const generic = () => screen.queryByText(rosterEmptySentence(HOME_SETTINGS_LABEL));
+
+  it("data 里有两本：说出路径找不到、问要不要改回用 data；点了才发一次 PUT 传空，书单出来", async () => {
+    const { calls } = stubBackend({
+      current: null,
+      packages: [],
+      worksRoot: gone("settings", 2),
+      dataPackages: [work.packageName, OTHER],
+    });
+    openApp();
+
+    expect(
+      await screen.findByText(`作品文件夹 ${GONE} 找不到了。这台电脑上 data 里有 2 本书，要改回用 data 吗？`),
+    ).toBeInTheDocument();
+    // 原因已经说了，泛泛那句不再一起出来；书架上只有新建那一格。
+    expect(generic()).toBeNull();
+    const roster = screen.getByRole("list", { name: ROSTER_LABEL });
+    expect(within(roster).getAllByRole("listitem")).toHaveLength(1);
+    // 只说，不替作者改：点之前一笔写入都没有。
+    expect(calls.filter(isWrite)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: WORKS_ROOT_BACK_TO_DATA }));
+
+    expect(
+      await within(roster).findByRole("button", { name: displayPackageName(work.packageName) }),
+    ).toBeInTheDocument();
+    expect(within(roster).getByRole("button", { name: "第二部" })).toBeInTheDocument();
+    expect(screen.queryByText(/找不到了/)).toBeNull();
+    expect(screen.queryByRole("button", { name: WORKS_ROOT_BACK_TO_DATA })).toBeNull();
+    expect(calls.filter(isWrite).map((call) => [call.method, call.url, call.body])).toEqual([
+      ["PUT", "/api/settings/works-root", { worksRoot: "" }],
+    ]);
+  });
+
+  it("data 里没有书：只说找不到，不问、没有按钮", async () => {
+    stubBackend({ current: null, packages: [], worksRoot: gone("settings", 0) });
+    openApp();
+
+    expect(await screen.findByText(`作品文件夹 ${GONE} 找不到了。`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: WORKS_ROOT_BACK_TO_DATA })).toBeNull();
+    expect(generic()).toBeNull();
+  });
+
+  it("是环境变量指的：删设置里那一项也不生效，只说找不到", async () => {
+    stubBackend({ current: null, packages: [], worksRoot: gone("env", 2) });
+    openApp();
+
+    expect(await screen.findByText(`作品文件夹 ${GONE} 找不到了。`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: WORKS_ROOT_BACK_TO_DATA })).toBeNull();
+  });
+
+  it("改回去没存上：说为什么，那句话和按钮都还在", async () => {
+    stubBackend({
+      current: null,
+      packages: [],
+      worksRoot: gone("settings", 2),
+      onClear: () => json(500, { error: "disk_full", detail: "磁盘满了" }),
+    });
+    openApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: WORKS_ROOT_BACK_TO_DATA }));
+
+    expect(await screen.findByText("没能改回用 data：磁盘满了")).toBeInTheDocument();
+    expect(screen.getByText(/^作品文件夹 .* 找不到了。这台电脑上 data 里有 2 本书/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WORKS_ROOT_BACK_TO_DATA })).toBeEnabled();
   });
 });
 

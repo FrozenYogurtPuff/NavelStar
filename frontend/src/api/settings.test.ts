@@ -583,9 +583,10 @@ describe("作品文件夹", () => {
     effective: "/Users/x/书",
     source: "settings",
     exists: true,
+    defaultPackageCount: 0,
   };
 
-  it("读回来的四个字段原样往上带", async () => {
+  it("读回来的五个字段原样往上带", async () => {
     stubWrite("/settings/works-root", "GET", TILDE);
 
     expect(await fetchWorksRoot()).toEqual({ ok: true, worksRoot: TILDE });
@@ -608,7 +609,7 @@ describe("作品文件夹", () => {
   /**
    * 反过来那一半：一份**只有** `saved: true` 的响应不算成功。
    *
-   * 上面那条钉住「别去找 saved」，这一条钉住「找的是这四个字段」——两条一起才排掉
+   * 上面那条钉住「别去找 saved」，这一条钉住「找的是这五个字段」——两条一起才排掉
    * 「随便回个 200 就算存上了」。
    */
   it("只回一个 `{saved: true}` 的，当成畸形拒绝掉", async () => {
@@ -630,6 +631,7 @@ describe("作品文件夹", () => {
       effective: "/Users/x/NavelStar",
       source: "default",
       exists: false,
+      defaultPackageCount: 0,
     });
 
     const result = await fetchWorksRoot();
@@ -649,6 +651,9 @@ describe("作品文件夹", () => {
     ["source", { ...TILDE, source: undefined }],
     ["exists", { ...TILDE, exists: undefined }],
     ["exists 是字符串", { ...TILDE, exists: "true" }],
+    ["defaultPackageCount", { ...TILDE, defaultPackageCount: undefined }],
+    ["defaultPackageCount 是字符串", { ...TILDE, defaultPackageCount: "2" }],
+    ["defaultPackageCount 是负数", { ...TILDE, defaultPackageCount: -1 }],
   ])("缺了 %s 就具名拒绝", async (_name, payload) => {
     stubWrite("/settings/works-root", "GET", payload);
 
@@ -673,6 +678,7 @@ describe("作品文件夹", () => {
       effective: "/Users/x/NavelStar",
       source: "default",
       exists: true,
+      defaultPackageCount: 0,
     });
 
     await saveWorksRoot("");

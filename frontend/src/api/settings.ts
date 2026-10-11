@@ -616,6 +616,15 @@ export type WorksRoot = {
    * （他会去改一个本来就对的设置）。两个方向都是错说。
    */
   exists: boolean;
+  /**
+   * 不填作品文件夹时用的那个（运行文件夹的 `data`）里有几本书。
+   *
+   * 作者朋友 10-11 换版本：旧设置里的作品文件夹是一条绝对路径，跟着 data 复制过来，指的地方没了，选书那一页一本
+   * 都没有，书其实就在新版的 data 里。选书那一页拿它问「要改回用 data 吗？」（`packages/library.ts` 的
+   * `worksRootGone`）。数书的尺和书单是后端同一份（`storage.package_names`），所以也不在这儿数。缺了同样拒绝：
+   * 猜 0 是瞒下 data 里的书，猜别的是编本数。
+   */
+  defaultPackageCount: number;
 };
 
 export type WorksRootLoad =
@@ -633,11 +642,14 @@ function parseWorksRoot(payload: unknown): WorksRoot | null {
   if (typeof held.effective !== "string") return null;
   if (typeof held.source !== "string") return null;
   if (typeof held.exists !== "boolean") return null;
+  const count = held.defaultPackageCount;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0) return null;
   return {
     worksRoot: held.worksRoot,
     effective: held.effective,
     source: held.source,
     exists: held.exists,
+    defaultPackageCount: count,
   };
 }
 

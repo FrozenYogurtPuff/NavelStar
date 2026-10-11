@@ -438,6 +438,18 @@ export async function makeEmptyPackage(world: World, name: string): Promise<stri
 }
 
 /**
+ * 在任意一个地方建一本带书名的空书（`create_package(<路径>, {"title": <书名>})`，同 `POST /packages` 建书那一句）。
+ * 造的是磁盘上的初始状态，同 `makeEmptyPackage`；用在「书在运行文件夹的 data 里、作品文件夹却指着别处」这类用例：
+ * 走 `POST /packages` 的话书会建进作品文件夹，而那正是这类用例要它找不到的地方。
+ */
+export async function makeTitledPackage(world: World, packagePath: string, title: string): Promise<void> {
+  await runPython(
+    ["-c", "import sys\nfrom backend.storage import create_package\ncreate_package(sys.argv[1], {'title': sys.argv[2]})", packagePath, title],
+    childEnv(world.configHome, world.runFolder),
+  );
+}
+
+/**
  * 这一段 python 只做一件事：**照产品路径提一条描述修改的议**。
  *
  * 它 import 的是 `backend/e2e_fixture.py`（`create_change_set_fixture`），而那个

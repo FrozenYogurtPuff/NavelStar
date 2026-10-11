@@ -339,6 +339,7 @@ def test_works_root_routes_preserve_original_text_and_clear_without_mkdir(tmp_pa
         "effective": str((Path(os.environ["NAVELSTAR_HOME"]) / "data").resolve()),
         "source": "default",
         "exists": False,
+        "defaultPackageCount": 0,
     }
     raw = "~/书"
     response = client.put("/settings/works-root", json={"worksRoot": raw})
@@ -355,6 +356,37 @@ def test_works_root_routes_preserve_original_text_and_clear_without_mkdir(tmp_pa
     assert cleared.status_code == 200
     assert cleared.json()["source"] == "default"
     assert "worksRoot" not in json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))
+
+
+def test_a_works_root_that_is_gone_says_so_and_counts_the_books_in_data(tmp_path: Path, monkeypatch) -> None:
+    # 作者朋友 10-11 换版本：设置里的作品文件夹是旧版那边的一条绝对路径，跟着 data 复制过来，那个地方已经没了；
+    # 书其实就在新版的 data 里。接口得说得出两件事：找不到了（exists 假、effective 是那条路径），data 里有几本。
+    client = works_root_client(tmp_path, monkeypatch)
+    data = Path(os.environ["NAVELSTAR_HOME"]) / "data"
+    data.mkdir(parents=True)
+    create_package(data / "甲.navelstar", sample_seed())
+    create_package(data / "乙.navelstar", sample_seed())
+    # 不是书的不数：别的文件夹（日志）、名字像书的文件。
+    (data / "logs").mkdir()
+    (data / "丙.navelstar").write_text("一个文件，不是书", encoding="utf-8")
+    gone = tmp_path / "旧版" / "NavelStar" / "data"
+    assert client.put("/settings/works-root", json={"worksRoot": str(gone)}).status_code == 200
+    assert client.get("/settings/works-root").json() == {
+        "worksRoot": str(gone),
+        "effective": str(gone.resolve()),
+        "source": "settings",
+        "exists": False,
+        "defaultPackageCount": 2,
+    }
+    assert client.get("/packages").json()["packages"] == []
+    # 只回话，不替作者改设置、不建文件夹。
+    saved = json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))
+    assert saved["worksRoot"] == str(gone)
+    assert not gone.exists()
+    # 作者点了「改回用 data」（PUT 传空）：书单就是 data 里那两本——数的和书单是同一把尺。
+    cleared = client.put("/settings/works-root", json={"worksRoot": ""}).json()
+    assert cleared["source"] == "default" and cleared["exists"] is True and cleared["defaultPackageCount"] == 2
+    assert client.get("/packages").json()["packages"] == sorted(["甲.navelstar", "乙.navelstar"])
 
 
 def test_works_root_rejects_relative_path_without_side_effect(tmp_path: Path, monkeypatch) -> None:
