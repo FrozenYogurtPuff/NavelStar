@@ -1999,6 +1999,27 @@ export interface components {
             assistantTextUnavailable: boolean;
             /** Forcedskills */
             forcedSkills: components["schemas"]["AgentForcedSkill"][];
+            quote: components["schemas"]["AgentRoundQuote"] | null;
+        };
+        /**
+         * AgentRoundQuote
+         * @description 这一轮作者那句话引用的上文那一块（作者 10-11）：气泡顶上那一条引用块，点了跳回上文。
+         *
+         *     `kind`：`card` 指一条提议（`targetId` 是它的 id），`direction` 指一次 `offer_directions`（`targetId` 是那一次的工具调用 id）。
+         *     `label` 是存下时的那几个字（卡以后改名也照旧显示当时的）。`choice` 只给 `direction`：点的是哪一个方向的 id，「其他：我自己说」是 `null`。
+         */
+        AgentRoundQuote: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "card" | "direction";
+            /** Targetid */
+            targetId: string;
+            /** Label */
+            label: string;
+            /** Choice */
+            choice: string | null;
         };
         /** AgentSegment */
         AgentSegment: {
