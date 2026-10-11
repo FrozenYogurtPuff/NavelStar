@@ -340,6 +340,11 @@ def _bad_archives(tmp_path: Path) -> dict[str, tuple[bytes, str]]:
             "这份数据来自更新的版本（书「新」），这个版本打不开，请用新版本导入。",
         ),
         "not-ours": (_zip({"别的东西/说明.txt": b"hello"}), migration.NOT_OURS),
+        # 最上层一个文件夹、底下没有 `data/`：不是整个旧版本文件夹，照旧认不出（CONTROL 10-11）。
+        "one-folder-no-data": (
+            _zip({"旧版本/说明.txt": b"hello", "旧版本/app/main.py": b"print()", "旧版本/VERSION": b"20260929-0000000"}),
+            migration.NOT_OURS,
+        ),
         "not-a-zip": (b"this is not a zip at all", migration.NOT_A_ZIP),
         "newer-format": (_zip({"navelstar-migration.json": _manifest(formatVersion=2)}), migration.NEWER_FORMAT),
         "newer-settings": (
@@ -350,7 +355,8 @@ def _bad_archives(tmp_path: Path) -> dict[str, tuple[bytes, str]]:
 
 
 @pytest.mark.parametrize(
-    "case", ["dotdot", "broken-sqlite", "newer-schema", "not-ours", "not-a-zip", "newer-format", "newer-settings"],
+    "case",
+    ["dotdot", "broken-sqlite", "newer-schema", "not-ours", "one-folder-no-data", "not-a-zip", "newer-format", "newer-settings"],
 )
 def test_an_archive_that_fails_a_check_changes_nothing_and_says_why(
     case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -425,6 +431,58 @@ def test_an_old_data_folder_zip_with_gbk_names_and_a_wal_comes_in_whole(tmp_path
     assert not (data_b / ".running.json").exists()
     assert not (data_b / "__MACOSX").exists()
     assert not list(data_b.rglob("._*"))
+
+
+@pytest.mark.parametrize(
+    ("old_root", "warned"),
+    [
+        ("D:\\NavelStar-旧\\data", False),
+        ("/Users/x/NavelStar/data/", False),
+        ("C:\\a\\DATA", False),
+        ("D:\\旧电脑\\我的书", True),
+    ],
+    ids=["windows-data", "mac-data-trailing-slash", "upper-case-DATA", "elsewhere"],
+)
+def test_the_old_works_root_is_only_flagged_when_it_is_not_the_old_data_itself(
+    old_root: str, warned: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CONTROL 10-11 返修：旧设置的作品文件夹常常就是旧版本自己的 data（作者本机就是），书就在这份 zip 里，不能说它们不在。
+    最后一段是 `data`（不分大小写，`/` `\\` 都认，末尾多一个分隔符也算）不提醒；别的照旧提醒。刀：拿掉这条判断，前三种红。"""
+    book = _book(tmp_path / "旧版" / "书.navelstar", "书")
+    payload = _zip({
+        "data/settings.json": json.dumps({"version": 3, "profiles": [], "worksRoot": old_root}, ensure_ascii=False).encode(),
+        "data/书.navelstar/work.sqlite3": (book / "work.sqlite3").read_bytes(),
+    })
+    _home(monkeypatch, tmp_path / "B")
+    client = TestClient(create_app())
+    staged = client.post("/data-migration/import", content=payload)
+    assert staged.status_code == 200, staged.text
+    sentence = f"旧设置里的作品文件夹是 {old_root}，那里的书不在这份文件里，这次导不进来。"
+    assert staged.json()["warnings"] == ([sentence] if warned else [])
+    client.delete(f"/data-migration/import/{staged.json()['token']}")
+
+
+def test_a_whole_old_version_folder_zipped_is_read_from_its_data_folder_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CONTROL 10-11 返修：作者朋友很可能把整个旧版本文件夹压了（`NavelStar-旧/data/…` 外加程序文件）。最上层只有一个文件夹、它底下
+    有 `data/` 时照旧版 data 认，只取 `data/` 底下的；程序文件哪儿都不落。刀：拿掉这条认法，这一条红（认不出）。"""
+    book = _book(tmp_path / "旧版" / "某书.navelstar", "某书")
+    payload = _zip({
+        "NavelStar-旧/data/settings.json": json.dumps({"version": 3, "profiles": []}).encode(),
+        "NavelStar-旧/data/某书.navelstar/work.sqlite3": (book / "work.sqlite3").read_bytes(),
+        "NavelStar-旧/app/xxx.py": b"print('program file')",
+        "NavelStar-旧/VERSION": b"20260929-0000000",
+    })
+    data_b = _home(monkeypatch, tmp_path / "B")
+    result = _import(TestClient(create_app()), payload)
+    assert result["summary"]["source"] == "dataFolder"
+    assert [row["title"] for row in result["summary"]["books"]] == ["某书"]
+    assert (data_b / "某书.navelstar" / "work.sqlite3").is_file()
+    assert not list((tmp_path / "B").rglob("xxx.py"))
+    assert not list((tmp_path / "B").rglob("app"))
+    assert not (data_b / "VERSION").exists()
+    assert not (data_b / "NavelStar-旧").exists()
 
 
 def test_an_old_data_folder_zipped_from_inside_is_recognised_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

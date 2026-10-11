@@ -41,8 +41,11 @@ export const IMPORT_RULES: readonly string[] = [
   "「作品文件夹」那一项不搬：书放进这个版本的作品文件夹。",
 ];
 
-/** 已经发出去的版本里没有「导出全部数据」：下次换版本只能把旧的 data 文件夹压成 zip（后端认这种）。 */
-export const LEGACY_HINT = "旧版本里没有这颗按钮的话，也可以把旧版本的 data 文件夹压成 .zip 选进来。";
+/**
+ * 已经发出去的版本里没有「导出全部数据」：下次换版本只能把旧的 data 文件夹压成 zip，或者把整个旧版本文件夹压了（后端两种都认，
+ * 后一种只取它底下 `data/` 里的，CONTROL 10-11 补）。
+ */
+export const LEGACY_HINT = "旧版本里没有这颗按钮的话，也可以把旧版本的 data 文件夹，或者整个旧版本文件夹，压成 .zip 选进来。";
 
 export const STAGING = "正在读这个文件…";
 export const IMPORTING = "正在导入：先把现在的数据另存一份，再换进去；数据多的话要一会儿。";

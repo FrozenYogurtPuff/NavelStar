@@ -15,7 +15,7 @@
 还没合的都在），旁边的 ``-wal`` / ``-shm`` / ``-journal`` 不带。全局设置去掉本机那两格（``LOCAL_SETTINGS_KEYS``），服务商档案和 Key 照带。
 
 **导入分两步**：先看（``stage_import``：整个解开、校验，回一份摘要，什么都不动），作者点「导入」再导（``commit_import``）。也认旧版本的 data
-文件夹压成的 zip（已经发出去的版本里没有导出这颗按钮）。合进去的口径：文件里的赢，这边另有的留着，什么都不删；同名换掉的旧东西在导入前
+文件夹（或者整个旧版本文件夹）压成的 zip（已经发出去的版本里没有导出这颗按钮）。合进去的口径：文件里的赢，这边另有的留着，什么都不删；同名换掉的旧东西在导入前
 先存下的那一份全量备份里（``data/迁移备份/导入前-<时间>.zip``）。
 """
 
@@ -392,7 +392,7 @@ def _read_manifest(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict[str,
     return manifest
 
 
-def _destination(kind: str, prefix: int, parts: list[str]) -> list[str] | None:
+def _destination(kind: str, data_root: list[str], parts: list[str]) -> list[str] | None:
     """zip 里一个文件落到暂存的哪里（``books/<书>/…`` 或 ``data/…``）；不要的回 ``None``。"""
     if kind == "export":
         if parts[0] == BOOKS_DIR and len(parts) >= 3 and parts[1].endswith(PACKAGE_SUFFIX):
@@ -400,12 +400,24 @@ def _destination(kind: str, prefix: int, parts: list[str]) -> list[str] | None:
         if parts[0] == DATA_DIR and len(parts) >= 2 and not _left_out(parts[1]):
             return parts
         return None
-    relative = parts[prefix:]
+    if parts[: len(data_root)] != data_root:
+        return None
+    relative = parts[len(data_root):]
     if not relative or _left_out(relative[0]):
         return None
     if relative[0].endswith(PACKAGE_SUFFIX):
         return [BOOKS_DIR, *relative] if len(relative) >= 2 else None
     return [DATA_DIR, *relative]
+
+
+def _wrapped_data_folder(
+    entries: list[tuple[zipfile.ZipInfo, list[str]]], tops: set[str], top_files: set[str],
+) -> str | None:
+    """最上层只有一个文件夹、它底下有 ``data/``：回那个文件夹的名字。不是这样回 ``None``。"""
+    if len(tops) != 1 or top_files:
+        return None
+    (top,) = tops
+    return top if any(len(parts) > 2 and parts[1] == DATA_DIR for _, parts in entries) else None
 
 
 def _unpack(upload: Path, contents: Path) -> tuple[str, dict[str, Any] | None]:
@@ -427,24 +439,27 @@ def _unpack(upload: Path, contents: Path) -> tuple[str, dict[str, Any] | None]:
             entries.append((info, parts))
         manifest_info = next((info for info, parts in entries if parts == [MANIFEST_NAME]), None)
         manifest: dict[str, Any] | None = None
-        prefix = 0
+        # 旧版 data 从 zip 里哪一层开始：最上层就是 data 里那些东西（[]）、最上层是 `data/`、或者整个旧版本文件夹压的（[<它>, "data"]）。
+        data_root: list[str] = []
         tops = {parts[0] for _, parts in entries if len(parts) > 1}
         top_files = {parts[0] for _, parts in entries if len(parts) == 1}
+        wrapper = _wrapped_data_folder(entries, tops, top_files)
         if manifest_info is not None:
             kind = "export"
             manifest = _read_manifest(archive, manifest_info)
         elif DATA_DIR in tops:
-            kind, prefix = "dataFolder", 1
+            kind, data_root = "dataFolder", [DATA_DIR]
         elif SETTINGS_NAME in top_files or SKILLS_DIR_NAME in tops or any(top.endswith(PACKAGE_SUFFIX) for top in tops):
             kind = "dataFolder"
+        elif wrapper is not None:
+            # 整个旧版本文件夹压的（`NavelStar-xxx/data/…` 外加程序文件，CONTROL 10-11 补）：只取它底下 `data/` 里的，程序文件一概不管。
+            kind, data_root = "dataFolder", [wrapper, DATA_DIR]
         else:
             raise _invalid(NOT_OURS)
         for info, parts in entries:
             if info.orig_filename.endswith(("/", "\\")) or parts[-1].endswith("-shm"):
                 continue
-            if kind == "dataFolder" and parts[:prefix] != [DATA_DIR] * prefix:
-                continue
-            landed = _destination(kind, prefix, parts)
+            landed = _destination(kind, data_root, parts)
             if landed is None:
                 continue
             target = contents.joinpath(*landed)
@@ -537,6 +552,13 @@ def _check(contents: Path) -> tuple[list[dict[str, Any]], dict[str, Any] | None]
     return _check_books(contents), _incoming_settings(contents)
 
 
+def _is_a_data_folder(path: str) -> bool:
+    """一条路径最后一段是不是 ``data``（不分大小写）：旧设置里的作品文件夹常常就指着旧版本自己的 data（作者本机就是），书就在这份
+    zip 里，不能说它们不在。``/`` 和 ``\\`` 都当分隔：Windows 的路径可能拿到 Mac 上导，反过来也一样；末尾多一个分隔符也算。"""
+    parts = [part for part in re.split(r"[\\/]+", path.strip()) if part]
+    return bool(parts) and parts[-1].lower() == DATA_DIR
+
+
 def _summary(
     staged: _Staged, kind: str, manifest: dict[str, Any] | None, books: list[dict[str, Any]],
     settings: dict[str, Any] | None,
@@ -558,7 +580,7 @@ def _summary(
     if not books:
         warnings.append("这份文件里没有书。")
     old_root = settings.get("worksRoot") if settings is not None else None
-    if kind == "dataFolder" and isinstance(old_root, str) and old_root.strip():
+    if kind == "dataFolder" and isinstance(old_root, str) and old_root.strip() and not _is_a_data_folder(old_root):
         # 作者朋友 10-11 那件事：书在旧设置指的那个文件夹里，不在 data 里。压 data 文件夹不会带上它们。
         warnings.append(f"旧设置里的作品文件夹是 {old_root.strip()}，那里的书不在这份文件里，这次导不进来。")
     version = manifest.get("appVersion") if manifest is not None else None
