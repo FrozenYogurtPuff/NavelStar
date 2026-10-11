@@ -527,7 +527,12 @@ function PinnedThread({
   const setFailure = useCallback((next: SetStateAction<ChatFailure | null>) => {
     failureRef.current = typeof next === "function" ? next(failureRef.current) : next;
     setFailureState(failureRef.current);
-    // 这一轮失败了：也是结束（请求一上来就回 500 时 runtime 根本不进「在跑」，等「停了」等不到）。
+    /*
+      这一轮失败了：也是结束（请求一上来就回 500 时 runtime 根本不进「在跑」，等「停了」等不到）。**今天这一道是冗余的第二道**：失败的
+      那一轮 runtime 照样挂一条 assistant 的回复（「无响应」那一轮），`read` 里「停着 + `answeredAfter`」先认出来了——单拿掉这一句全绿，
+      连 `answeredAfter` 一起拿掉「请求一上来就失败」那一条才红（10-11 变异量过）。留着是因为那一条认的是 runtime 的里子：哪天它失败时不再
+      挂那一条回复，这一句就是唯一认得出结束的。
+    */
     if (failureRef.current !== null) endRound();
     const flight = askInFlight.current;
     const failed = failureRef.current;

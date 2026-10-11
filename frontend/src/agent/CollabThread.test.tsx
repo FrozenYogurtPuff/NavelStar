@@ -1488,7 +1488,10 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
 
         await send("沈砚是谁？");
         await waitFor(() => expect(screen.getByText("无响应")).toBeInTheDocument());
-        // 变异点：`setFailure` 里不报结束（只认回答落定），这里一次都等不到——「轮播中」就一直挂着。
+        /*
+          变异点：`setFailure` 里不报结束**并且**结束只认「在跑 → 停了」（拿掉 `answeredAfter`），这里一次都等不到——「轮播中」就一直挂着。
+          单拿掉前一样照样绿：失败那一轮 runtime 也挂一条 assistant 的回复，`answeredAfter` 先认出来了（两道是冗余的，见 `setFailure` 那一段）。
+        */
         await waitFor(() => expect(onRoundEnd).toHaveBeenCalledTimes(1));
         await tick();
         expect(onRoundEnd).toHaveBeenCalledTimes(1);
