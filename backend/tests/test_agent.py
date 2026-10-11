@@ -4,6 +4,7 @@ import ast
 import asyncio
 import inspect
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -3376,6 +3377,9 @@ def test_dispatch_instructions_include_proposal_outcomes_with_names_and_reason(
     assert "第 3 条｜text.replace｜青绫纸｜放弃｜作者理由：太直白了" in rendered
     assert "第 4 条｜text.replace｜南市｜还在待定" in rendered
     outcome_section = rendered.split(section_title, 1)[1].split("', run_id=", 1)[0]
+    # 「还在待定的提议」那一段每条带的是**提议**的 id（`decide_proposals` 认它，作者 10-11），不是作品里的 id：先拿掉再查。它是 uuid4
+    # 那种小写十六进制串，碰巧含着「c1」这样两个字时会被当成章 id（10-12 门槛里就这么红过一次）。
+    outcome_section = re.sub(r"id：[0-9a-f-]+", "", outcome_section)
     work = load_work(seeded)
     real_ids = {
         str(item["id"])
