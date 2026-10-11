@@ -17,7 +17,9 @@ import { openFloatList } from "./lib/floatList";
  * 两件事凑齐才坏，这一份把两件都摆出来，并且**先断言它们真的摆出来了**（摆不出来就红在前提上，不悄悄变成测不到）：
  *
  * - **滚动条占宽**：Playwright 的 Chromium 缺省带 `--hide-scrollbars`，滚动条不占宽，整套 e2e 一直看不见这个毛病。这一份去掉这个参数
- *   （`ignoreDefaultArgs`，只对这一个文件），量卡片滚动格的 `offsetWidth - clientWidth` > 0。
+ *   （`ignoreDefaultArgs`，只对这一个文件），量卡片滚动格的 `offsetWidth - clientWidth` > 0。**再给页面注一段滚动条样式**
+ *   （`FORCE_SCROLLBAR`，CONTROL 10-12）：只去掉那个参数时，滚动条占不占宽还看这台 Mac 的系统设置——「自动」那一档接着鼠标是常显、
+ *   只有触控板是浮层，10-12 凌晨机器换成浮层，这一份整份红在前提上（基线上一样红）。注了之后不管系统是哪一档都测同一种。
  * - **窗口高到卡上除了这一格都装得下**：卡上别的东西本来就比窗口高时滚动条一直在、宽度不跳（缺省大小的窗口、拖矮的窗口都是这样，复现表见
  *   报告）。这里先把窗口拖到顶、拉到能拉的最大，再量「这一格缩成一行时整张卡装不装得下」。
  *
@@ -35,6 +37,18 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/fe-float-scroll");
 
 let world: World;
+
+/**
+ * 让滚动条一律占宽：Chromium 里元素带 `::-webkit-scrollbar` 样式时画自定的滚动条，**照它的宽占位**，不跟系统的浮层设置走。产品自己给
+ * 所有元素设了 `scrollbar-width: thin` / `scrollbar-color`（`index.css`），标准那两条在时 `::-webkit-scrollbar` 不生效，所以先退回
+ * `auto`。宽给 11px，和常显时 `thin` 那一条差不多宽——这一份要的只是「窄一条滚动条的宽就多折几行」，不量具体多宽。
+ */
+const FORCE_SCROLLBAR = `
+* { scrollbar-width: auto !important; scrollbar-color: auto !important; }
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-thumb { background: rgba(125, 112, 98, 0.32); border-radius: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+`;
 
 /** 样例书里没有写作守则、没有笔记：各建一张（笔记的 id 要是 ULID）。 */
 const RULE = "rule-long";
@@ -68,6 +82,7 @@ function post(data: unknown): RequestInit {
 async function openWrite(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
+  await page.addStyleTag({ content: FORCE_SCROLLBAR });
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
