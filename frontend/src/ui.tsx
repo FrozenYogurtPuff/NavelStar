@@ -268,6 +268,19 @@ const drawnGlyphs: Record<string, ReactNode> = {
     </svg>
   ),
   /*
+   * 「重新抽卡」（live mode 卡抬头上那一颗，`variants/LiveHead.tsx`；作者 2026-10-11：「笔的icon改为重试的icon」）。~~字符 ✎~~。画的是各家
+   * 「重试 / 刷新」那个样子：顺时针绕将近一整圈的环，收尾处一个直角箭头。**和同一排上的「撤销」（`undo`）一眼分得开**（CONTROL 定：两颗
+   * 可能同时在一排，长得像作者会按错）：那一颗是一道往左的钩（横线 + 半圈、头朝左，开口很大），这一颗是闭得差不多的一整个环、头在右上；
+   * 也不是转圈（`Spinner`）——那个没有箭头、只在应用 / 放弃那两颗上出现。不用字符 `↻` / `⟳`：字体里大小、粗细随字体变，同 `undo` 那条
+   * 理由。描边、`currentColor`、`1em` 见方，粗细同 `undo`（1.4）。
+   */
+  reroll: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="reroll" className="h-[1em] w-[1em]">
+      <path d="M13.6 8.2a5.6 5.6 0 1 1-5.6-5.6c1.57 0 3.07.62 4.19 1.71L13.6 5.6" />
+      <path d="M13.6 2.4v3.2h-3.2" />
+    </svg>
+  ),
+  /*
    * 协作栏和中间那一块之间那条线上的「交换」（`variants/ResizeHandle.tsx` 的 `CollabBoundary`；作者 2026-10-01：「中部再添加一个交换icon
    * 按钮」）。上一道往右、下一道往左，⇄。字符 ⇄ 在不同字体里箭头大小、两道的间距差得远，有的字体里两道挤成一团；画：描边、
    * `currentColor`、`1em` 见方，粗细同 `floatWindow`（1.4）。

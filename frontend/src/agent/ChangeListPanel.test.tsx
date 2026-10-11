@@ -247,7 +247,7 @@ type Harness = {
   /** `settleWork` 被调了几次（推出去并等落定）。 */
   flushes: number;
   /**
-   * 「让 agent 按新原文重出」/「在此基础上继续修改」交出去的那几句话，连**基于哪一条**
+   * 「让 agent 按新原文重出」/「重新抽卡」（~~「在此基础上继续修改」~~）交出去的那几句话，连**基于哪一条**
    * 一起记（两处并成同一条路之后，`itemId` 是这条路上新多出来的那一格）。
    */
   asked: { itemId: string; text: string }[];
@@ -972,18 +972,19 @@ describe("面板 · 已变的那一档留着三条出路", () => {
       走完，网络上不该多出任何一次写。
 
       **2026-09-18 起这颗按钮先开框**（P2，作者：「基于上一条提议修改，可以添加理由」），
-      和「在此基础上继续修改」共用同一个框；不补话也能直接送出去，那一句自带原文的话
-      自己就是一个完整的请求。
+      和「重新抽卡」（~~「在此基础上继续修改」~~，作者 10-11 改名）共用同一个框；不补话也能直接发出去，那一句自带原文的话
+      自己就是一个完整的请求——不补的话发的就是它，不另补「重新抽卡」那一句默认话。
     */
     const sent = drifted();
     const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
 
     fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
-    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
 
     expect(seen.asked).toHaveLength(1);
     // 带上现在的那一段：不给新原文，agent 多半会照旧原文再提一遍一模一样的东西。
     expect(seen.asked[0].text).toContain("开头改过甲乙丙结尾。");
+    expect(seen.asked[0].text).not.toContain("换一种写法");
     // 新那一版是这一条的下一版：带着「基于哪一条」出去，两版才互相跳得过去（L7）。
     expect(seen.asked[0].itemId).toBe("i1");
     expect(seen.applied).toHaveLength(0);
@@ -997,10 +998,10 @@ describe("面板 · 已变的那一档留着三条出路", () => {
     const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
 
     fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
-    fireEvent.change(screen.getByLabelText("在此基础上继续修改"), {
+    fireEvent.change(screen.getByLabelText("重新抽卡"), {
       target: { value: "太直白了" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
 
     expect(seen.asked).toHaveLength(1);
     expect(seen.asked[0].text).toContain("开头改过甲乙丙结尾。");
@@ -1676,141 +1677,46 @@ describe("面板 · 落点和落差都得说出来", () => {
   });
 });
 
-describe("面板 · 改一改不产生新版本", () => {
-  it("edits the item in place instead of minting another variant", async () => {
-    // 判据 6。同一个 `variantGroup` 里凭空多出一版，作者就得在两条几乎一样的提议
-    // 之间挑；而「再要一版」只能由 agent 再调一次写工具（后端合同写死了）。
-    // 所以改写只有一条出路：`PATCH …/payload` 就地改这一条。
-    const sent = stub([
-      item({
-        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
-        target: { chapter_id: "c1", anchor: "甲乙丙" },
-        payload: { text: "丁戊己" },
-      }),
-    ]);
+/*
+  ~~面板 · 改一改不产生新版本~~ / ~~面板 · 什么都没改就不要发那一条 PATCH~~：「改一改」作者 2026-10-11 从卡上撤了（和「在此基础上修改」合并成
+  「重新抽卡」，只留让 AI 再出一版那一条）。后端 `PATCH …/payload` 留着，没有入口调它；撤的代码和这几条判据在 git 历史里。
+  剩下要守的是**已经改过的那几条**：照旧带「作者已改」、照旧显示、应用时写进去的是改过的那一句（CONTROL 定）。
+*/
+describe("面板 · 作者改过的那几条（「改一改」撤了之后）", () => {
+  function edited() {
+    return item({
+      base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+      target: { chapter_id: "c1", anchor: "甲乙丙" },
+      payload: { text: "庚辛壬" },
+      editedByAuthor: true,
+    });
+  }
+
+  it("卡上照旧带「作者已改」、显示的是改过的那一句；没有「改一改」那颗按钮", async () => {
+    stub([edited()]);
     mount({ c1: "开头甲乙丙结尾。" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "改一改" }));
-    const box = screen.getByLabelText("改写这一条提议") as HTMLTextAreaElement;
-    expect(box.value).toBe("丁戊己"); // 从 agent 提的那一版接着改，不是从空白开始
-    fireEvent.change(box, { target: { value: "庚辛壬" } });
-    fireEvent.click(screen.getByRole("button", { name: "存下改动" }));
-
     expect(await screen.findByText("作者已改")).toBeTruthy();
-
-    // 网络上只多了这一条：没有任何「再造一版」的请求。
-    const wrote = sent.filter((one) => one.method !== "GET");
-    expect(wrote).toHaveLength(1);
-    expect(wrote[0].method).toBe("PATCH");
-    expect(wrote[0].url.endsWith("/change-items/i1/payload")).toBe(true);
-    expect(wrote[0].body).toBe('{"payload":{"text":"庚辛壬"}}');
-    // 条目数不变。`variantIndex` 是后端的事，前端要做的是**不去要一个新版本**——
-    // 本地再 append 一条，这一行立刻变成 2。
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
-
-    // 屏幕上是改后那一句，agent 原样提的那一句已经不在了。摘要引的是「增」的那一
-    // 串，所以这里对着整行的字问（见 `rowText`）。
     expect(rowText()).toContain("庚辛壬");
-    expect(rowText()).not.toContain("丁戊己");
+    expect(screen.queryByRole("button", { name: "改一改" })).toBeNull();
+    expect(screen.queryByLabelText("改写这一条提议")).toBeNull();
   });
 
   /**
-   * PRD（`08-25-change-list`）：「文本类条目就地编辑后采纳，进作品的是**编辑后**的文字」。
-   *
-   * 上面那条只问到「改完之后屏幕上是改后那一句」，停在采纳之前。屏幕上是新的、采纳时却拿 agent 原样提的那一版
-   * 去算写入，这两件事可以同时成立——所以这里接着点「应用」，盯着写进作品的那一串字。
+   * PRD（`08-25-change-list`）：「文本类条目就地编辑后采纳，进作品的是**编辑后**的文字」。入口撤了，库里改过的那几条还在：
+   * 应用时盯着写进作品的那一串字。
    */
-  it("改过再应用：写进作品的是改过的那一句，不是 agent 原样提的那一句", async () => {
-    stub([
-      item({
-        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
-        target: { chapter_id: "c1", anchor: "甲乙丙" },
-        payload: { text: "丁戊己" },
-      }),
-    ]);
+  it("改过的那一条应用：写进作品的是改过的那一句", async () => {
+    stub([edited()]);
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "改一改" }));
-    fireEvent.change(screen.getByLabelText("改写这一条提议"), {
-      target: { value: "庚辛壬" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "存下改动" }));
-    expect(await screen.findByText("作者已改")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     await waitFor(() =>
       expect(seen.applied).toEqual([
         { to: "chapter", chapterId: "c1", text: "开头庚辛壬结尾。" },
       ]),
     );
-    expect(JSON.stringify(seen.applied)).not.toContain("丁戊己");
-  });
-});
-
-describe("面板 · 什么都没改就不要发那一条 PATCH", () => {
-  /**
-   * 和上面那条「真改了」用的是**同一份** fixture，只差点没点那个 textarea——
-   * 两条并排读，差别就只剩「作者到底动没动手」这一件事。
-   */
-  function ready() {
-    return item({
-      base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
-      target: { chapter_id: "c1", anchor: "甲乙丙" },
-      payload: { text: "丁戊己" },
-    });
-  }
-
-  /**
-   * 把事件循环放空一轮。
-   *
-   * 请求条数不需要它——`fetch` 在点击那一下是**同步**被调到的（`request` 里
-   * `await fetch(...)` 那一行，先调用再挂起），所以少发一条当场就数得出来。
-   * 需要它的是「作者已改」：那个记号要等一趟往返回来才冒得出来，不放空就直接断言
-   * 它不在，「还没来得及出现」会伪装成「没有出现」，这条守卫也就白写了。
-   */
-  async function settle() {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  }
-
-  it("sends nothing when the author saves without changing a word", async () => {
-    // 后端那条 UPDATE 是无条件的：收到就把「作者已改」立起来。所以一次没有内容的
-    // 保存会给这一条永久挂上一个假记号——屏幕上那句话还是 agent 原样提的那一句。
-    const sent = stub([ready()]);
-    mount({ c1: "开头甲乙丙结尾。" });
-
-    fireEvent.click(await screen.findByRole("button", { name: "改一改" }));
-    const box = screen.getByLabelText("改写这一条提议") as HTMLTextAreaElement;
-    expect(box.value).toBe("丁戊己");
-    fireEvent.click(screen.getByRole("button", { name: "存下改动" }));
-
-    // 编辑框照样关掉，也没有任何「你没有改动」之类的话：这不是错误，是无事发生。
-    await waitFor(() => expect(screen.queryByLabelText("改写这一条提议")).toBeNull());
-    expect(sent.filter((one) => one.method !== "GET")).toHaveLength(0);
-
-    await settle();
-    expect(screen.queryByText("作者已改")).toBeNull();
-    // 那句话本来就是 agent 原样提的，还在原处。
-    expect(rowText()).toContain("丁戊己");
-  });
-
-  it("keeps an already-earned mark and still sends nothing on a no-op save", async () => {
-    // 作者之前**真的**改过这一条。这次点开又原样存——同样不发，而那个记号说的是
-    // 「这一条被作者动过手」，那是真的，不该被这次空跑顺手清掉。
-    const sent = stub([{ ...ready(), editedByAuthor: true }]);
-    mount({ c1: "开头甲乙丙结尾。" });
-
-    expect(await screen.findByText("作者已改")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "改一改" }));
-    fireEvent.click(screen.getByRole("button", { name: "存下改动" }));
-
-    await waitFor(() => expect(screen.queryByLabelText("改写这一条提议")).toBeNull());
-    expect(sent.filter((one) => one.method !== "GET")).toHaveLength(0);
-
-    await settle();
-    expect(screen.getByText("作者已改")).toBeTruthy();
   });
 });
 
@@ -2065,7 +1971,8 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
     expect(within(rows[0]).getByRole("button", { name: "应用" })).toBeTruthy();
-    expect(within(rows[0]).getByRole("button", { name: "改一改" })).toBeTruthy();
+    // ~~「改一改」~~：作者 2026-10-11 和「在此基础上修改」合并成「重新抽卡」。
+    expect(within(rows[0]).getByRole("button", { name: "重新抽卡" })).toBeTruthy();
     expect(within(rows[0]).getByRole("button", { name: "放弃" })).toBeTruthy();
     expect(within(rows[1]).getByRole("button", { name: "放弃" })).toBeTruthy();
     // 两条都还在，各自的理由也都还在。
@@ -2530,8 +2437,8 @@ describe("面板 · 结构族摆出来的样子", () => {
     expect(screen.queryByText("排在谁后面")).toBeNull();
     expect(screen.queryByText("入司那一夜的旧描述")).toBeNull();
 
-    // 结构族没有「那一个字符串」可以就地改（`PROPOSED_KEY`），所以不摆「改一改」——
-    // 摆出来开的会是个空编辑框，存下去写回的是半条提议。
+    // 结构族没有「那一个字符串」可以就地改（`PROPOSED_KEY`），从前就不摆「改一改」——摆出来开的会是个空编辑框，存下去写回的是
+    // 半条提议。「改一改」作者 2026-10-11 整个撤了，这一句照旧成立。
     expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "改一改" })).toBeNull();
   });
@@ -2765,7 +2672,8 @@ describe("面板 · 结构族摆出来的样子", () => {
     // ~~「已经变过 · 标题」~~ → 按钮旁一句极短的「原文已变」（CONTROL 2026-09-23），三条出路照旧。
     expect(await screen.findByText("原文已变")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "让 agent 按新原文重出" }));
-    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
+    // 框里那颗发送按钮作者 10-11 起叫「重新抽卡」（~~「送出去」~~）。
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
 
     expect(seen.asked).toEqual([
       {
@@ -2818,7 +2726,7 @@ describe("面板 · 只画一条（页边协作里那张卡）", () => {
    * 还没收口的那一条照旧是整套动作——这一支不是「只读」，是「只这一条」。
    *
    * 作者原话里的另半句：「清单条目点击预览时要加载到正文和相关页面上，侧栏只显示
-   * 修改的基本摘要」。页边这张卡走的是**同一个 `Item`**，所以预览、应用、改一改、
+   * 修改的基本摘要」。页边这张卡走的是**同一个 `Item`**，所以预览、应用、重新抽卡（~~改一改~~）、
    * 放弃全在——把它退化成一张只能看的卡，等于让同一条提议在两个地方能做的事不一样。
    */
   it("还没收口的那一条，应用 / 放弃照旧在", async () => {

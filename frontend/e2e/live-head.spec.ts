@@ -10,8 +10,9 @@ import { disposeAllWorlds, proposeTextRounds, startSampleWorld, type World } fro
  * 重新设计这个卡片的标题部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中。」）。真后端、真浏览器：
  *
  * - 不在预览：`live mode` ·「待处理 N 条」·「进入」，没有收起箭头；
- * - 预览中：`live mode` · ‹ n/N › · ✓ ✓✓ ✕ ✎ · 退出 · 收起箭头，**协作栏正常宽（316）一行放得下**，每一颗点了都生效（下一处真的跳、✓ 真的
- *   采纳落盘、✓✓ 真的一次写进去、✕ ✎ 的框在卡里展开、退出真的退）；卡里只有这一组批阅按钮；
+ * - 预览中：`live mode` · ‹ n/N › · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起箭头（~~✎~~，作者 10-11），**协作栏正常宽（316）一行放得下**，每一颗点了都
+ *   生效（下一处真的跳、✓ 真的采纳落盘、✓✓ 真的一次写进去、「重新抽卡」的框在卡里展开、退出真的退；~~✕ 的理由框~~ 作者 10-11 撤了，✕ 点一下
+ *   就放弃，见 `live-queue.spec.ts`）；卡里只有这一组批阅按钮；
  * - 收起只收下面的计数和队列，抬头那一行照样在、按钮照样能按；
  * - 拖到最窄（260）、换位置后在中间（288）：外面会滚的各层都不横滚，页面不被撑宽（量法同 `collab-markdown.spec.ts`），批阅那一组折到
  *   第二行。
@@ -133,7 +134,7 @@ function expectNoSideways(seen: Awaited<ReturnType<typeof measureHead>>) {
 test.describe("协作栏正常宽（316）", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("不在预览 → 进入；抬头一行里 n/N、前后、✓ ✓✓ ✕ ✎、退出各自生效；卡里只有这一组；收起后抬头照样能按；全部处理完；退出", async ({
+  test("不在预览 → 进入；抬头一行里 n/N、前后、✓ ✓✓ ✕ 重新抽卡、退出各自生效；卡里只有这一组；收起后抬头照样能按；全部处理完；退出", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -153,7 +154,7 @@ test.describe("协作栏正常宽（316）", () => {
       // —— 进入：一行放得下，按钮都在这一行里。——
       await enter(page);
       expect(await card(page).getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
-      for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "在此基础上修改", "退出 live mode", "收起队列"]) {
+      for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "重新抽卡", "退出 live mode", "收起队列"]) {
         await expect(head(page).getByRole("button", { name, exact: true }), name).toBeVisible();
       }
       const wide = await measureHead(head(page));
@@ -161,7 +162,7 @@ test.describe("协作栏正常宽（316）", () => {
       expect(wide.deckTop, JSON.stringify(wide)).toBe(wide.countTop);
       expect(wide.exitTop, JSON.stringify(wide)).toBe(wide.countTop);
       // 卡里只有这一组批阅按钮（~~「第 i / N 处」那一行另有一组~~），也不再单写一行「第 i / N 处」。
-      for (const name of ["应用", "放弃", "在此基础上修改"]) {
+      for (const name of ["应用", "放弃", "重新抽卡"]) {
         await expect(card(page).getByRole("button", { name, exact: true }), name).toHaveCount(1);
       }
       await expect(card(page).getByText(/第 \d+ \/ \d+ 处/)).toHaveCount(0);
@@ -183,17 +184,12 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(current).toHaveAttribute("data-live-queue-row", rows[0] ?? "");
       await expect.poll(drawnAt).toBe(first);
 
-      // —— ✎ / ✕：框在卡里、抬头下面展开（不弹出来），Esc 收掉、什么都没发。——
-      await head(page).getByRole("button", { name: "在此基础上修改", exact: true }).click();
-      const revise = card(page).getByRole("textbox", { name: "在此基础上修改" });
+      // —— 重新抽卡（~~✎~~）：框在卡里、抬头下面展开（不弹出来），Esc 收掉、什么都没发。~~✕ 也开一个理由框~~（作者 10-11 撤了）。——
+      await head(page).getByRole("button", { name: "重新抽卡", exact: true }).click();
+      const revise = card(page).getByRole("textbox", { name: "重新抽卡" });
       await expect(revise).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(revise).toHaveCount(0);
-      await head(page).getByRole("button", { name: "放弃", exact: true }).click();
-      const why = card(page).getByRole("textbox", { name: "放弃的理由" });
-      await expect(why).toBeFocused();
-      await page.keyboard.press("Escape");
-      await expect(why).toHaveCount(0);
       await expect(card(page).locator('[data-live-queue-status="pending"]')).toHaveCount(3);
 
       // —— 收起：计数、多选、队列收掉，抬头那一行和按钮照样在。——

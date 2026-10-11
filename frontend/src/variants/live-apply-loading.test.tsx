@@ -221,9 +221,8 @@ describe("审批按钮的加载态", () => {
     await enter(3);
     gate.hold = true;
     fireEvent.click(within(capsuleDeck()).getByRole("button", { name: "放弃" }));
-    const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
-    if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
-    fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
+    // 点一下就放弃（作者 2026-10-11）。~~胶囊底下开理由框，框里那颗「放弃」才是确认~~。
+    if (document.querySelector("[data-live-deck-dialog]") !== null) throw new Error("胶囊上 ✕ 开出了框：放弃应该点一下就生效");
 
     await waitFor(() => expect(gate.waiting()).toBe(1));
     await waitFor(() => expect(deckState(capsuleDeck()).busy).toEqual(["放弃"]));

@@ -152,9 +152,8 @@ async function step(to: string) {
 async function reject() {
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeEnabled());
   fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
-  const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
-  if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
-  fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
+  // 点一下就放弃（作者 2026-10-11）。~~胶囊底下开理由框，框里那颗「放弃」才是确认~~。
+  if (document.querySelector("[data-live-deck-dialog]") !== null) throw new Error("胶囊上 ✕ 开出了框：放弃应该点一下就生效");
 }
 
 async function adopt() {

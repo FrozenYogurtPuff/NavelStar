@@ -5,7 +5,7 @@ import type { UndoWork, WorkText } from "../changeList";
 import { ChangeListPanel, type ChangeListPanelProps, type ChangePreview } from "./ChangeListPanel";
 
 /**
- * 「在此基础上继续修改」与两版并排（L7，作者 2026-09-17 选定的样子）。
+ * 「重新抽卡」（~~「在此基础上继续修改」~~，作者 2026-10-11 改名、文本可选）与两版并排（L7，作者 2026-09-17 选定的样子）。
  *
  * 作者原话（prd 第 42 行）：新一版挂在他发「继续修改」之后 AI 的那一轮回答里，**旧卡
  * 留在原处**，不把两张卡挪到一起；两张卡各加一行互指——旧卡「已有新一版 · 看新一版」、
@@ -174,53 +174,72 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("提议卡 · 在此基础上继续修改", () => {
-  it("写一段话送出去，带着的是这张卡的 id", async () => {
+describe("提议卡 · 重新抽卡（~~在此基础上继续修改~~，作者 2026-10-11）", () => {
+  it("卡上只有「重新抽卡」：没有「改一改」「在此基础上修改」", async () => {
+    // 作者 2026-10-11：「卡片上的『改一改』和『在此基础上修改』合并为『重新抽卡』」。判成 `ready`、拿得到原话的这一条，从前两颗都摆。
+    mount([item()], ["v1"]);
+    await screen.findByText("第 1 版的改法");
+
+    expect(screen.getByRole("button", { name: "重新抽卡" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "改一改" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /在此基础上/ })).toBeNull();
+  });
+
+  it("写一段话发出去，带着的是这张卡的 id、发的就是那句话", async () => {
     const { seen } = mount([item()], ["v1"]);
     await screen.findByText("第 1 版的改法");
 
-    fireEvent.click(screen.getByRole("button", { name: "在此基础上修改" }));
-    fireEvent.change(screen.getByLabelText("在此基础上继续修改"), {
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
+    fireEvent.change(screen.getByLabelText("重新抽卡"), {
       target: { value: "这段再收一点" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
 
-    // 变异点：送出去时不带 `itemId`（或者带上别人的），这一条红。
+    // 变异点：发出去时不带 `itemId`（或者带上别人的），这一条红。
     expect(seen.refined).toEqual([{ itemId: "v1", text: "这段再收一点" }]);
   });
 
-  it("送出去之后框就关掉，那句话不留在框里", async () => {
+  it("发出去之后框就关掉，那句话不留在框里", async () => {
     // 留在框里作者会以为还没发——这一轮要等 AI 答回来才有东西看，屏幕上没有第二处
     // 说它出去了。
     const { seen } = mount([item()], ["v1"]);
     await screen.findByText("第 1 版的改法");
 
-    fireEvent.click(screen.getByRole("button", { name: "在此基础上修改" }));
-    fireEvent.change(screen.getByLabelText("在此基础上继续修改"), {
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
+    fireEvent.change(screen.getByLabelText("重新抽卡"), {
       target: { value: "这段再收一点" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
 
     expect(seen.refined).toHaveLength(1);
-    expect(screen.queryByLabelText("在此基础上继续修改")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "在此基础上修改" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("重新抽卡")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重新抽卡" })).toBeInTheDocument();
   });
 
-  it("一个字没写就按不下去，空白也不算写了字", async () => {
-    // 口径（CONTROL 定）：不带话的一轮会真的发给模型、真的落库，而 AI 只能猜作者要
-    // 什么。所以不发——按钮按不下去，`send` 里还有同一道判断挡键盘那条路。
+  it("一个字没写也按得下去，发的是替作者说的那一句；只打了空白也算没写", async () => {
+    /*
+      作者 2026-10-11：「点击时输入可选文本框」。不写就发 `换一种写法，重新出一版。`（CONTROL 定，逐字），照样带着这张卡的 id（接线层
+      据此带 `derivedFromItemId`，出新的一版、并排）。~~一个字没写就按不下去~~（CONTROL 09-17 的口径）。
+      变异点：按钮照旧 `disabled={empty}` / `submit` 里照旧空话不发——第一句红；补那一句换成发空串——`toEqual` 红。
+    */
     const { seen } = mount([item()], ["v1"]);
     await screen.findByText("第 1 版的改法");
 
-    fireEvent.click(screen.getByRole("button", { name: "在此基础上修改" }));
-    expect(screen.getByRole("button", { name: "送出去" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
+    const send = within(screen.getByLabelText("重新抽卡").parentElement!).getByRole("button", { name: "重新抽卡" });
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    expect(seen.refined).toEqual([{ itemId: "v1", text: "换一种写法，重新出一版。" }]);
 
-    fireEvent.change(screen.getByLabelText("在此基础上继续修改"), {
+    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
+    fireEvent.change(screen.getByLabelText("重新抽卡"), {
       target: { value: "   \n  " },
     });
-    expect(screen.getByRole("button", { name: "送出去" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
-    expect(seen.refined).toEqual([]);
+    fireEvent.click(within(screen.getByLabelText("重新抽卡").parentElement!).getByRole("button", { name: "重新抽卡" }));
+    expect(seen.refined).toEqual([
+      { itemId: "v1", text: "换一种写法，重新出一版。" },
+      { itemId: "v1", text: "换一种写法，重新出一版。" },
+    ]);
   });
 
   it("已经采纳 / 放弃的那一条，卡上没有这个入口", async () => {
@@ -228,17 +247,14 @@ describe("提议卡 · 在此基础上继续修改", () => {
       口径（CONTROL 定）：新一版会落进同一个 `variantGroup`，而那一组已经有结论了
       ——再提一版只会立刻被顶成 `superseded`，作者白等一轮。
 
-      两档一起问：采纳那一档卡上还有「撤回」，放弃那一档什么都没有，但两档都不该有
-      「在此基础上继续修改」。
+      两档一起问：两档卡上都有「撤回」（已拒绝的那一档作者 2026-10-11 起也撤得回），但都不该有「重新抽卡」。
     */
     for (const status of ["adopted", "rejected"] as const) {
       const { unmount } = mount([item({ status })], ["v1"]);
       await waitFor(() =>
         expect(screen.queryByText("这一条正在从变更清单里读出来…")).not.toBeInTheDocument(),
       );
-      expect(
-        screen.queryByRole("button", { name: "在此基础上修改" }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "重新抽卡" })).not.toBeInTheDocument();
       unmount();
     }
   });
@@ -248,7 +264,7 @@ describe("提议卡 · 在此基础上继续修改", () => {
     await screen.findByText("第 1 版的改法");
 
     // 摆一颗按不出任何结果的按钮，比没有这颗按钮更糟。
-    expect(screen.queryByRole("button", { name: "在此基础上修改" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重新抽卡" })).not.toBeInTheDocument();
     expect(seen.refined).toEqual([]);
   });
 });

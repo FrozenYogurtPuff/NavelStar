@@ -1,17 +1,17 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { UndoWork, WorkText } from "../changeList";
 import { ChangeListPanel, type ChangeListPanelProps, type ChangePreview } from "./ChangeListPanel";
 
 /**
- * 放弃时可以写一句为什么（P2，作者 09-18：「拒绝也可以添加理由」）——**点「放弃」就开那个框**
- * （作者 2026-09-23：「「写一句为什么」合并->放弃卡片的时候有可选对话框可以输入原因，也可以什么都
- * 不输入直接放弃」）。~~放弃照旧一下点完，想写的人先点「写一句为什么」~~——09-18 那一版。
+ * 提议卡上的「放弃」：**点一下就放弃，不带理由**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。
  *
- * 这句话不是备忘：下一轮开场时后端把这条对话里各条提议的结局连同它一起喂给 AI，所以
- * 「太直白了」会真的改变下一版的写法。于是**判据落在真发出去的那个请求体上**——这条路
- * 少了那一格不会报错：卡照旧变成「已放弃」，屏幕上一切如常，只是 AI 永远看不到那句话。
+ * ~~放弃时可以写一句为什么（P2，作者 09-18）——点「放弃」就开那个框（作者 2026-09-23）~~：那个框（`RejectNote`）撤了。**判据落在真发出去
+ * 的那个请求体上**：只有状态一格（多一个 `outcomeNote`、哪怕是空串都红——后端「不带那一格时原来那句不会被清掉」，空串是一次真的写入）。
+ * 已经存下的理由照旧显示（那是记录）。
+ *
+ * 已拒绝的也撤得回（CONTROL 2026-10-11 定，作者问「那撤销按钮是干什么的」）：卡上「撤回」，点了回到待处理、又有「应用」「放弃」。
  */
 
 type Sent = { url: string; method: string; body: unknown };
@@ -39,6 +39,13 @@ function stub(items: ChangeItemView[]): Sent[] {
         });
       if (url.includes("/change-items/")) {
         const target = items.find((one) => url.includes(one.id));
+        if (target !== undefined && method === "POST" && url.endsWith("/revert")) {
+          // 真后端（`revert_status`）撤回一次拒绝：回待处理，那句理由跟着清掉，作品不动。
+          target.status = "pending";
+          target.outcomeNote = null;
+          target.revertedAt = "2026-10-11T00:00:00Z";
+          return json(target);
+        }
         if (target !== undefined && method === "PATCH") {
           const patch = JSON.parse(String(raw ?? "{}"));
           target.status = patch["status"];
@@ -141,23 +148,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** 框里那颗「放弃」（确认）。框没开就是 `null`。 */
-function confirmButton(): HTMLElement | null {
-  const note = document.querySelector<HTMLElement>("[data-reject-note]");
-  return note === null ? null : within(note).getByRole("button", { name: "放弃" });
-}
-
-describe("提议卡 · 放弃时的理由框", () => {
-  it("点「放弃」先开框，不是一下就放弃了；光标已经在框里", async () => {
+describe("提议卡 · 放弃点一下就生效（~~放弃时的理由框~~）", () => {
+  it("点「放弃」就放弃：不开框，发出去的只有状态一格", async () => {
     const sent = mount([item()]);
     fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
 
-    // 变异点：「放弃」照旧直接 `discard`——这里会先发出一条 PATCH、框也不会开。
-    expect(screen.getByLabelText("放弃的理由")).toHaveFocus();
-    await act(async () => undefined);
-    expect(statusBody(sent)).toBeUndefined();
-    // 框开着时外面那一颗不画：同一个名字屏幕上只出现一次，框里那颗就是确认。
-    expect(screen.getAllByRole("button", { name: "放弃" })).toHaveLength(1);
+    // 变异点：「放弃」恢复开框——这里没有请求、却多出一个输入框。
+    expect(document.querySelector("textarea")).toBeNull();
+    // 整个 body `toEqual`：多带一格 `outcomeNote`（哪怕空串）都红。
+    await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
+    expect(await screen.findByText("已拒绝")).toBeInTheDocument();
   });
 
   it("「写一句为什么」那颗按钮没有了", async () => {
@@ -166,114 +166,40 @@ describe("提议卡 · 放弃时的理由框", () => {
     expect(screen.queryByRole("button", { name: "写一句为什么" })).toBeNull();
   });
 
-  it("写了就带着那句话出去", async () => {
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
-    fireEvent.change(screen.getByLabelText("放弃的理由"), {
-      target: { value: "太直白了" },
-    });
-    fireEvent.click(confirmButton()!);
+  /*
+    ~~写了就带着那句话出去~~ / ~~框空着也放弃得了~~ / ~~只打了空白也算没写~~ / ~~⌘Enter、Ctrl+Enter 确认~~ / ~~Esc、「取消」收起~~ /
+    ~~写过的那句话卡上看得见~~：都是理由框的规矩，框作者 2026-10-11 撤了。
+  */
 
-    // 变异点：那一格不发出去——这一条红。
-    await waitFor(() =>
-      expect(statusBody(sent)).toEqual({ status: "rejected", outcomeNote: "太直白了" }),
-    );
-  });
-
-  it("框空着也放弃得了：整格不带，不是带一个空串", async () => {
-    /*
-      后端「不带那一格时原来那句不会被清掉」，而空串是一次真的写入。断言写成整个 body
-      `toEqual({status})`（多一个键就红），不写成「那一格是空的」——后者在带了空串时
-      照样绿，而那正是要防的那一种。
-    */
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
-    const confirm = confirmButton()!;
-    // 变异点：空框时确认按钮不许按（`disabled`）——这一句红。
-    expect(confirm).not.toBeDisabled();
-    fireEvent.click(confirm);
-
-    await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
-  });
-
-  it("框里只打了空白，也算没写", async () => {
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
-    fireEvent.change(screen.getByLabelText("放弃的理由"), { target: { value: "  \n " } });
-    fireEvent.click(confirmButton()!);
-
-    await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
-  });
-
-  it("⌘Enter / Ctrl+Enter 就是确认放弃；普通 Enter 是换行", async () => {
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
-    const box = screen.getByLabelText("放弃的理由");
-    fireEvent.change(box, { target: { value: "太直白了" } });
-    fireEvent.keyDown(box, { key: "Enter" });
-    await act(async () => undefined);
-    expect(statusBody(sent)).toBeUndefined();
-
-    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-    await waitFor(() =>
-      expect(statusBody(sent)).toEqual({ status: "rejected", outcomeNote: "太直白了" }),
-    );
-  });
-
-  it("Ctrl+Enter 同样确认（不是苹果键盘）", async () => {
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
-    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Enter", ctrlKey: true });
-    await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
-  });
-
-  it("Esc 是取消：框收起来，什么都不发，「放弃」回到卡上", async () => {
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
-    fireEvent.change(screen.getByLabelText("放弃的理由"), {
-      target: { value: "写了一半又不想说了" },
-    });
-    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Escape" });
-
-    expect(screen.queryByLabelText("放弃的理由")).not.toBeInTheDocument();
-    await act(async () => undefined);
-    expect(statusBody(sent)).toBeUndefined();
-    expect(screen.getByRole("button", { name: "放弃" })).toBeInTheDocument();
-  });
-
-  it("点「取消」同 Esc；再点「放弃」开的是一个空框，上次写的那半句不跟着发", async () => {
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
-    fireEvent.change(screen.getByLabelText("放弃的理由"), {
-      target: { value: "写了一半又不想说了" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    expect(screen.queryByLabelText("放弃的理由")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
-    expect(screen.getByLabelText("放弃的理由")).toHaveValue("");
-    fireEvent.click(confirmButton()!);
-    await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
-  });
-
-  it("写过的那句话，卡上看得见", async () => {
-    // 作者回头翻这条对话时得知道自己当初说了什么——不然那句话只活在 AI 的开场清单里，
-    // 写的人自己反而看不到。
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
-    fireEvent.change(screen.getByLabelText("放弃的理由"), {
-      target: { value: "太直白了" },
-    });
-    fireEvent.click(confirmButton()!);
-
-    await waitFor(() => expect(statusBody(sent)).toBeDefined());
-    expect(await screen.findByText("已拒绝")).toBeInTheDocument();
-    expect(await screen.findByText("放弃理由：太直白了")).toBeInTheDocument();
-  });
-
-  it("库里本来就记着一句的，读回来就看得见", async () => {
-    // 这一条不经过按钮：作者上次放弃时写的那句，这次打开这条对话照样在。
+  it("库里本来就记着一句的，读回来就看得见（存下的记录照旧显示）", async () => {
+    // 这一条不经过按钮：作者从前放弃时写的那句，这次打开这条对话照样在。
     mount([item({ status: "rejected", outcomeNote: "上次写的那句" })]);
     expect(await screen.findByText("放弃理由：上次写的那句")).toBeInTheDocument();
+  });
+});
+
+describe("已拒绝的卡 · 撤回（CONTROL 2026-10-11）", () => {
+  it("已拒绝的卡上有「撤回」；点了发 `…/revert`，卡回到待处理，又有「应用」「放弃」", async () => {
+    const sent = mount([item({ status: "rejected" })]);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+
+    await waitFor(() =>
+      expect(sent.some((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert"))).toBe(true),
+    );
+    // 不碰作品、不打点：撤回拒绝只记账（没有一条写作品 / 打历史点的请求）。
+    expect(sent.some((one) => one.url.includes("/history"))).toBe(false);
+    expect(await screen.findByRole("button", { name: "应用" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "放弃" })).toBeInTheDocument();
+    expect(screen.queryByText("已拒绝")).toBeNull();
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("同组另一版此刻采纳着：已拒绝的那一张不给「撤回」（回去也是被顶掉的那一版）", async () => {
+    const rejected = item({ status: "rejected" });
+    const adopted = item({ id: "i2", position: 1, variantIndex: 2, status: "adopted" });
+    mount([rejected, adopted]);
+    expect(await screen.findByText("已拒绝")).toBeInTheDocument();
+    await act(async () => undefined);
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
   });
 });

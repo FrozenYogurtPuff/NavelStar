@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
-import type { TogetherEnd } from "../agent/cardDecisions";
+import { REROLL_DEFAULT, type TogetherEnd } from "../agent/cardDecisions";
 import { FAMILY_GLYPH } from "../agent/ChangeListPanel";
-import { RejectNote } from "../agent/RejectNote";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveProgressRow } from "../session";
 import { STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
@@ -20,9 +19,10 @@ import { adoptInOrder, batchStopNote } from "./liveBatch";
  *
  * - **抬头那一行**（`LiveHead`）：~~「live mode（收着时 · 概况）」+ 收起箭头，整条是一颗开合按钮~~——2026-10-05 原来浮在页面上的
  *   导航胶囊整个并进这一行（作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计这个卡片的标题
- *   部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中」）。预览中是 `live mode` · ‹ n/N › · ✓ ✓✓ ✕ ✎ · 退出 · 收起箭头；不在预览
+ *   部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中」）。预览中是 `live mode` · ‹ n/N › · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起箭头；不在预览
  *   是 `live mode` ·「待处理 N 条」·「进入」。**收起只收下面那块，这一行和它的按钮照样在、照样能按。**
- * - **抬头下面那一格**（收起也在）：生成时的「轮播中」（作者 2026-10-11）、批阅框（放弃的理由 / 在此基础上修改）、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选
+ * - **抬头下面那一格**（收起也在）：生成时的「轮播中」（作者 2026-10-11）、「重新抽卡」那个框（~~放弃的理由~~ / ~~在此基础上修改~~，作者
+ *   2026-10-11）、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选
  *   批量走完那一句。~~胶囊下面弹一份、卡里「第 i / N 处」那一行下面又一份~~，合成这一处。
  * - **下面那块**（预览中、展开时）：各档的数（「待处理 X · 已采纳 Y · 已拒绝 Z · 失败 W」）+ 多选 / 全选、队列一格一行（提议类型的
  *   图标 + 标题 + 状态点，光标停着的那一行亮着）。点一行 = 跳到那一处：走「上一处 / 下一处」那一步（`liveStep`），隔几处走几步，不另写
@@ -38,13 +38,13 @@ import { adoptInOrder, batchStopNote } from "./liveBatch";
 export function LiveProgressCard() {
   const session = useSession();
   const [open, setOpen] = useState(true);
-  /** 多选开着没有。开着时每一行左边一个选择框，抬头上的 ✓ ✕ ✎ 作用于选中的那几条。 */
+  /** 多选开着没有。开着时每一行左边一个选择框，抬头上的 ✓ ✕ 重新抽卡作用于选中的那几条。 */
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<DeckDialog>(null);
   /** 卡上一趟批量正在走（多选的逐条采纳 / 逐条发）。走着的时候批阅那几颗都按不下去。 */
   const [running, setRunning] = useState(false);
-  /** 多选批量走完那一句、多选 ✎ 停下那一句、没开始那一句。多选 ✓ 停下那一句记在会话上（见 `adoptChosen`）。 */
+  /** 多选批量走完那一句、多选「重新抽卡」停下那一句、没开始那一句。多选 ✓ 停下那一句记在会话上（见 `adoptChosen`）。 */
   const [batchNote, setBatchNote] = useState<string | null>(null);
   const nav = session.liveNav;
   const rows = session.liveProgress;
@@ -83,7 +83,7 @@ export function LiveProgressCard() {
    * 批量停下那一句。`index` 从 0 数，是选中的第几条；`done` 是停下之前已经做成的几条。句子怎么拼在 `liveBatch.ts`（抬头上的 ✓✓ 说
    * 同一种话），这里只给开头那半句。
    */
-  const stopped = (verb: "采纳" | "修改", index: number, why: string, done: number) =>
+  const stopped = (verb: "采纳" | "重新抽卡", index: number, why: string, done: number) =>
     batchStopNote({
       lead: `批量${verb}停在选中的`,
       verb,
@@ -123,40 +123,45 @@ export function LiveProgressCard() {
     }
   };
 
-  /** 多选「✕」：一个理由框，理由套到选中的每一条，逐条放弃（每一条走它自己那一只 `reject`）。 */
-  const rejectChosen = (note: string) => {
+  /**
+   * 多选「✕」：点一下，选中的那几条逐条放弃（每一条走它自己那一只 `reject`），不带理由（作者 2026-10-11：「点击放弃后直接放弃」）。
+   * ~~先开一个理由框，理由套到选中的每一条~~。
+   */
+  const rejectChosen = () => {
     setBatchNote(null);
-    for (const itemId of chosen) session.liveDeckFor(itemId)?.reject?.(note);
+    for (const itemId of chosen) session.liveDeckFor(itemId)?.reject?.();
   };
 
   /**
-   * 多选「✎」：作者写一次，**按提议次序逐条各发一轮**，每轮带同一句话、各自引用那一条（后端 `/agent/chat` 一轮只认一个
-   * `derivedFromItem`）；前一轮回完再发下一轮，不并发。某一轮失败就停下，说清停在第几条、后面几条没发。
-   * 每一轮的话前面带「（批量修改 i/n）」：协作栏里看得出这几轮是同一次批量发的。
+   * 多选「重新抽卡」（~~「✎」~~，作者 2026-10-11）：作者写一次（可以不写），**按提议次序逐条各发一轮**，每轮带同一句话、各自引用那一条
+   * （后端 `/agent/chat` 一轮只认一个 `derivedFromItem`）；前一轮回完再发下一轮，不并发。某一轮失败就停下，说清停在第几条、后面几条没发。
+   * 每一轮的话前面带「（批量重新抽卡 i/n）」（~~「（批量修改 i/n）」~~）：协作栏里看得出这几轮是同一次批量发的。**没写字时每一条都发
+   * `REROLL_DEFAULT`**（CONTROL 2026-10-11 定）——前缀拼上去之后那句话就不是空的了，发送路那一头认不出「作者没写」，所以这里先补。
    */
   const reviseChosen = async (text: string) => {
     const ids = chosen;
+    const said = text.trim() === "" ? REROLL_DEFAULT : text.trim();
     setBatchNote(null);
     setRunning(true);
     for (const [index, itemId] of ids.entries()) {
       const revise = session.liveDeckFor(itemId)?.revise ?? null;
       if (revise === null) {
         setRunning(false);
-        setBatchNote(stopped("修改", index, "这一条此刻改不了", index));
+        setBatchNote(stopped("重新抽卡", index, "这一条此刻改不了", index));
         return;
       }
       // 先挂上等，再拟话：拟好的下一拍就可能发出去。
       const done = session.waitForAsk(itemId);
-      revise(`（批量修改 ${index + 1}/${ids.length}）${text.trim()}`);
+      revise(`（批量重新抽卡 ${index + 1}/${ids.length}）${said}`);
       const outcome = await done;
       if (!outcome.ok) {
         setRunning(false);
-        setBatchNote(stopped("修改", index, outcome.why, index));
+        setBatchNote(stopped("重新抽卡", index, outcome.why, index));
         return;
       }
     }
     setRunning(false);
-    setBatchNote(`批量修改：选中的 ${ids.length} 条都发出去了，各自回完了。`);
+    setBatchNote(`批量重新抽卡：选中的 ${ids.length} 条都发出去了，各自回完了。`);
   };
 
   /*
@@ -171,12 +176,11 @@ export function LiveProgressCard() {
   };
   const applying = session.liveApplying;
   const checkAllNote = session.liveBatchNote;
-  const rejecting = dialog === "reject" && (selecting || deck?.reject != null);
+  // ~~`rejecting`：放弃的理由框开着~~（作者 2026-10-11 撤了理由框）。
   const revising = dialog === "revise" && (selecting || deck?.revise != null);
   const carousel = session.liveCarousel;
   const strip =
-    previewing &&
-    (carousel || rejecting || revising || applying !== null || checkAllNote !== null || batchNote !== null);
+    previewing && (carousel || revising || applying !== null || checkAllNote !== null || batchNote !== null);
 
   return (
     <section
@@ -194,7 +198,9 @@ export function LiveProgressCard() {
         }}
         dialog={dialog}
         onDialog={setDialog}
-        batch={selecting ? { count: chosen.length, busy: batching, onAdopt: adoptChosen } : null}
+        batch={
+          selecting ? { count: chosen.length, busy: batching, onAdopt: adoptChosen, onReject: rejectChosen } : null
+        }
         running={running}
       />
       {strip && (
@@ -208,22 +214,6 @@ export function LiveProgressCard() {
             <div data-live-carousel="" role="status" className="flex items-center gap-2 text-[12px] leading-5 text-[#5a5149]">
               <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b08a5a] motion-safe:animate-pulse" />
               <span>轮播中</span>
-            </div>
-          )}
-          {rejecting && (
-            <div data-live-deck-dialog="">
-              {selecting && (
-                <p className="text-[12px] leading-5 text-[#81766d]">理由会套到选中的 {chosen.length} 条上。</p>
-              )}
-              <RejectNote
-                disabled={batching || (deck?.busy ?? false)}
-                onConfirm={(note) => {
-                  if (selecting) rejectChosen(note);
-                  else deck?.reject?.(note);
-                  setDialog(null);
-                }}
-                onCancel={() => setDialog(null)}
-              />
             </div>
           )}
           {revising && (

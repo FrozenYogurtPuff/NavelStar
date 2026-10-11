@@ -4118,15 +4118,15 @@ describe("变更清单接进 MarginPanel", () => {
 
     /*
       **2026-09-18 起这颗按钮先开框**（P2，作者：「基于上一条提议修改，可以添加理由」），
-      和「在此基础上继续修改」共用同一个框。不补话也能直接送出去——那一句自带原文的话
-      自己就是一个完整的请求，所以这条端到端的路一字未减，只是中间多了一下「送出去」。
+      和「重新抽卡」（~~「在此基础上继续修改」~~，作者 10-11 改名）共用同一个框。不补话也能直接发出去——那一句自带原文的话
+      自己就是一个完整的请求，所以这条端到端的路一字未减，只是中间多了一下框里那颗「重新抽卡」（~~「送出去」~~）。
     */
     await act(async () => {
       fireEvent.click(reask);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "送出去" }));
+      fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
@@ -4587,23 +4587,24 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     expect(screen.queryByLabelText("章节正文")).toBeNull();
   });
 
-  it("正改到一半的那一条，换一次页面跟着走，字还在", async () => {
+  it("正写到一半的那一条（「重新抽卡」框），换一次页面跟着走，字还在", async () => {
     /*
      * ~~跨过去的只有「点了哪一条」。`editing`（还有 `awaiting`）是**作者在这一格里做到
      * 一半的事**，跟着这一格重挂清掉才对：把它一并搬上去，作者切一次页面，一个开着
      * 的改写框就摆到另一屏上，而那一屏上没有任何东西接得住它。~~
      *
-     * LB（2026-09-17）翻过来：协作那一格三页是**同一个**（只挂一份、换页不卸），改写框所在的那张卡、卡上的「存下改动 /
-     * 取消」跟着一起到了另一页的侧栏里——「那一屏上没有任何东西接得住它」不成立了。框里改到一半的字和底栏输入框里没发
-     * 出去的字是同一类东西，CONTROL 定的是「换页后框里的字也要还在」，这里跟着同一条。
+     * LB（2026-09-17）翻过来：协作那一格三页是**同一个**（只挂一份、换页不卸），框所在的那张卡跟着一起到了另一页的侧栏里——
+     * 「那一屏上没有任何东西接得住它」不成立了。框里写到一半的字和底栏输入框里没发出去的字是同一类东西，CONTROL 定的是「换页后
+     * 框里的字也要还在」，这里跟着同一条。~~问的是「改一改」那个改写框~~：「改一改」作者 2026-10-11 撤了，卡上留下的那个框是
+     * 「重新抽卡」，同一条规矩问它。
      */
     stubChangeList([changeItem()]);
     openWrite();
 
-    fireEvent.click(await screen.findByRole("button", { name: "改一改" }));
-    const box = screen.getByLabelText("改写这一条提议");
+    fireEvent.click(await screen.findByRole("button", { name: "重新抽卡" }));
+    const box = screen.getByLabelText("重新抽卡");
     fireEvent.change(box, { target: { value: "浆色也学不来" } });
-    expect(screen.getByLabelText("改写这一条提议")).toHaveValue("浆色也学不来");
+    expect(screen.getByLabelText("重新抽卡")).toHaveValue("浆色也学不来");
 
     goToSurface("世界观");
     /*
@@ -4612,11 +4613,11 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
      * 那个框有没有原样摆到另一屏上。等那一行读回来再问——先出现、再确认框不在，
      * 否则「还没读回来」也能让这一句绿。
      */
-    expect(await screen.findByLabelText("改写这一条提议")).toHaveValue("浆色也学不来");
+    expect(await screen.findByLabelText("重新抽卡")).toHaveValue("浆色也学不来");
 
     goToSurface("创作");
 
-    expect(await screen.findByLabelText("改写这一条提议")).toHaveValue("浆色也学不来");
+    expect(await screen.findByLabelText("重新抽卡")).toHaveValue("浆色也学不来");
   });
 
   it("每换一次页就重读一次清单", async () => {
@@ -4845,8 +4846,8 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     expect(screen.getByText("原文已变")).toBeInTheDocument();
 
     /*
-      这颗按钮 2026-09-18 起先开框（P2：重出那一处也能补一句为什么），框和「在此基础上
-      继续修改」是同一个。**换页发生在「送出去」那一下**，不是在开框那一下——所以上面
+      这颗按钮 2026-09-18 起先开框（P2：重出那一处也能补一句为什么），框和「重新抽卡」（~~「在此基础上
+      继续修改」~~）是同一个。**换页发生在框里那颗「重新抽卡」（~~「送出去」~~）那一下**，不是在开框那一下——所以上面
       那句「作者此刻不在创作页上」要在开框之后仍然成立。
     */
     await act(async () => {
@@ -4855,7 +4856,7 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     });
     expect(screen.queryByLabelText("章节正文")).toBeNull();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "送出去" }));
+      fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 

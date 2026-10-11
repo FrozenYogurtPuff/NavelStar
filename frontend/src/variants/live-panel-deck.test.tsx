@@ -202,7 +202,7 @@ const batchNote = () => panel().querySelector("[data-live-batch-note]")?.textCon
  * 两处在同一张卡上，同一句话会说两遍（2026-10-05）。
  */
 const stopNote = () => panel().querySelector("[data-live-check-all-note] p")?.textContent ?? null;
-/** 卡上开着的那个框（放弃的理由 / 在此基础上修改），在抬头下面。~~`data-live-panel-dialog`~~：胶囊那一个和卡上那一个合成了这一个。 */
+/** 卡上开着的那个框（「重新抽卡」；~~放弃的理由~~ / ~~在此基础上修改~~，作者 2026-10-11），在抬头下面。~~`data-live-panel-dialog`~~：胶囊那一个和卡上那一个合成了这一个。 */
 const dialog = () => {
   const found = panel().querySelector<HTMLElement>("[data-live-deck-dialog]");
   if (found === null) throw new Error("面板上没有开着的框");
@@ -233,21 +233,21 @@ async function enter(n: number) {
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
 
-describe("live 面板 · ✓ ✕ ✎ 平时作用于当前那一条", () => {
+describe("live 面板 · ✓ ✕ 重新抽卡（~~✎~~）平时作用于当前那一条", () => {
   /*
     ~~面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）~~——2026-10-05 胶囊并进卡的抬头，**全卡只剩一组**：`deck()`（卡里按
     「批阅」找）和 `capsule()`（「live mode 导航」那一行）找到的是同一组按钮。两处各按一次的走法留着：两种找法哪一种找到的不是那一组，
     这一条就红。
   */
-  it("卡里只有一组 ✓ ✕ ✎（抬头上那一组）：按 → 第 1 处采纳、跳到第 2 处；再按 → 第 2 处采纳（decideCard 都调到）", async () => {
+  it("卡里只有一组 ✓ ✕ 重新抽卡（抬头上那一组）：按 → 第 1 处采纳、跳到第 2 处；再按 → 第 2 处采纳（decideCard 都调到）", async () => {
     const items = three();
     stub(items);
     const session = open();
     await enter(3);
-    // 一组，在抬头那一行里；卡里没有第二颗「应用」「放弃」「在此基础上修改」。
+    // 一组，在抬头那一行里；卡里没有第二颗「应用」「放弃」「重新抽卡」。
     expect(within(panel()).getAllByRole("group", { name: /^批阅/ })).toHaveLength(1);
     expect(capsule().contains(deck())).toBe(true);
-    for (const name of ["应用", "放弃", "在此基础上修改"]) {
+    for (const name of ["应用", "放弃", "重新抽卡"]) {
       expect(within(panel()).getAllByRole("button", { name })).toHaveLength(1);
     }
 
@@ -273,35 +273,34 @@ describe("live 面板 · ✓ ✕ ✎ 平时作用于当前那一条", () => {
     await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:pending"]));
   });
 
-  it("面板上的 ✕：弹理由框，理由跟着那一条的 PATCH 走（同胶囊，走 decideCard）", async () => {
+  it("面板上的 ✕：点一下就放弃，不开框，PATCH 只有状态一格（同胶囊，走 decideCard）", async () => {
+    // 作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃」。~~弹理由框，理由跟着那一条的 PATCH 走~~。
     const items = three();
     const calls = stub(items);
     open();
     await enter(3);
 
     fireEvent.click(within(deck()).getByRole("button", { name: "放弃" }));
-    const box = dialog().getByRole("textbox");
-    fireEvent.change(box, { target: { value: "太直白了" } });
-    fireEvent.click(dialog().getByRole("button", { name: "放弃" }));
+    expect(panel().querySelector("[data-live-deck-dialog]")).toBeNull();
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: "a" }),
-      { kind: "reject", note: "太直白了" },
+      { kind: "reject" },
     );
     await waitFor(() => expect(statusOf(items)).toEqual(["a:rejected", "b:pending", "c:pending"]));
-    expect(patches(calls).map((call) => [call.url.split("/change-items/")[1]?.split(/[/?]/)[0], call.body?.["outcomeNote"]])).toEqual([
-      ["a", "太直白了"],
+    expect(patches(calls).map((call) => [call.url.split("/change-items/")[1]?.split(/[/?]/)[0], call.body])).toEqual([
+      ["a", { status: "rejected" }],
     ]);
   });
 
-  it("面板上的 ✎：弹框，发出去的那一轮引用的是当前那一条（同胶囊，走 decideCard）", async () => {
+  it("面板上的「重新抽卡」（~~✎~~）：弹框，发出去的那一轮引用的是当前那一条（同胶囊，走 decideCard）", async () => {
     const calls = stub(three());
     open();
     await enter(3);
 
-    fireEvent.click(within(deck()).getByRole("button", { name: "在此基础上修改" }));
-    fireEvent.change(dialog().getByLabelText("在此基础上修改"), { target: { value: "这段再收一点" } });
-    fireEvent.click(dialog().getByRole("button", { name: "送出去" }));
+    fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡" }));
+    fireEvent.change(dialog().getByLabelText("重新抽卡"), { target: { value: "这段再收一点" } });
+    fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: "a" }),
@@ -313,7 +312,7 @@ describe("live 面板 · ✓ ✕ ✎ 平时作用于当前那一条", () => {
 });
 
 describe("live 面板 · 多选、全选", () => {
-  it("点「多选」每一行左边出选择框，✓ ✕ ✎ 没选中时按不下去；再点一次收起、选择清空", async () => {
+  it("点「多选」每一行左边出选择框，✓ ✕ 重新抽卡没选中时按不下去；再点一次收起、选择清空", async () => {
     stub(three());
     open();
     await enter(3);
@@ -326,7 +325,11 @@ describe("live 面板 · 多选、全选", () => {
     fireEvent.click(pick(2));
     expect(within(deck()).getByRole("button", { name: "应用选中的 1 条" })).toBeEnabled();
     expect(within(deck()).getByRole("button", { name: "放弃选中的 1 条" })).toBeEnabled();
-    expect(within(deck()).getByRole("button", { name: "在此基础上修改选中的 1 条" })).toBeEnabled();
+    // 多选那一颗同样换名换图标（作者 2026-10-11）：断渲染出来的那个图标，不只是名字。
+    const reroll = within(deck()).getByRole("button", { name: "重新抽卡选中的 1 条" });
+    expect(reroll).toBeEnabled();
+    expect(reroll.querySelector("svg")?.getAttribute("data-icon")).toBe("reroll");
+    expect(deck().textContent).not.toContain("✎");
 
     fireEvent.click(pill("多选"));
     expect(picks()).toHaveLength(0);
@@ -426,7 +429,8 @@ describe("live 面板 · 多选之后批阅", () => {
     expect(session().drafts["c3"] ?? "").not.toContain("南边坊里有火光");
   });
 
-  it("✕ 多选：一个理由框，理由套到选中的每一条（PATCH 里逐条带着）", async () => {
+  it("✕ 多选：点一下，选中的那几条逐条放弃，不开框；PATCH 里没有理由那一格", async () => {
+    // 作者 2026-10-11：「点击放弃后直接放弃」。~~一个理由框，理由套到选中的每一条~~。
     const items = three();
     const calls = stub(items);
     open();
@@ -435,41 +439,58 @@ describe("live 面板 · 多选之后批阅", () => {
     fireEvent.click(pick(1));
     fireEvent.click(pick(3));
     fireEvent.click(within(deck()).getByRole("button", { name: "放弃选中的 2 条" }));
-    expect(within(panel()).getByText("理由会套到选中的 2 条上。")).toBeInTheDocument();
-    fireEvent.change(dialog().getByRole("textbox"), { target: { value: "这两处都不改" } });
-    fireEvent.click(dialog().getByRole("button", { name: "放弃" }));
+    expect(panel().querySelector("[data-live-deck-dialog]")).toBeNull();
 
     await waitFor(() => expect(statusOf(items)).toEqual(["a:rejected", "b:pending", "c:rejected"]));
     expect(
-      patches(calls).map((call) => [call.url.split("/change-items/")[1]?.split(/[/?]/)[0], call.body?.["status"], call.body?.["outcomeNote"]]),
+      patches(calls).map((call) => [call.url.split("/change-items/")[1]?.split(/[/?]/)[0], call.body]),
     ).toEqual([
-      ["a", "rejected", "这两处都不改"],
-      ["c", "rejected", "这两处都不改"],
+      ["a", { status: "rejected" }],
+      ["c", { status: "rejected" }],
     ]);
   });
 
-  it("✎ 多选：作者写一次，按次序逐条各发一轮（引用各自那一条、正文同一句），前一轮回完才发下一轮", async () => {
+  it("「重新抽卡」多选（~~✎~~）：作者写一次，按次序逐条各发一轮（引用各自那一条、正文同一句），前一轮回完才发下一轮", async () => {
     const calls = stub(three());
     open();
     await enter(3);
     fireEvent.click(pill("多选"));
     fireEvent.click(pill("全选"));
-    fireEvent.click(within(deck()).getByRole("button", { name: "在此基础上修改选中的 3 条" }));
-    fireEvent.change(dialog().getByLabelText("在此基础上修改"), { target: { value: "再收一点" } });
-    fireEvent.click(dialog().getByRole("button", { name: "送出去" }));
+    fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡选中的 3 条" }));
+    fireEvent.change(dialog().getByLabelText("重新抽卡"), { target: { value: "再收一点" } });
+    fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
 
     // 第一轮还没回完：只发了一次。
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
     expect(chats(calls)).toHaveLength(1);
-    await waitFor(() => expect(batchNote()).toBe("批量修改：选中的 3 条都发出去了，各自回完了。"));
+    // ~~「批量修改」~~：多选那一颗作者 10-11 改叫「重新抽卡」，这几句跟着叫。
+    await waitFor(() => expect(batchNote()).toBe("批量重新抽卡：选中的 3 条都发出去了，各自回完了。"));
     expect(chats(calls)).toEqual([
-      { derivedFromItemId: "a", text: "（批量修改 1/3）再收一点" },
-      { derivedFromItemId: "b", text: "（批量修改 2/3）再收一点" },
-      { derivedFromItemId: "c", text: "（批量修改 3/3）再收一点" },
+      { derivedFromItemId: "a", text: "（批量重新抽卡 1/3）再收一点" },
+      { derivedFromItemId: "b", text: "（批量重新抽卡 2/3）再收一点" },
+      { derivedFromItemId: "c", text: "（批量重新抽卡 3/3）再收一点" },
     ]);
   });
 
-  it("✎ 多选：第 2 轮失败 → 第 3 轮不发，面板上说清停在第几条、后面几条没发", async () => {
+  it("「重新抽卡」多选不写字：每一条都发替作者说的那一句", async () => {
+    // CONTROL 2026-10-11：「不写字时每一条都发那一句」。前缀拼上去之后那句话就不空了，补那一句得在拼前缀之前（`reviseChosen`）。
+    const calls = stub(three());
+    open();
+    await enter(3);
+    fireEvent.click(pill("多选"));
+    fireEvent.click(pill("全选"));
+    fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡选中的 3 条" }));
+    fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
+
+    await waitFor(() => expect(batchNote()).toBe("批量重新抽卡：选中的 3 条都发出去了，各自回完了。"));
+    expect(chats(calls)).toEqual([
+      { derivedFromItemId: "a", text: "（批量重新抽卡 1/3）换一种写法，重新出一版。" },
+      { derivedFromItemId: "b", text: "（批量重新抽卡 2/3）换一种写法，重新出一版。" },
+      { derivedFromItemId: "c", text: "（批量重新抽卡 3/3）换一种写法，重新出一版。" },
+    ]);
+  });
+
+  it("「重新抽卡」多选：第 2 轮失败 → 第 3 轮不发，面板上说清停在第几条、后面几条没发", async () => {
     const leak = absorbRunRejection();
     try {
       const calls = stub(three(), 2);
@@ -477,16 +498,16 @@ describe("live 面板 · 多选之后批阅", () => {
       await enter(3);
       fireEvent.click(pill("多选"));
       fireEvent.click(pill("全选"));
-      fireEvent.click(within(deck()).getByRole("button", { name: "在此基础上修改选中的 3 条" }));
-      fireEvent.change(dialog().getByLabelText("在此基础上修改"), { target: { value: "再收一点" } });
-      fireEvent.click(dialog().getByRole("button", { name: "送出去" }));
+      fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡选中的 3 条" }));
+      fireEvent.change(dialog().getByLabelText("重新抽卡"), { target: { value: "再收一点" } });
+      fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
 
       await waitFor(() => expect(batchNote()).not.toBeNull());
       // 放空一会儿：第 3 轮要是会发，这段时间里就发出去了。
       await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
       expect(chats(calls).map((chat) => chat.derivedFromItemId)).toEqual(["a", "b"]);
       expect(batchNote()).toBe(
-        "批量修改停在选中的第 2 / 3 条（第 2 处）：模型那一头出错了。后面 1 条没有发。已经发出的 1 条照旧。",
+        "批量重新抽卡停在选中的第 2 / 3 条（第 2 处）：模型那一头出错了。后面 1 条没有发。已经发出的 1 条照旧。",
       );
       await waitFor(() => expect(leak.absorbed).toHaveLength(1));
     } finally {

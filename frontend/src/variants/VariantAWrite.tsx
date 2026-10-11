@@ -2832,7 +2832,7 @@ function CollabTab({
         saveFailing={session.saveStatus === "error"}
         pendingAsk={pendingAsk}
         onPendingAskSent={onPendingAskSent}
-        // 那一句那一轮的结局交回会话：live 面板多选「✎」逐条发、等前一轮回完（`session.waitForAsk`）。
+        // 那一句那一轮的结局交回会话：live 面板多选「重新抽卡」（~~✎~~）逐条发、等前一轮回完（`session.waitForAsk`）。
         onPendingAskDone={session.notePendingAskDone}
         /*
          * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
@@ -3679,7 +3679,7 @@ function ChangeListTab({
       onCardTogether={session.liveCardTogether}
       // ~~已处理的卡上「在主界面看」（`session.openLiveAt`）~~：作者 2026-09-23 不再让已处理的卡进 live，点它只在侧栏里滚到它。
       /*
-        「在此基础上继续修改」（L7）：卡上写的那句话进对话，并且带上「基于哪一条」。
+        「重新抽卡」（~~「在此基础上继续修改」~~，作者 2026-10-11；L7）：卡上写的那句话（没写就是替作者说的那一句）进对话，并且带上「基于哪一条」。
 
         和隔壁 `onAskAgain` 差的就是那一格 `derivedFromItemId`——「重出」是让 AI 照新
         原文再提一次，没有上下版关系；这一个是作者按着这一版说「再收一点」，出来的那

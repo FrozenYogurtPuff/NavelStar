@@ -130,7 +130,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   /*
     退回第 2 条，胶囊上撤销（撤回前会问一句，作者按「是」）。~~撤完标「已撤回」~~——作者 2026-09-23：
     「撤销后可以再应用，这个没关系的。」撤销 = 回到采纳之前：它留在原位、回到待处理，胶囊上又是
-    应用 / 放弃 / 在此基础上修改，正文上的 diff 恢复正常画法（不淡）。
+    应用 / 放弃 / 重新抽卡（~~在此基础上修改~~，作者 10-11），正文上的 diff 恢复正常画法（不淡）。
   */
   await capsule.getByRole("button", { name: "上一处" }).click();
   await expect(position).toHaveText("2/3");
@@ -145,7 +145,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   const deck = capsule.getByRole("group", { name: "批阅这一条" });
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
   await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
-  await expect(deck.getByRole("button", { name: "在此基础上修改" })).toBeVisible();
+  await expect(deck.getByRole("button", { name: "重新抽卡" })).toBeVisible();
   await expect(position).toHaveText("2/3");
   await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
   await expect(page.locator("[aria-label='正文预览'] [data-faint]")).toHaveCount(0);
@@ -167,7 +167,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await shot(page, "live-queue-5-reentered-1of2.png");
 });
 
-test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 张上照样有应用 / 放弃 / 在此基础上修改；应用真的落盘，切回「回复」那张卡已采纳", async ({
+test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 张上照样有应用 / 放弃 / 重新抽卡；应用真的落盘，切回「回复」那张卡已采纳", async ({
   page,
   world,
 }) => {
@@ -192,7 +192,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   const deck = capsule.getByRole("group", { name: "批阅这一条" });
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible();
   await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
-  await expect(deck.getByRole("button", { name: "在此基础上修改" })).toBeVisible();
+  await expect(deck.getByRole("button", { name: "重新抽卡" })).toBeVisible();
   await expect(position).toHaveText("2/3");
   await shot(page, "live-r1-card-not-rendered-capsule-three-buttons.png");
 
@@ -220,11 +220,17 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   await shot(page, "live-r1-back-to-reply-adopted.png");
 });
 
-test("胶囊上放弃：同一个理由框，写的那句跟着送出去；跳到下一条待处理的；那一条留在原位标「已拒绝」", async ({
+test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；跳到下一条待处理的；那一条留在原位标「已拒绝」；撤销 → 回到待处理 → ✓ 应用真的落盘", async ({
   page,
   world,
 }) => {
-  await twoRoundsOfThree(world);
+  /*
+    作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」。~~胶囊上放弃开同一个理由框，写的那句跟着送出去~~。
+    已拒绝的也撤得回（CONTROL 2026-10-11 定，作者问「那撤销按钮是干什么的」）：撤销 → 回到待处理 → 同已应用撤回之后一样能再应用。
+  */
+  const created = await twoRoundsOfThree(world);
+  const firstId = created[0]?.[0];
+  if (firstId === undefined) throw new Error("夹具没造出第 1 条");
   await page.goto("/");
   const sidebar = await openConversation(page);
   const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
@@ -232,25 +238,57 @@ test("胶囊上放弃：同一个理由框，写的那句跟着送出去；跳�
 
   await heads().first().click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
-  await expect(capsule.locator("span.tabular-nums")).toHaveText("1/3");
+  const position = capsule.locator("span.tabular-nums");
+  await expect(position).toHaveText("1/3");
+  const patches: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && request.url().includes(`/change-items/${firstId}/status`)) patches.push(request.postDataJSON());
+  });
   await capsule.getByRole("button", { name: "放弃" }).click();
-  const dialog = page.locator("[data-live-deck-dialog]");
-  const box = dialog.getByLabel("放弃的理由");
-  await expect(box).toBeFocused();
-  await box.fill("太直白了");
-  await shot(page, "live-queue-6-capsule-reject-dialog.png");
-  await box.press("ControlOrMeta+Enter");
+  // 点下去没有框（变异「✕ 恢复开框」这里红）：直接放弃，请求体只有状态一格。
+  await expect(page.locator("[data-live-deck-dialog]")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "放弃的理由" })).toHaveCount(0);
+  await expect(sidebar.locator(`[data-proposed-item-id="${firstId}"] [data-settled-tag]`)).toHaveText("已拒绝", { timeout: 15_000 });
+  expect(patches).toEqual([{ status: "rejected" }]);
+  await expect(sidebar.getByText(/放弃理由：/)).toHaveCount(0);
 
-  await expect(sidebar.getByText("放弃理由：太直白了")).toBeVisible({ timeout: 15_000 });
   // 记下之后跳到下一条待处理的（作者 2026-09-27）；退回去，那一条留在原位标「已拒绝」、不画预览。
-  await expect(capsule.locator("span.tabular-nums")).toHaveText("2/3", { timeout: 15_000 });
+  await expect(position).toHaveText("2/3", { timeout: 15_000 });
   await capsule.getByRole("button", { name: "上一处" }).click();
-  await expect(capsule.locator("span.tabular-nums")).toHaveText("1/3");
+  await expect(position).toHaveText("1/3");
   // 已拒绝：整枚淡红、读屏说「已拒绝」（~~胶囊上一颗「已拒绝」小签~~，作者 2026-09-27：「不再显示状态小签」）。
   await expect(capsule).toHaveAttribute("data-live-tone", "rejected");
   await expect(capsule.locator("[data-live-status]")).toHaveText("已拒绝");
   await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
+
+  // —— 撤销：回到待处理，留在原位，胶囊又给应用 / 放弃 / 重新抽卡（不问确认：拒绝没碰过作品）。——
+  let confirmed = 0;
+  page.on("dialog", (dialog) => {
+    confirmed += 1;
+    void dialog.accept();
+  });
+  const deck = capsule.getByRole("group", { name: "批阅这一条" });
+  await deck.getByRole("button", { name: "撤销" }).click();
+  await expect(deck.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
+  await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
+  await expect(deck.getByRole("button", { name: "撤销" })).toHaveCount(0);
+  await expect(position).toHaveText("1/3");
+  await expect(capsule).toHaveAttribute("data-live-tone", "plain");
+  await expect(heads()).toHaveCount(3);
+  expect(confirmed).toBe(0);
+  await shot(page, "live-queue-6-rejected-undone-pending-1of3.png");
+
+  // —— ✓：真的应用成功、落盘。——
+  await deck.getByRole("button", { name: "应用" }).click();
+  await expect(sidebar.locator(`[data-proposed-item-id="${firstId}"] [data-settled-tag]`)).toHaveText("已采纳", { timeout: 15_000 });
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`${world.baseURL}/api/work`);
+      const work = (await response.json()) as { chapters: { id: string; text: string }[] };
+      return work.chapters.find((chapter) => chapter.id === "c3")?.text ?? "";
+    })
+    .toContain("被雨气浸透了半边");
 });
 
 test("最后一条待处理的 ✓：没有下一条了，停在它的正式页面（真的编辑器、改完的那一截罩一层淡黄），胶囊是全部处理完那一套", async ({

@@ -161,11 +161,8 @@ test("空书 + 新添一章（带章纲）：创作页章树一行绿影；大�
   expect(first).not.toBeNull();
   expect(second).toBeGreaterThan(first as number);
 
-  // —— 放弃这一条（理由框里直接 ⌘↩，理由可以不写）：绿卡没了，空书原样 ——
+  // —— 放弃这一条（点一下就放弃，作者 2026-10-11；~~理由框里直接 ⌘↩~~）：绿卡没了，空书原样 ——
   await page.getByRole("button", { name: "放弃", exact: true }).first().click();
-  const why = page.getByRole("textbox", { name: "放弃的理由" });
-  await expect(why).toBeFocused();
-  await why.press("ControlOrMeta+Enter");
   await expect(page.locator("[data-live-new]")).toHaveCount(0);
   await expect(page.locator(`[data-live-ghost="${CHAPTER_TITLE}"]`)).toHaveCount(0);
   const work = (await (await fetch(`${world.backendBase}/work`)).json()) as { volumes: unknown[]; chapters: unknown[] };

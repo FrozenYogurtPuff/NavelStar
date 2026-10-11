@@ -42,7 +42,7 @@ async function shot(target: Locator, name: string) {
  * 已处理的卡画回完整内容（作者 2026-09-23：「已采纳或放弃的卡片在侧边栏现在过于简略，应该也有正常的内容显示，
  * 可以颜色是dim的或者是灰色的表示已经应用或拒绝」）。真后端：应用一条正文改写、写着理由放弃一张新资料卡。
  */
-test("已采纳、已放弃（带理由）的卡：完整内容、压暗；悬停恢复", async ({ page, world }) => {
+test("已采纳、已拒绝的卡（~~带理由~~，作者 10-11 放弃不再写理由）：完整内容、压暗；悬停恢复", async ({ page, world }) => {
   await proposeToolRounds(world, {
     threadId: "e2e-settled-cards",
     chapterId: "c3",
@@ -95,13 +95,12 @@ test("已采纳、已放弃（带理由）的卡：完整内容、压暗；悬�
   await page.mouse.move(0, 0);
   await shot(prose, "settled-adopted.png");
 
-  // 写着理由放弃那张新资料卡。
+  // 放弃那张新资料卡：点一下就放弃（作者 2026-10-11）。~~写着理由放弃（理由框里写「太直白了」，卡上「放弃理由：太直白了」）~~。
   await material.getByRole("button", { name: "放弃" }).click();
-  const box = material.getByLabel("放弃的理由");
-  await box.fill("太直白了");
-  await box.press("ControlOrMeta+Enter");
   await expect(material.locator("[data-settled-tag]")).toHaveText("已拒绝", { timeout: 15_000 });
-  await expect(material.getByText("放弃理由：太直白了")).toBeVisible();
+  await expect(material.getByText(/放弃理由：/)).toHaveCount(0);
+  // 已拒绝的也撤得回（CONTROL 2026-10-11）：卡上有「撤回」。
+  await expect(material.getByRole("button", { name: "撤回" })).toBeVisible();
   await expect(material.locator("[data-card-title]", { hasText: /^沈砚手札$/ })).toBeVisible();
   await expect(material.getByText("他随身带着的手札，记着每夜巡到哪一坊。")).toBeVisible();
   await page.mouse.move(0, 0);

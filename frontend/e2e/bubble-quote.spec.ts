@@ -11,7 +11,7 @@ import { proposeToolRounds, startSampleEchoWorld, type World } from "./lib/world
  * 真后端（样例书 + 回声模型，`startSampleEchoWorld`）、真浏览器，不拦网络。
  *
  * 库里先由产品路径造一条对话（`proposeToolRounds`）：第 1 轮提一张卡（改「沈砚」的描述）、第 2 轮给两个方向、后面几轮空话垫高。
- * - 卡上「在此基础上修改」写「还是个二次元社恐笨蛋宅女」送出去 → 新那一轮气泡顶上「卡片：沈砚」、下面那句话 → 滚到底、那张卡不在视野里 →
+ * - 卡上「重新抽卡」（~~「在此基础上修改」~~，作者 10-11 改名）写「还是个二次元社恐笨蛋宅女」发出去 → 新那一轮气泡顶上「卡片：沈砚」、下面那句话 → 滚到底、那张卡不在视野里 →
  *   点引用块 → 那张卡回到视野里；
  * - 点第 2 轮的「收在动作上」→ 新那一轮气泡顶上「方向：收在动作上 / 保留心理」、下面「按『收在动作上』这个方向写」→ 同样滚开再点 →
  *   那一块方向回到视野里；
@@ -107,10 +107,10 @@ test("重新抽卡、选方向发出去的那一轮：气泡顶上引用块；�
   const card = rounds(page).nth(0).locator(`[data-proposed-item-id="${cardId}"]`);
   await expect(card.locator("[data-card-title]")).toHaveText("沈砚", { timeout: 30_000 });
 
-  // —— 卡那一路：卡上「在此基础上修改」写一句送出去 ——
-  await card.getByRole("button", { name: "在此基础上修改" }).click();
-  await card.getByLabel("在此基础上继续修改").fill(SAID);
-  await card.getByRole("button", { name: "送出去" }).click();
+  // —— 卡那一路：卡上「重新抽卡」（~~「在此基础上修改」~~）写一句发出去 ——
+  await card.getByRole("button", { name: "重新抽卡" }).click();
+  await card.getByLabel("重新抽卡").fill(SAID);
+  await card.getByRole("button", { name: "重新抽卡" }).click();
   const cardRound = rounds(page).nth(10);
   await expect(cardRound.getByText(`收到：${SAID}`, { exact: false })).toBeVisible({ timeout: 30_000 });
   await expect(quoteOf(cardRound)).toHaveText("卡片：沈砚");

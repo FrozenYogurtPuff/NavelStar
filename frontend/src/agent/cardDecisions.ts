@@ -11,9 +11,15 @@ import type { ChangeApply } from "../changeList";
  */
 export type CardDecision =
   | { kind: "adopt"; apply: ChangeApply }
-  /** `note` 是作者写的那句为什么；空串 = 没写，那一格不发（和从前一样）。 */
-  | { kind: "reject"; note: string }
-  /** 「在此基础上继续修改」：`text` 是作者写的那句话，`lead` 是「按新原文重出」那一句由头。 */
+  /**
+   * 放弃。**点一下就放弃，不带理由**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。
+   * ~~`note`：作者写的那句为什么，空串 = 没写~~——那个框（`RejectNote`，作者 09-23 P2）跟着撤了；已经存下的理由卡上照旧显示。
+   */
+  | { kind: "reject" }
+  /**
+   * 「重新抽卡」（作者 2026-10-11：「改一改」和「在此基础上修改」合并成它）：`text` 是作者写的那句话，可以是空串——空串发
+   * `REROLL_DEFAULT`；`lead` 是「按新原文重出」那一句由头。
+   */
   | { kind: "revise"; text: string; lead: string }
   | { kind: "undo" }
   /**
@@ -38,6 +44,12 @@ export type CardDecision =
  * 「一起采纳」走完或停下时交回的那一份。`written` 是真写进作品、记成已采纳的那几条（按次序）；`stop` 是停在
  * `itemIds` 的第几条（从 0 数）、为什么，走完了是 `null`。停下之前写成的不回滚。
  */
+/**
+ * 「重新抽卡」框里一个字没写、直接按下去时替作者发的那一句（CONTROL 2026-10-11 定，逐字）。照样带 `derivedFromItemId`、照样出新的一版、
+ * 并排、采纳一版另一版作废——和写了字的那一下只差这一句话。卡上、胶囊上、多选批量（每一条各发一次）都是这一句。
+ */
+export const REROLL_DEFAULT = "换一种写法，重新出一版。";
+
 export type TogetherEnd = {
   written: readonly string[];
   stop: { index: number; why: string } | null;
@@ -49,7 +61,7 @@ export type TogetherEnd = {
  */
 export type CardHands = {
   adopt: (item: ChangeItemView, apply: ChangeApply) => void;
-  discard: (item: ChangeItemView, note?: string) => void;
+  discard: (item: ChangeItemView) => void;
   /** `null` = 上层没接「继续修改」这条路。 */
   revise: ((item: ChangeItemView, text: string, lead: string) => void) | null;
   undo: (item: ChangeItemView) => void;
@@ -61,8 +73,8 @@ export type CardHands = {
 };
 
 /**
- * **批阅一条提议的唯一入口。** 卡上的「应用 / 仍然应用 / 放弃 / 送出去 / 撤回 / 连同它依赖的那几条一起采纳」和
- * 胶囊上的「应用 / 放弃 / 在此基础上修改 / 撤销」都调它。
+ * **批阅一条提议的唯一入口。** 卡上的「应用 / 仍然应用 / 放弃 / 重新抽卡 / 撤回 / 连同它依赖的那几条一起采纳」和
+ * 胶囊上的「应用 / 放弃 / 重新抽卡 / 撤销」都调它。
  *
  * 它薄到只剩一个分派，是故意的：要守的不是这几行，是「两处调的是同一个函数」这件事本身
  * ——判据拿模块探针拦住这一个函数，问两处各调了没有（逐字抄一份的副本拦不住）。
@@ -77,7 +89,7 @@ export function decideCard(
       hands.adopt(item, decision.apply);
       return;
     case "reject":
-      hands.discard(item, decision.note);
+      hands.discard(item);
       return;
     case "revise":
       hands.revise?.(item, decision.text, decision.lead);
@@ -96,7 +108,7 @@ export function decideCard(
  * 优先，预览开着时 `LiveDeckHost` 兜底登记每一条），胶囊按光标所在的那一条取。
  *
  * 每一只都是一句「调 `decideCard`」：胶囊自己不知道怎么应用、怎么放弃。`null` = 这一条此刻
- * 做不了这件事（有结论了就不能再应用；没采纳、或者采纳之后又被改过，就撤不回）。
+ * 做不了这件事（有结论了就不能再应用；没采纳也没拒绝、采纳之后又被改过、拒绝之后另一版被采纳了，就撤不回）。
  */
 export type LiveDeckHandle = {
   itemId: string;
@@ -111,7 +123,7 @@ export type LiveDeckHandle = {
    */
   working: "adopt" | "reject" | null;
   adopt: (() => void) | null;
-  reject: ((note: string) => void) | null;
+  reject: (() => void) | null;
   revise: ((text: string) => void) | null;
   undo: (() => void) | null;
   /**

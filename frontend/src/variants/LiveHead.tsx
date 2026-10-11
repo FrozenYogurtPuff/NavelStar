@@ -19,7 +19,8 @@ import { imeComposing } from "../ime";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
 
 /**
- * 协作栏那张「live mode」卡的**抬头那一行**：`live mode` · ‹ n/N › · 版 · ✓ ✓✓ ✕ ✎ · 退出 · 收起箭头。
+ * 协作栏那张「live mode」卡的**抬头那一行**：`live mode` · ‹ n/N › · 版 · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起箭头。~~✎~~（作者 2026-10-11：
+ * 「笔的icon改为重试的icon」，名字跟着卡上换成「重新抽卡」）。
  *
  * 作者 2026-10-05（附截图，红框框着那张卡的抬头）：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计
  * 这个卡片的标题部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中。」——原来那枚浮在三页上头的导航胶囊（`LiveCapsule.tsx`）
@@ -107,7 +108,8 @@ export function headToneInk(tone: HeadTone): CardStatus | null {
 
 /**
  * 抬头上一颗图标钮的大小。**20px 是量出来的**（2026-10-05，headless chromium，协作栏 316 宽）：卡宽 291、抬头去掉内边距净宽 273；
- * 预览中满编一行（无「版」那一格）是 `live mode` 56 + ‹ 12/27 › 81 + ✓ ✓✓ ✕ ✎ 80 + 退出 20 + 收起 20 + 三道间距 12 = 269。胶囊那时的
+ * 预览中满编一行（无「版」那一格）是 `live mode` 56 + ‹ 12/27 › 81 + ✓ ✓✓ ✕ ✎ 80 + 退出 20 + 收起 20 + 三道间距 12 = 269（✎ 2026-10-11 换成
+ * 「重新抽卡」那个环，同一颗 20px 的钮，这笔账不变）。胶囊那时的
  * 24px 要多 28，22px 要多 14——计数到两位数（「12/27」）就挤下去了。
  */
 const ICON_BUTTON = "grid h-5 w-5 shrink-0 place-items-center rounded-full";
@@ -130,12 +132,15 @@ export function exitButtonInkStyle(): Record<"--exit-ink" | "--exit-ink-hover", 
   return { "--exit-ink": inkShade("adopted", EXIT_INK_SHADE), "--exit-ink-hover": inkShade("adopted", EXIT_INK_SHADE_HOVER) };
 }
 
-/** 卡上开着的那个框：放弃的理由，或者「在此基础上修改」那一句话。框画在抬头下面（`LiveProgressCard`），开关在这一行的 ✕ ✎ 上。 */
-export type DeckDialog = "reject" | "revise" | null;
+/**
+ * 卡上开着的那个框：「重新抽卡」那一句话（可以不写）。框画在抬头下面（`LiveProgressCard`），开关在这一行的「重新抽卡」上。
+ * ~~`"reject"`：放弃的理由框，开关在 ✕ 上~~——作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃」，✕ 点一下就放弃。
+ */
+export type DeckDialog = "revise" | null;
 
 /**
- * 多选开着时（`LiveProgressCard` 下面那颗「多选」）：✓ ✕ ✎ 作用于选中的那几条，不是光标那一条。✓✓（「到这一条为止」）和撤销（这一条）
- * 说的都是光标那一条，多选时不摆。
+ * 多选开着时（`LiveProgressCard` 下面那颗「多选」）：✓ ✕ 重新抽卡作用于选中的那几条，不是光标那一条。✓✓（「到这一条为止」）和撤销
+ * （这一条）说的都是光标那一条，多选时不摆。
  */
 export type DeckBatch = {
   /** 选中的、此刻还待处理的几条。 */
@@ -143,6 +148,8 @@ export type DeckBatch = {
   /** 一趟批量正在走（逐条采纳 / 逐条发），或者别处一趟「一起采纳」正在走：三颗都按不下去。 */
   busy: boolean;
   onAdopt: () => void;
+  /** 选中的那几条逐条放弃，点一下就走（作者 2026-10-11），不开框。 */
+  onReject: () => void;
 };
 
 export function LiveHead({
@@ -160,7 +167,7 @@ export function LiveHead({
   onDialog: (next: DeckDialog) => void;
   /** 多选开着就是选中的那几条；没开是 `null`。 */
   batch: DeckBatch | null;
-  /** 卡上一趟批量正在走（多选 ✓ / ✎）。走着的时候光标那一条的几颗也按不下去。 */
+  /** 卡上一趟批量正在走（多选 ✓ / 重新抽卡）。走着的时候光标那一条的几颗也按不下去。 */
   running: boolean;
 }) {
   const session = useSession();
@@ -652,7 +659,8 @@ function StepButton({ label, glyph, onClick }: { label: string; glyph: string; o
  * ✓ ✕ ✎ 和多选）。**全书只有这一组**：~~胶囊上一组、卡上「第 i / N 处」那一行又一组~~（2026-10-05 胶囊并进卡里，两份合成这一份）。
  *
  * **每一颗都只是调卡登记上来的入口**（`session.liveDeck`，最终是 `decideCard`），这里不知道怎么应用、怎么放弃。待处理的那一条给「应用」
- * 「放弃」「在此基础上修改」；已应用、撤得回的给「撤销」。没人登记这一条（`deck` 是 `null`）就只剩 ✓✓（前面还有待处理的时候）。
+ * 「放弃」「重新抽卡」（~~「在此基础上修改」~~，作者 2026-10-11）；已应用、撤得回的给「撤销」，已拒绝的也给（作者 2026-10-11，
+ * `rejectionUndoable`）。没人登记这一条（`deck` 是 `null`）就只剩 ✓✓（前面还有待处理的时候）。
  *
  * 多选开着时（`batch`）作用于选中的那几条：名字跟着换成「应用选中的 3 条」，一条没选时按不下去；✓✓ 和撤销不摆（见 `DeckBatch`）。
  */
@@ -666,8 +674,8 @@ function DeckButtons({
 }: {
   deck: LiveDeckHandle | null;
   /**
-   * 别处一趟批量正在走：会话上一趟「一起采纳」（✓✓ 或多选 ✓，`session.liveApplying`），或卡上多选 ✎ 那一趟。那条链跑在头一条那张卡的
-   * 面板里，光标这一条的入口常常是另一张卡登记的，`deck.busy` 不知道那边在跑——不拦的话走着的时候 ✓ ✕ ✎ 还亮着、按得下去。
+   * 别处一趟批量正在走：会话上一趟「一起采纳」（✓✓ 或多选 ✓，`session.liveApplying`），或卡上多选「重新抽卡」那一趟。那条链跑在头一条
+   * 那张卡的面板里，光标这一条的入口常常是另一张卡登记的，`deck.busy` 不知道那边在跑——不拦的话走着的时候几颗还亮着、按得下去。
    */
   locked: boolean;
   dialog: DeckDialog;
@@ -682,11 +690,10 @@ function DeckButtons({
     return (
       <span data-live-deck="" role="group" aria-label="批阅选中的几条" className="flex shrink-0 items-center">
         <DeckButton label={`应用${suffix}`} glyph="✓" disabled={off} onClick={batch.onAdopt} />
-        {dialog !== "reject" && (
-          <DeckButton label={`放弃${suffix}`} glyph="✕" disabled={off} onClick={() => onDialog("reject")} />
-        )}
+        {/* 点一下就逐条放弃（作者 2026-10-11）。~~开理由框，理由套到选中的每一条~~。 */}
+        <DeckButton label={`放弃${suffix}`} glyph="✕" disabled={off} onClick={batch.onReject} />
         {dialog !== "revise" && (
-          <DeckButton label={`在此基础上修改${suffix}`} glyph="✎" disabled={off} onClick={() => onDialog("revise")} />
+          <DeckButton label={`重新抽卡${suffix}`} glyph={<Glyph name="reroll" />} disabled={off} onClick={() => onDialog("revise")} />
         )}
       </span>
     );
@@ -727,18 +734,25 @@ function DeckButtons({
         disabled={checkAll.disabled}
         onClick={checkAll.onClick}
       />
-      {/* 框开着时这一颗不画：框里那一颗「放弃」就是确认（同侧栏那张卡）。 */}
-      {deck !== null && (deck.reject !== null || deck.working === "reject") && dialog !== "reject" && (
+      {/*
+        **点一下就放弃**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。~~点了开理由框，框开着时这一颗
+        不画，框里那一颗「放弃」才是确认~~（作者 09-23 P2）。
+      */}
+      {deck !== null && (deck.reject !== null || deck.working === "reject") && (
         <DeckButton
           label="放弃"
           glyph="✕"
           disabled={locked}
           loading={deck.working === "reject"}
-          onClick={() => onDialog("reject")}
+          onClick={() => deck.reject?.()}
         />
       )}
+      {/*
+        「重新抽卡」（作者 2026-10-11：「这个功能也同步到live mode上栏中，笔的icon改为重试的icon」）。~~✎「在此基础上修改」~~。图标是
+        一整个顺时针的环（`ui.tsx` 的 `reroll`），和后面那颗「撤销」（往左的钩）一眼分得开——两颗可能同时在这一排上。
+      */}
       {deck !== null && deck.revise !== null && dialog !== "revise" && (
-        <DeckButton label="在此基础上修改" glyph="✎" disabled={locked} onClick={() => onDialog("revise")} />
+        <DeckButton label="重新抽卡" glyph={<Glyph name="reroll" />} disabled={locked} onClick={() => onDialog("revise")} />
       )}
       {deck !== null && deck.undo !== null && (
         // 图标同正文按钮条、大纲工具栏那两颗（`ui.tsx` 的 `undo`）。~~字符 `↶`~~：作者 10-07「换个比例正常一点的」。
@@ -782,12 +796,12 @@ function DeckButton({
 }
 
 /**
- * 「在此基础上修改」那一句话。框里写的是**给 AI 的一句话**（「这段再收一点」），和侧栏卡上那个框同一种话、同一条发送路（`decideCard`
- * 的 `revise`）；没写字发不出去。键盘：⌘/Ctrl+Enter 送出去，Esc 取消。
+ * 「重新抽卡」那一句话（作者 2026-10-11；~~「在此基础上修改」~~）。框里写的是**给 AI 的一句话**（「这段再收一点」），和侧栏卡上那个框
+ * 同一种话、同一条发送路（`decideCard` 的 `revise`）。**可以不写**：不写也按得下去，替作者发的那一句在发送路那一头补（`REROLL_DEFAULT`）。
+ * ~~没写字发不出去~~。键盘：⌘/Ctrl+Enter 发出去（空着也发），Esc 取消。
  */
 export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState("");
-  const empty = text.trim() === "";
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // 输入法选字时的键是给输入法的（`ime.ts`）：选字时按 Esc 是撤掉拼了一半的字，不是收起这个框、丢掉写好的话。
     if (imeComposing(event)) return;
@@ -797,16 +811,18 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
       onCancel();
       return;
     }
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !empty) {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       onSend(text);
     }
   };
   return (
     <div className="mt-2">
+      {/* 抬头同侧栏卡上那个框（CONTROL 2026-10-11 定）。 */}
+      <p className="mb-1 text-[12px] font-medium leading-5 text-[#5a5149]">重新抽卡</p>
       <textarea
-        aria-label="在此基础上修改"
-        placeholder="想让它怎么改？例如：这段再收一点"
+        aria-label="重新抽卡"
+        placeholder="想让它怎么改？可以不写，直接重抽"
         className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
         rows={2}
         autoFocus
@@ -818,10 +834,9 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
         <button
           type="button"
           className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
-          disabled={empty}
           onClick={() => onSend(text)}
         >
-          送出去
+          重新抽卡
         </button>
         <button
           type="button"

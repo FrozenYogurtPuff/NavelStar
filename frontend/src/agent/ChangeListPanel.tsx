@@ -4,7 +4,6 @@ import {
   createHistoryVersion,
   getTombstone,
   revertChangeItem,
-  setChangeItemPayload,
   setChangeItemStatus,
   type ChangeItemView,
   type ChangeSetView,
@@ -38,7 +37,6 @@ import {
   type TombstoneRead,
   type UndoApply,
   type UndoWork,
-  withProposedText,
   type WorkText,
 } from "../changeList";
 import type { WriteRefusal } from "../session";
@@ -55,6 +53,7 @@ import {
 } from "../liveTarget";
 import {
   decideCard,
+  REROLL_DEFAULT,
   type CardDecision,
   type CardHands,
   type LiveDeckHandle,
@@ -62,7 +61,6 @@ import {
 } from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
 import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
-import { RejectNote } from "./RejectNote";
 import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
@@ -282,7 +280,7 @@ export type ChangeListPanelProps = {
    */
   liveDeck?: (handle: LiveDeckHandle) => () => void;
   /**
-   * 作者在**卡上**按了「应用」（「仍然应用」「就用这一处」同）或「放弃」（理由框里那一颗）——按下去那一下、动手之前报一次（作者 2026-10-11：
+   * 作者在**卡上**按了「应用」（「仍然应用」「就用这一处」同）或「放弃」（~~理由框里那一颗~~，作者 10-11 起点一下就放弃）——按下去那一下、动手之前报一次（作者 2026-10-11：
    * 「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」）。live 拿它照胶囊 ✓ ✕ 那样记下之后跳下一条待处理的（`session.tsx`
    * 的 `liveCardDecided`）。**只有卡上那几颗报**：胶囊 / live 面板走登记上去的入口（`liveDeck`），会话在那一头自己记。不给 = 没人在听。
    */
@@ -384,7 +382,7 @@ export type ChangeListPanelProps = {
    */
   summaryHeaderOnly?: boolean;
   /**
-   * 「在此基础上继续修改」：作者在这一条卡上写了一段话，送进对话（L7）。
+   * 「重新抽卡」（~~「在此基础上继续修改」~~，作者 2026-10-11）：作者在这一条卡上写的那句话（没写就是 `REROLL_DEFAULT`），送进对话（L7）。
    *
    * **这一层不发消息**：发送口是 `runtime.thread.append`，per-thread，
    * 只在 `CollabThread` 里边（裁决 Q3）。这里只交出「基于哪一条」和「作者写了什么」。
@@ -548,8 +546,8 @@ const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
 /**
- * 卡上那一行按钮：比 `BUTTON` 收一档（作者 2026-09-23：「侧边卡片的预览面积进一步缩小」），应用 / 放弃 / 改一改 / 在此基础上修改
- * 在一张侧栏卡的宽度里排得成一行。
+ * 卡上那一行按钮：比 `BUTTON` 收一档（作者 2026-09-23：「侧边卡片的预览面积进一步缩小」），应用 / 放弃 / 重新抽卡
+ * 在一张侧栏卡的宽度里排得成一行。~~应用 / 放弃 / 改一改 / 在此基础上修改~~（作者 2026-10-11 后两颗合成「重新抽卡」）。
  */
 const CARD_BUTTON =
   "rounded-md border border-[#d8cfc4] bg-white px-2 py-0.5 text-[12px] leading-5 text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
@@ -629,36 +627,20 @@ const UNDO_UNRECORDED = "作品已经改回去了，但清单上还记着已采�
  */
 type UndoNote = "modified" | "unwritten" | "unrecorded" | { refused: string };
 
-/**
- * 就地改写一条提议。
- *
- * **改写不产生新版本**：一条 `PATCH …/payload` 改的就是这一条，条目数不变、
- * `variantIndex` 不变，后端只把 `editedByAuthor` 立起来。本地再 append 一条「作者版」
- * 是另一回事——那会让同一个 `variantGroup` 里凭空多出一版，而「再要一版」只能由
- * agent 再调一次写工具（后端合同写死了）。
- */
-type ItemEdit = {
-  /** 正在改的那一条。`null` = 没有人在改。同时只许改一条。 */
-  itemId: string | null;
-  /** 改成什么。受控值，父层持有——`Item` 在非 pending 那一档提前返回，挂不住 hook。 */
-  text: string;
-  begin: (item: ChangeItemView, text: string) => void;
-  change: (text: string) => void;
-  cancel: () => void;
-  save: (item: ChangeItemView) => void;
-};
+/*
+  ~~`ItemEdit`：「改一改」，作者就地改写一条提议——一条 `PATCH …/payload`，不产生新版本，后端只把 `editedByAuthor` 立起来~~。
+  作者 2026-10-11：「卡片上的『改一改』和『在此基础上修改』合并为『重新抽卡』」——这条路从卡上撤了（CONTROL 定：撤的是卡上那颗按钮和
+  那个改写框；后端 `PATCH …/payload` 不动，`setChangeItemPayload` / `withProposedText` 留着；已经改过的卡照旧带「作者已改」）。
+  连带撤掉的还有「一个字没改就别发 PATCH」那道 `samePayload`（只为这个框守）。原文在 git 历史里。
+*/
 
 /**
- * 「在此基础上继续修改」那个框（L7，作者 09-17）。
+ * 「重新抽卡」那个框（作者 2026-10-11；原来是「在此基础上继续修改」，L7，作者 09-17）：把一句话交给 AI 再出一版，**一定产生新的一条**，
+ * 新旧两版并排摆着，采纳一版另一版自动作废。那句话**可以不写**：不写就发 `REROLL_DEFAULT`。
  *
- * 和 `ItemEdit`（「改一改」）长得像，做的是**相反的两件事**，别合成一个：
- *
- * - 「改一改」是作者自己动手把这一条改成他要的样子，一条 `PATCH …/payload`，**不产生
- *   新版本**（条目数不变，只立起 `editedByAuthor`）；
- * - 这一个是把话交给 AI 再出一版，**一定产生新的一条**，新旧两版并排摆着，采纳一版另
- *   一版自动作废。
- *
- * 合成一个的话，作者按下去之前不知道自己会得到哪一种结果。
+ * ~~和 `ItemEdit`（「改一改」）长得像，做的是相反的两件事，别合成一个：合成一个的话，作者按下去之前不知道自己会得到哪一种结果~~
+ * ——作者 2026-10-11 要合：「卡片上的『改一改』和『在此基础上修改』合并为『重新抽卡』，点击时输入可选文本框」。合的办法是撤掉「改一改」
+ * 那一条（作者自己动手改），只留这一条（让 AI 再出一版），所以按下去得到的永远是新的一版，上面那个担心不再成立。
  */
 type ItemRefine = {
   /** 框开在哪一条上。`null` = 没开。同时只许开一个。 */
@@ -666,7 +648,7 @@ type ItemRefine = {
   /** 框里写着什么。受控值，父层持有——同 `ItemEdit`，`Item` 挂不住 hook。 */
   text: string;
   /**
-   * 这一次开框的由头：`""` = 作者自己点的「在此基础上继续修改」；非空 = 「让 agent 按
+   * 这一次开框的由头：`""` = 作者自己点的「重新抽卡」；非空 = 「让 agent 按
    * 新原文重出」那一句（自带现在的原文），发的时候接在作者写的话前面。
    *
    * 两处共用一个框，不做成两套——作者 09-18 说的是同一件事（「基于上一条提议修改，可以
@@ -677,8 +659,8 @@ type ItemRefine = {
   change: (text: string) => void;
   cancel: () => void;
   /**
-   * 把一句话（和由头）当成「在此基础上继续修改」发出去。**框里的「送出去」和胶囊上的
-   * 「在此基础上修改」都走它**（经 `decideCard`），不各拼一份。
+   * 把一句话（和由头）当成「重新抽卡」发出去。**卡上框里那颗「重新抽卡」和胶囊上的「重新抽卡」都走它**（经 `decideCard`），
+   * 不各拼一份——没写字时替作者补那一句（`REROLL_DEFAULT`）也只在这里补。
    */
   submit: (item: ChangeItemView, text: string, lead: string) => void;
 };
@@ -704,8 +686,8 @@ type ItemActions = {
    * 采纳；依赖的那条放弃了的，采纳不了、卡上说为什么。
    */
   chains: ReadonlyMap<string, PlanChain>;
-  /** 放弃这一条。`note` 是作者顺手写的那句为什么（P2）；空串 = 没写，那一格不发。 */
-  discard: (item: ChangeItemView, note?: string) => void;
+  /** 放弃这一条。点一下就放弃，不带理由（作者 2026-10-11）。~~`note`：作者顺手写的那句为什么（P2）~~。 */
+  discard: (item: ChangeItemView) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
   busyId: string | null;
   /**
@@ -721,9 +703,9 @@ type ItemActions = {
   unsaved: readonly string[];
   /** 会话那一层一笔没写的那几条 → 卡上那一句（`refusedSentence`）。 */
   refused: Readonly<Record<string, string>>;
-  edit: ItemEdit;
+  // ~~`edit: ItemEdit`~~：「改一改」从卡上撤了（作者 2026-10-11，见 `ItemRefine` 上头）。
   /**
-   * 「在此基础上继续修改」（L7）。`null` = 上层没接这条路，卡上不摆这个入口。
+   * 「重新抽卡」（作者 2026-10-11；原「在此基础上继续修改」，L7）。`null` = 上层没接这条路，卡上不摆这个入口。
    */
   refine: ItemRefine | null;
   /**
@@ -744,16 +726,10 @@ type ItemActions = {
    * `change_set.update_status`）。**只认此刻真在这份清单里的**，同 `lineage`；找不到是 `null`，卡上就不摆「看那一版」。
    */
   supersededBy: (item: ChangeItemView) => string | null;
-  /**
-   * 「放弃」那个写理由的框开在哪一条上。`null` = 没开。
-   *
-   * ~~框里那句话由这一层持有（`rejectNote` / `changeRejectNote`）~~：框挪进了自己的组件
-   * （`RejectNote`，胶囊上也用它），那句话它自己拿着，按「放弃」时才交出来。
-   */
-  rejecting: string | null;
-  /** 点「放弃」：开那个框（作者 2026-09-23：放弃时有一个可选的理由框）。 */
-  beginReject: (item: ChangeItemView) => void;
-  cancelReject: () => void;
+  /*
+    ~~`rejecting` / `beginReject` / `cancelReject`：「放弃」先开一个可选的理由框（作者 2026-09-23 P2，`RejectNote`）~~——作者 2026-10-11：
+    「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」。点「放弃」就是放弃。
+  */
   /** 真正去做那几件事的手，按主意分派走 `decideCard`（卡和胶囊共用那一个口子）。胶囊那一份登记（`LiveDeckSlot`）用它。 */
   hands: CardHands;
   /**
@@ -770,7 +746,7 @@ type ItemActions = {
   // ~~`revealSettled`：已处理的卡上「在主界面看」，进入 live 预览~~——作者 2026-09-23 不再让已处理的卡进 live，点它走 `reveal`。
   /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
   preview: ChangePreview;
-  /** 已采纳那一档的撤回（BU-F）。 */
+  /** 已采纳那一档的撤回（BU-F）；`run` 也收已拒绝的那一条（作者 2026-10-11，`rejectionUndoable`）。 */
   undo: {
     /**
      * 这一条现在是哪种长相（§4.2.5）。判定是 `assessUndo` 现算的，这里不再算第二遍。
@@ -1024,14 +1000,11 @@ function Item({
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
       : "";
   const busy = actions.busyId !== null;
-  const editing = actions.edit.itemId === item.id;
   const gap = cardGapNote(cardSpotOf(item), timePoint);
   /** 挪一拍有范围的节拍：采纳完它在列表上不会挪（按正文位置排），事先说一句（调度员 09-27）。 */
   const pinned = beatMoveNote(item.kind, item.payload as Record<string, unknown>, work);
   /** 段号那一路的落点话（T4）。老条目没有段号，这里是 `null`。 */
   const paragraphLabel = paragraphTargetLabel(item);
-  /** agent 的原话。`null` 是「这一族没有一个可以就地改的字符串」——见下面那个按钮。 */
-  const rewrite = proposedText(item.kind, item.payload as Record<string, unknown>);
   /**
    * 这一条主界面上认得吗、认得的话落在哪儿——**整份问 L2**（`liveTargetOf`）。
    *
@@ -1166,13 +1139,6 @@ function Item({
           ))}
         </ul>
       )}
-      {actions.rejecting === item.id && (
-        <RejectNote
-          disabled={busy}
-          onConfirm={(note) => decideCard(actions.cardHands, item, { kind: "reject", note })}
-          onCancel={actions.cancelReject}
-        />
-      )}
     </>
   );
 
@@ -1190,19 +1156,8 @@ function Item({
               应用
             </button>
             {/*
-              从 agent 的**原话**开始改，不是从判定算出来的整段。拿不到原话就**不摆这条路**：结构族的 payload 是几个字段一起说的
-              一件事，没有「那一个字符串」可以给作者改（`changeList.ts` 的 `PROPOSED_KEY`）。
+              ~~「改一改」：从 agent 的原话开始就地改（拿不到原话的结构族不摆）~~——作者 2026-10-11 并进「重新抽卡」，见 `ItemRefine` 上头。
             */}
-            {rewrite !== null && (
-              <button
-                type="button"
-                className={CARD_BUTTON}
-                disabled={busy}
-                onClick={stopRow(() => actions.edit.begin(item, rewrite))}
-              >
-                改一改
-              </button>
-            )}
           </>
         )}
         {verdict.outcome === "drifted" && verdict.why !== undefined && (
@@ -1239,7 +1194,8 @@ function Item({
               </button>
             )}
             {/*
-              和「在此基础上继续修改」共用同一个框（作者 09-18）；那句自带原文的话当**由头**传进去，不塞进框里让作者看。
+              和「重新抽卡」共用同一个框（作者 09-18；~~「在此基础上继续修改」~~，作者 10-11 改名）；那句自带原文的话当**由头**传进去，
+              不塞进框里让作者看。这一颗作者 10-11 没提，不动。
             */}
             <button
               type="button"
@@ -1298,16 +1254,21 @@ function Item({
           </span>
         )}
         {/*
-          **点「放弃」先开理由框**（作者 2026-09-23）。框开着时这颗不画：同一个名字屏幕上只出现一次（框里那一颗就是确认）。
+          **点「放弃」就放弃**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。~~点「放弃」先开理由框
+          （作者 2026-09-23 P2）~~。之后跳不跳下一条照胶囊 ✕ 那一路（`cardHands` → `onCardDecided`）。
         */}
-        {actions.rejecting !== item.id && (
-          <button type="button" className={CARD_BUTTON} disabled={busy} onClick={stopRow(() => actions.beginReject(item))}>
-            放弃
-          </button>
-        )}
+        <button
+          type="button"
+          className={CARD_BUTTON}
+          disabled={busy}
+          onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "reject" }))}
+        >
+          放弃
+        </button>
         {/*
-          「在此基础上修改」（L7）。框没开的时候只摆一颗按钮；框开着时这颗不画，下面那一段接手。~~「在此基础上继续修改」~~——和胶囊上
-          同一个词（CONTROL 2026-09-23），短一点，一行摆得下。
+          「重新抽卡」（作者 2026-10-11：「卡片上的『改一改』和『在此基础上修改』合并为『重新抽卡』，点击时输入可选文本框」）。框没开的时候
+          只摆一颗按钮；框开着时这颗不画，下面那一段接手。~~「在此基础上修改」（L7）~~、~~「改一改」~~。原来两颗哪一颗在这一颗就在：
+          「改一改」只在拿得到 agent 原话、判成 `ready` 时摆，「在此基础上修改」只要上层接了这条路就摆——后者本来就盖住前者。
         */}
         {actions.refine !== null && actions.refine.itemId !== item.id && (
           <button
@@ -1316,7 +1277,7 @@ function Item({
             disabled={busy}
             onClick={stopRow(() => actions.refine?.begin(item))}
           >
-            在此基础上修改
+            重新抽卡
           </button>
         )}
       </div>
@@ -1326,41 +1287,7 @@ function Item({
     </>
   );
 
-  if (editing) {
-    return (
-      <CardFrame
-        item={item}
-        status="pending"
-        title={title}
-        badgesExtra={<AuthorEdited item={item} />}
-        view={null}
-        layoutKey={item.id}
-        highlighted={previewing}
-        onCardClick={onScreen === null ? undefined : () => actions.preview.toggle(onScreen)}
-        notes={
-          <div className="mt-2">
-            <textarea
-              aria-label="改写这一条提议"
-              className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 font-serif text-[15px] leading-7 text-[#5a5149]"
-              rows={3}
-              value={actions.edit.text}
-              // 在框里点一下是去放光标的，不是去点这一条。不拦住，作者每挪一次光标正文就翻一次预览。
-              onClick={(event) => event.stopPropagation()}
-              onChange={(event) => actions.edit.change(event.target.value)}
-            />
-            <div className="mt-1.5 flex gap-1.5">
-              <button type="button" className={BUTTON} onClick={stopRow(() => actions.edit.save(item))}>
-                存下改动
-              </button>
-              <button type="button" className={BUTTON} onClick={stopRow(actions.edit.cancel)}>
-                取消
-              </button>
-            </div>
-          </div>
-        }
-      />
-    );
-  }
+  // ~~`editing` 那一支：「改一改」开着时整张卡换成一个改写框（「存下改动」/「取消」）~~——作者 2026-10-11 撤了「改一改」。
 
   return (
     <CardFrame
@@ -1379,7 +1306,10 @@ function Item({
   );
 }
 
-/** 作者「改一改」过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。摆在首行 badge 后面。 */
+/**
+ * 作者「改一改」过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。摆在首行 badge 后面。「改一改」作者 2026-10-11 从卡上撤了，
+ * 已经改过的那几条照旧带着这个记号（CONTROL 定）。
+ */
 function AuthorEdited({ item }: { item: ChangeItemView }) {
   if (!item.editedByAuthor) return null;
   return (
@@ -1609,7 +1539,8 @@ function CardFrame({
  * 当初提的那一版。
  *
  * - 首行三个 badge；被同组另一版顶掉的，badge 后面一颗「看那一版」。
- * - **按钮**：撤得回的「撤回」（撤回之后它回到待处理，这张卡换回待处理的样子）。别的批阅按钮不摆。
+ * - **按钮**：撤得回的「撤回」（撤回之后它回到待处理，这张卡换回待处理的样子）。别的批阅按钮不摆。~~只有已采纳的撤得回~~——已拒绝的
+ *   也撤得回（CONTROL 2026-10-11 定，作者问「那撤销按钮是干什么的」；见 `rejectionUndoable`）。
  * - **点它不进 live**（作者 2026-09-23：「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」）：点卡身只在侧栏里滚到它、
  *   闪一下（`reveal`，同两版互指、主界面点 diff 回侧栏那一条路）。~~live 开着时「在主界面看」，点卡身也是这一下~~。
  */
@@ -1624,9 +1555,11 @@ function SettledItem({
 }) {
   // 走到这里的都不是 `pending`（`Item` 按 `awaitsDecision` 分的岔）。
   const status = item.status as Exclude<ChangeStatus, "pending">;
-  // 只有「已采纳」有撤回（D2）。「作品已经改回去了、清单没记上」那一档不再问判定：按钮一摆出来，再点就是把作品再改一遍。
+  // 「已采纳」的撤回照撤回判定（D2）。「作品已经改回去了、清单没记上」那一档不再问判定：按钮一摆出来，再点就是把作品再改一遍。
   const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
   const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
+  /** 已拒绝的那一条撤得回（作者 2026-10-11）：不碰作品，没有判定可问，只看此刻有没有另一版采纳着它（`rejectionUndoable`）。 */
+  const unreject = rejectionUndoable(item, actions);
   const reveal = actions.reveal;
   const replacedBy = item.status === "superseded" ? actions.supersededBy(item) : null;
   const show = settledShow(item, work);
@@ -1682,9 +1615,9 @@ function SettledItem({
       }
       footer={
         <>
-          {(look === "revertible" || look === "modified") && (
+          {(look === "revertible" || look === "modified" || unreject) && (
             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-              {look === "revertible" && (
+              {(look === "revertible" || unreject) && (
                 <button
                   type="button"
                   className={CARD_BUTTON}
@@ -1781,6 +1714,7 @@ function DraftIssues({ item }: { item: ChangeItemView }) {
  *   **今天胶囊停不到这种卡上**：live 那一队只收主界面上定位得住的条目（`liveMode.ts`「定位不住的不进队列」），而这一步要改
  *   的那句话还不在正文里。接上是为了哪天它进了队，两处能做的事照旧一样。
  * - 已采纳：撤回判定说「撤得回」才给，同卡上那颗「撤回」；「作品已经改回去了、清单没记上」那一档不给。
+ * - 已拒绝：同卡上那颗「撤回」（`rejectionUndoable`，作者 2026-10-11）。
  */
 function deckFacts(
   item: ChangeItemView,
@@ -1791,7 +1725,7 @@ function deckFacts(
   if (!awaitsDecision(item.status)) {
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
-    return { adopt: null, undoable: look === "revertible" };
+    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions) };
   }
   const verdict = assess(item, work);
   if ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null) {
@@ -1801,6 +1735,19 @@ function deckFacts(
     adopt: togetherOf(item, place, verdict) ?? chainTogetherOf(item, actions.chains.get(item.id), verdict),
     undoable: false,
   };
+}
+
+/**
+ * 一条**已拒绝**的撤不撤得回（CONTROL 2026-10-11 定，作者问「那撤销按钮是干什么的」）：放弃改成点一下就生效（不再开理由框）、之后 AI
+ * 还要能替作者拒绝，误点和读错的代价都变大了，所以补一条回头路。撤回 = 回到拒绝之前：回到待处理，同已采纳撤回之后一样能再应用 / 放弃；
+ * 作品不动（拒绝从没碰过它）。
+ *
+ * **此刻同组、或者同一条血缘上有另一版采纳着它，就不给**（`supersededBy` 认得出那一版）：没拒绝过的话它早被那一版顶成「已作废」了，
+ * 撤回拒绝该回到的是那个样子，不是和采纳着的那一版并排的第二条待处理——后端照这个口径落成 `superseded`，这里干脆不摆这颗按钮，
+ * 免得作者点了「撤回」看见它变成「已作废」。被替代 / 过期的不在这一条里（照旧没有撤回）。
+ */
+function rejectionUndoable(item: ChangeItemView, actions: ItemActions): boolean {
+  return item.status === "rejected" && actions.supersededBy(item) === null;
 }
 
 /**
@@ -1858,7 +1805,7 @@ function LiveDeckSlot({
   const register = actions.liveDeck;
   /*
     失败的那一条（找不到 / 认不出）卡上一颗按钮都没有（作者 2026-09-23 P1），胶囊停在它身上也一样：预览中途变得用不上的那一条胶囊上
-    写「失败」（P6），旁边再摆「放弃」「在此基础上修改」就是两处说法不一。
+    写「失败」（P6），旁边再摆「放弃」「重新抽卡」就是两处说法不一。
   */
   const pending = item.status === "pending" && !actions.failed.has(item.id);
   const handle: LiveDeckHandle = {
@@ -1868,7 +1815,7 @@ function LiveDeckSlot({
       decideCard(actions.hands, item, { kind: "adoptTogether", itemIds, onEnd, onStep }),
     busy: actions.busyId !== null,
     adopt: adopt === null ? null : () => decideCard(actions.hands, item, adopt),
-    reject: pending ? (note) => decideCard(actions.hands, item, { kind: "reject", note }) : null,
+    reject: pending ? () => decideCard(actions.hands, item, { kind: "reject" }) : null,
     revise:
       pending && actions.hands.revise !== null
         ? (text) => decideCard(actions.hands, item, { kind: "revise", text, lead: "" })
@@ -1937,10 +1884,11 @@ function LineageLinks({ item, actions }: { item: ChangeItemView; actions: ItemAc
 }
 
 /**
- * 「在此基础上继续修改」那个框（L7）。
+ * 「重新抽卡」那个框（作者 2026-10-11；原「在此基础上继续修改」，L7）。
  *
- * 框里写的是**给 AI 的一句话**（作者举的例子：「这段再收一点」），不是改这一条的内容
- * ——所以摆的是「送出去」，不是「存下改动」，措辞上和「改一改」那个框分得开。
+ * 框里写的是**给 AI 的一句话**（作者举的例子：「这段再收一点」），不是改这一条的内容。**可以不写**：不写直接按「重新抽卡」，
+ * 替作者发 `REROLL_DEFAULT`（补那一句在 `submit` 里，胶囊上那一路也经它）。~~「送出去」~~ → 「重新抽卡」：同一个词说同一件事，
+ * 按钮名和打开它的那一颗一样。
  */
 function Refine({
   item,
@@ -1951,45 +1899,41 @@ function Refine({
   refine: ItemRefine;
   hands: CardHands;
 }) {
-  // 由头非空（「让 agent 按新原文重出」那一处）时，那句话自己就是一个完整的请求，
-  // 作者不补也发得出去；他自己开的框要写了字才发。
-  const empty = refine.text.trim() === "" && refine.lead === "";
   const redo = refine.lead !== "";
   return (
     <div className="mt-2">
+      {/* 抬头（CONTROL 2026-10-11 定）：框是干什么的，一眼看得出；读屏名同一个词（下面那个输入框）。 */}
+      <p className="mb-1 text-[12px] font-medium leading-5 text-[#5a5149]">重新抽卡</p>
       {redo && (
-        // 作者得知道这一下会替他说什么，否则「送出去」是一颗黑箱按钮。那一整段原文不摆，
+        // 作者得知道这一下会替他说什么，否则「重新抽卡」是一颗黑箱按钮。那一整段原文不摆，
         // 摆的是它要干的事。
         <p className="mb-1 text-[12px] leading-5 text-[#81766d]">
           会让 agent 按现在的原文重出一版。想补一句为什么，写在下面（可以不写）。
         </p>
       )}
       <textarea
-        aria-label="在此基础上继续修改"
-        placeholder="想让它怎么改？例如：这段再收一点"
+        aria-label="重新抽卡"
+        placeholder="想让它怎么改？可以不写，直接重抽"
         className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
         rows={2}
         value={refine.text}
-        // 同「改一改」那个框：在框里点一下是去放光标的，不是去点这一条。不拦住，
-        // 作者每挪一次光标正文就翻一次预览。
+        // 在框里点一下是去放光标的，不是去点这一条。不拦住，作者每挪一次光标正文就翻一次预览。
         onClick={(event) => event.stopPropagation()}
         onChange={(event) => refine.change(event.target.value)}
       />
       <div className="mt-1.5 flex gap-2">
         {/*
-          **没写字就按不下去。** 这一轮会真的发给模型、真的落库，而「继续修改」不带话
-          等于让 AI 猜作者要什么——出来的那一版多半又得再改一次。`send` 里还有一道同样
-          的判断：这一道守屏幕上看得见的状态，那一道守键盘、粘贴之类绕过按钮的路。
+          ~~**没写字就按不下去**（`disabled={empty}`）：「继续修改」不带话等于让 AI 猜作者要什么~~——作者 2026-10-11：「点击时输入可选文本框」。
+          不写字照样按得下去，发的是 `REROLL_DEFAULT`（「换一种写法，重新出一版。」，CONTROL 定）：它自己就是一句完整的请求。
         */}
         <button
           type="button"
           className={BUTTON}
-          disabled={empty}
           onClick={stopRow(() =>
             decideCard(hands, item, { kind: "revise", text: refine.text, lead: refine.lead }),
           )}
         >
-          送出去
+          重新抽卡
         </button>
         <button type="button" className={BUTTON} onClick={stopRow(refine.cancel)}>
           取消
@@ -2346,28 +2290,10 @@ const NO_ECHO: Echoed = { created: null, tombstone: null, restored: null, struct
   号跟着那一趟走，共用的几张卡拿同一个号。
 */
 
-/**
- * 这一份 payload 送出去，会不会真的改到什么。
- *
- * 比的是**序列化之后的字面**，不是两个对象的语义。这不是图省事：
- * `setChangeItemPayload` 把这份东西原样塞进 `{"payload":…}`，后端那一条 UPDATE 也就是
- * 把它整个写进 `payload_json`。所以「写进去的和现在躺着的一模一样吗」这个问题，问的
- * 本来就是序列化之后的样子——键序敏感在这里不是毛病，是忠实。两边又都是从**同一个**
- * `item.payload` 来的（`withProposedText` 只是把它摊开再换一个键），键序天生一致。
- *
- * **整份比，不是只比提议文本那一个键。** 眼下两种比法等价：`withProposedText` 今天
- * 确实只动那一个键。但这道守卫会犯的两种错不是一个量级——
- * 判成「不一样」而其实一样，最坏是多发一条什么都没改的 PATCH，也就是退回今天的样子；
- * 判成「一样」而其实不一样，是把作者真的改动整个吞掉，而且不出声。
- * 整份比让后一种错**不可能发生**：字面一致就意味着服务端那一行写完还是原样。
- * 哪天 `withProposedText` 多做一步（归一化、补个字段），只比一个键就会往危险那边失准。
- */
-function samePayload(
-  next: Record<string, unknown>,
-  current: Record<string, unknown>,
-): boolean {
-  return JSON.stringify(next) === JSON.stringify(current);
-}
+/*
+  ~~`samePayload`：「改一改」存回去之前比一下改没改，一个字没动就不发 PATCH（不然那一条永久戴上「作者已改」）~~——「改一改」作者
+  2026-10-11 从卡上撤了，这道守卫只为它守，跟着撤。
+*/
 
 /** 一种画法都没给（见 `ChangeListPanel` 开头）。导出给测试对这一句。 */
 export const NO_MODE = "ChangeListPanel 要一种画法：onlyItemId / deckOnly / summaryOf / sameSpotOf";
@@ -2419,11 +2345,11 @@ export function ChangeListPanel({
   const [noPoint, setNoPoint] = useState<string[]>([]);
   const [unsaved, setUnsaved] = useState<string[]>([]);
   const [refused, setRefused] = useState<Record<string, string>>({});
-  const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
+  // ~~`editing`：「改一改」那个框开在哪一条上~~（作者 2026-10-11 撤了）。
   /**
-   * 「在此基础上继续修改」那个框开在哪一条上、里面写着什么。`null` = 没开。
+   * 「重新抽卡」那个框开在哪一条上、里面写着什么。`null` = 没开。
    *
-   * `lead` 是这一次开框的**由头**：`""` 是作者自己点「在此基础上继续修改」；非空是
+   * `lead` 是这一次开框的**由头**：`""` 是作者自己点「重新抽卡」；非空是
    * 「让 agent 按新原文重出」那一处——那句话（带着现在的原文）要接在作者写的话前面
    * 一起发出去。**两处共用这一个框**，不做成两套（作者 09-18 的话是同一件事：基于上一条
    * 提议改，可以添加理由）。
@@ -2431,8 +2357,7 @@ export function ChangeListPanel({
   const [refining, setRefining] = useState<
     { itemId: string; text: string; lead: string } | null
   >(null);
-  /** 「放弃」那个写理由的框开在哪一条上、里面写着什么。`null` = 没开。 */
-  const [rejecting, setRejecting] = useState<{ itemId: string; text: string } | null>(null);
+  // ~~`rejecting`：「放弃」那个写理由的框开在哪一条上~~（作者 2026-10-11：点「放弃」直接放弃）。
   /**
    * 正在采纳的那一条：按下去那一刻起（打点、写进正文、等落定、记状态、重读），到 `finish` 为止。见 `ItemActions.settling`。
    *
@@ -2530,9 +2455,7 @@ export function ChangeListPanel({
     setNoPoint([]);
     setUnsaved([]);
     setRefused({});
-    setEditing(null);
     setRefining(null);
-    setRejecting(null);
     setUndoNotes({});
     setUndoingId(null);
     setTombstones({});
@@ -3013,21 +2936,17 @@ export function ChangeListPanel({
   }, [awaiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
-   * 放弃这一条，顺带记下作者写的那句为什么（P2）。
+   * 放弃这一条。**点一下就放弃，`outcomeNote` 那一格不发**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃」）。
    *
-   * `note` 是空串 = 他没写（框开着但一个字没打，或者他本来就不想写）。**那一格整个不发**，
-   * 不发空串：后端「不带那一格时原来那句不会被清掉」，而空串是一次真的写入。
+   * ~~顺带记下作者写的那句为什么（P2）：空串就不发那一格~~——理由框撤了，这里一句话都不收。不发而不是发空串：后端「不带那一格时原来
+   * 那句不会被清掉」，空串是一次真的写入（撤回一次拒绝时后端会把那句清掉，见 `revert_status`）。
    */
-  const discard = (item: ChangeItemView, note = "") => {
-    setRejecting(null);
+  const discard = (item: ChangeItemView) => {
     // 按下去到落定（记下、重读回来）之间，胶囊 / live 面板上那一颗「放弃」转圈（`settling`）。
     setDiscarding(item.id);
     void (async () => {
       try {
-        const trimmed = note.trim();
-        const patched = await setChangeItemStatus(item.id, "rejected", {
-          outcomeNote: trimmed === "" ? undefined : trimmed,
-        });
+        const patched = await setChangeItemStatus(item.id, "rejected");
         if (!patched.ok) setFailure(patched.failure.detail);
         const reading = reload(afterWrite(patched.ok));
         if (patched.ok) onDecision?.();
@@ -3038,63 +2957,10 @@ export function ChangeListPanel({
     })();
   };
 
-  /**
-   * 就地改写。一条 `PATCH …/payload`，**回来的那一条就地换掉本地这一条**。
-   *
-   * 这里不像采纳那样重读整份清单：改 payload 不牵动同组其它条目（采纳会把它们顶成
-   * `superseded`，那才必须重读）。而条目数、`variantIndex` 由后端那一条回音说了算——
-   * 本地不许再 append 一条「作者版」，那等于凭空多出一个版本。
-   */
-  const edit: ItemEdit = {
-    itemId: editing === null ? null : editing.itemId,
-    text: editing === null ? "" : editing.text,
-    begin: (item, text) => setEditing({ itemId: item.id, text }),
-    change: (text) =>
-      setEditing((prev) => (prev === null ? prev : { itemId: prev.itemId, text })),
-    cancel: () => setEditing(null),
-    save: (item) => {
-      if (editing === null || editing.itemId !== item.id) return;
-      const payload = withProposedText(
-        item.kind,
-        item.payload as Record<string, unknown>,
-        editing.text,
-      );
-      // 认不出的 `kind` 本来就没有「改一改」这条路；真走到这里也不猜键名。
-      if (payload === null) return;
-      setEditing(null);
-      // 作者点开「改一改」看了一眼，一个字没动就点了「存下改动」——这一下当作取消。
-      //
-      // 非发不可的理由在后端那一侧：`update_payload` 的合同是「收到就是作者改过」，
-      // 它无条件把 `edited_by_author` 立起来，也不该有判断「这次改了没有」的知识。
-      // 于是那条空跑的 PATCH 会让这一条永久戴上「作者已改」，而屏幕上那句话明明还是
-      // agent 原样提的那一句——界面可以少说，不能错说。判断「改了没有」需要的东西
-      // （编辑框里的当前值 vs 这一条现在的提议）只有这一层手上有，所以只能在这里守。
-      //
-      // 之前真改过的那一条，这次原样再存一次也一样不发：那个记号本来就是真的，
-      // 留着别动，更不要顺手去清。
-      //
-      // 关框在上面，已经做过了：这不是一次错误，是一次无事发生，作者不该感觉到区别。
-      if (samePayload(payload, item.payload as Record<string, unknown>)) return;
-      void (async () => {
-        const patched = await setChangeItemPayload(item.id, payload);
-        // 改写就地换掉本地这一条、不重读；可别的卡手上、在路上的那一份看不见这一笔，作废。
-        wroteChangeList(threadId);
-        if (!patched.ok) {
-          setFailure(patched.failure.detail);
-          return;
-        }
-        const fresh = patched.value;
-        setItemsBySet((prev) => {
-          const current = prev[item.setId];
-          if (current === undefined) return prev;
-          return {
-            ...prev,
-            [item.setId]: current.map((one) => (one.id === fresh.id ? fresh : one)),
-          };
-        });
-      })();
-    },
-  };
+  /*
+    ~~`edit`：就地改写（「改一改」）。一条 `PATCH …/payload`，回来的那一条就地换掉本地这一条、不重读~~——作者 2026-10-11 把「改一改」
+    从卡上撤了（并进「重新抽卡」，见 `ItemRefine` 上头）。后端那条 PATCH 和 `setChangeItemPayload` 留着，没有入口调它。
+  */
 
   /*
     **在提交阶段同步抄（`useLayoutEffect`），不等被动 effect。** ~~`useEffect`~~：按钮（「连同它依赖的那几条一起采纳」、胶囊上那一只）
@@ -3132,8 +2998,15 @@ export function ChangeListPanel({
    *
    * 按下去那一刻链上已经挂着一次没收场的失败：和采纳同一条路（`adopt` 抬头、`STRANDED`）——那一笔照发，但落没落盘
    * 不可知，不记账；说「作品已经改回去了，但清单上还记着已采纳」，也不再给「撤回」。
+   *
+   * **已拒绝的那一条**（作者 2026-10-11，`rejectionUndoable`）不走这五步：拒绝没碰过作品，没有判定、没有点、没有写回，只剩第 5 步记账
+   * （`unreject`）。
    */
   const undo = (item: ChangeItemView) => {
+    if (item.status === "rejected") {
+      unreject(item);
+      return;
+    }
     void (async () => {
       setUndoingId(item.id);
       noteUndo(item.id, null);
@@ -3231,6 +3104,26 @@ export function ChangeListPanel({
       }
       setAwaiting({ mode: "undo", itemId: item.id, wrote: null, restoring, generation });
       awaitWrite(item.id, settling);
+    })();
+  };
+
+  /**
+   * 撤回一次拒绝（作者 2026-10-11）：`…/revert` 记账、重读，同 `discard` 那一路的样子——不碰作品，所以不打点、不确认（再放弃一次就回去了，
+   * 不是一件要拦的事）。按下去到重读回来之间这一张卡占着 `busyId`（`undoingId`），不许连点。回到待处理之后 live 那一队照撤回已采纳那样
+   * 原位换回待处理（会话里 `reopened` 那一支，任何结论回到待处理都走它）。
+   */
+  const unreject = (item: ChangeItemView) => {
+    setUndoingId(item.id);
+    void (async () => {
+      try {
+        const reverted = await revertChangeItem(item.id);
+        if (!reverted.ok) setFailure(reverted.failure.detail);
+        const reading = reload(afterWrite(reverted.ok));
+        if (reverted.ok) onDecision?.();
+        await reading;
+      } finally {
+        setUndoingId((held) => (held === item.id ? null : held));
+      }
     })();
   };
 
@@ -3413,20 +3306,15 @@ export function ChangeListPanel({
   };
 
   /**
-   * 「在此基础上继续修改」（L7）。
+   * 「重新抽卡」（作者 2026-10-11；原「在此基础上继续修改」，L7）。
    *
-   * **送完就把框关掉、字清掉**：这句话已经出去了，留在框里作者会以为还没发。和
-   * 「改一改」不一样——那一个存下去之后卡上的内容跟着变，看得见；这一个要等 AI 那一轮
-   * 回来才有东西看，框不关的话屏幕上没有任何一处说它发出去了。
+   * **送完就把框关掉、字清掉**：这句话已经出去了，留在框里作者会以为还没发——要等 AI 那一轮回来才有东西看，框不关的话屏幕上没有
+   * 任何一处说它发出去了。
    *
-   * **空话不发**：`trim()` 之后没字就什么都不做。理由：这一轮会真的发给模型、真的
-   * 落库，而「继续修改」没带话等于让 AI 猜他要什么。
-   *
-   * **这一道今天是冗余的第二道防线，标为未覆盖**（CONTROL 的规矩：没红过的守卫不许
-   * 写成已验证）。真正守得住的是按钮那边的 `disabled={empty}`——拆掉它「一个字没写就
-   * 按不下去」当场红；拆掉这一道**全绿**（试过），因为今天没有一条路绕得过那颗按钮
-   * （没有回车发送、没有快捷键）。留着是因为哪天有人给这个框加一个 ⌘Enter，那一天它
-   * 就是唯一的那道闸；加的时候要连判据一起补。
+   * **没写字就替作者说那一句**（`REROLL_DEFAULT`，CONTROL 2026-10-11 定）：作者 10-11 要「输入可选文本框」，一个字不写直接重抽。
+   * ~~**空话不发**：`trim()` 之后没字就什么都不做（「继续修改」没带话等于让 AI 猜他要什么），连同按钮上的 `disabled={empty}` 两道~~
+   * ——两道都撤了。补那一句只在这里：卡上框里那一颗、胶囊上那一颗都经这里发（胶囊多选批量自己拼「（批量重新抽卡 i/n）」前缀，前缀
+   * 后面的那一句它自己补，见 `LiveProgressCard`）。
    */
   const refine: ItemRefine | null =
     onRefine === undefined
@@ -3447,12 +3335,13 @@ export function ChangeListPanel({
               一起到 agent 手上，分两轮发就是两次提问，第二次它已经照第一次改完了。
 
               由头非空时**作者不写也能发**：那一句自己就是一个完整的请求（从前那颗按钮
-              本来就是一按就发）。作者自己开的框（由头是空的）照旧要写字才发得出去。
+              本来就是一按就发）。~~作者自己开的框（由头是空的）照旧要写字才发得出去~~——作者 2026-10-11 起
+              不写也发：两样都空时替他说 `REROLL_DEFAULT`。
             */
-            if (text === "" && lead === "") return;
+            const said = text === "" && lead === "" ? REROLL_DEFAULT : text;
             // 框开在这一条上就关掉（胶囊那一侧发的时候，侧栏这一格可能根本没开）。
             setRefining((held) => (held !== null && held.itemId === item.id ? null : held));
-            onRefine(item.id, [lead, text].filter((part) => part !== "").join("\n"));
+            onRefine(item.id, [lead, said].filter((part) => part !== "").join("\n"));
             /*
               裁决 Q3 把「再要一版之后」列进了要重读的时机（从前挂在 `askAgain` 上，那条路
               现在并进了这里）。
@@ -3528,11 +3417,7 @@ export function ChangeListPanel({
     noPoint,
     unsaved,
     refused,
-    edit,
     refine,
-    rejecting: rejecting === null ? null : rejecting.itemId,
-    beginReject: (item) => setRejecting({ itemId: item.id, text: "" }),
-    cancelReject: () => setRejecting(null),
     hands,
     cardHands: {
       ...hands,
@@ -3540,9 +3425,9 @@ export function ChangeListPanel({
         onCardDecided?.(item.id, "adopted");
         adopt(item, apply);
       },
-      discard: (item, note) => {
+      discard: (item) => {
         onCardDecided?.(item.id, "rejected");
-        discard(item, note);
+        discard(item);
       },
       adoptTogether: (itemIds, onEnd, onStep) => adoptTogether(itemIds, onEnd, onStep, onCardTogether?.(itemIds) ?? null),
     },

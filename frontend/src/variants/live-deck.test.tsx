@@ -1,8 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
-import { decideCard } from "../agent/cardDecisions";
-import { RejectNote } from "../agent/RejectNote";
+import { decideCard, REROLL_DEFAULT } from "../agent/cardDecisions";
 import { work } from "../fixture";
 import { LAYER } from "../layers";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -18,10 +17,9 @@ vi.mock("../agent/cardDecisions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../agent/cardDecisions")>();
   return { ...actual, decideCard: vi.fn(actual.decideCard) };
 });
-vi.mock("../agent/RejectNote", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../agent/RejectNote")>();
-  return { ...actual, RejectNote: vi.fn(actual.RejectNote) };
-});
+/*
+  ~~`RejectNote` 的模块探针（胶囊底下开的理由框就是侧栏卡上那一个组件）~~——理由框作者 2026-10-11 撤了，组件一起删了。
+*/
 
 /**
  * live 预览的队列与胶囊上批阅（作者 2026-09-23）。
@@ -36,7 +34,6 @@ vi.mock("../agent/RejectNote", async (importOriginal) => {
 afterEach(() => {
   restoreScrollProbe();
   vi.mocked(decideCard).mockClear();
-  vi.mocked(RejectNote).mockClear();
 });
 
 const chapterText = (() => {
@@ -130,7 +127,7 @@ function stub(items: ChangeItemView[]): Call[] {
       if (url.includes("/agent/chat")) {
         // 空体那一趟是探测模型配没配：回 400 = 配了（同 `VariantAWrite.test` 那份桩）。
         if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
-        // 真发了一句话（「在此基础上修改」送出去的那一句）：回一轮什么都没提的回答。
+        // 真发了一句话（「重新抽卡」发出去的那一句）：回一轮什么都没提的回答。
         const threadId = (init?.headers as Record<string, string> | undefined)?.["x-agent-thread-id"];
         return new Response(
           [
@@ -302,38 +299,34 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(struck()).toEqual([LETTER_SENTENCE]);
   });
 
-  it("胶囊上放弃：开的是同一个理由框，写的那句送到后端；跳到下一条待处理的；那一条留在原位、标「已拒绝」（~~已放弃~~）、不画不锁", async () => {
+  it("胶囊上放弃：点一下就放弃，不开框、请求里没有理由那一格；跳到下一条待处理的；那一条留在原位、标「已拒绝」（~~已放弃~~）、不画不锁", async () => {
     const calls = stub(threeInTwoRounds());
     const session = open();
     await threeCards();
 
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
-    const before = vi.mocked(RejectNote).mock.calls.length;
     fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
 
-    // 胶囊底下开的框就是侧栏卡上那一个组件（模块探针数得到它这一次渲染）。
-    const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
-    expect(dialog).not.toBeNull();
-    expect(vi.mocked(RejectNote).mock.calls.length).toBeGreaterThan(before);
-    const box = within(dialog!).getByLabelText("放弃的理由");
-    expect(box).toHaveFocus();
-    fireEvent.change(box, { target: { value: "太直白了" } });
-    fireEvent.click(within(dialog!).getByRole("button", { name: "放弃" }));
-
+    /*
+      作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」。~~胶囊底下开的是侧栏卡上那一个理由框（`RejectNote`），
+      写的那句送到后端~~。点下去那一拍就没有框（变异「✕ 恢复开框」这里红），请求体只有状态一格。
+    */
+    expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
+    expect(document.querySelector("[data-live-panel] textarea")).toBeNull();
     await waitFor(() =>
       expect(
         calls.find((call) => call.method === "PATCH" && call.url.includes("/change-items/a/status"))
           ?.body,
-      ).toEqual({ status: "rejected", outcomeNote: "太直白了" }),
+      ).toEqual({ status: "rejected" }),
     );
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: "a" }),
-      { kind: "reject", note: "太直白了" },
+      { kind: "reject" },
     );
     await waitFor(() => expect(within(sidebar()).getByText("已拒绝")).toBeInTheDocument());
-    expect(within(sidebar()).getByText("放弃理由：太直白了")).toBeInTheDocument();
+    expect(within(sidebar()).queryByText(/放弃理由：/)).toBeNull();
     // 记下之后跳到下一条待处理的（作者 2026-09-27，同 ✓）。~~留在 1/3~~。
     await waitFor(() => expect(position()).toBe("2/3"));
     // 那一条留在原位（总数不变）：退回去看，它是已拒绝的（胶囊整枚淡红、读屏说「已拒绝」，~~标一颗「已拒绝」小签~~，作者 09-27）、不画不锁。
@@ -351,13 +344,13 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     不 `fixed` / `absolute`，所以也谈不上被协作栏那几层 `overflow` 裁掉（单子：「拖动条和 `ReviseBox` 要是弹出来，用 `popup`，别被协作栏
     裁掉」——拖动条弹出来，在 `live-scrubber.test.tsx`；框不弹）。
   */
-  it("批阅框在卡里展开（抬头下面那一格），不弹出来：不带层级、不浮；Esc 关了收掉", async () => {
+  it("批阅框（「重新抽卡」那一个，~~放弃的理由~~）在卡里展开（抬头下面那一格），不弹出来：不带层级、不浮；Esc 关了收掉", async () => {
     stub(threeInTwoRounds());
     open();
     await threeCards();
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
-    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
     const box = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
     expect(box).not.toBeNull();
     const card = box!.closest<HTMLElement>("[data-live-panel]");
@@ -368,31 +361,32 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
       expect(Object.values(LAYER).filter((token) => at!.classList.contains(token))).toEqual([]);
       expect(["fixed", "absolute"]).not.toContain(getComputedStyle(at).position);
     }
-    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Escape" });
+    fireEvent.keyDown(within(box!).getByLabelText("重新抽卡"), { key: "Escape" });
     expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
   });
 
-  it("胶囊上的放弃框：空着也能放弃（不带理由那一格）；Esc 取消", async () => {
-    const calls = stub(threeInTwoRounds());
-    open();
+  it("胶囊上的「重新抽卡」框：Esc 取消什么都不发；空着按 ⌘Enter 也发得出去，发的是替作者说的那一句", async () => {
+    stub(threeInTwoRounds());
+    const session = open();
     await threeCards();
 
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
-    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
-    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Escape" });
+    fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
+    fireEvent.keyDown(screen.getByLabelText("重新抽卡"), { key: "Escape" });
     expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
-    // 还是待处理：Esc 什么都没发。
-    expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
+    // Esc 什么都没发。
+    expect(vi.mocked(decideCard).mock.calls.filter(([, , decision]) => decision.kind === "revise")).toEqual([]);
 
-    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
-    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Enter", metaKey: true });
-    await waitFor(() =>
-      expect(
-        calls.find((call) => call.method === "PATCH" && call.url.includes("/change-items/a/status"))
-          ?.body,
-      ).toEqual({ status: "rejected" }),
-    );
+    // ~~没写字发不出去~~（作者 2026-10-11：「点击时输入可选文本框」）。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
+    fireEvent.keyDown(screen.getByLabelText("重新抽卡"), { key: "Enter", metaKey: true });
+    let asked: Session["pendingAsk"] = null;
+    await waitFor(() => {
+      asked = session().pendingAsk;
+      expect(asked).toMatchObject({ derivedFromItemId: "a" });
+    });
+    expect((asked as Session["pendingAsk"])?.text).toBe(REROLL_DEFAULT);
   });
 
   it("退出再进来：重新算队列，这一次里处理过的就不在了（总数 N-1）", async () => {
@@ -464,27 +458,55 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     await waitFor(() => expect(adopts().map(([, item]) => item.id)).toEqual(["a", "b"]));
   });
 
-  it("胶囊上「在此基础上修改」：发出去的和在卡上发的是同一句、同一条路", async () => {
+  it("胶囊上「重新抽卡」画的是重试那个环（`reroll`），不是 ✎；和「撤销」那颗的图标不是同一个", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/3"));
+    /*
+      作者 2026-10-11：「笔的icon改为重试的icon」。断的是**渲染出来的那个图标**（`data-icon`），不只是名字：变异「名字换了、图标还是 ✎」
+      这里红。
+    */
+    const reroll = within(capsule()).getByRole("button", { name: "重新抽卡" });
+    expect(reroll.querySelector("svg")?.getAttribute("data-icon")).toBe("reroll");
+    expect(reroll.textContent).not.toContain("✎");
+    expect(capsule().textContent).not.toContain("✎");
+    expect(within(capsule()).queryByRole("button", { name: /在此基础上/ })).toBeNull();
+
+    // 和「撤销」那一颗分得开（CONTROL：两颗可能同时在一排）：应用一条、退回去看它，撤销那一颗画的是 `undo`，形状不是同一份。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    const undo = await within(capsule()).findByRole("button", { name: "撤销" });
+    const undoIcon = undo.querySelector("svg");
+    expect(undoIcon?.getAttribute("data-icon")).toBe("undo");
+    expect(undoIcon?.innerHTML).not.toBe(reroll.querySelector("svg")?.innerHTML);
+  });
+
+  it("胶囊上「重新抽卡」（~~「在此基础上修改」~~）：发出去的和在卡上发的是同一句、同一条路", async () => {
     stub(threeInTwoRounds());
     const session = open();
     await threeCards();
 
     fireEvent.click(pendingHeads()[2]);
     await waitFor(() => expect(position()).toBe("3/3"));
-    fireEvent.click(within(capsule()).getByRole("button", { name: "在此基础上修改" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
     const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
     expect(dialog).not.toBeNull();
-    const box = within(dialog!).getByLabelText("在此基础上修改");
-    expect(within(dialog!).getByRole("button", { name: "送出去" })).toBeDisabled();
+    const box = within(dialog!).getByLabelText("重新抽卡");
+    // 空着也按得下去（作者 2026-10-11：可选文本框）。~~`toBeDisabled()`~~。
+    expect(within(dialog!).getByRole("button", { name: "重新抽卡" })).toBeEnabled();
     fireEvent.change(box, { target: { value: "这段再收一点" } });
-    fireEvent.click(within(dialog!).getByRole("button", { name: "送出去" }));
+    fireEvent.click(within(dialog!).getByRole("button", { name: "重新抽卡" }));
 
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: "c" }),
       { kind: "revise", text: "这段再收一点", lead: "" },
     );
-    // 和卡上那个框送出去的一样：那句话挂到「在此基础上继续修改」那一条路上，带着是哪一条。
+    // 和卡上那个框发出去的一样：那句话挂到「重新抽卡」（~~「在此基础上继续修改」~~）那一条路上，带着是哪一条。
     // 那句话交到对话那一侧就会被取走、发出去（`pendingAsk` 随即清空），所以在见到它的那一刻记下来。
     let asked: Session["pendingAsk"] = null;
     await waitFor(() => {
@@ -498,7 +520,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     /*
       ~~撤完那一条留在原位、标「已撤回」~~（撤回曾是终态）。作者 2026-09-23：「撤销后可以再应用，
       这个没关系的。」撤销 = 回到采纳之前：胶囊和侧栏都照待处理的样子画，按钮是应用 / 放弃 /
-      在此基础上修改，diff 恢复成正常画法（不淡、不说「已撤回」）。
+      重新抽卡（~~在此基础上修改~~），diff 恢复成正常画法（不淡、不说「已撤回」）。
     */
     // 撤回前先问一句（`UNDO_CONFIRM`，侧栏那一颗也问）：作者按「是」。
     const asked = vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -533,7 +555,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
     await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
     expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
-    expect(within(deck()).getByRole("button", { name: "在此基础上修改" })).toBeInTheDocument();
+    expect(within(deck()).getByRole("button", { name: "重新抽卡" })).toBeInTheDocument();
     expect(within(deck()).queryByRole("button", { name: "撤销" })).toBeNull();
     // 留在原位，总数不变；不说「已撤回」「已应用」，也不画淡的那一份。
     expect(position()).toBe("1/3");
@@ -558,7 +580,46 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     asked.mockRestore();
   });
 
-  it("胶囊停着的那一条卡没画出来（它那一轮切到了「过程」）：应用 / 放弃 / 在此基础上修改照样在；点「应用」真的写进正文、记上，切回「回复」那张卡已采纳", async () => {
+  it("胶囊停在已拒绝的那一条上也有「撤销」：撤完回到待处理、留在原位，能再应用（不问确认、不写作品）", async () => {
+    /*
+      CONTROL 2026-10-11 定（作者问「那撤销按钮是干什么的」）：~~撤回只管已应用的~~。放弃点一下就生效、之后 AI 还要能替作者拒绝，误点和
+      读错得有回头路。撤回 = 回到拒绝之前：同已应用撤回之后一样能再应用 / 放弃。拒绝没碰过作品，所以不问「作品会改回采纳之前的样子」那一句。
+    */
+    const asked = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const calls = stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-tone", "rejected"));
+    const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
+    // 变异「已拒绝的不给撤销」：这里等不到。
+    fireEvent.click(await within(deck()).findByRole("button", { name: "撤销" }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/change-items/a/revert"))).toBe(true),
+    );
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "a" }), { kind: "undo" });
+    expect(asked).not.toHaveBeenCalled();
+    // 撤回拒绝不写作品：没有 PUT。
+    expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+    await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
+    expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
+    expect(within(deck()).queryByRole("button", { name: "撤销" })).toBeNull();
+    expect(position()).toBe("1/3");
+    expect(capsule()).toHaveAttribute("data-live-tone", "plain");
+    expect(pendingHeads()).toHaveLength(3);
+
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+    asked.mockRestore();
+  });
+
+  it("胶囊停着的那一条卡没画出来（它那一轮切到了「过程」）：应用 / 放弃 / 重新抽卡照样在；点「应用」真的写进正文、记上，切回「回复」那张卡已采纳", async () => {
     /*
       CONTROL 2026-09-23 返修 R1。~~登记挂在卡上，卡画出来才有~~：一轮切到「过程」页签，回复连同
       卡一起卸掉，胶囊停在它那一条上就一颗按钮都没有。预览开着时 `LiveDeckHost` 把这条对话每一条都
@@ -579,7 +640,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
     await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
     expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
-    expect(within(deck()).getByRole("button", { name: "在此基础上修改" })).toBeInTheDocument();
+    expect(within(deck()).getByRole("button", { name: "重新抽卡" })).toBeInTheDocument();
 
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
     // 真的落盘：写正文那一笔带着改过的字出了门，之后才记「已采纳」。
@@ -709,7 +770,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(session().liveTarget).toBeNull();
     expect(session().liveLocked).toBe(false);
     // 卡上一颗按钮都没有，胶囊上也不摆。
-    for (const name of ["应用", "放弃", "在此基础上修改"]) {
+    for (const name of ["应用", "放弃", "重新抽卡"]) {
       expect(within(capsule()).queryByRole("button", { name })).toBeNull();
     }
   });

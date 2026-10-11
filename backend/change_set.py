@@ -1393,6 +1393,44 @@ def _restore_superseded(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
             conn.execute("UPDATE change_item SET status='pending' WHERE id=?", (candidate,))
 
 
+def _revert_rejection(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    """Undo an author's rejection: back to before it (author 2026-10-11: "那撤销按钮是干什么的").
+
+    Rejecting never touched the work and never superseded anything (``update_status``
+    supersedes only on adoption), so there is nothing to write back and no sibling
+    to restore.  ``reverted_at`` is stamped like the adopted path.  The rejection's
+    note goes with it: it is fed to the next round as "作者理由" whatever the status,
+    and on a later adoption the card would show it as "你写的".
+
+    "Before the rejection" also means: if an adoption in its variant group or
+    lineage holds it now, it lands as ``superseded`` -- the state it would be in had
+    it never been rejected -- not as a second live candidate beside the adopted one.
+    The frontend offers no undo in that case; this covers a stale card.  The
+    holder check is the one ``_restore_superseded`` makes for a superseded row,
+    written out here so the adopted path stays as it was.
+    """
+    item_id = str(row["id"])
+    holders = {
+        str(one[0])
+        for one in conn.execute(
+            "SELECT id FROM change_item WHERE variant_group=? AND id<>?", (row["variant_group"], item_id)
+        ).fetchall()
+    } | (_lineage_of(conn, item_id) - {item_id})
+    placeholders = ",".join("?" for _ in holders)
+    held = bool(holders) and conn.execute(
+        f"SELECT 1 FROM change_item WHERE id IN ({placeholders}) AND status='adopted' LIMIT 1",
+        tuple(holders),
+    ).fetchone() is not None
+    conn.execute(
+        "UPDATE change_item SET status=?, outcome_note=NULL, reverted_at=? WHERE id=?",
+        ("superseded" if held else "pending", _now(), item_id),
+    )
+    conn.commit()
+    updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+    assert updated is not None
+    return _row(updated)
+
+
 def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
     conn = _open(package)
     try:
@@ -1403,6 +1441,11 @@ def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
         # they stay as they are (not migrated, not reopened).
         if row["status"] == "reverted":
             raise RuntimeError("already_reverted")
+        # A rejection carrying an application was adopted first and PATCHed to
+        # rejected afterwards (no product path does that): its write is still in
+        # the work, so it is not the clean "nothing to undo" case -- still 409.
+        if row["status"] == "rejected" and not row["application_json"]:
+            return _revert_rejection(conn, row)
         if row["status"] != "adopted":
             raise RuntimeError("not_adopted")
         if not row["application_json"]:

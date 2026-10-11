@@ -204,9 +204,8 @@ describe("live 胶囊 · 全部处理完换成完成那一套（作者 09-27；0
     expectOrdinary();
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeEnabled());
     fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
-    const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
-    if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
-    fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
+    // 点一下就放弃（作者 2026-10-11）。~~胶囊底下开理由框，框里那颗「放弃」才是确认~~。
+    if (document.querySelector("[data-live-deck-dialog]") !== null) throw new Error("胶囊上 ✕ 开出了框：放弃应该点一下就生效");
 
     await waitFor(() => expect(done()).toBe(true));
     expectInk("adopted");
@@ -262,9 +261,8 @@ describe("live 胶囊 · 停在已同意的条目上整枚换成完成那一套�
     await waitFor(() => expect(position()).toBe("2/3"));
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeEnabled());
     fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
-    const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
-    if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
-    fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
+    // 点一下就放弃（作者 2026-10-11）。~~胶囊底下开理由框，框里那颗「放弃」才是确认~~。
+    if (document.querySelector("[data-live-deck-dialog]") !== null) throw new Error("胶囊上 ✕ 开出了框：放弃应该点一下就生效");
     await waitFor(() => expect(position()).toBe("3/3"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     // ~~「已拒绝」小签还在、不变绿~~：作者 2026-09-27 下午——「已拒绝的也是显示成淡红色的……不再显示状态小签」。

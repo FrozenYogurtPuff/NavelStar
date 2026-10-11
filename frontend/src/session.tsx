@@ -450,7 +450,19 @@ export type Session = {
    */
   liveCarousel: boolean;
   /**
-   * 作者在**对话里那张提议卡**上按了「应用」（「仍然应用」「就用这一处」同）或者「放弃」（理由框里那一颗）。预览开着、这一处在这一次的队列里，
+   * **协作历史跟着 live 光标走**（作者 2026-10-11：「livemode胶囊上点击采纳，跳转到下一条的时候，下方协作历史也应该移动到下一条所在的位置。
+   * 同一个卡片存在多版的时候，在胶囊上切换版本时，下方协作历史也应该移动到切换条所在的位置」）：光标停到另一条上时记一次「去那张卡」，
+   * 协作格那一层（`CollabDock`）照它找卡、滚过去、闪一下——走主界面点 diff 回侧栏那同一条路（`revealProposedItem`），这里不碰 DOM。
+   *
+   * 哪几路算（CONTROL 2026-10-11 定，`runLiveFollowing`）：胶囊 ✓ ✕ / 卡上「应用」「放弃」之后跳下一条（`afterDecision`）、批量停下跳到
+   * 停下那一条、一条不剩切到正式页面、切「第 N 版」、‹ › / 拖动条 / live 面板点一行、「进入」、生成完跳回第一条。**不算的**：作者在协作
+   * 历史里点卡进来（`toggleChangePreview`，卡就在他眼前）、生成中自动轮播（`proposed`，对话正贴着底往下长，滚上去会和贴底打架）。
+   *
+   * `requestId` 每次加一：同一条连着来两次（走开又走回来）也要再滚一次。`null` = 还一次都没有。
+   */
+  liveFollow: { itemId: string; requestId: number } | null;
+  /**
+   * 作者在**对话里那张提议卡**上按了「应用」（「仍然应用」「就用这一处」同）或者「放弃」。预览开着、这一处在这一次的队列里，
    * 就照胶囊上的 ✓ ✕ 走（`afterDecision`）：记下来之后跳到下一条待处理的，一条都不剩才停下（作者 2026-10-11：「点击对话中的那个卡片上的
    * 应用或者拒绝不会自动跳转，行为不一致」）。别的时候什么都不做。按下去那一下调，在动手之前（同胶囊）。
    */
@@ -835,7 +847,7 @@ export type Session = {
    */
   proposalTitle: (itemId: string) => string | null;
   /**
-   * 等一句「在此基础上修改」（`derivedFromItemId` 是这一条）那一轮的结局（`AskOutcome`）。live 面板多选「✎」逐条发、前一轮回完
+   * 等一句「重新抽卡」（~~「在此基础上修改」~~；`derivedFromItemId` 是这一条）那一轮的结局（`AskOutcome`）。live 面板多选「重新抽卡」逐条发、前一轮回完
    * 再发下一轮（作者 09-26）。**要在拟话之前挂上**：拟话那一拍之后的下一拍就可能发出去。
    */
   waitForAsk: (derivedFromItemId: string) => Promise<AskOutcome>;
@@ -2376,7 +2388,7 @@ function SessionState({
     if (here !== null && liveSlotStatus(here) === "pending") return;
     const next = liveNextPending(state);
     if (next !== null) {
-      runLive({ kind: "stepped", delta: next - state.showing, now: Date.now() });
+      runLiveFollowing({ kind: "stepped", delta: next - state.showing, now: Date.now() });
       return;
     }
     if (want.outcome === "adopted") showLiveFormal(want.itemId, want.place);
@@ -2399,7 +2411,7 @@ function SessionState({
       const stopped = itemIds[end.stop.index];
       const at = state.queue.findIndex((one) => one.itemId === stopped);
       if (liveCursorNow() === cursorAt && at >= 0 && at !== state.showing) {
-        runLive({ kind: "stepped", delta: at - state.showing, now: Date.now() });
+        runLiveFollowing({ kind: "stepped", delta: at - state.showing, now: Date.now() });
       }
       return;
     }
@@ -2414,8 +2426,9 @@ function SessionState({
    * ~~侧栏卡上的「应用」「放弃」不走这里，不跳~~（`wrapLiveDeck` 那一段原来写着的）——作者 2026-10-11：「现在只有点击live mode上面的✅按钮
    * 才会自动跳转到下一个，而点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」。
    *
-   * 卡上这几颗按下去**不顺带算一次「点卡」**（`picked`，光标挪到它身上）：每一颗都拦着冒泡（`proposalFaces.tsx` 的 `stopRow`；放弃那个
-   * 理由框里那一颗是 `RejectNote` 自己的 `stop`），卡身上那个「在正文上看这一条」收不到这一下。`live-card-decide.test.tsx` 断着这一条。
+   * 卡上这几颗按下去**不顺带算一次「点卡」**（`picked`，光标挪到它身上）：每一颗都拦着冒泡（`proposalFaces.tsx` 的 `stopRow`；~~放弃那个
+   * 理由框里那一颗是 `RejectNote` 自己的 `stop`~~，理由框作者 2026-10-11 撤了），卡身上那个「在正文上看这一条」收不到这一下。
+   * `live-card-decide.test.tsx` 断着这一条。
    */
   const liveCardDecided = (itemId: string, outcome: "adopted" | "rejected") => {
     const state = liveRef.current;
@@ -2436,7 +2449,7 @@ function SessionState({
   /** 送「生成完」那一下（`liveMode.ts` 的 `roundEnd`）：「轮播中」收掉、跳回第一条待处理的。 */
   const endRoundNow = () => {
     cancelRoundEndWait();
-    runLive({ kind: "roundEnd", now: Date.now() });
+    runLiveFollowing({ kind: "roundEnd", now: Date.now() });
   };
   /** 正等着这一轮读完的：面板每报上来一条问一次，读完了就结束。 */
   const settleRoundEnd = () => {
@@ -2458,7 +2471,7 @@ function SessionState({
     const place = target?.place ?? fallback;
     if (place === null) return;
     setLiveFormal({ itemId, place });
-    if (state.showing !== index) runLive({ kind: "stepped", delta: index - state.showing, now: Date.now() });
+    if (state.showing !== index) runLiveFollowing({ kind: "stepped", delta: index - state.showing, now: Date.now() });
     landAt(place);
     const paint = target?.paint;
     if (paint !== undefined && paint.of === "manuscript") {
@@ -2518,6 +2531,24 @@ function SessionState({
       if (effect.kind !== "reveal") continue;
       changePreviewSequenceRef.current += 1;
       landAt(effect.target.target.place);
+    }
+  };
+
+  /**
+   * 同 `runLive`，光标因此停到了另一条上就请协作历史跟过去（`Session.liveFollow`，作者 2026-10-11）。**只有作者要协作历史跟着的那几路
+   * 走这一个**（清单在 `liveFollow` 上）；别的照旧 `runLive`——点卡进来、生成中自动轮播都不滚。
+   *
+   * 认的是「光标停着的那一条换没换」（`liveCursor` 的 itemId），不是「这一下有没有 `reveal` 效果」：切到同一处的另一版、走到一处画不出来
+   * 的（已拒绝的、结构类已应用的）都是光标换了一条，协作历史都该跟过去；按到头没处可去就不动。
+   */
+  const [liveFollow, setLiveFollow] = useState<{ itemId: string; requestId: number } | null>(null);
+  const liveFollowSequenceRef = useRef(0);
+  const runLiveFollowing = (event: LiveEvent<LiveShot>) => {
+    const before = liveCursorNow();
+    runLive(event);
+    const after = liveCursorNow();
+    if (after !== null && after !== before) {
+      setLiveFollow({ itemId: after, requestId: ++liveFollowSequenceRef.current });
     }
   };
 
@@ -2878,9 +2909,9 @@ function SessionState({
     reject:
       shown.reject === null
         ? null
-        : (note) => {
+        : () => {
             afterDecision(shown.itemId, "rejected");
-            liveDeckOf(shown.itemId)?.handle.reject?.(note);
+            liveDeckOf(shown.itemId)?.handle.reject?.();
           },
     revise: shown.revise === null ? null : (text) => liveDeckOf(shown.itemId)?.handle.revise?.(text),
     undo: shown.undo === null ? null : () => liveDeckOf(shown.itemId)?.handle.undo?.(),
@@ -2923,7 +2954,7 @@ function SessionState({
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   /** 每一句拟好的话是替哪一条提议拟的（`requestId` → `derivedFromItemId`）。`notePendingAskDone` 拿它找是谁在等。 */
   const askForRef = useRef(new Map<number, string | null>());
-  /** 等着某一条「在此基础上修改」那一轮结局的人（`waitForAsk`），按条目 id，先来先兑现。 */
+  /** 等着某一条「重新抽卡」那一轮结局的人（`waitForAsk`），按条目 id，先来先兑现。 */
   const askWaitersRef = useRef(new Map<string, ((outcome: AskOutcome) => void)[]>());
   const [sentContext, setSentContext] = useState<
     Record<string, { chapterId: string | null; entries: Record<string, string> }>
@@ -8120,13 +8151,14 @@ function SessionState({
       formalLanding,
       liveNav,
       liveCarousel: liveCarousel(live),
+      liveFollow,
       liveCardDecided,
       liveCardTogether,
-      liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
+      liveStep: (delta) => runLiveFollowing({ kind: "stepped", delta, now: Date.now() }),
       liveJump: (index) => {
         const state = liveRef.current;
         if (index === state.showing || index < 0 || index >= state.queue.length) return;
-        runLive({ kind: "stepped", delta: index - state.showing, now: Date.now() });
+        runLiveFollowing({ kind: "stepped", delta: index - state.showing, now: Date.now() });
       },
       livePending,
       liveEnter: () => {
@@ -8136,7 +8168,7 @@ function SessionState({
         // 落在第一处上：从光标现在的位置走到第 0 格（刚进来是 -1，走一步），同设置里重新打开那一处。
         const entered = liveRef.current;
         if (entered.queue.length > 0) {
-          runLive({ kind: "stepped", delta: 0 - entered.showing, now: Date.now() });
+          runLiveFollowing({ kind: "stepped", delta: 0 - entered.showing, now: Date.now() });
         }
       },
       liveProgress: liveProgressShown,
@@ -8153,7 +8185,8 @@ function SessionState({
       liveVersionPick: (itemId) => {
         const located = liveCardsRef.current.get(itemId);
         if (located === undefined || located.shot === null || located.outcome !== null) return;
-        runLive({
+        // 同「点侧栏那张卡」那一步（`picked`），但这一下协作历史要跟过去（作者 2026-10-11「在胶囊上切换版本时」）——点卡那一路不跟。
+        runLiveFollowing({
           kind: "picked",
           itemId,
           target: located.shot,
@@ -8924,6 +8957,8 @@ function SessionState({
       liveOutlineOverview,
       liveNav,
       liveVersionNav,
+      // 协作历史跟着 live 光标走（作者 2026-10-11）：漏掉它，协作格那一层看不见这一次请求。
+      liveFollow,
       // 胶囊上那几颗批阅按钮：登记晚于进入预览那一拍到时，靠它让各处拿到新的一份（见 `liveDeck` 上那一段）。
       liveDeck,
       // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。

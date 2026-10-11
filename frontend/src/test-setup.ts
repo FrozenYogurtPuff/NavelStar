@@ -497,16 +497,14 @@ export function selectManuscriptRange(
 }
 
 /**
- * 点一张卡上的「放弃」，**什么都不写**直接确认。
+ * 点一张卡上的「放弃」。
  *
- * 作者 2026-09-23 起点「放弃」先开理由框（`agent/RejectNote.tsx`），框里那颗「放弃」才是真的
- * 放弃。问的是「放弃之后怎样」的那些测试走这一个口子，不在每一处各点两下——点法只在这里写
- * 一遍，哪天框的样子再变只改这里。框没开出来就当场报错（那正是这一条规矩被改回去了）。
+ * 作者 2026-10-11 起**点一下就放弃**（「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。~~作者 2026-09-23 起点「放弃」
+ * 先开理由框（`agent/RejectNote.tsx`），框里那颗「放弃」才是真的放弃~~。问的是「放弃之后怎样」的那些测试走这一个口子，点法只在这里
+ * 写一遍。点完卡上又冒出一个输入框就当场报错（那正是理由框被改回来了）。
  */
 export function discardWithoutNote(button: HTMLElement): void {
   const card = button.closest("li") ?? document.body;
   fireEvent.click(button);
-  const note = card.querySelector<HTMLElement>("[data-reject-note]");
-  if (note === null) throw new Error("点「放弃」没有开理由框");
-  fireEvent.click(within(note).getByRole("button", { name: "放弃" }));
+  if (card.querySelector("textarea") !== null) throw new Error("点「放弃」开出了一个框：放弃应该点一下就生效");
 }

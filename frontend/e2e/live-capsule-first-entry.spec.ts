@@ -3,7 +3,7 @@ import { proposeTextRounds, startGatedWorld, startSampleWorld, type World } from
 
 /*
   第一次进入 live mode，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
-  按钮，请核实。」）。真浏览器、真后端，五条「第一次进入」的路各走一遍：进入后 500ms 内应用 / 放弃 / 在此基础上修改三颗都在。
+  按钮，请核实。」）。真浏览器、真后端，五条「第一次进入」的路各走一遍：进入后 500ms 内应用 / 放弃 / 重新抽卡（~~在此基础上修改~~，作者 10-11）三颗都在。
 
   出事的是 c、e：进入那一刻第一条的卡还没画出来（折在合成卡里 / 那一轮切到了「过程」），它的登记晚于进入那一拍到；胶囊一直是
   进入那一拍的空手，前进后退一处才跟上（`session.tsx` 的 `liveDeck` 不在 `value` 的依赖表里）。a、b、d 是对照。
@@ -58,7 +58,7 @@ async function deckWithin500ms(page: Page, at: string) {
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   await expect(capsule.locator("span.tabular-nums")).toHaveText(at, { timeout: 500 });
   const deck = capsule.getByRole("group", { name: "批阅这一条" });
-  for (const name of ["应用", "放弃", "在此基础上修改"]) {
+  for (const name of ["应用", "放弃", "重新抽卡"]) {
     await expect(deck.getByRole("button", { name, exact: true })).toBeVisible({ timeout: 500 });
   }
 }

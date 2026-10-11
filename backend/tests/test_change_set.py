@@ -1400,6 +1400,98 @@ def test_legacy_reverted_rows_stay_terminal(seeded: Path) -> None:
     assert response.json()["error"] == "already_reverted"
 
 
+def _status_of(package: Path, item_id: str) -> str:
+    stored = get_item(package, item_id)
+    assert stored is not None
+    return str(stored["status"])
+
+
+def _package_bytes(package: Path) -> dict[str, bytes]:
+    """作品那几份文件（协作库之外）逐字节。撤回一次拒绝不该碰它们。"""
+    return {
+        path.name: path.read_bytes()
+        for path in sorted(package.iterdir())
+        if path.is_file() and not path.name.startswith("collab.")
+    }
+
+
+def test_revert_of_a_rejection_returns_it_to_pending_and_leaves_the_work_alone(seeded: Path) -> None:
+    # 作者 10-11 问「那撤销按钮是干什么的」：已拒绝的也能撤回，回到待处理，之后同已应用撤回一样能再应用 / 放弃。
+    # 拒绝从来不碰作品，也没有采纳记录要撤：作品逐字节不变，`revertedAt` 照记；那句放弃理由跟着这次拒绝一起撤掉
+    # （它不分状态喂给下一轮当「作者理由」，再采纳时卡上会写成「你写的」）。
+    item = append_item(
+        seeded, thread_id="t-unreject", round_id="r", kind="chapter",
+        target={"chapterId": "c1"}, payload={}, rationale="r", base={},
+    )
+    client = TestClient(create_app(seeded))
+    assert client.patch(
+        f"/change-items/{item['id']}/status", json={"status": "rejected", "outcomeNote": "太直白了"},
+    ).status_code == 200
+    # 先读修订号、再拍字节：读作品那一下自己会动 WAL 文件，拍完之后到比完之前不许再读。
+    revision_before, work_before = _work_revision(seeded)
+    before = _package_bytes(seeded)
+
+    reverted = client.post(f"/change-items/{item['id']}/revert")
+
+    assert reverted.status_code == 200, reverted.text
+    body = reverted.json()
+    assert body["status"] == "pending"
+    assert body["application"] is None
+    assert body["revertedAt"] is not None
+    assert body["outcomeNote"] is None
+    assert _package_bytes(seeded) == before
+    assert _work_revision(seeded) == (revision_before, work_before)
+    # 回到待处理之后就是一条普通的待处理：能再应用，也能再放弃。
+    again = client.patch(
+        f"/change-items/{item['id']}/status",
+        json={"status": "adopted", "application": _CHAPTER_APPLICATION},
+    )
+    assert again.status_code == 200
+    assert again.json()["status"] == "adopted"
+    assert again.json()["outcomeNote"] is None
+
+
+def test_revert_of_a_rejection_leaves_the_group_alone(seeded: Path) -> None:
+    # 拒绝不顶掉同组别的版（`update_status` 只在采纳时顶），所以撤回拒绝不用恢复同组：同组那几条一条不动。
+    rejected, sibling, other = (
+        append_item(
+            seeded, thread_id="t-unreject-group", round_id="r", kind="chapter",
+            target={"chapterId": "c1"}, payload={"v": index}, rationale="r", base={},
+        )
+        for index in range(3)
+    )
+    update_status(seeded, other["id"], "rejected")
+    update_status(seeded, rejected["id"], "rejected")
+    assert _status_of(seeded, sibling["id"]) == "pending"
+
+    change_set_module.revert_status(seeded, rejected["id"])
+
+    assert _status_of(seeded, rejected["id"]) == "pending"
+    assert _status_of(seeded, sibling["id"]) == "pending"
+    assert _status_of(seeded, other["id"]) == "rejected", "同组另一条作者自己放弃的不跟着回来"
+
+
+def test_revert_of_a_rejection_while_another_version_is_adopted_lands_superseded(seeded: Path) -> None:
+    # 拒绝了 A、后来采纳了从 A 改出来的 B：此刻撤回 A 的拒绝，回到「没拒绝过」的样子就是被 B 顶掉，不是和 B 并排的第二条待处理。
+    from backend.change_set import derived_from_item
+    first = append_item(
+        seeded, thread_id="t-unreject-held", round_id="r", kind="chapter",
+        target={"chapterId": "c1"}, payload={"v": 0}, rationale="r", base={},
+    )
+    with derived_from_item(first["id"]):
+        second = append_item(
+            seeded, thread_id="t-unreject-held", round_id="r2", kind="chapter",
+            target={"chapterId": "c1"}, payload={"v": 1}, rationale="r", base={},
+        )
+    update_status(seeded, first["id"], "rejected")
+    update_status(seeded, second["id"], "adopted", _CHAPTER_APPLICATION)
+
+    back = change_set_module.revert_status(seeded, first["id"])
+
+    assert back["status"] == "superseded"
+    assert _status_of(seeded, second["id"]) == "adopted"
+
+
 def test_payload_edit_sets_author_flag_but_status_change_does_not(seeded: Path) -> None:
     item = append_item(seeded, thread_id="t", round_id="r", kind="card.description",
                        target={"kind": "concept", "id": "k1"}, payload={"description": "x"},

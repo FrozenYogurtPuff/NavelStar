@@ -368,10 +368,8 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
   await page.mouse.move(4, 4);
   await shoot(page, page.locator("body"), "07-live-move.png");
   const positionsBefore = nodesOnDisk().filter((node) => node.lineId === "l1" && node.parentId === null).map((node) => `${node.id}@${node.position}`);
+  // 点一下就放弃（作者 2026-10-11）。~~理由框里写「先不挪」再 ⌘↩~~。
   await capsule.getByRole("button", { name: "放弃" }).click();
-  const reason = page.locator("[data-live-deck-dialog]").getByLabel("放弃的理由");
-  await reason.fill("先不挪");
-  await reason.press("ControlOrMeta+Enter");
   await expect(capsule.locator("span.tabular-nums")).toHaveText("4/4", { timeout: 15_000 });
   expect(nodesOnDisk().filter((node) => node.lineId === "l1" && node.parentId === null).map((node) => `${node.id}@${node.position}`)).toEqual(positionsBefore);
 

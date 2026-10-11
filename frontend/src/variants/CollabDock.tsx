@@ -219,15 +219,35 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
    * 下一帧再定位一次：刚展开那一下版面还在变（底栏占的高度、侧栏的滚动位置），
    * 这一帧算出来的位置下一帧就不对了。**不用定时器估**。
    */
-  const revealItem = useCallback(
+  const locateItem = useCallback(
     (itemId: string) => {
-      setCollapsed(false);
       revealProposedItem(paneHost, itemId);
       if (typeof requestAnimationFrame !== "function") return;
       requestAnimationFrame(() => revealProposedItem(paneHost, itemId));
     },
     [paneHost],
   );
+  const revealItem = useCallback(
+    (itemId: string) => {
+      setCollapsed(false);
+      locateItem(itemId);
+    },
+    [locateItem],
+  );
+
+  /*
+    **协作历史跟着 live 光标走**（作者 2026-10-11：「livemode胶囊上点击采纳，跳转到下一条的时候，下方协作历史也应该移动到下一条所在的位置」，
+    切版本同理）。哪几路要跟、哪几路不跟由会话那一层定（`session.liveFollow`），这里只照着找卡、滚过去、闪一下——**同一条
+    `revealProposedItem`**（`locateItem`），不另写滚动；卡已经在视野里它自己不写 `scrollTop`，照样闪一下，作者眼睛找得到落点。
+
+    **不展开底下的输入框**（`revealItem` 那一步 `setCollapsed(false)`，主界面点 diff 那一路要的）：卡在侧栏的协作历史里，不在底栏里，
+    作者收起输入框是他自己的选择，胶囊上点一下 ✓ 不该把它弹回来。
+  */
+  const liveFollow = session.liveFollow;
+  useEffect(() => {
+    if (liveFollow === null) return;
+    locateItem(liveFollow.itemId);
+  }, [liveFollow, locateItem]);
 
   // 输入框那个常驻节点挂进底栏，只挂一次：底栏这一格自己就是常驻的。
   useLayoutEffect(() => {
