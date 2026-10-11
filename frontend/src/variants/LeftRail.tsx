@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef, CSSProperties } from "react";
+import type { ComponentPropsWithoutRef } from "react";
 import { railWidth, useLeftWidth } from "../appearance";
 import { ResizeHandle } from "./ResizeHandle";
 
@@ -32,16 +32,22 @@ export function LeftRail({
 }
 
 /**
- * 左栏里会滚的那一层底边至少垫多高：浮窗那颗按钮没拖过时在窗口左下角（`FloatWindows.tsx` 文件头「摆在哪」：离底 24、44 见方），滚到底时
- * 最后一行要停在它上面 24px——24 + 44 + 24。时间轴清单贴着窗口左边时按钮让到清单底下那一排上面，也正好落在清单这一片的最下面 68px 里。
+ * 左栏里会滚的那一层（章树、故事线 / 卷与章那一栏、时间轴清单、世界观清单）的底边：原来垫多少和 **92px** 取大的。92 = 浮窗那颗按钮没拖过时
+ * 离窗口底 24 + 它自己 44 + 再留 24（`FloatWindows.tsx` 文件头「摆在哪」）：滚到底时最后一行（「＋ 添加章」之类）停在按钮上面 24px，不会
+ * 永远压在它底下。按钮停在左栏的左下角，盖着的只是此刻滚到那里的那一两行，滚一下就出来。时间轴清单贴着窗口左边时按钮让到清单底下那一排
+ * 上面，也正好落在清单这一片的最下面 68px 里。
+ *
+ * 写成字面的类名、不写行内样式：Tailwind 只认源码里整串写出来的类；三页里不许有行内的 `paddingBottom`（`collab-dock.test.tsx` 守着——
+ * 09-18 作者圈出来的那一条底色，就是外框上一个行内底边），世界观两列为底栏留的那段空也要认得出是 `--collab-dock-space`（同一份测试）。
+ * 括号里是原来那一截，92 每一处都一样，改的话一起改。
  */
-export const RAIL_SCROLL_END = 92;
-
-/**
- * 左栏里会滚的那一层（章树、故事线 / 卷与章那一栏、时间轴清单、世界观清单）的底边：原来垫多少（`base`，CSS 长度）和 `RAIL_SCROLL_END`
- * 取大的。按钮停在左栏的左下角，盖着的只是此刻滚到那里的那一两行，滚一下就出来；垫了这一截，滚到底时最后一行（「＋ 添加章」之类）
- * 不会永远压在它底下。
- */
-export function railScrollEnd(base: string): CSSProperties {
-  return { paddingBottom: `max(${base}, ${RAIL_SCROLL_END}px)` };
-}
+export const RAIL_SCROLL_END = {
+  /** 创作页章树（原来 `pb-6`）。 */
+  tree: "pb-[max(1.5rem,92px)]",
+  /** 故事线、卷与章那一栏（原来 `pb-[calc(1.25rem+var(--collab-dock-space,0px))]`）。 */
+  lane: "pb-[max(calc(1.25rem+var(--collab-dock-space,0px)),92px)]",
+  /** 时间轴清单（原来 `pb-[calc(1rem+var(--collab-dock-space,0px))]`）。 */
+  timeline: "pb-[max(calc(1rem+var(--collab-dock-space,0px)),92px)]",
+  /** 世界观清单（原来 `pb-[calc(1.5rem+var(--collab-dock-space,0px))]`）。 */
+  world: "pb-[max(calc(1.5rem+var(--collab-dock-space,0px)),92px)]",
+} as const;

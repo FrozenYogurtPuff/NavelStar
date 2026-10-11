@@ -18,7 +18,7 @@ import { manuscriptCharacterCount, quotedText } from "../manuscript";
 import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { centerPaneStyle } from "./paneSwap";
-import { LeftRail, railScrollEnd } from "./LeftRail";
+import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
 import { buildWritingBrief } from "../writingBrief";
 import { useFloatLayout } from "../floatLayout";
 import { floatContextAdditions } from "../floatContext";
@@ -1055,8 +1055,8 @@ function StructureTree({
         </TinyButton>
       </div>
       {/* `relative`：拖章那条插入线（`dropLine`）按树的内容定位、跟着内容一起滚。 */}
-      {/* 底边 ~~`pb-6`~~ 垫到浮窗按钮上面（`railScrollEnd`）：书长了，最后一卷的「＋ 添加章」滚到底时停在按钮上面，不被它盖住。 */}
-      <div ref={treeRef} style={railScrollEnd("1.5rem")} className="relative min-h-0 flex-1 overflow-y-auto px-2">
+      {/* 底边 ~~`pb-6`~~ 垫到浮窗按钮上面（`RAIL_SCROLL_END`）：书长了，最后一卷的「＋ 添加章」滚到底时停在按钮上面，不被它盖住。 */}
+      <div ref={treeRef} className={`relative min-h-0 flex-1 overflow-y-auto px-2 ${RAIL_SCROLL_END.tree}`}>
         {/* A package with nothing in it yet is the first one an author makes,
             so the tree says so rather than going blank and reading as a
             failure to load.

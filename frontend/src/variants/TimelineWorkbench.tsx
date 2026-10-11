@@ -18,7 +18,7 @@ import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
 import { swapCellStyle, swapThroughStyle } from "./paneSwap";
-import { LeftRail, railScrollEnd } from "./LeftRail";
+import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
@@ -508,9 +508,8 @@ function TimelineList({
 
       <div
         ref={listRef}
-        // 底边垫到浮窗按钮上面（`railScrollEnd`）：清单贴着窗口左边时按钮让到底下那一排上面，正好在这一片的最下面。
-        style={railScrollEnd("calc(1rem + var(--collab-dock-space, 0px))")}
-        className="min-h-0 flex-1 overflow-y-auto px-2"
+        // 底边垫到浮窗按钮上面（`RAIL_SCROLL_END`）：清单贴着窗口左边时按钮让到底下那一排上面，正好在这一片的最下面。
+        className={`min-h-0 flex-1 overflow-y-auto px-2 ${RAIL_SCROLL_END.timeline}`}
         onMouseMove={trackHover}
         onMouseLeave={() => setHovered(null)}
       >

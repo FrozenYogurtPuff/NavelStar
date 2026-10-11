@@ -6,7 +6,7 @@ import type { Chapter, Volume, Work } from "../types";
 import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
-import { LeftRail, railScrollEnd } from "./LeftRail";
+import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Chevron, Kicker } from "../ui";
@@ -794,7 +794,7 @@ export function VolumesSurface({
       {/*
         宽度 ~~`w-[232px]`~~：10-12 起和创作页章树共用一个宽、挂同一条拖动边（`LeftRail`，作者：「故事计划的系列页面中，左侧栏不像创作页
         中的左侧栏那样能够调整宽度……」）。最窄 180 就放得下（卷胶囊折行、章名在栏里，10-12 真浏览器量过），不夹。栏自己不滚（拖动边
-        骑在它右沿上），里面那一层滚；底边垫到浮窗按钮上面（`railScrollEnd`）。
+        骑在它右沿上），里面那一层滚；底边垫到浮窗按钮上面（`RAIL_SCROLL_END`）。
       */}
       {(buckets.length > 0 || volumeShadow.ghosts.length > 0) && (
         <LeftRail
@@ -802,7 +802,7 @@ export function VolumesSurface({
           style={swapPlaceStyle("rail", panesSwapped)}
           className="flex min-h-0 shrink-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]"
         >
-        <div style={railScrollEnd("calc(1.25rem + var(--collab-dock-space, 0px))")} className="min-h-0 flex-1 overflow-y-auto px-4 pt-5">
+        <div className={`min-h-0 flex-1 overflow-y-auto px-4 pt-5 ${RAIL_SCROLL_END.lane}`}>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
             {/* 排在最前面的绿影（`afterId` 为 null）：第一卷前面。 */}

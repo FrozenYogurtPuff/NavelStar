@@ -292,8 +292,13 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   expect(await topmostIs(page, corner, ownCorner)).toBe("yes");
   expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");
 
-  // —— 浮窗按钮悬停出来的列表：按钮没被盖住，列表弹出来那一块压着窗口。——
+  // —— 浮窗按钮悬停出来的列表：按钮没被盖住，列表弹出来那一块压着窗口。~~按钮没拖过时在章树右边，列表往上弹正好叠到窗口左半截~~：
+  // 10-12 起它没拖过时在窗口左下角（作者 10-11），列表够不着摆在中间的这扇窗。先把按钮拖到窗口左边、紧挨着它（整颗露着，离窗口 8px；
+  // 高度在窗口上半截——下半截旁边是协作栏的输入框），列表往上、往右弹，压着窗口左半截。
   const winBox = await box(win);
+  await drag(page, center(await box(page.getByRole("button", { name: "浮窗", exact: true }))), { x: winBox.x - 8 - 22, y: winBox.y + 200 });
+  await page.mouse.move(REST.x, REST.y);
+  await expect(list(page)).toBeHidden();
   await openFloatList(page, REST);
   const listBox = await box(list(page));
   const onList = { x: Math.max(listBox.x, winBox.x) + 16, y: listBox.y + listBox.height / 2 };
