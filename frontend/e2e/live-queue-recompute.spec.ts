@@ -50,15 +50,18 @@ async function countsOf(page: Page): Promise<string> {
 }
 
 /**
- * 清单上每一行是哪一条：按行上的条目 id 找侧栏里那张卡，看卡上改成的字认（B2 先认——它的字以 B 的字开头）。
+ * 清单上每一行是哪一条：按行上的条目 id 问后端那一条（`GET /change-items/{id}`），看它**改成的字**（`payload`）认（B2 先认——它的字以 B
+ * 的字开头）。~~看侧栏里那张卡上的字~~：第 1 轮那两条同类、合成一叠折着，卡没画出来就读不到。~~整条找字~~：`base` 里带着那一段原文，
+ * A 采纳之后 C 的原文里就有 A 改成的字。
  */
-async function labelsOf(page: Page): Promise<string[]> {
+async function labelsOf(page: Page, baseURL: string): Promise<string[]> {
   const ids = await panel(page)
     .locator("[data-live-queue-row]")
     .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-live-queue-row") ?? ""));
   const labels: string[] = [];
   for (const id of ids) {
-    const text = await sidebar(page).locator(`[data-proposed-item-id="${id}"]`).first().innerText();
+    const response = await page.request.get(`${baseURL}/api/change-items/${encodeURIComponent(id)}`);
+    const text = JSON.stringify(((await response.json()) as { payload?: unknown }).payload ?? null);
     labels.push(
       text.includes("（第 2 版）")
         ? "B2"
@@ -150,6 +153,7 @@ function totals(frame: Frame): { capsule: number; rows: number; tally: number } 
 
 test("两轮：第 1 轮采纳的那一条到第 2 轮就不在队里；第 2 轮采纳新那一版、旧的作废 → 胶囊、拖动条、清单、各档的数同一拍少一处", async ({
   page,
+  world,
 }) => {
   test.setTimeout(120_000);
   await page.goto("/");
@@ -161,18 +165,18 @@ test("两轮：第 1 轮采纳的那一条到第 2 轮就不在队里；第 2 �
   const enter = panel(page).getByRole("button", { name: "进入 live mode" });
   if (await enter.isVisible()) await enter.click();
   await expect(count(page)).toHaveText(/^\d\/2$/, { timeout: 30_000 });
-  await expect.poll(() => labelsOf(page), { timeout: 15_000 }).toEqual(["A", "B"]);
+  await expect.poll(() => labelsOf(page, world.baseURL), { timeout: 15_000 }).toEqual(["A", "B"]);
   await goTo(page, 1, 2);
   await deckButton(page, "应用").click();
   await expect.poll(() => countsOf(page), { timeout: 15_000 }).toBe("待处理 1 · 已采纳 1 · 已拒绝 0 · 失败 0");
   // A 是最近一轮的：采纳之后照旧在队里、照旧数在 2 处里。
   await expect(count(page)).toHaveText(/^\d\/2$/);
-  expect(await labelsOf(page)).toEqual(["A", "B"]);
+  expect(await labelsOf(page, world.baseURL)).toEqual(["A", "B"]);
 
   // —— 第 2 轮：B2（同一句第 2 版，各占一格）、C 流过来 ——
   await say(page, "再改「浆色也对不上」「南市方向有火光」", 2);
   // 生成完：A（第 1 轮处理过）不在了；B 还待处理，留着。四样都是 3。
-  await expect.poll(() => labelsOf(page), { timeout: 15_000 }).toEqual(["B", "B2", "C"]);
+  await expect.poll(() => labelsOf(page, world.baseURL), { timeout: 15_000 }).toEqual(["B", "B2", "C"]);
   await expect(count(page)).toHaveText(/^\d\/3$/);
   expect(await countsOf(page)).toBe("待处理 3 · 已采纳 0 · 已拒绝 0 · 失败 0");
   await expect(panel(page).locator("[data-live-queue-row]")).toHaveCount(3);
@@ -190,7 +194,7 @@ test("两轮：第 1 轮采纳的那一条到第 2 轮就不在队里；第 2 �
   // 稍等一拍再收：落定之后面板还会再读一遍、再报一遍，那几笔也要对得上。
   await page.waitForTimeout(1_000);
   const frames = await stopFrames(page);
-  expect(await labelsOf(page)).toEqual(["B2", "C"]);
+  expect(await labelsOf(page, world.baseURL)).toEqual(["B2", "C"]);
   await expect(panel(page).locator("[data-live-queue-row]")).toHaveCount(2);
   expect(await scrubCells(page)).toBe(2);
   await panel(page).screenshot({ path: resolve(SHOTS, "round-2-B2-adopted.png"), animations: "disabled" });
