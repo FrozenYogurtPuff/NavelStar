@@ -970,6 +970,45 @@ def _carousel_model(gate_dir: str | Path) -> Any:
     return FunctionModel(stream_function=scripted_response)
 
 
+def _revise_model() -> Any:
+    """Deterministic model for the live versions-tally browser e2e (author 2026-10-11): every round proposes again.
+
+    每一轮按作者那句话里用「」点到的那几句（``CAROUSEL_EDITS`` 那三处，第 3 章）各提一条 ``propose_text_change``；一句都没点就三处
+    各提一条。同一句第 n 次提，改成的字后面带「（第 n 版）」，好让两版分得开。所以作者在一张卡上「在此基础上修改」、话里带着那一句，
+    这一轮就流过来那一处的新一版（「由哪一版改出」由前端随请求带、后端记，同真模型）。工具回来之后那一次只说一句收尾。
+    """
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    edits = dict(CAROUSEL_EDITS)
+    proposed: dict[str, int] = {}
+
+    async def scripted_response(messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+        latest = next((message for message in reversed(messages) if isinstance(message, ModelRequest)), None)
+        parts = latest.parts if latest is not None else []
+        if any(isinstance(part, ToolReturnPart) for part in parts):
+            yield "这几处都提好了。"
+            return
+        said = next((str(part.content) for part in reversed(parts) if isinstance(part, UserPromptPart)), "")
+        named = [exact for exact in edits if f"「{exact}」" in said] or list(edits)
+        calls: dict[int, Any] = {}
+        for index, exact in enumerate(named):
+            proposed[exact] = proposed.get(exact, 0) + 1
+            times = proposed[exact]
+            text = edits[exact] if times == 1 else f"{edits[exact]}（第 {times} 版）"
+            calls[index] = DeltaToolCall(
+                name="propose_text_change",
+                json_args=json.dumps({
+                    "chapter_id": "c3", "action": "replace_exact",
+                    "exact_text": exact, "new_text": text, "rationale": f"版本计数验收：{exact}",
+                }, ensure_ascii=False),
+            )
+        yield "我照这几处改。"
+        yield calls
+
+    return FunctionModel(stream_function=scripted_response)
+
+
 def _echo_model() -> Any:
     """Deterministic model for the empty-book browser e2e: every round answers with the author's own sentence.
 
@@ -1009,6 +1048,23 @@ def _echo_main(argv: Sequence[str]) -> None:
     args = parser.parse_args(argv)
     previous_model = _agent.configured_model
     _agent.configured_model = _echo_model
+    try:
+        uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
+    finally:
+        _agent.configured_model = previous_model
+
+
+def _revise_main(argv: Sequence[str]) -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Serve a package with the deterministic revise e2e model")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    previous_model = _agent.configured_model
+    model = _revise_model()
+    _agent.configured_model = lambda: model
     try:
         uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
     finally:
@@ -1085,6 +1141,8 @@ def main() -> None:
         _echo_main(argv[1:])
     elif argv and argv[0] == "carousel-server":
         _carousel_main(argv[1:])
+    elif argv and argv[0] == "revise-server":
+        _revise_main(argv[1:])
     else:
         # The original three-position CLI remains intentionally command-less.
         _legacy_main(argv)

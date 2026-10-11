@@ -1,0 +1,233 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { startReviseWorld, type World } from "./lib/world";
+
+/**
+ * 同一处有两版、采纳一版另一版作废之后，live 胶囊的计数、拖动条、各档的数不许乱（作者 10-11：「接纳新出的修改，导致旧修改作废之后，好像
+ * livemode胶囊里的状态会错乱，索引数和滑动条里的分类都会错误」）。
+ *
+ * 真后端、真浏览器，不拦网络。后端是每一轮都提议的确定模型（`startReviseWorld`，`backend/e2e_fixture.py` 的 `_revise_model`）：
+ * - 作者发一句 → 第 3 章那三处各流过来一条（A「被潮气浸透一角」、B「浆色也对不上」、C「南市方向有火光」），live 自己进预览；
+ * - live 面板上走到 B，「在此基础上修改」写一句带着「浆色也对不上」→ 这一轮流过来 B 的第 2 版 B2，并进 B 那一处；
+ * - 采纳 B2（B 跟着作废）/ 反过来切回第 1 版采纳 B（B2 作废）/ 两处的队列里第 2 处有两版。
+ *
+ * 每一步记下胶囊「n/M」、各档的数（`data-live-panel-counts`）、队列里每一处的状态（`data-live-queue-status`）、拖动条按章分的那几段
+ * （`data-live-scrub-segment` 的标题）：`.tmp/be-live-versions-tally/seen-*.json`（报告最前面那张表）。截图同一个目录。
+ */
+const test = base.extend<{ world: World }>({
+  world: async ({}, use) => {
+    const world = await startReviseWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/be-live-versions-tally");
+
+const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
+const panel = (page: Page): Locator => page.getByRole("region", { name: "live mode 进度" });
+const head = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
+const count = (page: Page): Locator => head(page).locator("[data-live-count]");
+const deckButton = (page: Page, name: string): Locator => head(page).getByRole("button", { name, exact: true });
+
+type Seen = { position: string; counts: string; rows: string[]; segments: string[] };
+
+/** 这一刻胶囊、各档的数、队列每一处的状态、拖动条那几段。 */
+async function seen(page: Page): Promise<Seen> {
+  const position = ((await count(page).textContent()) ?? "").trim();
+  const counts = ((await panel(page).locator("[data-live-panel-counts]").textContent()) ?? "").trim();
+  const rows = await panel(page)
+    .locator("[data-live-queue-status]")
+    .evaluateAll((items) => items.map((one) => one.getAttribute("data-live-queue-status") ?? ""));
+  await count(page).hover();
+  const scrubber = page.locator("[data-live-scrubber]");
+  await expect(scrubber).toBeVisible();
+  const segments = await scrubber
+    .locator("[data-live-scrub-segment]")
+    .evaluateAll((items) => items.map((one) => one.getAttribute("title") ?? ""));
+  await page.mouse.move(2, 2);
+  await expect(scrubber).toBeHidden();
+  return { position, counts, rows, segments };
+}
+
+function note(name: string, value: Seen) {
+  mkdirSync(SHOTS, { recursive: true });
+  writeFileSync(resolve(SHOTS, `seen-${name}.json`), `${JSON.stringify(value)}\n`);
+}
+
+async function shoot(page: Page, name: string) {
+  mkdirSync(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await panel(page).screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+}
+
+/** 发一句，等这一轮回完（模型收尾那一句出来）。 */
+async function say(page: Page, words: string) {
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(words);
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(sidebar(page).getByText("这几处都提好了。").first()).toBeVisible({ timeout: 30_000 });
+}
+
+/**
+ * 光标挪到第 `at` 处（从 1 数），等批阅那一组按得下去。**整段重试到站稳为止**：一轮回完时 live 会自己跳回第一条待处理的（`roundEnd`），
+ * 那一跳可能晚于「回答出来了」那一刻，刚挪到的又被拽回去。
+ */
+async function goTo(page: Page, at: number, total: number, then?: () => Promise<void>) {
+  await expect(async () => {
+    for (let guard = 0; guard < total * 2; guard += 1) {
+      const [now] = ((await count(page).textContent()) ?? "").trim().split("/").map(Number);
+      if (now === at) break;
+      await head(page).getByRole("button", { name: now < at ? "下一处" : "上一处" }).click();
+    }
+    await expect(count(page)).toHaveText(`${at}/${total}`, { timeout: 1_000 });
+    await expect(head(page).getByRole("group", { name: "批阅这一条" })).toBeVisible({ timeout: 2_000 });
+    await then?.();
+  }).toPass({ timeout: 20_000 });
+}
+
+/** 开书、到第 3 章、发第一句：三处（或点到的那几处）流过来，live 自己进预览。 */
+async function open(page: Page, words: string, total: number) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await say(page, words);
+  // 流过来时 live 自己进预览；没进（设置里关着自动跳之类）就从面板上点进去。
+  const enter = panel(page).getByRole("button", { name: "进入 live mode" });
+  if (await enter.isVisible()) await enter.click();
+  await expect(count(page)).toHaveText(new RegExp(`^\\d/${total}$`), { timeout: 30_000 });
+}
+
+/** 在第 `at` 处「在此基础上修改」，话里带着那一句：这一轮流过来那一处的新一版，并进那一处（「版 1 2」出来）。 */
+async function revise(page: Page, at: number, total: number, words: string) {
+  await goTo(page, at, total, () => expect(deckButton(page, "在此基础上修改")).toBeEnabled({ timeout: 2_000 }));
+  await deckButton(page, "在此基础上修改").click();
+  const dialog = panel(page).locator("[data-live-deck-dialog]");
+  await dialog.getByLabel("在此基础上修改").fill(words);
+  await dialog.getByRole("button", { name: "送出去" }).click();
+  await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
+  await goTo(page, at, total, () =>
+    expect(head(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 }),
+  );
+}
+
+/** 第 `index` 轮（从 0 数）切到「过程」：那一轮的卡卸掉（作者翻去看过程时就是这样），它们这一拍不读清单、不报。 */
+async function hideRound(page: Page, index: number) {
+  const round = sidebar(page).locator(`article[data-round-index="${index}"]`);
+  await round.getByRole("tab", { name: /^过程 · / }).click();
+  await expect(round.locator("[data-proposed-item-id]")).toHaveCount(0);
+}
+
+/**
+ * 面板重读一遍：第 `index` 轮切回「回复」，那一轮的卡重新挂上、各自去读清单、把自己那一条报上来。**只有这几张卡报**——这一拍最后报的
+ * 就是它们那几条。
+ */
+async function showRound(page: Page, index: number) {
+  const round = sidebar(page).locator(`article[data-round-index="${index}"]`);
+  await round.getByRole("tab", { name: "回复" }).click();
+  await expect(round.locator("[data-proposed-item-id]").first()).toBeVisible();
+  await page.waitForTimeout(1_000);
+}
+
+const PENDING_3 = "待处理 3 · 已采纳 0 · 已拒绝 0 · 失败 0";
+const ONE_ADOPTED_OF_3 = "待处理 2 · 已采纳 1 · 已拒绝 0 · 失败 0";
+
+/** 采纳了一版之后那一处该是的样子：总数不变、已采纳 +1、待处理 −1、没有多出一档、那一处是「已采纳」、拖动条还是同一章一段。 */
+async function expectOneAdopted(page: Page, at: number, total: number, counts: string) {
+  await expect.poll(async () => (await seen(page)).counts, { timeout: 15_000 }).toBe(counts);
+  const now = await seen(page);
+  expect(now.position.endsWith(`/${total}`)).toBe(true);
+  expect(now.rows).toHaveLength(total);
+  expect(now.rows[at - 1]).toBe("adopted");
+  expect(now.rows.filter((one) => one === "superseded")).toEqual([]);
+  expect(new Set(now.segments).size).toBe(1);
+  expect(now.segments).toHaveLength(1);
+}
+
+test("三处、中间那一处有两版：采纳 B2（B 作废）→ 那一处「已采纳」、总数 3 不变、各档的数对、拖动条不多出一段；重读之后照旧；撤回 → 回到待处理", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await open(page, "把这三句改一下", 3);
+  note("3-1-all-pending", await seen(page));
+  await revise(page, 2, 3, "再收一点「浆色也对不上」");
+  const twoVersions = await seen(page);
+  note("3-2-B-has-two-versions", twoVersions);
+  expect(twoVersions.position).toBe("2/3");
+  expect(twoVersions.counts).toBe(PENDING_3);
+
+  // 胶囊停在 B 那一处、画的是 B2（新一版并进来时换上的那一版）：在胶囊上采纳。这时第 1 轮（B 那一张卡）切在「过程」上，B 的卡没挂着。
+  await hideRound(page, 0);
+  await goTo(page, 2, 3);
+  await expect(head(page).getByRole("button", { name: "看第 2 版" })).toHaveAttribute("aria-pressed", "true");
+  await deckButton(page, "应用").click();
+  await expect.poll(async () => (await seen(page)).rows[1], { timeout: 15_000 }).not.toBe("pending");
+  const adopted = await seen(page);
+  note("3-3-B2-adopted", adopted);
+  await shoot(page, "after-B2-adopted.png");
+  await expectOneAdopted(page, 2, 3, ONE_ADOPTED_OF_3);
+
+  // 面板重读之后：第 1 轮切回「回复」，B 那一张卡挂上、报「B 已作废」——这一处最后报上来的是作废那一版。
+  await showRound(page, 0);
+  const reread = await seen(page);
+  note("3-4-B2-adopted-after-reread", reread);
+  await expectOneAdopted(page, 2, 3, ONE_ADOPTED_OF_3);
+
+  // 撤回 B2（胶囊停在 B 那一处，「撤销」；撤回前会问一句，作者按「是」，同 `live-queue.spec.ts`）：后端把 B2 放回待处理、B 也从作废放回
+  // 待处理（`_restore_superseded`），这一处回到待处理。
+  await goTo(page, 2, 3);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await deckButton(page, "撤销").click();
+  await expect.poll(async () => (await seen(page)).counts, { timeout: 15_000 }).toBe(PENDING_3);
+  const undone = await seen(page);
+  note("3-5-B2-undone", undone);
+  expect(undone.rows).toEqual(["pending", "pending", "pending"]);
+  expect(undone.position).toBe("2/3");
+});
+
+test("反过来：切回第 1 版采纳 B（B2 作废）→ 那一处「已采纳」、画 B、总数不变", async ({ page }) => {
+  test.setTimeout(120_000);
+  await open(page, "把这三句改一下", 3);
+  await revise(page, 2, 3, "再收一点「浆色也对不上」");
+  await head(page).getByRole("button", { name: "看第 1 版" }).click();
+  await expect(head(page).getByRole("button", { name: "看第 1 版" })).toHaveAttribute("aria-pressed", "true");
+  await deckButton(page, "应用").click();
+  await expect.poll(async () => (await seen(page)).rows[1], { timeout: 15_000 }).not.toBe("pending");
+  note("3r-1-B-adopted", await seen(page));
+  await shoot(page, "after-B-adopted.png");
+  await expectOneAdopted(page, 2, 3, ONE_ADOPTED_OF_3);
+  // 面板重读之后：B2 那一张卡（第 2 轮）重挂、再报一遍「B2 已作废」。
+  await hideRound(page, 1);
+  await showRound(page, 1);
+  note("3r-2-B-adopted-after-reread", await seen(page));
+  await expectOneAdopted(page, 2, 3, ONE_ADOPTED_OF_3);
+  // 画的是采纳的那一版（第 1 版）。
+  await goTo(page, 2, 3);
+  await expect(head(page).getByRole("button", { name: "看第 1 版" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("两处、第 2 处有两版：采纳 B2 → 那一处「已采纳」、总数 2 不变", async ({ page }) => {
+  test.setTimeout(120_000);
+  await open(page, "改「被潮气浸透一角」「浆色也对不上」", 2);
+  await revise(page, 2, 2, "再收一点「浆色也对不上」");
+  await hideRound(page, 0);
+  await goTo(page, 2, 2);
+  await deckButton(page, "应用").click();
+  await expect.poll(async () => (await seen(page)).rows[1], { timeout: 15_000 }).not.toBe("pending");
+  note("2-1-B2-adopted", await seen(page));
+  await expectOneAdopted(page, 2, 2, "待处理 1 · 已采纳 1 · 已拒绝 0 · 失败 0");
+  await showRound(page, 0);
+  note("2-2-B2-adopted-after-reread", await seen(page));
+  await expectOneAdopted(page, 2, 2, "待处理 1 · 已采纳 1 · 已拒绝 0 · 失败 0");
+});

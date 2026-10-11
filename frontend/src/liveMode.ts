@@ -542,6 +542,25 @@ export function liveReduce<T>(
       const at = indexOfItem(state.queue, event.itemId);
       if (at < 0) return { state, effects };
       const held = state.queue[at];
+      /*
+        **报上来的是这一处没在画的那一版**（同一处有好几版，`versions`）。
+
+        - 它被采纳了：这一处的结论就是它，画它（`itemId` 换成它）。采纳一版、同处别的版作废（后端 `_supersede`），作者眼里是「这一处采纳了」。
+        - 别的结论（作废、拒绝、过期、回到待处理）：**不动这一处**。最常见的是「采纳了另一版、它跟着作废」——每张卡、兜底那一份各自重读，
+          两版的结论谁先报到不一定；照收的话「已采纳」被后报的「已作废」顶掉，各档的数多出一档作废、少一档采纳，拖动条那一格的落点也
+          被换成作废那一版的空落点（作者 10-11：「接纳新出的修改，导致旧修改作废之后……索引数和滑动条里的分类都会错误」）。
+          同 `proposed` 那一支「没在画的那一版不盖正画着的」、会话里撤回那一支「那一处画的是另一版时不动它」。
+      */
+      if (held.itemId !== event.itemId) {
+        if (event.outcome !== "adopted") return { state, effects };
+        return {
+          state: {
+            ...state,
+            queue: replaceAt(state.queue, at, { ...held, itemId: event.itemId, outcome: "adopted", target: event.target }),
+          },
+          effects,
+        };
+      }
       // 面板每次重读都会把有结论的那几条再报一遍：结论、画法都没变就原样返回。
       if (held.outcome === event.outcome && held.target === event.target) {
         return { state, effects };
@@ -915,6 +934,14 @@ function enqueue<T>(
         就成了胡说。这一档改用原地闪一下（`highlight`）。
     */
     const kept = state.queue[from];
+    /*
+      **这一处已经采纳了一版，并进来的这一版是有了别的结论的**（作废、拒绝……——进入预览时整批算进来那一路才会有，流过来的新一版
+      都是待处理）：只记进花名册，结论、画法照旧是采纳的那一版。采纳一版、另一版跟着作废，这一处就是「已采纳」；按名次先算进来的是
+      采纳那一版、后并进来的是作废那一版时，照下面那样换上去，这一处就成了「已作废」（同 `decided` 那一支，作者 10-11）。
+    */
+    if (kept.outcome === "adopted" && item.outcome !== null && item.outcome !== "adopted") {
+      return { ...state, queue: replaceAt(state.queue, from, { ...kept, versions: [...kept.versions, item.itemId] }) };
+    }
     const watching = liveShowing(state) !== null && from === state.showing;
     if (watching) effects.push({ kind: "highlight", itemId: item.itemId });
     return {

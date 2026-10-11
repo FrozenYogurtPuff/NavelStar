@@ -262,8 +262,20 @@ export async function startCarouselWorld(): Promise<World> {
   return startSeededWorld(true, "carousel");
 }
 
-/** 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`）。 */
-type BackendMode = "plain" | "gated" | "echo" | "carousel";
+/**
+ * 样书 + 每一轮都提议的那一份确定模型（`backend/e2e_fixture.py` 的 `_revise_model`）：作者那句话里用「」点到第 3 章那三处里的哪几句，就给
+ * 那几句各提一版，一句都没点就三处各提一版；同一句再提一次，改成的字带「（第 n 版）」。在卡上「在此基础上修改」时话里带着那一句，
+ * 新一版就真流过来、并进原来那一处（live 计数和版本，作者 2026-10-11）。
+ */
+export async function startReviseWorld(): Promise<World> {
+  return startSeededWorld(true, "revise");
+}
+
+/**
+ * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`）、每一轮都提议的
+ * 模型（`revise`）。
+ */
+type BackendMode = "plain" | "gated" | "echo" | "carousel" | "revise";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
   const gated = mode === "gated";
@@ -295,7 +307,9 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
       ? ["-m", "backend.e2e_fixture", "echo-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
       : stepped
         ? ["-m", "backend.e2e_fixture", "carousel-server", packagePath, "--gate-dir", gateDir!, "--host", "127.0.0.1", "--port", String(backendPort)]
-        : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
+        : mode === "revise"
+          ? ["-m", "backend.e2e_fixture", "revise-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
+          : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
   const spawnBackend = () =>
     trace(
       spawn(python, backendArgs, {

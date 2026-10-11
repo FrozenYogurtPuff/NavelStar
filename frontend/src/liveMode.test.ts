@@ -1164,3 +1164,113 @@ describe("live mode · 排队规则这一层是纯的", () => {
     expect(source).not.toMatch(/setTimeout|setInterval|requestAnimationFrame/);
   });
 });
+
+/*
+ * 同一处有两版（「在此基础上修改」出来的新一版并进原来那一处，`versions`），采纳一版、另一版跟着作废（后端 `_supersede`）：这一处算一处，
+ * 结论是「已采纳」，画采纳的那一版。作废那一版报上来不顶掉它（作者 10-11：「接纳新出的修改，导致旧修改作废之后，好像livemode胶囊里的
+ * 状态会错乱，索引数和滑动条里的分类都会错误」）。每张卡、兜底那一份各自重读，两版的结论谁先报到不一定，两种先后各问一遍。
+ */
+describe("live mode · 同一处两版，采纳一版、另一版作废", () => {
+  const adoptedA2: Spot = { where: "a2 已应用" };
+  const adoptedA: Spot = { where: "a 已应用" };
+  /** 三处，中间那一处是 a、a2 两版（正画着 a2，新一版并进来时换上的那一版）。 */
+  const twoVersions = (): LiveEvent<Spot>[] => [
+    proposed("x", t0, "x", 0),
+    proposed("a", t0 + 10, "a", 1),
+    proposed("y", t0 + 20, "y", 2),
+    derived("a2", "a", t0 + 30),
+  ];
+  const slotOf = (state: LiveState<Spot>) => state.queue[1];
+
+  it("前提：三处、中间那一处 versions [a, a2]、正画着 a2、待处理", () => {
+    const { state } = drive(twoVersions());
+    expect(state.queue.map((one) => one.versions)).toEqual([["x"], ["a", "a2"], ["y"]]);
+    expect(slotOf(state).itemId).toBe("a2");
+    expect(liveSlotStatus(slotOf(state))).toBe("pending");
+  });
+
+  for (const order of ["先报采纳、后报作废", "先报作废、后报采纳"] as const) {
+    it(`采纳 a2、a 作废（${order}）：这一处「已采纳」、画 a2，总数不变`, () => {
+      const reports =
+        order === "先报采纳、后报作废"
+          ? [decided("a2", t0 + 40, "adopted", adoptedA2), decided("a", t0 + 41, "superseded")]
+          : [decided("a", t0 + 40, "superseded"), decided("a2", t0 + 41, "adopted", adoptedA2)];
+      const { state } = drive([...twoVersions(), ...reports]);
+      expect(state.queue).toHaveLength(3);
+      expect(slotOf(state)).toMatchObject({ itemId: "a2", outcome: "adopted", target: adoptedA2, versions: ["a", "a2"] });
+      expect(state.queue.map(liveSlotStatus)).toEqual(["pending", "adopted", "pending"]);
+    });
+
+    it(`切回第 1 版、采纳 a、a2 作废（${order}）：这一处「已采纳」、画 a`, () => {
+      const reports =
+        order === "先报采纳、后报作废"
+          ? [decided("a", t0 + 40, "adopted", adoptedA), decided("a2", t0 + 41, "superseded")]
+          : [decided("a2", t0 + 40, "superseded"), decided("a", t0 + 41, "adopted", adoptedA)];
+      const { state } = drive([
+        ...twoVersions(),
+        { kind: "picked", itemId: "a", target: { where: "a" }, rank: 1, now: t0 + 35 },
+        ...reports,
+      ]);
+      expect(slotOf(state)).toMatchObject({ itemId: "a", outcome: "adopted", target: adoptedA });
+      expect(state.queue.map(liveSlotStatus)).toEqual(["pending", "adopted", "pending"]);
+    });
+
+    it(`正画着第 1 版时在侧栏采纳 a2（${order}）：这一处「已采纳」、换成画 a2`, () => {
+      const reports =
+        order === "先报采纳、后报作废"
+          ? [decided("a2", t0 + 40, "adopted", adoptedA2), decided("a", t0 + 41, "superseded")]
+          : [decided("a", t0 + 40, "superseded"), decided("a2", t0 + 41, "adopted", adoptedA2)];
+      const { state } = drive([
+        ...twoVersions(),
+        { kind: "picked", itemId: "a", target: { where: "a" }, rank: 1, now: t0 + 35 },
+        ...reports,
+      ]);
+      expect(slotOf(state)).toMatchObject({ itemId: "a2", outcome: "adopted", target: adoptedA2 });
+      expect(state.queue.map(liveSlotStatus)).toEqual(["pending", "adopted", "pending"]);
+    });
+  }
+
+  it("撤回采纳的那一版（两版都回到待处理，只有正画着的那一版报到这一处）：这一处回到待处理、画 a2", () => {
+    const { state } = drive([
+      ...twoVersions(),
+      decided("a2", t0 + 40, "adopted", adoptedA2),
+      decided("a", t0 + 41, "superseded"),
+      decided("a2", t0 + 50, null, { where: "a2" }),
+    ]);
+    expect(slotOf(state)).toMatchObject({ itemId: "a2", outcome: null, target: { where: "a2" } });
+    expect(state.queue.map(liveSlotStatus)).toEqual(["pending", "pending", "pending"]);
+  });
+
+  it("没在画的那一版被拒绝：正画着的那一版还待处理，这一处不变", () => {
+    const { state } = drive([...twoVersions(), decided("a", t0 + 40, "rejected")]);
+    expect(slotOf(state)).toMatchObject({ itemId: "a2", outcome: null });
+  });
+
+  it("只有一版时照旧：采纳就是采纳、拒绝就是拒绝", () => {
+    const adopted = drive([proposed("a", t0), decided("a", t0 + 10, "adopted", adoptedA)]).state;
+    expect(adopted.queue[0]).toMatchObject({ itemId: "a", outcome: "adopted", target: adoptedA });
+    const rejected = drive([proposed("a", t0), decided("a", t0 + 10, "rejected")]).state;
+    expect(rejected.queue[0]).toMatchObject({ itemId: "a", outcome: "rejected", target: null });
+  });
+
+  it("重新进入预览（整批算进来）：a 已采纳、a2 已作废 → 这一处「已采纳」、画 a；反过来 → 画 a2", () => {
+    const seed = (itemId: string, outcome: "adopted" | "superseded", derivedFrom: string | null) => ({
+      itemId,
+      target: outcome === "adopted" ? { where: `${itemId} 已应用` } : null,
+      derivedFrom,
+      rank: 1,
+      outcome,
+    });
+    const first = drive([
+      { kind: "entered", items: [], manual: true, now: t0 },
+      { kind: "restored", items: [seed("a", "adopted", null), seed("a2", "superseded", "a")], now: t0 },
+    ]).state;
+    expect(first.queue).toHaveLength(1);
+    expect(first.queue[0]).toMatchObject({ itemId: "a", outcome: "adopted", versions: ["a", "a2"], target: { where: "a 已应用" } });
+    const second = drive([
+      { kind: "entered", items: [], manual: true, now: t0 },
+      { kind: "restored", items: [seed("a", "superseded", null), seed("a2", "adopted", "a")], now: t0 },
+    ]).state;
+    expect(second.queue[0]).toMatchObject({ itemId: "a2", outcome: "adopted", versions: ["a", "a2"], target: { where: "a2 已应用" } });
+  });
+});
