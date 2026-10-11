@@ -7767,6 +7767,18 @@ function SessionState({
   };
 
   /**
+   * 一条目标上挂着的那条链（`LiveTarget.chain`，C1 1.2 / fe-tp-chain：挂在待定的新线 / 新节点上、排在待定的新时间点后面的那一条，链上
+   * 前面那几条各一份目标）长什么样：哪几条、各自画什么。`noteLocated` 拿它比「链变没变」。
+   *
+   * 链是**底稿**那一类：前面那条一落下、书里有了它，面板重算出来的链就短一截（`planChains` 只认书里还没有的），这一条自己的画法却没变。
+   * ~~只比 `sig` 和正文底稿~~：链不在 `paint` 里，计划、时间点那两族又没有正文底稿，前面那条应用之后队里这一条一直拿进队那一刻的旧链画
+   * ——已经落下的线 / 节点 / 时间点当成待定再画一遍绿影，挂在真线底下又一份（作者 10-11：「从建线开始重新再显示一遍新增+现在已有的，
+   * 导致重复两次」）。所以链变了照「底变了」悄悄换上（`retarget`），**不算**「这一处变了」，不闪。
+   */
+  const chainSigOf = (target: LiveTarget | null): string =>
+    (target?.chain ?? []).map((step) => `${step.itemId}|${JSON.stringify(step.paint)}`).join("\n");
+
+  /**
    * 面板报上来的一条待处理（`noteProposalLocated` 的本体）。外面那一层包着「目录变了就重数『待处理 N 条』」（live 面板，作者 2026-09-23
    * P4）：这里各支各自早早 `return`，重数不能散在每一支里。
    */
@@ -7789,6 +7801,7 @@ function SessionState({
         刚被应用，而它的位置没挪）。这时悄悄换成新底（`retarget`），**不算**「这一处变了」。
         ~~只比 `sig`，一样就原样返回~~——那样它一直拿应用之前的旧快照拼，屏幕上把刚应用
         的那一截画成「要撤回」（CONTROL 2026-09-23 D）。
+      - **链**（`target.chain`，见 `chainSigOf`）：也是底稿那一类，同上悄悄换上。
     */
     const had = liveCardsRef.current.get(itemId);
     /*
@@ -7863,7 +7876,10 @@ function SessionState({
         }
         return;
       }
-      if (had.shot?.chapterText !== shot?.chapterText) {
+      if (
+        had.shot?.chapterText !== shot?.chapterText ||
+        chainSigOf(had.shot?.target ?? null) !== chainSigOf(shot?.target ?? null)
+      ) {
         runLive({ kind: "retarget", itemId, target: shot });
       }
       return;
