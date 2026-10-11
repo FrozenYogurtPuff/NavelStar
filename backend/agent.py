@@ -357,14 +357,12 @@ def _decided(item_id: str, title: str | None, outcome: str, message: str) -> dic
 async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str) -> tuple[bool, str]:
     """等前端把这一条采纳下来：库里变成 `adopted` 就成；前端报了没成、作者那边先有了别的结论、到了 `ADOPT_WAIT_SECONDS` 就不成。
 
-    在协程里等、每一拍去线程里读一次库（不在事件循环上碰 sqlite）：同一轮别的东西（前端那一趟写入、记账、别的请求）照常被服务；连接断了
+    在协程里等、每一拍去线程里读一次库（`asyncio.to_thread`，不在事件循环上碰 sqlite）：同一轮别的东西（前端那一趟写入、记账、别的请求）照常被服务；连接断了
     这一次跟着取消，不像同步工具那样占着一个工作线程等满 30 秒。先看库再看前端的报告：前端报「没成」的同时作者刚好点成了，以库为准。
     """
-    import anyio
-
     deadline = time.monotonic() + ADOPT_WAIT_SECONDS
     while True:
-        item = await anyio.to_thread.run_sync(get_item, deps.package, item_id)
+        item = await asyncio.to_thread(get_item, deps.package, item_id)
         status = None if item is None else str(item["status"])
         if status == "adopted":
             return True, ""
@@ -377,18 +375,16 @@ async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str) -> tuple[
             return False, f"没采纳成：{why}"
         if time.monotonic() >= deadline:
             return False, f"作者那边 {ADOPT_WAIT_SECONDS:g} 秒内没有执行，现在算没采纳"
-        await anyio.sleep(ADOPT_POLL_SECONDS)
+        await asyncio.sleep(ADOPT_POLL_SECONDS)
 
 
 async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set[str]) -> dict[str, Any]:
     """一条：找不到、不在这条对话里、认不出的 decision、已经有结论的，这一条不动、说为什么；别的照做。"""
-    import anyio
-
     item_id = one.item_id.strip()
     if item_id in seen:
         return _decided(item_id, None, "skipped", "这一次里重复给了这一条，只照第一次做")
     seen.add(item_id)
-    found = await anyio.to_thread.run_sync(get_item_in_thread, deps.package, item_id)
+    found = await asyncio.to_thread(get_item_in_thread, deps.package, item_id)
     if found is None:
         return _decided(item_id, None, "skipped", "找不到这一条提议")
     item, owner = found
@@ -401,7 +397,7 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
     if status != "pending":
         return _decided(item_id, title, "skipped", f"这一条已经有结论了（{DECIDE_STATUS_WORDS.get(status, status)}），没再动")
     if one.decision == "reject":
-        changed, now = await anyio.to_thread.run_sync(reject_if_pending, deps.package, item_id)
+        changed, now = await asyncio.to_thread(reject_if_pending, deps.package, item_id)
         if changed:
             return _decided(item_id, title, "rejected", f"已拒绝「{title}」")
         word = DECIDE_STATUS_WORDS.get(str(now["status"]), str(now["status"]))
@@ -412,7 +408,7 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
     if not adopted:
         return _decided(item_id, title, "not_adopted", why)
     # 这一轮后面那几次读、提议对着的要是采纳之后的作品（「可以，接着这个写」）：开场那一刻读的那一份换掉。
-    deps.work = await anyio.to_thread.run_sync(load_work, deps.package)
+    deps.work = await asyncio.to_thread(load_work, deps.package)
     return _decided(item_id, title, "adopted", f"已采纳「{title}」")
 
 

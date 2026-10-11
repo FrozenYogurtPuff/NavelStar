@@ -3544,7 +3544,8 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 31  # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories。
+    # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories；~~31~~：10-12 加了 decide_proposals。
+    assert isinstance(tools, list) and len(tools) == 32
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

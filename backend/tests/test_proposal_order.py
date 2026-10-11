@@ -81,7 +81,9 @@ def test_every_proposal_tool_runs_alone_and_no_other_tool_does() -> None:
     tools = agent_module._get_agent()._function_toolset.tools
     proposals = {name for name in tools if name.startswith("propose_")}
     assert len(proposals) == 15
-    assert {name for name, tool in tools.items() if tool.sequential} == proposals
+    # 另加 decide_proposals（照作者的话采纳 / 拒绝之前的提议，作者 10-11）：它不记清单，但要当栅栏——同一次回复里排在它后面的工具等它
+    # 回来（采纳写进作品之后）才跑（`test_decide_proposals.py` 录过一次先后）。别的读工具照旧并排跑。
+    assert {name for name, tool in tools.items() if tool.sequential} == proposals | {"decide_proposals"}
 
 
 def test_read_tools_in_one_reply_still_run_side_by_side(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -222,7 +222,7 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
     act(() => session().noteAiDecision(THREAD, "call-2", ["b"]));
     expect(session().aiAdopting).toBe(true);
     // 变异点：兜底面板只在预览开着时挂（不看 `aiAdopting`），登记表里一直没有 b，这里等不到。
-    await waitFor(() => expect(statusOf(items)[1]).toBe("b:adopted"), { timeout: 5000 });
+    await waitFor(() => expect(statusOf(items)[1]).toBe("b:adopted"));
     const wrote = calls.findIndex((call) => call.method === "PUT" && JSON.stringify(call.body).includes("被雨气浸透了半边"));
     const recorded = calls.findIndex((call) => call.method === "PATCH" && call.url.endsWith("/change-items/b/status"));
     expect(wrote, "正文没写进去").toBeGreaterThan(-1);
