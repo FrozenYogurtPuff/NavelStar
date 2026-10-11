@@ -342,8 +342,9 @@ DECIDE_STATUS_WORDS: dict[str, str] = {
 
 
 class DecisionArg(BaseModel):
-    """`decide_proposals` 的一项。decision 不用 Literal：写错了交给工具回一句列出合法值的话（`_choices`）。"""
+    """拍板的一条：哪一条提议、采纳还是拒绝。"""
 
+    # 类说明会原样进模型看到的 schema，所以写给模型；这一句写给人：decision 不用 Literal，写错了交给工具回一句列出合法值的话（`_choices`）。
     item_id: Annotated[str, Field(description="提议的 id：提议工具回给你的 item.id，或者开场「还在待定的提议」那一段里写着的 id。")]
     decision: Annotated[str, _choices("adopt 采纳（写进作品）；reject 拒绝。", ["adopt", "reject"])]
 
