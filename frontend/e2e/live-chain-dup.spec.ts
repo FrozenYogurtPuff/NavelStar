@@ -142,6 +142,21 @@ async function enterLive(page: Page, said: RegExp) {
   await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
 }
 
+/**
+ * 从第 1 处**直接**跳到最后一处（计数下面那条拖动条，拿到焦点按 End）：中间那几处没亮过，不在「走过的那几处」里（`liveTrail`），屏幕上
+ * 它们只能由最后那一条的链画出来——问的正是「链上那几条照旧整串画出来」。~~按两下「下一处」~~：那样中间那几处各自亮过一次、自己画了，
+ * 链不画它们也照样各一次，这一条咬不住。
+ */
+async function jumpToLast(page: Page, at: string) {
+  await capsule(page).locator("[data-live-count]").hover();
+  const track = page.locator("[data-live-scrubber-track]");
+  await expect(track).toBeVisible();
+  await track.focus();
+  await page.keyboard.press("End");
+  await expect(position(page)).toHaveText(at);
+  await page.mouse.move(2, 2);
+}
+
 async function adoptAndLand(page: Page, next: string) {
   await capsule(page).getByRole("button", { name: "应用", exact: true }).click();
   await expect(position(page)).toHaveText(next, { timeout: 15_000 });
@@ -213,12 +228,10 @@ const PLAN = ["第一卷感情线", "初遇", "误会"] as const;
 const TIME = ["北上", "渡河", "入京"] as const;
 
 test.describe("故事线：新线 L、L 上的 A、排在 A 后面的 B", () => {
-  test("三条都待定，亮 B：L、A、B 各出现一次，都是绿影（整串照旧画出来）", async ({ page, world }) => {
+  test("三条都待定，从 L 直接跳到 B（A 没亮过）：L、A、B 各出现一次，都是绿影（整串照旧画出来）", async ({ page, world }) => {
     await propose(world, PLAN_STEPS, "搭第一卷的感情线", PLAN);
     await enterLive(page, /搭第一卷的感情线/);
-    await capsule(page).getByRole("button", { name: "下一处" }).click();
-    await capsule(page).getByRole("button", { name: "下一处" }).click();
-    await expect(position(page)).toHaveText("3/3");
+    await jumpToLast(page, "3/3");
     await expect(outline(page).locator('[data-live-ghost="误会"]')).toBeVisible();
 
     const rows = await outlineRows(page);
@@ -266,12 +279,10 @@ test.describe("故事线：新线 L、L 上的 A、排在 A 后面的 B", () => 
 });
 
 test.describe("时间点：T 排在 sf4 后面、t1 排在 T 后面、t2 排在 t1 后面", () => {
-  test("三条都待定，亮 t2：T、t1、t2 各出现一次，都是绿影", async ({ page, world }) => {
+  test("三条都待定，从 T 直接跳到 t2（t1 没亮过）：T、t1、t2 各出现一次，都是绿影（整串照旧画出来）", async ({ page, world }) => {
     await propose(world, TIME_STEPS, "排第二卷开头那几天", TIME);
     await enterLive(page, /排第二卷开头那几天/);
-    await capsule(page).getByRole("button", { name: "下一处" }).click();
-    await capsule(page).getByRole("button", { name: "下一处" }).click();
-    await expect(position(page)).toHaveText("3/3");
+    await jumpToLast(page, "3/3");
     await expect(page.locator('aside[data-float-rail] [data-live-ghost="入京"]')).toBeVisible();
 
     const rows = await timelineRows(page, TIME);
