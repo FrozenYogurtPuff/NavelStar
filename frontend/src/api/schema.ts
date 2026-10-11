@@ -537,6 +537,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}/decisions/{call_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Ai Decision Miss */
+        post: operations["post_ai_decision_miss_agent_threads__thread_id__decisions__call_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/threads/{thread_id}/rounds/{round_id}": {
         parameters: {
             query?: never;
@@ -2090,6 +2107,27 @@ export interface components {
             } | null;
             /** Result */
             result: unknown;
+        };
+        /**
+         * AiDecisionMissBody
+         * @description AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。
+         */
+        AiDecisionMissBody: {
+            /** Itemid */
+            itemId: string;
+            /** Why */
+            why: string;
+        };
+        /**
+         * AiDecisionReport
+         * @description 前端报「AI 照作者的话采纳的那一条没采纳成」（`POST /agent/threads/{id}/decisions/{call_id}`，作者 10-11）。
+         */
+        AiDecisionReport: {
+            /**
+             * Accepted
+             * @description 收下了：那一次 decide_proposals 还在等。false = 它已经回了（成了、超时了），这一句不记。
+             */
+            accepted: boolean;
         };
         /** AnalysisPoint */
         AnalysisPoint: {
@@ -5688,6 +5726,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CollabDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_ai_decision_miss_agent_threads__thread_id__decisions__call_id__post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiDecisionMissBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiDecisionReport"];
                 };
             };
             /** @description Validation Error */
