@@ -97,6 +97,17 @@ def works_root() -> Path:
     return app_data_dir()
 
 
+def works_root_source() -> str:
+    """作品文件夹是谁指定的：``env``（环境变量）/ ``settings``（设置里填的）/ ``default``（运行文件夹的 data）。"""
+    override = os.getenv("NAVELSTAR_WORKS_HOME")
+    if override and override.strip():
+        return "env"
+    stored = user_settings().get("worksRoot")
+    if isinstance(stored, str) and stored.strip():
+        return "settings"
+    return "default"
+
+
 def works_root_setting() -> dict[str, Any]:
     """Describe the stored works root and the effective configured location.
 
@@ -106,21 +117,13 @@ def works_root_setting() -> dict[str, Any]:
     """
     from .storage import package_names
 
-    settings = user_settings()
-    stored = settings.get("worksRoot")
+    stored = user_settings().get("worksRoot")
     stored_text = stored if isinstance(stored, str) else ""
-    override = os.getenv("NAVELSTAR_WORKS_HOME")
-    if override and override.strip():
-        source = "env"
-    elif stored_text.strip():
-        source = "settings"
-    else:
-        source = "default"
     effective = works_root().expanduser().resolve()
     return {
         "worksRoot": stored_text,
         "effective": str(effective),
-        "source": source,
+        "source": works_root_source(),
         "exists": effective.is_dir(),
         "defaultPackageCount": len(package_names(app_data_dir().expanduser().resolve())),
     }

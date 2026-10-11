@@ -14,6 +14,9 @@ import { makeTitledPackage } from "./lib/world";
  * 真后端，全程作者的动作：设置里的作品文件夹指着一个不存在的地方（走产品的 `PUT /settings/works-root`，同作者在设置里填）、
  * 运行文件夹的 data 里放两本书 → 打开、回到书架 → 书架上方那句话逐字在、书架上只有新建那一格、这时候一笔改设置的请求都
  * 没发 → 点「改回用 data」→ 两本书出现在书架上、那句话没了、设置文件里那一项删掉了。请求只听不拦（README 第 1 条）。
+ *
+ * CONTROL 10-11 接着加：找不到那一态「新建作品」点不动、底下说为什么，后端的 `POST /packages` 也回 409，那条旧路径一直没被建出来；
+ * 改回之后新建照常，新书落在 data 里。
  * 截图放 `.tmp/be-portable-data-safety/`。
  */
 
@@ -22,7 +25,7 @@ const SHOTS = resolve(HERE, "../../.tmp/be-portable-data-safety");
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
-test("作品文件夹指着不存在的地方、data 里有两本：书架上方说找不到并问要不要改回用 data；点了书单出来", async ({ page, world }) => {
+test("作品文件夹指着不存在的地方、data 里有两本：书架上方说找不到并问要不要改回用 data，新建点不动；点了书单出来、新建照常", async ({ page, world }) => {
   await mkdir(SHOTS, { recursive: true });
   const gone = join(world.dir, "旧版", "NavelStar", "data");
   const data = join(world.runFolder, "data");
@@ -58,6 +61,19 @@ test("作品文件夹指着不存在的地方、data 里有两本：书架上方
   expect(writes).toEqual([]);
   expect(readSettingsFile(world)?.worksRoot).toBe(gone);
   expect(existsSync(gone)).toBe(false);
+
+  // —— 新建点不动、底下说为什么；点了也不开起名小窗。后端那一层同样拒：409，旧路径没被建出来。——
+  const newWork = shelf.getByRole("button", { name: "新建作品" });
+  const blocked = "作品文件夹找不到了，先改回用 data 或在设置里换一个，才能新建。";
+  await expect(newWork).toBeDisabled();
+  await expect(newWork).toHaveAccessibleDescription(blocked);
+  await expect(shelf.getByText(blocked, { exact: true })).toBeVisible();
+  await newWork.click({ force: true });
+  await expect(page.getByRole("dialog", { name: "新建作品" })).toHaveCount(0);
+  const refused = await page.request.post(`${world.baseURL}/api/packages`, { data: { name: "新书" } });
+  expect(refused.status()).toBe(409);
+  expect(((await refused.json()) as { error: string }).error).toBe("works_root_missing");
+  expect(existsSync(gone)).toBe(false);
   await page.mouse.move(1270, 790);
   await page.screenshot({ path: resolve(SHOTS, "1-gone.png"), animations: "disabled" });
 
@@ -71,6 +87,17 @@ test("作品文件夹指着不存在的地方、data 里有两本：书架上方
   expect(writes).toEqual([{ url: "/api/settings/works-root", body: { worksRoot: "" } }]);
   expect(readSettingsFile(world)).not.toHaveProperty("worksRoot");
   expect(existsSync(gone)).toBe(false);
+  await expect(newWork).toBeEnabled();
+  await expect(shelf.getByText(blocked, { exact: true })).toHaveCount(0);
   await page.mouse.move(1270, 790);
   await page.screenshot({ path: resolve(SHOTS, "2-back-to-data.png"), animations: "disabled" });
+
+  // —— 改回之后新建照常：起名、建好直接打开，新书在 data 里；旧路径还是没有。——
+  await newWork.click();
+  const naming = page.getByRole("dialog", { name: "新建作品" });
+  await naming.getByLabel("新作品的名字").fill("新书");
+  await naming.getByRole("button", { name: "新建并打开" }).click();
+  await expect(page.getByRole("button", { name: "回到书架" })).toBeVisible();
+  expect(existsSync(join(data, "新书.navelstar", "work.sqlite3"))).toBe(true);
+  expect(existsSync(gone)).toBe(false);
 });

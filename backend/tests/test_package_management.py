@@ -6,6 +6,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app, startup_package
@@ -37,6 +38,11 @@ def test_create_and_list_packages_are_root_bounded(tmp_path: Path, monkeypatch) 
     client = client_for(root, monkeypatch)
     assert client.get("/packages").json() == {"packages": [], "current": None, "details": []}
     assert not root.exists()
+    # 环境变量指的作品文件夹还不在：新建拒绝，不替作者把它建出来（CONTROL 10-11）。建好了才能新建。
+    refused = client.post("/packages", json={"name": "巡夜录"})
+    assert refused.status_code == 409 and refused.json()["error"] == "works_root_missing"
+    assert not root.exists()
+    root.mkdir()
     assert client.post("/packages", json={"name": "巡夜录"}).json() == {"name": "巡夜录.navelstar"}
     (root / "nested").mkdir()
     (root / "nested" / "deep.navelstar").mkdir()
@@ -57,6 +63,7 @@ def test_created_package_is_titled_with_the_name_the_author_typed(tmp_path: Path
     # 作者 09-26：「点击新建作品，输入作品名后，作品名没应用」——名字只拿去当了文件夹名，
     # 作品里记的一直是「未命名」，顶栏和书架印的都是后者。
     root = tmp_path / "works"
+    root.mkdir()
     client = client_for(root, monkeypatch)
     created = client.post("/packages", json={"name": "从魔法少女开始独断万古"})
     assert created.json() == {"name": "从魔法少女开始独断万古.navelstar"}
@@ -72,6 +79,7 @@ def test_created_package_title_drops_surrounding_spaces_but_folder_keeps_them(
     # 文件夹名照 `validate_package_name`（前后空格不挡、不去，见前端 `packageNameProblem`）；
     # 作品标题去掉首尾空白，和顶栏改名 `setWorkTitle` 的 trim 同一条规矩。
     root = tmp_path / "works"
+    root.mkdir()
     client = client_for(root, monkeypatch)
     created = client.post("/packages", json={"name": "  巡夜录 "})
     assert created.json() == {"name": "  巡夜录 .navelstar"}
@@ -205,6 +213,7 @@ def test_details_fallback_title_uses_package_name_when_work_title_is_unreadable(
 
 def test_duplicate_package_returns_existing_package_error_without_modifying_it(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "works"
+    root.mkdir()
     client = client_for(root, monkeypatch)
     assert client.post("/packages", json={"name": "巡夜录"}).status_code == 200
     package = root / "巡夜录.navelstar"
@@ -387,6 +396,41 @@ def test_a_works_root_that_is_gone_says_so_and_counts_the_books_in_data(tmp_path
     cleared = client.put("/settings/works-root", json={"worksRoot": ""}).json()
     assert cleared["source"] == "default" and cleared["exists"] is True and cleared["defaultPackageCount"] == 2
     assert client.get("/packages").json()["packages"] == sorted(["甲.navelstar", "乙.navelstar"])
+
+
+@pytest.mark.parametrize("source", ["settings", "env"])
+def test_a_specified_works_root_that_is_gone_refuses_a_new_book_and_is_not_made(
+    tmp_path: Path, monkeypatch, source: str,
+) -> None:
+    # 作者朋友 10-11 换版本：设置里的作品文件夹是旧版那边的路径，那儿已经没了。点新建要是把那条路径建出来、新书放进去，
+    # 作者只会更糊涂（CONTROL 10-11 定）。设置里填的、环境变量指的都算「指定出来的」：拒绝，409，不建。
+    client = works_root_client(tmp_path, monkeypatch)
+    gone = tmp_path / "旧版" / "NavelStar" / "data"
+    if source == "settings":
+        assert client.put("/settings/works-root", json={"worksRoot": str(gone)}).status_code == 200
+    else:
+        monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(gone))
+    assert client.get("/settings/works-root").json()["source"] == source
+    refused = client.post("/packages", json={"name": "新书"})
+    assert refused.status_code == 409
+    body = refused.json()
+    assert body["error"] == "works_root_missing"
+    assert f"作品文件夹 {gone.resolve()} 找不到了" in body["detail"]
+    if source == "settings":
+        assert "改回用 data" in body["detail"]
+    assert not gone.exists()
+    assert not (Path(os.environ["NAVELSTAR_HOME"]) / "data" / "新书.navelstar").exists()
+
+
+def test_the_first_book_makes_the_default_data_folder(tmp_path: Path, monkeypatch) -> None:
+    # 默认的 data 不在是还没建过，不是「找不到了」：新建照旧把它建出来（09-02 设计 §8.1「首次使用时 mkdir -p」）。
+    # 开发时新克隆的仓库靠这一条；便携版启动器每次先建 data，碰不到。
+    client = works_root_client(tmp_path, monkeypatch)
+    data = Path(os.environ["NAVELSTAR_HOME"]) / "data"
+    assert not data.exists()
+    assert client.get("/settings/works-root").json()["source"] == "default"
+    assert client.post("/packages", json={"name": "巡夜录"}).json() == {"name": "巡夜录.navelstar"}
+    assert (data / "巡夜录.navelstar" / "work.sqlite3").is_file()
 
 
 def test_works_root_rejects_relative_path_without_side_effect(tmp_path: Path, monkeypatch) -> None:

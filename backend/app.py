@@ -231,6 +231,7 @@ from .settings import (
     user_settings,
     works_root,
     works_root_setting,
+    works_root_source,
 )
 from .skills import (
     SkillNotFound,
@@ -1219,12 +1220,22 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         )
 
     @app.post("/packages", response_model=None, responses={200: {"model": PackageNameResponse}})
-    def create_package_route(body: PackageNameBody) -> dict[str, str]:
+    def create_package_route(body: PackageNameBody) -> dict[str, str] | JSONResponse:
         name = validate_package_name(body.name)
         root = works_root().expanduser().resolve()
         candidate = (root / f"{name}{PACKAGE_SUFFIX}").resolve()
         if candidate.parent != root:
             raise HTTPException(status_code=400, detail="package name escapes works root")
+        # 指定出来的作品文件夹（设置里填的、环境变量指的）不在：不建它，拒绝（CONTROL 10-11 定，接作者朋友换版本那件事）。
+        # 旧设置里那条路径跟着 data 复制到新版，指的地方没了；在那儿建出文件夹、把新书放进去，作者只会更糊涂。
+        # 和设置那一格「不建任何文件夹」（作者 09-08）一个口径。默认的 data 不在是还没建过：照旧首次建出来（09-02 设计 §8.1）。
+        source = works_root_source()
+        if source != "default" and not root.is_dir():
+            return JSONResponse(status_code=409, content={"error": "works_root_missing", "detail": (
+                f"作品文件夹 {root} 找不到了。先在「设置」里的「作品文件夹」换一个已有的文件夹，或者改回用 data，再新建。"
+                if source == "settings"
+                else f"作品文件夹 {root} 找不到了（是环境变量 NAVELSTAR_WORKS_HOME 指的）。先把这个文件夹建好，再新建。"
+            )})
         root.mkdir(parents=True, exist_ok=True)
         # 作者打的名字也是作品标题：不带 seed 的话标题是「未命名」，顶栏和书架印的都是它。
         # 文件夹名照 `validate_package_name` 原样用；标题去掉首尾空白（同顶栏改名）。

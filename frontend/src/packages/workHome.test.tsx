@@ -456,6 +456,19 @@ describe("作品文件夹找不到了", () => {
     defaultPackageCount,
   });
   const generic = () => screen.queryByText(rosterEmptySentence(HOME_SETTINGS_LABEL));
+  const newWork = () => screen.getByRole("button", { name: NEW_WORK_LABEL });
+  /** 「新建作品」那一格点不动时底下那句（CONTROL 10-11）。逐字写在这儿。 */
+  const BLOCKED_SETTINGS = "作品文件夹找不到了，先改回用 data 或在设置里换一个，才能新建。";
+  const BLOCKED_ENV = "作品文件夹找不到了，先把它建好，才能新建。";
+  /** 新建点不动：灰着、说为什么、点了不开起名小窗、也不发 `POST /packages`。 */
+  function expectCreateBlocked(reason: string, calls: Call[]) {
+    expect(newWork()).toBeDisabled();
+    expect(newWork()).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    fireEvent.click(newWork());
+    expect(screen.queryByRole("dialog", { name: NEW_WORK_LABEL })).toBeNull();
+    expect(calls.filter((call) => call.method === "POST" && call.url === "/api/packages")).toEqual([]);
+  }
 
   it("data 里有两本：说出路径找不到、问要不要改回用 data；点了才发一次 PUT 传空，书单出来", async () => {
     const { calls } = stubBackend({
@@ -473,6 +486,8 @@ describe("作品文件夹找不到了", () => {
     expect(generic()).toBeNull();
     const roster = screen.getByRole("list", { name: ROSTER_LABEL });
     expect(within(roster).getAllByRole("listitem")).toHaveLength(1);
+    // 新建点不动（不许在那条旧路径上把文件夹建出来，CONTROL 10-11）。
+    expectCreateBlocked(BLOCKED_SETTINGS, calls);
     // 只说，不替作者改：点之前一笔写入都没有。
     expect(calls.filter(isWrite)).toEqual([]);
 
@@ -487,23 +502,50 @@ describe("作品文件夹找不到了", () => {
     expect(calls.filter(isWrite).map((call) => [call.method, call.url, call.body])).toEqual([
       ["PUT", "/api/settings/works-root", { worksRoot: "" }],
     ]);
+    // 改回之后新建照常：点得动、没有那句、点了开起名小窗。
+    expect(newWork()).toBeEnabled();
+    expect(newWork()).not.toHaveAccessibleDescription();
+    expect(screen.queryByText(BLOCKED_SETTINGS)).toBeNull();
+    fireEvent.click(newWork());
+    expect(await screen.findByRole("dialog", { name: NEW_WORK_LABEL })).toBeInTheDocument();
   });
 
-  it("data 里没有书：只说找不到，不问、没有按钮", async () => {
-    stubBackend({ current: null, packages: [], worksRoot: gone("settings", 0) });
+  it("data 里没有书：只说找不到，不问、没有按钮；新建也点不动", async () => {
+    const { calls } = stubBackend({ current: null, packages: [], worksRoot: gone("settings", 0) });
     openApp();
 
     expect(await screen.findByText(`作品文件夹 ${GONE} 找不到了。`)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: WORKS_ROOT_BACK_TO_DATA })).toBeNull();
     expect(generic()).toBeNull();
+    expectCreateBlocked(BLOCKED_SETTINGS, calls);
   });
 
-  it("是环境变量指的：删设置里那一项也不生效，只说找不到", async () => {
-    stubBackend({ current: null, packages: [], worksRoot: gone("env", 2) });
+  it("是环境变量指的：删设置里那一项也不生效，只说找不到；新建点不动，说要先把它建好", async () => {
+    const { calls } = stubBackend({ current: null, packages: [], worksRoot: gone("env", 2) });
     openApp();
 
     expect(await screen.findByText(`作品文件夹 ${GONE} 找不到了。`)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: WORKS_ROOT_BACK_TO_DATA })).toBeNull();
+    expectCreateBlocked(BLOCKED_ENV, calls);
+  });
+
+  /**
+   * CONTROL 10-11：默认的 data 不在不是「找不到了」，是还没建过——新建会把它建出来（09-02 设计 §8.1）。所以不说找不到、
+   * 新建照常，书架上是平常那句泛泛的话。
+   */
+  it("默认的 data 不在：不说找不到，新建照常能点", async () => {
+    stubBackend({
+      current: null,
+      packages: [],
+      worksRoot: { worksRoot: "", effective: "/Users/x/NavelStar/data", source: "default", exists: false, defaultPackageCount: 0 },
+    });
+    openApp();
+
+    expect(await screen.findByText(rosterEmptySentence(HOME_SETTINGS_LABEL))).toBeInTheDocument();
+    expect(screen.queryByText(/找不到了/)).toBeNull();
+    expect(newWork()).toBeEnabled();
+    fireEvent.click(newWork());
+    expect(await screen.findByRole("dialog", { name: NEW_WORK_LABEL })).toBeInTheDocument();
   });
 
   it("改回去没存上：说为什么，那句话和按钮都还在", async () => {
@@ -520,6 +562,7 @@ describe("作品文件夹找不到了", () => {
     expect(await screen.findByText("没能改回用 data：磁盘满了")).toBeInTheDocument();
     expect(screen.getByText(/^作品文件夹 .* 找不到了。这台电脑上 data 里有 2 本书/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: WORKS_ROOT_BACK_TO_DATA })).toBeEnabled();
+    expect(newWork()).toBeDisabled();
   });
 });
 

@@ -163,6 +163,7 @@ def test_embedding_reason_when_the_open_book_has_no_embedding_model(tmp_path: Pa
     monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     _embedding_profiles(tmp_path / "config")
+    root.mkdir()
     client = TestClient(create_app())
     assert client.post("/packages", json={"name": "巡夜录"}).status_code == 200
 

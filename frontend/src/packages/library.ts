@@ -186,6 +186,8 @@ function createReason(failure: WriteFailure): string {
   if (failure.kind === "invalid_package") {
     return "这个名字已经有一部作品了，换一个。";
   }
+  // 指定出来的作品文件夹不在（CONTROL 10-11）：后端那句已经是人话（路径、先改哪儿），原样用。
+  if (failure.kind === "works_root_missing") return failure.detail;
   return sharedReason(failure) ?? `服务返回了错误：${failure.detail}`;
 }
 
@@ -574,8 +576,11 @@ export function openFailureMessage(result: Fetched<PackageSelection>): string | 
  */
 export const WORKS_ROOT_BACK_TO_DATA = "改回用 data";
 
-/** 选书那一页上，作品文件夹找不到时说的那句话；`offer` 为真时后面跟一颗「改回用 data」。 */
-export type WorksRootGone = { sentence: string; offer: boolean };
+/**
+ * 选书那一页上，作品文件夹找不到时说的那句话；`offer` 为真时后面跟一颗「改回用 data」。`createBlocked` 是「新建作品」那一格
+ * 为什么点不动（CONTROL 10-11：指定出来的作品文件夹不在，新建不许把它建出来，后端也拒）。
+ */
+export type WorksRootGone = { sentence: string; offer: boolean; createBlocked: string };
 
 /**
  * 作品文件夹指着一个不存在的地方时，选书那一页说什么（作者朋友 10-11 换版本时撞上的，CONTROL 派单）。
@@ -585,21 +590,30 @@ export type WorksRootGone = { sentence: string; offer: boolean };
  * 新版的 data 里——他以为书丢了。
  *
  * - 文件夹在：`null`，这一页照旧。
+ * - 默认的 data 不在：也是 `null`（CONTROL 10-11）。那不是「找不到了」，是还没建过；新建会把它建出来（09-02 设计 §8.1）。
  * - 不在、是设置里填的、data 里有书：说出路径和 data 里的本数，问要不要改回去（`offer`）。
  * - 别的不在：只说找不到。data 里没书时改回去也是空的；环境变量指的（`source` 是 `env`），删设置里那一项也不生效。
+ *
+ * 不是 `null` 的这几种，「新建作品」都点不动（`createBlocked` 说为什么）：后端同样拒，不在那条路径上建文件夹。
  *
  * **不自动改设置、不挪书**：只说，由作者点。路径用后端那一份 `effective`（`~` 展开过，程序真去找的那一条）。
  */
 export function worksRootGone(root: WorksRoot): WorksRootGone | null {
-  if (root.exists) return null;
+  if (root.exists || root.source === "default") return null;
   const missing = `作品文件夹 ${root.effective} 找不到了。`;
+  // 环境变量指的：改设置、改回用 data 都不生效，只能把那个文件夹建好（开发时才会有）。
+  const createBlocked =
+    root.source === "env"
+      ? "作品文件夹找不到了，先把它建好，才能新建。"
+      : "作品文件夹找不到了，先改回用 data 或在设置里换一个，才能新建。";
   if (root.source === "settings" && root.defaultPackageCount > 0) {
     return {
       sentence: `${missing}这台电脑上 data 里有 ${root.defaultPackageCount} 本书，要改回用 data 吗？`,
       offer: true,
+      createBlocked,
     };
   }
-  return { sentence: missing, offer: false };
+  return { sentence: missing, offer: false, createBlocked };
 }
 
 /** 「改回用 data」没存上：后端那句原样带上（同设置里那一格的「没能保存：…」）。 */

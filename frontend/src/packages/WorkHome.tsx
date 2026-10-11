@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { fetchWorksRoot, saveWorksRoot, type WorksRootLoad } from "../api/settings";
 import { createPackage, selectPackage } from "../api/writes";
 import { SettingsModal } from "../settings/SettingsModal";
@@ -56,6 +56,8 @@ import { NewPackageDialog, useRoster } from "./PackageRoster";
  * **作品文件夹找不到了**（作者朋友 10-11 换版本时撞上的）：这一页另读一次 `GET /settings/works-root`，文件夹不在就
  * 在书架上方明说路径找不到；data 里有书时问要不要改回用 data，给一颗按钮（判断和字都在 `library.ts` 的
  * `worksRootGone`）。按了才改设置——这一页自己从不改。这句话顶替泛泛的那句「一部都没有列出来」：原因已经知道了。
+ * 这时「新建作品」那一格点不动、底下说为什么（CONTROL 10-11：新建不许在那条旧路径上把文件夹建出来，后端也拒）；改回之后照常。
+ * 默认的 data 不在不算：那是还没建过，不说找不到，新建照常（会把 data 建出来）。
  */
 export function WorkHome({ onOpened }: { onOpened: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
@@ -182,6 +184,7 @@ export function WorkHome({ onOpened }: { onOpened: () => void }) {
             books={books}
             opening={opening}
             disabled={busy}
+            createBlocked={gone === null ? null : gone.createBlocked}
             onOpen={(name) => void openPackage(name)}
             onNew={() => setNaming(true)}
           />
@@ -284,12 +287,15 @@ function Bookshelf({
   books,
   opening,
   disabled,
+  createBlocked,
   onOpen,
   onNew,
 }: {
   books: readonly ShelfBook[];
   opening: string | null;
   disabled: boolean;
+  /** 「新建作品」为什么点不动（作品文件夹找不到了）；`null` 是能点。 */
+  createBlocked: string | null;
   onOpen: (name: string) => void;
   onNew: () => void;
 }) {
@@ -332,7 +338,7 @@ function Bookshelf({
                   onOpen={() => onOpen(cell.book.name)}
                 />
               ) : (
-                <NewBookOnShelf key="新建" disabled={disabled} onNew={onNew} />
+                <NewBookOnShelf key="新建" disabled={disabled} blocked={createBlocked} onNew={onNew} />
               ),
             )}
           </div>
@@ -434,14 +440,29 @@ function BookCover({ packageName, title }: { packageName: string; title: string 
   );
 }
 
-/** 书架最后一格：一本空书。虚线描边、中间一个「＋」、下面「新建作品」。 */
-function NewBookOnShelf({ disabled, onNew }: { disabled: boolean; onNew: () => void }) {
+/**
+ * 书架最后一格：一本空书。虚线描边、中间一个「＋」、下面「新建作品」。
+ *
+ * `blocked` 不是 `null`（作品文件夹找不到了）：点不动、淡下去、不跟着指针变色，名字底下一行说为什么（也是按钮的描述）。
+ * 正在打开 / 正在新建时的 `disabled` 只是一瞬，照旧不淡。
+ */
+function NewBookOnShelf({
+  disabled,
+  blocked,
+  onNew,
+}: {
+  disabled: boolean;
+  blocked: string | null;
+  onNew: () => void;
+}) {
+  const reasonId = useId();
   return (
     <div role="listitem" className="shrink-0" style={{ width: BOOK_WIDTH }}>
       <button
         type="button"
         aria-label={NEW_WORK_LABEL}
-        disabled={disabled}
+        aria-describedby={blocked === null ? undefined : reasonId}
+        disabled={disabled || blocked !== null}
         onClick={onNew}
         className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-[#b99a6f] focus-visible:ring-offset-4 focus-visible:ring-offset-[#f7f3ec] disabled:cursor-not-allowed"
       >
@@ -450,19 +471,24 @@ function NewBookOnShelf({ disabled, onNew }: { disabled: boolean; onNew: () => v
             300 真的画得出来，这个「＋」会变细——所以照作者一直看到的那一档写，代码也照实说。 */}
         <div
           aria-hidden="true"
-          className="grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-[#cdbfae] bg-[#fbf8f3]/70 text-[34px] font-normal text-[#b2a595] transition group-hover:border-[#b99a6f] group-hover:text-[#8b6a3e]"
+          className={`grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-[#cdbfae] bg-[#fbf8f3]/70 text-[34px] font-normal text-[#b2a595] transition ${blocked === null ? "group-hover:border-[#b99a6f] group-hover:text-[#8b6a3e]" : "opacity-50"}`}
           style={{ height: COVER_HEIGHT }}
         >
           ＋
         </div>
         <div
           aria-hidden="true"
-          className="truncate text-[14px] text-[#8d8277] group-hover:text-[#5c554e]"
+          className={`truncate text-[14px] text-[#8d8277] ${blocked === null ? "group-hover:text-[#5c554e]" : "opacity-50"}`}
           style={{ marginTop: LABEL_TOP }}
         >
           {NEW_WORK_LABEL}
         </div>
       </button>
+      {blocked !== null && (
+        <p id={reasonId} className="mt-1 text-[12px] leading-5 text-[#a1968b]">
+          {blocked}
+        </p>
+      )}
     </div>
   );
 }
