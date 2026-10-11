@@ -23,6 +23,8 @@ import {
   WORKS_ROOT_BACK_TO_DATA,
   worksRootGone,
 } from "./library";
+import { DataMigrationPanel } from "./DataMigrationPanel";
+import { MIGRATION_TITLE } from "./migration";
 import { NewPackageDialog, useRoster } from "./PackageRoster";
 
 /**
@@ -58,8 +60,18 @@ import { NewPackageDialog, useRoster } from "./PackageRoster";
  * `worksRootGone`）。按了才改设置——这一页自己从不改。这句话顶替泛泛的那句「一部都没有列出来」：原因已经知道了。
  * 这时「新建作品」那一格点不动、底下说为什么（CONTROL 10-11：新建不许在那条旧路径上把文件夹建出来，后端也拒）；改回之后照常。
  * 默认的 data 不在不算：那是还没建过，不说找不到，新建照常（会把 data 建出来）。
+ *
+ * **「数据迁移」**（作者 10-11）：右上角「设置」旁边一颗，开的是作品菜单里那同一个框（`DataMigrationPanel`）。新版本第一次打开就是
+ * 这一页、一本书都没有、没有作品菜单——只放菜单里，换版本时导入全部数据这件事就走不到（CONTROL 补的）。在这一页导入完，书单和作品
+ * 文件夹各读一次；在作品里导入完，退回这一页时带着那句结果（`migrationOutcome`），这一页把框接着开着说它。
  */
-export function WorkHome({ onOpened }: { onOpened: () => void }) {
+export function WorkHome({
+  onOpened,
+  migrationOutcome = null,
+}: {
+  onOpened: () => void;
+  migrationOutcome?: string | null;
+}) {
   const [notice, setNotice] = useState<string | null>(null);
   const { roster, details, reload } = useRoster(setNotice);
   const { root, reloadRoot, setRoot } = useWorksRoot();
@@ -68,6 +80,9 @@ export function WorkHome({ onOpened }: { onOpened: () => void }) {
   const [clearing, setClearing] = useState(false);
   const [naming, setNaming] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [migrationOpen, setMigrationOpen] = useState(migrationOutcome !== null);
+  /** 从作品里导入完带回来的那句结果：只在第一次开框时说，关了再开就是一个干净的框。 */
+  const [arrival, setArrival] = useState(migrationOutcome);
   const busy = opening !== null || creating || clearing;
   // 读不回来（或者还没读回来）就当不知道原因：不说找不到，照旧那句泛泛的。
   const gone = root !== null && root.ok ? worksRootGone(root.worksRoot) : null;
@@ -138,14 +153,24 @@ export function WorkHome({ onOpened }: { onOpened: () => void }) {
             吧？修改为设置即可」——主页上这一颗改叫「设置」（`HOME_SETTINGS_LABEL`），空名单那句也跟着指
             去「设置」（`rosterEmptySentence` 传的是主页上这颗的名字）。作品菜单里那一项仍叫「项目设置」。
           */}
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[#8d8277] transition hover:bg-[#efe8de] hover:text-[#5c554e]"
-          >
-            <Glyph name="settings" />
-            {HOME_SETTINGS_LABEL}
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMigrationOpen(true)}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[#8d8277] transition hover:bg-[#efe8de] hover:text-[#5c554e]"
+            >
+              <Glyph name="arrow" />
+              {MIGRATION_TITLE}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[#8d8277] transition hover:bg-[#efe8de] hover:text-[#5c554e]"
+            >
+              <Glyph name="settings" />
+              {HOME_SETTINGS_LABEL}
+            </button>
+          </div>
         </div>
 
         {gone !== null && (
@@ -196,6 +221,20 @@ export function WorkHome({ onOpened }: { onOpened: () => void }) {
           creating={creating}
           onCancel={() => setNaming(false)}
           onCreate={(name) => void runCreate(name)}
+        />
+      )}
+      {migrationOpen && (
+        <DataMigrationPanel
+          initialOutcome={arrival}
+          onClose={() => {
+            setMigrationOpen(false);
+            setArrival(null);
+          }}
+          onDataReplaced={() => {
+            // 书单、作品文件夹（data 里有几本）都换过了：各读一次。框留着，说那一句结果。
+            reload();
+            reloadRoot();
+          }}
         />
       )}
       {settingsOpen && (

@@ -18,6 +18,8 @@ import { saveBlob } from "../packages/download";
 import { EXIT_BLOCKED, EXIT_SAVING, leaveGate, RETRY_SAVE_ACTION } from "../packages/library";
 import { LeaveBlockedNotice, LeaveSavingOverlay } from "../packages/LeaveNotice";
 import { PackagePanel } from "../packages/PackagePanel";
+import { DataMigrationPanel } from "../packages/DataMigrationPanel";
+import { MIGRATION_TITLE } from "../packages/migration";
 import { TRANSFER_TITLE } from "../packages/transfer";
 import { SettingsModal } from "../settings/SettingsModal";
 import { ensureCollabSettings } from "../settings/collabStore";
@@ -365,6 +367,7 @@ function TopBar() {
   const [transferOpen, setTransferOpen] = useState(false);
   const [txtOpen, setTxtOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [migrationOpen, setMigrationOpen] = useState(false);
 
   /**
    * 「退出作品」（作者 2026-09-12：「若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
@@ -800,6 +803,21 @@ function TopBar() {
                     的时候它本来就在遮罩底下；关掉之后作者回到的正是他点下去的那一行。
                     `focus()` 一句是补浏览器的差：Safari 点按钮不给它焦点。 */}
                 <button type="button" onClick={(event) => { event.currentTarget.focus(); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
+                <Rule className="my-1" />
+                {/* 「数据迁移」（作者 10-11）管的是**整个程序**：所有的书、设置、技能，不是这一本——所以不和「作品包」那一组摆在一起
+                    （那一组换的是这一部），自成一组摆在最后，离每天要点的那几项最远。导入会关掉这一部、换掉整个 data，同那几颗开框项：
+                    画着影子的时候不开（L8）。选书页右上角还有一颗，开同一个框（新版本第一次打开是选书页，没有这个菜单）。 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    if (session.liveLocked) return;
+                    setMigrationOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="arrow" />{MIGRATION_TITLE}…
+                </button>
                 {/* ~~最后一项、隔一条线：「退出作品」~~ 作者 2026-09-14 删了：「「回到书架」按钮就是它的
                     唯一入口」——见顶栏左边那一颗，同一个 `beginExit`。 */}
               </div>
@@ -892,6 +910,19 @@ function TopBar() {
             onClose={() => setTransferOpen(false)}
             onImported={afterImport}
             onSwitched={afterSwitch}
+          />,
+          document.body,
+        )}
+      {migrationOpen &&
+        createPortal(
+          <DataMigrationPanel
+            onClose={() => setMigrationOpen(false)}
+            settleWrites={session.settleWrites}
+            onDataReplaced={(message) => {
+              // 后端已经关掉了这一部、data 整个换过：回选书页（书单是新的），选书页把这个框接着开着说这一句。
+              // 没挂书架（单独挂 `VariantA` 的测试）就留在框里说。
+              session.exitWork?.(message);
+            }}
           />,
           document.body,
         )}

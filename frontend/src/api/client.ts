@@ -49,8 +49,9 @@ export function packageGeneration(): number | null {
 /**
  * 换掉手上那个数。
  *
- * **只有两处写它**：这个文件里 `GET /work` 回来的时候（下面的 `noteGeneration`），
- * 和 `writes.ts` 里 `POST /packages/select` 成功的时候。
+ * **只有~~两~~三处写它**：这个文件里 `GET /work` 回来的时候（下面的 `noteGeneration`），
+ * 和 `writes.ts` 里 `POST /packages/select` 成功的时候；数据迁移导入成功的时候（`commitDataImport`，作者 10-11：
+ * 导入关掉了开着的那一部，后端的代次加一，回包里带着新的那个）。
  *
  * **别顺手扩成「每个响应回来都更新一次」。** 那样做等于把守卫拆掉：别的地方切包
  * 之后，这一笔写入撞 409，而那次 409 的响应头上带的是**新的**代次；照它更新一次，

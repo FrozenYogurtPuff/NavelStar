@@ -1663,15 +1663,15 @@ const MANUSCRIPT_FALLBACK_FILENAME = "manuscript.txt";
  * `decodeURIComponent` 会对半截的百分号抛（后端那边是 `quote()` 出来的，正常不会，
  * 但这份字节能不能存下来不该取决于一个头解得开解不开）——抛了就当没取到。
  */
-function utf8FilenameOf(response: Response): string {
+function utf8FilenameOf(response: Response, fallback: string = MANUSCRIPT_FALLBACK_FILENAME): string {
   const disposition = response.headers.get("Content-Disposition") ?? "";
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1]?.trim();
-  if (encoded === undefined || encoded === "") return MANUSCRIPT_FALLBACK_FILENAME;
+  if (encoded === undefined || encoded === "") return fallback;
   try {
     const named = decodeURIComponent(encoded);
-    return named === "" ? MANUSCRIPT_FALLBACK_FILENAME : named;
+    return named === "" ? fallback : named;
   } catch {
-    return MANUSCRIPT_FALLBACK_FILENAME;
+    return fallback;
   }
 }
 
@@ -1694,6 +1694,96 @@ export async function exportManuscriptText(): Promise<Fetched<ManuscriptArtifact
       filename: utf8FilenameOf(sent.response),
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// 数据迁移：一次导出 / 导入全部数据，换新版本用（作者 10-11）
+// ---------------------------------------------------------------------------
+
+/**
+ * 四条路由都在 `/data-migration` 底下，管的是整个程序、不是开着的那一本：后端不看代次（同 `/packages`）。
+ * 做法和口径在 `backend/data_migration.py` 头上；屏幕上说什么在 `packages/migration.ts`。
+ */
+export type DataImportSummary = components["schemas"]["DataImportSummary"];
+export type DataImported = components["schemas"]["DataImported"];
+export type DataArtifact = { blob: Blob; filename: string };
+
+/** 后端没说名字时用它：和 `app.py` 那条路由 `Content-Disposition` 里 ASCII 的那半是同一个字符串。 */
+const DATA_EXPORT_FALLBACK_FILENAME = "NavelStar-data.zip";
+
+/** 导出全部。回来的是 zip（同 `exportManuscriptText`：名字从 `filename*` 那半取，中文名）。打包要一会儿，调用方先说「正在打包」。 */
+export async function exportAllData(): Promise<Fetched<DataArtifact>> {
+  const sent = await attempt("/data-migration/export", { method: "GET" });
+  if (!sent.ok) return sent;
+  if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
+  return {
+    ok: true,
+    value: {
+      blob: await sent.response.blob(),
+      filename: utf8FilenameOf(sent.response, DATA_EXPORT_FALLBACK_FILENAME),
+    },
+  };
+}
+
+function isNamedFlag(value: unknown): boolean {
+  return typeof field(value, "name") === "string" && typeof field(value, "replaces") === "boolean";
+}
+
+function isDataImportSummary(value: unknown): value is DataImportSummary {
+  const books = field(value, "books");
+  const skills = field(value, "skills");
+  const warnings = field(value, "warnings");
+  const version = field(value, "appVersion");
+  const source = field(value, "source");
+  return (
+    typeof field(value, "token") === "string" &&
+    (source === "export" || source === "dataFolder") &&
+    (version === null || typeof version === "string") &&
+    Array.isArray(books) &&
+    books.every((book) => isNamedFlag(book) && typeof field(book, "title") === "string") &&
+    typeof field(value, "hasSettings") === "boolean" &&
+    typeof field(value, "profileCount") === "number" &&
+    Array.isArray(skills) &&
+    skills.every(isNamedFlag) &&
+    Array.isArray(warnings) &&
+    warnings.every((warning) => typeof warning === "string")
+  );
+}
+
+function isDataImported(value: unknown): value is DataImported {
+  return (
+    typeof field(value, "books") === "number" &&
+    typeof field(value, "backup") === "string" &&
+    typeof field(value, "generation") === "number"
+  );
+}
+
+/**
+ * 导入第一步：把作者选的 zip 原样传上去（同 `importPackage`：直接是那个 `File`，不读进内存），后端解开、校验，回一份摘要。
+ * **这一步什么都不动**；作者看过摘要点「导入」才走 `commitDataImport`，点「取消」走 `cancelDataImport`。
+ */
+export async function stageDataImport(payload: Blob): Promise<Fetched<DataImportSummary>> {
+  const answered = await answeredOf(await attempt("/data-migration/import", { method: "POST", body: payload }));
+  return checked(answered, isDataImportSummary, "数据迁移的摘要");
+}
+
+/**
+ * 导入第二步。后端先把现在的数据另存一份、再换进去，关掉开着的那本书、代次加一。
+ *
+ * 成功之后代次从**响应体**里换掉（同 `selectPackage`，`client.ts` 头上那两处之外的第三处）：这一刻「开着哪一部」变了（一部都没开着），
+ * 手上那个数当场作废。不换的话，选书页上接着存设置会带着旧代次撞 409。
+ */
+export async function commitDataImport(token: string): Promise<Fetched<DataImported>> {
+  const answered = await request(`/data-migration/import/${encodeURIComponent(token)}`, "POST");
+  const done = checked(answered, isDataImported, "数据迁移导入");
+  if (done.ok) rememberPackageGeneration(done.value.generation);
+  return done;
+}
+
+/** 第二步之前取消：后端把暂存清掉。已经不在了也算取消了。 */
+export async function cancelDataImport(token: string): Promise<Fetched<{ cancelled: boolean }>> {
+  const answered = await request(`/data-migration/import/${encodeURIComponent(token)}`, "DELETE");
+  return checked(answered, (value): value is { cancelled: boolean } => field(value, "cancelled") === true, "取消导入");
 }
 
 // ---------------------------------------------------------------------------

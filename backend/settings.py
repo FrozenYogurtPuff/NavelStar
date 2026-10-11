@@ -10,7 +10,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
@@ -108,6 +108,13 @@ def works_root_source() -> str:
     return "default"
 
 
+def works_root_missing_detail(root: Path, source: str, then: str) -> str:
+    """指定出来的作品文件夹不在时那句话（``works_root_missing``）。``then``：要做的那件事（新建、导入……），落在句尾「再{then}」。"""
+    if source == "settings":
+        return f"作品文件夹 {root} 找不到了。先在「设置」里的「作品文件夹」换一个已有的文件夹，或者改回用 data，再{then}。"
+    return f"作品文件夹 {root} 找不到了（是环境变量 NAVELSTAR_WORKS_HOME 指的）。先把这个文件夹建好，再{then}。"
+
+
 def works_root_setting() -> dict[str, Any]:
     """Describe the stored works root and the effective configured location.
 
@@ -168,6 +175,33 @@ def clear_last_package() -> None:
     if existing.pop("lastPackage", None) is None:
         return
     _write(user_settings_path(), _canonical_settings(existing, _profile_list(existing)))
+
+
+# 全局设置里只在这台机器、这一次运行才有意义的格子：作品文件夹是一条本机的绝对路径（作者朋友 10-11 换版本：跟着 data 复制过去，
+# 指的地方没了，书单就空了），切书的代次是运行时的计数。数据迁移导出时去掉、导入时留这边原来的（作者 10-11：「worksRoot 等 specified
+# 于本次版本的倒不用照搬，需要动态调整」）。`lastPackage` 不在这里：它是作品文件夹里的一个名字，导入后那本还在就留（`adopt_imported_settings`）。
+LOCAL_SETTINGS_KEYS: tuple[str, ...] = ("worksRoot", "packageGeneration")
+
+
+@_one_writer_at_a_time
+def adopt_imported_settings(incoming: dict[str, Any] | None, generation: int, books: Collection[str]) -> None:
+    """数据迁移导入：全局设置换成文件里的那一份（``incoming``；文件里没有就是 ``None``，留这边的）。
+
+    本机那几格（``LOCAL_SETTINGS_KEYS``）不用文件里的：作品文件夹留这边原来的（这边没有就没有，书就在 data），代次写导入时的这一个
+    （``generation``，导入关掉了开着的书、加了一）。``lastPackage`` 指的那本在 ``books``（导入之后作品文件夹里的书）里才留。
+    """
+    current = _read(user_settings_path())
+    merged = dict(current if incoming is None else incoming)
+    for key in LOCAL_SETTINGS_KEYS:
+        merged.pop(key, None)
+    kept_root = current.get("worksRoot")
+    if isinstance(kept_root, str) and kept_root.strip():
+        merged["worksRoot"] = kept_root
+    merged["packageGeneration"] = generation
+    last = merged.get("lastPackage")
+    if not (isinstance(last, str) and last in books):
+        merged.pop("lastPackage", None)
+    _write(user_settings_path(), merged)
 
 
 def package_settings_path(package: str | Path) -> Path:
@@ -570,6 +604,10 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
     }
 
 
+# 全局设置现在的版本（`normalize_user_settings` 读得懂的最新一版）。数据迁移导入时，文件里的设置比它新就不收。
+USER_SETTINGS_VERSION = 3
+
+
 def _canonical_settings(existing: dict[str, Any], profiles: list[dict[str, Any]]) -> dict[str, Any]:
     result = dict(existing)
     for key in (
@@ -581,7 +619,7 @@ def _canonical_settings(existing: dict[str, Any], profiles: list[dict[str, Any]]
         "activeProfileFallback",
     ):
         result.pop(key, None)
-    result.update({"version": 3, "profiles": profiles})
+    result.update({"version": USER_SETTINGS_VERSION, "profiles": profiles})
     return result
 
 

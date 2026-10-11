@@ -72,6 +72,17 @@ from .collab import (
     delete_thread,
     load_thread,
 )
+from .data_migration import (
+    MigrationRefused,
+    begin_upload,
+    cancel_import,
+    checked_works_root,
+    commit_import,
+    discard_upload,
+    export_all,
+    one_at_a_time,
+    stage_import,
+)
 from .field_templates import FieldTemplateError
 from .history import (
     ITEM_SOURCES,
@@ -188,6 +199,9 @@ from .response_models import (
     CollabDeleteResponse,
     CollaborationSettingsResponse,
     ConceptDeleteImpact,
+    DataImportCancelled,
+    DataImported,
+    DataImportSummary,
     DeleteImpact,
     DeletionResponse,
     IndexRebuildResponse,
@@ -230,6 +244,7 @@ from .settings import (
     save_works_root,
     user_settings,
     works_root,
+    works_root_missing_detail,
     works_root_setting,
     works_root_source,
 )
@@ -911,7 +926,8 @@ async def package_generation_guard(request: Request) -> None:
     """
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return
-    if request.url.path.startswith("/packages"):
+    # 数据迁移管的是整个程序、不是开着的那一本：同切书、建书，不看代次（导入自己会关掉开着的书、把代次加一）。
+    if request.url.path.startswith(("/packages", "/data-migration")):
         return
     raw = request.headers.get("X-NavelStar-Package-Generation")
     if raw is None:
@@ -935,11 +951,12 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or request.url.path.startswith("/data-migration"):
         # Preview and collaboration-only actions must not create work history.
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
         # `/card-categories/{id}/fields-impact` only counts what a field-table change would clear (POST for the body); nothing is written.
+        # 数据迁移：选文件那一步什么都不许写（取消了 data 要原样）；导入换掉的是整个 data，导入前另存的是一份全量备份，不往开着的那本里打存档点。
         return
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
         package = request.query_params.get("package") or request.app.state.default_package
@@ -1219,6 +1236,66 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             background=BackgroundTask(artifact.unlink, missing_ok=True),
         )
 
+    @app.exception_handler(MigrationRefused)
+    async def migration_refused_handler(_: Any, exc: MigrationRefused) -> JSONResponse:
+        return JSONResponse(status_code=exc.status, content={"error": exc.error, "detail": exc.detail})
+
+    # 数据迁移（作者 10-11）：一次导出 / 导入全部数据，换新版本用。做法和口径在 `backend/data_migration.py` 头上。
+    @app.get("/data-migration/export", response_model=None)
+    def export_all_data() -> FileResponse:
+        artifact, filename = export_all()
+        return FileResponse(
+            artifact,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="NavelStar-data.zip"; filename*=UTF-8\'\'{quote(filename)}'
+                )
+            },
+            background=BackgroundTask(artifact.unlink, missing_ok=True),
+        )
+
+    @app.post("/data-migration/import", response_model=None, responses={200: {"model": DataImportSummary}})
+    async def stage_data_import(request: Request) -> dict[str, Any]:
+        """第一步：请求体是 zip 的原始字节（同 `/packages/import`），边收边写盘。解开、校验放进线程池，不卡住别的请求。"""
+        from starlette.concurrency import run_in_threadpool
+
+        with one_at_a_time():
+            # 作品文件夹找不到了就先说：别让作者传完一两百 M 才听到。
+            checked_works_root("导入")
+            token, upload = begin_upload()
+            try:
+                with upload.open("wb") as sink:
+                    async for chunk in request.stream():
+                        sink.write(chunk)
+            except BaseException:
+                discard_upload(token)
+                raise
+            return await run_in_threadpool(stage_import, token)
+
+    @app.post(
+        "/data-migration/import/{token}", response_model=None, responses={200: {"model": DataImported}}
+    )
+    def commit_data_import(token: str) -> dict[str, Any]:
+        def close_current() -> int:
+            # 关掉开着的那本书：之后 `GET /work` 回 409 `no_package_selected`，前端回选书页；代次加一，别的标签页手里的旧代次再写会被
+            # `package_generation_guard` 挡下（「别的地方已经切换了作品」）。
+            generation = int(app.state.package_generation) + 1
+            app.state.default_package = None
+            app.state.package_generation = generation
+            return generation
+
+        with one_at_a_time():
+            return commit_import(token, close_current)
+
+    @app.delete(
+        "/data-migration/import/{token}", response_model=None, responses={200: {"model": DataImportCancelled}}
+    )
+    def cancel_data_import(token: str) -> dict[str, bool]:
+        with one_at_a_time():
+            cancel_import(token)
+        return {"cancelled": True}
+
     @app.post("/packages", response_model=None, responses={200: {"model": PackageNameResponse}})
     def create_package_route(body: PackageNameBody) -> dict[str, str] | JSONResponse:
         name = validate_package_name(body.name)
@@ -1231,11 +1308,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         # 和设置那一格「不建任何文件夹」（作者 09-08）一个口径。默认的 data 不在是还没建过：照旧首次建出来（09-02 设计 §8.1）。
         source = works_root_source()
         if source != "default" and not root.is_dir():
-            return JSONResponse(status_code=409, content={"error": "works_root_missing", "detail": (
-                f"作品文件夹 {root} 找不到了。先在「设置」里的「作品文件夹」换一个已有的文件夹，或者改回用 data，再新建。"
-                if source == "settings"
-                else f"作品文件夹 {root} 找不到了（是环境变量 NAVELSTAR_WORKS_HOME 指的）。先把这个文件夹建好，再新建。"
-            )})
+            return JSONResponse(status_code=409, content={
+                "error": "works_root_missing", "detail": works_root_missing_detail(root, source, "新建"),
+            })
         root.mkdir(parents=True, exist_ok=True)
         # 作者打的名字也是作品标题：不带 seed 的话标题是「未命名」，顶栏和书架印的都是它。
         # 文件夹名照 `validate_package_name` 原样用；标题去掉首尾空白（同顶栏改名）。

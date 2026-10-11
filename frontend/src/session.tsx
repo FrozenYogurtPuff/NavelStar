@@ -1498,8 +1498,11 @@ export type Session = {
    * 调它之前写入链必须已经见底；**等**这件事由调用方做（`VariantA` 的 `TopBar`，判断在
    * `packages/library.ts` 的 `exitGate`）。测试里直接把 `work` 交进来的会话没有主页可回，这一格
    * 是 `null`，菜单里那一项也就不画。
+   *
+   * `migrationOutcome`：数据迁移导入之后回来的（作者 10-11）。后端已经关掉了这一部、data 整个换过；选书页把「数据迁移」框
+   * 接着开着、说这一句结果（导入了几本、备份在哪）。
    */
-  exitWork: (() => void) | null;
+  exitWork: ((migrationOutcome?: string) => void) | null;
   /** Drops one moment's version so the card inherits the earlier one again. */
   clearCardVersion: (kind: CardKind, id: string, timeId: string) => void;
   setCardExistence: (
@@ -1929,7 +1932,7 @@ type WorkLoad =
    * 作者从作品菜单里「退出作品」回来的。**不重新读 `/work`**：后端手上那一部还开着
    * （`lastPackage` 不清），一读就又进去了。
    */
-  | { status: "home" };
+  | { status: "home"; migrationOutcome?: string };
 
 function LoadedSessionProvider({
   children,
@@ -1956,7 +1959,10 @@ function LoadedSessionProvider({
     };
   }, [attempt]);
 
-  const exitToHome = useCallback(() => setLoad({ status: "home" }), []);
+  const exitToHome = useCallback(
+    (migrationOutcome?: string) => setLoad({ status: "home", migrationOutcome }),
+    [],
+  );
 
   if (load.status === "loading") return <WorkLoading />;
   /*
@@ -1969,7 +1975,12 @@ function LoadedSessionProvider({
     load.status === "home" ||
     (load.status === "failed" && load.failure.kind === "no_package_selected")
   ) {
-    return <WorkHome onOpened={() => setAttempt((count) => count + 1)} />;
+    return (
+      <WorkHome
+        onOpened={() => setAttempt((count) => count + 1)}
+        migrationOutcome={load.status === "home" ? load.migrationOutcome : undefined}
+      />
+    );
   }
   if (load.status === "failed") {
     return (
@@ -2026,7 +2037,7 @@ function SessionState({
   initialNodes,
   work: loadedWork,
   onExitWork,
-}: Omit<SessionProviderProps, "work"> & { work: Work & { cardCategories?: CardCategory[] }; onExitWork?: () => void }) {
+}: Omit<SessionProviderProps, "work"> & { work: Work & { cardCategories?: CardCategory[] }; onExitWork?: (migrationOutcome?: string) => void }) {
   /**
    * 载入的那个包，**存在 state 里而不是直接用 prop**。
    *

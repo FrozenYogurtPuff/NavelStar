@@ -412,6 +412,46 @@ class WorksRootResponse(ResponseModel):
     default_package_count: int
 
 
+class DataImportBook(ResponseModel):
+    """数据迁移导入摘要里的一本书。``replaces``：这边作品文件夹里有同名的，导入会换掉它。"""
+
+    name: str
+    title: str
+    replaces: bool
+
+
+class DataImportSkill(ResponseModel):
+    name: str
+    replaces: bool
+
+
+class DataImportSummary(ResponseModel):
+    """数据迁移导入第一步（选文件）回的摘要：作者看过、点「导入」才动手（`backend/data_migration.py`）。"""
+
+    token: str
+    # 是「数据迁移」导出的文件，还是旧版本的 data 文件夹压成的 zip。
+    source: Literal["export", "dataFolder"]
+    # 导出它的那个版本（`VERSION`，开发时是 dev）；旧版 data 文件夹不知道。
+    app_version: str | None
+    books: list[DataImportBook]
+    has_settings: bool
+    profile_count: int
+    skills: list[DataImportSkill]
+    warnings: list[str]
+
+
+class DataImported(ResponseModel):
+    """数据迁移导入做完：导入了几本书、导入前的备份存在哪（完整路径）、开着的书关掉之后的代次。"""
+
+    books: int
+    backup: str
+    generation: int
+
+
+class DataImportCancelled(ResponseModel):
+    cancelled: bool
+
+
 class SkillSummary(ResponseModel):
     """技能清单上的一项（`docs/skills-design.md` §5）。"""
 

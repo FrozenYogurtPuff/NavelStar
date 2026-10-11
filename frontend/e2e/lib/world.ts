@@ -449,6 +449,55 @@ export async function makeTitledPackage(world: World, packagePath: string, title
   );
 }
 
+/** 在任意一个地方建一本带示例内容的书（`python3 -m backend.seed <路径> --sample`：《巡夜录》，有章有正文）。同 `makeEmptyPackage`。 */
+export async function makeSamplePackage(world: World, packagePath: string): Promise<void> {
+  await runPython(["-m", "backend.seed", packagePath, "--sample"], childEnv(world.configHome, world.runFolder));
+}
+
+/**
+ * 造一份**旧版本的 data 文件夹压成的 zip**（数据迁移要认的那种，作者 10-11）：最上层 `data/`；一本书 `data/<书名>.navelstar/`，
+ * 书里作品名留空（书架上印的就是文件夹名）；设置里的作品文件夹指着 `oldWorksRoot`；带一份 `__MACOSX/`。
+ *
+ * 名字照 Windows 自带的「压缩到 zip」那样写：**GBK 字节，不打 UTF-8 标记**。`zipfile` 自己写不出来（非 ASCII 的名字一律当 UTF-8
+ * 写、打上标记），所以换掉 `ZipInfo` 那一步编码。
+ */
+export async function makeLegacyDataZip(
+  world: World,
+  zipPath: string,
+  bookName: string,
+  oldWorksRoot: string,
+): Promise<void> {
+  const script = `
+import json, pathlib, sys, tempfile, zipfile
+from backend.storage import create_package
+
+zip_path, book_name, old_root = sys.argv[1:4]
+
+class GbkName(zipfile.ZipInfo):
+    def _encodeFilenameFlags(self):
+        return self.filename.encode("gbk"), self.flag_bits & ~0x800
+
+with tempfile.TemporaryDirectory() as scratch:
+    book = pathlib.Path(scratch) / book_name
+    create_package(book, {"title": ""})
+    settings = {"version": 3, "profiles": [], "worksRoot": old_root, "lastPackage": book_name}
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr(GbkName("data/settings.json"), json.dumps(settings, ensure_ascii=False).encode())
+        archive.writestr(GbkName(f"data/{book_name}/work.sqlite3"), (book / "work.sqlite3").read_bytes())
+        archive.writestr("__MACOSX/data/._settings.json", b"apple double")
+`;
+  await runPython(["-c", script, zipPath, bookName, oldWorksRoot], childEnv(world.configHome, world.runFolder));
+}
+
+/** 一个 zip 里的条目名（按 zip 里的顺序）。只读，不解开。 */
+export async function zipEntryNames(world: World, zipPath: string): Promise<string[]> {
+  const out = await runPython(
+    ["-c", "import json, sys, zipfile\nprint(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist(), ensure_ascii=False))", zipPath],
+    childEnv(world.configHome, world.runFolder),
+  );
+  return JSON.parse(out) as string[];
+}
+
 /**
  * 这一段 python 只做一件事：**照产品路径提一条描述修改的议**。
  *

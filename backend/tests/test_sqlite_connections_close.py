@@ -114,6 +114,31 @@ def test_importing_a_book_closes_every_connection_it_opened(tmp_path: Path, open
     assert _still_open(opened) == []
 
 
+def test_a_data_migration_round_trip_closes_every_connection_it_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[Any],
+) -> None:
+    """数据迁移导入要把整个书文件夹改名挪开、换上新的：导出、选文件、导入里开过的连接没关，Windows 上就改不了名。"""
+    import shutil
+
+    from backend import data_migration as migration
+
+    monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
+    monkeypatch.setenv("NAVELSTAR_HOME", str(tmp_path / "A"))
+    create_package(tmp_path / "A" / "data" / "书.navelstar", SEED)
+    opened.clear()
+    artifact, _ = migration.export_all()
+    monkeypatch.setenv("NAVELSTAR_HOME", str(tmp_path / "B"))
+    create_package(tmp_path / "B" / "data" / "书.navelstar", {**SEED, "title": "旧书"})
+    with migration.one_at_a_time():
+        token, upload = migration.begin_upload()
+        shutil.copyfile(artifact, upload)
+        migration.stage_import(token)
+        migration.commit_import(token, lambda: 1)
+    artifact.unlink()
+    assert _still_open(opened) == []
+
+
 def test_rebuilding_the_search_index_twice_closes_every_connection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[Any],
 ) -> None:

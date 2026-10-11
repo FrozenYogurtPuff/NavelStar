@@ -65,6 +65,12 @@ def running_rounds(package: str | Path, thread_id: str) -> frozenset[str]:
         return frozenset(_running.get((_package_key(package), thread_id), ()))
 
 
+def any_round_running() -> bool:
+    """哪一本书的哪一轮还在跑。数据迁移导入前问（作者 10-11）：导入换的是整个 data，跑完的那一轮会把记录存回一本已经换掉的书。"""
+    with _running_lock:
+        return bool(_running)
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 

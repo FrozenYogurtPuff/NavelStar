@@ -77,6 +77,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/data-migration/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export All Data */
+        get: operations["export_all_data_data_migration_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/data-migration/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stage Data Import
+         * @description 第一步：请求体是 zip 的原始字节（同 `/packages/import`），边收边写盘。解开、校验放进线程池，不卡住别的请求。
+         */
+        post: operations["stage_data_import_data_migration_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/data-migration/import/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit Data Import */
+        post: operations["commit_data_import_data_migration_import__token__post"];
+        /** Cancel Data Import */
+        delete: operations["cancel_data_import_data_migration_import__token__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages": {
         parameters: {
             query?: never;
@@ -2727,6 +2782,67 @@ export interface components {
             /** Included */
             included: boolean;
         };
+        /**
+         * DataImportBook
+         * @description 数据迁移导入摘要里的一本书。``replaces``：这边作品文件夹里有同名的，导入会换掉它。
+         */
+        DataImportBook: {
+            /** Name */
+            name: string;
+            /** Title */
+            title: string;
+            /** Replaces */
+            replaces: boolean;
+        };
+        /** DataImportCancelled */
+        DataImportCancelled: {
+            /** Cancelled */
+            cancelled: boolean;
+        };
+        /** DataImportSkill */
+        DataImportSkill: {
+            /** Name */
+            name: string;
+            /** Replaces */
+            replaces: boolean;
+        };
+        /**
+         * DataImportSummary
+         * @description 数据迁移导入第一步（选文件）回的摘要：作者看过、点「导入」才动手（`backend/data_migration.py`）。
+         */
+        DataImportSummary: {
+            /** Token */
+            token: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "export" | "dataFolder";
+            /** Appversion */
+            appVersion: string | null;
+            /** Books */
+            books: components["schemas"]["DataImportBook"][];
+            /** Hassettings */
+            hasSettings: boolean;
+            /** Profilecount */
+            profileCount: number;
+            /** Skills */
+            skills: components["schemas"]["DataImportSkill"][];
+            /** Warnings */
+            warnings: string[];
+        };
+        /**
+         * DataImported
+         * @description 数据迁移导入做完：导入了几本书、导入前的备份存在哪（完整路径）、开着的书关掉之后的代次。
+         */
+        DataImported: {
+            /** Books */
+            books: number;
+            /** Backup */
+            backup: string;
+            /** Generation */
+            generation: number;
+        };
         /** DeleteImpact */
         DeleteImpact: {
             /** Timenodes */
@@ -4570,6 +4686,108 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_all_data_data_migration_export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    stage_data_import_data_migration_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataImportSummary"];
+                };
+            };
+        };
+    };
+    commit_data_import_data_migration_import__token__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataImported"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_data_import_data_migration_import__token__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataImportCancelled"];
                 };
             };
             /** @description Validation Error */
