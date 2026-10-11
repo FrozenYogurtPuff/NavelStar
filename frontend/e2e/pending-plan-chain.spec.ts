@@ -176,8 +176,8 @@ test("在 a2 上点「连同……」：L、A、a1、a2 一起落，次序对；
   // —— 拒绝 B（误会）：C（和解）失效、说清为什么；拒绝还在 ——
   const b = card(page, ids["误会"]);
   await b.scrollIntoViewIfNeeded();
+  // 点一下就放弃（作者 2026-10-11）。~~再点理由框里那一颗「放弃」（`.last()`）才是确认~~。
   await b.getByRole("button", { name: "放弃" }).click();
-  await b.getByRole("button", { name: "放弃" }).last().click();
   await expect.poll(async () => (await statuses(world))["误会"]).toBe("rejected");
   const c = card(page, ids["和解"]);
   await expect(c.locator("[data-chain-blocked]")).toHaveText("排在已拒绝的「误会」后面");

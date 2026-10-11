@@ -137,8 +137,8 @@ async function openRound(page: Page) {
 
 async function reject(page: Page, world: World, one: Locator, title: string) {
   await one.scrollIntoViewIfNeeded();
+  // 点一下就放弃（作者 2026-10-11）。~~再点理由框里那一颗「放弃」（`.last()`）才是确认~~。
   await one.getByRole("button", { name: "放弃" }).click();
-  await one.getByRole("button", { name: "放弃" }).last().click();
   await expect.poll(async () => (await statuses(world))[title]).toBe("rejected");
 }
 
