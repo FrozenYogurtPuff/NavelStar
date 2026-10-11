@@ -76,11 +76,11 @@ function arrive(one: ChangeItemView, rank: number) {
   const target = targetOf(one);
   act(() => {
     session().noteProposalArrived(one.id);
-    session().noteProposalLocated(one.id, target, null, rank, readAt, false, undefined, one.setId);
+    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null, rank, readAt, false, undefined, one.setId);
   });
 }
 /** 面板报它有了结论（带着它是哪一轮的）。 */
-function settle(one: ChangeItemView, outcome: "adopted" | "rejected", rank: number) {
+function settle(one: ChangeItemView, outcome: "adopted" | "rejected" | "superseded", rank: number) {
   readAt += 1;
   act(() => session().noteProposalSettled(one.id, outcome, null, rank, readAt, undefined, one.setId));
 }
@@ -88,7 +88,7 @@ function settle(one: ChangeItemView, outcome: "adopted" | "rejected", rank: numb
 function reopen(one: ChangeItemView, rank: number) {
   readAt += 1;
   const target = targetOf(one);
-  act(() => session().noteProposalLocated(one.id, target, null, rank, readAt, false, undefined, one.setId));
+  act(() => session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null, rank, readAt, false, undefined, one.setId));
 }
 const latest = (roundId: string) => act(() => session().noteLatestRound(THREAD, roundId));
 
@@ -157,6 +157,30 @@ describe("live 队列重算 · 会话接线（作者 2026-10-12）", () => {
     expect(queueIds()).toEqual(["c", "d"]);
     expect(session().liveCursorItemId).toBe("d");
     expect(position()).toBe("2/2");
+  });
+
+  it("几版合成一格（c2 由 c 改出）：采纳 c2、c 作废 → 还是一格；撤销 c2、两版都回到待处理 → 还是一格（c 并回那一格的花名册，不另占一格）", () => {
+    open();
+    latest("r1");
+    const first = rename("c", "c3", "丙", "r1");
+    const second = { ...rename("c2", "c3", "丙二", "r1"), derivedFromItemId: "c" };
+    arrive(first, 0);
+    arrive(second, 1);
+    expect(queueIds()).toEqual(["c2"]);
+    // 面板按卡片次序逐条报：先报 c（作废），再报 c2（采纳）。
+    settle(first, "superseded", 0);
+    settle(second, "adopted", 1);
+    expect(queueIds()).toEqual(["c2"]);
+
+    // 撤销 c2：后端把两版都放回待处理，面板照次序先报 c、再报 c2。
+    reopen(first, 0);
+    reopen(second, 1);
+    /*
+      变异点：`noteLocated` 里「撤销回来、已经被拿掉的」照晚到的一条插（`restored`）——c 的 derivedFrom 是 `null`，另占一格，这里成了
+      两格（胶囊上同一处数成两处）。
+    */
+    expect(queueIds()).toEqual(["c2"]);
+    expect(position()).toMatch(/\/1$/);
   });
 
   it("没报过最新那一轮（协作线程没挂、历史还没读回来）：不按轮拿掉", () => {
