@@ -163,8 +163,10 @@ def test_first_round_carries_the_inventory_as_a_user_message_before_the_authors_
     # 一条 user 消息（不是 system：进了历史会被 `ReinjectSystemPrompt` 剥掉），写明不是作者说的。
     assert opening["role"] == "user"
     assert opening["content"].startswith(LEAD)
-    # 在作者这一轮的话前面：它后面第一条 user 消息就是作者那句原话。
-    after = [message for message in first[where + 1:] if message["role"] == "user"]
+    # 在作者这一轮的话前面：它后面第一条 user 消息就是作者那句原话。跳过的只有「本轮开场」那一条（`ROUND_TEXT_LEAD` 开头，挪到作者
+    # 这一轮的话正前面的焦点、上下文清单……；~~它是 system~~，作者 10-11 改成 user，见 `test_cache_cross_round.py`）。
+    after = [message for message in first[where + 1:]
+             if message["role"] == "user" and not str(message["content"]).startswith(settings_module.ROUND_TEXT_LEAD)]
     assert after[0] == {"role": "user", "content": "第1轮：看看这本书"}
     # 前面只有系统提示：它是这条对话里第一条非 system 的消息。
     assert all(message["role"] == "system" for message in first[:where])

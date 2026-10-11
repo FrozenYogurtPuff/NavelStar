@@ -224,8 +224,9 @@ def _layout(*, merged: bool) -> tuple[list[dict[str, Any]], list[Any], list[Any]
     if merged:
         sent = [{"role": "system", "content": f"总说明\n\n可用技能：……\n\n{round_text}"}, *history, {"role": "user", "content": "第二轮的话"}]
     else:
+        # 挪过去的样子同 `round_instructions_last`：一条 user，开头写明 `ROUND_TEXT_LEAD`（~~一条 system~~，作者 10-11）。
         sent = [{"role": "system", "content": "总说明"}, {"role": "system", "content": "可用技能：……"}, *history,
-                {"role": "system", "content": round_text}, {"role": "user", "content": "第二轮的话"}]
+                {"role": "user", "content": f"{settings_module.ROUND_TEXT_LEAD}\n{round_text}"}, {"role": "user", "content": "第二轮的话"}]
     messages = [ModelRequest([UserPromptPart(content="第一轮的话")]), ModelRequest([UserPromptPart(content="第二轮的话")])]
     return sent, messages, parts
 

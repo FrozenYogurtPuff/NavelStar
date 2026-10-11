@@ -2153,8 +2153,10 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     #   这一段不出现（`skills.skills_prompt_section`，按名字排、不带时间，同一份技能每轮逐字一样）。每一轮现扫一次技能文件夹：作者
     #   刚放进去、刚关掉的，下一轮就算数——只有那时这一段才变。
     # - **这一轮的那一段**（函数，pydantic-ai 记成动态的那一段，`dynamic=True`）：焦点、前情提要、本轮上下文清单、方向、提议结局，
-    #   每一轮都会变。`EffortRetryModel._map_messages` 把它从开头挪到**历史之后、作者这一轮的话前面**（一条 system 消息），它前面那
-    #   一截（总说明、工具、技能、整段历史）就和上一轮发出去的一模一样。
+    #   每一轮都会变。`EffortRetryModel._map_messages` 把它从开头挪到**历史之后、作者这一轮的话前面**，它前面那一截（总说明、工具、
+    #   技能、整段历史）就和上一轮发出去的一模一样。挪过去是**一条 user 消息**、开头写明「本轮开场（系统附上的，不是作者的话）」；
+    #   ~~一条 system 消息~~：转 Gemini / Claude 原生格式的中转把所有 system 收回开头，这一段又排到整段历史前面（作者 10-11，
+    #   `settings.round_instructions_last`）。
     #
     # 两段都**不进存下的历史**：pydantic-ai 只把它们挂在这一轮最后那条请求上，`save_round` 存的是这一轮模型的回复起那几条（作者那句
     # 另存在 `round.user_message`），下一轮重放时前面那几轮和当时发出去的逐字一样。

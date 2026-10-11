@@ -20,7 +20,7 @@ from fastapi import HTTPException
 import backend.agent as agent_module
 import backend.skills as skills_module
 from backend.collab import delete_round, load_thread
-from backend.settings import app_data_dir, set_skill_disabled
+from backend.settings import ROUND_TEXT_LEAD, app_data_dir, set_skill_disabled
 from backend.skills import FORCED_SKILLS_LEAD, READ_LIMIT
 from backend.tests.test_prompt_cache import _main, _model
 
@@ -74,8 +74,14 @@ def _round(package: Path, run_id: str, forced: list[str] | None, user: str | Non
     asyncio.run(run())
 
 
+def _is_round_text(message: dict[str, Any]) -> bool:
+    """这一轮那一段：一条 user，开头写明 `ROUND_TEXT_LEAD`（~~一条 system~~，作者 10-11，`test_cache_cross_round.py`）。"""
+    content = str(message.get("content"))
+    return message["role"] == "user" and content.startswith(ROUND_TEXT_LEAD) and ROUND_MARK in content
+
+
 def _round_text(messages: list[dict[str, Any]]) -> tuple[int, str]:
-    [where] = [index for index, one in enumerate(messages) if one["role"] == "system" and ROUND_MARK in str(one.get("content"))]
+    [where] = [index for index, one in enumerate(messages) if _is_round_text(one)]
     return where, str(messages[where]["content"])
 
 
@@ -112,7 +118,7 @@ def test_forced_skill_bodies_sit_right_before_this_rounds_words_and_the_fixed_pa
         assert "先定这一卷的主线冲突" not in str(one.get("content")), one
         assert FORCED_SKILLS_LEAD not in str(one.get("content")), one
     # 历史照旧：第 2 轮开头那一串就是第 1 轮发出去的（去掉第 1 轮自己那一段）。
-    kept = [one for one in first if not (one["role"] == "system" and ROUND_MARK in str(one.get("content")))]
+    kept = [one for one in first if not _is_round_text(one)]
     assert second[:len(kept)] == kept
 
     # —— 第 3 轮不点名（空的也算没点名）：哪儿都没有 ——

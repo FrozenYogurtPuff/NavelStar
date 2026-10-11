@@ -936,8 +936,9 @@ def mark_cache_breakpoints(
     marked = list(openai_messages)
 
     def carries_round_text(message: Any) -> bool:
+        # 挪到作者那句前面的是一条 user（`round_instructions_last`），挪不动时它还是开头那几条 system 里的一条：两种都认。
         content = message.get("content")
-        return message.get("role") == role and isinstance(content, str) and any(words in content for words in dynamic)
+        return message.get("role") in (role, "user") and isinstance(content, str) and any(words in content for words in dynamic)
 
     # 第 1 处：开头连着的那几条 system，碰到含着这一轮那一段的就停（挪不动时它还在开头，断点打在它后面等于每一轮都变）。
     fixed: int | None = None
@@ -984,6 +985,12 @@ def round_instructions_last(
 
     认不出来就原样不动：这家服务商不收多条 system（pydantic-ai 会把开头那几条并成一条，见 `openai_chat_supports_multiple_system_messages`）、
     作者那句不是一段纯文字、找不到那一条——挪错位置比不挪更糟。
+
+    **挪过去的是一条 user 消息**，开头写明 `ROUND_TEXT_LEAD`（同 Anthropic 那条路 `claude_round_layout`、同开场盘点）。~~原样一条 system~~：
+    中转把 OpenAI 的请求转成 Gemini / Claude 原生的那一种时，**消息里所有的 system 不论排在哪，都收进开头那一段**（new-api 的
+    `oai_chat/to_gemini_chat_req.go` 收进 `systemInstruction`、`to_claude_messages_req.go` 收进顶层 `system`），挪到历史后面的这一段又被
+    拼回整段历史前面——每一轮新的第一次请求只中到总说明、工具、技能那一截（作者 10-11：`gemini-3.8-flash-n` 新一轮只中 1.86 万、两次是 0，
+    同一轮里九成五以上）。user 消息没有哪家会挪。
     """
     from pydantic_ai.messages import ModelRequest, UserPromptPart
 
@@ -999,17 +1006,17 @@ def round_instructions_last(
         return openai_messages
     role = profile.get("openai_system_prompt_role", None) or "system"
     kept = list(openai_messages)
-    moved: list[Any] = []
+    moved: list[str] = []
     for content in dynamic:
         at = next((i for i, one in enumerate(kept) if one.get("role") == role and one.get("content") == content), None)
         if at is None:
             return openai_messages
-        moved.append(kept.pop(at))
+        moved.append(str(kept.pop(at)["content"]))
     target = next((i for i in range(len(kept) - 1, -1, -1)
                    if kept[i].get("role") == "user" and kept[i].get("content") == user_text), None)
     if target is None:
         return openai_messages
-    return [*kept[:target], *moved, *kept[target:]]
+    return [*kept[:target], {"role": "user", "content": "\n".join([ROUND_TEXT_LEAD, *moved])}, *kept[target:]]
 
 
 def cache_usage_fields(raw: Any) -> dict[str, int]:

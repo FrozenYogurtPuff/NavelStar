@@ -5,6 +5,9 @@ AG-UI 那一层的 `ReinjectSystemPrompt` 照样在），用产品的模型类�
 的请求原样记下来——不直接调 `_map_messages` 下结论。
 
 排法：总说明、工具 → 技能清单 → 整段历史 → **这一轮会变的那一段**（焦点、前情提要、本轮上下文清单、方向、提议结局）→ 作者这一轮的话。
+
+这里比的是**我们发出去的那一串**；中转转成 Gemini / Claude 原生格式之后服务商看到的那一串（所有 system 收回开头），由
+`test_cache_cross_round.py` 比——这里拦不住 10-11 那一回：发出去的逐字稳，到了中转那边本轮那一段又排回了开头。
 """
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ import pytest
 
 import backend.agent as agent_module
 import backend.settings as settings_module
-from backend.settings import app_data_dir
+from backend.settings import ROUND_TEXT_LEAD, app_data_dir
 from backend.skills import SKILLS_OVERVIEW_HINT, SKILLS_RULE_HEAD, SKILLS_RULE_TAIL
 
 THREAD = "cache-thread"
@@ -116,7 +119,10 @@ def _main(requests: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
 
 
 def _is_round_text(message: dict[str, Any]) -> bool:
-    return message["role"] == "system" and ROUND_MARK in str(message.get("content"))
+    """这一轮那一段：一条 user，开头写明 `ROUND_TEXT_LEAD`。~~一条 system~~：转 Gemini / Claude 原生格式的中转把所有 system 收回开头
+    （作者 10-11，`test_cache_cross_round.py`）。"""
+    content = str(message.get("content"))
+    return message["role"] == "user" and content.startswith(ROUND_TEXT_LEAD) and ROUND_MARK in content
 
 
 def _without_round_text(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
