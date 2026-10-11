@@ -69,6 +69,8 @@ description: 作者要写或补章纲、细纲、小纲，规划接下来几章�
 ## 落到作品里
 - 已有章：`propose_outline`（scope=chapter），`outline` 是**改完之后的整份章纲**，整份替换；和现在一字不差会被拒。改之前先 `read_chapter` 读现在的。
 - 新章：章纲写在 `propose_chapter`（action=add）的 `outline` 里；清单里还没采纳的新章不能再 `propose_outline`。
+- 章名：新章写在 `propose_chapter`（action=add）的 `title` 里；已有章改名用 `propose_chapter`（action=rename，填 id、title）。章名取本章最有戏剧性的台词或桥段，带一个方向（↘ 或 ↗），不写「第X章」（会被去掉）；怎么起见『书名简介』。
+- 作者说「这章太长拆成两章」「这两章太碎合成一章」：`propose_chapter_structure` 的 `split`（`ids` 只放那一章，`split_at_text` 抄正文里恰好出现一次、从段首开始的那句，`new_title` 给新章起名）/ `merge`（`ids` 按先后放相邻几章，`keep_id` 留哪章）；节拍和计划节点对正文的引用会跟着调整。拆出来的新章要等采纳后再给章纲。
 - 多章一起补：每章一条提议，按章序提。
 - 参数里用不上的格子填 null。
 
