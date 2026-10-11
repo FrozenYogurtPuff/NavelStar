@@ -44,22 +44,39 @@ const deckButton = (page: Page, name: string): Locator => head(page).getByRole("
 
 type Seen = { position: string; counts: string; rows: string[]; segments: string[] };
 
-/** 这一刻胶囊、各档的数、队列每一处的状态、拖动条那几段。 */
-async function seen(page: Page): Promise<Seen> {
-  const position = ((await count(page).textContent()) ?? "").trim();
-  const counts = ((await panel(page).locator("[data-live-panel-counts]").textContent()) ?? "").trim();
-  const rows = await panel(page)
+/** 各档的数那一行（不用指上去，轮询用它）。 */
+async function countsOf(page: Page): Promise<string> {
+  return ((await panel(page).locator("[data-live-panel-counts]").textContent()) ?? "").trim();
+}
+
+/** 队列里每一处的状态（不用指上去，轮询用它）。 */
+async function rowsOf(page: Page): Promise<string[]> {
+  return panel(page)
     .locator("[data-live-queue-status]")
     .evaluateAll((items) => items.map((one) => one.getAttribute("data-live-queue-status") ?? ""));
-  await count(page).hover();
-  const scrubber = page.locator("[data-live-scrubber]");
-  await expect(scrubber).toBeVisible();
-  const segments = await scrubber
-    .locator("[data-live-scrub-segment]")
-    .evaluateAll((items) => items.map((one) => one.getAttribute("title") ?? ""));
-  await page.mouse.move(2, 2);
-  await expect(scrubber).toBeHidden();
-  return { position, counts, rows, segments };
+}
+
+/**
+ * 这一刻胶囊、各档的数、队列每一处的状态、拖动条那几段。拖动条要指到计数上才出来，**整段重试到读得到为止**（指上去那一下可能正赶上
+ * 胶囊重画）；轮询别用它，用上面两个。
+ */
+async function seen(page: Page): Promise<Seen> {
+  let value: Seen | null = null;
+  await expect(async () => {
+    const position = ((await count(page).textContent()) ?? "").trim();
+    const counts = await countsOf(page);
+    const rows = await rowsOf(page);
+    await count(page).hover();
+    const scrubber = page.locator("[data-live-scrubber]");
+    await expect(scrubber).toBeVisible({ timeout: 2_000 });
+    const segments = await scrubber
+      .locator("[data-live-scrub-segment]")
+      .evaluateAll((items) => items.map((one) => one.getAttribute("title") ?? ""));
+    await page.mouse.move(2, 2);
+    await expect(scrubber).toBeHidden({ timeout: 2_000 });
+    value = { position, counts, rows, segments };
+  }).toPass({ timeout: 15_000 });
+  return value as unknown as Seen;
 }
 
 function note(name: string, value: Seen) {
@@ -145,7 +162,7 @@ const ONE_ADOPTED_OF_3 = "待处理 2 · 已采纳 1 · 已拒绝 0 · 失败 0"
 
 /** 采纳了一版之后那一处该是的样子：总数不变、已采纳 +1、待处理 −1、没有多出一档、那一处是「已采纳」、拖动条还是同一章一段。 */
 async function expectOneAdopted(page: Page, at: number, total: number, counts: string) {
-  await expect.poll(async () => (await seen(page)).counts, { timeout: 15_000 }).toBe(counts);
+  await expect.poll(() => countsOf(page), { timeout: 15_000 }).toBe(counts);
   const now = await seen(page);
   expect(now.position.endsWith(`/${total}`)).toBe(true);
   expect(now.rows).toHaveLength(total);
@@ -172,7 +189,7 @@ test("三处、中间那一处有两版：采纳 B2（B 作废）→ 那一处�
   await goTo(page, 2, 3);
   await expect(head(page).getByRole("button", { name: "看第 2 版" })).toHaveAttribute("aria-pressed", "true");
   await deckButton(page, "应用").click();
-  await expect.poll(async () => (await seen(page)).rows[1], { timeout: 15_000 }).not.toBe("pending");
+  await expect.poll(async () => (await rowsOf(page))[1], { timeout: 15_000 }).not.toBe("pending");
   const adopted = await seen(page);
   note("3-3-B2-adopted", adopted);
   await shoot(page, "after-B2-adopted.png");
@@ -189,7 +206,7 @@ test("三处、中间那一处有两版：采纳 B2（B 作废）→ 那一处�
   await goTo(page, 2, 3);
   page.once("dialog", (dialog) => void dialog.accept());
   await deckButton(page, "撤销").click();
-  await expect.poll(async () => (await seen(page)).counts, { timeout: 15_000 }).toBe(PENDING_3);
+  await expect.poll(() => countsOf(page), { timeout: 15_000 }).toBe(PENDING_3);
   const undone = await seen(page);
   note("3-5-B2-undone", undone);
   expect(undone.rows).toEqual(["pending", "pending", "pending"]);
@@ -203,7 +220,7 @@ test("反过来：切回第 1 版采纳 B（B2 作废）→ 那一处「已采�
   await head(page).getByRole("button", { name: "看第 1 版" }).click();
   await expect(head(page).getByRole("button", { name: "看第 1 版" })).toHaveAttribute("aria-pressed", "true");
   await deckButton(page, "应用").click();
-  await expect.poll(async () => (await seen(page)).rows[1], { timeout: 15_000 }).not.toBe("pending");
+  await expect.poll(async () => (await rowsOf(page))[1], { timeout: 15_000 }).not.toBe("pending");
   note("3r-1-B-adopted", await seen(page));
   await shoot(page, "after-B-adopted.png");
   await expectOneAdopted(page, 2, 3, ONE_ADOPTED_OF_3);
@@ -224,7 +241,7 @@ test("两处、第 2 处有两版：采纳 B2 → 那一处「已采纳」、总
   await hideRound(page, 0);
   await goTo(page, 2, 2);
   await deckButton(page, "应用").click();
-  await expect.poll(async () => (await seen(page)).rows[1], { timeout: 15_000 }).not.toBe("pending");
+  await expect.poll(async () => (await rowsOf(page))[1], { timeout: 15_000 }).not.toBe("pending");
   note("2-1-B2-adopted", await seen(page));
   await expectOneAdopted(page, 2, 2, "待处理 1 · 已采纳 1 · 已拒绝 0 · 失败 0");
   await showRound(page, 0);
