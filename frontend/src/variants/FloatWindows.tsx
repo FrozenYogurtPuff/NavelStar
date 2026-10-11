@@ -8,9 +8,9 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { effectiveRightWidth, useAppearance } from "../appearance";
+import { useAppearance } from "../appearance";
 import { cardGlyph, cardTitle, refKey, sameRef, type CardRef, type CardSource } from "../cardTemplates";
-import { clampFab, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
+import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import {
   FLOAT_DRAG_THRESHOLD,
   FLOAT_MIN_OPACITY,
@@ -57,7 +57,6 @@ import { LAYER } from "../layers";
 import { useSession } from "../session";
 import type { Work } from "../types";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
-import { useCenterSqueezed } from "./centerSqueeze";
 import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
 import type { NoteTreeActions } from "./FloatSidebar";
 
@@ -72,11 +71,19 @@ import type { NoteTreeActions } from "./FloatSidebar";
  *
  * ## 摆在哪、盖在谁上面
  *
- * - **按钮**（没拖过时）：这一页主内容区的左下角，离**这一页的左栏**（`[data-float-rail]`：创作页的章树、故事计划的故事线 / 卷与章 /
- *   时间轴那一栏、世界观的清单，各页宽度不同，量出来）右沿 24px；没有左栏的那一格（年表）离窗口左边 24px。底边在底部协作栏上方 24px（`--collab-dock-space` 是那条栏此刻多高，`CollabDock`
- *   量的），协作栏收起时就落到离窗口底 24px。右下角是协作栏收起后那颗按钮的默认位置（`CollabDock` 的 `defaultFab`），顶上正中是
- *   live 胶囊，底部正中是协作栏，左下角和这三样都不叠；横着挪到协作栏左边也不行——正文窄的时候协作栏左沿离这一列左边只有 56px，
- *   放不下一颗 44px 的按钮再各留一道缝，所以竖着让到协作栏上面。协作栏收起时和那颗一左一右、同样离底 24，看得出是同一类按钮。
+ * - **按钮**（没拖过时）：**窗口左下角**，离窗口左边 24px、离窗口底 24px，几页都一样（作者 10-11：「浮窗那个action button，默认初始化
+ *   位置在界面左下角吧，现在在正文区域左下角还是有点遮挡，应默认移动到左侧栏左下角」）。有左栏的页它落在左栏的左下角；年表那一格没有
+ *   左栏，也是窗口左下角。底部协作栏在中间那一格、协作栏收起后那颗在右下角（`CollabDock` 的 `defaultFab`）、live 胶囊在顶上正中，和
+ *   左下角都不叠；协作栏收起时和那颗一左一右、同样离底 24，看得出是同一类按钮。
+ *   - **往上让**（`launcherLift`）：左下角那一竖条里有**左栏底下那一排常驻的控件**（`data-float-rail-foot`：时间轴清单底下「新建时间点 /
+ *     新建文件夹」那一排，清单贴着窗口左边时正好在按钮底下）时，按钮底边让到那一排上面 24px，不盖左栏自己的按钮、也不挪出左栏。
+ *     **协作栏横着盖到这一竖条时**同样让到它上面——只有年表（没有左栏）换过位置时会：协作栏在中间、从窗口左边铺起。
+ *   - 左栏里会滚的那些（章树、故事线 / 卷与章那一栏、时间轴清单、世界观清单）底下多垫一截（`RAIL_SCROLL_END`）：滚到底时最后一行
+ *     （「＋ 添加章」之类）停在按钮上面，不被它盖住。
+ *   ~~这一页主内容区的左下角，离**这一页的左栏**（`[data-float-rail]`，各页宽度不同，量出来）右沿 24px；没有左栏的那一格（年表）离窗口
+ *   左边 24px。底边在底部协作栏上方 24px（`--collab-dock-space`），协作栏收起时就落到离窗口底 24px；中间那一格挤小糊上了跟着底栏去右边
+ *   那一格。横着挪到协作栏左边也不行——正文窄的时候协作栏左沿离这一列左边只有 56px，放不下一颗 44px 的按钮再各留一道缝，所以竖着让到
+ *   协作栏上面。~~——作者 10-11 嫌它在正文左下角还是挡字。
  * - **层级**（几档都在 `layers.ts` 的 `LAYER`，那里有整张次序）：浮窗那一整层是 `LAYER.float`——**压在页面上那些常驻的浮层上面**
  *   （底部协作栏、它收起后那颗、这颗浮窗按钮、live 胶囊，都是 `LAYER.dock`），**在所有临时弹出、要作者当下处理的东西下面**（下拉菜单、
  *   弹层、提示条是 `popup`，各种框是 `modal` / `confirm`，拖动时跟手的那一样是 `drag`）。CONTROL 09-30 定的：浮窗是作者自己摆的。
@@ -104,8 +111,36 @@ import type { NoteTreeActions } from "./FloatSidebar";
 const LIST_CLOSE_DELAY = 250;
 /** 从列表点开 / 新建之后，窗口那一圈提示亮多久。 */
 const FLASH_MS = 900;
-/** 按钮离这一页左栏右沿、离底部协作栏（或窗口底）各多远。同 `CollabDock` 的 `FAB_MARGIN`。 */
+/**
+ * 没拖过时按钮离窗口左边、离窗口底各多远（~~离这一页左栏右沿、离底部协作栏~~，作者 10-11 改到窗口左下角）；往上让的时候也离要让开的那一样
+ * 这么远。同 `CollabDock` 的 `FAB_MARGIN`。
+ */
 const LAUNCHER_MARGIN = 24;
+
+/**
+ * 没拖过时按钮要让开的东西（文件头「摆在哪」）：左栏底下那一排常驻的控件（`data-float-rail-foot`，时间轴清单底下「新建时间点 / 新建文件夹」
+ * 那一排）、底部协作栏（`data-collab-dock`）。
+ */
+const LAUNCHER_OBSTACLES = "[data-float-rail-foot], [data-collab-dock]";
+
+/**
+ * 按钮往上让多少：要让开的那几样里，横着和按钮那一竖条（窗口左边 `LAUNCHER_MARGIN` 起、一颗按钮宽）有交叠的，取最高的那一样的上沿离窗口底
+ * 多远。一样都不交叠是 0（底边离窗口底 `LAUNCHER_MARGIN`）。
+ *
+ * 藏着的（收起的协作栏是 0 高、`hidden`）和没排版的（jsdom）`offsetHeight` 是 0，不去量矩形：有的测试拿「第一个被量矩形的元素」当滚到的
+ * 那一行（`scrollProbe.ts`），这颗按钮挂在三页上，每一页都会抢在前面量一下。
+ */
+function launcherLift(obstacles: readonly HTMLElement[]): number {
+  let lift = 0;
+  for (const node of obstacles) {
+    if (!node.isConnected || node.offsetHeight === 0) continue;
+    const box = node.getBoundingClientRect();
+    if (box.right <= LAUNCHER_MARGIN || box.left >= LAUNCHER_MARGIN + FAB_SIZE) continue;
+    // 不取整：那一排的上沿可能落在半像素上，取整了按钮离它就是 23 或 25。
+    lift = Math.max(lift, window.innerHeight - box.top);
+  }
+  return lift;
+}
 
 function viewportNow(): Viewport {
   return { width: window.innerWidth, height: window.innerHeight };
@@ -856,34 +891,25 @@ function FloatLauncher({
   const viewport = useViewportSize();
   const at = position === null ? null : clampFab(position, viewport.width, viewport.height);
   const [placement, setPlacement] = useState<FloatListPlacement>({ vertical: "above", horizontal: "start" });
-  /**
-   * 没拖过时按钮从哪算起：这一页左栏（`[data-float-rail]`）的右沿。各页的左栏宽度不同（创作页随作者拖、世界观 340、时间轴在居中的
-   * 那一栏里），所以量，不抄数；左栏自己变宽（拖章树）也跟着量。量不出来（还没排版）先用创作页那一栏的宽度；这一页没有左栏（年表）从
-   * 窗口左边算。
-   */
-  const [railRight, setRailRight] = useState<number>(appearance.leftWidth);
-  useLayoutEffect(() => {
-    const rail = document.querySelector<HTMLElement>("[data-float-rail]");
-    const measure = () => {
-      if (rail === null) return setRailRight(0);
-      // 没排版（jsdom、还没画出来）时 `offsetWidth` 是 0：不去量矩形，先用创作页那一栏的宽度。先问 `offsetWidth` 不直接量矩形，是因为
-      // 有的测试拿「第一个被量矩形的元素」当滚到的那一行（`scrollProbe.ts`），这颗按钮挂在三页上，每一页都会抢在前面量一下。
-      if (rail.offsetWidth === 0) return setRailRight(appearance.leftWidth);
-      setRailRight(Math.round(rail.getBoundingClientRect().right));
-    };
-    measure();
-    if (rail === null || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(rail);
-    return () => observer.disconnect();
-  }, [session.surface, session.planPane, session.worldPane, appearance.leftWidth, viewport]);
   /*
-    跟着底栏、跟着中间那一格（`paneSwap.ts`「底下那几样浮层跟着中间那一格走」，CONTROL 2026-10-01 返修）：换过位置时中间是协作栏，
-    它的左边就是这一页左栏的右沿（左栏换过也留在最左边），照旧从 `railRight` 算——换不换都一样。中间那一格挤小糊上了，底栏挪去右边那
-    一格，按钮跟过去，从那一格的左边算起（右栏宽是按窗口夹过的那个数）。
+    ~~没拖过时按钮从这一页左栏（`[data-float-rail]`）的右沿算起（量 `railRight`）；中间那一格挤小糊上了跟着底栏去右边那一格
+    （`useCenterSqueezed` → `mainLeft`）~~——作者 10-11：「浮窗那个action button，默认初始化位置在界面左下角吧，现在在正文区域左下角
+    还是有点遮挡，应默认移动到左侧栏左下角」。现在摆在窗口左下角（文件头「摆在哪」），不看左栏多宽、不跟中间那一格，那两段量法拿掉了。
+
+    还要量的只有「要不要往上让」（`launcherLift`）：左下角那一竖条里有左栏底下那一排常驻控件、或者协作栏横着盖过来时，让到它上面 24px。
+    要让开的东西换页才挂上（时间轴那一排）、窗口和栏宽一变就挪（时间轴居中、换位置），所以这些一变就重量；它自己变高（折行、底栏长出
+    告示）由 `ResizeObserver` 接。
   */
-  const centerSqueezed = useCenterSqueezed();
-  const mainLeft = centerSqueezed ? viewport.width - effectiveRightWidth(appearance, viewport.width) : railRight;
+  const [lift, setLift] = useState(0);
+  useLayoutEffect(() => {
+    const obstacles = [...document.querySelectorAll<HTMLElement>(LAUNCHER_OBSTACLES)];
+    const measure = () => setLift(launcherLift(obstacles));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    obstacles.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [session.surface, session.planPane, session.worldPane, appearance, viewport]);
   const hovering = useRef(false);
   const quietFocus = useRef(false);
   const closeTimer = useRef<number | null>(null);
@@ -951,10 +977,8 @@ function FloatLauncher({
       data-float-launcher=""
       style={
         at === null
-          ? {
-              left: mainLeft + LAUNCHER_MARGIN,
-              bottom: `calc(var(--collab-dock-space, 0px) + ${LAUNCHER_MARGIN}px)`,
-            }
+          ? // ~~`left: mainLeft + 24`、`bottom: calc(var(--collab-dock-space) + 24px)`~~（作者 10-11 改到窗口左下角）。
+            { left: LAUNCHER_MARGIN, bottom: LAUNCHER_MARGIN + lift }
           : { left: at.left, top: at.top }
       }
       // 平时在浮窗底下；列表开着时连按钮一起抬到 `popup`，列表压着浮窗（文件头「层级」）。

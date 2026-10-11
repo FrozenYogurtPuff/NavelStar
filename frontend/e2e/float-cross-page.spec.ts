@@ -9,8 +9,8 @@ import { openFloatList } from "./lib/floatList";
  * 浮窗跨页（作者 09-29：「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」），真浏览器里走一遍：
  *
  * 创作页开一个窗口、开第 3 章 → 切到世界观页：窗口在原处、还是那张卡 → 世界观页再开一个窗口、开「沈砚」→ 故事计划页两个都在 →
- * 切回创作页两个都在、各是各的卡。每一页按钮没拖过时的默认位置在**这一页左栏**右边 24px，不压左栏、不压底部协作栏。回到书架：
- * 按钮和窗口都不在。
+ * 切回创作页两个都在、各是各的卡。每一页按钮没拖过时的默认位置在**窗口左下角**（离左边、离底各 24px，作者 10-11；~~这一页左栏右边
+ * 24px~~），不压底部协作栏。回到书架：按钮和窗口都不在。左下角让不让、和左栏底下的控件叠不叠在 `float-fab-corner.spec.ts`。
  *
  * 截图放 `.tmp/cards-f3/`。
  */
@@ -74,22 +74,21 @@ async function openFromDirectory(win: Locator, key: string) {
 
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
-/** 按钮没拖过时：在这一页左栏右边 24px，不压左栏、不压底部协作栏，整个在窗口里。 */
+/**
+ * 按钮没拖过时：窗口左下角，离左边、离底各 24px（~~在这一页左栏右边 24px，不压左栏~~，作者 10-11 挪到左栏的左下角），不压底部协作栏，
+ * 整个在窗口里。这三页在 1440 × 900 下左下角都没有要让开的东西。
+ */
 async function launcherSitsClear(page: Page) {
   const button = await box(launcher(page));
-  const rail = page.locator("[data-float-rail]");
-  if ((await rail.count()) > 0) {
-    const railBox = await box(rail.first());
-    expect(Math.round(button.x)).toBe(Math.round(railBox.x + railBox.width) + 24);
-    expect(overlaps(button, railBox)).toBe(false);
-  }
+  const viewport = page.viewportSize()!;
+  expect(Math.round(button.x)).toBe(24);
+  expect(Math.round(viewport.height - (button.y + button.height))).toBe(24);
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
   if (await composer.isVisible()) expect(overlaps(button, await box(composer))).toBe(false);
-  const viewport = page.viewportSize()!;
   expect(button.x >= 0 && button.y >= 0 && button.x + button.width <= viewport.width && button.y + button.height <= viewport.height).toBe(true);
 }
 
-test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→ 世界观页再开一张 → 故事计划、创作页两张都在；各页按钮不压左栏；书架上没有", async ({
+test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→ 世界观页再开一张 → 故事计划、创作页两张都在；各页按钮在窗口左下角；书架上没有", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -103,7 +102,7 @@ test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→
   await openFromDirectory(first, "chapter:c3");
   const firstAt = await box(first);
 
-  // —— 世界观页：窗口在原处、还是那张卡；按钮在，离清单那一栏 24px。——
+  // —— 世界观页：窗口在原处、还是那张卡；按钮在，窗口左下角（~~离清单那一栏 24px~~）。——
   await page.getByRole("button", { name: "世界观", exact: true }).click();
   await expect(page.getByPlaceholder("搜索设定与参考资料")).toBeVisible();
   await expect(first).toBeVisible();
@@ -116,7 +115,7 @@ test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→
   await openFromDirectory(second, "concept:k1");
   await page.screenshot({ path: resolve(SHOTS, "6-world-page-two-windows.png") });
 
-  // —— 故事计划页：两个都在；按钮离故事线那一栏 24px。——
+  // —— 故事计划页：两个都在；按钮在窗口左下角（~~离故事线那一栏 24px~~）。——
   await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await expect(allFrames(page)).toHaveCount(2);
   await expect(first.locator('[data-float-body] [data-card="chapter:c3"]')).toBeVisible();

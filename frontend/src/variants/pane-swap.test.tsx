@@ -339,7 +339,8 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     // ~~左栏 272 宽~~：2026-10-06 故事线换成竖向大纲，左栏只剩线的胶囊和建线框，收到 208（`VariantA` 的 `PlanWorkbench`）。
     const lines = screen.getByRole("complementary", { name: "故事线" });
     expect(cellOf(lines)).toBe("rail");
-    expect(lines.style.width).toBe("208px");
+    // ~~208~~：10-12 起和创作页章树共用 `leftWidth`（`LeftRail`）。
+    expect(lines.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
     flattenedUpTo(lines, row);
     const main = screen.getByRole("main");
     expect(cellOf(main)).toBe("center");
@@ -352,10 +353,12 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     flattenedUpTo(volumesRail, row);
     expect(cellOf(screen.getByTestId("volumes-list-scroll"))).toBe("center");
 
-    // 时间轴：清单 320 宽留在左边，详情是右边那一格。
+    // 时间轴：清单留在左边，详情是右边那一格。~~那一格 320 宽~~：10-12 起清单自己说多宽——共用的 `leftWidth`，比 300 窄就画 300
+    // （`TimelineWorkbench` 的 `TIMELINE_RAIL_FLOOR`），那一格跟着它。
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
     const timelineRail = row.querySelector<HTMLElement>('[data-swap-cell="rail"]')!;
-    expect(timelineRail.style.width).toBe("320px");
+    expect(timelineRail.style.width).toBe("");
+    expect(timelineRail.querySelector<HTMLElement>("aside[data-float-rail]")!.style.width).toBe(`${Math.max(DEFAULT_APPEARANCE.leftWidth, 300)}px`);
     expect(within(timelineRail).getByRole("textbox", { name: "筛选时间点" })).toBeInTheDocument();
     flattenedUpTo(timelineRail, row);
     expect(row.querySelector<HTMLElement>('[data-swap-cell="center"]')!.style.gridArea).toBe("center");
@@ -454,13 +457,16 @@ describe("底下那几样浮层跟着中间那一格", () => {
     expect(panel.className).not.toMatch(/\bleft-0\b/);
   });
 
-  it("浮窗按钮（没拖过时）：跟着底栏、在中间那一格的左下角——换没换都从左栏右沿算起", () => {
+  // ~~「浮窗按钮（没拖过时）：跟着底栏、在中间那一格的左下角——换没换都从左栏右沿算起」~~——作者 10-11 挪到了窗口左下角（「应默认移动到
+  // 左侧栏左下角」），不再跟着中间那一格。
+  it("浮窗按钮（没拖过时）：窗口左下角，换没换位置都一样", () => {
     mount("write");
     const launcher = document.querySelector<HTMLElement>("[data-float-launcher]")!;
-    // jsdom 没排版，章树量不出来，退回那一栏的宽度（`FloatWindows` 的 `railRight`）。
-    expect(launcher.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth + 24}px`);
+    expect(launcher.style.left).toBe("24px");
+    expect(launcher.style.bottom).toBe("24px");
 
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 640 }));
-    expect(launcher.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth + 24}px`);
+    expect(launcher.style.left).toBe("24px");
+    expect(launcher.style.bottom).toBe("24px");
   });
 });

@@ -5,7 +5,9 @@ import { expect, type Locator, type Page } from "@playwright/test";
  *
  * ## 为什么悬停之前要等
  *
- * 那一颗没拖过时，底边跟着底部协作栏走（`--collab-dock-space`，`src/variants/FloatWindows.tsx` 的 `FloatLauncher`）。开页 / 刷新之后
+ * ~~那一颗没拖过时，底边跟着底部协作栏走~~——10-12 起它在窗口左下角（作者 10-11），只有协作栏横着盖到那一竖条时才让到它上面（年表换过
+ * 位置：没有左栏，协作栏从窗口左边铺起；`src/variants/FloatWindows.tsx` 的 `launcherLift`）。那一种照样会被底栏长高顶走，所以下面这一手
+ * 留着。原来的说法：底边跟着底部协作栏走（`--collab-dock-space`）。开页 / 刷新之后
  * 协作栏去探一次模型（`probeModel`）；没配模型的世界，它一回来底栏就长出「对话暂时停用」那张告示，整条底栏变高，这一颗被往上顶 114px。
  *
  * 悬停落在告示出来之前的话，这一颗从**静止的**鼠标底下滑走——Chrome 照样补发一次 `pointerout`，列表过 `LIST_CLOSE_DELAY`（250ms）收起。

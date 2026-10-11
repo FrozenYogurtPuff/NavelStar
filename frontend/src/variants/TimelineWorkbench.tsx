@@ -18,6 +18,7 @@ import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
 import { swapCellStyle, swapThroughStyle } from "./paneSwap";
+import { LeftRail, railScrollEnd } from "./LeftRail";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
@@ -141,6 +142,15 @@ function matchesFilter(work: Work, node: TimeNode, filter: Filter): boolean {
       return true;
   }
 }
+
+/**
+ * 时间轴清单最窄画多宽（`LeftRail` 的 `floor`）：共用的左栏宽比它窄时，这一页画它，存的数不改。
+ *
+ * 300 是顶上筛选那一排「全部 / 有节点 / 有快照 / 无引用 ……⟳ 此刻」一行放得下的宽（10-12 真浏览器量的：292 时四颗按钮里的字各折成两行，
+ * 296 一行放下；多留 4px 给别的机器上宽一点的字体）。再窄：180 时按钮折成一个字一行、「⟳ 此刻」露出栏外，深一层的行名被右边的
+ * 「2节点·3快照·2登场/退场」挤成 0 宽。~~320~~ 是原来写死的宽。
+ */
+const TIMELINE_RAIL_FLOOR = 300;
 
 function TimelineList({
   currentWork,
@@ -421,7 +431,8 @@ function TimelineList({
   };
 
   return (
-    <aside data-float-rail="" className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
+    // ~~320 宽写死在外面那一格的网格列上~~：10-12 起和创作页章树共用一个宽、挂同一条拖动边（`LeftRail`），这一栏自己说多宽。
+    <LeftRail floor={TIMELINE_RAIL_FLOOR} className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
       {!none && (
       <div className="shrink-0 px-4 pb-3 pt-4">
         <div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2">
@@ -497,7 +508,9 @@ function TimelineList({
 
       <div
         ref={listRef}
-        className="min-h-0 flex-1 overflow-y-auto px-2 pb-[calc(1rem+var(--collab-dock-space,0px))]"
+        // 底边垫到浮窗按钮上面（`railScrollEnd`）：清单贴着窗口左边时按钮让到底下那一排上面，正好在这一片的最下面。
+        style={railScrollEnd("calc(1rem + var(--collab-dock-space, 0px))")}
+        className="min-h-0 flex-1 overflow-y-auto px-2"
         onMouseMove={trackHover}
         onMouseLeave={() => setHovered(null)}
       >
@@ -713,7 +726,8 @@ function TimelineList({
         {slot({ kind: "end" }, "slot-end")}
       </div>
 
-      <div className="flex shrink-0 flex-wrap gap-2 border-t border-[#ded5cb] px-4 py-3">
+      {/* 清单底下这一排常驻按钮：浮窗那颗按钮没拖过时让到它上面（`data-float-rail-foot`，`FloatWindows.tsx` 的 `launcherLift`）。 */}
+      <div data-float-rail-foot="" className="flex shrink-0 flex-wrap gap-2 border-t border-[#ded5cb] px-4 py-3">
         <TinyButton
           onClick={() => {
             if (timelineLocked) return;
@@ -745,7 +759,7 @@ function TimelineList({
           <Glyph name="plus" />新建文件夹
         </TinyButton>
       </div>
-    </aside>
+    </LeftRail>
   );
 }
 
@@ -1128,11 +1142,13 @@ export function TimelineSurface({
     // every row across the window, so the pair is centred at a readable width
     // with the slack outside it.
     //
-    // 协作栏和主体换过位置时（`paneSwap.ts`），外面这两层是 `contents`：清单留在最左边（320 宽），详情是右边那一格，协作栏夹在
-    // 中间；居中那一手（`mx-auto max-w-[980px]`）不在了——两边是协作栏和窗口边，没有可以让的空白。
+    // 协作栏和主体换过位置时（`paneSwap.ts`），外面这两层是 `contents`：清单留在最左边（~~320 宽~~ 共用的左栏宽，`LeftRail`），详情是
+    // 右边那一格，协作栏夹在中间；居中那一手（`mx-auto max-w-[980px]`）不在了——两边是协作栏和窗口边，没有可以让的空白。
+    //
+    // 清单那一列 ~~`320px`~~ 是 `auto`：跟着清单自己的宽（10-12 起作者拖得动，换页跟着创作页章树走）。
     <div style={swapThroughStyle(panesSwapped)} className="min-h-0 flex-1 overflow-hidden bg-[#efeae4]">
-      <div style={swapThroughStyle(panesSwapped)} className="mx-auto grid h-full max-w-[980px] grid-cols-[320px_minmax(0,1fr)] border-x border-[#e2d9cf]">
-        <div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 320 })}>
+      <div style={swapThroughStyle(panesSwapped)} className="mx-auto grid h-full max-w-[980px] grid-cols-[auto_minmax(0,1fr)] border-x border-[#e2d9cf]">
+        <div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped)}>
           <TimelineList
             currentWork={currentWork}
             collapsed={collapsed}

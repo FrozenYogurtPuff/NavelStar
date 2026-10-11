@@ -136,7 +136,11 @@ export const PARAGRAPH_SPACING_SHARE: Record<ParagraphSpacing, number> = {
 };
 
 export type Appearance = {
-  /** 左边章树多宽（px）。 */
+  /**
+   * 左栏多宽（px）。~~只是左边章树~~：创作页的章树和故事计划几页（故事线、卷与章、时间轴）的左栏共用这一个数（作者 10-12：「故事计划
+   * 的系列页面中，左侧栏不像创作页中的左侧栏那样能够调整宽度，也不能在不同页面切换时继承现在的宽度」）——在哪一页拖都改它，换页照它画。
+   * 放不下自己内容的那一页画的时候夹到它自己的最窄（`variants/LeftRail.tsx`），这里存的数不改。世界观清单不读它（定宽 340）。
+   */
   leftWidth: number;
   /** 右边侧栏多宽（px）。 */
   rightWidth: number;
@@ -224,6 +228,13 @@ export const DEFAULT_APPEARANCE: Appearance = {
  * 自己的左栏）；换过位置、协作栏在中间时是 `MIN_VISIBLE_COLLAB_WIDTH`。换过位置以后右边那一格（正文 / 计划 / 世界观）窄过同一个数也糊。
  */
 export const LEFT_RANGE = { min: 180, max: 420 } as const;
+/**
+ * 某一页的左栏此刻画多宽：共用的那个宽（`leftWidth`），这一页放不下自己的内容时夹到它自己的最窄（`floor`，各页的数和理由写在用它的
+ * 那一处）。只在画的时候夹，存的数不改：回到放得下的那一页，照旧是作者拖的那个宽。
+ */
+export function railWidth(leftWidth: number, floor: number = LEFT_RANGE.min): number {
+  return Math.max(leftWidth, floor);
+}
 export const RIGHT_RANGE = { min: 260 } as const;
 /** 右边那一格最宽占窗口宽的多少（作者 2026-10-01：「至少拖动到60%甚至70%左右」）。 */
 export const RIGHT_MAX_SHARE = 0.7;
@@ -399,6 +410,18 @@ export function usePanesSwapped(): boolean {
     subscribe,
     () => getAppearance().panesSwapped,
     () => DEFAULT_APPEARANCE.panesSwapped,
+  );
+}
+
+/**
+ * 只订阅左栏宽（`leftWidth`）这一个数：创作页章树和故事计划几页的左栏共用它（`variants/LeftRail.tsx`）。订阅的只是左栏那一层
+ * 小组件，里面的内容是外面那个大组件画好递进来的，左栏跟着拖动每一帧重画时它们原样不动（理由同 `usePanesSwapped`）。
+ */
+export function useLeftWidth(): number {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().leftWidth,
+    () => DEFAULT_APPEARANCE.leftWidth,
   );
 }
 

@@ -260,14 +260,14 @@ test("故事计划页：换过去，各视图自己的左栏留在最左边，�
   await swapButton(page).click();
   await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
 
-  // 故事线：那条左栏 208（~~272~~：2026-10-06 换成大纲，左栏只剩线胶囊）宽贴着窗口左边，协作栏从它右沿铺到右边那一格，右边那一格
-  // 720 宽贴着窗口右边。
+  // 故事线：那条左栏 ~~208~~ 232（~~272~~：2026-10-06 换成大纲，左栏只剩线胶囊；10-12 起和创作页章树共用 `leftWidth`，缺省 232）宽贴着
+  // 窗口左边，协作栏从它右沿铺到右边那一格，右边那一格 720 宽贴着窗口右边。
   const rail = await box(lines);
   const side = await box(collab(page));
   const center = page.locator('[data-swap-cell="center"]');
   const body = await box(center);
   expect(Math.round(rail.x)).toBe(0);
-  expect(Math.round(rail.width)).toBe(208);
+  expect(Math.round(rail.width)).toBe(232);
   expect(Math.round(side.x)).toBe(Math.round(right(rail)));
   expect(Math.round(right(side))).toBe(Math.round(body.x));
   expect(Math.round(right(body))).toBe(WIDTH);

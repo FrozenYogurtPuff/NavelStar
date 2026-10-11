@@ -126,40 +126,76 @@ describe("三页都有浮窗按钮和浮窗，换页不卸", () => {
   });
 });
 
-describe("按钮没拖过时的默认位置：离这一页的左栏 24px（各页左栏宽度不同，量出来）", () => {
-  /** jsdom 不排版：给各页的左栏桩一个宽度和矩形（创作页的章树按它自己的 `style.width`）。 */
+/*
+  ~~「按钮没拖过时的默认位置：离这一页的左栏 24px（各页左栏宽度不同，量出来）」~~——作者 10-11：「浮窗那个action button，默认初始化位置在
+  界面左下角吧，现在在正文区域左下角还是有点遮挡，应默认移动到左侧栏左下角」。现在是窗口左下角，几页都一样；只在左下角那一竖条里有要让开
+  的东西时往上让（`FloatWindows.tsx` 的 `launcherLift`）。真浏览器里那一遍在 `e2e/float-fab-corner.spec.ts`。
+*/
+describe("按钮没拖过时的默认位置：窗口左下角 24 / 24，各页一样；左下角那一竖条里有要让开的东西就让到它上面 24px", () => {
+  const corner = () => ({ left: launcherRoot().style.left, bottom: launcherRoot().style.bottom });
+
+  it("创作页、故事计划各视图、世界观页：都是离窗口左边 24、离窗口底 24；左栏拖宽了也不动", () => {
+    open("write");
+    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
+    act(() => setAppearance({ leftWidth: 300 }));
+    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
+    go("故事计划");
+    for (const pane of ["故事线", "大纲", "时间轴", "时序图"]) {
+      fireEvent.click(screen.getByRole("button", { name: pane }));
+      expect(corner(), pane).toEqual({ left: "24px", bottom: "24px" });
+    }
+    go("世界观");
+    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
+  });
+
+  /** jsdom 不排版：给要让开的那几样桩一个高和矩形（`offsetHeight` 是 0 的不量，见 `launcherLift`）。 */
   let rects: MockInstance;
-  let widths: MockInstance;
-  const railWidth = (rail: HTMLElement) => {
-    const label = rail.getAttribute("aria-label");
-    return rail.style.width !== "" ? parseFloat(rail.style.width) : label === "故事线" ? 260 : label === "卷与章" ? 232 : 340;
-  };
+  let heights: MockInstance;
+  let place: (node: HTMLElement) => DOMRect | null;
   beforeEach(() => {
+    place = () => null;
     const originalRect = HTMLElement.prototype.getBoundingClientRect;
     rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (!this.hasAttribute("data-float-rail")) return originalRect.call(this);
-      return new DOMRect(0, 0, railWidth(this), 700);
+      return place(this) ?? originalRect.call(this);
     });
-    widths = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.hasAttribute("data-float-rail") ? railWidth(this) : 0;
+    heights = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return place(this)?.height ?? 0;
     });
   });
   afterEach(() => {
     rects.mockRestore();
-    widths.mockRestore();
+    heights.mockRestore();
+  });
+  const relayout = () => act(() => void window.dispatchEvent(new Event("resize")));
+
+  it("时间轴清单底下那一排（新建时间点 / 新建文件夹）横着挡在那一竖条里：底边让到它上面 24px；清单居中、离窗口左边远了就不让", () => {
+    const bottom = window.innerHeight;
+    let footLeft = 0;
+    place = (node) => (node.hasAttribute("data-float-rail-foot") ? new DOMRect(footLeft, bottom - 57, 300, 57) : null);
+    open("plan");
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    expect(document.querySelector("[data-float-rail-foot]")).not.toBeNull();
+    expect(corner()).toEqual({ left: "24px", bottom: `${24 + 57}px` });
+
+    // 清单居中（窗口宽、离左边 73）：那一排不在按钮那一竖条里。
+    footLeft = 73;
+    relayout();
+    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
+
+    // 换到别的视图：那一排不在了。
+    footLeft = 0;
+    fireEvent.click(screen.getByRole("button", { name: "故事线" }));
+    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
   });
 
-  it("创作页：章树右沿 + 24；作者拖宽章树，跟着挪", () => {
-    open("write");
-    expect(launcherRoot().style.left).toBe(`${232 + 24}px`);
-    act(() => setAppearance({ leftWidth: 300 }));
-    expect(launcherRoot().style.left).toBe(`${300 + 24}px`);
-  });
-
-  it("世界观页：清单那一栏（340）右沿 + 24；故事计划页：故事线那一栏右沿 + 24", () => {
-    open("world");
-    expect(launcherRoot().style.left).toBe(`${340 + 24}px`);
-    go("故事计划");
-    expect(launcherRoot().style.left).toBe(`${260 + 24}px`);
+  it("协作栏横着盖到那一竖条（年表换过位置，协作栏从窗口左边铺起）：让到协作栏上面 24px；协作栏从左栏右沿起就不让", () => {
+    const bottom = window.innerHeight;
+    let dockLeft = 0;
+    place = (node) => (node.hasAttribute("data-collab-dock") ? new DOMRect(dockLeft, bottom - 229, 600, 229) : null);
+    open("plan");
+    expect(corner()).toEqual({ left: "24px", bottom: `${24 + 229}px` });
+    dockLeft = 232;
+    relayout();
+    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
   });
 });

@@ -79,6 +79,7 @@ import {
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
 import { usePanesSwapped } from "../appearance";
+import { LeftRail, railScrollEnd } from "./LeftRail";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { SqueezeNotices } from "./SqueezeNotice";
 import { DOCUMENT_MIN_WIDTH, PANE_FIT_CLASS, planPaneMinWidth, WORLD_OVERVIEW_MIN_WIDTH } from "./paneFit";
@@ -1141,9 +1142,16 @@ function PlanWorkbench() {
         */
         <OutlineWorkbench
           frame={({ rail, pane }) => (
-            // 左栏只剩胶囊和建线框，收到 208（原来那棵节点树要 272），省下来的宽度给大纲。
-            <div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[208px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
-              <aside aria-label="故事线" data-float-rail="" style={swapPlaceStyle("rail", panesSwapped, 208)} className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">{rail}</aside>
+            /*
+              ~~左栏只剩胶囊和建线框，收到 208（原来那棵节点树要 272），省下来的宽度给大纲。~~ 10-12 起和创作页章树共用一个宽（`LeftRail`，
+              作者：「故事计划的系列页面中，左侧栏不像创作页中的左侧栏那样能够调整宽度……」），缺省 232；列宽是 `auto`，跟着那一栏自己的宽。
+              最窄 180 就放得下（线胶囊、建线框都在栏里，10-12 真浏览器量过），不夹。栏自己不滚（拖动边骑在它右沿上），里面那一层滚；
+              底边垫到浮窗按钮上面（`railScrollEnd`）。
+            */
+            <div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+              <LeftRail aria-label="故事线" style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
+                <div style={railScrollEnd("calc(1.25rem + var(--collab-dock-space, 0px))")} className="min-h-0 flex-1 overflow-y-auto px-4 pt-5">{rail}</div>
+              </LeftRail>
               <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
                 <div ref={fit.ref} data-pane-fit="故事线" {...squeezeProps(paneSqueezed)} className={`${PANE_FIT_CLASS} ${SQUEEZE_CLASS}`}>{pane}</div>
               </div>
@@ -1733,8 +1741,10 @@ function WorldWorkbench() {
    * 左边那一栏（搜索、新建、清单）。总览与单编模式共用同一份：单编模式里点另一份资料就
    * 换到那一份接着编（`switchDocument`，先排空这一份的写入），不是回到总览。
    */
+  // 底边 ~~`pb-[calc(1.5rem+var(--collab-dock-space,0px))]`~~ 至少垫到浮窗按钮上面（`railScrollEnd`）：清单长了，滚到底时最后一行停在
+  // 窗口左下角那颗按钮上面。
   const listAside = (
-    <aside data-float-rail="" className="min-h-full border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与参考资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
+    <aside data-float-rail="" style={railScrollEnd("calc(1.5rem + var(--collab-dock-space, 0px))")} className="min-h-full border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与参考资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
                 「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加
                 「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的那一条」，
                 不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。

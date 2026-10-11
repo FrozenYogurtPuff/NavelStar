@@ -3,6 +3,7 @@ import {
   effectiveRightWidth,
   fitWidths,
   getAppearance,
+  railWidth,
   rightMaxWidth,
   setAppearance,
   useAppearance,
@@ -40,6 +41,7 @@ import { Glyph } from "../ui";
 export function ResizeHandle({
   side,
   fill = false,
+  floor,
 }: {
   side: "left" | "right";
   /**
@@ -47,10 +49,15 @@ export function ResizeHandle({
    * 不传就照旧自己骑在边上（左栏那条）。
    */
   fill?: boolean;
+  /**
+   * 左栏那条：这一页的左栏最窄画多宽（`railWidth`，`LeftRail` 递进来）。从画出来的那个宽起拖，拖不到比它窄——夹在它上面没动的那一下
+   * 不写，存的那个共用宽度不改（别的页照旧是作者拖的那个宽）。不传是 `LEFT_RANGE.min`。
+   */
+  floor?: number;
 }) {
   const range =
     side === "left"
-      ? LEFT_RANGE
+      ? { min: railWidth(LEFT_RANGE.min, floor), max: LEFT_RANGE.max }
       : { min: RIGHT_RANGE.min, max: rightMaxWidth(window.innerWidth, getAppearance().leftWidth) };
   const dragging = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -58,10 +65,13 @@ export function ResizeHandle({
   // 从此选不中字，而且没有任何东西说得出为什么。
   useEffect(() => () => releaseBody(), []);
 
-  /** 屏幕上此刻这一格多宽。右栏读按窗口夹过的那个数（`effectiveRightWidth`）：窗口变窄过的话，从看得见的宽度起拖，不跳。 */
+  /**
+   * 屏幕上此刻这一格多宽。右栏读按窗口夹过的那个数（`effectiveRightWidth`）：窗口变窄过的话，从看得见的宽度起拖，不跳。左栏同理读这一页
+   * 画出来的那个宽（夹过这一页的最窄，`railWidth`）。
+   */
   const widthNow = () =>
     side === "left"
-      ? getAppearance().leftWidth
+      ? railWidth(getAppearance().leftWidth, floor)
       : effectiveRightWidth(getAppearance(), window.innerWidth);
 
   /*
@@ -72,8 +82,11 @@ export function ResizeHandle({
   const apply = (next: number) => {
     const held = getAppearance();
     if (side === "left") {
+      const wanted = Math.max(next, range.min);
+      // 这一页夹在它自己的最窄上、屏幕上没动：不写（存的若比它窄，那是别的页上拖的，留着）。
+      if (wanted === widthNow()) return;
       setAppearance({
-        leftWidth: fitWidths(next, effectiveRightWidth(held, window.innerWidth), window.innerWidth).left,
+        leftWidth: fitWidths(wanted, effectiveRightWidth(held, window.innerWidth), window.innerWidth).left,
       });
       return;
     }

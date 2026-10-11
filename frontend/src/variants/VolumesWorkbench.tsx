@@ -6,6 +6,7 @@ import type { Chapter, Volume, Work } from "../types";
 import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
+import { LeftRail, railScrollEnd } from "./LeftRail";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Chevron, Kicker } from "../ui";
@@ -790,13 +791,18 @@ export function VolumesSurface({
         坏了。**但 live 正画着卷的影子时照样画**（作者 10-05：空书上新添一卷「没有正确预览」）——~~`buckets.length > 0 &&`~~
         把那颗绿影胶囊连同这一整条一起藏了。影子一收（退出、放弃、采纳），空书照旧一整条都没有。
       */}
+      {/*
+        宽度 ~~`w-[232px]`~~：10-12 起和创作页章树共用一个宽、挂同一条拖动边（`LeftRail`，作者：「故事计划的系列页面中，左侧栏不像创作页
+        中的左侧栏那样能够调整宽度……」）。最窄 180 就放得下（卷胶囊折行、章名在栏里，10-12 真浏览器量过），不夹。栏自己不滚（拖动边
+        骑在它右沿上），里面那一层滚；底边垫到浮窗按钮上面（`railScrollEnd`）。
+      */}
       {(buckets.length > 0 || volumeShadow.ghosts.length > 0) && (
-        <aside
+        <LeftRail
           aria-label="卷与章"
-          data-float-rail=""
           style={swapPlaceStyle("rail", panesSwapped)}
-          className="min-h-0 w-[232px] shrink-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"
+          className="flex min-h-0 shrink-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]"
         >
+        <div style={railScrollEnd("calc(1.25rem + var(--collab-dock-space, 0px))")} className="min-h-0 flex-1 overflow-y-auto px-4 pt-5">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
             {/* 排在最前面的绿影（`afterId` 为 null）：第一卷前面。 */}
@@ -916,7 +922,8 @@ export function VolumesSurface({
             </Fragment>
             );
           })}
-        </aside>
+        </div>
+        </LeftRail>
       )}
 
       {/*

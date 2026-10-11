@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setAppearance } from "../appearance";
 import { work } from "../fixture";
 import {
   FLOAT_EDGE,
@@ -207,12 +208,16 @@ describe("常驻按钮", () => {
     expect(screen.getByRole("button", { name: "浮窗" })).toBeVisible();
   });
 
-  it("离这一页左栏 24px（创作页是左边章树，多宽就从哪算起）、底边在协作栏之上 24px", () => {
-    // jsdom 不排版：左栏量出来是 0 宽，按钮就退回「创作页章树那么宽」那一格（`appearance.leftWidth`）。量得出来时按量到的算，见
-    // `float-cross-page.test.tsx`。
+  // ~~「离这一页左栏 24px（创作页是左边章树，多宽就从哪算起）、底边在协作栏之上 24px」~~——作者 10-11：「浮窗那个action button，默认初始化
+  // 位置在界面左下角吧，现在在正文区域左下角还是有点遮挡，应默认移动到左侧栏左下角」。
+  it("没拖过时在窗口左下角：离窗口左边 24px、离窗口底 24px（不看左栏多宽、不垫协作栏）", () => {
     openWrite();
-    expect(launcherRoot().style.left).toBe(`${232 + 24}px`);
-    expect(launcherRoot().style.bottom).toBe("calc(var(--collab-dock-space, 0px) + 24px)");
+    expect(launcherRoot().style.left).toBe("24px");
+    expect(launcherRoot().style.bottom).toBe("24px");
+    // 章树拖宽了也不动。
+    act(() => setAppearance({ leftWidth: 300 }));
+    expect(launcherRoot().style.left).toBe("24px");
+    expect(launcherRoot().style.bottom).toBe("24px");
   });
 });
 

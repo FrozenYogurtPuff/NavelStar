@@ -15,10 +15,10 @@ import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { manuscriptCharacterCount, quotedText } from "../manuscript";
-import { MIN_VISIBLE_CENTER_WIDTH, useAppearance, usePanesSwapped } from "../appearance";
+import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { centerPaneStyle } from "./paneSwap";
-import { ResizeHandle } from "./ResizeHandle";
+import { LeftRail, railScrollEnd } from "./LeftRail";
 import { buildWritingBrief } from "../writingBrief";
 import { useFloatLayout } from "../floatLayout";
 import { floatContextAdditions } from "../floatContext";
@@ -658,7 +658,6 @@ function StructureTree({
   */
 }) {
   const session = useSession();
-  const appearance = useAppearance();
   const { chapter } = useChapter();
   /**
    * Which row in the tree below is the open one — null in a work with no
@@ -986,7 +985,8 @@ function StructureTree({
   return (
     /*
       宽度 ~~`w-[232px]`~~ 改成从那份程序设置里读（作者 2026-09-20 要的可拖动）。232 现在是
-      `DEFAULT_APPEARANCE.leftWidth`，同一个数，只是有了第二个来源。
+      `DEFAULT_APPEARANCE.leftWidth`，同一个数，只是有了第二个来源。10-12 起故事计划几页的左栏也读它、挂同一条拖动边
+      （`LeftRail`：宽度、拖动边、`relative`、`data-float-rail` 都在那一层），这一栏 180 就放得下，不夹。
 
       **`relative` 是跟着分割线补的**：热区用 `absolute` 骑在这一栏的右边上，没有这一层
       它会去找更外面那个定位祖先，然后落在整页的右边。
@@ -994,12 +994,7 @@ function StructureTree({
       `transition` 撤了：拖动时每一帧都在改宽度，留着的话栏会追着鼠标慢半拍，手感像在拉
       一根皮筋。
     */
-    <aside
-      data-float-rail=""
-      style={{ width: appearance.leftWidth }}
-      className="relative flex min-h-0 shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea]"
-    >
-      <ResizeHandle side="left" />
+    <LeftRail className="flex min-h-0 shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea]">
       <div
         className={`px-4 pt-4 transition ${
           dimmed ? "pointer-events-none opacity-35" : ""
@@ -1060,7 +1055,8 @@ function StructureTree({
         </TinyButton>
       </div>
       {/* `relative`：拖章那条插入线（`dropLine`）按树的内容定位、跟着内容一起滚。 */}
-      <div ref={treeRef} className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-6">
+      {/* 底边 ~~`pb-6`~~ 垫到浮窗按钮上面（`railScrollEnd`）：书长了，最后一卷的「＋ 添加章」滚到底时停在按钮上面，不被它盖住。 */}
+      <div ref={treeRef} style={railScrollEnd("1.5rem")} className="relative min-h-0 flex-1 overflow-y-auto px-2">
         {/* A package with nothing in it yet is the first one an author makes,
             so the tree says so rather than going blank and reading as a
             failure to load.
@@ -1875,7 +1871,7 @@ function StructureTree({
           }}
         />
       )}
-    </aside>
+    </LeftRail>
   );
 }
 
