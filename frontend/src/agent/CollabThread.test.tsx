@@ -2321,7 +2321,11 @@ describe("输入框底栏 · 整条靠右，发送是一颗 ↑", () => {
 });
 
 describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：后端正在等的那一次交上去", () => {
-  /** 一轮：先说一句，再调 `decide_proposals`（采纳 item-7、拒绝 item-8），参数分两段流；`TOOL_CALL_END` 之后停住，等 `gate` 才给结果。 */
+  /**
+   * 一轮：先说一句，再调 `decide_proposals`（采纳 item-7、拒绝 item-8），参数分两段流；同一次回复里并排的 `read_card` 紧跟着流完（真模型并排
+   * 调几个工具时就是这样：先流完这一次回复里所有的调用，再执行）——`decide_proposals` 还没有结果，runtime 却又更新了好几次。然后停住，
+   * 等 `gate` 才给两个结果。
+   */
   function heldDecisionRound(gate: Promise<void>): (threadId: string) => Response {
     return (threadId) => {
       const encoder = new TextEncoder();
@@ -2351,6 +2355,17 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
               { type: "TOOL_CALL_END", toolCallId: "call-ai" },
             ]),
           );
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          controller.enqueue(frame([{ type: "TOOL_CALL_START", toolCallId: "call-read", toolCallName: "read_card", parentMessageId: "m1" }]));
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          controller.enqueue(frame([{ type: "TOOL_CALL_ARGS", toolCallId: "call-read", delta: '{"id":"k1",' }]));
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          controller.enqueue(
+            frame([
+              { type: "TOOL_CALL_ARGS", toolCallId: "call-read", delta: '"at":"now"}' },
+              { type: "TOOL_CALL_END", toolCallId: "call-read" },
+            ]),
+          );
           await gate;
           controller.enqueue(
             frame([
@@ -2364,6 +2379,12 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
                     { item_id: "item-8", title: "青绫纸", outcome: "rejected", message: "已拒绝「青绫纸」" },
                   ],
                 }),
+              },
+              {
+                type: "TOOL_CALL_RESULT",
+                messageId: "t2",
+                toolCallId: "call-read",
+                content: JSON.stringify({ found: true, id: "k1", title: "沈砚", text: "照这条提议改过的沈砚。" }),
               },
               { type: "RUN_FINISHED", threadId, runId: "r1" },
             ]),
@@ -2384,8 +2405,10 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
     const onAiDecision = vi.fn();
     renderThread({ onAiDecision }, (node) => <StrictMode>{node}</StrictMode>);
     await send("可以，就这个");
-    // 变异点：拿掉「同一次只交一次」那一道（`aiDecided`），这里是好几次（每一次 runtime 更新、StrictMode 第二遍订阅各一次）。
     await waitFor(() => expect(onAiDecision).toHaveBeenCalled());
+    // 等并排的 `read_card` 流完（这几拍 `decide_proposals` 一直在等、runtime 一直在更新）。
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 80)));
+    // 变异点：拿掉「同一次只交一次」那一道（`aiDecided`），这里是好几次（read_card 流过来的每一拍 runtime 更新各一次）。
     expect(onAiDecision.mock.calls).toEqual([[threadIdForFocus(FOCUS), "call-ai", ["item-7"]]]);
     await act(async () => {
       release();
