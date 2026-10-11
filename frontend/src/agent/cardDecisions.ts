@@ -56,6 +56,12 @@ export type TogetherEnd = {
 };
 
 /**
+ * 单条「应用」走完或停下时交回的那一份（`LiveDeckHandle.adopt` 的 `onEnd`）：`ok` = 写进了作品、记成了已采纳；没成时 `why` 是停下那一句
+ * （同「一起采纳」停下那一路交出来的 `TogetherEnd.stop.why`，卡上那一句照旧由卡说）。
+ */
+export type AdoptEnd = { ok: true } | { ok: false; why: string };
+
+/**
  * 真正去做这几件事的那几只手——面板顶上那一层（`ChangeListPanel` 的 `ItemActions`）持有，
  * 这里只按主意分派。
  */
@@ -122,7 +128,11 @@ export type LiveDeckHandle = {
    * （它只发一趟 PATCH、不走采纳链），只在这一格里。
    */
   working: "adopt" | "reject" | null;
-  adopt: (() => void) | null;
+  /**
+   * 应用这一条。`onEnd`（可选）：落定或停下时回一次 `AdoptEnd`——AI 照作者的话采纳（`decide_proposals`，作者 10-11）要知道成没成、
+   * 没成为什么，好报给后端那一次工具调用。胶囊、面板、卡上都不传，照旧。
+   */
+  adopt: ((onEnd?: (end: AdoptEnd) => void) => void) | null;
   reject: (() => void) | null;
   revise: ((text: string) => void) | null;
   undo: (() => void) | null;

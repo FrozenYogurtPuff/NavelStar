@@ -207,6 +207,25 @@ function moreHitsLine(result: Json): string | null {
  * 所以补了一道遍历合同的守卫：`agent/tool-contract-coverage.test.ts`。
  */
 export const READERS: Readonly<Record<string, (result: Json) => string | null>> = {
+  /*
+    照作者的话采纳 / 拒绝之前的提议（作者 2026-10-11）：逐条说结局，一条一行——「照你的话采纳了「卡名」」「照你的话拒绝了「卡名」」，
+    没成的「没采纳「卡名」：<为什么>」，没动的「「卡名」：<为什么>」。卡名用工具回来的 `title`：后端给模型的「提议结局」那一段同一个名字。
+    整次被打回（空的、超过 10 条）只有一句 `message`，原样。
+  */
+  decide_proposals(result) {
+    const lines = list(result.results)
+      .filter(isObject)
+      .map((one) => {
+        const title = str(one.title);
+        const named = title === null ? "这一条" : `「${title}」`;
+        const message = str(one.message) ?? "";
+        if (one.outcome === "adopted") return `照你的话采纳了${named}`;
+        if (one.outcome === "rejected") return `照你的话拒绝了${named}`;
+        if (one.outcome === "not_adopted") return `没采纳${named}：${message.replace(/^没采纳成?：/, "")}`;
+        return title === null ? message : `${named}：${message}`;
+      });
+    return lines.length === 0 ? str(result.message) : joined(lines);
+  },
   read_chapter(result) {
     const head = [str(result.chapter_id), str(result.chapter_title)].filter((part) => part !== null).join(" · ");
     const paragraphs = list(result.paragraphs).map(str);

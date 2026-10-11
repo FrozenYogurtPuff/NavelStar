@@ -1,0 +1,164 @@
+import { describe, expect, it, vi } from "vitest";
+import { adoptForAi, AI_ADOPT_WAIT_MS, CANNOT_ADOPT, waitingAdoptions, type AiAdoptHands } from "./aiDecisions";
+import type { AdoptEnd, LiveDeckHandle } from "./cardDecisions";
+
+/**
+ * AI 照作者的话采纳之前的提议（作者 2026-10-11）——前端那一半里不碰 React 的两件事：从对话消息里认出后端正在等的那一次
+ * （`waitingAdoptions`），和替 AI 按下「应用」（`adoptForAi`）。会话那一层（没包的那只手、光标不跳、兜底面板挂上又卸掉）在
+ * `variants/ai-decide.test.tsx`；认段只交一次在 `CollabThread.test.tsx`。
+ */
+
+const call = (callId: string, args: unknown, result?: unknown) => ({
+  type: "tool-call",
+  toolCallId: callId,
+  toolName: "decide_proposals",
+  args,
+  argsText: JSON.stringify(args),
+  ...(result === undefined ? {} : { result }),
+});
+
+describe("waitingAdoptions：后端正在等的那几次、要采纳的那几条", () => {
+  it("参数到齐、还没有结果的才算；只要 adopt 的、按给的先后、去重", () => {
+    const messages = [
+      { role: "user", content: [{ type: "text", text: "可以，就这个" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "好。" },
+          call("c1", {
+            decisions: [
+              { item_id: "b", decision: "adopt" },
+              { item_id: "x", decision: "reject" },
+              { item_id: " a ", decision: "adopt" },
+              { item_id: "b", decision: "adopt" },
+              { item_id: 7, decision: "adopt" },
+            ],
+          }),
+          // 参数还在流（assistant-ui 只在整串是合法 JSON 时才解析，之前是 `{}`）：不算。
+          call("c2", {}),
+          // 有了结果的是历史：不算。
+          call("c3", { decisions: [{ item_id: "z", decision: "adopt" }] }, { results: [] }),
+          // 只拒绝：后端自己做，不交。
+          call("c4", { decisions: [{ item_id: "y", decision: "reject" }] }),
+          { type: "tool-call", toolCallId: "c5", toolName: "propose_card", args: { decisions: [{ item_id: "q", decision: "adopt" }] } },
+        ],
+      },
+    ];
+    expect(waitingAdoptions(messages)).toEqual([{ callId: "c1", itemIds: ["b", "a"] }]);
+  });
+});
+
+/** 一只登记上来的入口：`adopt` 按下去就记一笔、照 `end` 回报（`null` = 永远不回）。 */
+function handle(itemId: string, over: Partial<LiveDeckHandle> = {}, end: AdoptEnd | null = { ok: true }): LiveDeckHandle & { pressed: number } {
+  const made = {
+    itemId,
+    busy: false,
+    working: null,
+    adopt: (onEnd?: (end: AdoptEnd) => void) => {
+      made.pressed += 1;
+      if (end !== null) queueMicrotask(() => onEnd?.(end));
+    },
+    reject: () => undefined,
+    revise: null,
+    undo: null,
+    adoptTogether: null,
+    pressed: 0,
+    ...over,
+  };
+  return made;
+}
+
+/** 假时钟：`sleep` 当场把钟拨过去，再让出一拍。 */
+function hands(deckOf: AiAdoptHands["deckOf"]): AiAdoptHands & { reports: [string, string][]; clock: { now: number } } {
+  const clock = { now: 0 };
+  const reports: [string, string][] = [];
+  return {
+    deckOf,
+    report: (itemId, why) => reports.push([itemId, why]),
+    sleep: async (ms) => {
+      clock.now += ms;
+      await Promise.resolve();
+    },
+    now: () => clock.now,
+    reports,
+    clock,
+  };
+}
+
+describe("adoptForAi：替 AI 按下「应用」", () => {
+  it("按的是登记表里那一只，带着 onEnd；成了不报", async () => {
+    const b = handle("b");
+    const h = hands((itemId) => (itemId === "b" ? b : null));
+    await adoptForAi(["b"], h);
+    expect(b.pressed).toBe(1);
+    expect(h.reports).toEqual([]);
+  });
+
+  it("没成：把停下那一句报回去", async () => {
+    const b = handle("b", {}, { ok: false, why: "这一步没有写进作品、也没有记成已采纳" });
+    const h = hands(() => b);
+    await adoptForAi(["b"], h);
+    expect(h.reports).toEqual([["b", "这一步没有写进作品、也没有记成已采纳"]]);
+  });
+
+  it("作者正对这一条落定（working）：不按第二下、也不报", async () => {
+    const b = handle("b", { working: "adopt" });
+    const h = hands(() => b);
+    await adoptForAi(["b"], h);
+    expect(b.pressed).toBe(0);
+    expect(h.reports).toEqual([]);
+  });
+
+  it("面板正忙着别的一条（busy）：等它空出来再按", async () => {
+    const b = handle("b", { busy: true });
+    const h = hands(() => b);
+    const done = adoptForAi(["b"], h);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(b.pressed).toBe(0);
+    b.busy = false;
+    await done;
+    expect(b.pressed).toBe(1);
+  });
+
+  it("卡上没有「应用」：报 CANNOT_ADOPT", async () => {
+    const h = hands(() => handle("b", { adopt: null }));
+    await adoptForAi(["b"], h);
+    expect(h.reports).toEqual([["b", CANNOT_ADOPT]]);
+  });
+
+  it("登记表里一直没有它：到时就放手，不按、不报（后端同一刻回「没有执行」）", async () => {
+    const h = hands(() => null);
+    await adoptForAi(["b"], h);
+    expect(h.clock.now).toBeGreaterThanOrEqual(AI_ADOPT_WAIT_MS);
+    expect(h.reports).toEqual([]);
+  });
+
+  it("按下去之后 onEnd 永远不来（面板卸掉了）：到时就不等了", async () => {
+    const b = handle("b", {}, null);
+    const h = hands(() => b);
+    await adoptForAi(["b"], h);
+    expect(b.pressed).toBe(1);
+    expect(h.reports).toEqual([]);
+  });
+
+  it("几条按次序走：前一条落定了才按下一条", async () => {
+    const order: string[] = [];
+    let finishA: (end: AdoptEnd) => void = () => undefined;
+    const a = handle("a", {
+      adopt: (onEnd) => {
+        order.push("a-pressed");
+        finishA = (end) => onEnd?.(end);
+      },
+    });
+    const b = handle("b", { adopt: (onEnd) => (order.push("b-pressed"), onEnd?.({ ok: true })) });
+    // 睡下去就不醒：这一条只看「等落定」那一下，没有轮询可走（醒得了的话，等结局那场竞速会被它抢先）。
+    const sleep = vi.fn(() => new Promise<void>(() => undefined));
+    const done = adoptForAi(["a", "b"], { deckOf: (id) => (id === "a" ? a : b), report: () => undefined, sleep, now: () => 0 });
+    await Promise.resolve();
+    expect(order).toEqual(["a-pressed"]);
+    finishA({ ok: true });
+    await done;
+    expect(order).toEqual(["a-pressed", "b-pressed"]);
+  });
+});

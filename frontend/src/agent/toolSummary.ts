@@ -140,6 +140,17 @@ export type LookupPlanNodeDescendantCount = (id: string) => number | null;
  * 屏幕上那句话看着完全正常，只是它说的是**另一刻**。八个参数我也不喜欢；打包成
  * 一个对象要改一百多条调用的形状，那笔账更贵，而且改的是测试不是产品代码。
  */
+/** `decide_proposals` 那一句：「照你的话拍板：采纳 1 条、拒绝 2 条」。见 `toolSummary` 里那一支。 */
+function decideProposalsSummary(args: Record<string, unknown>): string | null {
+  const decisions = Array.isArray(args.decisions) ? args.decisions.filter(isDict) : [];
+  const adopt = decisions.filter((one) => one.decision === "adopt").length;
+  const reject = decisions.filter((one) => one.decision === "reject").length;
+  const parts = [adopt > 0 ? `采纳 ${adopt} 条` : null, reject > 0 ? `拒绝 ${reject} 条` : null].filter(
+    (part): part is string => part !== null,
+  );
+  return parts.length === 0 ? null : `照你的话拍板：${parts.join("、")}`;
+}
+
 export function toolSummary(
   name: string,
   rawArgs: unknown,
@@ -194,6 +205,13 @@ export function toolSummary(
       一条能用的都没有（参数坏了）→ `null`，只显示工具名。**不编兜底文案**，同本文件
       抬头那条规矩：编一句通用话比留空更糟，它看起来像知道。
     */
+    /*
+      照作者的话采纳 / 拒绝之前的提议（作者 2026-10-11）。这一句只看参数：要采纳几条、拒绝几条。**成没成不在这里说**——参数里没有，
+      采纳要等前端写进作品；逐条的结局（采纳了「谁」、没采纳「谁」为什么）在底下那一行，照工具回来的那一份写（`stepDescription`）。
+      一条认得出的都没有（参数坏了）→ `null`，只显示工具名。
+    */
+    case "decide_proposals":
+      return decideProposalsSummary(args);
     case "offer_directions": {
       const directions = directionsIn(args.directions);
       if (directions.length === 0) return null;

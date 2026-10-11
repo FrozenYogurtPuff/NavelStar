@@ -88,6 +88,11 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
     的卡。叫法跟着摘要句走（本文件抬头那条规矩）：摘要句说「方向」，这里就写「方向」。
   */
   offer_directions: "给几个方向",
+  /*
+    照作者的话采纳 / 拒绝之前的提议（作者 2026-10-11）。不带「提议」二字：它不生出新卡，是对已有的卡拍板。摘要句说采纳 / 拒绝了几条，
+    底下那一行逐条说采纳了「谁」、拒绝了「谁」（`stepDescription`）。
+  */
+  decide_proposals: "照你的话拍板",
 };
 
 /**

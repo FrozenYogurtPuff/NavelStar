@@ -455,17 +455,34 @@ def list_change_sets(package: str | Path, thread_id: str | None = None) -> list[
 
 
 def list_thread_items(
-    package: str | Path, thread_id: str, *, limit: int = 20,
+    package: str | Path, thread_id: str, *, limit: int = 20, status: ChangeStatus | None = None,
 ) -> list[dict[str, Any]]:
-    """Return the thread's newest items, restored to creation order."""
+    """Return the thread's newest items, restored to creation order.
+
+    ``status`` keeps only the items in that status (the newest ``limit`` of them); ``None`` keeps all.
+    """
     conn = _open(package)
     try:
+        where, args = ("s.thread_id=?", (thread_id,)) if status is None else ("s.thread_id=? AND i.status=?", (thread_id, status))
         rows = conn.execute(
             "SELECT i.* FROM change_item i JOIN change_set s ON s.id=i.set_id "
-            "WHERE s.thread_id=? ORDER BY s.created_at DESC, s.rowid DESC, i.position DESC LIMIT ?",
-            (thread_id, limit),
+            f"WHERE {where} ORDER BY s.created_at DESC, s.rowid DESC, i.position DESC LIMIT ?",
+            (*args, limit),
         ).fetchall()
         return [_row(row) for row in reversed(rows)]
+    finally:
+        conn.close()
+
+
+def count_thread_items(package: str | Path, thread_id: str, status: ChangeStatus) -> int:
+    """How many of the thread's items are in ``status`` (to say how many a capped ``list_thread_items`` left out)."""
+    conn = _open(package)
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM change_item i JOIN change_set s ON s.id=i.set_id WHERE s.thread_id=? AND i.status=?",
+            (thread_id, status),
+        ).fetchone()
+        return int(row[0])
     finally:
         conn.close()
 
@@ -528,6 +545,19 @@ def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
     try:
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         return _row(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def get_item_in_thread(package: str | Path, item_id: str) -> tuple[dict[str, Any], str] | None:
+    """这一条，连同它属于哪条对话（`change_set.thread_id`）。找不到是 `None`。`agent.decide_proposals` 核「是不是这条对话里的」用。"""
+    conn = _open(package)
+    try:
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            return None
+        owner = conn.execute("SELECT thread_id FROM change_set WHERE id=?", (row["set_id"],)).fetchone()
+        return (_row(row), str(owner[0])) if owner is not None else None
     finally:
         conn.close()
 
@@ -1352,6 +1382,29 @@ def update_status(
         updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
         return _row(updated)
+    finally:
+        conn.close()
+
+
+def reject_if_pending(package: str | Path, item_id: str) -> tuple[bool, dict[str, Any]]:
+    """AI 照作者的话拒绝一条（`agent.decide_proposals`，作者 10-11）：**只认还待处理的**。
+
+    写法同作者点「放弃」（`update_status(…, "rejected")`）：只改状态，理由那一格原样（AI 不写理由）；拒绝不顶掉同组别的版本，那一路也不顶。
+    不同的只有这一道条件（CONTROL 10-11）：`update_status` 不看原来是什么状态、后写的赢；这里是 `UPDATE … WHERE status='pending'`——作者那边
+    刚好先拿了主意（采纳了、自己放弃了、被同组另一版顶掉了），一个字不动，回 `(False, 那一条现在的样子)`，工具照实说「作者那边已经有结论了」。
+
+    找不到这一条：`KeyError`，同 `update_status`。
+    """
+    conn = _open(package)
+    try:
+        changed = conn.execute(
+            "UPDATE change_item SET status='rejected' WHERE id=? AND status='pending'", (item_id,),
+        ).rowcount == 1
+        conn.commit()
+        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise KeyError("change item not found")
+        return changed, _row(row)
     finally:
         conn.close()
 

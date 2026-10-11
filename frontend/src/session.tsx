@@ -104,6 +104,7 @@ import {
   patchCardCategory,
   deleteCardCategory as deleteCardCategoryWrite,
   putCardCategoryOrder,
+  reportAiDecisionMiss,
 } from "./api/writes";
 import {
   chaptersDropped,
@@ -197,6 +198,7 @@ import {
   type LiveSeed,
   type LiveState,
 } from "./liveMode";
+import { adoptForAi } from "./agent/aiDecisions";
 import type { LiveDeckHandle, TogetherEnd } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
 import { cardReveal, type CardRef } from "./cardTemplates";
@@ -472,6 +474,18 @@ export type Session = {
    * 停下跳到停下的那一条）。预览没开、这几条一条都不在这一次的队列里时是 `null`（照旧不跳）。
    */
   liveCardTogether: (itemIds: readonly string[]) => ((end: TogetherEnd) => void) | null;
+  /**
+   * AI 照作者的话采纳之前的提议（`decide_proposals`，作者 2026-10-11）：对话那一格（`CollabThread`）认出后端正在等的那一次调用，把要采纳的
+   * 那几条交到这里。会话按次序替 AI 按下「应用」（`agent/aiDecisions.ts` 的 `adoptForAi`）——用的是登记表里**没包的那只手**，同侧栏卡上
+   * 那两颗：不走 `afterDecision`，落定之后 live 光标不跳，胶囊正停在那一条上就原位换成「已应用」（作者没按，不拽他，CONTROL 10-11）。
+   * 没成把卡上那一句报回后端那一次调用（`reportAiDecisionMiss`）。同一次调用只交一次由交的那一头管。
+   */
+  noteAiDecision: (threadId: string, callId: string, itemIds: readonly string[]) => void;
+  /**
+   * 有 AI 的采纳还没走完。兜底面板（`LiveDeckHost`）照它也挂上：卡没画出来（协作栏收着、那一轮切到「过程」、合成那一行折着）时，登记表里
+   * 那一条只能由它登记；走完才卸——采纳是那个面板在做，半路卸掉，记账那一步就没人收了。
+   */
+  aiAdopting: boolean;
   /**
    * 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。
    *
@@ -2977,6 +2991,28 @@ function SessionState({
     // `liveDeckOf` 只读 ref（登记表），每次渲染一份新的；登记表变没变由 `liveDeckVersion` 说。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveCursorId, liveDeckVersion]);
+  /** 见 `Session.aiAdopting`：还没走完的那几次 AI 采纳（按 `decide_proposals` 调用数）。 */
+  const [aiAdoptingCount, setAiAdoptingCount] = useState(0);
+  /** AI 的采纳一次一次排着做：同一个面板同一时刻只做一件，几次调用挤在一起也不抢。 */
+  const aiQueueRef = useRef<Promise<void>>(Promise.resolve());
+  /** 见 `Session.noteAiDecision`。 */
+  const noteAiDecision = useCallback((threadId: string, callId: string, itemIds: readonly string[]) => {
+    setAiAdoptingCount((count) => count + 1);
+    aiQueueRef.current = aiQueueRef.current
+      .then(() =>
+        adoptForAi(itemIds, {
+          // 没包的那只手（同侧栏卡上那两颗）：按下去那一刻再去登记表里取，理由同 `wrapLiveDeck` 头上那一段。
+          deckOf: (itemId) => liveDeckOf(itemId)?.handle ?? null,
+          report: (itemId, why) => void reportAiDecisionMiss(threadId, callId, itemId, why),
+          sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+          now: () => Date.now(),
+        }),
+      )
+      .catch(() => undefined)
+      .then(() => setAiAdoptingCount((count) => count - 1));
+    // `liveDeckOf` 只读 ref（登记表）；别的都是模块里的函数。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   /** 正看着的这一处有几版、画的是第几版（L7）。只有一版时是 `null`，胶囊上不摆那一格。 */
   const liveVersionNav = useMemo(() => liveVersions(live), [live]);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
@@ -8219,6 +8255,8 @@ function SessionState({
       liveFollow,
       liveCardDecided,
       liveCardTogether,
+      noteAiDecision,
+      aiAdopting: aiAdoptingCount > 0,
       liveStep: (delta) => runLiveFollowing({ kind: "stepped", delta, now: Date.now() }),
       liveJump: (index) => {
         const state = liveRef.current;
@@ -9051,6 +9089,8 @@ function SessionState({
       noteCardOrder,
       liveApplying,
       liveBatchNote,
+      // AI 的采纳还没走完：兜底面板照它挂（`LiveDeckHost`）。漏掉它，挂上 / 卸掉都晚一次别的变动。
+      aiAdoptingCount,
       threadPin,
       collabRevealToken,
       selectionRequest,

@@ -1966,6 +1966,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
             {"id": "a", "title": "方向一", "note": "说明一"},
             {"id": "b", "title": "方向二", "note": "说明二"},
         ]}),
+        # 照作者的话采纳 / 拒绝（作者 10-11）：一条找不到的，回「找不到这一条提议」、照样落表一次。
+        "decide_proposals": (agent_module.decide_proposals_tool, {"decisions": [{"item_id": "missing", "decision": "reject"}]}),
         "search_manuscript": (agent_module.search_manuscript_tool, {"query": "夜", "mode": "keyword", "chapter_ids": None, "limit": 8}),
         "list_chapters": (agent_module.list_chapters_tool, {"volume_id": None, "offset": 0, "limit": 3}),
         "list_story_lines": (agent_module.list_story_lines_tool, {}),
@@ -2789,10 +2791,11 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）；~~30~~：10-06 加了 list_card_categories（设定卡的分类和模板）。
-    assert len(recorded) == 31
+    # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）；~~30~~：10-06 加了 list_card_categories（设定卡的分类和模板）；
+    # ~~31~~：10-12 加了 decide_proposals（照作者的话采纳 / 拒绝之前的提议）。
+    assert len(recorded) == 32
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十一个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十二个名字写死了工具名和参数"
     )
 
 

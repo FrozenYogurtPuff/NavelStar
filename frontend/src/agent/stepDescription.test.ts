@@ -408,3 +408,35 @@ describe("过程描述 · 读技能", () => {
     );
   });
 });
+
+describe("decide_proposals：照作者的话拍板那一步，底下逐条说结局（作者 2026-10-11）", () => {
+  it("采纳了谁、拒绝了谁、没采纳的为什么、没动的为什么，一条一行；卡名用工具回来的 title", () => {
+    const result = {
+      results: [
+        { item_id: "a", title: "沈砚", outcome: "adopted", message: "已采纳「沈砚」" },
+        { item_id: "b", title: "青绫纸", outcome: "rejected", message: "已拒绝「青绫纸」" },
+        { item_id: "c", title: "南市", outcome: "not_adopted", message: "没采纳成：卡上那一段对不上了" },
+        { item_id: "d", title: "火班", outcome: "not_adopted", message: "作者那边 30 秒内没有执行，现在算没采纳" },
+        { item_id: "e", title: "对质", outcome: "not_adopted", message: "没采纳：这一轮不是从界面上发的，作者那边没法执行" },
+        { item_id: "f", title: null, outcome: "skipped", message: "找不到这一条提议" },
+        { item_id: "g", title: "入司", outcome: "skipped", message: "这一条已经有结论了（已采纳），没再动" },
+      ],
+    };
+    expect(stepDescription("decide_proposals", JSON.stringify(result))).toBe(
+      [
+        "照你的话采纳了「沈砚」",
+        "照你的话拒绝了「青绫纸」",
+        "没采纳「南市」：卡上那一段对不上了",
+        "没采纳「火班」：作者那边 30 秒内没有执行，现在算没采纳",
+        "没采纳「对质」：这一轮不是从界面上发的，作者那边没法执行",
+        "找不到这一条提议",
+        "「入司」：这一条已经有结论了（已采纳），没再动",
+      ].join("\n"),
+    );
+  });
+
+  it("整次被打回（空的、超过 10 条）：只有那一句 message，原样", () => {
+    const refused = { error: "too_many", message: "一次最多 10 条，这一次给了 11 条，一条都没动；分几次调" };
+    expect(stepDescription("decide_proposals", JSON.stringify(refused))).toBe(refused.message);
+  });
+});

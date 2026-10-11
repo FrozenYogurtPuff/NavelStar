@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
+from . import ai_decisions
 from .agent_tools import (
     NO_CHAPTERS_MESSAGE,
     NO_STORY_LINES,
@@ -90,8 +92,12 @@ from .change_set import (
     InvalidDerivedFromItem,
     InvalidTarget,
     append_item,
+    count_thread_items,
     derived_from_item,
+    get_item,
+    get_item_in_thread,
     list_thread_items,
+    reject_if_pending,
     validate_derived_from_item,
 )
 from .collab import (
@@ -120,6 +126,9 @@ class AgentDeps:
     round_id: str
     summary_generator: Any | None = None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    # 这一轮是不是从界面上发的（`forwardedProps.canDecide`，CONTROL 10-11）：只有界面那一头会照 `decide_proposals` 去采纳，curl、夹具
+    # 直接打的一轮没人执行，采纳当场回「没采纳」，不白等。
+    can_decide: bool = False
 
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         self.tool_calls.append({"name": name, "arguments": arguments, "result": result})
@@ -285,6 +294,8 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_beat_structure_tool, name="propose_beat_structure", sequential=True)
     for tool, name in ((propose_time_point_tool, "propose_time_point"), (propose_relation_tool, "propose_relation")):
         target.tool(tool, name=name, sequential=True)
+    # 照作者的话采纳 / 拒绝之前的提议（作者 10-11）：同 propose_*，sequential——排在它后面的工具等它回来（采纳写进作品之后）才跑。
+    target.tool(decide_proposals_tool, name="decide_proposals", sequential=True)
 
 
 def offer_directions_tool(
@@ -302,6 +313,139 @@ def offer_directions_tool(
     else:
         result = {"message": "已提供方向"}
     return ctx.deps.call("offer_directions", args, result)
+
+
+# ---------------------------------------------------------------------------
+# AI 照作者的话采纳 / 拒绝之前的提议（作者 10-11：「ai交互应该可以调用工具放弃或采纳之前的proposal，比如用户如果说，可以，接着这个xx，那就
+# 可以接受。如果说你这个都太差了，你改成xxx，那就应该拒绝。」；设计 `docs/ai-decide/design-be-ai-decide.md`，CONTROL 10-11 定）。
+#
+# - **拒绝**：工具里当场记 `rejected`，同作者点「放弃」那一路（不写理由），只认还待处理的（`change_set.reject_if_pending`）。
+# - **采纳**：后端不落作品。前端在这一次调用还没返回时就看得到它和参数（AG-UI 先流完 `TOOL_CALL_END` 才执行工具），照作者点「应用」那条
+#   路写进作品、记成 `adopted`；这里等库里那一条变成 `adopted`（成了），或前端报上来没成（`ai_decisions`），或 30 秒到了。**库里不是
+#   `adopted` 就不回「已采纳」。** 成了把 `deps.work` 换成采纳之后的作品：这一轮后面那几次读、提议对着的是新的。
+# - `sequential=True`（同 `propose_*`）：同一次回复里排在它后面的工具，等它回来才跑。
+# ---------------------------------------------------------------------------
+
+DECIDE_LIMIT = 10
+"""一次最多拍板几条（CONTROL 10-11）：一句话里指几条，10 条够了。"""
+
+ADOPT_WAIT_SECONDS = 30.0
+"""采纳那一条等前端执行最多等多久（CONTROL 10-11）。之后作者在界面上点了确认照样采纳，不做「超时撤回」。"""
+
+ADOPT_POLL_SECONDS = 0.2
+"""等的时候多久看一次库和前端报的「没采纳成」。"""
+
+DECIDE_STATUS_WORDS: dict[str, str] = {
+    "adopted": "已采纳", "rejected": "已拒绝", "superseded": "已被同组选择取代", "reverted": "采纳后已撤回", "stale": "已失效",
+}
+"""一条已经有结论的提议，结论怎么说（同「提议结局」那一段的说法）。"""
+
+
+class DecisionArg(BaseModel):
+    """`decide_proposals` 的一项。decision 不用 Literal：写错了交给工具回一句列出合法值的话（`_choices`）。"""
+
+    item_id: Annotated[str, Field(description="提议的 id：提议工具回给你的 item.id，或者开场「还在待定的提议」那一段里写着的 id。")]
+    decision: Annotated[str, _choices("adopt 采纳（写进作品）；reject 拒绝。", ["adopt", "reject"])]
+
+
+def _decided(item_id: str, title: str | None, outcome: str, message: str) -> dict[str, Any]:
+    """回给模型的一条：`outcome` 是 adopted / rejected / not_adopted / skipped，界面「过程」那一步照它认；`message` 是给模型的那句话。"""
+    return {"item_id": item_id, "title": title, "outcome": outcome, "message": message}
+
+
+async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str) -> tuple[bool, str]:
+    """等前端把这一条采纳下来：库里变成 `adopted` 就成；前端报了没成、作者那边先有了别的结论、到了 `ADOPT_WAIT_SECONDS` 就不成。
+
+    在协程里等、每一拍去线程里读一次库（不在事件循环上碰 sqlite）：同一轮别的东西（前端那一趟写入、记账、别的请求）照常被服务；连接断了
+    这一次跟着取消，不像同步工具那样占着一个工作线程等满 30 秒。先看库再看前端的报告：前端报「没成」的同时作者刚好点成了，以库为准。
+    """
+    import anyio
+
+    deadline = time.monotonic() + ADOPT_WAIT_SECONDS
+    while True:
+        item = await anyio.to_thread.run_sync(get_item, deps.package, item_id)
+        status = None if item is None else str(item["status"])
+        if status == "adopted":
+            return True, ""
+        if status is None:
+            return False, "没采纳：这一条提议不见了"
+        if status != "pending":
+            return False, f"没采纳：作者那边已经有结论了（{DECIDE_STATUS_WORDS.get(status, status)}）"
+        why = ai_decisions.take_miss(deps.package, deps.thread_id, call_id, item_id)
+        if why is not None:
+            return False, f"没采纳成：{why}"
+        if time.monotonic() >= deadline:
+            return False, f"作者那边 {ADOPT_WAIT_SECONDS:g} 秒内没有执行，现在算没采纳"
+        await anyio.sleep(ADOPT_POLL_SECONDS)
+
+
+async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set[str]) -> dict[str, Any]:
+    """一条：找不到、不在这条对话里、认不出的 decision、已经有结论的，这一条不动、说为什么；别的照做。"""
+    import anyio
+
+    item_id = one.item_id.strip()
+    if item_id in seen:
+        return _decided(item_id, None, "skipped", "这一次里重复给了这一条，只照第一次做")
+    seen.add(item_id)
+    found = await anyio.to_thread.run_sync(get_item_in_thread, deps.package, item_id)
+    if found is None:
+        return _decided(item_id, None, "skipped", "找不到这一条提议")
+    item, owner = found
+    if owner != deps.thread_id:
+        return _decided(item_id, None, "skipped", "这一条不在这条对话里")
+    title = _proposal_target_name(deps.work, item)
+    if one.decision not in {"adopt", "reject"}:
+        return _decided(item_id, title, "skipped", "decision 只能是 adopt（采纳）或 reject（拒绝）")
+    status = str(item["status"])
+    if status != "pending":
+        return _decided(item_id, title, "skipped", f"这一条已经有结论了（{DECIDE_STATUS_WORDS.get(status, status)}），没再动")
+    if one.decision == "reject":
+        changed, now = await anyio.to_thread.run_sync(reject_if_pending, deps.package, item_id)
+        if changed:
+            return _decided(item_id, title, "rejected", f"已拒绝「{title}」")
+        word = DECIDE_STATUS_WORDS.get(str(now["status"]), str(now["status"]))
+        return _decided(item_id, title, "skipped", f"没拒绝：作者那边已经有结论了（{word}）")
+    if not deps.can_decide:
+        return _decided(item_id, title, "not_adopted", "没采纳：这一轮不是从界面上发的，作者那边没法执行")
+    adopted, why = await _await_adoption(deps, call_id, item_id)
+    if not adopted:
+        return _decided(item_id, title, "not_adopted", why)
+    # 这一轮后面那几次读、提议对着的要是采纳之后的作品（「可以，接着这个写」）：开场那一刻读的那一份换掉。
+    deps.work = await anyio.to_thread.run_sync(load_work, deps.package)
+    return _decided(item_id, title, "adopted", f"已采纳「{title}」")
+
+
+async def decide_proposals_tool(
+    ctx: RunContext[AgentDeps],
+    decisions: Annotated[list[DecisionArg], Field(description=f"要拍板的那几条，每一条 {{item_id, decision}}，按给的先后做；一次最多 {DECIDE_LIMIT} 条。")],
+) -> dict[str, Any]:
+    """照作者这一句话，对这条对话里还待处理的提议拍板：采纳（写进作品）或拒绝。
+
+- 只在作者这句话明确指向某几条时才用：「可以」「就这个」「接着这个写」，而你说得出是哪几条 → 采纳；「太差了」「不要这个」「换掉」 → 拒绝。
+- 指不清是哪几条（这条对话里待处理的不止一组，作者没说是哪一个），就别动，先问作者。
+- 作者说「你改成 xxx」：先用这个工具拒绝旧的那几条，再按他的话提新的。
+- 采纳要等作者那边真写进作品才算数。结果里每一条写明「已采纳」「已拒绝」或为什么没成；没写「已采纳」的一律当没采纳，别跟作者说已经改好了。
+- 要在采纳之后的作品上接着写：先单独调这个工具、等它回来，再读、再提议。和它同一次回复一起提的，是照采纳之前的作品写的。
+
+item_id 是提议的 id：提议工具回给你的 item.id，或者开场「还在待定的提议」那一段里写着的 id。decision 只能是 adopt（采纳）或 reject（拒绝）。"""
+    given = [one if isinstance(one, DecisionArg) else DecisionArg.model_validate(one) for one in decisions]
+    args = {"decisions": [one.model_dump() for one in given]}
+    deps = ctx.deps
+    if not given:
+        result: dict[str, Any] = {"error": "no_decisions", "message": "decisions 是空的，一条都没动"}
+    elif len(given) > DECIDE_LIMIT:
+        result = {"error": "too_many",
+                  "message": f"一次最多 {DECIDE_LIMIT} 条，这一次给了 {len(given)} 条，一条都没动；分几次调"}
+    else:
+        call_id = str(getattr(ctx, "tool_call_id", None) or "")
+        # 前端可能在后端轮到某一条之前就报上来「没采纳成」：这一次调用从头到尾都收它的报告。
+        ai_decisions.open_wait(deps.package, deps.thread_id, call_id)
+        try:
+            seen: set[str] = set()
+            result = {"results": [await _decide_one(deps, call_id, one, seen) for one in given]}
+        finally:
+            ai_decisions.close_wait(deps.package, deps.thread_id, call_id)
+    return deps.call("decide_proposals", args, result)
 
 
 def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | list[int] | None:
@@ -1821,6 +1965,27 @@ def opening_inventory(work: dict[str, Any]) -> str:
     return f"{OPENING_LEAD}：这条对话开始时书里有 " + "；".join(parts) + "。这是开这条对话时的数，书改了以工具查到的为准。"
 
 
+PENDING_LISTED_LIMIT = 40
+"""「还在待定的提议」那一段最多列几条（CONTROL 10-11）。更多的说一句还有几条没列。"""
+
+
+def _pending_with_ids(work: dict[str, Any], package: str, thread_id: str) -> str | None:
+    """这条对话里还在待定的提议，**每一条带 id**（`decide_proposals` 认的就是它），按创建先后、最多 `PENDING_LISTED_LIMIT` 条。
+
+    「最近的提议结局」那一段只列最近 20 条、不带 id，而「第 N 条」是那一条在它那一轮里的位置，几轮下来重号——模型要拍板早几轮的待定
+    提议时既找不全、也指不准。这一段在「这一轮的那一段」里（历史之后、作者这句话前面），不进固定段，提示词缓存不受影响。
+    """
+    pending = list_thread_items(package, thread_id, limit=PENDING_LISTED_LIMIT, status="pending")
+    if not pending:
+        return None
+    lines = [f"id：{item['id']}｜第 {item['position'] + 1} 条｜{item['kind']}｜{_proposal_target_name(work, item)}" for item in pending]
+    more = count_thread_items(package, thread_id, "pending") - len(pending)
+    if more > 0:
+        lines.append(f"（另有 {more} 条更早的待定提议没列出来）")
+    return (f"这条对话里还在待定的提议（按创建顺序，最多 {PENDING_LISTED_LIMIT} 条；"
+            "作者要采纳或拒绝其中哪几条时用 decide_proposals，认的是这里的 id）：\n" + "\n".join(lines))
+
+
 def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> str | None:
     items = list_thread_items(package, thread_id, limit=20)
     if not items:
@@ -1851,7 +2016,9 @@ def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> st
         if item.get("outcomeNote"):
             fields.append(f"作者理由：{item['outcomeNote']}")
         lines.append("｜".join(fields))
-    return "这条对话最近的提议结局（最多 20 条，按创建顺序）：\n" + "\n".join(lines)
+    recent = "这条对话最近的提议结局（最多 20 条，按创建顺序）：\n" + "\n".join(lines)
+    pending = _pending_with_ids(work, package, thread_id)
+    return recent if pending is None else f"{recent}\n{pending}"
 
 def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     messages = payload.get("messages")
@@ -2104,6 +2271,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     context_text = _context_text(payload)
     forwarded_props = payload.get("forwardedProps")
     include_recap = isinstance(forwarded_props, dict) and forwarded_props.get("includeRecap") is True
+    # 只认 JSON 的 true（同 `includeRecap`）：界面发的一律带；不带的（curl、夹具直接打）`decide_proposals` 采纳当场回「没采纳」。
+    can_decide = isinstance(forwarded_props, dict) and forwarded_props.get("canDecide") is True
     try:
         chosen_direction_id = _chosen_direction_id(payload)
         derived_item_id = validate_derived_from_item(
@@ -2134,7 +2303,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
-        summary_generator=_summary_generator(model),
+        summary_generator=_summary_generator(model), can_decide=can_decide,
     )
     history = load_history(package, thread_id)
     focus_line = _focus_line(focus, work)

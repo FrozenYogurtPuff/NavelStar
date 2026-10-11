@@ -46,10 +46,11 @@ const NAMES = Object.keys(contract);
  *
  * 按**它不是什么**来定义，跨得过改名：合同里既不以 `propose_` 打头（那是提议，`stepDescription`
  * 第一句就把它们挡掉了）、又不是 `offer_directions`（给方向，既不读也不提议，
- * `agent/directions.ts` 抬头写着它为什么两边都不算）的，就是读工具。
+ * `agent/directions.ts` 抬头写着它为什么两边都不算）、也不是 `decide_proposals`（照作者的话对已有的提议拍板，作者 2026-10-11：
+ * 它不读书里的东西，「参考了」那一排没有它可写的；逐条结局写在「过程」那一步底下，`stepDescription` 的 `READERS` 里有它）的，就是读工具。
  */
 const isReadTool = (name: string): boolean =>
-  !name.startsWith("propose_") && name !== "offer_directions";
+  !name.startsWith("propose_") && name !== "offer_directions" && name !== "decide_proposals";
 
 const READ_TOOLS = NAMES.filter(isReadTool);
 

@@ -1821,7 +1821,23 @@ function LiveDeckSlot({
     adoptTogether: (itemIds, onEnd, onStep) =>
       decideCard(actions.hands, item, { kind: "adoptTogether", itemIds, onEnd, onStep }),
     busy: actions.busyId !== null,
-    adopt: adopt === null ? null : () => decideCard(actions.hands, item, adopt),
+    /*
+      带 `onEnd` 的是 AI 照作者的话采纳（`decide_proposals`，作者 10-11）：要知道成没成、没成为什么。走「一起采纳」那一条路，只有这一条
+      （或者连同它依赖的那几条）——逐条走的还是同一个 `adopt`，同一套落定、重判、记账，卡上那几句照旧由它挂在卡上；走完 / 停下交回 `onEnd`。
+      `actions.hands` 是没包的那只手：live 那一声（`onCardTogether`，跳下一条）不叫，作者没按，光标不该被拽走。
+    */
+    adopt:
+      adopt === null
+        ? null
+        : (onEnd) => {
+            if (onEnd === undefined) return decideCard(actions.hands, item, adopt);
+            const itemIds = adopt.kind === "adoptTogether" ? adopt.itemIds : [item.id];
+            decideCard(actions.hands, item, {
+              kind: "adoptTogether",
+              itemIds,
+              onEnd: (end) => onEnd(end.stop === null ? { ok: true } : { ok: false, why: end.stop.why }),
+            });
+          },
     reject: pending ? () => decideCard(actions.hands, item, { kind: "reject" }) : null,
     revise:
       pending && actions.hands.revise !== null

@@ -182,6 +182,7 @@ from .plan_request_models import (
     TextRefPatch,
 )
 from .response_models import (
+    AiDecisionReport,
     BeatDeletionResponse,
     BeatStructureChange,
     BeatTextRange,
@@ -909,6 +910,12 @@ class ChangeStatusBody(StrictRequest):
 
 class ChangePayloadBody(StrictRequest):
     payload: dict[str, Any]
+
+
+class AiDecisionMissBody(StrictRequest):
+    """AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。"""
+    itemId: str = Field(min_length=1)
+    why: str = Field(min_length=1)
 
 
 class PackageGenerationConflict(Exception):
@@ -1659,6 +1666,19 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
         return thread
+
+    # AI 照作者的话采纳一条（`decide_proposals`，作者 10-11）：采纳是前端照点「应用」那条路做的，成了库里就是 `adopted`，不用报；**没成**
+    # 前端报上来那一句为什么，那一次工具调用正在等它（`ai_decisions`）。它已经回了（成了、超时了）就不记，回 `accepted: false`。
+    @app.post(
+        "/agent/threads/{thread_id}/decisions/{call_id}", response_model=None,
+        responses={200: {"model": AiDecisionReport}},
+    )
+    async def post_ai_decision_miss(
+        thread_id: str, call_id: str, body: AiDecisionMissBody, package: str | None = None,
+    ) -> dict[str, Any]:
+        from .ai_decisions import report_miss
+        selected = selected_package(package)
+        return {"accepted": report_miss(str(selected), thread_id, call_id, body.itemId, body.why)}
 
     # 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）。只动协作库：已采纳进书里的改动留在书里；规矩写在
     # `collab.delete_round` 上头。不在 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是给作者看的那句话。

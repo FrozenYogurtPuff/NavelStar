@@ -1009,6 +1009,52 @@ def _revise_model() -> Any:
     return FunctionModel(stream_function=scripted_response)
 
 
+def _decide_model() -> Any:
+    """Deterministic model for the AI-decide browser e2e (author 2026-10-11: AI 照作者的话采纳 / 拒绝之前的提议).
+
+    - 作者那句话里有「不要」「太差」：从开场「还在待定的提议」那一段（``agent._pending_with_ids``）取第一条的 id，调 ``decide_proposals`` 拒绝；
+    - 有「可以」「就这个」：同样取 id，调 ``decide_proposals`` 采纳（前端照点「应用」那条路写进作品，后端等到 ``adopted`` 才回）；
+    - 别的：在第 3 章提一处正文改写（``CAROUSEL_EDITS`` 第一处）。
+
+    工具回来之后那一次：``decide_proposals`` 回的那几句话原样说出来（浏览器里看得见后端真等到的是哪一句），别的工具说一句收尾。
+    """
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    exact, text = CAROUSEL_EDITS[0]
+
+    async def scripted_response(messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+        latest = next((message for message in reversed(messages) if isinstance(message, ModelRequest)), None)
+        parts = latest.parts if latest is not None else []
+        returned = [part for part in parts if isinstance(part, ToolReturnPart)]
+        if returned:
+            decided = next((part.content for part in returned if part.tool_name == "decide_proposals"), None)
+            if isinstance(decided, dict):
+                yield "；".join(str(one.get("message", "")) for one in decided.get("results", [])) or str(decided.get("message", ""))
+            else:
+                yield "提好了。"
+            return
+        said = next((str(part.content) for part in reversed(parts) if isinstance(part, UserPromptPart)), "")
+        ids = re.findall(r"^id：(\S+?)｜", (latest.instructions or "") if latest is not None else "", re.MULTILINE)
+        decision = "reject" if ("不要" in said or "太差" in said) else "adopt" if ("可以" in said or "就这个" in said) else None
+        if decision is not None and ids:
+            yield "好，照你的话办。"
+            yield {0: DeltaToolCall(
+                name="decide_proposals",
+                json_args=json.dumps({"decisions": [{"item_id": ids[0], "decision": decision}]}, ensure_ascii=False),
+            )}
+            return
+        yield "我改一处。"
+        yield {0: DeltaToolCall(
+            name="propose_text_change",
+            json_args=json.dumps({
+                "chapter_id": "c3", "action": "replace_exact", "exact_text": exact, "new_text": text, "rationale": "照作者的话拍板验收",
+            }, ensure_ascii=False),
+        )}
+
+    return FunctionModel(stream_function=scripted_response)
+
+
 def _echo_model() -> Any:
     """Deterministic model for the empty-book browser e2e: every round answers with the author's own sentence.
 
@@ -1064,6 +1110,23 @@ def _revise_main(argv: Sequence[str]) -> None:
     args = parser.parse_args(argv)
     previous_model = _agent.configured_model
     model = _revise_model()
+    _agent.configured_model = lambda: model
+    try:
+        uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
+    finally:
+        _agent.configured_model = previous_model
+
+
+def _decide_main(argv: Sequence[str]) -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Serve a package with the deterministic AI-decide e2e model")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    previous_model = _agent.configured_model
+    model = _decide_model()
     _agent.configured_model = lambda: model
     try:
         uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
@@ -1143,6 +1206,8 @@ def main() -> None:
         _carousel_main(argv[1:])
     elif argv and argv[0] == "revise-server":
         _revise_main(argv[1:])
+    elif argv and argv[0] == "decide-server":
+        _decide_main(argv[1:])
     else:
         # The original three-position CLI remains intentionally command-less.
         _legacy_main(argv)

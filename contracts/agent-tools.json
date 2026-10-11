@@ -202,5 +202,8 @@
     "directed",
     "rationale",
     "fields"
+  ],
+  "decide_proposals": [
+    "decisions"
   ]
 }

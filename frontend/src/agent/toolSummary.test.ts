@@ -2657,6 +2657,17 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     limit: [25, 10],
     // `propose_outline` 那一格：只认 chapter / volume，缺省样例两列都认不出，句子一句都说不出来。
     scope: ["chapter", "volume"],
+    /*
+      `decide_proposals` 那一格（作者 2026-10-11）：一组 `{item_id, decision}`。缺省样例 `"—"` 不是数组，句子说不出话；两列采纳 / 拒绝的
+      条数不一样，第二道探针换过去句子跟着变。
+    */
+    decisions: [
+      [
+        { item_id: "i1", decision: "adopt" },
+        { item_id: "i2", decision: "reject" },
+      ],
+      [{ item_id: "i3", decision: "reject" }],
+    ],
   };
   const FALLBACK_SAMPLES = ["—", "＝"] as const;
 

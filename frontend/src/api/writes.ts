@@ -2695,6 +2695,25 @@ export async function revertChangeItem(itemId: string): Promise<Fetched<ChangeIt
   return checked(answered, isChangeItemView, "撤回记账");
 }
 
+/** 后端收没收下那一句（`AiDecisionReport`）：`false` = 那一次 `decide_proposals` 已经回了（成了、超时了），这一句不记。 */
+export type AiDecisionReport = { accepted: boolean };
+
+const isAiDecisionReport = (value: unknown): value is AiDecisionReport => typeof field(value, "accepted") === "boolean";
+
+/**
+ * AI 照作者的话采纳的那一条**没采纳成**：把为什么（卡上那一句）报给后端那一次 `decide_proposals`（作者 10-11）。后端那一次工具调用正等着
+ * ——成了库里就是 `adopted`，不用报；没成库里看不出来，它等的就是这一句，回给模型「没采纳成：<为什么>」。
+ */
+export async function reportAiDecisionMiss(
+  threadId: string,
+  callId: string,
+  itemId: string,
+  why: string,
+): Promise<Fetched<AiDecisionReport>> {
+  const answered = await request(`/agent/threads/${id(threadId)}/decisions/${id(callId)}`, "POST", { itemId, why });
+  return checked(answered, isAiDecisionReport, "报没采纳成");
+}
+
 const isStringOrNullValue = (value: unknown): boolean => value === null || typeof value === "string";
 const listOf = (value: unknown, each: (one: unknown) => boolean): boolean =>
   Array.isArray(value) && value.every(each);

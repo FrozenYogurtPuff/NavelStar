@@ -2732,6 +2732,8 @@ function CollabTab({
         /* ⑤ 接续规则的两条出路：另起一条（走 `pendingAsk`）、问作者一句（上面那个框）。 */
         onStartNewThread={startNewThreadWith}
         onAskContinuation={askContinuation}
+        // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
+        onAiDecision={session.noteAiDecision}
         /*
          * 作者 2026-09-12 定了两句，都是「发了就是要看回答」：「发了就自动收起历史」、「发了
          * 就自动摊开『协作』」。只管输入框那一条路——摊开历史、折起「协作」这两个动作本身
@@ -3286,13 +3288,18 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
  *
  * 只在预览开着时挂：预览开着时正文锁着，一个字都打不进去，这一份逐条判定不会跟着按键重算；也不必
  * 在不看预览的时候多读一遍清单。和 live 卡抬头同一个条件（`LiveHead` 的 `liveActive && nav`；~~和胶囊同一个挂点~~，2026-10-05 胶囊
- * 并进协作栏那张卡，这一份照旧挂在 `Workbench` 里）。
+ * 并进协作栏那张卡，这一份照旧挂在 `Workbench` 里）。另外 AI 照作者的话采纳、还没走完时也挂（作者 10-11，见函数体里那一段）。
  */
 export function LiveDeckHost() {
   const session = useSession();
   // 和页边提议卡读同一条（`CollabTab` 往下传的那一个）：卡在哪条对话下面，兜底就登记哪条。
   const threadId = runningThreadId(session);
-  if (!session.liveActive || session.liveNav === null || threadId === null) return null;
+  /*
+    **AI 照作者的话采纳、还没走完时也挂**（`session.aiAdopting`，作者 10-11）：替 AI 按「应用」用的是登记表里那一条的入口，卡没画出来（协作栏
+    收着、那一轮切到「过程」、合成那一行折着）就只有这一份登记得上。走完才卸：采纳是这个面板在做，半路卸掉，记账那一步就没人收了。
+  */
+  const previewOpen = session.liveActive && session.liveNav !== null;
+  if ((!previewOpen && !session.aiAdopting) || threadId === null) return null;
   return <ChangeListTab threadId={threadId} deckOnly />;
 }
 

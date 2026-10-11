@@ -272,10 +272,18 @@ export async function startReviseWorld(): Promise<World> {
 }
 
 /**
- * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`）、每一轮都提议的
- * 模型（`revise`）。
+ * 样书 + 照作者的话拍板的那一份确定模型（`backend/e2e_fixture.py` 的 `_decide_model`）：作者话里有「可以」「就这个」就采纳开场「还在待定的
+ * 提议」那一段里第一条、有「不要」「太差」就拒绝它（`decide_proposals`），别的话在第 3 章提一处改写。AI 照作者的话采纳 / 拒绝（作者 2026-10-11）用。
  */
-type BackendMode = "plain" | "gated" | "echo" | "carousel" | "revise";
+export async function startDecideWorld(): Promise<World> {
+  return startSeededWorld(true, "decide");
+}
+
+/**
+ * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`）、每一轮都提议的
+ * 模型（`revise`）、照作者的话拍板的模型（`decide`）。
+ */
+type BackendMode = "plain" | "gated" | "echo" | "carousel" | "revise" | "decide";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
   const gated = mode === "gated";
@@ -309,7 +317,9 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
         ? ["-m", "backend.e2e_fixture", "carousel-server", packagePath, "--gate-dir", gateDir!, "--host", "127.0.0.1", "--port", String(backendPort)]
         : mode === "revise"
           ? ["-m", "backend.e2e_fixture", "revise-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
-          : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
+          : mode === "decide"
+            ? ["-m", "backend.e2e_fixture", "decide-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
+            : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
   const spawnBackend = () =>
     trace(
       spawn(python, backendArgs, {

@@ -2319,3 +2319,82 @@ describe("输入框底栏 · 整条靠右，发送是一颗 ↑", () => {
     expect(busy.querySelector(".animate-pulse")).not.toBeNull();
   });
 });
+
+describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：后端正在等的那一次交上去", () => {
+  /** 一轮：先说一句，再调 `decide_proposals`（采纳 item-7、拒绝 item-8），参数分两段流；`TOOL_CALL_END` 之后停住，等 `gate` 才给结果。 */
+  function heldDecisionRound(gate: Promise<void>): (threadId: string) => Response {
+    return (threadId) => {
+      const encoder = new TextEncoder();
+      const args = JSON.stringify({
+        decisions: [
+          { item_id: "item-7", decision: "adopt" },
+          { item_id: "item-8", decision: "reject" },
+        ],
+      });
+      const frame = (events: Record<string, unknown>[]) =>
+        encoder.encode(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(
+            frame([
+              { type: "RUN_STARTED", threadId, runId: "r1" },
+              { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+              { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "好，照你的话办。" },
+              { type: "TEXT_MESSAGE_END", messageId: "m1" },
+              { type: "TOOL_CALL_START", toolCallId: "call-ai", toolCallName: "decide_proposals", parentMessageId: "m1" },
+              { type: "TOOL_CALL_ARGS", toolCallId: "call-ai", delta: args.slice(0, 20) },
+            ]),
+          );
+          controller.enqueue(
+            frame([
+              { type: "TOOL_CALL_ARGS", toolCallId: "call-ai", delta: args.slice(20) },
+              { type: "TOOL_CALL_END", toolCallId: "call-ai" },
+            ]),
+          );
+          await gate;
+          controller.enqueue(
+            frame([
+              {
+                type: "TOOL_CALL_RESULT",
+                messageId: "t1",
+                toolCallId: "call-ai",
+                content: JSON.stringify({
+                  results: [
+                    { item_id: "item-7", title: "沈砚", outcome: "adopted", message: "已采纳「沈砚」" },
+                    { item_id: "item-8", title: "青绫纸", outcome: "rejected", message: "已拒绝「青绫纸」" },
+                  ],
+                }),
+              },
+              { type: "RUN_FINISHED", threadId, runId: "r1" },
+            ]),
+          );
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    };
+  }
+
+  it("参数到齐、还没有结果时交一次：只交要采纳的那几条；StrictMode、之后的每一次重画、结果回来都不再交", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    stubBackend({ chat: heldDecisionRound(gate) });
+    const onAiDecision = vi.fn();
+    renderThread({ onAiDecision }, (node) => <StrictMode>{node}</StrictMode>);
+    await send("可以，就这个");
+    // 变异点：拿掉「同一次只交一次」那一道（`aiDecided`），这里是好几次（每一次 runtime 更新、StrictMode 第二遍订阅各一次）。
+    await waitFor(() => expect(onAiDecision).toHaveBeenCalled());
+    expect(onAiDecision.mock.calls).toEqual([[threadIdForFocus(FOCUS), "call-ai", ["item-7"]]]);
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    // 结果回来了，「过程」那一步照它写出逐条结局。
+    openRoundProcess();
+    await waitFor(() => expect(screen.getByText(/照你的话采纳了「沈砚」/)).toBeInTheDocument());
+    expect(screen.getByText(/照你的话拒绝了「青绫纸」/)).toBeInTheDocument();
+    expect(onAiDecision).toHaveBeenCalledTimes(1);
+  });
+});

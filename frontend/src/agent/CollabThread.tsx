@@ -68,6 +68,7 @@ import {
   type RunParams,
 } from "./transport";
 import type { ForcedSkill } from "./forcedSkills";
+import { waitingAdoptions } from "./aiDecisions";
 
 /**
  * 「协作」那一格 —— 一条能来回、agent 能调工具的对话。
@@ -293,6 +294,12 @@ export type CollabThreadProps = {
    */
   onCollabActivity?: () => void;
   /**
+   * AI 照作者的话要采纳之前的提议（`decide_proposals`，作者 2026-10-11）：这一次调用参数到齐了、后端正在等（还没有结果），要采纳的是哪几条。
+   * **同一次调用只报一次**（重画、StrictMode 双跑都会再看到它）；拒绝的那几条后端自己做，不报。听的那一头照点「应用」那条路去做
+   * （`session.noteAiDecision`）。不传表示没人在听——那一次后端等满了回「作者那边没有执行」。
+   */
+  onAiDecision?: (threadId: string, callId: string, itemIds: readonly string[]) => void;
+  /**
    * **新的一轮开始了**（作者刚发出一句，这一轮跑起来）——只在 `running` 由假转真的那一
    * 拍报一次（L11 补）。
    *
@@ -477,6 +484,7 @@ function PinnedThread({
   onPendingAskSent,
   onPendingAskDone,
   onCollabActivity,
+  onAiDecision,
   onRoundStart,
   onRoundEnd,
   onLatestRound,
@@ -516,6 +524,13 @@ function PinnedThread({
   const roundInFlight = useRef<{ started: boolean; from: number } | null>(null);
   const onRoundEndRef = useRef(onRoundEnd);
   onRoundEndRef.current = onRoundEnd;
+  /** 已经交上去的 AI 采纳（那一次 `decide_proposals` 调用的 id，见 `onAiDecision`）：同一次只交一次。 */
+  const aiDecided = useRef(new Set<string>());
+  const onAiDecisionRef = useRef(onAiDecision);
+  onAiDecisionRef.current = onAiDecision;
+  /** 这一格是哪条对话（`PinnedThread` 按它做 key，一个实例只有一条）；订阅回调里读它，不进那个 effect 的依赖。 */
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
   /**
    * 结束过几轮。**不当场报 `onRoundEnd`**，记一笔、由下面那个 effect 报（排在报 `onProposed` 那一个后面）：「停了」是在订阅回调里认出来的，
    * 这一轮流过来哪几条要等这一次渲染之后的 effect 才报（`seenProposals`）——当场报，「结束」就跑在「到了」前面，live 那一头等这一轮
@@ -729,6 +744,15 @@ function PinnedThread({
       const state = runtime.thread.getState();
       setMessages(state.messages);
       setRunning(state.isRunning);
+      /*
+        AI 照作者的话要采纳的那几条（`decide_proposals`，作者 10-11）：参数到齐、后端正在等（还没有结果），当场交上去——不等这一次渲染：
+        后端那一头有 30 秒的限，前端越早动手越好。认法见 `waitingAdoptions`；同一次调用只交一次。
+      */
+      for (const waiting of waitingAdoptions(state.messages)) {
+        if (aiDecided.current.has(waiting.callId)) continue;
+        aiDecided.current.add(waiting.callId);
+        onAiDecisionRef.current?.(threadIdRef.current, waiting.callId, waiting.itemIds);
+      }
       /*
         这一轮：报过「在跑」又报「停了」就是结束——流完、停掉都是这一下（见 `onRoundEnd`）。**停着、而这一轮的回答已经落在发出去那一句
         后面了，也算**：流一拍到底时，「在跑」和「停了」落在同一批更新里，这里只被叫一次、看到的已经是停了（jsdom 里量过：一整轮只叫

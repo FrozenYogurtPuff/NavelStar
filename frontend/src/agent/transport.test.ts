@@ -69,6 +69,22 @@ describe("请求真正带出去的东西", () => {
     expect(body.forwardedProps.contextText).toBe("【正在参考】\n- 设定卡 · 沈砚");
   });
 
+  it("界面发的每一轮都带 forwardedProps.canDecide: true（AI 照作者的话采纳，作者 10-11）", async () => {
+    // 后端只认 JSON 的 true：不带的一轮，模型要采纳一条提议时当场回「没采纳：这一轮不是从界面上发的」——作者在界面上说「可以，就这个」，
+    // 一条都采纳不了，而屏幕上看不出为什么。断言落在真发出去的请求体上。
+    const capture: RequestInit[] = [];
+    await runOnce(
+      {
+        threadId: "chapter:c1",
+        focus: FOCUS,
+        nowTimeId: "t3",
+        contextText: "", includeRecap: false, once: { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null }
+      },
+      capture,
+    );
+    expect(JSON.parse(String(capture[0].body)).forwardedProps.canDecide).toBe(true);
+  });
+
   it("「在此基础上继续修改」那一轮，基于哪一条走 forwardedProps.derivedFromItemId", async () => {
     // 和 contextText 同一条理由：走错通道不报错——这一轮照样有回答、照样落库，只是
     // 新出的那几条提议身上没有「由哪一版改出」，两版并排那一套从此全线哑掉，而屏幕
