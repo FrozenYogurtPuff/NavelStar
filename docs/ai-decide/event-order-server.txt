@@ -1,0 +1,22 @@
+# 真后端一轮的事件顺序（2026-10-11，be-ai-decide 第一步；录法见 record_events.py）
+# 时间是同一个单调时钟、从脚本起跑算起（毫秒）；SSE = 客户端读到那个事件的时刻，tool = 工具函数体里，前端 / 旁路 = 客户端在 TOOL_CALL_END 那一刻另开的两个请求
+  1041.5 ms  客户端   POST /agent/chat
+  1142.5 ms  SSE   RUN_STARTED
+  1145.4 ms  SSE   TEXT_MESSAGE_START
+  1145.5 ms  SSE   TEXT_MESSAGE_CONTENT '我先给两个方向。'
+  1145.8 ms  SSE   TEXT_MESSAGE_END
+  1145.9 ms  SSE   TOOL_CALL_START offer_directions call-probe-1
+  1146.0 ms  SSE   TOOL_CALL_ARGS +51 字
+  1146.1 ms  SSE   TOOL_CALL_ARGS +52 字
+  1146.4 ms  SSE   TOOL_CALL_END
+  1146.4 ms  前端    发 PATCH status=rejected（模拟动手、记账）
+  1146.7 ms  旁路    发 GET /work（后端还应答吗）
+  1147.4 ms  tool  开始执行（线程 AnyIO worker thread）
+  1153.8 ms  旁路    GET /work 回来 200
+  1154.2 ms  前端    PATCH 回来 200
+  1204.0 ms  tool  等到的状态：rejected；返回
+  1206.0 ms  SSE   TOOL_CALL_RESULT {"message":"已提供方向"}
+  1207.1 ms  SSE   TEXT_MESSAGE_CONTENT '挑一个吧。'
+  1207.1 ms  SSE   TEXT_MESSAGE_START
+  1207.5 ms  SSE   TEXT_MESSAGE_END
+  1221.3 ms  SSE   RUN_FINISHED

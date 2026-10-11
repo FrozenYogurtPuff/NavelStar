@@ -1,0 +1,4 @@
+# 前端 runtime 看到的那一份（真 useAgUiRuntime + NavelStarAgent，流在 TOOL_CALL_END 之后停住、放行之后才给 TOOL_CALL_RESULT）
+# 每一行：订阅到的那一刻 assistant 消息的状态，和它里面工具调用那几段（名字、argsText、args 解析出来没有、有没有 result）
+status={"type":"running"}  [('decide_proposals', '{"decisions":[{"item_id":"item-7","decision":"adopt"}]}', 'args 已解析', '没有 result')]
+status={"type":"complete","reason":"unknown"}  [('decide_proposals', '{"decisions":[{"item_id":"item-7","decision":"adopt"}]}', 'args 已解析', '有 result')]

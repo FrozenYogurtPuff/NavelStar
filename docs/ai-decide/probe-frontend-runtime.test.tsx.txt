@@ -1,0 +1,79 @@
+/* 探针（不入库）：前端 runtime 在工具结果回来之前，看不看得到那一次调用和完整参数。真 useAgUiRuntime + NavelStarAgent，流在 TOOL_CALL_END 后停住。 */
+import { StrictMode, useEffect, useMemo } from "react";
+import { act, render } from "@testing-library/react";
+import { expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { AssistantRuntimeProvider } from "@assistant-ui/react";
+import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
+import { NavelStarAgent, NO_SEND_ONCE } from "./agent/transport";
+
+type Snap = { at: string; parts: unknown };
+const seen: Snap[] = [];
+let release: () => void = () => {};
+let runtimeRef: ReturnType<typeof useAgUiRuntime> | null = null;
+
+function sse(events: Record<string, unknown>[]): string {
+  return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+}
+
+const fetchStub = async (_url: RequestInfo | URL, init?: RequestInit) => {
+  const threadId = (init?.headers as Record<string, string>)["x-agent-thread-id"];
+  const encoder = new TextEncoder();
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const args = JSON.stringify({ decisions: [{ item_id: "item-7", decision: "adopt" }] });
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(encoder.encode(sse([
+        { type: "RUN_STARTED", threadId, runId: "r1" },
+        { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "好，就用这一条。" },
+        { type: "TEXT_MESSAGE_END", messageId: "m1" },
+        { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "decide_proposals", parentMessageId: "m1" },
+        { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: args.slice(0, 20) },
+      ])));
+      seen.push({ at: "after-args-1", parts: null });
+      controller.enqueue(encoder.encode(sse([
+        { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: args.slice(20) },
+        { type: "TOOL_CALL_END", toolCallId: "call-1" },
+      ])));
+      await gate;
+      controller.enqueue(encoder.encode(sse([
+        { type: "TOOL_CALL_RESULT", messageId: "t1", toolCallId: "call-1", content: JSON.stringify({ results: [{ item_id: "item-7", outcome: "adopted" }] }) },
+        { type: "RUN_FINISHED", threadId, runId: "r1" },
+      ])));
+      controller.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+};
+
+function Harness() {
+  const agent = useMemo(
+    () => new NavelStarAgent({
+      url: "/api/agent/chat",
+      threadId: "t",
+      params: { threadId: "t", focus: { kind: "chapter", id: "c1" }, nowTimeId: null, contextText: "", includeRecap: false, once: NO_SEND_ONCE },
+      fetch: fetchStub,
+    }),
+    [],
+  );
+  const runtime = useAgUiRuntime({ agent });
+  runtimeRef = runtime;
+  useEffect(() => runtime.thread.subscribe(() => {
+    const messages = runtime.thread.getState().messages;
+    const last = messages[messages.length - 1];
+    if (last?.role !== "assistant") return;
+    const tools = last.content.filter((part) => part.type === "tool-call");
+    seen.push({ at: `status=${JSON.stringify(last.status)}`, parts: tools });
+  }), [runtime]);
+  return <AssistantRuntimeProvider runtime={runtime}><div /></AssistantRuntimeProvider>;
+}
+
+it("probe", async () => {
+  render(<StrictMode><Harness /></StrictMode>);
+  await act(async () => { runtimeRef?.thread.append("可以，就这个"); await new Promise((r) => setTimeout(r, 50)); });
+  const beforeResult = JSON.parse(JSON.stringify(seen));
+  await act(async () => { release(); await new Promise((r) => setTimeout(r, 50)); });
+  writeFileSync(process.env.PROBE_OUT ?? "/tmp/probe.json", JSON.stringify({ beforeResult, all: seen }, null, 1));
+  expect(beforeResult.length).toBeGreaterThan(0);
+});
