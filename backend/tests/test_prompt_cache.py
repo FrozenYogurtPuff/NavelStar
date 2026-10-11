@@ -22,7 +22,7 @@ import pytest
 
 import backend.agent as agent_module
 import backend.settings as settings_module
-from backend.settings import ROUND_TEXT_LEAD, app_data_dir
+from backend.settings import AUTHOR_WORDS_LEAD, ROUND_TEXT_LEAD, app_data_dir
 from backend.skills import SKILLS_OVERVIEW_HINT, SKILLS_RULE_HEAD, SKILLS_RULE_TAIL
 
 THREAD = "cache-thread"
@@ -119,14 +119,17 @@ def _main(requests: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
 
 
 def _is_round_text(message: dict[str, Any]) -> bool:
-    """这一轮那一段：一条 user，开头写明 `ROUND_TEXT_LEAD`。~~一条 system~~：转 Gemini / Claude 原生格式的中转把所有 system 收回开头
-    （作者 10-11，`test_cache_cross_round.py`）。"""
+    """这一轮那一段：和作者这一轮的话合成的那一条 user，开头写明 `ROUND_TEXT_LEAD`。~~一条 system~~：转 Gemini / Claude 原生格式的中转
+    把所有 system 收回开头（作者 10-11）；~~单独一条 user~~：两条 user 挨着（CONTROL 10-12）。见 `test_cache_cross_round.py`。"""
     content = str(message.get("content"))
     return message["role"] == "user" and content.startswith(ROUND_TEXT_LEAD) and ROUND_MARK in content
 
 
-def _without_round_text(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [message for message in messages if not _is_round_text(message)]
+def _as_replayed(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """下一轮重放时这一串的样子：这一轮那一段不存进历史，合成的那一条换回作者原话（`round.user_message`）。"""
+    lead = f"\n\n{AUTHOR_WORDS_LEAD}\n"
+    return [{"role": "user", "content": str(message["content"]).split(lead, 1)[1]} if _is_round_text(message) else message
+            for message in messages]
 
 
 CONTEXTS = ["【当前章】第3章 青绫纸（第一轮）", "【当前章】第3章 青绫纸\n【选区】雨落到第三更", "【当前章】第3章 青绫纸\n【笔记】第三轮多带的一张"]
@@ -150,14 +153,14 @@ def test_rounds_after_the_first_open_with_everything_the_previous_round_sent_exc
     """判据：第 2、3 轮发出去的，从开头一直到上一轮那几条（含整段历史），和上一轮发出去的逐字一样；会变的那一段只出现在历史之后。
 
     「上一轮那几条」不含上一轮自己那一段开场：它不存进历史（`save_round` 只存这一轮模型的回复起那几条，作者那句另存），下一轮重放时
-    不在了——所以拿上一轮去掉它那一段之后的整串，和这一轮开头比。
+    不在了——所以拿上一轮那一串、把合成的那一条换回作者原话（`_as_replayed`），和这一轮开头比。
     """
     first_before_read, first_after_read, second, third = _three_rounds(seeded, monkeypatch)
 
     # 同一轮里，读章回来那一次的开头就是读章前那一次的整串。
     assert first_after_read[:len(first_before_read)] == first_before_read
     for previous, current in ((first_after_read, second), (second, third)):
-        kept = _without_round_text(previous)
+        kept = _as_replayed(previous)
         assert current[:len(kept)] == kept
     # 第 3 轮的开头一直对到第 1 轮读回来的那一章（一大段工具回来的正文），不是只对到系统提示。
     tool_return = next(message for message in third if message["role"] == "tool")
@@ -167,15 +170,15 @@ def test_rounds_after_the_first_open_with_everything_the_previous_round_sent_exc
 def test_round_text_sits_right_before_this_rounds_words_and_nowhere_else(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """语义不变：模型照样收到焦点、前情提要、本轮上下文清单，只是挪到了整段历史之后、作者这一轮的话正前面。"""
+    """语义不变：模型照样收到焦点、前情提要、本轮上下文清单，只是挪到了整段历史之后，和作者这一轮的话合成一条、排在它前面。"""
     requests = _three_rounds(seeded, monkeypatch)
     rounds = [requests[0], requests[2], requests[3]]
     for at, messages in enumerate(rounds, start=1):
         marked = [index for index, message in enumerate(messages) if _is_round_text(message)]
         assert len(marked) == 1, messages
         [where] = marked
-        assert messages[where + 1] == {"role": "user", "content": f"第{at}轮：请看看这一章"}
-        assert where == len(messages) - 2
+        assert str(messages[where]["content"]).endswith(f"\n\n{AUTHOR_WORDS_LEAD}\n第{at}轮：请看看这一章")
+        assert where == len(messages) - 1
         # 前面只有系统提示、技能和历史：没有哪一条带着焦点、前情提要、上下文清单。
         for earlier in messages[:where]:
             for words in ("当前焦点是", "前情提要", ROUND_MARK):
@@ -184,11 +187,12 @@ def test_round_text_sits_right_before_this_rounds_words_and_nowhere_else(
         assert "当前焦点是chapter，id 为 c3。" in said
         assert "前情提要" in said
         assert CONTEXTS[at - 1] in said
-    # 读章回来那一次：那一段还在作者那句话正前面（同一轮里不挪）。~~`requests[1][3]` / `[4]` 按下标认~~——2026-10-05 第一轮作者那句
-    # 前面多了一条开场盘点（`test_opening_inventory.py`），下标挪了一格；按「找到那一段、它后面紧跟作者这一轮的原话」认。
+    # 读章回来那一次：那一段还和作者那句话在同一条里（同一轮里不挪）。~~`requests[1][3]` / `[4]` 按下标认~~——2026-10-05 第一轮作者那句
+    # 前面多了一条开场盘点（`test_opening_inventory.py`），下标挪了一格；按「找到那一段、它带着作者这一轮的原话」认。
     after_read = requests[1]
     [where] = [index for index, message in enumerate(after_read) if _is_round_text(message)]
-    assert after_read[where + 1] == {"role": "user", "content": "第1轮：请看看这一章"}
+    assert str(after_read[where]["content"]).endswith(f"\n\n{AUTHOR_WORDS_LEAD}\n第1轮：请看看这一章")
+    assert after_read[where + 1]["role"] == "assistant"
 
 
 def test_skills_section_is_the_same_text_in_the_same_place_every_round(

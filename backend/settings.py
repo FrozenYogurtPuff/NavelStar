@@ -922,8 +922,8 @@ def mark_cache_breakpoints(
 
     1. **开头固定那一段的最后一条**：总说明、技能那几条 system 里最后一条（这一轮会变的那一段不算：它在 `round_instructions_last` 之后
        已经不在开头了；挪不动的时候它还在开头，含着它的那几条一律不挑）。每一轮逐字一样，断点也每一轮都在它上面。
-    2. **这一轮那一段之前的最后一条**：上一轮为止的历史末尾（「这一轮那一段」= 这一轮会变的开场 + 作者这一轮的话，认法同
-       `round_instructions_last`）。下一轮这一条还在原处，前缀从它往前整份读缓存；同一轮里工具来回的那几次请求，前缀也是这一份。
+    2. **这一轮那一段之前的最后一条**：上一轮为止的历史末尾（「这一轮那一段」= 这一轮会变的开场 + 作者这一轮的话；挪过之后两样合成
+       一条 user，挪不动时作者那句是原话，认法同 `round_instructions_last`）。下一轮这一条还在原处，前缀从它往前整份读缓存；同一轮里工具来回的那几次请求，前缀也是这一份。
 
     **不打在这一轮那一段上**：它每一轮都变，打在那里等于每一轮写一份下一轮用不上的缓存。第一轮没有历史，第 2 处落在开场盘点那一条上
     （`agent.opening_inventory`，新对话第一轮作者那句前面，以后每一轮逐字在原处）；它前面连盘点都没有时落回第 1 处，只打一个。
@@ -936,7 +936,7 @@ def mark_cache_breakpoints(
     marked = list(openai_messages)
 
     def carries_round_text(message: Any) -> bool:
-        # 挪到作者那句前面的是一条 user（`round_instructions_last`），挪不动时它还是开头那几条 system 里的一条：两种都认。
+        # 挪过之后它在作者这一轮那条 user 里（`round_instructions_last`），挪不动时它还是开头那几条 system 里的一条：两种都认。
         content = message.get("content")
         return message.get("role") in (role, "user") and isinstance(content, str) and any(words in content for words in dynamic)
 
@@ -955,8 +955,9 @@ def mark_cache_breakpoints(
     )
     history_end: int | None = None
     if isinstance(user_text, str):
-        round_start = next((at for at in range(len(marked) - 1, -1, -1)
-                            if marked[at].get("role") == "user" and marked[at].get("content") == user_text), None)
+        # 作者这一轮那一条：挪过之后带着本轮开场（不再等于原话），挪不动时就是原话。
+        round_start = next((at for at in range(len(marked) - 1, -1, -1) if marked[at].get("role") == "user"
+                            and (marked[at].get("content") == user_text or carries_round_text(marked[at]))), None)
         if round_start is not None:
             while round_start > 0 and carries_round_text(marked[round_start - 1]):
                 round_start -= 1
@@ -986,11 +987,18 @@ def round_instructions_last(
     认不出来就原样不动：这家服务商不收多条 system（pydantic-ai 会把开头那几条并成一条，见 `openai_chat_supports_multiple_system_messages`）、
     作者那句不是一段纯文字、找不到那一条——挪错位置比不挪更糟。
 
-    **挪过去的是一条 user 消息**，开头写明 `ROUND_TEXT_LEAD`（同 Anthropic 那条路 `claude_round_layout`、同开场盘点）。~~原样一条 system~~：
-    中转把 OpenAI 的请求转成 Gemini / Claude 原生的那一种时，**消息里所有的 system 不论排在哪，都收进开头那一段**（new-api 的
-    `oai_chat/to_gemini_chat_req.go` 收进 `systemInstruction`、`to_claude_messages_req.go` 收进顶层 `system`），挪到历史后面的这一段又被
-    拼回整段历史前面——每一轮新的第一次请求只中到总说明、工具、技能那一截（作者 10-11：`gemini-3.8-flash-n` 新一轮只中 1.86 万、两次是 0，
-    同一轮里九成五以上）。user 消息没有哪家会挪。
+    **挪过去之后和作者这一轮的话合成一条 user**（一段字符串）：开头写明 `ROUND_TEXT_LEAD`，原来那一段一个字不改，空一行，单起一行
+    `AUTHOR_WORDS_LEAD`，下一行是作者原话一字不差。
+
+    - ~~原样一条 system~~：中转把 OpenAI 的请求转成 Gemini / Claude 原生的那一种时，**消息里所有的 system 不论排在哪，都收进开头那一段**
+      （new-api 的 `oai_chat/to_gemini_chat_req.go` 收进 `systemInstruction`、`to_claude_messages_req.go` 收进顶层 `system`），挪到历史后面的
+      这一段又被拼回整段历史前面——每一轮新的第一次请求只中到总说明、工具、技能那一截（作者 10-11：`gemini-3.8-flash-n` 新一轮只中 1.86 万、
+      两次是 0，同一轮里九成五以上）。user 消息没有哪家会挪。
+    - ~~单独一条 user、排在作者那句前面~~（`81d36bb`）：两条 user 挨着。new-api 转 Claude 时把相邻的 user 字符串用一个空格拼起来，作者的话
+      粘在「本轮开场」末尾、看着像附上的内容；`deepseek-reasoner` 2025 年对挨着的 user 回 400。合成一条、作者的话前面有自己那一行（CONTROL
+      10-12 定）。用字符串不用内容块列表：DeepSeek 一类不一定收列表。
+    - 只在发出去的这一串里合：作者那句存的照旧是原话（`round.user_message`），下一轮重放时就是原话那一条，和上一轮发出去的在这一条内容的
+      第一个字分开——它前面那一截（总说明、工具、技能、开场盘点、更早几轮的历史）逐字一样。
     """
     from pydantic_ai.messages import ModelRequest, UserPromptPart
 
@@ -1016,7 +1024,8 @@ def round_instructions_last(
                    if kept[i].get("role") == "user" and kept[i].get("content") == user_text), None)
     if target is None:
         return openai_messages
-    return [*kept[:target], {"role": "user", "content": "\n".join([ROUND_TEXT_LEAD, *moved])}, *kept[target:]]
+    said = "\n".join([ROUND_TEXT_LEAD, *moved]) + f"\n\n{AUTHOR_WORDS_LEAD}\n{user_text}"
+    return [*kept[:target], {**kept[target], "content": said}, *kept[target + 1:]]
 
 
 def cache_usage_fields(raw: Any) -> dict[str, int]:
@@ -1194,6 +1203,9 @@ CHAT_READ_TIMEOUT = 300.0
 
 ROUND_TEXT_LEAD = "本轮开场（系统附上的，不是作者的话）"
 """本轮那一段（焦点、前情提要、本轮上下文清单……）在 Anthropic 那条路上是一块文字，开头这几个字同开场盘点的写法（`agent.OPENING_LEAD`）。"""
+
+AUTHOR_WORDS_LEAD = "作者这一轮的话："
+"""OpenAI 兼容那条路上本轮那一段和作者这一轮的话合成一条 user（`round_instructions_last`）：作者原话前面单起的那一行（CONTROL 10-12）。"""
 
 _UNCACHEABLE_BLOCKS = frozenset({"thinking", "redacted_thinking"})
 """Anthropic 不许在思考块上直接打 `cache_control`：往前找挂得上的那一块时跳过它们。"""

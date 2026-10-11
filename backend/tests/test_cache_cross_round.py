@@ -15,10 +15,15 @@
 
 两种都要：第 N+1 轮第一次请求和第 N 轮最后一次请求的公共前缀，至少一直到第 N 轮作者那句话那一条的开头（它前面就是第 N 轮之前那几轮
 的整段历史）。
+
+挪过去之后**和作者这一轮的话合成一条 user**（CONTROL 10-12）：开头 `ROUND_TEXT_LEAD`，原来那一段，空一行，单起一行 `AUTHOR_WORDS_LEAD`，
+作者原话一字不差在最后。~~单独一条 user、排在作者那句前面~~：两条 user 挨着，new-api 转 Claude 时用一个空格拼成一条，作者的话粘在
+「本轮开场」末尾；`deepseek-reasoner` 2025 年对挨着的 user 回 400。只在发出去的这一串里合：存下的照旧是作者原话，下一轮重放原话那一条。
 """
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -30,7 +35,7 @@ from fastapi.testclient import TestClient
 import backend.agent as agent_module
 import backend.settings as settings_module
 from backend.app import create_app
-from backend.settings import ROUND_TEXT_LEAD, app_data_dir
+from backend.settings import AUTHOR_WORDS_LEAD, ROUND_TEXT_LEAD, app_data_dir
 from backend.skills import FORCED_SKILLS_LEAD
 
 MODEL = "gemini-3.8-flash-n"
@@ -194,8 +199,8 @@ def test_what_the_relay_puts_at_the_top_is_the_same_bytes_in_every_request(seede
 def test_the_model_still_reads_the_whole_round_text_right_before_the_authors_words(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """模型看到的一样不少：焦点、本轮上下文清单、点名技能的正文、选定的方向、提议结局都在那一条里，开头写明不是作者的话，紧挨在作者
-    这一轮的话前面；每一次请求只有这一条。"""
+    """模型看到的一样不少：焦点、本轮上下文清单、点名技能的正文、选定的方向、提议结局都在那一条里，开头写明不是作者的话，排在作者
+    这一轮的话前面（同一条里）；每一次请求只有这一条。"""
     rounds = _three_rounds(seeded, monkeypatch)
     for number, one_round in enumerate(rounds, start=1):
         spec = ROUNDS[number - 1]
@@ -206,8 +211,7 @@ def test_the_model_still_reads_the_whole_round_text_right_before_the_authors_wor
             [at] = marked
             said = messages[at]
             assert said["role"] == "user" and said["content"].startswith(ROUND_TEXT_LEAD + "\n"), said
-            assert messages[at + 1] == {"role": "user", "content": spec["text"]}
-            content = said["content"]
+            content = said["content"].split(f"\n\n{AUTHOR_WORDS_LEAD}\n", 1)[0]
             assert "当前焦点是整本书（work），没有落在哪一章上。" in content
             assert f"{ROUND_MARK}（作者已确认，原文如下）：\n{spec['forwarded']['contextText']}" in content
             if number == 2:
@@ -218,3 +222,46 @@ def test_the_model_still_reads_the_whole_round_text_right_before_the_authors_wor
             # 第 1 轮提的那张卡：第 2、3 轮的开场里有它的结局（还在待定）。
             if number > 1:
                 assert "这条对话最近的提议结局" in content and "还在待定" in content
+
+
+def test_this_rounds_words_ride_in_the_same_user_message_on_their_own_line_after_the_round_text_word_for_word(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """作者这一轮那一条 user：开头「本轮开场」，之后单起一行「作者这一轮的话：」，再之后到末尾是作者原话一字不差。作者的话不另发一条，
+    这一条后面也不再跟着 user（工具来回那几次后面是模型的回复和工具结果）。"""
+    rounds = _three_rounds(seeded, monkeypatch)
+    for number, one_round in enumerate(rounds, start=1):
+        words = ROUNDS[number - 1]["text"]
+        for raw in one_round:
+            messages = json.loads(raw)["messages"]
+            [at] = [index for index, one in enumerate(messages) if ROUND_MARK in str(one.get("content"))]
+            said = messages[at]
+            assert said["role"] == "user" and isinstance(said["content"], str), said
+            content = said["content"]
+            label = f"\n\n{AUTHOR_WORDS_LEAD}\n"
+            assert content.count(label) == 1, content
+            assert content.index(ROUND_TEXT_LEAD) == 0 < content.index(label)
+            assert content.index(ROUND_MARK) < content.index(label)
+            assert content.split(label, 1)[1] == words
+            # 这一轮的话只在这一条里：没有另一条 user 是它，这一条后面也不紧跟 user。
+            assert {"role": "user", "content": words} not in messages
+            assert at == len(messages) - 1 or messages[at + 1]["role"] != "user", messages[at + 1]
+
+
+def test_the_stored_round_keeps_only_the_authors_words_and_the_next_round_replays_them_alone(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """存下的 `round.user_message` 是作者原话，不带「本轮开场」也不带「作者这一轮的话：」；下一轮重放时那一条就是原话本身。"""
+    rounds = _three_rounds(seeded, monkeypatch)
+    conn = sqlite3.connect(seeded / "collab.sqlite3")
+    try:
+        stored = [row[0] for row in conn.execute("SELECT user_message FROM round WHERE thread_id=? ORDER BY created_at, rowid", (THREAD,))]
+    finally:
+        conn.close()
+    assert stored == [spec["text"] for spec in ROUNDS]
+    for number in (1, 2):
+        replayed = json.loads(rounds[number][0])["messages"]
+        assert {"role": "user", "content": ROUNDS[number - 1]["text"]} in replayed
+        for one in replayed:
+            if one["role"] == "user" and ROUNDS[number - 1]["text"] in str(one["content"]):
+                assert one == {"role": "user", "content": ROUNDS[number - 1]["text"]}, one

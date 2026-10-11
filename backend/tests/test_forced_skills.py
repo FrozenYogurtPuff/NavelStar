@@ -20,7 +20,7 @@ from fastapi import HTTPException
 import backend.agent as agent_module
 import backend.skills as skills_module
 from backend.collab import delete_round, load_thread
-from backend.settings import ROUND_TEXT_LEAD, app_data_dir, set_skill_disabled
+from backend.settings import AUTHOR_WORDS_LEAD, ROUND_TEXT_LEAD, app_data_dir, set_skill_disabled
 from backend.skills import FORCED_SKILLS_LEAD, READ_LIMIT
 from backend.tests.test_prompt_cache import _main, _model
 
@@ -75,7 +75,8 @@ def _round(package: Path, run_id: str, forced: list[str] | None, user: str | Non
 
 
 def _is_round_text(message: dict[str, Any]) -> bool:
-    """这一轮那一段：一条 user，开头写明 `ROUND_TEXT_LEAD`（~~一条 system~~，作者 10-11，`test_cache_cross_round.py`）。"""
+    """这一轮那一段：和作者这一轮的话合成的那一条 user，开头写明 `ROUND_TEXT_LEAD`（~~一条 system~~，作者 10-11；~~单独一条 user~~，
+    CONTROL 10-12；`test_cache_cross_round.py`）。"""
     content = str(message.get("content"))
     return message["role"] == "user" and content.startswith(ROUND_TEXT_LEAD) and ROUND_MARK in content
 
@@ -102,8 +103,8 @@ def test_forced_skill_bodies_sit_right_before_this_rounds_words_and_the_fixed_pa
 
     # —— 第 2 轮：那一段里有引导那句 + 两项正文（按点名的先后），紧挨着作者这一轮的话 ——
     where, said = _round_text(second)
-    assert second[where + 1] == {"role": "user", "content": "run-2：排一下这一卷"}
-    assert where == len(second) - 2
+    assert said.endswith(f"\n\n{AUTHOR_WORDS_LEAD}\nrun-2：排一下这一卷")
+    assert where == len(second) - 1
     expected = "\n".join([FORCED_SKILLS_LEAD, _block("卷纲规划", "先定这一卷的主线冲突，再排三幕。"), _block("审稿", "逐段看节奏和人设有没有走样。")])
     assert expected in said
     assert said.index(ROUND_MARK) < said.index(FORCED_SKILLS_LEAD)
@@ -117,8 +118,9 @@ def test_forced_skill_bodies_sit_right_before_this_rounds_words_and_the_fixed_pa
     for one in second[:where]:
         assert "先定这一卷的主线冲突" not in str(one.get("content")), one
         assert FORCED_SKILLS_LEAD not in str(one.get("content")), one
-    # 历史照旧：第 2 轮开头那一串就是第 1 轮发出去的（去掉第 1 轮自己那一段）。
-    kept = [one for one in first if not _is_round_text(one)]
+    # 历史照旧：第 2 轮开头那一串就是第 1 轮发出去的（第 1 轮自己那一段不在，合成的那一条换回作者原话）。
+    kept = [{"role": "user", "content": str(one["content"]).split(f"\n\n{AUTHOR_WORDS_LEAD}\n", 1)[1]} if _is_round_text(one) else one
+            for one in first]
     assert second[:len(kept)] == kept
 
     # —— 第 3 轮不点名（空的也算没点名）：哪儿都没有 ——
