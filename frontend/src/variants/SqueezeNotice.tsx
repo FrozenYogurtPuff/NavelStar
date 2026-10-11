@@ -7,7 +7,8 @@ import { createPortal, flushSync } from "react-dom";
  *
  * - **一处管全部**：牌子不由各页自己摆，这一层看着页面上所有带 `data-squeezed` 的那几块（`squeezeProps` 给的），一块一张。正文 /
  *   故事计划 / 世界观那一块、换过位置后在中间的协作栏，今天挂了 `squeezeProps` 的地方全都有；以后谁再挂，牌子自己就来，不用记得补。
- * - **牌子在被糊的那一块外面**：portal 到 `<body>`、`fixed` 叠在那一块的位置上。放进那一块里面会跟着一起糊、一起 `inert`。
+ * - **牌子在被糊的那一块外面**：portal 到 `<body>`、`fixed` 叠在那一块的位置上。放进那一块里面会跟着一起糊、一起 `inert`。那一块
+ *   是看得见的那一格本身（`centerSqueeze.ts` 的规矩），所以它的框就是看得见的那一截，正中就是那一截的正中。
  * - **不挡拖线**：整层 `pointer-events-none`——作者正要把那一格拖宽回来，分隔线就在牌子旁边。
  * - **跟糊同一帧出现、同一帧消失**：糊是 `ResizeObserver` 回调里 `flushSync` 当场提交的；`data-squeezed` 一变，`MutationObserver`
  *   在同一个微任务检查点里回调，这里再 `flushSync` 一次——都在这一帧画之前。位置在挂上那一下（布局效果里）量，之后那一块挪了 / 变宽窄了

@@ -113,7 +113,9 @@ async function open(page: Page, view: View) {
  *   `data-scrolls-x`（时序图、节点链、版本轴）和它们里面的东西不算。
  * - `outside`：那一块里每颗按钮 / 下拉 / 输入框，横向露出这一块的；`clipped`：按钮自己的字放不下的。同样不算 `data-scrolls-x` 里面的。
  * - `hit`：那一块横向正中、顶下来 80px 那一点，`elementFromPoint` 打到的是不是这一块里面的东西。
- * - `veil`：那一块或它外面最近的 `data-squeezed` 那一层：有没有、`inert`、`filter`、它里面有没有这一页自己的左栏。
+ * - `veil`：那一块或它外面最近的 `data-squeezed` 那一层：有没有、`inert`、`filter`、它里面有没有这一页自己的左栏。`self` 问的是「糊的是
+ *   右边那一格自己」：那一块，或者直接套着它的那一格（`data-swap-cell`）——世界观总览换过去是外面那一格在滚、卡在里面往下长，糊的是
+ *   那一格（作者 10-11，`squeeze-scrolled.spec.ts`）；故事计划各视图是那一块自己。
  */
 async function inspect(page: Page, name: string) {
   return pane(page, name).evaluate((node) => {
@@ -161,7 +163,7 @@ async function inspect(page: Page, name: string) {
         veil === null
           ? null
           : {
-              self: veil === el,
+              self: veil === el || veil === el.closest('[data-swap-cell="center"]'),
               inert: veil.hasAttribute("inert"),
               blurred: getComputedStyle(veil).filter.includes("blur("),
               holdsRail: veil.querySelector('[data-swap-cell="rail"], aside[aria-label="故事线"], aside[aria-label="卷与章"]') !== null,

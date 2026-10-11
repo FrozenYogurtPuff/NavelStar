@@ -1607,12 +1607,14 @@ function WorldWorkbench() {
   /**
    * 设定卡 / 资料卡那一块（总览）、单编那一块窄过「再窄就没法用」的数就糊上（`paneFit.ts`、`centerSqueeze.ts`），在中间、在右边那一格
    * 都一样。量的是那一块自己（总览不算左边那条清单）。总览没换位置时盖整个中间那一格（清单和卡一起在 `world-list-scroll` 里滚，那就是
-   * 中间那一格）；换过位置盖右边那一格。单编那一块本来就自己是一格，量它、盖它。
+   * 中间那一格）；换过位置盖右边那一格（`overviewCell`：换过以后滚的是它，卡在它里面往下长）。单编那一块本来就自己是一格，量它、盖它
+   * （单编时总览不挂，`overviewCell` 是空的，盖的落回量的那一块）。
    */
   const overviewInCenter = !panesSwapped && expandedMaterialId === null;
+  const overviewCell = useRef<HTMLDivElement | null>(null);
   const fit = useSqueezeGuard(true, expandedMaterialId !== null ? DOCUMENT_MIN_WIDTH : WORLD_OVERVIEW_MIN_WIDTH, {
     center: !panesSwapped,
-    veil: overviewInCenter ? centerRef : undefined,
+    veil: overviewInCenter ? centerRef : overviewCell,
   });
   const relation = currentWork.relations.find((item) => item.id === session.relationId);
   /** 分类那一段点开的那个（没点过就是头一个，`selectedCategory`）。 */
@@ -1840,10 +1842,13 @@ function WorldWorkbench() {
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
-        <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 340, scroll: "cell" })}>{listAside}</div><div data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })}>{/*
+        <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 340, scroll: "cell" })}>{listAside}</div><div ref={overviewCell} data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })} {...squeezeProps(fit.squeezed && panesSwapped)} className={SQUEEZE_CLASS}>{/*
           设定卡 / 资料卡那一块是「这一块」（`paneFit.ts`）：按它自己的宽度排——窄了两边的白边收窄、登场 / 退场那一格排到标题下面
-          （`TensedEditor`）。换过位置时它是右边那一格，糊也糊它。
-        */}<div ref={fit.ref} data-pane-fit="世界观" {...squeezeProps(fit.squeezed && panesSwapped)} className={`@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip ${SQUEEZE_CLASS}`}><section data-world-main="" className="bg-[#fffdf9] px-4 pt-6 pb-[calc(2.25rem+var(--collab-dock-space,0px))] @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "category" ? (category === undefined ? <EmptyCategoryPane /> : <CategoryEditor currentWork={currentWork} category={category} />) : session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
+          （`TensedEditor`）。换过位置时它是右边那一格，量的是它。
+          **糊的是外面这一格，不是它**（作者 10-11：「侧边栏滚动到较下方位置，空间缩窄后显示无内容」）：换过位置时滚的是这一格
+          （`scroll: "cell"`），里面那一块只有一格高、卡溢出它往下长。~~糊也糊它~~：糊挂在它身上，`clip-path` 把第一屏以外全裁掉、牌子按它
+          的框摆，滚过一屏再挤窄，看得见的那一截一片空白、牌子在视口外面。这一格不比窗口高、滚到哪都在原处，糊它、牌子摆它的正中。
+        */}<div ref={fit.ref} data-pane-fit="世界观" className="@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip"><section data-world-main="" className="bg-[#fffdf9] px-4 pt-6 pb-[calc(2.25rem+var(--collab-dock-space,0px))] @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "category" ? (category === undefined ? <EmptyCategoryPane /> : <CategoryEditor currentWork={currentWork} category={category} />) : session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉

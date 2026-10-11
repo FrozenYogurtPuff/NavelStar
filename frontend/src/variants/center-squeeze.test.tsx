@@ -419,13 +419,20 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
 
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     const swappedPane = paneOf("世界观");
+    /*
+      换过位置时滚的是右边那一格（`scroll: "cell"`），卡在它里面往下长：糊它，量的照旧是里面那一块。~~糊里面那一块~~：它只有一格高，
+      滚过一屏再挤窄，看得见的那一截一片空白、牌子在视口外（作者 10-11；真浏览器里的判据在 `e2e/squeeze-scrolled.spec.ts`）。
+    */
+    const rightCell = swappedPane.closest<HTMLElement>('[data-swap-cell="center"]')!;
+    expect(watched(swappedPane)).toBe(true);
     resize(swappedPane, WORLD_OVERVIEW_MIN_WIDTH - 1);
-    isVeiled(swappedPane);
+    isVeiled(rightCell);
+    isClear(swappedPane);
     isClear(screen.getByTestId("world-list-scroll"));
     expect(document.querySelector('[data-swap-cell="rail"]')!.closest("[inert]")).toBeNull();
     expect(bar().style.right).toBe("700px");
     resize(swappedPane, WORLD_OVERVIEW_MIN_WIDTH);
-    isClear(swappedPane);
+    isClear(rightCell);
   });
 
   it(`世界观页单编参考资料：那一块窄过 ${DOCUMENT_MIN_WIDTH} 就糊上，没换、换过都一样`, () => {
@@ -555,7 +562,8 @@ describe("糊着的那一格叠一张「显示不下」的牌子", () => {
 
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     resize(pane(), WORLD_OVERVIEW_MIN_WIDTH - 1);
-    await expectNotice(pane());
+    // 换过位置糊的是右边那一格（滚的那一格），不是里面那一块（见上面「世界观页总览」那一条）。
+    await expectNotice(pane().closest<HTMLElement>('[data-swap-cell="center"]')!);
     resize(pane(), 700);
     await expectNoNotice();
   });
