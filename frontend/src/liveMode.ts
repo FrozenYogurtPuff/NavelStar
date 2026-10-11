@@ -947,8 +947,9 @@ function seed<T>(
  *    不动（同撤销之前那一处的样子：撤销那一下 `decided` 已经把画着的那一版清回待处理）。「同一处」顺着 `derivedFrom` 往上认到头，
  *    不只看直接上一版：第 3 版留在队里、第 1 版和第 2 版一起放回来时，第 1 版的直接下一版还不在队里。
  * 3. 光标（CONTROL 第 3 条）：停着的那一格还在就跟着它（下标变了，「第 N 处」跟着变）；它被拿掉了就落到它原来后面的第一格，后面没有了
- *    落到前一格，队列空了就没有光标——落到的那一格照「亮一处」那样跳过去画（`reveal`），光标和屏幕上画着的不许是两处。**不置
- *    `manual`、不问 `advance`**：重算不是作者翻过，也不替他自动跳到别处去。
+ *    落到前一格——落到的那一格照「亮一处」那样跳过去画（`reveal`），光标和屏幕上画着的不许是两处。**拿掉之后一条待处理的都不剩
+ *    （队列空了也是）就不落**：没有光标、屏幕停在原处（CONTROL 2026-10-12 第 6 条改）。**不置 `manual`、不问 `advance`**：重算不是
+ *    作者翻过，也不替他自动跳到别处去。
  *
  * 什么都没变就原样返回同一个对象：面板每重读一次就重算一次，不该每次都重画。
  */
@@ -1032,7 +1033,15 @@ function recount<T>(
   }
   if (!changed) return state;
   next = { ...next, emptied: next.queue.length === 0 && (state.queue.length > 0 || state.emptied) };
-  if (relocated && next.showing >= 0) return reveal(next, next.showing, now, effects);
+  if (relocated && next.showing >= 0) {
+    /*
+      **拿掉之后一条待处理的都不剩：不挪光标**（CONTROL 2026-10-12 第 6 条改）——没有光标、屏幕停在原处，胶囊照「全部处理完」那一套。
+      最常见的是作者在更早一轮的最后一条待处理的上按了 ✓：会话先切到它的正式页面（`showLiveFormal`），紧跟着的这一次重算把它拿掉；
+      落到旁边那一格（最近一轮里处理过的）并跳过去，就把作者从刚写进去的那一处拽走了。还有待处理的才照上面那样落。
+    */
+    if (!next.queue.some((slot) => liveSlotStatus(slot) === "pending")) return { ...next, showing: -1 };
+    return reveal(next, next.showing, now, effects);
+  }
   return next;
 }
 

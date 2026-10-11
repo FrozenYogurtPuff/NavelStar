@@ -159,6 +159,34 @@ describe("live 队列重算 · 会话接线（作者 2026-10-12）", () => {
     expect(position()).toBe("2/2");
   });
 
+  it("更早一轮的最后一条 ✓：停在它的正式页面、没有光标，不跳到最近一轮那几条上；胶囊照「全部处理完」（CONTROL 10-12 第 6 条改）", () => {
+    open();
+    latest("r1");
+    arrive(a(), 0);
+    latest("r2");
+    arrive(c(), 2);
+    settle(c(), "adopted", 2);
+    // 光标挪到 a（第 1 轮的、这条对话里最后一条待处理的）：跳到它那一处。
+    act(() => session().liveJump(0));
+    expect(session().liveCursorItemId).toBe("a");
+    const chapterOnA = session().chapterId;
+
+    act(() => session().liveCardDecided("a", "adopted"));
+    settle(a(), "adopted", 0);
+
+    // a 拿掉（第 1 轮处理过的），一条待处理的都不剩：没有光标，停在 a 的正式页面，不跳到 c 那一章。
+    expect(queueIds()).toEqual(["c"]);
+    expect(session().liveCursorItemId).toBeNull();
+    expect(session().liveNav?.done).toBe(true);
+    /*
+      变异点：状态机拿掉「一条待处理的都不剩就不落」那一道——光标落到 c、跳过去，正式页面收掉，这三句红；会话里 `formalNow` 拿掉
+      「没有光标、那一条已经不在队里」那一支——正式页面收掉，`liveFormalPlace` 那一句红。
+    */
+    expect(session().liveFormalPlace).not.toBeNull();
+    expect(session().chapterId).toBe(chapterOnA);
+    expect(session().chapterId).not.toBe("c3");
+  });
+
   it("几版合成一格（c2 由 c 改出）：采纳 c2、c 作废 → 还是一格；撤销 c2、两版都回到待处理 → 还是一格（c 并回那一格的花名册，不另占一格）", () => {
     open();
     latest("r1");

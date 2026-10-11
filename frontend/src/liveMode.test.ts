@@ -1492,6 +1492,29 @@ describe("live mode · 队列重算（作者 2026-10-12）", () => {
     expect(liveAllHandled(never)).toBe(false);
   });
 
+  it("光标停在被拿掉的那一条上、拿掉之后一条待处理的都不剩：不挪光标——没有光标、不跳到最近一轮那几条上，胶囊照「全部处理完」（CONTROL 10-12 第 6 条改）", () => {
+    // 第 1 轮 a、第 2 轮 c（已采纳）；作者退回 a，在更早一轮的这最后一条待处理的上按 ✓。
+    const onA = drive([
+      ...opened,
+      at("a", t0 + 100),
+      { kind: "roundEnd", now: t0 + 200 },
+      { kind: "round", now: t0 + 300 },
+      at("c", t0 + 400),
+      decided("c", t0 + 500, "adopted", { where: "c 已应用" }),
+      { kind: "stepped", delta: -1, now: t0 + 600 },
+      decided("a", t0 + 700, "adopted", { where: "a 已应用" }),
+    ]).state;
+    expect(liveCursor(onA)?.itemId).toBe("a");
+
+    const { state, effects } = drive([recount([fact("a", "r1", "adopted"), fact("c", "r2", "adopted")], "r2", t0 + 800)], onA);
+    expect(ids(state)).toEqual(["c"]);
+    // 刀「拿掉这一道」：光标落到 c 上、跳过去画 c——这三句红。
+    expect(liveCursor(state)).toBeNull();
+    expect(revealed(effects)).toEqual([]);
+    expect(livePosition(state)).toEqual({ at: 0, total: 1 });
+    expect(liveAllHandled(state)).toBe(true);
+  });
+
   it("待处理的不管哪一轮都留，预览中途变得定位不住（失败）的也算待处理；不知道哪一轮、不知道最近一轮是哪一轮：不按轮拿掉", () => {
     const failing = drive([{ kind: "retarget", itemId: "b", target: null }], twoRounds().state).state;
     expect(liveSlotStatus(failing.queue[1])).toBe("failed");

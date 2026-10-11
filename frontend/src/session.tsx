@@ -2721,12 +2721,18 @@ function SessionState({
   /**
    * 此刻是不是正显示着正式页面：光标还停在那一条上、它还是已采纳、live 还开着。撤销了（回到待处理）就回到普通的预览——
    * 「撤销 = 回到采纳之前」，diff 照待处理的样子画。
+   *
+   * **另一种：没有光标，而那一条已经不在队里了**（CONTROL 2026-10-12 第 6 条改）。作者在更早一轮的最后一条待处理的上按 ✓：切到它的
+   * 正式页面之后，紧跟着的重算把它拿掉（更早一轮处理过的），一条待处理的都不剩，光标不落（`liveMode.ts` 的 `recount`）——屏幕就停在
+   * 这一页，章纲 / 卷纲那一篇照旧开着、正文那一截照旧罩着淡黄。作者再挪光标（前进后退、点清单、新的一轮流过来）、退出，或者撤销
+   * 让它回到队里，就照常收掉。
    */
   const formalNow =
     liveFormal !== null &&
     live.active &&
-    liveCursor(live)?.itemId === liveFormal.itemId &&
-    liveCursor(live)?.outcome === "adopted";
+    (liveCursor(live) === null
+      ? !live.queue.some((slot) => slot.versions.includes(liveFormal.itemId))
+      : liveCursor(live)?.itemId === liveFormal.itemId && liveCursor(live)?.outcome === "adopted");
   const [formalLanding, setFormalLanding] = useState<FormalLanding | null>(null);
   useEffect(() => {
     if (liveFormal === null || formalNow) return;
