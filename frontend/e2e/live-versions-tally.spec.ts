@@ -11,7 +11,7 @@ import { startReviseWorld, type World } from "./lib/world";
  *
  * 真后端、真浏览器，不拦网络。后端是每一轮都提议的确定模型（`startReviseWorld`，`backend/e2e_fixture.py` 的 `_revise_model`）：
  * - 作者发一句 → 第 3 章那三处各流过来一条（A「被潮气浸透一角」、B「浆色也对不上」、C「南市方向有火光」），live 自己进预览；
- * - live 面板上走到 B，「在此基础上修改」写一句带着「浆色也对不上」→ 这一轮流过来 B 的第 2 版 B2，并进 B 那一处；
+ * - live 面板上走到 B，「重新抽卡」（~~「在此基础上修改」~~，作者 10-11 改名）写一句带着「浆色也对不上」→ 这一轮流过来 B 的第 2 版 B2，并进 B 那一处；
  * - 采纳 B2（B 跟着作废）/ 反过来切回第 1 版采纳 B（B2 作废）/ 两处的队列里第 2 处有两版。
  *
  * 每一步记下胶囊「n/M」、各档的数（`data-live-panel-counts`）、队列里每一处的状态（`data-live-queue-status`）、拖动条按章分的那几段
@@ -126,13 +126,14 @@ async function open(page: Page, words: string, total: number) {
   await expect(count(page)).toHaveText(new RegExp(`^\\d/${total}$`), { timeout: 30_000 });
 }
 
-/** 在第 `at` 处「在此基础上修改」，话里带着那一句：这一轮流过来那一处的新一版，并进那一处（「版 1 2」出来）。 */
+/** 在第 `at` 处「重新抽卡」（~~「在此基础上修改」~~），话里带着那一句：这一轮流过来那一处的新一版，并进那一处（「版 1 2」出来）。 */
 async function revise(page: Page, at: number, total: number, words: string) {
-  await goTo(page, at, total, () => expect(deckButton(page, "在此基础上修改")).toBeEnabled({ timeout: 2_000 }));
-  await deckButton(page, "在此基础上修改").click();
+  await goTo(page, at, total, () => expect(deckButton(page, "重新抽卡")).toBeEnabled({ timeout: 2_000 }));
+  await deckButton(page, "重新抽卡").click();
   const dialog = panel(page).locator("[data-live-deck-dialog]");
-  await dialog.getByLabel("在此基础上修改").fill(words);
-  await dialog.getByRole("button", { name: "送出去" }).click();
+  await dialog.getByLabel("重新抽卡").fill(words);
+  // ~~「送出去」~~：框里那一颗跟着叫「重新抽卡」（`LiveHead.tsx` 的 `ReviseBox`）。
+  await dialog.getByRole("button", { name: "重新抽卡", exact: true }).click();
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
   await goTo(page, at, total, () =>
     expect(head(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 }),

@@ -281,7 +281,8 @@ describe("✓✓ / 批量的进度", () => {
     expect(deckState(capsuleDeck()).enabled).toEqual([]);
     expect(deckState(panelDeck()).enabled).not.toContain("应用");
     expect(deckState(panelDeck()).enabled).not.toContain("放弃");
-    expect(deckState(panelDeck()).enabled).not.toContain("在此基础上修改");
+    // ~~「在此基础上修改」~~：作者 10-11 改名「重新抽卡」，旧名字在这里恒真。
+    expect(deckState(panelDeck()).enabled).not.toContain("重新抽卡");
     expect(statusOf(items).slice(0, 4)).toEqual(["a:adopted", "b:adopted", "c:adopted", "d:pending"]);
     expect(position()).toBe("7/8");
     for (const done of [4, 5, 6]) {
