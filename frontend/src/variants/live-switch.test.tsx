@@ -360,7 +360,7 @@ describe("live mode 的全局开关", () => {
       expect(session().liveTarget?.itemId).toBe("i2");
       // 前面那一条没被「顺路」亮一下：它不在屏幕上，也就没有浅影。
       expect(session().liveLayers.map((one) => one.target.itemId)).toEqual(["i2"]);
-      // 作者点的是第二张：五秒之后不该被拽去第一张。
+      // 作者点的是第二张：过一阵（~~五秒之后~~，最短停留 2026-10-11 撤了）也不该被拽去第一张。
       act(() => { vi.advanceTimersByTime(5000); });
       expect(session().liveTarget?.itemId).toBe("i2");
     } finally { vi.useRealTimers(); }
@@ -391,8 +391,7 @@ describe("live mode 的全局开关", () => {
       });
       // 变异点：新到的另起一队 / 不收——这里不是 3。
       expect(session().liveNav?.total).toBe(3);
-      // 自动跳的规矩照旧：当前这一处停满 5 秒，刚流到的那一条亮起来。
-      act(() => { vi.advanceTimersByTime(5000); });
+      // 自动跳的规矩照旧：刚流到的那一条亮起来——到的那一拍就亮（~~当前这一处停满 5 秒~~，作者 2026-10-11 撤了最短停留）。
       expect(session().liveTarget?.itemId).toBe("n");
       expect(session().liveNav).toMatchObject({ at: 3, total: 3 });
     } finally { vi.useRealTimers(); }

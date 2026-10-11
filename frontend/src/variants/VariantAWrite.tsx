@@ -2857,6 +2857,8 @@ function CollabTab({
         onCollabActivity={session.noteCollabActivity}
         // 一轮的边界：live 拿它恢复自动跳（L11）。
         onRoundStart={session.noteRoundStart}
+        // 一轮的另一头（流完、停掉、出错）：live 拿它收掉「轮播中」、跳回第一条待处理的（作者 2026-10-11）。
+        onRoundEnd={session.noteRoundEnd}
         // 「第 N 条提议到了」——live 的排队顺序只有这一头知道（L10）。
         onProposed={session.noteProposalArrived}
         // 每一轮的卡从上往下按什么先后画（回复里调用的先后）：live 队列照它排，不照落库的 `position`（作者 09-27）。
@@ -3672,6 +3674,9 @@ function ChangeListTab({
       onSettling={session.noteLiveSettling}
       // 胶囊上批阅光标停着的那一条，用的就是这里登记上来的入口（`decideCard`）。`LiveDeckHost` 那一份是兜底。
       liveDeck={deckOnly ? registerFallbackDeck : session.registerLiveDeck}
+      // 卡上按「应用」「放弃」：照胶囊 ✓ ✕ 那样记下之后跳下一条待处理的（作者 2026-10-11：「行为不一致」）。规矩在会话那一层。
+      onCardDecided={session.liveCardDecided}
+      onCardTogether={session.liveCardTogether}
       // ~~已处理的卡上「在主界面看」（`session.openLiveAt`）~~：作者 2026-09-23 不再让已处理的卡进 live，点它只在侧栏里滚到它。
       /*
         「在此基础上继续修改」（L7）：卡上写的那句话进对话，并且带上「基于哪一条」。

@@ -303,6 +303,16 @@ export type CollabThreadProps = {
    */
   onRoundStart?: () => void;
   /**
+   * **这一轮回答整个结束了**：流完、作者停掉、出错都算，一轮只报一次（作者 2026-10-11）。live 拿它收掉胶囊下面的「轮播中」、跳回这一次队列
+   * 里第一条待处理的（`liveMode.ts` 的 `roundEnd`）。
+   *
+   * 认法：`send` 发出去那一下记「这一轮开着」；runtime 报过「在跑」又报「停了」，或者停着、而这一轮的回答已经落在发出去那一句后面
+   * （`answeredAfter`，流一拍到底时「在跑」一次都报不出来），就是结束——流完、流断在半路都是这一下；请求一上来就失败时 runtime 一次都不进
+   * 「在跑」，那一下由 `setFailure` 报（流断在半路也会走到它，谁先到算谁，只报一次）。这一格没有「停止」按钮（发送键回答时是禁用的），
+   * 「停掉」就是流断。报的那一下走 effect、排在报 `onProposed` 那一个后面（见 `roundEnds`）。
+   */
+  onRoundEnd?: () => void;
+  /**
    * 一条提议**刚生出来**，id 是这个（L10）。按段流上出现的顺序报，一条只报一次。
    *
    * 和上面那个无参的 `onCollabActivity` 分开，是因为它们回答的是两个问题：那一个说
@@ -461,6 +471,7 @@ function PinnedThread({
   onPendingAskDone,
   onCollabActivity,
   onRoundStart,
+  onRoundEnd,
   onProposed,
   onCardOrder,
   proposalVersion = 0,
@@ -491,6 +502,24 @@ function PinnedThread({
   const onPendingAskDoneRef = useRef(onPendingAskDone);
   onPendingAskDoneRef.current = onPendingAskDone;
   /**
+   * 这一轮开着没有、runtime 报过「在跑」没有、发出去那一刻对话里已经有几条（见 `onRoundEnd`）。`send` 发出去那一下开；停下、失败那一下关，
+   * 报一次。
+   */
+  const roundInFlight = useRef<{ started: boolean; from: number } | null>(null);
+  const onRoundEndRef = useRef(onRoundEnd);
+  onRoundEndRef.current = onRoundEnd;
+  /**
+   * 结束过几轮。**不当场报 `onRoundEnd`**，记一笔、由下面那个 effect 报（排在报 `onProposed` 那一个后面）：「停了」是在订阅回调里认出来的，
+   * 这一轮流过来哪几条要等这一次渲染之后的 effect 才报（`seenProposals`）——当场报，「结束」就跑在「到了」前面，live 那一头等这一轮
+   * 那几条读完再跳回去的名单（`session.tsx` 的 `roundArrivalsRef`）是空的。jsdom 整链复现过：流一拍到底，结束先到、三条后到，停在 3/3。
+   */
+  const [roundEnds, setRoundEnds] = useState(0);
+  const endRound = useCallback(() => {
+    if (roundInFlight.current === null) return;
+    roundInFlight.current = null;
+    setRoundEnds((count) => count + 1);
+  }, []);
+  /**
    * 失败的同步那一份。一轮停下的那一下（下面 `read`）要当场知道这一轮失败没有；state 那一份要等下一次渲染才看得见。
    * **所有写都走下面这个 `setFailure`**，两份不许分家。
    */
@@ -498,6 +527,8 @@ function PinnedThread({
   const setFailure = useCallback((next: SetStateAction<ChatFailure | null>) => {
     failureRef.current = typeof next === "function" ? next(failureRef.current) : next;
     setFailureState(failureRef.current);
+    // 这一轮失败了：也是结束（请求一上来就回 500 时 runtime 根本不进「在跑」，等「停了」等不到）。
+    if (failureRef.current !== null) endRound();
     const flight = askInFlight.current;
     const failed = failureRef.current;
     if (failed === null || flight === null) return;
@@ -685,6 +716,16 @@ function PinnedThread({
       const state = runtime.thread.getState();
       setMessages(state.messages);
       setRunning(state.isRunning);
+      /*
+        这一轮：报过「在跑」又报「停了」就是结束——流完、停掉都是这一下（见 `onRoundEnd`）。**停着、而这一轮的回答已经落在发出去那一句
+        后面了，也算**：流一拍到底时，「在跑」和「停了」落在同一批更新里，这里只被叫一次、看到的已经是停了（jsdom 里量过：一整轮只叫
+        一次，`isRunning` 一次都不是真；`send` 那一段写的「`running` 由假转真常常落在同一批」是同一件事）。只认前一条，「轮播中」就一直挂着。
+      */
+      const round = roundInFlight.current;
+      if (round !== null) {
+        if (state.isRunning) round.started = true;
+        else if (round.started || answeredAfter(state.messages, round.from)) endRound();
+      }
       // 拟好的那句话那一轮：开跑记一笔，停下报结局（见 `askInFlight`）。
       const flight = askInFlight.current;
       if (flight === null) return;
@@ -780,6 +821,8 @@ function PinnedThread({
         sentQuotes.current = [...sentQuotes.current, sentQuote(quote, forwarded.direction ?? null)];
         setContextRevision((value) => value + 1);
         setFailure(null);
+        // 「这一轮开着」记在发出去之前：发出去那一下 runtime 就会报「开跑了」，晚记一步就漏看（同 `askInFlight`）。
+        roundInFlight.current = { started: false, from: runtime.thread.getState().messages.length };
         runtime.thread.append(text);
         return true;
       };
@@ -1013,6 +1056,15 @@ function PinnedThread({
       onProposed?.(id);
     }
   }, [liveRounds, onProposed]);
+
+  /**
+   * 一轮结束那一下往上报（`onRoundEnd`，见 `roundEnds`）。**这个 effect 必须排在上面报 `onProposed` 那一个后面**：同一次提交里 effect 按
+   * 写的先后跑，这一轮最后流过来的那几条先报「到了」，再报「结束」。
+   */
+  useEffect(() => {
+    if (roundEnds === 0) return;
+    onRoundEndRef.current?.();
+  }, [roundEnds]);
 
   /**
    * 不停用这一格的那种失败（流断了、模型超时……）交给最后一轮画：「无响应」+ 那句话 + 「重试」（D15）。停用的那种
@@ -1522,6 +1574,14 @@ const COMPOSER_LABEL_WHOLE_BOOK = "对这本书说点什么";
  */
 export const UNSAVED_BEFORE_ASK =
   "刚才的改动还没存进包里，这句话先没发——现在问，agent 读到的是改动之前的样子。存好了再发一次。";
+
+/**
+ * 发出去那一句（第 `from` 条）后面已经有一条回答了：对话里在它后面还有东西，最后一条是 assistant 的。`onRoundEnd` 那一段拿它补
+ * 「在跑」一次都没报出来的那种一轮（流一拍到底）。
+ */
+function answeredAfter(messages: readonly ThreadMessage[], from: number): boolean {
+  return messages.length > from + 1 && messages[messages.length - 1]?.role === "assistant";
+}
 
 /** `onFlushWrites` 交回的是不是一个要等的东西。`void` / `null` 就是没东西可等。 */
 function isThenable(value: unknown): value is PromiseLike<boolean | void> {

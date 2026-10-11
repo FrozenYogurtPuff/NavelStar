@@ -22,7 +22,7 @@ import { adoptInOrder, batchStopNote } from "./liveBatch";
  *   导航胶囊整个并进这一行（作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计这个卡片的标题
  *   部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中」）。预览中是 `live mode` · ‹ n/N › · ✓ ✓✓ ✕ ✎ · 退出 · 收起箭头；不在预览
  *   是 `live mode` ·「待处理 N 条」·「进入」。**收起只收下面那块，这一行和它的按钮照样在、照样能按。**
- * - **抬头下面那一格**（收起也在）：批阅框（放弃的理由 / 在此基础上修改）、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选
+ * - **抬头下面那一格**（收起也在）：生成时的「轮播中」（作者 2026-10-11）、批阅框（放弃的理由 / 在此基础上修改）、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选
  *   批量走完那一句。~~胶囊下面弹一份、卡里「第 i / N 处」那一行下面又一份~~，合成这一处。
  * - **下面那块**（预览中、展开时）：各档的数（「待处理 X · 已采纳 Y · 已拒绝 Z · 失败 W」）+ 多选 / 全选、队列一格一行（提议类型的
  *   图标 + 标题 + 状态点，光标停着的那一行亮着）。点一行 = 跳到那一处：走「上一处 / 下一处」那一步（`liveStep`），隔几处走几步，不另写
@@ -173,8 +173,10 @@ export function LiveProgressCard() {
   const checkAllNote = session.liveBatchNote;
   const rejecting = dialog === "reject" && (selecting || deck?.reject != null);
   const revising = dialog === "revise" && (selecting || deck?.revise != null);
+  const carousel = session.liveCarousel;
   const strip =
-    previewing && (rejecting || revising || applying !== null || checkAllNote !== null || batchNote !== null);
+    previewing &&
+    (carousel || rejecting || revising || applying !== null || checkAllNote !== null || batchNote !== null);
 
   return (
     <section
@@ -197,6 +199,17 @@ export function LiveProgressCard() {
       />
       {strip && (
         <div data-live-strip="" className="flex flex-col gap-1.5 border-t border-[#ece3d8] px-3 py-2">
+          {/*
+            「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮还在生成、还在自动跟着跳（`session.liveCarousel`）。
+            摆在抬头下面这一格、和「正在应用 3 / 7」同一个样子，不进抬头那一行——那一行在协作栏正常宽时已经满了（`LiveHead` 的 `ICON_BUTTON`
+            那一笔账：269 / 273），再塞三个字批阅那一组就被挤到第二行。点了「上一处 / 下一处」、或者这一轮生成完，这一行就收掉。
+          */}
+          {carousel && (
+            <div data-live-carousel="" role="status" className="flex items-center gap-2 text-[12px] leading-5 text-[#5a5149]">
+              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b08a5a] motion-safe:animate-pulse" />
+              <span>轮播中</span>
+            </div>
+          )}
           {rejecting && (
             <div data-live-deck-dialog="">
               {selecting && (

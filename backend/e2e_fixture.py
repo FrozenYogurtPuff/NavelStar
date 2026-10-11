@@ -916,6 +916,60 @@ def _gated_model(gate_dir: str | Path) -> Any:
     return FunctionModel(stream_function=scripted_response)
 
 
+CAROUSEL_EDITS: tuple[tuple[str, str], ...] = (
+    ("被潮气浸透一角", "被雨气浸透了半边"),
+    ("浆色也对不上", "浆色怎么也仿不出来"),
+    ("南市方向有火光", "南边坊里有火光"),
+)
+"""The live carousel browser e2e's three proposals: exact-text rewrites in chapter ``c3`` of the sample book."""
+
+
+def _carousel_model(gate_dir: str | Path) -> Any:
+    """Deterministic model for the live carousel browser e2e (author 2026-10-11).
+
+    One round streams three ``propose_text_change`` calls into chapter ``c3``,
+    then a closing sentence.  Before every step after the first the model writes
+    ``paused-<n>`` and waits for ``release-<n>`` in ``gate_dir`` (steps 2 and 3
+    are the second and third proposals, step 4 the closing sentence), so the
+    browser can watch the live capsule follow each proposal as it arrives and
+    then see what happens when the round finishes.
+    """
+    import asyncio
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    root = Path(gate_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    calls = 0
+
+    async def gate(step: int) -> None:
+        (root / f"paused-{step}").write_text("waiting", encoding="utf-8")
+        while not (root / f"release-{step}").is_file():
+            await asyncio.sleep(0.05)
+
+    async def scripted_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+        nonlocal calls
+        calls += 1
+        step = calls
+        if step > 1:
+            await gate(step)
+        if step <= len(CAROUSEL_EDITS):
+            exact, text = CAROUSEL_EDITS[step - 1]
+            if step == 1:
+                yield "我分三处改。"
+            yield {0: DeltaToolCall(
+                name="propose_text_change",
+                json_args=json.dumps({
+                    "chapter_id": "c3", "action": "replace_exact",
+                    "exact_text": exact, "new_text": text, "rationale": f"轮播验收第 {step} 处",
+                }, ensure_ascii=False),
+            )}
+            return
+        yield "三处都提好了。"
+
+    return FunctionModel(stream_function=scripted_response)
+
+
 def _echo_model() -> Any:
     """Deterministic model for the empty-book browser e2e: every round answers with the author's own sentence.
 
@@ -978,6 +1032,23 @@ def _gated_main(argv: Sequence[str]) -> None:
         _agent.configured_model = previous_model
 
 
+def _carousel_main(argv: Sequence[str]) -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Serve a package with the deterministic live carousel e2e model")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--gate-dir", required=True, type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    previous_model = _agent.configured_model
+    _agent.configured_model = lambda: _carousel_model(args.gate_dir)
+    try:
+        uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
+    finally:
+        _agent.configured_model = previous_model
+
+
 def _legacy_main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(description="Create a real change-set e2e fixture")
     parser.add_argument("package", type=Path)
@@ -1012,6 +1083,8 @@ def main() -> None:
         _gated_main(argv[1:])
     elif argv and argv[0] == "echo-server":
         _echo_main(argv[1:])
+    elif argv and argv[0] == "carousel-server":
+        _carousel_main(argv[1:])
     else:
         # The original three-position CLI remains intentionally command-less.
         _legacy_main(argv)

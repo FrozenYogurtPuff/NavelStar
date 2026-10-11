@@ -379,8 +379,13 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
     fireEvent.click(screen.getByRole("button", { name: TOGETHER }));
     const fromCard = vi.mocked(decideCard).mock.calls[0];
     expect(fromCard[2]).toEqual(fromCapsule[2]);
-    // 两处递的是同一双手：主意分派给的是同一个面板。
-    expect(fromCard[0]).toBe(fromCapsule[0]);
+    /*
+      两处的手是同一个面板的：主意分派给的是同一个面板。~~同一双手（`toBe`）~~——2026-10-11 起卡上递的是 `cardHands`：应用 / 放弃 / 一起采纳
+      先报给 live、再交给同一个面板那一只（作者：「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」），其余几只原样就是
+      胶囊那一双。比没包的那一只：同一次渲染、同一个面板，才是同一个函数。
+    */
+    expect(fromCard[0]).not.toBe(fromCapsule[0]);
+    expect(fromCard[0].undo).toBe(fromCapsule[0].undo);
     /*
       **两下各起了一条「一起采纳」的链，等它们都停稳了再收尾。** 每一条先打「应用变更前」那个点（桩里非 GET 晚 20ms 回），再写、
       再在 `settleWork` 那里停住，紧跟着还有一下 `setAwaiting`。~~断言完就收尾~~：链比用例活得久——量过 20 次，用例结束那一刻两条链
@@ -389,5 +394,57 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
       `settleWork` 被调过两次 = 两条链都停在了它上面，之后再没有别的动静。
     */
     await waitFor(() => expect(settleWork).toHaveBeenCalledTimes(2));
+  });
+});
+
+/**
+ * 卡上这颗按钮也报给 live（作者 2026-10-11：「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」；CONTROL：卡上要是也有批量
+ * 按钮，照 `adoptTogether` 那一路同样处理）：按下去报一次是哪几条（`onCardTogether`），走完 / 停下叫回来一声——跳去哪由会话那一层照
+ * 胶囊 ✓✓ 那一路走（`session.tsx` 的 `afterTogether`，`live-auto-next.test.tsx` 断着它）。**停下那一句照旧挂在这张卡上**：叫回来那一声
+ * 不是 `onEnd`，不把那一句接走。
+ */
+describe("卡上「连同它依赖的那几条一起采纳」报给 live", () => {
+  const NO_UNDO_WORK: UndoWork = {
+    chapterTexts: {},
+    chapters: [],
+    timeNodes: [],
+    lines: [],
+    nodes: [],
+    concepts: [],
+    relations: [],
+    volumes: [],
+    materials: [],
+    writingRules: [],
+  };
+
+  it("按下去报一次这几条；停下时叫回来那一声带着停在哪，停下那一句照旧挂在卡上", async () => {
+    stub(pair());
+    const watch = vi.fn();
+    const onCardTogether = vi.fn((_itemIds: readonly string[]) => watch);
+    render(
+      <ChangeListPanel
+        threadId="chapter:c3"
+        onlyItemId="b"
+        sameSpot={["a", "b"]}
+        // 作品这一份不跟着写变：第一步写完，第二步对着的还是旧正文、判「找不到」——停在第 2 步。
+        work={workTextOf(work, {})}
+        undoWork={NO_UNDO_WORK}
+        timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
+        applyToWork={async () => true}
+        settleWork={async () => true}
+        saveStatus="idle"
+        activity={0}
+        preview={{ itemId: null, toggle: () => {}, clear: () => {} }}
+        onCardTogether={onCardTogether}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: TOGETHER }));
+    expect(onCardTogether).toHaveBeenCalledTimes(1);
+    expect(onCardTogether).toHaveBeenCalledWith(["a", "b"]);
+
+    // 变异点：卡上那一路的 `adoptTogether` 不把叫回来那一只带进去，这里一次都等不到。
+    await waitFor(() => expect(watch).toHaveBeenCalledTimes(1));
+    expect(watch.mock.calls[0][0]).toMatchObject({ written: ["a"], stop: { index: 1 } });
+    expect(screen.getByText(/^一起采纳停在第 2 步：/)).toBeInTheDocument();
   });
 });

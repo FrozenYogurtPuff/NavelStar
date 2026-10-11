@@ -4,8 +4,9 @@ import { STATUS_WORD, type CardStatus } from "./statusWords";
  * Live mode 的排队规则：哪一条提议什么时候亮、亮多久、什么时候不再自动跳。
  *
  * 作者要的是：AI 每出一条提议，主界面就跳过去，在原内容上画红删绿增；一轮里多条
- * 严格按产生顺序逐条来，每处至少停约 5 秒；作者自己点过前进 / 后退之后，本轮就别
- * 再抢他的屏幕了，新到的照样排队，下一轮再恢复自动跳。
+ * 严格按产生顺序逐条来，~~每处至少停约 5 秒~~**下一条到了就当场切过去**（作者 2026-10-11：「没必要设置最低切换下一条的速度，只要
+ * 下一条出来了就可以切换」）；这一轮整个生成完，跳回这一次队列里第一条待处理的、停在那里等审批（同一句：「生成完成后，自动跳转回
+ * 第一条等待用户审批」）；作者自己点过前进 / 后退之后，本轮就别再抢他的屏幕了，新到的照样排队，下一轮再恢复自动跳。
  *
  * ## 偏好和「当前预览」是两件事（作者 2026-09-22 修订）
  *
@@ -17,12 +18,12 @@ import { STATUS_WORD, type CardStatus } from "./statusWords";
  * ## 为什么是一份纯函数
  *
  * 这些规矩每一条都跨页面：正文、章树、节拍、时间轴、设定卡……九个界面，谁都可能是
- * 下一条提议的落点。规矩要是散在各个界面里，「停够 5 秒没有」就会有九份说法，而这
+ * 下一条提议的落点。规矩要是散在各个界面里，「该不该跳」就会有九份说法，而这
  * 九份迟早各自漂走。所以判断全在这里做一次，界面只拿结果去画。
  *
- * 也因此这里**不读钟**：`now` 一律由事件带进来。定时器、rAF、滚动、导航都在外面，
- * 这里只说「该做什么」（`LiveEffect`）。测试里量不出真实的 5 秒——jsdom 里几次
- * `fireEvent` 落在同一毫秒上——钟从外面注入，5 秒这条规矩才断得出来。
+ * 也因此这里**不读钟**：`now` 一律由事件带进来（「第一次亮起来是什么时候」这几格记的就是它）。定时器、rAF、滚动、导航都在外面，
+ * 这里只说「该做什么」（`LiveEffect`）。一轮什么时候开始、什么时候结束也是事件带进来的（`round` / `roundEnd`），这里不去问对话那一格。
+ * ~~测试里量不出真实的 5 秒，钟从外面注入，5 秒这条规矩才断得出来~~——最短停留 2026-10-11 撤了（见下面 `advance`）。
  *
  * ## 三态，不是四态
  *
@@ -44,13 +45,11 @@ import { STATUS_WORD, type CardStatus } from "./statusWords";
  * 里。~~界面照现有的话说「有 N 处……」~~——作者 2026-09-24 删了那句话；定位不住的就是「失败」（P1），不进队列。
  */
 
-/**
- * 每一处至少停这么久。
- *
- * 作者原话是「可能约5秒」。它只管跳转节流——不约束写入，也不当作「这一条已经看过」
- * 的判据：作者盯着看了十秒还是扫一眼就走，这里都不知道，也不该猜。
- */
-export const LIVE_MIN_DWELL_MS = 5000;
+/*
+  ~~`LIVE_MIN_DWELL_MS = 5000`：每一处至少停这么久（作者原话「可能约5秒」），只管跳转节流~~——作者 2026-10-11 撤了：「没必要设置
+  最低切换下一条的速度，只要下一条出来了就可以切换」。流过来的一条定位好了就当场切过去（`advance`）；那道闸（状态里的 `shownAt`）和为它约的
+  醒来（`wake` 效果、`tick` 事件、会话里那个计时器）一起拿掉——`shownAt` 别处没人读，「走过的」浅影认的是 `revealedAt`。
+*/
 
 /**
  * 队列里的一条。
@@ -157,10 +156,22 @@ export type LiveState<T> = {
   queue: readonly LiveQueued<T>[];
   /** 正在亮着的是队列里的第几条；没有就是 -1。 */
   showing: number;
-  /** 那一条是什么时候亮的——最短停留从这里算。 */
-  shownAt: number;
+  /* ~~`shownAt`：那一条是什么时候亮的——最短停留从这里算~~。最短停留 2026-10-11 撤了，见 `advance`。 */
   /** 作者点过前进 / 后退：本轮不再自动跳，新到的照样排队。 */
   manual: boolean;
+  /**
+   * 这一轮 AI 回答**还在生成**：`round` 置上，`roundEnd`（流完、停掉、出错）清掉。胶囊上「轮播中」（`liveCarousel`）和「生成完跳回第一条待
+   * 处理的」（`roundEnd`）都读它（作者 2026-10-11）。
+   *
+   * 退出、设置里关掉一并清回 `false`（`liveInit`）：这一次预览里没有正在跟的那一轮了——之后那一轮报结束也不跳，作者点卡重新进来时
+   * 胶囊上也不说「轮播中」（那时他点卡进来，本轮本来就不自动跳）。
+   */
+  generating: boolean;
+  /**
+   * 这一轮里有没有提议**流进**这一次的队列（`proposed` 收下一条新的、或者一条整批算进来的旧卡这一轮才真流到）。一条都没有，生成完就不跳
+   * 回去（CONTROL 2026-10-11 定：「这一轮里一条提议都没流过来，也不动」）。`round` 清掉。
+   */
+  roundArrived: boolean;
   /** 定位不住的提议，按 itemId 记一次。 */
   unlocatable: readonly string[];
 };
@@ -253,22 +264,24 @@ export type LiveEvent<T> =
    * 前面一条刚被应用），判定层给它重新定了位。见会话里 `noteProposalLocated` 那一段。
    */
   | { kind: "retarget"; itemId: string; target: T | null }
-  /** 新一轮 AI 回答开始：恢复自动跳。 */
+  /** 新一轮 AI 回答开始：恢复自动跳，记下这一轮在生成。 */
   | { kind: "round"; now: number }
-  /** 外面约好的那一刻到了。 */
-  | { kind: "tick"; now: number };
+  /**
+   * 这一轮 AI 回答**整个结束了**：流完、作者停掉、出错都算（`CollabThread` 的 `onRoundEnd`）。「轮播中」收掉，跳回第一条待处理的（作者
+   * 2026-10-11）。
+   */
+  | { kind: "roundEnd"; now: number };
+/* ~~`| { kind: "tick"; now: number }`：外面约好的那一刻到了~~——只有最短停留约过那一刻，2026-10-11 跟着它撤了。 */
 
 /**
  * 该做什么。
  *
- * 只有这三样：跳过去画（`reveal`）、原地闪一下（`highlight`）、到点再叫我一次
- * （`wake`）。收起 overlay、解锁正文这些不在这里——它们是从状态渲染出来的，不是
- * 一次动作；写成效果就会有第二份真相。
+ * 只有这两样：跳过去画（`reveal`）、原地闪一下（`highlight`）。~~到点再叫我一次（`wake`）~~——只为最短停留约，2026-10-11 跟着它撤了。
+ * 收起 overlay、解锁正文这些不在这里——它们是从状态渲染出来的，不是一次动作；写成效果就会有第二份真相。
  */
 export type LiveEffect<T> =
   | { kind: "reveal"; itemId: string; target: T }
-  | { kind: "highlight"; itemId: string }
-  | { kind: "wake"; atMs: number };
+  | { kind: "highlight"; itemId: string };
 
 export type LiveStep<T> = {
   state: LiveState<T>;
@@ -284,8 +297,9 @@ export function liveInit<T>(enabled: boolean): LiveState<T> {
     open: false,
     queue: [],
     showing: -1,
-    shownAt: Number.NEGATIVE_INFINITY,
     manual: false,
+    generating: false,
+    roundArrived: false,
     unlocatable: [],
   };
 }
@@ -324,7 +338,6 @@ export function liveReduce<T>(
         manual: event.manual,
         queue: [],
         showing: -1,
-        shownAt: Number.NEGATIVE_INFINITY,
         unlocatable: [],
       };
       next = seed(next, event.items, event.now, false);
@@ -349,15 +362,36 @@ export function liveReduce<T>(
       return { state: { ...liveInit<T>(state.enabled), active: false }, effects };
 
     case "round": {
-      // 只把「本轮别自动跳」放掉。队列不清：这一次预览里的卡一张不少。
-      const resumed = state.manual ? { ...state, manual: false } : state;
       /*
-        放开那道闸之后**当场再问一次「该亮谁了」**。不问的话，上一轮流过来、还没亮过的那几条
-        会一直停在原地等——`manual` 亮着的那段时间里谁都没约过下一次醒来。
+        把「本轮别自动跳」放掉，记下这一轮在生成（胶囊上「轮播中」，作者 2026-10-11）、这一轮还没流进来过什么。队列不清：这一次预览里的卡
+        一张不少。
+      */
+      const resumed: LiveState<T> = { ...state, manual: false, generating: true, roundArrived: false };
+      /*
+        放开那道闸之后**当场再问一次「该亮谁了」**。不问的话，上一轮流过来、作者自己在翻（`manual`）时没亮的那几条会一直停在原地等，
+        直到下一条流过来。
 
-        走 `advance` 不是直接 `reveal`：最短停留那道闸照旧管着。
+        ~~走 `advance` 不是直接 `reveal`：最短停留那道闸照旧管着~~——那道闸 2026-10-11 撤了；照旧走 `advance`，它只跳一次、落在最新那一条上。
       */
       return { state: advance(resumed, event.now, effects), effects };
+    }
+
+    case "roundEnd": {
+      /*
+        **这一轮回答整个结束了**（流完、作者停掉、出错都算）：「轮播中」收掉，跳到这一次队列里**第一条待处理的**（胶囊计数里最靠前的那条
+        待处理），停在那里等审批（作者 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）。
+
+        不跳的几种（CONTROL 2026-10-11 定）：这一轮作者点过前进 / 后退（`manual`——他在自己翻，到点拽走他是抢屏）；这一轮一条提议都没
+        流过来（`roundArrived`）；一条待处理的都没有了；光标本来就停在那一条上（不再「跳」一次同一处）。
+
+        没在跟的那一轮（退出过、换过对话、设置里关过——`generating` 已经清了）报结束什么都不做：作者点卡重新进来的那一次不归它管。
+      */
+      if (!state.generating) return { state, effects };
+      const ended: LiveState<T> = { ...state, generating: false, roundArrived: false };
+      if (!ended.enabled || !ended.active || ended.manual || !state.roundArrived) return { state: ended, effects };
+      const first = ended.queue.findIndex((slot) => liveSlotStatus(slot) === "pending");
+      if (first < 0 || first === ended.showing) return { state: ended, effects };
+      return { state: reveal(ended, first, event.now, effects), effects };
     }
 
     case "proposed": {
@@ -378,6 +412,8 @@ export function liveReduce<T>(
           effects,
         );
         if (event.target === null) next = markUnlocatable(next, event.itemId);
+        // 这一轮流进来了一条：生成完要跳回第一条待处理的（`roundEnd`）。
+        next = { ...next, roundArrived: true };
       } else if (state.queue[at].itemId !== event.itemId) {
         /*
           报上来的是这一处**没在画**的那一版（作者切回了第 1 版，而面板每次重读会把这
@@ -408,6 +444,8 @@ export function liveReduce<T>(
             event.target === null
               ? addId(state.unlocatable, event.itemId)
               : dropId(state.unlocatable, event.itemId),
+          // 整批算进来的旧卡这一拍才真流到：算这一轮流进来的。又长出来一截的不算——它到的那一下早算过了。
+          roundArrived: state.roundArrived || arriving,
         };
         if (!arriving && at === state.showing && event.target !== null) {
           effects.push({ kind: "highlight", itemId: event.itemId });
@@ -536,9 +574,6 @@ export function liveReduce<T>(
     case "dismiss":
       // 只收光标。不走 `advance`（那会亮下一条），也不动 `enabled` / `queue`。
       return { state: state.showing < 0 ? state : { ...state, showing: -1 }, effects };
-
-    case "tick":
-      return { state: advance(state, event.now, effects), effects };
   }
 }
 
@@ -763,12 +798,27 @@ export function liveUnlocatableCount<T>(state: LiveState<T>): number {
 }
 
 /**
+ * 胶囊上写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮回答还在生成（`generating`），而且还在自动跟着跳
+ * ——这一次预览开着、作者没点过前进 / 后退（`manual`）；队列里有东西（胶囊在，`livePosition` 不是 `null`）。
+ *
+ * 作者一点前进 / 后退、或者这一轮生成完（`roundEnd`），这句就收掉。
+ */
+export function liveCarousel<T>(state: LiveState<T>): boolean {
+  return state.enabled && state.active && state.generating && !state.manual && state.queue.length > 0;
+}
+
+/**
  * 轮到下一条了吗。
  *
- * 三道闸，顺序就是作者的三条规矩：退出了不跳；作者接管了本轮不跳；当前这一处没停
- * 够 `LIVE_MIN_DWELL_MS` 不跳（只约一次醒来）。
+ * 两道闸，顺序就是作者的两条规矩：退出了不跳；作者接管了本轮不跳。~~当前这一处没停够 `LIVE_MIN_DWELL_MS` 不跳（只约一次醒来）~~——作者
+ * 2026-10-11 撤了最短停留：「只要下一条出来了就可以切换」，流过来的一条定位好了就当场切过去。
  *
  * **只跳到流过来的那几条**（`streamed`）：进入预览时整批算进来的旧卡不会自己亮。
+ *
+ * **好几条一起等着时，只跳一次、停在最新那一条**（排在最后的那一条；队列按卡片次序排，新到的名次靠后）——CONTROL 2026-10-11：「同一拍到了
+ * 好几条：停在最新那一条，不用一条一条补着闪」。排在它前面、还没亮过的那几条记成走过了（`revealedAt`）：前面几处的浅影照旧画它们
+ * （`liveTrail`），和一拍里逐条送进来、逐条跳过去落在最后那一条上是同一个样子。一起等着的来路：`round` 放开 `manual` 时，上一轮作者自己翻
+ * 那一段里流过来的那几条。
  */
 function advance<T>(
   state: LiveState<T>,
@@ -776,19 +826,13 @@ function advance<T>(
   effects: LiveEffect<T>[],
 ): LiveState<T> {
   if (!state.enabled || !state.active || state.manual) return state;
-  const next = firstUnseen(state.queue);
-  if (next < 0) return state;
-  // 「正在看的那一处」走 `liveShowing`：光标落在画不出来的那一条上（比如刚放弃掉的）时
-  // 它是 null，最短停留也就不再拦下一条。
-  const current = liveShowing(state);
-  if (current) {
-    const until = state.shownAt + LIVE_MIN_DWELL_MS;
-    if (now < until) {
-      effects.push({ kind: "wake", atMs: until });
-      return state;
-    }
-  }
-  return reveal(state, next, now, effects);
+  const waiting = state.queue.flatMap((item, index) => (unseen(item) ? [index] : []));
+  const newest = waiting[waiting.length - 1];
+  if (newest === undefined) return state;
+  const passed = state.queue.map((item, index) =>
+    index !== newest && unseen(item) ? { ...item, revealedAt: now } : item,
+  );
+  return reveal({ ...state, queue: passed }, newest, now, effects);
 }
 
 /**
@@ -814,12 +858,8 @@ function reveal<T>(
   if (item.target !== null) {
     effects.push({ kind: "reveal", itemId: item.itemId, target: item.target });
   }
-  const next: LiveState<T> = { ...state, queue, showing: index, shownAt: now };
-  // 后面还排着没看的，就先约一次醒来：不然安静到没有新事件时，队列会停在这里。
-  if (next.enabled && !next.manual && firstUnseen(queue) >= 0) {
-    effects.push({ kind: "wake", atMs: now + LIVE_MIN_DWELL_MS });
-  }
-  return next;
+  // ~~后面还排着没看的，就先约一次醒来~~：那是最短停留要的，2026-10-11 跟着它撤了——下一条到了自己会问 `advance`。
+  return { ...state, queue, showing: index };
 }
 
 /** 一批卡按名次放进队列：已经在里面的（按花名册认）不动，不跳、不闪。 */
@@ -919,12 +959,14 @@ function markUnlocatable<T>(state: LiveState<T>, itemId: string): LiveState<T> {
   return { ...state, unlocatable: [...state.unlocatable, itemId] };
 }
 
-/** 下一处该自动亮的：流过来的、还待处理、画得出来、还没亮过。 */
+/** 该自动亮的：流过来的、还待处理、画得出来、还没亮过。 */
+function unseen<T>(item: LiveQueued<T>): boolean {
+  return item.streamed && item.outcome === null && item.target !== null && item.revealedAt === null;
+}
+
+/** 第一处该自动亮的（`liveKind` 的「等着」那一态问它）。 */
 function firstUnseen<T>(queue: readonly LiveQueued<T>[]): number {
-  return queue.findIndex(
-    (item) =>
-      item.streamed && item.outcome === null && item.target !== null && item.revealedAt === null,
-  );
+  return queue.findIndex(unseen);
 }
 
 /**

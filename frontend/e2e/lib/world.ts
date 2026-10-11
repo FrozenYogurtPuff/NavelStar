@@ -48,6 +48,13 @@ export type World = {
   waitForGate?(): Promise<void>;
   releaseGate?(): void;
   /**
+   * 仅轮播那一套（`startCarouselWorld`）使用：模型在第 `step` 步之前停住了（第 2、3 步是第二、三条提议，第 4 步是收尾那句话；
+   * `backend/e2e_fixture.py` 的 `_carousel_model`）。
+   */
+  waitForStep?(step: number): Promise<void>;
+  /** 放第 `step` 步过去。 */
+  releaseStep?(step: number): void;
+  /**
    * 把这一套世界的后端**真的停掉**，让 `/api` 那一端不在。
    *
    * **什么时候用它**：用例要问的是「一笔写入没存住之后会怎么样」。这一套不许拦网络
@@ -247,17 +254,26 @@ export async function startSampleWorld(): Promise<World> {
   return startSeededWorld(true, "plain");
 }
 
-/** 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）。 */
-type BackendMode = "plain" | "gated" | "echo";
+/**
+ * 样书 + 轮播那一份确定模型（`backend/e2e_fixture.py` 的 `_carousel_model`）：一轮里流过来三条正文改写（第 3 章那三处），每一条之间、收尾
+ * 那句话之前各停一下，等用例放行（`waitForStep` / `releaseStep`）。live 生成时的轮播（作者 2026-10-11）用。
+ */
+export async function startCarouselWorld(): Promise<World> {
+  return startSeededWorld(true, "carousel");
+}
+
+/** 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`）。 */
+type BackendMode = "plain" | "gated" | "echo" | "carousel";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
   const gated = mode === "gated";
+  const stepped = mode === "carousel";
   const python = resolvePython();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
   const configHome = path.join(dir, "config");
   const runFolder = path.join(dir, "run-folder");
   const packagePath = path.join(dir, "工作.navelstar");
-  const gateDir = gated ? path.join(dir, "gate") : undefined;
+  const gateDir = gated || stepped ? path.join(dir, "gate") : undefined;
   fs.mkdirSync(configHome, { recursive: true });
   fs.mkdirSync(runFolder, { recursive: true });
   const env = childEnv(configHome, runFolder);
@@ -277,7 +293,9 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     ? ["-m", "backend.e2e_fixture", "gated-server", packagePath, "--gate-dir", gateDir!, "--host", "127.0.0.1", "--port", String(backendPort)]
     : mode === "echo"
       ? ["-m", "backend.e2e_fixture", "echo-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
-      : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
+      : stepped
+        ? ["-m", "backend.e2e_fixture", "carousel-server", packagePath, "--gate-dir", gateDir!, "--host", "127.0.0.1", "--port", String(backendPort)]
+        : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
   const spawnBackend = () =>
     trace(
       spawn(python, backendArgs, {
@@ -357,6 +375,17 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     } : undefined,
     releaseGate: gated ? () => {
       fs.writeFileSync(path.join(gateDir!, "release"), "release", "utf8");
+    } : undefined,
+    waitForStep: stepped ? async (step: number) => {
+      const paused = path.join(gateDir!, `paused-${step}`);
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline && !fs.existsSync(paused)) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!fs.existsSync(paused)) throw new Error(`carousel model did not pause before step ${step}`);
+    } : undefined,
+    releaseStep: stepped ? (step: number) => {
+      fs.writeFileSync(path.join(gateDir!, `release-${step}`), "release", "utf8");
     } : undefined,
     stopBackend,
     startBackend,

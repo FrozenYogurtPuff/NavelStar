@@ -281,6 +281,17 @@ export type ChangeListPanelProps = {
    * 不给 = 胶囊上没有批阅按钮。
    */
   liveDeck?: (handle: LiveDeckHandle) => () => void;
+  /**
+   * 作者在**卡上**按了「应用」（「仍然应用」「就用这一处」同）或「放弃」（理由框里那一颗）——按下去那一下、动手之前报一次（作者 2026-10-11：
+   * 「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」）。live 拿它照胶囊 ✓ ✕ 那样记下之后跳下一条待处理的（`session.tsx`
+   * 的 `liveCardDecided`）。**只有卡上那几颗报**：胶囊 / live 面板走登记上去的入口（`liveDeck`），会话在那一头自己记。不给 = 没人在听。
+   */
+  onCardDecided?: (itemId: string, outcome: "adopted" | "rejected") => void;
+  /**
+   * 卡上「连同它依赖的那几条一起采纳」按下去那一下：交回一只「走完 / 停下时叫我」（规矩同胶囊 ✓✓，`session.tsx` 的 `liveCardTogether`）；
+   * `null` = 不用叫。停下那一句照旧挂在这张卡上。
+   */
+  onCardTogether?: (itemIds: readonly string[]) => ((end: TogetherEnd) => void) | null;
   // ~~`onRevealSettled`：已处理的卡上「在主界面看」~~——作者 2026-09-23：已处理的卡不再进 live mode。
   /**
    * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
@@ -743,8 +754,14 @@ type ItemActions = {
   /** 点「放弃」：开那个框（作者 2026-09-23：放弃时有一个可选的理由框）。 */
   beginReject: (item: ChangeItemView) => void;
   cancelReject: () => void;
-  /** 真正去做那几件事的手，按主意分派走 `decideCard`（卡和胶囊共用那一个口子）。 */
+  /** 真正去做那几件事的手，按主意分派走 `decideCard`（卡和胶囊共用那一个口子）。胶囊那一份登记（`LiveDeckSlot`）用它。 */
   hands: CardHands;
+  /**
+   * **卡上那几颗按钮**用的手：同 `hands`，只是应用 / 放弃 / 一起采纳在动手之前先报给 live（`onCardDecided` / `onCardTogether`），好照胶囊
+   * ✓ ✕ 那样跳下一条待处理的（作者 2026-10-11：「行为不一致」）。胶囊那一路不走它：会话在登记表那一头自己记（`wrapLiveDeck`），两头都报就
+   * 是同一下记两遍。
+   */
+  cardHands: CardHands;
   /**
    * 把这一张卡登记给 live 胶囊（胶囊上批阅光标停着的那一条）。回收回登记的那一下。
    * `null` = 上层没接胶囊。
@@ -1140,7 +1157,7 @@ function Item({
                 onClick={stopRow(() => {
                   // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义就是不替他猜。
                   const picked = applyAtOccurrence(item, work, occurrence.index);
-                  if (picked !== null) actions.adopt(item, picked);
+                  if (picked !== null) decideCard(actions.cardHands, item, { kind: "adopt", apply: picked });
                 })}
               >
                 就用这一处
@@ -1152,7 +1169,7 @@ function Item({
       {actions.rejecting === item.id && (
         <RejectNote
           disabled={busy}
-          onConfirm={(note) => decideCard(actions.hands, item, { kind: "reject", note })}
+          onConfirm={(note) => decideCard(actions.cardHands, item, { kind: "reject", note })}
           onCancel={actions.cancelReject}
         />
       )}
@@ -1168,7 +1185,7 @@ function Item({
               type="button"
               className={CARD_BUTTON}
               disabled={busy}
-              onClick={stopRow(() => decideCard(actions.hands, item, { kind: "adopt", apply: verdict.apply }))}
+              onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply }))}
             >
               应用
             </button>
@@ -1214,7 +1231,7 @@ function Item({
                 disabled={busy}
                 onClick={stopRow(() => {
                   if (verdict.apply !== null) {
-                    decideCard(actions.hands, item, { kind: "adopt", apply: verdict.apply });
+                    decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply });
                   }
                 })}
               >
@@ -1255,7 +1272,7 @@ function Item({
               type="button"
               className={CARD_BUTTON}
               disabled={busy}
-              onClick={stopRow(() => decideCard(actions.hands, item, together))}
+              onClick={stopRow(() => decideCard(actions.cardHands, item, together))}
             >
               连同它依赖的那几条一起采纳
             </button>
@@ -2382,6 +2399,8 @@ export function ChangeListPanel({
   onSettled,
   onSettling,
   liveDeck,
+  onCardDecided,
+  onCardTogether,
 }: ChangeListPanelProps) {
   /*
     四种画法一次给一种（这一条 / `deckOnly` / `summaryOf` / `sameSpotOf`）。一种都不给就当场报错，在挂上的那一刻、读清单之前：
@@ -3342,6 +3361,11 @@ export function ChangeListPanel({
     itemIds: readonly string[],
     onEnd?: (end: TogetherEnd) => void,
     onStep?: (written: number) => void,
+    /**
+     * 卡上那颗按下去时 live 要的那一声（`onCardTogether`）：走完 / 停下都叫一次，**停下那一句照旧挂在卡上**——和 `onEnd` 不一样，那一只
+     * 是把停下那一句接过去自己说。
+     */
+    watch?: ((end: TogetherEnd) => void) | null,
   ) => {
     // 点下去的是最后那一条（它自己）；停下那句话挂在它的卡上。
     const card = itemIds[itemIds.length - 1];
@@ -3356,6 +3380,7 @@ export function ChangeListPanel({
     const stop = (index: number, why: string) => {
       if (onEnd !== undefined) onEnd({ written, stop: { index, why } });
       else setTogetherStop({ card, text: togetherStopped(index + 1, itemIds.length, why) });
+      watch?.({ written, stop: { index, why } });
     };
     void (async () => {
       for (const [index, itemId] of itemIds.entries()) {
@@ -3383,6 +3408,7 @@ export function ChangeListPanel({
         onStep?.(written.length);
       }
       onEnd?.({ written, stop: null });
+      watch?.({ written, stop: null });
     })();
   };
 
@@ -3483,6 +3509,13 @@ export function ChangeListPanel({
     return holder?.id ?? null;
   };
 
+  const hands: CardHands = {
+    adopt,
+    discard,
+    revise: refine === null ? null : refine.submit,
+    undo,
+    adoptTogether,
+  };
   const actions: ItemActions = {
     adopt,
     togetherStop,
@@ -3500,12 +3533,18 @@ export function ChangeListPanel({
     rejecting: rejecting === null ? null : rejecting.itemId,
     beginReject: (item) => setRejecting({ itemId: item.id, text: "" }),
     cancelReject: () => setRejecting(null),
-    hands: {
-      adopt,
-      discard,
-      revise: refine === null ? null : refine.submit,
-      undo,
-      adoptTogether,
+    hands,
+    cardHands: {
+      ...hands,
+      adopt: (item, apply) => {
+        onCardDecided?.(item.id, "adopted");
+        adopt(item, apply);
+      },
+      discard: (item, note) => {
+        onCardDecided?.(item.id, "rejected");
+        discard(item, note);
+      },
+      adoptTogether: (itemIds, onEnd, onStep) => adoptTogether(itemIds, onEnd, onStep, onCardTogether?.(itemIds) ?? null),
     },
     liveDeck: liveDeck ?? null,
     lineage,

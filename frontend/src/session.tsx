@@ -177,6 +177,7 @@ import {
 } from "./settings/collabStore";
 import {
   liveAllHandled,
+  liveCarousel,
   liveCursor,
   liveCursorStatus,
   liveNextPending,
@@ -196,7 +197,7 @@ import {
   type LiveSeed,
   type LiveState,
 } from "./liveMode";
-import type { LiveDeckHandle } from "./agent/cardDecisions";
+import type { LiveDeckHandle, TogetherEnd } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
 import { cardReveal, type CardRef } from "./cardTemplates";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
@@ -443,6 +444,22 @@ export type Session = {
      */
     status: CardStatus | null;
   } | null;
+  /**
+   * 胶囊下面写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮回答还在生成、而且还在自动跟着跳（作者没点过
+   * 前进 / 后退）——`liveMode.ts` 的 `liveCarousel`。点了「上一处 / 下一处」、或者这一轮生成完，就是 `false`。
+   */
+  liveCarousel: boolean;
+  /**
+   * 作者在**对话里那张提议卡**上按了「应用」（「仍然应用」「就用这一处」同）或者「放弃」（理由框里那一颗）。预览开着、这一处在这一次的队列里，
+   * 就照胶囊上的 ✓ ✕ 走（`afterDecision`）：记下来之后跳到下一条待处理的，一条都不剩才停下（作者 2026-10-11：「点击对话中的那个卡片上的
+   * 应用或者拒绝不会自动跳转，行为不一致」）。别的时候什么都不做。按下去那一下调，在动手之前（同胶囊）。
+   */
+  liveCardDecided: (itemId: string, outcome: "adopted" | "rejected") => void;
+  /**
+   * 对话里那张卡上的「连同它依赖的那几条一起采纳」按下去那一下：交回一只「走完 / 停下时叫我」，规矩同胶囊 ✓✓ 那一路（走完跳下一条待处理的，
+   * 停下跳到停下的那一条）。预览没开、这几条一条都不在这一次的队列里时是 `null`（照旧不跳）。
+   */
+  liveCardTogether: (itemIds: readonly string[]) => ((end: TogetherEnd) => void) | null;
   /**
    * 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。
    *
@@ -917,6 +934,11 @@ export type Session = {
    * 队列一条不清——没看过的还是没看过（`liveMode.ts` 的 `round`）。
    */
   noteRoundStart: () => void;
+  /**
+   * **这一轮 AI 回答整个结束了**：流完、作者停掉、出错都算（`CollabThread` 的 `onRoundEnd`）。live 拿它收掉「轮播中」、跳回这一次队列里
+   * 第一条待处理的等审批（作者 2026-10-11，`liveMode.ts` 的 `roundEnd`）。
+   */
+  noteRoundEnd: () => void;
   /** 作者刚对一条提议做了决定（决定已经记上）。见 `changeDecisionCount`。 */
   noteChangeDecision: () => void;
   /**
@@ -1662,6 +1684,12 @@ const timeSiblingOrder = (
     .map((node) => node.id);
 
 /**
+ * 一轮结束了、这一轮流过来的提议还有没读到的（面板那一趟读还没回来），最多再等这么久才送「生成完」那一下（`roundEndWaitRef`）。
+ * 平时面板一两百毫秒就报上来，等不满；面板一直不报（读失败、那一条不在清单上了）才轮到它——「轮播中」不能一直挂着。
+ */
+const LIVE_ROUND_END_WAIT_MS = 3000;
+
+/**
  * 级联清空的那张账上每一组在作者嘴里叫什么。
  *
  * `satisfies Record<keyof ClearedRefs, string>` 是这份表的用处所在：后端给
@@ -2100,14 +2128,10 @@ function SessionState({
   const liveRef = useRef(live);
   /** live 自己选中的那一拍（见 `runLive` 里收摊那一段）。作者自己选的不记在这里。 */
   const liveBeatRef = useRef<string | null>(null);
-  /**
-   * 「到点叫我一次」那个效果（`wake`）挂的计时器。
-   *
-   * **它不是状态的真相**，只是把 `advance` 算出来的那一刻送回状态机（`liveMode.ts` 的
-   * `LiveEffect` 抬头：最短停留是状态里的 `shownAt` 说了算，不是这个 timer）。所以
-   * 每次只留一个：新的 `wake` 覆盖旧的，退出时清掉。
-   */
-  const liveWakeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /*
+    ~~`liveWakeRef`：「到点叫我一次」那个效果（`wake`）挂的计时器，把最短停留算出来的那一刻送回状态机~~——作者 2026-10-11 撤了最短停留
+    （「只要下一条出来了就可以切换」），`wake` 跟着没了，这里不再挂计时器。
+  */
   /**
    * 一条提议**到了**（`CollabThread` 上抛，按产生顺序）和**读到且定位得住**
    * （`ChangeListPanel` 上抛）是两件事，合上了才入队。
@@ -2153,6 +2177,20 @@ function SessionState({
     >
   >(new Map());
   const liveFiredRef = useRef<Set<string>>(new Set());
+  /**
+   * **这一轮**流过来的提议（`noteProposalArrived` 记，`noteRoundStart` 清）。生成完跳回第一条待处理的那一下（`roundEnd`，作者 2026-10-11）要等
+   * 它们**都读到了**（面板报上来、目录 `liveCardsRef` 里有它）才送：流一拍到底时「这一轮结束」比面板那一趟读先到，那一刻这一轮一条都还没
+   * 进队，跳回去那一下落空；晚到的几条随后照旧一条条自动跳过去、停在最后一条上，「轮播中」却已经收了（jsdom 整链复现过，
+   * `VariantAWrite.test.tsx`「流完…回到第 1 处」）。真模型最后那段话至少一次往返，平时撞不上；等的这一下只在撞上时才等。
+   */
+  const roundArrivalsRef = useRef<Set<string>>(new Set());
+  /** 等着这一轮那几条读完再送的那一下 `roundEnd` 的兜底计时器：面板一直不报（读失败、那一条不在清单上了），到点照样结束。 */
+  const roundEndWaitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelRoundEndWait = () => {
+    if (roundEndWaitRef.current !== null) clearTimeout(roundEndWaitRef.current);
+    roundEndWaitRef.current = null;
+  };
+  useEffect(() => cancelRoundEndWait, []);
   const changePreviewSequenceRef = useRef(0);
   /**
    * 带作者去一条落点那一处：换页、落格、选中那一章 / 那个节点 / 那张卡。live 亮一条时的「跳过去」（`reveal` 效果）走它；
@@ -2283,7 +2321,8 @@ function SessionState({
   const liveSlotPlace = (itemId: string): LivePlace | null =>
     liveRef.current.queue.find((one) => one.itemId === itemId)?.target?.target.place ?? null;
   /**
-   * 作者在 live 里批阅了一条（胶囊、面板上的 ✓ ✕、胶囊 ✓✓、面板多选批量）：**记下来之后**跳到下一条待处理的（作者 2026-09-27：
+   * 作者在 live 里批阅了一条（胶囊、面板上的 ✓ ✕、胶囊 ✓✓、面板多选批量；2026-10-11 起还有对话里那张卡上的「应用」「放弃」，
+   * `liveCardDecided`）：**记下来之后**跳到下一条待处理的（作者 2026-09-27：
    * 「胶囊上审批当前条目后会自动跳转到下一个需要审批的条目」）——光标之后第一条待处理的，后面没有了绕回第一条待处理的
    * （`liveNextPending`）。**一条都不剩了才停下**：✓ 那一路停在最后写成那一条的正式页面（`showLiveFormal`，不画 diff、正文落点罩淡黄），
    * ✕ 那一路停在它身上；胶囊这时是「全部处理完」那一套。
@@ -2298,7 +2337,7 @@ function SessionState({
    * 面板上别的一行）就作罢——落定要一两次往返，作者不等它、接着往下看，那一下不该把他拽走（全量 verify 负载下撞上过：按完 ✓ 紧跟
    * 着按 ›，写成的回报晚到一拍，光标被拽回第 1 处，a276a21）。
    *
-   * 批量（✓✓、多选）**中途停下**不走这一段，见 `adoptTogether` 那一支：跳到停下的那一条。
+   * 批量（✓✓、多选、卡上「连同它依赖的那几条一起采纳」）**中途停下**不走这一段，见 `afterTogether`：跳到停下的那一条。
    */
   type AfterDecision = {
     itemId: string;
@@ -2343,6 +2382,67 @@ function SessionState({
     if (want.outcome === "adopted") showLiveFormal(want.itemId, want.place);
   };
   /**
+   * 一趟「一起采纳」走完 / 停下之后光标去哪：胶囊 ✓✓、live 面板多选 ✓（`wrapLiveDeck` 的 `adoptTogether`）和对话里那张卡上的「连同它依赖的那几条
+   * 一起采纳」（`liveCardTogether`）共用这一份。走完照 `afterDecision` 走一步（最后写成的那一条）；**中途停下**跳到停下的那一条——它没写成、
+   * 还待处理，就是下一条要审批的（CONTROL 09-28 定）。`cursorAt` 是按下去那一刻光标停在哪：走完 / 停下时作者已经走开了就不跳、不切。
+   * `places` 在开跑之前记下：写成之后有的族（结构类）画不出「已应用」，那时队列里那一格就没有落点了。
+   */
+  const afterTogether = (
+    itemIds: readonly string[],
+    places: ReadonlyMap<string, LivePlace | null>,
+    cursorAt: string | null,
+    end: TogetherEnd,
+  ) => {
+    if (end.stop !== null) {
+      liveAfterRef.current = null;
+      const state = liveRef.current;
+      const stopped = itemIds[end.stop.index];
+      const at = state.queue.findIndex((one) => one.itemId === stopped);
+      if (liveCursorNow() === cursorAt && at >= 0 && at !== state.showing) {
+        runLive({ kind: "stepped", delta: at - state.showing, now: Date.now() });
+      }
+      return;
+    }
+    const last = end.written[end.written.length - 1];
+    if (last !== undefined) afterDecision(last, "adopted", { place: places.get(last) ?? null, cursorAt });
+  };
+  /**
+   * 对话里那张卡上按了「应用」「放弃」（见 `Session.liveCardDecided`）。**规矩一条不另写**（CONTROL 2026-10-11）：预览开着、这一处在这一次的
+   * 队列里，就是 `afterDecision`——记下来才跳、没写成不跳、按下去之后作者走开了不跳、一条都不剩时 ✓ 停在正式页面 ✕ 停在光标那一条上；
+   * 光标停着的那一条还待处理时不动（作者在卡上处理的不是光标那一条，光标那一条还是下一条要审的——`landAfterDecision` 里那一句）。
+   *
+   * ~~侧栏卡上的「应用」「放弃」不走这里，不跳~~（`wrapLiveDeck` 那一段原来写着的）——作者 2026-10-11：「现在只有点击live mode上面的✅按钮
+   * 才会自动跳转到下一个，而点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」。
+   *
+   * 卡上这几颗按下去**不顺带算一次「点卡」**（`picked`，光标挪到它身上）：每一颗都拦着冒泡（`proposalFaces.tsx` 的 `stopRow`；放弃那个
+   * 理由框里那一颗是 `RejectNote` 自己的 `stop`），卡身上那个「在正文上看这一条」收不到这一下。`live-card-decide.test.tsx` 断着这一条。
+   */
+  const liveCardDecided = (itemId: string, outcome: "adopted" | "rejected") => {
+    const state = liveRef.current;
+    if (!state.active || !state.queue.some((one) => one.itemId === itemId)) return;
+    afterDecision(itemId, outcome);
+  };
+  /** 对话里那张卡上的「连同它依赖的那几条一起采纳」（见 `Session.liveCardTogether`）：这几条有一条在这一次的队列里才接，走完 / 停下照 `afterTogether`。 */
+  const liveCardTogether = (itemIds: readonly string[]) => {
+    const state = liveRef.current;
+    if (!state.active || !itemIds.some((itemId) => state.queue.some((one) => one.itemId === itemId))) return null;
+    const places = new Map(itemIds.map((itemId) => [itemId, liveSlotPlace(itemId)]));
+    const cursorAt = liveCursorNow();
+    return (end: TogetherEnd) => afterTogether(itemIds, places, cursorAt, end);
+  };
+  /** 这一轮流过来的里头还有没读到的（目录里还没有它，见 `roundArrivalsRef`）。 */
+  const roundStillLocating = () =>
+    [...roundArrivalsRef.current].some((itemId) => !liveCardsRef.current.has(itemId));
+  /** 送「生成完」那一下（`liveMode.ts` 的 `roundEnd`）：「轮播中」收掉、跳回第一条待处理的。 */
+  const endRoundNow = () => {
+    cancelRoundEndWait();
+    runLive({ kind: "roundEnd", now: Date.now() });
+  };
+  /** 正等着这一轮读完的：面板每报上来一条问一次，读完了就结束。 */
+  const settleRoundEnd = () => {
+    if (roundEndWaitRef.current !== null && !roundStillLocating()) endRoundNow();
+  };
+  /**
    * 切到那一条的正式页面：光标挪到它身上（不在的话，同 `liveJump`）、带作者去它那一处（`landAt`，落点同它亮着时那一处），这一处
    * 不画 diff、不锁（`formalNow`）；正文那一族再把改完之后的那一截选中、滚进视野（`formalLanding`）。
    *
@@ -2377,10 +2477,8 @@ function SessionState({
    * **动作只有跳过去这一件。** 收起 overlay、解锁正文不在这里——它们是从状态渲染出来
    * 的，写成动作就会有第二份真相（`liveMode.ts` 的 `LiveEffect` 抬头）。
    *
-   * `wake`（到点叫我）L10 起接上了：把 `advance` 算出来的那一刻挂一个计时器，到点送一
-   * 个 `tick` 回来。**计时器不是最短停留的真相**——真相是状态里的 `shownAt`，这里只是
-   * 「那一刻再问一次状态机」。`highlight`（同一条又来一次，原地闪一下）还没有画法，
-   * 留到下一块，不在这里留空壳。
+   * ~~`wake`（到点叫我）L10 起接上了：把 `advance` 算出来的那一刻挂一个计时器，到点送一个 `tick` 回来~~——最短停留作者 2026-10-11
+   * 撤了，`wake` / `tick` 跟着没了。`highlight`（同一条又来一次，原地闪一下）还没有画法，留到下一块，不在这里留空壳。
    *
    * **跳到哪儿由 L2 的 `place` 说了算**（L4 起）：上一版这里读的是 `shot.chapterId`，
    * 正文那两类专用；章、节拍那十二类接进来之后，「这一类落在哪一页、要不要选中某个
@@ -2391,18 +2489,14 @@ function SessionState({
     liveRef.current = step.state;
     setLive(step.state);
     /*
-      退出（胶囊上那一颗、或设置里关掉）清这一次预览的账：到达、送过的两份清掉，计时器
-      下面拆。**定位那一份留着**：它是「这条对话此刻还有哪些待处理」的唯一一份清单，下一次
+      退出（胶囊上那一颗、或设置里关掉）清这一次预览的账：到达、送过的两份清掉（~~计时器
+      下面拆~~，2026-10-11 起没有计时器了）。**定位那一份留着**：它是「这条对话此刻还有哪些待处理」的唯一一份清单，下一次
       点卡时要靠它把总数补齐（`restorePending`）。它自己的出口是换对话（整份清）和某一条有了
       结论（`noteProposalSettled` 删那一条）。
     */
     if (event.kind === "exit" || (event.kind === "preference" && !event.enabled)) {
       liveArrivedRef.current = new Set();
       liveFiredRef.current = new Set();
-    }
-    if (liveWakeRef.current !== null) {
-      clearTimeout(liveWakeRef.current);
-      liveWakeRef.current = null;
     }
     /*
       **live 自己选中的那一拍，收摊的时候收回去。**
@@ -2420,19 +2514,7 @@ function SessionState({
       liveBeatRef.current = null;
     }
     for (const effect of step.effects) {
-      /*
-        「到点再问我一次」。**不是靠它计时**——最短停留由状态里的 `shownAt` 说了算，
-        这里只负责在那一刻送一个 `tick` 回去，让状态机自己判够没够。
-        所以这一句里没有 `LIVE_MIN_DWELL_MS`：写在两处，改一处就会分家。
-      */
-      if (effect.kind === "wake") {
-        const wait = Math.max(0, effect.atMs - Date.now());
-        liveWakeRef.current = setTimeout(() => {
-          liveWakeRef.current = null;
-          runLive({ kind: "tick", now: Date.now() });
-        }, wait);
-        continue;
-      }
+      // ~~`wake`：到点送一个 `tick` 回去~~——最短停留 2026-10-11 撤了，状态机不再约醒来。
       if (effect.kind !== "reveal") continue;
       changePreviewSequenceRef.current += 1;
       landAt(effect.target.target.place);
@@ -2782,7 +2864,9 @@ function SessionState({
     working: shown.working,
     /*
       胶囊 / 面板上的 ✓ ✕：记下之后跳到下一条待处理的，一条都不剩才停下（作者 2026-09-27，`afterDecision`）。~~写成之后切到它的正式页面
-      （作者 2026-09-26，`wantLiveFormal`）~~——那一下现在只在没有下一条时发生。侧栏卡上的「应用」「放弃」不走这里，不跳。
+      （作者 2026-09-26，`wantLiveFormal`）~~——那一下现在只在没有下一条时发生。~~侧栏卡上的「应用」「放弃」不走这里，不跳。~~——作者
+      2026-10-11 要它们一致（「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」）：卡上那几颗不经过这里（卡不从登记表取），
+      走 `liveCardDecided`，落到同一个 `afterDecision`。
     */
     adopt:
       shown.adopt === null
@@ -2823,17 +2907,7 @@ function SessionState({
             const onStep = (written: number) => setLiveApplying({ done: written, total: itemIds.length });
             run(itemIds, (end) => {
               setLiveApplying(null);
-              if (end.stop !== null) {
-                liveAfterRef.current = null;
-                const state = liveRef.current;
-                const at = state.queue.findIndex((one) => one.itemId === itemIds[end.stop?.index ?? -1]);
-                if (liveCursorNow() === cursorAt && at >= 0 && at !== state.showing) {
-                  runLive({ kind: "stepped", delta: at - state.showing, now: Date.now() });
-                }
-              } else {
-                const last = end.written[end.written.length - 1];
-                if (last !== undefined) afterDecision(last, "adopted", { place: places.get(last) ?? null, cursorAt });
-              }
+              afterTogether(itemIds, places, cursorAt, end);
               onEnd(end);
             }, onStep);
           },
@@ -2873,11 +2947,24 @@ function SessionState({
   useLayoutEffect(() => {
     const id = threadPin?.threadId ?? null;
     if (id === liveThreadRef.current) return;
+    /*
+      **钉上的就是正在说的那一枚草稿：同一条对话刚建起来，不是换了一条**，什么都不清。新对话发第一句时 `onRoundStart` 先到（这一轮记成
+      「在生成」），紧跟着 `onComposerSend` 才把草稿钉上（`pinThreadIfUnpinned`）——照换对话那样整套重置的话，这一轮的「在生成」被
+      `exit` 清掉：新对话第一轮胶囊上不说「轮播中」、生成完也不跳回第一条（作者 2026-10-11 那一句；jsdom 整链复现过，
+      `VariantAWrite.test.tsx`「生成完跳回第一条待处理的（整条链）」）。草稿那一份钉上之后照旧在（`setDraftThread` 不清它）。
+    */
+    if (liveThreadRef.current === null && id !== null && id === draftThread?.threadId) {
+      liveThreadRef.current = id;
+      return;
+    }
     liveThreadRef.current = id;
     liveCardsRef.current.clear();
     recountLivePending();
     liveArrivedRef.current.clear();
     liveFiredRef.current.clear();
+    // 上一条那一轮还在等着读完再结束的，不等了：下面 `exit` 已经把「在生成」清掉，那一轮这里不再跟。
+    roundArrivalsRef.current.clear();
+    cancelRoundEndWait();
     /*
       换了一条对话：上一条的预览收掉，这一条从空队列开始——**不把它的历史待处理自动补进来**
       （首次打开 / 换对话不自动跳，CONTROL 2026-09-23 第 5 条）。作者点这一条里的任意一张卡，
@@ -8016,6 +8103,9 @@ function SessionState({
       liveFormalPlace: formalNow && liveFormal !== null ? liveFormal.place : null,
       formalLanding,
       liveNav,
+      liveCarousel: liveCarousel(live),
+      liveCardDecided,
+      liveCardTogether,
       liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
       liveJump: (index) => {
         const state = liveRef.current;
@@ -8143,6 +8233,8 @@ function SessionState({
       noteProposalArrived: (itemId) => {
         if (liveArrivedRef.current.has(itemId)) return;
         liveArrivedRef.current.add(itemId);
+        // 这一轮流过来的：生成完那一下要等它读到（`roundArrivalsRef`）。
+        roundArrivalsRef.current.add(itemId);
         fireReadyProposals();
       },
       noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt, failed = false, face) => {
@@ -8151,6 +8243,7 @@ function SessionState({
           noteLocated(itemId, target, derivedFromItemId, rank, readAt, failed, face);
         } finally {
           recountLivePending();
+          settleRoundEnd();
         }
       },
       noteProposalSettled: (itemId, outcome, applied, rank, readAt, face) => {
@@ -8158,6 +8251,7 @@ function SessionState({
           noteSettled(itemId, outcome, applied, rank, readAt, face);
         } finally {
           recountLivePending();
+          settleRoundEnd();
         }
         // 作者在 live 里批阅的那一条落定了（队列里那一格记成了那个结论）：跳下一条待处理的，一条都不剩才停下（`afterDecision`）。
         const want = liveAfterRef.current;
@@ -8169,7 +8263,24 @@ function SessionState({
           landAfterDecision(want);
         }
       },
-      noteRoundStart: () => runLive({ kind: "round", now: Date.now() }),
+      noteRoundStart: () => {
+        // 新一轮开了：上一轮要是还在等着读完再结束，不等了（`round` 会把「在生成」「这一轮流进来过」重新记一遍）。
+        cancelRoundEndWait();
+        roundArrivalsRef.current = new Set();
+        runLive({ kind: "round", now: Date.now() });
+      },
+      noteRoundEnd: () => {
+        /*
+          这一轮流过来的都读到了才送「生成完」（见 `roundArrivalsRef`）；还有没读到的就等面板报上来（`settleRoundEnd`），最多等
+          `LIVE_ROUND_END_WAIT_MS`。
+        */
+        if (!roundStillLocating()) {
+          endRoundNow();
+          return;
+        }
+        cancelRoundEndWait();
+        roundEndWaitRef.current = setTimeout(endRoundNow, LIVE_ROUND_END_WAIT_MS);
+      },
       noteChangeDecision: () => setChangeDecisionCount((seen) => seen + 1),
       requestSelection,
       pinThread,

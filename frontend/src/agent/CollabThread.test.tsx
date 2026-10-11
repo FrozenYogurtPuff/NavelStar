@@ -1312,8 +1312,7 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
    * 这里只把**那一条**接住并数清楚，别的原样交还给 vitest：多一条、少一条都红。库哪天修好了，这里数到 0 就红——
    * 那时把这一段删掉。
    */
-  function absorbRunRejection() {
-    const expected = `HTTP 500: ${JSON.stringify({ detail: TIMEOUT })}`;
+  function absorbRunRejection(expected = `HTTP 500: ${JSON.stringify({ detail: TIMEOUT })}`) {
     const original = process.listeners("unhandledRejection");
     const absorbed: unknown[] = [];
     const listener = (reason: unknown, promise: Promise<unknown>) => {
@@ -1401,6 +1400,103 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
     } finally {
       leak.restore();
     }
+  });
+
+  /**
+   * 一轮的另一头：**这一轮整个结束了**就报一次 `onRoundEnd`（作者 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）。
+   * live 拿它收掉「轮播中」、跳回第一条待处理的。**流完、停掉、出错都算**（CONTROL 10-11），每一种只报一次；挂载那一刻不报。
+   *
+   * 这一格没有「停止」按钮（发送键回答时是禁用的，见 `Composer` 那一段），「停掉」在这里就是流断在半路——连接断了、后端停了。
+   */
+  describe("一轮结束时报一次（`onRoundEnd`）", () => {
+    /** 开了头、流了一段字，然后断掉（不到 `RUN_FINISHED`）。 */
+    function brokenStream(threadId: string): Response {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const line = (event: Record<string, unknown>) =>
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          line({ type: "RUN_STARTED", threadId, runId: "r1" });
+          line({ type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" });
+          line({ type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "我先看看第三章" });
+          setTimeout(() => controller.error(new Error(BROKEN)), 20);
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }
+    const BROKEN = "连接断了";
+    /** 放空一拍：该报的都报了，再看有没有多报。 */
+    const tick = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    /** 第二轮换一份 id（同一个 `messageId` 的回答会并进第一轮那一条，屏幕上看不出第二轮答了）。 */
+    function secondRound(threadId: string): Response {
+      return sse([
+        { type: "RUN_STARTED", threadId, runId: "r2" },
+        { type: "TEXT_MESSAGE_START", messageId: "am2", role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "am2", delta: "程录事管着库房。" },
+        { type: "TEXT_MESSAGE_END", messageId: "am2" },
+        { type: "RUN_FINISHED", threadId, runId: "r2" },
+      ]);
+    }
+
+    it("流完：报一次；挂载那一刻不报；下一轮流完再报一次", async () => {
+      let rounds = 0;
+      stubBackend({ chat: (threadId) => (++rounds === 1 ? oneRoundStream(threadId) : secondRound(threadId)) });
+      const onRoundEnd = vi.fn();
+      renderThread({ onRoundEnd });
+      await waitFor(() => expect(box()).toBeInTheDocument());
+      await tick();
+      expect(onRoundEnd).not.toHaveBeenCalled();
+
+      await send("沈砚是谁？");
+      await waitFor(() => expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument());
+      // 变异点：只认「在跑 → 停了」——这一份假流一拍到底，`isRunning` 在订阅里一次都不是真，这里一次都等不到（`answeredAfter` 那一句）。
+      await waitFor(() => expect(onRoundEnd).toHaveBeenCalledTimes(1));
+      await tick();
+      expect(onRoundEnd).toHaveBeenCalledTimes(1);
+
+      await send("那程录事呢？");
+      await waitFor(() => expect(screen.getByText("程录事管着库房。")).toBeInTheDocument());
+      await waitFor(() => expect(onRoundEnd).toHaveBeenCalledTimes(2));
+    });
+
+    it("流断在半路（停掉）：也报，只报一次", async () => {
+      const leak = absorbRunRejection(BROKEN);
+      try {
+        stubBackend({ chat: brokenStream });
+        const onRoundEnd = vi.fn();
+        renderThread({ onRoundEnd });
+        await waitFor(() => expect(box()).toBeInTheDocument());
+
+        await send("沈砚是谁？");
+        await waitFor(() => expect(screen.getByText("无响应")).toBeInTheDocument());
+        await waitFor(() => expect(onRoundEnd).toHaveBeenCalledTimes(1));
+        // 「停了」和「这一轮没有说完」两下都会来，谁先到算谁，第二下不再报。
+        await tick();
+        expect(onRoundEnd).toHaveBeenCalledTimes(1);
+      } finally {
+        leak.restore();
+      }
+    });
+
+    it("请求一上来就失败（runtime 一次都没进「在跑」）：也报一次", async () => {
+      const leak = absorbRunRejection();
+      try {
+        stubBackend({ chat: answers([1]) });
+        const onRoundEnd = vi.fn();
+        renderThread({ onRoundEnd });
+        await waitFor(() => expect(box()).toBeInTheDocument());
+
+        await send("沈砚是谁？");
+        await waitFor(() => expect(screen.getByText("无响应")).toBeInTheDocument());
+        // 变异点：`setFailure` 里不报结束（只认回答落定），这里一次都等不到——「轮播中」就一直挂着。
+        await waitFor(() => expect(onRoundEnd).toHaveBeenCalledTimes(1));
+        await tick();
+        expect(onRoundEnd).toHaveBeenCalledTimes(1);
+        await expectOneLeak(leak.absorbed);
+      } finally {
+        leak.restore();
+      }
+    });
   });
 });
 

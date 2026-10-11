@@ -450,6 +450,12 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
   it("5. 停在故事计划页等它说完：那一页侧栏里看得到这一轮接着长，回到创作页是完整的一轮", async () => {
     const { backend, session } = await heldRound();
 
+    /*
+      作者先把 live 退出来，自己停在计划页等。~~不退也停得住~~：那是最短停留在帮忙——第二条流过来时第一条亮了不到 5 秒，live 不跳；
+      作者 2026-10-11 撤了最短停留（「只要下一条出来了就可以切换」），第二条一到 live 就把人带回它那一处（创作页）。这一条问的是协作这一格
+      换页不断，不是 live 跟不跟，所以先退出 live。
+    */
+    act(() => session().liveExit());
     await goToSurface("故事计划");
     await release(() => backend.propose(2));
     await waitFor(() => expect(liveText()).toContain(CARD2));

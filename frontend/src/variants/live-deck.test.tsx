@@ -426,8 +426,14 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     if (card === null) throw new Error("那一条的卡不在 li 里");
     fireEvent.click(within(card).getByRole("button", { name: "应用" }));
 
-    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
-    expect(position()).toBe("2/3");
+    /*
+      ~~胶囊停在 2/3、整枚变绿~~——作者 2026-10-11 起卡上的「应用」和胶囊上的 ✓ 一样：记下之后跳到下一条待处理的（第 3 处，「点击对话中
+      的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」）。胶囊上那一格照样跟着变：退回第 2 处，它是已采纳那一档。
+    */
+    await waitFor(() => expect(position()).toBe("3/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    expect(capsule()).toHaveAttribute("data-live-adopted", "");
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: "b" }),

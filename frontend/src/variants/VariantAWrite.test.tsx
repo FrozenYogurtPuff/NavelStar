@@ -3915,6 +3915,91 @@ describe("变更清单接进 MarginPanel", () => {
   });
 
   /**
+   * 生成时的轮播，**整条链**（作者 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）：段流上流过来三条、这一轮
+   * 结束——胶囊回到第 1 处、「轮播中」收掉。作者做过的事只有「说了一句话」。
+   *
+   * 这一份假流一拍到底：「这一轮结束」比面板那几趟读先到。会话等这一轮流过来的都读到了才送「生成完」（`roundArrivalsRef`）——不等的话
+   * 这里停在 3/3：跳回去那一下落空，三条随后才进队、一条条跳过去。
+   */
+  describe("生成完跳回第一条待处理的（整条链）", () => {
+    const THREE = ["i-a", "i-b", "i-c"];
+    /** 第 n 条改第 n+1 章的名字：跳到哪一条，人就在哪一章上。 */
+    const renames = () =>
+      THREE.map((id, n) =>
+        changeItem({
+          id,
+          position: n,
+          kind: "chapter.rename",
+          target: { chapterId: `c${n + 1}` },
+          payload: { chapterId: `c${n + 1}`, title: `新名${n + 1}` },
+          base: { title: "旧名" },
+          variantGroup: `g-${id}`,
+        }),
+      );
+    /** 段流：三次工具调用各有返回（返回里带条目 id，`rounds.ts` 的 `proposedItemIdOf`）；`finished` 为假就断在三条之后，不到 `RUN_FINISHED`。 */
+    const threeProposals = (threadId: string, finished: boolean) => [
+      { type: "RUN_STARTED", threadId, runId: "r1" },
+      ...THREE.flatMap((id, n) => [
+        { type: "TOOL_CALL_START", toolCallId: `tc${n}`, toolCallName: "propose_chapter_rename" },
+        { type: "TOOL_CALL_ARGS", toolCallId: `tc${n}`, delta: `{"chapter_id":"c${n + 1}"}` },
+        { type: "TOOL_CALL_END", toolCallId: `tc${n}` },
+        { type: "TOOL_CALL_RESULT", messageId: `tm${n}`, toolCallId: `tc${n}`, content: JSON.stringify({ ok: true, item: { id } }) },
+      ]),
+      ...(finished
+        ? [
+            { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+            { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "提了三条。" },
+            { type: "TEXT_MESSAGE_END", messageId: "m1" },
+            { type: "RUN_FINISHED", threadId, runId: "r1" },
+          ]
+        : []),
+    ];
+
+    async function ask(finished: boolean) {
+      const items: ChangeItemView[] = [];
+      const sets: ChangeSetView[] = [];
+      stubChangeList(items, sets, {
+        proposedIds: [],
+        onChat: () => {
+          sets.push({ id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-10-11T00:00:00Z", status: "pending" });
+          items.push(...renames());
+        },
+        chatEvents: (threadId) => threeProposals(threadId, finished),
+      });
+      const session = openWriteWithSession();
+      await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+      fireEvent.change(screen.getByLabelText("对这一章说点什么"), { target: { value: "三章的名字都再想想。" } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "发送" }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      return session;
+    }
+    const position = () =>
+      screen.queryByRole("group", { name: "live mode 导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
+
+    it("流完：胶囊回到第 1 处，「轮播中」收掉，人在第 1 章", async () => {
+      const session = await ask(true);
+      await waitFor(() => expect(position()).toBe("1/3"));
+      // 放空一拍：没有晚到的一条再把光标拽走。
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(position()).toBe("1/3");
+      expect(session().liveTarget?.itemId).toBe("i-a");
+      expect(session().chapterId).toBe("c1");
+      expect(document.querySelector("[data-live-carousel]")).toBeNull();
+    });
+
+    it("流断在半路（停掉，没到 RUN_FINISHED）：也回到第 1 处", async () => {
+      const session = await ask(false);
+      await waitFor(() => expect(position()).toBe("1/3"));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(position()).toBe("1/3");
+      expect(session().liveTarget?.itemId).toBe("i-a");
+      expect(document.querySelector("[data-live-carousel]")).toBeNull();
+    });
+  });
+
+  /**
    * 作者实测第 12 条的**接线**：「当工具使用了 propose* 后，直接在下方渲染卡片显示
    * 变更清单」。
    *
@@ -5203,11 +5288,19 @@ describe("live mode · 正文上那一条", () => {
     discardWithoutNote(
       screen.getAllByRole("button", { name: "放弃" }).filter((button) => button.closest("[data-live-panel]") === null)[0],
     );
-    await waitFor(() => expect(session().liveLocked).toBe(false));
+    /*
+      ~~卡上放弃之后光标停在原处、只是解锁（`liveLocked` 回 false），再按「下一处」~~——作者 2026-10-11 起卡上的「放弃」和胶囊 ✕ 一样：记下
+      之后自己跳到下一条待处理的（「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」，`live-card-decide.test.tsx`）。
+      落在第 2 处，不是停在刚放弃掉的第 1 处。
+    */
+    await waitFor(() => expect(session().liveNav?.at).toBe(2));
+    expect(session().liveLocked).toBe(true);
 
+    // 这一条原来要守的照旧守：退回放弃掉的那一处（不画、解锁），再按「下一处」，走得到第 2 处，不在它身上打转。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(session().liveNav?.at).toBe(1));
+    expect(session().liveLocked).toBe(false);
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
-
-    // 落在第 2 处，不是又回到刚放弃掉的第 1 处。
     await waitFor(() => expect(session().liveNav?.at).toBe(2));
     expect(session().liveLocked).toBe(true);
   });
