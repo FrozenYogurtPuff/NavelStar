@@ -38,6 +38,7 @@ import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveNa
 import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
 import { ProposedCard } from "./ProposedCard";
+import { LANDING_MARKS, useLandOnReveal } from "../landing";
 import { useSession } from "../session";
 import { OutlineWorkbench } from "../outline/OutlineWorkbench";
 import type { Concept, Material, PlanPane, Relation, Surface, Work, WorldPane } from "../types";
@@ -1693,6 +1694,28 @@ function WorldWorkbench() {
    */
   const worldLocked = session.liveLocked;
 
+  /*
+    换到一条落在这一页的提议时（点卡、胶囊前进后退、采纳拒绝后跳下一条、生成中轮播过来），落到它的第一处改动上（作者 10-12：「diff mode
+    里预览部分，直接移动到出现diff的部分：如参考资料中中间才出现diff，点击卡片时，显示参考资料页，viewport从出现diff那段开始」，
+    `landing.ts`）。~~这一页一处 `scrollTop` 都不写~~：换过来停在原来的位置（通常是顶上），改动在卡下面一截、在资料正文那个定高小框
+    的中间，作者看到的是一张没变的卡。
+
+    - 落点先认中间那张卡上画的（逐字的红删绿增、关系那一段的绿影、新添的那一张）；卡上一处都没画（关系删除只在清单那一行上罩红）就落到
+      清单里这一条那一行。
+    - 从那一处往外每一层会滚的都落一次：资料正文那个小框、没换位置时整栏一起滚的 `world-list-scroll`、换过位置时右边那一格 / 左栏自己。
+    - 单编参考资料正文时不在这里：那一块是正文预览（`PreviewManuscript`），令牌递给它，它自己落。
+  */
+  const landingRoot = useRef<HTMLDivElement | null>(null);
+  const livePlace = session.liveTarget?.place ?? null;
+  useLandOnReveal(landingRoot, livePlace !== null && livePlace.page === "world" && expandedMaterialId === null, (root) => {
+    const drawn = root.querySelector<HTMLElement>("[data-world-main]")?.querySelector<HTMLElement>(LANDING_MARKS) ?? null;
+    if (drawn !== null || livePlace === null || livePlace.page !== "world") return drawn;
+    const id = livePlace.worldPane === "material" ? livePlace.materialId : (livePlace.relationId ?? livePlace.conceptId);
+    if (id === null) return null;
+    const row = livePlace.worldPane === "material" ? `[data-material-row="${CSS.escape(id)}"]` : `[data-setting-row="${CSS.escape(id)}"]`;
+    return root.querySelector<HTMLElement>(`[data-world-list] ${row}`);
+  });
+
   /** 这一条现在叫什么：概念卡、参考资料合起来查。绿影上的名字照书里这一份走。 */
   const worldNameOf = (id: string): string | undefined =>
     currentWork.concepts.find((one) => one.id === id)?.title ??
@@ -1859,7 +1882,16 @@ function WorldWorkbench() {
         <DocumentEditorMode
           {...(liveBody === undefined
             ? {}
-            : { body: <PreviewManuscript before={liveBody.before} after={liveBody.after} /> })}
+            : {
+                body: (
+                  <PreviewManuscript
+                    before={liveBody.before}
+                    after={liveBody.after}
+                    // 落到第一处改动上（作者 10-12）：正看着的那一条就是改这一份资料时，递「换到这一条」那一下的号（`landing.ts`）。
+                    revealToken={livePlace?.page === "world" && livePlace.worldPane === "material" && livePlace.materialId === expandedMaterial.id ? session.liveReveal?.requestId : undefined}
+                  />
+                ),
+              })}
           style={centerStyle}
           rootRef={fit.ref}
           squeezed={fit.squeezed}
@@ -1900,7 +1932,7 @@ function WorldWorkbench() {
 
   return (
     // 换过位置时这一行是网格（`swapRowStyle`）：清单｜协作栏｜设定卡 / 资料那一块，见 `paneSwap.ts`。
-    <div style={swapRowStyle(panesSwapped)} className="flex min-h-0 flex-1 overflow-hidden">
+    <div ref={landingRoot} style={swapRowStyle(panesSwapped)} className="flex min-h-0 flex-1 overflow-hidden">
       {/*
         底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面。这一页整栏一起滚：底边多留底栏那么高
         （`--collab-dock-space`），最后一张卡、最后一个输入框能滚到底栏上方。

@@ -170,9 +170,10 @@ function LiveNewOutlineBlock({
  * **锁住编辑靠的就是这一换**：编辑器整个不在了，没有框可打字。~~同时传 `readOnly: true`~~——`body` 一给，`readOnly` 只落在那个
  * 已经被换掉的编辑器上，一格都不起作用（变异把它改成 `false`，全绿）；留着只会让人以为有两道闸。
  */
-function outlinePreview(preview: { before: string; after: string } | null): { body?: ReactNode } {
+function outlinePreview(preview: { before: string; after: string } | null, revealToken: number | undefined): { body?: ReactNode } {
   if (preview === null) return {};
-  return { body: <PreviewManuscript before={preview.before} after={preview.after} /> };
+  // 换到这一条那一下落到第一处改动上（作者 10-12，`landing.ts`）：`revealToken` 是 `Session.liveReveal` 的号，同正文预览。
+  return { body: <PreviewManuscript before={preview.before} after={preview.after} revealToken={revealToken} /> };
 }
 
 /**
@@ -665,7 +666,7 @@ export function VolumesSurface({
           documentMode.markDocumentChanged();
         }}
         onBlur={documentMode.flushDocumentWrites}
-        {...outlinePreview(liveOutlineOf("chapter", chapter.id))}
+        {...outlinePreview(liveOutlineOf("chapter", chapter.id), session.liveReveal?.requestId)}
         {...(showBeatsOf(chapter)
           ? {
               aside: (
@@ -704,7 +705,7 @@ export function VolumesSurface({
         placeholder=""
         onTextChange={() => {}}
         onBlur={() => {}}
-        {...outlinePreview({ before: "", after: fresh.outline })}
+        {...outlinePreview({ before: "", after: fresh.outline }, session.liveReveal?.requestId)}
       />
     );
   } else if (openDocument?.scope === "volume") {
@@ -732,7 +733,7 @@ export function VolumesSurface({
           documentMode.markDocumentChanged();
         }}
         onBlur={documentMode.flushDocumentWrites}
-        {...outlinePreview(liveOutlineOf("volume", volume.id))}
+        {...outlinePreview(liveOutlineOf("volume", volume.id), session.liveReveal?.requestId)}
       />
     );
   }

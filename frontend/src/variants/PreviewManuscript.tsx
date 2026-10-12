@@ -2,15 +2,14 @@ import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { useAppearance } from "../appearance";
 import { diffParagraphs, diffText, laidParts, markClass } from "../diff";
 import { markNewlines, shownText, StackGap, stackedSideProps } from "../diffMarks";
+import { alignInScroll } from "../landing";
 import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
 
-/**
- * 滚过去之后，改动那一处离正文顶上留多少。
- *
- * 和正文里「查找点名的那一处」同一个数（`PlainTextManuscript` 那两处 `- 72`）：
- * 两处滚的是同一块字，落点高低差一截，作者会以为跳到了不同的地方。
- */
-const LANDING_TOP = 72;
+/*
+  滚过去之后改动那一处离正文顶上留多少：`landing.ts` 的 `LANDING_TOP`（72）。~~本文件自己一个 `const LANDING_TOP = 72`~~——10-13 起世界观
+  那一页也要落到改动上（作者 10-12），两处共用 `landing.ts` 那一份数和那一份摆法（`alignInScroll`）。和正文里「查找点名的那一处」同一个数
+  （`PlainTextManuscript` 那两处 `- 72`）：几处滚的是同一类字，落点高低差一截，作者会以为跳到了不同的地方。
+*/
 
 /**
  * 一条提议落到正文上会是什么样——整章改完之后的那一份，改动处带着颜色。
@@ -78,8 +77,7 @@ export function PreviewManuscript({
     const mark = firstMarkRef.current;
     if (scroll === null || mark === null) return;
     handledRef.current = revealToken;
-    const top = mark.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
-    scroll.scrollTop = Math.max(0, scroll.scrollTop + top - LANDING_TOP);
+    alignInScroll(scroll, mark);
   }, [revealToken, before, after]);
 
   const parts = laidParts(diffParagraphs(diffText(before, after)));

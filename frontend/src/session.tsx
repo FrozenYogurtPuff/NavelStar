@@ -464,6 +464,15 @@ export type Session = {
    */
   liveFollow: { itemId: string; requestId: number } | null;
   /**
+   * live **换到某一条**的那一下记一个号（状态机发 `reveal` 效果：点卡进来、胶囊前进后退 / 切版本、采纳拒绝后跳下一条、生成中轮播换过来……
+   * 哪一路都算）：主界面落到那一条第一处改动上，认的就是它（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分」，`landing.ts`）。
+   *
+   * **认令牌，不认内容**：同一条又亮一次（走开又走回来、熄了再点亮）号涨一格、再落一次；生成中这一条的字还在长（状态机只发 `highlight`，不发
+   * `reveal`）号不变，不把作者自己滚过的位置拉回去。和正文预览的 `changePreview.requestId` 是同一个计数（`changePreviewSequenceRef`），令牌
+   * 只有一份来源。`null` = 还一次都没有。
+   */
+  liveReveal: { itemId: string; requestId: number } | null;
+  /**
    * 作者在**对话里那张提议卡**上按了「应用」（「仍然应用」「就用这一处」同）或者「放弃」。预览开着、这一处在这一次的队列里，
    * 就照胶囊上的 ✓ ✕ 走（`afterDecision`）：记下来之后跳到下一条待处理的，一条都不剩才停下（作者 2026-10-11：「点击对话中的那个卡片上的
    * 应用或者拒绝不会自动跳转，行为不一致」）。别的时候什么都不做。按下去那一下调，在动手之前（同胶囊）。
@@ -2236,6 +2245,7 @@ function SessionState({
   };
   useEffect(() => cancelRoundEndWait, []);
   const changePreviewSequenceRef = useRef(0);
+  const [liveReveal, setLiveReveal] = useState<{ itemId: string; requestId: number } | null>(null);
   /**
    * 带作者去一条落点那一处：换页、落格、选中那一章 / 那个节点 / 那张卡。live 亮一条时的「跳过去」（`reveal` 效果）走它；
    * ✓ 写成之后切到那一条的正式页面（`showLiveFormal`，作者 2026-09-26）也走它——同一个落点只有一种去法。
@@ -2566,6 +2576,7 @@ function SessionState({
       // ~~`wake`：到点送一个 `tick` 回去~~——最短停留 2026-10-11 撤了，状态机不再约醒来。
       if (effect.kind !== "reveal") continue;
       changePreviewSequenceRef.current += 1;
+      setLiveReveal({ itemId: effect.itemId, requestId: changePreviewSequenceRef.current });
       landAt(effect.target.target.place);
     }
   };
@@ -8253,6 +8264,7 @@ function SessionState({
       liveNav,
       liveCarousel: liveCarousel(live),
       liveFollow,
+      liveReveal,
       liveCardDecided,
       liveCardTogether,
       noteAiDecision,
@@ -9074,6 +9086,8 @@ function SessionState({
       liveVersionNav,
       // 协作历史跟着 live 光标走（作者 2026-10-11）：漏掉它，协作格那一层看不见这一次请求。
       liveFollow,
+      // 主界面落到改动上（作者 10-12）：漏掉它，各页看不见这一次「换到这一条」。
+      liveReveal,
       // 胶囊上那几颗批阅按钮：登记晚于进入预览那一拍到时，靠它让各处拿到新的一份（见 `liveDeck` 上那一段）。
       liveDeck,
       // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。
