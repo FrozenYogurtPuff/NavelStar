@@ -8,14 +8,15 @@ import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from
  * 换到一条提议时，主界面落到那一条第一处改动上（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分：如参考资料中中间才出现diff，
  * 点击卡片时，显示参考资料页，viewport从出现diff那段开始」，`src/landing.ts`）。真浏览器、样例书、真跑 `/agent/chat` 造的提议。
  *
- * 每一条都量同一件事（`landed`）：第一处带颜色的改动在它那一层滚动区看得见的那一截里、离顶 `LANDING_TOP`（72）上下 3 像素以内（滚得到的
- * 话）、正中那一点打到的就是它（没有东西盖着），和顶栏、live 卡抬头、底部协作栏的矩形都不相交；那一层真滚过了。
+ * 每一条都量同一件事（`landed`）：第一处带颜色的改动（的开头那一截，前 40 像素）在它那一层滚动区看得见的那一截里、离顶 `LANDING_TOP`（72）上下 3 像素以内（滚得到的
+ * 话：改动本来就在内容最上面那一截、或者在最底下滚到头了，不问）、正中那一点打到的就是它（没有东西盖着），和顶栏、live 卡抬头、底部协作栏的矩形都不相交；那一层真滚过了。
  *
  * - 参考资料（作者的例子）：一篇长资料（正文比窗口高两倍多），改动在中间一段，画在资料卡那个定高的正文框里。从创作页点协作历史里那张卡、
  *   用 live 胶囊换过来，各一遍；换过位置（世界观在右边那一格）再一遍。
  * - 参考资料开着单编（正文全屏）时点那张卡：正文预览自己落（令牌递给 `PreviewManuscript`）。
+ * - 设定卡（描述）、新添的卡、关系删除（只在清单那一行上罩红）：作者在世界观页滚到了下面，点那条提议，那一栏回到改动 / 那一行。
  * - 关系（设定卡下面那一段）：从创作页点过去，改动在卡下面、第一屏以外。
- * - 生成中：落过一次以后作者接管、手动滚一截，后面的提议和字流进来，位置不被拉回。
+ * - 生成中：落过一次以后作者接管、把改动滚出视野，后面的提议和字流进来，位置不被拉回。
  * - 同一条连点两下（live 面板上点正亮着的那一行）、胶囊走开又走回来，各落一次（中间作者手动滚走过）。不走「再点一次协作历史里那张卡」：
  *   再点亮着的那张卡是熄掉（现有的规矩，这一单不动）。
  *
@@ -112,7 +113,9 @@ async function landed(page: Page, mark: Locator, what: string, exact = true): Pr
         break;
       }
     }
-    const r = el.getBoundingClientRect();
+    // 量改动的开头那一截（前 40 像素，比 40 矮就整个）：落点说的是「从哪儿开始」，比一屏还高的那一块（新添的一整张卡）整个露不出来。
+    const whole = el.getBoundingClientRect();
+    const r = { left: whole.left, top: whole.top, width: whole.width, height: Math.min(whole.height, 40), bottom: whole.top + Math.min(whole.height, 40) };
     if (scroll === null) return { error: "没有会滚的那一层" } as const;
     const box = scroll.getBoundingClientRect();
     const top = box.top + scroll.clientTop;
@@ -121,6 +124,8 @@ async function landed(page: Page, mark: Locator, what: string, exact = true): Pr
       offset: r.top - top,
       inside: r.top >= top - 0.5 && r.bottom <= top + scroll.clientHeight + 0.5 && r.top >= 0 && r.bottom <= window.innerHeight,
       atEnd: scroll.scrollTop >= scroll.scrollHeight - scroll.clientHeight - 1,
+      // 改动本来就在内容最上面那一截（离内容顶不到 72）：滚到 0 也摆不到离顶 72，停在 0 就对。
+      atStart: scroll.scrollTop <= 0.5 && r.top - top < 72,
       scrollTop: scroll.scrollTop,
       hit: hit !== null && (el.contains(hit) || hit.contains(el)),
       hitWhat: hit === null ? null : `${hit.tagName.toLowerCase()}.${String(hit.className).slice(0, 40)}`,
@@ -130,7 +135,7 @@ async function landed(page: Page, mark: Locator, what: string, exact = true): Pr
   if ("error" in seen) throw new Error(`${what}：${seen.error}`);
   expect(seen.inside, `${what}：改动不在滚动区看得见的那一截里（${JSON.stringify(seen)}）`).toBe(true);
   expect(seen.hit, `${what}：改动被盖着（${JSON.stringify(seen)}）`).toBe(true);
-  if (exact && !seen.atEnd) expect(Math.abs(seen.offset - LANDING_TOP), `${what}：落点离顶 ${seen.offset.toFixed(1)}，该是 ${LANDING_TOP}`).toBeLessThanOrEqual(3);
+  if (exact && !seen.atEnd && !seen.atStart) expect(Math.abs(seen.offset - LANDING_TOP), `${what}：落点离顶 ${seen.offset.toFixed(1)}，该是 ${LANDING_TOP}`).toBeLessThanOrEqual(3);
   for (const [name, locator] of [
     ["顶栏", page.locator("header").first()],
     ["live 卡抬头", page.locator("[data-live-head]")],
@@ -191,6 +196,67 @@ test("参考资料单编（正文全屏）：开着全屏点那张卡，正文�
   const mark = page.getByRole("region", { name: "参考资料正文文档" }).getByLabel("正文预览").locator("[data-diff]").first();
   await expect(mark).toContainText("第31条");
   expect(await landed(page, mark, "单编"), "正文预览没滚").toBeGreaterThan(0);
+});
+
+/** 世界观页、设定卡那一段，开着 `id` 那一张卡，整栏滚到底（作者正在看卡的下面那一截）。回滚到底时的 `scrollTop`。 */
+async function worldScrolledDown(page: Page, id: string): Promise<number> {
+  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await page.getByRole("button", { name: "设定卡", exact: true }).click();
+  await page.locator(`[data-world-list] [data-setting-row="${id}"]`).click();
+  const scroller = page.getByTestId("world-list-scroll");
+  const at = await scroller.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollTop;
+  });
+  expect(at, "那一栏滚不动：窗口太高，问不出落没落").toBeGreaterThan(150);
+  return at;
+}
+
+test("设定卡（描述）：作者在世界观页滚到了卡的下面一截，点那条提议——那一栏滚回到描述那一处", async ({ page, world }) => {
+  await page.setViewportSize({ width: 1440, height: 560 });
+  await proposeToolRounds(world, {
+    threadId: "e2e-landing-card",
+    chapterId: "c3",
+    rounds: [[{ tool: "propose_card", args: { action: "set_description", id: "k3", at: "origin", description: "青绫纸：北衙内库旧纸，浆里掺了胶，遇潮起皱。", exists_from: "unchanged", exists_until: "unchanged", rationale: "设定卡" } }]],
+  });
+  const sidebar = await openRound(page);
+  const before = await worldScrolledDown(page, "k3");
+  await card(sidebar, "card.description").click();
+  const mark = page.locator("[data-world-main] [data-diff]").first();
+  await expect(mark).toBeVisible();
+  expect(await landed(page, mark, "设定卡描述"), "那一栏没动").toBeLessThan(before);
+  await page.mouse.move(5, 300);
+  await page.screenshot({ path: resolve(SHOTS, "4-card-description.png"), animations: "disabled" });
+});
+
+test("新添的卡：作者在世界观页滚到了卡的下面一截，点「新添一张卡」那条提议——那一栏回到新卡那一张的顶上", async ({ page, world }) => {
+  await page.setViewportSize({ width: 1440, height: 560 });
+  await proposeToolRounds(world, {
+    threadId: "e2e-landing-new-card",
+    chapterId: "c3",
+    rounds: [[{ tool: "propose_card", args: { action: "add", id: null, at: null, title: "落点新人物", card_type: "人物", description: "新添的一张。", exists_from: null, exists_until: null, rationale: "新添的卡" } }]],
+  });
+  const sidebar = await openRound(page);
+  const before = await worldScrolledDown(page, "k1");
+  await card(sidebar, "card.add").click();
+  const mark = page.locator("[data-world-main] [data-proposed-card]");
+  await expect(mark).toContainText("落点新人物");
+  expect(await landed(page, mark, "新添的卡"), "那一栏没动").toBeLessThan(before);
+});
+
+test("关系删除（只在清单那一行上罩红）：作者滚到了下面，点那条提议——落到清单里那一行", async ({ page, world }) => {
+  await page.setViewportSize({ width: 1440, height: 560 });
+  await proposeToolRounds(world, {
+    threadId: "e2e-landing-relation-remove",
+    chapterId: "c3",
+    rounds: [[{ tool: "propose_relation", args: { action: "remove", id: "rel1", a_id: null, b_id: null, value: null, card_type: null, description: null, directed: null, rationale: "关系删除" } }]],
+  });
+  const sidebar = await openRound(page);
+  const before = await worldScrolledDown(page, "k1");
+  await card(sidebar, "relation.remove").click();
+  const row = page.locator('[data-world-list] [data-setting-row="rel1"]');
+  await expect(row).toHaveAttribute("data-live-mark", "removed");
+  expect(await landed(page, row, "关系删除"), "那一栏没动").toBeLessThan(before);
 });
 
 test("关系（设定卡下面那一段）：从创作页点过去，改动在第一屏以外——那一栏滚到它", async ({ page, world }) => {
@@ -264,7 +330,7 @@ const gated = base.extend<{ world: World }>({
     },
   });
 
-gated("生成中：落过一次以后作者接管、手动滚一截，后面的提议和字流进来，位置不被拉回", async ({ page, world }) => {
+gated("生成中：落过一次以后作者接管、把改动滚出视野，后面的提议和字流进来，位置不被拉回", async ({ page, world }) => {
     await page.setViewportSize({ width: 1440, height: 640 });
     await page.goto("/");
     await page.getByRole("button", { name: "创作" }).click();
@@ -275,15 +341,19 @@ gated("生成中：落过一次以后作者接管、手动滚一截，后面的�
     const mark = page.locator("[data-world-main] [data-diff]").first();
     await expect(page.locator("[data-world-main]")).toContainText("闸前的第一条提议。");
     await landed(page, mark, "第一条", false);
-    // 作者按一下胶囊（接管本轮：之后流过来的不再自动跳），把那一栏往上滚一截。
+    // 作者按一下胶囊（接管本轮：之后流过来的不再自动跳），把那一栏滚到底——改动整个滚出视野（还看得见的话，重落一次也不动，问不出拉没拉回）。
     await page.getByRole("button", { name: "下一处" }).click();
     const scroller = page.getByTestId("world-list-scroll");
     const held = await scroller.evaluate((node) => {
-      if (node.scrollHeight - node.clientHeight < 80) return null;
-      node.scrollTop = node.scrollTop > 40 ? node.scrollTop - 40 : node.scrollTop + 40;
+      node.scrollTop = node.scrollHeight;
       return node.scrollTop;
     });
-    expect(held, "那一栏滚不动，问不出「拉没拉回」").not.toBeNull();
+    const out = await mark.evaluate((node) => {
+      const r = node.getBoundingClientRect();
+      const box = document.querySelector<HTMLElement>('[data-testid="world-list-scroll"]')!.getBoundingClientRect();
+      return r.bottom <= box.top || r.top >= box.bottom;
+    });
+    expect(out, "滚到底了改动还在视野里：窗口太高，问不出「拉没拉回」").toBe(true);
     world.releaseGate!();
     // 第二条和收尾那句话流进来。
     await expect(page.getByText("两条提议都已完成。")).toBeVisible({ timeout: 30_000 });
