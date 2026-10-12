@@ -13,6 +13,7 @@ import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from
  *
  * - 参考资料（作者的例子）：一篇长资料（正文比窗口高两倍多），改动在中间一段，画在资料卡那个定高的正文框里。从创作页点协作历史里那张卡、
  *   用 live 胶囊换过来，各一遍；换过位置（世界观在右边那一格）再一遍。
+ * - 参考资料开着单编（正文全屏）时点那张卡：正文预览自己落（令牌递给 `PreviewManuscript`）。
  * - 关系（设定卡下面那一段）：从创作页点过去，改动在卡下面、第一屏以外。
  * - 生成中：落过一次以后作者接管、手动滚一截，后面的提议和字流进来，位置不被拉回。
  * - 同一条连点两下（live 面板上点正亮着的那一行）、胶囊走开又走回来，各落一次（中间作者手动滚走过）。不走「再点一次协作历史里那张卡」：
@@ -174,6 +175,22 @@ test("参考资料：live 胶囊从创作页那一条换过来，同样落到中
   await expect(page.locator("[data-world-main]")).toBeVisible();
   await expect(materialMark(page)).toContainText("第31条");
   expect(await landed(page, materialMark(page), "胶囊换过来")).toBeGreaterThan(0);
+});
+
+test("参考资料单编（正文全屏）：开着全屏点那张卡，正文预览滚到中间那一段", async ({ page, world }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await writeLongMaterial(world);
+  await proposeToolRounds(world, { threadId: "e2e-landing-document", chapterId: "c3", rounds: [[MATERIAL_EDIT]] });
+  const sidebar = await openRound(page);
+  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await page.getByRole("button", { name: "参考资料", exact: true }).click();
+  await page.locator('[data-material-row="m1"]').click();
+  await page.getByRole("button", { name: "展开参考资料正文全屏编辑" }).click();
+  await expect(page.getByRole("region", { name: "参考资料正文文档" })).toBeVisible();
+  await card(sidebar, "material.edit").click();
+  const mark = page.getByRole("region", { name: "参考资料正文文档" }).getByLabel("正文预览").locator("[data-diff]").first();
+  await expect(mark).toContainText("第31条");
+  expect(await landed(page, mark, "单编"), "正文预览没滚").toBeGreaterThan(0);
 });
 
 test("关系（设定卡下面那一段）：从创作页点过去，改动在第一屏以外——那一栏滚到它", async ({ page, world }) => {
