@@ -97,6 +97,10 @@ export function RelationArrow({
  * 行上的分类小标签。分类空着、也没在画改分类的影子，就不挂（作者：「每行带分类小标签（空就不挂）」）。
  *
  * live 正画着改分类（`cardType` 那一格）时画逐字 diff——从空改成有、从有改成空也一样画（那一格前后有一边是空串，diff 就是整段绿 / 整段红）。
+ *
+ * 最宽 9rem，**也不宽过它那一格**（`max-w-[min(9rem,100%)]`），放不下就截成「…」。~~只封 9rem~~：世界观清单 10-12 起能拖到 180（返修
+ * 拿掉了那一页 224 的夹），那一行的字只剩 43px 宽，「组织机构」这样四个字的标签 60px、又不缩，伸出那一格 17px，正好压在悬停出来的 ↗ 底下
+ * （真浏览器量的；样例书的分类都是两个字，原来看不出）。
  */
 export function CategoryTag({
   kind,
@@ -112,7 +116,7 @@ export function CategoryTag({
   return (
     <span
       data-category-tag={kind}
-      className={`inline-block max-w-[9rem] shrink-0 truncate rounded-full px-2 py-px align-middle text-[11px] font-medium leading-4 ${TAG_TONE[kind]}`}
+      className={`inline-block max-w-[min(9rem,100%)] shrink-0 truncate rounded-full px-2 py-px align-middle text-[11px] font-medium leading-4 ${TAG_TONE[kind]}`}
     >
       <LiveCell mark={mark} field="cardType">
         {name}

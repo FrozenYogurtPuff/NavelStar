@@ -413,11 +413,14 @@ for (const swapped of [false, true]) {
   });
 }
 
-test("关系那一行：缺省 232、最窄 180、340——两头全名都看得见、没截，和箭头、分类标签、↗ × 两两不相交；放不下就折行，340 时照旧一行", async ({ page }) => {
+test("关系那一行：缺省 232、最窄 180、340——两头全名都看得见、没截，和箭头、分类标签、↗ × 两两不相交；放不下就折行，340 时照旧一行。四个字的分类标签在 180 也不压 ↗ ×", async ({ page }) => {
   test.setTimeout(180_000);
   await mkdir(FIX1_SHOTS, { recursive: true });
   // 给「沈砚 —怀疑→ 程录事」那一行挂上分类标签（样例书里关系都没分类，不挂就量不到「和标签不相交」）。
   expect((await page.request.patch(`${world.baseURL}/api/relations/rel1`, { data: { type: "人物关系" } })).ok()).toBe(true);
+  // 「北衙」那张概念卡换成四个字的分类：样例书的概念分类都是两个字，180 时四个字的标签（60px）比那一行的字（43px）宽——返修拿掉世界观
+  // 224 的夹以后才露出来的：标签伸出那一格、压在悬停的 ↗ 底下（`CategoryTag` 那一处）。
+  expect((await page.request.patch(`${world.baseURL}/api/concepts/k4`, { data: { type: "组织机构" } })).ok()).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
   for (const width of [232, RAIL_MIN, 340]) {
@@ -469,6 +472,35 @@ test("关系那一行：缺省 232、最窄 180、340——两头全名都看得
         expect((await box(row)).height, `${label}：340 时行该是一行高`).toBeLessThanOrEqual(46);
       }
     }
+    // 概念那一行挂着四个字的分类标签：名字、标签、↗、× 两两不相交，标签不伸出那一行的字那一格（放不下就截成「…」）。
+    const concept = page.locator('[data-world-list] [data-setting-row="k4"]');
+    await concept.hover();
+    const conceptHolder = concept.locator("xpath=..");
+    const conceptRemove = conceptHolder.getByRole("button", { name: /^删除 / });
+    await expect.poll(() => conceptRemove.evaluate((el) => getComputedStyle(el).opacity), { message: `${width}：k4 的 × 没出来` }).toBe("1");
+    const textCell = await box(concept.locator(":scope > span").nth(1));
+    // 名字是一段裸字（`LiveName` 没影子时不包壳），按字量：那一段文字的矩形。
+    const nameBox = await concept.locator(":scope > span").nth(1).evaluate((cell) => {
+      const text = [...cell.childNodes].find((one) => one.nodeType === Node.TEXT_NODE && (one.textContent ?? "").trim() !== "");
+      if (text === undefined) return null;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const r = range.getBoundingClientRect();
+      return { x: r.left, y: r.top, width: r.width, height: r.height };
+    });
+    expect(nameBox, `${width} 宽，k4：量不到名字那一段字`).not.toBeNull();
+    const conceptParts: [string, Box][] = [
+      ["名字", nameBox!],
+      ["分类标签", await box(concept.locator("[data-category-tag]"))],
+      ["↗", await box(conceptHolder.locator("[data-row-actions] > *").first())],
+      ["×", await box(conceptRemove)],
+    ];
+    for (let a = 0; a < conceptParts.length; a += 1) {
+      for (let b = a + 1; b < conceptParts.length; b += 1) {
+        expect(overlaps(conceptParts[a][1], conceptParts[b][1]), `${width} 宽，k4：${conceptParts[a][0]}和${conceptParts[b][0]}相交`).toBe(false);
+      }
+    }
+    expect(rightOf(conceptParts[1][1]), `${width} 宽，k4：分类标签伸出那一行的字那一格`).toBeLessThanOrEqual(rightOf(textCell) + 0.5);
     if ((await rows.count()) > 0 && width === 232) {
       await rows.first().hover();
       const railBox = await box(rail(page));
