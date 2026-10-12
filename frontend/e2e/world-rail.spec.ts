@@ -304,8 +304,22 @@ test("没换位置：总览滚下去一截再拖——拖动边在看得见的�
   await page.getByPlaceholder("搜索设定与参考资料").fill("沈砚");
   await expect(page.locator("[data-world-list]").getByRole("button", { name: "北衙", exact: true })).toHaveCount(0);
   const scroller = page.getByTestId("world-list-scroll");
-  const before = await scroller.evaluate((el) => {
+  // 程序滚完要等这一次滚动的 `scroll` 事件派过了再量：拖动边是在捕获阶段听整页的 `scroll` 里重摆的（`src/variants/LeftRail.tsx`），事件
+  // 下一帧才派。~~滚完紧接着量~~：量到的是滚之前摆的样子，那时栏的顶就在滚动区的顶上，往上数的裁剪层算没算都绿（刀 G4，CONTROL 10-13）。
+  // 这里同样在捕获阶段听、只认这个滚动区，等的是「事件到了」这件事本身，不是一个滚之前就成立的位置；同一次派发里产品那一个也跑过了。
+  const before = await scroller.evaluate(async (el) => {
+    const scrolled = new Promise<void>((resolve) => {
+      const heard = (event: Event) => {
+        if (event.target !== el) return;
+        document.removeEventListener("scroll", heard, true);
+        resolve();
+      };
+      document.addEventListener("scroll", heard, true);
+    });
+    const from = el.scrollTop;
     el.scrollTop = el.scrollHeight;
+    // 滚不动就没有事件，不等：下面那句「总览滚不动」会说清。
+    if (el.scrollTop !== from) await scrolled;
     return { top: el.scrollTop, height: el.clientHeight, range: el.scrollHeight - el.clientHeight };
   });
   expect(before.top, `总览滚不动：${JSON.stringify(before)}`).toBeGreaterThan(200);
