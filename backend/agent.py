@@ -191,6 +191,41 @@ def _choices(description: str, choices: list[str]) -> Any:
     return Field(description=description, json_schema_extra={"enum": cast(Any, choices)})
 
 
+# 模型把工具参数里的换行多转义了一层（作者 10-12：朋友那本书一章里 30 处字面的「\n」）：Gemini 2.5 Flash 走 Google 的 OpenAI 兼容口，
+# propose_text_change 的 new_text 在 JSON 里写成 `\\n`，解出来是反斜杠 + n，原样进了提议、采纳后进了书。根子在模型 / 中转，这里在工具
+# 入口认出来、还原成真的字。只认毫不含糊的那一种：这一个参数里一个真换行（\n、\r）都没有，又至少有一处字面的 \n 或 \r\n。
+# 有真换行又有字面 \n 的不动——说不准哪个是模型的本意。
+# 还原是「一层 JSON 转义」的逆：从左往右扫，只认 \r\n、\n（换行）、\t、\"、\\ 五样，别的反斜杠序列原样留着。`\\n`（两个反斜杠 + n）
+# 先吃掉 `\\` 成一个反斜杠、n 照旧是字母：多出来的那一层里它是正文本来就有的「反斜杠 + n」（路径、代码），不是换行；
+# 判定也按同样的扫法，参数里只有 `\\n` 没有单个的 \n 不算多转义。
+# 只管装成段文字的参数（正文、章纲、参考资料正文、守则、计划节点 / 卡片 / 时间点的说明、字段值，外加 exact_text、range_text、
+# split_at_text 这几段要在正文里找的原文）；标题、名字、一句话的理由、id、枚举不管。各工具在建好 `args` 之后调它：`tool_call`
+# 表里那一份（`AgentDeps.call` 记下的 args）和 messages_json 里的 ToolCallPart 一样，照旧是模型的原话；记进清单、采纳进书的是还原过的。
+_ESCAPED = re.compile(r'\\(r\\n|n|t|"|\\)')
+_UNESCAPED = {"r\\n": "\n", "n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+# 同 `_USAGE_LOG`：挂在 `uvicorn.error` 上，开发那台和便携包两边都落得下；只记数，不记参数内容。
+_ARGS_LOG = logging.getLogger("uvicorn.error")
+_Arg = TypeVar("_Arg")
+
+
+def _unescaped(tool: str, field: str, value: _Arg) -> _Arg:
+    """这一个参数多转义了一层就还原成真的字，否则原样还回去（不是字符串的、空的都原样）。"""
+    if not isinstance(value, str) or "\n" in value or "\r" in value:
+        return value
+    escapes = [match.group(1) for match in _ESCAPED.finditer(value)]
+    if not any(escape in ("n", "r\\n") for escape in escapes):
+        return value
+    _ARGS_LOG.info("agent args unescaped: tool=%s field=%s count=%d", tool, field, len(escapes))
+    return cast(_Arg, _ESCAPED.sub(lambda match: _UNESCAPED[match.group(1)], value))
+
+
+def _unescaped_fields(tool: str, fields: _Arg) -> _Arg:
+    """字段值（字段名 → 值）：字符串值一格一格过 `_unescaped`；多选的那种是选项文字的列表，一行的，不管。日志里不记字段名（作者起的）。"""
+    if not isinstance(fields, dict):
+        return fields
+    return cast(_Arg, {name: _unescaped(tool, "fields", value) for name, value in fields.items()})
+
+
 # 系统提示的第一段：这个助手是什么、作品怎么搭起来的、常见的几种做法。写给模型看，由大到小讲清
 # 每个概念「常见长什么样、怎么用」，不抄工具说明（作者 2026-09-24：「缺少层次感和大局观」）。
 SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇小说：读作品、找内容、出主意，把改动提成一条条提议记进变更清单，作者逐条采纳后才落进作品。
@@ -745,6 +780,7 @@ def propose_writing_rule_tool(
 ) -> dict[str, Any]:
     """提议给全书加一条写作守则（全书都要守的规矩，如人称、用词、禁忌）。只记进变更清单，作者采纳后才生效。"""
     args = {"text": text, "rationale": rationale}
+    text = _unescaped("propose_writing_rule", "text", text)
     return ctx.deps.call("propose_writing_rule", args, propose_writing_rule(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, text, rationale))
 
 
@@ -886,6 +922,8 @@ def propose_chapter_tool(
     """提议新增、改名、移动或删除章节，只记进变更清单。move 带 volume_id 就是把章移进另一卷，volume_id 不填就是移到不分卷的那一组。text、outline 只在 add 新增章节时用；改已有章节的章纲用 propose_outline。"""
     args = {"action": action, "id": id, "volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale}
     id, volume_id, after_id, title, text, outline = (value or None for value in (id, volume_id, after_id, title, text, outline))
+    text = _unescaped("propose_chapter", "text", text)
+    outline = _unescaped("propose_chapter", "outline", outline)
     # 改名、挪、删要一章做目标；新增不要——空书上建第一章走的正是 add。
     blocked = _no_chapters(ctx, "propose", id) if action in PROPOSE_ACTIONS["propose_chapter"][1] and action != "add" else None
     if blocked is not None:
@@ -934,6 +972,7 @@ def propose_outline_tool(
 ) -> dict[str, Any]:
     """提议改已有章节的章纲或卷的卷纲，只记进变更清单。章纲写这一章要写什么，卷纲写这一卷要讲什么。新增章节时的章纲用 propose_chapter 的 add，新建卷时的卷纲用 propose_volume 的 add。"""
     args = {"scope": scope, "id": id, "outline": outline, "rationale": rationale}
+    outline = _unescaped("propose_outline", "outline", outline)
     blocked = _no_chapters(ctx, "propose", id) if scope == "chapter" else None
     if blocked is not None:
         return ctx.deps.call("propose_outline", args, blocked)
@@ -972,6 +1011,7 @@ def propose_story_line_tool(
     args = {"action": action, "id": id, "title": title, "color": color, "after_id": after_id, "description": description, "template": template_spec, "rationale": rationale}
     # 空串当没填（同别的格子，10-09 那 6 次）：template 写 "" 不是叫「」的预设，description 写 "" 不是要清掉。
     id, title, color, after_id, description = (value or None for value in (id, title, color, after_id, description))
+    description = _unescaped("propose_story_line", "description", description)
     if isinstance(template_spec, str) and not template_spec.strip():
         template_spec = None
     try:
@@ -1002,6 +1042,7 @@ def propose_volume_tool(
     """提议新建、改名、挪动或删除卷，只记进变更清单。卷把章分成几大段；把章移进或移出卷用 propose_chapter 的 move（带 volume_id）。删卷只对一章都没有的卷开放。"""
     args = {"action": action, "id": id, "title": title, "outline": outline, "after_id": after_id, "rationale": rationale}
     id, title, outline, after_id = (value or None for value in (id, title, outline, after_id))
+    outline = _unescaped("propose_volume", "outline", outline)
     try:
         if action not in PROPOSE_ACTIONS["propose_volume"][1]:
             raise _invalid_action("propose_volume", action)
@@ -1027,6 +1068,7 @@ def propose_chapter_structure_tool(
     """提议拆章或合章，只记进变更清单。节拍和计划节点对正文的引用会跟着调整。"""
     args = {"action": action, "ids": ids, "split_at_text": split_at_text, "new_title": new_title, "keep_id": keep_id, "rationale": rationale}
     split_at_text, new_title, keep_id = (value or None for value in (split_at_text, new_title, keep_id))
+    split_at_text = _unescaped("propose_chapter_structure", "split_at_text", split_at_text)
     blocked = _no_chapters(ctx, "propose", *(ids or [])) if action in PROPOSE_ACTIONS["propose_chapter_structure"][1] else None
     if blocked is not None:
         return ctx.deps.call("propose_chapter_structure", args, blocked)
@@ -1063,6 +1105,7 @@ def propose_beat_tool(
     """提议新增、移动、改范围或删除节拍，只记进变更清单。节拍是一章里的节奏段落，每个节拍标出一段连续的正文。提了范围之后，这一章要是还有空着或重叠的段落，返回里会提醒是第几段，照着补齐。"""
     args = {"action": action, "id": id, "chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale}
     id, chapter_id, after_id, title, range_text, color = (value or None for value in (id, chapter_id, after_id, title, range_text, color))
+    range_text = _unescaped("propose_beat", "range_text", range_text)
     # 节拍挂在章上：书里没有章，四种都没有目标。
     blocked = _no_chapters(ctx, "propose", chapter_id) if action in PROPOSE_ACTIONS["propose_beat"][1] else None
     if blocked is not None:
@@ -1107,6 +1150,7 @@ def propose_beat_structure_tool(
     """提议拆节拍或合节拍，只记进变更清单。"""
     args = {"action": action, "ids": ids, "split_at_text": split_at_text, "new_title": new_title, "keep_id": keep_id, "rationale": rationale}
     split_at_text, new_title, keep_id = (value or None for value in (split_at_text, new_title, keep_id))
+    split_at_text = _unescaped("propose_beat_structure", "split_at_text", split_at_text)
     blocked = _no_chapters(ctx, "propose") if action in PROPOSE_ACTIONS["propose_beat_structure"][1] else None
     if blocked is not None:
         return ctx.deps.call("propose_beat_structure", args, blocked)
@@ -1363,6 +1407,7 @@ def propose_material_tool(
     """新增或编辑参考资料。参考资料是不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。设定卡用 propose_card。after_id 为空表示放在最前。"""
     args = {"action": action, "id": id, "title": title, "body": body, "use_when": use_when, "after_id": after_id, "rationale": rationale}
     id, title, body, use_when, after_id = (value or None for value in (id, title, body, use_when, after_id))
+    body = _unescaped("propose_material", "body", body)
     try:
         if action == "add":
             if id is not None:
@@ -1400,6 +1445,8 @@ def propose_text_change_tool(
         "from_paragraph": from_paragraph, "to_paragraph": to_paragraph,
         "head": head, "exact_text": exact_text,
     }
+    new_text = _unescaped("propose_text_change", "new_text", new_text)
+    exact_text = _unescaped("propose_text_change", "exact_text", exact_text)
     try:
         if action not in PROPOSE_ACTIONS["propose_text_change"][1]:
             raise _invalid_action("propose_text_change", action)
@@ -1459,6 +1506,8 @@ def propose_plan_node_tool(
     id, line_id, parent_id, after_id, title, body, time_point_id = (
         value or None for value in (id, line_id, parent_id, after_id, title, body, time_point_id)
     )
+    body = _unescaped("propose_plan_node", "body", body)
+    fields = _unescaped_fields("propose_plan_node", fields)
     try:
         if action == "add":
             # Before asking for a line_id: a book with no story line cannot supply one. 这条对话里待定的新故事线也算（C1 1.2）。
@@ -1585,6 +1634,8 @@ def propose_card_tool(
     id, title, description, exists_from, exists_until, resolved_at, resolved_from, resolved_until = (
         value or None for value in (id, title, description, exists_from, exists_until, resolved_at, resolved_from, resolved_until)
     )
+    description = _unescaped("propose_card", "description", description)
+    fields = _unescaped_fields("propose_card", fields)
     try:
         if action not in PROPOSE_ACTIONS["propose_card"][1]:
             raise _invalid_action("propose_card", action)
@@ -1659,6 +1710,7 @@ def propose_time_point_tool(
     # ~~description 也走 `or None`~~：edit 给空串是要清掉说明，当成没给就永远清不掉（单子 fe-deferred-batch 第 3 条）。只有它例外，别的
     # 几格照旧「空串当没填」（C1 1.1）；add 那边空串和不给一样，都是没有说明。
     id, parent_id, after_id, title = (value or None for value in (id, parent_id, after_id, title))
+    description = _unescaped("propose_time_point", "description", description)
     try:
         if action == "add":
             if id is not None or title is None:
@@ -1704,6 +1756,8 @@ def propose_relation_tool(
     """提议新增或删除一张关系卡、改关系线上的字，只记进变更清单。关系卡连着两张概念卡，说明它们之间的关系，也随时间变化。关系卡有两样不同的东西：分类（卡上的小标签，如人物关系，可空）和值（关系线上的字，如怀疑）。改关系卡的分类用 propose_card 的 set_type；分类带字段时，add 可以用 fields 填最初的值，之后某一刻起变了用 propose_card 的 set_fields。"""
     args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "value": value, "card_type": card_type, "description": description, "directed": directed, "rationale": rationale, "fields": fields}
     id, a_id, b_id, value, card_type, description = (slot or None for slot in (id, a_id, b_id, value, card_type, description))
+    description = _unescaped("propose_relation", "description", description)
+    fields = _unescaped_fields("propose_relation", fields)
     try:
         if action == "add":
             if id is not None or a_id is None or b_id is None or value is None:
