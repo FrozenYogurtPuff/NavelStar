@@ -124,6 +124,7 @@ function LiveNewOutlineBlock({
   return (
     <Block
       data-live-ghost={ghost.title}
+      data-live-faint={ghost.faint ? "" : undefined}
       data-live-new={`${scope}:${added.id}`}
       className={
         scope === "volume"
@@ -202,6 +203,8 @@ function RailGhostGroup({
     <section className="mb-7" data-live-ghost-group={ghost.title}>
       <div
         data-live-ghost={ghost.title}
+        // 浅的那几层：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
+        data-live-faint={ghost.faint ? "" : undefined}
         className={`mb-2.5 flex items-center gap-2 rounded-md px-1 text-[13px] font-semibold text-[#2f6b41] ${liveAddedClass(ghost.faint)}`}
       >
         <span className="h-2 w-2 shrink-0 rounded-full bg-[#d79a35]" />

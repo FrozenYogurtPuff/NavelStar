@@ -427,13 +427,20 @@ export function LiveGhostCapsule({ ghost, onOpen }: { ghost: LiveGhost & LiveFai
   */
   if (onOpen !== undefined) {
     return (
-      <button type="button" data-live-ghost={ghost.title} onClick={onOpen} className={`${className} cursor-pointer text-left`}>
+      <button
+        type="button"
+        data-live-ghost={ghost.title}
+        // 浅的那几层：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`，同 `LiveHit` 的 `faint`）。
+        data-live-faint={ghost.faint ? "" : undefined}
+        onClick={onOpen}
+        className={`${className} cursor-pointer text-left`}
+      >
         {body}
       </button>
     );
   }
   return (
-    <LiveHit ghost={ghost.title} className={className}>
+    <LiveHit ghost={ghost.title} faint={ghost.faint} className={className}>
       {body}
     </LiveHit>
   );

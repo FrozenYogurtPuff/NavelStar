@@ -312,4 +312,74 @@ describe("live · 卷的影子画在大纲页的快速道上", () => {
     const moved = lane().querySelector<HTMLElement>('[data-live-ghost="空卷"]');
     expect(moved?.textContent).toContain("挪到这里");
   });
+
+  it("本轮走过的那一条画浅、挂 data-live-faint（落到改动上时不认它，`landing.ts`）；正看着的这一条不挂", async () => {
+    await open();
+    queue([
+      item("va", {
+        kind: "volume.add",
+        target: { afterId: null },
+        payload: { volumeId: "01ARZ3NDEKTSV4RRFFQ69G5VOL", afterId: null, title: "卷零 · 序", outline: "" },
+        base: { siblings: ["v1", "v2", "v3"] },
+      }),
+      item("vr", {
+        kind: "volume.rename",
+        target: { volumeId: "v2" },
+        payload: { volumeId: "v2", title: "卷二 · 北衙" },
+        base: { exists: true, title: "卷二 · 未名" },
+      }),
+    ]);
+    await waitFor(() => expect(lane().querySelectorAll('[data-live-ghost="卷零 · 序"]').length).toBe(2));
+    // 正看着的是新添那一卷：胶囊、树里那一组的抬头都不挂。
+    lane().querySelectorAll('[data-live-ghost="卷零 · 序"]').forEach((one) => expect(one).not.toHaveAttribute("data-live-faint"));
+    act(() => session().liveStep(1));
+    await waitFor(() => expect(lane().querySelector('[data-live-mark="changed"]')).not.toBeNull());
+    // 换到改名那一条：新添那一卷还画着、排在最前，浅的那一层——胶囊（点得开的那一种）、树里那一组的抬头都挂上。
+    const added = lane().querySelectorAll('[data-live-ghost="卷零 · 序"]');
+    expect(added.length).toBe(2);
+    added.forEach((one) => expect(one).toHaveAttribute("data-live-faint", ""));
+    // 改名那一卷（胶囊、树里那一组的抬头）是正看着的：不挂。
+    const renamed = lane().querySelectorAll('[data-live-mark="changed"]');
+    expect(renamed.length).toBe(2);
+    renamed.forEach((one) => expect(one).not.toHaveAttribute("data-live-faint"));
+  });
+});
+
+/*
+  落到改动上（`landing.ts` 的 `firstLiveMark`）只认正看着的这一条：本轮走过的那几处还画着、可能排在前面，它们那一行要挂 `data-live-faint`。
+  章树那一行由 e2e「章树同一棵树上两条」守着；节拍那一行、时间轴清单那一行样例书上造不出「浅的排在前面、远到看不见正看着的那一处」
+  （一章只有三拍、时间轴一屏放得下），在这里直接问标记。
+*/
+describe("live · 本轮走过的那几行挂 data-live-faint，正看着的不挂", () => {
+  it("章树节拍那一行：先删第一拍、再删第三拍，换到第二条——第一拍那一行挂、第三拍那一行不挂", async () => {
+    await open();
+    queue([
+      item("ba", { kind: "beat.remove", target: { beatId: "b4" }, payload: { beatId: "b4" }, base: { chapterId: "c3", title: "雨停" } }),
+      item("bb", { kind: "beat.remove", target: { beatId: "b6" }, payload: { beatId: "b6" }, base: { chapterId: "c3", title: "南市火光" } }),
+    ]);
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-beat-row="${id}"]`);
+    await waitFor(() => expect(row("b4")).toHaveAttribute("data-live-mark", "removed"));
+    expect(row("b4")).not.toHaveAttribute("data-live-faint");
+    act(() => session().liveStep(1));
+    await waitFor(() => expect(row("b6")).toHaveAttribute("data-live-mark", "removed"));
+    expect(row("b6")).not.toHaveAttribute("data-live-faint");
+    expect(row("b4")).toHaveAttribute("data-live-mark", "removed");
+    expect(row("b4")).toHaveAttribute("data-live-faint", "");
+  });
+
+  it("时间轴清单那一行（~~只有底色类名~~，摸底时一块记号都没量到）：删一个时刻、再改另一个的名，换到第二条——删的那一行罩红、挂浅", async () => {
+    await open();
+    queue([
+      item("tr", { kind: "time.point.remove", target: { id: "t2" }, payload: {}, base: { exists: true, title: "名册被点" } }),
+      item("tn", { kind: "time.point.rename", target: { id: "t1" }, payload: { title: "初雪那夜" }, base: { exists: true, title: "入司夜", description: "沈砚第一次值夜。世界按旧例运转。" } }),
+    ]);
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-row-id="${id}"] button`);
+    await waitFor(() => expect(row("t2")).toHaveAttribute("data-live-mark", "removed"));
+    expect(row("t2")).not.toHaveAttribute("data-live-faint");
+    act(() => session().liveStep(1));
+    await waitFor(() => expect(row("t1")).toHaveAttribute("data-live-mark", "changed"));
+    expect(row("t1")).not.toHaveAttribute("data-live-faint");
+    expect(row("t2")).toHaveAttribute("data-live-mark", "removed");
+    expect(row("t2")).toHaveAttribute("data-live-faint", "");
+  });
 });
