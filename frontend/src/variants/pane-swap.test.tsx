@@ -371,7 +371,7 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     flattenedUpTo(chronology, row);
   });
 
-  it("世界观页总览：清单 340 宽留在左边、自己滚，设定卡那一块是右边那一格；单编参考资料：清单｜协作栏｜单编", () => {
+  it("世界观页总览：清单（共用的左栏宽）留在左边、里面那一层自己滚，设定卡那一块是右边那一格；单编参考资料：清单｜协作栏｜单编", () => {
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     mount("world");
     const row = collab().parentElement!;
@@ -381,9 +381,14 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     expect(listScroll.style.display).toBe("contents");
     const rail = listScroll.querySelector<HTMLElement>('[data-swap-cell="rail"]')!;
     expect(rail.style.gridArea).toBe("rail");
-    expect(rail.style.width).toBe("340px");
-    expect(rail.style.overflow).toBe("hidden auto");
-    expect(within(rail).getByPlaceholderText("搜索设定与参考资料")).toBeInTheDocument();
+    // ~~340px、那一格自己滚（`overflow: hidden auto`）~~：10-12 起清单是 `LeftRail`（作者：「世界观的页面也这样改下啊」）——宽度是共用的
+    // `leftWidth`，那一栏自己不滚（拖动边骑在右沿上），里面装清单那一层滚。
+    expect(rail.matches("aside[data-float-rail]")).toBe(true);
+    expect(rail.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+    expect(rail.style.overflow).toBe("");
+    const listLayer = rail.querySelector<HTMLElement>(":scope > :not([data-resize-handle])")!;
+    expect(listLayer.className).toContain("overflow-y-auto");
+    expect(within(listLayer).getByPlaceholderText("搜索设定与参考资料")).toBeInTheDocument();
     flattenedUpTo(rail, row);
     const card = row.querySelector<HTMLElement>("[data-world-main]")!;
     expect(cellOf(card)).toBe("center");
@@ -391,7 +396,9 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
     fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
     const doc = screen.getByRole("region", { name: "参考资料正文文档" });
-    const list = screen.getByTestId("world-list-rail");
+    // 单编那一栏也是 `LeftRail`，滚的是它里面那一层（`world-list-rail`）；排在那一行里的是那一栏。
+    const list = screen.getByTestId("world-list-rail").closest<HTMLElement>("aside[data-float-rail]")!;
+    expect(list.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
     expect(visualOrder(collab().parentElement!)).toEqual([list, collab(), doc]);
     takesTheRest(collab());
     isRightWidth(doc, 700);

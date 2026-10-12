@@ -103,7 +103,10 @@ async function railControls(page: Page): Promise<{ name: string; box: Box }[]> {
         // 被它那一层滚动区裁掉、看不见的不算。
         let visible = true;
         for (let at = one.parentElement; at !== null && at !== document.body; at = at.parentElement) {
-          if (getComputedStyle(at).overflowY === "visible") continue;
+          // `display: contents` 那几层不出盒子、矩形全是 0，不裁东西（~~照样当裁剪框~~：世界观换过位置时 `world-list-scroll` 是这样一层，
+          // 清单里每一样都被当成「看不见」，这一条在那一页什么都没量）。
+          const style = getComputedStyle(at);
+          if (style.overflowY === "visible" || style.display === "contents") continue;
           const clip = at.getBoundingClientRect();
           if (r.bottom <= clip.top || r.top >= clip.bottom) visible = false;
         }

@@ -51,11 +51,12 @@ const SWAPPED = 720;
 const VIEWS = [
   // ~~272~~：故事线 2026-10-06 换成大纲，左栏只剩线胶囊，~~208~~。10-12 起故事线 / 大纲 / 时间轴的左栏和创作页章树共用 `leftWidth`
   // （`src/variants/LeftRail.tsx`），这里没设过，是缺省 232；时间轴清单最窄画 300（`TIMELINE_RAIL_FLOOR`），~~320~~ + 两边各 1px 边线。
+  // 世界观清单 ~~340~~ 同一天也共用了（作者：「世界观的页面也这样改下啊」），缺省 232 比它的最窄 224 宽，不夹。
   { name: "故事线", page: "plan", tab: "故事线", rail: 232, min: 320 },
   { name: "大纲", page: "plan", tab: "大纲", rail: 232, min: 280 },
   { name: "时间轴", page: "plan", tab: "时间轴", rail: 302, min: 280 },
   { name: "时序图", page: "plan", tab: "时序图", rail: 0, min: 360 },
-  { name: "世界观", page: "world", tab: "设定卡", rail: 340, min: 300 },
+  { name: "世界观", page: "world", tab: "设定卡", rail: 232, min: 300 },
 ] as const;
 type View = (typeof VIEWS)[number];
 const minOf = (name: View["name"]): number => VIEWS.find((view) => view.name === name)!.min;

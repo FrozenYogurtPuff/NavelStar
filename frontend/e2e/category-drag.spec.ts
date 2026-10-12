@@ -61,20 +61,36 @@ function countOrderWrites(page: Page): () => number {
   return () => sent;
 }
 
+/** 共用的左栏宽缺省多宽（`src/appearance.ts` 的 `DEFAULT_APPEARANCE.leftWidth`）、世界观清单最窄画多宽（`VariantA.tsx` 的 `WORLD_RAIL_FLOOR`）。 */
+const DEFAULT_RAIL = 232;
+const WORLD_RAIL_FLOOR = 224;
+
 /**
- * 把世界观左栏那一格**人为**压到 `width` px（`null` = 不动）。
+ * 把共用的左栏宽设成 `width`（`null` = 不设，缺省 232），刷新、回到世界观页，等那一栏真画成这个宽（比最窄窄时画最窄）。
  *
- * 产品里这一栏定宽 340（`VariantA.tsx` 的 `grid-cols-[340px_…]` / `w-[340px]`），拖不窄——~~外观设置的 `leftWidth`~~ 只管创作页的章树。
- * 单子要「栏拖窄放不下一行时……不重叠、不横滚」，这里直接给那一栏的 `aside` 写一个宽，看这一行窄下来是不是照样折得好；不是作者走得到的路。
+ * ~~把世界观左栏那一格**人为**压到 `width` px。产品里这一栏定宽 340（`VariantA.tsx` 的 `grid-cols-[340px_…]` / `w-[340px]`），拖不窄——
+ * 外观设置的 `leftWidth` 只管创作页的章树。单子要「栏拖窄放不下一行时……不重叠、不横滚」，这里直接给那一栏的 `aside` 写一个宽，看这一行窄下来
+ * 是不是照样折得好；不是作者走得到的路。~~——作者 10-12：「故事计划几页的左栏能拖宽，并且和创作页共用同一个宽度：世界观的页面也这样改下啊」。
+ * 世界观清单现在读程序设置里那个共用的宽、拖得动，这里走作者走得到的那条路：设存着的宽（拖的那一下在 `world-rail.spec.ts` 里真鼠标拖）。
+ * 180 画成 224（关系那一行两头的名字，见 `WORLD_RAIL_FLOOR`）。
  */
-async function squeezeRail(page: Page, width: number | null) {
-  if (width === null) return;
-  await page.locator("aside[data-float-rail]").evaluate((element, px) => {
-    (element as HTMLElement).style.width = `${px}px`;
-    (element as HTMLElement).style.maxWidth = `${px}px`;
-  }, width);
-  await expect.poll(() => page.locator("aside[data-float-rail]").evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(width);
+async function setRail(page: Page, width: number | null) {
+  if (width !== null) {
+    await page.evaluate((px) => {
+      const held = JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") ?? "{}");
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ ...held, leftWidth: px }));
+    }, width);
+    await page.reload();
+    await page.getByRole("button", { name: "世界观", exact: true }).click();
+    await expect(page.locator("[data-world-main]")).toBeVisible();
+  }
+  const painted = Math.max(width ?? DEFAULT_RAIL, WORLD_RAIL_FLOOR);
+  await expect.poll(() => page.locator("aside[data-float-rail]").evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(painted);
 }
+
+/** 用例标题里那一截：这一条量的是多宽的栏。 */
+const railLabel = (width: number | null) =>
+  width === null ? `左栏缺省 ${DEFAULT_RAIL}` : width < WORLD_RAIL_FLOOR ? `左栏设成 ${width}、画最窄 ${WORLD_RAIL_FLOOR}` : `左栏 ${width}`;
 
 async function openWorld(page: Page) {
   await page.goto("/");
@@ -264,17 +280,19 @@ async function sortRow(page: Page) {
   return { tabs, first, label, clickable, scroll };
 }
 
-for (const [squeeze, oneLine, shot] of [
-  [null, true, "3-sort-row-default.png"],
-  [260, false, "4-sort-row-squeezed-260.png"],
-  [180, false, "5-sort-row-squeezed-180.png"],
+// ~~缺省（定宽 340）一行、人为压到 260 / 180 折行~~：10-12 起缺省是共用的 232，排法那一行放不下、折行；340 是作者拖得到的宽，一行。
+for (const [width, oneLine, shot] of [
+  [340, true, "3-sort-row-340.png"],
+  [null, false, "3-sort-row-default.png"],
+  [260, false, "4-sort-row-260.png"],
+  [180, false, "5-sort-row-180-floor.png"],
 ] as const) {
-  test(`卡片那一段：排法和「仅显示此刻」一行——排法左边对齐分段控件左边、勾选框右边对齐它右边${oneLine ? "、两者上下居中" : "；放不下时勾选框折到下一行照样靠右"}；不重叠、不横滚（${squeeze === null ? "左栏定宽 340" : `左栏人为压到 ${squeeze}`}）`, async ({
+  test(`卡片那一段：排法和「仅显示此刻」一行——排法左边对齐分段控件左边、勾选框右边对齐它右边${oneLine ? "、两者上下居中" : "；放不下时勾选框折到下一行照样靠右"}；不重叠、不横滚（${railLabel(width)}）`, async ({
     page,
   }) => {
     await openWorld(page);
+    await setRail(page, width);
     await segment(page, "卡片").click();
-    await squeezeRail(page, squeeze);
     await expect(page.locator("[data-now-only]")).toBeVisible();
     const row = await sortRow(page);
     expect(Math.abs(row.first.x - row.tabs.x)).toBeLessThanOrEqual(1);
@@ -302,11 +320,11 @@ for (const [squeeze, oneLine, shot] of [
   });
 }
 
-for (const squeeze of [null, 180] as const) {
-  test(`卡片那一行悬停：↗ 和 × 并排、上下居中，和行里的字三者两两不相交（单行的概念、关系行各一，${squeeze === null ? "左栏定宽 340" : `左栏人为压到 ${squeeze}`}）`, async ({ page }) => {
+for (const width of [340, null, 180] as const) {
+  test(`卡片那一行悬停：↗ 和 × 并排、上下居中，和行里的字三者两两不相交（单行的概念、关系行各一，${railLabel(width)}）`, async ({ page }) => {
     await openWorld(page);
+    await setRail(page, width);
     await segment(page, "卡片").click();
-    await squeezeRail(page, squeeze);
     for (const id of ["k4", "rel1"]) {
       const row = page.locator(`[data-world-list] [data-setting-row="${id}"]`);
       await row.hover();
@@ -316,8 +334,9 @@ for (const squeeze of [null, 180] as const) {
       await expect.poll(() => opacityOf(remove)).toBe("1");
       await expect.poll(() => opacityOf(arrow)).toBe("1");
       const rowBox = await boxOf(row, `${id} 那一行`);
-      // 定宽 340 时是单行：这一行就是 44 高（`min-h-[44px]`），没被撑成两行。人为压到 180 时名字和标签会折成两行，照样要不叠、居中。
-      if (squeeze === null) expect(rowBox.height).toBeLessThanOrEqual(46);
+      // 340、缺省 232 时是单行：这一行就是 44 高（`min-h-[44px]`），没被撑成两行（~~定宽 340 时~~）。~~人为压到 180 时名字和标签会折成两行~~
+      // 180 画成最窄 224（10-12 量的这两行照样一行），不断行数，照样要不叠、居中。
+      if (width !== 180) expect(rowBox.height).toBeLessThanOrEqual(46);
       const text = await boxOf(row.locator(":scope > span").nth(1), `${id} 的字`);
       const arrowBox = await boxOf(arrow, "↗");
       const removeBox = await boxOf(remove, "×");
@@ -327,7 +346,7 @@ for (const squeeze of [null, 180] as const) {
       expect(arrowBox.x + arrowBox.width).toBeLessThanOrEqual(removeBox.x);
       expect(Math.abs(centerY(arrowBox) - centerY(removeBox))).toBeLessThanOrEqual(1);
       expect(Math.abs(centerY(removeBox) - centerY(rowBox))).toBeLessThanOrEqual(1);
-      if (id === "k4" && squeeze === null) {
+      if (id === "k4" && width === null) {
         await mkdir(SHOTS, { recursive: true });
         await page.screenshot({
           path: resolve(SHOTS, "6-card-row-hover.png"),

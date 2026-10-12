@@ -586,8 +586,11 @@ describe("给底栏留的那段空，留在哪一层", () => {
       "那段留白又挂回滚动容器了：里面的 grid 只会长到内容盒，两列底色会提前断掉",
     ).toBe(false);
 
-    // 留白得在两列自己身上，否则「最后一项滚到底栏上方」这件事就没人做了。
-    const columns = [...scroller!.querySelectorAll("aside, section")];
+    // 留白得在两列自己身上，否则「最后一项滚到底栏上方」这件事就没人做了。左边那一列 10-12 起是 `LeftRail`（能拖宽，作者：「世界观的页面
+    // 也这样改下啊」）：那一层只管宽度和拖动边、不滚，留白在它里面装清单的那一层上（单编、换过位置时滚的就是那一层），按那一层认。
+    const columns = [...scroller!.querySelectorAll<HTMLElement>("aside, section")].map((node) =>
+      node.matches("aside[data-float-rail]") ? node.querySelector<HTMLElement>(":scope > :not([data-resize-handle])")! : node,
+    );
     expect(columns.length).toBeGreaterThan(1);
     expect(
       columns.filter((node) => node.className.includes(reserve)).length,

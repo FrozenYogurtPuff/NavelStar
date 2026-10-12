@@ -320,7 +320,8 @@ test("世界观页：换过去，清单留在最左边，协作栏在中间，�
   const side = await box(collab(page));
   const body = await box(page.locator('[data-swap-cell="center"]'));
   expect(Math.round(list.x)).toBe(0);
-  expect(Math.round(list.width)).toBe(340);
+  // ~~340~~：10-12 起世界观清单和别的页左栏共用 `leftWidth`（作者：「世界观的页面也这样改下啊」），这里没设过，是缺省 232。
+  expect(Math.round(list.width)).toBe(232);
   expect(Math.round(side.x)).toBe(Math.round(right(list)));
   expect(Math.round(right(side))).toBe(Math.round(body.x));
   expect(Math.round(right(body))).toBe(WIDTH);

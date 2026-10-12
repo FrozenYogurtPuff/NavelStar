@@ -101,17 +101,20 @@ export type SwapCell = "rail" | "center";
  * 换过时它认网格里的那一格，是一个一格的网格，里面那一块填满它：
  *
  * - `scroll: "self"`（默认）：里面那一块自己会滚（时间轴的清单和详情、时序图）——高度给死成这一格的高，它照旧自己滚。
- * - `scroll: "cell"`：里面那一块原来是靠外面那层滚的（世界观总览的清单和设定卡：没换时两列一起在 `world-list-scroll` 里滚），换过时
- *   外面那层是 `contents`，就由这一格滚；里面那一块至少和这一格一样高（底色铺到底）。~~内容长了就撑高~~：撑不高（10-11 量的：一格
+ * - `scroll: "cell"`：里面那一块原来是靠外面那层滚的（世界观总览的~~清单和~~设定卡：没换时~~两列~~清单和它一起在 `world-list-scroll` 里滚），
+ *   换过时外面那层是 `contents`，就由这一格滚；里面那一块至少和这一格一样高（底色铺到底）。~~内容长了就撑高~~：撑不高（10-11 量的：一格
  *   795 高、卡连底边余量 1116 高，里面那一块量出来 795——`minmax(100%, max-content)` 那一行在定了高的这一格里没有余下的空间可长），卡
- *   溢出它往下长，照样是这一格滚。所以**挤窄要糊这一格，不糊里面那一块**（`centerSqueeze.ts` 的 `squeezeProps`）。
+ *   溢出它往下长，照样是这一格滚。所以**挤窄要糊这一格，不糊里面那一块**（`centerSqueeze.ts` 的 `squeezeProps`）。世界观的清单 10-12 起
+ *   是 `LeftRail`（能拖宽），不再套这一层：这一层会滚，拖动边会跟着滚走、右沿探出去的那一截被它裁掉；它直接认格（`swapPlaceStyle`），
+ *   自己里面那一层滚。
  *
- * `width` 给左栏：原来那几条左栏的宽是网格的列宽给的，到了这一行的 `auto` 列里要自己说。
+ * ~~`width` 给左栏：原来那几条左栏的宽是网格的列宽给的，到了这一行的 `auto` 列里要自己说~~——10-12 起左栏都是 `LeftRail`，宽度它自己写
+ * （共用的 `leftWidth`），最后一个写死宽度的（世界观清单 340）也改了（作者 10-12：「世界观的页面也这样改下啊」），这个参数没人用了，拿掉。
  */
 export function swapCellStyle(
   cell: SwapCell,
   panesSwapped: boolean,
-  options: { width?: number; scroll?: "self" | "cell" } = {},
+  options: { scroll?: "self" | "cell" } = {},
 ): CSSProperties {
   if (!panesSwapped) return { display: "contents" };
   const byCell = options.scroll === "cell";
@@ -123,17 +126,17 @@ export function swapCellStyle(
     minWidth: 0,
     minHeight: 0,
     overflow: byCell ? "hidden auto" : "hidden",
-    ...(options.width === undefined ? {} : { width: options.width }),
   };
 }
 
 /**
- * 直接认一格、不另套一层：那一块自己就是会滚的竖条（故事线、卷与章那两条左栏，大纲的右边那一块）。~~或者是一条不滚的抬头（大纲的
- * 「大纲 · N 字」）~~（10-06 去掉了）。没换时不给行内样式；换过时认网格里那一格。`width` 同 `swapCellStyle`。
+ * 直接认一格、不另套一层：那一块自己就是会滚的竖条，或者里面那一层会滚的竖条（故事线、卷与章、世界观总览那几条左栏，大纲的右边那一块）。
+ * ~~或者是一条不滚的抬头（大纲的「大纲 · N 字」）~~（10-06 去掉了）。没换时不给行内样式；换过时认网格里那一格。~~`width` 同
+ * `swapCellStyle`~~（拿掉了，见那一处）。
  */
-export function swapPlaceStyle(cell: SwapCell, panesSwapped: boolean, width?: number): CSSProperties | undefined {
+export function swapPlaceStyle(cell: SwapCell, panesSwapped: boolean): CSSProperties | undefined {
   if (!panesSwapped) return undefined;
-  return { gridArea: cell, minWidth: 0, minHeight: 0, ...(width === undefined ? {} : { width }) };
+  return { gridArea: cell, minWidth: 0, minHeight: 0 };
 }
 
 /*

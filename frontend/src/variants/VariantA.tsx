@@ -1601,6 +1601,21 @@ function MaterialCard({
   );
 }
 
+/**
+ * 世界观清单最窄画多宽（`LeftRail` 的 `floor`，总览、单编同一个数——同一页里切设定卡 / 参考资料，栏不跳）：共用的左栏宽比它窄时，这一页
+ * 画它，存的数不改；在这一页拖不到比它窄。
+ *
+ * 卡死它的是**关系那一行**（「沈砚 —怀疑→ 程录事」）：两头的名字是 `truncate`、箭头和线上的字不缩，名字和箭头只有「栏宽 − 137」那么宽
+ * （栏的 `p-6` 和边线、行的左右内边距、圆点、右边给 ↗ × 留的 `pr-14`）。10-12 真浏览器量样例书那两行：180 时两头的名字被挤成 0 宽，
+ * 一行只剩一根带字的箭头；200 时「沈」切掉半个字；210 头一个字整了、后面看不出被截（「沈砚」读成「沈」）；220 起省略号露出来
+ * （「沈· —怀疑→ 程··」）。取 220，多留 4px 给别的机器上宽一点的字体。别的都放得下 180：概念 / 资料的行（名字折行、标签掉到下一行）、
+ * 分段控件、排法和「仅显示此刻」那一行（勾选框折到下一行）、行上的 ↗ ×、搜索框、单编时的资料清单，不横滚、不相交。
+ *
+ * 管不到的一种照实记：一头的名字只有一个字、另一头很长时，那一个字的那一头 280 也还被切掉一截（`truncate` 按各自的长度分着缩，一个字没有
+ * 「字 + …」可截）。那是这一行自己的排法，夹多宽都一样，不归这里。
+ */
+const WORLD_RAIL_FLOOR = 224;
+
 function WorldWorkbench() {
   const session = useSession();
   /**
@@ -1738,13 +1753,15 @@ function WorldWorkbench() {
   // 2026-09-20 撤了，「关系」2026-09-26 挪去了中间）；协作那一格占满这一栏，不带「协作」标头（D70）。
 
   /**
-   * 左边那一栏（搜索、新建、清单）。总览与单编模式共用同一份：单编模式里点另一份资料就
+   * 左边那一栏里的东西（搜索、新建、清单）。总览与单编模式共用同一份：单编模式里点另一份资料就
    * 换到那一份接着编（`switchDocument`，先排空这一份的写入），不是回到总览。
+   *
+   * ~~这一份自己就是那一栏（`aside`，定宽 340）~~：作者 10-12「故事计划几页的左栏能拖宽，并且和创作页共用同一个宽度：世界观的页面也这样改下啊」
+   * ——那一栏现在是 `LeftRail`（共用 `leftWidth`、挂拖动边，见下面 `worldRail`），这里只是装进去的内容；内边距、底边（`RAIL_SCROLL_END.world`）
+   * 写在装它的那一层上，那一层在单编、换过位置时自己滚，内边距要在滚的那一层里面。
    */
-  // 底边 ~~`pb-[calc(1.5rem+var(--collab-dock-space,0px))]`~~ 至少垫到浮窗按钮上面（`RAIL_SCROLL_END`）：清单长了，滚到底时最后一行停在
-  // 窗口左下角那颗按钮上面。
-  const listAside = (
-    <aside data-float-rail="" className={`min-h-full border-r border-[#d8cfc4] p-6 ${RAIL_SCROLL_END.world}`}><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与参考资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
+  const listBody = (
+    <><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与参考资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
                 「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加
                 「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的那一条」，
                 不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。
@@ -1782,8 +1799,45 @@ function WorldWorkbench() {
                     指到它们时整行照样要亮着。
 
                     有 live 记号的时候只给记号那一套、不叠选中那一套（理由同 `SettingList` 的 `row`：叠在一起 `bg-white` 盖掉底色）。
-                  */}<div className="group relative"><button type="button" data-material-row={item.id} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${mark !== undefined ? liveMarkClass(mark) : item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><span data-material-use-when-line="" className="mt-1 line-clamp-1 whitespace-pre-wrap text-[12px] text-[#a2978d]"><LiveCell mark={mark} field="useWhen">{item.useWhen}</LiveCell></span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside>
+                  */}<div className="group relative"><button type="button" data-material-row={item.id} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${mark !== undefined ? liveMarkClass(mark) : item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><span data-material-use-when-line="" className="mt-1 line-clamp-1 whitespace-pre-wrap text-[12px] text-[#a2978d]"><LiveCell mark={mark} field="useWhen">{item.useWhen}</LiveCell></span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></>
   );
+  /**
+   * 世界观的左栏（总览、单编各一处）：`LeftRail`——宽度读共用的 `leftWidth`（同创作页章树、故事线 / 卷与章 / 时间轴，`LeftRail.tsx`），
+   * 右沿骑着同一条拖动边。~~定宽 340（总览 `grid-cols-[340px_…]` + 那一格 `width: 340`，单编 `w-[340px]`）~~：作者 10-12「故事计划几页的
+   * 左栏能拖宽，并且和创作页共用同一个宽度：世界观的页面也这样改下啊」。作者原来在这一页看到的 340 不另外迁：改完是共用的那个宽（缺省 232，
+   * 或者他在别的页拖过的宽）。共用的宽比 `WORLD_RAIL_FLOOR` 窄时这一页画它，存的数不改（理由写在那一处）。
+   *
+   * `LeftRail` 自己不滚（拖动边 `absolute` 骑在右沿上），内容装在里面那一层，那一层滚不滚看场合（`scrolls`）：
+   * - 总览没换位置：清单和设定卡一起在外面那一层（`world-list-scroll`）里滚，这一栏是那个网格的一格、和那一行一样高——拖动边从顶到底
+   *   都在，滚到哪里都抓得到；里面那一层不滚。
+   * - 总览换过位置、单编：这一栏是一格窗口高的竖条，里面那一层自己滚（~~换过时外面那一格 `swapCellStyle(…, { scroll: "cell" })` 在滚~~：
+   *   拖动边会跟着内容滚走、右沿探出去的那 4px 被那一格裁掉）。
+   *
+   * 内边距和底边（`RAIL_SCROLL_END.world`：至少垫到浮窗按钮上面，原来 `pb-[calc(1.5rem+var(--collab-dock-space,0px))]`）在里面那一层上：
+   * 那一层自己滚时内边距要在滚的那一层里，滚到底最后一行才停在底栏、浮窗按钮上面。
+   *
+   * 单编那一处的 `key` 见下面单编那一段。
+   */
+  const worldRail = (where: "overview" | "document") => {
+    const overview = where === "overview";
+    const scrolls = !overview || panesSwapped;
+    return (
+      <LeftRail
+        key={overview ? "overview-rail" : "list-rail"}
+        floor={WORLD_RAIL_FLOOR}
+        data-swap-cell={overview ? "rail" : undefined}
+        style={overview ? swapPlaceStyle("rail", panesSwapped) : undefined}
+        className="flex shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f7f3ee]"
+      >
+        <div
+          data-testid={overview ? undefined : "world-list-rail"}
+          className={`flex-1 p-6 ${scrolls ? "min-h-0 overflow-y-auto" : ""} ${RAIL_SCROLL_END.world}`}
+        >
+          {listBody}
+        </div>
+      </LeftRail>
+    );
+  };
 
   /*
     资料正文的单编模式（作者 2026-09-23：「全屏时协作栏和两边的侧边栏都应该留着」——那句
@@ -1839,16 +1893,11 @@ function WorldWorkbench() {
     return (
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/*
-          `key` 不能省：总览那一层的头一个子节点也是 `div`，不写 key React 会复用同一个 DOM
-          节点，总览的 scrollTop 就原样带进这一栏——一进单编，左边清单是滚过的。
+          `key`（`list-rail`，在 `worldRail` 里）不能省：总览那一层的头一个子节点~~也是 `div`~~，不写 key React 可能复用同一个 DOM
+          节点，总览的 scrollTop 就原样带进这一栏——一进单编，左边清单是滚过的。10-12 起这一栏是 `LeftRail`、滚的是它里面那一层
+          （`world-list-rail`），和总览那一层（`div`）不是同一种节点，key 照旧写着，不靠这一点。
         */}
-        <div
-          key="list-rail"
-          data-testid="world-list-rail"
-          className="min-h-0 w-[340px] shrink-0 overflow-y-auto bg-[#f7f3ee]"
-        >
-          {listAside}
-        </div>
+        {worldRail("document")}
         {documentPane}
         <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
       </div>
@@ -1883,7 +1932,8 @@ function WorldWorkbench() {
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
-        <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 340, scroll: "cell" })}>{listAside}</div><div ref={overviewCell} data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })} {...squeezeProps(fit.squeezed && panesSwapped)} className={SQUEEZE_CLASS}>{/*
+        {/* 左栏那一列 ~~`340px`~~ 是 `auto`：多宽由那一栏自己说（`worldRail`，共用的 `leftWidth`）。 */}
+        <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[auto_minmax(0,1fr)] gap-0">{worldRail("overview")}<div ref={overviewCell} data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })} {...squeezeProps(fit.squeezed && panesSwapped)} className={SQUEEZE_CLASS}>{/*
           设定卡 / 资料卡那一块是「这一块」（`paneFit.ts`）：按它自己的宽度排——窄了两边的白边收窄、登场 / 退场那一格排到标题下面
           （`TensedEditor`）。换过位置时它是右边那一格，量的是它。
           **糊的是外面这一格，不是它**（作者 10-11：「侧边栏滚动到较下方位置，空间缩窄后显示无内容」）：换过位置时滚的是这一格
