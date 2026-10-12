@@ -482,7 +482,7 @@ export function TensedEditor({
             **不跳时间轴**（prd「范围细则」）：在场区间是一整条线，不是某一刻。
           */}
           {liveFields.length > 0 && (
-            <LiveHit className="w-full text-[12px] leading-5 text-[#7c6f63]">
+            <LiveHit className="w-full text-[12px] leading-5 text-[#7c6f63]" faint={liveFields.every((field) => field.faint)}>
               <span data-live-existence="" className="block">
               {liveFields.map((field) => (
                 <span key={field.key} className="mr-3 inline-block">
@@ -563,6 +563,7 @@ export function TensedEditor({
                 填进 textarea）作者会以为已经改了——而那一条还没被采纳。
               */
               <LiveHit
+                faint={liveText.faint}
                 className="mb-2 block w-full rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] p-4 font-serif text-[16px] leading-8 text-[#3b3631]"
               >
                 {/* 换行照原样排（`markNewlines` 头上）：描述常常是好几段。 */}

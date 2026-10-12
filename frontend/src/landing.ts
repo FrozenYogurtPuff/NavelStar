@@ -22,6 +22,16 @@ export const LANDING_TOP = 72;
 export const LANDING_MARKS = "[data-diff], [data-live-ghost], [data-live-mark], [data-proposed-card]";
 
 /**
+ * `scope` 里**正看着的那一条**画的第一块（DOM 顺序）。本轮走过的那几处也还画着（浅的那几层，`liveLayers`），挂着 `data-live-faint`
+ * （`LiveHit` 的 `faint`、清单那一行的记号）：先跳过它们——同一张卡上前一条改过的那一格排在前面时，不落到它身上。一块不浅的都没有
+ * （正看着的那一条已经应用了、整条画浅）才认浅的。
+ */
+export function firstLiveMark(scope: ParentNode): HTMLElement | null {
+  const marks = [...scope.querySelectorAll<HTMLElement>(LANDING_MARKS)];
+  return marks.find((one) => one.closest("[data-live-faint]") === null) ?? marks[0] ?? null;
+}
+
+/**
  * 把 `mark` 的顶摆到离 `scroll` 顶 `LANDING_TOP` 处（滚不到就滚到头）。只写这一个容器的 `scrollTop`。
  *
  * jsdom 里所有 rect 都是 0，这一句在那儿写下去的永远是 0——组件测试钉得住的是「写的是哪个容器、量的是哪一块」，钉不了滚到了哪。

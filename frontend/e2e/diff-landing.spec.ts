@@ -15,6 +15,7 @@ import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from
  *   用 live 胶囊换过来，各一遍；换过位置（世界观在右边那一格）再一遍。
  * - 参考资料开着单编（正文全屏）时点那张卡：正文预览自己落（令牌递给 `PreviewManuscript`）。
  * - 设定卡（描述）、新添的卡、关系删除（只在清单那一行上罩红）：作者在世界观页滚到了下面，点那条提议，那一栏回到改动 / 那一行。
+ * - 同一张卡上两条（先改描述、再新添关系）：胶囊换到第二条时前一条那一格还画着、排在前面，落点认的是正看着的这一条（`data-live-faint`）。
  * - 关系（设定卡下面那一段）：从创作页点过去，改动在卡下面、第一屏以外。
  * - 生成中：落过一次以后作者接管、把改动滚出视野，后面的提议和字流进来，位置不被拉回。
  * - 同一条连点两下（live 面板上点正亮着的那一行）、胶囊走开又走回来，各落一次（中间作者手动滚走过）。不走「再点一次协作历史里那张卡」：
@@ -257,6 +258,29 @@ test("关系删除（只在清单那一行上罩红）：作者滚到了下面�
   const row = page.locator('[data-world-list] [data-setting-row="rel1"]');
   await expect(row).toHaveAttribute("data-live-mark", "removed");
   expect(await landed(page, row, "关系删除"), "那一栏没动").toBeLessThan(before);
+});
+
+test("同一张卡上前一条改过的那一格还画着：胶囊从描述那一条换到这张卡的关系新增——落到下面关系那一段，不停在前一条的描述上", async ({ page, world }) => {
+  await page.setViewportSize({ width: 1440, height: 560 });
+  await proposeToolRounds(world, {
+    threadId: "e2e-landing-same-card",
+    chapterId: "c3",
+    rounds: [[
+      { tool: "propose_card", args: { action: "set_description", id: "k1", at: "origin", description: "沈砚：巡夜司里最年轻的司吏，话少，记性极好。", exists_from: "unchanged", exists_until: "unchanged", rationale: "同一张卡的描述" } },
+      RELATION_ADD,
+    ]],
+  });
+  const sidebar = await openRound(page);
+  const panel = sidebar.getByRole("region", { name: "live mode 进度" });
+  await expect(panel.getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  await expect(page.locator("[data-world-main] [data-live-card-text]")).toBeVisible();
+  await page.getByRole("button", { name: "下一处" }).click();
+  const ghost = page.locator("[data-world-main] [data-live-ghost]").first();
+  await expect(ghost).toContainText("北衙");
+  // 前一条那一格还画着（浅的那几层），排在关系那一段前面。
+  await expect(page.locator("[data-world-main] [data-live-card-text]")).toBeVisible();
+  expect(await landed(page, ghost, "同一张卡的下一条")).toBeGreaterThan(0);
 });
 
 test("关系（设定卡下面那一段）：从创作页点过去，改动在第一屏以外——那一栏滚到它", async ({ page, world }) => {

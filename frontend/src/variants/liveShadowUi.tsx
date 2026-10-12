@@ -54,9 +54,16 @@ export function LiveHit({
   children,
   className,
   ghost,
+  faint = false,
 }: {
   children: ReactNode;
   className?: string;
+  /**
+   * 这一块画的是**浅的那几层**（本轮走过的那几处，或者正看着的那一条已经应用了）：挂 `data-live-faint`。逐字 diff 本身不分浅深
+   * （`LiveCharDiff` 一律画正常的红绿），落到改动上（`landing.ts` 的 `firstLiveMark`）只能靠这一格认出哪一块是正看着的那一条画的——
+   * 同一张卡上前一条改过的那一格还画着，落点按 DOM 顺序会先碰到它。
+   */
+  faint?: boolean;
   /**
    * 绿影那一行的名字，原样挂在**最外面那一层**上（`data-live-ghost`）。
    *
@@ -79,7 +86,7 @@ export function LiveHit({
   */
   if (reveal === null) {
     return (
-      <div data-live-ghost={ghost} className={className}>
+      <div data-live-ghost={ghost} data-live-faint={faint ? "" : undefined} className={className}>
         {children}
       </div>
     );
@@ -94,6 +101,7 @@ export function LiveHit({
       role="button"
       tabIndex={0}
       data-live-ghost={ghost}
+      data-live-faint={faint ? "" : undefined}
       aria-label="在协作栏里看这一条提议"
       onClick={(event) => {
         event.stopPropagation();
@@ -367,6 +375,7 @@ export function LiveGhostRow({
   return (
     <LiveHit
       ghost={ghost.title}
+      faint={ghost.faint}
       className={`mb-1 block w-full rounded-lg border border-dashed ${tone} py-1 text-[13px] text-[#2f6b41] ${indent}`}
     >
       <div>

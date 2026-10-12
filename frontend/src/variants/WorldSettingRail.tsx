@@ -188,6 +188,8 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           data-setting-row={card.id}
           data-card-kind={row.kind}
           data-live-mark={mark?.of}
+          // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
+          data-live-faint={mark?.faint ? "" : undefined}
           /* 有记号的时候**只给记号那一套**，不叠选中那一套（同章树、节拍那一行）：两套叠在一起时 `bg-white` 在样式表里排在后面、盖掉底色。 */
           className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl py-2.5 pl-3 pr-14 text-left ${mark !== undefined ? liveMarkClass(mark) : selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
         >
@@ -1058,7 +1060,7 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
         }}
       />
       {liveCategory !== undefined && (
-        <LiveHit className="text-[12px] leading-5 text-[#7c6f63]">
+        <LiveHit className="text-[12px] leading-5 text-[#7c6f63]" faint={liveCategory.faint}>
           <span data-live-category="" className="whitespace-nowrap">
             分类 <LiveCharDiff before={liveCategory.before} after={liveCategory.after} oneLine />
           </span>

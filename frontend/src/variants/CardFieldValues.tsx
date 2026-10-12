@@ -25,7 +25,7 @@ type LiveDiff = LiveFieldDiff & Partial<LiveFaint>;
 function WholeDiff({ diff }: { diff: LiveDiff }) {
   const faint = diff.faint === true;
   return (
-    <LiveHit className="inline">
+    <LiveHit className="inline" faint={faint}>
       {diff.before !== "" && (
         <span data-diff="removed" className={`px-0.5 ${markClass("removed", faint)}`}>
           {diff.before}

@@ -1,7 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { alignInScroll, LANDING_TOP, landOn, useLandOnReveal } from "./landing";
+import { alignInScroll, firstLiveMark, LANDING_TOP, landOn, useLandOnReveal } from "./landing";
 
 /*
   `useLandOnReveal` 只读会话上的一格（`liveReveal`）：桩成一个这里改得动的值，不起整个会话。
@@ -66,6 +66,25 @@ function nested(at: number) {
   mark.getBoundingClientRect = () => rectOf({ top: 100 + 300 - outer.scrollTop + at - inner.scrollTop, height: 36 });
   return { outer, inner, mark };
 }
+
+describe("firstLiveMark：正看着的那一条画的第一块", () => {
+  it("跳过浅的那几层（本轮走过的那几处挂着 data-live-faint，同一张卡上前一条那一格排在前面）", () => {
+    const scope = document.createElement("div");
+    scope.innerHTML =
+      '<span data-live-faint=""><span data-diff="added">前一条</span></span>' +
+      '<div data-live-mark="changed" data-live-faint="">浅的那一行</div>' +
+      '<span><span data-diff="removed">这一条</span></span>' +
+      '<div data-live-ghost="新的">绿影</div>';
+    expect(firstLiveMark(scope)?.textContent).toBe("这一条");
+  });
+
+  it("一块不浅的都没有（正看着的那一条已经应用、整条画浅）：认浅的头一块", () => {
+    const scope = document.createElement("div");
+    scope.innerHTML = '<span data-live-faint=""><span data-diff="added">已应用</span></span>';
+    expect(firstLiveMark(scope)?.textContent).toBe("已应用");
+    expect(firstLiveMark(document.createElement("div"))).toBeNull();
+  });
+});
 
 describe("landOn：从改动往外，每一层会滚的各落一次", () => {
   afterEach(() => {

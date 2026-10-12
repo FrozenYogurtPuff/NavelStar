@@ -38,7 +38,7 @@ import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveNa
 import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
 import { ProposedCard } from "./ProposedCard";
-import { LANDING_MARKS, useLandOnReveal } from "../landing";
+import { firstLiveMark, useLandOnReveal } from "../landing";
 import { useSession } from "../session";
 import { OutlineWorkbench } from "../outline/OutlineWorkbench";
 import type { Concept, Material, PlanPane, Relation, Surface, Work, WorldPane } from "../types";
@@ -1507,7 +1507,7 @@ function MaterialCard({
     <MaterialCardLayout
       title={
         liveTitle !== null ? (
-          <LiveHit className="block w-full">
+          <LiveHit className="block w-full" faint={liveTitle.faint}>
             <div
               data-live-material-title=""
               className="w-full whitespace-pre-wrap break-words font-serif text-[38px] font-semibold text-[#2d3733] @max-[399px]:text-[30px]"
@@ -1532,7 +1532,7 @@ function MaterialCard({
       useWhenLabelFor={`material-use-when-${material.id}`}
       useWhen={
         liveUseWhen !== null ? (
-          <LiveHit className="block w-full">
+          <LiveHit className="block w-full" faint={liveUseWhen.faint}>
             <div data-live-material-use-when="" className="w-full whitespace-pre-wrap break-words text-[14px] text-[#675b50]">
               <LiveCharDiff before={liveUseWhen.before} after={liveUseWhen.after} oneLine />
             </div>
@@ -1574,7 +1574,7 @@ function MaterialCard({
           </div>
           {liveBody !== null ? (
             /* 同一个框的样子（高、边、字号行距），里面换成红删绿增；长了在框里滚，同那个文本框。 */
-            <LiveHit className="block w-full">
+            <LiveHit className="block w-full" faint={liveBody.faint}>
               <div
                 data-live-material-body=""
                 className="h-64 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]"
@@ -1700,7 +1700,8 @@ function WorldWorkbench() {
     `landing.ts`）。~~这一页一处 `scrollTop` 都不写~~：换过来停在原来的位置（通常是顶上），改动在卡下面一截、在资料正文那个定高小框
     的中间，作者看到的是一张没变的卡。
 
-    - 落点先认中间那张卡上画的（逐字的红删绿增、关系那一段的绿影、新添的那一张）；卡上一处都没画（关系删除只在清单那一行上罩红）就落到
+    - 落点先认中间那张卡上画的（逐字的红删绿增、关系那一段的绿影、新添的那一张），**认正看着的这一条**（`firstLiveMark`）：本轮走过的那几处
+      也还画着，同一张卡上前一条改过的那一格排在前面（挂着 `data-live-faint`，不算）。卡上一处都没画（关系删除只在清单那一行上罩红）就落到
       清单里这一条那一行。
     - 从那一处往外每一层会滚的都落一次：资料正文那个小框、没换位置时整栏一起滚的 `world-list-scroll`、换过位置时右边那一格 / 左栏自己。
     - 单编参考资料正文时不在这里：那一块是正文预览（`PreviewManuscript`），令牌递给它，它自己落。
@@ -1708,7 +1709,8 @@ function WorldWorkbench() {
   const landingRoot = useRef<HTMLDivElement | null>(null);
   const livePlace = session.liveTarget?.place ?? null;
   useLandOnReveal(landingRoot, livePlace !== null && livePlace.page === "world" && expandedMaterialId === null, (root) => {
-    const drawn = root.querySelector<HTMLElement>("[data-world-main]")?.querySelector<HTMLElement>(LANDING_MARKS) ?? null;
+    const main = root.querySelector<HTMLElement>("[data-world-main]");
+    const drawn = main === null ? null : firstLiveMark(main);
     if (drawn !== null || livePlace === null || livePlace.page !== "world") return drawn;
     const id = livePlace.worldPane === "material" ? livePlace.materialId : (livePlace.relationId ?? livePlace.conceptId);
     if (id === null) return null;
