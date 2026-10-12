@@ -83,6 +83,17 @@ for (const width of [1440, 1280]) {
       await lit.waitForGate!();
       lit.releaseGate!();
       await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 30_000 });
+      /*
+        走三页之前等**这一轮生成完**（卡上那句「轮播中」收掉，`data-live-carousel`）。导航在第一条提议一到就亮了，可这一轮还在生成：
+        生成中 live 自动跟着跳——第二条到了跳过去、生成完跳回第一条待处理的（作者 10-11），每一下都把人带回世界观页（`setSurface("world")`）。
+        ~~导航一亮就走~~：满负载时这一轮的尾巴落在「点到某一页」和「量」之间，量到的是世界观页的抬头（「创作：live 亮着时抬头被挪动了」，
+        多出来的「回到此刻」「展开 卷一 · 青绫」……全是世界观页的），或者点了「创作」又被拽走、「自动保存」等不到（CONTROL 10-13：压负载
+        9/24 红，fe 分支和基线一样）。不是抬头被挪了。
+
+        「轮播中」和那两下跳是同一次状态更新提交的（`session.tsx` 的 `runLive`：`setLive` 和 `landAt` 同步连着），它没了，跳就都落定了。
+        生成中它一直在，所以等它没了等的是「这一轮真结束了」，不是一个本来就成立的条件。
+      */
+      await expect(page.locator("[data-live-carousel]")).toHaveCount(0, { timeout: 30_000 });
 
       // 亮着：三页各走一遍。
       const lightOn = new Map<string, Awaited<ReturnType<typeof headBand>>>();
