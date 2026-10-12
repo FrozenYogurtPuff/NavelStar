@@ -61,9 +61,11 @@ function countOrderWrites(page: Page): () => number {
   return () => sent;
 }
 
-/** 共用的左栏宽缺省多宽（`src/appearance.ts` 的 `DEFAULT_APPEARANCE.leftWidth`）、世界观清单最窄画多宽（`VariantA.tsx` 的 `WORLD_RAIL_FLOOR`）。 */
+/**
+ * 共用的左栏宽缺省多宽（`src/appearance.ts` 的 `DEFAULT_APPEARANCE.leftWidth`）。~~世界观清单最窄画 224（`WORLD_RAIL_FLOOR`）~~：10-12 返修关系
+ * 那一行放不下就折行，那个夹拿掉了，世界观跟别的页一样画到 180。
+ */
 const DEFAULT_RAIL = 232;
-const WORLD_RAIL_FLOOR = 224;
 
 /**
  * 把共用的左栏宽设成 `width`（`null` = 不设，缺省 232），刷新、回到世界观页，等那一栏真画成这个宽（比最窄窄时画最窄）。
@@ -72,7 +74,7 @@ const WORLD_RAIL_FLOOR = 224;
  * 外观设置的 `leftWidth` 只管创作页的章树。单子要「栏拖窄放不下一行时……不重叠、不横滚」，这里直接给那一栏的 `aside` 写一个宽，看这一行窄下来
  * 是不是照样折得好；不是作者走得到的路。~~——作者 10-12：「故事计划几页的左栏能拖宽，并且和创作页共用同一个宽度：世界观的页面也这样改下啊」。
  * 世界观清单现在读程序设置里那个共用的宽、拖得动，这里走作者走得到的那条路：设存着的宽（拖的那一下在 `world-rail.spec.ts` 里真鼠标拖）。
- * 180 画成 224（关系那一行两头的名字，见 `WORLD_RAIL_FLOOR`）。
+ * ~~180 画成 224~~（返修后不夹）。
  */
 async function setRail(page: Page, width: number | null) {
   if (width !== null) {
@@ -84,13 +86,12 @@ async function setRail(page: Page, width: number | null) {
     await page.getByRole("button", { name: "世界观", exact: true }).click();
     await expect(page.locator("[data-world-main]")).toBeVisible();
   }
-  const painted = Math.max(width ?? DEFAULT_RAIL, WORLD_RAIL_FLOOR);
+  const painted = width ?? DEFAULT_RAIL;
   await expect.poll(() => page.locator("aside[data-float-rail]").evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(painted);
 }
 
 /** 用例标题里那一截：这一条量的是多宽的栏。 */
-const railLabel = (width: number | null) =>
-  width === null ? `左栏缺省 ${DEFAULT_RAIL}` : width < WORLD_RAIL_FLOOR ? `左栏设成 ${width}、画最窄 ${WORLD_RAIL_FLOOR}` : `左栏 ${width}`;
+const railLabel = (width: number | null) => (width === null ? `左栏缺省 ${DEFAULT_RAIL}` : `左栏 ${width}`);
 
 async function openWorld(page: Page) {
   await page.goto("/");
@@ -285,7 +286,7 @@ for (const [width, oneLine, shot] of [
   [340, true, "3-sort-row-340.png"],
   [null, false, "3-sort-row-default.png"],
   [260, false, "4-sort-row-260.png"],
-  [180, false, "5-sort-row-180-floor.png"],
+  [180, false, "5-sort-row-180.png"],
 ] as const) {
   test(`卡片那一段：排法和「仅显示此刻」一行——排法左边对齐分段控件左边、勾选框右边对齐它右边${oneLine ? "、两者上下居中" : "；放不下时勾选框折到下一行照样靠右"}；不重叠、不横滚（${railLabel(width)}）`, async ({
     page,
@@ -321,7 +322,7 @@ for (const [width, oneLine, shot] of [
 }
 
 for (const width of [340, null, 180] as const) {
-  test(`卡片那一行悬停：↗ 和 × 并排、上下居中，和行里的字三者两两不相交（单行的概念、关系行各一，${railLabel(width)}）`, async ({ page }) => {
+  test(`卡片那一行悬停：↗ 和 × 并排、上下居中，和行里的字三者两两不相交（概念、关系行各一，${railLabel(width)}）`, async ({ page }) => {
     await openWorld(page);
     await setRail(page, width);
     await segment(page, "卡片").click();
@@ -334,9 +335,11 @@ for (const width of [340, null, 180] as const) {
       await expect.poll(() => opacityOf(remove)).toBe("1");
       await expect.poll(() => opacityOf(arrow)).toBe("1");
       const rowBox = await boxOf(row, `${id} 那一行`);
-      // 340、缺省 232 时是单行：这一行就是 44 高（`min-h-[44px]`），没被撑成两行（~~定宽 340 时~~）。~~人为压到 180 时名字和标签会折成两行~~
-      // 180 画成最窄 224（10-12 量的这两行照样一行），不断行数，照样要不叠、居中。
-      if (width !== 180) expect(rowBox.height).toBeLessThanOrEqual(46);
+      // 340 时两行都是单行：这一行就是 44 高（`min-h-[44px]`），没被撑成两行（~~定宽 340 时~~）。缺省 232 时概念那一行（k4「北衙」）照旧一行，
+      // 关系那一行（rel1「沈砚 —怀疑→ 程录事」）放不下、折成两行——10-12 返修：放不下就折行、名字照全名摆（~~两头 `truncate` 成「沈·· —怀疑→
+      // 程···」，照样一行~~）。180 时都可能折，不断行数。行变高了 ↗ × 照样上下居中、不叠。
+      if (width === 340 || (width === null && id === "k4")) expect(rowBox.height, `${id} 该一行`).toBeLessThanOrEqual(46);
+      if (width === null && id === "rel1") expect(rowBox.height, "rel1 在 232 时该折行").toBeGreaterThan(46);
       const text = await boxOf(row.locator(":scope > span").nth(1), `${id} 的字`);
       const arrowBox = await boxOf(arrow, "↗");
       const removeBox = await boxOf(remove, "×");

@@ -79,7 +79,7 @@ import {
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
 import { usePanesSwapped } from "../appearance";
-import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
+import { LeftRail, LeftRailHandleHost, RAIL_SCROLL_END } from "./LeftRail";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { SqueezeNotices } from "./SqueezeNotice";
 import { DOCUMENT_MIN_WIDTH, PANE_FIT_CLASS, planPaneMinWidth, WORLD_OVERVIEW_MIN_WIDTH } from "./paneFit";
@@ -1601,20 +1601,15 @@ function MaterialCard({
   );
 }
 
-/**
- * 世界观清单最窄画多宽（`LeftRail` 的 `floor`，总览、单编同一个数——同一页里切设定卡 / 参考资料，栏不跳）：共用的左栏宽比它窄时，这一页
- * 画它，存的数不改；在这一页拖不到比它窄。
- *
- * 卡死它的是**关系那一行**（「沈砚 —怀疑→ 程录事」）：两头的名字是 `truncate`、箭头和线上的字不缩，名字和箭头只有「栏宽 − 137」那么宽
- * （栏的 `p-6` 和边线、行的左右内边距、圆点、右边给 ↗ × 留的 `pr-14`）。10-12 真浏览器量样例书那两行：180 时两头的名字被挤成 0 宽，
- * 一行只剩一根带字的箭头；200 时「沈」切掉半个字；210 头一个字整了、后面看不出被截（「沈砚」读成「沈」）；220 起省略号露出来
- * （「沈· —怀疑→ 程··」）。取 220，多留 4px 给别的机器上宽一点的字体。别的都放得下 180：概念 / 资料的行（名字折行、标签掉到下一行）、
- * 分段控件、排法和「仅显示此刻」那一行（勾选框折到下一行）、行上的 ↗ ×、搜索框、单编时的资料清单，不横滚、不相交。
- *
- * 管不到的一种照实记：一头的名字只有一个字、另一头很长时，那一个字的那一头 280 也还被切掉一截（`truncate` 按各自的长度分着缩，一个字没有
- * 「字 + …」可截）。那是这一行自己的排法，夹多宽都一样，不归这里。
- */
-const WORLD_RAIL_FLOOR = 224;
+/*
+  ~~世界观清单最窄画 224（`WORLD_RAIL_FLOOR`，`LeftRail` 的 `floor`）~~——10-12 返修拿掉了，世界观照共用的宽画、最窄跟别的页一样 180。
+
+  当初为什么夹：卡死它的是关系那一行（「沈砚 —怀疑→ 程录事」），两头的名字各 `truncate`、箭头不缩，名字和箭头只有「栏宽 − 137」那么宽；
+  10-12 量样例书：180 时两头的名字被挤成 0 宽、一行只剩一根箭头，200 时「沈」切掉半个字，220 起省略号露出来，取 220 + 4。
+  为什么不要了：那一行改成放不下就折行、名字照全名摆（`WorldSettingRail.tsx` 的 `data-relation-line`，fe 报告「要你定的」第 2 条，
+  CONTROL 10-12 定的修法）。返修后在 180 真浏览器量过：关系那一行折成几行、两头全名都在、和箭头 / 分类标签 / ↗ × 不相交；别的（概念 / 资料
+  的行、分段控件、排法和「仅显示此刻」那一行、搜索框、单编时的资料清单）本来就放得下 180（`e2e/world-rail.spec.ts`）。没有什么再要它夹。
+*/
 
 function WorldWorkbench() {
   const session = useSession();
@@ -1805,7 +1800,7 @@ function WorldWorkbench() {
    * 世界观的左栏（总览、单编各一处）：`LeftRail`——宽度读共用的 `leftWidth`（同创作页章树、故事线 / 卷与章 / 时间轴，`LeftRail.tsx`），
    * 右沿骑着同一条拖动边。~~定宽 340（总览 `grid-cols-[340px_…]` + 那一格 `width: 340`，单编 `w-[340px]`）~~：作者 10-12「故事计划几页的
    * 左栏能拖宽，并且和创作页共用同一个宽度：世界观的页面也这样改下啊」。作者原来在这一页看到的 340 不另外迁：改完是共用的那个宽（缺省 232，
-   * 或者他在别的页拖过的宽）。共用的宽比 `WORLD_RAIL_FLOOR` 窄时这一页画它，存的数不改（理由写在那一处）。
+   * 或者他在别的页拖过的宽）。~~共用的宽比 `WORLD_RAIL_FLOOR` 窄时这一页画它~~（10-12 返修拿掉了这个夹，理由写在 `WorldWorkbench` 上面那一处）。
    *
    * `LeftRail` 自己不滚（拖动边 `absolute` 骑在右沿上），内容装在里面那一层，那一层滚不滚看场合（`scrolls`）：
    * - 总览没换位置：清单和设定卡一起在外面那一层（`world-list-scroll`）里滚，这一栏是那个网格的一格、和那一行一样高——拖动边从顶到底
@@ -1824,7 +1819,6 @@ function WorldWorkbench() {
     return (
       <LeftRail
         key={overview ? "overview-rail" : "list-rail"}
-        floor={WORLD_RAIL_FLOOR}
         data-swap-cell={overview ? "rail" : undefined}
         style={overview ? swapPlaceStyle("rail", panesSwapped) : undefined}
         className="flex shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f7f3ee]"
@@ -2016,9 +2010,15 @@ function Workbench() {
         都有按钮（~~胶囊上~~，2026-10-05 胶囊并进那张卡）。不画任何东西。见 `LiveDeckHost`。
       */}
       <LiveDeckHost />
-      {session.surface === "write" && <WriteWorkbench />}
-      {session.surface === "plan" && <PlanWorkbench />}
-      {session.surface === "world" && <WorldWorkbench />}
+      {/*
+        左栏那条拖动边挂的那一层（`LeftRail.tsx` 文件头「拖动边不在这一栏里面」）：套着三页、在它们前面，哪一页把中间连左栏一起糊上，
+        这条边都在糊外面，照样拖得回来。
+      */}
+      <LeftRailHandleHost>
+        {session.surface === "write" && <WriteWorkbench />}
+        {session.surface === "plan" && <PlanWorkbench />}
+        {session.surface === "world" && <WorldWorkbench />}
+      </LeftRailHandleHost>
       {/*
         浮窗（按钮、窗口列表、一个个窗口）**也在三页外面只挂一份**，同底栏协作那一格、同 live 胶囊（作者 09-29：「action button 跨页面，
         在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）。~~挂在创作页里，跳去故事计划 / 世界观页整层卸掉~~：换页时窗口、标签页、

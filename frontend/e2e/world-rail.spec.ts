@@ -12,16 +12,23 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  * - 在哪一页拖（创作页、世界观总览、世界观单编），换到别的页都是这个宽；刷新还在；换过位置照样。
  * - 没换位置时总览是清单和设定卡一起在外面那一层滚：滚下去一截，拖动边在看得见的那一截上照样抓得到，拖的时候跟着鼠标、宽度照样变，
  *   滚动位置不动。
- * - 最窄：共用的宽是 180 时世界观画 224（`WORLD_RAIL_FLOOR`：关系那一行两头的名字），存的不改、拖不窄；224 时清单不横向溢出、按钮不露出
- *   栏外、字没截，卡片 / 资料那一行的字和 ↗ × 两两不相交，关系那一行两头的名字都露出头一个字和省略号，和右边那一格不相交。
+ * - 最窄：共用的宽是 180 时世界观也画 180（~~画 224，`WORLD_RAIL_FLOOR`~~：10-12 返修起关系那一行放不下就折行、名字照全名摆，180 放得下，
+ *   那个夹拿掉了）；180 时清单不横向溢出、按钮不露出栏外、字没截，卡片 / 资料那一行的字和 ↗ × 两两不相交，关系那一行两头全名都在、没截，
+ *   和右边那一格不相交。
+ * - 关系那一行（返修，fe 报告「要你定的」第 2 条）：缺省 232、最窄 180、340 三档，两头全名都看得见、没截，和箭头、分类标签、↗ × 两两不
+ *   相交；340 时照旧一行。
  *
- * 截图 `.tmp/fe-world-rail/`。
+ * 截图 `.tmp/fe-world-rail/`，关系那一行在 232 的样子在 `.tmp/fe-world-rail-fix1/`。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/fe-world-rail");
-/** 世界观清单最窄画多宽（`src/variants/VariantA.tsx` 的 `WORLD_RAIL_FLOOR`，e2e 不 import 产品代码，抄在这里）。 */
-const WORLD_FLOOR = 224;
+const FIX1_SHOTS = resolve(HERE, "../../.tmp/fe-world-rail-fix1");
+/**
+ * 共用的左栏宽最窄多宽（`src/appearance.ts` 的 `LEFT_RANGE.min`）：世界观照这个画，不另夹。~~世界观清单最窄画 224（`WORLD_RAIL_FLOOR`）~~——
+ * 关系那一行放不下就折行以后 180 放得下，那个夹 10-12 返修拿掉了（`VariantA.tsx` 那一处删线留了理由）。
+ */
+const RAIL_MIN = 180;
 const KEY = "navelstar.appearance.v1";
 
 let world: World;
@@ -146,7 +153,7 @@ async function dragRailTo(page: Page, width: number) {
   await page.mouse.move(700, 5);
 }
 
-/** 量一遍世界观的左栏：不横滚、控件不露出栏外、按钮上的字没截、和右边那一格不相交；关系那一行两头的名字露出头一个字和省略号。 */
+/** 量一遍世界观的左栏：不横滚、控件不露出栏外、按钮上的字没截、和右边那一格不相交；关系那一行两头全名都在、没被截。 */
 async function worldRailFits(page: Page, where: Where, label: string) {
   await settle(page);
   const seen = await rail(page).evaluate((root) => {
@@ -163,19 +170,14 @@ async function worldRailFits(page: Page, where: Where, label: string) {
       if (/^(BUTTON|INPUT|SELECT|TEXTAREA|LABEL)$/.test(one.tagName) && (r.left < rr.left - 0.5 || r.right > rr.right + 0.5)) outside.push(describe(one));
       if (one.tagName === "BUTTON" && one.scrollWidth > one.clientWidth + 1) clipped.push(`${describe(one)} ${one.scrollWidth}>${one.clientWidth}`);
     }
-    // 关系那一行（「沈砚 —怀疑→ 程录事」）：两头的名字是 `truncate`，放不下时至少头一个字整个露着、后面还露出一截省略号（看得出被截了）。
+    // 关系那一行（「沈砚 —怀疑→ 程录事」）两头的名字：全名都在、没被截（`scrollWidth` 不大于 `clientWidth`、有宽有高）。~~两头 `truncate`，放
+    // 不下时至少头一个字整个露着、后面露出一截省略号~~——10-12 返修起放不下就折行，名字照全名摆。按那一行的头一个、末一个孩子认，不认返修
+    // 加的 `data-relation-end`：有人改回 `truncate` 时连那个属性一起拿掉，这一句照样量得到。
     const names: string[] = [];
     for (const line of root.querySelectorAll<HTMLElement>("[data-relation-line]")) {
       for (const name of [line.firstElementChild, line.lastElementChild] as HTMLElement[]) {
-        if (name.scrollWidth <= name.clientWidth) continue;
-        const text = name.firstChild;
-        if (text === null || text.nodeType !== Node.TEXT_NODE) continue;
-        const range = document.createRange();
-        range.setStart(text, 0);
-        range.setEnd(text, 1);
-        const glyph = range.getBoundingClientRect();
         const r = name.getBoundingClientRect();
-        if (glyph.right > r.right + 0.5 || r.width < glyph.width + 1.5) names.push(`「${name.textContent}」宽 ${r.width.toFixed(1)}，头一个字 ${glyph.width.toFixed(1)}`);
+        if (name.scrollWidth > name.clientWidth || r.width < 1 || r.height < 1) names.push(`「${name.textContent}」宽 ${r.width.toFixed(1)}，要 ${name.scrollWidth}`);
       }
     }
     return { scrolls, outside, clipped, names, page: document.documentElement.scrollWidth > window.innerWidth };
@@ -183,7 +185,7 @@ async function worldRailFits(page: Page, where: Where, label: string) {
   expect(seen.scrolls, `${label}：横着滚了`).toEqual([]);
   expect(seen.outside, `${label}：控件露出栏外`).toEqual([]);
   expect(seen.clipped, `${label}：按钮上的字被截了`).toEqual([]);
-  expect(seen.names, `${label}：关系那一行的名字被挤没了`).toEqual([]);
+  expect(seen.names, `${label}：关系那一行的名字被截了`).toEqual([]);
   expect(seen.page, `${label}：整页横滚`).toBe(false);
   expect(overlaps(await box(rail(page)), await box(rightCell(page, where))), `${label}：和右边那一格相交`).toBe(false);
 }
@@ -311,9 +313,12 @@ test("没换位置：总览滚下去一截再拖——拖动边在看得见的�
   const listBottom = await page.locator("[data-world-list]").evaluate((el) => el.getBoundingClientRect().bottom);
   const scrollerTop = (await box(scroller)).y;
   expect(listBottom, "清单还露在视口里，滚得不够").toBeLessThan(scrollerTop);
-  // 拖动边比视口高（它和那一行一样高），顶上那一截已经滚到视口外面。
-  const tall = await box(handle(page));
-  expect(tall.y, "拖动边的顶该在视口上面").toBeLessThan(0);
+  // 拖动边就是这一栏看得见的那一截那么高：从外面那一层（滚动区）的顶到底。~~比视口高、顶上那一截滚到视口外面~~：10-12 返修起它挂在糊外面
+  // 那一层（`src/variants/LeftRail.tsx`「拖动边不在这一栏里面」），按量出来的看得见的那一截摆。
+  const edge0 = await box(handle(page));
+  const area = await box(scroller);
+  expect(Math.abs(edge0.y - area.y), "拖动边的顶不在滚动区的顶上").toBeLessThanOrEqual(1);
+  expect(Math.abs(edge0.y + edge0.height - (area.y + area.height)), "拖动边的底不在滚动区的底上").toBeLessThanOrEqual(1);
 
   const start = await railWidth(page);
   expect(start).toBe(232);
@@ -346,7 +351,7 @@ test("没换位置：总览滚下去一截再拖——拖动边在看得见的�
 });
 
 for (const swapped of [false, true]) {
-  test(`最窄（${swapped ? "换过位置" : "没换位置"}）：创作页拖到 180 → 世界观画 ${WORLD_FLOOR}、存的不改、拖不窄；清单四处（卡片、分类、参考资料、单编）放得下，行上的字和 ↗ × 不相交`, async ({
+  test(`最窄（${swapped ? "换过位置" : "没换位置"}）：创作页拖到 180 → 世界观也画 ${RAIL_MIN}（~~夹到 224~~）；清单四处（卡片、分类、参考资料、单编）放得下，关系那一行全名没截，行上的字和 ↗ × 不相交`, async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -359,11 +364,13 @@ for (const swapped of [false, true]) {
     expect(await railWidth(page)).toBe(180);
 
     await go(page, "世界观总览");
-    expect(await railWidth(page)).toBe(WORLD_FLOOR);
+    expect(await railWidth(page)).toBe(RAIL_MIN);
     expect(await storedLeft(page)).toBe(180);
-    // 在世界观上往窄里拖：拖不动、存的不改。
-    await dragRailTo(page, 200);
-    expect(await railWidth(page)).toBe(WORLD_FLOOR);
+    // 在世界观上拖宽再拖回最窄：照样到 180（~~拖不动、夹在 224~~）。
+    await dragRailTo(page, 240);
+    expect(await railWidth(page)).toBe(240);
+    await dragRailTo(page, 120);
+    expect(await railWidth(page)).toBe(RAIL_MIN);
     expect(await storedLeft(page)).toBe(180);
 
     await page.getByRole("tab", { name: "卡片", exact: true }).click();
@@ -395,7 +402,7 @@ for (const swapped of [false, true]) {
     await rowActionsClear(page, material, material.locator(":scope > span").nth(1), holder.locator(":scope > span[aria-hidden]").first(), holder.getByRole("button", { name: /^删除 / }), "资料");
 
     await go(page, "世界观单编");
-    expect(await railWidth(page)).toBe(WORLD_FLOOR);
+    expect(await railWidth(page)).toBe(RAIL_MIN);
     await worldRailFits(page, "世界观单编", "单编");
     await page.mouse.move(700, 5);
     await page.screenshot({ path: resolve(SHOTS, `4-floor-${swapped ? "swapped" : "usual"}-document.png`), animations: "disabled" });
@@ -405,3 +412,72 @@ for (const swapped of [false, true]) {
     expect(await railWidth(page)).toBe(180);
   });
 }
+
+test("关系那一行：缺省 232、最窄 180、340——两头全名都看得见、没截，和箭头、分类标签、↗ × 两两不相交；放不下就折行，340 时照旧一行", async ({ page }) => {
+  test.setTimeout(180_000);
+  await mkdir(FIX1_SHOTS, { recursive: true });
+  // 给「沈砚 —怀疑→ 程录事」那一行挂上分类标签（样例书里关系都没分类，不挂就量不到「和标签不相交」）。
+  expect((await page.request.patch(`${world.baseURL}/api/relations/rel1`, { data: { type: "人物关系" } })).ok()).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(world.baseURL);
+  for (const width of [232, RAIL_MIN, 340]) {
+    await setStored(page, { leftWidth: width });
+    await go(page, "世界观总览");
+    await page.getByRole("tab", { name: "卡片", exact: true }).click();
+    expect(await railWidth(page), `${width}：栏宽`).toBe(width);
+    const rows = page.locator('[data-world-list] [data-setting-row][data-card-kind="relation"]');
+    const count = await rows.count();
+    expect(count, "样例书里该有关系那几行").toBeGreaterThanOrEqual(2);
+    for (let at = 0; at < count; at += 1) {
+      const row = rows.nth(at);
+      const holder = row.locator("xpath=..");
+      const label = `${width} 宽，第 ${at + 1} 条关系「${await row.getAttribute("aria-label")}」`;
+      await row.hover();
+      const remove = holder.getByRole("button", { name: /^删除 / });
+      await expect.poll(() => remove.evaluate((el) => getComputedStyle(el).opacity), { message: `${label}：× 没出来` }).toBe("1");
+      const line = row.locator("[data-relation-line]");
+      // 两头全名：没截、文字就是那张卡的名字。
+      const ends = await line.evaluate((el) =>
+        [el.firstElementChild, el.lastElementChild].map((one) => {
+          const node = one as HTMLElement;
+          return { text: node.textContent, scroll: node.scrollWidth, client: node.clientWidth, height: node.getBoundingClientRect().height };
+        }),
+      );
+      for (const end of ends) {
+        expect(end.scroll, `${label}：「${end.text}」被截了（${JSON.stringify(end)}）`).toBeLessThanOrEqual(end.client);
+        expect(end.height, `${label}：「${end.text}」没高度`).toBeGreaterThan(0);
+      }
+      expect(ends[0].text, label).toBe("沈砚");
+      const parts: [string, Box][] = [
+        ["前一个名字", await box(line.locator(":scope > :first-child"))],
+        ["箭头", await box(line.locator("[data-relation-arrow]"))],
+        ["后一个名字", await box(line.locator(":scope > :last-child"))],
+        ["↗", await box(holder.locator("[data-row-actions] > *").first())],
+        ["×", await box(remove)],
+      ];
+      const tag = row.locator("[data-category-tag]");
+      if ((await tag.count()) > 0) parts.push(["分类标签", await box(tag)]);
+      for (let a = 0; a < parts.length; a += 1) {
+        for (let b = a + 1; b < parts.length; b += 1) expect(overlaps(parts[a][1], parts[b][1]), `${label}：${parts[a][0]}和${parts[b][0]}相交`).toBe(false);
+      }
+      const railBox = await box(rail(page));
+      for (const [name, one] of parts) expect(rightOf(one), `${label}：${name}露出栏外`).toBeLessThanOrEqual(rightOf(railBox) + 0.5);
+      if (width === 340) {
+        // 放得下：照旧一行（两个名字在同一行上、行就是 44 高）。
+        const [first, , last] = parts;
+        expect(Math.abs(first[1].y + first[1].height / 2 - (last[1].y + last[1].height / 2)), `${label}：340 时该一行`).toBeLessThanOrEqual(1);
+        expect((await box(row)).height, `${label}：340 时行该是一行高`).toBeLessThanOrEqual(46);
+      }
+    }
+    if ((await rows.count()) > 0 && width === 232) {
+      await rows.first().hover();
+      const railBox = await box(rail(page));
+      const listTop = (await box(rows.first())).y;
+      await page.screenshot({
+        path: resolve(FIX1_SHOTS, "3-relation-rows-232.png"),
+        animations: "disabled",
+        clip: { x: 0, y: Math.max(0, listTop - 160), width: railBox.width + 40, height: 420 },
+      });
+    }
+  }
+});

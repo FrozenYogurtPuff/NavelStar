@@ -42,6 +42,7 @@ export function ResizeHandle({
   side,
   fill = false,
   floor,
+  controls,
 }: {
   side: "left" | "right";
   /**
@@ -54,6 +55,11 @@ export function ResizeHandle({
    * 不写，存的那个共用宽度不改（别的页照旧是作者拖的那个宽）。不传是 `LEFT_RANGE.min`。
    */
   floor?: number;
+  /**
+   * 左栏那条：它拖的是哪一栏（那一栏的 `id`，`aria-controls`）。10-12 起这条边不一定在那一栏里面（`LeftRail` 把它挂到糊外面那一层，
+   * 见那个文件头），读屏、测试靠这一项认它管谁。
+   */
+  controls?: string;
 }) {
   const range =
     side === "left"
@@ -130,6 +136,7 @@ export function ResizeHandle({
       aria-valuenow={widthNow()}
       aria-valuemin={range.min}
       aria-valuemax={range.max}
+      aria-controls={controls}
       tabIndex={0}
       data-resize-handle={side}
       onPointerDown={onPointerDown}

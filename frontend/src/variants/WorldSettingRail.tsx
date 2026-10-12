@@ -196,14 +196,21 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
             {row.kind === "concept" ? (
               <LiveName mark={mark} title={row.card.title} />
             ) : (
-              <span data-relation-line="" className="inline-flex min-w-0 items-center">
-                <span className="truncate">{conceptTitle(currentWork, row.card.aId)}</span>
+              /*
+                关系那一行（「沈砚 —怀疑→ 程录事」）：放得下一行就一行；放不下就**折行**，名字照全名摆——箭头和后一个名字掉到下一行，名字自己
+                比一行还长就在名字里折（`overflow-wrap: anywhere`：没有空格的西文名也折得开）。行跟着变高（`min-h-[44px]`，↗ × 照旧上下居中）。
+                ~~两头的名字各 `truncate`、箭头不缩~~：左栏 10-12 起和别的页共用一个宽、缺省 232，名字只剩一个字加省略号（「沈·· —怀疑→
+                程···」，作者原来在 340 下看到的是全名）；最窄 180 时两头被挤成 0 宽，只剩一根箭头（fe 报告「要你定的」第 2 条，CONTROL 10-12
+                定了修：「放不下时折行，名字照全名摆，不截」）。
+              */
+              <span data-relation-line="" className="inline-flex min-w-0 flex-wrap items-center gap-y-0.5">
+                <span data-relation-end="a" className="[overflow-wrap:anywhere]">{conceptTitle(currentWork, row.card.aId)}</span>
                 <RelationArrow
                   value={row.card.value}
                   directed={row.card.directed}
                   live={hasField(mark, "value") ? <LiveCell mark={mark} field="value">{row.card.value}</LiveCell> : undefined}
                 />
-                <span className="truncate">{conceptTitle(currentWork, row.card.bId)}</span>
+                <span data-relation-end="b" className="[overflow-wrap:anywhere]">{conceptTitle(currentWork, row.card.bId)}</span>
               </span>
             )}
             <CategoryTag kind={row.kind} name={card.type} mark={mark} />

@@ -229,7 +229,9 @@ test("按住分割线拖：左栏、正文、右栏、底栏两条边一起跟�
     page.evaluate(() => {
       const box = (node: Element | null) =>
         node === null ? null : Math.round(node.getBoundingClientRect().width);
-      const tree = document.querySelector("[data-resize-handle='left']")?.parentElement ?? null;
+      // ~~拖动边的父节点~~：10-12 起那条边 portal 到糊外面那一层（`LeftRail.tsx`「拖动边不在这一栏里面」），父节点是那一格空的锚点；
+      // 章树就是这一页的左栏。
+      const tree = document.querySelector("aside[data-float-rail]");
       const sidebar = document.querySelector("aside[aria-label='统一侧边栏']");
       const dock = document.querySelector("[data-collab-dock]") as HTMLElement | null;
       const dockBox = dock === null ? null : dock.getBoundingClientRect();

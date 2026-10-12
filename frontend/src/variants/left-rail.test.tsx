@@ -11,14 +11,15 @@ import { VariantA } from "./VariantA";
  * 共用同一个宽度：世界观的页面也这样改下啊」，`LeftRail.tsx`）：
  *
  * - 每一页的左栏都读 `appearance.leftWidth`、都挂着同一条拖动边；在哪一页拖，换到另一页都是那个宽，刷新后还是。~~世界观清单定宽 340~~。
- * - 时间轴清单放不下 300 以下（`TimelineWorkbench` 的 `TIMELINE_RAIL_FLOOR`）、世界观清单放不下 224 以下（`VariantA` 的
- *   `WORLD_RAIL_FLOOR`，关系那一行两头的名字）：画的时候夹到各自的最窄，存的数不改；在那一页拖不到比它窄，夹住没动的那一下不写。
+ * - 时间轴清单放不下 300 以下（`TimelineWorkbench` 的 `TIMELINE_RAIL_FLOOR`）：画的时候夹到 300，存的数不改；在那一页拖不到比它窄，夹住
+ *   没动的那一下不写。~~世界观清单放不下 224 以下（`WORLD_RAIL_FLOOR`）~~——10-12 返修关系那一行改成放不下就折行，世界观 180 放得下，
+ *   那个夹拿掉了，跟别的页一样画到 180。
+ * - 拖动边挂在三页外面那一层（`LeftRail.tsx`「拖动边不在这一栏里面」）：不在这一栏里面，糊（`inert`）连左栏一起盖时也盖不到它。
  *
  * jsdom 不排版，问的是每一栏 `style.width` 写的是不是共用的那个数；真浏览器里量 `aside` 的矩形在 `e2e/float-fab-corner.spec.ts`。
  */
 
 const TIMELINE_FLOOR = 300;
-const WORLD_FLOOR = 224;
 
 function open(surface: "write" | "plan" = "write") {
   render(
@@ -50,6 +51,14 @@ const rail = () => {
   return found[0];
 };
 const handle = () => screen.getByRole("separator", { name: "调整左侧栏宽度" });
+/**
+ * 这一页的左栏挂着那条拖动边：边管的就是这一栏（`aria-controls` 指着它的 `id`）。~~`rail().contains(handle())`~~：10-12 起边 portal 到糊
+ * 外面那一层（`LeftRail.tsx`「拖动边不在这一栏里面」），不是这一栏的子节点了。
+ */
+const railHasHandle = () => {
+  const id = rail().id;
+  return id !== "" && handle().getAttribute("aria-controls") === id;
+};
 /** 六处各自画多宽：创作页章树、故事线、卷与章、时间轴、世界观总览、世界观单编。 */
 function widths(): Record<string, string> {
   const seen: Record<string, string> = {};
@@ -66,14 +75,14 @@ function widths(): Record<string, string> {
   seen["世界观总览"] = rail().style.width;
   return seen;
 }
-/** 共用的宽是 `px` 时六处各画多宽：时间轴、世界观各自夹到自己的最窄。 */
+/** 共用的宽是 `px` 时六处各画多宽：时间轴夹到它的最窄（世界观 ~~224~~ 不夹了）。 */
 const all = (px: number) => ({
   章树: `${px}px`,
   故事线: `${px}px`,
   大纲: `${px}px`,
   时间轴: `${Math.max(px, TIMELINE_FLOOR)}px`,
-  世界观单编: `${Math.max(px, WORLD_FLOOR)}px`,
-  世界观总览: `${Math.max(px, WORLD_FLOOR)}px`,
+  世界观单编: `${px}px`,
+  世界观总览: `${px}px`,
 });
 
 let undoCapture: () => void = () => undefined;
@@ -104,18 +113,38 @@ describe("几页的左栏共用一个宽度", () => {
     expect(DEFAULT_APPEARANCE.leftWidth).toBe(232);
   });
 
-  it("每一页的左栏都有同一条拖动边", () => {
+  it("拖动边不在这一栏里面，挂在三页外面那一层（糊连左栏一起盖时盖不到它）", () => {
     open();
+    const outside = (name: string) => {
+      expect(rail().contains(handle()), `${name}：拖动边又进了这一栏`).toBe(false);
+      expect(handle().closest("[data-rail-handle-host]"), `${name}：拖动边不在三页外面那一层`).not.toBeNull();
+      expect(handle().closest("[data-workbench] > [data-rail-handle-host]"), `${name}：那一层不在三页外面`).not.toBeNull();
+    };
     go("创作");
-    expect(rail().contains(handle())).toBe(true);
+    outside("章树");
     go("故事计划");
     for (const name of ["故事线", "大纲", "时间轴"] as const) {
       pane(name);
-      expect(rail().contains(handle()), name).toBe(true);
+      outside(name);
     }
     for (const mode of ["总览", "单编"] as const) {
       world(mode);
-      expect(rail().contains(handle()), `世界观${mode}`).toBe(true);
+      outside(`世界观${mode}`);
+    }
+  });
+
+  it("每一页的左栏都有同一条拖动边", () => {
+    open();
+    go("创作");
+    expect(railHasHandle()).toBe(true);
+    go("故事计划");
+    for (const name of ["故事线", "大纲", "时间轴"] as const) {
+      pane(name);
+      expect(railHasHandle(), name).toBe(true);
+    }
+    for (const mode of ["总览", "单编"] as const) {
+      world(mode);
+      expect(railHasHandle(), `世界观${mode}`).toBe(true);
     }
   });
 
@@ -175,11 +204,11 @@ describe("几页的左栏共用一个宽度", () => {
   });
 });
 
-describe("时间轴清单最窄画 300、世界观清单最窄画 224：只在画的时候夹，存的数不改", () => {
-  it("共用的宽是 180：时间轴画 300、世界观总览和单编画 224，别的页照旧 180", () => {
+describe("时间轴清单最窄画 300：只在画的时候夹，存的数不改（世界观 ~~224~~ 不夹）", () => {
+  it("共用的宽是 180：时间轴画 300，别的页（世界观总览、单编也是）照旧 180", () => {
     act(() => setAppearance({ leftWidth: 180 }));
     open();
-    expect(widths()).toEqual({ 章树: "180px", 故事线: "180px", 大纲: "180px", 时间轴: `${TIMELINE_FLOOR}px`, 世界观单编: `${WORLD_FLOOR}px`, 世界观总览: `${WORLD_FLOOR}px` });
+    expect(widths()).toEqual({ 章树: "180px", 故事线: "180px", 大纲: "180px", 时间轴: `${TIMELINE_FLOOR}px`, 世界观单编: "180px", 世界观总览: "180px" });
     expect(getAppearance().leftWidth).toBe(180);
   });
 
@@ -201,22 +230,17 @@ describe("时间轴清单最窄画 300、世界观清单最窄画 224：只在�
     expect(getAppearance().leftWidth).toBe(TIMELINE_FLOOR);
   });
 
-  it("世界观总览、单编上往窄里拖：夹在 224 上没动，不写；往宽里拖从 224 起算", () => {
-    act(() => setAppearance({ leftWidth: 180 }));
+  it("世界观总览、单编：拖到 180 就是 180（~~夹在 224~~），最窄同别的页", () => {
     open();
     for (const mode of ["总览", "单编"] as const) {
       world(mode);
-      expect(handle(), mode).toHaveAttribute("aria-valuemin", `${WORLD_FLOOR}`);
-      expect(handle(), mode).toHaveAttribute("aria-valuenow", `${WORLD_FLOOR}`);
-      drag(handle(), -60);
-      fireEvent.keyDown(handle(), { key: "ArrowLeft" });
+      expect(handle(), mode).toHaveAttribute("aria-valuemin", "180");
+      drag(handle(), -200);
       expect(getAppearance().leftWidth, mode).toBe(180);
-      expect(rail().style.width, mode).toBe(`${WORLD_FLOOR}px`);
+      expect(rail().style.width, mode).toBe("180px");
+      drag(handle(), 52);
+      expect(getAppearance().leftWidth, mode).toBe(232);
     }
-    drag(handle(), 16);
-    expect(getAppearance().leftWidth).toBe(WORLD_FLOOR + 16);
-    drag(handle(), -100);
-    expect(getAppearance().leftWidth).toBe(WORLD_FLOOR);
   });
 
   it("别的页拖到 180 不受时间轴的最窄管", () => {
