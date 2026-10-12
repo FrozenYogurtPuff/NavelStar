@@ -189,6 +189,21 @@ export type Appearance = {
    * 老键的话一升级就成了「全部展开」；新键缺省不勾，升级后看到的正是今天勾着时的样子（只列当前章），想看全部再勾。读到老键一律不认。
    */
   outlineAllBeats: boolean;
+  /**
+   * 故事计划「故事线」那一块**左右排**（这一块 ≥ 700，`paneFit.ts` 的 `STORY_LINE_SIDE_BY_SIDE_WIDTH`）时右边节点详情那一栏多宽（px），
+   * 中间那条竖线拖的就是它（作者 10-12：「中间区域的左侧显示各种故事线和右侧显示节点具体内容的分割线，也应该能左右移动」）。`null` = 缺省
+   * 348（`STORY_LINE_DETAILS_WIDTH`）。
+   *
+   * 画的时候夹（大纲那一列至少 352、详情至少它的最窄，`outline/StorySplit.tsx`），**这里存的数不改**：这一块变宽了，回到作者拖的那个宽
+   * （同 `leftWidth` 的规矩）。换没换位置共用这一个数。
+   */
+  storyDetailsWidth: number | null;
+  /**
+   * 同一块**上下排**（窄过 700）时上面大纲那一块占这一块多高，**按比例**存；中间那条横线拖的就是它（作者同一句：「在整体较窄时自动变为了
+   * 上下布局，上下也应该能移动」）。`null` = 缺省：大纲按内容多高画、最多 60%。存比例不存 px，理由同 `collabSplit`：同一个人在不同高的
+   * 窗口里开，比例才是他拖的那个意思。两头的像素下限拖的时候量着夹（`outline/StorySplit.tsx`）。和 `storyDetailsWidth` 各记各的。
+   */
+  storyOutlineShare: number | null;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -205,6 +220,8 @@ export const DEFAULT_APPEARANCE: Appearance = {
   rightWidthSwapped: null,
   worldNowOnly: false,
   outlineAllBeats: false,
+  storyDetailsWidth: null,
+  storyOutlineShare: null,
 };
 
 /*
@@ -254,6 +271,13 @@ export const MIN_VISIBLE_CENTER_WIDTH = 520;
 export const MIN_VISIBLE_COLLAB_WIDTH = RIGHT_RANGE.min;
 /** `collabSplit` 读回来时认的范围（比例）。越界的当坏数据，回到默认——真正的像素上下限在拖的时候量着夹。 */
 export const COLLAB_SPLIT_RANGE = { min: 0.05, max: 0.95 } as const;
+/**
+ * `storyDetailsWidth` 读回来时认的范围（px）。越界的当坏数据、回到缺省；真正的夹（大纲至少 352、详情至少它的最窄）跟着那一块的宽，画的时候
+ * 夹、拖的时候夹（`outline/StorySplit.tsx`）。下限 200 比详情的最窄还窄、上限 4000 比哪块屏都宽：只挡写坏了的值，不替作者挑。
+ */
+export const STORY_DETAILS_WIDTH_RANGE = { min: 200, max: 4000 } as const;
+/** `storyOutlineShare` 读回来时认的范围（比例），同 `COLLAB_SPLIT_RANGE`。 */
+export const STORY_OUTLINE_SHARE_RANGE = { min: 0.05, max: 0.95 } as const;
 
 const KEY = "navelstar.appearance.v1";
 
@@ -337,6 +361,20 @@ function sanitize(raw: unknown): Appearance {
     worldNowOnly: value.worldNowOnly === true,
     // 只认 `true`：写坏了的值（字符串、数字）当不勾——只列当前章，同缺省。~~老键 `outlineBeats`~~ 不读（见上面那一格的说明）。
     outlineAllBeats: value.outlineAllBeats === true,
+    storyDetailsWidth:
+      typeof value.storyDetailsWidth === "number" &&
+      Number.isFinite(value.storyDetailsWidth) &&
+      value.storyDetailsWidth >= STORY_DETAILS_WIDTH_RANGE.min &&
+      value.storyDetailsWidth <= STORY_DETAILS_WIDTH_RANGE.max
+        ? Math.round(value.storyDetailsWidth)
+        : DEFAULT_APPEARANCE.storyDetailsWidth,
+    storyOutlineShare:
+      typeof value.storyOutlineShare === "number" &&
+      Number.isFinite(value.storyOutlineShare) &&
+      value.storyOutlineShare >= STORY_OUTLINE_SHARE_RANGE.min &&
+      value.storyOutlineShare <= STORY_OUTLINE_SHARE_RANGE.max
+        ? value.storyOutlineShare
+        : DEFAULT_APPEARANCE.storyOutlineShare,
   };
 }
 
@@ -383,7 +421,9 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.panesSwapped === current.panesSwapped &&
     next.rightWidthSwapped === current.rightWidthSwapped &&
     next.worldNowOnly === current.worldNowOnly &&
-    next.outlineAllBeats === current.outlineAllBeats
+    next.outlineAllBeats === current.outlineAllBeats &&
+    next.storyDetailsWidth === current.storyDetailsWidth &&
+    next.storyOutlineShare === current.storyOutlineShare
   ) {
     return;
   }
@@ -441,6 +481,26 @@ export function useOutlineAllBeats(): boolean {
     subscribe,
     () => getAppearance().outlineAllBeats,
     () => DEFAULT_APPEARANCE.outlineAllBeats,
+  );
+}
+
+/**
+ * 只订阅故事线那一块的两个数（左右排的详情宽、上下排的大纲比例）：订阅的只是那一块最外面那一层（`outline/StorySplit.tsx`），大纲那棵树、
+ * 详情是大纲那一页画好递进去的，拖的时候每一帧只重画那一层（理由同 `useLeftWidth`）。两个数各订各的：返回的是原始值，不是新拼的对象。
+ */
+export function useStoryDetailsWidth(): number | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().storyDetailsWidth,
+    () => DEFAULT_APPEARANCE.storyDetailsWidth,
+  );
+}
+
+export function useStoryOutlineShare(): number | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().storyOutlineShare,
+    () => DEFAULT_APPEARANCE.storyOutlineShare,
   );
 }
 

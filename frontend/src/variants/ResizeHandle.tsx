@@ -359,13 +359,13 @@ export function CollabSplitHandle({
   );
 }
 
-/** 拖动时 `<body>` 上的那两笔。三处共用，免得一处写了一处忘了。 */
-function holdBody(cursor: "col-resize" | "row-resize" = "col-resize"): void {
+/** 拖动时 `<body>` 上的那两笔。几处共用（这里三条、故事线那一块的两条，`outline/StorySplit.tsx`），免得一处写了一处忘了。 */
+export function holdBody(cursor: "col-resize" | "row-resize" = "col-resize"): void {
   document.body.style.userSelect = "none";
   document.body.style.cursor = cursor;
 }
 
-function releaseBody(): void {
+export function releaseBody(): void {
   document.body.style.userSelect = "";
   document.body.style.cursor = "";
 }

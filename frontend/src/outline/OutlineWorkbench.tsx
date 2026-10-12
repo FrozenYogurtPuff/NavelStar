@@ -35,6 +35,7 @@ import { NodeFieldTags, type NodeFieldsChange } from "./NodeFieldTags";
 import { OutlineDetails } from "./OutlineDetails";
 import * as model from "./outlineModel";
 import { StoryLineSettings } from "./StoryLineSettings";
+import { StorySplit } from "./StorySplit";
 import { endTyping, record, takeRedo, takeUndo, type FieldPatch, type FocusTarget, type TombstoneHold, type UndoState, type UndoStep } from "./undo";
 import { useUndoSlot } from "./undoSlot";
 
@@ -1919,11 +1920,14 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       <p className="max-w-[520px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">{NO_STORY_LINES_YET}</p>
     </div>
   ) : (
-    <div
+    /*
+      大纲和详情交给 `StorySplit` 摆（左右排 / 上下排、中间那条能拖的线，作者 10-12）。两样都在这里画好递进去：拖线时只有那一层跟着每一帧重画，
+      这一大块不订阅那两个数（`StorySplit.tsx` 文件头）。大纲那一块的高读那一层身上的 CSS 变量：没拖过是原来的按内容画、最多 60%。
+    */
+    <StorySplit
       onKeyDown={onPaneKey}
-      className="flex min-h-0 flex-1 flex-col @min-[700px]:grid @min-[700px]:grid-cols-[minmax(0,1fr)_348px] @min-[700px]:grid-rows-[minmax(0,1fr)]"
-    >
-      <main className="@container/outline flex max-h-[60%] min-h-0 min-w-0 shrink-0 flex-col border-b border-[#e0d7ce] bg-[#f8f5f0] @min-[700px]:max-h-none @min-[700px]:border-r @min-[700px]:border-b-0">
+      outline={
+      <main className="@container/outline flex h-[var(--story-outline-height,auto)] max-h-[var(--story-outline-max,60%)] min-h-0 min-w-0 shrink-0 flex-col border-b border-[#e0d7ce] bg-[#f8f5f0] @min-[700px]:h-auto @min-[700px]:max-h-none @min-[700px]:border-r @min-[700px]:border-b-0">
         <Toolbar
           canEdit={selectedNode !== undefined}
           canUndo={undoSlot.state.past.length > 0}
@@ -1998,6 +2002,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           )}
         </div>
       </main>
+      }
+      details={
       <div
         data-plan-details=""
         className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-5 @min-[480px]:pt-5"
@@ -2017,7 +2023,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           </div>
         )}
       </div>
-    </div>
+      }
+    />
   );
 
   const dragged = drag === null ? undefined : model.findNode(present, drag.id);
