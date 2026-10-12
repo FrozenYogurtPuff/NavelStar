@@ -1106,6 +1106,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
 
   /**
    * 镜头滚到那一行：live 跳到一条提议、或那一条的影子刚画出来时。落点选中的那个节点那一行；新添的那一个不在书里，滚到正看着的那一行绿影。
+   * **两处都在时认排在前面的那一处**（落到第一处改动上）：往上挪的那一个，新位置那一行绿影排在原位那一行上面——~~只认原位那一行~~，摆到
+   * 离顶 72 之后绿影滚出了视野（10-13 摸底量出来的：挪动那一类「落到（78）」变成「没落到（-62）」，摆在正中时两处碰巧都看得见）。
    *
    * **落法同别处的落点**（`landing.ts` 的 `landOn`，CONTROL 10-13 定）：那一行顶上离大纲这一层顶 `LANDING_TOP`（72），已经整个看得见（扣掉
    * 底部协作栏）就不动；只滚大纲这一层（`treeRef`）。~~`scrollIntoView({ block: "center" })`~~：它按规范把每一个可滚的祖先都滚一遍，
@@ -1119,7 +1121,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       const tree = treeRef.current;
       if (tree === null) return;
       const row = camera.focus === null ? null : tree.querySelector<HTMLElement>(`[data-outline-row="${camera.focus}"]`);
-      const mark = row ?? tree.querySelector<HTMLElement>("[data-live-current]");
+      const current = tree.querySelector<HTMLElement>("[data-live-current]");
+      const mark =
+        row === null ? current : current === null || !(row.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_PRECEDING) ? row : current;
       if (mark !== null) landOn(mark, tree);
     });
     return () => window.cancelAnimationFrame(frame);

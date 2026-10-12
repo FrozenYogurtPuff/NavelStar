@@ -432,7 +432,7 @@ describe("大纲 · live 的镜头", () => {
     expect(row("n5")).toBeNull();
   });
 
-  it("滚到那一行：挪动落到它原位那一行；新添（不在书里）落到正看着的那一行绿影——走 landOn、只落大纲这一层，不调 scrollIntoView", async () => {
+  it("滚到那一行：往下挪落到它原位那一行、往上挪落到新位置那一行绿影（排在前面的那一处）；新添（不在书里）落到正看着的那一行绿影——走 landOn、只落大纲这一层，不调 scrollIntoView", async () => {
     const scrolled: Element[] = [];
     /*
       ~~装一个 `scrollIntoView` 记下「滚到了谁」、问滚到的是不是那一行~~：镜头 10-13 起走 `landOn`（离顶 72、只写大纲这一层的 `scrollTop`，
@@ -448,10 +448,19 @@ describe("大纲 · live 的镜头", () => {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     });
     open();
+    // 往下挪：青绫私信（2）挪到当众揭穿（3）后面——原位那一行排在前面。
+    vi.mocked(landOn).mockClear();
+    pick(moveTo("n3", { line_id: "l1", parent_id: null, after_id: "n6" }, { line_id: "l1", parent_id: null, after_id: "n1" }));
+    await waitFor(() => expect(vi.mocked(landOn)).toHaveBeenCalledWith(row("n3"), tree()));
+    expect(scrolled).not.toContain(row("n3"));
+
+    // 往上挪：当众揭穿（3）挪到 1 后面——新位置那一行绿影排在原位那一行前面，落到它（~~原位那一行~~：摆到离顶 72 之后绿影滚出视野）。
+    act(() => session().liveExit());
     vi.mocked(landOn).mockClear();
     pick(moveN6());
-    await waitFor(() => expect(vi.mocked(landOn)).toHaveBeenCalledWith(row("n6"), tree()));
-    expect(scrolled).not.toContain(row("n6"));
+    const movedHere = () => ghostOf("当众揭穿")?.querySelector("[data-live-current]");
+    await waitFor(() => expect(vi.mocked(landOn)).toHaveBeenCalledWith(movedHere(), tree()));
+    expect(vi.mocked(landOn)).not.toHaveBeenCalledWith(row("n6"), tree());
 
     act(() => session().liveExit());
     vi.mocked(landOn).mockClear();

@@ -65,16 +65,28 @@ function visibleBand(scroll: HTMLElement, mark: DOMRect): { top: number; bottom:
 }
 
 /**
+ * 浮在页面上的那颗浮窗按钮（`FloatWindows.tsx` 的 `data-float-launcher-button`，没拖过时在左下角）压着 `mark`：左栏（章树、清单）最后
+ * 几行常常就在它底下，整行在那一层看得见的那一截里、开头那几个字却被它盖着（10-13 摸底量出来的：章树新添那一章的绿影「半截」）。
+ * 只问矩形相交——它是一颗小圆钮，不像底部协作栏那样横着压一整条，不拿它去裁那一层看得见的那一截。
+ */
+function underLauncher(mark: DOMRect): boolean {
+  const launcher = document.querySelector<HTMLElement>("[data-float-launcher-button]");
+  if (launcher === null) return false;
+  const button = launcher.getBoundingClientRect();
+  return button.height > 0 && button.left < mark.right && button.right > mark.left && button.top < mark.bottom && button.bottom > mark.top;
+}
+
+/**
  * 落到 `mark` 上：从它往外、到 `stop`（含）为止，**每一层会滚的容器各落一次**——这一层里它已经整个看得见就不动这一层（改动整个在第一屏
  * 里不用滚，更不往下推走），不然照 `alignInScroll` 摆。由里往外：先在小框里（参考资料正文那个定高的框）滚到它，再把小框连它一起滚进外面
- * 那一栏。`stop` 外面的一层都不碰。
+ * 那一栏。`stop` 外面的一层都不碰。「看得见」扣掉底部协作栏（`visibleBand`），压在浮窗按钮底下也不算（`underLauncher`）。
  */
 export function landOn(mark: HTMLElement, stop: HTMLElement): void {
   for (let at = mark.parentElement; at !== null; at = at.parentElement) {
     if (scrolls(at)) {
       const rect = mark.getBoundingClientRect();
       const band = visibleBand(at, rect);
-      if (rect.top < band.top || rect.bottom > band.bottom) alignInScroll(at, mark);
+      if (rect.top < band.top || rect.bottom > band.bottom || underLauncher(rect)) alignInScroll(at, mark);
     }
     if (at === stop) return;
   }

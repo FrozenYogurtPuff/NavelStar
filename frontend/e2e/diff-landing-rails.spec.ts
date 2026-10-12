@@ -18,6 +18,7 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  * - 快速道：卷一改名（胶囊那一排在快速道最上面）。
  * - 时间轴：改一个时刻的名（详情那一栏的名字框）；删一个时刻（清单里那一行罩红，摸底时一块记号都没量到）。
  * - 故事线大纲：改一个节点的标题，镜头落到那一行离大纲顶 72（~~正中~~，CONTROL 10-13 定：同别处的落点）。
+ * - 故事线大纲：往上挪一个节点，镜头落到排在前面的新位置那一行绿影（原位那一行在它下面，也在第一屏）。
  *
  * 截图 `.tmp/fe-diff-landing-2/`。
  */
@@ -276,4 +277,26 @@ test("故事线大纲（节点标题）：作者停在大纲的下面一截，�
   const top = await landed(page, row, "节点标题");
   expect(top, "大纲没动").toBeLessThan(before);
   expect(top, "大纲滚到了顶：那一行离顶 72 摆得下，问不出落点高低").toBeGreaterThan(0);
+});
+
+test("故事线大纲（往上挪一个节点）：镜头落到排在前面的新位置那一行绿影离顶 72，原位那一行也在第一屏", async ({ page, world }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await proposeToolRounds(world, {
+    threadId: "e2e-rails-node-move",
+    chapterId: "c3",
+    rounds: [[{ tool: "propose_plan_node", args: { action: "move", id: "n6", line_id: null, parent_id: null, after_id: "n1", title: null, body: null, rationale: "往上挪" } }]],
+  });
+  const sidebar = await openRound(page);
+  await planPane(page, "故事线");
+  const outline = page.getByRole("tree", { name: "故事线大纲" });
+  await scrollAllToBottom(page);
+  const before = await scrollOf(outline);
+  await card(sidebar, "plan.node.move").click();
+  const ghost = outline.locator('[data-live-ghost="当众揭穿"] [data-live-current]');
+  await expect(ghost).toContainText("挪到这里");
+  const top = await landed(page, ghost, "挪到这里");
+  expect(top, "大纲没动").toBeLessThan(before);
+  expect(top, "大纲滚到了顶：那一行离顶 72 摆得下，问不出落点高低").toBeGreaterThan(0);
+  // ~~只认原位那一行~~：摆到离顶 72 时排在它上面的绿影滚出视野（10-13 摸底：「落到（78）」变「没落到（-62）」）。原位那一行在绿影下面，也看得见。
+  expect(await inView(outline, outline.locator('[data-outline-row="n6"]')), "原位那一行不在第一屏").toBe(true);
 });

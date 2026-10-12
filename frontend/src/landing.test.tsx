@@ -135,6 +135,27 @@ describe("landOn：从改动往外，每一层会滚的各落一次", () => {
     expect(outer.scrollTop).toBe(0);
   });
 
+  it("压在浮窗按钮底下（左栏最后几行，开头被那颗小圆钮盖着）不算看得见：照样落；按钮挪开了就不动", () => {
+    // 一层：那一栏窗口 100 起、600 高；改动在它内容里 520 处（窗口 620，整行在栏里），浮窗按钮 24 起、44 见方，压着它的开头。
+    const outer = document.createElement("div");
+    const row = document.createElement("span");
+    outer.append(row);
+    document.body.append(outer);
+    scroller(outer, 100, 600, 2000);
+    row.getBoundingClientRect = () => rectOf({ top: 100 + 520 - outer.scrollTop, height: 30, left: 8, width: 220 });
+    const launcher = document.createElement("button");
+    launcher.setAttribute("data-float-launcher-button", "");
+    launcher.getBoundingClientRect = () => rectOf({ top: 610, height: 44, left: 24, width: 44 });
+    document.body.append(launcher);
+    landOn(row, outer);
+    expect(outer.scrollTop).toBe(520 - LANDING_TOP);
+    // 按钮被拖到了别处（和这一行不相交）：整行看得见，不动。
+    outer.scrollTop = 0;
+    launcher.getBoundingClientRect = () => rectOf({ top: 610, height: 44, left: 900, width: 44 });
+    landOn(row, outer);
+    expect(outer.scrollTop).toBe(0);
+  });
+
   it("`stop` 外面那一层一个字节都不碰", () => {
     const { outer, inner, mark } = nested(800);
     outer.scrollTop = 1200;
