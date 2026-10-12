@@ -239,6 +239,22 @@ def test_mixed_real_and_literal_newlines_are_left_alone(
     assert _unescape_lines(caplog) == []
 
 
+def test_a_real_carriage_return_counts_as_a_real_newline(
+    client: TestClient, seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """只有真 \\r（JSON 里的 `\\r`，没有真 \\n）、又有一处字面的 \\n（JSON 里的 `\\\\n`）：\\r 也算真换行，照「混着的」不动（`agent._unescaped`）。"""
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    raw = _raw({"chapter_id": "c3", "action": "replace_exact", "exact_text": C3_P1, "rationale": "改开头"},
+               new_text=r"第一段。\r第二段里写着 C:\\new 这个路径。")
+    sent = json.loads(raw)["new_text"]
+    assert "\r" in sent and "\n" not in sent and LITERAL in sent
+    _say(client, monkeypatch, [("propose_text_change", raw)])
+
+    [item] = list_items(seeded)
+    assert item["payload"]["text"] == sent
+    assert _unescape_lines(caplog) == []
+
+
 def test_ordinary_text_with_real_newlines_is_byte_for_byte_unchanged(
     client: TestClient, seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
