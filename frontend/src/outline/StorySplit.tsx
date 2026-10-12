@@ -127,8 +127,11 @@ function useMeasured<T>(handle: RefObject<HTMLElement | null>, read: (parts: Non
   const readRef = useRef(read);
   readRef.current = read;
   useEffect(() => {
+    // 先问有没有 `ResizeObserver`，再量：jsdom 里量这一下会混进测试里记「量过谁」的探针（`scrollProbe.ts`，它拿「量过、不是容器」的那一个
+    // 当被滚到的那一行；大纲页的测试一开页先挂的是故事线这一块），同 `LeftRail` 的规矩。
+    if (typeof ResizeObserver === "undefined") return;
     const parts = partsOf(handle.current);
-    if (parts === null || typeof ResizeObserver === "undefined") return;
+    if (parts === null) return;
     const update = () => {
       const now = partsOf(handle.current);
       if (now === null) return;

@@ -4,6 +4,7 @@ import { DEFAULT_APPEARANCE, getAppearance, reloadAppearanceStore, setAppearance
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { STORY_LINE_DETAILS_MIN_WIDTH, STORY_LINE_DETAILS_WIDTH, STORY_LINE_OUTLINE_MIN_WIDTH, STORY_LINE_SIDE_BY_SIDE_WIDTH } from "../variants/paneFit";
+import { recordScrolls, restoreScrollProbe } from "../variants/scrollProbe";
 import { VariantA } from "../variants/VariantA";
 import * as model from "./outlineModel";
 import { STORY_SPLIT_MIN_BOTTOM, STORY_SPLIT_MIN_TOP } from "./StorySplit";
@@ -97,6 +98,23 @@ describe("拖线时大纲那一层不重画", () => {
     expect(split().style.getPropertyValue("--story-details-width")).toContain("420px");
     expect(split().style.getPropertyValue("--story-outline-max")).toBe("none");
     expect(rowsCalls() - before).toBe(0);
+  });
+});
+
+describe("挂上时不量", () => {
+  /*
+    jsdom 里没有 `ResizeObserver`：读屏那几个数不量，挂上这一下一个元素都不量。量了会混进别的测试记「量过谁」的探针（`scrollProbe.ts`）——
+    大纲页那几条（`volumes.test.tsx`「左边那条快速道」）一开页先挂的是故事线这一块，探针拿「量过、不是容器」的头一个当被滚到的那一行，
+    拿到的是这一层（门槛 2bf911f 上红过三条）。
+  */
+  it("没有 ResizeObserver 时，挂上故事线这一块一个元素都不量", () => {
+    const probe = recordScrolls();
+    try {
+      open();
+      expect(probe.measured.filter((el) => split().contains(el))).toEqual([]);
+    } finally {
+      restoreScrollProbe();
+    }
   });
 });
 
