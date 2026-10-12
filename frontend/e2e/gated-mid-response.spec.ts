@@ -58,8 +58,18 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(toggle).toHaveAccessibleName("收起");
 
-  await expect(page.getByText("闸前的第一条提议。", { exact: true })).toBeVisible();
-  await expect(page.getByText("放行后的第二条提议。", { exact: true })).toBeVisible();
+  /*
+    下面两句断的是**这一行里列着这两条**：展开之后一条一张卡，卡上那两行摘要（`data-card-peek`）就是提议改成的那句话，所以在
+    `row` 里找。~~`page.getByText(…)` 全页按字找~~（CONTROL 10-13：fe-story-split 第一次门槛红在这里，strict 模式撞两处）：
+    live 停在第一条上时，世界观页 k1 的描述框上面另铺着一块预览（`data-live-card-text`，改后那一段 `data-diff="added"`），同一句话
+    在屏上两处。平时测试点「创作」离开了世界观页，只剩一处；前端跟得慢、live 把人带到 k1 那一下落在点「创作」之后，就撞上。
+
+    所以先回世界观页、等那块预览真出来再断：两处一定同时在屏，全页按字找的写法每次都红，不靠时序碰。
+  */
+  await page.getByRole("button", { name: "世界观" }).click();
+  await expect(page.locator("[data-live-card-text]")).toContainText("闸前的第一条提议。");
+  await expect(row.getByText("闸前的第一条提议。", { exact: true })).toBeVisible();
+  await expect(row.getByText("放行后的第二条提议。", { exact: true })).toBeVisible();
 
   const summariesResponse = await page.request.get(`${world.baseURL}/api/agent/threads`);
   expect(summariesResponse.ok()).toBe(true);
