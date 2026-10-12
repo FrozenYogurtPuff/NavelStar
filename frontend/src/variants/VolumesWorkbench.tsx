@@ -7,6 +7,7 @@ import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearanc
 import { useSession } from "../session";
 import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
+import { firstLiveMark, useLandOnReveal } from "../landing";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Chevron, Kicker } from "../ui";
@@ -357,6 +358,19 @@ export function VolumesSurface({
    */
   const volumeShadow = liveShadowOf(liveLayers, { in: "volumes" }, (id) =>
     work.volumes.find((one) => one.id === id)?.title,
+  );
+  /*
+    换到卷那几类的一条时（停在总览：`outline` 为 `null`），左边快速道落到它的第一处改动上（作者 10-12：「diff mode里预览部分，直接移动到
+    出现diff的部分」，`landing.ts`）——通常是上面那一排里那颗胶囊。~~快速道一处 `scrollTop` 都不为 live 写~~：作者停在快速道下面一截时，
+    胶囊那一排和那一卷的抬头都滚在上面，换过来看到的是一条没变的快速道。落点认正看着的这一条（`firstLiveMark`，跳过 `data-live-faint`），
+    只滚快速道自己那一层。章纲 / 卷纲那两类开的是单编（`outline` 不为 `null`），正文预览自己落（`outlinePreview` 递令牌）。
+  */
+  const laneRef = useRef<HTMLDivElement | null>(null);
+  const livePlace = liveTarget?.place ?? null;
+  useLandOnReveal(
+    laneRef,
+    livePlace !== null && livePlace.page === "plan" && livePlace.planPane === "volumes" && livePlace.outline === null,
+    firstLiveMark,
   );
   /**
    * 总览里排在某一卷后面（`null` = 第一卷前面）的新添那几卷：卷名 + 卷纲全文绿字（`LiveNewOutlineBlock`）。挪来的那一卷（`volume.move`）
@@ -803,7 +817,7 @@ export function VolumesSurface({
           style={swapPlaceStyle("rail", panesSwapped)}
           className="flex min-h-0 shrink-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]"
         >
-        <div className={`min-h-0 flex-1 overflow-y-auto px-4 pt-5 ${RAIL_SCROLL_END.lane}`}>
+        <div ref={laneRef} className={`min-h-0 flex-1 overflow-y-auto px-4 pt-5 ${RAIL_SCROLL_END.lane}`}>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
             {/* 排在最前面的绿影（`afterId` 为 null）：第一卷前面。 */}
@@ -815,6 +829,8 @@ export function VolumesSurface({
                   <button
                     type="button"
                     data-live-mark={mark?.of}
+                    // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
+                    data-live-faint={mark?.faint ? "" : undefined}
                     disabled={documentKey !== null && bucket.volume === null}
                     onClick={() => pickVolume(bucket.key, bucket.volume)}
                     className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${mark !== undefined ? `${liveMarkClass(mark)} text-[#756b62]` : collapsed.has(bucket.key) ? "bg-white/50 text-[#a99f95] ring-1 ring-[#e9e3db] hover:ring-[#c8b9a8]" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}
@@ -858,6 +874,7 @@ export function VolumesSurface({
             <section className="mb-7">
               <div
                 data-live-mark={mark?.of}
+                data-live-faint={mark?.faint ? "" : undefined}
                 className={`mb-2.5 flex items-center gap-2 rounded-md px-1 text-[13px] font-semibold text-[#504840] ${liveMarkClass(mark)}`}
               >
                 <span className="h-2 w-2 shrink-0 rounded-full bg-[#d79a35]" />
@@ -1060,6 +1077,7 @@ export function VolumesSurface({
                   <div
                     ref={holdRow(`chapter:${chapter.id}`)}
                     data-live-mark={mark?.of}
+                    data-live-faint={mark?.faint ? "" : undefined}
                     className={`rounded-xl border border-[#eee6dd] px-3 py-2.5 ${
                       mark === undefined ? "bg-[#faf8f4]" : liveMarkClass(mark)
                     }`}

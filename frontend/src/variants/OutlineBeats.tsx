@@ -83,6 +83,8 @@ export function OutlineBeats({
                 type="button"
                 data-outline-beat={beat.id}
                 data-live-mark={mark?.of}
+                // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
+                data-live-faint={mark?.faint ? "" : undefined}
                 onClick={() => onPick(beat.id)}
                 className={`flex max-w-[260px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-[#6f655c] transition ${
                   mark === undefined ? "bg-white/80 ring-1 ring-[#e4dacd] hover:ring-[#c8b9a8]" : liveMarkClass(mark)
@@ -127,6 +129,7 @@ export function OutlineBeats({
               type="button"
               data-outline-beat={beat.id}
               data-live-mark={mark?.of}
+              data-live-faint={mark?.faint ? "" : undefined}
               onClick={() => onPick(beat.id)}
               className={`flex w-full min-w-0 items-center gap-1.5 rounded-md text-left transition ${
                 variant === "rail" ? "px-1.5 py-0.5 text-[12px] text-[#8a7f74]" : "px-2 py-1 text-[13px] text-[#6f655c]"

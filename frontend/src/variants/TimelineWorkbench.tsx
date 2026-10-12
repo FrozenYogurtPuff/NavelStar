@@ -19,6 +19,7 @@ import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
 import { swapCellStyle, swapThroughStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
+import { firstLiveMark, useLandOnReveal } from "../landing";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
@@ -259,6 +260,14 @@ function TimelineList({
    */
   const shadowAt = (parentId: string | null) =>
     liveShadowOf(session.liveLayers, { in: "timePoints", parentId }, timeNameOf);
+  /*
+    换到时间轴那几类的一条时，清单落到它的第一处改动上（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分」，`landing.ts`）：
+    新添 / 挪来的那一行绿影、原位罩红的那一行、改名的那一行。~~清单只在「⟳ 此刻」时滚~~——作者停在清单下面一截时，改动那一行滚在上面
+    （删一个时刻那一行罩红、写「要删掉」，在第一屏外面就等于没画）。落点认正看着的这一条（`firstLiveMark`，跳过 `data-live-faint`），只滚
+    清单这一层。详情那一栏（改名、改描述画在那儿）另落一次，见 `TimelineDetail`。
+  */
+  const livePlace = session.liveTarget?.place ?? null;
+  useLandOnReveal(listRef, livePlace !== null && livePlace.page === "plan" && livePlace.planPane === "timeline", firstLiveMark);
 
   const forbidden = dragging
     ? timeSubtreeIds(currentWork.timeNodes, dragging)
@@ -570,6 +579,12 @@ function TimelineList({
                       session.setTimeNodeId(node.id);
                     }}
                     /*
+                      记号挂在画底色的这一层上（~~只给底色类名~~：落点、探针都认不出这一行画了东西——删一个时刻那一行罩红、写着「要删掉」，
+                      摸底时一块记号都没量到）。浅的那几层挂 `data-live-faint`，落点不认它（`landing.ts` 的 `firstLiveMark`）。
+                    */
+                    data-live-mark={mark?.of}
+                    data-live-faint={mark?.faint ? "" : undefined}
+                    /*
                       **有 live 记号就只给记号那一套**（`mark !== undefined ? liveMarkClass(mark) : …`，同设定卡、资料那两行）。
                       ~~`${liveMarkClass(mark)} ${selected ? "bg-white …" : …}`~~：两份底色叠在一个元素上，谁赢看生成的样式表里谁在后面——
                       `bg-white`、`bg-[#fff4dc]` 都排在记号那几色后面，落点就是选中这一行，真浏览器里量出来是白的、只剩一圈边（10-05）。
@@ -689,6 +704,9 @@ function TimelineList({
                 type="button"
                 {...dragProps(node)}
                 onClick={() => session.setTimeNodeId(node.id)}
+                // 记号、浅层同上面文件夹那一行。
+                data-live-mark={mark?.of}
+                data-live-faint={mark?.faint ? "" : undefined}
                 // 有 live 记号就只给记号那一套，同上面文件夹那一行（~~记号和选中那一套叠写~~：选中的 `bg-white` 在样式表里排在后面，盖掉底色）。
                 className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
                   mark !== undefined
@@ -851,6 +869,18 @@ function TimelineDetail({
   const live = liveFieldsOf(session.liveLayers, node.id);
   const liveTitle = live.find((one) => one.key === "title") ?? null;
   const liveDescription = live.find((one) => one.key === "description") ?? null;
+  /*
+    换到改这个时间节点的那一条时，这一栏落到名字框 / 描述框上（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分」，
+    `landing.ts`）。~~这一栏不落~~：作者停在这一栏下面一截（「此刻发生的计划节点」「此刻改变的设定」那几段）时，名字框滚在上面，换过来
+    看到的是一栏没变的详情。只在这一栏正显示落点那一个节点时落；落点认正看着的这一条（浅的那几层挂 `data-live-faint`）。
+  */
+  const detailRef = useRef<HTMLElement | null>(null);
+  const livePlace = session.liveTarget?.place ?? null;
+  useLandOnReveal(
+    detailRef,
+    livePlace !== null && livePlace.page === "plan" && livePlace.planPane === "timeline" && livePlace.timeNodeId === node.id,
+    firstLiveMark,
+  );
   const isFolder = node.kind === "folder";
   const usage = isFolder ? null : timePointUsage(currentWork, node.id);
   const atThisTime = isFolder ? [] : planNodesAtTime(currentWork, node.id);
@@ -914,7 +944,7 @@ function TimelineDetail({
 
   return (
     // 这一栏按它拿到的宽度排（`paneFit.ts`，容器在外面那一层）：窄了两层内边距收一收，抬头那一行（种类 + 删除 / 解散）放不下就折行。
-    <section className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[400px]:px-5 @min-[400px]:pt-5">
+    <section ref={detailRef} className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[400px]:px-5 @min-[400px]:pt-5">
       <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-4 shadow-sm @min-[400px]:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <Kicker className="text-[#a0958a]">
@@ -960,7 +990,7 @@ function TimelineDetail({
         </div>
 
         {liveTitle !== null ? (
-          <LiveHit className="block w-full">
+          <LiveHit className="block w-full" faint={liveTitle.faint}>
             <div
               data-live-time-title=""
               className="mt-3 w-full whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733]"
@@ -981,7 +1011,7 @@ function TimelineDetail({
         />
         )}
         {liveDescription !== null ? (
-          <LiveHit className="block w-full">
+          <LiveHit className="block w-full" faint={liveDescription.faint}>
             <div
               data-live-time-description=""
               className="mt-2 h-20 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c]"

@@ -19,6 +19,7 @@ import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { centerPaneStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
+import { firstLiveMark, useLandOnReveal } from "../landing";
 import { buildWritingBrief } from "../writingBrief";
 import { useFloatLayout } from "../floatLayout";
 import { floatContextAdditions } from "../floatContext";
@@ -881,6 +882,20 @@ function StructureTree({
    * 「看起来灰了」不是锁住了（`implement.md` §7）。淡色照加，那是说给作者听的。
    */
   const treeLocked = session.liveLocked;
+  /*
+    换到一条落在这棵树上的提议时（章、节拍那几类：点卡、胶囊前进后退、采纳拒绝后跳下一条……），树落到它的第一处改动上（作者 10-12：
+    「diff mode里预览部分，直接移动到出现diff的部分」，`landing.ts`）。~~这棵树一处 `scrollTop` 都不为 live 写~~：作者停在树的下面一截时，
+    改动那一行滚在上面，换过来看到的是一棵没变的树。
+
+    - 只认**画在列表上**的那几族（`fields` / `structure`）：正文那两类（`manuscript`）落在这一页，但树上画的只有本轮走过的浅影，落过去是落到
+      别的一条上。正文那一边由正文预览自己落。
+    - 落点认**正看着的这一条**（`firstLiveMark`，跳过 `data-live-faint`）：同一棵树上本轮走过的那几行还画着、可能排在前面。
+    - 只滚这棵树自己（`treeRef`），外面一层不碰。节拍那几类正文里另有「滚到那一拍开头」（`liveBeatAnchor`，认 itemId + 位置），滚的是正文
+      那一层，两处各落各的。
+  */
+  const livePlace = liveTarget?.place ?? null;
+  const paintsInTree = liveTarget !== null && (liveTarget.paint.of === "fields" || liveTarget.paint.of === "structure");
+  useLandOnReveal(treeRef, livePlace?.page === "write" && paintsInTree, firstLiveMark);
   /**
    * 这一行现在叫什么。挪动那几类的绿影画的是同一条记录，名字该跟着真实那一份走——
    * 从提议里另抄一份，作者刚改过名时抄到的就是旧的。
@@ -1263,6 +1278,8 @@ function StructureTree({
                   <div
                     data-chapter-row=""
                     data-live-mark={mark?.of}
+                    // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
+                    data-live-faint={mark?.faint ? "" : undefined}
                     /*
                       记号那几档**顶掉**「当前章 / 悬停」那一档，不和它拼在一起：两边都写
                       `bg-`，谁赢看的是生成的样式表里谁在后面，那不是这里说了算的。
@@ -1553,6 +1570,8 @@ function StructureTree({
                              */
                             data-beat-row={beat.id}
                             data-live-mark={beatMark?.of}
+                            // 浅的那几层：落点不认它（同章那一行）。
+                            data-live-faint={beatMark?.faint ? "" : undefined}
                             className={`relative flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left text-[13px] transition ${
                               beatMark !== undefined
                                 ? liveMarkClass(beatMark)

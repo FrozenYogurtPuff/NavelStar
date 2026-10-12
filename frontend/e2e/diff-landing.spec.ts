@@ -1,7 +1,8 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
+import { card, landed, openRound, settle } from "./lib/landing";
 import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -21,13 +22,12 @@ import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from
  * - 同一条连点两下（live 面板上点正亮着的那一行）、胶囊走开又走回来，各落一次（中间作者手动滚走过）。不走「再点一次协作历史里那张卡」：
  *   再点亮着的那张卡是熄掉（现有的规矩，这一单不动）。
  *
- * 截图 `.tmp/fe-diff-landing/`。
+ * 截图 `.tmp/fe-diff-landing/`。量法（`landed`）、打开那一轮、找卡在 `lib/landing.ts`（章树、快速道、时间轴、故事线大纲那几条
+ * `diff-landing-rails.spec.ts` 用同一份）。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/fe-diff-landing");
-/** 同 `src/landing.ts` 的 `LANDING_TOP`（e2e 不 import 产品代码，数抄在这里）。 */
-const LANDING_TOP = 72;
 const KEY = "navelstar.appearance.v1";
 
 const test = base.extend<{ world: World }>({
@@ -48,18 +48,10 @@ test.beforeAll(async () => {
   await mkdir(SHOTS, { recursive: true });
 });
 
-type Box = { x: number; y: number; width: number; height: number };
-const bottom = (b: Box) => b.y + b.height;
-const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < bottom(b) && bottom(a) > b.y;
-
 /** 一篇长资料：60 段，每段一句不同的话；改的是第 31 段（正中）。 */
 const PARAGRAPHS = Array.from({ length: 60 }, (_, at) => `第${at + 1}条：夜漏尽时街使巡行，火起先告左右巡、再告金吾，文官私第非诏不得入，此为第${at + 1}条旧例。`);
 const MATERIAL_BEFORE = PARAGRAPHS.join("\n");
 const MATERIAL_AFTER = PARAGRAPHS.map((one, at) => (at === 30 ? "第31条：此条改过——夜禁之后坊门闭，巡夜司持鱼符方得出入。" : one)).join("\n");
-
-async function settle(page: Page) {
-  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-}
 
 async function writeLongMaterial(world: World) {
   const patched = await fetch(`${world.backendBase}/materials/m1`, {
@@ -82,72 +74,6 @@ const RELATION_ADD = {
   tool: "propose_relation",
   args: { action: "add", id: null, a_id: "k1", b_id: "k4", value: "旧识", card_type: "", description: "", directed: false, rationale: "卡下面那一段" },
 };
-
-/** 创作页、第 3 章，打开那一轮（协作历史里那一条）。 */
-async function openRound(page: Page) {
-  await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
-  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
-  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
-  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  return sidebar;
-}
-
-function card(sidebar: Locator, kind: string): Locator {
-  return sidebar.locator(`li[data-card-kind="${kind}"] [data-card-title]`).first();
-}
-
-/**
- * 量落点：`mark` 在它最近那一层会滚的容器里看得见的那一截里、离顶 72±3（`exact`；滚不到那么远时不问）、正中打到的是它、不和顶栏 / live 卡
- * 抬头 / 底部协作栏相交。回那一层的 `scrollTop`。
- */
-async function landed(page: Page, mark: Locator, what: string, exact = true): Promise<number> {
-  await expect(mark, `${what}：改动没画出来`).toBeVisible();
-  await settle(page);
-  const seen = await mark.evaluate((node) => {
-    const el = node as HTMLElement;
-    let scroll: HTMLElement | null = null;
-    for (let at = el.parentElement; at !== null; at = at.parentElement) {
-      const style = getComputedStyle(at);
-      if ((style.overflowY === "auto" || style.overflowY === "scroll") && at.scrollHeight > at.clientHeight + 1) {
-        scroll = at;
-        break;
-      }
-    }
-    // 量改动的开头那一截（前 40 像素，比 40 矮就整个）：落点说的是「从哪儿开始」，比一屏还高的那一块（新添的一整张卡）整个露不出来。
-    const whole = el.getBoundingClientRect();
-    const r = { left: whole.left, top: whole.top, width: whole.width, height: Math.min(whole.height, 40), bottom: whole.top + Math.min(whole.height, 40) };
-    if (scroll === null) return { error: "没有会滚的那一层" } as const;
-    const box = scroll.getBoundingClientRect();
-    const top = box.top + scroll.clientTop;
-    const hit = document.elementFromPoint(r.left + Math.min(4, r.width / 2), r.top + Math.min(r.height / 2, 8));
-    return {
-      offset: r.top - top,
-      inside: r.top >= top - 0.5 && r.bottom <= top + scroll.clientHeight + 0.5 && r.top >= 0 && r.bottom <= window.innerHeight,
-      atEnd: scroll.scrollTop >= scroll.scrollHeight - scroll.clientHeight - 1,
-      // 改动本来就在内容最上面那一截（离内容顶不到 72）：滚到 0 也摆不到离顶 72，停在 0 就对。
-      atStart: scroll.scrollTop <= 0.5 && r.top - top < 72,
-      scrollTop: scroll.scrollTop,
-      hit: hit !== null && (el.contains(hit) || hit.contains(el)),
-      hitWhat: hit === null ? null : `${hit.tagName.toLowerCase()}.${String(hit.className).slice(0, 40)}`,
-      rect: { x: r.left, y: r.top, width: r.width, height: r.height },
-    };
-  });
-  if ("error" in seen) throw new Error(`${what}：${seen.error}`);
-  expect(seen.inside, `${what}：改动不在滚动区看得见的那一截里（${JSON.stringify(seen)}）`).toBe(true);
-  expect(seen.hit, `${what}：改动被盖着（${JSON.stringify(seen)}）`).toBe(true);
-  if (exact && !seen.atEnd && !seen.atStart) expect(Math.abs(seen.offset - LANDING_TOP), `${what}：落点离顶 ${seen.offset.toFixed(1)}，该是 ${LANDING_TOP}`).toBeLessThanOrEqual(3);
-  for (const [name, locator] of [
-    ["顶栏", page.locator("header").first()],
-    ["live 卡抬头", page.locator("[data-live-head]")],
-    ["底部协作栏", page.locator("[data-collab-dock]")],
-  ] as const) {
-    if ((await locator.count()) === 0) continue;
-    const other = await locator.first().boundingBox();
-    if (other !== null && other.height > 0) expect(overlaps(seen.rect, other), `${what}：改动和${name}相交`).toBe(false);
-  }
-  return seen.scrollTop;
-}
 
 /** 资料卡那个定高的正文框、里面第一处带颜色的改动（第 31 段整段改碎了，原段红、删除线在上——第一块是它）。 */
 const materialBox = (page: Page) => page.locator("[data-live-material-body]");

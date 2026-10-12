@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
+import { landOn } from "../landing";
 import type { FieldDef, Work } from "../types";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -22,6 +23,15 @@ import { workTextOf } from "../variants/VariantAWrite";
  * 从真会话、真 `VariantA` 进去，落点是真的 `liveTargetOf`、影子是真的 `liveShadow.ts`（同 `live-structure.test.tsx`）。夹具：`l1` 主线 =
  * 1 沈砚入巡夜司（1.1 名册第三十七行、1.1.1 墨点是谁点的）、2 青绫私信（2.1 南市放火）、3 当众揭穿；`l2` 北衙旧案 = n5、n8。
  */
+
+/*
+  **模块探针**：把真 `landOn` 包成 `vi.fn`，问镜头落的是哪一行、落在哪一层（同 `live-formal.test.tsx`）。jsdom 不排版，`landOn` 在这里一像素
+  都不滚（哪一层都「不会滚」），离顶 72 那一句在 `e2e/diff-landing-rails.spec.ts` 里量。
+*/
+vi.mock("../landing", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../landing")>();
+  return { ...actual, landOn: vi.fn(actual.landOn) };
+});
 
 let current: Session | null = null;
 function Probe() {
@@ -422,9 +432,12 @@ describe("大纲 · live 的镜头", () => {
     expect(row("n5")).toBeNull();
   });
 
-  it("滚到那一行：挪动滚到它原位那一行；新添（不在书里）滚到正看着的那一行绿影", async () => {
+  it("滚到那一行：挪动落到它原位那一行；新添（不在书里）落到正看着的那一行绿影——走 landOn、只落大纲这一层，不调 scrollIntoView", async () => {
     const scrolled: Element[] = [];
-    // jsdom 不排版，没有 `scrollIntoView`：装一个记下「滚到了谁」，测完拿掉。
+    /*
+      ~~装一个 `scrollIntoView` 记下「滚到了谁」、问滚到的是不是那一行~~：镜头 10-13 起走 `landOn`（离顶 72、只写大纲这一层的 `scrollTop`，
+      CONTROL 定）。桩照旧装（jsdom 没有它），问的反过来——那一行上**一次都没调过**它：调了就是连带滚外面每一层可滚的祖先。
+    */
     Object.defineProperty(Element.prototype, "scrollIntoView", {
       configurable: true,
       value(this: Element) {
@@ -435,13 +448,16 @@ describe("大纲 · live 的镜头", () => {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     });
     open();
+    vi.mocked(landOn).mockClear();
     pick(moveN6());
-    await waitFor(() => expect(scrolled).toContain(row("n6")));
+    await waitFor(() => expect(vi.mocked(landOn)).toHaveBeenCalledWith(row("n6"), tree()));
+    expect(scrolled).not.toContain(row("n6"));
 
     act(() => session().liveExit());
-    scrolled.length = 0;
+    vi.mocked(landOn).mockClear();
     pick(addUnderN3());
     const ghost = () => tree().querySelector('[data-live-ghost="火后清点"] [data-live-current]');
-    await waitFor(() => expect(scrolled).toContain(ghost()));
+    await waitFor(() => expect(vi.mocked(landOn)).toHaveBeenCalledWith(ghost(), tree()));
+    expect(scrolled).not.toContain(ghost());
   });
 });

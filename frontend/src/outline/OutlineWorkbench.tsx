@@ -22,6 +22,7 @@ import { useSession, type WriteRefusal } from "../session";
 import type { FieldDef, FieldValue, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { emptyValue } from "../fieldTemplates";
 import { LAYER } from "../layers";
+import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph, Kicker } from "../ui";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
@@ -447,6 +448,8 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
       <div
         data-outline-row={node.id}
         data-live-mark={move !== null ? "moved" : mark?.of}
+        // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
+        data-live-faint={mark?.faint ? "" : undefined}
         data-live-current={mark !== undefined && !mark.faint ? "" : undefined}
         // 行本身可以拿焦点（不进 Tab 顺序）：点在行上、Esc 退出编辑之后，键盘还在大纲里，⌘Z 归大纲。
         tabIndex={-1}
@@ -1101,7 +1104,14 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     );
   }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** 镜头滚到那一行：live 跳到一条提议、或那一条的影子刚画出来时。落点选中的那个节点那一行；新添的那一个不在书里，滚到正看着的那一行绿影。 */
+  /**
+   * 镜头滚到那一行：live 跳到一条提议、或那一条的影子刚画出来时。落点选中的那个节点那一行；新添的那一个不在书里，滚到正看着的那一行绿影。
+   *
+   * **落法同别处的落点**（`landing.ts` 的 `landOn`，CONTROL 10-13 定）：那一行顶上离大纲这一层顶 `LANDING_TOP`（72），已经整个看得见（扣掉
+   * 底部协作栏）就不动；只滚大纲这一层（`treeRef`）。~~`scrollIntoView({ block: "center" })`~~：它按规范把每一个可滚的祖先都滚一遍，
+   * `overflow: hidden` 的也在内（`variants/scrollProbe.ts` 抬头；作者 09-09 撞过「整个页面会向上错误推动」）；摆在正中也和别处离顶 72 那一套
+   * 高低不一——同一类东西落点不一样，作者会以为跳到了不同的地方。认 itemId 那一套照旧（`cameraKey`）。
+   */
   const cameraKey = session.liveTarget?.itemId ?? null;
   useEffect(() => {
     if (cameraKey === null) return;
@@ -1109,7 +1119,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       const tree = treeRef.current;
       if (tree === null) return;
       const row = camera.focus === null ? null : tree.querySelector<HTMLElement>(`[data-outline-row="${camera.focus}"]`);
-      (row ?? tree.querySelector<HTMLElement>("[data-live-current]"))?.scrollIntoView?.({ block: "center" });
+      const mark = row ?? tree.querySelector<HTMLElement>("[data-live-current]");
+      if (mark !== null) landOn(mark, tree);
     });
     return () => window.cancelAnimationFrame(frame);
   }, [cameraKey, camera]);
@@ -1785,6 +1796,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
               <button
                 type="button"
                 data-live-mark={mark?.of}
+                data-live-faint={mark?.faint ? "" : undefined}
                 aria-pressed={viewLines !== null && viewLines.includes(line.id)}
                 onClick={() => {
                   setLineFilter(line.id);

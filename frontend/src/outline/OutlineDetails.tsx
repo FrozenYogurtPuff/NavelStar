@@ -282,6 +282,8 @@ export function OutlineDetails({
                 <span
                   data-text-ref={own?.id}
                   data-live-mark={mark?.of}
+                  // 浅的那几层：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
+                  data-live-faint={mark?.faint ? "" : undefined}
                   className={`${REFS_TAG} group gap-1.5 pl-2 pr-1 text-[13px] ${mark?.of === "changed" ? "min-h-7 py-0.5" : "h-7"} ${mark !== undefined ? liveMarkClass(mark) : ""} ${refs.derived ? DERIVED : ""}`}
                 >
                   <Glyph name="file" className="text-[11px]" />
