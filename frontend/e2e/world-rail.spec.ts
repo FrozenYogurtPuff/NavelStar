@@ -290,18 +290,27 @@ test("换过位置：在世界观总览、单编各拖一次，宽度照样共�
 });
 
 test("没换位置：总览滚下去一截再拖——拖动边在看得见的那一截上抓得到，拖的时候跟着鼠标，宽度照样变，滚动位置不动", async ({ page }) => {
-  // 矮一点的窗口，「沈砚」那张卡挂着两条关系，够长、滚得动。
+  // 矮一点的窗口、协作栏拖宽到 700（设定卡那一块窄、卡长），「沈砚」那张卡挂着两条关系；清单用搜索筛到只剩「沈砚」那几行（短）。滚到底时
+  // 清单整个在视口上面、看得见的那一截里只有设定卡——拖动边要是只和清单一样高（那一栏没撑满那一行），这时就抓不到。~~滚到六成~~：清单
+  // 比滚过的那一截长，还露着一截，这一条没撑满也照样绿（刀 K5 量出来的）。
   await page.setViewportSize({ width: 1440, height: 640 });
   await page.goto(world.baseURL);
+  await setStored(page, { rightWidth: 700 });
   await go(page, "世界观总览");
   await page.locator("[data-world-list]").getByRole("button", { name: "沈砚", exact: true }).click();
   await expect(page.locator('[data-world-main] input[aria-label="设定标题"]')).toHaveValue("沈砚");
+  await page.getByPlaceholder("搜索设定与参考资料").fill("沈砚");
+  await expect(page.locator("[data-world-list]").getByRole("button", { name: "北衙", exact: true })).toHaveCount(0);
   const scroller = page.getByTestId("world-list-scroll");
   const before = await scroller.evaluate((el) => {
-    el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * 0.6);
+    el.scrollTop = el.scrollHeight;
     return { top: el.scrollTop, height: el.clientHeight, range: el.scrollHeight - el.clientHeight };
   });
   expect(before.top, `总览滚不动：${JSON.stringify(before)}`).toBeGreaterThan(200);
+  // 清单整个滚到视口上面去了（书改了、卡变短，会红在这一句，不会悄悄变成「清单还露着、没撑满也绿」）。
+  const listBottom = await page.locator("[data-world-list]").evaluate((el) => el.getBoundingClientRect().bottom);
+  const scrollerTop = (await box(scroller)).y;
+  expect(listBottom, "清单还露在视口里，滚得不够").toBeLessThan(scrollerTop);
   // 拖动边比视口高（它和那一行一样高），顶上那一截已经滚到视口外面。
   const tall = await box(handle(page));
   expect(tall.y, "拖动边的顶该在视口上面").toBeLessThan(0);
