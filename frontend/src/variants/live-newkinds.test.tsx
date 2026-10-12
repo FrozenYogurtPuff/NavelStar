@@ -313,7 +313,7 @@ describe("live · 卷的影子画在大纲页的快速道上", () => {
     expect(moved?.textContent).toContain("挪到这里");
   });
 
-  it("本轮走过的那一条画浅、挂 data-live-faint（落到改动上时不认它，`landing.ts`）；正看着的这一条不挂", async () => {
+  it("本轮走过的那几条画浅、挂 data-live-faint（落到改动上时不认它，`landing.ts`）；正看着的这一条不挂", async () => {
     await open();
     queue([
       item("va", {
@@ -322,7 +322,13 @@ describe("live · 卷的影子画在大纲页的快速道上", () => {
         payload: { volumeId: "01ARZ3NDEKTSV4RRFFQ69G5VOL", afterId: null, title: "卷零 · 序", outline: "" },
         base: { siblings: ["v1", "v2", "v3"] },
       }),
-      item("vr", {
+      item("vr1", {
+        kind: "volume.rename",
+        target: { volumeId: "v1" },
+        payload: { volumeId: "v1", title: "卷一 · 入司" },
+        base: { exists: true, title: "卷一 · 青绫" },
+      }),
+      item("vr2", {
         kind: "volume.rename",
         target: { volumeId: "v2" },
         payload: { volumeId: "v2", title: "卷二 · 北衙" },
@@ -332,16 +338,22 @@ describe("live · 卷的影子画在大纲页的快速道上", () => {
     await waitFor(() => expect(lane().querySelectorAll('[data-live-ghost="卷零 · 序"]').length).toBe(2));
     // 正看着的是新添那一卷：胶囊、树里那一组的抬头都不挂。
     lane().querySelectorAll('[data-live-ghost="卷零 · 序"]').forEach((one) => expect(one).not.toHaveAttribute("data-live-faint"));
+    // 一条一条走过去（一步跳两条的话，中间那一条没走过、不画）。
     act(() => session().liveStep(1));
-    await waitFor(() => expect(lane().querySelector('[data-live-mark="changed"]')).not.toBeNull());
-    // 换到改名那一条：新添那一卷还画着、排在最前，浅的那一层——胶囊（点得开的那一种）、树里那一组的抬头都挂上。
+    act(() => session().liveStep(1));
+    await waitFor(() => expect(lane().querySelectorAll('[data-live-mark="changed"]').length).toBe(4));
+    // 换到改卷二名字那一条：新添那一卷（点得开的那一种胶囊、树里那一组的抬头）、改过名的卷一（真胶囊、树里那一卷的抬头）都还画着、排在前面——浅的那一层，都挂上。
     const added = lane().querySelectorAll('[data-live-ghost="卷零 · 序"]');
     expect(added.length).toBe(2);
     added.forEach((one) => expect(one).toHaveAttribute("data-live-faint", ""));
-    // 改名那一卷（胶囊、树里那一组的抬头）是正看着的：不挂。
-    const renamed = lane().querySelectorAll('[data-live-mark="changed"]');
-    expect(renamed.length).toBe(2);
-    renamed.forEach((one) => expect(one).not.toHaveAttribute("data-live-faint"));
+    const changed = [...lane().querySelectorAll<HTMLElement>('[data-live-mark="changed"]')];
+    const first = changed.filter((one) => one.textContent?.includes("卷一"));
+    const second = changed.filter((one) => one.textContent?.includes("卷二"));
+    expect(first.length).toBe(2);
+    expect(second.length).toBe(2);
+    first.forEach((one) => expect(one).toHaveAttribute("data-live-faint", ""));
+    // 改卷二名字那一条是正看着的：不挂。
+    second.forEach((one) => expect(one).not.toHaveAttribute("data-live-faint"));
   });
 });
 
