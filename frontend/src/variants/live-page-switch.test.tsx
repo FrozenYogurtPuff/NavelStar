@@ -87,6 +87,14 @@ const moveNode = item({
   payload: { after_id: "n1" },
   base: { exists: true, parent_id: null, after_id: "n3" },
 });
+/** 落到世界观「设定卡」那一格、选中 k1（沈砚，`t3` 那一版）。同 `live-structure.test.tsx` 那一条。 */
+const describeK1 = item({
+  id: "p4",
+  kind: "card.description",
+  target: { kind: "concept", id: "k1" },
+  payload: { description: "巡夜司夜官，肩上带伤。" },
+  base: { exists: true, kind: "concept", id: "k1", at: "t3", description: "巡夜司夜官，已受伤。" },
+});
 
 function targetOf(one: ChangeItemView): LiveTarget {
   const located = liveTargetOf(one, workTextOf(session().planWork, session().drafts));
@@ -127,6 +135,16 @@ function firstLanded() {
   expect(session().timeNodeId).toBe("t3");
   expect(showing()).toBe("p1");
   // live 自己落点换的页不算接手：变异「`landAt` 也置 `manual`」时这里就是 false。
+  expect(session().liveCarousel).toBe(true);
+}
+
+/** 同 `firstLanded`，第一条落在世界观「设定卡」那一格（k1）。 */
+function worldLanded() {
+  mount("write");
+  act(() => session().noteRoundStart());
+  arrive(describeK1, 0);
+  expect(here()).toBe("world:setting");
+  expect(session().conceptId).toBe("k1");
   expect(session().liveCarousel).toBe(true);
 }
 
@@ -251,6 +269,28 @@ describe("会话的另几个换页口子", () => {
     expect(session().liveCarousel).toBe(true);
     act(() => session().revealCard({ kind: "concept", id: "k1" }));
     expect(here()).toBe("world:setting");
+    expect(session().liveCarousel).toBe(false);
+  });
+
+  /*
+    同一大页里换到另一格也是换页（分页签那一条的同一个口径）：`revealCard` 问的是落点那一格（`session.tsx` 的 `turnOf`），不只是哪一页。
+    变异「`turnOf` 里 plan / world 两支丢掉那一格、只剩 `surface`」时，两条各红各的：比出来还是同一页同一格，不送 `navigated`。
+  */
+  it("`revealCard`：在故事计划「时间轴」那一格，打开一个计划节点去「故事线」那一格，算", () => {
+    firstLanded();
+    act(() => session().revealCard({ kind: "planNode", id: "n3" }));
+    expect(here()).toBe("plan:tree");
+    expect(session().nodeId).toBe("n3");
+    expect(session().liveCarousel).toBe(false);
+    arrive(renameT1, 1);
+    expect(here()).toBe("plan:tree");
+  });
+
+  it("`revealCard`：在世界观「设定卡」那一格，打开一份参考资料去「参考资料」那一格，算", () => {
+    worldLanded();
+    act(() => session().revealCard({ kind: "material", id: "m1" }));
+    expect(here()).toBe("world:material");
+    expect(session().materialId).toBe("m1");
     expect(session().liveCarousel).toBe(false);
   });
 
