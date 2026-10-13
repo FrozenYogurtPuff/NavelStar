@@ -451,3 +451,27 @@ test("6 · 只读镜像里选中：焦点不在这个编辑区、原生选区在
   expect.soft(now.blocks, "原生选区在镜像里画着，浮层也画了：两层").toEqual([]);
   expect.soft(watched.doubles, `有 ${watched.doubles} 帧两层同时在`).toBe(0);
 });
+
+/*
+  底栏引用条点一下（`reveal`，不带 `keepFocus`）：那一段放回正文成了原生选区、焦点进正文。这时浮层正画着（作者先点了协作栏），放回去的那一下
+  浮层要当场撤：`reveal` 那段是 `useLayoutEffect`、放完选区当场记（换回 `useEffect` 就会叠一帧）。
+*/
+test("7 · 点底栏引用条：那一段放回正文成了原生选区——浮层当场撤，一帧都没有两层", async ({ page }) => {
+  await openChapter(page);
+  const editor = editorOf(page);
+  await dragSelect(page, editor, "更才停", "伍长");
+  await expect.poll(async () => (await layersOf(editor)).nativeText).toContain("沈砚站在巡夜司廊下");
+  const selected = (await layersOf(editor)).nativeText;
+  await page.getByRole("textbox", { name: COMPOSER }).click();
+  await expect.poll(async () => (await layersOf(editor)).native).toBe(false);
+  await settleBlocks(editor);
+  expect((await layersOf(editor)).blocks.length, "点了协作栏浮层没接上，问不出撤得及不及时").toBeGreaterThan(0);
+  await startWatch(editor);
+  await page.locator('[role="group"][aria-label="引用"] button[title="滚到正文里这一处"]').click();
+  await expect.poll(async () => (await layersOf(editor)).native, "点了引用条，那一段没放回正文").toBe(true);
+  const watched = await stopWatch(page);
+  const now = await layersOf(editor);
+  expect(now.nativeText).toBe(selected);
+  expect.soft(now.blocks, "那一段放回正文了，浮层还画着：两层").toEqual([]);
+  expect.soft(watched.doubles, `放回正文的那一下有 ${watched.doubles} 帧两层同时在`).toBe(0);
+});
