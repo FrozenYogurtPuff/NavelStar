@@ -50,13 +50,18 @@ cd frontend && npm run verify   # = api:check && typecheck && test:run && build
 给没有部署经验的人用的「解压即用」版：Windows（x64）、Mac（Apple 芯片 / Intel）各一个 zip，
 解压后双击 `NavelStar.bat` / `NavelStar.command`，书和设置都在解压出来的文件夹里的 `data/`。
 
-**一键出包（GitHub 的云电脑拼，三个平台各自冒烟过才上传，保留 30 天）**：
+**一键出包（GitHub 的云电脑拼，三个平台各自冒烟过才挂到这次的 Release 上）**：
 
 ```bash
 gh workflow run portable.yml --ref <分支>     # 手动触发；推 v* 标签也会自动跑
 gh run watch                                   # 等它跑完
-gh run download <run id> -p 'NavelStar-*'      # 三个 zip 下到当前目录
+gh release list --limit 3                      # 找这次的标签：标题里带着提交 sha
+gh release download <标签> -p 'NavelStar-*'    # 三个 zip 下到当前目录
 ```
+
+每次出包是一个预发布（prerelease）的 Release，会在仓库里多一个标签：手动触发是 `portable-<运行序号>`，
+推 `v*` 标签就用那个标签。同一个 Release 上还挂着三份冒烟日志 `smoke-logs-<目标>.zip`
+和 Windows 上后端全套测试的 `pytest-windows.xml`。旧 Release 不会自动删。
 
 **本机拼**（要 `uv` 和 `npm`；三个目标在哪台机器上都能拼，依赖一律装目标平台现成的 wheel）：
 

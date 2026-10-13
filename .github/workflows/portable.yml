@@ -1,5 +1,5 @@
-# 解压即用版：在 GitHub 的云电脑上拼包 → 冒烟 → 上传 zip（保留 30 天）。
-# 一键出包：gh workflow run portable.yml --ref <分支>，然后 gh run download；或者推一个 v* 标签。
+# 解压即用版：在 GitHub 的云电脑上拼包 → 冒烟 → 把 zip 挂到这次的 Release（预发布；标签手动触发是 portable-<运行序号>，推 v* 标签就用那个标签）。
+# 一键出包：gh workflow run portable.yml --ref <分支>，跑完 gh release download <标签> -p 'NavelStar-*'；或者推一个 v* 标签。
 # 本机怎么拼、什么时候要 --relock，见 README「出试用包」。
 name: portable
 
@@ -13,10 +13,52 @@ permissions:
   contents: read
 
 jobs:
+  # 先建好这次的 Release，后面几个 job 往上挂附件。
+  # 不再传成 Actions 的产物：10-13 GitHub 存产物的空间满了，四个 job 全卡在上传；Release 的附件不占这块空间。
+  # 用预发布、不用草稿：草稿没有真标签，gh release download <标签> 找不到它。
+  # 旧 Release 不在这里删：删远端的东西要作者点头。
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - name: 建这次的 Release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+            target=()
+          else
+            tag="portable-$GITHUB_RUN_NUMBER"
+            target=(--target "$GITHUB_SHA")
+          fi
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release ${tag} 已经在了，不再建，接着往上挂"
+          else
+            run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            gh release create "$tag" "${target[@]}" --prerelease \
+              --title "NavelStar 试用包 ${tag}（${GITHUB_SHA:0:7}）" \
+              --notes "提交 ${GITHUB_SHA}（${GITHUB_REF_NAME}），自动打包这一次：${run_url}"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
   package:
     name: ${{ matrix.target }}
+    needs: release
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +71,10 @@ jobs:
           - target: macos-x64
             os: macos-15-intel
     steps:
+      # 这个 job 能写仓库：凭据不留在 .git 里，令牌只给调 gh 的那两步（拼包只读本地 git）。
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
@@ -45,30 +90,51 @@ jobs:
         run: python packaging/build.py --target ${{ matrix.target }}
       - name: 冒烟
         run: python packaging/smoke.py "${{ steps.build.outputs.zip }}" --logs-out smoke-logs
-      - name: 上传 zip
-        uses: actions/upload-artifact@v4
-        with:
-          name: NavelStar-${{ matrix.target }}
-          path: ${{ steps.build.outputs.zip }}
-          retention-days: 7
-          compression-level: 0
-          if-no-files-found: error
-      - name: 上传冒烟日志和 data/logs
+      # Windows 上默认是 pwsh，调 gh 的步骤一律 bash（Git Bash）。zip 路径经 env 传，
+      # 不拼进脚本：Windows 上是 D:\a\… 的反斜杠路径，原样交给 gh。
+      - name: 把 zip 挂到 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ steps.build.outputs.zip }}
+        run: gh release upload "$TAG" "$ZIP" --clobber
+      # 打包用 python：Windows 的 Git Bash 不一定有 zip。日志目录空的或者不在（拼包就挂了）就跳过，这一步自己不红。
+      - name: 冒烟日志和 data/logs 打成 zip 挂到 Release
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: smoke-logs-${{ matrix.target }}
-          path: smoke-logs/
-          retention-days: 30
-          if-no-files-found: ignore
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOGS_ZIP: smoke-logs-${{ matrix.target }}
+        run: |
+          if [ -d smoke-logs ]; then
+            python - "$LOGS_ZIP" <<'PY'
+          import pathlib, shutil, sys
+          logs = pathlib.Path("smoke-logs")
+          if any(p.is_file() for p in logs.rglob("*")):
+              print(shutil.make_archive(sys.argv[1], "zip", logs))
+          PY
+          fi
+          if [ -f "${LOGS_ZIP}.zip" ]; then
+            gh release upload "$TAG" "${LOGS_ZIP}.zip" --clobber
+          else
+            echo "smoke-logs/ 是空的或者不在，跳过"
+          fi
 
   # 后端全套测试在 Windows 上跑一遍。和上面互不等待：这里红了不挡 zip 上传。
   # 不开 UTF-8 模式：作者的 Windows 默认就不是 UTF-8，产品代码得自己写明编码。
   pytest-windows:
+    needs: release
     runs-on: windows-latest
     timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
@@ -78,11 +144,14 @@ jobs:
         run: python -m pip install -r backend/requirements.txt pytest-timeout
       - name: pytest
         run: python -m pytest backend/tests -p no:cacheprovider -rfE --timeout=300 --continue-on-collection-errors --junitxml=pytest-windows.xml
-      - name: 上传测试结果
+      - name: 测试结果挂到 Release
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pytest-windows
-          path: pytest-windows.xml
-          retention-days: 30
-          if-no-files-found: ignore
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f pytest-windows.xml ]; then
+            gh release upload "$TAG" pytest-windows.xml --clobber
+          else
+            echo "没有 pytest-windows.xml，跳过"
+          fi
