@@ -495,7 +495,8 @@ async function outlineStaysInMain(page: Page) {
   const main = await box(outline(page));
   const toolbar = await box(outline(page).locator(":scope > :first-child"));
   const space = await dockSpace(page);
-  expect(OLD_TREE_PADDING + space, "协作栏不够高，这一档按原来那一手也撑不出来，问不出修没修").toBeGreaterThan(bottom(main) - bottom(toolbar));
+  // 按高度比，不按下沿：撑出来时有的改法会让 `<main>` 自己被滚上去，工具条的下沿跟着挪。
+  expect(OLD_TREE_PADDING + space, "协作栏不够高，这一档按原来那一手也撑不出来，问不出修没修").toBeGreaterThan(main.height - toolbar.height);
   const tree = await box(outline(page).getByRole("tree", { name: "故事线大纲" }));
   expect.soft(bottom(tree), "大纲那棵树伸出了 <main> 的下沿").toBeLessThanOrEqual(bottom(main) + 0.5);
   const head = await box(details(page).locator('aside[aria-label="节点详情"] > header'));
@@ -592,7 +593,7 @@ test.describe("左右排对照", () => {
       });
       expect(room, `${one.name}所在那一列装得下、不用滚，问不出滚到底落在哪`).toBeGreaterThan(0);
       await settle(page);
-      expect(bottom(await box(one.last)), `${one.name}滚到底还压在底部协作栏底下`).toBeLessThanOrEqual(dock.y);
+      expect.soft(bottom(await box(one.last)), `${one.name}滚到底还压在底部协作栏底下`).toBeLessThanOrEqual(dock.y);
     }
     await spillShot(page, "side-by-side-bottom-892x700.png");
   });
@@ -607,7 +608,7 @@ test.describe("左右排对照", () => {
     expect(now.details.x, "该左右排").toBeGreaterThanOrEqual(right(now.outline) - 1);
     const toolbar = await box(outline(page).locator(":scope > :first-child"));
     const space = await dockSpace(page);
-    expect(OLD_TREE_PADDING + space, "协作栏不够高，这一档按原来那一手也撑不出来").toBeGreaterThan(bottom(now.outline) - bottom(toolbar));
+    expect(OLD_TREE_PADDING + space, "协作栏不够高，这一档按原来那一手也撑不出来").toBeGreaterThan(now.outline.height - toolbar.height);
     const tree = await box(outline(page).getByRole("tree", { name: "故事线大纲" }));
     expect.soft(bottom(tree), "大纲那棵树伸出了这一块的下沿").toBeLessThanOrEqual(bottom(now.pane) + 0.5);
     expect.soft(await pane(page).evaluate((el) => el.scrollHeight - el.clientHeight), "这一块的外框被撑出了能滚的余量").toBeLessThanOrEqual(0);
