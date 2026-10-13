@@ -25,6 +25,7 @@ import { LAYER } from "../layers";
 import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph, Kicker } from "../ui";
+import { collabDockCover } from "../variants/collabDockCover";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { LiveGhostCapsule, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "../variants/liveShadowUi";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
@@ -1703,15 +1704,17 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         const container = treeRef.current;
         if (container !== null) {
           /*
-            贴边自动滚（和拖节拍同一份，`dragAutoScroll.ts`）：看得见的下沿按底下那条协作栏上面那一道算（`--collab-dock-space`）；
-            每滚一帧按滚完的位置重算落点。
+            贴边自动滚（和拖节拍同一份，`dragAutoScroll.ts`）：看得见的下沿是树的下沿减去底部协作栏**此刻真压住**这棵树的那一截
+            （`collabDockCover`，每一帧重量：拖的时候协作栏可能长高、收起）；每滚一帧按滚完的位置重算落点。
+            ~~`box.bottom − --collab-dock-space`~~（10-14 fe 查出、CONTROL 定修）：协作栏多高就整截扣，前提是它一定盖在树底下——
+            左右排成立；上下排时它压的是下面的详情（1440 × 900、这一块 556：贴边带从可见范围往下 17% 处就开始，按住把手停在大纲中间
+            偏上，大纲自己往下滚），换过位置时它在中间那一格底下、横着根本不压这一块，也照样扣。
           */
           live.stopScroll = startAutoScroll({
             container,
             viewport: () => {
               const box = container.getBoundingClientRect();
-              const dock = Number.parseFloat(getComputedStyle(container).getPropertyValue("--collab-dock-space")) || 0;
-              return { top: box.top, bottom: box.bottom - dock };
+              return { top: box.top, bottom: box.bottom - collabDockCover(box) };
             },
             pointer: () => (dragLive.current === null ? null : { x: dragLive.current.x, y: dragLive.current.y }),
             onEdgeFrame: () => dragFns.current.refreshDrag(),

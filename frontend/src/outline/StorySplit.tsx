@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { getAppearance, setAppearance, useStoryDetailsWidth, useStoryOutlineShare } from "../appearance";
+import { collabDockCover } from "../variants/collabDockCover";
 import { STORY_LINE_DETAILS_MIN_WIDTH, STORY_LINE_DETAILS_WIDTH, STORY_LINE_OUTLINE_MIN_WIDTH } from "../variants/paneFit";
 import { holdBody, releaseBody } from "../variants/ResizeHandle";
 
@@ -253,13 +254,7 @@ function detailsHeadHeight(parts: NonNullable<ReturnType<typeof partsOf>>): numb
   const end = head.getBoundingClientRect().bottom - top + details.scrollTop;
   if (end <= 0) return null;
   // 底部协作栏（`CollabDock` 的白胶囊）浮在页面上，横着和这一块有交叠、又压到这一块底边以上时，压住的那一截也得让出来。
-  let covered = 0;
-  const dock = document.querySelector<HTMLElement>("[data-collab-dock]");
-  if (dock !== null) {
-    const bar = dock.getBoundingClientRect();
-    if (bar.height > 0 && bar.left < box.right && bar.right > box.left && bar.top < box.bottom) covered = box.bottom - Math.max(bar.top, box.top);
-  }
-  return Math.ceil(end + STORY_SPLIT_HEAD_GAP + covered);
+  return Math.ceil(end + STORY_SPLIT_HEAD_GAP + collabDockCover(box));
 }
 
 /** 大纲那一块顶上要露出来的那一截（工具条 + 两三行）多高。量不到是 `null`。 */
