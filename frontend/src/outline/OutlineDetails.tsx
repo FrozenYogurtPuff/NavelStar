@@ -277,6 +277,45 @@ export function OutlineDetails({
               const own = refs.derived ? undefined : node.textRefs[index];
               const mark = own === undefined ? undefined : refShadow.rows[own.id];
               const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, node.textRefs.length >= 2 ? ["span", "timePointId"] : ["span"]);
+              const changed = mark?.of === "changed";
+              const where = spanLabel(work, span);
+              const jump = (
+                <button
+                  type="button"
+                  aria-label={`跳转到第 ${index + 1} 处对应正文`}
+                  // 字截了，鼠标停上去看全文：头一行是这一处的全称，第二行是原来那句「点了去哪」。
+                  title={`${where}\n到正文里看这一处`}
+                  onClick={() => session.openWritingAt(span.from)}
+                  className={`min-w-0 text-left hover:underline ${changed ? "whitespace-normal" : "truncate"} ${mark?.of === "removed" ? "line-through decoration-[#b98686]" : ""}`}
+                >
+                  <LiveCell mark={mark} field="span">
+                    {where}
+                  </LiveCell>
+                </button>
+              );
+              const when = own === undefined || node.textRefs.length < 2 ? null : own.timePointId ? timeTitle(work, own.timePointId) : `${timeTitle(work, timeAt(work, node, own))}（继承）`;
+              const time = own !== undefined && when !== null && (
+                <button
+                  type="button"
+                  aria-label={`第 ${index + 1} 处对应时间`}
+                  // 放不下截了字时，鼠标停上去看全文。
+                  title={when}
+                  onClick={() => {
+                    if (locked) return;
+                    openPicker({
+                      kind: "time",
+                      title: `选择第 ${index + 1} 处的对应时间`,
+                      current: own.timePointId,
+                      onPick: (id) => edit.updateTextRef(node.id, own.id, { timePointId: id }),
+                    });
+                  }}
+                  className={`rounded bg-white/70 px-1 text-[11.5px] text-[#7d8f8a] hover:text-[#3f5752] ${changed ? "" : "truncate"}`}
+                >
+                  <LiveCell mark={mark} field="timePointId">
+                    {when}
+                  </LiveCell>
+                </button>
+              );
               return (
                 <Fragment key={`${span.from.chapterId}-${span.from.beatId}-${index}`}>
                 <span
@@ -284,41 +323,32 @@ export function OutlineDetails({
                   data-live-mark={mark?.of}
                   // 浅的那几层：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
                   data-live-faint={mark?.faint ? "" : undefined}
-                  className={`${REFS_TAG} group gap-1.5 pl-2 pr-1 text-[13px] ${mark?.of === "changed" ? "min-h-7 py-0.5" : "h-7"} ${mark !== undefined ? liveMarkClass(mark) : ""} ${refs.derived ? DERIVED : ""}`}
+                  className={`${REFS_TAG} group gap-1.5 pl-2 pr-1 text-[13px] ${changed ? "min-h-7 py-0.5" : "h-7"} ${mark !== undefined ? liveMarkClass(mark) : ""} ${refs.derived ? DERIVED : ""}`}
                 >
                   <Glyph name="file" className="text-[11px]" />
                   {/* 第几处（「第 N 处对应时间」「删除第 N 处」说的就是这个数），只有一处也印。 */}
                   <span className="tabular-nums opacity-60">{index + 1}.</span>
-                  <button
-                    type="button"
-                    aria-label={`跳转到第 ${index + 1} 处对应正文`}
-                    title="到正文里看这一处"
-                    onClick={() => session.openWritingAt(span.from)}
-                    className={`min-w-0 text-left hover:underline ${mark?.of === "changed" ? "whitespace-normal" : "truncate"} ${mark?.of === "removed" ? "line-through decoration-[#b98686]" : ""}`}
-                  >
-                    <LiveCell mark={mark} field="span">
-                      {spanLabel(work, span)}
-                    </LiveCell>
-                  </button>
-                  {own !== undefined && node.textRefs.length >= 2 && (
-                    <button
-                      type="button"
-                      aria-label={`第 ${index + 1} 处对应时间`}
-                      onClick={() => {
-                        if (locked) return;
-                        openPicker({
-                          kind: "time",
-                          title: `选择第 ${index + 1} 处的对应时间`,
-                          current: own.timePointId,
-                          onPick: (id) => edit.updateTextRef(node.id, own.id, { timePointId: id }),
-                        });
-                      }}
-                      className="rounded bg-white/70 px-1 text-[11.5px] text-[#7d8f8a] hover:text-[#3f5752]"
-                    >
-                      <LiveCell mark={mark} field="timePointId">
-                        {own.timePointId ? timeTitle(work, own.timePointId) : `${timeTitle(work, timeAt(work, node, own))}（继承）`}
-                      </LiveCell>
-                    </button>
+                  {/*
+                    跳转、对应时间两颗放不下时谁先让（作者 10-13 交 CONTROL 定）：对应时间**永远一行**，先截跳转那颗的字，截到还露出头两个字
+                    加「…」（`3em`：两个整字宽 + 一个省略号）；再不够才截对应时间。~~对应时间不截、放不下就折成两行~~（原来：34.5 高的字伸出
+                    28 高的签、压到下一枚上）。
+
+                    排法是一层两列的网格：对应时间那一列 `minmax(0, max-content)`、跳转那一列 `minmax(3em, 1fr)`——网格先把余下的宽给固定
+                    上限的那一列（对应时间长到原样为止），`fr` 那一列只拿剩下的，所以两颗不会一起缩；挤到跳转只剩 `3em` 时，再缩的就只有对应
+                    时间。flex 做不到这个先后（`flex-shrink` 按比例一起缩：跳转还没截到两个字，对应时间已经缩了、出了「…」）。
+
+                    live 改了的那一枚照旧（两颗都能折行，改前改后要露全）。
+                  */}
+                  {time !== false && !changed ? (
+                    <span className="grid grid-cols-[minmax(3em,1fr)_minmax(0,max-content)] items-center gap-1.5">
+                      {jump}
+                      {time}
+                    </span>
+                  ) : (
+                    <>
+                      {jump}
+                      {time}
+                    </>
                   )}
                   {markLabel !== undefined && <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">{markLabel}</span>}
                   {own !== undefined && (
@@ -329,7 +359,7 @@ export function OutlineDetails({
                         if (locked) return;
                         edit.removeTextRef(node.id, own.id);
                       }}
-                      className="grid h-5 w-5 place-items-center rounded text-[#9a6a62] opacity-0 transition hover:bg-white focus-visible:opacity-100 group-hover:opacity-100"
+                      className="grid h-5 w-5 shrink-0 place-items-center rounded text-[#9a6a62] opacity-0 transition hover:bg-white focus-visible:opacity-100 group-hover:opacity-100"
                     >
                       ×
                     </button>

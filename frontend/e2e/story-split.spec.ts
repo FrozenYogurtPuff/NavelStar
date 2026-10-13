@@ -9,22 +9,25 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  * 也应该能左右移动；在整体较窄时自动变为了上下布局，上下也应该能移动」，`src/outline/StorySplit.tsx`）。真浏览器、真鼠标拖那条线，量大纲
  * （`<main>`）和详情（`data-plan-details`）的矩形：
  *
- * - 左右排（这一块 ≥ 700）：竖线拖详情的宽，两列加起来不变；刷新、换页回来还是；往两头拖到底停在大纲 352 / 详情 324，存的就是停住的那个；
+ * - 左右排（这一块 ≥ 700）：竖线拖详情的宽，两列加起来不变；刷新、换页回来还是；往两头拖到底停在大纲 352 / 详情 260，存的就是停住的那个；
  *   这一块挤窄了详情跟着夹、存的数不改，放宽回到拖过的宽；换过位置照样拖、同一份数。
+ * - 详情最窄 260 那一档（作者 10-13 交 CONTROL 定：放宽）：对应正文小签里的对应时间一行没截、跳转按钮至少露出两个字；缺省 348 时一处对应时间长到
+ *   放不下，先截跳转、再截对应时间，一行不折、不伸出签，截了的鼠标停上去看得到全文。
  * - 上下排（窄过 700）：横线拖大纲那一块的高，上下加起来不变；刷新还是；往两头拖到底停在下限（工具条 + 两三行 / 详情抬头 + 标题框，不压在
  *   底部协作栏底下）。
  * - 双击复原缺省，方向键能挪（Shift 大步）。
  *
- * 截图 `.tmp/fe-story-split/`。
+ * 截图 `.tmp/fe-story-split/`；详情最窄那两张在 `.tmp/be-story-details-floor/`。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/fe-story-split");
+const FLOOR_SHOTS = resolve(HERE, "../../.tmp/be-story-details-floor");
 const KEY = "navelstar.appearance.v1";
 /** 同 `src/variants/paneFit.ts` 的那几个具名常量（e2e 不 import 产品代码，数抄在这里，两边不一致这一套就红）。 */
 const OUTLINE_MIN = 352;
 const DETAILS_DEFAULT = 348;
-const DETAILS_MIN = 324;
+const DETAILS_MIN = 260;
 /** 样例书里对应正文最多的那个节点（5 处，每处带对应时间）：北衙旧案的第 2 个。 */
 const BUSY_LINE = "北衙旧案";
 const BUSY_NODE = "核心诡计 · 青绫辨伪";
@@ -34,6 +37,7 @@ let world: World;
 test.beforeAll(async () => {
   world = await startSampleWorld();
   await mkdir(SHOTS, { recursive: true });
+  await mkdir(FLOOR_SHOTS, { recursive: true });
 });
 
 test.afterAll(async () => {
@@ -123,6 +127,66 @@ async function drag(page: Page, line: Locator, dx: number, dy: number) {
   await settle(page);
 }
 
+/**
+ * 一颗按钮里的字截没截、露出几个字。按小数量：拿 Range 量那一段字多宽、每个字的右沿，和按钮里放字的那一截（去掉内边距）比——`scrollWidth` /
+ * `clientWidth` 是取整的，差半个像素的截看不出来（fe-story-split 第一版 e2e 就这么在 320 上假绿过）。截了的时候，字的右边要先让出一个「…」
+ * （拿按钮同一种字量一个省略号），右沿加上它还放得下的那几个字才是露出来的。
+ */
+async function fit(button: Locator) {
+  return button.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const outer = el.getBoundingClientRect();
+    const left = outer.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+    const right = outer.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+    const all = document.createRange();
+    all.selectNodeContents(el);
+    const text = all.getBoundingClientRect().width;
+    const full = el.textContent ?? "";
+    const cut = text > right - left + 0.01;
+    let ellipsis = 0;
+    let shown = full.length;
+    if (cut) {
+      const probe = document.createElement("span");
+      probe.textContent = "…";
+      Object.assign(probe.style, { position: "absolute", visibility: "hidden", whiteSpace: "nowrap", fontFamily: style.fontFamily, fontSize: style.fontSize, fontWeight: style.fontWeight, letterSpacing: style.letterSpacing });
+      document.body.append(probe);
+      ellipsis = probe.getBoundingClientRect().width;
+      probe.remove();
+      shown = 0;
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      chars: for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
+        for (let at = 0; at < (node.textContent ?? "").length; at += 1) {
+          const one = document.createRange();
+          one.setStart(node, at);
+          one.setEnd(node, at + 1);
+          if (one.getBoundingClientRect().right + ellipsis > right + 0.01) break chars;
+          shown += 1;
+        }
+      }
+    }
+    return { full, text, room: right - left, cut, shown, ellipsis, height: outer.height };
+  });
+}
+
+/** 鼠标停在这颗按钮正中，浏览器弹的提示：指到的那个元素往上最近一个带 `title` 的。 */
+async function hoverTitle(page: Page, button: Locator): Promise<string | null> {
+  const b = await box(button);
+  const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  await page.mouse.move(at.x, at.y);
+  return page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[title]")?.getAttribute("title") ?? null, at);
+}
+
+/** 对应正文小签两两不相交（对应时间折了行、伸出签的话，会压到下一枚上）。 */
+async function tagsApart(tags: Locator) {
+  const boxes: Box[] = [];
+  for (let at = 0; at < (await tags.count()); at += 1) boxes.push(await box(tags.nth(at)));
+  for (let one = 0; one < boxes.length; one += 1) {
+    for (let other = one + 1; other < boxes.length; other += 1) {
+      expect(overlaps(boxes[one], boxes[other]), `第 ${one + 1} 枚和第 ${other + 1} 枚对应正文小签叠在一起`).toBe(false);
+    }
+  }
+}
+
 /** 1440 × 900、没换位置：这一块 = 1440 − 左栏 232 − 协作栏 316 = 892，左右排。 */
 const SIDE_PANE = 892;
 
@@ -180,8 +244,9 @@ test("左右排：拖竖线——详情变宽、大纲变窄，加起来不变�
   expect(back.outlineWidth + back.detailsWidth).toBe(SIDE_PANE);
 });
 
-test("左右排：往两头拖到底——大纲停在 352、详情停在 324，存的就是停住的那个；两列不相交，对应正文那一行的按钮整颗在详情里、字没截、对应时间没折行", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test("左右排：往两头拖到底——大纲停在 352、详情停在 260，存的就是停住的那个；两列不相交，对应正文小签两两不相交、按钮整颗在详情里，对应时间一行没截，跳转按钮至少露出两个字", async ({ page }) => {
+  // 窗口高一点：900 高时底部协作栏（样例世界没配模型，白胶囊上多一张「对话暂时停用」）压住后几枚对应正文，截图里看不见、鼠标也指不到它们正中。
+  await page.setViewportSize({ width: 1440, height: 1100 });
   await page.goto(world.baseURL);
   await go(page, "故事线");
   await pick(page, BUSY_LINE, "2", BUSY_NODE);
@@ -199,7 +264,7 @@ test("左右排：往两头拖到底——大纲停在 352、详情停在 324，
   expect((await sizes(page)).outlineWidth).toBe(OUTLINE_MIN);
   expect((await stored(page)).storyDetailsWidth).toBe(SIDE_PANE - OUTLINE_MIN);
 
-  // 往右拖到底：详情停在 324。
+  // 往右拖到底：详情停在 260。
   await drag(page, widthLine(page), 2000, 0);
   const narrow = await sizes(page);
   expect(narrow.detailsWidth).toBe(DETAILS_MIN);
@@ -207,10 +272,11 @@ test("左右排：往两头拖到底——大纲停在 352、详情停在 324，
   expect(overlaps(narrow.outline, narrow.details)).toBe(false);
   expect((await stored(page)).storyDetailsWidth).toBe(DETAILS_MIN);
 
-  // 五处对应正文：每一枚悬停出 ×，跳转、对应时间、删除三颗按钮整颗在详情里；跳转、对应时间两颗的字没截（按小数量：拿 Range 量那一段字多宽，
-  // 和按钮比——`scrollWidth` / `clientWidth` 是取整的，差半个像素的截看不出来）；对应时间那颗没折成两行（签定高 28，折了也撑不高签，量那颗自己）。
+  // 五处对应正文：每一枚悬停出 ×，跳转、对应时间、删除三颗按钮整颗在详情里，× 没被挤窄（20 宽）；对应时间那颗一行（签定高 28，折了也撑不高
+  // 签，量那颗自己的高）、字没截；跳转那颗先让，截了也至少露出两个字，鼠标停上去看得到全文。截没截、露出几个字都按小数量（`fit`）。
   const tags = details(page).locator("[data-text-ref]");
   expect(await tags.count()).toBe(5);
+  const cutJumps: number[] = [];
   for (let at = 0; at < 5; at += 1) {
     const tag = tags.nth(at);
     await tag.hover();
@@ -222,20 +288,22 @@ test("左右排：往两头拖到底——大纲停在 352、详情停在 324，
     for (const button of [jump, time, remove]) {
       expect(inside(await box(button), area), `${await button.getAttribute("aria-label")}：露出详情`).toBe(true);
     }
-    for (const button of [jump, time]) {
-      const fit = await button.evaluate((el) => {
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const style = getComputedStyle(el);
-        const room = el.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        return { text: range.getBoundingClientRect().width, room, height: el.getBoundingClientRect().height, line: parseFloat(style.lineHeight) || 0 };
-      });
-      expect(fit.text, `${await button.getAttribute("aria-label")}：字被截了（${JSON.stringify(fit)}）`).toBeLessThanOrEqual(fit.room + 0.01);
+    expect((await box(remove)).width, `删除第 ${at + 1} 处：× 被挤窄了`).toBeGreaterThanOrEqual(20 - 0.01);
+    const when = await fit(time);
+    expect(when.cut, `第 ${at + 1} 处对应时间：字被截了（${JSON.stringify(when)}）`).toBe(false);
+    expect(when.height, `第 ${at + 1} 处对应时间折成了两行`).toBeLessThan(24);
+    const where = await fit(jump);
+    expect(where.shown, `跳转到第 ${at + 1} 处对应正文：露出的字不到两个（${JSON.stringify(where)}）`).toBeGreaterThanOrEqual(2);
+    if (where.cut) {
+      cutJumps.push(at + 1);
+      expect(await hoverTitle(page, jump), `跳转到第 ${at + 1} 处对应正文：截了，鼠标停上去看不到全文`).toContain(where.full);
     }
-    expect((await box(time)).height, `第 ${at + 1} 处对应时间折成了两行`).toBeLessThan(24);
   }
+  // 这一档上跳转那颗真的在让（不然「露出两个字」那一句问的是一颗没截的按钮）：最长的第 3 处、卡住最窄的第 5 处都截了。
+  expect(cutJumps).toEqual(expect.arrayContaining([3, 5]));
+  await tagsApart(tags);
   await page.mouse.move(5, 300);
-  await page.screenshot({ path: resolve(SHOTS, "2-side-by-side-floor-324.png"), animations: "disabled" });
+  await page.screenshot({ path: resolve(FLOOR_SHOTS, "1-side-by-side-floor-260.png"), animations: "disabled" });
 });
 
 test("左右排：拖宽以后把这一块挤窄（左栏拖宽、窗口变窄），详情跟着夹、存的数不改；放宽回到拖过的宽", async ({ page }) => {
@@ -467,4 +535,73 @@ test("双击复原缺省；方向键能挪（Shift 大步）——竖线、横�
   await settle(page);
   expect((await sizes(page)).outlineHeight).toBe(before.outlineHeight);
   expect((await stored(page)).storyOutlineShare).toBeNull();
+});
+
+/**
+ * 缺省 348、一处对应时间长到放不下。临时书里把第 3 处挂的那个时刻（「青绫抵司」，这本书里只挂在这一处对应正文上）改成一个很长的名字，跑完改回去
+ * （这个文件的几条共用一套世界）。
+ */
+const LONG_TIME = "青绫抵司当夜巡夜司后门第三更鼓刚刚敲过之时";
+
+async function renamePoint(id: string, title: string) {
+  const patched = await fetch(`${world.backendBase}/time-nodes/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  expect(patched.status).toBe(200);
+}
+
+test("缺省 348、一处对应时间长到放不下：对应时间一行、不伸出签、不压到下一枚——先截跳转（还露出两个字）再截对应时间；截了的那几颗鼠标停上去看得到全文", async ({ page }) => {
+  const work = (await (await fetch(`${world.backendBase}/work`)).json()) as { timeNodes: { id: string; title: string; kind: string }[] };
+  const point = work.timeNodes.find((one) => one.kind === "point" && one.title === "青绫抵司");
+  if (point === undefined) throw new Error("样例书里找不到「青绫抵司」那个时刻");
+  await renamePoint(point.id, LONG_TIME);
+  try {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await page.goto(world.baseURL);
+    await go(page, "故事线");
+    await pick(page, BUSY_LINE, "2", BUSY_NODE);
+    expect((await sizes(page)).detailsWidth).toBe(DETAILS_DEFAULT);
+
+    const tags = details(page).locator("[data-text-ref]");
+    expect(await tags.count()).toBe(5);
+    const tag = tags.nth(2);
+    const jump = tag.getByRole("button", { name: "跳转到第 3 处对应正文" });
+    const time = tag.getByRole("button", { name: "第 3 处对应时间" });
+    const remove = tag.getByRole("button", { name: "删除第 3 处对应正文" });
+    await expect(time).toHaveText(LONG_TIME);
+    await tag.hover();
+    await expect.poll(() => remove.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+
+    // 对应时间一行（量那颗自己的高），在签里（签还是定高 28），这一枚不压到别的。
+    const when = await fit(time);
+    expect(when.height, `对应时间折成了两行（${JSON.stringify(when)}）`).toBeLessThan(24);
+    const tagBox = await box(tag);
+    expect(tagBox.height).toBeCloseTo(28, 1);
+    const area = await box(details(page));
+    for (const button of [jump, time, remove]) {
+      const at = await box(button);
+      expect(inside(at, tagBox), `${await button.getAttribute("aria-label")}：伸出了签`).toBe(true);
+      expect(inside(at, area), `${await button.getAttribute("aria-label")}：露出详情`).toBe(true);
+    }
+    expect((await box(remove)).width, "× 被挤窄了").toBeGreaterThanOrEqual(20 - 0.01);
+    await tagsApart(tags);
+
+    // 长到 348 里放不下：先让的是跳转，截到还露出头两个字；再不够才截对应时间。
+    const where = await fit(jump);
+    expect(where.cut, `跳转那颗该先截（${JSON.stringify(where)}）`).toBe(true);
+    expect(where.shown, `跳转那颗露出的字不到两个（${JSON.stringify(where)}）`).toBeGreaterThanOrEqual(2);
+    expect(when.cut, `这个名字长到放不下，对应时间该截了（${JSON.stringify(when)}）`).toBe(true);
+
+    // 截了的那几颗，鼠标停上去看得到全文。
+    expect(await hoverTitle(page, time), "对应时间截了，鼠标停上去看不到全文").toBe(LONG_TIME);
+    expect(await hoverTitle(page, jump), "跳转截了，鼠标停上去看不到全文").toContain(where.full);
+
+    // 截图：鼠标停在签左边的空处，露出 ×。
+    await page.mouse.move(tagBox.x + 3, tagBox.y + tagBox.height / 2);
+    await page.screenshot({ path: resolve(FLOOR_SHOTS, "2-default-348-long-time.png"), animations: "disabled" });
+  } finally {
+    await renamePoint(point.id, "青绫抵司");
+  }
 });
