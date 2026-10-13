@@ -24,8 +24,14 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
   await page.getByRole("button", { name: "发送" }).click();
 
   await world.waitForGate!();
-  await page.getByRole("button", { name: "世界观" }).click();
-  await expect(page.getByRole("button", { name: "世界观" })).toBeVisible();
+  /*
+    ~~闸住之后点「世界观」~~：第一条（k1 的描述）落库之后 live 自己就把人带到世界观页了，这时再点「世界观」是点当前这一页、什么都没换；
+    赶在 live 落点之前点到，又成了作者自己换页、本轮接手（作者 10-13「算」，`session.tsx` 的 `authorTurn`）——第一条到了不亮，下面
+    「进线程时预览落在这一轮的某一条上」那一句就没了。两种结果看谁先到。先等 live 落到 k1 上，再点「创作」：每次都真换一次页。
+  */
+  await expect(page.locator("[data-live-card-text]")).toContainText("闸前的第一条提议。", { timeout: 30_000 });
+  await page.getByRole("button", { name: "创作" }).click();
+  await expect(page.getByText("自动保存", { exact: true })).toBeVisible();
   world.releaseGate!();
 
   await expect.poll(async () => {

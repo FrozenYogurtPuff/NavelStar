@@ -6,7 +6,8 @@ import { STATUS_WORD, type CardStatus } from "./statusWords";
  * 作者要的是：AI 每出一条提议，主界面就跳过去，在原内容上画红删绿增；一轮里多条
  * 严格按产生顺序逐条来，~~每处至少停约 5 秒~~**下一条到了就当场切过去**（作者 2026-10-11：「没必要设置最低切换下一条的速度，只要
  * 下一条出来了就可以切换」）；这一轮整个生成完，跳回这一次队列里第一条待处理的、停在那里等审批（同一句：「生成完成后，自动跳转回
- * 第一条等待用户审批」）；作者自己点过前进 / 后退之后，本轮就别再抢他的屏幕了，新到的照样排队，下一轮再恢复自动跳。
+ * 第一条等待用户审批」）；作者自己点过前进 / 后退、或者自己换了页（作者 2026-10-13，`navigated`）之后，本轮就别再抢他的屏幕了，新到的照样
+ * 排队，下一轮再恢复自动跳。
  *
  * ## 偏好和「当前预览」是两件事（作者 2026-09-22 修订）
  *
@@ -174,7 +175,7 @@ export type LiveState<T> = {
   /** 正在亮着的是队列里的第几条；没有就是 -1。 */
   showing: number;
   /* ~~`shownAt`：那一条是什么时候亮的——最短停留从这里算~~。最短停留 2026-10-11 撤了，见 `advance`。 */
-  /** 作者点过前进 / 后退：本轮不再自动跳，新到的照样排队。 */
+  /** 作者点过前进 / 后退、或者自己换了页（`navigated`）：本轮不再自动跳，新到的照样排队。 */
   manual: boolean;
   /**
    * 这一轮 AI 回答**还在生成**：`round` 置上，`roundEnd`（流完、停掉、出错）清掉。胶囊上「轮播中」（`liveCarousel`）和「生成完跳回第一条待
@@ -258,6 +259,15 @@ export type LiveEvent<T> =
   /** 作者点了胶囊上的前进 / 后退。 */
   /** 胶囊上前进 / 后退是 ±1；live 面板上点队列里的某一行，隔几处走几步（作者 2026-09-23 P4）。 */
   | { kind: "stepped"; delta: number; now: number }
+  /**
+   * 作者**自己换了页**：顶部导航换到另一页、故事计划 / 世界观里的分页签换到另一格、页面里点了跨页跳转（CONTROL 10-13 问「生成中自己换页
+   * 要不要也算接手」，作者答「算」）。效果和按一下胶囊前进 / 后退一样：本轮置 `manual`，不再把他拽回提议那一页。**只置这一格**——光标不动、
+   * 不跳（没有 `reveal`）、队列一条不动；下一轮 `round` 照旧放开。
+   *
+   * 哪一下算「换了页」由会话认（`session.tsx` 的 `authorTurn`）：点的就是当前这一页 / 这一格、live 自己落点换的页、点卡进来、批阅之后
+   * 跳下一条都不送。
+   */
+  | { kind: "navigated" }
   /**
    * 这一处不看了：再点一次那张亮着的卡、作者自己换到别的章去、或者那一行从清单上没了。
    *
@@ -358,6 +368,11 @@ export function liveReduce<T>(
 
         整批进来的这些都不会自己亮（`streamed: false`）：它们是早就摆着的卡。作者点卡进来的
         那一次本轮还停掉自动跳（`manual`），之后流过来的新提议等 `round` 那一下再放开。
+
+        **AI 顺势带进来的那一下（`manual: false`）不清掉作者已经接的手**：队列还没算过（首次打开、换过对话）时作者发了话、在第一条提议到
+        之前自己换了页（`navigated`），这一下照旧算他接手了——不然第一条一到就把他拽回提议那一页，正是作者 10-13 说「算」的那件事。
+        这里留着的不会是旧账：队列没算过就是刚 `exit` / `preference` / `enable` 过（三处都清 `manual`），这之后胶囊还没出来、前进后退按不着，
+        能置上它的只有 `navigated`；`round` 每一轮开头照旧清掉。
       */
       if (!state.enabled) return { state, effects };
       let next: LiveState<T> = {
@@ -365,7 +380,7 @@ export function liveReduce<T>(
         active: true,
         open: true,
         emptied: false,
-        manual: event.manual,
+        manual: event.manual || state.manual,
         queue: [],
         showing: -1,
         unlocatable: [],
@@ -411,7 +426,7 @@ export function liveReduce<T>(
         **这一轮回答整个结束了**（流完、作者停掉、出错都算）：「轮播中」收掉，跳到这一次队列里**第一条待处理的**（胶囊计数里最靠前的那条
         待处理），停在那里等审批（作者 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）。
 
-        不跳的几种（CONTROL 2026-10-11 定）：这一轮作者点过前进 / 后退（`manual`——他在自己翻，到点拽走他是抢屏）；这一轮一条提议都没
+        不跳的几种（CONTROL 2026-10-11 定）：这一轮作者点过前进 / 后退、或者自己换过页（`manual`——他在自己翻，到点拽走他是抢屏）；这一轮一条提议都没
         流过来（`roundArrived`）；一条待处理的都没有了；光标本来就停在那一条上（不再「跳」一次同一处）。
 
         没在跟的那一轮（退出过、换过对话、设置里关过——`generating` 已经清了）报结束什么都不做：作者点卡重新进来的那一次不归它管。
@@ -567,6 +582,14 @@ export function liveReduce<T>(
       if (to < 0 || to >= taken.queue.length) return { state: taken, effects };
       return { state: reveal(taken, to, event.now, effects), effects };
     }
+
+    case "navigated":
+      /*
+        作者自己换了页：同 `stepped` 那一句「按下去就算作者接管了本轮」，只是不挪光标。预览没开（退出过、设置里关着）什么都不做；已经接手了
+        的原样返回同一个对象（不重画）。队列还没算过（`open: false`）也收：见 `entered` 那一段。
+      */
+      if (!state.enabled || !state.active || state.manual) return { state, effects };
+      return { state: { ...state, manual: true }, effects };
 
     case "decided": {
       const at = indexOfItem(state.queue, event.itemId);
@@ -857,9 +880,9 @@ export function liveUnlocatableCount<T>(state: LiveState<T>): number {
 
 /**
  * 胶囊上写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮回答还在生成（`generating`），而且还在自动跟着跳
- * ——这一次预览开着、作者没点过前进 / 后退（`manual`）；队列里有东西（胶囊在，`livePosition` 不是 `null`）。
+ * ——这一次预览开着、作者没点过前进 / 后退、也没自己换过页（`manual`）；队列里有东西（胶囊在，`livePosition` 不是 `null`）。
  *
- * 作者一点前进 / 后退、或者这一轮生成完（`roundEnd`），这句就收掉。
+ * 作者一点前进 / 后退、自己一换页（`navigated`），或者这一轮生成完（`roundEnd`），这句就收掉。
  */
 export function liveCarousel<T>(state: LiveState<T>): boolean {
   return state.enabled && state.active && state.generating && !state.manual && state.queue.length > 0;

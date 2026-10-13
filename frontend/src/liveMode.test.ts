@@ -547,6 +547,85 @@ describe("live mode · 作者自己点了前进 / 后退", () => {
   });
 });
 
+/**
+ * 作者生成中自己换了页（CONTROL 10-13 问「要不要把自己换页也算接手」，作者答「算」）：效果和按一下前进 / 后退一样，本轮置 `manual`；只置
+ * 这一格，光标不动、不跳。哪一下算换页是会话的事（`session.tsx` 的 `authorTurn`），这里只问送进来之后怎么走。
+ */
+describe("live mode · 作者自己换了页（`navigated`）", () => {
+  /** 一轮里 a、b 流过来，光标跟着停在 b（第 2 处），「轮播中」。 */
+  const streaming = () => drive([{ kind: "round", now: t0 }, proposed("a", t0 + 10), proposed("b", t0 + 20)]);
+  const navigated: LiveEvent<Spot> = { kind: "navigated" };
+
+  it("置 `manual`；没有 reveal，光标、队列一格不动", () => {
+    const before = streaming().state;
+    expect(liveShowing(before)?.itemId).toBe("b");
+    const { state, effects } = drive([navigated], before);
+    // 变异点：拿掉这一支（`navigated` 什么都不做），这里还是 false。
+    expect(state.manual).toBe(true);
+    // 变异点：顺带亮一次光标那一条（push 一个 reveal），这里多出 "b"。
+    expect(effects).toEqual([]);
+    expect(state.showing).toBe(before.showing);
+    expect(liveShowing(state)?.itemId).toBe("b");
+    expect(state.queue).toBe(before.queue);
+    expect(livePosition(state)).toEqual({ at: 2, total: 2 });
+  });
+
+  it("之后「轮播中」收掉；新到的照样排队、数得出来，不自动跳过去", () => {
+    const taken = drive([navigated], streaming().state).state;
+    expect(liveCarousel(taken)).toBe(false);
+    const { state, effects } = drive([proposed("c", t0 + 30)], taken);
+    expect(revealed(effects)).toEqual([]);
+    expect(livePosition(state)).toEqual({ at: 2, total: 3 });
+    expect(liveUnseenCount(state)).toBe(1);
+    expect(liveCarousel(state)).toBe(false);
+  });
+
+  it("这一轮生成完不跳回第一条待处理的", () => {
+    const { state, effects } = drive([navigated, proposed("c", t0 + 30), { kind: "roundEnd", now: t0 + 40 }], streaming().state);
+    expect(revealed(effects)).toEqual([]);
+    expect(livePosition(state)).toEqual({ at: 2, total: 3 });
+    // 对照：不换页，同一份流生成完跳回第 1 处。
+    const control = drive([proposed("c", t0 + 30), { kind: "roundEnd", now: t0 + 40 }], streaming().state);
+    expect(revealed(control.effects)).toEqual(["c", "a"]);
+  });
+
+  it("下一轮 `round` 照旧放开：又自动跳、又写「轮播中」——同一个 `manual`，不另开一份账", () => {
+    const { state, effects } = drive(
+      [navigated, { kind: "roundEnd", now: t0 + 40 }, { kind: "round", now: t0 + 50 }, proposed("c", t0 + 60)],
+      streaming().state,
+    );
+    expect(state.manual).toBe(false);
+    expect(revealed(effects)).toEqual(["c"]);
+    expect(liveCarousel(state)).toBe(true);
+  });
+
+  it("预览没开（退出过、设置里关着）：什么都不变，原样返回", () => {
+    const exited = drive([{ kind: "exit", now: t0 + 30 }], streaming().state).state;
+    expect(liveReduce(exited, navigated).state).toBe(exited);
+    const off = drive([{ kind: "preference", enabled: false, now: t0 + 30 }], streaming().state).state;
+    expect(liveReduce(off, navigated).state).toBe(off);
+    // 已经接手了的：同一个对象，不重画。
+    const taken = drive([navigated], streaming().state).state;
+    expect(liveReduce(taken, navigated).state).toBe(taken);
+  });
+
+  it("队列还没算过（首次打开）时换了页：AI 顺势带进来的那一下不清掉，第一条到了也不自动跳；没换页的对照照旧跳", () => {
+    const opening = [{ kind: "round", now: t0 } as const];
+    const arrive = (now: number): LiveEvent<Spot>[] => [
+      { kind: "entered", items: [{ itemId: "a", target: { where: "a" }, derivedFrom: null, rank: 0, outcome: null }], manual: false, now },
+      proposed("a", now),
+    ];
+    const switched = drive([...opening, navigated, ...arrive(t0 + 10), { kind: "roundEnd", now: t0 + 20 }]);
+    // 变异点：`entered` 照旧拿这一下的 `manual: false` 盖掉，这里会亮 "a"（两次：到了一次、生成完跳回一次）。
+    expect(revealed(switched.effects)).toEqual([]);
+    expect(switched.state.manual).toBe(true);
+    expect(livePosition(switched.state)).toEqual({ at: 0, total: 1 });
+    const control = drive([...opening, ...arrive(t0 + 10)]);
+    expect(revealed(control.effects)).toEqual(["a"]);
+    expect(control.state.manual).toBe(false);
+  });
+});
+
 describe("live mode · 退出", () => {
   it("退出清空队列，diff 收掉、锁也解开", () => {
     const { state } = drive([

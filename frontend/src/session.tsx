@@ -760,6 +760,11 @@ export type Session = {
    * `Beat` could not hold them; it can, so they are on the beat.
    */
   beatsByChapter: Record<string, Beat[]>;
+  /**
+   * 界面上换页（顶部导航、页面里的跨页跳转）。**换到另一页算作者接手本轮 live**（作者 10-13）：本轮不再把他拽回提议那一页，见会话里
+   * `authorTurn`。live 自己落点不走这里。`setPlanPane` / `setWorldPane`（分页签）、`openWritingAt` / `openOutlineAt` / `revealCard` /
+   * `askAgainAt` 同。
+   */
   setSurface: (surface: Surface) => void;
   setChapterId: (id: string) => void;
   setBeatId: (id: string | null) => void;
@@ -2139,7 +2144,17 @@ function SessionState({
    */
   const workRef = useRef(work);
   workRef.current = work;
-  const [surface, setSurface] = useState<Surface>(initialSurface);
+  const [surface, setSurfaceState] = useState<Surface>(initialSurface);
+  /**
+   * 作者眼前是哪一页——**每换一次当场记下**，不等重画（故事计划、世界观那一格同，`planPaneRef` / `worldPaneRef`）。作者自己换页算不算换了
+   * （`authorTurn`）拿它比：同一下里连着换页、换格（`setSurface("world"); setWorldPane("setting")`）时，第二句要比的是第一句之后的那一页。
+   * 会话里每一处换页都走下面这个 `setSurface`，live 自己落点（`landAt`）也是，所以它不会和屏幕上那一页分家。
+   */
+  const surfaceRef = useRef(surface);
+  const setSurface = (next: Surface) => {
+    surfaceRef.current = next;
+    setSurfaceState(next);
+  };
   const [initial] = useState(() => initialSelection(work));
   const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
   const [beatId, setBeatId] = useState<string | null>(null);
@@ -2597,6 +2612,36 @@ function SessionState({
     if (after !== null && after !== before) {
       setLiveFollow({ itemId: after, requestId: ++liveFollowSequenceRef.current });
     }
+  };
+
+  /**
+   * **作者自己换页**（CONTROL 10-13 问「生成中自己换页要不要也算接手」，作者答「算」）：会话露给界面的那几个换页口子——`setSurface` /
+   * `setPlanPane` / `setWorldPane`（顶部导航、分页签、页面里的跨页跳转）、`openWritingAt` / `openOutlineAt` / `revealCard`（页面里、浮窗卡上、
+   * 搜索里点了去另一页）、`askAgainAt`（卡上点「让 agent 按新原文重出」，把人带回创作页的对话）——换之前问一次：换完之后作者眼前不再是
+   * 这一页、这一格了，就送 `navigated`（本轮置 `manual`，`liveMode.ts`）。
+   *
+   * 不算的：点的就是当前这一页 / 这一格；换的是作者眼前没有的那一格（人在创作页上，先把故事计划那一格摆好、紧跟着才换页——换页那一句
+   * 才算）。live 自己落点（`landAt`）、点卡进来、批阅后跳下一条都走会话内部那几个 setter，不经过这里。
+   *
+   * 走 `runLive`，不走 `runLiveFollowing`：只置 `manual`，光标不动、协作历史不跟着滚。
+   */
+  const authorTurn = (to: { surface?: Surface; planPane?: PlanPane; worldPane?: WorldPane }) => {
+    const pageOf = (surface: Surface, plan: PlanPane, world: WorldPane) =>
+      surface === "plan" ? `plan:${plan}` : surface === "world" ? `world:${world}` : surface;
+    const here = pageOf(surfaceRef.current, planPaneRef.current, worldPaneRef.current);
+    const there = pageOf(
+      to.surface ?? surfaceRef.current,
+      to.planPane ?? planPaneRef.current,
+      to.worldPane ?? worldPaneRef.current,
+    );
+    if (there !== here) runLive({ kind: "navigated" });
+  };
+  /** 一个落点把人带到哪一页、哪一格（`authorTurn` 要的那一份）。设置框不算一页（见 `landAt`）。 */
+  const turnOf = (place: LivePlace): { surface?: Surface; planPane?: PlanPane; worldPane?: WorldPane } => {
+    if (place.page === "plan") return { surface: "plan", planPane: place.planPane };
+    if (place.page === "world") return { surface: "world", worldPane: place.worldPane };
+    if (place.page === "write") return { surface: "write" };
+    return {};
   };
 
   /**
@@ -3141,7 +3186,13 @@ function SessionState({
     setSelectionRequest({ kind, requestId: ++selectionRequestSequenceRef.current });
   }, []);
   const [paragraph, setParagraph] = useState<number | null>(1);
-  const [planPane, setPlanPane] = useState<PlanPane>("tree");
+  const [planPane, setPlanPaneState] = useState<PlanPane>("tree");
+  /** 同 `surfaceRef`：故事计划页那一格，每换一次当场记下。 */
+  const planPaneRef = useRef(planPane);
+  const setPlanPane = (next: PlanPane) => {
+    planPaneRef.current = next;
+    setPlanPaneState(next);
+  };
   /** 作者指过的那条线。交出去之前要过一遍「它还在不在」，见下面 `lineId`。 */
   const [pickedLineId, setLineId] = useState<string | null>(initial.lineId);
   const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
@@ -3150,7 +3201,13 @@ function SessionState({
    * 那一笔没存住、回滚把新节点撤掉时，选中顺着它回到原处。
    */
   const selectionBeforeInsertRef = useRef(new Map<string, string | null>());
-  const [worldPane, setWorldPane] = useState<WorldPane>("setting");
+  const [worldPane, setWorldPaneState] = useState<WorldPane>("setting");
+  /** 同 `surfaceRef`：世界观页那一格，每换一次当场记下。 */
+  const worldPaneRef = useRef(worldPane);
+  const setWorldPane = (next: WorldPane) => {
+    worldPaneRef.current = next;
+    setWorldPaneState(next);
+  };
   const [settingView, setSettingView] = useState<SettingView>("concept");
   const [relationId, setRelationId] = useState<string | null>(initial.relationId);
   const [cardCategoryId, setCardCategoryId] = useState<string | null>(null);
@@ -8140,10 +8197,16 @@ function SessionState({
       nowTimeId,
       planFocusId,
       beatsByChapter,
-      setSurface,
+      // 界面上换页（顶部导航、页面里的跨页跳转）：作者自己换页算接手本轮（`authorTurn`）。会话里 live 自己落点走内部那一个，不经过这里。
+      setSurface: (next) => {
+        authorTurn({ surface: next });
+        setSurface(next);
+      },
       setChapterId: goToChapter,
       setBeatId,
       openWritingAt: (point) => {
+        // 页面里点了去正文那一处（时序图、大纲、卷与章那一拍、搜索）：从别的页过来就是作者自己换页（`authorTurn`）。
+        authorTurn({ surface: "write" });
         goToChapter(point.chapterId);
         setBeatId(null);
         setParagraph(null);
@@ -8158,13 +8221,26 @@ function SessionState({
        * 顺序照 `openWritingAt`：先把落地的那一格摆好，再置一次性的请求，最后换页。
        * 那一格是新挂上来的，`outlineTarget` 已经在，它挂上来就能吃掉这一号。
        */
-      openOutlineAt: openOutline,
+      openOutlineAt: (target) => {
+        // 创作页那颗 ↗、搜索里点了一条纲目：从别处过来就是作者自己换页（`authorTurn`）。
+        authorTurn({ surface: "plan", planPane: "volumes" });
+        openOutline(target);
+      },
       clearOutlineTarget: () => setOutlineTarget(null),
       revealCard: (card) => {
         const where = cardReveal(planWork, card);
         if (where === null) return;
-        if (where.to === "outline") openOutline({ scope: where.scope, id: where.id });
-        else landAt(where.place);
+        /*
+          浮窗卡上的「在主界面打开 ↗」是作者自己去那一页（`authorTurn`）——借的是 live 落点那一条去法（`landAt`），可这一下不是 live 落点。
+          在 `landAt` 之前问：它换完页，`surfaceRef` 就已经是那一页了。
+        */
+        if (where.to === "outline") {
+          authorTurn({ surface: "plan", planPane: "volumes" });
+          openOutline({ scope: where.scope, id: where.id });
+        } else {
+          authorTurn(turnOf(where.place));
+          landAt(where.place);
+        }
       },
       setOutlineText,
       flushOutlineWrites: queue.flush,
@@ -8354,6 +8430,8 @@ function SessionState({
         // 拟好的话要送进对话，「协作」折着就摊开（从前这一下由 `useCollabReveal` 从
         // `pendingAsk.requestId` 派生；2026-09-12 底栏发送也要摊开，两条路并成一个计数）。
         setCollabRevealToken((seen) => seen + 1);
+        // 作者在故事计划 / 世界观页点的这颗：被带回创作页，算他自己换页（`authorTurn`）——这一轮别再把他从对话那儿拽走。
+        authorTurn({ surface: "write" });
         setSurface("write");
       },
       clearPendingAsk: () => setPendingAsk(null),
@@ -8466,10 +8544,17 @@ function SessionState({
       setDraftThreadIfAbsent,
       requestCollabReveal,
       setParagraph,
-      setPlanPane,
+      // 分页签、页面里的跨页跳转：同 `setSurface`，换到另一格算作者自己换页（`authorTurn`）。
+      setPlanPane: (next) => {
+        authorTurn({ planPane: next });
+        setPlanPane(next);
+      },
       setLineId,
       setNodeId,
-      setWorldPane,
+      setWorldPane: (next) => {
+        authorTurn({ worldPane: next });
+        setWorldPane(next);
+      },
       setConceptId,
       setMaterialId,
       setWorldTimeId,
