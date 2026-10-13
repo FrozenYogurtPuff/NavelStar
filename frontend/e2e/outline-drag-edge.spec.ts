@@ -16,7 +16,9 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  *
  * 1. 上下排没换位置、窗口高：协作栏不压大纲 → 停在老贴边带里（离下沿远过 48）不滚；
  * 2. 左右排：协作栏压在树底下 → 停在协作栏上沿往上 48 以内（离树下沿远过 48）往下滚；
- * 3. 上下排没换位置、窗口矮（协作栏压住大纲底下约 10）：只扣压住的那一截——离那一截上沿 48 以外不滚，48 以内、离树下沿 48 以外滚；
+ * 3. 上下排没换位置、窗口矮（协作栏压住大纲底下 9.5）：只扣压住的那一截——贴着真贴边带上沿两侧各停一下，外侧 3 不滚、里侧 3 滚
+ *    （扣两倍 / 整截扣时外侧那一点在带子里，不扣时里侧那一点在带子外；~~两侧各留 15 / 一半~~：扣两倍只把上沿挪 9.5，15 的余量把它
+ *    吃掉了，CONTROL 10-14 复打 D2 没红）；
  * 4. 换过位置（右边那一格 860，左右排）：协作栏在中间那一格底下，上沿比树下沿高得多但横着错开 → 停在它上沿往上 48 以内不滚；
  * 5. 拖的时候协作栏收起：照收起后的高算（每一帧重量）——收起之前停在它上沿往上 48 以内在滚，收起之后同一点不滚了。
  */
@@ -26,6 +28,12 @@ const KEY = "navelstar.appearance.v1";
 const EDGE = 48;
 /** 停多久算「停住不滚」（fe 的探针在老代码上停 700ms 滚了 11）。 */
 const HOLD_MS = 700;
+/**
+ * #3 停在贴边带上沿两侧各多远（px）。要小过协作栏压住的那一截（9.5），扣两倍 / 不扣才分得出来；又要比边线的分辨力宽出几倍：
+ * 10-14 量过，页面收到的 clientY 带小数（停 400.5 收到 400.5），上沿外侧 0.5～3 停 700ms 都是 0，里侧 0.5 / 1 / 2 / 3 滚了
+ * 4 / 8 / 17 / 27（照速度公式）——边线清楚到半像素，3 留了六倍；错的那一边离边线 9.5 − 3 = 6.5。
+ */
+const BAND_MARGIN = 3;
 
 let world: World;
 
@@ -145,18 +153,21 @@ test("上下排没换位置、窗口矮（1440 × 700）：协作栏压住大纲
   const x = await grab(page, "n1");
   const at = await geometry(page);
   const cover = at.tree.bottom - at.dock.top;
-  expect(cover, "协作栏压住了一截，但远不到它自己的高").toBeGreaterThan(4);
+  // 贴边带上沿两侧各停 `BAND_MARGIN`：扣多了（两倍、整截）上沿往上挪 ≥ `cover`，① 落进带子；不扣上沿往下挪 `cover`，② 落到带子外。
+  // 压住的那一截得比两倍余量大，错的那一边才离边线还有 ≥ `BAND_MARGIN`。
+  expect(cover, "协作栏压住了一截，但远不到它自己的高").toBeGreaterThan(2 * BAND_MARGIN);
   expect(cover).toBeLessThan(EDGE);
   expect(at.scrollMax).toBeGreaterThan(100);
   const band = at.dock.top - EDGE;
-  // 真贴边带上沿往上 15：按协作栏整个的高扣（老代码）这里早就在带子里。
-  expect(band - 15, "不在上沿那条带子里").toBeGreaterThan(at.tree.top + EDGE + 24);
-  expect(await holdAt(page, x, band - 15), `停在 ${(band - 15).toFixed(1)}（压住的那一截上沿 ${at.dock.top}）`).toBe(0);
-  // 真贴边带里、离树下沿 48 以外（不扣的话不在带子里）：往下滚。
-  const y = band + cover / 2;
-  expect(y).toBeLessThan(at.tree.bottom - EDGE);
-  await stopAt(page, x, y);
-  await expect.poll(() => scrollTopOf(page), `停在 ${y.toFixed(1)}（树下沿 ${at.tree.bottom}，压住 ${cover.toFixed(1)}）`).toBeGreaterThan(5);
+  // ① 真贴边带上沿往上 `BAND_MARGIN`：不滚。
+  const above = band - BAND_MARGIN;
+  expect(above, "不在上沿那条带子里").toBeGreaterThan(at.tree.top + EDGE + 24);
+  expect(await holdAt(page, x, above), `停在 ${above.toFixed(1)}（真贴边带上沿 ${band.toFixed(1)}，压住 ${cover.toFixed(1)}）`).toBe(0);
+  // ② 真贴边带上沿往下 `BAND_MARGIN`（离树下沿 48 以外）：滚。离边线近滚得慢（每秒 BAND_MARGIN / 48 × 600），只问滚没滚。
+  const below = band + BAND_MARGIN;
+  expect(below).toBeLessThan(at.tree.bottom - EDGE - BAND_MARGIN);
+  await stopAt(page, x, below);
+  await expect.poll(() => scrollTopOf(page), `停在 ${below.toFixed(1)}（真贴边带上沿 ${band.toFixed(1)}，压住 ${cover.toFixed(1)}）`).toBeGreaterThan(0);
   await cancel(page);
 });
 
