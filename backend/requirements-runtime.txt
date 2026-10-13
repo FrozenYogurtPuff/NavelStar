@@ -5,7 +5,7 @@ fastapi==0.141.1
 starlette==1.6.0
 uvicorn==0.52.4
 pydantic==2.13.4
-pydantic-ai-slim[openai,ag-ui,anthropic]==2.34.0
+pydantic-ai-slim[openai,ag-ui,anthropic]==2.53.0
 openai==3.5.0
 # 服务商档案选 Anthropic 协议（Messages API）时走 pydantic-ai 的 AnthropicModel（2026-10-05）。
 anthropic==1.11.0
