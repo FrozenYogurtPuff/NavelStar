@@ -57,6 +57,14 @@ button {
   color: #172c2a;
 }
 
+/*
+  正文选区浮层接上原生选区时那一段的字色（`PlainTextManuscript.tsx` 的 `KEPT_SELECTION_HIGHLIGHT`），同上面 `::selection` 的 `color`。
+  底色是浮层那几块自己画的（同上面的 `background`），这里只换字：夜间那一档浅色字落在浅黄上看不清，原生选区会把字换深。
+*/
+::highlight(manuscript-kept-selection) {
+  color: #172c2a;
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(125, 112, 98, 0.32) transparent;

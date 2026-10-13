@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   defaultBeatColor,
   manuscriptCharacterCount,
@@ -572,6 +573,111 @@ function rangeBetween(editor: HTMLElement, from: number, to: number): Range | nu
 }
 
 /**
+ * 一个空格多宽（这一份字体、字号，加上字距）：浏览器给选中的换行处画的就是这么宽一小截（10-14 量的：样例书 20px 宋体，空格 5.1 + 字距
+ * `tracking-[0.01em]` 0.2 = 5.3，和原生那一截对上）。量不到（jsdom 没有 canvas）按 0.25em。
+ */
+const spaceWidths = new Map<string, number>();
+function spaceWidth(style: CSSStyleDeclaration): number {
+  const fontSize = Number.parseFloat(style.fontSize) || 16;
+  const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  let width = spaceWidths.get(font);
+  if (width === undefined) {
+    const context = typeof document === "undefined" ? null : document.createElement("canvas").getContext?.("2d") ?? null;
+    width = fontSize * 0.25;
+    if (context !== null) {
+      context.font = font;
+      const measured = context.measureText(" ").width;
+      if (measured > 0) width = measured;
+    }
+    spaceWidths.set(font, width);
+  }
+  return width + (Number.parseFloat(style.letterSpacing) || 0);
+}
+
+/**
+ * 选区浮层那几块（`selectionVisuals`：原生选区离开正文以后接上它）。**照浏览器自己画选区的样子量**，点一下协作栏，选区不换样子：
+ *
+ * - **一行一块、满行高**：`line-height` 那么高（样例书 20px 字、行高 43），不是字那么高（29）——上下各 7 的行距也涂上，几行连成一片，
+ *   同 `::selection`。~~`rangeRects` 那几块、`rounded-[2px]`~~ 只有字高，一行一条带圆角的，叠在原生那层上就是作者截到的「两层」。
+ * - **同一行的几块并成一块**：一行里跨了几个字节点（段落之间的占位）也只画一块。块是不透明的，叠两块看不出来，但一块就够了。
+ * - **跨到下一行的那几行，行尾多一小截**：浏览器给选中的换行画一个空格宽，自动折行的那几行涂到正文那一栏的右沿。这里统一画「行尾 + 一个空格
+ *   宽，不过右沿」——两种量到的都对得上（10-14 真浏览器：984.2 → 989.5 是折行、479.2 → 484.5 是换行）。只选到换行处、一个字没有的那一行
+ *   （空段）也是那一小截。选区的最后一行不加：选区停在那一行里。
+ * - 末尾那一行要是只是一个换行处（选到了下一行的行首），浏览器那一行不涂，这里也不画。
+ *
+ * 量不到回空表（同 `rangeRects`）。
+ */
+function selectionLineRects(editor: HTMLElement, scroll: HTMLElement, from: number, to: number): RelativeRect[] {
+  const range = rangeBetween(editor, from, to);
+  if (range === null || typeof range.getClientRects !== "function") return [];
+  const lines: { top: number; bottom: number; left: number; right: number }[] = [];
+  for (const rect of Array.from(range.getClientRects())) {
+    if (rect.height <= 0) continue;
+    const middle = rect.top + rect.height / 2;
+    const line = lines.find((one) => middle > one.top && middle < one.bottom);
+    if (line === undefined) {
+      lines.push({ top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right });
+    } else {
+      line.top = Math.min(line.top, rect.top);
+      line.bottom = Math.max(line.bottom, rect.bottom);
+      line.left = Math.min(line.left, rect.left);
+      line.right = Math.max(line.right, rect.right);
+    }
+  }
+  lines.sort((a, b) => a.top - b.top);
+  while (lines.length > 0 && lines[lines.length - 1].right - lines[lines.length - 1].left < 1) lines.pop();
+  if (lines.length === 0) return [];
+  const style = getComputedStyle(editor);
+  const leading = Number.parseFloat(style.lineHeight);
+  const editorRect = editor.getBoundingClientRect();
+  const columnRight = editorRect.right - (Number.parseFloat(style.paddingRight) || 0);
+  const lineEnd = spaceWidth(style);
+  const scrollRect = scroll.getBoundingClientRect();
+  return lines.map((line, index) => {
+    const glyphs = line.bottom - line.top;
+    const height = Number.isFinite(leading) && leading > glyphs ? leading : glyphs;
+    const top = line.top + glyphs / 2 - height / 2;
+    const right = index < lines.length - 1 ? Math.max(line.right, Math.min(line.right + lineEnd, columnRight)) : line.right;
+    return {
+      top: top - scrollRect.top + scroll.scrollTop,
+      left: line.left - scrollRect.left + scroll.scrollLeft,
+      width: Math.max(1, right - line.left),
+      height,
+    };
+  });
+}
+
+/** 焦点落进去就会把文档选区换进去的那几种：文本框、能打字的输入框、可编辑区。 */
+const NON_TEXT_INPUTS = new Set(["button", "checkbox", "color", "file", "image", "radio", "range", "reset", "submit"]);
+function takesTyping(element: HTMLElement): boolean {
+  if (element instanceof HTMLTextAreaElement || element.isContentEditable) return true;
+  return element instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(element.type);
+}
+
+/**
+ * 浏览器此刻是不是在这个编辑区里画着原生选区：选区碰到这里面（起点或终点在里面）、而且没折叠。**不看焦点**：章内查找按 ↑↓ / 回车选中一处
+ * 命中时，焦点在查找框里，选区照样落在正文上、照样画着（`ManuscriptReveal`）。
+ */
+function nativeSelectionPaintsIn(editor: HTMLElement | null): boolean {
+  const selection = typeof window === "undefined" ? null : window.getSelection();
+  if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) return false;
+  return selectionTouches(editor, selection);
+}
+
+/**
+ * 选区浮层接上的时候，那一段字也换成选区的字色（`index.css` 的 `::highlight(manuscript-kept-selection)`，同 `::selection` 的 `color`）。
+ * 浮层画在字底下，只管底色；夜间那一档是浅色字，原生选区会把字换成深色，浮层换不了，用 CSS 自定义高亮换（不支持的浏览器字色照旧）。
+ * 主界面、浮窗章卡、全屏编辑各登记各的一段，合成同一个 `Highlight`。
+ */
+const KEPT_SELECTION_HIGHLIGHT = "manuscript-kept-selection";
+const keptSelectionRanges = new Map<symbol, Range>();
+function publishKeptSelections(): void {
+  if (typeof CSS === "undefined" || !("highlights" in CSS) || typeof Highlight === "undefined") return;
+  if (keptSelectionRanges.size === 0) CSS.highlights.delete(KEPT_SELECTION_HIGHLIGHT);
+  else CSS.highlights.set(KEPT_SELECTION_HIGHLIGHT, new Highlight(...keptSelectionRanges.values()));
+}
+
+/**
  * 正文里**一个点**（拆的切点）落在哪儿。
  *
  * 不走 `rangeRects`：塌缩的区间 `getClientRects()` 回的是空表，`getBoundingClientRect()`
@@ -900,6 +1006,12 @@ export function PlainTextManuscript({
     readonly { label: Extract<LiveBeatLabel, { of: "added" }> & LiveFaint; rect: RelativeRect }[]
   >([]);
   const [selectionVisuals, setSelectionVisuals] = useState<readonly RelativeRect[]>([]);
+  /**
+   * 浏览器此刻在不在这个编辑区里画原生选区（`nativeSelectionPaintsIn`）。画着的时候选区浮层不画：任何时刻屏幕上只有一层选区底色（作者 10-13：
+   * 「现在选中文本，有两层阴影，能不能合并成一层，感觉是个 ui bug」）。原生选区离开正文（焦点去了协作栏的框）浮层才接上。
+   */
+  const [nativeSelectionHere, setNativeSelectionHere] = useState(false);
+  const keptSelectionToken = useRef(Symbol("kept-selection"));
   /** 正式页面上改完的那一截（`landing`）：范围和量到的矩形。`null` = 没有，或者作者动过字、对不上了。 */
   const [landingVisual, setLandingVisual] = useState<{ from: number; to: number; rects: readonly RelativeRect[] } | null>(null);
   /** 这一号 `landing` 到来那一刻的正文：之后量的时候正文不是它了（作者动过字），那一层就撤掉。 */
@@ -929,6 +1041,7 @@ export function PlainTextManuscript({
   const resetFocus = useCallback(() => {
     savedSelectionRef.current = null;
     setSelectionVisuals([]);
+    setNativeSelectionHere(false);
     const nativeSelection = window.getSelection();
     // 嵌在浮窗里：只清自己这一块里的（见 `embedded`）。
     if (nativeSelection !== null && (!embedded || selectionTouches(editorRef.current, nativeSelection))) {
@@ -956,7 +1069,7 @@ export function PlainTextManuscript({
       setSelectionVisuals([]);
       return;
     }
-    setSelectionVisuals(rangeRects(editor, scroll, saved.from, saved.to));
+    setSelectionVisuals(selectionLineRects(editor, scroll, saved.from, saved.to));
   }, [chapterKey]);
 
   const measureBeatVisuals = useCallback(() => {
@@ -1100,6 +1213,7 @@ export function PlainTextManuscript({
     ) {
       return;
     }
+    setNativeSelectionHere(nativeSelectionPaintsIn(editor));
 
     const range = nativeSelection.getRangeAt(0);
     const rawText = normalizeEditorText(editor);
@@ -1120,7 +1234,7 @@ export function PlainTextManuscript({
       };
       const scroll = scrollRef.current;
       setSelectionVisuals(
-        scroll === null ? [] : rangeRects(editor, scroll, from, rawTo),
+        scroll === null ? [] : selectionLineRects(editor, scroll, from, rawTo),
       );
     } else {
       savedSelectionRef.current = null;
@@ -1247,8 +1361,12 @@ export function PlainTextManuscript({
    * **只在看不见的时候滚。** 每按一次 ↑↓ 都硬滚一次，正文会在已经看得见的两处之间
    * 来回弹。jsdom 里所有 rect 都是 0，于是这一段在测试里从不触发——滚屏这件事本来就
    * 只有真浏览器量得准（同一个理由写在文件头上那段行距注释里）。
+   *
+   * **`useLayoutEffect`，放完 / 撤完原生选区当场记下它在不在这里**（~~`useEffect`~~，`nativeSelectionHere`）：底栏引用条那一下把原生选区
+   * 放进正文时，选区浮层可能还画着（作者先点了协作栏）；查找那几下把正文里的原生选区撤掉时，浮层要当场接上。等 `selectionchange` 来再记会
+   * 晚一帧：两层叠一帧，或者一帧什么都没有（e2e 逐帧量到过两层叠的那一帧）。layout effect 里的更新在这一帧画之前就做完。
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (reveal === null || handledRevealRef.current === reveal.requestId) {
       return;
     }
@@ -1269,7 +1387,7 @@ export function PlainTextManuscript({
       const picked = rawText.slice(from, to);
       const hasTextRange = from < to && picked.trim() !== "";
       savedSelectionRef.current = hasTextRange ? { chapterKey, text: picked, from, to } : null;
-      setSelectionVisuals(hasTextRange ? rangeRects(editor, scroll, from, to) : []);
+      setSelectionVisuals(hasTextRange ? selectionLineRects(editor, scroll, from, to) : []);
       onSelectionChangeRef.current?.({
         from,
         to: hasTextRange ? to : from,
@@ -1280,6 +1398,8 @@ export function PlainTextManuscript({
       nativeSelection.removeAllRanges();
       nativeSelection.addRange(range);
     }
+    // 两种走法都当场记下原生选区在不在这里：查找那几下它不在（浮层画命中），别的几下它在（浮层撤）。
+    setNativeSelectionHere(nativeSelectionPaintsIn(editor));
 
     const rect = range.getBoundingClientRect();
     const scrollRect = scroll.getBoundingClientRect();
@@ -1445,6 +1565,8 @@ export function PlainTextManuscript({
     const onDocumentSelectionChange = () => {
       const editor = editorRef.current;
       const nativeSelection = window.getSelection();
+      // 每一次都问：选区离开这里（点了协作栏的框、点了别的地方）也是一次 `selectionchange`，那一下浮层要接上。
+      setNativeSelectionHere(nativeSelectionPaintsIn(editor));
       if (
         editor !== null &&
         nativeSelection !== null &&
@@ -1461,6 +1583,23 @@ export function PlainTextManuscript({
         onDocumentSelectionChange,
       );
   }, [syncSelection]);
+
+  /** 选区浮层这一刻画不画：有一段存着的选区、而且浏览器没在这里画原生那层。 */
+  const keptSelectionShown = selectionVisuals.length > 0 && !nativeSelectionHere;
+  // 浮层画着的时候，同一段登记进 `::highlight`（字色）；不画、换了一段、卸掉都撤。和浮层同一拍（layout effect），不差一帧。
+  useLayoutEffect(() => {
+    const token = keptSelectionToken.current;
+    const saved = savedSelectionRef.current;
+    const editor = editorRef.current;
+    const range = keptSelectionShown && saved !== null && editor !== null ? rangeBetween(editor, saved.from, saved.to) : null;
+    if (range === null) return;
+    keptSelectionRanges.set(token, range);
+    publishKeptSelections();
+    return () => {
+      keptSelectionRanges.delete(token);
+      publishKeptSelections();
+    };
+  }, [keptSelectionShown, selectionVisuals]);
 
   const rangeFromParagraphs = useCallback(
     (
@@ -2302,8 +2441,36 @@ export function PlainTextManuscript({
                 ? "relative z-[2] min-h-[4em] whitespace-pre-wrap break-words px-1 py-3 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
                 : "relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
             }
-            onPointerDown={beginInitialBeatSelection}
-            onBlur={onBlur}
+            onPointerDown={(event) => {
+              /*
+                主键在正文里按下去：浏览器接手这里的选区（落一个光标、或者拖着划一段），浮层这一刻就撤。等 `selectionchange` 来再撤会慢
+                一拍：那个事件是异步派的，拖出来的原生选区先画了一帧，浮层还在，两层叠着（e2e 逐帧量到过 1 帧）。之后的 `selectionchange`
+                照常按真的选区重算。
+              */
+              if (event.button === 0) setNativeSelectionHere(true);
+              beginInitialBeatSelection(event);
+            }}
+            onBlur={(event) => {
+              onBlur?.();
+              /*
+                焦点离开正文（点进协作栏的框……）：原生选区跟着搬走，选区浮层要接上。只等 `selectionchange` 会空几帧——那个事件异步派，
+                React 再排一拍（e2e 量到过：点完协作栏紧接着那一次采样浮层还没有，下一次才有，中间那几帧选区什么底色都没有）。两手：
+
+                - 焦点去的是能打字的地方（输入框、文本框、别处的可编辑区）：浏览器一定把文档选区换进那里，这一下就记成「不在这里」，
+                  浮层跟着这次失焦一起画出来。
+                - 去别处（按钮、空白处）选区可能还留在正文里画着：下一帧画之前（rAF 回调里，这时焦点、选区都换完了）按真的选区记一次，
+                  `flushSync` 当场提交（同 `centerSqueeze.ts`）。
+
+                之后的 `selectionchange` 照常再记一遍，结果一样。
+              */
+              const next = event.relatedTarget;
+              if (next instanceof HTMLElement && !(editorRef.current?.contains(next) ?? false) && takesTyping(next)) {
+                setNativeSelectionHere(false);
+              }
+              window.requestAnimationFrame(() => {
+                flushSync(() => setNativeSelectionHere(nativeSelectionPaintsIn(editorRef.current)));
+              });
+            }}
             onCompositionStart={() => {
               composingRef.current = true;
             }}
@@ -2458,12 +2625,19 @@ export function PlainTextManuscript({
           ))}
         </div>
       )}
-      {selectionVisuals.length > 0 && (
-        <div data-selection-overlay aria-hidden="true" className="pointer-events-none absolute inset-0 z-[6]">
+      {keptSelectionShown && (
+        /*
+          选区浮层：焦点移走以后（点进底部协作栏的框）正文那段选区还看得见（`b16cc81`）。**只在原生选区不在这里画的时候画**
+          （`nativeSelectionHere`），接上以后照原生那层的样子：颜色同 `index.css` 的 `::selection`（`#f4dba4`，不透明），一行一块满行高
+          （`selectionLineRects`），**画在字底下**（`z-[1]`，正文是 `z-[2]`）——原生选区本来就画在正文那一层里、字的底下、节拍色带的底下，
+          这里同一个先后。字色交给 `::highlight`（`KEPT_SELECTION_HIGHLIGHT`）。~~`z-[6]`、`rounded-[2px] bg-[#d9a84e]/35`~~：只有字那么高、
+          一行一条带圆角，盖在字上；原生选区还在的时候它也画，作者 10-13 截到的就是两层叠在一起。
+        */
+        <div data-selection-overlay aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1]">
           {selectionVisuals.map((rect, index) => (
             <div
               key={`selection-${index}`}
-              className="absolute rounded-[2px] bg-[#d9a84e]/35"
+              className="absolute bg-[#f4dba4]"
               style={{
                 top: rect.top,
                 left: rect.left,
