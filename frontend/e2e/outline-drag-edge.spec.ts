@@ -8,9 +8,11 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  * 详情：1440 × 900、这一块 556，大纲看得见 225～581、协作栏上沿 651.5 高 249，贴边带从 581 − 249 − 48 = 284 起，按住把手停在大纲
  * 中间，大纲自己往下滚。换过位置时协作栏在中间那一格底下，横着根本不压这一块，也照样扣。
  *
- * 每一条真拿鼠标按住把手拖起来（落点提示那一行出来了才算拖起来了），挪到算好的那一点**停住不动**——之后 `scrollTop` 再变，只能是
- * `dragAutoScroll.ts` 那一圈 rAF 在滚。那一点都按这一刻量到的树 / 协作栏的矩形现算，先断言摆法真是这条要问的那一种。Esc 取消，书不动，
- * 所以几条共用一套世界。不拦网络（README 第 1 条）。
+ * 每一条真拿鼠标按住把手拖起来（落点提示那一行出来了才算拖起来了），挪到算好的那一点**停住不动**，把树滚回顶上，再看它自己滚不滚——
+ * 鼠标不动就没有 pointermove，之后 `scrollTop` 再变只能是 `dragAutoScroll.ts` 那一圈 rAF 在滚。先滚回顶上：错的下沿底下，拖起来、
+ * 挪过去的那一路上树就已经在滚（窗口矮时一路滚到底，滚到底就再也看不出滚没滚）；`scrollTop` 是 0 时上沿那条带子也滚不动。
+ * 那一点都按这一刻量到的树 / 协作栏的矩形现算，先断言摆法真是这条要问的那一种。Esc 取消，书不动，所以几条共用一套世界。
+ * 不拦网络（README 第 1 条）。
  *
  * 1. 上下排没换位置、窗口高：协作栏不压大纲 → 停在老贴边带里（离下沿远过 48）不滚；
  * 2. 左右排：协作栏压在树底下 → 停在协作栏上沿往上 48 以内（离树下沿远过 48）往下滚；
@@ -52,7 +54,8 @@ async function open(page: Page, height: number, patch: Record<string, unknown>) 
 }
 
 type Rect = { top: number; bottom: number; left: number; right: number; height: number };
-type Geometry = { tree: Rect; dock: Rect; scrollTop: number; scrollMax: number };
+/** 树、协作栏此刻的矩形（树滚到哪不影响它自己的矩形），树最多能往下滚多少。 */
+type Geometry = { tree: Rect; dock: Rect; scrollMax: number };
 
 async function geometry(page: Page): Promise<Geometry> {
   return tree(page).evaluate((el) => {
@@ -62,7 +65,7 @@ async function geometry(page: Page): Promise<Geometry> {
     };
     const dock = document.querySelector("[data-collab-dock]");
     if (dock === null) throw new Error("这一页没有协作栏");
-    return { tree: rect(el), dock: rect(dock), scrollTop: el.scrollTop, scrollMax: el.scrollHeight - el.clientHeight };
+    return { tree: rect(el), dock: rect(dock), scrollMax: el.scrollHeight - el.clientHeight };
   });
 }
 
@@ -85,12 +88,19 @@ async function grab(page: Page, id: string): Promise<number> {
   return x;
 }
 
-/** 挪到 (x, y) 停住，停 `HOLD_MS`，回停之前 / 之后的 `scrollTop`。 */
-async function holdAt(page: Page, x: number, y: number): Promise<{ before: number; after: number }> {
+/** 挪到 (x, y) 停住，把树滚回顶上。之后鼠标不再动。 */
+async function stopAt(page: Page, x: number, y: number) {
   await page.mouse.move(x, y, { steps: 6 });
-  const before = await scrollTopOf(page);
+  await tree(page).evaluate((el) => {
+    el.scrollTop = 0;
+  });
+}
+
+/** 停在 (x, y)、树滚回顶上，停 `HOLD_MS`，回那时的 `scrollTop`：不滚就还是 0。 */
+async function holdAt(page: Page, x: number, y: number): Promise<number> {
+  await stopAt(page, x, y);
   await page.waitForTimeout(HOLD_MS);
-  return { before, after: await scrollTopOf(page) };
+  return scrollTopOf(page);
 }
 
 async function cancel(page: Page) {
@@ -105,7 +115,6 @@ test("上下排没换位置、1440 × 900、这一块 556：协作栏压的是�
   const at = await geometry(page);
   expect(at.dock.height, "协作栏展开着").toBeGreaterThan(100);
   expect(at.dock.top, "协作栏整个在大纲下面").toBeGreaterThanOrEqual(at.tree.bottom);
-  expect(at.scrollTop).toBe(0);
   expect(at.scrollMax, "树滚得动，「不滚」才有意思").toBeGreaterThan(100);
   // 老下沿（整截扣协作栏）的贴边带起点和真下沿的贴边带起点，停在两者正中：老代码在这里滚得飞快。
   const oldBand = at.tree.bottom - at.dock.height - EDGE;
@@ -113,8 +122,7 @@ test("上下排没换位置、1440 × 900、这一块 556：协作栏压的是�
   expect(y, "不在上沿那条带子里").toBeGreaterThan(at.tree.top + EDGE + 24);
   expect(y, "离树下沿远过 48").toBeLessThan(at.tree.bottom - EDGE - 24);
   expect(y, "在老贴边带里").toBeGreaterThan(oldBand + 24);
-  const { before, after } = await holdAt(page, x, y);
-  expect(after, `停在 ${y.toFixed(1)}（树 ${at.tree.top}～${at.tree.bottom}，协作栏上沿 ${at.dock.top}）`).toBe(before);
+  expect(await holdAt(page, x, y), `停在 ${y.toFixed(1)}（树 ${at.tree.top}～${at.tree.bottom}，协作栏上沿 ${at.dock.top}）`).toBe(0);
   await cancel(page);
 });
 
@@ -124,13 +132,11 @@ test("左右排：协作栏压在树底下 → 停在协作栏上沿往上 48 �
   const at = await geometry(page);
   expect(at.dock.left < at.tree.right && at.dock.right > at.tree.left, "协作栏横着压着树").toBe(true);
   expect(at.dock.top, "协作栏上沿在树下沿以上").toBeLessThan(at.tree.bottom - EDGE - 48);
-  expect(at.scrollTop).toBe(0);
   expect(at.scrollMax).toBeGreaterThan(100);
   const y = at.dock.top - EDGE / 2;
   expect(at.tree.bottom - y, "离树下沿远过 48").toBeGreaterThan(EDGE + 24);
-  await page.mouse.move(x, y, { steps: 6 });
-  const before = await scrollTopOf(page);
-  await expect.poll(() => scrollTopOf(page), `停在 ${y.toFixed(1)}（协作栏上沿 ${at.dock.top}）`).toBeGreaterThan(before + 20);
+  await stopAt(page, x, y);
+  await expect.poll(() => scrollTopOf(page), `停在 ${y.toFixed(1)}（协作栏上沿 ${at.dock.top}）`).toBeGreaterThan(20);
   await cancel(page);
 });
 
@@ -141,18 +147,16 @@ test("上下排没换位置、窗口矮（1440 × 700）：协作栏压住大纲
   const cover = at.tree.bottom - at.dock.top;
   expect(cover, "协作栏压住了一截，但远不到它自己的高").toBeGreaterThan(4);
   expect(cover).toBeLessThan(EDGE);
-  expect(at.scrollTop).toBe(0);
   expect(at.scrollMax).toBeGreaterThan(100);
   const band = at.dock.top - EDGE;
   // 真贴边带上沿往上 15：按协作栏整个的高扣（老代码）这里早就在带子里。
-  const outside = await holdAt(page, x, band - 15);
-  expect(outside.after, `停在 ${(band - 15).toFixed(1)}（压住的那一截上沿 ${at.dock.top}）`).toBe(outside.before);
+  expect(band - 15, "不在上沿那条带子里").toBeGreaterThan(at.tree.top + EDGE + 24);
+  expect(await holdAt(page, x, band - 15), `停在 ${(band - 15).toFixed(1)}（压住的那一截上沿 ${at.dock.top}）`).toBe(0);
   // 真贴边带里、离树下沿 48 以外（不扣的话不在带子里）：往下滚。
   const y = band + cover / 2;
   expect(y).toBeLessThan(at.tree.bottom - EDGE);
-  await page.mouse.move(x, y, { steps: 3 });
-  const before = await scrollTopOf(page);
-  await expect.poll(() => scrollTopOf(page), `停在 ${y.toFixed(1)}（树下沿 ${at.tree.bottom}，压住 ${cover.toFixed(1)}）`).toBeGreaterThan(before + 5);
+  await stopAt(page, x, y);
+  await expect.poll(() => scrollTopOf(page), `停在 ${y.toFixed(1)}（树下沿 ${at.tree.bottom}，压住 ${cover.toFixed(1)}）`).toBeGreaterThan(5);
   await cancel(page);
 });
 
@@ -163,12 +167,10 @@ test("换过位置（右边那一格 860、左右排）：协作栏在中间那�
   expect(at.dock.height).toBeGreaterThan(100);
   expect(at.dock.right, "协作栏横着在树左边").toBeLessThanOrEqual(at.tree.left);
   expect(at.dock.top, "协作栏上沿比树下沿高得多").toBeLessThan(at.tree.bottom - EDGE - 100);
-  expect(at.scrollTop).toBe(0);
   expect(at.scrollMax).toBeGreaterThan(100);
   const y = at.dock.top - EDGE / 2;
   expect(y).toBeGreaterThan(at.tree.top + EDGE + 24);
-  const { before, after } = await holdAt(page, x, y);
-  expect(after, `停在 ${y.toFixed(1)}（协作栏 ${at.dock.left}～${at.dock.right}，树 ${at.tree.left}～${at.tree.right}）`).toBe(before);
+  expect(await holdAt(page, x, y), `停在 ${y.toFixed(1)}（协作栏 ${at.dock.left}～${at.dock.right}，树 ${at.tree.left}～${at.tree.right}）`).toBe(0);
   await cancel(page);
 });
 
@@ -179,20 +181,16 @@ test("拖的时候协作栏收起：照收起后的高算——收起之前停�
   const at = await geometry(page);
   expect(at.dock.left < at.tree.right && at.dock.right > at.tree.left).toBe(true);
   expect(at.dock.top).toBeLessThan(at.tree.bottom - EDGE - 48);
-  expect(at.scrollTop).toBe(0);
-  // 贴着带子里侧那一道，滚得慢（每秒百来像素）：收起之前滚出去的不多，收起之后树还有得滚。
-  const y = at.dock.top - EDGE + 8;
-  await page.mouse.move(x, y, { steps: 6 });
-  await expect.poll(() => scrollTopOf(page), `收起之前停在 ${y.toFixed(1)}（协作栏上沿 ${at.dock.top}）`).toBeGreaterThan(0);
+  const y = at.dock.top - EDGE / 2;
+  await stopAt(page, x, y);
+  await expect.poll(() => scrollTopOf(page), `收起之前停在 ${y.toFixed(1)}（协作栏上沿 ${at.dock.top}）`).toBeGreaterThan(20);
   // 收起：真点那颗按钮会先松开鼠标、拖动就结束了，所以直接派一个 click（指针还按着、拖动还在）。
   await page.getByRole("button", { name: "收起协作栏" }).evaluate((button) => (button as HTMLButtonElement).click());
   await expect.poll(async () => (await geometry(page)).dock.height, "收起了").toBe(0);
   await expect(tree(page).locator("[data-drop-label]"), "还在拖").toBeVisible();
   const after = await geometry(page);
-  expect(after.scrollMax - after.scrollTop, "树还滚得动").toBeGreaterThan(60);
+  expect(after.scrollMax, "收起之后树还滚得动").toBeGreaterThan(60);
   expect(after.tree.bottom - y, "离树下沿远过 48").toBeGreaterThan(EDGE + 24);
-  const settled = await scrollTopOf(page);
-  await page.waitForTimeout(HOLD_MS);
-  expect(await scrollTopOf(page), `收起之后停在 ${y.toFixed(1)}（树下沿 ${after.tree.bottom}）`).toBe(settled);
+  expect(await holdAt(page, x, y), `收起之后停在 ${y.toFixed(1)}（树下沿 ${after.tree.bottom}）`).toBe(0);
   await cancel(page);
 });
