@@ -6176,14 +6176,22 @@ export function WriteSurface() {
   // 函数自己会在到头的时候什么都不做。
   const { undo, redo } = history;
 
-  const showMatch = (match: { start: number; end: number }) => {
+  const showMatch = (match: { start: number; end: number }, keepFocus = false) => {
     revealCountRef.current += 1;
     setReveal({
       start: match.start,
       end: match.end,
       requestId: revealCountRef.current,
+      ...(keepFocus ? { keepFocus: true } : {}),
     });
   };
+  /**
+   * 章内查找停到一处：手在查找框里，**不许把选区放进正文**（`ManuscriptReveal.keepFocus`）。~~同 `showMatch`~~：原生选区放进正文，Chrome
+   * 把焦点一起挪进去，查找框里接着打的字、按的回车落进正文（10-14，「北衙」→「衙衙」）。
+   */
+  const showFindMatch = (match: { start: number; end: number }) => showMatch(match, true);
+  /** 关章内查找时把查找停着的那一处放回正文、焦点回正文（`restoreSelectionToken`）。 */
+  const [restoreSelectionToken, setRestoreSelectionToken] = useState(0);
 
   /**
    * 关掉章内查找。**一个字都不写回正文。**
@@ -6195,6 +6203,8 @@ export function WriteSurface() {
   const closeFind = () => {
     setFinding(false);
     setReveal(null);
+    // 查找开着的时候命中只画在浮层上；关掉就把它变成正文里真的选区、焦点回正文（作者没在正文里另选过的话）。
+    setRestoreSelectionToken((value) => value + 1);
   };
 
   /**
@@ -6829,7 +6839,7 @@ export function WriteSurface() {
             onTextChange={(next, edits) =>
               session.setDraftText(chapter.id, next, edits)
             }
-            onReveal={showMatch}
+            onReveal={showFindMatch}
             onClose={closeFind}
           />
         )}
@@ -6864,6 +6874,7 @@ export function WriteSurface() {
             chapterTitle={chapterLabel}
             text={text}
             resetSelectionToken={resetSelectionToken}
+            restoreSelectionToken={restoreSelectionToken}
             beatBands={beatBands}
             /*
               live 正画着的那一条在这一章正文上的候选范围（L4b）。**另铺一层**，真实

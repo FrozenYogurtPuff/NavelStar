@@ -358,6 +358,15 @@ export type ManuscriptReveal = {
   start: number;
   end: number;
   requestId: number;
+  /**
+   * **作者的手在别处，不许把选区放进正文**（章内查找：打字、输入法上屏、回车、点 ↑↓ / 区分大小写，都是手在查找框里的时候）。
+   * 命中那一处由编辑器自己画（选区浮层，同焦点移走以后那一段选区的画法），记成这一层存着的选区、照样报上去（底栏引用条照旧
+   * 印出那几个字），需要的话滚进视野；原生选区、焦点一样都不碰。
+   *
+   * 为什么要这一手：原生选区放进可编辑区，Chrome 会把焦点一起挪进来——查找框里接着打的字、按的回车就落进正文，换掉选中的命中
+   * （10-14 真浏览器量的，main 13a296d 上「北衙」打着打着成了「衙衙」）。不给（底栏引用条、粘贴后放光标）照旧选中原生选区。
+   */
+  keepFocus?: boolean;
 };
 
 type PlainTextManuscriptProps = {
@@ -384,6 +393,12 @@ type PlainTextManuscriptProps = {
   chapterTitle: string;
   text: string;
   resetSelectionToken: number;
+  /**
+   * 「把存着的那段选区放回正文」的一次性请求，形状照 `resetSelectionToken`（变一次做一次）。关章内查找时用：查找开着的时候命中只画在
+   * 浮层上（`ManuscriptReveal.keepFocus`），关掉就把它变成正文里真的选区、焦点回正文，作者接着在那一处写（常见编辑器关查找框都是这样：
+   * 命中留着选中，光标回到文档里）。原生选区已经在正文里（作者自己点进来选过了）就不动他的；什么都没存着也不抢焦点。
+   */
+  restoreSelectionToken?: number;
   beatBands?: readonly ManuscriptBeatBand[];
   /**
    * live 正画着的那一条提议在**这一章**正文上的候选范围（`liveBandsOf`，红绿口径同树上）。
@@ -540,6 +555,20 @@ function rangeRects(
     width: Math.max(2, rect.width),
     height: rect.height,
   }));
+}
+
+/** 正文里 `[from, to)` 那一段的 `Range`。偏移落在节点外时是 `null`。 */
+function rangeBetween(editor: HTMLElement, from: number, to: number): Range | null {
+  const startPoint = domPointAtOffset(editor, from);
+  const endPoint = domPointAtOffset(editor, to);
+  const range = document.createRange();
+  try {
+    range.setStart(startPoint.node, startPoint.offset);
+    range.setEnd(endPoint.node, endPoint.offset);
+  } catch {
+    return null;
+  }
+  return range;
 }
 
 /**
@@ -775,6 +804,7 @@ export function PlainTextManuscript({
   chapterTitle,
   text,
   resetSelectionToken,
+  restoreSelectionToken = 0,
   beatBands = NO_BEAT_BANDS,
   liveBands = NO_BANDS,
   liveBeatLabels = NO_BEAT_LABELS,
@@ -823,6 +853,7 @@ export function PlainTextManuscript({
    */
   const composingRef = useRef(false);
   const previousResetTokenRef = useRef(resetSelectionToken);
+  const previousRestoreTokenRef = useRef(restoreSelectionToken);
   const onTextChangeRef = useRef(onTextChange);
   const onSelectionChangeRef = useRef(onSelectionChange);
   const onBeatRangesDraftRef = useRef(onBeatRangesDraft);
@@ -1204,10 +1235,14 @@ export function PlainTextManuscript({
   }, [beatBands, beatVisuals, chapterKey, writingTarget]);
 
   /**
-   * 章内查找点名的那一处：选中它，需要的话滚到看得见。
+   * 章内查找点名的那一处（还有底栏引用条、粘贴后放光标，都走 `reveal`）：选中它，需要的话滚到看得见。
    *
-   * **不抢焦点。** 作者这时候手在查找框里，`editor.focus()` 会把他打的字截走。选区是
-   * 文档级的，不焦点也画得出来（浏览器画得淡一些，这是它的规矩，不是这里的 bug）。
+   * ~~**不抢焦点。** 作者这时候手在查找框里，`editor.focus()` 会把他打的字截走。选区是文档级的，不焦点也画得出来（浏览器画得淡一些，
+   * 这是它的规矩，不是这里的 bug）。~~ 这里确实没调 `focus()`，可 `addRange` 把选区放进可编辑区时 Chrome 把焦点一起挪了进来（10-14 真浏览器
+   * 量的，main 13a296d）：查找框里接着打的字、按的回车落进正文，换掉选中的命中——「北衙」打着打着成了「衙衙」，回车把命中换成一个换行，
+   * 作者的书被悄悄改坏。所以章内查找那几下（`keepFocus`）**不碰原生选区**：命中记成这一层存着的选区、画在选区浮层上（同焦点移走以后那一段
+   * 选区的画法），照样报上去，焦点留在查找框里。原生选区这时要是还落在正文里（作者点进正文选过一段，再点 ↓ 按钮），先撤掉，免得屏幕上两处
+   * 都像选区。别的几路（底栏引用条、粘贴后放光标）作者的手不在别的框里，照旧选中原生选区，焦点跟着进正文正是要的。
    *
    * **只在看不见的时候滚。** 每按一次 ↑↓ 都硬滚一次，正文会在已经看得见的两处之间
    * 来回弹。jsdom 里所有 rect 都是 0，于是这一段在测试里从不触发——滚屏这件事本来就
@@ -1226,17 +1261,25 @@ export function PlainTextManuscript({
     const rawText = normalizeEditorText(editor);
     const from = clamp(Math.min(reveal.start, reveal.end), 0, rawText.length);
     const to = clamp(Math.max(reveal.start, reveal.end), from, rawText.length);
-    const startPoint = domPointAtOffset(editor, from);
-    const endPoint = domPointAtOffset(editor, to);
-    const range = document.createRange();
-    try {
-      range.setStart(startPoint.node, startPoint.offset);
-      range.setEnd(endPoint.node, endPoint.offset);
-    } catch {
-      return;
+    const range = rangeBetween(editor, from, to);
+    if (range === null) return;
+    if (reveal.keepFocus === true) {
+      if (selectionTouches(editor, nativeSelection)) nativeSelection.removeAllRanges();
+      // 记法同 `syncSelection`：一段全是空白的不算选中，报成那一处的光标。
+      const picked = rawText.slice(from, to);
+      const hasTextRange = from < to && picked.trim() !== "";
+      savedSelectionRef.current = hasTextRange ? { chapterKey, text: picked, from, to } : null;
+      setSelectionVisuals(hasTextRange ? rangeRects(editor, scroll, from, to) : []);
+      onSelectionChangeRef.current?.({
+        from,
+        to: hasTextRange ? to : from,
+        text: hasTextRange ? picked : "",
+        paragraphIndex: paragraphIndexAt(rawText, from),
+      });
+    } else {
+      nativeSelection.removeAllRanges();
+      nativeSelection.addRange(range);
     }
-    nativeSelection.removeAllRanges();
-    nativeSelection.addRange(range);
 
     const rect = range.getBoundingClientRect();
     const scrollRect = scroll.getBoundingClientRect();
@@ -1246,7 +1289,27 @@ export function PlainTextManuscript({
         rect.top - scrollRect.top + scroll.scrollTop - 72,
       );
     }
-  }, [reveal]);
+  }, [chapterKey, reveal]);
+
+  /**
+   * 「把存着的那段选区放回正文」（`restoreSelectionToken`，关章内查找时）：命中那一处变成正文里真的选区、焦点回正文。原生选区已经在正文里
+   * 选着一段（作者自己点进来选过）就不动；存着的那段对不上正文了（替换改了字）、或者什么都没存，也不动、不抢焦点。
+   */
+  useEffect(() => {
+    if (previousRestoreTokenRef.current === restoreSelectionToken) return;
+    previousRestoreTokenRef.current = restoreSelectionToken;
+    const editor = editorRef.current;
+    const saved = savedSelectionRef.current;
+    const nativeSelection = window.getSelection();
+    if (editor === null || nativeSelection === null || saved === null || saved.chapterKey !== chapterKey) return;
+    if (nativeSelection.rangeCount > 0 && !nativeSelection.isCollapsed && selectionTouches(editor, nativeSelection)) return;
+    if (normalizeEditorText(editor).slice(saved.from, saved.to) !== saved.text) return;
+    const range = rangeBetween(editor, saved.from, saved.to);
+    if (range === null) return;
+    editor.focus({ preventScroll: true });
+    nativeSelection.removeAllRanges();
+    nativeSelection.addRange(range);
+  }, [chapterKey, restoreSelectionToken]);
 
   /**
    * 正式页面上改完的那一截：每一号滚一次，只在看不见的时候滚（同 `reveal` 那一段的口径），**不碰选区**。

@@ -115,6 +115,17 @@ export function FindReplaceBar({
     setCursor(0);
   };
 
+  /**
+   * ↑ / ↓、「区分大小写」按下去不把焦点从查找框里拿走（同浏览器自己的查找条）：作者点完接着打字，字还进查找框。点「替换」「全部替换」
+   * 照旧会拿走焦点，那两下是写正文，本来就不接着打字。
+   */
+  const keepTyping = (event: { preventDefault: () => void }) => event.preventDefault();
+  /**
+   * 「区分大小写」按下去那一刻焦点在哪：勾完放回去。点 label 时浏览器把焦点交给那颗勾选框（按下去那一下拦得住，勾的那一下拦不住，
+   * e2e 量到过），不放回去的话作者点完接着打的字就没地方落了。
+   */
+  const focusBeforeToggle = useRef<HTMLElement | null>(null);
+
   const tally =
     needle === ""
       ? "输入要找的字"
@@ -166,6 +177,7 @@ export function FindReplaceBar({
         type="button"
         aria-label="上一处"
         disabled={total === 0}
+        onMouseDown={keepTyping}
         onClick={() => step(-1)}
         className={action}
       >
@@ -175,6 +187,7 @@ export function FindReplaceBar({
         type="button"
         aria-label="下一处"
         disabled={total === 0}
+        onMouseDown={keepTyping}
         onClick={() => step(1)}
         className={action}
       >
@@ -196,11 +209,22 @@ export function FindReplaceBar({
       >
         全部替换
       </button>
-      <label className="flex items-center gap-1 text-[12px] text-[#756b62]">
+      <label
+        onMouseDown={(event) => {
+          keepTyping(event);
+          focusBeforeToggle.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        className="flex items-center gap-1 text-[12px] text-[#756b62]"
+      >
         <input
           type="checkbox"
           checked={caseSensitive}
-          onChange={(event) => retarget(needle, event.target.checked)}
+          onChange={(event) => {
+            retarget(needle, event.target.checked);
+            const back = focusBeforeToggle.current;
+            focusBeforeToggle.current = null;
+            back?.focus({ preventScroll: true });
+          }}
         />
         区分大小写
       </label>
