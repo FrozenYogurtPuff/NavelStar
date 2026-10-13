@@ -16,8 +16,10 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  * - 上下排（窄过 700）：横线拖大纲那一块的高，上下加起来不变；刷新还是；往两头拖到底停在下限（工具条 + 两三行 / 详情抬头 + 标题框，不压在
  *   底部协作栏底下）。
  * - 双击复原缺省，方向键能挪（Shift 大步）。
+ * - 大纲那棵树不伸出 `<main>`（作者 10-13：「这里UI显示有点交错」）：上下排没拖过 / 拖到最矮、协作栏高，树的下沿 ≤ `<main>` 的下沿，详情抬头
+ *   那一点打到的是详情；左右排对照两列滚到底最后一项在协作栏上方，窗口矮时这一块不被撑出能滚的余量。
  *
- * 截图 `.tmp/fe-story-split/`；详情最窄那两张在 `.tmp/be-story-details-floor/`。
+ * 截图 `.tmp/fe-story-split/`；详情最窄那两张在 `.tmp/be-story-details-floor/`；树不伸出 `<main>` 那几张在 `.tmp/fe-story-split-overlap/`。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -465,6 +467,152 @@ test("上下排：往两头拖到底停在下限——大纲露出工具条和�
   expect((await stored(page)).storyOutlineShare).toBe(lowShare);
   await page.mouse.move(5, 300);
   await page.screenshot({ path: resolve(SHOTS, "4-stacked-floor-bottom.png"), animations: "disabled" });
+});
+
+/**
+ * 大纲那棵树不伸出 `<main>`（作者 10-13：「这里UI显示有点交错」，截图上大纲的下边线画在第 3 个节点上方，第 3 个节点和它那行摘要压在详情的
+ * 抬头上）。原来树的底边余量挂在 `pb` 上（`2.5rem` + 底部协作栏那么高），内边距算在最小高里：协作栏一高，树最矮 12 + 40 + 那么高，`<main>`
+ * 装不下就从底下伸出去。现在那一截是滚动内容最后那一格垫块（`data-scroll-end`），只撑滚动内容。
+ *
+ * 样例世界没配模型，协作栏上多一张「对话暂时停用」，229～249 高——比输入框打满五行还高一点，就是「协作栏展开到会撑出来的高度」；每一条先断言
+ * 这一档按原来那一手确实撑得出来（不然问不出修没修）。截图 2 倍、只截这一块，和作者那张一样大；修前那几张是把修改撤掉跑同一条拍的。
+ */
+const SPILL_SHOTS = resolve(HERE, "../../.tmp/fe-story-split-overlap");
+
+/** 原来树的上下内边距（`pt-3` + `pb` 里的 `2.5rem`），不算协作栏那一截。 */
+const OLD_TREE_PADDING = 12 + 40;
+
+async function dockSpace(page: Page): Promise<number> {
+  return pane(page).evaluate((el) => parseFloat(getComputedStyle(el).getPropertyValue("--collab-dock-space")) || 0);
+}
+
+/**
+ * 大纲那一块装在 `<main>` 里、详情的抬头没被压：树的下沿 ≤ `<main>` 的下沿；详情抬头那一行（线名 · 编号 · 删除）中点打到的是详情里的东西。
+ * 两句都是 soft：撤掉修改时两句各报一次。外加一句：这一块的外框（`overflow-hidden`）没被撑出能滚的余量——有的话选节点时 `scrollIntoView`
+ * 会把整块往上滚、工具条顶上被切（详情那一格的垫块管的就是这个）。
+ */
+async function outlineStaysInMain(page: Page) {
+  const main = await box(outline(page));
+  const toolbar = await box(outline(page).locator(":scope > :first-child"));
+  const space = await dockSpace(page);
+  expect(OLD_TREE_PADDING + space, "协作栏不够高，这一档按原来那一手也撑不出来，问不出修没修").toBeGreaterThan(bottom(main) - bottom(toolbar));
+  const tree = await box(outline(page).getByRole("tree", { name: "故事线大纲" }));
+  expect.soft(bottom(tree), "大纲那棵树伸出了 <main> 的下沿").toBeLessThanOrEqual(bottom(main) + 0.5);
+  const head = await box(details(page).locator('aside[aria-label="节点详情"] > header'));
+  const hit = await page.evaluate(
+    ({ x, y }) => {
+      const found = document.elementFromPoint(x, y);
+      const column = document.querySelector('[data-pane-fit="故事线"] [data-plan-details]');
+      return { inside: found !== null && column !== null && column.contains(found), what: found === null ? "（什么都没打到）" : `<${found.tagName.toLowerCase()}> ${(found.textContent ?? "").trim().slice(0, 24)}` };
+    },
+    { x: head.x + head.width / 2, y: head.y + head.height / 2 },
+  );
+  expect.soft(hit.inside, `详情抬头那一行的中点打到的不是详情：${hit.what}`).toBe(true);
+  const frame = await pane(page).evaluate((el) => el.scrollHeight - el.clientHeight);
+  expect.soft(frame, "这一块的外框被撑出了能滚的余量").toBeLessThanOrEqual(0);
+}
+
+async function spillShot(page: Page, name: string) {
+  await page.mouse.move(5, 300);
+  await page.screenshot({ path: resolve(SPILL_SHOTS, name), clip: await box(pane(page)), animations: "disabled" });
+}
+
+test.describe("上下排：大纲那棵树不伸出 <main>、不压在详情抬头上", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test.beforeAll(async () => {
+    await mkdir(SPILL_SHOTS, { recursive: true });
+  });
+
+  test("没拖过（按内容画、最多 60%）：换过位置、这一块 556 宽、1440 × 700", async ({ page }) => {
+    // 换过位置：协作栏在中间那一格底下，不横压这一块，详情的抬头露得出来。没换位置时，协作栏高到能把树撑出 60% 的那一档，也就高到把 60% 下面
+    // 的详情抬头整个盖住（1440 × 700：抬头 482，协作栏上沿 451.5），抬头那一点打到的是协作栏，问不出大纲压没压它。
+    await page.setViewportSize({ width: 1440, height: 700 });
+    await page.goto(world.baseURL);
+    await setStored(page, { panesSwapped: true, rightWidthSwapped: 556 });
+    await go(page, "故事线");
+    const now = await sizes(page);
+    expect(Math.round(now.pane.width)).toBe(556);
+    expect(now.details.y, "该上下排").toBeGreaterThanOrEqual(bottom(now.outline) - 1);
+    expect((await stored(page)).storyOutlineShare ?? null, "该是没拖过").toBeNull();
+    await pick(page, "主线", "1", "沈砚入巡夜司");
+    await settle(page);
+    await outlineStaysInMain(page);
+    await spillShot(page, "stacked-auto-swapped-556x700.png");
+  });
+
+  test("拖到最矮：没换位置、这一块 556 宽（工具条折成三行，最矮 229）、1440 × 900，大纲滚过一截", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(world.baseURL);
+    await setStored(page, { rightWidth: 1440 - 232 - 556 });
+    await go(page, "故事线");
+    expect(Math.round((await sizes(page)).pane.width)).toBe(556);
+    await pick(page, "主线", "1", "沈砚入巡夜司");
+    await drag(page, heightLine(page), 0, -2000);
+    const floor = await sizes(page);
+    // 停在下限上：工具条那一截 + 树的上内边距 + 两三行（`STORY_SPLIT_ROWS` 96）+ 下边线。
+    const toolbar = await box(outline(page).locator(":scope > :first-child"));
+    expect(Math.abs(floor.outlineHeight - Math.ceil(bottom(toolbar) - floor.outline.y + 12 + 96 + 1))).toBeLessThanOrEqual(1);
+    // 作者那张：树滚过一截，上沿露出被滚上去的线头。
+    await outline(page).getByRole("tree", { name: "故事线大纲" }).evaluate((el) => {
+      el.scrollTop = 40;
+    });
+    await settle(page);
+    await outlineStaysInMain(page);
+    await spillShot(page, "stacked-floor-556x900.png");
+  });
+});
+
+test.describe("左右排对照", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test.beforeAll(async () => {
+    await mkdir(SPILL_SHOTS, { recursive: true });
+  });
+
+  test("两列都到底：大纲、详情各滚到底，最后一项落在底部协作栏上方（垫块里协作栏那一截还在）", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 700 });
+    await page.goto(world.baseURL);
+    await go(page, "故事线");
+    await pick(page, BUSY_LINE, "2", BUSY_NODE);
+    const now = await sizes(page);
+    expect(Math.round(now.pane.width)).toBe(SIDE_PANE);
+    expect(now.details.x, "该左右排").toBeGreaterThanOrEqual(right(now.outline) - 1);
+    const dock = await box(page.locator("[data-collab-dock]"));
+    for (const column of [now.outline, now.details]) {
+      expect(dock.x < right(column) && right(dock) > column.x && dock.y < bottom(column), "底部协作栏没横压在这一列上，问不出垫没垫").toBe(true);
+    }
+    const tree = outline(page).getByRole("tree", { name: "故事线大纲" });
+    const lasts = [
+      { name: "大纲最后一个节点", scroller: tree, last: tree.locator("[data-outline-row]").last() },
+      { name: "详情最后一格", scroller: details(page), last: details(page).locator('aside[aria-label="节点详情"] > :last-child') },
+    ];
+    for (const one of lasts) {
+      const room = await one.scroller.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        return el.scrollHeight - el.clientHeight;
+      });
+      expect(room, `${one.name}所在那一列装得下、不用滚，问不出滚到底落在哪`).toBeGreaterThan(0);
+      await settle(page);
+      expect(bottom(await box(one.last)), `${one.name}滚到底还压在底部协作栏底下`).toBeLessThanOrEqual(dock.y);
+    }
+    await spillShot(page, "side-by-side-bottom-892x700.png");
+  });
+
+  test("窗口矮（1440 × 480）：树不伸出这一块，外框没有能滚的余量——选了节点，工具条顶上不被滚掉", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 480 });
+    await page.goto(world.baseURL);
+    await go(page, "故事线");
+    await pick(page, "主线", "1", "沈砚入巡夜司");
+    await settle(page);
+    const now = await sizes(page);
+    expect(now.details.x, "该左右排").toBeGreaterThanOrEqual(right(now.outline) - 1);
+    const toolbar = await box(outline(page).locator(":scope > :first-child"));
+    const space = await dockSpace(page);
+    expect(OLD_TREE_PADDING + space, "协作栏不够高，这一档按原来那一手也撑不出来").toBeGreaterThan(bottom(now.outline) - bottom(toolbar));
+    const tree = await box(outline(page).getByRole("tree", { name: "故事线大纲" }));
+    expect.soft(bottom(tree), "大纲那棵树伸出了这一块的下沿").toBeLessThanOrEqual(bottom(now.pane) + 0.5);
+    expect.soft(await pane(page).evaluate((el) => el.scrollHeight - el.clientHeight), "这一块的外框被撑出了能滚的余量").toBeLessThanOrEqual(0);
+    expect.soft(toolbar.y, "工具条顶上被切掉了（这一块被滚上去）").toBeGreaterThanOrEqual(now.pane.y - 0.5);
+  });
 });
 
 test("换过位置（故事线在右边那一格）：左右排拖一次照样生效，存的是同一个数——换回来详情就是那个宽", async ({ page }) => {

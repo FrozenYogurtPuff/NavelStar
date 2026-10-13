@@ -1972,12 +1972,21 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             </p>
           )}
         </div>
+        {/*
+          底边那段余量（`2.5rem` + 底部协作栏那么高）是滚动内容最后那一格垫块（`data-scroll-end`），不挂在这一层的 `pb` 上。
+          ~~`pb-[calc(2.5rem+var(--collab-dock-space,0px))]`~~（作者 10-13：「这里UI显示有点交错」）：内边距算在盒子的最小高里，`min-h-0`
+          压不掉它，协作栏一高（样例世界 229～249）树最矮就是 12 + 40 + 那么高。上下排时 `<main>` 装不下它，树从 `<main>` 底下伸出去，
+          滚动内容画在下面节点详情的抬头上，两层字交错；左右排窗口矮时同样伸出这一块，外框（`PANE_FIT_CLASS` 的 `overflow-hidden`）多出
+          一截能滚的高，点一个节点 `scrollIntoView` 把整块往上滚，工具条顶上被切掉。垫块只撑滚动内容、不撑这一层的最小高：滚到底时最后
+          一项照旧停在协作栏上方，这一层最矮只剩 `pt-3`。上下排照旧垫协作栏那一截：大纲在上面不一定压不着——窗口矮、协作栏高时它的下沿
+          照样在协作栏上沿底下（1440 × 700 没拖过：大纲下沿 462、协作栏上沿 451.5）。节点详情同一个改法（下面 `data-plan-details`）。
+        */}
         <div
           ref={treeRef}
           role="tree"
           aria-label="故事线大纲"
           tabIndex={-1}
-          className="relative min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-[calc(2.5rem+var(--collab-dock-space,0px))] outline-none @min-[480px]/outline:px-7"
+          className="relative min-h-0 flex-1 overflow-y-auto px-4 pt-3 outline-none @min-[480px]/outline:px-7"
         >
           {(
             <div className="mx-auto max-w-[880px]">
@@ -2001,6 +2010,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
               ))}
             </div>
           )}
+          <div aria-hidden="true" data-scroll-end="" className="h-[calc(2.5rem+var(--collab-dock-space,0px))]" />
           {drag?.line != null && (
             // 插入线：左端缩进到将要落下的那一层，旁边一句话说清会变成什么。
             <div
@@ -2020,9 +2030,13 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       </main>
       }
       details={
+      /*
+        底边那段余量同大纲那棵树，是最后那一格垫块（~~`pb-[calc(1.25rem+var(--collab-dock-space,0px))]`~~）：上下排时详情在最底下，大纲
+        拖得高、协作栏又高，内边距撑出这一块的底，外框多出能滚的高，选节点时整块被滚上去、工具条顶上被切。
+      */
       <div
         data-plan-details=""
-        className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-5 @min-[480px]:pt-5"
+        className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 @min-[480px]:px-5 @min-[480px]:pt-5"
       >
         {selectedNode !== undefined ? (
           <OutlineDetails
@@ -2038,6 +2052,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             点大纲里的一个节点，这里显示它的详情。
           </div>
         )}
+        <div aria-hidden="true" data-scroll-end="" className="h-[calc(1.25rem+var(--collab-dock-space,0px))]" />
       </div>
       }
     />
