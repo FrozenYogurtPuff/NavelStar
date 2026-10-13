@@ -475,3 +475,114 @@ test("7 · 点底栏引用条：那一段放回正文成了原生选区——浮
   expect.soft(now.blocks, "那一段放回正文了，浮层还画着：两层").toEqual([]);
   expect.soft(watched.doubles, `放回正文的那一下有 ${watched.doubles} 帧两层同时在`).toBe(0);
 });
+
+/**
+ * 浮层那几块里**屏幕上画出来的**像素：多少是底色（`::selection` 那一黄）、多少是深色的字、多少是浅色的字。截那几块的外接框（2 倍），
+ * 在页面里拿 canvas 解开逐像素数，只数落在块里的（块的上下各让 2px，免得数到相邻行的边）。
+ *
+ * 问的是「选中的字看得见、是深色」，不是「字色登记了没有」：登记只说 `Highlight` 里是哪几个字，不管那条 `::highlight` 规则在不在、浮层是不是
+ * 盖到了字上面（CONTROL 复打：删掉 `index.css` 里那条 `color`、浮层换成 `z-[6]` 叠到字上，原来十条全绿）。
+ * 深：三个通道加起来 < 300（字色 `#172c2a` 是 109，纸白那一档的墨 `#302d2a` 是 137）；浅：夜间那一档的墨 `#ded7cc` 那一片（蓝 > 190，底色
+ * 的蓝是 164）；底色：离 `#f4dba4` 各通道 18 以内。字的边是混色，三样都不算。
+ */
+async function inkOf(page: Page, editor: Locator) {
+  const blocks = await editor.evaluate((node) =>
+    [...document.querySelectorAll("[data-selection-overlay]")]
+      .filter((overlay) => overlay.parentElement?.contains(node))
+      .flatMap((overlay) => [...overlay.children] as HTMLElement[])
+      .map((block) => {
+        const rect = block.getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+      }),
+  );
+  if (blocks.length === 0) return { blocks: 0, total: 0, background: 0, dark: 0, light: 0 };
+  const clip = {
+    x: Math.floor(Math.min(...blocks.map((b) => b.left))),
+    y: Math.floor(Math.min(...blocks.map((b) => b.top))),
+    width: 0,
+    height: 0,
+  };
+  clip.width = Math.ceil(Math.max(...blocks.map((b) => b.right))) - clip.x;
+  clip.height = Math.ceil(Math.max(...blocks.map((b) => b.bottom))) - clip.y;
+  await page.mouse.move(5, 5);
+  const png = await page.screenshot({ clip, animations: "disabled" });
+  const counts = await page.evaluate(
+    async ({ data, blocks, clip }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const scale = canvas.width / clip.width;
+      let total = 0;
+      let background = 0;
+      let dark = 0;
+      let light = 0;
+      for (const block of blocks) {
+        const x0 = Math.ceil((block.left - clip.x) * scale);
+        const x1 = Math.floor((block.right - clip.x) * scale);
+        const y0 = Math.ceil((block.top - clip.y + 2) * scale);
+        const y1 = Math.floor((block.bottom - clip.y - 2) * scale);
+        for (let y = Math.max(0, y0); y < Math.min(canvas.height, y1); y += 1) {
+          for (let x = Math.max(0, x0); x < Math.min(canvas.width, x1); x += 1) {
+            const at = (y * canvas.width + x) * 4;
+            const [r, g, b] = [pixels[at], pixels[at + 1], pixels[at + 2]];
+            total += 1;
+            if (Math.abs(r - 0xf4) <= 18 && Math.abs(g - 0xdb) <= 18 && Math.abs(b - 0xa4) <= 18) background += 1;
+            else if (r + g + b < 300) dark += 1;
+            else if (r > 200 && g > 195 && b > 190) light += 1;
+          }
+        }
+      }
+      return { total, background, dark, light };
+    },
+    { data: png.toString("base64"), blocks, clip },
+  );
+  return { blocks: blocks.length, ...counts };
+}
+
+/** 选中、点协作栏的框，等浮层接上。`night`：先把外观换成夜间那一档（深底浅字）。 */
+async function keptSelection(page: Page, night: boolean) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(world.baseURL);
+  await page.evaluate(
+    ({ night }) => {
+      const key = "navelstar.appearance.v1";
+      const held = JSON.parse(window.localStorage.getItem(key) ?? "{}");
+      window.localStorage.setItem(key, JSON.stringify({ ...held, background: night ? "night" : "paper" }));
+    },
+    { night },
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByText("青绫纸", { exact: true }).first().click();
+  const editor = editorOf(page);
+  await expect(editor).toContainText("雨落到第三更才停");
+  await dragSelect(page, editor, "更才停", "伍长");
+  await expect.poll(async () => (await layersOf(editor)).nativeText).toContain("沈砚站在巡夜司廊下");
+  await page.getByRole("textbox", { name: COMPOSER }).click();
+  await expect.poll(async () => (await layersOf(editor)).native).toBe(false);
+  await settleBlocks(editor);
+  return editor;
+}
+
+test("8 · 浮层接上以后选中的字看得见（缺省纸白那一档）：浮层那几块里屏幕上画着深色的字，不是一整块黄", async ({ page }) => {
+  const editor = await keptSelection(page, false);
+  const ink = await inkOf(page, editor);
+  expect(ink.blocks, "点了协作栏浮层没接上，问不出字看不看得见").toBeGreaterThan(0);
+  expect(ink.background / ink.total, `浮层那几块里底色太少，量的不是浮层（${JSON.stringify(ink)}）`).toBeGreaterThan(0.5);
+  expect.soft(ink.dark / ink.total, `选中的字被盖住了：浮层那几块里只剩底色、几乎没有字（${JSON.stringify(ink)}）`).toBeGreaterThan(0.02);
+});
+
+test("9 · 浮层接上以后选中的字是深色（夜间那一档，深底浅字）：字色换成 ::selection 的深色，不是浅字压在浅黄上", async ({ page }) => {
+  const editor = await keptSelection(page, true);
+  const ink = await inkOf(page, editor);
+  expect(ink.blocks, "点了协作栏浮层没接上，问不出字看不看得见").toBeGreaterThan(0);
+  expect(ink.background / ink.total, `浮层那几块里底色太少，量的不是浮层（${JSON.stringify(ink)}）`).toBeGreaterThan(0.5);
+  expect.soft(ink.light / ink.total, `选中的字是浅色、压在浅黄上看不清（${JSON.stringify(ink)}）`).toBeLessThan(0.005);
+  expect.soft(ink.dark / ink.total, `选中的字不是深色（${JSON.stringify(ink)}）`).toBeGreaterThan(0.02);
+});
