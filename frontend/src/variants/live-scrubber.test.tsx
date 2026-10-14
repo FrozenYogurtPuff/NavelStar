@@ -499,7 +499,7 @@ describe("live 胶囊的拖动条", () => {
 
   「那一点上到底是谁」在 `e2e/float-layers.spec.ts` 里量。
 */
-describe("live 卡抬头的拖动条弹在 `popup` 那一档", () => {
+describe("胶囊条上的拖动条弹在 `popup` 那一档（~~live 卡抬头的~~，作者 10-14 挪到顶上）", () => {
   const tiers = (node: Element) => Object.values(LAYER).filter((token) => node.classList.contains(token));
   /** 给计数一个框（jsdom 不排版）。 */
   const countAt = (left: number, width: number, bottom: number) => {
@@ -507,7 +507,7 @@ describe("live 卡抬头的拖动条弹在 `popup` 那一档", () => {
       ({ left, top: bottom - 20, right: left + width, bottom, width, height: 20, x: left, y: bottom - 20 }) as DOMRect;
   };
 
-  it("拖动条 portal 到 `<body>`、`fixed`、`popup`，贴在计数正下方、以计数中线为轴；靠右时夹在视口里；卡和抬头不带层级", async () => {
+  it("拖动条 portal 到 `<body>`、`fixed`、`popup`，贴在计数正下方、以计数中线为轴；靠右时夹在视口里；卡和胶囊条不带层级", async () => {
     const width = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
     try {

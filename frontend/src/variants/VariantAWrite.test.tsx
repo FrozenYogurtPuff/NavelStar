@@ -3923,13 +3923,14 @@ describe("变更清单接进 MarginPanel", () => {
   });
 
   /**
-   * 生成时的轮播，**整条链**（作者 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）：段流上流过来三条、这一轮
-   * 结束——胶囊回到第 1 处、「轮播中」收掉。作者做过的事只有「说了一句话」。
+   * 一轮流过来三条，**整条链**：段流上流过来三条、这一轮结束——胶囊一直停在第 1 处、人在第 1 章，没有「轮播中」。作者做过的事只有「说了一句话」。
+   * 作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」~~生成时的轮播（作者 2026-10-11：「全部都生成结束，生成完成后，
+   * 自动跳转回第一条等待用户审批」）：胶囊回到第 1 处、「轮播中」收掉~~。
    *
-   * 这一份假流一拍到底：「这一轮结束」比面板那几趟读先到。会话等这一轮流过来的都读到了才送「生成完」（`roundArrivalsRef`）——不等的话
-   * 这里停在 3/3：跳回去那一下落空，三条随后才进队、一条条跳过去。
+   * ~~这一份假流一拍到底：「这一轮结束」比面板那几趟读先到。会话等这一轮流过来的都读到了才送「生成完」（`roundArrivalsRef`）——不等的话
+   * 这里停在 3/3：跳回去那一下落空，三条随后才进队、一条条跳过去~~：那一套等待随轮播拆了。光标空着时第一条亮起来，后两条只排队（CONTROL 10-15）。
    */
-  describe("生成完跳回第一条待处理的（整条链）", () => {
+  describe("一轮流过来三条：胶囊一直停在第 1 处（整条链，作者 2026-10-15 不自动跳）", () => {
     const THREE = ["i-a", "i-b", "i-c"];
     /** 第 n 条改第 n+1 章的名字：跳到哪一条，人就在哪一章上。 */
     const renames = () =>
@@ -3986,7 +3987,7 @@ describe("变更清单接进 MarginPanel", () => {
     const position = () =>
       screen.queryByRole("group", { name: "live mode 导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
 
-    it("流完：胶囊回到第 1 处，「轮播中」收掉，人在第 1 章", async () => {
+    it("流完：胶囊停在第 1 处（1/3）、人在第 1 章，没有「轮播中」", async () => {
       const session = await ask(true);
       await waitFor(() => expect(position()).toBe("1/3"));
       // 放空一拍：没有晚到的一条再把光标拽走。
@@ -3997,7 +3998,7 @@ describe("变更清单接进 MarginPanel", () => {
       expect(document.querySelector("[data-live-carousel]")).toBeNull();
     });
 
-    it("流断在半路（停掉，没到 RUN_FINISHED）：也回到第 1 处", async () => {
+    it("流断在半路（停掉，没到 RUN_FINISHED）：也停在第 1 处", async () => {
       const session = await ask(false);
       await waitFor(() => expect(position()).toBe("1/3"));
       await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));

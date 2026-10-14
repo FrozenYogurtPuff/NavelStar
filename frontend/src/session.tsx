@@ -450,14 +450,15 @@ export type Session = {
    * 协作格那一层（`CollabDock`）照它找卡、滚过去、闪一下——走主界面点 diff 回侧栏那同一条路（`revealProposedItem`），这里不碰 DOM。
    *
    * 哪几路算（CONTROL 2026-10-11 定，`runLiveFollowing`）：胶囊 ✓ ✕ / 卡上「应用」「放弃」之后跳下一条（`afterDecision`）、批量停下跳到
-   * 停下那一条、一条不剩切到正式页面、切「第 N 版」、‹ › / 拖动条 / live 面板点一行、「进入」、生成完跳回第一条。**不算的**：作者在协作
-   * 历史里点卡进来（`toggleChangePreview`，卡就在他眼前）、生成中自动轮播（`proposed`，对话正贴着底往下长，滚上去会和贴底打架）。
+   * 停下那一条、一条不剩切到正式页面、切「第 N 版」、‹ › / 拖动条 / 提议列表点一行、「进入」、~~生成完跳回第一条~~（作者 10-15 不自动跳，
+   * 拆了）。**不算的**：作者在协作历史里点卡进来（`toggleChangePreview`，卡就在他眼前）、生成中新到的第一条亮起来（`proposed`，~~生成中自动
+   * 轮播~~；对话正贴着底往下长，滚上去会和贴底打架）。
    *
    * `requestId` 每次加一：同一条连着来两次（走开又走回来）也要再滚一次。`null` = 还一次都没有。
    */
   liveFollow: { itemId: string; requestId: number } | null;
   /**
-   * live **换到某一条**的那一下记一个号（状态机发 `reveal` 效果：点卡进来、胶囊前进后退 / 切版本、采纳拒绝后跳下一条、生成中轮播换过来……
+   * live **换到某一条**的那一下记一个号（状态机发 `reveal` 效果：点卡进来、胶囊前进后退 / 切版本、采纳拒绝后跳下一条、生成中新到的第一条亮起来（~~生成中轮播换过来~~）……
    * 哪一路都算）：主界面落到那一条第一处改动上，认的就是它（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分」，`landing.ts`）。
    *
    * **认令牌，不认内容**：同一条又亮一次（走开又走回来、熄了再点亮）号涨一格、再落一次；生成中这一条的字还在长（状态机只发 `highlight`，不发
@@ -2556,7 +2557,7 @@ function SessionState({
 
   /**
    * 同 `runLive`，光标因此停到了另一条上就请协作历史跟过去（`Session.liveFollow`，作者 2026-10-11）。**只有作者要协作历史跟着的那几路
-   * 走这一个**（清单在 `liveFollow` 上）；别的照旧 `runLive`——点卡进来、生成中自动轮播都不滚。
+   * 走这一个**（清单在 `liveFollow` 上）；别的照旧 `runLive`——点卡进来、生成中新到的第一条亮起来（~~生成中自动轮播~~）都不滚。
    *
    * 认的是「光标停着的那一条换没换」（`liveCursor` 的 itemId），不是「这一下有没有 `reveal` 效果」：切到同一处的另一版、走到一处画不出来
    * 的（已拒绝的、结构类已应用的）都是光标换了一条，协作历史都该跟过去；按到头没处可去就不动。
@@ -3035,10 +3036,11 @@ function SessionState({
     const id = threadPin?.threadId ?? null;
     if (id === liveThreadRef.current) return;
     /*
-      **钉上的就是正在说的那一枚草稿：同一条对话刚建起来，不是换了一条**，什么都不清。新对话发第一句时 `onRoundStart` 先到（这一轮记成
+      **钉上的就是正在说的那一枚草稿：同一条对话刚建起来，不是换了一条**，什么都不清。~~新对话发第一句时 `onRoundStart` 先到（这一轮记成
       「在生成」），紧跟着 `onComposerSend` 才把草稿钉上（`pinThreadIfUnpinned`）——照换对话那样整套重置的话，这一轮的「在生成」被
       `exit` 清掉：新对话第一轮胶囊上不说「轮播中」、生成完也不跳回第一条（作者 2026-10-11 那一句；jsdom 整链复现过，
-      `VariantAWrite.test.tsx`「生成完跳回第一条待处理的（整条链）」）。草稿那一份钉上之后照旧在（`setDraftThread` 不清它）。
+      `VariantAWrite.test.tsx`「生成完跳回第一条待处理的（整条链）」）~~——作者 2026-10-15：「live mode不自动跳转」，`onRoundStart` 和「在生成」
+      随轮播拆了，那个理由没了；照旧不清：同一条对话刚建起来，不是换了一条，没有要清的账。草稿那一份钉上之后照旧在（`setDraftThread` 不清它）。
     */
     if (liveThreadRef.current === null && id !== null && id === draftThread?.threadId) {
       liveThreadRef.current = id;

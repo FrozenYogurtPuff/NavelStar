@@ -43,7 +43,7 @@ function rounds(world: World, threadId: string, n: number) {
   return proposeTextRounds(world, { threadId, chapterId: "c3", rounds: EDITS.slice(0, n).map((edit) => [edit]) });
 }
 
-/** 到创作页、站到第 3 章、从历史目录进这段对话，从 live 面板进入 live mode，落在 1/N。 */
+/** 到创作页、站到第 3 章、从历史目录进这段对话，从胶囊条上进入 live mode（~~从 live 面板~~，作者 10-15 挪到顶上），落在 1/N。 */
 async function enterLive(page: Page, n: number) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();

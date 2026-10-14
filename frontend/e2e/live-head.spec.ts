@@ -135,7 +135,7 @@ function expectNoSideways(seen: Awaited<ReturnType<typeof measureHead>>) {
 test.describe("协作栏正常宽（316）", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("不在预览 → 进入；抬头一行里 n/N、前后、✓ ✓✓ ✕ 重新抽卡、退出各自生效；卡里只有这一组；收起后抬头照样能按；全部处理完；退出", async ({
+  test("不在预览 → 进入；胶囊条上 n/N、前后、✓ ✓✓ ✕ 重新抽卡、退出各自生效；卡里一颗批阅钮都没有；收起卡后胶囊条照样能按；全部处理完；退出", async ({
     page,
   }) => {
     test.setTimeout(180_000);

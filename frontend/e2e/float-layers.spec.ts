@@ -8,7 +8,8 @@ import { openFloatList } from "./lib/floatList";
 /**
  * 浮窗压在谁上面、在谁下面（CONTROL 09-30：「浮窗是作者自己摆的，它压在页面上这些常驻的浮层上面（协作栏、live 胶囊、浮窗按钮、
  * 协作按钮），但在所有『临时弹出、要作者当下处理』的东西下面」；几档在 `src/layers.ts`）。~~live 胶囊~~ 2026-10-05 并进协作栏那张
- * live 卡的抬头（侧栏是页面本身，浮窗照样压着它）；它抬头上计数悬停出来的拖动条是临时弹出的，压着浮窗。
+ * live 卡的抬头，~~侧栏是页面本身，浮窗照样压着它~~——作者 2026-10-14 又挪到页面顶上的胶囊条（副标题那一行，顶栏是页面本身，浮窗照样压着它）；
+ * 它上面计数悬停出来的拖动条是临时弹出的，压着浮窗。
  *
  * 从前浮窗那一层在协作栏、live 胶囊底下：浮窗右上角的 ↗ 挪到胶囊底下就点不到，拉低了右下角的缩放角压在协作栏底下拖不动。
  *
@@ -122,7 +123,7 @@ async function dialogLayerOnTop(page: Page, dialog: Locator, at: Point): Promise
   }, at);
 }
 
-/** 点亮 live：发一句话、放行闸（同 `live-capsule-float.spec.ts`）。亮了 = 协作栏那张卡的抬头上出现导航那一行（~~浮着的胶囊~~）。 */
+/** 点亮 live：发一句话、放行闸（同 `live-capsule-float.spec.ts`）。亮了 = 胶囊条上出现导航（~~协作栏那张卡的抬头上~~、~~浮着的胶囊~~）。 */
 async function lightLive(page: Page, lit: World) {
   await page.getByRole("button", { name: "创作", exact: true }).click();
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
@@ -136,9 +137,9 @@ async function lightLive(page: Page, lit: World) {
 /*
   ~~浮窗压在 live 胶囊和底部协作栏上面：↗ 和缩放角那一点上是浮窗自己的……胶囊底下弹出的拖动条又压在浮窗上~~——2026-10-05 胶囊并进协作栏
   那张 live 卡的抬头。这一条守的东西不变，对象换成那张卡：浮窗压在它上面（↗ 摆在抬头那一行上照样点得到），它抬头上弹出来的拖动条又压在
-  浮窗上（`popup` > `float`，拖动条 portal 到 `<body>`，不被协作栏裁掉）。
+  浮窗上（`popup` > `float`，拖动条 portal 到 `<body>`，不被协作栏裁掉）。作者 2026-10-14 胶囊又挪到页面顶上的胶囊条，对象跟着换成它，守的东西照旧。
 */
-test("浮窗压在侧栏 live 卡的抬头和底部协作栏上面：↗ 和缩放角那一点上是浮窗自己的，真鼠标点得到 ↗、拖得动缩放角；卡抬头上弹出的拖动条又压在浮窗上", async ({
+test("浮窗压在胶囊条和底部协作栏上面：↗ 和缩放角那一点上是浮窗自己的，真鼠标点得到 ↗、拖得动缩放角；胶囊条上弹出的拖动条又压在浮窗上", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -158,7 +159,7 @@ test("浮窗压在侧栏 live 卡的抬头和底部协作栏上面：↗ 和缩�
 
   /*
     ~~一次摆好：↗ 压在胶囊上、缩放角压在协作栏的输入框上~~——胶囊在顶上正中、输入框在中间那一列底下，两样上下对得齐；卡在右栏、输入框
-    在中间，一扇窗的右沿对不齐两处。分两次摆：先让缩放角压在输入框上，再让 ↗ 压在卡的抬头上。
+    在中间，一扇窗的右沿对不齐两处。分两次摆：先让缩放角压在输入框上，再让 ↗ 压在胶囊条上（~~卡的抬头上~~）。
   */
   // —— 一、缩放角压在底部协作栏的输入框上：那一点上是浮窗自己的角，真鼠标拖得动。——
   const composerBox = await box(composer);
@@ -174,11 +175,11 @@ test("浮窗压在侧栏 live 卡的抬头和底部协作栏上面：↗ 和缩�
   expect(after.x).toBe(before.x);
   expect(after.y).toBe(before.y);
 
-  // —— 二、↗ 压在侧栏 live 卡的抬头上：那一点上是浮窗自己的 ↗，真鼠标点得到。——
+  // —— 二、↗ 压在胶囊条上（~~侧栏 live 卡的抬头上~~）：那一点上是浮窗自己的 ↗，真鼠标点得到。——
   const headBox = await box(head);
   await place(page, win, center(headBox), headBox.y + headBox.height + 260);
   const reveal = center(await box(revealOf(win)));
-  expect(inside(reveal, await box(head)), "↗ 没摆进卡的抬头里").toBe(true);
+  expect(inside(reveal, await box(head)), "↗ 没摆进胶囊条里").toBe(true);
   expect(await topmostIs(page, reveal, `[data-float-window="${id}"] [data-float-reveal]`)).toBe("yes");
   // 截图前等新建时亮的那一圈褪掉（`FLASH_MS`），截的是平常的样子。
   await expect(win).not.toHaveAttribute("data-flash", "");
@@ -188,11 +189,11 @@ test("浮窗压在侧栏 live 卡的抬头和底部协作栏上面：↗ 和缩�
   await page.mouse.click(reveal.x, reveal.y);
   await expect(page.getByRole("textbox", { name: "设定标题" })).toHaveValue("沈砚");
   await expect(win).toBeVisible();
-  // 换到世界观页，协作那一格跟过来，卡的抬头还在（只有一份）。
+  // 换到世界观页，胶囊条还在（只有一份）。
   await expect(head).toHaveCount(1);
 
   /*
-    —— 卡抬头上弹出来的拖动条：临时弹出，压在浮窗上。——
+    —— 胶囊条上弹出来的拖动条：临时弹出，压在浮窗上。——
     窗口挪到计数左边（鼠标要指得到计数），右沿离计数 12px、上沿比计数高一截：拖动条从计数正下方、以计数中线为轴往两边伸，左半截就落在
     窗口上。世界观页上协作那一格摆得和创作页不一样高，所以这里现量。
   */
@@ -206,7 +207,7 @@ test("浮窗压在侧栏 live 卡的抬头和底部协作栏上面：↗ 和缩�
   await page.mouse.move(1300, 450);
   const moved = await box(win);
   expect(moved.x + moved.width).toBeLessThan(countBox.x);
-  // 窗口这时压着卡抬头的左半截：抬头上那一点是浮窗的。
+  // 窗口这时压着胶囊条的左半截：胶囊条上那一点是浮窗的。
   const headNow = await box(head);
   const onHead = { x: moved.x + moved.width - 12, y: headNow.y + headNow.height / 2 };
   expect(inside(onHead, headNow), JSON.stringify({ moved, headNow })).toBe(true);
@@ -221,7 +222,7 @@ test("浮窗压在侧栏 live 卡的抬头和底部协作栏上面：↗ 和缩�
   expect(await topmostIs(page, onScrubber, "[data-live-scrubber]")).toBe("yes");
   await page.screenshot({ path: resolve(SHOTS, "3-live-card-scrubber-over-float.png"), animations: "disabled" });
 
-  // 拖动条收了，卡抬头上那一点还是浮窗的。
+  // 拖动条收了，胶囊条上那一点还是浮窗的。
   await page.mouse.move(1300, 450);
   await expect(scrubber).toBeHidden();
   expect(await topmostIs(page, onHead, `[data-float-window="${id}"]`)).toBe("yes");

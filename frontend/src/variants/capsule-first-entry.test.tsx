@@ -145,7 +145,7 @@ describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗
     await deckWithin500ms();
   });
 
-  it("对照 · 卡摊着，从 live 面板「进入 live mode」", async () => {
+  it("对照 · 卡摊着，从胶囊条上的「进入 live mode」", async () => {
     stub([[A()], [B("s2", 0)], [C("s3")]]);
     open();
     await waitFor(() => expect(heads()).toHaveLength(3));
@@ -156,7 +156,7 @@ describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗
     await deckWithin500ms();
   });
 
-  it("第一条折在合成卡里（卡没画出来），从 live 面板进入", async () => {
+  it("第一条折在合成卡里（卡没画出来），从胶囊条上进入", async () => {
     stub([[A(), B("s1", 1)], [C("s2")]]);
     open();
     await waitFor(() => expect(sidebar().querySelector('[data-proposal-group="正文修改"]')).not.toBeNull());
@@ -170,7 +170,7 @@ describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗
     await deckWithin500ms();
   });
 
-  it("第一条那一轮切到「过程」（卡卸掉了），从 live 面板进入", async () => {
+  it("第一条那一轮切到「过程」（卡卸掉了），从胶囊条上进入", async () => {
     stub([[A()], [B("s2", 0)], [C("s3")]]);
     open();
     await waitFor(() => expect(heads()).toHaveLength(3));

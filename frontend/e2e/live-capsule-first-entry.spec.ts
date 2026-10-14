@@ -75,7 +75,7 @@ test("a · 卡摊着：刷新后点侧栏第一张待处理的卡", async ({ pag
   await deckWithin500ms(page, "1/3");
 });
 
-test("b · 卡摊着：刷新后点 live 面板的「进入 live mode」", async ({ page, world }) => {
+test("b · 卡摊着：刷新后点胶囊条上的「进入 live mode」", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-b", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
@@ -84,7 +84,7 @@ test("b · 卡摊着：刷新后点 live 面板的「进入 live mode」", async
   await deckWithin500ms(page, "1/3");
 });
 
-test("c · 第一条折在合成卡里（卡没画出来，只有兜底登记）：从 live 面板进入", async ({ page, world }) => {
+test("c · 第一条折在合成卡里（卡没画出来，只有兜底登记）：从胶囊条上进入", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-c", chapterId: "c3", rounds: [[A, B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(s.locator('[data-proposal-group="正文修改"] [data-collection-count]')).toHaveText("2", { timeout: 30_000 });
@@ -94,7 +94,7 @@ test("c · 第一条折在合成卡里（卡没画出来，只有兜底登记）
   await deckWithin500ms(page, "1/3");
 });
 
-test("e · 第一条那一轮切到「过程」（卡卸掉了）：从 live 面板进入", async ({ page, world }) => {
+test("e · 第一条那一轮切到「过程」（卡卸掉了）：从胶囊条上进入", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-e", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });

@@ -299,7 +299,7 @@ describe("live mode 进度面板", () => {
     expect(within(bar).getByRole("button", { name: "进入 live mode" })).toBeInTheDocument();
   });
 
-  it("预览中收起：下面的计数、多选和队列收掉，抬头那一行照样在、按钮照样能按（下一处真跳、✓ 真采纳、退出真退）", async () => {
+  it("预览中收起：下面的计数、多选和队列收掉，胶囊条照样在、按钮照样能按（下一处真跳、✓ 真采纳、退出真退）", async () => {
     const items = threeInTwoRounds();
     stub(items);
     const session = open();
