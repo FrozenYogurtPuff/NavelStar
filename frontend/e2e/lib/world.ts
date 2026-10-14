@@ -54,6 +54,8 @@ export type World = {
   waitForStep?(step: number): Promise<void>;
   /** 放第 `step` 步过去。 */
   releaseStep?(step: number): void;
+  /** 停在第 `step` 步闸上的那一次被取消了没有（停止回复那一套，`startStopWorld`；桩收到取消时写一个文件）。 */
+  cancelledAt?(step: number): boolean;
   /**
    * 把这一套世界的后端**真的停掉**，让 `/api` 那一端不在。
    *
@@ -284,6 +286,14 @@ export async function startSlowSettingsWorld(): Promise<World> {
 }
 
 /**
+ * 样书 + 停止回复那一份确定模型（`backend/e2e_fixture.py` 的 `_stop_model`）：第一次请求提一条节拍「节拍甲」，工具回来之后那一次说到一半
+ * 停在第 2 步的闸上（`waitForStep(2)`）；作者这时点停止，桩收到取消（`cancelledAt(2)` 为真）。下一轮当场答「第二轮正常回答。」。
+ */
+export async function startStopWorld(): Promise<World> {
+  return startSeededWorld(true, "stop");
+}
+
+/**
  * 样书 + 每一轮都提议的那一份确定模型（`backend/e2e_fixture.py` 的 `_revise_model`）：作者那句话里用「」点到第 3 章那三处里的哪几句，就给
  * 那几句各提一版，一句都没点就三处各提一版；同一句再提一次，改成的字带「（第 n 版）」。在卡上「在此基础上修改」时话里带着那一句，
  * 新一版就真流过来、并进原来那一处（live 计数和版本，作者 2026-10-11）。
@@ -302,13 +312,14 @@ export async function startDecideWorld(): Promise<World> {
 
 /**
  * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`；流四条的是
- * `carousel4`）、每一轮都提议的模型（`revise`）、照作者的话拍板的模型（`decide`）、`PUT /settings/agent` 晚落地的产品原样（`slow-settings`）。
+ * `carousel4`）、每一轮都提议的模型（`revise`）、照作者的话拍板的模型（`decide`）、`PUT /settings/agent` 晚落地的产品原样（`slow-settings`）、
+ * 停止回复那一份（`stop`）。
  */
-type BackendMode = "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings";
+type BackendMode = "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings" | "stop";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
   const gated = mode === "gated";
-  const stepped = mode === "carousel" || mode === "carousel4";
+  const stepped = mode === "carousel" || mode === "carousel4" || mode === "stop";
   const python = resolvePython();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
   const configHome = path.join(dir, "config");
@@ -335,7 +346,10 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     : mode === "echo"
       ? ["-m", "backend.e2e_fixture", "echo-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
       : stepped
-        ? ["-m", "backend.e2e_fixture", "carousel-server", packagePath, "--gate-dir", gateDir!, ...(mode === "carousel4" ? ["--four"] : []), "--host", "127.0.0.1", "--port", String(backendPort)]
+        ? [
+            "-m", "backend.e2e_fixture", mode === "stop" ? "stop-server" : "carousel-server", packagePath, "--gate-dir", gateDir!,
+            ...(mode === "carousel4" ? ["--four"] : []), "--host", "127.0.0.1", "--port", String(backendPort),
+          ]
         : mode === "revise"
           ? ["-m", "backend.e2e_fixture", "revise-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
           : mode === "decide"
@@ -431,6 +445,7 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
       }
       if (!fs.existsSync(paused)) throw new Error(`carousel model did not pause before step ${step}`);
     } : undefined,
+    cancelledAt: stepped ? (step: number) => fs.existsSync(path.join(gateDir!, `cancelled-${step}`)) : undefined,
     releaseStep: stepped ? (step: number) => {
       fs.writeFileSync(path.join(gateDir!, `release-${step}`), "release", "utf8");
     } : undefined,

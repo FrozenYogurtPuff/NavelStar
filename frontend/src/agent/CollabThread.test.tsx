@@ -2167,9 +2167,9 @@ describe("Enter 送出", () => {
       fireEvent.keyDown(input, { key: "Enter" });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    // 前提：这一轮真的还挂着。按钮换了字就是 `running` 为真的那个读数。
+    // 前提：这一轮真的还挂着。按钮换成「停止回复」就是 `running` 为真的那个读数（~~「正在回答…」~~，作者 10-15 起是停止键）。
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "正在回答…" })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: "停止回复" })).toBeInTheDocument(),
     );
 
     fireEvent.change(input, { target: { value: "第二句" } });
@@ -2191,7 +2191,7 @@ describe("Enter 送出", () => {
  * 次序也分不开新旧两种摆法（下拉本来就排在按钮前面）。所以问的是「这一条带哪几个类」，
  * 外加发送按钮是不是这一条的最后一个孩子。
  *
- * 可访问名一个字不许变：「发送」「正在回答…」是全仓十来条测试和读屏的人找它的名字。
+ * 可访问名一个字不许变：「发送」是全仓十来条测试和读屏的人找它的名字。~~「正在回答…」~~：作者 2026-10-15 起一轮在跑时这一颗是「停止回复」。
  * 看得见的那个 ↑ 是 `aria-hidden` 的，名字只能从按钮自己的 `aria-label` 来。
  */
 describe("没有挂点的那一支（后备）", () => {
@@ -2278,9 +2278,13 @@ describe("输入框底栏 · 整条靠右，发送是一颗 ↑", () => {
     expect(send.querySelector(".animate-pulse")).toBeNull();
   });
 
-  it("正在回答的时候名字换成「正在回答…」，屏幕上仍旧只是那个 ↑", async () => {
+  /*
+    ~~「正在回答的时候名字换成『正在回答…』，屏幕上仍旧只是那个 ↑」（按不下去、慢慢闪）~~——作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，
+    实装回答中停止功能，可以停止回复。」那一条问的「正在回答」读数现在由这颗停止键自己说。
+  */
+  it("正在回答的时候这一颗是「停止回复」：按得下去；按下去这一轮那一次请求被掐断、气泡底下写「已停止」、键变回发送；跑着的时候框里照旧能打字", async () => {
     const { fireEvent } = await import("@testing-library/react");
-    stubBackend({ chat: hangingStream });
+    const calls = stubBackend({ chat: hangingStream });
     renderThread();
     const input = await screen.findByLabelText("对这一章说点什么");
 
@@ -2290,15 +2294,26 @@ describe("输入框底栏 · 整条靠右，发送是一颗 ↑", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    const busy = await screen.findByRole("button", { name: "正在回答…" });
-    expect(busy).toBeDisabled();
-    expect(busy.textContent).not.toContain("正在回答");
-    expect(busy.textContent?.trim()).toBe("↑");
-    /*
-      只剩 `disabled` 那一层淡的话，这一态和「框里没字、发不出去」长得一模一样——从前
-      这两态靠「发送 / 正在回答…」两个字分开，字撤了，分别由这一下闪补回来。
-    */
-    expect(busy.querySelector(".animate-pulse")).not.toBeNull();
+    const stop = await screen.findByRole("button", { name: "停止回复" });
+    expect(stop).toBeEnabled();
+    expect(stop.querySelector('[data-icon="stop"]')).not.toBeNull();
+    // 跑着的时候框里照旧能打字，打的字留着；回车发不出去（`sendable` 照旧把 `running` 算在里面）。
+    fireEvent.change(input, { target: { value: "下一句" } });
+    expect(input).toHaveValue("下一句");
+    // 那一轮真发出去的那一次（带请求体的 `/agent/chat`；空请求体的是探测）。
+    const [chat] = calls.filter((call) => call.url.includes("/agent/chat") && call.init?.body != null);
+    expect(chat.init?.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(stop);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // 变异点：按下去只是界面上收掉、不真掐断请求（不调 `cancelRun`），这里 signal 没断、键还是停止。
+    expect(chat.init?.signal?.aborted).toBe(true);
+    expect(await screen.findByRole("button", { name: "发送" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "停止回复" })).toBeNull();
+    expect(screen.getByText("已停止")).toBeInTheDocument();
+    expect(input).toHaveValue("下一句");
   });
 });
 

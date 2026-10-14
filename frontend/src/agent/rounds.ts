@@ -181,6 +181,12 @@ export type Round = {
    * 里的轮次用发送那一刻交出去的那一份（`buildRounds` 的 `sentQuotes`，同 `contextText` 按发送顺序配回）。没有这一格 = 没引用。
    */
   readonly quote?: RoundQuote | null;
+  /**
+   * 这一轮是作者点「停止回复」停下的（作者 2026-10-15）：气泡底下写「已停止」，说到一半的那段话照旧摆着。库里读回来的轮次从服务端那一轮的
+   * `ended`（`"stopped"`）认；本次会话里的轮次用作者按停止那一下记下的（`buildRounds` 的 `sentStopped`，同 `contextText` 按发送顺序配回）。
+   * 没有这一格 = 没停（跑完了、出错了、还在跑）。
+   */
+  readonly stopped?: boolean;
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -402,6 +408,7 @@ function toolsOfSegments(segments: readonly RoundSegment[]): ToolTrace[] {
  * @param sentFocus    第 n 次发送时钉在哪（某一章 / 整本书），同上按位置配回。少于轮数时是 `null`
  *                     ——接续规则据此当「判不出是不是跨章」，按不打断走。
  * @param sentQuotes   第 n 次发送引用的上文那一块（`quote.ts`），同上按位置配回。少于轮数时是 `null`（不画引用块）。
+ * @param sentStopped  第 n 次发送那一轮作者按没按「停止回复」，同上按位置配回。少于轮数时是没停。
  */
 /**
  * 第 `index` 轮的抬头上印不印「这一轮钉在哪」。
@@ -426,6 +433,7 @@ export function buildRounds(
   sentFocus: readonly (AgentFocus | null)[] = [],
   sentForcedSkills: readonly (readonly ForcedSkill[])[] = [],
   sentQuotes: readonly (RoundQuote | null)[] = [],
+  sentStopped: readonly boolean[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -444,6 +452,7 @@ export function buildRounds(
       focus: index < sentFocus.length ? sentFocus[index] : null,
       forcedSkills: index < sentForcedSkills.length ? sentForcedSkills[index] : [],
       quote: index < sentQuotes.length ? sentQuotes[index] : null,
+      stopped: sentStopped[index] === true,
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -623,6 +632,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         focus?: unknown;
         forcedSkills?: unknown;
         quote?: unknown;
+        ended?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
       const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";
@@ -655,6 +665,8 @@ export function parseStoredThread(payload: unknown): StoredThread {
         focus: parseFocus(record.focus),
         forcedSkills: parseForcedSkills(record.forcedSkills),
         quote: parseRoundQuote(record.quote),
+        // 只认 `"stopped"`：`"failed"`（半路出错）那一种气泡上有它自己的话；旧轮没有这一格（`null`）就是没停。
+        stopped: record.ended === "stopped",
         source: "stored",
       };
     }),

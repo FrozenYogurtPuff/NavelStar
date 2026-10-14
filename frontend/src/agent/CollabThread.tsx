@@ -310,8 +310,9 @@ export type CollabThreadProps = {
    *
    * 认法：`send` 发出去那一下记「这一轮开着」；runtime 报过「在跑」又报「停了」，或者停着、而这一轮的回答已经落在发出去那一句后面
    * （`answeredAfter`，流一拍到底时「在跑」一次都报不出来），就是结束——流完、流断在半路都是这一下；请求一上来就失败时 runtime 一次都不进
-   * 「在跑」，那一下由 `setFailure` 报（流断在半路也会走到它，谁先到算谁，只报一次）。这一格没有「停止」按钮（发送键回答时是禁用的），
-   * 「停掉」就是流断。报的那一下走 effect、排在报 `onProposed` 那一个后面（见 `roundEnds`）。
+   * 「在跑」，那一下由 `setFailure` 报（流断在半路也会走到它，谁先到算谁，只报一次）。~~这一格没有「停止」按钮（发送键回答时是禁用的），
+   * 「停掉」就是流断~~——作者 2026-10-15 起一轮在跑时发送键是「停止回复」（`stop`）：按下去 runtime 报「停了」，同流完那一下。报的那一下
+   * 走 effect、排在报 `onProposed` 那一个后面（见 `roundEnds`）。
    */
   onRoundEnd?: () => void;
   /**
@@ -788,6 +789,8 @@ function PinnedThread({
   const sentForcedSkills = useRef<(readonly ForcedSkill[])[]>([]);
   /** 第 n 次发送引用的上文那一块（`quote.ts`），同上按位置配回——气泡顶上那一条引用块。库里读回来的轮次用服务端存下的。 */
   const sentQuotes = useRef<(RoundQuote | null)[]>([]);
+  /** 第 n 次发送那一轮作者按没按「停止回复」（作者 2026-10-15），同上按位置配回——气泡底下那句「已停止」。库里读回来的轮次用服务端记下的。 */
+  const sentStopped = useRef<boolean[]>([]);
   /** 接续那个框正悬着。发送键按不下去——回车按两下不许开出两个框。 */
   const [deciding, setDeciding] = useState(false);
   /** 同一件事的同步那一份：两下落在同一拍里时 state 还没来得及变，靠它挡住第二下（同 `waitingRef`）。 */
@@ -844,6 +847,7 @@ function PinnedThread({
         sentForcedSkills.current = [...sentForcedSkills.current, forced];
         // 气泡顶上那一条引用块（作者 10-11）：同一拍按发送顺序压一笔，选方向的那一路配上选的是哪一个。
         sentQuotes.current = [...sentQuotes.current, sentQuote(quote, forwarded.direction ?? null)];
+        sentStopped.current = [...sentStopped.current, false];
         setContextRevision((value) => value + 1);
         setFailure(null);
         // 「这一轮开着」记在发出去之前：发出去那一下 runtime 就会报「开跑了」，晚记一步就漏看（同 `askInFlight`）。
@@ -986,8 +990,9 @@ function PinnedThread({
         sentFocus.current,
         sentForcedSkills.current,
         sentQuotes.current,
+        sentStopped.current,
       ),
-    // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来。
+    // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来（按停止那一下也加一，见 `stop`）。
     [messages, contextRevision],
   );
   const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
@@ -1254,6 +1259,21 @@ function PinnedThread({
    * 判定**只在这一刻发生**：`now` 是这里现取的，判定函数自己不读时钟，所以它不可能在换章、换
    * 视图那些时刻自己跑起来（作者追认第 4 点：规则在发问那一刻判，不是切章的时候判）。
    */
+  /**
+   * 「停止回复」（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：掐断这一轮那一次请求
+   * （`cancelRun` → `HttpAgent.abortRun()`，请求带着它的 `signal`）。后端看见客户端走了，取消那一轮、关掉模型那一次请求，存到停下那一刻、
+   * 记成「已停止」（`backend/agent.py` 的 `dispatch`）。屏幕上已经出来的字留着，这一轮气泡底下写「已停止」（`sentStopped`）；runtime
+   * 报「停了」，发送键变回发送，`onRoundEnd` 照旧那一套。~~这一格没有「停止」按钮（发送键回答时是禁用的）~~。
+   */
+  const stop = () => {
+    const at = sentStopped.current.length - 1;
+    if (at >= 0) {
+      sentStopped.current = sentStopped.current.map((stopped, index) => stopped || index === at);
+      setContextRevision((value) => value + 1);
+    }
+    void runtime.thread.cancelRun();
+  };
+
   const sendFromComposer = (text: string): boolean | Promise<boolean> => {
     // 上一问的框还悬着：这一下不算数（回车按两下不许开出两个框）。
     if (decidingRef.current) return false;
@@ -1501,6 +1521,7 @@ function PinnedThread({
             <Composer
               {...composerProps}
               onSend={sendFromComposer}
+              onStop={stop}
               running={running}
               floating={composerSlotFloating}
               quote={quote}
@@ -1522,6 +1543,7 @@ function PinnedThread({
           <Composer
             {...composerProps}
             onSend={sendFromComposer}
+            onStop={stop}
             running={running}
             quote={quote}
             onQuoteDismiss={onQuoteDismiss}
@@ -1642,6 +1664,7 @@ function Composer({
   text,
   onTextChange,
   onSend,
+  onStop,
   running,
   waiting = false,
   deciding = false,
@@ -1663,6 +1686,8 @@ function Composer({
    * （见 `CollabThread` 的 `send`）。
    */
   onSend: (text: string) => boolean | Promise<boolean>;
+  /** 一轮在跑时发送键换成「停止回复」，按下去做什么（`CollabThread` 的 `stop`）。不给就不换（照旧灰着的发送键）。 */
+  onStop?: () => void;
   running: boolean;
   /** 正在等写入落定：发送键说「正在保存…」、按不下去，框也不许改。 */
   waiting?: boolean;
@@ -1940,16 +1965,35 @@ function Composer({
           在这个白盒子的左上角，和输入框排在同一行的最前面。这一排从此只剩右边那三样。
         */}
         <AgentPicker variant="inline" />
+        {running && !waiting && onStop !== undefined ? (
+          /*
+            **一轮在跑时，这一颗是「停止回复」**（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：
+            同一个位置、同一个圆钮，记号换成实心方块（`Glyph` 的 `stop`），按得下去。下面那一段写的「正在回答时记号不换，只让它慢慢闪……
+            印一个停止键等于许一个做不到的诺」——那时确实停不下来；现在停得下来，这颗就是停止键。框里照旧能打字，打的字留着，停了或者
+            跑完再发（`sendable` 那一条照旧把 `running` 算在里面）。
+          */
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="停止回复"
+            title="停止回复"
+            data-stop-reply=""
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[13px] text-[#f6e7b0]"
+          >
+            <Glyph name="stop" />
+          </button>
+        ) : (
+        <>
         {/*
           **看得见的只剩一个 ↑，可访问名一个字没变。** 平时叫「发送」、正在回答时叫
           「正在回答…」——全仓十来条测试和读屏的人都靠这个名字找它，所以名字挪到
           `aria-label` 上，`Glyph` 自己是 `aria-hidden` 的（`ui.tsx`），名字只能从这里来。
 
-          正在回答时**记号不换，只让它慢慢闪**（`animate-pulse`）。不换成「■」一类：那是
+          ~~正在回答时**记号不换，只让它慢慢闪**（`animate-pulse`）。不换成「■」一类：那是
           「停下」的形状，而这里没有停下这回事，按钮在那时是 `disabled` 的——印一个停止
-          键等于许一个做不到的诺。光靠 `disabled:opacity-40` 淡掉也不够：那和「框里没字、
-          发不出去」长得一模一样，而从前那两种状态是靠「发送 / 正在回答…」两个字分开的。
-          闪的那一下把这层分别补回来。
+          键等于许一个做不到的诺。~~——作者 2026-10-15 要了停止：正在回答时这一颗换成上面那颗「停止回复」。这一支的「正在回答…」只剩没接
+          `onStop` 的那种挂法（照旧灰着、慢慢闪）。光靠 `disabled:opacity-40` 淡掉也不够：那和「框里没字、发不出去」长得一模一样，而从前
+          那两种状态是靠「发送 / 正在回答…」两个字分开的。闪的那一下把这层分别补回来。
         */}
         <button
           type="button"
@@ -1963,6 +2007,8 @@ function Composer({
         >
           <Glyph name="send" className={running || waiting ? "animate-pulse" : ""} />
         </button>
+        </>
+        )}
       </div>
     </div>
   );

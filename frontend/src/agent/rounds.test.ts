@@ -260,6 +260,35 @@ describe("每一轮的时间", () => {
   });
 });
 
+describe("作者停掉的那一轮（「已停止」，作者 2026-10-15）", () => {
+  it("库里读回来的：服务端 `ended` 是 \"stopped\" 才算停了；\"failed\"、没有这一格（旧轮）都不算", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        { id: "r1", userMessage: "问", assistantText: "说到一半", ended: "stopped" },
+        { id: "r2", userMessage: "问", assistantText: "出错了", ended: "failed" },
+        { id: "r3", userMessage: "问", assistantText: "答完了", ended: null },
+        { id: "r4", userMessage: "问", assistantText: "旧轮" },
+      ],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds.map((round) => round.stopped)).toEqual([true, false, false, false]);
+  });
+
+  it("本次会话里的：按发送顺序配回作者按没按停止；少于轮数时多出来的那些轮是没停", () => {
+    const rounds = buildRounds(
+      [user("一"), assistant([text("说到一半")]), user("二"), assistant([text("乙")]), user("三")],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [true, false],
+    );
+    expect(rounds.map((round) => round.stopped)).toEqual([true, false, false]);
+  });
+});
+
 describe("库里读回来的轮次", () => {
   it("按协调端给定的形状解析", () => {
     const parsed = parseStoredThread({

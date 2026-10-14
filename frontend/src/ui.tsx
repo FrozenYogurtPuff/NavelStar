@@ -81,6 +81,16 @@ const glyphs: Record<string, string> = {
  */
 const drawnGlyphs: Record<string, ReactNode> = {
   /*
+   * 停止回复（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：协作输入框那颗发送键一轮在跑时换成它
+   * （`CollabThread` 的 `Composer`）。画的是一个实心圆角方块，各家「停止」都是这个样子；~~字符 `■`~~：字体里大小、基线各家不一，坐在 `↑`
+   * 那颗圆钮里会偏。`currentColor`、`1em` 见方、居中，同下面那几颗。
+   */
+  stop: (
+    <svg viewBox="0 0 16 16" fill="currentColor" data-icon="stop" className="h-[1em] w-[1em]">
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1.6" />
+    </svg>
+  ),
+  /*
    * 撤销 / 重做（作者 10-07：「所有undo和redo的tool icon换个比例正常一点的，现在的太丑了」）。~~字符 `↶` `↷`~~：字体里又扁又偏、
    * 坐得比旁边的图标低，大小也随字体变。画的是常见那一对弯箭头：箭头头朝外、一道横线接一个半圆弯回来——撤销头朝左、重做头朝右，
    * **左右镜像**（同一条路径，重做那一颗翻过来画，两颗永远一样大）。描边、`currentColor`、`1em` 见方、上下左右居中，粗细、圆头圆角

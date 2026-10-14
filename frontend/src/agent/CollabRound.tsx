@@ -901,6 +901,15 @@ function Reply({
         ) : null,
       )}
       {round.running && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
+      {/*
+        作者点了「停止回复」停下的这一轮（作者 2026-10-15）：说到一半的那段话照旧摆在上面，底下一句「已停止」——不写的话，一段没说完的话看着
+        像 AI 自己就说到这儿。已经记进清单的提议照旧在、照旧能应用。
+      */}
+      {round.stopped === true && !round.running && (
+        <p data-round-stopped="" className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+          已停止
+        </p>
+      )}
       {failure !== null && <FailedReply failure={failure} onRetry={onRetry} />}
     </div>
   );

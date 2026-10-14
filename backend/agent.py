@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -101,9 +102,11 @@ from .change_set import (
     validate_derived_from_item,
 )
 from .collab import (
+    append_round_tool_call,
     clear_round_running,
     load_history,
     mark_round_running,
+    running_rounds,
     save_round,
     thread_has_tool_call,
     thread_opening,
@@ -129,10 +132,43 @@ class AgentDeps:
     # 这一轮是不是从界面上发的（`forwardedProps.canDecide`，CONTROL 10-11）：只有界面那一头会照 `decide_proposals` 去采纳，curl、夹具
     # 直接打的一轮没人执行，采纳当场回「没采纳」，不白等。
     can_decide: bool = False
+    # 这一轮收尾那一下（`close`）之后才落定的工具调用怎么记（`record_late`），见 `close` 上那一段。
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _closed: bool = field(default=False, repr=False)
+    _late: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
+    _late_pending: list[dict[str, Any]] = field(default_factory=list, repr=False)
 
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-        self.tool_calls.append({"name": name, "arguments": arguments, "result": result})
+        entry = {"name": name, "arguments": arguments, "result": result}
+        with self._lock:
+            if not self._closed:
+                self.tool_calls.append(entry)
+                return result
+            late = self._late
+            if late is None:
+                self._late_pending.append(entry)
+                return result
+        late(entry)
         return result
+
+    def close(self) -> list[dict[str, Any]]:
+        """这一轮收尾、要存了：交出到这一刻为止记下的工具调用（作者 2026-10-15 停止回复）。
+
+        作者点停止时，可能正有一条提议在线程里写清单：同步工具跑在线程池里，取消打不断它，它照样把那一条**整条**写完（`append_item`
+        是一个事务）——可它落定、记进 `tool_calls` 的那一下晚于这一轮存下去。之后才到的交给 `record_late` 补记进这一轮（存这一轮之前
+        到的先攒着），这一轮的记录里就有它：清单上有、这一轮里没有，下一轮 AI 不知道这条是自己提的。
+        """
+        with self._lock:
+            self._closed = True
+            return list(self.tool_calls)
+
+    def record_late(self, recorder: Callable[[dict[str, Any]], None]) -> None:
+        """这一轮存下去了：攒着的、以后再到的工具调用都交给 `recorder` 补记（见 `close`）。"""
+        with self._lock:
+            self._late = recorder
+            pending, self._late_pending = self._late_pending, []
+        for entry in pending:
+            recorder(entry)
 
 
 def _no_chapters(ctx: RunContext[AgentDeps], shape: str, *chapter_ids: str | None) -> dict[str, Any] | None:
@@ -2126,6 +2162,54 @@ def _summary_generator(model: Any) -> Any:
 
     return generate
 
+async def _settle_previous_rounds(package: str, thread_id: str, timeout: float = 10.0) -> None:
+    """同一条对话上一轮还在跑就先等它收尾，最多 `timeout` 秒（作者 2026-10-15 停止回复：「停掉以后马上发下一轮，不许撞上『上一轮还没
+    结束』的 409 / 卡死」）。
+
+    作者点停止，前端当场就能再发；后端那一轮是在被取消的那一下收尾时才存进库（`dispatch` 的 `scoped_body`），两件事隔着几十毫秒。不等
+    的话，新一轮读历史时看不见刚停掉的那一轮；停掉的是第一轮时，还会以为这条对话是新的、再放一份开场盘点。等不到（另一个标签页那一轮
+    真的还在跑）就照常往下，不拦、不报错。
+    """
+    deadline = time.monotonic() + timeout
+    while running_rounds(package, thread_id) and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+
+
+def _without_unanswered_calls(messages: list[Any]) -> tuple[list[Any], bool]:
+    """停掉的那一轮存下去之前：没拿到结果的工具调用拿掉（作者 2026-10-15 停止回复：「停在一条提议正写到一半的时候：要么那一条完整记下，
+    要么完全没有，不许留半截」）。
+
+    - 参数还在流的那一次（在那条 `interrupted` 的回复里）：工具没跑，清单里什么都没写；存下来的话这一轮里留着一段半截的参数，界面
+      「过程」里是一条没头没尾的「提议」，对话回包里 `args` 是 `null`。拿掉就是「完全没有」。
+    - 参数流完、工具已经开跑的那一次（在一条完整的回复里）：同步工具跑在线程里，取消打不断，那一条会**整条**写进清单（`append_item`
+      是一个事务）；它的结果晚于这一轮存下去，由 `AgentDeps.close` 补记进这一轮。消息里照样拿掉（没有结果的调用放回历史，服务商不收）。
+      第二个返回值说有没有这一种：有的话这一轮得存，补记才有地方落。
+
+    文字照留：说到一半的那段话就是作者看见的那一段。
+    """
+    from dataclasses import replace
+
+    from pydantic_ai.messages import ModelRequest, ModelResponse
+
+    answered = {
+        part.tool_call_id for message in messages if isinstance(message, ModelRequest)
+        for part in message.parts if part.part_kind in ("tool-return", "retry-prompt") and part.tool_call_id
+    }
+    kept: list[Any] = []
+    running = False
+    for message in messages:
+        if isinstance(message, ModelResponse):
+            parts = [part for part in message.parts
+                     if not (part.part_kind == "tool-call" and part.tool_call_id not in answered)]
+            if len(parts) != len(message.parts) and message.state != "interrupted":
+                running = True
+            if not parts:
+                continue
+            message = replace(message, parts=parts)
+        kept.append(message)
+    return kept, running
+
+
 def _this_round_messages(messages: list[Any], run_id: str) -> list[Any]:
     """这一轮跑到断掉为止的消息，切法和跑完时的 `result.new_messages()` 一样。
 
@@ -2341,6 +2425,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         latest_user, user_message = _user_message(payload)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # 这条对话上一轮还没收尾（作者刚点了停止、那一轮正在存）：等它存完再往下——读历史、判「这条对话是不是新的」都要看见它
+    # （`_settle_previous_rounds`）。
+    await _settle_previous_rounds(package, thread_id)
     # The protocol normally resends the whole client-owned thread. It is not
     # authoritative here: only the newly submitted user message crosses into
     # the adapter; prior messages come exclusively from collab.sqlite3.
@@ -2447,20 +2534,22 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
     selection = chat_selection(choice)
 
-    def persist_round(messages: list[Any]) -> None:
+    def persist_round(messages: list[Any], calls: list[dict[str, Any]], ended: str | None = None) -> None:
         nonlocal round_saved
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
-                   messages=messages, tool_calls=deps.tool_calls, opening_text=opening_text,
+                   messages=messages, tool_calls=calls, opening_text=opening_text,
                    forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills],
-                   quote=quote,
+                   quote=quote, ended=ended,
                    # 这一轮真用的模型（作者 2026-10-15）：选的哪一个、每一次请求真发出去的那一档思考深度、服务商回包里说的模型名。
                    model_record={**selection, "sentEfforts": sent_efforts(model), "responded": _responded_models(messages)})
         round_saved = True
+        # 存下去之后才落定的工具调用补记进这一轮（作者停掉时正在线程里写清单的那一条，见 `AgentDeps.close`）。
+        deps.record_late(lambda entry: append_round_tool_call(package, round_id, entry))
         log_round_usage(thread_id, round_id, messages)
 
     async def on_complete(result: Any) -> None:
-        persist_round(list(result.new_messages()))
+        persist_round(list(result.new_messages()), deps.close())
 
     # 缓存键按脉络 id 给：同一条脉络的每一轮落到服务商同一份缓存上（`chat_model_settings` 头上）。
     model_settings = chat_model_settings(package, cache_key=thread_id, choice=choice)
@@ -2496,19 +2585,35 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         # 一轮中途断掉（工具抛异常、模型报错、连接断）时 on_complete 不来。~~原来这里存 `[]`~~：清单里
         # 有了条目、round 却没有消息，下一轮 AI 看不到这几条是自己提的（作者 09-26「建立节拍」那一轮）。
         # 现在存到断掉为止已经跑出来的消息；没等到返回的工具调用由 load_history 的 `_clean_tool_history` 清。
+        #
+        # **作者点了停止**（作者 2026-10-15：「实装回答中停止功能，可以停止回复」）：前端掐断这一次请求，Starlette 发现客户端走了就取消读回包
+        # 的这一下——这里收到 `CancelledError`（或者生成器被关掉的 `GeneratorExit`）。模型那一次请求跟着这一下一起取消，连接关掉，服务商那边
+        # 不再往下生成。这一轮照样存到停下那一刻，记成「已停止」（`round_end`）；说到一半的那段话 pydantic-ai 留成一条 `interrupted` 的回复，
+        # 照存。**参数流到一半的那一次工具调用不存**（`_without_unanswered_calls`）：它没跑过，存下来界面上就是一条没头没尾的「提议」。
         from pydantic_ai import capture_run_messages
 
+        stopped = False
         with capture_run_messages() as run_messages:
             try:
                 with derived_from_item(derived_item_id):
                     async for chunk in original_body:
                         yield chunk
+            except (asyncio.CancelledError, GeneratorExit):
+                stopped = True
+                raise
             finally:
                 try:
                     if not round_saved:
                         partial = _this_round_messages(run_messages, round_id)
-                        if deps.tool_calls or partial:
-                            persist_round(partial)
+                        calls = deps.close()
+                        if stopped:
+                            kept, running = _without_unanswered_calls(partial)
+                            # 一句都没说、一个工具都没跑就停了：同从前「什么都没跑出来就不存」。有一条提议正在线程里写（`running`）也要存：
+                            # 它落定时补记进这一轮。
+                            if calls or kept or running:
+                                persist_round(kept, calls, ended="stopped")
+                        elif calls or partial:
+                            persist_round(partial, calls, ended="failed")
                 finally:
                     # 存完（或这一轮什么都没留下）才算跑完：先划掉的话，「存」之前那一拍删整条对话，存下来又把它建回去。
                     clear_round_running(package, thread_id, round_id)

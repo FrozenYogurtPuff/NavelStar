@@ -2017,6 +2017,8 @@ export interface components {
             /** Forcedskills */
             forcedSkills: components["schemas"]["AgentForcedSkill"][];
             quote: components["schemas"]["AgentRoundQuote"] | null;
+            /** Ended */
+            ended: ("stopped" | "failed") | null;
         };
         /**
          * AgentRoundQuote

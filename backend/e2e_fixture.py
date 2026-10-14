@@ -984,6 +984,57 @@ def _carousel_model(gate_dir: str | Path, *, four: bool = False) -> Any:
     return FunctionModel(stream_function=scripted_response)
 
 
+def _stop_model(gate_dir: str | Path) -> Any:
+    """Deterministic model for the stop-reply browser e2e (author 2026-10-15: 「实装回答中停止功能，可以停止回复」).
+
+    第一次请求说一句、提一条节拍（「节拍甲」）；工具回来之后那一次说到一半（「第一条提好了，」），写 ``paused-2``、停在闸上等
+    ``release-2``——作者这时点「停止回复」，后端取消这一轮，这里收到取消，写 ``cancelled-2``（桩这一侧看得到这一次被断开了），
+    第二条节拍永远不提。之后的每一次（下一轮）当场答一句「第二轮正常回答。」。
+    """
+    import asyncio
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    root = Path(gate_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    calls = 0
+
+    async def scripted_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            yield "我分两步来，先提第一条节拍。"
+            yield {0: DeltaToolCall(
+                name="propose_beat",
+                json_args=json.dumps({
+                    "action": "add", "id": None, "chapter_id": "c1", "after_id": None, "title": "节拍甲",
+                    "range_text": None, "color": None, "tail_following": None, "rationale": "停止验收第一条",
+                }, ensure_ascii=False),
+            )}
+            return
+        if calls == 2:
+            yield "第一条提好了，"
+            (root / "paused-2").write_text("waiting", encoding="utf-8")
+            try:
+                while not (root / "release-2").is_file():
+                    await asyncio.sleep(0.05)
+            except asyncio.CancelledError:
+                (root / "cancelled-2").write_text("cancelled", encoding="utf-8")
+                raise
+            yield "再提第二条节拍。"
+            yield {0: DeltaToolCall(
+                name="propose_beat",
+                json_args=json.dumps({
+                    "action": "add", "id": None, "chapter_id": "c1", "after_id": None, "title": "节拍乙",
+                    "range_text": None, "color": None, "tail_following": None, "rationale": "停止验收第二条",
+                }, ensure_ascii=False),
+            )}
+            return
+        yield "第二轮正常回答。"
+
+    return FunctionModel(stream_function=scripted_response)
+
+
 def _revise_model() -> Any:
     """Deterministic model for the live versions-tally browser e2e (author 2026-10-11): every round proposes again.
 
@@ -1211,6 +1262,29 @@ def _slow_settings_main(argv: Sequence[str]) -> None:
     uvicorn.run(_slow_agent_writes(_agent_app(str(args.package)), args.delay_ms / 1000), host=args.host, port=args.port)
 
 
+def _stop_main(argv: Sequence[str]) -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Serve a package with the deterministic stop-reply e2e model")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--gate-dir", required=True, type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    previous_model = _agent.configured_model
+    # 建一次、每一轮用同一个：第几次请求的计数跨轮接着数（下一轮那一次是第 3 次）。收一个 `choice`：前端带着选的模型时照样能调。
+    model = _stop_model(args.gate_dir)
+
+    def stop_model(choice: Any = None) -> Any:
+        return model
+
+    _agent.configured_model = stop_model
+    try:
+        uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
+    finally:
+        _agent.configured_model = previous_model
+
+
 def _legacy_main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(description="Create a real change-set e2e fixture")
     parser.add_argument("package", type=Path)
@@ -1253,6 +1327,8 @@ def main() -> None:
         _decide_main(argv[1:])
     elif argv and argv[0] == "slow-settings-server":
         _slow_settings_main(argv[1:])
+    elif argv and argv[0] == "stop-server":
+        _stop_main(argv[1:])
     else:
         # The original three-position CLI remains intentionally command-less.
         _legacy_main(argv)

@@ -144,6 +144,12 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           source TEXT NOT NULL, profile_id TEXT, profile_name TEXT, model TEXT, reasoning_effort TEXT,
           sent_efforts_json TEXT NOT NULL, responded_json TEXT NOT NULL
         );
+        -- 这一轮没有好好说完（作者 2026-10-15 停止回复）：`ended` 是 stopped（作者点了停止、连接断了）或 failed（流到半路出错，没等到
+        -- 跑完）。好好跑完的轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_end (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          ended TEXT NOT NULL
+        );
         """
     )
     conn.commit()
@@ -283,6 +289,7 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                 quote = conn.execute(
                     "SELECT kind, target_id, label, choice FROM round_quote WHERE round_id=?", (row["id"],)
                 ).fetchone()
+                ended = conn.execute("SELECT ended FROM round_end WHERE round_id=?", (row["id"],)).fetchone()
                 segments, assistant_text_unavailable = _project_response(row["messages_json"])
                 if assistant_text_unavailable or (not segments and table_tools):
                     segments = [
@@ -307,6 +314,8 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                         "kind": quote["kind"], "targetId": quote["target_id"],
                         "label": quote["label"], "choice": quote["choice"],
                     },
+                    # 这一轮没有好好说完：stopped（作者停掉）/ failed（半路出错）；跑完的轮、这一格出现之前的旧轮是 `None`。
+                    "ended": None if ended is None else ended["ended"],
                 })
         except InvalidCollaborationHistoryError:
             raise
@@ -456,6 +465,7 @@ def save_round(
     opening_text: str | None = None, forced_skills: Sequence[Mapping[str, str]] = (),
     quote: Mapping[str, str | None] | None = None,
     model_record: Mapping[str, Any] | None = None,
+    ended: str | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
@@ -464,7 +474,9 @@ def save_round(
     `None` = 不引用。
 
     `model_record`：这一轮真用的模型（`round_model`，`{source, profileId, profileName, model, reasoningEffort, sentEfforts, responded}`，
-    `agent.dispatch` 交来的）；`None` = 不记（老调用方、夹具）。"""
+    `agent.dispatch` 交来的）；`None` = 不记（老调用方、夹具）。
+
+    `ended`：这一轮没有好好说完，`stopped`（作者停掉）或 `failed`（半路出错）；`None` = 跑完了（`round_end`）。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -504,6 +516,22 @@ def save_round(
                  json.dumps(list(model_record.get("sentEfforts", [])), ensure_ascii=False),
                  json.dumps(list(model_record.get("responded", [])), ensure_ascii=False)),
             )
+        if ended is not None:
+            conn.execute("INSERT INTO round_end(round_id,ended) VALUES(?,?)", (round_id, ended))
+        conn.commit()
+
+
+def append_round_tool_call(package: str | Path, round_id: str, entry: Mapping[str, Any]) -> None:
+    """一轮存下去之后才落定的一次工具调用，补记进这一轮（`agent.AgentDeps.close`）：作者点停止时正在线程里写清单的那一条提议。
+    那一轮已经被删了（作者刚停就删）就不记。"""
+    with closed_after(_connect(package)) as conn:
+        if conn.execute("SELECT 1 FROM round WHERE id=?", (round_id,)).fetchone() is None:
+            return
+        conn.execute(
+            "INSERT INTO tool_call(round_id,tool_name,arguments_json,result_json) VALUES(?,?,?,?)",
+            (round_id, entry["name"], json.dumps(entry["arguments"], ensure_ascii=False),
+             json.dumps(entry["result"], ensure_ascii=False)),
+        )
         conn.commit()
 
 
@@ -555,7 +583,9 @@ def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool
 # 删到一条对话**一轮都不剩**，整条一起删（作者 09-17：「这一个空对话就不应该出现」）：留一条 0 轮的对话，目录里多一行空的；而且它的
 # 开场盘点只会放回「第一轮」前面，0 轮时下一轮发出去会少了那一份（`load_history`）。整条删掉，作者在原处接着说就是一条新对话、重新盘点。
 
-_ROUND_TABLES_DELETE_ORDER = ("tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model")
+_ROUND_TABLES_DELETE_ORDER = (
+    "tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model", "round_end",
+)
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:

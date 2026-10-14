@@ -1040,13 +1040,13 @@ describe("协作底栏 · 摊开历史也还在", () => {
     await waitFor(() => expect(composer()).toBeInTheDocument());
     await ask("慢慢说。");
     await waitFor(() =>
-      expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument(),
+      expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument(),
     );
     await waitFor(() => expect(within(sidebar()).getByText(/前半句/)).toBeVisible());
 
     await openHistory();
-    // 摊开着：底栏还在，而且还是「正在回答…」——这一轮没有被掐断。
-    expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument();
+    // 摊开着：底栏还在，而且还是「停止回复」——这一轮没有被掐断。
+    expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument();
 
     fireEvent.click(currentRow());
     // 回来之后看到的和进目录前是同一份：问的那句、说了一半的那句都在。

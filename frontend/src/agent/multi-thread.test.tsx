@@ -401,13 +401,13 @@ describe("一章多条对话", () => {
 
     await ask("慢慢说。");
     await waitFor(() =>
-      expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument(),
+      expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument(),
     );
     expect(newThreadButton()).toBeDisabled();
 
     // 就算真点下去，那一轮也还在：换一条就是换 `key`，runtime 会连着那一轮一起卸掉。
     fireEvent.click(newThreadButton());
-    expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument();
+    expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument();
 
     await act(async () => {
       held.finish();
@@ -594,13 +594,13 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await waitFor(() => expect(composer()).toBeInTheDocument());
     await ask("慢慢说。");
     await waitFor(() =>
-      expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument(),
+      expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument(),
     );
     await waitFor(() => expect(within(live()).getByText(/前半句/)).toBeVisible());
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
-    // 在目录上：底栏还是「正在回答…」——这一轮没有被掐断。
-    expect(within(main()).getByRole("button", { name: "正在回答…" })).toBeInTheDocument();
+    // 在目录上：底栏还是「停止回复」——这一轮没有被掐断。
+    expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument();
 
     // 目录里没有这一条（服务端那份是空的），标「当前」的那一行是补上的（原型 D 的 `showNewRow`）。
     fireEvent.click(await waitFor(() => currentRow()));

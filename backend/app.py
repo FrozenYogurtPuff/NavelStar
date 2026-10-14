@@ -885,6 +885,9 @@ class AgentRound(ResponseModel):
     forced_skills: list[AgentForcedSkill]
     # 没有引用的轮（旧轮、底下输入框发的）是 `null`，格子照在。
     quote: AgentRoundQuote | None
+    # 这一轮没有好好说完（作者 2026-10-15 停止回复）：`stopped` 作者点了停止（连接断了），`failed` 流到半路出错；跑完的轮、这一格出现
+    # 之前的旧轮是 `null`。气泡上「已停止」读它。
+    ended: Literal["stopped", "failed"] | None
 
 
 class AgentThread(ResponseModel):
