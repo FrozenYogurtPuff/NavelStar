@@ -58,11 +58,14 @@ describe("读技能：回包里的技能名记在那一步上", () => {
       assistant([
         toolCall("t1", "read_skill", '{"skill":"review-pass"}', { found: true, name: "审稿", body: "……" }),
         toolCall("t2", "read_skill", '{"skill":"x"}', { found: false, message: "没有这一项技能" }),
-        toolCall("t3", "read_chapter", "{}", { found: true, name: "不是技能" }),
+        // 没读到、回包里却带着名字（今天后端不这么回，`_refuse` 只给 message）：照样不算读到。变异点：`skillNameOf` 不看 `found`，这里红。
+        toolCall("t3", "read_skill", '{"skill":"审稿"}', { found: false, name: "审稿", message: "技能「审稿」作者关掉了" }),
+        toolCall("t4", "read_chapter", "{}", { found: true, name: "不是技能" }),
       ]),
     ]);
     expect(rounds[0].tools.map((tool) => [tool.name, tool.skillName, tool.missed])).toEqual([
       ["read_skill", "审稿", false],
+      ["read_skill", null, true],
       ["read_skill", null, true],
       ["read_chapter", null, false],
     ]);
