@@ -297,16 +297,37 @@ function realmProposal(): LiveTarget {
   };
 }
 
+/** 同 `realmProposal`，改的是「阵营」（反派 → 正派）：「境界」那一格这一条没碰。 */
+function factionProposal(): LiveTarget {
+  const key = fieldLiveKey("f-faction");
+  return {
+    ...realmProposal(),
+    itemId: "live-k1-faction",
+    paint: {
+      of: "fields",
+      subject: "k1",
+      before: { [key]: { label: "阵营", value: "反派" } },
+      after: { [key]: { label: "阵营", value: "正派" } },
+      from: null,
+      to: null,
+    },
+  };
+}
+
 const marked = (root: Element | null, kind: "added" | "removed") =>
   [...(root?.querySelectorAll(`[data-diff="${kind}"]`) ?? [])].map((one) => one.textContent).join("");
 
 describe("卡片编辑 · live", () => {
-  it("live 锁着时改不了：输入框只读、下拉和勾选灰掉，硬改、点撤掉都发不出去", async () => {
+  /*
+    ~~拿「改境界」那一条试~~：作者 10-15 起改了的那一格只画前后、没有控件，「境界」那个输入框正好被换掉了。锁守的是**没被这一条改到**的那几格，
+    改拿「改阵营」那一条试：境界、标签照常在、锁着。
+  */
+  it("live 锁着时改不了：没被这一条改到的输入框只读、勾选灰掉，硬改、点撤掉都发不出去", async () => {
     const { server } = open("t3");
-    act(() => session().toggleChangePreview(realmProposal()));
+    act(() => session().toggleChangePreview(factionProposal()));
     view("t3");
     expect(realm()).toHaveAttribute("readonly");
-    expect(faction()).toBeDisabled();
+    expect(within(block()).queryByLabelText("阵营")).toBeNull();
     for (const box of within(within(block()).getByRole("group", { name: "标签" })).getAllByRole("checkbox")) expect(box).toBeDisabled();
     // 变异点：拿掉 `write` 里那道 `locked` 闸——下面这一笔就发出去了，红。
     fireEvent.change(realm(), { target: { value: "化神" } });
@@ -316,16 +337,25 @@ describe("卡片编辑 · live", () => {
     expect(server.concept("k1")!.fieldValues["f-realm"]).toEqual({ "": "炼气", t3: "金丹" });
   });
 
-  it("正画着的那几格另铺一块「旧的划掉、新的绿」，真实那一格照旧；登场退场那一行不画字段", () => {
+  /*
+    ~~正画着的那几格另铺一块「旧的划掉、新的绿」（`data-live-card-fields`），真实那一格照旧~~——作者 10-15：「现在上面有diff细节，下面又有之前的
+    原文，冗余了……对应原始控件在diff界面中直接不显示」。改了的那一格就在自己那一行上画前后，输入框和「沿用 / 从这一刻起改的」那一行不画。
+  */
+  it("正画着的那一格就地画「旧的划掉、新的绿」，它的输入框不画；没改的那几格照常；登场退场那一行不画字段", () => {
     open("t3");
     act(() => session().toggleChangePreview(realmProposal()));
     view("t3");
-    const shown = block().querySelector("[data-live-card-fields]");
+    const shown = row("f-realm").querySelector("[data-live-card-field]");
     expect(marked(shown, "removed")).toBe("金丹");
     expect(marked(shown, "added")).toBe("元婴");
-    // 只画改的那一格。
-    expect(shown?.querySelectorAll("[data-field-name]").length).toBe(1);
-    expect(realm().value).toBe("金丹");
+    // 只画改的那一格；~~上面另铺的那一块~~不在。
+    expect(block().querySelectorAll("[data-live-card-field]").length).toBe(1);
+    expect(block().querySelector("[data-live-card-fields]")).toBeNull();
+    expect(within(row("f-realm")).queryByLabelText("境界")).toBeNull();
+    expect(row("f-realm").querySelector("[data-card-field-from]")).toBeNull();
+    // 变异点：没改的那几格也被藏了——阵营那个下拉不在，红。
+    expect(faction()).toBeInTheDocument();
+    expect(faction().value).not.toBe("");
     // 变异点：`liveFields` 不滤 `field:` 开头的那几条——登场退场那一行多出一格「境界」，红。
     expect(document.querySelector("[data-world-main] [data-live-existence]")).toBeNull();
   });

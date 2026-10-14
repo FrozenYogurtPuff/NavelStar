@@ -288,9 +288,13 @@ test("AI 从某一刻起改字段值：live 里那一格旧的划掉、新的绿
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
 
-  // 跳到世界观那张卡、停在提议说的那一刻（青绫抵司）：字段那一块另铺一块画「炼气」划掉、「金丹」绿。
+  /*
+    跳到世界观那张卡、停在提议说的那一刻（青绫抵司）：「境界」那一格就地画「炼气」划掉、「金丹」绿，它的输入框不画（作者 10-15：「对应原始控件在
+    diff界面中直接不显示」）。~~字段那一块另铺一块画~~（`data-live-card-fields`）。
+  */
   await expect(main(page)).toBeVisible();
-  const live = main(page).locator("[data-live-card-fields]");
+  const live = main(page).locator(`[data-card-field="${realm.id}"] [data-live-card-field]`);
+  await expect(main(page).locator(`[data-card-field="${realm.id}"]`).getByRole("textbox", { name: "境界" })).toHaveCount(0);
   await expect(live.locator('[data-diff="removed"]')).toHaveText("炼气");
   await expect(live.locator('[data-diff="added"]')).toHaveText("金丹");
   await expect(rail(page).getByRole("button", { name: /^查看 青绫抵司/ })).toHaveAttribute("aria-current", "true");

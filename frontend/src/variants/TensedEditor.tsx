@@ -1,11 +1,11 @@
 import { type ReactNode } from "react";
 import { fieldsOfCategory, isEmptyValue } from "../fieldTemplates";
 import { fieldValueAt, fieldValuesAt, project, timeTitle, versionAt } from "../model";
-import { liveFieldsOf, liveValueOf } from "../liveShadow";
+import { liveFieldsOf, liveValueOf, type LiveFaint, type LiveFieldDiff } from "../liveShadow";
 import { useSession, type CardKind } from "../session";
 import { LiveCharDiff, LiveHit } from "./liveShadowUi";
 import type { Concept, FieldDef, FieldValue, Relation, Work } from "../types";
-import { CardFieldValues, FIELD_LIVE_KEY_PREFIX, fieldLiveDiffs, fieldLiveKey } from "./CardFieldValues";
+import { FIELD_LIVE_KEY_PREFIX, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { VersionDiff } from "./VersionDiff";
@@ -135,8 +135,11 @@ function AliasSection({
  * - 这一刻自己写过的那一格能「撤掉这一刻的改动」（`clearCardFieldValues`，同描述的「删除当前版本」）：回到沿用前面的值。
  * - 沿用的那一格说清沿用哪一刻；点那一刻的名字跳过去（同描述框角上那颗「跳转到当前版本起始位置」——读和改是两件事）。
  * - **只画现在这个分类里的字段**：换过分类留下来的值（换回来还在）不显示。
- * - live（`session.liveLocked`）时只读，同描述；正画着的那几格（`fieldLiveDiffs`）**另铺一块**画「旧的划掉、新的绿」，真实那几格照旧是
- *   作品现在的样子——同描述那一块「提议改成」的理由：合成一块，作者会以为已经改了。
+ * - live（`session.liveLocked`）时只读，同描述；正画着的那几格（`fieldLiveDiffs`）**就在那一格自己的位置上**画「旧的划掉、新的绿」，那一格的
+ *   控件和「沿用 / 从这一刻起改的」那一行都不画；没改的那几格照常画、照常是作品现在的样子（作者 10-15：「未修改的控件、字段全部正常显示，修改的
+ *   内容有对应的描述或者控件复现diff，对应原始控件在diff界面中直接不显示」）。~~**另铺一块**画「旧的划掉、新的绿」（`data-live-card-fields`，
+ *   「提议改这几格」），真实那几格照旧是作品现在的样子——同描述那一块「提议改成」的理由：合成一块，作者会以为已经改了~~：作者 10-15 截图说上面
+ *   一块 diff、下面又是原来那一格，冗余了。认得出这是提议、不是已经改了，靠的是那一格换成了划掉 / 绿的样子（`LiveHit` 那一层），不靠另起一块。
  */
 function FieldValuesSection({
   currentWork,
@@ -159,7 +162,6 @@ function FieldValuesSection({
   if (fields.length === 0) return null;
   const values = fieldValuesAt(currentWork, card, fields, viewingId);
   const live = fieldLiveDiffs(liveFieldsOf(session.liveLayers, id));
-  const liveShown = fields.filter((field) => live.some((diff) => diff.key === fieldLiveKey(field.id)));
 
   /** 这一段**全部的写都从这里出去**，闸只要这一道（同别名那一段）。 */
   const write = (field: FieldDef, value: FieldValue) => {
@@ -175,15 +177,6 @@ function FieldValuesSection({
           {viewingId === null ? "最初那一份，早于全部时间点" : `「${timeTitle(currentWork, viewingId)}」这一刻：改哪一格，就从这一刻起改那一格`}
         </div>
       </div>
-      {liveShown.length > 0 && (
-        <div
-          data-live-card-fields=""
-          className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-4 py-3"
-        >
-          <div className="mb-1 text-[12px] text-[#a0958a]">提议改这几格</div>
-          <CardFieldValues fields={liveShown} values={values} live={live} />
-        </div>
-      )}
       <div className="space-y-3 rounded-xl border border-[#e4ddd5] bg-white px-4 py-3">
         {fields.map((field) => (
           <FieldValueRow
@@ -192,6 +185,7 @@ function FieldValuesSection({
             card={card}
             field={field}
             value={values[field.id]}
+            live={live.find((diff) => diff.key === fieldLiveKey(field.id))}
             viewingId={viewingId}
             locked={locked}
             onWrite={(value) => write(field, value)}
@@ -217,6 +211,7 @@ function FieldValueRow({
   card,
   field,
   value,
+  live,
   viewingId,
   locked,
   onWrite,
@@ -228,6 +223,8 @@ function FieldValueRow({
   card: Concept | Relation;
   field: FieldDef;
   value: FieldValue;
+  /** live 正画着改这一格：这一格只画前后，控件和下面那一行说「沿用谁」的话都不画（那是说控件里那个值的）。 */
+  live: (LiveFieldDiff & LiveFaint) | undefined;
   viewingId: string | null;
   locked: boolean;
   onWrite: (value: FieldValue) => void;
@@ -306,8 +303,18 @@ function FieldValueRow({
         {field.name}
       </div>
       <div className="min-w-0">
-        {control}
-        {viewingId !== null && (own || from.written) && (
+        {live !== undefined ? (
+          /*
+            和控件同一个高（`py-1.5` + 一行 14px + 描边，同 `inputClass`）：这一行换成 diff 时下面那几格不跳。多选那一格平时是一排勾选框，
+            高矮跟着选项走，换成一行前后会矮一截——那一格的值本来就是一串选项名，一行写得下。
+          */
+          <div data-live-card-field={field.id} className="rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-1.5 text-[14px] leading-5 text-[#3b3631]">
+            <LiveWholeDiff diff={live} />
+          </div>
+        ) : (
+          control
+        )}
+        {live === undefined && viewingId !== null && (own || from.written) && (
           <div data-card-field-from={own ? "own" : (from.asOf ?? "")} className="mt-1 flex flex-wrap items-center gap-x-3 text-[12px] text-[#a0958a]">
             {own ? (
               <>
@@ -340,6 +347,54 @@ function FieldValueRow({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * 描述框多高（作者 10-15：「适当放大设定卡的文本框高度，可以滚动看完的那种，参考现在「提议改成」栏的这种高度，风格不用借鉴。」）。
+ *
+ * 「提议改成」那一块（上面 `LiveHit` 那一块）不定高：跟着内容长、不封顶，所以一整段描述都摊开。照它的高：文本框也**跟着内容长**
+ * （`field-sizing: content`），~~定死 `h-56`（224px，五行左右就要滚）~~。两头：
+ *
+ * - 最矮 224px（原来那个高，短的描述框不比原来矮）；
+ * - 最高窗口高的六成（`60vh`，900 高的窗口是 540px、十几行），再长就在框里滚——窗口矮时也只占六成，卡上别的格（登场退场、别名、字段、下面
+ *   那一行版本说明）不被它挤出去。
+ *
+ * 不认 `field-sizing` 的浏览器（今天是 Safari）退回最矮那一档、照旧在框里滚：同改之前一样，不会更糟。只借高度，样子照旧是文本框自己的。
+ */
+const DESCRIPTION_MIN = "min-h-56";
+const DESCRIPTION_HEIGHT = `${DESCRIPTION_MIN} max-h-[60vh] field-sizing-content`;
+
+/**
+ * 判定层里登场 / 退场那两格的键。`card.existence` 那一条按提议原样用 `exists_from` / `exists_until`（`changeList.ts` 的 `assessCardExistence`，
+ * 屏幕上的字是「起于」「止于」）；驼峰那一种是新建卡那一族（`card.add`）用的，今天不落在这里，一起认上，免得哪一天换了写法这两头又掉进
+ * 「还没有自己位置」那一行。
+ */
+const EXISTS_FROM_KEYS = new Set(["exists_from", "existsFrom"]);
+const EXISTS_UNTIL_KEYS = new Set(["exists_until", "existsUntil"]);
+
+/**
+ * 登场 / 退场那一头 live 正画着改：钮不画，那个位置上画「旧的划掉、新的绿」（整格，同字段值）。同钮一样大（`px-3 py-1.5`、13px），这一行
+ * 不跳。没有这一头（`null`：从头就在 / 一直在）的那一侧照钮上的叫法写「初始」「结束」。
+ */
+function LiveExistence({
+  side,
+  diff,
+  unbound,
+}: {
+  side: "existsFrom" | "existsUntil";
+  diff: LiveFieldDiff & LiveFaint;
+  unbound: string;
+}) {
+  return (
+    <span
+      data-live-existence={side}
+      className="rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-1.5 text-[13px] text-[#504840]"
+    >
+      <LiveWholeDiff
+        diff={{ ...diff, before: diff.before === "" ? unbound : diff.before, after: diff.after === "" ? unbound : diff.after }}
+      />
+    </span>
   );
 }
 
@@ -394,6 +449,24 @@ export function TensedEditor({
   const liveFields = liveFieldsOf(session.liveLayers, id).filter(
     (one) => one.key !== "cardType" && one.key !== "value" && !one.key.startsWith(FIELD_LIVE_KEY_PREFIX),
   );
+  /*
+    登场 / 退场那两头各在自己那颗钮的位置上画（作者 10-15：「对应原始控件在diff界面中直接不显示」）：改了的那一头只画前后，没改的那一头照常
+    是钮。~~两颗钮照旧、这一行下面另起一行摆「前 → 后」~~。
+  */
+  const liveFrom = liveFields.find((one) => EXISTS_FROM_KEYS.has(one.key));
+  const liveUntil = liveFields.find((one) => EXISTS_UNTIL_KEYS.has(one.key));
+  /*
+    这张卡上**还没有自己位置**的那几格（将来的改名、别名：be 加那两类提议时，给它们各自在标题那一格、别名那一段的位置上画，照上面两头的样子），
+    先照旧在这一行下面另起一行画——宁可暂时多画一处，也不让一格改动悄悄不见。今天的几类提议走不到这一支。
+  */
+  const liveOthers = liveFields.filter((one) => one !== liveFrom && one !== liveUntil);
+  /*
+    描述正画着 diff：那一块就画在文本框的位置上，文本框、它角上那颗「跳转到当前版本起始位置」、下面说这一版是哪一版的那一行（「这是初始版本，
+    早于全部时间点。」「沿用 … 版本」「更新 · 删除当前版本」）、「对照上一版」那一块都不画——那几样说的都是文本框里那一版（作者 10-15：「对应
+    原始控件在diff界面中直接不显示。也就是对应图里的情况的话，删去下面的文本框」）。说 diff 那一版的是 diff 那一块自己的抬头（「提议改成（…
+    这一版）」），照留。
+  */
+  const describing = liveText !== null;
 
   const inForce = versionAt(currentWork, card, viewingId);
   const own = viewingId !== null && viewingId in card.snapshots;
@@ -449,42 +522,50 @@ export function TensedEditor({
         <div className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3 @max-[639px]:w-full">
           <span className="flex items-center gap-2.5 whitespace-nowrap">
             <span className="text-[13px] text-[#a0958a]">登场时间</span>
-            <button
-              type="button"
-              aria-label="登场时间"
-              onClick={() => {
-                if (locked) return;
-                pickBoundary("existsFrom", "从哪一刻起登场", card.existsFrom, "initial");
-              }}
-              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
-            >
-              {card.existsFrom ? timeTitle(currentWork, card.existsFrom) : "初始"}
-            </button>
+            {liveFrom !== undefined ? (
+              <LiveExistence side="existsFrom" diff={liveFrom} unbound="初始" />
+            ) : (
+              <button
+                type="button"
+                aria-label="登场时间"
+                onClick={() => {
+                  if (locked) return;
+                  pickBoundary("existsFrom", "从哪一刻起登场", card.existsFrom, "initial");
+                }}
+                className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+              >
+                {card.existsFrom ? timeTitle(currentWork, card.existsFrom) : "初始"}
+              </button>
+            )}
           </span>
           <span className="text-[#c2b6a9]">→</span>
           <span className="flex items-center gap-2.5 whitespace-nowrap">
             <span className="text-[13px] text-[#a0958a]">退场时间</span>
-            <button
-              type="button"
-              aria-label="退场时间"
-              onClick={() => {
-                if (locked) return;
-                pickBoundary("existsUntil", "到哪一刻退场", card.existsUntil, "forever");
-              }}
-              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
-            >
-              {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "结束"}
-            </button>
+            {liveUntil !== undefined ? (
+              <LiveExistence side="existsUntil" diff={liveUntil} unbound="结束" />
+            ) : (
+              <button
+                type="button"
+                aria-label="退场时间"
+                onClick={() => {
+                  if (locked) return;
+                  pickBoundary("existsUntil", "到哪一刻退场", card.existsUntil, "forever");
+                }}
+                className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+              >
+                {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "结束"}
+              </button>
+            )}
           </span>
           {/*
-            登场 / 退场那一条提议画在这一行下面：真实那两颗按钮照旧写着作品现在的样子
-            （prd：真实数据不随显示改变），候选另起一行摆「前 → 后」。
-            **不跳时间轴**（prd「范围细则」）：在场区间是一整条线，不是某一刻。
+            ~~登场 / 退场那一条提议画在这一行下面：真实那两颗按钮照旧写着作品现在的样子（prd：真实数据不随显示改变），候选另起一行摆「前 → 后」~~
+            ——作者 10-15 起画在那两颗钮的位置上（上面 `LiveExistence`）。真实数据照旧不随显示改变：钮不画只是不画，作品里那两格没动。
+            **不跳时间轴**（prd「范围细则」）：在场区间是一整条线，不是某一刻。这一行下面只剩还没有自己位置的那几格（`liveOthers`）。
           */}
-          {liveFields.length > 0 && (
-            <LiveHit className="w-full text-[12px] leading-5 text-[#7c6f63]" faint={liveFields.every((field) => field.faint)}>
-              <span data-live-existence="" className="block">
-              {liveFields.map((field) => (
+          {liveOthers.length > 0 && (
+            <LiveHit className="w-full text-[12px] leading-5 text-[#7c6f63]" faint={liveOthers.every((field) => field.faint)}>
+              <span data-live-card-other="" className="block">
+              {liveOthers.map((field) => (
                 <span key={field.key} className="mr-3 inline-block">
                   {field.label}
                   <span className="ml-1">
@@ -545,7 +626,7 @@ export function TensedEditor({
                 deliberately not the 更新当前版本 button below the box, which is an
                 edit. Reading and forking are different intents and get different
                 controls. */}
-            {inherited && (
+            {inherited && !describing && (
               <button
                 type="button"
                 onClick={() => onView(inForce.asOf)}
@@ -557,14 +638,16 @@ export function TensedEditor({
                 </span>
               </button>
             )}
-            {liveText !== null && (
+            {liveText !== null ? (
               /*
-                候选**另铺一块**，真实那一块照旧画着作者的字。合成一块（把提议的字直接
-                填进 textarea）作者会以为已经改了——而那一条还没被采纳。
+                ~~候选**另铺一块**，真实那一块照旧画着作者的字~~——作者 10-15：「现在上面有diff细节，下面又有之前的原文，冗余了……删去下面的
+                文本框。」diff 那一块画在**文本框的位置上**，文本框不画。提议的字照旧不进文本框（合成一块作者会以为已经改了——那一条还没被采纳）：
+                认得出是提议，靠这一块虚线框、抬头那句「提议改成」和红删绿增，不靠旁边留着原文。最矮同文本框最矮那一档（`DESCRIPTION_MIN`），
+                进出 live 时下面那几样不往上缩；长了照旧跟着内容长、不封顶（作者要看全的就是这一块，`landing.ts` 落到第一处改动上也按整页滚）。
               */
               <LiveHit
                 faint={liveText.faint}
-                className="mb-2 block w-full rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] p-4 font-serif text-[16px] leading-8 text-[#3b3631]"
+                className={`block w-full rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] p-4 font-serif text-[16px] leading-8 text-[#3b3631] ${DESCRIPTION_MIN}`}
               >
                 {/* 换行照原样排（`markNewlines` 头上）：描述常常是好几段。 */}
                 <div data-live-card-text="" className="whitespace-pre-wrap break-words">
@@ -574,22 +657,23 @@ export function TensedEditor({
                   <LiveCharDiff before={liveText.before} after={liveText.after} />
                 </div>
               </LiveHit>
+            ) : (
+              <textarea
+                aria-label="描述"
+                readOnly={inherited || locked}
+                value={inForce.text}
+                onChange={(event) => {
+                  if (locked) return;
+                  session.writeCardText(kind, id, viewingId, event.target.value);
+                }}
+                className={`${DESCRIPTION_HEIGHT} w-full resize-none rounded-xl border font-serif text-[19px] leading-9 outline-none ${
+                  inherited
+                    ? // Room for the marker sitting over the corner of the box.
+                      "px-5 pb-5 pt-16 border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
+                    : "p-5 border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
+                }`}
+              />
             )}
-            <textarea
-              aria-label="描述"
-              readOnly={inherited || locked}
-              value={inForce.text}
-              onChange={(event) => {
-                if (locked) return;
-                session.writeCardText(kind, id, viewingId, event.target.value);
-              }}
-              className={`h-56 w-full resize-none rounded-xl border font-serif text-[19px] leading-9 outline-none ${
-                inherited
-                  ? // Room for the marker sitting over the corner of the box.
-                    "px-5 pb-5 pt-16 border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
-                  : "p-5 border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
-              }`}
-            />
           </div>
 
           {/* Viewing a moment this card has no words of its own at, the author
@@ -597,6 +681,7 @@ export function TensedEditor({
               a version they never asked for — the timeline would show a change
               and the reference count would rise, and they were only looking.
               One click buys out a whole class of accidents. */}
+          {!describing && (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[#a0958a]">
             {inherited ? (
               <>
@@ -633,8 +718,9 @@ export function TensedEditor({
               </>
             )}
           </div>
+          )}
 
-          {own && (
+          {own && !describing && (
             <VersionDiff
               currentWork={currentWork}
               card={card}

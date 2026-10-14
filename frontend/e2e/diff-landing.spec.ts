@@ -281,7 +281,11 @@ const gated = base.extend<{ world: World }>({
   });
 
 gated("生成中：落过一次以后作者接管、把改动滚出视野，后面的提议和字流进来，位置不被拉回", async ({ page, world }) => {
-    await page.setViewportSize({ width: 1440, height: 640 });
+    /*
+      ~~640~~ → 560：作者 10-15 起设定卡改描述时只画 diff、文本框不画（`TensedEditor.tsx`），那一栏比原来短了一截（少了文本框、版本说明、对照上一版），
+      640 高的窗口滚到底改动还在视野里，下面「滚出视野」那个前提立不住。窗口高只是这个前提要的，不是这一条要问的东西。
+    */
+    await page.setViewportSize({ width: 1440, height: 560 });
     await page.goto("/");
     await page.getByRole("button", { name: "创作" }).click();
     await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("请分两步处理这一段");

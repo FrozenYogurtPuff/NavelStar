@@ -1031,15 +1031,22 @@ const marked = (root: Element | null, kind: "added" | "removed") =>
   [...(root?.querySelectorAll(`[data-diff="${kind}"]`) ?? [])].map((one) => one.textContent).join("");
 
 describe("设定卡分类 · live", () => {
-  it("改分类：卡片那一列里那颗小标签逐字画；卡上分类那一格底下另起一行画，真实那一格不动", () => {
+  /*
+    ~~「卡上分类那一格底下另起一行画，真实那一格不动」~~——作者 10-15：「对应原始控件在diff界面中直接不显示」。卡上分类那一格只画前后（整格「旧的
+    划掉、新的绿」，同字段值），那颗控件不画；卡片那一列的小标签照旧逐字（`WorldSettingRail.tsx`，这一单没动）。
+  */
+  it("改分类：卡片那一列里那颗小标签逐字画；卡上分类那一格只画前后（整格换），分类那颗控件不画", () => {
     open();
     act(() => session().toggleChangePreview(inPlace("k1", "concept", { cardType: "人物" }, { cardType: "人物关系" })));
     const tag = row("k1").querySelector("[data-category-tag]");
     expect(marked(tag, "added")).toBe("关系");
     expect(row("k1").textContent).not.toContain("改动");
     const shown = worldMain().querySelector("[data-live-category]");
-    expect(marked(shown, "added")).toBe("关系");
-    expect(within(worldMain()).getByLabelText("分类")).toHaveValue("人物");
+    expect(marked(shown, "removed")).toBe("人物");
+    expect(marked(shown, "added")).toBe("人物关系");
+    expect(within(worldMain()).queryByLabelText("分类")).toBeNull();
+    // 没改的照常：标题那一格还在。
+    expect(within(worldMain()).getByLabelText("设定标题")).toHaveValue("沈砚");
     // 登场退场那一行不画分类（各画在平时显示它的地方）。
     expect(worldMain().querySelector("[data-live-existence]")).toBeNull();
   });

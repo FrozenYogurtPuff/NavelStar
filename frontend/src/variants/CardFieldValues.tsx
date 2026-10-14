@@ -22,7 +22,11 @@ export function fieldLiveDiffs<T extends LiveFieldDiff>(diffs: readonly T[]): T[
 
 type LiveDiff = LiveFieldDiff & Partial<LiveFaint>;
 
-function WholeDiff({ diff }: { diff: LiveDiff }) {
+/**
+ * 一格的前后，**整格**换：旧的划掉、新的绿（作者 10-10 定的字段值画法）。设定卡上别的短格（登场 / 退场那两头、分类那一格）live 时也画这一种
+ * ——它们和字段值一样是一个值换成另一个值，逐字画会读成拼起来的一个词（「正派」→「反派」读成「正反派」）。
+ */
+export function LiveWholeDiff({ diff }: { diff: LiveDiff }) {
   const faint = diff.faint === true;
   return (
     <LiveHit className="inline" faint={faint}>
@@ -65,7 +69,7 @@ export function CardFieldValues({
         {shown.map(({ field, text, diff }, at) => (
           <span key={field.id} data-field-name={field.name} title={`${field.name}：${text}`}>
             {at > 0 && <span className="px-1 text-[#c9bfb5]">·</span>}
-            {diff !== undefined ? <WholeDiff diff={diff} /> : text}
+            {diff !== undefined ? <LiveWholeDiff diff={diff} /> : text}
           </span>
         ))}
       </span>
@@ -81,7 +85,7 @@ export function CardFieldValues({
           <div key={field.id} data-field-name={field.name} className="contents">
             <dt className="text-[#8a7f75]">{field.name}</dt>
             <dd className="min-w-0 text-[#3d3530]">
-              {diff !== undefined ? <WholeDiff diff={diff} /> : text === "" ? <span className="text-[#c9bfb5]">未填</span> : text}
+              {diff !== undefined ? <LiveWholeDiff diff={diff} /> : text === "" ? <span className="text-[#c9bfb5]">未填</span> : text}
             </dd>
           </div>
         );

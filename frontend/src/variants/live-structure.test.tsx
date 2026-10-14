@@ -2279,33 +2279,45 @@ describe("卡面上的影子", () => {
     expect(block.querySelectorAll('[data-newline="added"]').length).toBeGreaterThan(0);
   });
 
-  it("改描述：候选另铺一块，真实那一块照旧画着作者的字", () => {
+  /*
+    ~~改描述：候选另铺一块，真实那一块照旧画着作者的字~~——作者 10-15：「现在上面有diff细节，下面又有之前的原文，冗余了……删去下面的文本框。」
+    diff 那一块画在文本框的位置上，文本框不画；作品里那一版照旧没动（提议的字照旧不进作品，合成一块作者会以为已经改了）。
+  */
+  it("改描述：diff 那一块画在文本框的位置上，文本框和说它那一版的那一行都不画；作品里那一版没动", () => {
     open("world");
     const before = realCards();
     pick(describeItem());
     const block = document.querySelector("[data-live-card-text]");
     expect(block).not.toBeNull();
     expect(block?.textContent).toContain("肩上带伤");
-    /*
-      真实那一块是 textarea，照旧是作品里 `t3` 那一版——**提议的字一个都不许进去**。
-      合成一块（把提议填进 textarea）作者会以为已经改了，而那一条还没被采纳。
-    */
-    const box = screen.getByLabelText("描述") as HTMLTextAreaElement;
-    expect(box.value).not.toContain("肩上带伤");
-    expect(box.value).toBe(
-      session().planWork.concepts.find((one) => one.id === "k1")?.snapshots["t3"],
-    );
+    expect(screen.queryByLabelText("描述")).toBeNull();
+    // `t3` 是沈砚自己的一版：平时文本框下面是「更新 · 删除当前版本」、再下面「对照上一版」，说的都是文本框那一版。
+    expect(screen.queryByRole("button", { name: "删除当前版本" })).toBeNull();
+    expect(screen.queryByText(/^对照上一版/)).toBeNull();
+    // 没改的照常：登场 / 退场两颗钮。
+    expect(screen.getByLabelText("登场时间")).toBeInTheDocument();
+    expect(screen.getByLabelText("退场时间")).toBeInTheDocument();
+    expect(session().planWork.concepts.find((one) => one.id === "k1")?.snapshots["t3"]).not.toContain("肩上带伤");
     expect(realCards()).toEqual(before);
   });
 
-  it("改登场退场：那一行下面画前后，真实那两格没动，也不跳时间轴", () => {
+  /*
+    ~~改登场退场：那一行下面画前后~~——作者 10-15 起画在改了的那一头那颗钮的位置上，那颗钮不画；没改的那一头照常是钮。
+  */
+  it("改登场：登场那一头画前后（初始 划掉、名册被点 绿），那颗钮不画；退场那颗照常；作品没动，也不跳时间轴", () => {
     open("world");
     const before = realCards();
     pick(existenceItem());
     // 在场区间是一整条线，不是某一刻——落点是这张卡，不是时间轴（prd「范围细则」）。
     expect(session().surface).toBe("world");
     expect(session().worldPane).toBe("setting");
-    expect(document.querySelector("[data-live-existence]")).not.toBeNull();
+    const from = document.querySelector('[data-live-existence="existsFrom"]');
+    expect(from?.querySelector('[data-diff="removed"]')?.textContent).toBe("初始");
+    expect(from?.querySelector('[data-diff="added"]')?.textContent).toBe("名册被点");
+    expect(screen.queryByLabelText("登场时间")).toBeNull();
+    expect(screen.getByLabelText("退场时间")).toHaveTextContent("结束");
+    expect(document.querySelector('[data-live-existence="existsUntil"]')).toBeNull();
+    expect(document.querySelector("[data-live-card-other]")).toBeNull();
     expect(realCards()).toEqual(before);
   });
 
@@ -2351,12 +2363,17 @@ describe("卡面上的影子", () => {
     }
   });
 
-  it("画着影子的时候描述、登场退场、删当前版本都写不出去", async () => {
+  /*
+    作者 10-15 起改了的那一格只画 diff、没有控件，所以每道闸**在没被这一条改到的时候试**：改描述那一条亮着时试登场 / 退场两颗钮（描述那一格
+    没有文本框了），改登场那一条亮着时试文本框、「删除当前版本」和退场那颗钮。~~一条「改描述」里四样一起试~~。两条分开起：同一次 live 里先看过的
+    那一条照旧浅浅画着（走过的那一层），它改的那一格也只画 diff。
+  */
+  it("画着影子的时候登场退场写不出去（改描述那一条亮着：描述只画 diff，两颗钮照常在、锁着）", async () => {
     open("world");
     act(() => session().setWorldTimeId("t3"));
     const before = realCards();
     pick(describeItem());
-    fireEvent.change(screen.getByLabelText("描述"), { target: { value: "改掉的描述" } });
+    expect(screen.queryByLabelText("描述")).toBeNull();
     /*
       **两颗都要点。** 头一版只点了「登场时间」，于是「退场时间」那道闸拆掉照样绿
       （CONTROL 2026-09-18 抽查同一类问题抓到的）。两颗开的都是时间选择器：闸在开框
@@ -2366,8 +2383,21 @@ describe("卡面上的影子", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByLabelText("退场时间"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    const drop = screen.queryByRole("button", { name: "删除当前版本" });
-    if (drop !== null) fireEvent.click(drop);
+    await settleWrites();
+    expect(realCards()).toEqual(before);
+  });
+
+  it("画着影子的时候描述、删当前版本、退场写不出去（改登场那一条亮着：这几样没被它改到，照常在、锁着）", async () => {
+    open("world");
+    act(() => session().setWorldTimeId("t3"));
+    const before = realCards();
+    pick(existenceItem());
+    expect(screen.queryByLabelText("登场时间")).toBeNull();
+    // `t3` 是沈砚自己的一版：文本框能写、「删除当前版本」在——锁着时都发不出去。
+    fireEvent.change(screen.getByLabelText("描述"), { target: { value: "改掉的描述" } });
+    fireEvent.click(screen.getByRole("button", { name: "删除当前版本" }));
+    fireEvent.click(screen.getByLabelText("退场时间"));
+    expect(screen.queryByRole("dialog")).toBeNull();
     await settleWrites();
     expect(realCards()).toEqual(before);
   });

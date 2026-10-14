@@ -58,7 +58,8 @@ import {
 import { WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
-import { RelationArrow } from "./cardCategoryUi";
+import { RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
+import { LiveWholeDiff } from "./CardFieldValues";
 import { RelationValueInline } from "./RelationValueInline";
 import {
   CardCategoryControl,
@@ -1213,6 +1214,34 @@ function PlanWorkbench() {
 // ~~`confirmDeleteConcept`~~ 挪到 `WorldSettingRail.tsx`（卡片那一列删卡用它）。
 
 /**
+ * 卡上分类那一格。live 正画着改这张卡的分类（`liveFieldsOf` 的 `cardType`）：那一格只画前后（整格「旧的划掉、新的绿」，同字段值），分类
+ * 那颗控件不画（作者 10-15：「对应原始控件在diff界面中直接不显示」）；别的时候就是 `CardCategoryControl`。同那颗胶囊一样大（`w-32`、
+ * `px-3 py-1`、12px），标题那一行不跳。空着的那一侧写「未分类」（同那颗胶囊空着时的叫法）。
+ *
+ * ~~控件照画、底下另起一行画前后~~：那是 `CardCategoryControl` 里 `liveCategory` 那一支（`WorldSettingRail.tsx`）。这一单不碰那个文件
+ * （be 要在那边加左栏分类提议的画法），所以在挂它的这一层换：画着 diff 时不挂它，它里面那一支从这里起走不到了，留给那边收。
+ */
+function CardCategorySlot({ kind, card }: { kind: "concept" | "relation"; card: Concept | Relation }) {
+  const session = useSession();
+  const live = liveFieldsOf(session.liveLayers, card.id).find((one) => one.key === "cardType");
+  if (live === undefined) return <CardCategoryControl kind={kind} card={card} />;
+  return (
+    <span
+      data-live-category=""
+      className="inline-flex min-w-32 justify-center whitespace-nowrap rounded-full border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-1 text-[12px] font-medium"
+    >
+      <LiveWholeDiff
+        diff={{
+          ...live,
+          before: live.before === "" ? UNCATEGORIZED : live.before,
+          after: live.after === "" ? UNCATEGORIZED : live.after,
+        }}
+      />
+    </span>
+  );
+}
+
+/**
  * A concept, and everything hanging off it. The heading is the only part that
  * is specific to a concept — from the moment strip down it is the same
  * `TensedEditor` a relation card renders.
@@ -1245,7 +1274,7 @@ function ConceptCard({
           <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               {/* 分类那一格（作者 10-06）：挑清单里的或打一个新名字，定下来才写、按 spec 套模板。~~「设定类型」那颗跟着每一下键盘写的胶囊~~。 */}
-              <CardCategoryControl kind="concept" card={concept} />
+              <CardCategorySlot kind="concept" card={concept} />
               <input
                 aria-label="设定标题"
                 readOnly={locked}
@@ -1322,7 +1351,7 @@ function RelationCard({
                   <span aria-hidden="true" className="pt-1 text-[12px] text-[#a0958a]">
                     分类
                   </span>
-                  <CardCategoryControl kind="relation" card={relation} />
+                  <CardCategorySlot kind="relation" card={relation} />
                 </span>
                 <button
                   type="button"
