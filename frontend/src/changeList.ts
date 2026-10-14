@@ -1,4 +1,5 @@
 import type { ChangeItemView } from "./api/writes";
+import { looksLikeId } from "./idLike";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
 import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import {
@@ -1707,8 +1708,13 @@ function renderValue(
 ): string | null {
   if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value !== "string") return null;
+  /*
+    查不到名字（多半是这条对话里新提、还没进书的那一条，或者已经删掉的）：~~原样摆 id~~——作者 2026-10-15：「删除一切莫名其妙出现的编号、
+    主键等uuid系乱码」。原值长得像编号（`looksLikeId`）就说「书里没有的〈它〉」，不像（样书里的短 id、AI 照写的词）照旧原样。
+  */
+  const unresolved = (noun: string) => (looksLikeId(value) ? `书里没有的${noun}` : value);
   if (family === "time") {
-    return TIME_ID_FIELDS.has(key) ? work.timePoint(value)?.title ?? value : value;
+    return TIME_ID_FIELDS.has(key) ? work.timePoint(value)?.title ?? unresolved("一个时间点") : value;
   }
   if (family === "plan") {
     /*
@@ -1716,13 +1722,13 @@ function renderValue(
       写成「先查节点、查不到再查脉络」的话，两族恰好撞上同一个 id 时，屏幕上那一行会
       把一根脉络说成一个节点——理由写在 `IdFamily` 抬头。
     */
-    if (PLAN_ID_FIELDS.has(key)) return work.planNode(value)?.title ?? value;
-    if (LINE_ID_FIELDS.has(key)) return work.storyLine(value)?.title ?? value;
+    if (PLAN_ID_FIELDS.has(key)) return work.planNode(value)?.title ?? unresolved("一个计划节点");
+    if (LINE_ID_FIELDS.has(key)) return work.storyLine(value)?.title ?? unresolved("一条故事线");
     return value;
   }
   if (family === "relation") {
     // 「两端」那两行：翻成那两张概念卡现在的标题（2026-09-20 补，见 `IdFamily`）。
-    return CARD_ID_FIELDS.has(key) ? work.concept(value)?.title ?? value : value;
+    return CARD_ID_FIELDS.has(key) ? work.concept(value)?.title ?? unresolved("一张设定卡") : value;
   }
   return value;
 }
@@ -2444,6 +2450,73 @@ function assessCardExistence(
     drift,
     { to: "cardExistence", cardKind, id: cardId, patch },
   );
+}
+
+/**
+ * 「改在场区间」那张提议卡上画什么（作者 10-15：「现在修改设定卡的在场退场时间时，预览卡片中无显示，需要添加对应显示」）。
+ *
+ * ~~走通用那一路（`structuralVerdict` → `facesOf` → `FieldRows`）~~：那一路拿**现在的书**当「前」、两头一样的格子跳过不画——
+ *
+ * - 已采纳的那一条：现在的书已经就是改后那样，两头一样，**一格都不剩，卡上只剩抬头和理由**（真书里那一条就是这样：
+ *   `{"exists_until": null}`、已采纳）；
+ * - 待处理的那一条要是没改出东西（AI 把本来就「一直在」的卡又提成「一直在」），同样一格都不剩。
+ *
+ * 所以这一类自己拼：**提议里给了的那一头**各一行（只改一头的，另一头不写），「前」取——
+ *
+ * - 待处理：现在的书（采纳时改的就是它；漂移照旧由判定那一层说）；书里查不到这张卡就退回提议那一刻记下的 `base`；
+ * - 已处理（已采纳 / 已拒绝 / 被顶掉 / 失效）：提议那一刻记下的 `base`——画的是它当初提的那一笔，不拿现在的书重判（同 `settledShow`）。
+ *
+ * 字照全书别处的说法（`cardTemplates.ts`、历史记录）：「登场」「退场」，`null` 那一头写「一开始就在」「一直在」；时刻写名字，查不到的
+ * 不印编号（`looksLikeId`），说成「书里没有的一个时间点」。两头一样的那一行照样画、标「（不变）」，不让卡面空着。
+ *
+ * 不是这一类、或者 payload 里两头都没给 / 给了认不出的值：`null`，调用方照旧走通用那一路。
+ */
+export type ExistenceEnd = {
+  readonly side: "from" | "until";
+  readonly label: string;
+  readonly before: string;
+  readonly after: string;
+  readonly changed: boolean;
+};
+
+const EXISTENCE_SIDES = [
+  { side: "from", key: "exists_from", now: "existsFrom", label: "登场", unbound: "一开始就在" },
+  { side: "until", key: "exists_until", now: "existsUntil", label: "退场", unbound: "一直在" },
+] as const;
+
+export function existenceEnds(item: ChangeItemView, work: WorkText, settled: boolean): ExistenceEnd[] | null {
+  if (item.kind !== "card.existence") return null;
+  const payload = (item.payload ?? {}) as Record<string, unknown>;
+  const base = (item.base ?? {}) as Record<string, unknown>;
+  const cardKind = str(base, "kind");
+  const cardId = str(base, "id");
+  const now =
+    settled || (cardKind !== "concept" && cardKind !== "relation") || cardId === null || cardId === ""
+      ? undefined
+      : work.cardExistence(cardKind, cardId);
+  const shown = (id: string | null, unbound: string): string => {
+    if (id === null) return unbound;
+    const title = work.timePoint(id)?.title;
+    if (title !== undefined && title !== "") return title;
+    return looksLikeId(id) ? "书里没有的一个时间点" : id;
+  };
+  const ends: ExistenceEnd[] = [];
+  for (const one of EXISTENCE_SIDES) {
+    if (!(one.key in payload)) continue;
+    const after = idOrNull(payload, one.key);
+    if (after === undefined) return null;
+    const was = now !== undefined ? now[one.now] : idOrNull(base, one.key);
+    // 提议那一刻没记下这一头（老条目）、书里也查不到：只说改成什么，「前」那一格当没有。
+    const before = was === undefined ? null : was;
+    ends.push({
+      side: one.side,
+      label: one.label,
+      before: was === undefined ? "" : shown(before, one.unbound),
+      after: shown(after, one.unbound),
+      changed: was === undefined || before !== after,
+    });
+  }
+  return ends.length === 0 ? null : ends;
 }
 
 /**

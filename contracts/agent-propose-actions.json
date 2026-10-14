@@ -1,0 +1,81 @@
+{
+  "propose_chapter": [
+    "add",
+    "rename",
+    "move",
+    "remove"
+  ],
+  "propose_chapter_structure": [
+    "split",
+    "merge"
+  ],
+  "propose_beat": [
+    "add",
+    "move",
+    "set_range",
+    "remove"
+  ],
+  "propose_beat_structure": [
+    "split",
+    "merge"
+  ],
+  "propose_plan_node": [
+    "add",
+    "edit_body",
+    "move",
+    "indent",
+    "outdent",
+    "relocate",
+    "set_title",
+    "set_time",
+    "set_fields",
+    "remove"
+  ],
+  "propose_text_ref": [
+    "add",
+    "update",
+    "remove"
+  ],
+  "propose_time_point": [
+    "add",
+    "move",
+    "edit",
+    "remove"
+  ],
+  "propose_card": [
+    "add",
+    "set_description",
+    "set_existence",
+    "set_type",
+    "set_fields"
+  ],
+  "propose_material": [
+    "add",
+    "edit"
+  ],
+  "propose_relation": [
+    "add",
+    "remove",
+    "set_value"
+  ],
+  "propose_story_line": [
+    "add",
+    "rename",
+    "move",
+    "remove",
+    "set_template",
+    "set_description"
+  ],
+  "propose_volume": [
+    "add",
+    "rename",
+    "move",
+    "remove"
+  ],
+  "propose_text_change": [
+    "insert_after",
+    "replace_range",
+    "delete_range",
+    "replace_exact"
+  ]
+}

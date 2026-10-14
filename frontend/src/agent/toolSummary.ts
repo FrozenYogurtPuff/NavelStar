@@ -35,6 +35,43 @@ function named(kind: string, cardKind?: string | null): string {
 import { directionsIn } from "./directions";
 import { WHOLE_BOOK } from "./focus";
 import { TOOL_NAMES_IN_CHINESE } from "./toolNames";
+import { looksLikeId } from "../idLike";
+
+/*
+  ## 「过程」里不印编号（作者 2026-10-15）
+
+  作者原话：「删除一切莫名其妙出现的编号、主键等uuid系乱码，这些内容出现在步骤中只会让用户困惑。」贴的两个例子都出自这个文件：
+  「参考资料修改 · 小说设定（01M3TJZ35BN5F0TTRJJDD1MKZF） · …」「计划节点新增 · … · 排在「01M4XG9MBKXHPRZTNFA493F709」之后 · …」。
+
+  规矩：这里拼出来的每一句（「过程」那一行、「参考了」那一格）一律不印编号。查得到名字就写名字；查不到的（多半是这条对话里新提、还没进
+  书的那一条，或者已经删掉的）说成「书里没有的一个计划节点」这样作者认得的话；~~换不到就原样显示 id~~。原值本来就不是编号（AI 照写的
+  标题、样书里的短 id）的照旧原样印——那是 AI 写的一个词，作者认得出来，也搜得到。
+
+  守卫：`no-ids-in-steps.test.ts` 把合同里每个工具、每个 action 都用「查不到名字」的参数跑一遍，断出来的话里没有编号；合同里新加的工具、
+  后端新加的 action 不进那张表，那一条就红。
+*/
+
+
+/**
+ * 查不到名字的那一处说成什么，夹在两个看不见的记号中间：句子拼完以后在出口（`finish`）上把它外面那一对「」去掉——「排在「书里没有的
+ * 一个计划节点」之后」读起来像一个标题，去掉引号是「排在书里没有的一个计划节点之后」。
+ */
+const UNKNOWN_MARK = "\u2063";
+const unknownName = (noun: string): string => `${UNKNOWN_MARK}书里没有的${noun}${UNKNOWN_MARK}`;
+
+/** 查到的名字（空串算没查到）；没查到时原值像编号就说成「书里没有的〈noun〉」，不像就原样。 */
+function nameOr(raw: string, looked: string | null, noun: string): string {
+  if (looked !== null && looked !== "") return looked;
+  return looksLikeId(raw) ? unknownName(noun) : raw;
+}
+
+const UNKNOWN_QUOTED = new RegExp(`「${UNKNOWN_MARK}([^${UNKNOWN_MARK}]*)${UNKNOWN_MARK}」`, "g");
+
+/** 每一句出门前过一遍：查不到名字的那几处去掉外面的「」、去掉记号。 */
+function finish(text: string | null): string | null {
+  if (text === null) return null;
+  return text.replace(UNKNOWN_QUOTED, "$1").replaceAll(UNKNOWN_MARK, "");
+}
 
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
 export type LookupChapterName = (chapterId: string) => string | null;
@@ -161,6 +198,32 @@ export function toolSummary(
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
   nowTimeId: string | null,
 ): string | null {
+  // 一个出口：查不到名字的那几处在这里收拾（`finish`），各支不用各记一遍。
+  return finish(
+    summaryOf(
+      name,
+      rawArgs,
+      lookupChapterName,
+      lookupTimePointTitle,
+      lookupCardLabel,
+      lookupBeatTitle,
+      lookupPlanNodeDescendantCount,
+      nowTimeId,
+    ),
+  );
+}
+
+/** `toolSummary` 的本体（参数一模一样）。 */
+function summaryOf(
+  name: string,
+  rawArgs: unknown,
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): string | null {
   if (!isDict(rawArgs)) return null;
 
   // `now` 在**进 switch 之前**就换成真的时刻 id：一条规矩，一个地方。下面每一支
@@ -182,10 +245,22 @@ export function toolSummary(
     // 没有参数（作者 10-06）：读的总是全书那一份分类清单。
     case "list_card_categories":
       return "读了设定卡的分类和模板";
-    case "check_draft":
-      return `检查了「${args.chapter_id || "当前章"}」的草稿（${typeof args.draft_text === "string" ? args.draft_text.slice(0, 8) : "无正文"} · ${args.at || "此刻"} · ${JSON.stringify(args.card_ids ?? null)}）`;
+    /*
+      ~~章 id、时刻 id 原样印，`card_ids` 整份 `JSON.stringify` 出来~~（作者 10-15：「删除一切莫名其妙出现的编号」）：章、时刻、卡都换成
+      名字（卡走 `cardLabel`，查不到的说成「书里没有的一张设定卡」，同一句话只说一次）。
+    */
+    case "check_draft": {
+      const chapter = typeof args.chapter_id === "string" && args.chapter_id !== "" ? chapterName(args.chapter_id, lookupChapterName) : "当前章";
+      const draft = typeof args.draft_text === "string" ? args.draft_text.slice(0, 8) : "无正文";
+      const at = typeof args.at === "string" && args.at !== "" ? timePointLabel(args.at, lookupTimePointTitle) : "此刻";
+      const cardIds = Array.isArray(args.card_ids) ? args.card_ids.filter((one): one is string => typeof one === "string" && one !== "") : [];
+      const cards =
+        cardIds.length > 0 ? ` · 对照 ${[...new Set(cardIds.map((one) => cardLabel(one, lookupCardLabel, SETTING_CARD_KINDS)))].join("、")}` : "";
+      return `检查了「${chapter}」的草稿（${draft} · ${at}${cards}）`;
+    }
+    // ~~`at` 原样印~~：时刻 id 换成名字（同上）。
     case "read_writing_rules":
-      return `读了全书写作守则（${args.at || "此刻"}）`;
+      return `读了全书写作守则（${typeof args.at === "string" && args.at !== "" ? timePointLabel(args.at, lookupTimePointTitle) : "此刻"}）`;
     // 技能（`docs/skills-design.md` §2：「读过哪个技能，那一轮的『过程』里写出来」）。
     case "read_skill":
       return readSkillSummary(args);
@@ -265,8 +340,9 @@ export function toolSummary(
     case "propose_story_line":
     case "propose_volume": {
       const family = name === "propose_story_line" ? "story_line" : "volume";
+      const noun = family === "story_line" ? "一条故事线" : "一卷";
       const title = typeof args.title === "string" && args.title !== "" ? args.title : null;
-      const id = typeof args.id === "string" && args.id !== "" ? chapterName(args.id, lookupChapterName) : null;
+      const id = typeof args.id === "string" && args.id !== "" ? chapterName(args.id, lookupChapterName, noun) : null;
       switch (args.action) {
         case "add":
           // 新线带的节点模板、作用描述（C2 B 步，故事线那一支才有这两格；卷那一支的 args 里没有，`lineSettingsClause` 回空串）。
@@ -279,7 +355,8 @@ export function toolSummary(
           return title === null || id === null ? null : `${named(`${family}.rename`)} · 「${id}」→「${title}」`;
         case "move": {
           if (id === null) return null;
-          const after = typeof args.after_id === "string" && args.after_id !== "" ? `排到「${chapterName(args.after_id, lookupChapterName)}」后面` : "排到最前";
+          const after =
+            typeof args.after_id === "string" && args.after_id !== "" ? `排到「${chapterName(args.after_id, lookupChapterName, noun)}」后面` : "排到最前";
           return `${named(`${family}.move`)} · 「${id}」${after}`;
         }
         case "remove":
@@ -298,7 +375,7 @@ export function toolSummary(
       const volumeOf = () =>
         args.volume_id === null || args.volume_id === undefined
           ? "卷外"
-          : chapterName(String(args.volume_id), lookupChapterName);
+          : chapterName(String(args.volume_id), lookupChapterName, "一卷");
       const afterOf = () =>
         placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
       switch (requiredString(args, "action")) {
@@ -376,16 +453,18 @@ export function toolSummary(
         const title = typeof args.title === "string" ? args.title : "参考资料";
         const body = typeof args.body === "string" ? ` · 正文「${args.body.slice(0, 8)}」` : "";
         const useWhen = typeof args.use_when === "string" ? ` · 使用提示「${args.use_when.slice(0, 8)}」` : "";
-        const after = typeof args.after_id === "string" ? ` · 接在 ${args.after_id} 后` : "";
+        // ~~` · 接在 ${args.after_id} 后`~~（原样印 id）：换成那一份参考资料现在的名字（作者 10-15）。
+        const after =
+          typeof args.after_id === "string" && args.after_id !== "" ? ` · 接在「${cardLabel(args.after_id, lookupCardLabel, MATERIAL_KINDS)}」后` : "";
         const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
         return `${named("material.add")} · 「${title}」${body}${useWhen}${after}${rationale}`;
       }
       if (action === "edit") {
-        const id = typeof args.id === "string" ? args.id : "参考资料";
         const label = typeof args.id === "string" ? cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS) : "参考资料";
         const fields = [typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "", typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : ""].filter(Boolean).join("、") || "内容";
         const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
-        return `${named("material.edit")} · ${label}（${id}） · ${fields}${rationale}`;
+        // ~~`${label}（${id}）`~~：作者 10-15 贴的就是这一句（「参考资料修改 · 小说设定（01M3TJZ35BN5F0TTRJJDD1MKZF）」），名字后面不再跟编号。
+        return `${named("material.edit")} · ${label} · ${fields}${rationale}`;
       }
       // 认不出的 action：**不编一句通用话**（同本文件抬头那条规矩），只显示工具名。
       return null;
@@ -622,8 +701,31 @@ const lineOf = (part: BasisPart | null): string | null =>
 
 const plain = (main: string | null): BasisPart | null => (main === null ? null : { main, kind: null });
 
-/** `basisLine` 的本体，交回拆开的两半。参数与 `basisLine` 一模一样、顺序也一样，理由见那一段。 */
+/** `basisLine` 的本体，交回拆开的两半。参数与 `basisLine` 一模一样、顺序也一样，理由见那一段。出口同 `toolSummary`（`finish`）。 */
 function basisPart(
+  name: string,
+  rawArgs: unknown,
+  lookupChapterName: LookupChapterName,
+  lookupTimePointTitle: LookupTimePointTitle,
+  lookupCardLabel: LookupCardLabel,
+  lookupBeatTitle: LookupBeatTitle,
+  lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
+  nowTimeId: string | null,
+): BasisPart | null {
+  const part = basisPartOf(
+    name,
+    rawArgs,
+    lookupChapterName,
+    lookupTimePointTitle,
+    lookupCardLabel,
+    lookupBeatTitle,
+    lookupPlanNodeDescendantCount,
+    nowTimeId,
+  );
+  return part === null ? null : { main: finish(part.main) ?? part.main, kind: part.kind };
+}
+
+function basisPartOf(
   name: string,
   rawArgs: unknown,
   lookupChapterName: LookupChapterName,
@@ -666,6 +768,14 @@ function basisPart(
       补这两支是 2026-09-19 加守卫时发现的：它们从落地起就没进过这个 switch，而屏幕上只是
       少了一个标签，没有任何一条判据会红。合同那三道探针只跑 `toolSummary`，够不到这一层。
     */
+    /*
+      写作守则（作者 10-14：「读取技能的话，也要添加到 参考了 的那些小标记里」）。它读的和 `read_skill` 读「写作守则」那一项是同一份
+      （`agent.py` 系统提示里那一句），标签同那一项：「写作守则（技能）」，两样都读了按行去重只剩一个（`collectBasis`）。~~进不了「参考了」：
+      不指向作者能点开的东西~~——点标签照这一排的规矩跳到「过程」里那一步（`toolId`），不必落到书里。
+    */
+    case "read_writing_rules":
+      return { main: WRITING_RULES_NAME, kind: SKILL_KIND };
+    // `read_skill` 不在这里：标签的名字要回包里的 `name`（不是 AI 传进来的那一格），这一层只看参数，见 `collectBasis`。
     case "read_timeline":
       return plain(timelineBasis(args, lookupTimePointTitle));
     case "search_manuscript":
@@ -918,9 +1028,52 @@ export function basisSources<
   }));
 }
 
+/** 「参考了」里技能那一格的类别字（同「沈砚（设定卡）」里的「设定卡」）。 */
+const SKILL_KIND = "技能";
+/** 写作守则那一项技能的名字（`backend/skills.py` 的 `WRITING_RULES_SKILL_NAME`）。 */
+const WRITING_RULES_NAME = "写作守则";
+
+function skillBasis(name: string | null | undefined): BasisPart | null {
+  return typeof name === "string" && name.trim() !== "" ? { main: name, kind: SKILL_KIND } : null;
+}
+
+/**
+ * 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10，`forcedSkills`）也进「参考了」：这一轮是照它们做的，正文随这一轮附上。
+ * 排在最前（「过程」里它们也是第 1 步，`roundSteps`），和读到的那几样一起按行去重（AI 又读了同一项，只留这一个）。点它落到「过程」
+ * 里那一步（`FORCED_SKILLS_STEP_ID`）。名字是那一轮记下的名字（`collab.py` 存的 `name`），不是 id。
+ */
+export const FORCED_SKILLS_STEP_ID = "forced-skills";
+
+export function withForcedSkills(
+  skills: readonly { readonly id: string; readonly name: string }[],
+  sources: readonly BasisSource[],
+): BasisSource[] {
+  const out: BasisSource[] = [];
+  const seen = new Set<string>();
+  const push = (source: BasisSource) => {
+    if (seen.has(source.line)) return;
+    seen.add(source.line);
+    out.push(source);
+  };
+  for (const skill of skills) {
+    const part = skillBasis(skill.name);
+    const line = lineOf(part);
+    if (part === null || line === null) continue;
+    push({ line, main: part.main, kind: part.kind, toolId: FORCED_SKILLS_STEP_ID });
+  }
+  sources.forEach(push);
+  return out;
+}
+
 /** `basisLines` 抬头那五步的本体。`index` 是那一行来自第几次调用。 */
 function collectBasis<
-  T extends { readonly name: string; readonly args: string; readonly missed: boolean },
+  T extends {
+    readonly name: string;
+    readonly args: string;
+    readonly missed: boolean;
+    /** 读技能读到手的那一项的名字（`rounds.ts` 的 `ToolTrace.skillName`），别的工具没有这一格。 */
+    readonly skillName?: string | null;
+  },
 >(
   tools: readonly T[],
   lookupChapterName: LookupChapterName,
@@ -942,16 +1095,24 @@ function collectBasis<
       return;
     }
 
-    const part = basisPart(
-      tool.name,
-      parsed,
-      lookupChapterName,
-      lookupTimePointTitle,
-      lookupCardLabel,
-      lookupBeatTitle,
-      lookupPlanNodeDescendantCount,
-      nowTimeId,
-    );
+    /*
+      读技能那一支（作者 10-14）：标签主名是**回包里的技能名**（`skillName`，同一个技能 AI 可能写文件夹名、可能写名字），类别字写「技能」。
+      同一个技能读几次、带不带 `path`，都只出一个标签——同 `read_card` 那一支「四种读法读的都是同一张卡，只报那张卡」，读了哪个文件由
+      「过程」说。没读到的（`found: false`）在上面 `missed` 那一道就挡掉了，`skillName` 也是 `null`。
+    */
+    const part =
+      tool.name === "read_skill"
+        ? skillBasis(tool.skillName)
+        : basisPart(
+            tool.name,
+            parsed,
+            lookupChapterName,
+            lookupTimePointTitle,
+            lookupCardLabel,
+            lookupBeatTitle,
+            lookupPlanNodeDescendantCount,
+            nowTimeId,
+          );
     const line = lineOf(part);
     if (part === null || line === null) return;
     if (seen.has(line)) return;
@@ -1144,13 +1305,15 @@ function readChapterSummary(args: Dict, lookupChapterName: LookupChapterName): s
  * 空串按「换不到」处理，理由同上：空串就是留空。
  */
 function beatName(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
-  const looked = lookupBeatTitle(beatId);
-  return looked === null || looked === "" ? beatId : looked;
+  return nameOr(beatId, lookupBeatTitle(beatId), "一个节拍");
 }
 
-function chapterName(chapterId: string, lookupChapterName: LookupChapterName): string {
-  const looked = lookupChapterName(chapterId);
-  return looked === null || looked === "" ? chapterId : looked;
+/**
+ * `noun`：查不到、原值又像编号时说成「书里没有的〈它〉」（`nameOr`）。章、卷、故事线都借这一条查（同一张查表），所以名词由调用处给，
+ * 缺省是章。
+ */
+function chapterName(chapterId: string, lookupChapterName: LookupChapterName, noun = "一章"): string {
+  return nameOr(chapterId, lookupChapterName(chapterId), noun);
 }
 
 /**
@@ -1243,14 +1406,12 @@ function readTimelineSummary(args: Dict, lookupTimePointTitle: LookupTimePointTi
 
 /** 和 `chapterName` 同一条规矩、同一个理由：换不到就原样显示 id，空串算换不到。 */
 function timePointTitle(timePointId: string, lookupTimePointTitle: LookupTimePointTitle): string {
-  const looked = lookupTimePointTitle(timePointId);
-  return looked === null || looked === "" ? timePointId : looked;
+  return nameOr(timePointId, lookupTimePointTitle(timePointId), "一个时间点");
 }
 
-/** 同上，第三份：换不到就原样显示 id，空串算换不到。 */
+/** 同上，第三份：换不到就原样显示原值（像编号的换成一句话，`nameOr`），空串算换不到。 */
 function beatTitle(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
-  const looked = lookupBeatTitle(beatId);
-  return looked === null || looked === "" ? beatId : looked;
+  return nameOr(beatId, lookupBeatTitle(beatId), "一个节拍");
 }
 
 /**
@@ -1722,9 +1883,17 @@ function cardLabel(
   kinds?: readonly CardKind[],
 ): string {
   const looked = lookupCardLabel(id);
-  if (looked === null || looked.label === "") return id;
-  if (kinds !== undefined && !kinds.includes(looked.kind)) return id;
-  return looked.label;
+  const label = looked === null || (kinds !== undefined && !kinds.includes(looked.kind)) ? null : looked.label;
+  return nameOr(id, label, cardNoun(kinds));
+}
+
+/** 查不到的那一张说成「书里没有的〈它〉」时，〈它〉叫什么：照这一支认的族。 */
+function cardNoun(kinds: readonly CardKind[] | undefined): string {
+  if (kinds === PLAN_NODE_KINDS) return "一个计划节点";
+  if (kinds === MATERIAL_KINDS) return "一份参考资料";
+  if (kinds === NOTE_KINDS) return "一条笔记";
+  if (kinds === SETTING_CARD_KINDS) return "一张设定卡";
+  return "一张卡";
 }
 
 /**

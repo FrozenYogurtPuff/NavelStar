@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   type ChangeDetail,
+  type ExistenceEnd,
   type Fields,
   type MissingDetail,
   STRUCTURE_ROWS,
@@ -286,7 +287,9 @@ export function StructureRows({
 export type FacesView =
   | { of: "text"; before: string; after: string }
   | { of: "structural"; before: Fields; after: Fields }
-  | StructureDetail;
+  | StructureDetail
+  /** 改设定卡的在场区间（`card.existence`，作者 10-15）：自己那一支（`ExistenceRows`），数据由 `changeList.ts` 的 `existenceEnds` 拼。 */
+  | { of: "existence"; ends: readonly ExistenceEnd[] };
 
 export function Faces({
   view,
@@ -318,6 +321,7 @@ export function Faces({
       />
     );
   }
+  if (view.of === "existence") return <ExistenceRows ends={view.ends} faint={faint} />;
   return <FieldRows before={view.before} after={view.after} faint={faint} />;
 }
 
@@ -448,7 +452,55 @@ function peekOf(view: CardView, faint: boolean) {
     );
   }
   if (faces.of === "structure") return structurePeek(faces.after);
+  if (faces.of === "existence") return existencePeek(faces.ends, faint);
   return fieldsPeek(faces.before, faces.after, faint);
+}
+
+/**
+ * 改在场区间那张卡（作者 10-15：「现在修改设定卡的在场退场时间时，预览卡片中无显示，需要添加对应显示」）：提议里给了的那一头各一行，
+ * 「登场  ~~一开始就在~~ → 名册被点」（同 `FieldRows` 改动那一支的样子：旧的划线、箭头、新的）。两头一样的那一行只写值、标「（不变）」——
+ * AI 提了一笔没改出东西的，卡上照样说得出它提了什么。「前」那一格空着（老条目没记下）只写新的、按新添上绿底。数据见 `existenceEnds`。
+ */
+function ExistenceRows({ ends, faint }: { ends: readonly ExistenceEnd[]; faint: boolean }) {
+  return (
+    <dl data-existence-face="" className="space-y-1">
+      {ends.map((end) => (
+        <div key={end.side} data-existence-end={end.side} className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
+          <dt className="text-[12px] text-[#8b8177]">{end.label}</dt>
+          <dd className={`break-words font-serif ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}>
+            {!end.changed ? (
+              <>
+                {end.after}
+                <span className="ml-1.5 font-sans text-[12px] text-[#a79b8d]">（不变）</span>
+              </>
+            ) : end.before === "" ? (
+              <span className={`rounded px-1 ${markClass("added", faint)}`}>{end.after}</span>
+            ) : (
+              <>
+                <span className="text-[#a79b8d] line-through">{end.before}</span>
+                <span className="mx-1.5 text-[#a79b8d]">→</span>
+                {end.after}
+              </>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 收着时那两行：「登场：~~一开始就在~~ 名册被点 · 退场：一直在（不变）」，同 `fieldsPeek` 的样子。 */
+function existencePeek(ends: readonly ExistenceEnd[], faint: boolean) {
+  return ends.map((end, index) => (
+    <span key={end.side}>
+      {index > 0 && <span className="text-[#b3a99e]"> · </span>}
+      <span className="text-[12px] text-[#8b8177]">{end.label}：</span>
+      {end.changed && end.before !== "" && <span className={markClass("removed", faint)}>{end.before}</span>}
+      {end.changed && end.before !== "" && " "}
+      <span className={end.changed ? markClass("added", faint) : undefined}>{end.after}</span>
+      {!end.changed && <span className="text-[#a79b8d]">（不变）</span>}
+    </span>
+  ));
 }
 
 function structurePeek(after: readonly StructureLine[]) {

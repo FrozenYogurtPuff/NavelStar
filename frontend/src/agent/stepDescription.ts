@@ -17,6 +17,8 @@
  * 长度不在这里管：超过 5 行由「想了想」那个折叠件截住（`CollabRound`）。
  */
 
+import { looksLikeId, withoutIds } from "../idLike";
+
 type Json = Record<string, unknown>;
 
 const MAX_CANDIDATES = 8;
@@ -86,7 +88,7 @@ function semanticHits(result: Json): string[] {
   return list(result.hits)
     .map((hit) => {
       if (!isObject(hit)) return null;
-      const chapter = str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章";
+      const chapter = str(hit.chapter_title) ?? idAsName(str(hit.chapter_id)) ?? "某一章";
       const excerpt = str(hit.excerpt);
       if (excerpt === null) return null;
           return `${chapter}：${excerpt}${hit.position === "changed" ? "（这一段之后改过）" : ""}`;
@@ -157,7 +159,7 @@ function versionLines(result: Json): string | null {
 function appearanceLines(result: Json): string | null {
     const hits = list(result.hits).map((hit) => {
       if (!isObject(hit)) return null;
-      const chapter = str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章";
+      const chapter = str(hit.chapter_title) ?? idAsName(str(hit.chapter_id)) ?? "某一章";
       const excerpt = str(hit.excerpt);
       if (excerpt === null) return null;
       const markers = [
@@ -227,7 +229,11 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     return lines.length === 0 ? str(result.message) : joined(lines);
   },
   read_chapter(result) {
-    const head = [str(result.chapter_id), str(result.chapter_title)].filter((part) => part !== null).join(" · ");
+    /*
+      「章 id · 章名」（作者给的例子「c1 · 第一章 入司」，那时样书的 id 就是 `c1`）。**id 长得像编号就不印**（作者 10-15：「删除一切莫名其妙
+      出现的编号、主键等uuid系乱码」）——真书里这一格是一串 ULID，只剩章名。
+    */
+    const head = [idAsName(str(result.chapter_id)), str(result.chapter_title)].filter((part) => part !== null).join(" · ");
     const paragraphs = list(result.paragraphs).map(str);
     const total = typeof result.total === "number" ? result.total : null;
     return joined([
@@ -251,7 +257,7 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     }
     const hits = list(result.hits).map((hit) =>
       isObject(hit) && str(hit.paragraph) !== null
-        ? `${str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章"}：${str(hit.paragraph)}`
+        ? `${str(hit.chapter_title) ?? idAsName(str(hit.chapter_id)) ?? "某一章"}：${str(hit.paragraph)}`
         : null,
     );
     const keyword = joined([...hits, moreHitsLine(result)]);
@@ -320,7 +326,7 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     if (str(result.error) !== null) return str(result.message);
     const rows = list(result.items).map((item) => {
       if (!isObject(item)) return null;
-      const title = str(item.title) ?? str(item.id);
+      const title = str(item.title) ?? idAsName(str(item.id));
       if (title === null) return null;
       const facts = [
         typeof item.word_count === "number" ? `${item.word_count} 字` : null,
@@ -349,7 +355,7 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     */
     const rows = list(result.lines).map((line) => {
       if (!isObject(line)) return null;
-      const title = str(line.title) ?? str(line.id);
+      const title = str(line.title) ?? idAsName(str(line.id));
       if (title === null) return null;
       const fields = list(line.template)
         .map((field) => (isObject(field) ? str(field.name) : null))
@@ -444,7 +450,21 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
 };
 
 /** 这一次调用底下写什么；`null` = 不写。 */
+/**
+ * 「过程」里每一步底下那一行。出门前把夹着的编号换成「…」（作者 2026-10-15：「删除一切莫名其妙出现的编号、主键等uuid系乱码」，
+ * `withoutIds`）：后端「没找到」那几句会把 AI 传进去的那一格原样嵌进去，AI 传的是 ULID 时那句话就带着乱码。
+ */
 export function stepDescription(name: string, result: string | null): string | null {
+  const described = describeStep(name, result);
+  return described === null ? null : withoutIds(described);
+}
+
+/** 不是编号的 id 才当名字用（样书里的 `c3` 照旧；真书里的 ULID 不印）。 */
+function idAsName(id: string | null): string | null {
+  return id !== null && !looksLikeId(id) ? id : null;
+}
+
+function describeStep(name: string, result: string | null): string | null {
   if (result === null) return null;
   if (name.startsWith("propose_")) return null;
   let parsed: unknown;

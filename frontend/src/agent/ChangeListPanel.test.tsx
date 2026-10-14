@@ -2490,25 +2490,86 @@ describe("面板 · 结构族摆出来的样子", () => {
     expect(screen.queryByText("标题")).toBeNull();
   });
 
-  it("卡片的在场区间：只动了「起于」，「止于」那一行就不出现", async () => {
-    stub([
-      item({
-        kind: "card.existence",
-        target: { kind: "concept", id: "k1" },
-        payload: { exists_from: "t3" },
-        base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
-      }),
-    ]);
-    mount({}, "idle", {
-      work: { ...WORK, cardExistence: () => ({ existsFrom: null, existsUntil: null }) },
+  /*
+    改在场区间那一类（作者 10-15：「现在修改设定卡的在场退场时间时，预览卡片中无显示，需要添加对应显示」）自己一支卡面（`ExistenceRows`、
+    `existenceEnds`）。~~「起于 / 止于」、空写「（无）」~~：字照全书别处的说法，「登场 / 退场」，空写「一开始就在」「一直在」。
+  */
+  const existence = (payload: Record<string, unknown>, before: { from: string | null; until: string | null }, status: ChangeItemView["status"] = "pending") =>
+    item({
+      kind: "card.existence",
+      status,
+      target: { kind: "concept", id: "k1" },
+      payload,
+      base: { exists: true, kind: "concept", id: "k1", exists_from: before.from, exists_until: before.until },
     });
+  const existenceNow = (now: { from: string | null; until: string | null }) => ({
+    ...WORK,
+    cardExistence: () => ({ existsFrom: now.from, existsUntil: now.until }),
+  });
+  const face = () => document.querySelector<HTMLElement>("[data-existence-face]");
+  const end = (side: "from" | "until") => face()?.querySelector<HTMLElement>(`[data-existence-end="${side}"]`) ?? null;
+
+  it("卡片的在场区间：只动了登场，退场那一行就不出现；「一开始就在」划掉 → 青绫抵司", async () => {
+    stub([existence({ exists_from: "t3" }, { from: null, until: null })]);
+    mount({}, "idle", { work: existenceNow({ from: null, until: null }) });
     await expandCards();
 
-    expect(await screen.findByText("起于")).toBeTruthy();
-    expect(screen.getByText("（无）")).toBeTruthy(); // 前：从头就在
-    expect(screen.getByText("青绫抵司")).toBeTruthy(); // 后：t3 翻成标题
-    expect(screen.queryByText("止于")).toBeNull();
-    expect(itemBlock("起于")).not.toContain("t3");
+    expect(await screen.findByText("登场")).toBeTruthy();
+    expect(end("from")?.textContent).toBe("登场一开始就在→青绫抵司");
+    expect(end("from")?.querySelector(".line-through")?.textContent).toBe("一开始就在");
+    expect(end("until")).toBeNull();
+    expect(screen.queryByText("退场")).toBeNull();
+    expect(itemBlock("登场")).not.toContain("t3");
+  });
+
+  it("只改退场、改成一直在：「南市火后」划掉 → 一直在", async () => {
+    stub([existence({ exists_until: null }, { from: null, until: "t4" })]);
+    mount({}, "idle", { work: existenceNow({ from: null, until: "t4" }) });
+    await expandCards();
+    expect(await screen.findByText("退场")).toBeTruthy();
+    expect(end("until")?.textContent).toBe("退场南市火后→一直在");
+    expect(end("from")).toBeNull();
+  });
+
+  it("没改出东西（本来就一直在，又提一直在）：照样说它提了什么，标「（不变）」，不是一张空卡", async () => {
+    stub([existence({ exists_until: null }, { from: null, until: null })]);
+    mount({}, "idle", { work: existenceNow({ from: null, until: null }) });
+    await expandCards();
+    expect(await screen.findByText("退场")).toBeTruthy();
+    expect(end("until")?.textContent).toBe("退场一直在（不变）");
+  });
+
+  it("收着的时候那两行也说得出改了什么", async () => {
+    stub([existence({ exists_from: "t2", exists_until: null }, { from: null, until: "t4" })]);
+    mount({}, "idle", { work: existenceNow({ from: null, until: "t4" }) });
+    const peek = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-card-peek]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(peek.textContent).toBe("登场：一开始就在 名册被点 · 退场：南市火后 一直在");
+  });
+
+  it("时刻在书里查不到（id 长得像编号）：不印编号，说「书里没有的一个时间点」", async () => {
+    stub([existence({ exists_from: "01M4XG9MBKXHPRZTNFA493F709" }, { from: null, until: null })]);
+    mount({}, "idle", { work: existenceNow({ from: null, until: null }) });
+    await expandCards();
+    expect(await screen.findByText("登场")).toBeTruthy();
+    expect(end("from")?.textContent).toBe("登场一开始就在→书里没有的一个时间点");
+    expect(itemBlock("登场")).not.toContain("01M4XG9MBKXHPRZTNFA493F709");
+  });
+
+  /*
+    已处理的那几条：画它当初提的那一笔（「前」是提议那一刻记下的 `base`）。~~拿现在的书重判~~：已采纳那一条现在的书已经就是改后那样，
+    两头一样、一格都不剩——作者截图里那张只剩抬头和理由的卡就是这么来的。变异点：已处理那一支「前」取现在的书，这里红（「（不变）」）。
+  */
+  it.each(["adopted", "rejected"] as const)("已处理（%s）：照样看得到改前 → 改后，「前」是提议那一刻的", async (status) => {
+    stub([existence({ exists_until: null }, { from: null, until: "t4" }, status)]);
+    // 现在的书：已采纳的那一条已经写进去了，退场就是一直在。
+    mount({}, "idle", { work: existenceNow({ from: null, until: null }) });
+    await expandCards();
+    expect(await screen.findByText("退场")).toBeTruthy();
+    expect(end("until")?.textContent).toBe("退场南市火后→一直在");
   });
 
   /**

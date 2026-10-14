@@ -1323,6 +1323,19 @@ describe("结构族 · 判定摆的是字段，不是一句话", () => {
     });
   });
 
+  it("查不到名字、原值又像编号的那一格不摆编号，说「书里没有的一个时间点」；不像编号的（样书短 id）照旧原样（作者 10-15）", () => {
+    // 作者 2026-10-15：「删除一切莫名其妙出现的编号、主键等uuid系乱码」。排在这条对话里新提、还没进书的那一刻后面，卡上那一格
+    // ~~原样摆 id~~。变异点：`renderValue` 查不到退回原值，这里红。
+    const ghost = "01M4XG9MBKXHPRZTNFA493F709";
+    const shownOf = (afterId: string) => {
+      const verdict = assess(moveItem({ payload: { parent_id: "p1", after_id: afterId } }), timeWork());
+      return "detail" in verdict ? JSON.stringify(verdict.detail) : "";
+    };
+    expect(shownOf(ghost)).not.toContain(ghost);
+    expect(shownOf(ghost)).toContain("书里没有的一个时间点");
+    expect(shownOf("t9")).toContain("t9");
+  });
+
   it("shows a removal as one 整条 row, not as a record full of blanks", () => {
     const detail = structuralDetail(assess(removeItem(), timeWork()));
 

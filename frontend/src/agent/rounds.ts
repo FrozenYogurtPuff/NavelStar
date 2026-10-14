@@ -98,6 +98,14 @@ export type ToolTrace = {
    * 手上。所以这一位单独存着，由 `toolSummary.ts` 的 `basisLines` 过滤。
    */
   readonly missed: boolean;
+  /**
+   * 读技能（`read_skill`）**读到手的那一项技能叫什么**——回包里的 `name`（`backend/skills.py` 的 `read_skill`：`{found: true, name, body}`），
+   * 不是 AI 传进去的那一格（那一格可能是文件夹名、可能是名字）。别的工具、没读到的（`found: false`）都是 `null`；不传等于 `null`。
+   *
+   * 「参考了」那一排要它（作者 10-14：「读取技能的话，也要添加到 参考了 的那些小标记里」）。同 `proposedItemId`：到这一层 `result` 已经
+   * 是渲染过的一串字，回包那层结构在那一步就没了，所以**造段的时候**从原样的返回值上取一次（`skillNameOf`），三条造段的路都取。
+   */
+  readonly skillName?: string | null;
 };
 
 /**
@@ -343,6 +351,14 @@ function missedLookup(result: unknown): boolean {
   return (result as { found?: unknown }).found === false;
 }
 
+/** 读技能读到手的那一项叫什么（见 `ToolTrace.skillName`）：只认 `read_skill`、回包是对象、`found: true`、`name` 是非空字符串。 */
+function skillNameOf(name: string, result: unknown): string | null {
+  if (name !== "read_skill") return null;
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return null;
+  const { found, name: skill } = result as { found?: unknown; name?: unknown };
+  return found === true && typeof skill === "string" && skill.trim() !== "" ? skill : null;
+}
+
 /**
  * 一条消息的片段**按原序**产成段。
  *
@@ -371,6 +387,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
           proposedKind: proposedKindOf(part.result),
           proposedItem: proposedItemOf(part.result),
           missed: missedLookup(part.result),
+          skillName: skillNameOf(part.toolName, part.result),
         },
       });
     } else if (isReasoningPart(part)) {
@@ -522,6 +539,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
     proposedKind: proposedKindOf(call.result),
     proposedItem: proposedItemOf(call.result),
     missed: missedLookup(call.result),
+    skillName: skillNameOf(call.name, call.result),
   };
 }
 
@@ -568,6 +586,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
         proposedKind: proposedKindOf(segment.result),
         proposedItem: proposedItemOf(segment.result),
         missed: missedLookup(segment.result),
+        skillName: skillNameOf(segment.name, segment.result),
       },
     };
   }

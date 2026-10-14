@@ -626,6 +626,47 @@ describe("一轮 · 参考了", () => {
   });
 });
 
+/*
+  技能进「参考了」（作者 2026-10-14：「读取技能的话，也要添加到 参考了 的那些小标记里」）：AI 读到手的那一项（名字取自回包，`skillName`），
+  作者在「上下文」里点名带上的那几项（`forcedSkills`）也进，排在最前、去重；点作者点名的那一格切到「过程」、落到「带上技能」那一步。
+*/
+describe("一轮 · 参考了 · 技能", () => {
+  const READ_SKILL = tool("t-skill", "read_skill", { skill: "review-pass" }, { skillName: "审稿" });
+
+  it("AI 读了技能、作者又点名带上了另一项：两格都在，点名的在前；同一项两边都有只出一个", () => {
+    renderRound(
+      makeRound([call(READ_SKILL), call(READ_CHAPTER), text("答")], {
+        forcedSkills: [
+          { id: "builtin:outline", name: "卷纲规划" },
+          { id: "review-pass", name: "审稿" },
+        ],
+      }),
+    );
+    const sources = screen.getByText("参考了").parentElement as HTMLElement;
+    expect(within(sources).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "卷纲规划技能",
+      "审稿技能",
+      "第三章 · 雨夜 · 第 6–105 段",
+    ]);
+  });
+
+  it("点作者点名的那一格：切到「过程」，标出「带上技能」那一步", () => {
+    renderRound(makeRound([call(READ_CHAPTER), text("答")], { forcedSkills: [{ id: "builtin:outline", name: "卷纲规划" }] }));
+    const sources = screen.getByText("参考了").parentElement as HTMLElement;
+    fireEvent.click(within(sources).getByRole("button", { name: "卷纲规划技能" }));
+    expect(processTab()).toHaveAttribute("aria-selected", "true");
+    const focused = document.querySelector('[aria-current="step"]');
+    expect(focused?.getAttribute("data-step-kind")).toBe("skills");
+  });
+
+  it("读技能读到的那一格：点了落到读技能那一步", () => {
+    renderRound(makeRound([call(READ_CHAPTER), call(READ_SKILL), text("答")]));
+    const sources = screen.getByText("参考了").parentElement as HTMLElement;
+    fireEvent.click(within(sources).getByRole("button", { name: "审稿技能" }));
+    expect(document.querySelector('[aria-current="step"]')?.getAttribute("data-step")).toBe("t-skill");
+  });
+});
+
 describe("一轮 · 回复", () => {
   const CARD = (itemId: string) => <p>清单卡 · {itemId}</p>;
 

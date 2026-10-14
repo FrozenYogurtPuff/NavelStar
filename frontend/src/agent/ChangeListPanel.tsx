@@ -10,6 +10,7 @@ import {
   type ChangeStatus,
 } from "../api/writes";
 import {
+  existenceEnds,
   applicationOf,
   applyAtOccurrence,
   assess,
@@ -1028,10 +1029,19 @@ function Item({
   const previewing = onScreen !== null && actions.preview.itemId === item.id;
   const reveal = actions.reveal;
 
+  /**
+   * 改在场区间那一类自己拼前后（作者 10-15：「预览卡片中无显示」，`existenceEnds`）：通用那一路拿现在的书当「前」、两头一样就一格不画，
+   * 提了一笔没改出东西的那一条卡上只剩抬头。**找不到（`missing`）的也走这一支**：指的那一刻已经不在书里时，通用那一路把时刻的编号原样
+   * 印在卡上（`renderValue` 查不到就退回 id），这一支说「书里没有的一个时间点」（作者 10-15：「删除一切莫名其妙出现的编号」）。认不出的照旧
+   * 不画。
+   */
+  const existence = place === undefined && verdict.outcome !== "unrecognised" ? existenceEnds(item, work, false) : null;
   /** 修改的那个字段：收着时两行（`CardPeek`），展开是完整的前→后（`CardFaces`）。 */
   const view: CardView | null =
     place !== undefined && verdict.outcome !== "ambiguous"
       ? { of: "faces", faces: place.step }
+      : existence !== null
+        ? { of: "faces", faces: { of: "existence", ends: existence } }
       : shown.outcome === "ready" || shown.outcome === "drifted"
         ? {
             of: "faces",
@@ -1575,12 +1585,19 @@ function SettledItem({
   const reveal = actions.reveal;
   const replacedBy = item.status === "superseded" ? actions.supersededBy(item) : null;
   const show = settledShow(item, work);
+  /**
+   * 改在场区间那一类：画它当初提的那一笔（「前」是提议那一刻记下的 `base`，`existenceEnds`）。~~走 `settledShow`~~：已采纳那一条拿现在的
+   * 书重判，现在的书已经就是改后那样，一格都不剩（作者 10-15：「预览卡片中无显示」，真书里那一条就是已采纳的）。
+   */
+  const existence = existenceEnds(item, work, true);
   const view: CardView | null =
-    show === null
-      ? null
-      : show.of === "detail"
-        ? { of: "faces", faces: facesFromDetail(show.detail) }
-        : { of: "missing", detail: show.detail };
+    existence !== null
+      ? { of: "faces", faces: { of: "existence", ends: existence } }
+      : show === null
+        ? null
+        : show.of === "detail"
+          ? { of: "faces", faces: facesFromDetail(show.detail) }
+          : { of: "missing", detail: show.detail };
   /** 段号那一路的落点话（T4），同待处理那张卡（展开之后才摆）。 */
   const paragraphLabel = paragraphTargetLabel(item);
   const outcomeNote = typeof item.outcomeNote === "string" && item.outcomeNote !== "" ? item.outcomeNote : null;

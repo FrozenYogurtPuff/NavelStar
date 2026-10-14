@@ -24,6 +24,8 @@ import { stepDescription } from "./stepDescription";
 import { toolDisplayName } from "./toolNames";
 import {
   basisSources,
+  FORCED_SKILLS_STEP_ID,
+  withForcedSkills,
   toolSummary,
   type BasisSource,
   type LookupBeatTitle,
@@ -427,14 +429,18 @@ export function CollabRound({
 
   const steps = roundSteps(round);
   const hasProcess = steps.length > 0;
-  const sources = basisSources(
-    round.tools,
-    lookups.lookupChapterName,
-    lookups.lookupTimePointTitle,
-    lookups.lookupCardLabel,
-    lookups.lookupBeatTitle,
-    lookups.lookupPlanNodeDescendantCount,
-    nowTimeId,
+  // 作者点名带上的技能排在最前（作者 10-14：读取技能也进「参考了」；点名带上的同样是这一轮照着做的），和读到的那几样一起去重。
+  const sources = withForcedSkills(
+    round.forcedSkills ?? [],
+    basisSources(
+      round.tools,
+      lookups.lookupChapterName,
+      lookups.lookupTimePointTitle,
+      lookups.lookupCardLabel,
+      lookups.lookupBeatTitle,
+      lookups.lookupPlanNodeDescendantCount,
+      nowTimeId,
+    ),
   );
   const time = round.createdAt === null ? null : relativeTime(round.createdAt, new Date());
   /**
@@ -1174,7 +1180,11 @@ function ProcessList({
   return (
     <ol className="space-y-1 border-l border-[#e4dbd0] pb-1 pl-2">
       {steps.map((step, index) => {
-        const toolId = step.kind === "tool" ? step.tool.id : undefined;
+        /*
+          作者点名带上的技能那一步也认一个锚（`FORCED_SKILLS_STEP_ID`）：「参考了」里那几格技能指的就是它（作者 10-14），点了同别的标签一样
+          切到「过程」、滚到它、高亮它。
+        */
+        const toolId = step.kind === "tool" ? step.tool.id : step.kind === "skills" ? FORCED_SKILLS_STEP_ID : undefined;
         const focused = toolId !== undefined && toolId === focusedToolId;
         return (
           <li

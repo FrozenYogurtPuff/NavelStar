@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basisLine, basisLines, basisSources, toolSummary } from "./toolSummary";
+import { basisLine, basisLines, basisSources, FORCED_SKILLS_STEP_ID, toolSummary, withForcedSkills } from "./toolSummary";
 // 合同正文，不是 fixture：仓库根 `contracts/` 下那一份由**后端生成**（它 introspect
 // pydantic-ai 的注册表），前后端读的是同一个文件。`?raw` 而非 JSON import —— tsconfig
 // 没开 resolveJsonModule，先例是 `model.test.ts` 读 `projection-golden.json` 那处。
@@ -2546,6 +2546,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     keep_id: ["c2", "c1"],
     chapter_ids: [["c1", "c2", "c3"], ["c1"]],
     beat_ids: [["b1", "b2", "b3"], ["b5"]],
+    // `check_draft` 对照的那几张卡（作者 10-15 起印名字，~~整份 `JSON.stringify`~~）：数组，两份换着名字不同。
+    card_ids: [["k1", "k5"], ["k1"]],
     chapter_id: ["c1", "c2"],
     paragraph_start: [3, 4],
     paragraph_end: [9, 10],
@@ -3720,6 +3722,63 @@ describe("根据 · 提议不是根据", () => {
       提议照旧流进变更清单那一格（`proposedItemId` 那条路），这一块不碰它。
     */
     expect(basis(name, EVERY_PROPOSE_ARG)).toBeNull();
+  });
+});
+
+/*
+  读技能进「参考了」（作者 2026-10-14：「读取技能的话，也要添加到 参考了 的那些小标记里」）。标签主名是**回包里的技能名**（`rounds.ts` 造段时
+  取的 `skillName`），不是 AI 传进来的那一格；小一号的类别字写「技能」。
+*/
+describe("参考了 · 读技能进「参考了」（作者 2026-10-14）", () => {
+  const skillCall = (id: string, args: Record<string, unknown>, skillName: string | null, missed = false) => ({
+    id,
+    name: "read_skill",
+    args: JSON.stringify(args),
+    missed,
+    skillName,
+  });
+  const call = (id: string, name: string, args: unknown) => ({ id, name, args: JSON.stringify(args), missed: false });
+  const sourcesOf = (tools: readonly { id: string; name: string; args: string; missed: boolean; skillName?: string | null }[]) =>
+    basisSources(tools, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  const shape = (tools: Parameters<typeof sourcesOf>[0]) => sourcesOf(tools).map((one) => [one.main, one.kind, one.toolId]);
+
+  it("读到了 → 一个「审稿（技能）」，主名用回包里的名字（AI 传的是文件夹名也一样）", () => {
+    // 变异点：`read_skill` 那一支回 `null`（同改之前），这里红。
+    expect(shape([skillCall("s1", { skill: "review-pass" }, "审稿")])).toEqual([["审稿", "技能", "s1"]]);
+    expect(sourcesOf([skillCall("s1", { skill: "review-pass" }, "审稿")])[0].line).toBe("审稿（技能）");
+  });
+
+  it("同一个技能带 path 再读一次 → 还是一个，指着第一次", () => {
+    // 变异点：不去重（带 path 的再出一个），这里红。
+    expect(
+      shape([skillCall("s1", { skill: "审稿" }, "审稿"), skillCall("s2", { skill: "审稿", path: "refs/清单.md" }, "审稿")]),
+    ).toEqual([["审稿", "技能", "s1"]]);
+  });
+
+  it("没读到（found: false）→ 没有", () => {
+    // 变异点：不看 `found`（没读到的也进），这里红。`rounds.ts` 那一侧没读到的 `missed` 为真、`skillName` 为 `null`。
+    expect(shape([skillCall("s1", { skill: "不存在" }, null, true)])).toEqual([]);
+    // 只靠 `missed` 那一道也挡得住：名字碰巧有、却标着没读到的，同样不进。
+    expect(shape([skillCall("s1", { skill: "审稿" }, "审稿", true)])).toEqual([]);
+  });
+
+  it("read_writing_rules 和 read_skill(写作守则) 都读了 → 一个「写作守则（技能）」", () => {
+    expect(
+      shape([call("w1", "read_writing_rules", {}), skillCall("s1", { skill: "managed:writing-rules" }, "写作守则")]),
+    ).toEqual([["写作守则", "技能", "w1"]]);
+    expect(shape([call("w1", "read_writing_rules", {})])).toEqual([["写作守则", "技能", "w1"]]);
+  });
+
+  it("作者点名带上的技能排在最前，和读到的去重；点它落到「过程」里带上技能那一步", () => {
+    const sources = withForcedSkills(
+      [{ id: "builtin:review", name: "审稿" }],
+      sourcesOf([skillCall("s1", { skill: "审稿", path: "refs/清单.md" }, "审稿"), call("t3", "read_card", { id: "k1" })]),
+    );
+    expect(sources.map((one) => [one.main, one.kind, one.toolId])).toEqual([
+      ["审稿", "技能", FORCED_SKILLS_STEP_ID],
+      ["沈砚", "设定卡", "t3"],
+    ]);
+    expect(withForcedSkills([], [])).toEqual([]);
   });
 });
 

@@ -46,6 +46,57 @@ function toolCall(
   return part({ type: "tool-call", toolCallId, toolName, argsText, result });
 }
 
+/*
+  读技能读到手的那一项叫什么（`ToolTrace.skillName`，作者 2026-10-14「读取技能的话，也要添加到 参考了 的那些小标记里」）：取回包里的 `name`，
+  三条造段的路都取——活着的那一路（`buildRounds`）、库里读回来的 `toolCalls` 和 `segments`。少一处的症状是：本次会话里「参考了」有它，
+  重开作品那一轮就没了。
+*/
+describe("读技能：回包里的技能名记在那一步上", () => {
+  it("活着的那一路：读到了记名字；没读到的是 null、missed 为真；别的工具不记", () => {
+    const rounds = buildRounds([
+      user("q"),
+      assistant([
+        toolCall("t1", "read_skill", '{"skill":"review-pass"}', { found: true, name: "审稿", body: "……" }),
+        toolCall("t2", "read_skill", '{"skill":"x"}', { found: false, message: "没有这一项技能" }),
+        toolCall("t3", "read_chapter", "{}", { found: true, name: "不是技能" }),
+      ]),
+    ]);
+    expect(rounds[0].tools.map((tool) => [tool.name, tool.skillName, tool.missed])).toEqual([
+      ["read_skill", "审稿", false],
+      ["read_skill", null, true],
+      ["read_chapter", null, false],
+    ]);
+  });
+
+  it("库里读回来的：toolCalls 和 segments 两种都记名字", () => {
+    const parsed = parseStoredThread({
+      threadId: "chapter:c1",
+      focus: { id: "c1", kind: "chapter" },
+      rounds: [
+        {
+          id: "r1",
+          createdAt: "2026-10-15T00:00:00+00:00",
+          userMessage: "问",
+          toolCalls: [{ name: "read_skill", args: { skill: "review-pass" }, result: { found: true, name: "审稿", body: "……" } }],
+          assistantText: "答",
+        },
+        {
+          id: "r2",
+          createdAt: "2026-10-15T00:01:00+00:00",
+          userMessage: "再问",
+          segments: [
+            { kind: "tool", name: "read_skill", args: { skill: "review-pass" }, result: { found: true, name: "审稿", body: "……" } },
+          ],
+          assistantText: "再答",
+        },
+      ],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds.map((round) => round.tools.map((tool) => tool.skillName))).toEqual([["审稿"], ["审稿"]]);
+  });
+});
+
 describe("分轮", () => {
   it("一条 user 开一轮，之后的 assistant 都算这一轮", () => {
     const rounds = buildRounds([
@@ -782,7 +833,10 @@ describe("提议记下的那一条的 id", () => {
       "proposedItemId",
       "proposedKind",
       "result",
+      // 读技能读到手的那一项的名字（作者 10-14「参考了」要它）；不是读技能的那一步是 `null`。
+      "skillName",
     ]);
+    expect(tool.skillName).toBeNull();
     expect(tool.proposedKind).toBe("text.replace");
     expect(tool.proposedItem?.base).toEqual({ text: "雨停了" });
     expect(tool.proposedItem?.target).toEqual({ chapter_id: "ch1", anchor: "雨停了" });
