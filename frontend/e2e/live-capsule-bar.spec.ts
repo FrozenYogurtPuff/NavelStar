@@ -355,19 +355,105 @@ revise("右边那一格拖到最窄（260）、胶囊满编（同一处两版）
   expectFits(m);
   expect(Number(m.fold), JSON.stringify(m)).toBeGreaterThanOrEqual(1);
   await shoot(page, "write-8-narrowest-260-folded.png");
+  // ~~收到第 2 档以后点开「···」……（`if (fold >= 2)`）~~：程序里够得着的最窄（260）满编也只收到第 1 档，那一支从没走到过；第 2、3 档在下一条。
+});
 
-  // 收到第 2 档以后「版」和批阅那一组在「···」里：点开，那一组在胶囊条底下摊开、整块在窗口里，✓ 按得下去。
-  if (Number(m.fold) >= 2) {
-    await capsule(page).getByRole("button", { name: "展开批阅按钮" }).click();
-    const more = page.locator("[data-live-below] [data-live-more]");
-    await expect(more.getByRole("group", { name: "这一处的各版" })).toBeVisible();
-    const placed = (await more.boundingBox())!;
-    expect(placed.x).toBeGreaterThanOrEqual(0);
-    expect(placed.x + placed.width).toBeLessThanOrEqual(1440);
-    await shoot(page, "write-8b-narrowest-260-more-open.png", true);
-    await more.getByRole("button", { name: "应用", exact: true }).click();
-    await expect(sidebar(page).locator("[data-settled-tag]", { hasText: "已采纳" })).toHaveCount(1, { timeout: 15_000 });
-  }
+/**
+ * 把胶囊条那一段直接压窄（副标题那一行上改写 `--pane-right-width`），逐档问收法本身。程序里右边那一格最窄 260，满编（同一处两版）在那里只收到
+ * 第 1 档（上一条）；第 2、3 档是给更宽的内容（计数两位、版更多）留的退路，真界面上今天凑不出来，所以这里换个办法把那一段压到 200、120。
+ * 压窄只动这一行的那一个数，量的照旧是浏览器排出来的。
+ */
+revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组进「···」、第 3 档 ‹ › 也进去，摊开那一组按得到；放宽了一档一档放回来", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await page.goto("/");
+  await goTo(page, "创作");
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("把这三句改一下");
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(sidebar(page).getByText("这几处都提好了。").first()).toBeVisible({ timeout: 30_000 });
+  await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
+  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+  await expect(deck.getByRole("button", { name: "重新抽卡", exact: true })).toBeEnabled({ timeout: 15_000 });
+  await deck.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  const box = page.locator("[data-live-below] [data-live-deck-dialog]");
+  await box.getByLabel("重新抽卡").fill("再收一点「被潮气浸透一角」");
+  await box.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
+  await expect(async () => {
+    if (((await count(page).textContent()) ?? "").trim() !== "1/3") await capsule(page).getByRole("button", { name: "上一处" }).click();
+    await expect(capsule(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+
+  const squeeze = (px: number | null) =>
+    page.locator("[data-subtitle-row]").evaluate((row, value) => {
+      if (value === null) (row as HTMLElement).style.removeProperty("--pane-right-width");
+      else (row as HTMLElement).style.setProperty("--pane-right-width", `${value}px`);
+    }, px);
+  const more = page.locator("[data-live-below] [data-live-more]");
+  const toggle = capsule(page).getByRole("button", { name: /^(展开|收起)批阅按钮$/ });
+  /** 收好之后：胶囊条那一段就是压的那么宽，按钮一颗不被裁、不和顶栏相交、不横滚。 */
+  const settled = async (px: number, fold: number) => {
+    await expect(bar(page)).toHaveAttribute("data-live-fold", String(fold));
+    const m = await measure(page);
+    expect(Math.abs(m.bar!.w - px), JSON.stringify(m)).toBeLessThanOrEqual(1);
+    expectFits(m);
+    return m;
+  };
+
+  // 第 2 档（200）：‹ 1/3 › 还在胶囊条上；「版」和 ✓ ✓✓ ✕ 重新抽卡进了「···」，摊开那一组在胶囊条底下、整块在窗口里，里面没有 ‹ ›。
+  await squeeze(200);
+  await settled(200, 2);
+  await expect(capsule(page).getByRole("button", { name: "上一处", exact: true })).toBeVisible();
+  await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toHaveCount(0);
+  await expect(capsule(page).getByRole("group", { name: "这一处的各版" })).toHaveCount(0);
+  await toggle.click();
+  await expect(more.getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2);
+  await expect(more.getByRole("button", { name: "应用", exact: true })).toBeVisible();
+  await expect(more.getByRole("button", { name: "下一处", exact: true })).toHaveCount(0);
+  const placed = (await more.boundingBox())!;
+  const barBox = (await bar(page).boundingBox())!;
+  expect(placed.y).toBeGreaterThanOrEqual(barBox.y + barBox.height);
+  expect(placed.x).toBeGreaterThanOrEqual(0);
+  expect(placed.x + placed.width).toBeLessThanOrEqual(1440);
+  await shoot(page, "write-9-squeezed-200-fold2-more-open.png", true);
+  // Esc 收起那一组。
+  await page.keyboard.press("Escape");
+  await expect(more).toHaveCount(0);
+
+  // 第 3 档（120）：胶囊条上只剩计数、「···」和退出；‹ › 在摊开那一组里，按得动。
+  await squeeze(120);
+  await settled(120, 3);
+  await expect(capsule(page).getByRole("button", { name: "上一处", exact: true })).toHaveCount(0);
+  await expect(capsule(page).getByRole("button", { name: "下一处", exact: true })).toHaveCount(0);
+  await expect(capsule(page).getByRole("button", { name: "退出 live mode", exact: true })).toBeVisible();
+  await expect(count(page)).toHaveText("1/3");
+  await toggle.click();
+  await expect(more.getByRole("button", { name: "下一处", exact: true })).toBeVisible();
+  await shoot(page, "write-10-squeezed-120-fold3-more-open.png", true);
+  await more.getByRole("button", { name: "下一处", exact: true }).click();
+  await expect(count(page)).toHaveText("2/3");
+  /*
+    换了一处要从第 0 档重新量（`useFold`），量完照旧是第 3 档；**摊开的那一组不跟着收**——量的那几下 folded 先落到 false 再回来，收了的话作者
+    在这一组里按一下 › 就得再点开一次。变异点：`LiveBar` 里「放得下了就收起」那一下不等一帧、当场判，这里红。
+  */
+  await settled(120, 3);
+  await page.waitForTimeout(200);
+  await expect(more.getByRole("button", { name: "应用", exact: true })).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await more.getByRole("button", { name: "应用", exact: true }).click();
+  await expect(sidebar(page).locator("[data-settled-tag]", { hasText: "已采纳" })).toHaveCount(1, { timeout: 15_000 });
+  // 采纳之后跳到下一条待处理的（这一条是前一轮的，重算时拿出队列，计数是 2/2——那是队列重算的规矩，这里只问离开了这一处）。
+  await expect(count(page)).not.toHaveText("2/3");
+
+  // 放宽回去（拿掉压的那个数，回到协作栏正常宽 316）：一档一档放回来，批阅那一组回到胶囊条上，摊开那一组和「···」都不再有。
+  await squeeze(null);
+  await expect(more).toHaveCount(0);
+  await expect.poll(async () => Number(await bar(page).getAttribute("data-live-fold"))).toBeLessThanOrEqual(1);
+  await expect(toggle).toHaveCount(0);
+  await expect(capsule(page).getByRole("button", { name: "上一处", exact: true })).toBeVisible();
+  expectFits(await measure(page));
 });
 
 /**

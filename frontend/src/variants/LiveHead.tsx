@@ -209,7 +209,13 @@ export const FOLD_STEPS = 3;
  * 批阅钮、多选开没开……）量过的数作废，从第 0 档重新量——同一帧里接连几次重排，画出来的只有最后那一档。上一档量过的数偏小（内容变宽了
  * 没换 key）时会退回去、放不下、再进来，进来那一下就记下了新数，不来回跳。
  */
-function useFold(box: RefObject<HTMLElement | null>, row: RefObject<HTMLElement | null>, key: string, max: number): number {
+function useFold(
+  box: RefObject<HTMLElement | null>,
+  row: RefObject<HTMLElement | null>,
+  key: string,
+  max: number,
+  mounted: boolean,
+): number {
   const [fold, setFold] = useState(0);
   const foldRef = useRef(0);
   foldRef.current = fold;
@@ -240,15 +246,20 @@ function useFold(box: RefObject<HTMLElement | null>, row: RefObject<HTMLElement 
   });
   useLayoutEffect(() => {
     if (typeof ResizeObserver !== "function") return;
+    if (box.current === null || row.current === null) return;
     const observer = new ResizeObserver(() => {
       const next = check();
       if (next !== foldRef.current) flushSync(() => setFold(next));
     });
-    if (box.current !== null) observer.observe(box.current);
-    if (row.current !== null) observer.observe(row.current);
+    observer.observe(box.current);
+    observer.observe(row.current);
     return () => observer.disconnect();
-    // 挂上时接一次就够：两个节点跟着这个组件一起挂、一起卸。
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    /*
+      两个节点只在 live 里才有（不在 live 里 `LiveBar` 画的是「待处理 N 条」那一种，没有这两格）：跟着 `mounted` 重接。~~挂上时接一次就够：两个
+      节点跟着这个组件一起挂、一起卸~~——不对：`LiveBar` 挂上时多半还没进 live，那一下两个都是 null，观察器从来没接上；收档全靠每次重渲那一下量，
+      拖栏宽会重渲所以看着好，宽度变了却没重渲（只改 `--pane-right-width` 那个数）就停在原档、按钮被裁（10-15 补第 2、3 档那条 e2e 量出来的）。
+    */
+  }, [mounted]); // eslint-disable-line react-hooks/exhaustive-deps
   return fold;
 }
 
@@ -318,12 +329,22 @@ export function LiveBar() {
     nav === null || !previewing
       ? "off"
       : [nav.at, nav.total, nav.done ? 1 : 0, session.liveVersions?.ids.length ?? 0, deckShape(session.liveDeck), ui.batch === null ? "" : "batch"].join("|");
-  const fold = useFold(boxRef, rowRef, key, FOLD_STEPS);
+  const fold = useFold(boxRef, rowRef, key, FOLD_STEPS, previewing);
   const [moreOpen, setMoreOpen] = useState(false);
   const folded = fold >= FOLD_DECK;
-  // 放得下了（退回第 0、1 档）、或者退出了：「···」那一组跟着收。
+  /*
+    放得下了（退回第 0、1 档）、或者退出了：「···」那一组跟着收。**放得下了要等一帧再判**：换了一处（`key` 变了）`useFold` 从第 0 档重新量，
+    量的那几下 folded 先落到 false 再回到原档，都在这一帧画之前；当场判就把作者正摊开的那一组收了——第 3 档在那一组里按一下 ›，就得再点开
+    一次（10-15 补第 2、3 档那条 e2e 量出来的）。真放宽了，下一帧照旧是 false，那时再收。
+  */
   useEffect(() => {
-    if (!folded || !previewing) setMoreOpen(false);
+    if (!previewing) {
+      setMoreOpen(false);
+      return;
+    }
+    if (folded) return;
+    const frame = requestAnimationFrame(() => setMoreOpen(false));
+    return () => cancelAnimationFrame(frame);
   }, [folded, previewing]);
   const applying = session.liveApplying;
   const checkAllNote = session.liveBatchNote;
