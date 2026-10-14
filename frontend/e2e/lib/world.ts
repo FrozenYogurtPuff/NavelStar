@@ -256,7 +256,9 @@ export async function startSampleWorld(): Promise<World> {
 
 /**
  * 样书 + 轮播那一份确定模型（`backend/e2e_fixture.py` 的 `_carousel_model`）：一轮里流过来三条正文改写（第 3 章那三处），每一条之间、收尾
- * 那句话之前各停一下，等用例放行（`waitForStep` / `releaseStep`）。live 生成时的轮播（作者 2026-10-11）用。
+ * 那句话之前各停一下，等用例放行（`waitForStep` / `releaseStep`）。~~live 生成时的轮播（作者 2026-10-11）用~~——轮播 10-15 拿掉了（作者：「live mode
+ * 不自动跳转，只要用户不点击，永远停留在第一条。」），现在用它的是生成中换页（`live-page-switch.spec.ts`）、旧设置里 false 照样进 live
+ * （`live-capsule-bar.spec.ts`）。
  */
 export async function startCarouselWorld(): Promise<World> {
   return startSeededWorld(true, "carousel");
@@ -264,8 +266,9 @@ export async function startCarouselWorld(): Promise<World> {
 
 /**
  * 同 `startCarouselWorld`，一轮里流过来**四条**（第 4 条改「远处隐约的铜铃声」，`backend/e2e_fixture.py` 的 `CAROUSEL_FOURTH`）：第 2、3、4 步是
- * 第二、三、四条提议，第 5 步是收尾那句「四处都提好了。」。生成中点卡停轮播（作者 2026-10-14）用——轮播跟到第 3 条之后作者点卡，还得再流过来
- * 一条，才看得出它没被拽走。
+ * 第二、三、四条提议，第 5 步是收尾那句「四处都提好了。」。~~生成中点卡停轮播（作者 2026-10-14）用——轮播跟到第 3 条之后作者点卡，还得再流过来
+ * 一条，才看得出它没被拽走~~（那一单随轮播 10-15 拆了，`live-card-stops-carousel.spec.ts` 删了）。现在是 `live-carousel.spec.ts` 用：不自动跳，
+ * 一轮流 4 条，计数 1/1 → 1/4、光标一直在第 1 条；作者点到第 3 条后还有一条流过来，看得出没被拽走。
  */
 export async function startCarousel4World(): Promise<World> {
   return startSeededWorld(true, "carousel4");

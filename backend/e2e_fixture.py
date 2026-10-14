@@ -924,11 +924,13 @@ CAROUSEL_EDITS: tuple[tuple[str, str], ...] = (
 """The live carousel browser e2e's three proposals: exact-text rewrites in chapter ``c3`` of the sample book."""
 
 CAROUSEL_FOURTH: tuple[str, str] = ("远处隐约的铜铃声", "远处一阵紧过一阵的铜铃声")
-"""A fourth exact-text rewrite in ``c3``, streamed only with ``--four`` (author 2026-10-14: clicking a card stops the carousel).
+"""A fourth exact-text rewrite in ``c3``, streamed only with ``--four``.
 
-With three proposals the carousel has already followed to the last one when the
-author clicks another card, so nothing is left to stream past them; the fourth
-is the one that must not pull the screen away.
+~~Author 2026-10-14: clicking a card stops the carousel~~ -- the carousel itself is gone
+(author 2026-10-15: 「live mode不自动跳转，只要用户不点击，永远停留在第一条。」) and that
+spec with it.  ``live-carousel.spec.ts`` now uses the four-step round: the count goes
+1/1 -> 1/4 with the cursor staying on the first one, and after the author clicks the
+third one there is still a fourth to stream in, so not being pulled away shows.
 """
 
 
