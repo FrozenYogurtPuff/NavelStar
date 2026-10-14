@@ -299,19 +299,14 @@ export type CollabThreadProps = {
    * （`session.noteAiDecision`）。不传表示没人在听——那一次后端等满了回「作者那边没有执行」。
    */
   onAiDecision?: (threadId: string, callId: string, itemIds: readonly string[]) => void;
-  /**
-   * **新的一轮开始了**（作者刚发出一句，这一轮跑起来）——只在 `running` 由假转真的那一
-   * 拍报一次（L11 补）。
-   *
-   * 和上面那个 `onCollabActivity` 分开：那一个说的是「刚有东西可能落库了，去重读」，
-   * 这一个说的是「一轮的边界」。live 那台状态机要它来放开「作者接管了本轮」那道闸
-   * （`liveMode.ts` 的 `round`：手动前进 / 后退之后本轮不再自动跳，**下一轮恢复**）。
-   * 缺了它，作者按过一次前进，这一次打开里就再也不会自动跳了——而没有一处会报错。
+  /*
+   * ~~`onRoundStart`：新的一轮开始了（L11 补）。live 那台状态机要它来放开「作者接管了本轮」那道闸（`liveMode.ts` 的 `round`）~~——作者 2026-10-15：
+   * 「live mode不自动跳转，只要用户不点击，永远停留在第一条。」没有那道闸了，这一声只有 live 在听，连同它一起拿掉。一轮的另一头（`onRoundEnd`）照旧：
+   * live 拿它重算一遍队列。
    */
-  onRoundStart?: () => void;
   /**
-   * **这一轮回答整个结束了**：流完、作者停掉、出错都算，一轮只报一次（作者 2026-10-11）。live 拿它收掉胶囊下面的「轮播中」、跳回这一次队列
-   * 里第一条待处理的（`liveMode.ts` 的 `roundEnd`）。
+   * **这一轮回答整个结束了**：流完、作者停掉、出错都算，一轮只报一次（作者 2026-10-11）。live 拿它重算一遍队列（作者 2026-10-12）。~~收掉胶囊
+   * 下面的「轮播中」、跳回这一次队列里第一条待处理的（`liveMode.ts` 的 `roundEnd`）~~——作者 2026-10-15：「live mode不自动跳转」。
    *
    * 认法：`send` 发出去那一下记「这一轮开着」；runtime 报过「在跑」又报「停了」，或者停着、而这一轮的回答已经落在发出去那一句后面
    * （`answeredAfter`，流一拍到底时「在跑」一次都报不出来），就是结束——流完、流断在半路都是这一下；请求一上来就失败时 runtime 一次都不进
@@ -485,7 +480,6 @@ function PinnedThread({
   onPendingAskDone,
   onCollabActivity,
   onAiDecision,
-  onRoundStart,
   onRoundEnd,
   onLatestRound,
   onProposed,
@@ -840,13 +834,7 @@ function PinnedThread({
           quote,
         };
         forcedInFlight.current = forced.map((skill) => skill.id);
-        /*
-          **一轮的边界就在这一下**（L11）。不看 `running` 由假转真：那一对转换常常落在
-          同一批更新里，effect 只看得见落定之后的那一次，于是「新一轮开始了」一次都报
-          不出来（试过，判据当场红）。这里是这一格里**唯一**真的发出一轮的地方，同步、
-          漏不掉，失败的那一轮也照样算——它确实开始过。
-        */
-        onRoundStart?.();
+        // ~~`onRoundStart?.()`：一轮的边界就在这一下（L11）~~——10-15 拿掉了（见那个入参上的删除线）。
         sentContexts.current = [...sentContexts.current, params.current.contextText];
         sentAt.current = [...sentAt.current, new Date().toISOString()];
         // 取的是 `params` 那个**活引用**里当下的焦点，也就是这一轮真的发出去的那一个，不是渲染
@@ -883,7 +871,7 @@ function PinnedThread({
           return deliver();
         });
     },
-    [onFlushWrites, runtime, onRoundStart],
+    [onFlushWrites, runtime],
   );
 
   /**

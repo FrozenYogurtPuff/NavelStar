@@ -357,7 +357,8 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
         ("get", "/settings/collaboration"): (
             "CollaborationSettingsResponse",
-            {"collabNewThreadTimeoutMinutes", "collabNewThreadOnCrossChapterTimeout", "liveModeEnabled"},
+            # ~~"liveModeEnabled"~~：2026-10-15 起 live mode 永远开着，不回了。
+            {"collabNewThreadTimeoutMinutes", "collabNewThreadOnCrossChapterTimeout"},
         ),
         ("put", "/settings/collaboration"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),

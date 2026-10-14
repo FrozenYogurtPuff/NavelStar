@@ -20,7 +20,8 @@ import { workTextOf } from "./VariantAWrite";
  * jsdom 没有，桩一个按卡记下来）。变异「拿掉跟着滚那一句」（会话不记 `liveFollow`、或协作格那一层不照它定位）时，前两组红。
  *
  * 哪几路算、哪几路不算是 CONTROL 定的（单子第 3 条）：胶囊 ✓ ✕ / 卡上「应用」「放弃」之后跳下一条、切「第 N 版」、‹ › / 拖动条 / live 面板点
- * 一行、生成完跳回第一条都跟；作者在协作历史里点卡进来、生成中自动轮播不跟。
+ * 一行~~、生成完跳回第一条~~都跟；作者在协作历史里点卡进来、~~生成中自动轮播~~生成中新到的第一条亮起来不跟。~~生成完跳回第一条~~、~~生成中
+ * 自动轮播~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」这两下没了：生成中后到的只排队、生成完不跳。
  */
 
 const flashed: string[] = [];
@@ -155,7 +156,7 @@ function open(): () => Session {
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const pendingHeads = () => within(sidebar()).getAllByRole("button", { name: "第3章 青绫纸" });
 const card = (itemId: string) => sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"]`);
@@ -172,9 +173,9 @@ async function nextFrame() {
  * 两版各算一条），`places` 是进去之后的处数。
  */
 async function enter(pending: number, places = pending) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${pending} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${pending} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${places}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
   await nextFrame();
@@ -301,8 +302,8 @@ describe("胶囊换条，协作历史跟着滚到那张卡", () => {
 });
 
 /*
-  会话那一层的几路：直接从会话那几个口子进去（同 `live-stream.test.tsx`），问 `liveFollow` 记没记、记的是哪一条。生成中自动轮播那一下
-  从 DOM 上造太绕（要一轮真在流），在这里问。
+  会话那一层的几路：直接从会话那几个口子进去（同 `live-stream.test.tsx`），问 `liveFollow` 记没记、记的是哪一条。生成中新到的那一条亮起来
+  那一下（~~生成中自动轮播~~，作者 10-15 拿掉了）从 DOM 上造太绕（要一轮真在流），在这里问。
 */
 describe("会话：哪几路请协作历史跟过去（`liveFollow`）", () => {
   let current: Session | null = null;
@@ -352,25 +353,33 @@ describe("会话：哪几路请协作历史跟过去（`liveFollow`）", () => {
   };
   const showing = () => session().liveTarget?.itemId ?? null;
 
-  it("生成中自动轮播：光标跟着新到的跳，协作历史不跟（对话正贴着底往下长）；生成完跳回第一条：跟", () => {
+  /*
+    ~~「生成中自动轮播：光标跟着新到的跳，协作历史不跟（对话正贴着底往下长）；生成完跳回第一条：跟」~~——作者 2026-10-15：「live mode不自动跳转，
+    只要用户不点击，永远停留在第一条。」没有轮播、生成完也不跳；剩下的只有光标空着时新到的第一条亮起来那一下，它照旧不跟。
+  */
+  it("生成中新到的第一条亮起来：协作历史不跟（对话正贴着底往下长）；后到的只排队、生成完不跳，都不记", () => {
     mount();
-    act(() => session().noteRoundStart());
     arrive(rename("i1", "c1", "名册一"), 0);
     expect(showing()).toBe("i1");
+    // 变异「新到的那一下（`fireReadyProposals` 里的 `proposed`）也走 `runLiveFollowing`」：光标从没有到 i1，这里有一次请求。
+    expect(session().liveFollow).toBeNull();
     arrive(rename("i2", "c2", "名册二"), 1);
-    expect(showing()).toBe("i2");
-    expect(session().liveCarousel).toBe(true);
-    // 变异「轮播那一下也走 `runLiveFollowing`」：这里有一次请求。
+    expect(showing()).toBe("i1");
     expect(session().liveFollow).toBeNull();
 
+    // 作者自己走到第二条（跟），这一轮再生成完：光标不动，也不再记一次。
+    act(() => session().liveStep(1));
+    const stepped = session().liveFollow;
+    expect(stepped).toMatchObject({ itemId: "i2" });
     act(() => session().noteRoundEnd());
-    expect(showing()).toBe("i1");
-    expect(session().liveFollow).toMatchObject({ itemId: "i1" });
+    // 变异「一轮结束跳回第一条待处理的、跟过去」（~~生成完跳回第一条：跟~~，作者 10-11 那一句）：这里是 i1、记的是另一次请求。
+    expect(showing()).toBe("i2");
+    expect(session().liveFollow).toBe(stepped);
   });
 
   it("拖动条（`liveJump`）、‹ ›（`liveStep`）：每换一条记一次，同一条走开再回来也再记一次", () => {
     mount();
-    act(() => session().noteRoundStart());
+    // ~~`noteRoundStart()`~~：一轮开始那一下 10-15 随轮播拿掉了。
     arrive(rename("i1", "c1", "名册一"), 0);
     arrive(rename("i2", "c2", "名册二"), 1);
     arrive(rename("i3", "c3", "名册三"), 2);
@@ -389,7 +398,7 @@ describe("会话：哪几路请协作历史跟过去（`liveFollow`）", () => {
 
   it("点卡进来（`toggleChangePreview`，作者在协作历史里点的）：不记", () => {
     mount();
-    act(() => session().noteRoundStart());
+    // ~~`noteRoundStart()`~~（10-15 拿掉了，同上一条）。
     const one = rename("i1", "c1", "名册一");
     const two = rename("i2", "c2", "名册二");
     arrive(one, 0);

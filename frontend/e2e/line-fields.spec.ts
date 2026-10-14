@@ -314,9 +314,9 @@ test("AI 改节点的字段值、提一条带模板的新线：live 里那一行
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = page.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = page.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(capsule(page)).toBeVisible();
 
   // 第一处：n1 那一行，方向那一格「↘ 下行」划掉、「↗ 上行」绿；没改的格子照常。

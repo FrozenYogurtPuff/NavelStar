@@ -661,7 +661,9 @@ def save_available_models(models: list[str], base_url: str, profile_id: str) -> 
 
 DEFAULT_COLLAB_NEW_THREAD_TIMEOUT_MINUTES = 30
 DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT = True
-DEFAULT_LIVE_MODE_ENABLED = True
+# ~~DEFAULT_LIVE_MODE_ENABLED = True~~ —— 作者 2026-10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用，成为程序的默认
+# 启用项，不再支持禁用。」``liveModeEnabled`` 不再读、不再回；老设置文件里带着它（哪怕是 false）照样能读，前端 live 照样开着。
+LEGACY_LIVE_MODE_KEY = "liveModeEnabled"
 
 
 def collaboration_settings() -> dict[str, Any]:
@@ -669,7 +671,6 @@ def collaboration_settings() -> dict[str, Any]:
     settings = user_settings()
     timeout = settings.get("collabNewThreadTimeoutMinutes")
     cross_chapter = settings.get("collabNewThreadOnCrossChapterTimeout")
-    live_mode = settings.get("liveModeEnabled")
     return {
         # ``timeout >= 0`` is not redundant with the request model's ``ge=0``: that one
         # rejects what is written from here on, this one covers what is already stored —
@@ -686,25 +687,21 @@ def collaboration_settings() -> dict[str, Any]:
             if isinstance(cross_chapter, bool)
             else DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT
         ),
-        # Hand-edited JSON can contain truthy strings or integers; accepting those would
-        # make the two switches disagree about the persisted boolean state.
-        "liveModeEnabled": (
-            live_mode if isinstance(live_mode, bool) else DEFAULT_LIVE_MODE_ENABLED
-        ),
+        # ~~"liveModeEnabled"~~ —— 2026-10-15 起 live mode 永远开着，这一项不回了（``LEGACY_LIVE_MODE_KEY``）。
     }
 
 
 @_one_writer_at_a_time
 def write_collaboration_settings(
     timeout_minutes: int, new_thread_on_cross_chapter_timeout: bool,
-    live_mode_enabled: bool,
 ) -> dict[str, bool]:
     existing, profiles = _settings_for_write()
     existing.update({
         "collabNewThreadTimeoutMinutes": timeout_minutes,
         "collabNewThreadOnCrossChapterTimeout": new_thread_on_cross_chapter_timeout,
-        "liveModeEnabled": live_mode_enabled,
     })
+    # 老设置文件里的 live 开关（2026-10-15 拿掉了）：存协作这一份时顺手不再带它，不另做迁移。别处写设置照旧原样留着不认识的键。
+    existing.pop(LEGACY_LIVE_MODE_KEY, None)
     _write(user_settings_path(), _canonical_settings(existing, profiles))
     return {"saved": True}
 

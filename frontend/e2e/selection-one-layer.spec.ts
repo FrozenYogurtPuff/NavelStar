@@ -486,15 +486,23 @@ test("7 · 点底栏引用条：那一段放回正文成了原生选区——浮
  * 的蓝是 164）；底色：离 `#f4dba4` 各通道 18 以内。字的边是混色，三样都不算。
  */
 async function inkOf(page: Page, editor: Locator) {
-  const blocks = await editor.evaluate((node) =>
-    [...document.querySelectorAll("[data-selection-overlay]")]
+  /*
+    只量露在外面的那几块：底部协作栏（`[data-collab-dock]`）浮在正文下半截上，压在它底下的那一截量到的是协作栏的白底，不是选中的字。10-15 创作页
+    常驻副标题那一行（作者：「创作页也常驻这一行」），正文往下让了 36px，选到的第三段那一块正好落到协作栏底下，白底被数成了「浅色字」（6.5%）。
+    块被协作栏压着的那一截裁掉（下沿收到协作栏上沿），整块都在底下的不量。
+  */
+  const blocks = await editor.evaluate((node) => {
+    const dock = document.querySelector("[data-collab-dock]")?.getBoundingClientRect() ?? null;
+    return [...document.querySelectorAll("[data-selection-overlay]")]
       .filter((overlay) => overlay.parentElement?.contains(node))
       .flatMap((overlay) => [...overlay.children] as HTMLElement[])
       .map((block) => {
         const rect = block.getBoundingClientRect();
-        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-      }),
-  );
+        const under = dock !== null && dock.width > 0 && rect.right > dock.left && rect.left < dock.right ? dock.top : Infinity;
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: Math.min(rect.bottom, under) };
+      })
+      .filter((block) => block.bottom - block.top > 6);
+  });
   if (blocks.length === 0) return { blocks: 0, total: 0, background: 0, dark: 0, light: 0 };
   const clip = {
     x: Math.floor(Math.min(...blocks.map((b) => b.left))),

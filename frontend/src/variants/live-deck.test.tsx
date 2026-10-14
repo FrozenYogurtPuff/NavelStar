@@ -340,12 +340,12 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
   });
 
   /*
-    ~~层级（CONTROL 09-30，`layers.ts`）：批阅框长在胶囊外面那一层里、要作者当下处理，压着浮窗——框开着时那一层整层抬到 `popup`，关了
-    落回去~~——2026-10-05 胶囊并进协作栏那张卡，批阅框**在卡里、抬头下面那一格展开**，是卡里流着的一块，不弹出来：不 portal、不带层级、
-    不 `fixed` / `absolute`，所以也谈不上被协作栏那几层 `overflow` 裁掉（单子：「拖动条和 `ReviseBox` 要是弹出来，用 `popup`，别被协作栏
-    裁掉」——拖动条弹出来，在 `live-scrubber.test.tsx`；框不弹）。
+    ~~层级（CONTROL 09-30，`layers.ts`）：批阅框长在胶囊外面那一层里……关了落回去~~——~~2026-10-05 胶囊并进协作栏那张卡，批阅框**在卡里、抬头下面
+    那一格展开**，不弹出来：不 portal、不带层级、不 `fixed` / `absolute`~~——作者 2026-10-14 胶囊挪到页面顶上，「抬头下面那一格」跟着胶囊走（CONTROL：
+    「摆成贴着胶囊、浮在页面上的一块，不推下面的布局、不被裁」）：portal 到 `<body>`、`fixed`、`popup` 那一档（`LiveHead.tsx` 的
+    `data-live-below`），不在「提议列表」那张卡里。
   */
-  it("批阅框（「重新抽卡」那一个，~~放弃的理由~~）在卡里展开（抬头下面那一格），不弹出来：不带层级、不浮；Esc 关了收掉", async () => {
+  it("批阅框（「重新抽卡」那一个，~~放弃的理由~~）贴着胶囊条底下浮着：portal 到 body、fixed、popup 那一档，不在卡里；Esc 关了收掉", async () => {
     stub(threeInTwoRounds());
     open();
     await threeCards();
@@ -354,14 +354,14 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
     const box = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
     expect(box).not.toBeNull();
-    const card = box!.closest<HTMLElement>("[data-live-panel]");
-    expect(card, "框不在 live 卡里").not.toBeNull();
-    // 排在抬头后面（抬头那一行在上，框在它下面）。
-    expect(capsule().compareDocumentPosition(box!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (let at: HTMLElement | null = box; at !== null && at !== card!.parentElement; at = at.parentElement) {
-      expect(Object.values(LAYER).filter((token) => at!.classList.contains(token))).toEqual([]);
-      expect(["fixed", "absolute"]).not.toContain(getComputedStyle(at).position);
-    }
+    // ~~在卡里（`closest("[data-live-panel]")`）~~：不在卡里，在胶囊条下面那一格里，那一格是 `<body>` 的直接孩子、`fixed`、`popup`。
+    expect(box!.closest("[data-live-panel]"), "框还在提议列表那张卡里").toBeNull();
+    const below = box!.closest<HTMLElement>("[data-live-below]");
+    expect(below, "框不在胶囊条下面那一格里").not.toBeNull();
+    expect(below!.parentElement).toBe(document.body);
+    expect(below!.classList.contains(LAYER.popup)).toBe(true);
+    // jsdom 不加载样式表（`css: false`），量不出算出来的 `position`：断类名。
+    expect(below!.classList.contains("fixed")).toBe(true);
     fireEvent.keyDown(within(box!).getByLabelText("重新抽卡"), { key: "Escape" });
     expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
   });

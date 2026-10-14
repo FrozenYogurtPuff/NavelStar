@@ -39,7 +39,7 @@ const test = base.extend<{ world: World }>({
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const livePanel = (page: Page) => sidebar(page).getByRole("region", { name: "live mode 进度" });
+const livePanel = (page: Page) => sidebar(page).getByRole("region", { name: "提议列表" });
 
 test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿影 → 采纳，库里多这一行 → 撤回，那一行没了", async ({ page, world }) => {
   test.setTimeout(120_000);
@@ -74,7 +74,7 @@ test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿�
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await expect(livePanel(page).getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
+  await expect(livePanel(page).page().getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
   const card = sidebar(page).locator('li[data-card-kind="plan.node.ref.add"]');
   await expect(card.locator("[data-card-title]")).toHaveText("当众揭穿");
   await expect(card).toContainText("对应正文");
@@ -85,7 +85,7 @@ test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿�
   await card.screenshot({ path: resolve(SHOTS, "1-card.png"), animations: "disabled" });
 
   // —— live：落到故事计划页、选中「当众揭穿」，详情里「对应正文」那一块一行绿影。——
-  await livePanel(page).getByRole("button", { name: "进入 live mode" }).click();
+  await livePanel(page).page().getByRole("button", { name: "进入 live mode" }).click();
   const refs = page.locator("[data-text-refs]");
   await expect(refs.locator("[data-live-ghost]")).toHaveAttribute("data-live-ghost", SPAN);
   await expect(page.getByRole("textbox", { name: "节点标题" })).toHaveValue("当众揭穿");

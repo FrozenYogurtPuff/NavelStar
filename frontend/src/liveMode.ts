@@ -1,19 +1,28 @@
 import { STATUS_WORD, type CardStatus } from "./statusWords";
 
 /**
- * Live mode 的排队规则：哪一条提议什么时候亮、亮多久、什么时候不再自动跳。
+ * Live mode 的排队规则：哪一条提议什么时候亮、光标什么时候自己动。
  *
- * 作者要的是：AI 每出一条提议，主界面就跳过去，在原内容上画红删绿增；一轮里多条
- * 严格按产生顺序逐条来，~~每处至少停约 5 秒~~**下一条到了就当场切过去**（作者 2026-10-11：「没必要设置最低切换下一条的速度，只要
- * 下一条出来了就可以切换」）；这一轮整个生成完，跳回这一次队列里第一条待处理的、停在那里等审批（同一句：「生成完成后，自动跳转回
- * 第一条等待用户审批」）；作者自己点过前进 / 后退、或者自己换了页（作者 2026-10-13，`navigated`）之后，本轮就别再抢他的屏幕了，新到的照样
- * 排队，下一轮再恢复自动跳。
+ * **作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」** 光标自己动的只有这几下（CONTROL 10-15 定）：
  *
- * ## 偏好和「当前预览」是两件事（作者 2026-09-22 修订）
+ * 1. 这一次预览里光标还没停在一条待处理的上面（刚进入、AI 一轮提议顺势进来、前面的都处理完了），新到的**第一条**亮起来（`lightFirst`）；
+ * 2. 作者自己的动作和它直接带出的跳转：‹ ›、拖动条、列表点一行、点卡（`stepped` / `picked`）；✓ ✕ 之后跳到下一条待处理的、✓✓ / 批量走完跳过去
+ *    （会话那一层的 `afterDecision` / `afterTogether`，作者按了才有）；切版本（`picked`）。
+ * 3. 除此之外一律不动：生成中再流进来多少条，只排队、计数变；生成完也不跳。
  *
- * `enabled` 是设置里那个勾（跟人走、持久化）；`active` 是这一次预览开没开。胶囊上的「退出」
- * 只把后者关掉、不碰前者；之后点任意一张提议卡就重新进入（`entered` + `restored`），当前对话
- * 全部仍待处理的那几条一起进队。~~退出 = 关掉全局开关~~（2026-09-14 定稿，09-22 作者推翻：
+ * ~~AI 每出一条提议，主界面就跳过去……一轮里多条严格按产生顺序逐条来，~~每处至少停约 5 秒~~**下一条到了就当场切过去**（作者 2026-10-11：
+ * 「没必要设置最低切换下一条的速度，只要下一条出来了就可以切换」）；这一轮整个生成完，跳回这一次队列里第一条待处理的、停在那里等审批（同一句：
+ * 「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）；作者自己点过前进 / 后退、或者自己换了页（作者 2026-10-13，`navigated`）、对某一张
+ * 提议卡动了手（作者 10-14，`touched`）之后，本轮就别再抢他的屏幕了，新到的照样排队，下一轮再恢复自动跳；生成中胶囊上写「轮播中」（作者 10-11：
+ * 「上面proposal轮播可以提示正在轮播中」）~~——这几句都被作者 10-15 那一句推翻：轮播整个拿掉，`advance` / `roundEnd` / `round` / `navigated` /
+ * `touched` / `liveCarousel` 和只为它们存在的 `manual` / `generating` / `roundArrived` 一起删了。
+ *
+ * ## ~~偏好和「当前预览」是两件事（作者 2026-09-22 修订）~~ live mode 永远开着（作者 2026-10-15）
+ *
+ * ~~`enabled` 是设置里那个勾（跟人走、持久化）；`active` 是这一次预览开没开~~——作者 2026-10-15：「删除设置中的 live mode 开关。从现在开始，
+ * live mode永远不可禁用，成为程序的默认启用项，不再支持禁用。」`enabled` 那一格、`preference` 事件、`liveInit` 的参数连同「设置里关着时……」
+ * 那些分支一起拿掉了，只剩 `active`：这一次预览开没开。胶囊上的「退出」只把它关掉；之后点任意一张提议卡（或者胶囊条上的「进入」）就重新
+ * 进入（`entered` + `restored`），当前对话全部仍待处理的那几条一起进队。~~退出 = 关掉全局开关~~（2026-09-14 定稿，09-22 作者推翻：
  * 「点击胶囊中退出 live mode 指的是退出预览模式，设置中不要取消勾选开启 live mode」）。
  *
  * ## 为什么是一份纯函数
@@ -23,7 +32,8 @@ import { STATUS_WORD, type CardStatus } from "./statusWords";
  * 九份迟早各自漂走。所以判断全在这里做一次，界面只拿结果去画。
  *
  * 也因此这里**不读钟**：`now` 一律由事件带进来（「第一次亮起来是什么时候」这几格记的就是它）。定时器、rAF、滚动、导航都在外面，
- * 这里只说「该做什么」（`LiveEffect`）。一轮什么时候开始、什么时候结束也是事件带进来的（`round` / `roundEnd`），这里不去问对话那一格。
+ * 这里只说「该做什么」（`LiveEffect`）。~~一轮什么时候开始、什么时候结束也是事件带进来的（`round` / `roundEnd`）~~——10-15 起光标不跟着一轮的
+ * 起止动，这两个事件拿掉了（一轮结束时的重算照旧，在会话那一层，走 `recount`）。
  * ~~测试里量不出真实的 5 秒，钟从外面注入，5 秒这条规矩才断得出来~~——最短停留 2026-10-11 撤了（见下面 `advance`）。
  *
  * ## 三态，不是四态
@@ -143,17 +153,16 @@ export type LiveSeed<T> = {
 export type LiveFact<T> = LiveSeed<T> & { round: string | null };
 
 export type LiveState<T> = {
-  /** 全局持久化偏好；退出当前预览不会改它。 */
-  enabled: boolean;
+  // ~~`enabled`：全局持久化偏好；退出当前预览不会改它~~——作者 2026-10-15：「live mode永远不可禁用」，这一格拿掉了。
   /**
-   * 这一次预览开没开——和上面那个勾是两件事（作者 2026-09-22）。胶囊上「退出」只把它关掉；
-   * 关着的时候 AI 新提的不自动跳，作者点一张卡才重新开。
+   * 这一次预览开没开。~~和上面那个勾是两件事（作者 2026-09-22）~~（那个勾 10-15 没了）。胶囊上「退出」只把它关掉；
+   * 关着的时候 AI 新提的不自动跳，作者点一张卡（或者胶囊条上的「进入」）才重新开。
    */
   active: boolean;
   /**
    * 这一次预览的队列**算过没有**（作者 2026-09-23：「当每次离开 preview，重新进入时，会计算
    * 新的待处理队列」）。进入那一刻算一次：这条对话里所有还待处理的，按卡片次序；之后 AI 新提的接进来，~~处理过的不拿掉~~——作者
-   * 2026-10-12 起每次有变化都重算一遍（`recount`：作废的、更早几轮处理过的拿掉，撤销回到待处理的放回来）。退出、换对话、设置里关掉，
+   * 2026-10-12 起每次有变化都重算一遍（`recount`：作废的、更早几轮处理过的拿掉，撤销回到待处理的放回来）。退出、换对话（~~设置里关掉~~ 10-15 没有这个开关了），
    * 回到没算过。
    *
    * 首次打开页面时预览是开着的（`active`）但队列没算过：第一条流过来的提议到了才算。
@@ -174,25 +183,13 @@ export type LiveState<T> = {
   queue: readonly LiveQueued<T>[];
   /** 正在亮着的是队列里的第几条；没有就是 -1。 */
   showing: number;
-  /* ~~`shownAt`：那一条是什么时候亮的——最短停留从这里算~~。最短停留 2026-10-11 撤了，见 `advance`。 */
-  /**
-   * 作者点过前进 / 后退、或者自己换了页（`navigated`）、或者生成中对某一张提议卡动了手（`cardTaken`，作者 2026-10-14）：本轮不再自动跳，
-   * 新到的照样排队。
+  /* ~~`shownAt`：那一条是什么时候亮的——最短停留从这里算~~。最短停留 2026-10-11 撤了。 */
+  /*
+   * ~~`manual`：作者点过前进 / 后退、或者自己换了页（`navigated`）、或者生成中对某一张提议卡动了手（`cardTaken`，作者 2026-10-14）：本轮不再
+   * 自动跳~~、~~`generating`：这一轮 AI 回答还在生成，「轮播中」和「生成完跳回第一条待处理的」读它~~、~~`roundArrived`：这一轮里有没有提议
+   * 流进这一次的队列，一条都没有生成完就不跳回去~~——作者 2026-10-15「live mode不自动跳转，只要用户不点击，永远停留在第一条」，没有自动跳、
+   * 没有轮播，三格都只剩写的人、没人读了，一起拿掉。
    */
-  manual: boolean;
-  /**
-   * 这一轮 AI 回答**还在生成**：`round` 置上，`roundEnd`（流完、停掉、出错）清掉。胶囊上「轮播中」（`liveCarousel`）和「生成完跳回第一条待
-   * 处理的」（`roundEnd`）都读它（作者 2026-10-11）。
-   *
-   * 退出、设置里关掉一并清回 `false`（`liveInit`）：这一次预览里没有正在跟的那一轮了——之后那一轮报结束也不跳，作者点卡重新进来时
-   * 胶囊上也不说「轮播中」（那时他点卡进来，本轮本来就不自动跳）。
-   */
-  generating: boolean;
-  /**
-   * 这一轮里有没有提议**流进**这一次的队列（`proposed` 收下一条新的、或者一条整批算进来的旧卡这一轮才真流到）。一条都没有，生成完就不跳
-   * 回去（CONTROL 2026-10-11 定：「这一轮里一条提议都没流过来，也不动」）。`round` 清掉。
-   */
-  roundArrived: boolean;
   /** 定位不住的提议，按 itemId 记一次。 */
   unlocatable: readonly string[];
 };
@@ -202,7 +199,7 @@ export type LiveEvent<T> =
   | { kind: "enable"; now: number }
   /**
    * 作者点了一张提议卡，**等于进入 live**（作者 2026-09-22：「当点击卡片时应该再次自动进入
-   * live mode 模式」）：当前预览开起来，但本轮不自动跳——作者正在自己挑看哪一条。
+   * live mode 模式」）：当前预览开起来。~~但本轮不自动跳——作者正在自己挑看哪一条~~（10-15 起本来就不自动跳）。
    *
    * ~~`reopen`~~：Codex 起的名字，只想着「退出之后再点」。CONTROL 09-23 定了首次加载后点
    * 卡也走这一条（第 5 条），它就不止是「重开」了。
@@ -212,11 +209,7 @@ export type LiveEvent<T> =
   | {
       kind: "entered";
       items: readonly LiveSeed<T>[];
-      /**
-       * 本轮停不停自动跳。作者点卡进来的是 `true`（他在自己翻）；AI 提了新的、预览没开所以
-       * 顺势进来的是 `false`——紧跟着那一条就该自动亮。
-       */
-      manual: boolean;
+      // ~~`manual`：本轮停不停自动跳（点卡进来的 `true`，AI 顺势进来的 `false`）~~——10-15 起没有自动跳，这一格拿掉了。
       now: number;
     }
   /**
@@ -225,8 +218,7 @@ export type LiveEvent<T> =
    * **只插，不跳、不闪、不改已经在队里的**：它补的是「总数」，不是一次到达。
    */
   | { kind: "restored"; items: readonly LiveSeed<T>[]; now: number }
-  /** 设置页主动改变持久化偏好；关闭同时结束当前预览、挡住之后的新提议。 */
-  | { kind: "preference"; enabled: boolean; now: number }
+  // ~~`preference`：设置页主动改变持久化偏好；关闭同时结束当前预览、挡住之后的新提议~~——作者 2026-10-15 设置里那个开关拿掉了。
   /**
    * 作者点胶囊上的「退出」：**只结束当前预览**——队列清空、diff 收掉、解锁，偏好不动
    * （作者 2026-09-22：「点击胶囊中退出 live mode 指的是退出预览模式，设置中不要取消勾选」）。
@@ -249,8 +241,8 @@ export type LiveEvent<T> =
       now: number;
     }
   /**
-   * 作者在侧栏点了某一条（普通模式下的单条预览走的也是这条路），或者胶囊上切了「第 N 版」。生成中这一下算作者接手本轮（`cardTaken`，
-   * 作者 2026-10-14）。
+   * 作者在侧栏点了某一条（普通模式下的单条预览走的也是这条路），或者胶囊上切了「第 N 版」。~~生成中这一下算作者接手本轮（`cardTaken`，
+   * 作者 2026-10-14）~~——10-15 起没有轮播可停。
    */
   | {
       kind: "picked";
@@ -265,15 +257,10 @@ export type LiveEvent<T> =
   /** 作者点了胶囊上的前进 / 后退。 */
   /** 胶囊上前进 / 后退是 ±1；live 面板上点队列里的某一行，隔几处走几步（作者 2026-09-23 P4）。 */
   | { kind: "stepped"; delta: number; now: number }
-  /**
-   * 作者**自己换了页**：顶部导航换到另一页、故事计划 / 世界观里的分页签换到另一格、页面里点了跨页跳转（CONTROL 10-13 问「生成中自己换页
-   * 要不要也算接手」，作者答「算」）。效果和按一下胶囊前进 / 后退一样：本轮置 `manual`，不再把他拽回提议那一页。**只置这一格**——光标不动、
-   * 不跳（没有 `reveal`）、队列一条不动；下一轮 `round` 照旧放开。
-   *
-   * 哪一下算「换了页」由会话认（`session.tsx` 的 `authorTurn`）：点的就是当前这一页 / 这一格、live 自己落点换的页、点卡进来、批阅之后
-   * 跳下一条都不送。
+  /*
+   * ~~`navigated`：作者自己换了页（CONTROL 10-13 问「生成中自己换页要不要也算接手」，作者答「算」）——本轮置 `manual`，不再把他拽回提议那一页~~
+   * ——10-15 起 live 本来就不拽人（「只要用户不点击，永远停留在第一条」），这一下只剩置一个没人读的 `manual`，连同会话里的 `authorTurn` 拿掉了。
    */
-  | { kind: "navigated" }
   /**
    * 这一处不看了：再点一次那张亮着的卡、作者自己换到别的章去、或者那一行从清单上没了。
    *
@@ -285,18 +272,13 @@ export type LiveEvent<T> =
    */
   | {
       kind: "dismiss";
-      /**
-       * 是作者在协作历史里**再点那张亮着的卡**熄掉的（`session.tsx` 的 `toggleChangePreview`）：生成中这一下算他接手本轮（`cardTaken`，
-       * 作者 2026-10-14）。换章熄掉、面板收摊熄掉不是他对卡动手，不带。
-       */
-      card?: boolean;
+      // ~~`card`：是作者再点那张亮着的卡熄掉的，生成中算他接手本轮（`cardTaken`，作者 2026-10-14）~~——10-15 起没有轮播可停。
     }
-  /**
-   * 作者在协作历史里对某一张提议卡**动了手**——点卡身亮它、再点熄掉之外的那几颗（`picked` / `dismiss` 自己管）：卡上的应用、放弃、一起采纳、
-   * 重新抽卡、撤回，「看上一版 / 看新一版」，点已处理的那张卡身……（`ChangeListPanel.tsx` 的 `onCardTouched`）。生成中算他接手本轮
-   * （`cardTaken`，作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」）；别的时候什么都不做。
+  /*
+   * ~~`touched`：作者在协作历史里对某一张提议卡动了手，生成中算他接手本轮（`cardTaken`，作者 2026-10-14：「点击具体卡片时，停止 live mode
+   * 轮播」）~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条」。没有轮播，这一下只剩置一个没人读的 `manual`，连同
+   * `ChangeListPanel.tsx` 卡上五只手先报的 `onCardTouched`（be 的 `270f75b`）一起拆了。
    */
-  | { kind: "touched" }
   /**
    * 这一条的结论变了：作者（在侧栏或胶囊上）应用 / 放弃 / 撤销了它，或者同组另一版被采纳、
    * 它被顶掉了。`target` 是它此刻该怎么画（已应用且对得上 → 淡一档的那一份；别的 → `null`）。
@@ -320,14 +302,12 @@ export type LiveEvent<T> =
    * 这一条要改画另一份，别的一概不动（不记「这一处变了」、不闪）：作品在它底下变了（同一章
    * 前面一条刚被应用），判定层给它重新定了位。见会话里 `noteProposalLocated` 那一段。
    */
-  | { kind: "retarget"; itemId: string; target: T | null }
-  /** 新一轮 AI 回答开始：恢复自动跳，记下这一轮在生成。 */
-  | { kind: "round"; now: number }
-  /**
-   * 这一轮 AI 回答**整个结束了**：流完、作者停掉、出错都算（`CollabThread` 的 `onRoundEnd`）。「轮播中」收掉，跳回第一条待处理的（作者
-   * 2026-10-11）。
+  | { kind: "retarget"; itemId: string; target: T | null };
+  /*
+   * ~~`round`：新一轮 AI 回答开始，恢复自动跳、记下这一轮在生成~~；~~`roundEnd`：这一轮整个结束了，「轮播中」收掉、跳回第一条待处理的（作者
+   * 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）~~——作者 2026-10-15 推翻：「live mode不自动跳转，只要用户不点击，
+   * 永远停留在第一条」。两个事件拿掉；一轮结束时的那一次重算照旧（会话那一层的 `noteRoundEnd` → `recount`）。
    */
-  | { kind: "roundEnd"; now: number };
 /* ~~`| { kind: "tick"; now: number }`：外面约好的那一刻到了~~——只有最短停留约过那一刻，2026-10-11 跟着它撤了。 */
 
 /**
@@ -347,17 +327,14 @@ export type LiveStep<T> = {
 
 export type LiveKind = "ordinary" | "waiting" | "showing";
 
-export function liveInit<T>(enabled: boolean): LiveState<T> {
+/** ~~`liveInit(enabled)`~~：偏好那一格 10-15 拿掉了，一开始就是开着的。 */
+export function liveInit<T>(): LiveState<T> {
   return {
-    enabled,
-    active: enabled,
+    active: true,
     open: false,
     emptied: false,
     queue: [],
     showing: -1,
-    manual: false,
-    generating: false,
-    roundArrived: false,
     unlocatable: [],
   };
 }
@@ -375,9 +352,9 @@ export function liveReduce<T>(
         换对话不自动补亮历史（CONTROL 2026-09-23 第 5 条）。
 
         ~~`liveInit<T>(true)`，从头开始~~：那时它还兼着「设置里重新打开」。设置那一路
-        2026-09-21 起走 `preference`。
+        2026-09-21 起走 `preference`（~~那个事件~~ 10-15 随设置里的开关一起拿掉了）。
       */
-      return { state: { ...state, enabled: true, active: true, manual: false }, effects };
+      return { state: { ...state, active: true }, effects };
 
     case "entered": {
       /*
@@ -385,21 +362,16 @@ export function liveReduce<T>(
         自动进入 live mode 模式」），或者 AI 在预览没开时提了新的、或者设置里重新打开——三处
         都由会话把这条对话此刻的待处理整批递进来。
 
-        整批进来的这些都不会自己亮（`streamed: false`）：它们是早就摆着的卡。作者点卡进来的
-        那一次本轮还停掉自动跳（`manual`），之后流过来的新提议等 `round` 那一下再放开。
-
-        **AI 顺势带进来的那一下（`manual: false`）不清掉作者已经接的手**：队列还没算过（首次打开、换过对话）时作者发了话、在第一条提议到
-        之前自己换了页（`navigated`），这一下照旧算他接手了——不然第一条一到就把他拽回提议那一页，正是作者 10-13 说「算」的那件事。
-        这里留着的不会是旧账：队列没算过就是刚 `exit` / `preference` / `enable` 过（三处都清 `manual`），这之后胶囊还没出来、前进后退按不着，
-        能置上它的只有 `navigated`；`round` 每一轮开头照旧清掉。
+        整批进来的这些都不会自己亮（`streamed: false`）：它们是早就摆着的卡。AI 顺势带进来的那一下，紧跟着的 `proposed` 把那一条认作到达，
+        光标空着、它就亮起来（`lightFirst`）。~~作者点卡进来的那一次本轮还停掉自动跳（`manual`）……AI 顺势带进来的那一下不清掉作者已经接的手~~
+        ——10-15 起没有自动跳（作者：「live mode不自动跳转，只要用户不点击，永远停留在第一条」），`manual` 那一格拿掉了。~~`if (!state.enabled)
+        return`~~：live 永远开着（作者 10-15）。
       */
-      if (!state.enabled) return { state, effects };
       let next: LiveState<T> = {
         ...state,
         active: true,
         open: true,
         emptied: false,
-        manual: event.manual || state.manual,
         queue: [],
         showing: -1,
         unlocatable: [],
@@ -409,58 +381,27 @@ export function liveReduce<T>(
     }
 
     case "restored":
-      if (!state.enabled || !state.open) return { state, effects };
+      if (!state.open) return { state, effects };
       return { state: seed(state, event.items, event.now, false), effects };
 
-    case "preference":
-      return {
-        state: { ...liveInit<T>(event.enabled), active: event.enabled },
-        effects,
-      };
+    // ~~case "preference"~~：设置里的开关 10-15 拿掉了（作者：「live mode永远不可禁用」）。
 
     case "exit":
       /*
         只结束这一次预览：队列、光标、自动跳全清，偏好原样（见 `exit` 事件上那一段）。
         下一次进入重新算队列——这一次里处理过的，下一次就不在了。
       */
-      return { state: { ...liveInit<T>(state.enabled), active: false }, effects };
+      return { state: { ...liveInit<T>(), active: false }, effects };
 
-    case "round": {
-      /*
-        把「本轮别自动跳」放掉，记下这一轮在生成（胶囊上「轮播中」，作者 2026-10-11）、这一轮还没流进来过什么。队列不清：这一次预览里的卡
-        一张不少。
-      */
-      const resumed: LiveState<T> = { ...state, manual: false, generating: true, roundArrived: false };
-      /*
-        放开那道闸之后**当场再问一次「该亮谁了」**。不问的话，上一轮流过来、作者自己在翻（`manual`）时没亮的那几条会一直停在原地等，
-        直到下一条流过来。
-
-        ~~走 `advance` 不是直接 `reveal`：最短停留那道闸照旧管着~~——那道闸 2026-10-11 撤了；照旧走 `advance`，它只跳一次、落在最新那一条上。
-      */
-      return { state: advance(resumed, event.now, effects), effects };
-    }
-
-    case "roundEnd": {
-      /*
-        **这一轮回答整个结束了**（流完、作者停掉、出错都算）：「轮播中」收掉，跳到这一次队列里**第一条待处理的**（胶囊计数里最靠前的那条
-        待处理），停在那里等审批（作者 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）。
-
-        不跳的几种（CONTROL 2026-10-11 定）：这一轮作者点过前进 / 后退、或者自己换过页（`manual`——他在自己翻，到点拽走他是抢屏）；这一轮一条提议都没
-        流过来（`roundArrived`）；一条待处理的都没有了；光标本来就停在那一条上（不再「跳」一次同一处）。
-
-        没在跟的那一轮（退出过、换过对话、设置里关过——`generating` 已经清了）报结束什么都不做：作者点卡重新进来的那一次不归它管。
-      */
-      if (!state.generating) return { state, effects };
-      const ended: LiveState<T> = { ...state, generating: false, roundArrived: false };
-      if (!ended.enabled || !ended.active || ended.manual || !state.roundArrived) return { state: ended, effects };
-      const first = ended.queue.findIndex((slot) => liveSlotStatus(slot) === "pending");
-      if (first < 0 || first === ended.showing) return { state: ended, effects };
-      return { state: reveal(ended, first, event.now, effects), effects };
-    }
+    /*
+      ~~case "round"~~：放开「本轮别自动跳」、记下这一轮在生成、当场 `advance` 到最新那一条；~~case "roundEnd"~~：「轮播中」收掉，跳到这一次队列里
+      第一条待处理的（作者 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）——作者 2026-10-15 推翻：「live mode不自动跳转，
+      只要用户不点击，永远停留在第一条」。生成完光标不动。
+    */
 
     case "proposed": {
-      // 退出之后新到的提议不再自动亮，也不排队：作者点一张卡才重新进入。
-      if (!state.enabled || !state.active) return { state, effects };
+      // 退出之后新到的提议不亮，也不排队：作者点一张卡（或者胶囊条上的「进入」）才重新进入。
+      if (!state.active) return { state, effects };
       const at = indexOfItem(state.queue, event.itemId);
       let next: LiveState<T>;
       if (at < 0) {
@@ -476,8 +417,7 @@ export function liveReduce<T>(
           effects,
         );
         if (event.target === null) next = markUnlocatable(next, event.itemId);
-        // 这一轮流进来了一条：生成完要跳回第一条待处理的（`roundEnd`）。
-        next = { ...next, roundArrived: true };
+        // ~~这一轮流进来了一条：生成完要跳回第一条待处理的（`roundEnd`）~~——10-15 起生成完不跳。
       } else if (state.queue[at].itemId !== event.itemId) {
         /*
           报上来的是这一处**没在画**的那一版（作者切回了第 1 版，而面板每次重读会把这
@@ -508,19 +448,19 @@ export function liveReduce<T>(
             event.target === null
               ? addId(state.unlocatable, event.itemId)
               : dropId(state.unlocatable, event.itemId),
-          // 整批算进来的旧卡这一拍才真流到：算这一轮流进来的。又长出来一截的不算——它到的那一下早算过了。
-          roundArrived: state.roundArrived || arriving,
+          // ~~`roundArrived`：整批算进来的旧卡这一拍才真流到，算这一轮流进来的~~（10-15 拿掉了，见 `LiveState`）。
         };
         if (!arriving && at === state.showing && event.target !== null) {
           effects.push({ kind: "highlight", itemId: event.itemId });
         }
       }
-      return { state: advance(next, event.now, effects), effects };
+      // ~~`advance`：流进来一条就跳过去~~（作者 10-15：「live mode不自动跳转」）——只在光标空着时亮新到的第一条。
+      return { state: lightFirst(next, event.now, effects), effects };
     }
 
     case "picked": {
       // 普通模式下这就是「单条预览」：队列里只留作者点的这一条。
-      if (!state.enabled || !state.active) {
+      if (!state.active) {
         if (event.target === null) {
           return { state: markUnlocatable(state, event.itemId), effects };
         }
@@ -543,8 +483,8 @@ export function liveReduce<T>(
         };
         return { state: reveal(seeded, 0, event.now, effects), effects };
       }
-      // 生成中作者自己挑了一条看：本轮算他接手（作者 2026-10-14），之后流过来的不再把他拽走。
-      const taken = cardTaken(state);
+      // ~~生成中作者自己挑了一条看：本轮算他接手（`cardTaken`，作者 2026-10-14）~~——10-15 起流过来的本来就不拽人。
+      const taken = state;
       const at = indexOfItem(taken.queue, event.itemId);
       if (at < 0) {
         /*
@@ -597,20 +537,13 @@ export function liveReduce<T>(
     }
 
     case "stepped": {
-      // 按下去就算作者接管了本轮——哪怕这一下没地方可去（已经在头 / 尾）。
-      const taken: LiveState<T> = { ...state, manual: true };
-      const to = taken.showing + event.delta;
-      if (to < 0 || to >= taken.queue.length) return { state: taken, effects };
-      return { state: reveal(taken, to, event.now, effects), effects };
+      // ~~按下去就算作者接管了本轮（置 `manual`）~~——10-15 起没有自动跳可接管。到头了（已经在头 / 尾）原样返回。
+      const to = state.showing + event.delta;
+      if (to < 0 || to >= state.queue.length) return { state, effects };
+      return { state: reveal(state, to, event.now, effects), effects };
     }
 
-    case "navigated":
-      /*
-        作者自己换了页：同 `stepped` 那一句「按下去就算作者接管了本轮」，只是不挪光标。预览没开（退出过、设置里关着）什么都不做；已经接手了
-        的原样返回同一个对象（不重画）。队列还没算过（`open: false`）也收：见 `entered` 那一段。
-      */
-      if (!state.enabled || !state.active || state.manual) return { state, effects };
-      return { state: { ...state, manual: true }, effects };
+    // ~~case "navigated"~~：作者自己换了页就置 `manual`（作者 10-13「算」接手）——10-15 起 live 不拽人，拿掉了。
 
     case "decided": {
       const at = indexOfItem(state.queue, event.itemId);
@@ -653,7 +586,7 @@ export function liveReduce<T>(
 
     case "recount":
       // 队列还没算过（首次打开、退出之后）就没有可重算的：进入预览那一下自己算。
-      if (!state.enabled || !state.open) return { state, effects };
+      if (!state.open) return { state, effects };
       return { state: recount(state, event.items, event.latestRound, event.now, effects), effects };
 
     case "retarget": {
@@ -669,30 +602,19 @@ export function liveReduce<T>(
       };
     }
 
-    case "dismiss": {
-      // 只收光标。不走 `advance`（那会亮下一条），也不动 `enabled` / `queue`。
-      const away = state.showing < 0 ? state : { ...state, showing: -1 };
-      // 作者再点那张亮着的卡熄掉它：生成中同 `picked`，本轮算他接手（作者 2026-10-14）。
-      return { state: event.card === true ? cardTaken(away) : away, effects };
-    }
+    case "dismiss":
+      // 只收光标。不亮下一条，也不动 `active` / `queue`（~~`enabled`~~ 10-15 拿掉了；~~作者再点那张亮着的卡熄掉它，生成中算他接手~~，同上）。
+      return { state: state.showing < 0 ? state : { ...state, showing: -1 }, effects };
 
-    case "touched":
-      return { state: cardTaken(state), effects };
+    // ~~case "touched"~~：生成中对某一张卡动了手就停轮播（作者 10-14）——10-15 起没有轮播，拿掉了。
   }
 }
 
-/**
- * **生成中作者对某一张提议卡动了手，本轮就算他接手**（作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」）：点卡身亮它（`picked`）、
- * 再点熄掉（`dismiss` 带 `card`）、卡上别的那几颗（`touched`）。效果同按一下胶囊 ‹ ›（`stepped`）：置 `manual`——「轮播中」收掉
- * （`liveCarousel`）、之后流过来的照样排队不自动亮（`advance`）、生成完不跳回第一条待处理的（`roundEnd`）；下一轮 `round` 照旧放开。
- *
- * **只在生成中**（`generating`）：不在生成中的时候点卡的行为一样不变——生成完之后面板晚一步才读到的那几条，照旧该自动亮就自动亮。预览没开
- * （退出过、设置里关着）、已经接手了的原样返回同一个对象（不重画）。
+/*
+ * ~~`cardTaken`：生成中作者对某一张提议卡动了手，本轮就算他接手（作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」）——置 `manual`，
+ * 「轮播中」收掉、之后流过来的不自动亮、生成完不跳回第一条待处理的~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条」。
+ * 没有轮播可停，连同 `touched` 事件、`dismiss` 的 `card`、`picked` 里那一句一起拿掉（be 的 `270f75b`）。
  */
-function cardTaken<T>(state: LiveState<T>): LiveState<T> {
-  if (!state.generating || !state.enabled || !state.active || state.manual) return state;
-  return { ...state, manual: true };
-}
 
 /**
  * 三态：由队列和「正在亮的是第几条」算出来，不另存一份。
@@ -933,43 +855,32 @@ export function liveUnlocatableCount<T>(state: LiveState<T>): number {
   return state.unlocatable.length;
 }
 
-/**
- * 胶囊上写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮回答还在生成（`generating`），而且还在自动跟着跳
- * ——这一次预览开着、作者没点过前进 / 后退、也没自己换过页（`manual`）；队列里有东西（胶囊在，`livePosition` 不是 `null`）。
- *
- * 作者一点前进 / 后退、自己一换页（`navigated`）、对某一张提议卡一动手（`cardTaken`，作者 2026-10-14），或者这一轮生成完（`roundEnd`），
- * 这句就收掉。
+/*
+ * ~~`liveCarousel`：胶囊上写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）——这一轮还在生成、还在自动跟着跳~~——作者
+ * 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条」。没有轮播，这一句不再有（补充单一说它跟着胶囊条走，作废）。
  */
-export function liveCarousel<T>(state: LiveState<T>): boolean {
-  return state.enabled && state.active && state.generating && !state.manual && state.queue.length > 0;
-}
 
 /**
- * 轮到下一条了吗。
+ * 光标空着时亮新到的第一条（CONTROL 2026-10-15 定的第 1 条）：这一次预览里光标还没停在一条**待处理**的上面——刚进入、AI 一轮提议顺势进来、
+ * 前面的都处理完了（光标停在已采纳 / 已拒绝那一格上，或者重算拿空了）——新流进来的**第一条**（队列里排得最前、还没亮过的那一条）亮起来。
+ * 光标停在待处理的那一条上时一律不动：生成中再流进来多少条，只排队、计数变。
  *
- * 两道闸，顺序就是作者的两条规矩：退出了不跳；作者接管了本轮不跳。~~当前这一处没停够 `LIVE_MIN_DWELL_MS` 不跳（只约一次醒来）~~——作者
- * 2026-10-11 撤了最短停留：「只要下一条出来了就可以切换」，流过来的一条定位好了就当场切过去。
+ * ~~`advance`：流过来的一条定位好了就当场切过去；好几条一起等着时只跳一次、停在最新那一条~~——作者 2026-10-15：「live mode不自动跳转，只要用户
+ * 不点击，永远停留在第一条。」
  *
- * **只跳到流过来的那几条**（`streamed`）：进入预览时整批算进来的旧卡不会自己亮。
- *
- * **好几条一起等着时，只跳一次、停在最新那一条**（排在最后的那一条；队列按卡片次序排，新到的名次靠后）——CONTROL 2026-10-11：「同一拍到了
- * 好几条：停在最新那一条，不用一条一条补着闪」。排在它前面、还没亮过的那几条记成走过了（`revealedAt`）：前面几处的浅影照旧画它们
- * （`liveTrail`），和一拍里逐条送进来、逐条跳过去落在最后那一条上是同一个样子。一起等着的来路：`round` 放开 `manual` 时，上一轮作者自己翻
- * 那一段里流过来的那几条。
+ * **只亮流过来的那几条**（`streamed`）：进入预览时整批算进来的旧卡不会自己亮（同从前那一条）。
  */
-function advance<T>(
+function lightFirst<T>(
   state: LiveState<T>,
   now: number,
   effects: LiveEffect<T>[],
 ): LiveState<T> {
-  if (!state.enabled || !state.active || state.manual) return state;
-  const waiting = state.queue.flatMap((item, index) => (unseen(item) ? [index] : []));
-  const newest = waiting[waiting.length - 1];
-  if (newest === undefined) return state;
-  const passed = state.queue.map((item, index) =>
-    index !== newest && unseen(item) ? { ...item, revealedAt: now } : item,
-  );
-  return reveal({ ...state, queue: passed }, newest, now, effects);
+  if (!state.active) return state;
+  const at = state.queue[state.showing];
+  if (at !== undefined && liveSlotStatus(at) === "pending") return state;
+  const first = firstUnseen(state.queue);
+  if (first < 0) return state;
+  return reveal(state, first, now, effects);
 }
 
 /**
@@ -995,7 +906,7 @@ function reveal<T>(
   if (item.target !== null) {
     effects.push({ kind: "reveal", itemId: item.itemId, target: item.target });
   }
-  // ~~后面还排着没看的，就先约一次醒来~~：那是最短停留要的，2026-10-11 跟着它撤了——下一条到了自己会问 `advance`。
+  // ~~后面还排着没看的，就先约一次醒来~~：那是最短停留要的，2026-10-11 跟着它撤了。
   return { ...state, queue, showing: index };
 }
 
@@ -1027,7 +938,7 @@ function seed<T>(
  *    不只看直接上一版：第 3 版留在队里、第 1 版和第 2 版一起放回来时，第 1 版的直接下一版还不在队里。
  * 3. 光标（CONTROL 第 3 条）：停着的那一格还在就跟着它（下标变了，「第 N 处」跟着变）；它被拿掉了就落到它原来后面的第一格，后面没有了
  *    落到前一格——落到的那一格照「亮一处」那样跳过去画（`reveal`），光标和屏幕上画着的不许是两处。**拿掉之后一条待处理的都不剩
- *    （队列空了也是）就不落**：没有光标、屏幕停在原处（CONTROL 2026-10-12 第 6 条改）。**不置 `manual`、不问 `advance`**：重算不是
+ *    （队列空了也是）就不落**：没有光标、屏幕停在原处（CONTROL 2026-10-12 第 6 条改）。**不问 `lightFirst`**（~~不置 `manual`、不问 `advance`~~）：重算不是
  *    作者翻过，也不替他自动跳到别处去。
  *
  * 什么都没变就原样返回同一个对象：面板每重读一次就重算一次，不该每次都重画。

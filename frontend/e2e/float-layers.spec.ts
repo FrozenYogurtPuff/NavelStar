@@ -147,8 +147,9 @@ test("浮窗压在侧栏 live 卡的抬头和底部协作栏上面：↗ 和缩�
   await page.goto(lit.baseURL);
   await lightLive(page, lit);
   const head = page.getByRole("group", { name: "live mode 导航" });
-  // 前提：那一行在协作栏那张卡里（不是页面上另浮的一份）。
-  await expect(page.locator("[data-live-panel]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
+  // 前提：只有一份，~~在协作栏那张卡里~~——作者 2026-10-14 挪到页面顶上，在副标题那一行里（胶囊条，`LiveBar`）。顶栏没有自己的层级，浮窗照样压着它。
+  await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
+  await expect(page.locator("[data-subtitle-row]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
 
   const id = await newWindow(page);

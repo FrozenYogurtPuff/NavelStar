@@ -1075,7 +1075,7 @@ describe("锁", () => {
     await settleWrites();
     expect(session().liveLocked).toBe(false);
     expect(session().liveActive).toBe(false);
-    expect(session().liveEnabled).toBe(true);
+    // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15），会话上没有这一格了。
 
     const before = session().planWork.chapters.length;
     // ~~先在框里敲名字再回车~~——「＋ 添加章」2026-10-04 起点一下就建。

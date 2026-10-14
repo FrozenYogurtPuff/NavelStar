@@ -237,73 +237,59 @@ def test_collaboration_settings_defaults_and_round_trip(tmp_path: Path, monkeypa
     config = tmp_path / "config"
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
     first = TestClient(create_app())
+    # ~~"liveModeEnabled": True~~：作者 2026-10-15「live mode永远不可禁用」，这一项不回了。
     assert first.get("/settings/collaboration").json() == {
         "collabNewThreadTimeoutMinutes": 30,
         "collabNewThreadOnCrossChapterTimeout": True,
-        "liveModeEnabled": True,
     }
     assert first.put(
         "/settings/collaboration",
         json={
             "collabNewThreadTimeoutMinutes": 75,
             "collabNewThreadOnCrossChapterTimeout": False,
-            "liveModeEnabled": False,
         },
     ).json() == {"saved": True}
     assert TestClient(create_app()).get("/settings/collaboration").json() == {
         "collabNewThreadTimeoutMinutes": 75,
         "collabNewThreadOnCrossChapterTimeout": False,
-        "liveModeEnabled": False,
     }
-    assert first.put(
-        "/settings/collaboration",
-        json={
-            "collabNewThreadTimeoutMinutes": 75,
-            "collabNewThreadOnCrossChapterTimeout": False,
-            "liveModeEnabled": True,
-        },
-    ).json() == {"saved": True}
-    assert TestClient(create_app()).get("/settings/collaboration").json()["liveModeEnabled"] is True
     saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
     assert saved["collabNewThreadTimeoutMinutes"] == 75
     assert saved["collabNewThreadOnCrossChapterTimeout"] is False
-    assert saved["liveModeEnabled"] is True
+    assert "liveModeEnabled" not in saved
 
 
-@pytest.mark.parametrize("bad_value", ["yes", 1, 0, None])
-def test_collaboration_live_mode_falls_back_for_non_boolean_stored_values(
-    tmp_path: Path, monkeypatch, bad_value: object,
+# ~~test_collaboration_live_mode_falls_back_for_non_boolean_stored_values~~：读那一侧不再读这一项（2026-10-15），没有可以兜底的值了。
+# ~~test_writing_live_mode_preserves_other_collaboration_settings~~：请求里不再有这一格；「另两项照旧」由上面那条往返守着。
+
+
+def test_an_old_live_mode_switch_in_the_settings_file_is_ignored_and_dropped_on_the_next_save(
+    tmp_path: Path, monkeypatch,
 ) -> None:
+    """作者 2026-10-15 拿掉了 live mode 开关。老设置文件里带着 ``liveModeEnabled: false``：照样读得起来、不回它；下一次存协作设置时不再带它。"""
     config = tmp_path / "config"
     config.mkdir()
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
     (config / "settings.json").write_text(
-        json.dumps({"version": 3, "liveModeEnabled": bad_value}), encoding="utf-8",
+        json.dumps({"version": 3, "collabNewThreadTimeoutMinutes": 20, "liveModeEnabled": False}), encoding="utf-8",
     )
-
-    assert TestClient(create_app()).get("/settings/collaboration").json()["liveModeEnabled"] is True
-
-
-def test_writing_live_mode_preserves_other_collaboration_settings(tmp_path: Path, monkeypatch) -> None:
-    config = tmp_path / "config"
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
     client = TestClient(create_app())
-
-    response = client.put(
-        "/settings/collaboration",
-        json={
-            "collabNewThreadTimeoutMinutes": 17,
-            "collabNewThreadOnCrossChapterTimeout": False,
-            "liveModeEnabled": False,
-        },
-    )
-
-    assert response.status_code == 200
     assert client.get("/settings/collaboration").json() == {
-        "collabNewThreadTimeoutMinutes": 17,
-        "collabNewThreadOnCrossChapterTimeout": False,
-        "liveModeEnabled": False,
+        "collabNewThreadTimeoutMinutes": 20,
+        "collabNewThreadOnCrossChapterTimeout": True,
     }
+    # 还带着那一格的老请求体是 422（`StrictRequest`），不是悄悄存下一个没人读的开关。
+    assert client.put(
+        "/settings/collaboration",
+        json={"collabNewThreadTimeoutMinutes": 20, "collabNewThreadOnCrossChapterTimeout": True, "liveModeEnabled": False},
+    ).status_code == 422
+    assert client.put(
+        "/settings/collaboration",
+        json={"collabNewThreadTimeoutMinutes": 21, "collabNewThreadOnCrossChapterTimeout": True},
+    ).status_code == 200
+    saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
+    assert saved["collabNewThreadTimeoutMinutes"] == 21
+    assert "liveModeEnabled" not in saved
 
 
 def test_collaboration_timeout_rejects_a_negative_value(tmp_path: Path, monkeypatch) -> None:
@@ -315,7 +301,6 @@ def test_collaboration_timeout_rejects_a_negative_value(tmp_path: Path, monkeypa
         json={
             "collabNewThreadTimeoutMinutes": 75,
             "collabNewThreadOnCrossChapterTimeout": False,
-            "liveModeEnabled": True,
         },
     ).status_code == 200
 
@@ -324,7 +309,6 @@ def test_collaboration_timeout_rejects_a_negative_value(tmp_path: Path, monkeypa
         json={
             "collabNewThreadTimeoutMinutes": -5,
             "collabNewThreadOnCrossChapterTimeout": False,
-            "liveModeEnabled": True,
         },
     ).status_code == 422
 
@@ -367,13 +351,11 @@ def test_collaboration_settings_follow_the_author_not_the_book(
         json={
             "collabNewThreadTimeoutMinutes": 12,
             "collabNewThreadOnCrossChapterTimeout": False,
-            "liveModeEnabled": True,
         },
     ).status_code == 200
     assert second.get("/settings/collaboration").json() == {
         "collabNewThreadTimeoutMinutes": 12,
         "collabNewThreadOnCrossChapterTimeout": False,
-        "liveModeEnabled": True,
     }
     assert first.put(
         "/settings/provider",
@@ -386,7 +368,6 @@ def test_collaboration_settings_follow_the_author_not_the_book(
     assert second.get("/settings/collaboration").json() == {
         "collabNewThreadTimeoutMinutes": 12,
         "collabNewThreadOnCrossChapterTimeout": False,
-        "liveModeEnabled": True,
     }
     for package in (first_package, second_package):
         assert not (package / "settings.json").exists()

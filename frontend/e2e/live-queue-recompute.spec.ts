@@ -39,7 +39,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/fe-live-queue-recompute");
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
-const panel = (page: Page): Locator => page.getByRole("region", { name: "live mode 进度" });
+const panel = (page: Page): Locator => page.getByRole("region", { name: "提议列表" });
 const head = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
 const count = (page: Page): Locator => head(page).locator("[data-live-count]");
 const deckButton = (page: Page, name: string): Locator => head(page).getByRole("button", { name, exact: true });
@@ -122,7 +122,7 @@ async function recordFrames(page: Page) {
     const store = window as unknown as { __liveFrames: Frame[]; __liveFramesStop: () => void };
     store.__liveFrames = [];
     const sample = () => {
-      const panelNode = document.querySelector('[aria-label="live mode 进度"]');
+      const panelNode = document.querySelector('[aria-label="提议列表"]');
       store.__liveFrames.push({
         count: (document.querySelector("[data-live-count]")?.textContent ?? "").trim(),
         rows: panelNode?.querySelectorAll("[data-live-queue-row]").length ?? -1,
@@ -162,7 +162,7 @@ test("两轮：第 1 轮采纳的那一条到第 2 轮就不在队里；第 2 �
 
   // —— 第 1 轮：A、B 两条，采纳 A ——
   await say(page, "改「被潮气浸透一角」「浆色也对不上」", 1);
-  const enter = panel(page).getByRole("button", { name: "进入 live mode" });
+  const enter = panel(page).page().getByRole("button", { name: "进入 live mode" });
   if (await enter.isVisible()) await enter.click();
   await expect(count(page)).toHaveText(/^\d\/2$/, { timeout: 30_000 });
   await expect.poll(() => labelsOf(page, world.baseURL), { timeout: 15_000 }).toEqual(["A", "B"]);

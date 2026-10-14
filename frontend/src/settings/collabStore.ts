@@ -1,9 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import {
-  fetchCollaborationSettings,
-  saveCollaborationSettings,
-  type CollaborationSettings,
-} from "../api/settings";
+import { fetchCollaborationSettings, type CollaborationSettings } from "../api/settings";
 import {
   DEFAULT_CONTINUATION_SETTINGS,
   normalizeTimeoutMinutes,
@@ -97,39 +93,11 @@ export function currentContinuationSettings(): ContinuationSettings {
   };
 }
 
-/**
- * live mode 那个全局开关，**同步读、不等网络、读不回来按 `true` 走**。
- *
- * 默认 `true` 是作者补定的（prd）。读不回来时按 `false` 走会把作者卡在普通模式里
- * 说不清为什么——他没关过任何东西，屏幕却不再自己跳了。
+/*
+ * ~~`currentLiveModeEnabled()`：live mode 那个全局开关，同步读、读不回来按 `true` 走~~、~~`setLiveModeEnabled(enabled)`：改这个开关，两处开关
+ * 走的都是这一条~~——作者 2026-10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用，成为程序的默认启用项，不再支持禁用。」
+ * 两个一起拿掉：设置里没有这一项了，会话也不再读它（`session.tsx` 起手就开着）。
  */
-export function currentLiveModeEnabled(): boolean {
-  return snapshot.state === "ready" ? snapshot.settings.liveModeEnabled : true;
-}
-
-/**
- * 改这个开关。**两处开关（设置页、协作栏）走的都是这一条**，各自不存一份——
- * 它们显示的都是 `snapshot`，改的都是这里，所以「一处改了另一处跟着变」不是靠同步，
- * 是因为本来就只有一份。
- *
- * **三格一起发**：后端那个请求体是 `StrictRequest`，少一个就是 422（`saveCollaborationSettings`
- * 抬头）。另外两格从手上这一份取；还没读回来就用那两个默认值，不是把它们清掉。
- */
-export async function setLiveModeEnabled(enabled: boolean): Promise<boolean> {
-  const held = snapshot.state === "ready" ? snapshot.settings : null;
-  const result = await saveCollaborationSettings({
-    collabNewThreadTimeoutMinutes:
-      held?.collabNewThreadTimeoutMinutes ?? DEFAULT_CONTINUATION_SETTINGS.timeoutMinutes,
-    collabNewThreadOnCrossChapterTimeout:
-      held?.collabNewThreadOnCrossChapterTimeout ??
-      DEFAULT_CONTINUATION_SETTINGS.newThreadOnCrossChapterTimeout,
-    liveModeEnabled: enabled,
-  });
-  if (!result.ok) return false;
-  // 存成了才让手上这一份跟着换：存不上时屏幕上那个开关该留在原样。
-  await reloadCollabSettings();
-  return true;
-}
 
 /**
  * 只订阅，**不顺手去读**。

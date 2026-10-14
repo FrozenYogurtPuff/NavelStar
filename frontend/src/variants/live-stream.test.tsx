@@ -10,13 +10,16 @@ import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
 
 /**
- * Live mode · L10：AI 一边回答，主界面自己一条接一条跳。
+ * Live mode · L10：~~AI 一边回答，主界面自己一条接一条跳~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」
+ * AI 一边回答，提议一条一条排进这一次的队列：光标空着时（刚进入、前面的都处理完了）新到的第一条亮起来、把人带过去；之后再到的只排队、
+ * 计数变，生成完也不跳。别处要看，作者自己按「下一处」。
  *
  * ## 这一层问的是什么
  *
  * 「第 N 条提议到了」（`CollabThread` 上抛）和「这一条读到了、落点是这个」
  * （`ChangeListPanel` 上抛）是**两个信号**，会话把它们对上才入队。这个文件从会话那两
- * 个口子进去，问的是**对上之后那台状态机和屏幕的行为**：排队、到了就跳（~~最短停留~~，作者 2026-10-11 撤了）、去重、退出。
+ * 个口子进去，问的是**对上之后那台状态机和屏幕的行为**：排队、~~到了就跳~~第一条亮、后到的只排队（~~最短停留~~，作者 2026-10-11 撤了）、
+ * 去重、退出。
  *
  * 两个信号各自是怎么产生的（段流上认新 id、清单读回来逐条定位），由
  * `VariantAWrite.test.tsx` 那一条端到端的守着——那一条才证明线真的接上了。
@@ -24,7 +27,7 @@ import { workTextOf } from "./VariantAWrite";
  * ## 时间
  *
  * 用假时钟。`await sleep(5000)` 那种写法在这里会把一条五秒的测试变成真的五秒。~~「4999 不跳、5000 跳」这种边界~~——最短停留
- * 2026-10-11 撤了；钟还用来问「隔了一会儿到的第二条，到的那一拍就切过去」「过一阵也不亮」。
+ * 2026-10-11 撤了；钟还用来问~~「隔了一会儿到的第二条，到的那一拍就切过去」~~「隔了一会儿到的第二条，过多久都不切过去」「过一阵也不亮」。
  */
 
 afterEach(restoreScrollProbe);
@@ -50,8 +53,9 @@ function open() {
     </SessionProvider>,
   );
   /*
-    作者在正在说的那一条上（提议就是从那一条流过来的）。live 的导航 2026-10-05 起是协作栏那张「live mode」卡的抬头（~~浮在三页上头
-    的胶囊~~），那张卡在「正在说的那一条」那一片里——停在「历史」目录上时它跟着那一片藏着（`LiveHead.tsx` 抬头记着这一种）。
+    作者在正在说的那一条上（提议就是从那一条流过来的）。~~live 的导航 2026-10-05 起是协作栏那张「live mode」卡的抬头（浮在三页上头
+    的胶囊并进来的），那张卡在「正在说的那一条」那一片里——停在「历史」目录上时它跟着那一片藏着~~——作者 2026-10-14 把胶囊挪到顶栏副标题那一行
+    （`LiveHead.tsx` 的 `LiveBar`），不随协作栏藏；这一下照旧点进去，提议本来就是从那一条流过来的。
   */
   enterLiveThread();
 }
@@ -199,32 +203,44 @@ describe("提议自己流过来", () => {
     expect(session().liveLocked).toBe(false);
   });
 
-  it("按产生顺序跳：先到的先亮，后到的一到就切过去", () => {
-    // ~~后到的排在后面等（停够 5 秒才亮）~~——作者 2026-10-11 撤了最短停留：「只要下一条出来了就可以切换」。
+  /*
+    ~~「按产生顺序跳：先到的先亮，后到的一到就切过去」~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」
+    改问剩下的那一半：先到的亮，后到的只排队。
+  */
+  it("先到的亮，后到的只排队：光标停在第一条，计数只换总数（1/1 → 1/2 → 1/3）", () => {
+    // ~~后到的排在后面等（停够 5 秒才亮）~~——作者 2026-10-11 撤了最短停留；~~后到的一到就切过去~~——作者 10-15 连这一跳也拿掉了。
     open();
-    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    arriveAndLocate(rename("i1", "c1", "夜巡"), 0);
     expect(showingId()).toBe("i1");
     expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
-    arriveAndLocate(rename("i2", "c2", "名册二"));
-    expect(showingId()).toBe("i2");
-    expect(nav()).toEqual({ at: 2, total: 2, unseen: 0 });
+    // 变异点：`proposed` 照旧把光标挪到新到的那一条（`lightFirst` 不看光标停没停在待处理的上，即旧 `advance`），这里是 i2、2/2。
+    arriveAndLocate(rename("i2", "c2", "名册二"), 1);
+    expect(showingId()).toBe("i1");
+    expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
+    arriveAndLocate(rename("i3", "c3", "青绫三"), 2);
+    expect(showingId()).toBe("i1");
+    expect(nav()).toEqual({ at: 1, total: 3, unseen: 2 });
   });
 
-  it("两条相隔 100 毫秒流过来：第二条到了当场切过去，不等（作者 2026-10-11）", () => {
+  it("隔了一阵才到的第二条：也不切过去，屏幕留在第 1 章；过多久都不切（作者 2026-10-15）", () => {
     /*
-      ~~「最短停留：4999 毫秒不跳，5000 毫秒跳」~~——作者 2026-10-11：「没必要设置最低切换下一条的速度，只要下一条出来了就可以切换」。
-      修之前这一条红在「i2 到了那一拍」：那时 i1 亮了才 100 毫秒，要等满 5 秒。
+      ~~「两条相隔 100 毫秒流过来：第二条到了当场切过去，不等（作者 2026-10-11）」~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，
+      永远停留在第一条。」~~修之前这一条红在「i2 到了那一拍」：那时 i1 亮了才 100 毫秒，要等满 5 秒~~。改问：第二条什么时候到都不切，
+      推钟也不切——不是「晚一点再切」。
     */
     open();
-    arriveAndLocate(rename("i1", "c1", "夜巡"));
-    expect(showingId()).toBe("i1");
+    arriveAndLocate(rename("i1", "c1", "夜巡"), 0);
+    expect(session().chapterId).toBe("c1");
     act(() => void vi.advanceTimersByTime(100));
-    arriveAndLocate(rename("i2", "c2", "名册二"));
-    // 不推钟：到的那一拍就切过去了。
-    expect(showingId()).toBe("i2");
-    expect(nav()).toEqual({ at: 2, total: 2, unseen: 0 });
-    // 屏幕跟着换到第 2 章（`landAt`），不是只有胶囊上的数变了。
-    expect(session().chapterId).toBe("c2");
+    arriveAndLocate(rename("i2", "c2", "名册二"), 1);
+    expect(showingId()).toBe("i1");
+    // 屏幕也没换到第 2 章（`landAt` 没走），不只是胶囊上的数没变。
+    expect(session().chapterId).toBe("c1");
+    // 变异点：把「停够了再切」那一类放回来（约一次醒来、到点切到排着的那一条），推钟之后这里是 i2、第 2 章。
+    act(() => void vi.advanceTimersByTime(20_000));
+    expect(showingId()).toBe("i1");
+    expect(session().chapterId).toBe("c1");
+    expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
   });
 
   /**
@@ -327,10 +343,10 @@ describe("提议自己流过来", () => {
       expect(showingId()).toBe("i2");
       expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
       /*
-        作者按了一下「上一处」（已经在队首），本轮归他：晚到的那一条只插队、不亮。~~不按也不亮（停够 5 秒才轮到它）~~——2026-10-11 起
-        到了就亮，那样屏幕上换成了它，问不出「画的还是同一处」。
+        ~~作者按了一下「上一处」（已经在队首），本轮归他：晚到的那一条只插队、不亮~~——10-15 起不用按：光标停在待处理的 i2 上，晚到的本来就
+        只插队、不亮（作者：「live mode不自动跳转」）。~~不按也不亮（停够 5 秒才轮到它）~~——2026-10-11 起到了就亮，那样屏幕上换成了它，
+        问不出「画的还是同一处」。
       */
-      act(() => session().liveStep(-1));
 
       // 名次 0 的那一条晚到，插到它前面。
       arriveAndLocate(rename("i1", "c1", "一"), 0);
@@ -378,8 +394,10 @@ describe("提议自己流过来", () => {
       */
       open();
       arriveAndLocate(rename("i1", "c1", "一"), 0);
-      // 作者接管本轮，后两条只排队（~~不接管也只排队、停够 5 秒才轮到~~——2026-10-11 起到了就亮，那时它们就是走过的了）。
-      act(() => session().liveStep(-1));
+      /*
+        后两条只排队：光标停在待处理的 i1 上（作者 10-15：「live mode不自动跳转」）。~~作者接管本轮（按一下「上一处」），后两条只排队~~——
+        10-15 起不用接管；~~不接管也只排队、停够 5 秒才轮到~~——2026-10-11 起到了就亮，那时它们就是走过的了。
+      */
       arriveAndLocate(rename("i2", "c2", "二"), 1);
       arriveAndLocate(rename("i3", "c3", "三"), 2);
 
@@ -419,18 +437,19 @@ describe("提议自己流过来", () => {
       expect(showingId()).toBe("i2");
     });
 
-    it("新一轮开始：层清空，不把上一轮的浅影带过来", () => {
+    /*
+      ~~「新一轮开始：层清空，不把上一轮的浅影带过来」~~：这一条扳的一直是退出（`liveExit`），名字照它改了。~~清空走的是 `enable`……`round` 那一支
+      只恢复自动跳、不清队列，所以这里扳的是前者~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」`round` 那个事件
+      整个拿掉了，新一轮开始 live 什么都不做。
+    */
+    it("退出：层清空，不把这一次走过的浅影带到下一次", () => {
       open();
       arriveAndLocate(rename("i1", "c1", "一"), 0);
       arriveAndLocate(rename("i2", "c2", "二"), 1);
       walkTo(2);
       expect(ids()).toEqual(["i1", "i2"]);
 
-      /*
-        **清空走的是 `enable`**（`liveInit` 从头开始），和「重新打开 live mode」同一条路
-        ——累加的范围是「本轮」，这是 CONTROL 定的口径。`round` 那一支只恢复自动跳、
-        不清队列，所以这里扳的是前者。
-      */
+      // **清空走的是 `exit`**（`liveInit` 从头开始）——累加的范围是「这一次预览」，这是 CONTROL 定的口径。
       act(() => session().liveExit());
       expect(ids()).toEqual([]);
     });
@@ -475,8 +494,7 @@ describe("提议自己流过来", () => {
   it("胶囊只显示当前位置，不显示「还有 N 处没看」", () => {
     open();
     arriveAndLocate(rename("i1", "c1", "夜巡"));
-    // 要有「没看过」的，得是作者接管本轮之后流过来的（2026-10-11 起自动跳开着时到了就亮）。
-    act(() => session().liveStep(-1));
+    // 后到的两条排着没看过：光标停在待处理的 i1 上（作者 10-15）。~~要有「没看过」的，得是作者接管本轮之后流过来的~~（2026-10-11 起到了就亮）。
     arriveAndLocate(rename("i2", "c2", "名册二"));
     arriveAndLocate(rename("i3", "c3", "青绫三"));
     // 亮着第一条，剩下两条仍由状态机记录，但胶囊不显示提示。
@@ -544,7 +562,8 @@ describe("提议自己流过来", () => {
     /*
       1024 档量出来的账（~~数字与量法写在 `LiveCapsule.tsx` 那段注释里~~，那个文件 2026-10-05 随浮着的胶囊删了，原文在 git 历史里）：
       满编要 452px，而正文那一列只给 396px。谁让位不能靠碰运气——改之前浏览器挑中的是「n/N」，把它折成三行，整枚胶囊撑成一坨。
-      今天这一行在协作栏那张卡的抬头上，窄到 260 时折的是批阅那一组（`LiveHead.tsx` 抬头「一行放不下的时候」），这两格照旧不许让位。
+      ~~今天这一行在协作栏那张卡的抬头上，窄到 260 时折的是批阅那一组（`LiveHead.tsx` 抬头「一行放不下的时候」）~~——10-14 起在顶栏副标题那一行
+      （`LiveBar`），放不下按 `useFold` 一档一档收（`LiveHead.tsx` 抬头「放不下的时候」），这两格照旧不许让位。
 
       jsdom 不排版，量不出像素，所以这一条钉的是**那几个类**：哪一格不许折行、哪一格
       可以缩。拆掉任一处，1024 档的版面就回到改之前那个样子。
@@ -604,163 +623,130 @@ describe("提议自己流过来", () => {
     expect(preview?.text.includes(anchor)).toBe(false);
   });
 
-  it("作者按过前进之后本轮不再自动跳；新一轮开始就恢复", () => {
+  /*
+    ~~「作者按过前进之后本轮不再自动跳；新一轮开始就恢复」~~（prd 第 38 行：「作者手动后退 / 前进后本轮不再自动跳……**下一轮恢复**」；L11 对账时
+    钉的是 `{kind:"round"}` 那条线有人发）——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」没有自动跳可接管、
+    也没有可恢复的：`noteRoundStart` 和 `round` 一起拿掉了。「按没按过前进，新到的都只排队」由上面「先到的亮，后到的只排队」问。
+  */
+
+  it("第一条把人从故事计划页带到创作页；第二条到了不再换页，作者按「下一处」才过去", () => {
     /*
-      prd 第 38 行：「作者手动后退 / 前进后本轮不再自动跳，新提议排队显示「还有 N 处
-      没看」，**下一轮恢复**」。
-
-      L11 对账时发现：`liveMode` 里放开那道闸的是 `{kind:"round"}`，而**当时全仓没有
-      一处发它**（同 `settled`）。也就是说作者按过一次前进，这一次打开里就再也不会自动
-      跳了——而屏幕上没有一处会报错。这一条钉的就是那条线。
-    */
-    open();
-    arriveAndLocate(rename("i1", "c1", "夜巡"));
-    act(() => {
-      screen.getByRole("button", { name: "下一处" }).click();
-    });
-
-    // 接管之后：新到的只排队，不抢屏幕（过一阵也不亮）。
-    arriveAndLocate(rename("i2", "c2", "名册二"));
-    act(() => void vi.advanceTimersByTime(5000));
-    expect(showingId()).toBe("i1");
-    expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
-
-    // 新的一轮开始（`CollabThread` 在 `send` 发出去那一下上报）：当场跳到排着的那一条（~~再等 5 秒~~，2026-10-11）。
-    act(() => session().noteRoundStart());
-    expect(showingId()).toBe("i2");
-  });
-
-  it("换页不中止这一轮：人被带到创作页之后，下一条照旧自己跳", () => {
-    /*
-      这一轮的队伍活在会话上（LB 那个常驻协作格换页也不卸），所以跳转本身换了页
-      也不打断它。起手停在故事计划页，第一条把人带到创作页，第二条照样到了就跳（~~按时跳~~，2026-10-11 撤了最短停留）。
+      ~~「换页不中止这一轮：人被带到创作页之后，下一条照旧自己跳」~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」
+      这一次的队列活在会话上（LB 那个常驻协作格换页也不卸、胶囊条挂在三页外面的 `TopBar` 上），所以跳转本身换了页也不打断它：起手停在故事计划页，
+      第一条把人带到创作页，第二条只排队；作者按「下一处」，走的还是同一条队。
     */
     open();
     expect(session().surface).toBe("plan");
-    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    arriveAndLocate(rename("i1", "c1", "夜巡"), 0);
     expect(session().surface).toBe("write");
     expect(session().chapterId).toBe("c1");
 
-    arriveAndLocate(rename("i2", "c2", "名册二"));
+    arriveAndLocate(rename("i2", "c2", "名册二"), 1);
+    expect(showingId()).toBe("i1");
+    expect(session().chapterId).toBe("c1");
+
+    act(() => void within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("button", { name: "下一处" }).click());
     expect(showingId()).toBe("i2");
     expect(session().chapterId).toBe("c2");
+    expect(nav()).toEqual({ at: 2, total: 2, unseen: 0 });
   });
 });
 
-/**
- * 生成时的轮播（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中，并且没必要设置最低切换下一条的速度，只要下一条出来了就可以切换。
- * 全部都生成结束，生成完成后，自动跳转回第一条等待用户审批。」）。
+/*
+ * ~~生成时的轮播（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中，并且没必要设置最低切换下一条的速度，只要下一条出来了就可以切换。
+ * 全部都生成结束，生成完成后，自动跳转回第一条等待用户审批。」）那一组（7 条）~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，
+ * 永远停留在第一条。」轮播整个拿掉（`noteRoundStart`、`liveCarousel`、`[data-live-carousel]` 都没了，`noteRoundEnd` 只剩重算一遍队列）：
  *
- * 会话这一层：一轮的两头（`noteRoundStart` / `noteRoundEnd`，`CollabThread` 报上来的）进去，问胶囊下面那一句「轮播中」和光标停在哪。
- * 状态机那一层的判据在 `liveMode.test.ts`「生成时的轮播」「「轮播中」」「生成完跳回第一条待处理的」；一轮的两头是怎么报上来的在
- * `CollabThread.test.tsx`「一轮结束时报一次」；整条链（段流 → 会话 → 胶囊）在 `VariantAWrite.test.tsx`。
+ * - ~~「「轮播中」：生成中、没手动翻时胶囊下面写着；点了「下一处」就没了；下一轮开始又有」~~：没有「轮播中」，下面第一条问它不在；
+ * - ~~「这一轮生成完：「轮播中」收掉，光标跳回第 1 处、人跟着回到第 1 章」~~、~~「这一轮作者点过前进 / 后退：生成完不跳（他在自己翻）」~~：
+ *   生成完一律不跳，合成下面第二条（作者翻到第 3 处，生成完还在第 3 处）；
+ * - ~~「第一条已经应用了：生成完跳到第二条（胶囊计数里最靠前的那条待处理）」~~：同一个场面，结论反过来，见第三条；
+ * - ~~「这一轮里一条提议都没流过来：生成完不动」~~：生成完本来就不动，第二条已经问了；
+ * - ~~「这一轮还有提议没读到……先不跳，读到了再跳回第 1 处」~~：改成第四条（晚读到的那一条只排队）；
+ * - ~~「那一条一直读不到：最多等 3 秒，照样结束、跳回第 1 处」~~：等读到再跳那一套（`settleRoundEnd`）跟着拿掉，没有可等的。
  */
-describe("生成时的轮播（作者 2026-10-11）", () => {
-  /** 胶囊下面那一句。 */
-  const carousel = () => document.querySelector<HTMLElement>("[data-live-carousel]");
-  /** 一轮里三条流过来（各落一章），光标停在第三条上。 */
+/**
+ * 光标什么时候自己动（作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」口径 CONTROL 同日定）：光标空着（刚进入、
+ * 前面的都处理完了）时新到的第一条亮起来；别的时候生成中再流进来多少条都只排队、计数变，生成完（`noteRoundEnd`）也不跳。
+ *
+ * 会话这一层：一轮的提议从会话那两个口子进去、一轮结束从 `noteRoundEnd` 进去，问光标停在哪、屏幕在哪一章。状态机那一层的判据在
+ * `liveMode.test.ts`「不自动跳（作者 2026-10-15）」；一轮结束是怎么报上来的在 `CollabThread.test.tsx`「一轮结束时报一次」。
+ */
+describe("生成中、生成完，光标都不自己动（作者 2026-10-15）", () => {
+  /** 一轮里三条流过来（各落一章），光标停在第一条上。 */
   function threeStreamed() {
     open();
-    act(() => session().noteRoundStart());
     arriveAndLocate(rename("i1", "c1", "夜巡"), 0);
     arriveAndLocate(rename("i2", "c2", "名册二"), 1);
     arriveAndLocate(rename("i3", "c3", "青绫三"), 2);
-    expect(nav()).toEqual({ at: 3, total: 3, unseen: 0 });
+    expect(nav()).toEqual({ at: 1, total: 3, unseen: 2 });
   }
+  const bar = () => screen.getByRole("group", { name: "live mode 导航" });
 
-  it("「轮播中」：生成中、没手动翻时胶囊下面写着；点了「下一处」就没了；下一轮开始又有", () => {
-    open();
-    act(() => session().noteRoundStart());
-    arriveAndLocate(rename("i1", "c1", "夜巡"), 0);
-    arriveAndLocate(rename("i2", "c2", "名册二"), 1);
-    expect(carousel()?.textContent).toContain("轮播中");
-    // 和胶囊在同一张卡上（抬头下面那一格），不是别处另摆一份。
-    expect(carousel()?.closest("[data-live-panel]")).not.toBeNull();
-
-    // 已经在最后一处，「下一处」没地方去——按下去也算作者接管本轮（`stepped`），不再自动跳，这句跟着收。
-    act(() => void screen.getByRole("button", { name: "下一处" }).click());
-    // 变异点：`liveCarousel` 写成一直有（不看 `manual`），这里红。
-    expect(carousel()).toBeNull();
-
-    act(() => session().noteRoundStart());
-    expect(carousel()?.textContent).toContain("轮播中");
+  it("一轮里三条流过来：光标停在第一条、屏幕留在第 1 章，胶囊上 1/3；没有「轮播中」", () => {
+    threeStreamed();
+    expect(showingId()).toBe("i1");
+    expect(session().chapterId).toBe("c1");
+    expect(bar().querySelector("[data-live-count]")?.textContent).toBe("1/3");
+    // 变异点：把「轮播中」那一句放回胶囊条（~~`liveCarousel`~~），这两句红。
+    expect(document.querySelector("[data-live-carousel]")).toBeNull();
+    expect(screen.queryByText(/轮播中/)).toBeNull();
   });
 
-  it("这一轮生成完：「轮播中」收掉，光标跳回第 1 处、人跟着回到第 1 章", () => {
+  it("作者翻到第 3 处之后这一轮生成完：光标、屏幕都留在第 3 处，不跳回第一条待处理的", () => {
     threeStreamed();
-    expect(carousel()?.textContent).toContain("轮播中");
+    act(() => void within(bar()).getByRole("button", { name: "下一处" }).click());
+    act(() => void within(bar()).getByRole("button", { name: "下一处" }).click());
+    expect(nav()).toEqual({ at: 3, total: 3, unseen: 0 });
     expect(session().chapterId).toBe("c3");
 
     act(() => session().noteRoundEnd());
-    // 变异点：拿掉结束那一跳（`roundEnd` 只收「在生成」），这里还在 3/3。
-    expect(nav()).toEqual({ at: 1, total: 3, unseen: 0 });
-    expect(showingId()).toBe("i1");
-    expect(session().chapterId).toBe("c1");
-    // 变异点：`liveCarousel` 写成一直有（不看 `generating`），这里红。
-    expect(carousel()).toBeNull();
+    // 变异点：一轮结束跳回第一条待处理的（~~`roundEnd`~~，作者 10-11 那一句），这里是 1/3、第 1 章。
+    expect(nav()).toEqual({ at: 3, total: 3, unseen: 0 });
+    expect(showingId()).toBe("i3");
+    expect(session().chapterId).toBe("c3");
   });
 
-  it("第一条已经应用了：生成完跳到第二条（胶囊计数里最靠前的那条待处理）", () => {
+  it("第一条已经应用了：生成完也不跳到第二条，光标停在已应用的那一条上", () => {
     threeStreamed();
     act(() => session().noteProposalSettled("i1", "adopted", null, 0, 2));
     act(() => session().noteRoundEnd());
-    expect(nav()).toEqual({ at: 2, total: 3, unseen: 0 });
-    expect(showingId()).toBe("i2");
+    // 变异点：一轮结束跳到第一条待处理的（~~`roundEnd`~~），这里是 2/3。
+    expect(nav()).toEqual({ at: 1, total: 3, unseen: 2 });
+    expect(session().liveNav?.status).toBe("adopted");
   });
 
-  it("这一轮作者点过前进 / 后退：生成完不跳（他在自己翻）", () => {
-    threeStreamed();
-    act(() => void screen.getByRole("button", { name: "上一处" }).click());
-    expect(nav()).toEqual({ at: 2, total: 3, unseen: 0 });
-    act(() => session().noteRoundEnd());
-    // 变异点：拿掉 `manual` 那道，这里跳到 1/3。
-    expect(nav()).toEqual({ at: 2, total: 3, unseen: 0 });
-    expect(showingId()).toBe("i2");
-  });
-
-  it("这一轮里一条提议都没流过来：生成完不动", () => {
-    threeStreamed();
-    act(() => session().noteRoundEnd());
-    // 回到了第 1 处；作者点卡看第 3 处（点卡不算接管本轮），又问了一句，这一轮一条都没提就结束了。
-    act(() => session().toggleChangePreview(targetOf(rename("i3", "c3", "青绫三"))));
-    expect(nav()?.at).toBe(3);
-    act(() => session().noteRoundStart());
-    act(() => session().noteRoundEnd());
-    expect(nav()?.at).toBe(3);
-  });
-
-  it("这一轮还有提议没读到（流一拍到底、面板那一趟读还没回来）：先不跳，读到了再跳回第 1 处", () => {
+  it("生成完时还有一条没读到（流一拍到底、面板那一趟读还没回来）：随后读到了只排队，光标还在第 1 处", () => {
     open();
-    act(() => session().noteRoundStart());
     arriveAndLocate(rename("i1", "c1", "夜巡"), 0);
     arriveAndLocate(rename("i2", "c2", "名册二"), 1);
     // 第三条段流上到了，面板还没读到它。
     act(() => session().noteProposalArrived("i3"));
     act(() => session().noteRoundEnd());
-    // 变异点：结束那一下不等（`noteRoundEnd` 当场送），这里已经跳回 1/2，第三条随后到了又把光标拽到 3/3。
-    expect(nav()).toEqual({ at: 2, total: 2, unseen: 0 });
-    expect(carousel()?.textContent).toContain("轮播中");
+    expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
 
     act(() => session().noteProposalLocated("i3", targetOf(rename("i3", "c3", "青绫三")), null, 2, 1));
-    expect(nav()).toEqual({ at: 1, total: 3, unseen: 0 });
+    // 变异点：晚读到的那一条照旧当场切过去（~~`advance`~~），这里是 3/3、第 3 章。
+    expect(nav()).toEqual({ at: 1, total: 3, unseen: 2 });
     expect(showingId()).toBe("i1");
-    expect(carousel()).toBeNull();
+    expect(session().chapterId).toBe("c1");
   });
 
-  it("那一条一直读不到：最多等 3 秒，照样结束、跳回第 1 处", () => {
+  it("前面的都处理完了：再流进来的第一条亮起来、把人带过去，第二条照旧只排队（CONTROL 10-15 第 1 条）", () => {
     open();
-    act(() => session().noteRoundStart());
     arriveAndLocate(rename("i1", "c1", "夜巡"), 0);
-    arriveAndLocate(rename("i2", "c2", "名册二"), 1);
-    act(() => session().noteProposalArrived("i3"));
-    act(() => session().noteRoundEnd());
+    act(() => session().noteProposalSettled("i1", "adopted", null, 0, 2));
+    expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
 
-    act(() => void vi.advanceTimersByTime(2999));
-    expect(nav()?.at).toBe(2);
-    expect(carousel()?.textContent).toContain("轮播中");
-    act(() => void vi.advanceTimersByTime(1));
-    expect(nav()).toEqual({ at: 1, total: 2, unseen: 0 });
-    expect(carousel()).toBeNull();
+    arriveAndLocate(rename("i2", "c2", "名册二"), 1);
+    // 变异点：`lightFirst` 只看「有没有光标」、不看光标那一条还待不待处理，这里还停在已应用的 1/2、第 1 章。
+    expect(showingId()).toBe("i2");
+    expect(nav()).toEqual({ at: 2, total: 2, unseen: 0 });
+    expect(session().chapterId).toBe("c2");
+
+    arriveAndLocate(rename("i3", "c3", "青绫三"), 2);
+    expect(showingId()).toBe("i2");
+    expect(nav()).toEqual({ at: 2, total: 3, unseen: 1 });
   });
 });
 
@@ -810,15 +796,17 @@ describe("胶囊跟到三页", () => {
     });
 
   /**
-   * 屏幕上那一行 live 导航（协作栏「live mode」卡的抬头；~~浮着的那枚胶囊~~，2026-10-05 并进卡里）。**一行也不该多**：多出来的那一行
-   * 就是第二份说法。认的是名字（「live mode 导航」），不认某个只有它才挂的标记——哪天又在别处摆一份，名字一样就数得到。
+   * 屏幕上那一行 live 导航（顶栏副标题那一行右边那一段，`LiveBar`；~~协作栏「live mode」卡的抬头~~，作者 2026-10-14 挪到顶上；~~浮着的那枚
+   * 胶囊~~，2026-10-05 并进卡里）。**一行也不该多**：多出来的那一行就是第二份说法。认的是名字（「live mode 导航」），不认某个只有它才挂的
+   * 标记——哪天又在别处摆一份，名字一样就数得到。
    */
   const capsules = () => document.querySelectorAll('[role="group"][aria-label="live mode 导航"]');
   const capsule = () => {
     expect(capsules()).toHaveLength(1);
     const found = capsules()[0] as HTMLElement;
-    // 它在协作栏那张卡里，不在页面上别处。
-    expect(found.closest("[data-live-panel]")).not.toBeNull();
+    // 它是顶栏上那一段胶囊条（`TopBar` 在三页外面只挂一份）；~~它在协作栏那张卡里~~（10-14 挪到顶上），卡里一份都不该再有。
+    expect(found.closest("header [data-live-bar]")).toBe(found);
+    expect(found.closest("[data-live-panel]")).toBeNull();
     return found;
   };
   /** 胶囊上那句「n/N」原样读出来。 */
@@ -834,36 +822,41 @@ describe("胶囊跟到三页", () => {
     return slot === null ? null : (slot.textContent ?? "").trim();
   };
 
-  it("三页都看得到同一枚胶囊，「n/N」一路连着数", () => {
+  it("三页都看得到同一枚胶囊（同一个元素），「n/N」一路连着数", () => {
     /*
-      变异点（第 1 刀）：~~把 `<LiveCapsule />` 挪回创作页里（`VariantAWrite`）~~——2026-10-05 起这一行在协作栏那张卡上，协作那一格
-      全书只挂一份、换页 portal 进各页侧栏；把那张卡改成只在创作页画（`surface === "write"` 才挂），第二段故事计划页那一下 `capsule()`
-      当场找不到，这一条红。
+      变异点（第 1 刀）：~~把 `<LiveCapsule />` 挪回创作页里（`VariantAWrite`）~~、~~把协作栏那张卡改成只在创作页画~~（10-05、10-14 之前的
+      两处挂法）——今天胶囊条挂在 `TopBar` 上，三页外面只挂一份。改成只在 `surface === "write"` 时画，第二段故事计划页那一下 `capsule()`
+      当场找不到；改成三页各挂一份（各页自己的抬头里），数照样对得上（读的是会话那一份），红在「同一个元素」那一句。
 
-      变异点（第 2 刀）：让故事计划页那一枚自己从 1 数起——「2/3」变成
-      「1/1」，这一条红。
+      变异点（第 2 刀）：故事计划页另摆一份、自己从 1 数起——`capsules()` 数出两行，或者「2/3」变成「1/1」，这一条红。
     */
     /*
-      ~~三条一起到、每推 5 秒走一处~~——作者 2026-10-11 撤了最短停留：一条到了就跳过去，所以一条一条地到、到一条看一条。
+      ~~三条一起到、每推 5 秒走一处~~——作者 2026-10-11 撤了最短停留；~~一条一条地到、到一条看一条~~——作者 2026-10-15：「live mode不自动跳转，
+      只要用户不点击，永远停留在第一条。」三条到齐光标还在第一条，作者按「下一处」一页一页走过去。
     */
     open();
     arriveAndLocate(rename("i1", "c1", "夜巡"));
-
-    // 第一条把人带到创作页。
-    expect(session().surface).toBe("write");
-    expect(position()).toBe("1/1");
-
-    // 第二条落在故事计划页：**同一枚胶囊跟过来**，数接着往下走。
     arriveAndLocate(renameTime("i2", "初雪那夜"));
+    arriveAndLocate(describeCard("i3", "巡夜司夜官，肩上带伤。"));
+
+    // 第一条把人带到创作页，后两条只排队。
+    expect(session().surface).toBe("write");
+    expect(position()).toBe("1/3");
+    const first = capsule();
+
+    // 「下一处」落在故事计划页：**同一枚胶囊跟过来**，数接着往下走。
+    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
     expect(session().surface).toBe("plan");
     expect(showingId()).toBe("i2");
-    expect(position()).toBe("2/2");
+    expect(position()).toBe("2/3");
+    expect(capsule()).toBe(first);
 
-    // 第三条落在世界观页。
-    arriveAndLocate(describeCard("i3", "巡夜司夜官，肩上带伤。"));
+    // 再一处落在世界观页。
+    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
     expect(session().surface).toBe("world");
     expect(showingId()).toBe("i3");
     expect(position()).toBe("3/3");
+    expect(capsule()).toBe(first);
   });
 
   it("前进 / 后退在非创作页上也走得动，该跳页就跳页", () => {
@@ -876,9 +869,10 @@ describe("胶囊跟到三页", () => {
     arriveAndLocate(describeCard("i2", "巡夜司夜官，肩上带伤。"));
     arriveAndLocate(rename("i3", "c1", "夜巡"));
 
-    // 三条到了光标在第 3 处（2026-10-11 起到了就跳）：先按两下「上一处」回到故事计划页那一条上。
-    act(() => void within(capsule()).getByRole("button", { name: "上一处" }).click());
-    act(() => void within(capsule()).getByRole("button", { name: "上一处" }).click());
+    /*
+      三条到了光标还在第 1 处（作者 10-15：「永远停留在第一条」），人在故事计划页那一条上。~~三条到了光标在第 3 处（2026-10-11 起到了就跳）：
+      先按两下「上一处」回到故事计划页那一条上~~。
+    */
     expect(session().surface).toBe("plan");
     expect(position()).toBe("1/3");
 
@@ -904,35 +898,37 @@ describe("胶囊跟到三页", () => {
   it("不遮挡：三页各自的抬头，live 亮着时一个字不少", () => {
     /*
       **判据取的是「抬头上那几个字还在不在」**，不是像素——jsdom 不排版，量不出遮挡。
-      能量的是这个：live 的导航是协作栏那张卡上流里的一行（不是 `fixed` / `absolute` 浮层；~~胶囊~~ 2026-10-05 并进卡里），
-      所以它亮起来不会盖住谁。两件一起断：
+      能量的是这个：live 的导航是顶栏副标题那一行里的一段（`LiveBar`，不是 `fixed` / `absolute` 浮层；~~协作栏那张卡上流里的一行~~，作者 10-14
+      挪到顶上；~~胶囊~~ 2026-10-05 并进卡里），所以它亮起来不会盖住谁。两件一起断：
 
-      1. 三页各自抬头上那句只此一家的话，live 亮着时照旧在屏幕上；
-      2. 那一行连同它那张卡**不是浮层**——`position` 写成 `fixed`/`absolute` 就红，而且它在协作栏那一格里（`data-context-dock`）。
-         浮起来之后第 1 条在 jsdom 里照样绿（字还在 DOM 里，只是被盖住了），单靠它守不住。真浏览器里「三页抬头上的可点元素一个
-         都没被盖住」在 `e2e/live-capsule-float.spec.ts`。
+      1. 三页各自抬头上那句只此一家的话（故事计划、世界观那两排分页签就和胶囊条在同一行的左边那一截里），live 亮着时照旧在屏幕上；
+      2. 那一段连同它那一行**不是浮层**——`position` 写成 `fixed`/`absolute` 就红，而且它在顶栏的副标题那一行里（`data-subtitle-row`）。
+         浮起来之后第 1 条在 jsdom 里照样绿（字还在 DOM 里，只是被盖住了），单靠它守不住。真浏览器里胶囊条和版图那几格永远不相交、
+         和右边那一格一样宽在 `e2e/live-capsule-bar.spec.ts`。
     */
     open();
 
     // 创作页：面包屑右边那一句「自动保存」——1024 档下上一版浮层盖住的就是它。
     arriveAndLocate(rename("i1", "c1", "夜巡"));
+    arriveAndLocate(renameTime("i2", "初雪那夜"));
+    arriveAndLocate(describeCard("i3", "巡夜司夜官，肩上带伤。"));
     expect(session().surface).toBe("write");
     expect(screen.getByText("自动保存")).toBeTruthy();
 
-    // 故事计划页：四个分页那一排。
-    arriveAndLocate(renameTime("i2", "初雪那夜"));
+    // 故事计划页：四个分页那一排。~~第二条到了就跳过去~~（作者 10-15：「live mode不自动跳转」）——作者按「下一处」过去。
+    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
     expect(session().surface).toBe("plan");
     expect(screen.getByRole("button", { name: "时间轴" })).toBeTruthy();
 
     // 世界观页：两个分页那一排。
-    arriveAndLocate(describeCard("i3", "巡夜司夜官，肩上带伤。"));
+    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
     expect(session().surface).toBe("world");
     expect(screen.getByRole("button", { name: "参考资料" })).toBeTruthy();
 
-    // 它是协作栏那张卡里流着的一行，不是浮在谁上面的。
-    const head = capsule();
-    const card = head.closest<HTMLElement>("[data-live-panel]")!;
-    expect(card.closest("[data-context-dock]")).not.toBeNull();
-    for (const box of [head, card]) expect(["fixed", "absolute"]).not.toContain(getComputedStyle(box).position);
+    // 它是顶栏副标题那一行里的一段，不是浮在谁上面的。~~它是协作栏那张卡里流着的一行~~（10-14 挪到顶上）。
+    const bar = capsule();
+    const row = bar.closest<HTMLElement>("header [data-subtitle-row]");
+    expect(row, "胶囊条不在顶栏的副标题那一行里").not.toBeNull();
+    for (const box of [bar, row!]) expect(["fixed", "absolute"]).not.toContain(getComputedStyle(box).position);
   });
 });

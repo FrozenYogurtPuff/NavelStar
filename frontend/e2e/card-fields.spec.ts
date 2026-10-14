@@ -283,9 +283,9 @@ test("AI 从某一刻起改字段值：live 里那一格旧的划掉、新的绿
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = sidebar.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 1 条", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = sidebar.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 1 条", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
 
   // 跳到世界观那张卡、停在提议说的那一刻（青绫抵司）：字段那一块另铺一块画「炼气」划掉、「金丹」绿。

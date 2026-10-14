@@ -285,17 +285,10 @@ export const COLLAB_TIMEOUT_LABEL = "超时时间（分钟）";
 
 export const COLLAB_CROSS_CHAPTER_LABEL = "跨章超过超时时间时，直接开新对话（不勾就先问一下）";
 
-/**
- * live mode 那个开关上的字（L9）。
- *
- * ~~**两处开关共用这一句**：设置页这一栏和协作栏那一处各写一份的话，同一个开关在屏幕上
- * 会有两个名字。~~ **2026-09-18 起只剩设置页这一处**（作者：「这个移动到设置里吧，现在在
- * 这里太丑了」）——协作栏那一格撤了。
- *
- * 这一句仍然单独拎出来，不写死在 `CollabPanel` 里：屏幕上是一处，读它的地方不止一处
- * （判据按它取那颗勾选框）。哪天再开第二个入口，两处也照旧只有一个名字。
+/*
+ * ~~live mode 那个开关上的字（L9）：`LIVE_MODE_LABEL = "AI 提议时，主界面跟着自己跳到那一处（live mode）"`~~——作者 2026-10-15：「删除设置中的
+ * live mode 开关」。开关连同这一句拿掉了（判据「设置里找不到 live mode 开关」按这一句的字找）。
  */
-export const LIVE_MODE_LABEL = "AI 提议时，主界面跟着自己跳到那一处（live mode）";
 
 /** 说明摆在作者动手之前，同 `WORKS_ROOT_EXPLANATION` 的位置。 */
 export const COLLAB_EXPLANATION =

@@ -701,11 +701,10 @@ export type CollaborationSettings = {
   collabNewThreadTimeoutMinutes: number;
   /** 跨章且超过超时时间时，直接开新对话（`true`）还是先问一下（`false`）。 */
   collabNewThreadOnCrossChapterTimeout: boolean;
-  /**
-   * live mode 的全局开关（L9）。**跟人走，不跟书走**——它和上面两项同一份设置、
-   * 同一次读写。默认 `true`（prd：作者补定「默认开」）。
+  /*
+   * ~~`liveModeEnabled`：live mode 的全局开关（L9）。跟人走，不跟书走——它和上面两项同一份设置、同一次读写~~——作者 2026-10-15：「删除设置中的
+   * live mode 开关。从现在开始，live mode永远不可禁用」。后端不再读、不再回这一项；老后端多回一个它，这里不认、不报畸形。
    */
-  liveModeEnabled: boolean;
 };
 
 export type CollaborationSettingsLoad =
@@ -715,7 +714,7 @@ export type CollaborationSettingsLoad =
 const COLLABORATION_MALFORMED = "/settings/collaboration 的响应不是协作设置的形状。";
 
 /**
- * **两个键都要，缺一个就是畸形**，不给默认值。
+ * **两个键都要，缺一个就是畸形**，不给默认值。~~三个键~~：live 那一格 10-15 拿掉了。
  *
  * 这里补默认等于把「后端没回这个键」和「后端说它是 30」混成一件事；真要用默认是
  * `collabStore` 那一层的事（读砸了整份退回默认），而那一层说得出「我没读到」。
@@ -725,18 +724,10 @@ function parseCollaborationSettings(payload: unknown): CollaborationSettings | n
   if (held === null) return null;
   const timeout = held.collabNewThreadTimeoutMinutes;
   const crossChapter = held.collabNewThreadOnCrossChapterTimeout;
-  const live = held.liveModeEnabled;
-  if (
-    typeof timeout !== "number" ||
-    typeof crossChapter !== "boolean" ||
-    typeof live !== "boolean"
-  ) {
-    return null;
-  }
+  if (typeof timeout !== "number" || typeof crossChapter !== "boolean") return null;
   return {
     collabNewThreadTimeoutMinutes: timeout,
     collabNewThreadOnCrossChapterTimeout: crossChapter,
-    liveModeEnabled: live,
   };
 }
 
@@ -753,8 +744,8 @@ export async function fetchCollaborationSettings(): Promise<CollaborationSetting
 }
 
 /**
- * 写这三项。**每一次都把三个键一起发**：后端那个请求体是 `StrictRequest`，少一个就是 422；
- * 而且「只发改过的那个」会让另几项在服务端被当成没给——三个键本来就是一起读一起写的一份。
+ * 写这两项（~~三项~~：live 那一格 10-15 拿掉了）。**每一次都把两个键一起发**：后端那个请求体是 `StrictRequest`，少一个就是 422；
+ * 而且「只发改过的那个」会让另一项在服务端被当成没给——两个键本来就是一起读一起写的一份。
  *
  * 只回「存没存上」。后端回的是 `{saved: true}`、不是设置本身，而新的那一份还得进模块级 store
  * （判定路同步读它），所以由调用方存成之后走一趟 `reloadCollabSettings()`——那一趟既刷新屏幕

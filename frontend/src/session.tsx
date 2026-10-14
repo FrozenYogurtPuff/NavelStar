@@ -172,13 +172,9 @@ import { sectionOf, type LiveSection } from "./liveScrubber";
 import type { CardStatus } from "./statusWords";
 import type { LiveLayer } from "./liveShadow";
 import type { SettingsCategoryId } from "./settings/panel";
-import {
-  currentLiveModeEnabled,
-  useCollabSettingsQuiet,
-} from "./settings/collabStore";
+// ~~`currentLiveModeEnabled` / `useCollabSettingsQuiet`（`./settings/collabStore`）~~：live mode 的开关 10-15 拿掉了，会话不再读那一份设置。
 import {
   liveAllHandled,
-  liveCarousel,
   liveCursor,
   liveCursorStatus,
   liveNextPending,
@@ -380,15 +376,13 @@ export type Session = {
    * 读正文，预览得跨过这次换页活下来。见 ~~`collabSection`~~ `CollabBody`（B8-3 起协作那一格不是一段了）。
    */
   changePreview: ChangePreviewTarget | null;
-  /**
-   * 设置里那个 live mode 的勾（跟人走、持久化，L9）。
-   *
-   * 开着 = AI 新提的每一条都往队列里排、自动跳；点任意一张提议卡就进入 live（当前对话全部
-   * 待处理进导航）。关着 = 普通模式，点一张卡只在正文上看那一条。
+  /*
+   * ~~`liveEnabled`：设置里那个 live mode 的勾（跟人走、持久化，L9）。开着 = AI 新提的每一条都往队列里排、自动跳；关着 = 普通模式，点一张
+   * 卡只在正文上看那一条~~——作者 2026-10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用，成为程序的默认启用项，不再
+   * 支持禁用。」这一格拿掉了：一直是开着的那一样。
    */
-  liveEnabled: boolean;
   /**
-   * 这一次预览开没开——和上面那个勾是两件事（作者 2026-09-22）。胶囊上「退出」只把它关掉；
+   * 这一次预览开没开——~~和上面那个勾是两件事（作者 2026-09-22）~~（那个勾 10-15 没了）。胶囊上「退出」只把它关掉；
    * 胶囊只在它开着的时候画。
    */
   liveActive: boolean;
@@ -446,12 +440,10 @@ export type Session = {
      */
     status: CardStatus | null;
   } | null;
-  /**
-   * 胶囊下面写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮回答还在生成、而且还在自动跟着跳（作者没点过
-   * 前进 / 后退）——`liveMode.ts` 的 `liveCarousel`。点了「上一处 / 下一处」、在协作历史里对某一张提议卡动了手（作者 2026-10-14）、或者这一轮
-   * 生成完，就是 `false`。
+  /*
+   * ~~`liveCarousel`：胶囊下面写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）~~——作者 2026-10-15：「live mode不自动
+   * 跳转，只要用户不点击，永远停留在第一条」。没有轮播，这一句不再有。
    */
-  liveCarousel: boolean;
   /**
    * **协作历史跟着 live 光标走**（作者 2026-10-11：「livemode胶囊上点击采纳，跳转到下一条的时候，下方协作历史也应该移动到下一条所在的位置。
    * 同一个卡片存在多版的时候，在胶囊上切换版本时，下方协作历史也应该移动到切换条所在的位置」）：光标停到另一条上时记一次「去那张卡」，
@@ -484,13 +476,10 @@ export type Session = {
    * 停下跳到停下的那一条）。预览没开、这几条一条都不在这一次的队列里时是 `null`（照旧不跳）。
    */
   liveCardTogether: (itemIds: readonly string[]) => ((end: TogetherEnd) => void) | null;
-  /**
-   * 作者在协作历史里对某一张提议卡**动了手**（点卡身亮它、再点熄掉之外的那几颗：应用、放弃、一起采纳、重新抽卡、撤回、「看上一版 / 看新一版」、
-   * 点已处理的卡身……，`ChangeListPanel.tsx` 的 `onCardTouched`）：生成中这一轮算作者接手，「轮播中」收掉、之后流过来的不再把他拽走、生成完
-   * 不跳回第一条待处理的（作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」，`liveMode.ts` 的 `touched`）。不在生成中什么都不做。
-   * 按下去那一下调，在动手之前。
+  /*
+   * ~~`liveCardTouched`：作者在协作历史里对某一张提议卡动了手，生成中这一轮算作者接手、停轮播（作者 2026-10-14：「点击具体卡片时，停止 live mode
+   * 轮播」）~~——10-15 起没有轮播可停，连同 `ChangeListPanel.tsx` 的 `onCardTouched` 一起拆了（be 的 `270f75b`）。
    */
-  liveCardTouched: () => void;
   /**
    * AI 照作者的话采纳之前的提议（`decide_proposals`，作者 2026-10-11）：对话那一格（`CollabThread`）认出后端正在等的那一次调用，把要采纳的
    * 那几条交到这里。会话按次序替 AI 按下「应用」（`agent/aiDecisions.ts` 的 `adoptForAi`）——用的是登记表里**没包的那只手**，同侧栏卡上
@@ -769,9 +758,8 @@ export type Session = {
    */
   beatsByChapter: Record<string, Beat[]>;
   /**
-   * 界面上换页（顶部导航、页面里的跨页跳转）。**换到另一页算作者接手本轮 live**（作者 10-13）：本轮不再把他拽回提议那一页，见会话里
-   * `authorTurn`。live 自己落点不走这里。`setPlanPane` / `setWorldPane`（分页签）、`openWritingAt` / `openOutlineAt` / `revealCard` /
-   * `askAgainAt` 同。
+   * 界面上换页（顶部导航、页面里的跨页跳转）。~~**换到另一页算作者接手本轮 live**（作者 10-13）：本轮不再把他拽回提议那一页，见会话里
+   * `authorTurn`~~——10-15 起 live 不拽人（作者：「live mode不自动跳转，只要用户不点击，永远停留在第一条」），`authorTurn` 拿掉了。
    */
   setSurface: (surface: Surface) => void;
   setChapterId: (id: string) => void;
@@ -990,16 +978,14 @@ export type Session = {
    * = 不知道，不按轮拿掉。
    */
   noteLatestRound: (threadId: string, roundId: string | null) => void;
-  /**
-   * **新的一轮 AI 回答开始了**（L11 补）。live 拿它放开「作者接管了本轮」那道闸：手动
-   * 前进 / 后退之后本轮不再自动跳，下一轮恢复（prd 第 38 行）。
-   *
-   * 队列一条不清——没看过的还是没看过（`liveMode.ts` 的 `round`）。
+  /*
+   * ~~`noteRoundStart`：新的一轮 AI 回答开始了（L11 补），live 拿它放开「作者接管了本轮」那道闸（`liveMode.ts` 的 `round`）~~——10-15 起没有自动跳，
+   * 那道闸、那个事件一起拿掉了。
    */
-  noteRoundStart: () => void;
   /**
-   * **这一轮 AI 回答整个结束了**：流完、作者停掉、出错都算（`CollabThread` 的 `onRoundEnd`）。live 拿它收掉「轮播中」、跳回这一次队列里
-   * 第一条待处理的等审批（作者 2026-10-11，`liveMode.ts` 的 `roundEnd`）。
+   * **这一轮 AI 回答整个结束了**：流完、作者停掉、出错都算（`CollabThread` 的 `onRoundEnd`）。live 拿它重算一遍队列（作者 2026-10-12：「每一轮对话
+   * 结束、生成了新的条目……就重新计算」）。~~收掉「轮播中」、跳回这一次队列里第一条待处理的等审批（作者 2026-10-11，`liveMode.ts` 的 `roundEnd`）~~
+   * ——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条」。
    */
   noteRoundEnd: () => void;
   /** 作者刚对一条提议做了决定（决定已经记上）。见 `changeDecisionCount`。 */
@@ -1746,11 +1732,10 @@ const timeSiblingOrder = (
     .sort((a, b) => a.position - b.position)
     .map((node) => node.id);
 
-/**
- * 一轮结束了、这一轮流过来的提议还有没读到的（面板那一趟读还没回来），最多再等这么久才送「生成完」那一下（`roundEndWaitRef`）。
- * 平时面板一两百毫秒就报上来，等不满；面板一直不报（读失败、那一条不在清单上了）才轮到它——「轮播中」不能一直挂着。
+/*
+ * ~~`LIVE_ROUND_END_WAIT_MS = 3000`：一轮结束了、这一轮流过来的提议还有没读到的，最多再等这么久才送「生成完」那一下~~——10-15 起生成完不跳，
+ * 不用等（见 `Session.noteRoundEnd`）。
  */
-const LIVE_ROUND_END_WAIT_MS = 3000;
 
 /**
  * 级联清空的那张账上每一组在作者嘴里叫什么。
@@ -2152,17 +2137,11 @@ function SessionState({
    */
   const workRef = useRef(work);
   workRef.current = work;
-  const [surface, setSurfaceState] = useState<Surface>(initialSurface);
-  /**
-   * 作者眼前是哪一页——**每换一次当场记下**，不等重画（故事计划、世界观那一格同，`planPaneRef` / `worldPaneRef`）。作者自己换页算不算换了
-   * （`authorTurn`）拿它比：同一下里连着换页、换格（`setSurface("world"); setWorldPane("setting")`）时，第二句要比的是第一句之后的那一页。
-   * 会话里每一处换页都走下面这个 `setSurface`，live 自己落点（`landAt`）也是，所以它不会和屏幕上那一页分家。
+  /*
+   * ~~`surfaceRef` / `planPaneRef` / `worldPaneRef`：作者眼前是哪一页，每换一次当场记下，`authorTurn` 拿它比（`7744d77`，作者 10-13）~~——10-15
+   * `authorTurn` 拿掉了（作者：「live mode不自动跳转，只要用户不点击，永远停留在第一条」），三个 ref 没人读，setter 回到原样。
    */
-  const surfaceRef = useRef(surface);
-  const setSurface = (next: Surface) => {
-    surfaceRef.current = next;
-    setSurfaceState(next);
-  };
+  const [surface, setSurface] = useState<Surface>(initialSurface);
   const [initial] = useState(() => initialSelection(work));
   const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
   const [beatId, setBeatId] = useState<string | null>(null);
@@ -2181,17 +2160,13 @@ function SessionState({
    * 下面那个 `changePreview` 于是不再是状态，是**从这一份算出来的只读投影**，给已经
    * 在读它的那几处（正文那一块、右栏抬头那条横幅、页边那张卡）照旧用。
    *
-   * 起手 `enabled: true`：作者补定「live mode 默认开」（prd）。**这一层不持久化**，
-   * 退出只管这次打开；跟人走的那个全局开关在设置页和协作栏，是 L9 的事。
+   * 起手就开着：作者补定「live mode 默认开」（prd），10-15 起「永远不可禁用」。**这一层不持久化**，退出只管这次打开；~~跟人走的那个全局开关
+   * 在设置页和协作栏，是 L9 的事~~（10-15 拿掉了）。
    */
   /*
-    起手读那一份全局设置（L9）。**读不回来按 `true` 走**（`currentLiveModeEnabled`）：
-    作者没关过任何东西，屏幕却不再自己跳了，他说不清为什么。
-    设置还在路上时也是 `true`；读回来之后由下面那个订阅补一次。
+    ~~起手读那一份全局设置（L9）。**读不回来按 `true` 走**（`currentLiveModeEnabled`）~~——设置里不再有这一项（作者 10-15）。
   */
-  const [live, setLive] = useState<LiveState<LiveShot>>(() =>
-    liveInit<LiveShot>(currentLiveModeEnabled()),
-  );
+  const [live, setLive] = useState<LiveState<LiveShot>>(() => liveInit<LiveShot>());
   /** 见 `Session.liveOutlineOverview`。预览一关就清：下一次进来，章纲那一条照旧先用单编看。 */
   const [liveOutlineOverview, setLiveOutlineOverview] = useState(false);
   useEffect(() => {
@@ -2253,20 +2228,10 @@ function SessionState({
     >
   >(new Map());
   const liveFiredRef = useRef<Set<string>>(new Set());
-  /**
-   * **这一轮**流过来的提议（`noteProposalArrived` 记，`noteRoundStart` 清）。生成完跳回第一条待处理的那一下（`roundEnd`，作者 2026-10-11）要等
-   * 它们**都读到了**（面板报上来、目录 `liveCardsRef` 里有它）才送：流一拍到底时「这一轮结束」比面板那一趟读先到，那一刻这一轮一条都还没
-   * 进队，跳回去那一下落空；晚到的几条随后照旧一条条自动跳过去、停在最后一条上，「轮播中」却已经收了（jsdom 整链复现过，
-   * `VariantAWrite.test.tsx`「流完…回到第 1 处」）。真模型最后那段话至少一次往返，平时撞不上；等的这一下只在撞上时才等。
+  /*
+   * ~~`roundArrivalsRef` / `roundEndWaitRef` / `cancelRoundEndWait`：这一轮流过来的提议都读到了才送「生成完」（`roundEnd`）——生成完跳回第一条
+   * 待处理的那一下要等它们进队~~：10-15 起生成完不跳（作者：「live mode不自动跳转」），一轮结束只重算一遍队列，不用等。
    */
-  const roundArrivalsRef = useRef<Set<string>>(new Set());
-  /** 等着这一轮那几条读完再送的那一下 `roundEnd` 的兜底计时器：面板一直不报（读失败、那一条不在清单上了），到点照样结束。 */
-  const roundEndWaitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelRoundEndWait = () => {
-    if (roundEndWaitRef.current !== null) clearTimeout(roundEndWaitRef.current);
-    roundEndWaitRef.current = null;
-  };
-  useEffect(() => cancelRoundEndWait, []);
   const changePreviewSequenceRef = useRef(0);
   const [liveReveal, setLiveReveal] = useState<{ itemId: string; requestId: number } | null>(null);
   /**
@@ -2508,22 +2473,7 @@ function SessionState({
     const cursorAt = liveCursorNow();
     return (end: TogetherEnd) => afterTogether(itemIds, places, cursorAt, end);
   };
-  /** 这一轮流过来的里头还有没读到的（目录里还没有它，见 `roundArrivalsRef`）。 */
-  const roundStillLocating = () =>
-    [...roundArrivalsRef.current].some((itemId) => !liveCardsRef.current.has(itemId));
-  /**
-   * 送「生成完」那一下（`liveMode.ts` 的 `roundEnd`）：「轮播中」收掉、跳回第一条待处理的。先重算一遍（作者 2026-10-12：「每一轮对话
-   * 结束、生成了新的条目……就重新计算」），跳回去的那一下落在重算之后的队列上。
-   */
-  const endRoundNow = () => {
-    cancelRoundEndWait();
-    recountLive();
-    runLiveFollowing({ kind: "roundEnd", now: Date.now() });
-  };
-  /** 正等着这一轮读完的：面板每报上来一条问一次，读完了就结束。 */
-  const settleRoundEnd = () => {
-    if (roundEndWaitRef.current !== null && !roundStillLocating()) endRoundNow();
-  };
+  // ~~`roundStillLocating` / `endRoundNow` / `settleRoundEnd`：送「生成完」那一下（`roundEnd`）~~——10-15 拿掉了，见 `noteRoundEnd`。
   /**
    * 切到那一条的正式页面：光标挪到它身上（不在的话，同 `liveJump`）、带作者去它那一处（`landAt`，落点同它亮着时那一处），这一处
    * 不画 diff、不锁（`formalNow`）；正文那一族再把改完之后的那一截选中、滚进视野（`formalLanding`）。
@@ -2571,12 +2521,12 @@ function SessionState({
     liveRef.current = step.state;
     setLive(step.state);
     /*
-      退出（胶囊上那一颗、或设置里关掉）清这一次预览的账：到达、送过的两份清掉（~~计时器
+      退出（胶囊上那一颗；~~或设置里关掉~~，10-15 没有这个开关了）清这一次预览的账：到达、送过的两份清掉（~~计时器
       下面拆~~，2026-10-11 起没有计时器了）。**定位那一份留着**：它是「这条对话此刻还有哪些待处理」的唯一一份清单，下一次
       点卡时要靠它把总数补齐（`restorePending`）。它自己的出口是换对话（整份清）和某一条有了
       结论（`noteProposalSettled` 删那一条）。
     */
-    if (event.kind === "exit" || (event.kind === "preference" && !event.enabled)) {
+    if (event.kind === "exit") {
       liveArrivedRef.current = new Set();
       liveFiredRef.current = new Set();
     }
@@ -2622,35 +2572,11 @@ function SessionState({
     }
   };
 
-  /**
-   * **作者自己换页**（CONTROL 10-13 问「生成中自己换页要不要也算接手」，作者答「算」）：会话露给界面的那几个换页口子——`setSurface` /
-   * `setPlanPane` / `setWorldPane`（顶部导航、分页签、页面里的跨页跳转）、`openWritingAt` / `openOutlineAt` / `revealCard`（页面里、浮窗卡上、
-   * 搜索里点了去另一页）、`askAgainAt`（卡上点「让 agent 按新原文重出」，把人带回创作页的对话）——换之前问一次：换完之后作者眼前不再是
-   * 这一页、这一格了，就送 `navigated`（本轮置 `manual`，`liveMode.ts`）。
-   *
-   * 不算的：点的就是当前这一页 / 这一格；换的是作者眼前没有的那一格（人在创作页上，先把故事计划那一格摆好、紧跟着才换页——换页那一句
-   * 才算）。live 自己落点（`landAt`）、点卡进来、批阅后跳下一条都走会话内部那几个 setter，不经过这里。
-   *
-   * 走 `runLive`，不走 `runLiveFollowing`：只置 `manual`，光标不动、协作历史不跟着滚。
+  /*
+   * ~~`authorTurn` / `turnOf`：**作者自己换页**（CONTROL 10-13 问「生成中自己换页要不要也算接手」，作者答「算」）——换完之后作者眼前不再是这一页、
+   * 这一格了，就送 `navigated`（本轮置 `manual`）~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条」。live 不再把人拽回
+   * 提议那一页，这一下没有东西可拦，换页的那几个口子不再问它。
    */
-  const authorTurn = (to: { surface?: Surface; planPane?: PlanPane; worldPane?: WorldPane }) => {
-    const pageOf = (surface: Surface, plan: PlanPane, world: WorldPane) =>
-      surface === "plan" ? `plan:${plan}` : surface === "world" ? `world:${world}` : surface;
-    const here = pageOf(surfaceRef.current, planPaneRef.current, worldPaneRef.current);
-    const there = pageOf(
-      to.surface ?? surfaceRef.current,
-      to.planPane ?? planPaneRef.current,
-      to.worldPane ?? worldPaneRef.current,
-    );
-    if (there !== here) runLive({ kind: "navigated" });
-  };
-  /** 一个落点把人带到哪一页、哪一格（`authorTurn` 要的那一份）。设置框不算一页（见 `landAt`）。 */
-  const turnOf = (place: LivePlace): { surface?: Surface; planPane?: PlanPane; worldPane?: WorldPane } => {
-    if (place.page === "plan") return { surface: "plan", planPane: place.planPane };
-    if (place.page === "world") return { surface: "world", worldPane: place.worldPane };
-    if (place.page === "write") return { surface: "write" };
-    return {};
-  };
 
   /**
    * 一条落点 → 状态机吃的那一份（`LiveShot`）。
@@ -2698,7 +2624,7 @@ function SessionState({
         自动跳过去。整批进来的旧卡不会自己亮（`streamed: false`）。
       */
       const state = liveRef.current;
-      if (state.enabled && state.active && !state.open) enterPreview(false);
+      if (state.active && !state.open) enterPreview();
       runLive({
         kind: "proposed",
         itemId,
@@ -2755,41 +2681,18 @@ function SessionState({
    * 整份清空，所以不会混进别的对话）。~~外加 `also` 那一张——作者点的是一张已经处理过的卡时，它按本来的次序插进去~~：
    * 作者 2026-09-23「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」，那条路（`openLiveAt`）撤了。
    *
-   * `manual`：作者点卡进来的是 `true`（本轮不自动跳，他在自己翻）；AI 提了新的、顺势进来的
-   * 是 `false`。
+   * ~~`manual`：作者点卡进来的是 `true`（本轮不自动跳，他在自己翻）；AI 提了新的、顺势进来的是 `false`~~——10-15 起没有自动跳，参数拿掉了。
    */
-  const enterPreview = (manual: boolean) => {
-    runLive({ kind: "entered", items: previewSeeds(), manual, now: Date.now() });
+  const enterPreview = () => {
+    runLive({ kind: "entered", items: previewSeeds(), now: Date.now() });
   };
 
-  /**
-   * 那一份全局设置换了（作者在两处开关任一处动了手，或者起手那一趟读回来了）——
-   * 跟着它走（L9）。
-   *
-   * **这里只跟，不写回去**：写是两处开关自己的事（`setLiveModeEnabled`）。跟着写就是
-   * 一个环——存下去 → store 变 → 这里再存一次。
-   *
-   * ~~重新打开走 `enable`，从头开始：之前那一批不补亮~~——作者 2026-09-21 改了合同：
-   * 设置里关掉再打开，当前对话仍待处理的**全部**进导航，落在第一处上。重复开关不累积：
-   * 关掉那一下（`preference`）清空队列，打开时重新算。
-   *
-   * **起手那一趟读回来、和当前一致时什么都不做**：首次打开不自动跳、不出胶囊（CONTROL
-   * 2026-09-23 第 5 条）。
-   */
-  const settings = useCollabSettingsQuiet();
+  /*
+    ~~那一份全局设置换了（作者在两处开关任一处动了手，或者起手那一趟读回来了）——跟着它走（L9）：关掉那一下（`preference`）清空队列，打开时
+    重新算、落在第一处上~~——作者 2026-10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用」。设置里那一项、两处开关、
+    这个订阅一起拿掉了：老设置文件里带着 `liveModeEnabled: false` 也照样开着（后端不再读它）。
+  */
   const [threadPin, setThreadPin] = useState<ThreadPin | null>(null);
-  useEffect(() => {
-    if (settings.state !== "ready") return;
-    const wanted = settings.settings.liveModeEnabled;
-    if (wanted === liveRef.current.enabled) return;
-    runLive({ kind: "preference", enabled: wanted, now: Date.now() });
-    if (!wanted) return;
-    enterPreview(true);
-    // 落在第一处上。~~它画不出来也照样落：胶囊上说一句为什么~~——定位不住的 P6（作者 2026-09-24）起不进队列。
-    if (liveRef.current.queue.length > 0) runLive({ kind: "stepped", delta: 1, now: Date.now() });
-    // `runLive` 每次渲染都是新的，进依赖表这一段会空转；它读的都是 ref，不会读到旧值。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings]);
 
   /**
    * ✓ 写成之后正显示「正式页面」的那一条，和那一处在哪（见 `Session.liveFormalPlace`）。光标停在它身上才算数（`formalNow`），
@@ -3146,19 +3049,13 @@ function SessionState({
     recountLivePending();
     liveArrivedRef.current.clear();
     liveFiredRef.current.clear();
-    // 上一条那一轮还在等着读完再结束的，不等了：下面 `exit` 已经把「在生成」清掉，那一轮这里不再跟。
-    roundArrivalsRef.current.clear();
-    cancelRoundEndWait();
     /*
       换了一条对话：上一条的预览收掉，这一条从空队列开始——**不把它的历史待处理自动补进来**
       （首次打开 / 换对话不自动跳，CONTROL 2026-09-23 第 5 条）。作者点这一条里的任意一张卡，
-      才整批进导航。偏好开着就把预览重新开起来，这条对话里新到的提议照旧自动跳。
+      才整批进导航。预览重新开起来（~~偏好开着就~~：10-15 起一直开着），这条对话里新到的第一条照旧亮起来（光标空着，`lightFirst`）。
     */
     runLive({ kind: "exit", now: Date.now() });
-    // 偏好读状态机里那一份：`exit` 不动它，它和设置存储是同一个值，不另开第二个来源。
-    if (liveRef.current.enabled) {
-      runLive({ kind: "enable", now: Date.now() });
-    }
+    runLive({ kind: "enable", now: Date.now() });
     // 只按对话身份重置；runLive 读取 refs。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadPin?.threadId]);
@@ -3194,13 +3091,7 @@ function SessionState({
     setSelectionRequest({ kind, requestId: ++selectionRequestSequenceRef.current });
   }, []);
   const [paragraph, setParagraph] = useState<number | null>(1);
-  const [planPane, setPlanPaneState] = useState<PlanPane>("tree");
-  /** 同 `surfaceRef`：故事计划页那一格，每换一次当场记下。 */
-  const planPaneRef = useRef(planPane);
-  const setPlanPane = (next: PlanPane) => {
-    planPaneRef.current = next;
-    setPlanPaneState(next);
-  };
+  const [planPane, setPlanPane] = useState<PlanPane>("tree");
   /** 作者指过的那条线。交出去之前要过一遍「它还在不在」，见下面 `lineId`。 */
   const [pickedLineId, setLineId] = useState<string | null>(initial.lineId);
   const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
@@ -3209,13 +3100,7 @@ function SessionState({
    * 那一笔没存住、回滚把新节点撤掉时，选中顺着它回到原处。
    */
   const selectionBeforeInsertRef = useRef(new Map<string, string | null>());
-  const [worldPane, setWorldPaneState] = useState<WorldPane>("setting");
-  /** 同 `surfaceRef`：世界观页那一格，每换一次当场记下。 */
-  const worldPaneRef = useRef(worldPane);
-  const setWorldPane = (next: WorldPane) => {
-    worldPaneRef.current = next;
-    setWorldPaneState(next);
-  };
+  const [worldPane, setWorldPane] = useState<WorldPane>("setting");
   const [settingView, setSettingView] = useState<SettingView>("concept");
   const [relationId, setRelationId] = useState<string | null>(initial.relationId);
   const [cardCategoryId, setCardCategoryId] = useState<string | null>(null);
@@ -8205,16 +8090,11 @@ function SessionState({
       nowTimeId,
       planFocusId,
       beatsByChapter,
-      // 界面上换页（顶部导航、页面里的跨页跳转）：作者自己换页算接手本轮（`authorTurn`）。会话里 live 自己落点走内部那一个，不经过这里。
-      setSurface: (next) => {
-        authorTurn({ surface: next });
-        setSurface(next);
-      },
+      // 界面上换页（顶部导航、页面里的跨页跳转）。~~作者自己换页算接手本轮（`authorTurn`）~~：10-15 起 live 不拽人，不用问。
+      setSurface,
       setChapterId: goToChapter,
       setBeatId,
       openWritingAt: (point) => {
-        // 页面里点了去正文那一处（时序图、大纲、卷与章那一拍、搜索）：从别的页过来就是作者自己换页（`authorTurn`）。
-        authorTurn({ surface: "write" });
         goToChapter(point.chapterId);
         setBeatId(null);
         setParagraph(null);
@@ -8230,25 +8110,15 @@ function SessionState({
        * 那一格是新挂上来的，`outlineTarget` 已经在，它挂上来就能吃掉这一号。
        */
       openOutlineAt: (target) => {
-        // 创作页那颗 ↗、搜索里点了一条纲目：从别处过来就是作者自己换页（`authorTurn`）。
-        authorTurn({ surface: "plan", planPane: "volumes" });
         openOutline(target);
       },
       clearOutlineTarget: () => setOutlineTarget(null),
       revealCard: (card) => {
         const where = cardReveal(planWork, card);
         if (where === null) return;
-        /*
-          浮窗卡上的「在主界面打开 ↗」是作者自己去那一页（`authorTurn`）——借的是 live 落点那一条去法（`landAt`），可这一下不是 live 落点。
-          在 `landAt` 之前问：它换完页，`surfaceRef` 就已经是那一页了。
-        */
-        if (where.to === "outline") {
-          authorTurn({ surface: "plan", planPane: "volumes" });
-          openOutline({ scope: where.scope, id: where.id });
-        } else {
-          authorTurn(turnOf(where.place));
-          landAt(where.place);
-        }
+        // 浮窗卡上的「在主界面打开 ↗」：借的是 live 落点那一条去法（`landAt`）。~~在 `landAt` 之前问 `authorTurn`~~（10-15 拿掉了）。
+        if (where.to === "outline") openOutline({ scope: where.scope, id: where.id });
+        else landAt(where.place);
       },
       setOutlineText,
       flushOutlineWrites: queue.flush,
@@ -8284,8 +8154,8 @@ function SessionState({
           不存在的值去比，熄不掉。
         */
         if (liveShowing(liveRef.current)?.itemId === target.itemId) {
-          // 作者自己熄的：生成中算他接手本轮（作者 2026-10-14，`liveMode.ts` 的 `cardTaken`）。点卡身亮它那一下由 `picked` 自己算。
-          runLive({ kind: "dismiss", card: true });
+          // ~~作者自己熄的：生成中算他接手本轮（`card: true`，作者 2026-10-14）~~——10-15 起没有轮播可停。
+          runLive({ kind: "dismiss" });
           return;
         }
         /*
@@ -8311,7 +8181,7 @@ function SessionState({
           （`recountLive`），点一张卡不另算一次。
         */
         const state = liveRef.current;
-        if (state.enabled && (!state.active || !state.open)) enterPreview(true);
+        if (!state.active || !state.open) enterPreview();
         runLive({
           kind: "picked",
           itemId: target.itemId,
@@ -8339,7 +8209,6 @@ function SessionState({
       liveCursorItemId: live.active ? liveCursorId : null,
       liveTarget,
       liveLayers,
-      liveEnabled: live.enabled,
       liveActive: live.active,
       liveOutlineOverview,
       noteLiveOutlineOverview: () => setLiveOutlineOverview(true),
@@ -8347,13 +8216,10 @@ function SessionState({
       liveFormalPlace: formalNow && liveFormal !== null ? liveFormal.place : null,
       formalLanding,
       liveNav,
-      liveCarousel: liveCarousel(live),
       liveFollow,
       liveReveal,
       liveCardDecided,
       liveCardTogether,
-      // 走 `runLive`，不走 `runLiveFollowing`：只置 `manual`，光标不动、协作历史不跟着滚（同 `authorTurn`）。
-      liveCardTouched: () => runLive({ kind: "touched" }),
       noteAiDecision,
       aiAdopting: aiAdoptingCount > 0,
       liveStep: (delta) => runLiveFollowing({ kind: "stepped", delta, now: Date.now() }),
@@ -8365,9 +8231,8 @@ function SessionState({
       livePending,
       liveEnter: () => {
         const state = liveRef.current;
-        if (!state.enabled) return;
-        if (!state.active || !state.open) enterPreview(true);
-        // 落在第一处上：从光标现在的位置走到第 0 格（刚进来是 -1，走一步），同设置里重新打开那一处。
+        if (!state.active || !state.open) enterPreview();
+        // 落在第一处上：从光标现在的位置走到第 0 格（刚进来是 -1，走一步），~~同设置里重新打开那一处~~（那一处 10-15 随开关拿掉了）。
         const entered = liveRef.current;
         if (entered.queue.length > 0) {
           runLiveFollowing({ kind: "stepped", delta: 0 - entered.showing, now: Date.now() });
@@ -8441,8 +8306,6 @@ function SessionState({
         // 拟好的话要送进对话，「协作」折着就摊开（从前这一下由 `useCollabReveal` 从
         // `pendingAsk.requestId` 派生；2026-09-12 底栏发送也要摊开，两条路并成一个计数）。
         setCollabRevealToken((seen) => seen + 1);
-        // 作者在故事计划 / 世界观页点的这颗：被带回创作页，算他自己换页（`authorTurn`）——这一轮别再把他从对话那儿拽走。
-        authorTurn({ surface: "write" });
         setSurface("write");
       },
       clearPendingAsk: () => setPendingAsk(null),
@@ -8486,8 +8349,6 @@ function SessionState({
       noteProposalArrived: (itemId) => {
         if (liveArrivedRef.current.has(itemId)) return;
         liveArrivedRef.current.add(itemId);
-        // 这一轮流过来的：生成完那一下要等它读到（`roundArrivalsRef`）。
-        roundArrivalsRef.current.add(itemId);
         fireReadyProposals();
       },
       noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt, failed = false, face, round) => {
@@ -8497,7 +8358,6 @@ function SessionState({
         } finally {
           recountLivePending();
           recountLive();
-          settleRoundEnd();
         }
       },
       noteProposalSettled: (itemId, outcome, applied, rank, readAt, face, round) => {
@@ -8505,7 +8365,6 @@ function SessionState({
           noteSettled(itemId, outcome, applied, rank, readAt, face, round);
         } finally {
           recountLivePending();
-          settleRoundEnd();
         }
         // 作者在 live 里批阅的那一条落定了（队列里那一格记成了那个结论）：跳下一条待处理的，一条都不剩才停下（`afterDecision`）。
         const want = liveAfterRef.current;
@@ -8528,24 +8387,9 @@ function SessionState({
         // 换了「最近一轮」：上一轮处理过的这时拿掉（CONTROL 2026-10-12：「新的一轮开始」）。不是正看着的这条对话就只记下。
         if (threadId === liveThreadRef.current) recountLive();
       },
-      noteRoundStart: () => {
-        // 新一轮开了：上一轮要是还在等着读完再结束，不等了（`round` 会把「在生成」「这一轮流进来过」重新记一遍）。
-        cancelRoundEndWait();
-        roundArrivalsRef.current = new Set();
-        runLive({ kind: "round", now: Date.now() });
-      },
-      noteRoundEnd: () => {
-        /*
-          这一轮流过来的都读到了才送「生成完」（见 `roundArrivalsRef`）；还有没读到的就等面板报上来（`settleRoundEnd`），最多等
-          `LIVE_ROUND_END_WAIT_MS`。
-        */
-        if (!roundStillLocating()) {
-          endRoundNow();
-          return;
-        }
-        cancelRoundEndWait();
-        roundEndWaitRef.current = setTimeout(endRoundNow, LIVE_ROUND_END_WAIT_MS);
-      },
+      // ~~noteRoundStart~~：10-15 拿掉了（见 `Session.noteRoundEnd` 上面那一段）。
+      // 一轮结束：重算一遍队列（作者 2026-10-12）。~~等这一轮流过来的都读到再送 `roundEnd`、跳回第一条待处理的~~——作者 10-15：「live mode不自动跳转」。
+      noteRoundEnd: recountLive,
       noteChangeDecision: () => setChangeDecisionCount((seen) => seen + 1),
       requestSelection,
       pinThread,
@@ -8555,17 +8399,11 @@ function SessionState({
       setDraftThreadIfAbsent,
       requestCollabReveal,
       setParagraph,
-      // 分页签、页面里的跨页跳转：同 `setSurface`，换到另一格算作者自己换页（`authorTurn`）。
-      setPlanPane: (next) => {
-        authorTurn({ planPane: next });
-        setPlanPane(next);
-      },
+      // 分页签、页面里的跨页跳转。~~换到另一格算作者自己换页（`authorTurn`）~~（10-15 拿掉了）。
+      setPlanPane,
       setLineId,
       setNodeId,
-      setWorldPane: (next) => {
-        authorTurn({ worldPane: next });
-        setWorldPane(next);
-      },
+      setWorldPane,
       setConceptId,
       setMaterialId,
       setWorldTimeId,

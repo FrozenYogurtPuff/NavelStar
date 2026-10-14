@@ -108,10 +108,10 @@ describe("live 预览里的 diff 跟着「字」走（真组合）", () => {
     expect(plain.gaps.length).toBeGreaterThan(0);
 
     // 进 live，看那一条正文改动。
-    const panel = screen.getByRole("region", { name: "live mode 进度" });
-    await waitFor(() => expect(within(panel).getByText("待处理 1 条")).toBeInTheDocument());
+    const panel = screen.getByRole("region", { name: "提议列表" });
+    await waitFor(() => expect(screen.getByText("待处理 1 条")).toBeInTheDocument());
     await act(async () => undefined);
-    fireEvent.click(within(panel).getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     /*
       ~~逐字 diff 把删的、增的交错摆着，屏幕上是「浆色怎么也对仿不上出来」~~——这一处三处改动、夹缝各一个字，按段判是上下对照（作者
       10-06）：那一段原文在上、改后在下。等的是「改后」那一块画上了。段落占位照旧只落在真的换行上：原文、改后两块之间是一道块级的

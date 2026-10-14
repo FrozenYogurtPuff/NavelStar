@@ -9,8 +9,8 @@ import {
   EXIT_INK_SHADE,
   headTone,
   headToneInk,
-  LIVE_HEAD_CLASS,
-  LIVE_HEAD_WASH,
+  LIVE_BAR_LIVE_CLASS,
+  LIVE_BAR_WASH,
 } from "./LiveHead";
 import { inkShade, inkWash, STATUS_INK, type CardStatus } from "../statusWords";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
@@ -131,15 +131,15 @@ function open(): () => Session {
   };
 }
 
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
 
 async function enter(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
@@ -171,12 +171,14 @@ const exitButton = () => within(capsule()).getByRole("button", { name: "退出 l
 const spoken = () => capsule().querySelector("[data-live-status]")?.textContent ?? null;
 
 /**
- * 待处理那一行的类名，**写死在这里**，不借 `LIVE_HEAD_CLASS`：借了的话那个常量自己跟着变了（比如也写进一个底色），这一条跟着一起变、
- * 照样绿。作者 09-29：「待处理的是现在默认颜色，不跟着换」。~~胶囊改之前那一串（白底、描边、投影）~~——2026-10-05 胶囊并进协作栏那张卡
- * 的抬头，平常那一行没有自己的底色，就是卡的底；这一串是那一行的形，里面不许有颜色。
+ * 待处理那一段的类名和底色，**写死在这里**，不借 `LIVE_BAR_LIVE_CLASS` / `LIVE_ON_COLOR`：借了的话那个常量自己跟着变了，这一条跟着一起变、
+ * 照样绿。~~作者 09-29：「待处理的是现在默认颜色，不跟着换」~~——CONTROL 10-15 定：在 live 里时待处理那一条也上一档「在 live 里」的颜色（金色），
+ * 刚进 live 时整段不是白的。~~胶囊改之前那一串（白底、描边、投影）~~ / ~~2026-10-05 卡的抬头那一行（没有自己的底色）~~——10-14 挪到页面顶上的
+ * 胶囊条：这一串是那一段的形。
  */
 const PLAIN_BEFORE =
-  "flex items-start gap-1 rounded-t-[11px] px-2 py-1.5 transition-colors duration-300 last:rounded-b-[11px] motion-reduce:transition-none";
+  "flex h-full min-w-0 items-center border-l border-[#ece5db] transition-colors duration-300 motion-reduce:transition-none gap-1 pl-3 pr-2";
+const PLAIN_LIVE = "rgb(243, 230, 207)";
 
 /**
  * 抬头那一行的配色：`null` = 平常那一行（形是上面那一串、没有行内颜色）；否则是那一档墨点色（`STATUS_INK`）混进白底的淡底——和墨点同一个
@@ -185,12 +187,12 @@ const PLAIN_BEFORE =
 function expectInk(ink: CardStatus | null) {
   if (ink === null) {
     expect(capsule().className).toBe(PLAIN_BEFORE);
-    // 一条行内样式都没有（从换过色的那一档回到平常时 React 会留一个空的 `style=""`，不带任何样式）。
-    expect(capsule().style.cssText).toBe("");
+    // ~~一条行内样式都没有~~：只有那一档金色的底（CONTROL 10-15）。
+    expect(capsule().style.cssText).toBe(`background-color: ${PLAIN_LIVE};`);
     return;
   }
-  expect(capsule().className).toBe(LIVE_HEAD_CLASS);
-  expect(capsule().style.backgroundColor).toBe(inkWash(ink, LIVE_HEAD_WASH));
+  expect(capsule().className).toBe(LIVE_BAR_LIVE_CLASS);
+  expect(capsule().style.backgroundColor).toBe(inkWash(ink, LIVE_BAR_WASH));
 }
 
 /** 胶囊的样子：配色、有没有状态小签（`data-live-note`，不许有）、读屏说什么、退出钮。 */
@@ -280,7 +282,7 @@ describe("胶囊按条目状态整枚换色、不摆状态小签（作者 09-27�
   });
 
   it("各档底色、描边就是那一档墨点色混进白底（同一个来源）：已采纳灰绿、已拒绝深灰、失败偏红各不相同，也都不是平常的白", () => {
-    const wash = (ink: CardStatus) => inkWash(ink, LIVE_HEAD_WASH);
+    const wash = (ink: CardStatus) => inkWash(ink, LIVE_BAR_WASH);
     const channels = (color: string) => (color.match(/\d+/g) ?? []).map(Number);
     for (const ink of ["adopted", "rejected", "failed"] as const) {
       // 淡底 = 白底往墨点色挪 0.16：每个通道都落在白和墨点色之间，离白更近。
@@ -290,5 +292,7 @@ describe("胶囊按条目状态整枚换色、不摆状态小签（作者 09-27�
       expect(wash(ink)).not.toBe("rgb(255, 255, 255)");
     }
     expect(new Set([wash("adopted"), wash("rejected"), wash("failed")]).size).toBe(3);
+    // 待处理那一档的金色（CONTROL 10-15）和这三档都不撞。
+    expect(new Set([wash("adopted"), wash("rejected"), wash("failed"), PLAIN_LIVE]).size).toBe(4);
   });
 });

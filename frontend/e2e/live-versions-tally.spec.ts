@@ -37,7 +37,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/be-live-versions-tally");
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
-const panel = (page: Page): Locator => page.getByRole("region", { name: "live mode 进度" });
+const panel = (page: Page): Locator => page.getByRole("region", { name: "提议列表" });
 const head = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
 const count = (page: Page): Locator => head(page).locator("[data-live-count]");
 const deckButton = (page: Page, name: string): Locator => head(page).getByRole("button", { name, exact: true });
@@ -121,7 +121,7 @@ async function open(page: Page, words: string, total: number) {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await say(page, words);
   // 流过来时 live 自己进预览；没进（设置里关着自动跳之类）就从面板上点进去。
-  const enter = panel(page).getByRole("button", { name: "进入 live mode" });
+  const enter = panel(page).page().getByRole("button", { name: "进入 live mode" });
   if (await enter.isVisible()) await enter.click();
   await expect(count(page)).toHaveText(new RegExp(`^\\d/${total}$`), { timeout: 30_000 });
 }
@@ -130,7 +130,8 @@ async function open(page: Page, words: string, total: number) {
 async function revise(page: Page, at: number, total: number, words: string) {
   await goTo(page, at, total, () => expect(deckButton(page, "重新抽卡")).toBeEnabled({ timeout: 2_000 }));
   await deckButton(page, "重新抽卡").click();
-  const dialog = panel(page).locator("[data-live-deck-dialog]");
+  // ~~在卡里（`panel(page)`）~~：作者 10-14 胶囊挪到顶上，框贴着胶囊条底下浮着。
+  const dialog = page.locator("[data-live-below] [data-live-deck-dialog]");
   await dialog.getByLabel("重新抽卡").fill(words);
   // ~~「送出去」~~：框里那一颗跟着叫「重新抽卡」（`LiveHead.tsx` 的 `ReviseBox`）。
   await dialog.getByRole("button", { name: "重新抽卡", exact: true }).click();

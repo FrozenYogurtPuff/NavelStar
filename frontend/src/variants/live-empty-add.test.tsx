@@ -72,7 +72,7 @@ async function open(book: Work) {
   await act(async () => {
     await reloadCollabSettings();
   });
-  await waitFor(() => expect(session().liveEnabled).toBe(true));
+  // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15），会话上没有这一格了。
 }
 
 function item(id: string, one: Pick<ChangeItemView, "kind" | "target" | "payload" | "base">): ChangeItemView {

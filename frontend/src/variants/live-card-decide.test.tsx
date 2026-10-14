@@ -139,7 +139,7 @@ function open(): () => Session {
   };
 }
 
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => screen.queryByRole("group", { name: "live mode 导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
@@ -167,9 +167,9 @@ async function rejectOnCard(itemId: string) {
 }
 
 async function enter(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
 }
 
@@ -211,7 +211,7 @@ describe("对话卡片上的「应用」「放弃」和胶囊 ✓ ✕ 一样跳�
     const items = five();
     stub(items);
     const session = open();
-    await waitFor(() => expect(within(panel()).getByText("待处理 5 条")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("待处理 5 条")).toBeInTheDocument());
     await adoptOnCard("b");
     await waitFor(() => expect(statusOf(items)[1]).toBe("b:adopted"));
     await tick();

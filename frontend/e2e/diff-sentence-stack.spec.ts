@@ -56,9 +56,9 @@ async function enterLive(page: Page): Promise<Locator> {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = page.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = page.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   const preview = page.getByRole("article", { name: "正文预览" });
   await expect(preview).toBeVisible();
   return preview;

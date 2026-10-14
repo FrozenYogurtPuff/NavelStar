@@ -561,7 +561,7 @@ class ModelSettingsResponse(ResponseModel):
 class CollaborationSettingsResponse(ResponseModel):
     collab_new_thread_timeout_minutes: int
     collab_new_thread_on_cross_chapter_timeout: bool
-    live_mode_enabled: bool
+    # ~~live_mode_enabled: bool~~ —— 2026-10-15 起 live mode 永远开着，不回这一项。
 
 
 class IndexRebuildResponse(ResponseModel):

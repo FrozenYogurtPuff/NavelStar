@@ -189,23 +189,24 @@ function open(): () => Session {
   };
 }
 
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const deck = () => within(panel()).getByRole("group", { name: /^批阅/ });
+const deck = () => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ });
 const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", { name });
 const pick = (at: number) => within(panel()).getByRole("checkbox", { name: `选中第 ${at} 处` });
 const picks = () => within(panel()).queryAllByRole("checkbox");
-const batchNote = () => panel().querySelector("[data-live-batch-note]")?.textContent ?? null;
+const batchNote = () => document.querySelector("[data-live-below] [data-live-batch-note]")?.textContent ?? null;
 /**
  * 停下那一句（会话上那一份，抬头下面、带 ×）。多选 ✓ 停下时只说在这里：~~卡上 `data-live-batch-note` 也说一遍~~——胶囊并进卡里之后
  * 两处在同一张卡上，同一句话会说两遍（2026-10-05）。
  */
-const stopNote = () => panel().querySelector("[data-live-check-all-note] p")?.textContent ?? null;
+const stopNote = () => document.querySelector("[data-live-below] [data-live-check-all-note] p")?.textContent ?? null;
 /** 卡上开着的那个框（「重新抽卡」；~~放弃的理由~~ / ~~在此基础上修改~~，作者 2026-10-11），在抬头下面。~~`data-live-panel-dialog`~~：胶囊那一个和卡上那一个合成了这一个。 */
+// ~~在卡里找（`panel().querySelector`）~~：作者 2026-10-14 胶囊挪到页面顶上，框跟着胶囊走，贴着胶囊条底下浮着（`[data-live-below]`）。
 const dialog = () => {
-  const found = panel().querySelector<HTMLElement>("[data-live-deck-dialog]");
-  if (found === null) throw new Error("面板上没有开着的框");
+  const found = document.querySelector<HTMLElement>("[data-live-below] [data-live-deck-dialog]");
+  if (found === null) throw new Error("胶囊条下面没有开着的框");
   return within(found);
 };
 const statusOf = (items: ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
@@ -225,9 +226,9 @@ const chats = (calls: Call[]) =>
 
 /** 进 live mode，停在第 1 处。 */
 async function enter(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   // 登记晚一拍到（`LiveDeckHost` / 卡），等面板上 ✓ 能按。
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
@@ -244,11 +245,12 @@ describe("live 面板 · ✓ ✕ 重新抽卡（~~✎~~）平时作用于当前�
     stub(items);
     const session = open();
     await enter(3);
-    // 一组，在抬头那一行里；卡里没有第二颗「应用」「放弃」「重新抽卡」。
-    expect(within(panel()).getAllByRole("group", { name: /^批阅/ })).toHaveLength(1);
+    // 一组，在胶囊条上（~~抬头那一行里~~，作者 10-14 挪到页面顶上）；「提议列表」那张卡里一颗「应用」「放弃」「重新抽卡」都没有。
+    expect(screen.getAllByRole("group", { name: /^批阅/ })).toHaveLength(1);
     expect(capsule().contains(deck())).toBe(true);
     for (const name of ["应用", "放弃", "重新抽卡"]) {
-      expect(within(panel()).getAllByRole("button", { name })).toHaveLength(1);
+      expect(within(capsule()).getAllByRole("button", { name })).toHaveLength(1);
+      expect(within(panel()).queryAllByRole("button", { name })).toHaveLength(0);
     }
 
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
@@ -422,9 +424,10 @@ describe("live 面板 · 多选之后批阅", () => {
     expect(stopNote()).toBe(
       "批量采纳停在选中的第 2 / 3 条（第 2 处）：目标已经找不到。后面 1 条没有写。已经写进作品的 1 条不回滚。",
     );
-    // 同一张卡上只说一遍。
+    // 整页只说一遍（~~同一张卡上~~：那一句跟着胶囊挪到顶上，在胶囊条下面那一格里，卡上一遍都不说）。
     expect(batchNote()).toBeNull();
-    expect(panel().textContent?.split("批量采纳停在").length).toBe(2);
+    expect(document.body.textContent?.split("批量采纳停在").length).toBe(2);
+    expect(panel().textContent).not.toContain("批量采纳停在");
     expect(statusOf(items)).toEqual(["a:adopted", "x:pending", "c:pending"]);
     expect(session().drafts["c3"] ?? "").not.toContain("南边坊里有火光");
   });

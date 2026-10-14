@@ -6,7 +6,6 @@ import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
 import {
   COLLAB_SPLIT_MIN_BOTTOM,
-  COLLAB_SPLIT_MIN_TOP,
   COLLAB_SPLIT_MIN_TOP_WITH_LIVE,
 } from "./ResizeHandle";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -21,10 +20,8 @@ import { VariantA } from "./VariantA";
  */
 
 /** 设置里 live mode 开没开（开着时协作格上半最上面是 live mode 面板）。每条测试开头可以改。 */
-let liveModeEnabled = true;
 
 beforeEach(() => {
-  liveModeEnabled = true;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -33,7 +30,7 @@ beforeEach(() => {
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+        return json({ collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
       }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json({ rounds: [] });
@@ -135,7 +132,7 @@ describe("协作那一格 · 上下两半的分割线", () => {
   */
   it("拖过两头停住：live mode 面板在时上半不矮于两行抬头（量不到时 95px），对话不矮于一张卡（220px）", async () => {
     open();
-    await screen.findByRole("region", { name: "live mode 进度" });
+    await screen.findByRole("region", { name: "提议列表" });
     layout(200);
     drag(1000);
     // 800 - 抬头 50 - 对话至少 220 = 530。
@@ -151,7 +148,7 @@ describe("协作那一格 · 上下两半的分割线", () => {
 
   it("live mode 面板在：下限跟着上下文卡抬头那一行走（面板摊开着，那一行排得低，下限就高）", async () => {
     open();
-    await screen.findByRole("region", { name: "live mode 进度" });
+    await screen.findByRole("region", { name: "提议列表" });
     layout(300);
     // 上半那一格顶在 150；上下文卡抬头那一行的下沿在 150 + 140（面板摊开着排在它上面）。
     const head = dock().querySelector<HTMLElement>("[data-next-round] > button");
@@ -162,17 +159,10 @@ describe("协作那一格 · 上下两半的分割线", () => {
     release();
   });
 
-  it("live mode 在设置里关着（面板不画）：上半只要上下文卡那一行抬头露着，52px", async () => {
-    liveModeEnabled = false;
-    open();
-    // 设置读回来之后面板还是不在。
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(screen.queryByRole("region", { name: "live mode 进度" })).toBeNull();
-    layout(200);
-    drag(-1000);
-    expect(getAppearance().collabSplit).toBe(COLLAB_SPLIT_MIN_TOP / VIEW_HEIGHT);
-    release();
-  });
+  /*
+    ~~「live mode 在设置里关着（面板不画）：上半只要上下文卡那一行抬头露着，52px」~~——作者 2026-10-15：「删除设置中的 live mode 开关。从现在开始，
+    live mode永远不可禁用」。「提议列表」那张卡一直在，这一种摆法走不到了（`ResizeHandle.tsx` 里「没有那张卡」那一支只剩协作那一格还没挂上的时候）。
+  */
 
   it("键盘：↓ 长 16px、Shift+↓ 长 64px，↑ 反之", () => {
     open();

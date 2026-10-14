@@ -50,9 +50,9 @@ async function enterLive(page: Page, n: number) {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = sidebar.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText(`待处理 ${n} 条`, { exact: true })).toBeVisible({ timeout: 30_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = sidebar.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText(`待处理 ${n} 条`, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   await expect(capsule.locator("[data-live-count]")).toHaveText(`1/${n}`);
   await expect(capsule.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });

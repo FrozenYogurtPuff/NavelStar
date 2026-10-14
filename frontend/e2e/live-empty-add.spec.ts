@@ -64,9 +64,9 @@ async function enterLive(page: Page, pending: number) {
   await expect(page.getByText("这个作品还没有任何卷章")).toBeVisible();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = page.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText(`待处理 ${pending} 条`)).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = page.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText(`待处理 ${pending} 条`)).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 }
 
 async function propose(world: World, calls: readonly { tool: string; args: Record<string, unknown> }[]): Promise<void> {
@@ -192,9 +192,9 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
   await page.goto("/");
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = page.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = page.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 
   await expect(
     page.locator(`[data-tree-group="01M3TNMY2N3FBYJEHS6M3VQX02"] [data-live-ghost="${CHAPTER_TITLE}"]`),
@@ -293,9 +293,9 @@ test("快速道：有卷的书、新卷排在第二卷后面——分组标题�
   await page.goto("/");
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = page.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = page.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 
   await expectOneCapsuleOneHeading(page, VOLUME_TITLE);
   const lane = page.getByRole("complementary", { name: "卷与章" });

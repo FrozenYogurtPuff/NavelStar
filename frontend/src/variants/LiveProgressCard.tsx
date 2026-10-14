@@ -1,293 +1,86 @@
-import { Fragment, useEffect, useState } from "react";
-import { REROLL_DEFAULT, type TogetherEnd } from "../agent/cardDecisions";
+import { Fragment, useState } from "react";
 import { FAMILY_GLYPH } from "../agent/ChangeListPanel";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveProgressRow } from "../session";
 import { STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
-import { Glyph, Spinner } from "../ui";
-import { LiveHead, ReviseBox, type DeckDialog } from "./LiveHead";
-import { adoptInOrder, batchStopNote } from "./liveBatch";
+import { Glyph } from "../ui";
+import { PROPOSAL_LIST_TITLE, ProposalListHead } from "./LiveHead";
+import { useLiveDeckUi } from "./liveDeckUi";
 
 /**
- * live mode 那张卡（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section，提供进入live mode后，当前进度、待处理数量
- * 等情况整理」）。
+ * 「提议列表」那张卡（~~「live mode」~~，作者 2026-10-14 改名：「绿框部分的列表表头的 live mode 改名「提议列表」，仅保留该标题、右上角的收缩
+ * 按钮，与下方列表。其它胶囊按钮全部迁移到红框位置。」）。最早是作者 2026-09-23 要的那一格：「现在在上下文下方添加一个live mode面板的
+ * section，提供进入live mode后，当前进度、待处理数量等情况整理」。
  *
  * 挂在协作格抬头下面那一格里、「上下文」卡紧**上面**（作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」；~~紧下面~~）
- * （`CollabPane` 的 `nextRound`，同样不随对话滚）。live mode 在设置里关着时整格不画——那时候没有预览可进。
+ * （`CollabPane` 的 `nextRound`，同样不随对话滚）。~~live mode 在设置里关着时整格不画——那时候没有预览可进~~：作者 2026-10-15「从现在开始，
+ * live mode永远不可禁用，成为程序的默认启用项，不再支持禁用」，这张卡一直在。
  *
- * 从上到下三块：
+ * 从上到下：
  *
- * - **抬头那一行**（`LiveHead`）：~~「live mode（收着时 · 概况）」+ 收起箭头，整条是一颗开合按钮~~——2026-10-05 原来浮在页面上的
- *   导航胶囊整个并进这一行（作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计这个卡片的标题
- *   部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中」）。预览中是 `live mode` · ‹ n/N › · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起箭头；不在预览
- *   是 `live mode` ·「待处理 N 条」·「进入」。**收起只收下面那块，这一行和它的按钮照样在、照样能按。**
- * - **抬头下面那一格**（收起也在）：生成时的「轮播中」（作者 2026-10-11）、「重新抽卡」那个框（~~放弃的理由~~ / ~~在此基础上修改~~，作者
- *   2026-10-11）、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选
- *   批量走完那一句。~~胶囊下面弹一份、卡里「第 i / N 处」那一行下面又一份~~，合成这一处。
+ * - **抬头那一行**（`ProposalListHead`）：预览中只有「提议列表」和收起箭头；不在预览是「提议列表」·「待处理 N 条」·「进入」（「进入」留在
+ *   这里，CONTROL 10-14 定：胶囊只在预览中才有，进入之前没有地方放它）。~~预览中是 `live mode` · ‹ n/N › · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起
+ *   箭头~~（2026-10-05 原来浮在页面上的胶囊并进这一行，10-14 挪到页面顶上，`LiveHead.tsx` 的 `LiveCapsule`）。**收起只收下面那块。**
+ * - ~~**抬头下面那一格**（收起也在）：「轮播中」、「重新抽卡」那个框、「正在应用 3 / 7」、停下那一句、多选批量走完那一句~~——都是胶囊上的
+ *   按钮引出来的，跟着胶囊挪到顶上（贴着胶囊底下浮着，「轮播中」进了胶囊）。
+ * - **不在 live 里、展开时**：一句话说这里什么时候有东西（`data-live-panel-idle`）。~~「待处理 N 条」~~ 不在这里说：顶上那一条（第 2 种样子）
+ *   说着，两处说同一个数迟早说岔。收起箭头两种状态都在（作者 10-14「仅保留该标题、右上角的收缩按钮」）。
  * - **下面那块**（预览中、展开时）：各档的数（「待处理 X · 已采纳 Y · 已拒绝 Z · 失败 W」）+ 多选 / 全选、队列一格一行（提议类型的
  *   图标 + 标题 + 状态点，光标停着的那一行亮着）。点一行 = 跳到那一处：走「上一处 / 下一处」那一步（`liveStep`），隔几处走几步，不另写
- *   一条跳转。~~「第 i / N 处」~~ 不再单写一行：抬头上就是那个数。
+ *   一条跳转。~~「第 i / N 处」~~ 不再单写一行：胶囊上就是那个数。
  *
  * 数都从会话读——「n/N」是 `liveNav`，各档的数从 `liveProgress` 一格一格数（状态走 `liveSlotStatus`），这里不另算一份。
  *
  * **批阅只有一套**（作者 2026-09-26：「右侧边栏 live mode 的右上区域也可以添加 ✓ ✕ ✎ 按钮，还可以添加多选，点击多选按钮后可以在条目
- * 列表左侧出现选择框，可以多选后进行审核操作」「添加多选和全选，全选点亮后再点是取消全选（全不选）」）：就是抬头上那一组。平时作用于
- * 光标那一条，多选开着时作用于选中的那几条——所以多选的状态（开没开、选了哪几条、一趟走没走完）记在整张卡上，抬头和下面的选择框
- * 读同一份。~~卡里「第 i / N 处」那一行右边另摆一组 ✓ ✕ ✎~~（和胶囊上那一组重复，2026-10-05 撤掉）。
+ * 列表左侧出现选择框，可以多选后进行审核操作」「添加多选和全选，全选点亮后再点是取消全选（全不选）」）：就是胶囊上那一组。平时作用于
+ * 光标那一条，多选开着时作用于选中的那几条。多选的状态（开没开、选了哪几条、一趟走没走完）~~记在整张卡上~~ 记在 `liveDeckUi.tsx`（胶囊和
+ * 这张卡共同的上一层），胶囊和下面的选择框读同一份。
  */
 export function LiveProgressCard() {
   const session = useSession();
+  const ui = useLiveDeckUi();
   const [open, setOpen] = useState(true);
-  /** 多选开着没有。开着时每一行左边一个选择框，抬头上的 ✓ ✕ 重新抽卡作用于选中的那几条。 */
-  const [selecting, setSelecting] = useState(false);
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [dialog, setDialog] = useState<DeckDialog>(null);
-  /** 卡上一趟批量正在走（多选的逐条采纳 / 逐条发）。走着的时候批阅那几颗都按不下去。 */
-  const [running, setRunning] = useState(false);
-  /** 多选批量走完那一句、多选「重新抽卡」停下那一句、没开始那一句。多选 ✓ 停下那一句记在会话上（见 `adoptChosen`）。 */
-  const [batchNote, setBatchNote] = useState<string | null>(null);
   const nav = session.liveNav;
   const rows = session.liveProgress;
   const previewing = session.liveActive && nav !== null && rows !== null;
-  const deck = session.liveDeck;
-  // 光标挪到别的那一处，框跟着收：它说的是上一处，留着会把话记到另一张卡上。多选时框说的是选中的那几条，不跟光标走。
-  const cursor = deck?.itemId ?? null;
-  const at = nav?.at ?? 0;
-  useEffect(() => {
-    if (!selecting) setDialog(null);
-  }, [cursor, at, selecting]);
-  // 预览一关，卡上自己那几样跟着清（~~那时下面那块整个卸掉，状态跟着没了~~：状态提到整张卡上之后要自己清）。
-  useEffect(() => {
-    if (previewing) return;
-    setSelecting(false);
-    setPicked(new Set());
-    setDialog(null);
-    setBatchNote(null);
-  }, [previewing]);
-  if (!session.liveEnabled) return null;
+  // ~~`if (!session.liveEnabled) return null;`：live mode 在设置里关着时整格不画~~——作者 2026-10-15：「从现在开始，live mode永远不可禁用」。
 
   const queue = rows ?? [];
-  /*
-    **决策过的不能选**（照「决策过的不再进待处理」的规矩）：只有待处理的那几条有选择框可勾。选中之后它才变成已采纳 / 已拒绝的，
-    也就自动不算选中了——「选中的」每次都按此刻的状态现算，不另存一份会过期的名单。
-  */
-  const selectable = queue.filter((row) => row.status === "pending").map((row) => row.itemId);
-  const openIds = new Set(selectable);
-  /** 选中的那几条，**按队列次序**（就是提议次序）——批量时逐条走的次序。 */
-  const chosen = queue.filter((row) => picked.has(row.itemId) && openIds.has(row.itemId)).map((row) => row.itemId);
-  const allOn = selectable.length > 0 && chosen.length === selectable.length;
-  /** 第几处（从 1 数，同抬头上的「n/N」）。 */
-  const placeOf = (itemId: string) => queue.findIndex((row) => row.itemId === itemId) + 1;
-
-  /**
-   * 批量停下那一句。`index` 从 0 数，是选中的第几条；`done` 是停下之前已经做成的几条。句子怎么拼在 `liveBatch.ts`（抬头上的 ✓✓ 说
-   * 同一种话），这里只给开头那半句。
-   */
-  const stopped = (verb: "采纳" | "重新抽卡", index: number, why: string, done: number) =>
-    batchStopNote({
-      lead: `批量${verb}停在选中的`,
-      verb,
-      index,
-      total: chosen.length,
-      place: placeOf(chosen[index]),
-      why,
-      done,
-    });
-
-  /**
-   * 多选「✓」：选中的那几条**按提议次序逐条采纳**，走「连同它依赖的那几条一起采纳」那一条通路（`adoptTogether`，同一套落定 /
-   * 重判 / 冻结规矩），某一条不成就停在那一条、已经写成的不回滚。
-   *
-   * 「某一条要先采纳一条没选上的」（「同一处」里接在别人后面的那一步）**今天在这里碰不到**：那一步单独判是「目标已经找不到」，定位
-   * 不住，进不了 live 那一队（`adopt-together.test.tsx`「真挂载点上胶囊停不到这种卡」），队列里也就没有它那一行可选。真碰到了，
-   * `adoptTogether` 照样停在它身上（它单独判不成），不替作者把没选上的那一条捎上。
-   */
-  const adoptChosen = () => {
-    const ids = chosen;
-    const end = ({ written, stop }: TogetherEnd) => {
-      setRunning(false);
-      /*
-        停下那一句记在会话上（`session.liveBatchNote`，作者 2026-09-28：进度和停下都画在一处，✓✓ 也写那里），画在抬头下面、带 ×；
-        ~~卡上自己再记一份~~——胶囊那时两处各画一份（胶囊下面、卡里），并进卡里之后就成了同一张卡上同一句话说两遍。写完那一句
-        卡上自己记（跳到下一条待处理的就是回音，会话上那一处不留话）。
-      */
-      if (stop === null) setBatchNote(`批量采纳：选中的 ${ids.length} 条都写进了作品。`);
-      else session.setLiveBatchNote(stopped("采纳", stop.index, stop.why, written.length));
-    };
-    setBatchNote(null);
-    // 起跑走 `adoptInOrder`（抬头上的 ✓✓ 走的也是它）：头一条那张卡登记的「一起采纳」。
-    setRunning(true);
-    if (!adoptInOrder(session.liveDeckFor, ids, end)) {
-      setRunning(false);
-      setBatchNote("批量采纳没开始：这几条此刻采纳不了。");
-    }
-  };
-
-  /**
-   * 多选「✕」：点一下，选中的那几条逐条放弃（每一条走它自己那一只 `reject`），不带理由（作者 2026-10-11：「点击放弃后直接放弃」）。
-   * ~~先开一个理由框，理由套到选中的每一条~~。
-   */
-  const rejectChosen = () => {
-    setBatchNote(null);
-    for (const itemId of chosen) session.liveDeckFor(itemId)?.reject?.();
-  };
-
-  /**
-   * 多选「重新抽卡」（~~「✎」~~，作者 2026-10-11）：作者写一次（可以不写），**按提议次序逐条各发一轮**，每轮带同一句话、各自引用那一条
-   * （后端 `/agent/chat` 一轮只认一个 `derivedFromItem`）；前一轮回完再发下一轮，不并发。某一轮失败就停下，说清停在第几条、后面几条没发。
-   * 每一轮的话前面带「（批量重新抽卡 i/n）」（~~「（批量修改 i/n）」~~）：协作栏里看得出这几轮是同一次批量发的。**没写字时每一条都发
-   * `REROLL_DEFAULT`**（CONTROL 2026-10-11 定）——前缀拼上去之后那句话就不是空的了，发送路那一头认不出「作者没写」，所以这里先补。
-   */
-  const reviseChosen = async (text: string) => {
-    const ids = chosen;
-    const said = text.trim() === "" ? REROLL_DEFAULT : text.trim();
-    setBatchNote(null);
-    setRunning(true);
-    for (const [index, itemId] of ids.entries()) {
-      const revise = session.liveDeckFor(itemId)?.revise ?? null;
-      if (revise === null) {
-        setRunning(false);
-        setBatchNote(stopped("重新抽卡", index, "这一条此刻改不了", index));
-        return;
-      }
-      // 先挂上等，再拟话：拟好的下一拍就可能发出去。
-      const done = session.waitForAsk(itemId);
-      revise(`（批量重新抽卡 ${index + 1}/${ids.length}）${said}`);
-      const outcome = await done;
-      if (!outcome.ok) {
-        setRunning(false);
-        setBatchNote(stopped("重新抽卡", index, outcome.why, index));
-        return;
-      }
-    }
-    setRunning(false);
-    setBatchNote(`批量重新抽卡：选中的 ${ids.length} 条都发出去了，各自回完了。`);
-  };
-
-  /*
-    一趟「一起采纳」正在走（多选 ✓，或者抬头上的 ✓✓——`session.liveApplying`）：全都按不下去。那条链跑在头一条那张卡的面板里，
-    光标这一条的入口常常是另一张卡登记的，它自己的 `busy` 不知道那边在跑，要在这里拦。
-  */
-  const batching = running || session.liveApplying !== null;
-  const exitSelecting = () => {
-    setSelecting(false);
-    setPicked(new Set());
-    setDialog(null);
-  };
-  const applying = session.liveApplying;
-  const checkAllNote = session.liveBatchNote;
-  // ~~`rejecting`：放弃的理由框开着~~（作者 2026-10-11 撤了理由框）。
-  const revising = dialog === "revise" && (selecting || deck?.revise != null);
-  const carousel = session.liveCarousel;
-  const strip =
-    previewing && (carousel || revising || applying !== null || checkAllNote !== null || batchNote !== null);
+  const at = nav?.at ?? 0;
 
   return (
     <section
       data-live-panel=""
-      aria-label="live mode 进度"
+      aria-label={PROPOSAL_LIST_TITLE}
       // ~~`mt-2`~~：它排在上下文卡上面了（作者 09-26），两张卡之间的距离由外面那一层的 `gap-2` 管。
       className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
     >
-      <LiveHead
+      <ProposalListHead
         open={open}
         onToggle={() => {
-          // 收起时多选跟着退出：选择框在收起的那一块里，看不见选了哪几条，抬头那几颗就不该还作用于它们。
-          if (open && selecting) exitSelecting();
+          // 收起时多选跟着退出：选择框在收起的那一块里，看不见选了哪几条，胶囊上那几颗就不该还作用于它们。
+          if (open && ui.selecting) ui.exitSelecting();
           setOpen(!open);
         }}
-        dialog={dialog}
-        onDialog={setDialog}
-        batch={
-          selecting ? { count: chosen.length, busy: batching, onAdopt: adoptChosen, onReject: rejectChosen } : null
-        }
-        running={running}
       />
-      {strip && (
-        <div data-live-strip="" className="flex flex-col gap-1.5 border-t border-[#ece3d8] px-3 py-2">
-          {/*
-            「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮还在生成、还在自动跟着跳（`session.liveCarousel`）。
-            摆在抬头下面这一格、和「正在应用 3 / 7」同一个样子，不进抬头那一行——那一行在协作栏正常宽时已经满了（`LiveHead` 的 `ICON_BUTTON`
-            那一笔账：269 / 273），再塞三个字批阅那一组就被挤到第二行。点了「上一处 / 下一处」、或者这一轮生成完，这一行就收掉。
-          */}
-          {carousel && (
-            <div data-live-carousel="" role="status" className="flex items-center gap-2 text-[12px] leading-5 text-[#5a5149]">
-              <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#b08a5a] motion-safe:animate-pulse" />
-              <span>轮播中</span>
-            </div>
-          )}
-          {revising && (
-            <div data-live-deck-dialog="">
-              {selecting && (
-                <p className="text-[12px] leading-5 text-[#81766d]">
-                  这句话会按次序对选中的 {chosen.length} 条各发一轮，前一轮回完再发下一轮。
-                </p>
-              )}
-              <ReviseBox
-                onSend={(text) => {
-                  if (selecting) void reviseChosen(text);
-                  else deck?.revise?.(text);
-                  setDialog(null);
-                }}
-                onCancel={() => setDialog(null)}
-              />
-            </div>
-          )}
-          {/*
-            一趟「一起采纳」正在走：转圈 + 「正在应用 3 / 7」（已经写成几条 / 一共几条，每写成一条更新；作者 2026-09-28：「全部应用按钮，
-            应该在loading动画（如胶囊下方出现一个正在应用的转圈icon）时显示进度」）；停下时换成停下那一句；全部写成就什么都不留。
-          */}
-          {applying !== null ? (
-            <div data-live-applying="" role="status" className="flex items-center gap-2 text-[12px] leading-5 text-[#5a5149]">
-              <span className="text-[13px] text-[#8b7a66]">
-                <Spinner />
-              </span>
-              <span data-live-applying-text="">
-                正在应用 {applying.done} / {applying.total}
-              </span>
-            </div>
-          ) : (
-            checkAllNote !== null && (
-              <div data-live-check-all-note="" className="flex items-start gap-2">
-                <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#8b5716]">{checkAllNote}</p>
-                <button
-                  type="button"
-                  aria-label="收起这句话"
-                  onClick={() => session.setLiveBatchNote(null)}
-                  className="shrink-0 rounded-full px-1 text-[13px] leading-5 text-[#a0958a] transition-colors hover:text-[#5a5149]"
-                >
-                  ×
-                </button>
-              </div>
-            )
-          )}
-          {batchNote !== null && (
-            <p data-live-batch-note="" role="status" className="text-[12px] leading-5 text-[#8b5716]">
-              {batchNote}
-            </p>
-          )}
-        </div>
+      {!previewing && open && (
+        <p data-live-panel-idle="" className="border-t border-[#ece3d8] px-3 py-2 text-[12px] leading-5 text-[#81766d]">
+          {session.livePending === 0
+            ? "这段对话里没有待处理的提议。"
+            : "还没进入 live mode：点右边栏正上方那一条里的「进入」，这里就列出要看的每一处。"}
+        </p>
       )}
       {previewing && open && (
         <Progress
           rows={queue}
-          selecting={selecting}
-          selectable={selectable}
-          openIds={openIds}
-          picked={picked}
-          allOn={allOn}
-          running={running}
-          onPick={setPicked}
-          onSelecting={() => {
-            // 再点一次退出多选、选择清空。
-            if (selecting) exitSelecting();
-            else {
-              setSelecting(true);
-              setPicked(new Set());
-              setDialog(null);
-            }
-            setBatchNote(null);
-          }}
+          selecting={ui.selecting}
+          selectable={ui.selectable}
+          openIds={ui.openIds}
+          picked={ui.picked}
+          allOn={ui.allOn}
+          running={ui.running}
+          onPick={ui.setPicked}
+          onSelecting={ui.toggleSelecting}
           // 光标停着第 `at` 处（从 1 数），光标是 `at - 1`；没停在哪一处时是 -1。点第 `index` 行就走这么多步。
           onJump={(index) => session.liveStep(index - (at - 1))}
         />
@@ -295,6 +88,20 @@ export function LiveProgressCard() {
     </section>
   );
 }
+
+/**
+ * 队列每一行最右边那一颗是哪个图标（CONTROL 2026-10-15 定的对照，画法在 `ui.tsx` 的 `drawnGlyphs`）：待处理一个空心圈（还没处理，不画结论）、
+ * 已采纳 ✓、已拒绝 ✕、失败 !、已作废 / 已过期 ⊘、已撤回 ↶（同撤销那一颗）。
+ */
+export const STATUS_GLYPH: Readonly<Record<CardStatus, string>> = {
+  pending: "statusPending",
+  adopted: "statusAdopted",
+  rejected: "statusRejected",
+  failed: "statusFailed",
+  superseded: "statusVoid",
+  stale: "statusVoid",
+  reverted: "undo",
+};
 
 /** 四个数（CONTROL 2026-09-23 P4 点名的那四档）总是摆；另外三档这一次里有才摆。 */
 const ALWAYS: readonly CardStatus[] = ["pending", "adopted", "rejected", "failed"];
@@ -392,14 +199,22 @@ function Progress({
                   {badges !== null && <Glyph name={FAMILY_GLYPH[badges.family]} className="text-[11px]" />}
                 </span>
                 <span className="min-w-0 flex-1 truncate">{row.face?.title ?? ""}</span>
+                {/*
+                  ~~一颗墨点（`h-1.5 w-1.5 rounded-full`，底色是那一档的墨点色）~~——作者 2026-10-15：「待处理列表中，最右侧点不够醒目，可以已经
+                  通过的显示✓ icon。拒绝的显示 错误 icon等。」（截图里已采纳那一颗灰绿、待处理那一颗亮绿，读起来正好反了。）换成图标，形状自己
+                  分得出（`STATUS_GLYPH`），颜色照旧是那一档的墨点色；悬停、读屏说那一档的字。
+                */}
                 <span
-                  aria-hidden="true"
+                  role="img"
+                  aria-label={STATUS_WORD[row.status]}
                   data-live-queue-status={row.status}
                   title={STATUS_WORD[row.status]}
                   data-status-ink=""
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: STATUS_INK[row.status] }}
-                />
+                  className="flex h-4 w-4 shrink-0 items-center justify-center text-[11px]"
+                  style={{ color: STATUS_INK[row.status] }}
+                >
+                  <Glyph name={STATUS_GLYPH[row.status]} />
+                </span>
               </button>
             </li>
           );

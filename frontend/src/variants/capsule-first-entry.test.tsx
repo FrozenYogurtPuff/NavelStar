@@ -110,7 +110,7 @@ function open() {
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const heads = () => within(sidebar()).queryAllByRole("button", { name: "第3章 青绫纸" });
@@ -151,7 +151,7 @@ describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗
     await waitFor(() => expect(heads()).toHaveLength(3));
     await act(async () => undefined);
 
-    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(position()).toBe("1/3"));
     await deckWithin500ms();
   });
@@ -165,7 +165,7 @@ describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗
     // 前提：第一条的卡此刻没画出来。
     expect(sidebar().querySelector('[data-proposed-item-id="a"]')).toBeNull();
 
-    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(position()).toBe("1/3"));
     await deckWithin500ms();
   });
@@ -179,7 +179,7 @@ describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗
     await act(async () => undefined);
     expect(sidebar().querySelector('[data-proposed-item-id="a"]')).toBeNull();
 
-    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(position()).toBe("1/3"));
     await deckWithin500ms();
   });

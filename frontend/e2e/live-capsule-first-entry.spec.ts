@@ -64,7 +64,7 @@ async function deckWithin500ms(page: Page, at: string) {
 }
 
 const enterFromPanel = (sidebar: ReturnType<Page["getByRole"]>) =>
-  sidebar.getByRole("region", { name: "live mode 进度" }).getByRole("button", { name: "进入 live mode" }).click();
+  sidebar.page().getByRole("button", { name: "进入 live mode" }).click();
 
 test("a · 卡摊着：刷新后点侧栏第一张待处理的卡", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-a", chapterId: "c3", rounds: [[A], [B], [C]] });

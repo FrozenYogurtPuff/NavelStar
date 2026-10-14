@@ -7,8 +7,9 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { LAYER } from "../layers";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
@@ -17,46 +18,73 @@ import { inkShade, inkWash, type CardStatus } from "../statusWords";
 import { DrawerCaret, Glyph, Spinner } from "../ui";
 import { imeComposing } from "../ime";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
+import { useLiveDeckUi } from "./liveDeckUi";
 
 /**
- * 协作栏那张「live mode」卡的**抬头那一行**：`live mode` · ‹ n/N › · 版 · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起箭头。~~✎~~（作者 2026-10-11：
- * 「笔的icon改为重试的icon」，名字跟着卡上换成「重新抽卡」）。
- *
- * 作者 2026-10-05（附截图，红框框着那张卡的抬头）：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计
- * 这个卡片的标题部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中。」——原来那枚浮在三页上头的导航胶囊（`LiveCapsule.tsx`）
- * 整个搬进来，页面上不再浮任何东西。胶囊上原有的一样不少：前后跳、拖动条、各版、✓ ✓✓ ✕ ✎ / 在此基础上修改、退出、采纳中的转圈、
- * 按光标那一条的状态换色、全部处理完的样子。
+ * live mode 的胶囊条：`TopBar` 底下副标题那一行里、右边那一格正上方的那一整段（`LiveBar`）。在 live 里时是 `live mode` · ‹ n/N › ·
+ * 版 · ✓ ✓✓ ✕ 重新抽卡 / 撤销 · 退出，整段按状态上色；不在 live 里、有待处理的时候是「待处理 N 条」+ 进入钮；都没有就空着。
  *
  * 那枚胶囊最早的来历（prd「作者补答」）：「上面有个navigation的胶囊toast，在livemode的时候会显示，可以在这里点击前进后退，或者退出
- * livemode。」
+ * livemode。」~~✎~~（作者 2026-10-11：「笔的icon改为重试的icon」，名字跟着卡上换成「重新抽卡」）。
  *
  * ## 数一个都不在这里算
  *
  * 「n/N」走 `livePosition`（会话那一层递成 `session.liveNav`）。这里**不拿数组下标当处数**：队列中途会插人、作者处理掉的那几条照旧占着
- * 位置，下标和作者看到的「第几处」一旦分家，计数就会在他眼皮底下跳一格。
+ * 位置，下标和作者看到的「第几处」一旦分家，计数就会在他眼皮底下跳一格。「待处理 N 条」是 `session.livePending`（进入之后排进队列的那一份）。
  *
  * ~~还有一句「还有 N 处没看」走 `liveUnseenCount`~~：作者 2026-09-22 让撤了（「胶囊中还有X 处没看的提示去掉」）。那个数会话里照旧算，
  * 这里不画。
  *
  * ## 它摆在哪
  *
- * **协作栏里那张「live mode」卡的抬头**（`LiveProgressCard`）。协作那一格全书只挂一份、换页时 portal 进各页侧栏的挂点
- * （`CollabPaneSlot`），所以「三页一致」照旧是**结构上的**：一个挂点、一份 `session.liveNav`，跨页跳过去这一行还在原处。
+ * 作者 2026-10-14（附截图：绿框框着协作栏 live mode 卡的抬头，红框框着版图那一行右端、右边那一格的正上方）：「进入 live mode 后，live mode
+ * 胶囊显示位置改变：从上半栏中的顶栏（见图片绿框位置）移动到此处（见图片红框位置）。」「绿框部分的列表表头的 live mode 改名「提议列表」，仅
+ * 保留该标题、右上角的收缩按钮，与下方列表。其它胶囊按钮全部迁移到红框位置。」10-15 又补：「进入 live mode后……现在胶囊条（也就是header
+ * 下方那整个副标题条，按照当前右侧边栏的宽度对应切割的部分）变更相应颜色，颜色的部分参照之前的变色情况进行改变。让 live mode 的提示进入、
+ * 进入状态与退出状态更醒目。」
  *
- * ~~**三页外面只挂一份**，在 `VariantA.tsx` 的 `Workbench` 里、`TopBar` 底下、各页自己那一屏上头~~；~~2026-09-18 之前挂在创作页里
- * （章抬头和正文之间），落在故事计划 / 世界观的那些类跳过去之后屏幕上就没有「n/N」~~；~~先在正文上方自己占一行，2026-09-20 作者推翻
- * （「live mode 的胶囊仍然占高度，我希望它不改变原有的界面，是在上方float出现的，现在会将整体布局往下移动」），改成按窗宽分档：≥1280
- * 浮在顶栏底下（`FLOAT_MIN_WIDTH`，三页抬头逐元素量过的碰撞表），窄了退回占一行~~——**2026-10-05 整条路撤掉**（作者原话见上）。
- * 那几笔账为什么作废：它们全是在回答「一枚浮在页面上的东西会盖住谁、会把谁往下推」，而协作栏本来就在三页上、本来就占着自己那一格，
- * 搬进来之后这两个问题都不存在了。量过的数（阈值 1280、满编宽度上界 440、纵向天花板 41px、三页抬头的碰撞表）连同那个模块
- * `liveCapsuleLayout.ts` 一起删了，原文在 git 历史和 `.trellis/tasks/09-14-live-mode/research/l11-acceptance.md` 里——**下一个人想再让
- * 它浮起来，从那里接着量，别重来一遍。**
+ * - **那一行**：`TopBar` 底下副标题那一行（版图那一行）。**三页都常驻**——~~创作页摆进最上面那一行、「已保存」左边~~（10-14 原单）：CONTROL
+ *   问创作页怎么办，作者 10-15 选「创作页也常驻这一行」，左边空着；有没有提议、进没进 live mode 都不跳。
+ * - **那一段**：那一行切成两截，右边那一截**和右边那一格一样宽**（`--pane-right-width`，`CollabDock` 写的、按窗口夹过的那个数；没换位置时是
+ *   协作栏的宽，换过时是右边那一块主体的宽），拖栏宽、换位置都跟着走；左边那一截放版图那几格、在那一截里居中，永远不和这一段相交。
+ * - **挂的是 `TopBar`**，本来就在三页外面只挂一份：换页时胶囊条还在、计数不变。
  *
- * **协作栏里够不着它的时候**（2026-10-05 核过，只列、没补浮层）：
+ * 这是胶囊第三次换地方：~~09-20 浮在顶栏底下~~（按窗宽分档，三页抬头的碰撞表在 `.trellis/tasks/09-14-live-mode/research/l11-acceptance.md`）
+ * → ~~10-05 并进协作栏那张卡的抬头~~（作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里」——那时的理由是协作栏
+ * 本来就在三页上、本来就占着自己那一格，「盖住谁、推下谁」两个问题都不存在）→ 10-14 / 10-15 顶上。这一次也不浮：它就是那一行的一截。
+ * 代价照实记：创作页从前没有副标题那一行，现在常驻，正文往下让了一行（36px）——作者选的。
  *
- * - 协作栏摊开「历史」目录时：这张卡在「正在说的那一条」那一片里（`CollabPane` 的 `data-collab-view="live"`），目录开着那一片整个
- *   `hidden`，卡跟着藏；回到对话就在。
- * - 换过位置、协作栏在中间被拖到最窄（`centerSqueeze`）：那一格整个 `inert` + 模糊，按不动——挤小的既定设计，拉回来就能用。
+ * ~~**协作栏里够不着它的时候**（2026-10-05 核过，只列、没补浮层）：协作栏摊开「历史」目录时卡跟着藏；换过位置、协作栏在中间被拖到
+ * 最窄（`centerSqueeze`）时那一格整个 `inert` + 模糊、按不动~~——挪到顶上之后这两种都够得着了：顶栏不随协作栏藏、不被挤小糊上。
+ *
+ * ## 四种样子
+ *
+ * 1. 这条对话一条待处理的都没有、也不在 live 里：这一段什么都不画、不上色；
+ * 2. 不在 live 里、有待处理的：「待处理 N 条」+ 一颗「进入」图标钮，一颗描边的小胶囊，不铺底色；
+ * 3. 在 live 里：**整段上色**，配色照抬头那一行那时的换色规矩（`headTone`：已采纳、已拒绝、失效、全部处理完各是自己那一档），只有一处不同——
+ *    光标停在待处理那一条上时上金色那一档（`LIVE_ON_COLOR`，CONTROL 10-15 定），~~默认颜色、不跟着换~~；
+ * 4. 退出：回到 2 或 1，颜色收回有 300ms 的过渡，`prefers-reduced-motion` 时不动。
+ *
+ * ## 放不下的时候（`useFold`）
+ *
+ * 右边那一格拖到最窄是 260（`RIGHT_RANGE.min`）。按钮那一截（`data-live-capsule-slot`）`contain: inline-size`：它多宽只由这一段分给它多少决定，
+ * **内容再宽也不撑开**；退出那一颗不在这一截里，永远在最右。放不下就一档一档收（每次画之前量：自然宽 > 那一截的宽就再收一档；那一截宽回来、
+ * 够上一档量过的宽就放回一档）：
+ *
+ * 1. 收 `live mode` 那几个字（~~「轮播中」只剩那个跳动的点~~：作者 10-15 轮播整个拿掉了，见下面「胶囊下面那一格」）；
+ * 2. 「版」和批阅那一组（✓ ✓✓ ✕ 重新抽卡 / 撤销）折进一颗「···」，点开在胶囊条下面摊开同一组按钮；
+ * 3. ‹ › 也折进去，胶囊条上只剩计数（悬停照样出拖动条）、「···」和退出。
+ *
+ * 不靠写死的断点：计数几位、有没有「版」、批阅钮有几颗，能放下多少都不一样，浏览器排出来的才算数。jsdom 不排版（宽都是 0），永远是第 0 档。
+ * 右边那一格很宽（换过位置，默认半个窗口）时按钮靠左排、退出在最右，底色铺满整段。
+ *
+ * ## 胶囊下面那一格
+ *
+ * 胶囊上的按钮引出来的那几样——「重新抽卡」那个框、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选批量走完那一句，以及第 2 档
+ * 以后「···」摊开的那一组——**贴着胶囊条底下、浮在页面上**（portal 到 `<body>`、`fixed`、`popup` 那一档），左边和胶囊条对齐：不推下面的布局，
+ * 也不被哪一层的 `overflow` 裁掉。~~画在卡的抬头下面那一格（`LiveProgressCard` 的 `data-live-strip`）~~，跟着胶囊挪上来。~~「轮播中」放得下，
+ * 直接进了胶囊~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」轮播整个拿掉，这一句不再有（补充单一说它跟着胶囊条
+ * 走，作废）。拖动条（悬停计数）摆在这一格下面，两样同时开着不叠。
  *
  * ## 退出是两件不同的事
  *
@@ -64,32 +92,51 @@ import { adoptInOrder, batchStopNote } from "./liveBatch";
  * 横幅上的「退出预览」关的是**手上这一条**（`clearChangePreview`），live 还开着，队列里没看过的照旧排着。两颗按钮不同名，也不是同一件
  * 事，所以都留着。
  *
- * ## 一行放不下的时候
- *
- * 协作栏正常宽（316）一行放得下：按钮全是图标，每颗都有 `aria-label` 和悬停提示。拖到最窄（260）、换位置后在中间（288）时，**批阅那一组
- * 先折到第二行**，「退出」和收起箭头始终在第一行最右：左边那一段（`live mode`、计数、版、批阅）自己 `flex-wrap`，排在最后的批阅那一组
- * 先被挤下去；右边那一段不参与折行。不靠量宽度切换两种布局——浏览器折的就是「放不下」那一刻，宽窄怎么变都跟着走。
+ * ~~## 一行放不下的时候：协作栏正常宽（316）一行放得下；拖到最窄（260）、换位置后在中间（288）时批阅那一组先折到第二行~~——那是在卡的
+ * 抬头里；副标题那一行不能折行（折了就变高），收法换成上面那三档。
  */
 
-/** 抬头那一行的形：不随状态变（换色只换行内的底色，`liveHeadInkStyle`）。圆角跟着卡（12px 减 1px 描边）；下面没东西时连底边一起圆。 */
+/**
+ * 胶囊条的形：占满副标题那一行里右边那一段（高同那一行），左边一道分隔线对着右边那一格的左沿。四种样子都是这一个形，不随状态变
+ * （换色只换行内的底色，`liveBarColor`）；颜色进出有过渡，减少动态效果时不动。
+ */
+export const LIVE_BAR_CLASS =
+  "flex h-full min-w-0 items-center border-l border-[#ece5db] transition-colors duration-300 motion-reduce:transition-none";
+
+/** 在 live 里时那一段的类名（第 3 种样子）：形同上，里面按钮那一截靠左排、退出在最右。换色只换行内底色，这一串不变。 */
+export const LIVE_BAR_LIVE_CLASS = `${LIVE_BAR_CLASS} gap-1 pl-3 pr-2`;
+
+/** 按状态换色时那一段的底：那一档墨点色混进白底的几成（同胶囊浮着那时、并进卡里那时的 0.16，`inkWash`，不透明）。 */
+export const LIVE_BAR_WASH = 0.16;
+
+/**
+ * 在 live 里、光标停在**待处理**那一条上（或者没有光标）时那一段的底。~~待处理是默认颜色、不跟着换~~（作者 09-29）——CONTROL 10-15 定：
+ * 胶囊条整段上色是「进没进 live」的样子（作者 10-15：「让 live mode 的提示进入、进入状态与退出状态更醒目」），刚进 live 停在第一条待处理
+ * 的上时还是白的，作者看不出进没进。取金色那一档：同「提议列表」里光标那一行的底、版图那一格选中时的下划线是一家，不和已采纳（灰绿）、
+ * 已拒绝（灰）、失败（淡红）任何一档撞。写成 `rgb(…)`，同 `inkWash` 交出来的那几档一个写法。
+ */
+export const LIVE_ON_COLOR = "rgb(243, 230, 207)";
+
+/** 在 live 里时那一段的底色：待处理 / 没有光标是 `LIVE_ON_COLOR`，全部处理完用已采纳那一档，别的档跟同名那一档。 */
+export function liveBarColor(tone: HeadTone): string {
+  const ink = headToneInk(tone);
+  return ink === null ? LIVE_ON_COLOR : inkWash(ink, LIVE_BAR_WASH);
+}
+
+/**
+ * 「提议列表」那张卡的抬头那一行（`ProposalListHead`）：圆角跟着卡（12px 减 1px 描边）；下面没东西时连底边一起圆。~~胶囊并在这一行里时
+ * 这一行按状态换底色~~——胶囊挪到顶上了，这一行只有标题和收起箭头。
+ */
 export const LIVE_HEAD_CLASS =
   "flex items-start gap-1 rounded-t-[11px] px-2 py-1.5 transition-colors duration-300 last:rounded-b-[11px] motion-reduce:transition-none";
 
-/**
- * 按状态换色时那一行的底：那一档墨点色混进白底的几成（同胶囊那时的 0.16，`inkWash`，不透明）。只换底色——胶囊那时还换描边、带投影，
- * 那是一枚浮在正文上的东西要的；卡里这一行和卡同一层。
- */
-export const LIVE_HEAD_WASH = 0.16;
-
-/** 这一档那一行的底色（全部处理完用已采纳那一档）。待处理 / 没有光标不走这里：没有行内颜色，就是卡的底。 */
-export function liveHeadInkStyle(status: CardStatus): { backgroundColor: string } {
-  return { backgroundColor: inkWash(status, LIVE_HEAD_WASH) };
-}
+/** 协作栏那张卡的名字（作者 2026-10-14：「绿框部分的列表表头的 live mode 改名「提议列表」」）。卡的 `aria-label` 也是它。 */
+export const PROPOSAL_LIST_TITLE = "提议列表";
 
 /**
  * 按光标停着的那一条的状态挑配色（作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿」
  * 「已拒绝的也是显示成淡红色的，失效显示成淡灰色的，不再显示状态小签」；09-29 起跟墨点色走：「跟，但是待处理的是现在默认颜色，不跟着
- * 换；其他的都跟着变」）：**全部处理完优先**（「可以结束了」）；待处理、没有光标是平常那一行；其余几档各是自己那一档。
+ * 换；其他的都跟着变」）：**全部处理完优先**（「可以结束了」）；待处理、没有光标是平常那一枚；其余几档各是自己那一档。
  */
 export type HeadTone = "plain" | "done" | Exclude<CardStatus, "pending">;
 
@@ -99,7 +146,7 @@ export function headTone(done: boolean, status: CardStatus | null): HeadTone {
   return status;
 }
 
-/** 这一套配色取哪一档墨点色；平常那一行是 `null`。**全部处理完 = 已采纳那一档**，别的档跟同名那一档。 */
+/** 这一套配色取哪一档墨点色；平常那一枚是 `null`。**全部处理完 = 已采纳那一档**，别的档跟同名那一档。 */
 export function headToneInk(tone: HeadTone): CardStatus | null {
   if (tone === "plain") return null;
   if (tone === "done") return "adopted";
@@ -107,10 +154,8 @@ export function headToneInk(tone: HeadTone): CardStatus | null {
 }
 
 /**
- * 抬头上一颗图标钮的大小。**20px 是量出来的**（2026-10-05，headless chromium，协作栏 316 宽）：卡宽 291、抬头去掉内边距净宽 273；
- * 预览中满编一行（无「版」那一格）是 `live mode` 56 + ‹ 12/27 › 81 + ✓ ✓✓ ✕ ✎ 80 + 退出 20 + 收起 20 + 三道间距 12 = 269（✎ 2026-10-11 换成
- * 「重新抽卡」那个环，同一颗 20px 的钮，这笔账不变）。胶囊那时的
- * 24px 要多 28，22px 要多 14——计数到两位数（「12/27」）就挤下去了。
+ * 胶囊上一颗图标钮的大小。**20px**（2026-10-05 在协作栏那张卡的抬头里量出来的：卡宽 291、抬头净宽 273，满编一行 269）。挪到顶上之后那
+ * 一笔账不再卡着它（窄了按 `useFold` 收），照旧 20px：副标题那一行 36 高，放得下，不撑高。
  */
 const ICON_BUTTON = "grid h-5 w-5 shrink-0 place-items-center rounded-full";
 
@@ -133,13 +178,13 @@ export function exitButtonInkStyle(): Record<"--exit-ink" | "--exit-ink-hover", 
 }
 
 /**
- * 卡上开着的那个框：「重新抽卡」那一句话（可以不写）。框画在抬头下面（`LiveProgressCard`），开关在这一行的「重新抽卡」上。
+ * 开着的那个框：「重新抽卡」那一句话（可以不写）。框画在胶囊下面那一格（~~卡的抬头下面~~），开关在胶囊的「重新抽卡」上。
  * ~~`"reject"`：放弃的理由框，开关在 ✕ 上~~——作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃」，✕ 点一下就放弃。
  */
 export type DeckDialog = "revise" | null;
 
 /**
- * 多选开着时（`LiveProgressCard` 下面那颗「多选」）：✓ ✕ 重新抽卡作用于选中的那几条，不是光标那一条。✓✓（「到这一条为止」）和撤销
+ * 多选开着时（「提议列表」那张卡下面那颗「多选」）：✓ ✕ 重新抽卡作用于选中的那几条，不是光标那一条。✓✓（「到这一条为止」）和撤销
  * （这一条）说的都是光标那一条，多选时不摆。
  */
 export type DeckBatch = {
@@ -152,36 +197,200 @@ export type DeckBatch = {
   onReject: () => void;
 };
 
-export function LiveHead({
-  open,
-  onToggle,
-  dialog,
-  onDialog,
-  batch,
-  running,
-}: {
-  /** 下面那块（计数、多选、队列）开着没有。抬头这一行收不起来。 */
-  open: boolean;
-  onToggle: () => void;
-  dialog: DeckDialog;
-  onDialog: (next: DeckDialog) => void;
-  /** 多选开着就是选中的那几条；没开是 `null`。 */
-  batch: DeckBatch | null;
-  /** 卡上一趟批量正在走（多选 ✓ / 重新抽卡）。走着的时候光标那一条的几颗也按不下去。 */
-  running: boolean;
-}) {
+/** 收到第几档（见文件头「放不下的时候」）。 */
+export const FOLD_LABEL = 1;
+export const FOLD_DECK = 2;
+export const FOLD_STEPS = 3;
+
+/**
+ * 量着收：每次画之前（layout effect）和那一格 / 胶囊变宽变窄时（`ResizeObserver`，`flushSync` 赶在这一帧画之前）比一次。
+ *
+ * `need[k]` 记的是上一次停在第 k 档时胶囊的自然宽：放不下就进一档；够得上上一档量过的宽就退一档。内容一变（`key`：第几处、几版、哪几颗
+ * 批阅钮、多选开没开……）量过的数作废，从第 0 档重新量——同一帧里接连几次重排，画出来的只有最后那一档。上一档量过的数偏小（内容变宽了
+ * 没换 key）时会退回去、放不下、再进来，进来那一下就记下了新数，不来回跳。
+ */
+function useFold(box: RefObject<HTMLElement | null>, row: RefObject<HTMLElement | null>, key: string, max: number): number {
+  const [fold, setFold] = useState(0);
+  const foldRef = useRef(0);
+  foldRef.current = fold;
+  const need = useRef<number[]>([]);
+  const keyRef = useRef(key);
+  const check = () => {
+    const room = box.current?.clientWidth ?? 0;
+    const width = row.current?.offsetWidth ?? 0;
+    const at = foldRef.current;
+    if (row.current === null) return at;
+    need.current[at] = width;
+    if (width > room && at < max) return at + 1;
+    const back = at > 0 ? need.current[at - 1] : undefined;
+    if (back !== undefined && back <= room) return at - 1;
+    return at;
+  };
+  useLayoutEffect(() => {
+    if (keyRef.current !== key) {
+      keyRef.current = key;
+      need.current = [];
+      if (foldRef.current !== 0) {
+        setFold(0);
+        return;
+      }
+    }
+    const next = check();
+    if (next !== foldRef.current) setFold(next);
+  });
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(() => {
+      const next = check();
+      if (next !== foldRef.current) flushSync(() => setFold(next));
+    });
+    if (box.current !== null) observer.observe(box.current);
+    if (row.current !== null) observer.observe(row.current);
+    return () => observer.disconnect();
+    // 挂上时接一次就够：两个节点跟着这个组件一起挂、一起卸。
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return fold;
+}
+
+/** 胶囊下面那一格多宽、离视口两边至少留多少。 */
+const BELOW_WIDTH = 320;
+const BELOW_MARGIN = 8;
+
+/**
+ * 胶囊下面那一格摆在哪：胶囊条底下 6px，**左边和胶囊条的左沿对齐**（按钮都从左边排起，框、进度贴着按钮出来），左右夹在视口里——右边那一格
+ * 拖到最窄（260）比这一格窄，往右伸会出屏，就往左让。
+ */
+function belowPlace(anchor: HTMLElement | null): { left: number; top: number; width: number } {
+  const width = Math.min(BELOW_WIDTH, Math.max(window.innerWidth - 2 * BELOW_MARGIN, 0));
+  const rect = anchor?.getBoundingClientRect();
+  if (rect === undefined) return { left: BELOW_MARGIN, top: 0, width };
+  const left = Math.min(Math.max(rect.left + BELOW_MARGIN, BELOW_MARGIN), Math.max(window.innerWidth - BELOW_MARGIN - width, BELOW_MARGIN));
+  return { left, top: rect.bottom + 6, width };
+}
+
+function useBelowPlace(anchor: RefObject<HTMLElement | null>, shown: boolean) {
+  const [place, setPlace] = useState(() => belowPlace(null));
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const measure = () =>
+      setPlace((held) => {
+        const next = belowPlace(anchor.current);
+        return held.left === next.left && held.top === next.top && held.width === next.width ? held : next;
+      });
+    measure();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    if (anchor.current !== null) observer?.observe(anchor.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [shown, anchor]);
+  return place;
+}
+
+/** 内容的样子，变了就重新量（`useFold` 的 `key`）。 */
+function deckShape(deck: LiveDeckHandle | null): string {
+  if (deck === null) return "-";
+  return [deck.adopt, deck.reject, deck.revise, deck.undo].map((one) => (one === null ? 0 : 1)).join("") + (deck.working ?? "");
+}
+
+/**
+ * 胶囊条（`TopBar` 底下副标题那一行里、右边那一格正上方那一段，见文件头「它摆在哪」）。四种样子：
+ *
+ * 1. 这条对话一条待处理的都没有、也不在 live 里：什么都不画、不上色（`data-live-bar="none"`）；
+ * 2. 不在 live 里、有待处理的：「待处理 N 条」+ 一颗「进入」图标钮（`liveEnter`），像在提醒你可以进（`"invite"`）；
+ * 3. 在 live 里（点进入的，或者 AI 一轮提议顺势进来的）：**整段上色**（`liveBarColor`），里面是胶囊的全部按钮（`"live"`）；
+ * 4. 退出：回到 2 或 1，颜色收回有个过渡（`prefers-reduced-motion` 时不动）。
+ */
+export function LiveBar() {
   const session = useSession();
+  const ui = useLiveDeckUi();
   const nav = session.liveNav;
   const previewing = session.liveActive && nav !== null;
   const scrub = useScrubberHover(previewing);
-  if (!previewing || nav === null) return <IdleHead />;
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const belowRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
+  const key =
+    nav === null || !previewing
+      ? "off"
+      : [nav.at, nav.total, nav.done ? 1 : 0, session.liveVersions?.ids.length ?? 0, deckShape(session.liveDeck), ui.batch === null ? "" : "batch"].join("|");
+  const fold = useFold(boxRef, rowRef, key, FOLD_STEPS);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const folded = fold >= FOLD_DECK;
+  // 放得下了（退回第 0、1 档）、或者退出了：「···」那一组跟着收。
+  useEffect(() => {
+    if (!folded || !previewing) setMoreOpen(false);
+  }, [folded, previewing]);
+  const applying = session.liveApplying;
+  const checkAllNote = session.liveBatchNote;
+  const strip = previewing && (ui.revising || applying !== null || checkAllNote !== null || ui.batchNote !== null);
+  const more = previewing && folded && moreOpen;
+  const belowShown = strip || more;
+  const place = useBelowPlace(barRef, belowShown);
+  // 「···」摊开那一组：点外面、按 Esc 收起（同别处弹出来的东西）。
+  useEffect(() => {
+    if (!more) return;
+    const onDown = (event: globalThis.PointerEvent) => {
+      const target = event.target instanceof Node ? event.target : null;
+      if (target === null) return;
+      if (belowRef.current?.contains(target) || moreRef.current?.contains(target)) return;
+      setMoreOpen(false);
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [more]);
 
-  // 只有一条不出拖动条：没得拖。批阅框开着时也不出——它会盖在框上。
-  const scrubbable = nav.total > 1 && dialog === null;
+  if (!previewing || nav === null) {
+    const pending = session.livePending;
+    return (
+      <div
+        ref={barRef}
+        data-live-bar={pending > 0 ? "invite" : "none"}
+        className={`${LIVE_BAR_CLASS} px-3`}
+      >
+        {pending > 0 && (
+          /*
+            第 2 种（作者 2026-10-15：「未进入 live mode 前，只要当前对话有未完成提议，胶囊部分即开始显示 待审阅xx条（或者现在提示的文案）字样，
+            可以点击 进入 icon 按钮进入 livemode」）：文案照旧是「待处理 N 条」（`livePending`，和进入之后排进队列的同一份）。不铺底色——铺满
+            底色是第 3 种「在 live 里」的样子；这一种是一颗描边的小胶囊，一个不跳的点，像在提醒，不像已经进去了。~~在协作栏那张卡的抬头里~~
+            （10-14 原单还留在卡里，10-15 补充单挪到这里）。
+          */
+          <span data-live-invite="" className="flex min-w-0 items-center gap-1.5 rounded-full border border-[#e3cfae] bg-[#fdf8ef] py-0.5 pl-2 pr-0.5">
+            <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#c59a62]" />
+            <span data-live-pending="" className="min-w-0 truncate whitespace-nowrap text-[12px] leading-5 text-[#7a5a2e]">
+              待处理 {pending} 条
+            </span>
+            <button
+              type="button"
+              aria-label="进入 live mode"
+              title="进入 live mode"
+              onClick={session.liveEnter}
+              className={`${ICON_BUTTON} text-[13px] text-[#8b6a3c] transition-colors hover:bg-[#f3e6cf] hover:text-[#5b3f17]`}
+            >
+              <Glyph name="enter" />
+            </button>
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  // 只有一条不出拖动条：没得拖。批阅框开着时也不出：作者正在框里写字（~~它会盖在框上~~——条现在摆在框底下，不盖，但悬停一下就弹出来照样碍事）。
+  const scrubbable = nav.total > 1 && ui.dialog === null;
   const scrubbing = scrubbable && scrub.open;
   const tone = headTone(nav.done, nav.status);
-  const toneInk = headToneInk(tone);
-  const applying = session.liveApplying !== null;
+  const locked = applying !== null || ui.running;
 
   /*
     ✓✓「一次同意到这一条」（作者 2026-09-27：「✓ 后面再加一个 重叠的 ✓ icon按钮……表示从开始到现在的都一次性同意」）：队列里第 1 处
@@ -199,11 +408,11 @@ export function LiveHead({
   const checkAll = () => {
     const ids = checkAllIds;
     const placeOf = (itemId: string) => rows.findIndex((row) => row.itemId === itemId) + 1;
-    onDialog(null);
+    ui.setDialog(null);
     /*
       同卡上多选 ✓ 那一个入口（`adoptInOrder`）：同一套落定 / 重判 / 冻结 / 停下规矩；进度（「正在应用 3 / 7」）由会话那一层记、画在
-      抬头下面。走完跳到下一条待处理的（一条都不剩才停在最后写成那一条的正式页面），**不留话**——跳过去那一下就是回音（作者 2026-09-28：
-      「全部完成就消失」）；中途停下跳到停下的那一条，抬头下面换成停下那一句。
+      胶囊下面那一格。走完跳到下一条待处理的（一条都不剩才停在最后写成那一条的正式页面），**不留话**——跳过去那一下就是回音（作者
+      2026-09-28：「全部完成就消失」）；中途停下跳到停下的那一条，胶囊下面换成停下那一句。
     */
     const started = adoptInOrder(session.liveDeckFor, ids, ({ written, stop }) => {
       if (stop === null) return;
@@ -222,135 +431,267 @@ export function LiveHead({
     if (!started) session.setLiveBatchNote("一次同意没开始：这几条此刻采纳不了。");
   };
 
+  // 第 3 档折进「···」的那一对。
+  const steps = (
+    <span className="flex shrink-0 items-center">
+      <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
+      <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
+    </span>
+  );
+  const deckButtons = (
+    <DeckButtons
+      deck={session.liveDeck}
+      locked={locked}
+      dialog={ui.dialog}
+      onDialog={(next) => {
+        // 开了批阅框就收起 ✓✓ 那一句：框和那一句都在胶囊下面，一次只说一件事。
+        if (next !== null) session.setLiveBatchNote(null);
+        ui.setDialog(next);
+      }}
+      batch={ui.batch}
+      checkAll={{
+        count: checkAllIds.length,
+        title: checkAllTitle,
+        disabled:
+          checkAllIds.length === 0 ||
+          locked ||
+          (session.liveDeck?.busy ?? false) ||
+          (session.liveDeck?.working ?? null) !== null,
+        onClick: checkAll,
+      }}
+    />
+  );
+
   return (
     <div
-      data-live-head=""
+      ref={barRef}
+      data-live-bar="live"
+      data-live-capsule=""
       /*
-        一条待处理的都不剩了（`liveNav.done`，和卡上「待处理 X」同一个口径）：这一行换成「完成」那一档的底，退出那一颗成为最醒目的
+        一条待处理的都不剩了（`liveNav.done`，和卡上「待处理 X」同一个口径）：换成「完成」那一档的底，退出那一颗成为最醒目的
         （作者 2026-09-27）。撤销一条、AI 又提了新的进了这次队列，就又回到平常的样子。
       */
       data-live-done={nav.done ? "" : undefined}
       // **按光标停着的那一条的状态换底色，不摆状态小签**（作者 2026-09-27，见 `headTone`）。读屏照样知道：下面那一段 `sr-only`。
       data-live-adopted={nav.status === "adopted" ? "" : undefined}
       data-live-tone={tone}
+      data-live-fold={fold}
       role="group"
       aria-label="live mode 导航"
-      className={LIVE_HEAD_CLASS}
-      style={toneInk === null ? undefined : liveHeadInkStyle(toneInk)}
+      className={LIVE_BAR_LIVE_CLASS}
+      style={{ backgroundColor: liveBarColor(tone) }}
     >
       {/*
         ~~光标停着的那一处要说的一句，摆成一颗小签（`data-live-note`）：已应用 / 已拒绝 / 失败~~——作者 2026-09-27：「不再显示状态小签」，
-        状态由这一行的底色说。**读屏照样要知道**：那个词留成一段看不见的文字，屏幕上不占位。直接挂在这一行下面（不进左边那一段）：
-        「屏幕上看得见的那几格里没有这几个词」那条判据按这一行的直接子元素数。
+        状态由底色说。**读屏照样要知道**：那个词留成一段看不见的文字，屏幕上不占位。
       */}
       {nav.note !== null && (
         <span data-live-status="" className="sr-only">
           {nav.note}
         </span>
       )}
-      {/* 左边那一段：放不下时自己折行，排在最后的批阅那一组先下去（见文件头）。 */}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-1">
-        <span className="shrink-0 text-[12px] font-medium leading-5 text-[#5b5047]">live mode</span>
-        {/*
-          「‹ 1/27 ›」（作者 09-26：「1/27 ‹ › 改成 ‹ 1/27 ›」）。**这一格永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`，1024 档
-          那次事故来的口径：真挤的那一下，被压的不该是它）。
-        */}
-        <span className="flex shrink-0 items-center">
-          <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
-          <span
-            ref={scrub.countRef}
-            data-live-count=""
-            onMouseEnter={scrub.enterCount}
-            onMouseLeave={scrub.leaveCount}
-            className="shrink-0 cursor-default whitespace-nowrap px-0.5 text-[13px] font-medium leading-5 tabular-nums text-[#4d4540]"
-          >
-            {/*
-              **写成 `7/14`**（作者 2026-09-18：「A/B，比如一共14处这是第7处就是7/14」）。没有正在看的那一处时 `at` 是 0，`0/14` 读不通，
-              只报总数（`共 14 处` 是一句完整的话）。
-            */}
-            {nav.at === 0 ? `共 ${nav.total} 处` : `${nav.at}/${nav.total}`}
+      {/*
+        左边那一截：多宽由这一段分（`contain: inline-size`），内容不撑它；放不下按 `useFold` 一档一档收（文件头「放不下的时候」）。收到
+        最后一档还放不下就裁，不出横向滚动。退出那一颗不在这一截里，永远在最右。
+      */}
+      <div ref={boxRef} data-live-capsule-slot="" className="flex min-w-0 flex-1 items-center overflow-x-clip [contain:inline-size]">
+        <div ref={rowRef} className="flex w-max shrink-0 items-center gap-1">
+          {fold < FOLD_LABEL && (
+            <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-[#5b5047]">live mode</span>
+          )}
+          {/*
+            ~~「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮还在生成、还在自动跟着跳（`session.liveCarousel`）~~——作者
+            2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」没有轮播，这一句不再有。
+          */}
+          {/*
+            「‹ 1/27 ›」（作者 09-26：「1/27 ‹ › 改成 ‹ 1/27 ›」）。**计数永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`，1024 档
+            那次事故来的口径：真挤的那一下，被压的不该是它）。收到第 3 档 ‹ › 折进「···」，计数照样在。
+          */}
+          <span className="flex shrink-0 items-center">
+            {fold < FOLD_STEPS && <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />}
+            <span
+              ref={scrub.countRef}
+              data-live-count=""
+              onMouseEnter={scrub.enterCount}
+              onMouseLeave={scrub.leaveCount}
+              className="shrink-0 cursor-default whitespace-nowrap px-0.5 text-[13px] font-medium leading-5 tabular-nums text-[#4d4540]"
+            >
+              {/*
+                **写成 `7/14`**（作者 2026-09-18：「A/B，比如一共14处这是第7处就是7/14」）。没有正在看的那一处时 `at` 是 0，`0/14` 读不通，
+                只报总数（`共 14 处` 是一句完整的话）。
+              */}
+              {nav.at === 0 ? `共 ${nav.total} 处` : `${nav.at}/${nav.total}`}
+            </span>
+            {fold < FOLD_STEPS && <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />}
           </span>
-          <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
-        </span>
-        <VersionPicker />
-        <DeckButtons
-          deck={session.liveDeck}
-          locked={applying || running}
-          dialog={dialog}
-          onDialog={(next) => {
-            // 开了批阅框就收起 ✓✓ 那一句：框和那一句都在抬头下面，一次只说一件事。
-            if (next !== null) session.setLiveBatchNote(null);
-            onDialog(next);
-          }}
-          batch={batch}
-          checkAll={{
-            count: checkAllIds.length,
-            title: checkAllTitle,
-            disabled:
-              checkAllIds.length === 0 ||
-              applying ||
-              running ||
-              (session.liveDeck?.busy ?? false) ||
-              (session.liveDeck?.working ?? null) !== null,
-            onClick: checkAll,
-          }}
-        />
+          {!folded && <VersionPicker />}
+          {!folded && deckButtons}
+          {folded && (
+            <button
+              ref={moreRef}
+              type="button"
+              data-live-more-toggle=""
+              aria-expanded={moreOpen}
+              aria-label={moreOpen ? "收起批阅按钮" : "展开批阅按钮"}
+              title={moreOpen ? "收起批阅按钮" : "展开批阅按钮"}
+              onClick={() => setMoreOpen(!moreOpen)}
+              className={`${ICON_BUTTON} text-[12px] tracking-tighter text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] ${moreOpen ? "bg-[#f2eee8]" : ""}`}
+            >
+              <Glyph name="more" />
+            </button>
+          )}
+        </div>
       </div>
-      {/* 右边那一段：退出、收起箭头。不参与折行，始终在第一行最右（高度和左边一行对齐）。 */}
-      <span className="flex h-5 shrink-0 items-center">
-        <button
-          type="button"
-          aria-label="退出 live mode"
-          title="退出 live mode"
-          onClick={session.liveExit}
-          className={nav.done ? EXIT_BUTTON_DONE_CLASS : EXIT_BUTTON_CLASS}
-          style={nav.done ? (exitButtonInkStyle() as CSSProperties) : undefined}
-        >
-          {nav.done ? "退出" : <Glyph name="exit" />}
-        </button>
-        <HeadCaret open={open} onToggle={onToggle} />
-      </span>
+      <button
+        type="button"
+        aria-label="退出 live mode"
+        title="退出 live mode"
+        onClick={session.liveExit}
+        className={nav.done ? EXIT_BUTTON_DONE_CLASS : EXIT_BUTTON_CLASS}
+        style={nav.done ? (exitButtonInkStyle() as CSSProperties) : undefined}
+      >
+        {nav.done ? "退出" : <Glyph name="exit" />}
+      </button>
+      {belowShown &&
+        createPortal(
+          <div
+            ref={belowRef}
+            data-live-below=""
+            style={{ left: place.left, top: place.top, width: place.width }}
+            className={`fixed ${LAYER.popup} flex flex-col items-start gap-1.5`}
+          >
+            {more && (
+              <div
+                data-live-more=""
+                className="flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[#e4d9cb] bg-[#fbf8f3] px-1.5 py-0.5 shadow-[0_8px_22px_rgba(73,58,43,0.16)]"
+              >
+                {fold >= FOLD_STEPS && steps}
+                <VersionPicker />
+                {deckButtons}
+              </div>
+            )}
+            {strip && (
+              <CapsuleStrip
+                revising={ui.revising}
+                selecting={ui.selecting}
+                chosen={ui.chosen.length}
+                onSend={ui.sendRevise}
+                onCancel={() => ui.setDialog(null)}
+                applying={applying}
+                checkAllNote={checkAllNote}
+                onDismissCheckAll={() => session.setLiveBatchNote(null)}
+                batchNote={ui.batchNote}
+              />
+            )}
+          </div>,
+          document.body,
+        )}
       {scrubbing && (
-        <Scrubber at={nav.at} rows={session.liveProgress ?? []} onJump={session.liveJump} hover={scrub} />
+        <Scrubber
+          at={nav.at}
+          rows={session.liveProgress ?? []}
+          onJump={session.liveJump}
+          hover={scrub}
+          below={belowShown ? belowRef : null}
+        />
       )}
     </div>
   );
 }
 
 /**
- * 不在预览时那一行：`live mode` ·「待处理 N 条」/「没有待处理的提议」·「进入」（N = 0 不摆）。
- *
- * N 就是进入预览会排进队列的那几条（`session.livePending`，和算队列同一份：失败的、定位不住的不在里面）。「进入」此刻算队列、落在第一条
- * 上（`session.liveEnter`）。**这一态没有收起箭头**：下面没有东西可收（~~展开后那一句「待处理 N 条」~~ 现在就在这一行上）。
+ * 胶囊下面那一格（~~`LiveProgressCard` 里抬头下面那一格~~，作者 2026-10-14 胶囊挪到顶上，这一格跟着走）：「重新抽卡」那个框、一趟「一起
+ * 采纳」的进度、停下那一句、多选批量走完那一句。都是胶囊上的按钮引出来的。
  */
-function IdleHead() {
-  const session = useSession();
-  const pending = session.livePending;
+function CapsuleStrip({
+  revising,
+  selecting,
+  chosen,
+  onSend,
+  onCancel,
+  applying,
+  checkAllNote,
+  onDismissCheckAll,
+  batchNote,
+}: {
+  revising: boolean;
+  selecting: boolean;
+  chosen: number;
+  onSend: (text: string) => void;
+  onCancel: () => void;
+  applying: { done: number; total: number } | null;
+  checkAllNote: string | null;
+  onDismissCheckAll: () => void;
+  batchNote: string | null;
+}) {
   return (
-    <div data-live-head="" className={`${LIVE_HEAD_CLASS} items-center`}>
-      <span className="shrink-0 text-[12px] font-medium leading-5 text-[#5b5047]">live mode</span>
-      <span
-        data-live-panel-idle=""
-        className={`min-w-0 flex-1 truncate text-[12px] leading-5 ${pending === 0 ? "text-[#81766d]" : "text-[#5a5149]"}`}
-      >
-        {pending === 0 ? "没有待处理的提议" : `待处理 ${pending} 条`}
-      </span>
-      {pending > 0 && (
-        <button
-          type="button"
-          aria-label="进入 live mode"
-          title="进入 live mode"
-          onClick={session.liveEnter}
-          className="shrink-0 rounded-md border border-[#d8cfc4] bg-white px-2 text-[12px] leading-5 text-[#5c554e] transition hover:bg-[#f7f3ec]"
-        >
-          进入
-        </button>
+    <div
+      data-live-strip=""
+      className="flex w-full flex-col gap-1.5 rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] px-3 py-2 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+    >
+      {revising && (
+        <div data-live-deck-dialog="">
+          {selecting && (
+            <p className="text-[12px] leading-5 text-[#81766d]">
+              这句话会按次序对选中的 {chosen} 条各发一轮，前一轮回完再发下一轮。
+            </p>
+          )}
+          <ReviseBox onSend={onSend} onCancel={onCancel} />
+        </div>
+      )}
+      {/*
+        一趟「一起采纳」正在走：转圈 + 「正在应用 3 / 7」（已经写成几条 / 一共几条，每写成一条更新；作者 2026-09-28：「全部应用按钮，
+        应该在loading动画（如胶囊下方出现一个正在应用的转圈icon）时显示进度」）；停下时换成停下那一句；全部写成就什么都不留。
+      */}
+      {applying !== null ? (
+        <div data-live-applying="" role="status" className="flex items-center gap-2 text-[12px] leading-5 text-[#5a5149]">
+          <span className="text-[13px] text-[#8b7a66]">
+            <Spinner />
+          </span>
+          <span data-live-applying-text="">
+            正在应用 {applying.done} / {applying.total}
+          </span>
+        </div>
+      ) : (
+        checkAllNote !== null && (
+          <div data-live-check-all-note="" className="flex items-start gap-2">
+            <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#8b5716]">{checkAllNote}</p>
+            <button
+              type="button"
+              aria-label="收起这句话"
+              onClick={onDismissCheckAll}
+              className="shrink-0 rounded-full px-1 text-[13px] leading-5 text-[#a0958a] transition-colors hover:text-[#5a5149]"
+            >
+              ×
+            </button>
+          </div>
+        )
+      )}
+      {batchNote !== null && (
+        <p data-live-batch-note="" role="status" className="text-[12px] leading-5 text-[#8b5716]">
+          {batchNote}
+        </p>
       )}
     </div>
   );
 }
 
-/** 收起 / 展开下面那块（计数、多选、队列）。抬头这一行和它上面的按钮收起时照样在、照样能按。 */
+/**
+ * 「提议列表」那张卡的抬头那一行（作者 2026-10-14：「绿框部分的列表表头的 live mode 改名「提议列表」，仅保留该标题、右上角的收缩按钮，
+ * 与下方列表」）。**进没进 live 都只有标题和收起箭头**：~~`live mode` · ‹ n/N › · 版 · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起箭头~~（10-05 胶囊并进
+ * 这一行，10-14 挪到顶上，`LiveBar`）；~~不在预览时 `live mode` ·「待处理 N 条」·「进入」~~（10-14 原单还留在这里，10-15 补充单挪到顶上那一段
+ * 的第 2 种样子）。
+ */
+export function ProposalListHead({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <div data-live-head="" className={`${LIVE_HEAD_CLASS} items-center`}>
+      <span className="min-w-0 flex-1 truncate text-[12px] font-medium leading-5 text-[#5b5047]">{PROPOSAL_LIST_TITLE}</span>
+      <HeadCaret open={open} onToggle={onToggle} />
+    </div>
+  );
+}
+
+/** 收起 / 展开下面那块（计数、多选、队列）。抬头这一行收起时照样在。 */
 function HeadCaret({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const label = open ? "收起队列" : "展开队列";
   return (
@@ -435,18 +776,20 @@ const SCRUB_WIDTH = 320;
 const SCRUB_MARGIN = 8;
 
 /**
- * 拖动条摆在哪：计数正下方、以计数的中线为轴，左右夹在视口里（协作栏贴着右边，320 宽的条从中线往右伸会出屏）。
+ * 拖动条摆在哪：计数正下方、以计数的中线为轴，左右夹在视口里（胶囊靠右，320 宽的条从中线往右伸会出屏）。胶囊下面那一格开着（框、进度、
+ * 「···」那一组）就摆在那一格底下，两样不叠。
  *
  * **只在打开时、窗口变了 / 外面滚了时量**，不跟着计数变：拖到下一条计数从「9/27」变成「10/27」，中线挪几像素，条跟着挪的话格子就在
  * 指针底下换了位置（胶囊那时「定宽、以中线为轴」的同一条理由）。
  */
-function scrubPlace(count: HTMLElement | null): { left: number; top: number; width: number } {
+function scrubPlace(count: HTMLElement | null, below: HTMLElement | null): { left: number; top: number; width: number } {
   const rect = count?.getBoundingClientRect();
   const width = Math.min(SCRUB_WIDTH, Math.max(window.innerWidth - 2 * SCRUB_MARGIN, 0));
   if (rect === undefined) return { left: SCRUB_MARGIN, top: 0, width };
   const center = rect.left + rect.width / 2;
   const left = Math.min(Math.max(center - width / 2, SCRUB_MARGIN), Math.max(window.innerWidth - SCRUB_MARGIN - width, SCRUB_MARGIN));
-  return { left, top: rect.bottom + 4, width };
+  const floor = below?.getBoundingClientRect().bottom ?? rect.bottom;
+  return { left, top: Math.max(rect.bottom, floor) + 4, width };
 }
 
 /**
@@ -454,36 +797,40 @@ function scrubPlace(count: HTMLElement | null): { left: number; top: number; wid
  * 拖动 / 点一下就跳到那一条（`scrubIndexAt`：到每一章章首有轻的吸附和阻尼）；拿到焦点后 ←/→ 一条一条走、Home/End 到头尾。
  * 底下一行小字说当前这一条落在哪一章——章名不往条上挤。
  *
- * **portal 到 `<body>`、`fixed`、`popup` 那一档**（`layers.ts`）：抬头在协作栏那一格里，那一格和它外面几层都 `overflow` 着，贴着抬头
- * 绝对定位会被裁掉；临时弹出、要作者当下处理的东西压着浮窗。~~跟着胶囊那一层走、胶囊整层抬到 `popup`~~——胶囊没了。
+ * **portal 到 `<body>`、`fixed`、`popup` 那一档**（`layers.ts`）：贴着胶囊绝对定位会被外面哪一层的 `overflow` 裁掉（~~抬头在协作栏
+ * 那一格里~~，10-14 挪到顶上，理由照旧）；临时弹出、要作者当下处理的东西压着浮窗。~~跟着胶囊那一层走、胶囊整层抬到 `popup`~~。
  */
 function Scrubber({
   at,
   rows,
   onJump,
   hover,
+  below,
 }: {
   at: number;
   rows: readonly LiveProgressRow[];
   onJump: (index: number) => void;
   hover: ScrubHover;
+  /** 胶囊下面那一格（开着时）：条摆在它底下。 */
+  below: RefObject<HTMLDivElement | null> | null;
 }) {
   const total = rows.length;
   const segments = scrubSegments(rows.map((row) => row.section));
   const starts = segments.map((segment) => segment.start);
   const current = at - 1;
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const [place, setPlace] = useState(() => scrubPlace(hover.countRef.current));
+  const [place, setPlace] = useState(() => scrubPlace(hover.countRef.current, below?.current ?? null));
   useLayoutEffect(() => {
-    const measure = () => setPlace(scrubPlace(hover.countRef.current));
+    const measure = () => setPlace(scrubPlace(hover.countRef.current, below?.current ?? null));
+    measure();
     window.addEventListener("resize", measure);
-    // 捕获阶段：协作栏那一格自己滚（`data-collab-scroll`）也算，计数跟着挪了。
+    // 捕获阶段：哪一层自己滚也算（~~协作栏那一格自己滚，计数跟着挪了~~：计数在顶栏上了，留着无妨）。
     window.addEventListener("scroll", measure, true);
     return () => {
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
     };
-  }, [hover.countRef]);
+  }, [hover.countRef, below]);
   /**
    * 正拖着的那一下：哪根指针、最后跳到了第几条。阻尼按「最后跳到的」算，不按画面上的 `current`——拖得快时画面可能还是上一拍。
    */

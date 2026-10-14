@@ -214,6 +214,51 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M13.2 8H6.8" />
     </svg>
   ),
+  /*
+   * 胶囊条上「进入 live mode」那一颗（`variants/LiveHead.tsx` 的 `LiveBar`，作者 2026-10-15：「可以点击 进入 icon 按钮进入 livemode」）：`exit`
+   * 那一扇门左右翻过来、箭头往里走（各家「登录」的那个样子），和退出那一颗一眼是一对。粗细同 `exit`。
+   */
+  enter: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="enter" className="h-[1em] w-[1em]">
+      <path d="M9.4 2.6h2.8a1.2 1.2 0 0 1 1.2 1.2v8.4a1.2 1.2 0 0 1-1.2 1.2H9.4" />
+      <path d="M6 5l3 3-3 3" />
+      <path d="M9 8H2.6" />
+    </svg>
+  ),
+  /*
+   * 「提议列表」每一行最右边那一颗状态（`variants/LiveProgressCard.tsx`，作者 2026-10-15：「待处理列表中，最右侧点不够醒目，可以已经通过的显示
+   * ✓ icon。拒绝的显示 错误 icon等」）。~~一颗墨点~~：待处理亮绿、已采纳灰绿，读起来正好反了。形状自己分得出（颜色照旧是各档的墨点色）：
+   * 待处理一个空心圈（还没处理，不画结论）、已采纳 ✓、已拒绝 ✕、失败 !（圈里一道竖一个点）、已作废 / 已过期 ⊘、已撤回走 `undo`。
+   * 比别的图标粗一档（1.8）：这几颗只有 10px 上下，1.4 细得看不清。
+   */
+  statusPending: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" data-icon="status-pending" className="h-[1em] w-[1em]">
+      <circle cx="8" cy="8" r="4.2" />
+    </svg>
+  ),
+  statusAdopted: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" data-icon="status-adopted" className="h-[1em] w-[1em]">
+      <path d="M3.2 8.6l3.1 3.1 6.5-7.4" />
+    </svg>
+  ),
+  statusRejected: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" data-icon="status-rejected" className="h-[1em] w-[1em]">
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  ),
+  statusFailed: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" data-icon="status-failed" className="h-[1em] w-[1em]">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.8v3.8" />
+      <path d="M8 11.2v0.1" />
+    </svg>
+  ),
+  statusVoid: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" data-icon="status-void" className="h-[1em] w-[1em]">
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M4 12l8-8" />
+    </svg>
+  ),
   /* 浮窗左上、列表每一行上的「最小化」：一道横线（同各家窗口的最小化）。粗细同 `floatWindow`。 */
   minimize: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" className="h-[1em] w-[1em]">

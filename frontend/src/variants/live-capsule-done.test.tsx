@@ -4,7 +4,7 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
-import { EXIT_BUTTON_CLASS, EXIT_BUTTON_DONE_CLASS, LIVE_HEAD_CLASS, LIVE_HEAD_WASH } from "./LiveHead";
+import { EXIT_BUTTON_CLASS, EXIT_BUTTON_DONE_CLASS, LIVE_BAR_LIVE_CLASS, LIVE_BAR_WASH, LIVE_ON_COLOR } from "./LiveHead";
 import { inkWash, type CardStatus } from "../statusWords";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -123,16 +123,16 @@ function open() {
   enterLiveThread();
 }
 
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const exitButton = () => within(capsule()).getByRole("button", { name: "退出 live mode" });
 const done = () => capsule().dataset.liveDone !== undefined;
 
 async function enter(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
@@ -140,22 +140,23 @@ async function enter(n: number) {
 /**
  * 按墨点色换过色的那一行（09-29 起，作者：「跟，但是待处理的是现在默认颜色，不跟着换；其他的都跟着变」）：~~完成那一套 `CAPSULE_DONE_BODY_CLASS`
  * / 已拒绝那一套 `CAPSULE_REJECTED_BODY_CLASS`~~，形状类 + 那一档墨点色的淡底（全部处理完 = 已采纳那一档）。~~形状类换一串
- * （`CAPSULE_INK_BODY_CLASS`）~~：抬头那一行的形不随状态变（`LIVE_HEAD_CLASS`），颜色全在行内的底色上。
+ * （`CAPSULE_INK_BODY_CLASS`）~~：形不随状态变（~~`LIVE_HEAD_CLASS`，抬头那一行~~ 10-14 挪到顶上的胶囊条，`LIVE_BAR_LIVE_CLASS`），颜色全在行内的底色上。
  */
 function expectInk(ink: CardStatus) {
-  expect(capsule().className).toBe(LIVE_HEAD_CLASS);
-  expect(capsule().style.backgroundColor).toBe(inkWash(ink, LIVE_HEAD_WASH));
+  expect(capsule().className).toBe(LIVE_BAR_LIVE_CLASS);
+  expect(capsule().style.backgroundColor).toBe(inkWash(ink, LIVE_BAR_WASH));
 }
 
 /**
- * 平常那一行：没有「完成」记号，没有行内底色（就是卡的底），退出钮是平常那一颗图标钮（不写字）。~~胶囊是平常那一份类
- * （`CAPSULE_BODY_CLASS`）~~：形不随状态变，平常与否看有没有行内底色。
+ * 平常那一段（光标停在待处理的上）：没有「完成」记号，退出钮是平常那一颗图标钮（不写字）。~~没有行内底色（就是卡的底）~~——CONTROL 10-15 定：
+ * 胶囊条整段上色是「在 live 里」的样子，待处理那一条也上金色那一档（`LIVE_ON_COLOR`），不然刚进 live 时整段还是白的。~~胶囊是平常那一份类
+ * （`CAPSULE_BODY_CLASS`）~~：形不随状态变。
  */
 function expectOrdinary() {
   expect(done()).toBe(false);
   expect(capsule()).not.toHaveAttribute("data-live-adopted");
-  expect(capsule().className).toBe(LIVE_HEAD_CLASS);
-  expect(capsule().style.backgroundColor).toBe("");
+  expect(capsule().className).toBe(LIVE_BAR_LIVE_CLASS);
+  expect(capsule().style.backgroundColor).toBe(LIVE_ON_COLOR);
   expect(exitButton().className).toBe(EXIT_BUTTON_CLASS);
   expect(exitButton().textContent).toBe("");
 }

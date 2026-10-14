@@ -162,7 +162,7 @@ function open(): () => Session {
   };
 }
 
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => {
   const found = screen.queryByRole("group", { name: "live mode 导航" });
   if (found === null) throw new Error("胶囊不在");
@@ -178,9 +178,9 @@ const track = () => screen.getByRole("slider", { name: "拖动切换到第几处
 
 /** 进 live mode，停在第 1 处。 */
 async function enter(n: number): Promise<void> {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(count().textContent).toBe(`1/${n}`));
 }
 
@@ -430,7 +430,7 @@ describe("live 胶囊的拖动条", () => {
     expect(scrubber()).not.toBeNull();
     fireEvent.click(within(capsule()).getByRole("button", { name: "退出 live mode" }));
     await waitFor(() => expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull());
-    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(count().textContent).toBe("1/6"));
     expect(scrubber()).toBeNull();
   });
@@ -543,19 +543,21 @@ describe("live 卡抬头的拖动条弹在 `popup` 那一档", () => {
     }
   });
 
-  it("停下那一句在卡里、抬头下面，不弹出来、不带层级；收起这句话就没了", async () => {
+  // ~~「停下那一句在卡里、抬头下面，不弹出来、不带层级」~~——作者 2026-10-14 胶囊挪到页面顶上，那一句跟着胶囊走，贴着胶囊条底下浮着。
+  it("停下那一句贴着胶囊条底下浮着：portal 到 body、fixed、popup，不在卡里；收起这句话就没了", async () => {
     stub(sixInThreeChapters());
     const session = open();
     await enter(6);
     act(() => session().setLiveBatchNote("一次同意没开始：这几条此刻采纳不了。"));
     const note = document.querySelector<HTMLElement>("[data-live-check-all-note]");
     expect(note).not.toBeNull();
-    expect(note!.closest("[data-live-panel]")).toBe(panel());
-    expect(capsule().compareDocumentPosition(note!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (let at: HTMLElement | null = note; at !== null && at !== panel().parentElement; at = at.parentElement) {
-      expect(tiers(at)).toEqual([]);
-      expect(["fixed", "absolute"]).not.toContain(getComputedStyle(at).position);
-    }
+    expect(note!.closest("[data-live-panel]")).toBeNull();
+    const below = note!.closest<HTMLElement>("[data-live-below]");
+    expect(below).not.toBeNull();
+    expect(below!.parentElement).toBe(document.body);
+    expect(tiers(below!)).toEqual([LAYER.popup]);
+    // jsdom 不加载样式表（`css: false`），量不出算出来的 `position`：断类名。
+    expect(below!.classList.contains("fixed")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "收起这句话" }));
     expect(document.querySelector("[data-live-check-all-note]")).toBeNull();
   });

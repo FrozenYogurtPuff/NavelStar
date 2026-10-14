@@ -148,7 +148,7 @@ function open(): () => Session {
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => screen.queryByRole("group", { name: "live mode 导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
 const tone = () => document.querySelector("[data-live-tone]")?.getAttribute("data-live-tone") ?? null;
@@ -163,13 +163,13 @@ function card(itemId: string): HTMLElement | null {
 }
 
 async function listed(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
 }
 
 async function enter(n: number) {
   await listed(n);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
 }
 

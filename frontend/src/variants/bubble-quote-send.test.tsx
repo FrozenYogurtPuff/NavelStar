@@ -179,13 +179,14 @@ const cardQuote = (itemId: string) => ({ kind: "card", targetId: itemId, label: 
 /** 本次会话里发的那几轮，气泡上的引用块（按先后）。库里读回来的轮没有引用。 */
 const liveQuotes = () => [...document.querySelectorAll<HTMLElement>("[data-round-quote]")].map((one) => one.textContent);
 
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const deck = () => within(panel()).getByRole("group", { name: /^批阅/ });
+const deck = () => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ });
+// ~~在卡里找（`panel().querySelector`）~~：作者 2026-10-14 胶囊挪到页面顶上，框跟着胶囊走，贴着胶囊条底下浮着（`[data-live-below]`）。
 const dialog = () => {
-  const found = panel().querySelector<HTMLElement>("[data-live-deck-dialog]");
-  if (found === null) throw new Error("面板上没有开着的框");
+  const found = document.querySelector<HTMLElement>("[data-live-below] [data-live-deck-dialog]");
+  if (found === null) throw new Error("胶囊条下面没有开着的框");
   return within(found);
 };
 
@@ -195,9 +196,9 @@ async function cardsShown() {
 }
 
 async function enter(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
 }

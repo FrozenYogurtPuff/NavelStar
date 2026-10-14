@@ -587,28 +587,10 @@ describe("别处拟好的那句话进这条脉络", () => {
     expect(screen.getByText(ASK_TEXT)).toBeInTheDocument();
   });
 
-  it("新的一轮开始时报一次「一轮的边界」，挂载那一刻不报", async () => {
-    /*
-      L11 对账补的那条线。live 那台状态机靠它放开「作者接管了本轮」那道闸（手动前进 /
-      后退之后本轮不再自动跳，**下一轮恢复**，prd 第 38 行）——在这条线接上之前，
-      `{kind:"round"}` 全仓没有一处发，作者按过一次前进就再也不会自动跳了。
-
-      **挂载那一刻不许报**：那不是一轮的开始，是这一格被挂起来。报了的话，作者换一次
-      页、收一下这一格再打开，都会被当成「新一轮」，他刚接管的那一轮当场被夺回去。
-    */
-    stubBackend();
-    const onRoundStart = vi.fn();
-    renderThread({ onRoundStart });
-    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
-    expect(onRoundStart).not.toHaveBeenCalled();
-
-    await send("接着写一段");
-    await waitFor(() => expect(onRoundStart).toHaveBeenCalledTimes(1));
-
-    await send("再来一段");
-    await waitFor(() => expect(onRoundStart).toHaveBeenCalledTimes(2));
-  });
-
+  /*
+    ~~「新的一轮开始时报一次「一轮的边界」，挂载那一刻不报」~~：`onRoundStart` 那个口子 10-15 拿掉了（作者：「live mode不自动跳转，只要用户不点击，
+    永远停留在第一条」——live 那台状态机不再有「作者接管了本轮」那道闸要它放开）。
+  */
   it("「在此基础上继续修改」那句话，把「基于哪一条」一路带到请求体里", async () => {
     /*
       **判据落在真发出去的请求体上，不落在界面上。** 这条路少了那一格不会报错：这一轮

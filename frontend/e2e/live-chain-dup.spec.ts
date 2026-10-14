@@ -126,7 +126,7 @@ async function propose(world: World, steps: string, said: string, titles: readon
 }
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
-const panel = (page: Page): Locator => page.getByRole("region", { name: "live mode 进度" });
+const panel = (page: Page): Locator => page.getByRole("region", { name: "提议列表" });
 const capsule = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
 const position = (page: Page): Locator => capsule(page).locator("span.tabular-nums");
 const outline = (page: Page): Locator => page.getByRole("tree", { name: "故事线大纲" });
@@ -136,8 +136,8 @@ async function enterLive(page: Page, said: RegExp) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await sidebar(page).getByRole("button", { name: said }).first().click();
-  await expect(panel(page).getByText("待处理 3 条")).toBeVisible({ timeout: 30_000 });
-  await panel(page).getByRole("button", { name: "进入 live mode" }).click();
+  await expect(panel(page).page().getByText("待处理 3 条")).toBeVisible({ timeout: 30_000 });
+  await panel(page).page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(position(page)).toHaveText("1/3");
   await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
 }

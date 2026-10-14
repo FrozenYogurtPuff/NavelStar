@@ -131,7 +131,7 @@ function open(): () => Session {
   };
 }
 
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
@@ -142,9 +142,9 @@ const patched = (calls: readonly Call[]) =>
     .map((call) => call.url.split("/change-items/")[1]?.split(/[/?]/)[0]);
 
 async function enter(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
@@ -250,7 +250,7 @@ describe("审批完自动跳下一条待审批的", () => {
     fireEvent.click(within(panel()).getByRole("button", { name: "多选" }));
     fireEvent.click(within(panel()).getByRole("checkbox", { name: "选中第 2 处" }));
     fireEvent.click(within(panel()).getByRole("checkbox", { name: "选中第 3 处" }));
-    fireEvent.click(within(within(panel()).getByRole("group", { name: /^批阅/ })).getByRole("button", { name: "应用选中的 2 条" }));
+    fireEvent.click(within(within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ })).getByRole("button", { name: "应用选中的 2 条" }));
     await waitFor(() => expect(statusOf(items)).toEqual(["a:pending", "b:adopted", "c:adopted", "d:pending", "e:pending"]));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(position()).toBe("1/5");

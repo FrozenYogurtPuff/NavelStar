@@ -320,9 +320,9 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = page.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 4 条")).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = page.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 4 条")).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   await expect(capsule).toBeVisible();
   const outline = tree(page);

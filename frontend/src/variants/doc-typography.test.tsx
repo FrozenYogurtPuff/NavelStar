@@ -231,7 +231,7 @@ describe("单编被提议预览占着时，「字」不画（照正文页那条�
     await act(async () => {
       await reloadCollabSettings();
     });
-    await waitFor(() => expect(session().liveEnabled).toBe(true));
+    // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15），会话上没有这一格了。
     // 作者自己先开着这一章的单编（live 开的那一篇预览一走会被收回去，那样就没有「回来」可看了）。
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
     fireEvent.click(screen.getByRole("button", { name: "展开第3章全屏编辑" }));

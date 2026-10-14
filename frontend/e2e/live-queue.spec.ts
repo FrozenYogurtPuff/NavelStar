@@ -278,7 +278,7 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；第 1 轮
   await heads().first().click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   const position = capsule.locator("span.tabular-nums");
-  const rows = page.getByRole("region", { name: "live mode 进度" }).locator("[data-live-queue-row]");
+  const rows = page.getByRole("region", { name: "提议列表" }).locator("[data-live-queue-row]");
   await expect(position).toHaveText("1/3");
   const patches: unknown[] = [];
   page.on("request", (request) => {
@@ -393,22 +393,24 @@ test("live 面板：待处理 3 条 → 进入 live mode 落在 1/3 → 面板�
   const sidebar = await openConversation(page);
   await expect(sidebar.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
 
-  const panel = sidebar.getByRole("region", { name: "live mode 进度" });
+  const panel = sidebar.getByRole("region", { name: "提议列表" });
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   await expect(capsule).toHaveCount(0);
-  await expect(panel.getByText("待处理 3 条", { exact: true })).toBeVisible();
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  await expect(panel.page().getByText("待处理 3 条", { exact: true })).toBeVisible();
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 
   const position = capsule.locator("span.tabular-nums");
   await expect(position).toHaveText("1/3");
-  // 卡上说的就是这一处：抬头那一行在卡里（~~卡里单写一行「第 1 / 3 处」~~，2026-10-05 起那个数就在抬头上）。
-  await expect(panel.locator("[data-live-count]")).toHaveText("1/3");
+  // 卡上说的就是这一处：光标那一行是第 1 行（~~抬头那一行在卡里、数在抬头上~~——作者 10-14 胶囊挪到顶上，卡的抬头只剩「提议列表」）。
+  await expect(panel.locator("[data-live-count]")).toHaveCount(0);
+  await expect(panel.locator("[data-live-queue-row]").first()).toHaveAttribute("aria-current", "step");
   await expect(panel.locator("[data-live-panel-counts]")).toHaveText("待处理 3 · 已采纳 0 · 已拒绝 0 · 失败 0");
   await expect(panel.locator("[data-live-queue-row]")).toHaveCount(3);
   await expect(panel.locator('[data-live-queue-row][aria-current="step"]')).toHaveAttribute("data-live-queue-row", /.+/);
 
   await panel.locator("[data-live-queue-row]").nth(2).click();
   await expect(position).toHaveText("3/3");
-  await expect(panel.locator("[data-live-count]")).toHaveText("3/3");
+  // ~~卡里抬头上的数也是 3/3~~（作者 10-14 胶囊挪到顶上，卡上不写这个数了）：光标那一行是第 3 行。
+  await expect(panel.locator("[data-live-queue-row]").nth(2)).toHaveAttribute("aria-current", "step");
   await shot(page, "live-panel-3of3.png");
 });

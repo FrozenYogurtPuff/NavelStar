@@ -324,9 +324,9 @@ test("AI 换分类（带模板正文）、改关系的值：live 里分类标签
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = sidebar.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = sidebar.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   await expect(capsule.locator("[data-live-count]")).toHaveText("1/2");
 

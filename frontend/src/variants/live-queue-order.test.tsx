@@ -154,10 +154,10 @@ function open(): () => Session {
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const deck = () => within(panel()).getByRole("group", { name: /^批阅/ });
+const deck = () => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ });
 const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", { name });
 /** 协作栏里提议卡从上往下的先后（`Reply` 里每张卡那一层的 `data-proposed-item-id`）。 */
 const cardList = () =>
@@ -167,9 +167,9 @@ const panelRows = () =>
   [...panel().querySelectorAll<HTMLElement>("[data-live-queue-row]")].map((one) => one.dataset.liveQueueRow);
 
 async function enter(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
 }

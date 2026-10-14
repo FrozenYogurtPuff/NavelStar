@@ -1,0 +1,475 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { proposeTextRounds, startCarouselWorld, startReviseWorld, startSampleWorld, type World } from "./lib/world";
+
+/*
+  live mode 的胶囊条（作者 2026-10-14 / 10-15）：
+
+  - 10-14：「进入 live mode 后，live mode 胶囊显示位置改变：从上半栏中的顶栏（见图片绿框位置）移动到此处（见图片红框位置）。」「绿框部分的列表表头
+    的 live mode 改名「提议列表」，仅保留该标题、右上角的收缩按钮，与下方列表。其它胶囊按钮全部迁移到红框位置。」
+  - 10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用」「未进入 live mode 前，只要当前对话有未完成提议，胶囊部分即开始显示
+    待审阅xx条（或者现在提示的文案）字样，可以点击 进入 icon 按钮进入 livemode；进入 live mode后……现在胶囊条（也就是header下方那整个副标题条，
+    按照当前右侧边栏的宽度对应切割的部分）变更相应颜色」；创作页也常驻那一行（作者选的）。「待处理列表中，最右侧点不够醒目，可以已经通过的显示✓
+    icon。拒绝的显示 错误 icon等。」
+
+  真浏览器、真后端，不拦网络。截图放 `.tmp/fe-capsule-to-top/`。量法：
+
+  - 胶囊条（`[data-live-bar]`）的左右沿 = 右边那一格的左右沿，差不过 1px。右边那一格拿协作栏（「统一侧边栏」）的矩形当尺子：没换位置时它就是
+    右边那一格；换过时它在中间，右边那一格从它右沿到窗口右沿。
+  - 不相交：胶囊条和版图那几格、书名、三页切换、已保存、作品菜单两两不相交；胶囊条里每一颗看得见的按钮整颗落在胶囊条里、落在窗口里（收法没起作用
+    时按钮被裁掉，这一条红）；页面不横滚。
+*/
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/fe-capsule-to-top");
+const KEY = "navelstar.appearance.v1";
+
+function worldFixture(start: () => Promise<World>) {
+  return base.extend<{ world: World }>({
+    world: async ({}, use) => {
+      const world = await start();
+      try {
+        await use(world);
+      } finally {
+        await world.dispose();
+      }
+    },
+    baseURL: async ({ world }, use) => {
+      await use(world.baseURL);
+    },
+  });
+}
+const test = worldFixture(startSampleWorld);
+const carousel = worldFixture(startCarouselWorld);
+const revise = worldFixture(startReviseWorld);
+test.use({ viewport: { width: 1440, height: 900 } });
+carousel.use({ viewport: { width: 1440, height: 900 } });
+revise.use({ viewport: { width: 1440, height: 900 } });
+
+/** 同一段对话两轮、共三条待处理的正文改写，都落在第 3 章「青绫纸」（同 `live-head.spec.ts`）。 */
+const A = { exact: "被潮气浸透一角", text: "被雨气浸透了半边" };
+const B = { exact: "浆色也对不上", text: "浆色怎么也仿不出来" };
+const C = { exact: "南市方向有火光", text: "南边坊里有火光" };
+function threeEdits(world: World) {
+  return proposeTextRounds(world, { threadId: "e2e-capsule-bar", chapterId: "c3", rounds: [[A, B], [C]] });
+}
+
+/** 在 live 里、光标停在待处理那一条上时那一段的底（`LiveHead.tsx` 的 `LIVE_ON_COLOR`，写死在这里，不借那个常量）。 */
+const LIVE_ON = "rgb(243, 230, 207)";
+/** 不铺底色：透明。 */
+const CLEAR = "rgba(0, 0, 0, 0)";
+
+const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
+const card = (page: Page) => sidebar(page).getByRole("region", { name: "提议列表" });
+const bar = (page: Page) => page.locator("[data-live-bar]");
+const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
+const count = (page: Page) => capsule(page).locator("[data-live-count]");
+const barColor = (page: Page) => bar(page).evaluate((node) => getComputedStyle(node).backgroundColor);
+
+type Surface = "创作" | "故事计划" | "世界观";
+
+async function goTo(page: Page, surface: Surface) {
+  await page.getByRole("button", { name: surface, exact: true }).click();
+  if (surface !== "创作") await expect(page.getByRole("navigation", { name: "版图" })).toBeVisible();
+}
+
+/** 到创作页第 3 章、从历史目录进这段对话，等胶囊条上「待处理 3 条」。 */
+async function openConversation(page: Page, pending = 3) {
+  await goTo(page, "创作");
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  await expect(bar(page).locator("[data-live-pending]")).toHaveText(`待处理 ${pending} 条`, { timeout: 30_000 });
+}
+
+async function setStored(page: Page, patch: Record<string, unknown>) {
+  await page.evaluate(
+    ({ key, patch }) => {
+      const held = JSON.parse(window.localStorage.getItem(key) ?? "{}");
+      window.localStorage.setItem(key, JSON.stringify({ ...held, ...patch }));
+    },
+    { key: KEY, patch },
+  );
+  await page.reload();
+}
+
+/** 量一遍：胶囊条、右边那一格的尺子、顶栏那几样、胶囊里的按钮。 */
+async function measure(page: Page) {
+  return page.evaluate(() => {
+    const box = (el: Element | null) => {
+      if (el === null) return null;
+      const r = el.getBoundingClientRect();
+      return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height };
+    };
+    const header = document.querySelector("header")!;
+    const grid = header.firstElementChild as HTMLElement;
+    const [left, middle, right] = [...grid.children] as HTMLElement[];
+    const named: { name: string; rect: ReturnType<typeof box> }[] = [
+      ...[...left.children].map((el, i) => ({ name: i === 0 && left.children.length > 1 ? "back" : "title", rect: box(el) })),
+      { name: "surfaces", rect: box(middle) },
+      ...[...right.children].map((el, i) => ({ name: i === right.children.length - 1 ? "menu" : "save", rect: box(el) })),
+      ...[...header.querySelectorAll('nav[aria-label="版图"] button')].map((el) => ({ name: `pane:${el.textContent}`, rect: box(el) })),
+    ];
+    const barEl = document.querySelector("[data-live-bar]");
+    const barRect = box(barEl);
+    const hits = named
+      .filter((one) => one.rect !== null && barRect !== null && one.rect.w > 0)
+      .filter((one) => one.rect!.l < barRect!.r - 0.5 && barRect!.l < one.rect!.r - 0.5 && one.rect!.t < barRect!.b - 0.5 && barRect!.t < one.rect!.b - 0.5)
+      .map((one) => one.name);
+    const buttons = barEl === null ? [] : [...barEl.querySelectorAll("button")].map((el) => ({ name: el.getAttribute("aria-label") ?? el.textContent ?? "", rect: box(el)! }));
+    const clipped = buttons
+      .filter((one) => one.rect.w > 0)
+      .filter((one) => barRect === null || one.rect.l < barRect.l - 0.5 || one.rect.r > barRect.r + 0.5 || one.rect.r > window.innerWidth + 0.5)
+      .map((one) => one.name);
+    const side = box(document.querySelector('[aria-label="统一侧边栏"]'));
+    return {
+      inner: window.innerWidth,
+      scroll: document.documentElement.scrollWidth,
+      bar: barRect,
+      side,
+      row: box(document.querySelector("[data-subtitle-row]")),
+      fold: barEl?.getAttribute("data-live-fold") ?? null,
+      kind: barEl?.getAttribute("data-live-bar") ?? null,
+      hits,
+      clipped,
+      buttons: buttons.map((one) => one.name),
+    };
+  });
+}
+
+/** 胶囊条的左右沿跟着右边那一格（差不过 1px）。 */
+function expectFollowsRightCell(m: Awaited<ReturnType<typeof measure>>, swapped: boolean) {
+  expect(m.bar, JSON.stringify(m)).not.toBeNull();
+  expect(m.side, JSON.stringify(m)).not.toBeNull();
+  const left = swapped ? m.side!.r : m.side!.l;
+  const right = swapped ? m.inner : m.side!.r;
+  expect(Math.abs(m.bar!.l - left), JSON.stringify(m)).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.bar!.r - right), JSON.stringify(m)).toBeLessThanOrEqual(1);
+}
+
+/** 在副标题那一行里、不和顶栏任何一样相交、按钮不被裁、页面不横滚。 */
+function expectFits(m: Awaited<ReturnType<typeof measure>>) {
+  expect(m.row, JSON.stringify(m)).not.toBeNull();
+  expect(Math.abs(m.bar!.t - m.row!.t), JSON.stringify(m)).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.bar!.b - m.row!.b), JSON.stringify(m)).toBeLessThanOrEqual(1);
+  expect(m.hits, JSON.stringify(m)).toEqual([]);
+  expect(m.clipped, JSON.stringify(m)).toEqual([]);
+  expect(m.scroll, JSON.stringify(m)).toBeLessThanOrEqual(m.inner);
+}
+
+async function shoot(page: Page, name: string, full = false) {
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.screenshot({
+    path: resolve(SHOTS, name),
+    animations: "disabled",
+    clip: full ? undefined : { x: 0, y: 0, width: page.viewportSize()!.width, height: 300 },
+  });
+}
+
+/** 「提议列表」那张卡里一颗胶囊的按钮都没有；抬头只有标题和收起箭头。 */
+async function expectCardHasNoCapsule(page: Page) {
+  for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "重新抽卡", "撤销", "退出 live mode", "进入 live mode"]) {
+    await expect(card(page).getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+  await expect(card(page).getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
+  const head = card(page).locator("[data-live-head]");
+  await expect(head).toHaveText("提议列表");
+  await expect(head.getByRole("button")).toHaveCount(1);
+  await expect(head.getByRole("button")).toHaveAttribute("aria-label", /^(收起|展开)队列$/);
+}
+
+for (const surface of ["创作", "故事计划", "世界观"] as const) {
+  test(`${surface}：四种样子（没有 / 待处理 N 条 + 进入 / 在 live 里整段上色 / 退出回去）；在 live 里 ‹ › 走得动、✓ 采纳得了、换页胶囊条还在、重新抽卡的框整块看得见`, async ({
+    page,
+    world,
+  }) => {
+    test.setTimeout(150_000);
+    await threeEdits(world);
+    await page.goto("/");
+    const tag = { 创作: "write", 故事计划: "plan", 世界观: "world" }[surface];
+
+    // 第 1 种：这条对话一条待处理的都没有（还没打开哪一段对话）、也不在 live 里：这一段什么都不画、不上色。
+    await goTo(page, surface);
+    await expect(bar(page)).toHaveAttribute("data-live-bar", "none");
+    await expect(bar(page)).toHaveText("");
+    expect(await barColor(page)).toBe(CLEAR);
+    // 副标题那一行常驻（创作页也在，作者 10-15）；胶囊条在这一行里、跟着右边那一格。
+    expectFollowsRightCell(await measure(page), false);
+    await shoot(page, `${tag}-1-none.png`);
+
+    // 第 2 种：不在 live 里、有待处理的：「待处理 3 条」+ 进入钮，不铺底色。
+    await openConversation(page);
+    await goTo(page, surface);
+    await expect(bar(page)).toHaveAttribute("data-live-bar", "invite");
+    await expect(bar(page).getByRole("button", { name: "进入 live mode" })).toHaveAttribute("title", "进入 live mode");
+    expect(await barColor(page)).toBe(CLEAR);
+    await expectCardHasNoCapsule(page);
+    await shoot(page, `${tag}-2-invite.png`);
+
+    // 第 3 种：点进入 → 在 live 里，整段上色（待处理那一条是金色那一档，和第 2 种不一样）。
+    await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+    await expect(count(page)).toHaveText("1/3");
+    await goTo(page, surface);
+    await expect(bar(page)).toHaveAttribute("data-live-bar", "live");
+    await expect.poll(() => barColor(page)).toBe(LIVE_ON);
+    const live = await measure(page);
+    expectFollowsRightCell(live, false);
+    expectFits(live);
+    await expectCardHasNoCapsule(page);
+    await shoot(page, `${tag}-3-live.png`);
+
+    // 从新位置按 ›：走到 2/3（落点在创作页第 3 章，人跟过去）；换回这一页，胶囊条还在、计数不变。
+    await capsule(page).getByRole("button", { name: "下一处", exact: true }).click();
+    await expect(count(page)).toHaveText("2/3");
+    await goTo(page, surface);
+    await expect(count(page)).toHaveText("2/3");
+    await capsule(page).getByRole("button", { name: "上一处", exact: true }).click();
+    await expect(count(page)).toHaveText("1/3");
+
+    // 重新抽卡的框：贴着胶囊条底下，整块看得见（不被裁、落在窗口里）。
+    await goTo(page, surface);
+    await capsule(page).getByRole("button", { name: "重新抽卡", exact: true }).click();
+    const dialog = page.locator("[data-live-deck-dialog]");
+    await expect(dialog.getByRole("textbox", { name: "重新抽卡" })).toBeFocused();
+    const placed = await dialog.evaluate((node) => {
+      const r = node.closest("[data-live-strip]")!.getBoundingClientRect();
+      const b = document.querySelector("[data-live-bar]")!.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        l: r.left, r: r.right, t: r.top, b: r.bottom, barBottom: b.bottom, barLeft: b.left, inner: innerWidth, innerH: innerHeight,
+        onTop: hit !== null && node.closest("[data-live-strip]")!.contains(hit),
+        inCard: node.closest("[data-live-panel]") !== null,
+      };
+    });
+    // 跟着胶囊条走：紧贴它底下（6px），不在「提议列表」那张卡里（变异点：那一格留在卡的抬头下面，这里红）。
+    expect(placed.inCard, JSON.stringify(placed)).toBe(false);
+    expect(Math.abs(placed.t - (placed.barBottom + 6)), JSON.stringify(placed)).toBeLessThanOrEqual(2);
+    expect(placed.l, JSON.stringify(placed)).toBeGreaterThanOrEqual(0);
+    expect(placed.r, JSON.stringify(placed)).toBeLessThanOrEqual(placed.inner);
+    expect(placed.b, JSON.stringify(placed)).toBeLessThanOrEqual(placed.innerH);
+    expect(placed.onTop, JSON.stringify(placed)).toBe(true);
+    await shoot(page, `${tag}-3b-revise-box.png`, true);
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // ✓：从新位置采纳光标那一条，落盘（侧栏那张卡写着已采纳）。
+    const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+    await expect(deck.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+    await deck.getByRole("button", { name: "应用", exact: true }).click();
+    await expect(sidebar(page).locator("[data-settled-tag]", { hasText: "已采纳" })).toHaveCount(1, { timeout: 15_000 });
+
+    // 第 4 种：退出 → 回到第 2 种（还剩两条待处理），颜色收回。
+    await goTo(page, surface);
+    await capsule(page).getByRole("button", { name: "退出 live mode" }).click();
+    await expect(bar(page)).toHaveAttribute("data-live-bar", "invite");
+    await expect(bar(page).locator("[data-live-pending]")).toHaveText("待处理 2 条");
+    await expect.poll(() => barColor(page)).toBe(CLEAR);
+    await shoot(page, `${tag}-4-exited.png`);
+  });
+}
+
+test("拖右边栏、换位置：胶囊条的左右沿跟着右边那一格走；版图几格和它不相交", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  await threeEdits(world);
+  await page.goto("/");
+  await openConversation(page);
+  await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+  await expect(count(page)).toHaveText("1/3");
+  await goTo(page, "故事计划");
+  expectFollowsRightCell(await measure(page), false);
+
+  // 拖右边栏那条线往左 120：右边那一格变宽，胶囊条跟着变宽。
+  const line = page.getByRole("separator", { name: "调整右侧栏宽度" });
+  const at = (await line.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 - 60, at.y + 200, { steps: 4 });
+  await page.mouse.move(at.x + at.width / 2 - 120, at.y + 200, { steps: 4 });
+  await page.mouse.up();
+  const dragged = await measure(page);
+  expect(dragged.side!.w, JSON.stringify(dragged)).toBeGreaterThan(400);
+  expectFollowsRightCell(dragged, false);
+  expectFits(dragged);
+  await shoot(page, "plan-5-dragged-wider.png");
+
+  // 换位置（协作栏换到中间、主体到右边，默认半个窗口）：胶囊条铺满右边那一块主体那么宽。
+  await setStored(page, { panesSwapped: true });
+  await expect(count(page)).toBeVisible({ timeout: 15_000 }).catch(() => undefined);
+  for (const surface of ["故事计划", "创作", "世界观"] as const) {
+    await goTo(page, surface);
+    const swapped = await measure(page);
+    expectFollowsRightCell(swapped, true);
+    expect(swapped.hits, JSON.stringify(swapped)).toEqual([]);
+    expect(swapped.scroll, JSON.stringify(swapped)).toBeLessThanOrEqual(swapped.inner);
+  }
+  await shoot(page, "world-6-swapped.png");
+});
+
+/** 把右边那一格拖到最窄（260，`appearance.ts` 的 `RIGHT_RANGE.min`）：那条线往右拖过头。 */
+async function dragRightToNarrowest(page: Page) {
+  const line = page.getByRole("separator", { name: "调整右侧栏宽度" });
+  const at = (await line.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 160, at.y + 200, { steps: 6 });
+  await page.mouse.up();
+}
+
+/**
+ * 右边那一格拖到最窄（260），胶囊满编（同一处两版：「版 1 2」也在，revise 那一份模型，`startReviseWorld`）：自然宽放不下 260，一档一档收——
+ * `live mode` 那几个字、再把「版」和批阅那一组折进「···」——每一颗都整颗落在胶囊条里；点开「···」那一组在胶囊条底下摊开、按得到。
+ * 变异点：拿掉收法（`useFold` 一直回 0），按钮伸出胶囊条右沿被裁，`clipped` 不空，这里红。只有一版、计数一位数时 260 本来就放得下（10-15 量过：
+ * 不收也不裁），那一种问不出收法，所以用满编那一种。
+ */
+revise("右边那一格拖到最窄（260）、胶囊满编（同一处两版）：胶囊条一档一档收，按钮一颗不被裁、不相交；「···」摊开那一组按得到", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.goto("/");
+  await goTo(page, "创作");
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("把这三句改一下");
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(sidebar(page).getByText("这几处都提好了。").first()).toBeVisible({ timeout: 30_000 });
+  // 流过来时光标空着，第一条亮起来（CONTROL 10-15 定的第 1 条）。
+  await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
+  // 第 1 处重新抽一卡：这一处的新一版流过来，并进第 1 处，胶囊上出「版 1 2」。
+  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+  await expect(deck.getByRole("button", { name: "重新抽卡", exact: true })).toBeEnabled({ timeout: 15_000 });
+  await deck.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  const box = page.locator("[data-live-below] [data-live-deck-dialog]");
+  await box.getByLabel("重新抽卡").fill("再收一点「被潮气浸透一角」");
+  await box.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
+  await expect(async () => {
+    if (((await count(page).textContent()) ?? "").trim() !== "1/3") await capsule(page).getByRole("button", { name: "上一处" }).click();
+    await expect(capsule(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  // 满编时协作栏正常宽（316）也已经收了一档（10-15 量的：`live mode` 那几个字收掉）；拖到 260 再看。
+
+  await dragRightToNarrowest(page);
+  const m = await measure(page);
+  expect(Math.round(m.side!.w), JSON.stringify(m)).toBe(260);
+  expectFollowsRightCell(m, false);
+  expectFits(m);
+  expect(Number(m.fold), JSON.stringify(m)).toBeGreaterThanOrEqual(1);
+  await shoot(page, "write-8-narrowest-260-folded.png");
+
+  // 收到第 2 档以后「版」和批阅那一组在「···」里：点开，那一组在胶囊条底下摊开、整块在窗口里，✓ 按得下去。
+  if (Number(m.fold) >= 2) {
+    await capsule(page).getByRole("button", { name: "展开批阅按钮" }).click();
+    const more = page.locator("[data-live-below] [data-live-more]");
+    await expect(more.getByRole("group", { name: "这一处的各版" })).toBeVisible();
+    const placed = (await more.boundingBox())!;
+    expect(placed.x).toBeGreaterThanOrEqual(0);
+    expect(placed.x + placed.width).toBeLessThanOrEqual(1440);
+    await shoot(page, "write-8b-narrowest-260-more-open.png", true);
+    await more.getByRole("button", { name: "应用", exact: true }).click();
+    await expect(sidebar(page).locator("[data-settled-tag]", { hasText: "已采纳" })).toHaveCount(1, { timeout: 15_000 });
+  }
+});
+
+/**
+ * 三页 ×（没换 / 换过位置）× 窗宽 1024 / 1280 / 1440 / 1920，再加程序允许的最窄（600：改之前的顶栏窄到 600 不互相压、560 起「已保存」压到三页
+ * 切换上，fe 10-14 量的）——在 live 里，逐一量：胶囊条跟着右边那一格、不和顶栏任何一样相交、按钮不被裁、页面不横滚。数字落进
+ * `.tmp/fe-capsule-to-top/width-table.json`（报告里那张表）。
+ */
+test("宽度表：三页 × 没换 / 换过 × 1024 / 1280 / 1440 / 1920 / 600，胶囊条都跟着右边那一格、不相交、不裁、不横滚", async ({ page, world }) => {
+  test.setTimeout(240_000);
+  await threeEdits(world);
+  await page.goto("/");
+  await openConversation(page);
+  await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+  await expect(count(page)).toHaveText("1/3");
+  const table: Record<string, unknown>[] = [];
+  for (const swapped of [false, true]) {
+    if (swapped) {
+      // 刷新之前回到 1440（上一圈停在 600，那一档换过位置时中间那一格挤小糊上、点不动）；刷新以后 live 不在了（退出只管这一次打开），对话
+      // 从历史里再开一次、胶囊条上「进入」。
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await setStored(page, { panesSwapped: true });
+      await openConversation(page);
+      await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+      await expect(count(page)).toHaveText("1/3");
+    }
+    for (const surface of ["创作", "故事计划", "世界观"] as const) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await goTo(page, surface);
+      for (const width of [1024, 1280, 1440, 1920, 600]) {
+        await page.setViewportSize({ width, height: 860 });
+        await page.waitForTimeout(150);
+        const m = await measure(page);
+        table.push({ surface, swapped, width, bar: m.bar && [Math.round(m.bar.l), Math.round(m.bar.r)], fold: m.fold, hits: m.hits, clipped: m.clipped, scroll: m.scroll, buttons: m.buttons });
+        expect(m.kind, `${surface} ${swapped} ${width}`).toBe("live");
+        expectFollowsRightCell(m, swapped);
+        expectFits(m);
+        if (width === 600) await shoot(page, `${surface === "创作" ? "write" : surface === "故事计划" ? "plan" : "world"}-7-${swapped ? "swapped" : "plain"}-600.png`);
+      }
+    }
+  }
+  await mkdir(SHOTS, { recursive: true });
+  await writeFile(join(SHOTS, "width-table.json"), JSON.stringify(table, null, 1));
+});
+
+test("提议列表每一行最右边：待处理一个空心圈、已采纳 ✓、已拒绝 ✕，按 aria-label 和图形各找得到", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  // 三条放在同一轮（最近一轮）：处理过的留在队列里（作者 2026-10-12，`recount`），列表里才同时有三档。
+  await proposeTextRounds(world, { threadId: "e2e-capsule-bar", chapterId: "c3", rounds: [[A, B, C]] });
+  await page.goto("/");
+  await openConversation(page);
+  await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+  await expect(count(page)).toHaveText("1/3");
+  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+  // 第 1 处采纳、第 2 处放弃，第 3 处留着待处理。
+  await expect(deck.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+  await deck.getByRole("button", { name: "应用", exact: true }).click();
+  await expect(sidebar(page).locator("[data-settled-tag]", { hasText: "已采纳" })).toHaveCount(1, { timeout: 15_000 });
+  await expect(deck.getByRole("button", { name: "放弃", exact: true })).toBeEnabled({ timeout: 15_000 });
+  await deck.getByRole("button", { name: "放弃", exact: true }).click();
+  await expect(sidebar(page).locator("[data-settled-tag]", { hasText: "已拒绝" })).toHaveCount(1, { timeout: 15_000 });
+
+  const status = (word: string) => card(page).locator(`[data-live-queue-status][aria-label="${word}"]`);
+  await expect(status("待处理").locator('[data-icon="status-pending"]')).toHaveCount(1);
+  await expect(status("已采纳").locator('[data-icon="status-adopted"]')).toHaveCount(1);
+  await expect(status("已拒绝").locator('[data-icon="status-rejected"]')).toHaveCount(1);
+  for (const word of ["待处理", "已采纳", "已拒绝"]) {
+    await expect(status(word)).toHaveAttribute("title", word);
+    await expect(status(word)).toHaveAttribute("role", "img");
+  }
+  // 不再是一颗实心圆点（原来那一颗 `rounded-full` 的底色就是墨点色）：颜色在图标的线上。
+  expect(await status("已采纳").evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(CLEAR);
+  const found = await card(page).boundingBox();
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, "list-status-icons.png"), clip: { x: found!.x - 8, y: found!.y - 8, width: found!.width + 16, height: found!.height + 16 } });
+});
+
+test("设置里找不到 live mode 开关", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "作品菜单" }).click();
+  await page.getByRole("button", { name: "项目设置" }).click();
+  const settings = page.getByRole("dialog").first();
+  await settings.getByRole("button", { name: "协作", exact: true }).click();
+  await expect(settings.getByRole("spinbutton")).toBeVisible();
+  await expect(settings.getByText(/live mode/)).toHaveCount(0);
+  await expect(settings.getByRole("checkbox")).toHaveCount(1);
+});
+
+carousel("设置文件里留着旧的 `liveModeEnabled: false`：AI 一轮提议照样顺势进 live（胶囊条上色、1/1）", async ({ page, world }) => {
+  await writeFile(join(world.configHome, "settings.json"), JSON.stringify({ version: 3, liveModeEnabled: false }), "utf-8");
+  await page.goto("/");
+  await goTo(page, "创作");
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("请把第三章这三处改一改");
+  await page.getByRole("button", { name: "发送" }).click();
+  try {
+    await world.waitForStep!(2);
+    await expect(count(page)).toHaveText("1/1", { timeout: 15_000 });
+    await expect(bar(page)).toHaveAttribute("data-live-bar", "live");
+    await expect.poll(() => barColor(page)).toBe(LIVE_ON);
+  } finally {
+    for (const step of [2, 3, 4]) world.releaseStep!(step);
+  }
+});
+
+export type { Locator };

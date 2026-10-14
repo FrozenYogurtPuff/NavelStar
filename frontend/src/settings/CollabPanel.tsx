@@ -1,19 +1,7 @@
 import { useEffect, useState } from "react";
 import { saveCollaborationSettings } from "../api/settings";
-import {
-  currentLiveModeEnabled,
-  refreshCollabSettings,
-  reloadCollabSettings,
-  setLiveModeEnabled,
-  useCollabSettings,
-} from "./collabStore";
-import {
-  COLLAB_CROSS_CHAPTER_LABEL,
-  COLLAB_EXPLANATION,
-  COLLAB_TIMEOUT_LABEL,
-  collabTimeoutProblem,
-  LIVE_MODE_LABEL,
-} from "./panel";
+import { refreshCollabSettings, reloadCollabSettings, useCollabSettings } from "./collabStore";
+import { COLLAB_CROSS_CHAPTER_LABEL, COLLAB_EXPLANATION, COLLAB_TIMEOUT_LABEL, collabTimeoutProblem } from "./panel";
 
 /**
  * 「协作」这一格 —— 接着哪条对话（⑤，作者 2026-09-16）。
@@ -55,8 +43,6 @@ export function CollabPanel() {
   }, [snapshot]);
 
   const problem = typed === null ? null : collabTimeoutProblem(typed);
-  /** 直接读那一份，不抄进本地状态——抄一份就是「各存一份」。 */
-  const liveOn = currentLiveModeEnabled();
 
   const save = async () => {
     if (saving || typed === null || problem !== null) return;
@@ -64,9 +50,7 @@ export function CollabPanel() {
     const result = await saveCollaborationSettings({
       collabNewThreadTimeoutMinutes: Number(typed.trim()),
       collabNewThreadOnCrossChapterTimeout: crossChapter,
-      // **三格一起发**（后端是 `StrictRequest`）。live 那一格不进这个面板的草稿状态
-      // ——它自己那个开关改一下就存一次，这里原样把手上那一份带上，别把它冲掉。
-      liveModeEnabled: snapshot.state === "ready" ? snapshot.settings.liveModeEnabled : true,
+      // ~~**三格一起发**……live 那一格原样把手上那一份带上~~：live 那一格 10-15 拿掉了，两格一起发（后端是 `StrictRequest`）。
     });
     if (!result.ok) {
       // **输入框不动**：他手里那串只差一点，清掉等于让他重打一遍。
@@ -109,20 +93,9 @@ export function CollabPanel() {
           </div>
 
           {/*
-            live mode 那个开关。**不进这个面板的草稿状态**：它读的、改的都是那一份
-            模块级 store（`collabStore`），协作栏那一处也是——「一处改了另一处跟着变」
-            因此不是靠同步，是因为本来就只有一份。改一下就存一次，不等「保存」。
+            ~~live mode 那个开关（`LIVE_MODE_LABEL`「AI 提议时，主界面跟着自己跳到那一处（live mode）」），改一下就存一次~~——作者 2026-10-15：
+            「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用，成为程序的默认启用项，不再支持禁用。」
           */}
-          <label className="flex items-start gap-2 text-[13px] leading-5 text-[#3f3934]">
-            <input
-              type="checkbox"
-              checked={liveOn}
-              onChange={(event) => void setLiveModeEnabled(event.target.checked)}
-              aria-label={LIVE_MODE_LABEL}
-              className="mt-0.5 shrink-0"
-            />
-            <span>{LIVE_MODE_LABEL}</span>
-          </label>
 
           <label className="flex items-start gap-2 text-[13px] leading-5 text-[#3f3934]">
             <input

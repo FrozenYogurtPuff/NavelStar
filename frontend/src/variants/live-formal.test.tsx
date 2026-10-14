@@ -162,18 +162,19 @@ function open(): () => Session {
   };
 }
 
-const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const deck = () => within(panel()).getByRole("group", { name: /^批阅/ });
+const deck = () => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ });
 const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", { name });
 const pick = (at: number) => within(panel()).getByRole("checkbox", { name: `选中第 ${at} 处` });
 const picks = () => within(panel()).queryAllByRole("checkbox");
 const batchNote = () => panel().querySelector("[data-live-batch-note]")?.textContent ?? null;
 /** 卡上开着的那个框（放弃的理由 / 在此基础上修改），抬头下面那一格。~~`data-live-panel-dialog`~~：2026-10-05 胶囊那一个和卡上那一个合成一个。 */
+// ~~在卡里找（`panel().querySelector`）~~：作者 2026-10-14 胶囊挪到页面顶上，框跟着胶囊走，贴着胶囊条底下浮着（`[data-live-below]`）。
 const dialog = () => {
-  const found = panel().querySelector<HTMLElement>("[data-live-deck-dialog]");
-  if (found === null) throw new Error("面板上没有开着的框");
+  const found = document.querySelector<HTMLElement>("[data-live-below] [data-live-deck-dialog]");
+  if (found === null) throw new Error("胶囊条下面没有开着的框");
   return within(found);
 };
 const statusOf = (items: ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
@@ -193,9 +194,9 @@ const chats = (calls: Call[]) =>
 
 /** 进 live mode，停在第 1 处。 */
 async function enter(n: number) {
-  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   // 登记晚一拍到（`LiveDeckHost` / 卡），等面板上 ✓ 能按。
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());

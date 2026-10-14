@@ -158,9 +158,9 @@ test("章树同一棵树上两条：先改第 1 章、再改第 8 章，胶囊�
     rounds: [[renameChapter("c1", "入司（改）"), renameChapter("c8", "认纸（改）")]],
   });
   const sidebar = await openRound(page);
-  const panel = sidebar.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = sidebar.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   const tree = chapterTree(page);
   const first = page.locator('[data-tree-row="c1"] [data-chapter-row]');
   const second = page.locator('[data-tree-row="c8"] [data-chapter-row]');
@@ -185,9 +185,9 @@ test("正文那一条不拽章树：先改第 8 章名、再改第 3 章正文�
     ]],
   });
   const sidebar = await openRound(page);
-  const panel = sidebar.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const panel = sidebar.getByRole("region", { name: "提议列表" });
+  await expect(panel.page().getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   const tree = chapterTree(page);
   const renamed = page.locator('[data-tree-row="c8"] [data-chapter-row]');
   await expect(renamed).toHaveAttribute("data-live-mark", "changed");

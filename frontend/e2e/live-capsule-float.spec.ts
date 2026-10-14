@@ -15,7 +15,8 @@ import { disposeAllWorlds, startGatedWorld } from "./lib/world";
  * **它们背后那件作者在意的事没变**：live 亮起来，**三页抬头上的东西一个都不许被盖住、也不许被往下推**（2026-09-20 作者抱怨的正是
  * 「将整体布局往下移动」）。这一份现在直接问这件事，不再借一个假想框：
  *
- * 1. live 亮着，页面上 live 的导航**只有一行**，在协作栏那张卡里（不是浮在页面上的另一份）；
+ * 1. live 亮着，页面上 live 的导航**只有一份**，~~在协作栏那张卡里~~——作者 2026-10-14 / 10-15 挪到页面顶上：副标题那一行里、右边那一格正上方
+ *    那一段（胶囊条，`LiveBar`）；卡里没有。副标题那一行三页常驻（创作页也在，作者 10-15），亮不亮都在，所以下面第 3 条照旧问得出「推没推」；
  * 2. 三页抬头那一条带上的每一个可点元素，正中那一点上最上面的就是它自己（`elementFromPoint`）——有什么浮上来盖住它就红；
  * 3. 同一页 live 亮着 / 退出之后，抬头那一条带上每一个可点元素的位置一像素不差——有什么把页面往下推就红。
  *
@@ -62,15 +63,17 @@ async function headBand(page: Page) {
   });
 }
 
-/** live 的导航：一行，在协作栏那张卡里。 */
+/**
+ * live 的导航：只有一份，~~在协作栏那张卡里~~——作者 2026-10-14 挪到页面顶上：副标题那一行里、右边那一格正上方那一段（胶囊条，`LiveBar`），卡里没有。
+ */
 async function expectNavOnlyInCard(page: Page) {
   await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
-  await expect(page.locator("[data-live-panel]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
-  await expect(page.locator("[data-context-dock] [data-live-panel] [data-live-count]")).toHaveCount(1);
+  await expect(page.locator("[data-subtitle-row]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
+  await expect(page.locator("[data-live-panel] [data-live-count]")).toHaveCount(0);
 }
 
 for (const width of [1440, 1280]) {
-  test(`窗宽 ${width}：live 亮着时导航只在协作栏那张卡里；三页抬头上的可点元素一个都没被盖住，亮着和退出之后位置一样`, async ({ page }) => {
+  test(`窗宽 ${width}：live 亮着时导航只在顶上那一条里（~~协作栏那张卡里~~）；三页抬头上的可点元素一个都没被盖住，亮着和退出之后位置一样`, async ({ page }) => {
     test.setTimeout(180_000);
     const lit = await startGatedWorld();
     try {
@@ -84,8 +87,10 @@ for (const width of [1440, 1280]) {
       lit.releaseGate!();
       await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 30_000 });
       /*
-        走三页之前等**这一轮生成完**（卡上那句「轮播中」收掉，`data-live-carousel`）。导航在第一条提议一到就亮了，可这一轮还在生成：
-        生成中 live 自动跟着跳——第二条到了跳过去、生成完跳回第一条待处理的（作者 10-11），每一下都把人带回世界观页（`setSurface("world")`）。
+        走三页之前等**这一轮生成完**（~~卡上那句「轮播中」收掉，`data-live-carousel`~~——作者 10-15 轮播拿掉了，那一句不再有；等收尾那句话出来、
+        面板那一趟读落定）。~~导航在第一条提议一到就亮了，可这一轮还在生成：生成中 live 自动跟着跳——第二条到了跳过去、生成完跳回第一条待处理的
+        （作者 10-11），每一下都把人带回世界观页（`setSurface("world")`）~~——10-15 起不自动跳（「只要用户不点击，永远停留在第一条」），等这一轮
+        生成完只是让量的那一刻没有正在落地的东西。
         ~~导航一亮就走~~：满负载时这一轮的尾巴落在「点到某一页」和「量」之间，量到的是世界观页的抬头（「创作：live 亮着时抬头被挪动了」，
         多出来的「回到此刻」「展开 卷一 · 青绫」……全是世界观页的），或者点了「创作」又被拽走、「自动保存」等不到（CONTROL 10-13：压负载
         9/24 红，fe 分支和基线一样）。不是抬头被挪了。
@@ -93,7 +98,8 @@ for (const width of [1440, 1280]) {
         「轮播中」和那两下跳是同一次状态更新提交的（`session.tsx` 的 `runLive`：`setLive` 和 `landAt` 同步连着），它没了，跳就都落定了。
         生成中它一直在，所以等它没了等的是「这一轮真结束了」，不是一个本来就成立的条件。
       */
-      await expect(page.locator("[data-live-carousel]")).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.getByText("两条提议都已完成。")).toBeVisible({ timeout: 30_000 });
+      await page.waitForLoadState("networkidle");
 
       // 亮着：三页各走一遍。
       const lightOn = new Map<string, Awaited<ReturnType<typeof headBand>>>();

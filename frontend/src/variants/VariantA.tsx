@@ -46,6 +46,8 @@ import { Glyph, Rule, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { FloatWindows } from "./FloatWindows";
+import { LiveBar } from "./LiveHead";
+import { LiveDeckUiProvider } from "./liveDeckUi";
 import { ExistenceHost } from "./ExistenceHost";
 import {
   DocumentEditorMode,
@@ -78,7 +80,7 @@ import {
   LiveDeckHost,
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
-import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
+import { centerPaneStyle, PANE_RIGHT_WIDTH_VAR, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
 import { usePanesSwapped } from "../appearance";
 import { LeftRail, LeftRailHandleHost, RAIL_SCROLL_END } from "./LeftRail";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
@@ -838,29 +840,52 @@ function TopBar() {
         在顶栏底下这一行，「有哪几格」和「现在在哪一格」同时是看得见的。
 
         高度正好是撤掉的那条「此刻」横栏让出来的 `h-9`：整条顶栏的净高没有比原来
-        更高。创作页没有版图，这一行整条不出现，那一页反而比原来矮了一条。
+        更高。~~创作页没有版图，这一行整条不出现，那一页反而比原来矮了一条。~~（10-15 起三页常驻，见下面。）
       */}
-      {panes.length > 0 && (
-        <div className="flex h-9 shrink-0 items-center justify-center border-t border-[#ece5db] px-6">
-          <nav aria-label="版图" className="flex h-full items-center gap-1">
-            {panes.map((pane) => (
-              <button
-                key={pane.key}
-                type="button"
-                aria-current={pane.active ? "page" : undefined}
-                onClick={pane.go}
-                className={`flex h-full items-center gap-1.5 border-b-2 px-3 text-[13px] transition ${
-                  pane.active
-                    ? "border-[#c59a62] font-medium text-[#172c2a]"
-                    : "border-transparent text-[#8d8277] hover:text-[#4a4139]"
-                }`}
-              >
-                {pane.label}
-              </button>
-            ))}
-          </nav>
+      {/*
+        副标题那一行，切成两截：右边那一截是 live 的胶囊条（`LiveBar`），**和右边那一格一样宽**（`--pane-right-width`，`CollabDock` 根上写的、
+        按窗口夹过的那个数，换没换位置都是它），拖栏宽、换位置跟着走；左边那一截放版图那几格，在那一截里居中（放不下时靠左起排、不压到胶囊条
+        上：`safe center`），两截永远不相交。作者 10-14：「进入 live mode 后，live mode 胶囊显示位置改变：从上半栏中的顶栏（见图片绿框位置）
+        移动到此处（见图片红框位置）」；10-15：「现在胶囊条（也就是header下方那整个副标题条，按照当前右侧边栏的宽度对应切割的部分）变更相应
+        颜色」。
+
+        **三页常驻**（作者 10-15，CONTROL 问创作页怎么办，作者选「创作页也常驻这一行」）：~~创作页没有版图，这一行整条不出现~~，现在创作页
+        也有这一行，左边那一截空着。~~`flex justify-center`、`panes.length > 0` 才画~~。高度照旧是撤掉的那条「此刻」横栏让出来的 `h-9`。
+      */}
+      <div
+        data-subtitle-row=""
+        className="grid h-9 shrink-0 border-t border-[#ece5db]"
+        style={{ gridTemplateColumns: `minmax(0, 1fr) var(${PANE_RIGHT_WIDTH_VAR}, 316px)` }}
+      >
+        {/*
+          左边那一截窄了（换过位置时右边那一格占半个窗口，程序允许的最窄 600 下只剩 232）：版图那几格收紧内边距（`@max-[320px]:`，量的是这一截，
+          不是窗口）；真窄到收紧也放不下（换过位置又把右边那一格拖宽），这一截自己横着滚，几格照样够得着，不压到胶囊条上。
+        */}
+        <div className="@container flex h-full min-w-0 items-center overflow-x-auto [scrollbar-width:none]">
+          <div className="flex h-full w-full min-w-max items-center px-6 @max-[320px]:px-2 [justify-content:safe_center]">
+          {panes.length > 0 && (
+            <nav aria-label="版图" className="flex h-full shrink-0 items-center gap-1 @max-[320px]:gap-0">
+              {panes.map((pane) => (
+                <button
+                  key={pane.key}
+                  type="button"
+                  aria-current={pane.active ? "page" : undefined}
+                  onClick={pane.go}
+                  className={`flex h-full items-center gap-1.5 border-b-2 px-3 text-[13px] transition @max-[320px]:px-1.5 ${
+                    pane.active
+                      ? "border-[#c59a62] font-medium text-[#172c2a]"
+                      : "border-transparent text-[#8d8277] hover:text-[#4a4139]"
+                  }`}
+                >
+                  {pane.label}
+                </button>
+              ))}
+            </nav>
+          )}
+          </div>
         </div>
-      )}
+        <LiveBar />
+      </div>
       <RestoreNotice
         message={noticeWithUndo}
         onOpen={() => {
@@ -2011,9 +2036,15 @@ export function VariantA() {
           协作那一格在三个页面**外面**只挂一份（LB，`CollabDock.tsx`）：换页是 `Workbench` 那个三元卸掉一页挂上另一页，
           协作格要是还挂在页面里，回答到一半换页这一轮就断了。包在两道 host 里面：提议卡上的「采纳」要过登场区间那道门。
         */}
-        <CollabDock body={<CollabBody />}>
-          <Workbench />
-        </CollabDock>
+        {/*
+          批阅那几样状态（多选、「重新抽卡」那个框、一趟批量）挂在这一层：顶上那枚胶囊（`TopBar`）和协作栏「提议列表」那张卡（`CollabBody`）
+          读同一份，两处不在同一棵子树里（作者 10-14 胶囊挪到顶上，`liveDeckUi.tsx`）。
+        */}
+        <LiveDeckUiProvider>
+          <CollabDock body={<CollabBody />}>
+            <Workbench />
+          </CollabDock>
+        </LiveDeckUiProvider>
         {/* 挤窄糊上的那几块各叠一张「显示不下，拖宽就恢复」（作者 10-06）：一处看着全部带 `data-squeezed` 的，不由各页自己摆。 */}
         <SqueezeNotices />
       </ExistenceHost>
@@ -2036,13 +2067,15 @@ function Workbench() {
       <WriteErrorNotice />
       {/*
         ~~live mode 那枚导航胶囊**挂在这里，三页外面只挂一份**——和底栏同一个道理（`CollabDock.tsx`）；摆在 `TopBar` 底下、各页自己那一屏
-        上头，2026-09-20 起按窗宽分档（`≥1280` 浮，窄了占一行）~~——**2026-10-05 撤掉**，这里不再挂任何 live 的东西。作者原话：「live mode
+        上头，2026-09-20 起按窗宽分档（`≥1280` 浮，窄了占一行）~~——**2026-10-05 撤掉**，~~这里不再挂任何 live 的东西~~。作者原话：「live mode
         的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计这个卡片的标题部分，显示胶囊的按钮内容，将livemode、条数等
-        拼配到一行中。」胶囊上的东西全搬进协作栏那张「live mode」卡的抬头（`LiveHead.tsx`）。
+        拼配到一行中。」~~胶囊上的东西全搬进协作栏那张「live mode」卡的抬头（`LiveHead.tsx`）。~~
 
-        当初挂在三页外面，为的是「跨页跳过去之后屏幕上还有 n/N、点得到前进后退」，而且三页一致要是**结构上的**。协作那一格同样全书只挂
-        一份、换页 portal 进各页侧栏（`CollabPaneSlot`），这两条照旧成立；浮层那一路要回答的「盖不盖住抬头、推不推下面那一屏」不再存在。
-        协作栏里够不着那张卡的两种情形（摊开「历史」目录、被挤小糊上）记在 `LiveHead.tsx` 抬头上。
+        **2026-10-14 又挪了一次，挪进上面那个 `TopBar`**（作者：「进入 live mode 后，live mode 胶囊显示位置改变：从上半栏中的顶栏（见图片
+        绿框位置）移动到此处（见图片红框位置）」——红框在副标题那一行右边、右边那一格正上方；10-15 补：那一段整段是胶囊条、跟着右边那一格的宽，
+        创作页也常驻那一行）。`TopBar` 本来就在三页外面
+        只挂一份，「跨页跳过去之后屏幕上还有 n/N、点得到前进后退」「三页一致是结构上的」照旧成立；顶栏不变高，「盖不盖住抬头、推不推下面
+        那一屏」也不用回答。~~协作栏里够不着那张卡的两种情形（摊开「历史」目录、被挤小糊上）~~：胶囊不在协作栏里了，这两种都够得着。
       */}
       {/*
         批阅按钮的兜底登记（返修 R1）：预览开着时把这条对话每一条都登记一遍，卡画没画出来（那一轮切到了「过程」）live 卡抬头上

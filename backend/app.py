@@ -520,7 +520,7 @@ class CollaborationSettingsBody(StrictRequest):
     # covers what gets written from now on, that one covers what is already on disk.
     collabNewThreadTimeoutMinutes: Annotated[int, Field(ge=0)]
     collabNewThreadOnCrossChapterTimeout: bool
-    liveModeEnabled: bool
+    # ~~liveModeEnabled: bool~~ —— 作者 2026-10-15：「live mode永远不可禁用」，设置里那个开关拿掉了。
 
 
 class ManuscriptImportBody(StrictRequest):
@@ -1476,7 +1476,6 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return write_collaboration_settings(
             body.collabNewThreadTimeoutMinutes,
             body.collabNewThreadOnCrossChapterTimeout,
-            body.liveModeEnabled,
         )
 
     @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})

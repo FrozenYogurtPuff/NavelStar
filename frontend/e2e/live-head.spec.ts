@@ -6,16 +6,16 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 
 /**
- * 协作栏那张「live mode」卡的抬头那一行（2026-10-05，作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好
- * 重新设计这个卡片的标题部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中。」）。真后端、真浏览器：
+ * ~~协作栏那张「live mode」卡的抬头那一行（2026-10-05，作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里……」）~~——
+ * 作者 2026-10-14 把胶囊挪到页面顶上（「其它胶囊按钮全部迁移到红框位置」），卡改名「提议列表」、抬头只剩标题和收起箭头；10-15 补：「待处理 N 条」
+ * + 进入钮也挪到顶上那一条（胶囊条，`LiveBar`）。这一份照新的分法走一遍胶囊条和卡怎么配合，真后端、真浏览器：
  *
- * - 不在预览：`live mode` ·「待处理 N 条」·「进入」，没有收起箭头；
- * - 预览中：`live mode` · ‹ n/N › · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起箭头（~~✎~~，作者 10-11），**协作栏正常宽（316）一行放得下**，每一颗点了都
- *   生效（下一处真的跳、✓ 真的采纳落盘、✓✓ 真的一次写进去、「重新抽卡」的框在卡里展开、退出真的退；~~✕ 的理由框~~ 作者 10-11 撤了，✕ 点一下
- *   就放弃，见 `live-queue.spec.ts`）；卡里只有这一组批阅按钮；
- * - 收起只收下面的计数和队列，抬头那一行照样在、按钮照样能按；
- * - 拖到最窄（260）、换位置后在中间（288）：外面会滚的各层都不横滚，页面不被撑宽（量法同 `collab-markdown.spec.ts`），批阅那一组折到
- *   第二行。
+ * - 不在预览：卡的抬头「提议列表」+ 收起箭头；「待处理 3 条」+「进入」在胶囊条上；
+ * - 预览中：胶囊条上 ‹ n/N › · ✓ ✓✓ ✕ 重新抽卡 · 退出 一行放得下（协作栏正常宽 316），每一颗点了都生效（下一处真跳、✓ 真采纳落盘、✓✓ 真的一次
+ *   写进去、「重新抽卡」的框在胶囊条底下展开、退出真的退）；卡里一颗批阅按钮都没有；
+ * - 卡收起只收下面的计数和队列，胶囊条上的按钮照样能按；
+ * - ~~拖到最窄（260）、换位置后在中间（288）：批阅那一组折到第二行~~：那是卡抬头里的排法，胶囊挪到顶上以后窄了按 `useFold` 收，在
+ *   `live-capsule-bar.spec.ts`（「右边那一格拖到最窄」「宽度表」）。
  *
  * 截图在仓库根的 `.tmp/capsule-into-panel/`。不拦网络（README 第 1 条）。
  */
@@ -47,7 +47,8 @@ function threeEdits(world: World) {
 }
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const card = (page: Page) => sidebar(page).getByRole("region", { name: "live mode 进度" });
+const card = (page: Page) => sidebar(page).getByRole("region", { name: "提议列表" });
+const bar = (page: Page) => page.locator("[data-live-bar]");
 const head = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
 const count = (page: Page) => head(page).locator("[data-live-count]");
 
@@ -56,12 +57,12 @@ async function openConversation(page: Page) {
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await expect(card(page).getByText("待处理 3 条", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(card(page).page().getByText("待处理 3 条", { exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
 /** 进入 live mode，停在 1/3，等批阅入口登记上来（✓ 按得下去）。 */
 async function enter(page: Page) {
-  await card(page).getByRole("button", { name: "进入 live mode" }).click();
+  await card(page).page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(count(page)).toHaveText("1/3");
   await expect(head(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
 }
@@ -144,26 +145,30 @@ test.describe("协作栏正常宽（316）", () => {
       await page.goto(world.baseURL);
       await openConversation(page);
 
-      // —— 不在预览：「待处理 3 条」+「进入」，没有收起箭头，没有导航那一行。——
+      // —— 不在预览：卡的抬头只有「提议列表」和收起箭头；「待处理 3 条」+「进入」在胶囊条上（~~卡的抬头里，没有收起箭头~~，作者 10-14 / 10-15）。——
       await expect(head(page)).toHaveCount(0);
       const idle = card(page).locator("[data-live-head]");
-      await expect(idle).toHaveText("live mode待处理 3 条进入");
-      await expect(card(page).getByRole("button", { name: /队列/ })).toHaveCount(0);
+      await expect(idle).toHaveText("提议列表");
+      await expect(idle.getByRole("button", { name: "收起队列", exact: true })).toBeVisible();
+      await expect(bar(page)).toHaveAttribute("data-live-bar", "invite");
+      await expect(bar(page).getByRole("button", { name: "进入 live mode" })).toBeVisible();
       await shootCard(page, "1-not-previewing.png");
 
-      // —— 进入：一行放得下，按钮都在这一行里。——
+      // —— 进入：胶囊条上一行放得下，按钮都在这一行里；~~导航在卡里~~，卡里没有它。收起箭头在卡的抬头上。——
       await enter(page);
-      expect(await card(page).getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
-      for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "重新抽卡", "退出 live mode", "收起队列"]) {
+      expect(await card(page).getByRole("group", { name: "live mode 导航" }).count()).toBe(0);
+      expect(await page.locator("[data-subtitle-row]").getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
+      for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "重新抽卡", "退出 live mode"]) {
         await expect(head(page).getByRole("button", { name, exact: true }), name).toBeVisible();
       }
+      await expect(card(page).locator("[data-live-head]").getByRole("button", { name: "收起队列", exact: true })).toBeVisible();
       const wide = await measureHead(head(page));
       expectNoSideways(wide);
       expect(wide.deckTop, JSON.stringify(wide)).toBe(wide.countTop);
       expect(wide.exitTop, JSON.stringify(wide)).toBe(wide.countTop);
-      // 卡里只有这一组批阅按钮（~~「第 i / N 处」那一行另有一组~~），也不再单写一行「第 i / N 处」。
+      // 卡里一颗批阅按钮都没有（~~只有这一组~~：胶囊挪到顶上了），也不再单写一行「第 i / N 处」。
       for (const name of ["应用", "放弃", "重新抽卡"]) {
-        await expect(card(page).getByRole("button", { name, exact: true }), name).toHaveCount(1);
+        await expect(card(page).getByRole("button", { name, exact: true }), name).toHaveCount(0);
       }
       await expect(card(page).getByText(/第 \d+ \/ \d+ 处/)).toHaveCount(0);
       await shootCard(page, "2-previewing.png");
@@ -184,20 +189,21 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(current).toHaveAttribute("data-live-queue-row", rows[0] ?? "");
       await expect.poll(drawnAt).toBe(first);
 
-      // —— 重新抽卡（~~✎~~）：框在卡里、抬头下面展开（不弹出来），Esc 收掉、什么都没发。~~✕ 也开一个理由框~~（作者 10-11 撤了）。——
+      // —— 重新抽卡（~~✎~~）：框贴着胶囊条底下浮着（~~在卡里、抬头下面展开~~，作者 10-14），Esc 收掉、什么都没发。~~✕ 也开一个理由框~~（作者 10-11 撤了）。——
       await head(page).getByRole("button", { name: "重新抽卡", exact: true }).click();
-      const revise = card(page).getByRole("textbox", { name: "重新抽卡" });
+      await expect(card(page).getByRole("textbox", { name: "重新抽卡" })).toHaveCount(0);
+      const revise = page.locator("[data-live-below]").getByRole("textbox", { name: "重新抽卡" });
       await expect(revise).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(revise).toHaveCount(0);
       await expect(card(page).locator('[data-live-queue-status="pending"]')).toHaveCount(3);
 
-      // —— 收起：计数、多选、队列收掉，抬头那一行和按钮照样在。——
-      await head(page).getByRole("button", { name: "收起队列", exact: true }).click();
+      // —— 收起（卡抬头上那颗箭头）：计数、多选、队列收掉，胶囊条上的按钮照样在。——
+      await card(page).getByRole("button", { name: "收起队列", exact: true }).click();
       await expect(card(page).locator("[data-live-queue]")).toHaveCount(0);
       await expect(card(page).locator("[data-live-panel-counts]")).toHaveCount(0);
       await expect(card(page).getByRole("button", { name: "多选" })).toHaveCount(0);
-      await expect(head(page).getByRole("button", { name: "展开队列", exact: true })).toHaveAttribute("aria-expanded", "false");
+      await expect(card(page).getByRole("button", { name: "展开队列", exact: true })).toHaveAttribute("aria-expanded", "false");
       await shootCard(page, "4-collapsed.png");
 
       /*
@@ -221,67 +227,24 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(head(page)).toHaveAttribute("data-live-done", "", { timeout: 30_000 });
       await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(3);
       await expect(head(page).getByRole("button", { name: "退出 live mode", exact: true })).toHaveText("退出");
-      await head(page).getByRole("button", { name: "展开队列", exact: true }).click();
+      await card(page).getByRole("button", { name: "展开队列", exact: true }).click();
       await expect(card(page).locator("[data-live-panel-counts]")).toHaveText("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0");
       await shootCard(page, "3-all-done.png");
 
-      // —— 退出：真的退了，卡回到「没有待处理的提议」。——
+      // —— 退出：真的退了；胶囊条回到第 1 种样子（没有待处理的了，什么都不画），卡上说这段对话里没有待处理的（~~卡的抬头「没有待处理的提议」~~）。——
       await head(page).getByRole("button", { name: "退出 live mode", exact: true }).click();
       await expect(head(page)).toHaveCount(0);
-      await expect(card(page).locator("[data-live-head]")).toHaveText("live mode没有待处理的提议");
+      await expect(bar(page)).toHaveAttribute("data-live-bar", "none");
+      await expect(card(page).locator("[data-live-head]")).toHaveText("提议列表");
+      await expect(card(page).locator("[data-live-panel-idle]")).toHaveText("这段对话里没有待处理的提议。");
     } finally {
       await world.dispose();
     }
   });
 });
 
-test("协作栏拖到最窄（260）：抬头不横滚、不撑宽页面，批阅那一组折到第二行、照样能按", async ({ page }) => {
-  test.setTimeout(120_000);
-  const world = await startSampleWorld();
-  try {
-    await threeEdits(world);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(() => {
-      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 260 }));
-    });
-    await page.goto(world.baseURL);
-    expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(260);
-    await openConversation(page);
-    await enter(page);
-
-    const seen = await measureHead(head(page));
-    expectNoSideways(seen);
-    // 批阅那一组在第二行；退出、收起箭头还在第一行（和计数同一行）。
-    expect(seen.deckTop, JSON.stringify(seen)).toBeGreaterThan(seen.countTop);
-    expect(seen.exitTop, JSON.stringify(seen)).toBe(seen.countTop);
-    await shootCard(page, "5-260-wide.png");
-
-    // 第二行那几颗照样按得到：✓ 真的采纳。~~「2/3」~~：第 1 轮的那一条采纳之后拿掉（作者 2026-10-12）。
-    await head(page).getByRole("button", { name: "应用", exact: true }).click();
-    await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(1, { timeout: 15_000 });
-    await expect(count(page)).toHaveText("1/2", { timeout: 15_000 });
-    expectNoSideways(await measureHead(head(page)));
-  } finally {
-    await world.dispose();
-  }
-});
-
-test("协作栏换到中间、那一格只有 288 宽：抬头不横滚、不撑宽页面", async ({ page }) => {
-  test.setTimeout(120_000);
-  const world = await startSampleWorld();
-  try {
-    await threeEdits(world);
-    // 窗口 1100、换过位置、右边那一格 580：中间的协作栏 1100 − 232（左栏）− 580 = 288（同 `collab-markdown.spec.ts`）。
-    await page.setViewportSize({ width: 1100, height: 900 });
-    await page.addInitScript(() => {
-      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ panesSwapped: true, rightWidthSwapped: 580 }));
-    });
-    await page.goto(world.baseURL);
-    await openConversation(page);
-    expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(288);
-    await enter(page);
-    expectNoSideways(await measureHead(head(page)));
-  } finally {
-    await world.dispose();
-  }
-});
+/*
+ * ~~「协作栏拖到最窄（260）：抬头不横滚、不撑宽页面，批阅那一组折到第二行、照样能按」~~、~~「协作栏换到中间、那一格只有 288 宽：抬头不横滚、不撑宽
+ * 页面」~~——量的是卡抬头里那一行的折法。作者 2026-10-14 胶囊挪到页面顶上，卡的抬头只剩「提议列表」和收起箭头；胶囊条窄了怎么收、横不横滚、和
+ * 顶栏相不相交在 `live-capsule-bar.spec.ts`（「右边那一格拖到最窄」「宽度表」）。
+ */

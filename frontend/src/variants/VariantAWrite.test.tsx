@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
 import { COMPOSING } from "../ime.testkit";
-import { reloadCollabSettings, setLiveModeEnabled } from "../settings/collabStore";
+import { reloadCollabSettings } from "../settings/collabStore";
 import { markClass } from "../diff";
 import { manuscriptCharacterCount, manuscriptParagraphRanges } from "../manuscript";
 import { UNVOLUMED_TITLE } from "../model";
@@ -1650,7 +1650,7 @@ describe("上下文清单 · 十区", () => {
     const titles = screen
       .getAllByRole("region")
       .map((node) => node.getAttribute("aria-label"))
-      .filter((name) => name !== "上下文" && name !== "live mode 进度");
+      .filter((name) => name !== "上下文" && name !== "提议列表");
     // ~~五区~~ C1 加了「写作守则」，**排在最前**（守则管「怎么写」，先给规矩再给材料；
     // 合同 `design.md §5` 那半句已跟着改，见 `contextList.ts` 的 `contextSections`）。
     //
@@ -2057,7 +2057,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
     screen
       .getAllByRole("region")
       // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区；live mode 进度面板（P4）也不是。
-      .filter((region) => !["上下文", "live mode 进度"].includes(region.getAttribute("aria-label") ?? ""))
+      .filter((region) => !["上下文", "提议列表"].includes(region.getAttribute("aria-label") ?? ""))
       .map((region) => ({
       title: region.getAttribute("aria-label") ?? "",
       labels: Array.from(
@@ -3813,10 +3813,17 @@ describe("变更清单接进 MarginPanel", () => {
     await waitFor(() => expect(screen.getAllByRole("button", { name: "放弃" })).toHaveLength(3));
     const position = () => screen.getByRole("group", { name: "live mode 导航" })
       .querySelector("span.tabular-nums")?.textContent;
+    /*
+      ~~设置里关掉再打开（`setLiveModeEnabled(false)` / `(true)`）~~——作者 2026-10-15 拿掉了那个开关。「重开」现在就是胶囊条上退出、再按
+      「进入」（`liveEnter`：此刻算队列、落在第一条上，同从前设置里重新打开那一处）。
+    */
     const reopen = async () => {
-      await act(async () => { await setLiveModeEnabled(false); });
+      const exit = screen.queryByRole("button", { name: "退出 live mode" });
+      if (exit !== null) fireEvent.click(exit);
       expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
-      await act(async () => { await setLiveModeEnabled(true); });
+      await act(async () => {
+        fireEvent.click(await screen.findByRole("button", { name: "进入 live mode" }));
+      });
     };
     // 没有直接喂 session 的 proposal 信号；真实历史轮次挂真实清单面板。
     await reopen();
@@ -3833,10 +3840,11 @@ describe("变更清单接进 MarginPanel", () => {
     // 真放弃写入与清单重读，不 monkeypatch settled。
     /*
       卡上那几颗「放弃」（live 卡抬头上也有一颗同名的，作用于光标停着的那一条，不数它——它走的是 live 里批阅那条路，放弃之后会跳到下一条
-      待处理的（作者 2026-09-27），这一条问的是卡上那条路）。~~胶囊上那一颗另外排除~~：2026-10-05 胶囊并进 live 卡，排除 live 卡就够了。
+      待处理的（作者 2026-09-27），这一条问的是卡上那条路）。~~胶囊上那一颗另外排除~~：2026-10-05 胶囊并进 live 卡，排除 live 卡就够了；10-14
+      胶囊挪到页面顶上（`[data-live-bar]`，折起来的那一组在 `[data-live-below]`），一起排除。
     */
     const cardDiscards = () =>
-      screen.getAllByRole("button", { name: "放弃" }).filter((button) => button.closest("[data-live-panel]") === null);
+      screen.getAllByRole("button", { name: "放弃" }).filter((button) => button.closest("[data-live-panel], [data-live-bar], [data-live-below]") === null);
     discardWithoutNote(cardDiscards()[0]);
     await waitFor(() => expect(cardDiscards()).toHaveLength(2));
     await reopen();
@@ -4196,7 +4204,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
       ~~首次进入已启用 live：三条 pending 立即进入 1/3 导航~~——Codex 09-22 那一版，一打开
       页面就被历史提议拽着走、正文被锁。
     */
-    expect(getSession().liveEnabled).toBe(true);
+    // ~~`expect(getSession().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15），会话上没有这一格了。
     expect(getSession().liveNav).toBeNull();
     expect(getSession().liveLocked).toBe(false);
     expect(capsulePosition()).toBeNull();
@@ -4246,7 +4254,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     });
     await act(async () => { await reloadCollabSettings(); });
     const session = openWriteWithSession();
-    await waitFor(() => expect(session().liveEnabled).toBe(true));
+    // ~~`await waitFor(() => expect(session().liveEnabled).toBe(true))`~~：live mode 永远开着（作者 2026-10-15）。
     fireEvent.click(screen.getByRole("button", { name: "历史" }));
     const historyRow = await screen.findByRole("button", { name: /历史三条待处理/ });
     fireEvent.click(historyRow);
@@ -4295,7 +4303,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     expect(capsulePosition()).toBeNull();
     await act(async () => undefined);
     expect(settingsPuts()).toEqual([]);
-    expect(session().liveEnabled).toBe(true);
+    // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15）。
 
     // 退出之后点第三张：整批待处理回到导航，当前位置是 3/3，不是只剩它一条的 1/1。
     fireEvent.click(screen.getAllByRole("button", { name: PROSE_HEAD })[2]);
@@ -5192,7 +5200,7 @@ describe("live mode · 正文上那一条", () => {
     discardWithoutNote(
       within(screen.getByRole("complementary", { name: "统一侧边栏" }))
         .getAllByRole("button", { name: "放弃" })
-        .filter((button) => button.closest("[data-live-panel]") === null)[0],
+        .filter((button) => button.closest("[data-live-panel], [data-live-bar], [data-live-below]") === null)[0],
     );
 
     await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
@@ -5234,7 +5242,7 @@ describe("live mode · 正文上那一条", () => {
     discardWithoutNote(
       within(screen.getByRole("complementary", { name: "统一侧边栏" }))
         .getAllByRole("button", { name: "放弃" })
-        .filter((button) => button.closest("[data-live-panel]") === null)[0],
+        .filter((button) => button.closest("[data-live-panel], [data-live-bar], [data-live-below]") === null)[0],
     );
 
     await waitFor(() => expect(session().liveLocked).toBe(false));
@@ -5287,7 +5295,7 @@ describe("live mode · 正文上那一条", () => {
       2026-09-27——那一条路另有判据，见 `live-auto-next.test.tsx`；~~胶囊上那一颗~~ 2026-10-05 并进 live 卡）。
     */
     discardWithoutNote(
-      screen.getAllByRole("button", { name: "放弃" }).filter((button) => button.closest("[data-live-panel]") === null)[0],
+      screen.getAllByRole("button", { name: "放弃" }).filter((button) => button.closest("[data-live-panel], [data-live-bar], [data-live-below]") === null)[0],
     );
     /*
       ~~卡上放弃之后光标停在原处、只是解锁（`liveLocked` 回 false），再按「下一处」~~——作者 2026-10-11 起卡上的「放弃」和胶囊 ✕ 一样：记下
@@ -5320,7 +5328,7 @@ describe("live mode · 正文上那一条", () => {
     expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
     expect(session().liveLocked).toBe(false);
     expect(session().liveActive).toBe(false);
-    expect(session().liveEnabled).toBe(true);
+    // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15）。
 
     // 解锁了就是真能改：章标题这条路回来了，改名真的发得出去。
     fireEvent.click(titleButton());
