@@ -39,7 +39,12 @@ export async function landed(page: Page, mark: Locator, what: string, exact = tr
     if (scroll === null) return { error: "没有会滚的那一层" } as const;
     const box = scroll.getBoundingClientRect();
     const top = box.top + scroll.clientTop;
-    const hit = document.elementFromPoint(r.left + Math.min(4, r.width / 2), r.top + Math.min(r.height / 2, 8));
+    /*
+      点的是改动**第一个行框**的左上角。~~外框（`getBoundingClientRect`）的左上角~~：改动从一行中间起、折到下一行时（10-14 起按半句排，
+      「第31条：」没动、后面那半句先红后绿就是这样），外框的左边是行首，点到的是前面那几个没动的字，不是改动被盖着。
+    */
+    const first = el.getClientRects()[0] ?? whole;
+    const hit = document.elementFromPoint(first.left + Math.min(4, first.width / 2), first.top + Math.min(first.height / 2, 8));
     return {
       offset: r.top - top,
       inside: r.top >= top - 0.5 && r.bottom <= top + scroll.clientHeight + 0.5 && r.top >= 0 && r.bottom <= window.innerHeight,
