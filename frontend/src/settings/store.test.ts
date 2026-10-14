@@ -2,7 +2,15 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 // 后端钉住的那一份回包（同 `AgentPicker.golden.test.tsx`），只换 `model` 那一格认出是哪一次读。
 import goldenRaw from "../../../contracts/model-settings-golden.json?raw";
-import { refreshModelSettings, reloadModelSettings, useModelSettings } from "./store";
+import {
+  agentWriteFinished,
+  agentWriteStarted,
+  chosenAgent,
+  pickAgent,
+  refreshModelSettings,
+  reloadModelSettings,
+  useModelSettings,
+} from "./store";
 
 /**
  * 两次重读同时在路上（`reloadModelSettings`）：**只认后发的那一次**。
@@ -135,5 +143,85 @@ describe("reloadModelSettings：两次重读同时在路上", () => {
     });
     expect(firstDone).toBe(true);
     expect(shown(result)).toBe("后发");
+  });
+});
+
+/**
+ * 作者此刻选的（作者 2026-10-15：「偶现切换模型不生效，或看似生效实则还在用之前模型」）：选择器显示的、这一轮发出去的，都是
+ * `chosenAgent()`——作者刚选、写设置那一笔还没落地的也算。
+ */
+describe("chosenAgent：这一轮发出去用哪一个", () => {
+  it("设置还没读回来、作者没选过：null（这一轮不带，后端照旧读设置）；读回来了：设置里那一个；作者一选：当场就是选的那一个", async () => {
+    renderHook(() => useModelSettings());
+    expect(chosenAgent()).toBeNull();
+    await act(async () => {
+      answers[0]("p1:model-a");
+      await settle();
+    });
+    expect(chosenAgent()?.model).toBe("p1:model-a");
+    // 选择器点下去那一下：写设置那一笔还在路上，这一轮发出去的已经是它。
+    act(() => {
+      pickAgent({ model: "p1:model-b", reasoningEffort: "high" });
+      agentWriteStarted();
+    });
+    // 变异点：`chosenAgent` 只看共用那份快照（不看作者刚选的），这里还是 model-a——就是修之前那一下。
+    expect(chosenAgent()).toEqual({ model: "p1:model-b", reasoningEffort: "high" });
+  });
+
+  it("写设置那一笔还在路上时，一份新读回来的设置不把作者刚选的冲掉（那一份里还是上一个）；没有写在路上了，读回来的才算数", async () => {
+    renderHook(() => useModelSettings());
+    await act(async () => {
+      answers[0]("p1:model-a");
+      await settle();
+    });
+    act(() => {
+      pickAgent({ model: "p1:model-b", reasoningEffort: "medium" });
+      agentWriteStarted();
+    });
+    // 别处触发了一次重读（比如打开设置面板），读回来的是写之前那一份。
+    let read!: Promise<void>;
+    act(() => {
+      read = reloadModelSettings();
+    });
+    await act(async () => {
+      answers[1]("p1:model-a");
+      await read;
+    });
+    // 变异点：读回来就清掉作者刚选的（从前 `AgentPicker` 里那个 effect 的样子），这里退回 model-a。
+    expect(chosenAgent()?.model).toBe("p1:model-b");
+    // 那一笔写成了；再读一次（这期间没起过写）：后端那份就是作者选的，跟它走。
+    act(() => agentWriteFinished({ model: "p1:model-b", reasoningEffort: "medium" }, false));
+    act(() => {
+      read = reloadModelSettings();
+    });
+    await act(async () => {
+      answers[2]("p1:model-b");
+      await read;
+    });
+    expect(chosenAgent()?.model).toBe("p1:model-b");
+  });
+
+  it("那一笔没写成、又是最后选的那一笔：退回后端最后确认过的那一个（屏幕和下一轮一起退）", async () => {
+    renderHook(() => useModelSettings());
+    await act(async () => {
+      answers[0]("p1:model-a");
+      await settle();
+    });
+    act(() => {
+      pickAgent({ model: "p1:model-b", reasoningEffort: "medium" });
+      agentWriteStarted();
+      agentWriteFinished({ model: "p1:model-b", reasoningEffort: "medium" }, false);
+      pickAgent({ model: "p1:model-c", reasoningEffort: "medium" });
+      agentWriteStarted();
+      agentWriteFinished(null, true);
+    });
+    expect(chosenAgent()?.model).toBe("p1:model-b");
+  });
+
+  it("思考深度是认不出的值（手改坏的设置）：带 null，不原样带过去（后端会整轮 422）", () => {
+    pickAgent({ model: "p1:model-a", reasoningEffort: "turbo" });
+    expect(chosenAgent()).toEqual({ model: "p1:model-a", reasoningEffort: null });
+    pickAgent({ model: "p1:model-a", reasoningEffort: "none" });
+    expect(chosenAgent()?.reasoningEffort).toBe("none");
   });
 });

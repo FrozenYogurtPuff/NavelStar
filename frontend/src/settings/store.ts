@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { fetchModelSettings, type ModelSettings } from "../api/settings";
+import { fetchModelSettings, REASONING_EFFORTS, type ModelSettings } from "../api/settings";
 
 /**
  * 模型设置的**唯一**一份，以及订阅它的那些人。
@@ -19,9 +19,10 @@ import { fetchModelSettings, type ModelSettings } from "../api/settings";
  * 那是作品的上下文，设置不是作品内容（design 8.3），`api/settings.ts` 那条
  * 「这条路上不许出现 `/work`」的线就是刚划清的。
  *
- * 这一层只管**服务端那一份**：谁重新问过后端，谁就把结果发给所有人。界面上乐观切
- * 过去的那一下（`AgentPicker` 换模型时的即时反馈）留在组件自己那儿——它还没被后端
- * 确认，不该被当成大家共用的事实。
+ * 这一层管**服务端那一份**：谁重新问过后端，谁就把结果发给所有人。界面上乐观切
+ * 过去的那一下（`AgentPicker` 换模型时的即时反馈）另存一份（`agentPick`，见下面「作者此刻选的」那一段），**不混进服务端那一份**——它
+ * 还没被后端确认，不该被当成大家共用的事实。~~留在组件自己那儿~~：作者 10-15 报「偶现切换模型不生效，或看似生效实则还在用之前
+ * 模型」，这一轮发出去要用的正是屏幕上这一个，发请求那一头（`agent/transport.ts`）得读得到它。
  */
 
 export type SettingsSnapshot =
@@ -64,6 +65,88 @@ function emit(next: SettingsSnapshot): void {
   for (const listener of listeners) listener();
 }
 
+// ---------------------------------------------------------------------------
+// 作者此刻选的（作者 2026-10-15：「对话过程中应当允许切换模型！目前偶现切换模型不生效，或看似生效实则还在用之前模型的情况」）
+// ---------------------------------------------------------------------------
+
+/** 这本书此刻用哪个模型（限定名，同 `ModelSettings.model`）、想多久（存着的那一格，同 `ModelSettings.reasoningEffort`）。 */
+export type AgentChoice = { model: string | null; reasoningEffort: string | null };
+
+/**
+ * 作者在选择器上最近选的那一个，还没被一份新读回来的设置盖过；`null` = 跟后端那份（`snapshot`）走。
+ *
+ * **选择器显示的、这一轮发出去的，都读它**（`chosenAgent`）。~~留在 `AgentPicker` 自己的 `useState` 里~~：发请求那一头读不到，这一轮
+ * 只能让后端去读设置——而选择器是先改屏幕、再排队 `PUT /settings/agent`，写盘慢一点（作者的书在外置盘上），这一轮就先到了，后端读到
+ * 的是上一个。真浏览器复现过：`PUT` 慢 800ms，屏幕上 model-b，服务商收到 model-a；连着切两次，屏幕上 model-c，收到 model-b；切思考
+ * 深度同理。现在这一轮请求里带上这一个（`forwardedProps.agentChoice`），后端照它用。
+ */
+let agentPick: AgentChoice | null = null;
+/** 选择器那几笔写里，后端最后确认的那一个；`null` = 后端那份就是快照里那一个。一笔没存进去，屏幕退回它（`AgentPicker`）。 */
+let agentConfirmed: AgentChoice | null = null;
+/** 正在路上的那几笔写（排着队还没发的也算）。 */
+let agentWriting = 0;
+/** 起过几笔写。读设置开始时记下它，读回来时它变了：读的是那一笔之前的那一份。 */
+let agentWriteStarts = 0;
+const pickListeners = new Set<() => void>();
+
+function emitPick(next: AgentChoice | null, confirmed: AgentChoice | null = agentConfirmed): void {
+  agentPick = next;
+  agentConfirmed = confirmed;
+  for (const listener of pickListeners) listener();
+}
+
+function subscribePick(listener: () => void): () => void {
+  pickListeners.add(listener);
+  return () => {
+    pickListeners.delete(listener);
+  };
+}
+
+/** 作者在选择器上点下去的那一下：屏幕、这一轮发出去的，从这一刻起都是它。 */
+export function pickAgent(next: AgentChoice): void {
+  emitPick(next);
+}
+
+/** 一笔 `PUT /settings/agent` 排上了队（`AgentPicker.commit`）。 */
+export function agentWriteStarted(): void {
+  agentWriting += 1;
+  agentWriteStarts += 1;
+}
+
+/**
+ * 那一笔落定了（发出去的、被后一笔顶掉没发的都算）。`saved` 是它写成的那一个（没写成 / 没发是 `null`）；`revert` 为真：它没写成、又是
+ * 作者最后选的那一笔，屏幕和下一轮退回后端最后确认的那一个。
+ */
+export function agentWriteFinished(saved: AgentChoice | null, revert: boolean): void {
+  agentWriting = Math.max(0, agentWriting - 1);
+  const confirmed = saved ?? agentConfirmed;
+  emitPick(revert ? confirmed : agentPick, confirmed);
+}
+
+/** 选择器上这一刻选着的那一个（作者刚选、后端还没回的也算）；`null` = 跟后端那份走。 */
+export function useAgentPick(): AgentChoice | null {
+  return useSyncExternalStore(subscribePick, () => agentPick);
+}
+
+/**
+ * **这一轮发出去用哪一个**：选择器上此刻显示的那一个（作者刚选的；没选过就是后端那份）。设置还没读回来是 `null`——这一轮不带，后端
+ * 照旧读设置（同老前端）。和 `AgentPicker` 显示的是同一份来源：屏幕上写的、发出去的，不许是两样。
+ *
+ * 思考深度认不出的值（作者手改坏的设置）换成 `null`：后端只收五档、旧的 `"none"` 和 `null`，认不出的读的时候本来也当 `null`
+ * （`settings.effective_reasoning_effort`），原样带过去整轮 422。
+ */
+export function chosenAgent(): AgentChoice | null {
+  const choice =
+    agentPick ??
+    (snapshot.state === "ready"
+      ? { model: snapshot.settings.model, reasoningEffort: snapshot.settings.reasoningEffort }
+      : null);
+  if (choice === null) return null;
+  const effort = choice.reasoningEffort;
+  const known = effort === null || effort === "none" || (REASONING_EFFORTS as readonly string[]).includes(effort);
+  return { model: choice.model, reasoningEffort: known ? effort : null };
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -81,6 +164,7 @@ export async function reloadModelSettings(): Promise<void> {
   asked = true;
   const ticket = (reads += 1);
   inFlight = true;
+  const writesAtStart = agentWriteStarts;
   const read = (async () => {
     try {
       const result = await fetchModelSettings();
@@ -91,6 +175,12 @@ export async function reloadModelSettings(): Promise<void> {
           ? { state: "ready", settings: result.settings }
           : { state: "failed", detail: result.failure.detail },
       );
+      /*
+        读回来一份新的：作者选的已经在里面了，选择器跟它走（同从前 `AgentPicker` 里「重新读到一份新的就作废」）。**只在这期间一笔写都
+        没起过、也没有在路上的时候**：读是在那一笔写之前发的、或者那一笔还没落地，这一份里就还是上一个——清掉作者刚选的，屏幕退回上一个、
+        这一轮也跟着发上一个，正是这一单要修的那件事的另一头。
+      */
+      if (result.ok && agentWriting === 0 && agentWriteStarts === writesAtStart) emitPick(null, null);
     } finally {
       if (ticket === reads) inFlight = false;
     }
@@ -188,4 +278,9 @@ export function resetModelSettingsStore(): void {
   listeners.clear();
   agentWrites = 0;
   agentListeners.clear();
+  agentPick = null;
+  agentConfirmed = null;
+  agentWriting = 0;
+  agentWriteStarts = 0;
+  pickListeners.clear();
 }

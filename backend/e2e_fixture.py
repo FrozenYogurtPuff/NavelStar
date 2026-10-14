@@ -65,7 +65,7 @@ def create_change_set_fixture(
 
     model = FunctionModel(stream_function=scripted_response)
     previous_model = _agent.configured_model
-    _agent.configured_model = lambda: model
+    _agent.configured_model = lambda choice=None: model
     try:
         focus = {"kind": "chapter", "id": "c1"}
         with TestClient(_agent_app(str(package))) as client:
@@ -185,7 +185,7 @@ def create_tool_rounds_fixture(
             for index, calls in enumerate(rounds):
                 model = scripted_model(index, calls)
 
-                def configured(model: Any = model) -> Any:
+                def configured(choice: dict[str, Any] | None = None, model: Any = model) -> Any:
                     return model
 
                 _agent.configured_model = configured
@@ -692,7 +692,7 @@ def create_all_kinds_fixture(
 
     model = FunctionModel(stream_function=scripted_response)
     previous_model = _agent.configured_model
-    _agent.configured_model = lambda: model
+    _agent.configured_model = lambda choice=None: model
     try:
         focus = {"kind": "chapter", "id": focus_chapter_id}
         headers = {
@@ -747,7 +747,7 @@ def create_all_kinds_fixture(
                 else:
                     yield "在第一版基础上继续修改的第二版已经记入清单。"
 
-            _agent.configured_model = lambda: FunctionModel(stream_function=derived_response)
+            _agent.configured_model = lambda choice=None: FunctionModel(stream_function=derived_response)
             derived_response_result = client.post(
                 "/agent/chat",
                 headers=headers,
@@ -799,7 +799,7 @@ def create_all_kinds_fixture(
                 else:
                     yield "跨线挪动已经记入清单。"
 
-            _agent.configured_model = lambda: FunctionModel(stream_function=layout_response)
+            _agent.configured_model = lambda choice=None: FunctionModel(stream_function=layout_response)
             layout_response_result = client.post(
                 "/agent/chat",
                 headers=headers,
@@ -1105,7 +1105,7 @@ def _echo_main(argv: Sequence[str]) -> None:
     parser.add_argument("--port", default=8000, type=int)
     args = parser.parse_args(argv)
     previous_model = _agent.configured_model
-    _agent.configured_model = _echo_model
+    _agent.configured_model = lambda choice=None: _echo_model()
     try:
         uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
     finally:
@@ -1122,7 +1122,7 @@ def _revise_main(argv: Sequence[str]) -> None:
     args = parser.parse_args(argv)
     previous_model = _agent.configured_model
     model = _revise_model()
-    _agent.configured_model = lambda: model
+    _agent.configured_model = lambda choice=None: model
     try:
         uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
     finally:
@@ -1139,7 +1139,7 @@ def _decide_main(argv: Sequence[str]) -> None:
     args = parser.parse_args(argv)
     previous_model = _agent.configured_model
     model = _decide_model()
-    _agent.configured_model = lambda: model
+    _agent.configured_model = lambda choice=None: model
     try:
         uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
     finally:
@@ -1156,7 +1156,7 @@ def _gated_main(argv: Sequence[str]) -> None:
     parser.add_argument("--port", default=8000, type=int)
     args = parser.parse_args(argv)
     previous_model = _agent.configured_model
-    _agent.configured_model = lambda: _gated_model(args.gate_dir)
+    _agent.configured_model = lambda choice=None: _gated_model(args.gate_dir)
     try:
         uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
     finally:
@@ -1174,11 +1174,39 @@ def _carousel_main(argv: Sequence[str]) -> None:
     parser.add_argument("--port", default=8000, type=int)
     args = parser.parse_args(argv)
     previous_model = _agent.configured_model
-    _agent.configured_model = lambda: _carousel_model(args.gate_dir, four=args.four)
+    _agent.configured_model = lambda choice=None: _carousel_model(args.gate_dir, four=args.four)
     try:
         uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
     finally:
         _agent.configured_model = previous_model
+
+
+def _slow_agent_writes(app: Any, delay: float) -> Any:
+    """``PUT /settings/agent`` 先停 ``delay`` 秒再交给产品（模型切换 e2e，作者 2026-10-15）。
+
+    作者的书和设置在外置盘上，写一次设置可能要好一会儿；选择器是先改屏幕、再排队写，那一会儿里发出去的这一轮，修之前读到的是上一个
+    模型。浏览器那一路一条不拦（e2e 不许 ``page.route``）：请求原样到产品、原样写盘，只是晚一点。别的请求一概不碰。
+    """
+    import asyncio
+
+    async def wrapped(scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") == "http" and scope.get("method") == "PUT" and scope.get("path") == "/settings/agent":
+            await asyncio.sleep(delay)
+        await app(scope, receive, send)
+
+    return wrapped
+
+
+def _slow_settings_main(argv: Sequence[str]) -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Serve a package whose PUT /settings/agent lands late (model-switch e2e)")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--delay-ms", default=1500, type=int)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    uvicorn.run(_slow_agent_writes(_agent_app(str(args.package)), args.delay_ms / 1000), host=args.host, port=args.port)
 
 
 def _legacy_main(argv: Sequence[str]) -> None:
@@ -1221,6 +1249,8 @@ def main() -> None:
         _revise_main(argv[1:])
     elif argv and argv[0] == "decide-server":
         _decide_main(argv[1:])
+    elif argv and argv[0] == "slow-settings-server":
+        _slow_settings_main(argv[1:])
     else:
         # The original three-position CLI remains intentionally command-less.
         _legacy_main(argv)

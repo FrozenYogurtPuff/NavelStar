@@ -272,6 +272,15 @@ export async function startCarousel4World(): Promise<World> {
 }
 
 /**
+ * 样书 + 产品原样的后端，只是 `PUT /settings/agent` 晚 1.5 秒才落地（`backend/e2e_fixture.py` 的 `slow-settings-server`）：作者的设置在外置盘上，
+ * 写一次可能要好一会儿。模型切换（作者 2026-10-15）用：选择器先改屏幕、再排队写，那一会儿里发出去的这一轮用的必须是屏幕上那一个。
+ * 浏览器那一路一条不拦，请求原样到产品、原样写盘。
+ */
+export async function startSlowSettingsWorld(): Promise<World> {
+  return startSeededWorld(true, "slow-settings");
+}
+
+/**
  * 样书 + 每一轮都提议的那一份确定模型（`backend/e2e_fixture.py` 的 `_revise_model`）：作者那句话里用「」点到第 3 章那三处里的哪几句，就给
  * 那几句各提一版，一句都没点就三处各提一版；同一句再提一次，改成的字带「（第 n 版）」。在卡上「在此基础上修改」时话里带着那一句，
  * 新一版就真流过来、并进原来那一处（live 计数和版本，作者 2026-10-11）。
@@ -290,9 +299,9 @@ export async function startDecideWorld(): Promise<World> {
 
 /**
  * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`；流四条的是
- * `carousel4`）、每一轮都提议的模型（`revise`）、照作者的话拍板的模型（`decide`）。
+ * `carousel4`）、每一轮都提议的模型（`revise`）、照作者的话拍板的模型（`decide`）、`PUT /settings/agent` 晚落地的产品原样（`slow-settings`）。
  */
-type BackendMode = "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide";
+type BackendMode = "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
   const gated = mode === "gated";
@@ -328,7 +337,9 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
           ? ["-m", "backend.e2e_fixture", "revise-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
           : mode === "decide"
             ? ["-m", "backend.e2e_fixture", "decide-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
-            : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
+            : mode === "slow-settings"
+              ? ["-m", "backend.e2e_fixture", "slow-settings-server", packagePath, "--delay-ms", "1500", "--host", "127.0.0.1", "--port", String(backendPort)]
+              : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
   const spawnBackend = () =>
     trace(
       spawn(python, backendArgs, {

@@ -110,8 +110,8 @@ from .collab import (
 )
 from .projection import point_ranks
 from .semantic_search import semantic_search
+from .settings import REASONING_EFFORTS, chat_selection, reasoning_effort, sent_efforts
 from .settings import configured_model as _configured_model
-from .settings import reasoning_effort
 from .skills import forced_skills, forced_skills_section, read_skill, skills_prompt_section
 from .storage import load_chapter_summary, load_work
 
@@ -1777,9 +1777,45 @@ def propose_relation_tool(
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_relation", args, result)
 
-def configured_model() -> Any | None:
-    """Return the configured model object; absence is a normal disabled state."""
-    return _configured_model()
+def configured_model(choice: dict[str, Any] | None = None) -> Any | None:
+    """Return the configured model object; absence is a normal disabled state.
+
+    `choice`：这一轮请求里带来的作者选的那一个（`_agent_choice`），带了就照它、不读设置（`settings.chosen_agent`）。"""
+    return _configured_model(choice=choice)
+
+
+def _agent_choice(raw_body: bytes) -> dict[str, Any] | None:
+    """这一轮作者**发出去那一刻**在界面上选着的模型和思考深度（`forwardedProps.agentChoice`，作者 2026-10-15：「对话过程中应当允许切换
+    模型！目前偶现切换模型不生效，或看似生效实则还在用之前模型的情况」）。后端照它用，不读设置——见 `settings.chosen_agent`。
+
+    没带是 `None`，照旧读全局设置：老前端、curl、夹具直接打的、空请求体的那次探测（`probeModel`）都是这样。请求体读不出来也是 `None`：
+    坏请求体照旧由 `dispatch` 后面那几道回 400 / 422。**带了就得是 `{model: 字符串或 null, reasoningEffort: 五档之一、旧的 "none" 或 null}`**，
+    不是就抛 `ValueError`（整轮 422）：同 `derivedFromItemId`，带了一个坏的不是「等于没带」——悄悄退回读设置，就又回到了这一单要修的那件事。
+    """
+    try:
+        payload = json.loads(raw_body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    forwarded = payload.get("forwardedProps") if isinstance(payload, dict) else None
+    if not isinstance(forwarded, dict) or "agentChoice" not in forwarded:
+        return None
+    choice = forwarded["agentChoice"]
+    if not isinstance(choice, dict) or set(choice) - {"model", "reasoningEffort"}:
+        raise ValueError("forwardedProps.agentChoice must be {model, reasoningEffort}")
+    model = choice.get("model")
+    effort = choice.get("reasoningEffort")
+    if model is not None and (not isinstance(model, str) or not model):
+        raise ValueError("forwardedProps.agentChoice.model must be a non-empty string or null")
+    if effort is not None and effort not in (*REASONING_EFFORTS, "none"):
+        raise ValueError("forwardedProps.agentChoice.reasoningEffort must be one of the effort levels or null")
+    return {"model": model, "reasoningEffort": effort}
+
+
+def _responded_models(messages: list[Any]) -> list[str]:
+    """服务商回包里说的模型名，这一轮一次请求一个、按先后（pydantic-ai 的 `ModelResponse.model_name` 就是回包里那个 `model`）。没说的不记。"""
+    return [message.model_name for message in messages
+            if getattr(message, "kind", None) == "response" and isinstance(getattr(message, "model_name", None), str)
+            and message.model_name]
 
 def _derived_from_item_id(payload: dict[str, Any]) -> str | None:
     forwarded = payload.get("forwardedProps")
@@ -2107,7 +2143,7 @@ def _this_round_messages(messages: list[Any], run_id: str) -> list[Any]:
     return [] if start is None else [message for message in messages[start:] if message.parts]
 
 
-def chat_model_settings(package: str | None, cache_key: str | None = None) -> Any:
+def chat_model_settings(package: str | None, cache_key: str | None = None, choice: dict[str, Any] | None = None) -> Any:
     """这一轮发给服务商的模型参数：思考深度那一格，**存的哪一档就发哪一档**（`settings.reasoning_effort`）。
 
     抽出来是为了让「发出去的 `openai_reasoning_effort` 就是存的那一档」能单独测（`tests/test_settings.py`）。服务商不认、
@@ -2119,7 +2155,8 @@ def chat_model_settings(package: str | None, cache_key: str | None = None) -> An
     from typing import cast
 
     from pydantic_ai.models.openai import OpenAIChatModelSettings
-    settings = OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, reasoning_effort(package)))
+    # `choice`：这一轮请求里带了作者选的那一个，思考深度照它（同模型那一格，`settings.chosen_agent`）。
+    settings = OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, reasoning_effort(package, choice)))
     if cache_key is not None:
         settings["openai_prompt_cache_key"] = cache_key
     return settings
@@ -2261,13 +2298,23 @@ def _failure_logging_adapter(report: Callable[[Exception], None]) -> Any:
 
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                   focus: dict[str, Any]) -> Any:
+    from fastapi import HTTPException
     from starlette.requests import Request
 
     from .settings import ModelUnavailableError, reset_package, set_package
+    # 先读请求体：这一轮用哪个模型，请求里带了作者选的就照它（`_agent_choice`）。请求体是空的、读不出来的（那次探测就是空的）照旧先查
+    # 设置里那个模型配没配好、再回 400——探测靠的就是这个先后。
+    body_reader = request.__getattribute__("body")
+    raw_body = await body_reader()
+    try:
+        choice = _agent_choice(raw_body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     package_token = set_package(package)
     try:
         try:
-            model = configured_model()
+            # 没带就零参数调用：测试里把 `configured_model` 换成桩的那一百多处都是零参数的。
+            model = configured_model() if choice is None else configured_model(choice)
         except ModelUnavailableError as exc:
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=503, content={
@@ -2282,9 +2329,6 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
             "error": "model_not_configured",
             "detail": "未配置模型；请前往项目设置配置模型",
         })
-    from fastapi import HTTPException
-    body_reader = request.__getattribute__("body")
-    raw_body = await body_reader()
     if not raw_body:
         raise HTTPException(status_code=400, detail="request body must be non-empty JSON")
     try:
@@ -2400,13 +2444,18 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     ]
     round_saved = False
 
+    # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
+    selection = chat_selection(choice)
+
     def persist_round(messages: list[Any]) -> None:
         nonlocal round_saved
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
                    messages=messages, tool_calls=deps.tool_calls, opening_text=opening_text,
                    forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills],
-                   quote=quote)
+                   quote=quote,
+                   # 这一轮真用的模型（作者 2026-10-15）：选的哪一个、每一次请求真发出去的那一档思考深度、服务商回包里说的模型名。
+                   model_record={**selection, "sentEfforts": sent_efforts(model), "responded": _responded_models(messages)})
         round_saved = True
         log_round_usage(thread_id, round_id, messages)
 
@@ -2414,7 +2463,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         persist_round(list(result.new_messages()))
 
     # 缓存键按脉络 id 给：同一条脉络的每一轮落到服务商同一份缓存上（`chat_model_settings` 头上）。
-    model_settings = chat_model_settings(package, cache_key=thread_id)
+    model_settings = chat_model_settings(package, cache_key=thread_id, choice=choice)
     # 跑挂了记一行（`log_run_failure`）：错误文字里回显了 key、作者的话、上下文清单、开场那几段的，换成「…」。
     secrets = tuple(one for one in (
         getattr(getattr(model, "client", None), "api_key", None), user_message, context_text, opening_text, round_text,

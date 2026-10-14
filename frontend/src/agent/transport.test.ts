@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 import type { ChatFailure } from "./errors";
 import type { AgentFocus } from "./focus";
+import { pickAgent } from "../settings/store";
 import {
   AGENT_CHAT_URL,
   loadStoredThread,
@@ -452,5 +453,50 @@ describe("读回这条脉络已经发生过的轮次", () => {
       }) as typeof fetch,
     );
     expect(stored).toEqual({ kind: "unsupported" });
+  });
+});
+
+/**
+ * 这一轮用哪个模型、想多久随这一轮走（`forwardedProps.agentChoice`，作者 2026-10-15：「偶现切换模型不生效，或看似生效实则还在用之前
+ * 模型」）：发出去这一刻选择器上的那一个，在 `requestInit` 里现读——不是建 agent 那一刻抄下来的。
+ */
+describe("agentChoice：发出去这一刻选着的模型", () => {
+  const PARAMS: RunParams = {
+    threadId: "chapter:c1",
+    focus: FOCUS,
+    nowTimeId: "t3",
+    contextText: "",
+    includeRecap: true,
+    once: { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null },
+  };
+
+  it("设置还没读回来、作者没选过：整格不带（后端照旧读设置）", async () => {
+    const capture: RequestInit[] = [];
+    await runOnce(PARAMS, capture);
+    expect("agentChoice" in JSON.parse(String(capture[0].body)).forwardedProps).toBe(false);
+  });
+
+  it("同一个 agent 连发两轮，中间作者换了模型和思考深度：每一轮带的是它发出去那一刻选着的", async () => {
+    const capture: RequestInit[] = [];
+    const agent = new NavelStarAgent({
+      url: AGENT_CHAT_URL,
+      threadId: PARAMS.threadId,
+      params: PARAMS,
+      fetch: async (_url, init) => {
+        capture.push(init);
+        return sseResponse();
+      },
+    });
+    pickAgent({ model: "p1:model-a", reasoningEffort: "medium" });
+    agent.addMessage({ id: "m1", role: "user", content: "第一句" });
+    await agent.runAgent();
+    pickAgent({ model: "p1:model-b", reasoningEffort: "high" });
+    agent.addMessage({ id: "m2", role: "user", content: "第二句" });
+    await agent.runAgent();
+    // 变异点：`agentChoice` 在建 agent 时抄一份 / 从共用那份快照里取，第二轮带的还是 model-a。
+    expect(capture.map((one) => JSON.parse(String(one.body)).forwardedProps.agentChoice)).toEqual([
+      { model: "p1:model-a", reasoningEffort: "medium" },
+      { model: "p1:model-b", reasoningEffort: "high" },
+    ]);
   });
 });

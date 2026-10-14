@@ -135,6 +135,15 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           round_id TEXT PRIMARY KEY REFERENCES round(id),
           kind TEXT NOT NULL, target_id TEXT NOT NULL, label TEXT NOT NULL, choice TEXT
         );
+        -- 这一轮真用的是哪个模型（作者 2026-10-15：「看似生效实则还在用之前模型」）：`source` 是 request（这一轮请求里带了作者在界面上选的
+        -- 那一个）或 settings（没带，读的全局设置）；`profile_id` / `profile_name` / `model` / `reasoning_effort` 是选的那一个（思考深度是照
+        -- 合同读出来、要发的那一档）；`sent_efforts_json` 是每一次请求真发出去的那一档（服务商认不到这么高、退过一档的就是退之后的，整格
+        -- 不发是 null），按先后；`responded_json` 是服务商回包里说的模型名，一次请求一个、按先后。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_model (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          source TEXT NOT NULL, profile_id TEXT, profile_name TEXT, model TEXT, reasoning_effort TEXT,
+          sent_efforts_json TEXT NOT NULL, responded_json TEXT NOT NULL
+        );
         """
     )
     conn.commit()
@@ -446,12 +455,16 @@ def save_round(
     user_message: str, context_text: str, messages: list[Any], tool_calls: list[dict[str, Any]],
     opening_text: str | None = None, forced_skills: Sequence[Mapping[str, str]] = (),
     quote: Mapping[str, str | None] | None = None,
+    model_record: Mapping[str, Any] | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
 
     `quote`：这一轮引用的上文那一块（`round_quote`，`{kind, targetId, label, choice}`），已经由 `agent.dispatch` 核过指向的东西在这条对话里；
-    `None` = 不引用。"""
+    `None` = 不引用。
+
+    `model_record`：这一轮真用的模型（`round_model`，`{source, profileId, profileName, model, reasoningEffort, sentEfforts, responded}`，
+    `agent.dispatch` 交来的）；`None` = 不记（老调用方、夹具）。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -481,6 +494,15 @@ def save_round(
             conn.execute(
                 "INSERT INTO round_quote(round_id,kind,target_id,label,choice) VALUES(?,?,?,?,?)",
                 (round_id, quote["kind"], quote["targetId"], quote["label"], quote.get("choice")),
+            )
+        if model_record is not None:
+            conn.execute(
+                "INSERT INTO round_model(round_id,source,profile_id,profile_name,model,reasoning_effort,sent_efforts_json,responded_json) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (round_id, model_record["source"], model_record.get("profileId"), model_record.get("profileName"),
+                 model_record.get("model"), model_record.get("reasoningEffort"),
+                 json.dumps(list(model_record.get("sentEfforts", [])), ensure_ascii=False),
+                 json.dumps(list(model_record.get("responded", [])), ensure_ascii=False)),
             )
         conn.commit()
 
@@ -533,7 +555,7 @@ def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool
 # 删到一条对话**一轮都不剩**，整条一起删（作者 09-17：「这一个空对话就不应该出现」）：留一条 0 轮的对话，目录里多一行空的；而且它的
 # 开场盘点只会放回「第一轮」前面，0 轮时下一轮发出去会少了那一份（`load_history`）。整条删掉，作者在原处接着说就是一条新对话、重新盘点。
 
-_ROUND_TABLES_DELETE_ORDER = ("tool_call", "context_snapshot", "round_forced_skill", "round_quote")
+_ROUND_TABLES_DELETE_ORDER = ("tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model")
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:

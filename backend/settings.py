@@ -1102,6 +1102,20 @@ class _RelayStreamedResponse(OpenAIStreamedResponse):
         yield from super()._map_tool_call_delta(choice)
 
 
+def note_sent_effort(model: Any, effort: object) -> None:
+    """这一次请求**真发出去的**那一档，按先后记在这个模型对象上（作者 2026-10-15：「看似生效实则还在用之前模型」——想多久也是同一件事）。
+
+    服务商拒过、退了一档的（`_EFFORT_CEILING`）就是退之后那一档，整格不发是 `None`：作者在滑动条上选了 `xhigh`、这一家只认到 `high`，
+    界面上看不出来，记下来才查得到。`configured_model` 每一轮现建一个对象，所以这一串就是这一轮的（`sent_efforts`，进 `collab.round_model`）。
+    """
+    model.__dict__.setdefault("sent_efforts", []).append(effort if isinstance(effort, str) else None)
+
+
+def sent_efforts(model: Any) -> list[str | None]:
+    """这一轮每一次请求真发出去的那一档（`note_sent_effort`）。测试里换成桩的模型没有这一串，是空的。"""
+    return list(getattr(model, "__dict__", {}).get("sent_efforts", []))
+
+
 class EffortRetryModel(OpenAIChatModel):
     def _provider_key(self) -> tuple[str, str]:
         return (str(getattr(getattr(self.provider, "client", None), "base_url", "")), self.model_name)
@@ -1149,7 +1163,9 @@ class EffortRetryModel(OpenAIChatModel):
             sent_cache_control = self._sends_cache_control()
             sent_ttl = sent_cache_control and self._cache_ttl() is not None
             try:
-                return await super()._completions_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload,arg-type]
+                response = await super()._completions_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload,arg-type]
+                note_sent_effort(self, settings.get("openai_reasoning_effort"))
+                return response
             except Exception as exc:
                 if should_retry_reasoning_effort(exc, settings):
                     lower = _effort_step_down(str(settings["openai_reasoning_effort"]))
@@ -1358,7 +1374,9 @@ class ClaudeModel(AnthropicModel):
             sent_cache_control = self._sends_cache_control()
             sent_ttl = sent_cache_control and self._cache_ttl() is not None
             try:
-                return await super()._messages_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload]
+                response = await super()._messages_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload]
+                note_sent_effort(self, level)
+                return response
             except Exception as exc:
                 if should_retry_anthropic_effort(exc, settings) and level is not None:
                     level = _effort_step_down(level)
@@ -1512,17 +1530,44 @@ class ModelUnavailableError(Exception):
     """The package model is configured but not enabled on this machine."""
 
 
-def reasoning_effort(package: str | Path | None = None) -> str:
-    """这一轮发给服务商的那一档：存着的那一格按 `effective_reasoning_effort` 读。
+def chosen_agent(choice: dict[str, Any] | None) -> dict[str, Any]:
+    """这一轮用哪个模型、想多久：`_global_agent` 那个形状（`profileId` / `model` / `reasoningEffort`）。
+
+    `choice` 是这一轮请求里带来的、作者**发出去那一刻**在界面上选着的那一个（`forwardedProps.agentChoice`，`agent._agent_choice` 核过形状；
+    作者 2026-10-15：「对话过程中应当允许切换模型！目前偶现切换模型不生效，或看似生效实则还在用之前模型的情况」）。带了就照它，**不读设置**：
+    选择器换模型是先改屏幕、再排队 `PUT /settings/agent`，写盘慢一点（作者的书在外置盘上）时这一轮先到，读设置读到的是上一个——复现过：
+    `PUT` 慢 800ms，屏幕上 model-b，服务商收到 model-a。没带（老前端、curl、空请求体的那次探测）照旧读全局设置。
+
+    `model` 是选择器发的那种限定名（`档案 id:模型名`，模型名自己可以带冒号，只切第一个）；裸名照全局设置里旧的裸名那样按启用池认。
+    """
+    if choice is None:
+        return _global_agent(user_settings())
+    model = choice.get("model")
+    agent: dict[str, Any] = {"reasoningEffort": choice.get("reasoningEffort")}
+    if not isinstance(model, str) or not model:
+        agent["model"] = None
+        return agent
+    profile_id, separator, name = model.partition(":")
+    if separator:
+        agent.update({"profileId": profile_id, "model": name})
+    else:
+        agent["model"] = model
+    return agent
+
+
+def reasoning_effort(package: str | Path | None = None, choice: dict[str, Any] | None = None) -> str:
+    """这一轮发给服务商的那一档：存着的那一格（这一轮请求里带了作者选的，就是那一格，见 `chosen_agent`）按 `effective_reasoning_effort` 读。
 
     ~~认不出（包括 `null`）就返回 `None`，这一格不发~~——界面上不再有「不指定」：屏幕上写着 `mid`，发出去却什么都没有，
     两边说的不是一回事。服务商压根不认这一格的，`EffortRetryModel` 被拒一次就记住、以后不发。
     """
-    return effective_reasoning_effort(_global_agent(user_settings()).get("reasoningEffort"))
+    return effective_reasoning_effort(chosen_agent(choice).get("reasoningEffort"))
 
 
-def configured_model(package: str | Path | None = None) -> OpenAIChatModel | AnthropicModel | None:
-    agent = _global_agent(user_settings())
+def _chat_profile(choice: dict[str, Any] | None) -> tuple[dict[str, Any], str] | None:
+    """这一轮落在哪一档的哪个模型（`configured_model` 和 `chat_selection` 共用这一份认法）。没选模型是 `None`；选了却用不了抛
+    `ModelUnavailableError`（那一档删了 / 停用了 / 模型没勾），那句话原样回给界面。"""
+    agent = chosen_agent(choice)
     model = agent.get("model")
     profiles = _profile_list(user_settings())
     profile_id = agent.get("profileId")
@@ -1541,6 +1586,37 @@ def configured_model(package: str | Path | None = None) -> OpenAIChatModel | Ant
         raise ModelUnavailableError(f"模型“{model_name}”所在的档案“{provider.get('name', '')}”已停用")
     if model_name not in provider.get("enabledModels", []):
         raise ModelUnavailableError(f"模型“{model_name}”在档案“{provider.get('name', '')}”中未启用")
+    return provider, model_name
+
+
+def chat_selection(choice: dict[str, Any] | None) -> dict[str, Any]:
+    """这一轮选的是哪一个，记进这一轮的记录用（`collab.round_model`，作者 2026-10-15）：哪来的（请求里带的 / 读的设置）、哪一档、哪个模型、
+    想多久（照 `effective_reasoning_effort` 读出来的那一档，就是要发的那一档；服务商认不到这么高、被退了一档的，另记在真发出去的那一格）。
+
+    认不出那一档（模型没选、档案删了……）时档案那两格是 `None`：走到这里时这一轮已经过了 `configured_model` 那一道，认不出只会是测试里
+    把模型换成了桩。
+    """
+    try:
+        found = _chat_profile(choice)
+    except ModelUnavailableError:
+        found = None
+    provider, model_name = found if found is not None else ({}, None)
+    return {
+        "source": "settings" if choice is None else "request",
+        "profileId": str(provider["id"]) if "id" in provider else None,
+        "profileName": str(provider["name"]) if "name" in provider else None,
+        "model": model_name,
+        "reasoningEffort": reasoning_effort(None, choice),
+    }
+
+
+def configured_model(package: str | Path | None = None,
+                     choice: dict[str, Any] | None = None) -> OpenAIChatModel | AnthropicModel | None:
+    """这一轮的模型。`choice`：这一轮请求里带来的作者选的那一个，带了就照它、不读设置（`chosen_agent`）。"""
+    found = _chat_profile(choice)
+    if found is None:
+        return None
+    provider, model_name = found
     base_url = provider.get("baseUrl")
     if not isinstance(base_url, str) or not base_url:
         return None

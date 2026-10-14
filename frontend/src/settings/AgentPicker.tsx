@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { REASONING_EFFORTS, saveAgent, type ReasoningEffort } from "../api/settings";
 import { EffortSlider } from "./EffortSlider";
 import { effortChoice } from "./panel";
-import { noteAgentWritten, useModelSettings } from "./store";
+import { agentWriteFinished, agentWriteStarted, noteAgentWritten, pickAgent, useAgentPick, useModelSettings } from "./store";
 
 /**
  * 对话框旁边那两个下拉：这本书用哪个模型、想多久。
@@ -72,31 +72,22 @@ export function AgentPicker({
   const snapshot = useModelSettings();
   const settings = snapshot.state === "ready" ? snapshot.settings : null;
   /*
-    作者刚点下去、后端还没确认的那一下。
+    作者刚点下去、后端还没确认的那一下（以及确认了、共用那份设置还没重读的那一下）。
 
-    **只活在这个组件里，不写回共用的那一份**：共用的那一份是「后端上一次说的」，
-    把一个还没落库的选择混进去，别的订阅者就分不出哪些是事实、哪些是期待。重新读
-    到一份新的就作废——那一份里已经有后端的说法了。
+    ~~**只活在这个组件里**~~：作者 10-15 报「偶现切换模型不生效，或看似生效实则还在用之前模型」——这一轮发出去要用的正是屏幕上这一个，
+    发请求那一头（`agent/transport.ts` 的 `chosenAgent`）得读得到它，所以挪进 `store.ts`（`agentPick`），**仍旧不混进共用的那一份
+    设置**：那一份是「后端上一次说的」。重新读到一份新的就作废——那一份里已经有后端的说法了（`store.ts` 的 `reloadModelSettings`，
+    这期间起过写就不作废，见那一段）。
+
+    后端最后确认过的那一个（~~`confirmed` 这个 ref~~）也在 `store.ts` 里（`agentConfirmed`）：先存成了 A、再存 B 失败，屏幕得退回
+    A——后端手里的就是 A——而不是退回打开页面那一刻的快照；滑动条上键盘连按两格就是接连两笔。
   */
-  const [pending, setPending] = useState<Choice | null>(null);
+  const pending: Choice | null = useAgentPick() as Choice | null;
   const [saving, setSaving] = useState<Saving>({ state: "idle" });
-  /*
-    这个组件活着的这段时间里，**后端最后确认过的那一个**。`null` ＝ 还没确认过任何一次，后端那份就是共用快照里那一个。
-
-    要它是因为写完不重读共用那一份（`store.ts` 的 `noteAgentWritten`）：先存成了 A、再存 B 失败，屏幕得退回 A——后端手里的就
-    是 A——而不是退回打开页面那一刻的快照。~~失败一律 `setPending(null)`~~ 在只有一个下拉、一次一笔的时候看不出差别；滑动条上
-    键盘连按两格就是接连两笔。
-  */
-  const confirmed = useRef<Choice | null>(null);
   /** 第几笔。被后一笔盖掉、还没发出去的就不发了；回来晚了的那一笔不改屏幕。 */
   const latest = useRef(0);
   /** 一笔一笔排着发：后发的一定后到，后端最后存下的就是作者最后选的那一个。 */
   const queue = useRef<Promise<void>>(Promise.resolve());
-
-  useEffect(() => {
-    setPending(null);
-    confirmed.current = null;
-  }, [settings]);
 
   if (settings === null) return null;
 
@@ -128,16 +119,20 @@ export function AgentPicker({
   const orphanLabel = settings.modelStatus.reason ?? orphan;
 
   const commit = (next: Choice) => {
-    // 先把界面切过去：这两格是作者的直接操作，等一次往返再动会像是没点上。
+    // 先把界面切过去：这两格是作者的直接操作，等一次往返再动会像是没点上。这一刻起发出去的这一轮也是它（`store.ts` 的 `chosenAgent`）。
     const mine = ++latest.current;
-    setPending(next);
+    pickAgent(next);
+    agentWriteStarted();
     setSaving({ state: "saving" });
     queue.current = queue.current.then(async () => {
       // 排到它时已经有更新的一笔了：这一笔不必发——发了也会被下一笔盖掉，而且要是它晚到，后端存下的就成了旧的那一个。
-      if (mine !== latest.current) return;
+      if (mine !== latest.current) {
+        agentWriteFinished(null, false);
+        return;
+      }
       const result = await saveAgent(next);
       if (result.ok) {
-        confirmed.current = next;
+        agentWriteFinished(next, false);
         // **不重新拉 `/work`。** 换模型没有改动作品里的任何一个字（design 8.3）；
         // 拉一次会让整个应用以为作品变了，而作者只是换了个模型。
         //
@@ -148,9 +143,9 @@ export function AgentPicker({
         if (mine === latest.current) setSaving({ state: "idle" });
         return;
       }
+      // 没存进去、又是作者最后选的那一笔：把界面（和下一轮发出去的）退回去——退回后端最后确认过的那一个，别让作者以为已经换了。
+      agentWriteFinished(null, mine === latest.current);
       if (mine !== latest.current) return;
-      // 没存进去就把界面退回去——退回后端最后确认过的那一个，别让作者以为已经换了。
-      setPending(confirmed.current);
       setSaving({ state: "failed", detail: result.failure.detail });
     });
   };

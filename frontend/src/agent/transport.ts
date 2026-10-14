@@ -1,5 +1,6 @@
 import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/client";
 import { API_BASE } from "../api/client";
+import { chosenAgent } from "../settings/store";
 import type { DirectionPick } from "./directions";
 import { classifyChatFailure, type ChatFailure } from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
@@ -21,6 +22,8 @@ import { parseStoredThread, type StoredThread } from "./rounds";
  *    一律来自 `collab.sqlite3`。所以这一侧不维护历史，也不能靠重发来补。
  * 4. 焦点与「此刻」走 header，且要每一轮都取当下的值——所以 `params` 是一个活的
  *    引用，不是构造时抄下来的一份。
+ * 5. 这一轮用哪个模型、想多久，随这一轮走（`forwardedProps.agentChoice`，作者 2026-10-15）：发出去这一刻选择器上显示的那一个，
+ *    `requestInit` 里现读（`settings/store.ts` 的 `chosenAgent`）。~~让后端去读设置~~：选择器写设置慢一点，这一轮就用了上一个。
  */
 
 export const AGENT_CHAT_URL = `${API_BASE}/agent/chat`;
@@ -101,6 +104,8 @@ export class NavelStarAgent extends HttpAgent {
   protected override requestInit(input: RunAgentInput): RequestInit {
     const { threadId, focus, nowTimeId, contextText, includeRecap, once } = this.params;
     const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
+    // 在这里读，不存进 `params`：`requestInit` 每次请求现调一次，读到的就是发出去这一刻的（同上面「此刻」那一句）。
+    const agentChoice = chosenAgent();
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
@@ -152,6 +157,12 @@ export class NavelStarAgent extends HttpAgent {
             这一轮照发（`backend/agent.py` 的 `_round_quote`）。模型那一侧不读它。
           */
           ...(quote === null ? {} : { quote: { kind: quote.kind, targetId: quote.targetId, label: quote.label } }),
+          /*
+            这一轮用哪个模型、想多久：**发出去这一刻**选择器上显示的那一个（`settings/store.ts` 的 `chosenAgent`，作者刚选、`PUT
+            /settings/agent` 还没落地的也算）。后端照它用、不读设置（作者 10-15：「偶现切换模型不生效，或看似生效实则还在用之前模型」——
+            从前这一轮让后端去读设置，写盘慢一点时读到的是上一个）。设置还没读回来时整格不带，后端照旧读设置。
+          */
+          ...(agentChoice === null ? {} : { agentChoice }),
         },
       }),
       signal: this.abortController.signal,
