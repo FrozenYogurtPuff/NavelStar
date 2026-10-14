@@ -2694,7 +2694,10 @@ describe("世界观页 · 落格的那一刻", () => {
  * 导入包 / 还原历史 / TXT 导入 / 改书名——这四个换掉的是**整部作品**，而 live 手上那
  * 一条提议指着的是这一份里的某个 id。换完之后它指向何处说不准，而屏幕上还画着它的红绿。
  *
- * 前三个的闸放在**开框之前**，判据因此是「框出没出来」；书名那一个判「真的名字变没变」。
+ * ~~前三个的闸放在**开框之前**，判据因此是「框出没出来」~~——作者 10-14 点数据迁移「毫无反应」（框不开、一个字不说，导出、翻历史这些
+ * 只读的也一起挡了）。CONTROL 定：**框照开，只读的照常用，只有换掉 / 追加作品的那一步按不下去，旁边说为什么**。判据换成「框出得来、
+ * 那一步灰着、跟着 live 走」；每个框里那一步（摘要、预览、列表都要真后端）在 e2e `live-locked-menu.spec.ts`。书名那一个判「真的名字
+ * 变没变」。
  */
 describe("画着影子的时候，整本那几个入口也写不出去", () => {
   const renameItem = () =>
@@ -2708,20 +2711,67 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
 
   const openMenu = () => fireEvent.click(screen.getByLabelText("作品菜单"));
 
-  it("历史版本、作品包、TXT 导入：三个框一个都开不出来", () => {
+  // ~~「历史版本、作品包、TXT 导入：三个框一个都开不出来」~~：闸搬进框里了（见上面那段）。
+  it("历史版本、作品包、TXT 导入、数据迁移：画着影子也四个框都开得出来", () => {
     open("plan");
     pick(renameItem());
     /*
-      **三颗按钮各点各的，名字写死。** 头一版这里用的是 `/导入/` 这种宽正则，结果
+      **四颗按钮各点各的，名字写死。** 头一版这里用的是 `/导入/` 这种宽正则，结果
       「导入 TXT」那一颗从没被点到——拆掉它那道闸这条照样绿（试过）。按钮上的字就是
       `TRANSFER_TITLE`（「导出 / 导入作品包」）和 `TXT_IMPORT_ACTION`（~~「导入 TXT」~~ 09-29 加了 Word 之后是「导入 TXT / Word」）。
+      框的名字和关框那一颗照各自的 `aria-label`；开一个关一个，不叠着。
     */
-    for (const name of ["历史版本…", "导出 / 导入作品包…", "导入 TXT / Word"]) {
+    for (const [name, title] of [
+      ["历史版本…", "历史版本"],
+      ["导出 / 导入作品包…", "导出 / 导入作品包"],
+      ["导入 TXT / Word", "导入 TXT / Word"],
+      ["数据迁移…", "数据迁移"],
+    ] as const) {
       openMenu();
       fireEvent.click(screen.getByRole("button", { name }));
+      const box = screen.getByRole("dialog", { name: title });
+      fireEvent.click(within(box).getByRole("button", { name: `关闭${title}` }));
+      expect(screen.queryByRole("dialog", { name: title })).toBeNull();
     }
-    // 三个都是 portal 到 body 的对话框。一个都不该出现。
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(session().liveLocked).toBe(true);
+  });
+
+  /**
+   * 闸在按下那一刻判，不是开框时判一次就算（CONTROL 定）：框开着时 live 会变——下一条流进来亮了、作者在别处退出了。作品包那颗
+   * 「导入并覆盖」选了文件就够得着（不用后端回摘要 / 预览 / 列表），拿它守：开着框把提议点亮、熄掉、再点亮，它跟着灰、亮、灰；
+   * 问着「导入确认」的时候亮起来，确认框里那颗「导入」也跟着灰下去。
+   */
+  it("作品包框开着时提议点亮 / 熄掉：「导入并覆盖」和确认框里的「导入」跟着灰、亮，旁边说为什么", () => {
+    open("plan");
+    expect(session().liveLocked).toBe(false);
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "导出 / 导入作品包…" }));
+    const box = screen.getByRole("dialog", { name: "导出 / 导入作品包" });
+    fireEvent.change(within(box).getByLabelText("要导入的作品包文件"), {
+      target: { files: [new File(["PK"], "别的.zip", { type: "application/zip" })] },
+    });
+    const overwrite = within(box).getByRole("button", { name: "导入并覆盖" });
+    const because = "live mode 正在看提议，先不能导入：在胶囊上退出 live mode，或者把待处理的提议都处理完。";
+    expect(overwrite).toBeEnabled();
+    expect(within(box).queryByText(because)).toBeNull();
+
+    pick(renameItem());
+    expect(session().liveLocked).toBe(true);
+    expect(overwrite).toBeDisabled();
+    expect(within(box).getByText(because)).toBeInTheDocument();
+
+    pick(renameItem());
+    expect(session().liveLocked).toBe(false);
+    expect(overwrite).toBeEnabled();
+    expect(within(box).queryByText(because)).toBeNull();
+
+    fireEvent.click(overwrite);
+    const confirm = screen.getByRole("dialog", { name: "导入确认" });
+    const commit = within(confirm).getByRole("button", { name: "导入" });
+    expect(commit).toBeEnabled();
+    pick(renameItem());
+    expect(commit).toBeDisabled();
+    expect(within(confirm).getByText(because)).toBeInTheDocument();
   });
 
   it("改书名：敲进去也不落", async () => {

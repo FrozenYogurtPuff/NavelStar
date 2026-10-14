@@ -8,6 +8,7 @@ import type {
 } from "../api/writes";
 import type { WorksRoot } from "../api/settings";
 import { HISTORY_TITLE } from "../history/versions";
+import { liveLockedStep } from "../liveMode";
 import { GENERAL_SETTINGS_TITLE, SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
 
 /**
@@ -302,6 +303,11 @@ export type SwitchGateInput = {
   // 这颗按钮不看保存状态，见下面 `canSwitchTo` 头上的新裁决。
   /** 已经有一次切换在飞。 */
   busy: boolean;
+  /**
+   * live mode 正画着 diff（`session.liveLocked`）。切过去换掉的是屏幕上整部作品，live 手上那一条指向何处说不准（L8 那条理由）。
+   * 不给当 `false`。
+   */
+  liveLocked?: boolean;
 };
 
 /**
@@ -355,8 +361,11 @@ export function canSwitchTo({
   selected,
   current,
   busy,
+  liveLocked = false,
 }: SwitchGateInput): SwitchGate {
   if (busy) return { can: false, because: "正在切换，等这一次切完。" };
+  // 排在「先点一部」前面：锁着的时候点哪一部都切不了，先说这一句，作者不用点完一部才发现还是灰的。
+  if (liveLocked) return { can: false, because: liveLockedStep("切换") };
   if (selected === null) return { can: false, because: "先在上面点一部作品。" };
   if (samePackage(selected, current)) {
     return {

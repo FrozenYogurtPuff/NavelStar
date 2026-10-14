@@ -26,6 +26,7 @@ import {
   switchReplacedNotice,
 } from "./library";
 import { LAYER } from "../layers";
+import { liveLockedStep } from "../liveMode";
 import { LeaveBlockedNotice, LeaveSavingOverlay } from "./LeaveNotice";
 import { CreatePackageField, RosterList, useRoster } from "./PackageRoster";
 import {
@@ -73,12 +74,15 @@ function ConfirmDialog({
   fileName,
   workTitle,
   importing,
+  liveLocked,
   onCancel,
   onConfirm,
 }: {
   fileName: string;
   workTitle: string;
   importing: boolean;
+  /** 问着的时候 live 亮起来了（下一条流进来）：「导入」跟着灰下去，说为什么。 */
+  liveLocked: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -96,6 +100,11 @@ function ConfirmDialog({
         {/* 「还回得来」那一句摆在最后一步上，位置和还原确认框里的
             `RESTORE_REASSURANCE` 一样：作者是在这一刻决定要不要按下去的。 */}
         <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{IMPORT_SAFETY_NET}</p>
+        {liveLocked && (
+          <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-[#a1968b]">
+            {liveLockedStep("导入")}
+          </p>
+        )}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
@@ -106,7 +115,7 @@ function ConfirmDialog({
           </button>
           <button
             type="button"
-            disabled={importing}
+            disabled={importing || liveLocked}
             onClick={onConfirm}
             className="rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
           >
@@ -192,6 +201,7 @@ export function PackagePanel({
   onClose,
   onImported,
   onSwitched,
+  liveLocked = false,
 }: {
   /** 要被覆盖掉的那部作品，用在确认框里。 */
   workTitle: string;
@@ -246,6 +256,11 @@ export function PackagePanel({
    * 序是有理由的，第二份实现只会漂。切换这一条 `undoInHistory` 给 `false`。
    */
   onSwitched: (message: string) => void;
+  /**
+   * live mode 正画着 diff（`session.liveLocked`）。导出照常；**导入、切换、新建（建完直接切过去）按不下去**，各自旁边说为什么
+   * （`liveLockedStep`）。框开着时 live 可能变，每次渲染跟着它走，按下那一刻再问一次（`runImport` / `beginSwitch` / `runCreate`）。
+   */
+  liveLocked?: boolean;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -356,6 +371,7 @@ export function PackagePanel({
    * 于**现在这一部**，等 300 毫秒的计时器自己想起来，中间世界可能已经换过一次。
    */
   const beginSwitch = (to: string, created: boolean) => {
+    if (liveLocked) return;
     setSwitchBlocked(false);
     setCreatedUnsettled(null);
     waitedRef.current = false;
@@ -402,7 +418,7 @@ export function PackagePanel({
     // **原样送出去，不 trim。** `packageNameProblem` 那边写明了理由：「巡夜录 」是
     // 个建得出来的目录，悄悄替他去掉，他打的名字和磁盘上的名字从第一天起就不是同
     // 一个。
-    if (packageNameProblem(newName) !== null || creating || switching !== null) return;
+    if (packageNameProblem(newName) !== null || creating || switching !== null || liveLocked) return;
     setCreating(true);
     const result = await createPackage(newName);
     setCreating(false);
@@ -427,7 +443,7 @@ export function PackagePanel({
   };
 
   const runImport = async (chosen: File) => {
-    if (busy) return;
+    if (busy || liveLocked) return;
     setBusy(true);
     const result = await importPackage(chosen);
     const message = importOutcomeMessage(result);
@@ -447,6 +463,7 @@ export function PackagePanel({
     selected,
     current: currentPackage,
     busy: switchBusy,
+    liveLocked,
   });
   /** 正在问要不要切到哪一部。没在问、或者这一刻本来就不能切，都不问。 */
   const askingSwitchTo = askingSwitch && gate.can && selected !== null ? selected : null;
@@ -535,6 +552,7 @@ export function PackagePanel({
             value={newName}
             onChange={setNewName}
             busy={switchBusy}
+            blocked={liveLocked ? liveLockedStep("新建") : null}
             creating={creating}
             onCreate={() => void runCreate()}
           />
@@ -576,13 +594,18 @@ export function PackagePanel({
             </span>
             <button
               type="button"
-              disabled={!canImport(file, busy)}
+              disabled={!canImport(file, busy) || liveLocked}
               onClick={() => setConfirming(true)}
               className="shrink-0 rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
             >
               {IMPORT_ACTION}
             </button>
           </div>
+          {liveLocked && (
+            <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-[#a1968b]">
+              {liveLockedStep("导入")}
+            </p>
+          )}
         </div>
 
         {notice !== null && (
@@ -616,6 +639,7 @@ export function PackagePanel({
             fileName={asking.name}
             workTitle={workTitle}
             importing={busy}
+            liveLocked={liveLocked}
             onCancel={() => setConfirming(false)}
             onConfirm={() => void runImport(asking)}
           />

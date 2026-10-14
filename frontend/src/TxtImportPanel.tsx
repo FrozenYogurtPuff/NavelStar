@@ -8,6 +8,7 @@ import type {
   RejectedLine,
 } from "./api/writes";
 import { LAYER } from "./layers";
+import { liveLockedStep } from "./liveMode";
 import { Glyph, Rule } from "./ui";
 import {
   chapterGloss,
@@ -259,6 +260,7 @@ export function TxtImportPanel({
   existingChapters,
   onClose,
   onImported,
+  liveLocked = false,
 }: {
   /** 作品里现在有多少章。只用来把「这是追加」说清楚。 */
   existingChapters: number;
@@ -271,6 +273,12 @@ export function TxtImportPanel({
    * `message` 是已经组装好的那句回执（含「可以再撤销回去」）。
    */
   onImported: (message: string) => void;
+  /**
+   * live mode 正画着 diff（`session.liveLocked`）。这个框整个就是追加：选文件、看预览、改判定照常，**最后那一颗「导入」按不下去**，
+   * 旁边说为什么（`liveLockedStep`）——追加进来的卷章会挪动 live 手上那一条的落点（L8 那条理由）。框开着时 live 可能变，每次渲染
+   * 跟着它走，按下那一刻再问一次（`runImport`）。
+   */
+  liveLocked?: boolean;
 }) {
   const [draft, setDraft] = useState<ManuscriptDraft | null>(null);
   const [found, setFound] = useState<Fetched<ManuscriptPreview> | null>(null);
@@ -358,7 +366,7 @@ export function TxtImportPanel({
   };
 
   const runImport = async () => {
-    if (draft === null || importing) return;
+    if (draft === null || importing || liveLocked) return;
     setImporting(true);
     // **同一个对象**，不是照着它重拼的一份。见文件头那段。
     const result = await importManuscript(draft);
@@ -447,18 +455,23 @@ export function TxtImportPanel({
                 {TXT_IMPORT_SAFETY_NET}
               </p>
               <div className="mt-3 flex items-center justify-end gap-2">
+                {liveLocked && (
+                  <span data-live-locked-reason="" className="mr-auto min-w-0 text-[12px] leading-5 text-[#a1968b]">
+                    {liveLockedStep("导入")}
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                  className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
                 >
                   取消
                 </button>
                 <button
                   type="button"
-                  disabled={preview === null || busy || importing}
+                  disabled={preview === null || busy || importing || liveLocked}
                   onClick={() => void runImport()}
-                  className="rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+                  className="shrink-0 rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
                 >
                   {importing
                     ? "正在导入…"

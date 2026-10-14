@@ -25,6 +25,7 @@ import {
   type HistoryRestoreImpact,
   type HistoryRestoreResponse,
 } from "../api/writes";
+import { liveLockedStep } from "../liveMode";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
 import {
@@ -387,6 +388,7 @@ function RestoreDialog({
   impact,
   now,
   restoring,
+  liveLocked,
   dialogRef,
   onCancel,
   onConfirm,
@@ -394,6 +396,8 @@ function RestoreDialog({
   impact: Fetched<HistoryRestoreImpact> | null;
   now: Date;
   restoring: boolean;
+  /** 问着的时候 live 亮起来了：「还原」跟着灰下去，说为什么。 */
+  liveLocked: boolean;
   dialogRef: RefObject<HTMLDivElement | null>;
   onCancel: () => void;
   onConfirm: () => void;
@@ -408,7 +412,7 @@ function RestoreDialog({
         view.state === "ready"
           ? {
               text: restoring ? "正在还原…" : "还原",
-              disabled: !view.canRestore || restoring,
+              disabled: !view.canRestore || restoring || liveLocked,
               onClick: onConfirm,
             }
           : null
@@ -428,9 +432,22 @@ function RestoreDialog({
               {view.warning}
             </p>
           )}
+          {liveLocked && <LiveLockedReason what="还原" className="mt-2" />}
         </>
       )}
     </Dialog>
+  );
+}
+
+/**
+ * live mode 正画着 diff 时，还原、拿回这一章按不下去，旁边那一句（`liveLockedStep`）。翻列表、看改了什么、和当前比、手动保存、
+ * 改名、删一份都照常：它们不换掉作品。
+ */
+function LiveLockedReason({ what, className = "" }: { what: string; className?: string }) {
+  return (
+    <p data-live-locked-reason="" className={`text-[12px] leading-5 text-[#a1968b] ${className}`}>
+      {liveLockedStep(what)}
+    </p>
   );
 }
 
@@ -443,6 +460,7 @@ function RestoreDialog({
 function VersionDetail({
   row,
   busy,
+  liveLocked,
   filterChapter,
   chapterText,
   generation,
@@ -453,6 +471,8 @@ function VersionDetail({
 }: {
   row: HistoryRow;
   busy: boolean;
+  /** live mode 正画着 diff：底部「只拿回这一章」「还原到这一份」灰着，底下说为什么。 */
+  liveLocked: boolean;
   /** 筛选在「本章」时是哪一章（底部「只拿回这一章」默认跟它）；别的筛选是 `null`。 */
   filterChapter: ChapterRef | null;
   chapterText: (chapterId: string) => string | null;
@@ -617,18 +637,22 @@ function VersionDetail({
               row={row}
               chapter={takeBackChapter}
               chapterText={chapterText}
-              disabled={busy}
+              disabled={busy || liveLocked}
               onAsk={onAskTakeBack}
             />
           )}
           <button
             type="button"
+            disabled={liveLocked}
             onClick={onAskRestore}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60"
           >
             还原到这一份
           </button>
         </div>
+        {liveLocked && (
+          <LiveLockedReason what={takeBackChapter === null ? "还原" : "还原、拿回这一章"} className="w-full text-right" />
+        )}
       </div>
     </>
   );
@@ -694,6 +718,7 @@ export function HistoryPanel({
   chapter = null,
   chapterText = () => null,
   onChapterRestored = () => {},
+  liveLocked = false,
 }: {
   onClose: () => void;
   /**
@@ -715,6 +740,12 @@ export function HistoryPanel({
    * 个字会把刚拿回来的东西再覆盖掉。面板不关，回执（`message`）就在面板里；调用点只在读不回来、整页重载的兜底路上用它。
    */
   onChapterRestored?: (message: string) => void;
+  /**
+   * live mode 正画着 diff（`session.liveLocked`）。能翻、能看；**还原、只拿回这一章按不下去**，旁边说为什么：两样都换掉作品里的字，
+   * live 手上那一条指向何处说不准（L8 那条理由）。框开着时 live 可能变，每次渲染跟着它走，按下那一刻再问一次（`askRestore` /
+   * `restore` / `takeBack`）。
+   */
+  liveLocked?: boolean;
 }) {
   const [load, setLoad] = useState<Fetched<HistoryRow[]> | null>(null);
   const [current, setCurrent] = useState<Fetched<HistoryCurrent> | null>(null);
@@ -870,6 +901,7 @@ export function HistoryPanel({
   };
 
   const askRestore = async (version: HistoryRow) => {
+    if (liveLocked) return;
     setConfirming({ kind: "restore", version, impact: null });
     // 确认框里的作品名与时间只能来自预检：列表行上的 `packageTitle` 是存快照当时
     // 记下的，串包之后是旧值、会骗人（交接第 1 条）。
@@ -882,7 +914,7 @@ export function HistoryPanel({
   };
 
   const restore = async (version: HistoryRow) => {
-    if (busy) return;
+    if (busy || liveLocked) return;
     setBusy(true);
     const result = await restoreHistoryVersion(version.id);
     if (!result.ok) {
@@ -964,7 +996,7 @@ export function HistoryPanel({
     target: ChapterRef,
     text: string,
   ) => {
-    if (busy) return;
+    if (busy || liveLocked) return;
     setBusy(true);
     /*
       两步（理由在 `chapterVersions.ts` 的文件头）：**先存一份「还原前」**（`POST /history`，标签后端给），存下了才写这一章
@@ -1330,15 +1362,17 @@ export function HistoryPanel({
                   key={selected.id}
                   row={selected}
                   busy={busy}
+                  liveLocked={liveLocked}
                   filterChapter={filter === "chapter" ? chapter : null}
                   chapterText={chapterText}
                   generation={generation}
                   onRename={(label) => rename(selected, label)}
                   onAskDelete={() => setConfirming({ kind: "delete", version: selected })}
                   onAskRestore={() => void askRestore(selected)}
-                  onAskTakeBack={(target, text, currentText) =>
-                    setConfirming({ kind: "takeBack", version: selected, chapter: target, text, currentText })
-                  }
+                  onAskTakeBack={(target, text, currentText) => {
+                    if (liveLocked) return;
+                    setConfirming({ kind: "takeBack", version: selected, chapter: target, text, currentText });
+                  }}
                 />
               )}
             </div>
@@ -1350,6 +1384,7 @@ export function HistoryPanel({
             impact={confirming.impact}
             now={now}
             restoring={busy}
+            liveLocked={liveLocked}
             dialogRef={confirmRef}
             onCancel={() => setConfirming(null)}
             onConfirm={() => void restore(confirming.version)}
@@ -1385,7 +1420,7 @@ export function HistoryPanel({
               onCancel={() => setConfirming(null)}
               action={{
                 text: busy ? "正在换回…" : "拿回这一章",
-                disabled: busy,
+                disabled: busy || liveLocked,
                 onClick: () => void takeBack(confirming.version, confirming.chapter, confirming.text),
               }}
             >
@@ -1396,6 +1431,7 @@ export function HistoryPanel({
                 {takeBackView.cost}
               </p>
               <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{takeBackView.reassurance}</p>
+              {liveLocked && <LiveLockedReason what="拿回这一章" className="mt-2" />}
             </Dialog>
           );
         })()}

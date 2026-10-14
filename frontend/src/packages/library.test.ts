@@ -124,6 +124,14 @@ describe("那颗「切换」什么时候才能按", () => {
   it("已经在切的时候，别的话一句都不说——那些话这一刻都还在被改着", () => {
     expect(because({ busy: true, selected: null })).toContain("正在切换");
   });
+
+  it("live mode 正画着 diff：选了另一部也按不动，说为什么、怎么解；没选的时候也先说这一句（作者 10-14）", () => {
+    const locked = "live mode 正在看提议，先不能切换：在胶囊上退出 live mode，或者把待处理的提议都处理完。";
+    expect(because({ liveLocked: true })).toBe(locked);
+    // 排在「先点一部」前面：锁着时点哪一部都切不了，别让作者点完一部才发现还是灰的。
+    expect(because({ liveLocked: true, selected: null })).toBe(locked);
+    expect(canSwitchTo({ ...ready, liveLocked: false })).toEqual({ can: true });
+  });
 });
 
 /**

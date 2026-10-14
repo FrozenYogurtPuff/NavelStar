@@ -743,10 +743,11 @@ function TopBar() {
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    // 画着影子的时候不开（L8）：这三颗换掉的是**整部作品**，而 live
-                    // 手上那一条提议指着的是这一份里的某个 id。换完之后它指向何处说不
-                    // 准，而屏幕上还画着它的红绿。闸放在开框之前——框都不该出来。
-                    if (session.liveLocked) return;
+                    // ~~画着影子的时候不开（L8）……闸放在开框之前——框都不该出来。~~ 理由没变：这几颗换掉的是**整部作品**，
+                    // 而 live 手上那一条提议指着的是这一份里的某个 id，换完之后它指向何处说不准，屏幕上还画着它的红绿。变的是闸
+                    // 的位置（作者 10-14：「为什么现在点数据迁移毫无反应」——框不开、一个字不说，连导出、翻历史这些只读的也一起
+                    // 挡了）。CONTROL 定：**框照开，只读的照常用，只有换掉 / 追加作品的那一步按不下去，旁边写明为什么**——闸搬
+                    // 进四个框里各自那一步（`liveLocked`，按下那一刻再问一次），这里不拦。
                     setVersionsOpen(true);
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
@@ -761,7 +762,7 @@ function TopBar() {
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    if (session.liveLocked) return;
+                    // ~~`if (session.liveLocked) return;`~~ 框照开，闸在框里导入 / 切换 / 新建那几步（见「历史版本…」那一颗）。
                     setTransferOpen(true);
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
@@ -776,7 +777,7 @@ function TopBar() {
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    if (session.liveLocked) return;
+                    // ~~`if (session.liveLocked) return;`~~ 框照开，闸在框里最后那一颗「导入」（见「历史版本…」那一颗）。
                     setTxtOpen(true);
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
@@ -808,12 +809,12 @@ function TopBar() {
                 <Rule className="my-1" />
                 {/* 「数据迁移」（作者 10-11）管的是**整个程序**：所有的书、设置、技能，不是这一本——所以不和「作品包」那一组摆在一起
                     （那一组换的是这一部），自成一组摆在最后，离每天要点的那几项最远。导入会关掉这一部、换掉整个 data，同那几颗开框项：
-                    画着影子的时候不开（L8）。选书页右上角还有一颗，开同一个框（新版本第一次打开是选书页，没有这个菜单）。 */}
+                    ~~画着影子的时候不开（L8）~~ 画着影子的时候框照开、导出照常，只有「导入」按不下去（作者 10-14 点了它「毫无反应」，
+                    见「历史版本…」那一颗）。选书页右上角还有一颗，开同一个框（新版本第一次打开是选书页，没有这个菜单）。 */}
                 <button
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    if (session.liveLocked) return;
                     setMigrationOpen(true);
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
@@ -863,7 +864,7 @@ function TopBar() {
       <RestoreNotice
         message={noticeWithUndo}
         onOpen={() => {
-          if (session.liveLocked) return;
+          // ~~`if (session.liveLocked) return;`~~ 同作品菜单「历史版本…」：框照开，还原那几步在框里按不下去。
           setVersionsOpen(true);
         }}
         onDismiss={() => setWorkNotice(null)}
@@ -896,6 +897,7 @@ function TopBar() {
             chapter={historyChapter}
             chapterText={historyChapterText}
             onChapterRestored={afterChapterTakenBack}
+            liveLocked={session.liveLocked}
           />,
           document.body,
         )}
@@ -912,6 +914,7 @@ function TopBar() {
             onClose={() => setTransferOpen(false)}
             onImported={afterImport}
             onSwitched={afterSwitch}
+            liveLocked={session.liveLocked}
           />,
           document.body,
         )}
@@ -925,6 +928,7 @@ function TopBar() {
               // 没挂书架（单独挂 `VariantA` 的测试）就留在框里说。
               session.exitWork?.(message);
             }}
+            liveLocked={session.liveLocked}
           />,
           document.body,
         )}
@@ -934,6 +938,7 @@ function TopBar() {
             existingChapters={session.planWork.chapters.length}
             onClose={() => setTxtOpen(false)}
             onImported={afterTxtImport}
+            liveLocked={session.liveLocked}
           />,
           document.body,
         )}

@@ -6825,8 +6825,8 @@ export function WriteSurface() {
               hasCaret={selection !== null}
               onPaste={pasteAtCaret}
               onOpenVersions={() => {
-                // 画着影子的时候不开（L8）：还原换掉的是整部作品，理由同顶栏那三颗。
-                if (session.liveLocked) return;
+                // ~~画着影子的时候不开（L8）：还原换掉的是整部作品，理由同顶栏那三颗。~~ 同顶栏作品菜单那几颗（作者 10-14「毫无
+                // 反应」那一件）：框照开、能翻能看，还原、只拿回这一章在框里按不下去（`HistoryPanel` 的 `liveLocked`）。
                 session.setVersionsOpen(true);
               }}
             />

@@ -7,6 +7,7 @@ import {
   type DataImportSummary,
 } from "../api/writes";
 import { LAYER } from "../layers";
+import { liveLockedStep } from "../liveMode";
 import { Glyph, Rule } from "../ui";
 import { saveBlob } from "./download";
 import {
@@ -58,6 +59,7 @@ export function DataMigrationPanel({
   onDataReplaced,
   settleWrites,
   initialOutcome = null,
+  liveLocked = false,
 }: {
   onClose: () => void;
   /**
@@ -72,6 +74,12 @@ export function DataMigrationPanel({
   settleWrites?: () => Promise<boolean> | null;
   /** 一打开就显示的那句结果：在作品里导入完、退回选书页之后，选书页开这个框接着说。 */
   initialOutcome?: string | null;
+  /**
+   * live mode 正画着 diff（`session.liveLocked`，作品菜单那个入口给；选书页上没开书、没有 live，不给）。导出、选文件看摘要照常，
+   * **只有「导入」按不下去**，旁边说为什么（`liveLockedStep`）：导入会关掉这一部、换掉整个 data，live 手上那一条指向何处说不准。
+   * 框开着时 live 可能变（下一条流进来、作者退出），所以每次渲染跟着它走，按下那一刻再问一次（`runCommit`）。
+   */
+  liveLocked?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>(
     initialOutcome === null ? { kind: "idle" } : { kind: "done", message: initialOutcome },
@@ -137,7 +145,7 @@ export function DataMigrationPanel({
   };
 
   const runCommit = async () => {
-    if (phase.kind !== "summary") return;
+    if (phase.kind !== "summary" || liveLocked) return;
     const { summary } = phase;
     setNotice(null);
     setPhase({ kind: "importing", summary });
@@ -239,6 +247,7 @@ export function DataMigrationPanel({
               <ImportSummary
                 summary={phase.summary}
                 importing={phase.kind === "importing"}
+                liveLocked={liveLocked}
                 onCancel={runCancel}
                 onConfirm={() => void runCommit()}
               />
@@ -285,11 +294,14 @@ export function DataMigrationPanel({
 function ImportSummary({
   summary,
   importing,
+  liveLocked,
   onCancel,
   onConfirm,
 }: {
   summary: DataImportSummary;
   importing: boolean;
+  /** live mode 正画着 diff：「导入」灰着，旁边说为什么（照「作品包」里「切换」旁边那一句的摆法）。 */
+  liveLocked: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -315,19 +327,24 @@ function ImportSummary({
         </p>
       ))}
       <div className="mt-3 flex items-center justify-end gap-2">
+        {liveLocked && (
+          <span data-live-locked-reason="" className="mr-auto min-w-0 text-[12px] leading-5 text-[#a1968b]">
+            {liveLockedStep("导入")}
+          </span>
+        )}
         <button
           type="button"
           disabled={importing}
           onClick={onCancel}
-          className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+          className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
         >
           取消
         </button>
         <button
           type="button"
-          disabled={importing}
+          disabled={importing || liveLocked}
           onClick={onConfirm}
-          className="rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+          className="shrink-0 rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
         >
           {importing ? "正在导入…" : COMMIT_IMPORT_ACTION}
         </button>

@@ -715,6 +715,21 @@ export function liveIsLocked<T>(state: LiveState<T>): boolean {
   return liveKind(state) === "showing";
 }
 
+/**
+ * 锁着的时候，换掉 / 追加整部作品的那一步（数据迁移、作品包的导入 / 切换 / 新建、历史版本的还原 / 拿回这一章、导入 TXT 的最后一步）
+ * 按不下去，按钮旁边说的那一句。`what` 是那一步叫什么（「导入」「还原、拿回这一章」）。
+ *
+ * 作者 10-14：「为什么现在点数据迁移毫无反应」——~~闸放在开框之前，框都不该出来~~（L8），连导出、翻历史这些只读的也一起挡了，
+ * 而且一个字不说。CONTROL 定：框照开，只读的照常用，只有那一步按不下去，旁边写明为什么、怎么解。
+ *
+ * 怎么解：~~「或者先把这一条处理掉」~~（单子上的原话）换成「把待处理的提议都处理完」——e2e 量的（fe-live-locked-menu 探针）：只有一条时
+ * 应用 / 放弃它，预览收了、这一步当场解开；有两条时处理掉眼前这一条，live 自己跳到下一条待处理的（作者 2026-09-27），照样画着、照样锁。
+ * 「这一条」只在它是最后一条时说得对。`live-locked-menu.spec.ts` 两半各钉一条。
+ */
+export function liveLockedStep(what: string): string {
+  return `live mode 正在看提议，先不能${what}：在胶囊上退出 live mode，或者把待处理的提议都处理完。`;
+}
+
 /** 光标停着的那一处，画不画得出来都算。没有光标是 `null`。 */
 export function liveCursor<T>(state: LiveState<T>): LiveQueued<T> | null {
   return state.showing < 0 ? null : (state.queue[state.showing] ?? null);

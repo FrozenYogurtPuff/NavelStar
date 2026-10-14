@@ -131,6 +131,7 @@ export function CreatePackageField({
   value,
   onChange,
   busy,
+  blocked = null,
   creating,
   onCreate,
 }: {
@@ -138,6 +139,11 @@ export function CreatePackageField({
   onChange: (next: string) => void;
   /** 别的事正在飞（切换、打开），这颗也按不动。 */
   busy: boolean;
+  /**
+   * 这颗此刻按不下去的那一句（作品包框里 live mode 正画着 diff 时，`liveLockedStep`）；`null` 是没拦。灰着的按钮带着理由，摆在
+   * 名字毛病那一句同一个位置。
+   */
+  blocked?: string | null;
   creating: boolean;
   onCreate: () => void;
 }) {
@@ -155,7 +161,7 @@ export function CreatePackageField({
         />
         <button
           type="button"
-          disabled={problem !== null || busy}
+          disabled={problem !== null || busy || blocked !== null}
           onClick={onCreate}
           className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
         >
@@ -164,6 +170,9 @@ export function CreatePackageField({
       </div>
       {problem !== null && (
         <p className="mt-2 text-[12px] leading-5 text-[#a1968b]">{problem}</p>
+      )}
+      {blocked !== null && (
+        <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-[#a1968b]">{blocked}</p>
       )}
     </>
   );
