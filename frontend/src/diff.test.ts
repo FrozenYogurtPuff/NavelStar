@@ -12,7 +12,7 @@ import {
   longChangeSummary,
   PEEK_FOLD_AFTER_ONE_LINE,
   previewPieces,
-  splitSentences,
+  splitClauses,
   STACK_CHANGED_RATIO,
   STACK_HUNKS_ALWAYS,
   STACK_MAX_AVG_GAP,
@@ -513,13 +513,18 @@ describe("按段：一段一段排，段里改得碎的那一句先红后绿", (
 
 /*
  * 按句（作者 2026-10-07：「只有一小块改得很碎 可以这一小块（如当前句）先红后绿。」）。一句一句用的都是改动卡那一套判据（`diffLayout`），
- * 碎的两对句子：作者 09-14 那个反例，和「夜漏尽，街使巡行。」→「夜尽时，街使巡城。」（三处改动、夹缝 1 字和 4 字，平均不到 4）。
+ * 碎的两对句子：作者 09-14 那个反例，和「夜漏尽街使巡行。」→「夜尽时街使巡城。」（三处改动、夹缝 1 字和 3 字，平均不到 4）。~~「夜漏尽，
+ * 街使巡行。」~~：作者 2026-10-14 起按半句切，有那个逗号就成了两截、各自逐字，见 `BROKEN_TOO` 上那一段。
  */
 describe("按句：只有改得碎的那一句（挨着的几句并成一块）先红后绿", () => {
   const CALM = "雨落到第三更才停。";
   const ONE_WORD = ["伍长应声下去。", "伍长应声退下。"] as const;
   const BROKEN = ["这是北衙与南衙心照谁都不宣的界限。", "这是两衙之间谁都不提的那条线。"] as const;
-  const BROKEN_TOO = ["夜漏尽，街使巡行。", "夜尽时，街使巡城。"] as const;
+  /*
+    ~~「夜漏尽，街使巡行。」→「夜尽时，街使巡城。」~~：作者 2026-10-14 起按半句切，逗号两边各只改一两个字、各自逐字，这一对不再碎。这一组问
+    的是「碎的句怎么并、怎么排」，换成一句就是一截的写法（去掉那个逗号），照旧碎。
+  */
+  const BROKEN_TOO = ["夜漏尽街使巡行。", "夜尽时街使巡城。"] as const;
   const TAIL = "他点头，转身走进了雨里。";
 
   const stackedSides = (before: string, after: string) =>
@@ -691,37 +696,161 @@ describe("按句：只有改得碎的那一句（挨着的几句并成一块）�
   });
 });
 
-describe("按句切（splitSentences）", () => {
+/*
+  ~~按句切（`splitSentences`）~~ → 按半句切（`splitClauses`，作者 2026-10-14：「粒度缩小到一句话或半句话。可以用逗号、分号、句号、问号、叹号、
+  破折号等进行分割」）。下面前五条是原来那一组，切法不变的照旧；多了「：」那两句改了期望，见各自那一条。
+*/
+describe("按半句切（splitClauses）", () => {
   it("句末标点连写的算一个：「……」「！？」「。。」", () => {
-    expect(splitSentences("他没动……她也没动。真的？！好。。走")).toEqual(["他没动……", "她也没动。", "真的？！", "好。。", "走"]);
+    expect(splitClauses("他没动……她也没动。真的？！好。。走")).toEqual(["他没动……", "她也没动。", "真的？！", "好。。", "走"]);
   });
 
   it("半角「!」「?」各算句末，连写的算一个", () => {
-    expect(splitSentences("走!他没动?真的?!好!!再说")).toEqual(["走!", "他没动?", "真的?!", "好!!", "再说"]);
-    // 半角和全角混着连写也算一个；收尾引号照样归前一句。
-    expect(splitSentences("「走!」她问：「真的？!」好")).toEqual(["「走!」", "她问：「真的？!」", "好"]);
+    expect(splitClauses("走!他没动?真的?!好!!再说")).toEqual(["走!", "他没动?", "真的?!", "好!!", "再说"]);
+    // 半角和全角混着连写也算一个；收尾引号照样归前一句。~~「她问：「真的？!」」一句~~：「：」也切了（作者 2026-10-14）。
+    expect(splitClauses("「走!」她问：「真的？!」好")).toEqual(["「走!」", "她问：", "「真的？!」", "好"]);
   });
 
   it("收尾引号 / 括号归前一句，不是下一句的开头", () => {
-    expect(splitSentences("他喊：「走！」她没动。（这是第二回。）『好。』")).toEqual([
-      "他喊：「走！」",
+    // ~~「他喊：「走！」」一句~~：「：」也切了（作者 2026-10-14）。括号里以句号收的那一句，括号收住就是这一截的末尾。
+    expect(splitClauses("他喊：「走！」她没动。（这是第二回。）『好。』")).toEqual([
+      "他喊：",
+      "「走！」",
       "她没动。",
       "（这是第二回。）",
       "『好。』",
     ]);
-    expect(splitSentences("“走。”他说。‘嗯？’【注。】")).toEqual(["“走。”", "他说。", "‘嗯？’", "【注。】"]);
+    expect(splitClauses("“走。”他说。‘嗯？’【注。】")).toEqual(["“走。”", "他说。", "‘嗯？’", "【注。】"]);
   });
 
   it("段尾没有句末标点的那一截也算一句；换行自成一截；接回去一字不差", () => {
-    expect(splitSentences("雨停了。沈砚站在廊下")).toEqual(["雨停了。", "沈砚站在廊下"]);
-    expect(splitSentences("雨停了。\n沈砚站在廊下")).toEqual(["雨停了。", "\n", "沈砚站在廊下"]);
+    expect(splitClauses("雨停了。沈砚站在廊下")).toEqual(["雨停了。", "沈砚站在廊下"]);
+    expect(splitClauses("雨停了。\n沈砚站在廊下")).toEqual(["雨停了。", "\n", "沈砚站在廊下"]);
     const text = "他喊：「走！！」她没动……\n好吧𠀀。尾巴";
-    expect(splitSentences(text).join("")).toBe(text);
-    expect(splitSentences("")).toEqual([]);
+    expect(splitClauses(text).join("")).toBe(text);
+    expect(splitClauses("")).toEqual([]);
   });
 
   it("按码点切：生僻字不被切坏", () => {
-    expect(splitSentences("𠀀𠀁。𠀂")).toEqual(["𠀀𠀁。", "𠀂"]);
+    expect(splitClauses("𠀀𠀁。𠀂")).toEqual(["𠀀𠀁。", "𠀂"]);
+  });
+
+  it("「，」「；」「：」后面也切；连着的标点算一个，收尾引号照旧归前一截", () => {
+    expect(splitClauses("雨停了，沈砚站在廊下；手里一封信：未拆。")).toEqual(["雨停了，", "沈砚站在廊下；", "手里一封信：", "未拆。"]);
+    expect(splitClauses("他说：“走，快走；”她没动")).toEqual(["他说：", "“走，", "快走；”", "她没动"]);
+  });
+
+  it("「、」不切：它分的是并列的词，比半句还细", () => {
+    expect(splitClauses("签字有时盖印、有时画只狗，没人知道。")).toEqual(["签字有时盖印、有时画只狗，", "没人知道。"]);
+  });
+
+  it("破折号：「——」连写算一个，单个「—」也切；跟着别的标点连写的也并进去", () => {
+    expect(splitClauses("早就看透了一切——阿青的方案都批了")).toEqual(["早就看透了一切——", "阿青的方案都批了"]);
+    expect(splitClauses("他停了一下—又走了")).toEqual(["他停了一下—", "又走了"]);
+    expect(splitClauses("看透了——，阿青")).toEqual(["看透了——，", "阿青"]);
+  });
+
+  it("括号里面不切：整个括号跟着它所在的那一截；括号里的引号也跟着括号不切；引号在括号外照旧切", () => {
+    expect(splitClauses("开会永远走题（“饺子皮先放哪边？”“方案像信，不能报账。”），签字有时盖印。")).toEqual([
+      "开会永远走题（“饺子皮先放哪边？”“方案像信，不能报账。”），",
+      "签字有时盖印。",
+    ]);
+    // 每一种括号都算；套着的也是一整个。
+    for (const [open, shut] of [["（", "）"], ["(", ")"], ["【", "】"], ["《", "》"], ["〔", "〕"], ["〈", "〉"]]) {
+      expect(splitClauses(`甲${open}乙，丙${shut}丁，戊`)).toEqual([`甲${open}乙，丙${shut}丁，`, "戊"]);
+    }
+    expect(splitClauses("甲（乙《丙，丁》，戊）己，庚")).toEqual(["甲（乙《丙，丁》，戊）己，", "庚"]);
+    // 引号不是括号：对白里面照旧切。
+    expect(splitClauses("他说：“走，快走。”")).toEqual(["他说：", "“走，", "快走。”"]);
+  });
+
+  it("括号没配上（只有开、没有收）：当它不是括号，后面照旧切，不让后面整段都切不开", () => {
+    expect(splitClauses("四十出头（名字未定，外勤组组长，男。开会永远走题，签字。")).toEqual([
+      "四十出头（名字未定，",
+      "外勤组组长，",
+      "男。",
+      "开会永远走题，",
+      "签字。",
+    ]);
+    // 没人要的收括号也当普通字；中间夹着没收的开括号不挡外面那一对（「【」没配上，「（……）」照旧一整个）。
+    expect(splitClauses("甲）乙，丙")).toEqual(["甲）乙，", "丙"]);
+    expect(splitClauses("甲（乙【丙，丁）戊，己")).toEqual(["甲（乙【丙，丁）戊，", "己"]);
+    // 不跨段：这一段没收的括号不会到下一段才收。
+    expect(splitClauses("甲（乙，\n丙）丁，戊")).toEqual(["甲（乙，", "\n", "丙）丁，", "戊"]);
+  });
+});
+
+/**
+ * 作者 2026-10-14 那张卷纲截图的样子（CONTROL 拿结构相同的自造文字在 main 上复现过，不是作者书里的字）：AI 把后面三句并成一句、中间改成分号，
+ * 括号里那一段对白删掉。~~按句切~~时两边按句对不上，整截判成碎、先红后绿；括号里的「？」「。」也被当成句末切开了。
+ */
+describe("按半句：括号里面不切、整个括号一截删（作者 2026-10-14）", () => {
+  const BEFORE =
+    "【组长】：外勤组组长，男，四十出头（名字未定）。开会永远走题（“你知道饺子皮先放哪一边吗？”“方案写得像信，信是不能报账的哦。”），签字有时盖印、有时画只狗。没人知道他是真迷糊、在装傻，还是早就看透了一切——阿青的假方案每一份都批了，但退回来的每一份都夹一张便条，看着像随手乱写，回头想想又像在提醒他。本卷不揭底。另：会议室的钥匙只有他有。";
+  const AFTER =
+    "【组长】：外勤组组长，男，四十出头（名字未定）。开会永远走题，签字有时盖印、有时画只狗；退回的每一份方案都夹一张便条，回头想想像在提醒阿青。会议室的钥匙只有他有。";
+  const BRACKET = "（“你知道饺子皮先放哪一边吗？”“方案写得像信，信是不能报账的哦。”）";
+  /** 排出来的每一块：`[种类, 哪一边（逐字的是 null）, 字]`。 */
+  const laid = () =>
+    laidParts(diffParagraphs(diffText(BEFORE, AFTER))).map((part) => [part.kind, part.side, part.text] as const);
+
+  it("排出来逐块是这样：括号一整截只红；「。」→「；」就地改；三截只红；「回头想想~~又~~像在提醒~~他~~阿青。」就地改", () => {
+    expect(laid()).toEqual([
+      ["same", null, "【组长】：外勤组组长，男，四十出头（名字未定）。开会永远走题"],
+      ["removed", null, BRACKET],
+      ["same", null, "，签字有时盖印、有时画只狗"],
+      ["removed", null, "。"],
+      ["added", null, "；"],
+      ["removed", null, "没人知道他是真迷糊、在装傻，还是早就看透了一切——阿青的假方案每一份都批了，"],
+      /*
+        这一对照现在的阈值还是先红后绿：「但退回来的每一份都夹一张便条，」→「退回的每一份方案都夹一张便条，」3 处改动、夹缝平均 3 字（不到
+        `STACK_MAX_AVG_GAP` 的 4）。这是阈值的事，不是切分的事（单子：不为它动阈值）。
+      */
+      ["removed", "before", "但退回来的每一份都夹一张便条，"],
+      ["added", "after", "退回的每一份方案都夹一张便条，"],
+      ["removed", null, "看着像随手乱写，"],
+      ["same", null, "回头想想"],
+      ["removed", null, "又"],
+      ["same", null, "像在提醒"],
+      ["removed", null, "他"],
+      ["added", null, "阿青"],
+      ["same", null, "。"],
+      ["removed", null, "本卷不揭底。另："],
+      ["same", null, "会议室的钥匙只有他有。"],
+    ]);
+  });
+
+  it("括号那一截：一整块删除，中间不夹一个没动的逗号；也不在先红后绿那一对块里", () => {
+    const parts = laid();
+    const at = parts.findIndex(([, , text]) => text.includes("饺子皮"));
+    // 变异点：括号里面照切 / 比字不先按括号对，这里成了「~~（“…像信~~，~~信是…），~~」：括号被拆成两块、中间夹一个 same 的「，」。
+    expect(parts[at]).toEqual(["removed", null, BRACKET]);
+    expect(parts.filter(([, , text]) => text.includes("饺子皮") || text.includes("报账"))).toHaveLength(1);
+  });
+
+  it("两边照旧一字不差：没动的 + 删掉的 = 原文，没动的 + 加上的 = 改后", () => {
+    const parts = laid();
+    expect(parts.filter(([kind]) => kind !== "added").map(([, , text]) => text).join("")).toBe(BEFORE);
+    expect(parts.filter(([kind]) => kind !== "removed").map(([, , text]) => text).join("")).toBe(AFTER);
+  });
+
+  it("一段里只删了这个括号（一句都不碎、整段逐字，画的是段那一层的片段）：也是一整截删除", () => {
+    const before = "开会永远走题（“方案写得像信，信是不能报账的哦。”），签字有时盖印、有时画只狗。";
+    const after = "开会永远走题，签字有时盖印、有时画只狗。";
+    expect(laidParts(diffParagraphs(diffText(before, after))).map((part) => [part.kind, part.text])).toEqual([
+      ["same", "开会永远走题"],
+      ["removed", "（“方案写得像信，信是不能报账的哦。”）"],
+      ["same", "，签字有时盖印、有时画只狗。"],
+    ]);
+  });
+
+  it("括号里面改了字：照旧逐字只标改的那几个字（先按括号对上不对的那一块，里面再逐字比）", () => {
+    expect(diffText("四十出头（名字未定），男。", "四十出头（名字已定），男。")).toEqual([
+      same("四十出头（名字"),
+      removed("未"),
+      added("已"),
+      same("定），男。"),
+    ]);
   });
 });
 

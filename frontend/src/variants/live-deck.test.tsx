@@ -210,9 +210,10 @@ const position = () => capsule().querySelector("span.tabular-nums")?.textContent
 const pendingHeads = () =>
   within(sidebar()).getAllByRole("button", { name: "第3章 青绫纸" });
 /**
- * 第 2 条改的那一句的原文（「浆色也对不上」所在那一句；~~那一整段~~——作者 10-07 起只有改得碎的那一句先红后绿，同一段前后两句没动）。
+ * 第 2 条改的那一截的原文（「浆色也对不上」那半句；~~那一整段~~——作者 10-07 起只有改得碎的那一句先红后绿，同一段前后两句没动；~~那一句
+ * 「这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。」~~——作者 10-14 起按半句切，同一句前面那两个半句没动，也不进那一块）。
  */
-const LETTER_SENTENCE = "这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。";
+const LETTER_SENTENCE = "浆色也对不上。";
 /** 正文预览上被划掉的那几截（红删）。 */
 const struck = () =>
   [...(screen.queryByLabelText("正文预览")?.querySelectorAll(".line-through") ?? [])].map(

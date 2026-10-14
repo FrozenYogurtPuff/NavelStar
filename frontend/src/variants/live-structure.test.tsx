@@ -1187,7 +1187,11 @@ describe("故事计划页 · 节点树上的影子", () => {
       id: "nb8",
       kind: "plan.node.body",
       target: { id: "n1" },
-      payload: { description: "以夜试入职，先查青绫纸。" },
+      /*
+        ~~「以夜试入职，先查青绫纸。」~~：作者 2026-10-14 起按半句切，「不提北衙旧事。」→「先查青绫纸。」那半句整个换掉、判成碎，先红后绿；只露一行
+        的预览里先红后绿那一截只留改后，红字就不在那一行里了。下面那一条问的是「那一行有红有绿」，换成按半句仍逐字的改法。
+      */
+      payload: { description: "以夜试入职，不提旧事，先查青绫纸。" },
       base: { exists: true, body: "以夜试入职，不提北衙旧事。" },
     });
 
@@ -1204,7 +1208,8 @@ describe("故事计划页 · 节点树上的影子", () => {
     expect(previews, "大纲那一行的摘要预览没画 diff").toHaveLength(1);
     expect(previews[0].closest("[data-outline-row]")?.getAttribute("data-outline-row")).toBe("n1");
     expect(marked(previews[0], "added")).toContain("先查青绫纸");
-    expect(marked(previews[0], "removed")).toContain("不提北衙旧事");
+    // ~~`toContain("不提北衙旧事")`~~：换了改法（见 `nodeBody` 上那一段），删的是「北衙」。
+    expect(marked(previews[0], "removed")).toContain("北衙");
     expect(clampOf(previews[0])).toHaveClass("line-clamp-1");
     // 摘要那一格这一行显示着、红绿自己就是那句话，不再多一句「改动」。
     expect(outlineRow("n1")?.querySelector("[data-live-label]")).toBeNull();
@@ -1222,7 +1227,11 @@ describe("故事计划页 · 节点树上的影子", () => {
         id: "nb7",
         kind: "plan.node.body",
         target: { id: "n1" },
-        payload: { description: "以夜考进司，不说北衙往事。" },
+        /*
+          ~~「以夜考进司，不说北衙往事。」~~：作者 2026-10-14 起按半句切，两个半句各只改一两处、各自逐字，不再碎。这一条问的是「改得碎」那一种
+          怎么画，换成两个半句都碎的。
+        */
+        payload: { description: "夜里考进司，闭口不说往事。" },
         base: { exists: true, body: "以夜试入职，不提北衙旧事。" },
       }),
     );
@@ -1231,14 +1240,14 @@ describe("故事计划页 · 节点树上的影子", () => {
     const before = within(body).getByRole("group", { name: "原文" });
     const after = within(body).getByRole("group", { name: "改后" });
     expect(before.textContent).toBe("以夜试入职，不提北衙旧事。");
-    expect(after.textContent).toBe("以夜考进司，不说北衙往事。");
+    expect(after.textContent).toBe("夜里考进司，闭口不说往事。");
     expect(before).toHaveClass("line-through");
     expect(after).not.toHaveClass("line-through");
 
     const preview = document.querySelector('[role="tree"] [data-live-preview]');
-    expect(preview?.textContent).toBe("以夜考进司，不说北衙往事。");
+    expect(preview?.textContent).toBe("夜里考进司，闭口不说往事。");
     expect(marked(preview, "removed")).toBe("");
-    expect(marked(preview, "added")).toBe("考进司说往");
+    expect(marked(preview, "added")).toBe("里考进司闭口说往");
   });
 
   /*

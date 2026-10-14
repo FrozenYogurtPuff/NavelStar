@@ -61,7 +61,11 @@ describe("改动卡缺省（自动）那一档：按段、按句排", () => {
     // 整段重写那一段：三句都改碎（同 `diff-sentence-stack.spec.ts` 第 3 条）。卡上只要有一段不是整段碎，缺省就照段里按句画：
     // ~~有一段整段碎就整张卡画成「对照」~~——那样另一段只改了一个词也看不出是哪个字（CONTROL 那一刀：`cardLayout` 的 every 换成 some）。
     const letter = "信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。";
-    const letterAfter = "信封用的是陈年青绫笺。此纸唯北衙内库所藏，外头仿得再真，浆色总差一层。他原不该识得，偏偏三年前在北衙誊档时碰过同一批。";
+    /*
+      ~~「……外头仿得再真，……他原不该识得，……」~~：作者 2026-10-14 起按半句切，那两截各只改一两个字、逐字了，这一段不再整段碎。这一条问的是
+      「一段整段碎、另一段只一句碎」，把那两截改成也碎的（同 `diff-sentence-stack.spec.ts` 第 3 条）。
+    */
+    const letterAfter = "信封用的是陈年青绫笺。此纸唯北衙内库所藏，坊间纵有赝品，颜色总差一层。按说他无从知晓，偏偏三年前在北衙誊档时碰过同一批。";
     const before = `${letter}\n${BEFORE}`;
     const after = `${letterAfter}\n${AFTER}`;
     expect(diffParagraphs(diffText(before, after)).map((one) => one.layout)).toEqual(["stacked", "inline"]);

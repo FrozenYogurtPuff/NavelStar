@@ -31,8 +31,12 @@ const P3_SENTENCE_BEFORE = "这是北衙与南衙心照谁都不宣的界限。"
 const P3_SENTENCE_AFTER = "这是两衙之间谁都不提的那条线。";
 const P4_BEFORE = "他点头。";
 const P4_AFTER = "他点头，转身走进了雨里，再也没有回头看一眼。";
-const P5_BEFORE = "夜漏尽，街使巡行。";
-const P5_AFTER = "夜尽时，街使巡城。";
+/*
+  ~~「夜漏尽，街使巡行。」→「夜尽时，街使巡城。」~~：作者 2026-10-14 起按半句切，逗号两边各只改一两个字、各自逐字，这一段不再整段碎。第 5 段
+  问的是「整段碎就整段上下」，换成一句就是一截的写法（去掉那个逗号），照旧整句碎。
+*/
+const P5_BEFORE = "夜漏尽街使巡行。";
+const P5_AFTER = "夜尽时街使巡城。";
 const BEFORE = [P1, P2_BEFORE, P3_HEAD + P3_SENTENCE_BEFORE, P4_BEFORE, P5_BEFORE].join("\n");
 const AFTER = [P1_SPLIT, P2_AFTER, P3_HEAD + P3_SENTENCE_AFTER, P4_AFTER, P5_AFTER].join("\n");
 

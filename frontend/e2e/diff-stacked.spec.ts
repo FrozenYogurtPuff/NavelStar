@@ -50,8 +50,12 @@ const SIXTH_KEPT = ["巡夜司不查文官私信。", "越过这条线，不是�
 const OUTLINE_BEFORE = "沈砚入巡夜司，第一次摸到青绫纸。\n夜试那晚，名册上少了一行。\n他没有声张。";
 const OUTLINE_AFTER = "沈砚进北衙，头回见着青绫信。\n夜试那晚，名册上少了两行。\n他没有声张。";
 
-const MATERIAL_BEFORE = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。\n文官私第，非诏不得入。";
-const MATERIAL_AFTER = "夜尽时，街使巡城。火起则先报两巡，再报金吾。\n文官私第，非诏不准入。";
+/*
+  ~~「夜漏尽，街使巡行。」→「夜尽时，街使巡城。」~~：作者 2026-10-14 起按半句切，逗号两边各只改一两个字、各自逐字，这一句不再碎。窄框这一条问
+  的是「改碎的那一句就地先红后绿」，换成一句就是一截的写法（去掉那个逗号），照旧碎。
+*/
+const MATERIAL_BEFORE = "夜漏尽街使巡行。火起则先告左右巡，再告金吾。\n文官私第，非诏不得入。";
+const MATERIAL_AFTER = "夜尽时街使巡城。火起则先报两巡，再报金吾。\n文官私第，非诏不准入。";
 
 async function enterLive(page: Page) {
   await page.goto("/");
@@ -228,7 +232,7 @@ test("窄框（参考资料正文）：改碎的那一句就地先红后绿，�
   const box = page.locator("[data-live-material-body]");
   await expect(box).toBeVisible();
 
-  await expectStackedSentence(box, "夜漏尽，街使巡行。", "夜尽时，街使巡城。");
+  await expectStackedSentence(box, "夜漏尽街使巡行。", "夜尽时街使巡城。");
   // 同一段第二句只换几个字：逐字，不在那两块里。
   await expect(box.locator('[data-diff="removed"]:not([data-stacked])')).toHaveText(["告左右", "告", "得"]);
   await expectInlineChange(box, "得", "准");

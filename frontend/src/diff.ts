@@ -345,9 +345,9 @@ function diffChangedParagraphs(removed: readonly string[], added: readonly strin
   if (added.length === 0) return [{ text: removed.join(""), kind: "removed" }];
   if (removed.length === 0) return [{ text: added.join(""), kind: "added" }];
   if (removed.length === added.length && removed.length > 1 && removed.every((one, at) => sameParagraph(one, added[at]))) {
-    return removed.flatMap((one, at) => diffChars(one, added[at]));
+    return removed.flatMap((one, at) => diffBracketed(one, added[at]));
   }
-  return diffChars(removed.join(""), added.join(""));
+  return diffBracketed(removed.join(""), added.join(""));
 }
 
 /**
@@ -450,7 +450,8 @@ export function diffParagraphs(parts: readonly DiffPart[]): DiffParagraph[] {
 /**
  * 一段怎么摆。**只有既删又增的段才切句、对齐**（没动的、纯加、纯删只有一种颜色，逐字就读得下去——同 `diffLayout` 那一条）：
  *
- * 1. 原文、改后各按句切（`splitSentences`），按句做一次 LCS（同段那一层，`alignParagraphs`）：一个字没动的句照原样；
+ * 1. 原文、改后各按句切（~~`splitSentences`~~ → 按半句切，`splitClauses`，作者 2026-10-14；下面说的「句」都是这一截），按句做一次 LCS（同段
+ *    那一层，`alignParagraphs`）：一个字没动的句照原样；
  * 2. 对不上的那几句配成一对一对（`changedPairs`），**每一对单独用 `diffLayout` 判**——阈值一个不另起：碎的那一对先红后绿，
  *    不碎的逐字；纯加、纯删的句只有一种颜色，逐字；
  * 3. 挨着的几对都碎就并成一块：先整块原文、再整块改后，不红绿红绿地交替；
@@ -465,7 +466,7 @@ function paragraphOf(parts: readonly DiffPart[], breakAfter: boolean): DiffParag
   return { parts, layout: "inline", runs, breakAfter };
 }
 
-/** 一段改过的话按句排出来的那几截（`paragraphOf` 第 1–3 步）：相邻同一种摆法的并成一截。 */
+/** 一段改过的话按句（半句，`splitClauses`）排出来的那几截（`paragraphOf` 第 1–3 步）：相邻同一种摆法的并成一截。每一对逐字比走 `diffBracketed`。 */
 function sentenceRuns(before: string, after: string): DiffRun[] {
   const runs: DiffRun[] = [];
   const push = (layout: DiffLayout, parts: readonly DiffPart[]) => {
@@ -473,13 +474,13 @@ function sentenceRuns(before: string, after: string): DiffRun[] {
     if (last === undefined || last.layout !== layout) runs.push({ layout, parts });
     else runs[runs.length - 1] = { layout, parts: joinParts(last.parts, parts) };
   };
-  for (const run of alignParagraphs(splitSentences(before), splitSentences(after))) {
+  for (const run of alignParagraphs(splitClauses(before), splitClauses(after))) {
     if (run.paired) {
       push("inline", [{ text: run.removed[0], kind: "same" }]);
       continue;
     }
     for (const [one, other] of changedPairs(run.removed, run.added)) {
-      const parts = diffChars(one, other);
+      const parts = diffBracketed(one, other);
       push(diffLayout(parts), parts);
     }
   }
@@ -575,43 +576,193 @@ function commonChars(a: string, b: string): number {
 
 /** 句末标点：连着的几个算一个（「……」「！？」）。半角的「!」「?」同 `PEEK_SENTENCE_ENDS`。 */
 const SENTENCE_ENDS = new Set(["。", "！", "？", "…", "!", "?"]);
+/**
+ * 半句末的标点（作者 2026-10-14）：句末那几个，加上「，」「；」「：」和破折号「—」（「——」是两个「—」，同别的标点一样连着的算一个）。
+ * **「、」不切**：它分的是并列的词（「有时盖印、有时画只狗」），比半句还细。
+ */
+const CLAUSE_ENDS = new Set([...SENTENCE_ENDS, "，", "；", "：", "—"]);
 /** 紧跟在句末标点后面的收尾引号 / 括号，归前一句：「走。」那个「」」是「走。」这一句的，不是下一句的开头。 */
 const SENTENCE_CLOSERS = new Set(["」", "』", "”", "’", "）", ")", "】", "〕", "〉", "》"]);
+/**
+ * 括号，开 → 收（作者 2026-10-14：「前面的几处应该是括号内删除即可，而不是前红后绿，应该是分割有误」）：**里面不切**，整个括号跟着它
+ * 所在的那一截；比字的时候一整个括号也先当一个字对（`diffBracketed`）。
+ *
+ * 引号（“”‘’「」『』）不在这里：对白可能很长，里面照旧切，整段对白并成一截太粗。引号整个在括号里面的，跟着括号不切。
+ */
+const BRACKETS = new Map([
+  ["（", "）"],
+  ["(", ")"],
+  ["【", "】"],
+  ["《", "》"],
+  ["〔", "〕"],
+  ["〈", "〉"],
+]);
 
 /**
- * 按句切开，每一句带着它的句末标点和收尾引号，接回去一字不差（CONTROL 10-07 定的切法）：
+ * 每一个开括号配到的收括号在第几个字（按码点）；没配上是 -1。**配不上就当它不是括号**：只有开、没有收的那一个当普通字，不然它后面整段
+ * 都切不开；没人要的收括号同样当普通字。
  *
- * - 句末标点「。！？…」，连着的算一个；紧跟着的收尾引号 / 括号（」』”’）)】等）归前一句；
- * - 段尾没有句末标点的那一截也算一句；
+ * 收括号往回找最近一个**同一种**的开括号，中间夹着的、没收的开括号都算没配上（「（甲【乙）」里那个「【」）。不跨段：换行把还开着的全
+ * 清掉——一段里没收的括号不会到下一段才收。
+ */
+function matchBrackets(chars: readonly string[]): Int32Array {
+  const closeAt = new Int32Array(chars.length).fill(-1);
+  const open: number[] = [];
+  chars.forEach((char, at) => {
+    if (char === "\n") {
+      open.length = 0;
+      return;
+    }
+    if (BRACKETS.has(char)) {
+      open.push(at);
+      return;
+    }
+    for (let k = open.length - 1; k >= 0; k -= 1) {
+      if (BRACKETS.get(chars[open[k]]) !== char) continue;
+      closeAt[open[k]] = at;
+      open.length = k;
+      return;
+    }
+  });
+  return closeAt;
+}
+
+/**
+ * 按半句切开，每一截带着它的标点和收尾引号，接回去一字不差（作者 2026-10-14：「粒度缩小到一句话或半句话。可以用逗号、分号、句号、问号、
+ * 叹号、破折号等进行分割」）。~~按句切（`splitSentences`，CONTROL 10-07 定的切法，只在「。！？…!?」后面切）~~：卷纲、章纲常是一长句用
+ * 「；」「，」连下去，AI 把三句并成一句（中间改成分号）以后两边按句对不上，整截判成碎、先红后绿。
+ *
+ * - 在「。！？…!?」「，」「；」「：」「—」后面切，连着的几个算一个（「……」「——」「。”」那种照旧）；紧跟着的收尾引号 / 括号归前一截；
+ * - **括号（`BRACKETS`）里面不切**：配上的一整个括号跟着它所在的那一截。括号里那一句是以句末标点收的（「（这是第二回。）」「（“……哦。”）」），
+ *   括号收住就是这一截的末尾，同句末后面的收尾括号归前一句；
+ * - 段尾没有标点的那一截也算一截；
  * - 换行自成一截（切的是改过的那一段，里面的换行只会是加上 / 删掉的那一个：拆一段、并一段）。
  *
  * 按码点走，不切坏生僻字。
  */
-export function splitSentences(text: string): string[] {
-  const sentences: string[] = [];
+export function splitClauses(text: string): string[] {
+  const clauses: string[] = [];
   const chars = [...text];
+  const closeAt = matchBrackets(chars);
   let current = "";
   const close = () => {
-    if (current !== "") sentences.push(current);
+    if (current !== "") clauses.push(current);
     current = "";
   };
   let at = 0;
+  /** 这一截到这里收：后面连着的标点、紧跟的收尾引号 / 括号都归它。 */
+  const end = () => {
+    while (at < chars.length && CLAUSE_ENDS.has(chars[at])) current += chars[at++];
+    while (at < chars.length && SENTENCE_CLOSERS.has(chars[at])) current += chars[at++];
+    close();
+  };
   while (at < chars.length) {
     const char = chars[at];
+    const shut = closeAt[at];
+    if (shut >= 0) {
+      // 一整个括号跟着这一截，里面不切。
+      current += chars.slice(at, shut + 1).join("");
+      let last = shut - 1;
+      while (last > at && SENTENCE_CLOSERS.has(chars[last])) last -= 1;
+      at = shut + 1;
+      if (SENTENCE_ENDS.has(chars[last])) end();
+      continue;
+    }
     at += 1;
     if (char === "\n") {
       close();
-      sentences.push(char);
+      clauses.push(char);
       continue;
     }
     current += char;
-    if (!SENTENCE_ENDS.has(char)) continue;
-    while (at < chars.length && SENTENCE_ENDS.has(chars[at])) current += chars[at++];
-    while (at < chars.length && SENTENCE_CLOSERS.has(chars[at])) current += chars[at++];
-    close();
+    if (CLAUSE_ENDS.has(char)) end();
   }
   close();
-  return sentences;
+  return clauses;
+}
+
+/**
+ * 逐字 diff，只是**一整个括号先当一个字**对齐（作者 2026-10-14 那张卷纲截图：「前面的几处应该是括号内删除即可，而不是前红后绿」）。
+ *
+ * 光按半句切还不够：括号那一截（「开会永远走题（“……像信，信是……哦。”），」对「开会永远走题，」）逐字比时，LCS 会拿括号**里面**那个逗号
+ * 去对改后那个逗号，排出来是「~~（“……像信~~，~~信是……”），~~」——中间夹一个没动的逗号，括号被拆成两截删。先按「一个括号一个字」对：
+ * 括号里的字不和括号外的字对上；对不上的那一块（两边都有）里面再逐字比——「（名字未定）」改成「（名字已定）」照旧只标「未 → 已」。
+ *
+ * 两边都没有配上的括号：就是 `diffChars`，一字不差。段那一层（`diffText` 的 `diffChangedParagraphs`）和句那一层（`sentenceRuns` 每一对）
+ * 都走它：一句都不碎的段、纯删纯加的段，屏幕上画的就是段那一层的片段。
+ */
+function diffBracketed(before: string, after: string): DiffPart[] {
+  const a = unitsOf(before);
+  const b = unitsOf(after);
+  if (a === null && b === null) return diffChars(before, after);
+  const x = a ?? [...before];
+  const y = b ?? [...after];
+  if (x.length * y.length > TOO_LONG * TOO_LONG) return diffChars(before, after);
+  const width = y.length + 1;
+  // table[i * width + j] = x[i:] 与 y[j:] 最多对上几个单位
+  const table = new Uint32Array((x.length + 1) * width);
+  for (let i = x.length - 1; i >= 0; i -= 1) {
+    for (let j = y.length - 1; j >= 0; j -= 1) {
+      const at = i * width + j;
+      table[at] = x[i] === y[j] ? table[(i + 1) * width + j + 1] + 1 : Math.max(table[(i + 1) * width + j], table[at + 1]);
+    }
+  }
+  const parts: DiffPart[] = [];
+  const push = (text: string, kind: DiffPart["kind"]) => {
+    if (text === "") return;
+    const last = parts[parts.length - 1];
+    if (last && last.kind === kind) last.text += text;
+    else parts.push({ text, kind });
+  };
+  let removed = "";
+  let added = "";
+  /** 对不上的那一块：两边都有就在里面逐字比，只有一边就整块删 / 加。 */
+  const flush = () => {
+    if (removed !== "" && added !== "") diffChars(removed, added).forEach((part) => push(part.text, part.kind));
+    else {
+      push(removed, "removed");
+      push(added, "added");
+    }
+    removed = "";
+    added = "";
+  };
+  let i = 0;
+  let j = 0;
+  while (i < x.length && j < y.length) {
+    if (x[i] === y[j]) {
+      flush();
+      push(x[i], "same");
+      i += 1;
+      j += 1;
+    } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) {
+      removed += x[i++];
+    } else {
+      added += y[j++];
+    }
+  }
+  removed += x.slice(i).join("");
+  added += y.slice(j).join("");
+  flush();
+  return parts;
+}
+
+/** 按「一个字、或者配上的一整个括号」切开（`diffBracketed`）；一个配上的括号都没有是 `null`。 */
+function unitsOf(text: string): string[] | null {
+  const chars = [...text];
+  const closeAt = matchBrackets(chars);
+  if (!closeAt.some((shut) => shut >= 0)) return null;
+  const units: string[] = [];
+  let at = 0;
+  while (at < chars.length) {
+    const shut = closeAt[at];
+    if (shut >= 0) {
+      units.push(chars.slice(at, shut + 1).join(""));
+      at = shut + 1;
+    } else {
+      units.push(chars[at++]);
+    }
+  }
+  return units;
 }
 
 /** 上下对照那一段的哪一块：原文（红、删除线）或改后（绿）。 */
