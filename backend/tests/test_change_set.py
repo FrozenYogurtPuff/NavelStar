@@ -1352,7 +1352,9 @@ def test_revert_returns_the_group_siblings_its_adoption_superseded(seeded: Path)
 
 
 def test_revert_leaves_a_sibling_superseded_while_another_adoption_still_holds_it(seeded: Path) -> None:
-    from backend.change_set import derived_from_item, revert_status
+    from backend.change_set import revert_status
+
+    from .conftest import rerolled_from
     sibling = append_item(
         seeded, thread_id="t-held", round_id="r", kind="chapter",
         target={"chapterId": "c1"}, payload={"v": 0}, rationale="r", base={},
@@ -1361,7 +1363,7 @@ def test_revert_leaves_a_sibling_superseded_while_another_adoption_still_holds_i
         seeded, thread_id="t-held", round_id="r", kind="chapter",
         target={"chapterId": "c1"}, payload={"v": 1}, rationale="r", base={},
     )
-    with derived_from_item(sibling["id"]):
+    with rerolled_from(seeded, sibling["id"]):
         holder = append_item(
             seeded, thread_id="t-held", round_id="r", kind="chapter",
             target={"chapterId": "c2"}, payload={"v": 2}, rationale="r", base={},

@@ -60,7 +60,9 @@ from backend.manuscript import create_volume
 from backend.plan import create_story_line
 from backend.storage import load_work
 
-Proposal = Callable[[str, str, str, int], dict[str, Any]]
+from .conftest import rerolled_from
+
+Proposal =Callable[[str, str, str, int], dict[str, Any]]
 
 EMPTY_LINE = "01M3T11000000000000000000A"
 EMPTY_VOLUME = "01M3T11000000000000000000B"
@@ -178,7 +180,7 @@ def test_derived_versions_have_accounted_group_and_superseding_behavior(
 ) -> None:
     thread = f"lineage-{kind}"
     first = propose(str(seeded), thread, f"{kind}-first", 1)["item"]
-    with derived_from_item(first["id"]):
+    with rerolled_from(seeded, first["id"]):
         second = propose(str(seeded), thread, f"{kind}-second", 2)["item"]
 
     assert second["kind"] == first["kind"] == kind
@@ -200,7 +202,7 @@ def test_derived_versions_have_accounted_group_and_superseding_behavior(
 
 def test_writing_rule_lineage_supersedes_parent_when_child_is_adopted(seeded: Path) -> None:
     first = propose_writing_rule(str(seeded), "rule-lineage", "a", "保持克制", "r")["item"]
-    with derived_from_item(first["id"]):
+    with rerolled_from(seeded, first["id"]):
         second = propose_writing_rule(str(seeded), "rule-lineage", "b", "保持克制但更简洁", "r")["item"]
 
     update_status(seeded, second["id"], "adopted")
@@ -212,9 +214,9 @@ def test_writing_rule_lineage_supersedes_parent_when_child_is_adopted(seeded: Pa
 
 def test_lineage_adoption_walks_three_generations_both_directions(seeded: Path) -> None:
     first = propose_writing_rule(str(seeded), "three-generations", "a", "守则 A", "r")["item"]
-    with derived_from_item(first["id"]):
+    with rerolled_from(seeded, first["id"]):
         second = propose_writing_rule(str(seeded), "three-generations", "b", "守则 B", "r")["item"]
-    with derived_from_item(second["id"]):
+    with rerolled_from(seeded, second["id"]):
         third = propose_writing_rule(str(seeded), "three-generations", "c", "守则 C", "r")["item"]
 
     update_status(seeded, second["id"], "adopted")
@@ -283,9 +285,9 @@ def test_revert_returns_the_lineage_it_superseded_to_pending(seeded: Path) -> No
     # ~~撤回不动被顶掉的上一版~~（撤回曾是终态）。作者 2026-09-23「撤销后可以再应用」：撤回 = 回到
     # 采纳之前，那一次采纳顶掉的上一版 / 下一版一并回到待处理。
     first = propose_writing_rule(str(seeded), "revert-observation", "a", "守则 A", "r")["item"]
-    with derived_from_item(first["id"]):
+    with rerolled_from(seeded, first["id"]):
         second = propose_writing_rule(str(seeded), "revert-observation", "b", "守则 B", "r")["item"]
-    with derived_from_item(second["id"]):
+    with rerolled_from(seeded, second["id"]):
         third = propose_writing_rule(str(seeded), "revert-observation", "c", "守则 C", "r")["item"]
     application = {"kind": "writingRuleAdd", "ruleId": second["payload"]["ruleId"], "text": second["payload"]["text"]}
     update_status(seeded, second["id"], "adopted", application)
@@ -306,13 +308,13 @@ def test_lineage_walk_is_bounded_and_deduplicates_self_reference(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     first = propose_writing_rule(str(seeded), "dirty-lineage", "a", "守则 A", "r")["item"]
-    with derived_from_item(first["id"]):
+    with rerolled_from(seeded, first["id"]):
         second = propose_writing_rule(str(seeded), "dirty-lineage", "b", "守则 B", "r")["item"]
-    with derived_from_item(second["id"]):
+    with rerolled_from(seeded, second["id"]):
         third = propose_writing_rule(str(seeded), "dirty-lineage", "c", "守则 C", "r")["item"]
-    with derived_from_item(third["id"]):
+    with rerolled_from(seeded, third["id"]):
         fourth = propose_writing_rule(str(seeded), "dirty-lineage", "d", "守则 D", "r")["item"]
-    with derived_from_item(fourth["id"]):
+    with rerolled_from(seeded, fourth["id"]):
         fifth = propose_writing_rule(str(seeded), "dirty-lineage", "e", "守则 E", "r")["item"]
 
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:

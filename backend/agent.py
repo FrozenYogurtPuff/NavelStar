@@ -90,6 +90,7 @@ from .agent_tools import (
 )
 from .card_categories import templated_on_create
 from .change_set import (
+    REROLL_REJECT_NOTE,
     InvalidDerivedFromItem,
     InvalidTarget,
     append_item,
@@ -2116,10 +2117,12 @@ def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> st
     lines: list[str] = []
     for item in items:
         status = item["status"]
+        # 重新抽卡拒的（作者 2026-10-15）：不是作者放弃的，理由那一格那一句也不是作者写的——照实说是重新抽卡拒的，不挂「作者理由」。
+        rerolled = item.get("outcomeNote") == REROLL_REJECT_NOTE
         if status == "adopted":
             outcome = "作者改过后采纳" if item["editedByAuthor"] else "已采纳"
         elif status == "rejected":
-            outcome = "放弃"
+            outcome = REROLL_REJECT_NOTE if rerolled else "放弃"
         elif status == "pending":
             outcome = "还在待定"
         elif status == "superseded":
@@ -2136,7 +2139,7 @@ def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> st
             current = _current_payload_text(item["payload"])
             if current:
                 fields.append(f"当前内容：{current}")
-        if item.get("outcomeNote"):
+        if item.get("outcomeNote") and not rerolled:
             fields.append(f"作者理由：{item['outcomeNote']}")
         lines.append("｜".join(fields))
     recent = "这条对话最近的提议结局（最多 20 条，按创建顺序）：\n" + "\n".join(lines)

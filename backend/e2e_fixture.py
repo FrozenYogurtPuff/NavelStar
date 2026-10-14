@@ -783,6 +783,13 @@ def create_all_kinds_fixture(
                 raise RuntimeError("all-kinds fixture derived writing rule did not change logical target text")
             if second_rule["variantGroup"] == first_rule["variantGroup"]:
                 raise RuntimeError("all-kinds fixture derived writing rules unexpectedly share a variant group")
+            # 第二版记进清单的那一刻，第一版被自动拒了（重新抽卡拒旧版，作者 2026-10-15）。这份夹具要的是「每类一条待处理、同一处
+            # 两版并排」：照卡上「撤回」那条路（`POST /change-items/{id}/revert`）把第一版放回待处理——作者撤回自动拒绝之后就是这样。
+            first_now = next(item for item in items if item["id"] == first_rule["id"])
+            if first_now["status"] == "rejected":
+                reverted = client.post(f"/change-items/{first_rule['id']}/revert")
+                if reverted.status_code != 200:
+                    raise RuntimeError(f"all-kinds fixture could not undo the reroll rejection: {reverted.status_code}")
 
             # 第三轮：跨线挪一棵子树（`CROSS_LINE_MOVE_CALL` 上写了为什么另起一轮）。
             layout_run_id = f"e2e-layout-round-{_agent_tools._new_ulid()}"
@@ -1041,6 +1048,9 @@ def _revise_model() -> Any:
     每一轮按作者那句话里用「」点到的那几句（``CAROUSEL_EDITS`` 那三处，第 3 章）各提一条 ``propose_text_change``；一句都没点就三处
     各提一条。同一句第 n 次提，改成的字后面带「（第 n 版）」，好让两版分得开。所以作者在一张卡上「在此基础上修改」、话里带着那一句，
     这一轮就流过来那一处的新一版（「由哪一版改出」由前端随请求带、后端记，同真模型）。工具回来之后那一次只说一句收尾。
+
+    话里带「先别改」：这一轮只说一句「这一处先不改了。」、一条都不提（重新抽卡那一轮 AI 没给新版本，旧的要照旧待处理，
+    ``e2e/reroll-rejects-old.spec.ts``）。
     """
     from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -1055,6 +1065,9 @@ def _revise_model() -> Any:
             yield "这几处都提好了。"
             return
         said = next((str(part.content) for part in reversed(parts) if isinstance(part, UserPromptPart)), "")
+        if "先别改" in said:
+            yield "这一处先不改了。"
+            return
         named = [exact for exact in edits if f"「{exact}」" in said] or list(edits)
         calls: dict[int, Any] = {}
         for index, exact in enumerate(named):

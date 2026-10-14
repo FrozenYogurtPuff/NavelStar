@@ -25,6 +25,10 @@ _DERIVED_FROM_ITEM_ID: ContextVar[str | None] = ContextVar(
     "derived_from_item_id", default=None,
 )
 
+REROLL_REJECT_NOTE = "重新抽卡后自动拒绝"
+"""重新抽卡的新版本记进清单时，它改自的那一条被自动拒绝，`outcome_note` 写这一句（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」）。
+卡上读作「放弃理由：重新抽卡后自动拒绝」，看得出不是作者自己点的放弃。"""
+
 STRUCTURE_PROPOSAL_KINDS: frozenset[str] = frozenset(
     {
         "chapter.rename",
@@ -431,6 +435,18 @@ def append_item(
             (item_id, set_id, position, kind, _json(target), _json(payload), rationale,
              _json(base), group, index, 0, "pending", None, _DERIVED_FROM_ITEM_ID.get()),
         )
+        derived = _DERIVED_FROM_ITEM_ID.get()
+        if derived is not None:
+            # 重新抽卡的新版本一记进清单，它改自的那一条就记成已拒绝（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」）。**在这一刻，
+            # 不在点下去那一刻**（CONTROL 定）：这一轮出错、被停掉、AI 没给新版本，旧的照旧待处理，不会两头落空。同一个事务：新的在、
+            # 旧的拒，要么都成、要么都不成。写法同作者点「放弃」（只改状态，理由那一格写 `REROLL_REJECT_NOTE`），**只认还待处理的**
+            # （`WHERE status='pending'`，同 `reject_if_pending`）：已采纳 / 已拒绝 / 已作废的不动；同一轮第二条改自它的到了，它已经是
+            # 已拒绝，这一句什么都不改——只拒一次。卡上那颗「撤回」照旧能把它放回待处理（`revert_status`，理由那一格跟着清掉）。
+            # 三个入口（卡上「重新抽卡」、「让 agent 按新原文重出」、多选批量重新抽卡）都是这一轮带着 `derivedFromItemId` 发的，都走这里。
+            conn.execute(
+                "UPDATE change_item SET status='rejected', outcome_note=? WHERE id=? AND status='pending'",
+                (REROLL_REJECT_NOTE, derived),
+            )
         conn.commit()
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         assert row is not None
