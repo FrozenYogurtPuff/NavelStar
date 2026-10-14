@@ -45,16 +45,17 @@ const AFTER =
   "【组长】：外勤组组长，男，四十出头（名字未定）。开会永远走题，签字有时盖印、有时画只狗；退回的每一份方案都夹一张便条，回头想想像在提醒阿青。会议室的钥匙只有他有。";
 const BRACKET = "（“你知道饺子皮先放哪一边吗？”“方案写得像信，信是不能报账的哦。”）";
 
-/** 同 `diff-stacked.spec.ts`：创作页上点第 3 章那根脉络、点开第 1 轮那张提议、从 live 面板进 live mode。 */
+/** 同 `diff-stacked.spec.ts`：创作页上点第 3 章那根脉络、点开第 1 轮那张提议、从胶囊条上进 live mode（~~从 live 面板~~，10-15 挪到顶上）。 */
 async function enterLive(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const panel = page.getByRole("region", { name: "live mode 进度" });
-  await expect(panel.getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
-  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  // ~~live 面板（「live mode 进度」那张卡）上的「待处理 1 条」+「进入」~~：作者 10-14 / 10-15 挪到顶上那一条胶囊条（卡改名「提议列表」）。
+  const bar = page.locator("[data-live-bar]");
+  await expect(bar.getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
+  await bar.getByRole("button", { name: "进入 live mode" }).click();
 }
 
 test("卷纲全屏单编：括号那一截一整块只红，不进先红后绿那一对、中间不夹没动的逗号；整段只有阈值判碎的那一截先红后绿", async ({ page, world }) => {
