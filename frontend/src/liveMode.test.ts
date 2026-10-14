@@ -626,6 +626,106 @@ describe("live mode · 作者自己换了页（`navigated`）", () => {
   });
 });
 
+/**
+ * 生成中作者在协作历史里对某一张提议卡动了手（作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」）：点卡身亮它（`picked`）、再点熄掉
+ * （`dismiss` 带 `card`）、卡上别的那几颗（`touched`）。效果同按一下胶囊 ‹ ›：「轮播中」收掉、之后流过来的不亮、生成完不跳回第一条待处理的。
+ */
+describe("live mode · 生成中对某一张提议卡动了手（作者 2026-10-14）", () => {
+  /** 一轮里 a、b、c 流过来，光标跟着停在 c（第 3 处），「轮播中」。 */
+  const streaming = () =>
+    drive([{ kind: "round", now: t0 }, proposed("a", t0 + 10), proposed("b", t0 + 20), proposed("c", t0 + 30)]);
+  const picked = (itemId: string, now: number): LiveEvent<Spot> => ({ kind: "picked", itemId, target: { where: itemId }, rank: 0, now });
+  /** 动手之后再流过来一条 d，然后这一轮生成完。 */
+  const rest: LiveEvent<Spot>[] = [proposed("d", t0 + 60), { kind: "roundEnd", now: t0 + 70 }];
+
+  it("前提：轮播着，光标跟到第 3 处；不动手的话 d 一到就亮、生成完跳回第 1 处", () => {
+    const before = streaming().state;
+    expect(liveCarousel(before)).toBe(true);
+    expect(livePosition(before)).toEqual({ at: 3, total: 3 });
+    const control = drive(rest, before);
+    expect(revealed(control.effects)).toEqual(["d", "a"]);
+    expect(livePosition(control.state)).toEqual({ at: 1, total: 4 });
+  });
+
+  it("点了另一张卡（`picked`）：亮它，「轮播中」收掉；紧跟着流过来的 d 不亮；生成完不跳回第 1 处", () => {
+    const { state, effects } = drive([picked("b", t0 + 50)], streaming().state);
+    expect(revealed(effects)).toEqual(["b"]);
+    // 变异点：`picked` 不置 `manual`，这里还在轮播、下面 d 一到就亮、生成完跳回 "a"。
+    expect(state.manual).toBe(true);
+    expect(liveCarousel(state)).toBe(false);
+    const arrived = drive([rest[0]], state);
+    expect(revealed(arrived.effects)).toEqual([]);
+    expect(livePosition(arrived.state)).toEqual({ at: 2, total: 4 });
+    expect(liveShowing(arrived.state)?.itemId).toBe("b");
+    const ended = drive([rest[1]], arrived.state);
+    expect(revealed(ended.effects)).toEqual([]);
+    expect(livePosition(ended.state)).toEqual({ at: 2, total: 4 });
+  });
+
+  it("再点亮着的那张熄掉（`dismiss` 带 `card`）：「轮播中」收掉；d 不亮；生成完不跳回第 1 处", () => {
+    const { state, effects } = drive([{ kind: "dismiss", card: true }], streaming().state);
+    expect(effects).toEqual([]);
+    expect(liveShowing(state)).toBeNull();
+    // 变异点：`dismiss` 不置 `manual`，这里还在轮播、下面 d 一到就亮、生成完跳回 "a"。
+    expect(state.manual).toBe(true);
+    expect(liveCarousel(state)).toBe(false);
+    const after = drive(rest, state);
+    expect(revealed(after.effects)).toEqual([]);
+    expect(livePosition(after.state)).toEqual({ at: 0, total: 4 });
+  });
+
+  it("不是作者点卡熄掉的（换章熄掉、面板收摊，不带 `card`）：照旧只收光标，不算接手——d 一到照旧亮", () => {
+    const { state } = drive([{ kind: "dismiss" }], streaming().state);
+    expect(liveShowing(state)).toBeNull();
+    expect(state.manual).toBe(false);
+    expect(revealed(drive([rest[0]], state).effects)).toEqual(["d"]);
+  });
+
+  it("卡上别的那几颗（`touched`）：只置 `manual`——光标、队列一格不动，没有 reveal；d 不亮；生成完不跳回第 1 处", () => {
+    const before = streaming().state;
+    const { state, effects } = drive([{ kind: "touched" }], before);
+    // 变异点：`touched` 什么都不做，这里还是 false。
+    expect(state.manual).toBe(true);
+    expect(effects).toEqual([]);
+    expect(state.queue).toBe(before.queue);
+    expect(state.showing).toBe(before.showing);
+    expect(liveCarousel(state)).toBe(false);
+    const after = drive(rest, state);
+    expect(revealed(after.effects)).toEqual([]);
+    expect(livePosition(after.state)).toEqual({ at: 3, total: 4 });
+  });
+
+  it("下一轮 `round` 照旧放开：又自动跳、又写「轮播中」", () => {
+    const { state, effects } = drive(
+      [{ kind: "touched" }, { kind: "roundEnd", now: t0 + 40 }, { kind: "round", now: t0 + 50 }, proposed("d", t0 + 60)],
+      streaming().state,
+    );
+    expect(state.manual).toBe(false);
+    expect(revealed(effects)).toEqual(["d"]);
+    expect(liveCarousel(state)).toBe(true);
+  });
+
+  it("不在生成中（这一轮已经生成完）：点卡、熄掉、卡上动手都不置 `manual`——点卡的行为一样不变", () => {
+    const done = drive([{ kind: "roundEnd", now: t0 + 40 }], streaming().state).state;
+    expect(done.generating).toBe(false);
+    expect(drive([picked("b", t0 + 50)], done).state.manual).toBe(false);
+    expect(drive([{ kind: "dismiss", card: true }], done).state.manual).toBe(false);
+    expect(liveReduce(done, { kind: "touched" }).state).toBe(done);
+  });
+
+  it("预览没开（退出过、设置里关着）、已经接手了的：`touched` 原样返回同一个对象", () => {
+    // 退出 / 关掉之后又开了一轮：在生成，只是预览没开——挡住它的是「没开」那一道，不是「没在生成」。
+    const exited = drive([{ kind: "exit", now: t0 + 40 }, { kind: "round", now: t0 + 50 }], streaming().state).state;
+    expect(exited.generating).toBe(true);
+    expect(liveReduce(exited, { kind: "touched" }).state).toBe(exited);
+    const off = drive([{ kind: "preference", enabled: false, now: t0 + 40 }, { kind: "round", now: t0 + 50 }], streaming().state).state;
+    expect(off.generating).toBe(true);
+    expect(liveReduce(off, { kind: "touched" }).state).toBe(off);
+    const taken = drive([{ kind: "touched" }], streaming().state).state;
+    expect(liveReduce(taken, { kind: "touched" }).state).toBe(taken);
+  });
+});
+
 describe("live mode · 退出", () => {
   it("退出清空队列，diff 收掉、锁也解开", () => {
     const { state } = drive([

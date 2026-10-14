@@ -49,7 +49,7 @@ export type World = {
   releaseGate?(): void;
   /**
    * 仅轮播那一套（`startCarouselWorld`）使用：模型在第 `step` 步之前停住了（第 2、3 步是第二、三条提议，第 4 步是收尾那句话；
-   * `backend/e2e_fixture.py` 的 `_carousel_model`）。
+   * `backend/e2e_fixture.py` 的 `_carousel_model`。`startCarousel4World` 多一条：第 4 步是第四条提议，第 5 步是收尾）。
    */
   waitForStep?(step: number): Promise<void>;
   /** 放第 `step` 步过去。 */
@@ -263,6 +263,15 @@ export async function startCarouselWorld(): Promise<World> {
 }
 
 /**
+ * 同 `startCarouselWorld`，一轮里流过来**四条**（第 4 条改「远处隐约的铜铃声」，`backend/e2e_fixture.py` 的 `CAROUSEL_FOURTH`）：第 2、3、4 步是
+ * 第二、三、四条提议，第 5 步是收尾那句「四处都提好了。」。生成中点卡停轮播（作者 2026-10-14）用——轮播跟到第 3 条之后作者点卡，还得再流过来
+ * 一条，才看得出它没被拽走。
+ */
+export async function startCarousel4World(): Promise<World> {
+  return startSeededWorld(true, "carousel4");
+}
+
+/**
  * 样书 + 每一轮都提议的那一份确定模型（`backend/e2e_fixture.py` 的 `_revise_model`）：作者那句话里用「」点到第 3 章那三处里的哪几句，就给
  * 那几句各提一版，一句都没点就三处各提一版；同一句再提一次，改成的字带「（第 n 版）」。在卡上「在此基础上修改」时话里带着那一句，
  * 新一版就真流过来、并进原来那一处（live 计数和版本，作者 2026-10-11）。
@@ -280,14 +289,14 @@ export async function startDecideWorld(): Promise<World> {
 }
 
 /**
- * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`）、每一轮都提议的
- * 模型（`revise`）、照作者的话拍板的模型（`decide`）。
+ * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`；流四条的是
+ * `carousel4`）、每一轮都提议的模型（`revise`）、照作者的话拍板的模型（`decide`）。
  */
-type BackendMode = "plain" | "gated" | "echo" | "carousel" | "revise" | "decide";
+type BackendMode = "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
   const gated = mode === "gated";
-  const stepped = mode === "carousel";
+  const stepped = mode === "carousel" || mode === "carousel4";
   const python = resolvePython();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
   const configHome = path.join(dir, "config");
@@ -314,7 +323,7 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     : mode === "echo"
       ? ["-m", "backend.e2e_fixture", "echo-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
       : stepped
-        ? ["-m", "backend.e2e_fixture", "carousel-server", packagePath, "--gate-dir", gateDir!, "--host", "127.0.0.1", "--port", String(backendPort)]
+        ? ["-m", "backend.e2e_fixture", "carousel-server", packagePath, "--gate-dir", gateDir!, ...(mode === "carousel4" ? ["--four"] : []), "--host", "127.0.0.1", "--port", String(backendPort)]
         : mode === "revise"
           ? ["-m", "backend.e2e_fixture", "revise-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
           : mode === "decide"

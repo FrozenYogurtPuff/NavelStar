@@ -175,7 +175,10 @@ export type LiveState<T> = {
   /** 正在亮着的是队列里的第几条；没有就是 -1。 */
   showing: number;
   /* ~~`shownAt`：那一条是什么时候亮的——最短停留从这里算~~。最短停留 2026-10-11 撤了，见 `advance`。 */
-  /** 作者点过前进 / 后退、或者自己换了页（`navigated`）：本轮不再自动跳，新到的照样排队。 */
+  /**
+   * 作者点过前进 / 后退、或者自己换了页（`navigated`）、或者生成中对某一张提议卡动了手（`cardTaken`，作者 2026-10-14）：本轮不再自动跳，
+   * 新到的照样排队。
+   */
   manual: boolean;
   /**
    * 这一轮 AI 回答**还在生成**：`round` 置上，`roundEnd`（流完、停掉、出错）清掉。胶囊上「轮播中」（`liveCarousel`）和「生成完跳回第一条待
@@ -245,7 +248,10 @@ export type LiveEvent<T> =
       rank: number;
       now: number;
     }
-  /** 作者在侧栏点了某一条（普通模式下的单条预览走的也是这条路）。 */
+  /**
+   * 作者在侧栏点了某一条（普通模式下的单条预览走的也是这条路），或者胶囊上切了「第 N 版」。生成中这一下算作者接手本轮（`cardTaken`，
+   * 作者 2026-10-14）。
+   */
   | {
       kind: "picked";
       itemId: string;
@@ -277,7 +283,20 @@ export type LiveEvent<T> =
    *
    * 也**不顺势亮下一条**：作者刚做的动作就是「别看了」，紧接着弹出另一处 diff 是抢屏。
    */
-  | { kind: "dismiss" }
+  | {
+      kind: "dismiss";
+      /**
+       * 是作者在协作历史里**再点那张亮着的卡**熄掉的（`session.tsx` 的 `toggleChangePreview`）：生成中这一下算他接手本轮（`cardTaken`，
+       * 作者 2026-10-14）。换章熄掉、面板收摊熄掉不是他对卡动手，不带。
+       */
+      card?: boolean;
+    }
+  /**
+   * 作者在协作历史里对某一张提议卡**动了手**——点卡身亮它、再点熄掉之外的那几颗（`picked` / `dismiss` 自己管）：卡上的应用、放弃、一起采纳、
+   * 重新抽卡、撤回，「看上一版 / 看新一版」，点已处理的那张卡身……（`ChangeListPanel.tsx` 的 `onCardTouched`）。生成中算他接手本轮
+   * （`cardTaken`，作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」）；别的时候什么都不做。
+   */
+  | { kind: "touched" }
   /**
    * 这一条的结论变了：作者（在侧栏或胶囊上）应用 / 放弃 / 撤销了它，或者同组另一版被采纳、
    * 它被顶掉了。`target` 是它此刻该怎么画（已应用且对得上 → 淡一档的那一份；别的 → `null`）。
@@ -524,13 +543,15 @@ export function liveReduce<T>(
         };
         return { state: reveal(seeded, 0, event.now, effects), effects };
       }
-      const at = indexOfItem(state.queue, event.itemId);
+      // 生成中作者自己挑了一条看：本轮算他接手（作者 2026-10-14），之后流过来的不再把他拽走。
+      const taken = cardTaken(state);
+      const at = indexOfItem(taken.queue, event.itemId);
       if (at < 0) {
         /*
           作者点的这一条不在这一次的队列里（面板还没报上来，或者预览开着时点了一张早就处理过
           的卡）。**按 `rank` 插**，不是 `push` 到队尾：队列的次序是作者在清单上读到的那一份。
         */
-        const placed = insertByRank(state.queue, state.showing, {
+        const placed = insertByRank(taken.queue, taken.showing, {
           itemId: event.itemId,
           target: event.target,
           versions: [event.itemId],
@@ -542,12 +563,12 @@ export function liveReduce<T>(
           streamed: false,
         });
         const appended: LiveState<T> = {
-          ...state,
+          ...taken,
           ...placed,
           unlocatable:
             event.target === null
-              ? addId(state.unlocatable, event.itemId)
-              : dropId(state.unlocatable, event.itemId),
+              ? addId(taken.unlocatable, event.itemId)
+              : dropId(taken.unlocatable, event.itemId),
         };
         return {
           state: reveal(
@@ -565,9 +586,9 @@ export function liveReduce<T>(
         现在给我画这一版」。所以 `itemId` 跟着换。
       */
       const refreshed: LiveState<T> = {
-        ...state,
-        queue: replaceAt(state.queue, at, {
-          ...state.queue[at],
+        ...taken,
+        queue: replaceAt(taken.queue, at, {
+          ...taken.queue[at],
           itemId: event.itemId,
           target: event.target,
         }),
@@ -648,10 +669,29 @@ export function liveReduce<T>(
       };
     }
 
-    case "dismiss":
+    case "dismiss": {
       // 只收光标。不走 `advance`（那会亮下一条），也不动 `enabled` / `queue`。
-      return { state: state.showing < 0 ? state : { ...state, showing: -1 }, effects };
+      const away = state.showing < 0 ? state : { ...state, showing: -1 };
+      // 作者再点那张亮着的卡熄掉它：生成中同 `picked`，本轮算他接手（作者 2026-10-14）。
+      return { state: event.card === true ? cardTaken(away) : away, effects };
+    }
+
+    case "touched":
+      return { state: cardTaken(state), effects };
   }
+}
+
+/**
+ * **生成中作者对某一张提议卡动了手，本轮就算他接手**（作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」）：点卡身亮它（`picked`）、
+ * 再点熄掉（`dismiss` 带 `card`）、卡上别的那几颗（`touched`）。效果同按一下胶囊 ‹ ›（`stepped`）：置 `manual`——「轮播中」收掉
+ * （`liveCarousel`）、之后流过来的照样排队不自动亮（`advance`）、生成完不跳回第一条待处理的（`roundEnd`）；下一轮 `round` 照旧放开。
+ *
+ * **只在生成中**（`generating`）：不在生成中的时候点卡的行为一样不变——生成完之后面板晚一步才读到的那几条，照旧该自动亮就自动亮。预览没开
+ * （退出过、设置里关着）、已经接手了的原样返回同一个对象（不重画）。
+ */
+function cardTaken<T>(state: LiveState<T>): LiveState<T> {
+  if (!state.generating || !state.enabled || !state.active || state.manual) return state;
+  return { ...state, manual: true };
 }
 
 /**
@@ -882,7 +922,8 @@ export function liveUnlocatableCount<T>(state: LiveState<T>): number {
  * 胶囊上写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮回答还在生成（`generating`），而且还在自动跟着跳
  * ——这一次预览开着、作者没点过前进 / 后退、也没自己换过页（`manual`）；队列里有东西（胶囊在，`livePosition` 不是 `null`）。
  *
- * 作者一点前进 / 后退、自己一换页（`navigated`），或者这一轮生成完（`roundEnd`），这句就收掉。
+ * 作者一点前进 / 后退、自己一换页（`navigated`）、对某一张提议卡一动手（`cardTaken`，作者 2026-10-14），或者这一轮生成完（`roundEnd`），
+ * 这句就收掉。
  */
 export function liveCarousel<T>(state: LiveState<T>): boolean {
   return state.enabled && state.active && state.generating && !state.manual && state.queue.length > 0;

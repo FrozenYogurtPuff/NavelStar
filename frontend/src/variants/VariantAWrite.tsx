@@ -3701,6 +3701,8 @@ function ChangeListTab({
       // 卡上按「应用」「放弃」：照胶囊 ✓ ✕ 那样记下之后跳下一条待处理的（作者 2026-10-11：「行为不一致」）。规矩在会话那一层。
       onCardDecided={session.liveCardDecided}
       onCardTogether={session.liveCardTogether}
+      // 卡上动了手（应用、放弃、重新抽卡、撤回、看另一版……）：生成中这一轮算作者接手，停轮播（作者 2026-10-14）。规矩在会话那一层。
+      onCardTouched={session.liveCardTouched}
       // ~~已处理的卡上「在主界面看」（`session.openLiveAt`）~~：作者 2026-09-23 不再让已处理的卡进 live，点它只在侧栏里滚到它。
       /*
         「重新抽卡」（~~「在此基础上继续修改」~~，作者 2026-10-11；L7）：卡上写的那句话（没写就是替作者说的那一句）进对话，并且带上「基于哪一条」。

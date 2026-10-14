@@ -297,6 +297,14 @@ export type ChangeListPanelProps = {
    * `null` = 不用叫。停下那一句照旧挂在这张卡上。
    */
   onCardTogether?: (itemIds: readonly string[]) => ((end: TogetherEnd) => void) | null;
+  /**
+   * 作者对**某一张卡**动了手——按下去那一下、动手之前报一次（作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」；生成中 live 拿它把这一轮
+   * 算作作者接手，`session.tsx` 的 `liveCardTouched`）。报的是卡上那几颗：应用 / 仍然应用 / 就用这一处、放弃、连同它依赖的那几条一起采纳、
+   * 重新抽卡（开框、框里发出去）、让 agent 按新原文重出、撤回、看上一版 / 看新一版 / 看那一版、点已处理 / 失败的卡身、合成卡上点一行
+   * （`cardHands`、`actions.refine.begin`、`revealCard`）。点待处理的卡身亮它、再点熄掉不在这里：那一下走 `preview.toggle`，会话那一头自己算。
+   * 只改这张卡自己怎么摆的（展开 / 收起、全文）不报。**胶囊 / live 面板、AI 替作者采纳走的是没包的那只手（`hands`），不报**。不给 = 没人在听。
+   */
+  onCardTouched?: () => void;
   // ~~`onRevealSettled`：已处理的卡上「在主界面看」~~——作者 2026-09-23：已处理的卡不再进 live mode。
   /**
    * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
@@ -726,7 +734,10 @@ type ItemActions = {
    * 「看上一版」，点下去屏幕上什么都不动，比不摆这一行更糟。
    */
   lineage: (item: ChangeItemView) => { previous: string | null; next: string | null };
-  /** 滚到侧栏里另一版那张卡并闪一下。`null` = 上层没给这条路，互指那一行就不画。 */
+  /**
+   * 滚到侧栏里另一版那张卡并闪一下。`null` = 上层没给这条路，互指那一行就不画。卡上那几处（看上一版 / 看新一版 / 看那一版、点已处理 / 失败的
+   * 卡身）都是作者对卡动手，先报一声（`onCardTouched`，包在 `revealCard` 里）。
+   */
   reveal: ((itemId: string) => void) | null;
   /**
    * 一条「已作废」的，是被哪一条顶掉的：同组、或者同一条血缘上**此刻采纳着**的那一条（后端采纳时就是按这两样顶的，
@@ -743,6 +754,9 @@ type ItemActions = {
    * **卡上那几颗按钮**用的手：同 `hands`，只是应用 / 放弃 / 一起采纳在动手之前先报给 live（`onCardDecided` / `onCardTogether`），好照胶囊
    * ✓ ✕ 那样跳下一条待处理的（作者 2026-10-11：「行为不一致」）。胶囊那一路不走它：会话在登记表那一头自己记（`wrapLiveDeck`），两头都报就
    * 是同一下记两遍。
+   *
+   * 五只手（连撤回、框里发出去的重新抽卡）在动手之前还都先报一声「作者对这张卡动手了」（`onCardTouched`，作者 2026-10-14：生成中点卡就停轮播）。
+   * 所以卡上的「撤回」、框里那颗「重新抽卡」也走这一份，不走 `hands`。
    */
   cardHands: CardHands;
   /**
@@ -1289,7 +1303,7 @@ function Item({
         )}
       </div>
       {actions.refine !== null && actions.refine.itemId === item.id && (
-        <Refine item={item} refine={actions.refine} hands={actions.hands} />
+        <Refine item={item} refine={actions.refine} hands={actions.cardHands} />
       )}
     </>
   );
@@ -1629,7 +1643,7 @@ function SettledItem({
                   type="button"
                   className={CARD_BUTTON}
                   disabled={actions.busyId !== null}
-                  onClick={stopRow(() => decideCard(actions.hands, item, { kind: "undo" }))}
+                  onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "undo" }))}
                 >
                   撤回
                 </button>
@@ -2350,6 +2364,7 @@ export function ChangeListPanel({
   liveDeck,
   onCardDecided,
   onCardTogether,
+  onCardTouched,
 }: ChangeListPanelProps) {
   /*
     四种画法一次给一种（这一条 / `deckOnly` / `summaryOf` / `sameSpotOf`）。一种都不给就当场报错，在挂上的那一刻、读清单之前：
@@ -3429,6 +3444,18 @@ export function ChangeListPanel({
     undo,
     adoptTogether,
   };
+  /*
+    **卡上**按下去的那几下先报一声「作者对这张卡动手了」（`onCardTouched`，作者 2026-10-14：生成中点卡就停轮播），再照旧做。只包卡上那几条路：
+    `hands`（胶囊、live 面板、AI 替作者采纳用的那只手）原样不报。
+  */
+  const reviseHand = hands.revise;
+  const revealCard =
+    onRevealItem === undefined
+      ? null
+      : (itemId: string) => {
+          onCardTouched?.();
+          onRevealItem(itemId);
+        };
   const actions: ItemActions = {
     adopt,
     togetherStop,
@@ -3441,23 +3468,48 @@ export function ChangeListPanel({
     noPoint,
     unsaved,
     refused,
-    refine,
+    // 开「重新抽卡」那个框（卡上「重新抽卡」「让 agent 按新原文重出」两颗）也算对卡动手；框里发出去走 `cardHands.revise`。
+    refine:
+      refine === null
+        ? null
+        : {
+            ...refine,
+            begin: (item, lead) => {
+              onCardTouched?.();
+              refine.begin(item, lead);
+            },
+          },
     hands,
     cardHands: {
-      ...hands,
       adopt: (item, apply) => {
+        onCardTouched?.();
         onCardDecided?.(item.id, "adopted");
         adopt(item, apply);
       },
       discard: (item) => {
+        onCardTouched?.();
         onCardDecided?.(item.id, "rejected");
         discard(item);
       },
-      adoptTogether: (itemIds, onEnd, onStep) => adoptTogether(itemIds, onEnd, onStep, onCardTogether?.(itemIds) ?? null),
+      revise:
+        reviseHand === null
+          ? null
+          : (item, text, lead) => {
+              onCardTouched?.();
+              reviseHand(item, text, lead);
+            },
+      undo: (item) => {
+        onCardTouched?.();
+        undo(item);
+      },
+      adoptTogether: (itemIds, onEnd, onStep) => {
+        onCardTouched?.();
+        adoptTogether(itemIds, onEnd, onStep, onCardTogether?.(itemIds) ?? null);
+      },
     },
     liveDeck: liveDeck ?? null,
     lineage,
-    reveal: onRevealItem ?? null,
+    reveal: revealCard,
     supersededBy,
     preview,
     undo: {
@@ -3513,7 +3565,7 @@ export function ChangeListPanel({
         items={members}
         work={work}
         failed={failedIds}
-        reveal={onRevealItem ?? null}
+        reveal={revealCard}
         headerOnly={summaryHeaderOnly}
       />
     );
@@ -3534,7 +3586,7 @@ export function ChangeListPanel({
         items={members}
         work={work}
         failed={failedIds}
-        reveal={onRevealItem ?? null}
+        reveal={revealCard}
         headerOnly={summaryHeaderOnly}
       />
     );

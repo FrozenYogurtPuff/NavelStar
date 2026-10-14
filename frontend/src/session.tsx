@@ -448,7 +448,8 @@ export type Session = {
   } | null;
   /**
    * 胶囊下面写不写「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮回答还在生成、而且还在自动跟着跳（作者没点过
-   * 前进 / 后退）——`liveMode.ts` 的 `liveCarousel`。点了「上一处 / 下一处」、或者这一轮生成完，就是 `false`。
+   * 前进 / 后退）——`liveMode.ts` 的 `liveCarousel`。点了「上一处 / 下一处」、在协作历史里对某一张提议卡动了手（作者 2026-10-14）、或者这一轮
+   * 生成完，就是 `false`。
    */
   liveCarousel: boolean;
   /**
@@ -483,6 +484,13 @@ export type Session = {
    * 停下跳到停下的那一条）。预览没开、这几条一条都不在这一次的队列里时是 `null`（照旧不跳）。
    */
   liveCardTogether: (itemIds: readonly string[]) => ((end: TogetherEnd) => void) | null;
+  /**
+   * 作者在协作历史里对某一张提议卡**动了手**（点卡身亮它、再点熄掉之外的那几颗：应用、放弃、一起采纳、重新抽卡、撤回、「看上一版 / 看新一版」、
+   * 点已处理的卡身……，`ChangeListPanel.tsx` 的 `onCardTouched`）：生成中这一轮算作者接手，「轮播中」收掉、之后流过来的不再把他拽走、生成完
+   * 不跳回第一条待处理的（作者 2026-10-14：「点击具体卡片时，停止 live mode 轮播」，`liveMode.ts` 的 `touched`）。不在生成中什么都不做。
+   * 按下去那一下调，在动手之前。
+   */
+  liveCardTouched: () => void;
   /**
    * AI 照作者的话采纳之前的提议（`decide_proposals`，作者 2026-10-11）：对话那一格（`CollabThread`）认出后端正在等的那一次调用，把要采纳的
    * 那几条交到这里。会话按次序替 AI 按下「应用」（`agent/aiDecisions.ts` 的 `adoptForAi`）——用的是登记表里**没包的那只手**，同侧栏卡上
@@ -8276,7 +8284,8 @@ function SessionState({
           不存在的值去比，熄不掉。
         */
         if (liveShowing(liveRef.current)?.itemId === target.itemId) {
-          runLive({ kind: "dismiss" });
+          // 作者自己熄的：生成中算他接手本轮（作者 2026-10-14，`liveMode.ts` 的 `cardTaken`）。点卡身亮它那一下由 `picked` 自己算。
+          runLive({ kind: "dismiss", card: true });
           return;
         }
         /*
@@ -8343,6 +8352,8 @@ function SessionState({
       liveReveal,
       liveCardDecided,
       liveCardTogether,
+      // 走 `runLive`，不走 `runLiveFollowing`：只置 `manual`，光标不动、协作历史不跟着滚（同 `authorTurn`）。
+      liveCardTouched: () => runLive({ kind: "touched" }),
       noteAiDecision,
       aiAdopting: aiAdoptingCount > 0,
       liveStep: (delta) => runLiveFollowing({ kind: "stepped", delta, now: Date.now() }),

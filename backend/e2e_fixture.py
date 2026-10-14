@@ -923,16 +923,26 @@ CAROUSEL_EDITS: tuple[tuple[str, str], ...] = (
 )
 """The live carousel browser e2e's three proposals: exact-text rewrites in chapter ``c3`` of the sample book."""
 
+CAROUSEL_FOURTH: tuple[str, str] = ("远处隐约的铜铃声", "远处一阵紧过一阵的铜铃声")
+"""A fourth exact-text rewrite in ``c3``, streamed only with ``--four`` (author 2026-10-14: clicking a card stops the carousel).
 
-def _carousel_model(gate_dir: str | Path) -> Any:
+With three proposals the carousel has already followed to the last one when the
+author clicks another card, so nothing is left to stream past them; the fourth
+is the one that must not pull the screen away.
+"""
+
+
+def _carousel_model(gate_dir: str | Path, *, four: bool = False) -> Any:
     """Deterministic model for the live carousel browser e2e (author 2026-10-11).
 
-    One round streams three ``propose_text_change`` calls into chapter ``c3``,
-    then a closing sentence.  Before every step after the first the model writes
-    ``paused-<n>`` and waits for ``release-<n>`` in ``gate_dir`` (steps 2 and 3
-    are the second and third proposals, step 4 the closing sentence), so the
-    browser can watch the live capsule follow each proposal as it arrives and
-    then see what happens when the round finishes.
+    One round streams three ``propose_text_change`` calls into chapter ``c3``
+    (four with ``four``, adding ``CAROUSEL_FOURTH``), then a closing sentence.
+    Before every step after the first the model writes ``paused-<n>`` and waits
+    for ``release-<n>`` in ``gate_dir`` (steps 2 and 3 are the second and third
+    proposals, step 4 the closing sentence -- or the fourth proposal, and step 5
+    the closing sentence, with ``four``), so the browser can watch the live
+    capsule follow each proposal as it arrives and then see what happens when
+    the round finishes.
     """
     import asyncio
 
@@ -940,6 +950,8 @@ def _carousel_model(gate_dir: str | Path) -> Any:
 
     root = Path(gate_dir)
     root.mkdir(parents=True, exist_ok=True)
+    edits = (*CAROUSEL_EDITS, CAROUSEL_FOURTH) if four else CAROUSEL_EDITS
+    many = "四" if four else "三"
     calls = 0
 
     async def gate(step: int) -> None:
@@ -953,10 +965,10 @@ def _carousel_model(gate_dir: str | Path) -> Any:
         step = calls
         if step > 1:
             await gate(step)
-        if step <= len(CAROUSEL_EDITS):
-            exact, text = CAROUSEL_EDITS[step - 1]
+        if step <= len(edits):
+            exact, text = edits[step - 1]
             if step == 1:
-                yield "我分三处改。"
+                yield f"我分{many}处改。"
             yield {0: DeltaToolCall(
                 name="propose_text_change",
                 json_args=json.dumps({
@@ -965,7 +977,7 @@ def _carousel_model(gate_dir: str | Path) -> Any:
                 }, ensure_ascii=False),
             )}
             return
-        yield "三处都提好了。"
+        yield f"{many}处都提好了。"
 
     return FunctionModel(stream_function=scripted_response)
 
@@ -1157,11 +1169,12 @@ def _carousel_main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(description="Serve a package with the deterministic live carousel e2e model")
     parser.add_argument("package", type=Path)
     parser.add_argument("--gate-dir", required=True, type=Path)
+    parser.add_argument("--four", action="store_true", help="stream a fourth proposal (CAROUSEL_FOURTH) before the closing sentence")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", default=8000, type=int)
     args = parser.parse_args(argv)
     previous_model = _agent.configured_model
-    _agent.configured_model = lambda: _carousel_model(args.gate_dir)
+    _agent.configured_model = lambda: _carousel_model(args.gate_dir, four=args.four)
     try:
         uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
     finally:
