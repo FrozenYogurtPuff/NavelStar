@@ -140,7 +140,7 @@ def _model_rows(package: Path) -> list[dict[str, Any]]:
         ).fetchall()
     finally:
         conn.close()
-    return [{**{key: row[key] for key in row.keys() if key != "round_id"},
+    return [{**{key: value for key, value in dict(row).items() if key != "round_id"},
              "sent_efforts_json": json.loads(row["sent_efforts_json"]),
              "responded_json": json.loads(row["responded_json"])} for row in rows]
 
