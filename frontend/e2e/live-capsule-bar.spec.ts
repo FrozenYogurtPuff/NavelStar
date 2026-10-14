@@ -318,8 +318,44 @@ async function dragRightToNarrowest(page: Page) {
   await page.mouse.up();
 }
 
+/** 光标走到第 `at` 处（从 1 数），三处里。整段重试到站稳为止。 */
+async function stepTo(page: Page, at: number, then?: () => Promise<void>) {
+  await expect(async () => {
+    for (let guard = 0; guard < 6; guard += 1) {
+      const [now] = ((await count(page).textContent()) ?? "").trim().split("/").map(Number);
+      if (now === at) break;
+      await capsule(page).getByRole("button", { name: now < at ? "下一处" : "上一处" }).click();
+    }
+    await expect(count(page)).toHaveText(`${at}/3`, { timeout: 1_000 });
+    await then?.();
+  }).toPass({ timeout: 20_000 });
+}
+
 /**
- * 右边那一格拖到最窄（260），胶囊满编（同一处两版：「版 1 2」也在，revise 那一份模型，`startReviseWorld`）：自然宽放不下 260，一档一档收——
+ * 胶囊满编要「同一处两版」（「版 1 2」）。~~第 1 处重新抽一卡，新一版并进第 1 处~~——作者 10-15「点击重新抽卡后，默认拒绝旧版本」：新一版到的
+ * 那一刻旧的自动拒绝、是更早一轮有了结论的，照 10-12 的规矩离开 live，新一版自己一处、按卡片次序排在最后。所以改成重新抽**第 3 处**（C）：
+ * C2 自己那一处本来就在第 3 处，再在第 1 轮那张卡上「撤回」那次自动拒绝（第 1 轮里只有 C 是已拒绝的；拒绝没碰过作品、不问确认），C 回到
+ * 待处理、并进 C2 那一处——第 3 处「版 1 2」，A、B 两处的位置不变。
+ */
+async function twoVersionsAtThird(page: Page) {
+  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+  await stepTo(page, 3, () => expect(deck.getByRole("button", { name: "重新抽卡", exact: true })).toBeEnabled({ timeout: 2_000 }));
+  await deck.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  const box = page.locator("[data-live-below] [data-live-deck-dialog]");
+  await box.getByLabel("重新抽卡").fill("再收一点「南市方向有火光」");
+  await box.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
+  const first = sidebar(page).locator('article[data-round-index="0"]');
+  await expect(first.locator("[data-outcome-note]")).toHaveText("放弃理由：重新抽卡后自动拒绝", { timeout: 15_000 });
+  await first.getByRole("button", { name: "撤回", exact: true }).click();
+  await expect(first.locator("[data-outcome-note]")).toHaveCount(0, { timeout: 15_000 });
+  await stepTo(page, 3, () =>
+    expect(capsule(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 }),
+  );
+}
+
+/**
+ * 右边那一格拖到最窄（260），胶囊满编（同一处两版：「版 1 2」也在，revise 那一份模型，`startReviseWorld`；两版怎么来见 `twoVersionsAtThird`）：自然宽放不下 260，一档一档收——
  * `live mode` 那几个字、再把「版」和批阅那一组折进「···」——每一颗都整颗落在胶囊条里；点开「···」那一组在胶囊条底下摊开、按得到。
  * 变异点：拿掉收法（`useFold` 一直回 0），按钮伸出胶囊条右沿被裁，`clipped` 不空，这里红。只有一版、计数一位数时 260 本来就放得下（10-15 量过：
  * 不收也不裁），那一种问不出收法，所以用满编那一种。
@@ -334,18 +370,7 @@ revise("右边那一格拖到最窄（260）、胶囊满编（同一处两版）
   await expect(sidebar(page).getByText("这几处都提好了。").first()).toBeVisible({ timeout: 30_000 });
   // 流过来时光标空着，第一条亮起来（CONTROL 10-15 定的第 1 条）。
   await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
-  // 第 1 处重新抽一卡：这一处的新一版流过来，并进第 1 处，胶囊上出「版 1 2」。
-  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
-  await expect(deck.getByRole("button", { name: "重新抽卡", exact: true })).toBeEnabled({ timeout: 15_000 });
-  await deck.getByRole("button", { name: "重新抽卡", exact: true }).click();
-  const box = page.locator("[data-live-below] [data-live-deck-dialog]");
-  await box.getByLabel("重新抽卡").fill("再收一点「被潮气浸透一角」");
-  await box.getByRole("button", { name: "重新抽卡", exact: true }).click();
-  await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
-  await expect(async () => {
-    if (((await count(page).textContent()) ?? "").trim() !== "1/3") await capsule(page).getByRole("button", { name: "上一处" }).click();
-    await expect(capsule(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 });
-  }).toPass({ timeout: 20_000 });
+  await twoVersionsAtThird(page);
   // 满编时协作栏正常宽（316）也已经收了一档（10-15 量的：`live mode` 那几个字收掉）；拖到 260 再看。
 
   await dragRightToNarrowest(page);
@@ -374,17 +399,7 @@ revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组�
   await page.getByRole("button", { name: "发送" }).click();
   await expect(sidebar(page).getByText("这几处都提好了。").first()).toBeVisible({ timeout: 30_000 });
   await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
-  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
-  await expect(deck.getByRole("button", { name: "重新抽卡", exact: true })).toBeEnabled({ timeout: 15_000 });
-  await deck.getByRole("button", { name: "重新抽卡", exact: true }).click();
-  const box = page.locator("[data-live-below] [data-live-deck-dialog]");
-  await box.getByLabel("重新抽卡").fill("再收一点「被潮气浸透一角」");
-  await box.getByRole("button", { name: "重新抽卡", exact: true }).click();
-  await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
-  await expect(async () => {
-    if (((await count(page).textContent()) ?? "").trim() !== "1/3") await capsule(page).getByRole("button", { name: "上一处" }).click();
-    await expect(capsule(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 });
-  }).toPass({ timeout: 20_000 });
+  await twoVersionsAtThird(page);
 
   const squeeze = (px: number | null) =>
     page.locator("[data-subtitle-row]").evaluate((row, value) => {
@@ -402,7 +417,7 @@ revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组�
     return m;
   };
 
-  // 第 2 档（200）：‹ 1/3 › 还在胶囊条上；「版」和 ✓ ✓✓ ✕ 重新抽卡进了「···」，摊开那一组在胶囊条底下、整块在窗口里，里面没有 ‹ ›。
+  // 第 2 档（200）：‹ 3/3 › 还在胶囊条上；「版」和 ✓ ✓✓ ✕ 重新抽卡进了「···」，摊开那一组在胶囊条底下、整块在窗口里，里面没有 ‹ ›。
   await squeeze(200);
   await settled(200, 2);
   await expect(capsule(page).getByRole("button", { name: "上一处", exact: true })).toBeVisible();
@@ -428,11 +443,12 @@ revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组�
   await expect(capsule(page).getByRole("button", { name: "上一处", exact: true })).toHaveCount(0);
   await expect(capsule(page).getByRole("button", { name: "下一处", exact: true })).toHaveCount(0);
   await expect(capsule(page).getByRole("button", { name: "退出 live mode", exact: true })).toBeVisible();
-  await expect(count(page)).toHaveText("1/3");
+  // ~~"1/3"、按「下一处」到 2/3~~：两版那一处 10-15 起在第 3 处（`twoVersionsAtThird`），从它往回按「上一处」到 2/3。
+  await expect(count(page)).toHaveText("3/3");
   await toggle.click();
-  await expect(more.getByRole("button", { name: "下一处", exact: true })).toBeVisible();
+  await expect(more.getByRole("button", { name: "上一处", exact: true })).toBeVisible();
   await shoot(page, "write-10-squeezed-120-fold3-more-open.png", true);
-  await more.getByRole("button", { name: "下一处", exact: true }).click();
+  await more.getByRole("button", { name: "上一处", exact: true }).click();
   await expect(count(page)).toHaveText("2/3");
   /*
     换了一处要从第 0 档重新量（`useFold`），量完照旧是第 3 档；**摊开的那一组不跟着收**——量的那几下 folded 先落到 false 再回来，收了的话作者
