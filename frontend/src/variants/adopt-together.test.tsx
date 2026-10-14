@@ -381,17 +381,18 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
     expect(fromCard[2]).toEqual(fromCapsule[2]);
     /*
       两处的手是同一个面板的：主意分派给的是同一个面板。~~同一双手（`toBe`）~~——2026-10-11 起卡上递的是 `cardHands`：应用 / 放弃 / 一起采纳
-      先报给 live、再交给同一个面板那一只（作者：「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」），其余几只原样就是
-      胶囊那一双。比没包的那一只：同一次渲染、同一个面板，才是同一个函数。
+      先报给 live、再交给同一个面板那一只（作者：「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」）。~~其余几只原样就是
+      胶囊那一双，比没包的那一只（`fromCard[0].undo` toBe `fromCapsule[0].undo`）~~——2026-10-14 起卡上五只都先报一声「作者对这张卡动手了」
+      （`onCardTouched`，作者：「点击具体卡片时，停止 live mode 轮播」），一只没包的都不剩了。「同一个面板」改由下面那一句证：两下起的两条
+      「一起采纳」的链，都停在**这一个面板**的 `settleWork` 上。
     */
     expect(fromCard[0]).not.toBe(fromCapsule[0]);
-    expect(fromCard[0].undo).toBe(fromCapsule[0].undo);
     /*
       **两下各起了一条「一起采纳」的链，等它们都停稳了再收尾。** 每一条先打「应用变更前」那个点（桩里非 GET 晚 20ms 回），再写、
       再在 `settleWork` 那里停住，紧跟着还有一下 `setAwaiting`。~~断言完就收尾~~：链比用例活得久——量过 20 次，用例结束那一刻两条链
       一条都还没走到 `settleWork`；量过一次时间，是这一份的 `afterAll` 之后约 55ms 才走到。整套跑满时那一刻 jsdom 已经拆了，
       `setAwaiting` 撞上 `window is not defined`，成了 vitest 的 Unhandled Rejection，verify 红（10-07 门槛第 1 遍）。
-      `settleWork` 被调过两次 = 两条链都停在了它上面，之后再没有别的动静。
+      `settleWork` 被调过两次 = 两条链都停在了它上面（这一个面板的那一只，上面「同一个面板」靠的就是它），之后再没有别的动静。
     */
     await waitFor(() => expect(settleWork).toHaveBeenCalledTimes(2));
   });
