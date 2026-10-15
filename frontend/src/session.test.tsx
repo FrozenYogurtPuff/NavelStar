@@ -1032,6 +1032,8 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
     planNodes: [
       { id: "nz", lineId, parentId: null, position: 0, title: "复原的节点", body: "", textRefs: [], timePointId: "tz" },
     ],
+    // 删概念卡那一组（E 单）：这一条复原的不是概念卡，空着（回包里这一组总在）。
+    concepts: [],
     relations: [],
     snapshots: [{ cardId: conceptId, cardKind: "concept", timePointId: "tz", text: "复原的版本" }],
     timeLinks: [{ kind: "chapter", id: chapterId, timePointId: "tz" }],
@@ -1041,10 +1043,11 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
     textRefs: [],
   };
 
-  /** 九组都空着的复原回包；删章 / 删节拍那几条只填自己那几组。 */
+  /** ~~九~~十组都空着的复原回包（E 单补了 `concepts`）；删章 / 删节拍那几条只填自己那几组。 */
   const nothingRestored = {
     timeNodes: [],
     planNodes: [],
+    concepts: [],
     relations: [],
     chapters: [],
     beats: [],
@@ -1590,6 +1593,7 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
           restored: {
             timeNodes: [],
             planNodes: [],
+            concepts: [],
             relations: [],
             chapters: [],
             beats: [],

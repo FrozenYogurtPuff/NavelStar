@@ -918,6 +918,21 @@ describe("撤回 · 发出去的是哪一个请求", () => {
     expect(sent(relation).url).toBe("/api/relations/rel1?tombstone=1");
   });
 
+  it("删概念卡要墓碑（E 单）：URL 带 ?tombstone=1，墓碑 id 交回，`deleted` 连着外键连带删掉的关系卡；没要就同从前，一个键都不多", async () => {
+    const tombstoned = capture(200, { revision: 64, deleted: ["k1", "rel1", "rel2"], tombstoneId: "stone-k" });
+    expect(await deleteConcept("k1", { tombstone: true })).toEqual({
+      ok: true,
+      revision: 64,
+      deleted: ["k1", "rel1", "rel2"],
+      tombstoneId: "stone-k",
+    });
+    expect(sent(tombstoned)).toMatchObject({ url: "/api/concepts/k1?tombstone=1", method: "DELETE" });
+
+    const plain = capture(200, { revision: 65, deleted: ["k1"], tombstoneId: null });
+    expect(await deleteConcept("k1")).toEqual({ ok: true, revision: 65, deleted: ["k1"] });
+    expect(sent(plain).url).toBe("/api/concepts/k1");
+  });
+
   it("删章、删节拍要墓碑（提议卡 S6）：URL 带 ?tombstone=1，墓碑 id 交回；删章那本 cleared 账照旧要", async () => {
     // 5174 上：采纳一条「删章」「删节拍」之后，卡上「撤回」靠的就是这个 id。
     const cleared = { textRefs: ["r1"], beats: ["b1", "b2"] };
@@ -992,6 +1007,20 @@ describe("撤回 · 发出去的是哪一个请求", () => {
     planNodes: [
       { id: "n1", lineId: "l1", parentId: null, position: 0, title: "节点", body: "", textRefs: [], timePointId: "t2" },
     ],
+    // 删概念卡那一组（E 单）：整张卡照 `_load_cards` 读回来的那一份。
+    concepts: [
+      {
+        id: "k1",
+        title: "沈砚",
+        type: "人物",
+        description: "巡夜司夜官。",
+        aliases: ["老沈"],
+        snapshots: {},
+        existsFrom: null,
+        existsUntil: null,
+        fieldValues: {},
+      },
+    ],
     relations: [
       {
         id: "rel1",
@@ -1038,7 +1067,7 @@ describe("撤回 · 发出去的是哪一个请求", () => {
     ],
   };
 
-  it("复原：POST …/restore-removed；九组都在才算读得回", async () => {
+  it("复原：POST …/restore-removed；~~九~~十组都在才算读得回（E 单补了 `concepts`）", async () => {
     const spy = capture(200, { revision: 70, restored });
     expect(await restoreRemovedChange("i1")).toEqual({ ok: true, value: { revision: 70, restored } });
     expect(sent(spy)).toEqual({
@@ -1049,7 +1078,7 @@ describe("撤回 · 发出去的是哪一个请求", () => {
     });
   });
 
-  it("复原：少一组就是回包坏了，不当成空（九组必填）", async () => {
+  it("复原：少一组就是回包坏了，不当成空（~~九~~十组必填）", async () => {
     for (const group of Object.keys(restored)) {
       const { [group]: _dropped, ...rest } = restored as Record<string, unknown>;
       capture(200, { revision: 71, restored: rest });
@@ -1057,6 +1086,11 @@ describe("撤回 · 发出去的是哪一个请求", () => {
         ok: false,
         failure: { kind: "invalid_response" },
       });
+    }
+    // 概念卡那一行少了落回去要读的那几格（别名不是一串字、没有名字）：同样读不回来。
+    for (const broken of [{ ...restored.concepts[0], aliases: "老沈" }, { ...restored.concepts[0], title: undefined }]) {
+      capture(200, { revision: 72, restored: { ...restored, concepts: [broken] } });
+      expect(await restoreRemovedChange("i1")).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
     }
   });
 

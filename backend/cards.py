@@ -433,9 +433,11 @@ def delete_card(
     tombstone_payload: dict[str, Any] | None = None
     with _write_package(package_path) as conn:
         _require_card(conn, kind, card_id)
-        if tombstone and kind == "relation":
+        # 带墓碑删（`?tombstone=1`）：采纳「关系删除」「概念删除」（E 单）时，撤回照墓碑整套放回。删概念卡那一份连带的关系卡也在里面。
+        tombstone_kind = "relationRemove" if kind == "relation" else "conceptRemove"
+        if tombstone:
             from .tombstone import capture
-            tombstone_payload = capture(conn, "relationRemove", card_id)
+            tombstone_payload = capture(conn, tombstone_kind, card_id)
         related = (
             [
                 row["id"]
@@ -468,7 +470,7 @@ def delete_card(
             from .collab import _connect
             from .tombstone import save
             with closed_after(_connect(package_path)) as collab_conn:
-                tombstone_id = save(collab_conn, kind="relationRemove", target_id=card_id, payload=tombstone_payload)
+                tombstone_id = save(collab_conn, kind=tombstone_kind, target_id=card_id, payload=tombstone_payload)
                 collab_conn.commit()
     result = {"revision": revision, "deleted": [card_id, *related]}
     if tombstone_id is not None:

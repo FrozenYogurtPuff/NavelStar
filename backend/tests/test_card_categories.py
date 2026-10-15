@@ -681,7 +681,8 @@ def test_changing_category_follows_the_template_rule(seeded: Path, monkeypatch: 
     assert client.put("/cards/concept/k2/text", json={"timePointId": None, "text": current}).status_code == 200
     item = _retype(seeded, monkeypatch, f"retype-{len(current)}", "k2", "人物")
     assert item["target"] == {"kind": "concept", "id": "k2"}
-    assert item["base"] == {"exists": True, "kind": "concept", "id": "k2", "cardType": "势力", "description": current}
+    # E 单起 base 另记改名、别名那两格（提议那一刻的样子）。
+    assert item["base"] == {"exists": True, "kind": "concept", "id": "k2", "cardType": "势力", "description": current, "title": "巡夜司", "aliases": []}
     assert item["payload"] == ({"cardType": "人物"} if expected is None else {"cardType": "人物", "description": expected})
 
 
@@ -697,7 +698,11 @@ def test_changing_a_relation_category_follows_the_same_rule(seeded: Path, monkey
     _templated(client, "relation", "人物关系", "起因：")
     assert client.put("/cards/relation/rel2/text", json={"timePointId": None, "text": ""}).status_code == 200
     item = _retype(seeded, monkeypatch, "retype-relation", "rel2", "人物关系")
-    assert item["base"] == {"exists": True, "kind": "relation", "id": "rel2", "cardType": "", "value": "隶属", "description": ""}
+    # E 单起 base 另记两端、方向、别名那几格（提议那一刻的样子）。
+    assert item["base"] == {
+        "exists": True, "kind": "relation", "id": "rel2", "cardType": "", "value": "隶属", "description": "",
+        "aId": "k1", "bId": "k2", "directed": True, "aliases": [],
+    }
     assert item["payload"] == {"cardType": "人物关系", "description": "起因："}
 
 

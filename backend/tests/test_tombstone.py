@@ -643,7 +643,8 @@ def test_restored_rows_required_groups() -> None:
     from backend.response_models import RestoredRows
 
     schema = RestoredRows.model_json_schema(by_alias=True)
-    groups = {"timeNodes", "planNodes", "relations", "chapters", "beats", "textRefs", "snapshots", "timeLinks", "existence", "fieldValues"}
+    # `concepts`：E 单（10-15）撤回「概念删除」放回的那张概念卡；别的几类删除这一组是空的。
+    groups = {"timeNodes", "planNodes", "concepts", "relations", "chapters", "beats", "textRefs", "snapshots", "timeLinks", "existence", "fieldValues"}
     assert set(schema.get("required", [])) == groups
 
 

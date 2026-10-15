@@ -59,7 +59,24 @@ TEXT_REF_CELLS: dict[str, str] = {
 # 「原地改设定卡的几格字段」（`card.fields`，作者 10-06）：提议 payload 里的键 -> 卡上那一格。分类叫 `cardType`（同
 # 「新建设定卡」的采纳记录早就用的键）、关系线上的字叫 `value`；换分类按套模板规矩带出来的正文放进同一条提议的 `description`
 # （卡的「最初那一份」正文，不是哪一刻的快照）。一条提议只改分类或只改值，正文只跟着换分类来。
-CARD_FIELD_KEYS: dict[str, str] = {"cardType": "type", "value": "value", "description": "description"}
+# E 单（作者 10-15「建议做的全做」）加了五格：概念卡改名 `title`、两种卡的别名 `aliases`（整份，字符串数组）、关系卡两端 `aId` / `bId`
+# （总一起带）、有没有方向 `directed`（真假值；起点换到另一端时连两端一起带）。作品里那几格叫同样的名字。
+CARD_FIELD_KEYS: dict[str, str] = {
+    "cardType": "type", "value": "value", "description": "description",
+    "title": "title", "aliases": "aliases", "aId": "aId", "bId": "bId", "directed": "directed",
+}
+# 只有概念卡有的、只有关系卡有的那几格（`cardFields` 采纳记录、提议 payload 都照这个认）。
+CARD_FIELD_KEYS_CONCEPT_ONLY: frozenset[str] = frozenset({"title"})
+CARD_FIELD_KEYS_RELATION_ONLY: frozenset[str] = frozenset({"value", "aId", "bId", "directed"})
+
+
+def card_field_value_ok(key: str, value: Any) -> bool:
+    """`card.fields` 那一格的值形状对不对：别名是字符串数组，方向是真假值，别的都是字符串。"""
+    if key == "aliases":
+        return isinstance(value, list) and all(isinstance(alias, str) for alias in value)
+    if key == "directed":
+        return isinstance(value, bool)
+    return isinstance(value, str)
 
 # 「改计划节点的几格」（`plan.node.fields`，作者 10-07 大纲那一单）：提议 payload 里的键 -> 节点上那一格。一条只改一格（改标题一条、
 # 改时间一条，不互相替代）；`timePointId` 可以是 null（清掉）。采纳记录 `planNodeFields` 的 before / after 用同一组键。
@@ -120,6 +137,31 @@ class PayloadNotEditable(Exception):
     """Raised when an author tries to edit a structure proposal payload."""
 
 
+
+
+def concept_remove_base(work: Mapping[str, Any], concept_id: Any) -> dict[str, Any]:
+    """「概念删除」（`card.remove`，E 单）提议那一刻的样子：这张卡叫什么、什么分类，外键会连带删掉哪几张关系卡（两端的名字、线上的字，
+    卡删了以后卡面照这个写），正文里出场几处（`search.concept_mentions`）。卡不在就是 `{exists: False}`。"""
+    from .search import concept_mentions
+
+    concepts = {str(item.get("id")): item for item in work.get("concepts", [])}
+    concept = concepts.get(str(concept_id))
+    if concept is None:
+        return {"exists": False, "id": concept_id}
+    relations = [
+        {
+            "id": relation.get("id"), "aId": relation.get("aId"), "bId": relation.get("bId"),
+            "aTitle": concepts.get(str(relation.get("aId")), {}).get("title", ""),
+            "bTitle": concepts.get(str(relation.get("bId")), {}).get("title", ""),
+            "value": relation.get("value", ""), "type": relation.get("type", ""),
+        }
+        for relation in work.get("relations", [])
+        if concept_id in (relation.get("aId"), relation.get("bId"))
+    ]
+    return {
+        "exists": True, "id": concept_id, "title": concept.get("title", ""), "type": concept.get("type", ""),
+        "relations": relations, "mentions": concept_mentions(work, concept),
+    }
 
 
 def resolve_target(work: Mapping[str, Any], card_id: Any) -> tuple[str, dict[str, Any]]:
@@ -411,7 +453,9 @@ def append_item(
             group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
         elif kind == "card.fields":
             # 改分类的几个候选互相替代，改值的几个互相替代；同一张关系卡上一条改分类、一条改值不是互相替代（同 `material.edit`）。
-            group_target = {"id": target.get("id"), "fields": sorted(key for key in payload if key != "description")}
+            # 改方向（E 单）的几个候选互相替代，不管哪一条顺带对调了两端：都是在定「这条关系怎么指」。
+            fields = ["directed"] if "directed" in payload else sorted(key for key in payload if key != "description")
+            group_target = {"id": target.get("id"), "fields": fields}
         elif kind == "plan.node.fields":
             # 改标题的几个候选互相替代，改时间的几个互相替代；同一个节点上一条改标题、一条改时间不是互相替代（同 `card.fields`）。
             # 改字段值（C2 B 步）：同一个节点、改的同一组格子的几个候选互相替代（同 `card.field_values` 按「改的哪几格」分）。
@@ -616,14 +660,14 @@ class ChangeApplicationError(ValueError):
 # 照墓碑原样放回（`tombstone.py`）。删对应正文 2026-10-05 加进来：那一段要按原 id 放回原位，而建行的路由只收 ULID，
 # 样例包、导入来的那几段 id 不是 ULID，照记录重新 POST 放不回去。
 TOMBSTONE_APPLICATION_KINDS: frozenset[str] = frozenset(
-    {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "planNodeRefRemove"}
+    {"timePointRemove", "planNodeRemove", "relationRemove", "conceptRemove", "chapterRemove", "beatRemove", "planNodeRefRemove"}
 )
 
 
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
-    "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "cardAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
+    "timePointRemove", "planNodeRemove", "relationRemove", "conceptRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "cardAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
     "chapterOutline", "volumeOutline", "cardFields", "cardFieldValues",
     "storyLineAdd", "storyLineRename", "storyLineMove", "storyLineRemove", "storyLineSettings",
     "cardCategoryAdd", "cardCategoryRename", "cardCategoryMove", "cardCategoryRemove", "cardCategorySettings",
@@ -672,6 +716,8 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "timePointRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "planNodeRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "relationRemove": frozenset({"kind", "targetId", "tombstoneId"}),
+    # 删概念卡（E 单）：墓碑里连带删掉的关系卡也在，撤回整套放回。
+    "conceptRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "chapterRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "beatRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "writingRuleAdd": frozenset({"kind", "ruleId", "text"}),
@@ -1080,8 +1126,10 @@ def _validate_application(application: Any) -> dict[str, Any]:
             application["cardKind"] in {"concept", "relation"}
             and isinstance(before, dict) and isinstance(after, dict)
             and bool(before) and set(before) == set(after) and set(before) <= set(CARD_FIELD_KEYS)
-            and (application["cardKind"] == "relation" or "value" not in before)
-            and all(isinstance(value, str) for side in (before, after) for value in side.values())
+            # 只有关系卡有的那几格概念卡上不许有，反过来也一样（E 单起不只 `value`）；两端总一起带。
+            and not set(before) & (CARD_FIELD_KEYS_RELATION_ONLY if application["cardKind"] == "concept" else CARD_FIELD_KEYS_CONCEPT_ONLY)
+            and ("aId" in before) == ("bId" in before)
+            and all(card_field_value_ok(key, value) for side in (before, after) for key, value in side.items())
         )
     elif kind == "cardFieldValues":
         before, after, had_own = application["before"], application["after"], application["hadOwnValues"]
@@ -1597,6 +1645,11 @@ def update_status(
                 raise ChangeApplicationError("bad_application")
             if row["kind"] in APPLICATION_TO_PROPOSAL_KIND.values() and APPLICATION_TO_PROPOSAL_KIND.get(application["kind"]) != row["kind"]:
                 raise ChangeApplicationError("bad_application")
+            # 删概念卡（E 单）：只收 `conceptRemove`，删的就是提议那一张（墓碑另在下面核）。
+            if (row["kind"] == "card.remove") != (application["kind"] == "conceptRemove") or (
+                application["kind"] == "conceptRemove" and application["targetId"] != json.loads(row["target_json"]).get("id")
+            ):
+                raise ChangeApplicationError("bad_application")
             if application["kind"] == "chapterSplit":
                 if any(application[key] != payload.get(key) for key in ("chapterId", "newChapterId", "offset", "newTitle")):
                     raise ChangeApplicationError("bad_application")
@@ -1629,6 +1682,11 @@ def update_status(
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "cardAdd":
                 if application["cardId"] != payload.get("id") or application["cardType"] != payload.get("type") or application["title"] != payload.get("title") or application["cardKind"] != "concept":
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "cardFields":
+                # 记录要对得上这一条提议：同一张卡（种类也对），写进去的就是提议里那几格（E 单补上：原来一格都没核，`cardId` 指着别的卡也照收）。
+                target = json.loads(row["target_json"])
+                if application["cardId"] != target.get("id") or application["cardKind"] != target.get("kind") or application["after"] != payload:
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "cardFieldValues":
                 # 记录要对得上这一条提议：同一张卡、同一刻、写进去的就是提议里那几格（字段 id 和值都一样）。
@@ -2043,6 +2101,8 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         if a_id == b_id:
             raise InvalidTarget("关系两端不能是同一张概念卡")
         return {"a_id": a_id, "a_title": concepts[a_id].get("title", ""), "b_id": b_id, "b_title": concepts[b_id].get("title", "")}
+    if kind == "card.remove":
+        return concept_remove_base(work, target.get("id"))
     if kind == "relation.remove":
         relation = next((r for r in work.get("relations", []) if r.get("id") == target.get("id")), None)
         if relation is None:
@@ -2058,6 +2118,9 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         actual_kind, card = resolve_target(work, target.get("id"))
         if actual_kind == "plan.node":
             raise InvalidTarget("这个 id 是计划节点，不是设定卡")
-        held = {"exists": True, "kind": actual_kind, "id": target.get("id"), "cardType": card.get("type", ""), "description": card.get("description", "")}
-        return {**held, "value": card.get("value", "")} if actual_kind == "relation" else held
+        held = {"exists": True, "kind": actual_kind, "id": target.get("id"), "cardType": card.get("type", ""), "description": card.get("description", ""), "aliases": list(card.get("aliases") or [])}
+        # E 单：改名、两端、方向那几格也记下提议那一刻的样子（判定比现值 vs base，同分类、值）。
+        if actual_kind == "relation":
+            return {**held, "value": card.get("value", ""), "aId": card.get("aId"), "bId": card.get("bId"), "directed": bool(card.get("directed", False))}
+        return {**held, "title": card.get("title", "")}
     return {"target": dict(target)}

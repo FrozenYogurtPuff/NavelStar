@@ -126,8 +126,8 @@ def _new(word: str, key: str = "title") -> Subject:
     return lambda target, payload, base, state: _named(f"新{word}", _str(payload, key) or "")
 
 
-# ~~四十七类~~ ~~五十五类~~ ~~六十类~~ 六十五类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类，D 单加了设定卡分类那五类，H 单加了参考资料
-# 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类；`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
+# ~~四十七类~~ ~~五十五类~~ ~~六十类~~ ~~六十五类~~ 六十六类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类，D 单加了设定卡分类那五类，H 单加了参考资料
+# 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类，E 单加了删概念卡；`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
 # （`agent_tools.py` 的 `propose_*`）：正文、章纲是 snake_case 的 `chapter_id`，结构那几类是 camelCase。
 SUBJECTS: dict[str, Subject] = {
     "text.replace": lambda t, p, b, s: _chapter(s, t.get("chapter_id"), "正文"),
@@ -185,6 +185,8 @@ SUBJECTS: dict[str, Subject] = {
         "新关系卡", _pair(s, t.get("a_id"), t.get("b_id"), directed=p.get("directed") is True)
     ),
     "relation.remove": lambda t, p, b, s: _relation(s, t.get("id"), b),
+    # 删概念卡（E 单）：采纳了书里就没有这张卡了，名字用提议那一刻记下的（base.title）。
+    "card.remove": lambda t, p, b, s: _existing(s, "concept", "设定卡", t.get("id"), _str(b, "title")),
     "material.edit": lambda t, p, b, s: _material(s, t.get("materialId")),
     "material.add": _new("参考资料"),
     "writing.rule.add": _new("写作守则", "text"),

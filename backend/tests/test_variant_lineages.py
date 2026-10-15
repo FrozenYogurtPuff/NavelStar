@@ -21,6 +21,7 @@ from backend.agent_tools import (
     propose_card_category,
     propose_card_existence,
     propose_card_field_values,
+    propose_card_remove,
     propose_card_type,
     propose_chapter_add,
     propose_chapter_merge,
@@ -176,6 +177,8 @@ def _proposal_cases() -> dict[str, Proposal]:
         "plan.node.ref.remove": lambda p, t, r, v: propose_text_ref_remove(p, t, r, "n8", "ref-n8-5", "r"),
         "relation.add": lambda p, t, r, v: propose_relation_add(p, t, r, "k1", "k2", "", f"同僚{v}", f"关系说明{v}", "r", False),
         "relation.remove": lambda p, t, r, v: propose_relation_remove(p, t, r, "rel1", "r"),
+        # 删概念卡（E 单）：同一张卡的两版互为替代。
+        "card.remove": lambda p, t, r, v: propose_card_remove(p, t, r, "k3", "r"),
         "chapter.rename": lambda p, t, r, v: propose_chapter_rename(p, t, r, "c1", f"入司改{v}", "r"),
         "material.edit": lambda p, t, r, v: propose_material_edit(p, t, r, "m1", f"资料正文{v}", None, "r"),
         "writing.rule.add": lambda p, t, r, v: propose_writing_rule(p, t, r, f"叙述保持克制 {v}", "r"),
@@ -243,9 +246,9 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
     # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类（card_category.*）；~~60~~：H 单加了参考资料
-    # 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类。
-    assert contract["expectedCount"] == len(cases) == 65
-    assert len(frontend_kinds) == 65
+    # 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类；~~65~~：E 单加了删概念卡。
+    assert contract["expectedCount"] == len(cases) == 66
+    assert len(frontend_kinds) == 66
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases

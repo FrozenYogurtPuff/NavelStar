@@ -25,7 +25,9 @@ from .change_set import (
     TEXT_REF_KINDS,
     InvalidTarget,
     append_item,
+    card_field_value_ok,
     card_field_values_base,
+    concept_remove_base,
     list_items,
     list_items_of_kinds,
     list_pending_thread_items,
@@ -437,7 +439,8 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         card = next((c for c in work.get(family, []) if c.get("id") == target.get("id")), None)
         if card is None:
             return TransformSkip("missing")
-        if not all(isinstance(payload.get(key, ""), str) for key in CARD_FIELD_KEYS):
+        # 每一格照它的形状认（E 单起别名是数组、方向是真假值，`card_field_value_ok`）。
+        if not all(card_field_value_ok(key, payload[key]) for key in CARD_FIELD_KEYS if key in payload):
             return TransformSkip("unrecognised")
         for key, field in CARD_FIELD_KEYS.items():
             if key in payload:
@@ -600,6 +603,16 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         if relation is None: return TransformSkip("missing")
         relation["removed"] = True
         return work
+    if kind == "card.remove":
+        # 删概念卡（E 单）：外键会连带删掉它两端的关系卡，叠上去以后那几张也标成删了。
+        concept = next((c for c in work.get("concepts", []) if c.get("id") == target.get("id")), None)
+        if concept is None or concept.get("removed") is True:
+            return TransformSkip("missing")
+        concept["removed"] = True
+        for relation in work.get("relations", []):
+            if target.get("id") in (relation.get("aId"), relation.get("bId")):
+                relation["removed"] = True
+        return work
     if kind in TEXT_REF_KINDS:
         # 对应正文：叠到那个节点的 `textRefs` 上，`read_plan_node` 读回来就是这一轮提过之后的样子。
         holder = next((n for n in work.get("nodes", []) if n.get("id") == target.get("node_id")), None)
@@ -646,7 +659,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "story_line.settings", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "story_line.settings", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", "card.remove", *TEXT_REF_KINDS}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -688,7 +701,7 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in supported and kind in {"card.add", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "story_line.settings", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
+        if kind in supported and kind in {"card.add", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "story_line.settings", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", "card.remove", *TEXT_REF_KINDS}:
             structural = _merge_structural_into_work(result, item)
             if isinstance(structural, TransformSkip):
                 outcome = structural
@@ -3283,6 +3296,17 @@ def propose_card_existence(
     if exists_from is None and exists_until is None:
         raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
     payload = resolve_card_existence_payload(package, exists_from, exists_until, now_time_id)
+    # 改完和现在一模一样：拒，不存（CONTROL 10-15，E 单附带）。作者截图里那张「待处理 · 设定卡 · 修改 · 豆包」空卡——理由写「使其从初始一直
+    # 常驻在场」，豆包本来就一直在场——就是这一种。只改一头、另一头没给的照旧收：没给的那头不算进来。
+    work = load_work(package)
+    kind, card = resolve_target(work, id)
+    if kind == "plan.node":
+        raise InvalidTarget("这个 id 是计划节点，不是设定卡；改计划节点用 propose_plan_node")
+    now = {"exists_from": card.get("existsFrom"), "exists_until": card.get("existsUntil")}
+    if all(payload[key] == now[key] for key in payload):
+        start = f"登场「{_time_shape(work, now['exists_from'])['title']}」" if now["exists_from"] else "一开始就在"
+        end = f"退场「{_time_shape(work, now['exists_until'])['title']}」" if now["exists_until"] else "一直都在"
+        raise InvalidTarget(f"这张卡本来就是这样（{start}、{end}），不用提")
     return _append_structural(
         package, thread_id, round_id, "card.existence", {"id": id}, payload, rationale,
     )
@@ -3792,6 +3816,135 @@ def propose_card_field_values(
 
 def propose_relation_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
     return _append_structural(package, thread_id, round_id, "relation.remove", {"id": id}, {}, rationale)
+
+
+# ---------------------------------------------------------------------------
+# 概念卡改名 / 别名 / 删卡，关系卡改两端 / 方向 / 别名（E 单，作者 10-15「建议做的全做」）。
+#
+# 改名、别名、两端、方向记成「改几格字段」（`card.fields`，同换分类、改关系线上的字）的 `title` / `aliases` / `aId`+`bId` / `directed`；
+# 删概念卡是新的一类 `card.remove`（带墓碑，撤回连同连带删掉的关系卡整套放回）。改完和现在一模一样的一律拒，不存（CONTROL 10-15）。
+# ---------------------------------------------------------------------------
+def _card_in_book(work: Mapping[str, Any], id: str) -> tuple[str, dict[str, Any]]:
+    kind, card = resolve_target(work, id)
+    if kind == "plan.node":
+        raise InvalidTarget("这个 id 是计划节点，不是设定卡；改计划节点用 propose_plan_node")
+    return kind, card
+
+
+def _relation_in_book(work: Mapping[str, Any], id: str) -> dict[str, Any]:
+    relation = next((item for item in _items(work, "relations") if item.get("id") == id), None)
+    if relation is None:
+        raise InvalidTarget(f"查不到关系卡 {id}：id 要填关系卡的 id，不用两端的概念卡代替")
+    return dict(relation)
+
+
+def _concept_title(work: Mapping[str, Any], id: Any) -> str:
+    return str(next((item.get("title", "") for item in _items(work, "concepts") if item.get("id") == id), ""))
+
+
+def propose_card_rename(package: str, thread_id: str, round_id: str, id: str, title: str, rationale: str) -> dict[str, Any]:
+    """概念卡改名。正文里提到这张卡靠 id 不靠名字，只改卡。旧名**不**自动进别名：作者界面改名时也不放（回包说一句，要留就另提别名）。"""
+    work = load_work(package)
+    kind, card = _card_in_book(work, id)
+    if kind != "concept":
+        raise InvalidTarget("改名只对概念卡：关系卡没有名字，改关系线上的字用 propose_relation 的 set_value")
+    new = title.strip()
+    if not new:
+        raise InvalidTarget("改名要给 title：新名字")
+    old = str(card.get("title", ""))
+    if new == old:
+        raise InvalidTarget(f"这张卡本来就叫「{old}」，不用提")
+    result = _append_structural(package, thread_id, round_id, "card.fields", {"kind": "concept", "id": id}, {"title": new}, rationale)
+    result["message"] += f"。旧名「{old}」不会自动进别名，要留着当别名另提 set_aliases"
+    return result
+
+
+def propose_card_aliases(
+    package: str, thread_id: str, round_id: str, id: str, aliases: Sequence[str], rationale: str, *, relation_only: bool = False,
+) -> dict[str, Any]:
+    """整份换一张卡（概念卡或关系卡）的别名：去首尾空白、去空的、去重（同作者界面写别名时那一套），`[]` 是清空。"""
+    work = load_work(package)
+    kind, card = _card_in_book(work, id)
+    if relation_only and kind != "relation":
+        raise InvalidTarget("propose_relation 的 set_aliases 只改关系卡；概念卡的别名用 propose_card 的 set_aliases")
+    cleaned = list(dict.fromkeys(alias.strip() for alias in aliases if alias.strip()))
+    now = [str(alias) for alias in card.get("aliases") or []]
+    if cleaned == now:
+        raise InvalidTarget(f"这张卡的别名本来就是这样（{'、'.join(now) or '没有别名'}），不用提")
+    return _append_structural(package, thread_id, round_id, "card.fields", {"kind": kind, "id": id}, {"aliases": cleaned}, rationale)
+
+
+def propose_card_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    """删概念卡（`card.remove`）。外键会连带删掉它两端的所有关系卡；有正文出场的照作者界面一样能删（删卡不改正文）。回包说清连带删几张、
+    各是哪几张（写名字）、正文里还有几处出场，让 AI 照实告诉作者（CONTROL 定）。"""
+    work = load_work(package)
+    kind, _ = _card_in_book(work, id)
+    if kind != "concept":
+        raise InvalidTarget("这是关系卡：删关系卡用 propose_relation 的 remove")
+    base = concept_remove_base(work, id)
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="card.remove", target={"kind": "concept", "id": id},
+        payload={}, rationale=rationale, base=base,
+    )
+    said = [f"已记入清单第 {item['position'] + 1} 条"]
+    relations = base["relations"]
+    if relations:
+        names = "、".join(
+            f"「{one['aTitle']} — {one['bTitle']}{'：' + one['value'] if one['value'] else ''}」" for one in relations
+        )
+        said.append(f"采纳后会连带删掉 {len(relations)} 张关系卡（{names}）")
+    if base["mentions"]:
+        said.append(f"正文里还有 {base['mentions']} 处出场（名字、别名），删卡不改正文")
+    return {"message": "；".join(said) + ("。要照实告诉作者" if len(said) > 1 else ""), "item": item}
+
+
+def propose_relation_ends(package: str, thread_id: str, round_id: str, id: str, a_id: str, b_id: str, rationale: str) -> dict[str, Any]:
+    """改一张关系卡两端是哪两张概念卡，两端总一起记（`aId` / `bId`）。两端都要是书里已有的概念卡、不能是同一张（同作者界面那一侧，
+    `cards._update_card_fields` 也这么核）。"""
+    work = load_work(package)
+    relation = _relation_in_book(work, id)
+    concepts = {str(item.get("id")) for item in _items(work, "concepts")}
+    for end in (a_id, b_id):
+        if end not in concepts:
+            pending = next(
+                (item for item in list_items_of_kinds(package, ("card.add",))
+                 if item.get("status") == "pending" and (item.get("payload") or {}).get("id") == end),
+                None,
+            ) if (Path(package).expanduser() / "collab.sqlite3").exists() else None
+            if pending is not None:
+                raise InvalidTarget(
+                    f"{end} 是清单第 {int(pending['position']) + 1} 条还没采纳的新卡「{(pending.get('payload') or {}).get('title', '')}」："
+                    "要等作者采纳之后才能当关系的一端"
+                )
+            raise InvalidTarget(f"查不到概念卡 {end}：a_id、b_id 要填书里已有的概念卡 id")
+    if a_id == b_id:
+        raise InvalidTarget("关系两端不能是同一张概念卡")
+    if (a_id, b_id) == (relation.get("aId"), relation.get("bId")):
+        raise InvalidTarget(
+            f"这条关系两端本来就是「{_concept_title(work, a_id)}」和「{_concept_title(work, b_id)}」，不用提"
+        )
+    return _append_structural(package, thread_id, round_id, "card.fields", {"kind": "relation", "id": id}, {"aId": a_id, "bId": b_id}, rationale)
+
+
+def propose_relation_directed(
+    package: str, thread_id: str, round_id: str, id: str, directed: bool, start_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """改关系有没有方向、谁指向谁。有方向就是从 a 端指向 b 端；`start_id`（起点）是现在的 b 端时两端对调，连 `aId` / `bId` 一起记。"""
+    work = load_work(package)
+    relation = _relation_in_book(work, id)
+    a, b = relation.get("aId"), relation.get("bId")
+    payload: dict[str, Any] = {"directed": directed}
+    if start_id is not None:
+        if not directed:
+            raise InvalidTarget("改成没有方向时不用给 a_id（起点）")
+        if start_id not in (a, b):
+            raise InvalidTarget(f"a_id（起点）要是这条关系现在的一端：「{_concept_title(work, a)}」或「{_concept_title(work, b)}」")
+        if start_id == b:
+            payload.update({"aId": b, "bId": a})
+    if payload == {"directed": bool(relation.get("directed", False))}:
+        now = f"从「{_concept_title(work, a)}」指向「{_concept_title(work, b)}」" if relation.get("directed") else "没有方向"
+        raise InvalidTarget(f"这条关系本来就是{now}，不用提")
+    return _append_structural(package, thread_id, round_id, "card.fields", {"kind": "relation", "id": id}, payload, rationale)
 
 
 # ---------------------------------------------------------------------------

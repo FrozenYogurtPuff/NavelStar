@@ -2921,6 +2921,18 @@ export interface components {
             /** Relations */
             relations: number;
         };
+        /**
+         * ConceptDeletionResponse
+         * @description 删概念卡：带 `?tombstone=1`（采纳「概念删除」，E 单）才有墓碑 id，撤回照它把这张卡连同连带删掉的关系卡整套放回。
+         */
+        ConceptDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
+        };
         /** ConceptPatch */
         ConceptPatch: {
             /** Title */
@@ -4094,6 +4106,8 @@ export interface components {
             timeNodes: components["schemas"]["TimeNode"][];
             /** Plannodes */
             planNodes: components["schemas"]["PlanNode"][];
+            /** Concepts */
+            concepts: components["schemas"]["Concept"][];
             /** Relations */
             relations: components["schemas"]["Relation"][];
             /** Chapters */
@@ -6827,6 +6841,7 @@ export interface operations {
     remove_concept_concepts__concept_id__delete: {
         parameters: {
             query?: {
+                tombstone?: number;
                 package?: string | null;
             };
             header?: never;
@@ -6843,7 +6858,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["ConceptDeletionResponse"];
                 };
             };
             /** @description Validation Error */

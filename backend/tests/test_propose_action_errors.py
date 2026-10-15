@@ -47,6 +47,8 @@ LEGAL: dict[str, dict[str, set[str]]] = {
         "set_existence": {"id", "at", "exists_from", "exists_until"},
         "set_type": {"id", "card_type"},
         "set_fields": {"id", "at", "fields"},
+        # E 单（10-15）：改名、别名、删卡。
+        "rename": {"id", "title"}, "set_aliases": {"id", "aliases"}, "remove": {"id"},
     },
     "propose_material": {
         # edit 多一格标题，另加挪、删（H 单，10-15）。
@@ -54,6 +56,8 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     },
     "propose_relation": {
         "add": {"a_id", "b_id", "value", "card_type", "description"}, "remove": {"id"}, "set_value": {"id", "value"},
+        # E 单（10-15）：改两端、方向、别名。
+        "set_ends": {"id", "a_id", "b_id"}, "set_directed": {"id", "directed", "a_id"}, "set_aliases": {"id", "aliases"},
     },
     "propose_text_change": {
         "insert_after": {"after_paragraph", "head", "new_text"},

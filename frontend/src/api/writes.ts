@@ -738,8 +738,12 @@ export function patchConcept(
   return send(`/concepts/${id(conceptId)}`, "PATCH", body);
 }
 
-export function deleteConcept(conceptId: string): Promise<DeletionResult> {
-  return sendDeletion(`/concepts/${id(conceptId)}`);
+/**
+ * `option.tombstone`（E 单）：采纳一条「概念删除」带墓碑删（`?tombstone=1`），回包多一格 `tombstoneId`——墓碑里连着外键连带删掉的那几张关系卡，
+ * 撤回照它整套放回（`restoreRemovedChange`）。没要就同从前，一个键都不多（同 `deleteRelation`）。
+ */
+export function deleteConcept(conceptId: string, option: TombstoneOption = {}): Promise<DeletionResult> {
+  return sendDeletion(`/concepts/${id(conceptId)}${tombstoneQuery(option)}`, undefined, option.tombstone === true);
 }
 
 export function createRelation(body: RelationCreateBody): Promise<WriteResult> {
@@ -2767,8 +2771,8 @@ const isNarrativePoint = (one: unknown): boolean =>
   typeof field(one, "chapterId") === "string" && isStringOrNullValue(field(one, "beatId"));
 
 /**
- * 复原回包逐组验型。**九组一组都不许缺**（CONTROL 2026-09-15 定：六组必填；提议卡 S6 把删章 / 删节拍要的
- * `chapters` / `beats` / `textRefs` 三组补进来，后端 `RestoredRows` 本来就是九组）——少一组是两端对不上，不是
+ * 复原回包逐组验型。**~~九~~十组一组都不许缺**（CONTROL 2026-09-15 定：六组必填；提议卡 S6 把删章 / 删节拍要的
+ * `chapters` / `beats` / `textRefs` 三组补进来，后端 `RestoredRows` 本来就是九组；E 单补了删概念卡要的 `concepts`）——少一组是两端对不上，不是
  * 「这一组没有」，当成空数组放回 `planWork` 就是在对账前先把账撕掉一页。`existence.fields` 只认 `existsFrom` /
  * `existsUntil` 两个键（后端在源头就给 camelCase、只放记过的那一端）；认出列名（`exists_from`）就是合同回退了。
  *
@@ -2826,6 +2830,19 @@ function isRestoreRemovedResponse(value: unknown): value is RestoreRemovedRespon
         typeof field(one, "position") === "number" &&
         Array.isArray(field(one, "textRefs")) &&
         isStringOrNullValue(field(one, "timePointId")),
+    ) &&
+    /*
+      复原的概念卡（E 单，撤回「概念删除」）：别的几类删除这一组是空数组，**照样必填**（同上面九组一组都不许缺）。验到 `applyRestored` 要读的那几格：
+      id、名字、分类、别名、描述——整张卡照回包放回本地那一列。
+    */
+    listOf(
+      field(restored, "concepts"),
+      (one) =>
+        typeof field(one, "id") === "string" &&
+        typeof field(one, "title") === "string" &&
+        typeof field(one, "type") === "string" &&
+        typeof field(one, "description") === "string" &&
+        listOf(field(one, "aliases"), (alias) => typeof alias === "string"),
     ) &&
     listOf(
       field(restored, "relations"),

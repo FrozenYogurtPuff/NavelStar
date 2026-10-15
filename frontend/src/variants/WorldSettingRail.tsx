@@ -8,6 +8,7 @@ import { ulid } from "../ids";
 import {
   conceptGhostsOf,
   ghostsAfter,
+  liveCardOf,
   liveFieldsOf,
   liveShadowOf,
   liveValueMarkOf,
@@ -16,11 +17,12 @@ import {
   type LiveLayer,
   type LiveRowMark,
 } from "../liveShadow";
+import type { LiveCardCells } from "../liveTarget";
 import { conceptTitle, fieldValuesAt, pointRank, project, relationLabel, relationsOf } from "../model";
 import { useSession, type CardKind, type HeldCategoryChange } from "../session";
 import type { CardCategory, Concept, FieldDef, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
-import { CardFieldValues, fieldLiveDiffs, fieldLiveKey } from "./CardFieldValues";
+import { CardFieldValues, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { FieldTemplateEditor } from "./FieldTemplateEditor";
@@ -190,7 +192,14 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
       rowFields.some((field) => fieldLiveKey(field.id) === diff.key),
     );
     const showsValues = rowLive.length > 0 || rowFields.some((field) => valueDisplay(field, rowValues[field.id]) !== "");
-    const note = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title", "cardType", "value", ...rowLive.map((diff) => diff.key)]);
+    /*
+      关系那一行的两端、方向（E 单）：live 正画着改它们时，那一端的名字、那根箭头画在这一行上（同关系卡抬头那张图，`VariantA.tsx` 的
+      `RelationCard`），所以「两端」「方向」那两格算这一行显示的格，不再另说「改动」。
+    */
+    const cells = row.kind === "relation" ? liveCardOf(session.liveLayers, card.id) : null;
+    const note =
+      liveMarkLabel(mark) ??
+      liveChangedLabel(mark, ["title", "cardType", "value", "ends", "direction", ...rowLive.map((diff) => diff.key)]);
     return (
       <div key={`${row.kind}-${card.id}`} className="group relative">
         <button
@@ -218,13 +227,14 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
                 定了修：「放不下时折行，名字照全名摆，不截」）。
               */
               <span data-relation-line="" className="inline-flex min-w-0 flex-wrap items-center gap-y-0.5">
-                <span data-relation-end="a" className="[overflow-wrap:anywhere]">{conceptTitle(currentWork, row.card.aId)}</span>
+                <RelationRowEnd currentWork={currentWork} relation={row.card} side="aId" hook="a" cells={cells} />
                 <RelationArrow
                   value={row.card.value}
-                  directed={row.card.directed}
+                  directed={cells?.directed?.after ?? row.card.directed}
+                  pointing={endsFlipped(cells) ? "left" : "right"}
                   live={hasField(mark, "value") ? <LiveCell mark={mark} field="value">{row.card.value}</LiveCell> : undefined}
                 />
-                <span data-relation-end="b" className="[overflow-wrap:anywhere]">{conceptTitle(currentWork, row.card.bId)}</span>
+                <RelationRowEnd currentWork={currentWork} relation={row.card} side="bId" hook="b" cells={cells} />
               </span>
             )}
             <CategoryTag kind={row.kind} name={card.type} mark={mark} />
@@ -366,6 +376,52 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
 
 function hasField(mark: (LiveRowMark & LiveFaint) | undefined, key: string): boolean {
   return mark?.of === "changed" && mark.fields.some((one) => one.key === key);
+}
+
+/**
+ * 画着改方向、起点换到另一端（payload 连两端一起带、两端对调，E 单）：不是换了两张卡，两端照原样，箭头掉个头指回 a 端——同关系卡抬头那张图
+ * （`VariantA.tsx` 的 `RelationCard`）。
+ */
+function endsFlipped(cells: (LiveCardCells & LiveFaint) | null): boolean {
+  const ends = cells?.ends;
+  return ends !== undefined && ends.after.aId === ends.before.bId && ends.after.bId === ends.before.aId;
+}
+
+/**
+ * 关系那一行的一端（`data-relation-end`）。live 正画着改两端、这一端换了卡（E 单）：那一端整格换——旧卡名划掉、新卡名绿（`LiveWholeDiff`，同
+ * 关系卡抬头那两颗端钮）；没换的照原样一个名字。
+ */
+function RelationRowEnd({
+  currentWork,
+  relation,
+  side,
+  hook,
+  cells,
+}: {
+  currentWork: Work;
+  relation: Relation;
+  side: "aId" | "bId";
+  hook: "a" | "b";
+  cells: (LiveCardCells & LiveFaint) | null;
+}) {
+  const ends = cells?.ends;
+  return (
+    <span data-relation-end={hook} className="[overflow-wrap:anywhere]">
+      {ends !== undefined && !endsFlipped(cells) && ends.after[side] !== ends.before[side] ? (
+        <LiveWholeDiff
+          diff={{
+            key: side,
+            label: "两端",
+            before: conceptTitle(currentWork, ends.before[side]),
+            after: conceptTitle(currentWork, ends.after[side]),
+            faint: cells?.faint,
+          }}
+        />
+      ) : (
+        conceptTitle(currentWork, relation[side])
+      )}
+    </span>
+  );
 }
 
 /* ==========================================================================

@@ -101,6 +101,10 @@
       "fields": ["after", "before", "chapterId", "kind", "newChapterId", "newTitle", "offset"],
       "proposalKind": "chapter.split"
     },
+    "conceptRemove": {
+      "fields": ["kind", "targetId", "tombstoneId"],
+      "proposalKind": null
+    },
     "materialAdd": {
       "fields": ["afterId", "body", "kind", "materialId", "title", "useWhen"],
       "proposalKind": "material.add"

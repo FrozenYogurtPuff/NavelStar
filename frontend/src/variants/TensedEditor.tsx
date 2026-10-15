@@ -1,7 +1,9 @@
 import { type ReactNode } from "react";
+import { NO_ALIASES } from "../changeList";
+import { markClass } from "../diff";
 import { fieldsOfCategory, isEmptyValue } from "../fieldTemplates";
 import { fieldValueAt, fieldValuesAt, project, timeTitle, versionAt } from "../model";
-import { liveFieldsOf, liveValueOf, type LiveFaint, type LiveFieldDiff } from "../liveShadow";
+import { liveCardOf, liveFieldsOf, liveValueOf, type LiveFaint, type LiveFieldDiff } from "../liveShadow";
 import { useSession, type CardKind } from "../session";
 import { LiveCharDiff, LiveHit } from "./liveShadowUi";
 import type { Concept, FieldDef, FieldValue, Relation, Work } from "../types";
@@ -52,6 +54,13 @@ function AliasSection({
     if (locked) return;
     session.writeCardAliases(kind, id, next);
   };
+
+  /*
+    live 正画着改这张卡的别名（`card.fields` 的 `aliases`，E 单）：那几个输入框、删除钮、「＋ 新增别名」都不画（作者 10-15：「对应原始控件在diff
+    界面中直接不显示」），一个别名一块：去掉的划掉、加的绿、没变的原样（`LiveAliases`）。按 `subject` 认这张卡，同描述那一块。
+  */
+  const live = liveCardOf(session.liveLayers, id);
+  if (live?.aliases !== undefined) return <LiveAliases before={live.aliases.before} after={live.aliases.after} faint={live.faint} />;
 
   if (aliases.length === 0) {
     return (
@@ -116,6 +125,45 @@ function AliasSection({
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * 别名那一段画着 diff（E 单）：小标题同平时（「别名」+ 改完之后几个），下面一个别名一块——**没变的原样、去掉的划掉（红）、加的绿**，各占一块，
+ * 同字段值那几格「整格换」的颜色（`markClass`）。先后照「改之前那一份」走、去掉的留在原位，加的接在后面：作者对着原来那一列看，哪一个没了、
+ * 多了哪几个一眼看得出。一个都没有的那一侧写「没有别名」（同提议卡上那一行，`changeList.ts` 的 `NO_ALIASES`）。
+ *
+ * 钩子：外层 `data-live-aliases`，去掉 / 加的那一块各挂 `data-diff="removed" | "added"`（没变的不挂），同 `LiveCharDiff` 那一套认法。
+ */
+function LiveAliases({ before, after, faint }: { before: readonly string[]; after: readonly string[]; faint: boolean }) {
+  const kept = new Set(after);
+  const had = new Set(before);
+  const blocks: { text: string; diff: "removed" | "added" | null }[] = [
+    ...before.map((text) => ({ text, diff: kept.has(text) ? null : ("removed" as const) })),
+    ...after.filter((text) => !had.has(text)).map((text) => ({ text, diff: "added" as const })),
+  ];
+  return (
+    <div className="mt-6">
+      <div className="mb-2 text-[14px] font-medium text-[#4f4842]">
+        别名
+        <span className="ml-2 text-[13px] font-normal text-[#a0958a]">{after.length}</span>
+      </div>
+      <LiveHit className="block w-full" faint={faint}>
+        <ul data-live-aliases="" className="flex flex-wrap gap-1.5 rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-2 text-[14px] text-[#3b3631]">
+          {blocks.length === 0 && <li className="text-[13px] text-[#a0958a]">{NO_ALIASES}</li>}
+          {blocks.map((block, index) => (
+            // 位置就是身份（同上面那一列输入框）：别名是一串字，没有别的 id；同一个字去掉又加回来不会出现（那就是没变）。
+            <li
+              key={index}
+              data-diff={block.diff ?? undefined}
+              className={`rounded px-1.5 ${block.diff === null ? "bg-white" : markClass(block.diff, faint)}`}
+            >
+              {block.text}
+            </li>
+          ))}
+        </ul>
+      </LiveHit>
     </div>
   );
 }
@@ -374,6 +422,12 @@ const EXISTS_FROM_KEYS = new Set(["exists_from", "existsFrom"]);
 const EXISTS_UNTIL_KEYS = new Set(["exists_until", "existsUntil"]);
 
 /**
+ * 判定层 `Fields` 里**画在别处**的那几格（`card.fields`），登场 / 退场那一行不接住它们：分类（分类那一格底下）、值（关系那条线的箭头上），E 单起
+ * 还有名字（标题那一格）、别名（别名那一段）、两端和方向（关系卡抬头那张图，键是 `changeList.ts` 的 `cardFieldsFaces` 拼的 `ends` / `direction`）。
+ */
+const DRAWN_ELSEWHERE = new Set(["cardType", "value", "title", "aliases", "ends", "direction"]);
+
+/**
  * 登场 / 退场那一头 live 正画着改：钮不画，那个位置上画「旧的划掉、新的绿」（整格，同字段值）。同钮一样大（`px-3 py-1.5`、13px），这一行
  * 不跳。没有这一头（`null`：从头就在 / 一直在）的那一侧照钮上的叫法写「初始」「结束」。
  */
@@ -447,7 +501,7 @@ export function TensedEditor({
     下面字段那一块里（`FieldValuesSection`）。
   */
   const liveFields = liveFieldsOf(session.liveLayers, id).filter(
-    (one) => one.key !== "cardType" && one.key !== "value" && !one.key.startsWith(FIELD_LIVE_KEY_PREFIX),
+    (one) => !DRAWN_ELSEWHERE.has(one.key) && !one.key.startsWith(FIELD_LIVE_KEY_PREFIX),
   );
   /*
     登场 / 退场那两头各在自己那颗钮的位置上画（作者 10-15：「对应原始控件在diff界面中直接不显示」）：改了的那一头只画前后，没改的那一头照常
@@ -456,8 +510,10 @@ export function TensedEditor({
   const liveFrom = liveFields.find((one) => EXISTS_FROM_KEYS.has(one.key));
   const liveUntil = liveFields.find((one) => EXISTS_UNTIL_KEYS.has(one.key));
   /*
-    这张卡上**还没有自己位置**的那几格（将来的改名、别名：be 加那两类提议时，给它们各自在标题那一格、别名那一段的位置上画，照上面两头的样子），
-    先照旧在这一行下面另起一行画——宁可暂时多画一处，也不让一格改动悄悄不见。今天的几类提议走不到这一支。
+    这张卡上**还没有自己位置**的那几格，先照旧在这一行下面另起一行画——宁可暂时多画一处，也不让一格改动悄悄不见。~~将来的改名、别名：be 加那两类
+    提议时，给它们各自在标题那一格、别名那一段的位置上画~~——E 单（10-15）画上了：名字在标题那一格（`VariantA.tsx` 的 `ConceptCard`，
+    `data-live-card-title`）、别名在别名那一段（`LiveAliases`）、两端和方向在关系卡抬头那张图上（`RelationCard`），这里不再接住它们
+    （`DRAWN_ELSEWHERE`）。今天的几类提议走不到这一支。
   */
   const liveOthers = liveFields.filter((one) => one !== liveFrom && one !== liveUntil);
   /*

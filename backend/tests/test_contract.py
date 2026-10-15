@@ -322,7 +322,8 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/chapters/{chapter_id}/beat-ranges"): ("RevisionResponse", {"revision"}),
         ("post", "/concepts"): ("RevisionResponse", {"revision"}),
         ("patch", "/concepts/{concept_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/concepts/{concept_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        # 带 `?tombstone=1`（采纳「概念删除」，E 单）才有墓碑 id。
+        ("delete", "/concepts/{concept_id}"): ("ConceptDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("get", "/concepts/{concept_id}/delete-impact"): ("ConceptDeleteImpact", {"relations"}),
         ("post", "/relations"): ("RevisionResponse", {"revision"}),
         ("post", "/history"): ("HistoryVersion", {"id", "createdAt", "label", "source"}),

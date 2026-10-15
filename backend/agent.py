@@ -43,9 +43,12 @@ from .agent_tools import (
     propose_beat_range,
     propose_beat_remove,
     propose_beat_split,
+    propose_card_aliases,
     propose_card_category,
     propose_card_existence,
     propose_card_field_values,
+    propose_card_remove,
+    propose_card_rename,
     propose_card_type,
     propose_chapter_add,
     propose_chapter_merge,
@@ -77,6 +80,8 @@ from .agent_tools import (
     propose_plan_node_set_time,
     propose_plan_node_set_title,
     propose_relation_add,
+    propose_relation_directed,
+    propose_relation_ends,
     propose_relation_remove,
     propose_relation_value,
     propose_story_line,
@@ -916,6 +921,10 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "set_existence": "要填 id、at；exists_from、exists_until 至少改一端，不改的那端写 unchanged",
         "set_type": "要填 id、card_type；id 是概念卡或关系卡；card_type 是新分类，写空串改成未分类；不填 at",
         "set_fields": "要填 id、at、fields；id 是概念卡或关系卡；at 写 now、origin 或时间点 id，从这一刻起生效；fields 只给要改的那几格，给 null 或空串是从这一刻起清掉",
+        # E 单（作者 10-15「建议做的全做」）：改名、别名、删卡。
+        "rename": "要填 id、title；id 是概念卡；只改卡上的名字，旧名不会自动进别名；不填 at",
+        "set_aliases": "要填 id、aliases；id 是概念卡或关系卡；aliases 是改完之后的整份别名，给 [] 是清空；不填 at",
+        "remove": "要填 id；id 是概念卡；它两端的关系卡会一起删掉，回包会说清是哪几张、正文里还有几处出场，要照实告诉作者；删关系卡用 propose_relation 的 remove",
     }),
     "propose_material": ("参考资料", {
         "add": "要填 title、body、use_when；不给 id；after_id 为空放在最前",
@@ -939,6 +948,10 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "add": "要填 a_id、b_id、value；a_id、b_id 是两张概念卡的 id；不给 id；value 是关系线上的字；card_type 是分类，和 description、directed 一样可选，description 不填而分类有模板时照模板填；fields 可选，是这个分类的字段值",
         "remove": "要填 id，是关系 id，不用 a_id、b_id 推断",
         "set_value": "要填 id、value；id 是关系 id；value 是关系线上的新字。改关系卡的分类用 propose_card 的 set_type",
+        # E 单：改两端、方向、别名。
+        "set_ends": "要填 id、a_id、b_id；id 是关系 id；a_id、b_id 是改完之后两端的概念卡 id，不能是同一张，不改的那一端照写现在的",
+        "set_directed": "要填 id、directed；directed 为真是有方向，从 a 端指向 b 端；a_id 可选，填起点那张概念卡，要是现在的一端，填现在的 b 端就是把方向反过来；改成没有方向时不填 a_id",
+        "set_aliases": "要填 id、aliases；id 是关系 id；aliases 是改完之后的整份别名，给 [] 是清空",
     }),
     "propose_story_line": ("故事线", {
         "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前；description 写这条线管什么，template 是节点模板，给预设名或字段表，两个都可选",
@@ -1826,19 +1839,22 @@ def propose_text_ref_tool(
 @_lists_actions("propose_card")
 def propose_card_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新建一张概念卡；set_description 改某一刻起的描述；set_existence 改它从哪一刻出现、到哪一刻退场；set_type 换分类；set_fields 改某一刻起的字段值。", list(PROPOSE_ACTIONS["propose_card"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新建一张概念卡；set_description 改某一刻起的描述；set_existence 改它从哪一刻出现、到哪一刻退场；set_type 换分类；set_fields 改某一刻起的字段值；rename 给概念卡改名；set_aliases 改别名；remove 删掉一张概念卡。", list(PROPOSE_ACTIONS["propose_card"][1]))],
     *,
-    id: Annotated[str | None, Field(description="set_description / set_existence / set_type / set_fields 用：要改的设定卡 id（概念卡或关系卡）；add 时不填。")] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：要改的设定卡 id；set_description / set_existence / set_type / set_fields / set_aliases 是概念卡或关系卡，rename / remove 只能是概念卡；add 时不填。")] = None,
     at: Annotated[str | None, Field(description='set_description / set_existence / set_fields 用：从哪一刻起生效，时间点 id、"now"（此刻）或 "origin"（故事开始时，也就是初始描述、最初的字段值）。')] = None,
     description: Annotated[str | None, Field(description="add / set_description 用：从这一刻起的完整描述，整段替换。add 时可不填。")] = None,
     exists_from: Annotated[str | None, Field(description='出现的时刻：时间点 id、"now" 或 "origin"（一开始就在）。set_existence 时不改这一端写 unchanged；add 时可不填。')] = None,
     exists_until: Annotated[str | None, Field(description='退场的时刻：时间点 id、"now" 或 "forever"（一直都在）。set_existence 时不改这一端写 unchanged；add 时可不填。')] = None,
     rationale: Rationale,
-    title: Annotated[str | None, Field(description="add 用：新卡的名字，如人名、地名。")] = None,
+    title: Annotated[str | None, Field(description="add / rename 用：卡的名字，如人名、地名；rename 时是新名字。")] = None,
     card_type: Annotated[str | None, Field(description="add / set_type 用：分类，就是卡上的小标签，如人物、地点、物件、势力；可以空着（未分类）。先用 list_card_categories 看现在有哪些分类，沿用已有的名字。set_type 时写空串就是改成未分类。")] = None,
     fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add / set_fields 用：字段值，字段名 → 值。字段是分类上的（list_card_categories 里每个分类的 fields）：任意值给一段字；单选给一个选项文字；多选给选项文字的数组。只能用那个分类里有的字段名和选项文字，一字不差。set_fields 时只给要改的那几格，给 null 或空串是从这一刻起清掉。")] = None,
+    aliases: Annotated[list[str] | None, Field(description="set_aliases 用：改完之后的整份别名，如外号、旧称、简称；给 [] 是清空别名。")] = None,
 ) -> dict[str, Any]:
-    """提议新建设定卡，或改已有设定卡在某一刻的描述、在场区间、分类，只记进变更清单。设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。正文里出现了还没有卡的人物、地点、物件、势力，用 add 先建卡；别名不在这里改。
+    """提议新建设定卡，或改已有设定卡在某一刻的描述、在场区间、分类，给概念卡改名、改别名、删卡，只记进变更清单。设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。正文里出现了还没有卡的人物、地点、物件、势力，用 add 先建卡。
+
+改名只改卡上的名字（正文里提到这张卡不靠名字），旧名不会自动进别名，要留着就另提 set_aliases。别名是整份替换（作者读正文时认这张卡用的另几个叫法）。删概念卡时它两端的关系卡会跟着删掉，正文不动；回包会说清连带删了哪几张、正文里还有几处出场，要照实告诉作者。改完和现在一模一样的提议会被拒，不用提。
 
 分类可以带正文模板（list_card_categories 里能看到）。新建卡时分类有模板、你没写 description，记进清单时正文照模板填上；换分类（set_type）时卡的初始描述是空的、或者还是旧分类的模板原样，正文跟着换成新分类的模板，同一条提议里一起给作者看；描述改过的不动。
 
@@ -1846,7 +1862,7 @@ def propose_card_tool(
     resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
     resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id) if exists_from not in (None, "unchanged", "forever") else exists_from
     resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
-    args = {"action": action, "id": id, "at": resolved_at, "description": description, "exists_from": resolved_from, "exists_until": resolved_until, "title": title, "card_type": card_type, "fields": fields, "rationale": rationale}
+    args = {"action": action, "id": id, "at": resolved_at, "description": description, "exists_from": resolved_from, "exists_until": resolved_until, "title": title, "card_type": card_type, "fields": fields, "aliases": aliases, "rationale": rationale}
     # card_type 不在这里：set_type 写空串就是改成未分类。
     id, title, description, exists_from, exists_until, resolved_at, resolved_from, resolved_until = (
         value or None for value in (id, title, description, exists_from, exists_until, resolved_at, resolved_from, resolved_until)
@@ -1882,6 +1898,16 @@ def propose_card_tool(
             result = {"message": "已记入清单", "item": append_item(ctx.deps.package, thread_id=ctx.deps.thread_id, round_id=ctx.deps.round_id, kind="card.add", target={"kind": "concept", "id": card_id}, payload=payload, rationale=rationale, base={})}
         elif not id:
             raise InvalidTarget("卡片操作必须提供 id")
+        elif action == "rename":
+            if not title:
+                raise InvalidTarget("改名要给 title：新名字")
+            result = propose_card_rename(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, title, rationale)
+        elif action == "set_aliases":
+            if aliases is None:
+                raise InvalidTarget("改别名要给 aliases：改完之后的整份别名，清空给 []")
+            result = propose_card_aliases(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, aliases, rationale)
+        elif action == "remove":
+            result = propose_card_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
         elif action == "set_type":
             if card_type is None:
                 raise InvalidTarget("换分类要给 card_type；改成未分类写空串")
@@ -1969,20 +1995,21 @@ def propose_time_point_tool(
 @_lists_actions("propose_relation")
 def propose_relation_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增一张关系卡；remove 删掉一张关系卡；set_value 改关系线上的字。", list(PROPOSE_ACTIONS["propose_relation"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新增一张关系卡；remove 删掉一张关系卡；set_value 改关系线上的字；set_ends 改两端是哪两张概念卡；set_directed 改有没有方向、谁指向谁；set_aliases 改别名。", list(PROPOSE_ACTIONS["propose_relation"][1]))],
     *,
-    id: Annotated[str | None, Field(description="remove / set_value 用：关系卡 id（不能用两端的概念卡代替）；add 时不填。")] = None,
-    a_id: Annotated[str | None, Field(description="add 用：关系一端的概念卡 id。")] = None,
-    b_id: Annotated[str | None, Field(description="add 用：关系另一端的概念卡 id。")] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：关系卡 id（不能用两端的概念卡代替）；add 时不填。")] = None,
+    a_id: Annotated[str | None, Field(description="add / set_ends 用：关系一端（有方向时是起点）的概念卡 id。set_directed 用：可选，起点那张概念卡，要是现在的一端。")] = None,
+    b_id: Annotated[str | None, Field(description="add / set_ends 用：关系另一端的概念卡 id。")] = None,
     value: Annotated[str | None, Field(description="add / set_value 用：关系线上写的字，如师徒、隶属、怀疑、仇敌。")] = None,
     card_type: Annotated[str | None, Field(description="add 用：关系卡的分类，就是卡上的小标签，如人物关系、势力关系；可以空着（未分类）。它和 value 是两回事：分类给关系卡归类，value 是线上那个字。先用 list_card_categories 看关系有哪些分类。")] = None,
     description: Annotated[str | None, Field(description="add 用：这段关系的说明；不填而分类有模板时照模板填。")] = None,
-    directed: Annotated[bool | None, Field(description="add 用：为真时关系有方向，从 a 指向 b（如 a 隶属 b）；不填为无方向。")] = None,
+    directed: Annotated[bool | None, Field(description="add / set_directed 用：为真时关系有方向，从 a 指向 b（如 a 隶属 b）；add 时不填为无方向，set_directed 时必填。")] = None,
     rationale: Rationale,
     fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add 用：字段值，字段名 → 值。字段是关系分类上的（list_card_categories 里关系那一类每个分类的 fields）：任意值给一段字；单选给一个选项文字；多选给选项文字的数组。只能用那个分类里有的字段名和选项文字，一字不差。建好之后改用 propose_card 的 set_fields。")] = None,
+    aliases: Annotated[list[str] | None, Field(description="set_aliases 用：改完之后的整份别名；给 [] 是清空别名。")] = None,
 ) -> dict[str, Any]:
-    """提议新增或删除一张关系卡、改关系线上的字，只记进变更清单。关系卡连着两张概念卡，说明它们之间的关系，也随时间变化。关系卡有两样不同的东西：分类（卡上的小标签，如人物关系，可空）和值（关系线上的字，如怀疑）。改关系卡的分类用 propose_card 的 set_type；分类带字段时，add 可以用 fields 填最初的值，之后某一刻起变了用 propose_card 的 set_fields。"""
-    args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "value": value, "card_type": card_type, "description": description, "directed": directed, "rationale": rationale, "fields": fields}
+    """提议新增或删除一张关系卡、改关系线上的字、两端、方向、别名，只记进变更清单。关系卡连着两张概念卡，说明它们之间的关系，也随时间变化。关系卡有两样不同的东西：分类（卡上的小标签，如人物关系，可空）和值（关系线上的字，如怀疑）。改关系卡的分类、描述用 propose_card 的 set_type、set_description；分类带字段时，add 可以用 fields 填最初的值，之后某一刻起变了用 propose_card 的 set_fields。改完和现在一模一样的提议会被拒，不用提。"""
+    args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "value": value, "card_type": card_type, "description": description, "directed": directed, "rationale": rationale, "fields": fields, "aliases": aliases}
     id, a_id, b_id, value, card_type, description = (slot or None for slot in (id, a_id, b_id, value, card_type, description))
     description = _unescaped("propose_relation", "description", description)
     fields = _unescaped_fields("propose_relation", fields)
@@ -1999,6 +2026,22 @@ def propose_relation_tool(
             if id is None or value is None:
                 raise InvalidTarget("改关系线上的字需要 id、value")
             result = propose_relation_value(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, value, rationale)
+        elif action not in PROPOSE_ACTIONS["propose_relation"][1]:
+            raise _invalid_action("propose_relation", action)
+        elif id is None:
+            raise InvalidTarget("改两端、方向、别名都要给 id：关系卡的 id")
+        elif action == "set_ends":
+            if a_id is None or b_id is None:
+                raise InvalidTarget("改两端要给 a_id、b_id：改完之后两端的概念卡 id，不改的那一端照写现在的")
+            result = propose_relation_ends(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, a_id, b_id, rationale)
+        elif action == "set_directed":
+            if directed is None:
+                raise InvalidTarget("改方向要给 directed：真是有方向（从 a 端指向 b 端），假是没有方向")
+            result = propose_relation_directed(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, directed, a_id, rationale)
+        elif action == "set_aliases":
+            if aliases is None:
+                raise InvalidTarget("改别名要给 aliases：改完之后的整份别名，清空给 []")
+            result = propose_card_aliases(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, aliases, rationale, relation_only=True)
         else:
             raise _invalid_action("propose_relation", action)
     except InvalidTarget as exc:
@@ -2176,6 +2219,9 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
         left = concepts.get(str(target.get("a_id")), "未知卡片")
         right = concepts.get(str(target.get("b_id")), "未知卡片")
         return f"{left}—{right}"
+    if kind == "card.remove":
+        # 删概念卡（E 单）：采纳了卡就不在了，用提议那一刻记下的名字。
+        return concepts.get(str(target.get("id"))) or str((item.get("base") or {}).get("title") or "未命名卡片")
     if kind.startswith(("chapter.", "text.")):
         ids = target.get("chapterIds") or [target.get("chapter_id", target.get("chapterId", payload.get("chapterId")))]
     elif kind.startswith("beat."):

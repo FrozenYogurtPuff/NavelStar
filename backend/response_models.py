@@ -700,6 +700,8 @@ class RestoredTextRef(TextRef):
 class RestoredRows(ResponseModel):
     time_nodes: list[TimeNode]
     plan_nodes: list[PlanNode]
+    # 撤回「概念删除」（E 单）放回的那张概念卡；别的几类删除这一组是空的。
+    concepts: list[Concept]
     relations: list[Relation]
     chapters: list[Chapter]
     beats: list[RestoredBeat]
@@ -742,6 +744,12 @@ class NoteFolderDeletionResponse(DeletionResponse):
 
 
 class RelationDeletionResponse(DeletionResponse):
+    tombstoneId: str | None = None
+
+
+class ConceptDeletionResponse(DeletionResponse):
+    """删概念卡：带 `?tombstone=1`（采纳「概念删除」，E 单）才有墓碑 id，撤回照它把这张卡连同连带删掉的关系卡整套放回。"""
+
     tombstoneId: str | None = None
 
 

@@ -20,7 +20,7 @@ from uuid import uuid4
 # would then be built against an empty world.
 from . import agent as _agent
 from . import agent_tools as _agent_tools
-from . import cards as _cards  # noqa: F401  (imported for registrations)
+from . import cards as _cards  # also registers the card aggregate loader
 
 REPO_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
@@ -376,6 +376,10 @@ BEAT_TO_RECOLOR_ID = "b1"
 BEAT_NEW_COLOR = "#d4679a"
 # 新建分组放进的那个分组：样例里空着的「卷二 · 未名」。
 TIME_FOLDER_ADD_PARENT_ID = "sf4"
+# 删概念卡（E 单）：落在一张专用的概念卡上，外加一张挂在它身上的关系卡（连带删除那一支；另一端是青绫纸 k3），create_all_kinds_fixture 先建。
+# 不碰别的样例占着的 k1–k5、rel1 / rel2：删 k1 会连带删掉「关系删除」那一条指着的 rel1。
+T11_DOOMED_CONCEPT_ID = "01M3T110000000000000000CC0"
+T11_DOOMED_RELATION_ID = "01M3T110000000000000000CC1"
 
 
 def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -606,6 +610,11 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_relation", "kind": "relation.remove", "args": {"action": "remove",
             "id": "rel1", "a_id": None, "b_id": None, "value": None, "card_type": None, "description": None, "directed": None, "rationale": "T11 各类夹具",
         }},
+        # 删概念卡（E 单）：落在准备阶段建的「T11待删人物」上，连带删掉它和青绫纸之间那一张关系卡。
+        {"tool": "propose_card", "kind": "card.remove", "args": {
+            "action": "remove", "id": T11_DOOMED_CONCEPT_ID, "at": None, "description": None, "exists_from": None, "exists_until": None,
+            "rationale": "T11 各类夹具",
+        }},
         {"tool": "propose_text_change", "kind": "text.replace", "args": {
             "chapter_id": "c3", "action": "replace_exact", "exact_text": "雨落到第三更才停。", "new_text": "雨落到第三更才停（T11）。",
             "rationale": "T11 各类夹具",
@@ -823,6 +832,11 @@ def create_all_kinds_fixture(
         from .card_categories import update_category
         update_category(resolved_package, str(faction["id"]), {
             "fields": [*faction.get("fields", []), {"id": FACTION_BASE_FIELD_ID, "name": "驻地", "type": "text", "options": []}],
+        })
+    if not any(item.get("id") == T11_DOOMED_CONCEPT_ID for item in work.get("concepts", [])):
+        _cards.create_concept(str(resolved_package), {"id": T11_DOOMED_CONCEPT_ID, "title": "T11待删人物", "type": "人物", "description": "删了撤回要连关系一起回来。"})
+        _cards.create_relation(str(resolved_package), {
+            "id": T11_DOOMED_RELATION_ID, "aId": T11_DOOMED_CONCEPT_ID, "bId": "k3", "type": "", "value": "旧识", "directed": False, "description": "",
         })
     existing_categories = {str(item.get("id")) for item in work.get("cardCategories", [])}
     for category_id, category_name in T11_CATEGORIES:

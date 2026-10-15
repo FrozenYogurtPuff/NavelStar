@@ -30,6 +30,7 @@ import backend.agent as agent_module
 import backend.agent_tools as agent_tools_module
 from backend import e2e_fixture
 from backend.app import create_app
+from backend.cards import set_card_existence
 from backend.change_set import append_item, get_item, list_items, update_payload, update_status
 from backend.collab import load_history, save_round
 from backend.manuscript_structure import split_beat, split_chapter, utf16_len
@@ -1074,8 +1075,9 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
         "设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，"
         "所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。"
     ) in description
-    # ~~「称谓和别名不在这里改。」~~：作者 10-06 删了称谓。
-    assert "别名不在这里改。" in description and "称谓" not in description
+    # ~~「称谓和别名不在这里改。」~~：作者 10-06 删了称谓。~~「别名不在这里改。」~~：E 单（作者 10-15）起别名、改名、删卡都在这里提。
+    assert "别名不在这里改" not in description and "称谓" not in description
+    assert "改完之后的整份别名" in description and "旧名不会自动进别名" in description
 
 
 def test_round_carries_its_own_focus(seeded: Path, monkeypatch) -> None:
@@ -1474,6 +1476,8 @@ def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_ap
         thread_id="bad-existence", round_id="bad-existence",
     )
     ctx = cast(Any, SimpleNamespace(deps=deps))
+    # 前提（E 单附带那道拦）：k1 原来就是「一开始就在、一直都在」，提 origin / forever 等于什么都没改、会被拒；先给它一个登场、退场。
+    set_card_existence(str(seeded), "concept", "k1", {"existsFrom": "t1", "existsUntil": "t4"})
     before = len(list_items(seeded))
     _propose_card_existence(ctx, "k1", exists_from="now", rationale="因为")
     _propose_card_existence(ctx, "k1", exists_from="origin", rationale="因为")
@@ -1547,6 +1551,8 @@ def test_existence_wrapper_records_sentinel_literals_and_none_payloads(seeded: P
         thread_id="sentinel-existence", round_id="sentinel-existence",
     )
     ctx = cast(Any, SimpleNamespace(deps=deps))
+    # 前提（E 单附带那道拦）：k1 原来就是「一开始就在、一直都在」，提 origin / forever 等于什么都没改、会被拒；先给它一个登场、退场。
+    set_card_existence(str(seeded), "concept", "k1", {"existsFrom": "t1", "existsUntil": "t4"})
     start = _propose_card_existence(
         ctx, "k1", exists_from="origin", rationale="因为",
     )
@@ -2179,8 +2185,8 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
     # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：10-15 D 单加了设定卡分类那五类（card_category.*）；
-    # ~~60~~：H 单加了 material.move / material.remove / beat.fields / time.folder.add / time.folder.dissolve。
-    assert len(contract["kinds"]) == 65
+    # ~~60~~：H 单加了 material.move / material.remove / beat.fields / time.folder.add / time.folder.dissolve；~~65~~：E 单加了删概念卡（card.remove）。
+    assert len(contract["kinds"]) == 66
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {

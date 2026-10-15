@@ -200,6 +200,7 @@ from .response_models import (
     CollabDeleteResponse,
     CollaborationSettingsResponse,
     ConceptDeleteImpact,
+    ConceptDeletionResponse,
     DataImportCancelled,
     DataImported,
     DataImportSummary,
@@ -2089,9 +2090,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def patch_concept(concept_id: str, body: ConceptPatch, package: str | None = None) -> dict[str, int]:
         return update_concept(str(selected_package(package)), concept_id, body.model_dump(exclude_unset=True))
 
-    @app.delete("/concepts/{concept_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_concept(concept_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_card(str(selected_package(package)), "concept", concept_id)
+    @app.delete("/concepts/{concept_id}", response_model=None, responses={200: {"model": ConceptDeletionResponse}})
+    def remove_concept(concept_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
+        return delete_card(str(selected_package(package)), "concept", concept_id, tombstone=bool(tombstone))
 
     @app.get("/concepts/{concept_id}/delete-impact", response_model=None, responses={200: {"model": ConceptDeleteImpact}})
     def get_concept_delete_impact(concept_id: str, package: str | None = None) -> dict[str, int]:

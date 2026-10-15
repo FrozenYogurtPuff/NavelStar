@@ -204,6 +204,8 @@ def test_temporal_tools_use_origin_when_now_has_no_current_moment(seeded) -> Non
     assert read_context_list(work, "c1", at="now", now_time_id=None) == read_context_list(work, "c1", at="origin")
     assert read_card_versions(work, "k1", ["now"], None) == read_card_versions(work, "k1", ["origin"], None)
     assert read_card_versions(work, "k1", ["origin"], None)["versions"]
+    # 前提（E 单附带那道拦）：k1 原来就是「一开始就在、一直都在」，提 origin / forever 等于什么都没改、会被拒；先给它一个登场、退场。
+    set_card_existence(str(seeded), "concept", "k1", {"existsFrom": "t1", "existsUntil": "t4"})
     before = len(list_items(seeded))
     now_origin = propose_card_existence(str(seeded), "thread", "no-now", "k1", "now", None, "r", None)
     explicit_origin = propose_card_existence(str(seeded), "thread", "origin", "k1", "origin", None, "r", None)
@@ -224,6 +226,8 @@ def test_propose_description_change_resolves_now_for_direct_call(seeded) -> None
 
 
 def test_propose_card_existence_resolves_and_rejects_temporal_aliases(seeded) -> None:
+    # 前提（E 单附带那道拦）：k1 原来就是「一开始就在、一直都在」，提 origin / forever 等于什么都没改、会被拒；先给它一个登场、退场。
+    set_card_existence(str(seeded), "concept", "k1", {"existsFrom": "t1", "existsUntil": "t4"})
     resolved = propose_card_existence(str(seeded), "thread", "now-existence", "k1", "now", None, "r", "t3")
     explicit = propose_card_existence(str(seeded), "thread", "explicit-existence", "k1", "t3", None, "r")
     assert resolved["item"]["payload"] == explicit["item"]["payload"] == {"exists_from": "t3"}

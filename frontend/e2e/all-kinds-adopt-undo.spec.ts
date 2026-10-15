@@ -16,7 +16,9 @@ import { startSampleWorld, type World } from "./lib/world";
  * 好让这里逐类「应用 → 撤回 → 再应用」走到挪动，同层、跨线各一条；45 → 46、32 → 33 是改设定卡的字段值 `card.field_values`，
  * C2 A 步，作者 10-10；46 → 47、33 → 34 是改故事线的作用描述 / 节点模板 `story_line.settings`，C2 B 步；47 → 55、34 → 42 是笔记、
  * 笔记文件夹那 8 类，G 单，作者 10-15；55 → 60、42 → 47 是设定卡的分类
- * `card_category.*` 那五类，D 单，作者 10-14 分类工具；60 → 65、47 → 52 是 H 单那五类：参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）。
+ * `card_category.*` 那五类，D 单，作者 10-14 分类工具；60 → 65、47 → 52 是 H 单那五类：参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散；65 → 66 是删概念卡 `card.remove`，E 单，作者 10-15——它的采纳
+ * 记录 `conceptRemove` 同 `relationRemove`，`proposalKind` 为 `null`，不进下面逐类那一串，可应用的照旧 52 类；逐类采纳 / 撤回在
+ * `card-tool-gaps.spec.ts`）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -433,6 +435,8 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     "card_category.add", "card_category.move", "card_category.remove", "card_category.rename", "card_category.settings",
     // H 单（作者 10-15）。
     "material.move", "material.remove", "beat.fields", "time.folder.add", "time.folder.dissolve",
+    // 删概念卡（E 单，作者 10-15）。
+    "card.remove",
   ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
@@ -442,7 +446,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("65 类样例闭集：52 类可应用", async ({ page, fixture }) => {
+test("66 类样例闭集：52 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);

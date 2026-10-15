@@ -1,10 +1,14 @@
 import { useState } from "react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
+  CASCADE_RELATIONS,
   type ChangeDetail,
+  type ConceptRemoveFace,
   type ExistenceEnd,
   type Fields,
+  MENTIONS_LEFT,
   type MissingDetail,
+  REMOVED,
   STRUCTURE_ROWS,
   type StructureDetail,
   type StructureLine,
@@ -289,7 +293,9 @@ export type FacesView =
   | { of: "structural"; before: Fields; after: Fields }
   | StructureDetail
   /** 改设定卡的在场区间（`card.existence`，作者 10-15）：自己那一支（`ExistenceRows`），数据由 `changeList.ts` 的 `existenceEnds` 拼。 */
-  | { of: "existence"; ends: readonly ExistenceEnd[] };
+  | { of: "existence"; ends: readonly ExistenceEnd[] }
+  /** 删概念卡（`card.remove`，E 单）：自己那一支（`ConceptRemoveRows`），数据由 `changeList.ts` 的 `conceptRemoveFace` 拼。 */
+  | { of: "conceptRemove"; face: ConceptRemoveFace };
 
 export function Faces({
   view,
@@ -322,6 +328,7 @@ export function Faces({
     );
   }
   if (view.of === "existence") return <ExistenceRows ends={view.ends} faint={faint} />;
+  if (view.of === "conceptRemove") return <ConceptRemoveRows face={view.face} faint={faint} />;
   return <FieldRows before={view.before} after={view.after} faint={faint} />;
 }
 
@@ -453,7 +460,80 @@ function peekOf(view: CardView, faint: boolean) {
   }
   if (faces.of === "structure") return structurePeek(faces.after);
   if (faces.of === "existence") return existencePeek(faces.ends, faint);
+  if (faces.of === "conceptRemove") return conceptRemovePeek(faces.face, faint);
   return fieldsPeek(faces.before, faces.after, faint);
+}
+
+/**
+ * 删概念卡那张卡（E 单，作者 10-15「建议做的全做」；CONTROL 定：卡上写明连带删几张关系卡、各是哪几张，正文里还有几处出场）：
+ *
+ * - 「概念卡」那一行：删的是哪一张——名字（分类）划掉 → 删除（同 `FieldRows` 改动那一支的样子）；
+ * - **连带删掉 K 张关系卡**，下面逐张「甲 — 乙：值」（`data-cascade-relations`）：外键会连带删掉它两端的关系卡，那不是另一条提议，是这一条的后果，
+ *   作者点「应用」之前得看得见；
+ * - **正文里还有 M 处出场**（`data-mentions`）：删卡不改正文，正文里提到它的那几处原样留着。
+ *
+ * K、M 为 0 时那一行不写。名字一律是查得到的那个（卡删了以后照提议那一刻记下的），**不印任何 id**（作者 10-15）。数据见 `conceptRemoveFace`。
+ */
+function ConceptRemoveRows({ face, faint }: { face: ConceptRemoveFace; faint: boolean }) {
+  const ink = faint ? "text-[#9a938c]" : "text-[#5a5149]";
+  return (
+    <div data-concept-remove-face="" className="space-y-1.5">
+      <dl className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
+        <dt className="text-[12px] text-[#8b8177]">概念卡</dt>
+        <dd className={`break-words font-serif ${ink}`}>
+          <span className="text-[#a79b8d] line-through">{face.shown}</span>
+          <span className="mx-1.5 text-[#a79b8d]">→</span>
+          {REMOVED}
+        </dd>
+      </dl>
+      {face.relations.length > 0 && (
+        <div data-cascade-relations="" className={`text-[13px] leading-6 ${ink}`}>
+          <p>{CASCADE_RELATIONS(face.relations.length)}：</p>
+          <ul className="mt-0.5 space-y-0.5 font-serif">
+            {face.relations.map((relation) => (
+              <li key={relation.id} className={`w-fit rounded px-1 ${markClass("removed", faint)}`}>
+                {relation.line}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {face.mentions > 0 && (
+        <p data-mentions="" className={`text-[13px] leading-6 ${ink}`}>
+          {MENTIONS_LEFT(face.mentions)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 收着时那两行：「概念卡：~~沈砚（人物）~~ 删除 · 连带删掉 2 张关系卡：沈砚 — 程录事：怀疑；巡夜司 — 沈砚 · 正文里还有 3 处出场（删卡不改正文）」，
+ * 同 `fieldsPeek` 的样子。**收着也说哪几张**、也挂那两个钩子（`data-cascade-relations` / `data-mentions`）：卡多半收着，作者点「应用」之前看见的就是
+ * 这两行——连带删掉哪几张关系卡是这一条的后果，不展开就看不见等于没说（同 CONTROL「卡上写明连带删几张、各是哪几张」）。两行放不下的在 `line-clamp`
+ * 里截掉，展开看全（`ConceptRemoveRows`）。
+ */
+function conceptRemovePeek(face: ConceptRemoveFace, faint: boolean) {
+  return (
+    <>
+      <span className="text-[12px] text-[#8b8177]">概念卡：</span>
+      <span className={markClass("removed", faint)}>{face.shown}</span> {REMOVED}
+      {face.relations.length > 0 && (
+        <>
+          <span className="text-[#b3a99e]"> · </span>
+          <span data-cascade-relations="">
+            {CASCADE_RELATIONS(face.relations.length)}：{face.relations.map((relation) => relation.line).join("；")}
+          </span>
+        </>
+      )}
+      {face.mentions > 0 && (
+        <>
+          <span className="text-[#b3a99e]"> · </span>
+          <span data-mentions="">{MENTIONS_LEFT(face.mentions)}</span>
+        </>
+      )}
+    </>
+  );
 }
 
 /**

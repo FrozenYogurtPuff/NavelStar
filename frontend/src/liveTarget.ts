@@ -291,6 +291,17 @@ export type LivePaint =
        * 原来的位置上。别的类没有。
        */
       dissolve?: true;
+      /**
+       * 改设定卡几格（`card.fields`，E 单）里那几格「不是一行字」的，**存原样的那一份**：别名（一串，逐个画「去掉的划掉、加的绿」）、关系两端
+       * （两张卡的 id，画在 a 端 / b 端那两颗钮上）、方向（真假，画在「关系方向」那颗钮上、箭头跟着画成提议后的方向）。`before` / `after`
+       * 那几行是拼好的字，拆不回一个一个别名、也认不出是哪一端（同 `nodeValues` 的理由）。只带提议里改了的那几格；别的类没有。
+       */
+      card?: LiveCardCells;
+      /**
+       * 删概念卡（`card.remove`，E 单）时外键会**连带删掉**的那几张关系卡（书里现在两端有它的，`WorkText.conceptRelations`）：列表上那几行
+       * 跟着罩红「要删掉」（`liveShadow.ts` 的 `fieldsShadow`）。别的类没有。
+       */
+      cascade?: readonly string[];
     }
   /**
    * 拆 / 合四类：整份前后结构。
@@ -309,6 +320,16 @@ export type LivePaint =
       refsMoved: number;
       splitAt?: LiveSpan;
     };
+
+/**
+ * `LivePaint` 的 `card` 那一格（E 单）。三格各自可缺：提议里没改那一格就不带。两端那一格**方向那一条起点换到另一端时也带**（payload 里连两端
+ * 一起给，`{directed, aId, bId}`）——画的那一头据此分得出「换了哪两张卡」和「只是谁指向谁对调了」。
+ */
+export type LiveCardCells = {
+  aliases?: { before: readonly string[]; after: readonly string[] };
+  ends?: { before: { aId: string; bId: string }; after: { aId: string; bId: string } };
+  directed?: { before: boolean; after: boolean };
+};
 
 /* ==========================================================================
  * 出口
@@ -668,6 +689,9 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       return settingCard("concept", apply.aId);
     case "relationRemove":
       return settingCard("relation", apply.id);
+    // 删概念卡（E 单）：落到那张卡、选中它——世界观卡片那一列那一行罩红（同 `relation.remove`），连带的关系卡那几行跟着标（`paint.cascade`）。
+    case "conceptRemove":
+      return settingCard("concept", apply.id);
 
     /* ---- 参考资料 ---- */
     case "materialEdit":
@@ -981,6 +1005,23 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
       if (now === undefined) return null;
       return { from: { in: "relations", aId: now.aId, bId: now.bId }, to: null };
     }
+    /*
+      删概念卡（E 单）：只有原位置，罩红那一行（同 `relation.remove`）。概念卡那一列没有存下来的顺序，`from` 给的是这张卡那几格排序键（同
+      `cardAdd` 的 `to`）——罩红认的是行 id（`subject`），这几格只为让这一格是一个真的「它在哪」。
+    */
+    case "conceptRemove": {
+      const now = work.concept(apply.id);
+      if (now === undefined) return null;
+      return {
+        from: {
+          in: "concepts",
+          cardType: now.type,
+          title: now.title,
+          existsFrom: work.cardExistence("concept", apply.id)?.existsFrom ?? null,
+        },
+        to: null,
+      };
+    }
 
     /* ---- 守则：只追加，没有落点 ---- */
     case "writingRuleAdd":
@@ -1160,7 +1201,36 @@ function paintOf(
     ...nodeValuesOf(apply, work),
     ...lineOf(apply),
     ...(apply.to === "timeFolderDissolve" ? { dissolve: true as const } : {}),
+    ...cardCellsOf(apply, work),
+    ...cascadeOf(apply, work),
   };
+}
+
+/**
+ * 改设定卡几格（`card.fields`，E 单）那一份存原样的前后（见 `LivePaint` 的 `card`）。`after` 是 `apply.patch` 里那一格（判定层放行的那一份，
+ * 原样），`before` 是书里这张卡现在那一格——「原来是什么」去书里查，同 `nodeValuesOf`。卡查不到（判定层放行的前提就是它在）就不带。
+ */
+function cardCellsOf(apply: ChangeApply, work: WorkText): { card?: LiveCardCells } {
+  if (apply.to !== "cardFields") return {};
+  const { aliases, aId, bId, directed } = apply.patch;
+  if (aliases === undefined && aId === undefined && directed === undefined) return {};
+  const relation = apply.cardKind === "relation" ? work.relation(apply.id) : undefined;
+  const concept = apply.cardKind === "concept" ? work.concept(apply.id) : undefined;
+  if (relation === undefined && concept === undefined) return {};
+  const cells: LiveCardCells = {};
+  if (aliases !== undefined) cells.aliases = { before: [...((relation ?? concept)?.aliases ?? [])], after: [...aliases] };
+  if (relation !== undefined && aId !== undefined && bId !== undefined) {
+    cells.ends = { before: { aId: relation.aId, bId: relation.bId }, after: { aId, bId } };
+  }
+  if (relation !== undefined && directed !== undefined) cells.directed = { before: relation.directed, after: directed };
+  return { card: cells };
+}
+
+/** 删概念卡（E 单）连带删掉的那几张关系卡（见 `LivePaint` 的 `cascade`）：书里现在两端有它的那几张。别的类、一张都没有就不带。 */
+function cascadeOf(apply: ChangeApply, work: WorkText): { cascade?: readonly string[] } {
+  if (apply.to !== "conceptRemove") return {};
+  const ties = work.conceptRelations?.(apply.id) ?? [];
+  return ties.length === 0 ? {} : { cascade: [...ties] };
 }
 
 /**
@@ -1241,6 +1311,7 @@ function subjectOf(apply: ChangeApply): string {
     case "planNodeMove":
     case "relationAdd":
     case "relationRemove":
+    case "conceptRemove":
     case "chapterRemove":
     case "beatRemove":
       return apply.id;

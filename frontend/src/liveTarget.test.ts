@@ -846,6 +846,38 @@ const CASES: Record<string, Case> = {
   },
 
   /*
+   * ---- 删概念卡（E 单）：落到那张卡、选中它；只有原位置（概念卡那一列那一行罩红），外键连带删掉的那几张关系卡跟着标 ----
+   */
+  "card.remove": {
+    item: item({
+      id: "cr1",
+      kind: "card.remove",
+      target: { kind: "concept", id: "k1" },
+      payload: {},
+      base: {
+        exists: true,
+        id: "k1",
+        title: "沈砚",
+        type: "人物",
+        relations: [{ id: "r1", aId: "k1", bId: "k5", aTitle: "沈砚", bTitle: "程录事", value: "", type: "怀疑" }],
+        mentions: 2,
+      },
+    }),
+    work: treeWork({
+      concept: (id) => (id === "k1" ? { id, title: "沈砚", type: "人物" } : undefined),
+      conceptRelations: (id) => (id === "k1" ? ["r1"] : []),
+    }),
+    place: atConcept("k1"),
+    paint: {
+      of: "fields",
+      subject: "k1",
+      from: { in: "concepts", cardType: "人物", title: "沈砚", existsFrom: null },
+      to: null,
+      cascade: ["r1"],
+    },
+  },
+
+  /*
    * ---- 改设定卡的字段值（C2）：从某一刻起改几格 ----
    * 跟着 `at` 走：停到提议说的那一刻（同 `card.description`）。一格一条，键是卡片 / 浮窗 / 列表行认的 `field:<字段 id>`，标签是字段名，
    * 前后是给人看的字（选项文字），照模板先后（阵营在前，模型给的是境界在前）。原地改，没挪窝。
@@ -1689,7 +1721,7 @@ function categoryPlace(cardCategoryId: string): LivePlace {
   return { page: "world", worldPane: "setting", settingView: "category", conceptId: null, relationId: null, cardCategoryId };
 }
 
-describe("live target · 65 类一类不少", () => {
+describe("live target · 66 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
@@ -1700,8 +1732,8 @@ describe("live target · 65 类一类不少", () => {
     // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。45 → 46：改设定卡的
     // 字段值（`card.field_values`，C2，作者 10-10）。46 → 47：改故事线的作用描述 / 节点模板（`story_line.settings`，C2 B 步）。
     // 47 → 55：笔记、笔记文件夹那 8 类（G 单，作者 10-15）；55 → 60：设定卡的分类那五类（`card_category.*`，D，作者 10-14）；60 → 65：H 单那五类
-    // （参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）。
-    expect(registry).toHaveLength(65);
+    // （参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）；65 → 66：删概念卡（`card.remove`，E 单，作者 10-15）。
+    expect(registry).toHaveLength(66);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {
@@ -2203,5 +2235,93 @@ describe("live target · 挪计划节点的新位置照提议那三格", () => {
     expect(liveTargetOf(spotItem({ line_id: "l1", parent_id: "n5", after_id: null }), looped)).toEqual({
       unlocatable: PLAN_MOVE_INTO_OWN_SUBTREE,
     });
+  });
+});
+
+/* ==========================================================================
+ * E 单：改名 / 别名 / 两端 / 方向（`card.fields`）带出去的那一份存原样的前后
+ * ========================================================================== */
+
+describe("live target · 改名 / 别名 / 两端 / 方向（E 单）", () => {
+  const base = (extra: Record<string, unknown>) => ({ exists: true, cardType: "", description: "", ...extra });
+  /** 沈砚（k1，别名「老沈」）、程录事（k5）、巡夜司（k2）；关系 r1 沈砚 → 程录事（有向，同上面那本书）。 */
+  const book = () =>
+    treeWork({
+      concept: (id) =>
+        id === "k1"
+          ? { id, title: "沈砚", type: "人物", aliases: ["老沈"] }
+          : id === "k5"
+            ? { id, title: "程录事", type: "人物", aliases: [] }
+            : id === "k2"
+              ? { id, title: "巡夜司", type: "势力", aliases: [] }
+              : undefined,
+      relation: (id) => (id === "r1" ? { ...RELATIONS[0], aliases: [] } : undefined),
+      cardTextAt: cardsAt({ "concept:k1@": "巡夜司夜官。", "relation:r1@": "还不知道有这个人。" }),
+    });
+  const conceptItem = (payload: Record<string, unknown>) =>
+    item({
+      id: "cf-e",
+      kind: "card.fields",
+      target: { kind: "concept", id: "k1" },
+      payload,
+      base: base({ kind: "concept", id: "k1", cardType: "人物", description: "巡夜司夜官。", title: "沈砚", aliases: ["老沈"] }),
+    });
+  const relationItem = (payload: Record<string, unknown>) =>
+    item({
+      id: "rf-e",
+      kind: "card.fields",
+      target: { kind: "relation", id: "r1" },
+      payload,
+      base: base({ kind: "relation", id: "r1", cardType: "怀疑", description: "还不知道有这个人。", value: "", aId: "k1", bId: "k5", directed: true, aliases: [] }),
+    });
+  const painted = (one: ChangeItemView) => {
+    const got = liveTargetOf(one, book());
+    if (isUnlocatable(got)) throw new Error(got.unlocatable);
+    if (got.paint.of !== "fields") throw new Error("应当是字段族");
+    return got;
+  };
+
+  it("改名：落到那张卡、原地改（没挪窝）；名字那一格就是判定层那一行「标题」，不带 `card`（名字是一行字，`before` / `after` 够画）", () => {
+    const got = painted(conceptItem({ title: "沈大人" }));
+    expect(got.place).toEqual(atConcept("k1"));
+    expect(got.paint).toMatchObject({
+      subject: "k1",
+      from: null,
+      to: null,
+      before: { title: { label: "标题", value: "沈砚" } },
+      after: { title: { label: "标题", value: "沈大人" } },
+    });
+    expect("card" in got.paint).toBe(false);
+  });
+
+  it("改别名：`card.aliases` 是书里现在那一份和提议那一份，原样的数组（逐个画，拆不回拼好的那一串）", () => {
+    expect(painted(conceptItem({ aliases: ["老沈", "沈大人"] })).paint).toMatchObject({
+      card: { aliases: { before: ["老沈"], after: ["老沈", "沈大人"] } },
+    });
+    expect(painted(relationItem({ aliases: [] })).paint).toMatchObject({ card: { aliases: { before: [], after: [] } } });
+  });
+
+  it("改两端：`card.ends` 是两张卡的 id（前是书里现在那两端）；改方向：`card.directed`，起点换到另一端时两端也带", () => {
+    const ends = painted(relationItem({ aId: "k1", bId: "k2" }));
+    expect(ends.place).toEqual(atRelation("r1"));
+    expect(ends.paint).toMatchObject({ card: { ends: { before: { aId: "k1", bId: "k5" }, after: { aId: "k1", bId: "k2" } } } });
+    expect(painted(relationItem({ directed: false })).paint).toMatchObject({ card: { directed: { before: true, after: false } } });
+    const flip = painted(relationItem({ directed: true, aId: "k5", bId: "k1" })).paint;
+    expect(flip).toMatchObject({
+      card: { directed: { before: true, after: true }, ends: { before: { aId: "k1", bId: "k5" }, after: { aId: "k5", bId: "k1" } } },
+    });
+  });
+
+  it("删概念卡：书里现在两端有它的关系卡跟着带出去（`cascade`）；一张都没有就不带这一格", () => {
+    const remove = (ties: string[]) =>
+      liveTargetOf(
+        item({ id: "cr2", kind: "card.remove", target: { kind: "concept", id: "k1" }, payload: {}, base: { exists: true, id: "k1", title: "沈砚", type: "人物", relations: [], mentions: 0 } }),
+        { ...book(), conceptRelations: () => ties },
+      );
+    const some = remove(["r1"]);
+    const none = remove([]);
+    if (isUnlocatable(some) || isUnlocatable(none)) throw new Error("应当定位得住");
+    expect(some.paint).toMatchObject({ cascade: ["r1"] });
+    expect("cascade" in none.paint).toBe(false);
   });
 });

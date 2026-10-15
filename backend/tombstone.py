@@ -234,6 +234,26 @@ def capture_relation(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]
     return {"relation": _row(row), "snapshots": snapshots, "fieldValues": field_values}
 
 
+def capture_concept(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
+    """删概念卡（E 单，作者 10-15「建议做的全做」）：这张卡、它的描述版本、字段值，外加外键会连带删掉的那几张关系卡——每张各一整套
+    （同 `capture_relation`）。撤回照这一份整套放回（CONTROL 定：卡、连带的关系卡、各自的描述版本、字段值、分类）。"""
+    row = conn.execute("SELECT * FROM concept WHERE id=?", (target_id,)).fetchone()
+    if row is None:
+        raise NotFoundError("no such concept")
+    snapshots = [_row(item) for item in conn.execute("SELECT * FROM card_snapshot WHERE card_kind='concept' AND card_id=? ORDER BY time_point_id", (target_id,))]
+    field_values = [
+        _row(item) for item in conn.execute(
+            "SELECT card_id,card_kind,field_id,time_point_id,value_json FROM card_field_value WHERE card_kind='concept' AND card_id=? "
+            "ORDER BY field_id,time_point_id", (target_id,),
+        )
+    ]
+    related = [str(item[0]) for item in conn.execute("SELECT id FROM relation WHERE a_id=? OR b_id=? ORDER BY id", (target_id, target_id))]
+    return {
+        "concept": _row(row), "snapshots": snapshots, "fieldValues": field_values,
+        "relations": [capture_relation(conn, relation_id) for relation_id in related],
+    }
+
+
 def capture_chapter(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
     row = conn.execute("SELECT * FROM chapter WHERE id=?", (target_id,)).fetchone()
     if row is None:
@@ -298,6 +318,8 @@ def capture(conn: sqlite3.Connection, kind: str, target_id: str) -> dict[str, An
         return capture_plan(conn, target_id)
     if kind == "relationRemove":
         return capture_relation(conn, target_id)
+    if kind == "conceptRemove":
+        return capture_concept(conn, target_id)
     if kind == "chapterRemove":
         return capture_chapter(conn, target_id)
     if kind == "beatRemove":
@@ -376,12 +398,15 @@ def validate_plan(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
     return reasons
 
 
-def validate_relation(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str]:
+def validate_relation(conn: sqlite3.Connection, payload: dict[str, Any], *, returning_concept: str | None = None) -> list[str]:
+    """`returning_concept`：复原删概念卡（`conceptRemove`）时，连带的关系卡指着那张卡的那一端跟着一起放回来，不算「端点没了」。"""
     reasons: list[str] = []
     relation = payload["relation"]
     if conn.execute("SELECT 1 FROM relation WHERE id=?", (relation["id"],)).fetchone():
         reasons.append("relation still exists")
     for endpoint in (relation["a_id"], relation["b_id"]):
+        if endpoint == returning_concept:
+            continue
         if conn.execute("SELECT 1 FROM concept WHERE id=?", (endpoint,)).fetchone() is None:
             reasons.append("relation endpoint is missing")
     for time_id in (relation.get("exists_from"), relation.get("exists_until")):
@@ -394,6 +419,25 @@ def validate_relation(conn: sqlite3.Connection, payload: dict[str, Any]) -> list
         if row["time_point_id"] and conn.execute("SELECT 1 FROM time_node WHERE id=?", (row["time_point_id"],)).fetchone() is None:
             reasons.append("field value time point is missing")
     return reasons
+
+
+def validate_concept(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    concept = payload["concept"]
+    if conn.execute("SELECT 1 FROM concept WHERE id=?", (concept["id"],)).fetchone():
+        reasons.append("concept still exists")
+    for time_id in (concept.get("exists_from"), concept.get("exists_until")):
+        if time_id is not None and conn.execute("SELECT 1 FROM time_node WHERE id=?", (time_id,)).fetchone() is None:
+            reasons.append("concept existence time point is missing")
+    for row in payload["snapshots"]:
+        if conn.execute("SELECT 1 FROM time_node WHERE id=?", (row["time_point_id"],)).fetchone() is None:
+            reasons.append("snapshot time point is missing")
+    for row in payload.get("fieldValues", []):
+        if row["time_point_id"] and conn.execute("SELECT 1 FROM time_node WHERE id=?", (row["time_point_id"],)).fetchone() is None:
+            reasons.append("field value time point is missing")
+    for relation in payload["relations"]:
+        reasons.extend(validate_relation(conn, relation, returning_concept=str(concept["id"])))
+    return list(dict.fromkeys(reasons))
 
 
 def validate_chapter(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str]:
@@ -528,6 +572,8 @@ def validate(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> li
         return validate_plan(conn, payload)
     if kind == "relationRemove":
         return validate_relation(conn, payload)
+    if kind == "conceptRemove":
+        return validate_concept(conn, payload)
     if kind == "chapterRemove":
         return validate_chapter(conn, payload)
     if kind == "beatRemove":
@@ -588,11 +634,13 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
     time_ids: set[str] = set()
     plan_ids: set[str] = set()
     relation_ids: set[str] = set()
+    concept_ids: set[str] = set()
     chapter_ids: set[str] = set()
     restored_beat_ids: set[str] = set()
     restored: dict[str, Any] = {
         "timeNodes": [],
         "planNodes": [],
+        "concepts": [],
         "relations": [],
         "chapters": [],
         "beats": [],
@@ -683,6 +731,21 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
         relation_ids.add(row["id"])
         snapshots = payload["snapshots"]
         field_values = payload.get("fieldValues", [])
+    elif kind == "conceptRemove":
+        # 先放回这张卡，再放回连带的关系卡（外键：关系卡的两端要先在）。分类同删关系卡那一支：已经不在清单里就加回去。
+        concept = payload["concept"]
+        _insert_rows(conn, "concept", [concept])
+        ensure_category(conn, "concept", str(concept.get("type", "")))
+        concept_ids.add(str(concept["id"]))
+        snapshots = list(payload["snapshots"])
+        field_values = list(payload.get("fieldValues", []))
+        for relation in payload["relations"]:
+            row = _relation_row(relation["relation"])
+            _insert_rows(conn, "relation", [row])
+            ensure_category(conn, "relation", str(row.get("type", "")))
+            relation_ids.add(row["id"])
+            snapshots += relation["snapshots"]
+            field_values += relation.get("fieldValues", [])
     elif kind == "chapterRemove":
         chapter = payload["chapter"]
         volume_id = chapter["volumeId"]
@@ -790,8 +853,10 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
     restored["planNodes"] = [
         row for row in _load_plan_nodes(conn)["nodes"] if row["id"] in plan_ids
     ]
+    cards = _load_cards(conn)
+    restored["concepts"] = [row for row in cards["concepts"] if row["id"] in concept_ids]
     restored["relations"] = [
-        row for row in _load_cards(conn)["relations"] if row["id"] in relation_ids
+        row for row in cards["relations"] if row["id"] in relation_ids
     ]
     loaded_chapters = _load_chapters(conn)["chapters"]
     restored["chapters"] = [

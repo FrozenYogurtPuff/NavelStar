@@ -113,6 +113,8 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   tail_following: "special",
   // 建的是概念分类还是关系分类（`propose_card_category`，D）。
   kind: "special",
+  // 整份别名（`propose_card` / `propose_relation` 的 `set_aliases`，E 单）：一串字，不是 id。
+  aliases: "special",
 };
 
 const TEXT: Record<string, string> = {
@@ -145,6 +147,8 @@ function special(param: string, action: string | undefined, scope: string | unde
       return false;
     case "kind":
       return "concept";
+    case "aliases":
+      return ["老沈", "沈大人"];
     default:
       throw new Error(`special 没给 ${param}`);
   }

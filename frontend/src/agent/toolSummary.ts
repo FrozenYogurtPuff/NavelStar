@@ -30,8 +30,9 @@ import { noteTitle } from "../model";
  * 「提议改章名」……各写各的~~：作者 2026-09-23 给了 30 类统一的命名，同一件事在卡上和「过程」里得叫同一个名字（CONTROL 定），
  * 改名只改那一张表。`cardKind` 只对设定卡那几类有用。
  */
-function named(kind: string, cardKind?: string | null): string {
-  return kindName(kind, cardKind) ?? kind;
+function named(kind: string, cardKind?: string | null, payload?: Readonly<Record<string, unknown>>): string {
+  // `payload`（E 单）：「改设定卡几格」那一类按改的是哪几格分名字（概念改名、关系两端修改……），同卡上那一行抬头（`KindNaming.nameBy`）。
+  return kindName(kind, cardKind, payload) ?? kind;
 }
 import { directionsIn } from "./directions";
 import { WHOLE_BOOK } from "./focus";
@@ -601,6 +602,20 @@ function summaryOf(
         // 改字段值（`card.field_values`，C2）：哪张卡、从哪一刻起、改的是哪几格。值是内容，不进这一行（卡上那几行有前后）。
         case "set_fields":
           return proposeCardFieldsSummary(args, id, label, lookupCardLabel, lookupTimePointTitle);
+        /*
+          E 单（作者 10-15「建议做的全做」）三支。改名：哪张卡、改成什么名字（名字短、是这张卡的身份，同新建那一支印标题）；改别名：哪张卡、改成哪几个
+          （一串短词，同改分类那一支印分类；清空说「清空别名」）；删卡：只说哪一张——连带删几张关系卡、正文里还有几处出场在卡上（`conceptRemoveFace`）。
+        */
+        case "rename": {
+          const title = requiredString(args, "title");
+          return title === null ? null : `${named("card.fields", "concept", { title })} · ${label} · 改成「${title}」`;
+        }
+        case "set_aliases": {
+          const words = aliasesClause(args);
+          return words === null ? null : `${named("card.fields", lookupCardLabel(id)?.kind, { aliases: [] })} · ${label} · ${words}`;
+        }
+        case "remove":
+          return `${named("card.remove")} · ${label}`;
         default:
           return null;
       }
@@ -704,6 +719,18 @@ function summaryOf(
         // 改线上的字（`card.fields`，作者 10-06）。
         case "set_value":
           return proposeRelationValueSummary(args, lookupCardLabel);
+        // E 单三支：改两端、改方向、改别名（`card.fields`）。主语都是这张在册的关系卡（现在的名字，同 `set_value`）。
+        case "set_ends":
+          return proposeRelationEndsSummary(args, lookupCardLabel);
+        case "set_directed":
+          return proposeRelationDirectedSummary(args, lookupCardLabel);
+        case "set_aliases": {
+          const id = requiredString(args, "id");
+          const words = aliasesClause(args);
+          return id === null || words === null
+            ? null
+            : `${named("card.fields", "relation", { aliases: [] })} · ${cardLabel(id, lookupCardLabel)} · ${words}`;
+        }
         default:
           return null;
       }
@@ -2358,6 +2385,43 @@ function proposeCardFieldsSummary(
   if (when === null) return null;
   const from = when === "初始" ? "最初那一份" : `从「${when}」起`;
   return `${named("card.field_values", lookupCardLabel(id)?.kind)} · ${label} · ${from}的字段：${names.join("、")}`;
+}
+
+/**
+ * 改别名那一截（`propose_card` / `propose_relation` 的 `set_aliases`，E 单）：「别名改成：老沈、沈大人」；一个都没有（`[]` 是清空）说「清空别名」。
+ * 别名是短词、是这张卡的又一种叫法，同改分类那一支印分类。空白那几个不算（后端同一条：去首尾空白、去空串）。`aliases` 不是一串字：`null`，整句
+ * 退回工具名，不编半句（后端那一刻也当场拒）。
+ */
+function aliasesClause(args: Dict): string | null {
+  const aliases = args.aliases;
+  if (!Array.isArray(aliases) || !aliases.every((one) => typeof one === "string")) return null;
+  const kept = aliases.map((one: string) => one.trim()).filter((one) => one !== "");
+  return kept.length === 0 ? "清空别名" : `别名改成：${kept.join("、")}`;
+}
+
+/**
+ * 改一条关系的两端（E 单）：主语是这张在册的关系卡（现在的名字，同 `proposeRelationRemoveSummary`），后面是换成的那两张概念卡（反查现名，同建关系
+ * 那一句报两端的写法）。两端缺一格整句退回工具名。
+ */
+function proposeRelationEndsSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  const aId = requiredString(args, "a_id");
+  const bId = requiredString(args, "b_id");
+  if (id === null || aId === null || bId === null) return null;
+  return `${named("card.fields", "relation", { aId })} · ${cardLabel(id, lookupCardLabel)} · 两端改成 ${cardLabel(aId, lookupCardLabel)} ↔ ${cardLabel(bId, lookupCardLabel)}`;
+}
+
+/**
+ * 改一条关系有没有方向（E 单）：「改成无向」；有向时 `a_id` 给了是起点那张卡——「改成有向，从「沈砚」出发」，没给就是现在的 a 端出发，只说「改成有向」。
+ * `directed` 不是真假：整句退回工具名（后端那一刻也当场拒）。
+ */
+function proposeRelationDirectedSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null || typeof args.directed !== "boolean") return null;
+  const head = `${named("card.fields", "relation", { directed: args.directed })} · ${cardLabel(id, lookupCardLabel)}`;
+  if (!args.directed) return `${head} · 改成无向`;
+  const from = requiredString(args, "a_id");
+  return from === null ? `${head} · 改成有向` : `${head} · 改成有向，从「${cardLabel(from, lookupCardLabel)}」出发`;
 }
 
 function categoryWords(args: Dict): string {

@@ -106,7 +106,8 @@
     "rationale",
     "title",
     "card_type",
-    "fields"
+    "fields",
+    "aliases"
   ],
   "propose_writing_rule": [
     "text",
@@ -210,7 +211,8 @@
     "description",
     "directed",
     "rationale",
-    "fields"
+    "fields",
+    "aliases"
   ],
   "decide_proposals": [
     "decisions"

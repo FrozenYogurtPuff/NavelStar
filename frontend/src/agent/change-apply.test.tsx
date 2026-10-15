@@ -257,12 +257,13 @@ function stubChangeList(
         }
         const target = items.find((entry) => url.includes(entry.id));
         if (url.endsWith("/restore-removed")) {
-          // 复原放回了什么由后端说。九组一组都不许缺（`isRestoreRemovedResponse`）；没点名的组空着。
+          // 复原放回了什么由后端说。~~九~~十组一组都不许缺（`isRestoreRemovedResponse`；E 单补了 `concepts`）；没点名的组空着。
           return json({
             revision: 1,
             restored: {
               timeNodes: [],
               planNodes: [],
+              concepts: [],
               relations: [],
               chapters: [],
               beats: [],
@@ -772,6 +773,51 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     expect(restoredAt, "复原接口没有调").toBeGreaterThan(-1);
     expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
     expect(wire.some((one) => one.method === "POST" && one.url.includes("/relations"))).toBe(false);
+  });
+
+  it("删概念卡 · 撤回（E 单）：走复原接口整套放回——卡和连带的关系卡回到本地作品里；前端不自己建卡、不自己建关系", async () => {
+    // 书里没有 kX（删掉了），也没有连到它的 rX；另一端 k2 还在。
+    const card = { ...work.concepts[1], id: "kX", title: "旧署", aliases: ["旧衙"], snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} };
+    const tie = { ...work.relations[1], id: "rX", aId: "kX", bId: "k2", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} };
+    const wire = await undoOne(
+      structuralItem({
+        kind: "card.remove",
+        status: "adopted",
+        target: { kind: "concept", id: "kX" },
+        base: { exists: true, id: "kX", title: "旧署", type: card.type, relations: [], mentions: 0 },
+        application: { kind: "conceptRemove", targetId: "kX", tombstoneId: "stone-kx" },
+      }),
+      {
+        tombstones: {
+          "stone-kx": {
+            id: "stone-kx",
+            kind: "conceptRemove",
+            targetId: "kX",
+            createdAt: "2026-10-15T00:00:00Z",
+            payload: {
+              concept: { id: "kX", title: "旧署", type: card.type, description: "", exists_from: null, exists_until: null },
+              snapshots: [],
+              fieldValues: [],
+              relations: [
+                {
+                  relation: { id: "rX", a_id: "kX", b_id: "k2", exists_from: null, exists_until: null },
+                  snapshots: [],
+                  fieldValues: [],
+                },
+              ],
+            },
+          },
+        },
+        restored: { concepts: [card], relations: [tie] },
+      },
+    );
+
+    await reverted(wire);
+    expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-removed"))).toBe(true);
+    expect(wire.some((one) => one.method === "POST" && (one.url.includes("/concepts") || one.url.includes("/relations")))).toBe(false);
+    // 变异点：`applyRestored` 不放回 `restored.concepts`——卡不在本地作品里（关系卡倒是回来了，两端指着一张不存在的卡），红。
+    expect(session().planWork.concepts.find((one) => one.id === "kX")).toMatchObject({ title: "旧署", aliases: ["旧衙"] });
+    expect(session().planWork.relations.find((one) => one.id === "rX")).toMatchObject({ aId: "kX", bId: "k2" });
   });
 
   it("撤回一条「新增」就是删它，但**不要墓碑**：那一笔以后没有人会去复原", async () => {
@@ -2382,6 +2428,127 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     expect(await sentBody(wire, "PATCH", "/relations/rel1")).toEqual({ value: "猜忌" });
     await adopted(wire, "i1");
     expect(wire.some((one) => one.url.includes("/cards/relation/rel1/text"))).toBe(false);
+  });
+
+  /*
+   * E 单（作者 10-15「建议做的全做」）：改名 / 别名 / 两端 / 方向走作者界面改那一格走的那一条；记录两侧同一组键、`after` 原样是 payload。
+   */
+  it("改设定卡的几格 · 改名（E 单）：PATCH /concepts 只带名字，旧名不进别名；记录 `{title}` 两侧", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "card.fields",
+        target: { kind: "concept", id: "k4" },
+        payload: { title: "北衙旧署" },
+        base: { exists: true, kind: "concept", id: "k4", cardType: "地点", description: "", title: "北衙", aliases: [] },
+      }),
+    );
+    expect(await sentBody(wire, "PATCH", "/concepts/k4")).toEqual({ title: "北衙旧署" });
+    await adopted(wire, "i1");
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardFields",
+      cardKind: "concept",
+      cardId: "k4",
+      before: { title: "北衙" },
+      after: { title: "北衙旧署" },
+    });
+    // 改名不顺手把旧名放进别名（作者界面改名时也不放）：一笔别名都没发，本地那张卡的别名还是空的。
+    expect(wire.filter((one) => one.method === "PATCH" && one.url.includes("/concepts/k4")).map((one) => JSON.parse(one.body ?? "{}"))).toEqual([
+      { title: "北衙旧署" },
+    ]);
+    expect(session().planWork.concepts.find((card) => card.id === "k4")).toMatchObject({ title: "北衙旧署", aliases: [] });
+  });
+
+  it("改设定卡的几格 · 改别名（E 单）：整份别名走合并器那一条（PATCH 带整份），记录两侧各一整份", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "card.fields",
+        target: { kind: "concept", id: "k4" },
+        payload: { aliases: ["北衙门", "文档房"] },
+        base: { exists: true, kind: "concept", id: "k4", cardType: "地点", description: "", title: "北衙", aliases: [] },
+      }),
+    );
+    expect(await sentBody(wire, "PATCH", "/concepts/k4")).toEqual({ aliases: ["北衙门", "文档房"] });
+    await adopted(wire, "i1");
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardFields",
+      cardKind: "concept",
+      cardId: "k4",
+      before: { aliases: [] },
+      after: { aliases: ["北衙门", "文档房"] },
+    });
+  });
+
+  it("改设定卡的几格 · 改两端 / 改方向（E 单）：PATCH /relations 带 aId / bId / directed，记录两侧同一组键", async () => {
+    // rel2：沈砚（k1）→ 巡夜司（k2），有向。改两端：巡夜司换成北衙（k4）。
+    const ends = await adoptOne(
+      structuralItem({
+        kind: "card.fields",
+        target: { kind: "relation", id: "rel2" },
+        payload: { aId: "k1", bId: "k4" },
+        base: { exists: true, kind: "relation", id: "rel2", cardType: "", value: "隶属", description: "沈砚是巡夜司夜官，受其旧例约束。", aId: "k1", bId: "k2", directed: true, aliases: [] },
+      }),
+    );
+    expect(await sentBody(ends, "PATCH", "/relations/rel2")).toEqual({ aId: "k1", bId: "k4" });
+    await adopted(ends, "i1");
+    expect((await sentBody(ends, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
+      kind: "cardFields",
+      cardKind: "relation",
+      cardId: "rel2",
+      before: { aId: "k1", bId: "k2" },
+      after: { aId: "k1", bId: "k4" },
+    });
+  });
+
+  it("改设定卡的几格 · 改方向、起点换到另一端（E 单）：一笔 PATCH 带方向和对调过的两端", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "card.fields",
+        target: { kind: "relation", id: "rel2" },
+        payload: { directed: true, aId: "k2", bId: "k1" },
+        base: { exists: true, kind: "relation", id: "rel2", cardType: "", value: "隶属", description: "沈砚是巡夜司夜官，受其旧例约束。", aId: "k1", bId: "k2", directed: true, aliases: [] },
+      }),
+    );
+    expect(await sentBody(wire, "PATCH", "/relations/rel2")).toEqual({ aId: "k2", bId: "k1", directed: true });
+    await adopted(wire, "i1");
+    expect(session().planWork.relations.find((card) => card.id === "rel2")).toMatchObject({ aId: "k2", bId: "k1", directed: true });
+  });
+
+  it("删概念卡（E 单）：DELETE /concepts/{id}?tombstone=1，不弹确认框；连带的关系卡本地一起没了；记录 `conceptRemove` + 墓碑 id", async () => {
+    const confirm = vi.spyOn(window, "confirm");
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "card.remove",
+        target: { kind: "concept", id: "k1" },
+        payload: {},
+        base: {
+          exists: true,
+          id: "k1",
+          title: "沈砚",
+          type: "人物",
+          relations: [
+            { id: "rel1", aId: "k1", bId: "k5", aTitle: "沈砚", bTitle: "程录事", value: "怀疑", type: "" },
+            { id: "rel2", aId: "k1", bId: "k2", aTitle: "沈砚", bTitle: "巡夜司", value: "隶属", type: "" },
+          ],
+          mentions: 2,
+        },
+      }),
+    );
+    await adopted(wire, "i1");
+    const removed = wire.find((one) => one.method === "DELETE");
+    expect(removed?.url).toMatch(/\/concepts\/k1\?tombstone=1$/);
+    // 不另弹确认框：卡面上已经写清连带删几张、正文里还有几处出场（同「关系删除」的采纳）。
+    expect(confirm).not.toHaveBeenCalled();
+    expect((await sentBody(wire, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
+      kind: "conceptRemove",
+      targetId: "k1",
+      tombstoneId: "stone-k1",
+    });
+    expect(session().planWork.concepts.some((card) => card.id === "k1")).toBe(false);
+    expect(session().planWork.relations.filter((card) => card.aId === "k1" || card.bId === "k1")).toEqual([]);
+    expect(screen.queryByText(/服务端删掉的是/)).toBeNull();
+    confirm.mockRestore();
   });
 
   it("hands a relation removal to session.deleteRelation —— DELETE 到那张卡自己身上", async () => {

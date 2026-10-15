@@ -2563,6 +2563,90 @@ describe("面板 · 结构族摆出来的样子", () => {
     已处理的那几条：画它当初提的那一笔（「前」是提议那一刻记下的 `base`）。~~拿现在的书重判~~：已采纳那一条现在的书已经就是改后那样，
     两头一样、一格都不剩——作者截图里那张只剩抬头和理由的卡就是这么来的。变异点：已处理那一支「前」取现在的书，这里红（「（不变）」）。
   */
+  /*
+    删概念卡（E 单，作者 10-15「建议做的全做」；CONTROL 定：卡上写明连带删几张关系卡、各是哪几张，正文里还有几处出场）自己一支卡面
+    （`ConceptRemoveRows`、`conceptRemoveFace`）。名字照查得到的写，不印任何 id。
+  */
+  const conceptRemove = (status: ChangeItemView["status"] = "pending", extra: Record<string, unknown> = {}) =>
+    item({
+      kind: "card.remove",
+      status,
+      target: { kind: "concept", id: "k1" },
+      payload: {},
+      base: {
+        exists: true,
+        id: "k1",
+        title: "沈砚",
+        type: "人物",
+        relations: [
+          { id: "01M4XG9MBKXHPRZTNFA4900001", aId: "k1", bId: "k5", aTitle: "沈砚", bTitle: "程录事", value: "怀疑", type: "" },
+          { id: "01M4XG9MBKXHPRZTNFA4900002", aId: "k2", bId: "k1", aTitle: "巡夜司", bTitle: "沈砚", value: "", type: "" },
+        ],
+        mentions: 3,
+        ...extra,
+      },
+    });
+  /** 书里现在两端有沈砚的那几张关系卡同提议那一刻（`ties`），这一条是 ready（be 裁决：不一样就算已变）。 */
+  const conceptBook = (ties: readonly string[] = ["01M4XG9MBKXHPRZTNFA4900001", "01M4XG9MBKXHPRZTNFA4900002"]) => ({
+    ...WORK,
+    concept: (id: string) => (id === "k1" ? { id, title: "沈砚", type: "人物" } : undefined),
+    conceptRelations: (id: string) => (id === "k1" ? ties : []),
+  });
+
+  it("删概念卡：删的是「名字（分类）」；连带删掉 K 张关系卡逐张「甲 — 乙：值」（`data-cascade-relations`）；正文里还有 M 处出场（`data-mentions`）", async () => {
+    stub([conceptRemove()]);
+    mount({}, "idle", { work: conceptBook() });
+    // 收着的那两行就说哪几张、出场几处，挂着同两个钩子（卡多半收着，作者点「应用」之前看见的就是这两行）。
+    const peek = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-card-peek]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(peek.querySelector("[data-cascade-relations]")?.textContent).toBe("连带删掉 2 张关系卡：沈砚 — 程录事：怀疑；巡夜司 — 沈砚");
+    expect(peek.querySelector("[data-mentions]")?.textContent).toBe("正文里还有 3 处出场（删卡不改正文）");
+    await expandCards();
+    const face = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-concept-remove-face]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(face.querySelector(".line-through")?.textContent).toBe("沈砚（人物）");
+    const cascade = face.querySelector<HTMLElement>("[data-cascade-relations]");
+    expect(cascade?.textContent).toContain("连带删掉 2 张关系卡");
+    expect([...(cascade?.querySelectorAll("li") ?? [])].map((one) => one.textContent)).toEqual(["沈砚 — 程录事：怀疑", "巡夜司 — 沈砚"]);
+    expect(face.querySelector("[data-mentions]")?.textContent).toBe("正文里还有 3 处出场（删卡不改正文）");
+    // 不印任何 id（作者 10-15）：关系卡的 id 是 ULID，卡上一个都不出现。
+    expect(face.closest("li")?.textContent).not.toMatch(/01M4XG9MBKXHPRZTNFA49/);
+  });
+
+  it("删概念卡：0 张关系卡、0 处出场那两行不写；收着的那两行也说得出删谁、连带几张", async () => {
+    stub([conceptRemove("pending", { relations: [], mentions: 0 })]);
+    mount({}, "idle", { work: conceptBook([]) });
+    const peek = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-card-peek]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(peek.textContent).toBe("概念卡：沈砚（人物） 删除");
+    await expandCards();
+    expect(document.querySelector("[data-cascade-relations]")).toBeNull();
+    expect(document.querySelector("[data-mentions]")).toBeNull();
+  });
+
+  it("删概念卡 · 已采纳（卡已经不在书里了）：照提议那一刻记下的画，连带的几张、出场几处照旧", async () => {
+    stub([conceptRemove("adopted")]);
+    mount({}, "idle", { work: WORK });
+    await expandCards();
+    const face = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-concept-remove-face]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(face.querySelector(".line-through")?.textContent).toBe("沈砚（人物）");
+    expect(face.querySelector("[data-cascade-relations]")?.textContent).toContain("连带删掉 2 张关系卡");
+    expect(face.querySelector("[data-mentions]")).not.toBeNull();
+  });
+
   it.each(["adopted", "rejected"] as const)("已处理（%s）：照样看得到改前 → 改后，「前」是提议那一刻的", async (status) => {
     stub([existence({ exists_until: null }, { from: null, until: "t4" }, status)]);
     // 现在的书：已采纳的那一条已经写进去了，退场就是一直在。

@@ -195,4 +195,24 @@ def search_work(
     return {"query": query, "truncated": len(hits) > limit, "hits": hits[:limit]}
 
 
-__all__ = ["DEFAULT_SEARCH_LIMIT", "MAX_SEARCH_RESULTS", "search_work"]
+def concept_mentions(work: Mapping[str, Any], concept: Mapping[str, Any]) -> int:
+    """一张概念卡在正文里出场几处：名字和每个别名逐个在各章正文里找，按（章，位置）去重。
+
+    同 `read_card` 的 appearances（`agent._read_appearances_result`）那一份的算法，数出来就是它回的条数：删卡那一句「正文里还有 N 处出场」
+    （E 单，CONTROL 定）和 AI 读卡读到的对得上。
+    """
+    terms = [str(concept.get("title", ""))] + [str(alias) for alias in concept.get("aliases") or []]
+    seen: set[tuple[str, int]] = set()
+    for chapter in work.get("chapters", []):
+        text = str(chapter.get("text", ""))
+        for term in terms:
+            if not term:
+                continue
+            start = 0
+            while (pos := text.find(term, start)) >= 0:
+                seen.add((str(chapter.get("id")), pos))
+                start = pos + len(term)
+    return len(seen)
+
+
+__all__ = ["DEFAULT_SEARCH_LIMIT", "MAX_SEARCH_RESULTS", "concept_mentions", "search_work"]

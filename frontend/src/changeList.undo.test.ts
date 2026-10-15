@@ -4,6 +4,7 @@ import {
   applicationOf,
   assessUndo,
   DELETED_FIELD,
+  ENDS_GONE,
   FIELD_VALUES_TOUCHED,
   LINE_ADD_HAS_NODES,
   LINE_SETTINGS_TOUCHED,
@@ -911,7 +912,8 @@ describe("改设定卡的几格（card.fields，作者 10-06）· 采纳记录�
     const recorded = one.application as Record<string, unknown>;
     expect(parseApplication({ ...recorded, before: { cardType: "人物" } })).toBeNull();
     expect(parseApplication({ ...recorded, before: {}, after: {} })).toBeNull();
-    expect(parseApplication({ ...recorded, before: { title: "x" }, after: { title: "y" } })).toBeNull();
+    // ~~概念卡 `{title}` 读不回来~~：E 单起概念卡改名是认得的一格；关系卡没有名字，那一种照旧读不回来。
+    expect(parseApplication({ ...recorded, cardKind: "relation", before: { title: "x" }, after: { title: "y" } })).toBeNull();
     expect(parseApplication({ ...recorded, before: { value: "a" }, after: { value: "b" } })).toBeNull();
     expect(parseApplication({ ...recorded, after: { cardType: 1, description: "" } })).toBeNull();
     // 关系卡可以有「值」。
@@ -950,6 +952,186 @@ describe("改设定卡的几格（card.fields，作者 10-06）· 采纳记录�
     expect(assessUndo(one, touched)).toEqual({
       outcome: "revertible",
       apply: { to: "cardFields", cardKind: "relation", id: "rel1", patch: { value: "怀疑" } },
+    });
+  });
+});
+
+/*
+ * E 单（作者 10-15「建议做的全做」）：`card.fields` 多出来的五格——改名、别名、两端、方向——的采纳记录与撤回；删概念卡（`conceptRemove`，带墓碑）的
+ * 采纳记录与撤回判定。
+ */
+describe("E 单 · 改名 / 别名 / 两端 / 方向（cardFields）· 采纳记录与撤回", () => {
+  /** 沈砚（k1）别名「老沈」；关系 rel1 沈砚 — 巡夜司（k1 → k2，无向）；另有一张 k3 可以换过去。 */
+  const book = (extra: { title?: string; aliases?: string[]; rel?: Partial<Relation>; concepts?: Concept[] } = {}) =>
+    work({
+      concepts: extra.concepts ?? [
+        concept("k1", { title: extra.title ?? "沈砚", aliases: extra.aliases ?? ["老沈"] }),
+        concept("k2"),
+        concept("k3"),
+      ],
+      relations: [relation("rel1", { aId: "k1", bId: "k2", directed: false, aliases: [], ...extra.rel })],
+    });
+
+  it("改名：记录只有 `title` 那一格（前是按下采纳那一刻的名字）；名字还是写进去时那个 → 写回旧名；作者又改过 → 撤不回", () => {
+    const one = adopt({ to: "cardFields", cardKind: "concept", id: "k1", patch: { title: "沈大人" } }, book(), book({ title: "沈大人" }));
+    expect(one.application).toEqual({ kind: "cardFields", cardKind: "concept", cardId: "k1", before: { title: "沈砚" }, after: { title: "沈大人" } });
+    expect(Object.keys(one.application as object).sort()).toEqual([...applicationContract.kinds["cardFields"].fields].sort());
+    expect(parseApplication(one.application)).toEqual(one.application);
+    expect(assessUndo(one, book({ title: "沈大人" }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardFields", cardKind: "concept", id: "k1", patch: { title: "沈砚" } },
+    });
+    expect(assessUndo(one, book({ title: "沈大人二" }))).toEqual({ outcome: "modified" });
+  });
+
+  it("改别名：记录两侧各一整份（数组）；撤回比整份（先后也算）——一样就写回原来那一份，作者加过一个就撤不回", () => {
+    const one = adopt(
+      { to: "cardFields", cardKind: "concept", id: "k1", patch: { aliases: ["老沈", "沈大人"] } },
+      book(),
+      book({ aliases: ["老沈", "沈大人"] }),
+    );
+    expect(one.application).toEqual({
+      kind: "cardFields",
+      cardKind: "concept",
+      cardId: "k1",
+      before: { aliases: ["老沈"] },
+      after: { aliases: ["老沈", "沈大人"] },
+    });
+    expect(parseApplication(one.application)).toEqual(one.application);
+    expect(assessUndo(one, book({ aliases: ["老沈", "沈大人"] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardFields", cardKind: "concept", id: "k1", patch: { aliases: ["老沈"] } },
+    });
+    expect(assessUndo(one, book({ aliases: ["沈大人", "老沈"] }))).toEqual({ outcome: "modified" });
+    expect(assessUndo(one, book({ aliases: ["老沈", "沈大人", "砚哥"] }))).toEqual({ outcome: "modified" });
+    // 别名那一格不是一串字：后端存不下，这一端也读不回来。
+    expect(parseApplication({ ...(one.application as object), after: { aliases: "老沈" } })).toBeNull();
+  });
+
+  it("改两端：记录两端一起（前是按下采纳那一刻的两端）；撤回时原来那一端的卡已经删了 → 撤不回，说为什么（不印 id）", () => {
+    const one = adopt(
+      { to: "cardFields", cardKind: "relation", id: "rel1", patch: { aId: "k1", bId: "k3" } },
+      book(),
+      book({ rel: { bId: "k3" } }),
+    );
+    expect(one.application).toEqual({
+      kind: "cardFields",
+      cardKind: "relation",
+      cardId: "rel1",
+      before: { aId: "k1", bId: "k2" },
+      after: { aId: "k1", bId: "k3" },
+    });
+    expect(assessUndo(one, book({ rel: { bId: "k3" } }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardFields", cardKind: "relation", id: "rel1", patch: { aId: "k1", bId: "k2" } },
+    });
+    // 原来那一端（k2）已经删了：写回去后端当场 422。
+    const gone = book({ rel: { bId: "k3" }, concepts: [concept("k1"), concept("k3")] });
+    expect(assessUndo(one, gone)).toEqual({ outcome: "modified", why: ENDS_GONE });
+    // 作者自己又把那一端换过：撤不回（D56）。
+    expect(assessUndo(one, book({ rel: { bId: "k1", aId: "k3" } }))).toEqual({ outcome: "modified" });
+    // 两端只给一头：后端存不下，这一端也读不回来。
+    expect(parseApplication({ ...(one.application as object), before: { aId: "k1" }, after: { aId: "k3" } })).toBeNull();
+  });
+
+  it("改方向（起点换到另一端，两端一起带）：记录三格；方向、两端都还是写进去时那样 → 三格一起写回", () => {
+    const one = adopt(
+      { to: "cardFields", cardKind: "relation", id: "rel1", patch: { directed: true, aId: "k2", bId: "k1" } },
+      book(),
+      book({ rel: { directed: true, aId: "k2", bId: "k1" } }),
+    );
+    expect(one.application).toEqual({
+      kind: "cardFields",
+      cardKind: "relation",
+      cardId: "rel1",
+      before: { directed: false, aId: "k1", bId: "k2" },
+      after: { directed: true, aId: "k2", bId: "k1" },
+    });
+    expect(assessUndo(one, book({ rel: { directed: true, aId: "k2", bId: "k1" } }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardFields", cardKind: "relation", id: "rel1", patch: { directed: false, aId: "k1", bId: "k2" } },
+    });
+    expect(assessUndo(one, book({ rel: { directed: false, aId: "k2", bId: "k1" } }))).toEqual({ outcome: "modified" });
+    // 方向不是真假：读不回来。
+    expect(parseApplication({ ...(one.application as object), after: { directed: "是", aId: "k2", bId: "k1" } })).toBeNull();
+    // 概念卡没有方向那一格：读不回来。
+    expect(
+      parseApplication({ kind: "cardFields", cardKind: "concept", cardId: "k1", before: { directed: false }, after: { directed: true } }),
+    ).toBeNull();
+  });
+});
+
+describe("E 单 · 删概念卡（conceptRemove）· 采纳记录与撤回", () => {
+  /** 删沈砚（k1）那一刻的墓碑：卡、它在 t1 的版本、一格字段值，连带的 rel1（k1 — k2，t1 那一刻有一版）。 */
+  const stone = (extra: Record<string, unknown> = {}): TombstoneRead => ({
+    kind: "conceptRemove",
+    targetId: "k1",
+    payload: {
+      concept: { id: "k1", title: "沈砚", type: "person", description: "", exists_from: "t1", exists_until: null, aliases_json: "[]" },
+      snapshots: [{ card_id: "k1", card_kind: "concept", time_point_id: "t1", text: "那一刻" }],
+      fieldValues: [{ card_id: "k1", card_kind: "concept", field_id: "f1", time_point_id: "", value_json: "\"x\"" }],
+      relations: [
+        {
+          relation: { id: "rel1", a_id: "k1", b_id: "k2", type: "", directed: 0, description: "", exists_from: null, exists_until: null },
+          snapshots: [{ card_id: "rel1", card_kind: "relation", time_point_id: "t1", text: "那一刻" }],
+          fieldValues: [],
+        },
+      ],
+      ...extra,
+    },
+  });
+  const removed = item({ kind: "conceptRemove", targetId: "k1", tombstoneId: "stone" }, { kind: "card.remove" });
+  /** 删掉之后：k1、rel1 都不在，k2 在，t1 在。 */
+  const after = () => work({ concepts: [concept("k2")], relations: [], timeNodes: [time("t1", null, 0)] });
+
+  it("记录同删除那一组：删的是谁 + 墓碑 id；没拿到墓碑 id 就记不下来；键集合逐字等于合同", () => {
+    const recorded = applicationOf({ to: "conceptRemove", id: "k1" }, work(), work(), { createdId: null, tombstoneId: "stone" });
+    expect(recorded).toEqual({ kind: "conceptRemove", targetId: "k1", tombstoneId: "stone" });
+    expect(Object.keys(recorded ?? {}).sort()).toEqual([...applicationContract.kinds["conceptRemove"].fields].sort());
+    expect(applicationContract.kinds["conceptRemove"].proposalKind).toBeNull();
+    expect(parseApplication(recorded)).toEqual(recorded);
+    expect(applicationOf({ to: "conceptRemove", id: "k1" }, work(), work(), NO_RECEIPT)).toBeNull();
+  });
+
+  it("撤回：卡、连带的关系卡都还空着、另一端还在、那几刻都还在 → 交给复原接口整套放回（不是撤回「概念新增」那条删卡的路）", () => {
+    expect(assessUndo(removed, after(), stone())).toEqual({ outcome: "revertible", apply: { to: "restoreRemoved", itemId: "i1" } });
+  });
+
+  it("撤回不了的几种：卡 id 又有了、连带的关系卡 id 又有了、关系卡另一端那张没了、那一刻没了、墓碑对不上、读不懂", () => {
+    expect(assessUndo(removed, work({ ...after(), concepts: [concept("k1"), concept("k2")] }), stone()).outcome).toBe("modified");
+    expect(assessUndo(removed, work({ ...after(), relations: [relation("rel1", { aId: "k2", bId: "k3" })] }), stone()).outcome).toBe(
+      "modified",
+    );
+    expect(assessUndo(removed, work({ ...after(), concepts: [] }), stone()).outcome).toBe("modified");
+    expect(assessUndo(removed, work({ ...after(), timeNodes: [] }), stone()).outcome).toBe("modified");
+    // 墓碑是别的一类、别的那张卡：不撤。
+    expect(assessUndo(removed, after(), { ...stone(), kind: "relationRemove" }).outcome).toBe("modified");
+    expect(assessUndo(removed, after(), { ...stone(), targetId: "k9" }).outcome).toBe("modified");
+    expect(assessUndo(removed, after(), null).outcome).toBe("modified");
+    // 连带的那一列读不懂：整条不撤（悄悄滤掉一张，撤回就少放回一张关系卡）。
+    expect(assessUndo(removed, after(), stone({ relations: [{ relation: "坏的" }] })).outcome).toBe("modified");
+    expect(assessUndo(removed, after(), stone({ relations: "坏的" })).outcome).toBe("modified");
+  });
+
+  it("「撤回概念新增」那条路照旧不带墓碑：交回的是 `cardRemove`，和删概念卡的撤回分开", () => {
+    const added = adopt(
+      {
+        to: "cardAdd",
+        cardKind: "concept",
+        cardId: "k9",
+        cardType: "person",
+        title: "k9",
+        description: "",
+        existsFrom: null,
+        existsUntil: null,
+        afterId: null,
+      },
+      work(),
+      work({ concepts: [concept("k1"), concept("k2"), concept("k9")] }),
+    );
+    expect(assessUndo({ ...added, kind: "card.add" }, work({ concepts: [concept("k1"), concept("k2"), concept("k9")] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardRemove", cardId: "k9" },
     });
   });
 });

@@ -52,7 +52,10 @@
     "set_description",
     "set_existence",
     "set_type",
-    "set_fields"
+    "set_fields",
+    "rename",
+    "set_aliases",
+    "remove"
   ],
   "propose_material": [
     "add",
@@ -73,7 +76,10 @@
   "propose_relation": [
     "add",
     "remove",
-    "set_value"
+    "set_value",
+    "set_ends",
+    "set_directed",
+    "set_aliases"
   ],
   "propose_story_line": [
     "add",

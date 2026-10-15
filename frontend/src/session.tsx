@@ -1356,7 +1356,11 @@ export type Session = {
     options?: { template?: boolean },
   ) => string;
   updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;
-  deleteConcept: (id: string) => void;
+  /**
+   * `option`（E 单）：采纳一条「概念删除」带墓碑删（`?tombstone=1`），对账过了交回墓碑 id（同 `deleteRelation`）。作者自己在卡片那一列点 ×、
+   * 撤回「概念新增」都不给，照旧不要墓碑。
+   */
+  deleteConcept: (id: string, option?: TombstoneWrite) => void;
   /**
    * 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。新建的关系未分类、线上没有字（作者 10-06 起 `type` 是分类、`value` 是线上的字）。
    *
@@ -1369,7 +1373,11 @@ export type Session = {
     id?: string,
     seed?: Partial<Pick<Relation, "type" | "value" | "directed">> & { fieldValues?: Record<string, FieldValue> },
   ) => string;
-  updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "value" | "directed">>) => void;
+  /**
+   * `aId` / `bId`（E 单）：采纳一条「关系两端修改」、或方向那一条起点换到另一端时两端对调——后端 `PATCH /relations` 早就收这两格（核两端在且不同）。
+   * 作者界面今天没有改两端的入口，只有这条路发。
+   */
+  updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "value" | "directed" | "aId" | "bId">>) => void;
   deleteRelation: (id: string, option?: TombstoneWrite) => void;
   /**
    * 换一张卡的分类（作者 10-06：分类清单与正文模板，`spec-card-categories.md`「模板怎么套」）：写进新分类名；卡当前「最初那一份」正文
@@ -4273,7 +4281,7 @@ function SessionState({
     });
   };
 
-  const deleteConcept = (id: string) => {
+  const deleteConcept = (id: string, option: TombstoneWrite = {}) => {
     // 这张卡身上可能还压着没发出去的正文编辑。不先发就会变成「先删后写」，
     // 那一笔回来是 404——顺序不对，不是内容不对（规格 2.4）。
     queue.flush();
@@ -4319,7 +4327,7 @@ function SessionState({
        * 起来才能发现两边对「谁该跟着走」的理解已经分家。
        */
       send: async () => {
-        const result = await deleteConceptWrite(id);
+        const result = await deleteConceptWrite(id, { tombstone: option.tombstone });
         if (result.ok && touchesCategories) refreshCardCategories();
         if (!result.ok) return result;
         const got = [...result.deleted].sort();
@@ -4333,6 +4341,8 @@ function SessionState({
             },
           };
         }
+        // 对账过了才交回墓碑 id（同 `deleteRelation`）：对不上的那一笔整笔回滚，交出去的墓碑指着一次没落定的删除。
+        if (option.tombstone === true) option.onTombstone?.(result.tombstoneId ?? null);
         return { ok: true, revision: result.revision };
       },
       confirm: (held) => ({
@@ -4398,7 +4408,7 @@ function SessionState({
 
   const updateRelation = (
     id: string,
-    patch: Partial<Pick<Relation, "type" | "value" | "directed">>,
+    patch: Partial<Pick<Relation, "type" | "value" | "directed" | "aId" | "bId">>,
   ) => {
     const was = relationsRef.current.find((card) => card.id === id);
     const carry =
@@ -7812,9 +7822,17 @@ function SessionState({
       }
     }
 
-    // 卡片：复原的关系、各卡在那几刻的版本、被清空的那一端登场 / 退场（只写回给了的那一端）。
+    /*
+      卡片：复原的概念卡、关系、各卡在那几刻的版本、被清空的那一端登场 / 退场（只写回给了的那一端）。
+      **概念卡先放回**（E 单，撤回「概念删除」）：连带删掉的关系卡两端指着它，后面几段（快照、字段值）按卡 id 往上打补丁，卡得先在。整张卡照回包
+      （同复原的关系卡，带着自己的描述、各刻版本、字段值、别名），接在那一列末尾——概念卡没有存下来的顺序（`insertConcept` 也是追加）。
+    */
+    const conceptIds = new Set(rows.concepts.map((card) => card.id));
     const relationIds = new Set(rows.relations.map((card) => card.id));
-    let nextConcepts: Concept[] = conceptsRef.current;
+    let nextConcepts: Concept[] = [
+      ...conceptsRef.current.filter((card) => !conceptIds.has(card.id)),
+      ...rows.concepts.map((card) => copyTensed(card as Concept)),
+    ];
     let nextRelations: Relation[] = [
       ...relationsRef.current.filter((card) => !relationIds.has(card.id)),
       ...rows.relations.map((card) => copyTensed(card as Relation)),

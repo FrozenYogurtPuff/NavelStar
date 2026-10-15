@@ -1,5 +1,5 @@
 {
-  "why": "清单上六十五类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。plan.node.move 是作者 10-07 起新记的形状；迁移之前记的老提议 payload 只有 after_id（同一层里换先后），读的那一侧照旧认。C2 B 步（10-10）：story_line.add 的 description / fields 是那之后新记的（总带，空也带），之前记的没有，所以算可省；plan.node.add、relation.add 的 values、plan.node.fields 的 values 只在给了字段值时才有；story_line.settings 是新一类，description、fields 各记各的（一条只改其中一样）。G 单（10-15）加了笔记、笔记文件夹那八类（note.*，四十七类到五十五类）：folderId / parentId 为 null 是最外层；删的两类 payload 是空的，删之前的样子在 base 里。10-15 分类工具（D）：card_category.* 五类，settings 的 description、template、fields 各记各的（一条只改其中一样）。H 单（10-15）加了参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类（六十类到六十五类）：material.edit 的 before / after 多一格 title（before 是提议那一刻三格的现值，after 只含要改的那几格）；beat.fields 的 before / after 恰好同一格（title / color / tailFollowing 之一）；time.folder.add 的 parentId / afterId 为 null 是最上层 / 排在最前；删资料、解散分组之前的样子在 base 里。",
+  "why": "清单上六十六类提议 payload 的形状（10-15 E 单加了 card.remove 删概念卡；card.fields 可省的键加了改名、别名、关系两端、方向那几格）；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。plan.node.move 是作者 10-07 起新记的形状；迁移之前记的老提议 payload 只有 after_id（同一层里换先后），读的那一侧照旧认。C2 B 步（10-10）：story_line.add 的 description / fields 是那之后新记的（总带，空也带），之前记的没有，所以算可省；plan.node.add、relation.add 的 values、plan.node.fields 的 values 只在给了字段值时才有；story_line.settings 是新一类，description、fields 各记各的（一条只改其中一样）。G 单（10-15）加了笔记、笔记文件夹那八类（note.*，四十七类到五十五类）：folderId / parentId 为 null 是最外层；删的两类 payload 是空的，删之前的样子在 base 里。10-15 分类工具（D）：card_category.* 五类，settings 的 description、template、fields 各记各的（一条只改其中一样）。H 单（10-15）加了参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类（六十类到六十五类）：material.edit 的 before / after 多一格 title（before 是提议那一刻三格的现值，after 只含要改的那几格）；beat.fields 的 before / after 恰好同一格（title / color / tailFollowing 之一）；time.folder.add 的 parentId / afterId 为 null 是最上层 / 排在最前；删资料、解散分组之前的样子在 base 里。",
   "kinds": {
     "chapter.rename": {"always": ["chapterId", "title"], "nullable": [], "omittable": []},
     "chapter.move": {"always": ["chapterId", "volumeId", "afterId"], "nullable": ["volumeId", "afterId"], "omittable": []},
@@ -31,10 +31,11 @@
     "card.add": {"always": ["id", "title", "type", "description", "exists_from", "exists_until"], "nullable": ["exists_from", "exists_until"], "omittable": ["values"]},
     "card.description": {"always": ["description"], "nullable": [], "omittable": []},
     "card.existence": {"always": [], "nullable": [], "omittable": ["exists_from", "exists_until"]},
-    "card.fields": {"always": [], "nullable": [], "omittable": ["cardType", "value", "description"]},
+    "card.fields": {"always": [], "nullable": [], "omittable": ["cardType", "value", "description", "title", "aliases", "aId", "bId", "directed"]},
     "card.field_values": {"always": ["at", "values"], "nullable": ["at"], "omittable": []},
     "relation.add": {"always": ["id", "type", "value", "description", "directed"], "nullable": [], "omittable": ["values"]},
     "relation.remove": {"always": [], "nullable": [], "omittable": []},
+    "card.remove": {"always": [], "nullable": [], "omittable": []},
     "text.replace": {"always": ["text", "draftIssues"], "nullable": [], "omittable": []},
     "text.insert": {"always": ["text", "draftIssues"], "nullable": [], "omittable": []},
     "chapter.outline": {"always": ["outline"], "nullable": [], "omittable": []},

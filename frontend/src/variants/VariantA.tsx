@@ -32,7 +32,7 @@ import {
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
 import { LAYER } from "../layers";
-import { ghostsAfter, liveFieldsOf, liveShadowOf } from "../liveShadow";
+import { ghostsAfter, liveCardOf, liveFieldsOf, liveShadowOf } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { PreviewManuscript } from "./PreviewManuscript";
@@ -1259,6 +1259,19 @@ function ConceptCard({
    * diff 时还能改，改的可能正是作者在审的那张卡（fe 浮窗卡片化设计里顺带查出来的，作者 09-29 同意修）。
    */
   const locked = session.liveLocked;
+  /**
+   * live 正画着改这张卡的名字（`card.fields` 的 `title`，E 单）：名字那一格只画前后（整格「旧的划掉、新的绿」，同分类那一格），输入框不挂
+   * （作者 10-15：「对应原始控件在diff界面中直接不显示」）。同输入框一样大一号字、一样的位置，标题那一行不跳。
+   */
+  const liveTitle = liveFieldsOf(session.liveLayers, concept.id).find((one) => one.key === "title");
+  /**
+   * 删这张卡（`card.remove`，E 单）：落点跳过来的就是这一张，抬头罩红、说一句「要删掉」（同 `RelationCard` 删关系那一档）——只画在左边那一列
+   * 那一行上，作者一跳过来看到的是一张没有任何记号的卡。
+   */
+  const mark = liveShadowOf(session.liveLayers, { in: "concepts" }, (id) => currentWork.concepts.find((one) => one.id === id)?.title).rows[
+    concept.id
+  ];
+  const removing = mark?.of === "removed" ? mark : undefined;
 
   return (
     <>
@@ -1271,20 +1284,34 @@ function ConceptCard({
         nowId={session.nowTimeId}
         onView={(id) => session.setWorldTimeId(id)}
         heading={
-          <div className="flex items-start gap-4">
+          <div className={`flex items-start gap-4 rounded-xl ${liveMarkClass(removing)}`}>
             <div className="min-w-0 flex-1">
               {/* 分类那一格（作者 10-06）：挑清单里的或打一个新名字，定下来才写、按 spec 套模板。~~「设定类型」那颗跟着每一下键盘写的胶囊~~。 */}
               <CardCategorySlot kind="concept" card={concept} />
-              <input
-                aria-label="设定标题"
-                readOnly={locked}
-                value={concept.title}
-                onChange={(event) => {
-                  if (locked) return;
-                  session.updateConcept(concept.id, { title: event.target.value });
-                }}
-                className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277] @max-[399px]:text-[30px]"
-              />
+              {liveTitle !== undefined ? (
+                <div
+                  data-live-card-title=""
+                  className="mt-3 w-full rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-2 font-serif text-[38px] font-semibold text-[#2d3733] @max-[399px]:text-[30px]"
+                >
+                  <LiveWholeDiff diff={liveTitle} />
+                </div>
+              ) : (
+                <input
+                  aria-label="设定标题"
+                  readOnly={locked}
+                  value={concept.title}
+                  onChange={(event) => {
+                    if (locked) return;
+                    session.updateConcept(concept.id, { title: event.target.value });
+                  }}
+                  className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277] @max-[399px]:text-[30px]"
+                />
+              )}
+              {removing !== undefined && (
+                <span className="mt-2 inline-block rounded bg-white/70 px-1.5 text-[12px] font-normal text-[#7c6f63]">
+                  {liveMarkLabel(removing)}
+                </span>
+              )}
             </div>
           </div>
         }
@@ -1327,6 +1354,51 @@ function RelationCard({
   const markLabel = liveMarkLabel(mark);
   /** 画着影子的时候这一栏写不出去。判据同别处——`session.liveLocked`。 */
   const locked = session.liveLocked;
+  /*
+    live 正画着改两端 / 方向（`card.fields` 的 `aId` / `bId` / `directed`，E 单）：那两颗端钮、「关系方向」那颗钮里**改了的那几颗只画前后**（整格
+    「旧的划掉、新的绿」，同分类那一格），原钮不挂；箭头跟着画成提议之后的方向（作者 10-15：「对应原始控件在diff界面中直接不显示」）。
+
+    方向那一条起点换到另一端时 payload 连两端一起带（两端对调）：那不是换了两张卡，两颗端钮照原样，箭头掉个头指回 a 端（`pointing: "left"`）——
+    画成两端各换一次，读起来像把沈砚换成了程录事、又把程录事换成了沈砚。
+  */
+  const cells = liveCardOf(session.liveLayers, relation.id);
+  const ends = cells?.ends;
+  const flipped = ends !== undefined && ends.after.aId === ends.before.bId && ends.after.bId === ends.before.aId;
+  const endChanged = (side: "aId" | "bId") => ends !== undefined && !flipped && ends.after[side] !== ends.before[side];
+  const direction = cells?.directed;
+  const arrowDirected = direction?.after ?? relation.directed;
+  /** 「关系方向」那颗钮上的字：有没有方向变了就是「有向 / 无向」；只是谁指向谁对调了，写「甲 → 乙」。 */
+  const directionWord = (directed: boolean, pair: { aId: string; bId: string }) =>
+    direction !== undefined && direction.before === direction.after && directed
+      ? `${conceptTitle(currentWork, pair.aId)} → ${conceptTitle(currentWork, pair.bId)}`
+      : directed
+        ? "有向"
+        : "无向";
+  const endButton = (side: "aId" | "bId", hook: "a" | "b") =>
+    ends !== undefined && endChanged(side) ? (
+      <span data-live-relation-end={hook} className="rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-1.5">
+        <LiveWholeDiff
+          diff={{
+            key: side,
+            label: "两端",
+            before: conceptTitle(currentWork, ends.before[side]),
+            after: conceptTitle(currentWork, ends.after[side]),
+            faint: cells?.faint,
+          }}
+        />
+      </span>
+    ) : (
+      <button
+        type="button"
+        onClick={() => {
+          session.setConceptId(relation[side]);
+          session.setSettingView("concept");
+        }}
+        className="hover:text-[#9a5a00]"
+      >
+        {conceptTitle(currentWork, relation[side])}
+      </button>
+    );
 
   return (
     <TensedEditor
@@ -1353,19 +1425,37 @@ function RelationCard({
                   </span>
                   <CardCategorySlot kind="relation" card={relation} />
                 </span>
-                <button
-                  type="button"
-                  aria-label="关系方向"
-                  onClick={() => {
-                    if (locked) return;
-                    session.updateRelation(relation.id, {
-                      directed: !relation.directed,
-                    });
-                  }}
-                  className="rounded-full border border-[#ded4c9] bg-white px-3 py-1 text-[12px] text-[#756b62] transition hover:border-[#c69745]"
-                >
-                  {relation.directed ? "有向" : "无向"}
-                </button>
+                {direction !== undefined ? (
+                  // 同那颗钮一样大（`px-3 py-1`、12px），这一行不跳。
+                  <span
+                    data-live-relation-direction=""
+                    className="whitespace-nowrap rounded-full border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-1 text-[12px] text-[#756b62]"
+                  >
+                    <LiveWholeDiff
+                      diff={{
+                        key: "directed",
+                        label: "方向",
+                        before: directionWord(direction.before, ends?.before ?? relation),
+                        after: directionWord(direction.after, ends?.after ?? relation),
+                        faint: cells?.faint,
+                      }}
+                    />
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="关系方向"
+                    onClick={() => {
+                      if (locked) return;
+                      session.updateRelation(relation.id, {
+                        directed: !relation.directed,
+                      });
+                    }}
+                    className="rounded-full border border-[#ded4c9] bg-white px-3 py-1 text-[12px] text-[#756b62] transition hover:border-[#c69745]"
+                  >
+                    {relation.directed ? "有向" : "无向"}
+                  </button>
+                )}
               </div>
               {/*
                 两端中间那一截：值写在箭头上面（`RelationArrow`），无向就是一根线。箭头上的字点了就地改（`RelationValueInline`）；锁着（画着
@@ -1375,16 +1465,7 @@ function RelationCard({
                 aria-label={relationLabel(currentWork, relation)}
                 className="mt-3 flex flex-wrap items-center gap-2 font-serif text-[30px] font-semibold text-[#2d3733]"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    session.setConceptId(relation.aId);
-                    session.setSettingView("concept");
-                  }}
-                  className="hover:text-[#9a5a00]"
-                >
-                  {conceptTitle(currentWork, relation.aId)}
-                </button>
+                {endButton("aId", "a")}
                 {markLabel !== undefined && (
                   <span className="rounded bg-white/70 px-1.5 text-[12px] font-normal text-[#7c6f63]">
                     {markLabel}
@@ -1393,7 +1474,9 @@ function RelationCard({
                 <RelationArrow
                   large
                   value={relation.value}
-                  directed={relation.directed}
+                  // 画着改方向：箭头是提议之后那个方向（两端对调那一种掉个头指回 a 端，见上）。
+                  directed={arrowDirected}
+                  pointing={flipped ? "left" : "right"}
                   editor={
                     locked ? undefined : (
                       <RelationValueInline
@@ -1410,16 +1493,7 @@ function RelationCard({
                     ) : undefined
                   }
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    session.setConceptId(relation.bId);
-                    session.setSettingView("concept");
-                  }}
-                  className="hover:text-[#9a5a00]"
-                >
-                  {conceptTitle(currentWork, relation.bId)}
-                </button>
+                {endButton("bId", "b")}
               </h2>
             </div>
           </div>

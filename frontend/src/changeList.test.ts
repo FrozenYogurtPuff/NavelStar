@@ -43,6 +43,14 @@ import {
   withProposedText,
   withPendingNames,
   existenceEnds,
+  // E 单（删概念卡、改名 / 别名 / 两端 / 方向）。
+  CASCADE_MOVED,
+  CASCADE_RELATIONS,
+  categoryNameOf,
+  conceptRemoveFace,
+  kindName,
+  MENTIONS_LEFT,
+  shapeOf,
   FAMILY_WORD,
   LINE_HAS_NODES,
   PLAN_MOVE_INTO_OWN_SUBTREE,
@@ -3016,11 +3024,233 @@ describe("改设定卡的几格（card.fields）· 判定", () => {
       cardFieldsItem({ payload: { value: "怀疑" } }),
       cardFieldsItem({ payload: {} }),
       cardFieldsItem({ payload: { description: "只有正文" } }),
-      cardFieldsItem({ payload: { cardType: "势力", title: "改名" } }),
+      // ~~`{ cardType: "势力", title: "改名" }`~~：E 单起 `title` 是认得的一格（概念卡改名），不认识的格换一个真不认识的。
+      cardFieldsItem({ payload: { cardType: "势力", color: "#fff" } }),
       cardFieldsItem({ payload: { cardType: 1 } }),
       cardFieldsItem({ base: { exists: true, kind: "plan.node", id: "k1", cardType: "人物", description: "" } }),
+      // E 单那几格放错了卡、形状不对：关系卡改名、概念卡改两端 / 方向、两端只给一头、别名不是一串字、方向不是真假、空名、两端同一张。
+      relationValueItem({ payload: { title: "改名" } }),
+      cardFieldsItem({ payload: { aId: "k1", bId: "k2" } }),
+      cardFieldsItem({ payload: { directed: true } }),
+      relationValueItem({ payload: { aId: "k1" } }),
+      cardFieldsItem({ payload: { aliases: "老沈" } }),
+      relationValueItem({ payload: { directed: "是" } }),
+      cardFieldsItem({ payload: { title: "  " } }),
+      relationValueItem({ payload: { aId: "k1", bId: "k1" } }),
     ];
     for (const one of bad) expect([one.payload, assess(one, cardFieldsWork()).outcome]).toEqual([one.payload, "unrecognised"]);
+  });
+});
+
+/*
+ * E 单（作者 10-15「建议做的全做」）：`card.fields` 多了改名、别名、两端、方向，新一类 `card.remove`（删概念卡）。形状照后端 `propose_card` /
+ * `propose_relation` 记下的：payload 只含改的那一格，base 多带 `title` / `aliases`，关系另有 `aId` / `bId` / `directed`。
+ */
+describe("E 单 · 改名 / 别名 / 两端 / 方向（card.fields）· 判定与卡面", () => {
+  const conceptBase = { exists: true, kind: "concept", id: "k1", cardType: "人物", description: "外貌：\n性格：", title: "沈砚", aliases: ["老沈"] };
+  const relationBase = {
+    exists: true,
+    kind: "relation",
+    id: "rel1",
+    cardType: "",
+    description: "",
+    value: "怀疑",
+    aId: "k1",
+    bId: "k2",
+    directed: true,
+    aliases: [],
+  };
+  const conceptItem = (payload: Record<string, unknown>) => cardFieldsItem({ payload, base: conceptBase });
+  const relationItem = (payload: Record<string, unknown>) =>
+    cardFieldsItem({ target: { kind: "relation", id: "rel1" }, payload, base: relationBase });
+  /** 三张概念卡（沈砚 k1、程录事 k2、巡夜司 k3），沈砚有别名「老沈」；关系 rel1 沈砚 → 程录事。 */
+  const book = (overrides: Partial<WorkText> = {}) => {
+    const titles: Record<string, string> = { k1: "沈砚", k2: "程录事", k3: "巡夜司" };
+    return cardFieldsWork({
+      concept: (id) =>
+        titles[id] === undefined ? undefined : { id, title: titles[id], type: id === "k1" ? "人物" : "", aliases: id === "k1" ? ["老沈"] : [] },
+      relation: (id) =>
+        id === "rel1" ? { id, aId: "k1", bId: "k2", type: "", value: "怀疑", directed: true, description: "", aliases: [] } : undefined,
+      ...overrides,
+    });
+  };
+  const faces = (verdict: ReturnType<typeof assess>) => {
+    if ((verdict.outcome !== "ready" && verdict.outcome !== "drifted") || verdict.detail.of !== "structural") {
+      throw new Error(`应该是几格字段：${verdict.outcome}`);
+    }
+    return verdict.detail;
+  };
+
+  it("改名：ready，卡上一行「标题：旧名 → 新名」；类名「概念改名」、抬头「旧名 → 新名」；照原样往下写", () => {
+    const one = conceptItem({ title: "沈大人" });
+    const verdict = assess(one, book());
+    expect(verdict).toMatchObject({ outcome: "ready", apply: { to: "cardFields", cardKind: "concept", id: "k1", patch: { title: "沈大人" } } });
+    expect(faces(verdict)).toEqual({
+      of: "structural",
+      before: { title: { label: "标题", value: "沈砚" } },
+      after: { title: { label: "标题", value: "沈大人" } },
+    });
+    expect(cardTitle(one, book())).toBe("概念改名：沈砚 → 沈大人");
+    // 作者在提议之后改过名：已经变过 · 标题，照给采纳。
+    const renamed = book({ concept: (id) => (id === "k1" ? { id, title: "沈三", type: "人物", aliases: ["老沈"] } : undefined) });
+    expect(assess(one, renamed)).toMatchObject({ outcome: "drifted", changedField: "标题" });
+  });
+
+  it("改别名：前后两份各一串（顿号连），空的写「没有别名」；类名按卡的真身分「概念别名修改 / 关系别名修改」；只比别名那一格", () => {
+    const one = conceptItem({ aliases: ["老沈", "沈大人"] });
+    expect(faces(assess(one, book()))).toEqual({
+      of: "structural",
+      before: { aliases: { label: "别名", value: "老沈" } },
+      after: { aliases: { label: "别名", value: "老沈、沈大人" } },
+    });
+    expect(cardTitle(one, book())).toBe("概念别名修改：沈砚");
+    const cleared = conceptItem({ aliases: [] });
+    expect(faces(assess(cleared, book())).after).toEqual({ aliases: { label: "别名", value: "没有别名" } });
+    const relation = relationItem({ aliases: ["猜疑"] });
+    expect(faces(assess(relation, book())).before).toEqual({ aliases: { label: "别名", value: "没有别名" } });
+    expect(cardTitle(relation, book())).toBe("关系别名修改：沈砚 → 程录事");
+    // 先后也算：作者把两个别名换了个先后，同一组字也是变过。
+    const reordered = book({ concept: (id) => (id === "k1" ? { id, title: "沈砚", type: "人物", aliases: ["老沈", "x"] } : undefined) });
+    expect(assess(one, reordered)).toMatchObject({ outcome: "drifted", changedField: "别名" });
+    // 名字变了不碍别名那一条（只比要改的那一格）。
+    const renamed = book({ concept: (id) => (id === "k1" ? { id, title: "沈三", type: "人物", aliases: ["老沈"] } : undefined) });
+    expect(assess(one, renamed).outcome).toBe("ready");
+  });
+
+  it("改两端：「甲 → 乙」→「甲 → 丙」，写卡名不印 id；类名「关系两端修改」；换成的那张卡不在书里 → 目标已经找不到", () => {
+    const one = relationItem({ aId: "k1", bId: "k3" });
+    const verdict = assess(one, book());
+    expect(verdict).toMatchObject({ outcome: "ready", apply: { to: "cardFields", cardKind: "relation", id: "rel1", patch: { aId: "k1", bId: "k3" } } });
+    expect(faces(verdict)).toEqual({
+      of: "structural",
+      before: { ends: { label: "两端", value: "沈砚 → 程录事" } },
+      after: { ends: { label: "两端", value: "沈砚 → 巡夜司" } },
+    });
+    expect(cardTitle(one, book())).toBe("关系两端修改：沈砚 → 程录事");
+    const gone = relationItem({ aId: "k1", bId: "01M4XG9MBKXHPRZTNFA4900001" });
+    const missing = assess(gone, book());
+    expect(missing.outcome).toBe("missing");
+    // 查不到的那一端不印编号（作者 10-15）。
+    expect(JSON.stringify(missing)).not.toContain("01M4XG9MBKXHPRZTNFA4900001");
+    expect(JSON.stringify(missing)).toContain("书里没有的一张设定卡");
+  });
+
+  it("改方向：「甲 → 乙」→「无方向」；起点换到另一端（两端一起带、对调）只摆「方向」一行「甲 → 乙」→「乙 → 甲」；类名都是「关系方向修改」", () => {
+    const off = relationItem({ directed: false });
+    expect(faces(assess(off, book()))).toEqual({
+      of: "structural",
+      before: { direction: { label: "方向", value: "沈砚 → 程录事" } },
+      after: { direction: { label: "方向", value: "无方向" } },
+    });
+    expect(cardTitle(off, book())).toBe("关系方向修改：沈砚 → 程录事");
+    const flip = relationItem({ directed: true, aId: "k2", bId: "k1" });
+    const verdict = assess(flip, book());
+    expect(verdict).toMatchObject({ outcome: "ready", apply: { patch: { directed: true, aId: "k2", bId: "k1" } } });
+    expect(faces(verdict)).toEqual({
+      of: "structural",
+      before: { direction: { label: "方向", value: "沈砚 → 程录事" } },
+      after: { direction: { label: "方向", value: "程录事 → 沈砚" } },
+    });
+    expect(cardTitle(flip, book())).toBe("关系方向修改：沈砚 → 程录事");
+    // 作者在提议之后自己点过「关系方向」：已经变过 · 方向。
+    const toggled = book({
+      relation: (id) => (id === "rel1" ? { id, aId: "k1", bId: "k2", type: "", value: "怀疑", directed: false, description: "", aliases: [] } : undefined),
+    });
+    expect(assess(off, toggled)).toMatchObject({ outcome: "drifted", changedField: "方向" });
+  });
+
+  it("类名表按改的是哪几格分（`kindName` 带 payload）；不带 payload 的老调用照旧是那一类的总名", () => {
+    expect(kindName("card.fields", "concept", { title: "x" })).toBe("概念改名");
+    expect(kindName("card.fields", "relation", { aliases: [] })).toBe("关系别名修改");
+    expect(kindName("card.fields", "relation", { aId: "a", bId: "b" })).toBe("关系两端修改");
+    expect(kindName("card.fields", "relation", { directed: true, aId: "a", bId: "b" })).toBe("关系方向修改");
+    expect(kindName("card.fields", "relation", { value: "x" })).toBe("关系修改");
+    expect(kindName("card.fields", "concept", { cardType: "x" })).toBe("概念分类修改");
+    expect(kindName("card.fields", "concept")).toBe("概念分类修改");
+    // 合成一行归堆的键：改名和改分类是两个堆。
+    expect(categoryNameOf("card.fields", conceptBase, { title: "x" })).not.toBe(categoryNameOf("card.fields", conceptBase, { cardType: "x" }));
+  });
+});
+
+describe("E 单 · 删概念卡（card.remove）· 判定与卡面", () => {
+  const base = {
+    exists: true,
+    id: "k1",
+    title: "沈砚",
+    type: "人物",
+    relations: [
+      { id: "rel1", aId: "k1", bId: "k2", aTitle: "沈砚", bTitle: "程录事", value: "怀疑", type: "" },
+      { id: "rel2", aId: "k3", bId: "k1", aTitle: "巡夜司", bTitle: "沈砚", value: "", type: "" },
+    ],
+    mentions: 3,
+  };
+  const removeItem = (overrides: Partial<ChangeItemView> = {}) =>
+    item({ id: "cr1", kind: "card.remove", target: { kind: "concept", id: "k1" }, payload: {}, base, ...overrides });
+  /** 书里现在两端有沈砚的关系卡：缺省同提议那一刻（rel1、rel2）。 */
+  const book = (title = "沈砚", ties: readonly string[] = ["rel1", "rel2"]) =>
+    cardFieldsWork({
+      concept: (id) => (id === "k1" ? { id, title, type: "人物" } : id === "k2" ? { id, title: "程录事", type: "" } : undefined),
+      conceptRelations: (id) => (id === "k1" ? ties : []),
+    });
+
+  it("卡在、名字没变：ready，卡上一行「概念卡：沈砚（人物）→ 删除」，交回 `conceptRemove`；类名「概念删除」、badge「设定卡 · 删除」", () => {
+    const verdict = assess(removeItem(), book());
+    expect(verdict).toMatchObject({ outcome: "ready", apply: { to: "conceptRemove", id: "k1" } });
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应该是几格字段");
+    expect(verdict.detail).toEqual({
+      of: "structural",
+      before: { removed: { label: "概念卡", value: "沈砚（人物）" } },
+      after: { removed: { label: "概念卡", value: "删除" } },
+    });
+    expect(cardTitle(removeItem(), book())).toBe("概念删除：沈砚");
+    expect(kindBadges("card.remove")).toEqual({ family: "card", act: "remove" });
+    expect(shapeOf("card.remove")).toBe("record");
+  });
+
+  it("名字和提议那一刻不一样：已经变过 · 概念卡（照给采纳）；卡不在了：目标已经找不到；target 不是概念卡：我暂时不认识", () => {
+    expect(assess(removeItem(), book("沈三"))).toMatchObject({ outcome: "drifted", changedField: "概念卡", apply: { to: "conceptRemove", id: "k1" } });
+    expect(assess(removeItem(), cardFieldsWork({ concept: () => undefined })).outcome).toBe("missing");
+    expect(assess(removeItem({ base: { exists: false, id: "k1" } }), book()).outcome).toBe("missing");
+    expect(assess(removeItem({ target: { kind: "relation", id: "rel1" } }), book()).outcome).toBe("unrecognised");
+    expect(assess(removeItem({ target: {} }), book()).outcome).toBe("unrecognised");
+  });
+
+  /*
+    be 裁决（10-15）：卡上写的「连带删掉 K 张关系卡」是作者点「应用」的依据，书里现在两端有这张卡的关系卡和提议那一刻记下的不是同几张，就算已变。
+    变异点：拿掉 `assessCardRemove` 里比连带那一道——下面几句判成 ready，红。
+  */
+  it("连带删掉的关系卡和提议那一刻不是同几张（之后多挂了一张 / 删掉了一张）：已经变过 · 连带删掉的关系卡，照给采纳；同几张、先后不同不算", () => {
+    expect(assess(removeItem(), book("沈砚", ["rel1", "rel2", "rel9"]))).toMatchObject({
+      outcome: "drifted",
+      changedField: CASCADE_MOVED,
+      apply: { to: "conceptRemove", id: "k1" },
+    });
+    expect(assess(removeItem(), book("沈砚", ["rel1"]))).toMatchObject({ outcome: "drifted", changedField: "连带删掉的关系卡" });
+    expect(assess(removeItem(), book("沈砚", ["rel2", "rel1"])).outcome).toBe("ready");
+    // 书里查不到连带的那几张（接线层没给这一格）：当成一张都没有，不是当成和提议那一刻一样放行。
+    expect(assess(removeItem(), cardFieldsWork({ concept: (id) => (id === "k1" ? { id, title: "沈砚", type: "人物" } : undefined) })).outcome).toBe(
+      "drifted",
+    );
+    // 本来就一张都没挂：两边都空，ready。
+    expect(assess(removeItem({ base: { ...base, relations: [] } }), book("沈砚", [])).outcome).toBe("ready");
+  });
+
+  it("卡面那一支：名字（分类）、连带删掉的关系卡逐张「甲 — 乙：值」（用 base 里那一刻的名字）、正文里还有几处出场；0 张 / 0 处就是空的", () => {
+    expect(conceptRemoveFace(removeItem(), book())).toEqual({
+      name: "沈砚",
+      shown: "沈砚（人物）",
+      relations: [
+        { id: "rel1", line: "沈砚 — 程录事：怀疑" },
+        { id: "rel2", line: "巡夜司 — 沈砚" },
+      ],
+      mentions: 3,
+    });
+    // 卡已经删了（已采纳之后）：名字照 base 写，不印 id。
+    expect(conceptRemoveFace(removeItem(), cardFieldsWork({ concept: () => undefined }))?.shown).toBe("沈砚（人物）");
+    expect(conceptRemoveFace(removeItem({ base: { ...base, relations: [], mentions: 0 } }), book())).toMatchObject({ relations: [], mentions: 0 });
+    expect(conceptRemoveFace(cardFieldsItem(), book())).toBeNull();
+    expect(CASCADE_RELATIONS(2)).toBe("连带删掉 2 张关系卡");
+    expect(MENTIONS_LEFT(3)).toBe("正文里还有 3 处出场（删卡不改正文）");
   });
 });
 

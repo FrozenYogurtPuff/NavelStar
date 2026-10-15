@@ -222,6 +222,13 @@ export type WorkText = {
    * 这一层手上没有整张卡表，接线层（`workTextOf`）数好了交过来。**可缺，缺了按 0 张算**：这一格是 D 补的，早先写下的夹具没有它。
    */
   categoryCardCount?: (kind: CardKind, name: string) => number;
+  /**
+   * 「两端有这张概念卡的关系卡现在有哪几张」（E 单，删概念卡）：外键会连带删掉的就是它们。两处问它：判定那一层拿它和提议那一刻记下的那几张比
+   * （不一样就算已变，`assessCardRemove`），live 里那几行跟着罩红（`liveTarget.ts` 的 `cascadeOf`）。这一层没有整张关系卡表，接线层
+   * （`workTextOf`）数好了交过来。**可缺，缺了就是一张都没有**（不是当成「和提议那一刻一样」放行）：这一格是 E 单补的，早先写下的夹具没有它。
+   * 卡面上「连带删掉几张、各是哪几张」照提议那一刻记下的写（`conceptRemoveFace`），不问它。
+   */
+  conceptRelations?: (conceptId: string) => readonly string[];
 };
 
 /**
@@ -362,8 +369,11 @@ export type StoryLineNow = {
 /**
  * 一张概念卡现在的样子：名字（关系那两端要的就是「它叫什么」）和分类（作者 10-06，可空 = 未分类；「改分类」那一类 `card.fields`
  * 拿它比漂移）。描述不在这里——那是 `cardTextAt` 的事，两样是两个问题。
+ *
+ * `aliases`（E 单，作者 10-15「建议做的全做」）：别名，「改别名」那一条（`card.fields` 的 `aliases`）拿它比漂移、卡上摆前后。**可缺，缺了
+ * 就是没有别名**：这一格是 E 单补的，别处早先写下的夹具没有它。接线层（`workTextOf`）总给。
  */
-export type ConceptNow = { id: string; title: string; type: string };
+export type ConceptNow = { id: string; title: string; type: string; aliases?: readonly string[] };
 
 /** 一条写作守则现在的样子。`enabled` 撤回「加进守则」时要问（§5.2）。 */
 export type WritingRuleNow = { id: string; text: string; enabled: boolean };
@@ -429,6 +439,8 @@ export type RelationNow = {
   value: string;
   directed: boolean;
   description: string;
+  /** 别名（E 单）。可缺的理由同 `ConceptNow.aliases`。 */
+  aliases?: readonly string[];
 };
 
 /**
@@ -551,7 +563,14 @@ export type ChangeApply =
     }
   | { to: "relationRemove"; id: string }
   /**
-   * 原地改一张设定卡的几格（`card.fields`）：分类、关系的值，换分类带出来的模板正文在同一条里（`patch.description`，写「最初那一份」）。
+   * 删一张概念卡（`card.remove`，E 单，作者 10-15「建议做的全做」）：采纳带墓碑（`?tombstone=1`），外键连带删掉的那几张关系卡一起记进墓碑，
+   * 撤回照它整套放回（`restoreRemoved`）。**和 `UndoApply.cardRemove` 不是一条路**：那一条是撤回「概念新增」，不要墓碑。不另弹确认框，同
+   * 「关系删除」的采纳——卡面上已经写清连带删几张、正文里还有几处出场。
+   */
+  | { to: "conceptRemove"; id: string }
+  /**
+   * 原地改一张设定卡的几格（`card.fields`）：分类、关系的值，换分类带出来的模板正文在同一条里（`patch.description`，写「最初那一份」）；
+   * E 单起还有改名、别名、关系两端、方向（见 `CardFieldsPatch`）。
    * `patch` 原样是提议的 payload（只含要改的键），撤回时是采纳记录的 `before`（同一组键）。接线层照原样写：**不再套一遍模板**——
    * 后端记提议时已经按规矩套好了，提议里的正文就是要写进去的那一份。
    */
@@ -881,14 +900,33 @@ export type MaterialEditPatch = { title?: string; body?: string; useWhen?: strin
 const MATERIAL_EDIT_KEYS = ["title", "body", "useWhen"] as const;
 
 /**
- * 「原地改设定卡的几格」（`card.fields`，作者 10-06）改得动的三格，键照提议 payload 和采纳记录（后端 `CARD_FIELD_KEYS`）：
+ * 「原地改设定卡的几格」（`card.fields`，作者 10-06）改得动的~~三格~~几格，键照提议 payload 和采纳记录（后端 `CARD_FIELD_KEYS`）：
  * `cardType` 是分类（同「新建设定卡」早就用的键）、`value` 是关系线上的字（概念卡没有这一格）、`description` 是卡「最初那一份」正文——
  * 只跟着换分类来（套模板带出来的那一份，同一条提议里），不单独出现。**都可缺**，缺的意思是「这一格不写」，同 `MaterialEditPatch`。
+ *
+ * E 单（作者 10-15「建议做的全做」）多了五格，键同作品里那几格（后端 `CARD_FIELD_KEYS` 同一笔加）：
+ * - `title`：概念卡改名（关系卡没有名字）。**旧名不进别名**——作者界面改名时也不放；
+ * - `aliases`：整份别名（字符串数组，`[]` 是清空），两种卡都有；
+ * - `aId` / `bId`：关系卡两端是哪两张概念卡，**总一起带**；
+ * - `directed`：关系卡有没有方向（真假）。起点换到现在的另一端时连两端一起带（`{directed, aId, bId}`，两端对调）。
  */
-export type CardFieldsPatch = { cardType?: string; value?: string; description?: string };
+export type CardFieldsPatch = {
+  cardType?: string;
+  value?: string;
+  description?: string;
+  title?: string;
+  aliases?: string[];
+  aId?: string;
+  bId?: string;
+  directed?: boolean;
+};
 
-/** 上面那三个键，全文件一处说了算。 */
-const CARD_FIELDS_KEYS = ["cardType", "value", "description"] as const;
+/** 上面那~~三~~八个键，全文件一处说了算。 */
+const CARD_FIELDS_KEYS = ["cardType", "value", "description", "title", "aliases", "aId", "bId", "directed"] as const;
+
+/** 只有关系卡有的那几格、只有概念卡有的那一格（后端 `CARD_FIELD_KEYS_RELATION_ONLY` / `_CONCEPT_ONLY`，采纳记录、提议 payload 都照这个认）。 */
+const RELATION_ONLY_CARD_FIELDS: readonly (keyof CardFieldsPatch)[] = ["value", "aId", "bId", "directed"];
+const CONCEPT_ONLY_CARD_FIELDS: readonly (keyof CardFieldsPatch)[] = ["title"];
 
 /**
  * 「原地改计划节点的几格」（`plan.node.fields`，作者 10-07）改得动的两格，键照提议 payload 和采纳记录（spec：`{title, timePointId}` 的
@@ -3273,8 +3311,24 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   // 设定卡那一格，作者在卡上看到的是「设定标题」（`VariantA.tsx` 的 `aria-label`）
   // ——同参考资料那一条，叫「标题」不叫「名字」。
   ["card.add", new Map([["title", "标题"]])],
-  // 改设定卡的几格（作者 10-06）：关系线上的字叫「值」（卡上那一格的小字）；`cardType`、`description` 同共用表。
-  ["card.fields", new Map([["value", "值"]])],
+  /*
+   * 改设定卡的几格（作者 10-06）：关系线上的字叫「值」（卡上那一格的小字）；`cardType`、`description` 同共用表。E 单那几格：名字那一格叫
+   * 「标题」（同 `card.add`，卡上是「设定标题」）；两端那两格合成一行「两端」，方向一行「方向」（键是采纳记录那几格，漂移那一句也认它们，
+   * 见 `cardFieldsFaces`）。
+   */
+  [
+    "card.fields",
+    new Map([
+      ["value", "值"],
+      ["title", "标题"],
+      ["aliases", "别名"],
+      ["aId", "两端"],
+      ["bId", "两端"],
+      ["directed", "方向"],
+    ]),
+  ],
+  // 删概念卡（E 单）：删的是哪一张卡，那一行叫「概念卡」。
+  ["card.remove", new Map([["removed", "概念卡"]])],
   // 改计划节点的几格（作者 10-07）：卡上一行一格「标题：…」「时间：…」（spec「live」那一节）。共用表里 `title` 叫「名字」（章那边）。
   ["plan.node.fields", new Map([["title", "标题"], ["timePointId", "时间"]])],
   /*
@@ -3772,13 +3826,14 @@ function materialEditSubject(
 }
 
 /**
- * `card.fields` —— 原地改一张设定卡的几格（作者 10-06：换分类、改关系线上的字；第 44 类）。
+ * `card.fields` —— 原地改一张设定卡的几格（作者 10-06：换分类、改关系线上的字；第 44 类。E 单 10-15 起：概念卡改名、两种卡改别名、关系卡
+ * 改两端 / 方向）。
  *
- * target `{kind, id}`，payload ⊆ `{cardType, value, description}`（一条只改分类或只改值；换分类按套模板规矩带出来的正文是同一条的
- * `description`），base `{exists, kind, id, cardType, description}`，关系另有 `value`。
+ * target `{kind, id}`，payload ⊆ `CARD_FIELDS_KEYS`（一条只改一样：分类、值、名字、别名、两端、方向；换分类按套模板规矩带出来的正文是同一条的
+ * `description`），base `{exists, kind, id, cardType, description, aliases}`，概念另有 `title`，关系另有 `value` / `aId` / `bId` / `directed`。
  *
- * **认哪张卡只看 `base`**（后端按 id 反查出来的真身），同 `card.description` / `card.existence`。判：卡不在 → `missing`；**只比要改的
- * 那几格**（现值 vs `base` 里的对应格）→ `drifted`，同 `material.edit`：作者动过另一格不妨碍这一笔落下去。
+ * **认哪张卡只看 `base`**（后端按 id 反查出来的真身），同 `card.description` / `card.existence`。判：卡不在、要换成的那一端不在书里 →
+ * `missing`；**只比要改的那几格**（现值 vs `base` 里的对应格）→ `drifted`，同 `material.edit`：作者动过另一格不妨碍这一笔落下去。
  */
 function assessCardFields(
   _target: Record<string, unknown>,
@@ -3795,39 +3850,179 @@ function assessCardFields(
     cardId === null ||
     cardId === "" ||
     patch === null ||
-    // 一条只改分类或只改值；正文只跟着换分类来，单独一格正文不是这一类（那是 `card.description`）。
-    (patch.cardType === undefined && patch.value === undefined) ||
-    (cardKind === "concept" && patch.value !== undefined)
+    !cardFieldsFit(patch, cardKind) ||
+    // 正文只跟着换分类来，单独一格正文不是这一类（那是 `card.description`）。~~一条只改分类或只改值~~：E 单起还有名字、别名、两端、方向。
+    !CARD_FIELDS_MAIN.some((one) => patch[one] !== undefined) ||
+    // 空名不是一次改名、两端是同一张卡不是一条关系：后端提议那一刻就拒了，走到这里是形状不对。
+    (patch.title !== undefined && patch.title.trim() === "") ||
+    (patch.aId !== undefined && patch.aId === patch.bId)
   ) {
     return { outcome: "unrecognised", kind };
   }
 
   const now = cardFieldsNow(cardKind, cardId, work);
-  if (!exists(base) || now === undefined) return recordMissing(kind, patch, work);
+  // 换两端：要换成的那两张概念卡得在书里——`PATCH /relations` 核两端在且不同，不在当场 422，是落不下去，不是「已经变过」。
+  const endsLand =
+    patch.aId === undefined || (work.concept(patch.aId) !== undefined && work.concept(patch.bId ?? "") !== undefined);
+  if (!exists(base) || now === undefined || !endsLand) {
+    return { outcome: "missing", detail: { of: "structural", after: cardFieldsFaces(null, patch, relationEndsOf(cardKind, cardId, work), work).after } };
+  }
 
   const keys = Object.keys(patch) as (keyof CardFieldsPatch)[];
-  const moved = keys.find((one) => now[one] !== str(base, one));
-  const before: Record<string, unknown> = {};
-  for (const one of keys) before[one] = now[one];
-  return recordVerdict(
-    kind,
-    before,
+  const moved = keys.find((one) => !sameCell(now[one], base[one]));
+  const before: CardFieldsPatch = pickCardFields(now, keys);
+  const detail = cardFieldsFaces(before, patch, relationEndsOf(cardKind, cardId, work), work);
+  return recordOutcome(detail, moved === undefined ? null : recordLabelOf(kind, moved), {
+    to: "cardFields",
+    cardKind,
+    id: cardId,
     patch,
-    work,
-    moved === undefined ? null : recordLabelOf(kind, moved),
-    { to: "cardFields", cardKind, id: cardId, patch },
-  );
+  });
 }
 
-/** payload / 采纳记录一侧的那几格：键 ⊆ `CARD_FIELDS_KEYS`、值都是字，至少一格；不是这个形状回 `null`。 */
+/** 这一类「改的是什么」的那几格（`description` 不算：它只跟着换分类来）。至少得有一格。 */
+const CARD_FIELDS_MAIN: readonly (keyof CardFieldsPatch)[] = ["cardType", "value", "title", "aliases", "aId", "directed"];
+
+/**
+ * 一格的值是不是那一格的形状（后端 `card_field_value_ok` 同一句）：别名是字的数组，方向是真假，别的都是字。
+ */
+function cardFieldValueOk(key: string, value: unknown): boolean {
+  if (key === "aliases") return isStringList(value);
+  if (key === "directed") return typeof value === "boolean";
+  return typeof value === "string";
+}
+
+/**
+ * payload / 采纳记录一侧的那几格：键 ⊆ `CARD_FIELDS_KEYS`、值都是那一格的形状（`cardFieldValueOk`），至少一格；不是这个形状回 `null`。
+ * 数组照收一份新的：这一份要原样进采纳记录，和 payload 共用同一个数组的话，谁改一下另一边跟着变。
+ */
 function cardFieldsSide(source: unknown): CardFieldsPatch | null {
   if (!isRecord(source)) return null;
-  const out: CardFieldsPatch = {};
+  const out: Record<string, unknown> = {};
   for (const [key, one] of Object.entries(source)) {
-    if (typeof one !== "string" || !(CARD_FIELDS_KEYS as readonly string[]).includes(key)) return null;
-    out[key as keyof CardFieldsPatch] = one;
+    if (!(CARD_FIELDS_KEYS as readonly string[]).includes(key) || !cardFieldValueOk(key, one)) return null;
+    out[key] = Array.isArray(one) ? [...one] : one;
   }
-  return Object.keys(out).length === 0 ? null : out;
+  return Object.keys(out).length === 0 ? null : (out as CardFieldsPatch);
+}
+
+/**
+ * 这几格放得上这种卡吗（后端 `_validate_application` 同一道）：概念卡没有值 / 两端 / 方向，关系卡没有名字；两端要么都在、要么都不在。
+ */
+function cardFieldsFit(patch: CardFieldsPatch, cardKind: CardKind): boolean {
+  const banned = cardKind === "concept" ? RELATION_ONLY_CARD_FIELDS : CONCEPT_ONLY_CARD_FIELDS;
+  if (banned.some((one) => patch[one] !== undefined)) return false;
+  return (patch.aId === undefined) === (patch.bId === undefined);
+}
+
+/** 两格一样吗：别名那一格比整份（先后也算），别的格 `===`。 */
+function sameCell(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) return isStringList(a) && isStringList(b) && sameList(a, b);
+  return a === b;
+}
+
+/** 只取这几格（同 `pick`，类型是 `CardFieldsPatch`）。别名那一格照收一份新的，理由同 `cardFieldsSide`。 */
+function pickCardFields(source: Required<CardFieldsPatch>, keys: readonly (keyof CardFieldsPatch)[]): CardFieldsPatch {
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    const value = source[key];
+    out[key] = Array.isArray(value) ? [...value] : value;
+  }
+  return out as CardFieldsPatch;
+}
+
+/** 一条关系现在的两端和方向（卡上「两端」「方向」那两行没改的那一侧借它）。不是关系卡、或者查不到是 `undefined`。 */
+type RelationEnds = { aId: string; bId: string; directed: boolean };
+
+function relationEndsOf(cardKind: CardKind, id: string, work: WorkText): RelationEnds | undefined {
+  if (cardKind !== "relation") return undefined;
+  const now = work.relation(id);
+  return now === undefined ? undefined : { aId: now.aId, bId: now.bId, directed: now.directed };
+}
+
+/**
+ * 一张概念卡在卡上叫什么：查得到写名字（空名写「未命名设定卡」）；查不到先问这条对话里还待处理的提议（`pendingName`），再不然**不印 id**
+ * （作者 10-15「删除一切莫名其妙出现的编号」）：长得像编号的说「书里没有的一张设定卡」，不像的（样书里的短 id）照旧原样。
+ */
+function conceptLabel(id: string, work: WorkText): string {
+  const title = work.concept(id)?.title;
+  if (title !== undefined) return title === "" ? UNNAMED_CONCEPT : title;
+  return work.pendingName?.(id) ?? (looksLikeId(id) ? "书里没有的一张设定卡" : id);
+}
+
+const UNNAMED_CONCEPT = "未命名设定卡";
+
+/** 别名那一行的值：顿号连成一串；一个都没有写「没有别名」——空着摆出来是一格空白，读不出「清空了」。 */
+export const NO_ALIASES = "没有别名";
+const aliasWords = (aliases: readonly string[] | undefined): string =>
+  aliases === undefined || aliases.length === 0 ? NO_ALIASES : aliases.join("、");
+
+/** 关系两端那一行：「甲 — 乙」，有向用「甲 → 乙」（同 `relationName`），写卡名。 */
+function endsWords(ends: { aId: string; bId: string }, directed: boolean, work: WorkText): string {
+  return `${conceptLabel(ends.aId, work)} ${directed ? "→" : "—"} ${conceptLabel(ends.bId, work)}`;
+}
+
+/** 方向那一行：「无方向」；有向写谁指向谁「甲 → 乙」。两端查不到（关系已经不在了）只说「有方向」。 */
+export const UNDIRECTED = "无方向";
+function directionWords(directed: boolean, ends: { aId: string; bId: string } | undefined, work: WorkText): string {
+  if (!directed) return UNDIRECTED;
+  return ends === undefined ? "有方向" : `${conceptLabel(ends.aId, work)} → ${conceptLabel(ends.bId, work)}`;
+}
+
+/**
+ * 「改设定卡几格」（`card.fields`）卡上那几行。**判定、采纳记录（已采纳那张卡）、目标找不到三处共用这一份**：
+ *
+ * - 分类、值、描述、名字照字面一格一行（`recordFaces`；名字那一行叫「标题」，「旧名」划掉 → 「新名」）；
+ * - 「别名」：前后两份各写成一串（顿号连），空的写「没有别名」（`aliasWords`）；
+ * - 「两端」：「甲 — 乙」→「甲 — 丙」，写卡名，不印 id（`endsWords`）；
+ * - 「方向」：「无方向」→「甲 → 乙」、「甲 → 乙」→「乙 → 甲」（`directionWords`）。方向那一条起点换到另一端时 payload 连两端一起带，卡上
+ *   **只摆「方向」这一行**——两端还是那两张卡，只是谁指向谁换了，再摆一行「两端」说的是同一件事。
+ *
+ * `before` 为 `null` 是「目标已经找不到」那一档：只摆后一侧（同 `recordMissing`）。`ends` 是那条关系现在的两端和方向（`relationEndsOf`）：
+ * 没改的那一侧（只改方向时的两端、只改两端时的箭头）借它；查不到就只说得出「有方向」。
+ */
+function cardFieldsFaces(
+  before: CardFieldsPatch | null,
+  after: CardFieldsPatch,
+  ends: RelationEnds | undefined,
+  work: WorkText,
+): StructuralDetail {
+  const plain = (side: CardFieldsPatch): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const key of ["cardType", "value", "description", "title"] as const) {
+      if (side[key] !== undefined) out[key] = side[key];
+    }
+    return out;
+  };
+  const faces = recordFaces("card.fields", before === null ? {} : plain(before), plain(after), work);
+  const rows = { before: { ...faces.before }, after: { ...faces.after } };
+  const add = (key: string, label: string, was: string, will: string) => {
+    if (before !== null) rows.before[key] = { label, value: was };
+    rows.after[key] = { label, value: will };
+  };
+  if (after.aliases !== undefined) {
+    add("aliases", recordLabelOf("card.fields", "aliases"), aliasWords(before?.aliases), aliasWords(after.aliases));
+  }
+  const pairOf = (side: CardFieldsPatch | null): { aId: string; bId: string } | undefined =>
+    side?.aId !== undefined && side.bId !== undefined ? { aId: side.aId, bId: side.bId } : ends;
+  if (after.directed !== undefined) {
+    add(
+      "direction",
+      recordLabelOf("card.fields", "directed"),
+      directionWords(before?.directed ?? false, pairOf(before), work),
+      directionWords(after.directed, pairOf(after), work),
+    );
+  } else if (after.aId !== undefined && after.bId !== undefined) {
+    const directed = ends?.directed ?? false;
+    const was = pairOf(before);
+    add(
+      "ends",
+      recordLabelOf("card.fields", "aId"),
+      was === undefined ? "" : endsWords(was, directed, work),
+      endsWords({ aId: after.aId, bId: after.bId }, directed, work),
+    );
+  }
+  return { of: "structural", before: rows.before, after: rows.after };
 }
 
 /**
@@ -3933,17 +4128,151 @@ function planNodeFieldsSide(source: unknown): PlanNodeFieldsPatch | null {
   return Object.keys(out).length === 0 ? null : out;
 }
 
-/** 这张卡现在那三格（概念卡的 `value` 恒空，用不上）。正文是「最初那一份」（`cardTextAt(…, null)`）。查不到回 `undefined`。 */
+/**
+ * 这张卡现在那~~三~~几格（概念卡的 `value` / 两端 / 方向、关系卡的名字恒空，用不上——`cardFieldsFit` 不让它们出现在那种卡的提议里）。
+ * 正文是「最初那一份」（`cardTextAt(…, null)`）。查不到回 `undefined`。
+ */
 function cardFieldsNow(cardKind: CardKind, id: string, work: WorkText): Required<CardFieldsPatch> | undefined {
   const description = work.cardTextAt(cardKind, id, null);
   if (description === undefined) return undefined;
   if (cardKind === "relation") {
     const now = work.relation(id);
-    return now === undefined ? undefined : { cardType: now.type, value: now.value, description };
+    return now === undefined
+      ? undefined
+      : {
+          cardType: now.type,
+          value: now.value,
+          description,
+          title: "",
+          aliases: [...(now.aliases ?? [])],
+          aId: now.aId,
+          bId: now.bId,
+          directed: now.directed,
+        };
   }
   const now = work.concept(id);
-  return now === undefined ? undefined : { cardType: now.type, value: "", description };
+  return now === undefined
+    ? undefined
+    : {
+        cardType: now.type,
+        value: "",
+        description,
+        title: now.title,
+        aliases: [...(now.aliases ?? [])],
+        aId: "",
+        bId: "",
+        directed: false,
+      };
 }
+
+/* ==========================================================================
+ * 删概念卡（`card.remove`，E 单，作者 10-15「建议做的全做」）
+ * ========================================================================== */
+
+/** 分类空着就是未分类（同卡上那颗胶囊空着时的叫法、`renderRecordValue` 的 `cardType`）。 */
+const UNCATEGORIZED_WORD = "未分类";
+
+/**
+ * `card.remove` —— 删一张概念卡（`propose_card` 的 `remove`）。
+ *
+ * target `{kind: "concept", id}`，payload `{}`，base `{exists, id, title, type, relations: [{id, aId, bId, aTitle, bTitle, value, type}],
+ * mentions}`——提议那一刻这张卡叫什么、什么分类，外键会连带删掉哪几张关系卡（两端那一刻的名字、线上的字），正文里出场几处（后端
+ * `concept_remove_base`，算法同 `read_card` 的出场）。
+ *
+ * 判：卡不在 → `missing`；名字和 base 不一样 → `drifted`（「已经变过 · 概念卡」），照给采纳——同 `relation.remove` 比分类 / 值：名字是「这还是
+ * 不是 AI 说的那一张」会变的那一格，描述改了不改变它是哪一张。
+ *
+ * **连带删掉的关系卡也比**（be 裁决，10-15）：书里现在两端有它的关系卡（`WorkText.conceptRelations`）和 `base.relations` 那几张的 id 不是同一组
+ * ——提议之后作者给它多挂了一张、或者删掉了一张——同样算已变（「已经变过 · 连带删掉的关系卡」），照给采纳。卡面上「连带删掉 K 张关系卡」是作者
+ * 点「应用」的依据，数对不上就不能当成原样去应用（同 `relation.remove` 分类 / 值一变就算已变的口径）。
+ *
+ * **走稿子那一族（`record`），不走结构族**（`relation.remove` 是结构族）：结构族每一行都得在前后端共读的 `structural-change-cases.json` 里有
+ * 用例，而这一类不进合并视图（同 `card.add`：一张要删的卡不和别的改动叠），进那张表只为凑形状。卡上那几行自己拼（`removed` 一行）；连带删
+ * 哪几张关系卡、正文里还有几处出场画在卡面那一支（`conceptRemoveFace`），那几句要挂钩子、不是「前 → 后」。
+ */
+function assessCardRemove(
+  target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "card.remove";
+  const id = str(target, "id");
+  const targetKind = target["kind"];
+  if (id === null || id === "" || (targetKind !== undefined && targetKind !== "concept")) {
+    return { outcome: "unrecognised", kind };
+  }
+  const label = recordLabelOf(kind, "removed");
+  const now = work.concept(id);
+  if (!exists(base) || now === undefined) {
+    return { outcome: "missing", detail: { of: "structural", after: { removed: { label, value: REMOVED } } } };
+  }
+  const was = str(base, "title");
+  const detail: StructuralDetail = {
+    of: "structural",
+    before: { removed: { label, value: conceptRemoveName(now.title, now.type) } },
+    after: { removed: { label, value: REMOVED } },
+  };
+  // 连带删掉的那几张（见抬头）：两组 id 比集合，先后不算。
+  const ties = new Set(work.conceptRelations?.(id) ?? []);
+  const listed = new Set(rowsOf(base["relations"]).map((row) => str(row, "id")));
+  const cascadeMoved = ties.size !== listed.size || [...listed].some((one) => one === null || !ties.has(one));
+  const drift = was !== now.title ? label : cascadeMoved ? CASCADE_MOVED : null;
+  return recordOutcome(detail, drift, { to: "conceptRemove", id });
+}
+
+/** 删概念卡那一条「已经变过」时说变的是哪一项：连带删掉的关系卡和提议那一刻不是同几张了。 */
+export const CASCADE_MOVED = "连带删掉的关系卡";
+
+/** 删的那一张在卡上怎么写：「沈砚（人物）」。空名写「未命名设定卡」，分类空着写「未分类」。 */
+function conceptRemoveName(title: string, type: string): string {
+  return `${title === "" ? UNNAMED_CONCEPT : title}（${type === "" ? UNCATEGORIZED_WORD : type}）`;
+}
+
+/**
+ * 删概念卡那张提议卡上要说的几件事（卡面那一支，`proposalFaces.tsx` 的 `ConceptRemoveRows`）：删的是哪一张（名字、分类）、**连带删掉的那几张
+ * 关系卡**（逐张「甲 — 乙：值」，用 base 里提议那一刻两端的名字和线上的字——卡删了以后那几张关系卡查不到，卡面照这个写）、**正文里还有几处
+ * 出场**（删卡不改正文）。待处理、已处理两种卡都画这一份（同 `existenceEnds`：已采纳之后卡已经不在了，照现在的书判一格都不剩）。
+ *
+ * 名字、分类先取书里现在那一张（作者提议之后改过名，卡上写的是现在要删的那一张），卡不在了退回 base。不是这一类、认不出 target：`null`。
+ */
+export type ConceptRemoveFace = {
+  readonly name: string;
+  /** 「沈砚（人物）」那一整串（`conceptRemoveName`）。 */
+  readonly shown: string;
+  readonly relations: readonly { readonly id: string; readonly line: string }[];
+  readonly mentions: number;
+};
+
+export function conceptRemoveFace(item: ChangeItemView, work: WorkText): ConceptRemoveFace | null {
+  if (item.kind !== "card.remove") return null;
+  const target = (item.target ?? {}) as Record<string, unknown>;
+  const base = (item.base ?? {}) as Record<string, unknown>;
+  const id = str(target, "id");
+  if (id === null || id === "") return null;
+  const now = work.concept(id);
+  const title = now?.title ?? str(base, "title") ?? conceptLabel(id, work);
+  const type = now?.type ?? str(base, "type") ?? "";
+  const end = (row: Record<string, unknown>, titleKey: string, idKey: string): string => {
+    const held = str(row, titleKey);
+    if (held !== null) return held === "" ? UNNAMED_CONCEPT : held;
+    const other = str(row, idKey);
+    return other === null ? UNNAMED_CONCEPT : conceptLabel(other, work);
+  };
+  const relations = rowsOf(base["relations"]).map((row, index) => {
+    const value = str(row, "value") ?? "";
+    return {
+      id: str(row, "id") ?? String(index),
+      line: `${end(row, "aTitle", "aId")} — ${end(row, "bTitle", "bId")}${value === "" ? "" : `：${value}`}`,
+    };
+  });
+  const mentions = typeof base["mentions"] === "number" && base["mentions"] > 0 ? base["mentions"] : 0;
+  return { name: title === "" ? UNNAMED_CONCEPT : title, shown: conceptRemoveName(title, type), relations, mentions };
+}
+
+/** 卡面上「连带删掉」那一句（`data-cascade-relations`）、「正文里还有」那一句（`data-mentions`）。0 张 / 0 处那一行不写。 */
+export const CASCADE_RELATIONS = (count: number): string => `连带删掉 ${count} 张关系卡`;
+export const MENTIONS_LEFT = (count: number): string => `正文里还有 ${count} 处出场（删卡不改正文）`;
 
 /* ==========================================================================
  * 设定卡的字段值（C2，作者 10-10）：`card.field_values`、带字段值的 `card.add`
@@ -7255,6 +7584,18 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     },
   ],
   /*
+   * 第 61 类（E 单，作者 10-15）：删一张概念卡，外键连带删掉它两端的关系卡。走这一族（不进合并视图），理由写在 `assessCardRemove` 上。同一张卡
+   * 的两版互为替代（`change-kind-lineages.json`）。
+   */
+  [
+    "card.remove",
+    {
+      shape: "record",
+      assess: assessCardRemove,
+      locate: locateNothing,
+    },
+  ],
+  /*
    * 第 46 类（C2，作者 10-10）：从某一刻起改一张设定卡的几格字段值。同 `card.fields` 走这一族（只比要改的那几格、卡上一格一行），不进
    * 合并视图。同一张卡、同一刻、改的同一组格子的几条才是互相替代的候选——分组在后端（`variantGroup` 按「卡 + 时刻 + 哪几格」）。
    */
@@ -7703,6 +8044,11 @@ type ProposalFacts = {
 type KindNaming = {
   /** 类名。设定卡那几类按目标（`base.kind`，后端反查出来的真身，同判定那一层）分两个名字。 */
   readonly name: string | CardSides;
+  /**
+   * 同一类里**按改的是哪几格**另给类名（E 单：`card.fields` 改名叫「概念改名」、改别名叫「概念别名修改 / 关系别名修改」……）。回 `undefined`
+   * 就是 `name` 那一个。只看 payload 有哪几个键，不看值：提议记下那一刻起它不会变（同 `base`，「回复」里合成一行归堆也拿它当键）。
+   */
+  readonly nameBy?: (payload: Record<string, unknown>) => string | CardSides | undefined;
   /** 标题名：类名后面那一截，这一条在动哪一个东西。 */
   readonly title: (facts: ProposalFacts, work: WorkText) => string | null;
 };
@@ -7790,7 +8136,35 @@ const KIND_NAMES = new Map<string, KindNaming>([
     {
       // 作者 10-06：概念卡只改得了分类；关系卡分类、值两样（改的是哪一格写在卡上那几行里）。
       name: { concept: "概念分类修改", relation: "关系修改" },
-      title: ({ base }, work) => cardName(base, work),
+      /*
+        E 单（10-15）：同一类，按改的是哪几格给名字（契约：改名 → 概念改名；别名 → 概念 / 关系别名修改；两端 → 关系两端修改；方向 → 关系方向修改）。
+        方向那一条起点换到另一端时连两端一起带，仍叫「关系方向修改」——它说的是谁指向谁，不是换了哪两张卡。分类、值那两个名字照旧。
+      */
+      nameBy: (payload) => {
+        if ("directed" in payload) return "关系方向修改";
+        if ("aId" in payload || "bId" in payload) return "关系两端修改";
+        if ("aliases" in payload) return { concept: "概念别名修改", relation: "关系别名修改" };
+        if ("title" in payload) return "概念改名";
+        return undefined;
+      },
+      // 改名同别的改名几类：「旧名 → 新名」，旧名取提议那一刻的（`base.title`）。别的照旧是卡名（关系是两端）。
+      title: ({ payload, base }, work) =>
+        typeof payload["title"] === "string"
+          ? renamed(str(base, "title") ?? cardName(base, work), payload["title"])
+          : cardName(base, work),
+    },
+  ],
+  [
+    "card.remove",
+    {
+      name: "概念删除",
+      // 取提议那一刻的名字（`base.title`），不从作品里查：删掉之后查不到，采纳前后抬头不该跟着跳（同章节删除）。base 里没有才查书。
+      title: ({ target, base }, work) => {
+        const was = str(base, "title");
+        if (was !== null && was !== "") return was;
+        const id = str(target, "id");
+        return id === null ? null : conceptLabel(id, work);
+      },
     },
   ],
   [
@@ -8103,6 +8477,8 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["card.description", { family: "card", act: "edit" }],
   ["card.existence", { family: "card", act: "edit" }],
   ["card.fields", { family: "card", act: "edit" }],
+  // 删概念卡（E 单）：设定卡 · 删除，同「关系删除」。
+  ["card.remove", { family: "card", act: "remove" }],
   ["card.field_values", { family: "card", act: "edit" }],
   ["time.point.add", { family: "time", act: "add" }],
   ["time.point.rename", { family: "time", act: "edit" }],
@@ -8179,19 +8555,28 @@ export const BADGED_KINDS: readonly string[] = [...KIND_BADGES.keys()];
  *
  * 「过程」里那一步（`toolSummary.ts`）手上只有工具参数，用这一个；手上有条目的用 `categoryNameOf`。
  */
-export function kindName(kind: string, cardKind?: string | null): string | null {
+export function kindName(kind: string, cardKind?: string | null, payload?: Readonly<Record<string, unknown>>): string | null {
   const naming = KIND_NAMES.get(kind);
   if (naming === undefined) return null;
-  if (typeof naming.name === "string") return naming.name;
-  return cardKind === "relation" ? naming.name.relation : naming.name.concept;
+  // 按改的是哪几格另给的名字（`nameBy`，E 单）。没给 payload（「过程」那一步的老调用）就是那一类的总名。
+  const name = (payload === undefined ? undefined : naming.nameBy?.(payload)) ?? naming.name;
+  if (typeof name === "string") return name;
+  return cardKind === "relation" ? name.relation : name.concept;
 }
 
 /**
  * 一条提议的类名，也是「回复」里合成一行归堆的键（类名不同就是不同的堆：概念描述修改和关系描述修改分开）。只要 `kind` 和
  * `base`——那一层手上只有工具返回里的快照（`ToolTrace.proposedKind` / `proposedItem.base`），这两格从记下那一刻起不会变。
+ *
+ * `payload`（E 单）：`card.fields` 按改的是哪几格分名字（`KindNaming.nameBy`）——改名和改别名是两个堆，合成一行的抬头才不会把一条改名说成
+ * 「概念分类修改」。快照里 payload 的**键**同样从记下那一刻起不会变（作者「改一改」改的是值）。
  */
-export function categoryNameOf(kind: string, base: Record<string, unknown>): string | null {
-  return kindName(kind, str(base, "kind"));
+export function categoryNameOf(
+  kind: string,
+  base: Readonly<Record<string, unknown>>,
+  payload?: Readonly<Record<string, unknown>>,
+): string | null {
+  return kindName(kind, str(base as Record<string, unknown>, "kind"), payload);
 }
 
 /**
@@ -8206,7 +8591,7 @@ export function cardNameParts(
   const naming = KIND_NAMES.get(item.kind);
   if (naming === undefined) return null;
   const base = item.base as Record<string, unknown>;
-  const name = categoryNameOf(item.kind, base) as string;
+  const name = categoryNameOf(item.kind, base, (item.payload ?? {}) as Record<string, unknown>) as string;
   const facts: ProposalFacts = {
     target: item.target as Record<string, unknown>,
     payload: item.payload as Record<string, unknown>,
@@ -8323,7 +8708,7 @@ export type SettledShow =
 export function settledShow(item: ChangeItemView, work: WorkText): SettledShow {
   if (item.status === "adopted") {
     const application = parseApplication(item.application);
-    const recorded = application === null ? null : recordedDetail(application, work);
+    const recorded = application === null ? null : recordedDetail(application, work, (item.base ?? {}) as Record<string, unknown>);
     if (recorded !== null) return { of: "detail", detail: recorded };
   }
   const spec = CHANGE_KINDS.get(item.kind);
@@ -8342,8 +8727,13 @@ export function settledShow(item: ChangeItemView, work: WorkText): SettledShow {
   }
 }
 
-/** 采纳记录里记着前后两版的那几种，照记录画。别的回 `null`（记录里没有可画的「前」）。 */
-function recordedDetail(application: Application, work: WorkText): ChangeDetail | null {
+/**
+ * 采纳记录里记着前后两版的那几种，照记录画。别的回 `null`（记录里没有可画的「前」）。
+ *
+ * `base`（E 单）：删概念卡那一条的记录里只有卡 id 和墓碑 id，卡删了以后书里查不到它叫什么——名字、分类照提议那一刻记下的（`base.title` /
+ * `base.type`）写。别的类不看它。
+ */
+function recordedDetail(application: Application, work: WorkText, base: Record<string, unknown> = {}): ChangeDetail | null {
   switch (application.kind) {
     case "chapter":
       return textDetail(
@@ -8358,8 +8748,26 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
       return recordFaces("chapter.rename", application.before, application.after, work);
     case "materialEdit":
       return recordFaces("material.edit", application.before, application.after, work);
+    // E 单起记录里还有名字、别名、两端、方向：同判定那一层一份画法（`cardFieldsFaces`），没改的那一侧（只改方向时的两端）借那条关系现在的样子。
     case "cardFields":
-      return recordFaces("card.fields", application.before, application.after, work);
+      return cardFieldsFaces(
+        application.before,
+        application.after,
+        relationEndsOf(application.cardKind, application.cardId, work),
+        work,
+      );
+    /*
+      删概念卡（E 单）：删的是哪一张——卡已经不在书里了，名字、分类照提议那一刻记下的写（`base`）；连带删掉的关系卡、正文出场画在卡面那一支
+      （`conceptRemoveFace`）。
+    */
+    case "conceptRemove": {
+      const label = recordLabelOf("card.remove", "removed");
+      return {
+        of: "structural",
+        before: { removed: { label, value: conceptRemoveName(str(base, "title") ?? "", str(base, "type") ?? "") } },
+        after: { removed: { label, value: REMOVED } },
+      };
+    }
     // 改字段值（C2）：记录里那几格的前后，名字、选项文字照现在的分类清单翻（选项改了文字，值存的是 id，照样翻得出来）。
     case "cardFieldValues": {
       const defOf = (fieldId: string) => fieldDefIn(work.cardCategories, application.cardKind, fieldId);
@@ -9750,10 +10158,17 @@ export type Application =
   | { kind: "planNodeFields"; planNodeId: string; before: PlanNodeFieldsPatch; after: PlanNodeFieldsPatch }
   /**
    * 删除那五类，同形：删的是谁 + 墓碑 id。章与节拍两类是提议卡 S6 接的（合同 `design.md §6.1.1` 第 4、8 类
-   * ④「和协作栏删除三类同形」）。
+   * ④「和协作栏删除三类同形」）。删概念卡（`conceptRemove`，E 单）同形，墓碑里连着外键连带删掉的那几张关系卡。
    */
   | {
-      kind: "timePointRemove" | "planNodeRemove" | "relationRemove" | "chapterRemove" | "beatRemove" | "planNodeRefRemove";
+      kind:
+        | "timePointRemove"
+        | "planNodeRemove"
+        | "relationRemove"
+        | "conceptRemove"
+        | "chapterRemove"
+        | "beatRemove"
+        | "planNodeRefRemove";
       targetId: string;
       tombstoneId: string;
     }
@@ -9787,7 +10202,9 @@ export type Application =
     }
   /**
    * 改设定卡的几格（`card.fields`，作者 10-06）。同 `materialEdit`：`before` / `after` **同一组键**，就是这一笔真的写了的那几格
-   * （`cardType` / `value` / `description` 的子集，概念卡没有 `value`）；`before` 是按下采纳那一刻卡上的值。撤回 = 原样写回 `before`。
+   * （`CARD_FIELDS_KEYS` 的子集；~~`cardType` / `value` / `description` 的子集~~，E 单起多了名字、别名、两端、方向。概念卡没有 `value` /
+   * 两端 / 方向，关系卡没有名字，两端总一起带）；`before` 是按下采纳那一刻卡上的值，`after` 原样是提议的 payload（后端采纳绑定
+   * `after == payload`，E 单起还核 `cardId` / `cardKind` == 提议 target）。撤回 = 原样写回 `before`。
    */
   | {
       kind: "cardFields";
@@ -10254,6 +10671,7 @@ export function parseApplication(value: unknown): Application | null {
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
+    case "conceptRemove":
     case "chapterRemove":
     case "beatRemove":
     case "planNodeRefRemove":
@@ -10289,7 +10707,10 @@ export function parseApplication(value: unknown): Application | null {
         ? (v as Application)
         : null;
     case "cardFields": {
-      // 同后端 `_validate_application`：两侧同一组键、不空、⊆ 三格、都是字，概念卡没有 `value`。
+      /*
+        同后端 `_validate_application`：两侧同一组键、不空、⊆ `CARD_FIELDS_KEYS`、每一格是那一格的形状（别名是字的数组、方向是真假、别的是字），
+        概念卡没有值 / 两端 / 方向、关系卡没有名字，两端要么都在要么都不在（`cardFieldsFit`）。~~⊆ 三格、都是字，概念卡没有 `value`~~：E 单。
+      */
       const before = cardFieldsSide(v.before);
       const after = cardFieldsSide(v.after);
       return isCardKind(v.cardKind) &&
@@ -10297,7 +10718,7 @@ export function parseApplication(value: unknown): Application | null {
         before !== null &&
         after !== null &&
         sameList(Object.keys(before).sort(), Object.keys(after).sort()) &&
-        (v.cardKind === "relation" || before.value === undefined)
+        cardFieldsFit(before, v.cardKind)
         ? (v as Application)
         : null;
     }
@@ -10738,6 +11159,25 @@ function cardIn(work: UndoWork, kind: CardKind, id: string): Concept | Relation 
 }
 
 /**
+ * 一张卡上 `card.fields` 改得动的那几格现在是什么（采纳记录的 `before`、撤回判定的「现在」，同判定那一层的 `cardFieldsNow`）。卡上的分类叫
+ * `type`、记录里叫 `cardType`；那种卡没有的格给空值（`cardFieldsFit` 不让它们进记录）。
+ */
+function cardFieldsOfCard(card: Concept | Relation): Required<CardFieldsPatch> {
+  const relation = "aId" in card ? card : null;
+  return {
+    cardType: card.type,
+    value: relation?.value ?? "",
+    description: card.description,
+    title: relation === null ? (card as Concept).title : "",
+    // 早先写下的夹具里有不带这一格的卡（类型上必有）：缺了当没有别名，不当场抛。
+    aliases: [...(card.aliases ?? [])],
+    aId: relation?.aId ?? "",
+    bId: relation?.bId ?? "",
+    directed: relation?.directed ?? false,
+  };
+}
+
+/**
  * 一格字段在某一刻解析出来的值——**就是 `model.ts` 的 `fieldValueAt`**，这一层不另写「往前找最近一次」。撤回那一层手上没有整份 `Work`，
  * 而那一算只看时间轴那一张（先后、卡那一刻在不在场：`timeOrder` / `standingAt` 都只读 `timeNodes`），所以只递这一张进去。
  */
@@ -10956,17 +11396,13 @@ export function applicationOf(
       // 同 `materialEdit`：`before` 只取这一笔真的要写的那几格，值从按下采纳那一刻的作品上取（`type` 在卡上叫 `type`、记录里叫 `cardType`）。
       const card = cardIn(before, apply.cardKind, apply.id);
       if (card === undefined) return null;
-      const now: Required<CardFieldsPatch> = {
-        cardType: card.type,
-        value: "value" in card ? card.value : "",
-        description: card.description,
-      };
       return {
         kind: "cardFields",
         cardKind: apply.cardKind,
         cardId: apply.id,
-        before: pick(now, Object.keys(apply.patch)) as CardFieldsPatch,
-        after: { ...apply.patch },
+        before: pickCardFields(cardFieldsOfCard(card), Object.keys(apply.patch) as (keyof CardFieldsPatch)[]),
+        // 原样是 payload（后端绑定比 `after == payload`）；别名那一格照收一份新的（`cardFieldsSide` 头上）。
+        after: pickCardFields(apply.patch as Required<CardFieldsPatch>, Object.keys(apply.patch) as (keyof CardFieldsPatch)[]),
       };
     }
     case "cardFieldValues": {
@@ -11174,6 +11610,8 @@ export function applicationOf(
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
+    // 删概念卡（E 单）同这一组：墓碑 id 没拿到（没带 `?tombstone=1`、或回包里没有）就记不下来。
+    case "conceptRemove":
       return receipt.tombstoneId === null
         ? null
         : { kind: apply.to, targetId: apply.id, tombstoneId: receipt.tombstoneId };
@@ -11559,12 +11997,13 @@ export type UndoApply =
       childIds: string[];
     }
   /**
-   * 撤回一条「新建设定卡」= 删掉它（§5.2）。
+   * 撤回一条「新建设定卡」= 删掉它（§5.2），**不带墓碑**、不弹确认框（判定那一层要求级联为空才给这一支）。
    *
-   * **和 `materialRemove` 同一条道理，摆在这里不摆在 `ChangeApply` 上**：十六类里没有
+   * ~~**和 `materialRemove` 同一条道理，摆在这里不摆在 `ChangeApply` 上**：十六类里没有
    * `card.remove`——AI 提不出「把这张设定卡删了」（`propose_card` 只有 `add` /
-   * `set_description` / `set_existence` 三支）。判据是「这一类是不是一条提议」，不是
-   * 「它是不是一次删除」。
+   * `set_description` / `set_existence` 三支）。~~ E 单（作者 10-15）起 AI 提得出了：`card.remove` 是第 61 类，采纳走的是
+   * `ChangeApply.conceptRemove`（带墓碑、撤回照墓碑整套放回）。这一支照旧只在撤回「概念新增」里出现、照旧摆在这里——两条路后果不一样
+   * （一条要墓碑、一条不要），并成一支就得在接线层再按「是不是撤回」分一次岔。判据仍是「这一类是不是一条提议」，不是「它是不是一次删除」。
    */
   | { to: "cardRemove"; cardId: string }
   /**
@@ -11670,6 +12109,11 @@ export const LINE_ADD_HAS_NODES = (count: number): string =>
 /** 撤回「卷新增」撤不回时那一句：卷里有章就删不掉。 */
 export const VOLUME_ADD_HAS_CHAPTERS = (count: number): string =>
   `这一卷里已经有 ${count} 章了，撤回要删掉这一卷；先把章移到别的卷，才能撤回`;
+/**
+ * 撤回「改关系两端」（E 单）撤不回时那一句：原来那两张概念卡有一张已经删了，两端改不回去。不说是哪一张——它已经不在书里，叫不出名字，
+ * 也不印 id（作者 10-15）。
+ */
+export const ENDS_GONE = "原来那两端里有一张概念卡已经不在了，两端改不回去，所以不能撤回";
 /** 撤回挪动那两类时，那一组的成员和采纳那时不一样了：排不回原来的顺序。 */
 /** 撤回「改章名」、而采纳之前这一章没有名字时，卡上那一句。 */
 export const CHAPTER_WAS_UNNAMED = "这一章采纳之前没有名字，章名改不回「没有名字」，所以不能撤回";
@@ -11799,7 +12243,11 @@ function undoPlanNodeRemove(now: UndoWork, payload: Record<string, unknown>): bo
   });
 }
 
-function undoRelationRemove(now: UndoWork, payload: Record<string, unknown>): boolean {
+/**
+ * `returning`：复原删概念卡（`conceptRemove`，E 单）时，连带的关系卡指着那张卡的那一端跟着一起放回来，不算「端点没了」（同后端
+ * `validate_relation` 的 `returning_concept`）。
+ */
+function undoRelationRemove(now: UndoWork, payload: Record<string, unknown>, returning: string | null = null): boolean {
   if (!isRecord(payload.relation)) return false;
   const row = payload.relation;
   const id = cell(row, "id");
@@ -11807,7 +12255,7 @@ function undoRelationRemove(now: UndoWork, payload: Record<string, unknown>): bo
   const bId = cell(row, "b_id");
   if (typeof id !== "string" || typeof aId !== "string" || typeof bId !== "string") return false;
   if (now.relations.some((relation) => relation.id === id)) return false;
-  if (![aId, bId].every((end) => now.concepts.some((concept) => concept.id === end))) return false;
+  if (![aId, bId].every((end) => end === returning || now.concepts.some((concept) => concept.id === end))) return false;
   const pointExists = (at: string | null | undefined) =>
     at === null || (typeof at === "string" && now.timeNodes.some((node) => node.id === at));
   if (!pointExists(cell(row, "exists_from")) || !pointExists(cell(row, "exists_until"))) return false;
@@ -11820,6 +12268,43 @@ function undoRelationRemove(now: UndoWork, payload: Record<string, unknown>): bo
 /** 墓碑里的一列行：是数组、而且每一个都是对象。一个读不懂就整列读不懂——`rowsOf` 会把它悄悄滤掉，这两类不许。 */
 const rowList = (value: unknown): Record<string, unknown>[] | null =>
   Array.isArray(value) && value.every(isRecord) ? value : null;
+
+/**
+ * 撤回「删概念卡」前，前端先判一遍（E 单）。**一条一条对着后端 `tombstone.py` 的 `validate_concept`**：
+ *
+ * - 卡的 id 现在不在书里（`concept still exists`）；
+ * - 它的登场 / 退场那两刻（不设限的除外）、各刻的描述版本、各刻写过的字段值都还在时间轴上（`… time point is missing`）；
+ * - 连带删掉的每一张关系卡：id 现在不在、另一端那张概念卡还在、它自己的那几刻还在——同 `undoRelationRemove`，指着这张卡的那一端跟着一起
+ *   回来，不查（`returning`）。
+ *
+ * 墓碑的键是后端那几张表的蛇形那一面（`capture_concept`：`concept` 那一行原样、`snapshots` / `fieldValues` 两列、`relations` 每一项同
+ * 「关系删除」的墓碑）。读不懂一格就回 `false`（「已经修改，无法撤回」），不猜；连带的那一列读不懂同样整条不撤——`rowsOf` 那种悄悄滤掉，
+ * 撤回会少放回一张关系卡。
+ */
+function undoConceptRemove(now: UndoWork, payload: Record<string, unknown>): boolean {
+  if (!isRecord(payload.concept)) return false;
+  const row = payload.concept;
+  const id = cell(row, "id");
+  if (typeof id !== "string") return false;
+  if (now.concepts.some((concept) => concept.id === id)) return false;
+  const pointExists = (at: string | null | undefined) =>
+    at === null || (typeof at === "string" && now.timeNodes.some((node) => node.id === at));
+  if (!pointExists(cell(row, "exists_from")) || !pointExists(cell(row, "exists_until"))) return false;
+  const snapshots = rowList(payload.snapshots);
+  const values = payload.fieldValues === undefined ? [] : rowList(payload.fieldValues);
+  const relations = rowList(payload.relations);
+  if (snapshots === null || values === null || relations === null) return false;
+  if (!snapshots.every((snapshot) => typeof cell(snapshot, "time_point_id") === "string" && pointExists(cell(snapshot, "time_point_id")))) {
+    return false;
+  }
+  // 字段值那一列：最初那一份（空串）不挂在时间轴上，不查；别的那一刻得还在（后端同一句：`row["time_point_id"]` 为空就不查）。
+  const valuesLand = values.every((value) => {
+    const at = cell(value, "time_point_id");
+    return at === null || at === "" || pointExists(at);
+  });
+  if (!valuesLand) return false;
+  return relations.every((one) => undoRelationRemove(now, one, id));
+}
 
 /** 全书现在有的节拍 id（节拍 id 全书唯一，后端 `_check_ids_absent` 查的是整张 `beat` 表）。 */
 const liveBeatIds = (now: UndoWork): Set<string> =>
@@ -12247,25 +12732,25 @@ export function assessUndo(
         : MODIFIED;
     }
     case "cardFields": {
-      // 同 `materialEdit`：卡在，且这一笔写进去的每一格现在还是写进去时那个值；有一格被改过就整条撤不回（D56）。
+      // 同 `materialEdit`：卡在，且这一笔写进去的每一格现在还是写进去时那个值；有一格被改过就整条撤不回（D56）。别名那一格比整份（`sameCell`）。
       const card = cardIn(now, application.cardKind, application.cardId);
       if (card === undefined) return MODIFIED;
-      const current: Required<CardFieldsPatch> = {
-        cardType: card.type,
-        value: "value" in card ? card.value : "",
-        description: card.description,
-      };
-      const unchanged = (Object.entries(application.after) as [keyof CardFieldsPatch, string][]).every(
-        ([key, value]) => current[key] === value,
+      const current = cardFieldsOfCard(card);
+      const unchanged = (Object.keys(application.after) as (keyof CardFieldsPatch)[]).every((key) =>
+        sameCell(current[key], application.after[key]),
       );
-      return unchanged
-        ? revertible({
-            to: "cardFields",
-            cardKind: application.cardKind,
-            id: application.cardId,
-            patch: application.before,
-          })
-        : MODIFIED;
+      if (!unchanged) return MODIFIED;
+      // 撤回两端（E 单）：原来那两张概念卡得还在——`PATCH /relations` 核两端在，写回一张已经删掉的卡当场 422。
+      const was = application.before;
+      if (was.aId !== undefined && was.bId !== undefined && ![was.aId, was.bId].every((end) => now.concepts.some((one) => one.id === end))) {
+        return modified(ENDS_GONE);
+      }
+      return revertible({
+        to: "cardFields",
+        cardKind: application.cardKind,
+        id: application.cardId,
+        patch: pickCardFields(was as Required<CardFieldsPatch>, Object.keys(was) as (keyof CardFieldsPatch)[]),
+      });
     }
     case "cardFieldValues": {
       /*
@@ -12591,16 +13076,19 @@ export function assessUndo(
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
+    case "conceptRemove":
     case "chapterRemove":
     case "beatRemove":
     case "planNodeRefRemove": {
       if (tombstone === null || tombstone.kind !== application.kind || tombstone.targetId !== application.targetId) {
         return MODIFIED;
       }
-      const judge = {
+      const judge: (now: UndoWork, payload: Record<string, unknown>) => boolean = {
         timePointRemove: undoTimePointRemove,
         planNodeRemove: undoPlanNodeRemove,
-        relationRemove: undoRelationRemove,
+        relationRemove: (held: UndoWork, payload: Record<string, unknown>) => undoRelationRemove(held, payload),
+        // 删概念卡（E 单）：卡、连带的关系卡都还空着、那几刻都还在，才交给复原接口整套放回（后端 `validate_concept` 在事务里再判一遍）。
+        conceptRemove: undoConceptRemove,
         chapterRemove: undoChapterRemove,
         beatRemove: undoBeatRemove,
         planNodeRefRemove: undoTextRefRemove,

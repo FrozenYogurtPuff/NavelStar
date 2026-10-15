@@ -25,6 +25,7 @@ import {
   liveBandsOf,
   liveBeatAnchorOf,
   liveBeatLabelsOf,
+  liveCardOf,
   liveFieldsOf,
   liveShadowOf,
   liveValueOf,
@@ -1313,6 +1314,100 @@ describe("关系卡两类", () => {
       expect(shadow.rows["rel1"]).toEqual({ of: "removed", into: null, moved: false, faint: false });
       expect(shadow.ghosts).toEqual([]);
     }
+  });
+});
+
+/*
+ * E 单（作者 10-15「建议做的全做」）：删概念卡那一行罩红、连带删掉的关系卡那几行跟着罩红；改别名 / 两端 / 方向那一份存原样的前后（`liveCardOf`）。
+ */
+describe("E 单 · 删概念卡、改别名 / 两端 / 方向", () => {
+  const eWork = (): WorkText =>
+    work({
+      ...worldWork(),
+      concept: (id) => (CARD_TITLES[id] === undefined ? undefined : { id, title: CARD_TITLES[id], type: "人物", aliases: id === "k1" ? ["老沈"] : [] }),
+      conceptRelations: (id) => RELATIONS.filter((one) => one.aId === id || one.bId === id).map((one) => one.id),
+      relation: (id) => {
+        const found = RELATIONS.find((one) => one.id === id);
+        return found === undefined ? undefined : { ...found, aliases: [] };
+      },
+      cardTextAt: (kind, id, at) =>
+        at !== null
+          ? undefined
+          : kind === "concept" && CARD_TITLES[id] !== undefined
+            ? `${CARD_TITLES[id]}的描述。`
+            : kind === "relation" && id === "rel1"
+              ? "还不知道有这个人。"
+              : undefined,
+    });
+  const removeK1 = () =>
+    targetOf(
+      item({
+        kind: "card.remove",
+        target: { kind: "concept", id: "k1" },
+        payload: {},
+        base: {
+          exists: true,
+          id: "k1",
+          title: "沈砚",
+          type: "人物",
+          relations: [{ id: "rel1", aId: "k1", bId: "k5", aTitle: "沈砚", bTitle: "程录事", value: "", type: "怀疑" }],
+          mentions: 0,
+        },
+      }),
+      eWork(),
+    );
+
+  it("删概念卡：卡片那一列那一行罩红「要删掉」；外键连带删掉的那张关系卡那一行也罩红——在哪一端的卡上看都是", () => {
+    const target = removeK1();
+    expect(liveShadowOf(shown(target), { in: "concepts" }, worldNameOf).rows["k1"]).toEqual({
+      of: "removed",
+      into: null,
+      moved: false,
+      faint: false,
+    });
+    for (const cardId of ["k1", "k5"]) {
+      // 变异点：`withCascade` 不发——连带删掉的那一行没有记号，作者看见的是「删一张卡」，采纳下去少的是一张卡加一条关系。
+      expect(liveShadowOf(shown(target), { in: "relations", cardId }, worldNameOf).rows["rel1"]).toEqual({
+        of: "removed",
+        into: null,
+        moved: false,
+        faint: false,
+      });
+    }
+    // 不画绿影：删的东西没有新位置。
+    expect(liveShadowOf(shown(target), { in: "concepts" }, worldNameOf).ghosts).toEqual([]);
+  });
+
+  it("改别名 / 两端 / 方向：`liveCardOf` 按这张卡认，交回存原样的那一份；别的卡、别的类没有", () => {
+    const aliases = targetOf(
+      item({
+        kind: "card.fields",
+        target: { kind: "concept", id: "k1" },
+        payload: { aliases: ["老沈", "沈大人"] },
+        base: { exists: true, kind: "concept", id: "k1", cardType: "人物", description: "沈砚的描述。", title: "沈砚", aliases: ["老沈"] },
+      }),
+      eWork(),
+    );
+    expect(liveCardOf(shown(aliases), "k1")).toEqual({ aliases: { before: ["老沈"], after: ["老沈", "沈大人"] }, faint: false });
+    expect(liveCardOf(shown(aliases), "k5")).toBeNull();
+    // 浅的那一层（本轮走过的）照样交出去，带着浅。
+    expect(liveCardOf([{ target: aliases, faint: true }], "k1")?.faint).toBe(true);
+    const ends = targetOf(
+      item({
+        kind: "card.fields",
+        target: { kind: "relation", id: "rel1" },
+        payload: { aId: "k1", bId: "k2" },
+        base: { exists: true, kind: "relation", id: "rel1", cardType: "怀疑", description: "还不知道有这个人。", value: "", aId: "k1", bId: "k5", directed: true, aliases: [] },
+      }),
+      eWork(),
+    );
+    expect(liveCardOf(shown(ends), "rel1")).toEqual({
+      ends: { before: { aId: "k1", bId: "k5" }, after: { aId: "k1", bId: "k2" } },
+      faint: false,
+    });
+    // 原地改，那一行是「改动」（两端那一格在行上画，`WorldSettingRail.tsx` 的 `RelationRowEnd`）。
+    expect(liveShadowOf(shown(ends), { in: "relations", cardId: "k1" }, worldNameOf).rows["rel1"]?.of).toBe("changed");
+    expect(liveCardOf(shown(removeK1()), "k1")).toBeNull();
   });
 });
 

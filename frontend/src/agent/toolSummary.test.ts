@@ -2396,12 +2396,13 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_material: ["add", "edit", "move", "remove"],
     // 笔记、笔记文件夹（G 单，作者 10-15）。
     propose_note: ["add", "edit", "move", "remove", "add_folder", "rename_folder", "move_folder", "remove_folder"],
-    // `set_value`、`propose_card` 的 `set_type`：作者 10-06 的设定卡分类那一单（`card.fields`）。
-    propose_relation: ["add", "remove", "set_value"],
+    // `set_value`、`propose_card` 的 `set_type`：作者 10-06 的设定卡分类那一单（`card.fields`）。`set_ends` / `set_directed` / `set_aliases`：E 单（10-15）。
+    propose_relation: ["add", "remove", "set_value", "set_ends", "set_directed", "set_aliases"],
     // `add_folder` / `dissolve`：H 单（作者 10-15）。
     propose_time_point: ["add", "move", "edit", "remove", "add_folder", "dissolve"],
     // T7 R2。`add` 是第 16 类 `card.add` 那一笔补的（be `6c0cc38` 加的那一支）；`set_fields` 是 C2 改字段值（`card.field_values`）。
-    propose_card: ["add", "set_description", "set_existence", "set_type", "set_fields"],
+    // `rename` / `set_aliases` / `remove`：E 单（作者 10-15，改名、改别名、删概念卡）。
+    propose_card: ["add", "set_description", "set_existence", "set_type", "set_fields", "rename", "set_aliases", "remove"],
     // 调整大纲那五支（indent / outdent / relocate / set_title / set_time）：作者 10-07。`set_fields`：C2 B 步改节点的字段值。
     propose_plan_node: ["add", "edit_body", "move", "indent", "outdent", "relocate", "set_title", "set_time", "set_fields", "remove"],
     propose_text_change: ["insert_after", "replace_range", "delete_range", "replace_exact"],
@@ -2494,9 +2495,10 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
         "有了两个名字，见 remove 那一支）。",
       card_type: "同 value：分类是这张卡的内容（卡上那颗小标签），不是它提在哪儿。",
       description: "同 propose_text_change 的 new_text：描述是内容，而且往往是整段话。",
-      directed:
-        "同 value：有没有方向是这张卡的内容。而且它是个布尔——印进句子只能是" +
-        "「有向」「无向」这样一块与「提在哪儿」无关的字。",
+      /*
+        ~~`directed`：同 value，有没有方向是这张卡的内容；印进句子只能是「有向」「无向」这样一块与「提在哪儿」无关的字~~——E 单（10-15）起
+        `set_directed` 那一支说的就是「改成有向 / 无向」，它是那一句的全部内容，豁免拿掉，交给「甲」管（样例见 `SAMPLES.directed`）。
+      */
       rationale: "同上。",
     },
     propose_time_point: {
@@ -2654,6 +2656,16 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       （同 `directions` 那条：样例要和参数的类型对得上）。两列**字段名不一样**——句子印的是字段名，只换值的话第二道探针看见的是同一句。
     */
     fields: [{ 境界: "金丹", 阵营: "反派" }, { 驻地: "南城" }],
+    /*
+      改别名（`propose_card` / `propose_relation` 的 `set_aliases`，E 单）那一格是**一串字**。缺省样例是字符串 `"—"`，那一支收到它就说不出话（同
+      `fields` 那条：样例要和参数的类型对得上）。第二列是空的——「清空别名」，句子一定跟着变。
+    */
+    aliases: [["老沈", "沈大人"], []],
+    /*
+      改方向（`propose_relation` 的 `set_directed`，E 单）那一格是**真假**。缺省那两个字符串在句子那一侧都不是真假（整句说不出话），也都是「真」
+      ——换过去句子一个字不变，「甲」会报「`directed` 对句子没影响」，而那是夹具的毛病。
+    */
+    directed: [true, false],
     // 缺省那个 `"—"` 不是 dict，`propose_description_change` 拿到它就说不出话——
     // 而那会红在「乙」上，报成「合同里有、前端说不出话」。那是夹具的毛病，不是
     // 代码的。喂两条**在上面那棵夹具作品树里反查得到**的 target，而且两条的标签
@@ -4178,5 +4190,52 @@ describe("read_note —— 读作者的笔记", () => {
     expect(summaryOf({ title_or_id: null })).toBe("读取笔记 · 列出全部");
     expect(summaryOf({})).toBe("读取笔记 · 列出全部");
     expect(basisOf("read_note", { title_or_id: null })).toBeNull();
+  });
+});
+
+/*
+ * E 单（作者 10-15「建议做的全做」）：`propose_card` 的改名 / 改别名 / 删卡，`propose_relation` 的改两端 / 改方向 / 改别名。类名照卡上那一行抬头
+ * （`changeList.ts` 的 `KIND_NAMES`，`card.fields` 按改的是哪几格分名字）；名字照 `lookupCardLabel` 查，查不到不印编号（`no-ids-in-steps.test.ts`）。
+ */
+describe("工具摘要 · E 单：改名 / 别名 / 删卡 / 两端 / 方向", () => {
+  const say = (name: string, args: Record<string, unknown>) =>
+    toolSummary(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("propose_card 改名：「概念改名 · 沈砚 · 改成「沈大人」」；没给新名只留工具名", () => {
+    expect(say("propose_card", { action: "rename", id: "k1", title: "沈大人" })).toBe("概念改名 · 沈砚 · 改成「沈大人」");
+    expect(say("propose_card", { action: "rename", id: "k1" })).toBeNull();
+  });
+
+  it("propose_card 改别名：类名按卡的真身分；印改成哪几个，空的说「清空别名」；不是一串字只留工具名", () => {
+    expect(say("propose_card", { action: "set_aliases", id: "k1", aliases: ["老沈", " 沈大人 ", ""] })).toBe(
+      "概念别名修改 · 沈砚 · 别名改成：老沈、沈大人",
+    );
+    expect(say("propose_card", { action: "set_aliases", id: "r1", aliases: [] })).toBe("关系别名修改 · 沈砚 →怀疑→ 程录事 · 清空别名");
+    expect(say("propose_card", { action: "set_aliases", id: "k1", aliases: "老沈" })).toBeNull();
+    expect(say("propose_card", { action: "set_aliases", id: "k1" })).toBeNull();
+  });
+
+  it("propose_card 删卡：只说删哪一张（连带删几张关系卡、正文出场在卡上）", () => {
+    expect(say("propose_card", { action: "remove", id: "k1", rationale: "这个人写不下去了" })).toBe("概念删除 · 沈砚");
+  });
+
+  it("propose_relation 改两端：主语是这张关系卡现在的名字，后面是换成的那两张卡", () => {
+    expect(say("propose_relation", { action: "set_ends", id: "r1", a_id: "k1", b_id: "k5" })).toBe(
+      "关系两端修改 · 沈砚 →怀疑→ 程录事 · 两端改成 沈砚 ↔ 程录事",
+    );
+    expect(say("propose_relation", { action: "set_ends", id: "r1", a_id: "k1" })).toBeNull();
+  });
+
+  it("propose_relation 改方向：有向说从哪一张出发（没给就只说改成有向），无向说改成无向；不是真假只留工具名", () => {
+    expect(say("propose_relation", { action: "set_directed", id: "r1", directed: true, a_id: "k5" })).toBe(
+      "关系方向修改 · 沈砚 →怀疑→ 程录事 · 改成有向，从「程录事」出发",
+    );
+    expect(say("propose_relation", { action: "set_directed", id: "r1", directed: true })).toBe("关系方向修改 · 沈砚 →怀疑→ 程录事 · 改成有向");
+    expect(say("propose_relation", { action: "set_directed", id: "r1", directed: false })).toBe("关系方向修改 · 沈砚 →怀疑→ 程录事 · 改成无向");
+    expect(say("propose_relation", { action: "set_directed", id: "r1", directed: "是" })).toBeNull();
+  });
+
+  it("propose_relation 改别名：同 propose_card 那一支的说法，类名「关系别名修改」", () => {
+    expect(say("propose_relation", { action: "set_aliases", id: "r1", aliases: ["猜疑"] })).toBe("关系别名修改 · 沈砚 →怀疑→ 程录事 · 别名改成：猜疑");
   });
 });

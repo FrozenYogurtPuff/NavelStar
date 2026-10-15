@@ -153,8 +153,15 @@ export type ProposalGrouping = {
   /**
    * 一类的类名，也是归堆的键；`null` = 这一类不合。收 `kind` 和 `base`：设定卡那几类按目标是概念还是关系分两个类名（作者
    * 2026-09-23），类名不同就是不同的堆。~~只收 kind、没有类名的那 14 类不合~~——30 类都有类名了。
+   *
+   * `payload`（E 单）：「改设定卡几格」那一类按改的是哪几格分名字（改名、改别名、改两端……各是一个堆，`changeList.ts` 的 `categoryNameOf`）。
+   * 取快照里那一份：它的**键**从记下那一刻起不会变（作者「改一改」改的是值）。
    */
-  readonly categoryOf: (kind: string, base: Readonly<Record<string, unknown>>) => string | null;
+  readonly categoryOf: (
+    kind: string,
+    base: Readonly<Record<string, unknown>>,
+    payload?: Readonly<Record<string, unknown>>,
+  ) => string | null;
   /**
    * 合成卡那一格上摆的东西。`itemIds` 按 AI 提的次序。`headerOnly`：展开着，只要表头（类名 + 圈数）——每条一行的汇总和状态句
    * 展开的卡自己就说明了（作者 2026-09-24：「在展开时，上方综述卡片只显示卡片表头，不显示现在的归纳条目和X条已采纳·X条已拒绝」）。
@@ -229,7 +236,14 @@ export function groupProposals(
     if (segment.kind !== "tool" || segment.tool.proposedItemId === null) continue;
     if (inRun.has(segment.tool.proposedItemId)) continue;
     const kind = segment.tool.proposedKind;
-    const category = kind === null ? null : categoryOf(kind, segment.tool.proposedItem?.base ?? {});
+    const category =
+      kind === null
+        ? null
+        : categoryOf(
+            kind,
+            segment.tool.proposedItem?.base ?? {},
+            (segment.tool.proposedItem?.payload ?? {}) as Readonly<Record<string, unknown>>,
+          );
     if (category === null) continue;
     const ids = byCategory.get(category) ?? [];
     // 同一个 id 的段出现两次（重放），只算一次：同一张卡不该在一行里摆两遍。

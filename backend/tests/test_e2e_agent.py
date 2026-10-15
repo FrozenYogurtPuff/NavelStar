@@ -231,9 +231,11 @@ def test_reopened_thread_preserves_context_tools_and_results_item_by_item(
                 assert expected_tool["args"]["title"] is None
                 assert expected_tool["args"]["card_type"] is None
                 assert expected_tool["args"]["fields"] is None
+                # `aliases`（E 单，10-15）同那几格：后加的、空着的参数，老记录里没有。
+                assert expected_tool["args"]["aliases"] is None
                 assert reopened_tool["args"] == {
                     key: value for key, value in expected_tool["args"].items()
-                    if key not in {"title", "card_type", "fields"}
+                    if key not in {"title", "card_type", "fields", "aliases"}
                 }
             else:
                 assert reopened_tool["args"] == expected_tool["args"]

@@ -3199,6 +3199,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
         value: card.value,
         directed: card.directed,
         description: card.description,
+        // 「改别名」那一条（`card.fields` 的 `aliases`，E 单）比它。
+        aliases: card.aliases,
       };
     };
     // 稿子那一族的四张查表（`design-proposal-cards.md` §3.2）。和上面几张同一条规矩：
@@ -3306,8 +3308,12 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
     };
     const conceptNow: WorkText["concept"] = (id) => {
       const card = planWork.concepts.find((one) => one.id === id);
-      return card === undefined ? undefined : { id: card.id, title: card.title, type: card.type };
+      // 别名（E 单）：「改别名」那一条比它。
+      return card === undefined ? undefined : { id: card.id, title: card.title, type: card.type, aliases: card.aliases };
     };
+    // 两端有这张概念卡的关系卡（E 单，删概念卡）：外键会连带删掉的那几张，live 里那几行跟着罩红。
+    const conceptRelations: WorkText["conceptRelations"] = (id) =>
+      planWork.relations.filter((one) => one.aId === id || one.bId === id).map((one) => one.id);
     // 笔记、笔记文件夹（G 单）。文件夹带「里面直接放着几条、几个」：删文件夹只对空的开放，判定要问它。
     const noteNow: WorkText["note"] = (id) => {
       const note = planWork.notes.find((one) => one.id === id);
@@ -3351,6 +3357,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       // 设定卡的分类那几类（D）：删分类只对一张卡都没用的开放，改名的卡上说几张卡跟着改——数这一类里分类是这个名字的卡。
       categoryCardCount: (kind, name) =>
         (kind === "concept" ? planWork.concepts : planWork.relations).filter((card) => card.type === name).length,
+      conceptRelations,
     };
 }
 
@@ -3999,17 +4006,47 @@ function ChangeListTab({
           记提议时已经套好了（`patch.description`，同一条里），再套一遍就成了两次。分类、值走卡片那一槽（落定后读回分类清单——后端自动加 /
           删分类），正文写「最初那一份」。撤回写回采纳记录的 `before`，走的也是这一支。
         */
+        /*
+          E 单（作者 10-15）多出来的几格，各走作者界面改那一格走的那一条：改名 `updateConcept({title})`（同卡上「设定标题」那一格，**旧名不进别名**——
+          作者界面改名时也不放）；别名 `writeCardAliases`（同别名那一段，整份换，合并器那一条路）；两端 / 方向 `updateRelation({aId, bId, directed})`
+          （后端 `PATCH /relations` 核两端在且不同）。撤回写回 `before`，同一支。
+
+          卡已经不在了（判定之后、写之前那段空档里被删）：一笔不写，交回为什么——这几条写入回 `void`，往链上放一笔指着不存在的卡的 PATCH，404 是
+          整条链的失败横条，面板还拿链上别人的落定当这一条写成了（同 `planNodeRefAdd` 那一支，fe-frozen）。
+        */
         if (apply.to === "cardFields") {
-          const { cardType, value, description } = apply.patch;
+          const { cardType, value, description, title, aliases, aId, bId, directed } = apply.patch;
+          const cards: readonly { id: string }[] = apply.cardKind === "concept" ? planWork.concepts : planWork.relations;
+          if (!cards.some((card) => card.id === apply.id)) return { why: "这张设定卡已经不在了", wait: false };
           if (apply.cardKind === "concept") {
-            if (cardType !== undefined) session.updateConcept(apply.id, { type: cardType });
-          } else if (cardType !== undefined || value !== undefined) {
+            if (cardType !== undefined || title !== undefined) {
+              session.updateConcept(apply.id, {
+                ...(cardType === undefined ? {} : { type: cardType }),
+                ...(title === undefined ? {} : { title }),
+              });
+            }
+          } else if (cardType !== undefined || value !== undefined || aId !== undefined || bId !== undefined || directed !== undefined) {
             session.updateRelation(apply.id, {
               ...(cardType === undefined ? {} : { type: cardType }),
               ...(value === undefined ? {} : { value }),
+              ...(aId === undefined ? {} : { aId }),
+              ...(bId === undefined ? {} : { bId }),
+              ...(directed === undefined ? {} : { directed }),
             });
           }
+          if (aliases !== undefined) session.writeCardAliases(apply.cardKind, apply.id, [...aliases]);
           if (description !== undefined) session.writeCardText(apply.cardKind, apply.id, null, description);
+          return true;
+        }
+        /*
+          删概念卡（`card.remove`，E 单）：**带墓碑**（`?tombstone=1`），外键连带删掉的那几张关系卡一起记进墓碑，撤回照它整套放回（`restoreRemoved`）。
+          走作者在卡片那一列点 × 走的那一条（`session.deleteConcept`：先冲掉压在这张卡上的写、本地连带删关系卡、拿回包的 `deleted` 对账）。
+          **不弹确认框**，同「关系删除」的采纳：卡面上已经写清连带删几张、正文里还有几处出场，作者点「应用」就是确认。~~`confirmDeleteConcept`~~
+          那个框只在作者自己点 × 的那条路上。卡已经不在了：一笔不写，交回为什么（同上）。
+        */
+        if (apply.to === "conceptRemove") {
+          if (!planWork.concepts.some((card) => card.id === apply.id)) return { why: "这张概念卡已经不在了", wait: false };
+          session.deleteConcept(apply.id, tombstoneWrite());
           return true;
         }
         /*

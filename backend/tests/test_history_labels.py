@@ -280,6 +280,9 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     ("relation.add", {"a_id": "k2", "b_id": "k1"}, {"id": "r9", "type": "", "value": "认得", "directed": False}, {},
      "新关系卡「沈砚 — 青绫纸」"),
     ("relation.remove", {"id": "r1"}, {}, {"exists": True, "id": "r1", "a_id": "k2", "b_id": "k1"}, "关系卡「沈砚 → 青绫纸」"),
+    # 删概念卡（E 单）：书里还有就照现在的名字；采纳了、书里没了，用提议那一刻记下的 base.title。
+    ("card.remove", {"kind": "concept", "id": "k1"}, {}, {"exists": True, "id": "k1", "title": "旧名"}, "设定卡「青绫纸」"),
+    ("card.remove", {"kind": "concept", "id": "k8"}, {}, {"exists": True, "id": "k8", "title": "许捕头"}, "设定卡「许捕头」"),
     ("material.edit", {"materialId": "m1", "fields": ["body"]}, {"materialId": "m1"}, {}, "参考资料「官制表」"),
     ("material.add", {"materialId": "m9"}, {"materialId": "m9", "title": "舆图"}, {}, "新参考资料「舆图」"),
     ("writing.rule.add", {"ruleId": "w1", "text": "少用形容词"}, {"ruleId": "w1", "text": "少用形容词"}, {},
@@ -325,8 +328,8 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那~~四十七~~ ~~五十五~~ ~~六十~~ 六十五类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类，D 单加了设定卡分类那五类，
-    H 单加了参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那~~四十七~~ ~~五十五~~ ~~六十~~ ~~六十五~~ 六十六类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类，D 单加了设定卡分类那五类，
+    H 单加了参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类，E 单加了删概念卡）：多一类提议忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)

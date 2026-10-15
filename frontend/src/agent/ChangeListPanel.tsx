@@ -10,6 +10,7 @@ import {
   type ChangeStatus,
 } from "../api/writes";
 import {
+  conceptRemoveFace,
   existenceEnds,
   applicationOf,
   applyAtOccurrence,
@@ -1037,12 +1038,19 @@ function Item({
    * 不画。
    */
   const existence = place === undefined && verdict.outcome !== "unrecognised" ? existenceEnds(item, work, false) : null;
+  /**
+   * 删概念卡那一类（E 单）同样自己那一支（`conceptRemoveFace`）：连带删几张关系卡、正文里还有几处出场要各成一句、挂钩子，不是「前 → 后」。卡已经不在
+   * 了（`missing`）也走这一支：名字照提议那一刻记下的写。
+   */
+  const removing = place === undefined && verdict.outcome !== "unrecognised" ? conceptRemoveFace(item, work) : null;
   /** 修改的那个字段：收着时两行（`CardPeek`），展开是完整的前→后（`CardFaces`）。 */
   const view: CardView | null =
     place !== undefined && verdict.outcome !== "ambiguous"
       ? { of: "faces", faces: place.step }
       : existence !== null
         ? { of: "faces", faces: { of: "existence", ends: existence } }
+      : removing !== null
+        ? { of: "faces", faces: { of: "conceptRemove", face: removing } }
       : shown.outcome === "ready" || shown.outcome === "drifted"
         ? {
             of: "faces",
@@ -1595,9 +1603,13 @@ function SettledItem({
    * 书重判，现在的书已经就是改后那样，一格都不剩（作者 10-15：「预览卡片中无显示」，真书里那一条就是已采纳的）。
    */
   const existence = existenceEnds(item, work, true);
+  /** 删概念卡那一类（E 单）：同待处理那张卡画卡面那一支（`conceptRemoveFace`）——已采纳之后卡已经不在了，照记下的写。 */
+  const removing = conceptRemoveFace(item, work);
   const view: CardView | null =
     existence !== null
       ? { of: "faces", faces: { of: "existence", ends: existence } }
+      : removing !== null
+        ? { of: "faces", faces: { of: "conceptRemove", face: removing } }
       : show === null
         ? null
         : show.of === "detail"

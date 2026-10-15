@@ -32,7 +32,7 @@
  */
 
 import { CARD_FIELD_KEY_PREFIX, type Fields, type StructureLine, type StructureUnit } from "./changeList";
-import type { LiveSlot, LiveSpan, LiveTarget } from "./liveTarget";
+import type { LiveCardCells, LiveSlot, LiveSpan, LiveTarget } from "./liveTarget";
 import { noteTitle, UNVOLUMED_TITLE, volumeBuckets, type VolumeBucket } from "./model";
 import type { FieldDef, FieldValue, Work } from "./types";
 
@@ -302,7 +302,7 @@ function oneShadowOf(
       paint.dissolve === true && marked?.of === "removed"
         ? { ...shadow, rows: { ...shadow.rows, [paint.subject]: { ...marked, dissolved: true as const } } }
         : shadow;
-    return withGhostExtras(tagged, paint);
+    return withCascade(withGhostExtras(tagged, paint), paint.cascade);
   }
   // 正文那两类（`manuscript`）和一整格字那两类（`value`）不落在列表上。
   return { rows: {}, ghosts: [] };
@@ -596,6 +596,20 @@ export function liveFieldsOf(
 }
 
 /**
+ * 改设定卡几格（`card.fields`，E 单）里那几格存原样的前后（`LivePaint` 的 `card`）：别名一串、关系两端、方向。卡的编辑区和世界观那一列那一行
+ * 拿它把别名逐个、两端逐端、方向那颗钮画成「旧的划掉、新的绿」。
+ *
+ * 同 `liveFieldsOf`：**一条记录身上只画一层**、按 `subject` 认这张卡、正看着的那一层优先（`pickLayer`）。没有就是 `null`。
+ */
+export function liveCardOf(layers: readonly LiveLayer[], subject: string): (LiveCardCells & LiveFaint) | null {
+  const hit = pickLayer(layers, subject, "fields");
+  if (hit === null) return null;
+  const paint = hit.target.paint;
+  if (paint.of !== "fields" || paint.card === undefined) return null;
+  return { ...paint.card, faint: hit.faint };
+}
+
+/**
  * 整格字换一份（卡面描述、计划节点正文）的前后。
  *
  * 和上面分开，因为它不是「几格字段」而是一整块正文：下游画的是那个 textarea 的上下
@@ -790,6 +804,20 @@ function withGhostExtras(shadow: RawShadow, paint: Extract<LiveTarget["paint"], 
       return ghost;
     }),
   };
+}
+
+/**
+ * 删概念卡（E 单）外键连带删掉的那几张关系卡（`LivePaint` 的 `cascade`）：那几行同样罩红「要删掉」——它们是这一笔的后果，不是另一条提议，
+ * 不标出来作者看见的是「删一张卡」，采纳下去少的是一张卡加几条关系。**按行 id 发、不问组**，同删掉的那一行：哪一组的那一行查得到就画在哪一组上
+ * （关系那一段按 a 端认组只管绿影，罩红认的是行）。已经有记号的那一行（同一层里不会有，留着是不盖掉别的）不动。
+ */
+function withCascade(shadow: RawShadow, cascade: readonly string[] | undefined): RawShadow {
+  if (cascade === undefined || cascade.length === 0) return shadow;
+  const rows = { ...shadow.rows };
+  for (const id of cascade) {
+    if (rows[id] === undefined) rows[id] = { of: "removed", into: null, moved: false };
+  }
+  return { ...shadow, rows };
 }
 
 /**
