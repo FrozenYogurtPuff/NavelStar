@@ -85,7 +85,6 @@ import type { components, operations } from "./schema";
  * | Route | Why it is not wired |
  * | --- | --- |
  * | `GET /change-items/{id}` | 两条 PATCH 都回整条 `ChangeItemView`，采纳和编辑之后不必再单查一次。变更清单波 3 接了另外 4 条，独独留下这一条 —— 同一条规矩：没有调用点的客户端函数是没人测的函数 |
- * | `PUT /materials/order` | No surface reorders 资料 |
  * | `PUT /plan-nodes/{id}/text-refs/order` | Removing one 对应正文 leaves the others' `position` alone (`session.tsx` `removeTextRef` filters, it does not renumber), and nothing drags them. There is no order to send |
  *
  * `PUT /chapters/{id}/beats/order` left the first table in 提议卡 S5: adopting
@@ -1921,6 +1920,16 @@ export function reorderVolumes(body: VolumeOrderBody): Promise<WriteResult> {
 }
 
 /**
+ * 给全书的参考资料排先后（H 单：采纳 / 撤回「参考资料移动」）。~~没有界面排资料，这一条没接~~（`PUT /materials/order` 原来在上面那张
+ * 「没接的路由」表里）：H 单起 AI 能提「挪参考资料」，接上了。
+ */
+export type MaterialOrderBody = Body<"put_material_order_materials_order_put">;
+
+export function reorderMaterials(body: MaterialOrderBody): Promise<WriteResult> {
+  return send("/materials/order", "PUT", body);
+}
+
+/**
  * 删一卷。两条路，由 `merge` 分：
  *
  * - **不带**（采纳「卷删除」、撤回「卷新增」）：**只删空卷**。卷里还有章，服务端回 422 `constraint_violated`（外键会把那几章的卷置空、
@@ -2461,6 +2470,16 @@ export function relocateTimeNode(
  */
 export function dissolveTimeNode(nodeId: string): Promise<WriteResult> {
   return send(`/time-nodes/${id(nodeId)}/dissolve`, "POST");
+}
+
+/**
+ * 解散的反操作（H 单：撤回「时间分组解散」）：在 `parentId` 底下第 `position` 格照原来的 id、名字、说明把分组建回来，再把 `childIds` 按这个
+ * 先后放回它里面——后端一个事务做完。前提（那个 id 空着、那几个现在从那一格起连着、先后没变）不满足回 409 `regroup_mismatch`，一笔不写。
+ */
+export type TimeNodeRegroupBody = Body<"post_time_node_regroup_time_nodes__node_id__regroup_post">;
+
+export function regroupTimeNode(nodeId: string, body: TimeNodeRegroupBody): Promise<WriteResult> {
+  return send(`/time-nodes/${id(nodeId)}/regroup`, "POST", body);
 }
 
 /**

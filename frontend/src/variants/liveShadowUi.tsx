@@ -188,6 +188,7 @@ export function liveMarkLabel(mark: (LiveRowMark & LiveFaint) | undefined): stri
   switch (mark.of) {
     case "removed":
       if (mark.moved) return "挪走";
+      if (mark.dissolved === true) return "解散";
       return mark.into === null ? "要删掉" : `并进「${mark.into}」`;
     case "focus":
       return "动这一行";

@@ -1774,6 +1774,14 @@ describe("工具摘要 · propose_plan_node（add） 印的是「建一个叫什
     );
   });
 
+  it("上级、排在谁后面查不到、原值又像编号 —— 说「书里没有的一个计划节点」，~~「一张卡」~~（CONTROL 10-15：查表指定计划节点这一族）", () => {
+    expect(propose({ parent_id: "01M4XG9MBKXHPRZTNFA493F701", after_id: "01M4XG9MBKXHPRZTNFA493F709" })).toBe(
+      "计划节点新增 · 青绫辨伪 · 在书里没有的一个计划节点下 · 排在书里没有的一个计划节点之后",
+    );
+    // 一张设定卡的 id 填进了计划节点那一格：不拿设定卡的名字冒充节点（族对不上就当查不到）。
+    expect(propose({ after_id: "k1" })).toBe("计划节点新增 · 青绫辨伪 · 在「第三幕转折」下 · 排在「k1」之后");
+  });
+
   it("parent_id 缺省或 null —— 那是「在最外层」，不是残缺的 args", () => {
     // **「在最外层」不是时刻那边的「在顶层」，故意不同。** 没有上级的计划节点不在
     // 整棵树的顶上，它挂在那条脉络下面的最外一层；写「顶层」会让人以为它跑到脉络
@@ -2384,12 +2392,14 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    * 「ACTIONS 上的名字得还在合同里、而且那个工具真有 action 这一格」那一条管这件事。
    */
   const ACTIONS: Record<string, readonly string[]> = {
-    propose_material: ["add", "edit"],
+    // `move` / `remove`：H 单（作者 10-15）。
+    propose_material: ["add", "edit", "move", "remove"],
     // 笔记、笔记文件夹（G 单，作者 10-15）。
     propose_note: ["add", "edit", "move", "remove", "add_folder", "rename_folder", "move_folder", "remove_folder"],
     // `set_value`、`propose_card` 的 `set_type`：作者 10-06 的设定卡分类那一单（`card.fields`）。
     propose_relation: ["add", "remove", "set_value"],
-    propose_time_point: ["add", "move", "edit", "remove"],
+    // `add_folder` / `dissolve`：H 单（作者 10-15）。
+    propose_time_point: ["add", "move", "edit", "remove", "add_folder", "dissolve"],
     // T7 R2。`add` 是第 16 类 `card.add` 那一笔补的（be `6c0cc38` 加的那一支）；`set_fields` 是 C2 改字段值（`card.field_values`）。
     propose_card: ["add", "set_description", "set_existence", "set_type", "set_fields"],
     // 调整大纲那五支（indent / outdent / relocate / set_title / set_time）：作者 10-07。`set_fields`：C2 B 步改节点的字段值。
@@ -2398,7 +2408,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // T7 R3。
     propose_chapter: ["add", "rename", "move", "remove"],
     propose_chapter_structure: ["split", "merge"],
-    propose_beat: ["add", "move", "set_range", "remove"],
+    // `rename` / `set_color` / `set_tail_following`：H 单（作者 10-15）。
+    propose_beat: ["add", "move", "set_range", "remove", "rename", "set_color", "set_tail_following"],
     propose_beat_structure: ["split", "merge"],
     // 故事线、卷（2026-09-24）。`set_description` / `set_template`：C2 B 步改线的作用描述 / 节点模板（`story_line.settings`）。
     propose_story_line: ["add", "rename", "move", "remove", "set_description", "set_template"],
@@ -2567,11 +2578,10 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       new_title: "新章名由变更清单完整显示。",
       rationale: "理由是内容，不放进短摘要。",
     },
-    propose_beat: {
-      title: "新节拍标题是内容，不放进定位摘要。",
-      color: "颜色是内容。",
-      tail_following: "跟随尾部是内容，而且是个布尔，印进句子只能是一块与「提在哪儿」无关的字。",
-    },
+    /*
+      ~~propose_beat：title「新节拍标题是内容」、color「颜色是内容」、tail_following「跟随尾部是内容」~~——H 单（作者 10-15）起这三格各有一支
+      专门改它（rename / set_color / set_tail_following），那一句说的就是改成什么，三格都进句子，豁免拿掉，让「甲」照常查它们。
+    */
     propose_beat_structure: {
       new_title: "新节拍标题由变更清单完整显示。",
       rationale: "理由是内容，不放进短摘要。",
@@ -2591,6 +2601,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    */
   const SAMPLES: Record<string, readonly [unknown, unknown]> = {
     query: ["灯塔", "钟楼"],
+    // 真假一格（H 单 `propose_beat` 的 `set_tail_following`）：给两个字串那一支出不了句子。
+    tail_following: [true, false],
     /*
       T7 R3 的拆 / 合两支用的是 `ids`（不带族名前缀）。**两列长度和内容都不一样**：拆那一
       支只看第一个，合那一支印全部——只换长度的话，拆那一支两列印出同一句，探针会报

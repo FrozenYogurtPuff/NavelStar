@@ -382,6 +382,11 @@ export type TimePointNow = {
   parentId: string | null;
   /** 同一层里排在它前面的那个兄弟；`null` 是「排在这一层的最前」。见 `afterIdOf`。 */
   afterId: string | null;
+  /**
+   * 直接挂在它底下的有几个（H 单：解散分组那张卡说「里面 N 个接到它原来的位置」）。**可缺**：早先写下的夹具没有它，缺了就退回提议那一刻
+   * 记下的那一份（`base.childIds`）。接线层（`workTextOf`）总给。
+   */
+  childCount?: number;
 };
 
 /**
@@ -574,6 +579,13 @@ export type ChangeApply =
    * 「一条只改使用提示的提议，把作者写的正文也重写了一遍」。
    */
   | { to: "materialEdit"; materialId: string; patch: MaterialEditPatch }
+  /**
+   * 参考资料挪 / 删（H 单）。挪：排到 `afterId` 后面（`null` = 最前），整串先后在执行层现算（同 `volumeMove`）。删：直接删（参考资料没有
+   * 墓碑），撤回照采纳记录建回来（`UndoApply` 的 `materialRestore`）。~~删参考资料只在撤回里出现~~——那时十五类里没有 `material.remove`，
+   * H 单起有了，这一支搬到这里（判据照旧是「这一类是不是一条提议」）。
+   */
+  | { to: "materialMove"; materialId: string; afterId: string | null }
+  | { to: "materialRemove"; materialId: string }
   /*
     笔记、笔记文件夹那 8 类（G 单，作者 10-15「建议做的全做」）。id 一律是后端提议那一刻铸好的（新建那两类），这一层不重铸——理由同
     `materialAdd`：另铸一个，后端采纳绑定当场 422；撤回也按记录里那个 id 去删。写进去走作者界面同一套（`session` 的笔记那几个写法）。
@@ -716,6 +728,18 @@ export type ChangeApply =
    */
   | { to: "beatRange"; beatId: string; rangeStart: number | null; rangeEnd: number | null }
   /**
+   * 改节拍的一格（H 单，`beat.fields`）：名字、颜色、「跟着正文长」三格里的一格（一条提议只改一格）。写进去走作者在节拍上用的那三个写法
+   * （`renameBeat` / `setBeatColor` / `setBeatTailFollowing`），只写 `patch` 里那一格。撤回写回采纳记录的 `before`，走的也是这一支。
+   */
+  | { to: "beatFields"; beatId: string; patch: BeatFieldsPatch }
+  /**
+   * 时间轴分组（H 单）。新建：id 是后端提议那一刻铸的（理由同 `timePointAdd`），`afterId` → 槽号在执行层换；建好再写名字和说明（同
+   * `timePointAdd` 那两笔）。解散：只拿掉分组，里面的接到它原来的位置（`session.dissolveFolder`，同作者在时间轴上点「解散」）。撤回
+   * 解散走 `UndoApply` 的 `timeFolderRegroup`。
+   */
+  | { to: "timeFolderAdd"; folderId: string; parentId: string | null; afterId: string | null; title: string; description: string }
+  | { to: "timeFolderDissolve"; folderId: string }
+  /**
    * 删一个节拍。两条路走到它：采纳一条「删节拍」（第 8 类，S6，带墓碑）、撤回一条「新添节拍」
    * （§5.2，不带）。删节拍没有影响确认框：它不连带删任何东西（`delete_beat` 不动引用）。
    *
@@ -845,10 +869,16 @@ export type ChangeApply =
  * **两个键都可缺**：一条提议只改其中一格是常态，缺的那一格的意思是「这一格不写」，
  * 不是「把这一格清空」。
  */
-export type MaterialEditPatch = { body?: string; useWhen?: string };
+/** 节拍那三格里要改的那一格（H 单，`beat.fields`）。**一条提议恰好一格**：后端提议那一刻一个 action 只写一格。 */
+export type BeatFieldsPatch = { title?: string; color?: string; tailFollowing?: boolean };
+
+const BEAT_FIELD_KEYS = ["title", "color", "tailFollowing"] as const;
+
+/** `title`：H 单（作者 10-15「建议做的全做」）起 AI 也能改参考资料的标题。 */
+export type MaterialEditPatch = { title?: string; body?: string; useWhen?: string };
 
 /** 上面那两个键，全文件一处说了算。 */
-const MATERIAL_EDIT_KEYS = ["body", "useWhen"] as const;
+const MATERIAL_EDIT_KEYS = ["title", "body", "useWhen"] as const;
 
 /**
  * 「原地改设定卡的几格」（`card.fields`，作者 10-06）改得动的三格，键照提议 payload 和采纳记录（后端 `CARD_FIELD_KEYS`）：
@@ -3254,6 +3284,9 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   ["volume.add", new Map([["title", "卷名"], ["outline", "卷纲"]])],
   ["volume.rename", new Map([["title", "卷名"]])],
   ["volume.remove", new Map([["volumeId", "卷"]])],
+  ["material.remove", new Map([["materialId", "参考资料"]])],
+  ["time.folder.add", new Map([["parentId", "放在"]])],
+  ["time.folder.dissolve", new Map([["folderId", "分组"]])],
   ["story_line.add", new Map([["title", "线名"]])],
   ["story_line.rename", new Map([["title", "线名"]])],
   ["story_line.remove", new Map([["lineId", "故事线"]])],
@@ -3334,6 +3367,14 @@ const NOTE_FOLDER_KEYS = new Map<string, RecordIdLookup>([
 ]);
 
 const RECORD_ID_LOOKUP_BY_KIND = new Map<string, Map<string, RecordIdLookup>>([
+  // 新建时间轴分组（H 单）：上级、前一个都是时间轴上的一样。
+  [
+    "time.folder.add",
+    new Map<string, RecordIdLookup>([
+      ["parentId", (id, work) => work.timePoint(id)?.title],
+      ["afterId", (id, work) => work.timePoint(id)?.title],
+    ]),
+  ],
   ...(["note.add", "note.move", "note.remove", "note.folder.add", "note.folder.move", "note.folder.remove"] as const).map(
     (kind) => [kind, NOTE_FOLDER_KEYS] as [string, Map<string, RecordIdLookup>],
   ),
@@ -3399,6 +3440,8 @@ function renderRecordValue(
   if (typeof value === "boolean") return value ? "是" : "否";
   // 笔记 / 文件夹放在最外层（`null`）：说「最外层」，~~（无）~~——那不是「没有」，是一个真的位置（同界面上笔记那一段的最上一层）。
   if (value === null && kind.startsWith("note.") && (key === "folderId" || key === "parentId")) return "最外层";
+  // 新建时间轴分组（H 单）：放在最上层 / 排在最前（`null`），同时间轴上那两种说法。
+  if (value === null && kind === "time.folder.add") return key === "parentId" ? "最上层" : key === "afterId" ? AT_FRONT : null;
   if (typeof value !== "string") return null;
   // 分类空着就是未分类（作者 10-06 第 4 条），卡上同一个说法——空串摆出来是一格空白，读不出「改成了没有分类」。
   if (key === "cardType" && value === "") return "未分类";
@@ -3651,6 +3694,7 @@ function materialSide(
     if (typeof one !== "string") return null;
     if (name === "body") out.body = one;
     else if (name === "useWhen") out.useWhen = one;
+    else if (name === "title") out.title = one;
     else return null;
   }
   return out;
@@ -3681,7 +3725,8 @@ function assessMaterialEdit(
   const after = materialSide(payload, "after");
   // 一条什么都不改的提议不是一次改参考资料——后端提议那一刻就拒了（`InvalidTarget`
   // 「至少要改正文或使用提示」）；走到这里说明形状不对。
-  if (materialId === null || materialId === "" || after === null || Object.keys(after).length === 0) {
+  // 空标题也不是一份参考资料（H 单起能改标题；后端提议那一刻同样拒了）。
+  if (materialId === null || materialId === "" || after === null || Object.keys(after).length === 0 || after.title?.trim() === "") {
     return { outcome: "unrecognised", kind };
   }
 
@@ -3693,7 +3738,7 @@ function assessMaterialEdit(
     return recordMissing(kind, after, work);
   }
 
-  const current: MaterialEditPatch = { body: now.body, useWhen: now.useWhen };
+  const current: MaterialEditPatch = { title: now.title, body: now.body, useWhen: now.useWhen };
   const keys = Object.keys(after) as (keyof MaterialEditPatch)[];
   const moved = keys.find((one) => current[one] !== was[one]);
   const before: Record<string, unknown> = {};
@@ -3717,7 +3762,8 @@ function materialEditSubject(
 ): string | null {
   const id = str(payload, "materialId");
   if (id === null || id === "") return null;
-  return work.material(id)?.title ?? id;
+  // ~~查不到就摆 id~~：作者 10-15「删除一切莫名其妙出现的编号」（`materialName`）。
+  return materialName(id, work);
 }
 
 /**
@@ -6176,7 +6222,7 @@ function assessVolumeRename(
  * 不滤（理由同 `assessBeatMove`）。
  */
 function assessOwnerMove(
-  kind: "story_line.move" | "volume.move" | "card_category.move",
+  kind: "story_line.move" | "volume.move" | "card_category.move" | "material.move",
   id: string | null,
   after: { value: string | null } | null,
   now: { afterId: string | null } | undefined,
@@ -6241,8 +6287,8 @@ function assessVolumeMove(
  * 卡：一行「故事线 / 卷　~~〈名字〉~~ → 删除」（CONTROL：删除摆名字），同章节删除那一行的样子。
  */
 function assessOwnerRemove(
-  kind: "story_line.remove" | "volume.remove",
-  key: "lineId" | "volumeId",
+  kind: "story_line.remove" | "volume.remove" | "material.remove",
+  key: "lineId" | "volumeId" | "materialId",
   id: string | null,
   name: string,
   held: number | undefined,
@@ -6662,6 +6708,183 @@ function assessCardCategorySettings(
 }
 
 /* ==========================================================================
+ * 改节拍的一格（H 单，`beat.fields`）：名字 / 颜色 / 跟着正文长
+ * ========================================================================== */
+
+/** `before` / `after` 那一侧：恰好一格、类型对（名字、颜色是字，「跟着正文长」是真假）。别的形状读不懂。 */
+function beatFieldsSide(source: Record<string, unknown>, key: string): BeatFieldsPatch | null {
+  const side = source[key];
+  if (!isRecord(side)) return null;
+  const keys = Object.keys(side);
+  if (keys.length !== 1) return null;
+  const [name] = keys;
+  const value = side[name];
+  if ((name === "title" || name === "color") && typeof value === "string") return { [name]: value };
+  if (name === "tailFollowing" && typeof value === "boolean") return { tailFollowing: value };
+  return null;
+}
+
+/**
+ * `beat.fields`：payload `{beatId, before: {一格}, after: {一格}}`，base `{chapterId, before: {同一格}}`。卡上一格一行（同节拍新增那几格的叫法：
+ * 名字 / 颜色 / 跟着正文长）。漂移只比这一格（作者改过别的格不碍事，同 `material.edit`），比的是提议那一刻（`base.before`）。
+ */
+function assessBeatFields(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "beat.fields";
+  const beatId = str(payload, "beatId");
+  const after = beatFieldsSide(payload, "after");
+  if (beatId === null || beatId === "" || after === null || after.title?.trim() === "") return { outcome: "unrecognised", kind };
+  const key = Object.keys(after)[0] as keyof BeatFieldsPatch;
+  const now = work.beat(beatId);
+  const was = beatFieldsSide(base, "before");
+  if (now === undefined || was === null) return recordMissing(kind, after, work);
+  const current = { title: now.title, color: now.color, tailFollowing: now.tailFollowing }[key];
+  return recordVerdict(
+    kind,
+    { [key]: current },
+    after,
+    work,
+    current !== was[key] ? recordLabelOf(kind, key) : null,
+    { to: "beatFields", beatId, patch: after },
+  );
+}
+
+/** 「节拍修改」那张卡的标题名：改名是「旧名 → 新名」（旧名取提议那一刻的），别的格是那一拍现在的名字。 */
+function beatFieldsSubject(payload: Record<string, unknown>, base: Record<string, unknown>, work: WorkText): string {
+  const id = str(payload, "beatId");
+  const now = id === null ? undefined : work.beat(id)?.title;
+  const was = isRecord(base["before"]) ? str(base["before"], "title") : null;
+  const will = isRecord(payload["after"]) ? str(payload["after"], "title") : null;
+  const name = now ?? (id !== null && looksLikeId(id) ? "书里没有的一个节拍" : (id ?? ""));
+  return will === null ? name : renamed(was ?? name, will);
+}
+
+/* ==========================================================================
+ * 时间轴分组：新建 / 解散（H 单）。走稿子那一族（一格一行），不进结构族的合并视图
+ * ========================================================================== */
+
+/**
+ * `time.folder.add`：payload `{folderId, parentId, afterId, title, description}`（`parentId` / `afterId` 为 `null` 是最上层 / 排在最前），
+ * base `{exists: false, folderId, siblings}`。判：上级不是分组（或不在了）、前一个不在那一层 → `missing`；否则 `ready`（新添，「前」空着）。
+ */
+function assessTimeFolderAdd(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "time.folder.add";
+  const folderId = str(payload, "folderId");
+  const title = str(payload, "title");
+  const parent = optStr(payload, "parentId");
+  const after = optStr(payload, "afterId");
+  if (folderId === null || folderId === "" || title === null || title.trim() === "" || parent === null || after === null) {
+    return { outcome: "unrecognised", kind };
+  }
+  const fields = { title, parentId: parent.value, afterId: after.value };
+  const parentOk = parent.value === null || work.timePoint(parent.value)?.kind === "folder";
+  const afterOk = after.value === null || work.timePoint(after.value)?.parentId === parent.value;
+  if (!parentOk || !afterOk) return recordMissing(kind, fields, work);
+  return recordVerdict(kind, {}, fields, work, null, {
+    to: "timeFolderAdd",
+    folderId,
+    parentId: parent.value,
+    afterId: after.value,
+    title,
+    description: str(payload, "description") ?? "",
+  });
+}
+
+/** 解散之后里面那几个去哪儿：卡上那一句。 */
+export const TIME_FOLDER_DISSOLVED = (count: number): string =>
+  count > 0 ? `解散（里面 ${count} 个接到它原来的位置）` : "解散（里面是空的）";
+
+/**
+ * `time.folder.dissolve`：payload `{folderId}`，base `{exists, title, description, parentId, position, childIds, children}`。卡上「分组 〈名字〉
+ * → 解散（里面 N 个接到它原来的位置）」。判：那个分组不在了 / 不是分组 → `missing`。
+ */
+function assessTimeFolderDissolve(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "time.folder.dissolve";
+  const folderId = str(payload, "folderId");
+  if (folderId === null || folderId === "") return { outcome: "unrecognised", kind };
+  const label = recordLabelOf(kind, "folderId");
+  const now = work.timePoint(folderId);
+  const recorded = Array.isArray(base["childIds"]) ? base["childIds"].length : 0;
+  if (now === undefined || now.kind !== "folder") {
+    return { outcome: "missing", detail: { of: "structural", after: { folderId: { label, value: TIME_FOLDER_DISSOLVED(recorded) } } } };
+  }
+  return recordOutcome(
+    {
+      of: "structural",
+      before: { folderId: { label, value: now.title } },
+      after: { folderId: { label, value: TIME_FOLDER_DISSOLVED(now.childCount ?? recorded) } },
+    },
+    null,
+    { to: "timeFolderDissolve", folderId },
+  );
+}
+
+/* ==========================================================================
+ * 参考资料挪 / 删（H 单，作者 10-15「建议做的全做」）：照卷那两类（全书一组、按位置排）
+ * ========================================================================== */
+
+/** 一份参考资料叫什么；查不到、原值又像编号就说「书里没有的一份参考资料」，不印编号（作者 10-15）。 */
+function materialName(id: string, work: WorkText): string {
+  return work.material(id)?.title ?? (looksLikeId(id) ? "书里没有的一份参考资料" : id);
+}
+
+/** `material.move`：payload `{materialId, afterId}`（`null` = 排到最前），base `{exists, siblings}`。判法同 `volume.move`（不比 base，只判落不落得下）。 */
+function assessMaterialMove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(payload, "materialId");
+  return assessOwnerMove(
+    "material.move",
+    id,
+    optStr(payload, "afterId"),
+    id === null ? undefined : work.material(id),
+    (materialId) => work.material(materialId) !== undefined,
+    (materialId) => materialName(materialId, work),
+    (materialId, afterId) => ({ to: "materialMove", materialId, afterId }),
+  );
+}
+
+/**
+ * `material.remove`：payload `{materialId}`，base `{exists, title, body, useWhen, position}`（撤回照它建回来）。参考资料底下没有挂着的东西，
+ * 删它不连带别的（同删卷那一支，只是「里面有几样」恒为 0）。
+ */
+function assessMaterialRemove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(payload, "materialId");
+  const now = id === null ? undefined : work.material(id);
+  return assessOwnerRemove(
+    "material.remove",
+    "materialId",
+    id,
+    now?.title ?? str(base, "title") ?? "",
+    now === undefined ? undefined : 0,
+    () => "",
+    (materialId) => ({ to: "materialRemove", materialId }),
+  );
+}
+
+/* ==========================================================================
  * 对应正文那三类（`plan.node.ref.*`，作者 10-05）：计划节点落在书稿哪里
  * ========================================================================== */
 
@@ -7063,6 +7286,23 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
+  // 参考资料挪 / 删（H 单）：同卷那两类，不进合并视图。
+  [
+    "material.move",
+    {
+      shape: "record",
+      assess: assessMaterialMove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "material.remove",
+    {
+      shape: "record",
+      assess: assessMaterialRemove,
+      locate: locateNothing,
+    },
+  ],
   /*
     笔记那 8 类（G 单）：正文里没有落点，live 落到浮窗里笔记那一组（`liveTarget.ts`）。**一类一行逐字写**，不用一张表 `map` 出来：后端两条
     测试（`test_e2e_fixture.py`、`test_variant_lineages.py`）按字面数这张注册表里的类。
@@ -7157,6 +7397,32 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     {
       shape: "record",
       assess: assessBeatRange,
+      locate: locateNothing,
+    },
+  ],
+  // 时间轴分组新建 / 解散（H 单）。
+  [
+    "time.folder.add",
+    {
+      shape: "record",
+      assess: assessTimeFolderAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "time.folder.dissolve",
+    {
+      shape: "record",
+      assess: assessTimeFolderDissolve,
+      locate: locateNothing,
+    },
+  ],
+  // 改节拍的一格（H 单）。
+  [
+    "beat.fields",
+    {
+      shape: "record",
+      assess: assessBeatFields,
       locate: locateNothing,
     },
   ],
@@ -7541,6 +7807,9 @@ const KIND_NAMES = new Map<string, KindNaming>([
     },
   ],
   ["time.point.add", { name: "时间点新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  // 时间轴分组（H 单）：新建写它自己的名字；解散写提议那一刻记下的名字（解散之后查不到，抬头不跟着跳）。
+  ["time.folder.add", { name: "时间分组新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  ["time.folder.dissolve", { name: "时间分组解散", title: ({ payload, base }, work) => str(base, "title") ?? work.timePoint(str(payload, "folderId") ?? "")?.title ?? "" }],
   [
     "time.point.rename",
     {
@@ -7596,8 +7865,22 @@ const KIND_NAMES = new Map<string, KindNaming>([
         renamed(str(base, "title") ?? chapterRenameSubject(payload, base, work) ?? "", str(payload, "title")),
     },
   ],
-  ["material.edit", { name: "参考资料修改", title: ({ payload, base }, work) => materialEditSubject(payload, base, work) }],
+  [
+    "material.edit",
+    {
+      name: "参考资料修改",
+      // 改了标题（H 单）：「旧名 → 新名」，旧名取提议那一刻的（`base.before.title`），采纳之后抬头不跟着跳（同改章名）。
+      title: ({ payload, base }, work) => {
+        const was = isRecord(base["before"]) ? str(base["before"], "title") : null;
+        const will = isRecord(payload["after"]) ? str(payload["after"], "title") : null;
+        return will === null ? materialEditSubject(payload, base, work) : renamed(was ?? materialEditSubject(payload, base, work) ?? "", will);
+      },
+    },
+  ],
   ["material.add", { name: "参考资料新增", title: ({ payload, base }, work) => materialAddSubject(payload, base, work) }],
+  // 挪：那一份现在的名字；删：提议那一刻记下的名字（`base.title`，删掉之后查不到，抬头不跟着跳，同卷删除）。
+  ["material.move", { name: "参考资料移动", title: ({ payload }, work) => materialEditSubject(payload, {}, work) }],
+  ["material.remove", { name: "参考资料删除", title: ({ payload, base }, work) => str(base, "title") ?? materialEditSubject(payload, base, work) }],
   /*
    * 笔记那 8 类（G 单）。笔记的名字就是正文第一行（`noteTitle`）。改正文、删笔记、删文件夹、改文件夹名取**提议那一刻**的
    * （`base`）：采纳之后正文第一行可能就变了、删掉的查不到，抬头不该跟着跳（同章节删除）。挪的那两类取现在的名字。
@@ -7651,6 +7934,7 @@ const KIND_NAMES = new Map<string, KindNaming>([
   ["beat.move", { name: "节拍移动", title: ({ payload, base }, work) => beatMoveSubject(payload, base, work) }],
   ["beat.remove", { name: "节拍删除", title: ({ payload, base }) => removeSubject("beatId")(payload, base) }],
   ["beat.range", { name: "节拍范围修改", title: ({ payload, base }, work) => beatRangeSubject(payload, base, work) }],
+  ["beat.fields", { name: "节拍修改", title: ({ payload, base }, work) => beatFieldsSubject(payload, base, work) }],
   ["beat.split", { name: "节拍拆分", title: ({ payload, base }, work) => beatSplitSubject(payload, base, work) }],
   ["beat.merge", { name: "节拍合并", title: ({ payload, base }, work) => beatMergeSubject(payload, base, work) }],
   // 提议卡 fe-newkinds（be 接口说明 §3 那张表）。改名照 `chapter.rename`：「旧名 → 新名」，旧名取提议那一刻的（`base.title`）。
@@ -7765,7 +8049,8 @@ export type ProposalFamily =
   | "ref"
   // 笔记（G 单）：笔记、笔记文件夹那 8 类。
   | "note";
-export type ChangeAct = "add" | "edit" | "remove" | "move" | "split" | "merge";
+/** `dissolve`：解散一个时间轴分组（H 单）——只拿掉分组，里面的接到它原来的位置；不是删，也不是合。 */
+export type ChangeAct = "add" | "edit" | "remove" | "move" | "split" | "merge" | "dissolve";
 
 /**
  * 提议类型在屏幕上的字。章的结构类、章纲 / 卷纲、卷算「大纲」；节拍六类单成「节拍」（作者 2026-09-27：「节拍proposal的badge也改成
@@ -7803,6 +8088,7 @@ export const ACT_WORD: Readonly<Record<ChangeAct, string>> = {
   move: "移动",
   split: "拆分",
   merge: "合并",
+  dissolve: "解散",
 };
 
 const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly act: ChangeAct }>([
@@ -7825,6 +8111,8 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["chapter.rename", { family: "outline", act: "edit" }],
   ["material.edit", { family: "material", act: "edit" }],
   ["material.add", { family: "material", act: "add" }],
+  ["material.move", { family: "material", act: "move" }],
+  ["material.remove", { family: "material", act: "remove" }],
   ["writing.rule.add", { family: "rule", act: "add" }],
   ["card.add", { family: "card", act: "add" }],
   ["chapter.add", { family: "outline", act: "add" }],
@@ -7836,6 +8124,9 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["beat.move", { family: "beat", act: "move" }],
   ["beat.remove", { family: "beat", act: "remove" }],
   ["beat.range", { family: "beat", act: "edit" }],
+  ["beat.fields", { family: "beat", act: "edit" }],
+  ["time.folder.add", { family: "time", act: "add" }],
+  ["time.folder.dissolve", { family: "time", act: "dissolve" }],
   ["beat.split", { family: "beat", act: "split" }],
   ["beat.merge", { family: "beat", act: "merge" }],
   ["chapter.outline", { family: "outline", act: "edit" }],
@@ -8169,6 +8460,23 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
         after: { ...faces.after, ...(cards === 0 ? {} : { impact: { label: "采纳时", value: `清掉了 ${cards} 张卡上的值` } }) },
       };
     }
+    case "beatFields":
+      return recordFaces("beat.fields", application.before, application.after, work);
+    case "timeFolderAdd":
+      return recordFaces("time.folder.add", {}, { title: application.title, parentId: application.parentId, afterId: application.afterId }, work);
+    case "timeFolderDissolve":
+      return {
+        of: "structural",
+        before: { folderId: { label: recordLabelOf("time.folder.dissolve", "folderId"), value: application.title } },
+        after: { folderId: { label: recordLabelOf("time.folder.dissolve", "folderId"), value: TIME_FOLDER_DISSOLVED(application.childIds.length) } },
+      };
+    // 删参考资料（H 单）：照记录画「参考资料 〈名字〉 → 删除」，删掉之后书里查不到，不拿现在的作品重判。
+    case "materialRemove":
+      return {
+        of: "structural",
+        before: { materialId: { label: recordLabelOf("material.remove", "materialId"), value: application.title } },
+        after: { materialId: { label: recordLabelOf("material.remove", "materialId"), value: REMOVED } },
+      };
     default:
       return null;
   }
@@ -9536,6 +9844,10 @@ export type Application =
   | { kind: "noteFolderRename"; folderId: string; before: { title: string }; after: { title: string } }
   | { kind: "noteFolderMove"; folderId: string; before: { parentId: string | null }; after: { parentId: string | null } }
   | { kind: "noteFolderRemove"; folderId: string; title: string; parentId: string | null }
+  /** 挪参考资料（H 单）：同 `volumeMove`，记写完前后两份全书的先后。 */
+  | { kind: "materialMove"; materialId: string; before: { siblings: string[] }; after: { siblings: string[] } }
+  /** 删参考资料（H 单）：同 `volumeRemove`，记删掉的那一份四格和它排第几（撤回照它原样建回来）。 */
+  | { kind: "materialRemove"; materialId: string; title: string; body: string; useWhen: string; position: number }
   /** 新参考资料。同样没有 `before`；五格逐字照后端那张表，`afterId` 可空。 */
   | {
       kind: "materialAdd";
@@ -9586,6 +9898,23 @@ export type Application =
    * 哪一章。节拍换章只会经拆章 / 合章，那两种同时会改范围，严格比本来就过不了。
    */
   | { kind: "beatRange"; beatId: string; before: RangeCells; after: RangeCells }
+  /** 新建时间轴分组（H 单）：照 `timePointAdd`，记写进去的那一份（撤回时比名字、问里面空不空）。 */
+  | { kind: "timeFolderAdd"; folderId: string; parentId: string | null; afterId: string | null; title: string; description: string }
+  /**
+   * 解散时间轴分组（H 单）：记那个分组原来的样子（名字、说明、挂在哪、排第几）和里面按先后的那几个——撤回照它在原处建回来、把那几个
+   * 放回去（后端 `POST /time-nodes/{id}/regroup`，一个事务）。
+   */
+  | {
+      kind: "timeFolderDissolve";
+      folderId: string;
+      title: string;
+      description: string;
+      parentId: string | null;
+      position: number;
+      childIds: string[];
+    }
+  /** 改节拍的一格（H 单）：前后两侧恰好同一格（`BEAT_FIELD_KEYS` 里的一个）；「前」是按下采纳那一刻的。 */
+  | { kind: "beatFields"; beatId: string; before: BeatFieldsPatch; after: BeatFieldsPatch }
   /**
    * 挪章。`before` / `after` 各**恰好** `{volumeId, siblings}`（后端 `_volume_siblings`）：
    * `siblings` 是那一组**完整**的顺序、不重复、含这一章。`before` 是按下采纳那一刻它所在的那一组，
@@ -10196,14 +10525,40 @@ export function parseApplication(value: unknown): Application | null {
         : null;
     }
     case "storyLineMove":
-    case "volumeMove": {
-      const owner = v.kind === "storyLineMove" ? v.lineId : v.volumeId;
+    case "volumeMove":
+    case "materialMove": {
+      const owner = v.kind === "storyLineMove" ? v.lineId : v.kind === "volumeMove" ? v.volumeId : v.materialId;
       const order = (side: unknown): boolean =>
         isString(owner) &&
         isExact(side, ["siblings"], () => true) &&
         isSiblingList((side as Record<string, unknown>).siblings, owner);
       return order(v.before) && order(v.after) ? (v as Application) : null;
     }
+    case "timeFolderAdd":
+      return isString(v.folderId) && isStringOrNull(v.parentId) && isStringOrNull(v.afterId) && isString(v.title) && v.title.trim() !== "" && isString(v.description)
+        ? (v as Application)
+        : null;
+    case "timeFolderDissolve":
+      return isString(v.folderId) &&
+        isString(v.title) &&
+        isString(v.description) &&
+        isStringOrNull(v.parentId) &&
+        isSlot(v.position) &&
+        isStringList(v.childIds) &&
+        new Set(v.childIds).size === v.childIds.length
+        ? (v as Application)
+        : null;
+    case "beatFields": {
+      const before = beatFieldsSide(v, "before");
+      const after = beatFieldsSide(v, "after");
+      return isString(v.beatId) && before !== null && after !== null && Object.keys(before)[0] === Object.keys(after)[0]
+        ? (v as Application)
+        : null;
+    }
+    case "materialRemove":
+      return isString(v.materialId) && isString(v.title) && isString(v.body) && isString(v.useWhen) && isSlot(v.position)
+        ? (v as Application)
+        : null;
     case "storyLineRemove": {
       // 老形状（C2 B 步之前记的）两格都没有；新形状两格都在、描述是字、模板合 `templateSide`（后端 `_is_template`）。只有一格的哪一种都不是。
       const legacy = !("description" in v) && !("fields" in v);
@@ -10985,6 +11340,51 @@ export function applicationOf(
       if (!was.includes(apply.volumeId) || !now.includes(apply.volumeId)) return null;
       return { kind: "volumeMove", volumeId: apply.volumeId, before: { siblings: was }, after: { siblings: now } };
     }
+    // 时间轴分组（H 单）。新建照 `apply` 抄（id 是提议铸的）；解散从按下采纳那一刻的作品上取它原来的样子和里面那几个。
+    case "timeFolderAdd":
+      return {
+        kind: "timeFolderAdd",
+        folderId: apply.folderId,
+        parentId: apply.parentId,
+        afterId: apply.afterId,
+        title: apply.title,
+        description: apply.description,
+      };
+    case "timeFolderDissolve": {
+      const folder = before.timeNodes.find((one) => one.id === apply.folderId);
+      if (folder === undefined || folder.kind !== "folder") return null;
+      const siblings = byPosition(before.timeNodes.filter((one) => one.parentId === folder.parentId));
+      return {
+        kind: "timeFolderDissolve",
+        folderId: folder.id,
+        title: folder.title,
+        description: folder.description,
+        parentId: folder.parentId,
+        position: siblings.findIndex((one) => one.id === folder.id),
+        childIds: ids(byPosition(before.timeNodes.filter((one) => one.parentId === folder.id))),
+      };
+    }
+    // 改节拍的一格（H 单）：「前」取按下采纳那一刻的那一格（同 `beatRange`）。
+    case "beatFields": {
+      const beat = before.chapters.flatMap((chapter) => chapter.beats).find((one) => one.id === apply.beatId);
+      const key = Object.keys(apply.patch)[0] as keyof BeatFieldsPatch | undefined;
+      if (beat === undefined || key === undefined) return null;
+      return { kind: "beatFields", beatId: beat.id, before: { [key]: beat[key] }, after: { ...apply.patch } };
+    }
+    // 参考资料挪 / 删（H 单），同卷那两支。
+    case "materialMove": {
+      const was = ids(byPosition(before.materials));
+      const now = ids(byPosition(after.materials));
+      if (!was.includes(apply.materialId) || !now.includes(apply.materialId)) return null;
+      return { kind: "materialMove", materialId: apply.materialId, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "materialRemove": {
+      const order = byPosition(before.materials);
+      const at = order.findIndex((one) => one.id === apply.materialId);
+      if (at < 0) return null;
+      const material = order[at];
+      return { kind: "materialRemove", materialId: material.id, title: material.title, body: material.body, useWhen: material.useWhen, position: at };
+    }
     case "volumeRemove": {
       const order = byPosition(before.volumes);
       const at = order.findIndex((one) => one.id === apply.volumeId);
@@ -11132,15 +11532,27 @@ export type UndoApply =
    * 就等于给采纳那条路开一个没有提议走得进去的分支。
    */
   | { to: "writingRuleRemove"; ruleId: string }
+  /*
+    ~~撤回一条「新参考资料」= 删掉它，`materialRemove` 只在撤回里出现、摆在这里~~：H 单起有了 `material.remove`，那一支搬到 `ChangeApply`
+    （撤回「新参考资料」照旧用它）。判据还是那一句：「这一类是不是一条提议」，不是「它是不是一次删除」。
+  */
   /**
-   * 撤回一条「新参考资料」= 删掉它（§5.2）。
-   *
-   * **和删章不一样，这一支只在撤回里出现**，所以它在这里、而不是在 `ChangeApply` 上：
-   * 十五类里没有 `material.remove`——AI 提不出「把这份参考资料删了」。删章有那一类
-   * （第 4 类 `chapter.remove`，S6 接），所以 `chapterRemove` 摆在 `ChangeApply` 上。
-   * **判据是「这一类是不是一条提议」，不是「它是不是一次删除」。**
+   * 撤回一条「参考资料删除」（H 单）= 照采纳记录建回来：同 id、同标题、同正文、同提示、同位置（槽号是删之前它排第几）。只在撤回里出现。
    */
-  | { to: "materialRemove"; materialId: string }
+  | { to: "materialRestore"; materialId: string; position: number; title: string; body: string; useWhen: string }
+  /**
+   * 撤回一条「时间分组解散」（H 单）= 照采纳记录在原处把分组建回来（同 id、名字、说明，挂在 `parentId` 底下第 `position` 格），再把
+   * `childIds` 按这个先后放回它里面——后端 `POST /time-nodes/{id}/regroup` 一个事务做完。只在撤回里出现。
+   */
+  | {
+      to: "timeFolderRegroup";
+      folderId: string;
+      parentId: string | null;
+      position: number;
+      title: string;
+      description: string;
+      childIds: string[];
+    }
   /**
    * 撤回一条「新建设定卡」= 删掉它（§5.2）。
    *
@@ -11256,7 +11668,12 @@ export const VOLUME_ADD_HAS_CHAPTERS = (count: number): string =>
 /** 撤回挪动那两类时，那一组的成员和采纳那时不一样了：排不回原来的顺序。 */
 /** 撤回「改章名」、而采纳之前这一章没有名字时，卡上那一句。 */
 export const CHAPTER_WAS_UNNAMED = "这一章采纳之前没有名字，章名改不回「没有名字」，所以不能撤回";
-export const ORDER_MEMBERS_CHANGED = (what: "故事线" | "卷" | "分类"): string =>
+/** 撤回「时间分组新增」撤不回时那一句（H 单）：里面已经放了东西，删分组会连它们一起删。 */
+export const TIME_FOLDER_ADD_NOT_EMPTY = (count: number): string =>
+  `这个分组里已经有 ${count} 个了，撤回要删掉这个分组、会把它们一起删掉，所以不能撤回`;
+/** 撤回「时间分组解散」撤不回时那一句（H 单）：原来里面那几个挪过了，放不回原来的层级。 */
+export const TIME_FOLDER_REGROUP_MOVED = "原来分组里那几个后来挪过了，放不回原来的分组，所以不能撤回";
+export const ORDER_MEMBERS_CHANGED = (what: "故事线" | "卷" | "分类" | "参考资料"): string =>
   `${what}的数目和采纳那时不一样了，排不回原来的顺序，所以不能撤回`;
 /**
  * 撤回「改字段值」撤不回时那两句（C2）。**点名是哪几格**：一条提议常常改好几格，只说「已经修改」作者得自己一格一格去对。一格变过就
@@ -12411,6 +12828,62 @@ export function assessUndo(
     }
     case "cardCategorySettings":
       return undoCategorySettings(application, now);
+    // 新建时间轴分组（H 单）：还在、名字没改过、里面还空着才撤（撤 = 删掉它，同撤回新建时间点；删分组连里面的一起删，不能顺手删作者后来放进去的）。
+    case "timeFolderAdd": {
+      const folder = now.timeNodes.find((one) => one.id === application.folderId);
+      if (folder === undefined || folder.title !== application.title) return MODIFIED;
+      const inside = now.timeNodes.filter((one) => one.parentId === folder.id).length;
+      return inside > 0 ? modified(TIME_FOLDER_ADD_NOT_EMPTY(inside)) : revertible({ to: "timePointRemove", id: folder.id });
+    }
+    /*
+      解散时间轴分组（H 单）：照记录在原处把分组建回来、里面那几个按原先后放回去（`timeFolderRegroup` → 后端 regroup，一个事务）。前提：那个 id
+      现在空着；那几个现在都在原来那一层、从原来那一格起连着、先后没变——作者后来挪过它们，层级就回不去了，说出来。
+    */
+    case "timeFolderDissolve": {
+      if (now.timeNodes.some((one) => one.id === application.folderId)) return MODIFIED;
+      const layer = ids(byPosition(now.timeNodes.filter((one) => one.parentId === application.parentId)));
+      const run = layer.slice(application.position, application.position + application.childIds.length);
+      if (!sameList(run, application.childIds)) return modified(TIME_FOLDER_REGROUP_MOVED);
+      return revertible({
+        to: "timeFolderRegroup",
+        folderId: application.folderId,
+        parentId: application.parentId,
+        position: application.position,
+        title: application.title,
+        description: application.description,
+        childIds: [...application.childIds],
+      });
+    }
+    // 改节拍的一格（H 单）：那一格现在还是写进去的那一份才撤，撤 = 写回采纳那一刻的（D56）。
+    case "beatFields": {
+      const beat = now.chapters.flatMap((chapter) => chapter.beats).find((one) => one.id === application.beatId);
+      const key = Object.keys(application.after)[0] as keyof BeatFieldsPatch;
+      return beat !== undefined && beat[key] === application.after[key]
+        ? revertible({ to: "beatFields", beatId: beat.id, patch: { ...application.before } })
+        : MODIFIED;
+    }
+    // 参考资料挪 / 删（H 单），同卷那两支：挪回去要全书那一串和写完之后一样；删掉的照记录原样建回来（同 id、四格、同位置）。
+    case "materialMove":
+      return undoOrder(
+        application.materialId,
+        application.before.siblings,
+        application.after.siblings,
+        ids(byPosition(now.materials)),
+        "参考资料",
+        (afterId) => ({ to: "materialMove", materialId: application.materialId, afterId }),
+      );
+    case "materialRemove": {
+      if (now.materials.some((one) => one.id === application.materialId)) return MODIFIED;
+      if (application.position > now.materials.length) return MODIFIED;
+      return revertible({
+        to: "materialRestore",
+        materialId: application.materialId,
+        position: application.position,
+        title: application.title,
+        body: application.body,
+        useWhen: application.useWhen,
+      });
+    }
   }
 }
 
@@ -12598,7 +13071,7 @@ function undoOrder(
   before: readonly string[],
   after: readonly string[],
   now: readonly string[],
-  what: "故事线" | "卷" | "分类",
+  what: "故事线" | "卷" | "分类" | "参考资料",
   apply: (afterId: string | null) => UndoApply,
 ): UndoVerdict {
   const members = (list: readonly string[]) => [...list].sort().join(" ");

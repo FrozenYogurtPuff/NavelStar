@@ -455,6 +455,23 @@ function summaryOf(
         }
         case "remove":
           return id === null ? null : `${named("beat.remove")} · ${beatName(id, lookupBeatTitle)}`;
+        /*
+          改节拍的一格（H 单）：改名「旧名 →「新名」」，改色说改成哪个色号（作者在节拍上挑的也是色号），「跟着正文长」说算进 / 不算进。类名同
+          卡上那一行（`beat.fields`「节拍修改」）。
+        */
+        case "rename": {
+          const title = requiredString(args, "title");
+          return id === null || title === null ? null : `${named("beat.fields")} · ${beatName(id, lookupBeatTitle)} →「${title}」${rationaleOf()}`;
+        }
+        case "set_color": {
+          const color = requiredString(args, "color");
+          return id === null || color === null ? null : `${named("beat.fields")} · ${beatName(id, lookupBeatTitle)} · 颜色改成 ${color}${rationaleOf()}`;
+        }
+        case "set_tail_following": {
+          if (id === null || typeof args.tail_following !== "boolean") return null;
+          const said = args.tail_following ? "接着写的正文算进这一拍" : "接着写的正文不再算进这一拍";
+          return `${named("beat.fields")} · ${beatName(id, lookupBeatTitle)} · ${said}${rationaleOf()}`;
+        }
         default:
           return null;
       }
@@ -482,10 +499,29 @@ function summaryOf(
       }
       if (action === "edit") {
         const label = typeof args.id === "string" ? cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS) : "参考资料";
-        const fields = [typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "", typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : ""].filter(Boolean).join("、") || "内容";
+        // 标题（H 单）：改名写全，「标题改成「…」」排在最前。
+        const fields = [
+          typeof args.title === "string" && args.title !== "" ? `标题改成「${args.title}」` : "",
+          typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "",
+          typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : "",
+        ]
+          .filter(Boolean)
+          .join("、") || "内容";
         const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
         // ~~`${label}（${id}）`~~：作者 10-15 贴的就是这一句（「参考资料修改 · 小说设定（01M3TJZ35BN5F0TTRJJDD1MKZF）」），名字后面不再跟编号。
         return `${named("material.edit")} · ${label} · ${fields}${rationale}`;
+      }
+      // 挪 / 删（H 单）：同卷那两句，名字照查得到的写、不印编号。
+      if (action === "move") {
+        if (typeof args.id !== "string" || args.id === "") return null;
+        const label = cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS);
+        const after =
+          typeof args.after_id === "string" && args.after_id !== "" ? `排到「${cardLabel(args.after_id, lookupCardLabel, MATERIAL_KINDS)}」后面` : "排到最前";
+        return `${named("material.move")} · 「${label}」${after}`;
+      }
+      if (action === "remove") {
+        if (typeof args.id !== "string" || args.id === "") return null;
+        return `${named("material.remove")} · 「${cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS)}」`;
       }
       // 认不出的 action：**不编一句通用话**（同本文件抬头那条规矩），只显示工具名。
       return null;
@@ -508,6 +544,17 @@ function summaryOf(
           return echoTimePointSummary(args, lookupTimePointTitle, `${named("time.point.rename")} · `);
         case "remove":
           return echoTimePointSummary(args, lookupTimePointTitle, `${named("time.point.remove")} · `);
+        // 时间轴分组（H 单）：新建同建时间点那一句（名字、在哪、排在谁后面）；解散说是哪个分组。
+        case "add_folder": {
+          const title = requiredString(args, "title");
+          if (title === null) return null;
+          const label = (x: string): string => timePointLabel(x, lookupTimePointTitle);
+          const under = placementClause(args, "parent_id", label, "在顶层", (t) => `在「${t}」下`);
+          const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
+          return under === null || after === null ? null : `${named("time.folder.add")} · ${title} · ${under} · ${after}`;
+        }
+        case "dissolve":
+          return echoTimePointSummary(args, lookupTimePointTitle, `${named("time.folder.dissolve")} · `);
         default:
           return null;
       }
@@ -2002,7 +2049,8 @@ function cardNoun(kinds: readonly CardKind[] | undefined): string {
 function proposePlanNodeAddSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
   const title = requiredString(args, "title");
   if (title === null) return null;
-  const label = (id: string): string => cardLabel(id, lookupCardLabel);
+  // 上级、前一个都是计划节点：指定这一族（CONTROL 10-15 定），查不到时说「书里没有的一个计划节点」，~~「一张卡」~~。
+  const label = (id: string): string => cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS);
   // 缺省那一句是「在最外层」，不是时刻那边的「在顶层」——**故意不同**，理由写在
   // `placementClause` 上：没有 `parent_id` 的计划节点不在整棵树的顶上。
   const under = placementClause(args, "parent_id", label, "在最外层", (t) => `在「${t}」下`);
@@ -2162,7 +2210,7 @@ function proposePlanNodeRemoveSummary(
 ): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  const head = `${named("plan.node.remove")} · ${cardLabel(id, lookupCardLabel)}`;
+  const head = `${named("plan.node.remove")} · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)}`;
   const descendants = lookupPlanNodeDescendantCount(id);
   if (descendants === null || descendants <= 0) return head;
   return `${head}（带 ${descendants} 个子节点）`;
@@ -2186,7 +2234,8 @@ function proposePlanNodeRemoveSummary(
 function proposePlanNodeMoveSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  const label = (nodeId: string): string => cardLabel(nodeId, lookupCardLabel);
+  // 同建节点那一句：指定计划节点这一族（CONTROL 10-15）。
+  const label = (nodeId: string): string => cardLabel(nodeId, lookupCardLabel, PLAN_NODE_KINDS);
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
   return `${named("plan.node.move")} · ${label(id)} · ${after}`;
@@ -2199,7 +2248,7 @@ function proposePlanNodeMoveSummary(args: Dict, lookupCardLabel: LookupCardLabel
 function proposePlanNodeShiftSummary(args: Dict, lookupCardLabel: LookupCardLabel, words: string): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  return `${named("plan.node.move")} · ${cardLabel(id, lookupCardLabel)} · ${words}`;
+  return `${named("plan.node.move")} · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)} · ${words}`;
 }
 
 /**
@@ -2227,7 +2276,7 @@ function proposePlanNodeTitleSummary(args: Dict, lookupCardLabel: LookupCardLabe
   if (id === null) return null;
   const title = requiredString(args, "title");
   if (title === null) return null;
-  return `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel)} · 标题改成「${title.trim()}」`;
+  return `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)} · 标题改成「${title.trim()}」`;
 }
 
 /**
@@ -2249,7 +2298,7 @@ function proposePlanNodeTimeSummary(
     (t) => `时间改到「${t}」`,
   );
   if (when === null) return null;
-  return `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel)} · ${when}`;
+  return `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)} · ${when}`;
 }
 
 /**

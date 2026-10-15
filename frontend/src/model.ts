@@ -1921,6 +1921,43 @@ export function dissolveTimeFolder(
   );
 }
 
+/**
+ * 解散的反操作（H 单：撤回「时间分组解散」，后端 `POST /time-nodes/{id}/regroup` 同一件事）：在 `parentId` 那一层第 `position` 格把分组建回来，
+ * `childIds` 按这个先后放回它里面。前提同后端：那个 id 空着、`childIds` 现在从那一格起连着、先后一样——不满足原样交回（什么都不动），同
+ * `dissolveTimeFolder` 对「不是文件夹」原样交回。
+ */
+export function regroupTimeFolder(
+  nodes: readonly TimeNode[],
+  spec: {
+    readonly folderId: string;
+    readonly parentId: string | null;
+    readonly position: number;
+    readonly title: string;
+    readonly description: string;
+    readonly childIds: readonly string[];
+  },
+): TimeNode[] {
+  if (nodes.some((item) => item.id === spec.folderId)) return [...nodes];
+  const layer = timeSiblings(nodes, spec.parentId);
+  const run = layer.slice(spec.position, spec.position + spec.childIds.length).map((item) => item.id);
+  if (run.length !== spec.childIds.length || run.some((id, index) => id !== spec.childIds[index])) return [...nodes];
+  const inside = new Set(spec.childIds);
+  const folder: TimeNode = {
+    id: spec.folderId,
+    parentId: spec.parentId,
+    position: spec.position,
+    kind: "folder",
+    title: spec.title,
+    description: spec.description,
+  };
+  const moved = nodes.map((item) =>
+    inside.has(item.id) ? { ...item, parentId: spec.folderId, position: spec.childIds.indexOf(item.id) } : item,
+  );
+  const rest = layer.filter((item) => !inside.has(item.id));
+  rest.splice(spec.position, 0, folder);
+  return withTimeOrderApplied([...moved, folder], spec.parentId, rest);
+}
+
 /** Removes a node and, for folders, everything under it. */
 export function removeTimeSubtree(
   nodes: readonly TimeNode[],

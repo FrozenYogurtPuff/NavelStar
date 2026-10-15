@@ -343,10 +343,10 @@ describe("采纳记录 · 键集合", () => {
       [...applicationContract.kinds["materialEdit"].fields].sort(),
     );
     expect(parseApplication(recorded)).toEqual(recorded);
-    // 后端 `_validate_application` 对这两侧要的是**键 ⊆ `{body, useWhen}`**，不是「恰好」：
-    // 只改一格是常态，两格也读得回来。多一个键、或者值不是字符串，才读不回来。
+    // 后端 `_validate_application` 对这两侧要的是**键 ⊆ `{title, body, useWhen}`**（~~`{body, useWhen}`~~，H 单起能改标题），不是「恰好」：
+    // 只改一格是常态，两格也读得回来。表外的键、或者值不是字符串，才读不回来。
     expect(parseApplication({ ...recorded, after: { body: "甲", useWhen: "乙" } })).not.toBeNull();
-    expect(parseApplication({ ...recorded, after: { title: "甲" } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { color: "甲" } })).toBeNull();
     expect(parseApplication({ ...recorded, after: { useWhen: 1 } })).toBeNull();
   });
 

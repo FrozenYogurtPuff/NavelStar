@@ -286,6 +286,11 @@ export type LivePaint =
        * 绿影按这份模板画字段小标签（线还不在书里，模板只有提议里这一份）。别的类没有。
        */
       line?: { description: string; fields: readonly FieldDef[] };
+      /**
+       * 解散一个时间轴分组（H 单，`time.folder.dissolve`）：原位置那一行罩红，行尾说「解散」，不说「要删掉」——里面的那几个不删，是接到它
+       * 原来的位置上。别的类没有。
+       */
+      dissolve?: true;
     }
   /**
    * 拆 / 合四类：整份前后结构。
@@ -669,6 +674,18 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       return { page: "world", worldPane: "material", materialId: apply.materialId };
     case "materialAdd":
       return { page: "world", worldPane: "material", materialId: null };
+    // 挪 / 删（H 单）：落到那一份（删之前它还在书里）。
+    case "materialMove":
+    case "materialRemove":
+      return { page: "world", worldPane: "material", materialId: apply.materialId };
+    // 改节拍的一格（H 单）：落到那一章、选中那一拍（同节拍那几类）。
+    case "beatFields":
+      return beatPlace(apply.beatId, work);
+    // 时间轴分组（H 单）：新建不动当前选中（还不在书里）；解散选中那个分组。
+    case "timeFolderAdd":
+      return timeline(null);
+    case "timeFolderDissolve":
+      return timeline(apply.folderId);
 
     /* ---- 写作守则（设置框一栏） ---- */
     case "writingRuleAdd":
@@ -913,6 +930,28 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     /* ---- 参考资料 ---- */
     case "materialAdd":
       return { from: null, to: { in: "materials", afterId: apply.afterId } };
+    // 挪 / 删（H 单）：原位置去书里查（同卷那两类）。
+    case "materialMove": {
+      const now = work.material(apply.materialId);
+      if (now === undefined) return null;
+      return { from: { in: "materials", afterId: now.afterId }, to: { in: "materials", afterId: apply.afterId } };
+    }
+    case "materialRemove": {
+      const now = work.material(apply.materialId);
+      if (now === undefined) return null;
+      return { from: { in: "materials", afterId: now.afterId }, to: null };
+    }
+    // 改节拍的一格（H 单）：原地改，没挪窝。
+    case "beatFields":
+      return NOWHERE;
+    /* ---- 时间轴分组（H 单）：新建只有新位置；解散只有原位置（那一行罩红，行尾说「解散」，见 `LivePaint` 的 `dissolve`） ---- */
+    case "timeFolderAdd":
+      return { from: null, to: { in: "timePoints", parentId: apply.parentId, afterId: apply.afterId } };
+    case "timeFolderDissolve": {
+      const now = work.timePoint(apply.folderId);
+      if (now === undefined) return null;
+      return { from: { in: "timePoints", parentId: now.parentId, afterId: now.afterId }, to: null };
+    }
 
     /* ---- 设定卡 ---- */
     case "cardAdd":
@@ -1120,6 +1159,7 @@ function paintOf(
     ...pinned(apply, work),
     ...nodeValuesOf(apply, work),
     ...lineOf(apply),
+    ...(apply.to === "timeFolderDissolve" ? { dissolve: true as const } : {}),
   };
 }
 
@@ -1213,7 +1253,14 @@ function subjectOf(apply: ChangeApply): string {
       return apply.keepChapterId;
     case "materialEdit":
     case "materialAdd":
+    case "materialMove":
+    case "materialRemove":
       return apply.materialId;
+    case "beatFields":
+      return apply.beatId;
+    case "timeFolderAdd":
+    case "timeFolderDissolve":
+      return apply.folderId;
     case "cardAdd":
       // 后端提议那一刻就铸好的那个 id（`propose_card` 的 `add` 支），不是 `card` /
       // `cardExistence` 那两支的 `apply.id`——这一支的字段名是 `cardId`。

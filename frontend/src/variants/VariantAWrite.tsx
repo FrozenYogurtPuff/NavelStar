@@ -3130,6 +3130,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
         title: node.title,
         description: node.description,
         parentId: node.parentId,
+        // 直接挂在它底下的有几个（H 单：解散分组那张卡说「里面 N 个接到它原来的位置」）。
+        childCount: planWork.timeNodes.filter((item) => item.parentId === node.id).length,
         // **`afterId` 的换算只有 `model.ts` 里那一处**（`afterIdOf`）。判定层拿到的是
         // 已经换好的 id，不自己从 `position` 算——后端有它自己的一份，两份是认了的，
         // 第三份就是三处各错一遍。
@@ -4145,6 +4147,63 @@ function ChangeListTab({
         if (apply.to === "materialRemove") {
           session.deleteMaterial(apply.materialId);
           return true;
+        }
+        /*
+          参考资料挪 / 删的另外两支（H 单）。挪：`afterId` → 整串先后只在这一层算一次（同 `volumeMove`）。撤回删：照记录原样建回来（同 id、
+          四格、同一格位置，走作者新建资料那一个写法）。
+        */
+        if (apply.to === "materialMove") {
+          const order = orderAfter(planWork.materials, apply.materialId, apply.afterId);
+          if (order === null) return false;
+          session.reorderMaterials(order);
+          return true;
+        }
+        if (apply.to === "materialRestore") {
+          session.insertMaterial({
+            id: apply.materialId,
+            position: apply.position,
+            title: apply.title,
+            useWhen: apply.useWhen,
+            body: apply.body,
+          });
+          return true;
+        }
+        /*
+          改节拍的一格（H 单）：走作者在节拍上用的那三个写法，只写 `patch` 里那一格。改名要所在的章（`renameBeat` 按章找节拍），从作品里查。
+        */
+        if (apply.to === "beatFields") {
+          const holder = planWork.chapters.find((chapter) => chapter.beats.some((beat) => beat.id === apply.beatId));
+          if (holder === undefined) return false;
+          const { title, color, tailFollowing } = apply.patch;
+          if (title !== undefined) session.renameBeat(holder.id, apply.beatId, title);
+          if (color !== undefined) session.setBeatColor(apply.beatId, color);
+          if (tailFollowing !== undefined) session.setBeatTailFollowing(apply.beatId, tailFollowing);
+          return true;
+        }
+        /*
+          时间轴分组（H 单）。新建同 `timePointAdd`（id 用提议铸的，建好再写名字和说明）；解散走作者在时间轴上点「解散」那一个写法；撤回
+          解散在原处把分组建回来、里面那几个放回去。
+        */
+        if (apply.to === "timeFolderAdd") {
+          const created = session.insertTimeNode("folder", apply.parentId, slotFor(apply.parentId, apply.afterId), apply.folderId);
+          session.updateTimeNode(created, { title: apply.title, description: apply.description });
+          return true;
+        }
+        if (apply.to === "timeFolderDissolve") {
+          session.dissolveFolder(apply.folderId);
+          return true;
+        }
+        if (apply.to === "timeFolderRegroup") {
+          return (
+            session.regroupTimeFolder({
+              folderId: apply.folderId,
+              parentId: apply.parentId,
+              position: apply.position,
+              title: apply.title,
+              description: apply.description,
+              childIds: apply.childIds,
+            }) ?? true
+          );
         }
         /*
          * 笔记那 8 类（G 单）。走作者在浮窗侧栏里用的那几个写法（`session` 的笔记那一片：乐观改本地、写入队列、失败回滚），不另发请求。

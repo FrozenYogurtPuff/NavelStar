@@ -46,6 +46,8 @@ import {
   deleteVolume as deleteVolumeWrite,
   reorderStoryLines as reorderStoryLinesWrite,
   reorderVolumes as reorderVolumesWrite,
+  reorderMaterials as reorderMaterialsWrite,
+  regroupTimeNode,
   updateStoryLine as updateStoryLineWrite,
   updateVolume as updateVolumeWrite,
   patchCardExistence,
@@ -143,6 +145,7 @@ import {
   chapterOf,
   currentStoryTime,
   dissolveTimeFolder,
+  regroupTimeFolder as regroupTimeNodes,
   insertChapterAt,
   insertNodeAt,
   insertTimeNodeAt,
@@ -1321,6 +1324,18 @@ export type Session = {
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => WriteRefusal | undefined;
   dissolveFolder: (id: string) => void;
+  /**
+   * 解散的反操作（H 单：撤回「时间分组解散」）：在原处把分组建回来、里面那几个按原先后放回去（`regroupTimeFolder`，后端 regroup 一个事务）。
+   * 前提不满足（id 已经有了、那几个挪过了）回为什么，一个请求都不发——判定那一层已经先拦过，这是底线。
+   */
+  regroupTimeFolder: (spec: {
+    folderId: string;
+    parentId: string | null;
+    position: number;
+    title: string;
+    description: string;
+    childIds: string[];
+  }) => WriteRefusal | undefined;
   deleteTimeNode: (id: string, option?: TombstoneWrite) => WriteRefusal | undefined;
 
   /**
@@ -1485,6 +1500,8 @@ export type Session = {
   insertMaterial: (spec?: MaterialSeed) => string;
   updateMaterial: (id: string, patch: MaterialPatch) => void;
   deleteMaterial: (id: string) => void;
+  /** 全书参考资料排成这个先后（H 单：采纳 / 撤回「参考资料移动」）。同 `reorderVolumes`：乐观改本地、走资料那一槽。 */
+  reorderMaterials: (orderedIds: readonly string[]) => void;
   /**
    * Sends the text edits waiting behind their debounce right now. The 资料
    * pane calls it when a field loses focus, so leaving a field is a commit
@@ -3737,6 +3754,28 @@ function SessionState({
       },
       describe: { scope: "时间轴", subject: node.title, action: "move" },
     });
+  };
+
+  const regroupTimeFolder: Session["regroupTimeFolder"] = (spec) => {
+    const held = timeNodesRef.current;
+    const regrouped = regroupTimeNodes(held, spec);
+    // 同 `dissolveFolder`：前提不满足时纯函数原样交回（分组没建出来），那就什么都别发。
+    if (!regrouped.some((item) => item.id === spec.folderId)) return refuse("原来分组里那几个后来挪过了，放不回原来的分组");
+    queue.flush();
+    setTimeNodes(regrouped);
+    timeSlot.write({
+      send: () =>
+        regroupTimeNode(spec.folderId, {
+          parentId: spec.parentId,
+          position: spec.position,
+          title: spec.title,
+          description: spec.description,
+          childIds: spec.childIds,
+        }),
+      confirm: (confirmed) => regroupTimeNodes(confirmed, spec),
+      describe: { scope: "时间轴", subject: spec.title, action: "update" },
+    });
+    return undefined;
   };
 
   const dissolveFolder = (id: string) => {
@@ -6554,6 +6593,21 @@ function SessionState({
     });
   };
 
+  const reorderMaterials = (orderedIds: readonly string[]): void => {
+    const order = [...orderedIds];
+    const byId = (held: readonly Material[]): Material[] =>
+      renumbered([...held].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)));
+    const moved = materialsRef.current.find((item, index) => order[index] !== item.id);
+    // 同 `reorderVolumes`：先把压着的写入发出去，这一次对着同一份状态。
+    queue.flush();
+    setMaterials(byId(materialsRef.current));
+    materialSlot.write({
+      send: () => reorderMaterialsWrite({ materialIds: order }),
+      confirm: (held) => byId(held),
+      describe: { scope: "参考资料", subject: moved?.title ?? "参考资料的顺序", action: "move" },
+    });
+  };
+
   const deleteMaterial = (id: string) => {
     // 同 `insertMaterial`：先把压在这份资料上的编辑发出去，再删。不然那一笔回来
     // 是 404——顺序不对，不是内容不对。
@@ -8624,6 +8678,7 @@ function SessionState({
       updateTimeNode,
       relocateTimeNode,
       dissolveFolder,
+      regroupTimeFolder,
       deleteTimeNode,
       insertConcept,
       updateConcept,
@@ -8654,6 +8709,7 @@ function SessionState({
       insertMaterial,
       updateMaterial,
       deleteMaterial,
+      reorderMaterials,
       flushMaterialWrites: queue.flush,
       insertNote,
       updateNote,

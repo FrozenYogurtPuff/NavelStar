@@ -4323,6 +4323,27 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
     item: noteItem("note.folder.move", { folderId: "f1" }, { folderId: "f1", parentId: "f3" }, { exists: true, folderId: "f1", parentId: null }),
     work: noteWork(),
   },
+  // H 单（作者 10-15，四十二 → 四十七）：参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散。逐类的判定、撤回在 `changeList.h.test.ts`。
+  "material.move": {
+    item: noteItem("material.move", { materialId: "m1" }, { materialId: "m1", afterId: null }, { exists: true, siblings: ["m1"] }),
+    work: materialWork(),
+  },
+  "material.remove": {
+    item: noteItem("material.remove", { materialId: "m1" }, { materialId: "m1" }, { exists: true, title: "巡夜司规矩", body: "旧例照抄。", useWhen: "写值夜", position: 0 }),
+    work: materialWork(),
+  },
+  "beat.fields": {
+    item: noteItem("beat.fields", { beatId: "b1" }, { beatId: "b1", before: { title: "夜试" }, after: { title: "夜试（改）" } }, { chapterId: "c1", before: { title: "夜试" } }),
+    work: beatWork(),
+  },
+  "time.folder.add": {
+    item: noteItem("time.folder.add", { parentId: null, afterId: "t1" }, { folderId: "f9", parentId: null, afterId: "t1", title: "第二章", description: "" }, { exists: false, folderId: "f9", siblings: [] }),
+    work: timeWork(),
+  },
+  "time.folder.dissolve": {
+    item: noteItem("time.folder.dissolve", { folderId: "p1" }, { folderId: "p1" }, { exists: true, title: "第一章", description: "", parentId: null, position: 0, childIds: ["t3"], children: [] }),
+    work: timeWork(),
+  },
   "note.folder.remove": {
     item: noteItem("note.folder.remove", { folderId: "f3" }, {}, { exists: true, folderId: "f3", title: "空的", parentId: null }),
     work: noteWork(),
@@ -4459,8 +4480,10 @@ describe("稿子那一族 · 改资料卡", () => {
       { before: {}, after: { useWhen: "甲" } },
       // 一格都没改——后端提议那一刻就拒了。
       { materialId: "m1", before: {}, after: {} },
-      // 这一族改不动标题（后端要求键 ⊆ `{body, useWhen}`）。
-      { materialId: "m1", before: {}, after: { title: "甲" } },
+      // ~~这一族改不动标题（后端要求键 ⊆ `{body, useWhen}`）~~：H 单（作者 10-15）起能改标题，键 ⊆ `{title, body, useWhen}`；表外的键照旧读不懂。
+      { materialId: "m1", before: {}, after: { color: "甲" } },
+      // 空标题不是一份参考资料（H 单）。
+      { materialId: "m1", before: {}, after: { title: "  " } },
       // 值不是字符串。
       { materialId: "m1", before: {}, after: { useWhen: 1 } },
     ];
@@ -5762,12 +5785,13 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）；三十 → 三十二是 `plan.node.fields`
     // 和 `plan.node.move`（作者 10-07 调整大纲那一单；挪动的 `proposalKind` 原来是 `null`，CONTROL 10-07 定改成它，好让逐类 e2e 采纳挪动）；
     // 三十二 → 三十三是 `card.field_values`（C2 A 步，设定卡分类的结构化字段，作者 10-10）；三十三 → 三十四是 `story_line.settings`
-    // （C2 B 步，故事线的作用描述 / 节点模板）；三十四 → 四十二是笔记、笔记文件夹那 8 类（G 单，作者 10-15）；四十二 → 四十七是设定卡的分类那五类（`card_category.*`，D，作者 10-14）。
+    // （C2 B 步，故事线的作用描述 / 节点模板）；三十四 → 四十二是笔记、笔记文件夹那 8 类（G 单，作者 10-15）；四十二 → 四十七是设定卡的分类那五类（`card_category.*`，D，作者 10-14）；
+    // 四十七 → 五十二是 H 单那五类（参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）。
     // **数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(47);
+    expect(proposalKinds).toHaveLength(52);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -5804,7 +5828,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(47);
+    expect(checked).toBe(52);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {
@@ -6121,9 +6145,9 @@ describe("提议卡 fe-newkinds · 抬头与两个 badge", () => {
   /*
     作者 2026-09-27：「节拍proposal的badge也改成节拍，不要还叫大纲」。节拍六类单成一类；章的结构类、章纲 / 卷纲、卷仍是「大纲」。
   */
-  it("节拍六类是「节拍」；章的结构类、章纲 / 卷纲、卷仍是「大纲」", () => {
+  it("节拍七类是「节拍」（~~六类~~，H 单多了改节拍的一格 `beat.fields`）；章的结构类、章纲 / 卷纲、卷仍是「大纲」", () => {
     expect(FAMILY_WORD.beat).toBe("节拍");
-    const beats = ["beat.add", "beat.move", "beat.remove", "beat.range", "beat.split", "beat.merge"];
+    const beats = ["beat.add", "beat.move", "beat.remove", "beat.range", "beat.split", "beat.merge", "beat.fields"];
     expect(beats.map((kind) => kindBadges(kind)?.family)).toEqual(beats.map(() => "beat"));
     const outline = [
       "chapter.rename",
@@ -6140,7 +6164,7 @@ describe("提议卡 fe-newkinds · 抬头与两个 badge", () => {
       "volume.remove",
     ];
     expect(outline.map((kind) => kindBadges(kind)?.family)).toEqual(outline.map(() => "outline"));
-    // 表里别的 kind 一条都不是「节拍」：节拍这一类恰好就是这六条。
+    // 表里别的 kind 一条都不是「节拍」：节拍这一类恰好就是这七条。
     expect([...BADGED_KINDS].filter((kind) => kindBadges(kind)?.family === "beat").sort()).toEqual([...beats].sort());
   });
 });

@@ -58,7 +58,13 @@ export type LiveRowMark =
    * 里看过一次「挪章」——原位置写着「要删掉」、新位置写着「提议新增」，一次挪动被说成了
    * 两件事，作者读到的是「删一章再建一章」。
    */
-  | { of: "removed"; into: string | null; moved: boolean }
+  | {
+      of: "removed";
+      into: string | null;
+      moved: boolean;
+      /** 解散一个时间轴分组（H 单）：行尾说「解散」（里面的不删，接到它原来的位置）。别的不带。 */
+      dissolved?: true;
+    }
   /** 这一行上逐字 diff：改名、改范围。 */
   | { of: "changed"; fields: readonly LiveFieldDiff[] }
   /**
@@ -291,6 +297,10 @@ function oneShadowOf(
   if (paint.of === "fields") {
     if (paint.pinned === true) return pinnedShadow(paint.subject, paint.from, group);
     const shadow = fieldsShadow(paint.subject, paint.before, paint.after, paint.from, paint.to, group, nameOf);
+    const marked = shadow.rows[paint.subject];
+    if (paint.dissolve === true && marked?.of === "removed") {
+      return { ...shadow, rows: { ...shadow.rows, [paint.subject]: { ...marked, dissolved: true } } };
+    }
     return withGhostExtras(shadow, paint);
   }
   // 正文那两类（`manuscript`）和一整格字那两类（`value`）不落在列表上。

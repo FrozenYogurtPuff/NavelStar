@@ -1019,6 +1019,64 @@ const CASES: Record<string, Case> = {
     paint: { of: "fields", subject: "f3", from: { in: "noteFolders", parentId: null }, to: null },
   },
 
+  /* ---- H 单（作者 10-15）：参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散 ---- */
+  "material.move": {
+    item: item({ id: "mm1", kind: "material.move", target: { materialId: "m1" }, payload: { materialId: "m1", afterId: null }, base: { exists: true, siblings: ["m1"] } }),
+    work: materialWork(),
+    place: atMaterial("m1"),
+    paint: { of: "fields", subject: "m1", from: { in: "materials", afterId: null }, to: { in: "materials", afterId: null } },
+  },
+  "material.remove": {
+    item: item({
+      id: "mr1",
+      kind: "material.remove",
+      target: { materialId: "m1" },
+      payload: { materialId: "m1" },
+      base: { exists: true, title: "巡夜司规矩", body: "旧例照抄。", useWhen: "写值夜", position: 0 },
+    }),
+    work: materialWork(),
+    place: atMaterial("m1"),
+    paint: { of: "fields", subject: "m1", from: { in: "materials", afterId: null }, to: null },
+  },
+  "beat.fields": {
+    item: item({
+      id: "bf1",
+      kind: "beat.fields",
+      target: { beatId: "b5" },
+      payload: { beatId: "b5", before: { color: "#64748b" }, after: { color: "#d4679a" } },
+      base: { chapterId: "c3", before: { color: "#64748b" } },
+    }),
+    work: beatWork(),
+    // 原地改一格：落到那一章、选中那一拍，没有位置。
+    place: atWrite("c3", "b5"),
+    paint: { of: "fields", subject: "b5", from: null, to: null },
+  },
+  "time.folder.add": {
+    item: item({
+      id: "tfa1",
+      kind: "time.folder.add",
+      target: { parentId: null, afterId: "t1" },
+      payload: { folderId: "f9", parentId: null, afterId: "t1", title: "第二章", description: "" },
+      base: { exists: false, folderId: "f9", siblings: ["p1", "t1", "t2"] },
+    }),
+    work: treeWork(),
+    place: atTimeline(null),
+    paint: { of: "fields", subject: "f9", from: null, to: { in: "timePoints", parentId: null, afterId: "t1" } },
+  },
+  "time.folder.dissolve": {
+    item: item({
+      id: "tfd1",
+      kind: "time.folder.dissolve",
+      target: { folderId: "p1" },
+      payload: { folderId: "p1" },
+      base: { exists: true, title: "第一章", description: "", parentId: null, position: 0, childIds: ["t3"], children: [{ id: "t3", title: "第三刻" }] },
+    }),
+    work: treeWork(),
+    place: atTimeline("p1"),
+    // 原位置那一行罩红，行尾说「解散」（`dissolve`），不说「要删掉」。
+    paint: { of: "fields", subject: "p1", from: { in: "timePoints", parentId: null, afterId: null }, to: null, dissolve: true },
+  },
+
   /* ---- 设定卡 1（新建；改描述 / 改在场区间那两类在上面「卡面」那一组） ---- */
   "card.add": {
     item: item({
@@ -1631,7 +1689,7 @@ function categoryPlace(cardCategoryId: string): LivePlace {
   return { page: "world", worldPane: "setting", settingView: "category", conceptId: null, relationId: null, cardCategoryId };
 }
 
-describe("live target · 60 类一类不少", () => {
+describe("live target · 65 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
@@ -1641,8 +1699,9 @@ describe("live target · 60 类一类不少", () => {
     // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。43 → 44：改设定卡的
     // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。45 → 46：改设定卡的
     // 字段值（`card.field_values`，C2，作者 10-10）。46 → 47：改故事线的作用描述 / 节点模板（`story_line.settings`，C2 B 步）。
-    // 47 → 55：笔记、笔记文件夹那 8 类（G 单，作者 10-15）；55 → 60：设定卡的分类那五类（`card_category.*`，D，作者 10-14）。
-    expect(registry).toHaveLength(60);
+    // 47 → 55：笔记、笔记文件夹那 8 类（G 单，作者 10-15）；55 → 60：设定卡的分类那五类（`card_category.*`，D，作者 10-14）；60 → 65：H 单那五类
+    // （参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）。
+    expect(registry).toHaveLength(65);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {
