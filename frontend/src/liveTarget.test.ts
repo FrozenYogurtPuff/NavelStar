@@ -1161,6 +1161,39 @@ const CASES: Record<string, Case> = {
     place: { page: "settings", category: "rules" },
     paint: { of: "fields", subject: "r1", from: null, to: { in: "writingRules" } },
   },
+  /* ---- F 单：写作守则改一格 / 删落同一栏、那一条那一行原地画；书名落顶栏那一格、不换页 ---- */
+  "writing.rule.edit": {
+    item: item({
+      id: "wre1",
+      kind: "writing.rule.edit",
+      target: { ruleId: "r1" },
+      payload: { ruleId: "r1", before: { enabled: true }, after: { enabled: false } },
+      base: { exists: true, text: "别写回忆杀。", enabled: true },
+    }),
+    work: work({ writingRule: (id) => (id === "r1" ? { id, text: "别写回忆杀。", enabled: true } : undefined) }),
+    place: { page: "settings", category: "rules" },
+    // 原地改一格：没有位置，那一行画「启用」那一格的前后。
+    paint: { of: "fields", subject: "r1", from: null, to: null },
+  },
+  "writing.rule.remove": {
+    item: item({
+      id: "wrr1",
+      kind: "writing.rule.remove",
+      target: { ruleId: "r1" },
+      payload: { ruleId: "r1" },
+      base: { exists: true, text: "别写回忆杀。", enabled: true, createdAt: "a", updatedAt: "b", sourceChangeItemId: null },
+    }),
+    work: work({ writingRule: (id) => (id === "r1" ? { id, text: "别写回忆杀。", enabled: true } : undefined) }),
+    place: { page: "settings", category: "rules" },
+    // 那一行罩红（守则这一组没有「排在谁后面」）。
+    paint: { of: "fields", subject: "r1", from: { in: "writingRules" }, to: null },
+  },
+  "work.title": {
+    item: item({ id: "wt1", kind: "work.title", target: {}, payload: { title: "青绫夜巡" }, base: { exists: true, title: "青绫记" } }),
+    work: work({ workTitle: "青绫记" }),
+    place: { page: "title" },
+    paint: { of: "fields", subject: "work", from: null, to: null },
+  },
 
   /* ---- 章 6：全部落创作页，大纲页那一份影子不作为自动跳落点 ---- */
   "chapter.rename": {
@@ -1721,7 +1754,7 @@ function categoryPlace(cardCategoryId: string): LivePlace {
   return { page: "world", worldPane: "setting", settingView: "category", conceptId: null, relationId: null, cardCategoryId };
 }
 
-describe("live target · 66 类一类不少", () => {
+describe("live target · 69 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
@@ -1732,8 +1765,9 @@ describe("live target · 66 类一类不少", () => {
     // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。45 → 46：改设定卡的
     // 字段值（`card.field_values`，C2，作者 10-10）。46 → 47：改故事线的作用描述 / 节点模板（`story_line.settings`，C2 B 步）。
     // 47 → 55：笔记、笔记文件夹那 8 类（G 单，作者 10-15）；55 → 60：设定卡的分类那五类（`card_category.*`，D，作者 10-14）；60 → 65：H 单那五类
-    // （参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）；65 → 66：删概念卡（`card.remove`，E 单，作者 10-15）。
-    expect(registry).toHaveLength(66);
+    // （参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）；65 → 66：删概念卡（`card.remove`，E 单，作者 10-15）；66 → 69：F 单那三类（写作守则改一格 /
+    // 删、改书名）。
+    expect(registry).toHaveLength(69);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {

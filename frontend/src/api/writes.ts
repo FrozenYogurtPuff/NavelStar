@@ -682,11 +682,16 @@ export type WritingRulePatch = Patch<
  * 采纳出来的那一条（`design-proposal-cards.md §2`），作者在守则页上手写的那条没有来源。
  * 这一格是那两条路**唯一**的分别，省掉它就分不出哪条守则是 AI 提的。
  */
-export function createWritingRule(rule: WritingRule): Promise<WriteResult> {
+export function createWritingRule(rule: WritingRule, restore = false): Promise<WriteResult> {
   const body: WritingRuleCreateBody = {
     id: rule.id,
     text: rule.text,
     sourceChangeItemId: rule.sourceChangeItemId,
+    /*
+      撤回一条「写作守则删除」（F 单）：照记录建回来，启用和两个时刻也照记录写——守则按建的那一刻排，`createdAt` 不照写，放回来的那条
+      就跑到最后。平常新建不发这三格，时刻由服务端记（同 G 单撤回删笔记那一条路）。
+    */
+    ...(restore ? { enabled: rule.enabled, createdAt: rule.createdAt, updatedAt: rule.updatedAt } : {}),
   };
   return send("/writing-rules", "POST", body);
 }

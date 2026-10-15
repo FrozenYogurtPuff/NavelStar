@@ -111,6 +111,8 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   fields: "special",
   directed: "special",
   tail_following: "special",
+  // 停用 / 启用那一格（F 单 `propose_writing_rule` 的 `set_enabled`）：真假一格，同上。
+  enabled: "special",
   // 建的是概念分类还是关系分类（`propose_card_category`，D）。
   kind: "special",
   // 整份别名（`propose_card` / `propose_relation` 的 `set_aliases`，E 单）：一串字，不是 id。
@@ -144,6 +146,8 @@ function special(param: string, action: string | undefined, scope: string | unde
     case "directed":
       return true;
     case "tail_following":
+      return false;
+    case "enabled":
       return false;
     case "kind":
       return "concept";
@@ -195,6 +199,8 @@ const SHAPED: Record<string, "auto" | (() => Record<string, unknown>[])> = {
   propose_text_ref: "auto",
   propose_card: "auto",
   propose_writing_rule: "auto",
+  // 改书名（F 单）。
+  propose_work_title: "auto",
   propose_material: "auto",
   // 笔记、笔记文件夹（G 单）。
   propose_note: "auto",

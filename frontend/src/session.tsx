@@ -296,7 +296,15 @@ export type CardCategorySeed = {
  * 那张提议卡（`design-proposal-cards.md §2`）：id 要用后端提议那一刻铸好的那个
  * （`design.md §10`：id 一律用 payload 里的，前端不重铸），来源指回那条变更条目。
  */
-export type WritingRuleOrigin = { id?: string; sourceChangeItemId?: string | null };
+export type WritingRuleOrigin = {
+  id?: string;
+  sourceChangeItemId?: string | null;
+  /**
+   * 撤回一条「写作守则删除」（F 单）：照采纳记录原样建回来——启用、两个时刻都照记录（守则按建的那一刻排，时刻放回去位置就回去了），
+   * 也照这几格发给服务端（`createWritingRule` 的 `restore`）。别的路不给。
+   */
+  restore?: { enabled: boolean; createdAt: string; updatedAt: string };
+};
 
 /**
  * 采纳一条「新添一章」提议时，那一章的每一格由调用方说了算
@@ -2388,6 +2396,13 @@ function SessionState({
     if (place.page === "settings") {
       queue.flush();
       setSettingsCategory(place.category);
+      return;
+    }
+    /*
+      书名（F 单）。**不换 `surface`**：书名在顶栏，任何页面都在，原地画 diff（`WorkTitleField`）。只把压着的写入先发出去，同上面几支。
+    */
+    if (place.page === "title") {
+      queue.flush();
       return;
     }
     /*
@@ -6867,15 +6882,15 @@ function SessionState({
     const rule: WritingRule = {
       id,
       text,
-      enabled: true,
-      createdAt: at,
-      updatedAt: at,
+      enabled: origin.restore?.enabled ?? true,
+      createdAt: origin.restore?.createdAt ?? at,
+      updatedAt: origin.restore?.updatedAt ?? at,
       // 作者在守则页手写的这一条没有来源；有来源的只有「加进写作守则」那张提议卡采纳出来的。
       sourceChangeItemId: origin.sourceChangeItemId ?? null,
     };
     setWritingRules([...writingRulesRef.current, rule]);
     writingRuleSlot.write({
-      send: () => createWritingRule(rule),
+      send: () => createWritingRule(rule, origin.restore !== undefined),
       confirm: (held) => [...held, rule],
       describe: { scope: "写作守则", subject: text, action: "create" },
     });

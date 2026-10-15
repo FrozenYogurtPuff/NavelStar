@@ -66,7 +66,10 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_timeline: "读取时间点",
   read_context_list: "重算上下文清单",
   // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。
-  propose_writing_rule: "提议加写作守则",
+  // ~~「提议加写作守则」~~：F 单（作者 10-15）起它也改字、停用启用、删，同「参考资料提议」那一种说法。
+  propose_writing_rule: "写作守则提议",
+  // 改书名（F 单）。
+  propose_work_title: "提议改书名",
   propose_material: "参考资料提议",
   // 笔记、笔记文件夹（G 单）：同「参考资料提议」那一种说法。
   propose_note: "笔记提议",

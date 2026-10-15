@@ -2394,6 +2394,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
   const ACTIONS: Record<string, readonly string[]> = {
     // `move` / `remove`：H 单（作者 10-15）。
     propose_material: ["add", "edit", "move", "remove"],
+    // F 单（作者 10-15）：原来只有加一条（不带 action），现在加 / 改字 / 停用启用 / 删。
+    propose_writing_rule: ["add", "edit", "set_enabled", "remove"],
     // 笔记、笔记文件夹（G 单，作者 10-15）。
     propose_note: ["add", "edit", "move", "remove", "add_folder", "rename_folder", "move_folder", "remove_folder"],
     // `set_value`、`propose_card` 的 `set_type`：作者 10-06 的设定卡分类那一单（`card.fields`）。`set_ends` / `set_directed` / `set_aliases`：E 单（10-15）。
@@ -2535,6 +2537,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       limit: "限制数量不是作者要读的定位。",
     },
     propose_writing_rule: { rationale: "理由是内容，不放进短摘要。" },
+    // 改书名（F 单）：同上。
+    propose_work_title: { rationale: "理由是内容，不放进短摘要。" },
     /* T7 R3 合并之后，章 / 节拍 / 搜索这几族各自一条。理由照旧是那一格自己的。 */
     read_card: {
       at: "查询时刻不放进一句短摘要（合并之前 `read_appearances` / `read_aliases_terms` 那两支就是这条）。这一行说的是「翻的是哪张卡、翻了哪几样」，哪一刻由卡自己那一层说。",
@@ -2605,6 +2609,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     query: ["灯塔", "钟楼"],
     // 真假一格（H 单 `propose_beat` 的 `set_tail_following`）：给两个字串那一支出不了句子。
     tail_following: [true, false],
+    // 真假一格（F 单 `propose_writing_rule` 的 `set_enabled`），同上。
+    enabled: [true, false],
     /*
       T7 R3 的拆 / 合两支用的是 `ids`（不带族名前缀）。**两列长度和内容都不一样**：拆那一
       支只看第一个，合那一支印全部——只换长度的话，拆那一支两列印出同一句，探针会报

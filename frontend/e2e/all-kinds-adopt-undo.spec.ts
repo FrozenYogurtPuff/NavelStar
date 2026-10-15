@@ -18,7 +18,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * 笔记文件夹那 8 类，G 单，作者 10-15；55 → 60、42 → 47 是设定卡的分类
  * `card_category.*` 那五类，D 单，作者 10-14 分类工具；60 → 65、47 → 52 是 H 单那五类：参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散；65 → 66 是删概念卡 `card.remove`，E 单，作者 10-15——它的采纳
  * 记录 `conceptRemove` 同 `relationRemove`，`proposalKind` 为 `null`，不进下面逐类那一串，可应用的照旧 52 类；逐类采纳 / 撤回在
- * `card-tool-gaps.spec.ts`）。
+ * `card-tool-gaps.spec.ts`；66 → 69、52 → 55 是 F 单那三类：写作守则改一格 / 删、改书名）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -138,6 +138,13 @@ const PROPOSALS = [
   { kind: "beat.fields", title: "夜试" },
   { kind: "time.folder.add", title: "T11新建分组" },
   { kind: "time.folder.dissolve", title: "T11要解散的分组" },
+  /*
+    F 单那三类（作者 10-15；夹具 `backend/e2e_fixture.py` 先建两条守则：WR1 启用着、提议改正文，WR0 停用着、提议删它）。守则的卡写正文头
+    十四个字：改正文那一条是它现在的正文，删的那一条取提议那一刻的；改书名「旧 → 新」。
+  */
+  { kind: "writing.rule.edit", title: "T11要改的守则：对白不加引…" },
+  { kind: "writing.rule.remove", title: "T11要删的守则：停用着，删…" },
+  { kind: "work.title", title: "巡夜录 → T11巡夜录（新）" },
 ] as const satisfies readonly ProposalCase[];
 
 function escapeRegExp(text: string): string {
@@ -437,6 +444,8 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     "material.move", "material.remove", "beat.fields", "time.folder.add", "time.folder.dissolve",
     // 删概念卡（E 单，作者 10-15）。
     "card.remove",
+    // F 单（作者 10-15）。
+    "writing.rule.edit", "writing.rule.remove", "work.title",
   ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
@@ -446,7 +455,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("66 类样例闭集：52 类可应用", async ({ page, fixture }) => {
+test("69 类样例闭集：55 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);

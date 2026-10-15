@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ghostsAfter, liveShadowOf } from "../liveShadow";
-import { LiveGhostRow } from "../variants/liveShadowUi";
+import { LiveWholeDiff } from "../variants/CardFieldValues";
+import { LiveCharDiff, LiveGhostRow, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
 import { useSession } from "../session";
 import {
   RULES_ADD_LABEL,
@@ -86,11 +87,31 @@ export function WritingRulesPanel() {
       ))}
 
       <ul className="flex flex-col gap-3">
-        {rules.map((rule, index) => (
+        {rules.map((rule, index) => {
+          /*
+            live（F 单）：AI 提的改一格 / 删落在这一条上，原地画。改的那一格只画 diff、原控件不画（作者 10-15，fe-card-diff-no-dup）：正文
+            那一框换成逐字 diff（`textarea` 里的字划不了线，换成普通文字），启用那颗勾换成整格「是 → 否」；删的那一行罩红、行尾「要删掉」。
+          */
+          const mark = shadow.rows[rule.id];
+          const changed = mark?.of === "changed" ? mark.fields : [];
+          const textDiff = changed.find((one) => one.key === "text");
+          const enabledDiff = changed.find((one) => one.key === "enabled");
+          const markLabel = liveMarkLabel(mark);
+          return (
           <li
             key={rule.id}
-            className="rounded-lg border border-[#e1d8ce] bg-white p-3"
+            data-rule-row={rule.id}
+            data-live-mark={mark?.of}
+            data-live-faint={mark?.faint ? "" : undefined}
+            className={`rounded-lg border border-[#e1d8ce] p-3 ${mark !== undefined ? liveMarkClass(mark) : "bg-white"}`}
           >
+            {textDiff !== undefined ? (
+              <LiveHit className="block w-full" faint={mark?.faint}>
+                <div data-live-rule-text="" className="w-full whitespace-pre-wrap break-words text-[13px] leading-6 text-[#3f3934]">
+                  <LiveCharDiff before={textDiff.before} after={textDiff.after} />
+                </div>
+              </LiveHit>
+            ) : (
             <textarea
               // 序号而不是正文：正文是作者随时在改的那串字，拿它当名字，读屏和判据都会跟着
               // 每一个按键换名字。
@@ -108,7 +129,14 @@ export function WritingRulesPanel() {
                 rule.enabled ? "text-[#3f3934]" : "text-[#a79b8d]"
               }`}
             />
+            )}
             <div className="mt-2 flex items-center justify-between gap-3 border-t border-[#f0eae2] pt-2">
+              {enabledDiff !== undefined ? (
+                <span data-live-rule-enabled="" className="flex items-center gap-2 text-[12px] text-[#5c554e]">
+                  <span>{RULES_ENABLED_LABEL}</span>
+                  <LiveWholeDiff diff={{ ...enabledDiff, faint: mark?.faint }} />
+                </span>
+              ) : (
               <label className="flex items-center gap-2 text-[12px] text-[#5c554e]">
                 <input
                   type="checkbox"
@@ -129,6 +157,10 @@ export function WritingRulesPanel() {
                 />
                 <span>{RULES_ENABLED_LABEL}</span>
               </label>
+              )}
+              {markLabel !== undefined && (
+                <span className="rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">{markLabel}</span>
+              )}
               <button
                 type="button"
                 aria-label={`删除第 ${index + 1} 条写作守则`}
@@ -142,7 +174,8 @@ export function WritingRulesPanel() {
               </button>
             </div>
           </li>
-        ))}
+          );
+        })}
       </ul>
 
       {draft === null ? (

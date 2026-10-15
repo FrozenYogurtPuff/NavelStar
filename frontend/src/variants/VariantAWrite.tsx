@@ -165,7 +165,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey, cardValuesDropped, categoryNameOf, failedProposals, nodeValuesDropped, sameSpotRuns } from "../changeList";
+import { cardDescriptionKey, cardValuesDropped, categoryNameOf, failedProposals, nodeValuesDropped, ruleHead, sameSpotRuns } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
@@ -2508,6 +2508,9 @@ function CollabTab({
       // 笔记文件夹是第六支（G 单，`propose_note` 那几句要写文件夹的名字）。
       const folder = planWork.noteFolders.find((item) => item.id === id);
       if (folder !== undefined) return { kind: "noteFolder", label: noteFolderTitle(folder) };
+      // 写作守则是第七支（F 单，`propose_writing_rule` 改字 / 停用启用 / 删那几句）：守则没有标题，名字是正文头几个字，同卡上那一条。
+      const rule = planWork.writingRules.find((item) => item.id === id);
+      if (rule !== undefined) return { kind: "writingRule", label: ruleHead(rule.text) };
       return null;
     },
     [planWork],
@@ -3345,6 +3348,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       beat: beatNow,
       material: materialNow,
       writingRule: writingRuleNow,
+      // 「书名修改」那一类（F 单）比的是屏幕上这一份书名（顶栏那一格）。
+      workTitle: planWork.title,
       volume: volumeNow,
       // 拆 / 合那几类现算结构要的整份书稿（`manuscriptStructure.ts`）：章表与计划节点直接是 `planWork` 上的，
       // 正文是上面那一份屏幕上的字。
@@ -3480,6 +3485,8 @@ function ChangeListTab({
       volumes: planWork.volumes,
       materials: planWork.materials,
       writingRules: planWork.writingRules,
+      // 撤回「书名修改」要比现在的书名（F 单）。
+      title: planWork.title,
       // 撤回「改字段值」要问那几格还在不在卡现在的分类里、叫什么、是什么类型（C2）。
       cardCategories: planWork.cardCategories,
       // 笔记那 8 类（G 单）：撤回要比正文、所在文件夹，删文件夹要问里面空不空。
@@ -4080,10 +4087,32 @@ function ChangeListTab({
           });
           return true;
         }
-        // 撤回「加进写作守则」= 删掉它（§5.2）。**不带墓碑**：撤回一条「新增」以后没有人
-        // 会去复原它（同 `ApplyEcho` 上那一段）。
+        // 撤回「加进写作守则」= 删掉它（§5.2）；F 单起采纳「写作守则删除」也走这一支。**不带墓碑**：守则没有墓碑那一套，撤回「写作守则
+        // 删除」照采纳记录建回来（下面 `writingRuleRestore`），不靠墓碑。
         if (apply.to === "writingRuleRemove") {
           session.deleteWritingRule(apply.ruleId);
+          return true;
+        }
+        /*
+          写作守则改一格、撤回删守则、改书名（F 单）。改一格走守则页那一个写法（`updateWritingRule`），写完马上发出去：守则页上是失焦才发，
+          这里没有失焦。撤回删守则照采纳记录六格建回来（同 id、同正文、同启用、同两个时刻、同来源）。改书名走顶栏那一个写法。
+        */
+        if (apply.to === "writingRuleEdit") {
+          // 撤回那一路带着采纳之前的「改的时刻」，一起写回（见 `ChangeApply` 那一支）。
+          session.updateWritingRule(apply.ruleId, apply.updatedAt === undefined ? apply.patch : { ...apply.patch, updatedAt: apply.updatedAt });
+          session.flushWritingRuleWrites();
+          return true;
+        }
+        if (apply.to === "writingRuleRestore") {
+          session.insertWritingRule(apply.text, {
+            id: apply.ruleId,
+            sourceChangeItemId: apply.sourceChangeItemId,
+            restore: { enabled: apply.enabled, createdAt: apply.createdAt, updatedAt: apply.updatedAt },
+          });
+          return true;
+        }
+        if (apply.to === "workTitle") {
+          session.setWorkTitle(apply.title);
           return true;
         }
         /*

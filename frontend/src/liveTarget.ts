@@ -149,7 +149,15 @@ export type LivePlace =
    * （`folderId`，`null` = 最外层）；改正文那一类另在标签页里打开那张笔记（`noteId`），正文那一框画 diff。同设置框那一支，**不换页**：
    * 浮窗盖在当前那一页上面，作者还停在原来那一页。
    */
-  | { page: "notes"; noteId: string | null; folderId: string | null };
+  | { page: "notes"; noteId: string | null; folderId: string | null }
+  /**
+   * 书名（F 单，`work.title`）。书名就在顶栏（`WorkTitleField`），任何页面都在：**不换页**，原地在顶栏那一格画 diff（同设置框、笔记那两支
+   * 不换 `surface`）。
+   */
+  | { page: "title" };
+
+/** 「书名修改」那一类的主体：全书只有一个书名，顶栏那一格按它认这一条（`liveFieldsOf`）。 */
+export const WORK_TITLE_SUBJECT = "work";
 
 /* ==========================================================================
  * 画什么
@@ -711,9 +719,14 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
     case "timeFolderDissolve":
       return timeline(apply.folderId);
 
-    /* ---- 写作守则（设置框一栏） ---- */
+    /* ---- 写作守则（设置框一栏）。改一格、删（F 单）落同一栏，那一条那一行原地画 ---- */
     case "writingRuleAdd":
+    case "writingRuleEdit":
+    case "writingRuleRemove":
       return { page: "settings", category: "rules" };
+    // 书名（F 单）：顶栏那一格，不换页。
+    case "workTitle":
+      return { page: "title" };
 
     /*
       ---- 笔记（G 单）：浮窗目录侧栏的笔记那一组，摊开到它在的那一层（挪的摊开到要挪去的那一层：原处那一行的红影它自己在的那一层
@@ -1026,6 +1039,14 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     /* ---- 守则：只追加，没有落点 ---- */
     case "writingRuleAdd":
       return { from: null, to: { in: "writingRules" } };
+    // 改一格（F 单）：原地改，没挪窝；删：那一行罩红（这一组没有「排在谁后面」，同新增那一支）。
+    case "writingRuleEdit":
+      return NOWHERE;
+    case "writingRuleRemove":
+      return { from: { in: "writingRules" }, to: null };
+    // 书名（F 单）：顶栏一格，不在哪个列表上。
+    case "workTitle":
+      return NOWHERE;
 
     /* ---- 笔记（G 单）：位置就是在哪个文件夹里，原位置去书里查。改正文走 `value` 那一支（`paintOf`），到不了这里 ---- */
     case "noteEdit":
@@ -1337,7 +1358,11 @@ function subjectOf(apply: ChangeApply): string {
       // `cardExistence` 那两支的 `apply.id`——这一支的字段名是 `cardId`。
       return apply.cardId;
     case "writingRuleAdd":
+    case "writingRuleEdit":
+    case "writingRuleRemove":
       return apply.ruleId;
+    case "workTitle":
+      return WORK_TITLE_SUBJECT;
     case "beatAdd":
     case "beatRange":
     case "beatMove":

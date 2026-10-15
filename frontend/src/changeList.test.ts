@@ -4574,6 +4574,19 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
     item: noteItem("time.folder.dissolve", { folderId: "p1" }, { folderId: "p1" }, { exists: true, title: "第一章", description: "", parentId: null, position: 0, childIds: ["t3"], children: [] }),
     work: timeWork(),
   },
+  // F 单（作者 10-15，五十二 → 五十五）：写作守则改一格 / 删、改书名。逐类的判定、撤回在 `changeList.f.test.ts`。
+  "writing.rule.edit": {
+    item: noteItem("writing.rule.edit", { ruleId: "wr9" }, { ruleId: "wr9", before: { enabled: true }, after: { enabled: false } }, { exists: true, text: "别写心理。", enabled: true }),
+    work: work({ writingRule: (id) => (id === "wr9" ? { id, text: "别写心理。", enabled: true } : undefined) }),
+  },
+  "writing.rule.remove": {
+    item: noteItem("writing.rule.remove", { ruleId: "wr9" }, { ruleId: "wr9" }, { exists: true, text: "别写心理。", enabled: true, createdAt: "a", updatedAt: "b", sourceChangeItemId: null }),
+    work: work({ writingRule: (id) => (id === "wr9" ? { id, text: "别写心理。", enabled: true } : undefined) }),
+  },
+  "work.title": {
+    item: noteItem("work.title", {}, { title: "青绫夜巡" }, { exists: true, title: "青绫记" }),
+    work: work({ workTitle: "青绫记" }),
+  },
   "note.folder.remove": {
     item: noteItem("note.folder.remove", { folderId: "f3" }, {}, { exists: true, folderId: "f3", title: "空的", parentId: null }),
     work: noteWork(),
@@ -6016,12 +6029,13 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     // 和 `plan.node.move`（作者 10-07 调整大纲那一单；挪动的 `proposalKind` 原来是 `null`，CONTROL 10-07 定改成它，好让逐类 e2e 采纳挪动）；
     // 三十二 → 三十三是 `card.field_values`（C2 A 步，设定卡分类的结构化字段，作者 10-10）；三十三 → 三十四是 `story_line.settings`
     // （C2 B 步，故事线的作用描述 / 节点模板）；三十四 → 四十二是笔记、笔记文件夹那 8 类（G 单，作者 10-15）；四十二 → 四十七是设定卡的分类那五类（`card_category.*`，D，作者 10-14）；
-    // 四十七 → 五十二是 H 单那五类（参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）。
+    // 四十七 → 五十二是 H 单那五类（参考资料挪 / 删、改节拍的一格、时间轴分组新建 / 解散）；五十二 → 五十五是 F 单那三类（写作守则改一格 /
+    // 删、改书名）。
     // **数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(52);
+    expect(proposalKinds).toHaveLength(55);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -6058,7 +6072,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(52);
+    expect(checked).toBe(55);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {

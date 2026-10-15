@@ -120,7 +120,7 @@ export type LookupTimePointTitle = (timePointId: string) => string | null;
  * ~~四种~~：2026-10-05 多了笔记（`read_note`），接线同参考资料那一支（`VariantAWrite.tsx` 的 `planWork.notes`）。G 单（10-15）又多了笔记文件夹
  * （`propose_note` 那几句要写文件夹的名字，不印 id）。
  */
-export type CardKind = "concept" | "relation" | "plan.node" | "material" | "note" | "noteFolder";
+export type CardKind = "concept" | "relation" | "plan.node" | "material" | "note" | "noteFolder" | "writingRule";
 
 export type LookupCardLabel = (id: string) => { kind: CardKind; label: string } | null;
 
@@ -153,6 +153,8 @@ const PLAN_NODE_KINDS: readonly CardKind[] = ["plan.node"];
 const MATERIAL_KINDS: readonly CardKind[] = ["material"];
 const NOTE_KINDS: readonly CardKind[] = ["note"];
 const NOTE_FOLDER_KINDS: readonly CardKind[] = ["noteFolder"];
+/** 写作守则（F 单）：`propose_writing_rule` 改字 / 停用启用 / 删那几句写守则的头几个字，不印 id。 */
+const RULE_KINDS: readonly CardKind[] = ["writingRule"];
 
 /**
  * 拿计划节点 id 换**整棵子树的后代数、不含自己**；节点已经不在树上就给 `null`。
@@ -479,8 +481,32 @@ function summaryOf(
     }
     case "propose_beat_structure":
       return structureSummary(args, "节拍", (x) => beatName(x, lookupBeatTitle));
-    case "propose_writing_rule":
-      return typeof args.text === "string" && args.text ? `${named("writing.rule.add")} · 「${args.text.slice(0, 12)}」` : named("writing.rule.add");
+    /*
+      写作守则（F 单起按 `action` 分开说；不填 action = 新增，同后端兼容老调法）。改字、停用启用、删那几句的主语是那一条守则现在的头几个字
+      （`lookupCardLabel` 的守则那一支），不印 id。
+    */
+    case "propose_writing_rule": {
+      const action = typeof args.action === "string" && args.action !== "" ? args.action : "add";
+      const text = typeof args.text === "string" ? args.text.trim() : "";
+      const rule = typeof args.id === "string" && args.id !== "" ? cardLabel(args.id, lookupCardLabel, RULE_KINDS) : null;
+      switch (action) {
+        case "add":
+          return text !== "" ? `${named("writing.rule.add")} · 「${text.slice(0, 12)}」` : named("writing.rule.add");
+        case "edit":
+          return rule === null ? null : `${named("writing.rule.edit")} · ${rule}${text === "" ? "" : ` → 「${text.slice(0, 12)}」`}`;
+        case "set_enabled":
+          return rule === null || typeof args.enabled !== "boolean"
+            ? null
+            : `${named("writing.rule.edit")} · ${rule} · ${args.enabled ? "启用" : "停用"}`;
+        case "remove":
+          return rule === null ? null : `${named("writing.rule.remove")} · ${rule}`;
+        default:
+          return null;
+      }
+    }
+    // 改书名（F 单）：新书名就在参数里。
+    case "propose_work_title":
+      return typeof args.title === "string" && args.title.trim() !== "" ? `${named("work.title")} · 改成「${args.title.trim()}」` : null;
     /*
       参考资料那一族（T7 R1，`propose_material_add` + `propose_material_edit` 合成一个）。
       **句子按 `action` 分开印**，两句都照合并之前原样搬过来：屏幕上「提议新添参考资料」和
@@ -2049,6 +2075,7 @@ function cardNoun(kinds: readonly CardKind[] | undefined): string {
   if (kinds === MATERIAL_KINDS) return "一份参考资料";
   if (kinds === NOTE_KINDS) return "一条笔记";
   if (kinds === NOTE_FOLDER_KINDS) return "一个文件夹";
+  if (kinds === RULE_KINDS) return "一条守则";
   if (kinds === SETTING_CARD_KINDS) return "一张设定卡";
   return "一张卡";
 }

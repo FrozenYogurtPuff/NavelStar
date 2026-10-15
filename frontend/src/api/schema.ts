@@ -4754,7 +4754,12 @@ export interface components {
             /** Sourcechangeitemid */
             sourceChangeItemId: string | null;
         };
-        /** WritingRuleCreate */
+        /**
+         * WritingRuleCreate
+         * @description 建一条写作守则。~~启用、时间都由后端记~~：撤回 AI 提议的「删守则」要一样不少地放回（F 单，作者 10-15）——同启用、同建的时间、
+         *     同最后改的时间（守则按建的时间排，记成现在它就跑到最后去了）。所以多三格可选的 `enabled` / `createdAt` / `updatedAt`，**只有撤回
+         *     删守则时前端带**（照 `NoteCreate`）；不给照旧是启用、现在。
+         */
         WritingRuleCreate: {
             /** Text */
             text: string;
@@ -4762,13 +4767,25 @@ export interface components {
             id?: string | null;
             /** Sourcechangeitemid */
             sourceChangeItemId?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Createdat */
+            createdAt?: string | null;
+            /** Updatedat */
+            updatedAt?: string | null;
         };
-        /** WritingRulePatch */
+        /**
+         * WritingRulePatch
+         * @description 改守则的正文 / 启用。`updatedAt`（F 单）：**只有撤回 AI 提议的「改守则一格」时前端带**，连最后修改时间一起写回去（照 `NotePatch`）；
+         *     不给照旧是现在。
+         */
         WritingRulePatch: {
             /** Text */
             text?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Updatedat */
+            updatedAt?: string | null;
         };
     };
     responses: never;

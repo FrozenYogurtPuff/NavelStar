@@ -37,6 +37,9 @@ export function sectionOf(place: LivePlace, work: Work): LiveSection {
     // 笔记（G 单）：都在浮窗里看，一段。
     case "notes":
       return { key: "notes", label: "笔记" };
+    // 书名（F 单）：顶栏那一格，一段。
+    case "title":
+      return { key: "title", label: "书名" };
   }
 }
 

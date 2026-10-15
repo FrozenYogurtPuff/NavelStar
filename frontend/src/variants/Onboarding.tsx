@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "../session";
 import { imeComposing } from "../ime";
+import { liveFieldsOf } from "../liveShadow";
+import { WORK_TITLE_SUBJECT } from "../liveTarget";
+import { LiveCharDiff, LiveHit } from "./liveShadowUi";
 
 /**
  * 空包开工引导的两个能力控件。
@@ -54,6 +57,21 @@ export function WorkTitleField({
     session.setWorkTitle(draft);
     setDraft(null);
   };
+
+  /*
+    live（F 单，AI 提议改书名）：书名就显示在这一格，原地画逐字 diff；原来那颗能点开的按钮不画（改的那一格只画 diff、原控件不画，作者
+    10-15）。全书只有一个书名，按 `WORK_TITLE_SUBJECT` 认这一条。
+  */
+  const live = liveFieldsOf(session.liveLayers, WORK_TITLE_SUBJECT).find((one) => one.key === "title");
+  if (live !== undefined) {
+    return (
+      <LiveHit className={`block truncate text-left ${className}`} faint={live.faint}>
+        <span data-live-work-title="">
+          <LiveCharDiff before={live.before} after={live.after} oneLine />
+        </span>
+      </LiveHit>
+    );
+  }
 
   if (!editing) {
     return (

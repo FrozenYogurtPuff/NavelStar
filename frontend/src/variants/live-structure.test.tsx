@@ -2443,6 +2443,80 @@ describe("写作守则", () => {
     expect(realRules()).toEqual(before);
   });
 
+  /*
+    F 单（作者 10-15）：AI 改一条守则的正文 / 停用启用 / 删，落在这一栏那一条那一行上原地画。改的那一格只画 diff、原控件不画（作者 10-15，
+    fe-card-diff-no-dup 那条规矩）。先自己加一条守则（live 亮起来之前），提议指着它。
+  */
+  const seedRule = async (text: string) => {
+    let id = "";
+    await act(async () => {
+      id = session().insertWritingRule(text);
+    });
+    await settleWrites();
+    return id;
+  };
+  const ruleRow = (id: string) => {
+    const found = document.querySelector<HTMLElement>(`[data-rule-row="${id}"]`);
+    if (found === null) throw new Error(`守则 ${id} 那一行不在`);
+    return found;
+  };
+  const RULE_TEXT = "对话多一点，别大段描写心理。";
+  const ruleEdit = (id: string, before: Record<string, unknown>, after: Record<string, unknown>) =>
+    item({
+      id: "wre1",
+      kind: "writing.rule.edit",
+      target: { ruleId: id },
+      payload: { ruleId: id, before, after },
+      base: { exists: true, text: RULE_TEXT, enabled: true },
+    });
+
+  it("F 单 · 改守则正文：那一条正文那一框换成逐字 diff、不是输入框；启用那颗勾照旧（没改的格不换）", async () => {
+    open("world");
+    const id = await seedRule(RULE_TEXT);
+    pick(ruleEdit(id, { text: RULE_TEXT }, { text: "对话多一点，心理一句带过。" }));
+    const row = ruleRow(id);
+    expect(row).toHaveAttribute("data-live-mark", "changed");
+    const text = row.querySelector("[data-live-rule-text]");
+    expect(text, "正文那一框没画 diff").not.toBeNull();
+    expect(text!.querySelectorAll('[data-diff="added"]').length).toBeGreaterThan(0);
+    expect(text!.querySelectorAll('[data-diff="removed"]').length).toBeGreaterThan(0);
+    expect(within(row).queryByRole("textbox")).toBeNull();
+    expect(within(row).getByLabelText("启用第 1 条写作守则")).toBeInTheDocument();
+    expect(within(row).queryByText("改动")).toBeNull();
+  });
+
+  it("F 单 · 停用：启用那颗勾换成整格「是 → 否」，正文那一框照旧", async () => {
+    open("world");
+    const id = await seedRule(RULE_TEXT);
+    pick(ruleEdit(id, { enabled: true }, { enabled: false }));
+    const row = ruleRow(id);
+    const enabled = row.querySelector("[data-live-rule-enabled]");
+    expect(enabled, "启用那一格没画前后").not.toBeNull();
+    expect([...enabled!.querySelectorAll('[data-diff="removed"]')].map((one) => one.textContent)).toEqual(["是"]);
+    expect([...enabled!.querySelectorAll('[data-diff="added"]')].map((one) => one.textContent)).toEqual(["否"]);
+    expect(within(row).queryByLabelText("启用第 1 条写作守则")).toBeNull();
+    expect(within(row).getByLabelText("第 1 条写作守则")).toBeInTheDocument();
+  });
+
+  it("F 单 · 删守则：那一行罩红、行尾「要删掉」，真实的守则一条没少", async () => {
+    open("world");
+    const id = await seedRule(RULE_TEXT);
+    const before = realRules();
+    pick(
+      item({
+        id: "wrr1",
+        kind: "writing.rule.remove",
+        target: { ruleId: id },
+        payload: { ruleId: id },
+        base: { exists: true, text: RULE_TEXT, enabled: true, createdAt: "a", updatedAt: "b", sourceChangeItemId: null },
+      }),
+    );
+    const row = ruleRow(id);
+    expect(row).toHaveAttribute("data-live-mark", "removed");
+    expect(within(row).getByText("要删掉")).toBeInTheDocument();
+    expect(realRules()).toEqual(before);
+  });
+
   it("画着影子的时候那一栏写不出去", async () => {
     open("world");
     // 先自己加一条，好有一行可以改（这一步在 live 亮起来之前做）。
@@ -2814,6 +2888,36 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
     await settleWrites();
     expect(session().planWork.title).toBe(was);
   });
+});
+
+/**
+ * 书名（F 单，作者 10-15）：AI 提议改书名，live 落在顶栏那个书名上（任何页面都在，不换页），原地画逐字 diff；那颗能点开改名的按钮不画。
+ */
+describe("书名", () => {
+  const titleItem = (from: string) =>
+    item({ id: "wt1", kind: "work.title", target: {}, payload: { title: "青绫夜巡" }, base: { exists: true, title: from } });
+
+  for (const page of ["plan", "world"] as const) {
+    it(`改书名（从${page === "plan" ? "故事计划" : "世界观"}页起步）：顶栏那一格画逐字 diff、点不出输入框，人还停在原来那一页`, () => {
+      open(page);
+      const was = session().planWork.title;
+      pick(titleItem(was));
+      expect(session().surface).toBe(page);
+      const title = document.querySelector("[data-live-work-title]");
+      expect(title, "顶栏书名没画 diff").not.toBeNull();
+      expect([...title!.querySelectorAll('[data-diff="added"]')].map((one) => one.textContent).join("")).not.toBe("");
+      // 逐字 diff 把删的、加的字交错摆：拿掉删掉的那几段，剩下的是新书名；拿掉加上的那几段，剩下的是原来的。
+      const without = (kind: "added" | "removed") => {
+        const copy = title!.cloneNode(true) as Element;
+        copy.querySelectorAll(`[data-diff="${kind}"]`).forEach((one) => one.remove());
+        return copy.textContent;
+      };
+      expect(without("removed")).toBe("青绫夜巡");
+      expect(without("added")).toBe(was);
+      expect(screen.queryByLabelText("给作品起名")).toBeNull();
+      expect(session().planWork.title).toBe(was);
+    });
+  }
 });
 
 /* ==========================================================================

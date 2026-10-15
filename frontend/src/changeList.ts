@@ -177,6 +177,11 @@ export type WorkText = {
   beat: (id: string) => BeatNow | undefined;
   material: (id: string) => MaterialNow | undefined;
   writingRule: (id: string) => WritingRuleNow | undefined;
+  /**
+   * 现在的书名（F 单，`work.title`）。**可缺**：别处早先写下的 `WorkText` 夹具没有它；缺了「书名修改」那一类判「目标已经找不到」，
+   * 不是当成空书名去比。接线层（`workTextOf`）总给。
+   */
+  workTitle?: string;
   volume: (id: string) => VolumeNow | undefined;
   /**
    * 笔记、笔记文件夹（G 单）。查不到回 `undefined`。**可缺**：这两格是 G 单补的，别处早先写下的 `WorkText` 夹具没有它们；缺了就是一条
@@ -630,6 +635,16 @@ export type ChangeApply =
    */
   | { to: "writingRuleAdd"; ruleId: string; text: string; sourceItemId: string }
   /**
+   * 改一条守则的一格（F 单，`writing.rule.edit`）：正文或启用。走作者在守则页用的那一个写法（`session.updateWritingRule`）；撤回同一条路
+   * 写回采纳那一刻的那一格，**连「改的时刻」一起**（`updatedAt`，只有撤回给）：`PATCH` 不给它就刷成撤回那一刻，作品回不到原样（同 G 单
+   * 撤回改笔记正文那一路，all-kinds 逐字段比出来的）。
+   */
+  | { to: "writingRuleEdit"; ruleId: string; patch: WritingRuleEditPatch; updatedAt?: string }
+  /** 删一条守则（F 单，`writing.rule.remove`）；撤回「加进写作守则」也是它（原来只在撤回里出现，见 `UndoApply` 那一段删线）。 */
+  | { to: "writingRuleRemove"; ruleId: string }
+  /** 改书名（F 单，`work.title`）：走顶栏书名那一个写法（`session.setWorkTitle`）；撤回同一条路写回采纳那一刻的书名。 */
+  | { to: "workTitle"; title: string }
+  /**
    * 新添一章。**六格逐个承重**：后端采纳绑定拿 application 的这六格和 payload 的**同名**
    * 字段逐个比（`change_set.py` 的 `update_status`），差一格当场 422。
    *
@@ -892,6 +907,9 @@ export type ChangeApply =
 export type BeatFieldsPatch = { title?: string; color?: string; tailFollowing?: boolean };
 
 const BEAT_FIELD_KEYS = ["title", "color", "tailFollowing"] as const;
+
+/** 一条写作守则改得动的那两格里的一格（F 单，`writing.rule.edit`）：正文、启用。**一条提议恰好一格**（同 `beat.fields`）。 */
+export type WritingRuleEditPatch = { text?: string; enabled?: boolean };
 
 /** `title`：H 单（作者 10-15「建议做的全做」）起 AI 也能改参考资料的标题。 */
 export type MaterialEditPatch = { title?: string; body?: string; useWhen?: string };
@@ -3291,6 +3309,16 @@ const RECORD_FIELD_LABELS = new Map<string, string>([
  */
 const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   ["writing.rule.add", new Map([["text", "守则"]])],
+  // 写作守则改一格 / 删、改书名（F 单）：同守则页上那几格的字（「启用」那颗勾的字照 `RULES_ENABLED_LABEL`）、顶栏书名。
+  [
+    "writing.rule.edit",
+    new Map([
+      ["text", "守则"],
+      ["enabled", "启用"],
+    ]),
+  ],
+  ["writing.rule.remove", new Map([["ruleId", "守则"]])],
+  ["work.title", new Map([["title", "书名"]])],
   /*
    * 参考资料那一格，作者在资料页上看到的就是「标题」；章那边同一个 `title` 键叫「名字」
    * （§2 表第 3 行与第 14 行各自写死的那四行）。**键名一个人回答不了这一行该叫什么**，
@@ -7219,6 +7247,114 @@ function assessMaterialRemove(
 }
 
 /* ==========================================================================
+ * 写作守则改一格 / 删、改书名（F 单，作者 10-15「建议做的全做」）：都走稿子那一族（一格一行）
+ * ========================================================================== */
+
+/** 守则那两格里的一格；不是恰好一格、类型不对（正文不是字或者空白、启用不是布尔）回 `null`。 */
+function writingRuleEditSide(source: Record<string, unknown>, key: string): WritingRuleEditPatch | null {
+  const side = source[key];
+  if (!isRecord(side)) return null;
+  const keys = Object.keys(side);
+  if (keys.length !== 1) return null;
+  if (keys[0] === "text") return typeof side.text === "string" && side.text.trim() !== "" ? { text: side.text } : null;
+  if (keys[0] === "enabled") return typeof side.enabled === "boolean" ? { enabled: side.enabled } : null;
+  return null;
+}
+
+/** 守则在卡上的名字：正文前十几个字（同「写作守则新增」那张卡的抬头）。「过程」那几句也用它（`VariantAWrite` 的 `lookupCardLabel`）。 */
+export function ruleHead(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.length > RULE_TITLE_CHARS ? `${trimmed.slice(0, RULE_TITLE_CHARS)}…` : trimmed;
+}
+
+/** 一条守则叫什么：现在的正文头；查不到用提议那一刻记下的（`base.text`）；再不行像编号的不印，说「书里没有的一条守则」。 */
+function ruleName(id: string | null, base: Record<string, unknown>, work: WorkText): string {
+  const text = (id === null ? undefined : work.writingRule(id)?.text) ?? str(base, "text");
+  if (text !== null) return ruleHead(text);
+  return id !== null && looksLikeId(id) ? "书里没有的一条守则" : (id ?? "");
+}
+
+/** 删守则那一行摆的字：整条正文（守则就一句话，删了什么得看得见）；停用着的另说一声。 */
+export const RULE_DISABLED_NOTE = "（停用中）";
+function ruleWords(rule: { text: string; enabled: boolean }): string {
+  return rule.enabled ? rule.text : `${rule.text}${RULE_DISABLED_NOTE}`;
+}
+
+/**
+ * `writing.rule.edit`：payload `{ruleId, before: {一格}, after: {同一格}}`，那一格是 `text`（正文）/ `enabled`（启用）之一；base
+ * `{exists: true, text, enabled}`（提议那一刻）。卡上一格一行：「守则」逐字、「启用」是 → 否。漂移只比这一格（作者改过另一格不碍事，同
+ * `beat.fields`），比的是提议那一刻；正文折空白后比（同撤回「加进写作守则」那一支，作者重新断行不算改了它）。
+ */
+function assessWritingRuleEdit(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "writing.rule.edit";
+  const ruleId = str(payload, "ruleId");
+  const after = writingRuleEditSide(payload, "after");
+  if (ruleId === null || ruleId === "" || after === null) return { outcome: "unrecognised", kind };
+  const key = Object.keys(after)[0] as keyof WritingRuleEditPatch;
+  const now = work.writingRule(ruleId);
+  if (now === undefined) return recordMissing(kind, after, work);
+  const current = now[key];
+  const was = base[key];
+  const moved =
+    was !== undefined && (key === "text" && typeof was === "string" ? foldSpaces(was) !== foldSpaces(now.text) : was !== current);
+  return recordVerdict(kind, { [key]: current }, after, work, moved ? recordLabelOf(kind, key) : null, {
+    to: "writingRuleEdit",
+    ruleId,
+    patch: after,
+  });
+}
+
+/**
+ * `writing.rule.remove`：payload `{ruleId}`，base `{exists: true, text, enabled, createdAt, updatedAt, sourceChangeItemId}`。卡上「守则
+ * 〈整条正文〉 → 删除」（删的显示删了什么）。守则不在了 → `missing`。
+ */
+function assessWritingRuleRemove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "writing.rule.remove";
+  const ruleId = str(payload, "ruleId");
+  if (ruleId === null || ruleId === "") return { outcome: "unrecognised", kind };
+  const label = recordLabelOf(kind, "ruleId");
+  const now = work.writingRule(ruleId);
+  if (now === undefined) return { outcome: "missing", detail: { of: "structural", after: { ruleId: { label, value: REMOVED } } } };
+  return recordOutcome(
+    { of: "structural", before: { ruleId: { label, value: ruleWords(now) } }, after: { ruleId: { label, value: REMOVED } } },
+    null,
+    { to: "writingRuleRemove", ruleId },
+  );
+}
+
+/**
+ * `work.title`：payload `{title}`（新书名，后端 strip 过），base `{exists: true, title}`（提议那一刻的书名）。卡上「书名 旧 → 新」（单子：
+ * 卡面写「书名：旧 → 新」）。作者后来改过书名 → 已经变过。接线层没给现在的书名就判找不到，不拿空串去比。
+ */
+function assessWorkTitle(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "work.title";
+  const title = str(payload, "title");
+  if (title === null || title.trim() === "") return { outcome: "unrecognised", kind };
+  const now = work.workTitle;
+  if (now === undefined) return recordMissing(kind, { title }, work);
+  const was = str(base, "title");
+  return recordVerdict(kind, { title: now }, { title }, work, was !== null && was !== now ? recordLabelOf(kind, "title") : null, {
+    to: "workTitle",
+    title,
+  });
+}
+
+/* ==========================================================================
  * 对应正文那三类（`plan.node.ref.*`，作者 10-05）：计划节点落在书稿哪里
  * ========================================================================== */
 
@@ -7612,6 +7748,31 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     {
       shape: "record",
       assess: assessWritingRuleAdd,
+      locate: locateNothing,
+    },
+  ],
+  // 写作守则改一格 / 删、改书名（F 单）。
+  [
+    "writing.rule.edit",
+    {
+      shape: "record",
+      assess: assessWritingRuleEdit,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "writing.rule.remove",
+    {
+      shape: "record",
+      assess: assessWritingRuleRemove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "work.title",
+    {
+      shape: "record",
+      assess: assessWorkTitle,
       locate: locateNothing,
     },
   ],
@@ -8295,6 +8456,19 @@ const KIND_NAMES = new Map<string, KindNaming>([
       },
     },
   ],
+  // 写作守则改一格 / 删、改书名（F 单）。删的那一条取提议那一刻的正文（采纳之后书里没有了，抬头不该跟着跳，同章节删除）。
+  ["writing.rule.edit", { name: "写作守则修改", title: ({ payload, base }, work) => ruleName(str(payload, "ruleId"), base, work) }],
+  [
+    "writing.rule.remove",
+    {
+      name: "写作守则删除",
+      title: ({ payload, base }, work) => {
+        const was = str(base, "text");
+        return was !== null ? ruleHead(was) : ruleName(str(payload, "ruleId"), base, work);
+      },
+    },
+  ],
+  ["work.title", { name: "书名修改", title: ({ payload, base }, work) => renamed(str(base, "title") ?? work.workTitle ?? "", str(payload, "title")) }],
   // 只落在概念那一栏：`propose_card` 的 add 那一支写死 `target.kind = "concept"`，后端采纳也只收概念（`change_set.py`）。
   ["card.add", { name: "概念新增", title: ({ payload, base }, work) => cardAddSubject(payload, base, work) }],
   ["chapter.add", { name: "章节新增", title: ({ payload }) => str(payload, "title") ?? "" }],
@@ -8495,6 +8669,10 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["material.move", { family: "material", act: "move" }],
   ["material.remove", { family: "material", act: "remove" }],
   ["writing.rule.add", { family: "rule", act: "add" }],
+  ["writing.rule.edit", { family: "rule", act: "edit" }],
+  ["writing.rule.remove", { family: "rule", act: "remove" }],
+  // 书名不另起一族：和卷名、章名一样算「大纲」。
+  ["work.title", { family: "outline", act: "edit" }],
   ["card.add", { family: "card", act: "add" }],
   ["chapter.add", { family: "outline", act: "add" }],
   ["chapter.move", { family: "outline", act: "move" }],
@@ -8875,6 +9053,17 @@ function recordedDetail(application: Application, work: WorkText, base: Record<s
     }
     case "beatFields":
       return recordFaces("beat.fields", application.before, application.after, work);
+    // 写作守则改一格 / 删、改书名（F 单）：照记录画，删掉的那一条书里查不到，不拿现在的作品重判。
+    case "writingRuleEdit":
+      return recordFaces("writing.rule.edit", application.before, application.after, work);
+    case "writingRuleRemove":
+      return {
+        of: "structural",
+        before: { ruleId: { label: recordLabelOf("writing.rule.remove", "ruleId"), value: ruleWords(application) } },
+        after: { ruleId: { label: recordLabelOf("writing.rule.remove", "ruleId"), value: REMOVED } },
+      };
+    case "workTitle":
+      return recordFaces("work.title", { title: application.before }, { title: application.after }, work);
     case "timeFolderAdd":
       return recordFaces("time.folder.add", {}, { title: application.title, parentId: application.parentId, afterId: application.afterId }, work);
     case "timeFolderDissolve":
@@ -10018,6 +10207,8 @@ export type UndoWork = {
   volumes: readonly Volume[];
   materials: readonly Material[];
   writingRules: readonly WritingRule[];
+  /** 现在的书名（F 单，撤回「书名修改」要比）。**可缺，缺了那一类一律撤不回**（`MODIFIED`），同下面笔记那两格。接线层总给。 */
+  title?: string;
   /**
    * 设定卡的分类清单（C2）。撤回一条「改字段值」要问：那几格还在不在卡现在的分类里（后端按卡现在的分类收字段值，不在就写不回去）、
    * 叫什么（撤不回时那句话里说哪几格）、是什么类型（最初那一份原来没有那一格，撤回要写那一类的空值）。
@@ -10337,6 +10528,20 @@ export type Application =
     }
   /** 改节拍的一格（H 单）：前后两侧恰好同一格（`BEAT_FIELD_KEYS` 里的一个）；「前」是按下采纳那一刻的。 */
   | { kind: "beatFields"; beatId: string; before: BeatFieldsPatch; after: BeatFieldsPatch }
+  /** 改守则的一格（F 单）：前后两侧恰好同一格（正文 / 启用）；「前」是按下采纳那一刻的，`updatedAt` 也是（撤回连它写回）。 */
+  | { kind: "writingRuleEdit"; ruleId: string; before: WritingRuleEditPatch; after: WritingRuleEditPatch; updatedAt: string }
+  /** 删守则（F 单）：删之前它的六格，撤回照这六格建回来。 */
+  | {
+      kind: "writingRuleRemove";
+      ruleId: string;
+      text: string;
+      enabled: boolean;
+      createdAt: string;
+      updatedAt: string;
+      sourceChangeItemId: string | null;
+    }
+  /** 改书名（F 单）：按下采纳那一刻的书名、写进去的书名。 */
+  | { kind: "workTitle"; before: string; after: string }
   /**
    * 挪章。`before` / `after` 各**恰好** `{volumeId, siblings}`（后端 `_volume_siblings`）：
    * `siblings` 是那一组**完整**的顺序、不重复、含这一章。`before` 是按下采纳那一刻它所在的那一组，
@@ -10745,6 +10950,25 @@ export function parseApplication(value: unknown): Application | null {
       return isString(v.ruleId) && isString(v.text) && v.text.trim() !== ""
         ? (v as Application)
         : null;
+    case "writingRuleEdit": {
+      const before = writingRuleEditSide(v, "before");
+      const after = writingRuleEditSide(v, "after");
+      return isString(v.ruleId) && isString(v.updatedAt) && before !== null && after !== null && Object.keys(before)[0] === Object.keys(after)[0]
+        ? (v as Application)
+        : null;
+    }
+    case "writingRuleRemove":
+      return isString(v.ruleId) &&
+        isString(v.text) &&
+        v.text.trim() !== "" &&
+        typeof v.enabled === "boolean" &&
+        isString(v.createdAt) &&
+        isString(v.updatedAt) &&
+        isStringOrNull(v.sourceChangeItemId)
+        ? (v as Application)
+        : null;
+    case "workTitle":
+      return isString(v.before) && isString(v.after) && v.after.trim() !== "" ? (v as Application) : null;
     case "chapterAdd":
       // `volumeId` / `afterId` **可空**（卷外那一组 / 排在这一组的最前），其余四格是字符串。
       // 空标题后端存不下（`_validate_application` 对这一类单查 `title.strip()`），
@@ -11442,6 +11666,28 @@ export function applicationOf(
       // （`design.md §10`）。新增那三类要 `createdId` 是因为它们的 id 由接线层现铸，
       // 这一类不是——拿 `createdId` 去兜底，反而会在接线层没交回 id 时悄悄记成 `null`。
       return { kind: "writingRuleAdd", ruleId: apply.ruleId, text: apply.text };
+    // 写作守则改一格 / 删、改书名（F 单）：「前」是按下采纳那一刻的（`before`），删的那一条记它删之前的六格。
+    case "writingRuleEdit": {
+      const rule = before.writingRules.find((one) => one.id === apply.ruleId);
+      if (rule === undefined) return null;
+      const key = Object.keys(apply.patch)[0] as keyof WritingRuleEditPatch;
+      return { kind: "writingRuleEdit", ruleId: rule.id, before: { [key]: rule[key] }, after: { ...apply.patch }, updatedAt: rule.updatedAt };
+    }
+    case "writingRuleRemove": {
+      const rule = before.writingRules.find((one) => one.id === apply.ruleId);
+      if (rule === undefined) return null;
+      return {
+        kind: "writingRuleRemove",
+        ruleId: rule.id,
+        text: rule.text,
+        enabled: rule.enabled,
+        createdAt: rule.createdAt,
+        updatedAt: rule.updatedAt,
+        sourceChangeItemId: rule.sourceChangeItemId,
+      };
+    }
+    case "workTitle":
+      return before.title === undefined ? null : { kind: "workTitle", before: before.title, after: apply.title };
     case "chapterAdd":
       // id 同 `writingRuleAdd`：后端提议那一刻铸好的，**不走 `receipt.createdId`**。
       // 六格原样从 `apply` 抄——它们就是 payload 那六格，后端绑定逐个比的也是这六格。
@@ -11967,14 +12213,24 @@ export type UndoApply =
    * ——落地时「`after` 有、回包 `restored` 没有」的章删掉（`design.md §6.1.5`），会话那一层要它。
    */
   | { to: "restoreStructure"; itemId: string; after: Structure }
+  /*
+    ~~撤回一条「加进写作守则」= 删掉它（§5.2）。**只在撤回里出现**，所以在这里而不是在 `ChangeApply` 上：删守则不是任何一类提议——AI
+    提不出「把这条守则删了」，十五类里没有 `writing.rule.remove`。~~ F 单起有了 `writing.rule.remove`，那一支搬到 `ChangeApply`（撤回
+    「加进写作守则」照旧用它）。判据还是那一句：「这一类是不是一条提议」。
+  */
   /**
-   * 撤回一条「加进写作守则」= 删掉它（§5.2）。
-   *
-   * **只在撤回里出现**，所以在这里而不是在 `ChangeApply` 上：删守则不是任何一类提议
-   * ——AI 提不出「把这条守则删了」，十五类里没有 `writing.rule.remove`。搁进 `ChangeApply`
-   * 就等于给采纳那条路开一个没有提议走得进去的分支。
+   * 撤回一条「写作守则删除」（F 单）= 照采纳记录建回来：同 id、同正文、同启用、同两个时刻、同来源，一样不少。守则按建的那一刻排
+   * （`storage.py` 的 `created_at, id`），时刻放回去，位置就回去了。只在撤回里出现。
    */
-  | { to: "writingRuleRemove"; ruleId: string }
+  | {
+      to: "writingRuleRestore";
+      ruleId: string;
+      text: string;
+      enabled: boolean;
+      createdAt: string;
+      updatedAt: string;
+      sourceChangeItemId: string | null;
+    }
   /*
     ~~撤回一条「新参考资料」= 删掉它，`materialRemove` 只在撤回里出现、摆在这里~~：H 单起有了 `material.remove`，那一支搬到 `ChangeApply`
     （撤回「新参考资料」照旧用它）。判据还是那一句：「这一类是不是一条提议」，不是「它是不是一次删除」。
@@ -12117,6 +12373,8 @@ export const ENDS_GONE = "原来那两端里有一张概念卡已经不在了，
 /** 撤回挪动那两类时，那一组的成员和采纳那时不一样了：排不回原来的顺序。 */
 /** 撤回「改章名」、而采纳之前这一章没有名字时，卡上那一句。 */
 export const CHAPTER_WAS_UNNAMED = "这一章采纳之前没有名字，章名改不回「没有名字」，所以不能撤回";
+/** 撤回「书名修改」、而采纳之前书还没起名时那一句（F 单）：书名写不回空的（顶栏那一格不收空书名，同上面章名那一句）。 */
+export const WORK_WAS_UNNAMED = "这本书采纳之前还没有名字，书名改不回「没有名字」，所以不能撤回";
 /** 撤回「时间分组新增」撤不回时那一句（H 单）：里面已经放了东西，删分组会连它们一起删。 */
 export const TIME_FOLDER_ADD_NOT_EMPTY = (count: number): string =>
   `这个分组里已经有 ${count} 个了，撤回要删掉这个分组、会把它们一起删掉，所以不能撤回`;
@@ -12801,6 +13059,34 @@ export function assessUndo(
         unset,
       });
     }
+    // 改守则的一格（F 单）：那一格现在还是写进去的那一份才撤（正文折空白后比，同下面「加进写作守则」那一支），撤 = 写回采纳那一刻的。
+    case "writingRuleEdit": {
+      const rule = now.writingRules.find((one) => one.id === application.ruleId);
+      if (rule === undefined) return MODIFIED;
+      const same =
+        application.after.text !== undefined
+          ? foldSpaces(rule.text) === foldSpaces(application.after.text)
+          : rule.enabled === application.after.enabled;
+      return same
+        ? revertible({ to: "writingRuleEdit", ruleId: rule.id, patch: { ...application.before }, updatedAt: application.updatedAt })
+        : MODIFIED;
+    }
+    // 删守则（F 单）：那个 id 现在空着才撤，照记录六格原样建回来。
+    case "writingRuleRemove":
+      if (now.writingRules.some((one) => one.id === application.ruleId)) return MODIFIED;
+      return revertible({
+        to: "writingRuleRestore",
+        ruleId: application.ruleId,
+        text: application.text,
+        enabled: application.enabled,
+        createdAt: application.createdAt,
+        updatedAt: application.updatedAt,
+        sourceChangeItemId: application.sourceChangeItemId,
+      });
+    // 改书名（F 单）：书名现在还是写进去的那一个才撤，撤 = 写回采纳那一刻的。
+    case "workTitle":
+      if (now.title === undefined || now.title !== application.after) return MODIFIED;
+      return application.before.trim() === "" ? modified(WORK_WAS_UNNAMED) : revertible({ to: "workTitle", title: application.before });
     case "writingRuleAdd": {
       // 判（§5.2）：守则在、正文**折空白后**相等、而且仍启用。
       //
