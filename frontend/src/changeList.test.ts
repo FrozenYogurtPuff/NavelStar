@@ -6665,6 +6665,26 @@ describe("提议卡 · 指着这条对话里刚提、还没应用的那一条", 
     expect(shownAfter(assess(short, chapterAddWork()), "afterId")).toBe("c404");
   });
 
+  it("新建分类（D，名字在 name 那一格）：乙排在同一轮刚提的甲后面——写「甲（还没应用）」，不说「书里没有的一个分类」（CONTROL 10-15）", () => {
+    const CATEGORY_A = "01M4XG9MBKXHPRZTNFA493F713";
+    const category = (id: string, itemId: string, name: string, afterId: string | null) =>
+      item({
+        id: itemId,
+        variantGroup: `g-${itemId}`,
+        kind: "card_category.add",
+        target: { card_kind: "concept", after_id: afterId },
+        payload: { id, name, description: "", template: "", fields: [] },
+        base: { siblings: [] },
+      });
+    const first = category(CATEGORY_A, "cc0", "甲", null);
+    const second = category("01M4XG9MBKXHPRZTNFA493F714", "cc1", "乙", CATEGORY_A);
+    const verdict = assess(second, withPendingNames(chapterAddWork(), [first, second]));
+    expect(shownAfter(verdict, "afterId")).toBe("甲（还没应用） 后面");
+    expect(JSON.stringify(verdict)).not.toContain(CATEGORY_A);
+    // 甲不在这条对话里（或者拒了）：照旧「书里没有的一个分类」。
+    expect(shownAfter(assess(second, chapterAddWork()), "afterId")).toBe("书里没有的一个分类 后面");
+  });
+
   it("结构族：新时间点排在同一轮刚提的新时间点后面，「找不到」那一档的卡面写它的标题", () => {
     const one = addItem({ target: { parent_id: "p1", after_id: NEW_POINT } });
     const verdict = assess(one, withPendingNames(timeWork(), [...earlier, one]));

@@ -6383,12 +6383,12 @@ function categoryById(categories: readonly CardCategory[] | undefined, id: strin
 }
 
 /**
- * 一个分类在卡上叫什么：现在的名字；查不到退回给的名字（提议那一刻记下的 `base.name`），再退回 id——像编号的不印（作者 10-15：「删除一切
- * 莫名其妙出现的编号」），说「书里没有的一个分类」。
+ * 一个分类在卡上叫什么：现在的名字；查不到退回给的名字（提议那一刻记下的 `base.name`），再问这条对话里还待处理的新建分类（`pendingName`，
+ * 「甲（还没应用）」，CONTROL 10-15），再退回 id——像编号的不印（作者 10-15：「删除一切莫名其妙出现的编号」），说「书里没有的一个分类」。
  */
 function categoryName(id: string | null, work: WorkText, fallback: string | null = null): string {
   if (id === null) return fallback ?? "";
-  return categoryById(work.cardCategories, id)?.name ?? fallback ?? (looksLikeId(id) ? "书里没有的一个分类" : id);
+  return categoryById(work.cardCategories, id)?.name ?? fallback ?? work.pendingName?.(id) ?? (looksLikeId(id) ? "书里没有的一个分类" : id);
 }
 
 function cardsUsingCategory(work: WorkText, kind: CardKind, name: string): number {

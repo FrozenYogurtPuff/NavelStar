@@ -15,7 +15,7 @@ import type { ChangeItemView } from "./api/writes";
  * - 关系卡、对应正文、写作守则不在这里：关系卡和对应正文没有名字，守则没有谁会指着一条还没加进去的守则。
  */
 
-export type PendingFamily = "chapter" | "volume" | "beat" | "timePoint" | "planNode" | "storyLine" | "material" | "concept";
+export type PendingFamily = "chapter" | "volume" | "beat" | "timePoint" | "planNode" | "storyLine" | "material" | "concept" | "cardCategory";
 
 export type PendingName = { readonly family: PendingFamily; readonly title: string };
 
@@ -29,8 +29,11 @@ export const NOT_APPLIED = "（还没应用）";
  */
 export const PENDING_MARK = String.fromCharCode(0x2064);
 
-/** 每一类新增，新铸的 id、标题各在 payload 的哪一格（照 `contracts/proposal-payloads.json`）。 */
-const MINTS: Readonly<Record<string, { readonly family: PendingFamily; readonly id: string }>> = {
+/**
+ * 每一类新增，新铸的 id、标题各在 payload 的哪一格（照 `contracts/proposal-payloads.json`）。标题缺省在 `title`；新建分类（D，`card_category.add`）
+ * 的名字在 `name`（CONTROL 10-15：同一轮新建分类甲、再新建分类乙排在甲后面，乙的卡和「过程」原来说「书里没有的一个分类」）。
+ */
+const MINTS: Readonly<Record<string, { readonly family: PendingFamily; readonly id: string; readonly title?: string }>> = {
   "chapter.add": { family: "chapter", id: "chapterId" },
   "volume.add": { family: "volume", id: "volumeId" },
   "beat.add": { family: "beat", id: "beatId" },
@@ -39,6 +42,7 @@ const MINTS: Readonly<Record<string, { readonly family: PendingFamily; readonly 
   "story_line.add": { family: "storyLine", id: "id" },
   "material.add": { family: "material", id: "materialId" },
   "card.add": { family: "concept", id: "id" },
+  "card_category.add": { family: "cardCategory", id: "id", title: "name" },
 };
 
 /**
@@ -55,7 +59,7 @@ export function pendingNamesOf(
     if (mint === undefined || !isPending(item)) continue;
     const payload = typeof item.payload === "object" && item.payload !== null ? (item.payload as Record<string, unknown>) : {};
     const id = payload[mint.id];
-    const title = payload["title"];
+    const title = payload[mint.title ?? "title"];
     if (typeof id !== "string" || id === "" || typeof title !== "string" || title.trim() === "") continue;
     names.set(id, { family: mint.family, title: title.trim() });
   }

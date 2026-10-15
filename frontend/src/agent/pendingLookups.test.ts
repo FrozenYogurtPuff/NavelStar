@@ -76,7 +76,8 @@ const statuses = (status: ChangeStatus) => new Map<string, ChangeStatus>(ITEMS.m
 const NODE_AFTER = { action: "add", line_id: "l1", parent_id: null, after_id: NODE, title: "第四单元", rationale: "因为" };
 
 /*
-  建计划节点那一句「排在谁后面」查不到时的名词是「一张卡」（`toolSummary` 的 `cardLabel` 不指定族时那一句，C 单定的现行说法），这里照它断。
+  建计划节点那一句「排在谁后面」查不到时的名词是「一个计划节点」（CONTROL 10-15 定，H 单里 `cardLabel` 指定计划节点那一族），~~「一张卡」
+  （`toolSummary` 的 `cardLabel` 不指定族时那一句，C 单定的现行说法）~~。
 */
 describe("「过程」那一句 · 指着这条对话里还没应用的那一条", () => {
   it("写它提议里的标题，后面跟「（还没应用）」，在书名号外面；不印编号、不说「书里没有」", () => {
@@ -155,5 +156,34 @@ describe("pendingNamesOf · 哪几条算", () => {
       [POINT, { family: "timePoint", title: "三更" }],
       [LINE, { family: "storyLine", title: "暗线" }],
     ]);
+  });
+});
+
+/*
+  CONTROL 10-15：设定卡的分类工具（D）新建分类也铸 id，名字在 payload 的 `name` 那一格（不是 `title`）。没登记的时候，同一轮新建分类「甲」、
+  再有一条指着甲的，那一句说「书里没有的一个分类」，每一步底下那一行印「…」。
+*/
+describe("新建分类（card_category.add）：名字在 name 那一格", () => {
+  const CATEGORY = "01M4XG9MBKXHPRZTNFA493F713";
+  const made = proposal("i-cat", "card_category.add", { id: CATEGORY, name: "甲", description: "", template: "", fields: [] });
+  const rounds = [{ tools: [{ proposedItem: made }] }] as unknown as Round[];
+
+  it("登记表认它：族是分类、名字取 name", () => {
+    expect(pendingNamesOf([made]).get(CATEGORY)).toEqual({ family: "cardCategory", title: "甲" });
+  });
+
+  it("挪一个分类排到甲后面：写「甲」（还没应用），不说「书里没有的一个分类」、不印编号；每一步底下那一行也认得它", () => {
+    const lookups = withPendingLookups(bookLookups({ k9: "地点" }), rounds, null);
+    const line = say(lookups, "propose_card_category", { action: "move", kind: null, id: "k9", name: null, after_id: CATEGORY, rationale: "r" });
+    expect(line).toContain("「地点」排到「甲」（还没应用）后面");
+    expect(line).not.toContain("书里没有");
+    expect(line).not.toContain(CATEGORY);
+    // 每一步底下那一行（读工具「没找到「…」」那几句）换编号用的那一张（`stepDescription` 的第三个参数）。
+    expect(lookups.lookupPendingName?.(CATEGORY)).toBe("甲（还没应用）");
+    // 没有这条提议（别的对话里的）：照旧「书里没有的一个分类」。
+    const elsewhere = withPendingLookups(bookLookups({ k9: "地点" }), [{ tools: [] }] as unknown as Round[], null);
+    expect(say(elsewhere, "propose_card_category", { action: "move", kind: null, id: "k9", name: null, after_id: CATEGORY, rationale: "r" })).toContain(
+      "书里没有的一个分类",
+    );
   });
 });

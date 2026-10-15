@@ -12,7 +12,8 @@ import type { Round } from "./rounds";
  * - 提议从这条对话每一轮记下的那一份来（`ToolTrace.proposedItem`，提议那一刻的快照，标题就在 payload 里）；**是不是还待处理问现在的状态**
  *   （`statuses`，提议清单那一趟读）——快照里永远是 `pending`。状态还没读回来（`null`）就当都还待处理：已经应用的书里查得到、轮不到这里，
  *   拒绝了的那几条要等状态读回来才改口。
- * - 族照查表分：章名那一张也查卷、故事线（同 `toolSummary` 的 `chapterName`），卡那一张认计划节点、设定卡、参考资料。
+ * - 族照查表分：章名那一张也查卷、故事线、设定卡的分类（同 `toolSummary` 的 `chapterName`，分类那几句借的也是它），卡那一张认计划节点、
+ *   设定卡、参考资料。
  */
 export function withPendingLookups(
   lookups: RoundLookups,
@@ -33,7 +34,7 @@ export function withPendingLookups(
   };
   return {
     ...lookups,
-    lookupChapterName: (id) => lookups.lookupChapterName(id) ?? named(id, ["chapter", "volume", "storyLine"]),
+    lookupChapterName: (id) => lookups.lookupChapterName(id) ?? named(id, ["chapter", "volume", "storyLine", "cardCategory"]),
     lookupBeatTitle: (id) => lookups.lookupBeatTitle(id) ?? named(id, ["beat"]),
     lookupTimePointTitle: (id) => lookups.lookupTimePointTitle(id) ?? named(id, ["timePoint"]),
     lookupCardLabel: (id) => lookups.lookupCardLabel(id) ?? card(names.get(id)),
