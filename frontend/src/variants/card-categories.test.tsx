@@ -1082,7 +1082,7 @@ describe("设定卡分类 · live", () => {
     expect(marked(facing.querySelector("[data-relation-value]"), "added")).toBe("猜忌");
   });
 
-  it("套模板带出来的正文（同一条 `card.fields` 里）：照正文的规矩按段画（改得碎的那一段原文在上、改后在下）；分类那颗标签照样逐字", () => {
+  it("套模板带出来的正文（同一条 `card.fields` 里）：照正文的规矩按段画（改得碎的那一段原文在上、改后在下）；分类那颗标签整格画（~~照样逐字~~，D 收的尾巴）", () => {
     open();
     act(() => session().setWorldTimeId(null));
     act(() =>
@@ -1094,7 +1094,7 @@ describe("设定卡分类 · live", () => {
     expect(block).not.toBeNull();
     expect(within(block).getAllByRole("group", { name: "原文" }).length).toBeGreaterThan(0);
     expect(within(block).getAllByRole("group", { name: "改后" }).length).toBeGreaterThan(0);
-    // 列表那一行不画正文（「列表只画它显示的字段」）：只有分类那颗标签逐字。
+    // 列表那一行不画正文（「列表只画它显示的字段」）：只有分类那颗标签整格画（~~逐字~~：D 收 fe 留下的尾巴，「地点」划掉、「势力」绿）。
     expect(row("k1").textContent).not.toContain("宗旨");
     expect(marked(row("k1").querySelector("[data-category-tag]"), "added")).toBe("势力");
     // 登场退场那一行既不画分类，也不画正文。

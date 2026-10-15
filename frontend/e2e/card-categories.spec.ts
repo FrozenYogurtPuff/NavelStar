@@ -296,7 +296,7 @@ test("关系：分类、值两格分开写，值写在箭头上方；AI 提议�
   await expect.poll(() => names(page, world, "relation")).toEqual(["上下级", "人物关系"]);
 });
 
-test("AI 换分类（带模板正文）、改关系的值：live 里分类标签逐字、模板正文按段、箭头上的值逐字；采纳后书里都对，撤回回去", async ({
+test("AI 换分类（带模板正文）、改关系的值：live 里分类标签整格换（~~逐字~~）、模板正文按段、箭头上的值逐字；采纳后书里都对，撤回回去", async ({
   page,
   world,
 }) => {
@@ -330,7 +330,7 @@ test("AI 换分类（带模板正文）、改关系的值：live 里分类标签
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   await expect(capsule.locator("[data-live-count]")).toHaveText("1/2");
 
-  // 第 1 处：北衙 地点 → 势力，带势力的模板。跳到世界观那张卡；卡片那一列那颗标签逐字，描述那一块按正文的规矩画模板正文。
+  // 第 1 处：北衙 地点 → 势力，带势力的模板。跳到世界观那张卡；卡片那一列那颗标签整格换（~~逐字~~：D 收 fe 留下的尾巴，「地点」整个划掉、「势力」整个绿），描述那一块按正文的规矩画模板正文。
   await expect(main(page)).toBeVisible();
   const tag = cardRow(page, "k4").locator("[data-category-tag]");
   await expect(tag.locator('[data-diff="added"]')).toHaveText("势力");
