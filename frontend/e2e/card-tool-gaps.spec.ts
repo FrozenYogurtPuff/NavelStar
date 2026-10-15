@@ -65,6 +65,16 @@ const RELATION_ARGS = {
   rationale: "e2e",
 };
 
+/** 弹出来的确认框（撤回前那一问）一律点「确定」，说了什么记下来。 */
+function acceptDialogs(page: Page): string[] {
+  const said: string[] = [];
+  page.on("dialog", async (dialog) => {
+    said.push(dialog.message());
+    await dialog.accept();
+  });
+  return said;
+}
+
 /** AI 提一条（第 3 章那条对话，第 1 轮）。 */
 async function propose(world: World, thread: string, tool: "propose_card" | "propose_relation", args: Record<string, unknown>) {
   await proposeToolRounds(world, {
@@ -113,6 +123,7 @@ async function noIds(card: Locator) {
 
 test("概念卡改名：卡上写旧名 → 新名 → 应用 → 世界观那一行、卡上名字都是新名 → 撤回 → 回到旧名", async ({ page, world }) => {
   test.setTimeout(120_000);
+  acceptDialogs(page);
   const titles = (await bookOf(page, world)).concepts.map((one) => [one.id, one.title]);
   await propose(world, "e2e-card-rename", "propose_card", { action: "rename", id: "k3", title: "青绫信" });
   const card = await openCard(page, "card.fields");
@@ -139,6 +150,7 @@ test("概念卡改名：卡上写旧名 → 新名 → 应用 → 世界观那�
 
 test("概念卡改别名：应用 → 卡上别名那一段是新的几个 → 撤回 → 没有别名", async ({ page, world }) => {
   test.setTimeout(120_000);
+  acceptDialogs(page);
   await propose(world, "e2e-card-aliases", "propose_card", { action: "set_aliases", id: "k1", aliases: ["阿砚", "沈大人"] });
   const card = await openCard(page, "card.fields");
   await expect(card).toContainText("阿砚");
@@ -158,6 +170,7 @@ test("概念卡改别名：应用 → 卡上别名那一段是新的几个 → �
 
 test("删概念卡：卡上写清连带删掉哪张关系卡 → 应用 → 卡和那张关系卡都没了 → 撤回 → 一样不少地回来", async ({ page, world }) => {
   test.setTimeout(120_000);
+  acceptDialogs(page);
   // 程录事（k5）挂着 rel1（沈砚 →怀疑→ 程录事）：删 k5 连带删 rel1。前提：k5 带一个别名，撤回要放回。
   expect((await page.request.patch(`${world.baseURL}/api/concepts/k5`, { data: { aliases: ["程某"] } })).ok()).toBe(true);
   const before = await bookOf(page, world);
@@ -188,6 +201,7 @@ test("删概念卡：卡上写清连带删掉哪张关系卡 → 应用 → 卡�
 
 test("改关系卡两端：应用 → 那一行 a 端换成新卡 → 撤回 → 回到原来那一端", async ({ page, world }) => {
   test.setTimeout(120_000);
+  acceptDialogs(page);
   // rel2：沈砚（k1）→ 巡夜司（k2），改成青绫纸（k3）→ 巡夜司。
   await propose(world, "e2e-relation-ends", "propose_relation", { action: "set_ends", id: "rel2", a_id: "k3", b_id: "k2" });
   const card = await openCard(page, "card.fields");
@@ -207,6 +221,7 @@ test("改关系卡两端：应用 → 那一行 a 端换成新卡 → 撤回 →
 
 test("改关系卡方向：应用 → 那一行箭头没了方向 → 撤回 → 方向回来", async ({ page, world }) => {
   test.setTimeout(120_000);
+  acceptDialogs(page);
   expect((await relationOf(page, world, "rel2"))?.directed).toBe(true);
   await propose(world, "e2e-relation-directed", "propose_relation", { action: "set_directed", id: "rel2", directed: false });
   const card = await openCard(page, "card.fields");
@@ -224,6 +239,7 @@ test("改关系卡方向：应用 → 那一行箭头没了方向 → 撤回 →
 
 test("关系卡改别名：应用 → 书里别名是新的 → 撤回 → 没有别名", async ({ page, world }) => {
   test.setTimeout(120_000);
+  acceptDialogs(page);
   await propose(world, "e2e-relation-aliases", "propose_relation", { action: "set_aliases", id: "rel1", aliases: ["旧案牵连"] });
   const card = await openCard(page, "card.fields");
   await expect(card).toContainText("旧案牵连");
@@ -241,6 +257,7 @@ test("关系卡改别名：应用 → 书里别名是新的 → 撤回 → 没�
 
 test("live mode：改名落到世界观那张卡上，名字那一格画前后（输入框不挂）；书里还没改", async ({ page, world }) => {
   test.setTimeout(120_000);
+  acceptDialogs(page);
   await propose(world, "e2e-card-rename-live", "propose_card", { action: "rename", id: "k3", title: "青绫信" });
   await openCard(page, "card.fields");
   await page.getByRole("button", { name: "进入 live mode" }).click();
@@ -257,6 +274,7 @@ test("live mode：改名落到世界观那张卡上，名字那一格画前后�
 
 test("live mode：改关系一端，a 端那一格画前后（按钮不挂）；书里还没改", async ({ page, world }) => {
   test.setTimeout(120_000);
+  acceptDialogs(page);
   await propose(world, "e2e-relation-ends-live", "propose_relation", { action: "set_ends", id: "rel2", a_id: "k3", b_id: "k2" });
   await openCard(page, "card.fields");
   await page.getByRole("button", { name: "进入 live mode" }).click();
