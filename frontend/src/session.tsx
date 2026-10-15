@@ -199,6 +199,7 @@ import type { LiveDeckHandle, TogetherEnd } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
 import { cardReveal, type CardRef } from "./cardTemplates";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
+import { revealInFloat, updateFloatLayout } from "./floatLayout";
 import {
   carriedFieldValues,
   droppedFieldValues,
@@ -315,6 +316,16 @@ export type MaterialSeed = {
   title: string;
   useWhen: string;
   body: string;
+};
+
+/**
+ * 采纳一条 AI 提的「新笔记」、撤回一条「删笔记」时那张笔记（G 单）。`id` 同 `ChapterSeed`。两个时间只有撤回删笔记给（照原样放回去）。
+ */
+export type NoteSeed = {
+  id: string;
+  body: string;
+  createdAt?: string;
+  updatedAt?: string;
 };
 
 /**
@@ -1459,8 +1470,11 @@ export type Session = {
    * - `insertNote`：一张空笔记，前端铸 id、同一拍交回（浮窗要当场在当前标签页打开它），排在最前。
    * - `updateNote`：改正文。这一张挪到最前（`updatedAt` 记成此刻）——**不等回包**，目录里当场就排到最上面（同 Apple Notes）。
    * - `deleteNote`：直接删（同资料，没有墓碑）。
+   *
+   * `insertNote` 的 `seed`（G 单，采纳 / 撤回 AI 提的笔记）：id 是后端提议那一刻铸的（不另铸，理由同 `insertMaterial`），正文照给的写。
+   * 带了两个时间（撤回一条「删笔记」）就照这两个时间建、按最后修改时间落回原来那一格；不带就是此刻、排在最前。
    */
-  insertNote: (folderId?: string | null) => string;
+  insertNote: (folderId?: string | null, seed?: NoteSeed) => string;
   updateNote: (id: string, body: string) => void;
   deleteNote: (id: string) => void;
   /**
@@ -1475,7 +1489,8 @@ export type Session = {
    * - `deleteNoteFolder`：连里面的一起删（子文件夹、每一层的笔记），本地当场拿掉那一棵子树；回包的两份账拿回来对。
    */
   moveNote: (id: string, folderId: string | null) => void;
-  insertNoteFolder: (parentId: string | null, title?: string) => string;
+  /** `id`（G 单）：采纳 / 撤回 AI 提的新文件夹，用后端提议那一刻铸的那个；不给照旧前端铸。 */
+  insertNoteFolder: (parentId: string | null, title?: string, id?: string) => string;
   renameNoteFolder: (id: string, title: string) => void;
   moveNoteFolder: (id: string, parentId: string | null) => void;
   deleteNoteFolder: (id: string) => void;
@@ -2313,6 +2328,23 @@ function SessionState({
     if (place.page === "settings") {
       queue.flush();
       setSettingsCategory(place.category);
+      return;
+    }
+    /*
+      笔记（G 单）。**不换 `surface`**，同设置框那一支：笔记只在浮窗里，跳过去 = 浮窗摆到眼前、目录侧栏打开（摊开到那一层由侧栏自己按
+      影子做）；改正文那一类另在标签页里打开那张笔记，正文那一框画 diff（`revealInFloat`）。
+    */
+    if (place.page === "notes") {
+      queue.flush();
+      const note = place.noteId === null ? undefined : notesRef.current.find((one) => one.id === place.noteId);
+      updateFloatLayout((layout) =>
+        revealInFloat(
+          layout,
+          { width: window.innerWidth, height: window.innerHeight },
+          note === undefined ? null : { kind: "note", id: note.id },
+          note === undefined ? "" : noteTitle(note.body),
+        ),
+      );
       return;
     }
     if (place.page !== "write") return;
@@ -6488,18 +6520,31 @@ function SessionState({
     return [{ ...found, body, updatedAt: at }, ...held.filter((item) => item.id !== id)];
   };
 
-  const insertNote = (folderId: string | null = null): string => {
+  const insertNote = (folderId: string | null = null, seed?: NoteSeed): string => {
     // 同 `insertMaterial`：id 是前端铸的，先把压着的写入发出去，这一次是对着同一份状态。
     queue.flush();
     const at = new Date().toISOString();
+    const keepTimes = seed?.createdAt !== undefined && seed.updatedAt !== undefined;
     // 建在哪个文件夹里：不给就是最外层（「笔记」组头那一颗）；文件夹行悬停出来的那颗「＋」给的是那个文件夹。
-    const note: Note = { id: ulid(), body: "", createdAt: at, updatedAt: at, folderId };
-    const place = (held: readonly Note[]): Note[] => [note, ...held.filter((item) => item.id !== note.id)];
+    const note: Note = {
+      id: seed?.id ?? ulid(),
+      body: seed?.body ?? "",
+      createdAt: seed?.createdAt ?? at,
+      updatedAt: seed?.updatedAt ?? at,
+      folderId,
+    };
+    // 此刻建的排最前；带着原来两个时间放回去的，落在最后修改时间排到的那一格（同 `GET /work` 的倒序）。
+    const place = (held: readonly Note[]): Note[] => {
+      const rest = held.filter((item) => item.id !== note.id);
+      if (!keepTimes) return [note, ...rest];
+      const slot = rest.findIndex((item) => item.updatedAt < note.updatedAt);
+      return slot < 0 ? [...rest, note] : [...rest.slice(0, slot), note, ...rest.slice(slot)];
+    };
     setNotes(place(notesRef.current));
     noteSlot.write({
-      send: () => createNote(note),
+      send: () => createNote(note, keepTimes),
       confirm: (held) => place(held),
-      describe: { scope: "笔记", subject: "新笔记", action: "create" },
+      describe: { scope: "笔记", subject: note.body === "" ? "新笔记" : noteTitle(note.body), action: "create" },
     });
     return note.id;
   };
@@ -6553,10 +6598,10 @@ function SessionState({
     return found === undefined ? "" : noteFolderTitle(found);
   };
 
-  const insertNoteFolder = (parentId: string | null, title: string = NEW_NOTE_FOLDER_TITLE): string => {
+  const insertNoteFolder = (parentId: string | null, title: string = NEW_NOTE_FOLDER_TITLE, id?: string): string => {
     // 同 `insertNote`：id 是前端铸的，同一拍交回——那一行当场就要进改名。
     queue.flush();
-    const folder: NoteFolder = { id: ulid(), parentId, title };
+    const folder: NoteFolder = { id: id ?? ulid(), parentId, title };
     // 本地那一份和写入链的已确认值用同一个函数（理由同 `insertMaterial` 的 `place`），排法同 `GET /work`。
     const place = (held: readonly NoteFolder[]): NoteFolder[] =>
       orderNoteFolders([...held.filter((item) => item.id !== folder.id), folder]);

@@ -23,6 +23,7 @@
 import { WRITING_RULES_SKILL_ID } from "../api/skills";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
 import { kindName, paragraphSpanLabel, type ParagraphSpan } from "../changeList";
+import { noteTitle } from "../model";
 
 /**
  * 「过程」里那一步的开头：这一条提议的**类名**，和卡上那一行抬头同一张表（`changeList.ts` 的 `KIND_NAMES`）。~~「提议新建设定卡」
@@ -105,8 +106,11 @@ export type LookupTimePointTitle = (timePointId: string) => string | null;
  * id，屏幕上会印出那张概念卡的标题——而后端那一次其实什么都没找到。理由整段写在
  * 下面 `SETTING_CARD_KINDS` 那一段。
  */
-/** ~~四种~~：2026-10-05 多了笔记（`read_note`），接线同参考资料那一支（`VariantAWrite.tsx` 的 `planWork.notes`）。 */
-export type CardKind = "concept" | "relation" | "plan.node" | "material" | "note";
+/**
+ * ~~四种~~：2026-10-05 多了笔记（`read_note`），接线同参考资料那一支（`VariantAWrite.tsx` 的 `planWork.notes`）。G 单（10-15）又多了笔记文件夹
+ * （`propose_note` 那几句要写文件夹的名字，不印 id）。
+ */
+export type CardKind = "concept" | "relation" | "plan.node" | "material" | "note" | "noteFolder";
 
 export type LookupCardLabel = (id: string) => { kind: CardKind; label: string } | null;
 
@@ -138,6 +142,7 @@ const SETTING_CARD_KINDS: readonly CardKind[] = ["concept", "relation"];
 const PLAN_NODE_KINDS: readonly CardKind[] = ["plan.node"];
 const MATERIAL_KINDS: readonly CardKind[] = ["material"];
 const NOTE_KINDS: readonly CardKind[] = ["note"];
+const NOTE_FOLDER_KINDS: readonly CardKind[] = ["noteFolder"];
 
 /**
  * 拿计划节点 id 换**整棵子树的后代数、不含自己**；节点已经不在树上就给 `null`。
@@ -469,6 +474,8 @@ function summaryOf(
       // 认不出的 action：**不编一句通用话**（同本文件抬头那条规矩），只显示工具名。
       return null;
     }
+    case "propose_note":
+      return proposeNoteSummary(args, lookupCardLabel);
     case "propose_text_change":
       return proposeTextChangeSummary(args, lookupChapterName);
     /*
@@ -1877,6 +1884,66 @@ function proposeCardExistenceSummary(
  * 族外和查不到走同一支（退回 `id`），不另外编一句「不是参考资料」：屏幕上这一行是说
  * 「这一次读的是什么」，不是一条报错；而原样退回的那个词至少还能被搜索。
  */
+/**
+ * 笔记那一族（G 单，`propose_note`）。**按 `action` 分八句**，类名走 `named`（同卡上那一行抬头）：新建说第一行（笔记的名字就是它），改正文 / 删
+ * 说是哪一张，挪说「从哪到哪」只说要去的那一层（原来在哪那一层卡上写着），文件夹同理。笔记、文件夹一律写名字，**查不到也不印 id**（作者
+ * 10-15「删除一切莫名其妙出现的编号」）：说「书里没有的一条笔记 / 一个文件夹」。正文是内容，由变更清单完整显示，不进这一句。
+ */
+function proposeNoteSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const text = (key: string): string | null => (typeof args[key] === "string" && args[key] !== "" ? (args[key] as string) : null);
+  const labelOf = (key: string, kinds: readonly CardKind[], missing: string): string | null => {
+    const id = text(key);
+    if (id === null) return null;
+    const label = cardLabel(id, lookupCardLabel, kinds);
+    return label === id ? missing : label;
+  };
+  const note = () => labelOf("id", NOTE_KINDS, "书里没有的一条笔记");
+  const folder = () => labelOf("id", NOTE_FOLDER_KINDS, "书里没有的一个文件夹");
+  /** 放进 / 挪去哪一层：不给就是最外层。 */
+  const into = (key: string) => labelOf(key, NOTE_FOLDER_KINDS, "书里没有的一个文件夹") ?? "最外层";
+  switch (args.action) {
+    case "add": {
+      const body = text("body");
+      if (body === null) return null;
+      const where = text("folder_id") === null ? "" : ` · 放进「${into("folder_id")}」`;
+      return `${named("note.add")} · 「${noteTitle(body)}」${where}`;
+    }
+    case "edit": {
+      const one = note();
+      return one === null ? null : `${named("note.edit")} · 「${one}」`;
+    }
+    case "move": {
+      const one = note();
+      return one === null ? null : `${named("note.move")} · 「${one}」→「${into("folder_id")}」`;
+    }
+    case "remove": {
+      const one = note();
+      return one === null ? null : `${named("note.remove")} · 「${one}」`;
+    }
+    case "add_folder": {
+      const title = text("title");
+      if (title === null) return null;
+      const where = text("parent_id") === null ? "" : ` · 放在「${into("parent_id")}」底下`;
+      return `${named("note.folder.add")} · 「${title}」${where}`;
+    }
+    case "rename_folder": {
+      const one = folder();
+      const title = text("title");
+      return one === null || title === null ? null : `${named("note.folder.rename")} · 「${one}」→「${title}」`;
+    }
+    case "move_folder": {
+      const one = folder();
+      return one === null ? null : `${named("note.folder.move")} · 「${one}」→「${into("parent_id")}」`;
+    }
+    case "remove_folder": {
+      const one = folder();
+      return one === null ? null : `${named("note.folder.remove")} · 「${one}」`;
+    }
+    default:
+      return null;
+  }
+}
+
 function cardLabel(
   id: string,
   lookupCardLabel: LookupCardLabel,

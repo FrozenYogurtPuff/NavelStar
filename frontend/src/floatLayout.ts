@@ -552,6 +552,45 @@ export function syncTabTitles(layout: FloatLayout, titleOf: (card: CardRef) => s
   return touched ? { windows } : layout;
 }
 
+/**
+ * live 带作者去看一条笔记提议（G 单，`LivePlace` 的 `notes`）：笔记只在浮窗里，跳过去 = 把一个浮窗摆到眼前、目录侧栏打开。
+ *
+ * - 用最上面那个窗口（最小化了的先打开）；一个都没有就新建一个（同常驻那颗按钮）。
+ * - `card` 给了（改正文那一类）：哪个窗口的哪个标签页已经开着它就切过去；没有就在最上面那个窗口**新开一页**并切过去——不换掉作者
+ *   当前那一页（那一页开着什么是作者的事，live 看完它还得在）。
+ * - 一样都不用动就原样返回（同一条来回看不白写 localStorage）。
+ */
+export function revealInFloat(
+  layout: FloatLayout,
+  viewport: Viewport,
+  card: CardRef | null,
+  title: string,
+  ids: IdSource = defaultIds,
+): FloatLayout {
+  if (card !== null) {
+    const holder = layout.windows.find((win) => win.tabs.some((tab) => sameRef(tab.card, card)));
+    if (holder !== undefined) {
+      const tab = holder.tabs.find((one) => sameRef(one.card, card))!;
+      const focused = holder.minimized || layout.windows.at(-1)?.id !== holder.id ? focusWindow(layout, holder.id) : layout;
+      return activateTab(focused, holder.id, tab.id);
+    }
+  }
+  let next = layout;
+  let windowId = next.windows.at(-1)?.id;
+  if (windowId === undefined) {
+    const made = createWindow(next, viewport, ids);
+    next = made.layout;
+    windowId = made.windowId;
+  } else if (next.windows.at(-1)?.minimized === true) {
+    next = focusWindow(next, windowId);
+  }
+  next = setSidebarOpen(next, windowId, true);
+  if (card === null) return next;
+  const tabId = ids();
+  next = mapWindow(next, windowId, (win) => ({ ...win, tabs: [...win.tabs, { id: tabId, card, title }], activeTabId: tabId }));
+  return next;
+}
+
 /* ———————————————————————————— 记忆（localStorage） ———————————————————————————— */
 
 type Stored = { v: 2; windows: FloatWindow[] };

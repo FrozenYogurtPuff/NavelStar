@@ -22,10 +22,13 @@ import {
   noteMovePickerRows,
   noteMoveTarget,
   NOTE_MOVE_TOP_ID,
+  orderNoteFolders,
 } from "../noteFolders";
+import { liveFieldsOf, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveLayer, type LiveRowMark } from "../liveShadow";
+import { noteTitle } from "../model";
 import type { PickerRow } from "../pickers";
 import { SEARCH_TRUNCATED_NOTICE, searchFailureMessage } from "../search";
-import type { Work } from "../types";
+import type { Note, NoteFolder, Work } from "../types";
 import { Glyph } from "../ui";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import {
@@ -37,7 +40,8 @@ import {
   type MenuChoice,
 } from "./NoteFolderControls";
 import { usePicker } from "./PickerHost";
-import { TreeList, useTreeListState } from "./TreeList";
+import { LiveCharDiff, liveAddedClass, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { TreeList, useTreeListState, type TreeLiveLook } from "./TreeList";
 
 /**
  * 浮窗的目录侧栏（设计 `docs/float-cards-design.md` §3，单子 F2）：搜索框 + 类型筛选 +「连正文一起搜」开关 + 十二类各一组的目录树，
@@ -109,6 +113,111 @@ export const FULLTEXT_DEBOUNCE_MS = 250;
 /** 目录里卡片清单最矮多高：两行（一行 26px，加上下留白）。窗口再矮，目录整列滚，不把清单挤没（`TreeList` 的 `minListHeight`）。 */
 const LIST_MIN_HEIGHT = 60;
 
+/**
+ * live 绿影那几行（新添 / 挪来的笔记、文件夹，G 单）在目录里的 id 前缀：它们不是书里真的一条——点不开、拖不动、没有按钮（同主界面上的
+ * 绿影：作者要改它得先采纳那一条提议）。
+ */
+export const LIVE_GHOST = "live-ghost~";
+
+/** 绿影笔记排在那一层最前（它就是最新的那一张；笔记按最后修改时间倒序，`noteTemplate.all`）。 */
+const GHOST_TIME = "9999-12-31T23:59:59.999Z";
+
+/**
+ * 笔记那一组在 live 下画成什么样（G 单）。**照主界面列表那一套**（`liveShadow.ts` 算、`liveShadowUi.tsx` 的颜色和话）：
+ *
+ * - 新添 / 挪来的：那一层里多一行绿影（「提议新增」「挪到这里」）；挪走 / 要删的：原来那一行照旧画着，罩红、名字划掉（「挪走」「要删掉」）
+ *   ——挪的就这样「看得出从哪到哪」；
+ * - 改正文的那一张：那一行标「改动」，正文的 diff 画在它的卡上（`FloatCard` 的 `EditableField`）；文件夹改名：名字那一格画逐字 diff。
+ *
+ * 一层都没画（没在 live、或者画的都不是笔记）回 `null`，目录和从前一个字节不差。
+ */
+type NoteLive = {
+  readonly ghostNotes: readonly Note[];
+  readonly ghostFolders: readonly NoteFolder[];
+  /** 按目录的行 id。 */
+  readonly looks: ReadonlyMap<string, TreeLiveLook>;
+  /** 要摊开的那几层（绿影落进的、红影所在的、改动的那一行所在的；`null` = 最外层）。 */
+  readonly reveal: readonly (string | null)[];
+};
+
+function noteLiveOf(work: Work, layers: readonly LiveLayer[]): NoteLive | null {
+  if (layers.length === 0) return null;
+  const nameOf = (id: string): string | undefined => {
+    const note = work.notes.find((one) => one.id === id);
+    if (note !== undefined) return noteTitle(note.body);
+    const folder = work.noteFolders.find((one) => one.id === id);
+    return folder === undefined ? undefined : noteFolderTitle(folder);
+  };
+  const looks = new Map<string, TreeLiveLook>();
+  const ghostNotes: Note[] = [];
+  const ghostFolders: NoteFolder[] = [];
+  const reveal: (string | null)[] = [];
+  const removed = (mark: LiveRowMark & LiveFaint, label: string): TreeLiveLook => ({
+    of: "removed",
+    className: liveMarkClass(mark),
+    label: <span className="line-through decoration-[#b98686]">{label}</span>,
+    tag: liveMarkLabel(mark),
+    faint: mark.faint,
+  });
+  const added = (moved: boolean, faint: boolean): TreeLiveLook => ({
+    of: "added",
+    className: `${liveAddedClass(faint)} text-[#2f6b41]`,
+    tag: moved ? "挪到这里" : "提议新增",
+    faint,
+  });
+  const levels: (string | null)[] = [null, ...work.noteFolders.map((folder) => folder.id)];
+  for (const level of levels) {
+    const notes = liveShadowOf(layers, { in: "notes", folderId: level }, nameOf);
+    notes.ghosts.forEach((ghost, at) => {
+      const id = `${LIVE_GHOST}${level ?? ""}:${at}`;
+      ghostNotes.push({ id, body: ghost.title, folderId: level, createdAt: GHOST_TIME, updatedAt: GHOST_TIME });
+      looks.set(`note:${id}`, added(ghost.moved, ghost.faint));
+      reveal.push(level);
+    });
+    const folders = liveShadowOf(layers, { in: "noteFolders", parentId: level }, nameOf);
+    folders.ghosts.forEach((ghost, at) => {
+      const id = `${LIVE_GHOST}${level ?? ""}:${at}`;
+      ghostFolders.push({ id, parentId: level, title: ghost.title });
+      looks.set(folderRowId("note", id), added(ghost.moved, ghost.faint));
+      reveal.push(level);
+    });
+  }
+  // 红影、改动：按记录 id 认（`liveShadowOf` 的 `rows` 不分组，取哪一组的都一样）。
+  const rows = liveShadowOf(layers, { in: "notes", folderId: null }, nameOf).rows;
+  for (const note of work.notes) {
+    const mark = rows[note.id] ?? liveValueMarkOf(layers, note.id);
+    if (mark === undefined) continue;
+    const title = noteTitle(note.body);
+    looks.set(
+      `note:${note.id}`,
+      mark.of === "removed"
+        ? removed(mark, title)
+        : { of: "changed", className: liveMarkClass(mark), tag: "改动", faint: mark.faint },
+    );
+    reveal.push(note.folderId);
+  }
+  for (const folder of work.noteFolders) {
+    const title = noteFolderTitle(folder);
+    const mark = rows[folder.id];
+    if (mark?.of === "removed") {
+      looks.set(folderRowId("note", folder.id), removed(mark, title));
+      reveal.push(folder.parentId);
+      continue;
+    }
+    const renamed = liveFieldsOf(layers, folder.id).find((one) => one.key === "title");
+    if (renamed === undefined) continue;
+    looks.set(folderRowId("note", folder.id), {
+      of: "changed",
+      className: liveMarkClass({ of: "changed", fields: [renamed], faint: renamed.faint }),
+      label: <LiveCharDiff before={renamed.before} after={renamed.after} oneLine />,
+      faint: renamed.faint,
+    });
+    reveal.push(folder.parentId);
+  }
+  if (looks.size === 0) return null;
+  return { ghostNotes, ghostFolders, looks, reveal };
+}
+
 /** 「连正文一起搜」那一段的抬头：只覆盖后端搜得到的那几类。 */
 export const FULLTEXT_COVERAGE = `只搜${FULLTEXT_KINDS.map(cardTypeLabel).join("、")}`;
 
@@ -120,6 +229,7 @@ export function FloatSidebar({
   notes,
   onRemove,
   locked = false,
+  liveLayers,
 }: {
   work: Work;
   /** 当前标签页开着的那张卡：目录里那一行亮着。 */
@@ -133,11 +243,24 @@ export function FloatSidebar({
   onRemove?: (card: CardRef) => void;
   /** live 正画着 diff（`session.liveLocked`）：新建、改名、删、拖都不行（新建出来那一张也写不进字）。 */
   locked?: boolean;
+  /** live 正画着的那几层（`session.liveLayers`）：笔记那一组照它画绿影、红影、改动（G 单，`noteLiveOf`）。不给就不画。 */
+  liveLayers?: readonly LiveLayer[];
 }) {
   const [families, setFamilies] = useState<ReadonlySet<string>>(new Set());
   const [fulltext, setFulltext] = useState(false);
   const kinds = useMemo(() => kindsOfFamilies(families), [families]);
-  const rows = useMemo(() => directoryRows(work, kinds), [work, kinds]);
+  const live = useMemo(() => (liveLayers === undefined ? null : noteLiveOf(work, liveLayers)), [work, liveLayers]);
+  // 绿影那几行当成书里的笔记 / 文件夹排进目录（排法、缩进同真的那几行），只是行 id 带着 `LIVE_GHOST`，别的地方一律认得出它不是真的。
+  const rows = useMemo(() => {
+    if (live === null) return directoryRows(work, kinds);
+    const shown: Work = {
+      ...work,
+      notes: [...live.ghostNotes, ...work.notes],
+      // 同一层按名字排（`orderNoteFolders`，同 `GET /work`）：绿影那一个落在它采纳之后会在的位置上。
+      noteFolders: orderNoteFolders([...work.noteFolders, ...live.ghostFolders]),
+    };
+    return directoryRows(shown, kinds);
+  }, [work, kinds, live]);
   /** 当前开着的那张笔记在哪一串文件夹里（从外到里）；不是笔记、在最外层都是空的。 */
   const currentNoteFolder =
     current?.kind === "note" ? (work.notes.find((note) => note.id === current.id)?.folderId ?? null) : null;
@@ -186,6 +309,14 @@ export function FloatSidebar({
     revealFolder(currentNoteFolder);
     // 只跟着「哪一张、在哪」走：`revealFolder` 每画一次都是新的。
   }, [currentNoteId, currentNoteFolder]);
+
+  // live 画着笔记的改动：摊开到画着的那几层（连「笔记」组头），不然绿影 / 红影折在里面看不见。换一条再摊一次；作者自己折起来之后不跟他抢。
+  const liveReveal = live === null ? "" : live.reveal.map((one) => one ?? "").join("|");
+  useEffect(() => {
+    if (live === null) return;
+    for (const folderId of new Set(live.reveal)) revealFolder(folderId);
+    // 只跟着「摊哪几层」走：`revealFolder` 每画一次都是新的。
+  }, [liveReveal]);
 
   // 改名 / 确认着的那个文件夹没了（删了、还原了）：收起。live 锁上了：也收起（改名不存，保留原来的名字）。
   useEffect(() => {
@@ -397,7 +528,8 @@ export function FloatSidebar({
   );
 
   const rowAction = (row: PickerRow) => {
-    if (notes === undefined) return null;
+    // 绿影那几行不是书里的一条：没有按钮。
+    if (notes === undefined || row.id.includes(LIVE_GHOST)) return null;
     const card = rowCard(row.id);
     if (card?.kind === "note") {
       if (!work.notes.some((one) => one.id === card.id)) return null;
@@ -596,15 +728,17 @@ export function FloatSidebar({
         rowAction={rowAction}
         replaceRow={replaceRow}
         dragMark={dragMark}
+        liveLook={live === null ? undefined : (row) => live.looks.get(row.id) ?? null}
         scrollRef={scrollRef}
         minListHeight={LIST_MIN_HEIGHT}
         onChoose={(id, event) => {
           const card = rowCard(id);
-          if (card !== null) onOpen(card, event);
+          // 绿影那一行点不开（它还不在书里）。
+          if (card !== null && !id.includes(LIVE_GHOST)) onOpen(card, event);
         }}
         onAuxChoose={(id, event) => {
           const card = rowCard(id);
-          if (card !== null && event.button === 1) onOpen(card, event);
+          if (card !== null && !id.includes(LIVE_GHOST) && event.button === 1) onOpen(card, event);
         }}
       />
       </div>

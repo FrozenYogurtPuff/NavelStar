@@ -33,7 +33,7 @@
 
 import { CARD_FIELD_KEY_PREFIX, type Fields, type StructureLine, type StructureUnit } from "./changeList";
 import type { LiveSlot, LiveSpan, LiveTarget } from "./liveTarget";
-import { UNVOLUMED_TITLE, volumeBuckets, type VolumeBucket } from "./model";
+import { noteTitle, UNVOLUMED_TITLE, volumeBuckets, type VolumeBucket } from "./model";
 import type { FieldDef, FieldValue, Work } from "./types";
 
 /**
@@ -191,7 +191,10 @@ export type LiveGroup =
   | { in: "storyLines" }
   | { in: "volumes" }
   /** 一个计划节点的对应正文那一组（节点详情里「对应正文」那一块，作者 10-05）。 */
-  | { in: "textRefs"; nodeId: string };
+  | { in: "textRefs"; nodeId: string }
+  /** 浮窗目录侧栏里某一层的笔记 / 子文件夹（G 单）。`null` 是最外层，是真值（同章那一组的 `volumeId`）。 */
+  | { in: "notes"; folderId: string | null }
+  | { in: "noteFolders"; parentId: string | null };
 
 export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
 
@@ -826,6 +829,8 @@ function ghostTitle(
   }
   const named = NAME_FIELD[to.in] ?? "title";
   if (moved) return nameOf(subject) ?? valueOf(after, named) ?? "";
+  // 新添一张笔记：提议里那一格是整段正文，绿影上写它的名字（第一行，同目录里那一行）。
+  if (to.in === "notes") return noteTitle(valueOf(after, named) ?? "");
   return valueOf(after, named) ?? nameOf(subject) ?? "";
 }
 
@@ -868,6 +873,9 @@ const NAME_FIELD: Record<string, string> = {
   volumes: "title",
   // 一段对应正文没有名字，绿影上写的就是那一段（「第3章 青绫纸 – 第4章 南市」，判定层 `refFields` 的 `span` 那一格）。
   textRefs: "span",
+  // 笔记没有名字那一格：名字就是正文第一行（`ghostTitle` 里现取）；文件夹是 `title`。
+  notes: "body",
+  noteFolders: "title",
 };
 
 function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
@@ -884,6 +892,8 @@ function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
   if (slot.in === "storyLines" && group.in === "storyLines") return true;
   if (slot.in === "volumes" && group.in === "volumes") return true;
   if (slot.in === "textRefs" && group.in === "textRefs") return slot.nodeId === group.nodeId;
+  if (slot.in === "notes" && group.in === "notes") return slot.folderId === group.folderId;
+  if (slot.in === "noteFolders" && group.in === "noteFolders") return slot.parentId === group.parentId;
   // 两端都算：同一条关系在「沈砚」那张卡和「巡夜司」那张卡上各画一次。
   if (slot.in === "relations" && group.in === "relations") {
     return slot.aId === group.cardId || slot.bId === group.cardId;

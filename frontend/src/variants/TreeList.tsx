@@ -193,6 +193,12 @@ export type TreeListProps = {
    * 拖着的那一行——变淡（`data-drag-source`）。`null` 照常。不给就没有这回事（模态选择器都不给），DOM 一个字节不变。
    */
   dragMark?: (row: PickerRow) => "target" | "source" | null;
+  /**
+   * live 正画着的这一行什么样（浮窗侧栏：AI 提议的笔记 / 笔记文件夹那几类，G 单）：底色 / 描边（`className`）、名字换成逐字 diff（`label`，
+   * 文件夹改名）、行尾那句短话（`tag`：「提议新增」「挪到这里」「要删掉」「挪走」「改动」），外加 `data-live-row`。交回 `null` 照常画；不给就
+   * 没有这回事（模态选择器都不给），DOM 一个字节不变。
+   */
+  liveLook?: (row: PickerRow) => TreeLiveLook | null;
   /** 滚动的那一格交出去（浮窗侧栏：拖到边上自己滚、改名那一行滚进视野——都只滚这一格）。不给就只在里面自己用。 */
   scrollRef?: RefObject<HTMLDivElement | null>;
   /**
@@ -211,6 +217,17 @@ export type TreeListProps = {
     /** Shown in the empty draft field, e.g. 「新时间点」. */
     draftPlaceholder: string;
   };
+};
+
+/** `TreeList` 的 `liveLook` 交回的那一份。 */
+export type TreeLiveLook = {
+  /** `added`（新添 / 挪来的绿影那一行）、`removed`（要删 / 挪走的红影）、`changed`（原地改了）。挂在 `data-live-row` 上。 */
+  readonly of: "added" | "removed" | "changed";
+  readonly className: string;
+  readonly label?: ReactNode;
+  readonly tag?: string;
+  /** 本轮已经走过的那几处（浅的那一层）：挂 `data-live-faint`。 */
+  readonly faint: boolean;
 };
 
 /**
@@ -233,6 +250,7 @@ export function TreeList({
   rowAction,
   replaceRow,
   dragMark,
+  liveLook,
   scrollRef,
   minListHeight,
   empty,
@@ -471,6 +489,14 @@ export function TreeList({
             );
           }
           const mark = dragMark?.(row) ?? null;
+          const look = liveLook?.(row) ?? null;
+          /** 行尾那句短话（live）。 */
+          const lookTag =
+            look?.tag === undefined ? null : (
+              <span data-live-tag="" className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#6f655c]">
+                {look.tag}
+              </span>
+            );
           if (!row.selectable) {
             // 拖着悬停在上面时亮的那一圈要盖得过悬停底色：亮着就不挂 `hover:` 那一格（它的选择器更具体，挂着就是它赢）。
             const hover = mark === "target" ? "bg-[#fbecc8] ring-1 ring-[#d9a94f]" : "hover:bg-[#f5f1eb]";
@@ -484,9 +510,11 @@ export function TreeList({
                 data-row-folder=""
                 data-drop-target={mark === "target" ? "" : undefined}
                 data-drag-source={mark === "source" ? "" : undefined}
+                data-live-row={look?.of}
+                data-live-faint={look?.faint === true ? "" : undefined}
                 onClick={() => row.expandable && toggle(row.id)}
                 style={{ paddingLeft: row.depth * indent + pad }}
-                className={`flex w-full min-w-0 items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[13px]" : "py-1.5 text-[14px]"} pr-3 text-left text-[#4f4842] ${hover}${fade}`}
+                className={`flex w-full min-w-0 items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[13px]" : "py-1.5 text-[14px]"} pr-3 text-left text-[#4f4842] ${hover}${fade}${look === null ? "" : ` ${look.className}`}`}
               >
                 {row.expandable ? (
                   <Caret open={open} className="text-[#a79b8d]" />
@@ -494,7 +522,8 @@ export function TreeList({
                   <span aria-hidden="true" className="w-3.5 shrink-0" />
                 )}
                 <Glyph name="folder" className="shrink-0 text-[13px] text-[#a0958a]" />
-                <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                <span className="min-w-0 flex-1 truncate">{look?.label ?? row.label}</span>
+                {lookTag}
               </button>
             ) : (
               <button
@@ -562,6 +591,8 @@ export function TreeList({
                   type="button"
                   data-row-id={row.id}
                   data-drag-source={mark === "source" ? "" : undefined}
+                  data-live-row={look?.of}
+                  data-live-faint={look?.faint === true ? "" : undefined}
                   role={multi ? "checkbox" : undefined}
                   aria-checked={multi ? selected : undefined}
                   // 更新 rides in the name rather than beside it: the bullet is
@@ -591,7 +622,7 @@ export function TreeList({
                     // the mode is on is the ＋ turning gold, and the gaps
                     // themselves stay invisible until one is hovered.
                     inserting ? "opacity-55" : ""
-                  } ${blocked ? "cursor-not-allowed opacity-45" : ""}${mark === "source" ? " opacity-45" : ""}`}
+                  } ${blocked ? "cursor-not-allowed opacity-45" : ""}${mark === "source" ? " opacity-45" : ""}${look === null ? "" : ` ${look.className}`}`}
                 >
                   {row.updated !== undefined && (
                     <span
@@ -609,7 +640,7 @@ export function TreeList({
                         selected ? "font-medium text-[#8b5716]" : "text-[#4f4842]"
                       }`}
                     >
-                      {row.label}
+                      {look?.label ?? row.label}
                     </span>
                   ) : (
                     // 名字一行（放不下收省略号，同上），说明折在下面、整段都在（`PickerRow.description`：「添加内置技能」「添加外部技能」那两把）。
@@ -627,6 +658,7 @@ export function TreeList({
                     </span>
                   )}
                   {nowMark(row)}
+                  {lookTag}
                   {multi && selected && (
                     <span className="shrink-0 text-[12px] text-[#8b5716]">
                       ✓ 已选

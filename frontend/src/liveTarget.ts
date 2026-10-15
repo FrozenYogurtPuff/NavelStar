@@ -136,7 +136,13 @@ export type LivePlace =
    * 盖在当前那一页上面，跳过去 = 打开它并落到这一栏。会话上今天还没有这个入口
    * （设置框开没开是两处组件各自的局部状态），那是 L6 要补的一格。
    */
-  | { page: "settings"; category: "rules" };
+  | { page: "settings"; category: "rules" }
+  /**
+   * 笔记（G 单）。**笔记不在哪一页上**，只在浮窗里（作者 09-29：「目前只显示在浮窗里」）：跳过去 = 浮窗打开、目录侧栏打开、摊开到那一层
+   * （`folderId`，`null` = 最外层）；改正文那一类另在标签页里打开那张笔记（`noteId`），正文那一框画 diff。同设置框那一支，**不换页**：
+   * 浮窗盖在当前那一页上面，作者还停在原来那一页。
+   */
+  | { page: "notes"; noteId: string | null; folderId: string | null };
 
 /* ==========================================================================
  * 画什么
@@ -190,7 +196,13 @@ export type LiveSlot =
    * 一个计划节点的对应正文那一组（作者 10-05）。加的那一段排在最后，所以 `afterId` 是这个节点现在最后那一段；删的那一段
    * 是它前面那一段（`null` 是它排在第一处）。
    */
-  | { in: "textRefs"; nodeId: string; afterId: string | null };
+  | { in: "textRefs"; nodeId: string; afterId: string | null }
+  /**
+   * 笔记、笔记文件夹（G 单）：**没有「排在谁后面」**——笔记按最后修改时间排、文件夹同一层按名字排，都不手排（同设定卡那一支没有
+   * `afterId` 的道理）。位置就是放在哪个文件夹里（`null` = 最外层）。
+   */
+  | { in: "notes"; folderId: string | null }
+  | { in: "noteFolders"; parentId: string | null };
 
 /**
  * 下游要画的东西，四族。
@@ -643,6 +655,35 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
     case "writingRuleAdd":
       return { page: "settings", category: "rules" };
 
+    /*
+      ---- 笔记（G 单）：浮窗目录侧栏的笔记那一组，摊开到它在的那一层（挪的摊开到要挪去的那一层：原处那一行的红影它自己在的那一层
+      照旧摊着就看得见，见 `FloatSidebar`）。改正文的另在标签页里打开那张笔记 ----
+    */
+    case "noteAdd":
+      return { page: "notes", noteId: null, folderId: apply.folderId };
+    case "noteEdit": {
+      const note = work.note?.(apply.noteId);
+      if (note === undefined) return null;
+      return { page: "notes", noteId: apply.noteId, folderId: note.folderId };
+    }
+    case "noteMove":
+      return { page: "notes", noteId: null, folderId: apply.folderId };
+    case "noteRemove": {
+      const note = work.note?.(apply.noteId);
+      if (note === undefined) return null;
+      return { page: "notes", noteId: null, folderId: note.folderId };
+    }
+    case "noteFolderAdd":
+      return { page: "notes", noteId: null, folderId: apply.parentId };
+    case "noteFolderMove":
+      return { page: "notes", noteId: null, folderId: apply.parentId };
+    case "noteFolderRename":
+    case "noteFolderRemove": {
+      const folder = work.noteFolder?.(apply.folderId);
+      if (folder === undefined) return null;
+      return { page: "notes", noteId: null, folderId: folder.parentId };
+    }
+
     /* ---- 章（创作页章树；大纲页那一份影子不作为自动跳落点） ---- */
     case "chapterRename":
       return write(apply.chapterId, null);
@@ -863,6 +904,35 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     /* ---- 守则：只追加，没有落点 ---- */
     case "writingRuleAdd":
       return { from: null, to: { in: "writingRules" } };
+
+    /* ---- 笔记（G 单）：位置就是在哪个文件夹里，原位置去书里查。改正文走 `value` 那一支（`paintOf`），到不了这里 ---- */
+    case "noteEdit":
+    case "noteFolderRename":
+      return NOWHERE;
+    case "noteAdd":
+      return { from: null, to: { in: "notes", folderId: apply.folderId } };
+    case "noteMove": {
+      const now = work.note?.(apply.noteId);
+      if (now === undefined) return null;
+      return { from: { in: "notes", folderId: now.folderId }, to: { in: "notes", folderId: apply.folderId } };
+    }
+    case "noteRemove": {
+      const now = work.note?.(apply.noteId);
+      if (now === undefined) return null;
+      return { from: { in: "notes", folderId: now.folderId }, to: null };
+    }
+    case "noteFolderAdd":
+      return { from: null, to: { in: "noteFolders", parentId: apply.parentId } };
+    case "noteFolderMove": {
+      const now = work.noteFolder?.(apply.folderId);
+      if (now === undefined) return null;
+      return { from: { in: "noteFolders", parentId: now.parentId }, to: { in: "noteFolders", parentId: apply.parentId } };
+    }
+    case "noteFolderRemove": {
+      const now = work.noteFolder?.(apply.folderId);
+      if (now === undefined) return null;
+      return { from: { in: "noteFolders", parentId: now.parentId }, to: null };
+    }
 
     /* ---- 拆 / 合：位置说不清，整份前后结构由 `paintOf` 那一支给 ---- */
     case "chapterSplit":
@@ -1093,6 +1163,16 @@ function subjectOf(apply: ChangeApply): string {
     case "volumeMove":
     case "volumeRemove":
       return apply.volumeId;
+    case "noteAdd":
+    case "noteEdit":
+    case "noteMove":
+    case "noteRemove":
+      return apply.noteId;
+    case "noteFolderAdd":
+    case "noteFolderRename":
+    case "noteFolderMove":
+    case "noteFolderRemove":
+      return apply.folderId;
   }
 }
 

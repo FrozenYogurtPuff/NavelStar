@@ -29,7 +29,8 @@ import {
 import { useDraftHistory } from "../draftHistory";
 import { fieldsOfCategory } from "../fieldTemplates";
 import { useFloatBackDepth, type FloatTab } from "../floatLayout";
-import { liveFieldsOf, type LiveLayer } from "../liveShadow";
+import { liveFieldsOf, liveValueOf, type LiveLayer } from "../liveShadow";
+import { LiveCharDiff, LiveHit } from "./liveShadowUi";
 import { manuscriptParagraphRanges } from "../manuscript";
 import { fieldValuesAt, standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
@@ -61,6 +62,8 @@ import { VersionRail } from "./VersionRail";
  *
  * live 正画着 diff（`session.liveLocked`）、这一章冻着（`frozenChapters`）：能改的那一格也变只读，顶上一行说为什么；浮窗里不画 diff——
  * **设定 / 关系卡上的字段值那几格例外**（C2，spec：「卡片 / 浮窗 / 列表行上那几格画旧的划掉、新的绿」），画法是共用的 `CardFieldValues`。
+ * **笔记也例外**（G 单）：笔记只在浮窗里，AI 改一张笔记的正文，它的正文那一框只画 diff、输入框不画（`EditableField`）；目录侧栏里笔记
+ * 那一组画绿影 / 红影 / 改动（`FloatSidebar` 的 `noteLiveOf`）。
  * 这些都要 `edit`（`FloatWindows` 从 session 交进来）；不给 `edit` 就是 F1 那一份纯只读的画法。
  *
  * 点链接 = 在本标签页打开那张卡（`onOpen`），顶上一颗「←」退回上一张。
@@ -78,8 +81,8 @@ export type CardEditing = {
   /** 主界面正文正开着哪一章（`session.chapterId`）。 */
   readonly mainChapterId: string | null;
   /**
-   * live 正画着的那几层（`session.liveLayers`）：设定 / 关系卡上的字段值那几格照它画「旧的划掉、新的绿」（C2）。不给就不画——浮窗别的
-   * 格子本来就不画 diff。
+   * live 正画着的那几层（`session.liveLayers`）：设定 / 关系卡上的字段值那几格照它画「旧的划掉、新的绿」（C2）；笔记的正文那一框、目录侧栏
+   * 笔记那一组照它画（G 单）。不给就不画——浮窗别的格子本来就不画 diff。
    */
   readonly liveLayers?: readonly LiveLayer[];
 };
@@ -279,6 +282,7 @@ export function FloatPanel({
             notes={notes}
             onRemove={edit === undefined ? undefined : setRemoving}
             locked={liveLocked}
+            liveLayers={edit?.liveLayers}
           />
         )}
         {/*
@@ -619,6 +623,23 @@ function EditableField({
   const value = field.value;
   const write = field.write!;
   const name = `浮窗 · ${card.typeLabel} · ${field.label}`;
+  /*
+    live 正画着 AI 改这张笔记的正文（G 单，`note.edit`）：这一框**只画 diff，输入框不画**（作者 10-15，fe-card-diff-no-dup 那条规矩：改了的
+    那一格只画 diff、原控件不画）。只认笔记：别的卡在浮窗里的长字段（章纲、资料正文……）照旧——它们的 diff 画在主界面它们那一页上。
+  */
+  const live = card.ref.kind === "note" && value.type === "longText" ? liveValueOf(edit.liveLayers ?? [], card.ref.id) : null;
+  if (live !== null) {
+    return (
+      <div data-field={field.key} data-field-editable="locked" className="mb-2">
+        <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-[#a0958a]`}>{field.label}</div>
+        <LiveHit faint={live.faint} className="block rounded-md border border-[#efe8df] px-2 py-1.5 text-[13px] leading-relaxed text-[#38332e]">
+          <div data-live-note-body="" className="whitespace-pre-wrap break-words">
+            <LiveCharDiff before={live.before} after={live.after} />
+          </div>
+        </LiveHit>
+      </div>
+    );
+  }
   return (
     <div data-field={field.key} data-field-editable={locked ? "locked" : ""} className="mb-2">
       <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-[#a0958a]`}>{field.label}</div>

@@ -68,6 +68,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。
   propose_writing_rule: "提议加写作守则",
   propose_material: "参考资料提议",
+  // 笔记、笔记文件夹（G 单）：同「参考资料提议」那一种说法。
+  propose_note: "笔记提议",
   propose_text_change: "提议改正文",
   propose_chapter: "章提议",
   propose_outline: "章纲 / 卷纲提议",

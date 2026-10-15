@@ -4225,6 +4225,23 @@ function removeVolumeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemVi
 const REF_A = { id: "ref-a", position: 0, from: { chapterId: "c1", beatId: null }, to: { chapterId: "c1", beatId: null }, timePointId: null };
 const REF_B = { id: "ref-b", position: 1, from: { chapterId: "c2", beatId: "b2" }, to: { chapterId: "c3", beatId: null }, timePointId: "t1" };
 
+/** 笔记那 8 类（G 单）`WIRED` 用的书：「旧稿」里一条笔记，「空的」空着。逐类的判定、撤回在 `changeList.notes.test.ts`。 */
+function noteWork(): WorkText {
+  return work({
+    note: (id) => (id === "n1" ? { body: "青绫纸的来历", folderId: "f1", createdAt: "t0", updatedAt: "t1" } : undefined),
+    noteFolder: (id) =>
+      id === "f1"
+        ? { title: "旧稿", parentId: null, notes: 1, folders: 0 }
+        : id === "f3"
+          ? { title: "空的", parentId: null, notes: 0, folders: 0 }
+          : undefined,
+  });
+}
+
+function noteItem(kind: string, target: Record<string, unknown>, payload: Record<string, unknown>, base: Record<string, unknown>): ChangeItemView {
+  return item({ id: `i-${kind}`, variantGroup: `g-${kind}`, kind, target, payload, base });
+}
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
   "material.edit": { item: editMaterialItem(), work: materialWork() },
@@ -4266,6 +4283,33 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "plan.node.ref.add": { item: addRefItem(), work: refWork() },
   "plan.node.ref.update": { item: updateRefItem(), work: refWork() },
   "plan.node.ref.remove": { item: removeRefItem(), work: refWork() },
+  // 笔记、笔记文件夹那 8 类（G 单，作者 10-15，三十四 → 四十二）。
+  "note.add": { item: noteItem("note.add", { noteId: "n9" }, { noteId: "n9", body: "南市火情", folderId: "f1" }, { exists: false, noteId: "n9" }), work: noteWork() },
+  "note.edit": {
+    item: noteItem("note.edit", { noteId: "n1" }, { noteId: "n1", before: { body: "青绫纸的来历" }, after: { body: "青绫纸" } }, { noteId: "n1", before: { body: "青绫纸的来历" } }),
+    work: noteWork(),
+  },
+  "note.move": { item: noteItem("note.move", { noteId: "n1" }, { noteId: "n1", folderId: null }, { exists: true, noteId: "n1", folderId: "f1" }), work: noteWork() },
+  "note.remove": {
+    item: noteItem("note.remove", { noteId: "n1" }, {}, { exists: true, noteId: "n1", body: "青绫纸的来历", folderId: "f1", createdAt: "t0", updatedAt: "t1" }),
+    work: noteWork(),
+  },
+  "note.folder.add": {
+    item: noteItem("note.folder.add", { folderId: "f9" }, { folderId: "f9", title: "人物小传", parentId: null }, { exists: false, folderId: "f9" }),
+    work: noteWork(),
+  },
+  "note.folder.rename": {
+    item: noteItem("note.folder.rename", { folderId: "f1" }, { folderId: "f1", before: { title: "旧稿" }, after: { title: "旧" } }, { folderId: "f1", before: { title: "旧稿" } }),
+    work: noteWork(),
+  },
+  "note.folder.move": {
+    item: noteItem("note.folder.move", { folderId: "f1" }, { folderId: "f1", parentId: "f3" }, { exists: true, folderId: "f1", parentId: null }),
+    work: noteWork(),
+  },
+  "note.folder.remove": {
+    item: noteItem("note.folder.remove", { folderId: "f3" }, {}, { exists: true, folderId: "f3", title: "空的", parentId: null }),
+    work: noteWork(),
+  },
 };
 
 /**
@@ -5701,12 +5745,12 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）；三十 → 三十二是 `plan.node.fields`
     // 和 `plan.node.move`（作者 10-07 调整大纲那一单；挪动的 `proposalKind` 原来是 `null`，CONTROL 10-07 定改成它，好让逐类 e2e 采纳挪动）；
     // 三十二 → 三十三是 `card.field_values`（C2 A 步，设定卡分类的结构化字段，作者 10-10）；三十三 → 三十四是 `story_line.settings`
-    // （C2 B 步，故事线的作用描述 / 节点模板）。
+    // （C2 B 步，故事线的作用描述 / 节点模板）；三十四 → 四十二是笔记、笔记文件夹那 8 类（G 单，作者 10-15）。
     // **数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(34);
+    expect(proposalKinds).toHaveLength(42);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -5743,7 +5787,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(34);
+    expect(checked).toBe(42);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {

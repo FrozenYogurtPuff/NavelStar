@@ -34,6 +34,7 @@ import {
   normalizeChapterTitle,
   planAfterIdOf,
   planSiblings,
+  noteTitle,
   timeSiblings,
   UNNAMED_CHAPTER,
 } from "./model";
@@ -47,6 +48,8 @@ import type {
   FieldValue,
   Material,
   NarrativeSpan,
+  Note,
+  NoteFolder,
   PlanNode,
   Relation,
   StoryLine,
@@ -173,6 +176,12 @@ export type WorkText = {
   writingRule: (id: string) => WritingRuleNow | undefined;
   volume: (id: string) => VolumeNow | undefined;
   /**
+   * 笔记、笔记文件夹（G 单）。查不到回 `undefined`。**可缺**：这两格是 G 单补的，别处早先写下的 `WorkText` 夹具没有它们；缺了就是一条
+   * 笔记、一个文件夹都没有（笔记那几类一律判「目标已经找不到」），不是悄悄当成「都在」放行。接线层（`workTextOf`）总给。
+   */
+  note?: (id: string) => NoteNow | undefined;
+  noteFolder?: (id: string) => NoteFolderNow | undefined;
+  /**
    * 拆 / 合那几类要的**整份书稿**：现算「这一章现在是什么结构」（`manuscriptStructure.ts` 的
    * `chapterStructureNow` / `beatStructureNow`），拿去和提议里的 `base` 逐字比。章的正文同样是屏幕上那一份。
    *
@@ -256,6 +265,21 @@ export type BeatNow = {
   afterId: string | null;
   /** 本章全部节拍的完整顺序，含它自己。`beat.move` 的请求体要的就是这一串。 */
   siblings: string[];
+};
+
+/**
+ * 一条笔记现在的样子（G 单，作者 10-15「建议做的全做」）。没有标题（正文第一行就是），没有位置：列表按最后修改时间排（`updatedAt`），
+ * 所以撤回删笔记要连两个时间一起放回去，它才回到原来的位置。
+ */
+export type NoteNow = { body: string; folderId: string | null; createdAt: string; updatedAt: string };
+
+/** 一个笔记文件夹现在的样子：名字、挂在哪个文件夹底下（`null` = 最外层）。同一层按名字排，没有手排的位置。 */
+export type NoteFolderNow = {
+  title: string;
+  parentId: string | null;
+  /** 里面直接放着几条笔记、几个子文件夹（删文件夹只对空的开放，CONTROL 定）。 */
+  notes: number;
+  folders: number;
 };
 
 /** 一份参考资料现在的样子。 */
@@ -533,6 +557,19 @@ export type ChangeApply =
    * 「一条只改使用提示的提议，把作者写的正文也重写了一遍」。
    */
   | { to: "materialEdit"; materialId: string; patch: MaterialEditPatch }
+  /*
+    笔记、笔记文件夹那 8 类（G 单，作者 10-15「建议做的全做」）。id 一律是后端提议那一刻铸好的（新建那两类），这一层不重铸——理由同
+    `materialAdd`：另铸一个，后端采纳绑定当场 422；撤回也按记录里那个 id 去删。写进去走作者界面同一套（`session` 的笔记那几个写法）。
+    撤回删笔记另有一支（`UndoApply` 的 `noteRestore`）：要连两个时间一起放回去。
+  */
+  | { to: "noteAdd"; noteId: string; folderId: string | null; body: string }
+  | { to: "noteEdit"; noteId: string; body: string }
+  | { to: "noteMove"; noteId: string; folderId: string | null }
+  | { to: "noteRemove"; noteId: string }
+  | { to: "noteFolderAdd"; folderId: string; title: string; parentId: string | null }
+  | { to: "noteFolderRename"; folderId: string; title: string }
+  | { to: "noteFolderMove"; folderId: string; parentId: string | null }
+  | { to: "noteFolderRemove"; folderId: string }
   /**
    * 加一条写作守则。
    *
@@ -3143,6 +3180,15 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
    * 同上面 `text` 那一条。
    */
   ["material.add", new Map([["title", "标题"]])],
+  // 笔记那 8 类（G 单）：卡上一格一行的叫法。笔记没有标题，正文就是全部；文件夹只有名字。
+  ["note.add", new Map([["body", "正文"], ["folderId", "放进"]])],
+  ["note.edit", new Map([["body", "正文"]])],
+  ["note.move", new Map([["folderId", "所在文件夹"]])],
+  ["note.remove", new Map([["noteId", "笔记"], ["body", "正文"], ["folderId", "所在文件夹"]])],
+  ["note.folder.add", new Map([["title", "名字"], ["parentId", "放在"]])],
+  ["note.folder.rename", new Map([["title", "名字"]])],
+  ["note.folder.move", new Map([["parentId", "上级文件夹"]])],
+  ["note.folder.remove", new Map([["folderId", "文件夹"], ["title", "名字"], ["parentId", "上级文件夹"]])],
   // 节拍那一格叫「节拍名」（§2 表第 7 行写死的五行），同上：键名一个人回答不了。
   ["beat.add", new Map([["title", "节拍名"]])],
   // 设定卡那一格，作者在卡上看到的是「设定标题」（`VariantA.tsx` 的 `aria-label`）
@@ -3224,7 +3270,24 @@ const RECORD_ID_LOOKUP = new Map<string, RecordIdLookup>([
  * 这一类没提这个键、或者表里根本没有这一类，就退回上面那张按字段名的共用表；两张都答不出
  * 才原样摆 id（见 `renderRecordValue`）。
  */
+/**
+ * 笔记文件夹的 id 在卡上写成什么：查得到写名字；查不到（还没采纳的新文件夹、已经删掉的）**不印 id**（作者 10-15：「删除一切莫名其妙出现的
+ * 编号」），说成「书里没有的一个文件夹」。文件夹的 id 一律是 ULID，查不到就没有别的可写。
+ */
+const noteFolderName: RecordIdLookup = (id, work) => {
+  const found = work.noteFolder?.(id);
+  return found === undefined ? "书里没有的一个文件夹" : found.title === "" ? "未命名文件夹" : found.title;
+};
+
+const NOTE_FOLDER_KEYS = new Map<string, RecordIdLookup>([
+  ["folderId", noteFolderName],
+  ["parentId", noteFolderName],
+]);
+
 const RECORD_ID_LOOKUP_BY_KIND = new Map<string, Map<string, RecordIdLookup>>([
+  ...(["note.add", "note.move", "note.remove", "note.folder.add", "note.folder.move", "note.folder.remove"] as const).map(
+    (kind) => [kind, NOTE_FOLDER_KEYS] as [string, Map<string, RecordIdLookup>],
+  ),
   [
     "chapter.add",
     new Map<string, RecordIdLookup>([
@@ -3285,6 +3348,8 @@ function renderRecordValue(
   work: WorkText,
 ): string | null {
   if (typeof value === "boolean") return value ? "是" : "否";
+  // 笔记 / 文件夹放在最外层（`null`）：说「最外层」，~~（无）~~——那不是「没有」，是一个真的位置（同界面上笔记那一段的最上一层）。
+  if (value === null && kind.startsWith("note.") && (key === "folderId" || key === "parentId")) return "最外层";
   if (typeof value !== "string") return null;
   // 分类空着就是未分类（作者 10-06 第 4 条），卡上同一个说法——空串摆出来是一格空白，读不出「改成了没有分类」。
   if (key === "cardType" && value === "") return "未分类";
@@ -4406,6 +4471,221 @@ function materialAddSubject(
 ): string | null {
   const title = str(payload, "title");
   return title === null || title.trim() === "" ? null : title;
+}
+
+/* ==========================================================================
+ * 笔记、笔记文件夹那 8 类（G 单，作者 10-15「建议做的全做」）
+ *
+ * 后端 `propose_note` 记下的形状（`backend/agent_tools.py`，同一份设计）：
+ *
+ * | kind | payload | base |
+ * |---|---|---|
+ * | `note.add` | `{noteId, body, folderId}` | `{exists: false, noteId}` |
+ * | `note.edit` | `{noteId, before: {body}, after: {body}}` | `{noteId, before: {body}}` |
+ * | `note.move` | `{noteId, folderId}` | `{exists, noteId, folderId}` |
+ * | `note.remove` | `{}` | `{exists, noteId, body, folderId, createdAt, updatedAt}` |
+ * | `note.folder.add` | `{folderId, title, parentId}` | `{exists: false, folderId}` |
+ * | `note.folder.rename` | `{folderId, before: {title}, after: {title}}` | `{folderId, before: {title}}` |
+ * | `note.folder.move` | `{folderId, parentId}` | `{exists, folderId, parentId}` |
+ * | `note.folder.remove` | `{}` | `{exists, folderId, title, parentId}` |
+ *
+ * 判的规矩照同族：东西不在了 → `missing`；作者在提议之后动过要改的那一格 → `drifted`（照样能采纳，卡上说一句）；改正文画逐字对照
+ * （同改描述），别的一格一行。文件夹写名字，查不到不印 id（`noteFolderName`）。
+ * ========================================================================== */
+
+/** `folderId` / `parentId` 那一格：`null` 是最外层，字符串是一个文件夹；别的形状读不懂。 */
+function folderRef(source: Record<string, unknown>, key: string): { value: string | null } | null {
+  return optStr(source, key);
+}
+
+/** 目标文件夹在不在：最外层（`null`）永远在。 */
+function folderThere(work: WorkText, folderId: string | null): boolean {
+  return folderId === null || work.noteFolder?.(folderId) !== undefined;
+}
+
+function assessNoteAdd(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "note.add";
+  const noteId = str(payload, "noteId");
+  const body = str(payload, "body");
+  const folder = folderRef(payload, "folderId");
+  // 空正文不是一条笔记：后端提议那一刻就拒了；走到这里说明形状不对。
+  if (noteId === null || noteId === "" || body === null || body.trim() === "" || folder === null) {
+    return { outcome: "unrecognised", kind };
+  }
+  const fields = { body, folderId: folder.value };
+  if (!folderThere(work, folder.value)) return recordMissing(kind, fields, work);
+  return recordVerdict(kind, {}, fields, work, null, { to: "noteAdd", noteId, folderId: folder.value, body });
+}
+
+/**
+ * 改一条笔记的正文：整段换。画法同改描述——逐字 / 对照（`TextChange`），不是「旧正文 → 新正文」两大段并排。漂移比的是 `base.before.body`
+ * （提议那一刻的正文），不是 `payload.before`：判定该问的是「我提的时候它是什么样」。
+ */
+function assessNoteEdit(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "note.edit";
+  const noteId = str(payload, "noteId");
+  const after = isRecord(payload["after"]) ? str(payload["after"], "body") : null;
+  if (noteId === null || noteId === "" || after === null || after.trim() === "") return { outcome: "unrecognised", kind };
+  const was = isRecord(base["before"]) ? str(base["before"], "body") : null;
+  const now = work.note?.(noteId);
+  if (was === null || now === undefined) return textMissing(after);
+  const detail = textDetail(now.body, after);
+  const apply: ChangeApply = { to: "noteEdit", noteId, body: after };
+  if (now.body !== was) return { outcome: "drifted", detail, changedField: recordLabelOf(kind, "body"), apply };
+  return { outcome: "ready", detail, apply };
+}
+
+function assessNoteMove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "note.move";
+  const noteId = str(payload, "noteId");
+  const to = folderRef(payload, "folderId");
+  if (noteId === null || noteId === "" || to === null) return { outcome: "unrecognised", kind };
+  const now = work.note?.(noteId);
+  if (now === undefined || !folderThere(work, to.value)) return recordMissing(kind, { folderId: to.value }, work);
+  const was = folderRef(base, "folderId");
+  const moved = was !== null && was.value !== now.folderId ? recordLabelOf(kind, "folderId") : null;
+  return recordVerdict(kind, { folderId: now.folderId }, { folderId: to.value }, work, moved, {
+    to: "noteMove",
+    noteId,
+    folderId: to.value,
+  });
+}
+
+/** 删一条笔记：卡上「笔记 〈标题〉 → 删除」。作者在提议之后又改过它的正文：照样能删，卡上说一句（删的是改过的那一版）。 */
+function assessNoteRemove(
+  target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "note.remove";
+  const noteId = str(target, "noteId");
+  if (noteId === null || noteId === "") return { outcome: "unrecognised", kind };
+  const label = recordLabelOf(kind, "noteId");
+  const after: Fields = { noteId: { label, value: REMOVED } };
+  const now = work.note?.(noteId);
+  if (now === undefined) return { outcome: "missing", detail: { of: "structural", after } };
+  const detail: StructuralDetail = { of: "structural", before: { noteId: { label, value: noteTitle(now.body) } }, after };
+  const was = str(base, "body");
+  return recordOutcome(detail, was !== null && was !== now.body ? recordLabelOf(kind, "body") : null, { to: "noteRemove", noteId });
+}
+
+function assessNoteFolderAdd(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "note.folder.add";
+  const folderId = str(payload, "folderId");
+  const title = str(payload, "title");
+  const parent = folderRef(payload, "parentId");
+  if (folderId === null || folderId === "" || title === null || title.trim() === "" || parent === null) {
+    return { outcome: "unrecognised", kind };
+  }
+  const fields = { title, parentId: parent.value };
+  if (!folderThere(work, parent.value)) return recordMissing(kind, fields, work);
+  return recordVerdict(kind, {}, fields, work, null, { to: "noteFolderAdd", folderId, title, parentId: parent.value });
+}
+
+function assessNoteFolderRename(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "note.folder.rename";
+  const folderId = str(payload, "folderId");
+  const after = isRecord(payload["after"]) ? str(payload["after"], "title") : null;
+  if (folderId === null || folderId === "" || after === null || after.trim() === "") return { outcome: "unrecognised", kind };
+  const now = work.noteFolder?.(folderId);
+  if (now === undefined) return recordMissing(kind, { title: after }, work);
+  const was = isRecord(base["before"]) ? str(base["before"], "title") : null;
+  const moved = was !== null && was !== now.title ? recordLabelOf(kind, "title") : null;
+  return recordVerdict(kind, { title: now.title }, { title: after }, work, moved, { to: "noteFolderRename", folderId, title: after });
+}
+
+function assessNoteFolderMove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "note.folder.move";
+  const folderId = str(payload, "folderId");
+  const to = folderRef(payload, "parentId");
+  if (folderId === null || folderId === "" || to === null) return { outcome: "unrecognised", kind };
+  const now = work.noteFolder?.(folderId);
+  if (now === undefined || !folderThere(work, to.value)) return recordMissing(kind, { parentId: to.value }, work);
+  const was = folderRef(base, "parentId");
+  const moved = was !== null && was.value !== now.parentId ? recordLabelOf(kind, "parentId") : null;
+  return recordVerdict(kind, { parentId: now.parentId }, { parentId: to.value }, work, moved, {
+    to: "noteFolderMove",
+    folderId,
+    parentId: to.value,
+  });
+}
+
+/** 「1 条笔记、2 个子文件夹」：哪一样是 0 就不说那一样。 */
+const folderHolds = (notes: number, folders: number): string =>
+  [notes > 0 ? `${notes} 条笔记` : "", folders > 0 ? `${folders} 个子文件夹` : ""].filter(Boolean).join("、");
+
+export const NOTE_FOLDER_NOT_EMPTY = (notes: number, folders: number): string =>
+  `这个文件夹里现在有 ${folderHolds(notes, folders)}，只能删空文件夹；先把里面的挪走或删掉，再来采纳`;
+
+/** 删一个文件夹：只对空文件夹开放（CONTROL 定，同删线只对空线开放）。作者在提议之后往里放了东西：不给采纳，说清里面有什么（同 `assessOwnerRemove`）。 */
+function assessNoteFolderRemove(
+  target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "note.folder.remove";
+  const folderId = str(target, "folderId");
+  if (folderId === null || folderId === "") return { outcome: "unrecognised", kind };
+  const label = recordLabelOf(kind, "folderId");
+  const after: Fields = { folderId: { label, value: REMOVED } };
+  const now = work.noteFolder?.(folderId);
+  if (now === undefined) return { outcome: "missing", detail: { of: "structural", after } };
+  const name = now.title === "" ? (str(base, "title") ?? "未命名文件夹") : now.title;
+  const detail: StructuralDetail = { of: "structural", before: { folderId: { label, value: name } }, after };
+  if (now.notes > 0 || now.folders > 0) {
+    return { outcome: "drifted", detail, changedField: null, apply: null, why: NOTE_FOLDER_NOT_EMPTY(now.notes, now.folders) };
+  }
+  return recordOutcome(detail, null, { to: "noteFolderRemove", folderId });
+}
+
+/** 笔记那 4 类卡上那一行标题的对象名：笔记现在的标题（正文第一行）；新建的、查不到的照提议 / 提议那一刻记下的正文。 */
+function noteSubject(target: Record<string, unknown>, payload: Record<string, unknown>, base: Record<string, unknown>, work: WorkText): string | null {
+  const id = str(target, "noteId") ?? str(payload, "noteId");
+  const now = id === null ? undefined : work.note?.(id);
+  if (now !== undefined) return noteTitle(now.body);
+  const body = str(payload, "body") ?? str(base, "body");
+  return body === null ? null : noteTitle(body);
+}
+
+/** 文件夹那 4 类卡上那一行标题的对象名：文件夹现在的名字；新建的、查不到的照提议 / 提议那一刻记下的名字。 */
+function noteFolderSubject(target: Record<string, unknown>, payload: Record<string, unknown>, base: Record<string, unknown>, work: WorkText): string | null {
+  const id = str(target, "folderId") ?? str(payload, "folderId");
+  const now = id === null ? undefined : work.noteFolder?.(id);
+  if (now !== undefined) return now.title === "" ? "未命名文件夹" : now.title;
+  const named = str(payload, "title") ?? str(base, "title") ?? (isRecord(base["before"]) ? str(base["before"], "title") : null);
+  return named === null || named.trim() === "" ? null : named;
 }
 
 /**
@@ -6326,6 +6606,19 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
+  // 笔记那 8 类（G 单）：正文里没有落点，live 落到笔记那一段（`liveTarget.ts`）。
+  ...(
+    [
+      ["note.add", assessNoteAdd],
+      ["note.edit", assessNoteEdit],
+      ["note.move", assessNoteMove],
+      ["note.remove", assessNoteRemove],
+      ["note.folder.add", assessNoteFolderAdd],
+      ["note.folder.rename", assessNoteFolderRename],
+      ["note.folder.move", assessNoteFolderMove],
+      ["note.folder.remove", assessNoteFolderRemove],
+    ] as const
+  ).map(([kind, assess]) => [kind, { shape: "record", assess, locate: locateNothing }] as [string, ChangeKindSpec]),
   [
     "card.add",
     {
@@ -6749,6 +7042,31 @@ const KIND_NAMES = new Map<string, KindNaming>([
   ],
   ["material.edit", { name: "参考资料修改", title: ({ payload, base }, work) => materialEditSubject(payload, base, work) }],
   ["material.add", { name: "参考资料新增", title: ({ payload, base }, work) => materialAddSubject(payload, base, work) }],
+  /*
+   * 笔记那 8 类（G 单）。笔记的名字就是正文第一行（`noteTitle`）。改正文、删笔记、删文件夹、改文件夹名取**提议那一刻**的
+   * （`base`）：采纳之后正文第一行可能就变了、删掉的查不到，抬头不该跟着跳（同章节删除）。挪的那两类取现在的名字。
+   */
+  ["note.add", { name: "笔记新增", title: ({ payload }) => noteTitle(str(payload, "body") ?? "") }],
+  [
+    "note.edit",
+    { name: "笔记修改", title: ({ target, payload, base }, work) => (isRecord(base["before"]) ? noteTitle(str(base["before"], "body") ?? "") : noteSubject(target, payload, base, work) ?? "") },
+  ],
+  ["note.move", { name: "笔记移动", title: ({ target, payload, base }, work) => noteSubject(target, payload, base, work) ?? "" }],
+  ["note.remove", { name: "笔记删除", title: ({ target, payload, base }, work) => noteSubject({}, {}, base, work) ?? noteSubject(target, payload, base, work) ?? "" }],
+  ["note.folder.add", { name: "笔记文件夹新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  [
+    "note.folder.rename",
+    {
+      name: "笔记文件夹改名",
+      title: ({ target, payload, base }, work) =>
+        renamed(
+          (isRecord(base["before"]) ? str(base["before"], "title") : null) ?? noteFolderSubject(target, payload, base, work) ?? "",
+          isRecord(payload["after"]) ? str(payload["after"], "title") : null,
+        ),
+    },
+  ],
+  ["note.folder.move", { name: "笔记文件夹移动", title: ({ target, payload, base }, work) => noteFolderSubject(target, payload, base, work) ?? "" }],
+  ["note.folder.remove", { name: "笔记文件夹删除", title: ({ target, payload, base }, work) => str(base, "title") ?? noteFolderSubject(target, payload, base, work) ?? "" }],
   [
     "writing.rule.add",
     {
@@ -6861,7 +7179,9 @@ export type ProposalFamily =
   | "material"
   | "time"
   | "rule"
-  | "ref";
+  | "ref"
+  // 笔记（G 单）：笔记、笔记文件夹那 8 类。
+  | "note";
 export type ChangeAct = "add" | "edit" | "remove" | "move" | "split" | "merge";
 
 /**
@@ -6879,6 +7199,7 @@ export const FAMILY_WORD: Readonly<Record<ProposalFamily, string>> = {
   material: "参考资料",
   time: "时间线",
   rule: "写作守则",
+  note: "笔记",
   /*
    * 对应正文那三类单成一类，不借「计划节点」：badge 读成「计划节点 · 新增」，作者会以为是建了一个新节点，而这一条动的是一个
    * **已有**节点落在书稿哪里。
@@ -6944,6 +7265,14 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["plan.node.ref.update", { family: "ref", act: "edit" }],
   ["plan.node.ref.remove", { family: "ref", act: "remove" }],
   ["plan.node.fields", { family: "plan", act: "edit" }],
+  ["note.add", { family: "note", act: "add" }],
+  ["note.edit", { family: "note", act: "edit" }],
+  ["note.move", { family: "note", act: "move" }],
+  ["note.remove", { family: "note", act: "remove" }],
+  ["note.folder.add", { family: "note", act: "add" }],
+  ["note.folder.rename", { family: "note", act: "edit" }],
+  ["note.folder.move", { family: "note", act: "move" }],
+  ["note.folder.remove", { family: "note", act: "remove" }],
 ]);
 
 /** 这一类的两个 badge。表里没有的回 `null`（卡上就不摆那两个）。 */
@@ -7199,6 +7528,34 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
       return recordFaces("story_line.rename", application.before, application.after, work);
     case "volumeRename":
       return recordFaces("volume.rename", application.before, application.after, work);
+    /*
+      笔记那 8 类（G 单）：照记录画，不拿现在的作品重判——采纳之后笔记已经是新正文、在新文件夹里，删掉的查不到，重判出来是「没变」或
+      「目标已经找不到」。
+    */
+    case "noteAdd":
+      return recordFaces("note.add", {}, { body: application.body, folderId: application.folderId }, work);
+    case "noteEdit":
+      return textDetail(application.before.body, application.after.body);
+    case "noteMove":
+      return recordFaces("note.move", application.before, application.after, work);
+    case "noteRemove":
+      return {
+        of: "structural",
+        before: { noteId: { label: recordLabelOf("note.remove", "noteId"), value: noteTitle(application.body) } },
+        after: { noteId: { label: recordLabelOf("note.remove", "noteId"), value: REMOVED } },
+      };
+    case "noteFolderAdd":
+      return recordFaces("note.folder.add", {}, { title: application.title, parentId: application.parentId }, work);
+    case "noteFolderRename":
+      return recordFaces("note.folder.rename", application.before, application.after, work);
+    case "noteFolderMove":
+      return recordFaces("note.folder.move", application.before, application.after, work);
+    case "noteFolderRemove":
+      return {
+        of: "structural",
+        before: { folderId: { label: recordLabelOf("note.folder.remove", "folderId"), value: application.title } },
+        after: { folderId: { label: recordLabelOf("note.folder.remove", "folderId"), value: REMOVED } },
+      };
     default:
       return null;
   }
@@ -8335,6 +8692,12 @@ export type UndoWork = {
    * 不是当成「字段都在」放行。接线层总给。
    */
   cardCategories?: readonly CardCategory[];
+  /**
+   * 笔记、笔记文件夹（G 单）。**可缺，缺了笔记那 8 类一律撤不回**（`MODIFIED`）——不是当成「一条都没有」：那样一条删掉的笔记会被判
+   * 成「还空着、能放回去」，撤回当场 409。别处早先写下的夹具没有它们；接线层总给。
+   */
+  notes?: readonly Note[];
+  noteFolders?: readonly NoteFolder[];
 };
 
 type TimeEditFields = { title?: string; description?: string };
@@ -8547,6 +8910,18 @@ export type Application =
       text: string;
       outline: string;
     }
+  /*
+    笔记那 8 类（G 单）。逐格照后端 `contracts/change-applications.json`。新建、删除两种没有 `before`：新建记写进去的那一份
+    （撤回时拿它比，作者接手改过一个字就撤不回），删除记删掉的那一整条（撤回照它原样建回来，笔记连两个时间）。
+  */
+  | { kind: "noteAdd"; noteId: string; folderId: string | null; body: string }
+  | { kind: "noteEdit"; noteId: string; before: { body: string }; after: { body: string } }
+  | { kind: "noteMove"; noteId: string; before: { folderId: string | null }; after: { folderId: string | null } }
+  | { kind: "noteRemove"; noteId: string; body: string; folderId: string | null; createdAt: string; updatedAt: string }
+  | { kind: "noteFolderAdd"; folderId: string; title: string; parentId: string | null }
+  | { kind: "noteFolderRename"; folderId: string; before: { title: string }; after: { title: string } }
+  | { kind: "noteFolderMove"; folderId: string; before: { parentId: string | null }; after: { parentId: string | null } }
+  | { kind: "noteFolderRemove"; folderId: string; title: string; parentId: string | null }
   /** 新参考资料。同样没有 `before`；五格逐字照后端那张表，`afterId` 可空。 */
   | {
       kind: "materialAdd";
@@ -8968,6 +9343,41 @@ export function parseApplication(value: unknown): Application | null {
         isString(v.outline)
         ? (v as Application)
         : null;
+    // 笔记那 8 类（G 单）：键集合恰好是后端那张表（`isExact` / 顶层逐格），空正文、空名字后端存不下，这一端同一道判据。
+    case "noteAdd":
+      return isExact(v, ["kind", "noteId", "folderId", "body"], () => true) &&
+        isString(v.noteId) &&
+        isStringOrNull(v.folderId) &&
+        isString(v.body) &&
+        v.body.trim() !== ""
+        ? (v as Application)
+        : null;
+    case "noteEdit":
+      return isString(v.noteId) && isExact(v.before, ["body"], isString) && isExact(v.after, ["body"], isString)
+        ? (v as Application)
+        : null;
+    case "noteMove":
+      return isString(v.noteId) && isExact(v.before, ["folderId"], isStringOrNull) && isExact(v.after, ["folderId"], isStringOrNull)
+        ? (v as Application)
+        : null;
+    case "noteRemove":
+      return isString(v.noteId) && isString(v.body) && isStringOrNull(v.folderId) && isString(v.createdAt) && isString(v.updatedAt)
+        ? (v as Application)
+        : null;
+    case "noteFolderAdd":
+      return isString(v.folderId) && isString(v.title) && v.title.trim() !== "" && isStringOrNull(v.parentId)
+        ? (v as Application)
+        : null;
+    case "noteFolderRename":
+      return isString(v.folderId) && isExact(v.before, ["title"], isString) && isExact(v.after, ["title"], isString)
+        ? (v as Application)
+        : null;
+    case "noteFolderMove":
+      return isString(v.folderId) && isExact(v.before, ["parentId"], isStringOrNull) && isExact(v.after, ["parentId"], isStringOrNull)
+        ? (v as Application)
+        : null;
+    case "noteFolderRemove":
+      return isString(v.folderId) && isString(v.title) && isStringOrNull(v.parentId) ? (v as Application) : null;
     case "materialAdd":
       return isString(v.materialId) &&
         isStringOrNull(v.afterId) &&
@@ -9521,6 +9931,54 @@ export function applicationOf(
         text: apply.text,
         outline: apply.outline,
       };
+    // 笔记那 8 类（G 单）。新建两类照 `apply` 抄（id 是后端提议那一刻铸的）；别的从按下采纳那一刻的作品上取「前」。
+    case "noteAdd":
+      return { kind: "noteAdd", noteId: apply.noteId, folderId: apply.folderId, body: apply.body };
+    case "noteEdit": {
+      const note = before.notes?.find((one) => one.id === apply.noteId);
+      if (note === undefined) return null;
+      return { kind: "noteEdit", noteId: note.id, before: { body: note.body }, after: { body: apply.body } };
+    }
+    case "noteMove": {
+      const note = before.notes?.find((one) => one.id === apply.noteId);
+      if (note === undefined) return null;
+      return { kind: "noteMove", noteId: note.id, before: { folderId: note.folderId }, after: { folderId: apply.folderId } };
+    }
+    case "noteRemove": {
+      // 两个时间一起记：撤回要原样放回去，列表按最后修改时间排，少了它就跑到最上面去。
+      const note = before.notes?.find((one) => one.id === apply.noteId);
+      if (note === undefined) return null;
+      return {
+        kind: "noteRemove",
+        noteId: note.id,
+        body: note.body,
+        folderId: note.folderId,
+        createdAt: note.createdAt,
+        updatedAt: note.updatedAt,
+      };
+    }
+    case "noteFolderAdd":
+      return { kind: "noteFolderAdd", folderId: apply.folderId, title: apply.title, parentId: apply.parentId };
+    case "noteFolderRename": {
+      const folder = before.noteFolders?.find((one) => one.id === apply.folderId);
+      if (folder === undefined) return null;
+      return { kind: "noteFolderRename", folderId: folder.id, before: { title: folder.title }, after: { title: apply.title } };
+    }
+    case "noteFolderMove": {
+      const folder = before.noteFolders?.find((one) => one.id === apply.folderId);
+      if (folder === undefined) return null;
+      return {
+        kind: "noteFolderMove",
+        folderId: folder.id,
+        before: { parentId: folder.parentId },
+        after: { parentId: apply.parentId },
+      };
+    }
+    case "noteFolderRemove": {
+      const folder = before.noteFolders?.find((one) => one.id === apply.folderId);
+      if (folder === undefined) return null;
+      return { kind: "noteFolderRemove", folderId: folder.id, title: folder.title, parentId: folder.parentId };
+    }
     case "materialAdd":
       return {
         kind: "materialAdd",
@@ -9886,6 +10344,11 @@ export type UndoApply =
       fields?: FieldDef[];
     }
   | { to: "volumeRestore"; volumeId: string; position: number; title: string; outline: string }
+  /**
+   * 撤回一条「笔记删除」（G 单）：照记录原样建回来，**连两个时间**——列表按最后修改时间排，少了它就跑到最上面，不是原来那一格。
+   * 只在撤回里出现：AI 提的新建笔记（`noteAdd`）时间就是现在。
+   */
+  | { to: "noteRestore"; noteId: string; body: string; folderId: string | null; createdAt: string; updatedAt: string }
   /**
    * 撤回一条「改故事线的设置」（C2 B 步）：线上那一样写回 `before`（描述 / 模板），再把换模板时清掉的那几格写回去（`restore`：
    * `{节点 id: {字段 id: 原来的值}}`，只含节点还在、还在这条线上、那一格还是采纳留下的样子的那几格）。**只在撤回里出现**：采纳那一笔
@@ -10967,6 +11430,15 @@ export function assessUndo(
     }
     case "storyLineSettings":
       return undoLineSettings(application, now);
+    case "noteAdd":
+    case "noteEdit":
+    case "noteMove":
+    case "noteRemove":
+    case "noteFolderAdd":
+    case "noteFolderRename":
+    case "noteFolderMove":
+    case "noteFolderRemove":
+      return undoNote(application, now);
     case "volumeAdd": {
       const volume = now.volumes.find((one) => one.id === application.volumeId);
       if (volume === undefined || volume.title !== application.title || volume.outline !== application.outline) {
@@ -11002,6 +11474,111 @@ export function assessUndo(
         position: application.position,
         title: application.title,
         outline: application.outline,
+      });
+    }
+  }
+}
+
+export const NOTE_FOLDER_GONE = "原来那个文件夹已经不在了，放不回去";
+export const NOTE_FOLDER_ADD_NOT_EMPTY = (notes: number, folders: number): string =>
+  `这个文件夹里现在有 ${folderHolds(notes, folders)}，撤回会把它们一起删掉；先把里面的挪走，再来撤回`;
+export const NOTE_FOLDER_LOOP = "原来的上级文件夹现在挂在它底下，挪回去会套成一个圈";
+
+type NoteApplication = Extract<
+  Application,
+  {
+    kind:
+      | "noteAdd"
+      | "noteEdit"
+      | "noteMove"
+      | "noteRemove"
+      | "noteFolderAdd"
+      | "noteFolderRename"
+      | "noteFolderMove"
+      | "noteFolderRemove";
+  }
+>;
+
+/**
+ * 撤回笔记那 8 类（G 单）。规矩同线、卷那几类：采纳之后作者又动过那一处（正文不是写进去的那一份、文件夹不在原处）→ 撤不回（D56）；
+ * 放回去要的那个文件夹（原来所在的 / 原来的上级）已经删掉了 → 说一句为什么撤不回，不往一个不存在的文件夹里放。
+ *
+ * - 删文件夹只删空的（后端删文件夹连里面的一起删，撤回不能顺手删掉作者后来放进去的东西）。
+ * - 挪文件夹回原上级前查一遍：原上级现在是不是挂在它底下（作者后来挪的），是就套成圈了，后端会拒。
+ */
+function undoNote(application: NoteApplication, now: UndoWork): UndoVerdict {
+  if (now.notes === undefined || now.noteFolders === undefined) return MODIFIED;
+  const notes = now.notes;
+  const folders = now.noteFolders;
+  const folderThere = (id: string | null) => id === null || folders.some((one) => one.id === id);
+  const note = (id: string) => notes.find((one) => one.id === id);
+  const folder = (id: string) => folders.find((one) => one.id === id);
+  switch (application.kind) {
+    case "noteAdd": {
+      const one = note(application.noteId);
+      return one !== undefined && one.body === application.body
+        ? revertible({ to: "noteRemove", noteId: one.id })
+        : MODIFIED;
+    }
+    case "noteEdit": {
+      const one = note(application.noteId);
+      return one !== undefined && one.body === application.after.body
+        ? revertible({ to: "noteEdit", noteId: one.id, body: application.before.body })
+        : MODIFIED;
+    }
+    case "noteMove": {
+      const one = note(application.noteId);
+      if (one === undefined || one.folderId !== application.after.folderId) return MODIFIED;
+      if (!folderThere(application.before.folderId)) return modified(NOTE_FOLDER_GONE);
+      return revertible({ to: "noteMove", noteId: one.id, folderId: application.before.folderId });
+    }
+    case "noteRemove": {
+      if (note(application.noteId) !== undefined) return MODIFIED;
+      if (!folderThere(application.folderId)) return modified(NOTE_FOLDER_GONE);
+      return revertible({
+        to: "noteRestore",
+        noteId: application.noteId,
+        body: application.body,
+        folderId: application.folderId,
+        createdAt: application.createdAt,
+        updatedAt: application.updatedAt,
+      });
+    }
+    case "noteFolderAdd": {
+      const one = folder(application.folderId);
+      if (one === undefined || one.title !== application.title) return MODIFIED;
+      const inNotes = notes.filter((n) => n.folderId === one.id).length;
+      const inFolders = folders.filter((f) => f.parentId === one.id).length;
+      if (inNotes > 0 || inFolders > 0) return modified(NOTE_FOLDER_ADD_NOT_EMPTY(inNotes, inFolders));
+      return revertible({ to: "noteFolderRemove", folderId: one.id });
+    }
+    case "noteFolderRename": {
+      const one = folder(application.folderId);
+      return one !== undefined && one.title === application.after.title
+        ? revertible({ to: "noteFolderRename", folderId: one.id, title: application.before.title })
+        : MODIFIED;
+    }
+    case "noteFolderMove": {
+      const one = folder(application.folderId);
+      if (one === undefined || one.parentId !== application.after.parentId) return MODIFIED;
+      const back = application.before.parentId;
+      if (!folderThere(back)) return modified(NOTE_FOLDER_GONE);
+      // 从原上级往上走，走到它自己就是套圈（作者后来把原上级挪进了它底下）。最多走文件夹那么多步：数据里万一已经有圈也停得下来。
+      let at = back;
+      for (let step = 0; at !== null && step <= folders.length; step += 1) {
+        if (at === one.id) return modified(NOTE_FOLDER_LOOP);
+        at = folder(at)?.parentId ?? null;
+      }
+      return revertible({ to: "noteFolderMove", folderId: one.id, parentId: back });
+    }
+    case "noteFolderRemove": {
+      if (folder(application.folderId) !== undefined) return MODIFIED;
+      if (!folderThere(application.parentId)) return modified(NOTE_FOLDER_GONE);
+      return revertible({
+        to: "noteFolderAdd",
+        folderId: application.folderId,
+        title: application.title,
+        parentId: application.parentId,
       });
     }
   }

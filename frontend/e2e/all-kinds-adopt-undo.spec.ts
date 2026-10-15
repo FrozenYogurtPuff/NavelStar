@@ -14,7 +14,8 @@ import { startSampleWorld, type World } from "./lib/world";
  * 29 → 30 是改设定卡的几格 `card.fields`，作者 10-06 设定卡分类那一单；44 → 45、30 → 32 是调整大纲那一单，作者 10-07：新的一类
  * `plan.node.fields`，外加 `plan.node.move`——它原来就在那 45 类里，CONTROL 10-07 把它的 `proposalKind` 从 `null` 改成它自己，
  * 好让这里逐类「应用 → 撤回 → 再应用」走到挪动，同层、跨线各一条；45 → 46、32 → 33 是改设定卡的字段值 `card.field_values`，
- * C2 A 步，作者 10-10；46 → 47、33 → 34 是改故事线的作用描述 / 节点模板 `story_line.settings`，C2 B 步）。
+ * C2 A 步，作者 10-10；46 → 47、33 → 34 是改故事线的作用描述 / 节点模板 `story_line.settings`，C2 B 步；47 → 55、34 → 42 是笔记、
+ * 笔记文件夹那 8 类，G 单，作者 10-15）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -104,6 +105,18 @@ const PROPOSALS = [
   { kind: "plan.node.fields", title: "沈砚入巡夜司 → 沈砚入巡夜司（T11）" },
   { kind: "plan.node.move", title: "当众揭穿", name: "plan.node.move（同层）", targetId: "n6" },
   { kind: "plan.node.move", title: "青绫私信", name: "plan.node.move（跨线、连子树）", targetId: "n3" },
+  /*
+    笔记、笔记文件夹那 8 类（G 单，作者 10-15；夹具 `backend/e2e_fixture.py` 的 `ALL_KINDS_NOTES` / `ALL_KINDS_NOTE_FOLDERS` 先建好几样）。笔记的
+    名字是正文第一行；改正文、删笔记、删文件夹、文件夹改名取提议那一刻的（`changeList.ts` 的 `KIND_NAMES`）。
+  */
+  { kind: "note.add", title: "T11新增笔记" },
+  { kind: "note.edit", title: "T11要改的笔记" },
+  { kind: "note.move", title: "T11要挪的笔记" },
+  { kind: "note.remove", title: "T11要删的笔记" },
+  { kind: "note.folder.add", title: "T11新建文件夹" },
+  { kind: "note.folder.rename", title: "T11笔记文件夹 → T11笔记文件夹（改）" },
+  { kind: "note.folder.move", title: "T11要挪的文件夹" },
+  { kind: "note.folder.remove", title: "T11待删的文件夹" },
 ] as const satisfies readonly ProposalCase[];
 
 function escapeRegExp(text: string): string {
@@ -300,6 +313,13 @@ async function visibleTitle(
 const CHAPTER_VERSION_ADVANCES = new Set(["chapter.split", "chapter.merge"]);
 
 /**
+ * 撤回「改笔记正文」照原文写回去，**最后修改时间是撤回那一刻**（G 单定的：撤回一次修改也是一次真的改动，同作者自己在笔记上撤一次；笔记按
+ * 最后修改时间排，它因此排到最上面）。所以只在这一类不比笔记的 `updatedAt`——正文、所在文件夹、`createdAt` 照样逐字比。别的笔记那几类都不碰
+ * 时间：挪不算改了它，删了撤回连两个时间一起放回去。
+ */
+const NOTE_TOUCHED_ON_UNDO = new Set(["note.edit"]);
+
+/**
  * 每次正向写与反向写都会推进包 `revision`，它是持久化代次，不是作者内容。
  * 实跑 401ed21 后只有拆章与合章无法恢复章 `version`：拆章保留章的正文正反各写一次，
  * version 从 0 到 2；合章保留章的正文写过一次，version 从 0 到 1，而插回的章仍是 0。
@@ -314,7 +334,12 @@ function comparableWork(value: unknown, kind: string): unknown {
         ([key]) =>
           key !== "revision" && !(key === "version" && CHAPTER_VERSION_ADVANCES.has(kind)),
       )
-      .map(([key, child]) => [key, comparableWork(child, kind)]),
+      .map(([key, child]) => [
+        key,
+        key === "notes" && NOTE_TOUCHED_ON_UNDO.has(kind) && Array.isArray(child)
+          ? (child as JsonObject[]).map(({ updatedAt: _touched, ...rest }) => comparableWork(rest, kind))
+          : comparableWork(child, kind),
+      ]),
   );
 }
 
@@ -394,6 +419,9 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     "card.field_values",
     // 改故事线的作用描述 / 节点模板（C2 B 步）。
     "story_line.settings",
+    // 笔记、笔记文件夹（G 单，作者 10-15）。
+    "note.add", "note.edit", "note.move", "note.remove",
+    "note.folder.add", "note.folder.move", "note.folder.remove", "note.folder.rename",
   ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
@@ -403,7 +431,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("47 类样例闭集：34 类可应用", async ({ page, fixture }) => {
+test("55 类样例闭集：42 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);

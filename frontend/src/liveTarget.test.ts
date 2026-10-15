@@ -485,6 +485,19 @@ const atMaterial = (materialId: string | null): LivePlace => ({
   materialId,
 });
 
+/** 笔记那 8 类（G 单）的书：「旧稿」里一条笔记，「空的」空着。 */
+function noteWork(): WorkText {
+  return work({
+    note: (id) => (id === "n1" ? { body: "青绫纸的来历", folderId: "f1", createdAt: "t0", updatedAt: "t1" } : undefined),
+    noteFolder: (id) =>
+      id === "f1"
+        ? { title: "旧稿", parentId: null, notes: 1, folders: 0 }
+        : id === "f3"
+          ? { title: "空的", parentId: null, notes: 0, folders: 0 }
+          : undefined,
+  });
+}
+
 type Case = {
   item: ChangeItemView;
   work: WorkText;
@@ -894,6 +907,106 @@ const CASES: Record<string, Case> = {
       from: null,
       to: { in: "materials", afterId: "m1" },
     },
+  },
+
+  /*
+    ---- 笔记那 8 类（G 单）：笔记只在浮窗里，落到浮窗、摊开到那一层（改正文的另开那张笔记）；位置就是在哪个文件夹里，没有「排在谁后面」 ----
+  */
+  "note.add": {
+    item: item({
+      id: "na1",
+      kind: "note.add",
+      target: { noteId: "n9" },
+      payload: { noteId: "n9", body: "南市火情", folderId: "f1" },
+      base: { exists: false, noteId: "n9" },
+    }),
+    work: noteWork(),
+    place: { page: "notes", noteId: null, folderId: "f1" },
+    paint: { of: "fields", subject: "n9", from: null, to: { in: "notes", folderId: "f1" } },
+  },
+  "note.edit": {
+    item: item({
+      id: "ne1",
+      kind: "note.edit",
+      target: { noteId: "n1" },
+      payload: { noteId: "n1", before: { body: "青绫纸的来历" }, after: { body: "青绫纸的来历\n纸背有墨点。" } },
+      base: { noteId: "n1", before: { body: "青绫纸的来历" } },
+    }),
+    work: noteWork(),
+    place: { page: "notes", noteId: "n1", folderId: "f1" },
+    paint: { of: "value", subject: "n1", before: "青绫纸的来历", after: "青绫纸的来历\n纸背有墨点。" },
+  },
+  "note.move": {
+    item: item({
+      id: "nm1",
+      kind: "note.move",
+      target: { noteId: "n1" },
+      payload: { noteId: "n1", folderId: "f3" },
+      base: { exists: true, noteId: "n1", folderId: "f1" },
+    }),
+    work: noteWork(),
+    place: { page: "notes", noteId: null, folderId: "f3" },
+    paint: { of: "fields", subject: "n1", from: { in: "notes", folderId: "f1" }, to: { in: "notes", folderId: "f3" } },
+  },
+  "note.remove": {
+    item: item({
+      id: "nr1",
+      kind: "note.remove",
+      target: { noteId: "n1" },
+      payload: {},
+      base: { exists: true, noteId: "n1", body: "青绫纸的来历", folderId: "f1", createdAt: "t0", updatedAt: "t1" },
+    }),
+    work: noteWork(),
+    place: { page: "notes", noteId: null, folderId: "f1" },
+    paint: { of: "fields", subject: "n1", from: { in: "notes", folderId: "f1" }, to: null },
+  },
+  "note.folder.add": {
+    item: item({
+      id: "nfa1",
+      kind: "note.folder.add",
+      target: { folderId: "f9" },
+      payload: { folderId: "f9", title: "人物小传", parentId: "f1" },
+      base: { exists: false, folderId: "f9" },
+    }),
+    work: noteWork(),
+    place: { page: "notes", noteId: null, folderId: "f1" },
+    paint: { of: "fields", subject: "f9", from: null, to: { in: "noteFolders", parentId: "f1" } },
+  },
+  "note.folder.rename": {
+    item: item({
+      id: "nfn1",
+      kind: "note.folder.rename",
+      target: { folderId: "f1" },
+      payload: { folderId: "f1", before: { title: "旧稿" }, after: { title: "旧稿（废）" } },
+      base: { folderId: "f1", before: { title: "旧稿" } },
+    }),
+    work: noteWork(),
+    place: { page: "notes", noteId: null, folderId: null },
+    paint: { of: "fields", subject: "f1", from: null, to: null },
+  },
+  "note.folder.move": {
+    item: item({
+      id: "nfm1",
+      kind: "note.folder.move",
+      target: { folderId: "f1" },
+      payload: { folderId: "f1", parentId: "f3" },
+      base: { exists: true, folderId: "f1", parentId: null },
+    }),
+    work: noteWork(),
+    place: { page: "notes", noteId: null, folderId: "f3" },
+    paint: { of: "fields", subject: "f1", from: { in: "noteFolders", parentId: null }, to: { in: "noteFolders", parentId: "f3" } },
+  },
+  "note.folder.remove": {
+    item: item({
+      id: "nfr1",
+      kind: "note.folder.remove",
+      target: { folderId: "f3" },
+      payload: {},
+      base: { exists: true, folderId: "f3", title: "空的", parentId: null },
+    }),
+    work: noteWork(),
+    place: { page: "notes", noteId: null, folderId: null },
+    paint: { of: "fields", subject: "f3", from: { in: "noteFolders", parentId: null }, to: null },
   },
 
   /* ---- 设定卡 1（新建；改描述 / 改在场区间那两类在上面「卡面」那一组） ---- */
@@ -1463,7 +1576,7 @@ describe("live target · 节点字段值、新线的模板（C2 B 步）", () =>
   });
 });
 
-describe("live target · 47 类一类不少", () => {
+describe("live target · 55 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
@@ -1473,7 +1586,8 @@ describe("live target · 47 类一类不少", () => {
     // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。43 → 44：改设定卡的
     // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。45 → 46：改设定卡的
     // 字段值（`card.field_values`，C2，作者 10-10）。46 → 47：改故事线的作用描述 / 节点模板（`story_line.settings`，C2 B 步）。
-    expect(registry).toHaveLength(47);
+    // 47 → 55：笔记、笔记文件夹那 8 类（G 单，作者 10-15）。
+    expect(registry).toHaveLength(55);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {

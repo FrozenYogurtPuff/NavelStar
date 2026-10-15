@@ -34,6 +34,9 @@ export function sectionOf(place: LivePlace, work: Work): LiveSection {
         : { key: "world:material", label: "参考资料" };
     case "settings":
       return { key: "settings", label: "写作守则" };
+    // 笔记（G 单）：都在浮窗里看，一段。
+    case "notes":
+      return { key: "notes", label: "笔记" };
   }
 }
 

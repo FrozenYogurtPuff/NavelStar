@@ -63,6 +63,7 @@ import {
 import type { VolumeDissolvePlan } from "../session";
 import type { Volume } from "../types";
 import { chapterOrderAfterDrop } from "../model";
+import { noteFolderTitle } from "../noteFolders";
 import { LAYER } from "../layers";
 import { useChapterDrag } from "./chapterDrag";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
@@ -2474,6 +2475,9 @@ function CollabTab({
       // 笔记是第五支（2026-10-05，`read_note`）：笔记没有单独的标题，名字就是正文第一行（`noteTitle`，后端 `note_title` 同一条规矩）。
       const note = planWork.notes.find((item) => item.id === id);
       if (note !== undefined) return { kind: "note", label: noteTitle(note.body) };
+      // 笔记文件夹是第六支（G 单，`propose_note` 那几句要写文件夹的名字）。
+      const folder = planWork.noteFolders.find((item) => item.id === id);
+      if (folder !== undefined) return { kind: "noteFolder", label: noteFolderTitle(folder) };
       return null;
     },
     [planWork],
@@ -3272,6 +3276,23 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       const card = planWork.concepts.find((one) => one.id === id);
       return card === undefined ? undefined : { id: card.id, title: card.title, type: card.type };
     };
+    // 笔记、笔记文件夹（G 单）。文件夹带「里面直接放着几条、几个」：删文件夹只对空的开放，判定要问它。
+    const noteNow: WorkText["note"] = (id) => {
+      const note = planWork.notes.find((one) => one.id === id);
+      return note === undefined
+        ? undefined
+        : { body: note.body, folderId: note.folderId, createdAt: note.createdAt, updatedAt: note.updatedAt };
+    };
+    const noteFolderNow: WorkText["noteFolder"] = (id) => {
+      const folder = planWork.noteFolders.find((one) => one.id === id);
+      if (folder === undefined) return undefined;
+      return {
+        title: folder.title,
+        parentId: folder.parentId,
+        notes: planWork.notes.filter((note) => note.folderId === folder.id).length,
+        folders: planWork.noteFolders.filter((one) => one.parentId === folder.id).length,
+      };
+    };
     return {
       chapters,
       nodeBodies,
@@ -3293,6 +3314,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       // 字段值那两类（C2）：分类清单（字段表挂在分类上）和上面那一格按时刻取值。
       cardCategories: planWork.cardCategories,
       cardFieldValuesAt,
+      note: noteNow,
+      noteFolder: noteFolderNow,
     };
 }
 
@@ -3417,6 +3440,9 @@ function ChangeListTab({
       writingRules: planWork.writingRules,
       // 撤回「改字段值」要问那几格还在不在卡现在的分类里、叫什么、是什么类型（C2）。
       cardCategories: planWork.cardCategories,
+      // 笔记那 8 类（G 单）：撤回要比正文、所在文件夹，删文件夹要问里面空不空。
+      notes: planWork.notes,
+      noteFolders: planWork.noteFolders,
     }),
     [work, planWork],
   );
@@ -4080,6 +4106,53 @@ function ChangeListTab({
         }
         if (apply.to === "materialRemove") {
           session.deleteMaterial(apply.materialId);
+          return true;
+        }
+        /*
+         * 笔记那 8 类（G 单）。走作者在浮窗侧栏里用的那几个写法（`session` 的笔记那一片：乐观改本地、写入队列、失败回滚），不另发请求。
+         * 新建两类的 id 用后端提议那一刻铸的（理由同 `materialAdd`）。都不切到笔记那里去：作者可能正在别处写（§9.1 第 1 条）。
+         *
+         * 会话那几个写法自己有闸（笔记 / 文件夹不在了、挪进自己底下就一笔不写），判定那一层已经先拦过；走到这里那几道闸不会落下。
+         */
+        if (apply.to === "noteAdd") {
+          session.insertNote(apply.folderId, { id: apply.noteId, body: apply.body });
+          return true;
+        }
+        if (apply.to === "noteRestore") {
+          session.insertNote(apply.folderId, {
+            id: apply.noteId,
+            body: apply.body,
+            createdAt: apply.createdAt,
+            updatedAt: apply.updatedAt,
+          });
+          return true;
+        }
+        if (apply.to === "noteEdit") {
+          session.updateNote(apply.noteId, apply.body);
+          return true;
+        }
+        if (apply.to === "noteMove") {
+          session.moveNote(apply.noteId, apply.folderId);
+          return true;
+        }
+        if (apply.to === "noteRemove") {
+          session.deleteNote(apply.noteId);
+          return true;
+        }
+        if (apply.to === "noteFolderAdd") {
+          session.insertNoteFolder(apply.parentId, apply.title, apply.folderId);
+          return true;
+        }
+        if (apply.to === "noteFolderRename") {
+          session.renameNoteFolder(apply.folderId, apply.title);
+          return true;
+        }
+        if (apply.to === "noteFolderMove") {
+          session.moveNoteFolder(apply.folderId, apply.parentId);
+          return true;
+        }
+        if (apply.to === "noteFolderRemove") {
+          session.deleteNoteFolder(apply.folderId);
           return true;
         }
         /*

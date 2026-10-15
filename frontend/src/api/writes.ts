@@ -550,9 +550,17 @@ export type NoteFolderDeletion = components["schemas"]["NoteFolderDeletionRespon
  * `createMaterial`：新建那一拍就要把 id 交回去，浮窗才能当场在当前标签页打开它）；只发 id 和正文——时间由后端记，没有标题、没有位置。
  * **建在某个文件夹里才带 `folderId`**：最外层那一张的请求和文件夹来之前一个键都不多。
  */
-export function createNote(note: Note): Promise<WriteResult> {
-  const body: NoteCreateBody =
-    note.folderId === null ? { id: note.id, body: note.body } : { id: note.id, body: note.body, folderId: note.folderId };
+/**
+ * 建一张笔记。`keepTimes`：连 `createdAt` / `updatedAt` 一起发（G 单，只有撤回一条「AI 删笔记」用）——列表按最后修改时间排，不带这两个
+ * 时间，放回去的那一张就跑到最上面去。别的时候不发，时间照旧由后端记。
+ */
+export function createNote(note: Note, keepTimes = false): Promise<WriteResult> {
+  const body: NoteCreateBody = {
+    id: note.id,
+    body: note.body,
+    ...(note.folderId === null ? {} : { folderId: note.folderId }),
+    ...(keepTimes ? { createdAt: note.createdAt, updatedAt: note.updatedAt } : {}),
+  };
   return send("/notes", "POST", body);
 }
 

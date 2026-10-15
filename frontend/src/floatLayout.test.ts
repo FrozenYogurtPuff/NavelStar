@@ -31,6 +31,8 @@ import {
   pushFloatBack,
   reloadFloatLayoutStore,
   resizeRect,
+  revealInFloat,
+  setSidebarOpen,
   setWindowOpacity,
   setWindowRect,
   syncTabTitles,
@@ -499,5 +501,49 @@ describe("布局 v2：按书分开记、标签页里记着哪张卡、v1 迁给�
     pushFloatBack("tab-a", { kind: "chapter", id: "c1" });
     reloadFloatLayoutStore();
     expect(popFloatBack("tab-a")).toBeUndefined();
+  });
+});
+
+describe("live 带作者去看一条笔记提议（G 单，`revealInFloat`）", () => {
+  const NOTE = { kind: "note", id: "n1" } as const;
+
+  it("一个窗口都没有：新建一个、目录打开；给了笔记就另开一页并切过去", () => {
+    const ids = counter();
+    const opened = revealInFloat(EMPTY_FLOAT_LAYOUT, WIDE, null, "", ids);
+    expect(opened.windows).toHaveLength(1);
+    expect(opened.windows[0].sidebarOpen).toBe(true);
+    expect(opened.windows[0].tabs.map((tab) => tab.card)).toEqual([null]);
+
+    const withNote = revealInFloat(EMPTY_FLOAT_LAYOUT, WIDE, NOTE, "青绫纸的来路", counter());
+    const win = withNote.windows[0];
+    expect(win.tabs.map((tab) => tab.card)).toEqual([null, NOTE]);
+    expect(win.activeTabId).toBe(win.tabs[1].id);
+    expect(win.tabs[1].title).toBe("青绫纸的来路");
+  });
+
+  it("最上面那个窗口最小化了、目录收着：打开它、目录打开；作者当前那一页不换掉", () => {
+    const ids = counter();
+    const one = oneWindow(ids);
+    const id = one.windows[0].id;
+    const shut = setSidebarOpen(minimizeWindow(openCardInTab(one, id, one.windows[0].tabs[0].id, { kind: "material", id: "m1" }, "旧例"), id), id, false);
+    const next = revealInFloat(shut, WIDE, NOTE, "青绫纸的来路", ids);
+    const win = next.windows[0];
+    expect(win.minimized).toBe(false);
+    expect(win.sidebarOpen).toBe(true);
+    expect(win.tabs.map((tab) => tab.card)).toEqual([{ kind: "material", id: "m1" }, NOTE]);
+  });
+
+  it("那张笔记已经开在哪个窗口的哪一页：切过去、摆到最上面，不多开一页；一样都不用动就原样返回", () => {
+    const ids = counter();
+    const first = createWindow(EMPTY_FLOAT_LAYOUT, WIDE, ids);
+    const holder = first.windowId;
+    const withNote = openCardInTab(first.layout, holder, first.layout.windows[0].tabs[0].id, NOTE, "青绫纸的来路");
+    const two = createWindow(addTab(withNote, holder, ids), WIDE, ids).layout;
+    const next = revealInFloat(two, WIDE, NOTE, "青绫纸的来路", ids);
+    expect(next.windows.at(-1)?.id).toBe(holder);
+    const win = next.windows.at(-1)!;
+    expect(win.tabs).toHaveLength(2);
+    expect(win.tabs.find((tab) => tab.id === win.activeTabId)?.card).toEqual(NOTE);
+    expect(revealInFloat(next, WIDE, NOTE, "青绫纸的来路", ids)).toBe(next);
   });
 });
