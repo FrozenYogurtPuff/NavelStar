@@ -2799,7 +2799,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
     # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）；~~30~~：10-06 加了 list_card_categories（设定卡的分类和模板）；
     # ~~31~~：10-12 加了 decide_proposals（照作者的话采纳 / 拒绝之前的提议）；~~32~~：10-15 加了 propose_note（G 单，笔记和笔记文件夹）；
     # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）。
-    assert len(recorded) == 33
+    assert len(recorded) == 34
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十三个名字写死了工具名和参数"
     )
@@ -3555,7 +3555,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     tools = observed["tools"]
     # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories；~~31~~：10-12 加了 decide_proposals；
     # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）。
-    assert isinstance(tools, list) and len(tools) == 33
+    assert isinstance(tools, list) and len(tools) == 34
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }
