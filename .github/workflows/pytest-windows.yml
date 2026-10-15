@@ -1,0 +1,113 @@
+# 后端全套测试在 Windows 上跑一遍。两种跑法：
+# - portable.yml 出包时调它（带 tag）：跑完把 pytest-windows.xml 挂到那一次的 Release 上。
+# - 单独跑（不带 tag）：gh workflow run pytest-windows.yml --ref main。不建 Release、不传 Actions 产物（10-13 产物空间满过），
+#   结果只写进 job 日志和这次运行的摘要页（通过 / 失败 / 跳过数、总耗时、失败的测试名）。
+# 不开 UTF-8 模式：作者的 Windows 默认就不是 UTF-8，产品代码得自己写明编码。
+name: pytest-windows
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 挂 pytest-windows.xml 的 Release 标签；空着就不挂
+        type: string
+        required: false
+        default: ""
+  workflow_dispatch:
+
+jobs:
+  pytest-windows:
+    runs-on: windows-latest
+    # 45 → 90：10-15 portable-24 串行跑到 65% 被 45 分钟上限取消（0 个 F/E，照那速度全量约 68 分钟；
+    # 10-13 那次 42 分半就已贴着上限）。10-15 起并行（-n auto），并行实测后再收紧。
+    timeout-minutes: 90
+    # 带 tag 时要往 Release 上挂附件。权限没法按触发方式分，单独跑也是这一档；令牌只给挂附件那一步。
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # 每条测试都建临时书（sqlite + 小文件），Windows 建文件本来就慢，Defender 实时扫描再叠一层。
+      # 先打一行现状（实测时看得出这一步有没有用），再把工作区和两个临时目录排除掉；加不上（比如没权限）只提示一句，不挡测试。
+      - name: Defender 不扫工作区和临时目录
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP) | Where-Object { $_ } | Select-Object -Unique
+          try {
+            $status = Get-MpComputerStatus -ErrorAction Stop
+            Write-Host "Defender 现状：实时扫描 $($status.RealTimeProtectionEnabled)，已排除 $((Get-MpPreference).ExclusionPath -join '; ')"
+          } catch {
+            Write-Host "读不到 Defender 现状：$($_.Exception.Message)"
+          }
+          try {
+            Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
+            Write-Host "已排除：$($paths -join '; ')"
+          } catch {
+            Write-Host "Defender 排除没加上，照常跑测试：$($_.Exception.Message)"
+          }
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: 装依赖
+        run: python -m pip install -r backend/requirements.txt pytest-timeout
+      # 并行（-n auto）：作者要速度（串行 portable-25 跑了 55 分半）。本地门槛一直是 -n auto 跑整套，已证明能并行；
+      # xdist 下 junitxml 由主进程合成一份。只在并行时红的那条，单独串行复跑它来分是不是并行才有的问题。
+      - name: pytest
+        run: python -m pytest backend/tests -n auto -p no:cacheprovider -rfE --timeout=300 --continue-on-collection-errors --junitxml=pytest-windows.xml
+      # 两种跑法都写：摘要页上一眼看到数字和红的是哪几条。
+      - name: 结果写进日志和摘要
+        if: always()
+        shell: python
+        run: |
+          import os, sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          sys.stdout.reconfigure(encoding="utf-8")  # 测试名里有中文，Windows 管道默认 cp1252 打不出来
+          report = Path("pytest-windows.xml")
+          if not report.is_file():
+              lines = ["## pytest-windows", "", "没有 pytest-windows.xml（pytest 没跑起来，看上一步的日志）。"]
+          else:
+              suite = ET.parse(report).getroot()
+              if suite.tag == "testsuites":
+                  suite = suite.find("testsuite")
+              total = int(suite.get("tests", 0))
+              failures = int(suite.get("failures", 0))
+              errors = int(suite.get("errors", 0))
+              skipped = int(suite.get("skipped", 0))
+              seconds = round(float(suite.get("time", 0)))
+              # 收集就出错的那条 classname 是空的，只写名字。
+              red = ["::".join(part for part in (case.get("classname"), case.get("name")) if part) for case in suite.iter("testcase")
+                     if case.find("failure") is not None or case.find("error") is not None]
+              lines = [
+                  "## pytest-windows", "",
+                  f"通过 {total - failures - errors - skipped} · 失败 {failures} · 出错 {errors} · 跳过 {skipped} · "
+                  f"共 {total} 条 · 总耗时 {seconds // 60} 分 {seconds % 60} 秒",
+              ]
+              if red:
+                  lines += ["", "红的：", ""] + [f"- `{name}`" for name in red]
+          text = "\n".join(lines) + "\n"
+          print(text)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as out:
+                  out.write(text)
+      # Windows 上默认是 pwsh，调 gh 的步骤用 bash（Git Bash）。没有 tag（单独跑）就不挂。
+      - name: 测试结果挂到 Release
+        if: always() && inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f pytest-windows.xml ]; then
+            gh release upload "$TAG" pytest-windows.xml --clobber
+          else
+            echo "没有 pytest-windows.xml，跳过"
+          fi
