@@ -74,7 +74,7 @@ async function seedMaterial(world: World) {
 
 /** 时间轴最上层最后（卷二 · 未名 sf4 后面）一个分组，里面两个时间点。 */
 async function seedFolder(world: World) {
-  await post(world, "/time-nodes", { id: DISSOLVED_FOLDER, parentId: null, position: 3, kind: "folder", title: "e2e要解散的分组", description: "解散了撤回要原样放回。" });
+  await post(world, "/time-nodes", { id: DISSOLVED_FOLDER, parentId: null, position: 3, kind: "folder", title: "e2e夜巡那几天", description: "解散了撤回要原样放回。" });
   for (const [index, id] of FOLDER_CHILDREN.entries()) {
     await post(world, "/time-nodes", { id, parentId: DISSOLVED_FOLDER, position: index, kind: "point", title: `e2e分组里的时刻${index + 1}`, description: "" });
   }
@@ -252,7 +252,7 @@ const CASES: readonly Case[] = [
     kind: "time.folder.dissolve",
     tool: "propose_time_point",
     args: { action: "dissolve", id: DISSOLVED_FOLDER },
-    title: "e2e要解散的分组",
+    title: "e2e夜巡那几天",
     seed: seedFolder,
     landed: async (page, work) => {
       const nodes = work["timeNodes"] as JsonObject[];
@@ -335,7 +335,9 @@ test("live mode：删资料、改节拍名、解散分组，各落到它平时�
     await expect(async () => {
       if ((await material.count()) > 0) seen.add("material");
       if ((await beat.count()) > 0 && ((await beat.first().textContent()) ?? "").includes("未拆的信（改）")) seen.add("beat");
-      if ((await folder.count()) > 0 && ((await folder.first().textContent()) ?? "").includes("解散")) seen.add("folder");
+      // 行尾那一句「解散」（`liveMarkLabel`）紧跟在名字后面。~~`includes("解散")`~~：分组原来叫「e2e要解散的分组」，名字里就有这两个字，
+      // 标签拿掉照样绿（刀 K5c 没咬住）；名字换成不带它的，再按「名字 + 解散」整行认。
+      if ((await folder.count()) > 0 && /e2e夜巡那几天\s*解散\s*$/.test(((await folder.first().textContent()) ?? "").trim())) seen.add("folder");
       expect(seen.size).toBeGreaterThanOrEqual(at);
     }).toPass({ timeout: 15_000 });
     await page.mouse.move(2, 2);
