@@ -91,6 +91,8 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   path: "text",
   template: "text",
   color: "text",
+  // 设定卡分类的名字（`propose_card_category`，D）。
+  name: "text",
   // 数。
   limit: "number",
   offset: "number",
@@ -109,6 +111,8 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   fields: "special",
   directed: "special",
   tail_following: "special",
+  // 建的是概念分类还是关系分类（`propose_card_category`，D）。
+  kind: "special",
 };
 
 const TEXT: Record<string, string> = {
@@ -139,6 +143,8 @@ function special(param: string, action: string | undefined, scope: string | unde
       return true;
     case "tail_following":
       return false;
+    case "kind":
+      return "concept";
     default:
       throw new Error(`special 没给 ${param}`);
   }
@@ -192,6 +198,13 @@ const SHAPED: Record<string, "auto" | (() => Record<string, unknown>[])> = {
   // `scope` 不在 `PROPOSE_ACTIONS` 里（它不是 action），两种各跑一份。
   propose_outline: () => [argsFor("propose_outline", undefined, "chapter"), argsFor("propose_outline", undefined, "volume")],
   propose_story_line: "auto",
+  // `fields` 在这个工具里是一张字段表（`[{name, type, options}]`），不是 `propose_card` 那种「字段名 → 值」：照合同造的那一份（`special`）喂给它，
+  // `set_fields` 那一支说不出话。每个 action 一份，字段表换成这个工具的形状（D，作者 10-14）。
+  propose_card_category: () =>
+    ACTIONS["propose_card_category"].map((action) => ({
+      ...argsFor("propose_card_category", action),
+      fields: [{ name: "境界", type: "single", options: ["练气", "金丹"] }],
+    })),
   propose_volume: "auto",
   propose_chapter_structure: "auto",
   propose_beat: "auto",

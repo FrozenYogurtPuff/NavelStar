@@ -190,6 +190,8 @@ export type LiveGroup =
    */
   | { in: "storyLines" }
   | { in: "volumes" }
+  /** 设定卡的分类（D，作者 10-14）：世界观左栏「分类」那一段，概念、关系各一组（同 `LiveSlot` 的 `cardCategories`）。 */
+  | { in: "cardCategories"; kind: "concept" | "relation" }
   /** 一个计划节点的对应正文那一组（节点详情里「对应正文」那一块，作者 10-05）。 */
   | { in: "textRefs"; nodeId: string }
   /** 浮窗目录侧栏里某一层的笔记 / 子文件夹（G 单）。`null` 是最外层，是真值（同章那一组的 `volumeId`）。 */
@@ -746,7 +748,8 @@ function fieldsShadow(
       ...(add === null ? {} : { add }),
       ...(moved && to.in === "planNodes" ? { node: subject } : {}),
       // 没铸 id 的旧时间点新增（`subject` 是空串，`liveTarget` 的 `subjectOf`）没有谁能排在它后面，不带。
-      ...(!moved && subject !== "" && (to.in === "planNodes" || to.in === "storyLines" || to.in === "timePoints") ? { newId: subject } : {}),
+      // 新建的分类（D）同样带：中间那一块照提议画一份绿的、左栏那一行绿影标成选中，都按这个 id 认（`WorldSettingRail.tsx`）。
+      ...(!moved && subject !== "" && (to.in === "planNodes" || to.in === "storyLines" || to.in === "timePoints" || to.in === "cardCategories") ? { newId: subject } : {}),
     });
   }
   return { rows, ghosts };
@@ -876,6 +879,8 @@ const NAME_FIELD: Record<string, string> = {
   // 笔记没有名字那一格：名字就是正文第一行（`ghostTitle` 里现取）；文件夹是 `title`。
   notes: "body",
   noteFolders: "title",
+  // 设定卡的分类（D）：判定层那一格叫「分类名」（`assessCardCategoryAdd` 的 `name`）。
+  cardCategories: "name",
 };
 
 function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
@@ -894,6 +899,7 @@ function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
   if (slot.in === "textRefs" && group.in === "textRefs") return slot.nodeId === group.nodeId;
   if (slot.in === "notes" && group.in === "notes") return slot.folderId === group.folderId;
   if (slot.in === "noteFolders" && group.in === "noteFolders") return slot.parentId === group.parentId;
+  if (slot.in === "cardCategories" && group.in === "cardCategories") return slot.kind === group.kind;
   // 两端都算：同一条关系在「沈砚」那张卡和「巡夜司」那张卡上各画一次。
   if (slot.in === "relations" && group.in === "relations") {
     return slot.aId === group.cardId || slot.bId === group.cardId;
@@ -913,7 +919,8 @@ function afterIdOf(slot: LiveSlot): string | null {
     slot.in === "materials" ||
     slot.in === "storyLines" ||
     slot.in === "volumes" ||
-    slot.in === "textRefs"
+    slot.in === "textRefs" ||
+    slot.in === "cardCategories"
     ? slot.afterId
     : null;
 }

@@ -27,6 +27,16 @@ import {
   type WorkText,
 } from "./changeList";
 import { isUnlocatable, liveTargetOf, type LivePaint, type LivePlace } from "./liveTarget";
+// 设定卡的分类那五类（D，作者 10-14）的夹具，同 `changeList.test.ts` 那一份。
+import {
+  addCategoryItem,
+  categoryWork,
+  fieldsCategoryItem,
+  moveCategoryItem,
+  NEW_CATEGORY_ID,
+  removeCategoryItem,
+  renameCategoryItem,
+} from "./cardCategoryChanges.testkit";
 import type { FieldDef, FieldValue } from "./types";
 
 /**
@@ -1361,6 +1371,46 @@ const CASES: Record<string, Case> = {
     },
   },
 
+  /*
+   * ---- 设定卡的分类（D，作者 10-14）：世界观左栏「分类」那一段、中间打开那个分类 ----
+   * 新建那一条打开的是提议里铸好的 id（中间照提议画一份绿的）；落点那一组是这一类那几个分类。
+   */
+  "card_category.add": {
+    item: addCategoryItem(),
+    work: categoryWork(),
+    place: categoryPlace(NEW_CATEGORY_ID),
+    paint: { of: "fields", subject: NEW_CATEGORY_ID, from: null, to: { in: "cardCategories", kind: "concept", afterId: "cat-person" } },
+  },
+  "card_category.rename": {
+    item: renameCategoryItem(),
+    work: categoryWork(),
+    place: categoryPlace("cat-person"),
+    paint: { of: "fields", subject: "cat-person", from: null, to: null },
+  },
+  "card_category.move": {
+    item: moveCategoryItem(),
+    work: categoryWork(),
+    place: categoryPlace("cat-faction"),
+    paint: {
+      of: "fields",
+      subject: "cat-faction",
+      from: { in: "cardCategories", kind: "concept", afterId: "cat-place" },
+      to: { in: "cardCategories", kind: "concept", afterId: null },
+    },
+  },
+  "card_category.remove": {
+    item: removeCategoryItem(),
+    work: categoryWork(),
+    place: categoryPlace("cat-place"),
+    paint: { of: "fields", subject: "cat-place", from: { in: "cardCategories", kind: "concept", afterId: "cat-person" }, to: null },
+  },
+  "card_category.settings": {
+    item: fieldsCategoryItem(),
+    work: categoryWork(),
+    place: categoryPlace("cat-person"),
+    paint: { of: "fields", subject: "cat-person", from: null, to: null },
+  },
+
   /* ---- 卷：大纲页的快速道，停在总览 ---- */
   "volume.add": {
     item: item({
@@ -1576,7 +1626,12 @@ describe("live target · 节点字段值、新线的模板（C2 B 步）", () =>
   });
 });
 
-describe("live target · 55 类一类不少", () => {
+/** 分类那一段的落点（D）：打开那个分类，不动卡片那两格。 */
+function categoryPlace(cardCategoryId: string): LivePlace {
+  return { page: "world", worldPane: "setting", settingView: "category", conceptId: null, relationId: null, cardCategoryId };
+}
+
+describe("live target · 60 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
@@ -1586,8 +1641,8 @@ describe("live target · 55 类一类不少", () => {
     // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。43 → 44：改设定卡的
     // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。45 → 46：改设定卡的
     // 字段值（`card.field_values`，C2，作者 10-10）。46 → 47：改故事线的作用描述 / 节点模板（`story_line.settings`，C2 B 步）。
-    // 47 → 55：笔记、笔记文件夹那 8 类（G 单，作者 10-15）。
-    expect(registry).toHaveLength(55);
+    // 47 → 55：笔记、笔记文件夹那 8 类（G 单，作者 10-15）；55 → 60：设定卡的分类那五类（`card_category.*`，D，作者 10-14）。
+    expect(registry).toHaveLength(60);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {

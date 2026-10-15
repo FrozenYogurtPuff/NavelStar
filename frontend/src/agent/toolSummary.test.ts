@@ -1150,6 +1150,52 @@ describe("工具摘要 · propose_card（set_fields，C2）印的是「哪张卡
   });
 });
 
+describe("工具摘要 · 设定卡的分类（propose_card_category，D，作者 10-14）", () => {
+  // 分类名借章名那一条查（接线那一侧查得到分类名，同卷名）：这里 `cat-p` 是「人物」。
+  const categoryLookup = (id: string): string | null => (id === "cat-p" ? "人物" : id === "cat-q" ? "地点" : null);
+  const say = (args: Record<string, unknown>): string | null =>
+    toolSummary("propose_card_category", { rationale: "因为", ...args }, categoryLookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("七种动作各说各的：新建说哪一类、叫什么、带了什么；改名「原名 → 新名」；挪动排到谁后面；删除；改设置说改的是哪一样", () => {
+    expect(
+      say({
+        action: "add",
+        kind: "concept",
+        name: "法器",
+        description: "拿在手里用的东西，写清来历和用法",
+        template: "来历：\n用法：",
+        fields: [{ name: "品阶", type: "single", options: ["下品", "上品"] }, { name: "主人", type: "text" }],
+      }),
+    ).toBe("分类新增 · 概念分类「法器」 · 描述「拿在手里用的东西，写清来」 · 正文模板「来历：\n用法：」 · 字段：品阶、主人");
+    expect(say({ action: "add", kind: "relation", name: "师徒" })).toBe("分类新增 · 关系分类「师徒」");
+    expect(say({ action: "rename", id: "cat-p", name: "角色" })).toBe("分类修改 · 「人物」→「角色」");
+    expect(say({ action: "move", id: "cat-p", after_id: "cat-q" })).toBe("分类移动 · 「人物」排到「地点」后面");
+    expect(say({ action: "move", id: "cat-p", after_id: null })).toBe("分类移动 · 「人物」排到最前");
+    expect(say({ action: "remove", id: "cat-q" })).toBe("分类删除 · 「地点」");
+    expect(say({ action: "set_description", id: "cat-p", description: "" })).toBe("分类设置修改 · 「人物」 · 清掉描述");
+    expect(say({ action: "set_template", id: "cat-p", template: "外貌：" })).toBe("分类设置修改 · 「人物」 · 正文模板改成「外貌：」");
+    expect(say({ action: "set_template", id: "cat-p", template: "" })).toBe("分类设置修改 · 「人物」 · 去掉正文模板");
+    expect(say({ action: "set_fields", id: "cat-p", fields: [{ name: "境界", type: "single", options: ["练气"] }] })).toBe(
+      "分类设置修改 · 「人物」 · 字段换成：境界",
+    );
+    expect(say({ action: "set_fields", id: "cat-p", fields: [] })).toBe("分类设置修改 · 「人物」 · 去掉全部字段");
+  });
+
+  it("查不到名字的分类不印编号：说「书里没有的一个分类」", () => {
+    expect(say({ action: "remove", id: "01M4XG9MBKXHPRZTNFA4900001" })).toBe("分类删除 · 书里没有的一个分类");
+  });
+
+  it("该给的没给、形状认不出：整句退回工具名，不编半句", () => {
+    expect(say({ action: "add", kind: "note", name: "法器" })).toBeNull();
+    expect(say({ action: "add", kind: "concept", name: " " })).toBeNull();
+    expect(say({ action: "rename", id: "cat-p" })).toBeNull();
+    expect(say({ action: "set_fields", id: "cat-p", fields: { 境界: "金丹" } })).toBeNull();
+    expect(say({ action: "set_fields", id: "cat-p", fields: [{ type: "text" }] })).toBeNull();
+    expect(say({ action: "set_description", id: "cat-p" })).toBeNull();
+    expect(say({ action: "rename_all", id: "cat-p" })).toBeNull();
+  });
+});
+
 describe("工具摘要 · 故事线的作用描述 / 节点模板、节点和关系的字段值（C2 B 步）", () => {
   const say = (name: string, args: Record<string, unknown>): string | null =>
     toolSummary(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
@@ -2356,6 +2402,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_beat_structure: ["split", "merge"],
     // 故事线、卷（2026-09-24）。`set_description` / `set_template`：C2 B 步改线的作用描述 / 节点模板（`story_line.settings`）。
     propose_story_line: ["add", "rename", "move", "remove", "set_description", "set_template"],
+    // 设定卡的分类（D，作者 10-14）。
+    propose_card_category: ["add", "rename", "move", "remove", "set_description", "set_template", "set_fields"],
     propose_volume: ["add", "rename", "move", "remove"],
     // 对应正文（2026-10-05）。
     propose_text_ref: ["add", "update", "remove"],
@@ -2488,6 +2536,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     },
     propose_story_line: {
       color: "颜色是内容，不放进短摘要。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_card_category: {
       rationale: "理由是内容，不放进短摘要。",
     },
     propose_text_ref: {
@@ -2679,15 +2730,35 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
   };
   const FALLBACK_SAMPLES = ["—", "＝"] as const;
 
-  const sampleFor = (param: string, which: 0 | 1): unknown =>
-    (SAMPLES[param] ?? FALLBACK_SAMPLES)[which];
+  /**
+   * 同一个参数名在两个工具里装的东西不一样的那几处，按工具另给（D，作者 10-14）：`propose_card_category` 的 `fields` 是一张**字段表**
+   * （`[{name, type, options}]`），`propose_card` 的 `fields` 是「字段名 → 值」——共用上面那一份，分类那一支收到一张 dict 就说不出话（同
+   * `directions` 那条：样例要和参数的类型对得上）。`kind` 是分类那一支建的是概念分类还是关系分类，别的工具没有这一格。两列名字不一样。
+   */
+  const SAMPLES_BY_TOOL: Record<string, Record<string, readonly [unknown, unknown]>> = {
+    propose_card_category: {
+      kind: ["concept", "relation"],
+      fields: [
+        [
+          { name: "境界", type: "single", options: ["练气", "金丹"] },
+          { name: "阵营", type: "text" },
+        ],
+        [{ name: "驻地", type: "text" }],
+      ],
+      name: ["人物", "角色"],
+    },
+  };
+
+  const sampleFor = (param: string, which: 0 | 1, name?: string): unknown =>
+    ((name === undefined ? undefined : SAMPLES_BY_TOOL[name]?.[param]) ?? SAMPLES[param] ?? FALLBACK_SAMPLES)[which];
 
   const argsFrom = (
     params: readonly string[],
     which: 0 | 1,
     action?: string,
+    name?: string,
   ): Record<string, unknown> => {
-    const built = Object.fromEntries(params.map((param) => [param, sampleFor(param, which)]));
+    const built = Object.fromEntries(params.map((param) => [param, sampleFor(param, which, name)]));
     // `action` 不走样例表：它的合法值是每个工具自己的（见 `ACTIONS`），
     // 喂一个缺省字符串的话那一支整个走不到 `default` 之外。
     if (action !== undefined) {
@@ -2763,19 +2834,19 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
           参数名，它在**每一支**里都取不到值。
         */
         const seen = actionsOf(name).some((action) => {
-          const full = argsFrom(params, 0, action);
+          const full = argsFrom(params, 0, action, name);
           const complete = summaryOf(name, full);
           // 这一支整个说不出话：那是「乙」的事，这里不当成「这一格没印」。
           if (complete === null) return false;
           const dropped = { ...full };
           delete dropped[param];
-          const swapped = { ...full, [param]: sampleFor(param, 1) };
+          const swapped = { ...full, [param]: sampleFor(param, 1, name) };
           if (param === "action") {
             // `action` 自己：换成**另一支**才问得出它有没有影响（换个乱值只会掉进
             // `default` 那一支，句子变 null，看着像「有影响」）。
             return actionsOf(name).some(
               (other) =>
-                other !== action && summaryOf(name, argsFrom(params, 0, other)) !== complete,
+                other !== action && summaryOf(name, argsFrom(params, 0, other, name)) !== complete,
             );
           }
           return summaryOf(name, dropped) !== complete && summaryOf(name, swapped) !== complete;
@@ -2823,7 +2894,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
         另外三支整支没写也照样绿——而作者在协作栏读到的正是那一句。
       */
       const speaks = actionsOf(name).every(
-        (action) => summaryOf(name, argsFrom(params, 0, action)) !== null,
+        (action) => summaryOf(name, argsFrom(params, 0, action, name)) !== null,
       );
       const excuse = NO_SENTENCE_ON_PURPOSE[name];
       expect(
@@ -2847,7 +2918,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       「乙」只问出不出得来话，出得来但四支一模一样它照样绿；这一条问的是**互不相同**。
     */
     for (const [name, actions] of Object.entries(ACTIONS)) {
-      const said = actions.map((action) => summaryOf(name, argsFrom(contract[name], 0, action)));
+      const said = actions.map((action) => summaryOf(name, argsFrom(contract[name], 0, action, name)));
       expect(new Set(said).size, `${name} 的 ${actions.length} 种 action 里有说出同一句话的：${said.join(" / ")}`).toBe(
         actions.length,
       );

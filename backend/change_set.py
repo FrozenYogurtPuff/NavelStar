@@ -70,6 +70,9 @@ PLAN_NODE_FIELD_KEYS: dict[str, str] = {"title": "title", "timePointId": "timePo
 # 「改故事线的设置」（`story_line.settings`，C2 B 步）：作用描述、节点模板（整份字段表，带 id）。一条可以只改其中一样（set_description /
 # set_template 各记一条，不互相替代）。采纳记录 `storyLineSettings` 的 before / after 用同一组键。
 STORY_LINE_SETTING_KEYS: frozenset[str] = frozenset({"description", "fields"})
+# 改设定卡分类的设置（`card_category.settings`，作者 10-14 分类工具）：描述、正文模板、字段表三样，一条提议只改其中一样（同 story_line.settings
+# 各记各的）。采纳记录 `cardCategorySettings` 的 before / after 用同一组键。
+CARD_CATEGORY_SETTING_KEYS: frozenset[str] = frozenset({"description", "template", "fields"})
 # 挪计划节点的落点三格（`plan.node.move` 的 payload、base 用蛇形；采纳记录 `planNodeMove` 的 before / after 用驼峰）。
 PLAN_NODE_PLACE_CELLS: dict[str, str] = {"line_id": "lineId", "parent_id": "parentId", "after_id": "afterId"}
 
@@ -414,6 +417,12 @@ def append_item(
         elif kind == "story_line.settings":
             # 改作用描述的几个候选互相替代，改节点模板的几个互相替代；同一条线上一条改描述、一条改模板不是互相替代。
             group_target = {"id": target.get("id"), "fields": sorted(payload)}
+        elif kind == "card_category.add":
+            # 同一类卡里同名的新分类才是互相替代的候选（同 story_line.add 按名字）；排在同一个后面的两个不同名的新分类不是。
+            group_target = {"card_kind": target.get("card_kind"), "name": " ".join(str(payload.get("name", "")).split())}
+        elif kind == "card_category.settings":
+            # 同 story_line.settings：改描述、改正文模板、改字段表各自一组。
+            group_target = {"id": target.get("id"), "fields": sorted(payload)}
         elif kind == "card.field_values":
             # 同一张卡、同一刻、改的同一组格子的几个候选互相替代；改的格子不一样、或从不同的时刻起改，不是互相替代（C2 spec）。
             values = payload.get("values")
@@ -612,6 +621,7 @@ _APPLICATION_KINDS = {
     "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "cardAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
     "chapterOutline", "volumeOutline", "cardFields", "cardFieldValues",
     "storyLineAdd", "storyLineRename", "storyLineMove", "storyLineRemove", "storyLineSettings",
+    "cardCategoryAdd", "cardCategoryRename", "cardCategoryMove", "cardCategoryRemove", "cardCategorySettings",
     "volumeAdd", "volumeRename", "volumeMove", "volumeRemove",
     "planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove",
     "planNodeFields",
@@ -675,6 +685,17 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     # `droppedValues` 是换模板时清掉的节点上的值 `{节点 id: {字段 id: 原来的值}}`（删掉的字段、删掉的选项那几格），撤回时那几格还空着
     # 就写回去——改模板不悄悄丢值；没清掉什么是 `{}`。
     "storyLineSettings": frozenset({"kind", "lineId", "before", "after", "droppedValues"}),
+    # 设定卡的分类（作者 10-14 分类工具）。新建：照提议铸的 id 建、排到 afterId 后面（撤回 = 删掉它）；改名：before / after 是 `{name}`
+    # （后端同一事务把这一类里用旧名的卡一起改名，撤回改回去也一样）；挪：同 storyLineMove 的 `{siblings}`；删（只对没卡在用的分类开放）：
+    # 撤回照原 id、原样、原位建回来。
+    "cardCategoryAdd": frozenset({"kind", "categoryId", "cardKind", "afterId", "name"}),
+    "cardCategoryRename": frozenset({"kind", "categoryId", "before", "after"}),
+    "cardCategoryMove": frozenset({"kind", "categoryId", "before", "after"}),
+    "cardCategoryRemove": frozenset({"kind", "categoryId", "cardKind", "name", "description", "template", "fields", "position"}),
+    # 改分类的设置：before / after 是同一组键（`description` / `template` / `fields` 里的一个），撤回 = 写回前。`droppedValues` 是改字段表时
+    # 清掉的卡上的值，一行一项 `{cardKind, cardId, fieldId, timePointId, value}`（`timePointId` 为 null 是最初那一份；删掉的选项记那一行原来的
+    # 整份值），撤回时照时间点写回去——改字段不悄悄丢值；没清掉什么是 `[]`。
+    "cardCategorySettings": frozenset({"kind", "categoryId", "before", "after", "droppedValues"}),
     "volumeAdd": frozenset({"kind", "volumeId", "afterId", "title", "outline"}),
     "volumeRename": frozenset({"kind", "volumeId", "before", "after"}),
     "volumeMove": frozenset({"kind", "volumeId", "before", "after"}),
@@ -1039,6 +1060,40 @@ def _validate_application(application: Any) -> dict[str, Any]:
             # 只有换模板才会清掉值。
             and ("fields" in after or not dropped)
         )
+    elif kind == "cardCategoryAdd":
+        valid = (
+            application["cardKind"] in {"concept", "relation"} and _is_optional_str(application["afterId"])
+            and bool(application["name"].strip())
+        )
+    elif kind == "cardCategoryRename":
+        valid = all(
+            _exact_keys(application[side], {"name"}) and _is_str(application[side]["name"]) for side in ("before", "after")
+        ) and bool(application["after"]["name"].strip())
+    elif kind == "cardCategoryMove":
+        owner = application["categoryId"]
+        valid = _beat_siblings(application["before"], owner) and _beat_siblings(application["after"], owner)
+    elif kind == "cardCategoryRemove":
+        valid = (
+            application["cardKind"] in {"concept", "relation"} and bool(application["name"].strip())
+            and _is_template(application["fields"]) and _is_int(application["position"]) and application["position"] >= 0
+        )
+    elif kind == "cardCategorySettings":
+        before, after, dropped = application["before"], application["after"], application["droppedValues"]
+        valid = (
+            isinstance(before, dict) and isinstance(after, dict)
+            and bool(before) and set(before) == set(after) and set(before) <= CARD_CATEGORY_SETTING_KEYS
+            and all(_is_str(side[key]) for side in (before, after) for key in ("description", "template") if key in side)
+            and all(_is_template(side["fields"]) for side in (before, after) if "fields" in side)
+            and isinstance(dropped, list)
+            and all(
+                isinstance(one, dict) and set(one) == {"cardKind", "cardId", "fieldId", "timePointId", "value"}
+                and one["cardKind"] in {"concept", "relation"} and _is_str(one["cardId"]) and _is_str(one["fieldId"])
+                and _is_optional_str(one["timePointId"]) and _is_field_value(one["value"])
+                for one in dropped
+            )
+            # 只有改字段表才会清掉值。
+            and ("fields" in after or not dropped)
+        )
     elif kind in {"storyLineRename", "volumeRename"}:
         valid = all(
             _exact_keys(application[side], {"title"}) and _is_str(application[side]["title"])
@@ -1129,7 +1184,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move", **NOTE_APPLICATION_KINDS}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "cardCategoryAdd": "card_category.add", "cardCategoryRename": "card_category.rename", "cardCategoryMove": "card_category.move", "cardCategoryRemove": "card_category.remove", "cardCategorySettings": "card_category.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move", **NOTE_APPLICATION_KINDS}
 
 
 _UNSET = object()
@@ -1226,6 +1281,40 @@ def _check_ordered_owner_application(
             found = work_conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (owner,)).fetchone()
         if found is None:
             raise ChangeApplicationError(missing)
+
+
+_CARD_CATEGORY_APPLICATIONS = {"cardCategoryAdd", "cardCategoryRename", "cardCategoryMove", "cardCategoryRemove", "cardCategorySettings"}
+
+
+def _check_card_category_application(
+    package: str | Path, application: Mapping[str, Any], payload: Mapping[str, Any], target: Mapping[str, Any],
+) -> None:
+    """设定卡的分类（作者 10-14 分类工具）：每一格对着提议核，同 `_check_ordered_owner_application`。
+
+    新建：id 是提议铸的那一个，卡种类、排在谁后面、名字就是提议的；改名：分类是 target 那一个，新名是提议的；挪：落点就是提议的
+    `after_id`；删：分类、卡种类是 target 那一个；改设置：改后的那一样就是提议的那一样（描述、正文模板逐字，字段表连 id 一起）。
+    改名、挪、改设置要这个分类还在（前端先写后 PATCH：新建、删除这时说不准在不在，不核）。
+    """
+    kind = str(application["kind"])
+    owner = application["categoryId"]
+    if kind == "cardCategoryAdd":
+        matches = (owner == payload.get("id") and application["cardKind"] == target.get("card_kind")
+                   and application["afterId"] == target.get("after_id") and application["name"] == payload.get("name"))
+    elif kind == "cardCategoryRename":
+        matches = owner == target.get("id") and application["after"]["name"] == payload.get("name")
+    elif kind == "cardCategoryMove":
+        matches = owner == target.get("id") and _placed_after(application["after"]["siblings"], owner, payload.get("after_id"))
+    elif kind == "cardCategoryRemove":
+        matches = owner == target.get("id") and application["cardKind"] == target.get("card_kind")
+    else:
+        matches = owner == target.get("id") and application["after"] == payload
+    if not matches:
+        raise ChangeApplicationError("bad_application")
+    if kind in {"cardCategoryRename", "cardCategoryMove", "cardCategorySettings"}:
+        with open_package(package) as work_conn:
+            found = work_conn.execute("SELECT 1 FROM card_category WHERE id=?", (owner,)).fetchone()
+        if found is None:
+            raise ChangeApplicationError("card_category_missing")
 
 
 def _check_text_ref_application(
@@ -1450,6 +1539,8 @@ def update_status(
                 # 节点是 target 那一个，改后的那几格就是提议的那几格（键也一样：改标题的记录里不许带时间那一格）。
                 if application["planNodeId"] != json.loads(row["target_json"]).get("id") or application["after"] != payload:
                     raise ChangeApplicationError("bad_application")
+            elif application["kind"] in _CARD_CATEGORY_APPLICATIONS:
+                _check_card_category_application(package, application, payload, json.loads(row["target_json"]))
             elif application["kind"] == "storyLineSettings":
                 # 线是 target 那一条，改后的那几样就是提议的那几样（作用描述逐字、节点模板连 id 一起）；线得还在（同改名、挪动）。
                 if application["lineId"] != json.loads(row["target_json"]).get("id") or application["after"] != payload:

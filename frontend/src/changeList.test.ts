@@ -66,6 +66,15 @@ import structuralRaw from "../../contracts/structural-change-cases.json?raw";
 // 采纳记录那一张：每个驼峰 kind 的键集合 + 它对应的点号 kind。后端一条测试钉着它
 // 等于 `change_set.py` 的 `APPLICATION_FIELDS`，所以这一端一个名字都不抄。
 import applicationsRaw from "../../contracts/change-applications.json?raw";
+// 设定卡的分类那五类（D，作者 10-14）的夹具：判定、撤回、live 几份测试共用一份。
+import {
+  addCategoryItem,
+  categoryWork,
+  fieldsCategoryItem,
+  moveCategoryItem,
+  removeCategoryItem,
+  renameCategoryItem,
+} from "./cardCategoryChanges.testkit";
 
 type ApplicationContract = {
   why: string;
@@ -4277,6 +4286,12 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "story_line.remove": { item: removeLineItem(), work: lineWork() },
   // C2 B 步（作者 10-10）：改故事线的作用描述 / 节点模板（第 47 类，三十三 → 三十四）。
   "story_line.settings": { item: lineSettingsItem(), work: lineWork() },
+  // D（作者 10-14）：设定卡的分类那五类（三十四 → 三十九）。逐类的判定在 `cardCategoryChanges.test.ts`。
+  "card_category.add": { item: addCategoryItem(), work: categoryWork() },
+  "card_category.rename": { item: renameCategoryItem(), work: categoryWork() },
+  "card_category.move": { item: moveCategoryItem(), work: categoryWork() },
+  "card_category.remove": { item: removeCategoryItem(), work: categoryWork() },
+  "card_category.settings": { item: fieldsCategoryItem(), work: categoryWork() },
   "volume.add": { item: addVolumeItem(), work: volumeWork() },
   "volume.rename": { item: renameVolumeItem(), work: volumeWork() },
   "volume.move": { item: moveVolumeItem(), work: volumeWork() },
@@ -5747,12 +5762,12 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）；三十 → 三十二是 `plan.node.fields`
     // 和 `plan.node.move`（作者 10-07 调整大纲那一单；挪动的 `proposalKind` 原来是 `null`，CONTROL 10-07 定改成它，好让逐类 e2e 采纳挪动）；
     // 三十二 → 三十三是 `card.field_values`（C2 A 步，设定卡分类的结构化字段，作者 10-10）；三十三 → 三十四是 `story_line.settings`
-    // （C2 B 步，故事线的作用描述 / 节点模板）；三十四 → 四十二是笔记、笔记文件夹那 8 类（G 单，作者 10-15）。
+    // （C2 B 步，故事线的作用描述 / 节点模板）；三十四 → 四十二是笔记、笔记文件夹那 8 类（G 单，作者 10-15）；四十二 → 四十七是设定卡的分类那五类（`card_category.*`，D，作者 10-14）。
     // **数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(42);
+    expect(proposalKinds).toHaveLength(47);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -5789,7 +5804,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(42);
+    expect(checked).toBe(47);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {

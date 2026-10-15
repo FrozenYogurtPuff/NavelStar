@@ -42,6 +42,7 @@ from .agent_tools import (
     propose_beat_range,
     propose_beat_remove,
     propose_beat_split,
+    propose_card_category,
     propose_card_existence,
     propose_card_field_values,
     propose_card_type,
@@ -373,6 +374,7 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_chapter_tool, name="propose_chapter", sequential=True)
     target.tool(propose_outline_tool, name="propose_outline", sequential=True)
     target.tool(propose_story_line_tool, name="propose_story_line", sequential=True)
+    target.tool(propose_card_category_tool, name="propose_card_category", sequential=True)
     target.tool(propose_volume_tool, name="propose_volume", sequential=True)
     target.tool(propose_chapter_structure_tool, name="propose_chapter_structure", sequential=True)
     target.tool(propose_beat_tool, name="propose_beat", sequential=True)
@@ -931,6 +933,15 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "set_template": "要填 id、template；template 是预设名：情绪折线、期待账、单元故事，或整份字段表 [{name, type, options}]；同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉模板",
         "set_description": "要填 id、description；description 是这条线管什么，整段替换",
     }),
+    "propose_card_category": ("设定卡分类", {
+        "add": "要填 kind、name；不给 id；after_id 可选，同一类里排在哪个分类后面，不给排在最前；description、template、fields 都可选，template 是正文模板、一段字，fields 是字段表 [{name, type, options}]",
+        "rename": "要填 id、name；这一类里用旧名的卡跟着改",
+        "move": "要填 id；after_id 为空排在最前",
+        "remove": "要填 id；只有一张卡都没用这个分类时才能删，有卡在用就先用 propose_card / propose_relation 的 set_type 把卡换走",
+        "set_description": "要填 id、description；整段替换，给空串是清掉",
+        "set_template": "要填 id、template；正文模板是新建这一类卡时正文先填成的那一段字，整段替换，给空串是去掉",
+        "set_fields": "要填 id、fields；整份字段表 [{name, type, options}]，同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉全部字段",
+    }),
     "propose_volume": ("卷", {
         "add": "要填 title；不给 id；outline 可选，是新卷的卷纲；after_id 为空排在最前",
         "rename": "要填 id、title",
@@ -1087,6 +1098,48 @@ def propose_story_line_tool(
     except InvalidTarget as exc:
         result = _proposal_error(exc)
     return ctx.deps.call("propose_story_line", args, result)
+
+
+@_lists_actions("propose_card_category")
+def propose_card_category_tool(
+    ctx: RunContext[AgentDeps],
+    action: Annotated[str, _choices("要做哪一种：add 新建一个分类；rename 改名；move 挪位置；remove 删掉一个没卡在用的分类；set_description 改描述；set_template 改正文模板；set_fields 改字段表。", list(PROPOSE_ACTIONS["propose_card_category"][1]))],
+    *,
+    kind: Annotated[str | None, Field(description="add 用：新分类是哪一类卡的，concept 概念卡、relation 关系卡；别的动作不用填（按 id 认）。")] = None,
+    id: Annotated[str | None, Field(description="rename / move / remove / set_* 用：分类 id（用 list_card_categories 查）；add 时不填。")] = None,
+    name: Annotated[str | None, Field(description="add / rename 用：分类名，如人物、势力、地点、师徒。卡上写的就是这个名字。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move 用：同一类里排在哪个分类后面（分类 id）；不填排在最前。")] = None,
+    rationale: Rationale,
+    description: Annotated[str | None, Field(description="add / set_description 用：这个分类是什么、收哪些卡，如「书里有名有姓、会再出场的人」。")] = None,
+    template: Annotated[str | None, Field(description="add / set_template 用：正文模板，新建这一类卡时正文先填成的那一段字（一段字，不是字段表），如「出身：\n性格：\n秘密：」；给空串是去掉。")] = None,
+    fields: Annotated[list[TemplateFieldArg] | None, Field(description="add / set_fields 用：字段表 [{name, type, options}]，这一类卡能填哪些字段。set_fields 时整份替换：同名同类型的字段、同样文字的选项原样沿用（值不丢），别的算删了重建；删掉的字段、选项上已经填了的值会跟着清掉；给 [] 是去掉全部字段。")] = None,
+) -> dict[str, Any]:
+    """提议新建、改名、挪动或删除设定卡的分类，或改一个分类的描述、正文模板、字段表，只记进变更清单。概念卡、关系卡各有自己的一套分类；卡上标的是分类名。
+
+分类可以带描述（这个分类收哪些卡）、正文模板（新建这一类卡时正文先填成的那一段字）、字段表（这一类卡能填哪些字段，卡上的值用 propose_card / propose_relation 的 set_fields 填）。改名时这一类里用旧名的卡跟着改；删分类只对一张卡都没用它的分类开放；改字段表时删掉的字段、选项上已经填了的值会跟着清掉（各时间点的一起），回包会说清几张卡，要照实告诉作者。动手前先用 list_card_categories 看现在有哪些分类、各自的 id。"""
+    fields_spec: Any = [field.model_dump() for field in fields] if isinstance(fields, list) else fields
+    args = {"action": action, "kind": kind, "id": id, "name": name, "after_id": after_id, "description": description,
+            "template": template, "fields": fields_spec, "rationale": rationale}
+    # 空串当没填（同别的格子）：description / template 给空串是有意的「清掉」，只在 set_description / set_template 时才当真。
+    kind, id, name, after_id = (value or None for value in (kind, id, name, after_id))
+    if description == "" and action != "set_description":
+        description = None
+    if template == "" and action != "set_template":
+        template = None
+    description = _unescaped("propose_card_category", "description", description)
+    template = _unescaped("propose_card_category", "template", template)
+    try:
+        if action not in PROPOSE_ACTIONS["propose_card_category"][1]:
+            raise _invalid_action("propose_card_category", action)
+        if action != "add" and not id:
+            raise InvalidTarget("改名、挪动、删除分类、改描述 / 正文模板 / 字段表都要给 id，用 list_card_categories 查")
+        result = propose_card_category(
+            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, action, kind, id, name, after_id, rationale,
+            description=description, template=template, fields=fields_spec,
+        )
+    except InvalidTarget as exc:
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_card_category", args, result)
 
 
 @_lists_actions("propose_volume")
@@ -1748,7 +1801,7 @@ def propose_card_tool(
 
 分类可以带正文模板（list_card_categories 里能看到）。新建卡时分类有模板、你没写 description，记进清单时正文照模板填上；换分类（set_type）时卡的初始描述是空的、或者还是旧分类的模板原样，正文跟着换成新分类的模板，同一条提议里一起给作者看；描述改过的不动。
 
-分类还可以带字段（如「阵营」单选、「境界」任意值），字段值和描述一样随故事时间变：add 时用 fields 填最初的值；之后某一刻起变了，用 set_fields 写明从哪一刻起改哪几格。字段名、选项文字照 list_card_categories 一字不差，不在里面的会被拒；分类的字段只有作者能加、能改。"""
+分类还可以带字段（如「阵营」单选、「境界」任意值），字段值和描述一样随故事时间变：add 时用 fields 填最初的值；之后某一刻起变了，用 set_fields 写明从哪一刻起改哪几格。字段名、选项文字照 list_card_categories 一字不差，不在里面的会被拒。分类本身（新建、改名、挪动、删除，改描述、正文模板、字段）用 propose_card_category 提。"""
     resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
     resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id) if exists_from not in (None, "unchanged", "forever") else exists_from
     resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
@@ -2039,6 +2092,8 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     if kind == "note.add":
         # 笔记没有单独的标题：正文第一行就是（`note_title`，同 read_note 和作者界面）。
         return note_title(str(payload.get("body", "")))
+    if kind == "card_category.add":
+        return f"分类「{payload.get('name') or '未命名分类'}」"
 
     concepts = {str(row.get("id")): str(row.get("title") or "未命名卡片")
                 for row in work.get("concepts", [])}
@@ -2058,6 +2113,8 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
         labels[str(note.get("id"))] = note_title(str(note.get("body", "")))
     for folder in work.get("noteFolders", []):
         labels[str(folder.get("id"))] = str(folder.get("title") or "未命名文件夹")
+    for category in work.get("cardCategories", []):
+        labels[str(category.get("id"))] = f"分类「{category.get('name') or '未命名分类'}」"
     for relation in work.get("relations", []):
         left = concepts.get(str(relation.get("aId")), "未知卡片")
         right = concepts.get(str(relation.get("bId")), "未知卡片")
@@ -2082,6 +2139,9 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     else:
         ids = [target.get("id", payload.get("id"))]
     names = [labels[str(value)] for value in ids if value is not None and str(value) in labels]
+    if not names and kind.startswith("card_category.") and (item.get("base") or {}).get("name"):
+        # 分类已经删了（采纳了删除）：提议时记下的名字。
+        return f"分类「{item['base']['name']}」"
     return "、".join(names) if names else "目标名称未知"
 
 def _current_payload_text(payload: dict[str, Any]) -> str | None:

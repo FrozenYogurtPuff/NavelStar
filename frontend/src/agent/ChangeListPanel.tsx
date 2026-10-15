@@ -1383,6 +1383,8 @@ export const FAMILY_GLYPH: Readonly<Record<ProposalFamily, string>> = {
   plan: "plan",
   storyline: "storyline",
   card: "card",
+  // 设定卡的分类（D）：把卡收成一类一类的那一层，用文件夹那个记号。
+  category: "folder",
   material: "book",
   time: "clock",
   rule: "rule",

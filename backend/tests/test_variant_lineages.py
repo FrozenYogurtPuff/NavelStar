@@ -17,6 +17,7 @@ from backend.agent_tools import (
     propose_beat_range,
     propose_beat_remove,
     propose_beat_split,
+    propose_card_category,
     propose_card_existence,
     propose_card_field_values,
     propose_card_type,
@@ -56,7 +57,7 @@ from backend.agent_tools import (
     propose_volume,
     propose_writing_rule,
 )
-from backend.card_categories import update_category
+from backend.card_categories import create_category, update_category
 from backend.change_set import (
     append_item,
     derived_from_item,
@@ -107,6 +108,19 @@ def _notebook(package: str) -> str:
 
 
 REALM_FIELD = "01JC2A00000000000000000002"
+EMPTY_CATEGORY = "01M3T110000000000000000CA9"
+
+
+def _category(package: str, name: str) -> str:
+    """样书里概念卡那一类叫 `name` 的分类的 id（设定卡分类工具，作者 10-14）。"""
+    return str(next(item for item in load_work(package)["cardCategories"] if item["kind"] == "concept" and item["name"] == name)["id"])
+
+
+def _empty_category(package: str) -> str:
+    """删分类只对没卡在用的开放，样书里的分类都有卡：先建一个空的。"""
+    if not any(item["id"] == EMPTY_CATEGORY for item in load_work(package)["cardCategories"]):
+        create_category(package, "concept", "空分类", category_id=EMPTY_CATEGORY)
+    return EMPTY_CATEGORY
 
 
 def _realm_field_values(package: str, thread_id: str, round_id: str, version: int) -> dict[str, Any]:
@@ -169,6 +183,12 @@ def _proposal_cases() -> dict[str, Proposal]:
         "story_line.remove": lambda p, t, r, v: propose_story_line(p, t, r, "remove", _empty_line(p), None, None, None, "r"),
         # 改故事线的设置（C2 B 步）：同一条线改作用描述的两版互为替代。
         "story_line.settings": lambda p, t, r, v: propose_story_line(p, t, r, "set_description", "l1", None, None, None, "r", description=f"作用{v}"),
+        # 设定卡的分类（作者 10-14）：新建同名的两版、同一个分类改名 / 挪 / 删 / 改描述的两版互为替代。
+        "card_category.add": lambda p, t, r, v: propose_card_category(p, t, r, "add", "concept", None, "新分类", None, "r"),
+        "card_category.rename": lambda p, t, r, v: propose_card_category(p, t, r, "rename", None, _category(p, "人物"), f"角色{v}", None, "r"),
+        "card_category.move": lambda p, t, r, v: propose_card_category(p, t, r, "move", None, _category(p, "人物"), None, _category(p, "势力"), "r"),
+        "card_category.remove": lambda p, t, r, v: propose_card_category(p, t, r, "remove", None, _empty_category(p), None, None, "r"),
+        "card_category.settings": lambda p, t, r, v: propose_card_category(p, t, r, "set_description", None, _category(p, "人物"), None, None, "r", description=f"描述{v}"),
         "volume.add": lambda p, t, r, v: propose_volume(p, t, r, "add", None, "新卷", "", None, "r"),
         "volume.rename": lambda p, t, r, v: propose_volume(p, t, r, "rename", "v1", f"卷一{v}", None, None, "r"),
         "volume.move": lambda p, t, r, v: propose_volume(p, t, r, "move", "v1", None, None, "v2", "r"),
@@ -199,9 +219,9 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
-    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）。
-    assert contract["expectedCount"] == len(cases) == 55
-    assert len(frontend_kinds) == 55
+    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类（card_category.*）。
+    assert contract["expectedCount"] == len(cases) == 60
+    assert len(frontend_kinds) == 60
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases

@@ -2,11 +2,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reloadAppearanceStore } from "../appearance";
 import { work } from "../fixture";
-import type { LiveTarget } from "../liveTarget";
+import type { ChangeItemView } from "../api/writes";
+import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { SessionProvider, useSession, type Session } from "../session";
-import type { CardCategory, Work } from "../types";
+import type { CardCategory, FieldDef, Work } from "../types";
 import { stubCardServer } from "./cardServer.testkit";
 import { VariantA } from "./VariantA";
+import { workTextOf } from "./VariantAWrite";
 import { reorderedCategoryIds } from "./WorldSettingRail";
 
 /**
@@ -1033,13 +1035,15 @@ const marked = (root: Element | null, kind: "added" | "removed") =>
 describe("设定卡分类 · live", () => {
   /*
     ~~「卡上分类那一格底下另起一行画，真实那一格不动」~~——作者 10-15：「对应原始控件在diff界面中直接不显示」。卡上分类那一格只画前后（整格「旧的
-    划掉、新的绿」，同字段值），那颗控件不画；卡片那一列的小标签照旧逐字（`WorldSettingRail.tsx`，这一单没动）。
+    划掉、新的绿」，同字段值），那颗控件不画；卡片那一列的小标签~~照旧逐字~~也整格画（fe 留下的尾巴，D 收：「人物」划掉、「人物关系」绿）。
   */
-  it("改分类：卡片那一列里那颗小标签逐字画；卡上分类那一格只画前后（整格换），分类那颗控件不画", () => {
+  it("改分类：卡片那一列里那颗小标签整格画（旧的划掉、新的绿）；卡上分类那一格只画前后（整格换），分类那颗控件不画", () => {
     open();
     act(() => session().toggleChangePreview(inPlace("k1", "concept", { cardType: "人物" }, { cardType: "人物关系" })));
     const tag = row("k1").querySelector("[data-category-tag]");
-    expect(marked(tag, "added")).toBe("关系");
+    // ~~逐字：只有「关系」两个字是绿的~~——读成「人物」后面添了两个字。
+    expect(marked(tag, "removed")).toBe("人物");
+    expect(marked(tag, "added")).toBe("人物关系");
     expect(row("k1").textContent).not.toContain("改动");
     const shown = worldMain().querySelector("[data-live-category]");
     expect(marked(shown, "removed")).toBe("人物");
@@ -1123,6 +1127,221 @@ describe("设定卡分类 · live", () => {
     expect(confirm).not.toHaveBeenCalled();
     // 协作那一格进 live 时自己会往 `/agent/` 发，跟这里无关；问的是卡和分类那几条路一笔都没有。
     expect(server.log.filter((one) => !one.path.startsWith("/agent/"))).toEqual([]);
+  });
+});
+
+/* ==========================================================================
+ * 换分类那一句：live 里控件卸掉再挂上，那一句还在（fe 留下的尾巴，D 收）
+ * ========================================================================== */
+
+describe("设定卡分类 · 换完分类那一句挂在会话上", () => {
+  it("进 live 看一条改这张卡分类的提议（控件不挂），退出 live 后「正文换成了『…』的模板 · 撤回」还在、还撤得动", async () => {
+    const book = bookWith({ templates: { 势力: FACTION } });
+    book.concepts = book.concepts.map((one) => (one.id === "k4" ? { ...one, description: "" } : one));
+    const { server } = open(book);
+    act(() => {
+      session().setConceptId("k4");
+      session().setWorldTimeId(null);
+    });
+    setCategory("势力");
+    await settle();
+    expect(screen.getByRole("status")).toHaveTextContent("正文换成了『势力』的模板");
+    // live 画着改这张卡的分类：那颗控件不挂（`CardCategorySlot`），那一句跟着不在屏幕上。
+    act(() => session().toggleChangePreview(inPlace("k4", "concept", { cardType: "势力" }, { cardType: "人物" })));
+    expect(within(worldMain()).queryByLabelText("分类")).toBeNull();
+    expect(document.querySelector("[data-template-hint]")).toBeNull();
+    act(() => session().clearChangePreview());
+    const hint = document.querySelector<HTMLElement>("[data-template-hint]");
+    expect(hint?.textContent).toContain("正文换成了『势力』的模板");
+    fireEvent.click(within(hint!).getByRole("button", { name: "撤回" }));
+    await settle();
+    expect(server.concept("k4")).toMatchObject({ type: "地点", description: "" });
+  });
+});
+
+/* ==========================================================================
+ * live：设定卡分类那五类提议落在左栏「分类」那一段（D，作者 10-14）
+ * ========================================================================== */
+
+const REALM: FieldDef = {
+  id: "f-realm",
+  name: "境界",
+  type: "single",
+  options: [
+    { id: "o-lian", label: "练气" },
+    { id: "o-jin", label: "金丹" },
+  ],
+};
+const SIDE: FieldDef = { id: "f-side", name: "阵营", type: "text", options: [] };
+
+/** 一条分类提议（形状照后端约定）。 */
+function categoryProposal(overrides: Partial<ChangeItemView>): ChangeItemView {
+  return {
+    id: "cc-live",
+    setId: "s1",
+    position: 0,
+    kind: "card_category.rename",
+    target: {},
+    payload: {},
+    rationale: "分类这么分更顺。",
+    base: {},
+    variantGroup: "g-cc-live",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+    ...overrides,
+  };
+}
+
+/** 照判定层那一条路算出它的落点和画法（`liveTargetOf`，对着屏幕上那一份作品），交给会话去亮——同协作栏点开那一张卡。 */
+function preview(item: ChangeItemView) {
+  const got = liveTargetOf(item, workTextOf(session().planWork, {}));
+  if (isUnlocatable(got)) throw new Error(`定位不住：${got.unlocatable}`);
+  act(() => session().toggleChangePreview(got));
+}
+
+/** 样例书上「人物」带两格字段、沈砚两格都填了，另加一个一张卡都没用的「空分类」。 */
+function liveBook(): Work {
+  return {
+    ...work,
+    cardCategories: [
+      ...work.cardCategories.map((one) =>
+        one.id === "cat-person" ? { ...one, template: PERSON, description: "人物卡", fields: [REALM, SIDE] } : one,
+      ),
+      { id: "cat-empty", kind: "concept", name: "空分类", template: "", position: 4, description: "", fields: [] },
+    ],
+    concepts: work.concepts.map((card) =>
+      card.id === "k1" ? { ...card, fieldValues: { "f-realm": { "": "o-jin" }, "f-side": { "": "正派" } } } : card,
+    ),
+  };
+}
+
+describe("设定卡分类 · live（分类提议）", () => {
+  it("落到分类那一段、打开那个分类", () => {
+    open(liveBook());
+    preview(categoryProposal({ target: { id: "cat-place", card_kind: "concept" }, payload: { name: "场所" }, base: { exists: true, name: "地点", cards: 1 } }));
+    expect(session().settingView).toBe("category");
+    expect(session().cardCategoryId).toBe("cat-place");
+    expect(worldMain().querySelector("[data-category-editor]")?.getAttribute("data-category-editor")).toBe("cat-place");
+  });
+
+  it("改名：左栏那一行名字逐字画；中间分类名那一格只画前后，输入框不画", () => {
+    open(liveBook());
+    preview(categoryProposal({ target: { id: "cat-place", card_kind: "concept" }, payload: { name: "北地" }, base: { exists: true, name: "地点", cards: 1 } }));
+    expect(marked(categoryRow("概念", "地点"), "added")).toBe("北");
+    const name = worldMain().querySelector("[data-live-category-name]");
+    expect(marked(name, "removed")).toBe("点");
+    expect(marked(name, "added")).toBe("北");
+    expect(within(worldMain()).queryByLabelText("分类名")).toBeNull();
+  });
+
+  it("删：那一行罩红写「要删掉」，中间名字底下说一句", () => {
+    open(liveBook());
+    preview(
+      categoryProposal({
+        kind: "card_category.remove",
+        target: { id: "cat-empty", card_kind: "concept" },
+        base: { exists: true, name: "空分类", description: "", template: "", fields: [], position: 4 },
+      }),
+    );
+    const gone = categoryRow("概念", "空分类");
+    expect(gone).toHaveAttribute("data-live-mark", "removed");
+    expect(gone.textContent).toContain("要删掉");
+    expect(worldMain().querySelector("[data-live-category-remove]")?.textContent).toContain("提议删掉这个分类");
+  });
+
+  it("新建：左栏绿影插在「人物」后面；中间照提议画一份绿的（名字、描述、正文模板、字段），真实那几行不标选中", () => {
+    open(liveBook());
+    preview(
+      categoryProposal({
+        kind: "card_category.add",
+        target: { card_kind: "concept", after_id: "cat-person" },
+        payload: { id: "cat-new", name: "法器", description: "拿在手里用的", template: "来历：", fields: [{ id: "f-grade", name: "品阶", type: "text", options: [] }] },
+        base: { siblings: [] },
+      }),
+    );
+    const ghost = document.querySelector<HTMLElement>('[data-live-ghost="法器"]');
+    expect(ghost).not.toBeNull();
+    const concepts = document.querySelector('[data-category-group="concept"]')!;
+    const order = [...concepts.querySelectorAll("[data-category-item], [data-live-ghost]")].map(
+      (one) => one.getAttribute("data-category-item") ?? `ghost:${one.getAttribute("data-live-ghost")}`,
+    );
+    expect(order.slice(0, 3)).toEqual(["cat-person", "ghost:法器", "cat-faction"]);
+    const proposed = worldMain().querySelector("[data-category-proposed]");
+    expect(proposed?.getAttribute("data-category-proposed")).toBe("cat-new");
+    expect(marked(proposed, "added")).toBe("法器拿在手里用的来历：品阶（任意值）");
+    expect(categoryRow("概念", "人物").className).not.toContain("ring-[#ded4c9]");
+    // 影子一收，中间退回作者原来那一个（书里没有这个 id）。
+    act(() => session().clearChangePreview());
+    expect(worldMain().querySelector("[data-category-proposed]")).toBeNull();
+    expect(worldMain().querySelector("[data-category-editor]")).not.toBeNull();
+  });
+
+  it("挪：原位置那一行罩红「挪走」，新位置一行绿影「挪到这里」", () => {
+    open(liveBook());
+    preview(
+      categoryProposal({
+        kind: "card_category.move",
+        target: { id: "cat-place", card_kind: "concept" },
+        payload: { after_id: null },
+        base: { siblings: [] },
+      }),
+    );
+    expect(categoryRow("概念", "地点").textContent).toContain("挪走");
+    const concepts = document.querySelector('[data-category-group="concept"]')!;
+    const first = concepts.querySelector("[data-category-item], [data-live-ghost]");
+    expect(first?.getAttribute("data-live-ghost")).toBe("地点");
+    expect(first?.textContent).toContain("挪到这里");
+  });
+
+  it("改正文模板：中间那一框换成逐字的前后（框不画）；左栏那一行只罩「改动」", () => {
+    open(liveBook());
+    preview(
+      categoryProposal({
+        kind: "card_category.settings",
+        target: { id: "cat-person", card_kind: "concept" },
+        payload: { template: `${PERSON}
+师承：` },
+        base: { exists: true, name: "人物", description: "人物卡", template: PERSON, fields: [REALM, SIDE] },
+      }),
+    );
+    const block = worldMain().querySelector("[data-live-category-text='template']");
+    expect(block).not.toBeNull();
+    expect(marked(block, "added")).toContain("师承：");
+    expect(within(worldMain()).queryByLabelText("正文模板")).toBeNull();
+    // 描述那一框没在改，照旧是框。
+    expect(within(worldMain()).getByLabelText("分类描述")).toHaveValue("人物卡");
+    expect(categoryRow("概念", "人物").textContent).toContain("改动");
+  });
+
+  it("改字段表：字段那一块一个字段一行（改了选项的旧 → 新、删的写「删掉」），会清掉值时说一句；字段编辑那一块不画", () => {
+    open(liveBook());
+    preview(
+      categoryProposal({
+        kind: "card_category.settings",
+        target: { id: "cat-person", card_kind: "concept" },
+        payload: { fields: [{ ...REALM, options: [{ id: "o-lian", label: "练气" }] }] },
+        base: {
+          exists: true,
+          name: "人物",
+          description: "人物卡",
+          template: PERSON,
+          fields: [REALM, SIDE],
+          impact: { cards: 1, fields: [{ id: "f-side", name: "阵营", cards: 1 }], options: [] },
+        },
+      }),
+    );
+    const block = worldMain().querySelector<HTMLElement>("[data-live-category-fields]");
+    expect(block).not.toBeNull();
+    const realm = block!.querySelector("[data-live-category-field='categoryField:f-realm']");
+    expect(marked(realm, "removed")).toBe("境界（单选：练气、金丹）");
+    expect(marked(realm, "added")).toBe("境界（单选：练气）");
+    const side = block!.querySelector("[data-live-category-field='categoryField:f-side']");
+    expect(marked(side, "removed")).toBe("阵营（任意值）");
+    expect(side?.textContent).toContain("删掉");
+    expect(block!.querySelector("[data-live-category-fields-note]")?.textContent).toBe("采纳后会清掉 1 张卡上的值：「阵营」1 张卡");
+    expect(worldMain().querySelector("[data-category-fields] [data-field-template-editor]")).toBeNull();
+    expect(categoryRow("概念", "人物").textContent).toContain("改动");
   });
 });
 

@@ -303,6 +303,9 @@ TABLE: list[tuple[str, str, dict[str, Any], str, bool]] = [
     ("propose_outline", "outline", {"scope": "chapter", "id": "c1"}, "沈砚入司。\n夜试。", False),
     ("propose_story_line", "description", {"action": "add", "title": "感情线"}, "记两人怎么走近。\n每卷一次波折。", False),
     ("propose_volume", "outline", {"action": "add", "title": "卷三"}, "南市大火。\n旧案重启。", False),
+    # 「门派」由 `_with_text_fields` 建好了（propose_card 那一行用），这里另起一个名字。
+    ("propose_card_category", "description", {"action": "add", "kind": "concept", "name": "宗门"}, "江湖上的宗门。\n一宗一张卡。", False),
+    ("propose_card_category", "template", {"action": "add", "kind": "concept", "name": "宗门"}, "开山祖师：\n镇派绝学：", False),
     # 拆章的点要落在两个节拍之间：第 3 段开头是 b4、b5 的交界。
     ("propose_chapter_structure", "split_at_text", {"action": "split", "ids": ["c3"], "new_title": "下半"},
      f"{C3_P3}\n\n{C3_P5[:5]}", True),

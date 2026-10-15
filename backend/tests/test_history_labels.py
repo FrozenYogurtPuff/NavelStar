@@ -240,6 +240,14 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     # 改故事线的设置（C2 B 步）：改作用描述、改节点模板是两条，说哪条线的哪一样。
     ("story_line.settings", {"id": "l1"}, {"description": "管主案"}, {"title": "主线"}, "故事线「主线」作用描述"),
     ("story_line.settings", {"id": "l1"}, {"fields": []}, {"title": "主线"}, "故事线「主线」节点模板"),
+    # 设定卡的分类（作者 10-14）：历史对比里没有分类，名字照提议记下的。
+    ("card_category.add", {"card_kind": "concept", "after_id": None}, {"id": "g9", "name": "门派"}, {"siblings": []}, "新分类「门派」"),
+    ("card_category.rename", {"id": "g1", "card_kind": "concept"}, {"name": "角色"}, {"name": "人物"}, "分类「人物」"),
+    ("card_category.move", {"id": "g1", "card_kind": "concept"}, {"after_id": None}, {"name": "人物"}, "分类「人物」"),
+    ("card_category.remove", {"id": "g1", "card_kind": "concept"}, {}, {"name": "人物"}, "分类「人物」"),
+    ("card_category.settings", {"id": "g1", "card_kind": "concept"}, {"template": "出身："}, {"name": "人物"}, "分类「人物」正文模板"),
+    ("card_category.settings", {"id": "g1", "card_kind": "concept"}, {"fields": []}, {"name": "人物"}, "分类「人物」字段"),
+    ("card_category.settings", {"id": "g1", "card_kind": "concept"}, {"description": "人"}, {"name": "人物"}, "分类「人物」描述"),
     ("plan.node.body", {"id": "n1", "type": "plan.node"}, {"body": "新"}, {"title": "查案"}, "计划节点「查案」"),
     ("plan.node.move", {"id": "n1", "after_id": None}, {"after_id": None}, {}, "计划节点「查案」"),
     # 作者 10-07 起新记的挪动（落点三格，可以跨层、跨线）：说的还是挪的是哪个节点。
@@ -297,7 +305,7 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那~~四十七~~五十五类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那~~四十七~~ ~~五十五~~ 六十类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类，D 单加了设定卡分类那五类）：多一类提议忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)

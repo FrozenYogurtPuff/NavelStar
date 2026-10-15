@@ -216,17 +216,28 @@ def _require_category(conn: sqlite3.Connection, category_id: str) -> sqlite3.Row
 
 def create_category(
     package_path: str | Path, kind: str, name: str, template: str = "", description: str = "",
-    fields: Sequence[Mapping[str, Any]] | None = None,
+    fields: Sequence[Mapping[str, Any]] | None = None, category_id: str | None = None,
 ) -> dict[str, Any]:
-    """作者手动建一个分类（往往先写好模板、还没有卡）。没卡也没模板的照样建、留着（作者自己建的）。可以一并带描述、字段表（C2）。"""
+    """作者手动建一个分类（往往先写好模板、还没有卡）。没卡也没模板的照样建、留着（作者自己建的）。可以一并带描述、字段表（C2）。
+
+    `category_id`：照这个 id 建（AI 提议新建分类时提议里就铸好了 id，采纳照它建；撤回删分类时照原 id 建回来，同故事线，作者 10-14
+    分类工具）。不给照旧由这里铸。给了却已经有这个 id 的分类：422（不是同名那种 409）。
+    """
     card_kind = _kind(kind)
     _require_name(name)
+    if category_id is not None and not category_id.strip():
+        raise CategoryConstraintError("category id must not be empty")
     normalized = field_templates.normalize_template(list(fields or []))
     with _write_package(package_path) as conn:
         if conn.execute("SELECT 1 FROM card_category WHERE kind=? AND name=?", (card_kind, name)).fetchone() is not None:
             raise CategoryConflictError("category already exists")
-        category_id = new_ulid()
-        _require_fresh_field_ids(conn, category_id, [str(field["id"]) for field in normalized])
+        if category_id is not None and conn.execute("SELECT 1 FROM card_category WHERE id=?", (category_id,)).fetchone() is not None:
+            raise CategoryConstraintError("a category with this id already exists")
+        # 照给定的 id 建（AI 提议新建 / 撤回删分类）：撤回删分类时卡上留着的这几格的值是它自己的，不算撞（`restoring`）。新建的那一种字段
+        # id 是提议时现铸的，卡上本来就没有值，放过也一样。
+        restoring = category_id is not None
+        category_id = category_id if category_id is not None else new_ulid()
+        _require_fresh_field_ids(conn, category_id, [str(field["id"]) for field in normalized], restoring=restoring)
         position = int(conn.execute(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM card_category WHERE kind=?", (card_kind,)
         ).fetchone()[0])
@@ -243,10 +254,11 @@ def create_category(
 # ---------------------------------------------------------------------------
 
 
-def _require_fresh_field_ids(conn: sqlite3.Connection, category_id: str, field_ids: list[str]) -> None:
+def _require_fresh_field_ids(conn: sqlite3.Connection, category_id: str, field_ids: list[str], *, restoring: bool = False) -> None:
     """新加进这个分类的字段 id 不许在别的分类、故事线的模板里用着、也不许在卡上 / 节点上已经有值（删掉的分类留下的）：值按字段 id 存，
-    撞了就会读到别人的值。故事线那一头同一条（`field_templates.require_fresh_field_ids`）。"""
-    field_templates.require_fresh_field_ids(conn, field_ids, category_id=category_id)
+    撞了就会读到别人的值。故事线那一头同一条（`field_templates.require_fresh_field_ids`）。`restoring`：照原 id 建回一个删掉的分类，
+    卡上留着的值是它自己的（见 `field_templates.require_fresh_field_ids` 的 `held_values_are_own`）。"""
+    field_templates.require_fresh_field_ids(conn, field_ids, category_id=category_id, held_values_are_own=restoring)
 
 
 def _card_keys_with_value(conn: sqlite3.Connection, field_id: str, option_id: str | None = None) -> set[tuple[str, str]]:

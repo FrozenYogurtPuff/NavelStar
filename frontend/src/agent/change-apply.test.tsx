@@ -5462,3 +5462,345 @@ describe("fe-stale-undo · 按下「撤回」到真正写回之间作品变了�
     expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c3/outline") && (one.body ?? "").includes('"text":""'))).toBe(false);
   });
 });
+
+/* ==========================================================================
+ * 设定卡的分类那五类（`card_category.*`，D，作者 10-14）：在真挂载点上采纳、撤回，断真的发出去的那几条 HTTP
+ * ========================================================================== */
+
+describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const REALM: FieldDef = {
+    id: "f-realm",
+    name: "境界",
+    type: "single",
+    options: [
+      { id: "o-lian", label: "练气" },
+      { id: "o-jin", label: "金丹" },
+    ],
+  };
+  const REALM_LIAN_ONLY: FieldDef = { ...REALM, options: [{ id: "o-lian", label: "练气" }] };
+  const SIDE: FieldDef = { id: "f-side", name: "阵营", type: "text", options: [] };
+  const GRADE: FieldDef = { id: "f-grade", name: "品阶", type: "text", options: [] };
+  const NEW_ID = "01ARZ3NDEKTSV4RRFFQ69G5CAT";
+
+  /** 样例书上补几样：「人物」带描述、模板、两格字段，沈砚两格都填了；另加一个一张卡都没用的「空分类」排在最后。 */
+  const CATEGORY_BOOK: Work = {
+    ...work,
+    cardCategories: [
+      ...work.cardCategories.map((one) =>
+        one.id === "cat-person" ? { ...one, description: "人物卡", template: "外貌：", fields: [REALM, SIDE] } : one,
+      ),
+      { id: "cat-empty", kind: "concept", name: "空分类", template: "", position: 4, description: "旧分类", fields: [] },
+    ],
+    concepts: work.concepts.map((card) =>
+      card.id === "k1" ? { ...card, fieldValues: { "f-realm": { "": "o-jin" }, "f-side": { "": "正派" } } } : card,
+    ),
+  };
+  const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+  const categoryIn = (id: string) => session().planWork.cardCategories.find((one) => one.id === id);
+  /** 建分类、删分类回包要的那两格（后端 `create_category` / `delete_category`）；别的写照常回 `{revision}`。 */
+  const categoryReplies = {
+    replyWrite: (method: string, url: string, body: unknown) => {
+      if (method === "POST" && new URL(url, "http://x").pathname.endsWith("/card-categories")) {
+        return { status: 200, body: { revision: 1, id: (body as { id?: string }).id ?? "minted" } };
+      }
+      if (method === "DELETE" && url.includes("/card-categories/")) return { status: 200, body: { revision: 1, cleared: 0 } };
+      return undefined;
+    },
+  };
+  const position = (wire: Wire[], test: (one: Wire) => boolean) => wire.findIndex(test);
+
+  it("新建：照提议里的 id 建（描述、模板、字段一起发），建好排到「人物」后面；采纳记录五格", async () => {
+    const item = structuralItem({
+      kind: "card_category.add",
+      target: { card_kind: "concept", after_id: "cat-person" },
+      payload: { id: NEW_ID, name: "法器", description: "拿在手里用的", template: "来历：", fields: [GRADE] },
+      base: { siblings: ["cat-person", "cat-faction", "cat-object", "cat-place", "cat-empty"] },
+    });
+    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "POST", "/card-categories")).toEqual({
+      kind: "concept",
+      name: "法器",
+      template: "来历：",
+      id: NEW_ID,
+      description: "拿在手里用的",
+      fields: [GRADE],
+    });
+    expect(await sentBody(wire, "PUT", "/card-categories/order")).toEqual({
+      kind: "concept",
+      ids: ["cat-person", NEW_ID, "cat-faction", "cat-object", "cat-place", "cat-empty"],
+    });
+    expect(categoryIn(NEW_ID)).toMatchObject({ name: "法器", description: "拿在手里用的", template: "来历：", fields: [GRADE] });
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({ kind: "cardCategoryAdd", categoryId: NEW_ID, cardKind: "concept", afterId: "cat-person", name: "法器" });
+  });
+
+  it("撤回新建：删掉那个分类，在 …/revert 之前", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const book: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: [
+        ...CATEGORY_BOOK.cardCategories,
+        { id: NEW_ID, kind: "concept", name: "法器", template: "来历：", position: 5, description: "拿在手里用的", fields: [GRADE] },
+      ],
+    };
+    const item = structuralItem({
+      kind: "card_category.add",
+      target: { card_kind: "concept", after_id: "cat-person" },
+      payload: { id: NEW_ID, name: "法器", description: "拿在手里用的", template: "来历：", fields: [GRADE] },
+      base: { siblings: [] },
+      status: "adopted",
+      application: { kind: "cardCategoryAdd", categoryId: NEW_ID, cardKind: "concept", afterId: "cat-person", name: "法器" },
+    });
+    const wire = openChangeList([item], categoryReplies, book);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
+    const removed = position(wire, (one) => one.method === "DELETE" && one.url.includes(`/card-categories/${NEW_ID}`));
+    expect(removed, "分类没有删掉").toBeGreaterThan(-1);
+    expect(removed).toBeLessThan(position(wire, isRevert));
+    expect(categoryIn(NEW_ID)).toBeUndefined();
+  });
+
+  it("改名：PATCH 只带名字，用它的卡跟着改名；撤回改回旧名", async () => {
+    const item = structuralItem({
+      kind: "card_category.rename",
+      target: { id: "cat-place", card_kind: "concept" },
+      payload: { name: "场所" },
+      base: { exists: true, name: "地点", cards: 1 },
+    });
+    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "PATCH", "/card-categories/cat-place")).toEqual({ name: "场所" });
+    expect(session().planWork.concepts.find((one) => one.id === "k4")?.type).toBe("场所");
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({ kind: "cardCategoryRename", categoryId: "cat-place", before: { name: "地点" }, after: { name: "场所" } });
+  });
+
+  it("撤回改名：改回旧名，在 …/revert 之前", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const book: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: CATEGORY_BOOK.cardCategories.map((one) => (one.id === "cat-place" ? { ...one, name: "场所" } : one)),
+      concepts: CATEGORY_BOOK.concepts.map((card) => (card.id === "k4" ? { ...card, type: "场所" } : card)),
+    };
+    const item = structuralItem({
+      kind: "card_category.rename",
+      target: { id: "cat-place", card_kind: "concept" },
+      payload: { name: "场所" },
+      base: { exists: true, name: "地点", cards: 1 },
+      status: "adopted",
+      application: { kind: "cardCategoryRename", categoryId: "cat-place", before: { name: "地点" }, after: { name: "场所" } },
+    });
+    const wire = openChangeList([item], categoryReplies, book);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
+    const back = position(wire, (one) => one.method === "PATCH" && one.url.endsWith("/card-categories/cat-place"));
+    expect(back, "名字没有改回去").toBeGreaterThan(-1);
+    expect(JSON.parse(wire[back].body ?? "{}")).toEqual({ name: "地点" });
+    expect(back).toBeLessThan(position(wire, isRevert));
+  });
+
+  it("挪：PUT 这一类整份先后；采纳记录两侧是 {siblings}", async () => {
+    const item = structuralItem({
+      kind: "card_category.move",
+      target: { id: "cat-place", card_kind: "concept" },
+      payload: { after_id: null },
+      base: { siblings: ["cat-person", "cat-faction", "cat-object", "cat-place", "cat-empty"] },
+    });
+    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "PUT", "/card-categories/order")).toEqual({
+      kind: "concept",
+      ids: ["cat-place", "cat-person", "cat-faction", "cat-object", "cat-empty"],
+    });
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardCategoryMove",
+      categoryId: "cat-place",
+      before: { siblings: ["cat-person", "cat-faction", "cat-object", "cat-place", "cat-empty"] },
+      after: { siblings: ["cat-place", "cat-person", "cat-faction", "cat-object", "cat-empty"] },
+    });
+  });
+
+  it("删：DELETE 那个分类；采纳记录连描述、模板、字段和它排第几一起记", async () => {
+    const item = structuralItem({
+      kind: "card_category.remove",
+      target: { id: "cat-empty", card_kind: "concept" },
+      payload: {},
+      base: { exists: true, name: "空分类", description: "旧分类", template: "", fields: [], position: 4 },
+    });
+    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await adopted(wire, "i1");
+    expect(wire.some((one) => one.method === "DELETE" && one.url.includes("/card-categories/cat-empty"))).toBe(true);
+    expect(categoryIn("cat-empty")).toBeUndefined();
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardCategoryRemove",
+      categoryId: "cat-empty",
+      cardKind: "concept",
+      name: "空分类",
+      description: "旧分类",
+      template: "",
+      fields: [],
+      position: 4,
+    });
+  });
+
+  it("撤回删分类：照原 id、原样建回来，放回原来那一格（POST 之后跟一笔 PUT order），都在 …/revert 之前", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const book: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: CATEGORY_BOOK.cardCategories
+        .filter((one) => one.id !== "cat-place")
+        .map((one) => (one.position > 3 ? { ...one, position: one.position - 1 } : one)),
+      concepts: CATEGORY_BOOK.concepts.map((card) => (card.id === "k4" ? { ...card, type: "" } : card)),
+    };
+    const item = structuralItem({
+      kind: "card_category.remove",
+      target: { id: "cat-place", card_kind: "concept" },
+      payload: {},
+      base: { exists: true, name: "地点", description: "", template: "", fields: [], position: 3 },
+      status: "adopted",
+      application: {
+        kind: "cardCategoryRemove",
+        categoryId: "cat-place",
+        cardKind: "concept",
+        name: "地点",
+        description: "城里的地方",
+        template: "方位：",
+        fields: [SIDE],
+        position: 3,
+      },
+    });
+    const wire = openChangeList([item], categoryReplies, book);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
+    const created = position(wire, (one) => one.method === "POST" && new URL(one.url, "http://x").pathname.endsWith("/card-categories"));
+    expect(created, "分类没有建回来").toBeGreaterThan(-1);
+    expect(JSON.parse(wire[created].body ?? "{}")).toEqual({
+      kind: "concept",
+      name: "地点",
+      template: "方位：",
+      id: "cat-place",
+      description: "城里的地方",
+      fields: [SIDE],
+    });
+    const ordered = position(wire, (one) => one.method === "PUT" && one.url.includes("/card-categories/order"));
+    expect(ordered).toBeGreaterThan(created);
+    expect(JSON.parse(wire[ordered].body ?? "{}")).toEqual({
+      kind: "concept",
+      ids: ["cat-person", "cat-faction", "cat-object", "cat-place", "cat-empty"],
+    });
+    expect(ordered).toBeLessThan(position(wire, isRevert));
+  });
+
+  it("改正文模板：PATCH 只带模板（走合并器，落定才记）；采纳记录前后是那一格", async () => {
+    const item = structuralItem({
+      kind: "card_category.settings",
+      target: { id: "cat-person", card_kind: "concept" },
+      payload: { template: "外貌：\n来历：" },
+      base: { exists: true, name: "人物", description: "人物卡", template: "外貌：", fields: [REALM, SIDE] },
+    });
+    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    await screen.findByRole("button", { name: "应用" });
+    // 卡上是那一段字的前后（同章纲那一类，收着时是改动那一截），提议加的那一行在卡上。
+    expect(rowOf(item.rationale).textContent).toContain("来历：");
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "PATCH", "/card-categories/cat-person")).toEqual({ template: "外貌：\n来历：" });
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardCategorySettings",
+      categoryId: "cat-person",
+      before: { template: "外貌：" },
+      after: { template: "外貌：\n来历：" },
+      droppedValues: [],
+    });
+  });
+
+  it("改字段表会清掉值：卡上说清会清掉几张卡；采纳带 dropValues 发，本地那几格跟着清；记录逐格记原来的值", async () => {
+    const item = structuralItem({
+      kind: "card_category.settings",
+      target: { id: "cat-person", card_kind: "concept" },
+      payload: { fields: [REALM_LIAN_ONLY] },
+      base: {
+        exists: true,
+        name: "人物",
+        description: "人物卡",
+        template: "外貌：",
+        fields: [REALM, SIDE],
+        impact: {
+          cards: 1,
+          fields: [{ id: "f-side", name: "阵营", cards: 1 }],
+          options: [{ fieldId: "f-realm", fieldName: "境界", optionId: "o-jin", label: "金丹", cards: 1 }],
+        },
+      },
+    });
+    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    await screen.findByRole("button", { name: "应用" });
+    expect(rowOf(item.rationale).textContent).toContain("会清掉 1 张卡上的值：「阵营」1 张卡、「境界」的选项「金丹」1 张卡");
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "PATCH", "/card-categories/cat-person")).toEqual({ fields: [REALM_LIAN_ONLY], dropValues: true });
+    expect(session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues).toEqual({});
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardCategorySettings",
+      categoryId: "cat-person",
+      before: { fields: [REALM, SIDE] },
+      after: { fields: [REALM_LIAN_ONLY] },
+      droppedValues: [
+        { cardKind: "concept", cardId: "k1", fieldId: "f-realm", timePointId: null, value: "o-jin" },
+        { cardKind: "concept", cardId: "k1", fieldId: "f-side", timePointId: null, value: "正派" },
+      ],
+    });
+  });
+
+  it("撤回改字段表：先写回原来的字段表，再把清掉的那几格写回那张卡（PUT field-values），都在 …/revert 之前；本地那几格回来了", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const book: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: CATEGORY_BOOK.cardCategories.map((one) => (one.id === "cat-person" ? { ...one, fields: [REALM_LIAN_ONLY] } : one)),
+      concepts: CATEGORY_BOOK.concepts.map((card) => (card.id === "k1" ? { ...card, fieldValues: {} } : card)),
+    };
+    const item = structuralItem({
+      kind: "card_category.settings",
+      target: { id: "cat-person", card_kind: "concept" },
+      payload: { fields: [REALM_LIAN_ONLY] },
+      base: { exists: true, name: "人物", description: "人物卡", template: "外貌：", fields: [REALM, SIDE] },
+      status: "adopted",
+      application: {
+        kind: "cardCategorySettings",
+        categoryId: "cat-person",
+        before: { fields: [REALM, SIDE] },
+        after: { fields: [REALM_LIAN_ONLY] },
+        droppedValues: [
+          { cardKind: "concept", cardId: "k1", fieldId: "f-realm", timePointId: null, value: "o-jin" },
+          { cardKind: "concept", cardId: "k1", fieldId: "f-side", timePointId: null, value: "正派" },
+        ],
+      },
+    });
+    const wire = openChangeList([item], categoryReplies, book);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
+    const fields = position(wire, (one) => one.method === "PATCH" && one.url.endsWith("/card-categories/cat-person"));
+    const cells = position(wire, (one) => one.method === "PUT" && one.url.endsWith("/cards/concept/k1/field-values"));
+    expect(fields, "字段表没有写回").toBeGreaterThan(-1);
+    expect(JSON.parse(wire[fields].body ?? "{}")).toEqual({ fields: [REALM, SIDE] });
+    expect(cells, "清掉的那几格没有写回").toBeGreaterThan(fields);
+    expect(JSON.parse(wire[cells].body ?? "{}")).toEqual({ timePointId: null, values: { "f-realm": "o-jin", "f-side": "正派" } });
+    expect(cells).toBeLessThan(position(wire, isRevert));
+    expect(session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues).toEqual({
+      "f-realm": { "": "o-jin" },
+      "f-side": { "": "正派" },
+    });
+  });
+});

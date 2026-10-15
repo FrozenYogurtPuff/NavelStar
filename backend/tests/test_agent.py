@@ -1975,6 +1975,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "list_card_categories": (agent_module.list_card_categories_tool, {}),
         "propose_outline": (agent_module.propose_outline_tool, {"scope": "chapter", "id": "c1", "outline": "新章纲", "rationale": "r"}),
         "propose_story_line": (agent_module.propose_story_line_tool, {"action": "rename", "id": "l1", "title": "新主线", "color": None, "after_id": None, "rationale": "r"}),
+        "propose_card_category": (agent_module.propose_card_category_tool, {"action": "add", "kind": "concept", "id": None, "name": "门派", "after_id": None, "rationale": "r", "description": None, "template": None, "fields": None}),
         "propose_volume": (agent_module.propose_volume_tool, {"action": "rename", "id": "v1", "title": "新卷名", "outline": None, "after_id": None, "rationale": "r"}),
         "find_style_examples": (agent_module.find_style_examples_tool, {"query": "夜", "limit": 3}),
         "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
@@ -2177,8 +2178,8 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
-    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）。
-    assert len(contract["kinds"]) == 55
+    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：10-15 D 单加了设定卡分类那五类（card_category.*）。
+    assert len(contract["kinds"]) == 60
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {
@@ -2796,7 +2797,8 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         recorded.append(deps.tool_calls[0]["name"])
 
     # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）；~~30~~：10-06 加了 list_card_categories（设定卡的分类和模板）；
-    # ~~31~~：10-12 加了 decide_proposals（照作者的话采纳 / 拒绝之前的提议）；~~32~~：10-15 加了 propose_note（G 单，笔记和笔记文件夹）。
+    # ~~31~~：10-12 加了 decide_proposals（照作者的话采纳 / 拒绝之前的提议）；~~32~~：10-15 加了 propose_note（G 单，笔记和笔记文件夹）；
+    # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）。
     assert len(recorded) == 33
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十三个名字写死了工具名和参数"
@@ -3552,7 +3554,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
     # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories；~~31~~：10-12 加了 decide_proposals；
-    # ~~32~~：10-15 加了 propose_note（G 单）。
+    # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）。
     assert isinstance(tools, list) and len(tools) == 33
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",

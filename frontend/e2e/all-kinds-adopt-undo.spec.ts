@@ -15,7 +15,8 @@ import { startSampleWorld, type World } from "./lib/world";
  * `plan.node.fields`，外加 `plan.node.move`——它原来就在那 45 类里，CONTROL 10-07 把它的 `proposalKind` 从 `null` 改成它自己，
  * 好让这里逐类「应用 → 撤回 → 再应用」走到挪动，同层、跨线各一条；45 → 46、32 → 33 是改设定卡的字段值 `card.field_values`，
  * C2 A 步，作者 10-10；46 → 47、33 → 34 是改故事线的作用描述 / 节点模板 `story_line.settings`，C2 B 步；47 → 55、34 → 42 是笔记、
- * 笔记文件夹那 8 类，G 单，作者 10-15）。
+ * 笔记文件夹那 8 类，G 单，作者 10-15；55 → 60、42 → 47 是设定卡的分类
+ * `card_category.*` 那五类，D 单，作者 10-14 分类工具）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -86,6 +87,15 @@ const PROPOSALS = [
     字段 id（提议里铸好的）。
   */
   { kind: "story_line.settings" },
+  /*
+    设定卡的分类（作者 10-14，`propose_card_category`）：各落在夹具先建的那几个专用空分类上（`backend/e2e_fixture.py` 的 `T11_CATEGORIES`），
+    逐类「应用 → 撤回」互不牵连。标题名是分类名（改名是「旧名 → 新名」），都是夹具定死的。
+  */
+  { kind: "card_category.add", title: "T11样例分类" },
+  { kind: "card_category.rename", title: "T11待改名的分类 → T11待改名的分类（T11）" },
+  { kind: "card_category.move", title: "T11待挪的分类" },
+  { kind: "card_category.remove", title: "T11待删的分类" },
+  { kind: "card_category.settings", title: "T11待改模板的分类" },
   { kind: "volume.add", title: "T11样例卷" },
   { kind: "volume.rename" },
   { kind: "volume.move" },
@@ -410,6 +420,8 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     // 笔记、笔记文件夹（G 单，作者 10-15）。
     "note.add", "note.edit", "note.move", "note.remove",
     "note.folder.add", "note.folder.move", "note.folder.remove", "note.folder.rename",
+    // 设定卡的分类（作者 10-14）。
+    "card_category.add", "card_category.move", "card_category.remove", "card_category.rename", "card_category.settings",
   ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
@@ -419,7 +431,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("55 类样例闭集：42 类可应用", async ({ page, fixture }) => {
+test("60 类样例闭集：47 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);

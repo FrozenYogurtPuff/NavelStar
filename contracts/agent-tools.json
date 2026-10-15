@@ -214,5 +214,16 @@
   ],
   "decide_proposals": [
     "decisions"
+  ],
+  "propose_card_category": [
+    "action",
+    "kind",
+    "id",
+    "name",
+    "after_id",
+    "rationale",
+    "description",
+    "template",
+    "fields"
   ]
 }

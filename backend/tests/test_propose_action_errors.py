@@ -70,6 +70,11 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     "propose_volume": {
         "add": {"title"}, "rename": {"id", "title"}, "move": {"id"}, "remove": {"id"},
     },
+    # 设定卡的分类（作者 10-14）。
+    "propose_card_category": {
+        "add": {"kind", "name"}, "rename": {"id", "name"}, "move": {"id"}, "remove": {"id"},
+        "set_description": {"id", "description"}, "set_template": {"id", "template"}, "set_fields": {"id", "fields"},
+    },
     "propose_text_ref": {
         "add": {"node_id", "from_chapter_id", "to_chapter_id"},
         "update": {"node_id", "ref_id", "from_chapter_id", "to_chapter_id"},
@@ -96,6 +101,7 @@ EMPTY: dict[str, dict[str, Any]] = {
     "propose_beat_structure": {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None},
     "propose_story_line": {"id": None, "title": None, "color": None, "after_id": None},
     "propose_volume": {"id": None, "title": None, "outline": None, "after_id": None},
+    "propose_card_category": {"kind": None, "id": None, "name": None, "after_id": None, "description": None, "template": None, "fields": None},
     "propose_text_ref": {"node_id": None, "ref_id": None, "from_chapter_id": None, "from_beat_id": None, "to_chapter_id": None, "to_beat_id": None, "time_point_id": None},
     "propose_note": {"id": None, "body": None, "folder_id": None, "title": None, "parent_id": None},
 }

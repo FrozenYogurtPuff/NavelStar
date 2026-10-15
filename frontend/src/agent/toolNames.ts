@@ -74,6 +74,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   propose_chapter: "章提议",
   propose_outline: "章纲 / 卷纲提议",
   propose_story_line: "故事线提议",
+  // 设定卡的分类（D，作者 10-14）：新建、改名、挪、删、改描述 / 正文模板 / 字段，同故事线那一族一个族名。「读设定卡分类」那一个是读，这一个是提议。
+  propose_card_category: "设定卡分类提议",
   propose_volume: "卷提议",
   propose_chapter_structure: "章结构提议",
   propose_beat: "节拍提议",

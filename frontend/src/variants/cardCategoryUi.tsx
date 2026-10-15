@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { LiveFaint, LiveRowMark } from "../liveShadow";
 import type { CardKind } from "../session";
 import type { CardCategory } from "../types";
-import { LiveCell } from "./liveShadowUi";
+import { LiveWholeDiff } from "./CardFieldValues";
 
 /**
  * 设定卡分类、关系的值那几样共用的小件（作者 10-06，order-fe-card-categories）：
@@ -96,7 +96,9 @@ export function RelationArrow({
 /**
  * 行上的分类小标签。分类空着、也没在画改分类的影子，就不挂（作者：「每行带分类小标签（空就不挂）」）。
  *
- * live 正画着改分类（`cardType` 那一格）时画逐字 diff——从空改成有、从有改成空也一样画（那一格前后有一边是空串，diff 就是整段绿 / 整段红）。
+ * live 正画着改分类（`cardType` 那一格）时画前后，**整格换**：「人物」划掉、「人物关系」绿（同卡上分类那一格，`VariantA.tsx` 的
+ * `CardCategorySlot`；同字段值那几格，`LiveWholeDiff`）。~~逐字 diff~~：「人物」→「人物关系」逐字画读成「人物」后面多了「关系」两个字，像是
+ * 在名字上添了字，而它说的是换成另一个分类（fe 留下的尾巴，D 收）。空着的那一侧写「未分类」（同那一格空着时的叫法），从空改成有也挂上标签。
  *
  * 最宽 9rem，**也不宽过它那一格**（`max-w-[min(9rem,100%)]`），放不下就截成「…」。~~只封 9rem~~：世界观清单 10-12 起能拖到 180（返修
  * 拿掉了那一页 224 的夹），那一行的字只剩 43px 宽，「组织机构」这样四个字的标签 60px、又不缩，伸出那一格 17px，正好压在悬停出来的 ↗ 底下
@@ -111,16 +113,25 @@ export function CategoryTag({
   name: string;
   mark?: LiveRowMark & LiveFaint;
 }) {
-  const changing = mark?.of === "changed" && mark.fields.some((one) => one.key === "cardType");
-  if (name === "" && !changing) return null;
+  const changing = mark?.of === "changed" ? mark.fields.find((one) => one.key === "cardType") : undefined;
+  if (name === "" && changing === undefined) return null;
   return (
     <span
       data-category-tag={kind}
       className={`inline-block max-w-[min(9rem,100%)] shrink-0 truncate rounded-full px-2 py-px align-middle text-[11px] font-medium leading-4 ${TAG_TONE[kind]}`}
     >
-      <LiveCell mark={mark} field="cardType">
-        {name}
-      </LiveCell>
+      {changing === undefined ? (
+        name
+      ) : (
+        <LiveWholeDiff
+          diff={{
+            ...changing,
+            faint: mark?.faint,
+            before: changing.before === "" ? UNCATEGORIZED : changing.before,
+            after: changing.after === "" ? UNCATEGORIZED : changing.after,
+          }}
+        />
+      )}
     </span>
   );
 }

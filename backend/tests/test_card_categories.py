@@ -611,18 +611,20 @@ def test_list_card_categories_shows_names_templates_counts_and_uncategorized(see
     assert client.post("/concepts", json={"id": CONCEPT_A, "title": "无名氏", "type": ""}).status_code == 200
     assert client.patch("/relations/rel1", json={"type": "人物关系"}).status_code == 200
     returns = _dispatch(seeded, monkeypatch, "list-categories", [("list_card_categories", {})])
+    # 每个分类带它的 id（作者 10-14 分类工具：propose_card_category 改名、挪、删、改设置要指它）；id 是建书时铸的，从清单里认。
+    ids = {(row["kind"], row["name"]): row["id"] for row in client.get("/card-categories").json()["cardCategories"]}
     assert returns == [{
         "concept": {
             "categories": [
-                {"name": "人物", "description": "", "template": "籍贯：\n性情：", "fields": [], "card_count": 2, "declared": True},
-                {"name": "势力", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
-                {"name": "物件", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
-                {"name": "地点", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
+                {"id": ids["concept", "人物"], "name": "人物", "description": "", "template": "籍贯：\n性情：", "fields": [], "card_count": 2, "declared": True},
+                {"id": ids["concept", "势力"], "name": "势力", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
+                {"id": ids["concept", "物件"], "name": "物件", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
+                {"id": ids["concept", "地点"], "name": "地点", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True},
             ],
             "uncategorized": 1,
         },
         "relation": {
-            "categories": [{"name": "人物关系", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True}],
+            "categories": [{"id": ids["relation", "人物关系"], "name": "人物关系", "description": "", "template": "", "fields": [], "card_count": 1, "declared": True}],
             "uncategorized": 1,
         },
     }]

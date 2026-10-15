@@ -605,6 +605,8 @@ class CardCategoryCreate(StrictRequest):
     template: str = ""
     description: str | None = None
     fields: list[FieldDefBody] | None = None
+    # 照这个 id 建（AI 提议新建分类、撤回删分类时用，作者 10-14 分类工具）；不给后端铸。
+    id: str | None = None
 
 
 class CardCategoryPatch(StrictRequest):
@@ -2108,7 +2110,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def post_card_category(body: CardCategoryCreate, package: str | None = None) -> dict[str, Any]:
         return create_category(
             str(selected_package(package)), body.kind, body.name, body.template, body.description or "",
-            [field.model_dump() for field in body.fields or []],
+            [field.model_dump() for field in body.fields or []], category_id=body.id,
         )
 
     @app.post(

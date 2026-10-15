@@ -123,7 +123,7 @@ def _new(word: str, key: str = "title") -> Subject:
     return lambda target, payload, base, state: _named(f"新{word}", _str(payload, key) or "")
 
 
-# ~~四十七类~~五十五类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类；`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
+# ~~四十七类~~ ~~五十五类~~ 六十类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类，D 单加了设定卡分类那五类；`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
 # （`agent_tools.py` 的 `propose_*`）：正文、章纲是 snake_case 的 `chapter_id`，结构那几类是 camelCase。
 SUBJECTS: dict[str, Subject] = {
     "text.replace": lambda t, p, b, s: _chapter(s, t.get("chapter_id"), "正文"),
@@ -195,6 +195,15 @@ SUBJECTS: dict[str, Subject] = {
     ),
     "note.folder.move": lambda t, p, b, s: _existing(s, "noteFolder", "笔记文件夹", t.get("folderId"), None),
     "note.folder.remove": lambda t, p, b, s: _existing(s, "noteFolder", "笔记文件夹", t.get("folderId"), _str(b, "title")),
+    # 设定卡的分类（作者 10-14 分类工具）：历史对比里没有分类这一样，名字从提议记下的那一份里取（base.name，新建的是 payload.name）。
+    "card_category.add": _new("分类", "name"),
+    "card_category.rename": lambda t, p, b, s: None if _str(b, "name") is None else _named("分类", _str(b, "name") or ""),
+    "card_category.move": lambda t, p, b, s: None if _str(b, "name") is None else _named("分类", _str(b, "name") or ""),
+    "card_category.remove": lambda t, p, b, s: None if _str(b, "name") is None else _named("分类", _str(b, "name") or ""),
+    "card_category.settings": lambda t, p, b, s: _aspect(
+        None if _str(b, "name") is None else _named("分类", _str(b, "name") or ""),
+        "字段" if "fields" in p else "正文模板" if "template" in p else "描述",
+    ),
 }
 
 

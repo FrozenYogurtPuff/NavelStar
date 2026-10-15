@@ -96,6 +96,7 @@ import {
 import { cardPickerRows, rowCard } from "../cardDirectory";
 import { cardContext, type CardKind } from "../cardTemplates";
 import type {
+  CardCategory,
   Chapter,
   FieldValue,
   ManuscriptSelection,
@@ -164,7 +165,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey, categoryNameOf, failedProposals, nodeValuesDropped, sameSpotRuns } from "../changeList";
+import { cardDescriptionKey, cardValuesDropped, categoryNameOf, failedProposals, nodeValuesDropped, sameSpotRuns } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
@@ -2420,6 +2421,9 @@ function CollabTab({
           // 故事线（单子 fe-pending-names）：「过程」里线那几句（改名 / 挪 / 删 / 改设置）借这一张查（`toolSummary` 的 `chapterName`），
           // ~~只查章和卷~~——书里有的线也查不到，一律说成「书里没有的一条故事线」。
           session.planWork.lines.find((item) => item.id === chapterId)?.title ??
+          // 设定卡的分类（D）：「过程」里分类那一句借这一条查分类名（同卷名借它，`toolSummary.ts` 的 `propose_card_category`）。分类 id 和章、卷、
+          // 线的 id 是不同的 ULID，撞不上；`null` 照旧只在几样都查不到时才回。
+          session.planWork.cardCategories.find((item) => item.id === chapterId)?.name ??
           null),
     [chapters, session.planWork],
   );
@@ -3320,6 +3324,9 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       cardFieldValuesAt,
       note: noteNow,
       noteFolder: noteFolderNow,
+      // 设定卡的分类那几类（D）：删分类只对一张卡都没用的开放，改名的卡上说几张卡跟着改——数这一类里分类是这个名字的卡。
+      categoryCardCount: (kind, name) =>
+        (kind === "concept" ? planWork.concepts : planWork.relations).filter((card) => card.type === name).length,
     };
 }
 
@@ -3689,6 +3696,33 @@ function ChangeListTab({
     const slot = rest.length === rows.length ? null : positionAfterByPosition(rest, afterId);
     if (slot === null) return null;
     const order = [...rest].sort((a, b) => a.position - b.position).map((one) => one.id);
+    order.splice(slot, 0, id);
+    return order;
+  };
+
+  /**
+   * 新建（或照原样建回）一个分类之后这一类的整份先后（D）：这一类现在那一组按清单的先后，把它插在 `afterId` 后面（`null` = 最前）、或者插回第
+   * `position` 格。落点那一个分类已经不在、槽号插不进去回 `null`，同 `orderAfter`：判定那一层判过，走到这里是判定之后那一刻刚被删掉。
+   */
+  const categoryOrderWith = (
+    categories: readonly CardCategory[],
+    kind: CardCategory["kind"],
+    id: string,
+    at: { afterId: string | null } | { position: number },
+  ): string[] | null => {
+    const order = categories
+      .filter((one) => one.kind === kind && one.id !== id)
+      .sort((a, b) => a.position - b.position)
+      .map((one) => one.id);
+    let slot: number;
+    if ("position" in at) slot = at.position;
+    else if (at.afterId === null) slot = 0;
+    else {
+      const index = order.indexOf(at.afterId);
+      if (index < 0) return null;
+      slot = index + 1;
+    }
+    if (slot > order.length) return null;
     order.splice(slot, 0, id);
     return order;
   };
@@ -4361,6 +4395,87 @@ function ChangeListTab({
         }
         if (apply.to === "volumeRemove") {
           return session.deleteVolume(apply.volumeId) ?? true;
+        }
+
+        /*
+         * 设定卡的分类那五类（D，作者 10-14），加撤回里才有的两支（照原样建回删掉的分类、写回改字段表清掉的值）。全走 `session.*`——作者在世界观
+         * 左栏分类那一段改走的那几条（规格 §6.7）。「排在谁后面」拼成这一类整份先后在这一层做一次（`categoryOrderWith` / `orderAfter`），会话那一层
+         * 只认整份先后（`PUT /card-categories/order` 要这一类全部分类，同 `relocateChapter` 的分工）。落点那一条已经不在（判定之后刚被删）回 `false`。
+         */
+        if (apply.to === "cardCategoryAdd" || apply.to === "cardCategoryRestore") {
+          // 新建一个分类，照提议里铸好的 id（撤回删分类时是原来那个 id），连描述、正文模板、字段表（字段连 id 原样）一起建，建好排到该在的那一格。
+          const order = categoryOrderWith(
+            planWork.cardCategories,
+            apply.cardKind,
+            apply.id,
+            apply.to === "cardCategoryAdd" ? { afterId: apply.afterId } : { position: apply.position },
+          );
+          if (order === null) return false;
+          return (
+            session.createCardCategory(apply.cardKind, apply.name, apply.template, {
+              id: apply.id,
+              description: apply.description,
+              fields: apply.fields,
+              order,
+            }) ?? true
+          );
+        }
+        if (apply.to === "cardCategoryRename") {
+          return session.renameCardCategory(apply.id, apply.name) ?? true;
+        }
+        if (apply.to === "cardCategoryMove") {
+          const category = planWork.cardCategories.find((one) => one.id === apply.id);
+          if (category === undefined) return { why: "这个分类已经不在了", wait: false };
+          const order = orderAfter(planWork.cardCategories.filter((one) => one.kind === category.kind), apply.id, apply.afterId);
+          if (order === null) return false;
+          // 照发，排在原处也发（`always`）：提议说的就是「排到那儿」，一笔不发这一条就记不成已采纳（`settleWork` 等不到落定）。
+          session.orderCardCategories(category.kind, order, { always: true });
+          return true;
+        }
+        // 删一个分类（采纳「分类删除」、撤回「分类新增」）：判定那一层只在一张卡都没用它时才给这一支，用它的卡变成未分类那件事不会发生。
+        if (apply.to === "cardCategoryRemove") {
+          return session.deleteCardCategory(apply.id) ?? true;
+        }
+        /*
+          改分类的设置（`card_category.settings`）：描述走 `setCardCategoryDescription`、正文模板走 `setCardCategoryTemplate`、字段表走
+          `setCardCategoryFields`——作者在分类编辑那一块改走的那三条。换字段表要清掉卡上的值（删了有值的字段 / 选项）就带 `dropValues`：提议卡上说清了
+          会清掉几张卡上的值，作者点采纳就是确认（同作者自己在分类编辑里点「删掉」）。清不清掉只问 `cardValuesDropped` 一份（采纳记录的
+          `droppedValues` 也是它算的）。
+        */
+        if (apply.to === "cardCategorySettings") {
+          const category = planWork.cardCategories.find((one) => one.id === apply.id);
+          if (category === undefined) return { why: "这个分类已经不在了", wait: false };
+          if (apply.fields !== undefined) {
+            const cards = category.kind === "concept" ? planWork.concepts : planWork.relations;
+            const drops = cardValuesDropped(cards, category.kind, category.fields, apply.fields).length > 0;
+            const refused = session.setCardCategoryFields(apply.id, apply.fields, drops ? { dropValues: true } : undefined);
+            if (refused !== undefined) return refused;
+          }
+          if (apply.description !== undefined) return session.setCardCategoryDescription(apply.id, apply.description) ?? true;
+          if (apply.template !== undefined) return session.setCardCategoryTemplate(apply.id, apply.template) ?? true;
+          return true;
+        }
+        /*
+          撤回一条「改分类的设置」：先写回字段表（卡上的值按卡的分类的字段表校验，字段表里还没有那一格就写不进去），再写回描述 / 正文模板，最后把
+          换字段表时清掉的那几格按「卡 + 哪一刻」写回去（`restore`，判定那一层只给了卡还在这个分类里、那一格还是采纳留下的样子的那几格）。
+        */
+        if (apply.to === "cardCategorySettingsRestore") {
+          if (apply.fields !== undefined) {
+            const refused = session.setCardCategoryFields(apply.id, apply.fields);
+            if (refused !== undefined) return refused;
+          }
+          if (apply.description !== undefined) {
+            const refused = session.setCardCategoryDescription(apply.id, apply.description);
+            if (refused !== undefined) return refused;
+          }
+          if (apply.template !== undefined) {
+            const refused = session.setCardCategoryTemplate(apply.id, apply.template);
+            if (refused !== undefined) return refused;
+          }
+          for (const one of apply.restore) {
+            session.writeCardFieldValues(one.cardKind, one.cardId, one.timePointId, one.values);
+          }
+          return true;
         }
 
         // 关系那两条。

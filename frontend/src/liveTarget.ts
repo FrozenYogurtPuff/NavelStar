@@ -42,7 +42,7 @@
 
 import type { ChangeItemView } from "./api/writes";
 import type { ChangeApply, ChangeDetail, Fields, StructureLine, StructureUnit, WorkText } from "./changeList";
-import { assess, beatAddShownAfter, beatMoveShows, parseApplication, textPlacement } from "./changeList";
+import { assess, beatAddShownAfter, beatMoveShows, categoryGroup, parseApplication, textPlacement } from "./changeList";
 import type { FieldDef, FieldValue, PlanPane, SettingView, Surface, WorldPane } from "./types";
 
 /* ==========================================================================
@@ -109,10 +109,17 @@ export type LivePlace =
       page: Extract<Surface, "world">;
       worldPane: Extract<WorldPane, "setting">;
       /**
-       * `setSettingView`。`"category"` 那一档是分类那一段（作者 10-06），分类清单 AI 不提议（spec「live mode」最后一条），没有哪一类提议落在它
-       * 上面。~~`"now"`（「此刻」总览）~~：那一格 10-06 退成了「仅显示此刻」勾选框。
+       * `setSettingView`。`"category"` 那一档是分类那一段（作者 10-06），设定卡分类那五类提议（`card_category.*`，D，作者 10-14）落在它上面。
+       * ~~分类清单 AI 不提议（spec「live mode」最后一条），没有哪一类提议落在它上面，写死 `Exclude<SettingView, "category">`~~——D 推翻了那一条。
+       * ~~`"now"`（「此刻」总览）~~：那一格 10-06 退成了「仅显示此刻」勾选框。
        */
-      settingView: Exclude<SettingView, "category">;
+      settingView: SettingView;
+      /**
+       * `setCardCategoryId`：分类那一段中间打开哪一个分类（只有 `settingView: "category"` 那几类带这一格）。「分类新增」那一条给的是提议里铸好的
+       * 那个 id——它还不在书里，中间那一块照提议画一份绿的（`WorldSettingRail.tsx` 的 `CategoryEditor`），左栏那一行绿影跟着标成选中。
+       * `null` = 不动作者当前打开的那一个。
+       */
+      cardCategoryId?: string | null;
       /** `setConceptId` */
       conceptId: string | null;
       /** `setRelationId` */
@@ -192,6 +199,8 @@ export type LiveSlot =
   /** 故事线、卷（提议卡 fe-newkinds）：全书各一组，没有分组这一维（同参考资料）。 */
   | { in: "storyLines"; afterId: string | null }
   | { in: "volumes"; afterId: string | null }
+  /** 设定卡的分类（D）：概念、关系各一组（世界观左栏「分类」那一段的两组），组里按清单的先后。 */
+  | { in: "cardCategories"; kind: "concept" | "relation"; afterId: string | null }
   /**
    * 一个计划节点的对应正文那一组（作者 10-05）。加的那一段排在最后，所以 `afterId` 是这个节点现在最后那一段；删的那一段
    * 是它前面那一段（`null` 是它排在第一处）。
@@ -226,7 +235,17 @@ export type LivePaint =
    * 和上面分开，是因为它不在正文里——没有章、没有偏移，下游画的是那个 textarea 的
    * 前后对照，不是正文上的一段。
    */
-  | { of: "value"; subject: string; before: string; after: string }
+  | {
+      of: "value";
+      subject: string;
+      before: string;
+      after: string;
+      /**
+       * 这一整块字是那条记录上的**哪一格**：只有设定卡分类那一类（`card_category.settings`，D）带——一个分类上有两格整块字（描述、正文模板），
+       * 分类编辑那一块按它画在对应那一框的位置上。别的类一条记录只有一格整块字，不带。
+       */
+      cell?: "description" | "template";
+    }
   /**
    * 结构族：几行字段的旧值 → 新值，外加位置。
    *
@@ -736,7 +755,30 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
     // 改故事线的作用描述 / 节点模板（C2 B 步）：跳到那条线，线的抬头上说清改了什么（`outline/LineSettingsLive.tsx`）。
     case "storyLineSettings":
       return { page: "plan", planPane: "tree", lineId: apply.id, nodeId: null };
+
+    /*
+     * ---- 设定卡的分类（D）：世界观左栏「分类」那一段，中间打开那个分类 ----
+     * 新建那一条也打开它（提议里铸好的 id）：它还不在书里，中间那一块照提议画一份绿的（`LivePlace` 的 `cardCategoryId` 那一段）。
+     */
+    case "cardCategoryAdd":
+    case "cardCategoryRename":
+    case "cardCategoryMove":
+    case "cardCategoryRemove":
+    case "cardCategorySettings":
+      return categoryPlace(apply.id);
   }
+}
+
+/** 分类那一段那一支，写一次省得上面重复。 */
+function categoryPlace(categoryId: string): LivePlace {
+  return {
+    page: "world",
+    worldPane: "setting",
+    settingView: "category",
+    conceptId: null,
+    relationId: null,
+    cardCategoryId: categoryId,
+  };
 }
 
 /** 节拍那几类的落点：章 id 只有去书里查，`apply` 上没有。 */
@@ -973,6 +1015,23 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
       return { from: { in: "volumes", afterId: now.afterId }, to: null };
     }
 
+    /* ---- 设定卡的分类（D）：同一类那一组，原位置去书里查（同故事线） ---- */
+    case "cardCategoryRename":
+    case "cardCategorySettings":
+      return NOWHERE;
+    case "cardCategoryAdd":
+      return { from: null, to: { in: "cardCategories", kind: apply.cardKind, afterId: apply.afterId } };
+    case "cardCategoryMove": {
+      const now = categorySlot(apply.id, work);
+      if (now === null) return null;
+      return { from: now, to: { ...now, afterId: apply.afterId } };
+    }
+    case "cardCategoryRemove": {
+      const now = categorySlot(apply.id, work);
+      if (now === null) return null;
+      return { from: now, to: null };
+    }
+
     /* ---- 对应正文：改是原地改；加排在这个节点最后；删的那一段原位置去书里查 ---- */
     case "planNodeRefUpdate":
       return NOWHERE;
@@ -991,6 +1050,18 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
       return { from: { in: "textRefs", nodeId: apply.nodeId, afterId: at > 0 ? refs[at - 1].id : null }, to: null };
     }
   }
+}
+
+/**
+ * 一个分类现在在哪：哪一类、排在哪个分类后面（同一类那一组按清单的先后）。查不到回 `null`。「排在谁后面」的算术只有 `changeList.ts` 的
+ * `categoryGroup` 那一份先后，这里只是取它前面那一个。
+ */
+function categorySlot(categoryId: string, work: WorkText): Extract<LiveSlot, { in: "cardCategories" }> | null {
+  const category = (work.cardCategories ?? []).find((one) => one.id === categoryId);
+  if (category === undefined) return null;
+  const order = categoryGroup(work.cardCategories, category.kind).map((one) => one.id);
+  const at = order.indexOf(categoryId);
+  return { in: "cardCategories", kind: category.kind, afterId: at > 0 ? order[at - 1] : null };
 }
 
 /* ==========================================================================
@@ -1033,8 +1104,8 @@ function paintOf(
         proposed: detail.proposed,
       };
     }
-    // 节点正文、卡面描述：一整格字的前后，不在正文里。
-    return { of: "value", subject: subjectOf(apply), before: detail.current, after: detail.proposed };
+    // 节点正文、卡面描述：一整格字的前后，不在正文里。分类的描述 / 正文模板（D）另带是哪一格（`cell`）。
+    return { of: "value", subject: subjectOf(apply), before: detail.current, after: detail.proposed, ...cellOf(apply) };
   }
 
   const slots = slotsOf(apply, work);
@@ -1062,6 +1133,13 @@ function nodeValuesOf(apply: ChangeApply, work: WorkText): { nodeValues?: { befo
   }
   if (apply.to === "planNodeAdd" && apply.values !== undefined) return { nodeValues: { before: {}, after: { ...apply.values } } };
   return {};
+}
+
+/** 改分类的描述 / 正文模板（D）那一整块字是哪一格（见 `LivePaint` 的 `value` 那一支的 `cell`）。别的类不带。 */
+function cellOf(apply: ChangeApply): { cell?: "description" | "template" } {
+  if (apply.to !== "cardCategorySettings") return {};
+  if (apply.description !== undefined) return { cell: "description" };
+  return apply.template !== undefined ? { cell: "template" } : {};
 }
 
 /** 新添那条故事线带的作用描述、节点模板（见 `LivePaint` 的 `line`）。老提议两格都没有就不带。 */
@@ -1156,6 +1234,12 @@ function subjectOf(apply: ChangeApply): string {
     case "storyLineMove":
     case "storyLineRemove":
     case "storyLineSettings":
+    // 设定卡的分类（D）：那个分类（新建那一条是提议里铸好的那个 id）。
+    case "cardCategoryAdd":
+    case "cardCategoryRename":
+    case "cardCategoryMove":
+    case "cardCategoryRemove":
+    case "cardCategorySettings":
       return apply.id;
     case "volumeOutline":
     case "volumeAdd":

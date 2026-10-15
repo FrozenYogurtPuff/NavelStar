@@ -1,6 +1,6 @@
 {
   "source": "frontend/src/changeList.ts CHANGE_KINDS",
-  "expectedCount": 55,
+  "expectedCount": 60,
   "sameGroup": [
     "text.replace",
     "text.insert",
@@ -43,6 +43,11 @@
     "story_line.move",
     "story_line.remove",
     "story_line.settings",
+    "card_category.add",
+    "card_category.rename",
+    "card_category.move",
+    "card_category.remove",
+    "card_category.settings",
     "volume.add",
     "volume.rename",
     "volume.move",

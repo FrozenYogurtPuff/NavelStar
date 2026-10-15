@@ -2430,6 +2430,8 @@ export interface components {
             description?: string | null;
             /** Fields */
             fields?: components["schemas"]["FieldDefBody"][] | null;
+            /** Id */
+            id?: string | null;
         };
         /** CardCategoryCreated */
         CardCategoryCreated: {

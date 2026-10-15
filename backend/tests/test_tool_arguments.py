@@ -35,6 +35,7 @@ MINIMAL: dict[str, tuple[dict[str, Any], str]] = {
     "propose_chapter": ({"action": "add", "title": "新的一章"}, "chapter.add"),
     "propose_story_line": ({"action": "add", "title": "感情线"}, "story_line.add"),
     "propose_volume": ({"action": "add", "title": "卷三"}, "volume.add"),
+    "propose_card_category": ({"action": "add", "kind": "concept", "name": "门派"}, "card_category.add"),
     "propose_chapter_structure": ({"action": "merge", "ids": ["c1", "c2"], "keep_id": "c1"}, "chapter.merge"),
     "propose_beat": ({"action": "add", "chapter_id": "c2", "title": "收束"}, "beat.add"),
     "propose_beat_structure": ({"action": "merge", "ids": ["b4", "b5"], "keep_id": "b4"}, "beat.merge"),

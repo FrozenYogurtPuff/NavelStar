@@ -87,5 +87,14 @@
     "replace_range",
     "delete_range",
     "replace_exact"
+  ],
+  "propose_card_category": [
+    "add",
+    "rename",
+    "move",
+    "remove",
+    "set_description",
+    "set_template",
+    "set_fields"
   ]
 }

@@ -145,8 +145,8 @@ def test_all_kinds_call_script_covers_all_change_list_kinds(seed: dict[str, Any]
     calls = e2e_fixture._all_kinds_calls(seed)
     actual_kinds = {str(call["kind"]) for call in calls}
     assert actual_kinds == _frontend_change_kinds()
-    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）。
-    assert len(calls) == 55
+    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类。
+    assert len(calls) == 60
     assert [call["kind"] for call in calls].count("card.add") == 1
     # 挪计划节点这一轮只有同层换先后那一条；跨线连子树那一条另起一轮（同一轮同一类会合成一行，见 `CROSS_LINE_MOVE_CALL`）。
     assert [call["args"]["action"] for call in calls if call["kind"] == "plan.node.move"] == ["move"]
@@ -218,8 +218,10 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         # 笔记、笔记文件夹（G 单，10-15）。
         "note.add", "note.edit", "note.move", "note.remove",
         "note.folder.add", "note.folder.rename", "note.folder.move", "note.folder.remove",
+        # 设定卡的分类（作者 10-14）。
+        "card_category.add", "card_category.rename", "card_category.move", "card_category.remove", "card_category.settings",
     }
-    assert len(expected_kinds) == 55
+    assert len(expected_kinds) == 60
     assert {item["kind"] for item in result["items"]} == expected_kinds
     # 多出来的两条：在此基础上修改出来的第二版守则（第二轮）、跨线挪计划节点那一条（第三轮）。
     assert len(result["items"]) == len(expected_kinds) + 2
@@ -243,7 +245,7 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         thread = thread_response.json()
     assert len(thread["rounds"]) == 3
     assert {round_item["id"] for round_item in thread["rounds"]} == set(result["round_ids"])
-    assert [len(round_item["toolCalls"]) for round_item in thread["rounds"]] == [55, 1, 1]
+    assert [len(round_item["toolCalls"]) for round_item in thread["rounds"]] == [60, 1, 1]
 
     by_kind = {item["kind"]: item for item in items}
     assert set(by_kind) == expected_kinds
@@ -325,8 +327,8 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
         items = client.get(
             "/change-items", params={"threadId": result["thread_id"]},
         ).json()
-        # ~~49~~：10-15 G 单多了笔记那八类（55 类各一条，外加第二版守则、跨线挪动那两条）。
-        assert len(items) == 57
+        # ~~49~~：10-15 G 单多了笔记那八类、D 单多了设定卡分类那五类（60 类各一条，外加第二版守则、跨线挪动那两条）。
+        assert len(items) == 62
         by_id = {item["id"]: item for item in items}
         assert by_id[second["id"]]["derivedFromItemId"] == first["id"]
         response = client.patch(

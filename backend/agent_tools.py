@@ -60,6 +60,7 @@ from .projection import (
 from .skills import writing_rules_skill
 from .storage import (
     NotFoundError,
+    PackageError,
     connect,
     load_chapter_summary,
     load_work,
@@ -1566,7 +1567,7 @@ def card_named_values(work: Mapping[str, Any], kind: str, card_type: str, named:
     owner = f"分类「{card_type}」" if card_type else "未分类的卡"
     if not fields:
         raise InvalidTarget(
-            f"{owner}没有字段，填不了字段值。分类的字段由作者在分类设置里加，list_card_categories 能看到各分类有哪些字段"
+            f"{owner}没有字段，填不了字段值。分类的字段由作者在分类设置里加，或者用 propose_card_category 的 set_fields 提；list_card_categories 能看到各分类有哪些字段"
         )
     try:
         return field_templates.values_from_names(fields, named, owner=owner)
@@ -1595,6 +1596,8 @@ def list_card_categories(work: Mapping[str, Any]) -> dict[str, Any]:
         listed.sort(key=lambda item: int(item.get("position", 0)))
         categories = [
             {
+                # 分类 id（作者 10-14 分类工具）：propose_card_category 的 rename / move / remove / set_* 指它。
+                "id": item.get("id"),
                 "name": item.get("name", ""), "description": item.get("description", ""), "template": item.get("template", ""),
                 "fields": [field_templates.field_for_reader(field) for field in item.get("fields") or []],
                 "card_count": counts.get(str(item.get("name", "")), 0), "declared": True,
@@ -1603,7 +1606,7 @@ def list_card_categories(work: Mapping[str, Any]) -> dict[str, Any]:
         ]
         names = {str(item.get("name", "")) for item in listed}
         categories += [
-            {"name": name, "description": "", "template": "", "fields": [], "card_count": counts[name], "declared": False}
+            {"id": None, "name": name, "description": "", "template": "", "fields": [], "card_count": counts[name], "declared": False}
             for name in sorted(set(counts) - names - {""})
         ]
         result[kind] = {"categories": categories, "uncategorized": counts.get("", 0)}
@@ -2367,6 +2370,141 @@ def propose_story_line(
         if payload["fields"]:
             # 节点模板说出来（C2 B 步）：挂上去的节点的 fields 要照这些字段名、选项文字填。
             message += f"，节点的 fields 照它的模板填：{field_templates.describe_fields(payload['fields'])}"
+    return {"message": message, "item": item}
+
+
+_CARD_KIND_WORDS = {"concept": "概念卡", "relation": "关系卡"}
+
+
+def _card_impact_words(impact: Mapping[str, Any]) -> str:
+    """改分类字段表要清掉的值说成一句：「「身份」3 张卡、「阵营」的选项「北衙」1 张卡」。没有影响是空串。"""
+    parts = [f"「{item['name']}」{item['cards']} 张卡" for item in impact.get("fields", [])]
+    parts += [f"「{item['fieldName']}」的选项「{item['label']}」{item['cards']} 张卡" for item in impact.get("options", [])]
+    return "、".join(parts)
+
+
+def propose_card_category(
+    package: str, thread_id: str, round_id: str, action: str, kind: str | None, id: str | None,
+    name: str | None, after_id: str | None, rationale: str,
+    description: str | None = None, template: str | None = None, fields: Any = None,
+) -> dict[str, Any]:
+    """Add, rename, reorder or remove a card category, or change its description, body template or field list (author 10-14).
+
+    同 `propose_story_line` 那一套：只记进清单，作者点「应用」才写进作品（前端照采纳记录调 `/card-categories`）。概念卡、关系卡两类分类
+    都管（`kind`，新建时给；别的动作从分类 id 认）。删分类**只对一张卡都没用的分类开放**（CONTROL 定，同删线只对空线开放）。改字段表
+    （`set_fields`）照故事线换模板的规矩：同名同类型的字段、同样文字的选项原样沿用 id（值不丢），别的算删了重建；删掉的字段 / 选项上
+    已经填了的值跟着清掉，base 的 `impact` 记清掉几张卡（`card_categories.fields_impact`），回话里说清。
+    """
+    from .card_categories import fields_impact
+
+    work = load_work(package)
+    every = _items(work, "cardCategories")
+    impact_note = ""
+    target: dict[str, Any]
+    payload: dict[str, Any]
+    base: dict[str, Any]
+    if action == "add":
+        if id is not None:
+            raise InvalidTarget("新建分类不接受 id")
+        if kind not in _CARD_KIND_WORDS:
+            raise InvalidTarget("新建分类要给 kind：concept（概念卡的分类）或 relation（关系卡的分类）")
+        if name is None or not name.strip():
+            raise InvalidTarget("分类名不能为空")
+        siblings = sorted((row for row in every if row.get("kind") == kind), key=lambda row: int(row.get("position", 0)))
+        ids = [str(row["id"]) for row in siblings]
+        if any(str(row.get("name", "")) == name.strip() for row in siblings):
+            raise InvalidTarget(f"{_CARD_KIND_WORDS[kind]}里已经有「{name.strip()}」这个分类了，用 list_card_categories 查")
+        if after_id is not None and after_id not in ids:
+            raise InvalidTarget(f"找不到要排在它后面的分类「{after_id}」（要是同一类的分类），用 list_card_categories 查")
+        target = {"card_kind": kind, "after_id": after_id}
+        payload = {
+            "id": _new_ulid(), "name": name.strip(), "description": (description or "").strip(),
+            # 正文模板原样（新建卡时正文照它填），只去掉首尾空白行。
+            "template": (template or "").strip("\n"), "fields": _line_template(fields) if fields is not None else [],
+        }
+        item_kind, base = "card_category.add", {"siblings": ids}
+    else:
+        category = _find(list(every), id)
+        if id is None or category is None:
+            raise InvalidTarget(f"找不到这个分类「{id}」，用 list_card_categories 查（要的是分类的 id）")
+        card_kind = str(category.get("kind"))
+        if kind is not None and kind != card_kind:
+            raise InvalidTarget(f"这个分类是{_CARD_KIND_WORDS.get(card_kind, card_kind)}的分类，kind 不用给或者给 {card_kind}")
+        siblings = sorted((row for row in every if row.get("kind") == card_kind), key=lambda row: int(row.get("position", 0)))
+        ids = [str(row["id"]) for row in siblings]
+        cards = [card for card in _items(work, "concepts" if card_kind == "concept" else "relations")
+                 if str(card.get("type", "")) == str(category.get("name", ""))]
+        target = {"id": id, "card_kind": card_kind}
+        current = {
+            "exists": True, "name": category.get("name", ""), "description": category.get("description", ""),
+            "template": category.get("template", ""), "fields": list(category.get("fields") or []),
+        }
+        if action == "rename":
+            if name is None or not name.strip():
+                raise InvalidTarget("分类名不能为空")
+            if name.strip() == category.get("name"):
+                raise InvalidTarget("分类名没有变化")
+            if any(str(row.get("name", "")) == name.strip() for row in siblings if row.get("id") != id):
+                raise InvalidTarget(f"{_CARD_KIND_WORDS.get(card_kind, card_kind)}里已经有「{name.strip()}」这个分类了")
+            # 改名一起改：这一类里用旧名的卡跟着换成新名（`card_categories.update_category`），卡数记进 base，卡面说得出。
+            item_kind, payload, base = "card_category.rename", {"name": name.strip()}, {"exists": True, "name": category.get("name", ""), "cards": len(cards)}
+        elif action == "move":
+            if after_id == id:
+                raise InvalidTarget("分类不能排在自己后面")
+            if after_id is not None and after_id not in ids:
+                raise InvalidTarget(f"找不到要排在它后面的分类「{after_id}」（要是同一类的分类），用 list_card_categories 查")
+            if _order_after(ids, id, after_id) == ids:
+                raise InvalidTarget("挪完顺序没有变化")
+            # 名字记进 base：历史里「应用变更前 · 分类「…」」、卡面说得出是哪个分类。
+            item_kind, payload, base = "card_category.move", {"after_id": after_id}, {"siblings": ids, "name": category.get("name", "")}
+        elif action == "remove":
+            if cards:
+                raise InvalidTarget(
+                    f"还有 {len(cards)} 张卡在用「{category.get('name', '')}」这个分类，删分类会把它们都变成未分类。"
+                    "先用 propose_card（概念卡）/ propose_relation（关系卡）的 set_type 把这些卡换到别的分类，再删"
+                )
+            # 撤回照原样建回来：名字、描述、正文模板、字段表、原来排第几。
+            item_kind, payload, base = "card_category.remove", {}, {**current, "position": int(category.get("position", 0))}
+        elif action == "set_description":
+            if description is None:
+                raise InvalidTarget("set_description 要给 description：这个分类是什么、收哪些卡，整段替换；给空串是清掉")
+            if description.strip() == category.get("description", ""):
+                raise InvalidTarget("分类描述没有变化")
+            item_kind, payload, base = "card_category.settings", {"description": description.strip()}, current
+        elif action == "set_template":
+            if template is None:
+                raise InvalidTarget("set_template 要给 template：新建这一类卡时正文先填成的那一段字，整段替换；给空串是去掉模板")
+            if template.strip("\n") == category.get("template", ""):
+                raise InvalidTarget("正文模板没有变化")
+            item_kind, payload, base = "card_category.settings", {"template": template.strip("\n")}, current
+        elif action == "set_fields":
+            if fields is None:
+                raise InvalidTarget(
+                    "set_fields 要给 fields：整份字段表 [{name, type, options}]；同名同类型的字段、同样文字的选项原样沿用（值不丢），"
+                    "给 [] 是去掉全部字段"
+                )
+            new_fields = _line_template(fields, current["fields"])
+            if new_fields == current["fields"]:
+                raise InvalidTarget("字段表没有变化（同名同类型的字段、同样的选项文字原样沿用）")
+            try:
+                impact = fields_impact(package, str(id), new_fields)
+            except PackageError as exc:
+                # 换了字段类型（不许）之类：照后端那一句说。
+                raise InvalidTarget(f"字段表不合规矩：{exc}") from exc
+            item_kind, payload, base = "card_category.settings", {"fields": new_fields}, {**current, "impact": impact}
+            if impact["cards"]:
+                # 删掉有值的字段 / 选项：提议里带着这个数（base.impact），回话里说清，模型要照这一句告诉作者。
+                impact_note = (
+                    f"。采纳后会清掉 {impact['cards']} 张卡上的值（{_card_impact_words(impact)}）：删掉的字段、选项上的值"
+                    "跟着清掉，各时间点的也一起，要向作者说清"
+                )
+        else:
+            raise InvalidTarget(f"分类 action「{action}」不认识")
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind=item_kind, target=target, payload=payload, rationale=rationale, base=base)
+    message = f"已记入清单第 {item['position'] + 1} 条" + impact_note
+    if item_kind == "card_category.add":
+        # 新分类的 id 说出来：同一轮里接着建卡、换分类时卡上写的是分类名，改它的设置要这个 id。
+        message += f"。新分类的 id 是 {payload['id']}；卡上写分类名「{payload['name']}」就是它"
     return {"message": message, "item": item}
 
 

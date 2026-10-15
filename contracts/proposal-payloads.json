@@ -1,5 +1,5 @@
 {
-  "why": "清单上五十五类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。plan.node.move 是作者 10-07 起新记的形状；迁移之前记的老提议 payload 只有 after_id（同一层里换先后），读的那一侧照旧认。C2 B 步（10-10）：story_line.add 的 description / fields 是那之后新记的（总带，空也带），之前记的没有，所以算可省；plan.node.add、relation.add 的 values、plan.node.fields 的 values 只在给了字段值时才有；story_line.settings 是新一类，description、fields 各记各的（一条只改其中一样）。G 单（10-15）加了笔记、笔记文件夹那八类（note.*，四十七类到五十五类）：folderId / parentId 为 null 是最外层；删的两类 payload 是空的，删之前的样子在 base 里。",
+  "why": "清单上六十类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。plan.node.move 是作者 10-07 起新记的形状；迁移之前记的老提议 payload 只有 after_id（同一层里换先后），读的那一侧照旧认。C2 B 步（10-10）：story_line.add 的 description / fields 是那之后新记的（总带，空也带），之前记的没有，所以算可省；plan.node.add、relation.add 的 values、plan.node.fields 的 values 只在给了字段值时才有；story_line.settings 是新一类，description、fields 各记各的（一条只改其中一样）。G 单（10-15）加了笔记、笔记文件夹那八类（note.*，四十七类到五十五类）：folderId / parentId 为 null 是最外层；删的两类 payload 是空的，删之前的样子在 base 里。10-15 分类工具（D）：card_category.* 五类，settings 的 description、template、fields 各记各的（一条只改其中一样）。",
   "kinds": {
     "chapter.rename": {"always": ["chapterId", "title"], "nullable": [], "omittable": []},
     "chapter.move": {"always": ["chapterId", "volumeId", "afterId"], "nullable": ["volumeId", "afterId"], "omittable": []},
@@ -44,6 +44,11 @@
     "story_line.move": {"always": ["after_id"], "nullable": ["after_id"], "omittable": []},
     "story_line.remove": {"always": [], "nullable": [], "omittable": []},
     "story_line.settings": {"always": [], "nullable": [], "omittable": ["description", "fields"]},
+    "card_category.add": {"always": ["id", "name", "description", "template", "fields"], "nullable": [], "omittable": []},
+    "card_category.rename": {"always": ["name"], "nullable": [], "omittable": []},
+    "card_category.move": {"always": ["after_id"], "nullable": ["after_id"], "omittable": []},
+    "card_category.remove": {"always": [], "nullable": [], "omittable": []},
+    "card_category.settings": {"always": [], "nullable": [], "omittable": ["description", "template", "fields"]},
     "volume.add": {"always": ["volumeId", "afterId", "title", "outline"], "nullable": ["afterId"], "omittable": []},
     "volume.rename": {"always": ["volumeId", "title"], "nullable": [], "omittable": []},
     "volume.move": {"always": ["volumeId", "afterId"], "nullable": ["afterId"], "omittable": []},

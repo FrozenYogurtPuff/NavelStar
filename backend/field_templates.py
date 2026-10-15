@@ -488,9 +488,14 @@ def template_from_names(
 
 def require_fresh_field_ids(
     conn: sqlite3.Connection, field_ids: Sequence[str], *, category_id: str | None = None, line_id: str | None = None,
+    held_values_are_own: bool = False,
 ) -> None:
     """新加进一个模板（`category_id` 那个分类，或 `line_id` 那条线）的字段 id：不许是别的分类、别的线的模板在用的，也不许已经有值（卡上
-    `card_field_value`、节点上 `plan_node.fields_json`——删掉的分类、改掉的模板留下的）。值按字段 id 存，撞了就会读到别人的值。"""
+    `card_field_value`、节点上 `plan_node.fields_json`——删掉的分类、改掉的模板留下的）。值按字段 id 存，撞了就会读到别人的值。
+
+    `held_values_are_own`：照原 id 把一个删掉的分类建回来（撤回 AI 提议的删分类，作者 10-14 分类工具）。卡上留着的这些字段 id 的值就是
+    它自己的——删分类只删分类、不删值（卡先用 set_type 挪走的，值照旧留在卡上、不显示）——建回来等于回到删之前，不算撞；别的分类、
+    别的线的模板在用这些 id 照旧拒。"""
     wanted = set(field_ids)
     if not wanted:
         return
@@ -498,6 +503,8 @@ def require_fresh_field_ids(
         for row in conn.execute(f"SELECT id, fields FROM {table}"):
             if row["id"] != own and {str(field["id"]) for field in loads(row["fields"])} & wanted:
                 raise FieldTemplateError("field id is already used by another category" if table == "card_category" else "field id is already used by another story line")
+    if held_values_are_own:
+        return
     for field_id in wanted:
         if conn.execute("SELECT 1 FROM card_field_value WHERE field_id=? LIMIT 1", (field_id,)).fetchone() is not None:
             raise FieldTemplateError("field id already holds values")

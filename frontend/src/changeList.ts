@@ -17,8 +17,10 @@ import {
   type Structure,
 } from "./manuscriptStructure";
 import {
+  droppedFieldValues,
   droppedNodeValues,
   emptyValue,
+  isEmptyValue,
   FIELD_TEMPLATE_PRESETS,
   FIELD_TYPE_WORDS,
   fieldsOfCategory,
@@ -214,6 +216,12 @@ export type WorkText = {
    * `fieldValueAt`（和描述快照同一个 `latestVersionKey`，后端 `projection.field_value_at` 同一套）。可缺的理由同 `cardCategories`。
    */
   cardFieldValuesAt?: (kind: CardKind, id: string, at: string | null) => Readonly<Record<string, FieldValue>> | undefined;
+  /**
+   * 「这一类里分类是这个名字的卡现在有几张」（D，作者 10-14 分类工具）。删分类只对一张卡都没用的分类开放（提议那一刻后端拒了有卡的，
+   * 采纳那一刻这里再问一次：后来又挂上了卡就不给采纳）；改名那张卡上说「几张卡跟着改名」。卡上存的是分类的名字（`ConceptNow.type`），
+   * 这一层手上没有整张卡表，接线层（`workTextOf`）数好了交过来。**可缺，缺了按 0 张算**：这一格是 D 补的，早先写下的夹具没有它。
+   */
+  categoryCardCount?: (kind: CardKind, name: string) => number;
 };
 
 /**
@@ -789,6 +797,35 @@ export type ChangeApply =
   | { to: "volumeMove"; volumeId: string; afterId: string | null }
   /** 删一卷（采纳「卷删除」、撤回「卷新增」）。只删空卷，理由同 `storyLineRemove`。 */
   | { to: "volumeRemove"; volumeId: string }
+  /*
+   * 设定卡的分类那五类（`card_category.*`，D，作者 10-14）。分类的 id 都是提议里那一个（新建那一类是后端提议那一刻铸好的，接线层照着建、
+   * 不重铸，同 `storyLineAdd`）；挪动、新建存的是 `afterId`，换成整份先后是接线层采纳那一刻的事（同 `storyLineMove`）。
+   */
+  /**
+   * 新建一个分类：名字、描述、正文模板、字段表（字段连 id 原样，同一轮里挂上这个分类的卡的值按这些 id 存）都是提议里那一份。`afterId` 是
+   * 同一类里排在哪个分类后面（`null` = 最前）。
+   */
+  | {
+      to: "cardCategoryAdd";
+      id: string;
+      cardKind: CardKind;
+      afterId: string | null;
+      name: string;
+      description: string;
+      template: string;
+      fields: FieldDef[];
+    }
+  /** 改名：用这个分类的卡一起改名（后端同一个事务）。撤回改回旧名走的也是它。 */
+  | { to: "cardCategoryRename"; id: string; name: string }
+  | { to: "cardCategoryMove"; id: string; afterId: string | null }
+  /** 删一个分类（采纳「分类删除」、撤回「分类新增」）。**只在一张卡都没用它时才给**（判定那一层管）：删了用它的卡会变成未分类。 */
+  | { to: "cardCategoryRemove"; id: string }
+  /**
+   * 改分类的描述 / 正文模板 / 字段表，一条只改一样（提议里记的就是一样），缺的意思是「这一样不动」。原样是 payload：后端采纳绑定比
+   * `application.after == payload`。换字段表会清掉卡上的值（删掉的字段、删掉的选项）时，接线层带 `dropValues` 发——卡上说清了会清掉几张卡上
+   * 的值，作者点采纳就是确认（同 `storyLineSettings`）。
+   */
+  | { to: "cardCategorySettings"; id: string; description?: string; template?: string; fields?: FieldDef[] }
   /*
    * 对应正文那三类（作者 10-05：AI 要能给计划节点加、改、删对应正文）。写的是会话的 `addTextRef` / `updateTextRef` /
    * `removeTextRef`——作者自己在节点详情里编辑走的那一条（单子口径 4）。起止两端收成一格 `span`（同作品里的 `TextRef`）：
@@ -5358,7 +5395,7 @@ function beatMoveSubject(
  * 两类删除卡上那一行的前后（§2 表第 4、8 行）：「整章 → 删除」「整条 → 删除」。标签借这一族那张表
  * （`chapterId` →「章」、`beatId` →「节拍」），所以屏幕上是「章　~~整章~~ → 删除」。
  */
-const REMOVED = "删除";
+export const REMOVED = "删除";
 
 /**
  * 删除那两类共用的判定：payload 里那个 id 在不在。**不比 base**——合同第 4、8 类 ⑥ 只有「不在 →
@@ -6139,7 +6176,7 @@ function assessVolumeRename(
  * 不滤（理由同 `assessBeatMove`）。
  */
 function assessOwnerMove(
-  kind: "story_line.move" | "volume.move",
+  kind: "story_line.move" | "volume.move" | "card_category.move",
   id: string | null,
   after: { value: string | null } | null,
   now: { afterId: string | null } | undefined,
@@ -6263,6 +6300,364 @@ function assessVolumeRemove(
     now?.chapterCount,
     VOLUME_HAS_CHAPTERS,
     (volumeId) => ({ to: "volumeRemove", volumeId }),
+  );
+}
+
+/* ==========================================================================
+ * 设定卡的分类（`card_category.*`，D，作者 10-14：「现在工具能增删改查分类卡的分类包括模板吗，不能的话加对应工具」）
+ *
+ * 五类，照故事线那五类做（`story_line.*`，同一套判法、同一套卡面）：新建、改名、挪、删、改设置（描述 / 正文模板 / 字段表，一条只改一样）。
+ * 卡上那几行的字照世界观左栏分类编辑那几格（`WorldSettingRail.tsx` 的 `CategoryEditor`：分类名、描述、正文模板、字段）。
+ * ========================================================================== */
+
+const CATEGORY_NAME_LABEL = "分类名";
+const CATEGORY_KIND_LABEL = "种类";
+const CATEGORY_DESCRIPTION_LABEL = "描述";
+const CATEGORY_TEMPLATE_LABEL = "正文模板";
+const CATEGORY_FIELD_LABEL = "字段";
+/** 删分类那一行的标签（同删线那一行的「故事线」）。 */
+const CATEGORY_LABEL = "分类";
+/** 「概念分类」「关系分类」：同左栏分类编辑抬头那一行（`CategoryEditor` 的「概念分类」）。 */
+const CATEGORY_KIND_WORD: Readonly<Record<CardKind, string>> = { concept: "概念分类", relation: "关系分类" };
+/** 字段表那几行的键：`categoryField:<字段 id>`。不借 `field:`（`CARD_FIELD_KEY_PREFIX`）——那一个是卡上字段**值**那几格，live 那一头按它认。 */
+export const CATEGORY_FIELD_KEY_PREFIX = "categoryField:";
+
+/** 一类分类按清单的先后（`position`）。`cardCategories` 缺了就是一个都没有（同 `WorkText.cardCategories` 的口径）。 */
+export function categoryGroup(categories: readonly CardCategory[] | undefined, kind: CardKind): CardCategory[] {
+  return (categories ?? []).filter((one) => one.kind === kind).sort((a, b) => a.position - b.position);
+}
+
+function categoryById(categories: readonly CardCategory[] | undefined, id: string): CardCategory | undefined {
+  return (categories ?? []).find((one) => one.id === id);
+}
+
+/**
+ * 一个分类在卡上叫什么：现在的名字；查不到退回给的名字（提议那一刻记下的 `base.name`），再退回 id——像编号的不印（作者 10-15：「删除一切
+ * 莫名其妙出现的编号」），说「书里没有的一个分类」。
+ */
+function categoryName(id: string | null, work: WorkText, fallback: string | null = null): string {
+  if (id === null) return fallback ?? "";
+  return categoryById(work.cardCategories, id)?.name ?? fallback ?? (looksLikeId(id) ? "书里没有的一个分类" : id);
+}
+
+function cardsUsingCategory(work: WorkText, kind: CardKind, name: string): number {
+  return work.categoryCardCount?.(kind, name) ?? 0;
+}
+
+/** 一个字段一句：「境界（单选：练气、金丹）」（同节点模板那一行的写法，`templateFieldsWords`）。 */
+function fieldWords(field: FieldDef): string {
+  return templateFieldsWords([field]) ?? field.name;
+}
+
+/** 一个分类上有什么（新建、删除那两类卡上那几行）：描述、正文模板、字段，空的不摆（一行空着的「描述」读起来像是要把它清空，同卷纲那一格）。 */
+function categoryContentFaces(spec: { description: string; template: string; fields: readonly FieldDef[] }): Fields {
+  const faces: Fields = {};
+  if (spec.description !== "") faces.description = { label: CATEGORY_DESCRIPTION_LABEL, value: spec.description };
+  if (spec.template !== "") faces.template = { label: CATEGORY_TEMPLATE_LABEL, value: spec.template };
+  const words = templateFieldsWords(spec.fields);
+  if (words !== null) faces.fields = { label: CATEGORY_FIELD_LABEL, value: words };
+  return faces;
+}
+
+/**
+ * 字段表从 `was` 换成 `will`，卡上那几行：**只摆真的变了的那几个字段**，一个字段一行（键 `categoryField:<id>`）——加的只摆新的（绿），
+ * 删的「~~境界（单选：…）~~ → 删除」，改了名字 / 选项的「~~旧的~~ → 新的」。同 id 就是同一个字段（改名、改选项文字不丢值，值按 id 存）。
+ * 先后：新表里的先后，删掉的接在后面。一行都没有（只换了先后，或者本来就是这一份）回两份空的，由调用的那一处决定摆什么。
+ */
+function categoryFieldsFaces(was: readonly FieldDef[], will: readonly FieldDef[]): { before: Fields; after: Fields } {
+  const before: Fields = {};
+  const after: Fields = {};
+  for (const field of will) {
+    const key = `${CATEGORY_FIELD_KEY_PREFIX}${field.id}`;
+    const old = was.find((one) => one.id === field.id);
+    if (old !== undefined && sameTemplate([old], [field])) continue;
+    if (old !== undefined) before[key] = { label: CATEGORY_FIELD_LABEL, value: fieldWords(old) };
+    after[key] = { label: CATEGORY_FIELD_LABEL, value: fieldWords(field) };
+  }
+  for (const field of was) {
+    if (will.some((one) => one.id === field.id)) continue;
+    const key = `${CATEGORY_FIELD_KEY_PREFIX}${field.id}`;
+    before[key] = { label: CATEGORY_FIELD_LABEL, value: fieldWords(field) };
+    after[key] = { label: CATEGORY_FIELD_LABEL, value: REMOVED };
+  }
+  return { before, after };
+}
+
+/** 一行都没变时（见上）：整份字段表一行（「字段：境界（…）；阵营（…）」），两侧各一份。一张空卡读不出它想改什么（同 `card.field_values`）。 */
+function categoryFieldsShown(was: readonly FieldDef[], will: readonly FieldDef[]): { before: Fields; after: Fields } {
+  const faces = categoryFieldsFaces(was, will);
+  if (Object.keys(faces.after).length > 0) return faces;
+  return {
+    before: { fields: { label: CATEGORY_FIELD_LABEL, value: templateFieldsWords(was) } },
+    after: { fields: { label: CATEGORY_FIELD_LABEL, value: templateFieldsWords(will) } },
+  };
+}
+
+/** 提议那一刻算好的「换字段表会清掉几张卡上的值」（`base.impact`，后端 `card_categories.fields_impact`，连各时间点的历史一起算）。 */
+type CategoryValuesImpact = {
+  cards: number;
+  fields: { name: string; cards: number }[];
+  options: { fieldName: string; label: string; cards: number }[];
+};
+
+function categoryImpactOf(value: unknown): CategoryValuesImpact | null {
+  if (!isRecord(value) || typeof value.cards !== "number") return null;
+  const count = (one: Record<string, unknown>) => (typeof one.cards === "number" ? one.cards : 0);
+  const fields = (Array.isArray(value.fields) ? value.fields : []).filter(isRecord).map((one) => ({
+    name: str(one, "name") ?? "",
+    cards: count(one),
+  }));
+  const options = (Array.isArray(value.options) ? value.options : []).filter(isRecord).map((one) => ({
+    fieldName: str(one, "fieldName") ?? "",
+    label: str(one, "label") ?? "",
+    cards: count(one),
+  }));
+  return { cards: value.cards, fields, options };
+}
+
+/** 「会清掉 3 张卡上的值：「境界」2 张卡、「阵营」的选项「反派」1 张卡」——同删字段那个确认框的说法（`fieldDropMessage`）、同故事线那一句的拼法。 */
+export const CATEGORY_FIELDS_DROPS = (impact: CategoryValuesImpact): string => {
+  const parts = [
+    ...impact.fields.map((one) => `「${one.name}」${one.cards} 张卡`),
+    ...impact.options.map((one) => `「${one.fieldName}」的选项「${one.label}」${one.cards} 张卡`),
+  ];
+  return `会清掉 ${impact.cards} 张卡上的值${parts.length === 0 ? "" : `：${parts.join("、")}`}`;
+};
+
+/** 那一句挂在「改完之后」那一侧的最后一行（`采纳后`，同 `impactFaces`），只有换字段表、真的会清掉值的时候才有。 */
+function categoryImpactFaces(base: Record<string, unknown>): Fields {
+  const impact = categoryImpactOf(base["impact"]);
+  if (impact === null || impact.cards <= 0) return {};
+  return { impact: { label: "采纳后", value: CATEGORY_FIELDS_DROPS(impact) } };
+}
+
+/** 一个分类的设置（`card_category.settings` 的 payload、采纳记录 `cardCategorySettings` 两侧）：描述 / 正文模板 / 字段表里的**恰好一样**。 */
+export type CategorySettings = { description?: string; template?: string; fields?: FieldDef[] };
+
+/** payload / 采纳记录一侧：恰好一个键，描述、正文模板是字，字段表合 `templateSide`；不是这个形状回 `null`（同 `lineSettingsSide`）。 */
+function categorySettingsSide(source: unknown): CategorySettings | null {
+  if (!isRecord(source)) return null;
+  const keys = Object.keys(source);
+  if (keys.length !== 1) return null;
+  const key = keys[0];
+  const one = source[key];
+  if (key === "description" && typeof one === "string") return { description: one };
+  if (key === "template" && typeof one === "string") return { template: one };
+  if (key !== "fields") return null;
+  const fields = templateSide(one);
+  return fields === null ? null : { fields };
+}
+
+/** 新建 / 改名撞上同一类里已有的名字时卡上那一句：同一类里分类名不能重（后端 409 `category_exists`）。 */
+export const CATEGORY_NAME_TAKEN = (kind: CardKind, name: string): string =>
+  `${CATEGORY_KIND_WORD[kind]}里已经有叫「${name}」的了，同一类里分类名不能重；先把那一个改个名，再来采纳`;
+/** 删分类不给采纳时卡上那一句。 */
+export const CATEGORY_HAS_CARDS = (count: number): string =>
+  `这个分类现在还有 ${count} 张卡在用，删掉它这几张卡会变成未分类；先把卡换到别的分类，再来采纳`;
+
+/**
+ * `card_category.add` —— 新建一个分类。target `{card_kind, after_id}`（`after_id` 为 `null` = 这一类的最前），payload `{id（后端铸好的）,
+ * name, description, template, fields}`（五格总带，空也带），base `{siblings}`。
+ *
+ * 判：落点非空而这一类里没有那个分类 → `missing`；**这一类里已经有同名的分类 → 不给采纳**（`drifted` + `apply: null` + `why`）：同一类里分类名
+ * 不能重（后端建的那一刻 409）。常见的来路是建卡、换分类时后端自动加的（作者先采纳了同一轮里那条「新建设定卡 · 分类：人物」）。**不比 base**：
+ * 别的分类挪过不妨碍这一条落下（同 `story_line.add`）。卡上：分类名、种类、排到哪儿，描述 / 正文模板 / 字段不空的各一行，「前」那一侧空着。
+ */
+function assessCardCategoryAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "card_category.add";
+  const cardKind = str(target, "card_kind");
+  const after = optStr(target, "after_id");
+  const id = str(payload, "id");
+  const name = str(payload, "name");
+  const description = str(payload, "description");
+  const template = str(payload, "template");
+  const fields = templateSide(payload["fields"]);
+  if (
+    !isCardKind(cardKind) ||
+    after === null ||
+    id === null ||
+    id === "" ||
+    name === null ||
+    name.trim() === "" ||
+    description === null ||
+    template === null ||
+    fields === null
+  ) {
+    return { outcome: "unrecognised", kind };
+  }
+  const group = categoryGroup(work.cardCategories, cardKind);
+  const faces: Fields = {
+    name: { label: CATEGORY_NAME_LABEL, value: name },
+    cardKind: { label: CATEGORY_KIND_LABEL, value: CATEGORY_KIND_WORD[cardKind] },
+    afterId: ownerPlace(after.value, (one) => categoryName(one, work)),
+    ...categoryContentFaces({ description, template, fields }),
+  };
+  if (after.value !== null && !group.some((one) => one.id === after.value)) {
+    return { outcome: "missing", detail: { of: "structural", after: faces } };
+  }
+  const detail: StructuralDetail = { of: "structural", before: {}, after: faces };
+  if (group.some((one) => one.name === name)) {
+    return { outcome: "drifted", detail, changedField: null, apply: null, why: CATEGORY_NAME_TAKEN(cardKind, name) };
+  }
+  return {
+    outcome: "ready",
+    detail,
+    apply: { to: "cardCategoryAdd", id, cardKind, afterId: after.value, name, description, template, fields },
+  };
+}
+
+/**
+ * `card_category.rename` —— 改一个分类的名字。target `{id, card_kind}`，payload `{name}`，base `{exists, name（旧名）, cards}`。
+ *
+ * 判同 `story_line.rename`：分类不在 → `missing`；现名 ≠ `base.name` → `drifted`（「已经变过 · 分类名」），照给采纳。**新名和同一类里另一个分类
+ * 撞了 → 不给采纳**（后端 409，同新建那一类）。卡上：「分类名 ~~人物~~ → 角色」，有卡用它时再一行「跟着改名 3 张卡」（后端在同一个事务里把
+ * 这一类里用旧名的卡一起改名，作者在左栏改名时那个确认框说的也是这件事）。
+ */
+function assessCardCategoryRename(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "card_category.rename";
+  const id = str(target, "id");
+  const name = str(payload, "name");
+  if (id === null || id === "" || name === null || name.trim() === "") return { outcome: "unrecognised", kind };
+  const was = str(base, "name");
+  const now = categoryById(work.cardCategories, id);
+  const after: Fields = { name: { label: CATEGORY_NAME_LABEL, value: name } };
+  if (!exists(base) || was === null || now === undefined) {
+    return { outcome: "missing", detail: { of: "structural", after } };
+  }
+  const cards = cardsUsingCategory(work, now.kind, now.name);
+  const detail: StructuralDetail = {
+    of: "structural",
+    before: { name: { label: CATEGORY_NAME_LABEL, value: now.name } },
+    after: cards > 0 ? { ...after, cards: { label: "跟着改名", value: `${cards} 张卡` } } : after,
+  };
+  if (categoryGroup(work.cardCategories, now.kind).some((one) => one.id !== id && one.name === name)) {
+    return { outcome: "drifted", detail, changedField: null, apply: null, why: CATEGORY_NAME_TAKEN(now.kind, name) };
+  }
+  return recordOutcome(detail, was === now.name ? null : CATEGORY_NAME_LABEL, { to: "cardCategoryRename", id, name });
+}
+
+/**
+ * `card_category.move` —— 同一类里挪一个分类。target `{id, card_kind}`，payload `{after_id}`（`null` = 排到最前），base `{siblings}`。判同
+ * `story_line.move`（`assessOwnerMove`）：**不比 base**，只判落不落得下——分类不在、落点非空而不在这一类里（或者就是它自己）→ `missing`。
+ */
+function assessCardCategoryMove(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  const now = id === null ? undefined : categoryById(work.cardCategories, id);
+  const group = now === undefined ? [] : ids(categoryGroup(work.cardCategories, now.kind));
+  return assessOwnerMove(
+    "card_category.move",
+    id,
+    optStr(payload, "after_id"),
+    now === undefined ? undefined : { afterId: previousOf(group, now.id) },
+    (one) => group.includes(one),
+    (one) => categoryName(one, work),
+    (categoryId, afterId) => ({ to: "cardCategoryMove", id: categoryId, afterId }),
+  );
+}
+
+/**
+ * `card_category.remove` —— 删一个分类。target `{id, card_kind}`，payload `{}`，base `{exists, name, description, template, fields, position}`。
+ *
+ * 判同 `story_line.remove`：分类不在 → `missing`；**现在有卡在用它 → 不给采纳**（`drifted` + `apply: null` + `why`）：删了这几张卡会变成未分类，
+ * 那不是这一条提议说的事（提议那一刻后端只给一张卡都没用的分类提删除，是后来又挂上的）。卡上：「分类 ~~人物~~ → 删除」，上面写着的描述 / 正文
+ * 模板 / 字段各一行跟着划掉（作者看得见删掉的是什么，撤回会照原样建回来）。
+ */
+function assessCardCategoryRemove(
+  target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "card_category.remove";
+  const id = str(target, "id");
+  if (id === null || id === "") return { outcome: "unrecognised", kind };
+  const now = categoryById(work.cardCategories, id);
+  const shown = now ?? {
+    name: str(base, "name") ?? categoryName(id, work),
+    description: str(base, "description") ?? "",
+    template: str(base, "template") ?? "",
+    fields: templateSide(base["fields"]) ?? [],
+  };
+  const content = categoryContentFaces(shown);
+  const after: Fields = { category: { label: CATEGORY_LABEL, value: REMOVED } };
+  for (const [key, view] of Object.entries(content)) after[key] = { label: view.label, value: REMOVED };
+  if (now === undefined) return { outcome: "missing", detail: { of: "structural", after } };
+  const detail: StructuralDetail = { of: "structural", before: { category: { label: CATEGORY_LABEL, value: now.name }, ...content }, after };
+  const held = cardsUsingCategory(work, now.kind, now.name);
+  if (held > 0) return { outcome: "drifted", detail, changedField: null, apply: null, why: CATEGORY_HAS_CARDS(held) };
+  return recordOutcome(detail, null, { to: "cardCategoryRemove", id });
+}
+
+/**
+ * `card_category.settings` —— 改一个分类的描述 / 正文模板 / 字段表（`propose_card_category` 的 `set_description` / `set_template` /
+ * `set_fields`），一条只改一样。target `{id, card_kind}`，payload 恰好一格，base `{exists, name, description, template, fields, impact?}`
+ * （`impact` 只在改字段表时有，是采纳会清掉几张卡上的值，提议那一刻算的）。
+ *
+ * - **描述、正文模板**是一段字，detail 走文本那一形（`textDetail`，同 `chapter.outline`）：卡上逐字的淡红淡绿，正文模板常常是好几段。
+ * - **字段表**一个字段一行（`categoryFieldsFaces`）：加了 / 删了 / 改了哪几个字段和选项；会清掉值时最后一行「采纳后 会清掉 N 张卡上的值：……」
+ *   ——作者点采纳就是确认，接线层据此带 `dropValues`。
+ * - **落不下去 → `missing`**：分类不在了、提议那一刻就不在；新字段表里有一格和现在同 id 却换了类型（后端 422，作者那一侧也不许改类型）。
+ * - **只比要改的那一样**（现值 vs `base` 里那一样）→ `drifted`（「已经变过 · 描述 / 正文模板 / 字段」），照给采纳，同 `story_line.settings`。
+ */
+function assessCardCategorySettings(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "card_category.settings";
+  const id = str(target, "id");
+  const settings = categorySettingsSide(payload);
+  if (id === null || id === "" || settings === null) return { outcome: "unrecognised", kind };
+  const found = categoryById(work.cardCategories, id);
+  const category = exists(base) ? found : undefined;
+  const gone = category === undefined;
+  const textKey = settings.description !== undefined ? "description" : settings.template !== undefined ? "template" : null;
+  if (textKey !== null) {
+    const proposed = settings[textKey] ?? "";
+    if (category === undefined) return textMissing(proposed);
+    const now = category[textKey];
+    const detail = textDetail(now, proposed);
+    const apply: ChangeApply =
+      textKey === "description"
+        ? { to: "cardCategorySettings", id, description: proposed }
+        : { to: "cardCategorySettings", id, template: proposed };
+    if (now === (str(base, textKey) ?? "")) return { outcome: "ready", detail, apply };
+    return {
+      outcome: "drifted",
+      detail,
+      changedField: textKey === "description" ? CATEGORY_DESCRIPTION_LABEL : CATEGORY_TEMPLATE_LABEL,
+      apply,
+    };
+  }
+  const fields = settings.fields ?? [];
+  const impact = categoryImpactFaces(base);
+  const then = templateSide(base["fields"]) ?? [];
+  const current = category?.fields ?? [];
+  const retyped = fields.some((field) => current.some((one) => one.id === field.id && one.type !== field.type));
+  if (gone || retyped) {
+    return { outcome: "missing", detail: { of: "structural", after: { ...categoryFieldsShown(gone ? then : current, fields).after, ...impact } } };
+  }
+  const faces = categoryFieldsShown(current, fields);
+  return recordOutcome(
+    { of: "structural", before: faces.before, after: { ...faces.after, ...impact } },
+    sameTemplate(current, then) ? null : CATEGORY_FIELD_LABEL,
+    { to: "cardCategorySettings", id, fields },
   );
 }
 
@@ -6892,6 +7287,50 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
+  /*
+   * 第 48–52 类（D，作者 10-14）：设定卡的分类，同故事线那五类走这一族（不进合并视图）。同一个分类上改描述的几个候选互相替代、改模板的
+   * 互相替代、改字段的互相替代——分组在后端（`append_item`：新建按「卡种类 + 名字」，改名 / 挪 / 删按 target，设置按「分类 + 改的哪一样」）。
+   */
+  [
+    "card_category.add",
+    {
+      shape: "record",
+      assess: assessCardCategoryAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "card_category.rename",
+    {
+      shape: "record",
+      assess: assessCardCategoryRename,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "card_category.move",
+    {
+      shape: "record",
+      assess: assessCardCategoryMove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "card_category.remove",
+    {
+      shape: "record",
+      assess: assessCardCategoryRemove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "card_category.settings",
+    {
+      shape: "record",
+      assess: assessCardCategorySettings,
+      locate: locateNothing,
+    },
+  ],
   [
     "volume.add",
     {
@@ -7240,6 +7679,32 @@ const KIND_NAMES = new Map<string, KindNaming>([
       title: ({ target, base }, work) => storyLineName(str(target, "id"), work, str(base, "title")),
     },
   ],
+  /*
+   * 设定卡的分类（D，作者 10-14）。类名照作者 09-23 那条规矩（「新添xx -> xx新增；挪xx -> xx移动；删xx -> xx删除；改xx -> xx修改」），同故事线
+   * 那五类；标题名是那个分类的名字（「分类新增：人物」）。改名「旧名 → 新名」，旧名取提议那一刻的（`base.name`）；删除取提议那一刻的名字，
+   * 删掉之后查不到、采纳前后抬头不该跟着跳（同故事线删除）；挪 / 改设置是那个分类现在的名字，查不到退回提议那一刻的。
+   */
+  ["card_category.add", { name: "分类新增", title: ({ payload }) => str(payload, "name") ?? "" }],
+  [
+    "card_category.rename",
+    {
+      name: "分类修改",
+      title: ({ target, payload, base }, work) =>
+        renamed(str(base, "name") ?? categoryName(str(target, "id"), work), str(payload, "name")),
+    },
+  ],
+  ["card_category.move", { name: "分类移动", title: ({ target }, work) => categoryName(str(target, "id"), work) }],
+  [
+    "card_category.remove",
+    { name: "分类删除", title: ({ target, base }, work) => str(base, "name") ?? categoryName(str(target, "id"), work) },
+  ],
+  [
+    "card_category.settings",
+    {
+      name: "分类设置修改",
+      title: ({ target, base }, work) => categoryName(str(target, "id"), work, str(base, "name")),
+    },
+  ],
   ["volume.add", { name: "卷新增", title: ({ payload }) => str(payload, "title") ?? "" }],
   [
     "volume.rename",
@@ -7293,6 +7758,7 @@ export type ProposalFamily =
   | "plan"
   | "storyline"
   | "card"
+  | "category"
   | "material"
   | "time"
   | "rule"
@@ -7313,6 +7779,11 @@ export const FAMILY_WORD: Readonly<Record<ProposalFamily, string>> = {
   // 提议卡 fe-newkinds：故事线四类单成一类（be 接口说明 §3）；卷四类和章纲 / 卷纲归「大纲」。
   storyline: "故事线",
   card: "设定卡",
+  /*
+   * 设定卡的分类五类（D，作者 10-14）单成一类，不借「设定卡」：badge 读成「设定卡 · 新增」，作者会以为是建了一张新卡，而这一条动的是左栏
+   * 「分类」那一段里的一个分类（同对应正文不借「计划节点」的理由）。
+   */
+  category: "分类",
   material: "参考资料",
   time: "时间线",
   rule: "写作守则",
@@ -7374,6 +7845,11 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["story_line.move", { family: "storyline", act: "move" }],
   ["story_line.remove", { family: "storyline", act: "remove" }],
   ["story_line.settings", { family: "storyline", act: "edit" }],
+  ["card_category.add", { family: "category", act: "add" }],
+  ["card_category.rename", { family: "category", act: "edit" }],
+  ["card_category.move", { family: "category", act: "move" }],
+  ["card_category.remove", { family: "category", act: "remove" }],
+  ["card_category.settings", { family: "category", act: "edit" }],
   ["volume.add", { family: "outline", act: "add" }],
   ["volume.rename", { family: "outline", act: "edit" }],
   ["volume.move", { family: "outline", act: "move" }],
@@ -7673,6 +8149,26 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
         before: { folderId: { label: recordLabelOf("note.folder.remove", "folderId"), value: application.title } },
         after: { folderId: { label: recordLabelOf("note.folder.remove", "folderId"), value: REMOVED } },
       };
+    // 设定卡的分类（D）：改名记着前后两个名字；改设置记着那一样的前后——描述、正文模板画成逐字（同判定那一层），字段表一个字段一行，采纳时
+    // 真清掉了值，说一句清掉了几张卡上的。
+    case "cardCategoryRename":
+      return {
+        of: "structural",
+        before: { name: { label: CATEGORY_NAME_LABEL, value: application.before.name } },
+        after: { name: { label: CATEGORY_NAME_LABEL, value: application.after.name } },
+      };
+    case "cardCategorySettings": {
+      const { before, after } = application;
+      if (after.description !== undefined) return textDetail(before.description ?? "", after.description);
+      if (after.template !== undefined) return textDetail(before.template ?? "", after.template);
+      const faces = categoryFieldsShown(before.fields ?? [], after.fields ?? []);
+      const cards = new Set(application.droppedValues.map((one) => `${one.cardKind}:${one.cardId}`)).size;
+      return {
+        of: "structural",
+        before: faces.before,
+        after: { ...faces.after, ...(cards === 0 ? {} : { impact: { label: "采纳时", value: `清掉了 ${cards} 张卡上的值` } }) },
+      };
+    }
     default:
       return null;
   }
@@ -9194,7 +9690,53 @@ export type Application =
   | { kind: "volumeAdd"; volumeId: string; afterId: string | null; title: string; outline: string }
   | { kind: "volumeRename"; volumeId: string; before: { title: string }; after: { title: string } }
   | { kind: "volumeMove"; volumeId: string; before: { siblings: string[] }; after: { siblings: string[] } }
-  | { kind: "volumeRemove"; volumeId: string; title: string; outline: string; position: number };
+  | { kind: "volumeRemove"; volumeId: string; title: string; outline: string; position: number }
+  /*
+   * 设定卡的分类那五类（D，作者 10-14；合同 `contracts/change-applications.json`）。键集合逐字照后端 `APPLICATION_FIELDS`。
+   *
+   * 新建：没有 `before`（同 `storyLineAdd`）。`categoryId` 是提议里铸好的那一个，`cardKind` / `afterId` 是 target 那两格，后端拿它们和提议比。
+   */
+  | { kind: "cardCategoryAdd"; categoryId: string; cardKind: CardKind; afterId: string | null; name: string }
+  /** 改名：两侧各**恰好**一个 `name`（同 `storyLineRename` 的 `title`）。 */
+  | { kind: "cardCategoryRename"; categoryId: string; before: { name: string }; after: { name: string } }
+  /** 挪：两侧各**恰好** `{siblings}`，这一类分类完整的先后、不重复、含它自己（同 `storyLineMove`，后端 `_beat_siblings`）。 */
+  | { kind: "cardCategoryMove"; categoryId: string; before: { siblings: string[] }; after: { siblings: string[] } }
+  /** 删：删之前它是哪一类、叫什么、上面写着什么、排第几（`position` ≥ 0 的整数），撤回照这几格原 id 建回来（同 `storyLineRemove`）。 */
+  | {
+      kind: "cardCategoryRemove";
+      categoryId: string;
+      cardKind: CardKind;
+      name: string;
+      description: string;
+      template: string;
+      fields: FieldDef[];
+      position: number;
+    }
+  /**
+   * 改设置：`before` / `after` 同一组键（描述 / 正文模板 / 字段表里那一样），`after` 逐字是 payload，`before` 是按下采纳那一刻分类上的那一样。
+   * `droppedValues` 是换字段表时被清掉 / 被改掉的那几格**原来的值**，一格一项（卡、哪一刻、哪个字段，见 `CardValueDrop`）；没清掉什么是 `[]`
+   * ——撤回时那几格还是采纳留下的样子就写回去：改字段表不悄悄丢值（同 `storyLineSettings`）。
+   */
+  | {
+      kind: "cardCategorySettings";
+      categoryId: string;
+      before: CategorySettings;
+      after: CategorySettings;
+      droppedValues: CardValueDrop[];
+    };
+
+/**
+ * 换分类的字段表时清掉 / 改掉的一格（`cardCategorySettings.droppedValues` 的一项，合同照这个形状）：哪一张卡（种类 + id）、哪一刻（`timePointId`，
+ * `null` = 最初那一份）、哪个字段、**原来的整份值**。删掉的字段：它在每张卡、每一刻上的非空值都算；删掉的选项：单选值就是它、或者多选值里有它
+ * 的那几格（多选记原来那一整份，撤回照原样写回）。
+ */
+export type CardValueDrop = {
+  cardKind: CardKind;
+  cardId: string;
+  fieldId: string;
+  timePointId: string | null;
+  value: FieldValue;
+};
 
 /** 挪章记录两侧那一格：哪一卷（`null` = 卷外那一组）+ 那一组完整的顺序。 */
 type ChapterGroup = { volumeId: string | null; siblings: string[] };
@@ -9696,9 +10238,72 @@ export function parseApplication(value: unknown): Application | null {
       return isString(v.volumeId) && isString(v.title) && isString(v.outline) && isSlot(v.position)
         ? (v as Application)
         : null;
+    // 设定卡的分类那五类（D）。判据逐条照后端 `_validate_application` 那几支，同故事线那五类。
+    case "cardCategoryAdd":
+      return isString(v.categoryId) &&
+        v.categoryId !== "" &&
+        isCardKind(v.cardKind) &&
+        isStringOrNull(v.afterId) &&
+        isString(v.name) &&
+        v.name.trim() !== ""
+        ? (v as Application)
+        : null;
+    case "cardCategoryRename":
+      return isString(v.categoryId) &&
+        isExact(v.before, ["name"], isString) &&
+        isExact(v.after, ["name"], isString) &&
+        (v.after as { name: string }).name.trim() !== ""
+        ? (v as Application)
+        : null;
+    case "cardCategoryMove": {
+      const owner = v.categoryId;
+      const order = (side: unknown): boolean =>
+        isString(owner) &&
+        isExact(side, ["siblings"], () => true) &&
+        isSiblingList((side as Record<string, unknown>).siblings, owner);
+      return order(v.before) && order(v.after) ? (v as Application) : null;
+    }
+    case "cardCategoryRemove":
+      return isString(v.categoryId) &&
+        isCardKind(v.cardKind) &&
+        isString(v.name) &&
+        isString(v.description) &&
+        isString(v.template) &&
+        templateSide(v.fields) !== null &&
+        isSlot(v.position)
+        ? (v as Application)
+        : null;
+    case "cardCategorySettings": {
+      // 两侧同一个键、恰好一样（`categorySettingsSide`）；`droppedValues` 每一项成形；只有换字段表才会清掉值。
+      const before = categorySettingsSide(v.before);
+      const after = categorySettingsSide(v.after);
+      const dropped = cardDropsSide(v.droppedValues);
+      return isString(v.categoryId) &&
+        before !== null &&
+        after !== null &&
+        sameList(Object.keys(before), Object.keys(after)) &&
+        dropped !== null &&
+        (after.fields !== undefined || dropped.length === 0)
+        ? (v as Application)
+        : null;
+    }
     default:
       return null;
   }
+}
+
+/** 采纳记录的 `droppedValues`（`cardCategorySettings`）：一列「卡、哪一刻、哪个字段、原来的值」，键恰好那五个。不是这个形状回 `null`；`[]` 是合法的。 */
+function cardDropsSide(value: unknown): CardValueDrop[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: CardValueDrop[] = [];
+  for (const one of value) {
+    if (!isRecord(one) || !isExact(one, ["cardKind", "cardId", "fieldId", "timePointId", "value"], () => true)) return null;
+    const { cardKind, cardId, fieldId, timePointId } = one;
+    if (!isCardKind(cardKind) || !isString(cardId) || cardId === "" || !isString(fieldId) || fieldId === "") return null;
+    if (!isStringOrNull(timePointId) || !isFieldValue(one.value)) return null;
+    out.push({ cardKind, cardId, fieldId, timePointId, value: one.value });
+  }
+  return out;
 }
 
 /** 一段对应正文那五格的值：两端的章是字符串，节拍、对应时间是字符串或 `null`（后端 `_text_ref_cells`）。 */
@@ -10387,7 +10992,116 @@ export function applicationOf(
       const volume = order[at];
       return { kind: "volumeRemove", volumeId: volume.id, title: volume.title, outline: volume.outline, position: at };
     }
+    /*
+     * 设定卡的分类那五类（D）。「前」同样取按下采纳那一刻的作品（`before.cardCategories`），「后」是 payload 那一份；挪动是写完之后那一类的先后。
+     * id 是提议里那一个（新建那一类同 `storyLineAdd`：后端提议那一刻铸好的，不走 `receipt.createdId`）。
+     */
+    case "cardCategoryAdd":
+      return { kind: "cardCategoryAdd", categoryId: apply.id, cardKind: apply.cardKind, afterId: apply.afterId, name: apply.name };
+    case "cardCategoryRename": {
+      const category = categoryById(before.cardCategories, apply.id);
+      if (category === undefined) return null;
+      return { kind: "cardCategoryRename", categoryId: apply.id, before: { name: category.name }, after: { name: apply.name } };
+    }
+    case "cardCategoryMove": {
+      // 同 `storyLineMove`：写完之后那一类里没有它，说明这一笔没落下去，记不下来。
+      const category = categoryById(before.cardCategories, apply.id);
+      if (category === undefined) return null;
+      const was = ids(categoryGroup(before.cardCategories, category.kind));
+      const now = ids(categoryGroup(after.cardCategories, category.kind));
+      if (!now.includes(apply.id)) return null;
+      return { kind: "cardCategoryMove", categoryId: apply.id, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "cardCategoryRemove": {
+      const category = categoryById(before.cardCategories, apply.id);
+      if (category === undefined) return null;
+      return {
+        kind: "cardCategoryRemove",
+        categoryId: category.id,
+        cardKind: category.kind,
+        name: category.name,
+        description: category.description,
+        template: category.template,
+        fields: category.fields.map(copyField),
+        position: categoryGroup(before.cardCategories, category.kind).findIndex((one) => one.id === category.id),
+      };
+    }
+    case "cardCategorySettings": {
+      /*
+        `before` 是按下采纳那一刻分类上的那一样（同一组键），`after` 原样是 payload。换字段表：`droppedValues` 用按下采纳那一刻这一类**全部**卡上
+        各时间点的值现算（`cardValuesDropped`，同会话那一层跟着清的那一份——字段 id 全书只属于这个分类，换到别的分类上的卡留着的值也一起算）。
+      */
+      const category = categoryById(before.cardCategories, apply.id);
+      if (category === undefined) return null;
+      const was: CategorySettings = {};
+      const will: CategorySettings = {};
+      if (apply.description !== undefined) {
+        was.description = category.description;
+        will.description = apply.description;
+      }
+      if (apply.template !== undefined) {
+        was.template = category.template;
+        will.template = apply.template;
+      }
+      if (apply.fields !== undefined) {
+        was.fields = category.fields.map(copyField);
+        will.fields = apply.fields.map(copyField);
+      }
+      const cards = category.kind === "concept" ? before.concepts : before.relations;
+      return {
+        kind: "cardCategorySettings",
+        categoryId: apply.id,
+        before: was,
+        after: will,
+        droppedValues: apply.fields === undefined ? [] : cardValuesDropped(cards, category.kind, category.fields, apply.fields),
+      };
+    }
   }
+}
+
+/**
+ * 分类的字段表从 `oldFields` 换成 `newFields`，这一类卡上**会被清掉 / 被改掉**的那几格原来的值，一格一项（`CardValueDrop`）。规矩同后端
+ * `card_categories._drop_values` / 前端 `droppedFieldValues`：删掉的字段，它在每张卡、每一刻上的非空值都算；删掉的选项，单选值是它、或者多选值
+ * 里有它的那几格，记原来那一整份。没有就是 `[]`。
+ *
+ * 采纳「改分类的设置」时拿它记采纳记录的 `droppedValues`、决定带不带 `dropValues`（`VariantAWrite`）；撤回时拿它问「从 `after` 换回 `before`
+ * 会不会清掉作者后来填的值」——三处问的是同一件事，只有这一份（同 `nodeValuesDropped`）。
+ */
+export function cardValuesDropped(
+  cards: readonly Pick<Concept | Relation, "id" | "fieldValues">[],
+  cardKind: CardKind,
+  oldFields: readonly FieldDef[],
+  newFields: readonly FieldDef[],
+): CardValueDrop[] {
+  const kept = new Map(newFields.map((field) => [field.id, field]));
+  const out: CardValueDrop[] = [];
+  for (const card of cards) {
+    for (const field of oldFields) {
+      const history = (card.fieldValues ?? {})[field.id];
+      if (history === undefined) continue;
+      const next = kept.get(field.id);
+      const gone =
+        next === undefined
+          ? null
+          : new Set(field.options.map((option) => option.id).filter((id) => !next.options.some((option) => option.id === id)));
+      if (gone !== null && gone.size === 0) continue;
+      for (const [at, value] of Object.entries(history)) {
+        const hit =
+          gone === null
+            ? !isEmptyValue(value)
+            : (typeof value === "string" && gone.has(value)) || (Array.isArray(value) && value.some((one) => gone.has(one)));
+        if (!hit) continue;
+        out.push({
+          cardKind,
+          cardId: card.id,
+          fieldId: field.id,
+          timePointId: at === INITIAL_VALUE_KEY ? null : at,
+          value: Array.isArray(value) ? [...value] : value,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 /** 全书一组、按 `position` 排的那两张平表（线、卷）的先后。数组本身的先后不作数（同节拍按 `position` 排）。 */
@@ -10482,7 +11196,42 @@ export type UndoApply =
       description?: string;
       fields?: FieldDef[];
       restore: Record<string, Record<string, FieldValue>>;
+    }
+  /**
+   * 撤回一条「分类删除」= 照采纳记录原 id 建回来、放回原来那一格（D，同 `storyLineRestore`）。**只在撤回里出现**：采纳「分类新增」走的是
+   * `cardCategoryAdd`（给的是 `afterId`），这一支给的是记录里的槽号。
+   */
+  | {
+      to: "cardCategoryRestore";
+      id: string;
+      cardKind: CardKind;
+      position: number;
+      name: string;
+      description: string;
+      template: string;
+      fields: FieldDef[];
+    }
+  /**
+   * 撤回一条「改分类的设置」（D）：分类上那一样写回 `before`（描述 / 正文模板 / 字段表），再把换字段表时清掉的那几格写回去（`restore`：按「卡 +
+   * 哪一刻」一组，只含卡还在、还在这个分类里、那一格还是采纳留下的样子的那几格）。**只在撤回里出现**。字段表要先写回、值后写——值按卡现在的
+   * 分类的字段表校验（`PUT /cards/{kind}/{id}/field-values`），字段表里还没有那一格就写不进去（同 `storyLineSettingsRestore`）。
+   */
+  | {
+      to: "cardCategorySettingsRestore";
+      id: string;
+      description?: string;
+      template?: string;
+      fields?: FieldDef[];
+      restore: CardValuesRestore[];
     };
+
+/** 撤回「改分类的设置」要写回的一组值：一张卡在某一刻（`null` = 最初那一份）的几格，字段 id → 原来的值。 */
+export type CardValuesRestore = {
+  cardKind: CardKind;
+  cardId: string;
+  timePointId: string | null;
+  values: Record<string, FieldValue>;
+};
 
 /** `GET /tombstones/{id}` 带回来的那一份（`api/writes.ts` 的 `getTombstone`）。内容由后端定义、后端解读，这里只读。 */
 export type TombstoneRead = { kind: string; targetId: string; payload: Record<string, unknown> };
@@ -10507,7 +11256,7 @@ export const VOLUME_ADD_HAS_CHAPTERS = (count: number): string =>
 /** 撤回挪动那两类时，那一组的成员和采纳那时不一样了：排不回原来的顺序。 */
 /** 撤回「改章名」、而采纳之前这一章没有名字时，卡上那一句。 */
 export const CHAPTER_WAS_UNNAMED = "这一章采纳之前没有名字，章名改不回「没有名字」，所以不能撤回";
-export const ORDER_MEMBERS_CHANGED = (what: "故事线" | "卷"): string =>
+export const ORDER_MEMBERS_CHANGED = (what: "故事线" | "卷" | "分类"): string =>
   `${what}的数目和采纳那时不一样了，排不回原来的顺序，所以不能撤回`;
 /**
  * 撤回「改字段值」撤不回时那两句（C2）。**点名是哪几格**：一条提议常常改好几格，只说「已经修改」作者得自己一格一格去对。一格变过就
@@ -11598,6 +12347,70 @@ export function assessUndo(
         outline: application.outline,
       });
     }
+    /*
+     * 设定卡的分类那五类（D）。一律「严格没变」才撤（D56），撤回会连带动到作者后来的东西、或者名字撞上的，说出为什么（同故事线那五类）。
+     */
+    case "cardCategoryAdd": {
+      const category = categoryById(now.cardCategories, application.categoryId);
+      if (category === undefined || category.name !== application.name) return MODIFIED;
+      /*
+        描述、正文模板、字段表：删分类连这几样一起删，所以同名字——还是提议里那一份才撤（D56）。采纳记录里没有这几格（合同 `cardCategoryAdd` 的
+        键集合没有），比的是提议（同 `storyLineAdd`）：作者后来在左栏给它写了描述、改了模板或字段，就是改过。
+      */
+      const proposed = isRecord(item.payload) ? item.payload : {};
+      if (
+        category.description !== (str(proposed, "description") ?? "") ||
+        category.template !== (str(proposed, "template") ?? "") ||
+        !sameTemplate(category.fields, templateSide(proposed["fields"]) ?? [])
+      ) {
+        return MODIFIED;
+      }
+      // `DELETE /card-categories/{id}` 会把用它的卡改成未分类：有卡用它了就撤不回。
+      const cards = (category.kind === "concept" ? now.concepts : now.relations).filter((card) => card.type === category.name).length;
+      return cards > 0 ? modified(CATEGORY_ADD_HAS_CARDS(cards)) : revertible({ to: "cardCategoryRemove", id: category.id });
+    }
+    case "cardCategoryRename": {
+      const category = categoryById(now.cardCategories, application.categoryId);
+      if (category === undefined || category.name !== application.after.name) return MODIFIED;
+      // 同一类里后来又有了一个叫旧名的（作者建的、建卡时自动加的）：改回去会撞名（后端 409）。
+      if (categoryGroup(now.cardCategories, category.kind).some((one) => one.id !== category.id && one.name === application.before.name)) {
+        return modified(CATEGORY_UNDO_NAME_TAKEN(category.kind, application.before.name));
+      }
+      return revertible({ to: "cardCategoryRename", id: category.id, name: application.before.name });
+    }
+    case "cardCategoryMove": {
+      const category = categoryById(now.cardCategories, application.categoryId);
+      if (category === undefined) return MODIFIED;
+      return undoOrder(
+        category.id,
+        application.before.siblings,
+        application.after.siblings,
+        ids(categoryGroup(now.cardCategories, category.kind)),
+        "分类",
+        (afterId) => ({ to: "cardCategoryMove", id: category.id, afterId }),
+      );
+    }
+    case "cardCategoryRemove": {
+      // 重建要那个 id 还空着、同一类里没有同名的（后端 409）、那一格还插得进去（0 ≤ position ≤ 这一类现有几个）。
+      if (categoryById(now.cardCategories, application.categoryId) !== undefined) return MODIFIED;
+      const group = categoryGroup(now.cardCategories, application.cardKind);
+      if (group.some((one) => one.name === application.name)) {
+        return modified(CATEGORY_UNDO_NAME_TAKEN(application.cardKind, application.name));
+      }
+      if (application.position > group.length) return MODIFIED;
+      return revertible({
+        to: "cardCategoryRestore",
+        id: application.categoryId,
+        cardKind: application.cardKind,
+        position: application.position,
+        name: application.name,
+        description: application.description,
+        template: application.template,
+        fields: application.fields.map(copyField),
+      });
+    }
+    case "cardCategorySettings":
+      return undoCategorySettings(application, now);
   }
 }
 
@@ -11706,6 +12519,73 @@ function undoNote(application: NoteApplication, now: UndoWork): UndoVerdict {
   }
 }
 
+/** 撤回「分类新增」撤不回时那一句：删这个分类会把后来挂上的卡变成未分类。 */
+export const CATEGORY_ADD_HAS_CARDS = (count: number): string =>
+  `这个分类已经有 ${count} 张卡在用了，撤回要删掉这个分类、这几张卡会变成未分类，所以不能撤回`;
+/** 撤回「分类修改」「分类删除」撤不回时那一句：同一类里后来又有了这个名字。 */
+export const CATEGORY_UNDO_NAME_TAKEN = (kind: CardKind, name: string): string =>
+  `${CATEGORY_KIND_WORD[kind]}里现在已经有叫「${name}」的了，同一类里分类名不能重，所以不能撤回`;
+/** 撤回「改分类的字段表」撤不回时那一句：撤回会去掉采纳时新加的那几格，可卡上现在填着值。 */
+export const CATEGORY_FIELDS_UNDO_DROPS = (names: readonly string[]): string =>
+  `撤回会去掉${names.map((name) => `「${name}」`).join("、")}这几格，可卡上现在填着值，撤回会把这些值一起清掉，所以不能撤回`;
+
+/**
+ * 撤回一条「改分类的设置」（D56 那一套，同 `undoLineSettings`）：
+ *
+ * - 分类在，而且记录写下的那一样（描述 / 正文模板 / 字段表）**现在还是 `after`**——作者后来又改过就整条不撤，说清是哪一样。
+ * - 字段表撤回 = 写回 `before` 那一份，会去掉 `after` 里新加的字段（和新加的选项）：那几格**现在**在哪张卡上有值，就整条不撤、说清哪几格——不悄悄
+ *   丢值。判法就是「从 `after` 换回 `before` 会清掉什么」（`cardValuesDropped`，这一类全部卡、各时间点都算）。
+ * - 撤得了：写回 `before`，再把 `droppedValues` 里那几格写回去——只写卡还在、**还在这个分类里**（写值按卡现在的分类校验）、那一格**现在还是采纳
+ *   留下的样子**的那几格（删掉的字段 / 单选删掉的选项那一格没有了；多选是去掉那一项之后的样子）。作者后来自己填过的那一格不碰（那是作者的值）。
+ */
+function undoCategorySettings(application: Application & { kind: "cardCategorySettings" }, now: UndoWork): UndoVerdict {
+  const category = categoryById(now.cardCategories, application.categoryId);
+  if (category === undefined) return MODIFIED;
+  const { before, after } = application;
+  const touched = [
+    ...(after.description !== undefined && category.description !== after.description ? [CATEGORY_DESCRIPTION_LABEL] : []),
+    ...(after.template !== undefined && category.template !== after.template ? [CATEGORY_TEMPLATE_LABEL] : []),
+    ...(after.fields !== undefined && !sameTemplate(category.fields, after.fields) ? [CATEGORY_FIELD_LABEL] : []),
+  ];
+  if (touched.length > 0) return modified(LINE_SETTINGS_TOUCHED(touched));
+
+  const restore: CardValuesRestore[] = [];
+  if (after.fields !== undefined && before.fields !== undefined) {
+    const back = before.fields;
+    const cards = category.kind === "concept" ? now.concepts : now.relations;
+    const losing = cardValuesDropped(cards, category.kind, after.fields, back);
+    if (losing.length > 0) {
+      const lost = new Set(losing.map((one) => one.fieldId));
+      return modified(CATEGORY_FIELDS_UNDO_DROPS(after.fields.filter((field) => lost.has(field.id)).map((field) => field.name)));
+    }
+    const groups = new Map<string, CardValuesRestore>();
+    for (const drop of application.droppedValues) {
+      const card = drop.cardKind === category.kind ? cards.find((one) => one.id === drop.cardId) : undefined;
+      if (card === undefined || card.type !== category.name) continue;
+      const def = back.find((field) => field.id === drop.fieldId);
+      if (def === undefined || valueProblem(def, drop.value) !== null) continue;
+      const at = drop.timePointId ?? INITIAL_VALUE_KEY;
+      // 采纳留下的那一格长什么样：照同一条规矩（`droppedFieldValues`）把原来的值从 `before` 换到 `after`。没有那一行（删掉的字段、单选删掉的选项）是 `undefined`。
+      const left = droppedFieldValues({ [drop.fieldId]: { [at]: drop.value } }, back, after.fields)[drop.fieldId]?.[at];
+      const current = (card.fieldValues ?? {})[drop.fieldId]?.[at];
+      if (left === undefined ? current !== undefined : current === undefined || !sameValue(current, left)) continue;
+      const key = `${drop.cardKind}:${drop.cardId}:${at}`;
+      const group = groups.get(key) ?? { cardKind: drop.cardKind, cardId: drop.cardId, timePointId: drop.timePointId, values: {} };
+      group.values[drop.fieldId] = Array.isArray(drop.value) ? [...drop.value] : drop.value;
+      groups.set(key, group);
+    }
+    restore.push(...groups.values());
+  }
+  return revertible({
+    to: "cardCategorySettingsRestore",
+    id: category.id,
+    ...(before.description === undefined ? {} : { description: before.description }),
+    ...(before.template === undefined ? {} : { template: before.template }),
+    ...(before.fields === undefined ? {} : { fields: before.fields.map(copyField) }),
+    restore,
+  });
+}
+
 /**
  * 撤回挪动那两类（线、卷）：现在的先后 == 记录里写完之后那一份才撤（D56）；那一组的成员变了（有线 / 有卷新添、删掉了）就排不回
  * 原来那一份，说出来（be 接口说明 §2「线的集合变了就撤不回」）。
@@ -11718,7 +12598,7 @@ function undoOrder(
   before: readonly string[],
   after: readonly string[],
   now: readonly string[],
-  what: "故事线" | "卷",
+  what: "故事线" | "卷" | "分类",
   apply: (afterId: string | null) => UndoApply,
 ): UndoVerdict {
   const members = (list: readonly string[]) => [...list].sort().join(" ");

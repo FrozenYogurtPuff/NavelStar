@@ -271,6 +271,22 @@ export type CardCategoryChange = {
 };
 
 /**
+ * 换完分类卡上挂着的那一句（「正文换成了『…』的模板 · 撤回」「换成「X」后，这几格不在新分类里：……」，`WorldSettingRail.tsx` 的
+ * `CardCategoryControl`）记着的那一下：换分类那一下动了什么，加上留在旧分类里的那几格的名字。
+ */
+export type HeldCategoryChange = CardCategoryChange & { leftBehind: string[] };
+
+/** 照提议建一个分类时（D：采纳「分类新增」、撤回「分类删除」）`createCardCategory` 多收的那几格，见那一处。 */
+export type CardCategorySeed = {
+  /** 照这个 id 建（提议里铸好的、撤回时原来那一个），不给后端铸。 */
+  id?: string;
+  description?: string;
+  fields?: FieldDef[];
+  /** 建好之后这一类的整份先后（含它自己）；建出来排在这一类最后（同后端），先后不一样就跟着发一笔 `PUT /card-categories/order`。 */
+  order?: readonly string[];
+};
+
+/**
  * 新增一条写作守则时，**由调用方说了算**的那两格（`insertWritingRule` 的第二个参数）。
  *
  * 两格都不给就是守则页那条路：id 自己铸、没有来源。给的只有一处——采纳「加进写作守则」
@@ -1352,6 +1368,13 @@ export type Session = {
    */
   revertCardCategoryChange: (change: CardCategoryChange) => boolean;
   /**
+   * 卡上分类那一格底下挂着的那一句记着的那一下（`HeldCategoryChange`）。**记在会话上，不记在那颗控件里**：live 画着改这张卡分类的提议时，那颗控件
+   * 不挂（`VariantA.tsx` 的 `CardCategorySlot`，作者 10-15「对应原始控件在diff界面中直接不显示」），记在控件里那一句跟着没了、退出 live 也不回来
+   * （fe 留下的尾巴，D 一起收）。挂不挂照旧由控件判（这张卡还是换完那一刻的样子才挂）。
+   */
+  heldCategoryChange: HeldCategoryChange | null;
+  holdCategoryChange: (change: HeldCategoryChange | null) => void;
+  /**
    * 分类清单的四样写入（spec「接口」）。清单本身不在前端维护：每一下落定之后整份从后端读回来（`GET /work` 的 `cardCategories`）。
    * 名字空、同一类里已经有同名的，在这一侧就挡下（交回为什么），不发。
    * - 改名：用这个分类的卡一起改名（同一类，后端一个事务；这一侧乐观地先改）；
@@ -1360,11 +1383,16 @@ export type Session = {
    * - 挪：同一类里上下挪一格（`moveCardCategory`，分类那一栏手柄上的 ↑ / ↓），或者整份换一个先后（`orderCardCategories`，拖手柄松手）——
    *   都是 `PUT /card-categories/order` 发这一类整份次序，一下一条。
    */
-  createCardCategory: (kind: CardKind, name: string, template?: string) => WriteRefusal | undefined;
+  /**
+   * `seed`（D，作者 10-14 分类工具）：照提议建——采纳「分类新增」、撤回「分类删除」。给了 `id` 就照它建（后端 `POST` 收 `id`），并且先乐观地放进
+   * 清单（同一笔采纳接着要按它排先后，记采纳记录也要读到它）；描述、字段表随建分类那一笔一起发；`order` 见 `CardCategorySeed`。
+   */
+  createCardCategory: (kind: CardKind, name: string, template?: string, seed?: CardCategorySeed) => WriteRefusal | undefined;
   renameCardCategory: (id: string, name: string) => WriteRefusal | undefined;
-  setCardCategoryTemplate: (id: string, template: string) => void;
-  /** 分类描述（C2）：这一类卡记什么、怎么写。打字走合并器（同模板）。 */
-  setCardCategoryDescription: (id: string, description: string) => void;
+  /** 交回 `WriteRefusal`（D）：那个分类已经不在了，一笔不写——采纳「改正文模板」要知道这一条没写（~~回 `void`~~，同 `setStoryLineDescription`）。 */
+  setCardCategoryTemplate: (id: string, template: string) => WriteRefusal | undefined;
+  /** 分类描述（C2）：这一类卡记什么、怎么写。打字走合并器（同模板）。交回 `WriteRefusal` 的理由同上。 */
+  setCardCategoryDescription: (id: string, description: string) => WriteRefusal | undefined;
   /**
    * 分类的字段表（C2）：整份换（共用编辑组件存的就是整份）。同一个字段改名、改选项文字，卡上的值不动（按 id 存）。
    *
@@ -1374,10 +1402,14 @@ export type Session = {
    */
   setCardCategoryFields: (id: string, fields: FieldDef[], options?: { dropValues?: boolean }) => WriteRefusal | undefined;
   checkCardCategoryFields: (id: string, fields: FieldDef[]) => Promise<Fetched<CardCategoryFieldsImpact>>;
-  deleteCardCategory: (id: string) => void;
+  /** 交回 `WriteRefusal`（D）：那个分类已经不在了，一笔不写（采纳「分类删除」要知道）。 */
+  deleteCardCategory: (id: string) => WriteRefusal | undefined;
   moveCardCategory: (id: string, direction: -1 | 1) => void;
-  /** 这一类分类换成 `ids` 这个先后（必须恰好是这一类的全部分类）。和现在一样、或者给的不是这一类的全部，什么都不发。 */
-  orderCardCategories: (kind: CardKind, ids: readonly string[]) => void;
+  /**
+   * 这一类分类换成 `ids` 这个先后（必须恰好是这一类的全部分类）。给的不是这一类的全部，什么都不发；和现在一样也不发——除非 `always`（D：采纳一条
+   * 「分类移动」照发，提议说的就是「排到那儿」，一笔不发这一条就记不成已采纳）。
+   */
+  orderCardCategories: (kind: CardKind, ids: readonly string[], options?: { always?: boolean }) => void;
   /**
    * 别名（~~/ 称谓~~，10-06 删了）这一格 —— **走合并器**，和卡片正文（`writeCardText`）同一条路，不走
    * `updateConcept`。
@@ -2312,6 +2344,8 @@ function SessionState({
         setSettingView(place.settingView);
         if (place.conceptId !== null) setConceptId(place.conceptId);
         if (place.relationId !== null) setRelationId(place.relationId);
+        // 设定卡的分类那几类（D）：分类那一段中间打开那个分类（新建那一条是提议里铸好的 id，中间照提议画一份绿的）。没带、`null` 不动。
+        if (place.cardCategoryId !== undefined && place.cardCategoryId !== null) setCardCategoryId(place.cardCategoryId);
         if ("worldTimeId" in place && place.worldTimeId !== undefined) {
           setWorldTimeId(place.worldTimeId);
         }
@@ -3139,6 +3173,8 @@ function SessionState({
   const [settingView, setSettingView] = useState<SettingView>("concept");
   const [relationId, setRelationId] = useState<string | null>(initial.relationId);
   const [cardCategoryId, setCardCategoryId] = useState<string | null>(null);
+  // 卡上分类那一格底下挂着的那一句（`Session.heldCategoryChange`）。
+  const [heldCategoryChange, holdCategoryChange] = useState<HeldCategoryChange | null>(null);
   const [conceptId, setConceptId] = useState<string | null>(initial.conceptId);
   const [materialId, setMaterialId] = useState<string | null>(initial.materialId);
   // `undefined` — still following 此刻 — is not the same as `null`, which is a
@@ -3810,19 +3846,40 @@ function SessionState({
     });
   };
 
-  const createCardCategory = (kind: CardKind, name: string, template = ""): WriteRefusal | undefined => {
+  const createCardCategory = (kind: CardKind, name: string, template = "", seed: CardCategorySeed = {}): WriteRefusal | undefined => {
     const trimmed = name.trim();
     if (trimmed === "") return refuse("分类名不能是空的。");
     if (categoryNamed(kind, trimmed) !== undefined) return refuse(`已经有叫「${trimmed}」的${categoryKindWord(kind)}分类了。`);
+    const { id, description = "", fields = [], order } = seed;
+    if (id !== undefined && cardCategoriesRef.current.some((one) => one.id === id)) return refuse("这个分类已经在了。");
+    /*
+      照提议建（D）：名字**原样发**，不去首尾空白——采纳记录记的是提议里那个名字，撤回时拿它和分类现在的名字比（同 `renameStoryLine`）。
+      给了 id 就先乐观地放进清单、排在这一类最后（同后端 `create_category`）：同一笔采纳接着要按它排先后（`orderCardCategories` 只认清单里有的），
+      记采纳记录、同一轮里接着指名道姓改它的提议也要读得到它。没给 id 的（作者在左栏「＋ 新建分类」）照旧等读回来。
+    */
+    const sent = id === undefined ? trimmed : name;
+    if (id !== undefined) {
+      const position = cardCategoriesRef.current.filter((one) => one.kind === kind).reduce((top, one) => Math.max(top, one.position + 1), 0);
+      setCardCategoriesAhead([
+        ...cardCategoriesRef.current,
+        { id, kind, name: sent, template, position, description, fields: normalizeTemplate(fields) },
+      ]);
+    }
     categoryWrite(
       async () => {
-        const result = await createCardCategoryWrite({ kind, name: trimmed, template });
+        const result = await createCardCategoryWrite({
+          kind,
+          name: sent,
+          template,
+          ...(id === undefined ? {} : { id, description, fields }),
+        });
         return result.ok ? { ok: true, revision: result.revision } : result;
       },
       (held) => held,
       trimmed,
       "create",
     );
+    if (order !== undefined) orderCardCategories(kind, order);
     return undefined;
   };
 
@@ -3852,9 +3909,9 @@ function SessionState({
     return undefined;
   };
 
-  const setCardCategoryTemplate = (id: string, template: string) => {
+  const setCardCategoryTemplate = (id: string, template: string): WriteRefusal | undefined => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
-    if (category === undefined) return;
+    if (category === undefined) return refuse("这个分类已经不在了");
     setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, template } : one)));
     // 模板是打字：同卡片正文走合并器，静止 300ms 或失焦时发一次。
     cards.patch<{ template: string }>({
@@ -3868,11 +3925,12 @@ function SessionState({
       confirm: (held) => held,
       describe: { scope: "设定卡分类", subject: category.name, action: "update" },
     });
+    return undefined;
   };
 
-  const setCardCategoryDescription = (id: string, description: string) => {
+  const setCardCategoryDescription = (id: string, description: string): WriteRefusal | undefined => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
-    if (category === undefined) return;
+    if (category === undefined) return refuse("这个分类已经不在了");
     setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, description } : one)));
     cards.patch<{ description: string }>({
       key: `card-category:${id}:description`,
@@ -3885,6 +3943,7 @@ function SessionState({
       confirm: (held) => held,
       describe: { scope: "设定卡分类", subject: category.name, action: "update" },
     });
+    return undefined;
   };
 
   /** 这一类里叫 `name` 的分类的字段表（换分类搬值、写值校验都照它）。 */
@@ -3929,9 +3988,9 @@ function SessionState({
     return undefined;
   };
 
-  const deleteCardCategory = (id: string) => {
+  const deleteCardCategory = (id: string): WriteRefusal | undefined => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
-    if (category === undefined) return;
+    if (category === undefined) return refuse("这个分类已经不在了");
     queue.flush();
     const { kind, name } = category;
     setCardCategoriesAhead(cardCategoriesRef.current.filter((one) => one.id !== id));
@@ -3947,16 +4006,17 @@ function SessionState({
       name,
       "delete",
     );
+    return undefined;
   };
 
   const categoryGroup = (kind: CardKind) =>
     cardCategoriesRef.current.filter((one) => one.kind === kind).sort((a, b) => a.position - b.position);
 
-  const orderCardCategories = (kind: CardKind, ids: readonly string[]) => {
+  const orderCardCategories = (kind: CardKind, ids: readonly string[], options?: { always?: boolean }) => {
     const group = categoryGroup(kind);
     const now = group.map((one) => one.id);
     if (ids.length !== now.length || new Set(ids).size !== ids.length || ids.some((id) => !now.includes(id))) return;
-    if (ids.every((id, at) => id === now[at])) return;
+    if (options?.always !== true && ids.every((id, at) => id === now[at])) return;
     const position = new Map(ids.map((id, at) => [id, at]));
     setCardCategoriesAhead(
       cardCategoriesRef.current.map((one) => (position.has(one.id) ? { ...one, position: position.get(one.id)! } : one)),
@@ -8574,6 +8634,8 @@ function SessionState({
       writeCardAliases,
       changeCardCategory,
       revertCardCategoryChange,
+      heldCategoryChange,
+      holdCategoryChange,
       createCardCategory,
       renameCardCategory,
       setCardCategoryTemplate,
@@ -9133,6 +9195,8 @@ function SessionState({
       settingView,
       relationId,
       cardCategoryId,
+      // 卡上分类那一格底下那一句（D 收的尾巴）：漏掉它，换完分类那一句要等别的一格变了才出来。
+      heldCategoryChange,
       conceptId,
       materialId,
       worldTimeId,

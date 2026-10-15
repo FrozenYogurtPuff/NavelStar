@@ -1,11 +1,23 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { CardCategoryFieldsImpact } from "../api/writes";
 import { setAppearance, useWorldNowOnly } from "../appearance";
+import { liveCategoryAddOf, liveCategoryChanges, type LiveCategoryAdd, type LiveCategoryChange } from "../cardCategoryLive";
+import { markClass } from "../diff";
 import { fieldsLeftBehind, fieldsOfCategory, normalizeTemplate, templateProblem, valueDisplay } from "../fieldTemplates";
 import { ulid } from "../ids";
-import { conceptGhostsOf, liveFieldsOf, liveShadowOf, liveValueMarkOf, type LiveConceptGhost, type LiveFaint, type LiveRowMark } from "../liveShadow";
+import {
+  conceptGhostsOf,
+  ghostsAfter,
+  liveFieldsOf,
+  liveShadowOf,
+  liveValueMarkOf,
+  type LiveConceptGhost,
+  type LiveFaint,
+  type LiveLayer,
+  type LiveRowMark,
+} from "../liveShadow";
 import { conceptTitle, fieldValuesAt, pointRank, project, relationLabel, relationsOf } from "../model";
-import { useSession, type CardCategoryChange, type CardKind } from "../session";
+import { useSession, type CardKind, type HeldCategoryChange } from "../session";
 import type { CardCategory, Concept, FieldDef, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
 import { CardFieldValues, fieldLiveDiffs, fieldLiveKey } from "./CardFieldValues";
@@ -373,6 +385,8 @@ export function CategoryList({ currentWork, query }: { currentWork: Work; query:
   const session = useSession();
   const selected = selectedCategory(currentWork, session.cardCategoryId);
   const drag = useCategoryDrag(currentWork);
+  // live 正看着「分类新增」那一条（D）：中间打开的是提议里那一个（还不在书里，`proposedCategoryOf`），真实那几行一行都不标选中。
+  const proposedOpen = proposedCategoryOf(currentWork, session.liveLayers, session.cardCategoryId) !== null;
   return (
     <>
       {(["concept", "relation"] as const).map((kind) => (
@@ -381,7 +395,7 @@ export function CategoryList({ currentWork, query }: { currentWork: Work; query:
           kind={kind}
           currentWork={currentWork}
           query={query}
-          selectedId={session.settingView === "category" ? (selected?.id ?? null) : null}
+          selectedId={session.settingView === "category" && !proposedOpen ? (selected?.id ?? null) : null}
           drag={drag}
         />
       ))}
@@ -430,6 +444,28 @@ export function selectedCategory(work: Work, id: string | null): CardCategory | 
   );
 }
 
+/**
+ * live 正看着「分类新增」那一条、中间要打开的就是它（D）：`cardCategoryId` 是提议里铸好的那个 id、书里还没有、屏幕上正画着它（`liveCategoryAddOf`）。
+ * 是就交回它那几格，中间那一块照它画一份绿的（`ProposedCategory`）；影子一收（退出 live、放弃、采纳了）就回 `null`，中间退回作者原来那一个。
+ */
+function proposedCategoryOf(work: Work, layers: readonly LiveLayer[], id: string | null): LiveCategoryAdd | null {
+  if (id === null || work.cardCategories.some((one) => one.id === id)) return null;
+  return liveCategoryAddOf(layers, id);
+}
+
+/** 改字段表（D）那一行：判定层给的是一个字段一行（`categoryField:…`），左栏那一行一格都不画，只罩「改动」的底色（同 `liveValueMarkOf`）。 */
+function settingsMarkOf(layers: readonly LiveLayer[], categoryId: string): (LiveRowMark & LiveFaint) | undefined {
+  const fields = pickChange(liveCategoryChanges(layers, categoryId), "fields");
+  return fields === undefined ? undefined : { of: "changed", fields: [], faint: fields.faint };
+}
+
+function pickChange<K extends LiveCategoryChange["of"]>(
+  changes: readonly LiveCategoryChange[],
+  of: K,
+): Extract<LiveCategoryChange, { of: K }> | undefined {
+  return changes.find((one): one is Extract<LiveCategoryChange, { of: K }> => one.of === of);
+}
+
 function CategoryGroup({
   kind,
   currentWork,
@@ -448,6 +484,18 @@ function CategoryGroup({
   const all = categoriesOf(currentWork, kind);
   const listed = all.filter((one) => `${one.name}${one.template}`.includes(query));
   const loose = cardsUsing(currentWork, kind, "");
+  /*
+    live（D，设定卡分类那五类提议）：影子照别的列表那一套（`liveShadowOf` 的 `cardCategories` 那一组）——删的、挪走的那一行罩红，新建的、挪来的
+    绿影插在它该在的那一行后面，改名的那一行名字逐字画；改描述 / 正文模板 / 字段表的那一行只罩「改动」的底色（那几格画在中间那一块它们平时
+    显示的地方，同 `LiveCell` 头上那条规矩）。真实的那几行一行不动。
+  */
+  const shadow = liveShadowOf(session.liveLayers, { in: "cardCategories", kind }, (id) => all.find((one) => one.id === id)?.name);
+  const markOf = (category: CardCategory): (LiveRowMark & LiveFaint) | undefined =>
+    shadow.rows[category.id] ?? liveValueMarkOf(session.liveLayers, category.id) ?? settingsMarkOf(session.liveLayers, category.id);
+  const ghostRows = (afterId: string | null) =>
+    ghostsAfter(shadow, afterId).map((ghost, at) => (
+      <LiveGhostRow key={`ghost-${afterId ?? "head"}-${at}`} ghost={ghost} indent="pl-7" />
+    ));
   const [adding, setAdding] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   /**
@@ -509,59 +557,78 @@ function CategoryGroup({
         {KIND_WORD[kind]}
         <span className="font-normal">{all.length}</span>
       </div>
+      {ghostRows(null)}
       {listed.map((category) => {
         const count = cardsUsing(currentWork, kind, category.name);
         const selected = category.id === selectedId;
+        const mark = markOf(category);
+        const note = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["name"]);
         return (
-          <div
-            key={category.id}
-            data-category-item={category.id}
-            data-dragging={dragging?.id === category.id ? "" : undefined}
-            className={`group relative transition-opacity ${dragging?.id === category.id ? "opacity-40" : ""}`}
-          >
-            <button
-              type="button"
-              aria-label={`${KIND_WORD[kind]}分类 ${category.name}`}
-              data-category-row={category.id}
-              onClick={() => open(category)}
-              className={`flex w-full items-center gap-2 rounded-xl py-2.5 pl-7 pr-3 text-left ${selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
+          <Fragment key={category.id}>
+            <div
+              data-category-item={category.id}
+              data-dragging={dragging?.id === category.id ? "" : undefined}
+              className={`group relative transition-opacity ${dragging?.id === category.id ? "opacity-40" : ""}`}
             >
-              <span className={`h-2 w-2 shrink-0 rounded-full ${kind === "concept" ? "bg-[#7aa28f]" : "bg-[#c59a62]"}`} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[14px] font-medium text-[#4d4540]">{category.name}</span>
-                {category.template === "" && (
-                  <span data-no-template="" className="mt-0.5 block text-[12px] text-[#b0a498]">
-                    还没有模板
+              <button
+                type="button"
+                aria-label={`${KIND_WORD[kind]}分类 ${category.name}`}
+                data-category-row={category.id}
+                data-live-mark={mark?.of}
+                data-live-faint={mark?.faint ? "" : undefined}
+                onClick={() => open(category)}
+                /* 有记号的时候只给记号那一套，不叠选中那一套（同卡片那一列）。 */
+                className={`flex w-full items-center gap-2 rounded-xl py-2.5 pl-7 pr-3 text-left ${mark !== undefined ? liveMarkClass(mark) : selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
+              >
+                <span className={`h-2 w-2 shrink-0 rounded-full ${kind === "concept" ? "bg-[#7aa28f]" : "bg-[#c59a62]"}`} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] font-medium text-[#4d4540]">
+                    {mark?.of === "changed" ? (
+                      <LiveCell mark={mark} field="name">
+                        {category.name}
+                      </LiveCell>
+                    ) : (
+                      <LiveName mark={mark} title={category.name} />
+                    )}
                   </span>
+                  {category.template === "" && (
+                    <span data-no-template="" className="mt-0.5 block text-[12px] text-[#b0a498]">
+                      还没有模板
+                    </span>
+                  )}
+                </span>
+                {note !== undefined && (
+                  <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{note}</span>
                 )}
-              </span>
-              <span data-category-count="" className="shrink-0 text-[12px] text-[#a0958a]">
-                {count} 张
-              </span>
-            </button>
-            {/*
-              六点手柄：那一行主按钮的兄弟，不是孩子（按钮套按钮 DOM 里不成立），所以按它、点它都不会打开这个分类。指到这一行、或者键盘
-              焦点在这一行 / 手柄上才实；不实的时候位置照样留着（行的左内边距 `pl-7` 一直让出这一格），字不跳。光标要带 `!`：`index.css`
-              里 `button { cursor: pointer }` 不在层里，压得过层里的普通工具类，只压不过 `!important`。
-            */}
-            <button
-              type="button"
-              aria-label={`拖动调整「${category.name}」的位置`}
-              aria-disabled={locked || undefined}
-              data-category-handle={category.id}
-              onPointerDown={(event) => drag.start(kind, category.id, event)}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-                event.preventDefault();
-                if (session.liveLocked) return;
-                refocus.current = category.id;
-                session.moveCardCategory(category.id, event.key === "ArrowUp" ? -1 : 1);
-              }}
-              className={`absolute left-1.5 top-1/2 -translate-y-1/2 ${gripClass(locked)}`}
-            >
-              <GripDots />
-            </button>
-          </div>
+                <span data-category-count="" className="shrink-0 text-[12px] text-[#a0958a]">
+                  {count} 张
+                </span>
+              </button>
+              {/*
+                六点手柄：那一行主按钮的兄弟，不是孩子（按钮套按钮 DOM 里不成立），所以按它、点它都不会打开这个分类。指到这一行、或者键盘
+                焦点在这一行 / 手柄上才实；不实的时候位置照样留着（行的左内边距 `pl-7` 一直让出这一格），字不跳。光标要带 `!`：`index.css`
+                里 `button { cursor: pointer }` 不在层里，压得过层里的普通工具类，只压不过 `!important`。
+              */}
+              <button
+                type="button"
+                aria-label={`拖动调整「${category.name}」的位置`}
+                aria-disabled={locked || undefined}
+                data-category-handle={category.id}
+                onPointerDown={(event) => drag.start(kind, category.id, event)}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                  event.preventDefault();
+                  if (session.liveLocked) return;
+                  refocus.current = category.id;
+                  session.moveCardCategory(category.id, event.key === "ArrowUp" ? -1 : 1);
+                }}
+                className={`absolute left-1.5 top-1/2 -translate-y-1/2 ${gripClass(locked)}`}
+              >
+                <GripDots />
+              </button>
+            </div>
+            {ghostRows(category.id)}
+          </Fragment>
         );
       })}
       {/* 插入线：落在这一组的哪两行之间（拖出组外就停在组的头 / 尾，「未分类」那一行之上）。 */}
@@ -648,8 +715,28 @@ function CategoryGroup({
  */
 export function CategoryEditor({ currentWork, category }: { currentWork: Work; category: CardCategory }) {
   const session = useSession();
+  const proposed = proposedCategoryOf(currentWork, session.liveLayers, session.cardCategoryId);
+  if (proposed !== null) return <ProposedCategory proposed={proposed} />;
+  return <CategoryEditorBody currentWork={currentWork} category={category} />;
+}
+
+function CategoryEditorBody({ currentWork, category }: { currentWork: Work; category: CardCategory }) {
+  const session = useSession();
   const locked = session.liveLocked;
   const kind = category.kind;
+  /*
+    live（D，设定卡分类那五类提议）：改的那几格画在它们平时显示的地方——名字那一格逐字画、描述 / 正文模板那一框换成逐字的前后（同卡片描述那一框，
+    `TensedEditor`）、字段那一块换成一个字段一行的前后，那颗控件 / 那个框画着的时候不画（作者 10-15：「对应原始控件在diff界面中直接不显示」）；
+    删分类那一条在名字底下说一句。只读，没有任何写入口。
+  */
+  const live = liveCategoryChanges(session.liveLayers, category.id);
+  const liveName = pickChange(live, "name");
+  const liveRemove = pickChange(live, "remove");
+  const liveFields = pickChange(live, "fields");
+  const liveText = (cell: "description" | "template") =>
+    live.find((one): one is Extract<LiveCategoryChange, { of: "text" }> => one.of === "text" && one.cell === cell);
+  const liveDescription = liveText("description");
+  const liveTemplate = liveText("template");
   const using = (kind === "concept" ? currentWork.concepts : currentWork.relations).filter(
     (card: { type: string }) => card.type === category.name,
   );
@@ -767,84 +854,116 @@ export function CategoryEditor({ currentWork, category }: { currentWork: Work; c
   return (
     <div data-category-editor={category.id} className="pt-1">
       <div className="text-[12px] font-medium text-[#a0958a]">{KIND_WORD[kind]}分类</div>
-      <input
-        ref={nameRef}
-        aria-label="分类名"
-        readOnly={locked}
-        value={draft ?? category.name}
-        onChange={(event) => {
-          if (locked) return;
-          setDraft(event.target.value);
-          setRefusal(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            nameRef.current?.blur();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            setDraft(null);
-            nameRef.current?.blur();
-          }
-        }}
-        onBlur={commitName}
-        className="mt-2 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[34px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
-      />
+      {liveName !== undefined ? (
+        <LiveHit faint={liveName.faint} className="mt-2 block w-full font-serif text-[34px] font-semibold text-[#2d3733]">
+          <span data-live-category-name="">
+            <LiveCharDiff before={liveName.before} after={liveName.after} oneLine />
+          </span>
+        </LiveHit>
+      ) : (
+        <input
+          ref={nameRef}
+          aria-label="分类名"
+          readOnly={locked}
+          value={draft ?? category.name}
+          onChange={(event) => {
+            if (locked) return;
+            setDraft(event.target.value);
+            setRefusal(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              nameRef.current?.blur();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setDraft(null);
+              nameRef.current?.blur();
+            }
+          }}
+          onBlur={commitName}
+          className="mt-2 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[34px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
+        />
+      )}
       {refusal !== null && (
         <p role="alert" className="mt-1 text-[13px] text-[#a4685c]">
           {refusal}
         </p>
       )}
       <div className="mt-2 text-[13px] text-[#a0958a]">{count} 张卡用这个分类</div>
+      {liveRemove !== undefined && (
+        <LiveHit faint={liveRemove.faint} className="mt-3 block w-full">
+          <span
+            data-live-category-remove=""
+            className={`block rounded-lg border border-dashed px-3 py-1.5 text-[13px] text-[#8a4b4b] ${
+              liveRemove.faint ? "border-[#e3bcbc]/50 bg-[#f6e0e0]/30" : "border-[#e3bcbc] bg-[#f6e0e0]"
+            }`}
+          >
+            提议删掉这个分类：描述、正文模板、字段跟着一起删掉
+          </span>
+        </LiveHit>
+      )}
 
       <div className="mt-7">
         <div className="mb-2 text-[14px] font-medium text-[#4f4842]">描述</div>
-        <textarea
-          aria-label="分类描述"
-          readOnly={locked}
-          value={category.description}
-          placeholder="这一类卡记什么、怎么写。"
-          onChange={(event) => {
-            if (locked) return;
-            session.setCardCategoryDescription(category.id, event.target.value);
-          }}
-          onBlur={() => session.flushCardWrites()}
-          className="h-24 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-[14px] leading-7 text-[#3b3631] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
-        />
+        {liveDescription !== undefined ? (
+          <LiveCategoryText change={liveDescription} className="min-h-24 text-[14px] leading-7" />
+        ) : (
+          <textarea
+            aria-label="分类描述"
+            readOnly={locked}
+            value={category.description}
+            placeholder="这一类卡记什么、怎么写。"
+            onChange={(event) => {
+              if (locked) return;
+              session.setCardCategoryDescription(category.id, event.target.value);
+            }}
+            onBlur={() => session.flushCardWrites()}
+            className="h-24 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-[14px] leading-7 text-[#3b3631] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
+          />
+        )}
       </div>
 
       <div className="mt-7">
         {/* ~~标题右边「新建这个分类的卡……」、框底下「换分类时……」两句说明~~：作者 10-07「移除文案」。 */}
         <div className="mb-2 text-[14px] font-medium text-[#4f4842]">正文模板</div>
-        <textarea
-          aria-label="正文模板"
-          readOnly={locked}
-          value={category.template}
-          placeholder="还没有模板。写在这里的字，会成为这个分类新卡的正文。"
-          onChange={(event) => {
-            if (locked) return;
-            session.setCardCategoryTemplate(category.id, event.target.value);
-          }}
-          onBlur={() => session.flushCardWrites()}
-          className="h-72 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none placeholder:font-sans placeholder:text-[14px] placeholder:text-[#b5aca2] focus:border-[#c69745]"
-        />
+        {liveTemplate !== undefined ? (
+          <LiveCategoryText change={liveTemplate} className="min-h-72 font-serif text-[19px] leading-9" />
+        ) : (
+          <textarea
+            aria-label="正文模板"
+            readOnly={locked}
+            value={category.template}
+            placeholder="还没有模板。写在这里的字，会成为这个分类新卡的正文。"
+            onChange={(event) => {
+              if (locked) return;
+              session.setCardCategoryTemplate(category.id, event.target.value);
+            }}
+            onBlur={() => session.flushCardWrites()}
+            className="h-72 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none placeholder:font-sans placeholder:text-[14px] placeholder:text-[#b5aca2] focus:border-[#c69745]"
+          />
+        )}
       </div>
 
       <div className="mt-7" data-category-fields="">
         <div className="mb-2 text-[14px] font-medium text-[#4f4842]">字段</div>
-        {/* 换一个分类整块重来：打着的字、要聚焦的那一格都是上一个分类的。 */}
-        <FieldTemplateEditor
-          key={category.id}
-          fields={shownFields}
-          onChange={(next) => {
-            if (locked) return;
-            setFieldsDraft(next);
-          }}
-          onCommit={commitFields}
-          newId={ulid}
-          savedIds={new Set(category.fields.map((field) => field.id))}
-          readOnly={locked}
-        />
+        {liveFields !== undefined ? (
+          <LiveCategoryFields change={liveFields} />
+        ) : (
+          /* 换一个分类整块重来：打着的字、要聚焦的那一格都是上一个分类的。 */
+          <FieldTemplateEditor
+            key={category.id}
+            fields={shownFields}
+            onChange={(next) => {
+              if (locked) return;
+              setFieldsDraft(next);
+            }}
+            onCommit={commitFields}
+            newId={ulid}
+            savedIds={new Set(category.fields.map((field) => field.id))}
+            readOnly={locked}
+          />
+        )}
         {fieldsNote !== null && (
           <p role="alert" className="mt-1 flex items-center gap-2 text-[13px] text-[#a4685c]">
             {fieldsNote.text}
@@ -967,12 +1086,121 @@ export function fieldDropMessage(impact: CardCategoryFieldsImpact): string {
 }
 
 export function EmptyCategoryPane() {
+  const session = useSession();
+  // 书里一个分类都还没有、live 正看着「分类新增」那一条（D）：中间照它画一份绿的，同 `CategoryEditor` 那一处。
+  const proposed = proposedCategoryOf(session.planWork, session.liveLayers, session.cardCategoryId);
+  if (proposed !== null) return <ProposedCategory proposed={proposed} />;
   return (
     <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
       <div className="text-[15px] font-medium text-[#6b6058]">还没有分类</div>
       <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-[#a0958a]">
         给卡填上分类，分类就会出现在这里；也可以用左边「＋ 新建分类」先建一个、写好正文模板。
       </p>
+    </div>
+  );
+}
+
+/* ==========================================================================
+ * live：分类编辑那一块上的提议（D，设定卡分类那五类）
+ * ========================================================================== */
+
+/**
+ * 改描述 / 正文模板那一框（D）：画在那一框的位置上，框不画（同卡片描述那一框，`TensedEditor` 的 `data-live-card-text`）。按段、按句的逐字前后
+ * （`LiveCharDiff`：改得碎的那一句原文在上、改后在下，别的逐字），正文模板常常是好几段。提议的字不进框（那一条还没被采纳）。
+ */
+function LiveCategoryText({ change, className }: { change: Extract<LiveCategoryChange, { of: "text" }>; className: string }) {
+  return (
+    <LiveHit
+      faint={change.faint}
+      className={`block w-full rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-4 py-3 text-[#3b3631] ${className}`}
+    >
+      <div data-live-category-text={change.cell} className="whitespace-pre-wrap break-words">
+        <div className="mb-1 font-sans text-[12px] leading-5 text-[#a0958a]">提议改成</div>
+        <LiveCharDiff before={change.before} after={change.after} />
+      </div>
+    </LiveHit>
+  );
+}
+
+/**
+ * 改字段表那一块（D）：一个字段一行，加的绿、删的划掉写「删掉」、改的旧的划掉新的绿——**整格换，不逐字**（字段表逐字画会读成一串碎红碎绿，同
+ * 故事线的节点模板那一块 `LineSettingsLive`）；会清掉卡上的值时再说一句「采纳后会清掉 N 张卡上的值：……」。画着的时候字段编辑那一块不画。
+ */
+function LiveCategoryFields({ change }: { change: Extract<LiveCategoryChange, { of: "fields" }> }) {
+  const faint = change.faint;
+  return (
+    <LiveHit faint={faint} className="block w-full">
+      <span
+        data-live-category-fields=""
+        className={`block rounded-lg border border-dashed px-3 py-1.5 text-[12.5px] leading-6 text-[#5a5149] ${
+          faint ? "border-[#e6d3ae]/50 bg-[#fdf7ec]/40" : "border-[#e6d3ae] bg-[#fdf7ec]"
+        }`}
+      >
+        <span className="block text-[12px] text-[#a0958a]">提议改成</span>
+        {change.rows.map((row) => (
+          <span key={row.key} data-live-category-field={row.key} className="flex flex-wrap items-baseline gap-x-2">
+            <span className="shrink-0 text-[12px] text-[#8b8177]">{row.label}</span>
+            {row.before !== "" && (
+              <span data-diff="removed" className={`px-0.5 ${markClass("removed", faint)}`}>
+                {row.before}
+              </span>
+            )}
+            {row.removed ? (
+              <span className="text-[#a79b8d]">删掉</span>
+            ) : row.after !== "" ? (
+              <span data-diff="added" className={`px-0.5 ${markClass("added", faint)}`}>
+                {row.after}
+              </span>
+            ) : (
+              <span className="text-[#a79b8d]">（没有字段）</span>
+            )}
+          </span>
+        ))}
+        {change.note !== null && (
+          <span data-live-category-fields-note="" className="block text-[12px] text-[#9a6b2f]">
+            采纳后{change.note}
+          </span>
+        )}
+      </span>
+    </LiveHit>
+  );
+}
+
+/**
+ * 「分类新增」那一条（D）在中间那一块的样子：那个分类还不在书里，照提议画一份绿的——种类、名字、描述、正文模板、字段，同分类编辑那几格的先后。
+ * 只读，没有任何写入口：作者要改它得先采纳（应用之后才算数，同别处的绿影）。
+ */
+function ProposedCategory({ proposed }: { proposed: LiveCategoryAdd }) {
+  const faint = proposed.faint;
+  const cell = (key: string, title: string, value: string, className: string) => (
+    <div className="mt-7" data-proposed-category-cell={key}>
+      <div className="mb-2 text-[14px] font-medium text-[#4f4842]">{title}</div>
+      {value === "" ? (
+        <p className="text-[13px] text-[#b0a498]">（没有）</p>
+      ) : (
+        <LiveHit
+          faint={faint}
+          className={`block w-full whitespace-pre-wrap break-words rounded-xl border border-dashed px-4 py-3 text-[#2f6b41] ${
+            faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]"
+          } ${className}`}
+        >
+          <span data-diff="added">{value}</span>
+        </LiveHit>
+      )}
+    </div>
+  );
+  return (
+    <div data-category-proposed={proposed.id} className="pt-1">
+      <div className="text-[12px] font-medium text-[#a0958a]">{proposed.kind}</div>
+      <LiveHit faint={faint} className="mt-2 block w-full font-serif text-[34px] font-semibold text-[#2d3733]">
+        <span data-diff="added" className={`rounded px-1 ${markClass("added", faint)}`}>
+          {proposed.name}
+        </span>
+      </LiveHit>
+      <div className="mt-2 text-[13px] text-[#2f6b41]">提议新增的分类，应用之后才建出来</div>
+      {cell("description", "描述", proposed.description, "text-[14px] leading-7")}
+      {cell("template", "正文模板", proposed.template, "font-serif text-[19px] leading-9")}
+      {cell("fields", "字段", proposed.fields, "text-[14px] leading-7")}
     </div>
   );
 }
@@ -995,11 +1223,14 @@ export function EmptyCategoryPane() {
  * 模板那一句可以同时出现，挂着 / 收起照同一条规矩。「撤回」和 ⌘Z 只跟着模板那一句（那是换掉了作者的正文要能撤）；只留下格子时换回
  * 原分类就回来了，那一句自己说了。
  */
-type HeldCategoryChange = CardCategoryChange & { leftBehind: string[] };
-
 export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Concept | Relation }) {
   const session = useSession();
-  const [change, setChange] = useState<HeldCategoryChange | null>(null);
+  /*
+    那一句记着的那一下**记在会话上**（`session.heldCategoryChange`），~~`useState`~~：live 画着改这张卡分类的提议时这颗控件不挂（`VariantA.tsx` 的
+    `CardCategorySlot`），记在这里那一句跟着没了、退出 live 也不回来（fe 留下的尾巴，D 一起收）。挂不挂照旧在这里判（下面 `held`）。
+  */
+  const change: HeldCategoryChange | null = session.heldCategoryChange;
+  const setChange = session.holdCategoryChange;
   const held =
     change !== null &&
     change.id === card.id &&
@@ -1016,8 +1247,10 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
   const undoRef = useRef(undo);
   undoRef.current = undo;
   const holding = held !== null && held.templated !== null;
-  /** live 正画着改这张卡的分类：分类那一格底下另起一行画前后（真实那一格照旧是作品里的名字，同描述那一块「候选另铺一块」）。 */
-  const liveCategory = liveFieldsOf(session.liveLayers, card.id).find((one) => one.key === "cardType");
+  /*
+    ~~`liveCategory`：live 正画着改这张卡的分类，分类那一格底下另起一行画前后~~——走不到了：画着那一格的前后时这颗控件根本不挂（`VariantA.tsx` 的
+    `CardCategorySlot` 只画前后，作者 10-15），那一支删了（fe 留下的尾巴，D 收）。
+  */
   useEffect(() => {
     if (!holding) return;
     const onKey = (event: KeyboardEvent) => {
@@ -1059,13 +1292,6 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
           );
         }}
       />
-      {liveCategory !== undefined && (
-        <LiveHit className="text-[12px] leading-5 text-[#7c6f63]" faint={liveCategory.faint}>
-          <span data-live-category="" className="whitespace-nowrap">
-            分类 <LiveCharDiff before={liveCategory.before} after={liveCategory.after} oneLine />
-          </span>
-        </LiveHit>
-      )}
       {held !== null && (
         <div role="status" className="flex flex-col items-start gap-0.5 text-[12px] text-[#8b7f72]">
           {held.templated !== null && (

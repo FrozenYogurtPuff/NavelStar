@@ -344,6 +344,14 @@ ALL_KINDS_NOTES: tuple[dict[str, Any], ...] = (
     {"id": NOTE_TO_MOVE_ID, "body": "T11要挪的笔记\n放在最外层。", "folderId": None},
     {"id": NOTE_TO_REMOVE_ID, "body": "T11要删的笔记\n删了撤回要放回文件夹里。", "folderId": NOTE_FOLDER_ID},
 )
+# 设定卡的分类（作者 10-14 分类工具）：改名、挪动、删除、改正文模板各落在一个专用的空分类上（概念卡那一类，create_all_kinds_fixture 先建），
+# 逐类「应用 → 撤回」互不牵连，也不碰别的样例占着的「人物」「嫌疑人」「势力」。新建的那一个另起名字。
+T11_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("01M3T110000000000000000CA0", "T11待改名的分类"),
+    ("01M3T110000000000000000CA1", "T11待挪的分类"),
+    ("01M3T110000000000000000CA2", "T11待删的分类"),
+    ("01M3T110000000000000000CA3", "T11待改模板的分类"),
+)
 
 
 def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -605,6 +613,27 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "action": "set_template", "id": str(lines[1]["id"]), "title": None, "color": None, "after_id": None,
             "description": None, "template": "情绪折线", "rationale": "T11 各类夹具",
         }},
+        # 设定卡的分类（作者 10-14）：各落在 `T11_CATEGORIES` 那几个专用空分类上（纯种子上生成调用表时它们还不存在，只是 id）。
+        {"tool": "propose_card_category", "kind": "card_category.add", "args": {
+            "action": "add", "kind": "concept", "id": None, "name": "T11样例分类", "after_id": None,
+            "description": "T11样例分类描述", "template": "T11样例正文模板", "fields": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_card_category", "kind": "card_category.rename", "args": {
+            "action": "rename", "kind": None, "id": T11_CATEGORIES[0][0], "name": f"{T11_CATEGORIES[0][1]}（T11）", "after_id": None,
+            "description": None, "template": None, "fields": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_card_category", "kind": "card_category.move", "args": {
+            "action": "move", "kind": None, "id": T11_CATEGORIES[1][0], "name": None, "after_id": None,
+            "description": None, "template": None, "fields": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_card_category", "kind": "card_category.remove", "args": {
+            "action": "remove", "kind": None, "id": T11_CATEGORIES[2][0], "name": None, "after_id": None,
+            "description": None, "template": None, "fields": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_card_category", "kind": "card_category.settings", "args": {
+            "action": "set_template", "kind": None, "id": T11_CATEGORIES[3][0], "name": None, "after_id": None,
+            "description": None, "template": "T11样例改后的正文模板", "fields": None, "rationale": "T11 各类夹具",
+        }},
         {"tool": "propose_volume", "kind": "volume.add", "args": {
             "action": "add", "id": None, "title": "T11样例卷", "outline": "T11样例卷纲", "after_id": None, "rationale": "T11 各类夹具",
         }},
@@ -725,6 +754,11 @@ def create_all_kinds_fixture(
         update_category(resolved_package, str(faction["id"]), {
             "fields": [*faction.get("fields", []), {"id": FACTION_BASE_FIELD_ID, "name": "驻地", "type": "text", "options": []}],
         })
+    existing_categories = {str(item.get("id")) for item in work.get("cardCategories", [])}
+    for category_id, category_name in T11_CATEGORIES:
+        if category_id not in existing_categories:
+            from .card_categories import create_category
+            create_category(resolved_package, "concept", category_name, category_id=category_id)
     work = load_work(resolved_package)
     chapters = [item for item in work.get("chapters", []) if isinstance(item, Mapping)]
     if not chapters:

@@ -33,6 +33,26 @@
       "fields": ["afterId", "cardId", "cardKind", "cardType", "description", "existsFrom", "existsUntil", "kind", "title"],
       "proposalKind": "card.add"
     },
+    "cardCategoryAdd": {
+      "fields": ["afterId", "cardKind", "categoryId", "kind", "name"],
+      "proposalKind": "card_category.add"
+    },
+    "cardCategoryMove": {
+      "fields": ["after", "before", "categoryId", "kind"],
+      "proposalKind": "card_category.move"
+    },
+    "cardCategoryRemove": {
+      "fields": ["cardKind", "categoryId", "description", "fields", "kind", "name", "position", "template"],
+      "proposalKind": "card_category.remove"
+    },
+    "cardCategoryRename": {
+      "fields": ["after", "before", "categoryId", "kind"],
+      "proposalKind": "card_category.rename"
+    },
+    "cardCategorySettings": {
+      "fields": ["after", "before", "categoryId", "droppedValues", "kind"],
+      "proposalKind": "card_category.settings"
+    },
     "cardExistence": {
       "fields": ["after", "before", "cardId", "cardKind", "kind"],
       "proposalKind": null

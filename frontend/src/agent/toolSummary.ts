@@ -379,6 +379,13 @@ function summaryOf(
           return null;
       }
     }
+    /*
+      设定卡的分类（D，作者 10-14）。**按 `action` 分七句**，同故事线那一族：新建说是哪一类的、叫什么（带了什么一并说一句），改名「原名 →
+      新名」，挪动说排到谁后面，删除说删的是哪一个，改设置说改的是哪一样。类名走 `named`。分类名借 `chapterName` 那一条查（接线那一侧查得到
+      分类名，同卷名），查不到说「书里没有的一个分类」，不印编号。描述、正文模板只截前十几个字（全文在卡上）。
+    */
+    case "propose_card_category":
+      return proposeCardCategorySummary(args, (id) => chapterName(id, lookupChapterName, "一个分类"));
     case "propose_outline": {
       const kind = args.scope === "chapter" ? "chapter.outline" : args.scope === "volume" ? "volume.outline" : null;
       if (kind === null || typeof args.id !== "string" || args.id === "") return null;
@@ -2067,6 +2074,73 @@ function proposeLineSettingsSummary(args: Dict, line: string): string | null {
   const template = templateWords(args.template);
   if (template === null) return null;
   return template === "" ? `${head} · 去掉节点模板` : `${head} · 节点模板换成${template}`;
+}
+
+/** 分类那一族（D）认的两种卡：「概念分类」「关系分类」，同卡上「种类」那一行（`changeList.ts` 的 `CATEGORY_KIND_WORD`）。 */
+const CATEGORY_KIND_WORDS: Readonly<Record<string, string>> = { concept: "概念分类", relation: "关系分类" };
+
+/**
+ * 分类那一格字段表（`propose_card_category` 的 `fields`，`[{name, type, options}]`）里的字段名；不是这个形状回 `null`（后端那一刻也当场拒），空表是 `[]`。
+ */
+function categoryFieldNames(fields: unknown): string[] | null {
+  if (!Array.isArray(fields)) return null;
+  const names = fields.map((field) => (isDict(field) && typeof field.name === "string" ? field.name.trim() : ""));
+  return names.some((name) => name === "") ? null : names;
+}
+
+/**
+ * 「分类新增 · 概念分类「人物」 · 带正文模板 · 字段：境界、阵营」「分类修改 · 「人物」→「角色」」「分类移动 · 「人物」排到「地点」后面」「分类删除 ·
+ * 「人物」」「分类设置修改 · 「人物」 · 描述改成「……」/ 正文模板改成「……」/ 字段换成：境界、阵营」。`name(id)` 查分类名（查不到的不印编号）。
+ * 该给的那一格没给、形状认不出，整句退回工具名（同 `proposeLineSettingsSummary`）。
+ */
+function proposeCardCategorySummary(args: Dict, name: (id: string) => string): string | null {
+  const id = typeof args.id === "string" && args.id !== "" ? name(args.id) : null;
+  const title = typeof args.name === "string" && args.name.trim() !== "" ? args.name.trim() : null;
+  const words = (text: string) => `「${text.slice(0, LINE_DESCRIPTION_CHARS)}」`;
+  switch (args.action) {
+    case "add": {
+      const kind = typeof args.kind === "string" ? CATEGORY_KIND_WORDS[args.kind] : undefined;
+      if (kind === undefined || title === null) return null;
+      const description = typeof args.description === "string" ? args.description.trim() : "";
+      const template = typeof args.template === "string" ? args.template.trim() : "";
+      const fields = categoryFieldNames(args.fields ?? []) ?? [];
+      return (
+        `${named("card_category.add")} · ${kind}「${title}」` +
+        (description === "" ? "" : ` · 描述${words(description)}`) +
+        (template === "" ? "" : ` · 正文模板${words(template)}`) +
+        (fields.length === 0 ? "" : ` · 字段：${fields.join("、")}`)
+      );
+    }
+    case "rename":
+      return id === null || title === null ? null : `${named("card_category.rename")} · 「${id}」→「${title}」`;
+    case "move": {
+      if (id === null) return null;
+      const after = typeof args.after_id === "string" && args.after_id !== "" ? `排到「${name(args.after_id)}」后面` : "排到最前";
+      return `${named("card_category.move")} · 「${id}」${after}`;
+    }
+    case "remove":
+      return id === null ? null : `${named("card_category.remove")} · 「${id}」`;
+    case "set_description": {
+      if (id === null || typeof args.description !== "string") return null;
+      const description = args.description.trim();
+      const head = `${named("card_category.settings")} · 「${id}」`;
+      return description === "" ? `${head} · 清掉描述` : `${head} · 描述改成${words(description)}`;
+    }
+    case "set_template": {
+      if (id === null || typeof args.template !== "string") return null;
+      const template = args.template.trim();
+      const head = `${named("card_category.settings")} · 「${id}」`;
+      return template === "" ? `${head} · 去掉正文模板` : `${head} · 正文模板改成${words(template)}`;
+    }
+    case "set_fields": {
+      const fields = categoryFieldNames(args.fields);
+      if (id === null || fields === null) return null;
+      const head = `${named("card_category.settings")} · 「${id}」`;
+      return fields.length === 0 ? `${head} · 去掉全部字段` : `${head} · 字段换成：${fields.join("、")}`;
+    }
+    default:
+      return null;
+  }
 }
 
 /**
