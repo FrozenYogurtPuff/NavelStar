@@ -274,7 +274,9 @@ class SlowProvider:
                         time.sleep(0.05)
                     self.wfile.write(b"data: [DONE]\n\n")
                     provider.finished = True
-                except (BrokenPipeError, ConnectionResetError):
+                # 认 ConnectionError（BrokenPipe / ConnectionReset / ConnectionAborted 的共同父类）：Windows 上对面断开
+                # 抛的是 ConnectionAbortedError（WinError 10053），只认前两种就记不上 gone_at（10-15 portable-25）。
+                except ConnectionError:
                     provider.gone_at = time.monotonic()
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -310,12 +312,15 @@ def test_stopping_closes_the_model_request(seeded: Path, slow_provider: SlowProv
 
     async def run() -> float:
         await _stop_when(seeded, "run-1", "慢慢说", "开始说")
-        return time.monotonic()
+        stopped_at = time.monotonic()
+        # 在同一个事件循环里等（真服务器的循环停下之后还转着）。~~原来出了 `asyncio.run` 再等~~：循环收尾会取消剩下的任务，
+        # 产品停下时没关的那一次请求也被它关掉，「停下不关连接」照样绿（10-15 刀：另起任务读模型、停下不取消）。
+        deadline = stopped_at + 5
+        while time.monotonic() < deadline and slow_provider.gone_at is None and not slow_provider.finished:
+            await asyncio.sleep(0.05)
+        return stopped_at
 
     stopped_at = asyncio.run(run())
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and slow_provider.gone_at is None and not slow_provider.finished:
-        time.sleep(0.05)
     assert not slow_provider.finished
     assert slow_provider.gone_at is not None
     assert slow_provider.gone_at - stopped_at < 2
