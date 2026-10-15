@@ -125,7 +125,9 @@ jobs:
   pytest-windows:
     needs: release
     runs-on: windows-latest
-    timeout-minutes: 45
+    # 45 → 90：10-15 portable-24 跑到 65% 被 45 分钟上限取消（0 个 F/E，照那速度全量约 68 分钟；
+    # 10-13 那次 42 分半就已贴着上限）。要的是串行的干净信号，所以放宽上限、不加 -n。
+    timeout-minutes: 90
     permissions:
       contents: write
     env:
