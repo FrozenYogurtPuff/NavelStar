@@ -38,6 +38,7 @@ import {
   type TombstoneRead,
   type UndoApply,
   type UndoWork,
+  withPendingNames,
   type WorkText,
 } from "../changeList";
 import type { WriteRefusal } from "../session";
@@ -2349,7 +2350,7 @@ const NO_CARD_ORDER: ReadonlyMap<string, number> = new Map();
 
 export function ChangeListPanel({
   threadId,
-  work,
+  work: bookWork,
   undoWork,
   timePoint,
   applyToWork,
@@ -2384,6 +2385,11 @@ export function ChangeListPanel({
   }
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
+  /**
+   * 卡上写名字用的那一份作品：书（`bookWork`）外加「这条对话里还待处理的提议新铸的那几样叫什么」（单子 fe-pending-names）——一条提议指着
+   * 同一轮刚提、还没应用的新节点 / 新章……时，卡上写它的标题（还没应用），不说「书里没有的…」。判定一概不看那一格，整个面板都用这一份。
+   */
+  const work = useMemo(() => withPendingNames(bookWork, Object.values(itemsBySet).flat()), [bookWork, itemsBySet]);
   /** 手上这份清单是哪一次读回来的（`nextRead`）。和 `itemsBySet` 一起写。 */
   const [readAt, setReadAt] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);

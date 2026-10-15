@@ -2416,7 +2416,11 @@ function CollabTab({
     (chapterId: string) =>
       chapters.some((item) => item.id === chapterId)
         ? modelChapterLabel(session.planWork, chapterId)
-        : session.planWork.volumes.find((item) => item.id === chapterId)?.title ?? null,
+        : (session.planWork.volumes.find((item) => item.id === chapterId)?.title ??
+          // 故事线（单子 fe-pending-names）：「过程」里线那几句（改名 / 挪 / 删 / 改设置）借这一张查（`toolSummary` 的 `chapterName`），
+          // ~~只查章和卷~~——书里有的线也查不到，一律说成「书里没有的一条故事线」。
+          session.planWork.lines.find((item) => item.id === chapterId)?.title ??
+          null),
     [chapters, session.planWork],
   );
   // 工具摘要里的 `{节拍标题}`。上面那三段话——查已加载的树、显示的是「现在」的

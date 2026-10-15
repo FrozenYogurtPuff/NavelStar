@@ -54,6 +54,7 @@ import {
   type LookupTimePointTitle,
 } from "./toolSummary";
 import { readThreadProposals, useThreadProposals } from "./useThreadProposals";
+import { withPendingLookups } from "./pendingLookups";
 import { countItems, deleteRoundMessage } from "./collabDelete";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import {
@@ -1173,14 +1174,6 @@ function PinnedThread({
    * 按顺序各记一笔、上一次的失败清掉——少了哪一件，理由同 `pendingAsk` 那一段。新起一轮，失败那一轮原样留着。
    */
   const roundFailure = failure !== null && failure.disablesChat === false ? failure : null;
-  /** 每一轮都拿同一组查表。不进任何依赖数组——见 `lookupChapterName` 头上那一段。 */
-  const lookups: RoundLookups = {
-    lookupChapterName,
-    lookupTimePointTitle,
-    lookupCardLabel,
-    lookupBeatTitle,
-    lookupPlanNodeDescendantCount,
-  };
 
   /*
    * 快速跳转导航条（B4，design §5；D17–D19、D25、D26）。只在对话那一片摊着、历史没开、至少两轮时挂（D18）：「协作」
@@ -1194,6 +1187,26 @@ function PinnedThread({
     threadId,
     proposalVersion,
     railShown && proposedIds.some((ids) => ids.length > 0),
+  );
+  /*
+    查名字用的那一份状态（单子 fe-pending-names）：这条对话里哪几条提议还待处理。**不等导航条**——只有一轮的对话也要写名字，所以只看「有没有
+    提议」。和导航条、提议卡是同一趟读（`changeListReads.ts` 按对话、按版本号合并），不多发请求。
+  */
+  const namingStatuses = useThreadProposals(threadId, proposalVersion, proposedIds.some((ids) => ids.length > 0));
+  /**
+   * 每一轮都拿同一组查表。不进任何依赖数组——见 `lookupChapterName` 头上那一段。查书查不到的，再查这条对话里还待处理的提议新铸的那一样
+   * （`withPendingLookups`，单子 fe-pending-names）。
+   */
+  const lookups: RoundLookups = withPendingLookups(
+    {
+      lookupChapterName,
+      lookupTimePointTitle,
+      lookupCardLabel,
+      lookupBeatTitle,
+      lookupPlanNodeDescendantCount,
+    },
+    rounds,
+    namingStatuses,
   );
   const railRounds: RailRound[] = rounds.map((round, index) => {
     const failed = index === rounds.length - 1 && roundFailure !== null;

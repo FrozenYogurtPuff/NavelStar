@@ -60,6 +60,11 @@ export type RoundLookups = {
   readonly lookupCardLabel: LookupCardLabel;
   readonly lookupBeatTitle: LookupBeatTitle;
   readonly lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount;
+  /**
+   * 那个编号是不是这条对话里还待处理的提议新铸的那一样（单子 fe-pending-names，`withPendingLookups`）：是就回「它的标题（还没应用）」。
+   * 每一步底下那一行（`stepDescription`）换编号时先问它。**可缺**：只读历史那一处不给，照旧「…」。
+   */
+  readonly lookupPendingName?: (id: string) => string | undefined;
 };
 
 export type CollabRoundProps = {
@@ -1563,7 +1568,7 @@ function ToolStep({
     nowTimeId,
   );
   // 这一次读到了什么（D61，作者 2026-09-15 第 2 条）：摘要那一行底下再开一行。英文原名只留在提示里（`title`），不上屏。
-  const description = stepDescription(tool.name, tool.result);
+  const description = stepDescription(tool.name, tool.result, lookups.lookupPendingName);
   const line = summary ?? toolDisplayName(tool.name);
   /*
     记入了提议的那一步点一下，跳回「回复」里那张卡（作者 2026-09-18：「提议改的部分点击可以联动回复，跳转回到回复中的提议 card」）。

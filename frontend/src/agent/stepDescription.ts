@@ -17,7 +17,7 @@
  * 长度不在这里管：超过 5 行由「想了想」那个折叠件截住（`CollabRound`）。
  */
 
-import { looksLikeId, withoutIds } from "../idLike";
+import { looksLikeId, namingIds, withoutIds } from "../idLike";
 
 type Json = Record<string, unknown>;
 
@@ -454,9 +454,15 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
  * 「过程」里每一步底下那一行。出门前把夹着的编号换成「…」（作者 2026-10-15：「删除一切莫名其妙出现的编号、主键等uuid系乱码」，
  * `withoutIds`）：后端「没找到」那几句会把 AI 传进去的那一格原样嵌进去，AI 传的是 ULID 时那句话就带着乱码。
  */
-export function stepDescription(name: string, result: string | null): string | null {
+export function stepDescription(
+  name: string,
+  result: string | null,
+  /** 那个编号是这条对话里还待处理的提议新铸的那一样：换成它的名字（单子 fe-pending-names，`RoundLookups.lookupPendingName`）。不给照旧「…」。 */
+  pendingName?: (id: string) => string | undefined,
+): string | null {
   const described = describeStep(name, result);
-  return described === null ? null : withoutIds(described);
+  if (described === null) return null;
+  return pendingName === undefined ? withoutIds(described) : namingIds(described, pendingName);
 }
 
 /** 不是编号的 id 才当名字用（样书里的 `c3` 照旧；真书里的 ULID 不印）。 */

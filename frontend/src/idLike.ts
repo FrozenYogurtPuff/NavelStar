@@ -21,3 +21,10 @@ const ID_LIKE_ALL = new RegExp(ID_LIKE.source, "gi");
 export function withoutIds(text: string): string {
   return text.replace(ID_LIKE_ALL, "…");
 }
+
+/**
+ * 同 `withoutIds`，只是先问一句「这个编号是不是这条对话里还待处理的提议新铸的那一样」（单子 fe-pending-names）：是就换成它的名字，不是照旧「…」。
+ */
+export function namingIds(text: string, nameOf: (id: string) => string | undefined): string {
+  return text.replace(ID_LIKE_ALL, (id) => nameOf(id) ?? "…");
+}

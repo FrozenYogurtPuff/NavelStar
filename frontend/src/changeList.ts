@@ -1,5 +1,6 @@
 import type { ChangeItemView } from "./api/writes";
 import { looksLikeId } from "./idLike";
+import { NOT_APPLIED, pendingNamesOf } from "./pendingNames";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
 import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import {
@@ -181,6 +182,14 @@ export type WorkText = {
    */
   note?: (id: string) => NoteNow | undefined;
   noteFolder?: (id: string) => NoteFolderNow | undefined;
+  /**
+   * 书里查不到的那个 id，是不是**这条对话里还待处理的提议**新铸出来的那一样（单子 fe-pending-names）：是就回「它提议里写的标题（还没应用）」，
+   * 不是回 `undefined`。卡上那几格查书查不到时先问它，问不到才说「书里没有的…」——作者 10-15 贴的那一句里，排在后面的那一条就是同一轮
+   * 刚提、还没应用的新节点，「书里没有」读着像指错了。只管**怎么写名字**，判定一概不看它。
+   *
+   * **可缺**：提议清单那一层（`ChangeListPanel`）按这条对话的清单挂上（`withPendingNames`）；别处、早先写下的夹具没有它，就是一条都没有。
+   */
+  pendingName?: (id: string) => string | undefined;
   /**
    * 拆 / 合那几类要的**整份书稿**：现算「这一章现在是什么结构」（`manuscriptStructure.ts` 的
    * `chapterStructureNow` / `beatStructureNow`），拿去和提议里的 `base` 逐字比。章的正文同样是屏幕上那一份。
@@ -1750,7 +1759,8 @@ function renderValue(
     查不到名字（多半是这条对话里新提、还没进书的那一条，或者已经删掉的）：~~原样摆 id~~——作者 2026-10-15：「删除一切莫名其妙出现的编号、
     主键等uuid系乱码」。原值长得像编号（`looksLikeId`）就说「书里没有的〈它〉」，不像（样书里的短 id、AI 照写的词）照旧原样。
   */
-  const unresolved = (noun: string) => (looksLikeId(value) ? `书里没有的${noun}` : value);
+  // 书里查不到、却是这条对话里还待处理的提议新铸的那一样：写它的标题（`pendingName`，单子 fe-pending-names），问不到才是上面那一句。
+  const unresolved = (noun: string) => work.pendingName?.(value) ?? (looksLikeId(value) ? `书里没有的${noun}` : value);
   if (family === "time") {
     return TIME_ID_FIELDS.has(key) ? work.timePoint(value)?.title ?? unresolved("一个时间点") : value;
   }
@@ -2536,7 +2546,8 @@ export function existenceEnds(item: ChangeItemView, work: WorkText, settled: boo
     if (id === null) return unbound;
     const title = work.timePoint(id)?.title;
     if (title !== undefined && title !== "") return title;
-    return looksLikeId(id) ? "书里没有的一个时间点" : id;
+    // 这条对话里刚提、还没应用的新时间点：写它的标题（单子 fe-pending-names）。
+    return work.pendingName?.(id) ?? (looksLikeId(id) ? "书里没有的一个时间点" : id);
   };
   const ends: ExistenceEnd[] = [];
   for (const one of EXISTENCE_SIDES) {
@@ -3357,7 +3368,57 @@ function renderRecordValue(
   // 按 kind 分岔的那几格先问（`afterId`），没有再退回按字段名的共用表。
   const lookup =
     RECORD_ID_LOOKUP_BY_KIND.get(kind)?.get(key) ?? RECORD_ID_LOOKUP.get(key);
-  return lookup === undefined ? value : lookup(value, work) ?? value;
+  if (lookup === undefined) return value;
+  /*
+    查不到：先问这条对话里还待处理的提议（新铸的那一样，`pendingName`）；也不是，原值像编号就说「书里没有的〈它〉」（同结构族那一支
+    `renderValue`，作者 10-15「删除一切莫名其妙出现的编号」），~~原样摆 id~~。不像编号的（样书里的短 id）照旧原样。
+  */
+  return (
+    lookup(value, work) ??
+    work.pendingName?.(value) ??
+    (looksLikeId(value) ? `书里没有的${recordIdNoun(kind, key)}` : value)
+  );
+}
+
+/**
+ * 给一份作品挂上「这条对话里还待处理的提议新铸的那几样叫什么」（`WorkText.pendingName`，单子 fe-pending-names）。一条都没有就原样交回
+ * （身份不变，下游的 memo 不白算）。
+ */
+export function withPendingNames(work: WorkText, items: readonly ChangeItemView[]): WorkText {
+  const names = pendingNamesOf(items);
+  if (names.size === 0) return work;
+  return {
+    ...work,
+    pendingName: (id) => {
+      const found = names.get(id);
+      return found === undefined ? undefined : `${found.title}${NOT_APPLIED}`;
+    },
+  };
+}
+
+/** 稿子那一族存 id 的那几格，查不到时说成「书里没有的〈它〉」的那个〈它〉（照 `RECORD_ID_LOOKUP` / `RECORD_ID_LOOKUP_BY_KIND` 那两张表）。 */
+function recordIdNoun(kind: string, key: string): string {
+  if (key === "afterId") {
+    if (kind.startsWith("chapter.")) return "一章";
+    if (kind.startsWith("beat.")) return "一个节拍";
+    if (kind.startsWith("material.")) return "一份参考资料";
+  }
+  switch (key) {
+    case "chapterId":
+      return "一章";
+    case "beatId":
+      return "一个节拍";
+    case "materialId":
+      return "一份参考资料";
+    case "volumeId":
+      return "一卷";
+    case "existsFrom":
+    case "existsUntil":
+    case "timePointId":
+      return "一个时间点";
+    default:
+      return "一样东西";
+  }
 }
 
 /**

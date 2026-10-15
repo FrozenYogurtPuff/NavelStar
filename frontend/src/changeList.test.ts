@@ -41,6 +41,8 @@ import {
   type StructureLine,
   transform,
   withProposedText,
+  withPendingNames,
+  existenceEnds,
   FAMILY_WORD,
   LINE_HAS_NODES,
   PLAN_MOVE_INTO_OWN_SUBTREE,
@@ -6563,5 +6565,89 @@ describe("时间点的落点要放进分组（单子 fe-deferred-batch 第 4 条
     const gone = assess(addItem({ target: { parent_id: "nope", after_id: null } }), timeWork());
     expect(gone.outcome).toBe("missing");
     expect(gone.outcome === "missing" ? gone.why : "（不是 missing）").toBeUndefined();
+  });
+});
+
+/* ==========================================================================
+ * 书里查不到、是这条对话里还没应用的那一条（单子 fe-pending-names，作者 10-15）
+ * ========================================================================== */
+
+describe("提议卡 · 指着这条对话里刚提、还没应用的那一条", () => {
+  /** 后端铸的 ULID 样子的 id（`looksLikeId` 认得出）。 */
+  const NEW_CHAPTER = "01M4XG9MBKXHPRZTNFA493F710";
+  const NEW_POINT = "01M4XG9MBKXHPRZTNFA493F711";
+  const GONE = "01M4XG9MBKXHPRZTNFA493F799";
+  /** 同一轮先提的那两条：一章新章、一个新时间点，都还待处理。 */
+  const earlier = [
+    item({
+      id: "ca0",
+      variantGroup: "g-ca0",
+      kind: "chapter.add",
+      target: { volumeId: "v2", afterId: "c7" },
+      payload: { chapterId: NEW_CHAPTER, volumeId: "v2", afterId: "c7", title: "夜市", text: "", outline: "" },
+      base: {},
+    }),
+    item({
+      id: "tp0",
+      variantGroup: "g-tp0",
+      kind: "time.point.add",
+      target: { parent_id: "p1", after_id: "t3" },
+      payload: { id: NEW_POINT, title: "三更", description: null },
+      base: {},
+    }),
+  ];
+  const afterNewChapter = addChapterItem({
+    target: { volumeId: "v2", afterId: NEW_CHAPTER },
+    payload: { chapterId: "c9", volumeId: "v2", afterId: NEW_CHAPTER, title: "过渡", text: "", outline: "" },
+  });
+  const shownAfter = (verdict: ReturnType<typeof assess>, key: string) => {
+    if (verdict.outcome !== "missing" && verdict.outcome !== "ready" && verdict.outcome !== "drifted") throw new Error(verdict.outcome);
+    if (verdict.detail.of !== "structural") throw new Error(verdict.detail.of);
+    return verdict.detail.after[key]?.value;
+  };
+
+  it("稿子那一族：「排在谁后面」是同一轮刚提的新章——写它的标题（还没应用），不印编号、不说「书里没有」", () => {
+    const verdict = assess(afterNewChapter, withPendingNames(chapterAddWork(), [...earlier, afterNewChapter]));
+    expect(shownAfter(verdict, "afterId")).toBe("夜市（还没应用）");
+    expect(JSON.stringify(verdict)).not.toContain(NEW_CHAPTER);
+  });
+
+  it("那一章已经应用（书里有）：写书里的名字；拒绝了、或者根本不是这条对话里的：「书里没有的一章」，~~原样摆编号~~", () => {
+    const inBook = chapterAddWork({
+      chapter: (id) => (id === NEW_CHAPTER ? chapterNow({ id: NEW_CHAPTER, title: "夜市（书里）", volumeId: "v2" }) : undefined),
+    });
+    expect(shownAfter(assess(afterNewChapter, withPendingNames(inBook, earlier)), "afterId")).toBe("夜市（书里）");
+    const rejected = earlier.map((one) => ({ ...one, status: "rejected" as const }));
+    expect(shownAfter(assess(afterNewChapter, withPendingNames(chapterAddWork(), rejected)), "afterId")).toBe("书里没有的一章");
+    const elsewhere = addChapterItem({ target: { volumeId: "v2", afterId: GONE }, payload: { ...afterNewChapter.payload, afterId: GONE } });
+    expect(shownAfter(assess(elsewhere, withPendingNames(chapterAddWork(), earlier)), "afterId")).toBe("书里没有的一章");
+    // 不像编号的（样书里的短 id）照旧原样。
+    const short = addChapterItem({ target: { volumeId: "v2", afterId: "c404" }, payload: { ...afterNewChapter.payload, afterId: "c404" } });
+    expect(shownAfter(assess(short, chapterAddWork()), "afterId")).toBe("c404");
+  });
+
+  it("结构族：新时间点排在同一轮刚提的新时间点后面，「找不到」那一档的卡面写它的标题", () => {
+    const one = addItem({ target: { parent_id: "p1", after_id: NEW_POINT } });
+    const verdict = assess(one, withPendingNames(timeWork(), [...earlier, one]));
+    expect(verdict.outcome).toBe("missing");
+    expect(shownAfter(verdict, "after_id")).toBe("三更（还没应用）");
+    expect(shownAfter(assess(one, timeWork()), "after_id")).toBe("书里没有的一个时间点");
+  });
+
+  it("在场区间：登场那一刻是同一轮刚提的新时间点——写它的标题", () => {
+    const one = item({
+      kind: "card.existence",
+      target: { kind: "concept", id: "k1" },
+      payload: { exists_from: NEW_POINT },
+      base: { kind: "concept", id: "k1", exists_from: null, exists_until: null },
+    });
+    expect(existenceEnds(one, withPendingNames(timeWork(), earlier), false)?.[0].after).toBe("三更（还没应用）");
+    expect(existenceEnds(one, timeWork(), false)?.[0].after).toBe("书里没有的一个时间点");
+  });
+
+  it("这条对话里一条还待处理的新东西都没有：作品原样交回（身份不变）", () => {
+    const book = chapterAddWork();
+    expect(withPendingNames(book, [])).toBe(book);
+    expect(withPendingNames(book, earlier.map((one) => ({ ...one, status: "adopted" as const })))).toBe(book);
   });
 });

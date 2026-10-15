@@ -37,6 +37,7 @@ import { directionsIn } from "./directions";
 import { WHOLE_BOOK } from "./focus";
 import { TOOL_NAMES_IN_CHINESE } from "./toolNames";
 import { looksLikeId } from "../idLike";
+import { NOT_APPLIED, PENDING_MARK } from "../pendingNames";
 
 /*
   ## 「过程」里不印编号（作者 2026-10-15）
@@ -67,11 +68,19 @@ function nameOr(raw: string, looked: string | null, noun: string): string {
 }
 
 const UNKNOWN_QUOTED = new RegExp(`「${UNKNOWN_MARK}([^${UNKNOWN_MARK}]*)${UNKNOWN_MARK}」`, "g");
+const PENDING_QUOTED = new RegExp(`「([^「」${PENDING_MARK}]*)${PENDING_MARK}」`, "g");
 
-/** 每一句出门前过一遍：查不到名字的那几处去掉外面的「」、去掉记号。 */
+/**
+ * 每一句出门前过一遍：查不到名字的那几处去掉外面的「」、去掉记号；这条对话里还待处理的提议新铸的那一样（查表交回的名字后面挂着
+ * `PENDING_MARK`，单子 fe-pending-names）在「」后面跟一句「（还没应用）」，不在引号里的照样跟在名字后面。
+ */
 function finish(text: string | null): string | null {
   if (text === null) return null;
-  return text.replace(UNKNOWN_QUOTED, "$1").replaceAll(UNKNOWN_MARK, "");
+  return text
+    .replace(UNKNOWN_QUOTED, "$1")
+    .replaceAll(UNKNOWN_MARK, "")
+    .replace(PENDING_QUOTED, `「$1」${NOT_APPLIED}`)
+    .replaceAll(PENDING_MARK, NOT_APPLIED);
 }
 
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
