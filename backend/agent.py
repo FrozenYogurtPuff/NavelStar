@@ -2238,6 +2238,15 @@ def _round_quote(
     return {"kind": kind, "targetId": target_id, "label": label.strip(), "choice": choice}
 
 
+# 开场那一段里的书名那一行。书没起名（空）不印一对空书名号，说清还没起名。
+WORK_UNTITLED_LINE = "书名：这本书还没有起名"
+
+
+def _work_title_line(work: dict[str, Any]) -> str:
+    title = str(work.get("title") or "").strip()
+    return f"书名：《{title}》" if title else WORK_UNTITLED_LINE
+
+
 def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
@@ -2924,6 +2933,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     # 两段都**不进存下的历史**：pydantic-ai 只把它们挂在这一轮最后那条请求上，`save_round` 存的是这一轮模型的回复起那几条（作者那句
     # 另存在 `round.user_message`），下一轮重放时前面那几轮和当时发出去的逐字一样。
     round_text = "\n".join(filter(None, [
+        # 书名（CONTROL 10-15）：作者说「帮我起个更好的书名」时 AI 得知道原名；~~只有改书名成功或被拒的回话里有~~。每一轮现读，改了书名下一轮
+        # 就跟着变；在这一段（每轮都变的那一段）里，不碰固定段，缓存前缀照旧。
+        _work_title_line(work),
         focus_line,
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
