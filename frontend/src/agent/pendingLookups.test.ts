@@ -101,7 +101,7 @@ describe("「过程」那一句 · 指着这条对话里还没应用的那一条
     const applied = withPendingLookups(bookLookups({ [NODE]: "第三单元" }), ROUNDS, statuses("adopted"));
     expect(say(applied, "propose_plan_node", NODE_AFTER)).toBe("计划节点新增 · 第四单元 · 在最外层 · 排在「第三单元」之后");
     const deleted = withPendingLookups(bookLookups(), ROUNDS, statuses("adopted"));
-    expect(say(deleted, "propose_plan_node", NODE_AFTER)).toBe("计划节点新增 · 第四单元 · 在最外层 · 排在书里没有的一张卡之后");
+    expect(say(deleted, "propose_plan_node", NODE_AFTER)).toBe("计划节点新增 · 第四单元 · 在最外层 · 排在书里没有的一个计划节点之后");
   });
 
   it("拒绝了 / 被替代了：不再当它在提议列表里，照旧「书里没有的…」；别的对话里的（这里没记）也一样", () => {
@@ -109,18 +109,18 @@ describe("「过程」那一句 · 指着这条对话里还没应用的那一条
       const lookups = withPendingLookups(bookLookups(), ROUNDS, statuses(status));
       expect([status, say(lookups, "propose_plan_node", NODE_AFTER)]).toEqual([
         status,
-        "计划节点新增 · 第四单元 · 在最外层 · 排在书里没有的一张卡之后",
+        "计划节点新增 · 第四单元 · 在最外层 · 排在书里没有的一个计划节点之后",
       ]);
     }
     const lookups = withPendingLookups(bookLookups(), ROUNDS, null);
     expect(say(lookups, "propose_plan_node", { ...NODE_AFTER, after_id: GONE })).toBe(
-      "计划节点新增 · 第四单元 · 在最外层 · 排在书里没有的一张卡之后",
+      "计划节点新增 · 第四单元 · 在最外层 · 排在书里没有的一个计划节点之后",
     );
   });
 
   it("族要对得上：一个新时间点的 id 填进了节点那一格，不拿时间点的名字冒充节点", () => {
     const lookups = withPendingLookups(bookLookups(), ROUNDS, null);
-    expect(say(lookups, "propose_plan_node", { ...NODE_AFTER, after_id: POINT })).toContain("书里没有的一张卡");
+    expect(say(lookups, "propose_plan_node", { ...NODE_AFTER, after_id: POINT })).toContain("书里没有的一个计划节点");
   });
 
   it("这条对话里一条新东西都没提：查表原样交回（身份不变）", () => {
