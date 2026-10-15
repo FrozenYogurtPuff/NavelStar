@@ -17,6 +17,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * - 「过程」里第二步那一句：`排在「第三单元占位」（还没应用）之后`，整页一个编号都没有；
  * - 提议卡上「第四单元」那一张：「排在谁后面」写「第三单元占位」，没有编号；
  * - 把「第三单元占位」那一条应用了：「过程」里那一句改写书里的名字，不再带「（还没应用）」。
+ * - 同一轮挪一条书里本来就有的故事线：「过程」里那一句写线名（~~章名那一张查表只查章和卷，线一律查不到~~）。
  *
  * 截图 `.tmp/fe-pending-names/`。
  */
@@ -68,6 +69,8 @@ def minted(call_id):
 steps = [
     lambda: [node("c-A", "第三单元占位")],
     lambda: [node("c-B", "第四单元", after_id=minted("c-A"))],
+    # 书里本来就有的两条线（样书 l1「主线」、l2「北衙旧案」）：「过程」里那一句写线名（~~线名查不到，原样印 l1 / l2~~）。
+    lambda: [("c-L", "propose_story_line", {"action": "move", "id": "l1", "title": None, "color": None, "after_id": "l2", "rationale": WHY})],
 ]
 
 async def stream(messages, _info):
@@ -94,7 +97,7 @@ with TestClient(create_app(package)) as client:
     assert response.status_code == 200, response.text
     assert "RUN_ERROR" not in response.text, response.text
     items = client.get("/change-items", params={"threadId": thread}).json()
-    print(json.dumps({"items": {item["payload"]["title"]: item["id"] for item in items}, "node": minted("c-A")}, ensure_ascii=False))
+    print(json.dumps({"items": {item["payload"]["title"]: item["id"] for item in items if "title" in item["payload"]}, "node": minted("c-A")}, ensure_ascii=False))
 `;
 
 function propose(world: World): { items: Record<string, string>; node: string } {
@@ -145,6 +148,7 @@ test("「过程」和提议卡指着同一轮刚提、还没应用的新节点�
   await round.getByRole("tab", { name: /^过程 · / }).click();
   const steps = round.locator("li[data-step-kind]");
   await expect(steps.filter({ hasText: "第四单元" })).toContainText("排在「第三单元占位」（还没应用）之后");
+  await expect(steps.filter({ hasText: "故事线移动" })).toContainText("「主线」排到「北衙旧案」后面");
   const text = (await round.textContent()) ?? "";
   expect(text).not.toMatch(ULID);
   expect(text).not.toContain("书里没有");
