@@ -120,14 +120,17 @@ test("桩回一轮：右上角「选的 model-a · 实际 served-x」，底下 �
   const [input, output, cache, elapsed, tps] = await cells(round);
   expect([input, output, cache]).toEqual(["↑ 12.3k", "↓ 80", "缓存 读 10.0k"]);
   expect(numberIn(elapsed)).toBeGreaterThanOrEqual(2.5);
-  // 变异点：TPS ÷ 总耗时，这里成了 32 以下。
-  expect(numberIn(tps)).toBeGreaterThan(40);
-  expect(numberIn(tps)).toBeLessThanOrEqual(80);
   // 库里那一轮：token 照桩给的，首字至少 1.5 秒、总耗时至少 2.5 秒。
   const [saved] = recorded(world);
   expect([saved.input, saved.output, saved.read]).toEqual([12_345, 80, 10_000]);
   expect(saved.first).toBeGreaterThanOrEqual(1_500);
   expect(saved.elapsed).toBeGreaterThanOrEqual(2_500);
+  // TPS = 输出 ÷ 从首字到结束（库里记的那两个时刻；后端一位小数，前端 10 以上取整）。变异点：TPS ÷ 总耗时——首字至少占了总耗时的
+  // 1.5 / 2.5，÷ 总耗时至少差 2.5 倍，对不上这一句。~~40 < TPS ≤ 80~~：上界按「出字那一段至少是桩停的那 1 秒」定，可后端记首字是收到、
+  // 处理完那一块之后，满负载下记得比桩晚，量出来的那一段比 1 秒短（10-15 门槛在 E 单上红过一次：81）。照库里的数算，不靠桩的节拍。
+  const speaking = saved.elapsed - (saved.first ?? Number.NaN);
+  const expectedTps = Math.round((80 / (speaking / 1000)) * 10) / 10;
+  expect(numberIn(tps)).toBe(expectedTps < 9.95 ? expectedTps : Math.round(expectedTps));
 
   // 刷新、从目录点回来：库里读回来的那一轮，照旧。
   const before = await cells(round);
