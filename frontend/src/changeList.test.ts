@@ -4286,7 +4286,7 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "story_line.remove": { item: removeLineItem(), work: lineWork() },
   // C2 B 步（作者 10-10）：改故事线的作用描述 / 节点模板（第 47 类，三十三 → 三十四）。
   "story_line.settings": { item: lineSettingsItem(), work: lineWork() },
-  // D（作者 10-14）：设定卡的分类那五类（三十四 → 三十九）。逐类的判定在 `cardCategoryChanges.test.ts`。
+  // D（作者 10-14）：设定卡的分类那五类（~~三十四 → 三十九~~ 四十二 → 四十七：挪到 ae71c85 后叠在下面笔记那 8 类上）。逐类的判定在 `cardCategoryChanges.test.ts`。
   "card_category.add": { item: addCategoryItem(), work: categoryWork() },
   "card_category.rename": { item: renameCategoryItem(), work: categoryWork() },
   "card_category.move": { item: moveCategoryItem(), work: categoryWork() },
