@@ -936,6 +936,23 @@ export interface paths {
         patch: operations["patch_change_item_payload_change_items__item_id__payload_patch"];
         trace?: never;
     };
+    "/change-items/{item_id}/payload/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Change Item Payload Reset */
+        post: operations["post_change_item_payload_reset_change_items__item_id__payload_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/work": {
         parameters: {
             query?: never;
@@ -2586,6 +2603,10 @@ export interface components {
             variantIndex: number;
             /** Editedbyauthor */
             editedByAuthor: boolean;
+            /** Originalpayload */
+            originalPayload?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Status
              * @enum {string}
@@ -6732,6 +6753,39 @@ export interface operations {
                 "application/json": components["schemas"]["ChangePayloadBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeItemView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_change_item_payload_reset_change_items__item_id__payload_reset_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

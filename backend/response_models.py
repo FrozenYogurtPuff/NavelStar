@@ -506,6 +506,8 @@ class ChangeItemView(ResponseModel):
     variant_group: str
     variant_index: int
     edited_by_author: bool
+    # 作者直接改过这一条时 AI 给的那一份（作者 10-15 第 4 条）；没改过是 null。`payload` 是现在这一份（改过的），采纳用它。
+    original_payload: dict[str, object] | None = None
     status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
     application: dict[str, object] | None = None
     adopted_at: str | None = None

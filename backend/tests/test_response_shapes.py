@@ -53,7 +53,9 @@ CHANGE_SET_CALLS: list[Any] = [
      lambda client, item_id: client.get(f"/change-items/{item_id}")),
     ("edit-payload", "patch", "/change-items/{item_id}/payload",
      lambda client, item_id: client.patch(
-         f"/change-items/{item_id}/payload", json={"payload": {"text": "z"}})),
+         f"/change-items/{item_id}/payload", json={"payload": {"ruleId": "r1", "text": "z"}})),
+    ("reset-payload", "post", "/change-items/{item_id}/payload/reset",
+     lambda client, item_id: client.post(f"/change-items/{item_id}/payload/reset")),
     ("revert", "post", "/change-items/{item_id}/revert", _revert),
     ("set-status", "patch", "/change-items/{item_id}/status",
      lambda client, item_id: client.patch(

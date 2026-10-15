@@ -224,8 +224,12 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/change-items/{item_id}/status"): (
             "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
         ),
+        # 作者直接改提议 / 恢复 AI 原稿（作者 10-15 第 4 条）：回的这一条带 AI 原稿（`originalPayload`，没改过是 null）。
         ("patch", "/change-items/{item_id}/payload"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "originalPayload", "status", "outcomeNote", "derivedFromItemId"}
+        ),
+        ("post", "/change-items/{item_id}/payload/reset"): (
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "originalPayload", "status", "outcomeNote", "derivedFromItemId"}
         ),
         ("get", "/history"):  ("HistoryListEntry", {"id", "createdAt", "label", "packageTitle", "source", "summary"}),
         ("get", "/history/current"): ("HistoryCurrent", {"latestId", "identical", "summary"}),

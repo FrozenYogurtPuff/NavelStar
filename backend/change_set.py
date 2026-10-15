@@ -137,6 +137,24 @@ class PayloadNotEditable(Exception):
     """Raised when an author tries to edit a structure proposal payload."""
 
 
+class ProposalNotPending(Exception):
+    """作者改提议 / 恢复 AI 原稿只对还待处理的（作者 10-15 第 4 条）：已采纳、已拒、被取代的改了也不会再用到，采纳记录对的是当时那一份。"""
+
+
+_NOT_PENDING_WORDS = {
+    "adopted": "已经采纳了", "rejected": "已经拒了", "superseded": "已经被同组的另一条取代了",
+    "stale": "已经失效了", "reverted": "是采纳后撤回的旧记录",
+}
+
+
+def _not_pending(status: str, doing: str) -> ProposalNotPending:
+    return ProposalNotPending(f"这条提议{_NOT_PENDING_WORDS.get(status, status)}，只有待处理的能{doing}")
+
+
+class BadPayload(Exception):
+    """作者改过的那一份形状不对：和 AI 那一份不是同一组键、某一格换了类型、工具那一侧不许空的文字格改空了。消息是给作者看的人话。"""
+
+
 
 
 def concept_remove_base(work: Mapping[str, Any], concept_id: Any) -> dict[str, Any]:
@@ -225,6 +243,15 @@ def _create_tables(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
         CREATE INDEX IF NOT EXISTS ix_change_item_group ON change_item(variant_group, variant_index);
+        -- 作者直接改提议之前 AI 那一份（作者 10-15 第 4 条）：第一次改的时候存下，之后再改不动它；「恢复 AI 原稿」放回去、删掉这一行。
+        -- 没改过的提议没有这一行。同 collab 的 round_model 那几张：只加一张表、不升版本号。**不写外键**：`_migrate_status_checks`
+        -- 会把 change_item 改名再建，SQLite 改名时会把别的表指着它的外键一起改到旧名上，旧表一删，这一张就指着一张不存在的表；
+        -- 删提议的那一处（`collab._delete_proposals`）自己连这一行一起删。
+        CREATE TABLE IF NOT EXISTS change_item_original (
+          item_id TEXT PRIMARY KEY,
+          payload_json TEXT NOT NULL,
+          saved_at TEXT NOT NULL
+        );
         """
     )
 
@@ -319,10 +346,21 @@ def _camel_keys(row: Mapping[str, Any]) -> dict[str, Any]:
     return {_camel(key): value for key, value in row.items()}
 
 
+def _original_column(alias: str) -> str:
+    """读成视图的查询都要带的那一列：AI 原稿（`change_item_original`），没改过是 NULL。"""
+    return f"(SELECT o.payload_json FROM change_item_original o WHERE o.item_id={alias}.id) AS original_payload_json"
+
+
+# 读一条 / 几条提议、要交给 `_row` 的，一律从这里起（`_row` 认 `original_payload_json` 这一列，漏了直接 KeyError）。
+_ITEM_SELECT = f"SELECT change_item.*, {_original_column('change_item')} FROM change_item"
+
+
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     result = dict(row)
     for key in ("target_json", "payload_json", "base_json"):
         result[key.removesuffix("_json")] = json.loads(result.pop(key))
+    raw_original = result.pop("original_payload_json")
+    result["original_payload"] = json.loads(raw_original) if raw_original is not None else None
     result["edited_by_author"] = bool(result["edited_by_author"])
     raw_application = result.pop("application_json")
     result["application"] = json.loads(raw_application) if raw_application else None
@@ -512,7 +550,7 @@ def append_item(
                 (REROLL_REJECT_NOTE, derived),
             )
         conn.commit()
-        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert row is not None
         return _row(row)
     finally:
@@ -545,7 +583,7 @@ def list_thread_items(
     try:
         where, args = ("s.thread_id=?", (thread_id,)) if status is None else ("s.thread_id=? AND i.status=?", (thread_id, status))
         rows = conn.execute(
-            "SELECT i.* FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            f"SELECT i.*, {_original_column('i')} FROM change_item i JOIN change_set s ON s.id=i.set_id "
             f"WHERE {where} ORDER BY s.created_at DESC, s.rowid DESC, i.position DESC LIMIT ?",
             (*args, limit),
         ).fetchall()
@@ -572,7 +610,7 @@ def list_items_of_kinds(package: str | Path, kinds: Sequence[str]) -> list[dict[
     conn = _open(package)
     try:
         rows = conn.execute(
-            "SELECT i.*, s.thread_id FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            f"SELECT i.*, s.thread_id, {_original_column('i')} FROM change_item i JOIN change_set s ON s.id=i.set_id "
             f"WHERE i.kind IN ({','.join('?' for _ in kinds)}) ORDER BY s.created_at, s.rowid, i.position",
             tuple(kinds),
         ).fetchall()
@@ -586,7 +624,7 @@ def list_pending_thread_items(package: str | Path, thread_id: str) -> list[dict[
     conn = _open(package)
     try:
         rows = conn.execute(
-            "SELECT i.* FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            f"SELECT i.*, {_original_column('i')} FROM change_item i JOIN change_set s ON s.id=i.set_id "
             "WHERE s.thread_id=? AND s.status='pending' AND i.status='pending' "
             "ORDER BY s.created_at, s.rowid, i.position",
             (thread_id,),
@@ -603,7 +641,7 @@ def list_items(
 ) -> list[dict[str, Any]]:
     conn = _open(package)
     try:
-        query = "SELECT * FROM change_item"
+        query = _ITEM_SELECT
         clauses: list[str] = []
         args: list[str] = []
         if set_id is not None:
@@ -623,7 +661,7 @@ def list_items(
 def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
     conn = _open(package)
     try:
-        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         return _row(row) if row is not None else None
     finally:
         conn.close()
@@ -633,7 +671,7 @@ def get_item_in_thread(package: str | Path, item_id: str) -> tuple[dict[str, Any
     """这一条，连同它属于哪条对话（`change_set.thread_id`）。找不到是 `None`。`agent.decide_proposals` 核「是不是这条对话里的」用。"""
     conn = _open(package)
     try:
-        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         if row is None:
             return None
         owner = conn.execute("SELECT thread_id FROM change_set WHERE id=?", (row["set_id"],)).fetchone()
@@ -649,7 +687,7 @@ def get_items(package: str | Path, item_ids: list[str]) -> list[dict[str, Any]]:
     conn = _open(package)
     try:
         marks = ",".join("?" for _ in item_ids)
-        rows = conn.execute(f"SELECT * FROM change_item WHERE id IN ({marks})", tuple(item_ids)).fetchall()
+        rows = conn.execute(f"{_ITEM_SELECT} WHERE id IN ({marks})", tuple(item_ids)).fetchall()
     finally:
         conn.close()
     found = {str(row["id"]): _row(row) for row in rows}
@@ -1718,7 +1756,7 @@ def update_status(
         application = _validate_application(application)
     conn = _open(package)
     try:
-        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
         # `reverted` is deliberately terminal.  PATCH is the author's decision
@@ -1889,7 +1927,7 @@ def update_status(
             conn.execute("UPDATE change_item SET status='superseded' WHERE variant_group=? AND id<>? AND status NOT IN ('adopted','rejected','reverted')", (row["variant_group"], item_id))
             _supersede_lineage(conn, item_id)
         conn.commit()
-        updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
         return _row(updated)
     finally:
@@ -1911,7 +1949,7 @@ def reject_if_pending(package: str | Path, item_id: str) -> tuple[bool, dict[str
             "UPDATE change_item SET status='rejected' WHERE id=? AND status='pending'", (item_id,),
         ).rowcount == 1
         conn.commit()
-        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
         return changed, _row(row)
@@ -1989,7 +2027,7 @@ def _revert_rejection(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, A
         ("superseded" if held else "pending", _now(), item_id),
     )
     conn.commit()
-    updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+    updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
     assert updated is not None
     return _row(updated)
 
@@ -1997,7 +2035,7 @@ def _revert_rejection(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, A
 def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
     conn = _open(package)
     try:
-        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
         # Rows written before 2026-09-23 still carry the old terminal `reverted`;
@@ -2023,27 +2061,168 @@ def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
         )
         _restore_superseded(conn, row)
         conn.commit()
-        updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
         return _row(updated)
     finally:
         conn.close()
 
 
+PAYLOAD_REQUIRED_TEXT: dict[str, tuple[str, ...]] = {
+    "material.edit": ("after.title", "after.body", "after.useWhen"),
+    "material.add": ("title", "body", "useWhen"),
+    "writing.rule.add": ("text",),
+    "writing.rule.edit": ("after.text",),
+    "plan.node.add": ("title", "body"),
+    "plan.node.fields": ("title",),
+    "plan.node.body": ("description",),
+    "time.point.add": ("title",),
+    "time.point.rename": ("title",),
+    "time.folder.add": ("title",),
+    "card.add": ("title",),
+    "card.description": ("description",),
+    "card.fields": ("title", "value", "description"),
+    "relation.add": ("value",),
+    "story_line.add": ("title",),
+    "story_line.rename": ("title",),
+    "card_category.add": ("name",),
+    "card_category.rename": ("name",),
+    "volume.add": ("title",),
+    "volume.rename": ("title",),
+    "note.add": ("body",),
+    "note.edit": ("after.body",),
+    "note.folder.add": ("title",),
+    "note.folder.rename": ("after.title",),
+    "beat.fields": ("after.title",),
+    "work.title": ("title",),
+}
+"""作者改提议时不许改成空的文字格（按提议类，`after.title` 是 `after` 里那一格；那一格不在就不查）：工具那一侧就不会给空的那几格——
+要么 strip 后空了拒（标题、名字、守则、笔记正文……），要么 wrapper 把空串当「没给」、缺了就拒（资料正文和使用提示、计划节点、时间点标题、
+设定卡标题和描述、关系那一行字）。只剩空白的也算空（后一种工具其实收「   」，这里一样拒，作者不会要一个只有空格的标题）。
+**别的格空着照收**：正文改写 / 插入（`text.replace` 给空串就是删那一段）、大纲、各种描述和模板、设定卡类型，工具本来就收空的，这里不比工具严；
+也不搬各个工具的业务规则（「改完和现在一样」不拒：采纳时什么都不写也没坏处）。逐类出处见 10-15 be-edit-proposal 报告。"""
+
+_JSON_TYPE_NAMES = {"null": "空值", "bool": "是 / 否", "number": "数字", "text": "文字", "list": "列表", "object": "一组格子"}
+
+
+def _json_type(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int | float):
+        return "number"
+    if isinstance(value, str):
+        return "text"
+    if isinstance(value, list):
+        return "list"
+    return "object" if isinstance(value, dict) else type(value).__name__
+
+
+def _shape_problem(original: Any, edited: Any, path: str) -> str | None:
+    """`edited` 和 `original` 是不是同一个形状：一组格子要同一组键、逐格递归；列表只要还是列表，元素的类型得是原来那几样之一
+    （原来是空列表就不管元素）。不对就回给作者看的那一句。"""
+    where = f"「{path}」" if path else "整份提议"
+    expected, got = _json_type(original), _json_type(edited)
+    if expected != got:
+        return f"{where}应该是{_JSON_TYPE_NAMES.get(expected, expected)}，改成了{_JSON_TYPE_NAMES.get(got, got)}"
+    if isinstance(original, dict):
+        missing = [key for key in original if key not in edited]
+        extra = [key for key in edited if key not in original]
+        if missing:
+            return f"少了「{_join_path(path, missing[0])}」这一格（AI 给的那一份有）"
+        if extra:
+            return f"多了「{_join_path(path, extra[0])}」这一格（AI 给的那一份没有）"
+        for key, value in original.items():
+            problem = _shape_problem(value, edited[key], _join_path(path, key))
+            if problem is not None:
+                return problem
+    elif isinstance(original, list) and original:
+        allowed = {_json_type(one) for one in original}
+        for index, one in enumerate(edited):
+            if _json_type(one) not in allowed:
+                names = "、".join(_JSON_TYPE_NAMES.get(name, name) for name in sorted(allowed))
+                return f"{where}第 {index + 1} 项应该是{names}，改成了{_JSON_TYPE_NAMES.get(_json_type(one), _json_type(one))}"
+    return None
+
+
+def _join_path(path: str, key: str) -> str:
+    return f"{path}.{key}" if path else key
+
+
+def payload_problem(kind: str, original: Mapping[str, Any], edited: Mapping[str, Any]) -> str | None:
+    """作者改过的这一份能不能存：和 AI 那一份（`original`）同一组键、每一格同一种类型（`_shape_problem`），工具那一侧不许空的
+    文字格（`PAYLOAD_REQUIRED_TEXT`）没改成空的。能存回 `None`，不能存回给作者看的那一句。"""
+    problem = _shape_problem(dict(original), dict(edited), "")
+    if problem is not None:
+        return problem
+    for path in PAYLOAD_REQUIRED_TEXT.get(kind, ()):
+        value: Any = edited
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, str) and not value.strip():
+            return f"「{path}」这一格不能是空的"
+    return None
+
+
 def update_payload(package: str | Path, item_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """作者直接改一条提议（作者 10-15 第 4 条）：存改过的那一份，采纳绑定比的就是它（`update_status` 读 `payload_json`）。
+
+    第一次改的时候把 AI 那一份存进 `change_item_original`；之后再改不动它（**只在还没改过时存**）。只对待处理的
+    （`ProposalNotPending`）；结构类不能改（`PayloadNotEditable`）；形状不对拒（`BadPayload`，见 `payload_problem`）。
+    """
     conn = _open(package)
     try:
-        row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
         if row["kind"] in STRUCTURE_PROPOSAL_KINDS:
             raise PayloadNotEditable(row["kind"])
+        if row["status"] != "pending":
+            raise _not_pending(row["status"], "改")
+        current = json.loads(row["payload_json"])
+        original = json.loads(row["original_payload_json"]) if row["original_payload_json"] is not None else current
+        problem = payload_problem(row["kind"], original, payload)
+        if problem is not None:
+            raise BadPayload(problem)
+        if not row["edited_by_author"]:
+            # 没改过：现在这一份就是 AI 给的。改过了就不再存——原稿只存第一次那一份。（10-11 那颗「改一改」改过、没有原稿的旧提议
+            # 也走不到这里：那时没存原稿，拿作者上一次改的冒充 AI 原稿更糟，原稿那一格就照实是空的。）
+            conn.execute(
+                "INSERT OR REPLACE INTO change_item_original(item_id, payload_json, saved_at) VALUES (?,?,?)",
+                (item_id, row["payload_json"], _now()),
+            )
         conn.execute(
             "UPDATE change_item SET payload_json=?, edited_by_author=1 WHERE id=?",
             (_json(payload), item_id),
         )
         conn.commit()
-        updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
+        updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
+        assert updated is not None
+        return _row(updated)
+    finally:
+        conn.close()
+
+
+def reset_payload(package: str | Path, item_id: str) -> dict[str, Any]:
+    """恢复 AI 原稿：payload 换回 `change_item_original` 里那一份、`edited_by_author` 回 0、删掉原稿那一行。没改过（没有原稿）什么都
+    不动、照样回这一条。只对待处理的（`ProposalNotPending`）。"""
+    conn = _open(package)
+    try:
+        row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
+        if row is None:
+            raise KeyError("change item not found")
+        if row["status"] != "pending":
+            raise _not_pending(row["status"], "恢复 AI 原稿")
+        if row["original_payload_json"] is None:
+            return _row(row)
+        conn.execute(
+            "UPDATE change_item SET payload_json=?, edited_by_author=0 WHERE id=?",
+            (row["original_payload_json"], item_id),
+        )
+        conn.execute("DELETE FROM change_item_original WHERE item_id=?", (item_id,))
+        conn.commit()
+        updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
         return _row(updated)
     finally:

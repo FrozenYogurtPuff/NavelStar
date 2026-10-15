@@ -723,6 +723,12 @@ def _delete_proposals(conn: sqlite3.Connection, tables: set[str], where: str, pa
         conn.execute(f"DELETE FROM tombstone WHERE id IN ({_marks(len(tombstones))})", tombstones)
     if tombstones and "tombstone_spent" in tables:
         conn.execute(f"DELETE FROM tombstone_spent WHERE tombstone_id IN ({_marks(len(tombstones))})", tombstones)
+    if "change_item_original" in tables:
+        # 作者改过的那几条留的 AI 原稿（`change_set.change_item_original`，不写外键，所以这里自己删）。
+        conn.execute(
+            "DELETE FROM change_item_original WHERE item_id IN "
+            f"(SELECT id FROM change_item WHERE set_id IN ({_marks(len(set_ids))}))", set_ids,
+        )
     conn.execute(f"DELETE FROM change_item WHERE set_id IN ({_marks(len(set_ids))})", set_ids)
     conn.execute(f"DELETE FROM change_set WHERE id IN ({_marks(len(set_ids))})", set_ids)
     return len(items)

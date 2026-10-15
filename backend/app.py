@@ -59,9 +59,11 @@ from .cards import (
 )
 from .change_set import (
     TOMBSTONE_APPLICATION_KINDS,
+    BadPayload,
     ChangeApplicationError,
     ChangeStatus,
     PayloadNotEditable,
+    ProposalNotPending,
     revert_status,
 )
 from .collab import (
@@ -2066,6 +2068,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         except StructureModified as exc:
             return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
 
+    # 作者直接改提议（作者 10-15 第 4 条）：存改过的那一份、留 AI 原稿（`originalPayload`），采纳用改过的。只对待处理的。
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(
         item_id: str, body: ChangePayloadBody, package: str | None = None
@@ -2080,6 +2083,21 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
                 status_code=422,
                 content={"error": "payload_not_editable", "detail": str(exc)},
             )
+        except ProposalNotPending as exc:
+            return JSONResponse(status_code=409, content={"error": "not_pending", "detail": str(exc)})
+        except BadPayload as exc:
+            return JSONResponse(status_code=422, content={"error": "bad_payload", "detail": str(exc)})
+
+    # 恢复 AI 原稿：payload 换回原稿、`editedByAuthor` 回 false、`originalPayload` 回 null；没改过照样 200、什么都不动。
+    @app.post("/change-items/{item_id}/payload/reset", response_model=None, responses={200: {"model": ChangeItemView}})
+    def post_change_item_payload_reset(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        from .change_set import reset_payload
+        try:
+            return reset_payload(str(selected_package(package)), item_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="change item not found") from exc
+        except ProposalNotPending as exc:
+            return JSONResponse(status_code=409, content={"error": "not_pending", "detail": str(exc)})
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(

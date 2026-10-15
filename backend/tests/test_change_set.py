@@ -1500,13 +1500,17 @@ def test_payload_edit_sets_author_flag_but_status_change_does_not(seeded: Path) 
                        rationale="r", base={"description": "old"})
     initial = get_item(seeded, item["id"])
     assert initial is not None and initial["editedByAuthor"] is False
-    update_status(seeded, item["id"], "rejected")
-    after_status = get_item(seeded, item["id"])
-    assert after_status is not None and after_status["editedByAuthor"] is False
+    # 先改后拒：10-15 起只有待处理的能改（已拒的改了是 409 not_pending，见 test_edit_proposal_payload）。
     update_payload(seeded, item["id"], {"description": "author"})
     edited = get_item(seeded, item["id"])
     assert edited is not None and edited["editedByAuthor"] is True
     assert edited["payload"] == {"description": "author"}
+    untouched = append_item(seeded, thread_id="t", round_id="r2", kind="card.description",
+                            target={"kind": "concept", "id": "k2"}, payload={"description": "y"},
+                            rationale="r", base={"description": "old"})
+    update_status(seeded, untouched["id"], "rejected")
+    after_status = get_item(seeded, untouched["id"])
+    assert after_status is not None and after_status["editedByAuthor"] is False
 
 
 def test_variant_group_crosses_change_sets_but_changes_with_target(seeded: Path) -> None:
