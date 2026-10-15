@@ -275,9 +275,11 @@ from .timeline import (
     DuplicateTimeNodeError,
     TimeNodeConstraintError,
     TimeNodeNotFoundError,
+    TimeNodeRegroupMismatch,
     create_time_node,
     delete_time_node,
     dissolve_folder,
+    regroup_folder,
     relocate_time_node,
     time_node_impact,
     update_time_node,
@@ -402,6 +404,17 @@ class ChapterLocation(StrictRequest):
 class TimeNodeLocation(StrictRequest):
     parentId: str | None
     orderedSiblingIds: list[str]
+
+
+class TimeNodeRegroup(StrictRequest):
+    """把解散的分组放回去（H 单，撤回 AI 提议的「解散分组」，`timeline.regroup_folder`）：分组原来在哪一层（`parentId`，null = 最上层）、
+    第几个（`position`）、名字、说明，原来里面按先后的那几个（`childIds`）。前端照采纳记录 `timeFolderDissolve` 那几格原样发。"""
+
+    parentId: str | None
+    position: int = Field(ge=0)
+    title: str
+    description: str
+    childIds: list[str] = Field(min_length=1)
 
 
 class WritingRuleCreate(StrictRequest):
@@ -1231,6 +1244,10 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.exception_handler(TimeNodeNotFoundError)
     async def time_node_missing_handler(_: Any, exc: TimeNodeNotFoundError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"error": "not_found", "detail": str(exc)})
+
+    @app.exception_handler(TimeNodeRegroupMismatch)
+    async def time_node_regroup_mismatch_handler(_: Any, exc: TimeNodeRegroupMismatch) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"error": "regroup_mismatch", "detail": str(exc)})
 
     @app.exception_handler(TimeNodeConstraintError)
     @app.exception_handler(CategoryConstraintError)
@@ -2461,6 +2478,15 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.post("/time-nodes/{node_id}/dissolve", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_time_node_dissolve(node_id: str, package: str | None = None) -> dict[str, int]:
         return dissolve_folder(selected_package(package), node_id)
+
+    # 解散的反过来（H 单）：一个事务里照原 id、名字、说明、位置把分组建回来，再把原来的孩子按原先后挪回去。时间轴已经不是解散之后那个
+    # 样子（id 又被占了、上级不在了、孩子不在那一格连着、先后不一样）就 409 `regroup_mismatch`，一笔都不写。
+    @app.post("/time-nodes/{node_id}/regroup", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_time_node_regroup(node_id: str, body: TimeNodeRegroup, package: str | None = None) -> dict[str, int]:
+        return regroup_folder(
+            selected_package(package), node_id, parent_id=body.parentId, position=body.position,
+            title=body.title, description=body.description, child_ids=body.childIds,
+        )
 
     @app.get("/time-nodes/{node_id}/delete-impact", response_model=None, responses={200: {"model": DeleteImpact}})
     def get_time_node_impact(node_id: str, package: str | None = None) -> dict[str, int]:

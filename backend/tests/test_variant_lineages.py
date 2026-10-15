@@ -12,6 +12,7 @@ import pytest
 import backend.change_set as change_set_module
 from backend.agent_tools import (
     propose_beat_add,
+    propose_beat_fields,
     propose_beat_merge,
     propose_beat_move,
     propose_beat_range,
@@ -30,6 +31,8 @@ from backend.agent_tools import (
     propose_description_change,
     propose_material_add,
     propose_material_edit,
+    propose_material_move,
+    propose_material_remove,
     propose_note_add,
     propose_note_edit,
     propose_note_folder_add,
@@ -50,6 +53,8 @@ from backend.agent_tools import (
     propose_text_ref_add,
     propose_text_ref_remove,
     propose_text_ref_update,
+    propose_time_folder_add,
+    propose_time_folder_dissolve,
     propose_time_point_add,
     propose_time_point_move,
     propose_time_point_remove,
@@ -66,6 +71,7 @@ from backend.change_set import (
     update_status,
 )
 from backend.manuscript import create_volume
+from backend.materials import create_material
 from backend.notes import create_note, create_note_folder
 from backend.plan import create_story_line
 from backend.storage import load_work
@@ -105,6 +111,16 @@ def _notebook(package: str) -> str:
     if not work["notes"]:
         create_note(package, {"id": NOTE, "body": "旧案线索\n内库那一夜。"})
     return package
+
+
+# 删参考资料（H 单，10-15）只对 ULID 的资料开放（样例自带的 m1 / m2 删了撤回建不回同一个 id），用到时先建一份。
+REMOVABLE_MATERIAL = "01M3T11000000000000000000M"
+
+
+def _removable_material(package: str) -> str:
+    if not any(material["id"] == REMOVABLE_MATERIAL for material in load_work(package)["materials"]):
+        create_material(package, {"id": REMOVABLE_MATERIAL, "position": 2, "title": "要删的资料", "useWhen": "", "body": ""})
+    return REMOVABLE_MATERIAL
 
 
 REALM_FIELD = "01JC2A00000000000000000002"
@@ -202,6 +218,13 @@ def _proposal_cases() -> dict[str, Proposal]:
         "note.folder.rename": lambda p, t, r, v: propose_note_folder_rename(_notebook(p), t, r, FOLDER, f"旧稿{v}", "r"),
         "note.folder.move": lambda p, t, r, v: propose_note_folder_move(_notebook(p), t, r, FOLDER, OTHER_FOLDER, "r"),
         "note.folder.remove": lambda p, t, r, v: propose_note_folder_remove(_notebook(p), t, r, FOLDER, "r"),
+        # 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组（H 单）：同一份资料的挪 / 删、同一个节拍同一格、同一个分组的解散，两版互为替代；
+        # 新分组同新时间点：同落点且同标题才同组，换一版改说明、名字照旧。
+        "material.move": lambda p, t, r, v: propose_material_move(p, t, r, "m1", "m2", "r"),
+        "material.remove": lambda p, t, r, v: propose_material_remove(p, t, r, _removable_material(p), "r"),
+        "beat.fields": lambda p, t, r, v: propose_beat_fields(p, t, r, "b1", "title", f"夜试{v}", "r"),
+        "time.folder.add": lambda p, t, r, v: propose_time_folder_add(p, t, r, "sf4", None, "新分组", f"说明{v}", "r"),
+        "time.folder.dissolve": lambda p, t, r, v: propose_time_folder_dissolve(p, t, r, "sf3", "r"),
     }
 
 
@@ -219,9 +242,10 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
-    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类（card_category.*）。
-    assert contract["expectedCount"] == len(cases) == 60
-    assert len(frontend_kinds) == 60
+    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类（card_category.*）；~~60~~：H 单加了参考资料
+    # 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类。
+    assert contract["expectedCount"] == len(cases) == 65
+    assert len(frontend_kinds) == 65
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases

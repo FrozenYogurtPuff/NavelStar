@@ -1,6 +1,6 @@
 {
   "source": "frontend/src/changeList.ts CHANGE_KINDS",
-  "expectedCount": 60,
+  "expectedCount": 65,
   "sameGroup": [
     "text.replace",
     "text.insert",
@@ -57,7 +57,12 @@
     "note.remove",
     "note.folder.rename",
     "note.folder.move",
-    "note.folder.remove"
+    "note.folder.remove",
+    "material.move",
+    "material.remove",
+    "beat.fields",
+    "time.folder.add",
+    "time.folder.dissolve"
   ],
   "differentGroup": {
     "writing.rule.add": "target.text changes with the revised rule text; variant-group identity keeps unrelated rules separate, while lineage superseding replaces only derived versions",

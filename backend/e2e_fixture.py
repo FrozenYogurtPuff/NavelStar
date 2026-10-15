@@ -352,12 +352,40 @@ T11_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("01M3T110000000000000000CA2", "T11待删的分类"),
     ("01M3T110000000000000000CA3", "T11待改模板的分类"),
 )
+# 参考资料挪 / 删、时间轴解散分组（H 单，10-15）：create_all_kinds_fixture 先建这几样（同上面笔记那几样），各落各的、采纳撤回互不牵连：
+# - 两份 T11 资料排在样例那两份后面：挪的那一份挪到最前；删的那一份是 ULID（样例自带的 m1 / m2 不是，删了撤回建不回同一个 id，
+#   提议那一刻就拒，见 `agent_tools.propose_material_remove`）；改资料（m1）、新增资料（排在 m2 后面）都不碰它们。
+# - 要解散的分组放在时间轴最上层最后（卷二 · 未名 sf4 后面），里面两个时间点；新建分组放进 sf4 里（空的那个分组），不挪动最上层，
+#   解散的撤回（`regroup`）照位置放回去不受它牵连。改节拍一格用样书里现成的 b1（改颜色，它有范围，正文上那一段色带看得见）。
+MATERIAL_TO_MOVE_ID = "01M3T11000000000000000000K"
+MATERIAL_TO_REMOVE_ID = "01M3T11000000000000000000M"
+TIME_FOLDER_TO_DISSOLVE_ID = "01M3T11000000000000000000N"
+TIME_FOLDER_CHILD_IDS = ("01M3T11000000000000000000P", "01M3T11000000000000000000Q")
+ALL_KINDS_MATERIALS: tuple[dict[str, Any], ...] = (
+    {"id": MATERIAL_TO_MOVE_ID, "title": "T11要挪的资料", "useWhen": "T11 挪动验收时", "body": "挪到最前，撤回回到原位。"},
+    {"id": MATERIAL_TO_REMOVE_ID, "title": "T11要删的资料", "useWhen": "T11 删除验收时", "body": "删了撤回要一样不少地放回。"},
+)
+ALL_KINDS_TIME_FOLDER: dict[str, Any] = {"id": TIME_FOLDER_TO_DISSOLVE_ID, "title": "T11要解散的分组", "description": "解散了撤回要原样放回。"}
+ALL_KINDS_TIME_FOLDER_CHILDREN: tuple[dict[str, Any], ...] = (
+    {"id": TIME_FOLDER_CHILD_IDS[0], "title": "T11分组里的时刻一", "description": ""},
+    {"id": TIME_FOLDER_CHILD_IDS[1], "title": "T11分组里的时刻二", "description": ""},
+)
+_ALL_KINDS_OWN_MATERIAL_IDS = {MATERIAL_TO_MOVE_ID, MATERIAL_TO_REMOVE_ID}
+# 改节拍那一格：样例里的 b1（夜试）换成调色板里这一章还没用过的颜色。
+BEAT_TO_RECOLOR_ID = "b1"
+BEAT_NEW_COLOR = "#d4679a"
+# 新建分组放进的那个分组：样例里空着的「卷二 · 未名」。
+TIME_FOLDER_ADD_PARENT_ID = "sf4"
 
 
 def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
     chapters = [item for item in work.get("chapters", []) if isinstance(item, Mapping)]
     volumes = [item for item in work.get("volumes", []) if isinstance(item, Mapping)]
-    materials = [item for item in work.get("materials", []) if isinstance(item, Mapping)]
+    # 夹具自己建的那两份（H 单）不算：改资料、新增资料的落点照旧是样例那两份。
+    materials = [
+        item for item in work.get("materials", [])
+        if isinstance(item, Mapping) and item.get("id") not in _ALL_KINDS_OWN_MATERIAL_IDS
+    ]
     lines = sorted((item for item in work.get("lines", []) if isinstance(item, Mapping)), key=lambda line: int(line.get("position", 0)))
     volumes = sorted(volumes, key=lambda volume: int(volume.get("position", 0)))
     if len(chapters) < 6 or len(volumes) < 2 or len(materials) < 2 or len(lines) < 2:
@@ -681,6 +709,28 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "action": "remove_folder", "id": EMPTY_NOTE_FOLDER_ID, "body": None, "folder_id": None,
             "title": None, "parent_id": None, "rationale": "T11 各类夹具",
         }},
+        # 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组（H 单，10-15）：落在 create_all_kinds_fixture 先建好的那几样、样例的 b1 和 sf4 上
+        # （见 `ALL_KINDS_MATERIALS` 上那一段）。
+        {"tool": "propose_material", "kind": "material.move", "args": {"action": "move",
+            "id": MATERIAL_TO_MOVE_ID, "title": None, "body": None, "use_when": None, "after_id": None,
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_material", "kind": "material.remove", "args": {"action": "remove",
+            "id": MATERIAL_TO_REMOVE_ID, "title": None, "body": None, "use_when": None, "after_id": None,
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_beat", "kind": "beat.fields", "args": {
+            "action": "set_color", "id": BEAT_TO_RECOLOR_ID, "chapter_id": None, "after_id": None,
+            "title": None, "range_text": None, "color": BEAT_NEW_COLOR, "tail_following": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_time_point", "kind": "time.folder.add", "args": {"action": "add_folder", "id": None,
+            "parent_id": TIME_FOLDER_ADD_PARENT_ID, "after_id": None, "title": "T11新建分组",
+            "description": "只供逐类应用与撤回。", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_time_point", "kind": "time.folder.dissolve", "args": {"action": "dissolve",
+            "id": TIME_FOLDER_TO_DISSOLVE_ID, "parent_id": None, "after_id": None, "title": None, "description": None,
+            "rationale": "T11 各类夹具",
+        }},
     ]
 
 
@@ -748,6 +798,26 @@ def create_all_kinds_fixture(
     for note in ALL_KINDS_NOTES:
         if note["id"] not in existing_notes:
             create_note(str(resolved_package), dict(note))
+    # 参考资料挪 / 删、解散分组那三类要的几样（H 单）：照作者界面那几条写法，资料排在最后，分组放在时间轴最上层最后、里面两个时间点。
+    from .materials import create_material
+    from .timeline import create_time_node
+    existing_materials = {material.get("id") for material in work.get("materials", [])}
+    for material in ALL_KINDS_MATERIALS:
+        if material["id"] not in existing_materials:
+            create_material(str(resolved_package), {**material, "position": len(existing_materials)})
+            existing_materials.add(material["id"])
+    existing_time_nodes = {node.get("id") for node in work.get("timeNodes", [])}
+    if TIME_FOLDER_TO_DISSOLVE_ID not in existing_time_nodes:
+        top_level = sum(1 for node in work.get("timeNodes", []) if node.get("parentId") is None)
+        create_time_node(
+            resolved_package, node_id=TIME_FOLDER_TO_DISSOLVE_ID, kind="folder", parent_id=None, position=top_level,
+            title=ALL_KINDS_TIME_FOLDER["title"], description=ALL_KINDS_TIME_FOLDER["description"],
+        )
+        for index, child in enumerate(ALL_KINDS_TIME_FOLDER_CHILDREN):
+            create_time_node(
+                resolved_package, node_id=child["id"], kind="point", parent_id=TIME_FOLDER_TO_DISSOLVE_ID, position=index,
+                title=child["title"], description=child["description"],
+            )
     faction = next((item for item in work.get("cardCategories", []) if item.get("kind") == "concept" and item.get("name") == "势力"), None)
     if faction is not None and not any(field.get("id") == FACTION_BASE_FIELD_ID for field in faction.get("fields", [])):
         from .card_categories import update_category

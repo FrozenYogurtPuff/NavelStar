@@ -37,6 +37,7 @@ from .agent_tools import (
     pending_add_message,
     pending_read_message,
     propose_beat_add,
+    propose_beat_fields,
     propose_beat_merge,
     propose_beat_move,
     propose_beat_range,
@@ -55,6 +56,8 @@ from .agent_tools import (
     propose_description_change,
     propose_material_add,
     propose_material_edit,
+    propose_material_move,
+    propose_material_remove,
     propose_note_add,
     propose_note_edit,
     propose_note_folder_add,
@@ -81,6 +84,8 @@ from .agent_tools import (
     propose_text_ref_add,
     propose_text_ref_remove,
     propose_text_ref_update,
+    propose_time_folder_add,
+    propose_time_folder_dissolve,
     propose_volume,
     propose_writing_rule,
     read_aliases_terms,
@@ -870,6 +875,10 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "move": "要填 id；只对没定范围的节拍，有范围的节拍按正文位置排、挪不动，要调先后用 set_range；after_id 为空排在最前",
         "set_range": "要填 id、range_text；range_text 是正文里恰好出现一次、从段首到段尾的原文，给 null 清掉范围",
         "remove": "要填 id",
+        # 改标题 / 颜色 / 接着写（H 单，作者 10-15）：一条只改一格。
+        "rename": "要填 id、title；title 是改完之后的整个标题",
+        "set_color": "要填 id、color；color 写成 #RRGGBB",
+        "set_tail_following": "要填 id、tail_following；为真只对这一章最后一个有范围的节拍开放，为假是关掉",
     }),
     "propose_beat_structure": ("节拍结构", {
         "split": "ids 只放要拆的那一个节拍；要填 split_at_text、new_title，split_at_text 是正文里恰好出现一次、从段首开始的原文",
@@ -897,6 +906,9 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "move": "要填 id；parent_id 只能填分组，不填放最上层；after_id 填挪过去那一层里排在前面的那一个，为空排在最前；分组连同里面的一起挪，不能挪进它自己里面；挪完要和现在不一样",
         "edit": "要填 id，title、description 至少给一个，改完要和现在不一样；description 给空串是清掉说明",
         "remove": "要填 id；删分组连同里面的一起删",
+        # 新建分组 / 解散分组（H 单，作者 10-15）。
+        "add_folder": "要填 title；不给 id；新建一个分组；parent_id 只能填分组，不填放最上层；after_id 填同一层里排在前面的那一个，为空排在最前；description 可选；parent_id、after_id 都不认这条对话里还没采纳的新时间点、新分组",
+        "dissolve": "要填 id；只对分组：拿掉这个分组，里面的时间点和分组原样接到它原来的位置；空分组用 remove 删掉",
     }),
     "propose_card": ("卡片", {
         "add": "要填 title；card_type 是分类，可空，空着就是未分类，先用 list_card_categories 看有哪些、沿用已有的名字；不给 id；description、exists_from、exists_until 可选，description 不填而分类有模板时照模板填；fields 可选，是这个分类的字段值",
@@ -907,7 +919,10 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
     }),
     "propose_material": ("参考资料", {
         "add": "要填 title、body、use_when；不给 id；after_id 为空放在最前",
-        "edit": "要填 id；body、use_when 至少给一个",
+        # ~~body、use_when 至少给一个~~：H 单（作者 10-15）起 edit 也能改标题，另加挪、删。
+        "edit": "要填 id；title、body、use_when 至少给一个，不改的不填；改完要和现在不一样",
+        "move": "要填 id；after_id 是排在哪份参考资料后面，为空排在最前；挪完顺序要和现在不一样",
+        "remove": "要填 id",
     }),
     # 笔记、笔记文件夹（G 单，作者 10-15）。删文件夹只对空文件夹开放（CONTROL 定）。
     "propose_note": ("笔记", {
@@ -1202,21 +1217,29 @@ def propose_chapter_structure_tool(
     return ctx.deps.call("propose_chapter_structure", args, result)
 
 
+# 改节拍一格的那三个 action（H 单）：action -> (节拍上那一格, 工具参数, 缺了怎么说)。
+_BEAT_FIELD_ACTIONS: dict[str, tuple[str, str, str]] = {
+    "rename": ("title", "title", "改节拍标题"),
+    "set_color": ("color", "color", "改节拍颜色"),
+    "set_tail_following": ("tailFollowing", "tail_following", "开关接着写"),
+}
+
+
 @_lists_actions("propose_beat")
 def propose_beat_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增节拍；move 挪位置（只对没定范围的节拍）；set_range 改它覆盖的正文范围；remove 删掉。", list(PROPOSE_ACTIONS["propose_beat"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新增节拍；move 挪位置（只对没定范围的节拍）；set_range 改它覆盖的正文范围；remove 删掉；rename 改标题；set_color 改颜色；set_tail_following 开关接着写。", list(PROPOSE_ACTIONS["propose_beat"][1]))],
     *,
-    id: Annotated[str | None, Field(description="move / set_range / remove 用：节拍 id；add 时不填。")] = None,
+    id: Annotated[str | None, Field(description="move / set_range / remove / rename / set_color / set_tail_following 用：节拍 id；add 时不填。")] = None,
     chapter_id: Annotated[str | None, Field(description="add 用：节拍所在的章 id。")] = None,
     after_id: Annotated[str | None, Field(description="add / move 用：排在同一章里哪个已有节拍后面，只能填这一章已经有的节拍 id；本轮刚提、还没采纳的节拍填不了。不填排在最前。节拍在界面上按它盖的正文先后显示，一次划整章时新节拍都不填。有范围的节拍按它在正文里的位置排，move 只对没定范围的节拍有用；要调有范围节拍的先后，用 set_range 改它的范围。")] = None,
-    title: Annotated[str | None, Field(description="add 用：节拍标题，一句话说清这一段在这一章里起什么作用。")] = None,
+    title: Annotated[str | None, Field(description="add / rename 用：节拍标题，一句话说清这一段在这一章里起什么作用；rename 时是改完之后的整个标题。")] = None,
     range_text: Annotated[str | None, Field(description="add / set_range 用：节拍覆盖的那段正文原文，从它第一段的段首抄到最后一段的段尾，必须在这一章里恰好出现一次。一次划整章时按正文先后提：相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。set_range 时给 null 表示清掉范围；add 时可不填，但划整章时每个节拍都要填。")] = None,
-    color: Annotated[str | None, Field(description="add 用：节拍的颜色，#RRGGBB；不填就从节拍调色板里随机挑一个这一章还没用过的颜色。")] = None,
-    tail_following: Annotated[bool | None, Field(description="add 用：为真时，作者接着往下写的正文会自动算进这个节拍（只对最后一个有范围的节拍有意义）。不填为假。")] = None,
+    color: Annotated[str | None, Field(description="add / set_color 用：节拍的颜色，#RRGGBB；add 时不填就从节拍调色板里随机挑一个这一章还没用过的颜色。")] = None,
+    tail_following: Annotated[bool | None, Field(description="add / set_tail_following 用：为真时，作者接着往下写的正文会自动算进这个节拍（只对这一章最后一个有范围的节拍有意义，set_tail_following 为真也只对它开放）。add 时不填为假。")] = None,
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """提议新增、移动、改范围或删除节拍，只记进变更清单。节拍是一章里的节奏段落，每个节拍标出一段连续的正文。提了范围之后，这一章要是还有空着或重叠的段落，返回里会提醒是第几段，照着补齐。"""
+    """提议新增、移动、改范围、删除节拍，或者改一个节拍的标题、颜色、接着写，只记进变更清单。节拍是一章里的节奏段落，每个节拍标出一段连续的正文。提了范围之后，这一章要是还有空着或重叠的段落，返回里会提醒是第几段，照着补齐。rename、set_color、set_tail_following 一条只改一格。"""
     args = {"action": action, "id": id, "chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale}
     id, chapter_id, after_id, title, range_text, color = (value or None for value in (id, chapter_id, after_id, title, range_text, color))
     range_text = _unescaped("propose_beat", "range_text", range_text)
@@ -1243,6 +1266,15 @@ def propose_beat_tool(
             if id is None:
                 raise InvalidTarget("删除节拍必须提供 id")
             result = propose_beat_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
+        elif action in _BEAT_FIELD_ACTIONS:
+            # 改标题 / 颜色 / 接着写（H 单）：一条只改一格，记成 `beat.fields`。
+            cell, param, needed = _BEAT_FIELD_ACTIONS[action]
+            value = {"title": title, "color": color, "tail_following": tail_following}[param]
+            if id is None:
+                raise InvalidTarget(f"{needed}必须提供 id（节拍 id，用 read_chapter 查）")
+            if value is None:
+                raise InvalidTarget(f"{needed}必须提供 {param}")
+            result = propose_beat_fields(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, cell, value, rationale)
         else:
             raise _invalid_action("propose_beat", action)
     except InvalidTarget as exc:
@@ -1509,30 +1541,39 @@ def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
 @_lists_actions("propose_material")
 def propose_material_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增一份参考资料；edit 改已有参考资料的正文或使用提示。", list(PROPOSE_ACTIONS["propose_material"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新增一份参考资料；edit 改已有参考资料的标题、正文或使用提示；move 挪位置；remove 删掉一份。", list(PROPOSE_ACTIONS["propose_material"][1]))],
     *,
-    id: Annotated[str | None, Field(description="edit 用：参考资料 id；add 时不填。")] = None,
-    title: Annotated[str | None, Field(description="add 用：参考资料的标题。")] = None,
+    id: Annotated[str | None, Field(description="edit / move / remove 用：参考资料 id（用 read_material 查）；add 时不填。")] = None,
+    title: Annotated[str | None, Field(description="add / edit 用：参考资料的标题。edit 时不改就不填。")] = None,
     body: Annotated[str | None, Field(description="参考资料的正文。edit 时不改就不填。")] = None,
     use_when: Annotated[str | None, Field(description="什么时候该拿出来参考，一句话，如「写到北衙内库时」。edit 时不改就不填。")] = None,
-    after_id: Annotated[str | None, Field(description="add 用：排在哪份参考资料后面；不填放在最前。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move 用：排在哪份参考资料后面；不填放在最前。")] = None,
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """新增或编辑参考资料。参考资料是不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。设定卡用 propose_card。after_id 为空表示放在最前。"""
+    """新增或编辑参考资料，也能挪位置、删掉一份，只记进变更清单。参考资料是不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。设定卡用 propose_card。after_id 为空表示放在最前。"""
     args = {"action": action, "id": id, "title": title, "body": body, "use_when": use_when, "after_id": after_id, "rationale": rationale}
     id, title, body, use_when, after_id = (value or None for value in (id, title, body, use_when, after_id))
     body = _unescaped("propose_material", "body", body)
+    package, thread_id, round_id = ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id
     try:
         if action == "add":
             if id is not None:
                 raise InvalidTarget("新增参考资料不接受 id")
             if title is None or body is None or use_when is None:
                 raise InvalidTarget("新增参考资料需要 title、body、use_when")
-            result = propose_material_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, title, body, use_when, after_id, rationale)
+            result = propose_material_add(package, thread_id, round_id, title, body, use_when, after_id, rationale)
         elif action == "edit":
             if id is None:
                 raise InvalidTarget("编辑参考资料必须提供 id")
-            result = propose_material_edit(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, body, use_when, rationale)
+            result = propose_material_edit(package, thread_id, round_id, id, body, use_when, rationale, title=title)
+        elif action == "move":
+            if id is None:
+                raise InvalidTarget("挪参考资料必须提供 id，用 read_material 查")
+            result = propose_material_move(package, thread_id, round_id, id, after_id, rationale)
+        elif action == "remove":
+            if id is None:
+                raise InvalidTarget("删参考资料必须提供 id，用 read_material 查")
+            result = propose_material_remove(package, thread_id, round_id, id, rationale)
         else:
             raise _invalid_action("propose_material", action)
     except InvalidTarget as exc:
@@ -1872,16 +1913,16 @@ def propose_card_tool(
 @_lists_actions("propose_time_point")
 def propose_time_point_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增时间点；move 挪位置；edit 改名字或说明；remove 删掉。", list(PROPOSE_ACTIONS["propose_time_point"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新增时间点；move 挪位置；edit 改名字或说明；remove 删掉；add_folder 新建分组；dissolve 解散分组（只拿掉分组，里面的接到它原来的位置）。", list(PROPOSE_ACTIONS["propose_time_point"][1]))],
     *,
-    id: Annotated[str | None, Field(description="move / edit / remove 用：时间点 id；add 时不填。")] = None,
-    parent_id: Annotated[str | None, Field(description="add / move 用：放进时间轴上哪个分组（分组 id，read_timeline 里 kind 是 folder 的那种）；不填放在最上层。时间点底下不能再挂时间点。")] = None,
-    after_id: Annotated[str | None, Field(description="add / move 用：排在同一层哪个时间点（或分组）后面；不填排在最前。add 时也可以填这条对话里刚提议、还没采纳的同一层的新时间点。")] = None,
-    title: Annotated[str | None, Field(description="add / edit 用：时间点的名字，如「青绫抵司」。edit 时不改就不填。")] = None,
-    description: Annotated[str | None, Field(description="add / edit 用：这一刻发生了什么，可空。edit 时不改就不填，给空串是清掉说明。")] = None,
+    id: Annotated[str | None, Field(description="move / edit / remove / dissolve 用：时间点或分组 id；add、add_folder 时不填。")] = None,
+    parent_id: Annotated[str | None, Field(description="add / add_folder / move 用：放进时间轴上哪个分组（分组 id，read_timeline 里 kind 是 folder 的那种）；不填放在最上层。时间点底下不能再挂时间点。")] = None,
+    after_id: Annotated[str | None, Field(description="add / add_folder / move 用：排在同一层哪个时间点（或分组）后面；不填排在最前。add 时也可以填这条对话里刚提议、还没采纳的同一层的新时间点（add_folder 不行）。")] = None,
+    title: Annotated[str | None, Field(description="add / add_folder / edit 用：时间点或分组的名字，如「青绫抵司」。edit 时不改就不填。")] = None,
+    description: Annotated[str | None, Field(description="add / add_folder / edit 用：这一刻发生了什么、这个分组管什么，可空。edit 时不改就不填，给空串是清掉说明。")] = None,
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """提议新增、移动、编辑或删除时间点，只记进变更清单。时间轴是故事内部的先后顺序，由时间点组成，可以分组；章、计划节点、设定卡的变化都挂在时间点上。"""
+    """提议新增、移动、编辑或删除时间点，新建分组、解散分组，只记进变更清单。时间轴是故事内部的先后顺序，由时间点组成，可以分组；章、计划节点、设定卡的变化都挂在时间点上。move / edit / remove 对分组也管用（删分组连同里面的一起删）；dissolve 只拿掉分组，里面的原样留下。"""
     args = {"action": action, "id": id, "parent_id": parent_id, "after_id": after_id, "title": title, "description": description, "rationale": rationale}
     # ~~description 也走 `or None`~~：edit 给空串是要清掉说明，当成没给就永远清不掉（单子 fe-deferred-batch 第 3 条）。只有它例外，别的
     # 几格照旧「空串当没填」（C1 1.1）；add 那边空串和不给一样，都是没有说明。
@@ -1908,6 +1949,17 @@ def propose_time_point_tool(
                 raise InvalidTarget("删除时刻必须提供 id")
             from .agent_tools import propose_time_point_remove
             result = propose_time_point_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
+        elif action == "add_folder":
+            # 新建分组（H 单）：同 add，id 由系统铸。
+            if id is not None:
+                raise InvalidTarget("新建分组不接受 id：id 由系统给")
+            if title is None:
+                raise InvalidTarget("新建分组必须提供 title")
+            result = propose_time_folder_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, parent_id, after_id, title, description, rationale)
+        elif action == "dissolve":
+            if id is None:
+                raise InvalidTarget("解散分组必须提供 id（分组 id，用 read_timeline 查）")
+            result = propose_time_folder_dissolve(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
         else:
             raise _invalid_action("propose_time_point", action)
     except InvalidTarget as exc:
@@ -2085,7 +2137,7 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     target = item["target"]
     payload = item["payload"]
     kind = str(item["kind"])
-    if kind in {"chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add", "story_line.add", "volume.add", "note.folder.add"}:
+    if kind in {"chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add", "story_line.add", "volume.add", "note.folder.add", "time.folder.add"}:
         return str(payload.get("title") or "未命名新增项")
     if kind == "writing.rule.add":
         return f"写作守则「{str(payload.get('text', ''))[:24]}」"
@@ -2132,7 +2184,7 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
         ids = [target.get("materialId", payload.get("materialId"))]
     elif kind.startswith("volume."):
         ids = [target.get("volume_id", target.get("volumeId"))]
-    elif kind.startswith("note.folder."):
+    elif kind.startswith("note.folder.") or kind == "time.folder.dissolve":
         ids = [target.get("folderId")]
     elif kind.startswith("note."):
         ids = [target.get("noteId")]
@@ -2142,6 +2194,11 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     if not names and kind.startswith("card_category.") and (item.get("base") or {}).get("name"):
         # 分类已经删了（采纳了删除）：提议时记下的名字。
         return f"分类「{item['base']['name']}」"
+    if not names and kind in {"material.remove", "time.folder.dissolve"}:
+        # 删掉的资料、解散掉的分组（H 单）采纳之后书里就没有了：用提议那一刻记下的名字（base）。
+        base = item.get("base")
+        if isinstance(base, dict) and base.get("title"):
+            return str(base["title"])
     return "、".join(names) if names else "目标名称未知"
 
 def _current_payload_text(payload: dict[str, Any]) -> str | None:

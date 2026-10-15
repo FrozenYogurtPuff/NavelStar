@@ -51,6 +51,10 @@ class TimeNodeConstraintError(PackageError):
     """The request violates a time-node domain invariant."""
 
 
+class TimeNodeRegroupMismatch(PackageError):
+    """把解散的分组放回去（`regroup_folder`）的前提不成立：时间轴已经不是解散之后那个样子了。路由回 409 `regroup_mismatch`。"""
+
+
 def _clear_plan_node_time_point(conn: sqlite3.Connection, time_node_id: str) -> None:
     conn.execute("UPDATE plan_node SET time_point_id=NULL WHERE time_point_id=?", (time_node_id,))
 
@@ -228,6 +232,56 @@ def dissolve_folder(package_path: str | Path, folder_id: str) -> dict[str, int]:
             conn.execute("UPDATE time_node SET parent_id=? WHERE id=?", (parent_id, child["id"]))
         conn.execute("DELETE FROM time_node WHERE id=?", (folder_id,))
         _write_order(conn, parent_id, final_order)
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
+def regroup_folder(
+    package_path: str | Path,
+    folder_id: str,
+    *,
+    parent_id: str | None,
+    position: int,
+    title: str,
+    description: str,
+    child_ids: list[str],
+) -> dict[str, int]:
+    """`dissolve_folder` 的反过来（H 单，撤回 AI 提议的「解散分组」）：一个事务里照原来的 id、名字、说明，在 `parent_id` 底下第
+    `position` 格把分组建回来，再把 `child_ids` 按这个先后挪回它里面（孩子底下的照旧跟着它们）。
+
+    前提——时间轴还是解散之后那个样子，不成立就 `TimeNodeRegroupMismatch`（409 `regroup_mismatch`），一笔都不写：
+
+    - 那个 id 现在空着（分组没被别的写法建回来过）；
+    - `parent_id` 是最上层或一个还在的分组；
+    - `child_ids` 现在都挂在 `parent_id` 底下，从第 `position` 个起连着，先后和记录一样。
+
+    id 不核 ULID：放回的是原来那个 id（样例书的分组 `sf1` 那样的也要放得回去），不是新铸的。
+    """
+    if not folder_id:
+        raise TimeNodeConstraintError("time node id must not be empty")
+    if position < 0:
+        raise TimeNodeConstraintError("time node position must be non-negative")
+    if not child_ids or len(child_ids) != len(set(child_ids)):
+        raise TimeNodeConstraintError("child ids must be a non-empty list without repeats")
+    with _write_package(package_path) as conn:
+        if conn.execute("SELECT 1 FROM time_node WHERE id=?", (folder_id,)).fetchone():
+            raise TimeNodeRegroupMismatch("the folder id is taken again")
+        if parent_id is not None:
+            parent = conn.execute("SELECT kind FROM time_node WHERE id=?", (parent_id,)).fetchone()
+            if parent is None or parent["kind"] != "folder":
+                raise TimeNodeRegroupMismatch("the parent is no longer a folder on the timeline")
+        siblings = [row["id"] for row in _siblings(conn, parent_id)]
+        if siblings[position:position + len(child_ids)] != child_ids:
+            raise TimeNodeRegroupMismatch("the children are no longer in a row at that position under that parent")
+
+        remaining = siblings[:position] + [folder_id] + siblings[position + len(child_ids):]
+        _park(conn, siblings)
+        conn.execute(
+            "INSERT INTO time_node VALUES(?,?,?,?,?,?)",
+            (folder_id, parent_id, -1 - len(siblings), "folder", title, description),
+        )
+        _write_order(conn, folder_id, child_ids)
+        _write_order(conn, parent_id, remaining)
         revision = _bump_revision(conn)
     return {"revision": revision}
 

@@ -44,8 +44,10 @@ def test_propose_beat_says_move_is_only_for_beats_without_a_range() -> None:
     tool = agent_module._get_agent()._function_toolset.tools["propose_beat"].tool_def
     properties = tool.parameters_json_schema["properties"]
     assert MOVE_ONLY_UNRANGED in properties["after_id"]["description"]
+    # ~~「……remove 删掉。」~~：H 单（10-15）加了 rename / set_color / set_tail_following，接在后面；move 那一句原样。
     assert properties["action"]["description"] == (
-        "要做哪一种：add 新增节拍；move 挪位置（只对没定范围的节拍）；set_range 改它覆盖的正文范围；remove 删掉。"
+        "要做哪一种：add 新增节拍；move 挪位置（只对没定范围的节拍）；set_range 改它覆盖的正文范围；remove 删掉；"
+        "rename 改标题；set_color 改颜色；set_tail_following 开关接着写。"
     )
     assert "- move：要填 id；只对没定范围的节拍，有范围的节拍按正文位置排、挪不动，要调先后用 set_range；after_id 为空排在最前" in (
         tool.description or ""

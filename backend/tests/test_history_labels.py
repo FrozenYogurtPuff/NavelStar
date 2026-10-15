@@ -301,11 +301,32 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
      "笔记文件夹「旧稿」"),
     ("note.folder.remove", {"folderId": "f-gone"}, {}, {"exists": True, "folderId": "f-gone", "title": "删掉的文件夹", "parentId": None},
      "笔记文件夹「删掉的文件夹」"),
+    # 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组（H 单，10-15）：删的资料、解散的分组书里没有了，用提议那一刻记下的名字；
+    # 改节拍说的是哪个节拍的哪一格。
+    ("material.move", {"materialId": "m1"}, {"materialId": "m1", "afterId": None}, {"exists": True, "siblings": ["m1"]},
+     "参考资料「官制表」"),
+    ("material.remove", {"materialId": "m1"}, {"materialId": "m1"}, {"exists": True, "title": "官制表", "body": "", "useWhen": "", "position": 0},
+     "参考资料「官制表」"),
+    ("material.remove", {"materialId": "m-gone"}, {"materialId": "m-gone"},
+     {"exists": True, "title": "删掉的资料", "body": "", "useWhen": "", "position": 1}, "参考资料「删掉的资料」"),
+    ("beat.fields", {"beatId": "b1"}, {"beatId": "b1", "before": {"title": "夜巡"}, "after": {"title": "夜行"}},
+     {"chapterId": "c3", "before": {"title": "夜巡"}}, "节拍「夜巡」标题"),
+    ("beat.fields", {"beatId": "b2"}, {"beatId": "b2", "before": {"color": "#5b8def"}, "after": {"color": "#d4679a"}},
+     {"chapterId": "c3", "before": {"color": "#5b8def"}}, "节拍「落纸」颜色"),
+    ("beat.fields", {"beatId": "b2"}, {"beatId": "b2", "before": {"tailFollowing": False}, "after": {"tailFollowing": True}},
+     {"chapterId": "c3", "before": {"tailFollowing": False}}, "节拍「落纸」接着写"),
+    ("time.folder.add", {"parentId": None, "afterId": None},
+     {"folderId": "tf9", "parentId": None, "afterId": None, "title": "卷三", "description": ""},
+     {"exists": False, "folderId": "tf9", "siblings": ["t1"]}, "新分组「卷三」"),
+    ("time.folder.dissolve", {"folderId": "tf-gone"}, {"folderId": "tf-gone"},
+     {"exists": True, "title": "解散的分组", "description": "", "parentId": None, "position": 0, "childIds": ["t1"],
+      "children": [{"id": "t1", "title": "青绫抵司"}]}, "分组「解散的分组」"),
 ]
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那~~四十七~~ ~~五十五~~ 六十类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类，D 单加了设定卡分类那五类）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那~~四十七~~ ~~五十五~~ ~~六十~~ 六十五类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类，D 单加了设定卡分类那五类，
+    H 单加了参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类）：多一类提议忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)

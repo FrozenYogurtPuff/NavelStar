@@ -130,10 +130,11 @@ def test_t7_merged_tools_keep_their_registered_change_kinds(seed: dict[str, Any]
     by_tool: dict[str, set[str]] = {}
     for call in calls:
         by_tool.setdefault(str(call["tool"]), set()).add(str(call["kind"]))
-    assert by_tool["propose_material"] == {"material.add", "material.edit"}
+    # 参考资料挪 / 删、时间轴新建 / 解散分组（H 单，10-15）。
+    assert by_tool["propose_material"] == {"material.add", "material.edit", "material.move", "material.remove"}
     assert by_tool["propose_relation"] == {"relation.add", "relation.remove"}
     assert by_tool["propose_time_point"] == {
-        "time.point.add", "time.point.move", "time.point.rename", "time.point.remove",
+        "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "time.folder.add", "time.folder.dissolve",
     }
     source = (Path(__file__).parents[2] / "frontend/src/changeList.ts").read_text(encoding="utf-8")
     registered = set(re.findall(r'"([^"\\]+)"\s*,\n\s*\{\s*shape:', source))
@@ -145,8 +146,9 @@ def test_all_kinds_call_script_covers_all_change_list_kinds(seed: dict[str, Any]
     calls = e2e_fixture._all_kinds_calls(seed)
     actual_kinds = {str(call["kind"]) for call in calls}
     assert actual_kinds == _frontend_change_kinds()
-    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类。
-    assert len(calls) == 60
+    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类；~~60~~：H 单加了参考资料挪 / 删、节拍改一格、
+    # 时间轴新建 / 解散分组那五类。
+    assert len(calls) == 65
     assert [call["kind"] for call in calls].count("card.add") == 1
     # 挪计划节点这一轮只有同层换先后那一条；跨线连子树那一条另起一轮（同一轮同一类会合成一行，见 `CROSS_LINE_MOVE_CALL`）。
     assert [call["args"]["action"] for call in calls if call["kind"] == "plan.node.move"] == ["move"]
@@ -220,8 +222,10 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         "note.folder.add", "note.folder.rename", "note.folder.move", "note.folder.remove",
         # 设定卡的分类（作者 10-14）。
         "card_category.add", "card_category.rename", "card_category.move", "card_category.remove", "card_category.settings",
+        # 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组（H 单，10-15）。
+        "material.move", "material.remove", "beat.fields", "time.folder.add", "time.folder.dissolve",
     }
-    assert len(expected_kinds) == 60
+    assert len(expected_kinds) == 65
     assert {item["kind"] for item in result["items"]} == expected_kinds
     # 多出来的两条：在此基础上修改出来的第二版守则（第二轮）、跨线挪计划节点那一条（第三轮）。
     assert len(result["items"]) == len(expected_kinds) + 2
@@ -245,7 +249,7 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         thread = thread_response.json()
     assert len(thread["rounds"]) == 3
     assert {round_item["id"] for round_item in thread["rounds"]} == set(result["round_ids"])
-    assert [len(round_item["toolCalls"]) for round_item in thread["rounds"]] == [60, 1, 1]
+    assert [len(round_item["toolCalls"]) for round_item in thread["rounds"]] == [65, 1, 1]
 
     by_kind = {item["kind"]: item for item in items}
     assert set(by_kind) == expected_kinds
@@ -327,8 +331,9 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
         items = client.get(
             "/change-items", params={"threadId": result["thread_id"]},
         ).json()
-        # ~~49~~：10-15 G 单多了笔记那八类、D 单多了设定卡分类那五类（60 类各一条，外加第二版守则、跨线挪动那两条）。
-        assert len(items) == 62
+        # ~~49~~：10-15 G 单多了笔记那八类、D 单多了设定卡分类那五类（~~60~~ 类各一条，外加第二版守则、跨线挪动那两条）；~~62~~：H 单又多了
+        # 五类（65 类各一条 + 那两条）。
+        assert len(items) == 67
         by_id = {item["id"]: item for item in items}
         assert by_id[second["id"]]["derivedFromItemId"] == first["id"]
         response = client.patch(

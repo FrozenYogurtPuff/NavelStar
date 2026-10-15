@@ -1720,9 +1720,12 @@ def read_note(
 # 下一步怎么做。被拒了、被替换了、过期了、撤回了的不算（它们都不是 `pending`），照旧回原来那句「找不到」。**不做链式提议**：这里只改回话。
 # 笔记、笔记文件夹（G 单，10-15）同一个口径：把笔记放进 / 挪进这一轮刚提议、还没采纳的新文件夹，改、挪、删刚提议的新笔记，都回「先请作者
 # 采纳那一条」，不做链式提议。
+# 参考资料、节拍、时间轴分组（H 单，10-15）也是：改 / 挪 / 删刚提议的新资料、排在它后面，改刚提议的新节拍的标题 / 颜色 / 接着写，把东西放进
+# 刚提议的新分组、排在它后面、解散它，都回「先请作者采纳那一条」。
 _PENDING_ADDS: dict[str, tuple[str, str]] = {
     "volume": ("volume.add", "volumeId"), "chapter": ("chapter.add", "chapterId"), "plan_node": ("plan.node.add", "id"),
     "time_point": ("time.point.add", "id"), "note": ("note.add", "noteId"), "note_folder": ("note.folder.add", "folderId"),
+    "material": ("material.add", "materialId"), "beat": ("beat.add", "beatId"), "time_folder": ("time.folder.add", "folderId"),
 }
 
 
@@ -1767,6 +1770,15 @@ def pending_add_message(item: Mapping[str, Any], kind: str) -> str:
         body = str((item.get("payload") or {}).get("body") or "")
         return (f"这条笔记是清单第 {number} 条「新建笔记：{note_title(body)}」，作者还没采纳，书里还没有它：现在不能改它的正文、挪它、删它。"
                 "新笔记的正文、放进哪个文件夹，直接写在 propose_note add 里；要拿它当目标，先请作者采纳那一条。")
+    if kind == "material":
+        return (f"这份参考资料是清单第 {number} 条「新增参考资料：{title}」，作者还没采纳，书里还没有它：现在不能改它、挪它、删它，"
+                "也不能把别的资料排在它后面。新资料的标题、正文、使用提示、排在哪儿，直接写在 propose_material add 里；要拿它当目标，先请作者采纳那一条。")
+    if kind == "beat":
+        return (f"这个节拍是清单第 {number} 条「新增节拍：{title}」，作者还没采纳，书里还没有它：现在不能改它的标题、颜色、接着写。"
+                "新节拍的标题、颜色、接着写直接写在 propose_beat add 里；要拿它当目标，先请作者采纳那一条。")
+    if kind == "time_folder":
+        return (f"这个分组是清单第 {number} 条「新建分组：{title}」，作者还没采纳，时间轴上还没有它：现在不能把时间点或分组放进去、排在它后面，"
+                "也不能挪它、改它、删它、解散它。新分组叫什么、放在哪儿，直接写在 propose_time_point add_folder 里；要拿它当目标，先请作者采纳那一条。")
     return (f"这一章是清单第 {number} 条「新添一章：{title}」，作者还没采纳，书里还没有它，现在不能改它的正文、章纲、章名，也不能往里加节拍、"
             "排在它后面。新章的章纲、正文直接写在 propose_chapter add 的 outline、text 里；要拿它当目标，先请作者采纳那一条。")
 
@@ -2019,6 +2031,64 @@ def propose_beat_range(package: str, thread_id: str, round_id: str, beat_id: str
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.range", target={"beatId": beat_id}, payload=payload, rationale=rationale, base=base)
     return _recorded_beat(item, package, round_id, chapter)
 
+
+# 节拍改标题 / 颜色 / 接着写（H 单，作者 10-15）：作者界面上 `BeatPatch` 能改的那三格，一条只改一格，记成 `beat.fields`（payload 的
+# before / after 是同一格，照 `plan.node.fields`）。采纳 = 前端 `PATCH /beats/{id}` 写那一格，撤回 = 写回 before。
+#
+# 接着写（`tailFollowing`：作者接着往下写的正文自动算进这一拍）**只对这一章最后一个有范围的节拍开「真」**：作者界面只在拖范围、清范围时把它
+# 关掉（`VariantAWrite` 的 `onBeatRangesCommit` / `onBeatRangeRemove`），后端 PATCH 不核，所以照 add 那一格的说明定这一条。关（「假」）不限。
+# 「最后一个」按正文先后（范围起点最靠后的那一个，节拍在界面上就是这么排的）。
+BEAT_FIELD_CELLS = ("title", "color", "tailFollowing")
+
+
+def _beat_for_fields(package: str, beat_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        return _beat(package, beat_id)
+    except InvalidTarget:
+        _raise_if_pending(package, "beat", beat_id)
+        raise
+
+
+def propose_beat_fields(package: str, thread_id: str, round_id: str, beat_id: str, cell: str, value: Any, rationale: str) -> dict[str, Any]:
+    """改一个节拍的一格（`cell` 是 `BEAT_FIELD_CELLS` 之一）。改完和现在一样就拒。"""
+    if cell not in BEAT_FIELD_CELLS:
+        raise InvalidTarget(f"节拍没有「{cell}」这一格")
+    chapter, beat = _beat_for_fields(package, beat_id)
+    if cell == "title":
+        value = str(value).strip()
+        if not value:
+            raise InvalidTarget("节拍标题不能为空：title 写改完之后的整个标题")
+        if value == beat.get("title"):
+            raise InvalidTarget(f"节拍「{beat.get('title', '')}」的标题已经是这样了，没有改动")
+    elif cell == "color":
+        if not isinstance(value, str) or not _HEX_COLOR.fullmatch(value):
+            raise InvalidTarget("颜色格式无效：color 写成 #RRGGBB，如 #d4679a")
+        if value.lower() == str(beat.get("color", "")).lower():
+            raise InvalidTarget(f"节拍「{beat.get('title', '')}」已经是这个颜色了，没有改动")
+    else:
+        value = bool(value)
+        if value == bool(beat.get("tailFollowing")):
+            raise InvalidTarget(
+                f"节拍「{beat.get('title', '')}」已经" + ("开着" if value else "关着") + "接着写了，没有改动"
+            )
+        if value:
+            ranged = [one for one in chapter.get("beats", []) if one.get("range")]
+            if not ranged:
+                raise InvalidTarget("接着写只对这一章最后一个有范围的节拍开放：这一章还没有定了范围的节拍，先用 set_range 给它定范围")
+            last = max(ranged, key=lambda one: int(one["range"].get("start", 0)))
+            if last.get("id") != beat_id:
+                raise InvalidTarget(
+                    f"接着写只对这一章最后一个有范围的节拍开放（作者接着往下写的正文接在它后面）：这一章最后一个有范围的是「{last.get('title', '')}」，"
+                    f"不是「{beat.get('title', '')}」"
+                )
+    before = {cell: beat.get(cell) if cell != "tailFollowing" else bool(beat.get(cell))}
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="beat.fields", target={"beatId": beat_id},
+        payload={"beatId": beat_id, "before": before, "after": {cell: value}}, rationale=rationale,
+        base={"chapterId": chapter["id"], "before": before},
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
 def propose_material_add(
     package: str, thread_id: str, round_id: str, title: str, body: str,
     use_when: str, after_id: str | None, rationale: str,
@@ -2028,6 +2098,7 @@ def propose_material_add(
         raise InvalidTarget("参考资料标题不能为空")
     work = load_work(package)
     if after_id is not None and not any(item.get("id") == after_id for item in _items(work, "materials")):
+        _raise_if_pending(package, "material", after_id)
         raise InvalidTarget("找不到指定的前一份参考资料")
     material_id = _new_ulid()
     payload = {"materialId": material_id, "title": title, "body": body, "useWhen": use_when, "afterId": after_id}
@@ -2039,17 +2110,98 @@ def propose_material_add(
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
-def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, body: str | None, use_when: str | None, rationale: str) -> dict[str, Any]:
-    if body is None and use_when is None:
-        raise InvalidTarget("至少要改正文或使用提示")
-    work = load_work(package)
-    material = next((item for item in _items(work, "materials") if item.get("id") == id), None)
+# ---------------------------------------------------------------------------
+# 参考资料改标题 / 挪 / 删（H 单，作者 10-15：「建议做的全做」）。~~edit 只改正文和使用提示，没有挪、没有删~~：作者界面上 `MaterialPatch`
+# 能改标题，有 `PUT /materials/order`、`DELETE /materials/{id}`，现在 AI 都能提，照卷那几样（`propose_volume`）：只记进清单，作者点「应用」时
+# 前端照作者界面那几条路写，再把采纳记录交给 `change_set.update_status` 逐格核。
+#
+# - 提议那一刻就拒（`InvalidTarget`）：资料查不到（是这条对话里刚提议、还没采纳的新资料时说清先采纳那一条，`_raise_if_pending`）；标题空；
+#   改完和现在一样；挪的时候 after_id 是它自己、找不到，或者挪完顺序不变。
+# - **删的撤回 = `POST /materials` 照记录建回来**（同 id、四格、同位置）。那条路只收 ULID（`materials._require_id`）：样例书自带的那两份
+#   （`m1` / `m2`）删了就建不回同一个 id，撤回放不回原样——**这种 id 的资料不提议删**，说清让作者自己删（报告里写了另一条路：放宽建资料的 id）。
+# ---------------------------------------------------------------------------
+
+_ULID_ID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+
+
+def _material_in_book(package: str, work: Mapping[str, Any], material_id: str, slot: str = "id") -> Mapping[str, Any]:
+    material = _find(_items(work, "materials"), material_id)
     if material is None:
-        raise InvalidTarget(f"找不到参考资料「{id}」")
-    before = {"body": material.get("body", ""), "useWhen": material.get("useWhen", material.get("use_when", ""))}
-    after = {key: value for key, value in (("body", body), ("useWhen", use_when)) if value is not None}
+        _raise_if_pending(package, "material", material_id)
+        if slot == "after_id":
+            raise InvalidTarget(f"找不到要排在它后面的参考资料「{material_id}」，用 read_material 查")
+        raise InvalidTarget(f"找不到参考资料「{material_id}」")
+    return material
+
+
+def _material_ids(work: Mapping[str, Any]) -> list[str]:
+    """全书参考资料按位置排的 id（同库里 `ORDER BY position, id`）。"""
+    return [str(row["id"]) for row in sorted(_items(work, "materials"), key=lambda row: (int(row.get("position", 0)), str(row.get("id"))))]
+
+
+def propose_material_edit(
+    package: str, thread_id: str, round_id: str, id: str, body: str | None, use_when: str | None, rationale: str,
+    *, title: str | None = None,
+) -> dict[str, Any]:
+    """改标题、正文、使用提示里给了的那几格（H 单起多一格标题）。`before` 记提议那一刻**三格的现值**（卡上「只比要改的那几格」从这里取），
+    `after` 只含给了的那几格；给了的几格全都和现在一样就拒。"""
+    if title is None and body is None and use_when is None:
+        raise InvalidTarget("至少要改标题、正文或使用提示")
+    if title is not None and not title.strip():
+        raise InvalidTarget("参考资料标题不能为空")
+    work = load_work(package)
+    material = _material_in_book(package, work, id)
+    before = {
+        "title": str(material.get("title", "")), "body": material.get("body", ""),
+        "useWhen": material.get("useWhen", material.get("use_when", "")),
+    }
+    after = {
+        key: value for key, value in (("title", None if title is None else title.strip()), ("body", body), ("useWhen", use_when))
+        if value is not None
+    }
+    if all(before[key] == value for key, value in after.items()):
+        raise InvalidTarget("改完和现在一字不差，没有改动")
     fields = tuple(sorted(after))
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="material.edit", target={"materialId": id, "fields": fields}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_material_move(package: str, thread_id: str, round_id: str, id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    """挪到哪份后面（`None` = 最前），照 `propose_volume` 的 move。base 记提议那一刻全书的先后（卡上画「从哪到哪」用）。"""
+    work = load_work(package)
+    _material_in_book(package, work, id)
+    if after_id == id:
+        raise InvalidTarget("参考资料不能排在自己后面")
+    if after_id is not None:
+        _material_in_book(package, work, after_id, "after_id")
+    ids = _material_ids(work)
+    if _order_after(ids, id, after_id) == ids:
+        raise InvalidTarget("挪完顺序没有变化")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="material.move", target={"materialId": id},
+        payload={"materialId": id, "afterId": after_id}, rationale=rationale, base={"exists": True, "siblings": ids},
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_material_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    """删一份。base 记删之前的四格和它排第几（照 `volume.remove`）：卡上画删了什么；撤回照采纳记录那一份一样不少地建回来。"""
+    work = load_work(package)
+    material = _material_in_book(package, work, id)
+    title = str(material.get("title", ""))
+    if not _ULID_ID.fullmatch(id):
+        raise InvalidTarget(
+            f"参考资料「{title}」是样例书自带的，删掉之后撤回建不回同一份（id 是老格式），放不回原样，所以不提议删它；"
+            "作者要删，可以在参考资料页自己删"
+        )
+    base = {
+        "exists": True, "title": title, "body": str(material.get("body", "")),
+        "useWhen": str(material.get("useWhen", material.get("use_when", ""))), "position": _material_ids(work).index(id),
+    }
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="material.remove", target={"materialId": id},
+        payload={"materialId": id}, rationale=rationale, base=base,
+    )
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
@@ -2956,7 +3108,9 @@ class TimeLandings:
 
 
 def propose_time_point_add(package: str, thread_id: str, round_id: str, parent_id: str | None, after_id: str | None, title: str, description: str | None, rationale: str) -> dict[str, Any]:
-    # 落点在提议之前核（`TimeLandings`）：after_id 可以是这条对话里待定的新时间点（单子 fe-tp-chain）。
+    # 落点在提议之前核（`TimeLandings`）：after_id 可以是这条对话里待定的新时间点（单子 fe-tp-chain）。这一轮刚提议的新分组（H 单）不认：
+    # 放进它、排在它后面都要等作者采纳（不做链）。
+    _raise_if_pending(package, "time_folder", parent_id, after_id)
     TimeLandings(package, thread_id).check(parent_id, after_id)
     point_id = _new_ulid()
     result = _append_structural(package, thread_id, round_id, "time.point.add", {"parent_id": parent_id, "after_id": after_id}, {"id": point_id, "title": title, "description": description or ""}, rationale)
@@ -2973,12 +3127,15 @@ def _time_node_in_book(package: str, work: Mapping[str, Any], node_id: str) -> M
     if node is not None:
         return node
     _raise_if_pending(package, "time_point", node_id)
+    # 这一轮刚提议的新分组（H 单）同样要等作者采纳。
+    _raise_if_pending(package, "time_folder", node_id)
     raise InvalidTarget(f"时间轴上没有这个时间点 / 分组：id 填的「{node_id}」，先用 read_timeline 查。")
 
 
 def propose_time_point_move(package: str, thread_id: str, round_id: str, id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
     # 挪的目标和落点只认书里：指到这一轮刚提议的新时间点，说清要等作者采纳（单子 fe-tp-chain 口径第 2 条）。
     _raise_if_pending(package, "time_point", id, parent_id, after_id)
+    _raise_if_pending(package, "time_folder", id, parent_id, after_id)
     work = load_work(package)
     _time_node_in_book(package, work, id)
     TimeLandings(package, thread_id, work).check_move(id, parent_id, after_id)
@@ -3003,6 +3160,79 @@ def propose_time_point_remove(package: str, thread_id: str, round_id: str, id: s
     _raise_if_pending(package, "time_point", id)
     _time_node_in_book(package, load_work(package), id)
     return _append_structural(package, thread_id, round_id, "time.point.remove", {"id": id}, {}, rationale)
+
+
+# ---------------------------------------------------------------------------
+# 时间轴新建分组 / 解散分组（H 单，作者 10-15）。作者界面上 `POST /time-nodes`（`kind=folder`）能建分组、`POST /time-nodes/{id}/dissolve`
+# 能解散（只拿掉分组、里面的接到它原来的位置，`timeline.dissolve_folder`）；~~AI 只能建时间点~~，现在这两样也能提。删分组照旧走 remove。
+#
+# - **走稿子那一族（record 形状），不走结构族**（设计改过一处）：普通的 `append_item`、自己写 base、键一律驼峰；~~`_append_structural` +
+#   `proposal_base`~~、不进 `_merged_work` 那几张集合、不进 read_timeline「待定也画进去」的投影。
+# - 新分组的 parent_id / after_id **不认**这条对话里待定的新时间点、新分组（不做链）：指着它说清先请作者采纳那一条。
+# - 解散只对分组、只对**非空**分组：空分组拿掉什么都不接出来，那是删，说清用 remove。
+# - 撤回解散 = 前端 `POST /time-nodes/{id}/regroup`（`timeline.regroup_folder`，一个事务把分组照原 id、名字、说明、位置建回来，再把原来的
+#   孩子按原先后挪回去），采纳记录里记的就是它要的那几格。
+# ---------------------------------------------------------------------------
+
+
+def propose_time_folder_add(
+    package: str, thread_id: str, round_id: str, parent_id: str | None, after_id: str | None, title: str, description: str | None, rationale: str,
+) -> dict[str, Any]:
+    """新建一个分组：id 在这里铸好（同新时间点），采纳时前端照它建（`POST /time-nodes` 带 `kind: "folder"`）。"""
+    cleaned = title.strip()
+    if not cleaned:
+        raise InvalidTarget("分组名字不能为空")
+    _raise_if_pending(package, "time_point", parent_id, after_id)
+    _raise_if_pending(package, "time_folder", parent_id, after_id)
+    nodes = [dict(node) for node in _items(load_work(package), "timeNodes")]
+    by_id = {str(node.get("id")): node for node in nodes}
+    if parent_id is not None:
+        parent = by_id.get(parent_id)
+        if parent is None:
+            raise InvalidTarget(f"parent_id 填的「{parent_id}」：时间轴上没有这个分组，先用 read_timeline 查（kind 是 folder 的是分组）。")
+        if parent.get("kind") != "folder":
+            raise InvalidTarget(f"parent_id 填的「{parent.get('title', '')}」是时间点，不是分组：新分组只能放进分组里，或者不填放在最上层。")
+    siblings = [str(node.get("id")) for node in _time_siblings(nodes, parent_id)]
+    if after_id is not None and after_id not in siblings:
+        after = by_id.get(after_id)
+        if after is None:
+            raise InvalidTarget(f"after_id 填的「{after_id}」：时间轴上没有这个时间点或分组，先用 read_timeline 查。")
+        raise InvalidTarget(
+            f"after_id 填的「{after.get('title', '')}」不在新分组要放的那一层：after_id 要填同一层里排在前面的那一个；不填就排在那一层最前。"
+        )
+    folder_id = _new_ulid()
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="time.folder.add",
+        target={"parentId": parent_id, "afterId": after_id},
+        payload={"folderId": folder_id, "parentId": parent_id, "afterId": after_id, "title": cleaned, "description": description or ""},
+        rationale=rationale, base={"exists": False, "folderId": folder_id, "siblings": siblings},
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_time_folder_dissolve(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    """解散一个分组。base 记解散之前的样子（名字、说明、在哪一层第几个、里面按先后的孩子）：卡上画「拿掉分组、里面几样接出来」，撤回照它放回。"""
+    work = load_work(package)
+    folder = _time_node_in_book(package, work, id)  # 找不到时先看是不是这一轮刚提议的新时间点 / 新分组
+    if folder.get("kind") != "folder":
+        raise InvalidTarget(f"「{folder.get('title', '')}」是时间点，不是分组：dissolve 只对分组；要删时间点用 remove。")
+    nodes = [dict(node) for node in _items(work, "timeNodes")]
+    children = _time_siblings(nodes, id)
+    if not children:
+        raise InvalidTarget(f"分组「{folder.get('title', '')}」是空的，解散了没有东西接出来：空分组用 remove 删掉。")
+    parent_id = folder.get("parentId", folder.get("parent_id"))
+    position = [str(node.get("id")) for node in _time_siblings(nodes, parent_id)].index(id)
+    base = {
+        "exists": True, "title": str(folder.get("title", "")), "description": str(folder.get("description", "")),
+        "parentId": parent_id, "position": position,
+        "childIds": [str(child.get("id")) for child in children],
+        "children": [{"id": str(child.get("id")), "title": str(child.get("title", ""))} for child in children],
+    }
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="time.folder.dissolve", target={"folderId": id},
+        payload={"folderId": id}, rationale=rationale, base=base,
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
 def resolve_card_existence_payload(

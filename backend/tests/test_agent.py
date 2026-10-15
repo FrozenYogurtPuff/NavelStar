@@ -2178,8 +2178,9 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
-    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：10-15 D 单加了设定卡分类那五类（card_category.*）。
-    assert len(contract["kinds"]) == 60
+    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：10-15 D 单加了设定卡分类那五类（card_category.*）；
+    # ~~60~~：H 单加了 material.move / material.remove / beat.fields / time.folder.add / time.folder.dissolve。
+    assert len(contract["kinds"]) == 65
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {
@@ -3909,7 +3910,10 @@ def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path)
     assert load_work(seeded) == work
     item = result["item"]
     assert item["kind"] == "material.edit"
-    assert item["payload"]["before"] == {"body": material.get("body", ""), "useWhen": material.get("useWhen", "")}
+    # ~~两格（正文、使用提示）~~：H 单（10-15）起 edit 也能改标题，before 记三格的现值（卡上「只比要改的那几格」从这里取）。
+    assert item["payload"]["before"] == {
+        "title": material["title"], "body": material.get("body", ""), "useWhen": material.get("useWhen", ""),
+    }
 
 
 def test_material_edit_payload_after_preserves_selected_fields_and_rejects_empty(seeded: Path) -> None:

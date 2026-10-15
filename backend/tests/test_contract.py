@@ -293,6 +293,8 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/time-nodes/{node_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/time-nodes/{node_id}/location"): ("RevisionResponse", {"revision"}),
         ("post", "/time-nodes/{node_id}/dissolve"): ("RevisionResponse", {"revision"}),
+        # 解散的反过来（H 单，10-15）：撤回 AI 提议的「解散分组」，一个事务把分组照原样放回去。
+        ("post", "/time-nodes/{node_id}/regroup"): ("RevisionResponse", {"revision"}),
         ("delete", "/time-nodes/{node_id}"): (
             "CascadeDeletionResponse", {"revision", "deleted", "cleared"}
         ),

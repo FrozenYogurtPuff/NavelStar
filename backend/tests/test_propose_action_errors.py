@@ -26,6 +26,8 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     },
     "propose_beat": {
         "add": {"chapter_id", "title"}, "move": {"id"}, "set_range": {"id", "range_text"}, "remove": {"id"},
+        # 改标题 / 颜色 / 接着写（H 单，10-15）。
+        "rename": {"id", "title"}, "set_color": {"id", "color"}, "set_tail_following": {"id", "tail_following"},
     },
     "propose_plan_node": {
         "add": {"line_id", "title", "body"}, "edit_body": {"id", "body"}, "move": {"id"}, "remove": {"id"},
@@ -37,6 +39,8 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     },
     "propose_time_point": {
         "add": {"title"}, "move": {"id"}, "edit": {"id", "title", "description"}, "remove": {"id"},
+        # 新建分组 / 解散分组（H 单，10-15）。
+        "add_folder": {"title"}, "dissolve": {"id"},
     },
     "propose_card": {
         "add": {"title", "card_type"}, "set_description": {"id", "at", "description"},
@@ -45,7 +49,8 @@ LEGAL: dict[str, dict[str, set[str]]] = {
         "set_fields": {"id", "at", "fields"},
     },
     "propose_material": {
-        "add": {"title", "body", "use_when"}, "edit": {"id", "body", "use_when"},
+        # edit 多一格标题，另加挪、删（H 单，10-15）。
+        "add": {"title", "body", "use_when"}, "edit": {"id", "title", "body", "use_when"}, "move": {"id"}, "remove": {"id"},
     },
     "propose_relation": {
         "add": {"a_id", "b_id", "value", "card_type", "description"}, "remove": {"id"}, "set_value": {"id", "value"},

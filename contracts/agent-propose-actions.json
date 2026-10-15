@@ -13,7 +13,10 @@
     "add",
     "move",
     "set_range",
-    "remove"
+    "remove",
+    "rename",
+    "set_color",
+    "set_tail_following"
   ],
   "propose_beat_structure": [
     "split",
@@ -40,7 +43,9 @@
     "add",
     "move",
     "edit",
-    "remove"
+    "remove",
+    "add_folder",
+    "dissolve"
   ],
   "propose_card": [
     "add",
@@ -51,7 +56,9 @@
   ],
   "propose_material": [
     "add",
-    "edit"
+    "edit",
+    "move",
+    "remove"
   ],
   "propose_note": [
     "add",

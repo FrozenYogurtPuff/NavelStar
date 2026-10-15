@@ -94,9 +94,12 @@ def _card(state: BookState, target: Mapping[str, Any], base: Mapping[str, Any]) 
     return _existing(state, "concept", "设定卡", card_id, None)
 
 
-def _material(state: BookState, material_id: object) -> str | None:
+def _material(state: BookState, material_id: object, fallback: str | None = None) -> str | None:
+    """一份参考资料：名字按现在的书翻；书里没有了（删的那一条，H 单）用提议那一刻记下的标题。"""
     item = state.items["material"].get(str(material_id)) if material_id is not None else None
-    return None if item is None else _named("参考资料", item.name)
+    if item is not None:
+        return _named("参考资料", item.name)
+    return None if fallback is None else _named("参考资料", fallback)
 
 
 def _note(state: BookState, note_id: object, fallback_body: str | None) -> str | None:
@@ -123,7 +126,8 @@ def _new(word: str, key: str = "title") -> Subject:
     return lambda target, payload, base, state: _named(f"新{word}", _str(payload, key) or "")
 
 
-# ~~四十七类~~ ~~五十五类~~ 六十类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类，D 单加了设定卡分类那五类；`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
+# ~~四十七类~~ ~~五十五类~~ ~~六十类~~ 六十五类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类，D 单加了设定卡分类那五类，H 单加了参考资料
+# 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类；`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
 # （`agent_tools.py` 的 `propose_*`）：正文、章纲是 snake_case 的 `chapter_id`，结构那几类是 camelCase。
 SUBJECTS: dict[str, Subject] = {
     "text.replace": lambda t, p, b, s: _chapter(s, t.get("chapter_id"), "正文"),
@@ -204,6 +208,16 @@ SUBJECTS: dict[str, Subject] = {
         None if _str(b, "name") is None else _named("分类", _str(b, "name") or ""),
         "字段" if "fields" in p else "正文模板" if "template" in p else "描述",
     ),
+    # 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组（H 单，10-15）。删的资料、解散的分组书里没有了，用提议那一刻记下的名字（`base`）；
+    # 改节拍说的是哪个节拍的哪一格（同计划节点那一句）。
+    "material.move": lambda t, p, b, s: _material(s, t.get("materialId")),
+    "material.remove": lambda t, p, b, s: _material(s, t.get("materialId"), _str(b, "title")),
+    "beat.fields": lambda t, p, b, s: _aspect(
+        _existing(s, "beat", "节拍", t.get("beatId"), None),
+        "标题" if "title" in _mapping(p.get("after")) else "颜色" if "color" in _mapping(p.get("after")) else "接着写",
+    ),
+    "time.folder.add": _new("分组"),
+    "time.folder.dissolve": lambda t, p, b, s: _existing(s, "timeNode", "分组", t.get("folderId"), _str(b, "title")),
 }
 
 

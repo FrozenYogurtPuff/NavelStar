@@ -393,10 +393,14 @@ def append_item(
             # 同一落点（线、上级、前一个）**且**同一标题才是互相替代的候选（C1 1.2 口径第 3 条）。~~只看落点~~：一轮里往一条空线上
             # 挂 A、B、C 时它们的落点常常一样（都排在最前、或都排在同一个后面），采纳一个其余全作废。
             group_target = {**target, "title": " ".join(str(payload.get("title", "")).split())}
-        elif kind == "time.point.add":
+        elif kind in {"time.point.add", "time.folder.add"}:
             # 新时间点同上（单子 fe-tp-chain 口径第 3 条）：同一落点（上级、前一个）**且**同一标题才是候选。~~只看落点~~：一轮里排一串
-            # 新时间点时，排在同一个后面的两个不同的新时间点会被当成互相替代，采纳一个另一个作废。
+            # 新时间点时，排在同一个后面的两个不同的新时间点会被当成互相替代，采纳一个另一个作废。新分组（H 单）同一个口径。
             group_target = {**target, "title": " ".join(str(payload.get("title", "")).split())}
+        elif kind == "beat.fields":
+            # 改节拍的一格（H 单）：同一个节拍同一格的几个候选互相替代；同一个节拍一条改标题、一条改颜色不是（同 `plan.node.fields`）。
+            after = payload.get("after")
+            group_target = {"beatId": target.get("beatId"), "fields": sorted(after) if isinstance(after, Mapping) else []}
         elif kind in {"chapter.rename", "chapter.move", "chapter.remove", "chapter.split", "beat.move", "beat.range", "beat.remove", "beat.split"}:
             group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
         elif kind == "chapter.merge":
@@ -432,6 +436,7 @@ def append_item(
             group_target = {"node_id": target.get("node_id"), **{key: payload.get(key) for key in TEXT_REF_CELLS if key != "time_point_id"}}
         # 笔记、笔记文件夹那八类（G 单，10-15）不另写：target 就是 `{noteId}` / `{folderId}`，组按「这一类 + 这一条」分——同一条笔记的
         # 改正文一组、挪一组、删一组，同一个文件夹的改名 / 挪 / 删各一组（同 material.edit 那几行的意思）；新建的 id 是现铸的，各自一组。
+        # 挪 / 删参考资料、解散分组（H 单）也不另写：target 是 `{materialId}` / `{folderId}`，同一份资料的挪一组、删一组，同一个分组的解散一组。
         group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
@@ -626,7 +631,22 @@ _APPLICATION_KINDS = {
     "planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove",
     "planNodeFields",
     "noteAdd", "noteEdit", "noteMove", "noteRemove", "noteFolderAdd", "noteFolderRename", "noteFolderMove", "noteFolderRemove",
+    "materialMove", "materialRemove", "beatFields", "timeFolderAdd", "timeFolderDissolve",
 }
+
+# 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类（H 单，作者 10-15）：采纳记录 kind -> 提议 kind。前端照作者界面那几条路写
+# （`PUT /materials/order`、`DELETE /materials/{id}`、`PATCH /beats/{id}`、`POST /time-nodes`、`POST /time-nodes/{id}/dissolve`），再交这一份；
+# 撤回 = 前端照记录写回去（`PUT /materials/order`、`POST /materials`、`PATCH /beats/{id}`、`DELETE /time-nodes/{id}`、
+# `POST /time-nodes/{id}/regroup`），再 `POST /change-items/{id}/revert`。
+MATERIAL_BEAT_TIME_APPLICATION_KINDS: dict[str, str] = {
+    "materialMove": "material.move", "materialRemove": "material.remove", "beatFields": "beat.fields",
+    "timeFolderAdd": "time.folder.add", "timeFolderDissolve": "time.folder.dissolve",
+}
+
+# 改节拍的一格（`beat.fields`，H 单）：作者界面 `BeatPatch` 能改的那三格。一条只改一格，采纳记录 before / after 恰好是同一格。
+BEAT_FIELD_KEYS: frozenset[str] = frozenset({"title", "color", "tailFollowing"})
+# 改参考资料的几格（`material.edit`）：H 单起多一格标题。
+MATERIAL_EDIT_KEYS: frozenset[str] = frozenset({"title", "body", "useWhen"})
 
 # 笔记、笔记文件夹那八类（G 单，作者 10-15）：采纳记录 kind -> 提议 kind。前端照作者界面那几条路写（`POST /notes`、`PATCH /notes/{id}`、
 # `PUT /notes/{id}/location`、`DELETE /notes/{id}`，文件夹同样四条），再交这一份；撤回 = 前端照记录写回去、再 `POST /change-items/{id}/revert`。
@@ -718,6 +738,16 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "noteFolderRename": frozenset({"kind", "folderId", "before", "after"}),
     "noteFolderMove": frozenset({"kind", "folderId", "before", "after"}),
     "noteFolderRemove": frozenset({"kind", "folderId", "title", "parentId"}),
+    # 参考资料（H 单）：挪的前后两份全书的先后（撤回 = 照 before 排回去，`PUT /materials/order`，同 `volumeMove`）；删掉的那一份四格和它排第几
+    # （撤回 = `POST /materials` 照原 id、标题、正文、使用提示、位置建回来，同 `volumeRemove`）。
+    "materialMove": frozenset({"kind", "materialId", "before", "after"}),
+    "materialRemove": frozenset({"kind", "materialId", "title", "body", "useWhen", "position"}),
+    # 改节拍的一格（H 单）：before / after 恰好同一格（`BEAT_FIELD_KEYS` 之一），撤回 = `PATCH /beats/{id}` 写回 before。
+    "beatFields": frozenset({"kind", "beatId", "before", "after"}),
+    # 时间轴分组（H 单）：新建的那一个（撤回 = 还空着、名字没改过才 `DELETE /time-nodes/{id}`，不带墓碑）；解散之前的那一个——名字、说明、
+    # 在哪一层第几个、里面按先后的孩子（撤回 = `POST /time-nodes/{id}/regroup` 一个事务照原样放回，`timeline.regroup_folder`）。
+    "timeFolderAdd": frozenset({"kind", "folderId", "parentId", "afterId", "title", "description"}),
+    "timeFolderDissolve": frozenset({"kind", "folderId", "title", "description", "parentId", "position", "childIds"}),
 }
 
 # 换过形状的那几类，迁移之前的形状：采纳时照旧收（还没换代的前端照它记），已经记下的照旧能撤（撤回是前端读记录自己判的）。
@@ -911,6 +941,49 @@ def _note_application_shape(application: Mapping[str, Any]) -> bool:
     return True  # noteFolderRemove：title 是字符串、parentId 是字符串或 null，上面那两道通用的已经核过。
 
 
+def _beat_field_cells(value: Any) -> bool:
+    """`beatFields` 的一侧：恰好一格，标题是字符串、颜色是 #RRGGBB、接着写是真假。"""
+    if not isinstance(value, dict) or len(value) != 1 or not set(value) <= BEAT_FIELD_KEYS:
+        return False
+    if "title" in value:
+        return _is_str(value["title"])
+    if "color" in value:
+        return _is_str(value["color"]) and re.fullmatch(r"#[0-9a-fA-F]{6}", value["color"]) is not None
+    return isinstance(value["tailFollowing"], bool)
+
+
+def _material_beat_time_application_shape(application: Mapping[str, Any]) -> bool:
+    """H 单那五类的形状（键集合已经核过；`materialId` / `beatId` / `title` / `body` / `useWhen` / `description` 已经核过是字符串，
+    `parentId` / `afterId` 已经核过是字符串或 null）。"""
+    kind = application["kind"]
+    if kind == "materialMove":
+        owner = application["materialId"]
+        return _beat_siblings(application["before"], owner) and _beat_siblings(application["after"], owner) and (
+            set(application["before"]["siblings"]) == set(application["after"]["siblings"])
+        )
+    if kind == "materialRemove":
+        return _is_int(application["position"]) and application["position"] >= 0
+    if kind == "beatFields":
+        before, after = application["before"], application["after"]
+        return (
+            _beat_field_cells(before) and _beat_field_cells(after) and set(before) == set(after)
+            and ("title" not in after or bool(after["title"].strip()))
+        )
+    folder_id = application["folderId"]
+    if not _is_str(folder_id) or not folder_id:
+        return False
+    if kind == "timeFolderAdd":
+        return bool(application["title"].strip()) and folder_id not in (application["parentId"], application["afterId"])
+    # timeFolderDissolve：位置是那一层里第几个；孩子按先后、不重复、至少一个（只解散非空分组），都不是它自己、也不是它的上级。
+    children = application["childIds"]
+    return (
+        _is_int(application["position"]) and application["position"] >= 0
+        and isinstance(children, list) and bool(children) and all(_is_str(child) and child for child in children)
+        and len(children) == len(set(children))
+        and folder_id not in children and application["parentId"] not in children and folder_id != application["parentId"]
+    )
+
+
 def _validate_application(application: Any) -> dict[str, Any]:
     """Validate the persisted undo record as the closed §4.4.2 union.
 
@@ -930,11 +1003,12 @@ def _validate_application(application: Any) -> dict[str, Any]:
 
     # 照这一条实际的键集合（新形状或老形状）挑字符串格：老形状少几格（`storyLineRemove` 没有作用描述、模板），按新形状挑会去读不存在的键。
     # `folderId`（笔记那几类，G 单）可以是 null（最外层），在 `_note_application_shape` 里分两种意思核。
+    # `childIds`（解散分组，H 单）是一串 id，在 `_material_beat_time_application_shape` 里核；那几类的 `folderId` 也在那里核是字符串。
     string_fields = set(application) - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
         "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil", "position",
-        "fromBeatId", "toBeatId", "timePointId", "hadOwnValues", "fields", "droppedValues", "folderId",
+        "fromBeatId", "toBeatId", "timePointId", "hadOwnValues", "fields", "droppedValues", "folderId", "childIds",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -952,13 +1026,15 @@ def _validate_application(application: Any) -> dict[str, Any]:
         if not all(_is_str(application[field]) for field in ("description",)):
             raise ChangeApplicationError("bad_application")
     elif kind == "materialEdit":
+        # ~~两侧各自 ⊆ {body, useWhen}~~：H 单起多一格标题；两侧是**同一组键**、至少一格（撤回就是把这几格原样写回去，多记一格等于撤回时
+        # 顺手改了一格没人动过的东西），改成的标题不能是空的（同 `materialAdd`）。
+        before, after = application["before"], application["after"]
         valid = (
             _is_str(application["materialId"])
-            and isinstance(application["before"], dict)
-            and isinstance(application["after"], dict)
-            and set(application["before"]) <= {"body", "useWhen"}
-            and set(application["after"]) <= {"body", "useWhen"}
-            and all(isinstance(value, str) for side in (application["before"], application["after"]) for value in side.values())
+            and isinstance(before, dict) and isinstance(after, dict)
+            and bool(after) and set(before) == set(after) and set(after) <= MATERIAL_EDIT_KEYS
+            and all(isinstance(value, str) for side in (before, after) for value in side.values())
+            and ("title" not in after or bool(after["title"].strip()))
         )
         if not valid:
             raise ChangeApplicationError("bad_application")
@@ -1179,12 +1255,14 @@ def _validate_application(application: Any) -> dict[str, Any]:
         )
     elif kind in NOTE_APPLICATION_KINDS:
         valid = _note_application_shape(application)
+    elif kind in MATERIAL_BEAT_TIME_APPLICATION_KINDS:
+        valid = _material_beat_time_application_shape(application)
     if not valid:
         raise ChangeApplicationError("bad_application")
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "cardCategoryAdd": "card_category.add", "cardCategoryRename": "card_category.rename", "cardCategoryMove": "card_category.move", "cardCategoryRemove": "card_category.remove", "cardCategorySettings": "card_category.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move", **NOTE_APPLICATION_KINDS}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "cardCategoryAdd": "card_category.add", "cardCategoryRename": "card_category.rename", "cardCategoryMove": "card_category.move", "cardCategoryRemove": "card_category.remove", "cardCategorySettings": "card_category.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move", **NOTE_APPLICATION_KINDS, **MATERIAL_BEAT_TIME_APPLICATION_KINDS}
 
 
 _UNSET = object()
@@ -1431,6 +1509,65 @@ def _check_note_application(
                 raise ChangeApplicationError("note_folder_missing")
 
 
+def _require_rows(package: str | Path, table: str, ids: Sequence[Any], missing: str) -> None:
+    """这几行作品里还在（只读）；有一行不在就是 `missing`（`material_missing` / `beat_missing` / `time_node_missing`，照 `story_line_missing`）。"""
+    wanted = [str(row_id) for row_id in ids if row_id is not None]
+    if not wanted:
+        return
+    with open_package(package) as work_conn:
+        for row_id in wanted:
+            if work_conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (row_id,)).fetchone() is None:
+                raise ChangeApplicationError(missing)
+
+
+def _moved_after(siblings: list[str], owner: str, after_id: Any) -> list[str] | None:
+    """把 `owner` 挪到 `after_id` 后面（`None` = 最前）的那一串；`after_id` 不在这一串里回 `None`（同 `agent_tools._order_after`）。"""
+    rest = [item for item in siblings if item != owner]
+    if after_id is not None and after_id not in rest:
+        return None
+    rest.insert(0 if after_id is None else rest.index(after_id) + 1, owner)
+    return rest
+
+
+def _check_material_beat_time_application(
+    package: str | Path, application: Mapping[str, Any], payload: Mapping[str, Any], target: Mapping[str, Any],
+) -> None:
+    """H 单那五类：每一格对着提议核，照同族（`volumeMove` / `volumeRemove` / `plan.node.fields` / `timePointAdd`）。
+
+    - 挪资料：资料是 target 那一份，`after.siblings` **就是**把它从 `before.siblings` 挪到 `payload.afterId` 后面的那一串（同 `volumeMove`，
+      更严：整串都要对得上，不只看它前面那一个）。
+    - 删资料、解散分组：资料 / 分组是 target 那一个；四格 / 名字、说明、位置、孩子是采纳那一刻前端读到的现值，不拿提议那一刻的 base 卡
+      （作者中间可能自己动过，同 `_check_note_application`）。
+    - 改节拍：节拍是 target 那一个，`after` 就是提议的 `after`（同一格、同一个值）。
+    - 新建分组：id、上级、前一个、名字、说明都是提议铸好、写好的那几格。
+    - 作品里那样东西还在不在（只读）：挪资料要那份资料和它排在后面的那一份还在、改节拍要那个节拍还在、新建分组要上级和前一个还在、解散分组
+      要上级和那几个孩子还在——不在就是 `material_missing` / `beat_missing` / `time_node_missing`。删掉的、新建的、解散掉的那一样自己不看：
+      前端先写后 PATCH，那一笔可能还在合并器里排队（同 `_check_ordered_owner_application`）。
+    """
+    kind = str(application["kind"])
+    if kind == "materialMove":
+        owner = application["materialId"]
+        matches = owner == target.get("materialId") and application["after"]["siblings"] == _moved_after(
+            list(application["before"]["siblings"]), owner, payload.get("afterId"),
+        )
+        table, rows, missing = "material", [owner, payload.get("afterId")], "material_missing"
+    elif kind == "materialRemove":
+        matches = application["materialId"] == target.get("materialId")
+        table, rows, missing = "material", [], "material_missing"
+    elif kind == "beatFields":
+        matches = application["beatId"] == target.get("beatId") and application["after"] == payload.get("after")
+        table, rows, missing = "beat", [application["beatId"]], "beat_missing"
+    elif kind == "timeFolderAdd":
+        matches = all(application[key] == payload.get(key) for key in ("folderId", "parentId", "afterId", "title", "description"))
+        table, rows, missing = "time_node", [application["parentId"], application["afterId"]], "time_node_missing"
+    else:
+        matches = application["folderId"] == target.get("folderId")
+        table, rows, missing = "time_node", [application["parentId"], *application["childIds"]], "time_node_missing"
+    if not matches:
+        raise ChangeApplicationError("bad_application")
+    _require_rows(package, table, rows, missing)
+
+
 def update_status(
     package: str | Path, item_id: str, status: str, application: Any = None,
     outcome_note: str | None | object = _UNSET,
@@ -1512,11 +1649,13 @@ def update_status(
             elif application["kind"] == "beatAdd":
                 if any(application[key] != payload.get(key) for key in ("beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing")):
                     raise ChangeApplicationError("bad_application")
-            elif application["kind"] == "materialEdit" and (
-                application["materialId"] != payload.get("materialId")
-                or application["after"] != payload.get("after")
-            ):
-                raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "materialEdit":
+                if application["materialId"] != payload.get("materialId") or application["after"] != payload.get("after"):
+                    raise ChangeApplicationError("bad_application")
+                # 那份资料还在（只读，H 单）：前端先 PATCH 那份资料、后交记录，资料被作者删了那一笔先就 404；这里是没走那条路的第二道。
+                _require_rows(package, "material", [application["materialId"]], "material_missing")
+            elif application["kind"] in MATERIAL_BEAT_TIME_APPLICATION_KINDS:
+                _check_material_beat_time_application(package, application, payload, json.loads(row["target_json"]))
             elif application["kind"] in _OUTLINE_APPLICATIONS:
                 id_field, target_key, table = _OUTLINE_APPLICATIONS[application["kind"]]
                 target = json.loads(row["target_json"])

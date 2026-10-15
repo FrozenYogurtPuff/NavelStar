@@ -5,6 +5,10 @@
       "fields": ["afterId", "beatId", "chapterId", "color", "kind", "rangeEnd", "rangeStart", "tailFollowing", "title"],
       "proposalKind": "beat.add"
     },
+    "beatFields": {
+      "fields": ["after", "beatId", "before", "kind"],
+      "proposalKind": "beat.fields"
+    },
     "beatMerge": {
       "fields": ["after", "beatIds", "before", "keepBeatId", "kind"],
       "proposalKind": "beat.merge"
@@ -105,6 +109,14 @@
       "fields": ["after", "before", "kind", "materialId"],
       "proposalKind": "material.edit"
     },
+    "materialMove": {
+      "fields": ["after", "before", "kind", "materialId"],
+      "proposalKind": "material.move"
+    },
+    "materialRemove": {
+      "fields": ["body", "kind", "materialId", "position", "title", "useWhen"],
+      "proposalKind": "material.remove"
+    },
     "node": {
       "fields": ["after", "before", "kind", "nodeId"],
       "proposalKind": null
@@ -198,6 +210,14 @@
     "storyLineSettings": {
       "fields": ["after", "before", "droppedValues", "kind", "lineId"],
       "proposalKind": "story_line.settings"
+    },
+    "timeFolderAdd": {
+      "fields": ["afterId", "description", "folderId", "kind", "parentId", "title"],
+      "proposalKind": "time.folder.add"
+    },
+    "timeFolderDissolve": {
+      "fields": ["childIds", "description", "folderId", "kind", "parentId", "position", "title"],
+      "proposalKind": "time.folder.dissolve"
     },
     "timePointAdd": {
       "fields": ["afterId", "description", "kind", "parentId", "timeNodeId", "title"],
