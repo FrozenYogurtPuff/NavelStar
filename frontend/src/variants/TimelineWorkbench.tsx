@@ -995,7 +995,7 @@ function TimelineDetail({
               data-live-time-title=""
               className="mt-3 w-full whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733]"
             >
-              <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine />
+              <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine editable />
             </div>
           </LiveHit>
         ) : (
@@ -1016,7 +1016,7 @@ function TimelineDetail({
               data-live-time-description=""
               className="mt-2 h-20 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c]"
             >
-              <LiveCharDiff before={liveDescription.before} after={liveDescription.after} />
+              <LiveCharDiff before={liveDescription.before} after={liveDescription.after} editable />
             </div>
           </LiveHit>
         ) : (

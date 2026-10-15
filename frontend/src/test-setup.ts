@@ -8,6 +8,7 @@ import { resetAppearanceStore } from "./appearance";
 import { resetFloatLayoutStore } from "./floatLayout";
 import { resetModelSettingsStore } from "./settings/store";
 import { forgetChangeListReads } from "./agent/changeListReads";
+import { forgetProposalEdits } from "./agent/proposalEdits";
 import type { Tensed } from "./types";
 
 /**
@@ -338,6 +339,7 @@ afterEach(() => {
     搭上它，拿到的是上一条那个桩回的清单。
   */
   forgetChangeListReads();
+  forgetProposalEdits();
   /*
     `sessionStorage` 和上面那份设置是同一类东西：**它活得比一条测试长**，不跟着
     `cleanup()` 走。今天住在里面的是打点的记忆（`agent/pointMemory.ts`）和还原回执

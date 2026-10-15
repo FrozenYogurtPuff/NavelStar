@@ -67,7 +67,7 @@ export function WorkTitleField({
     return (
       <LiveHit className={`block truncate text-left ${className}`} faint={live.faint}>
         <span data-live-work-title="">
-          <LiveCharDiff before={live.before} after={live.after} oneLine />
+          <LiveCharDiff before={live.before} after={live.after} oneLine editable />
         </span>
       </LiveHit>
     );

@@ -108,7 +108,7 @@ export function WritingRulesPanel() {
             {textDiff !== undefined ? (
               <LiveHit className="block w-full" faint={mark?.faint}>
                 <div data-live-rule-text="" className="w-full whitespace-pre-wrap break-words text-[13px] leading-6 text-[#3f3934]">
-                  <LiveCharDiff before={textDiff.before} after={textDiff.after} />
+                  <LiveCharDiff before={textDiff.before} after={textDiff.after} editable />
                 </div>
               </LiveHit>
             ) : (

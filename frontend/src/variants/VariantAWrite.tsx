@@ -7078,7 +7078,8 @@ export function WriteSurface() {
               ) : (
                 <>
                   <strong className="font-medium text-[#69543a]">这是提议改完之后的样子</strong>
-                  <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方。</span>
+                  {/* 作者 10-15 第 4 条起能直接在上面改这一条提议（`PreviewManuscript`）：说一句，不然没人知道那一块能落光标。 */}
+                  <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方，可以直接在上面改这一条提议。</span>
                 </>
               )}
             </div>

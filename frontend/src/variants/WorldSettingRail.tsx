@@ -913,7 +913,7 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
       {liveName !== undefined ? (
         <LiveHit faint={liveName.faint} className="mt-2 block w-full font-serif text-[34px] font-semibold text-[#2d3733]">
           <span data-live-category-name="">
-            <LiveCharDiff before={liveName.before} after={liveName.after} oneLine />
+            <LiveCharDiff before={liveName.before} after={liveName.after} oneLine editable />
           </span>
         </LiveHit>
       ) : (
@@ -1173,7 +1173,7 @@ function LiveCategoryText({ change, className }: { change: Extract<LiveCategoryC
     >
       <div data-live-category-text={change.cell} className="whitespace-pre-wrap break-words">
         <div className="mb-1 font-sans text-[12px] leading-5 text-[#a0958a]">提议改成</div>
-        <LiveCharDiff before={change.before} after={change.after} />
+        <LiveCharDiff before={change.before} after={change.after} editable />
       </div>
     </LiveHit>
   );

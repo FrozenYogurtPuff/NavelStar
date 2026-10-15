@@ -9345,6 +9345,11 @@ export function useLiveActive(): boolean {
   return useContext(SessionContext)?.liveActive ?? false;
 }
 
+/** 外面有会话就是它，没有是 `null`（单独挂的组件：提议卡、正文预览在测试里常常不带会话）。在 diff 上直接改提议那几处用它：没有会话就当不能改。 */
+export function useOptionalSession(): Session | null {
+  return useContext(SessionContext);
+}
+
 /**
  * The chapter the author is on, or the absence of one.
  *

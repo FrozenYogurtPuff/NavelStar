@@ -5131,9 +5131,13 @@ describe("live mode · 正文上那一条", () => {
     // ⑤ 正文里的节拍范围拖拽：色带长在那块可编辑正文上，那块不在，拖不着。
     expect(document.querySelector("[data-beat-band]")).toBeNull();
 
-    // ⑥ 打字：可编辑的那块整个不在了，输入事件也没有地方接得住。
+    /*
+      ⑥ 打字：可编辑的那块正文整个不在了。~~预览那块也不可编辑（`not.toHaveAttribute("contenteditable")`）~~——作者 10-15 第 4 条起预览那块能直接改，
+      改的是**这一条提议**顶上去的那一截（`data-diff-edit`，存进提议），不是正文；这里整块字硬换掉，两头锁着的正文对不上，一笔都不收（`accept`）。
+      下面照旧断：草稿一个字没动，正文一趟写都没发。
+    */
     expect(screen.queryByLabelText("章节正文")).toBeNull();
-    expect(preview).not.toHaveAttribute("contenteditable");
+    expect(preview).toHaveAttribute("data-diff-edit");
     fireEvent.input(preview, { target: { textContent: "作者硬敲的字" } });
 
     // 判的不是「按钮变灰」：屏幕上那份草稿一个字没动，线上一趟新的写都没发出去。

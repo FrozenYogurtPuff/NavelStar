@@ -1,4 +1,4 @@
-import { DIFF_SIDE, markClass } from "../diff";
+import { DIFF_SIDE } from "../diff";
 import type { Fields } from "../changeList";
 import type { FieldDef } from "../types";
 import { CardFieldValues, FIELD_LIVE_KEY_PREFIX } from "./CardFieldValues";
@@ -169,7 +169,11 @@ function ProposedCell({
 }) {
   if (after === null) return null;
   if (before === null) {
-    return <span className={`rounded px-1 ${markClass("added")}`}>{after}</span>;
+    /*
+      新建的这一张还不在书里：「前」那一侧是空的，整格新的绿。能直接改（作者 10-15 第 4 条，同别的几格走 `LiveCharDiff` 的 `editable`）。~~一块
+      `markClass("added")` 的字~~——那一块认不出是哪一格、改不了。
+    */
+    return <LiveCharDiff before="" after={after} oneLine={oneLine} editable />;
   }
-  return <LiveCharDiff before={before} after={after} oneLine={oneLine} />;
+  return <LiveCharDiff before={before} after={after} oneLine={oneLine} editable />;
 }

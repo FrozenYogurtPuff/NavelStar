@@ -19,7 +19,14 @@ import { DIFF_SIDE, diffParagraphs, diffText, laidParts, markClass, type DiffPar
 export function markNewlines(
   text: string,
   kind: DiffPart["kind"],
-  { keepBreak = false }: { keepBreak?: boolean } = {},
+  {
+    keepBreak = false,
+    skip = false,
+  }: {
+    keepBreak?: boolean;
+    /** 画在一块能直接改的 diff 里（`variants/diffEditing.tsx`）：记号不算字、光标落不进去（`data-edit-skip`）。 */
+    skip?: boolean;
+  } = {},
 ): ReactNode {
   // 没动的、或者这一截里没有换行：原样一串字，DOM 形状和从前一模一样（有测试按孩子数认）。
   if (kind === "same" || !text.includes("\n")) return text;
@@ -34,6 +41,8 @@ export function markNewlines(
         data-newline={kind}
         // 这一枚后面已经真的换了行（`keepBreak`）：显示旧版时不再替它补一处换行（`diffView.css`）。
         data-newline-kept={keepBreak && kind === "removed" ? "" : undefined}
+        data-edit-skip={skip ? "" : undefined}
+        contentEditable={skip ? false : undefined}
         title={kind === "added" ? "加了一处换行" : "删了一处换行"}
         className={NEWLINE_MARK_CLASS}
       >
@@ -89,9 +98,18 @@ export function stackedSideProps(part: Pick<LaidPart, "side" | "block">): {
  *
  * `height` 由画的那一头给：正文预览给段距（`var(--paragraph-gap)`，`manuscriptLook` 的那一档），窄框给 `BOX_STACK_GAP`。
  */
-export function StackGap({ height }: { height: string }) {
-  // 只在对照里才有两块要隔开（`DIFF_SIDE.pair`）：显示新版 / 旧版时只剩一块，这一道不画。
-  return <span data-stacked-gap="" aria-hidden="true" className={`${DIFF_SIDE.pair} block`} style={{ height }} />;
+export function StackGap({ height, skip = false }: { height: string; skip?: boolean }) {
+  // 只在对照里才有两块要隔开（`DIFF_SIDE.pair`）：显示新版 / 旧版时只剩一块，这一道不画。`skip`：画在能直接改的 diff 里，不算字、光标落不进去。
+  return (
+    <span
+      data-stacked-gap=""
+      aria-hidden="true"
+      data-edit-skip={skip ? "" : undefined}
+      contentEditable={skip ? false : undefined}
+      className={`${DIFF_SIDE.pair} block`}
+      style={{ height }}
+    />
+  );
 }
 
 /** 窄框（详情那一框、设定卡描述、大纲总览的纲）里「原文」「改后」之间的间距：同协作栏改动卡上下对照的 `space-y-1.5`。 */

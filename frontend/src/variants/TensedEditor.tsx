@@ -625,7 +625,7 @@ export function TensedEditor({
                 <span key={field.key} className="mr-3 inline-block">
                   {field.label}
                   <span className="ml-1">
-                    <LiveCharDiff before={field.before} after={field.after} oneLine />
+                    <LiveCharDiff before={field.before} after={field.after} oneLine editable />
                   </span>
                 </span>
               ))}
@@ -710,7 +710,7 @@ export function TensedEditor({
                 <div className="mb-1 font-sans text-[12px] text-[#a0958a]">
                   提议改成（{viewingId === null ? "初始" : timeTitle(currentWork, viewingId)} 这一版）
                 </div>
-                  <LiveCharDiff before={liveText.before} after={liveText.after} />
+                  <LiveCharDiff before={liveText.before} after={liveText.after} editable />
                 </div>
               </LiveHit>
             ) : (

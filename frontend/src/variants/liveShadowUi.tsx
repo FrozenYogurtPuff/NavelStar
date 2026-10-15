@@ -27,6 +27,8 @@ import { liveValueOf, type LiveFaint, type LiveGhost, type LiveRowMark } from ".
 import { useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
 import { useShownDiffView } from "./DiffViewPicker";
+import { EditableLiveDiff } from "./EditableLiveDiff";
+import { useTextCellEdit } from "./proposalCellEdit";
 
 /**
  * 「点这一处 diff，回侧栏看那张卡」（L7x）。
@@ -351,7 +353,22 @@ export function LiveCell({
  * - **`oneLine`**：一行的格（名字、何时参考、登场退场、行上那几格）只画逐字。一行字长不到要上下对照那一步（`LiveName` 头上），而行上
  *   那几格外面是 `line-clamp-1` / `truncate`，拆成上下两行，改后那一行就被剪掉了。
  */
-export function LiveCharDiff({ before, after, oneLine = false }: { before: string; after: string; oneLine?: boolean }) {
+export function LiveCharDiff({
+  before,
+  after,
+  oneLine = false,
+  editable = false,
+}: {
+  before: string;
+  after: string;
+  oneLine?: boolean;
+  /**
+   * 这一格是作者读、改「改完之后」的那一处（详情那一框、设定卡描述、资料正文、守则、笔记、书名……，作者 10-15 第 4 条）：认得出是 live 正看着的那一条
+   * 提议的哪一格（`useTextCellEdit`）就能直接在上面改；认不出照旧只读。列表那一行上的（`LiveCell`、`LiveName`）不给——那几行本身是按钮。
+   */
+  editable?: boolean;
+}) {
+  if (editable) return <EditableCharDiff before={before} after={after} oneLine={oneLine} />;
   if (!oneLine) return <ParagraphDiff before={before} after={after} />;
   return (
     <>
@@ -364,6 +381,14 @@ export function LiveCharDiff({ before, after, oneLine = false }: { before: strin
       ))}
     </>
   );
+}
+
+/** `LiveCharDiff` 带 `editable` 的那一支：认得出就是能改的那一份（`EditableLiveDiff`），认不出照旧只读。 */
+function EditableCharDiff({ before, after, oneLine }: { before: string; after: string; oneLine: boolean }) {
+  const edit = useTextCellEdit(after);
+  if (edit === null) return <LiveCharDiff before={before} after={after} oneLine={oneLine} />;
+  // 换一格（换了一条提议、同一条的另一格）就换一份手上的字：`key`。
+  return <EditableLiveDiff key={edit.key} before={before} after={after} oneLine={oneLine} edit={edit} />;
 }
 
 /*

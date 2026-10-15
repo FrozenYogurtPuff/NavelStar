@@ -2691,6 +2691,15 @@ export async function setChangeItemPayload(
   return checked(answered, isChangeItemView, "变更条目内容");
 }
 
+/**
+ * 恢复 AI 原稿（作者 10-15 第 4 条）：payload 换回 AI 给的那一份、`originalPayload` 回 `null`、`editedByAuthor` 回 `false`。没改过照样 200、
+ * 什么都不动。只对待处理的（409 `not_pending`）。在 diff 上逐处撤销撤到和 AI 原稿一模一样时也调它（后端不自动判，改回原样照样记「改过」）。
+ */
+export async function resetChangeItemPayload(itemId: string): Promise<Fetched<ChangeItemView>> {
+  const answered = await request(`/change-items/${id(itemId)}/payload/reset`, "POST");
+  return checked(answered, isChangeItemView, "恢复 AI 原稿");
+}
+
 // ---------------------------------------------------------------------------
 // 撤回（BU-F；后端合同 design §4.4）
 //

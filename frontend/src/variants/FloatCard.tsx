@@ -634,7 +634,7 @@ function EditableField({
         <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-[#a0958a]`}>{field.label}</div>
         <LiveHit faint={live.faint} className="block rounded-md border border-[#efe8df] px-2 py-1.5 text-[13px] leading-relaxed text-[#38332e]">
           <div data-live-note-body="" className="whitespace-pre-wrap break-words">
-            <LiveCharDiff before={live.before} after={live.after} />
+            <LiveCharDiff before={live.before} after={live.after} editable />
           </div>
         </LiveHit>
       </div>

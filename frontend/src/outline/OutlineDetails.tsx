@@ -140,7 +140,7 @@ export function OutlineDetails({
       {liveTitle !== undefined ? (
         <LiveHit className="mt-1.5 block w-full">
           <div data-live-node-title="" className="w-full whitespace-pre-wrap break-words border-b border-transparent pb-1 font-serif text-[24px] leading-tight text-[#2d3733]">
-            <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine />
+            <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine editable />
           </div>
         </LiveHit>
       ) : (
@@ -166,7 +166,7 @@ export function OutlineDetails({
         {liveBody !== null ? (
           <LiveHit className="mt-1.5 block w-full">
             <div data-live-node-body="" className="min-h-[76px] w-full whitespace-pre-wrap break-words rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] ring-1 ring-[#ebe2d6]">
-              <LiveCharDiff before={liveBody.before} after={liveBody.after} />
+              <LiveCharDiff before={liveBody.before} after={liveBody.after} editable />
             </div>
           </LiveHit>
         ) : (
@@ -467,7 +467,7 @@ export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
 
       <LiveHit className="mt-1.5 block w-full">
         <div data-live-node-title="" className="w-full whitespace-pre-wrap break-words border-b border-transparent pb-1 font-serif text-[24px] leading-tight text-[#2d3733]">
-          <LiveCharDiff before="" after={add.title} oneLine />
+          <LiveCharDiff before="" after={add.title} oneLine editable />
         </div>
       </LiveHit>
 
@@ -476,7 +476,7 @@ export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
         {add.body !== "" ? (
           <LiveHit className="mt-1.5 block w-full">
             <div data-live-node-body="" className="min-h-[76px] w-full whitespace-pre-wrap break-words rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] ring-1 ring-[#ebe2d6]">
-              <LiveCharDiff before="" after={add.body} />
+              <LiveCharDiff before="" after={add.body} editable />
             </div>
           </LiveHit>
         ) : (
@@ -513,7 +513,7 @@ export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
                       // 任意值那一格：整段绿字，不截（大纲那一行的小签截到 9 个字，详情要看全）。
                       <LiveHit className="mt-1 block">
                         <span data-live-field={field.name} className="whitespace-pre-wrap break-words text-[13.5px] text-[#5a5048]">
-                          <LiveCharDiff before="" after={typeof value === "string" ? value : ""} oneLine />
+                          <LiveCharDiff before="" after={typeof value === "string" ? value : ""} oneLine editable />
                         </span>
                       </LiveHit>
                     ) : (

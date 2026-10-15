@@ -1,9 +1,13 @@
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { useAppearance } from "../appearance";
-import { diffHidden, diffParagraphs, diffText, laidParts, markClass } from "../diff";
+import { diffHidden, diffParagraphs, diffText, laidParts, markClass, type LaidPart } from "../diff";
+import { authorRanges, hunksOf, laidWithAuthorEdits, undoHunk } from "../diffEdit";
 import { markNewlines, shownText, StackGap, stackedSideProps } from "../diffMarks";
 import { alignInScroll } from "../landing";
 import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
+import { EDIT_LOCKED, EDIT_SKIP, useEditableHost, useHunkBubble } from "./diffEditing";
+import { EditFailure } from "./EditableLiveDiff";
+import { useManuscriptEdit, useTextCellEdit, type ManuscriptEdit, type TextCellEdit } from "./proposalCellEdit";
 
 /*
   滚过去之后改动那一处离正文顶上留多少：`landing.ts` 的 `LANDING_TOP`（72）。~~本文件自己一个 `const LANDING_TOP = 72`~~——10-13 起世界观
@@ -20,8 +24,10 @@ import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
  * 色带对着一份并不存在的文本量坐标。何况「增」的那些字**根本不在当前正文里**，
  * 渲染出来的是第三份字符串，不是当前这份的装饰。所以预览期间整块换成这个组件。
  *
- * **它不可编辑。** 作者在预览里敲的字没有任何地方接得住——退出预览就没了，
- * 采纳走的又是 `ChangeApply` 里那份文本。与其让它看起来能改，不如根本不给。
+ * ~~**它不可编辑。** 作者在预览里敲的字没有任何地方接得住——退出预览就没了，
+ * 采纳走的又是 `ChangeApply` 里那份文本。与其让它看起来能改，不如根本不给。~~——作者 10-15 第 4 条起**能直接在上面改提议**：改的是这一条提议
+ * 顶上去的那一截（`useManuscriptEdit`；章纲 / 卷纲 / 资料正文整格就是那一格，`useTextCellEdit`），存进提议（`PATCH …/payload`），采纳写的就是
+ * 改过的那一份。改的不是正文：正文照旧只有采纳那一下才动。外面那几截锁着（不归这一条管），删掉的那几截不算字。显示旧版时照旧只读。
  *
  * **排版和正文读同一份**（`PlainTextManuscript` 的 `manuscriptLook`：「字」面板那六样——字体、字号、宽度、背景、首行缩进、段距），
  * 单个 `\n` 分段处也插同样的占位（`paragraphGapOffsets` / `paragraphGapStyle`）。差一档就穿帮：作者点开预览的瞬间整章换了字号、
@@ -35,12 +41,7 @@ import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
  * 在上、改后在下、中间隔一道段距；别的照旧逐字。~~整章一份 `diffChars`~~：过 4000² 整章放弃，作者那本书大半的章一进预览就是整章红删、
  * 整章绿增。
  */
-export function PreviewManuscript({
-  before,
-  after,
-  faint = false,
-  revealToken,
-}: {
+export function PreviewManuscript(props: {
   before: string;
   after: string;
   /** 画淡一档：这一条已经应用了，画的是它自己记下的前后两版（`markClass` 的 `faint`）。 */
@@ -54,11 +55,45 @@ export function PreviewManuscript({
    */
   revealToken?: number;
 }) {
+  // 能不能改、改哪一截：正文那两类认落点（`useManuscriptEdit`），整格的那几类（章纲、卷纲、资料正文）认这一格的字（`useTextCellEdit`）。
+  const region = useManuscriptEdit(props.after);
+  const cell = useTextCellEdit(props.after);
+  const edit = props.faint === true ? null : (region ?? cell);
+  // 换一条提议 / 一格就换一份手上的字（`key`），不把上一条没存完的字带到这一条上。
+  return <PreviewBody key={edit?.key ?? "read"} {...props} edit={edit} />;
+}
+
+function PreviewBody({
+  before,
+  after,
+  faint = false,
+  revealToken,
+  edit,
+}: {
+  before: string;
+  after: string;
+  faint?: boolean;
+  revealToken?: number;
+  edit: ManuscriptEdit | TextCellEdit | null;
+}) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const firstMarkRef = useRef<HTMLElement | null>(null);
   const handledRef = useRef<number | undefined>(undefined);
   const look = manuscriptLook(useAppearance());
-
+  /** 锁着的那两头（正文那两类：这一条管的那一截之外）；整格的那几类两头都是 0。 */
+  const head = edit !== null && "head" in edit ? edit.head : 0;
+  const tail = edit !== null && "head" in edit ? edit.tail : 0;
+  const prefix = after.slice(0, head);
+  const suffix = after.slice(after.length - tail);
+  const host = useEditableHost({
+    value: after,
+    enabled: edit !== null,
+    // 只收这一截里的改动：两头锁着的字被删、被改（选中一大片敲下去）就不收，整块照原样重画。
+    accept: (next) => next.length >= head + tail && next.startsWith(prefix) && next.endsWith(suffix),
+    onChange: (next) => edit?.save(next.slice(head, next.length - tail)),
+  });
+  const text = edit === null ? after : host.text;
+  const editing = edit !== null;
   /*
     滚到改动的第一处。
 
@@ -87,7 +122,31 @@ export function PreviewManuscript({
     alignInScroll(scroll, mark);
   }, [revealToken, before, after]);
 
-  const parts = laidParts(diffParagraphs(diffText(before, after)));
+  const paragraphs = diffParagraphs(diffText(before, text));
+  /*
+    作者自己改出来的那几截原位标红绿（作者 10-15 当面确认）：不套用「交错时先红后绿分开摆」（`laidWithAuthorEdits`）。位置换成整章「改后」里的。
+  */
+  const laid: LaidPart[] =
+    edit === null
+      ? laidParts(paragraphs)
+      : laidWithAuthorEdits(
+          paragraphs,
+          authorRanges(edit.ai, text.slice(head, text.length - tail)).map(([from, to]) => [from + head, to + head] as [number, number]),
+        );
+  /*
+    能改的时候在锁着的两头把片切开：每一片要么整片是这一条管的那一截、要么整片锁着（`locked`，挂 `EDIT_LOCKED`）。~~一片里面再套一层锁着的 `<span>`~~：
+    按片读字的地方（逐片的 `textContent`）会把套在里面那一段读两遍。
+  */
+  const parts = edit === null ? laid.map((part) => ({ ...part, locked: false })) : splitAtLocks(laid, head, text.length - tail);
+  const { hunks, of: hunkOf } = hunksOf(parts);
+  const bubble = useHunkBubble(
+    edit === null
+      ? null
+      : (index) => {
+          const hunk = hunks[index];
+          if (hunk !== undefined) host.replace(undoHunk(before, text, hunk));
+        },
+  );
   /** 第一块带颜色的字是第几块（对照那一段就是它的「原文」）。整章一处没改（`before === after`）时是 -1，那时也没得滚。 */
   const firstMark = parts.findIndex((part) => part.kind !== "same");
   /*
@@ -102,29 +161,65 @@ export function PreviewManuscript({
   const gapAt = paragraphGapOffsets(shownText(parts));
   let next = 0;
   let offset = 0;
+  /** 这一片在「改后」里从第几个字起（删掉的那几片不占「改后」的字）。 */
+  let afterAt = 0;
+  const lockEnd = text.length - tail;
+  /*
+    这一条管的那一截删光了：光标得有地方落——在那一截原来的位置上挂一颗锚（`host.anchor`，一个不算字的零宽空格）。只在空了的时候挂：平时挂着，读这一块
+    字的地方都会多读到一个看不见的字。
+  */
+  const regionEmpty = editing && lockEnd === head;
+  let anchored = false;
   const pieces = parts.map((part) => {
     const start = offset;
     offset += part.text.length;
-    const inside: ReactNode[] = [];
-    let from = 0;
+    const from0 = afterAt;
+    if (part.kind !== "removed") afterAt += part.text.length;
+    /* 一截字：能改的时候，加上的那几截里的换行记号不算字（`skip`）。删掉的那几片整片不算字，在外面那一层挂（`EDIT_SKIP`），里面不用再挂。 */
+    const chunk = (from: number, to: number): ReactNode =>
+      markNewlines(part.text.slice(from, to), part.kind, { keepBreak: part.side === "before", skip: editing && part.kind === "added" });
+    // 落在这一片里的段落占位（这一片里第几个字前面）：切点。
+    const gaps: number[] = [];
     while (next < gapAt.length && gapAt[next] < offset) {
-      const at = gapAt[next] - start;
-      if (at > from) inside.push(markNewlines(part.text.slice(from, at), part.kind, { keepBreak: part.side === "before" }));
-      inside.push(<span key={`gap-${gapAt[next]}`} data-paragraph-gap="" aria-hidden="true" style={look.gap} />);
-      from = at;
+      gaps.push(gapAt[next] - start);
       next += 1;
     }
-    inside.push(markNewlines(part.text.slice(from), part.kind, { keepBreak: part.side === "before" }));
+    const cuts = new Set(gaps.filter((gap) => gap > 0));
+    const inside: ReactNode[] = [];
+    const gapNode = (at: number) => (
+      <span key={`gap-${start + at}`} data-paragraph-gap="" aria-hidden="true" style={look.gap} {...(editing ? EDIT_SKIP : {})} />
+    );
+    if (gaps.includes(0)) inside.push(gapNode(0));
+    if (regionEmpty && !anchored && part.kind !== "removed" && from0 === head) {
+      inside.push(<Fragment key="anchor">{host.anchor}</Fragment>);
+      anchored = true;
+    }
+    let from = 0;
+    for (const cut of [...cuts].sort((x, y) => x - y)) {
+      inside.push(<Fragment key={`c-${from}`}>{chunk(from, cut)}</Fragment>);
+      if (gaps.includes(cut)) inside.push(gapNode(cut));
+      if (regionEmpty && !anchored && part.kind !== "removed" && from0 + cut === head) {
+        inside.push(<Fragment key="anchor">{host.anchor}</Fragment>);
+        anchored = true;
+      }
+      from = cut;
+    }
+    inside.push(<Fragment key={`c-${from}`}>{chunk(from, part.text.length)}</Fragment>);
     return inside;
   });
 
   return (
     <div ref={scrollRef} style={look.surface} className="relative min-h-0 flex-1 overflow-y-auto">
       <div style={look.column} className="mx-auto min-h-full px-14 pb-52 pt-7">
+        <EditFailure state={edit?.state ?? null} />
         <article
+          key={host.key}
+          {...host.props}
+          {...bubble.hostHandlers}
           aria-label="正文预览"
+          data-edit-state={edit?.state?.of}
           style={look.text}
-          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em]"
+          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none"
         >
           {parts.map((part, index) => (
             <Fragment key={index}>
@@ -132,20 +227,61 @@ export function PreviewManuscript({
                 整段对照时「原文」与「改后」之间隔一道段距：和正文段与段之间同一份（`manuscriptLook` 的 `--paragraph-gap`）。段里那几句
                 先红后绿不隔：原句紧跟改后那一句，就地在这一段的文字流里（作者 10-07）。
               */}
-              {part.side === "after" && part.block && <StackGap height="var(--paragraph-gap)" />}
+              {part.side === "after" && part.block && <StackGap height="var(--paragraph-gap)" skip={editing} />}
               <span
                 ref={index === firstMark ? firstMarkRef : undefined}
                 {...stackedSideProps(part)}
+                {...(editing && part.kind === "removed" ? EDIT_SKIP : {})}
+                {...(part.locked ? EDIT_LOCKED : {})}
                 data-faint={faint && part.kind !== "same" ? "" : undefined}
                 data-diff={part.kind === "same" ? undefined : part.kind}
+                data-hunk={editing ? (hunkOf[index] ?? undefined) : undefined}
                 className={markClass(part.kind, faint)}
               >
                 {pieces[index]}
               </span>
             </Fragment>
           ))}
+          {regionEmpty && !anchored && host.anchor}
         </article>
+        {bubble.bubble}
       </div>
     </div>
   );
+}
+
+/**
+ * 能改的时候在锁着的两头（「改后」里第 `head` 个字、第 `lockEnd` 个字）把片切开，每一片标上锁没锁：删掉的那几片不占「改后」的字，不切、不锁（它们整片
+ * 不算字）。拼回去和原来一字不差。
+ */
+function splitAtLocks(parts: readonly LaidPart[], head: number, lockEnd: number): (LaidPart & { locked: boolean })[] {
+  const out: (LaidPart & { locked: boolean })[] = [];
+  let at = 0;
+  for (const part of parts) {
+    if (part.kind === "removed") {
+      out.push({ ...part, locked: false });
+      continue;
+    }
+    const end = at + part.text.length;
+    /*
+      先红后绿的「改后」那一块不切（切了就是两块都叫「改后」，读屏念两遍）：碰到这一条管的那一截就整块不锁，改到那一截外面去的照旧被「只收这一截」挡回去
+      （`accept`）。整块都在外面才锁。
+    */
+    if (part.side !== null) {
+      out.push({ ...part, locked: end <= head || at >= lockEnd });
+      at = end;
+      continue;
+    }
+    const edges = [head, lockEnd].filter((edge) => edge > at && edge < end).map((edge) => edge - at);
+    let from = 0;
+    for (const cut of [...edges, part.text.length]) {
+      if (cut <= from) continue;
+      const a0 = at + from;
+      const a1 = at + cut;
+      out.push({ ...part, text: part.text.slice(from, cut), locked: a1 <= head || a0 >= lockEnd });
+      from = cut;
+    }
+    at = end;
+  }
+  return out;
 }

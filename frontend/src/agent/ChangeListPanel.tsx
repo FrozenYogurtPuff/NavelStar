@@ -3,6 +3,7 @@ import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
   getTombstone,
+  resetChangeItemPayload,
   revertChangeItem,
   setChangeItemStatus,
   type ChangeItemView,
@@ -63,6 +64,7 @@ import {
   type TogetherEnd,
 } from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
+import { aiPayloadOf, dropProposalEdit, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
 import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
@@ -720,6 +722,13 @@ type ItemActions = {
   refused: Readonly<Record<string, string>>;
   // ~~`edit: ItemEdit`~~：「改一改」从卡上撤了（作者 2026-10-11，见 `ItemRefine` 上头）。
   /**
+   * 作者在 diff 上直接改了、还没存上的那几条（作者 10-15 第 4 条，`proposalEdits.ts`）：「应用」按不下去——采纳写书用的是条目现在那一份，没存上的字
+   * 不在里面。存上了（卡重读回来）就又能按。
+   */
+  unsavedEdits: ReadonlySet<string>;
+  /** 恢复 AI 原稿（`POST …/payload/reset`，作者 10-15 第 4 条）。卡上那颗「恢复 AI 原稿」。 */
+  resetToAi: (item: ChangeItemView) => void;
+  /**
    * 「重新抽卡」（作者 2026-10-11；原「在此基础上继续修改」，L7）。`null` = 上层没接这条路，卡上不摆这个入口。
    */
   refine: ItemRefine | null;
@@ -1015,6 +1024,8 @@ function Item({
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
       : "";
   const busy = actions.busyId !== null;
+  /** 作者在 diff 上改的字还没存上：「应用」先按不下去（`ItemActions.unsavedEdits`）。 */
+  const editing = actions.unsavedEdits.has(item.id);
   const gap = cardGapNote(cardSpotOf(item), timePoint);
   /** 挪一拍有范围的节拍：采纳完它在列表上不会挪（按正文位置排），事先说一句（调度员 09-27）。 */
   const pinned = beatMoveNote(item.kind, item.payload as Record<string, unknown>, work);
@@ -1175,13 +1186,15 @@ function Item({
 
   const footer = (
     <>
+      <AuthorEditRow item={item} work={work} actions={actions} />
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {verdict.outcome === "ready" && (
           <>
             <button
               type="button"
               className={CARD_BUTTON}
-              disabled={busy}
+              disabled={busy || editing}
+              title={editing ? EDITING_TITLE : undefined}
               onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply }))}
             >
               应用
@@ -1214,7 +1227,8 @@ function Item({
               <button
                 type="button"
                 className={CARD_BUTTON}
-                disabled={busy}
+                disabled={busy || editing}
+                title={editing ? EDITING_TITLE : undefined}
                 onClick={stopRow(() => {
                   if (verdict.apply !== null) {
                     decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply });
@@ -1344,7 +1358,58 @@ function Item({
 function AuthorEdited({ item }: { item: ChangeItemView }) {
   if (!item.editedByAuthor) return null;
   return (
-    <span className="rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">作者已改</span>
+    <span data-author-edited="" className="rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
+      作者已改
+    </span>
+  );
+}
+
+/** 「应用」按不下去时悬停那一句：作者在 diff 上改的字还没存上。 */
+const EDITING_TITLE = "改的字还在存，存好再应用";
+
+/**
+ * 作者在 diff 上直接改过的那一条（作者 10-15 第 4 条：「当前提议卡片除了保留原本 ai 提议的原始内容备份外，用户可以直接在上面修改提议文本」）：卡上
+ * 一行「看 AI 原稿」（点开对照一下：书里现在的字对 AI 原来那一份，同卡上的画法）和「恢复 AI 原稿」（`POST …/payload/reset`）。卡上的 diff 本身照旧
+ * 画改过的那一份（条目现在的 payload）。10-11「改一改」改过、没存 AI 原稿的老条目说不出原稿（`aiPayloadOf` 是 `null`），不摆这一行。
+ */
+function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: WorkText; actions: ItemActions }) {
+  const [open, setOpen] = useState(false);
+  const ai = aiPayloadOf(item);
+  if (!item.editedByAuthor || ai === null) return null;
+  const aiVerdict = open ? assess({ ...item, payload: ai }, work) : null;
+  const faces =
+    aiVerdict !== null && (aiVerdict.outcome === "ready" || aiVerdict.outcome === "drifted") ? facesFromDetail(aiVerdict.detail) : null;
+  return (
+    <div data-author-edit-row="" className="mt-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={stopRow(() => setOpen(!open))}
+          className="text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+        >
+          {open ? "收起 AI 原稿" : "看 AI 原稿"}
+        </button>
+        <button
+          type="button"
+          disabled={actions.busyId !== null}
+          onClick={stopRow(() => actions.resetToAi(item))}
+          className="text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149] disabled:opacity-40"
+        >
+          恢复 AI 原稿
+        </button>
+      </div>
+      {open && (
+        <div data-ai-original="" className="mt-1.5 rounded-lg border border-dashed border-[#e2d7c8] bg-white/60 px-2.5 py-2">
+          <div className="mb-1 text-[11px] text-[#a0958a]">AI 原稿</div>
+          {faces !== null ? (
+            <CardFaces view={{ of: "faces", faces }} layoutKey={`${item.id}:ai`} faint={false} />
+          ) : (
+            <p className="text-[12px] leading-5 text-[#81766d]">AI 原稿对着书里现在的字已经定位不住了。</p>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1773,6 +1838,8 @@ function deckFacts(
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
     return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions) };
   }
+  // 作者改的字还没存上：胶囊上的「应用」同卡上那颗一起按不下去（见 `ItemActions.unsavedEdits`）。
+  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false };
   const verdict = assess(item, work);
   if ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null) {
     return { adopt: { kind: "adopt", apply: verdict.apply }, undoable: false };
@@ -2404,6 +2471,15 @@ export function ChangeListPanel({
    * 同一轮刚提、还没应用的新节点 / 新章……时，卡上写它的标题（还没应用），不说「书里没有的…」。判定一概不看那一格，整个面板都用这一份。
    */
   const work = useMemo(() => withPendingNames(bookWork, Object.values(itemsBySet).flat()), [bookWork, itemsBySet]);
+  /*
+    读回来一批就登记（作者 10-15 第 4 条，`proposalEdits.ts`）：主界面上画 diff 的那几格只拿得到 live 落点，要在上面改字得按条目 id 找到这一条（payload、
+    AI 原稿、是不是待处理）。
+  */
+  useEffect(() => {
+    rememberProposals(threadId, Object.values(itemsBySet).flat());
+  }, [threadId, itemsBySet]);
+  /** 主界面上改了、还没存上的那几条：「应用」按不下去（`ItemActions.unsavedEdits`）。 */
+  const unsavedEdits = useUnsavedProposalEdits();
   /** 手上这份清单是哪一次读回来的（`nextRead`）。和 `itemsBySet` 一起写。 */
   const [readAt, setReadAt] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
@@ -2870,6 +2946,16 @@ export function ChangeListPanel({
    * 这一笔担保。见 `STRANDED`。
    */
   const adopt = (item: ChangeItemView, apply: ChangeApply, batch: readonly string[] = [item.id]) => {
+    /*
+      作者在 diff 上改的字还没存上（`proposalEdits.ts`）：不采纳。卡上、胶囊上那颗「应用」这时本来就按不下去（`unsavedEdits`），这一道是兜底——
+      照条目现在那一份写进书，写的就不是作者看到的那一份。
+    */
+    if (unsavedEdits.has(item.id)) {
+      setRefused((prev) => ({ ...prev, [item.id]: "改的字还没存好，存好再应用。" }));
+      landed.current?.(false, "改的字还没存好");
+      landed.current = null;
+      return;
+    }
     setAdopting(item.id);
     setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
     setRefused((prev) => {
@@ -3027,8 +3113,32 @@ export function ChangeListPanel({
 
   /*
     ~~`edit`：就地改写（「改一改」）。一条 `PATCH …/payload`，回来的那一条就地换掉本地这一条、不重读~~——作者 2026-10-11 把「改一改」
-    从卡上撤了（并进「重新抽卡」，见 `ItemRefine` 上头）。后端那条 PATCH 和 `setChangeItemPayload` 留着，没有入口调它。
+    从卡上撤了（并进「重新抽卡」，见 `ItemRefine` 上头）。10-15 第 4 条起改字回到主界面上、直接在 diff 上改（`proposalEdits.ts`），存的还是
+    那一条 PATCH；卡上只留「作者改过」、看 AI 原稿、恢复 AI 原稿。
   */
+
+  /**
+   * 恢复 AI 原稿（`POST …/payload/reset`）：先扔掉主界面上还没存的那一份（那一下以后台为准），恢复完重读、叫一声（挂着的几张卡、live 的落点跟着
+   * 换回 AI 那一份）。没成就挂一句在卡上。
+   */
+  const resetToAi = (item: ChangeItemView) => {
+    dropProposalEdit(item.id);
+    void (async () => {
+      const result = await resetChangeItemPayload(item.id);
+      if (!result.ok) {
+        setRefused((prev) => ({ ...prev, [item.id]: `恢复 AI 原稿没成：${result.failure.detail}` }));
+        return;
+      }
+      setRefused((prev) => {
+        if (prev[item.id] === undefined) return prev;
+        const { [item.id]: _gone, ...rest } = prev;
+        return rest;
+      });
+      const reading = reload(afterWrite(true));
+      onDecision?.();
+      await reading;
+    })();
+  };
 
   /*
     **在提交阶段同步抄（`useLayoutEffect`），不等被动 effect。** ~~`useEffect`~~：按钮（「连同它依赖的那几条一起采纳」、胶囊上那一只）
@@ -3485,6 +3595,8 @@ export function ChangeListPanel({
     noPoint,
     unsaved,
     refused,
+    unsavedEdits,
+    resetToAi,
     refine,
     hands,
     cardHands: {
