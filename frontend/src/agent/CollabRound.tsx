@@ -601,11 +601,12 @@ export function CollabRound({
 
 /**
  * 右上角那一格：这一轮用的模型（`modelLabel`）。小一号、淡色；名字长（「选的 X · 实际 Y · 选 xhigh · 实发 high」）就折行、靠右，不截——
- * 退档那半句截掉了作者就又看不出来了。
+ * 退档那半句截掉了作者就又看不出来了。**一个词也要能断**（`overflow-wrap: anywhere`）：模型名常是一长串不带空格的
+ * （`function::scripted_response`、`claude-opus-4-8-20260101`），不断就把协作栏撑出横向滚动条（门槛 @ b94e8ac 侧栏 260 宽时红过）。
  */
 function ModelTag({ text }: { text: string }) {
   return (
-    <span data-round-model="" className="min-w-0 pb-1.5 text-right text-[11px] leading-4 text-[#b3a89c]">
+    <span data-round-model="" className="min-w-0 pb-1.5 text-right text-[11px] leading-4 text-[#b3a89c] [overflow-wrap:anywhere]">
       {text}
     </span>
   );
