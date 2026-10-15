@@ -349,36 +349,39 @@ test("live mode：浮窗打开，目录里新添的绿影、要删的红影、�
   const w = await openWideFloat(page);
   await row(w, "group:note").click();
 
-  // 进 live：第一条是改正文 → 浮窗里那张笔记开在一个标签页里，正文框画 diff、没有输入框。
-  await collab(page).getByRole("region", { name: "提议列表" }).page().getByRole("button", { name: "进入 live mode" }).click();
+  // 进 live，一条一条走到最后（四条都在「笔记」那一段；不按先后猜哪一条是哪一样）。走过的那几处照样画着（浅），记号都在。
+  await page.getByRole("button", { name: "进入 live mode" }).click();
+  const nav = page.getByRole("group", { name: "live mode 导航" });
+  const count = nav.locator("[data-live-count]");
+  await expect(count).toHaveText("1/4", { timeout: 15_000 });
+  for (const at of [2, 3, 4]) {
+    await expect(async () => {
+      if ((await count.textContent()) !== `${at}/4`) await nav.getByRole("button", { name: "下一处", exact: true }).click();
+      await expect(count).toHaveText(`${at}/4`, { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
+  }
+
+  // 改正文：浮窗里那张笔记开在一个标签页里，正文框只画 diff、没有输入框；目录里那一行「改动」。
   const body = w.locator("[data-live-note-body]");
   await expect(body).toBeVisible({ timeout: 15_000 });
   await expect(body.locator('[data-diff="added"]')).toContainText("两");
   await expect(body.locator('[data-diff="removed"]')).toContainText("一");
   await expect(w.getByRole("textbox", { name: "浮窗 · 笔记 · 正文" })).toHaveCount(0);
   await expect(row(w, `note:${NA}`)).toHaveAttribute("data-live-row", "changed");
-  await page.mouse.move(1430, 890);
-  await w.screenshot({ path: resolve(SHOTS, "live-1-edit.png"), animations: "disabled" });
-
-  // 往后走：删笔记 → 那一行罩红、名字划掉、行尾「要删掉」；这一条的红影在目录里，新添、挪的那几条照队列次序走过来时画浅。
-  const nav = page.getByRole("group", { name: "live mode 导航" });
-  await nav.getByRole("button", { name: "下一处" }).click();
+  // 删笔记：那一行罩红、名字划掉、行尾「要删掉」。
   await expect(row(w, `note:${NB}`)).toHaveAttribute("data-live-row", "removed");
   await expect(row(w, `note:${NB}`).locator("[data-live-tag]")).toHaveText("要删掉");
-  await w.screenshot({ path: resolve(SHOTS, "live-2-remove.png"), animations: "disabled" });
-
-  await nav.getByRole("button", { name: "下一处" }).click();
+  // 新建笔记：「灵感」那一层多一行绿影「提议新增」。
   const ghost = floatSidebar(w).locator('button[data-live-row="added"]', { hasText: "南市火情" });
   await expect(ghost).toBeVisible();
   await expect(ghost.locator("[data-live-tag]")).toHaveText("提议新增");
-
-  await nav.getByRole("button", { name: "下一处" }).click();
+  // 挪文件夹：原处「挪走」，要去的那一层「挪到这里」——看得出从哪到哪。
   await expect(row(w, `folder:note:${FB}`)).toHaveAttribute("data-live-row", "removed");
   await expect(row(w, `folder:note:${FB}`).locator("[data-live-tag]")).toHaveText("挪走");
   const moved = floatSidebar(w).locator('button[data-live-row="added"]', { hasText: "配角" });
   await expect(moved.locator("[data-live-tag]")).toHaveText("挪到这里");
   await page.mouse.move(1430, 890);
-  await w.screenshot({ path: resolve(SHOTS, "live-3-moves.png"), animations: "disabled" });
+  await w.screenshot({ path: resolve(SHOTS, "live-all.png"), animations: "disabled" });
 
   // 绿影那一行点不开（它还不在书里），书里一样都没变。
   const was = await saved(world);

@@ -1887,20 +1887,19 @@ function proposeCardExistenceSummary(
 /**
  * 笔记那一族（G 单，`propose_note`）。**按 `action` 分八句**，类名走 `named`（同卡上那一行抬头）：新建说第一行（笔记的名字就是它），改正文 / 删
  * 说是哪一张，挪说「从哪到哪」只说要去的那一层（原来在哪那一层卡上写着），文件夹同理。笔记、文件夹一律写名字，**查不到也不印 id**（作者
- * 10-15「删除一切莫名其妙出现的编号」）：说「书里没有的一条笔记 / 一个文件夹」。正文是内容，由变更清单完整显示，不进这一句。
+ * 10-15「删除一切莫名其妙出现的编号」）：说「书里没有的一条笔记 / 一个文件夹」（`cardLabel`）。正文是内容，由变更清单完整显示，不进这一句。
  */
 function proposeNoteSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
   const text = (key: string): string | null => (typeof args[key] === "string" && args[key] !== "" ? (args[key] as string) : null);
-  const labelOf = (key: string, kinds: readonly CardKind[], missing: string): string | null => {
+  // 名字照查得到的写；查不到、原值又像编号的说成「书里没有的一条笔记 / 一个文件夹」（`cardLabel` → `nameOr`，同本文件抬头那条规矩）。
+  const labelOf = (key: string, kinds: readonly CardKind[]): string | null => {
     const id = text(key);
-    if (id === null) return null;
-    const label = cardLabel(id, lookupCardLabel, kinds);
-    return label === id ? missing : label;
+    return id === null ? null : cardLabel(id, lookupCardLabel, kinds);
   };
-  const note = () => labelOf("id", NOTE_KINDS, "书里没有的一条笔记");
-  const folder = () => labelOf("id", NOTE_FOLDER_KINDS, "书里没有的一个文件夹");
+  const note = () => labelOf("id", NOTE_KINDS);
+  const folder = () => labelOf("id", NOTE_FOLDER_KINDS);
   /** 放进 / 挪去哪一层：不给就是最外层。 */
-  const into = (key: string) => labelOf(key, NOTE_FOLDER_KINDS, "书里没有的一个文件夹") ?? "最外层";
+  const into = (key: string) => labelOf(key, NOTE_FOLDER_KINDS) ?? "最外层";
   switch (args.action) {
     case "add": {
       const body = text("body");
@@ -1959,6 +1958,7 @@ function cardNoun(kinds: readonly CardKind[] | undefined): string {
   if (kinds === PLAN_NODE_KINDS) return "一个计划节点";
   if (kinds === MATERIAL_KINDS) return "一份参考资料";
   if (kinds === NOTE_KINDS) return "一条笔记";
+  if (kinds === NOTE_FOLDER_KINDS) return "一个文件夹";
   if (kinds === SETTING_CARD_KINDS) return "一张设定卡";
   return "一张卡";
 }

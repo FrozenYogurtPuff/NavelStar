@@ -158,8 +158,9 @@ type _MaterialCreateBodyKeys = Assert<
  * 建笔记（2026-09-29，N1）：只有 id 和正文——没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。键集合和
  * 必填集合都钉：后端 `NoteCreate.body` 有缺省值 `""`，生成器照样把它写成必填，**今天的事实是两格都得发**。
  * 笔记文件夹那一单（同日）多了一格 `folderId`：可以直接建在某个文件夹里；它是 `str | None = None`，真可选，不给就是最外层。
+ * G 单（10-15）又多两格真可选的 `createdAt` / `updatedAt`：只有撤回 AI 提议的「删笔记」时带（原样放回去，列表按最后修改时间排）；必填集合不变。
  */
-type _NoteCreateBodyKeys = Assert<Same<keyof NoteCreateBody, "id" | "body" | "folderId">>;
+type _NoteCreateBodyKeys = Assert<Same<keyof NoteCreateBody, "id" | "body" | "folderId" | "createdAt" | "updatedAt">>;
 type _NoteCreateBodyRequired = Assert<Same<RequiredKeys<NoteCreateBody>, "id" | "body">>;
 type _NoteFitsItsCreateBody = Assert<Note extends NoteCreateBody ? true : false>;
 /**

@@ -6606,19 +6606,74 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
-  // 笔记那 8 类（G 单）：正文里没有落点，live 落到笔记那一段（`liveTarget.ts`）。
-  ...(
-    [
-      ["note.add", assessNoteAdd],
-      ["note.edit", assessNoteEdit],
-      ["note.move", assessNoteMove],
-      ["note.remove", assessNoteRemove],
-      ["note.folder.add", assessNoteFolderAdd],
-      ["note.folder.rename", assessNoteFolderRename],
-      ["note.folder.move", assessNoteFolderMove],
-      ["note.folder.remove", assessNoteFolderRemove],
-    ] as const
-  ).map(([kind, assess]) => [kind, { shape: "record", assess, locate: locateNothing }] as [string, ChangeKindSpec]),
+  /*
+    笔记那 8 类（G 单）：正文里没有落点，live 落到浮窗里笔记那一组（`liveTarget.ts`）。**一类一行逐字写**，不用一张表 `map` 出来：后端两条
+    测试（`test_e2e_fixture.py`、`test_variant_lineages.py`）按字面数这张注册表里的类。
+  */
+  [
+    "note.add",
+    {
+      shape: "record",
+      assess: assessNoteAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "note.edit",
+    {
+      shape: "record",
+      assess: assessNoteEdit,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "note.move",
+    {
+      shape: "record",
+      assess: assessNoteMove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "note.remove",
+    {
+      shape: "record",
+      assess: assessNoteRemove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "note.folder.add",
+    {
+      shape: "record",
+      assess: assessNoteFolderAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "note.folder.rename",
+    {
+      shape: "record",
+      assess: assessNoteFolderRename,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "note.folder.move",
+    {
+      shape: "record",
+      assess: assessNoteFolderMove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "note.folder.remove",
+    {
+      shape: "record",
+      assess: assessNoteFolderRemove,
+      locate: locateNothing,
+    },
+  ],
   [
     "card.add",
     {

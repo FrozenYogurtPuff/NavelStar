@@ -53,6 +53,16 @@
     "add",
     "edit"
   ],
+  "propose_note": [
+    "add",
+    "edit",
+    "move",
+    "remove",
+    "add_folder",
+    "rename_folder",
+    "move_folder",
+    "remove_folder"
+  ],
   "propose_relation": [
     "add",
     "remove",

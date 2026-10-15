@@ -2339,6 +2339,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    */
   const ACTIONS: Record<string, readonly string[]> = {
     propose_material: ["add", "edit"],
+    // 笔记、笔记文件夹（G 单，作者 10-15）。
+    propose_note: ["add", "edit", "move", "remove", "add_folder", "rename_folder", "move_folder", "remove_folder"],
     // `set_value`、`propose_card` 的 `set_type`：作者 10-06 的设定卡分类那一单（`card.fields`）。
     propose_relation: ["add", "remove", "set_value"],
     propose_time_point: ["add", "move", "edit", "remove"],
@@ -2497,6 +2499,10 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     },
     propose_volume: {
       outline: "卷纲是内容，由变更清单完整显示。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    // 笔记（G 单）：正文只取第一行当名字进句子（新建那一支），整段由变更清单完整显示。
+    propose_note: {
       rationale: "理由是内容，不放进短摘要。",
     },
     propose_chapter: {

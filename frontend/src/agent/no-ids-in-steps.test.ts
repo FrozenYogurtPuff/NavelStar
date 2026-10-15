@@ -44,6 +44,8 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   volume_id: "id",
   after_id: "id",
   parent_id: "id",
+  // 笔记放进 / 挪进哪个文件夹（G 单，`propose_note`）。
+  folder_id: "id",
   line_id: "id",
   node_id: "id",
   ref_id: "id",
@@ -184,6 +186,8 @@ const SHAPED: Record<string, "auto" | (() => Record<string, unknown>[])> = {
   propose_card: "auto",
   propose_writing_rule: "auto",
   propose_material: "auto",
+  // 笔记、笔记文件夹（G 单）。
+  propose_note: "auto",
   propose_chapter: "auto",
   // `scope` 不在 `PROPOSE_ACTIONS` 里（它不是 action），两种各跑一份。
   propose_outline: () => [argsFor("propose_outline", undefined, "chapter"), argsFor("propose_outline", undefined, "volume")],
