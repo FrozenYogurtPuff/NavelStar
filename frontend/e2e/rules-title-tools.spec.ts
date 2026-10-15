@@ -246,32 +246,45 @@ test("live mode：改守则正文、删守则、改书名，各落到它平时�
   const count = nav.locator("[data-live-count]");
   await expect(count).toHaveText(/^1\/3$/, { timeout: 15_000 });
 
-  const seen = new Set<string>();
-  for (const at of [1, 2, 3]) {
-    await expect(async () => {
-      if ((await count.textContent()) !== `${at}/3`) {
-        // 落到守则那两条时 live 打开「项目设置」（守则在那一栏里），框盖住了 live 导航：先按 Esc 关掉（同作者要做的一样），再点下一处。
-        const settings = page.getByRole("dialog", { name: "项目设置" });
-        if (await settings.isVisible()) await page.keyboard.press("Escape");
-        await nav.getByRole("button", { name: "下一处", exact: true }).click();
-      }
-      await expect(count).toHaveText(`${at}/3`, { timeout: 1_000 });
-    }).toPass({ timeout: 15_000 });
-    // 落到哪儿就看那儿画的那一处（不按先后猜哪一条是哪一样）。
-    const edited = page.locator(`[data-rule-row="${RULE}"] [data-live-rule-text]`);
-    const removed = page.locator(`[data-rule-row="${PAUSED}"][data-live-mark="removed"]`, { hasText: "要删掉" });
-    const title = page.locator("[data-live-work-title]");
-    await expect(async () => {
-      // 逐字 diff 把删掉的、加上的字交错摆（「对话再多一点些」），整段里没有连着的「再多些」：拿掉标成删掉的那几段，剩下的就是改完的整句。
-      if ((await edited.count()) > 0 && (await afterText(edited.first())) === "e2e守则：对话再多些。") seen.add("edit");
-      if ((await removed.count()) > 0) seen.add("remove");
-      if ((await title.count()) > 0 && (await afterText(title.first())) === "e2e夜巡记") seen.add("title");
-      expect(seen.size).toBeGreaterThanOrEqual(at);
-    }).toPass({ timeout: 15_000 });
-    await page.mouse.move(2, 2);
-    await page.screenshot({ path: resolve(SHOTS, `live-${at}.png`), animations: "disabled" });
-  }
-  expect([...seen].sort()).toEqual(["edit", "remove", "title"]);
+  /*
+    框跟着 live 走、live 条点一下就生效（CONTROL 10-15）：落到守则那两条时开的是「项目设置」框，框开着时点 live 条上的「下一处 / 上一处 /
+    退出」**只点一下、不按 Esc**，就到了那一处——框里的下一条守则（框留着、换一行画），或者框关掉换了地方。~~先按 Esc 关框再翻~~：F 单那一版
+    照「点第一下只关了框」写的。这里每一步都只点一次、不包重试：包了重试，「要点两下」会被第二下悄悄补上。
+  */
+  const settings = page.getByRole("dialog", { name: "项目设置" });
+  const edited = page.locator(`[data-rule-row="${RULE}"] [data-live-rule-text]`);
+  const removed = page.locator(`[data-rule-row="${PAUSED}"][data-live-mark="removed"]`, { hasText: "要删掉" });
+  const title = page.locator("[data-live-work-title]");
+  const step = async (name: string, at: string) => {
+    await nav.getByRole("button", { name, exact: true }).click();
+    await expect(count).toHaveText(at);
+  };
+
+  // 1/3 改守则正文：框开着，那一条正文那一框画逐字 diff（拿掉删掉的几段，剩下的是改完的整句）。
+  await expect(settings).toBeVisible();
+  await expect.poll(() => afterText(edited.first())).toBe("e2e守则：对话再多些。");
+  await page.screenshot({ path: resolve(SHOTS, "live-1.png"), animations: "disabled" });
+
+  // 2/3 删守则：下一处也在框里——框留着，换到那一行画红。
+  await step("下一处", "2/3");
+  await expect(settings).toBeVisible();
+  await expect(removed).toBeVisible();
+  await page.screenshot({ path: resolve(SHOTS, "live-2.png"), animations: "disabled" });
+
+  // 3/3 改书名：不在框里——框关掉，顶栏书名画 diff。
+  await step("下一处", "3/3");
+  await expect(settings).toHaveCount(0);
+  await expect.poll(() => afterText(title.first())).toBe("e2e夜巡记");
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, "live-3.png"), animations: "disabled" });
+
+  // 往回一处：又落进框里，框重新打开；框开着时点「退出」，退出 live、框跟着收掉。
+  await step("上一处", "2/3");
+  await expect(settings).toBeVisible();
+  await nav.getByRole("button", { name: "退出 live mode", exact: true }).click();
+  await expect(nav).toHaveCount(0);
+  await expect(settings).toHaveCount(0);
+
   // 书里一样都没变。
   const now = await saved(world);
   expect(findRule(now, RULE)?.["text"]).toBe(RULE_TEXT);

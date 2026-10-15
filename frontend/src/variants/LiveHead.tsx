@@ -500,7 +500,8 @@ export function LiveBar() {
       data-live-fold={fold}
       role="group"
       aria-label="live mode 导航"
-      className={LIVE_BAR_LIVE_CLASS}
+      // 压着模态框的遮罩（`LAYER.liveBar`）：live 落进「项目设置」框时，这一行的按钮照样点一下就生效（CONTROL 10-15）。
+      className={`relative ${LAYER.liveBar} ${LIVE_BAR_LIVE_CLASS}`}
       style={{ backgroundColor: liveBarColor(tone) }}
     >
       {/*

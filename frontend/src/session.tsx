@@ -2322,6 +2322,12 @@ function SessionState({
    */
   const landAt = (place: LivePlace) => {
     /*
+      **框跟着 live 走**（CONTROL 10-15）：上一处落在「项目设置」框里（写作守则那几类），这一处不在框里，就把框收掉、照常换页；这一处还在框里
+      （下一条也是守则），框留着，换到那一行画（下面 `settings` 那一支）。只收 live 自己要求开的那一份（`settingsCategory`）；作者自己从
+      顶栏点开的那一份是壳组件的局部状态，不在这里。
+    */
+    if (place.page !== "settings") setSettingsCategory(null);
+    /*
       故事计划页那棵树（L5）。次序同创作页那一支：**先把压在合并器里的字发出去**，
       再落格子，最后才换页。
 
@@ -8493,6 +8499,8 @@ function SessionState({
       liveExit: () => {
         setLiveBatchNote(null);
         setLiveApplying(null);
+        // 退出 live：live 打开的「项目设置」框跟着收掉（框是为那一处开的；CONTROL 10-15 交 fe 定，报告写了）。作者自己开的那一份不动。
+        setSettingsCategory(null);
         runLive({ kind: "exit", now: Date.now() });
       },
       liveApplying,

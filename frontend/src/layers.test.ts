@@ -20,7 +20,7 @@ import { LAYER, PAGE_CEILING, type Layer } from "./layers";
 const SRC_ROOT = __dirname;
 const ts = createRequire(__filename)("typescript") as typeof TS;
 
-const ORDER: readonly Layer[] = ["dock", "float", "popup", "modal", "confirm", "drag"];
+const ORDER: readonly Layer[] = ["dock", "float", "popup", "modal", "liveBar", "confirm", "drag"];
 
 /** 一个 z 类名写的是几：`z-40` / `z-[35]` / `-z-10`。认不出来是 `null`。 */
 function zValue(token: string): number | null {
@@ -84,7 +84,7 @@ function layersIn(path: string): Found[] {
 }
 
 describe("页面上的层级（layers.ts）", () => {
-  it("从下到上：页面本身 < 常驻浮层 < 浮窗 < 弹层 < 模态框 < 确认框 / 选择框 < 拖动时跟手的", () => {
+  it("从下到上：页面本身 < 常驻浮层 < 浮窗 < 弹层 < 模态框 < live 里那一行 < 确认框 / 选择框 < 拖动时跟手的", () => {
     const ladder = ORDER.map((layer) => ({ layer, value: zValue(LAYER[layer]) }));
     for (const { layer, value } of ladder) expect(value, `LAYER.${layer} 认不出是几：${LAYER[layer]}`).not.toBeNull();
     // 常驻浮层要压得住页面里任何一格。

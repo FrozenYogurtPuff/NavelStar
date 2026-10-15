@@ -2435,6 +2435,32 @@ describe("写作守则", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
+  /*
+    框跟着 live 走（CONTROL 10-15）：下一处还在框里，框留着；不在框里，框收掉、照常换页；退出 live，live 开的框也收掉。作者自己从顶栏开的
+    那一份不归 live 管（`settingsOpen` 是壳组件的局部状态）。
+  */
+  it("框跟着 live 走：换到一条不在框里的（改章名），框收掉、照常落到那一处；再落回守则，框又打开", () => {
+    open("world");
+    pick(ruleItem());
+    expect(session().settingsCategory).toBe("rules");
+    pick(renameItem);
+    expect(session().settingsCategory).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "项目设置" })).toBeNull();
+    pick(ruleItem());
+    expect(session().settingsCategory).toBe("rules");
+    expect(screen.getByRole("dialog", { name: "项目设置" })).toBeInTheDocument();
+  });
+
+  it("退出 live：live 打开的框跟着收掉，人还停在原来那一页", () => {
+    open("plan");
+    pick(ruleItem());
+    expect(screen.getByRole("dialog", { name: "项目设置" })).toBeInTheDocument();
+    act(() => session().liveExit());
+    expect(session().settingsCategory).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "项目设置" })).toBeNull();
+    expect(session().surface).toBe("plan");
+  });
+
   it("那一栏里把新守则画成绿影，真实的守则一条没多", () => {
     open("world");
     const before = realRules();
