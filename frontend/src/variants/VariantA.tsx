@@ -1543,8 +1543,8 @@ function MaterialCard({
    * （照旧带着 `locked` 那道闸）。
    *
    * 按 `subject` 认这一份（`liveFieldsOf`）：侧栏那一条说的可能是另一份资料，认不住就会把别的资料的 diff 画在这一份上。
-   * 标题那一格今天没有哪一类提议会改（参考资料只有 `material.add` / `material.edit`，后者只收正文和何时参考），照同一个办法接着，
-   * 哪天有了不用再补。
+   * ~~标题那一格今天没有哪一类提议会改（参考资料只有 `material.add` / `material.edit`，后者只收正文和何时参考），照同一个办法接着，
+   * 哪天有了不用再补。~~ H 单（10-15）起 `material.edit` 收标题，这一格就是它的落点。
    */
   const live = liveFieldsOf(session.liveLayers, material.id);
   const liveOf = (key: string) => live.find((one) => one.key === key) ?? null;

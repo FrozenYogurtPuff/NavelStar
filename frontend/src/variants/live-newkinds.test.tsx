@@ -395,3 +395,41 @@ describe("live · 本轮走过的那几行挂 data-live-faint，正看着的不�
     expect(row("t2")).toHaveAttribute("data-live-faint", "");
   });
 });
+
+/**
+ * 节拍改一格（H 单 `beat.fields`）：落到那一章、那一拍那一行。颜色就显示在这一行（行头那颗点）——改色只画 diff：那颗能点的不画，换成前后两颗，
+ * 行尾也不再多一句「改动」；「跟着正文长」这一行不显示，只靠底色和「改动」说这一拍被动了。
+ */
+describe("live · 节拍改一格画在章树那一拍上", () => {
+  const beatNow = (id: string) => {
+    const found = session().planWork.chapters.flatMap((chapter) => chapter.beats).find((one) => one.id === id);
+    if (found === undefined) throw new Error(`夹具坏了：没有节拍 ${id}`);
+    return found;
+  };
+  const row = (id: string) => document.querySelector<HTMLElement>(`[data-beat-row="${id}"]`);
+  const fields = (id: string, beatId: string, before: Record<string, unknown>, after: Record<string, unknown>) =>
+    item(id, { kind: "beat.fields", target: { beatId }, payload: { beatId, before, after }, base: { chapterId: "c3", before } });
+
+  it("改色：行头换成前后两颗点（旧的、新的），能点的那颗不在，不写「改动」", async () => {
+    await open();
+    const was = beatNow("b6").color;
+    queue([fields("bc", "b6", { color: was }, { color: "#d4679a" })]);
+    await waitFor(() => expect(row("b6")).toHaveAttribute("data-live-mark", "changed"));
+    const dots = row("b6")!.querySelector("[data-live-beat-color]");
+    expect(dots, "行头没画颜色的前后").not.toBeNull();
+    expect(dots!.querySelector('[data-diff="removed"]')).toHaveAttribute("title", `原来的颜色 ${was}`);
+    expect(dots!.querySelector('[data-diff="added"]')).toHaveAttribute("title", "改成的颜色 #d4679a");
+    expect(screen.queryByRole("button", { name: "更改节拍「南市火光」颜色" })).toBeNull();
+    expect(within(row("b6")!).queryByText("改动")).toBeNull();
+  });
+
+  it("改「跟着正文长」：这一行不显示它，只有底色和「改动」；行头那颗点照旧", async () => {
+    await open();
+    const was = beatNow("b6").tailFollowing;
+    queue([fields("bt", "b6", { tailFollowing: was }, { tailFollowing: !was })]);
+    await waitFor(() => expect(row("b6")).toHaveAttribute("data-live-mark", "changed"));
+    expect(within(row("b6")!).getByText("改动")).toBeInTheDocument();
+    expect(row("b6")!.querySelector("[data-live-beat-color]")).toBeNull();
+    expect(screen.getByRole("button", { name: "更改节拍「南市火光」颜色" })).toBeInTheDocument();
+  });
+});

@@ -298,10 +298,11 @@ function oneShadowOf(
     if (paint.pinned === true) return pinnedShadow(paint.subject, paint.from, group);
     const shadow = fieldsShadow(paint.subject, paint.before, paint.after, paint.from, paint.to, group, nameOf);
     const marked = shadow.rows[paint.subject];
-    if (paint.dissolve === true && marked?.of === "removed") {
-      return { ...shadow, rows: { ...shadow.rows, [paint.subject]: { ...marked, dissolved: true } } };
-    }
-    return withGhostExtras(shadow, paint);
+    const tagged =
+      paint.dissolve === true && marked?.of === "removed"
+        ? { ...shadow, rows: { ...shadow.rows, [paint.subject]: { ...marked, dissolved: true as const } } }
+        : shadow;
+    return withGhostExtras(tagged, paint);
   }
   // 正文那两类（`manuscript`）和一整格字那两类（`value`）不落在列表上。
   return { rows: {}, ghosts: [] };

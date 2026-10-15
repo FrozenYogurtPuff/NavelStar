@@ -29,6 +29,7 @@ import {
   removeTimeSubtree,
   moveTimeNode,
   dissolveTimeFolder,
+  regroupTimeFolder,
   timeNodesInFolder,
   timePointsOf,
   timeOrder,
@@ -1499,6 +1500,56 @@ describe("dissolveTimeFolder", () => {
   it("does not touch a point", () => {
     const nodes = [tnode({ id: "a" })];
     expect(dissolveTimeFolder(nodes, "a")).toEqual(nodes);
+  });
+});
+
+/*
+  H 单：撤回「时间分组解散」。解散再放回，层级、先后、名字和说明都和解散之前一样（后端 `POST /time-nodes/{id}/regroup` 同一件事）；前提不满足
+  原样交回，会话那一层就不发请求。
+*/
+describe("regroupTimeFolder", () => {
+  const nested = () => [
+    tnode({ id: "before", position: 0 }),
+    tnode({ id: "outer", kind: "folder", position: 1 }),
+    tnode({ id: "x", parentId: "outer", position: 0 }),
+    tnode({ id: "f1", kind: "folder", parentId: "outer", position: 1, title: "卷一", description: "夜试那几天。" }),
+    tnode({ id: "a", parentId: "f1", position: 0 }),
+    tnode({ id: "b", parentId: "f1", position: 1 }),
+    tnode({ id: "y", parentId: "outer", position: 2 }),
+    tnode({ id: "after", position: 2 }),
+  ];
+  const spec = { folderId: "f1", parentId: "outer", position: 1, title: "卷一", description: "夜试那几天。", childIds: ["a", "b"] };
+  const sorted = (nodes: readonly TimeNode[]) => [...nodes].sort((p, q) => p.id.localeCompare(q.id));
+
+  it("puts the folder back where it was, with its children in order (dissolve, then regroup = before)", () => {
+    const dissolved = dissolveTimeFolder(nested(), "f1");
+    expect(treeOf(dissolved)).toEqual(["0:before", "0:outer", "1:x", "1:a", "1:b", "1:y", "0:after"]);
+    const back = regroupTimeFolder(dissolved, spec);
+    expect(treeOf(back)).toEqual(["0:before", "0:outer", "1:x", "1:f1", "2:a", "2:b", "1:y", "0:after"]);
+    expect(sorted(back)).toEqual(sorted(nested()));
+  });
+
+  it("at the top level too", () => {
+    const top = [
+      tnode({ id: "f1", kind: "folder", position: 0, title: "卷一" }),
+      tnode({ id: "a", parentId: "f1", position: 0 }),
+      tnode({ id: "b", position: 1 }),
+    ];
+    const back = regroupTimeFolder(dissolveTimeFolder(top, "f1"), { ...spec, parentId: null, position: 0, description: "", childIds: ["a"] });
+    expect(sorted(back)).toEqual(sorted(top));
+  });
+
+  it("hands the nodes back untouched when the children moved on or the id is taken", () => {
+    const dissolved = dissolveTimeFolder(nested(), "f1");
+    // 先后变了（b 挪到 a 前面）。
+    const swapped = dissolved.map((item) =>
+      item.id === "a" ? { ...item, position: 2 } : item.id === "b" ? { ...item, position: 1 } : item,
+    );
+    expect(regroupTimeFolder(swapped, spec)).toEqual(swapped);
+    // 不从那一格起（前面又插了一个）。
+    expect(regroupTimeFolder(dissolved, { ...spec, position: 0 })).toEqual(dissolved);
+    // 那个 id 已经有了。
+    expect(regroupTimeFolder(nested(), spec)).toEqual(nested());
   });
 });
 

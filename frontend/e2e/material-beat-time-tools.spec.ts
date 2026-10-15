@@ -56,6 +56,18 @@ async function post(world: World, route: string, body: JsonObject) {
   expect(response.ok, `${route} ${await response.text()}`).toBe(true);
 }
 
+/*
+  样书 c3 最后一个有范围的节拍 b6「南市火光」本来就开着「接着写」，提「开」是改完和现在一样、后端拒。提「开」那一条先走作者改节拍那一个接口把它关掉。
+*/
+async function tailOff(world: World) {
+  const response = await fetch(`${world.baseURL}/api/beats/b6`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tailFollowing: false }),
+  });
+  expect(response.ok, await response.text()).toBe(true);
+}
+
 async function seedMaterial(world: World) {
   await post(world, "/materials", { id: DOOMED_MATERIAL, position: 2, title: "e2e要删的资料", useWhen: "e2e 删除验收时", body: "删了撤回要一样不少地放回。" });
 }
@@ -115,8 +127,12 @@ async function timelineRow(page: Page, id: string): Promise<Locator> {
 
 async function beatRow(page: Page, chapter: string, id: string): Promise<Locator> {
   await page.getByRole("button", { name: "创作", exact: true }).click();
-  await page.getByRole("complementary").first().getByText(chapter, { exact: true }).click();
-  return page.locator(`[data-beat-row="${id}"]`).first();
+  const name = page.getByRole("complementary").first().getByText(chapter, { exact: true });
+  await expect(name).toBeVisible();
+  const row = page.locator(`[data-beat-row="${id}"]`).first();
+  // 打开对话时点过的那一章（`openConversation` 点的是「青绫纸」）本来就展开着，再点一下是收起来：那一拍不在才点。
+  if (!(await row.isVisible())) await name.click();
+  return row;
 }
 
 type Case = {
@@ -196,13 +212,25 @@ const CASES: readonly Case[] = [
     },
   },
   {
-    name: "节拍跟着正文长",
+    name: "节拍开「接着写」（这一章最后一个有范围的那一拍）",
     kind: "beat.fields",
     tool: "propose_beat",
     args: { action: "set_tail_following", id: "b6", tail_following: true },
     title: "南市火光",
+    seed: tailOff,
     landed: async (page, work) => {
       expect(beatOf(work, "b6")?.["tailFollowing"]).toBe(true);
+      await expect(await beatRow(page, "青绫纸", "b6")).toBeVisible();
+    },
+  },
+  {
+    name: "节拍关「接着写」",
+    kind: "beat.fields",
+    tool: "propose_beat",
+    args: { action: "set_tail_following", id: "b6", tail_following: false },
+    title: "南市火光",
+    landed: async (page, work) => {
+      expect(beatOf(work, "b6")?.["tailFollowing"]).toBe(false);
       await expect(await beatRow(page, "青绫纸", "b6")).toBeVisible();
     },
   },
@@ -243,7 +271,7 @@ test.beforeAll(async () => {
   await mkdir(SHOTS, { recursive: true });
 });
 
-for (const one of CASES) {
+for (const [index, one] of CASES.entries()) {
   test(`${one.name}：卡上点「应用」→ 平时看它的地方看得到、作品变了 → 撤回 → 逐字段回到原样`, async ({ page, world }) => {
     test.setTimeout(120_000);
     await one.seed?.(world);
@@ -263,7 +291,7 @@ for (const one of CASES) {
     await applyCard(page, one.kind);
     await one.landed(page, await saved(world));
     await page.mouse.move(2, 2);
-    await page.screenshot({ path: resolve(SHOTS, `${one.kind}-${one.args["action"]}-applied.png`), animations: "disabled" });
+    await page.screenshot({ path: resolve(SHOTS, `${index + 1}-${one.kind}-${one.args["action"]}-applied.png`), animations: "disabled" });
 
     await page.getByRole("button", { name: "创作", exact: true }).click();
     await undoCard(page, one.kind);

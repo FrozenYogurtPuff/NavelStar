@@ -1949,39 +1949,27 @@ describe("资料卡上的影子", () => {
  * 列表应该只显示标题与何时参考的diff。正文部分要显示正文的diff。并且不管是文本框（缩小）情况还是放大正文全屏情况，都应该有diff
  * 显示。」
  *
- * 一条同时改了标题、何时参考、正文的提议。**参考资料今天没有哪一类提议会改标题**（`material.edit` 只收正文和何时参考），所以从
- * 真的那一份落点（`liveTargetOf`）上补一格标题——画的那一层只认 `paint` 里有哪几格，不认是哪一类。
+ * 一条同时改了标题、何时参考、正文的提议。~~**参考资料今天没有哪一类提议会改标题**（`material.edit` 只收正文和何时参考），所以从
+ * 真的那一份落点（`liveTargetOf`）上补一格标题——画的那一层只认 `paint` 里有哪几格，不认是哪一类。~~ H 单（10-15）起 `material.edit`
+ * 收标题，三格走真的判定层（`targetOf`）：补出来的那一格比真回包多一格，判定层哪天不交标题这一格，这里照样绿。
  */
 describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
   const BODY = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。";
   const NEW_BODY = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。\n\n夜禁：鼓声绝，止行人。\n\n文官私第，非诏不得入。";
   const USE_WHEN = "写值夜程序、报火旧例";
   const NEW_USE_WHEN = "写值夜程序、报火旧例与失火追责";
-  const twoFields = () =>
-    item({
-      id: "me3",
-      kind: "material.edit",
-      target: { id: "m1" },
-      payload: {
-        materialId: "m1",
-        before: { body: BODY, useWhen: USE_WHEN },
-        after: { body: NEW_BODY, useWhen: NEW_USE_WHEN },
-      },
-      base: { exists: true, before: { body: BODY, useWhen: USE_WHEN } },
-    });
-  /** 三格：真的那两格之外补一格标题（理由见这一族抬头）。 */
+  /** 三格：标题、何时参考、正文一起改（H 单起 `material.edit` 收标题；~~真的那两格之外补一格标题~~，理由见这一族抬头）。 */
   function threeFields(): LiveTarget {
-    const target = targetOf(twoFields());
-    const paint = target.paint;
-    if (paint.of !== "fields") throw new Error("夹具坏了：参考资料修改不是 fields 那一族");
-    return {
-      ...target,
-      paint: {
-        ...paint,
-        before: { title: { label: "标题", value: "唐代巡夜职掌摘录" }, ...paint.before },
-        after: { title: { label: "标题", value: "唐代巡夜职掌辑录" }, ...paint.after },
-      },
-    };
+    const before = { title: "唐代巡夜职掌摘录", body: BODY, useWhen: USE_WHEN };
+    return targetOf(
+      item({
+        id: "me6",
+        kind: "material.edit",
+        target: { id: "m1" },
+        payload: { materialId: "m1", before, after: { title: "唐代巡夜职掌辑录", body: NEW_BODY, useWhen: NEW_USE_WHEN } },
+        base: { exists: true, before },
+      }),
+    );
   }
   const pickThree = () => act(() => session().toggleChangePreview(threeFields()));
   /** 左栏那一行（按资料 id 认）。 */

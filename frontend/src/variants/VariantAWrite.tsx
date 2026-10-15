@@ -1538,6 +1538,11 @@ function StructureTree({
                         const active = session.beatId === beat.id;
                         /** 这一拍上要画什么（没有影子就是 undefined）。 */
                         const beatMark = beatShadow.rows[beat.id];
+                        /*
+                          改色那一条（H 单 `beat.fields`）：颜色就显示在这一行（行头那颗点），改的那一格只画 diff——那颗能点的不画，换成前后两颗
+                          （旧的淡、红圈，新的绿圈），行尾也就不再多一句「改动」。「跟着正文长」这一行不显示，照旧只靠底色和「改动」。
+                        */
+                        const colorDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "color") : undefined;
                         const editing = editingBeatId === beat.id;
                         const color = beat.color;
                         const range = beat.range;
@@ -1602,6 +1607,22 @@ function StructureTree({
                               setEditingTitle(beat.title);
                             }}
                           >
+                            {colorDiff !== undefined ? (
+                              <span data-live-beat-color="" className="flex shrink-0 items-center gap-1">
+                                <span
+                                  data-diff="removed"
+                                  title={`原来的颜色 ${colorDiff.before}`}
+                                  className="h-2.5 w-2.5 rounded-full opacity-45 ring-2 ring-[#9c4c4c]/45"
+                                  style={{ background: colorDiff.before }}
+                                />
+                                <span
+                                  data-diff="added"
+                                  title={`改成的颜色 ${colorDiff.after}`}
+                                  className="h-2.5 w-2.5 rounded-full ring-2 ring-[#2f6b41]/45"
+                                  style={{ background: colorDiff.after }}
+                                />
+                              </span>
+                            ) : (
                             <button
                               type="button"
                               aria-label={`更改节拍「${beat.title}」颜色`}
@@ -1619,6 +1640,7 @@ function StructureTree({
                                 );
                               }}
                             />
+                            )}
                             {editing ? (
                               <input
                                 ref={titleInputRef}
@@ -1674,9 +1696,9 @@ function StructureTree({
                               占位是 `aria-hidden` 的空 `<span>`：屏幕上什么都没有，
                               读屏器那边也不多报一格。
                             */}
-                            {(liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title"])) !== undefined && (
+                            {(liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title", "color"])) !== undefined && (
                               <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
-                                {liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title"])}
+                                {liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title", "color"])}
                               </span>
                             )}
                             <span className="ml-auto flex shrink-0 items-center gap-1 pr-2.5">

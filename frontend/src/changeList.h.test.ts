@@ -264,6 +264,11 @@ describe("H 单 · 判定与卡面", () => {
     expect(shown(assess(ITEMS.folderAdd("f1", null), work())).after).toEqual({ title: "卷二", parentId: "卷一", afterId: "最前面" });
     expect(assess(ITEMS.folderAdd("t1", null), work()).outcome).toBe("missing");
     expect(assess(ITEMS.folderAdd(null, "t2"), work()).outcome).toBe("missing");
+    // 查不到、原值像编号（后端铸的 ULID）：说「书里没有的一个分组 / 一个时间点」，不印编号，~~「书里没有的一样东西」~~（缺省那一档）。
+    const gone = "01M4XG9MBKXHPRZTNFA493F7GG";
+    const lost = assess(ITEMS.folderAdd(gone, gone), work());
+    expect(lost.outcome).toBe("missing");
+    expect(shown(lost).after).toEqual({ title: "卷二", parentId: "书里没有的一个分组", afterId: "书里没有的一个时间点" });
     expect(cardTitle(ITEMS.folderAdd(), work())).toBe("时间分组新增：卷二");
   });
 

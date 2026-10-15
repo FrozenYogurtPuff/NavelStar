@@ -3478,6 +3478,11 @@ export function withPendingNames(work: WorkText, items: readonly ChangeItemView[
 
 /** 稿子那一族存 id 的那几格，查不到时说成「书里没有的〈它〉」的那个〈它〉（照 `RECORD_ID_LOOKUP` / `RECORD_ID_LOOKUP_BY_KIND` 那两张表）。 */
 function recordIdNoun(kind: string, key: string): string {
+  // 新建时间轴分组（H 单）：放在哪个分组底下、排在哪个时间点 / 分组后面（同一层里两种都有，说「时间点」，同时间点新增那一族的说法）。
+  if (kind === "time.folder.add") {
+    if (key === "parentId") return "一个分组";
+    if (key === "afterId") return "一个时间点";
+  }
   if (key === "afterId") {
     if (kind.startsWith("chapter.")) return "一章";
     if (kind.startsWith("beat.")) return "一个节拍";
