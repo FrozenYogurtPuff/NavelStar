@@ -112,6 +112,14 @@ def _note(state: BookState, note_id: object, fallback_body: str | None) -> str |
     return _named("笔记", first_line(fallback_body) or "新笔记")
 
 
+def _writing_rule(state: BookState, rule_id: object, fallback_text: str | None) -> str | None:
+    """一条写作守则：名字是正文第一行（同面板），按现在的书翻；书里没有了（删的那一条，F 单）用提议那一刻记下的正文。"""
+    item = state.items["writingRule"].get(str(rule_id)) if rule_id is not None else None
+    if item is not None:
+        return _named("写作守则", item.name)
+    return None if fallback_text is None else _named("写作守则", fallback_text)
+
+
 def _aspect(subject: str | None, aspect: str) -> str | None:
     """「卷「X」卷纲」：名字后面接动的是哪一格。"""
     return None if subject is None else subject + aspect
@@ -126,8 +134,9 @@ def _new(word: str, key: str = "title") -> Subject:
     return lambda target, payload, base, state: _named(f"新{word}", _str(payload, key) or "")
 
 
-# ~~四十七类~~ ~~五十五类~~ ~~六十类~~ ~~六十五类~~ 六十六类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类，D 单加了设定卡分类那五类，H 单加了参考资料
-# 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类，E 单加了删概念卡；`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
+# ~~四十七类~~ ~~五十五类~~ ~~六十类~~ ~~六十五类~~ ~~六十六类~~ 六十九类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类，D 单加了设定卡分类那五类，H 单加了
+# 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类，E 单加了删概念卡，F 单加了写作守则改一格 / 删、改书名那三类；`contracts/proposal-payloads.json`
+# 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
 # （`agent_tools.py` 的 `propose_*`）：正文、章纲是 snake_case 的 `chapter_id`，结构那几类是 camelCase。
 SUBJECTS: dict[str, Subject] = {
     "text.replace": lambda t, p, b, s: _chapter(s, t.get("chapter_id"), "正文"),
@@ -220,6 +229,14 @@ SUBJECTS: dict[str, Subject] = {
     ),
     "time.folder.add": _new("分组"),
     "time.folder.dissolve": lambda t, p, b, s: _existing(s, "timeNode", "分组", t.get("folderId"), _str(b, "title")),
+    # 写作守则改字 / 停用启用 / 删、改书名（F 单，10-15）。守则的名字是正文第一行（同面板），按现在的书翻，删了的用提议那一刻记下的正文
+    # （`base.text`）；改的说是哪一样（正文 / 停用 / 启用）。书名就叫「书名」。
+    "writing.rule.edit": lambda t, p, b, s: _aspect(
+        _writing_rule(s, t.get("ruleId"), _str(b, "text")),
+        "正文" if "enabled" not in _mapping(p.get("after")) else "启用" if _mapping(p.get("after"))["enabled"] else "停用",
+    ),
+    "writing.rule.remove": lambda t, p, b, s: _writing_rule(s, t.get("ruleId"), _str(b, "text")),
+    "work.title": lambda t, p, b, s: "书名",
 }
 
 

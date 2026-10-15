@@ -80,8 +80,9 @@ def test_every_proposal_tool_runs_alone_and_no_other_tool_does() -> None:
     agent_module._agent = None
     tools = agent_module._get_agent()._function_toolset.tools
     proposals = {name for name in tools if name.startswith("propose_")}
-    # ~~15~~：10-15 G 单加了 propose_note（笔记、笔记文件夹），同样 sequential；~~16~~：D 单加了 propose_card_category（设定卡的分类）。
-    assert len(proposals) == 17
+    # ~~15~~：10-15 G 单加了 propose_note（笔记、笔记文件夹），同样 sequential；~~16~~：D 单加了 propose_card_category（设定卡的分类）；
+    # ~~17~~：F 单加了 propose_work_title（改书名）。
+    assert len(proposals) == 18
     # 另加 decide_proposals（照作者的话采纳 / 拒绝之前的提议，作者 10-11）：它不记清单，但要当栅栏——同一次回复里排在它后面的工具等它
     # 回来（采纳写进作品之后）才跑（`test_decide_proposals.py` 录过一次先后）。别的读工具照旧并排跑。
     assert {name for name, tool in tools.items() if tool.sequential} == proposals | {"decide_proposals"}

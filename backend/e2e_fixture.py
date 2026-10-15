@@ -380,6 +380,20 @@ TIME_FOLDER_ADD_PARENT_ID = "sf4"
 # 不碰别的样例占着的 k1–k5、rel1 / rel2：删 k1 会连带删掉「关系删除」那一条指着的 rel1。
 T11_DOOMED_CONCEPT_ID = "01M3T110000000000000000CC0"
 T11_DOOMED_RELATION_ID = "01M3T110000000000000000CC1"
+# 写作守则改字 / 删、改书名（F 单，10-15）：样例书里一条守则都没有，create_all_kinds_fixture 先建两条（同上面那几样），时间写死，各落各的：
+# - 要删的那一条是**停用的**、排在前面（建的时间早）：删了撤回要一样不少地放回——同 id、同正文、停用、同两个时间，回到要改的那一条前面；
+# - 要改的那一条启用、排在后面：改正文。
+# 改书名落在样例的书名（巡夜录）上。
+RULE_TO_REMOVE_ID = "01M3T110000000000000000WR0"
+RULE_TO_EDIT_ID = "01M3T110000000000000000WR1"
+ALL_KINDS_RULES: tuple[dict[str, Any], ...] = (
+    {"id": RULE_TO_REMOVE_ID, "text": "T11要删的守则：停用着，删了撤回要原样放回。", "enabled": False,
+     "createdAt": "2026-10-15T00:00:00.000001Z", "updatedAt": "2026-10-15T00:00:01.000001Z"},
+    {"id": RULE_TO_EDIT_ID, "text": "T11要改的守则：对白不加引号。", "enabled": True,
+     "createdAt": "2026-10-15T00:00:02.000001Z", "updatedAt": "2026-10-15T00:00:02.000001Z"},
+)
+RULE_EDITED_TEXT = "T11要改的守则：对白一律加引号。"
+WORK_NEW_TITLE = "T11巡夜录（新）"
 
 
 def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -740,6 +754,15 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "id": TIME_FOLDER_TO_DISSOLVE_ID, "parent_id": None, "after_id": None, "title": None, "description": None,
             "rationale": "T11 各类夹具",
         }},
+        # 写作守则改正文 / 删、改书名（F 单，10-15）：落在 create_all_kinds_fixture 先建好的那两条守则、样例的书名上（见 `ALL_KINDS_RULES`
+        # 上那一段）。停用 / 启用和改正文同一类（`writing.rule.edit`），同一轮放两条会合成一行，这里只放改正文那一条。
+        {"tool": "propose_writing_rule", "kind": "writing.rule.edit", "args": {
+            "action": "edit", "id": RULE_TO_EDIT_ID, "text": RULE_EDITED_TEXT, "enabled": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_writing_rule", "kind": "writing.rule.remove", "args": {
+            "action": "remove", "id": RULE_TO_REMOVE_ID, "text": None, "enabled": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_work_title", "kind": "work.title", "args": {"title": WORK_NEW_TITLE, "rationale": "T11 各类夹具"}},
     ]
 
 
@@ -826,6 +849,15 @@ def create_all_kinds_fixture(
             create_time_node(
                 resolved_package, node_id=child["id"], kind="point", parent_id=TIME_FOLDER_TO_DISSOLVE_ID, position=index,
                 title=child["title"], description=child["description"],
+            )
+    # 写作守则那两类要的两条（F 单）：照作者界面那条写法（`POST /writing-rules`），时间写死，先后不靠「建得快慢」。
+    from .writing_rules import create_writing_rule
+    existing_rules = {rule.get("id") for rule in work.get("writingRules", [])}
+    for rule in ALL_KINDS_RULES:
+        if rule["id"] not in existing_rules:
+            create_writing_rule(
+                str(resolved_package), rule["text"], rule["id"],
+                enabled=rule["enabled"], created_at=rule["createdAt"], updated_at=rule["updatedAt"],
             )
     faction = next((item for item in work.get("cardCategories", []) if item.get("kind") == "concept" and item.get("name") == "势力"), None)
     if faction is not None and not any(field.get("id") == FACTION_BASE_FIELD_ID for field in faction.get("fields", [])):

@@ -419,13 +419,24 @@ class TimeNodeRegroup(StrictRequest):
 
 
 class WritingRuleCreate(StrictRequest):
+    """建一条写作守则。~~启用、时间都由后端记~~：撤回 AI 提议的「删守则」要一样不少地放回（F 单，作者 10-15）——同启用、同建的时间、
+    同最后改的时间（守则按建的时间排，记成现在它就跑到最后去了）。所以多三格可选的 `enabled` / `createdAt` / `updatedAt`，**只有撤回
+    删守则时前端带**（照 `NoteCreate`）；不给照旧是启用、现在。"""
+
     text: str
     id: str | None = None
     sourceChangeItemId: str | None = None
+    enabled: bool | None = None
+    createdAt: str | None = None
+    updatedAt: str | None = None
 
 class WritingRulePatch(StrictRequest):
+    """改守则的正文 / 启用。`updatedAt`（F 单）：**只有撤回 AI 提议的「改守则一格」时前端带**，连最后修改时间一起写回去（照 `NotePatch`）；
+    不给照旧是现在。"""
+
     text: str | None = None
     enabled: bool | None = None
+    updatedAt: str | None = None
 
 
 class MaterialCreate(StrictRequest):
@@ -2181,7 +2192,10 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.post("/writing-rules", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_writing_rule(body: WritingRuleCreate, package: str | None = None) -> dict[str, int]:
-        return create_writing_rule(str(selected_package(package)), body.text, body.id, body.sourceChangeItemId)
+        return create_writing_rule(
+            str(selected_package(package)), body.text, body.id, body.sourceChangeItemId,
+            enabled=body.enabled, created_at=body.createdAt, updated_at=body.updatedAt,
+        )
 
     @app.patch("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_writing_rule(rule_id: str, body: WritingRulePatch, package: str | None = None) -> dict[str, int]:

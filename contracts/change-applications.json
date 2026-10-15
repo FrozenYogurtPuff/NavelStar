@@ -259,9 +259,21 @@
       "fields": ["after", "before", "kind", "volumeId"],
       "proposalKind": "volume.rename"
     },
+    "workTitle": {
+      "fields": ["after", "before", "kind"],
+      "proposalKind": "work.title"
+    },
     "writingRuleAdd": {
       "fields": ["kind", "ruleId", "text"],
       "proposalKind": "writing.rule.add"
+    },
+    "writingRuleEdit": {
+      "fields": ["after", "before", "kind", "ruleId", "updatedAt"],
+      "proposalKind": "writing.rule.edit"
+    },
+    "writingRuleRemove": {
+      "fields": ["createdAt", "enabled", "kind", "ruleId", "sourceChangeItemId", "text", "updatedAt"],
+      "proposalKind": "writing.rule.remove"
     }
   }
 }

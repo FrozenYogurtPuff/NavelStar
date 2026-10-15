@@ -439,10 +439,12 @@ def append_item(
             # 新时间点同上（单子 fe-tp-chain 口径第 3 条）：同一落点（上级、前一个）**且**同一标题才是候选。~~只看落点~~：一轮里排一串
             # 新时间点时，排在同一个后面的两个不同的新时间点会被当成互相替代，采纳一个另一个作废。新分组（H 单）同一个口径。
             group_target = {**target, "title": " ".join(str(payload.get("title", "")).split())}
-        elif kind == "beat.fields":
+        elif kind in {"beat.fields", "writing.rule.edit"}:
             # 改节拍的一格（H 单）：同一个节拍同一格的几个候选互相替代；同一个节拍一条改标题、一条改颜色不是（同 `plan.node.fields`）。
+            # 改守则（F 单）同一个口径：同一条守则改正文的几个候选互相替代，改正文和停用 / 启用不是。
             after = payload.get("after")
-            group_target = {"beatId": target.get("beatId"), "fields": sorted(after) if isinstance(after, Mapping) else []}
+            owner = "beatId" if kind == "beat.fields" else "ruleId"
+            group_target = {owner: target.get(owner), "fields": sorted(after) if isinstance(after, Mapping) else []}
         elif kind in {"chapter.rename", "chapter.move", "chapter.remove", "chapter.split", "beat.move", "beat.range", "beat.remove", "beat.split"}:
             group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
         elif kind == "chapter.merge":
@@ -481,6 +483,8 @@ def append_item(
         # 笔记、笔记文件夹那八类（G 单，10-15）不另写：target 就是 `{noteId}` / `{folderId}`，组按「这一类 + 这一条」分——同一条笔记的
         # 改正文一组、挪一组、删一组，同一个文件夹的改名 / 挪 / 删各一组（同 material.edit 那几行的意思）；新建的 id 是现铸的，各自一组。
         # 挪 / 删参考资料、解散分组（H 单）也不另写：target 是 `{materialId}` / `{folderId}`，同一份资料的挪一组、删一组，同一个分组的解散一组。
+        # 删守则、改书名（F 单）也不另写：删守则的 target 是 `{ruleId}`，同一条守则的删一组；改书名的 target 是 `{}`，全书一组（两个书名提议
+        # 就是两个候选）。
         group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
@@ -676,7 +680,17 @@ _APPLICATION_KINDS = {
     "planNodeFields",
     "noteAdd", "noteEdit", "noteMove", "noteRemove", "noteFolderAdd", "noteFolderRename", "noteFolderMove", "noteFolderRemove",
     "materialMove", "materialRemove", "beatFields", "timeFolderAdd", "timeFolderDissolve",
+    "writingRuleEdit", "writingRuleRemove", "workTitle",
 }
+
+# 写作守则改字 / 停用启用 / 删、改书名那三类（F 单，作者 10-15）：采纳记录 kind -> 提议 kind。前端照作者界面那几条路写（`PATCH /writing-rules/{id}`、
+# `DELETE /writing-rules/{id}`、`PATCH /work`），再交这一份；撤回 = 前端照记录写回去（`PATCH /writing-rules/{id}` 写回 before、`POST /writing-rules`
+# 照原 id / 正文 / 启用 / 两个时刻 / sourceChangeItemId 建回来、`PATCH /work` 写回 before），再 `POST /change-items/{id}/revert`。
+RULE_TITLE_APPLICATION_KINDS: dict[str, str] = {
+    "writingRuleEdit": "writing.rule.edit", "writingRuleRemove": "writing.rule.remove", "workTitle": "work.title",
+}
+# 改守则的一格（`writing.rule.edit`）：作者界面 `WritingRulePatch` 能改的那两格。一条只改一格，采纳记录 before / after 恰好是同一格。
+WRITING_RULE_FIELD_KEYS: frozenset[str] = frozenset({"text", "enabled"})
 
 # 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类（H 单，作者 10-15）：采纳记录 kind -> 提议 kind。前端照作者界面那几条路写
 # （`PUT /materials/order`、`DELETE /materials/{id}`、`PATCH /beats/{id}`、`POST /time-nodes`、`POST /time-nodes/{id}/dissolve`），再交这一份；
@@ -794,6 +808,13 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     # 在哪一层第几个、里面按先后的孩子（撤回 = `POST /time-nodes/{id}/regroup` 一个事务照原样放回，`timeline.regroup_folder`）。
     "timeFolderAdd": frozenset({"kind", "folderId", "parentId", "afterId", "title", "description"}),
     "timeFolderDissolve": frozenset({"kind", "folderId", "title", "description", "parentId", "position", "childIds"}),
+    # 写作守则（F 单）：改一格（before / after 恰好同一格，`WRITING_RULE_FIELD_KEYS` 之一；`updatedAt` 是采纳之前那条守则的最后修改时间，
+    # 撤回 = `PATCH /writing-rules/{id}` 写回 before 连同 updatedAt，同 `noteEdit`）；删掉的那一条整条（撤回 = `POST /writing-rules` 照这几格
+    # 一样不少地建回来）。
+    "writingRuleEdit": frozenset({"kind", "ruleId", "before", "after", "updatedAt"}),
+    "writingRuleRemove": frozenset({"kind", "ruleId", "text", "enabled", "createdAt", "updatedAt", "sourceChangeItemId"}),
+    # 改书名（F 单）：前后两个书名（撤回 = 书名现在还是 after 才 `PATCH /work` 写回 before）。
+    "workTitle": frozenset({"kind", "before", "after"}),
 }
 
 # 换过形状的那几类，迁移之前的形状：采纳时照旧收（还没换代的前端照它记），已经记下的照旧能撤（撤回是前端读记录自己判的）。
@@ -1030,6 +1051,47 @@ def _material_beat_time_application_shape(application: Mapping[str, Any]) -> boo
     )
 
 
+def _rule_field_cells(value: Any) -> bool:
+    """`writingRuleEdit` 的一侧：恰好一格，正文是不空白的字（库里存不进空的）、启用是真假。"""
+    if not isinstance(value, dict) or len(value) != 1 or not set(value) <= WRITING_RULE_FIELD_KEYS:
+        return False
+    if "text" in value:
+        return _is_str(value["text"]) and bool(value["text"].strip())
+    return isinstance(value["enabled"], bool)
+
+
+def _is_iso_time(value: Any) -> bool:
+    """建守则那条路收的时间（`writing_rules._given_time`）：放不回去的时间记下来也没用，撤回时那一笔先就 422。"""
+    if not _is_str(value) or not value:
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _rule_title_application_shape(application: Mapping[str, Any]) -> bool:
+    """F 单那三类的形状（键集合已经核过；`ruleId` / `text` / 两个时间已经核过是字符串）。"""
+    kind = application["kind"]
+    if kind == "writingRuleEdit":
+        before, after = application["before"], application["after"]
+        # `updatedAt` 撤回时要照它写回去：写不回去的时间（`writing_rules._given_time` 拒的）记下来也没用。
+        return (
+            bool(application["ruleId"]) and _rule_field_cells(before) and _rule_field_cells(after) and set(before) == set(after)
+            and _is_iso_time(application["updatedAt"])
+        )
+    if kind == "writingRuleRemove":
+        # 删掉的那一条要一样不少地放回：正文不空白、启用是真假、两个时间放得回去、来自哪一条提议是字符串或 null。
+        return (
+            bool(application["ruleId"]) and bool(application["text"].strip()) and isinstance(application["enabled"], bool)
+            and _is_iso_time(application["createdAt"]) and _is_iso_time(application["updatedAt"])
+            and _is_optional_str(application["sourceChangeItemId"])
+        )
+    # workTitle：前后两个书名都是字，改成的不空白。
+    return _is_str(application["before"]) and _is_str(application["after"]) and bool(application["after"].strip())
+
+
 def _validate_application(application: Any) -> dict[str, Any]:
     """Validate the persisted undo record as the closed §4.4.2 union.
 
@@ -1050,11 +1112,13 @@ def _validate_application(application: Any) -> dict[str, Any]:
     # 照这一条实际的键集合（新形状或老形状）挑字符串格：老形状少几格（`storyLineRemove` 没有作用描述、模板），按新形状挑会去读不存在的键。
     # `folderId`（笔记那几类，G 单）可以是 null（最外层），在 `_note_application_shape` 里分两种意思核。
     # `childIds`（解散分组，H 单）是一串 id，在 `_material_beat_time_application_shape` 里核；那几类的 `folderId` 也在那里核是字符串。
+    # `enabled`（真假）、`sourceChangeItemId`（字符串或 null）：删守则那一类（F 单），在 `_rule_title_application_shape` 里核。
     string_fields = set(application) - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
         "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil", "position",
         "fromBeatId", "toBeatId", "timePointId", "hadOwnValues", "fields", "droppedValues", "folderId", "childIds",
+        "enabled", "sourceChangeItemId",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -1305,12 +1369,14 @@ def _validate_application(application: Any) -> dict[str, Any]:
         valid = _note_application_shape(application)
     elif kind in MATERIAL_BEAT_TIME_APPLICATION_KINDS:
         valid = _material_beat_time_application_shape(application)
+    elif kind in RULE_TITLE_APPLICATION_KINDS:
+        valid = _rule_title_application_shape(application)
     if not valid:
         raise ChangeApplicationError("bad_application")
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "cardCategoryAdd": "card_category.add", "cardCategoryRename": "card_category.rename", "cardCategoryMove": "card_category.move", "cardCategoryRemove": "card_category.remove", "cardCategorySettings": "card_category.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move", **NOTE_APPLICATION_KINDS, **MATERIAL_BEAT_TIME_APPLICATION_KINDS}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "cardCategoryAdd": "card_category.add", "cardCategoryRename": "card_category.rename", "cardCategoryMove": "card_category.move", "cardCategoryRemove": "card_category.remove", "cardCategorySettings": "card_category.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move", **NOTE_APPLICATION_KINDS, **MATERIAL_BEAT_TIME_APPLICATION_KINDS, **RULE_TITLE_APPLICATION_KINDS}
 
 
 _UNSET = object()
@@ -1616,6 +1682,30 @@ def _check_material_beat_time_application(
     _require_rows(package, table, rows, missing)
 
 
+def _check_rule_title_application(
+    package: str | Path, application: Mapping[str, Any], payload: Mapping[str, Any], target: Mapping[str, Any],
+) -> None:
+    """F 单那三类：每一格对着提议核，照 H 单那五类（`_check_material_beat_time_application`）。
+
+    - 改守则：守则是 target 那一条，`after` 就是提议的 `after`（同一格、同一个值）；那条守则作品里还在（只读），不在是
+      `writing_rule_missing`（同 `note_missing`）。前端先 PATCH 那条守则、后交记录，守则被作者删了那一笔先就 404；这里是没走那条路的第二道。
+    - 删守则：守则是 target 那一条；正文、启用、两个时刻、sourceChangeItemId 是采纳那一刻前端读到的现值，不拿提议那一刻的 base 卡（作者中间
+      可能自己动过，同 `_check_note_application`）。删掉的那一条自己不看：前端先删后 PATCH。
+    - 改书名：`after` 就是提议的书名；`before` 是采纳那一刻的书名，不卡。
+    """
+    kind = str(application["kind"])
+    if kind == "writingRuleEdit":
+        matches = application["ruleId"] == target.get("ruleId") and application["after"] == payload.get("after")
+    elif kind == "writingRuleRemove":
+        matches = application["ruleId"] == target.get("ruleId")
+    else:
+        matches = application["after"] == payload.get("title")
+    if not matches:
+        raise ChangeApplicationError("bad_application")
+    if kind == "writingRuleEdit":
+        _require_rows(package, "writing_rule", [application["ruleId"]], "writing_rule_missing")
+
+
 def update_status(
     package: str | Path, item_id: str, status: str, application: Any = None,
     outcome_note: str | None | object = _UNSET,
@@ -1714,6 +1804,8 @@ def update_status(
                 _require_rows(package, "material", [application["materialId"]], "material_missing")
             elif application["kind"] in MATERIAL_BEAT_TIME_APPLICATION_KINDS:
                 _check_material_beat_time_application(package, application, payload, json.loads(row["target_json"]))
+            elif application["kind"] in RULE_TITLE_APPLICATION_KINDS:
+                _check_rule_title_application(package, application, payload, json.loads(row["target_json"]))
             elif application["kind"] in _OUTLINE_APPLICATIONS:
                 id_field, target_key, table = _OUTLINE_APPLICATIONS[application["kind"]]
                 target = json.loads(row["target_json"])

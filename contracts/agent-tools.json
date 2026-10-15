@@ -110,7 +110,10 @@
     "aliases"
   ],
   "propose_writing_rule": [
+    "action",
+    "id",
     "text",
+    "enabled",
     "rationale"
   ],
   "propose_material": [
@@ -227,5 +230,9 @@
     "description",
     "template",
     "fields"
+  ],
+  "propose_work_title": [
+    "title",
+    "rationale"
   ]
 }

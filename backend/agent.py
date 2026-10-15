@@ -92,7 +92,11 @@ from .agent_tools import (
     propose_time_folder_add,
     propose_time_folder_dissolve,
     propose_volume,
+    propose_work_title,
     propose_writing_rule,
+    propose_writing_rule_edit,
+    propose_writing_rule_remove,
+    propose_writing_rule_set_enabled,
     read_aliases_terms,
     read_card_versions,
     read_chapter,
@@ -328,7 +332,7 @@ def _get_agent() -> Any:
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
             "不许拿 propose_* 试参数——参数不确定先看工具说明或报错里列出的合法值。"
             "改已有章节 / 卷的章纲、卷纲用 propose_outline；propose_chapter 的 outline 只在新增章节时用。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条时再读（和 read_skill 读「写作守则」是同一份），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
@@ -378,6 +382,8 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_text_ref_tool, name="propose_text_ref", sequential=True)
     target.tool(propose_card_tool, name="propose_card", sequential=True)
     target.tool(propose_writing_rule_tool, name="propose_writing_rule", sequential=True)
+    # 改书名（F 单，作者 10-15）：同 propose_*，sequential。
+    target.tool(propose_work_title_tool, name="propose_work_title", sequential=True)
     target.tool(propose_material_tool, name="propose_material", sequential=True)
     # 笔记、笔记文件夹（G 单，作者 10-15）：同 propose_material，sequential。
     target.tool(propose_note_tool, name="propose_note", sequential=True)
@@ -644,7 +650,7 @@ def read_writing_rules_tool(
     ctx: RunContext[AgentDeps],
     at: Annotated[str | None, Field(description="不影响结果：写作守则对全书生效，不分时刻。可以不填。")] = None,
 ) -> dict[str, Any]:
-    """读取全书启用的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，每一轮已整段带在开场清单里；要核对全书启用了哪几条时再读，和 read_skill 读「写作守则」是同一份。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
+    """读取全书的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，每一轮已整段带在开场清单里；要核对全书启用了哪几条、看停用了哪几条时再读。启用的在 rules 里，和 read_skill 读「写作守则」是同一份；停用的在 disabled 里，是作者先停掉的，不用照做；要启用一条停用的，用 propose_writing_rule 的 set_enabled。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
     result = read_writing_rules(ctx.deps.work, at)
     return ctx.deps.call("read_writing_rules", {"at": at}, result)
 
@@ -835,17 +841,6 @@ def read_note_tool(
 
 
 
-def propose_writing_rule_tool(
-    ctx: RunContext[AgentDeps],
-    text: Annotated[str, Field(description="守则原文：一句话说清要怎么写或不许怎么写。")],
-    rationale: Rationale,
-) -> dict[str, Any]:
-    """提议给全书加一条写作守则（全书都要守的规矩，如人称、用词、禁忌）。只记进变更清单，作者采纳后才生效。"""
-    args = {"text": text, "rationale": rationale}
-    text = _unescaped("propose_writing_rule", "text", text)
-    return ctx.deps.call("propose_writing_rule", args, propose_writing_rule(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, text, rationale))
-
-
 def _proposal_error(exc: InvalidTarget) -> dict[str, str]:
     return {"error": "invalid_target", "message": str(exc)}
 
@@ -969,6 +964,13 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "set_description": "要填 id、description；整段替换，给空串是清掉",
         "set_template": "要填 id、template；正文模板是新建这一类卡时正文先填成的那一段字，整段替换，给空串是去掉",
         "set_fields": "要填 id、fields；整份字段表 [{name, type, options}]，同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉全部字段",
+    }),
+    # 写作守则（F 单，作者 10-15）：~~只能加一条~~，另加改正文、停用 / 启用、删。不填 action 就是 add（兼容只给 text 的调法）。
+    "propose_writing_rule": ("写作守则", {
+        "add": "要填 text；不给 id；新守则一律启用，不填 enabled；不填 action 就是 add",
+        "edit": "要填 id、text；text 是改完之后的整条守则，改完要和现在不一样；只改正文，停用、启用用 set_enabled",
+        "set_enabled": "要填 id、enabled；enabled 为 true 是启用、false 是停用，要和现在不一样；停用的守则在 read_writing_rules 回包的 disabled 里",
+        "remove": "要填 id",
     }),
     "propose_volume": ("卷", {
         "add": "要填 title；不给 id；outline 可选，是新卷的卷纲；after_id 为空排在最前",
@@ -1194,6 +1196,74 @@ def propose_volume_tool(
     except InvalidTarget as exc:
         result = _proposal_error(exc)
     return ctx.deps.call("propose_volume", args, result)
+
+
+# 写作守则（F 单，作者 10-15）：~~只收 text、只能加一条~~，加 action。**不填 action 就是 add**：老的调法（只给 text、rationale）照旧是加一条，
+# 所以 action 有默认值、写在 `*` 前面，其余可空的照 C1 写在 `*` 后面。一条只做一样：edit 只改正文、set_enabled 只改启用，给了别的动作的
+# 参数就拒（说清该用哪个动作），不悄悄丢掉。
+@_lists_actions("propose_writing_rule")
+def propose_writing_rule_tool(
+    ctx: RunContext[AgentDeps],
+    action: Annotated[str, _choices("要做哪一种：add 加一条；edit 改一条的正文；set_enabled 停用或启用一条；remove 删掉一条。不填就是 add。", list(PROPOSE_ACTIONS["propose_writing_rule"][1]))] = "add",
+    *,
+    id: Annotated[str | None, Field(description="edit / set_enabled / remove 用：守则 id（用 read_writing_rules 查：启用的在 rules 里，停用的在 disabled 里）；add 时不填。")] = None,
+    text: Annotated[str | None, Field(description="add / edit 用：守则原文，一句话说清要怎么写或不许怎么写；edit 时是改完之后的整条守则。")] = None,
+    enabled: Annotated[bool | None, Field(description="set_enabled 用：true 是启用、false 是停用。别的动作不填。")] = None,
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """提议给全书加一条写作守则（全书都要守的规矩，如人称、用词、禁忌），或者改一条的正文、停用 / 启用一条、删掉一条。只记进变更清单，作者采纳后才生效。停用的守则不进开场清单、不用照做，但还留在书里，要用时 set_enabled 启用回来。"""
+    args = {"action": action, "id": id, "text": text, "enabled": enabled, "rationale": rationale}
+    action = action or "add"
+    id, text = (value or None for value in (id, text))
+    text = _unescaped("propose_writing_rule", "text", text)
+    package, thread_id, round_id = ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id
+    try:
+        if action not in PROPOSE_ACTIONS["propose_writing_rule"][1]:
+            raise _invalid_action("propose_writing_rule", action)
+        if action == "add":
+            if id is not None:
+                raise InvalidTarget("新增守则不接受 id：id 由系统给；要改已有的守则用 edit")
+            if enabled is not None:
+                raise InvalidTarget("新增守则不填 enabled：新守则一律启用；要停用一条已有的守则用 set_enabled")
+            if text is None or not text.strip():
+                raise InvalidTarget("守则正文不能为空：text 写一句话说清要怎么写或不许怎么写")
+            result = propose_writing_rule(package, thread_id, round_id, text, rationale)
+        else:
+            if id is None:
+                raise InvalidTarget(f"{action} 要填 id：守则 id 用 read_writing_rules 查，启用的在 rules 里、停用的在 disabled 里")
+            if action == "edit":
+                if enabled is not None:
+                    raise InvalidTarget("edit 只改正文，不填 enabled；停用、启用用 set_enabled，一条只做一样")
+                if text is None:
+                    raise InvalidTarget("edit 要填 text：改完之后的整条守则")
+                result = propose_writing_rule_edit(package, thread_id, round_id, id, text, rationale)
+            elif action == "set_enabled":
+                if text is not None:
+                    raise InvalidTarget("set_enabled 只改启用，不填 text；改正文用 edit，一条只做一样")
+                if enabled is None:
+                    raise InvalidTarget("set_enabled 要填 enabled：true 是启用、false 是停用")
+                result = propose_writing_rule_set_enabled(package, thread_id, round_id, id, enabled, rationale)
+            else:
+                if text is not None or enabled is not None:
+                    raise InvalidTarget("remove 只要 id，不填 text、enabled")
+                result = propose_writing_rule_remove(package, thread_id, round_id, id, rationale)
+    except InvalidTarget as exc:
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_writing_rule", args, result)
+
+
+def propose_work_title_tool(
+    ctx: RunContext[AgentDeps],
+    title: Annotated[str, Field(description="改完之后的整个书名。")],
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """提议改这本书的书名，只记进变更清单，作者采纳后才改。书名要和现在的不一样；回包里写着现在的书名和改成的书名。改卷名、章名用 propose_volume / propose_chapter 的 rename。"""
+    args = {"title": title, "rationale": rationale}
+    try:
+        result = propose_work_title(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, title or "", rationale)
+    except InvalidTarget as exc:
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_work_title", args, result)
 
 
 @_lists_actions("propose_chapter_structure")
@@ -2184,6 +2254,14 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
         return str(payload.get("title") or "未命名新增项")
     if kind == "writing.rule.add":
         return f"写作守则「{str(payload.get('text', ''))[:24]}」"
+    if kind in {"writing.rule.edit", "writing.rule.remove"}:
+        # 改 / 停用 / 删一条守则（F 单）：按现在书里的正文叫；删掉了的用提议那一刻记下的（base）。
+        rule = next((row for row in work.get("writingRules", []) if str(row.get("id")) == str(target.get("ruleId"))), None)
+        text = str((rule or item.get("base") or {}).get("text", "")) or "目标名称未知"
+        return f"写作守则「{text[:24]}」"
+    if kind == "work.title":
+        # 改书名（F 单）：全书一个书名，说从什么改成什么。
+        return f"书名「{(item.get('base') or {}).get('title', '')}」改成「{payload.get('title', '')}」"
     if kind == "note.add":
         # 笔记没有单独的标题：正文第一行就是（`note_title`，同 read_note 和作者界面）。
         return note_title(str(payload.get("body", "")))
@@ -2308,8 +2386,8 @@ def _focus_line(focus: dict[str, Any], work: dict[str, Any]) -> str:
         return "当前焦点是整本书（work），没有落在哪一章上。"
     return (
         "当前焦点是整本书（work）：这本书还没有任何章，没有「这一章」可言，开场清单里也没有正文、选区和章纲。"
-        # 笔记（G 单，10-15 起 AI 能提）不要章，空书上照样能提。
-        "要动正文先用 propose_chapter（action=add）提议新建一章；卷、设定卡、计划、参考资料、写作守则、笔记照常可以提。"
+        # 笔记（G 单，10-15 起 AI 能提）不要章，空书上照样能提；书名（F 单，10-15）也是。
+        "要动正文先用 propose_chapter（action=add）提议新建一章；卷、设定卡、计划、参考资料、写作守则、笔记、书名照常可以提。"
     )
 
 

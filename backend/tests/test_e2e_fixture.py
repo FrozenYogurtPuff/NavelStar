@@ -140,6 +140,9 @@ def test_t7_merged_tools_keep_their_registered_change_kinds(seed: dict[str, Any]
     registered = set(re.findall(r'"([^"\\]+)"\s*,\n\s*\{\s*shape:', source))
     merged = by_tool["propose_material"] | by_tool["propose_relation"] | by_tool["propose_time_point"]
     assert merged <= registered
+    # 写作守则改正文 / 删、改书名（F 单，10-15）。
+    assert by_tool["propose_writing_rule"] == {"writing.rule.add", "writing.rule.edit", "writing.rule.remove"}
+    assert by_tool["propose_work_title"] == {"work.title"}
 
 
 def test_all_kinds_call_script_covers_all_change_list_kinds(seed: dict[str, Any]) -> None:
@@ -147,8 +150,8 @@ def test_all_kinds_call_script_covers_all_change_list_kinds(seed: dict[str, Any]
     actual_kinds = {str(call["kind"]) for call in calls}
     assert actual_kinds == _frontend_change_kinds()
     # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类；~~60~~：H 单加了参考资料挪 / 删、节拍改一格、
-    # 时间轴新建 / 解散分组那五类；~~65~~：E 单加了删概念卡。
-    assert len(calls) == 66
+    # 时间轴新建 / 解散分组那五类；~~65~~：E 单加了删概念卡；~~66~~：F 单加了写作守则改一格 / 删、改书名那三类。
+    assert len(calls) == 69
     assert [call["kind"] for call in calls].count("card.add") == 1
     # 挪计划节点这一轮只有同层换先后那一条；跨线连子树那一条另起一轮（同一轮同一类会合成一行，见 `CROSS_LINE_MOVE_CALL`）。
     assert [call["args"]["action"] for call in calls if call["kind"] == "plan.node.move"] == ["move"]
@@ -226,8 +229,10 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         "material.move", "material.remove", "beat.fields", "time.folder.add", "time.folder.dissolve",
         # 删概念卡（E 单，10-15）。
         "card.remove",
+        # 写作守则改一格 / 删、改书名（F 单，10-15）。
+        "writing.rule.edit", "writing.rule.remove", "work.title",
     }
-    assert len(expected_kinds) == 66
+    assert len(expected_kinds) == 69
     assert {item["kind"] for item in result["items"]} == expected_kinds
     # 多出来的两条：在此基础上修改出来的第二版守则（第二轮）、跨线挪计划节点那一条（第三轮）。
     assert len(result["items"]) == len(expected_kinds) + 2
@@ -251,7 +256,7 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         thread = thread_response.json()
     assert len(thread["rounds"]) == 3
     assert {round_item["id"] for round_item in thread["rounds"]} == set(result["round_ids"])
-    assert [len(round_item["toolCalls"]) for round_item in thread["rounds"]] == [66, 1, 1]
+    assert [len(round_item["toolCalls"]) for round_item in thread["rounds"]] == [69, 1, 1]
 
     by_kind = {item["kind"]: item for item in items}
     assert set(by_kind) == expected_kinds
@@ -311,6 +316,32 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
     assert direct_beat_ids.isdisjoint(merge_beat_ids)
 
 
+def test_all_kinds_fixture_builds_the_two_rules_with_fixed_ids_and_times(
+    seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """写作守则那两类（F 单）落在夹具先建的两条守则上：id、正文、启用、两个时刻写死（e2e 按它们认、撤回删守则要放回原位）。"""
+    config_home = tmp_path / "isolated-config"
+    config_home.mkdir()
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config_home))
+    from backend.storage import load_work
+
+    result = e2e_fixture.create_all_kinds_fixture(seeded)
+
+    rules = [
+        {key: rule[key] for key in ("id", "text", "enabled", "createdAt", "updatedAt")}
+        for rule in load_work(seeded)["writingRules"]
+    ]
+    assert rules == [dict(rule) for rule in e2e_fixture.ALL_KINDS_RULES]
+    assert [rule["enabled"] for rule in rules] == [False, True], "删的那一条停用着、排在前面；改的那一条启用"
+    by_kind = {item["kind"]: item for item in result["items"]}
+    assert by_kind["writing.rule.edit"]["payload"] == {
+        "ruleId": e2e_fixture.RULE_TO_EDIT_ID, "before": {"text": "T11要改的守则：对白不加引号。"},
+        "after": {"text": e2e_fixture.RULE_EDITED_TEXT},
+    }
+    assert by_kind["writing.rule.remove"]["target"] == {"ruleId": e2e_fixture.RULE_TO_REMOVE_ID}
+    assert by_kind["work.title"]["payload"] == {"title": e2e_fixture.WORK_NEW_TITLE}
+
+
 def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -334,8 +365,8 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
             "/change-items", params={"threadId": result["thread_id"]},
         ).json()
         # ~~49~~：10-15 G 单多了笔记那八类、D 单多了设定卡分类那五类（~~60~~ 类各一条，外加第二版守则、跨线挪动那两条）；~~62~~：H 单又多了
-        # 五类；~~67~~：E 单又多了删概念卡（66 类各一条 + 那两条）。
-        assert len(items) == 68
+        # 五类；~~67~~：E 单又多了删概念卡；~~68~~：F 单又多了三类（69 类各一条 + 那两条）。
+        assert len(items) == 71
         by_id = {item["id"]: item for item in items}
         assert by_id[second["id"]]["derivedFromItemId"] == first["id"]
         response = client.patch(

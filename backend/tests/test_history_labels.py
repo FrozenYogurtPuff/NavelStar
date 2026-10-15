@@ -324,12 +324,25 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     ("time.folder.dissolve", {"folderId": "tf-gone"}, {"folderId": "tf-gone"},
      {"exists": True, "title": "解散的分组", "description": "", "parentId": None, "position": 0, "childIds": ["t1"],
       "children": [{"id": "t1", "title": "青绫抵司"}]}, "分组「解散的分组」"),
+    # 写作守则改一格 / 删、改书名（F 单，10-15）：样书里没有守则，这几条说的是书里没有了的那一条——用提议那一刻记下的正文（base）；
+    # 改的说是哪一样（正文 / 停用 / 启用）。书里还在的按现在的正文叫，见 `test_a_rule_is_named_by_its_text_now`。
+    ("writing.rule.edit", {"ruleId": "wr-gone"}, {"ruleId": "wr-gone", "before": {"text": "第三人称叙事。"}, "after": {"text": "第一人称叙事。"}},
+     {"exists": True, "text": "第三人称叙事。", "enabled": True}, "写作守则「第三人称叙事。」正文"),
+    ("writing.rule.edit", {"ruleId": "wr-gone"}, {"ruleId": "wr-gone", "before": {"enabled": True}, "after": {"enabled": False}},
+     {"exists": True, "text": "第三人称叙事。", "enabled": True}, "写作守则「第三人称叙事。」停用"),
+    ("writing.rule.edit", {"ruleId": "wr-gone"}, {"ruleId": "wr-gone", "before": {"enabled": False}, "after": {"enabled": True}},
+     {"exists": True, "text": "第三人称叙事。", "enabled": False}, "写作守则「第三人称叙事。」启用"),
+    ("writing.rule.remove", {"ruleId": "wr-gone"}, {"ruleId": "wr-gone"},
+     {"exists": True, "text": "不写心理独白。", "enabled": False, "createdAt": "2026-10-01T08:00:00.000000Z",
+      "updatedAt": "2026-10-01T08:00:00.000000Z", "sourceChangeItemId": None}, "写作守则「不写心理独白。」"),
+    ("work.title", {}, {"title": "夜巡录"}, {"exists": True, "title": "巡夜录"}, "书名"),
 ]
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那~~四十七~~ ~~五十五~~ ~~六十~~ ~~六十五~~ 六十六类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类，D 单加了设定卡分类那五类，
-    H 单加了参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类，E 单加了删概念卡）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那~~四十七~~ ~~五十五~~ ~~六十~~ ~~六十五~~ ~~六十六~~ 六十九类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类，D 单加了设定卡分类
+    那五类，H 单加了参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类，E 单加了删概念卡，F 单加了写作守则改一格 / 删、改书名那三类）：多一类提议
+    忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)
@@ -342,6 +355,17 @@ def test_each_kind_names_what_it_touches(
     path = book(tmp_path)
     item = propose(path, kind, target, payload, base)
     assert before_apply(path, [item])["label"] == f"应用变更前 · {expected}"
+
+
+def test_a_rule_is_named_by_its_text_now(tmp_path: Path) -> None:
+    """书里还在的守则按现在的正文叫（作者中间自己改过也是），不按提议那一刻记下的（F 单）。"""
+    from backend.writing_rules import create_writing_rule
+    path = book(tmp_path)
+    create_writing_rule(str(path), "现在的正文。", "wr1")
+    item = propose(path, "writing.rule.edit", {"ruleId": "wr1"},
+                   {"ruleId": "wr1", "before": {"text": "当时的正文。"}, "after": {"text": "新正文。"}},
+                   {"exists": True, "text": "当时的正文。", "enabled": True})
+    assert before_apply(path, [item])["label"] == "应用变更前 · 写作守则「现在的正文。」正文"
 
 
 def test_names_come_from_the_book_now_not_the_id(tmp_path: Path) -> None:

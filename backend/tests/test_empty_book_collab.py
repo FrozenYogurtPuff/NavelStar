@@ -177,7 +177,7 @@ def test_read_context_list_tool_without_chapter_id_works_on_an_empty_book(empty_
 
 
 def test_what_does_not_need_a_chapter_still_proposes_on_an_empty_book(empty_book: Path) -> None:
-    """能做的照常做：新建一章、一卷、一条线、一张设定卡、一份资料、一条守则、一个时间点。"""
+    """能做的照常做：新建一章、一卷、一条线、一张设定卡、一份资料、一条守则、一个时间点，改书名（F 单，10-15）。"""
     ctx = _ctx(empty_book)
     kinds = [
         agent_module.propose_chapter_tool(
@@ -197,11 +197,12 @@ def test_what_does_not_need_a_chapter_still_proposes_on_an_empty_book(empty_book
         agent_module.propose_time_point_tool(
             ctx, action="add", id=None, parent_id=None, after_id=None, title="开篇", description="", rationale="r",
         ),
+        agent_module.propose_work_title_tool(ctx, title="巡夜录", rationale="r"),
     ]
     assert [result.get("error") for result in kinds] == [None] * len(kinds)
     assert [result["item"]["kind"] for result in kinds] == [
         "chapter.add", "volume.add", "story_line.add", "card.add", "material.add", "writing.rule.add",
-        "time.point.add",
+        "time.point.add", "work.title",
     ]
 
 

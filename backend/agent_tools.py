@@ -66,7 +66,9 @@ from .storage import (
     connect,
     load_chapter_summary,
     load_work,
+    load_writing_rules,
     normalize_chapter_title,
+    open_package,
     save_chapter_summary,
 )
 from .structural_change import merge as merge_structural
@@ -1273,17 +1275,25 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
     return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
 
 def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
-    """读取全书启用的写作守则；at 只为工具合同保留，不参与筛选。
+    """读取全书的写作守则：启用的在 ``rules``，停用的在 ``disabled``；at 只为工具合同保留，不参与筛选。
 
-    那几条从技能注册表的写作守则那一项取（``skills.writing_rules_skill``），和 ``read_skill`` 读「写作守则」、上下文清单里
-    「写作守则」那一段是同一份。
+    ``rules`` 从技能注册表的写作守则那一项取（``skills.writing_rules_skill``），和 ``read_skill`` 读「写作守则」、上下文清单里
+    「写作守则」那一段是同一份——那两处是给模型照着写的，只带启用的。
+
+    ``disabled``（F 单，作者 10-15）：~~只回启用的~~，AI 看不见停用的那几条，「启用一条停用的」无从谈起。停用的另列一段，同样的形状、
+    ``enabled`` 是假，按 ``created_at, id``（同书里的先后）。``version`` 照旧只看启用的那几条。
     """
-    rules = [
-        {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": True,
-         "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt")}
-        for rule in writing_rules_skill(work.get("writingRules", []) or []).rules
+    def shaped(rule: Mapping[str, Any], enabled: bool) -> dict[str, Any]:
+        return {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": enabled,
+                "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt")}
+
+    every = list(work.get("writingRules", []) or [])
+    rules = [shaped(rule, True) for rule in writing_rules_skill(every).rules]
+    disabled = [
+        shaped(rule, False)
+        for rule in sorted((rule for rule in every if not rule.get("enabled")), key=lambda rule: (str(rule.get("createdAt") or ""), str(rule.get("id"))))
     ]
-    return {"rules": rules, "at": at, "version": max((r.get("updated_at") or "" for r in rules), default=None)}
+    return {"rules": rules, "disabled": disabled, "at": at, "version": max((r.get("updated_at") or "" for r in rules), default=None)}
 
 def read_setting_card(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
@@ -1463,7 +1473,7 @@ NO_STORY_LINES = (
 # 照 NO_STORY_LINES 的样子：说清现在为什么做不了、能做什么，不让模型以为是自己的 id 写错了、回头再去猜一个。
 NO_CHAPTERS_MESSAGE = (
     "这本书还没有任何章，没有可以读或改的正文。要动正文，先用 propose_chapter（action=add）提议新建一章，"
-    "作者采纳之后才有章；卷、设定卡、计划、参考资料、写作守则不依赖章，照常可以提。"
+    "作者采纳之后才有章；卷、设定卡、计划、参考资料、写作守则、书名不依赖章，照常可以提。"
 )
 
 
@@ -1735,10 +1745,12 @@ def read_note(
 # 采纳那一条」，不做链式提议。
 # 参考资料、节拍、时间轴分组（H 单，10-15）也是：改 / 挪 / 删刚提议的新资料、排在它后面，改刚提议的新节拍的标题 / 颜色 / 接着写，把东西放进
 # 刚提议的新分组、排在它后面、解散它，都回「先请作者采纳那一条」。
+# 写作守则（F 单，10-15）也是：改、停用 / 启用、删这一轮刚提议的新守则，回「先请作者采纳那一条」。
 _PENDING_ADDS: dict[str, tuple[str, str]] = {
     "volume": ("volume.add", "volumeId"), "chapter": ("chapter.add", "chapterId"), "plan_node": ("plan.node.add", "id"),
     "time_point": ("time.point.add", "id"), "note": ("note.add", "noteId"), "note_folder": ("note.folder.add", "folderId"),
     "material": ("material.add", "materialId"), "beat": ("beat.add", "beatId"), "time_folder": ("time.folder.add", "folderId"),
+    "writing_rule": ("writing.rule.add", "ruleId"),
 }
 
 
@@ -1792,6 +1804,10 @@ def pending_add_message(item: Mapping[str, Any], kind: str) -> str:
     if kind == "time_folder":
         return (f"这个分组是清单第 {number} 条「新建分组：{title}」，作者还没采纳，时间轴上还没有它：现在不能把时间点或分组放进去、排在它后面，"
                 "也不能挪它、改它、删它、解散它。新分组叫什么、放在哪儿，直接写在 propose_time_point add_folder 里；要拿它当目标，先请作者采纳那一条。")
+    if kind == "writing_rule":
+        text = " ".join(str((item.get("payload") or {}).get("text") or "").split())
+        return (f"这条守则是清单第 {number} 条「新增写作守则：{text[:24]}」，作者还没采纳，书里还没有它：现在不能改它的正文、停用它、删它。"
+                "新守则怎么写，直接写在 propose_writing_rule add 的 text 里；要拿它当目标，先请作者采纳那一条。")
     return (f"这一章是清单第 {number} 条「新添一章：{title}」，作者还没采纳，书里还没有它，现在不能改它的正文、章纲、章名，也不能往里加节拍、"
             "排在它后面。新章的章纲、正文直接写在 propose_chapter add 的 outline、text 里；要拿它当目标，先请作者采纳那一条。")
 
@@ -2769,6 +2785,109 @@ def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str,
     rule_id = _new_ulid()
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing.rule.add", target={"ruleId": rule_id, "text": normalized}, payload={"ruleId": rule_id, "text": text}, rationale=rationale, base={"exists": False, "ruleId": rule_id})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+# ---------------------------------------------------------------------------
+# 写作守则改字 / 停用启用 / 删，改书名（F 单，作者 10-15：「建议做的全做」）。~~AI 只能加一条守则，改不了书名~~：作者那一侧有
+# `PATCH /writing-rules/{id}`（正文、启用）、`DELETE /writing-rules/{id}`、`PATCH /work`（书名），现在 AI 都能提，照参考资料那几样：只记进
+# 清单，作者点「应用」时前端照作者界面那几条路写，再把采纳记录交给 `change_set.update_status` 逐格核。
+#
+# - 走稿子那一族（record 形状）：普通的 `append_item`、自己写 base、键一律驼峰；不进结构族那几样。
+# - 提议那一刻就拒（`InvalidTarget`）：守则找不到（是这条对话里刚提议、还没采纳的新守则时说清先采纳那一条，`_raise_if_pending`）；改的正文
+#   空、改完和现在一样（空白折叠后比）；停用 / 启用已经是那个状态；书名空、和现在一样。
+# - 存的字和库里一个样：改的正文、新书名都 strip 过（同 `writing_rules._text` 存进库的样子），前端撤回时拿 `after` 和现在的比相等。
+# - **删的撤回 = `POST /writing-rules` 照记录建回来**（同 id、正文、启用、createdAt、updatedAt、sourceChangeItemId；守则按 `created_at, id`
+#   排，时刻放回去位置就回去了）。建守则那条路收任何 id，样例书、导入来的守则都放得回去，所以不像参考资料那样挑 id。
+# ---------------------------------------------------------------------------
+
+
+def _rule_head(text: str) -> str:
+    """守则在回话里的叫法：正文头 24 个字（空白压成一个，同 `_proposal_target_name`）。"""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= 24 else flat[:24] + "…"
+
+
+def _rule_in_book(package: str, rule_id: str) -> Mapping[str, Any]:
+    rule = next((row for row in load_writing_rules(package) if row.get("id") == rule_id), None)
+    if rule is None:
+        _raise_if_pending(package, "writing_rule", rule_id)
+        raise InvalidTarget(f"找不到写作守则「{rule_id}」：守则 id 用 read_writing_rules 查，启用的在 rules 里、停用的在 disabled 里")
+    return rule
+
+
+def _rule_base(rule: Mapping[str, Any]) -> dict[str, Any]:
+    return {"exists": True, "text": str(rule.get("text", "")), "enabled": bool(rule.get("enabled"))}
+
+
+def propose_writing_rule_edit(package: str, thread_id: str, round_id: str, rule_id: str, text: str, rationale: str) -> dict[str, Any]:
+    """改一条守则的正文（整条替换）。payload 的 before / after 恰好一格 `text`；base 记提议那一刻的正文和启用。"""
+    cleaned = text.strip()
+    if not cleaned:
+        raise InvalidTarget("守则正文不能为空：text 写改完之后的整条守则")
+    rule = _rule_in_book(package, rule_id)
+    current = str(rule.get("text", ""))
+    if " ".join(cleaned.split()) == " ".join(current.split()):
+        raise InvalidTarget(f"守则「{_rule_head(current)}」改完和现在一样（空白不算），没有改动")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="writing.rule.edit", target={"ruleId": rule_id},
+        payload={"ruleId": rule_id, "before": {"text": current}, "after": {"text": cleaned}}, rationale=rationale,
+        base=_rule_base(rule),
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_writing_rule_set_enabled(
+    package: str, thread_id: str, round_id: str, rule_id: str, enabled: bool, rationale: str,
+) -> dict[str, Any]:
+    """停用 / 启用一条守则。payload 的 before / after 恰好一格 `enabled`；已经是那个状态就拒。"""
+    rule = _rule_in_book(package, rule_id)
+    current = bool(rule.get("enabled"))
+    if current == enabled:
+        state = "启用" if enabled else "停用"
+        raise InvalidTarget(f"守则「{_rule_head(str(rule.get('text', '')))}」已经是{state}的，没有改动")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="writing.rule.edit", target={"ruleId": rule_id},
+        payload={"ruleId": rule_id, "before": {"enabled": current}, "after": {"enabled": enabled}}, rationale=rationale,
+        base=_rule_base(rule),
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_writing_rule_remove(package: str, thread_id: str, round_id: str, rule_id: str, rationale: str) -> dict[str, Any]:
+    """删一条守则。base 记删之前的样子（正文、启用、两个时刻、来自哪一条提议）：卡上画删了什么；撤回照采纳记录那一份一样不少地建回来。"""
+    rule = _rule_in_book(package, rule_id)
+    base = {
+        **_rule_base(rule), "createdAt": rule.get("createdAt"), "updatedAt": rule.get("updatedAt"),
+        "sourceChangeItemId": rule.get("sourceChangeItemId"),
+    }
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="writing.rule.remove", target={"ruleId": rule_id},
+        payload={"ruleId": rule_id}, rationale=rationale, base=base,
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def _work_title(package: str) -> str:
+    with open_package(package) as conn:
+        row = conn.execute("SELECT title FROM work WHERE id=1").fetchone()
+    if row is None:
+        raise PackageError("package has no work record")
+    return str(row[0])
+
+
+def propose_work_title(package: str, thread_id: str, round_id: str, title: str, rationale: str) -> dict[str, Any]:
+    """改书名。全书只有一个书名，target 是空的（几个书名提议互为候选）；base 记提议那一刻的书名，卡上画「书名：旧 → 新」。"""
+    cleaned = title.strip()
+    if not cleaned:
+        raise InvalidTarget("书名不能为空：title 写改完之后的整个书名")
+    current = _work_title(package)
+    if cleaned == current:
+        raise InvalidTarget(f"书名已经是「{current}」了，没有改动")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="work.title", target={},
+        payload={"title": cleaned}, rationale=rationale, base={"exists": True, "title": current},
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条：书名「{current}」改成「{cleaned}」", "item": item}
 
 TEXT_PROPOSAL_HEAD_LENGTH = 12
 

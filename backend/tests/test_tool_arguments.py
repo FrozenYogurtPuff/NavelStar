@@ -47,11 +47,14 @@ MINIMAL: dict[str, tuple[dict[str, Any], str]] = {
     "propose_relation": ({"action": "add", "a_id": "k1", "b_id": "k4", "value": "旧识"}, "relation.add"),
     # 笔记（G 单，10-15）：只给正文，放在最外层。
     "propose_note": ({"action": "add", "body": "南市火起\n去查城门。"}, "note.add"),
+    # 写作守则（F 单，10-15）：不给 action 就是 add（老的调法只给 text）。
+    "propose_writing_rule": ({"text": "第三人称叙事。"}, "writing.rule.add"),
 }
 
-# 真必填：action、rationale；拆章合章、拆节拍合节拍多一个 ids。
+# 真必填：action、rationale；拆章合章、拆节拍合节拍多一个 ids。propose_writing_rule 的 action 有默认值 add（F 单），只有 rationale。
 TRUE_REQUIRED = {
-    name: ["action", "ids", "rationale"] if name.endswith("_structure") else ["action", "rationale"]
+    name: ["action", "ids", "rationale"] if name.endswith("_structure")
+    else ["rationale"] if name == "propose_writing_rule" else ["action", "rationale"]
     for name in MINIMAL
 }
 

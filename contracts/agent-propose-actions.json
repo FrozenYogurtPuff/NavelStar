@@ -109,5 +109,11 @@
     "set_description",
     "set_template",
     "set_fields"
+  ],
+  "propose_writing_rule": [
+    "add",
+    "edit",
+    "set_enabled",
+    "remove"
   ]
 }

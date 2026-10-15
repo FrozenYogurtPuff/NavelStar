@@ -2018,6 +2018,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
             "value": None, "card_type": None, "description": None, "directed": None, "rationale": "r",
         }),
         "propose_writing_rule": (agent_module.propose_writing_rule_tool, {"text": "守则", "rationale": "r"}),
+        # 改书名（F 单，10-15）。
+        "propose_work_title": (agent_module.propose_work_title_tool, {"title": "夜巡录", "rationale": "r"}),
         "propose_material": (agent_module.propose_material_tool, {"action": "edit", "id": "m1", "title": None, "body": "改", "use_when": None, "after_id": None, "rationale": "r"}),
         # 笔记、笔记文件夹（G 单，10-15）：样例书里没有笔记，提一条新的。
         "propose_note": (agent_module.propose_note_tool, {"action": "add", "id": None, "body": "想法", "folder_id": None, "title": None, "parent_id": None, "rationale": "r"}),
@@ -2185,8 +2187,9 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
     # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：10-15 D 单加了设定卡分类那五类（card_category.*）；
-    # ~~60~~：H 单加了 material.move / material.remove / beat.fields / time.folder.add / time.folder.dissolve；~~65~~：E 单加了删概念卡（card.remove）。
-    assert len(contract["kinds"]) == 66
+    # ~~60~~：H 单加了 material.move / material.remove / beat.fields / time.folder.add / time.folder.dissolve；~~65~~：E 单加了删概念卡（card.remove）；
+    # ~~66~~：F 单加了 writing.rule.edit / writing.rule.remove / work.title。
+    assert len(contract["kinds"]) == 69
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {
@@ -2805,10 +2808,10 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
 
     # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）；~~30~~：10-06 加了 list_card_categories（设定卡的分类和模板）；
     # ~~31~~：10-12 加了 decide_proposals（照作者的话采纳 / 拒绝之前的提议）；~~32~~：10-15 加了 propose_note（G 单，笔记和笔记文件夹）；
-    # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）。
-    assert len(recorded) == 34
+    # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）；~~34~~：10-15 加了 propose_work_title（F 单，改书名）。
+    assert len(recorded) == 35
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十三个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十五个名字写死了工具名和参数"
     )
 
 
@@ -3561,8 +3564,8 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
     # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories；~~31~~：10-12 加了 decide_proposals；
-    # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）。
-    assert isinstance(tools, list) and len(tools) == 34
+    # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）；~~34~~：10-15 加了 propose_work_title（F 单）。
+    assert isinstance(tools, list) and len(tools) == 35
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }
@@ -3799,7 +3802,7 @@ def test_writing_rule_proposal_rejects_blank_text(seeded: Path) -> None:
     before = list_items(seeded)
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id="r")
     for text in ("", "   "):
-        result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), text, "因为")
+        result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), text=text, rationale="因为")
         assert result["error"] == "invalid_target"
     assert list_items(seeded) == before
 
@@ -3808,7 +3811,7 @@ def test_writing_rule_proposal_stays_out_of_work_and_is_listed(seeded: Path) -> 
     from backend.storage import load_work
     before = load_work(seeded)
     deps = agent_module.AgentDeps(work=before, now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id="r1")
-    result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), "  守则一  ", "因为")
+    result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), text="  守则一  ", rationale="因为")
     assert load_work(seeded) == before
     assert result["item"]["kind"] == "writing.rule.add"
     assert list_items(seeded)[0]["target"]["text"] == "守则一"
@@ -3878,7 +3881,7 @@ def test_writing_rule_application_rejects_blank_text_and_stays_pending(seeded: P
 def test_identical_writing_rule_text_shares_variant_group(seeded: Path) -> None:
     for round_id in ("r1", "r2"):
         deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id=round_id)
-        agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), "守则", "因为")
+        agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), text="守则", rationale="因为")
     items = list_items(seeded)
     assert len(items) == 2
     assert items[0]["variantGroup"] == items[1]["variantGroup"]

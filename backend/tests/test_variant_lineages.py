@@ -61,7 +61,10 @@ from backend.agent_tools import (
     propose_time_point_remove,
     propose_time_point_rename,
     propose_volume,
+    propose_work_title,
     propose_writing_rule,
+    propose_writing_rule_edit,
+    propose_writing_rule_remove,
 )
 from backend.card_categories import create_category, update_category
 from backend.change_set import (
@@ -76,6 +79,7 @@ from backend.materials import create_material
 from backend.notes import create_note, create_note_folder
 from backend.plan import create_story_line
 from backend.storage import load_work
+from backend.writing_rules import create_writing_rule
 
 from .conftest import rerolled_from
 
@@ -122,6 +126,16 @@ def _removable_material(package: str) -> str:
     if not any(material["id"] == REMOVABLE_MATERIAL for material in load_work(package)["materials"]):
         create_material(package, {"id": REMOVABLE_MATERIAL, "position": 2, "title": "要删的资料", "useWhen": "", "body": ""})
     return REMOVABLE_MATERIAL
+
+
+# 改 / 删写作守则（F 单，10-15）：样例书里一条守则都没有，用到时先建一条。
+RULE = "01JF00000000000000000000RV"
+
+
+def _rule(package: str) -> str:
+    if not any(rule["id"] == RULE for rule in load_work(package)["writingRules"]):
+        create_writing_rule(package, "第三人称叙事。", RULE)
+    return RULE
 
 
 REALM_FIELD = "01JC2A00000000000000000002"
@@ -228,6 +242,10 @@ def _proposal_cases() -> dict[str, Proposal]:
         "beat.fields": lambda p, t, r, v: propose_beat_fields(p, t, r, "b1", "title", f"夜试{v}", "r"),
         "time.folder.add": lambda p, t, r, v: propose_time_folder_add(p, t, r, "sf4", None, "新分组", f"说明{v}", "r"),
         "time.folder.dissolve": lambda p, t, r, v: propose_time_folder_dissolve(p, t, r, "sf3", "r"),
+        # 写作守则改一格 / 删、改书名（F 单）：同一条守则改正文的两版、删同一条、两个书名，互为替代。
+        "writing.rule.edit": lambda p, t, r, v: propose_writing_rule_edit(p, t, r, _rule(p), f"第一人称叙事{v}。", "r"),
+        "writing.rule.remove": lambda p, t, r, v: propose_writing_rule_remove(p, t, r, _rule(p), "r"),
+        "work.title": lambda p, t, r, v: propose_work_title(p, t, r, f"夜巡录{v}", "r"),
     }
 
 
@@ -246,9 +264,9 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
     # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）；~~55~~：D 单加了设定卡分类那五类（card_category.*）；~~60~~：H 单加了参考资料
-    # 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类；~~65~~：E 单加了删概念卡。
-    assert contract["expectedCount"] == len(cases) == 66
-    assert len(frontend_kinds) == 66
+    # 挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类；~~65~~：E 单加了删概念卡；~~66~~：F 单加了写作守则改一格 / 删、改书名那三类。
+    assert contract["expectedCount"] == len(cases) == 69
+    assert len(frontend_kinds) == 69
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases
