@@ -563,7 +563,8 @@ export type ChangeApply =
     撤回删笔记另有一支（`UndoApply` 的 `noteRestore`）：要连两个时间一起放回去。
   */
   | { to: "noteAdd"; noteId: string; folderId: string | null; body: string }
-  | { to: "noteEdit"; noteId: string; body: string }
+  /** `updatedAt`：只有撤回带——照原文写回去，连最后修改时间（笔记按它排，记成现在它就跳到最前面，不是原样）。 */
+  | { to: "noteEdit"; noteId: string; body: string; updatedAt?: string }
   | { to: "noteMove"; noteId: string; folderId: string | null }
   | { to: "noteRemove"; noteId: string }
   | { to: "noteFolderAdd"; folderId: string; title: string; parentId: string | null }
@@ -8970,7 +8971,8 @@ export type Application =
     （撤回时拿它比，作者接手改过一个字就撤不回），删除记删掉的那一整条（撤回照它原样建回来，笔记连两个时间）。
   */
   | { kind: "noteAdd"; noteId: string; folderId: string | null; body: string }
-  | { kind: "noteEdit"; noteId: string; before: { body: string }; after: { body: string } }
+  /** `updatedAt`：按下采纳那一刻这条笔记的最后修改时间（撤回连它一起写回去，同 `noteRemove` 那两个时间）。 */
+  | { kind: "noteEdit"; noteId: string; before: { body: string }; after: { body: string }; updatedAt: string }
   | { kind: "noteMove"; noteId: string; before: { folderId: string | null }; after: { folderId: string | null } }
   | { kind: "noteRemove"; noteId: string; body: string; folderId: string | null; createdAt: string; updatedAt: string }
   | { kind: "noteFolderAdd"; folderId: string; title: string; parentId: string | null }
@@ -9408,7 +9410,11 @@ export function parseApplication(value: unknown): Application | null {
         ? (v as Application)
         : null;
     case "noteEdit":
-      return isString(v.noteId) && isExact(v.before, ["body"], isString) && isExact(v.after, ["body"], isString)
+      return isString(v.noteId) &&
+        isExact(v.before, ["body"], isString) &&
+        isExact(v.after, ["body"], isString) &&
+        isString(v.updatedAt) &&
+        v.updatedAt !== ""
         ? (v as Application)
         : null;
     case "noteMove":
@@ -9992,7 +9998,7 @@ export function applicationOf(
     case "noteEdit": {
       const note = before.notes?.find((one) => one.id === apply.noteId);
       if (note === undefined) return null;
-      return { kind: "noteEdit", noteId: note.id, before: { body: note.body }, after: { body: apply.body } };
+      return { kind: "noteEdit", noteId: note.id, before: { body: note.body }, after: { body: apply.body }, updatedAt: note.updatedAt };
     }
     case "noteMove": {
       const note = before.notes?.find((one) => one.id === apply.noteId);
@@ -11578,7 +11584,7 @@ function undoNote(application: NoteApplication, now: UndoWork): UndoVerdict {
     case "noteEdit": {
       const one = note(application.noteId);
       return one !== undefined && one.body === application.after.body
-        ? revertible({ to: "noteEdit", noteId: one.id, body: application.before.body })
+        ? revertible({ to: "noteEdit", noteId: one.id, body: application.before.body, updatedAt: application.updatedAt })
         : MODIFIED;
     }
     case "noteMove": {

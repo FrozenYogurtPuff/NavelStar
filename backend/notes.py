@@ -117,8 +117,10 @@ def update_note(package_path: str, note_id: str, changes: dict[str, Any]) -> dic
             body = changes.get("body")
             if body is None:
                 raise NoteConstraintError("note update is empty")
-            if body != row[0]:
-                conn.execute("UPDATE note SET body = ?, updated_at = ? WHERE id = ?", (body, _now(), note_id))
+            # 撤回 AI 提议的「改正文」带着原来的最后修改时间（G 单，`NotePatch.updatedAt`）：照它写，笔记回到列表里原来那一格。
+            given = _given_time(changes.get("updatedAt"))
+            if body != row[0] or given is not None:
+                conn.execute("UPDATE note SET body = ?, updated_at = ? WHERE id = ?", (body, given or _now(), note_id))
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:

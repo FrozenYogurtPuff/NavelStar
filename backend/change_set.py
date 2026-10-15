@@ -688,7 +688,8 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     # 笔记（G 单）：新建的那一条（撤回 = 删掉它）；改正文的前后（撤回 = PATCH 回前）；挪的前后在哪个文件夹（null = 最外层，撤回 = 挪回前）；
     # 删掉的那一整张（撤回 = 照原 id、正文、文件夹、**建的时间、最后改的时间**建回来，`NoteCreate` 收这两格，列表里回到原来的位置）。
     "noteAdd": frozenset({"kind", "noteId", "folderId", "body"}),
-    "noteEdit": frozenset({"kind", "noteId", "before", "after"}),
+    # `updatedAt`：按下采纳那一刻这条笔记的最后修改时间。撤回改正文连它一起写回去——笔记按最后修改时间排，不写回它就跑到最前面，不是原样。
+    "noteEdit": frozenset({"kind", "noteId", "before", "after", "updatedAt"}),
     "noteMove": frozenset({"kind", "noteId", "before", "after"}),
     "noteRemove": frozenset({"kind", "noteId", "body", "folderId", "createdAt", "updatedAt"}),
     # 笔记文件夹：`folderId` 是文件夹自己；删的只对空文件夹开放，撤回照同 id、同名字、同上级建回来。
@@ -862,7 +863,9 @@ def _note_application_shape(application: Mapping[str, Any]) -> bool:
     if kind == "noteAdd":
         return _is_optional_str(application["folderId"])
     if kind == "noteEdit":
-        return all(_exact_keys(application[side], {"body"}) and _is_str(application[side]["body"]) for side in ("before", "after"))
+        return all(
+            _exact_keys(application[side], {"body"}) and _is_str(application[side]["body"]) for side in ("before", "after")
+        ) and bool(application["updatedAt"])
     if kind == "noteMove":
         return all(
             _exact_keys(application[side], {"folderId"}) and _is_optional_str(application[side]["folderId"])

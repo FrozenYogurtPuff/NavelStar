@@ -183,12 +183,6 @@ async function undoCard(page: Page, kind: string) {
   await expect(card(page, kind).getByRole("button", { name: "应用", exact: true })).toBeVisible({ timeout: 15_000 });
 }
 
-/** 去掉写入时刻（新建那一行的时刻本来就是新的），只比内容。 */
-const withoutTimes = (work: Saved) => ({
-  notes: work.notes.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest),
-  noteFolders: work.noteFolders,
-});
-
 test.beforeAll(async () => {
   await mkdir(SHOTS, { recursive: true });
 });
@@ -315,14 +309,9 @@ for (const one of CASES) {
     await w.screenshot({ path: resolve(SHOTS, `${one.kind}-applied.png`), animations: "disabled" });
 
     await undoCard(page, one.kind);
-    const after = await saved(world);
-    if (one.kind === "note.remove" || one.kind === "note.folder.remove" || one.kind === "note.move" || one.kind === "note.folder.move" || one.kind === "note.folder.rename") {
-      // 删掉的一样不少地放回来：同 id、同正文、同文件夹，**连两个时间**（列表按最后修改时间排）。挪、改名不碰笔记的时间。
-      expect(after).toEqual(before);
-    } else {
-      // 新建的撤回 = 删掉；改正文撤回 = 照原文写回，最后修改时间是这一次（那是一次真的改动），只比内容。
-      expect(withoutTimes(after)).toEqual(withoutTimes(before));
-    }
+    // 一样不少地回来：同 id、同正文、同文件夹，**连两个时间**（列表按最后修改时间排；删掉的照原来的时间放回去，改正文连最后修改时间
+    // 一起写回去，挪、改名本来就不碰时间），先后也一样。新建的撤回 = 删掉。
+    await expect.poll(async () => saved(world)).toEqual(before);
     await expect.poll(() => noteTree(w)).toEqual(TREE_BEFORE(d));
     if (one.kind === "note.edit") {
       await expect(w.getByRole("textbox", { name: "浮窗 · 笔记 · 正文" })).toHaveValue("青绫纸的来路\n北衙库房、三年前、一批。");

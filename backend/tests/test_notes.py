@@ -185,6 +185,26 @@ def test_a_note_can_be_created_with_its_old_times(seeded: Path, clock: list[str]
     assert (created["createdAt"], created["updatedAt"]) == (old["createdAt"], clock[-1])
 
 
+def test_a_note_edit_can_put_its_old_time_back(seeded: Path, clock: list[str]) -> None:
+    """撤回 AI 提议的「改正文」（G 单，10-15）：前端照原文写回去、带上原来的 `updatedAt`，照给的写——它回到列表里原来那一格，不是
+    跳到最前面。正文没变也照写这一格（撤回就是要回到那一刻）；不是 ISO 时间 422、一个字都不写；不给照旧是现在（上面那几条）。"""
+    client = TestClient(create_app(seeded))
+    client.post("/notes", json={"id": NOTE_A, "body": "甲"})
+    client.post("/notes", json={"id": NOTE_B, "body": "乙"})
+    old = _notes(seeded)[1]["updatedAt"]
+    assert client.patch(f"/notes/{NOTE_A}", json={"body": "甲改"}).status_code == 200
+    assert [note["id"] for note in _notes(seeded)] == [NOTE_A, NOTE_B]
+    assert client.patch(f"/notes/{NOTE_A}", json={"body": "甲", "updatedAt": old}).status_code == 200
+    assert [note["id"] for note in _notes(seeded)] == [NOTE_B, NOTE_A]
+    assert next(note for note in _notes(seeded) if note["id"] == NOTE_A)["updatedAt"] == old
+    revision = client.get("/work").json()["revision"]
+    response = client.patch(f"/notes/{NOTE_A}", json={"body": "不写", "updatedAt": "昨天"})
+    assert response.status_code == 422
+    assert response.json()["error"] == "constraint_violated"
+    assert client.get("/work").json()["revision"] == revision
+    assert next(note for note in _notes(seeded) if note["id"] == NOTE_A)["body"] == "甲"
+
+
 def test_a_note_can_start_empty(seeded: Path, clock: list[str]) -> None:
     client = TestClient(create_app(seeded))
     assert client.post("/notes", json={"id": NOTE_A}).status_code == 200

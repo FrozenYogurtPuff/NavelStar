@@ -1475,7 +1475,8 @@ export type Session = {
    * 带了两个时间（撤回一条「删笔记」）就照这两个时间建、按最后修改时间落回原来那一格；不带就是此刻、排在最前。
    */
   insertNote: (folderId?: string | null, seed?: NoteSeed) => string;
-  updateNote: (id: string, body: string) => void;
+  /** `updatedAt`（G 单）：只有撤回 AI 提议的「改正文」给——连最后修改时间一起写回去，按它落回列表里原来那一格（不挪到最前）。 */
+  updateNote: (id: string, body: string, updatedAt?: string) => void;
   deleteNote: (id: string) => void;
   /**
    * 笔记文件夹（作者 09-29：「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）。照笔记那一片：乐观改本地、走写入队列、失败回滚；
@@ -6549,7 +6550,11 @@ function SessionState({
     return note.id;
   };
 
-  const updateNote = (id: string, body: string) => {
+  const updateNote = (id: string, body: string, updatedAt?: string) => {
+    if (updatedAt !== undefined) {
+      restoreNoteBody(id, body, updatedAt);
+      return;
+    }
     const at = new Date().toISOString();
     setNotes(noteToFront(notesRef.current, id, body, at));
     noteSlot.patch<{ body: string }>({
@@ -6557,6 +6562,29 @@ function SessionState({
       merge: () => ({ body }),
       send: (merged) => patchNote(id, merged),
       confirm: (held, merged) => noteToFront(held, id, merged.body, at),
+      describe: { scope: "笔记", subject: noteLabel(id), action: "update" },
+    });
+  };
+
+  /**
+   * 撤回 AI 提议的「改正文」（G 单）：照原文写回去，**连最后修改时间**——落回列表里按那个时间排到的那一格（同 `insertNote` 带着两个时间放回
+   * 一张删掉的笔记）。走同一个合并键（这一张笔记），压着的那几个字和它合成一笔：后写的赢，时间跟着这一笔。
+   */
+  const restoreNoteBody = (id: string, body: string, updatedAt: string) => {
+    const place = (held: readonly Note[]): Note[] => {
+      const found = held.find((item) => item.id === id);
+      if (found === undefined) return [...held];
+      const rest = held.filter((item) => item.id !== id);
+      const slot = rest.findIndex((item) => item.updatedAt < updatedAt);
+      const note = { ...found, body, updatedAt };
+      return slot < 0 ? [...rest, note] : [...rest.slice(0, slot), note, ...rest.slice(slot)];
+    };
+    setNotes(place(notesRef.current));
+    noteSlot.patch<{ body: string; updatedAt: string }>({
+      key: id,
+      merge: () => ({ body, updatedAt }),
+      send: (merged) => patchNote(id, merged),
+      confirm: (held) => place(held),
       describe: { scope: "笔记", subject: noteLabel(id), action: "update" },
     });
   };

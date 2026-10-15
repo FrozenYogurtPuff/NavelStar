@@ -312,6 +312,8 @@ describe("笔记那 8 类 · 采纳记录", () => {
     expect(parseApplication({ kind: "noteAdd", noteId: "n9", folderId: null, body: "  " })).toBeNull();
     expect(parseApplication({ kind: "noteAdd", noteId: "n9", folderId: null, body: "x", extra: 1 })).toBeNull();
     expect(parseApplication({ kind: "noteMove", noteId: "n1", before: { folderId: "f1", x: 1 }, after: { folderId: null } })).toBeNull();
+    // 改正文的记录少了那个时间：撤回放不回原来那一格，读成 `null`（撤不回），不猜成「现在」。
+    expect(parseApplication({ kind: "noteEdit", noteId: "n2", before: { body: "a" }, after: { body: "b" } })).toBeNull();
     expect(parseApplication({ kind: "noteRemove", noteId: "n1", body: "x", folderId: null, createdAt: "t" })).toBeNull();
     expect(parseApplication({ kind: "noteFolderAdd", folderId: "f9", title: "", parentId: null })).toBeNull();
   });
@@ -400,9 +402,10 @@ describe("笔记那 8 类 · 撤回", () => {
 
   it("撤回改正文 / 挪笔记：现在还是写进去的那一份才撤；原来那个文件夹没了说为什么", () => {
     const edited = NOTES.map((one) => (one.id === "n2" ? { ...one, body: "火班名单\n甲班" } : one));
+    // 连最后修改时间（按下采纳那一刻的）一起写回去：笔记按它排，回到列表里原来那一格。
     expect(undo("note.edit", { to: "noteEdit", noteId: "n2", body: "火班名单\n甲班" }, undoWork(edited))).toEqual({
       outcome: "revertible",
-      apply: { to: "noteEdit", noteId: "n2", body: "火班名单" },
+      apply: { to: "noteEdit", noteId: "n2", body: "火班名单", updatedAt: "2026-10-02T00:00:00.000Z" },
     });
     expect(undo("note.edit", { to: "noteEdit", noteId: "n2", body: "火班名单\n甲班" }, undoWork()).outcome).toBe("modified");
 

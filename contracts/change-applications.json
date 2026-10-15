@@ -94,7 +94,7 @@
       "proposalKind": "note.add"
     },
     "noteEdit": {
-      "fields": ["after", "before", "kind", "noteId"],
+      "fields": ["after", "before", "kind", "noteId", "updatedAt"],
       "proposalKind": "note.edit"
     },
     "noteFolderAdd": {

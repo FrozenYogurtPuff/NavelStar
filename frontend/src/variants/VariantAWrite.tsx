@@ -4128,7 +4128,8 @@ function ChangeListTab({
           return true;
         }
         if (apply.to === "noteEdit") {
-          session.updateNote(apply.noteId, apply.body);
+          // 撤回那一支带着原来的最后修改时间（`updatedAt`），照它写回去；采纳那一支不带，时间是现在。
+          session.updateNote(apply.noteId, apply.body, apply.updatedAt);
           return true;
         }
         if (apply.to === "noteMove") {

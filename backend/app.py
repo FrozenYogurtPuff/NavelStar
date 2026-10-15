@@ -449,7 +449,11 @@ class NoteCreate(StrictRequest):
 
 
 class NotePatch(StrictRequest):
+    """改笔记正文。`updatedAt`（G 单）：**只有撤回 AI 提议的「改正文」时前端带**，连最后修改时间一起写回去——笔记按它排，记成现在它就
+    跳到最前面，不是原样。不给照旧是现在。"""
+
     body: str | None = None
+    updatedAt: str | None = None
 
 
 class NoteLocation(StrictRequest):

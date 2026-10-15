@@ -141,14 +141,21 @@ def test_edit_a_note_then_undo(notebook: Path) -> None:
     )
 
     client = TestClient(create_app(notebook))
+    before = cast(dict[str, Any], _note(notebook, NOTE_1))
     assert client.patch(f"/notes/{NOTE_1}", json={"body": new_body}).status_code == 200
-    application = {"kind": "noteEdit", "noteId": NOTE_1, "before": {"body": NOTE_1_BODY}, "after": {"body": new_body}}
+    application = {
+        "kind": "noteEdit", "noteId": NOTE_1, "before": {"body": NOTE_1_BODY}, "after": {"body": new_body},
+        "updatedAt": before["updatedAt"],
+    }
     assert _adopt(client, item, application).status_code == 200
-    assert cast(dict[str, Any], _note(notebook, NOTE_1))["body"] == new_body
+    edited = cast(dict[str, Any], _note(notebook, NOTE_1))
+    assert edited["body"] == new_body
+    assert edited["updatedAt"] != before["updatedAt"]
 
-    assert client.patch(f"/notes/{NOTE_1}", json={"body": NOTE_1_BODY}).status_code == 200
+    # 撤回：照原文写回去，**连最后修改时间**（记录里那一格）——笔记按它排，回到列表里原来那一格。整张一样。
+    assert client.patch(f"/notes/{NOTE_1}", json={"body": NOTE_1_BODY, "updatedAt": application["updatedAt"]}).status_code == 200
     _revert(client, item)
-    assert cast(dict[str, Any], _note(notebook, NOTE_1))["body"] == NOTE_1_BODY
+    assert _note(notebook, NOTE_1) == before
 
 
 def test_move_a_note_then_undo(notebook: Path) -> None:
@@ -361,9 +368,11 @@ def _cases() -> dict[str, tuple[dict[str, Any], dict[str, Any], list[tuple[str, 
         ),
         "noteEdit": (
             {"action": "edit", "id": NOTE_1, "body": "新的"},
-            {"kind": "noteEdit", "noteId": NOTE_1, "before": {"body": NOTE_1_BODY}, "after": {"body": "新的"}},
+            {"kind": "noteEdit", "noteId": NOTE_1, "before": {"body": NOTE_1_BODY}, "after": {"body": "新的"}, "updatedAt": "2026-10-15T00:00:00Z"},
             [
                 ("another note", {"noteId": NOTE_2}),
+                ("no time to put back", {"updatedAt": ""}),
+                ("time of a wrong type", {"updatedAt": 1}),
                 ("after is not the proposal", {"after": {"body": "别的"}}),
                 ("before not an object", {"before": NOTE_1_BODY}),
                 ("after with an extra key", {"after": {"body": "新的", "folderId": None}}),
@@ -462,7 +471,7 @@ def test_every_field_of_the_undo_record_is_checked(notebook: Path, kind: str) ->
     [
         pytest.param(
             {"action": "edit", "id": NOTE_2, "body": "新的"}, f"/notes/{NOTE_2}",
-            {"kind": "noteEdit", "noteId": NOTE_2, "before": {"body": NOTE_2_BODY}, "after": {"body": "新的"}},
+            {"kind": "noteEdit", "noteId": NOTE_2, "before": {"body": NOTE_2_BODY}, "after": {"body": "新的"}, "updatedAt": "2026-10-15T00:00:00Z"},
             "note_missing", id="改正文的笔记被作者删了",
         ),
         pytest.param(

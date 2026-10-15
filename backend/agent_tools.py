@@ -2115,7 +2115,8 @@ def propose_note_add(package: str, thread_id: str, round_id: str, body: str, fol
 
 
 def propose_note_edit(package: str, thread_id: str, round_id: str, id: str, body: str, rationale: str) -> dict[str, Any]:
-    """整段改正文。撤回 = 把原文 PATCH 回去，最后修改时间是「现在」（那是一次真的改动，作者自己撤一次修改也是这样）。"""
+    """整段改正文。撤回 = 把原文 PATCH 回去，**连最后修改时间**（采纳记录里那一格 `updatedAt`）：笔记按它排，~~最后修改时间是「现在」~~
+    它就跳到最前面，不是原样（G 单 e2e 逐字段比出来的）。"""
     if not body.strip():
         raise InvalidTarget("笔记正文不能为空；要删掉这条笔记用 remove")
     work = load_work(package)

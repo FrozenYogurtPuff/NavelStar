@@ -330,7 +330,8 @@ type _MaterialPatchKeys = Assert<
   Same<keyof MaterialPatch, "title" | "useWhen" | "body">
 >;
 /** 笔记整张卡能改的只有正文：时间是后端记的，不从这里写；放在哪个文件夹走 `PUT /notes/{id}/location`，也不从这里写。 */
-type _NotePatchKeys = Assert<Same<keyof NotePatch, "body">>;
+// `updatedAt`（G 单）：只有撤回 AI 提议的「改正文」带，连最后修改时间写回去；真可选。
+type _NotePatchKeys = Assert<Same<keyof NotePatch, "body" | "updatedAt">>;
 /** 文件夹能改的只有名字：挪走 location。 */
 type _NoteFolderPatchKeys = Assert<Same<keyof NoteFolderPatch, "title">>;
 type _BeatPatchKeys = Assert<

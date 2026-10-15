@@ -313,13 +313,6 @@ async function visibleTitle(
 const CHAPTER_VERSION_ADVANCES = new Set(["chapter.split", "chapter.merge"]);
 
 /**
- * 撤回「改笔记正文」照原文写回去，**最后修改时间是撤回那一刻**（G 单定的：撤回一次修改也是一次真的改动，同作者自己在笔记上撤一次；笔记按
- * 最后修改时间排，它因此排到最上面）。所以只在这一类不比笔记的 `updatedAt`——正文、所在文件夹、`createdAt` 照样逐字比。别的笔记那几类都不碰
- * 时间：挪不算改了它，删了撤回连两个时间一起放回去。
- */
-const NOTE_TOUCHED_ON_UNDO = new Set(["note.edit"]);
-
-/**
  * 每次正向写与反向写都会推进包 `revision`，它是持久化代次，不是作者内容。
  * 实跑 401ed21 后只有拆章与合章无法恢复章 `version`：拆章保留章的正文正反各写一次，
  * version 从 0 到 2；合章保留章的正文写过一次，version 从 0 到 1，而插回的章仍是 0。
@@ -334,12 +327,7 @@ function comparableWork(value: unknown, kind: string): unknown {
         ([key]) =>
           key !== "revision" && !(key === "version" && CHAPTER_VERSION_ADVANCES.has(kind)),
       )
-      .map(([key, child]) => [
-        key,
-        key === "notes" && NOTE_TOUCHED_ON_UNDO.has(kind) && Array.isArray(child)
-          ? (child as JsonObject[]).map(({ updatedAt: _touched, ...rest }) => comparableWork(rest, kind))
-          : comparableWork(child, kind),
-      ]),
+      .map(([key, child]) => [key, comparableWork(child, kind)]),
   );
 }
 
