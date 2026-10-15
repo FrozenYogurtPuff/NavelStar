@@ -57,7 +57,7 @@ description: 作者要起书名、改书名、写或改简介文案、起卷名�
 - 批量起章名：先给三五章的样子，作者认可风格再铺开。
 
 ## 落到作品里
-- **作品名 AI 改不了**：候选写在回复里，作者在界面里自己改。
+- **书名**：`propose_work_title`（`title` 给改完的整个书名）。候选先在回复里给，作者挑定再提一条。
 - **卷名**：已有卷用 `propose_volume`（action=rename，填 id、title）；新卷的卷名写在 `propose_volume add` 的 title 里。
 - **章名**：已有章用 `propose_chapter`（action=rename，填 id、title）；新章的章名写在 `propose_chapter add` 的 title 里。章名不写「第X章」（系统会去掉）。一章只提一个名字：候选先在回复里给，作者挑定再提；多章一章一条，按章序提。
 - **简介没有专门的字段**：写进参考资料「本书纲领」——已有就先 `read_material` 读全文，再 `propose_material edit` 给改完后的整份 body（加一段「简介」，其余原样保留）；没有就 `propose_material add`（title、body、use_when 都要填）。或者只在回复里给作者。
@@ -70,7 +70,7 @@ description: 作者要起书名、改书名、写或改简介文案、起卷名�
 - [ ] 简介只亮一种口味？
 - [ ] 书名简介承诺的东西，开篇第一个完整剧情里就兑现？
 - [ ] 每个章名说得出本章核心、标得出 ↘ 或 ↗？没有「开始（2）」式？
-- [ ] 候选都带理由、交给作者挑？作品名只写在回复里？
+- [ ] 候选都带理由、交给作者挑？书名等作者挑定了才提议？
 
 ## 参考文件
 （别的技能的参考文件这样读：`read_skill` 的 skill 填那个技能的名字，path 填 `refs/…`。）
