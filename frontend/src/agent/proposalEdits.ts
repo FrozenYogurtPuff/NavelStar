@@ -17,6 +17,9 @@ import { wroteChangeList } from "./changeListReads";
 /** 停手多久存一次。打字时每一下都发是白发；太长了作者刷新会丢最后几个字（刷新前 `pagehide` 那一下照样补发，见 `flushOnLeave`）。 */
 export const EDIT_SAVE_DELAY_MS = 600;
 
+/** 改的字还没存上时，「应用」（卡上、胶囊上）和胶囊上「一次同意」按不下去，悬停说的那一句。 */
+export const STILL_SAVING_TITLE = "改的字还在存，存好再应用";
+
 type Known = { readonly item: ChangeItemView; readonly threadId: string };
 
 /** 各张卡读回来的条目（只认最后一次报的那一份）。 */

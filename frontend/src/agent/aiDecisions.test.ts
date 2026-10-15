@@ -59,6 +59,7 @@ function handle(itemId: string, over: Partial<LiveDeckHandle> = {}, end: AdoptEn
       if (end !== null) queueMicrotask(() => onEnd?.(end));
     },
     reject: () => undefined,
+    unsaved: false,
     revise: null,
     undo: null,
     adoptTogether: null,

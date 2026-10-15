@@ -2972,6 +2972,7 @@ function SessionState({
             chosen.handle.busy,
             chosen.handle.working,
             chosen.handle.adopt !== null,
+            chosen.handle.unsaved,
             chosen.handle.reject !== null,
             chosen.handle.revise !== null,
             chosen.handle.undo !== null,
@@ -3016,6 +3017,7 @@ function SessionState({
     itemId: shown.itemId,
     busy: shown.busy,
     working: shown.working,
+    unsaved: shown.unsaved,
     /*
       胶囊 / 面板上的 ✓ ✕：记下之后跳到下一条待处理的，一条都不剩才停下（作者 2026-09-27，`afterDecision`）。~~写成之后切到它的正式页面
       （作者 2026-09-26，`wantLiveFormal`）~~——那一下现在只在没有下一条时发生。~~侧栏卡上的「应用」「放弃」不走这里，不跳。~~——作者

@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
+import { STILL_SAVING_TITLE, useUnsavedProposalEdits } from "../agent/proposalEdits";
 import { LAYER } from "../layers";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
@@ -305,7 +306,11 @@ function useBelowPlace(anchor: RefObject<HTMLElement | null>, shown: boolean) {
 /** 内容的样子，变了就重新量（`useFold` 的 `key`）。 */
 function deckShape(deck: LiveDeckHandle | null): string {
   if (deck === null) return "-";
-  return [deck.adopt, deck.reject, deck.revise, deck.undo].map((one) => (one === null ? 0 : 1)).join("") + (deck.working ?? "");
+  return (
+    [deck.adopt, deck.reject, deck.revise, deck.undo].map((one) => (one === null ? 0 : 1)).join("") +
+    (deck.unsaved ? "u" : "") +
+    (deck.working ?? "")
+  );
 }
 
 /**
@@ -319,6 +324,8 @@ function deckShape(deck: LiveDeckHandle | null): string {
 export function LiveBar() {
   const session = useSession();
   const ui = useLiveDeckUi();
+  /** 作者在 diff 上改了、还没存上的那几条（`proposalEdits.ts`）：✓✓ 要同意的里头有它，✓✓ 就灰掉。 */
+  const unsaved = useUnsavedProposalEdits();
   // diff 三种看法：在 live 里时把作者选的那一档挂到 `<html>` 上（`diffView.css` 按它藏 / 压淡）。三页都挂着这一行，只挂这一份。
   useDiffViewOnPage();
   const nav = session.liveNav;
@@ -430,8 +437,16 @@ export function LiveBar() {
     .filter((row) => row.status === "pending")
     .map((row) => row.itemId);
   const range = nav.at <= 1 ? "第 1 处" : `第 1–${nav.at} 处`;
-  const checkAllTitle =
-    checkAllIds.length === 0 ? "这之前没有待处理的了" : `同意${range}里还待处理的 ${checkAllIds.length} 条`;
+  /*
+    要同意的那几条里有作者在 diff 上改了、字还没存上的：灰掉，悬停说同一句（CONTROL 10-16）。~~按得下去、靠 `adopt()` 里那道兜底停在那一条~~：
+    兜底照旧在，但按钮先说清楚，不让作者按了才看见「停在第几条」。
+  */
+  const checkAllSaving = checkAllIds.some((itemId) => unsaved.has(itemId));
+  const checkAllTitle = checkAllSaving
+    ? STILL_SAVING_TITLE
+    : checkAllIds.length === 0
+      ? "这之前没有待处理的了"
+      : `同意${range}里还待处理的 ${checkAllIds.length} 条`;
   const checkAll = () => {
     const ids = checkAllIds;
     const placeOf = (itemId: string) => rows.findIndex((row) => row.itemId === itemId) + 1;
@@ -481,6 +496,7 @@ export function LiveBar() {
         title: checkAllTitle,
         disabled:
           checkAllIds.length === 0 ||
+          checkAllSaving ||
           locked ||
           (session.liveDeck?.busy ?? false) ||
           (session.liveDeck?.working ?? null) !== null,
@@ -1082,7 +1098,12 @@ function DeckButtons({
   }
   const any =
     deck !== null &&
-    (deck.adopt !== null || deck.reject !== null || deck.revise !== null || deck.undo !== null || deck.working !== null);
+    (deck.adopt !== null ||
+      deck.unsaved ||
+      deck.reject !== null ||
+      deck.revise !== null ||
+      deck.undo !== null ||
+      deck.working !== null);
   /*
     光标停着的这一条自己没有可做的（已拒绝的那一条就是这样）时，前面还有待处理的，✓✓ 照样摆出来——它说的是「到这一条为止」，不是
     「这一条」。一条待处理的都没有，这一组就整个不画（一颗灰掉的 ✓✓ 独自站着，是一句没用的话）。
@@ -1095,12 +1116,16 @@ function DeckButtons({
   const locked = elsewhere || (deck !== null && (deck.busy || deck.working !== null));
   return (
     <span data-live-deck="" role="group" aria-label="批阅这一条" className="flex shrink-0 items-center">
-      {/* 正在采纳的那一条（`working`）：「应用」照样摆着、转圈——写进作品那一拍它判不成「可应用」，入口是空的，按钮却不该跟着消失。 */}
-      {deck !== null && (deck.adopt !== null || deck.working === "adopt") && (
+      {/*
+        正在采纳的那一条（`working`）：「应用」照样摆着、转圈——写进作品那一拍它判不成「可应用」，入口是空的，按钮却不该跟着消失。
+        作者改的字还没存上（`unsaved`）：同样摆着，灰掉、悬停说为什么，和卡上那颗一样（CONTROL 10-16；~~不摆~~：一边打字一边忽隐忽现）。
+      */}
+      {deck !== null && (deck.adopt !== null || deck.unsaved || deck.working === "adopt") && (
         <DeckButton
           label="应用"
+          title={deck.unsaved ? STILL_SAVING_TITLE : undefined}
           glyph="✓"
-          disabled={locked}
+          disabled={locked || deck.unsaved}
           loading={deck.working === "adopt"}
           onClick={() => deck.adopt?.()}
         />

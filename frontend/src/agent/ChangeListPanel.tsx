@@ -64,7 +64,7 @@ import {
   type TogetherEnd,
 } from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
-import { aiPayloadOf, dropProposalEdit, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
+import { STILL_SAVING_TITLE, aiPayloadOf, dropProposalEdit, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
 import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
@@ -1194,7 +1194,7 @@ function Item({
               type="button"
               className={CARD_BUTTON}
               disabled={busy || editing}
-              title={editing ? EDITING_TITLE : undefined}
+              title={editing ? STILL_SAVING_TITLE : undefined}
               onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply }))}
             >
               应用
@@ -1228,7 +1228,7 @@ function Item({
                 type="button"
                 className={CARD_BUTTON}
                 disabled={busy || editing}
-                title={editing ? EDITING_TITLE : undefined}
+                title={editing ? STILL_SAVING_TITLE : undefined}
                 onClick={stopRow(() => {
                   if (verdict.apply !== null) {
                     decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply });
@@ -1363,9 +1363,6 @@ function AuthorEdited({ item }: { item: ChangeItemView }) {
     </span>
   );
 }
-
-/** 「应用」按不下去时悬停那一句：作者在 diff 上改的字还没存上。 */
-const EDITING_TITLE = "改的字还在存，存好再应用";
 
 /**
  * 作者在 diff 上直接改过的那一条（作者 10-15 第 4 条：「当前提议卡片除了保留原本 ai 提议的原始内容备份外，用户可以直接在上面修改提议文本」）：卡上
@@ -1832,22 +1829,23 @@ function deckFacts(
   work: WorkText,
   actions: ItemActions,
   place: ItemPlace | undefined,
-): { adopt: CardDecision | null; undoable: boolean } {
+): { adopt: CardDecision | null; undoable: boolean; unsaved: boolean } {
   if (!awaitsDecision(item.status)) {
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
-    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions) };
+    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions), unsaved: false };
   }
-  // 作者改的字还没存上：胶囊上的「应用」同卡上那颗一起按不下去（见 `ItemActions.unsavedEdits`）。
-  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false };
   const verdict = assess(item, work);
-  if ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null) {
-    return { adopt: { kind: "adopt", apply: verdict.apply }, undoable: false };
-  }
-  return {
-    adopt: togetherOf(item, place, verdict) ?? chainTogetherOf(item, actions.chains.get(item.id), verdict),
-    undoable: false,
-  };
+  const adopt: CardDecision | null =
+    (verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null
+      ? { kind: "adopt", apply: verdict.apply }
+      : (togetherOf(item, place, verdict) ?? chainTogetherOf(item, actions.chains.get(item.id), verdict));
+  /*
+    作者改的字还没存上：胶囊上的「应用」同卡上那颗一起按不下去（见 `ItemActions.unsavedEdits`）——此刻没有可应用的（`adopt: null`），存上了就有的
+    那一种记一笔 `unsaved`，胶囊照它摆一颗灰的、说为什么。~~直接 `adopt: null`、胶囊上不摆~~（CONTROL 10-16：一边打字一边忽隐忽现）。
+  */
+  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null };
+  return { adopt, undoable: false, unsaved: false };
 }
 
 /**
@@ -1908,12 +1906,15 @@ function LiveDeckSlot({
   actions,
   adopt,
   undoable,
+  unsaved,
 }: {
   item: ChangeItemView;
   actions: ItemActions;
   /** 胶囊上「应用」是哪一种主意（照原样应用，或者连同它依赖的那几条一起采纳）；`null` = 应用不了。 */
   adopt: CardDecision | null;
   undoable: boolean;
+  /** 见 `LiveDeckHandle.unsaved`。 */
+  unsaved: boolean;
 }) {
   const register = actions.liveDeck;
   /*
@@ -1944,6 +1945,7 @@ function LiveDeckSlot({
               onEnd: (end) => onEnd(end.stop === null ? { ok: true } : { ok: false, why: end.stop.why }),
             });
           },
+    unsaved,
     reject: pending ? () => decideCard(actions.hands, item, { kind: "reject" }) : null,
     revise:
       pending && actions.hands.revise !== null

@@ -16,8 +16,9 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  *    「作者已改」→ 移到 AI 改的一处「撤销这一处」→ 那一处回到书里的字、别处不动 → 刷新还是这样 → 恢复 AI 原稿 → 回到 AI 那一份 → 再改一处 → 采纳 →
  *    书里是改过的那一份 → 撤回 → 回到原样。
  * 2. 设定卡「沈砚」的描述：改了、刷新还在、采纳是改过的。
- * 3. 改的字还没存上时「应用」按不下去（`ChangeListPanel` 的 `unsavedEdits` 那两道）：那一趟存被拖住（`world.pauseBackend()`，不拦网络）时卡上那颗
- *    灰掉、悬停说为什么，胶囊上那颗不摆；书里一个字没变、条目还是待处理 → 存上了再应用，写的是改过的那一份。
+ * 3. 改的字还没存上时「应用」「一次同意」按不下去（`ChangeListPanel` 的 `unsavedEdits` 那两道、`LiveHead` 的 ✓✓ 那一道）：那一趟存被拖住
+ *    （`world.pauseBackend()`，不拦网络）时卡上、胶囊上的「应用」和 ✓✓ 都灰掉、悬停说为什么（CONTROL 10-16：~~胶囊上那颗不摆~~），胶囊条上的按钮
+ *    不挪；书里一个字没变、条目还是待处理 → 存上了再应用，写的是改过的那一份。✓✓ 点下去之后书里写了什么另起一条问（`adopt()` 里那道兜底）。
  * 4. 正文那一种只收这一条管的那一截（`PreviewManuscript` 的 `accept`）：光标落在那一截外面打字、全选连外面一起删，都不收、照原样重画、不存；在那一截里
  *    打一个字照常存，那一趟是唯一一趟。
  *
@@ -295,33 +296,61 @@ test("设定卡描述：直接改、刷新还在、采纳写的是改过的", as
     .toBe("巡夜司夜官。三年前曾在北衙抄档，肩上带伤。从不提起");
 });
 
-test("改的字还没存上时「应用」按不下去：那一趟存被拖住时卡上那颗灰掉、说为什么，胶囊上那颗不摆，书里一个字没变；存上了再应用，写的是改过的", async ({ page, world }) => {
-  test.setTimeout(180_000);
-  const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-unsaved");
-  await enterLive(page, 1);
-  const cardApply = card(page, itemId).getByRole("button", { name: "应用", exact: true });
-  const deckApply = capsule(page).getByRole("button", { name: "应用", exact: true });
-  // 两颗本来都按得下去：不然下面「按不下去」问不到那两道闸门。
-  await expect(cardApply).toBeEnabled({ timeout: 15_000 });
-  await expect(deckApply).toBeEnabled();
-  const sent = await recordWrites(page);
+const STILL_SAVING = "改的字还在存，存好再应用";
 
-  // —— 后端停住（README 第 1 条：不拦网络，只让回包晚到）；在「半边」后面打一个字，停手之后那一趟存发出去了、回不来 ——
+/**
+ * 后端停住（README 第 1 条：不拦网络，只让回包晚到），在「半边」后面打一个字，等停手之后那一趟存**发出去**——它回不来，字就一直「还在存」。交回
+ * 等它回来的那一个（`resumeBackend()` 之后才等得到）。**装在对象里交回**：async 函数直接 return 一个 Promise 会被摊平，`await` 这个函数就成了等
+ * 那一趟回来——后端还停着，等到超时。
+ */
+async function typeWhileBackendPaused(page: Page, world: World, itemId: string) {
   world.pauseBackend();
   const saving = page.waitForRequest((request) => request.url().includes(`/change-items/${itemId}/payload`) && request.method() === "PATCH");
   await caretAtEnd(manuscript(page).locator('[data-diff="added"]', { hasText: "半边" }));
   await page.keyboard.type("了");
   await saving;
-  const saved = page.waitForResponse((response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() === "PATCH", {
-    timeout: 30_000,
-  });
+  return {
+    saved: page.waitForResponse((response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() === "PATCH", {
+      timeout: 30_000,
+    }),
+  };
+}
+
+test("改的字还没存上时「应用」「一次同意」都按不下去：那一趟存被拖住时卡上、胶囊上的「应用」和胶囊上的 ✓✓ 都灰掉、说为什么，胶囊条上的按钮不挪，书里一个字没变；存上了再应用，写的是改过的", async ({
+  page,
+  world,
+}) => {
+  test.setTimeout(180_000);
+  const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-unsaved");
+  await enterLive(page, 1);
+  const cardApply = card(page, itemId).getByRole("button", { name: "应用", exact: true });
+  const deckApply = capsule(page).getByRole("button", { name: "应用", exact: true });
+  const checkAll = capsule(page).getByRole("button", { name: "一次同意到这一条", exact: true });
+  // 三颗本来都按得下去：不然下面「按不下去」问不到那几道闸门。
+  await expect(cardApply).toBeEnabled({ timeout: 15_000 });
+  await expect(deckApply).toBeEnabled();
+  await expect(checkAll).toBeEnabled();
+  const checkAllTitle = await checkAll.getAttribute("title");
+  expect(checkAllTitle).toBe("同意第 1 处里还待处理的 1 条");
+  const checkAllAt = (await checkAll.boundingBox())?.x;
+  expect(checkAllAt).toBeDefined();
+  const sent = await recordWrites(page);
+
+  const { saved } = await typeWhileBackendPaused(page, world, itemId);
 
   // 卡上那颗：灰掉，悬停说为什么；硬点一下（灰掉的按钮浏览器不派 click）。
   await expect(cardApply).toBeDisabled();
-  await expect(cardApply).toHaveAttribute("title", "改的字还在存，存好再应用");
+  await expect(cardApply).toHaveAttribute("title", STILL_SAVING);
   await cardApply.click({ force: true });
-  // 胶囊上那颗：不摆（`deckFacts` 判这一条此刻没有可应用的）。
-  await expect(deckApply).toHaveCount(0);
+  // 胶囊上那颗：照样摆着，灰掉、说同一句（~~不摆~~：作者一边打字它一边忽隐忽现）；硬点一下。
+  await expect(deckApply).toBeDisabled();
+  await expect(deckApply).toHaveAttribute("title", STILL_SAVING);
+  await deckApply.click({ force: true });
+  // 胶囊上的 ✓✓：要同意的这一条字还没存上，灰掉、说同一句。点下去会怎样问的是下一条。
+  await expect(checkAll).toBeDisabled();
+  await expect(checkAll).toHaveAttribute("title", STILL_SAVING);
+  // 胶囊条上的按钮不挪：「应用」还在原处，排在它后面的 ✓✓ 也就没有往前挤。
+  expect((await checkAll.boundingBox())?.x).toBe(checkAllAt);
   await shoot(page, "5-unsaved-apply-locked.png");
   // 这一段里页面只发了那一趟存：没有写书，没有记「已采纳」。
   expect(sent.map((one) => `${one.method} ${one.path}`)).toEqual([`PATCH /api/change-items/${itemId}/payload`]);
@@ -334,11 +363,46 @@ test("改的字还没存上时「应用」按不下去：那一趟存被拖住�
   expect(pending.status).toBe("pending");
   expect(pending.payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
 
-  // —— 存上了：两颗都回来、按得下去，卡上那颗不再说「还在存」→ 点卡上那颗：书里是改过的那一份 ——
+  // —— 存上了：三颗都按得下去，不再说「还在存」→ 点卡上「应用」：书里是改过的那一份 ——
   await expect(deckApply).toBeEnabled({ timeout: 15_000 });
+  await expect(deckApply).toHaveAttribute("title", "应用");
+  await expect(checkAll).toBeEnabled();
+  await expect(checkAll).toHaveAttribute("title", checkAllTitle!);
   await expect(cardApply).toBeEnabled();
   await expect(cardApply).not.toHaveAttribute("title");
   await cardApply.click();
+  await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain("手里那封撕开的信已经被潮气浸透半边了。");
+  await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
+});
+
+/*
+  ✓✓ 灰没灰问的是上一条；这一条问点下去之后书里写了什么，所以**不先断它灰着**：灰掉那一道和 `adopt()` 里那道兜底各守一层，兜底那一层得单独
+  问得到——两道都拆掉时，红要红在「书里是 AI 原稿」这一句上，不是红在上一条的「没灰」上。
+*/
+test("一次同意（✓✓）：字没存上时点下去，书里一个字不动、条目照旧待处理；存上了照常能用，写进书的是改过的那一份", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-unsaved-check-all");
+  await enterLive(page, 1);
+  const checkAll = capsule(page).getByRole("button", { name: "一次同意到这一条", exact: true });
+  await expect(checkAll).toBeEnabled({ timeout: 15_000 });
+
+  const { saved } = await typeWhileBackendPaused(page, world, itemId);
+  // 硬点一下：灰着就什么都不发生；万一按得下去，采纳那几笔排在停住的后端上，续上之后才落。
+  await checkAll.click({ force: true });
+
+  world.resumeBackend();
+  expect((await saved).status()).toBe(200);
+  // 落标：真开跑了的话，胶囊下面「正在应用 0 / 1」一直挂到那一趟走完（点下去那一拍就画上了）；没开跑，这一句本来就不在。
+  await expect(page.getByText(/正在应用 \d+ \/ \d+/)).toHaveCount(0, { timeout: 15_000 });
+  // 书里一个字不动（不是 AI 原稿），条目照旧待处理，存下的是改过的那一份。
+  expect((await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain(`${BOOK_SENTENCE}。`);
+  const pending = await itemOf(page, world, itemId);
+  expect(pending.status).toBe("pending");
+  expect(pending.payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
+
+  // —— 存上了：✓✓ 照常能用 → 写进书的是改过的那一份 ——
+  await expect(checkAll).toBeEnabled({ timeout: 15_000 });
+  await checkAll.click();
   await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain("手里那封撕开的信已经被潮气浸透半边了。");
   await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
 });

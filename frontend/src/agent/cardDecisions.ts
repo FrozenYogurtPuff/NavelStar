@@ -133,6 +133,11 @@ export type LiveDeckHandle = {
    * 没成为什么，好报给后端那一次工具调用。胶囊、面板、卡上都不传，照旧。
    */
   adopt: ((onEnd?: (end: AdoptEnd) => void) => void) | null;
+  /**
+   * 作者在 diff 上改这一条的字还没存上（`proposalEdits.ts`），存上了就能应用：这时 `adopt` 是 `null`（此刻采纳不了，AI 照作者的话采纳也照
+   * 这个口径报），胶囊上那颗「应用」照样摆着、灰掉说为什么——不摆的话作者一边打字它一边忽隐忽现，胶囊条上别的按钮跟着挪（CONTROL 10-16）。
+   */
+  unsaved: boolean;
   reject: (() => void) | null;
   revise: ((text: string) => void) | null;
   undo: (() => void) | null;
