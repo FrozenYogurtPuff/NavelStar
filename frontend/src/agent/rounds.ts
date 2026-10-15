@@ -24,6 +24,7 @@ import { isChangeItemView, type ChangeItemView } from "../api/writes";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
 import { parseRoundQuote, type RoundQuote } from "./quote";
+import { parseRoundModel, parseRoundUsage, type RoundMeta, type RoundModelInfo, type RoundUsage } from "./roundUsage";
 
 export type RoundMessagePart = { readonly type: string };
 
@@ -195,6 +196,13 @@ export type Round = {
    * 没有这一格 = 没停（跑完了、出错了、还在跑）。
    */
   readonly stopped?: boolean;
+  /**
+   * 这一轮用了多少、用的哪个模型（作者 2026-10-15，`roundUsage.ts`）：气泡底下那一行、右上角那一格。库里读回来的轮次从服务端那一轮的
+   * `usage` / `model` 认；本次会话里的轮次是这一轮结束后按 runId 要回来的那一份（`buildRounds` 的 `sentMeta`，同 `contextText` 按发送顺序
+   * 配回），还没要回来时没有。没有这一格（老轮次、还没要回来）= 不画。
+   */
+  readonly usage?: RoundUsage | null;
+  readonly model?: RoundModelInfo | null;
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -426,6 +434,7 @@ function toolsOfSegments(segments: readonly RoundSegment[]): ToolTrace[] {
  *                     ——接续规则据此当「判不出是不是跨章」，按不打断走。
  * @param sentQuotes   第 n 次发送引用的上文那一块（`quote.ts`），同上按位置配回。少于轮数时是 `null`（不画引用块）。
  * @param sentStopped  第 n 次发送那一轮作者按没按「停止回复」，同上按位置配回。少于轮数时是没停。
+ * @param sentMeta     第 n 次发送那一轮结束后按 runId 要回来的用量和模型（`roundUsage.ts`），同上按位置配回。少于轮数、还没要回来时是 `null`（不画）。
  */
 /**
  * 第 `index` 轮的抬头上印不印「这一轮钉在哪」。
@@ -451,6 +460,7 @@ export function buildRounds(
   sentForcedSkills: readonly (readonly ForcedSkill[])[] = [],
   sentQuotes: readonly (RoundQuote | null)[] = [],
   sentStopped: readonly boolean[] = [],
+  sentMeta: readonly (RoundMeta | null)[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -470,6 +480,8 @@ export function buildRounds(
       forcedSkills: index < sentForcedSkills.length ? sentForcedSkills[index] : [],
       quote: index < sentQuotes.length ? sentQuotes[index] : null,
       stopped: sentStopped[index] === true,
+      usage: sentMeta[index]?.usage ?? null,
+      model: sentMeta[index]?.model ?? null,
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -652,6 +664,8 @@ export function parseStoredThread(payload: unknown): StoredThread {
         forcedSkills?: unknown;
         quote?: unknown;
         ended?: unknown;
+        usage?: unknown;
+        model?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
       const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";
@@ -686,6 +700,9 @@ export function parseStoredThread(payload: unknown): StoredThread {
         quote: parseRoundQuote(record.quote),
         // 只认 `"stopped"`：`"failed"`（半路出错）那一种气泡上有它自己的话；旧轮没有这一格（`null`）就是没停。
         stopped: record.ended === "stopped",
+        // 老轮次（这两样记下来之前存的）是 `null`：气泡上不画。
+        usage: parseRoundUsage(record.usage),
+        model: parseRoundModel(record.model),
         source: "stored",
       };
     }),

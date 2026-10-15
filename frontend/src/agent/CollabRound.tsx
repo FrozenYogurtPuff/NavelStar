@@ -20,6 +20,7 @@ import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
+import { modelLabel, usageCells, type RoundUsage } from "./roundUsage";
 import { stepDescription } from "./stepDescription";
 import { toolDisplayName } from "./toolNames";
 import {
@@ -448,6 +449,8 @@ export function CollabRound({
    * 画轮次列表的那一层按 `showsFocusAt` 给）；认不出是 `null`，不印。
    */
   const where = !showFocus || round.focus === null ? null : focusLabel(round.focus, lookups.lookupChapterName);
+  /** 右上角那一格的字（`modelLabel`）：老轮次、本次会话里还没要回来的轮次没有，不画。 */
+  const modelText = round.model == null ? null : modelLabel(round.model);
 
   useEffect(() => {
     if (processRequest !== null && hasProcess) setTab("process");
@@ -534,15 +537,28 @@ export function CollabRound({
           setFocusedTool(toolId);
         }}
       />
-      {hasProcess && (
-        <RoundTabs
-          tab={tab}
-          steps={steps.length}
-          onTab={(next) => {
-            setProposalRequest(null);
-            setTab(next);
-          }}
-        />
+      {/*
+        右上角是这一轮用的模型（作者 2026-10-15：「在 ai 对话每一轮的回复气泡中，右上侧标注使用的模型」，`roundUsage.ts` 的 `modelLabel`）：和页签
+        同一行、靠右；没有页签（没有过程）就单起一行靠右。老轮次没有这一格，不画。
+      */}
+      {hasProcess ? (
+        <div className="mt-3 flex items-end justify-between gap-3 border-b border-[#efe8de]">
+          <RoundTabs
+            tab={tab}
+            steps={steps.length}
+            onTab={(next) => {
+              setProposalRequest(null);
+              setTab(next);
+            }}
+          />
+          {modelText !== null && <ModelTag text={modelText} />}
+        </div>
+      ) : (
+        modelText !== null && (
+          <div className="mt-2.5 flex justify-end">
+            <ModelTag text={modelText} />
+          </div>
+        )
       )}
       <div className="mt-2.5">
         {/*
@@ -578,7 +594,40 @@ export function CollabRound({
           />
         )}
       </div>
+      {round.usage != null && !round.running && <UsageLine usage={round.usage} />}
     </article>
+  );
+}
+
+/**
+ * 右上角那一格：这一轮用的模型（`modelLabel`）。小一号、淡色；名字长（「选的 X · 实际 Y · 选 xhigh · 实发 high」）就折行、靠右，不截——
+ * 退档那半句截掉了作者就又看不出来了。
+ */
+function ModelTag({ text }: { text: string }) {
+  return (
+    <span data-round-model="" className="min-w-0 pb-1.5 text-right text-[11px] leading-4 text-[#b3a89c]">
+      {text}
+    </span>
+  );
+}
+
+/**
+ * 最下面那一行（作者 2026-10-15：「气泡最下侧显示使用的↑ ↓ token 数量、缓存、耗时、TPS等信息」）：↑ 输入 · ↓ 输出 · 缓存（读 / 写）· 耗时 ·
+ * TPS。不知道的格子不画（`usageCells`）；指上去看全数、首字。这一轮还在跑时不画（数还没定）；老轮次没有这一行。
+ */
+function UsageLine({ usage }: { usage: RoundUsage }) {
+  const cells = usageCells(usage);
+  return (
+    <p data-round-usage="" className="mt-2 flex flex-wrap gap-x-1.5 text-[11px] leading-4 text-[#b3a89c] tabular-nums">
+      {cells.map((cell, index) => (
+        <span key={cell.key} className="flex gap-x-1.5">
+          {index > 0 && <span aria-hidden>·</span>}
+          <span data-usage-cell={cell.key} title={cell.title}>
+            {cell.text}
+          </span>
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -716,7 +765,8 @@ function RoundTabs({
   onTab: (tab: RoundTab) => void;
 }) {
   return (
-    <div role="tablist" className="mt-3 flex gap-4 border-b border-[#efe8de] text-[12px]">
+    // ~~`mt-3 border-b`~~：那一道底线挪到外面那一行（右边还摆着模型名，`CollabRound`），页签照旧压在线上（`-mb-px`）。
+    <div role="tablist" className="flex shrink-0 gap-4 text-[12px]">
       <TabButton active={tab === "reply"} onClick={() => onTab("reply")}>
         回复
       </TabButton>

@@ -872,6 +872,53 @@ class AgentRoundQuote(ResponseModel):
     choice: str | None
 
 
+class AgentRoundUsage(ResponseModel):
+    """这一轮用了多少（`collab.round_usage`，作者 2026-10-15：气泡最下面那一行 ↑ ↓ token、缓存、耗时、TPS）。
+
+    token 那四格 `null` = 不知道（服务商 / 中转没回），不是 0，界面上不画那一格。`elapsedMs` 从收到这一轮到存下；`firstTokenMs` 到模型吐出第一块，
+    没吐过是 `null`。`tps` = 输出 token ÷ 出字那一段（首字到结束），不是 ÷ 总耗时；算不出是 `null`。
+    """
+
+    requests: int
+    input_tokens: int | None
+    output_tokens: int | None
+    cache_read_tokens: int | None
+    cache_write_tokens: int | None
+    elapsed_ms: int
+    first_token_ms: int | None
+    tps: float | None
+
+
+class AgentRespondedModel(ResponseModel):
+    """服务商回包里说的一个模型名，这一轮里用了几次。"""
+
+    name: str
+    requests: int
+
+
+class AgentRoundModel(ResponseModel):
+    """这一轮选的哪个模型、真用的哪个（`collab.round_model`，作者 2026-10-15：气泡右上角那一格）。
+
+    `source`：`request`（这一轮请求里带了作者在界面上选的那一个）/ `settings`（没带，读的设置）。`model` / `reasoningEffort` 是选的那一个、
+    照合同要发的那一档；`sentEfforts` 是每一次请求真发出去的那一档（服务商退过档的是退之后的，整格不发是 `null`）；`responded` 按用了几次排。
+    """
+
+    source: Literal["request", "settings"]
+    profile_name: str | None
+    model: str | None
+    reasoning_effort: str | None
+    sent_efforts: list[str | None]
+    responded: list[AgentRespondedModel]
+
+
+class AgentRoundMeta(ResponseModel):
+    """本次会话里刚回完的那一轮（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）：用了多少、用的哪个模型、怎么结束的。"""
+
+    usage: AgentRoundUsage | None
+    model: AgentRoundModel | None
+    ended: Literal["stopped", "failed"] | None
+
+
 class AgentRound(ResponseModel):
     id: str
     created_at: str
@@ -888,6 +935,9 @@ class AgentRound(ResponseModel):
     # 这一轮没有好好说完（作者 2026-10-15 停止回复）：`stopped` 作者点了停止（连接断了），`failed` 流到半路出错；跑完的轮、这一格出现
     # 之前的旧轮是 `null`。气泡上「已停止」读它。
     ended: Literal["stopped", "failed"] | None
+    # 用了多少、用的哪个模型（作者 2026-10-15）：这两样记下来之前的旧轮是 `null`，气泡上整行不画、右上角不画。
+    usage: AgentRoundUsage | None
+    model: AgentRoundModel | None
 
 
 class AgentThread(ResponseModel):
@@ -1668,6 +1718,23 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
         return thread
+
+    # 本次会话里刚回完的那一轮用了多少、用的哪个模型（作者 2026-10-15）：它的气泡是流过来的消息拼的，前端按自己发出去时带的 AG-UI runId 来要这一份，
+    # 不重读整条对话（`collab.load_round_meta`）。还没存下（停掉的那一轮正在存）、不在这条对话里：404，前端过一会儿再要。
+    @app.get(
+        "/agent/threads/{thread_id}/runs/{run_id}/meta", response_model=None,
+        responses={200: {"model": AgentRoundMeta}},
+    )
+    def get_agent_round_meta(thread_id: str, run_id: str, package: str | None = None) -> dict[str, Any]:
+        from .collab import load_round_meta
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="round not found")
+        meta = load_round_meta(str(selected), thread_id, run_id)
+        if meta is None:
+            raise HTTPException(status_code=404, detail="round not found")
+        return meta
 
     # AI 照作者的话采纳一条（`decide_proposals`，作者 10-11）：采纳是前端照点「应用」那条路做的，成了库里就是 `adopted`，不用报；**没成**
     # 前端报上来那一句为什么，那一次工具调用正在等它（`ai_decisions`）。它已经回了（成了、超时了）就不记，回 `accepted: false`。

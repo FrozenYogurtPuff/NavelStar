@@ -117,8 +117,12 @@ test("切模型马上发（设置还没写进去）：服务商收到的是新�
 test("连着切两次再发：服务商收到的是最后选的那个", async ({ page, world, provider }) => {
   await open(page, world, provider);
   await picker(page).selectOption({ label: "桩 · model-b" });
-  // 选择器在写那一笔时是灰的（`AgentPicker` 的 `saving`）：等它能点了，紧跟着再换——这一笔又在路上。
-  await expect(picker(page)).toBeEnabled({ timeout: 10_000 });
+  /*
+    ~~选择器在写那一笔时是灰的（`AgentPicker` 的 `saving`）：等它能点了~~——CONTROL 10-15 放开：写着也按得动（这里就断这一句）。「能点了」
+    从此不再等于「那一笔写进去了」，改成直接等盘上是 model-b，紧跟着再换——这一笔又在路上。
+  */
+  await expect(picker(page)).toBeEnabled();
+  await expect.poll(() => stored(world)?.model, { timeout: 10_000 }).toBe("model-b");
   await picker(page).selectOption({ label: "桩 · model-c" });
   expect(stored(world)?.model).toBe("model-b");
   await send(page, "连换两次再说", 1);

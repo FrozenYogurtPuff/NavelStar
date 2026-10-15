@@ -343,6 +343,40 @@ describe("作者停掉的那一轮（「已停止」，作者 2026-10-15）", ()
   });
 });
 
+describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", () => {
+  const USAGE = { requests: 1, inputTokens: 10, outputTokens: 2, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 900, firstTokenMs: 300, tps: 3.3 };
+  const MODEL = { model: "model-a", reasoningEffort: "high", sentEfforts: ["high"], responded: [{ name: "served-x", requests: 1 }] };
+
+  it("库里读回来的：照服务端那一轮的 `usage` / `model`；老轮次（没有这两格、`null`）是 `null`，不画", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        { id: "r1", userMessage: "问", assistantText: "答", usage: USAGE, model: { ...MODEL, source: "request", profileName: "桩" } },
+        { id: "r2", userMessage: "问", assistantText: "答", usage: null, model: null },
+        { id: "r3", userMessage: "问", assistantText: "旧轮" },
+      ],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds.map((round) => round.usage)).toEqual([USAGE, null, null]);
+    expect(parsed.rounds.map((round) => round.model)).toEqual([MODEL, null, null]);
+  });
+
+  it("本次会话里的：按发送顺序配回这一轮回完后要回来的那一份；还没要回来（`null`、少于轮数）是 `null`", () => {
+    const rounds = buildRounds(
+      [user("一"), assistant([text("甲")]), user("二"), assistant([text("乙")]), user("三")],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [{ usage: USAGE, model: MODEL }, null],
+    );
+    expect(rounds.map((round) => round.usage)).toEqual([USAGE, null, null]);
+    expect(rounds.map((round) => round.model)).toEqual([MODEL, null, null]);
+  });
+});
+
 describe("库里读回来的轮次", () => {
   it("按协调端给定的形状解析", () => {
     const parsed = parseStoredThread({

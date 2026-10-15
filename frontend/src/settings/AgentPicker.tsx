@@ -211,7 +211,11 @@ export function AgentPicker({
         <select
           aria-label="这本书用哪个模型"
           value={model ?? ""}
-          disabled={saving.state === "saving"}
+          /*
+            ~~`disabled={saving.state === "saving"}`~~：写设置那一会儿整个灰掉（CONTROL 10-15 放开，be-model-switch 报告「留意 1」）。这一轮
+            发出去的本来就是屏幕上这一个（`chosenAgent`），写设置一笔一笔排着、后选的盖掉先选的（`commit` 的 `queue` / `latest`）；灰着只会让
+            作者觉得「点了没反应」——正是作者 10-15 报的那件事的样子。同滑动条（`EffortSlider` 那一句「保存中不锁滑动条」）。
+          */
           onChange={(event) =>
             commit({
               model: event.target.value === "" ? null : event.target.value,

@@ -435,3 +435,56 @@ describe("没存进去", () => {
     expect(screen.getByLabelText("这本书用哪个模型")).toHaveValue(Q("gpt-4o-mini"));
   });
 });
+
+describe("写设置那一会儿不灰（CONTROL 10-15 放开）", () => {
+  it("第一笔还挂着：下拉照样按得动；接连再选两个，被盖掉的那一笔不发，盘上最后是最后选的那个", async () => {
+    const four = ["gpt-4o-mini", "o3", "o4-mini", "gpt-4.1"].map((model) => ({
+      qualified: Q(model),
+      profileId: PROFILE_ID,
+      providerName: PROVIDER,
+      model,
+    }));
+    const applied: string[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    let sent = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.endsWith("/settings/agent")) {
+          sent += 1;
+          const body = JSON.parse(String(init?.body)) as { model: string };
+          if (first) {
+            first = false;
+            await held;
+          }
+          // 后端照到达的先后写盘：最后写的那一个就是磁盘上的。
+          applied.push(body.model);
+          return json(200, { saved: true });
+        }
+        if (url.endsWith("/settings/model")) return json(200, { ...STORED, models: four });
+        throw new Error(`没有预料到的请求：${url}`);
+      }),
+    );
+    render(<AgentPicker />);
+    const select = await screen.findByLabelText("这本书用哪个模型");
+
+    fireEvent.change(select, { target: { value: Q("o3") } });
+    // 等第一笔真的发出去、挂在半路（同一拍里接连选，排队那一层还没轮到它就被盖掉了，问不到「写着的时候」）。
+    await waitFor(() => expect(sent).toBe(1));
+    // 变异点：写设置那一会儿 `disabled`（改之前的样子），这里红。
+    expect(select).not.toBeDisabled();
+    fireEvent.change(select, { target: { value: Q("o4-mini") } });
+    expect(select).not.toBeDisabled();
+    fireEvent.change(select, { target: { value: Q("gpt-4.1") } });
+    expect(select).toHaveValue(Q("gpt-4.1"));
+    release();
+
+    await waitFor(() => expect(applied).toEqual([Q("o3"), Q("gpt-4.1")]));
+    expect(select).toHaveValue(Q("gpt-4.1"));
+  });
+});

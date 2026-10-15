@@ -5,6 +5,7 @@ import type { DirectionPick } from "./directions";
 import { classifyChatFailure, type ChatFailure } from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
 import type { QuoteTarget } from "./quote";
+import { parseRoundMeta, type RoundMeta } from "./roundUsage";
 import { parseStoredThread, type StoredThread } from "./rounds";
 
 /**
@@ -90,18 +91,26 @@ export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null
 export class NavelStarAgent extends HttpAgent {
   /** 活的引用：调用方改它，下一次请求就用新的。 */
   params: RunParams;
+  /**
+   * 每一轮请求拼好那一下报一声这一轮的 AG-UI runId（作者 2026-10-15）：后端把它和这一轮的用量记在一起，这一轮回完，`CollabThread` 按它去要
+   * 用量和模型（`loadRunMeta`）。后端存这一轮用的 id 是自己起的，前端只知道这一个。
+   */
+  private readonly onRun: ((runId: string) => void) | undefined;
 
   constructor(config: {
     url: string;
     threadId: string;
     params: RunParams;
     fetch?: HttpAgentFetchFn;
+    onRun?: (runId: string) => void;
   }) {
     super({ url: config.url, threadId: config.threadId, fetch: config.fetch });
     this.params = config.params;
+    this.onRun = config.onRun;
   }
 
   protected override requestInit(input: RunAgentInput): RequestInit {
+    this.onRun?.(input.runId);
     const { threadId, focus, nowTimeId, contextText, includeRecap, once } = this.params;
     const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
     // 在这里读，不存进 `params`：`requestInit` 每次请求现调一次，读到的就是发出去这一刻的（同上面「此刻」那一句）。
@@ -278,6 +287,32 @@ export async function probeModel(baseFetch: typeof fetch = fetch): Promise<Model
  * - 其它任何读不成的情况 → `unsupported`。这是一次**失败**，不是「这条脉络是
  *   空的」；画成空的，作者看到的是「我上次说的话没了」。
  */
+/** `loadRunMeta` 的三种结果：要到了；还没存下（停掉的那一轮正在存）或不在这条对话里（404）；读不了（连不上、不是 2xx、认不出）。 */
+export type RunMetaResult = { readonly kind: "ok"; readonly meta: RoundMeta } | { readonly kind: "absent" } | { readonly kind: "failed" };
+
+/**
+ * 本次会话里刚回完的那一轮用了多少、用的哪个模型（`GET /agent/threads/{threadId}/runs/{runId}/meta`，作者 2026-10-15）：按发出去时带的
+ * AG-UI runId 要（`NavelStarAgent` 的 `onRun`），不重读整条对话。
+ */
+export async function loadRunMeta(threadId: string, runId: string, baseFetch: typeof fetch = fetch): Promise<RunMetaResult> {
+  let response: Response;
+  try {
+    response = await baseFetch(`${agentThreadUrl(threadId)}/runs/${encodeURIComponent(runId)}/meta`, {
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    return { kind: "failed" };
+  }
+  if (response.status === 404) return { kind: "absent" };
+  if (!response.ok) return { kind: "failed" };
+  try {
+    const meta = parseRoundMeta(await response.json());
+    return meta === null ? { kind: "failed" } : { kind: "ok", meta };
+  } catch {
+    return { kind: "failed" };
+  }
+}
+
 export async function loadStoredThread(
   threadId: string,
   baseFetch: typeof fetch = fetch,

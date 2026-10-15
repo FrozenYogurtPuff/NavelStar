@@ -537,6 +537,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}/runs/{run_id}/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Round Meta */
+        get: operations["get_agent_round_meta_agent_threads__thread_id__runs__run_id__meta_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/threads/{thread_id}/decisions/{call_id}": {
         parameters: {
             query?: never;
@@ -1992,6 +2009,16 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * AgentRespondedModel
+         * @description 服务商回包里说的一个模型名，这一轮里用了几次。
+         */
+        AgentRespondedModel: {
+            /** Name */
+            name: string;
+            /** Requests */
+            requests: number;
+        };
         /** AgentRound */
         AgentRound: {
             /** Id */
@@ -2019,6 +2046,42 @@ export interface components {
             quote: components["schemas"]["AgentRoundQuote"] | null;
             /** Ended */
             ended: ("stopped" | "failed") | null;
+            usage: components["schemas"]["AgentRoundUsage"] | null;
+            model: components["schemas"]["AgentRoundModel"] | null;
+        };
+        /**
+         * AgentRoundMeta
+         * @description 本次会话里刚回完的那一轮（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）：用了多少、用的哪个模型、怎么结束的。
+         */
+        AgentRoundMeta: {
+            usage: components["schemas"]["AgentRoundUsage"] | null;
+            model: components["schemas"]["AgentRoundModel"] | null;
+            /** Ended */
+            ended: ("stopped" | "failed") | null;
+        };
+        /**
+         * AgentRoundModel
+         * @description 这一轮选的哪个模型、真用的哪个（`collab.round_model`，作者 2026-10-15：气泡右上角那一格）。
+         *
+         *     `source`：`request`（这一轮请求里带了作者在界面上选的那一个）/ `settings`（没带，读的设置）。`model` / `reasoningEffort` 是选的那一个、
+         *     照合同要发的那一档；`sentEfforts` 是每一次请求真发出去的那一档（服务商退过档的是退之后的，整格不发是 `null`）；`responded` 按用了几次排。
+         */
+        AgentRoundModel: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "request" | "settings";
+            /** Profilename */
+            profileName: string | null;
+            /** Model */
+            model: string | null;
+            /** Reasoningeffort */
+            reasoningEffort: string | null;
+            /** Sentefforts */
+            sentEfforts: (string | null)[];
+            /** Responded */
+            responded: components["schemas"]["AgentRespondedModel"][];
         };
         /**
          * AgentRoundQuote
@@ -2039,6 +2102,31 @@ export interface components {
             label: string;
             /** Choice */
             choice: string | null;
+        };
+        /**
+         * AgentRoundUsage
+         * @description 这一轮用了多少（`collab.round_usage`，作者 2026-10-15：气泡最下面那一行 ↑ ↓ token、缓存、耗时、TPS）。
+         *
+         *     token 那四格 `null` = 不知道（服务商 / 中转没回），不是 0，界面上不画那一格。`elapsedMs` 从收到这一轮到存下；`firstTokenMs` 到模型吐出第一块，
+         *     没吐过是 `null`。`tps` = 输出 token ÷ 出字那一段（首字到结束），不是 ÷ 总耗时；算不出是 `null`。
+         */
+        AgentRoundUsage: {
+            /** Requests */
+            requests: number;
+            /** Inputtokens */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+            /** Cachereadtokens */
+            cacheReadTokens: number | null;
+            /** Cachewritetokens */
+            cacheWriteTokens: number | null;
+            /** Elapsedms */
+            elapsedMs: number;
+            /** Firsttokenms */
+            firstTokenMs: number | null;
+            /** Tps */
+            tps: number | null;
         };
         /** AgentSegment */
         AgentSegment: {
@@ -5724,6 +5812,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CollabDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_round_meta_agent_threads__thread_id__runs__run_id__meta_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRoundMeta"];
                 };
             };
             /** @description Validation Error */

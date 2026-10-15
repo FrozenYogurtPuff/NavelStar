@@ -59,6 +59,7 @@ import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import {
   AGENT_CHAT_URL,
   deleteRound,
+  loadRunMeta,
   loadStoredThread,
   makeChatFetch,
   NavelStarAgent,
@@ -68,6 +69,7 @@ import {
   type RunParams,
 } from "./transport";
 import type { ForcedSkill } from "./forcedSkills";
+import type { RoundMeta } from "./roundUsage";
 import { waitingAdoptions } from "./aiDecisions";
 
 /**
@@ -433,6 +435,12 @@ export type CollabThreadProps = {
 /** 没点名技能（`forcedSkills` 的缺省）：同一个空数组，免得每次渲染一个新的。 */
 const NO_FORCED_SKILLS: readonly ForcedSkill[] = [];
 
+/**
+ * 一轮回完去要用量（`loadRunMeta`）时每一次之前等多久（毫秒）：第一次当场要；停掉的那一轮后端还在存，要不到就越隔越久，一共等七秒多，
+ * 之后不再要。
+ */
+const RUN_META_WAITS = [0, 250, 500, 1000, 2000, 4000];
+
 export function CollabThread(props: CollabThreadProps) {
   if (props.focus === null) {
     return (
@@ -639,6 +647,22 @@ function PinnedThread({
   /** 最近一次发出去那一轮带的技能 id，等那一下的回包：2xx 就交回给上层清掉（`onForcedSkillsAccepted`），一轮只交一次。 */
   const forcedInFlight = useRef<readonly string[]>([]);
 
+  /**
+   * 第 n 次发送那一轮的 AG-UI runId（作者 2026-10-15）：`requestInit` 拼请求那一下报上来（`NavelStarAgent` 的 `onRun`），记在最后一次发送那一格
+   * 上——同 `sentContexts` 按位置配回。这一轮回完，按它去要用量和模型（`loadRunMeta`）：后端存这一轮用的 id 是自己起的，前端只知道这一个。
+   */
+  const sentRunIds = useRef<(string | null)[]>([]);
+  /** 第 n 次发送那一轮回完后要回来的用量和模型（`roundUsage.ts`），按位置配回；还没要回来是 `null`（气泡上不画）。 */
+  const [sentMeta, setSentMeta] = useState<readonly (RoundMeta | null)[]>([]);
+  /** 这一格还挂着没有：要用量是这一轮回完之后的事，要回来时这一格可能已经卸了。挂上那一下置真（StrictMode 先卸再挂）。 */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const agent = useMemo(
     () =>
       new NavelStarAgent({
@@ -650,6 +674,10 @@ function PinnedThread({
           forcedInFlight.current = [];
           if (accepted.length > 0) onForcedAcceptedRef.current?.(accepted);
         }),
+        onRun: (runId) => {
+          const at = sentRunIds.current.length - 1;
+          if (at >= 0) sentRunIds.current = sentRunIds.current.map((one, index) => (index === at ? runId : one));
+        },
       }),
     [threadId],
   );
@@ -848,6 +876,7 @@ function PinnedThread({
         // 气泡顶上那一条引用块（作者 10-11）：同一拍按发送顺序压一笔，选方向的那一路配上选的是哪一个。
         sentQuotes.current = [...sentQuotes.current, sentQuote(quote, forwarded.direction ?? null)];
         sentStopped.current = [...sentStopped.current, false];
+        sentRunIds.current = [...sentRunIds.current, null];
         setContextRevision((value) => value + 1);
         setFailure(null);
         // 「这一轮开着」记在发出去之前：发出去那一下 runtime 就会报「开跑了」，晚记一步就漏看（同 `askInFlight`）。
@@ -991,9 +1020,10 @@ function PinnedThread({
         sentForcedSkills.current,
         sentQuotes.current,
         sentStopped.current,
+        sentMeta,
       ),
     // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来（按停止那一下也加一，见 `stop`）。
-    [messages, contextRevision],
+    [messages, contextRevision, sentMeta],
   );
   const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
   /**
@@ -1105,6 +1135,35 @@ function PinnedThread({
     if (roundEnds === 0) return;
     onRoundEndRef.current?.();
   }, [roundEnds]);
+
+  /**
+   * 这一轮回完了：按它发出去时的 runId 去要用了多少、用的哪个模型（作者 2026-10-15），回来了按位置记上，气泡底下那一行、右上角那一格就画出来。
+   * 停掉的那一轮后端正在存（`dispatch` 的收尾），一时要不到（404）就隔一会儿再要，越隔越久，几秒之后不再要——要不到就不画，不编一行数。
+   */
+  useEffect(() => {
+    if (roundEnds === 0) return;
+    const at = sentRunIds.current.length - 1;
+    const runId = at >= 0 ? sentRunIds.current[at] : null;
+    if (runId === null || runId === undefined) return;
+    void (async () => {
+      for (const wait of RUN_META_WAITS) {
+        if (wait > 0) await new Promise((done) => setTimeout(done, wait));
+        if (!mounted.current) return;
+        const found = await loadRunMeta(threadId, runId);
+        if (found.kind === "failed") return;
+        if (found.kind === "ok") {
+          if (!mounted.current) return;
+          setSentMeta((was) => {
+            const next = [...was];
+            while (next.length <= at) next.push(null);
+            next[at] = found.meta;
+            return next;
+          });
+          return;
+        }
+      }
+    })();
+  }, [roundEnds, threadId]);
 
   /**
    * 不停用这一格的那种失败（流断了、模型超时……）交给最后一轮画：「无响应」+ 那句话 + 「重试」（D15）。停用的那种

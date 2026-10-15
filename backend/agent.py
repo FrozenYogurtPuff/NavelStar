@@ -2289,6 +2289,65 @@ def _cache_fields(responses: list[Any]) -> str:
     return " ".join(f"{name}={value}" for name, value in sorted(totals.items())) or "none"
 
 
+# 一轮的用量记进库（`collab.round_usage`，作者 2026-10-15：「气泡最下侧显示使用的↑ ↓ token 数量、缓存、耗时、TPS等信息」）时，缓存读 / 写那两格
+# 「服务商回没回」认这几个原始名字（`details` 里那份，`settings._with_cache_usage` / pydantic-ai 补进去的）：回了，哪怕是 0，就是知道；一个都没有、
+# pydantic-ai 映射出来的那一格也是 0，就是不知道。读：OpenAI 的 `prompt_tokens_details.cached_tokens` + `_HIT_FIELDS`；写：Anthropic 的
+# `cache_creation_input_tokens`（原生，或中转原样转回来在顶层 / 塞进 `prompt_tokens_details`）。OpenAI 不回写缓存，那一格就是不知道。
+_READ_FIELDS = ("prompt_tokens_details.cached_tokens", *_HIT_FIELDS)
+_WRITE_FIELDS = ("cache_creation_input_tokens", "prompt_tokens_details.cache_creation_input_tokens")
+
+
+def _clock() -> float:
+    """这一轮计时用的钟（秒，单调）。测试换成假钟，好让「首字」「结束」落在给定的时刻上。"""
+    return time.monotonic()
+
+
+def _reported(mapped: int, details: dict[str, Any], names: tuple[str, ...]) -> int | None:
+    """一次请求里缓存读 / 写那一格：pydantic-ai 映射出来的不是 0 就是它；否则看 `details` 里有没有那几个原始名字（有就是回了，取第一个）；
+    都没有是 `None`（不知道）。"""
+    if mapped:
+        return mapped
+    for name in names:
+        value = details.get(name)
+        if isinstance(value, int):
+            return value
+    return None
+
+
+def round_usage(messages: list[Any], *, started: float, first_output: float | None, ended: float) -> dict[str, Any]:
+    """这一轮用了多少，进 `collab.round_usage`。
+
+    - `requests`：这一轮的模型回复有几条（一次请求一条；停掉时说到一半的那一条也算）。
+    - 四样 token 是几次请求**加总**，每一格只加「这一次回了」的；一次都没回是 `None`（不知道），不是 0。「回了用量」认法：输入、输出有一个不是 0，
+      或者 `details` 里有东西——服务商不回用量时 pydantic-ai 给的是全 0、`details` 空（停掉时说到一半的那一次，OpenAI 的用量在最后一块，也是这样）。
+    - `elapsedMs`：从收到这一轮（`started`）到存下这一轮（`ended`）；`firstTokenMs`：到模型吐出第一块（`first_output`），一块都没吐是 `None`。
+    """
+    from pydantic_ai.messages import ModelResponse
+
+    totals: dict[str, int | None] = {"inputTokens": None, "outputTokens": None, "cacheReadTokens": None, "cacheWriteTokens": None}
+
+    def add(name: str, value: int | None) -> None:
+        if value is not None:
+            totals[name] = (totals[name] or 0) + value
+
+    responses = [message for message in messages if isinstance(message, ModelResponse)]
+    for response in responses:
+        usage = response.usage
+        details = dict(getattr(usage, "details", None) or {})
+        if not (usage.input_tokens or usage.output_tokens or details):
+            continue
+        add("inputTokens", int(usage.input_tokens or 0))
+        add("outputTokens", int(usage.output_tokens or 0))
+        add("cacheReadTokens", _reported(int(usage.cache_read_tokens or 0), details, _READ_FIELDS))
+        add("cacheWriteTokens", _reported(int(usage.cache_write_tokens or 0), details, _WRITE_FIELDS))
+    return {
+        "requests": len(responses),
+        **totals,
+        "elapsedMs": round((ended - started) * 1000),
+        "firstTokenMs": None if first_output is None else round((first_output - started) * 1000),
+    }
+
+
 def log_round_usage(thread_id: str, round_id: str, messages: list[Any]) -> None:
     """这一轮（跑完的、中途断掉的都算）每一次模型请求的用量加起来，记一行。
 
@@ -2366,8 +2425,11 @@ def log_run_failure(thread_id: str, round_id: str, model_name: str, error: BaseE
                            thread_id, round_id, model_name, type(error).__name__)
 
 
-def _failure_logging_adapter(report: Callable[[Exception], None]) -> Any:
-    """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。"""
+def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None) -> Any:
+    """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
+
+    `on_output`：模型每吐出一块（字、思考、工具调用）开头那一下报一声——这一轮的「首字」是第一声（`round_usage` 的 `first_output`，作者 2026-10-15）。
+    """
     from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 
     class FailureLoggingEventStream(AGUIEventStream):  # type: ignore[type-arg]
@@ -2375,6 +2437,11 @@ def _failure_logging_adapter(report: Callable[[Exception], None]) -> Any:
             report(error)
             async for event in super().on_error(error):
                 yield event
+
+        async def handle_part_start(self, event: Any) -> Any:
+            on_output()
+            async for one in super().handle_part_start(event):
+                yield one
 
     class FailureLoggingAdapter(AGUIAdapter):  # type: ignore[type-arg]
         def build_event_stream(self) -> Any:
@@ -2389,6 +2456,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     from starlette.requests import Request
 
     from .settings import ModelUnavailableError, reset_package, set_package
+    # 这一轮的耗时从收到它这一刻起算（`round_usage`，作者 2026-10-15）：等上一轮收尾、读历史、拼上下文都算在作者等的那一段里。
+    started = _clock()
     # 先读请求体：这一轮用哪个模型，请求里带了作者选的就照它（`_agent_choice`）。请求体是空的、读不出来的（那次探测就是空的）照旧先查
     # 设置里那个模型配没配好、再回 400——探测靠的就是这个先后。
     body_reader = request.__getattribute__("body")
@@ -2536,6 +2605,14 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
 
     # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
     selection = chat_selection(choice)
+    # 模型第一次吐出东西的那一刻（「首字」，`round_usage`）：事件流里每一块开头都报一声，只认第一声。
+    first_output: list[float] = []
+    # 这一轮请求里前端带的 AG-UI runId：和用量一起记下，本次会话里刚回完的那一轮前端按它来要用量（`collab.load_round_meta`）。
+    request_run_id = payload.get("runId") if isinstance(payload.get("runId"), str) else None
+
+    def note_output() -> None:
+        if not first_output:
+            first_output.append(_clock())
 
     def persist_round(messages: list[Any], calls: list[dict[str, Any]], ended: str | None = None) -> None:
         nonlocal round_saved
@@ -2545,7 +2622,11 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                    forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills],
                    quote=quote, ended=ended,
                    # 这一轮真用的模型（作者 2026-10-15）：选的哪一个、每一次请求真发出去的那一档思考深度、服务商回包里说的模型名。
-                   model_record={**selection, "sentEfforts": sent_efforts(model), "responded": _responded_models(messages)})
+                   model_record={**selection, "sentEfforts": sent_efforts(model), "responded": _responded_models(messages)},
+                   # 这一轮用了多少、花了多久（作者 2026-10-15）：停掉、出错的轮照样记到停下这一刻。
+                   usage_record={"runId": request_run_id,
+                                 **round_usage(messages, started=started, first_output=first_output[0] if first_output else None,
+                                               ended=_clock())})
         round_saved = True
         # 存下去之后才落定的工具调用补记进这一轮（作者停掉时正在线程里写清单的那一条，见 `AgentDeps.close`）。
         deps.record_late(lambda entry: append_round_tool_call(package, round_id, entry))
@@ -2562,7 +2643,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     ) if isinstance(one, str))
     model_name = str(getattr(model, "model_name", "-"))
     adapter = _failure_logging_adapter(
-        lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets),
+        lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets), note_output,
     )
     # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
     # 提议却已经一条条写进库了。

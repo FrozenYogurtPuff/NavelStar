@@ -150,6 +150,18 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           round_id TEXT PRIMARY KEY REFERENCES round(id),
           ended TEXT NOT NULL
         );
+        -- 这一轮用了多少（作者 2026-10-15：「气泡最下侧显示使用的↑ ↓ token 数量、缓存、耗时、TPS等信息」）：`requests` 这一轮向模型发了几次；
+        -- 四样 token 是几次请求加总，**NULL = 不知道**（服务商 / 中转没回这一格，一次都没回），不是 0；`elapsed_ms` 从收到这一轮到存下这一轮，
+        -- `first_token_ms` 从收到这一轮到模型吐出第一块（字、思考、工具调用），一块都没吐是 NULL。停掉、出错的轮照样记到停下那一刻。
+        -- `run_id` 是这一轮请求里前端带的 AG-UI runId（`round.id` 是后端自己起的，前端不知道）：本次会话里刚回完的那一轮，前端按它来要这一份。
+        -- 同 round_forced_skill：只加一张表、不升版本号；这一张出现之前的旧轮没有这一行。
+        CREATE TABLE IF NOT EXISTS round_usage (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          run_id TEXT,
+          requests INTEGER NOT NULL,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+          elapsed_ms INTEGER NOT NULL, first_token_ms INTEGER
+        );
         """
     )
     conn.commit()
@@ -250,6 +262,81 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
             for row in rows]
 
 
+def _usage_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
+    """这一轮用了多少（`round_usage`），给气泡最下面那一行（作者 2026-10-15）。这一张出现之前的旧轮没有这一行：`None`，整行不画。
+
+    token 那四格 `None` = 不知道（服务商没回），照原样给，不补 0。`tps` 在这里算、只算这一处：**输出 token ÷ 出字那一段**（从首字到这一轮存下），
+    不是 ÷ 总耗时——等模型开口的那一段（排队、读上下文）不算进生成速度。输出不知道、没吐过字、出字那一段是 0 的，`None`。
+    """
+    row = conn.execute(
+        "SELECT requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, elapsed_ms, first_token_ms "
+        "FROM round_usage WHERE round_id=?", (round_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    output, elapsed, first = row["output_tokens"], row["elapsed_ms"], row["first_token_ms"]
+    speaking = None if first is None else elapsed - first
+    tps = round(output / (speaking / 1000), 1) if output is not None and speaking is not None and speaking > 0 else None
+    return {
+        "requests": row["requests"],
+        "inputTokens": row["input_tokens"],
+        "outputTokens": output,
+        "cacheReadTokens": row["cache_read_tokens"],
+        "cacheWriteTokens": row["cache_write_tokens"],
+        "elapsedMs": elapsed,
+        "firstTokenMs": first,
+        "tps": tps,
+    }
+
+
+def _model_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
+    """这一轮选的哪个模型、真用的哪个（`round_model`，model-switch 那一单记的），给气泡右上角那一格（作者 2026-10-15）。旧轮没有：`None`。
+
+    `responded`：服务商回包里说的模型名，**按用了几次排**（一轮里几次请求、用到不止一个时都列），次数一样按先出现的先。`sentEfforts`：每一次请求
+    真发出去的那一档（被服务商退过档的是退之后的，整格不发是 `null`），按先后。
+    """
+    row = conn.execute(
+        "SELECT source, profile_name, model, reasoning_effort, sent_efforts_json, responded_json FROM round_model WHERE round_id=?",
+        (round_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    counts: dict[str, int] = {}
+    for name in json.loads(row["responded_json"]):
+        counts[name] = counts.get(name, 0) + 1
+    return {
+        "source": row["source"],
+        "profileName": row["profile_name"],
+        "model": row["model"],
+        "reasoningEffort": row["reasoning_effort"],
+        "sentEfforts": json.loads(row["sent_efforts_json"]),
+        # `sorted` 是稳定的：次数一样的照 `counts` 里的先后（先出现的先）。
+        "responded": [{"name": name, "requests": counts[name]} for name in sorted(counts, key=lambda name: -counts[name])],
+    }
+
+
+def load_round_meta(package: str | Path, thread_id: str, run_id: str) -> dict[str, Any] | None:
+    """这一条对话里前端带着 `run_id` 发的那一轮存下了没有、用了多少、用的哪个模型、怎么结束的（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）。
+
+    给本次会话里刚回完的那一轮用：它的气泡是流过来的消息拼的，不重读整条对话；这一轮一结束，前端按自己发出去时带的 AG-UI runId 来要这一份
+    （`round.id` 是后端自己起的、前端不知道，所以按 `round_usage.run_id` 找）。还没存下（停掉的那一轮正在存）、不在这条对话里：`None`。
+    """
+    with closed_after(_connect(package)) as conn:
+        found = conn.execute(
+            "SELECT r.id FROM round r JOIN round_usage u ON u.round_id = r.id WHERE r.thread_id=? AND u.run_id=?",
+            (thread_id, run_id),
+        ).fetchone()
+        if found is None:
+            return None
+        round_id = found["id"]
+        ended = conn.execute("SELECT ended FROM round_end WHERE round_id=?", (round_id,)).fetchone()
+        return {
+            "usage": _usage_view(conn, round_id),
+            "model": _model_view(conn, round_id),
+            "ended": None if ended is None else ended["ended"],
+        }
+
+
 def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
     """Return the UI projection of one collaboration thread."""
     with closed_after(_connect(package)) as conn:
@@ -316,6 +403,9 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     },
                     # 这一轮没有好好说完：stopped（作者停掉）/ failed（半路出错）；跑完的轮、这一格出现之前的旧轮是 `None`。
                     "ended": None if ended is None else ended["ended"],
+                    # 用了多少、用的哪个模型（作者 2026-10-15）；这两张表出现之前的旧轮是 `None`，气泡上不画。
+                    "usage": _usage_view(conn, row["id"]),
+                    "model": _model_view(conn, row["id"]),
                 })
         except InvalidCollaborationHistoryError:
             raise
@@ -466,6 +556,7 @@ def save_round(
     quote: Mapping[str, str | None] | None = None,
     model_record: Mapping[str, Any] | None = None,
     ended: str | None = None,
+    usage_record: Mapping[str, Any] | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
@@ -476,7 +567,11 @@ def save_round(
     `model_record`：这一轮真用的模型（`round_model`，`{source, profileId, profileName, model, reasoningEffort, sentEfforts, responded}`，
     `agent.dispatch` 交来的）；`None` = 不记（老调用方、夹具）。
 
-    `ended`：这一轮没有好好说完，`stopped`（作者停掉）或 `failed`（半路出错）；`None` = 跑完了（`round_end`）。"""
+    `ended`：这一轮没有好好说完，`stopped`（作者停掉）或 `failed`（半路出错）；`None` = 跑完了（`round_end`）。
+
+    `usage_record`：这一轮用了多少（`round_usage`，`{runId, requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens,
+    elapsedMs, firstTokenMs}`，`agent.round_usage` 算好交来的；token 那四格 `None` = 不知道；`runId` 是请求里前端带的那一个）；`None` = 不记
+    （老调用方、夹具）。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -518,6 +613,15 @@ def save_round(
             )
         if ended is not None:
             conn.execute("INSERT INTO round_end(round_id,ended) VALUES(?,?)", (round_id, ended))
+        if usage_record is not None:
+            conn.execute(
+                "INSERT INTO round_usage(round_id,run_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,"
+                "elapsed_ms,first_token_ms) VALUES(?,?,?,?,?,?,?,?,?)",
+                (round_id, usage_record.get("runId"), usage_record["requests"], usage_record.get("inputTokens"),
+                 usage_record.get("outputTokens"),
+                 usage_record.get("cacheReadTokens"), usage_record.get("cacheWriteTokens"),
+                 usage_record["elapsedMs"], usage_record.get("firstTokenMs")),
+            )
         conn.commit()
 
 
@@ -584,7 +688,7 @@ def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool
 # 开场盘点只会放回「第一轮」前面，0 轮时下一轮发出去会少了那一份（`load_history`）。整条删掉，作者在原处接着说就是一条新对话、重新盘点。
 
 _ROUND_TABLES_DELETE_ORDER = (
-    "tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model", "round_end",
+    "tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model", "round_end", "round_usage",
 )
 
 

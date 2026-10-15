@@ -1460,3 +1460,53 @@ describe("卡片从上往下的先后（`cardOrderOf`，纯函数）", () => {
     expect(cardOrderOf(segments, groupProposals(segments, () => null))).toEqual(["c", "a", "b"]);
   });
 });
+
+describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
+  const USAGE = {
+    requests: 2,
+    inputTokens: 12_345,
+    outputTokens: 80,
+    cacheReadTokens: 10_000,
+    cacheWriteTokens: null,
+    elapsedMs: 4_200,
+    firstTokenMs: 1_200,
+    tps: 26.7,
+  };
+  const MODEL = { model: "model-a", reasoningEffort: "xhigh", sentEfforts: ["high"], responded: [{ name: "served-x", requests: 2 }] };
+
+  it("右上角是用的模型（选的和实际的不一样两个都写，思考深度被退档也写）；最下面一行是 ↑ ↓ 缓存 耗时 TPS，不知道的那一格（写缓存）不画", () => {
+    const { container } = renderRound(makeRound([text("答")], { usage: USAGE, model: MODEL }));
+    expect(container.querySelector("[data-round-model]")?.textContent).toBe("选的 model-a · 实际 served-x · 选 xhigh · 实发 high");
+    const cells = [...container.querySelectorAll("[data-round-usage] [data-usage-cell]")].map((one) => one.textContent);
+    // 26.7 在 10 以上取整（`formatTps`）。
+    expect(cells).toEqual(["↑ 12.3k", "↓ 80", "缓存 读 10.0k", "4.2 s", "27 tok/s"]);
+    expect(container.querySelector('[data-usage-cell="elapsed"]')?.getAttribute("title")).toBe("这一轮从发出到结束 4.2 s，首字 1.2 s");
+  });
+
+  it("有页签的那一轮：模型名和「回复 / 过程」同一行、在页签那一组外面（不进 tablist）", () => {
+    const { container } = renderRound(makeRound([call(READ_CHAPTER), text("答")], { model: MODEL }));
+    const tag = container.querySelector("[data-round-model]");
+    expect(tag).not.toBeNull();
+    expect(tag?.closest('[role="tablist"]')).toBeNull();
+    expect(tag?.parentElement?.contains(screen.getByRole("tablist"))).toBe(true);
+  });
+
+  it("老轮次（没有这两样）：右上角、最下面那一行都不画", () => {
+    const { container } = renderRound(makeRound([text("答")]));
+    expect(container.querySelector("[data-round-model]")).toBeNull();
+    expect(container.querySelector("[data-round-usage]")).toBeNull();
+  });
+
+  it("这一轮还在跑：最下面那一行不画（数还没定）", () => {
+    const { container } = renderRound(makeRound([text("答")], { usage: USAGE, running: true }));
+    expect(container.querySelector("[data-round-usage]")).toBeNull();
+  });
+
+  it("停掉的那一轮照样有那一行：token 不知道时只剩耗时", () => {
+    const stoppedUsage = { ...USAGE, inputTokens: null, outputTokens: null, cacheReadTokens: null, tps: null };
+    const { container } = renderRound(makeRound([text("说到一半")], { usage: stoppedUsage, stopped: true }));
+    expect(container.querySelector("[data-round-stopped]")).not.toBeNull();
+    const cells = [...container.querySelectorAll("[data-round-usage] [data-usage-cell]")].map((one) => one.textContent);
+    expect(cells).toEqual(["4.2 s"]);
+  });
+});
