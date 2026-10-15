@@ -136,6 +136,42 @@ describe("大纲 · live 画一轮里搭起来的那棵树", () => {
     expect(depthOf("误会")).toBe("0");
   });
 
+  /**
+   * 节点详情（作者 10-15：「故事线的节点详情仍然不会显示这个新增节点的内容」）：正看着 a2 时详情画的是 a2，不是它的上级 A、也不是作者原来选的
+   * 那一个。A 和 L 都还没应用：上级那一格写「初遇（还没应用）」（`pendingNames.ts` 的说法），线写 L 的名字。
+   */
+  it("正看着 a2：落点选中 a2，节点详情画 a2；上级写「初遇（还没应用）」、线写新线 L 的名字；大纲上 a2 那一行绿影标成选中", () => {
+    open();
+    look(round("l2"), "i-a2");
+    expect(session().nodeId).toBe(A2);
+    const details = screen.getByRole("complementary", { name: "节点详情" });
+    expect(details.dataset.liveNodeAdd).toBe(A2);
+    expect(Array.from(details.querySelectorAll('[data-live-node-title] [data-diff="added"]')).map((one) => one.textContent).join("")).toBe("借伞");
+    expect(details.querySelector("[data-live-node-parent]")?.textContent).toBe("上级初遇（还没应用）");
+    expect(details.querySelector("header")?.textContent).toBe("第一卷感情线·提议新增");
+    expect(ghostOf("借伞")?.querySelector("[data-live-selected]")).not.toBeNull();
+    // 链上那几条画浅，不标成选中。
+    expect(ghostOf("初遇")?.querySelector("[data-live-selected]")).toBeNull();
+  });
+
+  it("A 已经应用了（书里有）、正看着 a1：上级写书里那个名字，不带「（还没应用）」", () => {
+    open({
+      ...work,
+      lines: [...work.lines, { ...work.lines[0], id: L, title: "第一卷感情线", position: 2 }],
+      nodes: [...work.nodes, { ...work.nodes[0], id: A, lineId: L, parentId: null, position: 0, title: "初遇", body: "", textRefs: [], timePointId: null }],
+    });
+    const items = round("l2").map((one) => (one.id === "i-L" || one.id === "i-A" ? { ...one, status: "adopted" as const } : one));
+    const book = workTextOf(session().planWork, session().drafts);
+    const one = items.find((entry) => entry.id === "i-a1") as ChangeItemView;
+    const target = liveTargetOf(one, book);
+    if (isUnlocatable(target)) throw new Error(`夹具坏了：定位不住（${target.unlocatable}）`);
+    act(() => session().toggleChangePreview(target));
+    const details = screen.getByRole("complementary", { name: "节点详情" });
+    expect(details.dataset.liveNodeAdd).toBe(A1);
+    expect(details.querySelector("[data-live-node-parent]")?.textContent).toBe("上级初遇");
+    expect(details.querySelector("header")?.textContent).toBe("第一卷感情线·提议新增");
+  });
+
   it("空书（一条线都没有）：不说「还没有故事线」，摆出新线那一块和挂在它上面的节点", () => {
     open({ ...work, lines: [], nodes: [] });
     look(round(null), "i-a2");
@@ -186,6 +222,16 @@ describe("大纲 · live 新线带节点模板和作用描述（C2 B 步）", ()
     expect(section.querySelector("[data-ghost-line-description]")?.textContent).toBe("记每一章读者的情绪起落");
     expect(tagsOf("初遇")).toEqual(["↘ 下行", "铺垫"]);
     expect(tagsOf("雨夜")).toEqual(["↗ 上行"]);
+  });
+
+  it("节点详情的字段那一块照新线那条提议里的模板摆：a1 填了的「方向」一枚绿的「↗ 上行」，没填的「作用」说「未填」", () => {
+    open();
+    look(fieldRound([DIR, ROLE], "记每一章读者的情绪起落"), "i-a1");
+    const details = screen.getByRole("complementary", { name: "节点详情" });
+    expect(details.dataset.liveNodeAdd).toBe(A1);
+    const field = (id: string) => details.querySelector(`[data-node-field="${id}"]`);
+    expect(Array.from(field(DIR.id)?.querySelectorAll('[data-node-field-tag][data-diff="added"]') ?? []).map((one) => one.textContent)).toEqual(["↗ 上行"]);
+    expect(field(ROLE.id)?.textContent).toBe("作用未填");
   });
 
   it("和哪个预设都不一样：写「自定义模板」+ 字段名；没写作用描述就不摆那一行", () => {

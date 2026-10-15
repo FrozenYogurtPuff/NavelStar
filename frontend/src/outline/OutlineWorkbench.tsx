@@ -29,12 +29,12 @@ import { collabDockCover } from "../variants/collabDockCover";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { LiveGhostCapsule, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "../variants/liveShadowUi";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
-import { cameraOf, liveMoveOf, liveNodeFieldsChange, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
+import { cameraOf, liveMoveOf, liveNodeAddOf, liveNodeFieldsChange, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
 import { CUSTOM_TEMPLATE, templateFieldsWords, templateTitle } from "../changeList";
 import { LineSettingsLive } from "./LineSettingsLive";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
 import { NodeFieldTags, type NodeFieldsChange } from "./NodeFieldTags";
-import { OutlineDetails } from "./OutlineDetails";
+import { OutlineDetails, ProposedNodeDetails } from "./OutlineDetails";
 import * as model from "./outlineModel";
 import { StoryLineSettings } from "./StoryLineSettings";
 import { StorySplit } from "./StorySplit";
@@ -194,27 +194,41 @@ function LiveLabel({ text }: { text: string }) {
  * live mode 的一行绿影：新添的那一个、挪来的那一个落在这里（`liveShadowOf` 的 `ghosts`）。缩进、圆点的位置和真行一样，圆点换成绿色空心圈；
  * **不是一行真的记录**——不可编辑、不可拖、没有任何写入口（同 `LiveGhostRow`，采纳了才算数）。正看着的那一条带 `data-live-current`（镜头
  * 滚到它）。
+ *
+ * `selected`：右边节点详情正画着的就是它（live 停在新添它的那一条，落点选中的是它铸好的 id，作者 10-15）——虚线框换成实线、里面再描一圈，
+ * 和详情对得上。底色仍是绿的（它是一行新添的，不换成真行选中那一种黄）。挂 `data-live-selected`。
  */
 function OutlineGhost({
   ghost,
   depth,
   below = 0,
   fields = [],
+  selected = false,
 }: {
   ghost: LiveGhost & LiveFaint;
   depth: number;
   below?: number;
   /** 它那条线的节点模板（C2 B 步）：新添的那一个带着字段值（`ghost.values`）就照真行的样子画小标签。待定新线是那条提议里的模板。 */
   fields?: readonly FieldDef[];
+  selected?: boolean;
 }) {
-  const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  const tone = selected
+    ? "border-solid border-[#5f9d72] bg-[#dff0e2] shadow-[inset_0_0_0_1px_rgba(63,138,88,0.35)]"
+    : ghost.faint
+      ? "border-dashed border-[#a8cdb4]/40 bg-[#dff0e2]/35"
+      : "border-dashed border-[#a8cdb4] bg-[#dff0e2]";
   /*
     缩进照**它落进的那一层**（作者 10-07：「缩进照目标层级」）：绿影画在目标那一组里（`liveShadowOf` 按线 + 上级认组），外面那几层
     `role="group"` 的左内边距就是它的缩进——和那一层的真行一模一样。`data-depth` 只是把这一层报出来给测试认。
   */
   return (
-    <LiveHit ghost={ghost.title} className={`my-0.5 flex w-full items-start rounded-lg border border-dashed ${tone} pr-2 text-[#2f6b41]`}>
-      <span data-live-current={ghost.faint ? undefined : ""} data-depth={depth} className="flex min-w-0 flex-1 items-center">
+    <LiveHit ghost={ghost.title} className={`my-0.5 flex w-full items-start rounded-lg border ${tone} pr-2 text-[#2f6b41]`}>
+      <span
+        data-live-current={ghost.faint ? undefined : ""}
+        data-live-selected={selected ? "" : undefined}
+        data-depth={depth}
+        className="flex min-w-0 flex-1 items-center"
+      >
         <span aria-hidden="true" className="w-4 shrink-0" />
         <span aria-hidden="true" data-ghost-bullet="" className="grid h-7 w-[18px] shrink-0 place-items-center">
           <span className="block h-[9px] w-[9px] rounded-full border-[1.5px] border-[#3f8a58]" />
@@ -264,7 +278,7 @@ function GhostBranch({
   const next = id === undefined || depth > 32 ? [] : ghostsAfter(ctx.shadowOf(lineId, parentId), id);
   return (
     <>
-      <OutlineGhost ghost={ghost} depth={depth} below={below} fields={template} />
+      <OutlineGhost ghost={ghost} depth={depth} below={below} fields={template} selected={id !== undefined && !ghost.faint && id === ctx.selectedId} />
       {id !== undefined && children.length > 0 && (
         <div role="group" data-ghost-group={id} className="relative" style={{ paddingLeft: INDENT }}>
           <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-[#cfe3d5]" style={{ left: 24.5 }} />
@@ -1070,6 +1084,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     unfoldAll: unfoldOne === null ? null : () => setFold(model.unfoldAll(present, shownLineIds, grouped, fold)),
   };
   const selectedNode = selectedId === null ? undefined : model.findNode(present, selectedId);
+  /**
+   * 选中的是书里没有的一个 id、live 正看着新添它的那一条（落点选中的是提议铸好的 id，作者 10-15）：详情照提议画一份绿的（`ProposedNodeDetails`），
+   * 大纲那一行绿影标成选中。翻走 / 放弃之后它不再是正看着的那一条，这里回 `null`，详情退回「点大纲里的一个节点」；采纳之后它进了书，`selectedNode`
+   * 就是它。
+   */
+  const proposedNode = selectedNode === undefined && selectedId !== null ? liveNodeAddOf(work, layers, selectedId) : null;
   /** 「我正写的这一段，对应哪个计划节点」——只认 `one`（两个节点各执一词时没有一个可以亮的答案），同原来那棵节点树。 */
   const caret = planNodeAtCaret(work, { chapterId: session.chapterId ?? "", beatId: session.beatId });
   const caretNodeId = caret.kind === "one" ? caret.nodeId : null;
@@ -2050,6 +2070,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             onDelete={requestDelete}
             onLineSettings={setSettingsLineId}
           />
+        ) : proposedNode !== null ? (
+          <ProposedNodeDetails add={proposedNode} />
         ) : (
           <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] leading-6 text-[#a0958a]">
             点大纲里的一个节点，这里显示它的详情。

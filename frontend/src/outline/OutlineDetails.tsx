@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { markClass } from "../diff";
+import { isEmptyValue } from "../fieldTemplates";
 import { ghostsAfter, liveFieldsOf, liveValueOf } from "../liveShadow";
 import {
   derivedTextRefs,
@@ -18,8 +19,9 @@ import type { FieldDef, FieldValue, NarrativePoint, PlanNode, Work } from "../ty
 import { Chevron, Glyph } from "../ui";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
 import { usePicker } from "../variants/PickerHost";
-import { refShadowOf } from "./liveOutline";
+import { refShadowOf, type LiveNodeAdd } from "./liveOutline";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
+import { NodeFieldTags } from "./NodeFieldTags";
 import type { DetailsEdit } from "./OutlineWorkbench";
 
 /**
@@ -434,6 +436,115 @@ export function OutlineDetails({
               </div>
             </div>
           )}
+        </section>
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * live 正看着「计划节点新增」那一条时的节点详情（作者 10-15：「故事线的节点详情仍然不会显示这个新增节点的内容」）：新节点还不在书里，照提议画
+ * 一份（`liveNodeAddOf`），格子的排法照上面那一栏，**整份只读**——没有框、没有删除、没有「＋ 添加」，采纳了才算数（同大纲那一行绿影）。
+ *
+ * - 抬头：线（颜色、线名；同一轮里新添的线写那条提议里的名字）· 「提议新增」，不印编号（它还没排进书里）。
+ * - 标题、摘要：从空到有的逐字 diff，整格绿（同改标题 / 改摘要那两格的画法，`data-live-node-title` / `data-live-node-body`）。摘要提议里是空的，
+ *   就照新节点真建出来时那样摆一个空框。
+ * - 上级：挂在谁底下（顶层说「顶层」）。同一轮里先新添、还没应用的那一个写「甲（还没应用）」（`pendingNames.ts` 的说法）。
+ * - 字段：照它那条线的节点模板一格一行；填了的单选 / 多选画成绿的小标签（同大纲那一行，`NodeFieldTags`），任意值整段绿字，没填的「未填」。
+ * - 对应时间、对应正文：提议里没有（`propose_plan_node` 的 add 不收），照新节点的样子空着。
+ */
+export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
+  const label = "text-[12px] tracking-[0.04em] text-[#a0958a]";
+  return (
+    <aside aria-label="节点详情" data-live-node-add={add.id} className="flex flex-col">
+      <header className="flex items-center gap-1.5 text-[12px] text-[#a0958a]">
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: add.line.color ?? "#9a8f84" }} />
+        <span className="min-w-0 truncate">{add.line.title}</span>
+        <span aria-hidden="true">·</span>
+        <span className="shrink-0 rounded bg-[#dff0e2] px-1.5 text-[11px] leading-[18px] text-[#2f6b41]">提议新增</span>
+      </header>
+
+      <LiveHit className="mt-1.5 block w-full">
+        <div data-live-node-title="" className="w-full whitespace-pre-wrap break-words border-b border-transparent pb-1 font-serif text-[24px] leading-tight text-[#2d3733]">
+          <LiveCharDiff before="" after={add.title} oneLine />
+        </div>
+      </LiveHit>
+
+      <div className="mt-4 block">
+        <span className={label}>摘要</span>
+        {add.body !== "" ? (
+          <LiveHit className="mt-1.5 block w-full">
+            <div data-live-node-body="" className="min-h-[76px] w-full whitespace-pre-wrap break-words rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] ring-1 ring-[#ebe2d6]">
+              <LiveCharDiff before="" after={add.body} />
+            </div>
+          </LiveHit>
+        ) : (
+          <textarea
+            aria-label="摘要"
+            readOnly
+            value=""
+            placeholder="写几句摘要……"
+            className="mt-1.5 block min-h-[76px] w-full resize-none rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] outline-none ring-1 ring-[#ebe2d6] placeholder:text-[#c2b5a7]"
+          />
+        )}
+      </div>
+
+      <div className="mt-5 space-y-5 border-t border-[#ece4d9] pt-4">
+        <section data-live-node-parent="">
+          <div className={label}>上级</div>
+          <p className="mt-1.5 text-[13px] text-[#5a5048]">{add.parent ?? "顶层"}</p>
+        </section>
+
+        <section data-node-fields="">
+          <div className={label}>字段</div>
+          {add.line.fields.length === 0 ? (
+            <p className="mt-1.5 text-[13px] text-[#b3a89c]">这条线还没有节点模板</p>
+          ) : (
+            <div className="mt-1.5 space-y-3">
+              {add.line.fields.map((field) => {
+                const value = add.values[field.id];
+                return (
+                  <div key={field.id} data-node-field={field.id}>
+                    <div className="text-[12.5px] text-[#7d7268]">{field.name}</div>
+                    {value === undefined || isEmptyValue(value) ? (
+                      <p className="mt-1 text-[13px] text-[#b3a89c]">未填</p>
+                    ) : field.type === "text" ? (
+                      // 任意值那一格：整段绿字，不截（大纲那一行的小签截到 9 个字，详情要看全）。
+                      <LiveHit className="mt-1 block">
+                        <span data-live-field={field.name} className="whitespace-pre-wrap break-words text-[13.5px] text-[#5a5048]">
+                          <LiveCharDiff before="" after={typeof value === "string" ? value : ""} oneLine />
+                        </span>
+                      </LiveHit>
+                    ) : (
+                      <NodeFieldTags
+                        fields={[field]}
+                        values={{}}
+                        change={{ before: {}, after: { [field.id]: value }, faint: false }}
+                        className="mt-1 flex-wrap"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <section>
+          <div className={label}>对应时间</div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <span aria-label="对应时间" className={`${TIME_TAG} h-7 gap-1.5 px-2 text-[13px]`}>
+              <Glyph name="clock" className="text-[11px]" />
+              <span className="truncate">未指定</span>
+            </span>
+          </div>
+        </section>
+
+        <section>
+          <span className={label}>对应正文</span>
+          <div data-text-refs="" className="mt-1.5 flex flex-wrap gap-1.5">
+            <span className="text-[13px] text-[#b3a89c]">还没有对应正文</span>
+          </div>
         </section>
       </div>
     </aside>

@@ -1,7 +1,9 @@
+import type { NodeFieldValues } from "../fieldTemplates";
 import { liveShadowOf, type LiveLayer, type LiveShadow } from "../liveShadow";
 import type { LiveSlot, LiveTarget } from "../liveTarget";
 import { derivedTextRefs, spanLabel } from "../model";
-import type { NarrativeSpan, PlanNode, Work } from "../types";
+import { NOT_APPLIED } from "../pendingNames";
+import type { FieldDef, NarrativeSpan, PlanNode, Work } from "../types";
 import type { NodeFieldsChange } from "./NodeFieldTags";
 
 /**
@@ -68,6 +70,69 @@ export function liveNodeFieldsChange(layers: readonly LiveLayer[], nodeId: strin
     faintHit = hit;
   }
   return faintHit;
+}
+
+/**
+ * live 正看着「计划节点新增」那一条时，右边节点详情照提议画的那一份（作者 10-15：「故事线的节点详情仍然不会显示这个新增节点的内容」）。
+ * 提议里给了什么就是什么：标题、摘要（`body`，可以是空串）、字段值（只有填了的格子）；对应时间、对应正文提议里没有这两格（`propose_plan_node`
+ * 的 add 不收），详情照新节点真建出来时那样空着。
+ */
+export type LiveNodeAdd = {
+  id: string;
+  title: string;
+  body: string;
+  values: NodeFieldValues;
+  /** 它要挂上的那条线：书里那一条，或者同一轮里新添、还没应用的那一条（名字、颜色、节点模板都是那条提议里的）。 */
+  line: { title: string; color: string | null; fields: readonly FieldDef[] };
+  /** 上级叫什么：`null` 是挂在线的顶层；书里还没有的（同一轮里先新添的那一个）后面跟「（还没应用）」（`pendingNames.ts` 的说法）。 */
+  parent: string | null;
+};
+
+/**
+ * 画着的那几层里，**正看着的那一条**是不是新添 `nodeId` 这个计划节点：落点是计划树上一个新位置（只有 `to`）、`subject` 是它。是就交回详情
+ * 要画的那几格（`LiveNodeAdd`），不是回 `null`——详情退回「点大纲里的一个节点」那一张。
+ *
+ * **只认正看着的那一层**，不认浅的：作者翻到别处（同一页上不选中节点的那几类、别的页再回来）时会话的 `nodeId` 还指着这个 id，绿影照旧浅浅地
+ * 画在大纲上，详情却不再画它（单子：「拒绝 / 翻走之后详情不再画它」）；采纳之后它进了书，详情接着画真节点（落点选中的就是这个 id）。
+ *
+ * 挂在待定的上级 / 待定的新线上的那一种（C1 1.2）：那两样书里还没有，名字、模板从这一条的链上取（`LiveTarget.chain`，上级先、线先）。
+ * 认法同 `liveShadow.ts` 抬头那一条，只看落点和那几格，不认 kind 的名字。
+ */
+export function liveNodeAddOf(work: Work, layers: readonly LiveLayer[], nodeId: string): LiveNodeAdd | null {
+  const added = (target: LiveTarget, id: string, slot: "planNodes" | "storyLines") => {
+    const paint = target.paint;
+    return paint.of === "fields" && paint.subject === id && paint.from === null && paint.to?.in === slot ? paint : null;
+  };
+  for (const layer of layers) {
+    if (layer.faint) continue;
+    const paint = added(layer.target, nodeId, "planNodes");
+    if (paint === null || paint.to?.in !== "planNodes") continue;
+    const to = paint.to;
+    const chain = layer.target.chain ?? [];
+    const pending = (id: string, slot: "planNodes" | "storyLines") =>
+      chain.map((step) => added(step, id, slot)).find((one) => one !== null) ?? null;
+    const text = (fields: typeof paint.after, key: string) => fields[key]?.value ?? "";
+    const bookLine = work.lines.find((one) => one.id === to.lineId);
+    const newLine = bookLine === undefined ? pending(to.lineId, "storyLines") : null;
+    const line = {
+      title: bookLine?.title ?? (newLine === null ? "故事线" : text(newLine.after, "title")),
+      color: bookLine?.color ?? (newLine === null ? null : text(newLine.after, "color") || null),
+      fields: bookLine?.fields ?? newLine?.line?.fields ?? [],
+    };
+    let parent: string | null = null;
+    if (to.parentId !== null) {
+      const inBook = work.nodes.find((one) => one.id === to.parentId);
+      const waiting = inBook === undefined ? pending(to.parentId, "planNodes") : null;
+      parent =
+        inBook !== undefined
+          ? inBook.title.trim() || "未命名节点"
+          : waiting !== null
+            ? `${text(waiting.after, "title").trim() || "未命名节点"}${NOT_APPLIED}`
+            : "未命名节点";
+    }
+    return { id: nodeId, title: text(paint.after, "title"), body: text(paint.after, "body"), values: paint.nodeValues?.after ?? {}, line, parent };
+  }
+  return null;
 }
 
 /** 一条线的抬头底下那一块（「改故事线的设置」，C2 B 步）：改了哪几样、各自旧 → 新，换模板会清掉值时那一句。 */
@@ -150,7 +215,8 @@ export function moveTagText(work: Work, node: PlanNode, to: LiveMove["to"]): str
  * - `lines`：要摆出来的那几条线（大纲只看另一条线时临时切过去；那条线收着就临时摊开）。第一条是落点那条线；**跨线挪动**（作者 10-07）
  *   另加目标那一条——原位那一行的小签和新位置的绿影各在一条线上，两条都得看得见（`OutlineWorkbench` 只看一条线时临时摆两条）。
  *   ~~`lineId`：只有一条~~。
- * - `focus`：滚到哪一行——落点选中的那个节点；新添的那一个不在书里（`nodeId` 为 `null`），滚到正看着的那一行绿影（`data-live-current`）。
+ * - `focus`：滚到哪一行——落点选中的那个节点；新添的那一个不在书里（落点选中的是提议铸好的 id，书里查不到；~~`nodeId` 为 `null`~~），
+ *   滚到正看着的那一行绿影（`data-live-current`）。
  * - `open`：要临时当成摊开的那几个节点——那个节点的上级们，外加落点那一组（新位 `to`、原位 `from`）的上级们：新添 / 挪到一个收着的
  *   节点底下时，绿影得看得见。
  *

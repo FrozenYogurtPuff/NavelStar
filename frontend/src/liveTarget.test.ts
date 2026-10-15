@@ -569,8 +569,11 @@ const CASES: Record<string, Case> = {
       base: { siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
     }),
     work: treeWork(),
-    // 新节点还不在书里：落到那根脉络，不选中一个不存在的 id。
-    place: atTree("l1", null),
+    /*
+      新节点还不在书里：落到那根脉络、**选中提议铸好的那个 id**（作者 10-15：节点详情要画出这个新节点，`ProposedNodeDetails`）。~~不选中一个
+      不存在的 id（`nodeId: null`）~~——详情那一栏就停在作者原来选的那一个上，新节点写了什么看不到。
+    */
+    place: atTree("l1", MINTED),
     paint: {
       of: "fields",
       subject: MINTED,
@@ -1701,7 +1704,7 @@ describe("live target · 节点字段值、新线的模板（C2 B 步）", () =>
           base: {},
         }),
         work: lineFieldWork(),
-        place: atTree("l1", null),
+        place: atTree("l1", MINTED),
         paint: {},
       }).paint;
     expect(add({ "f-dir": "o-down" })).toMatchObject({ nodeValues: { before: {}, after: { "f-dir": "o-down" } } });

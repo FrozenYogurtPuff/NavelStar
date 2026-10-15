@@ -470,3 +470,103 @@ describe("大纲 · live 的镜头", () => {
     expect(scrolled).not.toContain(ghost());
   });
 });
+
+/**
+ * live 停在「计划节点新增」那一条时，右边节点详情画**这个新节点**（作者 10-15：「这种节点的 diff 界面，故事线的节点详情仍然不会显示这个新增
+ * 节点的内容」）。落点选中提议铸好的那个 id（`liveTarget.ts` 的 `placeOf`），详情认出它书里没有、正看着的那一条就是新添它，照提议画一份只读的绿的
+ * （`liveNodeAddOf` → `ProposedNodeDetails`）；大纲那一行绿影标成选中。链上那一种（挂在待定的上级 / 新线上）在 `OutlineLiveChain.test.tsx`。
+ */
+describe("大纲 · live 停在新添的节点上：节点详情画它", () => {
+  const DIR: FieldDef = {
+    id: "f-dir",
+    name: "方向",
+    type: "single",
+    options: [
+      { id: "o-up", label: "↗ 上行" },
+      { id: "o-down", label: "↘ 下行" },
+    ],
+  };
+  const NOTE: FieldDef = { id: "f-note", name: "备注", type: "text", options: [] };
+  /** 主线套着「方向」「备注」两格模板。 */
+  const book: Work = { ...work, lines: work.lines.map((line) => (line.id === "l1" ? { ...line, fields: [DIR, NOTE] } : line)) };
+  const openBook = () => {
+    current = null;
+    render(
+      <SessionProvider work={book} initialSurface="plan">
+        <Probe />
+        <VariantA />
+      </SessionProvider>,
+    );
+  };
+  const MINTED = "01ARZ3NDEKTSV4RRFFQ69G5FC1";
+  const BODY = "火起之前，巡夜司的火班已经在南市候着。\n沈砚认出了领头那个人。";
+  const add = (payload: Record<string, unknown>, target: Record<string, unknown> = { line_id: "l1", parent_id: "n3", after_id: "n4" }) =>
+    item({ id: "pa9", kind: "plan.node.add", target, payload: { id: MINTED, title: "火班先到", body: BODY, ...payload }, base: {} });
+  const details = () => screen.getByRole("complementary", { name: "节点详情" });
+  const marks = (root: Element | null | undefined, kind: "removed" | "added") =>
+    Array.from(root?.querySelectorAll(`[data-diff="${kind}"]`) ?? []).map((one) => one.textContent).join("");
+
+  it("落点选中提议铸好的 id；详情照提议画标题、摘要（从空到有，整格绿）、上级、字段值；没给的对应时间、对应正文空着；整份只读；绿影标成选中", () => {
+    openBook();
+    pick(add({ values: { "f-dir": "o-down", "f-note": "火班是北衙的人" } }));
+    expect(session().nodeId).toBe(MINTED);
+    expect(details().dataset.liveNodeAdd).toBe(MINTED);
+    // 抬头：线名 · 提议新增（不印编号，没有删除）。
+    expect(details().querySelector("header")?.textContent).toBe("主线·提议新增");
+    // 标题、摘要：整格绿，没有红。
+    const title = details().querySelector("[data-live-node-title]");
+    expect(marks(title, "added")).toBe("火班先到");
+    expect(marks(title, "removed")).toBe("");
+    const body = details().querySelector("[data-live-node-body]");
+    expect(body, "摘要那一格没画").not.toBeNull();
+    expect(marks(body, "added")).toContain("火起之前，巡夜司的火班已经在南市候着。");
+    expect(marks(body, "added")).toContain("沈砚认出了领头那个人。");
+    expect(marks(body, "removed")).toBe("");
+    expect(details().querySelector("[data-live-node-parent]")?.textContent).toBe("上级青绫私信");
+    // 字段：单选那一格一枚绿的小标签；任意值那一格整段绿字。
+    const dir = details().querySelector('[data-node-field="f-dir"]');
+    expect(Array.from(dir?.querySelectorAll<HTMLElement>('[data-node-field-tag][data-diff="added"]') ?? []).map((one) => one.textContent)).toEqual(["↘ 下行"]);
+    expect(marks(details().querySelector('[data-node-field="f-note"]'), "added")).toBe("火班是北衙的人");
+    // 提议里没有的两格照新节点的样子空着。
+    // 前面那个是时钟图标（`Glyph`）。
+    expect(within(details()).getByLabelText("对应时间").textContent).toMatch(/^.未指定$/u);
+    expect(within(details()).getByText("还没有对应正文")).toBeInTheDocument();
+    // 只读：没有能打字的框、没有能写的按钮（删除、＋ 添加、选时间）。点 diff 那几格是「在协作栏里看这一条提议」（`LiveHit`），同别处的 diff。
+    expect(within(details()).queryAllByRole("textbox")).toHaveLength(0);
+    expect(within(details()).queryAllByRole("button").filter((one) => one.getAttribute("aria-label") !== "在协作栏里看这一条提议")).toHaveLength(0);
+    // 大纲那一行绿影标成选中；书里那几行一行都不选中。
+    expect(ghostOf("火班先到")?.querySelector("[data-live-selected]")).not.toBeNull();
+    expect(tree().querySelectorAll('[role="treeitem"][aria-selected="true"]')).toHaveLength(0);
+  });
+
+  it("提议没给的格不编：摘要空着就是一个空框（只读），字段没填的说「未填」；挂在顶层的上级说「顶层」", () => {
+    openBook();
+    pick(add({ body: "" }, { line_id: "l1", parent_id: null, after_id: "n1" }));
+    expect(details().dataset.liveNodeAdd).toBe(MINTED);
+    expect(details().querySelector("[data-live-node-body]")).toBeNull();
+    const summary = within(details()).getByRole("textbox", { name: "摘要" }) as HTMLTextAreaElement;
+    expect(summary.value).toBe("");
+    expect(summary.readOnly).toBe(true);
+    expect(details().querySelector('[data-node-field="f-dir"]')?.textContent).toBe("方向未填");
+    expect(details().querySelector('[data-node-field="f-note"]')?.textContent).toBe("备注未填");
+    expect(details().querySelector("[data-live-node-parent]")?.textContent).toBe("上级顶层");
+  });
+
+  it("翻走（下一条落在同一页、不选中节点）：绿影还浅浅地画着，详情不再画它、绿影不再标成选中；退出 live 也一样", async () => {
+    openBook();
+    pick(add({}));
+    expect(details().dataset.liveNodeAdd).toBe(MINTED);
+    // 下一条：新添一条故事线——同一页、不选中节点（会话的 `nodeId` 还指着那个新节点）。
+    pick(item({ id: "sl9", kind: "story_line.add", target: { after_id: "l2" }, payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FC2", title: "南市火案", color: "#d9822b" }, base: { siblings: ["l1", "l2"] } }));
+    expect(session().nodeId).toBe(MINTED);
+    expect(ghostOf("火班先到"), "走过的那一条该浅浅地留着").not.toBeNull();
+    expect(ghostOf("火班先到")?.querySelector("[data-live-current]")).toBeNull();
+    expect(ghostOf("火班先到")?.querySelector("[data-live-selected]")).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "节点详情" })).toBeNull();
+    expect(screen.getByText("点大纲里的一个节点，这里显示它的详情。")).toBeInTheDocument();
+
+    act(() => session().liveExit());
+    await waitFor(() => expect(ghostOf("火班先到")).toBeNull());
+    expect(screen.queryByRole("complementary", { name: "节点详情" })).toBeNull();
+  });
+});

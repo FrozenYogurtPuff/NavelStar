@@ -61,8 +61,9 @@ import type { FieldDef, FieldValue, PlanPane, SettingView, Surface, WorldPane } 
  * `PlanPane` 改了名字，这里编译期就红，而不是运行期跳到一个不存在的格子里。
  *
  * **id 为 `null` = 不动作者当前的选中**。两种情形会这样：
- * - 新添那几类（新章、新节拍、新节点、新时刻、新参考资料）——对象还不在书里，选中一个
- *   不存在的 id 只会让那一页空掉；绿影画在 `paint` 的 `to` 那个位置上；
+ * - 新添那几类（新章、新节拍、新时刻、新参考资料）——对象还不在书里，选中一个
+ *   不存在的 id 只会让那一页空掉；绿影画在 `paint` 的 `to` 那个位置上。~~新节点~~（10-15 起选中提议铸好的那个 id，节点详情照提议
+ *   画一份绿的，理由在 `placeOf` 那一支；设定卡分类新增同样带 `cardCategoryId`）；
  * - 这一条与那一格无关（比如改章名不必选中某个节拍）。
  *
  * 大纲页（`planPane: "volumes"`）**不在这里**：章、节拍类在大纲页也有一份影子，但
@@ -625,8 +626,13 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       return { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: apply.nodeId };
     }
     case "planNodeAdd":
-      // 新节点还不在书里，只落到那根脉络上；绿影画在 `paint.to` 那个位置。
-      return { page: "plan", planPane: "tree", lineId: apply.lineId, nodeId: null };
+      /*
+        新节点还不在书里，绿影画在 `paint.to` 那个位置。**选中的是提议里铸好的那个 id**（作者 10-15：「故事线的节点详情仍然不会显示这个
+        新增节点的内容」）：右边节点详情认出它书里没有、屏幕上正画着它，就照提议画一份绿的（`OutlineWorkbench` 的 `liveNodeAddOf`），
+        大纲那一行绿影标成选中；采纳之后书里就是这个 id，详情接着画真节点。同设定卡分类新增那一支（`cardCategoryId`）。~~`nodeId: null`，
+        只落到那根脉络上~~——详情那一栏就停在作者原来选的那一个（或者「点大纲里的一个节点」），新节点写了什么作者看不到。
+      */
+      return { page: "plan", planPane: "tree", lineId: apply.lineId, nodeId: apply.id };
     case "planNodeRemove":
     // 挪动落在它**原来**那条线上、选中它（原位那一行挂着「将挪到哪」的小签）；跨线时目标那条线由大纲的镜头临时一起摆出来（`cameraOf`）。
     case "planNodeMove":
