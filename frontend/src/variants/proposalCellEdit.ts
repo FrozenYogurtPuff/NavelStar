@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { aiPayloadOf, editProposalText, textAt, useEditState, useProposal, type EditState } from "../agent/proposalEdits";
+import type { ChangeItemView } from "../api/writes";
 import { paragraphTarget } from "../changeList";
+import type { DiffView } from "../diff";
 import { useOptionalSession } from "../session";
 import { useShownDiffView } from "./DiffViewPicker";
 
@@ -49,6 +51,13 @@ export const NOT_EDITABLE_KINDS: ReadonlySet<string> = new Set([
   "beat.merge",
 ]);
 
+/**
+ * 这一条此刻能不能在 diff 上改：待处理的（已采纳 / 已拒的后端也会 409）、不是后端不收的那 12 类、没选显示旧版（读的是旧版原文）。两个钩子共用这一句。
+ */
+export function canEditProposal(item: ChangeItemView | null, view: DiffView): item is ChangeItemView {
+  return item !== null && view !== "old" && item.status === "pending" && !NOT_EDITABLE_KINDS.has(item.kind);
+}
+
 /** 不是作者读的字的那几格：编号、颜色、正文那两类的检查结果；`before` 是提议那一刻的快照。 */
 const SKIPPED = new Set(["id", "before", "draftIssues", "color", "at"]);
 const isIdKey = (key: string) => key === "id" || key.endsWith("Id") || key.endsWith("_id") || key.endsWith("Ids");
@@ -84,8 +93,7 @@ export function useTextCellEdit(after: string): TextCellEdit | null {
   const item = useProposal(itemId);
   const state = useEditState(itemId);
   const held = useRef<{ itemId: string; path: readonly string[] } | null>(null);
-  if (session === null || itemId === null || item === null || view === "old") return null;
-  if (item.status !== "pending" || NOT_EDITABLE_KINDS.has(item.kind)) return null;
+  if (session === null || itemId === null || !canEditProposal(item, view)) return null;
   const kept = held.current !== null && held.current.itemId === itemId && textAt(item.payload, held.current.path) !== null ? held.current.path : null;
   const paths = kept !== null ? [kept] : textPaths(item.payload).filter((path) => textAt(item.payload, path) === after);
   if (paths.length !== 1) return null;
@@ -124,9 +132,9 @@ export function useManuscriptEdit(after: string): ManuscriptEdit | null {
   const itemId = target?.itemId ?? null;
   const item = useProposal(itemId);
   const state = useEditState(itemId);
-  if (session === null || target === null || itemId === null || item === null || view === "old") return null;
+  if (session === null || target === null || itemId === null || !canEditProposal(item, view)) return null;
   const paint = target.paint;
-  if (paint.of !== "manuscript" || item.status !== "pending") return null;
+  if (paint.of !== "manuscript") return null;
   if (item.kind !== "text.replace" && item.kind !== "text.insert") return null;
   const span = paragraphTarget(item.target as Record<string, unknown>);
   if (span?.of === "delete") return null;
