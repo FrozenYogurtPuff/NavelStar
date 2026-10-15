@@ -727,7 +727,8 @@ def test_with_no_usable_skill_the_section_is_absent(root: Path, seeded: Path, mo
     skills_module.set_skill_disabled("off", True)
     said = _instructions(seeded, monkeypatch)
     assert "可用技能" not in said and "read_skill" not in said
-    assert said.startswith("当前焦点是chapter，id 为 c1。")
+    # 「本轮开场」第一行是书名（CONTROL 10-15，`agent._work_title_line`），紧接着就是焦点，中间没有「可用技能」那一段。~~第一行就是焦点~~。
+    assert said.startswith("书名：《巡夜录》\n当前焦点是chapter，id 为 c1。")
 
 
 def test_writing_rules_are_described_one_way_everywhere() -> None:

@@ -500,8 +500,12 @@ export function LiveBar() {
       data-live-fold={fold}
       role="group"
       aria-label="live mode 导航"
-      // 压着模态框的遮罩（`LAYER.liveBar`）：live 落进「项目设置」框时，这一行的按钮照样点一下就生效（CONTROL 10-15）。
-      className={`relative ${LAYER.liveBar} ${LIVE_BAR_LIVE_CLASS}`}
+      /*
+        live 自己要求开着「项目设置」框时（落到写作守则那几类，`settingsCategory`），这一行叠在遮罩上面（`LAYER.liveBar`），按钮点一下就生效
+        （CONTROL 10-15）。**平常不带层级**：浮窗压在它上面、它弹出的拖动条压在浮窗上面（`layers.ts`，`float-layers.spec.ts` 守着）——
+        ~~一直抬着~~，门槛红在那两条上。
+      */
+      className={session.settingsCategory !== null ? `relative ${LAYER.liveBar} ${LIVE_BAR_LIVE_CLASS}` : LIVE_BAR_LIVE_CLASS}
       style={{ backgroundColor: liveBarColor(tone) }}
     >
       {/*
