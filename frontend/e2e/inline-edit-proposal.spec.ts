@@ -16,6 +16,10 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  *    「作者已改」→ 移到 AI 改的一处「撤销这一处」→ 那一处回到书里的字、别处不动 → 刷新还是这样 → 恢复 AI 原稿 → 回到 AI 那一份 → 再改一处 → 采纳 →
  *    书里是改过的那一份 → 撤回 → 回到原样。
  * 2. 设定卡「沈砚」的描述：改了、刷新还在、采纳是改过的。
+ * 3. 改的字还没存上时「应用」按不下去（`ChangeListPanel` 的 `unsavedEdits` 那两道）：那一趟存被拖住（`world.pauseBackend()`，不拦网络）时卡上那颗
+ *    灰掉、悬停说为什么，胶囊上那颗不摆；书里一个字没变、条目还是待处理 → 存上了再应用，写的是改过的那一份。
+ * 4. 正文那一种只收这一条管的那一截（`PreviewManuscript` 的 `accept`）：光标落在那一截外面打字、全选连外面一起删，都不收、照原样重画、不存；在那一截里
+ *    打一个字照常存，那一趟是唯一一趟。
  *
  * 截图 `.tmp/inline-edit-proposal/`。
  */
@@ -86,12 +90,8 @@ async function enterLive(page: Page, count: number) {
   await expect(capsule(page)).toBeVisible();
 }
 
-/** 在 `mark` 这一块的末尾落光标、打字（真键盘），等那一趟 PATCH（或恢复原稿那一趟）回来。 */
-async function typeAtEnd(page: Page, mark: Locator, text: string, itemId: string) {
-  const saved = page.waitForResponse(
-    (response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() !== "GET",
-    { timeout: 20_000 },
-  );
+/** 在 `mark` 这一块的末尾落光标（能改的那一块拿到焦点）。 */
+async function caretAtEnd(mark: Locator) {
   await mark.evaluate((element) => {
     const range = document.createRange();
     range.selectNodeContents(element);
@@ -103,8 +103,68 @@ async function typeAtEnd(page: Page, mark: Locator, text: string, itemId: string
     selection.removeAllRanges();
     selection.addRange(range);
   });
+}
+
+/** 在 `mark` 这一块的末尾落光标、打字（真键盘），等那一趟 PATCH（或恢复原稿那一趟）回来。 */
+async function typeAtEnd(page: Page, mark: Locator, text: string, itemId: string) {
+  const saved = page.waitForResponse(
+    (response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() !== "GET",
+    { timeout: 20_000 },
+  );
+  await caretAtEnd(mark);
   await page.keyboard.type(text);
   expect((await saved).status()).toBe(200);
+}
+
+type Sent = { method: string; path: string; body: unknown };
+
+/**
+ * 从这一刻起页面往外发的每一笔写（GET 以外的 `/api/` 请求），只听不拦。**开页的请求落定之后再开始记**（开页探模型那一趟会晚到，见
+ * `float-window` 那一回）。
+ */
+async function recordWrites(page: Page): Promise<Sent[]> {
+  await page.waitForLoadState("networkidle");
+  const sent: Sent[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.method() !== "GET" && url.pathname.startsWith("/api/")) sent.push({ method: request.method(), path: url.pathname, body: request.postDataJSON() });
+  });
+  return sent;
+}
+
+/** 这一条的「存」（PATCH payload / 恢复原稿）那几趟。 */
+const savesOf = (sent: readonly Sent[], itemId: string) => sent.filter((one) => one.path.startsWith(`/api/change-items/${itemId}/payload`));
+
+/**
+ * 每一次 `input` 那一拍、产品还没读回去之前，能改的那一块里浏览器排着的是什么字（document 上挂捕获阶段，先于 React 的那一个）：问的是「浏览器真把字
+ * 改到外面去了」——没改到，「不收」那一道就没被问到。
+ */
+async function recordInputs(page: Page) {
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __inputs: string[] }).__inputs = seen;
+    document.addEventListener("input", (event) => seen.push((event.target as HTMLElement).textContent ?? ""), true);
+  });
+  return () => page.evaluate(() => (window as unknown as { __inputs: string[] }).__inputs.slice());
+}
+
+const proposeChapterThree = (world: World, threadId: string) =>
+  proposeToolRounds(world, {
+    threadId,
+    chapterId: "c3",
+    rounds: [[{ tool: "propose_text_change", args: { chapter_id: "c3", action: "replace_exact", exact_text: BOOK_SENTENCE, new_text: AI_SENTENCE, rationale: "正文一处" } }]],
+  });
+
+/**
+ * 「不收」之后的落标：在这一条管的那一截里（「半边」后面）打一个「了」，等这一趟存回来——它得是从记起那一刻到现在**唯一**的一趟存，带的只有这一个字。
+ * ~~等一拍再数「0 趟」~~：停手 600ms 才存，空等多久都是赌；拿一趟必然发出去的存收尾，前面要是漏收了一笔，要么多一趟，要么并进这一趟、带的字不对。
+ */
+async function onlySaveIsTheLandmark(page: Page, world: World, itemId: string, sent: readonly Sent[]) {
+  await typeAtEnd(page, manuscript(page).locator('[data-diff="added"]', { hasText: "半边" }), "了", itemId);
+  const saves = savesOf(sent, itemId);
+  expect(saves.map((one) => one.method)).toEqual(["PATCH"]);
+  expect((saves[0].body as { payload: { text: string } }).payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
+  await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
 }
 
 async function shoot(page: Page, name: string) {
@@ -233,4 +293,104 @@ test("设定卡描述：直接改、刷新还在、采纳写的是改过的", as
   await expect
     .poll(async () => (await bookOf(page, world)).concepts.find((one) => one.id === "k1")?.description)
     .toBe("巡夜司夜官。三年前曾在北衙抄档，肩上带伤。从不提起");
+});
+
+test("改的字还没存上时「应用」按不下去：那一趟存被拖住时卡上那颗灰掉、说为什么，胶囊上那颗不摆，书里一个字没变；存上了再应用，写的是改过的", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-unsaved");
+  await enterLive(page, 1);
+  const cardApply = card(page, itemId).getByRole("button", { name: "应用", exact: true });
+  const deckApply = capsule(page).getByRole("button", { name: "应用", exact: true });
+  // 两颗本来都按得下去：不然下面「按不下去」问不到那两道闸门。
+  await expect(cardApply).toBeEnabled({ timeout: 15_000 });
+  await expect(deckApply).toBeEnabled();
+  const sent = await recordWrites(page);
+
+  // —— 后端停住（README 第 1 条：不拦网络，只让回包晚到）；在「半边」后面打一个字，停手之后那一趟存发出去了、回不来 ——
+  world.pauseBackend();
+  const saving = page.waitForRequest((request) => request.url().includes(`/change-items/${itemId}/payload`) && request.method() === "PATCH");
+  await caretAtEnd(manuscript(page).locator('[data-diff="added"]', { hasText: "半边" }));
+  await page.keyboard.type("了");
+  await saving;
+  const saved = page.waitForResponse((response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() === "PATCH", {
+    timeout: 30_000,
+  });
+
+  // 卡上那颗：灰掉，悬停说为什么；硬点一下（灰掉的按钮浏览器不派 click）。
+  await expect(cardApply).toBeDisabled();
+  await expect(cardApply).toHaveAttribute("title", "改的字还在存，存好再应用");
+  await cardApply.click({ force: true });
+  // 胶囊上那颗：不摆（`deckFacts` 判这一条此刻没有可应用的）。
+  await expect(deckApply).toHaveCount(0);
+  await shoot(page, "5-unsaved-apply-locked.png");
+  // 这一段里页面只发了那一趟存：没有写书，没有记「已采纳」。
+  expect(sent.map((one) => `${one.method} ${one.path}`)).toEqual([`PATCH /api/change-items/${itemId}/payload`]);
+
+  // —— 续上：那一趟存回来；书里一个字没变，条目还是待处理，存下的是改过的那一份 ——
+  world.resumeBackend();
+  expect((await saved).status()).toBe(200);
+  expect((await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain(`${BOOK_SENTENCE}。`);
+  const pending = await itemOf(page, world, itemId);
+  expect(pending.status).toBe("pending");
+  expect(pending.payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
+
+  // —— 存上了：两颗都回来、按得下去，卡上那颗不再说「还在存」→ 点卡上那颗：书里是改过的那一份 ——
+  await expect(deckApply).toBeEnabled({ timeout: 15_000 });
+  await expect(cardApply).toBeEnabled();
+  await expect(cardApply).not.toHaveAttribute("title");
+  await cardApply.click();
+  await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain("手里那封撕开的信已经被潮气浸透半边了。");
+  await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
+});
+
+test("正文那一种只收这一条管的那一截①：光标落在那一截外面（整章最前头）打字——不收、照原样重画、不存", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-outside-type");
+  await enterLive(page, 1);
+  const article = manuscript(page);
+  await expect(article).toHaveAttribute("contenteditable", "true");
+  // 整章最前头那一片锁着（这一条管的那一截在第三章中间）：夹具得真有「外面」，不然问不到。
+  await expect(article.locator(":scope > [data-edit-locked]").first()).toBeAttached();
+  const shown = await shownAfter(article);
+  expect(shown).toContain(AI_SENTENCE);
+  const sent = await recordWrites(page);
+  const inputs = await recordInputs(page);
+
+  await article.evaluate((element) => {
+    element.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.setStart(element, 0);
+    range.collapse(true);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.keyboard.type("某");
+  // 浏览器真把「某」排在了整章最前头（锁着的那一片前面）。
+  await expect.poll(async () => (await inputs()).at(0)?.startsWith("某")).toBe(true);
+  // 不收：照原样重画（「某」没了，一字不差）。
+  await expect.poll(async () => shownAfter(manuscript(page))).toBe(shown);
+  await onlySaveIsTheLandmark(page, world, itemId, sent);
+});
+
+test("正文那一种只收这一条管的那一截②：全选连那一截外面一起删——不收、照原样重画、不存", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-outside-delete");
+  await enterLive(page, 1);
+  const article = manuscript(page);
+  await expect(article).toHaveAttribute("contenteditable", "true");
+  const shown = await shownAfter(article);
+  expect(shown).toContain(AI_SENTENCE);
+  const chapterHead = shown.slice(0, 8);
+  const sent = await recordWrites(page);
+  const inputs = await recordInputs(page);
+
+  await caretAtEnd(article.locator('[data-diff="added"]', { hasText: "半边" }));
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  // 浏览器真把锁着的那几片一起删了（整章开头那几个字不在了）。
+  await expect.poll(async () => (await inputs()).at(0)?.includes(chapterHead)).toBe(false);
+  // 不收：照原样重画。
+  await expect.poll(async () => shownAfter(manuscript(page))).toBe(shown);
+  await onlySaveIsTheLandmark(page, world, itemId, sent);
 });
