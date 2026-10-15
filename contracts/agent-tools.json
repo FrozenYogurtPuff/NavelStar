@@ -121,6 +121,15 @@
     "after_id",
     "rationale"
   ],
+  "propose_note": [
+    "action",
+    "id",
+    "body",
+    "folder_id",
+    "title",
+    "parent_id",
+    "rationale"
+  ],
   "propose_chapter": [
     "action",
     "id",

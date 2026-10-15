@@ -32,6 +32,7 @@ from .agent_tools import (
     generate_chapter_summary,
     list_card_categories,
     list_story_lines,
+    note_title,
     pending_add,
     pending_add_message,
     pending_read_message,
@@ -53,6 +54,14 @@ from .agent_tools import (
     propose_description_change,
     propose_material_add,
     propose_material_edit,
+    propose_note_add,
+    propose_note_edit,
+    propose_note_folder_add,
+    propose_note_folder_move,
+    propose_note_folder_remove,
+    propose_note_folder_rename,
+    propose_note_move,
+    propose_note_remove,
     propose_outline,
     propose_plan_node_add,
     propose_plan_node_indent,
@@ -265,6 +274,8 @@ def _unescaped_fields(tool: str, fields: _Arg) -> _Arg:
 
 # 系统提示的第一段：这个助手是什么、作品怎么搭起来的、常见的几种做法。写给模型看，由大到小讲清
 # 每个概念「常见长什么样、怎么用」，不抄工具说明（作者 2026-09-24：「缺少层次感和大局观」）。
+# 笔记那一行 G 单（10-15）没加 propose_note：~~「要记一条、改一条或整理文件夹用 propose_note」~~ 会让这一段超过 1500 字的上限
+# （`test_system_prompt_overview.py`）；那一句不说 AI 改不了笔记，怎么改写在 propose_note 和 read_note 的工具说明里。
 SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇小说：读作品、找内容、出主意，把改动提成一条条提议记进变更清单，作者逐条采纳后才落进作品。
 
 作品从大到小这样组织：
@@ -357,6 +368,8 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_card_tool, name="propose_card", sequential=True)
     target.tool(propose_writing_rule_tool, name="propose_writing_rule", sequential=True)
     target.tool(propose_material_tool, name="propose_material", sequential=True)
+    # 笔记、笔记文件夹（G 单，作者 10-15）：同 propose_material，sequential。
+    target.tool(propose_note_tool, name="propose_note", sequential=True)
     target.tool(propose_chapter_tool, name="propose_chapter", sequential=True)
     target.tool(propose_outline_tool, name="propose_outline", sequential=True)
     target.tool(propose_story_line_tool, name="propose_story_line", sequential=True)
@@ -804,7 +817,7 @@ def read_note_tool(
     ctx: RunContext[AgentDeps],
     title_or_id: Annotated[str | None, Field(description="笔记 id；给不出 id 时可以给笔记的标题（正文第一行，重名会被打回来）。不填：列出全部笔记（标题、所在文件夹）和文件夹。")] = None,
 ) -> dict[str, Any]:
-    """读作者的笔记：作者随手记的草稿本（想法、待办、摘抄），没有单独的标题，正文第一行就是标题，可以放在文件夹里。笔记不是设定，也不是正文，不当成已经写进作品的事。不填参数列出全部笔记和文件夹；填 id 或标题读一条的正文。"""
+    """读作者的笔记：作者随手记的草稿本（想法、待办、摘抄），没有单独的标题，正文第一行就是标题，可以放在文件夹里。笔记不是设定，也不是正文，不当成已经写进作品的事。不填参数列出全部笔记和文件夹（各自的 id、所在路径）；填 id 或标题读一条的正文。要新建、改、挪、删笔记或文件夹用 propose_note：放进 / 挪进文件夹之前先不填参数读一次，看有哪些文件夹。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_note", args, read_note(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
@@ -893,6 +906,17 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
     "propose_material": ("参考资料", {
         "add": "要填 title、body、use_when；不给 id；after_id 为空放在最前",
         "edit": "要填 id；body、use_when 至少给一个",
+    }),
+    # 笔记、笔记文件夹（G 单，作者 10-15）。删文件夹只对空文件夹开放（CONTROL 定）。
+    "propose_note": ("笔记", {
+        "add": "要填 body；不给 id；body 是整段正文，第一行就是标题；folder_id 可选，放进哪个文件夹，不填放在最外层",
+        "edit": "要填 id、body；body 是改完之后的整段正文，整段替换",
+        "move": "要填 id；folder_id 是挪进哪个文件夹，不填挪回最外层；挪完要和现在不一样",
+        "remove": "要填 id",
+        "add_folder": "要填 title；不给 id；parent_id 可选，挂在哪个文件夹下，不填放在最外层",
+        "rename_folder": "要填 id、title；id 是文件夹 id",
+        "move_folder": "要填 id；parent_id 是挂到哪个文件夹下，不填挪回最外层；不能挪进它自己或它下面的文件夹",
+        "remove_folder": "要填 id；只对空文件夹开放，里面还有笔记或子文件夹要先挪走或删掉",
     }),
     "propose_relation": ("关系", {
         "add": "要填 a_id、b_id、value；a_id、b_id 是两张概念卡的 id；不给 id；value 是关系线上的字；card_type 是分类，和 description、directed 一样可选，description 不填而分类有模板时照模板填；fields 可选，是这个分类的字段值",
@@ -1462,6 +1486,68 @@ def propose_material_tool(
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_material", args, result)
 
+
+# 笔记那几样要一个 id 的：哪一种 action 的 id 是笔记、哪一种是文件夹，缺了怎么说。
+_NOTE_ID_NEEDED: dict[str, str] = {
+    "edit": "改笔记正文要给 id（笔记 id）", "move": "挪笔记要给 id（笔记 id）", "remove": "删笔记要给 id（笔记 id）",
+    "rename_folder": "给文件夹改名要给 id（文件夹 id）", "move_folder": "挪文件夹要给 id（文件夹 id）",
+    "remove_folder": "删文件夹要给 id（文件夹 id）",
+}
+
+
+@_lists_actions("propose_note")
+def propose_note_tool(
+    ctx: RunContext[AgentDeps],
+    action: Annotated[str, _choices(
+        "要做哪一种：add 新建一条笔记；edit 整段改一条笔记的正文；move 把笔记挪进别的文件夹或挪回最外层；remove 删掉一条笔记；"
+        "add_folder 新建文件夹；rename_folder 给文件夹改名；move_folder 把文件夹挂到别的文件夹下或挪回最外层；remove_folder 删掉一个空文件夹。",
+        list(PROPOSE_ACTIONS["propose_note"][1]),
+    )],
+    *,
+    id: Annotated[str | None, Field(description="edit / move / remove 用：笔记 id；rename_folder / move_folder / remove_folder 用：文件夹 id。都用 read_note 不填参数查。add、add_folder 时不填。")] = None,
+    body: Annotated[str | None, Field(description="add / edit 用：笔记的整段正文，第一行就是标题；edit 时整段替换。")] = None,
+    folder_id: Annotated[str | None, Field(description="add / move 用：笔记放进 / 挪进哪个文件夹（文件夹 id）；不填是最外层。")] = None,
+    title: Annotated[str | None, Field(description="add_folder / rename_folder 用：文件夹的名字。")] = None,
+    parent_id: Annotated[str | None, Field(description="add_folder / move_folder 用：文件夹挂在哪个文件夹下（文件夹 id）；不填是最外层。")] = None,
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """提议新建、改正文、挪动或删除作者的笔记，或者新建、改名、挪动、删除笔记文件夹，只记进变更清单，作者采纳后才写进笔记。笔记是作者的草稿本（想法、待办、摘抄），没有单独的标题，正文第一行就是标题；不是设定也不是正文。要放进 / 挪进文件夹、挪文件夹之前，先用 read_note 不填参数看有哪些文件夹（id、路径）；改正文之前先用 read_note 读这一条现在的正文。删文件夹只对空文件夹开放：里面还有笔记或子文件夹，先把它们挪走或删掉。"""
+    args = {"action": action, "id": id, "body": body, "folder_id": folder_id, "title": title, "parent_id": parent_id, "rationale": rationale}
+    # 空串当没填（同别的 propose_*）：folder_id / parent_id 写 "" 就是最外层。
+    id, body, folder_id, title, parent_id = (value or None for value in (id, body, folder_id, title, parent_id))
+    body = _unescaped("propose_note", "body", body)
+    package, thread_id, round_id = ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id
+    try:
+        if action not in PROPOSE_ACTIONS["propose_note"][1]:
+            raise _invalid_action("propose_note", action)
+        if action in {"add", "add_folder"} and id is not None:
+            raise InvalidTarget("新建笔记、新建文件夹不接受 id：id 由系统给")
+        if action in _NOTE_ID_NEEDED and id is None:
+            raise InvalidTarget(f"{_NOTE_ID_NEEDED[action]}，用 read_note 不填参数查")
+        if action in {"add", "edit"} and body is None:
+            raise InvalidTarget("新建笔记、改笔记正文要给 body：整段正文，第一行就是标题")
+        if action in {"add_folder", "rename_folder"} and title is None:
+            raise InvalidTarget("新建文件夹、给文件夹改名要给 title：文件夹的名字")
+        if action == "add":
+            result = propose_note_add(package, thread_id, round_id, cast(str, body), folder_id, rationale)
+        elif action == "edit":
+            result = propose_note_edit(package, thread_id, round_id, cast(str, id), cast(str, body), rationale)
+        elif action == "move":
+            result = propose_note_move(package, thread_id, round_id, cast(str, id), folder_id, rationale)
+        elif action == "remove":
+            result = propose_note_remove(package, thread_id, round_id, cast(str, id), rationale)
+        elif action == "add_folder":
+            result = propose_note_folder_add(package, thread_id, round_id, cast(str, title), parent_id, rationale)
+        elif action == "rename_folder":
+            result = propose_note_folder_rename(package, thread_id, round_id, cast(str, id), cast(str, title), rationale)
+        elif action == "move_folder":
+            result = propose_note_folder_move(package, thread_id, round_id, cast(str, id), parent_id, rationale)
+        else:
+            result = propose_note_folder_remove(package, thread_id, round_id, cast(str, id), rationale)
+    except InvalidTarget as exc:
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_note", args, result)
+
 @_lists_actions("propose_text_change")
 def propose_text_change_tool(
     ctx: RunContext[AgentDeps],
@@ -1946,10 +2032,13 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     target = item["target"]
     payload = item["payload"]
     kind = str(item["kind"])
-    if kind in {"chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add", "story_line.add", "volume.add"}:
+    if kind in {"chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add", "story_line.add", "volume.add", "note.folder.add"}:
         return str(payload.get("title") or "未命名新增项")
     if kind == "writing.rule.add":
         return f"写作守则「{str(payload.get('text', ''))[:24]}」"
+    if kind == "note.add":
+        # 笔记没有单独的标题：正文第一行就是（`note_title`，同 read_note 和作者界面）。
+        return note_title(str(payload.get("body", "")))
 
     concepts = {str(row.get("id")): str(row.get("title") or "未命名卡片")
                 for row in work.get("concepts", [])}
@@ -1965,6 +2054,10 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
         labels[str(volume.get("id"))] = str(volume.get("title") or "未命名卷")
     for line in work.get("lines", []):
         labels[str(line.get("id"))] = str(line.get("title") or "未命名故事线")
+    for note in work.get("notes", []):
+        labels[str(note.get("id"))] = note_title(str(note.get("body", "")))
+    for folder in work.get("noteFolders", []):
+        labels[str(folder.get("id"))] = str(folder.get("title") or "未命名文件夹")
     for relation in work.get("relations", []):
         left = concepts.get(str(relation.get("aId")), "未知卡片")
         right = concepts.get(str(relation.get("bId")), "未知卡片")
@@ -1982,6 +2075,10 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
         ids = [target.get("materialId", payload.get("materialId"))]
     elif kind.startswith("volume."):
         ids = [target.get("volume_id", target.get("volumeId"))]
+    elif kind.startswith("note.folder."):
+        ids = [target.get("folderId")]
+    elif kind.startswith("note."):
+        ids = [target.get("noteId")]
     else:
         ids = [target.get("id", payload.get("id"))]
     names = [labels[str(value)] for value in ids if value is not None and str(value) in labels]
@@ -2048,7 +2145,8 @@ def _focus_line(focus: dict[str, Any], work: dict[str, Any]) -> str:
         return "当前焦点是整本书（work），没有落在哪一章上。"
     return (
         "当前焦点是整本书（work）：这本书还没有任何章，没有「这一章」可言，开场清单里也没有正文、选区和章纲。"
-        "要动正文先用 propose_chapter（action=add）提议新建一章；卷、设定卡、计划、参考资料、写作守则照常可以提。"
+        # 笔记（G 单，10-15 起 AI 能提）不要章，空书上照样能提。
+        "要动正文先用 propose_chapter（action=add）提议新建一章；卷、设定卡、计划、参考资料、写作守则、笔记照常可以提。"
     )
 
 

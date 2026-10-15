@@ -70,18 +70,34 @@ def _require_folder(conn: sqlite3.Connection, folder_id: str | None) -> None:
         raise NotFoundError("no such note folder")
 
 
+def _given_time(value: Any) -> str | None:
+    """建笔记时带来的 `createdAt` / `updatedAt`：不给是 `None`（照旧记现在）；给了要是 ISO 时间，否则 422——列表按这两格的字排先后，
+    一串不是时间的字会把它排到别处去。"""
+    if value is None:
+        return None
+    try:
+        datetime.fromisoformat(str(value))  # 3.11 起认结尾的「Z」（`_now` 写的就是它）
+    except ValueError as exc:
+        raise NoteConstraintError("createdAt / updatedAt must be an ISO timestamp") from exc
+    return str(value)
+
+
 def create_note(package_path: str, note: dict[str, Any]) -> dict[str, int]:
+    """建一张笔记。时间照旧由后端记（现在）；**撤回「删笔记」时前端带上原来的 `createdAt` / `updatedAt`**（G 单，作者 10-15「建议做的
+    全做」、单子「删掉的东西撤回要一样不少地放回」）：照给的写，它在列表里回到原来的位置（列表按最后修改时间排）。只给一格的，另一格是现在。
+    """
     _require_id(note["id"])
+    created, updated = _given_time(note.get("createdAt")), _given_time(note.get("updatedAt"))
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
             _ensure_unique_id(conn, note["id"])
             folder_id = note.get("folderId")
             _require_folder(conn, folder_id)
-            now = _now()
+            now = _now() if created is None or updated is None else ""
             conn.execute(
                 "INSERT INTO note(id,body,created_at,updated_at,folder_id) VALUES(?,?,?,?,?)",
-                (note["id"], note.get("body", ""), now, now, folder_id),
+                (note["id"], note.get("body", ""), created or now, updated or now, folder_id),
             )
             revision = _bump_revision(conn)
             conn.commit()

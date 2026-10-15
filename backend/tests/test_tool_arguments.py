@@ -44,6 +44,8 @@ MINIMAL: dict[str, tuple[dict[str, Any], str]] = {
     "propose_card": ({"action": "add", "title": "许捕头"}, "card.add"),
     "propose_time_point": ({"action": "add", "title": "城门失火"}, "time.point.add"),
     "propose_relation": ({"action": "add", "a_id": "k1", "b_id": "k4", "value": "旧识"}, "relation.add"),
+    # 笔记（G 单，10-15）：只给正文，放在最外层。
+    "propose_note": ({"action": "add", "body": "南市火起\n去查城门。"}, "note.add"),
 }
 
 # 真必填：action、rationale；拆章合章、拆节拍合节拍多一个 ids。

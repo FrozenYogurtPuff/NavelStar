@@ -325,6 +325,25 @@ EMPTY_STORY_LINE_ID = "01M3T11000000000000000000A"
 EMPTY_VOLUME_ID = "01M3T11000000000000000000B"
 # 「势力」分类上的一个任意值字段「驻地」（C2）：给巡夜司（k2）提一条「从某一刻起改字段值」（`card.field_values`）用。
 FACTION_BASE_FIELD_ID = "01M3T11000000000000000000C"
+# 笔记、笔记文件夹那八类（G 单，10-15）：样例书里一条笔记、一个文件夹都没有，create_all_kinds_fixture 先建这几样（同上面那条空线）。
+# 各落各的，采纳撤回互不牵连：新笔记放进、挪笔记挪进、新文件夹挂在「T11笔记文件夹」下，改名也改它；挪文件夹挪的是另一个；删文件夹删的是
+# 空的那一个（只对空文件夹开放）；删笔记删的那一条在「T11笔记文件夹」里，撤回要放回那里。
+NOTE_FOLDER_ID = "01M3T11000000000000000000D"
+NOTE_FOLDER_TO_MOVE_ID = "01M3T11000000000000000000E"
+EMPTY_NOTE_FOLDER_ID = "01M3T11000000000000000000F"
+NOTE_TO_EDIT_ID = "01M3T11000000000000000000G"
+NOTE_TO_MOVE_ID = "01M3T11000000000000000000H"
+NOTE_TO_REMOVE_ID = "01M3T11000000000000000000J"
+ALL_KINDS_NOTE_FOLDERS: tuple[dict[str, Any], ...] = (
+    {"id": NOTE_FOLDER_ID, "title": "T11笔记文件夹", "parentId": None},
+    {"id": NOTE_FOLDER_TO_MOVE_ID, "title": "T11要挪的文件夹", "parentId": None},
+    {"id": EMPTY_NOTE_FOLDER_ID, "title": "T11待删的文件夹", "parentId": None},
+)
+ALL_KINDS_NOTES: tuple[dict[str, Any], ...] = (
+    {"id": NOTE_TO_EDIT_ID, "body": "T11要改的笔记\n原来的正文。", "folderId": None},
+    {"id": NOTE_TO_MOVE_ID, "body": "T11要挪的笔记\n放在最外层。", "folderId": None},
+    {"id": NOTE_TO_REMOVE_ID, "body": "T11要删的笔记\n删了撤回要放回文件夹里。", "folderId": NOTE_FOLDER_ID},
+)
 
 
 def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -600,6 +619,39 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_volume", "kind": "volume.remove", "args": {
             "action": "remove", "id": EMPTY_VOLUME_ID, "title": None, "outline": None, "after_id": None, "rationale": "T11 各类夹具",
         }},
+        # 笔记、笔记文件夹（G 单，10-15）：落在 create_all_kinds_fixture 先建好的那几样上（见 `ALL_KINDS_NOTES` 上那一段）。
+        {"tool": "propose_note", "kind": "note.add", "args": {
+            "action": "add", "id": None, "body": "T11新增笔记\n只供逐类应用与撤回。", "folder_id": NOTE_FOLDER_ID,
+            "title": None, "parent_id": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_note", "kind": "note.edit", "args": {
+            "action": "edit", "id": NOTE_TO_EDIT_ID, "body": "T11要改的笔记\n改过的正文。", "folder_id": None,
+            "title": None, "parent_id": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_note", "kind": "note.move", "args": {
+            "action": "move", "id": NOTE_TO_MOVE_ID, "body": None, "folder_id": NOTE_FOLDER_ID,
+            "title": None, "parent_id": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_note", "kind": "note.remove", "args": {
+            "action": "remove", "id": NOTE_TO_REMOVE_ID, "body": None, "folder_id": None,
+            "title": None, "parent_id": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_note", "kind": "note.folder.add", "args": {
+            "action": "add_folder", "id": None, "body": None, "folder_id": None,
+            "title": "T11新建文件夹", "parent_id": NOTE_FOLDER_ID, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_note", "kind": "note.folder.rename", "args": {
+            "action": "rename_folder", "id": NOTE_FOLDER_ID, "body": None, "folder_id": None,
+            "title": "T11笔记文件夹（改）", "parent_id": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_note", "kind": "note.folder.move", "args": {
+            "action": "move_folder", "id": NOTE_FOLDER_TO_MOVE_ID, "body": None, "folder_id": None,
+            "title": None, "parent_id": NOTE_FOLDER_ID, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_note", "kind": "note.folder.remove", "args": {
+            "action": "remove_folder", "id": EMPTY_NOTE_FOLDER_ID, "body": None, "folder_id": None,
+            "title": None, "parent_id": None, "rationale": "T11 各类夹具",
+        }},
     ]
 
 
@@ -657,6 +709,16 @@ def create_all_kinds_fixture(
         create_story_line(resolved_package, {"id": EMPTY_STORY_LINE_ID, "position": len(work.get("lines", [])), "title": "T11待删的线", "color": "#5b8def"})
     if not any(volume.get("id") == EMPTY_VOLUME_ID for volume in work.get("volumes", [])):
         create_volume(str(resolved_package), {"id": EMPTY_VOLUME_ID, "position": len(work.get("volumes", [])), "title": "T11待删的卷"})
+    # 笔记那八类要的几样（G 单）：先建文件夹（笔记要放进去），照作者界面那两条写法。
+    from .notes import create_note, create_note_folder
+    existing_folders = {folder.get("id") for folder in work.get("noteFolders", [])}
+    for folder in ALL_KINDS_NOTE_FOLDERS:
+        if folder["id"] not in existing_folders:
+            create_note_folder(str(resolved_package), dict(folder))
+    existing_notes = {note.get("id") for note in work.get("notes", [])}
+    for note in ALL_KINDS_NOTES:
+        if note["id"] not in existing_notes:
+            create_note(str(resolved_package), dict(note))
     faction = next((item for item in work.get("cardCategories", []) if item.get("kind") == "concept" and item.get("name") == "势力"), None)
     if faction is not None and not any(field.get("id") == FACTION_BASE_FIELD_ID for field in faction.get("fields", [])):
         from .card_categories import update_category
@@ -676,17 +738,27 @@ def create_all_kinds_fixture(
     # back from the created items rather than guessed from this client id.
     resolved_run_id = round_id or f"e2e-round-{_agent_tools._new_ulid()}"
     calls = _all_kinds_calls(work)
-    call_index = 0
+    # 同一个工具挨着的几条放进同一次回复（模型并排发几个同名工具就是这样）。~~一次回复一条~~：五十五条就要五十六次请求，撞上
+    # pydantic-ai 一轮 50 次请求的默认上限，第 48 条往后没跑、整轮 `UsageLimitExceeded`（G 单加笔记那八类时撞上的）。propose_* 都是
+    # sequential，同一次回复里照先后一条一条跑，清单次序和调用表一样（`_assert_all_kinds_items` 照次序核）。
+    batches: list[list[tuple[int, dict[str, Any]]]] = []
+    for index, call in enumerate(calls):
+        if batches and batches[-1][-1][1]["tool"] == call["tool"]:
+            batches[-1].append((index, call))
+        else:
+            batches.append([(index, call)])
+    batch_index = 0
 
     async def scripted_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
-        nonlocal call_index
-        if call_index < len(calls):
-            call = calls[call_index]
-            call_index += 1
-            yield {0: DeltaToolCall(
+        nonlocal batch_index
+        if batch_index < len(batches):
+            batch = batches[batch_index]
+            batch_index += 1
+            yield {offset: DeltaToolCall(
                 name=str(call["tool"]),
                 json_args=json.dumps(call["args"], ensure_ascii=False),
-            )}
+                tool_call_id=f"{resolved_run_id}-call-{index}",
+            ) for offset, (index, call) in enumerate(batch)}
         else:
             yield "二十九类写作提议已经逐条记入清单。"
 

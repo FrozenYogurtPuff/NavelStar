@@ -57,6 +57,10 @@ def book(tmp_path: Path) -> Path:
         ],
         "relations": [{"id": "r1", "aId": "k2", "bId": "k1", "type": "持有", "directed": True}],
         "materials": [{"id": "m1", "title": "官制表"}],
+        # 笔记、笔记文件夹（G 单，10-15）：笔记没有标题，名字是正文第一行。
+        "noteFolders": [{"id": "f1", "title": "旧稿"}],
+        "notes": [{"id": "note1", "body": "旧案线索\n内库那一夜。", "folderId": "f1",
+                   "createdAt": "2026-10-01T08:00:00.000000Z", "updatedAt": "2026-10-01T08:00:00.000000Z"}],
     })
     return path
 
@@ -272,11 +276,28 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     ("material.add", {"materialId": "m9"}, {"materialId": "m9", "title": "舆图"}, {}, "新参考资料「舆图」"),
     ("writing.rule.add", {"ruleId": "w1", "text": "少用形容词"}, {"ruleId": "w1", "text": "少用形容词"}, {},
      "新写作守则「少用形容词」"),
+    # 笔记、笔记文件夹（G 单，10-15）：笔记的名字是正文第一行，按现在的书翻；书里没有了用提议那一刻记下的正文。
+    ("note.add", {"noteId": "note9"}, {"noteId": "note9", "body": "南市火起\n去查城门。", "folderId": None},
+     {"exists": False, "noteId": "note9"}, "新笔记「南市火起」"),
+    ("note.edit", {"noteId": "note1"}, {"noteId": "note1", "before": {"body": "旧案线索\n内库那一夜。"}, "after": {"body": "改"}},
+     {"noteId": "note1", "before": {"body": "旧案线索\n内库那一夜。"}}, "笔记「旧案线索」"),
+    ("note.move", {"noteId": "note1"}, {"noteId": "note1", "folderId": None}, {"exists": True, "noteId": "note1", "folderId": "f1"},
+     "笔记「旧案线索」"),
+    ("note.remove", {"noteId": "note1"}, {}, {"exists": True, "noteId": "note1", "body": "旧案线索\n内库那一夜。"}, "笔记「旧案线索」"),
+    ("note.remove", {"noteId": "note-gone"}, {}, {"exists": True, "noteId": "note-gone", "body": "\n已删的笔记\n正文"}, "笔记「已删的笔记」"),
+    ("note.folder.add", {"folderId": "f9"}, {"folderId": "f9", "title": "南市", "parentId": None}, {"exists": False, "folderId": "f9"},
+     "新笔记文件夹「南市」"),
+    ("note.folder.rename", {"folderId": "f1"}, {"folderId": "f1", "before": {"title": "旧稿"}, "after": {"title": "新稿"}},
+     {"folderId": "f1", "before": {"title": "旧稿"}}, "笔记文件夹「旧稿」"),
+    ("note.folder.move", {"folderId": "f1"}, {"folderId": "f1", "parentId": None}, {"exists": True, "folderId": "f1", "parentId": None},
+     "笔记文件夹「旧稿」"),
+    ("note.folder.remove", {"folderId": "f-gone"}, {}, {"exists": True, "folderId": "f-gone", "title": "删掉的文件夹", "parentId": None},
+     "笔记文件夹「删掉的文件夹」"),
 ]
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那四十七类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那~~四十七~~五十五类（`contracts/proposal-payloads.json`；10-15 G 单加了笔记那八类）：多一类提议忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)

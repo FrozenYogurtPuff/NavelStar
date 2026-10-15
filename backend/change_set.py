@@ -421,6 +421,8 @@ def append_item(
         elif kind == "plan.node.ref.add":
             # 一个节点可以有好几段对应正文：给同一个节点加两段**不同**的不是互相替代，起止一样的两段才是。
             group_target = {"node_id": target.get("node_id"), **{key: payload.get(key) for key in TEXT_REF_CELLS if key != "time_point_id"}}
+        # 笔记、笔记文件夹那八类（G 单，10-15）不另写：target 就是 `{noteId}` / `{folderId}`，组按「这一类 + 这一条」分——同一条笔记的
+        # 改正文一组、挪一组、删一组，同一个文件夹的改名 / 挪 / 删各一组（同 material.edit 那几行的意思）；新建的 id 是现铸的，各自一组。
         group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
@@ -613,6 +615,15 @@ _APPLICATION_KINDS = {
     "volumeAdd", "volumeRename", "volumeMove", "volumeRemove",
     "planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove",
     "planNodeFields",
+    "noteAdd", "noteEdit", "noteMove", "noteRemove", "noteFolderAdd", "noteFolderRename", "noteFolderMove", "noteFolderRemove",
+}
+
+# 笔记、笔记文件夹那八类（G 单，作者 10-15）：采纳记录 kind -> 提议 kind。前端照作者界面那几条路写（`POST /notes`、`PATCH /notes/{id}`、
+# `PUT /notes/{id}/location`、`DELETE /notes/{id}`，文件夹同样四条），再交这一份；撤回 = 前端照记录写回去、再 `POST /change-items/{id}/revert`。
+NOTE_APPLICATION_KINDS: dict[str, str] = {
+    "noteAdd": "note.add", "noteEdit": "note.edit", "noteMove": "note.move", "noteRemove": "note.remove",
+    "noteFolderAdd": "note.folder.add", "noteFolderRename": "note.folder.rename",
+    "noteFolderMove": "note.folder.move", "noteFolderRemove": "note.folder.remove",
 }
 
 APPLICATION_FIELDS: dict[str, frozenset[str]] = {
@@ -674,6 +685,17 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "planNodeRefRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     # 改计划节点的几格（`plan.node.fields`）：before / after 是同一组键（`title` / `timePointId` 里的几个），撤回 = 写回前。
     "planNodeFields": frozenset({"kind", "planNodeId", "before", "after"}),
+    # 笔记（G 单）：新建的那一条（撤回 = 删掉它）；改正文的前后（撤回 = PATCH 回前）；挪的前后在哪个文件夹（null = 最外层，撤回 = 挪回前）；
+    # 删掉的那一整张（撤回 = 照原 id、正文、文件夹、**建的时间、最后改的时间**建回来，`NoteCreate` 收这两格，列表里回到原来的位置）。
+    "noteAdd": frozenset({"kind", "noteId", "folderId", "body"}),
+    "noteEdit": frozenset({"kind", "noteId", "before", "after"}),
+    "noteMove": frozenset({"kind", "noteId", "before", "after"}),
+    "noteRemove": frozenset({"kind", "noteId", "body", "folderId", "createdAt", "updatedAt"}),
+    # 笔记文件夹：`folderId` 是文件夹自己；删的只对空文件夹开放，撤回照同 id、同名字、同上级建回来。
+    "noteFolderAdd": frozenset({"kind", "folderId", "title", "parentId"}),
+    "noteFolderRename": frozenset({"kind", "folderId", "before", "after"}),
+    "noteFolderMove": frozenset({"kind", "folderId", "before", "after"}),
+    "noteFolderRemove": frozenset({"kind", "folderId", "title", "parentId"}),
 }
 
 # 换过形状的那几类，迁移之前的形状：采纳时照旧收（还没换代的前端照它记），已经记下的照旧能撤（撤回是前端读记录自己判的）。
@@ -831,6 +853,40 @@ def _plan_node_place_cells(value: Any, node_id: str) -> bool:
     )
 
 
+def _note_application_shape(application: Mapping[str, Any]) -> bool:
+    """笔记那八类的形状（键集合已经核过、`noteId` / `body` / `title` / 两个时间已经核过是字符串）。
+
+    `folderId` 两种意思：笔记那几类是「笔记在哪个文件夹」（null = 最外层）；文件夹那几类是文件夹自己，一定是字符串。
+    """
+    kind = application["kind"]
+    if kind == "noteAdd":
+        return _is_optional_str(application["folderId"])
+    if kind == "noteEdit":
+        return all(_exact_keys(application[side], {"body"}) and _is_str(application[side]["body"]) for side in ("before", "after"))
+    if kind == "noteMove":
+        return all(
+            _exact_keys(application[side], {"folderId"}) and _is_optional_str(application[side]["folderId"])
+            for side in ("before", "after")
+        )
+    if kind == "noteRemove":
+        # 两个时间要放回去：空的放不回原来的位置。
+        return _is_optional_str(application["folderId"]) and bool(application["createdAt"]) and bool(application["updatedAt"])
+    if not _is_str(application["folderId"]):
+        return False
+    if kind == "noteFolderAdd":
+        return bool(application["title"].strip())
+    if kind == "noteFolderRename":
+        return all(
+            _exact_keys(application[side], {"title"}) and _is_str(application[side]["title"]) for side in ("before", "after")
+        ) and bool(application["after"]["title"].strip())
+    if kind == "noteFolderMove":
+        return all(
+            _exact_keys(application[side], {"parentId"}) and _is_optional_str(application[side]["parentId"])
+            for side in ("before", "after")
+        ) and application["after"]["parentId"] != application["folderId"]
+    return True  # noteFolderRemove：title 是字符串、parentId 是字符串或 null，上面那两道通用的已经核过。
+
+
 def _validate_application(application: Any) -> dict[str, Any]:
     """Validate the persisted undo record as the closed §4.4.2 union.
 
@@ -849,11 +905,12 @@ def _validate_application(application: Any) -> dict[str, Any]:
         raise ChangeApplicationError("bad_application")
 
     # 照这一条实际的键集合（新形状或老形状）挑字符串格：老形状少几格（`storyLineRemove` 没有作用描述、模板），按新形状挑会去读不存在的键。
+    # `folderId`（笔记那几类，G 单）可以是 null（最外层），在 `_note_application_shape` 里分两种意思核。
     string_fields = set(application) - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
         "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil", "position",
-        "fromBeatId", "toBeatId", "timePointId", "hadOwnValues", "fields", "droppedValues",
+        "fromBeatId", "toBeatId", "timePointId", "hadOwnValues", "fields", "droppedValues", "folderId",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -1062,12 +1119,14 @@ def _validate_application(application: Any) -> dict[str, Any]:
             _exact_keys(application[side], set(TEXT_REF_CELLS.values())) and _text_ref_cells(application[side])
             for side in ("before", "after")
         )
+    elif kind in NOTE_APPLICATION_KINDS:
+        valid = _note_application_shape(application)
     if not valid:
         raise ChangeApplicationError("bad_application")
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move"}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "cardFieldValues": "card.field_values", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "storyLineSettings": "story_line.settings", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move", **NOTE_APPLICATION_KINDS}
 
 
 _UNSET = object()
@@ -1230,6 +1289,56 @@ def _check_plan_node_move_application(
         raise ChangeApplicationError("bad_application")
 
 
+def _check_note_application(
+    package: str | Path, application: Mapping[str, Any], payload: Mapping[str, Any], target: Mapping[str, Any],
+) -> None:
+    """笔记、笔记文件夹那八类（G 单）：每一格对着提议核，照故事线那几类（`_check_ordered_owner_application`）。
+
+    - 笔记 / 文件夹是 target 那一条；新建的 id、正文 / 名字、放在哪就是提议铸好、写好的那几格；改 / 挪的 `after` 就是提议说的。
+    - 「前」那一侧（改前的正文、挪前在哪、删掉的那一整张）不拿提议那一刻的 base 卡：那是采纳那一刻前端读到的现值，作者中间可能自己
+      动过（同 `_check_text_ref_application`）。
+    - 作品里那样东西还在不在（只读）：改 / 挪要那条笔记、那个文件夹还在，挪进 / 放进 / 挂到的那个文件夹也要在——不在就是
+      `note_missing` / `note_folder_missing`（照 `story_line_missing`）。新建的、删掉的不看它自己：前端先写后 PATCH，那一笔可能还在
+      合并器里排队。
+    """
+    kind = str(application["kind"])
+    needs_note: str | None = None
+    needs_folders: list[Any] = []
+    if kind == "noteAdd":
+        matches = all(application[key] == payload.get(key) for key in ("noteId", "folderId", "body"))
+        needs_folders = [application["folderId"]]
+    elif kind == "noteEdit":
+        matches = application["noteId"] == target.get("noteId") and application["after"] == payload.get("after")
+        needs_note = str(application["noteId"])
+    elif kind == "noteMove":
+        matches = application["noteId"] == target.get("noteId") and application["after"]["folderId"] == payload.get("folderId")
+        needs_note, needs_folders = str(application["noteId"]), [application["after"]["folderId"]]
+    elif kind == "noteRemove":
+        matches = application["noteId"] == target.get("noteId")
+    elif kind == "noteFolderAdd":
+        matches = all(application[key] == payload.get(key) for key in ("folderId", "title", "parentId"))
+        needs_folders = [application["parentId"]]
+    elif kind == "noteFolderRename":
+        matches = application["folderId"] == target.get("folderId") and application["after"] == payload.get("after")
+        needs_folders = [application["folderId"]]
+    elif kind == "noteFolderMove":
+        matches = application["folderId"] == target.get("folderId") and application["after"]["parentId"] == payload.get("parentId")
+        needs_folders = [application["folderId"], application["after"]["parentId"]]
+    else:
+        matches = application["folderId"] == target.get("folderId")
+    if not matches:
+        raise ChangeApplicationError("bad_application")
+    wanted_folders = [str(folder_id) for folder_id in needs_folders if folder_id is not None]
+    if needs_note is None and not wanted_folders:
+        return
+    with open_package(package) as work_conn:
+        if needs_note is not None and work_conn.execute("SELECT 1 FROM note WHERE id=?", (needs_note,)).fetchone() is None:
+            raise ChangeApplicationError("note_missing")
+        for folder_id in wanted_folders:
+            if work_conn.execute("SELECT 1 FROM note_folder WHERE id=?", (folder_id,)).fetchone() is None:
+                raise ChangeApplicationError("note_folder_missing")
+
+
 def update_status(
     package: str | Path, item_id: str, status: str, application: Any = None,
     outcome_note: str | None | object = _UNSET,
@@ -1348,6 +1457,8 @@ def update_status(
                     raise ChangeApplicationError("story_line_missing")
             elif application["kind"] == "planNodeMove" and row["kind"] == "plan.node.move":
                 _check_plan_node_move_application(application, payload, json.loads(row["target_json"]), json.loads(row["base_json"]))
+            elif application["kind"] in NOTE_APPLICATION_KINDS:
+                _check_note_application(package, application, payload, json.loads(row["target_json"]))
             elif application["kind"] == "planNodeAdd":
                 # Strict, like every sibling branch above: a missing field is a
                 # mismatch, not a pass.  Every `plan.node.add` record since the

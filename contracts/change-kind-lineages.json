@@ -1,6 +1,6 @@
 {
   "source": "frontend/src/changeList.ts CHANGE_KINDS",
-  "expectedCount": 47,
+  "expectedCount": 55,
   "sameGroup": [
     "text.replace",
     "text.insert",
@@ -46,10 +46,18 @@
     "volume.add",
     "volume.rename",
     "volume.move",
-    "volume.remove"
+    "volume.remove",
+    "note.edit",
+    "note.move",
+    "note.remove",
+    "note.folder.rename",
+    "note.folder.move",
+    "note.folder.remove"
   ],
   "differentGroup": {
-    "writing.rule.add": "target.text changes with the revised rule text; variant-group identity keeps unrelated rules separate, while lineage superseding replaces only derived versions"
+    "writing.rule.add": "target.text changes with the revised rule text; variant-group identity keeps unrelated rules separate, while lineage superseding replaces only derived versions",
+    "note.add": "each new note carries a freshly minted noteId in target, so two new notes are never alternatives; lineage superseding replaces only derived versions",
+    "note.folder.add": "each new note folder carries a freshly minted folderId in target, so two new folders are never alternatives; lineage superseding replaces only derived versions"
   },
   "unconstructable": {
     "card.add": "new cards do not derive from an existing proposal"

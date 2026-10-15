@@ -1,5 +1,5 @@
 {
-  "why": "清单上四十七类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。plan.node.move 是作者 10-07 起新记的形状；迁移之前记的老提议 payload 只有 after_id（同一层里换先后），读的那一侧照旧认。C2 B 步（10-10）：story_line.add 的 description / fields 是那之后新记的（总带，空也带），之前记的没有，所以算可省；plan.node.add、relation.add 的 values、plan.node.fields 的 values 只在给了字段值时才有；story_line.settings 是新一类，description、fields 各记各的（一条只改其中一样）。",
+  "why": "清单上五十五类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。plan.node.move 是作者 10-07 起新记的形状；迁移之前记的老提议 payload 只有 after_id（同一层里换先后），读的那一侧照旧认。C2 B 步（10-10）：story_line.add 的 description / fields 是那之后新记的（总带，空也带），之前记的没有，所以算可省；plan.node.add、relation.add 的 values、plan.node.fields 的 values 只在给了字段值时才有；story_line.settings 是新一类，description、fields 各记各的（一条只改其中一样）。G 单（10-15）加了笔记、笔记文件夹那八类（note.*，四十七类到五十五类）：folderId / parentId 为 null 是最外层；删的两类 payload 是空的，删之前的样子在 base 里。",
   "kinds": {
     "chapter.rename": {"always": ["chapterId", "title"], "nullable": [], "omittable": []},
     "chapter.move": {"always": ["chapterId", "volumeId", "afterId"], "nullable": ["volumeId", "afterId"], "omittable": []},
@@ -47,6 +47,14 @@
     "volume.add": {"always": ["volumeId", "afterId", "title", "outline"], "nullable": ["afterId"], "omittable": []},
     "volume.rename": {"always": ["volumeId", "title"], "nullable": [], "omittable": []},
     "volume.move": {"always": ["volumeId", "afterId"], "nullable": ["afterId"], "omittable": []},
-    "volume.remove": {"always": ["volumeId"], "nullable": [], "omittable": []}
+    "volume.remove": {"always": ["volumeId"], "nullable": [], "omittable": []},
+    "note.add": {"always": ["noteId", "body", "folderId"], "nullable": ["folderId"], "omittable": []},
+    "note.edit": {"always": ["noteId", "before", "after"], "nullable": [], "omittable": []},
+    "note.move": {"always": ["noteId", "folderId"], "nullable": ["folderId"], "omittable": []},
+    "note.remove": {"always": [], "nullable": [], "omittable": []},
+    "note.folder.add": {"always": ["folderId", "title", "parentId"], "nullable": ["parentId"], "omittable": []},
+    "note.folder.rename": {"always": ["folderId", "before", "after"], "nullable": [], "omittable": []},
+    "note.folder.move": {"always": ["folderId", "parentId"], "nullable": ["parentId"], "omittable": []},
+    "note.folder.remove": {"always": [], "nullable": [], "omittable": []}
   }
 }

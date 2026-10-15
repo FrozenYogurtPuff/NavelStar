@@ -436,11 +436,16 @@ class NoteCreate(StrictRequest):
     """笔记：只有 id 和正文（照 `MaterialCreate`）。没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。
 
     可以直接建在某个文件夹里（`folderId`；不给 = 最外层）。
+
+    ~~时间不能从请求里写~~：撤回 AI 提议的「删笔记」要一样不少地放回（G 单，作者 10-15），连建的时间、最后改的时间——列表按最后修改
+    时间排，记成现在它就跳到最前面。所以多两格可选的 `createdAt` / `updatedAt`，**只有撤回删笔记时前端带**；不给照旧是现在。
     """
 
     id: str
     body: str = ""
     folderId: str | None = None
+    createdAt: str | None = None
+    updatedAt: str | None = None
 
 
 class NotePatch(StrictRequest):

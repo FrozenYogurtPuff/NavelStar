@@ -1715,9 +1715,11 @@ def read_note(
 # ~~照旧回「找不到目标卷」「找不到这一卷…卷 id 在 list_chapters 回包里」~~：模型去翻目录也找不到，只会绕弯或换一个 id 乱猜。按 id 找卷 / 章、
 # 找不到的那一刻先看清单：是一条还没采纳（`pending`）的「新建一卷 / 新添一章」（payload 里的 `volumeId` / `chapterId`），就说清它在清单第几条、
 # 下一步怎么做。被拒了、被替换了、过期了、撤回了的不算（它们都不是 `pending`），照旧回原来那句「找不到」。**不做链式提议**：这里只改回话。
+# 笔记、笔记文件夹（G 单，10-15）同一个口径：把笔记放进 / 挪进这一轮刚提议、还没采纳的新文件夹，改、挪、删刚提议的新笔记，都回「先请作者
+# 采纳那一条」，不做链式提议。
 _PENDING_ADDS: dict[str, tuple[str, str]] = {
     "volume": ("volume.add", "volumeId"), "chapter": ("chapter.add", "chapterId"), "plan_node": ("plan.node.add", "id"),
-    "time_point": ("time.point.add", "id"),
+    "time_point": ("time.point.add", "id"), "note": ("note.add", "noteId"), "note_folder": ("note.folder.add", "folderId"),
 }
 
 
@@ -1754,6 +1756,14 @@ def pending_add_message(item: Mapping[str, Any], kind: str) -> str:
     if kind == "plan_node":
         return (f"这个计划节点是清单第 {number} 条「新增计划节点：{title}」，作者还没采纳，书里还没有它：要等作者采纳之后才能挪它、"
                 "改它的标题和时间，也才能把别的节点挪到它下面、排在它后面。新节点要挂在哪儿、叫什么，直接写在 propose_plan_node add 里。")
+    if kind == "note_folder":
+        return (f"这个文件夹是清单第 {number} 条「新建笔记文件夹：{title}」，作者还没采纳，书里还没有它：现在不能把笔记放进去、挪进去，"
+                "不能把别的文件夹挪到它下面，也不能给它改名、挪它、删它。新文件夹叫什么、挂在哪儿，直接写在 propose_note add_folder 里；"
+                "要拿它当目标，先请作者采纳那一条。")
+    if kind == "note":
+        body = str((item.get("payload") or {}).get("body") or "")
+        return (f"这条笔记是清单第 {number} 条「新建笔记：{note_title(body)}」，作者还没采纳，书里还没有它：现在不能改它的正文、挪它、删它。"
+                "新笔记的正文、放进哪个文件夹，直接写在 propose_note add 里；要拿它当目标，先请作者采纳那一条。")
     return (f"这一章是清单第 {number} 条「新添一章：{title}」，作者还没采纳，书里还没有它，现在不能改它的正文、章纲、章名，也不能往里加节拍、"
             "排在它后面。新章的章纲、正文直接写在 propose_chapter add 的 outline、text 里；要拿它当目标，先请作者采纳那一条。")
 
@@ -2038,6 +2048,190 @@ def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, 
     fields = tuple(sorted(after))
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="material.edit", target={"materialId": id, "fields": fields}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+# ---------------------------------------------------------------------------
+# 笔记、笔记文件夹（G 单，作者 10-15：「建议做的全做」）。~~AI 只能读笔记（`read_note`），一个写笔记的提议工具都没有~~：作者界面上
+# 能做的八样（笔记新建 / 改正文 / 挪 / 删，文件夹新建 / 改名 / 挪 / 删）现在 AI 都能提，照参考资料那几个：只记进清单，作者点「应用」时前端
+# 照作者界面那几条路写进笔记（`POST /notes` …），再把采纳记录交给 `change_set.update_status` 逐格核。
+#
+# - 提议那一刻就拒（`InvalidTarget`）：笔记 / 文件夹查不到；`folder_id` / `parent_id` 指的文件夹书里没有（是这一轮刚提议、还没采纳的新
+#   文件夹时说清先采纳那一条，`_raise_if_pending`）；正文 / 名字为空；改完和现在一样；文件夹挪进它自己或它下面的文件夹；删非空文件夹。
+# - **删文件夹只对空文件夹开放**（CONTROL 定，同「删线只对没有节点的空线开放」）：作者界面上删文件夹会连里面的笔记、子文件夹一起删
+#   （`notes.delete_note_folder`），AI 提的删一个，作者看到的就是一个，撤回照同 id、同名字、同上级建回来，不用连带放回一整棵。
+# ---------------------------------------------------------------------------
+
+
+def _note_in_book(package: str, work: Mapping[str, Any], note_id: str) -> Mapping[str, Any]:
+    note = _find(_items(work, "notes"), note_id)
+    if note is None:
+        _raise_if_pending(package, "note", note_id)
+        raise InvalidTarget(f"找不到笔记「{note_id}」，用 read_note 不填参数看有哪些笔记")
+    return note
+
+
+def _note_folder_in_book(package: str, work: Mapping[str, Any], folder_id: str) -> Mapping[str, Any]:
+    folder = _find(_items(work, "noteFolders"), folder_id)
+    if folder is None:
+        _raise_if_pending(package, "note_folder", folder_id)
+        raise InvalidTarget(f"找不到文件夹「{folder_id}」，用 read_note 不填参数看有哪些文件夹（id、路径）")
+    return folder
+
+
+def _note_folder_subtree(work: Mapping[str, Any], folder_id: str) -> set[str]:
+    """这个文件夹和它下面所有的文件夹（同 `notes._folder_subtree`，只是对着读出来的 work 算）。"""
+    children: dict[str | None, list[str]] = {}
+    for folder in _items(work, "noteFolders"):
+        parent = folder.get("parentId")
+        children.setdefault(None if parent is None else str(parent), []).append(str(folder["id"]))
+    inside: set[str] = set()
+    pending = [folder_id]
+    while pending:
+        current = pending.pop()
+        if current not in inside:
+            inside.add(current)
+            pending.extend(children.get(current, []))
+    return inside
+
+
+def _note_recorded(item: Mapping[str, Any]) -> dict[str, Any]:
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_note_add(package: str, thread_id: str, round_id: str, body: str, folder_id: str | None, rationale: str) -> dict[str, Any]:
+    """新建一条笔记：id 在这里铸好（同参考资料），采纳时前端照它建，不另铸。"""
+    if not body.strip():
+        raise InvalidTarget("笔记正文不能为空：正文第一行就是标题")
+    work = load_work(package)
+    if folder_id is not None:
+        _note_folder_in_book(package, work, folder_id)
+    note_id = _new_ulid()
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="note.add", target={"noteId": note_id},
+        payload={"noteId": note_id, "body": body, "folderId": folder_id}, rationale=rationale,
+        base={"exists": False, "noteId": note_id},
+    )
+    return _note_recorded(item)
+
+
+def propose_note_edit(package: str, thread_id: str, round_id: str, id: str, body: str, rationale: str) -> dict[str, Any]:
+    """整段改正文。撤回 = 把原文 PATCH 回去，最后修改时间是「现在」（那是一次真的改动，作者自己撤一次修改也是这样）。"""
+    if not body.strip():
+        raise InvalidTarget("笔记正文不能为空；要删掉这条笔记用 remove")
+    work = load_work(package)
+    note = _note_in_book(package, work, id)
+    before = {"body": str(note.get("body", ""))}
+    if body == before["body"]:
+        raise InvalidTarget("改完的正文和现在一字不差，没有改动")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="note.edit", target={"noteId": id},
+        payload={"noteId": id, "before": before, "after": {"body": body}}, rationale=rationale,
+        base={"noteId": id, "before": before},
+    )
+    return _note_recorded(item)
+
+
+def propose_note_move(package: str, thread_id: str, round_id: str, id: str, folder_id: str | None, rationale: str) -> dict[str, Any]:
+    """挪进哪个文件夹（`None` = 最外层）。base 记它当时在哪个文件夹，卡上画「从哪到哪」用。"""
+    work = load_work(package)
+    note = _note_in_book(package, work, id)
+    if folder_id is not None:
+        _note_folder_in_book(package, work, folder_id)
+    current = note.get("folderId")
+    if folder_id == current:
+        raise InvalidTarget("这条笔记已经在最外层了，挪完没有变化" if folder_id is None else "这条笔记已经在这个文件夹里了，挪完没有变化")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="note.move", target={"noteId": id},
+        payload={"noteId": id, "folderId": folder_id}, rationale=rationale,
+        base={"exists": True, "noteId": id, "folderId": current},
+    )
+    return _note_recorded(item)
+
+
+def propose_note_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    """删一条笔记。base 记下删之前的整张（正文、文件夹、两个时间）：卡上画删了什么；撤回照采纳记录里那一份一样不少地放回。"""
+    work = load_work(package)
+    note = _note_in_book(package, work, id)
+    base = {
+        "exists": True, "noteId": id, "body": str(note.get("body", "")), "folderId": note.get("folderId"),
+        "createdAt": note.get("createdAt"), "updatedAt": note.get("updatedAt"),
+    }
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="note.remove", target={"noteId": id},
+        payload={}, rationale=rationale, base=base,
+    )
+    return _note_recorded(item)
+
+
+def propose_note_folder_add(package: str, thread_id: str, round_id: str, title: str, parent_id: str | None, rationale: str) -> dict[str, Any]:
+    """新建一个文件夹（`parent_id` 为 `None` 放在最外层）：id 在这里铸好。"""
+    if not title.strip():
+        raise InvalidTarget("文件夹名字不能为空")
+    work = load_work(package)
+    if parent_id is not None:
+        _note_folder_in_book(package, work, parent_id)
+    folder_id = _new_ulid()
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="note.folder.add", target={"folderId": folder_id},
+        payload={"folderId": folder_id, "title": title.strip(), "parentId": parent_id}, rationale=rationale,
+        base={"exists": False, "folderId": folder_id},
+    )
+    return _note_recorded(item)
+
+
+def propose_note_folder_rename(package: str, thread_id: str, round_id: str, id: str, title: str, rationale: str) -> dict[str, Any]:
+    if not title.strip():
+        raise InvalidTarget("文件夹名字不能为空")
+    work = load_work(package)
+    folder = _note_folder_in_book(package, work, id)
+    before = {"title": str(folder.get("title", ""))}
+    if title.strip() == before["title"]:
+        raise InvalidTarget("文件夹名字没有变化")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="note.folder.rename", target={"folderId": id},
+        payload={"folderId": id, "before": before, "after": {"title": title.strip()}}, rationale=rationale,
+        base={"folderId": id, "before": before},
+    )
+    return _note_recorded(item)
+
+
+def propose_note_folder_move(package: str, thread_id: str, round_id: str, id: str, parent_id: str | None, rationale: str) -> dict[str, Any]:
+    """把文件夹挂到哪个文件夹下（`None` = 最外层）。不能挪进它自己或它下面的文件夹（同作者界面那一道，`notes.move_note_folder`）。"""
+    work = load_work(package)
+    folder = _note_folder_in_book(package, work, id)
+    if parent_id is not None:
+        _note_folder_in_book(package, work, parent_id)
+        if parent_id in _note_folder_subtree(work, id):
+            raise InvalidTarget("文件夹不能挪进它自己，也不能挪进它下面的文件夹")
+    current = folder.get("parentId")
+    if parent_id == current:
+        raise InvalidTarget("这个文件夹已经在最外层了，挪完没有变化" if parent_id is None else "这个文件夹已经挂在那个文件夹下了，挪完没有变化")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="note.folder.move", target={"folderId": id},
+        payload={"folderId": id, "parentId": parent_id}, rationale=rationale,
+        base={"exists": True, "folderId": id, "parentId": current},
+    )
+    return _note_recorded(item)
+
+
+def propose_note_folder_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    """删一个**空**文件夹（CONTROL 定）。里面还有笔记或子文件夹就拒，说清各有几个、先挪走或删掉。"""
+    work = load_work(package)
+    folder = _note_folder_in_book(package, work, id)
+    notes = sum(1 for note in _items(work, "notes") if note.get("folderId") == id)
+    subfolders = sum(1 for other in _items(work, "noteFolders") if other.get("parentId") == id)
+    if notes or subfolders:
+        raise InvalidTarget(
+            f"这个文件夹里还有 {notes} 条笔记、{subfolders} 个子文件夹，删文件夹只对空文件夹开放。"
+            "先用 propose_note 的 move / remove 把里面的笔记挪走或删掉，用 move_folder / remove_folder 把子文件夹挪走或删掉，"
+            "作者采纳之后再删这个文件夹"
+        )
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="note.folder.remove", target={"folderId": id},
+        payload={}, rationale=rationale,
+        base={"exists": True, "folderId": id, "title": str(folder.get("title", "")), "parentId": folder.get("parentId")},
+    )
+    return _note_recorded(item)
 
 
 # 提议新建故事线没给颜色时，按现有线的条数轮流取。第一个是界面上新建线的默认色。

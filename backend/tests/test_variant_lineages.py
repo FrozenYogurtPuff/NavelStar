@@ -29,6 +29,14 @@ from backend.agent_tools import (
     propose_description_change,
     propose_material_add,
     propose_material_edit,
+    propose_note_add,
+    propose_note_edit,
+    propose_note_folder_add,
+    propose_note_folder_move,
+    propose_note_folder_remove,
+    propose_note_folder_rename,
+    propose_note_move,
+    propose_note_remove,
     propose_outline,
     propose_plan_node_add,
     propose_plan_node_move,
@@ -57,6 +65,7 @@ from backend.change_set import (
     update_status,
 )
 from backend.manuscript import create_volume
+from backend.notes import create_note, create_note_folder
 from backend.plan import create_story_line
 from backend.storage import load_work
 
@@ -79,6 +88,22 @@ def _empty_volume(package: str) -> str:
     if not any(volume["id"] == EMPTY_VOLUME for volume in load_work(package)["volumes"]):
         create_volume(package, {"id": EMPTY_VOLUME, "position": 0, "title": "空卷"})
     return EMPTY_VOLUME
+
+
+# 笔记那八类（G 单，10-15）：样例书里一条笔记、一个文件夹都没有，用到时先建（同上面那条空线）。两个文件夹都在最外层、都是空的。
+NOTE = "01M3T11000000000000000000G"
+FOLDER = "01M3T11000000000000000000D"
+OTHER_FOLDER = "01M3T11000000000000000000E"
+
+
+def _notebook(package: str) -> str:
+    work = load_work(package)
+    if not work["noteFolders"]:
+        create_note_folder(package, {"id": FOLDER, "title": "旧稿"})
+        create_note_folder(package, {"id": OTHER_FOLDER, "title": "杂记"})
+    if not work["notes"]:
+        create_note(package, {"id": NOTE, "body": "旧案线索\n内库那一夜。"})
+    return package
 
 
 REALM_FIELD = "01JC2A00000000000000000002"
@@ -148,6 +173,15 @@ def _proposal_cases() -> dict[str, Proposal]:
         "volume.rename": lambda p, t, r, v: propose_volume(p, t, r, "rename", "v1", f"卷一{v}", None, None, "r"),
         "volume.move": lambda p, t, r, v: propose_volume(p, t, r, "move", "v1", None, None, "v2", "r"),
         "volume.remove": lambda p, t, r, v: propose_volume(p, t, r, "remove", _empty_volume(p), None, None, None, "r"),
+        # 笔记、笔记文件夹（G 单）：同一条笔记 / 同一个文件夹的同一类两版互为替代；新建的 id 是现铸的，两版不同组，靠血缘作废。
+        "note.add": lambda p, t, r, v: propose_note_add(_notebook(p), t, r, f"新笔记{v}", None, "r"),
+        "note.edit": lambda p, t, r, v: propose_note_edit(_notebook(p), t, r, NOTE, f"旧案线索\n改第 {v} 版。", "r"),
+        "note.move": lambda p, t, r, v: propose_note_move(_notebook(p), t, r, NOTE, FOLDER, "r"),
+        "note.remove": lambda p, t, r, v: propose_note_remove(_notebook(p), t, r, NOTE, "r"),
+        "note.folder.add": lambda p, t, r, v: propose_note_folder_add(_notebook(p), t, r, f"新文件夹{v}", None, "r"),
+        "note.folder.rename": lambda p, t, r, v: propose_note_folder_rename(_notebook(p), t, r, FOLDER, f"旧稿{v}", "r"),
+        "note.folder.move": lambda p, t, r, v: propose_note_folder_move(_notebook(p), t, r, FOLDER, OTHER_FOLDER, "r"),
+        "note.folder.remove": lambda p, t, r, v: propose_note_folder_remove(_notebook(p), t, r, FOLDER, "r"),
     }
 
 
@@ -165,8 +199,9 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
-    assert contract["expectedCount"] == len(cases) == 47
-    assert len(frontend_kinds) == 47
+    # ~~47~~：10-15 G 单加了笔记、笔记文件夹那八类（note.*）。
+    assert contract["expectedCount"] == len(cases) == 55
+    assert len(frontend_kinds) == 55
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases
@@ -193,7 +228,8 @@ def test_derived_versions_have_accounted_group_and_superseding_behavior(
     winner = get_item(seeded, second["id"])
     assert original is not None
     assert winner is not None
-    expected_original_status = "superseded" if expected_same_group or kind == "writing.rule.add" else "pending"
+    # 不同组的（~~只有 writing.rule.add~~；10-15 起还有新建笔记、新建笔记文件夹，G 单）：派生版是从父版改出来的，采纳派生版照样靠血缘把父版作废。
+    expected_original_status = "superseded" if expected_same_group or kind in _lineage_contract()["differentGroup"] else "pending"
     if kind == "card.add":
         expected_original_status = "superseded"
     assert original["status"] == expected_original_status

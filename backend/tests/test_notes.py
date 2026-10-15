@@ -171,6 +171,20 @@ def test_note_crud_is_persisted(seeded: Path, clock: list[str]) -> None:
         assert conn.execute("SELECT count(*) FROM note").fetchone()[0] == 0
 
 
+def test_a_note_can_be_created_with_its_old_times(seeded: Path, clock: list[str]) -> None:
+    """撤回 AI 提议的「删笔记」（G 单，10-15）：前端带上原来的 `createdAt` / `updatedAt`，照给的写——它回到列表里原来的位置。
+    只给一格的，另一格是现在；都不给照旧是现在（上面那一条）。"""
+    client = TestClient(create_app(seeded))
+    client.post("/notes", json={"id": NOTE_A, "body": "新的"})
+    old = {"createdAt": "2026-09-01T08:00:00.000000Z", "updatedAt": "2026-09-02T08:00:00.000000Z"}
+    assert client.post("/notes", json={"id": NOTE_B, "body": "旧的", **old}).status_code == 200
+    assert _notes(seeded)[1] == {"id": NOTE_B, "body": "旧的", **old, "folderId": None}
+    assert [note["id"] for note in _notes(seeded)] == [NOTE_A, NOTE_B]
+    assert client.post("/notes", json={"id": NOTE_C, "createdAt": old["createdAt"]}).status_code == 200
+    created = next(note for note in _notes(seeded) if note["id"] == NOTE_C)
+    assert (created["createdAt"], created["updatedAt"]) == (old["createdAt"], clock[-1])
+
+
 def test_a_note_can_start_empty(seeded: Path, clock: list[str]) -> None:
     client = TestClient(create_app(seeded))
     assert client.post("/notes", json={"id": NOTE_A}).status_code == 200
@@ -218,8 +232,9 @@ def test_note_id_and_unknown_entity_validation(seeded: Path, clock: list[str]) -
     # 全书唯一：拿参考资料已经占着的 id 来建笔记也不行（同参考资料那一份名单）。
     assert client.post("/materials", json={"id": NOTE_B, "position": 0, "title": "资料"}).status_code == 200
     assert client.post("/notes", json={"id": NOTE_B}).status_code == 409
-    # 不认识的字段一律 422（`StrictRequest`）：时间是后端记的，不能从请求里写。
-    assert client.post("/notes", json={"id": NOTE_C, "updatedAt": "2099-01-01T00:00:00Z"}).status_code == 422
+    # 不认识的字段一律 422（`StrictRequest`）。~~时间是后端记的，不能从请求里写（`updatedAt` 422）~~：G 单（10-15）起撤回 AI 提议的
+    # 「删笔记」要照原来的时间放回去，`createdAt` / `updatedAt` 是两格可选的（`test_a_note_can_be_created_with_its_old_times`）。
+    assert client.post("/notes", json={"id": NOTE_C, "title": "笔记没有标题这一格"}).status_code == 422
     assert client.patch("/notes/missing", json={"body": "不存在"}).status_code == 404
     assert client.delete("/notes/missing").status_code == 404
 

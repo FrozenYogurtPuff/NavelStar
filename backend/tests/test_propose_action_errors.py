@@ -75,6 +75,11 @@ LEGAL: dict[str, dict[str, set[str]]] = {
         "update": {"node_id", "ref_id", "from_chapter_id", "to_chapter_id"},
         "remove": {"node_id", "ref_id"},
     },
+    # 笔记、笔记文件夹（G 单，10-15）。
+    "propose_note": {
+        "add": {"body"}, "edit": {"id", "body"}, "move": {"id", "folder_id"}, "remove": {"id"},
+        "add_folder": {"title"}, "rename_folder": {"id", "title"}, "move_folder": {"id", "parent_id"}, "remove_folder": {"id"},
+    },
 }
 
 # Every parameter left empty: the action is the only thing wrong with the call.
@@ -92,6 +97,7 @@ EMPTY: dict[str, dict[str, Any]] = {
     "propose_story_line": {"id": None, "title": None, "color": None, "after_id": None},
     "propose_volume": {"id": None, "title": None, "outline": None, "after_id": None},
     "propose_text_ref": {"node_id": None, "ref_id": None, "from_chapter_id": None, "from_beat_id": None, "to_chapter_id": None, "to_beat_id": None, "time_point_id": None},
+    "propose_note": {"id": None, "body": None, "folder_id": None, "title": None, "parent_id": None},
 }
 
 

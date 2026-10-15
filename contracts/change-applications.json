@@ -89,6 +89,38 @@
       "fields": ["after", "before", "kind", "nodeId"],
       "proposalKind": null
     },
+    "noteAdd": {
+      "fields": ["body", "folderId", "kind", "noteId"],
+      "proposalKind": "note.add"
+    },
+    "noteEdit": {
+      "fields": ["after", "before", "kind", "noteId"],
+      "proposalKind": "note.edit"
+    },
+    "noteFolderAdd": {
+      "fields": ["folderId", "kind", "parentId", "title"],
+      "proposalKind": "note.folder.add"
+    },
+    "noteFolderMove": {
+      "fields": ["after", "before", "folderId", "kind"],
+      "proposalKind": "note.folder.move"
+    },
+    "noteFolderRemove": {
+      "fields": ["folderId", "kind", "parentId", "title"],
+      "proposalKind": "note.folder.remove"
+    },
+    "noteFolderRename": {
+      "fields": ["after", "before", "folderId", "kind"],
+      "proposalKind": "note.folder.rename"
+    },
+    "noteMove": {
+      "fields": ["after", "before", "kind", "noteId"],
+      "proposalKind": "note.move"
+    },
+    "noteRemove": {
+      "fields": ["body", "createdAt", "folderId", "kind", "noteId", "updatedAt"],
+      "proposalKind": "note.remove"
+    },
     "planNodeAdd": {
       "fields": ["afterId", "body", "kind", "lineId", "parentId", "planNodeId", "title"],
       "proposalKind": null

@@ -296,6 +296,8 @@ TABLE: list[tuple[str, str, dict[str, Any], str, bool]] = [
      f"{C3_P7}\n\n{C3_P9[:7]}", True),
     ("propose_writing_rule", "text", {}, "第三人称。\n不写心理独白。", False),
     ("propose_material", "body", {"action": "add", "title": "城门规矩", "use_when": "写到城门时"}, "三更闭门。\n五更开门。", False),
+    # 笔记正文（G 单，10-15）。
+    ("propose_note", "body", {"action": "add"}, "南市火起。\n去查城门。", False),
     ("propose_chapter", "text", {"action": "add", "title": "南市"}, "火起。\n沈砚赶到。", False),
     ("propose_chapter", "outline", {"action": "add", "title": "南市"}, "火起。\n沈砚赶到。", False),
     ("propose_outline", "outline", {"scope": "chapter", "id": "c1"}, "沈砚入司。\n夜试。", False),

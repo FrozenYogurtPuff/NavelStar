@@ -99,6 +99,16 @@ def _material(state: BookState, material_id: object) -> str | None:
     return None if item is None else _named("参考资料", item.name)
 
 
+def _note(state: BookState, note_id: object, fallback_body: str | None) -> str | None:
+    """一条笔记：名字是正文第一行（同面板、同作者界面），按现在的书翻；书里没有了用提议那一刻记下的正文。空笔记叫「新笔记」（界面上的叫法）。"""
+    item = state.items["note"].get(str(note_id)) if note_id is not None else None
+    if item is not None:
+        return _named("笔记", item.name or "新笔记")
+    if fallback_body is None:
+        return None
+    return _named("笔记", first_line(fallback_body) or "新笔记")
+
+
 def _aspect(subject: str | None, aspect: str) -> str | None:
     """「卷「X」卷纲」：名字后面接动的是哪一格。"""
     return None if subject is None else subject + aspect
@@ -113,7 +123,7 @@ def _new(word: str, key: str = "title") -> Subject:
     return lambda target, payload, base, state: _named(f"新{word}", _str(payload, key) or "")
 
 
-# 四十七类提议各怎么说（`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
+# ~~四十七类~~五十五类提议各怎么说（10-15 G 单加了笔记、笔记文件夹那八类；`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
 # （`agent_tools.py` 的 `propose_*`）：正文、章纲是 snake_case 的 `chapter_id`，结构那几类是 camelCase。
 SUBJECTS: dict[str, Subject] = {
     "text.replace": lambda t, p, b, s: _chapter(s, t.get("chapter_id"), "正文"),
@@ -174,6 +184,17 @@ SUBJECTS: dict[str, Subject] = {
     "material.edit": lambda t, p, b, s: _material(s, t.get("materialId")),
     "material.add": _new("参考资料"),
     "writing.rule.add": _new("写作守则", "text"),
+    # 笔记、笔记文件夹（G 单，10-15）：笔记的名字是正文第一行；改 / 删的书里没有了，用提议那一刻记下的正文（`base`）。
+    "note.add": _new("笔记", "body"),
+    "note.edit": lambda t, p, b, s: _note(s, t.get("noteId"), _str(_mapping(b.get("before")), "body")),
+    "note.move": lambda t, p, b, s: _note(s, t.get("noteId"), None),
+    "note.remove": lambda t, p, b, s: _note(s, t.get("noteId"), _str(b, "body")),
+    "note.folder.add": _new("笔记文件夹"),
+    "note.folder.rename": lambda t, p, b, s: _existing(
+        s, "noteFolder", "笔记文件夹", t.get("folderId"), _str(_mapping(b.get("before")), "title"),
+    ),
+    "note.folder.move": lambda t, p, b, s: _existing(s, "noteFolder", "笔记文件夹", t.get("folderId"), None),
+    "note.folder.remove": lambda t, p, b, s: _existing(s, "noteFolder", "笔记文件夹", t.get("folderId"), _str(b, "title")),
 }
 
 
