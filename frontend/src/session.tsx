@@ -9338,6 +9338,14 @@ export function useSession(): Session {
 }
 
 /**
+ * 在不在 live 里（`liveActive`）。**不强求外面有会话**：协作栏那几张卡（`proposalFaces.tsx` 的 `CardPeek`）有单独挂的时候，没有会话就当不在 live 里。
+ * diff 三种看法只在 live 里生效（`variants/DiffViewPicker.tsx` 的 `useShownDiffView`）。
+ */
+export function useLiveActive(): boolean {
+  return useContext(SessionContext)?.liveActive ?? false;
+}
+
+/**
  * The chapter the author is on, or the absence of one.
  *
  * `chapter: null` is a package with no chapters at all — the first one an

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { useAppearance } from "../appearance";
-import { diffParagraphs, diffText, laidParts, markClass } from "../diff";
+import { diffHidden, diffParagraphs, diffText, laidParts, markClass } from "../diff";
 import { markNewlines, shownText, StackGap, stackedSideProps } from "../diffMarks";
 import { alignInScroll } from "../landing";
 import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
@@ -74,9 +74,16 @@ export function PreviewManuscript({
   useEffect(() => {
     if (revealToken === undefined || handledRef.current === revealToken) return;
     const scroll = scrollRef.current;
-    const mark = firstMarkRef.current;
-    if (scroll === null || mark === null) return;
+    const first = firstMarkRef.current;
+    if (scroll === null || first === null) return;
     handledRef.current = revealToken;
+    /*
+      第一块被这一档藏着（diff 三种看法：显示新版时删掉的那一截不画），量它是一个空矩形：落到看得见的第一块上。一块看得见的都没有（只删不加、又选了
+      显示新版）就照旧量那一块。
+    */
+    const mark = diffHidden(first)
+      ? ([...scroll.querySelectorAll<HTMLElement>("[data-diff]")].find((one) => !diffHidden(one)) ?? first)
+      : first;
     alignInScroll(scroll, mark);
   }, [revealToken, before, after]);
 

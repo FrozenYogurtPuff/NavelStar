@@ -20,6 +20,7 @@ import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { centerPaneStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
 import { firstLiveMark, useLandOnReveal } from "../landing";
+import { DIFF_SIDE } from "../diff";
 import { buildWritingBrief } from "../writingBrief";
 import { useFloatLayout } from "../floatLayout";
 import { floatContextAdditions } from "../floatContext";
@@ -1609,16 +1610,17 @@ function StructureTree({
                           >
                             {colorDiff !== undefined ? (
                               <span data-live-beat-color="" className="flex shrink-0 items-center gap-1">
+                                {/* 两颗点的底色就是那两种颜色（`style`），挂不带底色的 `before` / `after`：换看法只藏另一颗，不压它的颜色。 */}
                                 <span
                                   data-diff="removed"
                                   title={`原来的颜色 ${colorDiff.before}`}
-                                  className="h-2.5 w-2.5 rounded-full opacity-45 ring-2 ring-[#9c4c4c]/45"
+                                  className={`${DIFF_SIDE.before} h-2.5 w-2.5 rounded-full opacity-45 ring-2 ring-[#9c4c4c]/45`}
                                   style={{ background: colorDiff.before }}
                                 />
                                 <span
                                   data-diff="added"
                                   title={`改成的颜色 ${colorDiff.after}`}
-                                  className="h-2.5 w-2.5 rounded-full ring-2 ring-[#2f6b41]/45"
+                                  className={`${DIFF_SIDE.after} h-2.5 w-2.5 rounded-full ring-2 ring-[#2f6b41]/45`}
                                   style={{ background: colorDiff.after }}
                                 />
                               </span>

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { DIFF_VIEWS, type DiffView } from "./diff";
 
 /**
  * 「程序设置」——**跟着人走，不跟着书走**。
@@ -204,6 +205,11 @@ export type Appearance = {
    * 窗口里开，比例才是他拖的那个意思。两头的像素下限拖的时候量着夹（`outline/StorySplit.tsx`）。和 `storyDetailsWidth` 各记各的。
    */
   storyOutlineShare: number | null;
+  /**
+   * diff 怎么看（作者 10-15 第 3 条）：显示对照 / 显示新版 + / 显示旧版 −（`diff.ts` 的 `DiffView`），开关在 live 胶囊条上（`DiffViewPicker`）。
+   * 记住作者的选择，下次打开还是上次那一种：同栏宽、换位置，跟着人走、不跟着书走。缺省「显示对照」。
+   */
+  diffView: DiffView;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -222,6 +228,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   outlineAllBeats: false,
   storyDetailsWidth: null,
   storyOutlineShare: null,
+  diffView: "compare",
 };
 
 /*
@@ -375,6 +382,12 @@ function sanitize(raw: unknown): Appearance {
       value.storyOutlineShare <= STORY_OUTLINE_SHARE_RANGE.max
         ? value.storyOutlineShare
         : DEFAULT_APPEARANCE.storyOutlineShare,
+    // 认不得的（写坏了、老版本没有这一格）当缺省：显示对照——红绿都在，作者看得出哪里改了。
+    diffView: pick(
+      "diffView",
+      DIFF_VIEWS.map((one) => one.id),
+      DEFAULT_APPEARANCE.diffView,
+    ),
   };
 }
 
@@ -423,7 +436,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.worldNowOnly === current.worldNowOnly &&
     next.outlineAllBeats === current.outlineAllBeats &&
     next.storyDetailsWidth === current.storyDetailsWidth &&
-    next.storyOutlineShare === current.storyOutlineShare
+    next.storyOutlineShare === current.storyOutlineShare &&
+    next.diffView === current.diffView
   ) {
     return;
   }
@@ -501,6 +515,15 @@ export function useStoryOutlineShare(): number | null {
     subscribe,
     () => getAppearance().storyOutlineShare,
     () => DEFAULT_APPEARANCE.storyOutlineShare,
+  );
+}
+
+/** 只订阅 diff 怎么看（`diffView`）这一格：胶囊条那颗开关、往 `<html>` 上挂那一格的那一处要它。理由同 `usePanesSwapped`。 */
+export function useDiffView(): DiffView {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().diffView,
+    () => DEFAULT_APPEARANCE.diffView,
   );
 }
 

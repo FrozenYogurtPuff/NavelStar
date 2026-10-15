@@ -91,12 +91,20 @@ export function markClass(kind: DiffPart["kind"], faint = false): string {
     `faint`：**已经应用了**的那一处（作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」）。
     同一种红绿、底色压到三成左右，字也淡一档——和影子那一族的浅（`liveShadowUi` 的
     `FAINT_TONE`，`/30`、`/40`）同一个浅法，两处看着是一回事。
+
+    每一串都带上它是哪一侧（`DIFF_SIDE`）：live 胶囊条上那颗「显示新版 + / 显示旧版 −」靠它藏掉另一侧、把这一侧的底色压淡（`diffView.css`）。
   */
+  return kind === "same" ? "" : `${DIFF_SIDE[kind]} ${diffTint(kind, faint)}`;
+}
+
+/**
+ * 同 `markClass` 的那两种颜色，**不带是哪一侧**：两版里都在、只是被动过的那一样（正文里节拍标签原地改了终点 / 次序，那一枚淡绿）用它——换看法时
+ * 它不该被藏掉。别的一律用 `markClass`。
+ */
+export function diffTint(kind: DiffPart["kind"], faint = false): string {
   switch (kind) {
     case "added":
-      return faint
-        ? "rounded bg-[#dff0e2]/40 text-[#2f6b41]/70"
-        : "rounded bg-[#dff0e2] text-[#2f6b41]";
+      return faint ? "rounded bg-[#dff0e2]/40 text-[#2f6b41]/70" : "rounded bg-[#dff0e2] text-[#2f6b41]";
     case "removed":
       return faint
         ? "rounded bg-[#f6e0e0]/40 text-[#9c4c4c]/60 line-through"
@@ -104,6 +112,75 @@ export function markClass(kind: DiffPart["kind"], faint = false): string {
     case "same":
       return "";
   }
+}
+
+// ---------------------------------------------------------------------------
+// 三种看法：显示对照 / 显示新版 + / 显示旧版 −
+// ---------------------------------------------------------------------------
+
+/**
+ * diff 怎么看（作者 10-15 第 3 条：「所有 diff 界面，在 livemode 胶囊上都支持选择『显示新版+/显示旧版-/显示对照』，默认显示对照。选择显示新版时
+ * 去掉所有红项，选择显示旧版时去掉所有绿项；本身增删的背景颜色保留但是变淡」）。
+ *
+ * - `compare` 显示对照：照旧红绿都画。
+ * - `new` 显示新版：红的（删掉的、挪走前的原位、只属于旧版的那几样）都不画；绿的照旧画在原位，底色变淡。
+ * - `old` 显示旧版：绿的（新加的、挪去的新位置、只属于新版的那几样）都不画；红的照旧画在原位，底色变淡、删除线去掉——读的就是旧版原文。
+ *
+ * **一个开关管全部**：开关在胶囊条上（`variants/DiffViewPicker.tsx`），存在界面偏好里（`appearance.ts` 的 `diffView`，同左栏宽）。只在 live 里
+ * 生效：会话在 live 里时往 `<html>` 上挂 `data-diff-view`，藏哪一侧、压淡哪一侧全写在 `diffView.css` 一处，按下面这几个记号认。
+ * **画红绿的每一处只管挂对记号**，不各自读这个开关——挂错 / 漏挂的那一处照旧画对照（报告里那张清单就是逐处核这一件）。
+ */
+export type DiffView = "compare" | "new" | "old";
+
+/** 三档的字照作者的写（`label`）；胶囊条上那颗只摆一个记号（`glyph`），一眼看出是哪一档，点开才是三行字。 */
+export const DIFF_VIEWS: readonly { id: DiffView; label: string; glyph: string }[] = [
+  { id: "compare", label: "显示对照", glyph: "±" },
+  { id: "new", label: "显示新版 +", glyph: "+" },
+  { id: "old", label: "显示旧版 −", glyph: "−" },
+];
+
+/**
+ * 一处改动是哪一侧。挂成类名（`markClass` 自己就带着头两个），`diffView.css` 按它藏 / 压淡：
+ *
+ * - `added`：新版那一侧、**带绿底**的（逐字的新字、绿影那一行、新添的那一块）。显示旧版不画；显示新版底色变淡。
+ * - `removed`：旧版那一侧、**带红底**的（逐字的删字、罩红的那一行、连带删掉的那几行）。显示新版不画；显示旧版底色变淡、删除线去掉。
+ * - `after`：新版那一侧、**不带红绿底**的（「旧值 → 新值」里的新值、「删除」两个字、新添的那一整块详情 / 卡的外框）。显示旧版不画。
+ * - `before`：旧版那一侧、**不带红绿底**的（灰着划掉的旧值、挪走前留在原位压淡的那一行）。显示新版不画；显示旧版删除线去掉。
+ * - `pair`：只在对照里才说得通的（「→」、原文与改后两块之间那道间距）。显示新版、显示旧版都不画。
+ *
+ * 底色只认 `added` / `removed` 两个：外框、整块详情不是绿底的，挂 `after` / `before`，压淡那一条碰不到它们。
+ */
+export const DIFF_SIDE = {
+  added: "diff-added",
+  removed: "diff-removed",
+  after: "diff-after",
+  before: "diff-before",
+  pair: "diff-pair",
+} as const;
+
+/** 这一档下不画的那几个记号（选择器），`diffView.css` 和落点那一层（`landing.ts`：别落到藏起来的那一块上）共用这一份说法。 */
+export function diffHiddenSelector(view: DiffView): string | null {
+  switch (view) {
+    case "compare":
+      return null;
+    case "new":
+      return `.${DIFF_SIDE.removed}, .${DIFF_SIDE.before}, .${DIFF_SIDE.pair}`;
+    case "old":
+      return `.${DIFF_SIDE.added}, .${DIFF_SIDE.after}, .${DIFF_SIDE.pair}`;
+  }
+}
+
+/** `<html>` 上那一格（`data-diff-view`）此刻是哪一档；没挂（不在 live 里、或者就是对照）是 `compare`。 */
+export function diffViewOnPage(): DiffView {
+  if (typeof document === "undefined") return "compare";
+  const value = document.documentElement.dataset.diffView;
+  return value === "new" || value === "old" ? value : "compare";
+}
+
+/** 这个元素在此刻这一档下是不是被藏着（它自己或外面哪一层挂着这一档不画的记号）。 */
+export function diffHidden(element: Element): boolean {
+  const selector = diffHiddenSelector(diffViewOnPage());
+  return selector !== null && element.closest(selector) !== null;
 }
 
 // ---------------------------------------------------------------------------
@@ -833,8 +910,12 @@ export function laidParts(paragraphs: readonly DiffParagraph[]): LaidPart[] {
  * 只露一两行的预览（列表那一行的章纲 / 摘要预览，`LiveValuePreview`）吃的那一串：先红后绿的那一截只留改后（没动的 + 加上的），
  * 同协作栏卡上收着的两行（`proposalFaces.tsx` 的 `peekOf`，`fead9a8`）——两行里先红一整截，改后那一截就被行数限制剪没了，作者看到的
  * 只有「这里要删」。逐字的照旧。
+ *
+ * `side: "before"`：diff 看法选了显示旧版（作者 10-15 第 3 条）时那一截改留**原句**（没动的 + 删掉的）——只留改后再藏掉绿的，剩下的
+ * 既不是旧版也不是新版。逐字的那几截照旧两侧都在，另一侧由 `diffView.css` 藏。
  */
-export function peekParts(paragraphs: readonly DiffParagraph[]): DiffPart[] {
+export function peekParts(paragraphs: readonly DiffParagraph[], side: "after" | "before" = "after"): DiffPart[] {
+  const other: DiffPart["kind"] = side === "after" ? "removed" : "added";
   const parts: DiffPart[] = [];
   const push = (text: string, kind: DiffPart["kind"]) => {
     if (text === "") return;
@@ -845,7 +926,7 @@ export function peekParts(paragraphs: readonly DiffParagraph[]): DiffPart[] {
   for (const paragraph of paragraphs) {
     for (const run of paragraph.runs) {
       for (const part of run.parts) {
-        if (run.layout === "stacked" && part.kind === "removed") continue;
+        if (run.layout === "stacked" && part.kind === other) continue;
         push(part.text, part.kind);
       }
     }

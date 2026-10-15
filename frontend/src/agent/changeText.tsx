@@ -4,6 +4,7 @@ import { BOX_STACK_GAP, LaidSpan, markNewlines } from "../diffMarks";
 import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
 import {
   CLAMP_SHOW_LINES,
+  DIFF_SIDE,
   cardLayout,
   diffChars,
   diffParagraphs,
@@ -58,12 +59,15 @@ const PARAGRAPH_FAINT = "whitespace-pre-wrap break-words font-serif text-[15px] 
 /** 读不出行高时按这个算：`leading-7` 就是 28px。 */
 const FALLBACK_LINE_HEIGHT = 28;
 const FADE = "linear-gradient(to bottom, black 55%, transparent)";
-/** 上下对照里只轻标差异、不画删除线（BRIEF：交错看不懂正是因为删除线和新字挤在一起）。 */
-const STACK_REMOVED = "rounded bg-[#f6e0e0]";
-const STACK_ADDED = "rounded bg-[#dff0e2]";
+/**
+ * 上下对照里只轻标差异、不画删除线（BRIEF：交错看不懂正是因为删除线和新字挤在一起）。带上是哪一侧（`DIFF_SIDE`）：显示新版 / 旧版时底色跟着
+ * 变淡（`diffView.css`）——「原文」「修改后」那两整块另挂 `before` / `after`，藏的是整块。
+ */
+const STACK_REMOVED = `${DIFF_SIDE.removed} rounded bg-[#f6e0e0]`;
+const STACK_ADDED = `${DIFF_SIDE.added} rounded bg-[#dff0e2]`;
 /** 同上两格的淡那一档：底色压到四成，同 `markClass` 的 `faint`。 */
-const STACK_REMOVED_FAINT = "rounded bg-[#f6e0e0]/40";
-const STACK_ADDED_FAINT = "rounded bg-[#dff0e2]/40";
+const STACK_REMOVED_FAINT = `${DIFF_SIDE.removed} rounded bg-[#f6e0e0]/40`;
+const STACK_ADDED_FAINT = `${DIFF_SIDE.added} rounded bg-[#dff0e2]/40`;
 
 function lineHeightOf(element: Element): number {
   return Number.parseFloat(getComputedStyle(element).lineHeight) || FALLBACK_LINE_HEIGHT;
@@ -274,13 +278,14 @@ function StackedDiff({
       ));
   return (
     <div className="space-y-1.5">
-      <div>
+      {/* 「原文」整块是旧版那一侧、「修改后」整块是新版那一侧：显示新版 / 旧版时连同那一行小字一起不画（`DIFF_SIDE`）。 */}
+      <div data-stacked-block="before" className={DIFF_SIDE.before}>
         <div className="text-[11px] text-[#a0958a]">原文</div>
         <Clamped lines={clampLines} faint={faint}>
           {side("removed")}
         </Clamped>
       </div>
-      <div>
+      <div data-stacked-block="after" className={DIFF_SIDE.after}>
         <div className="text-[11px] text-[#a0958a]">修改后</div>
         <Clamped lines={clampLines} faint={faint}>
           {side("added")}

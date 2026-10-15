@@ -13,7 +13,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { StoryLineDeleteImpact } from "../api/writes";
-import { markClass } from "../diff";
+import { DIFF_SIDE, markClass } from "../diff";
 import { startAutoScroll } from "../dragAutoScroll";
 import { ulid } from "../ids";
 import { imeComposing } from "../ime";
@@ -27,7 +27,7 @@ import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGh
 import { Caret, Glyph, Kicker } from "../ui";
 import { collabDockCover } from "../variants/collabDockCover";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
-import { LiveGhostCapsule, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "../variants/liveShadowUi";
+import { LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "../variants/liveShadowUi";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
 import { cameraOf, liveMoveOf, liveNodeAddOf, liveNodeFieldsChange, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
 import { CUSTOM_TEMPLATE, templateFieldsWords, templateTitle } from "../changeList";
@@ -182,8 +182,8 @@ function refsTag(work: Work, node: PlanNode): { text: string; full: string; deri
   return { text, full: names.join("、"), derived: refs.derived };
 }
 
-/** 子树跟着一起删的那几行（删的是它们的上级，`plan.node.remove` 连子树）：淡红，比删的那一行本身浅一档。 */
-const CASCADE_TONE = "bg-[#f6e0e0]/45";
+/** 子树跟着一起删的那几行（删的是它们的上级，`plan.node.remove` 连子树）：淡红，比删的那一行本身浅一档。是旧版那一侧（`DIFF_SIDE.removed`）。 */
+const CASCADE_TONE = `${DIFF_SIDE.removed} bg-[#f6e0e0]/45`;
 
 /** 行尾那一句短话（「要删掉」「挪走」「改动」），样子同原来节点树那一行。 */
 function LiveLabel({ text }: { text: string }) {
@@ -213,10 +213,8 @@ function OutlineGhost({
   selected?: boolean;
 }) {
   const tone = selected
-    ? "border-solid border-[#5f9d72] bg-[#dff0e2] shadow-[inset_0_0_0_1px_rgba(63,138,88,0.35)]"
-    : ghost.faint
-      ? "border-dashed border-[#a8cdb4]/40 bg-[#dff0e2]/35"
-      : "border-dashed border-[#a8cdb4] bg-[#dff0e2]";
+    ? `${DIFF_SIDE.added} border-solid border-[#5f9d72] bg-[#dff0e2] shadow-[inset_0_0_0_1px_rgba(63,138,88,0.35)]`
+    : `border-dashed ${liveGhostTone(ghost.faint)}`;
   /*
     缩进照**它落进的那一层**（作者 10-07：「缩进照目标层级」）：绿影画在目标那一组里（`liveShadowOf` 按线 + 上级认组），外面那几层
     `role="group"` 的左内边距就是它的缩进——和那一层的真行一模一样。`data-depth` 只是把这一层报出来给测试认。
@@ -301,7 +299,7 @@ function GhostBranch({
  */
 function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: string } }) {
   const ctx = useRowCtx();
-  const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  const tone = liveGhostTone(ghost.faint);
   const nodes = ghostsAfter(ctx.shadowOf(ghost.newId, null), null);
   /*
     这条新线带的节点模板、作用描述（C2 B 步，`story_line.add` 的 `fields` / `description`）：模板和某个预设逐字一样就写预设名（「情绪折线」），
@@ -311,7 +309,8 @@ function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: s
   const templateName = templateTitle(template);
   const description = ghost.line?.description ?? "";
   return (
-    <section aria-label={ghost.title} data-ghost-line={ghost.newId} className="mb-8">
+    // 整块是新版那一侧（新线还不在书里）：显示旧版时连同挂在它上面的那几行一起不画。抬头那一行自己带绿底（`liveGhostTone`）。
+    <section aria-label={ghost.title} data-ghost-line={ghost.newId} className={`${DIFF_SIDE.after} mb-8`}>
       <LiveHit ghost={ghost.title} className={`mb-1.5 flex w-full flex-col gap-0.5 rounded-lg border border-dashed ${tone} px-2 py-1.5 text-[#2f6b41]`}>
         <span data-live-current={ghost.faint ? undefined : ""} className="flex w-full min-w-0 items-center gap-2">
           <span aria-hidden="true" className="h-5 w-[5px] shrink-0 rounded-full" style={{ backgroundColor: ghost.color }} />
@@ -348,7 +347,8 @@ function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: s
  */
 function MoveTag({ text, faint }: { text: string; faint: boolean }) {
   return (
-    <LiveHit>
+    // 「去哪」只在对照里说得通（`DIFF_SIDE.pair`）：显示新版时原位那一行整个不画，显示旧版时它就是一行原样的节点。
+    <LiveHit className={DIFF_SIDE.pair}>
       <span
         data-live-move-tag=""
         className={`inline-block shrink-0 self-center rounded px-1.5 text-[11.5px] leading-[18px] ${
@@ -393,7 +393,7 @@ function LiveRefsTag({ change }: { change: { before: string; after: string } }) 
       <LiveHit>
         <span data-live-refs-line="">
           <span data-diff="removed" className={markClass("removed")}>{change.before}</span>
-          <span aria-hidden="true" data-arrow="" className="px-1 opacity-60">→</span>
+          <span aria-hidden="true" data-arrow="" className={`${DIFF_SIDE.pair} px-1 opacity-60`}>→</span>
           <span data-diff="added" className={markClass("added")}>{change.after}</span>
         </span>
       </LiveHit>
@@ -426,7 +426,8 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
     标题划线、说「挪走」~~——那是删除的样子，挪走的东西一个字没丢，只是换了地方。它底下那一整棵跟着一起挪，跟着一起压淡（不淡红）。
   */
   const move = mark?.of === "removed" && mark.moved ? ctx.moveOf(node.id) : null;
-  const fade = move !== null ? "opacity-45" : "";
+  // 原位压淡的那一行连同它底下那一组是挪走之前的样子（旧版那一侧，`DIFF_SIDE.before`）：显示新版时不画，新位置那一行绿影就是它。
+  const fade = move !== null ? `${DIFF_SIDE.before} opacity-45` : "";
   const removing = mark?.of === "removed" && move === null;
   /** 改时间（`plan.node.fields`）：时间那枚小签画旧的划掉、新的绿。 */
   const timeDiff = mark?.of === "changed" ? mark.fields.find((one) => one.key === "timePointId") : undefined;
@@ -481,7 +482,7 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
         className={`group/row relative isolate flex items-start rounded-lg pr-2 outline-none transition-colors ${
           mark !== undefined
             ? move !== null
-              ? ""
+              ? DIFF_SIDE.before
               : liveMarkClass(mark)
             : cascade
               ? CASCADE_TONE

@@ -25,7 +25,8 @@ import {
   FullscreenIcon,
   type DocumentEditorController,
 } from "./DocumentEditorMode";
-import { LiveGhostCapsule, LiveGhostRow, LiveName, liveAddedClass, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { DIFF_SIDE } from "../diff";
+import { LiveGhostCapsule, liveGhostTone, LiveGhostRow, LiveName, liveAddedClass, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { OutlineBeats } from "./OutlineBeats";
@@ -114,7 +115,7 @@ function LiveNewOutlineBlock({
   scope: "volume" | "chapter";
   onExpand: () => void;
 }) {
-  const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  const tone = liveGhostTone(ghost.faint);
   const noun = scope === "volume" ? "卷纲" : "章纲";
   /*
     新卷那一块和真卷一样是 `<section>`，新章那一张和真章卡一样是 `<div>`：认「这一张章卡在哪一卷里」的（`closest("section")`）问到的
@@ -200,7 +201,8 @@ function RailGhostGroup({
   onOpen: (() => void) | null;
 }) {
   return (
-    <section className="mb-7" data-live-ghost-group={ghost.title}>
+    // 新添 / 挪来的一卷整组是新版那一侧（`DIFF_SIDE.after`）：显示旧版时连同「还没有章。」那一句一起不画。标题那一行自己带绿底（`liveAddedClass`）。
+    <section className={`${DIFF_SIDE.after} mb-7`} data-live-ghost-group={ghost.title}>
       <div
         data-live-ghost={ghost.title}
         // 浅的那几层：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。

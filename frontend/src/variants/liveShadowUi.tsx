@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
  */
 
 import {
+  DIFF_SIDE,
   diffChars,
   diffParagraphs,
   diffText,
@@ -25,6 +26,7 @@ import { markNewlines, ParagraphDiff } from "../diffMarks";
 import { liveValueOf, type LiveFaint, type LiveGhost, type LiveRowMark } from "../liveShadow";
 import { useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
+import { useShownDiffView } from "./DiffViewPicker";
 
 /**
  * 「点这一处 diff，回侧栏看那张卡」（L7x）。
@@ -140,9 +142,14 @@ export function liveMarkClass(mark: (LiveRowMark & LiveFaint) | undefined): stri
   }
 }
 
-/** 正看着的那一处：原样，一个字没改。 */
+/**
+ * 正看着的那一处：原样，一个字没改。
+ *
+ * 罩红那一档带 `DIFF_SIDE.removed`：显示新版时要删的那一行不画，显示旧版时底色变淡（`diffView.css`）。改动 / 「就是这一行」那两档不是哪一侧
+ * 独有的（那一行两版里都在），不挂。
+ */
 const FULL_TONE = {
-  removed: "bg-[#f6e0e0] ring-1 ring-[#e3bcbc]",
+  removed: `${DIFF_SIDE.removed} bg-[#f6e0e0] ring-1 ring-[#e3bcbc]`,
   focus: "bg-[#fdf7ec] ring-1 ring-[#d8b775]",
   changed: "bg-[#fdf7ec] ring-1 ring-[#e6d3ae]",
 } as const;
@@ -160,7 +167,7 @@ const FULL_TONE = {
  * 没画。浅与不浅靠底色分，一眼就分得开。
  */
 const FAINT_TONE = {
-  removed: "bg-[#f6e0e0]/30 ring-1 ring-[#e3bcbc]/40",
+  removed: `${DIFF_SIDE.removed} bg-[#f6e0e0]/30 ring-1 ring-[#e3bcbc]/40`,
   focus: "bg-[#fdf7ec]/40 ring-1 ring-[#d8b775]/40",
   changed: "bg-[#fdf7ec]/40 ring-1 ring-[#e6d3ae]/40",
 } as const;
@@ -171,7 +178,15 @@ const FAINT_TONE = {
  * 一模一样的新增」）。浅的那一层同 `FAINT_TONE`：只动底色和描边。
  */
 export function liveAddedClass(faint: boolean): string {
-  return faint ? "bg-[#dff0e2]/35 ring-1 ring-[#a8cdb4]/40" : "bg-[#dff0e2] ring-1 ring-[#a8cdb4]";
+  return faint ? `${DIFF_SIDE.added} bg-[#dff0e2]/35 ring-1 ring-[#a8cdb4]/40` : `${DIFF_SIDE.added} bg-[#dff0e2] ring-1 ring-[#a8cdb4]`;
+}
+
+/**
+ * 绿影那一种底（虚线框 + 绿底）：一行绿影（`LiveGhostRow`、大纲那一行）、一颗绿影胶囊、新添的那一块（分类、对应正文那一枚……）都是这一份。浅的那一层同
+ * `FAINT_TONE`：只动底色和描边。带 `DIFF_SIDE.added`：显示旧版时不画，显示新版时底色变淡。~~每一处各抄一份这两串~~（六处，10-15 收成这一个）。
+ */
+export function liveGhostTone(faint: boolean): string {
+  return faint ? `${DIFF_SIDE.added} border-[#a8cdb4]/40 bg-[#dff0e2]/35` : `${DIFF_SIDE.added} border-[#a8cdb4] bg-[#dff0e2]`;
 }
 
 /**
@@ -212,7 +227,8 @@ export function LiveName({ mark, title }: { mark: (LiveRowMark & LiveFaint) | un
   if (mark === undefined) return <>{title}</>;
   if (mark.of !== "changed") {
     return (
-      <LiveHit className={mark.of === "removed" ? "line-through decoration-[#b98686]" : undefined}>
+      // 要删掉的那一行的名字划掉：它是旧版那一侧（`DIFF_SIDE.before`，显示新版不画、显示旧版去掉删除线）。「就是这一行」那一档两版都在。
+      <LiveHit className={mark.of === "removed" ? `${DIFF_SIDE.before} line-through decoration-[#b98686]` : undefined}>
         {title}
       </LiveHit>
     );
@@ -256,6 +272,8 @@ export function liveChangedLabel(mark: (LiveRowMark & LiveFaint) | undefined, sh
  */
 export function LiveValuePreview({ subject, oneLine = false, children }: { subject: string; oneLine?: boolean; children: ReactNode }) {
   const session = useSession();
+  // 显示旧版时，改得碎的那几句留原句、不留改后（`peekParts` 的 `side`）：只摆改后再藏掉绿的，剩下的读不成哪一版。
+  const side = useShownDiffView() === "old" ? "before" : "after";
   const live = liveValueOf(session.liveLayers, subject);
   if (live === null) return <>{children}</>;
   let folded = false;
@@ -263,7 +281,7 @@ export function LiveValuePreview({ subject, oneLine = false, children }: { subje
     <LiveHit>
       <span data-live-preview="" className="whitespace-pre-wrap">
         {previewPieces(
-          peekParts(diffParagraphs(diffText(live.before, live.after))),
+          peekParts(diffParagraphs(diffText(live.before, live.after)), side),
           oneLine ? PEEK_FOLD_AFTER_ONE_LINE : PEEK_FOLD_AFTER,
         ).map((piece, at) => {
           if (piece.kind === "folded") {
@@ -370,9 +388,7 @@ export function LiveGhostRow({
     浅的那几层跟着浅，口径与 `liveMarkClass` 一字不差：**只动底色和描边，不动字**。
     叠到十几层时整页都是浅底，字要是也跟着淡，作者就读不了稿子了。
   */
-  const tone = ghost.faint
-    ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35"
-    : "border-[#a8cdb4] bg-[#dff0e2]";
+  const tone = liveGhostTone(ghost.faint);
   return (
     <LiveHit
       ghost={ghost.title}
@@ -411,7 +427,7 @@ export function LiveGhostRow({
  * 提议在几处该长得像同一件事。新添的线带着提议里那一格颜色（`LiveGhost.color`），和真实的胶囊一样在名字前面摆一个点。
  */
 export function LiveGhostCapsule({ ghost, onOpen }: { ghost: LiveGhost & LiveFaint; onOpen?: () => void }) {
-  const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  const tone = liveGhostTone(ghost.faint);
   const className = `inline-flex items-center gap-1.5 rounded-full border border-dashed ${tone} px-3 py-1.5 text-[12px] text-[#2f6b41]`;
   const body = (
     <>

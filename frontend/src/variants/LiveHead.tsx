@@ -17,6 +17,7 @@ import { useSession, type LiveProgressRow } from "../session";
 import { inkShade, inkWash, type CardStatus } from "../statusWords";
 import { DrawerCaret, Glyph, Spinner } from "../ui";
 import { imeComposing } from "../ime";
+import { DiffViewPicker, useDiffViewOnPage } from "./DiffViewPicker";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
 import { useLiveDeckUi } from "./liveDeckUi";
 
@@ -318,6 +319,8 @@ function deckShape(deck: LiveDeckHandle | null): string {
 export function LiveBar() {
   const session = useSession();
   const ui = useLiveDeckUi();
+  // diff 三种看法：在 live 里时把作者选的那一档挂到 `<html>` 上（`diffView.css` 按它藏 / 压淡）。三页都挂着这一行，只挂这一份。
+  useDiffViewOnPage();
   const nav = session.liveNav;
   const previewing = session.liveActive && nav !== null;
   const scrub = useScrubberHover(previewing);
@@ -360,6 +363,8 @@ export function LiveBar() {
       const target = event.target instanceof Node ? event.target : null;
       if (target === null) return;
       if (belowRef.current?.contains(target) || moreRef.current?.contains(target)) return;
+      // 「···」里那颗 diff 看法开关点开的那三行挂在 `<body>` 上（`DiffViewPicker`）：点它不算点外面，不然这一组先收、那三行跟着卸掉，点不上。
+      if (target instanceof Element && target.closest("[data-diff-view-menu]") !== null) return;
       setMoreOpen(false);
     };
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -553,6 +558,8 @@ export function LiveBar() {
           </span>
           {!folded && <VersionPicker />}
           {!folded && deckButtons}
+          {/* diff 怎么看（作者 10-15 第 3 条）：摆在批阅那一组后面，放不下时跟着它们一起折进「···」。 */}
+          {!folded && <DiffViewPicker />}
           {folded && (
             <button
               ref={moreRef}
@@ -595,6 +602,7 @@ export function LiveBar() {
                 {fold >= FOLD_STEPS && steps}
                 <VersionPicker />
                 {deckButtons}
+                <DiffViewPicker />
               </div>
             )}
             {strip && (

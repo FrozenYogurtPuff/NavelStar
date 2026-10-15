@@ -1,0 +1,55 @@
+/*
+ * diff 三种看法（作者 10-15 第 3 条）：live 胶囊条上那颗「显示对照 / 显示新版 + / 显示旧版 −」。会话在 live 里、选的不是对照时，`<html>` 上挂
+ * `data-diff-view="new" | "old"`（`variants/DiffViewPicker.tsx` 的 `useDiffViewOnPage`）；这里按记号（`diff.ts` 的 `DIFF_SIDE`）藏另一侧、压淡这一侧。
+ *
+ * - **不进 Tailwind 的层**：红绿那几串是 `@layer utilities` 里的类（`markClass`），层外的规则不论写法多弱都压得过它们；`!important` 是给几处写在
+ *   `style` 上的底色（正文上的候选色带）。
+ * - 藏哪几个记号和 `diff.ts` 的 `diffHiddenSelector` 是同一份说法（落点那一层按它跳过藏起来的那一块），改一处就得改两处——`diffView.test.tsx`
+ *   拿这两份对着跑。
+ * - 变淡那两档：底色压到四成左右（`markClass` 已应用那一档 `/40` 同一个浅法），字色不动——读的是这一版的正文，字不能跟着淡。
+ */
+
+/* 显示新版：红的不画。 */
+:root[data-diff-view="new"] .diff-removed,
+:root[data-diff-view="new"] .diff-before,
+:root[data-diff-view="new"] .diff-pair {
+  display: none !important;
+}
+
+/* 显示新版：绿的照画，底色变淡。 */
+:root[data-diff-view="new"] .diff-added {
+  background-color: rgb(223 240 226 / 0.4) !important;
+}
+
+/* 显示旧版：绿的不画。 */
+:root[data-diff-view="old"] .diff-added,
+:root[data-diff-view="old"] .diff-after,
+:root[data-diff-view="old"] .diff-pair {
+  display: none !important;
+}
+
+/* 显示旧版：红的照画，底色变淡。 */
+:root[data-diff-view="old"] .diff-removed {
+  background-color: rgb(246 224 224 / 0.4) !important;
+}
+
+/* 显示旧版：删除线去掉（它自己的、里面那几层的），读的就是旧版原文。 */
+:root[data-diff-view="old"] .diff-removed,
+:root[data-diff-view="old"] .diff-removed *,
+:root[data-diff-view="old"] .diff-before,
+:root[data-diff-view="old"] .diff-before * {
+  text-decoration-line: none !important;
+}
+
+/*
+ * 显示旧版：删掉的那一处换行在旧版里真是一处换行。对照里它只是一枚红「↵」、不断行（`diffMarks.tsx` 的 `markNewlines`：改完之后那两段接成了一段）；
+ * 读旧版时这里得照原文换行。换行写在记号后面（`\A`），不进 DOM——复制、按字数的测试都看不见它。上下对照「原文」那一块的记号后面本来就换了行（`data-newline-kept`），不补。
+ */
+:root[data-diff-view="old"] [data-newline="removed"]:not([data-newline-kept]) {
+  display: inline !important;
+}
+
+:root[data-diff-view="old"] [data-newline="removed"]:not([data-newline-kept])::after {
+  content: "\A";
+  white-space: pre;
+}

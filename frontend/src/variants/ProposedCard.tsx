@@ -1,4 +1,4 @@
-import { markClass } from "../diff";
+import { DIFF_SIDE, markClass } from "../diff";
 import type { Fields } from "../changeList";
 import type { FieldDef } from "../types";
 import { CardFieldValues, FIELD_LIVE_KEY_PREFIX } from "./CardFieldValues";
@@ -57,7 +57,8 @@ export function ProposedCard({
     <div
       data-proposed-card=""
       data-proposed-family={family}
-      className="rounded-xl border border-dashed border-[#a8cdb4] bg-[#f2faf4] px-8 py-7"
+      // 整张是新版那一侧（这张卡还不在书里，`DIFF_SIDE.after`）：显示旧版时不画——旧版里没有它。
+      className={`${DIFF_SIDE.after} rounded-xl border border-dashed border-[#a8cdb4] bg-[#f2faf4] px-8 py-7`}
     >
       <div className="mb-5 flex items-center gap-2">
         <span className="rounded bg-[#dff0e2] px-1.5 py-0.5 text-[11px] text-[#2f6b41]">

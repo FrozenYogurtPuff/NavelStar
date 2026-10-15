@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { markClass } from "../diff";
+import { DIFF_SIDE, markClass } from "../diff";
 import { isEmptyValue } from "../fieldTemplates";
 import { ghostsAfter, liveFieldsOf, liveValueOf } from "../liveShadow";
 import {
@@ -17,7 +17,7 @@ import {
 import { useSession } from "../session";
 import type { FieldDef, FieldValue, NarrativePoint, PlanNode, Work } from "../types";
 import { Chevron, Glyph } from "../ui";
-import { LiveCell, liveChangedLabel, LiveCharDiff, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
+import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
 import { usePicker } from "../variants/PickerHost";
 import { refShadowOf, type LiveNodeAdd } from "./liveOutline";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
@@ -456,7 +456,8 @@ export function OutlineDetails({
 export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
   const label = "text-[12px] tracking-[0.04em] text-[#a0958a]";
   return (
-    <aside aria-label="节点详情" data-live-node-add={add.id} className="flex flex-col">
+    // 整份是新版那一侧（这个节点还不在书里，`DIFF_SIDE.after`）：显示旧版时不画——旧版里没有这个节点。
+    <aside aria-label="节点详情" data-live-node-add={add.id} className={`${DIFF_SIDE.after} flex flex-col`}>
       <header className="flex items-center gap-1.5 text-[12px] text-[#a0958a]">
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: add.line.color ?? "#9a8f84" }} />
         <span className="min-w-0 truncate">{add.line.title}</span>
@@ -686,7 +687,7 @@ function FieldValueControl({
  * 对应正文那一枚的绿影（加的那一段，采纳了才算数）：同一枚小签的形状，绿色虚线框、「提议新增」。不可点、没有写入口（同 `LiveGhostRow`）。
  */
 function RefGhost({ title, faint }: { title: string; faint: boolean }) {
-  const tone = faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  const tone = liveGhostTone(faint);
   return (
     <LiveHit ghost={title} className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border border-dashed ${tone} px-2 py-0.5 text-[13px] text-[#2f6b41]`}>
       <span className="min-w-0">{title}</span>

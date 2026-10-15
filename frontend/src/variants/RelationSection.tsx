@@ -3,6 +3,7 @@ import { project, relationFacing, relationsOf, versionAt } from "../model";
 import { useSession } from "../session";
 import type { Concept, Work } from "../types";
 import { CategoryTag, RelationArrow } from "./cardCategoryUi";
+import { DIFF_SIDE } from "../diff";
 import { LiveCell, LiveGhostRow, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePicker } from "./PickerHost";
 import { ProposedFieldValues } from "./ProposedCard";
@@ -94,7 +95,8 @@ export function RelationSection({
         ghost.fieldCells === undefined || ghost.fieldCells.length === 0 ? (
           <LiveGhostRow key={`rel-head-${at}`} ghost={ghost} indent="mb-2" />
         ) : (
-          <div key={`rel-head-${at}`} data-ghost-relation-fields="" className="mb-2">
+          // 整块是新版那一侧（这条关系还不在书里，`DIFF_SIDE.after`）：显示旧版时连同底下那几格一起不画。
+          <div key={`rel-head-${at}`} data-ghost-relation-fields="" className={`${DIFF_SIDE.after} mb-2`}>
             <LiveGhostRow ghost={ghost} indent="" />
             <div className="rounded-lg border border-dashed border-[#a8cdb4] bg-[#f2faf4] px-3 py-2">
               <ProposedFieldValues

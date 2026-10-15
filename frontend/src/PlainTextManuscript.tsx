@@ -22,7 +22,7 @@ import {
   type LiveBeatLabel,
   type LiveFaint,
 } from "./liveShadow";
-import { markClass } from "./diff";
+import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
 import {
   BACKGROUNDS,
@@ -694,8 +694,27 @@ function labelMarkClass(mark: Exclude<LiveBeatLabel, { of: "added" }> & LiveFain
       return markClass("removed", mark.faint);
     case "movedFrom":
       return markClass("removed", true);
+    // 原地改了的那一枚两版里都在（`diffTint`，不带是哪一侧）：换看法时不藏它。
     case "changed":
-      return markClass("added", true);
+      return diffTint("added", true);
+  }
+}
+
+/**
+ * 正文上那一段候选色带 / 那一条界是哪一侧（diff 三种看法，`DIFF_SIDE`）：删掉的那一截、要消失的那一条界是旧版那一侧，加上的那一截、要多出来的
+ * 那一条界是新版那一侧。色带的底色写在 `style` 上，`diffView.css` 那几条带 `!important`，压淡照样压得住。**那一条界不压淡**（挂不带底色的
+ * `before` / `after`）：它就是 2px 宽的一道实色，压到四成就看不见了。
+ */
+function bandSide(of: LiveBand["of"]): string {
+  switch (of) {
+    case "removed":
+      return DIFF_SIDE.removed;
+    case "added":
+      return DIFF_SIDE.added;
+    case "mergeAt":
+      return DIFF_SIDE.before;
+    case "splitAt":
+      return DIFF_SIDE.after;
   }
 }
 
@@ -2520,7 +2539,11 @@ export function PlainTextManuscript({
             key={`label-${visual.id}`}
             aria-label={`调整节拍「${visual.title}」的正文范围`}
             data-live-beat-label={mark?.of}
-            className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
+            /*
+              要删掉的那一拍、起点挪走后留在旧位置的那一枚是旧版那一侧（`DIFF_SIDE.before`）：显示新版时整枚（连同前面那一小截线）不画，新位置那一枚
+              在下面绿的那一份里。原地改了的那一枚两版都在，不挂。
+            */
+            className={`${mark?.of === "removed" || mark?.of === "movedFrom" ? `${DIFF_SIDE.before} ` : ""}absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40`}
             style={{
               // 在行间空隙里居中：空隙中点是 `rects[0].top − 空隙/2`，
               // 再把标签自己的一半让回去。两个数的来历见文件顶上那段注释。
@@ -2561,7 +2584,8 @@ export function PlainTextManuscript({
             data-live-beat-label="added"
             data-live-beat-label-at={label.at}
             aria-hidden="true"
-            className="pointer-events-none absolute z-[4] flex items-center gap-2 px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em]"
+            // 整枚是新版那一侧（`DIFF_SIDE.after`）：显示旧版时连同前面那一小截线一起不画。名字那一格自己带绿底（`markClass`）。
+            className={`${DIFF_SIDE.after} pointer-events-none absolute z-[4] flex items-center gap-2 px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em]`}
             style={{
               top: Math.max(6, rect.top - manuscriptLineGap(appearance.fontSize) / 2 - BEAT_LABEL_HEIGHT / 2),
               left: rect.left - 3,
@@ -2660,7 +2684,7 @@ export function PlainTextManuscript({
             data-live-band={visual.band.of}
             aria-hidden={onLiveBandClick === undefined}
             onClick={onLiveBandClick}
-            className={`absolute z-[5] rounded-full ${onLiveBandClick === undefined ? "pointer-events-none" : "cursor-pointer"} ${visual.band.of === "splitAt" ? "bg-[#2f6b41]" : "bg-[#9d5050]"}`}
+            className={`${bandSide(visual.band.of)} absolute z-[5] rounded-full ${onLiveBandClick === undefined ? "pointer-events-none" : "cursor-pointer"} ${visual.band.of === "splitAt" ? "bg-[#2f6b41]" : "bg-[#9d5050]"}`}
             style={{
               top: visual.rects[0].top,
               left: visual.rects[0].left - 1,
@@ -2675,7 +2699,7 @@ export function PlainTextManuscript({
               data-live-band={visual.band.of}
               aria-hidden={onLiveBandClick === undefined}
               onClick={onLiveBandClick}
-              className={`absolute z-[5] rounded-[3px] ${onLiveBandClick === undefined ? "pointer-events-none" : "cursor-pointer"}`}
+              className={`${bandSide(visual.band.of)} absolute z-[5] rounded-[3px] ${onLiveBandClick === undefined ? "pointer-events-none" : "cursor-pointer"}`}
               style={{
                 top: rect.top,
                 left: rect.left,

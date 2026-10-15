@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEve
 import type { CardCategoryFieldsImpact } from "../api/writes";
 import { setAppearance, useWorldNowOnly } from "../appearance";
 import { liveCategoryAddOf, liveCategoryChanges, type LiveCategoryAdd, type LiveCategoryChange } from "../cardCategoryLive";
-import { markClass } from "../diff";
+import { DIFF_SIDE, markClass } from "../diff";
 import { fieldsLeftBehind, fieldsOfCategory, normalizeTemplate, templateProblem, valueDisplay } from "../fieldTemplates";
 import { ulid } from "../ids";
 import {
@@ -26,7 +26,7 @@ import { CardFieldValues, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { FieldTemplateEditor } from "./FieldTemplateEditor";
-import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { DropLine, gripClass, GripDots, reorderedIds, useRowDrag, type RowDrag } from "./rowDrag";
 
 /**
@@ -949,9 +949,10 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
       <div className="mt-2 text-[13px] text-[#a0958a]">{count} 张卡用这个分类</div>
       {liveRemove !== undefined && (
         <LiveHit faint={liveRemove.faint} className="mt-3 block w-full">
+          {/* 删这个分类是旧版那一侧的一句（红底，`DIFF_SIDE.removed`）：显示新版时不画，显示旧版时底色变淡。 */}
           <span
             data-live-category-remove=""
-            className={`block rounded-lg border border-dashed px-3 py-1.5 text-[13px] text-[#8a4b4b] ${
+            className={`${DIFF_SIDE.removed} block rounded-lg border border-dashed px-3 py-1.5 text-[13px] text-[#8a4b4b] ${
               liveRemove.faint ? "border-[#e3bcbc]/50 bg-[#f6e0e0]/30" : "border-[#e3bcbc] bg-[#f6e0e0]"
             }`}
           >
@@ -1202,7 +1203,8 @@ function LiveCategoryFields({ change }: { change: Extract<LiveCategoryChange, { 
               </span>
             )}
             {row.removed ? (
-              <span className="text-[#a79b8d]">删掉</span>
+              // 「删掉」是新版那一侧（这一格改完之后没了）：显示旧版时只剩旧的那一格。
+              <span className={`${DIFF_SIDE.after} text-[#a79b8d]`}>删掉</span>
             ) : row.after !== "" ? (
               <span data-diff="added" className={`px-0.5 ${markClass("added", faint)}`}>
                 {row.after}
@@ -1236,9 +1238,7 @@ function ProposedCategory({ proposed }: { proposed: LiveCategoryAdd }) {
       ) : (
         <LiveHit
           faint={faint}
-          className={`block w-full whitespace-pre-wrap break-words rounded-xl border border-dashed px-4 py-3 text-[#2f6b41] ${
-            faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]"
-          } ${className}`}
+          className={`block w-full whitespace-pre-wrap break-words rounded-xl border border-dashed px-4 py-3 text-[#2f6b41] ${liveGhostTone(faint)} ${className}`}
         >
           <span data-diff="added">{value}</span>
         </LiveHit>
@@ -1246,7 +1246,8 @@ function ProposedCategory({ proposed }: { proposed: LiveCategoryAdd }) {
     </div>
   );
   return (
-    <div data-category-proposed={proposed.id} className="pt-1">
+    // 整块是新版那一侧（这个分类还不在书里，`DIFF_SIDE.after`）：显示旧版时不画。
+    <div data-category-proposed={proposed.id} className={`${DIFF_SIDE.after} pt-1`}>
       <div className="text-[12px] font-medium text-[#a0958a]">{proposed.kind}</div>
       <LiveHit faint={faint} className="mt-2 block w-full font-serif text-[34px] font-semibold text-[#2d3733]">
         <span data-diff="added" className={`rounded px-1 ${markClass("added", faint)}`}>

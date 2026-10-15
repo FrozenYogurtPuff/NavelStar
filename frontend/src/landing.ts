@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { diffHidden } from "./diff";
 import { useSession } from "./session";
 
 /**
@@ -25,9 +26,14 @@ export const LANDING_MARKS = "[data-diff], [data-live-ghost], [data-live-mark], 
  * `scope` 里**正看着的那一条**画的第一块（DOM 顺序）。本轮走过的那几处也还画着（浅的那几层，`liveLayers`），挂着 `data-live-faint`
  * （`LiveHit` 的 `faint`、清单那一行的记号）：先跳过它们——同一张卡上前一条改过的那一格排在前面时，不落到它身上。一块不浅的都没有
  * （正看着的那一条已经应用了、整条画浅）才认浅的。
+ *
+ * **这一档藏起来的那一侧不认**（diff 三种看法，`diff.ts` 的 `diffHidden`）：显示新版时删掉的那一截不画，落到它身上量出来是一个空矩形，
+ * 滚到的是那一层的顶上。一块看得见的都没有（这一条只删不加、又选了显示新版）才退回藏着的那一块——照旧落在那一处的位置附近。
  */
 export function firstLiveMark(scope: ParentNode): HTMLElement | null {
-  const marks = [...scope.querySelectorAll<HTMLElement>(LANDING_MARKS)];
+  const all = [...scope.querySelectorAll<HTMLElement>(LANDING_MARKS)];
+  const shown = all.filter((one) => !diffHidden(one));
+  const marks = shown.length > 0 ? shown : all;
   return marks.find((one) => one.closest("[data-live-faint]") === null) ?? marks[0] ?? null;
 }
 

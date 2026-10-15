@@ -15,10 +15,11 @@ import {
   type StructureUnit,
   structureWindow,
 } from "../changeList";
-import { cardLayout, diffParagraphs, diffText, foldPeekLead, foldUnchanged, markClass, peekParts } from "../diff";
+import { DIFF_SIDE, cardLayout, diffParagraphs, diffText, foldPeekLead, foldUnchanged, markClass, peekParts } from "../diff";
 import { markNewlines } from "../diffMarks";
 import { TextChange, type TextPreview } from "./changeText";
 import { FoldText } from "./CollabRound";
+import { useShownDiffView } from "../variants/DiffViewPicker";
 
 /**
  * 一张提议卡上「前→后」那一块的画法：正文那一族的逐字 / 对照（`TextChange`）、结构族的逐字段（`FieldRows`）、
@@ -150,15 +151,19 @@ export function FieldRows({
               </FoldText>
             ) : (
               <>
+                {/*
+                  「旧值 → 新值」：旧值是旧版那一侧、箭头只在对照里说得通、新值是新版那一侧（`DIFF_SIDE`）——显示新版只剩新值，显示旧版只剩
+                  旧值（删除线去掉）。
+                */}
                 {before !== null && (
                   <>
-                    <span className="text-[#a79b8d] line-through">
+                    <span className={`${DIFF_SIDE.before} text-[#a79b8d] line-through`}>
                       {fieldValue(key, before[key]?.value ?? null)}
                     </span>
-                    <span className="mx-1.5 text-[#a79b8d]">→</span>
+                    <span className={`${DIFF_SIDE.pair} mx-1.5 text-[#a79b8d]`}>→</span>
                   </>
                 )}
-                <FoldText measureKey={field.value ?? ""} className="leading-7">
+                <FoldText measureKey={field.value ?? ""} className={`${before !== null ? DIFF_SIDE.after : ""} leading-7`}>
                   {fieldValue(key, field.value)}
                 </FoldText>
               </>
@@ -399,17 +404,19 @@ export function CardFaces({
  * 只管显示：摊开之后看全文、切「逐字 / 对照」都在 `CardFaces` 里。
  */
 export function CardPeek({ view, faint = false }: { view: CardView; faint?: boolean }) {
+  // 显示旧版（diff 三种看法）：改得碎的那几句留原句（`peekParts` 的 `side`）。
+  const side = useShownDiffView() === "old" ? "before" : "after";
   return (
     <p
       data-card-peek=""
       className={`line-clamp-2 whitespace-pre-wrap break-words font-serif text-[14px] leading-6 ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}
     >
-      {peekOf(view, faint)}
+      {peekOf(view, faint, side)}
     </p>
   );
 }
 
-function peekOf(view: CardView, faint: boolean) {
+function peekOf(view: CardView, faint: boolean, side: "after" | "before") {
   if (view.of === "missing") {
     const detail = view.detail;
     if (detail.of === "text") return detail.proposed;
@@ -421,8 +428,8 @@ function peekOf(view: CardView, faint: boolean) {
   if (faces.of === "text" && faces.before === faces.after) return "没有实际改动";
   if (faces.of === "text") {
     const paragraphs = diffParagraphs(diffText(faces.before, faces.after));
-    // 改得碎的那几句已经只剩改后（`peekParts`）；剩下逐字的那几处照旧淡红淡绿。
-    const parts = peekParts(paragraphs);
+    // 改得碎的那几句已经只剩改后（`peekParts`；显示旧版时是只剩原句）；剩下逐字的那几处照旧淡红淡绿。
+    const parts = peekParts(paragraphs, side);
     if (cardLayout(paragraphs) === "stacked") {
       // 窗口同样对准第一处改动（fe-peek）：开头那一截没改的收成「…」，从改动所在那一句起；中间几截照摆。
       return foldPeekLead(parts).map((part, index) =>
@@ -431,7 +438,8 @@ function peekOf(view: CardView, faint: boolean) {
             …
           </span>
         ) : (
-          <span key={index} className={part.kind === "added" ? markClass("added", faint) : undefined}>
+          // 显示旧版时这一串是原句那一侧（没动的 + 删掉的），删掉的那几个字照样着色；别的时候只有没动的 + 加上的。
+          <span key={index} className={part.kind === "same" ? undefined : markClass(part.kind, faint)}>
             {markNewlines(part.text, part.kind)}
           </span>
         ),
@@ -481,13 +489,15 @@ function ConceptRemoveRows({ face, faint }: { face: ConceptRemoveFace; faint: bo
       <dl className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
         <dt className="text-[12px] text-[#8b8177]">概念卡</dt>
         <dd className={`break-words font-serif ${ink}`}>
-          <span className="text-[#a79b8d] line-through">{face.shown}</span>
-          <span className="mx-1.5 text-[#a79b8d]">→</span>
-          {REMOVED}
+          {/* 同「旧值 → 新值」那一种（`FieldRows`）：名字是旧版那一侧，「删除」是新版那一侧。 */}
+          <span className={`${DIFF_SIDE.before} text-[#a79b8d] line-through`}>{face.shown}</span>
+          <span className={`${DIFF_SIDE.pair} mx-1.5 text-[#a79b8d]`}>→</span>
+          <span className={DIFF_SIDE.after}>{REMOVED}</span>
         </dd>
       </dl>
+      {/* 连带删掉的那几张关系卡整块是旧版那一侧（逐张红底）：显示新版时连同那一行说明一起不画。 */}
       {face.relations.length > 0 && (
-        <div data-cascade-relations="" className={`text-[13px] leading-6 ${ink}`}>
+        <div data-cascade-relations="" className={`${DIFF_SIDE.before} text-[13px] leading-6 ${ink}`}>
           <p>{CASCADE_RELATIONS(face.relations.length)}：</p>
           <ul className="mt-0.5 space-y-0.5 font-serif">
             {face.relations.map((relation) => (
@@ -517,14 +527,16 @@ function conceptRemovePeek(face: ConceptRemoveFace, faint: boolean) {
   return (
     <>
       <span className="text-[12px] text-[#8b8177]">概念卡：</span>
-      <span className={markClass("removed", faint)}>{face.shown}</span> {REMOVED}
+      <span className={markClass("removed", faint)}>{face.shown}</span>
+      <span className={DIFF_SIDE.after}> {REMOVED}</span>
       {face.relations.length > 0 && (
-        <>
+        // 同 `ConceptRemoveRows`：连带删掉的那几张整块是旧版那一侧，前面那个「·」跟着它走。
+        <span className={DIFF_SIDE.before}>
           <span className="text-[#b3a99e]"> · </span>
           <span data-cascade-relations="">
             {CASCADE_RELATIONS(face.relations.length)}：{face.relations.map((relation) => relation.line).join("；")}
           </span>
-        </>
+        </span>
       )}
       {face.mentions > 0 && (
         <>
@@ -557,9 +569,9 @@ function ExistenceRows({ ends, faint }: { ends: readonly ExistenceEnd[]; faint: 
               <span className={`rounded px-1 ${markClass("added", faint)}`}>{end.after}</span>
             ) : (
               <>
-                <span className="text-[#a79b8d] line-through">{end.before}</span>
-                <span className="mx-1.5 text-[#a79b8d]">→</span>
-                {end.after}
+                <span className={`${DIFF_SIDE.before} text-[#a79b8d] line-through`}>{end.before}</span>
+                <span className={`${DIFF_SIDE.pair} mx-1.5 text-[#a79b8d]`}>→</span>
+                <span className={DIFF_SIDE.after}>{end.after}</span>
               </>
             )}
           </dd>

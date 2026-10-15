@@ -23,6 +23,8 @@ import "@fontsource-variable/noto-sans-sc/wght.css";
 import "@fontsource-variable/noto-serif-sc/wght.css";
 import { App } from "./App";
 import "./index.css";
+// diff 三种看法（显示对照 / 显示新版 + / 显示旧版 −）的那几条规则：放在 Tailwind 的层外面，压得过红绿那几串类（文件头写了为什么）。
+import "./diffView.css";
 
 // 标注工具栏只在 dev 挂载；endpoint 指向 agentation-mcp 的本地 HTTP 服务，
 // 标注会实时同步给 agent。生产构建里 import.meta.env.DEV 为 false，整段被摇掉。
