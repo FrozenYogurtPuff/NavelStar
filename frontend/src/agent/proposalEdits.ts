@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { resetChangeItemPayload, setChangeItemPayload, type ChangeItemView, type WriteFailure } from "../api/writes";
+import { normalizeChapterTitle } from "../model";
 import { wroteChangeList } from "./changeListReads";
 
 /**
@@ -151,7 +152,41 @@ export function editProposalText(itemId: string, path: readonly string[], text: 
   const held = known.get(itemId);
   if (held === undefined) return;
   const base = saves.get(itemId)?.draft ?? (held.item.payload as Record<string, unknown>);
-  editProposal(itemId, withTextAt(base, path, text), onSaved);
+  editProposal(itemId, withTextAt(base, path, storedText(held.item.kind, path, text)), onSaved);
+}
+
+/**
+ * 采纳时写书会规整的那几格（10-16 逐类核过）：（哪一格，怎么规整）。**和后端 `change_set.py` 的 `PAYLOAD_NORMALIZED_TEXT` 一字不差**（pytest
+ * `test_normalized_text_tables_match_on_both_sides` 比两边）——后端拒没规整的，这里存之前先规整，作者打到一个尾巴空格停手时不再冒「没存上」。
+ *
+ * 为什么要规整：采纳时写名字那一步会规整（章名 `renameChapter` 过 `normalizeChapterTitle`；节拍名、分类名、书名写之前 `trim()`；卷名、守则正文
+ * 后端存的时候 `strip()`），payload 里的要是没规整，书里写的就和采纳记录对不上，撤回判它「被改过了」、撤不回。别的格写书时原样写，不在这里。
+ */
+export const NORMALIZED_TEXT: Readonly<Record<string, readonly [path: string, how: "trim" | "chapterTitle"]>> = {
+  "beat.fields": ["after.title", "trim"],
+  "card_category.add": ["name", "trim"],
+  "card_category.rename": ["name", "trim"],
+  "chapter.rename": ["title", "chapterTitle"],
+  "volume.add": ["title", "trim"],
+  "volume.rename": ["title", "trim"],
+  "work.title": ["title", "trim"],
+  "writing.rule.add": ["text", "trim"],
+  "writing.rule.edit": ["after.text", "trim"],
+};
+
+/** 两种规整，各用采纳那一侧的那一个：章名是 `renameChapter` 用的 `normalizeChapterTitle`（后端 `normalize_chapter_title` 的对照），别的是 `trim()`。 */
+const NORMALIZE: Record<"trim" | "chapterTitle", (text: string) => string> = {
+  trim: (text) => text.trim(),
+  chapterTitle: normalizeChapterTitle,
+};
+
+/**
+ * 存进去的那一份：这一格要是采纳时会被规整的，存规整后的；别的原样。**只管存的那一份**，作者手上那一格里打的字不动（光标不跳、尾巴的空格不被吃掉，
+ * 编辑框拿着自己那一份字，存上了也不跟着变）。规整后是空的照样存过去，后端说「不能是空的」（`PAYLOAD_REQUIRED_TEXT`），同从前。
+ */
+export function storedText(kind: string, path: readonly string[], text: string): string {
+  const rule = NORMALIZED_TEXT[kind];
+  return rule !== undefined && rule[0] === path.join(".") ? NORMALIZE[rule[1]](text) : text;
 }
 
 /** 这一条此刻要存（或刚存上）的那一份 payload：有没存的就是它，没有就是后台那一份。 */

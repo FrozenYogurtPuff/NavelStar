@@ -2111,13 +2111,31 @@ PAYLOAD_EDITABLE_ONLY: dict[str, tuple[tuple[str, ...], str]] = {
 就是改到别的章上去了（作者 10-16：「它改了什么用户就也能在 diff 界面改什么」）。不在这里的类照旧只查形状（`_shape_problem`）。"""
 
 
-PAYLOAD_NORMALIZED_TEXT: dict[str, tuple[str, Callable[[str], str], str]] = {
-    "chapter.rename": ("title", normalize_chapter_title, "章名前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
-    "beat.fields": ("after.title", str.strip, "节拍标题前后不留空白"),
+TEXT_NORMALIZERS: dict[str, tuple[Callable[[str], str], str]] = {
+    "trim": (str.strip, "前后不留空白"),
+    "chapterTitle": (normalize_chapter_title, "前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
 }
-"""名字格存进来得是规整过的（同工具那一侧：`propose_chapter_rename` 过 `normalize_chapter_title`、`propose_beat` 改名先 strip）：（哪一格，怎么规整，
-不收时那一句）。采纳时写名字会再规整一次（前端 `renameChapter` / `renameBeat`），payload 里的要是没规整，书里写的就和采纳记录对不上，撤回那一步
-判它「被改过了」、撤不回。只管这一单放开的两个名字（作者 10-16）；那一格不在（只改颜色的 `beat.fields`）就不查。"""
+"""规整的两种：（怎么规整，不收时那一句接在「「格」这一格」后面）。名字和前端 `proposalEdits.ts` 的 `NORMALIZED_TEXT` 一样。"""
+
+PAYLOAD_NORMALIZED_TEXT: dict[str, tuple[str, str]] = {
+    "beat.fields": ("after.title", "trim"),
+    "card_category.add": ("name", "trim"),
+    "card_category.rename": ("name", "trim"),
+    "chapter.rename": ("title", "chapterTitle"),
+    "volume.add": ("title", "trim"),
+    "volume.rename": ("title", "trim"),
+    "work.title": ("title", "trim"),
+    "writing.rule.add": ("text", "trim"),
+    "writing.rule.edit": ("after.text", "trim"),
+}
+"""采纳时写书会规整的文字格：（哪一格，`TEXT_NORMALIZERS` 里哪一种）。作者改过的这一份存进来得是规整过的——payload 要是没规整，书里写的就和采纳
+记录对不上，撤回那一步判它「被改过了」、撤不回（10-16 逐类核过，表在 fe-edit-normalize 报告里）。前端存之前已经按同一张表规整了
+（`proposalEdits.ts` 的 `NORMALIZED_TEXT`，`test_normalized_text_tables_match_on_both_sides` 比两边一字不差），这一道是兜底。
+
+谁在规整：章名是前端 `renameChapter`（`normalizeChapterTitle`）、后端 `update_chapter`（`normalize_chapter_title`）两头；节拍名、分类名（新建
+和改名）、书名是前端写之前 `trim()`；卷名（新建和改名）是后端 `create_volume` / `update_volume` 的 `strip()`；守则正文是后端 `writing_rules._text`
+的 `strip()`。**别的文字格写书时原样写**（故事线、笔记文件夹、时间点、资料、设定卡、计划节点的名字和正文，大纲、正文、字段值……），不登记。
+那一格不在（只改颜色的 `beat.fields`）就不查。"""
 
 
 _JSON_TYPE_NAMES = {"null": "空值", "bool": "是 / 否", "number": "数字", "text": "文字", "list": "列表", "object": "一组格子"}
@@ -2190,12 +2208,13 @@ def payload_problem(kind: str, original: Mapping[str, Any], edited: Mapping[str,
             return f"「{path}」这一格不能是空的"
     rule = PAYLOAD_NORMALIZED_TEXT.get(kind)
     if rule is not None:
-        path, normalize, words = rule
+        path, how = rule
+        normalize, words = TEXT_NORMALIZERS[how]
         value = edited
         for key in path.split("."):
             value = value.get(key) if isinstance(value, dict) else None
         if isinstance(value, str) and normalize(value) != value:
-            return words
+            return f"「{path}」这一格{words}"
     return None
 
 

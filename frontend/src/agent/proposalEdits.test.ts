@@ -115,3 +115,46 @@ describe("在 diff 上改的字怎么存", () => {
     expect(edits.editStateOf("i1")).toEqual({ of: "failed", failure: "没存上：「after.title」这一格不能是空的" });
   });
 });
+
+describe("采纳时会规整的那几格：存规整后的（作者手上的字不动）", () => {
+  const rename = (payload: Record<string, unknown>, kind = "chapter.rename") =>
+    item({ id: "i2", kind, payload, editedByAuthor: false, originalPayload: null });
+
+  it("章名末尾打了空格（浏览器在行尾存成不换行空格）：存进去的是去掉空格的，不冒「没存上」", async () => {
+    edits.rememberProposals("t1", [rename({ chapterId: "c3", title: "青绫信笺" })]);
+    vi.mocked(writes.setChangeItemPayload).mockImplementation(async (_id, payload) => ({ ok: true, value: rename(payload) }));
+    // 变异点：存之前不规整。
+    edits.editProposalText("i2", ["title"], `青绫信笺残页${String.fromCharCode(0xa0)}`, vi.fn());
+    await edits.flushProposalEdit("i2");
+    expect(vi.mocked(writes.setChangeItemPayload).mock.calls.at(-1)?.[1]).toEqual({ chapterId: "c3", title: "青绫信笺残页" });
+    expect(edits.editStateOf("i2")).toBeNull();
+  });
+
+  it("章名照采纳那一侧的规整（`normalizeChapterTitle`）：「第五章」那一截不存", async () => {
+    edits.rememberProposals("t1", [rename({ chapterId: "c3", title: "青绫信笺" })]);
+    vi.mocked(writes.setChangeItemPayload).mockImplementation(async (_id, payload) => ({ ok: true, value: rename(payload) }));
+    edits.editProposalText("i2", ["title"], "第五章 青绫残页", vi.fn());
+    await edits.flushProposalEdit("i2");
+    expect(vi.mocked(writes.setChangeItemPayload).mock.calls.at(-1)?.[1]).toEqual({ chapterId: "c3", title: "青绫残页" });
+  });
+
+  it("规整后和 AI 原稿一样（只在两头多打了空格）：什么都不发", async () => {
+    edits.rememberProposals("t1", [rename({ categoryId: "cat1", name: "器物" }, "card_category.rename")]);
+    edits.editProposalText("i2", ["name"], " 器物 ", vi.fn());
+    await edits.flushProposalEdit("i2");
+    expect(writes.setChangeItemPayload).not.toHaveBeenCalled();
+    expect(writes.resetChangeItemPayload).not.toHaveBeenCalled();
+  });
+
+  it("写书时原样写的格子（资料标题）：照原样存，不规整", async () => {
+    edits.rememberProposals("t1", [item()]);
+    vi.mocked(writes.setChangeItemPayload).mockImplementation(async (_id, payload) => ({ ok: true, value: item({ payload, editedByAuthor: true }) }));
+    edits.editProposalText("i1", ["after", "title"], "唐代巡夜 ", vi.fn());
+    await edits.flushProposalEdit("i1");
+    expect(vi.mocked(writes.setChangeItemPayload).mock.calls.at(-1)?.[1]).toEqual({
+      materialId: "m1",
+      before: { body: "旧" },
+      after: { title: "唐代巡夜 ", body: "夜漏尽。" },
+    });
+  });
+});

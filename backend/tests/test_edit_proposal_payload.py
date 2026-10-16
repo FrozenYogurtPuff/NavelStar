@@ -18,7 +18,9 @@ from fastapi.testclient import TestClient
 from backend.agent_tools import propose_chapter_rename
 from backend.app import create_app
 from backend.change_set import (
+    PAYLOAD_NORMALIZED_TEXT,
     PAYLOAD_REQUIRED_TEXT,
+    TEXT_NORMALIZERS,
     REROLL_REJECT_NOTE,
     append_item,
     derived_from_item,
@@ -258,8 +260,8 @@ def test_chapter_rename_can_only_change_the_new_title(seeded: Path, client: Test
     ("", "「title」这一格不能是空的"),
     ("   ", "「title」这一格不能是空的"),
     # 采纳时写章名会再规整一次：没规整的存进来，书里写的就和采纳记录对不上，撤回判它「被改过了」。
-    ("第五章 夜漏将尽", "章名前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
-    ("夜漏将尽 ", "章名前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
+    ("第五章 夜漏将尽", "「title」这一格前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
+    ("夜漏将尽 ", "「title」这一格前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
 ])
 def test_chapter_rename_new_title_cannot_be_emptied_or_unnormalized(seeded: Path, client: TestClient, title: str, detail: str) -> None:
     item_id, _old, _ai = _chapter_rename(seeded)
@@ -280,7 +282,7 @@ def test_beat_title_can_be_edited_but_not_left_with_surrounding_blanks(seeded: P
     # 变异点：不查首尾空白。
     blank = _edit(client, str(item["id"]), {**payload, "after": {"title": "雨将歇 "}})
     assert blank.status_code == 422, blank.text
-    assert blank.json() == {"error": "bad_payload", "detail": "节拍标题前后不留空白"}
+    assert blank.json() == {"error": "bad_payload", "detail": "「after.title」这一格前后不留空白"}
     # 只改颜色的那一种没有标题这一格，不查（形状照旧查）。
     colored = append_item(seeded, thread_id="t", round_id="r2", kind="beat.fields", target={"beatId": "b1"},
                           payload={"beatId": "b1", "before": {"color": "#d4679a"}, "after": {"color": "#5b8def"}}, rationale="r", base={})
@@ -493,3 +495,50 @@ def test_required_text_paths_name_keys_the_payload_contract_has() -> None:
         keys = {*spec["always"], *spec["nullable"], *spec["omittable"]}
         for path in paths:
             assert path.split(".")[0] in keys, (kind, path)
+
+
+# ---------------------------------------------------------------------------
+# 写书会规整的那几格：没规整的进不来（前端存之前已经规整了，这一道是兜底）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind, path, how", [
+    (kind, path, how) for kind, (path, how) in sorted(PAYLOAD_NORMALIZED_TEXT.items())
+])
+@pytest.mark.parametrize("unnormalized", [" 改过的字", "改过的字 ", "改过的字\u00a0"])
+def test_a_text_written_normalized_must_come_in_normalized(
+    seeded: Path, client: TestClient, kind: str, path: str, how: str, unnormalized: str,
+) -> None:
+    """表里每一类：首尾带空白（屏幕上打的空格，浏览器在行尾存成不换行空格那一种也算）→ 422；规整过的 → 200。"""
+    ai = _nested((path,), "原来的字")
+    item = append_item(seeded, thread_id="t", round_id="r", kind=kind, target={"id": "x"}, payload=ai, rationale="r", base={})
+
+    # 变异点：表里拿掉这一类。
+    response = _edit(client, str(item["id"]), _nested((path,), unnormalized))
+    assert response.status_code == 422, response.text
+    assert response.json() == {"error": "bad_payload", "detail": f"「{path}」这一格{TEXT_NORMALIZERS[how][1]}"}
+    assert _edit(client, str(item["id"]), _nested((path,), "改过的字")).status_code == 200
+
+
+def test_normalized_text_paths_name_keys_the_payload_contract_has() -> None:
+    """表里每一格的第一段都是合同里那一类 payload 的键（同 `PAYLOAD_REQUIRED_TEXT` 那一条）。"""
+    import json
+
+    contract = json.loads((Path(__file__).resolve().parents[2] / "contracts" / "proposal-payloads.json").read_text(encoding="utf-8"))
+    for kind, (path, how) in PAYLOAD_NORMALIZED_TEXT.items():
+        spec = contract["kinds"][kind]
+        assert path.split(".")[0] in {*spec["always"], *spec["nullable"], *spec["omittable"]}, (kind, path)
+        assert how in TEXT_NORMALIZERS, (kind, how)
+
+
+def test_normalized_text_tables_match_on_both_sides() -> None:
+    """前端存之前规整的那张表（`frontend/src/agent/proposalEdits.ts` 的 `NORMALIZED_TEXT`）和这里一字不差：两边差了，要么前端存进来被这里
+    拒（作者看见「没存上」），要么前端没规整、这里也放进来（书里和采纳记录对不上，撤不回）。"""
+    import re
+
+    source = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "agent" / "proposalEdits.ts").read_text(encoding="utf-8")
+    block = source[source.index("export const NORMALIZED_TEXT"):]
+    block = block[: block.index("};")]
+    frontend = {kind: (path, how) for kind, path, how in re.findall(r'"([\w.]+)": \["([\w.]+)", "(\w+)"\]', block)}
+    assert frontend, "前端那张表一行都没认出来（写法变了？）"
+    assert frontend == dict(PAYLOAD_NORMALIZED_TEXT)

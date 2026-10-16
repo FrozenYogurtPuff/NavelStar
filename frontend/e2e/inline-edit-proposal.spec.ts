@@ -23,6 +23,8 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  *    打一个字照常存，那一趟是唯一一趟。
  * 5. 改章名、改节拍标题（作者 10-16：「它改了什么用户就也能在 diff 界面改什么」）：新名字在它能放下光标的那一处直接改（章名在正文抬头、节拍名在左栏
  *    那一拍那一行；侧栏章那一行照旧只读，一个名字只有一处能改）→ 存上 → 刷新还在、卡上「作者已改」→ 采纳：书里是改过的名字 → 撤回：回到原名。
+ * 6. 采纳时会规整的名字（`proposalEdits.ts` 的 `NORMALIZED_TEXT`）：两头打了空格停手 → 不冒「没存上」、存进去的是去掉空格的、屏幕上那一格里打的字不动
+ *    （空格还在、光标没跳）→ 采纳 → 撤回能回原名（章名那一条、分类改名那一条）。
  *
  * 截图 `.tmp/inline-edit-proposal/`。
  */
@@ -474,7 +476,58 @@ const BEAT_AI_TITLE = "雨歇";
 const chapterOf = (book: Book, chapterId: string) => book.chapters.find((one) => one.id === chapterId);
 const beatTitleOf = (book: Book, beatId: string) => book.chapters.flatMap((one) => one.beats).find((one) => one.id === beatId)?.title;
 
-test("改章名：新章名在正文抬头那一处直接改 → 存上、刷新还在 → 采纳写进书的是改过的名字 → 撤回回到原名（侧栏章那一行照旧只读）", async ({ page, world }) => {
+/** 能改的那一块里作者手上的字（删掉的那几截不算）：`textContent`，行尾的空格浏览器存成不换行空格，`innerText` 会把普通空格折掉。 */
+async function typedText(host: Locator): Promise<string> {
+  return host.evaluate((element) => {
+    const clone = element.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll("[data-edit-skip]").forEach((one) => one.remove());
+    return (clone.textContent ?? "").replaceAll(String.fromCharCode(0x200b), "");
+  });
+}
+
+/** 光标是不是停在能改的那一块最末尾（光标前面的字 = 整块的字）。 */
+async function caretAtTail(host: Locator): Promise<boolean> {
+  return host.evaluate((element) => {
+    const selection = document.getSelection();
+    if (selection === null || selection.focusNode === null || !element.contains(selection.focusNode)) return false;
+    const range = document.createRange();
+    range.setStart(element, 0);
+    range.setEnd(selection.focusNode, selection.focusOffset);
+    const before = document.createElement("div");
+    before.append(range.cloneContents());
+    before.querySelectorAll("[data-edit-skip]").forEach((one) => one.remove());
+    const whole = element.cloneNode(true) as HTMLElement;
+    whole.querySelectorAll("[data-edit-skip]").forEach((one) => one.remove());
+    return (before.textContent ?? "") === (whole.textContent ?? "");
+  });
+}
+
+/**
+ * 在能改的那一块最前头 / 最末尾落光标、打字（真键盘），等那一趟存回来。~~落在最后一块新增的字后面~~（`typeAtEnd`）：逐字 diff 的最后一块新增不一定在
+ * 名字末尾（「物件 → 器物」是增「器」、留「物」、删「件」），打出来就插在了中间。
+ */
+async function typeAtEdge(page: Page, host: Locator, edge: "start" | "end", text: string, itemId: string) {
+  const saved = page.waitForResponse(
+    (response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() !== "GET",
+    { timeout: 20_000 },
+  );
+  await host.evaluate((element, atEnd) => {
+    (element as HTMLElement).focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    range.collapse(!atEnd);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }, edge === "end");
+  await page.keyboard.type(text);
+  expect((await saved).status()).toBe(200);
+}
+
+test("改章名：新章名在正文抬头那一处直接改（末尾打了空格停手：不冒「没存上」、存进去的去掉空格）→ 存上、刷新还在 → 采纳写进书的是改过的名字 → 撤回回到原名（侧栏章那一行照旧只读）", async ({
+  page,
+  world,
+}) => {
   test.setTimeout(180_000);
   const [[itemId]] = await proposeToolRounds(world, {
     threadId: "e2e-inline-edit-chapter-title",
@@ -499,9 +552,12 @@ test("改章名：新章名在正文抬头那一处直接改 → 存上、刷新
   await expect(page.locator('[data-tree-row="c3"] [data-diff="added"]').first()).toBeVisible();
   await expect(page.locator('[data-tree-row="c3"] [data-diff-edit]')).toHaveCount(0);
 
-  // —— 在新名字末尾打字：存上，后台那一份是改过的、AI 原稿留着 ——
-  await typeAtEnd(page, cell.locator('[data-diff="added"]').last(), "残页", itemId);
+  // —— 在新名字末尾打「残页」和一个空格、停手：存上（不是 422「没存上」），后台那一份是去掉空格的、AI 原稿留着；屏幕上那个空格还在、光标没跳 ——
+  await typeAtEnd(page, cell.locator('[data-diff="added"]').last(), "残页 ", itemId);
+  await expect(page.locator("[data-edit-failure]")).toHaveCount(0);
   await expect.poll(async () => (await itemOf(page, world, itemId)).payload.title).toBe("青绫信笺残页");
+  expect(await typedText(cell)).toMatch(/^青绫信笺残页[ \u00a0]$/);
+  expect(await caretAtTail(cell)).toBe(true);
   const edited = await itemOf(page, world, itemId);
   expect(edited.editedByAuthor).toBe(true);
   expect(edited.originalPayload?.title).toBe(CHAPTER_AI_TITLE);
@@ -582,4 +638,49 @@ test("改节拍标题：新名字在左栏那一拍那一行直接改 → 存上
   // —— 撤回：回到原名 ——
   await card(page, itemId).getByRole("button", { name: "撤回", exact: true }).click();
   await expect.poll(async () => beatTitleOf(await bookOf(page, world), "b4")).toBe("雨停");
+});
+
+test("改分类名：两头打了空格停手 → 不冒「没存上」、存进去的是去掉空格的、屏幕上的字不动 → 采纳写进书的是改过的名字 → 撤回回到原名", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  const categories = async () =>
+    ((await (await page.request.get(`${world.baseURL}/api/card-categories`)).json()) as { cardCategories: { id: string; kind: string; name: string }[] }).cardCategories;
+  const objectsId = (await categories()).find((one) => one.kind === "concept" && one.name === "物件")?.id;
+  expect(objectsId).toBeDefined();
+  const nameOf = async () => (await categories()).find((one) => one.id === objectsId)?.name;
+  const [[itemId]] = await proposeToolRounds(world, {
+    threadId: "e2e-inline-edit-category-name",
+    chapterId: "c3",
+    rounds: [
+      [
+        {
+          tool: "propose_card_category",
+          args: { action: "rename", kind: null, id: objectsId, name: "器物", after_id: null, description: null, template: null, fields: null, rationale: "分类名" },
+        },
+      ],
+    ],
+  });
+  page.on("dialog", (dialog) => void dialog.accept());
+  await enterLive(page, 1);
+
+  const cell = page.locator("[data-live-category-name] [data-diff-edit]");
+  await expect(cell).toHaveAttribute("contenteditable", "true");
+  expect(await typedText(cell)).toBe("器物");
+
+  // —— 末尾打「志」和一个空格、最前头打一个空格，各停一次手：两趟都存上，存进去的是「器物志」；屏幕上两头的空格都还在 ——
+  await typeAtEdge(page, cell, "end", "志 ", itemId);
+  await typeAtEdge(page, cell, "start", " ", itemId);
+  await expect(page.locator("[data-edit-failure]")).toHaveCount(0);
+  await expect.poll(async () => (await itemOf(page, world, itemId)).payload.name).toBe("器物志");
+  expect(await typedText(cell)).toMatch(/^[ \u00a0]器物志[ \u00a0]$/);
+  await shoot(page, "8-category-name-spaces.png");
+
+  // —— 采纳：书里分类叫「器物志」 ——
+  await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+  await capsule(page).getByRole("button", { name: "应用", exact: true }).click();
+  await expect.poll(nameOf).toBe("器物志");
+  await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
+
+  // —— 撤回：回到原名（存进去的要是带着空格，书里写的是去掉空格的，撤回判它「被改过了」、撤不回） ——
+  await card(page, itemId).getByRole("button", { name: "撤回", exact: true }).click();
+  await expect.poll(nameOf).toBe("物件");
 });
