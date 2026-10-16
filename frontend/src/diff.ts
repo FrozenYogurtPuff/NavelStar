@@ -93,6 +93,7 @@ export function markClass(kind: DiffPart["kind"], faint = false): string {
     `FAINT_TONE`，`/30`、`/40`）同一个浅法，两处看着是一回事。
 
     每一串都带上它是哪一侧（`DIFF_SIDE`）：live 胶囊条上那颗「显示新版 + / 显示旧版 −」靠它藏掉另一侧、把这一侧的底色压淡（`diffView.css`）。
+    悬停「撤销这一处」时指着的那一处深一档（作者 10-17），那两色也在 `diffView.css`（末尾那一节），同样按这两个记号认。
   */
   return kind === "same" ? "" : `${DIFF_SIDE[kind]} ${diffTint(kind, faint)}`;
 }

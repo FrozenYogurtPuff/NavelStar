@@ -5,7 +5,7 @@ import { authorRanges, hunksOf, laidWithAuthorEdits, undoHunk } from "../diffEdi
 import { markNewlines, shownText, StackGap, stackedSideProps } from "../diffMarks";
 import { alignInScroll } from "../landing";
 import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
-import { EDIT_LOCKED, EDIT_SKIP, useEditableHost, useHunkBubble } from "./diffEditing";
+import { EDIT_LOCKED, EDIT_SKIP, hunkMarks, useEditableHost, useHunkBubble } from "./diffEditing";
 import { EditFailure } from "./EditableLiveDiff";
 import { useManuscriptEdit, useTextCellEdit, type ManuscriptEdit, type TextCellEdit } from "./proposalCellEdit";
 
@@ -235,7 +235,7 @@ function PreviewBody({
                 {...(part.locked ? EDIT_LOCKED : {})}
                 data-faint={faint && part.kind !== "same" ? "" : undefined}
                 data-diff={part.kind === "same" ? undefined : part.kind}
-                data-hunk={editing ? (hunkOf[index] ?? undefined) : undefined}
+                {...(editing ? hunkMarks(hunkOf[index], bubble.hovered) : {})}
                 className={markClass(part.kind, faint)}
               >
                 {pieces[index]}

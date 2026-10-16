@@ -7,6 +7,7 @@
  * - 藏哪几个记号和 `diff.ts` 的 `diffHiddenSelector` 是同一份说法（落点那一层按它跳过藏起来的那一块），改一处就得改两处——`diffView.test.tsx`
  *   拿这两份对着跑。
  * - 变淡那两档：底色压到四成左右（`markClass` 已应用那一档 `/40` 同一个浅法），字色不动——读的是这一版的正文，字不能跟着淡。
+ * - 末尾那一节不是看法，是悬停「撤销这一处」时指着的那一处加深一档（作者 10-17）：和压淡那几条叠在同一批记号上，谁压过谁得写在一处。
  */
 
 /* 显示新版：红的不画。 */
@@ -52,4 +53,26 @@
 :root[data-diff-view="old"] [data-newline="removed"]:not([data-newline-kept])::after {
   content: "\A";
   white-space: pre;
+}
+
+/*
+ * 悬停「撤销这一处」时指着的那一处（作者 10-17：「需要将 hover 的部分也高亮（红的更红、绿的更绿，也就是颜色更亮一些）以标明正在指向的部分」）：气泡出着时
+ * 那一处的每一片挂 `data-hunk-hover`（`variants/diffEditing.tsx` 的 `hunkMarks`；红绿混的那一处，红那一截和绿那一截一起），底色加深一档，字色不动。只有
+ * 能直接改的那几块（正文预览、能改的那几格）挂。
+ *
+ * - 对照：比 `markClass` 那两种（`#dff0e2` / `#f6e0e0`）深一档。不带 `!important`：层外的规则本来就压得过 `@layer utilities` 里那两串。
+ * - 显示新版（绿的压淡那一档）：从淡那一档往上一档——深一档的那一色压到 45%（淡那一档是原色的四成），比淡的深、比对照浅，不跳回对照的浓度。要压过上面
+ *   压淡那一条（`!important`），选择器比它多一格。
+ * - 显示旧版不用写：那一档只读（`proposalCellEdit.ts` 的 `useTextCellEdit`、正文预览同），没有气泡，也就没有指着的那一处。
+ */
+.diff-added[data-hunk-hover] {
+  background-color: #c6e3cc;
+}
+
+.diff-removed[data-hunk-hover] {
+  background-color: #edc9c9;
+}
+
+:root[data-diff-view="new"] .diff-added[data-hunk-hover] {
+  background-color: rgb(198 227 204 / 0.45) !important;
 }

@@ -352,10 +352,16 @@ export function useEditableHost({
  * 点了这一处回到书里现在的字、别处不动（`diffEdit.ts` 的 `undoHunk`）。
  *
  * 认哪一处：画的那一头给每一片改动挂 `data-hunk`（同一处的几片同一个号）；这里在外面那一层听悬停，挪到气泡上不收（离开那一下留一小会儿）。
+ *
+ * 指着的那一处整处加深一档（作者 10-17：「需要将 hover 的部分也高亮（红的更红、绿的更绿……）以标明正在指向的部分」）：气泡出着时 `hovered` 是它那一处，
+ * 画的那一头照 `hunkMarks` 给那一处的每一片（红绿混的那一处就是红的那一截和绿的那一截）挂 `data-hunk-hover`，颜色在 `diffView.css`。跟着气泡走，不跟着
+ * 鼠标走：移到气泡上照旧深着，气泡收起才回原样。
  */
 export function useHunkBubble(onUndo: ((hunk: number) => void) | null): {
   hostHandlers: { onMouseOver: (event: MouseEvent<HTMLElement>) => void; onMouseLeave: () => void };
   bubble: ReactNode;
+  /** 气泡出着的那一处（`data-hunk` 的号）；没出是 `null`。 */
+  hovered: number | null;
 } {
   const [shown, setShown] = useState<{ hunk: number; left: number; top: number } | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -368,8 +374,9 @@ export function useHunkBubble(onUndo: ((hunk: number) => void) | null): {
     hideTimer.current = setTimeout(() => setShown(null), 220);
   };
   useEffect(() => () => cancelHide(), []);
-  if (onUndo === null) return { hostHandlers: { onMouseOver: () => {}, onMouseLeave: () => {} }, bubble: null };
+  if (onUndo === null) return { hostHandlers: { onMouseOver: () => {}, onMouseLeave: () => {} }, bubble: null, hovered: null };
   return {
+    hovered: shown?.hunk ?? null,
     hostHandlers: {
       onMouseOver: (event) => {
         const mark = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-hunk]") : null;
@@ -413,4 +420,13 @@ export function useHunkBubble(onUndo: ((hunk: number) => void) | null): {
             document.body,
           ),
   };
+}
+
+/**
+ * 一片改动挂的那两格：`data-hunk`（它是第几处，悬停认得出）、`data-hunk-hover`（气泡此刻出在它这一处，`diffView.css` 照它加深一档）。没动的那几片
+ * （`hunk` 是 `null`）两格都不挂。
+ */
+export function hunkMarks(hunk: number | null | undefined, hovered: number | null): { "data-hunk"?: number; "data-hunk-hover"?: "" } {
+  if (hunk === null || hunk === undefined) return {};
+  return { "data-hunk": hunk, "data-hunk-hover": hunk === hovered ? "" : undefined };
 }
