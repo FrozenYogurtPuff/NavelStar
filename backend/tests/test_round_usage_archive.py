@@ -11,7 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.usage import RequestUsage
 
 from backend.app import create_app
@@ -51,6 +58,12 @@ ARCHIVED = [
 ]
 
 
+def _rounds(package: Path) -> list[dict[str, Any]]:
+    thread = load_thread(package, THREAD)
+    assert thread is not None
+    return list(thread["rounds"])
+
+
 def _rows(package: Path, table: str) -> int:
     with sqlite3.connect(package / "collab.sqlite3") as conn:
         return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
@@ -58,7 +71,7 @@ def _rows(package: Path, table: str) -> int:
 
 def test_an_old_round_shows_the_model_and_tokens_from_its_archive_and_no_time(seeded: Path) -> None:
     _old_round(seeded, "old", ARCHIVED)
-    [round_] = load_thread(seeded, THREAD)["rounds"]
+    [round_] = _rounds(seeded)
     assert round_["usage"] == {
         "requests": 3, "inputTokens": 2400, "outputTokens": 55, "cacheReadTokens": 1800, "cacheWriteTokens": 500,
         "elapsedMs": None, "firstTokenMs": None, "tps": None,
@@ -90,7 +103,7 @@ def test_a_round_with_its_records_reads_the_tables_not_the_archive(seeded: Path)
                              "sentEfforts": ["high"], "responded": ["served-x"]},
                usage_record={"runId": "run-1", "requests": 1, "inputTokens": 7, "outputTokens": 40, "cacheReadTokens": None,
                              "cacheWriteTokens": None, "elapsedMs": 3000, "firstTokenMs": 1000})
-    [round_] = load_thread(seeded, THREAD)["rounds"]
+    [round_] = _rounds(seeded)
     assert round_["usage"] == {"requests": 1, "inputTokens": 7, "outputTokens": 40, "cacheReadTokens": None, "cacheWriteTokens": None,
                                "elapsedMs": 3000, "firstTokenMs": 1000, "tps": 20.0}
     assert round_["model"] == {"source": "settings", "profileName": "botcf", "model": "model-a", "reasoningEffort": "high",
@@ -100,7 +113,7 @@ def test_a_round_with_its_records_reads_the_tables_not_the_archive(seeded: Path)
 def test_an_old_round_whose_archive_has_no_usage_or_model_name_draws_neither(seeded: Path) -> None:
     """服务商一次都没回用量（pydantic-ai 给的全 0、`details` 空）、回包没说模型名：两样都推不出来，`None`，不画 0、不编数。"""
     _old_round(seeded, "bare", [_response(None, "好", RequestUsage())])
-    [round_] = load_thread(seeded, THREAD)["rounds"]
+    [round_] = _rounds(seeded)
     assert (round_["usage"], round_["model"]) == (None, None)
 
 
@@ -112,7 +125,7 @@ def test_only_the_rounds_without_records_are_filled_from_their_archive(seeded: P
                              "responded": ["m"]},
                usage_record={"runId": "run-2", "requests": 1, "inputTokens": 1, "outputTokens": 1, "cacheReadTokens": None,
                              "cacheWriteTokens": None, "elapsedMs": 500, "firstTokenMs": None})
-    old, new = load_thread(seeded, THREAD)["rounds"]
+    old, new = _rounds(seeded)
     assert old["usage"]["inputTokens"] == 1000 and old["usage"]["elapsedMs"] is None
     assert old["model"]["responded"] == [{"name": "deepseek-flash", "requests": 1}]
     assert new["usage"]["inputTokens"] == 1 and new["usage"]["elapsedMs"] == 500
