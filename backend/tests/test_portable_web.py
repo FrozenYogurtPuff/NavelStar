@@ -59,7 +59,7 @@ def test_streamed_answer_works_through_the_api_prefix(seeded: Path, tmp_path: Pa
         "tools": [], "context": [], "forwardedProps": {"contextText": ""},
     }
     response = client.post(
-        "/api/agent/chat", headers={"x-agent-thread-id": "web-thread"},
+        "/api/agent/chat", headers={"content-type": "application/json", "x-agent-thread-id": "web-thread"},
         content=json.dumps(body, ensure_ascii=False).encode(),
     )
     assert response.status_code == 200

@@ -65,7 +65,7 @@ def _round(package: Path, run_id: str, forced: list[str] | None, user: str | Non
         return {"type": "http.request", "body": b"", "more_body": False}
 
     async def run() -> None:
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [], "query_string": b""}, receive)
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(package), thread_id=THREAD, now_time_id="t3",
                                                focus={"kind": "chapter", "id": "c3"})
         chunks = [chunk async for chunk in response.body_iterator]

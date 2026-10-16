@@ -115,7 +115,7 @@ def _round(package: Path, clock: Clock, run_id: str, words: str) -> str:
         return {"type": "http.request", "body": b"", "more_body": False}
 
     async def run() -> str:
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [], "query_string": b""}, receive)
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(package), thread_id=THREAD, now_time_id=None, focus={"kind": "work"})
         chunks = [chunk async for chunk in response.body_iterator]
         return "".join(c.decode() if isinstance(c, bytes) else c for c in chunks)

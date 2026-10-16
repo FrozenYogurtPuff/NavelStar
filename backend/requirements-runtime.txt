@@ -1,13 +1,15 @@
 # 运行 NavelStar 真正要的包（Windows 解压即用版照这个装进 runtime\python\Lib\site-packages）。
 # 不含测试和检查工具（pytest / ruff / mypy / httpx）；传递依赖交给 pip 解析。
 # 版本钉在 2026-09-29 开发机上验证过的那一组（CPython 3.11）。
+# 2026-10-16 为安全告警升 pydantic-ai-slim 2.34.0 → 2.56.0（GHSA-6fqq-452j-qhrp 等，要 ≥ 2.53.0）；它要的 openai ≥ 3.26.0、
+# anthropic ≥ 1.12.1 跟着升到当天最新，同开发机上测过的那一组；它从 2.47 起把 ag-ui-protocol 限在 < 1（锁文件里原来是 1.0.0）。
 fastapi==0.141.1
 starlette==1.6.0
 uvicorn==0.52.4
 pydantic==2.13.4
-pydantic-ai-slim[openai,ag-ui,anthropic]==2.34.0
-openai==3.5.0
+pydantic-ai-slim[openai,ag-ui,anthropic]==2.56.0
+openai==3.31.0
 # 服务商档案选 Anthropic 协议（Messages API）时走 pydantic-ai 的 AnthropicModel（2026-10-05）。
-anthropic==1.11.0
+anthropic==1.15.0
 # 后端直接 import 它（Anthropic 那条的超时、拉模型列表的客户端），原来只是 openai / anthropic 的传递依赖；版本照锁文件里那一个。
 httpx2==2.13.1

@@ -300,7 +300,7 @@ def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: 
     async def run() -> tuple[int, str]:
         from starlette.requests import Request
         request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                           "headers": [], "query_string": b""}, receive)
+                           "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(package), thread_id=thread_id,
                                                now_time_id=now_time_id, focus=focus if focus is not None else {})
         chunks: list[str] = []

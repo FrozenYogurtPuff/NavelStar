@@ -289,7 +289,7 @@ def test_dispatch_marks_the_round_running_while_it_streams_and_clears_it_after(
         return {"type": "http.request", "body": b"", "more_body": False}
 
     async def run() -> None:
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [], "query_string": b""}, receive)
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(seeded), thread_id="live", now_time_id="t3",
                                                focus={"kind": "chapter", "id": "c3"})
         _ = [chunk async for chunk in response.body_iterator]

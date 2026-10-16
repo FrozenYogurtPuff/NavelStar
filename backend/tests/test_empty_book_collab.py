@@ -231,7 +231,7 @@ def _instructions(messages: list[Any]) -> str:
 def _post(client: TestClient, thread_id: str, focus: dict[str, Any], text: str, context_text: str = "") -> None:
     response = client.post(
         "/agent/chat",
-        headers={"x-agent-thread-id": thread_id, "x-agent-focus": json.dumps(focus)},
+        headers={"content-type": "application/json", "x-agent-thread-id": thread_id, "x-agent-focus": json.dumps(focus)},
         content=json.dumps({
             "threadId": thread_id, "runId": f"run-{text}",
             "messages": [{"id": f"m-{text}", "role": "user", "content": text}],
@@ -318,7 +318,7 @@ def test_e2e_echo_model_reports_the_focus_the_backend_actually_framed(
     client = TestClient(create_app(empty_book))
     response = client.post(
         "/agent/chat",
-        headers={"x-agent-thread-id": "work~echo", "x-agent-focus": json.dumps(WORK_FOCUS)},
+        headers={"content-type": "application/json", "x-agent-thread-id": "work~echo", "x-agent-focus": json.dumps(WORK_FOCUS)},
         content=json.dumps({
             "threadId": "work~echo", "runId": "echo-1",
             "messages": [{"id": "m1", "role": "user", "content": "先理一理"}],

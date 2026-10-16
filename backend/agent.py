@@ -3001,6 +3001,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     mark_round_running(package, thread_id, round_id)
     try:
         with derived_from_item(derived_item_id):
+            # 不传 `allowed_content_types`：pydantic-ai 2.44 起默认只收 `application/json`、别的回 415，挡的是跨站页面能发的「简单请求」
+            # （对话 id 走查询参数就开得了一轮）。前端一律发 `application/json`（作者 10-16 升级依赖时留着它，见
+            # `test_a_chat_request_that_is_not_json_is_refused_before_the_model_is_asked`）。
             response = await adapter.dispatch_request(
                 filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
                 instructions=instructions, on_complete=on_complete, conversation_id=thread_id,

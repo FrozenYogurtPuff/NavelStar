@@ -45,7 +45,7 @@ def _system_text(package: Path, monkeypatch: pytest.MonkeyPatch, forwarded: dict
             await asyncio.sleep(3600)
             return {"type": "http.request", "body": b"", "more_body": False}
 
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [], "query_string": b""}, receive)
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(package), thread_id="direction-thread", now_time_id="t1", focus={})
         return "".join([chunk.decode() if isinstance(chunk, bytes) else chunk async for chunk in response.body_iterator])
 

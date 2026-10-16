@@ -58,7 +58,7 @@ async def _response(package: Path, run_id: str, user_message: str) -> Any:
         await asyncio.sleep(3600)
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [], "query_string": b""}, receive)
+    request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
     return await agent_module.dispatch(request, str(package), thread_id=THREAD, now_time_id="t1", focus={})
 
 

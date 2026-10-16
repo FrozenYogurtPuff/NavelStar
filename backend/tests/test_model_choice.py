@@ -119,7 +119,7 @@ def _dispatch(package: Path, run_id: str, forwarded: dict[str, Any]) -> tuple[in
 
     async def run() -> tuple[int, str]:
         from starlette.requests import Request
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [], "query_string": b""}, receive)
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(package), thread_id=THREAD, now_time_id="t1", focus={})
         iterator = getattr(response, "body_iterator", None)
         if iterator is None:
@@ -234,7 +234,7 @@ def test_the_empty_probe_still_checks_the_settings_model_first(seeded: Path, pro
 
         async def receive() -> dict[str, object]:
             return {"type": "http.request", "body": b"", "more_body": False}
-        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [], "query_string": b""}, receive)
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(seeded), thread_id=THREAD, now_time_id="t1", focus={})
         return response.status_code
 

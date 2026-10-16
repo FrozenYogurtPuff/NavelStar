@@ -800,7 +800,7 @@ async def test_cancelled_stream_persists_round_with_already_created_proposal(
 
     from starlette.requests import Request
     request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                       "headers": [], "query_string": b""}, receive)
+                       "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
     response = await agent_module.dispatch(
         request, str(seeded), thread_id="cancelled-round", now_time_id="t1", focus={},
     )
@@ -860,7 +860,7 @@ async def test_cancelled_stream_without_proposal_does_not_persist_empty_round(
 
     from starlette.requests import Request
     request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                       "headers": [], "query_string": b""}, receive)
+                       "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
     response = await agent_module.dispatch(
         request, str(seeded), thread_id="cancelled-empty", now_time_id="t1", focus={},
     )
@@ -1100,6 +1100,7 @@ def test_round_carries_its_own_focus(seeded: Path, monkeypatch) -> None:
     response = client.post(
         "/agent/chat",
         headers={
+            "content-type": "application/json",
             "x-agent-thread-id": "focus-per-round",
             "x-agent-focus": json.dumps({"kind": "chapter", "id": "c2"}),
         },
@@ -3236,7 +3237,7 @@ async def _capture_dispatch_messages(
 
     from starlette.requests import Request
     request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                       "headers": [], "query_string": b""}, receive)
+                       "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
     response = await agent_module.dispatch(
         request, str(package), thread_id=thread_id, now_time_id="t1", focus=focus,
     )
@@ -3494,7 +3495,7 @@ def test_dispatch_filters_client_system_and_developer_before_adapter(seeded: Pat
     async def run():
         from starlette.requests import Request
         request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                           "headers": [], "query_string": b""}, receive)
+                           "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(
             request, str(seeded), thread_id="direct-role-filter", now_time_id="t1", focus={}
         )
@@ -3548,7 +3549,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     async def run():
         from starlette.requests import Request
         request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
-                           "headers": [], "query_string": b""}, receive)
+                           "headers": [(b"content-type", b"application/json")], "query_string": b""}, receive)
         response = await agent_module.dispatch(request, str(seeded), thread_id="spy-thread",
                                                now_time_id="t1", focus={})
         if hasattr(response, "body_iterator"):
@@ -3585,6 +3586,36 @@ def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> 
     assert "messages must be a list" in response.json()["detail"]
 
 
+def test_a_chat_request_that_is_not_json_is_refused_before_the_model_is_asked(seeded: Path, monkeypatch) -> None:
+    """跨站页面能发的「简单请求」（`text/plain`、或者不写类型，不带自定义头，对话 id 走查询参数）开不了一轮：pydantic-ai 2.44 起
+    UI 适配器只收 `application/json`、别的回 415（作者 10-16 升级依赖时留着它）。不拦的话别的网页能替作者开一轮、花作者的额度，
+    `canDecide` 也是请求体里自己填的。前端一律发 `application/json`（`transport.ts`），同一份请求换成它就照常跑完。"""
+    asked: list[int] = []
+
+    async def stream(_messages: Any, _info: Any):
+        asked.append(1)
+        yield "好"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: FunctionModel(stream_function=stream))
+    client = TestClient(create_app(seeded))
+    body = json.dumps({
+        "threadId": "csrf", "runId": "csrf-run", "messages": [{"id": "csrf-msg", "role": "user", "content": "替作者开一轮"}],
+        "tools": [], "context": [], "forwardedProps": {"canDecide": True},
+    }, ensure_ascii=False).encode()
+    for headers in ({"content-type": "text/plain"}, {}):
+        response = client.post("/agent/chat?threadId=csrf", headers=headers, content=body)
+        assert response.status_code == 415, response.text
+    assert asked == []
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM round WHERE thread_id = 'csrf'").fetchone() == (0,)
+
+    response = client.post("/agent/chat?threadId=csrf", headers={"content-type": "application/json"}, content=body)
+    assert response.status_code == 200 and "RUN_FINISHED" in response.text, response.text
+    assert asked == [1]
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM round WHERE thread_id = 'csrf'").fetchone() == (1,)
+
+
 def test_changed_focus_reaches_stream_and_keeps_thread_history(seeded: Path, monkeypatch) -> None:
     package = seeded
     save_round(
@@ -3606,6 +3637,7 @@ def test_changed_focus_reaches_stream_and_keeps_thread_history(seeded: Path, mon
     response = client.post(
         "/agent/chat",
         headers={
+            "content-type": "application/json",
             "x-agent-thread-id": "t",
             "x-agent-focus": json.dumps({"kind": "chapter", "id": "c2"}),
         },
@@ -3632,7 +3664,7 @@ def test_matching_focus_header_is_used_for_the_existing_thread(seeded: Path, mon
     monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel())
     response = TestClient(create_app(seeded)).post(
         "/agent/chat?focus=%7B%22id%22%3A%22c2%22%7D",
-        headers={"x-agent-thread-id": "header-focus", "x-agent-focus": json.dumps({"id": "c1"})},
+        headers={"content-type": "application/json", "x-agent-thread-id": "header-focus", "x-agent-focus": json.dumps({"id": "c1"})},
         content=json.dumps({"threadId": "header-focus", "runId": "header-focus-run",
                            "messages": [{"id": "header-focus-msg", "role": "user", "content": "q2"}],
                            "tools": [], "context": [], "forwardedProps": {}}).encode(),
@@ -3644,7 +3676,7 @@ def test_now_time_header_reaches_a_real_read_tool(seeded: Path, monkeypatch) -> 
     monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["read_timeline"]))
     response = TestClient(create_app(seeded)).post(
         "/agent/chat?nowTimeId=t2",
-        headers={"x-agent-thread-id": "header-now", "x-agent-focus": "{}",
+        headers={"content-type": "application/json", "x-agent-thread-id": "header-now", "x-agent-focus": "{}",
                  "x-agent-now-time-id": "t1"},
         content=json.dumps({"threadId": "header-now", "runId": "header-now-run",
                            "messages": [{"id": "header-now-msg", "role": "user", "content": "找夜"}],
