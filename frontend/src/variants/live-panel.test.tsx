@@ -268,9 +268,10 @@ describe("live mode 进度面板", () => {
     await waitFor(() => expect(counts()).toBe("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0"));
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出 live mode" }));
     await waitFor(() => expect(capsule()).toBeNull());
-    // 剩下那一条找不到了（失败），不算待处理：胶囊条是第 1 种样子（什么都不画），卡上说这段对话里没有待处理的。~~卡的抬头「没有待处理的提议」~~
-    // （作者 10-14 / 10-15：卡的抬头只有「提议列表」和收起箭头）。
+    // 剩下那一条找不到了（失败），不算待处理：胶囊条是第 1 种样子（一行「目前无待处理」，作者 2026-10-16；~~什么都不画~~），卡上说这段对话里没有
+    // 待处理的。~~卡的抬头「没有待处理的提议」~~（作者 10-14 / 10-15：卡的抬头只有「提议列表」和收起箭头）。
     expect(document.querySelector("[data-live-bar]")).toHaveAttribute("data-live-bar", "none");
+    expect(document.querySelector("[data-live-bar]")?.textContent).toBe("目前无待处理");
     expect(panel().querySelector("[data-live-panel-idle]")?.textContent).toBe("这段对话里没有待处理的提议。");
     expect(screen.queryByRole("button", { name: "进入 live mode" })).toBeNull();
   });

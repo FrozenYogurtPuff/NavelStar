@@ -191,10 +191,10 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     await page.goto("/");
     const tag = { 创作: "write", 故事计划: "plan", 世界观: "world" }[surface];
 
-    // 第 1 种：这条对话一条待处理的都没有（还没打开哪一段对话）、也不在 live 里：这一段什么都不画、不上色。
+    // 第 1 种：这条对话一条待处理的都没有（还没打开哪一段对话）、也不在 live 里：一行淡字「目前无待处理」、不上色（作者 2026-10-16；~~这一段什么都不画~~）。
     await goTo(page, surface);
     await expect(bar(page)).toHaveAttribute("data-live-bar", "none");
-    await expect(bar(page)).toHaveText("");
+    await expect(bar(page)).toHaveText("目前无待处理");
     expect(await barColor(page)).toBe(CLEAR);
     // 副标题那一行常驻（创作页也在，作者 10-15）；胶囊条在这一行里、跟着右边那一格。
     expectFollowsRightCell(await measure(page), false);

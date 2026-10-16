@@ -24,7 +24,8 @@ import { useLiveDeckUi } from "./liveDeckUi";
 
 /**
  * live mode 的胶囊条：`TopBar` 底下副标题那一行里、右边那一格正上方的那一整段（`LiveBar`）。在 live 里时是 `live mode` · ‹ n/N › ·
- * 版 · ✓ ✓✓ ✕ 重新抽卡 / 撤销 · 退出，整段按状态上色；不在 live 里、有待处理的时候是「待处理 N 条」+ 进入钮；都没有就空着。
+ * 版 · ✓ ✓✓ ✕ 重新抽卡 / 撤销 · 退出，整段按状态上色；不在 live 里、有待处理的时候是「待处理 N 条」+ 进入钮；都没有（或者没进对话）是一行淡字
+ * 「目前无待处理」（作者 2026-10-16，~~都没有就空着~~）。
  *
  * 那枚胶囊最早的来历（prd「作者补答」）：「上面有个navigation的胶囊toast，在livemode的时候会显示，可以在这里点击前进后退，或者退出
  * livemode。」~~✎~~（作者 2026-10-11：「笔的icon改为重试的icon」，名字跟着卡上换成「重新抽卡」）。
@@ -61,7 +62,8 @@ import { useLiveDeckUi } from "./liveDeckUi";
  *
  * ## 四种样子
  *
- * 1. 这条对话一条待处理的都没有、也不在 live 里：这一段什么都不画、不上色；
+ * 1. 这条对话一条待处理的都没有、也不在 live 里（没进对话也算）：一行淡字「目前无待处理」，不上色、不描胶囊边、没有进入钮（作者 2026-10-16：
+ *    「没有待审阅提议或者没有进对话的时候，右上角那个胶囊条就显示类似目前无待处理啊之类的」；~~这一段什么都不画~~）；
  * 2. 不在 live 里、有待处理的：「待处理 N 条」+ 一颗「进入」图标钮，一颗描边的小胶囊，不铺底色；
  * 3. 在 live 里：**整段上色**，配色照抬头那一行那时的换色规矩（`headTone`：已采纳、已拒绝、失效、全部处理完各是自己那一档），只有一处不同——
  *    光标停在待处理那一条上时上金色那一档（`LIVE_ON_COLOR`，CONTROL 10-15 定），~~默认颜色、不跟着换~~；
@@ -316,7 +318,7 @@ function deckShape(deck: LiveDeckHandle | null): string {
 /**
  * 胶囊条（`TopBar` 底下副标题那一行里、右边那一格正上方那一段，见文件头「它摆在哪」）。四种样子：
  *
- * 1. 这条对话一条待处理的都没有、也不在 live 里：什么都不画、不上色（`data-live-bar="none"`）；
+ * 1. 这条对话一条待处理的都没有、也不在 live 里（没进对话也算）：一行淡字「目前无待处理」，不上色（`data-live-bar="none"`）；
  * 2. 不在 live 里、有待处理的：「待处理 N 条」+ 一颗「进入」图标钮（`liveEnter`），像在提醒你可以进（`"invite"`）；
  * 3. 在 live 里（点进入的，或者 AI 一轮提议顺势进来的）：**整段上色**（`liveBarColor`），里面是胶囊的全部按钮（`"live"`）；
  * 4. 退出：回到 2 或 1，颜色收回有个过渡（`prefers-reduced-motion` 时不动）。
@@ -393,7 +395,7 @@ export function LiveBar() {
         data-live-bar={pending > 0 ? "invite" : "none"}
         className={`${LIVE_BAR_CLASS} px-3`}
       >
-        {pending > 0 && (
+        {pending > 0 ? (
           /*
             第 2 种（作者 2026-10-15：「未进入 live mode 前，只要当前对话有未完成提议，胶囊部分即开始显示 待审阅xx条（或者现在提示的文案）字样，
             可以点击 进入 icon 按钮进入 livemode」）：文案照旧是「待处理 N 条」（`livePending`，和进入之后排进队列的同一份）。不铺底色——铺满
@@ -414,6 +416,16 @@ export function LiveBar() {
             >
               <Glyph name="enter" />
             </button>
+          </span>
+        ) : (
+          /*
+            第 1 种（作者 2026-10-16：「没有待审阅提议或者没有进对话的时候，右上角那个胶囊条就显示类似目前无待处理啊之类的」）：一行淡字，照作者的话
+            「目前无待处理」。和第 2 种一眼分得开：淡一档的字（`#a0958a`，同别处那几个淡标签）、不铺底、不描胶囊边、没有那个点、没有进入钮；不是按钮，
+            点了什么都不做、鼠标不变手形（`cursor-default`）。没进对话（`livePending` 是 0）也落在这一种。~~什么都不画~~：那一段空着，看不出是「没有」
+            还是「坏了」。
+          */
+          <span data-live-empty="" className="min-w-0 cursor-default select-none truncate whitespace-nowrap text-[12px] leading-5 text-[#a0958a]">
+            目前无待处理
           </span>
         )}
       </div>
