@@ -915,6 +915,9 @@ class AgentRoundUsage(ResponseModel):
 
     token 那四格 `null` = 不知道（服务商 / 中转没回），不是 0，界面上不画那一格。`elapsedMs` 从收到这一轮到存下；`firstTokenMs` 到模型吐出第一块，
     没吐过是 `null`。`tps` = 输出 token ÷ 出字那一段（首字到结束），不是 ÷ 总耗时；算不出是 `null`。
+
+    这张表出现之前的旧轮次（作者 10-16）：读的时候从存档推 token（`collab._archived_usage_view`），`elapsedMs` / `firstTokenMs` / `tps` 三格是 `null`
+    （存档里没有首字、起点），界面不画。
     """
 
     requests: int
@@ -922,7 +925,7 @@ class AgentRoundUsage(ResponseModel):
     output_tokens: int | None
     cache_read_tokens: int | None
     cache_write_tokens: int | None
-    elapsed_ms: int
+    elapsed_ms: int | None
     first_token_ms: int | None
     tps: float | None
 
@@ -937,11 +940,12 @@ class AgentRespondedModel(ResponseModel):
 class AgentRoundModel(ResponseModel):
     """这一轮选的哪个模型、真用的哪个（`collab.round_model`，作者 2026-10-15：气泡右上角那一格）。
 
-    `source`：`request`（这一轮请求里带了作者在界面上选的那一个）/ `settings`（没带，读的设置）。`model` / `reasoningEffort` 是选的那一个、
+    `source`：`request`（这一轮请求里带了作者在界面上选的那一个）/ `settings`（没带，读的设置）/ `archive`（这张表出现之前的旧轮次，读的时候从
+    存档推的回包模型名，`collab._archived_model_view`；选的哪个、思考深度都不知道，`model` / `reasoningEffort` 是 `null`、`sentEfforts` 是空的）。`model` / `reasoningEffort` 是选的那一个、
     照合同要发的那一档；`sentEfforts` 是每一次请求真发出去的那一档（服务商退过档的是退之后的，整格不发是 `null`）；`responded` 按用了几次排。
     """
 
-    source: Literal["request", "settings"]
+    source: Literal["request", "settings", "archive"]
     profile_name: str | None
     model: str | None
     reasoning_effort: str | None
@@ -973,7 +977,8 @@ class AgentRound(ResponseModel):
     # 这一轮没有好好说完（作者 2026-10-15 停止回复）：`stopped` 作者点了停止（连接断了），`failed` 流到半路出错；跑完的轮、这一格出现
     # 之前的旧轮是 `null`。气泡上「已停止」读它。
     ended: Literal["stopped", "failed"] | None
-    # 用了多少、用的哪个模型（作者 2026-10-15）：这两样记下来之前的旧轮是 `null`，气泡上整行不画、右上角不画。
+    # 用了多少、用的哪个模型（作者 2026-10-15）：这两样记下来之前的旧轮从存档推（作者 10-16，不写回库）；存档里也推不出来的是 `null`，
+    # 气泡上整行不画、右上角不画。
     usage: AgentRoundUsage | None
     model: AgentRoundModel | None
 

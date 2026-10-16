@@ -4,18 +4,19 @@ import { EFFORT_LABELS } from "../settings/panel";
  * 每一轮用了多少、用的哪个模型（作者 2026-10-15：「在 ai 对话每一轮的回复气泡中，右上侧标注使用的模型。气泡最下侧显示使用的↑ ↓ token 数量、
  * 缓存、耗时、TPS等信息。」）。数是后端记的（`collab.round_usage` / `round_model`），这里只认格子、定写法。
  *
- * **不知道就是 `null`，不画那一格，不写 0**：服务商 / 中转没回的格子后端就记成 `null`（`agent.round_usage`）。这一单之前的老轮次两样都没有，
- * 整行不画、右上角不画。
+ * **不知道就是 `null`，不画那一格，不写 0**：服务商 / 中转没回的格子后端就记成 `null`（`agent.round_usage`）。这一单之前的老轮次后端读的时候
+ * 从存档推（作者 10-16，`collab._archived_usage_view` / `_archived_model_view`）：token 和回包里说的模型名有，耗时、首字、TPS 是 `null`（存档里没有
+ * 首字、起点），那几格不画；存档里也推不出来的两样都是 `null`，整行不画、右上角不画。
  */
 
-/** 这一轮用了多少（`AgentRoundUsage`）。`tps` 后端算好：输出 token ÷ 出字那一段（首字到结束），不是 ÷ 总耗时。 */
+/** 这一轮用了多少（`AgentRoundUsage`）。`tps` 后端算好：输出 token ÷ 出字那一段（首字到结束），不是 ÷ 总耗时。`elapsedMs` 只有从存档推的老轮次是 `null`。 */
 export type RoundUsage = {
   readonly requests: number;
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
   readonly cacheReadTokens: number | null;
   readonly cacheWriteTokens: number | null;
-  readonly elapsedMs: number;
+  readonly elapsedMs: number | null;
   readonly firstTokenMs: number | null;
   readonly tps: number | null;
 };
@@ -33,23 +34,27 @@ export type RoundMeta = { readonly usage: RoundUsage | null; readonly model: Rou
 
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
-/** 服务端那一份 `usage`。形状不对（缺了耗时、不是对象）当没有：整行不画，不画一行编出来的数。 */
+/**
+ * 服务端那一份 `usage`。形状不对（缺了 `requests`、不是对象）当没有：整行不画，不画一行编出来的数。耗时不知道（从存档推的老轮次）照收、那一格不画；
+ * 耗时、四样 token 一样都不知道就没有可画的，也当没有。
+ */
 export function parseRoundUsage(value: unknown): RoundUsage | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
-  const elapsedMs = count(record.elapsedMs);
   const requests = count(record.requests);
-  if (elapsedMs === null || requests === null) return null;
-  return {
+  if (requests === null) return null;
+  const usage: RoundUsage = {
     requests,
     inputTokens: count(record.inputTokens),
     outputTokens: count(record.outputTokens),
     cacheReadTokens: count(record.cacheReadTokens),
     cacheWriteTokens: count(record.cacheWriteTokens),
-    elapsedMs,
+    elapsedMs: count(record.elapsedMs),
     firstTokenMs: count(record.firstTokenMs),
     tps: count(record.tps),
   };
+  const known = [usage.elapsedMs, usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens];
+  return known.every((one) => one === null) ? null : usage;
 }
 
 /** 服务端那一份 `model`。形状不对当没有：右上角不画。 */
@@ -102,7 +107,7 @@ export function formatTps(value: number): string {
 /** 底下那一行的一格。`title` 是指上去才看得见的那一句（全数、首字）。 */
 export type UsageCell = { readonly key: "input" | "output" | "cache" | "elapsed" | "tps"; readonly text: string; readonly title: string };
 
-/** 底下那一行：↑ 输入 · ↓ 输出 · 缓存（读 / 写）· 耗时 · TPS。不知道的格子不画；缓存读写都不知道就整格不画。 */
+/** 底下那一行：↑ 输入 · ↓ 输出 · 缓存（读 / 写）· 耗时 · TPS。不知道的格子不画（耗时也是：从存档推的老轮次没有）；缓存读写都不知道就整格不画。 */
 export function usageCells(usage: RoundUsage): UsageCell[] {
   const cells: UsageCell[] = [];
   if (usage.inputTokens !== null) {
@@ -122,14 +127,16 @@ export function usageCells(usage: RoundUsage): UsageCell[] {
     ].filter((one): one is string => one !== null);
     cells.push({ key: "cache", text: `缓存 ${cache.join(" / ")}`, title: titles.join("，") });
   }
-  cells.push({
-    key: "elapsed",
-    text: formatDuration(usage.elapsedMs),
-    title:
-      usage.firstTokenMs === null
-        ? `这一轮从发出到结束 ${formatDuration(usage.elapsedMs)}`
-        : `这一轮从发出到结束 ${formatDuration(usage.elapsedMs)}，首字 ${formatDuration(usage.firstTokenMs)}`,
-  });
+  if (usage.elapsedMs !== null) {
+    cells.push({
+      key: "elapsed",
+      text: formatDuration(usage.elapsedMs),
+      title:
+        usage.firstTokenMs === null
+          ? `这一轮从发出到结束 ${formatDuration(usage.elapsedMs)}`
+          : `这一轮从发出到结束 ${formatDuration(usage.elapsedMs)}，首字 ${formatDuration(usage.firstTokenMs)}`,
+    });
+  }
   if (usage.tps !== null) {
     cells.push({ key: "tps", text: formatTps(usage.tps), title: "输出 token ÷ 从首字到结束的时间" });
   }

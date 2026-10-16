@@ -361,6 +361,23 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
     expect(parsed.rounds.map((round) => round.model)).toEqual([MODEL, null, null]);
   });
 
+  it("库里读回来的老轮次（作者 10-16，后端从存档推的）：模型只有回包里说的、耗时 / TPS 是 `null`，照收", () => {
+    const parsed = parseStoredThread({
+      rounds: [{
+        id: "r1", userMessage: "问", assistantText: "答",
+        usage: { requests: 3, inputTokens: 2400, outputTokens: 55, cacheReadTokens: 1800, cacheWriteTokens: 500, elapsedMs: null, firstTokenMs: null, tps: null },
+        model: { source: "archive", profileName: null, model: null, reasoningEffort: null, sentEfforts: [],
+                 responded: [{ name: "deepseek-flash", requests: 2 }, { name: "claude-opus-5-5", requests: 1 }] },
+      }],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    const [round] = parsed.rounds;
+    expect(round.usage).toEqual({ requests: 3, inputTokens: 2400, outputTokens: 55, cacheReadTokens: 1800, cacheWriteTokens: 500, elapsedMs: null, firstTokenMs: null, tps: null });
+    expect(round.model).toEqual({ model: null, reasoningEffort: null, sentEfforts: [],
+                                  responded: [{ name: "deepseek-flash", requests: 2 }, { name: "claude-opus-5-5", requests: 1 }] });
+  });
+
   it("本次会话里的：按发送顺序配回这一轮回完后要回来的那一份；还没要回来（`null`、少于轮数）是 `null`", () => {
     const rounds = buildRounds(
       [user("一"), assistant([text("甲")]), user("二"), assistant([text("乙")]), user("三")],

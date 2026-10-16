@@ -102,10 +102,27 @@ describe("右上角那一格", () => {
 });
 
 describe("认回包", () => {
-  it("缺了耗时、不是对象：当没有（整行不画），不编数", () => {
+  it("不是对象、缺了 requests、一格都不知道（耗时也不知道）：当没有（整行不画），不编数", () => {
     expect(parseRoundUsage(null)).toBeNull();
     expect(parseRoundUsage({ requests: 1 })).toBeNull();
+    expect(parseRoundUsage({ ...USAGE, requests: undefined })).toBeNull();
     expect(parseRoundUsage({ ...USAGE, inputTokens: "1200" })?.inputTokens).toBeNull();
+  });
+
+  it("从存档推的老轮次（作者 10-16）：耗时、首字、TPS 是 null 照收，底下只剩 ↑ ↓ 缓存，不画耗时、TPS，不写 0 / NaN", () => {
+    const archived = parseRoundUsage({
+      requests: 3, inputTokens: 2400, outputTokens: 55, cacheReadTokens: 1800, cacheWriteTokens: 500,
+      elapsedMs: null, firstTokenMs: null, tps: null,
+    });
+    expect(archived).toEqual({
+      requests: 3, inputTokens: 2400, outputTokens: 55, cacheReadTokens: 1800, cacheWriteTokens: 500,
+      elapsedMs: null, firstTokenMs: null, tps: null,
+    });
+    if (archived === null) return;
+    const cells = usageCells(archived);
+    expect(cells.map((cell) => cell.key)).toEqual(["input", "output", "cache"]);
+    expect(cells.map((cell) => cell.text)).toEqual(["↑ 2.4k", "↓ 55", "缓存 读 1.8k / 写 500"]);
+    expect(cells.some((cell) => /NaN|undefined/.test(cell.text + cell.title))).toBe(false);
   });
 
   it("按 runId 要回来的那一份：两样各认各的", () => {

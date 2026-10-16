@@ -1491,7 +1491,20 @@ describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
     expect(tag?.parentElement?.contains(screen.getByRole("tablist"))).toBe(true);
   });
 
-  it("老轮次（没有这两样）：右上角、最下面那一行都不画", () => {
+  it("从存档推的老轮次（作者 10-16）：右上角是回包里说的模型名，最下面一行只有 ↑ ↓ 缓存，没有耗时、TPS，不写 0 / NaN", () => {
+    const archivedUsage = { requests: 3, inputTokens: 2_400, outputTokens: 55, cacheReadTokens: 1_800, cacheWriteTokens: 500, elapsedMs: null, firstTokenMs: null, tps: null };
+    const archivedModel = { model: null, reasoningEffort: null, sentEfforts: [],
+                            responded: [{ name: "deepseek-flash", requests: 2 }, { name: "claude-opus-5-5", requests: 1 }] };
+    const { container } = renderRound(makeRound([text("答")], { usage: archivedUsage, model: archivedModel }));
+    expect(container.querySelector("[data-round-model]")?.textContent).toBe("deepseek-flash、claude-opus-5-5");
+    const cells = [...container.querySelectorAll("[data-round-usage] [data-usage-cell]")].map((one) => one.textContent);
+    expect(cells).toEqual(["↑ 2.4k", "↓ 55", "缓存 读 1.8k / 写 500"]);
+    expect(container.querySelector('[data-usage-cell="elapsed"]')).toBeNull();
+    expect(container.querySelector('[data-usage-cell="tps"]')).toBeNull();
+    expect(container.querySelector("[data-round-usage]")?.textContent).not.toMatch(/NaN|undefined/);
+  });
+
+  it("这两样都没有（存档里也推不出来的老轮次）：右上角、最下面那一行都不画", () => {
     const { container } = renderRound(makeRound([text("答")]));
     expect(container.querySelector("[data-round-model]")).toBeNull();
     expect(container.querySelector("[data-round-usage]")).toBeNull();

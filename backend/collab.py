@@ -262,8 +262,105 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
             for row in rows]
 
 
+# 读命中数时 pydantic-ai 没映射的那几个名字，按先后取第一个有的（`details` 里那份由 `settings._with_cache_usage` 从原始用量补齐，嵌着的
+# 用点连名字）：DeepSeek 的顶层 `prompt_cache_hit_tokens`；Anthropic 原生的 `cache_read_input_tokens`——中转原样转回来时在顶层，有的
+# 塞进 `prompt_tokens_details` 里。
+CACHE_HIT_FIELDS = ("prompt_cache_hit_tokens", "cache_read_input_tokens", "prompt_tokens_details.cache_read_input_tokens")
+
+# 一轮的用量（`round_usage`，作者 2026-10-15：「气泡最下侧显示使用的↑ ↓ token 数量、缓存、耗时、TPS等信息」）里缓存读 / 写那两格
+# 「服务商回没回」认这几个原始名字（`details` 里那份，`settings._with_cache_usage` / pydantic-ai 补进去的）：回了，哪怕是 0，就是知道；一个都没有、
+# pydantic-ai 映射出来的那一格也是 0，就是不知道。读：OpenAI 的 `prompt_tokens_details.cached_tokens` + `CACHE_HIT_FIELDS`；写：Anthropic 的
+# `cache_creation_input_tokens`（原生，或中转原样转回来在顶层 / 塞进 `prompt_tokens_details`）。OpenAI 不回写缓存，那一格就是不知道。
+_READ_FIELDS = ("prompt_tokens_details.cached_tokens", *CACHE_HIT_FIELDS)
+_WRITE_FIELDS = ("cache_creation_input_tokens", "prompt_tokens_details.cache_creation_input_tokens")
+
+
+def _reported(mapped: int, details: dict[str, Any], names: tuple[str, ...]) -> int | None:
+    """一次请求里缓存读 / 写那一格：pydantic-ai 映射出来的不是 0 就是它；否则看 `details` 里有没有那几个原始名字（有就是回了，取第一个）；
+    都没有是 `None`（不知道）。"""
+    if mapped:
+        return mapped
+    for name in names:
+        value = details.get(name)
+        if isinstance(value, int):
+            return value
+    return None
+
+
+def round_token_usage(messages: list[Any]) -> dict[str, Any]:
+    """这一轮用了多少 token：`round_usage` 里和计时无关的那几格。新轮次存进库（`agent.round_usage` 加上耗时、首字）、旧轮次读的时候从存档推
+    （`load_thread`）都是这一份，口径只有一处。
+
+    - `requests`：这一轮的模型回复有几条（一次请求一条；停掉时说到一半的那一条也算）。
+    - 四样 token 是几次请求**加总**，每一格只加「这一次回了」的；一次都没回是 `None`（不知道），不是 0。「回了用量」认法：输入、输出有一个不是 0，
+      或者 `details` 里有东西——服务商不回用量时 pydantic-ai 给的是全 0、`details` 空（停掉时说到一半的那一次，OpenAI 的用量在最后一块，也是这样）。
+    """
+    from pydantic_ai.messages import ModelResponse
+
+    totals: dict[str, int | None] = {"inputTokens": None, "outputTokens": None, "cacheReadTokens": None, "cacheWriteTokens": None}
+
+    def add(name: str, value: int | None) -> None:
+        if value is not None:
+            totals[name] = (totals[name] or 0) + value
+
+    responses = [message for message in messages if isinstance(message, ModelResponse)]
+    for response in responses:
+        usage = response.usage
+        details = dict(getattr(usage, "details", None) or {})
+        if not (usage.input_tokens or usage.output_tokens or details):
+            continue
+        add("inputTokens", int(usage.input_tokens or 0))
+        add("outputTokens", int(usage.output_tokens or 0))
+        add("cacheReadTokens", _reported(int(usage.cache_read_tokens or 0), details, _READ_FIELDS))
+        add("cacheWriteTokens", _reported(int(usage.cache_write_tokens or 0), details, _WRITE_FIELDS))
+    return {"requests": len(responses), **totals}
+
+
+def responded_models(messages: list[Any]) -> list[str]:
+    """服务商回包里说的模型名，这一轮一次请求一个、按先后（pydantic-ai 的 `ModelResponse.model_name` 就是回包里那个 `model`）。没说的不记。
+    新轮次记进 `round_model.responded_json`、旧轮次从存档推（`load_thread`）都是这一份。"""
+    return [message.model_name for message in messages
+            if getattr(message, "kind", None) == "response" and isinstance(getattr(message, "model_name", None), str)
+            and message.model_name]
+
+
+def _responded_view(names: list[str]) -> list[dict[str, Any]]:
+    """`responded` 那一格：每个模型名用了几次，**按次数排**，次数一样按先出现的先。"""
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+    # `sorted` 是稳定的：次数一样的照 `counts` 里的先后（先出现的先）。
+    return [{"name": name, "requests": counts[name]} for name in sorted(counts, key=lambda name: -counts[name])]
+
+
+def _archived_usage_view(messages: list[Any]) -> dict[str, Any] | None:
+    """没有 `round_usage` 那一行的旧轮次（这张表 10-15 才有，作者那之前的对话都没记，作者 10-16：「为什么现在的 5174，对话里还是没有显示模型、
+    tps 数据信息等？？」）：读的时候从这一轮存下的消息推 token（`round_token_usage`，和新轮次一个口径），**不写回库**。
+
+    耗时、首字、TPS 不推：存档里只有每条回复的 `timestamp`，不是首字、也不是这一轮从哪一刻算起，推出来是错的数——三格 `None`，界面不画。
+    四样 token 一样都不知道（服务商一次都没回用量）就没有可画的：`None`，整行不画。
+    """
+    tokens = round_token_usage(messages)
+    if all(tokens[name] is None for name in ("inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens")):
+        return None
+    return {**tokens, "elapsedMs": None, "firstTokenMs": None, "tps": None}
+
+
+def _archived_model_view(messages: list[Any]) -> dict[str, Any] | None:
+    """没有 `round_model` 那一行的旧轮次：读的时候从存档推回包里说的模型名（`responded_models`，和新轮次一个口径），**不写回库**。
+
+    存档里没有作者当时选的哪个档案、哪个模型、思考深度发的哪一档：`source` 记 `archive`，那几格空着（右上角只写回包里说的模型名，降档那一段不画）。
+    `profileName` 不拿回包里的 `provider_name` 顶：那是协议名（openai / anthropic），不是作者起的档案名。回包一个模型名都没说：`None`，右上角不画。
+    """
+    names = responded_models(messages)
+    if not names:
+        return None
+    return {"source": "archive", "profileName": None, "model": None, "reasoningEffort": None, "sentEfforts": [],
+            "responded": _responded_view(names)}
+
+
 def _usage_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
-    """这一轮用了多少（`round_usage`），给气泡最下面那一行（作者 2026-10-15）。这一张出现之前的旧轮没有这一行：`None`，整行不画。
+    """这一轮用了多少（`round_usage`），给气泡最下面那一行（作者 2026-10-15）。这一张出现之前的旧轮没有这一行：`None`（`load_thread` 再从存档推，`_archived_usage_view`）。
 
     token 那四格 `None` = 不知道（服务商没回），照原样给，不补 0。`tps` 在这里算、只算这一处：**输出 token ÷ 出字那一段**（从首字到这一轮存下），
     不是 ÷ 总耗时——等模型开口的那一段（排队、读上下文）不算进生成速度。输出不知道、没吐过字、出字那一段是 0 的，`None`。
@@ -290,7 +387,7 @@ def _usage_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | Non
 
 
 def _model_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
-    """这一轮选的哪个模型、真用的哪个（`round_model`，model-switch 那一单记的），给气泡右上角那一格（作者 2026-10-15）。旧轮没有：`None`。
+    """这一轮选的哪个模型、真用的哪个（`round_model`，model-switch 那一单记的），给气泡右上角那一格（作者 2026-10-15）。旧轮没有：`None`（`load_thread` 再从存档推，`_archived_model_view`）。
 
     `responded`：服务商回包里说的模型名，**按用了几次排**（一轮里几次请求、用到不止一个时都列），次数一样按先出现的先。`sentEfforts`：每一次请求
     真发出去的那一档（被服务商退过档的是退之后的，整格不发是 `null`），按先后。
@@ -301,17 +398,13 @@ def _model_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | Non
     ).fetchone()
     if row is None:
         return None
-    counts: dict[str, int] = {}
-    for name in json.loads(row["responded_json"]):
-        counts[name] = counts.get(name, 0) + 1
     return {
         "source": row["source"],
         "profileName": row["profile_name"],
         "model": row["model"],
         "reasoningEffort": row["reasoning_effort"],
         "sentEfforts": json.loads(row["sent_efforts_json"]),
-        # `sorted` 是稳定的：次数一样的照 `counts` 里的先后（先出现的先）。
-        "responded": [{"name": name, "requests": counts[name]} for name in sorted(counts, key=lambda name: -counts[name])],
+        "responded": _responded_view(json.loads(row["responded_json"])),
     }
 
 
@@ -385,6 +478,14 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                         for tool in table_tools
                     ]
                 tools, assistant_text = _segments_projections(segments)
+                # 用了多少、用的哪个模型（作者 2026-10-15）：表里有那一行的以表为准；这两张表出现之前的旧轮没有，读的时候从这一轮存下的消息推
+                # （`_archived_usage_view` / `_archived_model_view`，不写回库）。存档读不出来的轮次不推。
+                usage = _usage_view(conn, row["id"])
+                model = _model_view(conn, row["id"])
+                if (usage is None or model is None) and not assistant_text_unavailable:
+                    archived = _decode_messages(row["messages_json"])
+                    usage = usage if usage is not None else _archived_usage_view(archived)
+                    model = model if model is not None else _archived_model_view(archived)
                 result.append({
                     "id": row["id"],
                     "createdAt": row["created_at"],
@@ -403,9 +504,9 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     },
                     # 这一轮没有好好说完：stopped（作者停掉）/ failed（半路出错）；跑完的轮、这一格出现之前的旧轮是 `None`。
                     "ended": None if ended is None else ended["ended"],
-                    # 用了多少、用的哪个模型（作者 2026-10-15）；这两张表出现之前的旧轮是 `None`，气泡上不画。
-                    "usage": _usage_view(conn, row["id"]),
-                    "model": _model_view(conn, row["id"]),
+                    # 推不出来的（存档里一个用量、一个模型名都没有）是 `None`，气泡上不画。
+                    "usage": usage,
+                    "model": model,
                 })
         except InvalidCollaborationHistoryError:
             raise

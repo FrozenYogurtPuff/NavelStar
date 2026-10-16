@@ -127,10 +127,13 @@ from .change_set import (
     validate_derived_from_item,
 )
 from .collab import (
+    CACHE_HIT_FIELDS,
     append_round_tool_call,
     clear_round_running,
     load_history,
     mark_round_running,
+    responded_models,
+    round_token_usage,
     running_rounds,
     save_round,
     thread_has_tool_call,
@@ -2152,12 +2155,6 @@ def _agent_choice(raw_body: bytes) -> dict[str, Any] | None:
     return {"model": model, "reasoningEffort": effort}
 
 
-def _responded_models(messages: list[Any]) -> list[str]:
-    """服务商回包里说的模型名，这一轮一次请求一个、按先后（pydantic-ai 的 `ModelResponse.model_name` 就是回包里那个 `model`）。没说的不记。"""
-    return [message.model_name for message in messages
-            if getattr(message, "kind", None) == "response" and isinstance(getattr(message, "model_name", None), str)
-            and message.model_name]
-
 def _derived_from_item_id(payload: dict[str, Any]) -> str | None:
     forwarded = payload.get("forwardedProps")
     if not isinstance(forwarded, dict) or "derivedFromItemId" not in forwarded:
@@ -2607,20 +2604,14 @@ def chat_model_settings(package: str | None, cache_key: str | None = None, choic
 _USAGE_LOG = logging.getLogger("uvicorn.error")
 
 
-# 读命中数时 pydantic-ai 没映射的那几个名字，按先后取第一个有的（`details` 里那份由 `settings._with_cache_usage` 从原始用量补齐，嵌着的
-# 用点连名字）：DeepSeek 的顶层 `prompt_cache_hit_tokens`；Anthropic 原生的 `cache_read_input_tokens`——中转原样转回来时在顶层，有的
-# 塞进 `prompt_tokens_details` 里。
-_HIT_FIELDS = ("prompt_cache_hit_tokens", "cache_read_input_tokens", "prompt_tokens_details.cache_read_input_tokens")
-
-
 def _cache_hit_tokens(usage: Any) -> int:
     """命中缓存的输入 token。pydantic-ai 认得的（OpenAI 那种 `prompt_tokens_details.cached_tokens`）在 `cache_read_tokens` 里；没有就按
-    `_HIT_FIELDS` 从 `details` 里取。"""
+    `collab.CACHE_HIT_FIELDS` 从 `details` 里取。"""
     read = int(getattr(usage, "cache_read_tokens", 0) or 0)
     if read:
         return read
     details = getattr(usage, "details", None) or {}
-    for name in _HIT_FIELDS:
+    for name in CACHE_HIT_FIELDS:
         hit = details.get(name)
         if isinstance(hit, int) and hit:
             return hit
@@ -2637,60 +2628,19 @@ def _cache_fields(responses: list[Any]) -> str:
     return " ".join(f"{name}={value}" for name, value in sorted(totals.items())) or "none"
 
 
-# 一轮的用量记进库（`collab.round_usage`，作者 2026-10-15：「气泡最下侧显示使用的↑ ↓ token 数量、缓存、耗时、TPS等信息」）时，缓存读 / 写那两格
-# 「服务商回没回」认这几个原始名字（`details` 里那份，`settings._with_cache_usage` / pydantic-ai 补进去的）：回了，哪怕是 0，就是知道；一个都没有、
-# pydantic-ai 映射出来的那一格也是 0，就是不知道。读：OpenAI 的 `prompt_tokens_details.cached_tokens` + `_HIT_FIELDS`；写：Anthropic 的
-# `cache_creation_input_tokens`（原生，或中转原样转回来在顶层 / 塞进 `prompt_tokens_details`）。OpenAI 不回写缓存，那一格就是不知道。
-_READ_FIELDS = ("prompt_tokens_details.cached_tokens", *_HIT_FIELDS)
-_WRITE_FIELDS = ("cache_creation_input_tokens", "prompt_tokens_details.cache_creation_input_tokens")
-
-
 def _clock() -> float:
     """这一轮计时用的钟（秒，单调）。测试换成假钟，好让「首字」「结束」落在给定的时刻上。"""
     return time.monotonic()
 
 
-def _reported(mapped: int, details: dict[str, Any], names: tuple[str, ...]) -> int | None:
-    """一次请求里缓存读 / 写那一格：pydantic-ai 映射出来的不是 0 就是它；否则看 `details` 里有没有那几个原始名字（有就是回了，取第一个）；
-    都没有是 `None`（不知道）。"""
-    if mapped:
-        return mapped
-    for name in names:
-        value = details.get(name)
-        if isinstance(value, int):
-            return value
-    return None
-
-
 def round_usage(messages: list[Any], *, started: float, first_output: float | None, ended: float) -> dict[str, Any]:
     """这一轮用了多少，进 `collab.round_usage`。
 
-    - `requests`：这一轮的模型回复有几条（一次请求一条；停掉时说到一半的那一条也算）。
-    - 四样 token 是几次请求**加总**，每一格只加「这一次回了」的；一次都没回是 `None`（不知道），不是 0。「回了用量」认法：输入、输出有一个不是 0，
-      或者 `details` 里有东西——服务商不回用量时 pydantic-ai 给的是全 0、`details` 空（停掉时说到一半的那一次，OpenAI 的用量在最后一块，也是这样）。
+    - `requests` 和四样 token：`collab.round_token_usage`（旧轮次读的时候从存档推也是它，口径一处）。
     - `elapsedMs`：从收到这一轮（`started`）到存下这一轮（`ended`）；`firstTokenMs`：到模型吐出第一块（`first_output`），一块都没吐是 `None`。
     """
-    from pydantic_ai.messages import ModelResponse
-
-    totals: dict[str, int | None] = {"inputTokens": None, "outputTokens": None, "cacheReadTokens": None, "cacheWriteTokens": None}
-
-    def add(name: str, value: int | None) -> None:
-        if value is not None:
-            totals[name] = (totals[name] or 0) + value
-
-    responses = [message for message in messages if isinstance(message, ModelResponse)]
-    for response in responses:
-        usage = response.usage
-        details = dict(getattr(usage, "details", None) or {})
-        if not (usage.input_tokens or usage.output_tokens or details):
-            continue
-        add("inputTokens", int(usage.input_tokens or 0))
-        add("outputTokens", int(usage.output_tokens or 0))
-        add("cacheReadTokens", _reported(int(usage.cache_read_tokens or 0), details, _READ_FIELDS))
-        add("cacheWriteTokens", _reported(int(usage.cache_write_tokens or 0), details, _WRITE_FIELDS))
     return {
-        "requests": len(responses),
-        **totals,
+        **round_token_usage(messages),
         "elapsedMs": round((ended - started) * 1000),
         "firstTokenMs": None if first_output is None else round((first_output - started) * 1000),
     }
@@ -2973,7 +2923,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                    forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills],
                    quote=quote, ended=ended,
                    # 这一轮真用的模型（作者 2026-10-15）：选的哪一个、每一次请求真发出去的那一档思考深度、服务商回包里说的模型名。
-                   model_record={**selection, "sentEfforts": sent_efforts(model), "responded": _responded_models(messages)},
+                   model_record={**selection, "sentEfforts": sent_efforts(model), "responded": responded_models(messages)},
                    # 这一轮用了多少、花了多久（作者 2026-10-15）：停掉、出错的轮照样记到停下这一刻。
                    usage_record={"runId": request_run_id,
                                  **round_usage(messages, started=started, first_output=first_output[0] if first_output else None,

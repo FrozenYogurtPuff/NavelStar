@@ -558,7 +558,7 @@ export function CollabRound({
       />
       {/*
         右上角是这一轮用的模型（作者 2026-10-15：「在 ai 对话每一轮的回复气泡中，右上侧标注使用的模型」，`roundUsage.ts` 的 `modelLabel`）：和页签
-        同一行、靠右；没有页签（没有过程）就单起一行靠右。老轮次没有这一格，不画。
+        同一行、靠右；没有页签（没有过程）就单起一行靠右。老轮次是后端从存档推的回包模型名（作者 10-16）；推不出来就没有这一格，不画。
       */}
       {hasProcess ? (
         <div className="mt-3 flex items-end justify-between gap-3 border-b border-[#efe8de]">
@@ -633,7 +633,8 @@ function ModelTag({ text }: { text: string }) {
 
 /**
  * 最下面那一行（作者 2026-10-15：「气泡最下侧显示使用的↑ ↓ token 数量、缓存、耗时、TPS等信息」）：↑ 输入 · ↓ 输出 · 缓存（读 / 写）· 耗时 ·
- * TPS。不知道的格子不画（`usageCells`）；指上去看全数、首字。这一轮还在跑时不画（数还没定）；老轮次没有这一行。
+ * TPS。不知道的格子不画（`usageCells`）；指上去看全数、首字。这一轮还在跑时不画（数还没定）；老轮次是后端从存档推的 token（作者 10-16），
+ * 没有耗时、TPS 那两格；推不出来就没有这一行。
  */
 function UsageLine({ usage }: { usage: RoundUsage }) {
   const cells = usageCells(usage);

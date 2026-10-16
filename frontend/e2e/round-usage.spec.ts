@@ -14,7 +14,8 @@ import { startSampleWorld, type World } from "./lib/world";
  *
  * - 本次会话里刚回完的那一轮：前端按发出去时的 runId 去要（`GET …/runs/{runId}/meta`），右上角、底下那一行出来；
  * - 刷新、从目录点回来：库里读回来的那一路，照旧；
- * - 中转不回用量：只剩耗时，不写 0；老记录（删掉那一轮的两行记录）不画；作者停掉的那一轮照样有耗时。
+ * - 中转不回用量：只剩耗时，不写 0；老记录（删掉那一轮的两行记录）从存档推（作者 10-16）：回包里说的模型名和 ↑ ↓ 缓存，没有耗时、TPS；作者停掉的
+ *   那一轮照样有耗时。
  */
 
 const MODELS = ["model-a"];
@@ -156,14 +157,24 @@ test("中转不回用量：底下那一行只剩耗时，↑ ↓ 缓存 TPS 都�
   expect([saved.input, saved.output, saved.read]).toEqual([null, null, null]);
 });
 
-test("老记录（这两样记下来之前存的那一轮）：刷新之后右上角、底下那一行都不画，不报错", async ({ page, world, provider }) => {
+// ~~老记录：刷新之后右上角、底下那一行都不画~~——作者 10-16：「为什么现在的 5174，对话里还是没有显示模型、tps 数据信息等？？」作者的旧对话全是
+// 这两样记下来之前存的。后端读的时候从这一轮存下的消息推（`collab._archived_usage_view` / `_archived_model_view`，不写回库）。
+test("老记录（这两样记下来之前存的那一轮）：刷新之后右上角是回包里说的模型名，底下 ↑ ↓ 缓存和当时记下的一样，不画耗时、TPS，库里不补", async ({
+  page,
+  world,
+  provider,
+}) => {
   test.setTimeout(90_000);
   provider.usage(USAGE);
   await open(page, world, provider);
   await send(page, "说一句看看");
   await expect(page.getByText("收到（served-x）。")).toBeVisible({ timeout: 30_000 });
-  await expect(rounds(page).first().locator("[data-round-usage]")).toBeVisible({ timeout: 15_000 });
-  // 把这一轮做成「老记录」：删掉那两行（这条用例自己的临时作品包），就是这一单之前存下的轮次的样子。
+  const live = rounds(page).first();
+  // 当时记下的那一行（读表那一路）：↑ ↓ 缓存之后还有耗时（TPS 看出字那一段长短，不一定有）。
+  await expect.poll(async () => (await cells(live)).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
+  const recordedCells = (await cells(live)).slice(0, 3);
+  expect(recordedCells).toEqual(["↑ 12.3k", "↓ 80", "缓存 读 10.0k"]);
+  // 把这一轮做成「老记录」：删掉那两行（这条用例自己的临时作品包），就是 10-15 那一单之前存下的轮次的样子。
   const db = new DatabaseSync(join(world.packagePath, "collab.sqlite3"), { timeout: 5000 });
   try {
     db.exec("DELETE FROM round_usage; DELETE FROM round_model;");
@@ -173,8 +184,21 @@ test("老记录（这两样记下来之前存的那一轮）：刷新之后右�
   await reopen(page, "说一句看看");
   const stored = rounds(page).first();
   await expect(stored.getByText("收到（served-x）。")).toBeVisible();
-  await expect(stored.locator("[data-round-model]")).toHaveCount(0);
-  await expect(stored.locator("[data-round-usage]")).toHaveCount(0);
+  // 右上角：存档里没有作者选的哪一个，只写回包里说的那个（不写「选的 model-a · 实际 …」）。
+  await expect(stored.locator("[data-round-model]")).toHaveText("served-x");
+  // 底下：和当时记下的 ↑ ↓ 缓存逐格一样（同一个口径）；存档里没有首字、起点，耗时、TPS 不画。变异点：读的时候不推——这一行整个没有。
+  await expect.poll(() => cells(stored), { timeout: 15_000 }).toEqual(recordedCells);
+  await expect(stored.locator('[data-usage-cell="elapsed"]')).toHaveCount(0);
+  await expect(stored.locator('[data-usage-cell="tps"]')).toHaveCount(0);
+  await expect(stored.locator("[data-round-usage]")).not.toContainText(/NaN|undefined/);
+  // 只在读的时候推，不往库里补。
+  const check = new DatabaseSync(join(world.packagePath, "collab.sqlite3"), { readOnly: true, timeout: 5000 });
+  try {
+    const counts = check.prepare("SELECT (SELECT COUNT(*) FROM round_usage) AS usage, (SELECT COUNT(*) FROM round_model) AS model").get();
+    expect(counts).toEqual({ usage: 0, model: 0 });
+  } finally {
+    check.close();
+  }
 });
 
 test("作者停掉的那一轮：「已停止」底下照样有那一行（停下那一刻的耗时）", async ({ page, world, provider }) => {

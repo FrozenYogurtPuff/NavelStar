@@ -199,7 +199,7 @@ export type Round = {
   /**
    * 这一轮用了多少、用的哪个模型（作者 2026-10-15，`roundUsage.ts`）：气泡底下那一行、右上角那一格。库里读回来的轮次从服务端那一轮的
    * `usage` / `model` 认；本次会话里的轮次是这一轮结束后按 runId 要回来的那一份（`buildRounds` 的 `sentMeta`，同 `contextText` 按发送顺序
-   * 配回），还没要回来时没有。没有这一格（老轮次、还没要回来）= 不画。
+   * 配回），还没要回来时没有。老轮次是后端从存档推的（作者 10-16，没有耗时、TPS）；没有这一格（存档里也推不出来、还没要回来）= 不画。
    */
   readonly usage?: RoundUsage | null;
   readonly model?: RoundModelInfo | null;
