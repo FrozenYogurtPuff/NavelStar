@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.agent_tools import propose_chapter_rename
 from backend.app import create_app
 from backend.change_set import (
     PAYLOAD_REQUIRED_TEXT,
@@ -25,6 +26,7 @@ from backend.change_set import (
     update_status,
 )
 from backend.collab import save_round
+from backend.storage import load_work
 
 OUTLINE_AI = {"outline": "沈砚夜入巡夜司，领了腰牌。"}
 OUTLINE_EDITED = {"outline": "沈砚夜入巡夜司，先挨了一顿训，才领到腰牌。"}
@@ -180,13 +182,109 @@ def test_only_pending_proposals_can_be_reset(seeded: Path, client: TestClient) -
 
 
 def test_structure_proposals_still_answer_payload_not_editable_first(seeded: Path, client: TestClient) -> None:
-    """结构类照旧 422 `payload_not_editable`（就算已经采纳了，也先说「这一类不能改」）。"""
-    item = append_item(seeded, thread_id="t", round_id="r", kind="chapter.rename", target={},
-                       payload={"chapterId": "c1", "title": "新章名"}, rationale="r", base={})
+    """结构类照旧 422 `payload_not_editable`（就算已经拒了，也先说「这一类不能改」）。~~拿改章名当例子~~：10-16 起它能改新章名，换成挪章。"""
+    item = append_item(seeded, thread_id="t", round_id="r", kind="chapter.move", target={},
+                       payload={"chapterId": "c1", "volumeId": None, "afterId": None}, rationale="r", base={})
     update_status(seeded, str(item["id"]), "rejected")
-    response = _edit(client, str(item["id"]), {"chapterId": "c1", "title": "别的"})
+    response = _edit(client, str(item["id"]), {"chapterId": "c1", "volumeId": None, "afterId": "c2"})
     assert response.status_code == 422
     assert response.json()["error"] == "payload_not_editable"
+
+
+# ---------------------------------------------------------------------------
+# 改章名：只许改新章名那一格（作者 10-16）
+# ---------------------------------------------------------------------------
+
+
+def _chapter_rename(package: Path) -> tuple[str, str, str]:
+    """AI 真提一条「第一章改名」（走工具，payload 是工具给的那个形状）。交回（条目 id、现在的章名、AI 给的新章名）。"""
+    old_title = str(load_work(package)["chapters"][0]["title"])
+    chapter_id = str(load_work(package)["chapters"][0]["id"])
+    result = propose_chapter_rename(str(package), "t", "r", chapter_id, "夜漏未尽", "换个更有夜色的名字")
+    return str(result["item"]["id"]), old_title, "夜漏未尽"
+
+
+def _adopt_rename(client: TestClient, package: Path, item_id: str, before: str, after: str) -> Any:
+    """照前端采纳那一步：先把章名写进书（`PATCH /chapters/{id}`），再记采纳（采纳记录的新名字要和提议对得上）。"""
+    chapter_id = str(load_work(package)["chapters"][0]["id"])
+    assert client.patch(f"/chapters/{chapter_id}", json={"title": after}).status_code == 200
+    return client.patch(f"/change-items/{item_id}/status", json={
+        "status": "adopted",
+        "application": {"kind": "chapterRename", "chapterId": chapter_id, "before": {"title": before}, "after": {"title": after}},
+    })
+
+
+def test_chapter_rename_new_title_can_be_edited_and_adopting_writes_the_edited_title(seeded: Path, client: TestClient) -> None:
+    item_id, old_title, ai_title = _chapter_rename(seeded)
+    chapter_id = str(load_work(seeded)["chapters"][0]["id"])
+
+    # 变异点：改章名照旧整类不收（`payload_not_editable`）。
+    edited = _edit(client, item_id, {"chapterId": chapter_id, "title": "夜漏将尽"})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["payload"] == {"chapterId": chapter_id, "title": "夜漏将尽"}
+    assert edited.json()["originalPayload"] == {"chapterId": chapter_id, "title": ai_title}
+
+    # 拿 AI 给的那个名字交采纳：对不上，拒。
+    refused = client.patch(f"/change-items/{item_id}/status", json={
+        "status": "adopted",
+        "application": {"kind": "chapterRename", "chapterId": chapter_id, "before": {"title": old_title}, "after": {"title": ai_title}},
+    })
+    assert refused.status_code == 422, refused.text
+
+    adopted = _adopt_rename(client, seeded, item_id, old_title, "夜漏将尽")
+    assert adopted.status_code == 200, adopted.text
+    assert adopted.json()["status"] == "adopted"
+    assert next(one for one in client.get("/work").json()["chapters"] if one["id"] == chapter_id)["title"] == "夜漏将尽"
+
+
+@pytest.mark.parametrize("edited, detail", [
+    # 变异点：放开成什么键都能改（`PAYLOAD_EDITABLE_ONLY` 不查）。
+    ({"chapterId": "c2", "title": "夜漏将尽"}, "这一条只能改新章名（「title」），「chapterId」得和 AI 给的一样"),
+    ({"chapterId": "c2", "title": "夜漏未尽"}, "这一条只能改新章名（「title」），「chapterId」得和 AI 给的一样"),
+])
+def test_chapter_rename_can_only_change_the_new_title(seeded: Path, client: TestClient, edited: dict[str, Any], detail: str) -> None:
+    item_id, _old, ai_title = _chapter_rename(seeded)
+    chapter_id = str(load_work(seeded)["chapters"][0]["id"])
+    assert chapter_id != "c2"
+
+    response = _edit(client, item_id, edited)
+    assert response.status_code == 422, response.text
+    assert response.json() == {"error": "bad_payload", "detail": detail}
+    stored = get_item(seeded, item_id)
+    assert stored is not None and stored["payload"] == {"chapterId": chapter_id, "title": ai_title} and stored["editedByAuthor"] is False
+
+
+@pytest.mark.parametrize("title, detail", [
+    ("", "「title」这一格不能是空的"),
+    ("   ", "「title」这一格不能是空的"),
+    # 采纳时写章名会再规整一次：没规整的存进来，书里写的就和采纳记录对不上，撤回判它「被改过了」。
+    ("第五章 夜漏将尽", "章名前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
+    ("夜漏将尽 ", "章名前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
+])
+def test_chapter_rename_new_title_cannot_be_emptied_or_unnormalized(seeded: Path, client: TestClient, title: str, detail: str) -> None:
+    item_id, _old, _ai = _chapter_rename(seeded)
+    chapter_id = str(load_work(seeded)["chapters"][0]["id"])
+
+    response = _edit(client, item_id, {"chapterId": chapter_id, "title": title})
+    assert response.status_code == 422, response.text
+    assert response.json() == {"error": "bad_payload", "detail": detail}
+
+
+def test_beat_title_can_be_edited_but_not_left_with_surrounding_blanks(seeded: Path, client: TestClient) -> None:
+    """改节拍标题（`beat.fields`）本来就收；新标题首尾不留空白（采纳时 `renameBeat` 会 trim，留着的话书里和采纳记录对不上）。"""
+    payload = {"beatId": "b1", "before": {"title": "雨停"}, "after": {"title": "雨歇"}}
+    item = append_item(seeded, thread_id="t", round_id="r", kind="beat.fields", target={"beatId": "b1"}, payload=payload,
+                       rationale="r", base={"chapterId": "c1", "before": {"title": "雨停"}})
+    ok = _edit(client, str(item["id"]), {**payload, "after": {"title": "雨将歇"}})
+    assert ok.status_code == 200, ok.text
+    # 变异点：不查首尾空白。
+    blank = _edit(client, str(item["id"]), {**payload, "after": {"title": "雨将歇 "}})
+    assert blank.status_code == 422, blank.text
+    assert blank.json() == {"error": "bad_payload", "detail": "节拍标题前后不留空白"}
+    # 只改颜色的那一种没有标题这一格，不查（形状照旧查）。
+    colored = append_item(seeded, thread_id="t", round_id="r2", kind="beat.fields", target={"beatId": "b1"},
+                          payload={"beatId": "b1", "before": {"color": "#d4679a"}, "after": {"color": "#5b8def"}}, rationale="r", base={})
+    assert _edit(client, str(colored["id"]), {"beatId": "b1", "before": {"color": "#d4679a"}, "after": {"color": "#5b8dee"}}).status_code == 200
 
 
 # ---------------------------------------------------------------------------

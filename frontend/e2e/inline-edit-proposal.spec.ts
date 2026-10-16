@@ -21,6 +21,8 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  *    不挪；书里一个字没变、条目还是待处理 → 存上了再应用，写的是改过的那一份。✓✓ 点下去之后书里写了什么另起一条问（`adopt()` 里那道兜底）。
  * 4. 正文那一种只收这一条管的那一截（`PreviewManuscript` 的 `accept`）：光标落在那一截外面打字、全选连外面一起删，都不收、照原样重画、不存；在那一截里
  *    打一个字照常存，那一趟是唯一一趟。
+ * 5. 改章名、改节拍标题（作者 10-16：「它改了什么用户就也能在 diff 界面改什么」）：新名字在它能放下光标的那一处直接改（章名在正文抬头、节拍名在左栏
+ *    那一拍那一行；侧栏章那一行照旧只读，一个名字只有一处能改）→ 存上 → 刷新还在、卡上「作者已改」→ 采纳：书里是改过的名字 → 撤回：回到原名。
  *
  * 截图 `.tmp/inline-edit-proposal/`。
  */
@@ -62,10 +64,15 @@ async function itemOf(page: Page, world: World, itemId: string): Promise<Item> {
   return found!;
 }
 
-async function bookOf(page: Page, world: World): Promise<{ chapters: { id: string; text: string }[]; concepts: { id: string; description: string }[] }> {
+type Book = {
+  chapters: { id: string; title: string; text: string; beats: { id: string; title: string }[] }[];
+  concepts: { id: string; description: string }[];
+};
+
+async function bookOf(page: Page, world: World): Promise<Book> {
   const response = await page.request.get(`${world.baseURL}/api/work`);
   expect(response.ok()).toBe(true);
-  return (await response.json()) as { chapters: { id: string; text: string }[]; concepts: { id: string; description: string }[] };
+  return (await response.json()) as Book;
 }
 
 /** 浏览器真排出来的字（`innerText`：藏起来的、删掉的那几截照样在 DOM 里，不算）——只取「改后」那一侧：删掉的那几片（`data-edit-skip`）不读。 */
@@ -457,4 +464,122 @@ test("正文那一种只收这一条管的那一截②：全选连那一截外�
   // 不收：照原样重画。
   await expect.poll(async () => shownAfter(manuscript(page))).toBe(shown);
   await onlySaveIsTheLandmark(page, world, itemId, sent);
+});
+
+/** 第三章「青绫纸」改名：AI 给「青绫信笺」。 */
+const CHAPTER_AI_TITLE = "青绫信笺";
+/** 第三章第一拍「雨停」（b4）改名：AI 给「雨歇」。 */
+const BEAT_AI_TITLE = "雨歇";
+
+const chapterOf = (book: Book, chapterId: string) => book.chapters.find((one) => one.id === chapterId);
+const beatTitleOf = (book: Book, beatId: string) => book.chapters.flatMap((one) => one.beats).find((one) => one.id === beatId)?.title;
+
+test("改章名：新章名在正文抬头那一处直接改 → 存上、刷新还在 → 采纳写进书的是改过的名字 → 撤回回到原名（侧栏章那一行照旧只读）", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  const [[itemId]] = await proposeToolRounds(world, {
+    threadId: "e2e-inline-edit-chapter-title",
+    chapterId: "c3",
+    rounds: [
+      [
+        {
+          tool: "propose_chapter",
+          args: { action: "rename", id: "c3", volume_id: null, after_id: null, title: CHAPTER_AI_TITLE, text: null, outline: null, rationale: "章名" },
+        },
+      ],
+    ],
+  });
+  page.on("dialog", (dialog) => void dialog.accept());
+  await enterLive(page, 1);
+
+  // —— 抬头那一处能改；侧栏章那一行（选章的按钮）照旧只读：一个名字只开一处 ——
+  const heading = () => page.getByRole("heading", { level: 1 }).locator("[data-live-chapter-title]");
+  const cell = heading().locator("[data-diff-edit]");
+  await expect(cell).toHaveAttribute("contenteditable", "true");
+  expect(await shownAfter(cell)).toBe(CHAPTER_AI_TITLE);
+  await expect(page.locator('[data-tree-row="c3"] [data-diff="added"]').first()).toBeVisible();
+  await expect(page.locator('[data-tree-row="c3"] [data-diff-edit]')).toHaveCount(0);
+
+  // —— 在新名字末尾打字：存上，后台那一份是改过的、AI 原稿留着 ——
+  await typeAtEnd(page, cell.locator('[data-diff="added"]').last(), "残页", itemId);
+  await expect.poll(async () => (await itemOf(page, world, itemId)).payload.title).toBe("青绫信笺残页");
+  const edited = await itemOf(page, world, itemId);
+  expect(edited.editedByAuthor).toBe(true);
+  expect(edited.originalPayload?.title).toBe(CHAPTER_AI_TITLE);
+  await expect(card(page, itemId).locator("[data-author-edited]")).toBeVisible();
+  await shoot(page, "6-chapter-title-typed.png");
+
+  // —— 刷新：改的名字还在 ——
+  await page.reload();
+  await enterLive(page, 1);
+  expect(await shownAfter(heading().locator("[data-diff-edit]"))).toBe("青绫信笺残页");
+  await expect(card(page, itemId).locator("[data-author-edited]")).toBeVisible();
+
+  // —— 采纳：书里章名是改过的那一个 ——
+  await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+  await capsule(page).getByRole("button", { name: "应用", exact: true }).click();
+  await expect.poll(async () => chapterOf(await bookOf(page, world), "c3")?.title).toBe("青绫信笺残页");
+  await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
+
+  // —— 撤回：回到原名 ——
+  await card(page, itemId).getByRole("button", { name: "撤回", exact: true }).click();
+  await expect.poll(async () => chapterOf(await bookOf(page, world), "c3")?.title).toBe("青绫纸");
+});
+
+test("改节拍标题：新名字在左栏那一拍那一行直接改 → 存上、刷新还在 → 采纳写进书的是改过的名字 → 撤回回到原名", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  const [[itemId]] = await proposeToolRounds(world, {
+    threadId: "e2e-inline-edit-beat-title",
+    chapterId: "c3",
+    rounds: [
+      [
+        {
+          tool: "propose_beat",
+          args: {
+            action: "rename",
+            id: "b4",
+            chapter_id: null,
+            after_id: null,
+            title: BEAT_AI_TITLE,
+            range_text: null,
+            color: null,
+            tail_following: null,
+            rationale: "节拍名",
+          },
+        },
+      ],
+    ],
+  });
+  page.on("dialog", (dialog) => void dialog.accept());
+  await enterLive(page, 1);
+
+  // —— 那一拍那一行的名字能改（只有名字那一格；这一行其余的地方照旧点了选这一拍）——
+  const cell = () => page.locator('[data-beat-row="b4"] [data-live-beat-title] [data-diff-edit]');
+  await expect(cell()).toHaveAttribute("contenteditable", "true");
+  expect(await shownAfter(cell())).toBe(BEAT_AI_TITLE);
+
+  // —— 在新名字末尾打字：存上，后台那一份是改过的、AI 原稿留着 ——
+  await typeAtEnd(page, cell().locator('[data-diff="added"]').last(), "之夜", itemId);
+  await expect.poll(async () => ((await itemOf(page, world, itemId)).payload.after as { title: string }).title).toBe("雨歇之夜");
+  const edited = await itemOf(page, world, itemId);
+  expect(edited.editedByAuthor).toBe(true);
+  expect((edited.originalPayload?.after as { title: string }).title).toBe(BEAT_AI_TITLE);
+  // 点在名字上是落光标，不是选这一拍、开那一行自己的改名框。
+  await expect(page.locator('[data-beat-row="b4"] input')).toHaveCount(0);
+  await expect(card(page, itemId).locator("[data-author-edited]")).toBeVisible();
+  await shoot(page, "7-beat-title-typed.png");
+
+  // —— 刷新：改的名字还在 ——
+  await page.reload();
+  await enterLive(page, 1);
+  expect(await shownAfter(cell())).toBe("雨歇之夜");
+
+  // —— 采纳：书里这一拍叫改过的那个名字 ——
+  await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+  await capsule(page).getByRole("button", { name: "应用", exact: true }).click();
+  await expect.poll(async () => beatTitleOf(await bookOf(page, world), "b4")).toBe("雨歇之夜");
+  await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
+
+  // —— 撤回：回到原名 ——
+  await card(page, itemId).getByRole("button", { name: "撤回", exact: true }).click();
+  await expect.poll(async () => beatTitleOf(await bookOf(page, world), "b4")).toBe("雨停");
 });

@@ -17,7 +17,7 @@ import { useShownDiffView } from "./DiffViewPicker";
  * 不给改的几种：
  * - 显示旧版（读的是旧版原文，`useShownDiffView`）；
  * - 不是待处理的（已采纳 / 已拒，后端也会 409）；
- * - 后端不收的那 12 类（`NOT_EDITABLE_KINDS`，后端 422 `payload_not_editable`）；
+ * - 后端不收的那 11 类（`NOT_EDITABLE_KINDS`，后端 422 `payload_not_editable`）；
  * - `before` 那一格（提议那一刻的快照，界面不许改，be 报告「留给 fe」）和编号、颜色那几样（不是作者读的字）。
  */
 export type TextCellEdit = {
@@ -33,11 +33,11 @@ export type TextCellEdit = {
 };
 
 /**
- * 后端不收改 payload 的那几类（`backend/change_set.py` 的 `STRUCTURE_PROPOSAL_KINDS`：章、节拍的增删挪拆合、改章名，回 422 `payload_not_editable`）。
- * 照抄那一份：两边差了，这里给改、后端不收，作者打的字存不上。
+ * 后端不收改 payload 的那几类（`backend/change_set.py` 的 `STRUCTURE_PROPOSAL_KINDS`：章、节拍的增删挪拆合，回 422 `payload_not_editable`）。
+ * 照抄那一份：两边差了，这里给改、后端不收，作者打的字存不上。~~改章名~~ 10-16 起能改新章名那一格（作者 10-16：「proposal 修改节拍标题或章名的
+ * 情况下，它改了什么用户就也能在 diff 界面改什么」；后端 `PAYLOAD_EDITABLE_ONLY` 只许动 `title`，这里认格子本来就只认得出它，`chapterId` 是编号）。
  */
 export const NOT_EDITABLE_KINDS: ReadonlySet<string> = new Set([
-  "chapter.rename",
   "chapter.move",
   "chapter.add",
   "chapter.remove",
@@ -52,7 +52,7 @@ export const NOT_EDITABLE_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 这一条此刻能不能在 diff 上改：待处理的（已采纳 / 已拒的后端也会 409）、不是后端不收的那 12 类、没选显示旧版（读的是旧版原文）。两个钩子共用这一句。
+ * 这一条此刻能不能在 diff 上改：待处理的（已采纳 / 已拒的后端也会 409）、不是后端不收的那 11 类、没选显示旧版（读的是旧版原文）。两个钩子共用这一句。
  */
 export function canEditProposal(item: ChangeItemView | null, view: DiffView): item is ChangeItemView {
   return item !== null && view !== "old" && item.status === "pending" && !NOT_EDITABLE_KINDS.has(item.kind);

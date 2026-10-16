@@ -1624,9 +1624,9 @@ def test_change_items_route_lists_all_statuses_across_threads(seeded: Path) -> N
     assert client.get(f"/change-items/{items[0]}").json()["id"] == items[0]
 
 
+# ~~"chapter.rename"~~：10-16 起作者能改新章名那一格（`PAYLOAD_EDITABLE_ONLY`，测试在 `test_edit_proposal_payload.py`）。
 STRUCTURE_PROPOSAL_KINDS_EXPECTED = frozenset(
     {
-        "chapter.rename",
         "chapter.move",
         "chapter.add",
         "chapter.remove",
@@ -1642,9 +1642,9 @@ STRUCTURE_PROPOSAL_KINDS_EXPECTED = frozenset(
 )
 
 
-def test_structure_proposal_kinds_are_exactly_twelve() -> None:
+def test_structure_proposal_kinds_are_exactly_eleven() -> None:
     assert STRUCTURE_PROPOSAL_KINDS == STRUCTURE_PROPOSAL_KINDS_EXPECTED
-    assert len(STRUCTURE_PROPOSAL_KINDS) == 12
+    assert len(STRUCTURE_PROPOSAL_KINDS) == 11
 
 
 @pytest.mark.parametrize("kind", sorted(STRUCTURE_PROPOSAL_KINDS_EXPECTED))

@@ -1544,6 +1544,8 @@ function StructureTree({
                           （旧的淡、红圈，新的绿圈），行尾也就不再多一句「改动」。「跟着正文长」这一行不显示，照旧只靠底色和「改动」。
                         */
                         const colorDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "color") : undefined;
+                        /** 改名那一条（`beat.fields` 的标题）：名字那一格的前后，作者能直接在新名字上改（见下面画名字那一格）。 */
+                        const titleDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "title") : undefined;
                         const editing = editingBeatId === beat.id;
                         const color = beat.color;
                         const range = beat.range;
@@ -1672,9 +1674,23 @@ function StructureTree({
                                 起被削掉——1440 的截图上看到的就是半句话断在「沈砚入司的」。
                               */
                               <span className="min-w-0 flex-1">
-                                <span className="block truncate">
-                                  <LiveName mark={beatMark} title={beat.title} />
-                                </span>
+                                {titleDiff !== undefined ? (
+                                  /*
+                                    live 画着给这一拍改名：新名字能直接改（作者 10-16：「proposal 修改节拍标题或章名的情况下，它改了什么用户就也能在 diff
+                                    界面改什么」；`editable`，认不出 / 显示旧版 / 不是待处理就照旧只读）。节拍名在创作页只显示在这一行（正文色带不写名字），
+                                    能改的就是这一处。只有名字那一格接编辑，这一行其余的地方照旧点了选这一拍；点在名字上是落光标（`EditableLiveDiff`
+                                    拦下了点击，这一行的 `onClick` 收不到）。**不截断**：截断的格子里光标走到右边就看不见了，改名那几拍折成两行。
+                                  */
+                                  <span data-live-beat-title="" className="block break-words">
+                                    <LiveHit>
+                                      <LiveCharDiff before={titleDiff.before} after={titleDiff.after} oneLine editable />
+                                    </LiveHit>
+                                  </span>
+                                ) : (
+                                  <span className="block truncate">
+                                    <LiveName mark={beatMark} title={beat.title} />
+                                  </span>
+                                )}
                                 {/*
                                   ~~`<LiveFields mark={beatMark} />`（一行「范围从「…」到「…」」）~~：行上只画它平时显示的那几格（作者 10-05，
                                   规矩在 `LiveCell` 头上）。这一行显示的是节拍名和字数，**范围平时显示在正文里**（节拍色带），改范围那一条的
@@ -6989,6 +7005,18 @@ export function WriteSurface() {
                       }}
                       className="w-full border-0 bg-transparent p-0 font-serif text-[31px] font-semibold tracking-tight text-[#2b3432] outline-none"
                     />
+                  ) : liveTitle !== null ? (
+                    /*
+                      live 画着改名（`chapter.rename`）：名字画在**按钮外面**，作者能直接在新名字上改（作者 10-16：「proposal 修改节拍标题或章名的
+                      情况下，它改了什么用户就也能在 diff 界面改什么」；`editable`，认不出 / 显示旧版 / 不是待处理就照旧只读）。章名平时显示的两处
+                      里只开这一处：侧栏章那一行是选章的按钮，照旧只读——一个名字只有一处能改，两处都能改就会互相打架。~~画在那颗点开改名的按钮
+                      里~~：按钮里放不下光标，空格、回车也是按钮的；live 时点它本来就开不了改名框（`titleEditing` 要 `!liveLocked`）。
+                    */
+                    <span data-live-chapter-title="" className="block max-w-full break-words">
+                      <LiveHit>
+                        <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine editable />
+                      </LiveHit>
+                    </span>
                   ) : (
                     <button
                       type="button"
@@ -7000,13 +7028,7 @@ export function WriteSurface() {
                       {/* 抬头这一格早就有兜底了，这一单只把那三个字换成
                           `model.ts` 里的常量——同一个词在屏幕上有三处画法（这里、
                           侧栏、`chapterLabel`），拆成三份字面量就会各改各的。 */}
-                      {liveTitle !== null ? (
-                        <span data-live-chapter-title="">
-                          <LiveHit>
-                            <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine />
-                          </LiveHit>
-                        </span>
-                      ) : chapterName === "" ? (
+                      {chapterName === "" ? (
                         <span className="text-[#c3b8ab]">{UNNAMED_CHAPTER}</span>
                       ) : (
                         chapterName

@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -18,7 +18,7 @@ from . import field_templates
 from .collab import _connect
 from .plan import PlanConstraintError, validate_plan_node_landing
 from .projection import INITIAL_VALUE_KEY, field_value_at, version_at
-from .storage import NotFoundError, load_work, open_package
+from .storage import NotFoundError, load_work, normalize_chapter_title, open_package
 
 ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
 _DERIVED_FROM_ITEM_ID: ContextVar[str | None] = ContextVar(
@@ -29,9 +29,10 @@ REROLL_REJECT_NOTE = "重新抽卡后自动拒绝"
 """重新抽卡的新版本记进清单时，它改自的那一条被自动拒绝，`outcome_note` 写这一句（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」）。
 卡上读作「放弃理由：重新抽卡后自动拒绝」，看得出不是作者自己点的放弃。"""
 
+# 作者不能直接改提议的那几类（`update_payload` 回 422 `payload_not_editable`）：章、节拍的增删挪拆合。~~改章名~~ 10-16 起能改，只许改新章名
+# 那一格（作者 10-16：「proposal 修改节拍标题或章名的情况下，它改了什么用户就也能在 diff 界面改什么」，见 `PAYLOAD_EDITABLE_ONLY`）。
 STRUCTURE_PROPOSAL_KINDS: frozenset[str] = frozenset(
     {
-        "chapter.rename",
         "chapter.move",
         "chapter.add",
         "chapter.remove",
@@ -2069,6 +2070,7 @@ def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
 
 
 PAYLOAD_REQUIRED_TEXT: dict[str, tuple[str, ...]] = {
+    "chapter.rename": ("title",),
     "material.edit": ("after.title", "after.body", "after.useWhen"),
     "material.add": ("title", "body", "useWhen"),
     "writing.rule.add": ("text",),
@@ -2101,6 +2103,22 @@ PAYLOAD_REQUIRED_TEXT: dict[str, tuple[str, ...]] = {
 设定卡标题和描述、关系那一行字）。只剩空白的也算空（后一种工具其实收「   」，这里一样拒，作者不会要一个只有空格的标题）。
 **别的格空着照收**：正文改写 / 插入（`text.replace` 给空串就是删那一段）、大纲、各种描述和模板、设定卡类型，工具本来就收空的，这里不比工具严；
 也不搬各个工具的业务规则（「改完和现在一样」不拒：采纳时什么都不写也没坏处）。逐类出处见 10-15 be-edit-proposal 报告。"""
+
+PAYLOAD_EDITABLE_ONLY: dict[str, tuple[tuple[str, ...], str]] = {
+    "chapter.rename": (("title",), "新章名"),
+}
+"""只许改其中几格的提议类：（能改的那几格，那几格叫什么）。别的格要和 AI 那一份一模一样——改章名那一条作者读的字只有新章名，`chapterId` 改了
+就是改到别的章上去了（作者 10-16：「它改了什么用户就也能在 diff 界面改什么」）。不在这里的类照旧只查形状（`_shape_problem`）。"""
+
+
+PAYLOAD_NORMALIZED_TEXT: dict[str, tuple[str, Callable[[str], str], str]] = {
+    "chapter.rename": ("title", normalize_chapter_title, "章名前后不留空白，也不带「第几章」那一截（章号是系统排的）"),
+    "beat.fields": ("after.title", str.strip, "节拍标题前后不留空白"),
+}
+"""名字格存进来得是规整过的（同工具那一侧：`propose_chapter_rename` 过 `normalize_chapter_title`、`propose_beat` 改名先 strip）：（哪一格，怎么规整，
+不收时那一句）。采纳时写名字会再规整一次（前端 `renameChapter` / `renameBeat`），payload 里的要是没规整，书里写的就和采纳记录对不上，撤回那一步
+判它「被改过了」、撤不回。只管这一单放开的两个名字（作者 10-16）；那一格不在（只改颜色的 `beat.fields`）就不查。"""
+
 
 _JSON_TYPE_NAMES = {"null": "空值", "bool": "是 / 否", "number": "数字", "text": "文字", "list": "列表", "object": "一组格子"}
 
@@ -2156,12 +2174,28 @@ def payload_problem(kind: str, original: Mapping[str, Any], edited: Mapping[str,
     problem = _shape_problem(dict(original), dict(edited), "")
     if problem is not None:
         return problem
+    only = PAYLOAD_EDITABLE_ONLY.get(kind)
+    if only is not None:
+        cells, what = only
+        fixed = [key for key in original if key not in cells and edited.get(key) != original[key]]
+        if fixed:
+            names = "、".join(f"「{key}」" for key in fixed)
+            allowed = "、".join(f"「{key}」" for key in cells)
+            return f"这一条只能改{what}（{allowed}），{names}得和 AI 给的一样"
     for path in PAYLOAD_REQUIRED_TEXT.get(kind, ()):
         value: Any = edited
         for key in path.split("."):
             value = value.get(key) if isinstance(value, dict) else None
         if isinstance(value, str) and not value.strip():
             return f"「{path}」这一格不能是空的"
+    rule = PAYLOAD_NORMALIZED_TEXT.get(kind)
+    if rule is not None:
+        path, normalize, words = rule
+        value = edited
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, str) and normalize(value) != value:
+            return words
     return None
 
 

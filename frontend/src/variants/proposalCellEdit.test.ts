@@ -36,11 +36,20 @@ describe("能不能在 diff 上改", () => {
     }
   });
 
-  it("后端不收改 payload 的那几类（章、节拍的增删挪拆合、改章名）：不能改", () => {
-    for (const kind of ["chapter.rename", "chapter.add", "beat.add", "beat.split", "chapter.merge"]) {
+  it("后端不收改 payload 的那几类（章、节拍的增删挪拆合）：不能改", () => {
+    for (const kind of ["chapter.move", "chapter.add", "beat.add", "beat.split", "chapter.merge"]) {
       expect(canEditProposal(item({ kind }), "compare")).toBe(false);
     }
     expect(canEditProposal(item({ kind: "card.description" }), "compare")).toBe(true);
+  });
+
+  it("改章名、改节拍标题（作者 10-16）：能改，认得出的只有新名字那一格（章的编号、节拍提议那一刻的快照、只改颜色 / 接着写的那几种都不认）", () => {
+    expect(canEditProposal(item({ kind: "chapter.rename" }), "compare")).toBe(true);
+    expect(canEditProposal(item({ kind: "beat.fields" }), "compare")).toBe(true);
+    expect(textPaths({ chapterId: "c3", title: "夜漏未尽" })).toEqual([["title"]]);
+    expect(textPaths({ beatId: "b2", before: { title: "雨停" }, after: { title: "雨歇" } })).toEqual([["after", "title"]]);
+    expect(textPaths({ beatId: "b2", before: { color: "#d4679a" }, after: { color: "#5b8def" } })).toEqual([]);
+    expect(textPaths({ beatId: "b2", before: { tailFollowing: false }, after: { tailFollowing: true } })).toEqual([]);
   });
 
   it("payload 里认哪几格是作者读的字：不认 `before`（提议那一刻的快照）、编号、颜色、检查结果", () => {
