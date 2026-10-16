@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import re
@@ -133,6 +134,7 @@ from .collab import (
     load_history,
     mark_round_running,
     responded_models,
+    responded_view,
     round_token_usage,
     running_rounds,
     save_round,
@@ -141,7 +143,13 @@ from .collab import (
 )
 from .projection import point_ranks
 from .semantic_search import semantic_search
-from .settings import REASONING_EFFORTS, chat_selection, reasoning_effort, sent_efforts
+from .settings import (
+    REASONING_EFFORTS,
+    chat_selection,
+    live_stream_sink,
+    reasoning_effort,
+    sent_efforts,
+)
 from .settings import configured_model as _configured_model
 from .skills import forced_skills, forced_skills_section, read_skill, skills_prompt_section
 from .storage import load_chapter_summary, load_work
@@ -2646,6 +2654,122 @@ def round_usage(messages: list[Any], *, started: float, first_output: float | No
     }
 
 
+# 一轮进行中，底下那一行一直更新（作者 10-16：「加载的时候，「↑ 1.1M · ↓ 1.1k · 缓存 读 1.1M · 1 min 45 s · 25 tok/s」能不能一直更新呢」）：
+# 事件流里插 AG-UI 的 CUSTOM 事件，名字是这一个，值是这一刻的用量和模型（`live_round_usage` / `_LiveRound.snapshot`）。开跑一份、每一步结束一份
+# （真数）、出字时最多隔 `LIVE_USAGE_EVERY` 秒一份。只给界面画，**不写库**：一轮结束照旧以 `round_usage` 那一份为准。
+LIVE_USAGE_EVENT = "navelstar.round_live"
+LIVE_USAGE_EVERY = 1.0
+# 这一步还没结束、服务商流里也没给输出计数（多数中转只在一步结束时给）时，↓ 按这一步已经收到的字估：已经结束的那几步有真数，就照它们
+# 「真 token ÷ 字数」折（同一轮、同一个模型最接近，看不见的推理 token 也折进去了）；还没有，就用这个数。0.7 是作者《魔法少女放送中》
+# 存下的 172 条回复（正文、思考、工具参数加起来不少于 20 字的）「输出 token ÷ 字数」的中位数（10-16 量的；各模型 0.4–1.3）。
+ESTIMATE_TOKENS_PER_CHAR = 0.7
+
+
+def _live_clock() -> float:
+    """进行中那一行用的钟。和 `_clock` 一样是单调钟，**另起一个**：`round_usage` 的测试按调用次数把 `_clock` 换成排好的几个时刻，这里不占它的次数。"""
+    return time.monotonic()
+
+
+def _part_chars(part: Any) -> int:
+    """一块回复里模型写出来的字：正文、思考的字数，工具调用的参数（JSON 文本）。"""
+    kind = getattr(part, "part_kind", None)
+    if kind in ("text", "thinking"):
+        content = getattr(part, "content", "")
+        return len(content) if isinstance(content, str) else 0
+    if kind == "tool-call":
+        args = getattr(part, "args", None)
+        return len(args) if isinstance(args, str) else len(json.dumps(args, ensure_ascii=False)) if args else 0
+    return 0
+
+
+def _delta_chars(delta: Any) -> int:
+    """流过来的一小段里的字（同 `_part_chars` 的口径）。"""
+    kind = getattr(delta, "part_delta_kind", None)
+    if kind in ("text", "thinking"):
+        content = getattr(delta, "content_delta", None)
+        return len(content) if isinstance(content, str) else 0
+    if kind == "tool_call":
+        args = getattr(delta, "args_delta", None)
+        return len(args) if isinstance(args, str) else len(json.dumps(args, ensure_ascii=False)) if args else 0
+    return 0
+
+
+def live_round_usage(responses: list[Any], *, streaming: Any | None, streaming_chars: int, started: float,
+                     first_output: float | None, now: float) -> dict[str, Any]:
+    """一轮进行中这一刻用了多少（`_LiveRound.snapshot` 交给界面，不写库）。
+
+    - 已经结束的那几步：`collab.round_token_usage`，和结束后存的一个口径。
+    - 正在流的那一步（`streaming`，模型层交过来的 `StreamedResponse`）：服务商中途给了用量（输入、缓存、输出）照加，是真数。输出那一格
+      **追不上已经收到的字**（没给是 0；Anthropic 开头那一块带的 1 是占位）就按字估（系数见 `ESTIMATE_TOKENS_PER_CHAR`），`outputEstimated`
+      是 `True`，界面在 ↓ 和 TPS 前面写「约」；追得上（服务商逐块给累计数的）就用真数。
+    - `elapsedMs` / `firstTokenMs` 照 `round_usage` 的算法，到 `now` 这一刻。
+    """
+    from pydantic_ai.messages import ModelResponse
+
+    done = round_token_usage(responses)
+    estimated = False
+    if streaming is None:
+        usage = done
+    else:
+        partial = streaming.usage
+        reported = int(partial.output_tokens or 0)
+        usage = round_token_usage([*responses, ModelResponse(parts=[], usage=partial)])
+        done_chars = sum(_part_chars(part) for response in responses for part in response.parts)
+        ratio = done["outputTokens"] / done_chars if done["outputTokens"] and done_chars else ESTIMATE_TOKENS_PER_CHAR
+        guess = round(streaming_chars * ratio)
+        if guess > reported:
+            usage["outputTokens"] = (usage["outputTokens"] or 0) - reported + guess
+            estimated = True
+    return {
+        **usage,
+        "elapsedMs": round((now - started) * 1000),
+        "firstTokenMs": None if first_output is None else round((first_output - started) * 1000),
+        "outputEstimated": estimated,
+    }
+
+
+@dataclass
+class _LiveRound:
+    """一轮进行中那一行要的东西（`live_round_usage`）。`messages` 是 `capture_run_messages` 那一份（读回包那一段挂上），`streaming` 是正在流的
+    那一步（模型层经 `settings.set_live_stream_sink` 交过来），`chars` 是这一步已经流过来的字。"""
+
+    round_id: str
+    started: float
+    first_output: list[float]
+    selection: dict[str, Any]
+    model: Any
+    messages: list[Any] | None = None
+    streaming: Any | None = None
+    chars: int = 0
+    sent_at: float | None = None
+    seq: int = 0
+
+    def due(self) -> bool:
+        return self.sent_at is None or _live_clock() - self.sent_at >= LIVE_USAGE_EVERY
+
+    def snapshot(self) -> dict[str, Any]:
+        from pydantic_ai.messages import ModelResponse
+
+        responses = [message for message in _this_round_messages(self.messages or [], self.round_id)
+                     if isinstance(message, ModelResponse)]
+        now = _live_clock()
+        self.sent_at = now
+        self.seq += 1
+        streaming_name = getattr(self.streaming, "model_name", None) if self.streaming is not None else None
+        names = responded_models(responses) + ([streaming_name] if isinstance(streaming_name, str) and streaming_name else [])
+        return {
+            "seq": self.seq,
+            "usage": live_round_usage(responses, streaming=self.streaming, streaming_chars=self.chars, started=self.started,
+                                      first_output=self.first_output[0] if self.first_output else None, now=now),
+            # 形状同 `collab._model_view`：这一轮一开始就知道选的哪一个（发请求时就定了）；回包说的模型名、真发出去的那一档跟着每一步补上。
+            "model": {
+                "source": self.selection.get("source"), "profileName": self.selection.get("profileName"),
+                "model": self.selection.get("model"), "reasoningEffort": self.selection.get("reasoningEffort"),
+                "sentEfforts": sent_efforts(self.model), "responded": responded_view(names),
+            },
+        }
+
+
 def log_round_usage(thread_id: str, round_id: str, messages: list[Any]) -> None:
     """这一轮（跑完的、中途断掉的都算）每一次模型请求的用量加起来，记一行。
 
@@ -2723,12 +2847,36 @@ def log_run_failure(thread_id: str, round_id: str, model_name: str, error: BaseE
                            thread_id, round_id, model_name, type(error).__name__)
 
 
-def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None) -> Any:
+@functools.cache
+def _live_usage_event_class() -> Any:
+    """进行中那一份走 pydantic-ai 自己的 CUSTOM 事件（登记名就是 `LIVE_USAGE_EVENT`），AG-UI 那一层（`handle_custom_event`）把 `to_payload()`
+    原样放进 `value`。不直接 import `ag_ui`：它只是 pydantic-ai 带进来的，运行清单（`requirements-runtime.txt`）里没有它。只造一次：同一个名字
+    pydantic-ai 只许登记一回。"""
+    from pydantic_ai.messages import CustomEvent
+
+    @dataclass(kw_only=True)
+    class LiveUsageEvent(CustomEvent, name=LIVE_USAGE_EVENT):
+        snapshot: dict[str, Any] = field(default_factory=dict)
+
+        def to_payload(self) -> Any:
+            return self.snapshot
+
+    return LiveUsageEvent
+
+
+def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None,
+                             live: _LiveRound | None = None) -> Any:
     """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
 
     `on_output`：模型每吐出一块（字、思考、工具调用）开头那一下报一声——这一轮的「首字」是第一声（`round_usage` 的 `first_output`，作者 2026-10-15）。
+
+    `live`：这一轮进行中那一行（作者 10-16，`LIVE_USAGE_EVENT`）。开跑那一下（`RUN_STARTED` 之后）报一份；每一步开头把那一步的字数清零、流过来的字
+    记上，最多隔 `LIVE_USAGE_EVERY` 秒报一份（估算的）；每一步结束（转去调工具、或者整轮跑完，那时这一步已经进了 `capture_run_messages`）报一份真数。
+    出错、停掉不另报：界面停在最后那一份。
     """
     from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
+
+    live_usage_event = _live_usage_event_class()
 
     class FailureLoggingEventStream(AGUIEventStream):  # type: ignore[type-arg]
         async def on_error(self, error: Exception) -> Any:
@@ -2736,10 +2884,51 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
             async for event in super().on_error(error):
                 yield event
 
+        async def live_events(self) -> Any:
+            assert live is not None
+            async for event in self.handle_custom_event(live_usage_event(snapshot=live.snapshot())):
+                yield event
+
+        async def before_stream(self) -> Any:
+            async for event in super().before_stream():
+                yield event
+            if live is not None:
+                async for one in self.live_events():
+                    yield one
+
+        async def before_response(self) -> Any:
+            async for event in super().before_response():
+                yield event
+            if live is not None:
+                live.chars = 0
+
+        async def after_response(self) -> Any:
+            async for event in super().after_response():
+                yield event
+            if live is not None:
+                live.streaming = None
+                live.chars = 0
+                async for one in self.live_events():
+                    yield one
+
         async def handle_part_start(self, event: Any) -> Any:
             on_output()
+            if live is not None:
+                live.chars += _part_chars(event.part)
             async for one in super().handle_part_start(event):
                 yield one
+            if live is not None and live.due():
+                async for one in self.live_events():
+                    yield one
+
+        async def handle_part_delta(self, event: Any) -> Any:
+            if live is not None:
+                live.chars += _delta_chars(event.delta)
+            async for one in super().handle_part_delta(event):
+                yield one
+            if live is not None and live.due():
+                async for one in self.live_events():
+                    yield one
 
     class FailureLoggingAdapter(AGUIAdapter):  # type: ignore[type-arg]
         def build_event_stream(self) -> Any:
@@ -2943,8 +3132,10 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         getattr(getattr(model, "client", None), "api_key", None), user_message, context_text, opening_text, round_text,
     ) if isinstance(one, str))
     model_name = str(getattr(model, "model_name", "-"))
+    # 这一轮进行中那一行（作者 10-16）：读回包那一段挂上 `capture_run_messages` 那一份和收正在流的那一步的收件处（`scoped_body`）。
+    live = _LiveRound(round_id=round_id, started=started, first_output=first_output, selection=selection, model=model)
     adapter = _failure_logging_adapter(
-        lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets), note_output,
+        lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets), note_output, live,
     )
     # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
     # 提议却已经一条条写进库了。
@@ -2982,8 +3173,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
 
         stopped = False
         with capture_run_messages() as run_messages:
+            live.messages = run_messages
             try:
-                with derived_from_item(derived_item_id):
+                with derived_from_item(derived_item_id), live_stream_sink(lambda streamed: setattr(live, "streaming", streamed)):
                     async for chunk in original_body:
                         yield chunk
             except (asyncio.CancelledError, GeneratorExit):

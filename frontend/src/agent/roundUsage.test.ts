@@ -3,7 +3,9 @@ import {
   formatDuration,
   formatTokens,
   formatTps,
+  liveUsageAt,
   modelLabel,
+  parseRoundLive,
   parseRoundMeta,
   parseRoundUsage,
   usageCells,
@@ -125,7 +127,47 @@ describe("认回包", () => {
     expect(cells.some((cell) => /NaN|undefined/.test(cell.text + cell.title))).toBe(false);
   });
 
+  it("进行中那一份（作者 10-16）：认第几份、用量、模型；缺了第几份或耗时当没有", () => {
+    const value = {
+      seq: 3,
+      usage: { requests: 1, inputTokens: 1000, outputTokens: 40, cacheReadTokens: 600, cacheWriteTokens: null, elapsedMs: 5000, firstTokenMs: 3000, outputEstimated: true },
+      model: { source: "settings", profileName: "botcf", model: "model-a", reasoningEffort: "high", sentEfforts: ["high"], responded: [] },
+    };
+    const live = parseRoundLive(value);
+    expect(live?.seq).toBe(3);
+    expect(live?.usage.outputEstimated).toBe(true);
+    expect(live?.model).toEqual({ model: "model-a", reasoningEffort: "high", sentEfforts: ["high"], responded: [] });
+    expect(parseRoundLive({ ...value, seq: undefined })).toBeNull();
+    expect(parseRoundLive({ ...value, usage: { ...value.usage, elapsedMs: null } })).toBeNull();
+  });
+
   it("按 runId 要回来的那一份：两样各认各的", () => {
     expect(parseRoundMeta({ usage: USAGE, model: null, ended: null })).toEqual({ usage: USAGE, model: null });
+  });
+});
+
+describe("进行中那一行（作者 10-16）", () => {
+  const LIVE = {
+    requests: 1, inputTokens: 1_100_000, outputTokens: 1_100, cacheReadTokens: 1_100_000, cacheWriteTokens: null,
+    elapsedMs: 100_000, firstTokenMs: 60_000, tps: null, outputEstimated: true,
+  };
+
+  it("耗时 = 后端那一份的耗时 + 收到之后又过了多久；TPS 照出字那一段（首字到这一刻）算，不是 ÷ 总耗时", () => {
+    const now = liveUsageAt(LIVE, 5_000);
+    expect(now.elapsedMs).toBe(105_000);
+    // 1100 ÷ (105 − 60) 秒 = 24.4。
+    expect(now.tps).toBe(24.4);
+    // 往回拨（新来一份时本机钟还没走到）不倒退。
+    expect(liveUsageAt(LIVE, -300).elapsedMs).toBe(100_000);
+    // 还没出字：TPS 不知道。
+    expect(liveUsageAt({ ...LIVE, firstTokenMs: null }, 1_000).tps).toBeNull();
+  });
+
+  it("↓ 里有估的那一截：↓ 和 TPS 前面写「约」；估算换成真数之后「约」去掉", () => {
+    const estimated = usageCells(liveUsageAt(LIVE, 5_000), { estimated: true });
+    expect(estimated.map((cell) => cell.text)).toEqual(["↑ 1.1M", "↓ 约 1.1k", "缓存 读 1.1M", "1 min 45 s", "约 24 tok/s"]);
+    const real = usageCells(liveUsageAt({ ...LIVE, outputEstimated: false }, 5_000));
+    expect(real.map((cell) => cell.text)).toEqual(["↑ 1.1M", "↓ 1.1k", "缓存 读 1.1M", "1 min 45 s", "24 tok/s"]);
+    expect(real.some((cell) => cell.text.includes("约"))).toBe(false);
   });
 });

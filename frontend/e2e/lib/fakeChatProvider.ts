@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
  *
  * 每一轮的用量那一单（作者 2026-10-15）另加两样：`usage(…)` 让收尾那一块带上用量（OpenAI 的写法，`null` = 不带，像不回用量的中转）；
  * `pace(first, speaking)` 是回话的节奏——吐第一块之前停 `first` 毫秒、吐完头一句到说完之间停 `speaking` 毫秒（问耗时、首字、TPS）。
+ * `trickle(count, every)`（作者 10-16：进行中那一行一直更新）：头一句之后再一个字一个字吐 `count` 块「字」，块与块之间停 `every` 毫秒——问「边跑边动」。
  */
 export type ChatSeen = { model: string; effort: string | null; at: number; closed: boolean };
 
@@ -29,6 +30,7 @@ export type FakeChatProvider = {
   usage(value: Record<string, unknown> | null): void;
   /** 吐第一块之前停 `first` 毫秒，头一句到说完之间停 `speaking` 毫秒（缺省都是 0）。 */
   pace(first: number, speaking: number): void;
+  trickle(count: number, every: number): void;
   close(): Promise<void>;
 };
 
@@ -55,6 +57,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let served: string | null = null;
   let usage: Record<string, unknown> | null = null;
   let rhythm = { first: 0, speaking: 0 };
+  let drip = { count: 0, every: 0 };
   const waiting: (() => void)[] = [];
 
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
@@ -71,6 +74,11 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     if (response.destroyed) return;
     response.write(chunk(name, { role: "assistant", content: `收到（${name}）` }));
     if (holding) await new Promise<void>((done) => waiting.push(done));
+    for (let index = 0; index < drip.count; index += 1) {
+      await pause(drip.every);
+      if (response.destroyed) return;
+      response.write(chunk(name, { content: "字" }));
+    }
     await pause(speaking);
     if (response.destroyed) return;
     response.write(chunk(name, { content: "。" }));
@@ -113,6 +121,9 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     },
     pace: (first, speaking) => {
       rhythm = { first, speaking };
+    },
+    trickle: (count, every) => {
+      drip = { count, every };
     },
     close: () =>
       new Promise<void>((done) => {

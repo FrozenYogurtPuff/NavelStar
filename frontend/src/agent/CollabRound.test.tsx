@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPOSING } from "../ime.testkit";
 import { cardOrderOf, CollabRound, groupProposals, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
@@ -1483,12 +1483,20 @@ describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
     expect(container.querySelector('[data-usage-cell="elapsed"]')?.getAttribute("title")).toBe("这一轮从发出到结束 4.2 s，首字 1.2 s");
   });
 
-  it("有页签的那一轮：模型名和「回复 / 过程」同一行、在页签那一组外面（不进 tablist）", () => {
-    const { container } = renderRound(makeRound([call(READ_CHAPTER), text("答")], { model: MODEL }));
-    const tag = container.querySelector("[data-round-model]");
-    expect(tag).not.toBeNull();
-    expect(tag?.closest('[role="tablist"]')).toBeNull();
-    expect(tag?.parentElement?.contains(screen.getByRole("tablist"))).toBe(true);
+  it("模型名在「第 N 轮 · 时间」那一行右边（作者 10-16），有页签的那一轮页签那一行没有，整张卡只有这一处", () => {
+    const createdAt = new Date(Date.now() - 2 * 60_000).toISOString();
+    const { container } = renderRound(makeRound([call(READ_CHAPTER), text("答")], { model: MODEL, createdAt }));
+    const tags = container.querySelectorAll("[data-round-model]");
+    expect(tags).toHaveLength(1);
+    const head = container.querySelector("[data-round-head]");
+    expect(head?.contains(tags[0])).toBe(true);
+    expect(head?.textContent).toContain("第 2 轮 · 2 分钟前");
+    expect(screen.getByRole("tablist").parentElement?.querySelector("[data-round-model]")).toBeNull();
+    // 没有页签的那一轮也一样在抬头那一行。
+    cleanup();
+    const plain = renderRound(makeRound([text("答")], { model: MODEL }));
+    expect(plain.container.querySelector("[data-round-head] [data-round-model]")).not.toBeNull();
+    expect(plain.container.querySelectorAll("[data-round-model]")).toHaveLength(1);
   });
 
   it("从存档推的老轮次（作者 10-16）：右上角是回包里说的模型名，最下面一行只有 ↑ ↓ 缓存，没有耗时、TPS，不写 0 / NaN", () => {
@@ -1510,9 +1518,70 @@ describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
     expect(container.querySelector("[data-round-usage]")).toBeNull();
   });
 
-  it("这一轮还在跑：最下面那一行不画（数还没定）", () => {
+  it("这一轮还在跑、还没有进行中那一份：库里那一份不画（数还没定）", () => {
     const { container } = renderRound(makeRound([text("答")], { usage: USAGE, running: true }));
     expect(container.querySelector("[data-round-usage]")).toBeNull();
+  });
+
+  describe("进行中那一行（作者 10-16：一直更新）", () => {
+    const LIVE = {
+      seq: 1,
+      usage: {
+        requests: 1, inputTokens: 1_100_000, outputTokens: 1_100, cacheReadTokens: 1_100_000, cacheWriteTokens: null,
+        elapsedMs: 100_000, firstTokenMs: 60_000, tps: null, outputEstimated: true,
+      },
+      model: { model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [] },
+    };
+    const liveCells = (container: HTMLElement) =>
+      [...container.querySelectorAll("[data-round-usage-live] [data-usage-cell]")].map((one) => one.textContent);
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("还在跑：一开始就摆出来，耗时每秒往前走；↓ 里有估的那一截写「约」；模型一开始就在抬头那一行", () => {
+      const { container } = renderRound(makeRound([text("答到一半")], { running: true, live: LIVE }));
+      expect(liveCells(container)).toEqual(["↑ 1.1M", "↓ 约 1.1k", "缓存 读 1.1M", "1 min 40 s", "约 28 tok/s"]);
+      expect(container.querySelector("[data-round-head] [data-round-model]")?.textContent).toBe("model-a");
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      // 1 min 45 s；1100 ÷ 45 秒 = 24.4 → 24。
+      expect(liveCells(container)).toEqual(["↑ 1.1M", "↓ 约 1.1k", "缓存 读 1.1M", "1 min 45 s", "约 24 tok/s"]);
+    });
+
+    it("新来一份真数：「约」去掉，从那一份重新起算", () => {
+      const { container, rerender } = renderRound(makeRound([text("答")], { running: true, live: LIVE }));
+      act(() => {
+        vi.advanceTimersByTime(3_000);
+      });
+      const real = { ...LIVE, seq: 2, usage: { ...LIVE.usage, outputTokens: 1_200, elapsedMs: 104_000, outputEstimated: false } };
+      rerender(<CollabRound round={makeRound([text("答")], { running: true, live: real })} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} />);
+      expect(liveCells(container)).toEqual(["↑ 1.1M", "↓ 1.2k", "缓存 读 1.1M", "1 min 44 s", "27 tok/s"]);
+    });
+
+    it("停掉 / 出错（不在跑了）：定在那一刻，耗时不再走；要回来那一份之后换成它", () => {
+      const { container, rerender } = renderRound(makeRound([text("答")], { running: true, live: LIVE }));
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      rerender(<CollabRound round={makeRound([text("答")], { running: false, live: LIVE })} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} />);
+      const stopped = liveCells(container);
+      expect(stopped[3]).toBe("1 min 42 s");
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(liveCells(container)).toEqual(stopped);
+      // 要回来那一份（库里那一份）：换成它，不再是进行中那一行。
+      rerender(<CollabRound round={makeRound([text("答")], { running: false, live: LIVE, usage: USAGE })} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} />);
+      expect(container.querySelector("[data-round-usage-live]")).toBeNull();
+      expect([...container.querySelectorAll("[data-round-usage] [data-usage-cell]")].map((one) => one.textContent)).toEqual([
+        "↑ 12.3k", "↓ 80", "缓存 读 10.0k", "4.2 s", "27 tok/s",
+      ]);
+    });
   });
 
   it("停掉的那一轮照样有那一行：token 不知道时只剩耗时", () => {

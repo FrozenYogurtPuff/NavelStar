@@ -938,7 +938,7 @@ class AgentRespondedModel(ResponseModel):
 
 
 class AgentRoundModel(ResponseModel):
-    """这一轮选的哪个模型、真用的哪个（`collab.round_model`，作者 2026-10-15：气泡右上角那一格）。
+    """这一轮选的哪个模型、真用的哪个（`collab.round_model`，作者 2026-10-15：气泡上模型那一格，10-16 起在抬头那一行右边）。
 
     `source`：`request`（这一轮请求里带了作者在界面上选的那一个）/ `settings`（没带，读的设置）/ `archive`（这张表出现之前的旧轮次，读的时候从
     存档推的回包模型名，`collab._archived_model_view`；选的哪个、思考深度都不知道，`model` / `reasoningEffort` 是 `null`、`sentEfforts` 是空的）。`model` / `reasoningEffort` 是选的那一个、
@@ -978,7 +978,7 @@ class AgentRound(ResponseModel):
     # 之前的旧轮是 `null`。气泡上「已停止」读它。
     ended: Literal["stopped", "failed"] | None
     # 用了多少、用的哪个模型（作者 2026-10-15）：这两样记下来之前的旧轮从存档推（作者 10-16，不写回库）；存档里也推不出来的是 `null`，
-    # 气泡上整行不画、右上角不画。
+    # 气泡上整行不画、模型那一格不画。
     usage: AgentRoundUsage | None
     model: AgentRoundModel | None
 

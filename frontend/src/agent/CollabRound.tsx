@@ -20,7 +20,7 @@ import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
-import { modelLabel, usageCells, type RoundUsage } from "./roundUsage";
+import { liveUsageAt, modelLabel, usageCells, type RoundLive, type UsageCell } from "./roundUsage";
 import { stepDescription } from "./stepDescription";
 import { toolDisplayName } from "./toolNames";
 import {
@@ -468,8 +468,12 @@ export function CollabRound({
    * 画轮次列表的那一层按 `showsFocusAt` 给）；认不出是 `null`，不印。
    */
   const where = !showFocus || round.focus === null ? null : focusLabel(round.focus, lookups.lookupChapterName);
-  /** 右上角那一格的字（`modelLabel`）：老轮次、本次会话里还没要回来的轮次没有，不画。 */
-  const modelText = round.model == null ? null : modelLabel(round.model);
+  /**
+   * 抬头那一行右边那一格的字（`modelLabel`）：要回来的 / 库里读回来的那一份；还没要回来的、正在跑的，用进行中那一份（作者 10-16：这一轮一开始
+   * 就知道选的哪一个，回包说的模型名、真发出去的那一档跟着每一步补上）。都没有不画。
+   */
+  const modelInfo = round.model ?? round.live?.model ?? null;
+  const modelText = modelInfo === null ? null : modelLabel(modelInfo);
 
   useEffect(() => {
     if (processRequest !== null && hasProcess) setTab("process");
@@ -536,15 +540,22 @@ export function CollabRound({
         建了第一章之后接着说的那几轮钉在那一章上。~~每一轮印自己那一个~~——**只在第一轮、以及焦点和上一轮不同的那一轮印**
         （CONTROL 同日返修），和上一轮一样的照旧只有号与时间。认不出（旧记录没写焦点）就不印，同时间那条规矩。
       */}
-      <div className="text-[11px] text-[#b3a89c]">
-        第 {ordinal} 轮
-        {where !== null && (
-          <>
-            {" · "}
-            <span data-round-focus="">{where}</span>
-          </>
-        )}
-        {time !== null && ` · ${time}`}
+      {/*
+        右边是这一轮用的模型（作者 10-16：「模型信息移动到 第 7 轮 · 2 分钟前 右侧」；~~气泡右上角、和页签同一行~~，作者 2026-10-15 那一版）。
+        右边留出删除 × 的位置（`pr-5`），指上去 × 冒出来时不压住模型名。
+      */}
+      <div data-round-head="" className={`flex items-baseline justify-between gap-3 text-[11px] text-[#b3a89c]${onDelete !== undefined ? " pr-5" : ""}`}>
+        <span className="shrink-0">
+          第 {ordinal} 轮
+          {where !== null && (
+            <>
+              {" · "}
+              <span data-round-focus="">{where}</span>
+            </>
+          )}
+          {time !== null && ` · ${time}`}
+        </span>
+        {modelText !== null && <ModelTag text={modelText} />}
       </div>
       <UserBubble text={round.question} quote={round.quote ?? null} onQuote={onQuote} />
       <Sources
@@ -557,11 +568,10 @@ export function CollabRound({
         }}
       />
       {/*
-        右上角是这一轮用的模型（作者 2026-10-15：「在 ai 对话每一轮的回复气泡中，右上侧标注使用的模型」，`roundUsage.ts` 的 `modelLabel`）：和页签
-        同一行、靠右；没有页签（没有过程）就单起一行靠右。老轮次是后端从存档推的回包模型名（作者 10-16）；推不出来就没有这一格，不画。
+        ~~右上角是这一轮用的模型，和页签同一行、靠右~~（作者 2026-10-15）——作者 10-16 挪到抬头那一行右边（见上）。
       */}
-      {hasProcess ? (
-        <div className="mt-3 flex items-end justify-between gap-3 border-b border-[#efe8de]">
+      {hasProcess && (
+        <div className="mt-3 flex items-end border-b border-[#efe8de]">
           <RoundTabs
             tab={tab}
             steps={steps.length}
@@ -570,14 +580,7 @@ export function CollabRound({
               setTab(next);
             }}
           />
-          {modelText !== null && <ModelTag text={modelText} />}
         </div>
-      ) : (
-        modelText !== null && (
-          <div className="mt-2.5 flex justify-end">
-            <ModelTag text={modelText} />
-          </div>
-        )
       )}
       <div className="mt-2.5">
         {/*
@@ -613,19 +616,26 @@ export function CollabRound({
           />
         )}
       </div>
-      {round.usage != null && !round.running && <UsageLine usage={round.usage} />}
+      {/*
+        最下面那一行：跑完、要回来了的照那一份（库里读回来的也是）；还在跑、或者跑完了还没要回来的，画进行中那一份（作者 10-16：一直更新）。
+      */}
+      {round.usage != null && !round.running ? (
+        <UsageLine cells={usageCells(round.usage)} />
+      ) : round.live != null ? (
+        <LiveUsageLine live={round.live} running={round.running} />
+      ) : null}
     </article>
   );
 }
 
 /**
- * 右上角那一格：这一轮用的模型（`modelLabel`）。小一号、淡色；名字长（「选的 X · 实际 Y · 选 xhigh · 实发 high」）就折行、靠右，不截——
+ * 抬头那一行右边那一格：这一轮用的模型（`modelLabel`）。小一号、淡色；名字长（「选的 X · 实际 Y · 选 xhigh · 实发 high」）就折行、靠右，不截——
  * 退档那半句截掉了作者就又看不出来了。**一个词也要能断**（`overflow-wrap: anywhere`）：模型名常是一长串不带空格的
  * （`function::scripted_response`、`claude-opus-4-8-20260101`），不断就把协作栏撑出横向滚动条（门槛 @ b94e8ac 侧栏 260 宽时红过）。
  */
 function ModelTag({ text }: { text: string }) {
   return (
-    <span data-round-model="" className="min-w-0 pb-1.5 text-right text-[11px] leading-4 text-[#b3a89c] [overflow-wrap:anywhere]">
+    <span data-round-model="" className="min-w-0 text-right text-[11px] leading-4 text-[#b3a89c] [overflow-wrap:anywhere]">
       {text}
     </span>
   );
@@ -636,10 +646,13 @@ function ModelTag({ text }: { text: string }) {
  * TPS。不知道的格子不画（`usageCells`）；指上去看全数、首字。这一轮还在跑时不画（数还没定）；老轮次是后端从存档推的 token（作者 10-16），
  * 没有耗时、TPS 那两格；推不出来就没有这一行。
  */
-function UsageLine({ usage }: { usage: RoundUsage }) {
-  const cells = usageCells(usage);
+function UsageLine({ cells, live = false }: { cells: readonly UsageCell[]; live?: boolean }) {
   return (
-    <p data-round-usage="" className="mt-2 flex flex-wrap gap-x-1.5 text-[11px] leading-4 text-[#b3a89c] tabular-nums">
+    <p
+      data-round-usage=""
+      data-round-usage-live={live ? "" : undefined}
+      className="mt-2 flex flex-wrap gap-x-1.5 text-[11px] leading-4 text-[#b3a89c] tabular-nums"
+    >
       {cells.map((cell, index) => (
         <span key={cell.key} className="flex gap-x-1.5">
           {index > 0 && <span aria-hidden>·</span>}
@@ -650,6 +663,27 @@ function UsageLine({ usage }: { usage: RoundUsage }) {
       ))}
     </p>
   );
+}
+
+/**
+ * 进行中那一行（作者 10-16：「加载的时候……能不能一直更新呢」）：后端在流里插的最新那一份（`RoundLive`），耗时每秒往前走一次（收到那一份之后
+ * 又过了多久，`liveUsageAt`）；↓ 里有按字估的那一截就在 ↓ 和 TPS 前面写「约」。停掉、出错（不在跑了）就定在那一刻，耗时不再走；
+ * 要回来那一份之后换成它（上面那一支）。
+ */
+function LiveUsageLine({ live, running }: { live: RoundLive; running: boolean }) {
+  // 收到这一份的那一刻（本机钟）；新来一份就从它重新起算。
+  const [arrived, setArrived] = useState(() => ({ seq: live.seq, at: Date.now() }));
+  const [now, setNow] = useState(() => Date.now());
+  if (arrived.seq !== live.seq) setArrived({ seq: live.seq, at: Date.now() });
+  useEffect(() => {
+    if (!running) {
+      setNow(Date.now());
+      return;
+    }
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return <UsageLine cells={usageCells(liveUsageAt(live.usage, now - arrived.at), { estimated: live.usage.outputEstimated })} live />;
 }
 
 /**

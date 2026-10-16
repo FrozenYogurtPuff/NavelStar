@@ -10,7 +10,8 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,6 +31,26 @@ from pydantic_ai.models.openai import (
 from pydantic_ai.providers.openai import OpenAIProvider
 
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
+
+# 一轮进行中正在流的那一次模型请求（作者 10-16：「加载的时候……能不能一直更新呢」）：`agent.dispatch` 读回包那一段挂上一个收件的（`live_stream_sink`），
+# 两条流式响应（`_RelayStreamedResponse` / `_ClaudeStreamedResponse`）一开始流就把自己交过去，事件流那一层照它读这一步服务商中途给的用量
+# （Anthropic 开头那一块就带输入、缓存）。没挂（读章顺手写摘要那一下、测试直接打模型）就不交。
+_LIVE_STREAM: ContextVar[Callable[[Any], None] | None] = ContextVar("settings_live_stream", default=None)
+
+
+@contextmanager
+def live_stream_sink(sink: Callable[[Any], None]) -> Iterator[None]:
+    token = _LIVE_STREAM.set(sink)
+    try:
+        yield
+    finally:
+        _LIVE_STREAM.reset(token)
+
+
+def _announce_stream(streamed: Any) -> None:
+    sink = _LIVE_STREAM.get()
+    if sink is not None:
+        sink(streamed)
 _LOG = logging.getLogger(__name__)
 
 # 设置的「读 → 改 → 写」一次只走一个（全局那份和书里那份同一把）。界面一次操作常连发几个保存（档案、当前模型、思考深度），
@@ -1064,6 +1085,11 @@ class _RelayStreamedResponse(OpenAIStreamedResponse):
     def _map_usage(self, response: Any) -> Any:
         return _with_cache_usage(super()._map_usage(response), response)
 
+    async def _get_event_iterator(self) -> Any:
+        _announce_stream(self)
+        async for event in super()._get_event_iterator():
+            yield event
+
     def _map_thinking_delta(self, choice: Any) -> Any:
         """中转在工具调用之后又回一段思考（作者 10-05：聊天整轮没回应；真打 botcf 抓到的：`reasoning_content` 一个换行 → 工具调用 → 又一个
         换行）。pydantic-ai 按固定的 vendor id（字段名）把后来那一段接回最前面那一块思考上，而 AG-UI 那一层在工具调用那一块开始时已经把
@@ -1435,6 +1461,7 @@ class _ClaudeStreamedResponse(AnthropicStreamedResponse):
     """Anthropic 流式那一条：跑完把最后那份用量里嵌着的缓存数补进 `details`（`_add_nested_cache_fields`）。"""
 
     async def _get_event_iterator(self) -> Any:
+        _announce_stream(self)
         tap = _UsageTap(self._response)
         self._response = tap  # type: ignore[assignment]
         try:

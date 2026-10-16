@@ -324,7 +324,7 @@ def responded_models(messages: list[Any]) -> list[str]:
             and message.model_name]
 
 
-def _responded_view(names: list[str]) -> list[dict[str, Any]]:
+def responded_view(names: list[str]) -> list[dict[str, Any]]:
     """`responded` 那一格：每个模型名用了几次，**按次数排**，次数一样按先出现的先。"""
     counts: dict[str, int] = {}
     for name in names:
@@ -349,14 +349,14 @@ def _archived_usage_view(messages: list[Any]) -> dict[str, Any] | None:
 def _archived_model_view(messages: list[Any]) -> dict[str, Any] | None:
     """没有 `round_model` 那一行的旧轮次：读的时候从存档推回包里说的模型名（`responded_models`，和新轮次一个口径），**不写回库**。
 
-    存档里没有作者当时选的哪个档案、哪个模型、思考深度发的哪一档：`source` 记 `archive`，那几格空着（右上角只写回包里说的模型名，降档那一段不画）。
-    `profileName` 不拿回包里的 `provider_name` 顶：那是协议名（openai / anthropic），不是作者起的档案名。回包一个模型名都没说：`None`，右上角不画。
+    存档里没有作者当时选的哪个档案、哪个模型、思考深度发的哪一档：`source` 记 `archive`，那几格空着（模型那一格只写回包里说的模型名，降档那一段不画）。
+    `profileName` 不拿回包里的 `provider_name` 顶：那是协议名（openai / anthropic），不是作者起的档案名。回包一个模型名都没说：`None`，模型那一格不画。
     """
     names = responded_models(messages)
     if not names:
         return None
     return {"source": "archive", "profileName": None, "model": None, "reasoningEffort": None, "sentEfforts": [],
-            "responded": _responded_view(names)}
+            "responded": responded_view(names)}
 
 
 def _usage_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
@@ -387,7 +387,7 @@ def _usage_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | Non
 
 
 def _model_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
-    """这一轮选的哪个模型、真用的哪个（`round_model`，model-switch 那一单记的），给气泡右上角那一格（作者 2026-10-15）。旧轮没有：`None`（`load_thread` 再从存档推，`_archived_model_view`）。
+    """这一轮选的哪个模型、真用的哪个（`round_model`，model-switch 那一单记的），给气泡上模型那一格（作者 2026-10-15；10-16 起在抬头那一行右边）。旧轮没有：`None`（`load_thread` 再从存档推，`_archived_model_view`）。
 
     `responded`：服务商回包里说的模型名，**按用了几次排**（一轮里几次请求、用到不止一个时都列），次数一样按先出现的先。`sentEfforts`：每一次请求
     真发出去的那一档（被服务商退过档的是退之后的，整格不发是 `null`），按先后。
@@ -404,7 +404,7 @@ def _model_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | Non
         "model": row["model"],
         "reasoningEffort": row["reasoning_effort"],
         "sentEfforts": json.loads(row["sent_efforts_json"]),
-        "responded": _responded_view(json.loads(row["responded_json"])),
+        "responded": responded_view(json.loads(row["responded_json"])),
     }
 
 

@@ -46,8 +46,16 @@ test.use({ viewport: { width: 1440, height: 900 } });
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
 const rounds = (page: Page) => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
+/**
+ * 跑完、按 runId 要回来（或者库里读回来）的那一行。~~`[data-round-usage]` 不分~~：进行中那一行（作者 10-16，`data-round-usage-live`）也是它，
+ * 跑完、还没要回来那一会儿定在最后一份上，形状和这一行一样，先读到它就是读了一行还没换成库里那一份的数。
+ */
 const cells = (round: Locator) =>
-  round.locator("[data-round-usage] [data-usage-cell]").evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ""));
+  round
+    .locator("[data-round-usage]:not([data-round-usage-live]) [data-usage-cell]")
+    .evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ""));
+/** 进行中那一行的某一格（作者 10-16）。 */
+const liveCell = (round: Locator, key: string) => round.locator(`[data-round-usage-live] [data-usage-cell="${key}"]`);
 
 async function api(world: World, method: string, route: string, body: unknown): Promise<void> {
   const response = await fetch(`${world.backendBase}${route}`, {
@@ -215,5 +223,72 @@ test("作者停掉的那一轮：「已停止」底下照样有那一行（停�
   await expect.poll(() => cells(round), { timeout: 15_000 }).toHaveLength(1);
   expect((await cells(round))[0]).toMatch(/^\d+(\.\d)? s$/);
   await expect(round.locator("[data-round-model]")).toHaveText("选的 model-a · 实际 served-x");
+  provider.release();
+});
+
+test("进行中（作者 10-16）：那一行一开始就摆出来、耗时在走、↓ 带「约」在涨；模型在「第 1 轮」那一行右边；结束后「约」没了、数和库里的一样", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(120_000);
+  provider.usage(USAGE);
+  // 头一句之后再一个字一个字吐 40 块、隔 250 毫秒：这一轮说 10 秒。
+  provider.trickle(40, 250);
+  await open(page, world, provider);
+  await send(page, "说一句看看");
+  await expect(page.getByText(/收到（served-x）/)).toBeVisible({ timeout: 30_000 });
+  const round = rounds(page).first();
+
+  // 还在说：那一行已经在了（变异点：结束才出现——这里等不到）。
+  const elapsed = liveCell(round, "elapsed");
+  await expect(elapsed).toBeVisible({ timeout: 15_000 });
+  const before = numberIn((await elapsed.textContent()) ?? "");
+  const output = liveCell(round, "output");
+  await expect(output).toContainText("约");
+  const outputBefore = numberIn((await output.textContent()) ?? "");
+  await page.waitForTimeout(2_000);
+  // 隔两秒再读：耗时走了、↓ 涨了，还是估的（「约」）。变异点：估的数不标「约」。
+  expect(numberIn((await elapsed.textContent()) ?? "")).toBeGreaterThan(before);
+  await expect(output).toContainText("约");
+  expect(numberIn((await output.textContent()) ?? "")).toBeGreaterThan(outputBefore);
+  // 模型：一开始就在抬头那一行右边，整张卡只有这一处（变异点：照旧画在气泡右上角）。
+  await expect(round.locator("[data-round-head] [data-round-model]")).toBeVisible();
+  await expect(round.locator("[data-round-model]")).toHaveCount(1);
+
+  // 说完：换成要回来的那一份——「约」没了，↑ ↓ 缓存和库里那一轮一样。
+  await expect(page.getByText(/字。$/)).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => cells(round), { timeout: 15_000 }).toHaveLength(5);
+  const settled = await cells(round);
+  expect(settled.some((cell) => cell.includes("约"))).toBe(false);
+  const [saved] = recorded(world);
+  expect([saved.input, saved.output, saved.read]).toEqual([12_345, 80, 10_000]);
+  expect(settled.slice(0, 3)).toEqual(["↑ 12.3k", "↓ 80", "缓存 读 10.0k"]);
+  await expect(round.locator("[data-round-usage-live]")).toHaveCount(0);
+  await expect(round.locator("[data-round-head] [data-round-model]")).toHaveText("选的 model-a · 实际 served-x");
+  await expect(round.locator("[data-round-model]")).toHaveCount(1);
+});
+
+test("停止回复（作者 10-16）：点停止之后耗时不再走（隔一秒读两次一样）", async ({ page, world, provider }) => {
+  test.setTimeout(90_000);
+  provider.usage(USAGE);
+  provider.hold();
+  await open(page, world, provider);
+  await send(page, "说一句看看");
+  await expect(page.getByText("收到（served-x）")).toBeVisible({ timeout: 30_000 });
+  const round = rounds(page).first();
+  const live = liveCell(round, "elapsed");
+  await expect(live).toBeVisible({ timeout: 15_000 });
+  const first = numberIn((await live.textContent()) ?? "");
+  await page.waitForTimeout(1_500);
+  expect(numberIn((await live.textContent()) ?? "")).toBeGreaterThan(first);
+  await page.getByRole("button", { name: "停止回复", exact: true }).click();
+  await expect(round.locator("[data-round-stopped]")).toHaveText("已停止");
+  // 停下之后那一行（定住的进行中那一份，要回来之后是库里那一份）：隔一秒读两次一样。
+  await expect.poll(() => cells(round), { timeout: 15_000 }).toHaveLength(1);
+  const stopped = round.locator('[data-round-usage] [data-usage-cell="elapsed"]');
+  const once = await stopped.textContent();
+  await page.waitForTimeout(1_200);
+  expect(await stopped.textContent()).toBe(once);
   provider.release();
 });

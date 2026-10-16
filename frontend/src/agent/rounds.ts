@@ -24,7 +24,16 @@ import { isChangeItemView, type ChangeItemView } from "../api/writes";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
 import { parseRoundQuote, type RoundQuote } from "./quote";
-import { parseRoundModel, parseRoundUsage, type RoundMeta, type RoundModelInfo, type RoundUsage } from "./roundUsage";
+import {
+  LIVE_USAGE_EVENT,
+  parseRoundLive,
+  parseRoundModel,
+  parseRoundUsage,
+  type RoundLive,
+  type RoundMeta,
+  type RoundModelInfo,
+  type RoundUsage,
+} from "./roundUsage";
 
 export type RoundMessagePart = { readonly type: string };
 
@@ -197,12 +206,17 @@ export type Round = {
    */
   readonly stopped?: boolean;
   /**
-   * 这一轮用了多少、用的哪个模型（作者 2026-10-15，`roundUsage.ts`）：气泡底下那一行、右上角那一格。库里读回来的轮次从服务端那一轮的
+   * 这一轮用了多少、用的哪个模型（作者 2026-10-15，`roundUsage.ts`）：气泡底下那一行、抬头那一行右边那一格（作者 10-16 从右上角挪过去）。库里读回来的轮次从服务端那一轮的
    * `usage` / `model` 认；本次会话里的轮次是这一轮结束后按 runId 要回来的那一份（`buildRounds` 的 `sentMeta`，同 `contextText` 按发送顺序
    * 配回），还没要回来时没有。老轮次是后端从存档推的（作者 10-16，没有耗时、TPS）；没有这一格（存档里也推不出来、还没要回来）= 不画。
    */
   readonly usage?: RoundUsage | null;
   readonly model?: RoundModelInfo | null;
+  /**
+   * 进行中那一行（作者 10-16，`roundUsage.ts` 的 `RoundLive`）：本次会话里的轮次，后端在流里插的最新那一份；跑完、按 runId 要回来那一份
+   * （`usage` / `model`）之前也留着，画在那里的就是最后一份。库里读回来的轮次没有。
+   */
+  readonly live?: RoundLive | null;
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -374,6 +388,18 @@ function skillNameOf(name: string, result: unknown): string | null {
  * 遍就丢了，而且思考那一支两边都不认。改成走一遍出一条有序的段流，`tools` 与
  * `answer` 从它派生（`design.md` §4.1）。
  */
+/** 消息里后端插的进行中那几份（`LIVE_USAGE_EVENT` 那一块 `data`）。认不出的跳过。 */
+function liveOf(message: RoundMessage): RoundLive[] {
+  const found: RoundLive[] = [];
+  for (const part of message.content) {
+    const data = part as { type: string; name?: unknown; data?: unknown };
+    if (data.type !== "data" || data.name !== LIVE_USAGE_EVENT) continue;
+    const live = parseRoundLive(data.data);
+    if (live !== null) found.push(live);
+  }
+  return found;
+}
+
 function segmentsOf(message: RoundMessage): RoundSegment[] {
   const segments: RoundSegment[] = [];
   for (const part of message.content) {
@@ -467,6 +493,7 @@ export function buildRounds(
   let segments: RoundSegment[] = [];
   let running = false;
   let open = false;
+  let live: RoundLive | null = null;
 
   const close = () => {
     if (!open) return;
@@ -482,6 +509,7 @@ export function buildRounds(
       stopped: sentStopped[index] === true,
       usage: sentMeta[index]?.usage ?? null,
       model: sentMeta[index]?.model ?? null,
+      live,
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -493,6 +521,7 @@ export function buildRounds(
     segments = [];
     running = false;
     open = false;
+    live = null;
   };
 
   for (const message of messages) {
@@ -510,6 +539,10 @@ export function buildRounds(
     // 每条只覆盖不追加的话，前面那些消息里的思考和工具全丢。
     segments = [...segments, ...segmentsOf(message)];
     running = message.status?.type === "running";
+    // 进行中那一份：一轮里 assistant 消息可能不止一条（换了一条消息也接着报），取第几份最大的那一份。
+    for (const found of liveOf(message)) {
+      if (live === null || found.seq > live.seq) live = found;
+    }
   }
   close();
 

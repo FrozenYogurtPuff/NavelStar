@@ -378,6 +378,28 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
                                   responded: [{ name: "deepseek-flash", requests: 2 }, { name: "claude-opus-5-5", requests: 1 }] });
   });
 
+  it("进行中那一份（作者 10-16）：取这一轮里第几份最大的那一份，跨 assistant 消息也认；估的那一份后面来了真数就换成真数", () => {
+    const liveData = (seq: number, outputTokens: number, outputEstimated: boolean) => part({
+      type: "data",
+      name: "navelstar.round_live",
+      data: {
+        seq,
+        usage: { requests: 1, inputTokens: 1000, outputTokens, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 1000 * seq, firstTokenMs: 500, outputEstimated },
+        model: { model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [] },
+      },
+    });
+    const rounds = buildRounds([
+      user("一"),
+      assistant([liveData(1, 5, true), text("甲")], { type: "complete" }),
+      assistant([liveData(2, 12, false), text("乙")], { type: "running" }),
+    ]);
+    expect(rounds[0].live?.seq).toBe(2);
+    expect(rounds[0].live?.usage.outputTokens).toBe(12);
+    expect(rounds[0].live?.usage.outputEstimated).toBe(false);
+    // 段流照旧：那几块 data 不进段流。
+    expect(rounds[0].answer).toBe("甲乙");
+  });
+
   it("本次会话里的：按发送顺序配回这一轮回完后要回来的那一份；还没要回来（`null`、少于轮数）是 `null`", () => {
     const rounds = buildRounds(
       [user("一"), assistant([text("甲")]), user("二"), assistant([text("乙")]), user("三")],
