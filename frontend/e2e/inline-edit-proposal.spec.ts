@@ -666,11 +666,10 @@ test("改分类名：两头打了空格停手 → 不冒「没存上」、存进
   await expect(cell).toHaveAttribute("contenteditable", "true");
   expect(await typedText(cell)).toBe("器物");
 
-  // —— 末尾打「志」和一个空格、最前头打一个空格，各停一次手：两趟都存上，存进去的是「器物志」；屏幕上两头的空格都还在 ——
+  // —— 末尾打「志」和一个空格、最前头打一个空格，各停一次手：两趟都存上（不是 422）；屏幕上两头的空格都还在。存进去的是什么放到最后问（见那里）——
   await typeAtEdge(page, cell, "end", "志 ", itemId);
   await typeAtEdge(page, cell, "start", " ", itemId);
   await expect(page.locator("[data-edit-failure]")).toHaveCount(0);
-  await expect.poll(async () => (await itemOf(page, world, itemId)).payload.name).toBe("器物志");
   expect(await typedText(cell)).toMatch(/^[ \u00a0]器物志[ \u00a0]$/);
   await shoot(page, "8-category-name-spaces.png");
 
@@ -683,4 +682,9 @@ test("改分类名：两头打了空格停手 → 不冒「没存上」、存进
   // —— 撤回：回到原名（存进去的要是带着空格，书里写的是去掉空格的，撤回判它「被改过了」、撤不回） ——
   await card(page, itemId).getByRole("button", { name: "撤回", exact: true }).click();
   await expect.poll(nameOf).toBe("物件");
+  /*
+    存进去的是去掉空格的「器物志」（撤回不动存下的那一份）。**放在最后问**：前后两道（前端存之前规整、后端拒没规整的）都拆掉时，单子要红的是作者真撞上的
+    那一下——撤回撤不回；这一句放在前面，那一种红在这里，撤回那一步就没被问到。
+  */
+  expect((await itemOf(page, world, itemId)).payload.name).toBe("器物志");
 });
