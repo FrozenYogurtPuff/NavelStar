@@ -20,8 +20,8 @@ from backend.app import create_app
 from backend.change_set import (
     PAYLOAD_NORMALIZED_TEXT,
     PAYLOAD_REQUIRED_TEXT,
-    TEXT_NORMALIZERS,
     REROLL_REJECT_NOTE,
+    TEXT_NORMALIZERS,
     append_item,
     derived_from_item,
     get_item,
