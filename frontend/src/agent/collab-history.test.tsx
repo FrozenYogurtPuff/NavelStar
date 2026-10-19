@@ -10,7 +10,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
-import { CollabHistory, type DirectoryMemory } from "./CollabHistory";
+import { CollabHistory, RoundMarks, type DirectoryMemory } from "./CollabHistory";
 import type { ThreadFilter } from "./collabOutcome";
 
 /**
@@ -493,7 +493,7 @@ describe("协作历史", () => {
 });
 
 // ---------------------------------------------------------------------------
-// B5：卷宗目录（按章 / 按时间 / 三个筛选 / 小方块）+ 点进那一条（只读、导航条、只读提议卡）
+// B5：卷宗目录（按章 / 按时间 / 三个筛选 / 每轮一颗状态图标，~~小方块~~ 作者 2026-10-19 换成图标）+ 点进那一条（只读、导航条、只读提议卡）
 // ---------------------------------------------------------------------------
 
 const DAY = 86_400_000;
@@ -534,7 +534,7 @@ function bookItem(id: string, setId: string, status: ChangeStatus, extra: Partia
 }
 
 const BOOK_SETS: ChangeSetView[] = [
-  // 故意倒着给：小方块按那一轮记下的时刻排，不按清单给的次序。
+  // 故意倒着给：每轮那颗图标按那一轮记下的时刻排，不按清单给的次序。
   { id: "sb", threadId: "chapter:c3", roundId: "rb", createdAt: ago(DAY / 24), status: "pending" },
   { id: "sa", threadId: "chapter:c3", roundId: "ra", createdAt: ago(DAY / 12), status: "pending" },
   { id: "sc", threadId: "chapter:c1", roundId: "rc", createdAt: ago(DAY), status: "pending" },
@@ -551,7 +551,44 @@ const BOOK_ITEMS: ChangeItemView[] = [
   bookItem("c1x", "sc", "rejected"),
 ];
 
-function stubBook(): Sent[] {
+type Book = { threads: typeof BOOK_THREADS; sets: readonly ChangeSetView[]; items: readonly ChangeItemView[] };
+const BOOK: Book = { threads: BOOK_THREADS, sets: BOOK_SETS, items: BOOK_ITEMS };
+
+/**
+ * 上面那本书多一条对话（最近说过话，排最上面），六轮各提过东西，六种结果各一轮：待处理、全部采纳、全部拒绝、全部撤回（09-23 之前的老
+ * 条目）、部分采纳（一条采纳一条拒绝）、未采纳（一条拒绝一条被顶掉）。变更集故意乱序给：那一排照那一轮记下的时刻排。
+ */
+const SIX_OUTCOMES_BOOK: Book = {
+  threads: [
+    { threadId: "chapter:c2", focus: { kind: "chapter", id: "c2" }, updatedAt: ago(0), roundCount: 6, firstMessage: "六种结果都在这一条里。" },
+    ...BOOK_THREADS,
+  ],
+  sets: [
+    ...[
+      { id: "s6", roundId: "r6", hoursAgo: 1 },
+      { id: "s3", roundId: "r3", hoursAgo: 4 },
+      { id: "s1", roundId: "r1", hoursAgo: 6 },
+      { id: "s5", roundId: "r5", hoursAgo: 2 },
+      { id: "s2", roundId: "r2", hoursAgo: 5 },
+      { id: "s4", roundId: "r4", hoursAgo: 3 },
+    ].map(({ id, roundId, hoursAgo }) => ({ id, threadId: "chapter:c2", roundId, createdAt: ago((hoursAgo * DAY) / 24), status: "pending" as const })),
+    ...BOOK_SETS,
+  ],
+  items: [
+    bookItem("x1", "s1", "pending"),
+    bookItem("x2", "s2", "adopted"),
+    bookItem("x3", "s3", "rejected"),
+    bookItem("x4", "s4", "reverted"),
+    bookItem("x5a", "s5", "adopted"),
+    bookItem("x5b", "s5", "rejected"),
+    bookItem("x6a", "s6", "rejected"),
+    bookItem("x6b", "s6", "superseded"),
+    ...BOOK_ITEMS,
+  ],
+};
+
+function stubBook(book: Book = BOOK): Sent[] {
+  const { threads, sets, items } = book;
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
@@ -563,7 +600,7 @@ function stubBook(): Sent[] {
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.endsWith("/agent/threads")) {
-        return json(BOOK_THREADS.map((one) => ({ ...one, createdAt: one.updatedAt })));
+        return json(threads.map((one) => ({ ...one, createdAt: one.updatedAt })));
       }
       if (url.includes("/agent/threads/")) {
         const threadId = decodeURIComponent(url.split("/agent/threads/")[1]);
@@ -581,11 +618,11 @@ function stubBook(): Sent[] {
           headers: { "Content-Type": "text/event-stream" },
         });
       }
-      if (url.endsWith("/change-items")) return json(BOOK_ITEMS);
-      if (url.includes("/items")) return json(BOOK_ITEMS.filter((item) => url.includes(`/${item.setId}/items`)));
+      if (url.endsWith("/change-items")) return json(items);
+      if (url.includes("/items")) return json(items.filter((item) => url.includes(`/${item.setId}/items`)));
       if (url.includes("/change-sets")) {
         const asked = new URL(url, "http://x").searchParams.get("threadId");
-        return json(asked === null ? BOOK_SETS : BOOK_SETS.filter((set) => set.threadId === asked));
+        return json(asked === null ? sets : sets.filter((set) => set.threadId === asked));
       }
       return json({ revision: 1 });
     }),
@@ -602,6 +639,13 @@ function historyGroups() {
 
 const groupNames = () => historyGroups().map((group) => group.getAttribute("aria-label"));
 const chip = (label: string) => within(sidebar()).getByRole("button", { name: new RegExp(`^${label}`) });
+/** 目录里那一行「N 轮」后面那一排，每轮一颗（`RoundMarks`）：哪一档、画的哪颗图标、什么颜色、悬停的字。 */
+const roundMarks = (pattern: RegExp) => [...row(pattern).querySelectorAll<HTMLElement>("[data-round-marks] > [data-mark]")];
+const marksOf = (pattern: RegExp) => roundMarks(pattern).map((mark) => mark.dataset.mark);
+const iconsOf = (pattern: RegExp) => roundMarks(pattern).map((mark) => mark.querySelector("svg")?.getAttribute("data-icon") ?? null);
+const inkOf = (pattern: RegExp) => roundMarks(pattern).map((mark) => mark.style.color);
+const titlesOf = (pattern: RegExp) => roundMarks(pattern).map((mark) => mark.title);
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
 /*
   ~~`byTime`：顶上那个「按时间」按钮~~——B9-3 之后没有排法开关了，取不着也不该取。
 */
@@ -690,26 +734,88 @@ describe("历史卷宗（B5）：只按时间 / 三个筛选", () => {
     expect(row(/入司这一场再紧一点/)).toBeInTheDocument();
   });
 
-  it("每一行：提过东西的那几轮各一个小方块，按那一轮的先后；「N 轮」照写总数；红点照旧", async () => {
+  it("每一行：提过东西的那几轮各一颗状态图标，按那一轮的先后；「N 轮」照写总数；红点照旧", async () => {
     stubBook();
     openWrite();
     await openHistory();
 
-    const marksOf = (pattern: RegExp) =>
-      [...(row(pattern).querySelector("[data-round-marks]")?.children ?? [])].map(
-        (mark) => (mark as HTMLElement).dataset.mark,
-      );
     expect(marksOf(/青绫纸这一段的浆色对不上/)).toEqual(["adopted", "pending"]);
     expect(marksOf(/入司这一场再紧一点/)).toEqual(["rejected"]);
     expect(marksOf(/点卯那一段先放着/)).toEqual([]);
-    // 和提议卡那颗墨点同名的几档读同一张表（`STATUS_INK`，作者 09-28 改了颜色）：待处理亮绿、已采纳灰绿、已拒绝深灰。
-    const inkOf = (pattern: RegExp) =>
-      [...(row(pattern).querySelector("[data-round-marks]")?.children ?? [])].map((mark) => (mark as HTMLElement).style.backgroundColor);
-    const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
+    /*
+      ~~颜色断的是小方块的底色（`style.backgroundColor`）~~——作者 2026-10-19 换成图标（「这个东西也改成更通俗易懂的icon」）：
+      形状自己分得出（`data-icon`，同提议列表那一列），颜色照旧是那一档，落在图标的字色上（描边是 `currentColor`）。
+      和提议卡那颗墨点同名的几档读同一张表（`STATUS_INK`，作者 09-28 改了颜色）：待处理亮绿、已采纳灰绿、已拒绝深灰。
+    */
+    expect(iconsOf(/青绫纸这一段的浆色对不上/)).toEqual(["status-adopted", "status-pending"]);
+    expect(iconsOf(/入司这一场再紧一点/)).toEqual(["status-rejected"]);
     expect(inkOf(/青绫纸这一段的浆色对不上/)).toEqual([rgb(STATUS_INK.adopted), rgb(STATUS_INK.pending)]);
     expect(inkOf(/入司这一场再紧一点/)).toEqual([rgb(STATUS_INK.rejected)]);
+    expect(titlesOf(/青绫纸这一段的浆色对不上/)).toEqual(["已采纳", "待处理"]);
+    expect(titlesOf(/入司这一场再紧一点/)).toEqual(["已拒绝"]);
     expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(expect.stringContaining("3 轮"));
     expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(expect.stringMatching(/1\s*条提议没处理/));
+  });
+
+  it("一条对话里六种结果各一颗：待处理 ○、已采纳 ✓、已拒绝 ✕、已撤回 ↶、部分采纳 半实心圈、未采纳 ⊘；颜色、悬停的字各是那一档", async () => {
+    /*
+      作者 2026-10-19：「这个东西也改成更通俗易懂的icon，就是之前说的那个什么对错之类的。」对照是 CONTROL 定的（同提议列表那一列，
+      部分采纳另画一颗）。走真组合（`VariantA` → 协作历史）：六轮故意乱序给，次序要照那一轮记下的时刻。
+      还没读回来那一档这条路走不到（条目和状态是同一份清单给的），在下面那一条里单独画。
+    */
+    stubBook(SIX_OUTCOMES_BOOK);
+    openWrite();
+    await openHistory();
+
+    const six = /六种结果都在这一条里/;
+    expect(marksOf(six)).toEqual(["pending", "adopted", "rejected", "reverted", "partial", "notAdopted"]);
+    expect(iconsOf(six)).toEqual(["status-pending", "status-adopted", "status-rejected", "undo", "status-partial", "status-void"]);
+    expect(inkOf(six)).toEqual([
+      rgb(STATUS_INK.pending),
+      rgb(STATUS_INK.adopted),
+      rgb(STATUS_INK.rejected),
+      rgb(STATUS_INK.reverted),
+      rgb("#b59a3c"),
+      rgb("#c4b8aa"),
+    ]);
+    expect(titlesOf(six)).toEqual(["待处理", "已采纳", "已拒绝", "已撤回", "部分采纳", "未采纳"]);
+    // 外面那一层照旧 `aria-hidden`：这一行按钮的名字不念这一排（悬停的字只给鼠标）。
+    expect(row(six).querySelector("[data-round-marks]")).toHaveAttribute("aria-hidden", "true");
+    expect(row(six)).toHaveAccessibleName(expect.stringContaining("6 轮"));
+    for (const word of ["已采纳", "已拒绝", "已撤回", "部分采纳", "未采纳"]) {
+      expect(row(six)).not.toHaveAccessibleName(expect.stringContaining(word));
+    }
+  });
+
+  it("七档各一颗（`RoundMarks`）：还没读回来的那一档不画结论，是一颗淡色小圆点", () => {
+    render(<RoundMarks marks={["pending", "adopted", "rejected", "reverted", "partial", "notAdopted", "unknown"]} />);
+    const marks = [...document.querySelectorAll<HTMLElement>("[data-round-marks] > [data-mark]")];
+    expect(marks.map((mark) => mark.dataset.mark)).toEqual(["pending", "adopted", "rejected", "reverted", "partial", "notAdopted", "unknown"]);
+    expect(marks.map((mark) => mark.querySelector("svg")?.getAttribute("data-icon") ?? null)).toEqual([
+      "status-pending",
+      "status-adopted",
+      "status-rejected",
+      "undo",
+      "status-partial",
+      "status-void",
+      null,
+    ]);
+    expect(marks.map((mark) => mark.style.color)).toEqual([
+      rgb(STATUS_INK.pending),
+      rgb(STATUS_INK.adopted),
+      rgb(STATUS_INK.rejected),
+      rgb(STATUS_INK.reverted),
+      rgb("#b59a3c"),
+      rgb("#c4b8aa"),
+      rgb("#e6ded3"),
+    ]);
+    expect(marks.map((mark) => mark.title)).toEqual(["待处理", "已采纳", "已拒绝", "已撤回", "部分采纳", "未采纳", "还没读回来"]);
+    // 还没读回来：一个结论图标都没有，只有那颗小圆点（底色跟着字色走）。
+    const unknown = marks[6];
+    expect(unknown.querySelector("svg")).toBeNull();
+    expect(unknown.querySelector("[data-mark-dot]")).not.toBeNull();
+    expect(unknown.querySelectorAll("[data-mark-dot]")).toHaveLength(1);
+    expect(marks.slice(0, 6).every((mark) => mark.querySelector("[data-mark-dot]") === null)).toBe(true);
   });
 });
 

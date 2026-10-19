@@ -240,6 +240,9 @@ const drawnGlyphs: Record<string, ReactNode> = {
    * ✓ icon。拒绝的显示 错误 icon等」）。~~一颗墨点~~：待处理亮绿、已采纳灰绿，读起来正好反了。形状自己分得出（颜色照旧是各档的墨点色）：
    * 待处理一个空心圈（还没处理，不画结论）、已采纳 ✓、已拒绝 ✕、失败 !（圈里一道竖一个点）、已作废 / 已过期 ⊘、已撤回走 `undo`。
    * 比别的图标粗一档（1.8）：这几颗只有 10px 上下，1.4 细得看不清。
+   *
+   * 协作历史目录每一行「N 轮」后面那一排（每轮一颗，`agent/CollabHistory.tsx` 的 `RoundMarks`，作者 2026-10-19）也是这一套，另多一颗
+   * `statusPartial`（见下面）。
    */
   statusPending: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" data-icon="status-pending" className="h-[1em] w-[1em]">
@@ -267,6 +270,19 @@ const drawnGlyphs: Record<string, ReactNode> = {
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" data-icon="status-void" className="h-[1em] w-[1em]">
       <circle cx="8" cy="8" r="5.6" />
       <path d="M4 12l8-8" />
+    </svg>
+  ),
+  /*
+   * 部分采纳（只给协作历史目录那一排用，`agent/CollabHistory.tsx` 的 `RoundMarks`；作者 2026-10-19：「这个东西也改成更通俗易懂的icon」）：
+   * 一轮里采纳了一部分、其余收了口没采纳。提议列表里没有这一档（一条提议要么采纳了、要么没有），只有「一轮」才有「一部分」。
+   *
+   * 画的是待处理那个空心圈、**左半边填实**：同一个圈，一半落定了——采纳了的那一半。不另画 ✓ 加点什么：✓ 已经是「全部采纳」，
+   * 带个尾巴作者得先猜是「采纳了」还是「采纳了一半」；半实心圈和旁边的空心圈（待处理）、⊘（未采纳）一眼分得开。粗细同那几颗（1.8）。
+   */
+  statusPartial: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" data-icon="status-partial" className="h-[1em] w-[1em]">
+      <circle cx="8" cy="8" r="4.2" />
+      <path d="M8 3.8a4.2 4.2 0 0 0 0 8.4z" fill="currentColor" stroke="none" />
     </svg>
   ),
   /* 浮窗左上、列表每一行上的「最小化」：一道横线（同各家窗口的最小化）。粗细同 `floatWindow`。 */

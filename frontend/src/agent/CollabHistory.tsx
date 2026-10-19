@@ -12,11 +12,13 @@ import {
   inThreadFilter,
   relativeTime,
   roundOutcome,
+  SETTLED_OUTCOME_LABEL,
   statusesByThread,
   type RoundOutcomeState,
   type ThreadFilter,
 } from "./collabOutcome";
-import { STATUS_INK } from "../statusWords";
+import { STATUS_INK, STATUS_WORD } from "../statusWords";
+import { Glyph } from "../ui";
 import { Notice } from "./CollabThread";
 import { focusLabel } from "./focus";
 import type { LookupChapterName } from "./toolSummary";
@@ -217,7 +219,7 @@ const EMPTY_DIRECTORY_DISABLED = "这本书还没有过协作记录。";
 
 const NO_AWAITING: ReadonlyMap<string, number> = new Map();
 
-/** 全书的变更集与条目。红点、筛选、每轮小方块、只读卡读的都是这一份。 */
+/** 全书的变更集与条目。红点、筛选、每轮那颗状态图标、只读卡读的都是这一份。 */
 type Proposals = { readonly sets: readonly ChangeSetView[]; readonly items: readonly ChangeItemView[] };
 
 /**
@@ -238,16 +240,16 @@ function AwaitingBadge({ count }: { count: number }) {
 }
 
 // ---------------------------------------------------------------------------
-// 每轮小方块
+// 每轮一颗状态图标（~~每轮小方块~~，作者 2026-10-19）
 // ---------------------------------------------------------------------------
 
-type MarkState = Exclude<RoundOutcomeState, "none">;
+export type MarkState = Exclude<RoundOutcomeState, "none">;
 
 /**
- * 小方块的实色，和导航条、提议卡上说同一件事的颜色同一族（原型 C 的 `DOT`）。
+ * 每一颗图标的颜色（~~小方块的实色~~，作者 2026-10-19 换成图标，颜色照旧是这一档），和导航条、提议卡上说同一件事的颜色同一族（原型 C 的 `DOT`）。
  *
  * **和提议卡那颗墨点同名的四档读同一张表**（`STATUS_INK`）：作者 2026-09-28 把墨点改了色（待处理亮绿、已采纳灰绿、已拒绝深灰、已撤回
- * 灰红），这一行的小方块说的是同一件事，另记一份的话待处理在卡上是绿、在这里还是橙。~~`bg-[#d08a2c]` / `bg-[#5d9a6c]` /
+ * 灰红），这一行的图标说的是同一件事，另记一份的话待处理在卡上是绿、在这里还是橙。~~`bg-[#d08a2c]` / `bg-[#5d9a6c]` /
  * `bg-[#c4b8aa]`~~。只有这一行才有的三档（部分采纳、有没采纳的、说不清）照旧。
  */
 const MARK_INK: Readonly<Record<MarkState, string>> = {
@@ -259,6 +261,73 @@ const MARK_INK: Readonly<Record<MarkState, string>> = {
   notAdopted: "#c4b8aa",
   unknown: "#e6ded3",
 };
+
+/**
+ * 每一档画哪一颗（CONTROL 2026-10-19 定的对照，画法在 `ui.tsx` 的 `drawnGlyphs`）：和提议列表每一行最右边那一颗同一套
+ * （`variants/LiveProgressCard.tsx` 的 `STATUS_GLYPH`）——待处理空心圈（还没处理，不画结论）、已采纳 ✓、已拒绝 ✕、已撤回 ↶（同撤销那一颗）；
+ * 只有一轮才有的两档：部分采纳一个半实心圈（`statusPartial`，采纳了一半）、未采纳（被顶掉 / 过期混着）⊘（同提议列表的已作废 / 已过期）。
+ * 还没读回来的那一档不画结论，见 `RoundMarks`。
+ *
+ * 名字照抄、不 import `STATUS_GLYPH`：那张表住在 `LiveProgressCard.tsx`，带着 session、胶囊那一整串，目录这一片不该为了四个名字把它们拉进来。
+ */
+const MARK_GLYPH: Readonly<Record<Exclude<MarkState, "unknown">, string>> = {
+  pending: "statusPending",
+  adopted: "statusAdopted",
+  rejected: "statusRejected",
+  reverted: "undo",
+  partial: "statusPartial",
+  notAdopted: "statusVoid",
+};
+
+/**
+ * 鼠标停在那一颗上看到的字。不另写一份：收了口的五档照导航条小卡那一行（`SETTLED_OUTCOME_LABEL`），待处理照提议卡首行那个 badge
+ * （`STATUS_WORD`）。「还没读回来」只有这一行有。
+ */
+const MARK_TITLE: Readonly<Record<MarkState, string>> = {
+  pending: STATUS_WORD.pending,
+  adopted: SETTLED_OUTCOME_LABEL.adopted,
+  rejected: SETTLED_OUTCOME_LABEL.rejected,
+  reverted: SETTLED_OUTCOME_LABEL.reverted,
+  partial: SETTLED_OUTCOME_LABEL.partial,
+  notAdopted: SETTLED_OUTCOME_LABEL.notAdopted,
+  unknown: "还没读回来",
+};
+
+/**
+ * 目录里一行「N 轮」后面那一排：提过东西的那几轮，一轮一颗。
+ *
+ * ~~一轮一个 7px 小方块（`h-[7px] w-[7px] rounded-[2px]`，底色是那一档的 `MARK_INK`）~~——作者 2026-10-19：「这个东西也改成更通俗易懂的
+ * icon，就是之前说的那个什么对错之类的。」只靠颜色分，作者看不懂。换成提议列表那一套图标（`MARK_GLYPH`），形状自己分得出，颜色照旧；
+ * 每颗带 `title`（`MARK_TITLE`），鼠标停上去看得到是哪一档。
+ *
+ * - 大小、粗细同提议列表那一列（`text-[11px]`，图标 `1em` 见方）；颗与颗之间空 4px。
+ * - 还没读回来的那一档（`unknown`）不画结论：一颗淡色小圆点，比图标小一档。这一层其实走不到它——`proposalRoundMarks` 的条目和状态是
+ *   同一份清单给的，每一条都有状态；留着是因为 `MarkState` 里有这一档，画出来就得是「没结论」的样子，不能借某个结论的图标。
+ * - 一行装不下：装得下几颗画几颗，**剩下的整颗折到看不见的第二行**（固定一行高、`overflow-hidden`），不切半颗——切掉右半的空心圈
+ *   和半实心圈（部分采纳）只差一点；「N 轮」和相对时间不缩（`shrink-0`），挤的只是这一排。
+ * - 外面一层 `aria-hidden`：读屏不念这一排（这一行按钮的名字是第一句、「当前」、红点、「N 轮」和时间），`title` 只给鼠标。
+ */
+export function RoundMarks({ marks }: { marks: readonly MarkState[] }) {
+  return (
+    <span aria-hidden="true" data-round-marks className="flex h-[11px] min-w-0 flex-wrap items-center gap-x-1 overflow-hidden">
+      {marks.map((state, index) => (
+        <span
+          key={index}
+          data-mark={state}
+          title={MARK_TITLE[state]}
+          className="flex h-[11px] w-[11px] shrink-0 items-center justify-center text-[11px]"
+          style={{ color: MARK_INK[state] }}
+        >
+          {state === "unknown" ? (
+            <span data-mark-dot="" className="h-1 w-1 rounded-full bg-current" />
+          ) : (
+            <Glyph name={MARK_GLYPH[state]} />
+          )}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 /**
  * 每条对话里**提过东西的那几轮**，各自的结果，按那一轮记下变更集的先后排。
@@ -373,7 +442,7 @@ export function CollabHistory({
   const now = useMemo(() => new Date(), []);
 
   /**
-   * 全书的变更集与条目：红点、三个筛选、每轮小方块、只读卡的状态读的都是这一份。怎么数红点写在 `agent/awaiting.ts`
+   * 全书的变更集与条目：红点、三个筛选、每轮那颗图标、只读卡的状态读的都是这一份。怎么数红点写在 `agent/awaiting.ts`
    * 头上。
    *
    * **每次摊开历史都重读一遍**：这一片摊开时才挂上、收起就卸掉，于是在当前那条对话里采纳 /
@@ -414,10 +483,10 @@ export function CollabHistory({
   );
   /*
     ~~`itemsById`（全书条目按 id，只读卡拿它认自己现在是什么状态）~~——只读那一片删掉之后
-    没有人再按 id 取单条了（目录那几行读的是 `loaded` 算出来的红点与小方块），2026-09-16 一并删。
+    没有人再按 id 取单条了（目录那几行读的是 `loaded` 算出来的红点与每轮那颗图标），2026-09-16 一并删。
   */
 
-  // 两份都落定了才画目录：筛选、小方块、红点都读后一份，先画一版再跳一版，按下的筛选会先放出全部再收回去。
+  // 两份都落定了才画目录：筛选、每轮那颗图标、红点都读后一份，先画一版再跳一版，按下的筛选会先放出全部再收回去。
   if (list === null || proposals === null) {
     return (
       <NotYet onBackToLive={onBackToLive}>
@@ -546,7 +615,7 @@ function Directory({
   onDelete: (entry: ThreadSummary) => void;
   /** 上一次删没删成（还在跑、连不上……）说的那句话；`null` = 没有。 */
   deleteNote: string | null;
-  /** `null` = 没读回来：筛选按不下去，小方块不画。 */
+  /** `null` = 没读回来：筛选按不下去，每轮那颗图标不画。 */
   proposals: Proposals | null;
   awaiting: ReadonlyMap<string, number>;
   current: CurrentThread | null;
@@ -779,7 +848,7 @@ function GroupHeader({ title, count }: { title: string; count: number }) {
 
 /**
  * 目录里的一行：（按时间时）在哪一章、作者这条对话的第一句话、「当前」、红点；一行小字「N 轮」+ 提过东西的那几轮
- * 各一个小方块 + 相对时间。
+ * 各一颗状态图标（`RoundMarks`；~~各一个小方块~~，作者 2026-10-19 换成图标）+ 相对时间。
  */
 function IndexRow({
   entry,
@@ -829,19 +898,8 @@ function IndexRow({
         <AwaitingBadge count={awaiting} />
       </span>
       <span className="mt-1 flex items-center gap-1.5 text-[11px] text-[#a0958a]">
-        <span>{entry.roundCount} 轮</span>
-        {marks.length > 0 && (
-          <span aria-hidden="true" data-round-marks className="flex items-center gap-[3px]">
-            {marks.map((state, index) => (
-              <span
-                key={index}
-                data-mark={state}
-                className="h-[7px] w-[7px] rounded-[2px]"
-                style={{ backgroundColor: MARK_INK[state] }}
-              />
-            ))}
-          </span>
-        )}
+        <span className="shrink-0">{entry.roundCount} 轮</span>
+        {marks.length > 0 && <RoundMarks marks={marks} />}
         {when !== null && <span className="ml-auto shrink-0">{when}</span>}
       </span>
     </button>

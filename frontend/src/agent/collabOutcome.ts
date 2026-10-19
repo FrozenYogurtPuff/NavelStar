@@ -137,7 +137,12 @@ export function statusesByThread(
   return groupStatuses(sets, items, (set) => set.threadId);
 }
 
-/** 同上，按轮（变更集的 `roundId`，就是后端那一轮的 id）。历史每一行那排「每轮一个小方块」读它。 */
+/**
+ * 同上，按轮（变更集的 `roundId`，就是后端那一轮的 id）。
+ *
+ * ~~历史每一行那排「每轮一个小方块」读它~~——没读：那一排（`CollabHistory` 的 `proposalRoundMarks`，2026-10-19 起每轮一颗图标）要的是每一轮
+ * 那几条的 id 和那一轮记下的时刻（排先后），自己按轮归堆；这一份只给状态、不给先后，眼下只有 `collabOutcome.test.ts` 读它。
+ */
 export function statusesByRound(
   sets: readonly SetRef[],
   items: readonly ItemRef[],
