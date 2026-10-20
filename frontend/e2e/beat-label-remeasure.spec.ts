@@ -90,7 +90,8 @@ async function openChapter(page: Page) {
 async function dragSeparator(page: Page, name: string, dx: number) {
   const box = (await page.getByRole("separator", { name }).boundingBox())!;
   const x = box.x + box.width / 2;
-  // 按在线的上四分之一处：右边那条线的竖向正中是「交换」那颗按钮（`CollabBoundary`，2026-10-01），按在它上面不起拖。
+  // 按在线的上四分之一处：右边那条线的竖向正中是「交换」那颗按钮（`CollabBoundary`，2026-10-01）。~~按在它上面不起拖~~：作者 10-20 起
+  // 按住它也拖线（`pane-swap.spec.ts` 最后一条）；这里照旧按在线自己身上。
   const y = box.y + box.height / 4;
   await page.mouse.move(x, y);
   await page.mouse.down();

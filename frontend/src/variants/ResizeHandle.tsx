@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from "react";
 import {
   effectiveRightWidth,
   fitWidths,
@@ -37,6 +44,8 @@ import { Glyph } from "../ui";
  *
  * `role="separator"` + `tabIndex=0` + 左右方向键（按住 Shift 走大步）。一条只能用鼠标
  * 拖的分割线，对只用键盘的人等于这个功能不存在。
+ *
+ * 按住拖的那一套在 `useWidthDrag`：右边那条线中间那颗交换按钮按住也拖这条线（作者 2026-10-20，`CollabBoundary`），两处走的是那一份。
  */
 export function ResizeHandle({
   side,
@@ -61,11 +70,65 @@ export function ResizeHandle({
    */
   controls?: string;
 }) {
+  const drag = useWidthDrag(side, { floor });
+  const { range, widthNow, apply } = drag;
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={side === "left" ? "调整左侧栏宽度" : "调整右侧栏宽度"}
+      aria-valuenow={widthNow()}
+      aria-valuemin={range.min}
+      aria-valuemax={range.max}
+      aria-controls={controls}
+      tabIndex={0}
+      data-resize-handle={side}
+      {...drag.pointer}
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 64 : 16;
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          apply(widthNow() + (side === "left" ? -step : step));
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          apply(widthNow() + (side === "left" ? step : -step));
+        }
+      }}
+      className={`absolute cursor-col-resize select-none touch-none ${
+        fill
+          ? "inset-0 group-hover/boundary:after:bg-[#b87819]"
+          : `inset-y-0 z-20 w-[9px] ${side === "left" ? "-right-1" : "-left-1"}`
+      } after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent after:transition hover:after:bg-[#b87819] focus-visible:after:bg-[#b87819] focus-visible:outline-none`}
+    />
+  );
+}
+
+/**
+ * 交换按钮上按下以后挪过多远（px，横竖合起来的直线距离）才算拖（CONTROL 10-20 定）。没挪过就松手是点击、照旧交换。
+ */
+export const SWAP_DRAG_THRESHOLD = 4;
+
+/**
+ * 按住左右拖一格宽度的那一套：**只有这一份**。侧栏的线（`ResizeHandle`）和协作栏那条线中间的交换按钮（`CollabBoundary`，作者 2026-10-20：
+ * 「你应该改成按住按钮也能拖动」）都走它，别各抄一份——抄了，两处的上下限、换没换拖哪个宽度、松手收尾迟早对不上。
+ *
+ * - `threshold`：按下以后挪过多远（横竖合起来的直线距离，`> threshold`）才算拖。线上是 0：一按下就是拖、`<body>` 当场写上那两笔。
+ *   交换按钮上是 `SWAP_DRAG_THRESHOLD`：没挪过就松手是点击。算拖之前宽度不动、`<body>` 不动；一旦算拖，宽度从按下那一点起算（不吃掉
+ *   门槛那几个像素，线照旧在指针底下）。
+ * - 一旦算拖，**松手带出来的那一下 click 不算**（`clickEndsDrag`）。只问鼠标那一下（`detail` 不为 0）：拖完要是没跟着 click（松在别处、
+ *   `pointercancel`），记号留到下一次按下才清，键盘回车 / 空格那一下（`detail` 为 0）不能被它吞掉。
+ * - `live`：此刻在不在拖（算拖之后、松手之前）。交换按钮拿它把自己的光标换成 `col-resize`。
+ */
+function useWidthDrag(side: "left" | "right", { floor, threshold = 0 }: { floor?: number; threshold?: number }) {
   const range =
     side === "left"
       ? { min: railWidth(LEFT_RANGE.min, floor), max: LEFT_RANGE.max }
       : { min: RIGHT_RANGE.min, max: rightMaxWidth(window.innerWidth, getAppearance().leftWidth) };
-  const dragging = useRef<{ startX: number; startWidth: number } | null>(null);
+  const dragging = useRef<{ startX: number; startY: number; startWidth: number; live: boolean } | null>(null);
+  /** 这一次按下有没有算成拖。按下时清，算拖时置上；`clickEndsDrag` 读完就清。 */
+  const dragged = useRef(false);
+  const [live, setLive] = useState(false);
 
   // 拖到一半组件被卸掉（换页、换书）时，`<body>` 上那两笔要撤干净——留着的话整个应用
   // 从此选不中字，而且没有任何东西说得出为什么。
@@ -101,65 +164,65 @@ export function ResizeHandle({
     setAppearance(held.panesSwapped ? { rightWidthSwapped: right } : { rightWidth: right });
   };
 
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+  /** 从这一下起算拖：`<body>` 写上那两笔。 */
+  const goLive = (held: { live: boolean }) => {
+    held.live = true;
+    dragged.current = true;
+    setLive(true);
+    holdBody();
+  };
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     // 只认主键。右键拖动会在按下的那一刻就弹出菜单，然后留下一个永远收不到
     // `pointerup` 的拖动状态。
     if (event.button !== 0) return;
     event.preventDefault();
-    dragging.current = { startX: event.clientX, startWidth: widthNow() };
+    dragged.current = false;
+    const held = { startX: event.clientX, startY: event.clientY, startWidth: widthNow(), live: false };
+    dragging.current = held;
     event.currentTarget.setPointerCapture(event.pointerId);
-    holdBody();
+    if (threshold === 0) goLive(held);
   };
 
-  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const held = dragging.current;
     if (held === null) return;
     const moved = event.clientX - held.startX;
+    if (!held.live) {
+      if (Math.hypot(moved, event.clientY - held.startY) <= threshold) return;
+      goLive(held);
+    }
     // 左栏往右拖是变宽，右栏往右拖是变窄——两边的符号相反。
     apply(held.startWidth + (side === "left" ? moved : -moved));
   };
 
-  const stop = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragging.current === null) return;
+  const stop = (event: ReactPointerEvent<HTMLElement>) => {
+    const held = dragging.current;
+    if (held === null) return;
     dragging.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    if (!held.live) return;
+    setLive(false);
     releaseBody();
   };
 
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={side === "left" ? "调整左侧栏宽度" : "调整右侧栏宽度"}
-      aria-valuenow={widthNow()}
-      aria-valuemin={range.min}
-      aria-valuemax={range.max}
-      aria-controls={controls}
-      tabIndex={0}
-      data-resize-handle={side}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={stop}
-      onPointerCancel={stop}
-      onKeyDown={(event) => {
-        const step = event.shiftKey ? 64 : 16;
-        if (event.key === "ArrowLeft") {
-          event.preventDefault();
-          apply(widthNow() + (side === "left" ? -step : step));
-        } else if (event.key === "ArrowRight") {
-          event.preventDefault();
-          apply(widthNow() + (side === "left" ? step : -step));
-        }
-      }}
-      className={`absolute cursor-col-resize select-none touch-none ${
-        fill
-          ? "inset-0 group-hover/boundary:after:bg-[#b87819]"
-          : `inset-y-0 z-20 w-[9px] ${side === "left" ? "-right-1" : "-left-1"}`
-      } after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent after:transition hover:after:bg-[#b87819] focus-visible:after:bg-[#b87819] focus-visible:outline-none`}
-    />
-  );
+  /** 这一下 click 是不是拖完松手带出来的（是的话调用方别把它当点击）。读一次就清。 */
+  const clickEndsDrag = (event: ReactMouseEvent) => {
+    const yes = dragged.current && event.detail !== 0;
+    dragged.current = false;
+    return yes;
+  };
+
+  return {
+    range,
+    widthNow,
+    apply,
+    live,
+    clickEndsDrag,
+    pointer: { onPointerDown, onPointerMove, onPointerUp: stop, onPointerCancel: stop },
+  };
 }
 
 /**
@@ -177,10 +240,19 @@ export function ResizeHandle({
  *   焦点还留在线上或按钮上，算的话按钮会一直挂在那里，直到点别处。看不见时连指针也不吃（`pointer-events: none`）：一颗透明的按钮
  *   照样挡点击，会把正文那一列滚动条中间那一截挡成点不着。**一直在 DOM 里**（同底栏那颗「收起协作栏」的道理）：Tab、Shift+Tab
  *   两个方向都停得上去，停上去就现身。
- * - **按在按钮上不起拖**：按钮和线是兄弟，不是线的子节点——按钮上的 `pointerdown` 走不到线的拖动处理上。也不能是子节点：
- *   `role="separator"` 的子节点在读屏器那边是「仅展示」，按钮会被吞掉。
- * - **键盘**：线上 Tab 一下到按钮，回车 / 空格是原生按钮自己的点。
- * - `aria-label` 说的是这一下会怎样：「把协作栏换到中间」/「把协作栏换回右边」。
+ * - ~~**按在按钮上不起拖**：按钮和线是兄弟，不是线的子节点——按钮上的 `pointerdown` 走不到线的拖动处理上。~~ 作者 2026-10-20 改了：
+ *   有人反馈「线拖不动」，对方指上去看到的就是这颗按钮，自然去拖它（「是对方理解有误，以为应该拖住按钮。你应该改成按住按钮也能拖动」）。
+ *   现在**按住按钮左右拖 = 拖这条线**，和按在线上拖走同一段（`useWidthDrag`）：宽度跟手、`<body>` 上那两笔、捕获指针、换没换各拖各的
+ *   那个宽度、上下限、右键 / `pointercancel` 的收尾都是那一份。按钮和线照旧是兄弟、不是线的子节点（`role="separator"` 的子节点在读屏器
+ *   那边是「仅展示」，按钮会被吞掉），所以按钮自己挂那几个处理器，不靠冒泡到线上。
+ * - **点一下照旧是交换**：按下以后挪过 `SWAP_DRAG_THRESHOLD`（4px，横竖合起来的直线距离）才算拖，没挪过就松手是点击。一旦算拖，松手
+ *   带出来的那一下 click 不算、不交换——拖完鼠标多半还在按钮上（按钮跟着线走）。拖的时候按钮上的光标是 `col-resize`，写在行内：
+ *   `index.css` 的 `button { cursor: pointer }` 不在层里，类名压不过它。
+ * - **拖的时候按钮一直看得见**：指针捕获在按钮上，指针跑出去（夹在上下限上、线不跟了）也照样算指在按钮上，外面这一层收不到
+ *   `pointerleave`。松手以后照旧：鼠标离开线就藏。
+ * - **键盘**：线上 Tab 一下到按钮，回车 / 空格是原生按钮自己的点（照旧交换）；线上的左右方向键照旧。
+ * - `aria-label` 说的是这一下会怎样：「把协作栏换到中间」/「把协作栏换回右边」。悬停的字（`title`）多一句「按住左右拖可调宽度」：
+ *   看得见的人才拖，读屏念的还是按下去会怎样。
  */
 export function CollabBoundary() {
   const appearance = useAppearance();
@@ -189,6 +261,7 @@ export function CollabBoundary() {
   const [keyFocus, setKeyFocus] = useState(false);
   /** 这一下焦点是不是按下鼠标带来的（`pointerdown` 在 `focus` 之前）。是的话不算「键盘焦点到它」。 */
   const pointing = useRef(false);
+  const drag = useWidthDrag("right", { threshold: SWAP_DRAG_THRESHOLD });
   const shown = hovered || keyFocus;
   const label = swapped ? "把协作栏换回右边" : "把协作栏换到中间";
 
@@ -220,11 +293,19 @@ export function CollabBoundary() {
         type="button"
         data-pane-swap=""
         aria-label={label}
-        title={label}
-        onClick={() => setAppearance({ panesSwapped: !swapped })}
-        // 看不看得见写在行内：jsdom 不跑样式表，「指上去才出」只有写在这里才问得到。
-        style={{ opacity: shown ? 1 : 0, pointerEvents: shown ? "auto" : "none" }}
-        className="absolute left-1/2 top-1/2 grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-full bg-white text-[14px] text-[#8d8277] shadow-[0_2px_8px_rgba(73,58,43,0.16)] ring-1 ring-[#d8cfc4] transition-[opacity,color,box-shadow] hover:text-[#b87819] hover:ring-[#b87819] focus-visible:text-[#b87819] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b87819]"
+        title={`${label}（按住左右拖可调宽度）`}
+        {...drag.pointer}
+        onClick={(event) => {
+          if (drag.clickEndsDrag(event)) return;
+          setAppearance({ panesSwapped: !swapped });
+        }}
+        // 看不看得见写在行内：jsdom 不跑样式表，「指上去才出」只有写在这里才问得到。光标同理，而且类名压不过 `index.css` 的 `button`。
+        style={{
+          opacity: shown ? 1 : 0,
+          pointerEvents: shown ? "auto" : "none",
+          cursor: drag.live ? "col-resize" : undefined,
+        }}
+        className="absolute left-1/2 top-1/2 grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-pointer touch-none select-none place-items-center rounded-full bg-white text-[14px] text-[#8d8277] shadow-[0_2px_8px_rgba(73,58,43,0.16)] ring-1 ring-[#d8cfc4] transition-[opacity,color,box-shadow] hover:text-[#b87819] hover:ring-[#b87819] focus-visible:text-[#b87819] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b87819]"
       >
         <Glyph name="swap" />
       </button>

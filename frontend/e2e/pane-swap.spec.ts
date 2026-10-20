@@ -17,7 +17,9 @@ import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
  * 三页都换（CONTROL 2026-10-01 第二次返修）：换过去右边那一格是另一个宽度（`rightWidthSwapped`，默认窗口一半，1440 宽时 720），
  * 故事计划页、世界观页自己的左栏留在最左边；底部协作栏跟着中间那一格（换过时在协作栏底下）。
  *
- * 截图 `.tmp/swap-panes/`：指到分界线时的按钮、三页换过去的样子（默认宽度）、中间挤小糊上的样子。
+ * 按住那颗交换按钮左右拖 = 拖这条线（作者 2026-10-20：「你应该改成按住按钮也能拖动」），按下没挪过 4px 就松手照旧是点击（最后一条）。
+ *
+ * 截图 `.tmp/swap-panes/`：指到分界线时的按钮、三页换过去的样子（默认宽度）、中间挤小糊上的样子、按住按钮拖到一半。
  */
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -81,7 +83,10 @@ async function hoverLineMiddle(page: Page): Promise<Box> {
   return b;
 }
 
-/** 按住线的上四分之一处往右拖 `dx`（正中是交换按钮，按在它上面不起拖）。 */
+/**
+ * 按住线的上四分之一处往右拖 `dx`。~~（正中是交换按钮，按在它上面不起拖）~~：作者 2026-10-20 起按住那颗按钮也拖线（最后一条 test），
+ * 这里照旧按在上四分之一处，拖的是线自己。
+ */
 async function dragLine(page: Page, dx: number) {
   const b = await box(line(page));
   const x = b.x + b.width / 2;
@@ -509,4 +514,137 @@ test("右栏拖到 70% 停住；中间那一格挤小了糊上、点不动、内
   const sideBack = await box(collab(page));
   expect(Math.round((await box(page.locator("[data-collab-dock]"))).x)).toBe(Math.round(sideBack.x));
   await expect(collab(page).getByRole("button", { name: "＋ 新对话" }).first()).toBeVisible();
+});
+
+const middle = (b: Box) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+
+/** 等两帧：松手带出来的那一下 click、随后的重画都过去了，再问「换没换」。 */
+async function settle(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
+/** 拖的这一刻：按钮正中在哪、亮没亮、它上面的光标；`<body>` 上那两笔；指针（`at`）底下是不是那颗按钮。 */
+async function swapButtonNow(page: Page, at: { x: number; y: number }) {
+  return page.evaluate(({ x, y }) => {
+    const button = document.querySelector<HTMLElement>("[data-pane-swap]")!;
+    const rect = button.getBoundingClientRect();
+    const style = getComputedStyle(button);
+    return {
+      x: rect.left + rect.width / 2,
+      opacity: style.opacity,
+      cursor: style.cursor,
+      bodyCursor: document.body.style.cursor,
+      bodySelect: document.body.style.userSelect,
+      underPointer: document.elementFromPoint(x, y)?.closest("[data-pane-swap]") === button,
+    };
+  }, at);
+}
+
+/**
+ * 按住那颗交换按钮左右拖（作者 2026-10-20：「是对方理解有误，以为应该拖住按钮。你应该改成按住按钮也能拖动」）。量画出来的宽度（协作栏 /
+ * 正文那一列的盒子），不只读 `aria-valuenow`；拖到一半问按钮跟没跟着线、亮没亮；松手那一刻鼠标还在按钮上，问换没换。
+ */
+test("按住线中间那颗交换按钮左右拖 = 拖线：宽度跟手、按钮跟着线走一直亮着、松手不交换、刷新还在；挪 2px 松手照旧是点击、换过去；换过位置按住它拖的是换过时那一个宽度", async ({
+  page,
+}) => {
+  await mkdir(SHOTS, { recursive: true });
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+  expect(Math.round((await box(collab(page))).width)).toBe(316);
+
+  // 1. 指到线上让按钮出来，按住按钮正中往左拖：协作栏跟手变宽，按钮跟着线走、一直亮着，`<body>` 上那两笔，按钮上的光标是拖的那种。
+  await hoverLineMiddle(page);
+  await expect(swapButton(page)).toHaveCSS("opacity", "1");
+  await expect(swapButton(page)).toHaveAttribute("title", "把协作栏换到中间（按住左右拖可调宽度）");
+  await expect(swapButton(page)).toHaveAccessibleName("把协作栏换到中间");
+  const start = middle(await box(swapButton(page)));
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 60, start.y, { steps: 6 });
+  expect(Math.round((await box(collab(page))).width)).toBe(316 + 60);
+  let now = await swapButtonNow(page, { x: start.x - 60, y: start.y });
+  expect(Math.abs(now.x - (start.x - 60))).toBeLessThanOrEqual(1);
+  expect(Math.abs(now.x - middle(await box(line(page))).x)).toBeLessThanOrEqual(1);
+  expect(now.opacity).toBe("1");
+  expect(now.cursor).toBe("col-resize");
+  expect(now.bodyCursor).toBe("col-resize");
+  expect(now.bodySelect).toBe("none");
+  await page.screenshot({
+    path: resolve(SHOTS, "8-drag-swap-button.png"),
+    clip: { x: start.x - 60 - 120, y: start.y - 60, width: 240, height: 120 },
+    animations: "disabled",
+  });
+  // 往右拖过了头（协作栏夹在最窄 260，线不跟了，指针跑出按钮好远）：按钮停在线上、照样亮着。
+  await page.mouse.move(start.x + 250, start.y, { steps: 6 });
+  expect(Math.round((await box(collab(page))).width)).toBe(260);
+  now = await swapButtonNow(page, { x: start.x + 250, y: start.y });
+  expect(now.underPointer).toBe(false);
+  // 线（和按钮）骑在协作栏的左边上：比协作栏的 x 多出那 1px 边线的一半上下，按线的正中比。
+  expect(Math.abs(now.x - middle(await box(line(page))).x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(middle(await box(line(page))).x - (WIDTH - 260))).toBeLessThanOrEqual(2);
+  expect(now.opacity).toBe("1");
+  // 拖回到往左 120 处松手：这一刻鼠标还在按钮上（它跟着线回来了）——松手带出来的 click 不交换。
+  await page.mouse.move(start.x - 120, start.y, { steps: 6 });
+  expect((await swapButtonNow(page, { x: start.x - 120, y: start.y })).underPointer).toBe(true);
+  await page.mouse.up();
+  await settle(page);
+  expect((await stored(page)).panesSwapped ?? false).toBe(false);
+  const widened = { side: await box(collab(page)), column: await box(writeColumn(page)) };
+  expect(Math.round(widened.side.width)).toBe(316 + 120);
+  expect(Math.round(right(widened.side))).toBe(WIDTH);
+  expect(Math.round(right(widened.column))).toBe(Math.round(widened.side.x));
+  expect((await stored(page)).rightWidth).toBe(316 + 120);
+  now = await swapButtonNow(page, { x: start.x - 120, y: start.y });
+  expect(now.cursor).toBe("pointer");
+  expect(now.bodyCursor).toBe("");
+  expect(now.bodySelect).toBe("");
+  // 松手以后照旧：鼠标离开线就藏。
+  await page.mouse.move(700, 450);
+  await expect(swapButton(page)).toHaveCSS("opacity", "0");
+  // 刷新还在。
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+  expect(Math.round((await box(collab(page))).width)).toBe(316 + 120);
+
+  // 2. 按住按钮挪 2px 就松手：还是点击，照旧换过去；宽度一个像素没动、`<body>` 没写过。
+  await hoverLineMiddle(page);
+  await expect(swapButton(page)).toHaveCSS("opacity", "1");
+  const tap = middle(await box(swapButton(page)));
+  await page.mouse.move(tap.x, tap.y);
+  await page.mouse.down();
+  await page.mouse.move(tap.x + 2, tap.y);
+  expect((await swapButtonNow(page, { x: tap.x + 2, y: tap.y })).bodyCursor).toBe("");
+  expect(Math.round((await box(collab(page))).width)).toBe(316 + 120);
+  await page.mouse.up();
+  await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
+  expect((await stored(page)).rightWidth).toBe(316 + 120);
+  expect(Math.round((await box(writeColumn(page))).width)).toBe(SWAPPED);
+  await expect(swapButton(page)).toHaveAttribute("title", "把协作栏换回右边（按住左右拖可调宽度）");
+
+  // 3. 换过位置：线跳到正文那一列（右边那一格）的左边。按住按钮往左拖 120：拖的是换过时那一个宽度，符号照线上那条（往左拖右边那一格
+  // 变宽）；没换时那一个不动。松手时鼠标还在按钮上：不换回去。
+  await page.mouse.move(700, 450);
+  await hoverLineMiddle(page);
+  await expect(swapButton(page)).toHaveCSS("opacity", "1");
+  const back = middle(await box(swapButton(page)));
+  expect(Math.abs(back.x - (WIDTH - SWAPPED))).toBeLessThanOrEqual(2);
+  await page.mouse.move(back.x, back.y);
+  await page.mouse.down();
+  await page.mouse.move(back.x - 120, back.y, { steps: 6 });
+  expect(Math.round((await box(writeColumn(page))).width)).toBe(SWAPPED + 120);
+  expect((await swapButtonNow(page, { x: back.x - 120, y: back.y })).underPointer).toBe(true);
+  await page.mouse.up();
+  await settle(page);
+  expect((await stored(page)).panesSwapped).toBe(true);
+  expect((await stored(page)).rightWidthSwapped).toBe(SWAPPED + 120);
+  expect((await stored(page)).rightWidth).toBe(316 + 120);
+  const dragged = { side: await box(collab(page)), column: await box(writeColumn(page)) };
+  expect(Math.round(dragged.column.width)).toBe(SWAPPED + 120);
+  expect(Math.round(right(dragged.column))).toBe(WIDTH);
+  expect(Math.round(right(dragged.side))).toBe(Math.round(dragged.column.x));
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+  expect(Math.round((await box(writeColumn(page))).width)).toBe(SWAPPED + 120);
 });

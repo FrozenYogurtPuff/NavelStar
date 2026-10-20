@@ -233,43 +233,120 @@ describe("分界线上那颗交换按钮", () => {
     undo();
   });
 
-  it("按在按钮上不起拖；按在线上其它地方照旧拖（换没换都是往右拖变窄）；换过时拖的是换过时那一个宽度，刷新还在，换回来没换时的原样", () => {
+  /*
+    ~~「按在按钮上不起拖」~~：作者 2026-10-20 改成按住按钮也能拖（「是对方理解有误，以为应该拖住按钮。你应该改成按住按钮也能拖动」）。
+    这一条原来按在按钮上挪 40、断宽度不变 / `<body>` 不写；现在挪过 4px（横竖合起来）就是拖线，没挪过松手照旧是点击。
+  */
+  it("按在按钮上挪过 4px（横竖合起来）就是拖线：宽度跟手、`<body>` 上那两笔、松手不交换；没挪过 4px 松手是点击、照旧交换；按在线上其它地方照旧拖（换没换都是往右拖变窄）；换过时两处拖的都是换过时那一个宽度，刷新还在，换回来没换时的原样", () => {
     const undo = stubPointerCapture();
     mount("write");
     fireEvent.pointerEnter(boundary());
+    const D = DEFAULT_APPEARANCE.rightWidth;
 
-    fireEvent.pointerDown(swapButton(), { button: 0, clientX: 500, pointerId: 1 });
-    fireEvent.pointerMove(swapButton(), { clientX: 540, pointerId: 1 });
-    fireEvent.pointerMove(separator(), { clientX: 540, pointerId: 1 });
-    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth);
+    // 按在按钮上，横着挪正好 4px：还不算拖——宽度不动、`<body>` 不动、按钮的光标照旧。
+    fireEvent.pointerDown(swapButton(), { button: 0, clientX: 500, clientY: 300, pointerId: 1 });
+    fireEvent.pointerMove(swapButton(), { clientX: 504, clientY: 300, pointerId: 1 });
+    expect(getAppearance().rightWidth).toBe(D);
     expect(document.body.style.cursor).toBe("");
     expect(document.body.style.userSelect).toBe("");
-    fireEvent.pointerUp(swapButton(), { pointerId: 1 });
+    expect(swapButton().style.cursor).toBe("");
+    // 横竖各 3px：各自都没过 4，合起来是 4.24，算拖了。从按下那一点起算：往右 3 就窄 3。
+    fireEvent.pointerMove(swapButton(), { clientX: 503, clientY: 303, pointerId: 1 });
+    expect(getAppearance().rightWidth).toBe(D - 3);
+    expect(document.body.style.cursor).toBe("col-resize");
+    expect(document.body.style.userSelect).toBe("none");
+    expect(swapButton().style.cursor).toBe("col-resize");
+    fireEvent.pointerMove(swapButton(), { clientX: 540, clientY: 300, pointerId: 1 });
+    expect(getAppearance().rightWidth).toBe(D - 40);
+    // 拖的时候按钮一直亮着。
+    expect(swapButton()).toBeVisible();
+    // 松手：鼠标还在按钮上（它跟着线走），浏览器随后派那一下 click——不交换。
+    fireEvent.pointerUp(swapButton(), { clientX: 540, clientY: 300, pointerId: 1 });
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(getAppearance().panesSwapped).toBe(false);
+    expect(getAppearance().rightWidth).toBe(D - 40);
+    expect(document.body.style.cursor).toBe("");
+    expect(document.body.style.userSelect).toBe("");
+    expect(swapButton().style.cursor).toBe("");
+    expect(collab().style.width).toBe(`${D - 40}px`);
 
+    // 按在线上其它地方照旧一按就拖（往左拖变宽）。
     fireEvent.pointerDown(separator(), { button: 0, clientX: 500, pointerId: 2 });
-    fireEvent.pointerMove(separator(), { clientX: 540, pointerId: 2 });
-    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth - 40);
+    expect(document.body.style.cursor).toBe("col-resize");
+    fireEvent.pointerMove(separator(), { clientX: 480, pointerId: 2 });
+    expect(getAppearance().rightWidth).toBe(D - 20);
     fireEvent.pointerUp(separator(), { pointerId: 2 });
 
+    // 按在按钮上挪 2px 就松手：是点击，照旧换过去；宽度一个像素没动。
+    fireEvent.pointerDown(swapButton(), { button: 0, clientX: 500, clientY: 300, pointerId: 3 });
+    fireEvent.pointerMove(swapButton(), { clientX: 502, clientY: 300, pointerId: 3 });
+    fireEvent.pointerUp(swapButton(), { clientX: 502, clientY: 300, pointerId: 3 });
     fireEvent.click(swapButton(), { detail: 1 });
     expect(getAppearance().panesSwapped).toBe(true);
-    // 换过去之后线是「右边那一格（正文那一列）」的左边：往左拖照旧是它变宽。从换过时那一个宽（默认 800）起拖，改的也是它。
-    fireEvent.pointerDown(separator(), { button: 0, clientX: 500, pointerId: 3 });
-    fireEvent.pointerMove(separator(), { clientX: 470, pointerId: 3 });
-    fireEvent.pointerUp(separator(), { pointerId: 3 });
+    expect(getAppearance().rightWidth).toBe(D - 20);
+    expect(getAppearance().rightWidthSwapped).toBeNull();
+
+    // 换过去之后线是「右边那一格（正文那一列）」的左边：往左拖照旧是它变宽。从换过时那一个宽（默认 800）起拖，改的也是它——按钮上拖、
+    // 线上拖都一样。
+    fireEvent.pointerDown(swapButton(), { button: 0, clientX: 500, clientY: 300, pointerId: 4 });
+    fireEvent.pointerMove(swapButton(), { clientX: 470, clientY: 300, pointerId: 4 });
+    fireEvent.pointerUp(swapButton(), { clientX: 470, clientY: 300, pointerId: 4 });
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(getAppearance().panesSwapped).toBe(true);
     expect(getAppearance().rightWidthSwapped).toBe(800 + 30);
-    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth - 40);
-    isRightWidth(writeColumn(), 830);
+    fireEvent.pointerDown(separator(), { button: 0, clientX: 500, pointerId: 5 });
+    fireEvent.pointerMove(separator(), { clientX: 510, pointerId: 5 });
+    fireEvent.pointerUp(separator(), { pointerId: 5 });
+    expect(getAppearance().rightWidthSwapped).toBe(830 - 10);
+    expect(getAppearance().rightWidth).toBe(D - 20);
+    isRightWidth(writeColumn(), 820);
 
     // 刷新还在。
     act(() => reloadAppearanceStore());
-    expect(getAppearance().rightWidthSwapped).toBe(830);
-    isRightWidth(writeColumn(), 830);
+    expect(getAppearance().rightWidthSwapped).toBe(820);
+    isRightWidth(writeColumn(), 820);
 
     // 换回来：协作栏回到右边，是没换时那一个宽，一个像素没动过。
     fireEvent.pointerEnter(boundary());
     fireEvent.click(swapButton(), { detail: 1 });
-    expect(collab().style.width).toBe(`${DEFAULT_APPEARANCE.rightWidth - 40}px`);
+    expect(collab().style.width).toBe(`${D - 20}px`);
+    undo();
+  });
+
+  it("按钮上拖的收尾同线上那条：右键不起拖；拖到一半 pointercancel 收干净、不交换；拖完没跟着 click 时，下一次键盘回车照旧换；悬停的字多一句「按住左右拖」，读屏念的不变", () => {
+    const undo = stubPointerCapture();
+    mount("write");
+    fireEvent.pointerEnter(boundary());
+    const D = DEFAULT_APPEARANCE.rightWidth;
+    expect(swapButton()).toHaveAttribute("title", "把协作栏换到中间（按住左右拖可调宽度）");
+    expect(swapButton()).toHaveAccessibleName("把协作栏换到中间");
+
+    // 右键：不起拖。
+    fireEvent.pointerDown(swapButton(), { button: 2, clientX: 500, clientY: 300, pointerId: 1 });
+    fireEvent.pointerMove(swapButton(), { clientX: 560, clientY: 300, pointerId: 1 });
+    expect(getAppearance().rightWidth).toBe(D);
+    expect(document.body.style.cursor).toBe("");
+    fireEvent.pointerUp(swapButton(), { button: 2, pointerId: 1 });
+
+    // 拖到一半被浏览器收走（`pointercancel`）：`<body>` 撤干净、宽度停在半路、不交换；之后再挪也不跟。
+    fireEvent.pointerDown(swapButton(), { button: 0, clientX: 500, clientY: 300, pointerId: 2 });
+    fireEvent.pointerMove(swapButton(), { clientX: 520, clientY: 300, pointerId: 2 });
+    expect(getAppearance().rightWidth).toBe(D - 20);
+    fireEvent.pointerCancel(swapButton(), { pointerId: 2 });
+    expect(document.body.style.cursor).toBe("");
+    expect(document.body.style.userSelect).toBe("");
+    expect(swapButton().style.cursor).toBe("");
+    fireEvent.pointerMove(swapButton(), { clientX: 560, clientY: 300, pointerId: 2 });
+    expect(getAppearance().rightWidth).toBe(D - 20);
+    expect(getAppearance().panesSwapped).toBe(false);
+
+    // 上面那一下拖完没跟着 click（松在别处 / 被收走时浏览器不派）。焦点在按钮上按回车（原生按钮的 click，detail 为 0）：照旧换，
+    // 不被「刚拖过」吞掉。
+    act(() => swapButton().focus());
+    fireEvent.click(swapButton(), { detail: 0 });
+    expect(getAppearance().panesSwapped).toBe(true);
+    expect(swapButton()).toHaveAttribute("title", "把协作栏换回右边（按住左右拖可调宽度）");
+    expect(swapButton()).toHaveAccessibleName("把协作栏换回右边");
     undo();
   });
 });
