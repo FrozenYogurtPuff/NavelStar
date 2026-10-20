@@ -1,7 +1,7 @@
 # 浏览器端到端
 
 这里的每一条用例都起一套**真的**：真 seed 出来的空包、真的 uvicorn、真的 vite，
-真的 chromium 打开真的页面。没有 `page.route`，没有 MSW，没有任何 fetch 打桩——
+真的 chromium 打开真的页面。没有 `page.route`（只有一处例外，见「四件不许做的事」第 1 条），没有 MSW，没有任何 fetch 打桩——
 拦网络就不是 e2e 了，那只是在测前端对着一个自己编的后端说话。
 
 ## 跑
@@ -134,6 +134,11 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
    回 503 的是 `vite.config.ts` 里产品自己的 `proxy.on("error")`。老实说清一件事：
    这一层的 503 是 vite 的反代回的，不是 uvicorn 回的——那是本套选 `vite` 而不是
    `vite preview` 带来的（见下面那一节），真机上作者关掉后端撞见的也是同一条反代。
+   **唯一一处例外**（CONTROL 10-20 认可，别处照旧不许）：`inline-edit-proposal.spec.ts` 的
+   `holdListReadsAfterSave`。它问的是「存上了、清单还没读回新的那一份时点『应用』」，要把**存之后那一趟清单重读**
+   拖晚：只截那一趟（`GET /change-sets/{id}/items`），写的那一趟（PATCH / 恢复原稿）不碰；`route.fetch()` 当场问
+   后端，回包一个字不改，晚一点再 `fulfill`。`world.pauseBackend()` 做不到：要在 PATCH 回来以后、那一趟重读被回答
+   之前（几十毫秒）把后端停住，是在和后端赛跑，停早了 PATCH 也回不来，停晚了重读已经回来了。
 2. **skip 是最贵的绿。** 浏览器没装、端口占了、python 不对、后端没起来——一律
    fail。没有 `test.skip`、没有 `test.fixme`、没有吞掉异常的 try/catch。
    `playwright.config.ts` 里 `retries: 0`：红了就是红了，不许重跑洗白。

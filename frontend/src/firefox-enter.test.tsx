@@ -1,0 +1,218 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setAppearance } from "./appearance";
+import { enterSplitsIntoBlocks, paragraphBreakHTML, PlainTextManuscript, type ManuscriptBeatBand } from "./PlainTextManuscript";
+
+/**
+ * Firefox 里在正文中间按一次回车，书里多出两个空行（CONTROL 10-20 在真应用里核过：local-29 和 88b7ad3，Firefox 158 / 109）。夹具是 CONTROL 从真
+ * Firefox 里抓下来的（`src/test-fixtures/`，原样拷自 `.worktree/control-tools/evidence/`）：回车前后的 `innerHTML`、`innerText`，书里存下的字
+ * （`savedAfterEnter`），和该存的字（`want`）。
+ *
+ * 修法（`PlainTextManuscript` 的 `enterSplitsIntoBlocks`）：Firefox 里截住 `beforeinput` 的回车，自己插 `paragraphBreakHTML` 那一截（`execCommand`）。
+ * jsdom 没有 `execCommand`，这里垫一个最小的 `insertHTML`（在选区那里插、派一次 `input`，同浏览器；光标落在插进去的最后一个节点后面，最后一个是元素时
+ * 落在它里面——同真 Firefox 109）。
+ */
+
+type Fixture = {
+  ua: string;
+  indent: string;
+  before: { html: string; innerText: string; textContent: string };
+  afterEnter: { html: string; innerText: string; textContent: string };
+  savedAfterEnter: string;
+  want: string;
+};
+
+const fixture = (name: string): Fixture =>
+  JSON.parse(readFileSync(join(import.meta.dirname, "test-fixtures", name), "utf-8")) as Fixture;
+
+const FF158 = fixture("firefox-enter-ff158-indent0.json");
+const FF109 = fixture("firefox-enter-ff109-indent2.json");
+const NO_BEATS: readonly ManuscriptBeatBand[] = [];
+
+function asBrowser(ua: string) {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(`Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15) ${ua}`);
+}
+
+function withoutEachLine() {
+  const ask = CSS.supports.bind(CSS) as (...args: string[]) => boolean;
+  vi.spyOn(CSS, "supports").mockImplementation(((...args: string[]) =>
+    args.join(" ").includes("each-line") ? false : ask(...args)) as typeof CSS.supports);
+}
+
+/** 浏览器那一手 `insertHTML`：在选区那里插、派一次 `input`；光标落在插进去的最后一个节点后面（是元素就落在它里面，同真 Firefox 109）。记下每一次调用。 */
+function stubExecCommand() {
+  const calls: [string, string][] = [];
+  const exec = (command: string, _ui?: boolean, value?: string) => {
+    calls.push([command, value ?? ""]);
+    if (command !== "insertHTML") return false;
+    const selection = window.getSelection()!;
+    const range = selection.getRangeAt(0);
+    range.deleteContents();
+    const template = document.createElement("template");
+    template.innerHTML = value ?? "";
+    const last = template.content.lastChild;
+    range.insertNode(template.content);
+    if (last !== null) {
+      // 最后插进去的是一个元素（缩进占位）时，光标落在它**里面**——真 Firefox 109 就是这样（接着打的字打进了占位），产品插完要把光标挪出来。
+      const after = document.createRange();
+      if (last instanceof Element) after.setStart(last, 0);
+      else after.setStartAfter(last);
+      after.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(after);
+    }
+    const host = (range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : (range.startContainer as Element))?.closest(
+      "[contenteditable]",
+    );
+    host?.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertHTML" }));
+    return true;
+  };
+  Object.defineProperty(document, "execCommand", { configurable: true, value: exec });
+  return calls;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(document, "execCommand");
+});
+
+function renderEditor(text: string) {
+  const onTextChange = vi.fn();
+  render(
+    <PlainTextManuscript chapterKey="c1" chapterTitle="第一章" text={text} resetSelectionToken={0} beatBands={NO_BEATS} onTextChange={onTextChange} />,
+  );
+  return { editor: screen.getByRole("textbox", { name: "章节正文" }), onTextChange };
+}
+
+/** 光标放在含 `needle` 的文本节点里第 `at` 个字前面。 */
+function caretIn(editor: HTMLElement, needle: string, at: number) {
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (!(node.textContent ?? "").includes(needle)) continue;
+    const range = document.createRange();
+    range.setStart(node, (node.textContent ?? "").indexOf(needle) + at);
+    range.collapse(true);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return;
+  }
+  throw new Error(`没有「${needle}」`);
+}
+
+/** 按一下回车（浏览器派的那一个 `beforeinput`）：交回它被没被拦下。 */
+function pressEnter(editor: HTMLElement, inputType: "insertParagraph" | "insertLineBreak" = "insertParagraph", isComposing = false): boolean {
+  const event = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType, isComposing });
+  act(() => {
+    editor.dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+}
+
+describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
+  it("夹具（真 Firefox 158、缩进 0）：铺出来的样子就是它抓到的回车前那一份；在「乙段六 | 七」按回车，存的是 want，不是它当时存下的那一份", () => {
+    asBrowser(FF158.ua);
+    expect(enterSplitsIntoBlocks()).toBe(true);
+    const calls = stubExecCommand();
+    const { editor, onTextChange } = renderEditor(FF158.before.innerText);
+    expect(editor.innerHTML).toBe(FF158.before.html);
+    act(() => editor.focus());
+    caretIn(editor, "乙段六七", 3);
+    expect(pressEnter(editor)).toBe(true);
+    expect(calls).toEqual([["insertHTML", paragraphBreakHTML(20, "wide", null, false)]]);
+    expect(onTextChange).toHaveBeenLastCalledWith(FF158.want);
+    expect(onTextChange).not.toHaveBeenCalledWith(FF158.savedAfterEnter);
+    expect(editor.textContent).toBe(FF158.want);
+    // 一个 `<div>` 都没有：同重铺出来的样子（字、段距占位、换行、字）。
+    expect(editor.querySelector("div")).toBeNull();
+  });
+
+  it("夹具（真 Firefox 109、缩进 2、不认 each-line）：同上；插进去的那一截带着缩进占位，光标落在占位后面（接着打的字不进占位）", () => {
+    asBrowser(FF109.ua);
+    withoutEachLine();
+    act(() => setAppearance({ indent: Number(FF109.indent) }));
+    const calls = stubExecCommand();
+    const { editor, onTextChange } = renderEditor(FF109.before.innerText);
+    expect(editor.innerHTML).toBe(FF109.before.html);
+    act(() => editor.focus());
+    caretIn(editor, "乙段六七", 3);
+    expect(pressEnter(editor)).toBe(true);
+    expect(calls).toEqual([["insertHTML", paragraphBreakHTML(20, "wide", 2, false)]]);
+    expect(onTextChange).toHaveBeenLastCalledWith(FF109.want);
+    expect(editor.textContent).toBe(FF109.want);
+    const selection = window.getSelection()!;
+    expect(selection.anchorNode?.textContent).toBe("七八九十。");
+    expect(selection.anchorOffset).toBe(0);
+    expect((selection.anchorNode?.previousSibling as HTMLElement).dataset.paragraphIndent).toBe("");
+    // 新分出来那一段只有一个缩进占位（不在 `<div>` 里，不会继承了 text-indent 再加一个）。
+    expect(editor.querySelectorAll("[data-paragraph-indent]")).toHaveLength(3);
+    expect(editor.querySelector("div")).toBeNull();
+  });
+
+  it("Shift+回车（insertLineBreak）：同一个规矩，正好多一个 \\n", () => {
+    asBrowser(FF158.ua);
+    stubExecCommand();
+    const { editor, onTextChange } = renderEditor(FF158.before.innerText);
+    act(() => editor.focus());
+    caretIn(editor, "乙段六七", 3);
+    expect(pressEnter(editor, "insertLineBreak")).toBe(true);
+    expect(onTextChange).toHaveBeenLastCalledWith(FF158.want);
+  });
+
+  it("在整章最末尾按回车（认 each-line）：补一个 0 宽的缩进占位，新的那一行画得出来、光标落在它后面", () => {
+    asBrowser(FF158.ua);
+    const calls = stubExecCommand();
+    const { editor, onTextChange } = renderEditor(FF158.before.innerText);
+    act(() => editor.focus());
+    caretIn(editor, "丙段子丑寅卯。", 7);
+    expect(pressEnter(editor)).toBe(true);
+    expect(calls).toEqual([["insertHTML", paragraphBreakHTML(20, "wide", null, true)]]);
+    expect(onTextChange).toHaveBeenLastCalledWith(`${FF158.before.innerText}\n`);
+    const indent = editor.querySelector<HTMLElement>("[data-paragraph-indent]")!;
+    expect(indent.style.width).toBe("0em");
+    // 光标紧跟在那个占位后面（不在它里面）：挨着它的前一个节点就是它。
+    const selection = window.getSelection()!;
+    const at = selection.anchorNode!;
+    const before = at.nodeType === Node.TEXT_NODE ? (selection.anchorOffset === 0 ? at.previousSibling : null) : at.childNodes[selection.anchorOffset - 1];
+    expect(before).toBe(indent);
+  });
+
+  it("在整章最末尾回车之后马上退格（认 each-line）：那个 0 宽的占位先拿掉，浏览器再删那个换行——不然 Firefox 先删的是看不见的占位，这一下退格像是没按", () => {
+    asBrowser(FF158.ua);
+    stubExecCommand();
+    const { editor } = renderEditor(FF158.before.innerText);
+    act(() => editor.focus());
+    caretIn(editor, "丙段子丑寅卯。", 7);
+    pressEnter(editor);
+    expect(editor.querySelectorAll("[data-paragraph-indent]")).toHaveLength(1);
+    fireEvent.keyDown(editor, { key: "Backspace" });
+    expect(editor.querySelectorAll("[data-paragraph-indent]")).toHaveLength(0);
+  });
+
+  it("组字中的回车是上屏，不是分段：不拦、不插", () => {
+    asBrowser(FF158.ua);
+    const calls = stubExecCommand();
+    const { editor } = renderEditor(FF158.before.innerText);
+    act(() => editor.focus());
+    caretIn(editor, "乙段六七", 3);
+    expect(pressEnter(editor, "insertParagraph", true)).toBe(false);
+    fireEvent.compositionStart(editor);
+    expect(pressEnter(editor)).toBe(false);
+    expect(calls).toEqual([]);
+    expect(editor.textContent).toBe(FF158.before.innerText);
+  });
+
+  it("别的浏览器（Chromium）一个字不碰：回车不拦，照旧由浏览器自己分段", () => {
+    asBrowser("AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36");
+    expect(enterSplitsIntoBlocks()).toBe(false);
+    const calls = stubExecCommand();
+    const { editor } = renderEditor(FF158.before.innerText);
+    act(() => editor.focus());
+    caretIn(editor, "乙段六七", 3);
+    expect(pressEnter(editor)).toBe(false);
+    expect(pressEnter(editor, "insertLineBreak")).toBe(false);
+    expect(calls).toEqual([]);
+  });
+});

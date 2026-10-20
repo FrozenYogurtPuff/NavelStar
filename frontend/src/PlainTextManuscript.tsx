@@ -391,6 +391,42 @@ function clearIndentBeforeDelete(editor: HTMLElement, key: "Backspace" | "Delete
   if (rest === "\n" && isIndent(node.nextSibling)) node.nextSibling.remove();
 }
 
+/**
+ * 这个浏览器在正文里按回车，会不会把那一段前后两截各包进一个 `<div>`：**Firefox，所有版本**（CONTROL 10-20 在真应用里核过：local-29 和 88b7ad3，
+ * Firefox 158 / 109）。原来那几个 `\n` 文本还留在里面，按 `innerText` 取字（`normalizeEditorText`）在块和块之间又多算一个换行——分出来那一段
+ * **前后各多一个 `\n`**，作者刷新一下就看到平白多出两行空行；不认 `each-line` 的 Firefox 里分出来那一段首字还缩进两倍（`div` 继承了
+ * `text-indent`，又带着占位）。Chromium 包的 `<div>` 取字是对的，照旧由它自己处理。
+ *
+ * 认的是引擎（UA 里的 `Firefox/`），不是特性：这是同一个特性在两个引擎里的编辑行为不一样，不真按一次回车测不出来。
+ */
+export function enterSplitsIntoBlocks(): boolean {
+  return typeof navigator !== "undefined" && /\bFirefox\//.test(navigator.userAgent);
+}
+
+/**
+ * Firefox 里按一次回车（或 Shift+回车）插进去的那一截：**同重铺出来的样子**（`renderEditorText`）——段距占位、一个 `\n`、缩进占位（不认
+ * `each-line` 时）。认 `each-line` 时只在后面没字了才补一个 0 宽的缩进占位：块末尾那个 `\n` 后面什么都没有的话，浏览器不画出新的那一行，接着
+ * 打的字落到换行前面（真 Firefox 158 量的：「卯。Y⏎」）。占位都不含字，正文那串字正好多一个 `\n`。
+ */
+export function paragraphBreakHTML(fontSize: number, spacing: ParagraphSpacing, indent: number | null, atEnd: boolean): string {
+  const tail = indent !== null ? paragraphIndentNode(indent).outerHTML : atEnd ? paragraphIndentNode(0).outerHTML : "";
+  return `${paragraphGapNode(fontSize, spacing).outerHTML}\n${tail}`;
+}
+
+/** 光标后面还有没有字（这一下回车是不是按在整章最末尾）。 */
+function caretAtEnd(editor: HTMLElement, selection: Selection): boolean {
+  if (selection.rangeCount === 0) return false;
+  const rest = document.createRange();
+  rest.selectNodeContents(editor);
+  const at = selection.getRangeAt(0);
+  try {
+    rest.setStart(at.endContainer, at.endOffset);
+  } catch {
+    return false;
+  }
+  return rest.toString() === "";
+}
+
 /** 落在一行中间的缩进占位（合段、删掉一截之后）：拿掉，不留一截空白。行首 = 前面是换行、一个块、或者什么都没有。 */
 function dropStrayIndents(editor: HTMLElement): void {
   editor.querySelectorAll<HTMLElement>("[data-paragraph-indent]").forEach((one) => {
@@ -1166,6 +1202,14 @@ export function PlainTextManuscript({
   const look = manuscriptLook(appearance);
   /** 不认 `each-line`、首行缩进走每段开头那个占位（`paragraphIndentStyle`）。 */
   const indentFallback = look.indent !== null;
+  /**
+   * 缩进占位那几手（光标挪到占位后面、段首退格 / 段尾 Delete 先拿掉占位）要不要上：不认 `each-line`，或者 Firefox（回车在整章末尾插一个 0 宽的
+   * 占位，`paragraphBreakHTML`；不上的话 Firefox 先删的是那个看不见的占位，那一下退格像是没按）。
+   */
+  const indentHelpers = indentFallback || enterSplitsIntoBlocks();
+  /** Firefox 里回车插进去的那一截照此刻的排版画（`paragraphBreakHTML`）：监听只挂一次，读这一格。 */
+  const breakLookRef = useRef({ fontSize: appearance.fontSize, spacing: appearance.paragraphSpacing, indent: indentFallback ? appearance.indent : null });
+  breakLookRef.current = { fontSize: appearance.fontSize, spacing: appearance.paragraphSpacing, indent: indentFallback ? appearance.indent : null };
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
   /** 书里还没有、另画的那几行节拍标签（`liveBeatLabels` 里的 `added`）和量到的位置。 */
@@ -1381,7 +1425,7 @@ export function PlainTextManuscript({
       return;
     }
     // 不认 `each-line`：光标停在缩进占位前面就挪到后面（挪了会再来一次 `selectionchange`，那一次照常往下走）。
-    if (!supportsEachLineIndent() && nudgeCaretPastIndent(editor, nativeSelection)) return;
+    if ((!supportsEachLineIndent() || enterSplitsIntoBlocks()) && nudgeCaretPastIndent(editor, nativeSelection)) return;
     setNativeSelectionHere(nativeSelectionPaintsIn(editor));
 
     const range = nativeSelection.getRangeAt(0);
@@ -1731,6 +1775,31 @@ export function PlainTextManuscript({
     previousResetTokenRef.current = resetSelectionToken;
     resetFocus();
   }, [resetFocus, resetSelectionToken]);
+
+  /*
+    Firefox 里的回车（`insertParagraph`）、Shift+回车（`insertLineBreak`）：不让浏览器把那一段包成两个 `<div>`（`enterSplitsIntoBlocks` 抬头），自己插
+    `paragraphBreakHTML` 那一截。用 `execCommand("insertHTML")` 插：那一笔进浏览器自己的撤销栈，⌘Z / Ctrl+Z 一下撤回原样（真 Firefox 109 / 158
+    里核过）；~~自己拆文本节点、插节点~~：撤销栈里没有这一笔，撤销会把别的东西撤乱（段距占位那段注释讲过）。插完把光标挪到缩进占位后面
+    （Firefox 109 会停在占位里面，接着打的字打进占位）。组字中的回车是上屏，不碰。别的浏览器一个字不碰（Chromium 包的 `<div>` 取字是对的）。
+  */
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (editor === null || !enterSplitsIntoBlocks()) return;
+    const onBeforeInput = (event: InputEvent) => {
+      if (event.inputType !== "insertParagraph" && event.inputType !== "insertLineBreak") return;
+      if (composingRef.current || event.isComposing) return;
+      const selection = window.getSelection();
+      if (selection === null || selection.rangeCount === 0 || !editor.contains(selection.anchorNode)) return;
+      const look = breakLookRef.current;
+      const html = paragraphBreakHTML(look.fontSize, look.spacing, look.indent, caretAtEnd(editor, selection));
+      event.preventDefault();
+      document.execCommand("insertHTML", false, html);
+      const after = window.getSelection();
+      if (after !== null) nudgeCaretPastIndent(editor, after);
+    };
+    editor.addEventListener("beforeinput", onBeforeInput);
+    return () => editor.removeEventListener("beforeinput", onBeforeInput);
+  }, []);
 
   useEffect(() => {
     const onDocumentSelectionChange = () => {
@@ -2661,7 +2730,7 @@ export function PlainTextManuscript({
             }}
             onKeyDown={(event) => {
               // 不认 `each-line` 时段首退格、段尾 Delete 先拿掉缩进的占位（`clearIndentBeforeDelete`）。组字中的按键归输入法。
-              if (!indentFallback || composingRef.current || event.nativeEvent.isComposing) return;
+              if (!indentHelpers || composingRef.current || event.nativeEvent.isComposing) return;
               if (event.key === "Backspace" || event.key === "Delete") clearIndentBeforeDelete(event.currentTarget, event.key);
             }}
             onMouseUp={syncSelection}
