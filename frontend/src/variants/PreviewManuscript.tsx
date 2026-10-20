@@ -4,7 +4,7 @@ import { diffHidden, diffParagraphs, diffText, laidParts, markClass, type LaidPa
 import { authorRanges, hunksOf, laidWithAuthorEdits, undoHunk } from "../diffEdit";
 import { markNewlines, shownText, StackGap, stackedSideProps } from "../diffMarks";
 import { alignInScroll } from "../landing";
-import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
+import { manuscriptLook, paragraphGapOffsets, paragraphIndentOffsets } from "../PlainTextManuscript";
 import { EDIT_LOCKED, EDIT_SKIP, hunkMarks, useEditableHost, useHunkBubble } from "./diffEditing";
 import { EditFailure } from "./EditableLiveDiff";
 import { useManuscriptEdit, useTextCellEdit, type ManuscriptEdit, type TextCellEdit } from "./proposalCellEdit";
@@ -30,7 +30,8 @@ import { useManuscriptEdit, useTextCellEdit, type ManuscriptEdit, type TextCellE
  * 改过的那一份。改的不是正文：正文照旧只有采纳那一下才动。外面那几截锁着（不归这一条管），删掉的那几截不算字。显示旧版时照旧只读。
  *
  * **排版和正文读同一份**（`PlainTextManuscript` 的 `manuscriptLook`：「字」面板那六样——字体、字号、宽度、背景、首行缩进、段距），
- * 单个 `\n` 分段处也插同样的占位（`paragraphGapOffsets` / `paragraphGapStyle`）。差一档就穿帮：作者点开预览的瞬间整章换了字号、
+ * 单个 `\n` 分段处也插同样的占位（`paragraphGapOffsets` / `paragraphGapStyle`），不认 `each-line` 的浏览器里每段开头也插同样的缩进占位
+ * （`paragraphIndentOffsets` / `paragraphIndentStyle`）。差一档就穿帮：作者点开预览的瞬间整章换了字号、
  * 宽度、底色，「加载到正文上」立刻变成「又一个面板」（作者 2026-09-28：「diff 应该跟随显示设置的调整改变呈现」）。
  * ~~字号行距是从正文那块**照抄**的（`font-serif text-[20px] leading-[2.15]`、`max-w-[760px]`、写死的底色墨色）~~——照抄的是
  * 「字」面板出现之前的那一份，作者调过的哪一样都不跟。颜色则仍旧走 `markClass`，全仓只有 `diff.ts` 一处写它。
@@ -158,8 +159,16 @@ function PreviewBody({
     换成一个不是换行的字，长度不变，下标照样对得上）。对照那一段的「原文」摆的是原文，它的换行照换、照算。「原文」与「改后」之间
     不是一个换行，是一块 `StackGap`，不在这一串里。
   */
-  const gapAt = paragraphGapOffsets(shownText(parts));
+  const shown = shownText(parts);
+  const gapAt = paragraphGapOffsets(shown);
+  /*
+    不认 `each-line` 的浏览器（`manuscriptLook` 的 `indent` 不为 `null`）：每段开头插缩进的占位，同编辑器（`paragraphIndentOffsets`，按同一串算）。
+    落在一块带颜色的字中间（加了好几段的那一块）时占位在那一块里面，缩进那一截跟着上了底色——认 `each-line` 时缩进那一截不上色；只差颜色，
+    不拆块（拆了一块改动成两块，按块认改动的地方都要跟着改）。
+  */
+  const indentAt = look.indent === null ? [] : paragraphIndentOffsets(shown);
   let next = 0;
+  let nextIndent = 0;
   let offset = 0;
   /** 这一片在「改后」里从第几个字起（删掉的那几片不占「改后」的字）。 */
   let afterAt = 0;
@@ -178,18 +187,27 @@ function PreviewBody({
     /* 一截字：能改的时候，加上的那几截里的换行记号不算字（`skip`）。删掉的那几片整片不算字，在外面那一层挂（`EDIT_SKIP`），里面不用再挂。 */
     const chunk = (from: number, to: number): ReactNode =>
       markNewlines(part.text.slice(from, to), part.kind, { keepBreak: part.side === "before", skip: editing && part.kind === "added" });
-    // 落在这一片里的段落占位（这一片里第几个字前面）：切点。
+    // 落在这一片里的段落占位、缩进占位（这一片里第几个字前面）：切点。
     const gaps: number[] = [];
     while (next < gapAt.length && gapAt[next] < offset) {
       gaps.push(gapAt[next] - start);
       next += 1;
     }
-    const cuts = new Set(gaps.filter((gap) => gap > 0));
+    const indents: number[] = [];
+    while (nextIndent < indentAt.length && indentAt[nextIndent] < offset) {
+      indents.push(indentAt[nextIndent] - start);
+      nextIndent += 1;
+    }
+    const cuts = new Set([...gaps, ...indents].filter((cut) => cut > 0));
     const inside: ReactNode[] = [];
     const gapNode = (at: number) => (
       <span key={`gap-${start + at}`} data-paragraph-gap="" aria-hidden="true" style={look.gap} {...(editing ? EDIT_SKIP : {})} />
     );
+    const indentNode = (at: number) => (
+      <span key={`indent-${start + at}`} data-paragraph-indent="" aria-hidden="true" style={look.indent ?? undefined} {...(editing ? EDIT_SKIP : {})} />
+    );
     if (gaps.includes(0)) inside.push(gapNode(0));
+    if (indents.includes(0)) inside.push(indentNode(0));
     if (regionEmpty && !anchored && part.kind !== "removed" && from0 === head) {
       inside.push(<Fragment key="anchor">{host.anchor}</Fragment>);
       anchored = true;
@@ -198,6 +216,7 @@ function PreviewBody({
     for (const cut of [...cuts].sort((x, y) => x - y)) {
       inside.push(<Fragment key={`c-${from}`}>{chunk(from, cut)}</Fragment>);
       if (gaps.includes(cut)) inside.push(gapNode(cut));
+      if (indents.includes(cut)) inside.push(indentNode(cut));
       if (regionEmpty && !anchored && part.kind !== "removed" && from0 + cut === head) {
         inside.push(<Fragment key="anchor">{host.anchor}</Fragment>);
         anchored = true;

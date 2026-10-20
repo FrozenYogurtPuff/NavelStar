@@ -184,6 +184,62 @@ export function paragraphGapOffsets(text: string): number[] {
 }
 
 /**
+ * 这个浏览器认不认 `text-indent: … each-line`（Chrome 146、Firefox 121 起；caniuse 全球约 88%，不到作者 10-20 定的 95%，
+ * `.trellis/spec/frontend/browser-support.md`）。不认的浏览器把整条 `text-indent` 声明丢掉——设几字都不缩进（真 Firefox 109 里核过：
+ * 样式里根本没有这一格）。那时走兜底：每段开头一个占位（`paragraphIndentStyle`）。
+ */
+export function supportsEachLineIndent(): boolean {
+  return typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("text-indent", "1em each-line");
+}
+
+/**
+ * 不认 `each-line` 时，每一段开头（每一处强制换行之后、后面还有字的地方）那个**不含一个字**的占位：首行缩进的兜底。整块那一行的第一行
+ * 照旧走 `text-indent`（不带 `each-line`，哪个浏览器都认）；回车敲出来的那一段在浏览器包的 `<div>` 里，`text-indent` 继承下去，也缩。
+ *
+ * 同段距那个占位（`paragraphGapNode`）一个道理：**不含文字**，`innerText` / `textContent` / `Range#toString()` 一个字不多，正文那串字和
+ * 偏移换算一个字都不用改。形状是在真浏览器里一样一样试出来的（Chromium 151、真 Firefox 109，几种做法并排：点首字、点缩进那块空白、Home /
+ * ⌘←、← / →、打字、输入法组字、退格、回车）：
+ *
+ * - `display: inline-block` + 宽 N em + **高 0**。高 0 是要紧的：Chromium 不把空的、零高的行内块当光标停靠处，光标、打的字、组字都落在它
+ *   后面，八样和认 `each-line` 时一模一样。~~`contenteditable="false"`~~：光标掉到编辑区那个 `<div>` 上，字打到缩进外面。~~把一段字包进一层
+ *   带左内边距的 `<span>`~~：回车分出来的那一段，`text-indent` 加上抄过去的内边距，缩进两倍。
+ * - Firefox 109 有两处要补（`nudgeCaretPastIndent` / `clearIndentBeforeDelete`）：回到行首（Home、⌘←）光标停在占位**前面**，打的字落到缩进外；
+ *   段首退格先删掉的是占位（缩进没了，再按一下才合段）。
+ * - 粘贴进来的多段字、Firefox 回车改出来的 `<div>` 里的换行，当场不补占位，下一次重铺（换章回来）才有——同段距那个占位。缩进敲没了的
+ *   那一段同理。占位落到了一行中间（合段之后）当场拿掉（`dropStrayIndents`），不留一截空白。
+ */
+export function paragraphIndentStyle(indent: number): { display: string; width: string; height: string } {
+  return { display: "inline-block", width: `${indent}em`, height: "0" };
+}
+
+function paragraphIndentNode(indent: number): HTMLElement {
+  const spacer = document.createElement("span");
+  spacer.dataset.paragraphIndent = "";
+  spacer.setAttribute("aria-hidden", "true");
+  const style = paragraphIndentStyle(indent);
+  spacer.style.display = style.display;
+  spacer.style.width = style.width;
+  spacer.style.height = style.height;
+  return spacer;
+}
+
+/**
+ * 这一段字里哪几处要补缩进的占位：每一处分段（同 `PARAGRAPH_SEPARATOR`，连着的空行算一处）**后面**那个字的下标，后面没字了（整章收尾的换行）
+ * 不补——补了会多画出一行空行来，认 `each-line` 的浏览器那里什么都没有。diff 视图（`PreviewManuscript`）拿它在同样的地方插同样的占位。
+ */
+export function paragraphIndentOffsets(text: string): number[] {
+  const at: number[] = [];
+  PARAGRAPH_SEPARATOR.lastIndex = 0;
+  let match = PARAGRAPH_SEPARATOR.exec(text);
+  while (match !== null) {
+    const after = match.index + match[0].length;
+    if (after < text.length) at.push(after);
+    match = PARAGRAPH_SEPARATOR.exec(text);
+  }
+  return at;
+}
+
+/**
  * 正文那一套排版（「字」面板六项：字体、字号、宽度、背景、首行缩进、段距）落到样式上是哪几格。
  *
  * **编辑器和 diff 视图读这同一份**（作者 2026-09-28：「diff 应该跟随显示设置的调整改变呈现」）：live 预览时正文区整块换成
@@ -193,15 +249,20 @@ export function paragraphGapOffsets(text: string): number[] {
  * - `surface`：滚动那一层的底色；
  * - `column`：正文那一列的最大宽度；
  * - `text`：字体、字号、行高、墨色、首行缩进，和段距（`--paragraph-gap`，给作者当场敲出来的那一段，见编辑器那一格）；
- * - `gap`：单个 `\n` 分段处那个占位（`paragraphGapStyle`）。
+ * - `gap`：单个 `\n` 分段处那个占位（`paragraphGapStyle`）；
+ * - `indent`：不认 `each-line` 的浏览器里每段开头那个缩进的占位（`paragraphIndentStyle`）；认的浏览器是 `null`，一个占位都不插。
+ *
+ * 首行缩进：认 `each-line` 照旧 `Nem each-line`，一个像素不变；不认就只写 `Nem`（缩整块的第一行），别的段靠 `indent` 那个占位。
  */
 export function manuscriptLook(appearance: Appearance): {
   surface: CSSProperties;
   column: CSSProperties;
   text: CSSProperties;
   gap: ReturnType<typeof paragraphGapStyle>;
+  indent: ReturnType<typeof paragraphIndentStyle> | null;
 } {
   const palette = BACKGROUNDS.find((one) => one.id === appearance.background) ?? BACKGROUNDS[0];
+  const eachLine = supportsEachLineIndent();
   return {
     surface: { background: palette.background },
     column: { maxWidth: MEASURE_WIDTH[appearance.measure] },
@@ -210,10 +271,11 @@ export function manuscriptLook(appearance: Appearance): {
       fontSize: `${appearance.fontSize}px`,
       lineHeight: MANUSCRIPT_LEADING,
       color: palette.ink,
-      textIndent: appearance.indent > 0 ? `${appearance.indent}em each-line` : undefined,
+      textIndent: appearance.indent > 0 ? `${appearance.indent}em${eachLine ? " each-line" : ""}` : undefined,
       ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize, appearance.paragraphSpacing)}px`,
     },
     gap: paragraphGapStyle(appearance.fontSize, appearance.paragraphSpacing),
+    indent: eachLine ? null : paragraphIndentStyle(appearance.indent),
   };
 }
 
@@ -238,7 +300,14 @@ function retuneParagraphGaps(editor: HTMLElement, fontSize: number, spacing: Par
  * 只在「单个 `\n`」那种分段上补：分段处本来就有空行的（样例那本书、作者手敲的旧稿），
  * 空行自己已经占掉一整个行盒，段落早就看得出来，再补一道只会把正文撑散。
  */
-function renderEditorText(editor: HTMLElement, text: string, fontSize: number, spacing: ParagraphSpacing): void {
+function renderEditorText(
+  editor: HTMLElement,
+  text: string,
+  fontSize: number,
+  spacing: ParagraphSpacing,
+  /** 不认 `each-line` 时缩进几字（每段开头补 `paragraphIndentNode`）；认的浏览器是 `null`，不补。 */
+  indent: number | null,
+): void {
   editor.textContent = "";
   PARAGRAPH_SEPARATOR.lastIndex = 0;
   let from = 0;
@@ -250,11 +319,88 @@ function renderEditorText(editor: HTMLElement, text: string, fontSize: number, s
     if (match[0] === "\n") editor.append(paragraphGapNode(fontSize, spacing));
     editor.append(document.createTextNode(match[0]));
     from = match.index + match[0].length;
+    if (indent !== null && from < text.length) editor.append(paragraphIndentNode(indent));
     match = PARAGRAPH_SEPARATOR.exec(text);
   }
   if (from < text.length) {
     editor.append(document.createTextNode(text.slice(from)));
   }
+}
+
+/** 「字」里的首行缩进改了：已经铺着的缩进占位只改宽，不重铺（同 `retuneParagraphGaps`，重铺会把光标丢掉）。 */
+function retuneParagraphIndents(editor: HTMLElement, indent: number): void {
+  const width = paragraphIndentStyle(indent).width;
+  editor.querySelectorAll<HTMLElement>("[data-paragraph-indent]").forEach((one) => {
+    one.style.width = width;
+  });
+}
+
+const isIndent = (node: Node | null | undefined): node is HTMLElement =>
+  node instanceof HTMLElement && node.dataset.paragraphIndent !== undefined;
+
+/** 这一处（DOM 里的一个点）紧挨着的后一个 / 前一个节点：文本节点中间不算挨着。 */
+function nodeAfter(node: Node, offset: number): Node | null {
+  if (node.nodeType === Node.TEXT_NODE) return offset >= (node.textContent?.length ?? 0) ? node.nextSibling : null;
+  return node.childNodes[offset] ?? null;
+}
+
+function nodeBefore(node: Node, offset: number): Node | null {
+  if (node.nodeType === Node.TEXT_NODE) return offset === 0 ? node.previousSibling : null;
+  return offset > 0 ? (node.childNodes[offset - 1] ?? null) : null;
+}
+
+/**
+ * 光标停在缩进占位**前面**（或里面）时挪到它后面：Firefox 109 回到行首（Home、⌘←）会停在那里，接着打的字落到缩进外面。两处在
+ * `Range#toString()` 里是同一个偏移（占位不含字），挪了不改任何偏移，只改字落在哪。只挪折叠的光标；挪过返回 `true`。
+ */
+function nudgeCaretPastIndent(editor: HTMLElement, selection: Selection): boolean {
+  if (!selection.isCollapsed || selection.anchorNode === null || !editor.contains(selection.anchorNode)) return false;
+  const at = selection.anchorNode;
+  const indent = isIndent(at) ? at : nodeAfter(at, selection.anchorOffset);
+  if (!isIndent(indent) || indent.parentNode === null) return false;
+  const next = indent.nextSibling;
+  if (next !== null && next.nodeType === Node.TEXT_NODE) selection.collapse(next, 0);
+  else selection.collapse(indent.parentNode, [...indent.parentNode.childNodes].indexOf(indent) + 1);
+  return true;
+}
+
+/**
+ * 段首退格 / 段尾 Delete 删的是**两段之间唯一那个换行**时（两段之间隔着空行的，删一个还剩一个，那一段照旧是一段、占位照留）：缩进的占位先
+ * 拿掉，浏览器再删换行。不拿的话 Firefox 109 先删的是占位——缩进没了、段没合，要再按一下。
+ */
+function clearIndentBeforeDelete(editor: HTMLElement, key: "Backspace" | "Delete"): void {
+  const selection = window.getSelection();
+  if (selection === null || !selection.isCollapsed || selection.anchorNode === null || !editor.contains(selection.anchorNode)) return;
+  const at = selection.anchorNode;
+  const offset = selection.anchorOffset;
+  if (key === "Backspace") {
+    // 光标紧跟在占位后面，占位前面那一截字以一个（不是连着几个）换行收尾。
+    const indent = nodeBefore(at, offset);
+    if (!isIndent(indent)) return;
+    const before = indent.previousSibling;
+    const text = before !== null && before.nodeType === Node.TEXT_NODE ? (before.textContent ?? "") : "";
+    if (text.endsWith("\n") && !text.endsWith("\n\n")) indent.remove();
+    return;
+  }
+  // Delete：光标在段尾。要删的那个换行在它后面：同一个文本节点里剩下的正好是一个换行，或者后面那个文本节点正好是一个换行（中间可能隔着
+  // 段距占位）；再后面紧跟一个占位。
+  let node: Node | null = at.nodeType === Node.TEXT_NODE && offset < (at.textContent?.length ?? 0) ? at : nodeAfter(at, offset);
+  if (node instanceof HTMLElement && node.dataset.paragraphGap !== undefined) node = node.nextSibling;
+  if (node === null || node.nodeType !== Node.TEXT_NODE) return;
+  const rest = (node.textContent ?? "").slice(node === at ? offset : 0);
+  if (rest === "\n" && isIndent(node.nextSibling)) node.nextSibling.remove();
+}
+
+/** 落在一行中间的缩进占位（合段、删掉一截之后）：拿掉，不留一截空白。行首 = 前面是换行、一个块、或者什么都没有。 */
+function dropStrayIndents(editor: HTMLElement): void {
+  editor.querySelectorAll<HTMLElement>("[data-paragraph-indent]").forEach((one) => {
+    let before = one.previousSibling;
+    while (before !== null && before.nodeType === Node.TEXT_NODE && before.textContent === "") before = before.previousSibling;
+    if (before === null) return;
+    if (before.nodeType === Node.TEXT_NODE && (before.textContent ?? "").endsWith("\n")) return;
+    if (before instanceof HTMLElement && (before.tagName === "BR" || getComputedStyle(before).display === "block")) return;
+    one.remove();
+  });
 }
 
 /*
@@ -1018,6 +1164,8 @@ export function PlainTextManuscript({
     ? { ...authorAppearance, fontSize: Math.round(authorAppearance.fontSize * EMBEDDED_FONT_SCALE) }
     : authorAppearance;
   const look = manuscriptLook(appearance);
+  /** 不认 `each-line`、首行缩进走每段开头那个占位（`paragraphIndentStyle`）。 */
+  const indentFallback = look.indent !== null;
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
   /** 书里还没有、另画的那几行节拍标签（`liveBeatLabels` 里的 `added`）和量到的位置。 */
@@ -1232,6 +1380,8 @@ export function PlainTextManuscript({
     ) {
       return;
     }
+    // 不认 `each-line`：光标停在缩进占位前面就挪到后面（挪了会再来一次 `selectionchange`，那一次照常往下走）。
+    if (!supportsEachLineIndent() && nudgeCaretPastIndent(editor, nativeSelection)) return;
     setNativeSelectionHere(nativeSelectionPaintsIn(editor));
 
     const range = nativeSelection.getRangeAt(0);
@@ -1282,6 +1432,7 @@ export function PlainTextManuscript({
    */
   const commitEditorText = useCallback(
     (editor: HTMLElement) => {
+      if (!supportsEachLineIndent()) dropStrayIndents(editor);
       const next = normalizeEditorText(editor);
       lastEditorTextRef.current = next;
       onTextChangeRef.current(next);
@@ -1297,13 +1448,13 @@ export function PlainTextManuscript({
     const chapterChanged = previousChapterRef.current !== chapterKey;
     const changedOutsideEditor = text !== lastEditorTextRef.current;
     if (chapterChanged || changedOutsideEditor) {
-      renderEditorText(editor, text, appearance.fontSize, appearance.paragraphSpacing);
+      renderEditorText(editor, text, appearance.fontSize, appearance.paragraphSpacing, indentFallback ? appearance.indent : null);
       lastEditorTextRef.current = text;
       previousChapterRef.current = chapterKey;
       resetFocus();
     }
-    // 依赖里**故意不带 `appearance.fontSize` / `paragraphSpacing`**：字号、段距变了不重铺（会把光标丢掉），
-    // 只由下面那个 effect 把已有占位的高度调一遍。这里读它们只是为了新铺的那一份。
+    // 依赖里**故意不带 `appearance.fontSize` / `paragraphSpacing` / `indent`**：字号、段距、缩进变了不重铺（会把光标丢掉），
+    // 只由下面那个 effect 把已有占位的高度（宽度）调一遍。这里读它们只是为了新铺的那一份。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapterKey, resetFocus, text]);
 
@@ -1315,7 +1466,8 @@ export function PlainTextManuscript({
     const editor = editorRef.current;
     if (editor === null) return;
     retuneParagraphGaps(editor, appearance.fontSize, appearance.paragraphSpacing);
-  }, [appearance.fontSize, appearance.paragraphSpacing, chapterKey, text]);
+    if (indentFallback) retuneParagraphIndents(editor, appearance.indent);
+  }, [appearance.fontSize, appearance.paragraphSpacing, appearance.indent, indentFallback, chapterKey, text]);
 
   /*
     节拍标签、色带、选区高亮都是量出来再绝对定位的：字挪了就得重量。换章、改字、窗口缩放之外，**「字」里会改排版的那五样**（段距、
@@ -2452,6 +2604,9 @@ export function PlainTextManuscript({
              *
              * 单位用 `em` 不用 px：作者存的是**几个字**，换字号时缩进跟着字走。
              *
+             * 不认 `each-line` 的浏览器（Chrome 146、Firefox 121 之前）整条声明丢掉：那时只写 `Nem`，别的段开头靠一个不含字的占位
+             * （`paragraphIndentStyle` 抬头，作者 10-20 定的「不到 95% 就兜底」）。
+             *
              * 这几样的取值在 `manuscriptLook` 里，diff 视图（`PreviewManuscript`）读同一份。
              */
             style={look.text}
@@ -2503,6 +2658,11 @@ export function PlainTextManuscript({
             onInput={(event) => {
               if (composingRef.current) return;
               commitEditorText(event.currentTarget);
+            }}
+            onKeyDown={(event) => {
+              // 不认 `each-line` 时段首退格、段尾 Delete 先拿掉缩进的占位（`clearIndentBeforeDelete`）。组字中的按键归输入法。
+              if (!indentFallback || composingRef.current || event.nativeEvent.isComposing) return;
+              if (event.key === "Backspace" || event.key === "Delete") clearIndentBeforeDelete(event.currentTarget, event.key);
             }}
             onMouseUp={syncSelection}
             onKeyUp={syncSelection}

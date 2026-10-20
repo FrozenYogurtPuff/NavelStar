@@ -21,6 +21,7 @@ import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAt
 import { useSession, type WriteRefusal } from "../session";
 import type { FieldDef, FieldValue, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { emptyValue } from "../fieldTemplates";
+import { useFieldSizingFallback } from "../fieldSizingFallback";
 import { LAYER } from "../layers";
 import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
@@ -422,6 +423,12 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
   const mark = mine.rows[node.id] ?? valueMark ?? (refsChange === null ? undefined : { of: "changed" as const, fields: [], faint: refsChange.faint });
   const titleDiff = mark?.of === "changed" ? mark.fields.find((one) => one.key === "title") : undefined;
   /*
+    标题那一格跟着字长高靠 `field-sizing: content`；不认的浏览器（Firefox 152、Safari 26.2 之前）里它停在一行高、`overflow-hidden`，长标题
+    折行后只露第一行——那时用 JS 按 `scrollHeight` 写高度（`useFieldSizingFallback`，认的浏览器里什么都不做）。
+  */
+  const titleRef = useRef<HTMLTextAreaElement | null>(null);
+  useFieldSizingFallback(titleRef, node.title);
+  /*
     挪走（作者 10-07，spec「live」）：原来那一行留着、**压淡**，挂一枚小签说去哪（`MoveTag`：「将挪到 ‹线名› · ‹上级› 下」）。~~罩红、
     标题划线、说「挪走」~~——那是删除的样子，挪走的东西一个字没丢，只是换了地方。它底下那一整棵跟着一起挪，跟着一起压淡（不淡红）。
   */
@@ -552,7 +559,10 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
               </div>
             ) : (
             <textarea
-              ref={(element) => ctx.register(node.id, "title", element)}
+              ref={(element) => {
+                titleRef.current = element;
+                ctx.register(node.id, "title", element);
+              }}
               aria-label={`${number} 标题`}
               rows={1}
               value={node.title}

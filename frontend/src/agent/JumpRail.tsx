@@ -25,8 +25,9 @@ import {
  * - **键盘**：轨道能 Tab 聚焦；↑ / ↓ 在轮之间移动（同时显示小卡），Enter 跳过去，Esc 收起。
  * - 轮数多到放不下时横线间距往下压，轨道本身不滚。
  *
- * 位置、长短、颜色是算出来的，写成行内样式。**这一个文件里没有定时器**（`design.md` §5.2）：原型那个「指针离开等
- * 一会儿再收小卡」的定时器，换成小卡和轨道之间一整条竖向的透明「桥」（见下面）。
+ * 位置、长短、颜色是算出来的，写成行内样式。**导航条本身没有定时器**（`design.md` §5.2）：原型那个「指针离开等
+ * 一会儿再收小卡」的定时器，换成小卡和轨道之间一整条竖向的透明「桥」（见下面）。~~这一个文件里没有定时器~~：10-20 起
+ * `useRoundJumps` 在不认 `scrollend` 的浏览器里拿一个「滚动停了一会儿」的定时器顶替它（`SCROLL_IDLE_MS`），只在那种浏览器里有。
  */
 
 export type RailRound = {
@@ -44,6 +45,11 @@ export type RailRound = {
 
 /** 对话区右边给轨道留的宽度。轨道单独一栏，不盖在正文和改动卡的按钮上。 */
 export const RAIL_WIDTH = 18;
+/**
+ * 不认 `scrollend` 的浏览器里，滚动停多久算停下（`useRoundJumps`）。平滑滚动一帧一个 `scroll`（16ms 上下），150ms 是掉七八帧也还在滚、
+ * 又短到停下以后那一下校正看不出慢。在半路就判成停了也不坏事：那一下直接写到落点，等于把剩下那一截滚完。
+ */
+export const SCROLL_IDLE_MS = 150;
 /** 一根横线占的高：线 2px + 间距 8px。 */
 const PITCH = 10;
 const TICK = 12;
@@ -326,7 +332,10 @@ function flash(card: HTMLElement) {
  * - 跳过去：卡片顶端对齐可视区顶端（`landingScrollTop`），平滑滚过去，闪一下底色；「当前」当场钉在跳去的那一轮
  *   （`track`）。程序在滚的那一路 `scroll` 事件只重量、不解钉；作者自己动手（滚轮、触摸、在对话区里按下指针、按键）
  *   才解钉。在导航条上按指针、按键不算——那是在用导航条。
- * - 落稳：`scrollend` 与页面回到前台（`visibilitychange`）时看一眼，没到位就直接写到位。
+ * - 落稳：`scrollend` 与页面回到前台（`visibilitychange`）时看一眼，没到位就直接写到位——「到位」按钉着的那张卡此刻的位置重算
+ *   （~~跳的那一刻算的那个 `scrollTop`~~：半路上面长高过就不对了，`roundTracking.ts` 抬头有量的数）。不认 `scrollend` 的浏览器
+ *   （Safari 26.2 之前，caniuse 全球约九成认；作者 10-20 定的标准是 95%，`.trellis/spec/frontend/browser-support.md`）：滚动停了
+ *   `SCROLL_IDLE_MS` 没再动就当停下，走同一个 `settle`。认的浏览器照旧只听 `scrollend`，不起定时器。
  * - `railHeight`：轨道那一栏多高——侧栏可视高度和对话那一片本身取小的那个，轨道 sticky 在里面、竖向居中。
  *
  * `active` 为假（导航条不挂）时什么都不听。
@@ -372,13 +381,36 @@ export function useRoundJumps(
       if (event.target instanceof Element && event.target.closest("[data-jump-rail]") !== null) return;
       scrolledByHand();
     };
-    const settle = () => applyRef.current({ type: "settle", scrollTop: pane.scrollTop }, pane);
+    /** 停下了：钉着的那一轮按它的卡此刻在哪重算落点（半路上面长高过，跳的那一刻算的那个就不对了，`roundTracking.ts` 抬头）。 */
+    const settle = () => {
+      const pinned = landingRef.current;
+      const card = pinned === null ? null : list.querySelector<HTMLElement>(`[data-round-index="${pinned.index}"]`);
+      const target =
+        card === null
+          ? undefined
+          : landingScrollTop({
+              cardTop: card.getBoundingClientRect().top,
+              paneTop: pane.getBoundingClientRect().top,
+              scrollTop: pane.scrollTop,
+              maxScroll: pane.scrollHeight - pane.clientHeight,
+            });
+      applyRef.current({ type: "settle", scrollTop: pane.scrollTop, target }, pane);
+    };
     const onVisibility = () => {
       if (document.visibilityState === "visible") settle();
     };
+    /** 不认 `scrollend` 时：每来一次 `scroll` 重新起表，表走完（`SCROLL_IDLE_MS` 里一次都没再滚）就当停下了。 */
+    const idleSettles = !("onscrollend" in pane);
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      measure();
+      if (!idleSettles) return;
+      clearTimeout(idle);
+      idle = setTimeout(settle, SCROLL_IDLE_MS);
+    };
 
     measure();
-    pane.addEventListener("scroll", measure, { passive: true });
+    pane.addEventListener("scroll", onScroll, { passive: true });
     pane.addEventListener("wheel", scrolledByHand, { passive: true });
     pane.addEventListener("touchstart", scrolledByHand, { passive: true });
     pane.addEventListener("pointerdown", handledOutsideRail, { passive: true });
@@ -389,7 +421,8 @@ export function useRoundJumps(
     observer?.observe(list);
     observer?.observe(pane);
     return () => {
-      pane.removeEventListener("scroll", measure);
+      clearTimeout(idle);
+      pane.removeEventListener("scroll", onScroll);
       pane.removeEventListener("wheel", scrolledByHand);
       pane.removeEventListener("touchstart", scrolledByHand);
       pane.removeEventListener("pointerdown", handledOutsideRail);

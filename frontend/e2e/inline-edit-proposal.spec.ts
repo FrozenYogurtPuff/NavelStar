@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { withIndent, withoutEachLine } from "./lib/browserFallbacks";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -183,84 +184,99 @@ async function shoot(page: Page, name: string) {
   await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("正文那一条：直接改、刷新还在 → 撤销 AI 的一处 → 恢复 AI 原稿 → 再改、采纳写的是改过的 → 撤回回到原样", async ({ page, world }) => {
-  test.setTimeout(180_000);
-  const [[itemId]] = await proposeToolRounds(world, {
-    threadId: "e2e-inline-edit-text",
-    chapterId: "c3",
-    rounds: [[{ tool: "propose_text_change", args: { chapter_id: "c3", action: "replace_exact", exact_text: BOOK_SENTENCE, new_text: AI_SENTENCE, rationale: "正文一处" } }]],
+/*
+  第二遍：首行缩进 2 字、浏览器不认 `each-line`（Chrome 146 / Firefox 121 之前，`.trellis/spec/frontend/browser-support.md`）——正文预览里每段
+  开头多了缩进的占位（`PlainTextManuscript` 的 `paragraphIndentStyle`），在 diff 上打字、撤销一处、采纳、撤回，落进提议和书里的字照样一个不差。
+*/
+for (const fallback of [false, true]) {
+  test(`正文那一条：直接改、刷新还在 → 撤销 AI 的一处 → 恢复 AI 原稿 → 再改、采纳写的是改过的 → 撤回回到原样${fallback ? "（首行缩进 2 字、不认 each-line 的兜底）" : ""}`, async ({ page, world }) => {
+    test.setTimeout(180_000);
+    if (fallback) {
+      await withIndent(page, 2);
+      await withoutEachLine(page);
+    }
+    const [[itemId]] = await proposeToolRounds(world, {
+      threadId: "e2e-inline-edit-text",
+      chapterId: "c3",
+      rounds: [[{ tool: "propose_text_change", args: { chapter_id: "c3", action: "replace_exact", exact_text: BOOK_SENTENCE, new_text: AI_SENTENCE, rationale: "正文一处" } }]],
+    });
+    page.on("dialog", (dialog) => void dialog.accept());
+    await enterLive(page, 1);
+
+    // —— 正文预览是能改的那一块；AI 的两处改动（「未拆」→「撕开」、「一角」→「半边」）各是一处 ——
+    const article = manuscript(page);
+    await expect(article).toHaveAttribute("contenteditable", "true");
+    expect(await shownAfter(article)).toContain(AI_SENTENCE);
+    const added = article.locator('[data-diff="added"]');
+    await expect(added).toHaveText(["撕开", "半边"]);
+    // 兜底那一遍：正文预览里每段开头那个缩进的占位真在（兜底真走到了），预览里没写 each-line；原样那一遍一个占位都没有。
+    const indents = await article.locator("[data-paragraph-indent]").count();
+    if (fallback) expect(indents).toBeGreaterThan(0);
+    else expect(indents).toBe(0);
+    expect(await article.evaluate((node) => getComputedStyle(node).textIndent)).toBe(fallback ? "40px" : "0px");
+    if (!fallback) await shoot(page, "1-ai-proposal.png");
+
+    // —— 在「半边」后面打字：存上（PATCH 200）、后台那一份是改过的、AI 原稿留着 ——
+    await typeAtEnd(page, added.nth(1), "了", itemId);
+    await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
+    const edited = await itemOf(page, world, itemId);
+    expect(edited.editedByAuthor).toBe(true);
+    expect(edited.originalPayload?.text).toBe(AI_SENTENCE);
+    // 作者自己打的那个字原位标绿（不另起一块）：「半边了」一整块绿。
+    await expect(article.locator('[data-diff="added"]')).toHaveText(["撕开", "半边了"]);
+    await expect(card(page, itemId).locator("[data-author-edited]")).toBeVisible();
+    if (!fallback) await shoot(page, "2-author-typed.png");
+
+    // —— 刷新：改的字还在 ——
+    await page.reload();
+    await enterLive(page, 1);
+    expect(await shownAfter(manuscript(page))).toContain("手里那封撕开的信已经被潮气浸透半边了");
+    await expect(card(page, itemId).locator("[data-author-edited]")).toBeVisible();
+
+    // —— 移到 AI 改的那一处「撕开」：气泡「撤销这一处」→ 那一处回到书里的「未拆」，「半边了」不动 ——
+    const first = manuscript(page).locator('[data-diff="added"]', { hasText: "撕开" });
+    await first.hover();
+    const bubble = page.getByRole("tooltip");
+    await expect(bubble.getByRole("button", { name: "撤销这一处" })).toBeVisible();
+    if (!fallback) await shoot(page, "3-undo-bubble.png");
+    const undone = page.waitForResponse((response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() === "PATCH");
+    await bubble.getByRole("button", { name: "撤销这一处" }).click();
+    expect((await undone).status()).toBe(200);
+    await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封未拆的信已经被潮气浸透半边了");
+    expect(await shownAfter(manuscript(page))).toContain("手里那封未拆的信已经被潮气浸透半边了");
+    await expect(manuscript(page).locator('[data-diff="added"]')).toHaveText(["半边了"]);
+
+    // 刷新还是这样。
+    await page.reload();
+    await enterLive(page, 1);
+    expect(await shownAfter(manuscript(page))).toContain("手里那封未拆的信已经被潮气浸透半边了");
+
+    // —— 卡上「看 AI 原稿」：对照的是 AI 那一份；「恢复 AI 原稿」→ 后台、屏幕都回到 AI 那一份，「作者已改」没了 ——
+    const row = card(page, itemId).locator("[data-author-edit-row]");
+    await row.getByRole("button", { name: "看 AI 原稿" }).click();
+    await expect(card(page, itemId).locator("[data-ai-original]")).toContainText("撕开");
+    const reset = page.waitForResponse((response) => response.url().includes(`/change-items/${itemId}/payload/reset`));
+    await row.getByRole("button", { name: "恢复 AI 原稿" }).click();
+    expect((await reset).status()).toBe(200);
+    await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe(AI_SENTENCE);
+    expect((await itemOf(page, world, itemId)).editedByAuthor).toBe(false);
+    await expect.poll(async () => shownAfter(manuscript(page))).toContain(AI_SENTENCE);
+    await expect(card(page, itemId).locator("[data-author-edited]")).toHaveCount(0);
+
+    // —— 再改一处（「半边」后面加「了」）→ 采纳：书里是改过的那一份 ——
+    await typeAtEnd(page, manuscript(page).locator('[data-diff="added"]', { hasText: "半边" }), "了", itemId);
+    await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
+    await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+    await capsule(page).getByRole("button", { name: "应用", exact: true }).click();
+    await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain("手里那封撕开的信已经被潮气浸透半边了。");
+    // 书先写进去，「已采纳」那一笔随后才记（采纳链：写书、等落定、记状态）。
+    await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
+
+    // —— 撤回：书里回到原样 ——
+    await card(page, itemId).getByRole("button", { name: "撤回", exact: true }).click();
+    await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain(`${BOOK_SENTENCE}。`);
   });
-  page.on("dialog", (dialog) => void dialog.accept());
-  await enterLive(page, 1);
-
-  // —— 正文预览是能改的那一块；AI 的两处改动（「未拆」→「撕开」、「一角」→「半边」）各是一处 ——
-  const article = manuscript(page);
-  await expect(article).toHaveAttribute("contenteditable", "true");
-  expect(await shownAfter(article)).toContain(AI_SENTENCE);
-  const added = article.locator('[data-diff="added"]');
-  await expect(added).toHaveText(["撕开", "半边"]);
-  await shoot(page, "1-ai-proposal.png");
-
-  // —— 在「半边」后面打字：存上（PATCH 200）、后台那一份是改过的、AI 原稿留着 ——
-  await typeAtEnd(page, added.nth(1), "了", itemId);
-  await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
-  const edited = await itemOf(page, world, itemId);
-  expect(edited.editedByAuthor).toBe(true);
-  expect(edited.originalPayload?.text).toBe(AI_SENTENCE);
-  // 作者自己打的那个字原位标绿（不另起一块）：「半边了」一整块绿。
-  await expect(article.locator('[data-diff="added"]')).toHaveText(["撕开", "半边了"]);
-  await expect(card(page, itemId).locator("[data-author-edited]")).toBeVisible();
-  await shoot(page, "2-author-typed.png");
-
-  // —— 刷新：改的字还在 ——
-  await page.reload();
-  await enterLive(page, 1);
-  expect(await shownAfter(manuscript(page))).toContain("手里那封撕开的信已经被潮气浸透半边了");
-  await expect(card(page, itemId).locator("[data-author-edited]")).toBeVisible();
-
-  // —— 移到 AI 改的那一处「撕开」：气泡「撤销这一处」→ 那一处回到书里的「未拆」，「半边了」不动 ——
-  const first = manuscript(page).locator('[data-diff="added"]', { hasText: "撕开" });
-  await first.hover();
-  const bubble = page.getByRole("tooltip");
-  await expect(bubble.getByRole("button", { name: "撤销这一处" })).toBeVisible();
-  await shoot(page, "3-undo-bubble.png");
-  const undone = page.waitForResponse((response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() === "PATCH");
-  await bubble.getByRole("button", { name: "撤销这一处" }).click();
-  expect((await undone).status()).toBe(200);
-  await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封未拆的信已经被潮气浸透半边了");
-  expect(await shownAfter(manuscript(page))).toContain("手里那封未拆的信已经被潮气浸透半边了");
-  await expect(manuscript(page).locator('[data-diff="added"]')).toHaveText(["半边了"]);
-
-  // 刷新还是这样。
-  await page.reload();
-  await enterLive(page, 1);
-  expect(await shownAfter(manuscript(page))).toContain("手里那封未拆的信已经被潮气浸透半边了");
-
-  // —— 卡上「看 AI 原稿」：对照的是 AI 那一份；「恢复 AI 原稿」→ 后台、屏幕都回到 AI 那一份，「作者已改」没了 ——
-  const row = card(page, itemId).locator("[data-author-edit-row]");
-  await row.getByRole("button", { name: "看 AI 原稿" }).click();
-  await expect(card(page, itemId).locator("[data-ai-original]")).toContainText("撕开");
-  const reset = page.waitForResponse((response) => response.url().includes(`/change-items/${itemId}/payload/reset`));
-  await row.getByRole("button", { name: "恢复 AI 原稿" }).click();
-  expect((await reset).status()).toBe(200);
-  await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe(AI_SENTENCE);
-  expect((await itemOf(page, world, itemId)).editedByAuthor).toBe(false);
-  await expect.poll(async () => shownAfter(manuscript(page))).toContain(AI_SENTENCE);
-  await expect(card(page, itemId).locator("[data-author-edited]")).toHaveCount(0);
-
-  // —— 再改一处（「半边」后面加「了」）→ 采纳：书里是改过的那一份 ——
-  await typeAtEnd(page, manuscript(page).locator('[data-diff="added"]', { hasText: "半边" }), "了", itemId);
-  await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
-  await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
-  await capsule(page).getByRole("button", { name: "应用", exact: true }).click();
-  await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain("手里那封撕开的信已经被潮气浸透半边了。");
-  // 书先写进去，「已采纳」那一笔随后才记（采纳链：写书、等落定、记状态）。
-  await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
-
-  // —— 撤回：书里回到原样 ——
-  await card(page, itemId).getByRole("button", { name: "撤回", exact: true }).click();
-  await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain(`${BOOK_SENTENCE}。`);
-});
+}
 
 test("设定卡描述：直接改、刷新还在、采纳写的是改过的", async ({ page, world }) => {
   test.setTimeout(180_000);

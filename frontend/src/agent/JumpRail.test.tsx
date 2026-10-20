@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
+import { JumpRail, SCROLL_IDLE_MS, useRoundJumps, type RailRound } from "./JumpRail";
 
 /*
  * 快速跳转导航条（B4，design §5；BRIEF「D · 快速跳转导航条」）：只深一根、琥珀点 / 偏红、小卡、键盘、跳转；以及挂在
@@ -122,8 +122,9 @@ describe("导航条 · 小卡与键盘", () => {
 });
 
 /**
- * 挂在 DOM 上那一半。jsdom 不排版：每张卡的上下边、滚动容器的顶和高都手工给。三张卡底边在 100 / 200 / 300，
- * 可视区顶端在 0，所以按可视区量「当前」是第 1 轮（下标 0）。
+ * 挂在 DOM 上那一半。jsdom 不排版：每张卡的上下边、滚动容器的顶和高都手工给。三张卡在内容里的底边在 100 / 200 / 300，
+ * 量到的位置跟着 `scrollTop` 走（同真浏览器：滚下去 N，卡片往上挪 N）；可视区顶端在 0，所以一开始按可视区量「当前」是第 1 轮
+ * （下标 0）。`grow(index, by)`：那一张卡前面的内容长高了 `by`（它和它后面的卡都往下挪）。
  */
 describe("落点：useRoundJumps", () => {
   type Api = ReturnType<typeof useRoundJumps>;
@@ -151,12 +152,16 @@ describe("落点：useRoundJumps", () => {
     pane.getBoundingClientRect = () => rect(0, 300);
     Object.defineProperty(pane, "scrollHeight", { configurable: true, value: 1000 });
     Object.defineProperty(pane, "clientHeight", { configurable: true, value: 300 });
+    const pushed = [0, 0, 0];
     for (const card of pane.querySelectorAll<HTMLElement>("[data-round-index]")) {
       const index = Number(card.dataset.roundIndex);
-      card.getBoundingClientRect = () => rect(index * 100, (index + 1) * 100);
+      card.getBoundingClientRect = () => rect(index * 100 + pushed[index] - pane.scrollTop, (index + 1) * 100 + pushed[index] - pane.scrollTop);
     }
     fireEvent.scroll(pane);
-    return { pane, api: () => api as unknown as Api };
+    const grow = (index: number, by: number) => {
+      for (let at = index; at < pushed.length; at += 1) pushed[at] += by;
+    };
+    return { pane, api: () => api as unknown as Api, grow };
   }
 
   it("按可视区量「当前」", () => {
@@ -204,5 +209,75 @@ describe("落点：useRoundJumps", () => {
     }
     expect(pane.scrollTop).toBe(190);
     expect(api().current).toBe(2);
+  });
+
+  it("半路上面的内容长高了（卡片被推下去 400）：停下时按那张卡此刻的位置重算，写到新的落点上，不是跳的那一刻算的那个", () => {
+    const { pane, api, grow } = setup();
+    act(() => api().jump(2));
+    expect(pane.scrollTop).toBe(190);
+    // 平滑滚动照旧停在 190（跳的那一刻算的），可第 3 张卡已经被它前面长出来的 400 推到了 600。
+    grow(1, 400);
+    fireEvent(pane, new Event("scrollend"));
+    expect(pane.scrollTop).toBe(590);
+    expect(api().current).toBe(2);
+    // 落稳之后再停一次：已经在新落点上，不动。
+    fireEvent(pane, new Event("scrollend"));
+    expect(pane.scrollTop).toBe(590);
+  });
+
+  /** 把 `onscrollend` 从原型链上拿掉（不认 `scrollend` 的浏览器的样子），交回还原的那一手。 */
+  function withoutScrollEnd(): () => void {
+    const taken: [object, PropertyDescriptor][] = [];
+    for (let proto = Object.getPrototypeOf(document.createElement("div")); proto !== null; proto = Object.getPrototypeOf(proto)) {
+      const held = Object.getOwnPropertyDescriptor(proto, "onscrollend");
+      if (held === undefined) continue;
+      taken.push([proto, held]);
+      Reflect.deleteProperty(proto, "onscrollend");
+    }
+    expect("onscrollend" in document.createElement("div")).toBe(false);
+    return () => taken.forEach(([proto, held]) => Object.defineProperty(proto, "onscrollend", held));
+  }
+
+  it(`不认 scrollend（Safari 26.2 之前）：滚动停了 ${SCROLL_IDLE_MS}ms 没再动就当停下，照样写到位；还在滚就不动`, () => {
+    vi.useFakeTimers();
+    const restore = withoutScrollEnd();
+    try {
+      const { pane, api } = setup();
+      act(() => api().jump(2));
+      expect(pane.scrollTop).toBe(190);
+
+      // 平滑滚动半路：一路有 scroll 进来，每一下都重新起表，没停就不校正。
+      pane.scrollTop = 120;
+      fireEvent.scroll(pane);
+      act(() => vi.advanceTimersByTime(SCROLL_IDLE_MS - 10));
+      expect(pane.scrollTop).toBe(120);
+      fireEvent.scroll(pane);
+      act(() => vi.advanceTimersByTime(SCROLL_IDLE_MS - 10));
+      expect(pane.scrollTop).toBe(120);
+      // 停了满 SCROLL_IDLE_MS：当停下，写到位。
+      act(() => vi.advanceTimersByTime(10));
+      expect(pane.scrollTop).toBe(190);
+      expect(api().current).toBe(2);
+    } finally {
+      restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("认 scrollend 的浏览器照旧只听它：滚停了多久都不靠定时器校正", () => {
+    vi.useFakeTimers();
+    try {
+      expect("onscrollend" in document.createElement("div")).toBe(true);
+      const { pane, api } = setup();
+      act(() => api().jump(2));
+      pane.scrollTop = 120;
+      fireEvent.scroll(pane);
+      act(() => vi.advanceTimersByTime(SCROLL_IDLE_MS * 10));
+      expect(pane.scrollTop).toBe(120);
+      fireEvent(pane, new Event("scrollend"));
+      expect(pane.scrollTop).toBe(190);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

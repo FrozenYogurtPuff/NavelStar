@@ -8,7 +8,11 @@
  *
  * - 「当前」**按意图钉住**：点了哪一根，深的就是哪一根，程序在滚（平滑滚动一路发的 scroll 事件）不解钉；作者自己
  *   动手（滚轮、触摸、拖滚动条、按键）才解钉，回到按可视区量。
- * - 落点**在停下的那一刻校正**：`scrollend`，以及页面回到前台（`visibilitychange`）。没到位就直接写到位。
+ * - 落点**在停下的那一刻校正**：`scrollend`，以及页面回到前台（`visibilitychange`）。没到位就直接写到位。不认 `scrollend` 的浏览器
+ *   拿「滚动停了一会儿」顶替（`JumpRail.tsx` 的 `SCROLL_IDLE_MS`）。
+ * - **停下时按那张卡此刻的位置重算落点**（10-20 起，`settle` 的 `target`）。~~拿跳的那一刻算的那个 `scrollTop` 比~~：半路上面的内容
+ *   长高（真 Chromium 量的：跳去第 8 轮、滚到一半上面那几轮里长出 400px），浏览器的滚动锚定当场把 `scrollTop` 推开 400，平滑滚动却照旧
+ *   停在原来那个数上——停下时和记着的一样，不校正，卡片离顶 410 而不是 10。有 `scrollend` 的原路和兜底都是这样。
  */
 
 /** 跳过去之后卡片顶端离可视区顶端留多少：贴死了卡片的阴影被切掉一截，看着像没对齐。 */
@@ -52,8 +56,11 @@ export type TrackEvent =
   | { readonly type: "jump"; readonly index: number; readonly scrollTop: number }
   /** 作者自己动手滚了。 */
   | { readonly type: "intent" }
-  /** 滚动停下了（`scrollend`），或页面回到了前台：看一眼落点。 */
-  | { readonly type: "settle"; readonly scrollTop: number };
+  /**
+   * 滚动停下了（`scrollend`，不认它的浏览器里是滚动停了一会儿），或页面回到了前台：看一眼落点。`target`：钉着的那一轮按它的卡**此刻**
+   * 在哪重算出来的落点（`landingScrollTop`）；量不到（卡不在了）不给，照旧用跳的那一刻那一个。
+   */
+  | { readonly type: "settle"; readonly scrollTop: number; readonly target?: number };
 
 export type TrackResult = {
   readonly landing: Landing | null;
@@ -67,12 +74,14 @@ export function track(landing: Landing | null, event: TrackEvent): TrackResult {
       return { landing: { index: event.index, scrollTop: event.scrollTop }, correctTo: null };
     case "intent":
       return { landing: null, correctTo: null };
-    case "settle":
+    case "settle": {
       if (landing === null) return { landing, correctTo: null };
+      const want = event.target ?? landing.scrollTop;
       return {
-        landing,
-        correctTo: Math.abs(event.scrollTop - landing.scrollTop) > LANDED_SLACK ? landing.scrollTop : null,
+        landing: want === landing.scrollTop ? landing : { index: landing.index, scrollTop: want },
+        correctTo: Math.abs(event.scrollTop - want) > LANDED_SLACK ? want : null,
       };
+    }
   }
 }
 

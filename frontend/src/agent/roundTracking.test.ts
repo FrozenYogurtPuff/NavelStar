@@ -53,6 +53,21 @@ describe("落点状态机：按意图钉住，作者动手才解钉，停下时�
     expect(track(landing, { type: "settle", scrollTop: 802 })).toEqual({ landing, correctTo: null });
   });
 
+  it("停下时按那张卡此刻的位置重算落点（半路上面长高、滚动锚定推开过）：照新的写到位，钉着的也换成新的；不给就照旧用跳的那一刻那一个", () => {
+    const landing = { index: 4, scrollTop: 800 };
+    // 停在跳的那一刻算的 800 上，可卡片已经被上面长出来的 400 推到了 1200：写到 1200。
+    expect(track(landing, { type: "settle", scrollTop: 800, target: 1200 })).toEqual({
+      landing: { index: 4, scrollTop: 1200 },
+      correctTo: 1200,
+    });
+    // 已经在新落点上：不动，钉着的换成新的。
+    expect(track(landing, { type: "settle", scrollTop: 1199, target: 1200 })).toEqual({
+      landing: { index: 4, scrollTop: 1200 },
+      correctTo: null,
+    });
+    expect(track(landing, { type: "settle", scrollTop: 777 })).toEqual({ landing, correctTo: 800 });
+  });
+
   it("没钉着的时候，停下就停下", () => {
     expect(track(null, { type: "settle", scrollTop: 5 })).toEqual({ landing: null, correctTo: null });
   });
