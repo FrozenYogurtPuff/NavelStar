@@ -102,6 +102,29 @@ function caretIn(editor: HTMLElement, needle: string, at: number) {
   throw new Error(`没有「${needle}」`);
 }
 
+/**
+ * 新分出来那一段开头那个字所在的文本节点往前数的几个兄弟：插进去的那一截长什么样（不拿 `paragraphBreakHTML` 自己去比——那样拆掉段距占位，两边
+ * 一起变，照样相等）。
+ */
+function breakBefore(editor: HTMLElement, needle: string) {
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (!(node.textContent ?? "").startsWith(needle)) continue;
+    const back: Node[] = [];
+    for (let at = node.previousSibling; at !== null && back.length < 3; at = at.previousSibling) back.push(at);
+    return back.map((one) =>
+      one instanceof HTMLElement
+        ? one.dataset.paragraphGap !== undefined
+          ? `gap:${one.style.height}`
+          : one.dataset.paragraphIndent !== undefined
+            ? `indent:${one.style.width}`
+            : one.tagName
+        : JSON.stringify(one.textContent),
+    );
+  }
+  throw new Error(`没有以「${needle}」开头的文本节点`);
+}
+
 /** 按一下回车（浏览器派的那一个 `beforeinput`）：交回它被没被拦下。 */
 function pressEnter(editor: HTMLElement, inputType: "insertParagraph" | "insertLineBreak" = "insertParagraph", isComposing = false): boolean {
   const event = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType, isComposing });
@@ -121,7 +144,10 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     act(() => editor.focus());
     caretIn(editor, "乙段六七", 3);
     expect(pressEnter(editor)).toBe(true);
-    expect(calls).toEqual([["insertHTML", paragraphBreakHTML(20, "wide", null, false)]]);
+    expect(calls.map(([command]) => command)).toEqual(["insertHTML"]);
+    // 插进去的那一截同重铺出来的样子：段距占位（这个字号、段距那一档的高）、一个换行；认 each-line，没有缩进占位。
+    expect(breakBefore(editor, "七八九十。")).toEqual(['"\\n"', "gap:57px", '"乙段六"']);
+    expect(editor.querySelectorAll("[data-paragraph-gap]")).toHaveLength(3);
     expect(onTextChange).toHaveBeenLastCalledWith(FF158.want);
     expect(onTextChange).not.toHaveBeenCalledWith(FF158.savedAfterEnter);
     expect(editor.textContent).toBe(FF158.want);
@@ -139,7 +165,9 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     act(() => editor.focus());
     caretIn(editor, "乙段六七", 3);
     expect(pressEnter(editor)).toBe(true);
-    expect(calls).toEqual([["insertHTML", paragraphBreakHTML(20, "wide", 2, false)]]);
+    expect(calls.map(([command]) => command)).toEqual(["insertHTML"]);
+    // 段距占位、一个换行、缩进占位（2 字宽）——同重铺出来的样子。
+    expect(breakBefore(editor, "七八九十。")).toEqual(["indent:2em", '"\\n"', "gap:57px"]);
     expect(onTextChange).toHaveBeenLastCalledWith(FF109.want);
     expect(editor.textContent).toBe(FF109.want);
     const selection = window.getSelection()!;
@@ -168,7 +196,9 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     act(() => editor.focus());
     caretIn(editor, "丙段子丑寅卯。", 7);
     expect(pressEnter(editor)).toBe(true);
-    expect(calls).toEqual([["insertHTML", paragraphBreakHTML(20, "wide", null, true)]]);
+    expect(calls.map(([command]) => command)).toEqual(["insertHTML"]);
+    expect(paragraphBreakHTML(20, "wide", null, true)).toContain('data-paragraph-indent=""');
+    expect(paragraphBreakHTML(20, "wide", null, false)).not.toContain("data-paragraph-indent");
     expect(onTextChange).toHaveBeenLastCalledWith(`${FF158.before.innerText}\n`);
     const indent = editor.querySelector<HTMLElement>("[data-paragraph-indent]")!;
     expect(indent.style.width).toBe("0em");
