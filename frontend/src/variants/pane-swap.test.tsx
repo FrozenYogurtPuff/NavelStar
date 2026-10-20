@@ -313,7 +313,7 @@ describe("分界线上那颗交换按钮", () => {
     undo();
   });
 
-  it("按钮上拖的收尾同线上那条：右键不起拖；拖到一半 pointercancel 收干净、不交换；拖完没跟着 click 时，下一次键盘回车照旧换；悬停的字多一句「按住左右拖」，读屏念的不变", () => {
+  it("按钮上拖的收尾同线上那条：右键不起拖；拖到一半 pointercancel 收干净、不交换；拖完没跟着 click 时，下一次鼠标点、键盘回车都照旧换；悬停的字多一句「按住左右拖」，读屏念的不变", () => {
     const undo = stubPointerCapture();
     mount("write");
     fireEvent.pointerEnter(boundary());
@@ -340,13 +340,25 @@ describe("分界线上那颗交换按钮", () => {
     expect(getAppearance().rightWidth).toBe(D - 20);
     expect(getAppearance().panesSwapped).toBe(false);
 
-    // 上面那一下拖完没跟着 click（松在别处 / 被收走时浏览器不派）。焦点在按钮上按回车（原生按钮的 click，detail 为 0）：照旧换，
-    // 不被「刚拖过」吞掉。
-    act(() => swapButton().focus());
-    fireEvent.click(swapButton(), { detail: 0 });
+    // 上面那一下拖完没跟着 click（被收走时浏览器不派）。接着在按钮上点一下（按下、挪 1px、松手、click）：这是新的一次按下，照旧换过去，
+    // 不被「刚才拖过」吞掉。
+    fireEvent.pointerDown(swapButton(), { button: 0, clientX: 500, clientY: 300, pointerId: 3 });
+    fireEvent.pointerMove(swapButton(), { clientX: 501, clientY: 300, pointerId: 3 });
+    fireEvent.pointerUp(swapButton(), { clientX: 501, clientY: 300, pointerId: 3 });
+    fireEvent.click(swapButton(), { detail: 1 });
     expect(getAppearance().panesSwapped).toBe(true);
+    expect(getAppearance().rightWidth).toBe(D - 20);
     expect(swapButton()).toHaveAttribute("title", "把协作栏换回右边（按住左右拖可调宽度）");
     expect(swapButton()).toHaveAccessibleName("把协作栏换回右边");
+
+    // 再拖一下、松在别处（浏览器不派 click）。焦点在按钮上按回车（原生按钮的 click，detail 为 0）：照旧换回来，不被「刚拖过」吞掉。
+    fireEvent.pointerDown(swapButton(), { button: 0, clientX: 500, clientY: 300, pointerId: 4 });
+    fireEvent.pointerMove(swapButton(), { clientX: 490, clientY: 300, pointerId: 4 });
+    fireEvent.pointerUp(swapButton(), { clientX: 490, clientY: 300, pointerId: 4 });
+    expect(getAppearance().rightWidthSwapped).toBe(800 + 10);
+    act(() => swapButton().focus());
+    fireEvent.click(swapButton(), { detail: 0 });
+    expect(getAppearance().panesSwapped).toBe(false);
     undo();
   });
 });
