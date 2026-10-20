@@ -64,7 +64,7 @@ import {
   type TogetherEnd,
 } from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
-import { STILL_SAVING_TITLE, aiPayloadOf, dropProposalEdit, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
+import { STILL_SAVING_TITLE, aiPayloadOf, dropProposalEdit, holdUntilListed, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
 import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
@@ -3122,11 +3122,15 @@ export function ChangeListPanel({
   /**
    * 恢复 AI 原稿（`POST …/payload/reset`）：先扔掉主界面上还没存的那一份（那一下以后台为准），恢复完重读、叫一声（挂着的几张卡、live 的落点跟着
    * 换回 AI 那一份）。没成就挂一句在卡上。
+   *
+   * 那一趟在路上、回来了清单还没读到 AI 那一份之前，「应用」不放开（`holdUntilListed`，CONTROL 10-20 返修）：这时点下去，采纳拿的清单那一条还是改过的那一份。
    */
   const resetToAi = (item: ChangeItemView) => {
     dropProposalEdit(item.id);
+    const listed = holdUntilListed(item);
     void (async () => {
       const result = await resetChangeItemPayload(item.id);
+      listed(result.ok ? result.value : null);
       if (!result.ok) {
         setRefused((prev) => ({ ...prev, [item.id]: `恢复 AI 原稿没成：${result.failure.detail}` }));
         return;

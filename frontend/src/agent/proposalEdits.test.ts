@@ -158,3 +158,72 @@ describe("采纳时会规整的那几格：存规整后的（作者手上的字�
     });
   });
 });
+
+/**
+ * 存上了、清单还没读到那一份之前，「应用」不放开（CONTROL 10-20 返修：改了提议、存上了马上点「应用」，书里写的是 AI 原稿）。采纳拿的是清单里那一条，
+ * 要等 `onSaved` → 重读 → 登记（`rememberProposals`）才是新的；这中间这一条照旧算「还没存好」（`unsavedProposalEdits`）。
+ */
+describe("存上了、清单还没读到那一份：「应用」不放开", () => {
+  const ai = item().payload;
+  const typed = (body: string) => ({ ...ai, after: { title: "唐代巡夜", body } });
+
+  async function save(body: string) {
+    vi.mocked(writes.setChangeItemPayload).mockImplementationOnce(async (_id, payload) => ({ ok: true, value: item({ payload, editedByAuthor: true }) }));
+    edits.editProposalText("i1", ["after", "body"], body, vi.fn());
+    await edits.flushProposalEdit("i1");
+  }
+
+  it("PATCH 存上了：清单还是存之前那一份（在路上那一趟读得早）就接着按不下去、主界面那一格不跳回旧字；读到存上的那一份才放开", async () => {
+    edits.rememberProposals("t1", [item()]);
+    await save("夜漏尽了");
+    expect(edits.editStateOf("i1")).toBeNull();
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(true);
+    // 早一点发出去的那一趟读回来：还是 AI 原稿那一份。
+    edits.rememberProposals("t1", [item()]);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(true);
+    expect(edits.proposalOf("i1")?.payload).toEqual(typed("夜漏尽了"));
+    // 重读回来是存上的那一份：放开。
+    edits.rememberProposals("t1", [item({ payload: typed("夜漏尽了"), editedByAuthor: true })]);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(false);
+  });
+
+  it("连着存了两趟、清单才读到第一趟那一份：还是旧的，接着等；读到第二趟那一份才放开", async () => {
+    edits.rememberProposals("t1", [item()]);
+    await save("夜漏");
+    await save("夜漏尽");
+    edits.rememberProposals("t1", [item({ payload: typed("夜漏"), editedByAuthor: true })]);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(true);
+    expect(edits.proposalOf("i1")?.payload).toEqual(typed("夜漏尽"));
+    edits.rememberProposals("t1", [item({ payload: typed("夜漏尽"), editedByAuthor: true })]);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(false);
+  });
+
+  it("清单里是哪一份都对不上的第三份（别处改过了）：以清单为准、放开，不让那一条永远按不下去", async () => {
+    edits.rememberProposals("t1", [item()]);
+    await save("夜漏尽了");
+    edits.rememberProposals("t1", [item({ payload: typed("别处改的"), editedByAuthor: true })]);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(false);
+    expect(edits.proposalOf("i1")?.payload).toEqual(typed("别处改的"));
+  });
+
+  it("恢复 AI 原稿（`holdUntilListed`）：在路上那一会儿按不下去、清单读回什么都不放开；回来以后清单读到 AI 那一份才放开；没成就回到之前的样子", async () => {
+    edits.rememberProposals("t1", [item({ payload: typed("改过的"), editedByAuthor: true, originalPayload: ai })]);
+    const listed = edits.holdUntilListed(edits.proposalOf("i1")!);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(true);
+    edits.rememberProposals("t1", [item({ payload: typed("改过的"), editedByAuthor: true, originalPayload: ai })]);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(true);
+    listed(item());
+    expect(edits.proposalOf("i1")?.payload).toEqual(ai);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(true);
+    edits.rememberProposals("t1", [item({ payload: typed("改过的"), editedByAuthor: true, originalPayload: ai })]);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(true);
+    edits.rememberProposals("t1", [item()]);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(false);
+
+    // 没成：放开，以清单为准。
+    const failed = edits.holdUntilListed(edits.proposalOf("i1")!);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(true);
+    failed(null);
+    expect(edits.unsavedProposalEdits().has("i1")).toBe(false);
+  });
+});

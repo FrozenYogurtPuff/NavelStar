@@ -12,7 +12,8 @@ import { wroteChangeList } from "./changeListReads";
  *   `POST …/payload/reset`（后端不自动判，改回原样照样记「改过」；逐处撤销撤到最后一处也走这里，让它干净）。
  * - 存上了叫一声 `onSaved`（调用方给：会话的 `noteChangeDecision`，挂着的几张卡听到就重读——卡上的 diff、live 的落点跟着换成改过的那一份）。
  * - 存不上留一句人话（`failure`），那一格看得出来，别静默丢；作者接着改会再存一次。
- * - 卡上「应用」在这一条还有字没存上时按不下去（`useUnsavedProposalEdits`）：采纳写书用的是条目现在那一份，没存上的字不在里面。
+ * - 卡上「应用」在这一条还有字没存上时按不下去（`useUnsavedProposalEdits`）：采纳写书用的是条目现在那一份，没存上的字不在里面。存上了、清单还没
+ *   读到那一份之前也按不下去（`landing`，CONTROL 10-20 返修）：采纳拿的是清单里那一条。
  */
 
 /** 停手多久存一次。打字时每一下都发是白发；太长了作者刷新会丢最后几个字（刷新前 `pagehide` 那一下照样补发，见 `flushOnLeave`）。 */
@@ -44,6 +45,30 @@ type Save = {
 };
 
 const saves = new Map<string, Save>();
+
+/**
+ * **存上了、清单还没读到的那几条**（CONTROL 10-20 返修：改了提议、存上了马上点「应用」，书里写的是 AI 原稿）。
+ *
+ * 采纳拿的是卡片清单里那一条（`ChangeListPanel` 的 `adopt(item, apply)`：卡上、胶囊、✓✓、多选 ✓、AI 照作者的话采纳都是它）——那一条要等
+ * `onSaved` → 重读清单 → 渲染之后才是新的。~~PATCH 一回来就算存好、「应用」当场放开~~：在「存上了」和「清单换成新的」之间点下去，写进书的
+ * 是旧的那一份（10-16 起就有的窗口，CONTROL 门槛里 `inline-edit-proposal` 兜底那一遍碰巧踩中）。所以存上之后这一条照旧算「还没存好」
+ * （`useUnsavedProposalEdits`），直到登记进来的清单（`rememberProposals`）里它的 payload 就是存上的那一份。恢复 AI 原稿那一趟同一个规矩
+ * （`holdUntilListed`，在路上那一会儿也算）。
+ *
+ * - `saved`：最后存上的那一份（回包里的）；`undefined` = 那一趟还在路上（恢复原稿），回来之前登记进来什么都不放开。
+ * - `older`：比它旧的那几份——存之前清单里那一份，和清单还没读到时先存上的那几趟（连着改、连着存）。登记进来的清单是其中一份：还是旧的
+ *   （那一趟读得比这一笔早），接着等；哪一份都不是：别处改过了，以清单为准、放开（不然那一条永远按不下去）。
+ */
+type Landing = { readonly saved: unknown; readonly older: readonly unknown[] };
+const landing = new Map<string, Landing>();
+
+/** 这一条又写了一趟：此前记着的（存之前清单里那一份、先前存上的那几趟）都成了旧的。 */
+function olderOf(itemId: string, previous: unknown): unknown[] {
+  const was = landing.get(itemId);
+  if (was === undefined) return [previous];
+  return was.saved === undefined ? [...was.older] : [...was.older, was.saved];
+}
+
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -57,16 +82,50 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** 面板读回来一批：登记（同一条以最后报的为准）。 */
+/**
+ * 面板读回来一批：登记（同一条以最后报的为准）。存上了、清单还没读到的那一条（`landing`）：读到的还是存之前那一份就不登记（存上的那一份比它新，
+ * 主界面上那一格不跳回旧字），读到存上的那一份就放开「应用」。
+ */
 export function rememberProposals(threadId: string, items: readonly ChangeItemView[]): void {
   let changed = false;
   for (const item of items) {
+    const waiting = landing.get(item.id);
+    if (waiting !== undefined) {
+      if (waiting.saved === undefined) continue;
+      const caughtUp = samePayload(item.payload, waiting.saved);
+      if (!caughtUp && waiting.older.some((one) => samePayload(item.payload, one))) continue;
+      landing.delete(item.id);
+      changed = true;
+    }
     const held = known.get(item.id);
     if (held?.item === item && held.threadId === threadId) continue;
     known.set(item.id, { item, threadId });
     changed = true;
   }
   if (changed) notify();
+}
+
+/**
+ * 写这一条的 payload 那一趟（存、恢复原稿）从这一刻起到清单读到写上去的那一份，「应用」不放开（`landing`）。交回写完时叫的那一下：
+ * 写上了给回包里的条目（同时登记，主界面那一格当场换成它），没写上给 `null`（放开，照旧以清单为准）。
+ */
+export function holdUntilListed(item: ChangeItemView): (saved: ChangeItemView | null) => void {
+  const threadId = known.get(item.id)?.threadId;
+  const was = landing.get(item.id);
+  const older = olderOf(item.id, item.payload);
+  landing.set(item.id, { saved: undefined, older });
+  notify();
+  return (saved) => {
+    if (saved === null) {
+      // 没写上：回到这一趟之前的样子（先前存上、清单还没读到的那一份照旧等着）。
+      if (was === undefined) landing.delete(item.id);
+      else landing.set(item.id, was);
+    } else {
+      landing.set(item.id, { saved: saved.payload, older });
+      if (threadId !== undefined) known.set(item.id, { item: saved, threadId });
+    }
+    notify();
+  };
 }
 
 /** 登记着的这一条（没有是 `null`）。 */
@@ -244,6 +303,8 @@ async function run(itemId: string): Promise<boolean> {
       return false;
     }
     known.set(itemId, { item: result.value, threadId: held.threadId });
+    // 存上了，可清单（采纳拿的那一条）还是存之前的：读到这一份之前「应用」照旧按不下去（`landing`）。
+    landing.set(itemId, { saved: result.value.payload, older: olderOf(itemId, item.payload) });
     // 手上那份清单、在路上那一趟都看不见这一笔：谁也别再搭（`changeListReads.ts`），听到 `onSaved` 重读的那几张卡读的是这一笔之后的。
     wroteChangeList(held.threadId);
     // 发出去之后作者又改了：那一份接着等它自己那一趟。
@@ -273,16 +334,21 @@ export function useEditState(itemId: string | null): EditState | null {
   );
 }
 
-/** 这条对话里此刻有字没存上的那几条（等停手、正在存、存失败都算）：卡上「应用」按不下去。 */
+/**
+ * 这条对话里此刻有字没存好的那几条（等停手、正在存、存失败、存上了但清单还没读到那一份都算，`landing`）：卡上「应用」按不下去。
+ */
 let unsavedCache: { version: number; ids: ReadonlySet<string> } = { version: -1, ids: new Set() };
 function unsavedIds(): ReadonlySet<string> {
-  if (unsavedCache.version !== version) unsavedCache = { version, ids: new Set(saves.keys()) };
+  if (unsavedCache.version !== version) unsavedCache = { version, ids: new Set([...saves.keys(), ...landing.keys()]) };
   return unsavedCache.ids;
 }
 
 export function useUnsavedProposalEdits(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, unsavedIds, unsavedIds);
 }
+
+/** 同上，不订阅（测试、一次性读）。 */
+export const unsavedProposalEdits = unsavedIds;
 
 /** 离开页面（刷新、关窗）之前把没存的那几笔补发出去：停手还没到就刷新，最后几个字不丢。 */
 export function flushOnLeave(): void {
@@ -295,6 +361,7 @@ if (typeof window !== "undefined") window.addEventListener("pagehide", flushOnLe
 export function forgetProposalEdits(): void {
   for (const save of saves.values()) if (save.timer) clearTimeout(save.timer);
   saves.clear();
+  landing.clear();
   known.clear();
   notify();
 }

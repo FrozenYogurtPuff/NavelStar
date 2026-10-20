@@ -432,6 +432,97 @@ test("一次同意（✓✓）：字没存上时点下去，书里一个字不�
   await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
 });
 
+/**
+ * 存上之后那一趟清单重读**晚到**（CONTROL 10-20 返修：改了提议、存上了马上点「应用」，书里写的是 AI 原稿——采纳拿的是清单里那一条，要等重读回来才是新的）。
+ *
+ * 这一处用了 `page.route`：README 第 1 条不许拦网络，这一张返修单点名要这样拉开那个窗口（「route 截住、晚一点再放，别拦 PATCH 本身」）。守着那一条的意思：
+ * 只截写 payload 那一趟（存的 PATCH、恢复原稿的 POST）发出去之后的清单重读（`GET /change-sets/{id}/items`），写的那一趟不碰；当场 `route.fetch()` 问后端，回包原样、是那一刻的，只是扣 `ms` 毫秒
+ * （或者等「应用」那一下点完）再交——~~扣着请求晚些再 `continue()`~~：那时后端早写下了，拿回来的已经是新的，拉不出这个窗口（memory「偶发红先拉长那一步」）。
+ * `holds()`：真扣到过几趟（扣不到，这一条就没问到那个窗口）。
+ */
+async function holdListReadsAfterSave(page: Page, itemId: string, ms = 2_000) {
+  let armed = false;
+  let holds = 0;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  page.on("request", (request) => {
+    if (request.method() !== "GET" && request.url().includes(`/change-items/${itemId}/payload`)) armed = true;
+  });
+  await page.route(/\/api\/change-sets\/[^/?]+\/items/, async (route) => {
+    if (!armed || route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    holds += 1;
+    await Promise.race([gate, new Promise((resolve) => setTimeout(resolve, ms))]);
+    await route.fulfill({ response });
+  });
+  return { release: () => release(), holds: () => holds };
+}
+
+/*
+  存上了、清单还没读到那一份：「应用」/ ✓✓ **一能按就点**（`click` 自己等到按得下去的那一刻）。拖住的那一趟重读 2 秒以后才交：修好的话那 2 秒里按不下去，读到了
+  才放开，写进书的是改过的那一份；没修的话 PATCH 一回来就按得下去，点下去写进书的是 AI 原稿（CONTROL 那次门槛就红在这里）。之后撤回，书里回到原文。
+*/
+for (const [via, button] of [
+  ["胶囊上的「应用」", "应用"],
+  ["胶囊上的 ✓✓「一次同意到这一条」", "一次同意到这一条"],
+] as const) {
+  test(`存上了、清单重读还没回来时${via}一能按就点：写进书的是改过的那一份、记成已采纳，撤回回到原文`, async ({ page, world }) => {
+    test.setTimeout(180_000);
+    const [[itemId]] = await proposeChapterThree(world, `e2e-inline-edit-stale-${button === "应用" ? "apply" : "check-all"}`);
+    page.on("dialog", (dialog) => void dialog.accept());
+    await enterLive(page, 1);
+    const press = capsule(page).getByRole("button", { name: button, exact: true });
+    await expect(press).toBeEnabled({ timeout: 15_000 });
+    const hold = await holdListReadsAfterSave(page, itemId);
+
+    // 在「半边」后面打「了」，等那一趟存回来（PATCH 200）；存上之后那一趟重读被扣着。
+    await typeAtEnd(page, manuscript(page).locator('[data-diff="added"]', { hasText: "半边" }), "了", itemId);
+    await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
+    await press.click({ timeout: 15_000 });
+    hold.release();
+    expect(hold.holds()).toBeGreaterThan(0);
+
+    await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "", { timeout: 20_000 }).toContain(
+      "手里那封撕开的信已经被潮气浸透半边了。",
+    );
+    await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
+
+    // 撤回：采纳记录和写进书的是同一份，撤得回，书里回到原文、条目回到待处理（撤回之后能再采纳）。
+    await card(page, itemId).getByRole("button", { name: "撤回", exact: true }).click();
+    await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").toContain(`${BOOK_SENTENCE}。`);
+    await expect.poll(async () => (await itemOf(page, world, itemId)).status).toBe("pending");
+  });
+}
+
+/*
+  恢复 AI 原稿那一路同一个窗口：恢复那一趟在路上、回来了清单还没读到 AI 那一份之前，「应用」按不下去。没守的话按下去写进书的是作者改过的那一份——作者刚说了
+  「不要我改的了」。
+*/
+test("恢复 AI 原稿之后、清单重读还没回来时胶囊上的「应用」一能按就点：写进书的是 AI 原稿，不是改过的那一份", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-stale-reset");
+  await enterLive(page, 1);
+  const press = capsule(page).getByRole("button", { name: "应用", exact: true });
+  // 先改一处、存上、清单读到改过的那一份（「应用」放开了）。
+  await typeAtEnd(page, manuscript(page).locator('[data-diff="added"]', { hasText: "半边" }), "了", itemId);
+  await expect(press).toBeEnabled({ timeout: 15_000 });
+  await expect(card(page, itemId).locator("[data-author-edited]")).toBeVisible();
+
+  const hold = await holdListReadsAfterSave(page, itemId);
+  const row = card(page, itemId).locator("[data-author-edit-row]");
+  await row.getByRole("button", { name: "看 AI 原稿" }).click();
+  await row.getByRole("button", { name: "恢复 AI 原稿" }).click();
+  await press.click({ timeout: 15_000 });
+  hold.release();
+  expect(hold.holds()).toBeGreaterThan(0);
+
+  await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "", { timeout: 20_000 }).toContain(`${AI_SENTENCE}。`);
+  expect((await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "").not.toContain("半边了");
+  await expect.poll(async () => (await itemOf(page, world, itemId)).status, { timeout: 15_000 }).toBe("adopted");
+});
+
 test("正文那一种只收这一条管的那一截①：光标落在那一截外面（整章最前头）打字——不收、照原样重画、不存", async ({ page, world }) => {
   test.setTimeout(180_000);
   const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-outside-type");
