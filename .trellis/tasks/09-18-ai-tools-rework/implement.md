@@ -2341,3 +2341,13 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - CONTROL 4 刀全红；在真 Firefox 109 的真应用里点过：三段首字都在 40px，行首打字、段首一下退格合段、段尾一下 Delete 合段、点缩进空白打字都对，存的字逐字对上；大纲长标题框长到整条可见。
   - 第一次演练 88b7ad3 门槛红 1（inline-edit-proposal 兜底那一遍书里写进了 AI 原稿）。查 trace + 读代码：10-16 起就有的窗口——PATCH 一回来「应用」就能按，采纳读的清单那一条要等重读才是新的。返修 9fcd539：清单读到存上的那一份之前「应用」不放开，「恢复 AI 原稿」同类窗口一起修。e2e 用 route 只截写之后那一趟重读，CONTROL 认可这个例外，README 下一单补。fe 5 刀全红、两遍各连跑 20 次 40 过。CONTROL 复打 C1（不等重读就放开）→ vitest + e2e 都红；C2（恢复原稿在路上时清单读到 AI 那一份也放开）全绿，判等价：那时写进书的本来就是 AI 那一份。
 - 10-20 · CONTROL 在真应用里核到：**Firefox（含 158）在正文中间按一次回车，书里那一段前后各多一个换行**；local-29 同样，Chromium 正常。Firefox 把前后两截包进 `<div>`，`innerText` 多算块间换行。DOM 夹具在 `control-tools/evidence/firefox-enter-*.json`，派 fe（order-fe-firefox-enter-newlines，从 481c0a9 起）。
+- 10-20 · Firefox 回车多空行修好，合入 main：
+  - 提交：fe-firefox-enter 三笔 18203ab / 5b970d0 / fe74178；CONTROL 在 main 0b70a8e 上演练摘过来（最后一笔是 `7724508`），快进合入。
+  - 门槛 GATE=PASS：pytest 3241 / verify 6254 / e2e 464。合前 8000 两分钟内除 GET /work 外 0 行；合后 5174 已在给新代码。
+  - 修法：只在 Firefox 里截住 `beforeinput` 的 `insertParagraph` / `insertLineBreak`，用 `execCommand("insertHTML")` 插一截。插的和重铺出来的一样：段距占位 + 一个 `\n` + 缩进占位。整章末尾补的是 0 宽、不可编辑的占位。撤销走浏览器原生；取字那一层没动，Chromium 不截。
+  - 判 Firefox 用 UA：这是同一特性两个引擎的编辑行为不同，没法做特性检测。审阅模式里改 diff 那一块本来就自己接回车，不受影响。退出审阅时正文整个组件重新挂上，监听跟着重接，不会漏。
+  - 刀：fe 打了 9 把，全红。CONTROL 复打 E1（去掉 preventDefault）、E2（整章末尾判不出），vitest 都红。
+  - 真 Firefox 109 / 158、缩进 0 / 2 各点一遍：段中回车接着打字、整章末尾回车接着打字、⌘Z、Shift+回车，24 项全对。0 个 div，占位里没有字，缩进 2 字时首字 40 不是 80。
+  - 顺带修了 9fcd539 那条 e2e 截重读 helper 收尾时的竞速（`unrouteAll`）：481c0a9 里就有，修完 30/30 绿。e2e README 记了 page.route 那一处例外。
+  - 这趟门槛比上一趟慢约 6 分钟，但 pytest 也从 104s 涨到 168s，各 spec 普遍慢 25–50%，判为整机负载（我刀 / 探针叠门槛，Clash 内核常年占 1.8 核），不是代码。
+  - 顺手停了 4 个 5–7 天前留下的孤儿 e2e 后端（ppid=1、0% CPU、开的是临时测试书）。
