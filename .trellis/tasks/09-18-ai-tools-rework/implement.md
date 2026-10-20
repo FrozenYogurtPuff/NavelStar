@@ -2351,3 +2351,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 顺带修了 9fcd539 那条 e2e 截重读 helper 收尾时的竞速（`unrouteAll`）：481c0a9 里就有，修完 30/30 绿。e2e README 记了 page.route 那一处例外。
   - 这趟门槛比上一趟慢约 6 分钟，但 pytest 也从 104s 涨到 168s，各 spec 普遍慢 25–50%，判为整机负载（我刀 / 探针叠门槛，Clash 内核常年占 1.8 核），不是代码。
   - 顺手停了 4 个 5–7 天前留下的孤儿 e2e 后端（ppid=1、0% CPU、开的是临时测试书）。
+- 10-20 · 出包 **local-30**（1de69f2，本机打包；作者 10-20「提交local-30」）：
+  - `local-release.zsh build main`：三个包 verify-release 全 OK，macos-arm64 本机冒烟 9 步全过；下 Windows 的 python 嵌入包时第 1 次 SSL 断了，脚本自己重下成功。
+  - 三个包抽查了前端产物：回车截住（insertParagraph）、圆钮悬停字、缩进占位、scrollend 兜底、field-sizing 兜底、statusPartial、「改的字还在存」都在。产物 index-DMiXJW2M.js 和 CONTROL 在真 Firefox 里点的那一版同名。
+  - 第一次照新规矩写 changelog（`<包目录>/CHANGELOG.md`，五条：Firefox 回车多空行、改了提议马上应用写进 AI 原稿、圆钮按住能拖、旧浏览器兜底、历史目录图标），publish 读回核对过。
+  - 推 origin 前秘密扫描 14 笔 0 命中，只快进推 b71639f..1de69f2。Windows 冒烟 / Windows pytest、macos-x64 冒烟本机跑不了，没跑。
+  - 包在 `NavelStar-releases/2026-10-20/`。
