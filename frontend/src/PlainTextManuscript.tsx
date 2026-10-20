@@ -407,10 +407,41 @@ export function enterSplitsIntoBlocks(): boolean {
  * Firefox 里按一次回车（或 Shift+回车）插进去的那一截：**同重铺出来的样子**（`renderEditorText`）——段距占位、一个 `\n`、缩进占位（不认
  * `each-line` 时）。认 `each-line` 时只在后面没字了才补一个 0 宽的缩进占位：块末尾那个 `\n` 后面什么都没有的话，浏览器不画出新的那一行，接着
  * 打的字落到换行前面（真 Firefox 158 量的：「卯。Y⏎」）。占位都不含字，正文那串字正好多一个 `\n`。
+ *
+ * 末尾补的那一个是 `contenteditable="false"`：~~可编辑的~~——真 Firefox 158 里接着打的字打进了它里面（光标放进它后面的文本节点也挡不住），缩进 2 字时
+ * 那一段缩两倍（80px，占位是个行内块，里面又继承一份 `text-indent`）；不可编辑就打不进去（真 Firefox 158 并排量过）。只在 Firefox 这一路出现，Chromium
+ * 里不可编辑的占位会让光标掉到编辑区上（`paragraphIndentStyle` 抬头），那边走不到这里。
  */
 export function paragraphBreakHTML(fontSize: number, spacing: ParagraphSpacing, indent: number | null, atEnd: boolean): string {
-  const tail = indent !== null ? paragraphIndentNode(indent).outerHTML : atEnd ? paragraphIndentNode(0).outerHTML : "";
+  let tail = "";
+  if (indent !== null) tail = paragraphIndentNode(indent).outerHTML;
+  else if (atEnd) {
+    const line = paragraphIndentNode(0);
+    line.setAttribute("contenteditable", "false");
+    tail = line.outerHTML;
+  }
   return `${paragraphGapNode(fontSize, spacing).outerHTML}\n${tail}`;
+}
+
+/**
+ * 回车（Firefox）插完以后，那一截以缩进占位收尾时：把光标放进紧跟着占位的那个文本节点开头（整章末尾没有就补一个空的）。~~停在占位后面那个空当~~：
+ * 真 Firefox 158 接着打的字打进了占位里面（占位是个行内块，里面又继承一份 `text-indent`，认 each-line 时那一段缩两倍，换章回来才好）；Firefox 109
+ * 光标停在占位里面。光标在文本节点里，两边打的字都落进那个节点。空的文本节点不含字，取字一个不多。
+ */
+function caretIntoTextAfterIndent(selection: Selection): void {
+  const at = selection.anchorNode;
+  if (at === null) return;
+  const offset = selection.anchorOffset;
+  const before = nodeBefore(at, offset);
+  const after = nodeAfter(at, offset);
+  const indent = isIndent(at) ? at : isIndent(before) ? before : isIndent(after) ? after : null;
+  if (indent === null) return;
+  let text = indent.nextSibling;
+  if (!(text instanceof Text)) {
+    text = document.createTextNode("");
+    indent.after(text);
+  }
+  selection.collapse(text, 0);
 }
 
 /** 光标后面还有没有字（这一下回车是不是按在整章最末尾）。 */
@@ -1779,8 +1810,9 @@ export function PlainTextManuscript({
   /*
     Firefox 里的回车（`insertParagraph`）、Shift+回车（`insertLineBreak`）：不让浏览器把那一段包成两个 `<div>`（`enterSplitsIntoBlocks` 抬头），自己插
     `paragraphBreakHTML` 那一截。用 `execCommand("insertHTML")` 插：那一笔进浏览器自己的撤销栈，⌘Z / Ctrl+Z 一下撤回原样（真 Firefox 109 / 158
-    里核过）；~~自己拆文本节点、插节点~~：撤销栈里没有这一笔，撤销会把别的东西撤乱（段距占位那段注释讲过）。插完把光标挪到缩进占位后面
-    （Firefox 109 会停在占位里面，接着打的字打进占位）。组字中的回车是上屏，不碰。别的浏览器一个字不碰（Chromium 包的 `<div>` 取字是对的）。
+    里核过）；~~自己拆文本节点、插节点~~：撤销栈里没有这一笔，撤销会把别的东西撤乱（段距占位那段注释讲过）。插完光标放进缩进占位后面那个文本节点
+    （`caretIntoTextAfterIndent`：Firefox 109 会停在占位里面，158 接着打的字会打进占位）。组字中的回车是上屏，不碰。别的浏览器一个字不碰（Chromium
+    包的 `<div>` 取字是对的）。
   */
   useEffect(() => {
     const editor = editorRef.current;
@@ -1795,7 +1827,7 @@ export function PlainTextManuscript({
       event.preventDefault();
       document.execCommand("insertHTML", false, html);
       const after = window.getSelection();
-      if (after !== null) nudgeCaretPastIndent(editor, after);
+      if (after !== null && editor.contains(after.anchorNode)) caretIntoTextAfterIndent(after);
     };
     editor.addEventListener("beforeinput", onBeforeInput);
     return () => editor.removeEventListener("beforeinput", onBeforeInput);

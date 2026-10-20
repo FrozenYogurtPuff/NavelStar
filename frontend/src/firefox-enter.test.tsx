@@ -50,12 +50,17 @@ function stubExecCommand() {
     const selection = window.getSelection()!;
     const range = selection.getRangeAt(0);
     range.deleteContents();
+    // 光标在一个文本节点的末尾：插在它后面，不把它劈成两截（劈出来的那个空文本节点会碰巧替产品把光标放对）。
+    if (range.startContainer.nodeType === Node.TEXT_NODE && range.startOffset === (range.startContainer.textContent ?? "").length) {
+      range.setStartAfter(range.startContainer);
+      range.collapse(true);
+    }
     const template = document.createElement("template");
     template.innerHTML = value ?? "";
     const last = template.content.lastChild;
     range.insertNode(template.content);
     if (last !== null) {
-      // 最后插进去的是一个元素（缩进占位）时，光标落在它**里面**——真 Firefox 109 就是这样（接着打的字打进了占位），产品插完要把光标挪出来。
+      // 最后插进去的是一个元素（缩进占位）时，光标落在它**里面**——真 Firefox 109 就是这样（接着打的字打进了占位），产品在交字那一下（下面派的 `input`）把光标挪出来。
       const after = document.createRange();
       if (last instanceof Element) after.setStart(last, 0);
       else after.setStartAfter(last);
@@ -189,7 +194,7 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     expect(onTextChange).toHaveBeenLastCalledWith(FF158.want);
   });
 
-  it("在整章最末尾按回车（认 each-line）：补一个 0 宽的缩进占位，新的那一行画得出来、光标落在它后面", () => {
+  it("在整章最末尾按回车（认 each-line）：补一个 0 宽的缩进占位，新的那一行画得出来、光标落在它后面那个（补的空）文本节点里", () => {
     asBrowser(FF158.ua);
     const calls = stubExecCommand();
     const { editor, onTextChange } = renderEditor(FF158.before.innerText);
@@ -202,11 +207,14 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     expect(onTextChange).toHaveBeenLastCalledWith(`${FF158.before.innerText}\n`);
     const indent = editor.querySelector<HTMLElement>("[data-paragraph-indent]")!;
     expect(indent.style.width).toBe("0em");
-    // 光标紧跟在那个占位后面（不在它里面）：挨着它的前一个节点就是它。
+    // 不可编辑：真 Firefox 158 里可编辑的那种，接着打的字会打进它里面。
+    expect(indent.getAttribute("contenteditable")).toBe("false");
+    // 光标在紧跟着那个占位的文本节点开头（整章末尾没有，补一个空的）：真 Firefox 158 里光标停在占位后面那个空当的话，接着打的字打进占位里面。
     const selection = window.getSelection()!;
-    const at = selection.anchorNode!;
-    const before = at.nodeType === Node.TEXT_NODE ? (selection.anchorOffset === 0 ? at.previousSibling : null) : at.childNodes[selection.anchorOffset - 1];
-    expect(before).toBe(indent);
+    expect(selection.anchorNode).toBeInstanceOf(Text);
+    expect(selection.anchorOffset).toBe(0);
+    expect(selection.anchorNode?.previousSibling).toBe(indent);
+    expect(selection.anchorNode?.textContent).toBe("");
   });
 
   it("在整章最末尾回车之后马上退格（认 each-line）：那个 0 宽的占位先拿掉，浏览器再删那个换行——不然 Firefox 先删的是看不见的占位，这一下退格像是没按", () => {

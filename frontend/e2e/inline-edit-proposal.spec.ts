@@ -439,6 +439,10 @@ test("一次同意（✓✓）：字没存上时点下去，书里一个字不�
  * 只截写 payload 那一趟（存的 PATCH、恢复原稿的 POST）发出去之后的清单重读（`GET /change-sets/{id}/items`），写的那一趟不碰；当场 `route.fetch()` 问后端，回包原样、是那一刻的，只是扣 `ms` 毫秒
  * （或者等「应用」那一下点完）再交——~~扣着请求晚些再 `continue()`~~：那时后端早写下了，拿回来的已经是新的，拉不出这个窗口（memory「偶发红先拉长那一步」）。
  * `holds()`：真扣到过几趟（扣不到，这一条就没问到那个窗口）。
+ *
+ * `stop()`：放行，并且**撤掉这一截**（`unrouteAll({ behavior: "wait" })`：等在路上那一趟交完再撤），之后的请求一趟都不再截。~~放行了就留着~~：撤回带出来的
+ * 那几趟重读照样被它截，测试走完、页面关掉那一刻正好有一趟在半路，`fulfill` 落在关掉的页面上（`Fetch response has been disposed`），算成这一条红——
+ * 5b970d0 的门槛里 ✓✓ 那一遍红过一次。
  */
 async function holdListReadsAfterSave(page: Page, itemId: string, ms = 2_000) {
   let armed = false;
@@ -457,7 +461,13 @@ async function holdListReadsAfterSave(page: Page, itemId: string, ms = 2_000) {
     await Promise.race([gate, new Promise((resolve) => setTimeout(resolve, ms))]);
     await route.fulfill({ response });
   });
-  return { release: () => release(), holds: () => holds };
+  return {
+    holds: () => holds,
+    stop: async () => {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
+    },
+  };
 }
 
 /*
@@ -481,7 +491,7 @@ for (const [via, button] of [
     await typeAtEnd(page, manuscript(page).locator('[data-diff="added"]', { hasText: "半边" }), "了", itemId);
     await expect.poll(async () => (await itemOf(page, world, itemId)).payload.text).toBe("手里那封撕开的信已经被潮气浸透半边了");
     await press.click({ timeout: 15_000 });
-    hold.release();
+    await hold.stop();
     expect(hold.holds()).toBeGreaterThan(0);
 
     await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "", { timeout: 20_000 }).toContain(
@@ -515,7 +525,7 @@ test("恢复 AI 原稿之后、清单重读还没回来时胶囊上的「应用�
   await row.getByRole("button", { name: "看 AI 原稿" }).click();
   await row.getByRole("button", { name: "恢复 AI 原稿" }).click();
   await press.click({ timeout: 15_000 });
-  hold.release();
+  await hold.stop();
   expect(hold.holds()).toBeGreaterThan(0);
 
   await expect.poll(async () => (await bookOf(page, world)).chapters.find((one) => one.id === "c3")?.text ?? "", { timeout: 20_000 }).toContain(`${AI_SENTENCE}。`);
