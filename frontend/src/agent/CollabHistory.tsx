@@ -265,7 +265,8 @@ const MARK_INK: Readonly<Record<MarkState, string>> = {
 /**
  * 每一档画哪一颗（CONTROL 2026-10-19 定的对照，画法在 `ui.tsx` 的 `drawnGlyphs`）：和提议列表每一行最右边那一颗同一套
  * （`variants/LiveProgressCard.tsx` 的 `STATUS_GLYPH`）——待处理空心圈（还没处理，不画结论）、已采纳 ✓、已拒绝 ✕、已撤回 ↶（同撤销那一颗）；
- * 只有一轮才有的两档：部分采纳一个半实心圈（`statusPartial`，采纳了一半）、未采纳（被顶掉 / 过期混着）⊘（同提议列表的已作废 / 已过期）。
+ * 只有一轮才有的两档：部分采纳一个「半对」（`statusPartial`：✓ 上划一道，一部分对；作者 2026-10-20，~~半实心圈~~）、未采纳（被顶掉 /
+ * 过期混着）⊘（同提议列表的已作废 / 已过期）。
  * 还没读回来的那一档不画结论，见 `RoundMarks`。
  *
  * 名字照抄、不 import `STATUS_GLYPH`：那张表住在 `LiveProgressCard.tsx`，带着 session、胶囊那一整串，目录这一片不该为了四个名字把它们拉进来。
@@ -303,8 +304,9 @@ const MARK_TITLE: Readonly<Record<MarkState, string>> = {
  * - 大小、粗细同提议列表那一列（`text-[11px]`，图标 `1em` 见方）；颗与颗之间空 4px。
  * - 还没读回来的那一档（`unknown`）不画结论：一颗淡色小圆点，比图标小一档。这一层其实走不到它——`proposalRoundMarks` 的条目和状态是
  *   同一份清单给的，每一条都有状态；留着是因为 `MarkState` 里有这一档，画出来就得是「没结论」的样子，不能借某个结论的图标。
- * - 一行装不下：装得下几颗画几颗，**剩下的整颗折到看不见的第二行**（固定一行高、`overflow-hidden`），不切半颗——切掉右半的空心圈
- *   和半实心圈（部分采纳）只差一点；「N 轮」和相对时间不缩（`shrink-0`），挤的只是这一排。
+ * - 一行装不下：装得下几颗画几颗，**剩下的整颗折到看不见的第二行**（固定一行高、`overflow-hidden`），不切半颗——半对（部分采纳）那一道
+ *   划在 ✓ 的右半，切掉右边一截先没的就是它，剩下的看着就是 ✓（已采纳）；~~切掉右半的空心圈和半实心圈只差一点~~（10-20 换了图）。
+ *   「N 轮」和相对时间不缩（`shrink-0`），挤的只是这一排。
  * - 外面一层 `aria-hidden`：读屏不念这一排（这一行按钮的名字是第一句、「当前」、红点、「N 轮」和时间），`title` 只给鼠标。
  */
 export function RoundMarks({ marks }: { marks: readonly MarkState[] }) {

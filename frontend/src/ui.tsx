@@ -276,13 +276,18 @@ const drawnGlyphs: Record<string, ReactNode> = {
    * 部分采纳（只给协作历史目录那一排用，`agent/CollabHistory.tsx` 的 `RoundMarks`；作者 2026-10-19：「这个东西也改成更通俗易懂的icon」）：
    * 一轮里采纳了一部分、其余收了口没采纳。提议列表里没有这一档（一条提议要么采纳了、要么没有），只有「一轮」才有「一部分」。
    *
-   * 画的是待处理那个空心圈、**左半边填实**：同一个圈，一半落定了——采纳了的那一半。不另画 ✓ 加点什么：✓ 已经是「全部采纳」，
-   * 带个尾巴作者得先猜是「采纳了」还是「采纳了一半」；半实心圈和旁边的空心圈（待处理）、⊘（未采纳）一眼分得开。粗细同那几颗（1.8）。
+   * 画的是批改作业的「**半对**」：一个 ✓（和 `statusAdopted` 同一笔），✓ 长的那一笔正中斜着划一小道「\」横穿过去——对了，只对了一部分。
+   * 那一道不到长笔的一半（不算圆头约 4 个单位，长笔约 10）：再长，两道一交叉整颗就成了 ✕。和 ✓（已采纳）差的就是那一道，和 ✕（已拒绝）、
+   * ⊘（未采纳）、空心圈（待处理）一眼分得开。粗细、圆头圆角同那几颗（1.8）。
+   *
+   * ~~画的是待处理那个空心圈、左半边填实：同一个圈，一半落定了——采纳了的那一半。不另画 ✓ 加点什么：✓ 已经是「全部采纳」，带个尾巴
+   * 作者得先猜是「采纳了」还是「采纳了一半」~~——作者 2026-10-20：「部分采纳的icon改成半对，现在这种半圆icon让人误解」。半实心圈读不出
+   * 「采纳了一部分」；「半对」是作者点名要的记号，批改作业里人人认得。
    */
   statusPartial: (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" data-icon="status-partial" className="h-[1em] w-[1em]">
-      <circle cx="8" cy="8" r="4.2" />
-      <path d="M8 3.8a4.2 4.2 0 0 0 0 8.4z" fill="currentColor" stroke="none" />
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" data-icon="status-partial" className="h-[1em] w-[1em]">
+      <path d="M3.2 8.6l3.1 3.1 6.5-7.4" />
+      <path d="M8.2 6.6l2.7 2.9" />
     </svg>
   ),
   /* 浮窗左上、列表每一行上的「最小化」：一道横线（同各家窗口的最小化）。粗细同 `floatWindow`。 */

@@ -11,8 +11,8 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  * order-fe-round-mark-icons；~~每轮一个 7px 小方块，只靠颜色分~~）。真后端、真浏览器，不拦网络。
  *
  * 一条四轮的对话（产品路径真跑出来的：`proposeToolRounds`），进那条对话在提议卡上真点：第 1 轮「应用」、第 2 轮「放弃」、第 3 轮两条一条
- * 「应用」一条「放弃」（部分采纳）、第 4 轮留着待处理 → 回目录：那一排四颗依次是 ✓ ✕ 半实心圈 ○，量的是画出来的那颗（`svg` 的框、算出来的
- * 描边色 / 填色、粗细），鼠标停在每一颗上，指针底下那一颗的 `title` 是那一档的字。
+ * 「应用」一条「放弃」（部分采纳）、第 4 轮留着待处理 → 回目录：那一排四颗依次是 ✓ ✕ 半对 ○（~~半实心圈~~，作者 10-20 换的），量的是
+ * 画出来的那颗（`svg` 的框、算出来的描边色 / 填色、粗细，半对那颗另量它画的几笔），鼠标停在每一颗上，指针底下那一颗的 `title` 是那一档的字。
  *
  * 另一条三十轮都待处理的对话：一行装不下时整颗折到看不见的第二行、不切半颗；「N 轮」和相对时间不被挤掉，这一行不长高。
  * 截图在仓库根的 `.tmp/round-marks/`。
@@ -74,21 +74,32 @@ async function decide(page: Page, round: number, itemId: string, button: "应用
   await expect(card.locator("[data-settled-tag]")).toHaveText(settled, { timeout: 15_000 });
 }
 
-/** 那一颗画出来的样子：哪颗图标、框多大、描边色、粗细；部分采纳那颗另量填实的那半边。 */
+/**
+ * 那一颗画出来的样子：哪颗图标、框多大、描边色、粗细、填色；画了哪几笔（每一笔算出来的填色、`d`、画出来多长）。
+ * `crosses`：第二笔正中那一点落不落在第一笔的描边上、两头落不落（半对那一道横穿 ✓：正中在上、两头都不在）。~~部分采纳那颗另量填实的那半边~~。
+ */
 async function drawn(mark: Locator) {
   return mark.evaluate((node) => {
     const svg = node.querySelector("svg");
     if (svg === null) return null;
     const rect = svg.getBoundingClientRect();
     const style = getComputedStyle(svg);
-    const filled = svg.querySelector("path[fill='currentColor']");
+    const shapes = [...svg.querySelectorAll<SVGGeometryElement>("path, circle, ellipse, line, polyline, polygon, rect")];
+    const [first, second] = shapes;
+    const onFirst = (at: number) => {
+      const point = second.getPointAtLength(at);
+      return first.isPointInStroke(new DOMPoint(point.x, point.y));
+    };
     return {
       icon: svg.getAttribute("data-icon"),
       width: rect.width,
       height: rect.height,
       stroke: style.stroke,
       strokeWidth: style.strokeWidth,
-      fill: filled === null ? null : getComputedStyle(filled).fill,
+      fill: style.fill,
+      shapes: shapes.map((shape) => ({ tag: shape.tagName, fill: getComputedStyle(shape).fill, d: shape.getAttribute("d"), length: shape.getTotalLength() })),
+      crosses:
+        second === undefined ? null : { middle: onFirst(second.getTotalLength() / 2), ends: [onFirst(0), onFirst(second.getTotalLength())] },
     };
   });
 }
@@ -102,7 +113,7 @@ async function titleUnderPointer(page: Page, mark: Locator) {
   return page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest("[title]")?.getAttribute("title") ?? null, [x, y]);
 }
 
-test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳 半实心圈、待处理 ○；颜色是那一档、悬停有字；装不下时整颗收起、不挤掉时间", async ({ page, world }) => {
+test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳 半对、待处理 ○；颜色是那一档、悬停有字；装不下时整颗收起、不挤掉时间", async ({ page, world }) => {
   const prose = (exact: string, next: string) => ({
     tool: "propose_text_change",
     args: { chapter_id: "c3", action: "replace_exact", exact_text: exact, new_text: next, rationale: "e2e" },
@@ -161,6 +172,8 @@ test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳
     { icon: "status-partial", ink: PARTIAL_INK, title: "部分采纳" },
     { icon: "status-pending", ink: STATUS_INK.pending, title: "待处理" },
   ];
+  const adoptedCheck = (await drawn(marksIn(row).nth(0)))?.shapes.map((shape) => shape.d);
+  expect(adoptedCheck, "已采纳那颗就一笔 ✓").toHaveLength(1);
   for (const [index, want] of expected.entries()) {
     const shown = await drawn(marksIn(row).nth(index));
     expect(shown, `第 ${index + 1} 颗不是画的图标`).not.toBeNull();
@@ -172,7 +185,15 @@ test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳
     expect(shown?.height ?? 0, `第 ${index + 1} 颗的高`).toBeLessThan(12);
     expect(shown?.strokeWidth, `第 ${index + 1} 颗的粗细`).toBe("1.8px");
     expect(shown?.stroke, `第 ${index + 1} 颗的颜色`).toBe(rgb(want.ink));
-    if (want.icon === "status-partial") expect(shown?.fill, "部分采纳那颗填实的半边").toBe(rgb(PARTIAL_INK));
+    // 半对（作者 10-20：「部分采纳的icon改成半对」）：全是描边、两笔——头一笔是已采纳那一笔 ✓，第二笔横穿它。~~填实的半边是那一档的色~~。
+    if (want.icon === "status-partial") {
+      expect(shown?.fill, "部分采纳那颗整颗不填").toBe("none");
+      expect(shown?.shapes.map((shape) => shape.tag), "部分采纳那颗画了两笔").toEqual(["path", "path"]);
+      expect(shown?.shapes.map((shape) => shape.fill), "两笔都不填").toEqual(["none", "none"]);
+      for (const shape of shown?.shapes ?? []) expect(shape.length, "每一笔都画出了长短").toBeGreaterThan(2);
+      expect(shown?.shapes[0].d, "头一笔就是已采纳那颗的 ✓").toBe(adoptedCheck?.[0]);
+      expect(shown?.crosses, "第二笔横穿 ✓：正中落在 ✓ 的描边上，两头都露在外面").toEqual({ middle: true, ends: [false, false] });
+    }
   }
   // 一排之间留着空，不挤成一团。
   const boxes = await marksIn(row).evaluateAll((marks) => marks.map((mark) => mark.getBoundingClientRect().toJSON() as DOMRect));

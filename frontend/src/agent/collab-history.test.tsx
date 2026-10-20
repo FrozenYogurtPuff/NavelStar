@@ -646,6 +646,36 @@ const iconsOf = (pattern: RegExp) => roundMarks(pattern).map((mark) => mark.quer
 const inkOf = (pattern: RegExp) => roundMarks(pattern).map((mark) => mark.style.color);
 const titlesOf = (pattern: RegExp) => roundMarks(pattern).map((mark) => mark.title);
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
+
+/** 图标 `viewBox` 里的一个点（16 见方）。 */
+type Point = readonly [number, number];
+
+/** 只认 `M` / `L` / `l` 的折线（这几颗状态图标都这么画），拆成一串点；别的命令（圆弧、闭合……）一律不认，直接抛。 */
+function polylineOf(d: string): Point[] {
+  if (!/^[MLl\d\s.,-]+$/.test(d)) throw new Error(`不是一笔折线：${d}`);
+  const points: Point[] = [];
+  for (const [, command, rest] of d.matchAll(/([MLl])([^MLl]*)/g)) {
+    const numbers = (rest.match(/-?\d*\.?\d+/g) ?? []).map(Number);
+    for (let at = 0; at + 1 < numbers.length; at += 2) {
+      const [x, y] = points.at(-1) ?? [0, 0];
+      points.push(command === "l" ? [x + numbers[at], y + numbers[at + 1]] : [numbers[at], numbers[at + 1]]);
+    }
+  }
+  return points;
+}
+
+/** 两段直线交在哪：各自从头走到交点那一截占全长几成；交不上（平行、或交点落在哪一段外面）是 `null`。 */
+function crossingOf([a, b]: readonly [Point, Point], [c, d]: readonly [Point, Point]) {
+  const r = [b[0] - a[0], b[1] - a[1]];
+  const s = [d[0] - c[0], d[1] - c[1]];
+  const denominator = r[0] * s[1] - r[1] * s[0];
+  if (denominator === 0) return null;
+  const alongFirst = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / denominator;
+  const alongSecond = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / denominator;
+  if (alongFirst < 0 || alongFirst > 1 || alongSecond < 0 || alongSecond > 1) return null;
+  return { alongFirst, alongSecond };
+}
+
 /*
   ~~`byTime`：顶上那个「按时间」按钮~~——B9-3 之后没有排法开关了，取不着也不该取。
 */
@@ -757,7 +787,7 @@ describe("历史卷宗（B5）：只按时间 / 三个筛选", () => {
     expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(expect.stringMatching(/1\s*条提议没处理/));
   });
 
-  it("一条对话里六种结果各一颗：待处理 ○、已采纳 ✓、已拒绝 ✕、已撤回 ↶、部分采纳 半实心圈、未采纳 ⊘；颜色、悬停的字各是那一档", async () => {
+  it("一条对话里六种结果各一颗：待处理 ○、已采纳 ✓、已拒绝 ✕、已撤回 ↶、部分采纳 半对、未采纳 ⊘；颜色、悬停的字各是那一档", async () => {
     /*
       作者 2026-10-19：「这个东西也改成更通俗易懂的icon，就是之前说的那个什么对错之类的。」对照是 CONTROL 定的（同提议列表那一列，
       部分采纳另画一颗）。走真组合（`VariantA` → 协作历史）：六轮故意乱序给，次序要照那一轮记下的时刻。
@@ -816,6 +846,57 @@ describe("历史卷宗（B5）：只按时间 / 三个筛选", () => {
     expect(unknown.querySelector("[data-mark-dot]")).not.toBeNull();
     expect(unknown.querySelectorAll("[data-mark-dot]")).toHaveLength(1);
     expect(marks.slice(0, 6).every((mark) => mark.querySelector("[data-mark-dot]") === null)).toBe(true);
+  });
+
+  it("部分采纳那颗是「半对」：已采纳那一笔 ✓，外加一道横穿 ✓ 长笔正中的短笔；全是描边、没有圈；和已采纳那颗差的就是那一道", () => {
+    /*
+      作者 2026-10-20：「部分采纳的icon改成半对，现在这种半圆icon让人误解」。~~待处理那个空心圈、左半边填实~~。形状 CONTROL 定的：
+      批改作业的「半对」，✓ 用 `statusAdopted` 同一笔，长的那一笔中间斜着划一小道「\」横穿过去；那一道不能长到整颗像 ✕。
+    */
+    render(<RoundMarks marks={["adopted", "partial"]} />);
+    const glyph = (mark: string) => {
+      const svg = document.querySelector(`[data-round-marks] > [data-mark="${mark}"] svg`);
+      if (svg === null) throw new Error(`${mark} 那一颗没画图标`);
+      return svg;
+    };
+    const adopted = glyph("adopted");
+    const partial = glyph("partial");
+    expect(partial).toHaveAttribute("data-icon", "status-partial");
+
+    // 全是描边：整颗不填，哪一笔都不自己带填色（~~填实的左半边~~），也没有圈。粗细、圆头圆角同已采纳那颗。
+    expect(partial).toHaveAttribute("fill", "none");
+    expect([...partial.querySelectorAll("*")].filter((shape) => shape.hasAttribute("fill"))).toEqual([]);
+    expect(partial.querySelectorAll("circle")).toHaveLength(0);
+    for (const name of ["stroke", "stroke-width", "stroke-linecap", "stroke-linejoin"]) {
+      expect(partial.getAttribute(name), name).toBe(adopted.getAttribute(name));
+    }
+    expect(partial).toHaveAttribute("stroke-width", "1.8");
+
+    // 两笔：头一笔就是已采纳那颗的 ✓，一字不差；已采纳只有这一笔，多出来的是第二笔。
+    expect([...adopted.children].map((shape) => shape.tagName)).toEqual(["path"]);
+    expect([...partial.children].map((shape) => shape.tagName)).toEqual(["path", "path"]);
+    const [check, slash] = [...partial.children].map((shape) => shape.getAttribute("d") ?? "");
+    expect(check).toBe(adopted.children[0].getAttribute("d"));
+    expect(partial.innerHTML).not.toBe(adopted.innerHTML);
+
+    // 第二笔：一道直线、「\」那个斜向（往右下），横穿 ✓ 长的那一笔，交在长笔中间那一段。
+    const [, bottom, top] = polylineOf(check);
+    const stroke = polylineOf(slash);
+    expect(stroke, "那一道是一笔直线").toHaveLength(2);
+    const [from, to] = stroke;
+    expect(Math.sign(to[0] - from[0]), "那一道「\\」的斜向").toBe(Math.sign(to[1] - from[1]));
+    const cross = crossingOf([bottom, top], [from, to]);
+    expect(cross, "那一道和 ✓ 长的那一笔交得上").not.toBeNull();
+    expect(cross?.alongFirst ?? 0, "交在长笔的哪儿（0 是 ✓ 的底尖，1 是右上那一头）").toBeGreaterThan(0.35);
+    expect(cross?.alongFirst ?? 1).toBeLessThan(0.65);
+    // 横穿：两头各露在长笔一边，不是贴着长笔的一头。
+    expect(cross?.alongSecond ?? 0, "交在那一道的哪儿").toBeGreaterThan(0.3);
+    expect(cross?.alongSecond ?? 1).toBeLessThan(0.7);
+    // 短笔：不到长笔一半，长了两道一交叉整颗就像 ✕；也不能短成一个点。
+    const long = Math.hypot(top[0] - bottom[0], top[1] - bottom[1]);
+    const short = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    expect(short / long, "那一道和长笔的比").toBeLessThan(0.5);
+    expect(short / long).toBeGreaterThan(0.25);
   });
 });
 
