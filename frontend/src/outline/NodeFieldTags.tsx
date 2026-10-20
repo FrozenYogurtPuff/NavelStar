@@ -14,20 +14,24 @@ import { LiveHit } from "../variants/liveShadowUi";
  *   `after` 的键就是改了哪几格；清掉那一格（after 是空值）就只有旧的划掉，原来没填就只有新的。
  *
  * 大纲那一行（`OutlineWorkbench` 的 `OutlineRowView`）和新添节点的绿影都用这一个，别处不另画一份。
+ *
+ * `spread`（大纲那一行、绿影那一行，作者 10-21：「tag标签显示不完的话，可以在第二行、第三行继续右对齐显示标签进行接续」）：外面那一层不成盒子
+ * （`display: contents`），每一枚自己是那一行里的一格——放不下的一枚一枚往下折，不是整组一起折。这时 `className` 不用（那一层没有盒子），
+ * 每一枚另挂 `tagClassName`（排位子、压淡：`opacity` 挂在不成盒子的那一层上不起作用）；live 里一格的「旧的划掉 + 新的绿」算一枚，一起折。
  */
 export type NodeFieldsChange = { before: NodeFieldValues; after: NodeFieldValues; faint: boolean };
 
 const OPTION_TAG = "inline-flex shrink-0 items-center rounded-md bg-[#ece5f1] px-1.5 text-[11.5px] leading-[18px] text-[#6a5a7e]";
 const TEXT_TAG = "inline-block min-w-0 max-w-[9em] truncate rounded-md bg-[#f3efea] px-1.5 text-[11.5px] leading-[18px] text-[#a39689]";
 
-function Tag({ tag, diff, faint = false }: { tag: NodeFieldTag; diff?: "removed" | "added"; faint?: boolean }) {
+function Tag({ tag, diff, faint = false, className = "" }: { tag: NodeFieldTag; diff?: "removed" | "added"; faint?: boolean; className?: string }) {
   return (
     <span
       data-node-field-tag={tag.kind}
       data-field-name={tag.name}
       data-diff={diff}
       title={`${tag.name}：${tag.text}`}
-      className={`${tag.kind === "option" ? OPTION_TAG : TEXT_TAG} ${diff !== undefined ? markClass(diff, faint) : ""}`}
+      className={`${tag.kind === "option" ? OPTION_TAG : TEXT_TAG} ${diff !== undefined ? markClass(diff, faint) : ""} ${className}`}
     >
       {tag.text}
     </span>
@@ -39,11 +43,15 @@ export function NodeFieldTags({
   values,
   change = null,
   className = "",
+  spread = false,
+  tagClassName = "",
 }: {
   fields: readonly FieldDef[];
   values: NodeFieldValues;
   change?: NodeFieldsChange | null;
   className?: string;
+  spread?: boolean;
+  tagClassName?: string;
 }) {
   if (fields.length === 0) return null;
   const parts = fields.map((field) => {
@@ -62,12 +70,12 @@ export function NodeFieldTags({
   const shown = parts.filter((part) => part.tags.length > 0 || (part.live !== null && (part.live.removed.length > 0 || part.live.added.length > 0)));
   if (shown.length === 0) return null;
   return (
-    <span data-node-field-tags="" className={`flex min-w-0 items-center gap-1 ${className}`}>
+    <span data-node-field-tags="" className={spread ? "contents" : `flex min-w-0 items-center gap-1 ${className}`}>
       {shown.map(({ field, tags, live }) =>
         live === null ? (
-          tags.map((tag, at) => <Tag key={`${field.id}-${at}`} tag={tag} />)
+          tags.map((tag, at) => <Tag key={`${field.id}-${at}`} tag={tag} className={tagClassName} />)
         ) : (
-          <LiveHit key={field.id} className="inline-flex min-w-0 items-center gap-1">
+          <LiveHit key={field.id} className={`inline-flex min-w-0 items-center gap-1 ${tagClassName}`}>
             <span data-live-field={field.name} className="inline-flex min-w-0 items-center gap-1">
               {live.removed
                 .filter((tag) => !live.added.some((one) => one.text === tag.text))

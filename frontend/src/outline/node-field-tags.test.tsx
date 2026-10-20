@@ -103,4 +103,38 @@ describe("大纲那一行的字段小标签", () => {
       ["text", "新期待", "added"],
     ]);
   });
+
+  it("拆开排（`spread`，大纲那一行、绿影那一行，作者 10-21）：外面那一层不成盒子，每一枚自己挂 `tagClassName`；live 里一格的旧 + 新算一枚", () => {
+    /*
+      作者 10-21：「tag标签显示不完的话，可以在第二行、第三行继续右对齐显示标签进行接续」——放不下的一枚一枚往下折，不是整组一起折。
+      jsdom 不排版，这里只看形状：外面那一层 `display: contents`（不成盒子，`className` 不用），一枚一枚是那一行里的格子、各带排位子 / 压淡的类。
+      真排出来的样子在 `e2e/outline-title-first.spec.ts`。
+    */
+    const { container } = render(
+      <NodeFieldTags
+        fields={FIELDS}
+        values={{ dir: "down", role: "setup", card: "3.10 对症之药" }}
+        change={{ before: { dir: "down", role: "setup", card: "3.10 对症之药" }, after: { role: "twist" }, faint: false }}
+        spread
+        className="max-w-[40%]"
+        tagClassName="my-[3px] opacity-45"
+      />,
+    );
+    const wrapper = container.querySelector<HTMLElement>("[data-node-field-tags]")!;
+    expect(wrapper.className).toBe("contents");
+    // 一枚一枚：没改到的两枚是外面那一层的直接孩子；改到的那一格「旧的划掉 + 新的绿」包在一层里，那一层算一枚。
+    const items = [...wrapper.children] as HTMLElement[];
+    expect(items.map((one) => one.textContent)).toEqual(["↘ 下行", "铺垫转折", "3.10 对症之药"]);
+    for (const one of items) expect(one.className.split(/\s+/)).toEqual(expect.arrayContaining(["my-[3px]", "opacity-45"]));
+    expect(tags(container)).toEqual([
+      ["option", "↘ 下行", ""],
+      ["option", "铺垫", "removed"],
+      ["option", "转折", "added"],
+      ["text", "3.10 对症之药", ""],
+    ]);
+    // 不拆开（详情里那一处）：照旧一层盒子、`className` 挂在它上面。
+    const boxed = render(<NodeFieldTags fields={FIELDS} values={{ dir: "down" }} className="mt-1 flex-wrap" />).container;
+    const box = boxed.querySelector<HTMLElement>("[data-node-field-tags]")!;
+    expect(box.className.split(/\s+/)).toEqual(expect.arrayContaining(["flex", "mt-1", "flex-wrap"]));
+  });
 });

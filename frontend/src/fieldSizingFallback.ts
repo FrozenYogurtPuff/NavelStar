@@ -13,8 +13,11 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
  * - 不按内容长时：先把高度放开（`auto`），再按 `scrollHeight` 写回去。字一变重写一次；宽度变了（拖栏、换窗口）折行跟着变，
  *   `ResizeObserver` 看着宽度再写一次。
  * - 量不出（`scrollHeight` 为 0：没排版、藏着，jsdom 也是）就不写，免得写成 0 高。
+ * - `width`（大纲节点标题，作者 10-21「标题先占满第一行」：标题那一格就是字那么宽，第一行剩下的给小标签）：宽也跟着字。认的浏览器里
+ *   `field-sizing: content` 本来宽高一起跟着字；不认的停在 `cols` 那 20 个字宽，短标题把小标签挤到下一行，所以先写宽、再按新的宽写高。
+ *   最宽一整行，靠那一格自己的 `max-width: 100%` 夹住，再长就折行。
  */
-export function useFieldSizingFallback(ref: RefObject<HTMLTextAreaElement | null>, value: string): void {
+export function useFieldSizingFallback(ref: RefObject<HTMLTextAreaElement | null>, value: string, { width = false }: { width?: boolean } = {}): void {
   const seen = useRef<{
     element: HTMLTextAreaElement | null;
     value: string | null;
@@ -32,10 +35,10 @@ export function useFieldSizingFallback(ref: RefObject<HTMLTextAreaElement | null
       held.observer = null;
       held.element = element;
       held.active = element !== null && !sizesToContent(element);
-      if (element !== null && held.active) held.observer = watchWidth(element);
+      if (element !== null && held.active) held.observer = watchWidth(element, width);
     }
     held.value = value;
-    if (element !== null && held.active) fitToContent(element);
+    if (element !== null && held.active) fitToContent(element, width);
   });
 
   // 卸掉时断开，并把记着的节点清掉：dev 的 StrictMode 先卸一次再挂（上面那个 effect 再跑一遍），只断不清的话它以为节点没换，观察器从此是
@@ -56,22 +59,51 @@ export function sizesToContent(element: HTMLElement): boolean {
   return getComputedStyle(element).getPropertyValue("field-sizing") === "content";
 }
 
-/** 宽度一变就重写高度（折行跟着宽度变）。只看宽度：写高度本身也会触发它，那一下宽度没变，不再写。 */
-function watchWidth(element: HTMLTextAreaElement): ResizeObserver | null {
+/**
+ * 宽度一变就重写高度（折行跟着宽度变）。只看宽度：写高度本身也会触发它，那一下宽度没变，不再写。跟着字写宽的那一种（`fitWidth`）：
+ * 写宽那一下也会派一次，再量一遍还是那个宽，不会来回。
+ */
+function watchWidth(element: HTMLTextAreaElement, fitWidth: boolean): ResizeObserver | null {
   if (typeof ResizeObserver === "undefined") return null;
   let width = element.clientWidth;
   const observer = new ResizeObserver(() => {
     if (element.clientWidth === width) return;
     width = element.clientWidth;
-    fitToContent(element);
+    fitToContent(element, fitWidth);
   });
   observer.observe(element);
   return observer;
 }
 
-function fitToContent(element: HTMLTextAreaElement): void {
+function fitToContent(element: HTMLTextAreaElement, fitWidth: boolean): void {
+  if (fitWidth) fitWidthToText(element);
   const held = element.style.height;
   element.style.height = "auto";
   const height = element.scrollHeight;
   element.style.height = height > 0 ? `${height}px` : held;
+}
+
+/**
+ * 光标那一道要的宽：只给字那么宽的话，最后一个字被挤到第二行（Firefox 109、Chromium 压成 `fixed` 都量过，10-21）。认 `field-sizing` 的
+ * Chromium 自己也是多留这 2px（同一个标题量出来宽 117，字 115）。
+ */
+const CARET = 2;
+
+/**
+ * 写宽：不折行时字有多宽——临时 `white-space: pre`、宽压成 0，量 `scrollWidth`，再写回去（加光标那一道）。同一拍里改了又改回，浏览器
+ * 只排版不画。空的时候量不到占位字（Firefox 109 量出来是 0），按占位字有几个字给几个 `em`（占位是「新节点」，三个汉字一个字一 em）。
+ * 没排版（`scrollHeight` 为 0，藏着、jsdom）就不写。
+ */
+function fitWidthToText(element: HTMLTextAreaElement): void {
+  if (element.scrollHeight === 0) return;
+  if (element.value === "") {
+    element.style.width = `calc(${[...element.placeholder].length}em + ${CARET}px)`;
+    return;
+  }
+  const held = { whiteSpace: element.style.whiteSpace, width: element.style.width };
+  element.style.whiteSpace = "pre";
+  element.style.width = "0px";
+  const text = element.scrollWidth;
+  element.style.whiteSpace = held.whiteSpace;
+  element.style.width = text > 0 ? `${text + CARET}px` : held.width;
 }

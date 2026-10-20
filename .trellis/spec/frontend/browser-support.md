@@ -24,7 +24,7 @@
 | 特性 | 全球 | 不认的浏览器里会怎样 | 兜底在哪 | e2e |
 |---|---|---|---|---|
 | `text-indent: … each-line`（正文首行缩进） | ~88%（Chrome 146、Firefox 121 起） | 整条声明丢掉，设几字都不缩进 | `PlainTextManuscript.tsx`：`supportsEachLineIndent` → 每段开头一个不含字、高 0 的行内占位（`paragraphIndentStyle`），diff 视图同一份 | `browser-fallbacks.spec.ts`「首行缩进 2 字」两遍；`inline-edit-proposal.spec.ts`「正文那一条」兜底下再跑一遍 |
-| `field-sizing: content`（大纲节点标题那一格） | ~87%（Firefox 152、Safari 26.2 起） | 停在 `rows={1}` 一行高、`overflow-hidden`，长标题只露第一行 | `fieldSizingFallback.ts`：读算出来的 `field-sizing` 不是 `content` 就按 `scrollHeight` 写高度，宽度变了重写 | `browser-fallbacks.spec.ts`「大纲节点标题」（注入样式压成 `fixed`） |
+| `field-sizing: content`（大纲节点标题那一格） | ~87%（Firefox 152、Safari 26.2 起） | 停在 `rows={1}` 一行高、`overflow-hidden`，长标题只露第一行；停在 `cols` 那 20 个字宽，短标题把后面的小标签挤到下一行（10-21 标题先排之后） | `fieldSizingFallback.ts`：读算出来的 `field-sizing` 不是 `content` 就先写宽（`width: true`：`white-space: pre` 下量 `scrollWidth` + 光标 2px，空的按占位字给 em）、再按 `scrollHeight` 写高度，宽度变了重写 | `browser-fallbacks.spec.ts`「大纲节点标题」、`outline-title-first.spec.ts`「不认 field-sizing」（都是注入样式压成 `fixed`） |
 | `scrollend`（对话里跳轮次之后的落点校正） | ~90%（Safari 26.2 起） | 只有「回到前台」那一下校正 | `JumpRail.tsx` 的 `useRoundJumps`：没有 `onscrollend` 时滚动停 `SCROLL_IDLE_MS` 当停下，走同一个 `settle` | `browser-fallbacks.spec.ts`「跳到第 8 轮」两遍 |
 
 首行缩进那个占位的形状是在真 Chromium 151、真 Firefox 109 里几种做法并排试出来的（`PlainTextManuscript.tsx` 的 `paragraphIndentStyle`

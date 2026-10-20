@@ -336,8 +336,8 @@ test("大纲节点标题：不认 field-sizing 时（注入样式压成 fixed）
   now = await titleBox(page, "2");
   expect(now.scrollHeight).toBeLessThanOrEqual(now.clientHeight);
 
-  // 那一格变窄（窗口缩到 760：标题那一格从 250 来宽窄到 117——宽一点的窗口里它不跟着变，两枚小签占着位置）：折的行多了，框跟着长、
-  // 照样整条看得见（字没变，靠 `ResizeObserver` 看着宽度重写）。
+  // 那一格变窄（窗口缩到 760，大纲那一格跟着窄；长标题占满编号后面一整行，作者 10-21「标题先占满第一行」——~~标题那一格从 250 来宽
+  // 窄到 117，宽一点的窗口里它不跟着变，两枚小签占着位置~~）：折的行多了，框跟着长、照样整条看得见（字没变，靠 `ResizeObserver` 看着宽度重写）。
   const before = now.clientHeight;
   const wide = await titleField(page, "2").evaluate((node) => node.clientWidth);
   await page.setViewportSize({ width: 760, height: 900 });

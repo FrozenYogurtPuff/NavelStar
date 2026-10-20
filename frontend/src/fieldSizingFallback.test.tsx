@@ -61,33 +61,77 @@ afterEach(() => {
   vi.restoreAllMocks();
   Reflect.deleteProperty(HTMLTextAreaElement.prototype, "clientWidth");
   Reflect.deleteProperty(HTMLTextAreaElement.prototype, "scrollHeight");
+  Reflect.deleteProperty(HTMLTextAreaElement.prototype, "scrollWidth");
 });
 
-function Title({ value }: { value: string }) {
+function Title({ value, width = false }: { value: string; width?: boolean }) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  useFieldSizingFallback(ref, value);
-  return <textarea aria-label="标题" ref={ref} rows={1} value={value} readOnly />;
+  useFieldSizingFallback(ref, value, { width });
+  return <textarea aria-label="标题" ref={ref} rows={1} value={value} placeholder="新节点" readOnly />;
+}
+
+/** 「认 field-sizing」：算出来那一项回 `content`。 */
+function sizesToContentEverywhere() {
+  const real = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+    const style = real(element, pseudo);
+    return new Proxy(style, {
+      get: (target, key) =>
+        key === "getPropertyValue"
+          ? (name: string) => (name === "field-sizing" ? "content" : target.getPropertyValue(name))
+          : Reflect.get(target, key, target),
+    });
+  });
+}
+
+/** 字不折行时多宽（`white-space: pre` 时量 `scrollWidth`）：一个字 12。平常折着行，`scrollWidth` 就是那一格的宽。 */
+function stubTextWidth() {
+  Object.defineProperty(HTMLTextAreaElement.prototype, "scrollWidth", {
+    configurable: true,
+    get(this: HTMLTextAreaElement) {
+      return this.style.whiteSpace === "pre" ? this.value.length * CHAR : width;
+    },
+  });
 }
 
 const field = () => screen.getByRole("textbox", { name: "标题" }) as HTMLTextAreaElement;
 
 describe("field-sizing 的兜底", () => {
-  it("认 field-sizing（算出来是 content）：一笔高度都不写，也不挂观察器", () => {
-    const real = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
-      const style = real(element, pseudo);
-      return new Proxy(style, {
-        get: (target, key) =>
-          key === "getPropertyValue"
-            ? (name: string) => (name === "field-sizing" ? "content" : target.getPropertyValue(name))
-            : Reflect.get(target, key, target),
-      });
-    });
+  it("认 field-sizing（算出来是 content）：一笔高度都不写，也不挂观察器；要跟着字写宽的那一种也一笔宽都不写", () => {
+    sizesToContentEverywhere();
+    stubTextWidth();
     const { rerender } = render(<Title value={"长".repeat(60)} />);
     expect(field().style.height).toBe("");
     rerender(<Title value={"长".repeat(90)} />);
     expect(field().style.height).toBe("");
     expect(observers.size).toBe(0);
+    const wide = render(<Title value="当众揭穿" width />);
+    expect(wide.container.querySelector("textarea")!.getAttribute("style")).toBeNull();
+  });
+
+  it("宽也跟着字（`width`，大纲节点标题，作者 10-21「标题先占满第一行」）：不认时先写宽（不折行的字宽 + 光标那 2px），再按新的宽写高；字变了重写；空的按占位字给 em", () => {
+    stubTextWidth();
+    const { rerender } = render(<Title value="当众揭穿" width />);
+    // 4 字 × 12 + 光标 2：一行。量的时候临时挂的 `white-space: pre` 还原了。
+    expect(field().style.width).toBe(`${4 * CHAR + 2}px`);
+    expect(field().style.whiteSpace).toBe("");
+    expect(field().style.height).toBe(`${LINE}px`);
+    rerender(<Title value={"长".repeat(10)} width />);
+    expect(field().style.width).toBe(`${10 * CHAR + 2}px`);
+    // 空的：量不到占位字（Firefox 109 量出来是 0），「新节点」三个字给三个 em。
+    rerender(<Title value="" width />);
+    expect(field().style.width).toBe("calc(3em + 2px)");
+    // 不要宽的那一种（默认）：只写高。
+    render(<Title value="当众揭穿" />);
+    expect(screen.getAllByRole("textbox", { name: "标题" })[1].style.width).toBe("");
+  });
+
+  it("宽也跟着字：没排版（`scrollHeight` 为 0，藏着）就一笔都不写", () => {
+    stubTextWidth();
+    Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", { configurable: true, get: () => 0 });
+    render(<Title value="当众揭穿" width />);
+    expect(field().style.width).toBe("");
+    expect(field().style.height).toBe("");
   });
 
   it("不认：挂上就按字高写高度；字变了重写；那一格变窄（观察器派一次）重写；宽度没变的那一次不写", () => {

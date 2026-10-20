@@ -104,7 +104,27 @@ const NUMBER_TONE = ["font-semibold text-[#a3907c]", "text-[#b0a091]", "text-[#b
 const BULLET_SIZE = [8, 7, 6, 6];
 const toneAt = <T,>(list: readonly T[], depth: number): T => list[Math.min(depth, list.length - 1)];
 
-const isMod = (event: KeyboardEvent) => event.metaKey || event.ctrlKey;
+/*
+  节点那一行编号后面那一截：**标题先排，小标签跟在后面、靠右**（作者 10-21：「故事线节点的标题应该占满第一行，仅在确保第一行能放下的情况下，
+  右侧再显示tag标签。tag标签显示不完的话，可以在第二行、第三行继续右对齐显示标签进行接续。节点标题超过一行的话，折行到第二行。」）。
+  那一截是一个折行的 flex（`HEAD_ROW`），标题第一个、小标签一枚一枚跟在后面：
+
+  - 标题那一格就是字那么宽（`TITLE_CELL`：`max-w-full` 夹住、`shrink-0` 不被挤）：比一行短，它自己那么宽，第一行剩下的地方给小标签；比一行长，
+    它占满一整行、自己折到第二行、第三行，小标签全排到它下面一行起。
+  - 小标签一枚一枚是这一截的格子：第一行放得下的跟在标题后面，放不下的一枚一枚折到下一行（不是整组一起折）。整截 `justify-end`：小标签每一行都
+    靠右；标题 `mr-auto` 吃掉第一行中间那段空，自己留在左边。
+  - 每一枚上下各 3px（`TAG_SLOT`）：一枚连上下一共 24px，同标题一行高——第一行和标题对在同一行（照旧是在标题那一行里居中），折下去的每一行
+    也是这个行距。
+
+  ~~标题 `flex-1`，后面几组小标签 `shrink-0`、各自最多四成（`max-w-[40%]`）/ 四成多一点（`max-w-[46%]`）~~：小标签一多，标题只剩一成多宽，
+  一个标题折成五行（作者 10-21 的截图）。整组的那两个上限跟着整组一起拆了，每一枚自己的上限（任意值那一枚 9 个字宽）、截断、悬停看全照旧；
+  时间、对应正文那两枚自己没有上限，最宽一整行，再长截断加省略号。
+*/
+const HEAD_ROW = "flex min-w-0 flex-1 flex-wrap items-start justify-end gap-x-1.5";
+const TITLE_CELL = "mr-auto min-w-0 max-w-full shrink-0";
+const TAG_SLOT = "my-[3px] max-w-full";
+
+const isMod =(event: KeyboardEvent) => event.metaKey || event.ctrlKey;
 
 /** 一行文字在不在第一行 / 最后一行：标题一般就一行，折了行时 ↑↓ 先在框里走，走到头再跳行。 */
 function caretOnEdgeLine(field: HTMLTextAreaElement, edge: "first" | "last"): boolean {
@@ -188,7 +208,7 @@ const CASCADE_TONE = `${DIFF_SIDE.removed} bg-[#f6e0e0]/45`;
 
 /** 行尾那一句短话（「要删掉」「挪走」「改动」），样子同原来节点树那一行。 */
 function LiveLabel({ text }: { text: string }) {
-  return <span data-live-label="" className="shrink-0 self-center rounded bg-white/70 px-1.5 text-[11px] leading-[18px] text-[#7c6f63]">{text}</span>;
+  return <span data-live-label="" className={`${TAG_SLOT} shrink-0 self-center rounded bg-white/70 px-1.5 text-[11px] leading-[18px] text-[#7c6f63]`}>{text}</span>;
 }
 
 /**
@@ -226,20 +246,24 @@ function OutlineGhost({
         data-live-current={ghost.faint ? undefined : ""}
         data-live-selected={selected ? "" : undefined}
         data-depth={depth}
-        className="flex min-w-0 flex-1 items-center"
+        className="flex min-w-0 flex-1 items-start"
       >
         <span aria-hidden="true" className="w-4 shrink-0" />
         <span aria-hidden="true" data-ghost-bullet="" className="grid h-7 w-[18px] shrink-0 place-items-center">
           <span className="block h-[9px] w-[9px] rounded-full border-[1.5px] border-[#3f8a58]" />
         </span>
-        <span className="ml-1.5 min-w-0 flex-1 truncate py-0.5 text-[14.5px] leading-6">{ghost.title || "未命名节点"}</span>
-        {/* 新添的那一个带的字段值（C2 B 步）：同真行那一排小标签（`NodeFieldTags`），紧跟在标题后面，最多占四成。 */}
-        {ghost.values !== undefined && (
-          <NodeFieldTags fields={fields} values={ghost.values} className="max-w-[40%] shrink-0 overflow-hidden pr-1.5" />
-        )}
-        {/* 挪来的那一个带着整棵子树一起来（`movePlanNode` 连子树挪）：说一句带了几个，不在这一处一行一行摆出来。 */}
-        {ghost.moved && below > 0 && <span className="shrink-0 pr-1.5 text-[12px] leading-[18px] opacity-80">连同 {below} 个子节点</span>}
-        <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]">{ghost.moved ? "挪到这里" : "提议新增"}</span>
+        {/*
+          同真行那一截（`HEAD_ROW`，作者 10-21）：标题先排、长了折行，小标签跟在后面靠右、放不下一枚一枚往下折。~~标题 `flex-1 truncate`
+          截成一行、字段小标签最多占四成~~。
+        */}
+        <span data-ghost-head="" className={`ml-1.5 py-0.5 ${HEAD_ROW}`}>
+          <span className={`${TITLE_CELL} whitespace-pre-wrap break-words text-[14.5px] leading-6`}>{ghost.title || "未命名节点"}</span>
+          {/* 新添的那一个带的字段值（C2 B 步）：同真行那一排小标签（`NodeFieldTags`），紧跟在标题后面。 */}
+          {ghost.values !== undefined && <NodeFieldTags fields={fields} values={ghost.values} spread tagClassName={TAG_SLOT} />}
+          {/* 挪来的那一个带着整棵子树一起来（`movePlanNode` 连子树挪）：说一句带了几个，不在这一处一行一行摆出来。 */}
+          {ghost.moved && below > 0 && <span className={`${TAG_SLOT} shrink-0 text-[12px] leading-[18px] opacity-80`}>连同 {below} 个子节点</span>}
+          <span className={`${TAG_SLOT} shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]`}>{ghost.moved ? "挪到这里" : "提议新增"}</span>
+        </span>
       </span>
     </LiveHit>
   );
@@ -349,7 +373,8 @@ function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: s
 function MoveTag({ text, faint }: { text: string; faint: boolean }) {
   return (
     // 「去哪」只在对照里说得通（`DIFF_SIDE.pair`）：显示新版时原位那一行整个不画，显示旧版时它就是一行原样的节点。
-    <LiveHit className={DIFF_SIDE.pair}>
+    // 外面那一层（`LiveHit`）是标题后面那一截里的一格（`TAG_SLOT`）；`flex` 让里面那枚就是自己那么高，不被行高撑高。
+    <LiveHit className={`${DIFF_SIDE.pair} flex ${TAG_SLOT}`}>
       <span
         data-live-move-tag=""
         className={`inline-block shrink-0 self-center rounded px-1.5 text-[11.5px] leading-[18px] ${
@@ -363,9 +388,9 @@ function MoveTag({ text, faint }: { text: string; faint: boolean }) {
 }
 
 /** 时间那枚小签在 live 里的样子（改时间，`plan.node.fields`）：旧的划掉（红）、新的绿；清掉就只有旧的划掉，新添就只有新的。 */
-function LiveTimeTag({ change }: { change: { before: string; after: string } }) {
+function LiveTimeTag({ change, className }: { change: { before: string; after: string }; className: string }) {
   return (
-    <span className={`${TIME_TAG} text-[11.5px] leading-[18px]`}>
+    <span className={`${TIME_TAG} text-[11.5px] leading-[18px] ${className}`}>
       <Glyph name="clock" className="text-[10px]" />
       <LiveHit>
         <span data-live-time="">
@@ -386,10 +411,10 @@ function LiveTimeTag({ change }: { change: { before: string; after: string } }) 
   );
 }
 
-/** 对应正文那枚小签在 live 里的样子：改之前那一串划掉（红），→，改之后那一串（绿）。不截断——要看清改成了什么。 */
-function LiveRefsTag({ change }: { change: { before: string; after: string } }) {
+/** 对应正文那枚小签在 live 里的样子：改之前那一串划掉（红），→，改之后那一串（绿）。不截断——要看清改成了什么（长过一行就在这一枚里折行）。 */
+function LiveRefsTag({ change, className }: { change: { before: string; after: string }; className: string }) {
   return (
-    <span className={`${REFS_TAG} whitespace-normal py-0.5 text-[11.5px] leading-[18px]`}>
+    <span className={`${REFS_TAG} whitespace-normal py-0.5 text-[11.5px] leading-[18px] ${className}`}>
       <Glyph name="file" className="shrink-0 text-[10px]" />
       <LiveHit>
         <span data-live-refs-line="">
@@ -427,7 +452,8 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
     折行后只露第一行——那时用 JS 按 `scrollHeight` 写高度（`useFieldSizingFallback`，认的浏览器里什么都不做）。
   */
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
-  useFieldSizingFallback(titleRef, node.title);
+  // 宽也跟着字（`width`）：标题先排，那一格就是字那么宽（`TITLE_CELL`）；不认的浏览器里不写宽，它停在 20 个字宽，短标题把小标签挤到下一行。
+  useFieldSizingFallback(titleRef, node.title, { width: true });
   /*
     挪走（作者 10-07，spec「live」）：原来那一行留着、**压淡**，挂一枚小签说去哪（`MoveTag`：「将挪到 ‹线名› · ‹上级› 下」）。~~罩红、
     标题划线、说「挪走」~~——那是删除的样子，挪走的东西一个字没丢，只是换了地方。它底下那一整棵跟着一起挪，跟着一起压淡（不淡红）。
@@ -544,79 +570,72 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
         </span>
         <div className="ml-1.5 min-w-0 flex-1 py-0.5">
           {/*
-            时间、对应正文那两枚小签平时排在标题右边（最多占四成多一点，长了截断、悬停看全）。大纲窄过 520（换到右边那一格、拖窄了，
-            `paneFit.ts`；两枚常见的小签要两百来宽，四成多一点在这个宽度以下就不够了）右边放不下，它们折到标题底下自己一行，不截断。
+            编号照旧在最左；编号后面那一截标题先排、小标签跟在后面靠右（`HEAD_ROW`，作者 10-21）。~~大纲窄过 520（`@max-[520px]/outline`）时
+            两组小签折到标题底下自己一行；对应正文画「旧 → 新」时也整组折下去~~：新的排法本来就一枚一枚往下折、每一行靠右，那一档和那一种
+            用不着另说，并进来了。
           */}
-          <div className={`flex min-w-0 items-start gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0.5 ${refsLive ? "flex-wrap gap-y-0.5" : ""}`}>
+          <div className="flex min-w-0 items-start gap-2">
             <span className={`shrink-0 pt-px text-[12px] leading-6 tabular-nums ${toneAt(NUMBER_TONE, depth)} ${fade}`}>{number}</span>
-            {titleDiff !== undefined || removing ? (
-              /*
-                改标题：标题那一格原地画逐字 diff（红删绿增）；要删掉 / 挪走：标题划一道（`LiveName`，同原来节点树那一行）。都不是框——画着
-                影子时本来就打不进字，而且 textarea 里的字划不了线（Chrome 不给输入框的内容画 text-decoration，只挂类名是假的）。
-              */
-              <div data-live-title="" className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-6 ${toneAt(TITLE_TONE, depth)}`}>
-                <LiveName mark={mark} title={node.title} />
-              </div>
-            ) : (
-            <textarea
-              ref={(element) => {
-                titleRef.current = element;
-                ctx.register(node.id, "title", element);
-              }}
-              aria-label={`${number} 标题`}
-              rows={1}
-              value={node.title}
-              placeholder="新节点"
-              spellCheck={false}
-              readOnly={ctx.locked}
-              onFocus={() => ctx.select(node.id)}
-              onBlur={ctx.endTyping}
-              onChange={(event) => ctx.onTitleChange(node.id, event.target.value)}
-              onKeyDown={(event) => ctx.onTitleKey(row, event)}
-              className={`min-w-0 flex-1 resize-none overflow-hidden bg-transparent leading-6 outline-none [field-sizing:content] placeholder:font-normal placeholder:text-[#c7bbae] ${toneAt(TITLE_TONE, depth)} ${fade}`}
-            />
-            )}
-            {/*
-              字段小标签（C2 B 步）：单选 / 多选的值一个选项一枚、任意值一枚淡色短签，紧跟在标题后面（作者看过的 `[↘] [铺垫]`）。最多占四成，
-              放不下的截掉（悬停看全）；大纲窄过 520 折到标题底下自己一行，同时间、对应正文那两枚。
-            */}
-            <NodeFieldTags
-              fields={ctx.lineFields(node.lineId)}
-              values={node.fieldValues}
-              change={fieldsChange}
-              className={`max-w-[40%] shrink-0 overflow-hidden pt-[3px] @max-[520px]/outline:max-w-full @max-[520px]/outline:basis-full @max-[520px]/outline:flex-wrap @max-[520px]/outline:pt-0 ${fade}`}
-            />
-            {label !== undefined && <LiveLabel text={label} />}
-            {move !== null && <MoveTag text={moveTagText(ctx.work, node, move.to)} faint={move.faint} />}
-            {(time !== null || refs !== null || refsLive || timeLive) && (
-              <span
-                className={`flex max-w-[46%] shrink-0 items-center gap-1.5 pt-[3px] @max-[520px]/outline:max-w-full @max-[520px]/outline:basis-full @max-[520px]/outline:flex-wrap @max-[520px]/outline:pt-0 ${
-                  // 对应正文在画「旧 → 新」：两枚小签折到标题底下自己一行，不截断。
-                  refsLive ? "max-w-full basis-full flex-wrap pt-0" : ""
-                } ${fade}`}
-              >
-                {timeLive && timeDiff !== undefined && <LiveTimeTag change={timeDiff} />}
-                {time !== null && (
-                  <span
-                    title={time.derived ? `对应时间（取自子节点）：${time.text}` : `对应时间：${time.text}`}
-                    className={`${TIME_TAG} text-[11.5px] leading-[18px] ${time.derived ? DERIVED : ""}`}
-                  >
-                    <Glyph name="clock" className="text-[10px]" />
-                    <span className="truncate">{time.text}</span>
-                  </span>
-                )}
-                {refs !== null && (
-                  <span
-                    title={refs.derived ? `对应正文（取自子节点）：${refs.full}` : `对应正文：${refs.full}`}
-                    className={`${REFS_TAG} text-[11.5px] leading-[18px] ${refs.derived ? DERIVED : ""}`}
-                  >
-                    <Glyph name="file" className="text-[10px]" />
-                    <span className="truncate">{refs.text}</span>
-                  </span>
-                )}
-                {refsLive && refsChange !== null && <LiveRefsTag change={refsChange} />}
-              </span>
-            )}
+            <div data-outline-head={node.id} className={HEAD_ROW}>
+              {titleDiff !== undefined || removing ? (
+                /*
+                  改标题：标题那一格原地画逐字 diff（红删绿增）；要删掉 / 挪走：标题划一道（`LiveName`，同原来节点树那一行）。都不是框——画着
+                  影子时本来就打不进字，而且 textarea 里的字划不了线（Chrome 不给输入框的内容画 text-decoration，只挂类名是假的）。也是字那么宽
+                  （`TITLE_CELL`），同框的排法。
+                */
+                <div data-live-title="" className={`${TITLE_CELL} whitespace-pre-wrap break-words leading-6 ${toneAt(TITLE_TONE, depth)}`}>
+                  <LiveName mark={mark} title={node.title} />
+                </div>
+              ) : (
+                <textarea
+                  ref={(element) => {
+                    titleRef.current = element;
+                    ctx.register(node.id, "title", element);
+                  }}
+                  aria-label={`${number} 标题`}
+                  rows={1}
+                  value={node.title}
+                  placeholder="新节点"
+                  spellCheck={false}
+                  readOnly={ctx.locked}
+                  onFocus={() => ctx.select(node.id)}
+                  onBlur={ctx.endTyping}
+                  onChange={(event) => ctx.onTitleChange(node.id, event.target.value)}
+                  onKeyDown={(event) => ctx.onTitleKey(row, event)}
+                  className={`${TITLE_CELL} resize-none overflow-hidden bg-transparent leading-6 outline-none [field-sizing:content] placeholder:font-normal placeholder:text-[#c7bbae] ${toneAt(TITLE_TONE, depth)} ${fade}`}
+                />
+              )}
+              {/*
+                小标签，先后照旧：字段小标签 → live 那几枚（「改动」「要删掉」、挪去哪）→ 时间 → 对应正文。每一枚自己是这一截的一格（`TAG_SLOT`），
+                ~~两组各包一层（字段小标签那一组、时间 + 对应正文那一组）~~：包着就只能整组一起折。压淡（`fade`）挂在每一枚上。
+
+                字段小标签（C2 B 步）：单选 / 多选的值一个选项一枚、任意值一枚淡色短签，紧跟在标题后面（作者看过的 `[↘] [铺垫]`）；任意值那一枚
+                长了截掉（悬停看全）。
+              */}
+              <NodeFieldTags fields={ctx.lineFields(node.lineId)} values={node.fieldValues} change={fieldsChange} spread tagClassName={`${TAG_SLOT} ${fade}`} />
+              {label !== undefined && <LiveLabel text={label} />}
+              {move !== null && <MoveTag text={moveTagText(ctx.work, node, move.to)} faint={move.faint} />}
+              {timeLive && timeDiff !== undefined && <LiveTimeTag change={timeDiff} className={`${TAG_SLOT} ${fade}`} />}
+              {time !== null && (
+                <span
+                  title={time.derived ? `对应时间（取自子节点）：${time.text}` : `对应时间：${time.text}`}
+                  className={`${TIME_TAG} ${TAG_SLOT} text-[11.5px] leading-[18px] ${time.derived ? DERIVED : ""} ${fade}`}
+                >
+                  <Glyph name="clock" className="text-[10px]" />
+                  <span className="truncate">{time.text}</span>
+                </span>
+              )}
+              {refs !== null && (
+                <span
+                  title={refs.derived ? `对应正文（取自子节点）：${refs.full}` : `对应正文：${refs.full}`}
+                  className={`${REFS_TAG} ${TAG_SLOT} text-[11.5px] leading-[18px] ${refs.derived ? DERIVED : ""} ${fade}`}
+                >
+                  <Glyph name="file" className="text-[10px]" />
+                  <span className="truncate">{refs.text}</span>
+                </span>
+              )}
+              {refsLive && refsChange !== null && <LiveRefsTag change={refsChange} className={`${TAG_SLOT} ${fade}`} />}
+            </div>
           </div>
           {editingSummary ? (
             <textarea
