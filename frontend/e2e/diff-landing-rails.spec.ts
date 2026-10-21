@@ -251,7 +251,8 @@ test("时间轴（删一个时刻）：作者停在清单的下面一截，点�
   await proposeToolRounds(world, { threadId: "e2e-rails-time-remove", chapterId: "c3", rounds: [[TIME_REMOVE]] });
   const sidebar = await openRound(page);
   await planPane(page, "时间轴");
-  const list = page.locator('[data-row-id="t0"]').locator("xpath=..");
+  // 锁定（作者 10-21）起每一行和它旁边那颗锁包在一层里，清单那一层是 `data-row-id` 的上上一层。~~`xpath=..`~~。
+  const list = page.locator('[data-row-id="t0"]').locator("xpath=../..");
   const row = page.locator('[data-row-id="t0"] button').first();
   await scrollAllToBottom(page);
   const before = await scrollOf(list);
