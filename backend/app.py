@@ -99,6 +99,7 @@ from .history import (
     RequestableHistorySource,
     SummaryStatus,
     before_apply,
+    before_auto,
     before_import,
     before_restore,
     before_revert,
@@ -981,6 +982,82 @@ class AgentRoundMeta(ResponseModel):
     ended: Literal["stopped", "failed"] | None
 
 
+class AgentRoundAuto(ResponseModel):
+    """这一轮是自动模式替作者发的（`forwardedProps.auto`，作者 10-21）：第几次自动跑（`runId`，前端起的）的第几步（从 1 起）。"""
+
+    run_id: str
+    step: int
+
+
+class AutoStepDecision(ResponseModel):
+    """替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。"""
+
+    item_id: str
+    decision: Literal["adopt", "reject"]
+
+
+class AutoStepDropped(ResponseModel):
+    """替身拍了、后端滤掉的一条：不在这条对话的待处理清单里、锁着、拍板不认识、拍了两次。`why` 是给人看的一句。"""
+
+    item_id: str
+    why: str
+
+
+class AutoStepSay(ResponseModel):
+    """接下来作者说这一句：前端照作者发话那样发一轮（带 `forwardedProps.auto`），`chosenDirectionId` 不是 `null` 的照点方向那样带上。"""
+
+    kind: Literal["say"]
+    text: str
+    chosen_direction_id: str | None
+
+
+class AutoStepStop(ResponseModel):
+    """替身说停：做完了、连着没进展、要作者本人拿主意，或者没说话（「替身没说话」）。"""
+
+    kind: Literal["stop"]
+    reason: str
+
+
+class AutoStepError(ResponseModel):
+    """替身那一次调用出错：`code` / `message` 同「出错说人话」那几类（`run_errors`，认不出的两格都是 `null`），`detail` 是打过码的原文。"""
+
+    code: str | None
+    message: str | None
+    detail: str
+
+
+class AutoStepResponse(ResponseModel):
+    """`POST /agent/threads/{thread_id}/auto-step` 的回包：替身这一步拍板了什么、滤掉了什么、下一步。"""
+
+    run_id: str
+    step: int
+    decisions: list[AutoStepDecision]
+    dropped: list[AutoStepDropped]
+    next: Annotated[AutoStepSay | AutoStepStop, Field(discriminator="kind")]
+
+
+class AutoStepFailure(ResponseModel):
+    """替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`。不重试，前端停下、把这一句摆出来。"""
+
+    error: Literal["auto_step_failed"]
+    code: str | None
+    message: str | None
+    detail: str
+
+
+class AgentAutoStep(ResponseModel):
+    """读对话时挂在一轮后面的替身那一步（`collab.auto_step`）：成了的 `next` 有值、`error` 是 `null`；出错的反过来。"""
+
+    run_id: str
+    step: int
+    goal: str
+    decisions: list[AutoStepDecision]
+    dropped: list[AutoStepDropped]
+    next: Annotated[AutoStepSay | AutoStepStop, Field(discriminator="kind")] | None
+    error: AutoStepError | None
+    created_at: str
+
+
 class AgentRound(ResponseModel):
     id: str
     created_at: str
@@ -1001,6 +1078,9 @@ class AgentRound(ResponseModel):
     # 气泡上整行不画、模型那一格不画。
     usage: AgentRoundUsage | None
     model: AgentRoundModel | None
+    # 自动模式（作者 10-21）：这一轮是替作者发的那一格（作者自己发的是 `null`，气泡上「AI 自动」读它），和这一轮之后替身走的那几步。
+    auto: AgentRoundAuto | None
+    auto_steps: list[AgentAutoStep]
 
 
 class AgentThread(ResponseModel):
@@ -1032,6 +1112,22 @@ class AiDecisionMissBody(StrictRequest):
     """AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。"""
     itemId: str = Field(min_length=1)
     why: str = Field(min_length=1)
+
+
+class AutoStepBody(StrictRequest):
+    """替作者走下一步（自动模式，作者 10-21）：目标、这一次自动跑的 id、这一步是第几步（从 1 起）、最多几步（`null` 不限）、开跑那一刻选择器上的
+    模型（同 `forwardedProps.agentChoice`，`null` / 不带读设置）。后端只收这几样，对话里说过什么、还待处理什么，自己从协作记录里读。"""
+    goal: str = Field(min_length=1, max_length=4000)
+    runId: str = Field(min_length=1, max_length=_agent.AUTO_RUN_ID_LIMIT)
+    step: int = Field(ge=1, strict=True)
+    maxSteps: int | None = Field(default=None, ge=1, strict=True)
+    agentChoice: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def goal_is_not_blank(self) -> AutoStepBody:
+        if not self.goal.strip():
+            raise ValueError("goal must not be blank")
+        return self
 
 
 class PackageGenerationConflict(Exception):
@@ -1816,6 +1912,39 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         selected = selected_package(package)
         return {"accepted": report_miss(str(selected), thread_id, call_id, body.itemId, body.why)}
 
+    # 自动模式（作者 10-21）：每一轮正常收尾，前端来问「替作者走下一步」——还待处理的那几条怎么拍板、接下来作者说什么或停下（`auto_step`）。
+    # 只问一次模型、不循环、不重试。没有这条对话 404；模型没配好 503（同 `/agent/chat`）；替身那一次出错 502 `auto_step_failed`。
+    @app.post(
+        "/agent/threads/{thread_id}/auto-step", response_model=None,
+        responses={200: {"model": AutoStepResponse}, 502: {"model": AutoStepFailure}},
+    )
+    async def post_auto_step(thread_id: str, body: AutoStepBody, package: str | None = None) -> Any:
+        from fastapi.responses import JSONResponse
+
+        from .auto_step import (
+            AutoStepFailed,
+            AutoStepModelMissing,
+            AutoStepThreadMissing,
+            run_auto_step,
+        )
+        selected = selected_package(package)
+        package_db_path(selected)
+        choice: dict[str, Any] | None = None
+        if body.agentChoice is not None:
+            try:
+                choice = _agent._agent_choice(json.dumps({"forwardedProps": {"agentChoice": body.agentChoice}}).encode())
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc).replace("forwardedProps.", "")) from exc
+        try:
+            return await run_auto_step(str(selected), thread_id, goal=body.goal.strip(), run_id=body.runId, step=body.step,
+                                       max_steps=body.maxSteps, choice=choice)
+        except AutoStepThreadMissing as exc:
+            raise HTTPException(status_code=404, detail="thread not found") from exc
+        except AutoStepModelMissing as exc:
+            return JSONResponse(status_code=503, content={"error": exc.error, "detail": exc.detail})
+        except AutoStepFailed as exc:
+            return JSONResponse(status_code=502, content={"error": "auto_step_failed", **exc.failure})
+
     # 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）。只动协作库：已采纳进书里的改动留在书里；规矩写在
     # `collab.delete_round` 上头。不在 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是给作者看的那句话。
     @app.delete(
@@ -1917,6 +2046,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return before_import(pkg)
         if body.source == "before-restore":
             return before_restore(pkg)
+        if body.source == "before-auto":
+            return before_auto(pkg)
         if body.source == "before-revert":
             return before_revert(pkg, body.itemIds or ())
         if body.label is None:

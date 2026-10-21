@@ -18,6 +18,7 @@ from backend.history import (
     SOURCES,
     InvalidSnapshotError,
     before_apply,
+    before_auto,
     before_delete_folder,
     before_import,
     before_restore,
@@ -212,7 +213,7 @@ def test_manual_history_requires_non_empty_label(tmp_path: Path) -> None:
 def test_automatic_history_sources_reject_client_labels(tmp_path: Path) -> None:
     path = package(tmp_path)
     client = TestClient(create_app(path))
-    for source in ("before-apply", "before-import", "before-restore", "before-revert"):
+    for source in ("before-apply", "before-import", "before-restore", "before-revert", "before-auto"):
         response = client.post("/history", json={"source": source, "label": "自编"})
         assert response.status_code == 422
 
@@ -402,6 +403,8 @@ def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
         "before-restore": (lambda: before_restore(path), "还原前"),
         "before-revert": (lambda: before_revert(path), "撤回变更前"),
         "before-delete": (lambda: before_delete_folder(path, "人物"), "删除文件夹「人物」前"),
+        # 自动模式开跑之前那一份（作者 10-21）。
+        "before-auto": (lambda: before_auto(path), "自动模式开始前"),
     }
     assert set(expected) == set(AUTOMATIC_SOURCES)
     for source, (create, label) in expected.items():

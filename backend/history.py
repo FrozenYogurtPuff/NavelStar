@@ -39,14 +39,15 @@ from .storage import (
 )
 from .text_metrics import manuscript_character_count
 
-RequestableHistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "before-revert", "session"]
+RequestableHistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "before-revert", "session", "before-auto"]
 # 「删除……前」那一份只由删的那条路自己打（`before_delete_folder`：标签里带着删的是哪个文件夹），`POST /history` 造不出来。
 HistorySource = Literal[RequestableHistorySource, "before-delete"]
 HISTORY_DIRNAME = "history"
 INDEX_FILENAME = "index.sqlite3"
 SOURCES = set(get_args(HistorySource))
 AUTOMATIC_SOURCES = SOURCES - {"manual"}
-SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore", "before-revert"}
+# 「自动模式开始前」（作者 10-21 自动模式）：作者开自动模式、发出目标之前前端打的那一份，标签由这里出。
+SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore", "before-revert", "before-auto"}
 # 带得了 `itemIds`（这一次动的是哪几条提议）的那两种：名字里接上那几条的说法（`history_labels`）。
 ITEM_SOURCES = {"before-apply", "before-revert"}
 # 一次最多带几条 id、每个 id 最长多少：只是拿去查的，超出的请求直接 422，不去逐个查一大串。
@@ -756,6 +757,14 @@ def before_import(package: str | Path) -> dict[str, str]:
 
 def before_restore(package: str | Path) -> dict[str, Any]:
     return create_version(package, source="before-restore", label="还原前")
+
+
+BEFORE_AUTO_LABEL = "自动模式开始前"
+
+
+def before_auto(package: str | Path) -> dict[str, Any]:
+    """自动模式开跑之前那一份（作者 10-21）：自动那几轮替作者采纳了什么，回到这一份就都没了。"""
+    return create_version(package, source="before-auto", label=BEFORE_AUTO_LABEL)
 
 
 def before_revert(package: str | Path, item_ids: Sequence[str] = ()) -> dict[str, str]:

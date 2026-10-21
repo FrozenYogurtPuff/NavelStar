@@ -171,6 +171,24 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
           elapsed_ms INTEGER NOT NULL, first_token_ms INTEGER
         );
+        -- 这一轮是自动模式替作者发的（作者 10-21「ai回复的气泡颜色要与用户有所差异 并且注明是 AI 自动」）：请求里 `forwardedProps.auto`
+        -- 的那两格，`run_id` 是这一次自动跑的 id（前端起的），`step` 是第几步（从 1 起；第 0 步是作者自己写目标的那一轮，不带这一格）。
+        -- 作者自己发的轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_auto (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          run_id TEXT NOT NULL, step INTEGER NOT NULL
+        );
+        -- 自动模式里替身每走一步（`POST /agent/threads/{id}/auto-step`）的那一次：读的是哪一轮之后（`after_round_id`，那一刻这条对话最后
+        -- 一轮），拍板了哪几条（`decisions_json`）、滤掉了哪几条和为什么（`dropped_json`）、下一步说什么或为什么停（`next_json`）；
+        -- 替身那一次出错的，`next_json` 是 NULL、`error_json` 是 `{code, message, detail}`。读对话时挂在 `after_round_id` 那一轮上带回去。
+        CREATE TABLE IF NOT EXISTS auto_step (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          thread_id TEXT NOT NULL REFERENCES thread(id),
+          after_round_id TEXT NOT NULL REFERENCES round(id),
+          run_id TEXT NOT NULL, step INTEGER NOT NULL, goal TEXT NOT NULL,
+          decisions_json TEXT NOT NULL, dropped_json TEXT NOT NULL, next_json TEXT, error_json TEXT,
+          created_at TEXT NOT NULL
+        );
         """
     )
     conn.commit()
@@ -479,6 +497,10 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     "SELECT kind, target_id, label, choice FROM round_quote WHERE round_id=?", (row["id"],)
                 ).fetchone()
                 ended = conn.execute("SELECT ended FROM round_end WHERE round_id=?", (row["id"],)).fetchone()
+                auto = conn.execute("SELECT run_id, step FROM round_auto WHERE round_id=?", (row["id"],)).fetchone()
+                auto_steps = [_auto_step_view(step) for step in conn.execute(
+                    "SELECT * FROM auto_step WHERE after_round_id=? ORDER BY id", (row["id"],)
+                )]
                 segments, assistant_text_unavailable = _project_response(row["messages_json"])
                 if assistant_text_unavailable or (not segments and table_tools):
                     segments = [
@@ -516,6 +538,10 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     # 推不出来的（存档里一个用量、一个模型名都没有）是 `None`，气泡上不画。
                     "usage": usage,
                     "model": model,
+                    # 自动模式替作者发的这一轮：`{runId, step}`；作者自己发的是 `None`（气泡上「AI 自动」读它）。
+                    "auto": None if auto is None else {"runId": auto["run_id"], "step": auto["step"]},
+                    # 这一轮之后替身走的那几步（一般一次；前端只在一轮收尾后问一次）：拍板、滤掉、下一步 / 为什么停、出错。
+                    "autoSteps": auto_steps,
                 })
         except InvalidCollaborationHistoryError:
             raise
@@ -524,6 +550,43 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                 "协作历史无法读取；请保留作品包并联系支持人员"
             ) from exc
     return {"threadId": thread["id"], "focus": focus, "rounds": result}
+
+
+def _auto_step_view(row: sqlite3.Row) -> dict[str, Any]:
+    next_step = None if row["next_json"] is None else json.loads(row["next_json"])
+    error = None if row["error_json"] is None else json.loads(row["error_json"])
+    return {
+        "runId": row["run_id"], "step": row["step"], "goal": row["goal"],
+        "decisions": json.loads(row["decisions_json"]), "dropped": json.loads(row["dropped_json"]),
+        "next": next_step, "error": error, "createdAt": row["created_at"],
+    }
+
+
+def last_round_id(package: str | Path, thread_id: str) -> str | None:
+    """这条对话此刻最后一轮的 id（同 `load_thread` 的先后）；没有这条对话、一轮都没有是 `None`。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return None
+    with closed_after(_connect(package)) as conn:
+        found = conn.execute(
+            "SELECT id FROM round WHERE thread_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (thread_id,)
+        ).fetchone()
+    return None if found is None else str(found["id"])
+
+
+def record_auto_step(package: str | Path, *, thread_id: str, after_round_id: str, run_id: str, step: int, goal: str,
+                     decisions: Sequence[Mapping[str, Any]], dropped: Sequence[Mapping[str, Any]],
+                     next_step: Mapping[str, Any] | None, error: Mapping[str, Any] | None = None) -> None:
+    """记下替身这一步（`auto_step`）：成了的 `next_step` 是那一份 `next`、`error` 是 `None`；出错的反过来。"""
+    with closed_after(_connect(package)) as conn:
+        conn.execute(
+            "INSERT INTO auto_step(thread_id,after_round_id,run_id,step,goal,decisions_json,dropped_json,next_json,error_json,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (thread_id, after_round_id, run_id, step, goal,
+             json.dumps(list(decisions), ensure_ascii=False), json.dumps(list(dropped), ensure_ascii=False),
+             None if next_step is None else json.dumps(dict(next_step), ensure_ascii=False),
+             None if error is None else json.dumps(dict(error), ensure_ascii=False), _now()),
+        )
+        conn.commit()
 
 
 def _clean_tool_history(messages: list[Any]) -> list[Any]:
@@ -687,6 +750,7 @@ def save_round(
     model_record: Mapping[str, Any] | None = None,
     ended: str | None = None,
     usage_record: Mapping[str, Any] | None = None,
+    auto: Mapping[str, Any] | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
@@ -701,7 +765,9 @@ def save_round(
 
     `usage_record`：这一轮用了多少（`round_usage`，`{runId, requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens,
     elapsedMs, firstTokenMs}`，`agent.round_usage` 算好交来的；token 那四格 `None` = 不知道；`runId` 是请求里前端带的那一个）；`None` = 不记
-    （老调用方、夹具）。"""
+    （老调用方、夹具）。
+
+    `auto`：这一轮是自动模式替作者发的（`round_auto`，`{runId, step}`，`agent.dispatch` 核过形状交来的）；`None` = 作者自己发的。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -752,6 +818,8 @@ def save_round(
                  usage_record.get("cacheReadTokens"), usage_record.get("cacheWriteTokens"),
                  usage_record["elapsedMs"], usage_record.get("firstTokenMs")),
             )
+        if auto is not None:
+            conn.execute("INSERT INTO round_auto(round_id,run_id,step) VALUES(?,?,?)", (round_id, auto["runId"], auto["step"]))
         conn.commit()
 
 
@@ -818,7 +886,7 @@ def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool
 # 开场盘点只会放回「第一轮」前面，0 轮时下一轮发出去会少了那一份（`load_history`）。整条删掉，作者在原处接着说就是一条新对话、重新盘点。
 
 _ROUND_TABLES_DELETE_ORDER = (
-    "tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model", "round_end", "round_usage",
+    "tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model", "round_end", "round_usage", "round_auto",
 )
 
 
@@ -869,6 +937,8 @@ def _delete_round_rows(conn: sqlite3.Connection, round_ids: list[str]) -> None:
         return
     for table in _ROUND_TABLES_DELETE_ORDER:
         conn.execute(f"DELETE FROM {table} WHERE round_id IN ({_marks(len(round_ids))})", round_ids)
+    # 替身挂在这几轮后面的那几步（`auto_step.after_round_id` 有外键，先删它）。
+    conn.execute(f"DELETE FROM auto_step WHERE after_round_id IN ({_marks(len(round_ids))})", round_ids)
     conn.execute(f"DELETE FROM round WHERE id IN ({_marks(len(round_ids))})", round_ids)
 
 

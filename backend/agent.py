@@ -2250,6 +2250,27 @@ def _derived_from_item_id(payload: dict[str, Any]) -> str | None:
         raise ValueError("forwardedProps.derivedFromItemId must be a non-empty string")
     return item_id
 
+AUTO_RUN_ID_LIMIT = 128
+
+
+def _auto_mark(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """这一轮是自动模式替作者发的（`forwardedProps.auto`，作者 10-21 自动模式）：`{runId, step}`，存进这一轮（`collab.round_auto`），读对话时带回去，
+    刷新以后气泡还是「AI 自动」。没带是 `None`（作者自己发的）。带了就得恰好是这两格：`runId` 非空字符串（最长 128），`step` 是从 1 起的整数
+    （布尔不算）；不是就抛 `ValueError`（整轮 422）——同 `agentChoice`，带了一个坏的不当没带。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or "auto" not in forwarded:
+        return None
+    auto = forwarded["auto"]
+    if not isinstance(auto, dict) or set(auto) != {"runId", "step"}:
+        raise ValueError("forwardedProps.auto must be {runId, step}")
+    run_id, step = auto["runId"], auto["step"]
+    if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > AUTO_RUN_ID_LIMIT:
+        raise ValueError(f"forwardedProps.auto.runId must be a non-empty string of at most {AUTO_RUN_ID_LIMIT} characters")
+    if not isinstance(step, int) or isinstance(step, bool) or step < 1:
+        raise ValueError("forwardedProps.auto.step must be an integer starting at 1")
+    return {"runId": run_id, "step": step}
+
+
 def _chosen_direction_id(payload: dict[str, Any]) -> str | None:
     forwarded = payload.get("forwardedProps")
     if not isinstance(forwarded, dict) or "chosenDirectionId" not in forwarded:
@@ -3152,6 +3173,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     global_lock = read_global_lock(package)
     try:
         chosen_direction_id = _chosen_direction_id(payload)
+        auto_mark = _auto_mark(payload)
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
         )
@@ -3251,7 +3273,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                    user_message=user_message, context_text=context_text,
                    messages=messages, tool_calls=calls, opening_text=opening_text,
                    forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills],
-                   quote=quote, ended=ended,
+                   quote=quote, ended=ended, auto=auto_mark,
                    # 这一轮真用的模型（作者 2026-10-15）：选的哪一个、每一次请求真发出去的那一档思考深度、服务商回包里说的模型名。
                    model_record={**selection, "sentEfforts": sent_efforts(model), "responded": responded_models(messages)},
                    # 这一轮用了多少、花了多久（作者 2026-10-15）：停掉、出错的轮照样记到停下这一刻。
