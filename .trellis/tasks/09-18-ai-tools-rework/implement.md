@@ -2399,3 +2399,16 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：CONTROL GATE=PASS，pytest 3255 / verify 6274 / e2e 475。
   - 刀：fe K1–K9 都红（K9 只 vitest 守）；CONTROL 复打 W1（组字回车也拦）vitest 红、W2（边框不算）vitest + e2e 红。
   - 真 Firefox 109 / 158 fe 量过。合前等到 12:42–12:44 两分钟没有写入才快进。
+- 10-21 · **锁定的后端合入，schema 12 → 13**。be-locks 一笔 e690a0b，CONTROL 在 main 7d5bb21 上演练摘过来 = `3eed018`，快进。作者 10-21：「可以给一个锁定icon，可以对卷、章节、节拍落锁……落锁后ai工具将在这些内容上面只读……层次中多选的那些逻辑」。
+  - 存法：新表 `content_lock`，只存显式锁，另有 11 个触发器保证删目标时连锁一起删。
+  - 有效锁：`effective_locks`，前后端对拍用例 `contracts/effective-locks-golden.json`。
+  - 点一下：`POST /locks/toggle`，三种情况（加 / 删 / 在继承锁下开一个洞、给兄弟补锁）后端一处算完，回 `{revision, locks}`。
+  - AI 侧：
+    - 所有提议在 `change_set.append_item` 统一查锁，69 类各一行；锁着的父级下新增也挡；正文提议碰到锁着节拍那一截才挡。
+    - 报错是普通工具错误，不抛 ModelRetry；`decide_proposals` 不动锁着的。
+    - 七个读工具标「定版，只读」；书里有锁时开场多一句。
+  - 门槛：CONTROL GATE=PASS，pytest 3386 / verify 6291 / e2e 476。
+  - 刀：be L1–L9 都红；CONTROL 复打 M1（锁着的章里加节拍不查）、M2（锁着的线上加节点不查），pytest 都红。
+  - **合前停 8000，四本真书整本备份**到 `NavelStar-backups/<书名>-20261021-141444-before-locks-schema13.navelstar`：魔女小姐的速通手册 46M、巡夜录 3.3M、魔法少女放送中 24M、从魔法少女开始独断万古 62M。四本都 diff 一致，各库 integrity ok。脚本 `control-tools/backup-books-stop-8000.zsh`。
+  - 合后照原命令起 8000（ppid 1）：`GET /work` 回 409 `no_package_selected`，这是设计如此，新版本不自动开旧版本的书。作者在主页点开那本书时，迁移 13 才跑。
+  - 留给 fe 锁定界面那一单补的洞：AI 用 `decide_proposals` 采纳时，是前端替它按「应用」、走作者的写接口、不查锁。锁着的「应用」灰掉后，替 AI 按就会落空，判据已写进单子。
