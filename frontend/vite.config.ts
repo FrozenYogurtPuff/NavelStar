@@ -53,6 +53,14 @@ export default defineConfig({
               }),
             );
           });
+          // 回包写到一半后端断了（停掉、重载、崩了）：反代不报 error，只是把浏览器那头一直挂着，
+          // 协作栏那一轮就永远「在想」。上游没收完就关了，把浏览器那头也断掉，前端读流时才看得见，
+          // 摆「连接中途断了」（`src/agent/errors.ts` 的 streamInterrupted）。同源出界面（打包版）没有这一层，本来就看得见。
+          proxy.on("proxyRes", (proxyRes, _request, response) => {
+            proxyRes.on("close", () => {
+              if (!proxyRes.complete) response.destroy();
+            });
+          });
         },
       },
     },

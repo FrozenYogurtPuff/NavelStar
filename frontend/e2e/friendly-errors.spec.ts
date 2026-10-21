@@ -174,3 +174,24 @@ test("端口上答话的不是这个后端（2xx 回一页网页）：同连不�
     await closed(server);
   }
 });
+
+test("流到一半连接断了：算连不上后端那一类，「连接中途断了。再问一次；一直这样就先看看后端还在不在。」", async ({ page, world, provider }) => {
+  test.setTimeout(90_000);
+  await open(page, world, provider);
+  // 答话的那一端写了开头、半句字，然后把连接掐断（分块传输没写完）。经 vite 反代过来：反代要把浏览器那头也断掉（vite.config.ts），
+  // 否则浏览器一直等，这一条等不到失败。
+  const server = await standIn(world, (response) => {
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    response.write(`data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "t", runId: "r" })}\n\n`);
+    response.write(`data: ${JSON.stringify({ type: "TEXT_MESSAGE_START", messageId: "m", role: "assistant" })}\n\n`);
+    response.write(`data: ${JSON.stringify({ type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "说到一半" })}\n\n`);
+    setTimeout(() => response.destroy(), 300);
+  });
+  try {
+    await send(page, "说一句");
+    await expect(failure(page)).toContainText("连接中途断了。", { timeout: 30_000 });
+    await expect(failure(page)).toContainText(UNREACHABLE_REMEDY);
+  } finally {
+    await closed(server);
+  }
+});
