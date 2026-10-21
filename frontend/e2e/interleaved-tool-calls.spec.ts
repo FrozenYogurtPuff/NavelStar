@@ -88,7 +88,9 @@ test("一次回复并行调 5 个工具、参数交错着回：这一轮说完�
 
   const round = rounds(page).last();
   const said = round.getByText("收到（model-a）。", { exact: true });
-  const failed = page.getByText(/这一轮没有说完/);
+  // 这一轮失败了的那一块（`data-round-failure`：每一轮底下的「无响应」、一轮都没有时对话区上方那一块）。~~`getByText(/这一轮没有说完/)`~~：
+  // 一轮出错说人话（10-21）之后，认得出的那几类不再以这几个字开头；读它的字时连「详情」里的原文一起读（收着也在 textContent 里）。
+  const failed = sidebar(page).locator("[data-round-failure]");
   // 先等「说完」和「没说完」二者之一出来，再判是哪一个：没修的时候红在校验那一句上（它原样写进断言信息），不是等到超时。
   await expect(said.or(failed).first()).toBeVisible({ timeout: 30_000 });
   await expect(failed, (await failed.allTextContents()).join(" / ")).toHaveCount(0);

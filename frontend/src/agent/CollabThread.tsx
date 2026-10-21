@@ -1672,7 +1672,7 @@ function StoredNotice({ stored }: { stored: StoredThread | null }) {
 
 function FailureNote({ failure }: { failure: ChatFailure }) {
   return (
-    <div className="rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2.5">
+    <div data-round-failure="" className="rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2.5">
       <p className="text-[13px] leading-5 text-[#8b5716]">{failure.message}</p>
       {failure.remedy !== null && (
         <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">{failure.remedy}</p>

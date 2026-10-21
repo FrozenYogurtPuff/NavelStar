@@ -76,7 +76,9 @@ test("锁了第 3 章，AI 提议改它的章名：这一轮照常收尾，书�
 
   const round = rounds(page).last();
   const said = round.getByText("收到（model-a）。", { exact: true });
-  const failed = page.getByText(/这一轮没有说完/);
+  // 这一轮失败了的那一块（`data-round-failure`：每一轮底下的「无响应」、一轮都没有时对话区上方那一块）。~~`getByText(/这一轮没有说完/)`~~：
+  // 一轮出错说人话（10-21）之后，认得出的那几类不再以这几个字开头；读它的字时连「详情」里的原文一起读（收着也在 textContent 里）。
+  const failed = sidebar(page).locator("[data-round-failure]");
   await expect(said.or(failed).first()).toBeVisible({ timeout: 30_000 });
   await expect(failed, (await failed.allTextContents()).join(" / ")).toHaveCount(0);
   await expect(round.locator("[data-round-usage]:not([data-round-usage-live])")).toBeVisible({ timeout: 15_000 });

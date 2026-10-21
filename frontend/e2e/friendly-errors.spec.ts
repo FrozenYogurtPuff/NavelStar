@@ -69,9 +69,9 @@ async function send(page: Page, text: string): Promise<void> {
   await page.getByRole("button", { name: "发送", exact: true }).click();
 }
 
-/** 协作栏里摆出来的那一块失败（这一轮那一格底下的「无响应」，或者一轮都没有时对话区上方那一块）：有「详情」的那一块。 */
+/** 协作栏里摆出来的那一块失败（`data-round-failure`：这一轮那一格底下的「无响应」，或者一轮都没有时对话区上方那一块）。 */
 function failure(page: Page): Locator {
-  return sidebar(page).locator("div", { has: page.locator("[data-failure-detail]") }).last();
+  return sidebar(page).locator("[data-round-failure]").last();
 }
 
 async function detailOf(page: Page): Promise<string> {
