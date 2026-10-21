@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { REROLL_DEFAULT, type TogetherEnd } from "../agent/cardDecisions";
 import { useSession } from "../session";
 import type { DeckBatch, DeckDialog } from "./LiveHead";
-import { adoptInOrder, batchStopNote } from "./liveBatch";
+import { adoptInOrder, anyTargetLocked, batchStopNote } from "./liveBatch";
 
 /**
  * 批阅那一套的几样状态：多选开没开、选了哪几条、「重新抽卡」那个框开没开、卡上一趟批量走没走完、批量走完 / 停下那一句。
@@ -189,7 +189,16 @@ export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
   };
   const value: LiveDeckUi = {
     selecting,
-    batch: selecting ? { count: chosen.length, busy: batching, onAdopt: adoptChosen, onReject: rejectChosen } : null,
+    batch: selecting
+      ? {
+          count: chosen.length,
+          busy: batching,
+          // 锁定（作者 10-21）：选中的里面有一条锁着，「应用选中的 N 条」整颗灰掉（同胶囊上 ✓✓ 那一句，`anyTargetLocked`）。
+          locked: anyTargetLocked(session.liveDeckFor, chosen),
+          onAdopt: adoptChosen,
+          onReject: rejectChosen,
+        }
+      : null,
     chosen,
     selectable,
     openIds,

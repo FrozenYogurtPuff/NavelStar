@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { startDecideWorld, startSampleWorld, type World } from "./lib/world";
+import { proposeTextRounds, startDecideWorld, startSampleWorld, type World } from "./lib/world";
 
 /**
  * 锁定（作者 10-21：「可以对卷、章节、节拍落锁，可以对故事计划落锁，可以对时间轴落锁，可以对卡片整体或某个版本落锁，可以对参考资料落锁。落锁后ai工具
@@ -370,3 +370,91 @@ decideTest("锁一章 → AI 用 decide_proposals 采纳一条先前就在的、
   await expect(proposalCard(page).getByRole("button", { name: "放弃", exact: true })).toBeEnabled();
 });
 
+
+// ---------------------------------------------------------------------------
+// live 模式：胶囊上「应用」「一次同意到这一条」、多选「应用选中的 N 条」（返修单 order-fe-locks-ui-followup）
+// ---------------------------------------------------------------------------
+
+/**
+ * 三轮、一轮一条，都在第 3 章「青绫纸」，依次落在三个节拍里：第 1 处在 b4「雨停」、第 2 处在 b5「未拆的信」、第 3 处在 b6「南市火光」。只锁一个节拍，
+ * 就只有那一处锁着（正文提议碰到锁着节拍那一截才算，`lockTouches.ts`），胶囊停在锁着的、没锁的两处上分得开。提议先进库（`proposeTextRounds`，同
+ * `live-apply-loading.spec.ts` 那一套，不经过模型），再锁——锁的是「锁之前就有的提议」。
+ */
+const LIVE_EDITS = [
+  [{ exact: "雨落到第三更才停", text: "雨下到三更才歇" }],
+  [{ exact: "浆色也对不上", text: "浆色怎么也仿不出来" }],
+  [{ exact: "南市方向有火光", text: "南边坊里有火光" }],
+] as const;
+
+const capsule = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
+
+/** 提议进库 → 开书、到第 3 章 → 锁 `beat` 那个节拍 → 从历史目录进这段对话、进 live mode，停在 1/3。回书里第 3 章那时的正文。 */
+async function liveWithLockedBeat(page: Page, world: World, beat: string): Promise<string> {
+  await proposeTextRounds(world, { threadId: "e2e-locks-live", chapterId: "c3", rounds: LIVE_EDITS });
+  await page.goto("/");
+  await openChapter3(page);
+  await clickLock(page, `beat:${beat}`);
+  await expectLock(page, `beat:${beat}`, "own");
+  const before = await chapterText(world, "c3");
+  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  await expect(page.getByText("待处理 3 条", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "进入 live mode" }).click();
+  await expect(capsule(page).locator("[data-live-count]")).toHaveText("1/3");
+  return before;
+}
+
+async function step(page: Page, at: string) {
+  await capsule(page).getByRole("button", { name: "下一处", exact: true }).click();
+  await expect(capsule(page).locator("[data-live-count]")).toHaveText(at);
+}
+
+sampleTest("胶囊上的「应用」：停在锁着的那一处灰掉、悬停那句话；挪到没锁的那一处能点；书没动", async ({ page, world }) => {
+  sampleTest.setTimeout(120_000);
+  const before = await liveWithLockedBeat(page, world, "b4");
+  const apply = capsule(page).getByRole("button", { name: "应用", exact: true });
+  await expect(apply).toBeDisabled({ timeout: 15_000 });
+  await expect(apply).toHaveAttribute("title", "已锁定，解锁后才能应用");
+  // 放弃照常。
+  await expect(capsule(page).getByRole("button", { name: "放弃", exact: true })).toBeEnabled();
+
+  await step(page, "2/3");
+  await expect(apply).toBeEnabled({ timeout: 15_000 });
+  await expect(apply).not.toHaveAttribute("title", "已锁定，解锁后才能应用");
+  expect(await chapterText(world, "c3")).toBe(before);
+});
+
+sampleTest("「一次同意到这一条」：范围里没有锁着的能点；范围里有一条锁着就灰掉、悬停那句话；书没动", async ({ page, world }) => {
+  sampleTest.setTimeout(120_000);
+  const before = await liveWithLockedBeat(page, world, "b5");
+  const checkAll = capsule(page).getByRole("button", { name: "一次同意到这一条", exact: true });
+  // 停在第 1 处：范围只有第 1 处（b4，没锁）。
+  await expect(checkAll).toBeEnabled({ timeout: 15_000 });
+  await expect(checkAll).not.toHaveAttribute("title", "已锁定，解锁后才能应用");
+
+  // 停在第 2 处：范围是第 1–2 处，第 2 处（b5）锁着。
+  await step(page, "2/3");
+  await expect(checkAll).toBeDisabled({ timeout: 15_000 });
+  await expect(checkAll).toHaveAttribute("title", "已锁定，解锁后才能应用");
+  expect(await chapterText(world, "c3")).toBe(before);
+});
+
+sampleTest("多选「应用选中的 N 条」：选中的里有一条锁着整颗灰掉、悬停那句话；把它取消选中就能点；书没动", async ({ page, world }) => {
+  sampleTest.setTimeout(120_000);
+  const before = await liveWithLockedBeat(page, world, "b5");
+  const panel = sidebar(page).getByRole("region", { name: "提议列表" });
+  await panel.getByRole("button", { name: "多选", exact: true }).click();
+  await panel.getByRole("checkbox", { name: "选中第 1 处" }).check();
+  await panel.getByRole("checkbox", { name: "选中第 2 处" }).check();
+  const batch = capsule(page).getByRole("group", { name: "批阅选中的几条" });
+  const two = batch.getByRole("button", { name: "应用选中的 2 条", exact: true });
+  await expect(two).toBeDisabled({ timeout: 15_000 });
+  await expect(two).toHaveAttribute("title", "已锁定，解锁后才能应用");
+  // 放弃照常。
+  await expect(batch.getByRole("button", { name: "放弃选中的 2 条", exact: true })).toBeEnabled();
+
+  await panel.getByRole("checkbox", { name: "选中第 2 处" }).uncheck();
+  const one = batch.getByRole("button", { name: "应用选中的 1 条", exact: true });
+  await expect(one).toBeEnabled({ timeout: 15_000 });
+  await expect(one).not.toHaveAttribute("title", "已锁定，解锁后才能应用");
+  expect(await chapterText(world, "c3")).toBe(before);
+});

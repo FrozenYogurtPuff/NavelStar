@@ -45,6 +45,15 @@ export function batchStopNote({
 }
 
 /**
+ * 要一次采纳的那几条里，有没有一条动到锁着的东西（作者 10-21「锁定」；登记表里那一条的 `targetLocked`）。胶囊上 ✓✓「一次同意到这一条」和多选
+ * 「应用选中的 N 条」**共用这一句**：有就整颗灰掉、悬停「已锁定，解锁后才能应用」——作者点之前就该知道点不下去（CONTROL 10-21：~~前几条照写、
+ * 停在锁着那一条~~）。逐条走到锁着那一条时 `adopt()` 那道兜底照旧在，这一句管的是按钮按不按得下去。
+ */
+export function anyTargetLocked(liveDeckFor: (itemId: string) => LiveDeckHandle | null, itemIds: readonly string[]): boolean {
+  return itemIds.some((itemId) => liveDeckFor(itemId)?.targetLocked === true);
+}
+
+/**
  * 按给的次序逐条采纳 `itemIds`：拿**头一条**那张卡登记上来的「一起采纳」起跑。起不了（没人登记、那一条此刻采纳不了）回 `false`，
  * 一条都没动；起了回 `true`，走完 / 停下时调 `onEnd`。
  */

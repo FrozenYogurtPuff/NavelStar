@@ -20,7 +20,7 @@ import { inkShade, inkWash, type CardStatus } from "../statusWords";
 import { DrawerCaret, Glyph, Spinner } from "../ui";
 import { imeComposing } from "../ime";
 import { DiffViewPicker, useDiffViewOnPage } from "./DiffViewPicker";
-import { adoptInOrder, batchStopNote } from "./liveBatch";
+import { adoptInOrder, anyTargetLocked, batchStopNote } from "./liveBatch";
 import { useLiveDeckUi } from "./liveDeckUi";
 
 /**
@@ -198,6 +198,8 @@ export type DeckBatch = {
   count: number;
   /** 一趟批量正在走（逐条采纳 / 逐条发），或者别处一趟「一起采纳」正在走：三颗都按不下去。 */
   busy: boolean;
+  /** 选中的里面有一条动到锁着的东西（`anyTargetLocked`，同 ✓✓ 那一句）：「应用选中的 N 条」灰掉、悬停「已锁定，解锁后才能应用」；放弃、重新抽卡照常。 */
+  locked: boolean;
   onAdopt: () => void;
   /** 选中的那几条逐条放弃，点一下就走（作者 2026-10-11），不开框。 */
   onReject: () => void;
@@ -460,7 +462,7 @@ export function LiveBar() {
     锁定（作者 10-21）：要同意的那几条里有动到锁着的东西的（登记表里那一条 `targetLocked`）：同上，灰掉、悬停「已锁定，解锁后才能应用」。按得下去的话
     逐条走到它会停在 `adopt()` 那道兜底上，前面几条照写——作者按的是「一次同意」，看到的是停在第几条。
   */
-  const checkAllLocked = checkAllIds.some((itemId) => session.liveDeckFor(itemId)?.targetLocked === true);
+  const checkAllLocked = anyTargetLocked(session.liveDeckFor, checkAllIds);
   const checkAllTitle = checkAllLocked
     ? LOCKED_PROPOSAL_TITLE
     : checkAllSaving
@@ -1109,7 +1111,13 @@ function DeckButtons({
     const off = batch.count === 0 || batch.busy;
     return (
       <span data-live-deck="" role="group" aria-label="批阅选中的几条" className="flex shrink-0 items-center">
-        <DeckButton label={`应用${suffix}`} glyph="✓" disabled={off} onClick={batch.onAdopt} />
+        <DeckButton
+          label={`应用${suffix}`}
+          title={batch.locked ? LOCKED_PROPOSAL_TITLE : undefined}
+          glyph="✓"
+          disabled={off || batch.locked}
+          onClick={batch.onAdopt}
+        />
         {/* 点一下就逐条放弃（作者 2026-10-11）。~~开理由框，理由套到选中的每一条~~。 */}
         <DeckButton label={`放弃${suffix}`} glyph="✕" disabled={off} onClick={batch.onReject} />
         {dialog !== "revise" && (
