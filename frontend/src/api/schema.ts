@@ -971,6 +971,26 @@ export interface paths {
         patch: operations["patch_work_work_patch"];
         trace?: never;
     };
+    "/locks/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Lock Toggle
+         * @description 点一下（层次多选那一套，`locks.toggled_locks`）：一个事务里写完，回新的 revision 和这一下之后的显式锁。作者从界面点，不经过 AI。
+         */
+        post: operations["post_lock_toggle_locks_toggle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/concepts": {
         parameters: {
             query?: never;
@@ -3478,6 +3498,53 @@ export interface components {
             /** Reason */
             reason: string | null;
         };
+        /**
+         * LockRef
+         * @description 一把显式锁（作者 10-21「锁定」，`backend/locks.py`）：锁的是哪一种、哪一个。
+         */
+        LockRef: {
+            /**
+             * Kind
+             * @description 锁的哪一种：卷、章、节拍、故事线、计划节点、时间点（分组也是它）、整张卡（设定卡或关系卡）、卡的某一版、参考资料。
+             * @enum {string}
+             */
+            kind: "volume" | "chapter" | "beat" | "story_line" | "plan_node" | "time_point" | "card" | "card_version" | "material";
+            /**
+             * Id
+             * @description 那一样的 id；card_version 是卡的 id。
+             */
+            id: string;
+            /**
+             * Versionkey
+             * @description 只有 card_version 有：那一版的时间点 id，最初那一版是 origin；别的种类是 null。
+             */
+            versionKey: string | null;
+        };
+        /**
+         * LockToggle
+         * @description 点一下锁（作者 10-21「锁定」）：锁的哪一种、哪一个；卡的某一版另带 versionKey（时间点 id，最初那一版写 origin）。规矩见 `locks.toggled_locks`。
+         */
+        LockToggle: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "volume" | "chapter" | "beat" | "story_line" | "plan_node" | "time_point" | "card" | "card_version" | "material";
+            /** Id */
+            id: string;
+            /** Versionkey */
+            versionKey?: string | null;
+        };
+        /**
+         * LockToggleResponse
+         * @description 点一下之后（`POST /locks/toggle`）：新的 revision，和这一下之后全书的显式锁（同 `GET /work` 的 `locks`，不用再读一遍作品）。
+         */
+        LockToggleResponse: {
+            /** Revision */
+            revision: number;
+            /** Locks */
+            locks: components["schemas"]["LockRef"][];
+        };
         /** ManuscriptImportBody */
         ManuscriptImportBody: {
             /** Text */
@@ -4727,6 +4794,11 @@ export interface components {
              * @default []
              */
             writingRules: components["schemas"]["WritingRule"][];
+            /**
+             * Locks
+             * @description 作者落的显式锁，只放显式的（作者点上的那一把）。此刻锁没锁（有效锁）= 自己有，或者任一祖先有；前端照 `contracts/effective-locks-golden.json` 那一份对拍用例自己算。
+             */
+            locks: components["schemas"]["LockRef"][];
             /** Revisions */
             revisions: components["schemas"]["Revision"][];
             /** Context */
@@ -6865,6 +6937,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_lock_toggle_locks_toggle_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LockToggle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LockToggleResponse"];
                 };
             };
             /** @description Validation Error */

@@ -878,6 +878,7 @@ const goldenWork: Work = {
   notes: [],
   noteFolders: [],
   writingRules: [],
+  locks: [],
   revisions: [],
   context: [],
   candidates: [],

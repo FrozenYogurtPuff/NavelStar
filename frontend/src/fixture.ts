@@ -79,6 +79,7 @@ const seed: SeedWork = {
   notes: [],
   noteFolders: [],
   writingRules: [],
+  locks: [],
   title: "巡夜录",
   packageName: "巡夜录.navelstar",
   volumes: [
@@ -624,6 +625,7 @@ export const emptyWork: Work = {
   notes: [],
   noteFolders: [],
   writingRules: [],
+  locks: [],
   revisions: [],
   context: [],
   candidates: [],

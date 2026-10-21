@@ -114,6 +114,7 @@ from .history import (
     restore_version,
 )
 from .history_compare import HistoryField, HistoryKind
+from .locks import toggle_lock
 from .manuscript import (
     DuplicateIdError,
     chapter_delete_impact,
@@ -210,6 +211,7 @@ from .response_models import (
     DeletionResponse,
     IndexRebuildResponse,
     IndexStatus,
+    LockToggleResponse,
     ModelSettingsResponse,
     NoteFolderDeletionResponse,
     PackageListResponse,
@@ -439,6 +441,14 @@ class WritingRulePatch(StrictRequest):
     text: str | None = None
     enabled: bool | None = None
     updatedAt: str | None = None
+
+
+class LockToggle(StrictRequest):
+    """点一下锁（作者 10-21「锁定」）：锁的哪一种、哪一个；卡的某一版另带 versionKey（时间点 id，最初那一版写 origin）。规矩见 `locks.toggled_locks`。"""
+
+    kind: Literal["volume", "chapter", "beat", "story_line", "plan_node", "time_point", "card", "card_version", "material"]
+    id: str = Field(min_length=1)
+    versionKey: str | None = None
 
 
 class MaterialCreate(StrictRequest):
@@ -2109,6 +2119,14 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
+
+    @app.post("/locks/toggle", response_model=None, responses={200: {"model": LockToggleResponse}})
+    def post_lock_toggle(body: LockToggle, package: str | None = None) -> dict[str, Any]:
+        """点一下（层次多选那一套，`locks.toggled_locks`）：一个事务里写完，回新的 revision 和这一下之后的显式锁。作者从界面点，不经过 AI。"""
+        try:
+            return toggle_lock(str(selected_package(package)), body.kind, body.id, body.versionKey)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.exception_handler(CardConstraintError)
     async def card_constraint_handler(_: Any, exc: CardConstraintError) -> JSONResponse:

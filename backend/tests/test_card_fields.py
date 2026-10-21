@@ -129,10 +129,22 @@ def v11_book(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return package
 
 
+def _open_at(package: Path, version: int) -> None:
+    """只迁到 `version` 就停（迁移 13「锁定」之后还有迁移，钉迁移 12 的整库对账不能让后面的一起跑，同 `test_card_categories._open_at`、
+    `database-guidelines.md`「Testing migration N」）。~~`load_work`~~：会接着跑 13，对账里多出锁那一张表和它的触发器。"""
+    original_version, original_migrations = storage.CURRENT_SCHEMA_VERSION, storage.MIGRATIONS
+    storage.CURRENT_SCHEMA_VERSION = version
+    storage.MIGRATIONS = {step: run for step, run in original_migrations.items() if step <= version}
+    try:
+        storage.connect(package).close()
+    finally:
+        storage.CURRENT_SCHEMA_VERSION, storage.MIGRATIONS = original_version, original_migrations
+
+
 def test_a_v11_book_opens_as_v12_adding_only_the_new_columns_and_table(v11_book: Path) -> None:
     before = _dump(v11_book)
     assert before["integrity"] == "ok"
-    load_work(v11_book)
+    _open_at(v11_book, 12)
     after = _dump(v11_book)
     assert after["integrity"] == "ok"
 

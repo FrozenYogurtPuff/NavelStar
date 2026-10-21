@@ -805,6 +805,24 @@ class CardExistenceImpact(ResponseModel):
     snapshots_outside_range: int = Field(description="Number of card snapshots that would become inactive outside the proposed existence range.")
 
 
+LockKind = Literal["volume", "chapter", "beat", "story_line", "plan_node", "time_point", "card", "card_version", "material"]
+
+
+class LockRef(ResponseModel):
+    """一把显式锁（作者 10-21「锁定」，`backend/locks.py`）：锁的是哪一种、哪一个。"""
+
+    kind: LockKind = Field(description="锁的哪一种：卷、章、节拍、故事线、计划节点、时间点（分组也是它）、整张卡（设定卡或关系卡）、卡的某一版、参考资料。")
+    id: str = Field(description="那一样的 id；card_version 是卡的 id。")
+    version_key: str | None = Field(description="只有 card_version 有：那一版的时间点 id，最初那一版是 origin；别的种类是 null。")
+
+
+class LockToggleResponse(ResponseModel):
+    """点一下之后（`POST /locks/toggle`）：新的 revision，和这一下之后全书的显式锁（同 `GET /work` 的 `locks`，不用再读一遍作品）。"""
+
+    revision: int
+    locks: list[LockRef]
+
+
 class Work(ResponseModel):
     title: str
     package_name: str
@@ -825,6 +843,10 @@ class Work(ResponseModel):
         description="笔记文件夹，上层在前、下层紧跟在它后面；同一层按名字（数字按数值、先不分大小写、中文按码位），同名的先建的在前。",
     )
     writing_rules: list[WritingRule] = []
+    locks: list[LockRef] = Field(
+        description="作者落的显式锁，只放显式的（作者点上的那一把）。此刻锁没锁（有效锁）= 自己有，或者任一祖先有；前端照 "
+        "`contracts/effective-locks-golden.json` 那一份对拍用例自己算。",
+    )
     revisions: list[Revision]
     context: list[ContextItem]
     candidates: list[CandidateVersion]

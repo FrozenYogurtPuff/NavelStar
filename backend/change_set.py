@@ -450,6 +450,11 @@ def append_item(
     target: Mapping[str, Any], payload: Mapping[str, Any], rationale: str,
     base: Mapping[str, Any],
 ) -> dict[str, Any]:
+    # 锁定（作者 10-21）：AI 的每一条提议都从这里记进清单，记之前查一遍它动到的东西锁没锁（`locks.PROPOSAL_TOUCHES`）；锁着就抛
+    # `LockedTarget`（一种 `InvalidTarget`），各个 propose 工具照普通的工具错误回给模型。作者从界面改不走这里，不查锁。
+    from .locks import check_proposal
+
+    check_proposal(package, kind, target, payload)
     conn = _open(package)
     try:
         # 一次模型回复里的多个 propose_* 会被并发执行（同步工具进线程池）。建清单、读两个 MAX、插入之间

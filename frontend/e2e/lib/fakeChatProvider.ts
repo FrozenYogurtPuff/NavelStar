@@ -17,7 +17,14 @@ import type { AddressInfo } from "node:net";
  * 中转那样回——每一轮头一次被问（请求里还没有工具结果）先一块一个把这几个调用都开起来（`tool_calls[i]` 带 id、名字、空参数），再把每一个的参数
  * 切成 `pieces` 截、倒着轮着发（最后一个、倒数第二个……第一个，再下一截）；工具结果回来之后那一次、不带工具的那种（读章顺手写摘要）照旧回话。
  */
-export type ChatSeen = { model: string; effort: string | null; at: number; closed: boolean };
+export type ChatSeen = {
+  model: string;
+  effort: string | null;
+  at: number;
+  closed: boolean;
+  /** 这一次请求里带回来的工具结果（`role: "tool"` 那几条）：后端回给模型的原文（作者 10-21「锁定」：AI 收到的是不是那一句）。 */
+  toolResults: { toolCallId: string; content: string }[];
+};
 
 /** `parallelTools` 的一个调用：id、工具名、参数（整份，切截之前）。 */
 export type ParallelCall = { id: string; name: string; args: Record<string, unknown> };
@@ -94,8 +101,19 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   const waiting: (() => void)[] = [];
 
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
-    const body = JSON.parse(raw) as { model: string; reasoning_effort?: string; messages?: { role: string }[]; tools?: unknown[] };
-    const one: ChatSeen = { model: body.model, effort: body.reasoning_effort ?? null, at: Date.now(), closed: false };
+    const body = JSON.parse(raw) as {
+      model: string;
+      reasoning_effort?: string;
+      messages?: { role: string; tool_call_id?: string; content?: unknown }[];
+      tools?: unknown[];
+    };
+    const toolResults = (body.messages ?? [])
+      .filter((message) => message.role === "tool")
+      .map((message) => ({
+        toolCallId: String(message.tool_call_id ?? ""),
+        content: typeof message.content === "string" ? message.content : JSON.stringify(message.content),
+      }));
+    const one: ChatSeen = { model: body.model, effort: body.reasoning_effort ?? null, at: Date.now(), closed: false, toolResults };
     seen.push(one);
     request.on("close", () => {
       if (!response.writableEnded) one.closed = true;

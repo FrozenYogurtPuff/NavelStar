@@ -141,6 +141,7 @@ from .collab import (
     thread_has_tool_call,
     thread_opening,
 )
+from .locks import LockState, item_lock_message, lock_line
 from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import (
@@ -510,6 +511,11 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
     status = str(item["status"])
     if status != "pending":
         return _decided(item_id, title, "skipped", f"这一条已经有结论了（{DECIDE_STATUS_WORDS.get(status, status)}），没再动")
+    # 锁定（作者 10-21）：它动到的东西后来被作者锁了，采纳、拒绝都不动它（单子：已经存在的待处理提议，目标后来被锁了，后端不改它），
+    # 照那一句说为什么。现读一遍作品：锁是作者这一轮跑着时也能点的。
+    locked = await asyncio.to_thread(lambda: item_lock_message(load_work(deps.package), item))
+    if locked is not None:
+        return _decided(item_id, title, "skipped", locked)
     if one.decision == "reject":
         changed, now = await asyncio.to_thread(reject_if_pending, deps.package, item_id)
         if changed:
@@ -1435,7 +1441,10 @@ def read_card_tool(
                 current.pop("versions", None)
             result.update(current)
         if "versions" in includes:
-            result["versions"] = read_card_versions(ctx.deps.work, id, version_at_ids, ctx.deps.now_time_id).get("versions", [])
+            read_versions = read_card_versions(ctx.deps.work, id, version_at_ids, ctx.deps.now_time_id)
+            result["versions"] = read_versions.get("versions", [])
+            # 锁定（作者 10-21）：只读各版、没读 current 的，整张卡锁着的标记也带上（读 current 的那一份里已经有）。
+            result.update({key: read_versions[key] for key in ("locked", "locked_note") if key in read_versions})
         if "appearances" in includes:
             result["appearances"] = _read_appearances_result(ctx, id, at)
         if "aliases_terms" in includes:
@@ -1547,6 +1556,8 @@ def list_chapters_tool(
         ]
         chapters.sort(key=narrative_key)
         selected = chapters[offset:offset + limit]
+        # 锁定（作者 10-21）：锁着的章、卷带上「定版，只读」（`LockState.mark`）；没锁的一个字不加。
+        locks = LockState(ctx.deps.work)
         items = []
         for chapter in selected:
             chapter_volume_id = chapter.get("volumeId")
@@ -1559,6 +1570,7 @@ def list_chapters_tool(
                 "position": chapter.get("position"),
                 "word_count": chapter.get("wordCount"),
                 "has_outline": bool(str(chapter.get("outline", "")).strip()),
+                **locks.mark("chapter", chapter.get("id")),
             })
         total = len(chapters)
         consumed = offset + len(items)
@@ -1584,6 +1596,7 @@ def list_chapters_tool(
                     "title": str(volume.get("title", "")),
                     "chapter_count": sum(1 for chapter in ctx.deps.work.get("chapters", []) if chapter.get("volumeId") == volume.get("id")),
                     "outline": str(volume.get("outline", "")),
+                    **locks.mark("volume", volume.get("id")),
                 }
                 for volume in volume_rows
             ],
@@ -3120,6 +3133,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         # 就跟着变；在这一段（每轮都变的那一段）里，不碰固定段，缓存前缀照旧。
         _work_title_line(work),
         focus_line,
+        # 锁定（作者 10-21）：书里有锁才说这一句（读工具给锁着的那几样标「定版」）；没锁的书开场一个字都不变。
+        lock_line(work),
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
         # 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）：正文整段附上，**在这一段里、不在固定段里**——固定段（「可用技能」）

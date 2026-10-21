@@ -23,7 +23,7 @@ from urllib.parse import quote
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 12
+CURRENT_SCHEMA_VERSION = 13
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -369,6 +369,64 @@ def _migration_12(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (12, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+# 锁定（作者 10-21）能锁的几种，`content_lock.kind` 只认这几个。先后就是 `GET /work` 里 `locks` 的排法（`backend/locks.py` 讲每一种管什么）。
+LOCK_KINDS: tuple[str, ...] = (
+    "volume", "chapter", "beat", "story_line", "plan_node", "time_point", "card", "card_version", "material",
+)
+LOCK_TABLE = "content_lock"
+
+# 删掉一个能锁的东西，它身上的显式锁跟着删（单子：「删章、删卡……它和它子孙的显式锁一起删，别留孤儿」）。写成触发器、不写在各条删除的
+# 路上：删的路有十几条（作者的接口、撤回 AI 的提议、拆并章节、解散分组、删时间点顺手清的快照……），外键级联删掉的子孙（章 → 节拍、线 →
+# 节点、分组 → 时间点、概念卡 → 关系卡）也照样触发。没有哪一条路是「先删再插回去」地改一行（只有 `ON CONFLICT DO UPDATE`），所以只有
+# 那一样真没了才清。卡的某一版（`card_version`）在那一刻的描述快照和字段值都没了才算没了；最初那一版（`origin`）跟着整张卡走。
+# 一本只有 `work` 的残书（测试里造的）没有这几张表，就不建它们的触发器。
+def _lock_trigger(table: str, body: str, when: str = "") -> str:
+    return (f"CREATE TRIGGER IF NOT EXISTS {LOCK_TABLE}_gone_{table} AFTER DELETE ON {table} {when}"
+            f"BEGIN DELETE FROM {LOCK_TABLE} WHERE {body}; END")
+
+
+# 卡的某一版此刻还在不在：那一刻的描述快照、字段值一样都没剩才算没了。
+_NO_VERSION_LEFT = ("NOT EXISTS (SELECT 1 FROM card_snapshot WHERE card_id=OLD.card_id AND card_kind=OLD.card_kind "
+                    "AND time_point_id=OLD.time_point_id) "
+                    "AND NOT EXISTS (SELECT 1 FROM card_field_value WHERE card_id=OLD.card_id AND card_kind=OLD.card_kind "
+                    "AND time_point_id=OLD.time_point_id)")
+_VERSION_LOCK = "kind='card_version' AND target_id=OLD.card_id AND version_key=OLD.time_point_id"
+
+_LOCK_TRIGGERS: tuple[tuple[tuple[str, ...], str], ...] = (
+    *(((table,), _lock_trigger(table, f"kind='{kind}' AND target_id=OLD.id"))
+      for table, kind in (("volume", "volume"), ("chapter", "chapter"), ("beat", "beat"), ("story_line", "story_line"),
+                          ("plan_node", "plan_node"), ("time_node", "time_point"), ("material", "material"))),
+    *(((table,), _lock_trigger(table, "kind IN ('card','card_version') AND target_id=OLD.id")) for table in ("concept", "relation")),
+    (("card_snapshot", "card_field_value"), _lock_trigger("card_snapshot", f"{_VERSION_LOCK} AND {_NO_VERSION_LEFT}")),
+    (("card_snapshot", "card_field_value"),
+     _lock_trigger("card_field_value", f"{_VERSION_LOCK} AND {_NO_VERSION_LEFT}", when="WHEN OLD.time_point_id <> '' ")),
+)
+
+
+def _migration_13(conn: sqlite3.Connection) -> None:
+    """锁定（作者 10-21：「可以对卷、章节、节拍落锁……落锁后ai工具将在这些内容上面只读」）。
+
+    **只加一张表 `content_lock`**，加上让它不留孤儿的触发器（`_LOCK_TRIGGERS`）；别的表一个字节不动。表里只存**显式**的锁（作者点上的那一个），
+    继承来的不存、现算（`locks.effective_locks`）。主键是前三列：`version_key` 只有卡的某一版（`card_version`）才有——时间点 id，最初那一版写
+    `origin`——别的种类是空串（~~可空~~：SQLite 主键里的 NULL 互不相等，同一把锁能存两行）。旧书打开升上来一把锁都没有，行为和原来一模一样。
+    重跑是空操作（`IF NOT EXISTS`）。
+    """
+    kinds = ",".join(f"'{kind}'" for kind in LOCK_KINDS)
+    conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {LOCK_TABLE} (
+          kind TEXT NOT NULL CHECK(kind IN ({kinds})),
+          target_id TEXT NOT NULL CHECK(target_id <> ''),
+          version_key TEXT NOT NULL DEFAULT '' CHECK((kind = 'card_version') = (version_key <> '')),
+          created_at TEXT NOT NULL,
+          PRIMARY KEY(kind, target_id, version_key)
+        )
+    """)
+    for tables, statement in _LOCK_TRIGGERS:
+        if all(_has_table(conn, table) for table in tables):
+            conn.execute(statement)
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (13, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -436,6 +494,7 @@ MIGRATIONS: dict[int, Migration] = {
     10: _migration_10,
     11: _migration_11,
     12: _migration_12,
+    13: _migration_13,
 }
 
 
@@ -1264,6 +1323,22 @@ def _load_unowned_sections(_: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def read_lock_rows(conn: sqlite3.Connection) -> list[tuple[str, str, str | None]]:
+    """库里的显式锁 `(kind, id, versionKey)`，按 `LOCK_KINDS` 的先后、再按 id、版本排；没有版本的 versionKey 是 None。表还没有（残书）就是空的。"""
+    if not _has_table(conn, LOCK_TABLE):
+        return []
+    order = {kind: index for index, kind in enumerate(LOCK_KINDS)}
+    rows = [(str(row[0]), str(row[1]), str(row[2]) or None)
+            for row in conn.execute(f"SELECT kind, target_id, version_key FROM {LOCK_TABLE}")]
+    return sorted(rows, key=lambda row: (order.get(row[0], len(order)), row[1], row[2] or ""))
+
+
+def _load_locks(conn: sqlite3.Connection) -> dict[str, Any]:
+    """`GET /work` 的 `locks`：只放显式的（作者点上的那一把），继承来的前端照同一份对拍用例自己算（`contracts/effective-locks-golden.json`）。"""
+    return {"locks": [{"kind": kind, "id": target_id, "versionKey": version_key}
+                      for kind, target_id, version_key in read_lock_rows(conn)]}
+
+
 SECTION_LOADERS: tuple[Callable[[sqlite3.Connection], dict[str, Any]], ...] = (
     _load_meta,
     _load_volumes,
@@ -1275,6 +1350,7 @@ SECTION_LOADERS: tuple[Callable[[sqlite3.Connection], dict[str, Any]], ...] = (
     _load_notes,
     _load_note_folders,
     _load_writing_rules,
+    _load_locks,
     _load_unowned_sections,
 )
 

@@ -306,6 +306,8 @@ def test_write_responses_describe_contract_shapes(
             "DeleteImpact", {"timeNodes", "planNodes", "textRefs", "chapters", "cards"}
         ),
         ("patch", "/work"): ("RevisionResponse", {"revision"}),
+        # 锁定（作者 10-21）：点一下，回新的 revision 和这一下之后的显式锁（同 GET /work 的 locks）。
+        ("post", "/locks/toggle"): ("LockToggleResponse", {"revision", "locks"}),
         ("post", "/materials"): ("RevisionResponse", {"revision"}),
             ("post", "/writing-rules"): ("RevisionResponse", {"revision"}),
             ("patch", "/writing-rules/{rule_id}"): ("RevisionResponse", {"revision"}),
@@ -472,7 +474,7 @@ def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
     work_schema = schema["components"]["schemas"]["Work"]
     assert set(work_schema["properties"]) == {
         "title", "packageName", "revision", "volumes", "chapters", "timeNodes", "lines",
-        "nodes", "concepts", "relations", "cardCategories", "materials", "notes", "noteFolders", "writingRules", "revisions", "context",
+        "nodes", "concepts", "relations", "cardCategories", "materials", "notes", "noteFolders", "writingRules", "locks", "revisions", "context",
         "candidates", "analysis", "thread",
     }
 

@@ -1,0 +1,144 @@
+{
+  "why": "锁定（作者 10-21）的有效锁：显式锁本身，加上它底下的每一样。层级：卷 → 章 → 节拍；故事线 → 计划节点 → 子节点；分组 → 时间点（时间轴的上一级只会是分组）；设定卡 / 关系卡 → 它的每一版（最初那一版 origin，再加有描述快照或字段值的那几个时间点）；参考资料单独一层。后端 backend/locks.py 的 effective_locks、前端 frontend/src/locks.ts 的 effectiveLocks 各算一遍，和 effective 逐条比（排法：kind 按 volume、chapter、beat、story_line、plan_node、time_point、card、card_version、material 的先后，再按 id、versionKey）。work 只放算层级要的几格。",
+  "work": {
+    "volumes": [
+      {"id": "v1", "position": 0, "title": "卷一"},
+      {"id": "v2", "position": 1, "title": "卷二"}
+    ],
+    "chapters": [
+      {"id": "c1", "volumeId": "v1", "position": 0, "title": "一", "beats": [
+        {"id": "b1", "position": 0, "title": "起"},
+        {"id": "b2", "position": 1, "title": "承"},
+        {"id": "b3", "position": 2, "title": "转"}
+      ]},
+      {"id": "c2", "volumeId": "v1", "position": 1, "title": "二", "beats": [
+        {"id": "b4", "position": 0, "title": "合"}
+      ]},
+      {"id": "c3", "volumeId": "v2", "position": 0, "title": "三", "beats": []},
+      {"id": "c4", "volumeId": null, "position": 0, "title": "番外", "beats": [
+        {"id": "b5", "position": 0, "title": "番外一节"}
+      ]}
+    ],
+    "lines": [
+      {"id": "l1", "position": 0, "title": "主线"},
+      {"id": "l2", "position": 1, "title": "感情线"}
+    ],
+    "nodes": [
+      {"id": "n1", "lineId": "l1", "parentId": null, "position": 0, "title": "第一幕"},
+      {"id": "n2", "lineId": "l1", "parentId": "n1", "position": 0, "title": "入局"},
+      {"id": "n3", "lineId": "l1", "parentId": "n1", "position": 1, "title": "破局"},
+      {"id": "n6", "lineId": "l1", "parentId": "n3", "position": 0, "title": "破局之后"},
+      {"id": "n4", "lineId": "l1", "parentId": null, "position": 1, "title": "第二幕"},
+      {"id": "n5", "lineId": "l2", "parentId": null, "position": 0, "title": "初见"}
+    ],
+    "timeNodes": [
+      {"id": "f1", "parentId": null, "position": 0, "kind": "folder", "title": "第一年"},
+      {"id": "t1", "parentId": "f1", "position": 0, "kind": "point", "title": "春"},
+      {"id": "f2", "parentId": "f1", "position": 1, "kind": "folder", "title": "秋冬"},
+      {"id": "t2", "parentId": "f2", "position": 0, "kind": "point", "title": "冬"},
+      {"id": "t3", "parentId": null, "position": 1, "kind": "point", "title": "次年"}
+    ],
+    "concepts": [
+      {"id": "k1", "title": "沈砚", "snapshots": {"t1": "春天的沈砚"}, "fieldValues": {"fa": {"": "巡夜人", "t2": "统领"}}},
+      {"id": "k2", "title": "顾明", "snapshots": {}, "fieldValues": {}}
+    ],
+    "relations": [
+      {"id": "r1", "aId": "k1", "bId": "k2", "snapshots": {"t3": "反目"}, "fieldValues": {}}
+    ],
+    "materials": [
+      {"id": "m1", "position": 0, "title": "官制"},
+      {"id": "m2", "position": 1, "title": "地名"}
+    ]
+  },
+  "cases": [
+    {"name": "一把锁都没有", "locks": [], "effective": []},
+    {"name": "锁卷：卷下的章、章下的节拍都继承", "locks": [{"kind": "volume", "id": "v1", "versionKey": null}], "effective": [
+      {"kind": "volume", "id": "v1", "versionKey": null},
+      {"kind": "chapter", "id": "c1", "versionKey": null},
+      {"kind": "chapter", "id": "c2", "versionKey": null},
+      {"kind": "beat", "id": "b1", "versionKey": null},
+      {"kind": "beat", "id": "b2", "versionKey": null},
+      {"kind": "beat", "id": "b3", "versionKey": null},
+      {"kind": "beat", "id": "b4", "versionKey": null}
+    ]},
+    {"name": "锁章：章下的节拍继承，同卷别的章不动", "locks": [{"kind": "chapter", "id": "c1", "versionKey": null}], "effective": [
+      {"kind": "chapter", "id": "c1", "versionKey": null},
+      {"kind": "beat", "id": "b1", "versionKey": null},
+      {"kind": "beat", "id": "b2", "versionKey": null},
+      {"kind": "beat", "id": "b3", "versionKey": null}
+    ]},
+    {"name": "只锁一个节拍", "locks": [{"kind": "beat", "id": "b2", "versionKey": null}], "effective": [
+      {"kind": "beat", "id": "b2", "versionKey": null}
+    ]},
+    {"name": "没卷的章也能锁", "locks": [{"kind": "chapter", "id": "c4", "versionKey": null}], "effective": [
+      {"kind": "chapter", "id": "c4", "versionKey": null},
+      {"kind": "beat", "id": "b5", "versionKey": null}
+    ]},
+    {"name": "锁故事线：线上所有节点，连子节点的子节点", "locks": [{"kind": "story_line", "id": "l1", "versionKey": null}], "effective": [
+      {"kind": "story_line", "id": "l1", "versionKey": null},
+      {"kind": "plan_node", "id": "n1", "versionKey": null},
+      {"kind": "plan_node", "id": "n2", "versionKey": null},
+      {"kind": "plan_node", "id": "n3", "versionKey": null},
+      {"kind": "plan_node", "id": "n4", "versionKey": null},
+      {"kind": "plan_node", "id": "n6", "versionKey": null}
+    ]},
+    {"name": "锁计划节点：它的子节点继承，同线别的节点不动", "locks": [{"kind": "plan_node", "id": "n1", "versionKey": null}], "effective": [
+      {"kind": "plan_node", "id": "n1", "versionKey": null},
+      {"kind": "plan_node", "id": "n2", "versionKey": null},
+      {"kind": "plan_node", "id": "n3", "versionKey": null},
+      {"kind": "plan_node", "id": "n6", "versionKey": null}
+    ]},
+    {"name": "锁分组：底下的时间点、子分组都继承", "locks": [{"kind": "time_point", "id": "f1", "versionKey": null}], "effective": [
+      {"kind": "time_point", "id": "f1", "versionKey": null},
+      {"kind": "time_point", "id": "f2", "versionKey": null},
+      {"kind": "time_point", "id": "t1", "versionKey": null},
+      {"kind": "time_point", "id": "t2", "versionKey": null}
+    ]},
+    {"name": "锁一个时间点", "locks": [{"kind": "time_point", "id": "t3", "versionKey": null}], "effective": [
+      {"kind": "time_point", "id": "t3", "versionKey": null}
+    ]},
+    {"name": "锁整张设定卡：最初那一版、有描述快照的、有字段值的那几版都继承", "locks": [{"kind": "card", "id": "k1", "versionKey": null}], "effective": [
+      {"kind": "card", "id": "k1", "versionKey": null},
+      {"kind": "card_version", "id": "k1", "versionKey": "origin"},
+      {"kind": "card_version", "id": "k1", "versionKey": "t1"},
+      {"kind": "card_version", "id": "k1", "versionKey": "t2"}
+    ]},
+    {"name": "没写过版本的卡只有最初那一版", "locks": [{"kind": "card", "id": "k2", "versionKey": null}], "effective": [
+      {"kind": "card", "id": "k2", "versionKey": null},
+      {"kind": "card_version", "id": "k2", "versionKey": "origin"}
+    ]},
+    {"name": "关系卡同设定卡", "locks": [{"kind": "card", "id": "r1", "versionKey": null}], "effective": [
+      {"kind": "card", "id": "r1", "versionKey": null},
+      {"kind": "card_version", "id": "r1", "versionKey": "origin"},
+      {"kind": "card_version", "id": "r1", "versionKey": "t3"}
+    ]},
+    {"name": "只锁卡的某一版", "locks": [{"kind": "card_version", "id": "k1", "versionKey": "t1"}], "effective": [
+      {"kind": "card_version", "id": "k1", "versionKey": "t1"}
+    ]},
+    {"name": "锁参考资料", "locks": [{"kind": "material", "id": "m1", "versionKey": null}], "effective": [
+      {"kind": "material", "id": "m1", "versionKey": null}
+    ]},
+    {"name": "几把锁一起：各管各的，重叠的只算一次", "locks": [
+      {"kind": "chapter", "id": "c1", "versionKey": null},
+      {"kind": "beat", "id": "b1", "versionKey": null},
+      {"kind": "plan_node", "id": "n3", "versionKey": null},
+      {"kind": "time_point", "id": "f2", "versionKey": null},
+      {"kind": "card_version", "id": "k1", "versionKey": "origin"},
+      {"kind": "material", "id": "m2", "versionKey": null}
+    ], "effective": [
+      {"kind": "chapter", "id": "c1", "versionKey": null},
+      {"kind": "beat", "id": "b1", "versionKey": null},
+      {"kind": "beat", "id": "b2", "versionKey": null},
+      {"kind": "beat", "id": "b3", "versionKey": null},
+      {"kind": "plan_node", "id": "n3", "versionKey": null},
+      {"kind": "plan_node", "id": "n6", "versionKey": null},
+      {"kind": "time_point", "id": "f2", "versionKey": null},
+      {"kind": "time_point", "id": "t2", "versionKey": null},
+      {"kind": "card_version", "id": "k1", "versionKey": "origin"},
+      {"kind": "material", "id": "m2", "versionKey": null}
+    ]},
+    {"name": "锁着的东西已经不在书里了：只算它自己，不牵连别的", "locks": [{"kind": "chapter", "id": "gone", "versionKey": null}], "effective": [
+      {"kind": "chapter", "id": "gone", "versionKey": null}
+    ]}
+  ]
+}

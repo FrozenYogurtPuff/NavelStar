@@ -577,6 +577,31 @@ export type ThreadEntry = {
 
 export type WritingRule = { id: string; text: string; enabled: boolean; createdAt: string; updatedAt: string; sourceChangeItemId: string | null };
 
+/**
+ * 锁定（作者 10-21）能锁的几种（`backend/storage.py` 的 `LOCK_KINDS`，先后同 `GET /work` 里 `locks` 的排法）：卷、章、节拍、故事线、计划节点、
+ * 时间点（分组也是它）、整张卡（设定卡或关系卡）、卡的某一版、参考资料。
+ */
+export type LockKind =
+  | "volume"
+  | "chapter"
+  | "beat"
+  | "story_line"
+  | "plan_node"
+  | "time_point"
+  | "card"
+  | "card_version"
+  | "material";
+
+/**
+ * 一把显式锁（作者点上的那一把）。`versionKey` 只有 `card_version` 有：那一版的时间点 id，最初那一版是 `"origin"`；别的种类是 `null`。
+ * 此刻锁没锁（有效锁）= 自己有，或者任一祖先有：`locks.ts` 的 `effectiveLocks`，和后端同一份对拍用例（`contracts/effective-locks-golden.json`）。
+ */
+export type LockRef = {
+  kind: LockKind;
+  id: string;
+  versionKey: string | null;
+};
+
 export type Work = {
   title: string;
   /**
@@ -602,6 +627,8 @@ export type Work = {
   notes: Note[];
   noteFolders: NoteFolder[];
   writingRules: WritingRule[];
+  /** 作者落的显式锁，只放显式的（`GET /work` 的 `locks`，后端 `backend/locks.py`）。 */
+  locks: LockRef[];
   revisions: Revision[];
   context: ContextItem[];
   candidates: CandidateVersion[];

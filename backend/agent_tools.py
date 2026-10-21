@@ -38,6 +38,7 @@ from .change_set import (
 )
 from .change_transform import TransformSkip, transform
 from .context_list import build_context_list
+from .locks import ORIGIN_VERSION, LockState
 from .manuscript import DuplicateIdError
 from .manuscript_structure import (
     StructureRuleError,
@@ -264,7 +265,7 @@ def read_timeline(
         ]
         lists = {"cards": cards, "plan_nodes": plan_nodes, "chapters": chapters}
         result: dict[str, Any] = {**_now(work, now_time_id), "found": True,
-                                  "at": _time_shape(work, at_id)}
+                                  "at": {**_time_shape(work, at_id), **LockState(work).mark("time_point", at_id)}}
         point = next((node for node in nodes if node.get("id") == at_id), None)
         removal = _removal_marks(nodes).get(str(at_id))
         if point is not None and removal is not None:
@@ -291,6 +292,8 @@ def read_timeline(
         return result
     entries: list[dict[str, Any]] = []
     removals = _removal_marks(nodes)
+    # 锁定（作者 10-21）：锁着的时间点、分组带上「定版，只读」。
+    locks = LockState(work)
     for node in nodes:
         node_id = str(node["id"])
         shape = _time_shape(work, node_id) if node.get("kind") == "point" else None
@@ -302,7 +305,7 @@ def read_timeline(
             "parent_id": parent_id,
             "parent_title": parent.get("title", "") if parent is not None else None,
             "time": shape, "counts": _time_count(work, node_id), "items": items, **_pending_marks(node),
-            **_removal_fields(removals, node),
+            **_removal_fields(removals, node), **locks.mark("time_point", node_id),
         }
         counts = entry["counts"]
         item_totals = {
@@ -1042,13 +1045,16 @@ def read_chapter(
         truncated = len(selected) > MAX_CHAPTER_PARAGRAPHS
         selected = selected[:MAX_CHAPTER_PARAGRAPHS]
         range_value = {"start": start, "end": start + len(selected)}
+    # 锁定（作者 10-21）：章、节拍锁着的带上「定版，只读」；没锁的一个字不加。
+    locks = LockState(work)
     return {
         **_now(work, now_time_id), "found": True, "chapter_id": resolved_chapter_id,
         "chapter_title": chapter.get("title", ""),
+        **locks.mark("chapter", resolved_chapter_id),
         "outline": str(chapter.get("outline", "")),
         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
         "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
-        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])],
+        "beats": [{**_beat_shape(beat), **locks.mark("beat", beat.get("id"))} for beat in chapter.get("beats", [])],
         "beat_coverage": _beat_coverage(chapter), "truncated": truncated,
         "referenced_by_plan_nodes": referenced_list,
         "referenced_by_plan_nodes_total": referenced_total,
@@ -1196,6 +1202,7 @@ def read_card_versions(
             continue
         if time_id not in nodes:
             return {"found": False, "message": f"查不到：时间轴上的时间点 {time_id}"}
+    locks = LockState(work)
     versions = []
     for time_id in resolved_ids:
         time_shape = _time_shape(work, None if time_id == "origin" else time_id)
@@ -1204,9 +1211,11 @@ def read_card_versions(
         versions.append({
             "at": time_shape, "projection": projection,
             "fields": card_fields_for_reader(work, kind, card, None if time_id == "origin" else time_id),
+            **locks.mark("card_version", card.get("id"), ORIGIN_VERSION if time_id == "origin" else str(time_id)),
         })
     return {
-        "found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""), "versions": versions,
+        "found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""),
+        **locks.mark("card", card.get("id")), "versions": versions,
         "field_changes": card_field_changes(work, kind, card),
     }
 
@@ -1335,8 +1344,11 @@ def read_setting_card(
         excerpt, truncated = _excerpt(snapshot)
         versions.append({"at": _time_shape(work, str(snapshot_id)), "excerpt": excerpt,
                          "excerpt_truncated": truncated})
+    # 锁定（作者 10-21）：整张卡锁着的带上「定版，只读」。各版的标记在 `read_card_versions` 里：`read_card` 只有 include 了 versions
+    # 才回各版，回的是那一份（这里的 versions 在 `read_card` 里要么拿掉、要么被它换掉）。
     result: dict[str, Any] = {**_now(work, now_time_id), "found": True, "id": card["id"], "kind": kind,
-                               "title": title, "card_type": card.get("type", ""), "state": projected["state"],
+                               "title": title, **LockState(work).mark("card", card["id"]),
+                               "card_type": card.get("type", ""), "state": projected["state"],
                                "exists_from": exists_from, "exists_until": exists_until,
                                "written_at": _time_shape(work, written["as_of"]),
                                "text": written["text"], "versions": versions,
@@ -1449,6 +1461,7 @@ def read_plan_node(
         )
     line = lines.get(node.get("lineId", node.get("line_id")))
     return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
+            **LockState(work).mark("plan_node", node["id"]),
             "body": node.get("body", ""), **_plan_node_time(work, node), **_pending_marks(node), **_removal_fields(removals, node),
             # 字段值（C2 B 步）：按所在那条线的节点模板，字段名 → 值的文字（任意值原样、单选是选项文字或 null、多选是选项文字的数组）。
             "fields": plan_node_fields_for_reader(line, node),
@@ -1539,6 +1552,7 @@ def list_story_lines(work: Mapping[str, Any], package: str | None = None, thread
     counts = Counter(str(node.get("lineId", node.get("line_id"))) for node in nodes)
     children = Counter(str(node.get("parentId", node.get("parent_id"))) for node in nodes)
     removals = _removal_marks(nodes)
+    locks = LockState(work)
     entries = []
     for line in lines:
         top = sorted((node for node in nodes if node.get("lineId", node.get("line_id")) == line.get("id")
@@ -1547,11 +1561,13 @@ def list_story_lines(work: Mapping[str, Any], package: str | None = None, thread
         # 线有节点模板时，最上层每个节点带上它的字段值（一眼看得出方向、作用排成什么样）；没模板的线不带这一格。
         top_entries, top_total, shown, _ = _bounded([
             {"id": node.get("id"), "title": node.get("title", ""), "children_total": children[str(node.get("id"))],
+             **locks.mark("plan_node", node.get("id")),
              **({"fields": plan_node_fields_for_reader(line, node)} if line.get("fields") else {}),
              **_pending_marks(node), **_removal_fields(removals, node)} for node in top
         ])
         # 作用描述、节点模板（C2 B 步）：模型往这条线上挂节点、填字段值之前看一眼，字段名和选项文字照抄。
-        entries.append({"id": line.get("id"), "title": line.get("title", ""), "description": str(line.get("description", "")),
+        entries.append({"id": line.get("id"), "title": line.get("title", ""), **locks.mark("story_line", line.get("id")),
+                        "description": str(line.get("description", "")),
                         "template": [field_templates.field_for_reader(field) for field in line.get("fields") or []],
                         "plan_node_count": counts[str(line.get("id"))],
                         **_pending_marks(line), "top_nodes": top_entries, "top_nodes_total": top_total,
@@ -1657,6 +1673,7 @@ def read_material(
                           ("materials",), title_or_id)
     material = matches[0]
     return {**_now(work, now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
+            **LockState(work).mark("material", material["id"]),
             "body": material.get("body", ""), "use_when": material.get("useWhen", material.get("use_when", "")),
             "time_behavior": "不随时间变化"}
 
