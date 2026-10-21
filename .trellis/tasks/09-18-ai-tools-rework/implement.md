@@ -2560,3 +2560,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - CONTROL 打 S1（故事计划页卷那一栏不算大纲）vitest 红；S2（停用的守则也附）pytest 红 3 条。
   - **合前停 8000、四本真书整本备份**到 `NavelStar-backups/<书名>-20261022-053132-before-rules-scope-schema14.navelstar`：魔女小姐的速通手册 51M、巡夜录 2.1M、魔法少女放送中 24M、从魔法少女开始独断万古 70M。四本 diff 一致，各库 integrity ok。
   - 合前等到 05:29–05:31 两分钟没有写入。合后照原命令起 8000（ppid 1），`GET /work` 409 是设计如此，作者点开那本书时迁移 14 才跑。
+- 10-22 · **发包 local-31**（`4d20358`，本机打包）：https://github.com/FrozenYogurtPuff/NavelStar/releases/tag/local-31
+  - 作者 10-21 23:45：「你按照你节奏来吧，把所有现在这些都做完再打包」。这一版带上 local-30（1de69f2）之后的全部：锁定前后端、全局锁定、自动模式前后端、写作守则适用范围、段落跳转链接、出错说人话 / 读预算、能搜的下拉框 + 期待卡 / 故事卡字段表、大纲标题先排、世界观标题整条、半对图标、交错工具调用修复。
+  - 三个包 verify 都 OK，macos-arm64 冒烟 9 步全过；秘密扫描 48 个提交、真 key 命中 0；main 快进推到 origin（1de69f2..4d20358）。
+  - CHANGELOG 开头提醒：第一次打开以前的书会升级格式，先复制 data 文件夹留底（local-30 的书是 schema 12，这一版打开会迁到 14）。
