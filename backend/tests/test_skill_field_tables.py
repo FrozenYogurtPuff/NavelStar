@@ -6,7 +6,8 @@
 - 两份字段表（『期待卡』`refs/期待账字段表.md`、『故事卡』`refs/单元故事字段表.md`）写法一样，里面那段 json 就是 `propose_story_line`
   的 template 收的数组 `[{name, type, options}]`；
 - 「期待卡」单选，选项 = 期待卡总表的每一行「组.号 卡名」，按表里先后，85 个；「故事卡」多选，选项 = 故事卡六份卡单里每张卡带层名
-  「层·卡名」，103 个（大卡、中卡同名的 10 张两层各一个；构造卡两张「装B」后面带线名）；
+  「层·卡名」，91 个（大卡、中卡同名的 10 张两层各一个；构造卡两张「装B」后面带线名；取向卡不进——它落人物卡，不落计划节点，
+  CONTROL 10-21）；
 - 别的字段和对应预设那几格逐字相等，两边不许漂；
 - 走真入口：模型调 `propose_story_line` add 带整份字段表 → 提议里线的模板；节点按选项文字填值、选项外的拒；作者采纳写进书里读回来。
 """
@@ -38,7 +39,8 @@ _CARD_ROW = re.compile(r"^\| (\d+\.\d+) \| ([^|]+?) \|", re.MULTILINE)
 # 故事卡卡单的卡标题：「### 卡名 ↑（层）」，箭头只有大卡、中卡、小卡有。
 _CARD_HEADING = re.compile(r"### (.+?)(?: [↑↓]+)?（(.+)）")
 
-LAYER_COUNTS = {"大卡": 12, "中卡": 28, "小卡": 25, "构造卡": 13, "技法卡": 13, "取向卡": 12}
+# 取向卡（12 张）不进：『故事卡』技能自己说它落在人物卡上（配合『人设』），不落在计划节点上（CONTROL 10-21）。
+LAYER_COUNTS = {"大卡": 12, "中卡": 28, "小卡": 25, "构造卡": 13, "技法卡": 13}
 
 
 def _table(path: Path) -> list[dict[str, Any]]:
@@ -74,7 +76,7 @@ def _headings(name: str) -> list[tuple[str, str]]:
 
 
 def _story_cards() -> list[str]:
-    """六份卡单按层排：大卡、中卡（同名的 10 张两层各一个）、小卡（事业、感情）、构造卡（同名的两张带线名）、技法卡、取向卡。"""
+    """五份卡单按层排：大卡、中卡（同名的 10 张两层各一个）、小卡（事业、感情）、构造卡（同名的两张带线名）、技法卡。取向卡不进（见 `LAYER_COUNTS`）。"""
     big_and_mid = _headings("大卡中卡.md")
     assert {layer for _, layer in big_and_mid} == {"大卡·中卡", "大卡", "中卡"}
     small = _headings("小卡-事业线.md") + _headings("小卡-感情线.md")
@@ -83,15 +85,14 @@ def _story_cards() -> list[str]:
     lines = [layer.removeprefix("构造卡·").split(" ")[0] for _, layer in structure]
     assert set(lines) == {"事业线", "感情线"}
     names = Counter(name for name, _ in structure)
-    technique, value = _headings("技法卡.md"), _headings("取向卡.md")
-    assert {layer for _, layer in technique} == {"技法卡"} and all(layer.startswith("取向卡（") for _, layer in value)
+    technique = _headings("技法卡.md")
+    assert {layer for _, layer in technique} == {"技法卡"}
     return [
         *(f"大卡·{name}" for name, layer in big_and_mid if "大卡" in layer.split("·")),
         *(f"中卡·{name}" for name, layer in big_and_mid if "中卡" in layer.split("·")),
         *(f"小卡·{name}" for name, _ in small),
         *(f"构造卡·{name}（{line}）" if names[name] > 1 else f"构造卡·{name}" for (name, _), line in zip(structure, lines, strict=True)),
         *(f"技法卡·{name}" for name, _ in technique),
-        *(f"取向卡·{name}" for name, _ in value),
     ]
 
 
@@ -124,8 +125,10 @@ def test_the_story_table_offers_every_card_with_its_layer_as_one_multi_choice() 
     assert field["type"] == "multi"
     assert field["options"] == cards
     assert Counter(option.split("·")[0] for option in field["options"]) == LAYER_COUNTS
-    assert len(field["options"]) == sum(LAYER_COUNTS.values()) == 103
-    assert len({field_templates.fold(option) for option in field["options"]}) == 103
+    assert len(field["options"]) == sum(LAYER_COUNTS.values()) == 91
+    assert len({field_templates.fold(option) for option in field["options"]}) == 91
+    # 取向卡一张都没有（哪天有人照着六份卡单补回去，这一句红）。
+    assert not [option for option in field["options"] if option.startswith("取向卡")]
     # 大卡、中卡同名的 10 张两层各一个；构造卡两张「装B」带线名，和小卡同名的（好感变化、争风吃醋）靠层名分开。
     assert {"大卡·崛起之路", "中卡·崛起之路", "构造卡·装B（事业线）", "构造卡·装B（感情线）", "小卡·争风吃醋", "构造卡·争风吃醋"} <= set(field["options"])
 
@@ -204,7 +207,7 @@ def test_the_model_builds_both_lines_with_the_tables_and_picks_cards_by_option_t
     story_card = _field(story["fields"], "故事卡")
     assert story_card["type"] == "multi"
     assert [option["label"] for option in story_card["options"]] == _story_cards()
-    assert len(story_card["options"]) == 103
+    assert len(story_card["options"]) == 91
 
     nodes = _dispatch(package, monkeypatch, "field-tables", [
         ("propose_plan_node", {"action": "add", "line_id": expectation["id"], "title": "寒霜剑克制火灵宗主", "body": "读者期待的场面",

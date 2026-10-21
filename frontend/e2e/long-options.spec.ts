@@ -13,7 +13,8 @@ import { startSampleWorld, type World } from "./lib/world";
  *
  * - 模板里放期待卡那份字段表（`期待卡/refs/期待账字段表.md`，期待卡 85 个选项的单选）：节点详情里那一格是能搜的下拉框 → 打「冲突」→ 选
  *   「1.5 冲突必爆」→ 书里存下 → 刷新还在 → 清掉。选项少的那几格（类型、阶段、尺度）照旧一排按钮。
- * - 故事卡那份字段表（`故事卡/refs/单元故事字段表.md`，故事卡一百多个选项的多选）：加两张、去掉一张。
+ * - 故事卡那份字段表（`故事卡/refs/单元故事字段表.md`，故事卡 91 个选项的多选；~~一百多个~~，取向卡落人物卡、不进，CONTROL 10-21）：加两张、
+ *   去掉一张。
  * - 设定卡的分类字段放 15 个选项：也是下拉框；选项少的照旧原生下拉。
  * - 假服务商当 AI（`fakeChatProvider`）：照技能那份字段表建一条「期待账」线，应用之后书里那条线的期待卡是 85 个选项的单选。
  *
@@ -159,11 +160,11 @@ test("期待卡那份字段表（85 个选项的单选）：节点详情里是�
   await expect(fieldGroup(page, "期待卡").getByRole("button", { name: "期待卡", exact: true })).toHaveText(/未填/);
 });
 
-test("故事卡那份字段表（一百多个选项的多选）：加两张、去掉一张，书里跟着", async ({ page, world }) => {
+test("故事卡那份字段表（91 个选项的多选）：加两张、去掉一张，书里跟着", async ({ page, world }) => {
   const table = STORY();
   const story = table.find((field) => field.name === "故事卡");
   expect(story?.type).toBe("multi");
-  expect(story?.options.length ?? 0).toBeGreaterThan(100);
+  expect(story?.options).toHaveLength(91);
   const fields = withIds(table);
   await patch(page, world, "/story-lines/l1", { fields });
   const storyField = fields.find((field) => field.name === "故事卡")!;
