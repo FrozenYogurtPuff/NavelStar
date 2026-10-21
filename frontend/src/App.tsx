@@ -2,6 +2,7 @@ import { OutlineUndoProvider } from "./outline/undoSlot";
 import { SearchLayer } from "./SearchLayer";
 import { SessionProvider } from "./session";
 import { VariantA } from "./variants/VariantA";
+import { ParagraphLinkHost } from "./agent/paragraphLinkHost";
 
 /**
  * 三个页面 + 盖在上面的全书搜索。
@@ -23,10 +24,13 @@ export function Shell() {
   */
   return (
     <OutlineUndoProvider>
-      <div className="relative h-full overflow-clip">
-        <VariantA />
-        <SearchLayer />
-      </div>
+      {/* 回复里的段落链接（作者 10-21 转来的使用意见第 7 条）：协作栏、历史里的旧回复都在这一层里面，点了跳到正文那几段。 */}
+      <ParagraphLinkHost>
+        <div className="relative h-full overflow-clip">
+          <VariantA />
+          <SearchLayer />
+        </div>
+      </ParagraphLinkHost>
     </OutlineUndoProvider>
   );
 }

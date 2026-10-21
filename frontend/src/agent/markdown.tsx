@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { mayHoldParagraphRef, ParagraphRefText } from "./paragraphLinks";
 
 /**
  * 协作记录里 agent 那几段字的 markdown。**手写的一个子集，不引依赖。**
@@ -558,7 +559,12 @@ function inline(text: string): ReactNode[] {
   let key = 0;
   const flush = () => {
     if (buffer !== "") {
-      out.push(buffer);
+      /*
+        普通字里的「第N章第a—b段」画成跳到正文的链接（作者 10-21 转来的使用意见第 7 条，`paragraphLinks.tsx`）：只在这一截字里有「第…章」「段」时才
+        交过去，别的照旧原样出字；认不出、章不在书里、没挂 `ParagraphLinkHost` 的时候它也是原样出字——一个字符都不动，同这一份的承诺。行内代码、
+        链接的网址不走这里，所以那里面的不认。
+      */
+      out.push(mayHoldParagraphRef(buffer) ? <ParagraphRefText key={key++} text={buffer} /> : buffer);
       buffer = "";
     }
   };

@@ -7295,6 +7295,8 @@ export function WriteSurface() {
             reveal={reveal}
             // live 里 ✓ 写成之后的正式页面：改完的那一截滚进视野、罩一层淡黄（作者 2026-09-26）。不走 `reveal`——那会动作者的选区。
             landing={session.formalLanding?.chapterId === chapter.id ? session.formalLanding : null}
+            // 回复里的段落链接点过来（作者 10-21 转来的使用意见第 7 条，`agent/paragraphLinks.tsx`）：只给跳到的那一章。
+            jump={session.manuscriptJump?.chapterId === chapter.id ? session.manuscriptJump : null}
             onTextChange={(next) => session.setDraftText(chapter.id, next)}
             onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
             onBeatRangesCommit={(updates, reason, activeBeatId) => {

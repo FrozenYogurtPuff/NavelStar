@@ -105,6 +105,20 @@ export function manuscriptParagraphRanges(
   return ranges;
 }
 
+/**
+ * 「第 a 段」「第 a—b 段」在这段正文里是哪一截（作者 10-21 转来的使用意见第 7 条：回复里的段号点一下跳过去）：段号同 `read_chapter`
+ * （一个换行就是一段，空行不算一段，1 起），按 `manuscriptParagraphRanges` 那一刀——采纳正文提议换算段号用的也是它，不另写一份。和后端那一份
+ * （`agent_tools._paragraph_spans`）对拍：`contracts/paragraph-numbering-golden.json`。
+ *
+ * 起段不在这一章里（小于 1、比全章段数大、这一章没有正文）回 `null`。止段比全章段数大截到最后一段；比起段小照起段。
+ */
+export function paragraphSpanByNumber(text: string, from: number, to: number): { start: number; end: number } | null {
+  const ranges = manuscriptParagraphRanges(text);
+  if (!Number.isInteger(from) || from < 1 || from > ranges.length) return null;
+  const last = ranges[Math.min(Math.max(to, from), ranges.length) - 1];
+  return { start: ranges[from - 1].from, end: last.to };
+}
+
 function nearestIndex(values: readonly number[], target: number): number {
   let bestIndex = 0;
   let bestDistance = Number.POSITIVE_INFINITY;

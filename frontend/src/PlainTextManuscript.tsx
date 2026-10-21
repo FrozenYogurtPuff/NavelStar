@@ -14,6 +14,7 @@ import {
   manuscriptCharacterCount,
   manuscriptParagraphRanges,
   paragraphIndexAt,
+  paragraphSpanByNumber,
   type ManuscriptParagraphRange,
 } from "./manuscript";
 import {
@@ -584,6 +585,57 @@ export type ManuscriptReveal = {
   keepFocus?: boolean;
 };
 
+/**
+ * 回复里的段落链接点过来（作者 10-21 转来的使用意见第 7 条：「第44章第77—94段」点一下跳到正文那几段，`agent/paragraphLinks.tsx`）：第 `from`
+ * 到第 `to` 段（段号同 `read_chapter`，1 起）。`requestId` 同 `ManuscriptReveal`：同一处连点两次也是两次。
+ */
+export type ManuscriptJump = { from: number; to: number; requestId: number };
+
+/** 跳过去之后第 `from` 段的头一行离滚动区顶上多远（同 `liveAnchor`、`landing.ts` 的 `LANDING_TOP`）。 */
+const JUMP_TOP = 72;
+/** 那几段底色闪多久（毫秒）：先停一小会儿再淡掉，同协作栏跳到一轮落地那一下（`JumpRail` 的 `flash`、`CollabRound` 的 `flashRing`）。 */
+export const PARAGRAPH_FLASH_MS = 1400;
+
+/**
+ * 跳过去的那几段闪一下：一行一块、满行高（同选区浮层的量法），颜色同正式页面那层淡黄（`::selection` 那一色，`multiply` 只染底）。走 Web
+ * Animations、不走定时器（不认的浏览器才退回定时器），放完就撤，什么都不留。不吃指针、不碰选区和焦点。
+ */
+function ParagraphFlash({ rects, onDone }: { rects: readonly RelativeRect[]; onDone: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    if (typeof element.animate !== "function") {
+      const timer = window.setTimeout(() => done.current(), PARAGRAPH_FLASH_MS);
+      return () => window.clearTimeout(timer);
+    }
+    const animation = element.animate(
+      [
+        { opacity: 1, offset: 0 },
+        { opacity: 1, offset: 0.3 },
+        { opacity: 0, offset: 1 },
+      ],
+      { duration: PARAGRAPH_FLASH_MS, easing: "ease-out", fill: "forwards" },
+    );
+    animation.onfinish = () => done.current();
+    return () => animation.cancel();
+  }, []);
+  return (
+    <div ref={ref} data-paragraph-flash="" aria-hidden="true" className="pointer-events-none absolute inset-0 z-[5] mix-blend-multiply">
+      {rects.map((rect, index) => (
+        <div
+          key={`flash-${index}`}
+          data-paragraph-flash-block=""
+          className="absolute rounded-[3px] bg-[#f4dba4]"
+          style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}
+        />
+      ))}
+    </div>
+  );
+}
+
 type PlainTextManuscriptProps = {
   /**
    * **嵌进浮窗那张章卡里**（设计 `docs/float-cards-design.md` §5，F3′）。不给就是主界面那一份，样子、行为一个字节不变。给了：
@@ -682,6 +734,12 @@ type PlainTextManuscriptProps = {
    * 作者在这一页上一动字，偏移就对不上了：那一层随即撤掉（量的时候比对这一号到来那一刻的正文）。
    */
   landing?: ManuscriptReveal | null;
+  /**
+   * 回复里的段落链接点过来（`ManuscriptJump`）：第 `from` 段的头一行滚到滚动区顶上往下 `JUMP_TOP`（**不管看不看得见都滚**：作者点的是「跳到这一段」），
+   * 第 `from` 到 `to` 段闪一下底色（`ParagraphFlash`）。段号照编辑区此刻的正文现换算（`paragraphSpanByNumber`，同采纳正文提议那一份）。起段不在
+   * 这一章里：滚到这一章开头、不闪。**不碰选区、不抢焦点**：作者在底栏框里打着的字照旧在那儿。
+   */
+  jump?: ManuscriptJump | null;
   /*
    * ~~`openPanelToken`：「在当前位置打开协作卡」的一次性请求。形状照 `resetSelectionToken`：
    * **变一次就做一次**，不是一份「卡该开着」的状态——卡开着没开着仍然是这一层自己的事（作者
@@ -1166,6 +1224,7 @@ export function PlainTextManuscript({
   writingTarget = null,
   reveal = null,
   landing = null,
+  jump = null,
   onWritingTargetHandled,
   readOnly = false,
   embedded = false,
@@ -1257,6 +1316,8 @@ export function PlainTextManuscript({
   const keptSelectionToken = useRef(Symbol("kept-selection"));
   /** 正式页面上改完的那一截（`landing`）：范围和量到的矩形。`null` = 没有，或者作者动过字、对不上了。 */
   const [landingVisual, setLandingVisual] = useState<{ from: number; to: number; rects: readonly RelativeRect[] } | null>(null);
+  /** 段落链接跳过来那一下要闪的那几段（`jump`）：哪一号、量到的矩形。放完就是 `null`。 */
+  const [jumpFlash, setJumpFlash] = useState<{ requestId: number; rects: readonly RelativeRect[] } | null>(null);
   /** 这一号 `landing` 到来那一刻的正文：之后量的时候正文不是它了（作者动过字），那一层就撤掉。 */
   const landingBaseRef = useRef<{ requestId: number; text: string } | null>(null);
   const savedSelectionRef = useRef<{
@@ -1711,6 +1772,33 @@ export function PlainTextManuscript({
     // 对准的是正文里哪一处，记在滚动区上（判据读它：jsdom 不排版，滚到的像素说明不了对准的是哪儿）。
     scroll.dataset.liveAnchorAt = String(liveAnchor.at);
   }, [liveAnchor, text]);
+
+  /*
+    回复里的段落链接点过来（`jump`）：每一号滚一次。量不到位置（这一章还没排版、编辑区藏着）先不记这一号，下一次重画再试；这一章一个字都没有就直接
+    滚到头。跳到哪儿记在滚动区上（`data-paragraph-jump`，判据读它：jsdom 不排版，滚到的像素说明不了对准的是哪儿）。
+  */
+  const handledJumpRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (jump === null || handledJumpRef.current === jump.requestId) return;
+    const editor = editorRef.current;
+    const scroll = scrollRef.current;
+    if (editor === null || scroll === null) return;
+    const rawText = normalizeEditorText(editor);
+    const span = paragraphSpanByNumber(rawText, jump.from, jump.to);
+    if (span === null) {
+      handledJumpRef.current = jump.requestId;
+      scroll.scrollTop = 0;
+      scroll.dataset.paragraphJump = "start";
+      setJumpFlash(null);
+      return;
+    }
+    const rect = startRect(editor, scroll, span.start, rawText.length);
+    if (rect === null) return;
+    handledJumpRef.current = jump.requestId;
+    scroll.scrollTop = Math.max(0, rect.top - JUMP_TOP);
+    scroll.dataset.paragraphJump = `${span.start}:${span.end}`;
+    setJumpFlash({ requestId: jump.requestId, rects: selectionLineRects(editor, scroll, span.start, span.end) });
+  }, [jump, text]);
 
   const handledLandingRef = useRef<number | null>(null);
   useEffect(() => {
@@ -2910,6 +2998,13 @@ export function PlainTextManuscript({
             />
           ))}
         </div>
+      )}
+      {jumpFlash !== null && (
+        <ParagraphFlash
+          key={jumpFlash.requestId}
+          rects={jumpFlash.rects}
+          onDone={() => setJumpFlash((held) => (held?.requestId === jumpFlash.requestId ? null : held))}
+        />
       )}
       {keptSelectionShown && (
         /*

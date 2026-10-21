@@ -16,6 +16,7 @@ import type { AddressInfo } from "node:net";
  * `parallelTools(calls, pieces)`（作者 10-21 转来的另一位用户的包：`gemini-4-argon` 走中转，一次并行调 5 个工具、参数片段交错着回）：照 Gemini
  * 中转那样回——每一轮头一次被问（请求里还没有工具结果）先一块一个把这几个调用都开起来（`tool_calls[i]` 带 id、名字、空参数），再把每一个的参数
  * 切成 `pieces` 截、倒着轮着发（最后一个、倒数第二个……第一个，再下一截）；工具结果回来之后那一次、不带工具的那种（读章顺手写摘要）照旧回话。
+ * `say(text)`（作者 10-21 转来的使用意见第 7 条：回复里的段号能点）：对话那一次（带工具的）回这一段话、不回「收到（…）。」；`null` 还原。
  * `fail(how)`（作者 10-21「出错说人话」）：对话那一次照服务商出错的样子回——`"empty"` 是 200 的流里一块都没有（模型那一层报「Streamed response
  * ended without content or tool calls」），`{ status, body }` 是那个状态码加一份 JSON 错误（401、429、带 context length 的 400……）。`null` 还原。
  */
@@ -55,6 +56,8 @@ export type FakeChatProvider = {
   parallelTools(calls: readonly ParallelCall[] | null, pieces?: number): void;
   /** 对话那一次照出错的样子回（`null` 还原）。 */
   fail(how: ChatFailureMode | null): void;
+  /** 对话那一次（带工具的）回这一段话（`null` 还原成「收到（模型名）。」）。 */
+  say(text: string | null): void;
   close(): Promise<void>;
 };
 
@@ -108,6 +111,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let drip = { count: 0, every: 0 };
   let parallel: { calls: readonly ParallelCall[]; pieces: number } | null = null;
   let failing: ChatFailureMode | null = null;
+  let saying: string | null = null;
   const waiting: (() => void)[] = [];
 
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
@@ -150,6 +154,13 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     // 只换对话那一次（带着工具的）；读章顺手写摘要那种不带工具的照旧回话。
     if (parallel !== null && (body.tools ?? []).length > 0 && !(body.messages ?? []).some((message) => message.role === "tool")) {
       response.end(interleavedToolCalls(name, parallel.calls, parallel.pieces, usage) + "data: [DONE]\n\n");
+      return;
+    }
+    // 只换对话那一次（带工具的）；读章顺手写摘要那种照旧回话。
+    if (saying !== null && (body.tools ?? []).length > 0) {
+      response.write(chunk(name, { role: "assistant", content: saying }));
+      response.write(chunk(name, {}, "stop", usage));
+      response.end("data: [DONE]\n\n");
       return;
     }
     response.write(chunk(name, { role: "assistant", content: `收到（${name}）` }));
@@ -210,6 +221,9 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     },
     fail: (how) => {
       failing = how;
+    },
+    say: (text) => {
+      saying = text;
     },
     close: () =>
       new Promise<void>((done) => {

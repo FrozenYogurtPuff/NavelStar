@@ -806,6 +806,10 @@ export type Session = {
    */
   setSurface: (surface: Surface) => void;
   setChapterId: (id: string) => void;
+  /** 回复里的段落链接点过来（见 `jumpToParagraphs`）：正文那一格照它滚、闪。 */
+  manuscriptJump: { chapterId: string; from: number; to: number; requestId: number } | null;
+  /** 回复里的「第N章第a—b段」点一下：切到创作页、那一章，滚到第 a 段，第 a 到 b 段闪一下。只读。 */
+  jumpToParagraphs: (chapterId: string, from: number, to: number) => void;
   setBeatId: (id: string | null) => void;
   openWritingAt: (point: NarrativePoint) => void;
   clearWritingTarget: () => void;
@@ -2249,6 +2253,11 @@ function SessionState({
   const [surface, setSurface] = useState<Surface>(initialSurface);
   const [initial] = useState(() => initialSelection(work));
   const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
+  /**
+   * 回复里的段落链接点过来（作者 10-21 转来的使用意见第 7 条，`agent/paragraphLinks.tsx`）：跳到哪一章的第几到第几段（段号同 `read_chapter`，1 起）。
+   * `requestId` 每点一次加一：同一处连点两次也滚两次、闪两次。正文那一格照它滚、闪（`PlainTextManuscript` 的 `jump`）。
+   */
+  const [manuscriptJump, setManuscriptJump] = useState<{ chapterId: string; from: number; to: number; requestId: number } | null>(null);
   const [beatId, setBeatId] = useState<string | null>(null);
   const [writingTarget, setWritingTarget] = useState<WritingTarget | null>(null);
   const writingTargetSequenceRef = useRef(0);
@@ -6604,6 +6613,16 @@ function SessionState({
   };
 
   /**
+   * 回复里的「第N章第a—b段」点一下（作者 10-21 转来的使用意见第 7 条）：不在创作页就切过去，切到那一章，正文滚到第 a 段、第 a 到 b 段闪一下
+   * （`manuscriptJump`）。**只读**：不改书、不碰选区和焦点（切章照章树点一下那一条路 `goToChapter`）。
+   */
+  const jumpToParagraphs = (targetChapterId: string, from: number, to: number) => {
+    setSurface("write");
+    if (targetChapterId !== chapterId) goToChapter(targetChapterId);
+    setManuscriptJump((held) => ({ chapterId: targetChapterId, from, to, requestId: (held?.requestId ?? 0) + 1 }));
+  };
+
+  /**
    * 预览换章就熄掉。
    *
    * 点开一条别的章的提议会先跳过去，那一下是**先跳章、后置预览**，两件事在同一个
@@ -8453,6 +8472,8 @@ function SessionState({
       // 界面上换页（顶部导航、页面里的跨页跳转）。~~作者自己换页算接手本轮（`authorTurn`）~~：10-15 起 live 不拽人，不用问。
       setSurface,
       setChapterId: goToChapter,
+      manuscriptJump,
+      jumpToParagraphs,
       setBeatId,
       openWritingAt: (point) => {
         goToChapter(point.chapterId);
@@ -9411,6 +9432,8 @@ function SessionState({
       aiAdoptingCount,
       // 锁定：点了还没落定的那一个照它画；漏掉它，点了那颗锁要等下一次别的变动才变样子。
       lockPending,
+      // 段落链接：漏掉它，点了回复里的链接正文不跳。
+      manuscriptJump,
       // 全局锁定：漏掉它，开关点了不变样子、提议上的「应用」不跟着灰。
       globalLock,
       threadPin,

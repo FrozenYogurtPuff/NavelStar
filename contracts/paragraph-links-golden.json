@@ -1,0 +1,476 @@
+{
+  "why": "回复里的「第N章第a—b段」点一下跳到正文那几段（作者 10-21 转来的使用意见第 7 条）：段号的口径两边必须一样——模型从 read_chapter 读到的第 a 段，就是前端跳过去的第 a 段。段号同 read_chapter：一个换行就是一段，空行（含只有空格、制表符的行）不算一段，1 起；位置按 UTF-16。后端 read_chapter_tool 的分段（agent_tools._addressable_paragraphs）和 _paragraph_spans、前端 manuscript.ts 的 paragraphSpanByNumber（建在 manuscriptParagraphRanges 上，采纳正文提议换算段号用的也是它）各跑一遍，对得上。lookups 是链接会问的那几种：起段超出回 null（跳到章首、不闪），止段超出截到最后一段，止段比起段小照起段。只有段落文字、没有位置的那一份是 contracts/manuscript-paragraph-cases.json（采纳正文提议那一侧对拍的）。",
+  "cases": [
+    {
+      "name": "一个换行一段",
+      "text": "雨落到第三更才停。\n沈砚提灯出门。\n巷口有人等他。",
+      "paragraphs": [
+        {
+          "number": 1,
+          "start": 0,
+          "end": 9,
+          "text": "雨落到第三更才停。"
+        },
+        {
+          "number": 2,
+          "start": 10,
+          "end": 17,
+          "text": "沈砚提灯出门。"
+        },
+        {
+          "number": 3,
+          "start": 18,
+          "end": 25,
+          "text": "巷口有人等他。"
+        }
+      ],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 3,
+          "span": {
+            "start": 0,
+            "end": 25
+          }
+        },
+        {
+          "from": 3,
+          "to": 8,
+          "span": {
+            "start": 18,
+            "end": 25
+          }
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "span": {
+            "start": 10,
+            "end": 17
+          }
+        },
+        {
+          "from": 4,
+          "to": 4,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    },
+    {
+      "name": "空行不算一段",
+      "text": "雨落到第三更才停。\n\n沈砚提灯出门。\n\n巷口有人等他。",
+      "paragraphs": [
+        {
+          "number": 1,
+          "start": 0,
+          "end": 9,
+          "text": "雨落到第三更才停。"
+        },
+        {
+          "number": 2,
+          "start": 11,
+          "end": 18,
+          "text": "沈砚提灯出门。"
+        },
+        {
+          "number": 3,
+          "start": 20,
+          "end": 27,
+          "text": "巷口有人等他。"
+        }
+      ],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 3,
+          "span": {
+            "start": 0,
+            "end": 27
+          }
+        },
+        {
+          "from": 3,
+          "to": 8,
+          "span": {
+            "start": 20,
+            "end": 27
+          }
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "span": {
+            "start": 11,
+            "end": 18
+          }
+        },
+        {
+          "from": 4,
+          "to": 4,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    },
+    {
+      "name": "连着几个空行只算一处分隔",
+      "text": "第一段。\n\n\n\n第二段。\n第三段。",
+      "paragraphs": [
+        {
+          "number": 1,
+          "start": 0,
+          "end": 4,
+          "text": "第一段。"
+        },
+        {
+          "number": 2,
+          "start": 8,
+          "end": 12,
+          "text": "第二段。"
+        },
+        {
+          "number": 3,
+          "start": 13,
+          "end": 17,
+          "text": "第三段。"
+        }
+      ],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 3,
+          "span": {
+            "start": 0,
+            "end": 17
+          }
+        },
+        {
+          "from": 3,
+          "to": 8,
+          "span": {
+            "start": 13,
+            "end": 17
+          }
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "span": {
+            "start": 8,
+            "end": 12
+          }
+        },
+        {
+          "from": 4,
+          "to": 4,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    },
+    {
+      "name": "空行里只有空格、制表符也不算一段",
+      "text": "第一段。\n  \t \n第二段。\n\t\n\n第三段。",
+      "paragraphs": [
+        {
+          "number": 1,
+          "start": 0,
+          "end": 4,
+          "text": "第一段。"
+        },
+        {
+          "number": 2,
+          "start": 10,
+          "end": 14,
+          "text": "第二段。"
+        },
+        {
+          "number": 3,
+          "start": 18,
+          "end": 22,
+          "text": "第三段。"
+        }
+      ],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 3,
+          "span": {
+            "start": 0,
+            "end": 22
+          }
+        },
+        {
+          "from": 3,
+          "to": 8,
+          "span": {
+            "start": 18,
+            "end": 22
+          }
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "span": {
+            "start": 10,
+            "end": 14
+          }
+        },
+        {
+          "from": 4,
+          "to": 4,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    },
+    {
+      "name": "开头结尾的空行不算",
+      "text": "\n\n第一段。\n第二段。\n\n\n",
+      "paragraphs": [
+        {
+          "number": 1,
+          "start": 2,
+          "end": 6,
+          "text": "第一段。"
+        },
+        {
+          "number": 2,
+          "start": 7,
+          "end": 11,
+          "text": "第二段。"
+        }
+      ],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 2,
+          "span": {
+            "start": 2,
+            "end": 11
+          }
+        },
+        {
+          "from": 2,
+          "to": 7,
+          "span": {
+            "start": 7,
+            "end": 11
+          }
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "span": {
+            "start": 7,
+            "end": 11
+          }
+        },
+        {
+          "from": 3,
+          "to": 3,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    },
+    {
+      "name": "尾巴上只有空格的那一截算一段",
+      "text": "第一段。\n第二段。\n   ",
+      "paragraphs": [
+        {
+          "number": 1,
+          "start": 0,
+          "end": 4,
+          "text": "第一段。"
+        },
+        {
+          "number": 2,
+          "start": 5,
+          "end": 9,
+          "text": "第二段。"
+        },
+        {
+          "number": 3,
+          "start": 10,
+          "end": 13,
+          "text": "   "
+        }
+      ],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 3,
+          "span": {
+            "start": 0,
+            "end": 13
+          }
+        },
+        {
+          "from": 3,
+          "to": 8,
+          "span": {
+            "start": 10,
+            "end": 13
+          }
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "span": {
+            "start": 5,
+            "end": 9
+          }
+        },
+        {
+          "from": 4,
+          "to": 4,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    },
+    {
+      "name": "辅助平面的字按 UTF-16 量",
+      "text": "雨落到第三更才停，𠮷野家、𠀋屋、𡈽井的灯还亮着。\n沈砚提灯出门。\n巷口有人等他。",
+      "paragraphs": [
+        {
+          "number": 1,
+          "start": 0,
+          "end": 27,
+          "text": "雨落到第三更才停，𠮷野家、𠀋屋、𡈽井的灯还亮着。"
+        },
+        {
+          "number": 2,
+          "start": 28,
+          "end": 35,
+          "text": "沈砚提灯出门。"
+        },
+        {
+          "number": 3,
+          "start": 36,
+          "end": 43,
+          "text": "巷口有人等他。"
+        }
+      ],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 3,
+          "span": {
+            "start": 0,
+            "end": 43
+          }
+        },
+        {
+          "from": 3,
+          "to": 8,
+          "span": {
+            "start": 36,
+            "end": 43
+          }
+        },
+        {
+          "from": 2,
+          "to": 1,
+          "span": {
+            "start": 28,
+            "end": 35
+          }
+        },
+        {
+          "from": 4,
+          "to": 4,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    },
+    {
+      "name": "一个换行都没有就是一段",
+      "text": "整章就这一段。",
+      "paragraphs": [
+        {
+          "number": 1,
+          "start": 0,
+          "end": 7,
+          "text": "整章就这一段。"
+        }
+      ],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 1,
+          "span": {
+            "start": 0,
+            "end": 7
+          }
+        },
+        {
+          "from": 1,
+          "to": 6,
+          "span": {
+            "start": 0,
+            "end": 7
+          }
+        },
+        {
+          "from": 2,
+          "to": 2,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    },
+    {
+      "name": "空章一段都没有",
+      "text": "",
+      "paragraphs": [],
+      "lookups": [
+        {
+          "from": 1,
+          "to": 1,
+          "span": null
+        },
+        {
+          "from": 0,
+          "to": 1,
+          "span": null
+        }
+      ]
+    }
+  ]
+}
