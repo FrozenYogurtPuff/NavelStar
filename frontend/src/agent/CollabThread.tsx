@@ -2408,20 +2408,15 @@ function Composer({
         2026-09-10 搬到正文底栏之后**这一整条一个零件都没换**：同一个 `AgentPicker`、
         同一颗发送按钮，只有上面那颗胶囊宽了、盒子的圆角大了。作者要的是位置。
       */}
-      <div
-        className={`flex flex-wrap items-center justify-end gap-2 ${
-          floating ? "mt-2" : "mt-1"
-        }`}
-      >
+      {/*
+        自动模式（作者 10-21）起这一条分两格：左边「自动模式」那一组，右边原来那一整条（两个下拉、全局锁定、发送）。外层 `flex-wrap-reverse`：
+        放得下就一行（左边开关、右边那一条）；放不下（协作栏换到中间那一列、侧栏那么窄）时右边那一条整条挪到上一行，开关留在最底下那一行的最左——
+        仍是左下角，右边那一条也不被挤得自己折行（两个下拉照旧一行，`pane-swap.spec.ts` 量的那一件）。
+      */}
+      <div data-composer-foot="" className={`flex flex-wrap-reverse items-center gap-2 ${floating ? "mt-2" : "mt-1"}`}>
         {/*
-          ~~「收起」那颗文字按钮本来在这一排最左（`mr-auto`）。~~ **2026-09-19 作者挪走了**
-          （「收起两个字改成移动到对话框上的时候，左上角多一个小小的最小化按钮」）——现在它
-          在这个白盒子的左上角，和输入框排在同一行的最前面。这一排从此只剩右边那三样。
-        */}
-        {/*
-          「自动模式」（作者 10-21）：**左下角**（右下角是模型、思考设置和发送，作者 09-11 定的，不动）——`mr-auto` 把这一组顶到最左，整条照旧
-          `justify-end`，折行时它也在左边。开着时旁边一个小框「最大步数」：空着不限，只收正整数（`cleanMaxSteps`）。跑着时开关照样按得下去（按下去
-          就是中断），框灰掉。
+          「自动模式」（作者 10-21）：**左下角**（右下角是模型、思考设置和发送，作者 09-11 定的，不动）——`mr-auto` 把这一组顶到最左。开着时旁边
+          一个小框「最大步数」：空着不限，只收正整数（`cleanMaxSteps`）。跑着时开关照样按得下去（按下去就是中断），框灰掉。
         */}
         {onToggleAuto !== undefined && (
           <div data-auto-mode-group="" className="mr-auto flex shrink-0 items-center gap-1.5">
@@ -2461,75 +2456,82 @@ function Composer({
             )}
           </div>
         )}
-        <AgentPicker variant="inline" />
-        {/*
-          全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书、所有对话一个开关，
-          存在书里（`session.globalLock`，`PUT /global-lock`）。开着时 AI 只读、只给意见——后端每一轮只给模型不改书的那几个工具（`backend/agent.py`
-          的 `_global_lock_tools`），记提议那一道也挡（`locks.check_proposal`）；已有提议的「应用」都灰（`ChangeListPanel` 的 `lockOfItem`）。各条锁
-          照常显示、照常能点，作者自己照样能改。摆在模型、思考那两格和发送键之间（整条靠右）：左下角留给以后的「自动模式」（CONTROL 10-21）。开着时
-          那一颗上色、锁合上（`drawnGlyphs` 的 `lock`），不用点开就看得出这本书锁着。
-        */}
-        {onGlobalLock !== undefined && (
-          <button
-            type="button"
-            aria-pressed={globalLock}
-            title={GLOBAL_LOCK_TITLE}
-            data-global-lock={globalLock ? "on" : "off"}
-            onClick={() => onGlobalLock(!globalLock)}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition ${
-              globalLock
-                ? "bg-[#fbecd0] font-medium text-[#7a4f0e] ring-1 ring-[#e3c58c] hover:bg-[#f7e2bb]"
-                : "text-[#8d8277] hover:bg-[#f2ede5] hover:text-[#5c554e]"
-            }`}
-          >
-            <Glyph name={globalLock ? "lock" : "lockOpen"} className="text-[12px]" />
-            全局锁定
-          </button>
-        )}
-        {((running && !waiting) || autoActive) && onStop !== undefined ? (
-          /*
-            **一轮在跑时，这一颗是「停止回复」**（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：
-            同一个位置、同一个圆钮，记号换成实心方块（`Glyph` 的 `stop`），按得下去。下面那一段写的「正在回答时记号不换，只让它慢慢闪……
-            印一个停止键等于许一个做不到的诺」——那时确实停不下来；现在停得下来，这颗就是停止键。框里照旧能打字，打的字留着，停了或者
-            跑完再发（`sendable` 那一条照旧把 `running` 算在里面）。
-          */
-          <button
-            type="button"
-            onClick={onStop}
-            aria-label="停止回复"
-            title="停止回复"
-            data-stop-reply=""
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[13px] text-[#f6e7b0]"
-          >
-            <Glyph name="stop" />
-          </button>
-        ) : (
-        <>
-        {/*
-          **看得见的只剩一个 ↑，可访问名一个字没变。** 平时叫「发送」、正在回答时叫
-          「正在回答…」——全仓十来条测试和读屏的人都靠这个名字找它，所以名字挪到
-          `aria-label` 上，`Glyph` 自己是 `aria-hidden` 的（`ui.tsx`），名字只能从这里来。
+        <div className="flex min-w-0 flex-auto flex-wrap items-center justify-end gap-2">
+          {/*
+            ~~「收起」那颗文字按钮本来在这一排最左（`mr-auto`）。~~ **2026-09-19 作者挪走了**
+            （「收起两个字改成移动到对话框上的时候，左上角多一个小小的最小化按钮」）——现在它
+            在这个白盒子的左上角，和输入框排在同一行的最前面。这一排从此只剩右边那三样。
+          */}
+          <AgentPicker variant="inline" />
+          {/*
+            全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书、所有对话一个开关，
+            存在书里（`session.globalLock`，`PUT /global-lock`）。开着时 AI 只读、只给意见——后端每一轮只给模型不改书的那几个工具（`backend/agent.py`
+            的 `_global_lock_tools`），记提议那一道也挡（`locks.check_proposal`）；已有提议的「应用」都灰（`ChangeListPanel` 的 `lockOfItem`）。各条锁
+            照常显示、照常能点，作者自己照样能改。摆在模型、思考那两格和发送键之间（整条靠右）：左下角留给以后的「自动模式」（CONTROL 10-21）。开着时
+            那一颗上色、锁合上（`drawnGlyphs` 的 `lock`），不用点开就看得出这本书锁着。
+          */}
+          {onGlobalLock !== undefined && (
+            <button
+              type="button"
+              aria-pressed={globalLock}
+              title={GLOBAL_LOCK_TITLE}
+              data-global-lock={globalLock ? "on" : "off"}
+              onClick={() => onGlobalLock(!globalLock)}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition ${
+                globalLock
+                  ? "bg-[#fbecd0] font-medium text-[#7a4f0e] ring-1 ring-[#e3c58c] hover:bg-[#f7e2bb]"
+                  : "text-[#8d8277] hover:bg-[#f2ede5] hover:text-[#5c554e]"
+              }`}
+            >
+              <Glyph name={globalLock ? "lock" : "lockOpen"} className="text-[12px]" />
+              全局锁定
+            </button>
+          )}
+          {((running && !waiting) || autoActive) && onStop !== undefined ? (
+            /*
+              **一轮在跑时，这一颗是「停止回复」**（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：
+              同一个位置、同一个圆钮，记号换成实心方块（`Glyph` 的 `stop`），按得下去。下面那一段写的「正在回答时记号不换，只让它慢慢闪……
+              印一个停止键等于许一个做不到的诺」——那时确实停不下来；现在停得下来，这颗就是停止键。框里照旧能打字，打的字留着，停了或者
+              跑完再发（`sendable` 那一条照旧把 `running` 算在里面）。
+            */
+            <button
+              type="button"
+              onClick={onStop}
+              aria-label="停止回复"
+              title="停止回复"
+              data-stop-reply=""
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[13px] text-[#f6e7b0]"
+            >
+              <Glyph name="stop" />
+            </button>
+          ) : (
+          <>
+          {/*
+            **看得见的只剩一个 ↑，可访问名一个字没变。** 平时叫「发送」、正在回答时叫
+            「正在回答…」——全仓十来条测试和读屏的人都靠这个名字找它，所以名字挪到
+            `aria-label` 上，`Glyph` 自己是 `aria-hidden` 的（`ui.tsx`），名字只能从这里来。
 
-          ~~正在回答时**记号不换，只让它慢慢闪**（`animate-pulse`）。不换成「■」一类：那是
-          「停下」的形状，而这里没有停下这回事，按钮在那时是 `disabled` 的——印一个停止
-          键等于许一个做不到的诺。~~——作者 2026-10-15 要了停止：正在回答时这一颗换成上面那颗「停止回复」。这一支的「正在回答…」只剩没接
-          `onStop` 的那种挂法（照旧灰着、慢慢闪）。光靠 `disabled:opacity-40` 淡掉也不够：那和「框里没字、发不出去」长得一模一样，而从前
-          那两种状态是靠「发送 / 正在回答…」两个字分开的。闪的那一下把这层分别补回来。
-        */}
-        <button
-          type="button"
-          onClick={submit}
-          disabled={!sendable}
-          // 等写入落定的那一下叫「正在保存…」（145-FE）：有待写入时按下去，屏幕上得有反应，
-          // 而这一下按钮是灰的——不说一声，作者会以为没按上、再按一次。
-          aria-label={waiting ? "正在保存…" : running ? "正在回答…" : "发送"}
-          title={waiting ? "正在保存…" : undefined}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[15px] text-[#f6e7b0] disabled:opacity-40"
-        >
-          <Glyph name="send" className={running || waiting ? "animate-pulse" : ""} />
-        </button>
-        </>
-        )}
+            ~~正在回答时**记号不换，只让它慢慢闪**（`animate-pulse`）。不换成「■」一类：那是
+            「停下」的形状，而这里没有停下这回事，按钮在那时是 `disabled` 的——印一个停止
+            键等于许一个做不到的诺。~~——作者 2026-10-15 要了停止：正在回答时这一颗换成上面那颗「停止回复」。这一支的「正在回答…」只剩没接
+            `onStop` 的那种挂法（照旧灰着、慢慢闪）。光靠 `disabled:opacity-40` 淡掉也不够：那和「框里没字、发不出去」长得一模一样，而从前
+            那两种状态是靠「发送 / 正在回答…」两个字分开的。闪的那一下把这层分别补回来。
+          */}
+          <button
+            type="button"
+            onClick={submit}
+            disabled={!sendable}
+            // 等写入落定的那一下叫「正在保存…」（145-FE）：有待写入时按下去，屏幕上得有反应，
+            // 而这一下按钮是灰的——不说一声，作者会以为没按上、再按一次。
+            aria-label={waiting ? "正在保存…" : running ? "正在回答…" : "发送"}
+            title={waiting ? "正在保存…" : undefined}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[15px] text-[#f6e7b0] disabled:opacity-40"
+          >
+            <Glyph name="send" className={running || waiting ? "animate-pulse" : ""} />
+          </button>
+          </>
+          )}
+        </div>
       </div>
     </div>
   );

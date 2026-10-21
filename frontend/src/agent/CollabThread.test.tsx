@@ -2259,18 +2259,9 @@ describe("输入框底栏 · 整条靠右，发送是一颗 ↑", () => {
       127.0.0.1:5174 上量过加上之后的样子：创作页底栏从 x=491 起、宽 614，模型 869、
       思考 1001、发送 1073——两个下拉贴在发送左边。
     */
-    /*
-      ~~`bar.firstElementChild` 就是那个外壳~~——作者 10-21 起这一条最左边是「自动模式」那一组（`mr-auto`，左下角）。外壳改按「装着模型下拉的那一格」认：
-      要钉的还是它 `justify-end`。
-    */
-    const model = await within(bar).findByLabelText("这本书用哪个模型");
-    const shell = [...bar.children].find((child) => child.contains(model));
-    expect(shell?.className.split(/\s+/)).toContain("justify-end");
-    // 「自动模式」那一组在最左（左下角，作者 10-21）：顶开它的是它自己的 `mr-auto`，右边那几样照旧贴着发送。
-    expect(bar.firstElementChild?.hasAttribute("data-auto-mode-group")).toBe(true);
-    expect(bar.firstElementChild?.className.split(/\s+/)).toContain("mr-auto");
+    expect(bar.firstElementChild?.className.split(/\s+/)).toContain("justify-end");
     // 两个下拉和发送在同一条里——挪位置不许挪出这一条。
-    expect(model).toBeInTheDocument();
+    expect(await within(bar).findByLabelText("这本书用哪个模型")).toBeInTheDocument();
     // 思考深度 10-05 起是一颗写着那一档的按钮（点开是滑动条），可及名「思考深度：<那一档>」。
     expect(within(bar).getByRole("button", { name: /^思考深度：/ })).toBeInTheDocument();
   });

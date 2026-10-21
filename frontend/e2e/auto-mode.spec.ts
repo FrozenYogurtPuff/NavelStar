@@ -1,3 +1,7 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
@@ -16,6 +20,13 @@ import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
  * - 前端那一道：替身还在想（假服务商按住替身那一次）的时候作者在章树上锁了这一章，后端那一刻读到的是没锁、照样交下来；前端替它按「应用」那只手
  *   这时没有入口（`lockOfItem`）。另写一条写作品的路、不过锁，红在这一条。
  */
+
+/** 截图落在仓库的 `.tmp/auto-mode/`（同 `pane-swap.spec.ts` 那一种）：看「AI 自动」气泡和跑着时的底栏长什么样。 */
+const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/auto-mode");
+async function shoot(page: Page, name: string) {
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: resolve(SHOTS, name) });
+}
 
 const MODELS = ["model-a"];
 const THREAD = "e2e-auto-mode";
@@ -134,6 +145,17 @@ test("最大步数 2：快照多一份「自动模式开始前」→ 第 0 步�
   ]);
   const before = (await beforeAutoVersions(world)).length;
   expect(await chapterText(world, "c3")).toContain(ORIGINAL);
+  // 左下角：开关在模型那一格左边、和发送同一行（右下角那一排一个零件没挪）。
+  const at = async (locator: Locator) => {
+    const found = await locator.boundingBox();
+    if (found === null) throw new Error("量不到");
+    return found;
+  };
+  const switchBox = await at(toggle(page));
+  const modelBox = await at(page.getByRole("combobox", { name: "这本书用哪个模型", exact: true }).filter({ visible: true }).first());
+  const sendBox = await at(page.getByRole("button", { name: "发送", exact: true }));
+  expect(switchBox.x + switchBox.width).toBeLessThan(modelBox.x);
+  expect(Math.abs(switchBox.y + switchBox.height / 2 - (sendBox.y + sendBox.height / 2))).toBeLessThanOrEqual(4);
 
   await startAuto(page, "把第三章雨夜那一段收紧", "2");
   await expect(endLine(page)).toHaveText("到了最大步数（2 步）", { timeout: 90_000 });
@@ -158,6 +180,8 @@ test("最大步数 2：快照多一份「自动模式开始前」→ 第 0 步�
   expect(await chapterText(world, "c3")).not.toContain(ORIGINAL);
   // 开关回到关着。
   await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  await bubble(page, 2).scrollIntoViewIfNeeded();
+  await shoot(page, "1-two-auto-steps.png");
   // 后端记下的：种进来那一轮、作者那一句不带 auto，后两轮是同一次开跑的第 1、2 步。
   const autos = await storedAutos(world);
   expect(autos.slice(0, 2)).toEqual([null, null]);
@@ -242,6 +266,7 @@ test("跑着时输入框和「应用」都点不了；跑到一半关掉开关�
   await expect(apply).toHaveAttribute("title", RUNNING_TITLE);
   await expect(page.getByRole("button", { name: "停止回复" })).toBeEnabled();
   await expect(toggle(page)).toBeEnabled();
+  await shoot(page, "2-running.png");
 
   await toggle(page).click();
   await expect(endLine(page)).toHaveText("你停下了自动模式");

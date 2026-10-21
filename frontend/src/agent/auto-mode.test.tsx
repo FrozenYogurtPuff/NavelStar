@@ -198,9 +198,13 @@ describe("开关和步数", () => {
     expect(stepsBox()).toHaveAttribute("placeholder", "不限");
     expect(stepsBox()).toHaveValue("");
     expect(box()).toHaveAttribute("placeholder", AUTO_PLACEHOLDER);
-    // 开关在底栏最左（左下角）：它所在那一组是这一条的第一格。
-    const bar = screen.getByRole("button", { name: "发送" }).parentElement;
-    expect(bar?.firstElementChild?.contains(toggle())).toBe(true);
+    // 开关在底栏最左（左下角）：底栏分两格，第一格是它那一组（`mr-auto`），第二格是原来那一整条（两个下拉、全局锁定、发送）。
+    const cluster = screen.getByRole("button", { name: "发送" }).parentElement;
+    const foot = cluster?.parentElement;
+    expect(foot?.hasAttribute("data-composer-foot")).toBe(true);
+    expect(foot?.firstElementChild?.contains(toggle())).toBe(true);
+    expect(foot?.firstElementChild?.className.split(/\s+/)).toContain("mr-auto");
+    expect(foot?.lastElementChild).toBe(cluster);
 
     fireEvent.click(toggle());
     expect(toggle()).toHaveAttribute("aria-pressed", "false");
