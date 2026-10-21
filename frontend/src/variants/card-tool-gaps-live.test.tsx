@@ -106,8 +106,9 @@ describe("live · 概念卡改名（E 单）", () => {
     const title = main().querySelector("[data-live-card-title]");
     expect(marked(title, "removed")).toBe("沈砚");
     expect(marked(title, "added")).toBe("沈大人");
-    // 变异点：原控件照画——输入框还在，红。
-    expect(main().querySelector('input[aria-label="设定标题"]')).toBeNull();
+    // 变异点：原控件照画——输入框还在，红。按名字认、不认标签种类：~~`input[aria-label="设定标题"]`~~——标题那一格 10-21 起是折行的
+    // `textarea`（`OneLineTitle`），只认 `input` 的话框照画也找不到，这一句恒真。
+    expect(main().querySelector('[aria-label="设定标题"]')).toBeNull();
     // 变异点：`liveOthers` 照旧接住 `title`——登场退场那一行下面多一行「标题」，红。
     expect(main().querySelector("[data-live-card-other]")).toBeNull();
     // 卡片那一列那一行的名字同样画前后（`LiveName`）。

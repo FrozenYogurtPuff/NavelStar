@@ -499,11 +499,20 @@ function relevanceScores(
   return score;
 }
 
+/**
+ * 参考资料「何时参考」那一格底下那句话（作者 10-21 转来的使用意见第 9 条：照 AI 工具规矩写的「关键词、顿号分开」作者在界面上看不到）。
+ * 说的就是下面 `materialKeywords` 的切法：顿号（还有逗号、斜杠、空格）切开，每个词在正文里出现一次算一次；一整句话不切，得一字不差出现才算。
+ */
+export const USE_WHEN_HINT = "用顿号隔开几个关键词，比如：弹幕、直播、舆论。写成一整句匹配不上。";
+
+/** 「何时参考」切成的那几个词：顿号、逗号（全角半角）、斜杠、空白切开，一个字的不算（「的」「了」到处都是）。 */
+export function materialKeywords(useWhen: string): string[] {
+  return useWhen.split(/[、,，/／\s]+/).filter((phrase) => phrase.length >= 2);
+}
+
 /** A 资料 is scored on its title and on 什么时候用, which is written for this. */
 function materialScore(material: Material, corpus: Corpus): number {
-  const phrases = material.useWhen
-    .split(/[、,，/／\s]+/)
-    .filter((phrase) => phrase.length >= 2);
+  const phrases = materialKeywords(material.useWhen);
   return [material.title, ...phrases].reduce(
     (sum, term) => sum + hits(corpus, term),
     0,

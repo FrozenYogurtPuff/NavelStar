@@ -1,5 +1,5 @@
 import { CARD_KINDS, refKey, type CardKind, type CardRef } from "./cardRef";
-import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
+import { CHARACTER_COUNT_RULE, manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import {
   beatsInTextOrder,
   chapterLabel,
@@ -143,6 +143,8 @@ export type FieldSpec<E> = {
   readonly empty?: string;
   /** 这一格能在浮窗里改：写回 session 的哪个函数。没有 = 只读（绝大多数格子）。 */
   readonly write?: FieldWrite<E>;
+  /** 悬停在值上看到的一句（`Extra` 的 `hint`）。 */
+  readonly hint?: string;
 };
 
 export type SectionSpec<E> = {
@@ -344,7 +346,8 @@ const f = {
  * ~~逐格一句「在哪改」~~——作者 09-29（设计 §12）：浮窗以只显示为主，只读的那些格子**整张卡说一句**「去完整页面改」+「在主界面打开 ↗」
  * （F2 挂上那颗按钮时一起做），不逐格印。
  */
-type Extra = { readonly empty?: string };
+/** `hint`：悬停在那一格的值上看到的一句（「字数」那一格说怎么数，`CHARACTER_COUNT_RULE`）。 */
+type Extra = { readonly empty?: string; readonly hint?: string };
 
 /** 能改的那两种格子（`longText`、`manuscript`）多收一个 `write`。 */
 type Editable<E> = Extra & { readonly write?: FieldWrite<E> };
@@ -482,7 +485,7 @@ const chapterTemplate: CardTemplate<Chapter> = {
         f.readonly<Chapter>("where", "位置", (chapter, { work }) =>
           [volumeTitleOf(work, chapter), chapterNumberOf(work, chapter)].filter((part) => part !== "").join(" · "),
         ),
-        f.readonly<Chapter>("count", "字数", (chapter, src) => `${countChars(screenText(chapter, src))} 字`),
+        f.readonly<Chapter>("count", "字数", (chapter, src) => `${countChars(screenText(chapter, src))} 字`, { hint: CHARACTER_COUNT_RULE }),
         f.time<Chapter>("time", "故事时间", "没有指定", (chapter) => chapter.timePointId),
       ],
     },
@@ -1005,6 +1008,8 @@ export type ResolvedField = {
   readonly label: string;
   readonly value: FieldValue;
   readonly empty?: string;
+  /** 悬停在值上看到的一句（`FieldSpec` 的 `hint`）。 */
+  readonly hint?: string;
   /** 这一格能改：把新的整段字写回 session（已经对上了这一条）。没有 = 只读。 */
   readonly write?: (writers: CardWriters, text: string) => void;
 };
@@ -1101,6 +1106,7 @@ function erase<E extends { readonly id: string }>(template: CardTemplate<E>): Er
               label: field.label,
               value: field.read(entity, src),
               empty: field.empty,
+              hint: field.hint,
               write: write === undefined ? undefined : (writers: CardWriters, text: string) => write(writers, entity, text),
             };
           }),

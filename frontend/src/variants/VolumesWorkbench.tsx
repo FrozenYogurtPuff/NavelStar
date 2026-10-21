@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ParagraphDiff } from "../diffMarks";
-import { manuscriptCharacterCount } from "../manuscript";
+import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel } from "../model";
 import type { Chapter, Volume, Work } from "../types";
 import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearance";
@@ -1115,7 +1115,7 @@ export function VolumesSurface({
                         让作者去猜它是「零」还是「没读到」。
                       */}
                       {count > 0 && (
-                        <span className="shrink-0 text-[12px] text-[#aaa095]">
+                        <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] text-[#aaa095]">
                           {count}
                         </span>
                       )}

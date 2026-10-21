@@ -575,7 +575,10 @@ export function TensedEditor({
 
         {/* On stage before what it says: the range decides whether there is
             anything to read at all. */}
-        <div className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3 @max-[639px]:w-full">
+        <div
+          data-existence-row=""
+          className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3 @max-[639px]:w-full"
+        >
           <span className="flex items-center gap-2.5 whitespace-nowrap">
             <span className="text-[13px] text-[#a0958a]">登场时间</span>
             {liveFrom !== undefined ? (

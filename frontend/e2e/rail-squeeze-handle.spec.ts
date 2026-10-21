@@ -98,7 +98,8 @@ async function veil(page: Page) {
 /** 这一页清单里的一行，和点了它右边那一块会变成什么样（用来问「点不动」）。按 DOM 认：糊着时那一行 `inert`，读屏树里没有它。 */
 function listRow(page: Page, where: Where) {
   if (where === "世界观") {
-    const title = page.locator('[data-world-main] input[aria-label="设定标题"]');
+    // 标题那一格 10-21 起是折行的 `textarea`（`OneLineTitle`）：按名字认，~~`input[aria-label=…]`~~。
+    const title = page.locator('[data-world-main] [aria-label="设定标题"]');
     return { row: page.locator('[data-world-list] button[aria-label="程录事"]'), state: () => title.inputValue() };
   }
   const pane = page.locator('[data-pane-fit="故事线"]');

@@ -41,8 +41,11 @@ const SHOTS = resolve(HERE, "../../.tmp/fe-squeeze-scrolled");
 
 const line = (page: Page) => page.getByRole("separator", { name: "调整右侧栏宽度" });
 const notice = (page: Page) => page.locator("[data-squeeze-notice]");
-/** 卡上的标题框。按属性找、不按读屏名：糊着时整格 `inert`，读屏树里没有它，可它还挂着——要问的正是这个。 */
-const title = (page: Page) => page.locator('[data-world-main] input[aria-label="设定标题"]');
+/**
+ * 卡上的标题框。按属性找、不按读屏名：糊着时整格 `inert`，读屏树里没有它，可它还挂着——要问的正是这个。不认标签种类：标题那一格 10-21 起是
+ * 折行的 `textarea`（`OneLineTitle`），~~`input[aria-label=…]`~~。
+ */
+const title = (page: Page) => page.locator('[data-world-main] [aria-label="设定标题"]');
 
 /** 按住分隔线的上四分之一处（正中是交换按钮）横着拖 `dx`，松手后鼠标挪开。 */
 async function dragLine(page: Page, dx: number) {

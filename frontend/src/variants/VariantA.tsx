@@ -9,7 +9,7 @@ import {
 } from "../model";
 import { exportManuscriptText } from "../api/writes";
 import { HistoryPanel } from "../history/HistoryPanel";
-import { manuscriptCharacterCount } from "../manuscript";
+import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import {
   MANUSCRIPT_EXPORT_ACTION,
   manuscriptExportMessage,
@@ -37,6 +37,8 @@ import type { LivePaint } from "../liveTarget";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
+import { OneLineTitle } from "./OneLineTitle";
+import { USE_WHEN_HINT } from "../contextList";
 import { ProposedCard } from "./ProposedCard";
 import { firstLiveMark, useLandOnReveal } from "../landing";
 import { useSession } from "../session";
@@ -1296,15 +1298,19 @@ function ConceptCard({
                   <LiveWholeDiff diff={liveTitle} />
                 </div>
               ) : (
-                <input
-                  aria-label="设定标题"
+                /*
+                  整条显示（作者 10-21：「世界观卡的标题应该显示全，修改」）：一行字，放不下就折行、框跟着长高（`OneLineTitle`）。
+                  ~~单行 `<input>`~~：长名字后半截被右边登场 / 退场那一块挡住、看不见。
+                */
+                <OneLineTitle
+                  label="设定标题"
                   readOnly={locked}
                   value={concept.title}
-                  onChange={(event) => {
+                  onChange={(title) => {
                     if (locked) return;
-                    session.updateConcept(concept.id, { title: event.target.value });
+                    session.updateConcept(concept.id, { title });
                   }}
-                  className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277] @max-[399px]:text-[30px]"
+                  className="mt-3 rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277] @max-[399px]:text-[30px]"
                 />
               )}
               {removing !== undefined && (
@@ -1649,16 +1655,17 @@ function MaterialCard({
             </div>
           </LiveHit>
         ) : (
-        <input
-          aria-label="参考资料标题"
+        // 整条显示、长了折行（作者 10-21，同设定卡那一格，`OneLineTitle`）。~~单行 `<input>`~~。
+        <OneLineTitle
+          label="参考资料标题"
           readOnly={locked}
           value={material.title}
-          onChange={(event) => {
+          onChange={(title) => {
             if (locked) return;
-            session.updateMaterial(material.id, { title: event.target.value });
+            session.updateMaterial(material.id, { title });
           }}
           onBlur={commit}
-          className="w-full rounded-lg bg-transparent font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:bg-white/70 @max-[399px]:text-[30px]"
+          className="rounded-lg bg-transparent font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:bg-white/70 @max-[399px]:text-[30px]"
         />
         )
       }
@@ -1671,18 +1678,29 @@ function MaterialCard({
             </div>
           </LiveHit>
         ) : (
-        <input
-          id={`material-use-when-${material.id}`}
-          readOnly={locked}
-          value={material.useWhen}
-          onChange={(event) => {
-            if (locked) return;
-            session.updateMaterial(material.id, { useWhen: event.target.value });
-          }}
-          onBlur={commit}
-          placeholder="写清楚什么时候该翻出这份材料。"
-          className="w-full rounded-md bg-transparent text-[14px] text-[#675b50] outline-none focus:bg-white/70"
-        />
+        <>
+          <input
+            id={`material-use-when-${material.id}`}
+            aria-describedby={`material-use-when-hint-${material.id}`}
+            readOnly={locked}
+            value={material.useWhen}
+            onChange={(event) => {
+              if (locked) return;
+              session.updateMaterial(material.id, { useWhen: event.target.value });
+            }}
+            onBlur={commit}
+            placeholder="几个关键词，用顿号隔开"
+            className="w-full rounded-md bg-transparent text-[14px] text-[#675b50] outline-none focus:bg-white/70"
+          />
+          {/*
+            怎么写才匹配得上（作者 10-21 转来的使用意见第 9 条）：上下文清单按这一格挑资料（`contextList.ts` 的 `materialScore`）——按顿号（还有逗号、
+            斜杠、空格）切成几个词，每个词（两个字起）在正文里出现一次算一次。写成一整句，那一句得在正文里一字不差出现才算，几乎匹配不上。
+            ~~占位字「写清楚什么时候该翻出这份材料。」~~：照着它写就是一整句。
+          */}
+          <p id={`material-use-when-hint-${material.id}`} data-use-when-hint="" className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+            {USE_WHEN_HINT}
+          </p>
+        </>
         )
       }
       body={
@@ -1691,7 +1709,7 @@ function MaterialCard({
           className="group/material-body"
         >
           <div className="mb-2 flex items-center justify-end gap-2">
-            <span className="text-[12px] tabular-nums text-[#a0958a]">
+            <span title={CHARACTER_COUNT_RULE} className="text-[12px] tabular-nums text-[#a0958a]">
               正文 {manuscriptCharacterCount(material.body, 0, material.body.length)} 字
             </span>
             <button

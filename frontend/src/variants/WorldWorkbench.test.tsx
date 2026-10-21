@@ -912,7 +912,7 @@ describe("世界观页 · 增删搬到最左那一列", () => {
      * 写法（从空串变成「新的设定」之类）这一条不该红——它问的是「选中的是不是刚建的
      * 那一条」。
      */
-    const open = (screen.getByLabelText("设定标题") as HTMLInputElement).value;
+    const open = (screen.getByLabelText("设定标题") as HTMLTextAreaElement).value;
     expect(before).not.toContain(open);
   });
 
@@ -928,7 +928,7 @@ describe("世界观页 · 增删搬到最左那一列", () => {
     fireEvent.click(leftColumn().getByRole("button", { name: "新建参考资料" }));
 
     expect(names()).toHaveLength(before.length + 1);
-    const open = (screen.getByLabelText("参考资料标题") as HTMLInputElement).value;
+    const open = (screen.getByLabelText("参考资料标题") as HTMLTextAreaElement).value;
     expect(before).not.toContain(open);
   });
 
@@ -937,7 +937,7 @@ describe("世界观页 · 增删搬到最左那一列", () => {
     openWorld();
     fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
 
-    const open = (screen.getByLabelText("参考资料标题") as HTMLInputElement).value;
+    const open = (screen.getByLabelText("参考资料标题") as HTMLTextAreaElement).value;
     const other = leftColumn()
       .getAllByRole("button", { name: /^删除 / })
       .map((one) => (one.getAttribute("aria-label") ?? "").replace("删除 ", ""))

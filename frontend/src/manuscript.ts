@@ -300,6 +300,13 @@ export function manuscriptCharacterCount(
   return text.slice(start, end).replace(/\s/g, "").length;
 }
 
+/**
+ * 界面上摆「N 字」的那几处悬停看到的那一句（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）。说的就是上面
+ * `manuscriptCharacterCount` 的数法：`\s` 那一套空白（空格、全角空格、换行、制表……）去掉，别的每个字符算一个，标点也算。后端
+ * `text_metrics.manuscript_character_count` 是同一套（照 ECMAScript 的 `\s` 一字不差）。
+ */
+export const CHARACTER_COUNT_RULE = "按字符数：去掉空格和换行，标点也算。";
+
 export function beatForParagraph(index: number): {
   id: string;
   title: string;

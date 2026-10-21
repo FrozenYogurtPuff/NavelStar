@@ -14,7 +14,7 @@ import { createPortal } from "react-dom";
 import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
-import { manuscriptCharacterCount, quotedText } from "../manuscript";
+import { CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
 import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { centerPaneStyle } from "./paneSwap";
@@ -1468,7 +1468,7 @@ function StructureTree({
                         `focus-visible`，字数照旧在。
                       */}
                       {itemCount > 0 && mark === undefined && (
-                        <span className="text-[12px] text-[#aaa095] transition group-hover:opacity-0">
+                        <span title={CHARACTER_COUNT_RULE} className="text-[12px] text-[#aaa095] transition group-hover:opacity-0">
                           {itemCount}
                         </span>
                       )}
@@ -1747,6 +1747,7 @@ function StructureTree({
                                 <button
                                   type="button"
                                   aria-label={`节拍「${beat.title}」字数 ${characterCount}`}
+                                  title={CHARACTER_COUNT_RULE}
                                   onClick={(event) => {
                                     event.stopPropagation();
                                     if (!active) onBeatSelect?.(beat.id);
@@ -7045,7 +7046,8 @@ export function WriteSurface() {
                   章节字数对不上」。跟过来的是抬头，不是侧栏：不计空白那把尺是作者认
                   过的那把，一章报的数等于它各节拍报的数之和。
                 */}
-                <span className="shrink-0 text-[13px] tabular-nums text-[#9b9086]">
+                {/* 悬停说字数怎么数（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）。 */}
+                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-[#9b9086]">
                   {manuscriptCharacterCount(text, 0, text.length)} 字
                 </span>
               </div>

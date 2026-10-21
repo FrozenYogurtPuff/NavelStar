@@ -210,7 +210,22 @@ export function OutlineDetails({
       <div className="mt-5 space-y-5 border-t border-[#ece4d9] pt-4">
         {line !== undefined && (
           <section data-node-fields="">
-            <div className={label}>字段</div>
+            {/*
+              有模板时抬头右边一颗「编辑模板」（作者 10-21：「模板还有字段在前端无法修改，只能ai改吗？」——入口找不到），点开同线抬头那颗齿轮
+              同一个框（`onLineSettings`）。没模板的那一种照旧在底下那句话旁边（「设置节点模板」）。
+            */}
+            <div className="flex items-center justify-between gap-2">
+              <div className={label}>字段</div>
+              {line.fields.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onLineSettings(line.id)}
+                  className="text-[12.5px] text-[#9a5a00] transition hover:text-[#7a4700]"
+                >
+                  编辑模板
+                </button>
+              )}
+            </div>
             {line.fields.length === 0 ? (
               <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-[#b3a89c]">
                 这条线还没有节点模板

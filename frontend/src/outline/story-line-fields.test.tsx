@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WRITE_DELAY } from "../api/writeQueue";
 import type { ChangeItemView } from "../api/writes";
+import { FIELD_TEMPLATE_PRESETS } from "../fieldTemplates";
 import { work } from "../fixture";
 import { isUlid } from "../ids";
 import { isUnlocatable, liveTargetOf } from "../liveTarget";
@@ -9,7 +10,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import type { FieldDef, Work } from "../types";
 import { VariantA } from "../variants/VariantA";
 import { workTextOf } from "../variants/VariantAWrite";
-import { OutlineWorkbench } from "./OutlineWorkbench";
+import { lineTemplateWords, OutlineWorkbench } from "./OutlineWorkbench";
 import { stubPlanServer, type Sent } from "./planServer.testkit";
 
 /**
@@ -383,6 +384,47 @@ describe("故事线设置 · 作用描述、节点模板", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(server.log.filter((one) => one.path.startsWith("/story-lines"))).toEqual([]);
   });
+
+  it("画着影子的时候打开：框顶上说一句为什么改不了（正在看提议、退出 live mode 再改）", () => {
+    open(fieldedBook(), true);
+    openSettings();
+    expect(within(settingsDialog()).queryByText(/live mode 正在看提议/)).toBeNull();
+    fireEvent.click(within(settingsDialog()).getByRole("button", { name: "完成" }));
+    pickLive();
+    openSettings();
+    expect(within(settingsDialog()).getByText("live mode 正在看提议，这里先只能看；退出 live mode 再改。")).toBeInTheDocument();
+  });
+
+  it("入口一直看得见（作者 10-21「模板还有字段在前端无法修改」）：线名后面那枚小签写这条线的模板、点它打开设置框；齿轮不跟着「＋ 在末尾添节点」透明", () => {
+    open();
+    const chip = (lineId: string) => document.querySelector<HTMLElement>(`[data-line-template="${lineId}"]`)!;
+    // 主线四格（方向、作用、标签、期待卡）不是哪个预设：自定义模板 · 4 个字段；北衙旧案没模板：「＋ 节点模板」。
+    expect(chip("l1")).toHaveTextContent("自定义模板 · 4 个字段");
+    expect(chip("l2")).toHaveTextContent("＋ 节点模板");
+    // 平时就在（不靠悬停）：它和它外面那几层都不带透明。
+    const faded = (element: HTMLElement | null) => {
+      for (let at = element; at !== null; at = at.parentElement) if (at.className.toString().split(/\s+/).includes("opacity-0")) return true;
+      return false;
+    };
+    expect(faded(chip("l1"))).toBe(false);
+    expect(faded(screen.getByRole("button", { name: "设置故事线「主线」" }))).toBe(false);
+    expect(faded(screen.getAllByRole("button", { name: "＋ 在末尾添节点" })[0])).toBe(true);
+    fireEvent.click(chip("l2"));
+    expect(settingsDialog().querySelector("[data-story-line-name]")?.textContent).toBe("北衙旧案");
+  });
+
+  it("小签上的字：同某个预设一样写预设名，别的「自定义模板 · N 个字段」，没模板「＋ 节点模板」", () => {
+    const preset = FIELD_TEMPLATE_PRESETS[0];
+    const fields: FieldDef[] = preset.fields.map((field, at) => ({
+      id: `p${at}`,
+      name: field.name,
+      type: field.type,
+      options: field.options.map((label, index) => ({ id: `p${at}-${index}`, label })),
+    }));
+    expect(lineTemplateWords(fields)).toBe(preset.name);
+    expect(lineTemplateWords(fields.slice(1))).toBe(`自定义模板 · ${fields.length - 1} 个字段`);
+    expect(lineTemplateWords([])).toBe("＋ 节点模板");
+  });
 });
 
 /* ==========================================================================
@@ -396,6 +438,14 @@ describe("节点详情 · 字段值", () => {
     expect(within(details()).getByText("这条线还没有节点模板")).toBeInTheDocument();
     expect(within(details()).queryByRole("group")).toBeNull();
     fireEvent.click(within(details()).getByRole("button", { name: "设置节点模板" }));
+    expect(settingsDialog().querySelector("[data-story-line-name]")?.textContent).toBe("主线");
+  });
+
+  it("线有模板：「字段」抬头右边一颗「编辑模板」，打开这条线的设置（作者 10-21：入口找不到）", () => {
+    open();
+    selectNode("n6");
+    expect(within(details()).queryByRole("button", { name: "设置节点模板" })).toBeNull();
+    fireEvent.click(within(details()).getByRole("button", { name: "编辑模板" }));
     expect(settingsDialog().querySelector("[data-story-line-name]")?.textContent).toBe("主线");
   });
 

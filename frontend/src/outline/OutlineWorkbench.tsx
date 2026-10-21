@@ -124,6 +124,19 @@ const HEAD_ROW = "flex min-w-0 flex-1 flex-wrap items-start justify-end gap-x-1.
 const TITLE_CELL = "mr-auto min-w-0 max-w-full shrink-0";
 const TAG_SLOT = "my-[3px] max-w-full";
 
+/** 线抬头右边「＋ 在末尾添节点」「×」：平时透明，指到这一行（或键盘走到它）才出来。设置那颗齿轮不在里面，一直显示（作者 10-21）。 */
+const LINE_ACTION_HOVER = "opacity-0 focus-visible:opacity-100 group-hover/line:opacity-100";
+
+/**
+ * 线抬头那枚节点模板小签上的字（作者 10-21「模板还有字段在前端无法修改」——入口找不到）：同某个预设逐字一样写预设名（「情绪折线」），别的写
+ * 「自定义模板 · N 个字段」，没模板写「＋ 节点模板」（点开去加）。认预设的办法同新线绿影那一句（`templateTitle`）。
+ */
+export function lineTemplateWords(fields: readonly FieldDef[]): string {
+  const name = templateTitle(fields);
+  if (name === null) return "＋ 节点模板";
+  return name === CUSTOM_TEMPLATE ? `${CUSTOM_TEMPLATE} · ${fields.length} 个字段` : name;
+}
+
 const isMod =(event: KeyboardEvent) => event.metaKey || event.ctrlKey;
 
 /** 一行文字在不在第一行 / 最后一行：标题一般就一行，折了行时 ↑↓ 先在框里走，走到头再跳行。 */
@@ -1909,22 +1922,39 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         ) : null}
         <span aria-hidden="true" className={`shrink-0 rounded-full ${grouped ? "h-5 w-[5px]" : "h-7 w-1.5"}`} style={{ backgroundColor: line.color }} />
         <h2 className={`min-w-0 truncate font-serif text-[#2d3733] ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}>{line.title}</h2>
+        {/*
+          节点模板那一枚小签，一直摆着（作者 10-21：「故事计划里的故事线，模板还有字段在前端无法修改，只能ai改吗？这个应该前端也支持修改的。」）：
+          前端本来就能改，入口是右边那颗齿轮，可它和「＋ 在末尾添节点」「×」一起平时透明、指到这一行才出来，颜色又淡，作者找不到。小签写这条线
+          用的是什么模板（`lineTemplateWords`），点它就是那个设置框。
+        */}
+        <button
+          type="button"
+          data-line-template={line.id}
+          title={templateFieldsWords(line.fields) ?? "给这条线的节点加几格字段（单选、多选、任意值）"}
+          onClick={() => setSettingsLineId(line.id)}
+          className="shrink-0 rounded-md bg-[#f1ebe3] px-1.5 text-[11.5px] leading-5 text-[#8a7f74] transition hover:bg-[#e9e0d4] hover:text-[#5f554c]"
+        >
+          {lineTemplateWords(line.fields)}
+        </button>
         <span className="shrink-0 pt-1 text-[12px] tabular-nums text-[#aa9e93]">{countOf(line.id)} 个节点</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1 opacity-0 transition focus-within:opacity-100 group-hover/line:opacity-100">
+        <span className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => appendTo(line.id)}
-            className="rounded-md px-2 py-1 text-[12px] text-[#8e651f] transition hover:bg-white"
+            className={`rounded-md px-2 py-1 text-[12px] text-[#8e651f] transition hover:bg-white ${LINE_ACTION_HOVER}`}
           >
             ＋ 在末尾添节点
           </button>
-          {/* 故事线设置（C2 B 步）：作用描述、节点模板。画着影子时也能打开看（框里整块只读）。 */}
+          {/*
+            故事线设置（C2 B 步）：作用描述、节点模板。画着影子时也能打开看（框里整块只读）。**一直显示**，淡色（作者 10-21，同上那枚小签）；
+            ~~同「＋ 在末尾添节点」「×」一起平时透明~~。
+          */}
           <button
             type="button"
             aria-label={`设置故事线「${line.title}」`}
             title="作用描述、节点模板"
             onClick={() => setSettingsLineId(line.id)}
-            className="grid h-6 w-6 place-items-center rounded-md text-[13px] text-[#bdb2a6] transition hover:bg-white hover:text-[#6f6459]"
+            className="grid h-6 w-6 place-items-center rounded-md text-[13px] text-[#c9bfb3] transition hover:bg-white hover:text-[#6f6459]"
           >
             <Glyph name="settings" />
           </button>
@@ -1932,7 +1962,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             type="button"
             aria-label={`删除故事线「${line.title}」`}
             onClick={() => deleteLine(line)}
-            className="grid h-6 w-6 place-items-center rounded-md text-[#bdb2a6] transition hover:bg-white hover:text-[#a03c2e]"
+            className={`grid h-6 w-6 place-items-center rounded-md text-[#bdb2a6] transition hover:bg-white hover:text-[#a03c2e] ${LINE_ACTION_HOVER}`}
           >
             <Glyph name="close" />
           </button>

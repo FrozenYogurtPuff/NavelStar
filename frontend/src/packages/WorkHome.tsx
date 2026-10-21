@@ -3,7 +3,9 @@ import { fetchWorksRoot, saveWorksRoot, type WorksRootLoad } from "../api/settin
 import { createPackage, selectPackage } from "../api/writes";
 import { SettingsModal } from "../settings/SettingsModal";
 import { Glyph } from "../ui";
+import { CHARACTER_COUNT_RULE } from "../manuscript";
 import {
+  BOOK_UNREADABLE,
   bookAccessibleName,
   coverTone,
   shelfBooks,
@@ -414,7 +416,10 @@ function BookOnShelf({
         <div aria-hidden="true" style={{ marginTop: LABEL_TOP }}>
           <div className="truncate text-[14px] font-medium text-[#3f3934]">{book.title}</div>
           {book.facts !== null && (
-            <div className="mt-1 truncate text-[12px] text-[#8d8277]">{book.facts}</div>
+            // 「N 章 · M 字」悬停说字数怎么数（作者 10-21 转来的使用意见第 10 条，同全书别处的「N 字」）；读不出来的那一句不挂。
+            <div title={book.facts === BOOK_UNREADABLE ? undefined : CHARACTER_COUNT_RULE} className="mt-1 truncate text-[12px] text-[#8d8277]">
+              {book.facts}
+            </div>
           )}
           {opening ? (
             <div className="mt-0.5 text-[12px] text-[#9a5a00]">{OPENING}</div>

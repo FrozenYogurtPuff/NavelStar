@@ -9,6 +9,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  CHARACTER_COUNT_RULE,
   defaultBeatColor,
   manuscriptCharacterCount,
   manuscriptParagraphRanges,
@@ -2995,7 +2996,7 @@ export function PlainTextManuscript({
             <span className="truncate">{chapterTitle}</span>
             <span className="opacity-45">·</span>
             <span className="truncate">{activeVisual.title}</span>
-            <span className="shrink-0 tabular-nums opacity-70">
+            <span title={CHARACTER_COUNT_RULE} className="shrink-0 tabular-nums opacity-70">
               {activeVisual.paragraphCount} 段 · {activeVisual.characterCount} 字
             </span>
           </div>

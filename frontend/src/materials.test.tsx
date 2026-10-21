@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { materialKeywords, USE_WHEN_HINT } from "./contextList";
 import { work } from "./fixture";
 import { isUlid } from "./ids";
 import { SessionProvider, useSession, type Session } from "./session";
@@ -82,7 +83,7 @@ function openMaterials(seed: Work = work) {
 }
 
 const body = () => screen.getByLabelText("参考资料正文") as HTMLTextAreaElement;
-const title = () => screen.getByLabelText("参考资料标题") as HTMLInputElement;
+const title = () => screen.getByLabelText("参考资料标题") as HTMLTextAreaElement;
 
 /**
  * 删掉列表里叫这个名字的那一份资料。
@@ -783,5 +784,23 @@ describe("资料 · what the rest of the app relies on", () => {
     });
     await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
     await waitFor(() => expect(session().planWork.revision).toBe(41));
+  });
+});
+
+describe("资料 · 「何时参考」怎么写", () => {
+  /*
+    作者 10-21 转来的使用意见第 9 条：AI 工具规矩里写着「`use_when` 写关键词、顿号分开」，作者在界面上看不到。挑资料的是上下文清单
+    （`contextList.ts` 的 `materialScore`）：「何时参考」按顿号（还有逗号、斜杠、空格）切成几个词，每个词在正文里出现一次算一次。
+  */
+  it("输入框底下一句怎么写（读屏也念：框挂着它），说的就是挑资料那一层的切法；占位字不再叫人写一整句", () => {
+    openMaterials();
+    const hint = document.getElementById(useWhen().getAttribute("aria-describedby") ?? "");
+    expect(hint).toHaveTextContent("用顿号隔开几个关键词，比如：弹幕、直播、舆论。写成一整句匹配不上。");
+    expect(hint?.textContent).toBe(USE_WHEN_HINT);
+    // 照着那一句的例子写，切出来就是那三个词；写成一整句，切不开（得在正文里一字不差出现才算）。
+    const example = /比如：(.+?)。/.exec(USE_WHEN_HINT)?.[1] ?? "";
+    expect(materialKeywords(example)).toEqual(["弹幕", "直播", "舆论"]);
+    expect(materialKeywords("写到直播间里弹幕刷屏的时候翻出来")).toEqual(["写到直播间里弹幕刷屏的时候翻出来"]);
+    expect(useWhen()).toHaveAttribute("placeholder", "几个关键词，用顿号隔开");
   });
 });

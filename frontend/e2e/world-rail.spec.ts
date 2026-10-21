@@ -300,7 +300,8 @@ test("没换位置：总览滚下去一截再拖——拖动边在看得见的�
   await setStored(page, { rightWidth: 700 });
   await go(page, "世界观总览");
   await page.locator("[data-world-list]").getByRole("button", { name: "沈砚", exact: true }).click();
-  await expect(page.locator('[data-world-main] input[aria-label="设定标题"]')).toHaveValue("沈砚");
+  // 标题那一格 10-21 起是折行的 `textarea`（`OneLineTitle`）：按名字认，~~`input[aria-label=…]`~~。
+  await expect(page.locator('[data-world-main] [aria-label="设定标题"]')).toHaveValue("沈砚");
   await page.getByPlaceholder("搜索设定与参考资料").fill("沈砚");
   await expect(page.locator("[data-world-list]").getByRole("button", { name: "北衙", exact: true })).toHaveCount(0);
   const scroller = page.getByTestId("world-list-scroll");

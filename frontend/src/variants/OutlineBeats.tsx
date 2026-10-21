@@ -1,5 +1,5 @@
 import { ghostsAfter, NO_SHADOW, type LiveShadow } from "../liveShadow";
-import { manuscriptCharacterCount } from "../manuscript";
+import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import { beatsInTextOrder } from "../model";
 import type { Chapter } from "../types";
 import {
@@ -144,7 +144,7 @@ export function OutlineBeats({
                 <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{badge}</span>
               )}
               {variant === "card" && count > 0 && (
-                <span className="shrink-0 text-[12px] tabular-nums text-[#b0a598]">{count}</span>
+                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] tabular-nums text-[#b0a598]">{count}</span>
               )}
             </button>
           </li>,

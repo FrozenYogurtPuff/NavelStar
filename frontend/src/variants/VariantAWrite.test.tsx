@@ -13,7 +13,7 @@ import { work } from "../fixture";
 import { COMPOSING } from "../ime.testkit";
 import { reloadCollabSettings } from "../settings/collabStore";
 import { markClass } from "../diff";
-import { manuscriptCharacterCount, manuscriptParagraphRanges } from "../manuscript";
+import { CHARACTER_COUNT_RULE, manuscriptCharacterCount, manuscriptParagraphRanges } from "../manuscript";
 import { UNVOLUMED_TITLE } from "../model";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ContextEntry } from "../contextList";
@@ -342,6 +342,16 @@ describe("字数 · 抬头和侧栏是同一把尺", () => {
 
     expect(headerWordCount("青绫纸")).toBe(bare);
     expect(headerWordCount("青绫纸")).toBe(chapterWordCount("青绫纸"));
+  });
+
+  it("抬头那个字数、侧栏那一章的字数：悬停说怎么数（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）", () => {
+    openWrite();
+    const heading = screen.getByRole("heading", { name: "青绫纸" });
+    const header = [...(heading.parentElement?.querySelectorAll("span") ?? [])].find((one) => /^\d+ 字$/.test(one.textContent ?? ""));
+    expect(header).toHaveAttribute("title", CHARACTER_COUNT_RULE);
+    const structure = screen.getAllByRole("complementary")[0];
+    const row = within(structure).getByText("青绫纸").closest("button");
+    expect(row?.children[3]).toHaveAttribute("title", CHARACTER_COUNT_RULE);
   });
 });
 

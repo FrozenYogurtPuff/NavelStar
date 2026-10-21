@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 
+import { CHARACTER_COUNT_RULE } from "../manuscript";
 import { TOOLBAR_ACTION_CLASS } from "../ManuscriptToolbar";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { PlainTextManuscript } from "../PlainTextManuscript";
@@ -292,7 +293,8 @@ export function DocumentEditorMode({
             {title}
           </h1>
         </div>
-        <span className="shrink-0 text-[12px] tabular-nums text-[#8f8174]">
+        {/* 「章纲 / 卷纲 / 正文 N 字」都是同一把尺（`manuscriptCharacterCount`），悬停说怎么数（作者 10-21 转来的使用意见第 10 条）。 */}
+        <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] tabular-nums text-[#8f8174]">
           {countLabel}
         </span>
         {/*

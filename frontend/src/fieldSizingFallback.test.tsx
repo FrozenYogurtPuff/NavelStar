@@ -152,6 +152,26 @@ describe("field-sizing 的兜底", () => {
     expect(gone.style.width).toBe(`${4 * 10 + 2}px`);
   });
 
+  it("框带边框（`border-box`）：写的高是字高再加上下两道边框，不比字矮（设定卡标题那一格带 1px 透明边框，10-21 e2e 量到矮 2px、最后一行被切）", () => {
+    function Bordered({ value }: { value: string }) {
+      const ref = useRef<HTMLTextAreaElement>(null);
+      useFieldSizingFallback(ref, value);
+      return (
+        <textarea
+          aria-label="标题"
+          ref={ref}
+          rows={1}
+          value={value}
+          readOnly
+          style={{ boxSizing: "border-box", borderTop: "1px solid", borderBottom: "1px solid" }}
+        />
+      );
+    }
+    render(<Bordered value={"长".repeat(60)} />);
+    // 60 字 × 12 = 720，宽 240：三行字高，再加上下两道 1px。
+    expect(field().style.height).toBe(`${3 * LINE + 2}px`);
+  });
+
   it("宽也跟着字：没排版（`scrollHeight` 为 0，藏着）就一笔都不写", () => {
     stubTextWidth();
     Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", { configurable: true, get: () => 0 });

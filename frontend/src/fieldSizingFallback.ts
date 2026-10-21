@@ -100,7 +100,20 @@ function fitToContent(element: HTMLTextAreaElement, fitWidth: boolean): void {
   const held = element.style.height;
   element.style.height = "auto";
   const height = element.scrollHeight;
-  element.style.height = height > 0 ? `${height}px` : held;
+  element.style.height = height > 0 ? `${boxSize(element, height, "height")}px` : held;
+}
+
+/**
+ * 量出来的那个数（`scrollHeight` / `scrollWidth`：内容 + 内边距）换成写回去的 `height` / `width`，照 `box-sizing` 算：`border-box`（Tailwind
+ * 全局那一种）再加上两边的边框，`content-box` 减掉两边的内边距。~~直接写 `scrollHeight`~~：设定卡标题那一格带 1px 透明边框（聚焦时描边、
+ * 字不跳），框比字矮 2px、最后一行底下切掉一截（10-21 e2e 量到；大纲标题没边框，碰不到）。
+ */
+function boxSize(element: HTMLElement, scroll: number, axis: "height" | "width"): number {
+  const style = getComputedStyle(element);
+  const [start, end] = axis === "height" ? ["top", "bottom"] : ["left", "right"];
+  const px = (name: string) => parseFloat(style.getPropertyValue(name)) || 0;
+  if (style.boxSizing === "border-box") return scroll + px(`border-${start}-width`) + px(`border-${end}-width`);
+  return scroll - px(`padding-${start}`) - px(`padding-${end}`);
 }
 
 /**
@@ -125,5 +138,5 @@ function fitWidthToText(element: HTMLTextAreaElement): void {
   element.style.width = "0px";
   const text = element.scrollWidth;
   element.style.whiteSpace = held.whiteSpace;
-  element.style.width = text > 0 ? `${text + CARET}px` : held.width;
+  element.style.width = text > 0 ? `${boxSize(element, text, "width") + CARET}px` : held.width;
 }

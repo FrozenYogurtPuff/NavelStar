@@ -589,7 +589,7 @@ function FieldView({
   return (
     <div data-field={field.key} className={wide ? "mb-2" : "mb-1 flex items-baseline gap-2"}>
       <div className={`${bare ? "sr-only" : ""} ${wide ? "mb-0.5" : "w-14 shrink-0"} text-[11px] text-[#a0958a]`}>{field.label}</div>
-      <div className="min-w-0 flex-1">
+      <div title={field.hint} className="min-w-0 flex-1">
         <FieldValueView value={value} empty={field.empty} work={work} onOpen={onOpen} owner={owner} liveLayers={liveLayers} />
       </div>
     </div>
