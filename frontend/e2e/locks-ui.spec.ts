@@ -234,20 +234,20 @@ sampleTest("卡 → 版本：列表里锁上「沈砚」，单编页抬头、两
   await clickLock(list, "card:k1");
   // 青绫纸 k3 的 t3 那一版：在它的单编页版本轴上点。
   await openCard("k3");
-  await expectLock(rail, "card_version:k3:t3", "none");
-  await clickLock(rail, "card_version:k3:t3");
+  await expectLock(page, "card_version:k3:t3", "none");
+  await clickLock(page, "card_version:k3:t3");
 
   const after = async () => {
     await openCard("k3");
-    await expectLock(rail, "card_version:k3:t3", "own");
-    await expectLock(rail, "card_version:k3:origin", "none");
+    await expectLock(page, "card_version:k3:t3", "own");
+    await expectLock(page, "card_version:k3:origin", "none");
     await expectLock(list, "card:k3", "partial");
     await openCard("k1");
     await expectLock(list, "card:k1", "own");
     // 列表那一行一颗、单编页抬头一颗，都是锁着的；版本轴上两版随整张卡锁着。
     await expect(page.locator('[data-lock-target="card:k1"][data-lock="own"]')).toHaveCount(2);
-    await expectLock(rail, "card_version:k1:origin", "inherited");
-    await expectLock(rail, "card_version:k1:t3", "inherited");
+    await expectLock(page, "card_version:k1:origin", "inherited");
+    await expectLock(page, "card_version:k1:t3", "inherited");
   };
   await after();
   expect(await explicitLocks(world)).toEqual(["card:k1", "card_version:k3:t3"]);

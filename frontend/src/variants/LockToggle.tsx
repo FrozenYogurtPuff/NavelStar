@@ -23,12 +23,10 @@ const LOOK_CLASS: Record<LockLook, string> = {
 };
 
 /**
- * 没锁时叠在字上的那一层底色（同悬停那一行：`bg-white/60` 叠在纸色上）。没锁的那一颗不占地方的那几处（`openClass`）带上它：指到那一行时它叠在
- * 那一行的字上，有底色才不和字搅在一起。
+ * 没锁时叠在那一行最右边、上下居中（那一行要 `relative`），带一层底色（同悬停那一行：`bg-white/60` 叠在纸色上）盖住底下的字：时间轴那几行
+ * （右边摆着「2节点·3快照」，没锁的行个个让出一格的话「青绫抵司」就被截成「青绫…」）。
  */
-export const LOCK_COVER = "bg-[#fbf9f6]";
-/** 没锁时叠在那一行最右边、上下居中（那一行要 `relative`）：时间轴那几行。 */
-export const LOCK_FLOAT_RIGHT = `absolute right-0 top-1/2 -translate-y-1/2 ${LOCK_COVER}`;
+export const LOCK_FLOAT_RIGHT = "absolute right-0 top-1/2 -translate-y-1/2 bg-[#fbf9f6]";
 
 const GLYPH: Record<LockLook, string> = {
   none: "lockOpen",
@@ -47,9 +45,7 @@ export function LockButton({
 }: {
   view: LockView;
   /**
-   * 只在没锁时加的类。给那几行窄、右边本来就摆着字的用：没锁的那一颗不占地方（`LOCK_FLOAT_RIGHT` 叠在那一行右边，或者调用处只在锁显出来时才
-   * 让出那一格），指到那一行时叠在字上、带底色（`LOCK_COVER`）；显出来（锁着、继承、部分）才占一格。免得一屏没锁的行个个让出一格、名字被截
-   * （时间轴的「青绫抵司」、资料那一行的「唐代巡夜职掌摘录」量过）。
+   * 只在没锁时加的类。给那几行窄、右边本来就摆着字的用：没锁的那一颗不占地方（`LOCK_FLOAT_RIGHT`），显出来（锁着、继承、部分）才回到流里占一格。
    */
   openClass?: string;
   /** 锁的是哪一样（`lockKey`），挂在 `data-lock-target` 上：同一屏上「锁定这张卡」可能有两颗（列表那一行、单编页抬头），按它分。 */

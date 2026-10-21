@@ -228,7 +228,8 @@ describe("timeline page", () => {
     const row = listPanel().querySelector(`[data-row-id="${String(folder.id)}"]`);
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("新文件夹");
-    expect(row?.nextElementSibling?.getAttribute("data-testid")).toBe("empty-folder-well");
+    // 锁定（作者 10-21）起这一行和它旁边那颗锁包在一层里：空文件夹那一格紧跟在这一层后面。~~`row.nextElementSibling`~~。
+    expect(row?.parentElement?.nextElementSibling?.getAttribute("data-testid")).toBe("empty-folder-well");
   });
 
   it("shows what is happening at a moment and what changes there", () => {
@@ -526,6 +527,8 @@ const plainOrder = () =>
 const listOrder = () => {
   return within(listPanel())
     .getAllByRole("button")
+    // 锁定（作者 10-21）那一颗锁（`data-lock`）跟在每一行旁边，不是一行。
+    .filter((button) => !button.hasAttribute("data-lock"))
     .map((button) => button.textContent?.trim() ?? "")
     .filter((text) => !text.includes("新建") && !["全部", "有节点", "有快照", "无引用"].includes(text));
 };

@@ -566,11 +566,15 @@ function TimelineList({
             return (
               <Fragment key={node.id}>
                 {slot({ kind: "before", id: node.id }, `slot-${node.id}`)}
+                {/*
+                  锁定（作者 10-21）：外面再包一层，锁和这一行（`data-row-id` 那一格）并排、不进那一格——那一格里只有那颗行按钮（拖、点、量都认它）。
+                  没锁时不占地方、指到这一行才叠出来（`group/time`、`LOCK_FLOAT_RIGHT`）。
+                */}
+                <div className="group/time relative mb-0.5 flex items-center gap-0.5">
                 <div
                   data-row-id={node.id}
                   style={{ paddingLeft: depth * 14 }}
-                  // 锁定（作者 10-21）：行右边一格锁（见这一行最后），和那颗按钮并排；没锁时不占地方、指到这一行才叠出来（`group/time`、`LOCK_FLOAT_RIGHT`）。
-                  className={`group/time relative mb-0.5 flex items-center gap-0.5 ${dragging === node.id ? "opacity-40" : ""}`}
+                  className={`min-w-0 flex-1 ${dragging === node.id ? "opacity-40" : ""}`}
                   {...intoProps}
                 >
                   <button
@@ -592,7 +596,7 @@ function TimelineList({
                       `bg-white`、`bg-[#fff4dc]` 都排在记号那几色后面，落点就是选中这一行，真浏览器里量出来是白的、只剩一圈边（10-05）。
                       拖放目标那一档排在记号后面：live 时这一栏落不下去（`applyDrop` 看 `timelineLocked`），亮一下反而骗人。字色照选中与否给。
                     */
-                    className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold transition ${
+                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold transition ${
                       mark !== undefined
                         ? `${liveMarkClass(mark)} ${selected ? "text-[#4a4139]" : "text-[#766b60]"}`
                         : isTarget && canAccept
@@ -618,8 +622,9 @@ function TimelineList({
                     ~~`<LiveFields mark={mark} />`~~：行上只画它平时显示的那几格（作者 10-05，规矩在 `LiveCell` 头上）。这一行显示名字（名字的
                     diff 由 `LiveName` 画在原位）；描述平时显示在右边详情那一框里，改描述的前后画在那儿（`TimelineDetail`）。
                   */}
-                  {/* 锁一个分组 = 锁它底下所有时间点（后端同一个 `time_point`，分组也收）。 */}
-                  <LockToggle target={{ kind: "time_point", id: node.id }} folder openClass={LOCK_FLOAT_RIGHT} reveal="group-hover/time:opacity-60" />
+                </div>
+                {/* 锁一个分组 = 锁它底下所有时间点（后端同一个 `time_point`，分组也收）。 */}
+                <LockToggle target={{ kind: "time_point", id: node.id }} folder openClass={LOCK_FLOAT_RIGHT} reveal="group-hover/time:opacity-60" />
                 </div>
                 {/* 这个文件夹**底下那一层**的最前。收起来的时候不画：那一层在屏幕上
                     整个不在，一行绿影摆在收起的文件夹下面读不出它属于谁。 */}
@@ -680,13 +685,15 @@ function TimelineList({
                   to take none at all, so the only way between two moments was
                   the sliver of gap above — and anywhere else the drag sprang
                   back with nothing to say for itself. */}
+              {/* 锁定（作者 10-21）：同文件夹那一行，外面一层并排摆锁，`data-row-id` 那一格里照旧只有行按钮。 */}
+              <div className="group/time relative mb-0.5 flex items-center gap-0.5">
               <div
                 data-row-id={node.id}
                 style={{ paddingLeft: depth * 14 + 16 }}
                 // An inset shadow rather than a border: the indicator must not
                 // change the row's height, or the list nudges under the pointer
                 // mid-drag and you end up aiming at a row that moved.
-                className={`group/time relative mb-0.5 flex items-center gap-0.5 ${dragging === node.id ? "opacity-40" : ""} ${
+                className={`min-w-0 flex-1 ${dragging === node.id ? "opacity-40" : ""} ${
                   beside === "before"
                     ? "shadow-[inset_0_2px_0_0_#c69745]"
                     : beside === "after"
@@ -712,7 +719,7 @@ function TimelineList({
                 data-live-mark={mark?.of}
                 data-live-faint={mark?.faint ? "" : undefined}
                 // 有 live 记号就只给记号那一套，同上面文件夹那一行（~~记号和选中那一套叠写~~：选中的 `bg-white` 在样式表里排在后面，盖掉底色）。
-                className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
                   mark !== undefined
                     ? liveMarkClass(mark)
                     : selected
@@ -737,7 +744,7 @@ function TimelineList({
                 </span>
               </button>
               {/* ~~`<LiveFields mark={mark} />`~~：同文件夹那一行——这一行显示名字和引用数，描述画在详情那一框里。 */}
-              {/* 锁定（作者 10-21）：同文件夹那一行。 */}
+              </div>
               <LockToggle target={{ kind: "time_point", id: node.id }} openClass={LOCK_FLOAT_RIGHT} reveal="group-hover/time:opacity-60" />
               </div>
               {after.map((ghost, at) => (

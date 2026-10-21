@@ -244,6 +244,11 @@ export function VersionRail({
             </div>
           ))}
 
+          {/*
+            锁定（作者 10-21）：每一版的锁叠在那一格右上角，但不放进「版本轴」那一组里（`role="group"` 里只有刻度——拖、量、数刻度都认它们），
+            另起一层叠在上面（`group/rail`：指到这条轴，没锁的那几颗才淡淡显出来）。指针按在锁上不起拖：锁不在轴那一层里，`pointerdown` 到不了它。
+          */}
+          <div className="group/rail relative">
           <div
             role="group"
             aria-label="版本轴"
@@ -258,15 +263,9 @@ export function VersionRail({
               const label = tick.folded
                 ? `展开 ${tick.title}`
                 : `查看 ${tick.title}${tick.updated ? " · 更新" : ""}`;
-              const versionKey = tick.id === null ? ORIGIN_VERSION : tick.id;
-              const lockable = lockCardId !== undefined && !tick.folded && versions.has(versionKey);
               return (
-                /*
-                  一格一个外框（宽同那一格，`tickAt` 照 `TICK_W` 算第几格，不受影响）：锁定那颗锁摆在这一格右上角，和这一格的按钮并排，不嵌进按钮里。
-                  指针按在锁上不起拖（`LockButton` 自己拦下 `pointerdown`）。
-                */
-                <div key={`${tick.id ?? "initial"}-${index}`} className="group/tick relative shrink-0" style={{ width: TICK_W }}>
                 <button
+                  key={`${tick.id ?? "initial"}-${index}`}
                   type="button"
                   aria-label={label}
                   /*
@@ -332,16 +331,27 @@ export function VersionRail({
                     ) : null}
                   </span>
                 </button>
-                {lockable && lockCardId !== undefined && (
-                  <LockToggle
-                    target={{ kind: "card_version", id: lockCardId, versionKey }}
-                    reveal="group-hover/tick:opacity-60"
-                    className="absolute right-0.5 top-0.5"
-                  />
-                )}
-                </div>
               );
             })}
+          </div>
+          {lockCardId !== undefined && (
+            <div className="pointer-events-none absolute inset-0">
+              {ticks.map((tick, index) => {
+                const versionKey = tick.id === null ? ORIGIN_VERSION : tick.id;
+                // 折起来的那一格是一组时间点、不是一版；轴上没有自己那一版的时间点也不摆。
+                if (tick.folded || !versions.has(versionKey)) return null;
+                return (
+                  <span key={`lock-${versionKey}`} className="absolute top-0.5" style={{ left: (index + 1) * TICK_W - 22 }}>
+                    <LockToggle
+                      target={{ kind: "card_version", id: lockCardId, versionKey }}
+                      reveal="group-hover/rail:opacity-60"
+                      className="pointer-events-auto"
+                    />
+                  </span>
+                );
+              })}
+            </div>
+          )}
           </div>
           </div>
         </div>
