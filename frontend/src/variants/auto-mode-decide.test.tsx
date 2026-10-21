@@ -86,13 +86,20 @@ type Call = { method: string; url: string; body: Record<string, unknown> | null 
 const frame = (events: Record<string, unknown>[]) =>
   new TextEncoder().encode(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
 
-/** `hang`：作者那一句（第 0 步）那一轮挂着不收尾，问「跑着的时候」。`steps`：替身按先后回的那几份。 */
-function stub(items: ChangeItemView[], options: { hang?: boolean; steps?: Record<string, unknown>[] } = {}): Call[] {
+/**
+ * `hang`：作者那一句（第 0 步）那一轮挂着不收尾，问「跑着的时候」。`steps`：替身按先后回的那几份。`holdFirstText`：第一笔写正文的 PUT 攥在桩手里，
+ * 这个承诺兑现了才回（问「第一条还没落定时作者关了开关」）。
+ */
+function stub(
+  items: ChangeItemView[],
+  options: { hang?: boolean; steps?: Record<string, unknown>[]; holdFirstText?: Promise<void> } = {},
+): Call[] {
   const sets = setsOf(items);
   const calls: Call[] = [];
   const steps = [...(options.steps ?? [])];
   /** 每一轮各用各的消息 id（同后端）：两轮撞了同一个 id，runtime 会把后一轮的话接在前一轮那一条上，这一轮就一直不算回完。 */
   let rounds = 0;
+  let heldOnce = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -100,6 +107,10 @@ function stub(items: ChangeItemView[], options: { hang?: boolean; steps?: Record
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ method, url, body: raw === null ? null : (JSON.parse(raw) as Record<string, unknown>) });
+      if (method === "PUT" && url.endsWith("/text") && options.holdFirstText !== undefined && !heldOnce) {
+        heldOnce = true;
+        await options.holdFirstText;
+      }
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -267,6 +278,51 @@ describe("替身拍板走的是哪一只手", () => {
     );
     expect(tally).toEqual({ adopted: 1, rejected: 0, locked: 1, globalLocked: 1, other: 1 });
     expect(vi.mocked(adoptForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([["locked"], ["global"], ["gone"], ["ok"]]);
+  });
+});
+
+describe("半路关开关", () => {
+  it("替身给了两条采纳，第一条还没落定时作者关了开关：第一条照它自己落定，第二条不再替他按——探针只调第一条、书里没有第二条的字", async () => {
+    const items = three();
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const calls = stub(items, {
+      holdFirstText: held,
+      steps: [
+        {
+          decisions: [
+            { itemId: "a", decision: "adopt" },
+            { itemId: "b", decision: "adopt" },
+          ],
+          next: { kind: "say", text: "第一步：接着写", chosenDirectionId: null },
+        },
+      ],
+    });
+    open();
+    await listed(3);
+    await start("把这一章收一收", "");
+
+    // 第一条（a）已经按下去、正文那一笔攥在桩手里：这时关开关。
+    await waitFor(() => expect(calls.some((call) => call.method === "PUT" && JSON.stringify(call.body).includes("雨下到三更才歇"))).toBe(true));
+    expect(vi.mocked(adoptForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([["a"]]);
+    await act(async () => {
+      fireEvent.click(toggle());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.querySelector("[data-auto-end]")?.textContent).toBe("你停下了自动模式");
+
+    // 放开：a 照它自己那一下落定；之后放空几拍，b 一直没被按。
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(statusOf(items)[0]).toBe("a:adopted"));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(vi.mocked(adoptForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([["a"]]);
+    expect(statusOf(items)).toEqual(["a:adopted", "b:pending", "c:pending"]);
+    expect(calls.some((call) => call.method === "PUT" && JSON.stringify(call.body).includes("被雨气浸透了半边"))).toBe(false);
+    // 第 1 步那一句也没发出去。
+    expect(calls.filter((call) => call.url.includes("/agent/chat") && call.body !== null)).toHaveLength(1);
   });
 });
 

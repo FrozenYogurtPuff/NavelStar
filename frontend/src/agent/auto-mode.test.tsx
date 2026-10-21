@@ -102,6 +102,11 @@ type Backend = {
   history?: () => Response;
   /** `GET /agent/threads/{id}` 回什么；不给 = 404（新对话）。 */
   stored?: () => Response;
+  /**
+   * 替身那一次攥在桩手里：桩把那一次的 `signal` 和放开它的那一下写进来。掐掉（abort）就照 `fetch` 那样以 AbortError 落空；放开就照 `steps`
+   * 回话。
+   */
+  holdStep?: { signal: AbortSignal | null; release: (() => void) | null };
 };
 
 function stub(options: Backend = {}): Call[] {
@@ -119,6 +124,15 @@ function stub(options: Backend = {}): Call[] {
       if (url.includes("/settings/")) return json(200, MODEL_SETTINGS);
       if (url.endsWith("/auto-step")) {
         const asked = JSON.parse(raw ?? "{}") as { runId: string; step: number };
+        const held = options.holdStep;
+        if (held !== undefined) {
+          const signal = init?.signal ?? null;
+          held.signal = signal;
+          await new Promise<void>((resolve, reject) => {
+            held.release = resolve;
+            signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          });
+        }
         const answer = steps.shift() ?? { next: { kind: "stop", reason: "桩里没有了" } };
         if ("status" in answer) return json(answer.status, answer.body);
         return json(200, { runId: asked.runId, step: asked.step, decisions: answer.decisions ?? [], dropped: answer.dropped ?? [], next: answer.next });
@@ -144,11 +158,12 @@ const chats = (calls: readonly Call[]) => calls.filter((call) => call.url.includ
 const stepsAsked = (calls: readonly Call[]) => calls.filter((call) => call.url.endsWith("/auto-step"));
 const autoOf = (call: Call) => (call.body?.forwardedProps as Record<string, unknown> | undefined)?.auto;
 
-function mount() {
-  return render(
+/** 挂这一格。`threadId` 换一个就是换了一条对话（`CollabThread` 按它做 key，这一格卸掉、另挂一份）。 */
+function thread(threadId = THREAD) {
+  return (
     <CollabThread
       focus={FOCUS}
-      threadId={THREAD}
+      threadId={threadId}
       contextText=""
       includeRecap
       nowTimeId={null}
@@ -158,8 +173,12 @@ function mount() {
       lookupBeatTitle={() => null}
       lookupPlanNodeDescendantCount={() => null}
       onFlushWrites={() => undefined}
-    />,
+    />
   );
+}
+
+function mount() {
+  return render(thread());
 }
 
 const toggle = () => screen.getByRole("button", { name: "自动模式" });
@@ -345,6 +364,33 @@ describe("跑着的时候", () => {
     expect(endLine()?.textContent).toBe("你停下了自动模式");
     expect(stepsAsked(calls)).toHaveLength(1);
     expect(toggle()).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("卸掉这一格", () => {
+  it("替身那一次还在路上时换了一条对话（这一格卸掉）：那一次请求被掐，不再发下一轮，「跑着」放开", async () => {
+    const held: { signal: AbortSignal | null; release: (() => void) | null } = { signal: null, release: null };
+    const calls = stub({ holdStep: held, steps: [{ next: { kind: "say", text: "第一步：不该发出去", chosenDirectionId: null } }] });
+    const view = mount();
+    await start("写下去");
+    await waitFor(() => expect(held.signal).not.toBeNull());
+    expect(held.signal?.aborted).toBe(false);
+    expect(isAutoRunning()).toBe(true);
+
+    await act(async () => {
+      view.rerender(thread(`${THREAD}~another`));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(held.signal?.aborted).toBe(true);
+    expect(isAutoRunning()).toBe(false);
+
+    // 就算那一次没被掐住、回了话，圈子也不许接着发：放开它，放空几拍，没有一轮带着替身那句话出去。
+    await act(async () => {
+      held.release?.();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    const said = chats(calls).map((call) => (call.body?.messages as { content: string }[]).at(-1)?.content);
+    expect(said).toEqual(["写下去"]);
   });
 });
 
