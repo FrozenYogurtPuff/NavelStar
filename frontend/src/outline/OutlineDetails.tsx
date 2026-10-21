@@ -18,6 +18,7 @@ import { useSession } from "../session";
 import type { FieldDef, FieldValue, NarrativePoint, PlanNode, Work } from "../types";
 import { Chevron, Glyph } from "../ui";
 import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
+import { OptionPicker, usesOptionPicker } from "../variants/OptionPicker";
 import { usePicker } from "../variants/PickerHost";
 import { refShadowOf, type LiveNodeAdd } from "./liveOutline";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
@@ -579,6 +580,8 @@ export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
  * - 值按字段 id 存、选项按 id 存。**不在模板里的格子（挪过线留下的）不摆**——只照模板走。
  * - 选中的那一颗和大纲那一行的选项小标签同一个紫（`NodeFieldTags`）：选上就是大纲上会出现的那一枚。
  * - 画着影子（`locked`）：照样摆，点不动、打不进（写入那一头 `edit.setFieldValues` 还有一道闸）。
+ * - **选项多过 12 个**（期待卡 85、故事卡一百多）：单选、多选换成能搜的下拉框（`OptionPicker`，作者 10-21「选项多的单选、多选改成能搜的
+ *   下拉框，这对所有字段都生效」），同设定卡那一格走同一个。外面那一层照旧是 `group`「字段 {字段名}」。门槛以内照旧一排按钮。
  */
 function FieldValueRows({
   fields,
@@ -633,6 +636,23 @@ function FieldValueControl({
         }}
         className="mt-1 block w-full rounded-lg bg-[#faf6ef] px-2.5 py-1.5 text-[13.5px] text-[#5a5048] outline-none ring-1 ring-[#ebe2d6] transition placeholder:text-[#c2b5a7] focus:bg-white focus:ring-[#d2ad6b]"
       />
+    );
+  }
+  if (usesOptionPicker(field)) {
+    return (
+      <div role="group" aria-label={`字段 ${field.name}`} className="mt-1">
+        <OptionPicker
+          field={field}
+          value={value}
+          locked={locked}
+          label={field.name}
+          look="node"
+          onChange={(next) => {
+            if (locked) return;
+            onChange({ [field.id]: next });
+          }}
+        />
+      </div>
     );
   }
   const known = new Set(field.options.map((option) => option.id));

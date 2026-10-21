@@ -966,11 +966,11 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "set_aliases": "要填 id、aliases；id 是关系 id；aliases 是改完之后的整份别名，给 [] 是清空",
     }),
     "propose_story_line": ("故事线", {
-        "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前；description 写这条线管什么，template 是节点模板，给预设名或字段表，两个都可选",
+        "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前；description 写这条线管什么，template 是节点模板，给预设名或字段表，两个都可选；期待卡、故事卡想做成选项，读对应技能里的字段表（期待卡 refs/期待账字段表.md、故事卡 refs/单元故事字段表.md），整份传给 template",
         "rename": "要填 id、title",
         "move": "要填 id；after_id 为空排在最前",
         "remove": "要填 id；只有这条线下面一个计划节点都没有时才能删",
-        "set_template": "要填 id、template；template 是预设名：情绪折线、期待账、单元故事，或整份字段表 [{name, type, options}]；同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉模板",
+        "set_template": "要填 id、template；template 是预设名：情绪折线、期待账、单元故事，或整份字段表 [{name, type, options}]；同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉模板；期待卡、故事卡想做成选项，读对应技能里的字段表（期待卡 refs/期待账字段表.md、故事卡 refs/单元故事字段表.md），整份传给 template",
         "set_description": "要填 id、description；description 是这条线管什么，整段替换",
     }),
     "propose_card_category": ("设定卡分类", {
@@ -1121,7 +1121,7 @@ def propose_story_line_tool(
     after_id: Annotated[str | None, Field(description="add / move 用：排在哪条故事线后面；不填排在最前。")] = None,
     rationale: Rationale,
     description: Annotated[str | None, Field(description="add / set_description 用：作用描述，这条线管什么，如「期待账：记每个期待的埋和兑现」。")] = None,
-    template: Annotated[str | list[TemplateFieldArg] | None, Field(description="add / set_template 用：节点模板，线上每个计划节点按它填字段值。写预设名（情绪折线 / 期待账 / 单元故事），或整份字段表 [{name, type, options}]。set_template 时同名同类型的字段、同样文字的选项原样沿用（值不丢），别的算删了重建；给 [] 是去掉模板。")] = None,
+    template: Annotated[str | list[TemplateFieldArg] | None, Field(description="add / set_template 用：节点模板，线上每个计划节点按它填字段值。写预设名（情绪折线 / 期待账 / 单元故事），或整份字段表 [{name, type, options}]。期待卡、故事卡想做成选项，读对应技能里的字段表（期待卡 refs/期待账字段表.md、故事卡 refs/单元故事字段表.md），整份传给 template。set_template 时同名同类型的字段、同样文字的选项原样沿用（值不丢），别的算删了重建；给 [] 是去掉模板。")] = None,
 ) -> dict[str, Any]:
     """提议新建、改名、挪动或删除故事线，或改一条线的作用描述、节点模板，只记进变更清单。故事线是贯穿全书的一条情节线，计划节点都挂在故事线上；书里一条线都没有时，先提一条。删线只对下面一个计划节点都没有的线开放。
 

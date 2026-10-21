@@ -9,6 +9,7 @@ import { LiveCharDiff, LiveHit } from "./liveShadowUi";
 import type { Concept, FieldDef, FieldValue, Relation, Work } from "../types";
 import { FIELD_LIVE_KEY_PREFIX, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
 import { useExistenceGate } from "./ExistenceHost";
+import { OptionPicker, usesOptionPicker } from "./OptionPicker";
 import { usePicker } from "./PickerHost";
 import { VersionDiff } from "./VersionDiff";
 import { VersionRail } from "./VersionRail";
@@ -287,6 +288,13 @@ function FieldValueRow({
     "rounded-lg border border-[#e4ddd5] bg-white px-3 py-1.5 text-[14px] text-[#3b3631] outline-none focus:border-[#c69745] read-only:bg-[#f7f4ef] disabled:bg-[#f7f4ef] disabled:text-[#7b736c]";
 
   const control = (() => {
+    /*
+      选项多过 12 个：单选、多选换成能搜的下拉框（`OptionPicker`，作者 10-21「选项多的单选、多选改成能搜的下拉框，这对所有字段都生效」），
+      同节点详情那一格走同一个。门槛以内照旧是原生下拉 / 一排勾选框。
+    */
+    if (usesOptionPicker(field)) {
+      return <OptionPicker field={field} value={value} locked={locked} label={field.name} look="card" onChange={onWrite} />;
+    }
     if (field.type === "text") {
       return (
         <input
