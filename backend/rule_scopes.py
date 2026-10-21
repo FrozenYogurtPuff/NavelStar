@@ -56,7 +56,8 @@ def scope_label(scope: Sequence[str]) -> str:
 # 空书 → 一档都没有。`None` = 前端没说（老前端、curl、夹具直接打）：照旧每一条都带全文，工具返回里也不再附。
 #
 # 一条守则在开场清单里：「全部」的照旧全文；有范围、和 `rule_scopes` 有交集的全文（前面标只对哪几类）；没交集的只列一行开头。
-# 写那一类内容的工具调用成功时，没在开场带全文的那几条附在返回里（`agent.AgentDeps.call`），同一轮同一档只附一次。
+# 写那一类内容的工具调用成功时，没在开场带全文的那几条附在返回里（`agent.AgentDeps.call`），同一轮同一档只附一次。一条守则一轮里全文最多
+# 出现一次（CONTROL 10-22）：前面别的档那一段已经附过全文的，后面那一段只列一行开头、标「前面已附」——那一段照样知道它也要照做。
 
 BRIEF_HEAD_LIMIT = 24
 
@@ -99,11 +100,17 @@ def attached_rules(rules: Iterable[Mapping[str, Any]], scope: str, rule_scopes: 
             if rule.get("enabled") and scope in rule_scope(rule) and not rule_in_full(rule_scope(rule), rule_scopes)]
 
 
-def attached_rules_text(scope: str, rules: Sequence[Mapping[str, Any]]) -> str:
-    """附在工具返回里的那一段（`writing_rules` 那一格）。"""
+def attached_rules_text(scope: str, rules: Sequence[Mapping[str, Any]], given: Iterable[str] = ()) -> str:
+    """附在工具返回里的那一段（`writing_rules` 那一格）。`given` 是这一轮前面已经附过全文的那几条的 id：只列一行开头、标「前面已附」。
+    一条都没有附过的，和加「前面已附」之前一字不差。"""
     label = RULE_SCOPE_LABELS[scope]
-    lines = [f"{rule['id']} · {rule.get('text', '')}" for rule in rules]
-    return f"写{label}要照做的写作守则（开场清单里只列了开头，这里是全文，每一条都要照做）：\n" + "\n".join(lines)
+    seen = set(given)
+    lines = [f"{rule['id']} · （前面已附）{rule_head(str(rule.get('text', '')))}" if rule["id"] in seen else f"{rule['id']} · {rule.get('text', '')}"
+             for rule in rules]
+    if not any(rule["id"] in seen for rule in rules):
+        return f"写{label}要照做的写作守则（开场清单里只列了开头，这里是全文，每一条都要照做）：\n" + "\n".join(lines)
+    return (f"写{label}要照做的写作守则（开场清单里只列了开头，这里是全文；标「前面已附」的这一轮前面已经附过全文，这里只列开头。"
+            "每一条都要照做）：\n" + "\n".join(lines))
 
 
 def rule_line(rule: Mapping[str, Any], rule_scopes: Sequence[str] | None) -> str:

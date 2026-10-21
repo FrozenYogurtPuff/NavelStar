@@ -2,7 +2,7 @@
 
 - 存：第 14 版给 `writing_rule` 加一列 `scope`，旧书升上来每一条都是「全部」；接口收发、读守则、提议守则（add 带 / 不带、set_scope）。
 - 定向带：这一轮开场带全文的那几档由前端按作者在哪一页算好（`forwardedProps.ruleScopes`）。写那一类内容的工具调用成功时，开场只列了开头的
-  那几条附上全文（同一轮同一档一次）；`read_context_list` 和开场一样只给开头。
+  那几条附上全文（同一轮同一档一次；一条守则一轮里全文最多一次，前面附过的标「前面已附」）；`read_context_list` 和开场一样只给开头。
 """
 from __future__ import annotations
 
@@ -218,6 +218,44 @@ def test_without_rule_scopes_nothing_is_attached_and_a_failed_call_does_not_use_
     assert failed.get("error") and _attached(failed) == []
     after, _ = _call(seeded, *TEXT_CALL, deps=deps)
     assert _attached(after) == ["wr-text", "wr-plan-text"]
+
+
+PLAN_CALL = ("propose_story_line", {"action": "rename", "id": "l1", "title": "新主线", "color": None, "after_id": None})
+PLAN_TEXT_RULE = "时间一律用十二时辰。"
+
+
+def _given_before(result: dict[str, Any]) -> list[str]:
+    """附上的那一段里标「前面已附」、只列开头的那几条。"""
+    text = result.get(agent_module.WRITING_RULES_KEY)
+    if text is None:
+        return []
+    return [line.split(" · ", 1)[0] for line in str(text).splitlines()[1:] if " · （前面已附）" in line]
+
+
+def test_a_rule_in_two_scopes_gets_its_full_text_once_a_round(seeded: Path) -> None:
+    """一条守则一轮里全文最多出现一次（CONTROL 10-22）：世界观页上「正文、故事计划」那一条，先写故事计划那一段附了全文，再写正文那一段里
+    只列开头、标「前面已附」（那一段照样知道它也要照做）；只对正文那一条照旧全文。先写正文、再写故事计划也一样。"""
+    _with_rules(seeded)
+    create_writing_rule(str(seeded), "故事线的名字不超过六个字。", "wr-plan", scope=["plan"])
+
+    plan, deps = _call(seeded, *PLAN_CALL, rule_scopes=("setting",))
+    assert "error" not in plan, plan
+    assert set(_attached(plan)) == {"wr-plan-text", "wr-plan"} and _given_before(plan) == []
+    text, _ = _call(seeded, *TEXT_CALL, deps=deps)
+    assert "error" not in text, text
+    section = str(text[agent_module.WRITING_RULES_KEY])
+    # 变异点：按档去重（同一条在两段里各附一次全文），这里红。
+    assert _attached(text) == ["wr-text", "wr-plan-text"] and _given_before(text) == ["wr-plan-text"], section
+    assert f"wr-plan-text · （前面已附）{PLAN_TEXT_RULE}" in section and "标「前面已附」" in section.splitlines()[0]
+    assert "正文里不写心理独白，用动作和对白带出来，一段不超过三百字。" in section
+    assert sum(str(one.get(agent_module.WRITING_RULES_KEY, "")).count(PLAN_TEXT_RULE) for one in (plan, text)) == 2  # 全文一次 + 开头一次
+
+    text_first, deps = _call(seeded, *TEXT_CALL, rule_scopes=("setting",))
+    assert _given_before(text_first) == [] and "标「前面已附」" not in str(text_first[agent_module.WRITING_RULES_KEY])
+    plan_after, _ = _call(seeded, *PLAN_CALL, deps=deps)
+    assert "error" not in plan_after, plan_after
+    assert set(_attached(plan_after)) == {"wr-plan-text", "wr-plan"} and _given_before(plan_after) == ["wr-plan-text"]
+    assert "故事线的名字不超过六个字。" in str(plan_after[agent_module.WRITING_RULES_KEY])
 
 
 def test_read_context_list_gives_only_the_head_of_rules_this_page_leaves_out(seeded: Path) -> None:

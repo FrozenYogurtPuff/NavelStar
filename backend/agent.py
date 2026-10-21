@@ -241,7 +241,8 @@ class AgentDeps:
     read_chars: int = 0
     # 这一轮开场带全文的那几档守则（`forwardedProps.ruleScopes`，作者在哪一页，`rule_scopes`）；`None` = 前端没说，每一条都带了全文。
     rule_scopes: tuple[str, ...] | None = None
-    # 这一轮已经在工具返回里附过守则的那几档（同一档只附一次）。
+    # 这一轮已经在工具返回里附过那一段的几档（同一档只附一次），和已经附过全文的那几条守则的 id（一条一轮全文最多一次，CONTROL 10-22）。
+    rule_sections_attached: set[str] = field(default_factory=set, repr=False)
     rules_attached: set[str] = field(default_factory=set, repr=False)
     # 这一轮收尾那一下（`close`）之后才落定的工具调用怎么记（`record_late`），见 `close` 上那一段。
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -268,15 +269,18 @@ class AgentDeps:
 
     def _attach_rules(self, scope: str, result: dict[str, Any]) -> None:
         """写 `scope` 那一类内容的工具成功了：开场里只列了开头的那几条守则，全文附进返回（`writing_rules` 那一格）。同一轮同一档只附一次，
-        没有要附的什么都不加（没有范围守则的书，返回一个字不变）。并行的几个写入工具在不同线程里，同一把锁。"""
+        没有要附的什么都不加（没有范围守则的书，返回一个字不变）。一条守则一轮里全文最多一次：前面别的档那一段已经附过全文的，这一段只列
+        开头、标「前面已附」（CONTROL 10-22）。并行的几个写入工具在不同线程里，同一把锁。"""
         rules = attached_rules(self.work.get("writingRules") or [], scope, self.rule_scopes)
         if not rules:
             return
         with self._lock:
-            if scope in self.rules_attached:
+            if scope in self.rule_sections_attached:
                 return
-            self.rules_attached.add(scope)
-        result[WRITING_RULES_KEY] = attached_rules_text(scope, rules)
+            self.rule_sections_attached.add(scope)
+            given = {str(rule["id"]) for rule in rules if str(rule["id"]) in self.rules_attached}
+            self.rules_attached.update(str(rule["id"]) for rule in rules)
+        result[WRITING_RULES_KEY] = attached_rules_text(scope, rules, given)
 
     def _count_read(self, result: dict[str, Any]) -> None:
         """这一次读工具交回去的字数记进这一轮；记完到了门槛，返回末尾加那一句（`READ_BUDGET_CHARS`）。并行的几个读工具在不同线程里，同一把锁。"""
