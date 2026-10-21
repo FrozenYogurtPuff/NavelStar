@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from "rea
 import { defaultFolded, stepUpdate, versionRail } from "../versionRail";
 import type { Tensed, Work } from "../types";
 import { Caret } from "../ui";
+import { cardVersions, ORIGIN_VERSION } from "../locks";
+import { LockToggle } from "./LockToggle";
 
 const TICK_W = 84;
 /** Room for the viewing tick's ring, which is drawn outside its border box. */
@@ -21,12 +23,19 @@ export function VersionRail({
   viewingId,
   nowId,
   onView,
+  lockCardId,
 }: {
   currentWork: Work;
-  card: Tensed;
+  card: Tensed & { fieldValues?: Record<string, Record<string, unknown>> };
   viewingId: string | null;
   nowId: string | null;
   onView: (timeId: string | null) => void;
+  /**
+   * 锁定（作者 10-21）：给了就在每一版上摆一颗锁（`card_version`，这张卡的 id）。哪几格算「一版」照 `cardVersions`：初始那一格是最初那一版（`origin`），
+   * 别的是有描述快照或字段值的那几个时间点——轴上每个时间点都画一格，没有自己那一版的不摆锁。折起来的那一格是一组时间点，不摆。单编页给，
+   * 浮窗那一份不给。
+   */
+  lockCardId?: string;
 }) {
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<{
@@ -36,6 +45,8 @@ export function VersionRail({
   } | null>(null);
   /** Outlives the drag, so the click the browser fires afterwards is ignored. */
   const dragged = useRef(false);
+  /** 锁定：这张卡有哪几版（`cardVersions`，键是版本键：最初那一版 `origin`，别的是时间点 id）。 */
+  const versions = new Set(lockCardId === undefined ? [] : cardVersions(card));
 
   const [folded, setFolded] = useState<Set<string>>(() =>
     defaultFolded(currentWork, viewingId),
@@ -247,9 +258,15 @@ export function VersionRail({
               const label = tick.folded
                 ? `展开 ${tick.title}`
                 : `查看 ${tick.title}${tick.updated ? " · 更新" : ""}`;
+              const versionKey = tick.id === null ? ORIGIN_VERSION : tick.id;
+              const lockable = lockCardId !== undefined && !tick.folded && versions.has(versionKey);
               return (
+                /*
+                  一格一个外框（宽同那一格，`tickAt` 照 `TICK_W` 算第几格，不受影响）：锁定那颗锁摆在这一格右上角，和这一格的按钮并排，不嵌进按钮里。
+                  指针按在锁上不起拖（`LockButton` 自己拦下 `pointerdown`）。
+                */
+                <div key={`${tick.id ?? "initial"}-${index}`} className="group/tick relative shrink-0" style={{ width: TICK_W }}>
                 <button
-                  key={`${tick.id ?? "initial"}-${index}`}
                   type="button"
                   aria-label={label}
                   /*
@@ -315,6 +332,14 @@ export function VersionRail({
                     ) : null}
                   </span>
                 </button>
+                {lockable && lockCardId !== undefined && (
+                  <LockToggle
+                    target={{ kind: "card_version", id: lockCardId, versionKey }}
+                    reveal="group-hover/tick:opacity-60"
+                    className="absolute right-0.5 top-0.5"
+                  />
+                )}
+                </div>
               );
             })}
           </div>

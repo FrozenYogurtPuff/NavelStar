@@ -37,8 +37,11 @@ export function MaterialCardLayout({
   useWhenLabelFor,
   body,
   footnote,
+  headAction,
 }: {
   title: ReactNode;
+  /** 抬头右边那一格（真卡片摆锁定那颗锁，作者 10-21）；提议那一块不给。没锁时指到抬头这一块才显，所以这一行带 `group/head`。 */
+  headAction?: ReactNode;
   useWhen: ReactNode;
   /** 真卡片把 `<label>` 挂到它那个输入框上；提议那一块没有输入框，不给。 */
   useWhenLabelFor?: string;
@@ -47,11 +50,12 @@ export function MaterialCardLayout({
 }) {
   return (
     <>
-      <div className="flex items-center justify-between gap-4">
+      <div className="group/head flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
           <Tag tone="accent">参考资料</Tag>
           <div className="mt-3">{title}</div>
         </div>
+        {headAction}
       </div>
       <div className="mt-8 rounded-xl bg-[#f6f0e4] p-4">
         {useWhenLabelFor === undefined ? (

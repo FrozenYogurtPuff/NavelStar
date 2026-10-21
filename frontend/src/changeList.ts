@@ -1,3 +1,4 @@
+import type { LockState } from "./lockTouches";
 import type { ChangeItemView } from "./api/writes";
 import { looksLikeId } from "./idLike";
 import { NOT_APPLIED, pendingNamesOf } from "./pendingNames";
@@ -197,6 +198,13 @@ export type WorkText = {
    * **可缺**：提议清单那一层（`ChangeListPanel`）按这条对话的清单挂上（`withPendingNames`）；别处、早先写下的夹具没有它，就是一条都没有。
    */
   pendingName?: (id: string) => string | undefined;
+  /**
+   * 这本书此刻的锁（作者 10-21「锁定」，`lockTouches.ts` 的 `lockStateOf`；书里一把锁都没有是 `null`）。待处理的提议动到锁着的东西：卡上、胶囊上
+   * 「应用」「一次同意」灰掉，替 AI 按「应用」的那只手落空，采纳那一道口子也挡（`ChangeListPanel`）。认「动到哪几样」照后端同一张表（`itemLock`）。
+   *
+   * **可缺**：别处早先写下的夹具没有它，就是一把锁都没有。接线层（`workTextOf`）总给。
+   */
+  lockState?: LockState | null;
   /**
    * 拆 / 合那几类要的**整份书稿**：现算「这一章现在是什么结构」（`manuscriptStructure.ts` 的
    * `chapterStructureNow` / `beatStructureNow`），拿去和提议里的 `base` 逐字比。章的正文同样是屏幕上那一份。

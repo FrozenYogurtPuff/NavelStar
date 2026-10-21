@@ -367,6 +367,31 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M13.4 10.6H3M5.6 8l-2.6 2.6 2.6 2.6" />
     </svg>
   ),
+  /*
+   * 锁定（作者 10-21：「可以对卷、章节、节拍落锁……落锁后ai工具将在这些内容上面只读」）：各处那一行上的锁（`LockToggle`）。锁上那一颗
+   * 锁身实心、锁梁合着；打开那一颗锁身描边、锁梁右脚抬起来；部分锁定（底下有锁、自己没锁）那一颗锁身描边、锁梁合着、中间一个点，
+   * 画得比另两颗小一圈（`LockToggle` 里缩）。描边、`currentColor`、`1em` 见方，粗细同 `undo`（1.4）。不用字符 🔒 🔓：彩色表情、
+   * 大小随字体变。
+   */
+  lock: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="lock" className="h-[1em] w-[1em]">
+      <path d="M5.2 7.2V5.2a2.8 2.8 0 0 1 5.6 0v2" />
+      <rect x="3.4" y="7.2" width="9.2" height="6.6" rx="1.4" fill="currentColor" />
+    </svg>
+  ),
+  lockOpen: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="lock-open" className="h-[1em] w-[1em]">
+      <path d="M5.2 7.2V5.2a2.8 2.8 0 0 1 5.5-.8" />
+      <rect x="3.4" y="7.2" width="9.2" height="6.6" rx="1.4" />
+    </svg>
+  ),
+  lockPartial: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="lock-partial" className="h-[1em] w-[1em]">
+      <path d="M5.2 7.2V5.2a2.8 2.8 0 0 1 5.6 0v2" />
+      <rect x="3.4" y="7.2" width="9.2" height="6.6" rx="1.4" />
+      <circle cx="8" cy="10.5" r="1.3" fill="currentColor" stroke="none" />
+    </svg>
+  ),
 };
 
 /**

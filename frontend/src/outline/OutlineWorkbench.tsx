@@ -26,6 +26,7 @@ import { LAYER } from "../layers";
 import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph, Kicker } from "../ui";
+import { LockToggle } from "../variants/LockToggle";
 import { collabDockCover } from "../variants/collabDockCover";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "../variants/liveShadowUi";
@@ -687,6 +688,8 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
             </button>
           ) : null}
         </div>
+        {/* 锁定（作者 10-21）：这一行最右边，和标题第一行对齐（`mt-1`：行高 28、锁 20）。没锁时指到这一行才显。 */}
+        <LockToggle target={{ kind: "plan_node", id: node.id }} reveal="group-hover/row:opacity-60" className="mt-1 self-start" />
       </div>
       {(children.length > 0 || headGhosts.length > 0) && (
         <div role="group" className={`relative ${fade}`} style={{ paddingLeft: INDENT }}>
@@ -1842,15 +1845,19 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     <>
       <Kicker className="mb-3 text-[#a0958a]">线</Kicker>
       <div className="flex flex-col gap-1.5">
-        <button
-          type="button"
-          aria-pressed={viewLines === null}
-          onClick={() => setLineFilter(null)}
-          className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${capsuleTone(viewLines === null)}`}
-        >
-          <span className="min-w-0 flex-1 truncate">全部</span>
-          <span className="text-[11px] tabular-nums opacity-60">{present.nodes.length}</span>
-        </button>
+        {/* 锁定（作者 10-21）：每条线的胶囊右边一格锁（见下面）；「全部」不是一条线，右边空一格，右缘和底下几颗对齐。 */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-pressed={viewLines === null}
+            onClick={() => setLineFilter(null)}
+            className={`flex min-w-0 flex-1 items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${capsuleTone(viewLines === null)}`}
+          >
+            <span className="min-w-0 flex-1 truncate">全部</span>
+            <span className="text-[11px] tabular-nums opacity-60">{present.nodes.length}</span>
+          </button>
+          <span aria-hidden="true" className="w-5 shrink-0" />
+        </div>
         {/*
           故事线那四类提议（加、删、改名、挪）的影子画在胶囊上（同原来那一栏：原位那颗罩红 / 改名逐字，新位置插一颗绿影胶囊）。线的主显示处
           就是这一颗；大纲里那条线的抬头是同一个名字的回声，不追（CONTROL 10-05 定的口径）。
@@ -1863,6 +1870,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           const label = liveMarkLabel(mark);
           return (
             <Fragment key={line.id}>
+              {/* 锁定（作者 10-21）：故事线的锁在它这颗胶囊右边（线的主显示处就是这一颗，见上面）；没锁时指到这一颗才显。 */}
+              <div data-line-capsule={line.id} className="group/cap flex items-center gap-1">
               <button
                 type="button"
                 data-live-mark={mark?.of}
@@ -1872,7 +1881,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                   setLineFilter(line.id);
                   session.setLineId(line.id);
                 }}
-                className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${
+                className={`flex min-w-0 flex-1 items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${
                   mark === undefined ? capsuleTone(viewLines !== null && viewLines.includes(line.id)) : `${liveMarkClass(mark)} text-[#655a51]`
                 }`}
               >
@@ -1883,6 +1892,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                 {label !== undefined && <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{label}</span>}
                 <span className="text-[11px] tabular-nums opacity-60">{countOf(line.id)}</span>
               </button>
+              <LockToggle target={{ kind: "story_line", id: line.id }} reveal="group-hover/cap:opacity-60" />
+              </div>
               {capsulesAfter(line.id).map((ghost, at) => (
                 <LiveGhostCapsule key={`line-ghost-${line.id}-${at}`} ghost={ghost} />
               ))}

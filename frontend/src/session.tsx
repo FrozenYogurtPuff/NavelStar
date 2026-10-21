@@ -107,7 +107,9 @@ import {
   deleteCardCategory as deleteCardCategoryWrite,
   putCardCategoryOrder,
   reportAiDecisionMiss,
+  postLockToggle,
 } from "./api/writes";
+import { lockKey } from "./locks";
 import {
   chaptersDropped,
   isChapterShaped,
@@ -230,6 +232,7 @@ import type {
   FieldDef,
   FieldValue,
   Fielded,
+  LockRef,
   ChangePreviewTarget,
   Chapter,
   LiveShot,
@@ -1112,6 +1115,12 @@ export type Session = {
    * 建对象的 id，**并且当场把选中切过去**——建完不切，屏幕上和没建一样。
    */
   setWorkTitle: (title: string) => void;
+  /**
+   * 锁定（作者 10-21）：点一下锁。`locked` 是点之前它显示成锁着没有（自己的或继承来的）；谁加谁减后端算，回包整份换 `planWork.locks`。
+   * 在途时被点的那一个照 `lockPending` 显示（键 `lockKey`，值是点完的样子）。
+   */
+  toggleLock: (ref: LockRef, locked: boolean) => void;
+  lockPending: Readonly<Record<string, boolean>>;
   createStoryLine: (title: string) => string;
   /**
    * 删一条故事线，连它底下的计划节点与这些节点身上的对应正文一起。四步照
@@ -2973,6 +2982,7 @@ function SessionState({
             chosen.handle.working,
             chosen.handle.adopt !== null,
             chosen.handle.unsaved,
+            chosen.handle.targetLocked,
             chosen.handle.reject !== null,
             chosen.handle.revise !== null,
             chosen.handle.undo !== null,
@@ -3018,6 +3028,7 @@ function SessionState({
     busy: shown.busy,
     working: shown.working,
     unsaved: shown.unsaved,
+    targetLocked: shown.targetLocked,
     /*
       胶囊 / 面板上的 ✓ ✕：记下之后跳到下一条待处理的，一条都不剩才停下（作者 2026-09-27，`afterDecision`）。~~写成之后切到它的正式页面
       （作者 2026-09-26，`wantLiveFormal`）~~——那一下现在只在没有下一条时发生。~~侧栏卡上的「应用」「放弃」不走这里，不跳。~~——作者
@@ -3305,6 +3316,17 @@ function SessionState({
     work.materials.map((item) => ({ ...item })),
   );
   const materialsRef = useRef(materials);
+  /**
+   * 显式锁（作者 10-21「锁定」）：同 `GET /work` 的 `locks`，只放作者点上的那几把，有效锁照它现算（`locks.ts`）。只整份换：点一下之后
+   * 后端回的是这一下之后的全部显式锁（层次多选那一套是后端算的，`toggleLock`）。
+   */
+  const [locks, setLocksState] = useState<LockRef[]>(() => work.locks.map((ref) => ({ ...ref })));
+  const locksRef = useRef(locks);
+  /**
+   * 点了、还没落定的那几把：键是 `lockKey`，值是点完那一个该显示成锁上还是没锁。**只管被点的那一个**——它底下、旁边的跟着怎么变是
+   * 后端的规矩，等回包整份换上 `locks` 才重画（`lockView.ts`）。落定（成了、失败回滚、没发出去）都清掉。
+   */
+  const [lockPending, setLockPending] = useState<Readonly<Record<string, boolean>>>({});
   /** 笔记（N2）：同 `materials`，一份本地状态，最近改过的在最前。 */
   const [notes, setNotesState] = useState<Note[]>(() => work.notes.map((item) => ({ ...item })));
   const notesRef = useRef(notes);
@@ -3512,6 +3534,7 @@ function SessionState({
       notes,
       noteFolders,
       writingRules,
+      locks,
       volumes: volumes.map((volume) => ({
         ...volume,
         outline:
@@ -3547,6 +3570,7 @@ function SessionState({
       notes,
       noteFolders,
       writingRules,
+      locks,
       revision,
       chapterTimePoints,
       beatsByChapter,
@@ -4500,6 +4524,11 @@ function SessionState({
     setMaterialsState(next);
   };
 
+  const setLocks = (next: LockRef[]) => {
+    locksRef.current = next;
+    setLocksState(next);
+  };
+
   const setNotes = (next: Note[]) => {
     notesRef.current = next;
     setNotesState(next);
@@ -4550,6 +4579,17 @@ function SessionState({
     });
   }
   const materialSlot = materialSlotRef.current;
+
+  /** 锁那一片的槽（作者 10-21「锁定」）：本地只在回包之后整份换，回滚放回已确认的那一份（新对象）。 */
+  const lockSlotRef = useRef<Slot<LockRef[]> | null>(null);
+  if (lockSlotRef.current === null) {
+    lockSlotRef.current = queue.register<LockRef[]>({
+      read: () => locksRef.current,
+      restore: (confirmed) => setLocks(confirmed.map((ref) => ({ ...ref }))),
+      initial: work.locks.map((ref) => ({ ...ref })),
+    });
+  }
+  const lockSlot = lockSlotRef.current;
 
   /** 笔记那一片的槽（N2）：同资料那一片，回滚放回去的是新对象。 */
   const noteSlotRef = useRef<Slot<Note[]> | null>(null);
@@ -4969,6 +5009,38 @@ function SessionState({
    * 空名不发。后端收 `""` 会存下来，而屏幕上一个没有名字的作品和一个还没起名的
    * 作品长得一样——同 `addBeat`，空标题在会话这一层就挡掉。
    */
+  /**
+   * 点一下锁（作者 10-21「锁定」）。**前端不算谁加谁减**：没锁的加并清掉子孙的、自己的删、继承来的删祖先锁并沿路给兄弟补锁——那一套
+   * 是后端在一个事务里算的（`POST /locks/toggle`），回这一下之后的全部显式锁，这里整份换上再重画。
+   *
+   * 乐观的只有被点的那一个：`locked` 是点之前它显示的样子（有效锁，自己的或继承来的），在途时它显示成反过来那样（`lockPending`）；
+   * 回包到了整份换 `locks`，失败就什么都没换过、只清掉那一格（`locks` 回滚到已确认的那一份）。
+   */
+  const toggleLock = (ref: LockRef, locked: boolean) => {
+    const key = lockKey(ref);
+    const body = { kind: ref.kind, id: ref.id, versionKey: ref.versionKey || null };
+    setLockPending((held) => ({ ...held, [key]: !locked }));
+    let landed: LockRef[] = [];
+    lockSlot.write({
+      send: async () => {
+        const answered = await postLockToggle(body);
+        if (!answered.ok) return answered;
+        landed = answered.locks.map((one) => ({ ...one }));
+        setLocks(landed.map((one) => ({ ...one })));
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: () => landed.map((one) => ({ ...one })),
+      describe: { scope: "锁定", action: "update" },
+      settled: () =>
+        setLockPending((held) => {
+          if (!(key in held)) return held;
+          const next = { ...held };
+          delete next[key];
+          return next;
+        }),
+    });
+  };
+
   const setWorkTitle = (rawTitle: string) => {
     const title = rawTitle.trim();
     if (title === "") return;
@@ -8016,6 +8088,8 @@ function SessionState({
     setNotes(next.notes.map((item) => ({ ...item })));
     setNoteFolders(orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
     setWritingRules(next.writingRules.map((rule) => ({ ...rule })));
+    setLocks(next.locks.map((ref) => ({ ...ref })));
+    setLockPending({});
     draftsRef.current = {};
     setDrafts({});
     // 「屏幕上留着作者那一份」那几章：草稿刚整份丢掉了，屏幕上就是新包那一份，那句话不再成立。
@@ -8074,6 +8148,7 @@ function SessionState({
     noteSlot.commit(next.notes.map((item) => ({ ...item })));
     noteFolderSlot.commit(orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
     writingRuleSlot.commit(next.writingRules.map((rule) => ({ ...rule })));
+    lockSlot.commit(next.locks.map((ref) => ({ ...ref })));
     return true;
   };
 
@@ -8687,6 +8762,8 @@ function SessionState({
       setSearchOpen,
       setPlanFocus: setPlanFocusId,
       setWorkTitle,
+      toggleLock,
+      lockPending,
       createStoryLine,
       deleteStoryLine,
       createChapter,
@@ -9275,6 +9352,8 @@ function SessionState({
       liveBatchNote,
       // AI 的采纳还没走完：兜底面板照它挂（`LiveDeckHost`）。漏掉它，挂上 / 卸掉都晚一次别的变动。
       aiAdoptingCount,
+      // 锁定：点了还没落定的那一个照它画；漏掉它，点了那颗锁要等下一次别的变动才变样子。
+      lockPending,
       threadPin,
       collabRevealToken,
       selectionRequest,

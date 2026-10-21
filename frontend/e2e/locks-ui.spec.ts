@@ -1,0 +1,372 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { startDecideWorld, startSampleWorld, type World } from "./lib/world";
+
+/**
+ * 锁定（作者 10-21：「可以对卷、章节、节拍落锁，可以对故事计划落锁，可以对时间轴落锁，可以对卡片整体或某个版本落锁，可以对参考资料落锁。落锁后ai工具
+ * 将在这些内容上面只读……」）的界面，在真后端、真浏览器上走一遍，不拦网络（README 第 1 条）。
+ *
+ * 样书（《巡夜录》，`backend.seed --sample`）：卷一 v1 里 c1–c6，第 3 章「青绫纸」c3 三个节拍 b4 雨停 / b5 未拆的信 / b6 南市火光；故事线 l1「主线」底下
+ * n1 → n2 → n7；时间轴分组 sf3「青绫案发」底下 t3 / t4 / t5；设定卡 k1「沈砚」两版（最初那一版、t3 那一版）；参考资料 m1、m2。
+ *
+ * 每颗锁带 `data-lock-target`（`lockKey`）和 `data-lock`（没锁 none / 自己锁着 own / 继承来的 inherited / 部分锁定 partial）。点一下谁加谁减是后端算的
+ * （`POST /locks/toggle`），所以「点完的样子」既问屏幕、也问后端那一份显式锁（`GET /work` 的 `locks`），刷新之后再问一遍屏幕。
+ */
+
+type Worlds = { world: World };
+
+const sampleTest = base.extend<Worlds>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+
+const decideTest = base.extend<Worlds>({
+  world: async ({}, use) => {
+    const world = await startDecideWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+
+sampleTest.use({ viewport: { width: 1440, height: 900 } });
+decideTest.use({ viewport: { width: 1440, height: 900 } });
+
+type WorkRow = {
+  locks: { kind: string; id: string; versionKey: string | null }[];
+  chapters: { id: string; text: string }[];
+};
+
+async function work(world: World): Promise<WorkRow> {
+  const response = await fetch(`${world.backendBase}/work`);
+  expect(response.ok).toBe(true);
+  return (await response.json()) as WorkRow;
+}
+
+/** 后端那一份显式锁，写成 `lockKey`、排好。 */
+async function explicitLocks(world: World): Promise<string[]> {
+  const { locks } = await work(world);
+  return locks.map((ref) => (ref.versionKey ? `${ref.kind}:${ref.id}:${ref.versionKey}` : `${ref.kind}:${ref.id}`)).sort();
+}
+
+async function chapterText(world: World, id: string): Promise<string> {
+  const found = (await work(world)).chapters.find((chapter) => chapter.id === id);
+  if (found === undefined) throw new Error(`样书里没有 ${id}`);
+  return found.text;
+}
+
+const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/fe-locks-ui");
+
+/** 截一张给人看的图（报告里引），鼠标先挪开，免得悬停把没锁的那几颗也显出来。 */
+async function shoot(target: Locator, name: string) {
+  mkdirSync(SHOTS, { recursive: true });
+  await target.page().mouse.move(2, 2);
+  await target.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+}
+
+const lockOf = (scope: Page | Locator, key: string): Locator => scope.locator(`[data-lock-target="${key}"]`);
+
+/** 一颗锁此刻的样子、按下没有。 */
+async function expectLock(scope: Page | Locator, key: string, look: "none" | "own" | "inherited" | "partial") {
+  const button = lockOf(scope, key);
+  await expect(button, `${key} 应该是 ${look}`).toHaveAttribute("data-lock", look, { timeout: 10_000 });
+  await expect(button).toHaveAttribute("aria-pressed", look === "own" || look === "inherited" ? "true" : "false");
+}
+
+/** 点一下锁，等这一下落定（在途那一格清掉）。 */
+async function clickLock(scope: Page | Locator, key: string) {
+  const button = lockOf(scope, key);
+  await button.click();
+  await expect(button).not.toHaveAttribute("aria-busy", "true", { timeout: 10_000 });
+}
+
+/** 创作页、第 3 章「青绫纸」，节拍展开着。 */
+async function openChapter3(page: Page) {
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await expect(page.locator('[data-beat-row="b4"]')).toBeVisible();
+}
+
+sampleTest("作者那句话：锁一章 → 节拍都显示继承锁 → 点其中一个节拍 → 章不锁、其余节拍是自己的锁、那个节拍没锁 → 刷新还是这样", async ({ page, world }) => {
+  sampleTest.setTimeout(90_000);
+  await page.goto("/");
+  await openChapter3(page);
+  await expectLock(page, "chapter:c3", "none");
+
+  await clickLock(page, "chapter:c3");
+  await expectLock(page, "chapter:c3", "own");
+  for (const beat of ["b4", "b5", "b6"]) await expectLock(page, `beat:${beat}`, "inherited");
+  await expect(lockOf(page, "beat:b5")).toHaveAttribute("title", /^随第3章「青绫纸」锁定/);
+  await expect(lockOf(page, "beat:b5")).toHaveAttribute("aria-label", "解锁这个节拍（同一章里其余节拍保持锁定）");
+  expect(await explicitLocks(world)).toEqual(["chapter:c3"]);
+
+  await clickLock(page, "beat:b5");
+  const after = async () => {
+    await expectLock(page, "chapter:c3", "partial");
+    await expectLock(page, "beat:b4", "own");
+    await expectLock(page, "beat:b5", "none");
+    await expectLock(page, "beat:b6", "own");
+  };
+  await after();
+  expect(await explicitLocks(world)).toEqual(["beat:b4", "beat:b6"]);
+  await shoot(page.locator('[data-chapter-block="c3"]'), "tree-chapter-partial.png");
+
+  await page.reload();
+  await openChapter3(page);
+  await after();
+});
+
+sampleTest("三层：锁卷 → 点某章的某个节拍 → 卷、章都不锁，同卷别的章、同章别的节拍各自锁上 → 刷新还是这样", async ({ page, world }) => {
+  sampleTest.setTimeout(90_000);
+  await page.goto("/");
+  await openChapter3(page);
+  await clickLock(page, "volume:v1");
+  await expectLock(page, "volume:v1", "own");
+  await expectLock(page, "chapter:c1", "inherited");
+  await expectLock(page, "beat:b5", "inherited");
+  await expect(lockOf(page, "beat:b5")).toHaveAttribute("title", /^随卷「卷一 · 青绫」锁定/);
+
+  await clickLock(page, "beat:b5");
+  const after = async () => {
+    await expectLock(page, "volume:v1", "partial");
+    await expectLock(page, "chapter:c3", "partial");
+    for (const chapter of ["c1", "c2", "c4", "c5", "c6"]) await expectLock(page, `chapter:${chapter}`, "own");
+    await expectLock(page, "beat:b4", "own");
+    await expectLock(page, "beat:b5", "none");
+    await expectLock(page, "beat:b6", "own");
+    // 卷二没碰。
+    await expectLock(page, "volume:v2", "none");
+  };
+  await after();
+  expect(await explicitLocks(world)).toEqual(["beat:b4", "beat:b6", "chapter:c1", "chapter:c2", "chapter:c4", "chapter:c5", "chapter:c6"]);
+  await shoot(page.getByRole("complementary").first(), "tree-three-levels.png");
+
+  await page.reload();
+  await openChapter3(page);
+  await after();
+});
+
+sampleTest("故事线 → 节点：锁上主线，它底下的节点显示继承锁 → 刷新还在", async ({ page, world }) => {
+  sampleTest.setTimeout(90_000);
+  const open = async () => {
+    await page.getByRole("button", { name: "故事计划", exact: true }).click();
+    await page.getByRole("button", { name: "故事线", exact: true }).click();
+    await expect(page.locator('[data-outline-row="n1"]')).toBeVisible();
+  };
+  await page.goto("/");
+  await open();
+  await expectLock(page, "story_line:l1", "none");
+  await clickLock(page, "story_line:l1");
+  const after = async () => {
+    await expectLock(page, "story_line:l1", "own");
+    await expectLock(page, "plan_node:n1", "inherited");
+    await expect(lockOf(page, "plan_node:n1")).toHaveAttribute("title", /^随故事线「主线」锁定/);
+    // 另一条线没碰。
+    await expectLock(page, "story_line:l2", "none");
+  };
+  await after();
+  expect(await explicitLocks(world)).toEqual(["story_line:l1"]);
+  await shoot(page.locator("body"), "plan-line-locked.png");
+  await page.reload();
+  await open();
+  await after();
+});
+
+sampleTest("时间点树：锁上分组「青绫案发」，底下的时间点显示继承锁、上一级分组显示部分锁定 → 刷新还在", async ({ page, world }) => {
+  sampleTest.setTimeout(90_000);
+  const open = async () => {
+    await page.getByRole("button", { name: "故事计划", exact: true }).click();
+    await page.getByRole("button", { name: "时间轴", exact: true }).click();
+    await expect(page.locator('[data-row-id="sf3"]').first()).toBeVisible();
+    // 分组折着的话打开它，底下的时间点才在屏幕上。
+    if ((await page.locator('[data-row-id="t3"]').count()) === 0) await page.locator('[data-row-id="sf3"] button').first().click();
+    await expect(page.locator('[data-row-id="t3"]').first()).toBeVisible();
+  };
+  await page.goto("/");
+  await open();
+  await clickLock(page, "time_point:sf3");
+  const after = async () => {
+    await expectLock(page, "time_point:sf3", "own");
+    for (const point of ["t3", "t4", "t5"]) await expectLock(page, `time_point:${point}`, "inherited");
+    await expect(lockOf(page, "time_point:t3")).toHaveAttribute("title", /^随分组「青绫案发」锁定/);
+    await expectLock(page, "time_point:sf2", "partial");
+    await expectLock(page, "time_point:t1", "none");
+  };
+  await after();
+  expect(await explicitLocks(world)).toEqual(["time_point:sf3"]);
+  await shoot(page.locator("body"), "timeline-folder-locked.png");
+  await page.reload();
+  await open();
+  await after();
+});
+
+sampleTest("卡 → 版本：列表里锁上「沈砚」，单编页抬头、两版都显示；另一张卡只锁一版，列表那一行是部分锁定 → 刷新还在", async ({ page, world }) => {
+  sampleTest.setTimeout(90_000);
+  const list = page.locator("[data-world-list]");
+  const rail = page.locator('[aria-label="版本轴"]');
+  const openCard = async (id: string) => {
+    await page.getByRole("button", { name: "世界观", exact: true }).click();
+    await list.locator(`[data-setting-row="${id}"]`).click();
+    // t3 那一版在分组「青绫案发」里，版本轴上那一组缺省折着（`defaultFolded`）：打开它，t3 那一格才在。
+    const fold = rail.getByRole("button", { name: "展开 青绫案发", exact: true });
+    if ((await fold.count()) > 0) await fold.click();
+    await expect(rail.getByRole("button", { name: /^查看 青绫抵司/ })).toBeVisible();
+  };
+  await page.goto("/");
+  await openCard("k1");
+  await clickLock(list, "card:k1");
+  // 青绫纸 k3 的 t3 那一版：在它的单编页版本轴上点。
+  await openCard("k3");
+  await expectLock(rail, "card_version:k3:t3", "none");
+  await clickLock(rail, "card_version:k3:t3");
+
+  const after = async () => {
+    await openCard("k3");
+    await expectLock(rail, "card_version:k3:t3", "own");
+    await expectLock(rail, "card_version:k3:origin", "none");
+    await expectLock(list, "card:k3", "partial");
+    await openCard("k1");
+    await expectLock(list, "card:k1", "own");
+    // 列表那一行一颗、单编页抬头一颗，都是锁着的；版本轴上两版随整张卡锁着。
+    await expect(page.locator('[data-lock-target="card:k1"][data-lock="own"]')).toHaveCount(2);
+    await expectLock(rail, "card_version:k1:origin", "inherited");
+    await expectLock(rail, "card_version:k1:t3", "inherited");
+  };
+  await after();
+  expect(await explicitLocks(world)).toEqual(["card:k1", "card_version:k3:t3"]);
+  await shoot(page.locator("body"), "world-card-locked.png");
+  await page.reload();
+  await after();
+});
+
+sampleTest("参考资料：列表里锁上 m1，单编页抬头那一颗也是锁着的 → 刷新还在", async ({ page, world }) => {
+  sampleTest.setTimeout(90_000);
+  const list = page.locator("[data-world-list]");
+  const open = async () => {
+    await page.getByRole("button", { name: "世界观", exact: true }).click();
+    await page.getByRole("button", { name: "参考资料", exact: true }).click();
+    await list.locator('[data-material-row="m1"]').click();
+  };
+  await page.goto("/");
+  await open();
+  await clickLock(list, "material:m1");
+  const after = async () => {
+    await expectLock(list, "material:m1", "own");
+    await expectLock(list, "material:m2", "none");
+    await expect(page.locator('[data-lock-target="material:m1"][data-lock="own"]')).toHaveCount(2);
+  };
+  await after();
+  expect(await explicitLocks(world)).toEqual(["material:m1"]);
+  await shoot(page.locator("body"), "material-locked.png");
+  await page.reload();
+  await open();
+  await after();
+});
+
+sampleTest("锁着的章里，作者自己在正文里打字照样能存（输入框不禁用）", async ({ page, world }) => {
+  sampleTest.setTimeout(90_000);
+  await page.goto("/");
+  await openChapter3(page);
+  await clickLock(page, "chapter:c3");
+  await expectLock(page, "chapter:c3", "own");
+
+  const editor = page.getByRole("textbox", { name: "章节正文" });
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveAttribute("contenteditable", "true");
+  await editor.click();
+  // 光标放到正文最后再打字。
+  await editor.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  await page.keyboard.type("锁着也照样写");
+  await expect.poll(() => chapterText(world, "c3"), { timeout: 15_000 }).toContain("锁着也照样写");
+  // 锁还在。
+  expect(await explicitLocks(world)).toEqual(["chapter:c3"]);
+});
+
+// ---------------------------------------------------------------------------
+// 待处理的提议，目标锁着
+// ---------------------------------------------------------------------------
+
+const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
+const proposalCard = (page: Page): Locator =>
+  sidebar(page).locator('article[data-round-index="0"] [data-proposed-item-id] li[data-fold-block]').first();
+
+async function say(page: Page, words: string, answer: string | RegExp) {
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(words);
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(sidebar(page).getByText(answer).first()).toBeVisible({ timeout: 45_000 });
+}
+
+/** 开书、到第 3 章、说第一句：第 3 章那一处（「被潮气浸透一角」→「被雨气浸透了半边」）的卡流过来、还待处理。 */
+async function proposalOnChapter3(page: Page) {
+  await page.goto("/");
+  await openChapter3(page);
+  await say(page, "把「被潮气浸透一角」那一句改一下", "提好了。");
+  await expect(proposalCard(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+}
+
+decideTest("锁一章之前就有的一条正文提议 → 锁后「应用」灰掉、悬停那句话、卡上一颗小锁 → 解锁 → 能应用", async ({ page, world }) => {
+  decideTest.setTimeout(150_000);
+  await proposalOnChapter3(page);
+  const apply = proposalCard(page).getByRole("button", { name: "应用", exact: true });
+  const before = await chapterText(world, "c3");
+
+  await clickLock(page, "chapter:c3");
+  await expect(apply).toBeDisabled();
+  await expect(apply).toHaveAttribute("title", "已锁定，解锁后才能应用");
+  await expect(proposalCard(page).locator("[data-card-locked]")).toBeVisible();
+  await shoot(proposalCard(page), "proposal-locked-card.png");
+  // 放弃照常能点（不点它：点了这一条就不待处理了）。
+  await expect(proposalCard(page).getByRole("button", { name: "放弃", exact: true })).toBeEnabled();
+  expect(await chapterText(world, "c3")).toBe(before);
+
+  await clickLock(page, "chapter:c3");
+  await expectLock(page, "chapter:c3", "none");
+  await expect(apply).toBeEnabled();
+  await expect(proposalCard(page).locator("[data-card-locked]")).toHaveCount(0);
+  await apply.click();
+  await expect(proposalCard(page)).toContainText("已采纳", { timeout: 15_000 });
+  await expect.poll(() => chapterText(world, "c3"), { timeout: 15_000 }).toContain("被雨气浸透了半边");
+});
+
+decideTest("锁一章 → AI 用 decide_proposals 采纳一条先前就在的、改这一章的提议 → 书不变、那条照旧待处理", async ({ page, world }) => {
+  decideTest.setTimeout(150_000);
+  await proposalOnChapter3(page);
+  const before = await chapterText(world, "c3");
+  await clickLock(page, "chapter:c3");
+  await expect(proposalCard(page).getByRole("button", { name: "应用", exact: true })).toBeDisabled();
+
+  // 后端那一句（锁着、采纳拒绝都不动）原样说出来：这一句出来，前端替 AI 按「应用」那只手早就该伸过了（参数一到就伸）。
+  await say(page, "可以，就这个", /已经由作者锁定（定版）/);
+  // 再等一拍：那只手要是没落空，写进作品的那一笔这时早落盘了。
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(2_000);
+  expect(await chapterText(world, "c3")).toBe(before);
+  await expect(proposalCard(page)).not.toContainText("已采纳");
+  await expect(proposalCard(page).getByRole("button", { name: "应用", exact: true })).toBeDisabled();
+  await expect(proposalCard(page).getByRole("button", { name: "放弃", exact: true })).toBeEnabled();
+});
+

@@ -12,6 +12,7 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { STILL_SAVING_TITLE, useUnsavedProposalEdits } from "../agent/proposalEdits";
+import { LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { LAYER } from "../layers";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
@@ -311,6 +312,7 @@ function deckShape(deck: LiveDeckHandle | null): string {
   return (
     [deck.adopt, deck.reject, deck.revise, deck.undo].map((one) => (one === null ? 0 : 1)).join("") +
     (deck.unsaved ? "u" : "") +
+    (deck.targetLocked ? "l" : "") +
     (deck.working ?? "")
   );
 }
@@ -454,7 +456,14 @@ export function LiveBar() {
     兜底照旧在，但按钮先说清楚，不让作者按了才看见「停在第几条」。
   */
   const checkAllSaving = checkAllIds.some((itemId) => unsaved.has(itemId));
-  const checkAllTitle = checkAllSaving
+  /*
+    锁定（作者 10-21）：要同意的那几条里有动到锁着的东西的（登记表里那一条 `targetLocked`）：同上，灰掉、悬停「已锁定，解锁后才能应用」。按得下去的话
+    逐条走到它会停在 `adopt()` 那道兜底上，前面几条照写——作者按的是「一次同意」，看到的是停在第几条。
+  */
+  const checkAllLocked = checkAllIds.some((itemId) => session.liveDeckFor(itemId)?.targetLocked === true);
+  const checkAllTitle = checkAllLocked
+    ? LOCKED_PROPOSAL_TITLE
+    : checkAllSaving
     ? STILL_SAVING_TITLE
     : checkAllIds.length === 0
       ? "这之前没有待处理的了"
@@ -509,6 +518,7 @@ export function LiveBar() {
         disabled:
           checkAllIds.length === 0 ||
           checkAllSaving ||
+          checkAllLocked ||
           locked ||
           (session.liveDeck?.busy ?? false) ||
           (session.liveDeck?.working ?? null) !== null,
@@ -1112,6 +1122,7 @@ function DeckButtons({
     deck !== null &&
     (deck.adopt !== null ||
       deck.unsaved ||
+      deck.targetLocked ||
       deck.reject !== null ||
       deck.revise !== null ||
       deck.undo !== null ||
@@ -1132,12 +1143,12 @@ function DeckButtons({
         正在采纳的那一条（`working`）：「应用」照样摆着、转圈——写进作品那一拍它判不成「可应用」，入口是空的，按钮却不该跟着消失。
         作者改的字还没存上（`unsaved`）：同样摆着，灰掉、悬停说为什么，和卡上那颗一样（CONTROL 10-16；~~不摆~~：一边打字一边忽隐忽现）。
       */}
-      {deck !== null && (deck.adopt !== null || deck.unsaved || deck.working === "adopt") && (
+      {deck !== null && (deck.adopt !== null || deck.unsaved || deck.targetLocked || deck.working === "adopt") && (
         <DeckButton
           label="应用"
-          title={deck.unsaved ? STILL_SAVING_TITLE : undefined}
+          title={deck.targetLocked ? LOCKED_PROPOSAL_TITLE : deck.unsaved ? STILL_SAVING_TITLE : undefined}
           glyph="✓"
-          disabled={locked || deck.unsaved}
+          disabled={locked || deck.unsaved || deck.targetLocked}
           loading={deck.working === "adopt"}
           onClick={() => deck.adopt?.()}
         />

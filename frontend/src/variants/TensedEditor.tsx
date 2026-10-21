@@ -9,6 +9,7 @@ import { LiveCharDiff, LiveHit } from "./liveShadowUi";
 import type { Concept, FieldDef, FieldValue, Relation, Work } from "../types";
 import { FIELD_LIVE_KEY_PREFIX, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
 import { useExistenceGate } from "./ExistenceHost";
+import { LockToggle } from "./LockToggle";
 import { OptionPicker, usesOptionPicker } from "./OptionPicker";
 import { usePicker } from "./PickerHost";
 import { VersionDiff } from "./VersionDiff";
@@ -568,6 +569,7 @@ export function TensedEditor({
         viewingId={viewingId}
         nowId={nowId}
         onView={onView}
+        lockCardId={id}
       />
 
       {/* The name and the stretch it exists for read as one statement — 「沈砚，
@@ -579,7 +581,13 @@ export function TensedEditor({
       {/* 世界观那一块被挤窄时（`paneFit.ts`，按那一块的宽度、不按窗口）标题和登场 / 退场那一格上下排，那一格整行宽——并排挤在
           半边里，「登场时间」被拆成一字一行。 */}
       <div className="mt-7 flex items-end gap-6 @max-[639px]:flex-col @max-[639px]:items-stretch @max-[639px]:gap-4">
-        <div className="min-w-0 flex-1">{heading}</div>
+        {/*
+          锁定（作者 10-21）：整张卡的锁（同列表那一行那一颗），标题右边；锁着一直显示，没锁时指到抬头这一块才显。
+        */}
+        <div className="group/head flex min-w-0 flex-1 items-start gap-2">
+          <div className="min-w-0 flex-1">{heading}</div>
+          <LockToggle target={{ kind: "card", id }} reveal="group-hover/head:opacity-60" className="mt-1" />
+        </div>
 
         {/* On stage before what it says: the range decides whether there is
             anything to read at all. */}

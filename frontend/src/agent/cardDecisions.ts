@@ -138,6 +138,11 @@ export type LiveDeckHandle = {
    * 这个口径报），胶囊上那颗「应用」照样摆着、灰掉说为什么——不摆的话作者一边打字它一边忽隐忽现，胶囊条上别的按钮跟着挪（CONTROL 10-16）。
    */
   unsaved: boolean;
+  /**
+   * 锁定（作者 10-21）：这一条动到的东西锁着（`itemLock`）。这时 `adopt` 是 `null`——替 AI 按「应用」的那只手落空（`CANNOT_ADOPT`），
+   * 胶囊上那颗「应用」照样摆着、灰掉说「已锁定，解锁后才能应用」，同 `unsaved`。「放弃」照常。
+   */
+  targetLocked: boolean;
   reject: (() => void) | null;
   revise: ((text: string) => void) | null;
   undo: (() => void) | null;

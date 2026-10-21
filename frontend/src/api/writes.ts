@@ -1817,6 +1817,35 @@ export function patchWork(body: WorkPatchBody): Promise<WriteResult> {
   return send("/work", "PATCH", body);
 }
 
+export type LockToggleBody = Body<"post_lock_toggle_locks_toggle_post">;
+type LockRefWire = components["schemas"]["LockRef"];
+
+/** 点一下锁的回包：除了 revision，还有这一下之后全书的显式锁（`POST /locks/toggle`，层次多选那一套是后端算的，前端照它重画）。 */
+export type LockToggleResult =
+  | { ok: true; revision: number; locks: LockRefWire[] }
+  | { ok: false; failure: WriteFailure };
+
+/**
+ * 点一下锁（作者 10-21「锁定」）。后端在一个事务里算完加谁减谁（`locks.toggled_locks`），回 `{revision, locks}`；前端不自己算，拿回来的
+ * `locks` 整份换上（不用再读 `/work`）。回包少了 `locks`、形状不对算写入失败（同 `send` 少 revision）：照着一份对不上的锁重画，比报错更糟。
+ */
+export async function postLockToggle(body: LockToggleBody): Promise<LockToggleResult> {
+  const answered = await request("/locks/toggle", "POST", body);
+  if (!answered.ok) return answered;
+  const revision = revisionOf(answered.payload);
+  const locks = (answered.payload as { locks?: unknown }).locks;
+  const shaped =
+    Array.isArray(locks) &&
+    locks.every(
+      (one): one is LockRefWire =>
+        typeof one === "object" && one !== null && typeof (one as LockRefWire).kind === "string" && typeof (one as LockRefWire).id === "string",
+    );
+  if (revision === null || !shaped) {
+    return { ok: false, failure: { kind: "invalid_response", detail: "锁定的回包里没有 revision 或 locks。" } };
+  }
+  return { ok: true, revision, locks };
+}
+
 /**
  * 建一条故事线。`color` 是必填 —— 后端 `StoryLineCreate` 四个字段全是必填，
  * 少一个就是 422。第一条线的颜色取界面那组预设的第一个，不新造一套调色板

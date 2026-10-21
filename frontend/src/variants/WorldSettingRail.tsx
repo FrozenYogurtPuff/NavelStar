@@ -22,6 +22,7 @@ import { conceptTitle, fieldValuesAt, pointRank, project, relationLabel, relatio
 import { useSession, type CardKind, type HeldCategoryChange } from "../session";
 import type { CardCategory, Concept, FieldDef, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
+import { LOCK_COVER, LockToggle, lockLookOf } from "./LockToggle";
 import { CardFieldValues, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
@@ -212,7 +213,10 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
           data-live-faint={mark?.faint ? "" : undefined}
           /* 有记号的时候**只给记号那一套**，不叠选中那一套（同章树、节拍那一行）：两套叠在一起时 `bg-white` 在样式表里排在后面、盖掉底色。 */
-          className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl py-2.5 pl-3 pr-14 text-left ${mark !== undefined ? liveMarkClass(mark) : selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
+          className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl py-2.5 pl-3 ${
+            // 锁显出来（锁着、继承、部分）时右边多让一格给它；没锁时那一颗只在指到这一行时叠出来（带底色），不占地方。
+            lockLookOf(session, { kind: "card", id: card.id }) === "none" ? "pr-14" : "pr-20"
+          } text-left ${mark !== undefined ? liveMarkClass(mark) : selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
         >
           <span className={`h-2 w-2 shrink-0 rounded-full ${row.kind === "concept" ? "bg-[#7aa28f]" : "bg-[#c59a62]"}`} />
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-[14px] font-medium text-[#4d4540]">
@@ -254,7 +258,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
         </button>
         {/*
           ↗、× 并排摆在行的右边、上下居中（作者 10-07：「hover时item右侧两个按钮有overlapping」）：~~↗ 钉右上、× 钉右下~~——合成一列之后
-          这一行多半只有一行字高（`min-h-[44px]`），一上一下就叠在一起。行的右内边距（`pr-14`）留够两颗的宽，长标题截断、不被盖住。
+          这一行多半只有一行字高（`min-h-[44px]`），一上一下就叠在一起。行的右内边距（`pr-14`；锁显出来时 `pr-20`，10-21 多了锁定那一颗）留够这几颗的宽，长标题截断、不被盖住。
         */}
         <span data-row-actions="" className="pointer-events-none absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
           <Glyph name="arrow" className="text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" />
@@ -266,6 +270,10 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           >
             ×
           </button>
+          {/*
+            锁定（作者 10-21）：整张卡的锁，这一摞最右边一格（锁显出来时行的右内边距多留它一格）；锁着一直显示，没锁时指到这一行才叠出来。
+          */}
+          <LockToggle target={{ kind: "card", id: card.id }} openClass={LOCK_COVER} className="pointer-events-auto" />
         </span>
       </div>
     );

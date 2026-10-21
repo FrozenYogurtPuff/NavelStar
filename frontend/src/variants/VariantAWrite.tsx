@@ -168,6 +168,8 @@ import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
 import { cardDescriptionKey, cardValuesDropped, categoryNameOf, failedProposals, nodeValuesDropped, ruleHead, sameSpotRuns } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
+import { lockStateOf } from "../lockTouches";
+import { LockToggle, lockLookOf } from "./LockToggle";
 import {
   SidebarBanner,
   UnifiedSidebar,
@@ -1193,7 +1195,8 @@ function StructureTree({
               {/*
                 ~~作者 2026-09-12：「在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。……」~~ 作者
                 2026-09-14 把这颗〔＋〕删了：「删掉卷标题旁的新建章按钮。改成每卷末尾一行「+ 添加
-                章」」——见这一卷最后一章下面那一行。↗ 仍旧是这一行最后一个孩子、贴着右缘。
+                章」」——见这一卷最后一章下面那一行。~~↗ 仍旧是这一行最后一个孩子、贴着右缘~~：10-21 起最右边是锁定那颗锁
+                （见下面），↗ 在它左边，和章那一行的 ↗ 照旧右缘对齐（两行都让出同样的一格）。
               */}
               {bucket.volume !== null && (
                 <OutlineJump
@@ -1211,6 +1214,10 @@ function StructureTree({
                   }}
                 />
               )}
+              {/*
+                锁定（作者 10-21）：卷、章、节拍三行的锁都是这一行最右边那一格（`-ml-1`：同章那一行，和 ↗ 隔 4px），右缘对齐；点了它不挪地方。
+              */}
+              {bucket.volume !== null && <LockToggle target={{ kind: "volume", id: bucket.volume.id }} className="-ml-1" />}
             </div>
             {/* 排在这一卷最前面的绿影（`afterId` 为 null）。真实那几行一格没动。 */}
             {!foldedVolumes.has(bucket.key) &&
@@ -1468,7 +1475,13 @@ function StructureTree({
                         `focus-visible`，字数照旧在。
                       */}
                       {itemCount > 0 && mark === undefined && (
-                        <span title={CHARACTER_COUNT_RULE} className="text-[12px] text-[#aaa095] transition group-hover:opacity-0">
+                        <span
+                          title={CHARACTER_COUNT_RULE}
+                          className={`text-[12px] text-[#aaa095] transition group-hover:opacity-0 ${
+                            // 锁显出来时（锁着、继承来的、部分锁定）它叠在这一行最右边：字数往左让一格，不叠在一起。
+                            lockLookOf(session, { kind: "chapter", id: item.id }) === "none" ? "" : "mr-6"
+                          }`}
+                        >
                           {itemCount}
                         </span>
                       )}
@@ -1522,6 +1535,8 @@ function StructureTree({
                         );
                       }}
                     />
+                    {/* 锁定（作者 10-21）：这一行最右边那一格，同卷那一行。 */}
+                    <LockToggle target={{ kind: "chapter", id: item.id }} className="ml-1 self-center" />
                     </span>
                     )}
                   </div>
@@ -1582,7 +1597,7 @@ function StructureTree({
                             data-live-mark={beatMark?.of}
                             // 浅的那几层：落点不认它（同章那一行）。
                             data-live-faint={beatMark?.faint ? "" : undefined}
-                            className={`relative flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left text-[13px] transition ${
+                            className={`group/beat relative flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left text-[13px] transition ${
                               beatMark !== undefined
                                 ? liveMarkClass(beatMark)
                                 : active
@@ -1762,6 +1777,15 @@ function StructureTree({
                             )}
                               <span aria-hidden className="w-6 shrink-0" />
                             </span>
+                            {/*
+                              锁定（作者 10-21）：同卷、章那两行，最右边那一格；落在上面那一格留出来的右边那一块里，不挤字数。没锁时指到这一行才显
+                              （`group/beat`）。
+                            */}
+                            <LockToggle
+                              target={{ kind: "beat", id: beat.id }}
+                              reveal="group-hover/beat:opacity-60"
+                              className="absolute right-1 top-1/2 -translate-y-1/2"
+                            />
                             {colorBeatId === beat.id && (
                               <div
                                 className={`absolute left-1 top-8 ${LAYER.popup} w-[164px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-2.5 shadow-xl`}
@@ -3382,6 +3406,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       categoryCardCount: (kind, name) =>
         (kind === "concept" ? planWork.concepts : planWork.relations).filter((card) => card.type === name).length,
       conceptRelations,
+      // 锁定（作者 10-21）：动到锁着的东西的那几条，「应用」灰掉、替 AI 按的那只手落空（`ChangeListPanel`）。
+      lockState: lockStateOf(planWork),
     };
 }
 

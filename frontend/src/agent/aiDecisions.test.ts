@@ -60,6 +60,7 @@ function handle(itemId: string, over: Partial<LiveDeckHandle> = {}, end: AdoptEn
     },
     reject: () => undefined,
     unsaved: false,
+    targetLocked: false,
     revise: null,
     undo: null,
     adoptTogether: null,
