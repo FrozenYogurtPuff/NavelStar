@@ -12,7 +12,7 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  *
  * 夹具照作者截图那样（走接口）：主线套四格模板（状态 / 期待 / 类型 / 长短），几个节点各填上值，对应时间、对应正文样书里本来就有。
  * - 「当众揭穿」：短标题、小标签少（一枚状态 + 时间，它没有对应正文）；
- * - 「沈砚入巡夜司」那一行改成中等长的标题、四格全填：小标签多，第一行放不下；
+ * - 「沈砚入巡夜司」那一行改成中等长的标题、四格全填，对应时间、对应正文起长名字（窄的时候章名那一枚比一行还长）：小标签多，第一行放不下；
  * - 「青绫私信」那一行改成比一行长的标题、四格全填。
  *
  * 每一行量的是编号后面那一截（`data-outline-head`）：标题那一格的框和行数、每一枚小标签的框，规矩见 `rules`。认 `field-sizing` 和不认（注入样式
@@ -82,11 +82,16 @@ const FULL = (expect: string) => ({
 const MEDIUM = "〔确定〕第30天夜试：沈砚能不能留在巡夜司";
 const LONG = "〔悬念〕青绫私信是谁送进巡夜司的、火漆印为什么和北衙旧档里那一枚对不上，以及送信的人到底想让沈砚先查哪一头";
 const SHORT = "当众揭穿";
+/** 「沈砚入巡夜司」那一行的对应时间、对应正文（时间点 t1、第 1 章）起长名字：同作者截图，时间、章名长到第一行放不下、窄的时候一枚比一行还长。 */
+const LONG_TIME = "第2天 · 笔试那天上午，雨还没停";
+const LONG_CHAPTER = "满分的人一般都在撒谎，可沈砚那一夜交上去的是一张没写一个字的白卷";
 
 /** 夹具：主线套模板，三个顶层节点照上面那样改标题、填值（都走接口）。 */
 async function seed(page: Page, world: World) {
   const api = (path: string, data: unknown) => page.request.patch(`${world.baseURL}/api${path}`, { data });
   expect((await api("/story-lines/l1", { fields: FIELDS })).ok()).toBe(true);
+  expect((await api("/time-nodes/t1", { title: LONG_TIME })).ok()).toBe(true);
+  expect((await api("/chapters/c1", { title: LONG_CHAPTER })).ok()).toBe(true);
   expect((await api("/plan-nodes/n1", { title: MEDIUM, fieldValues: FULL("1.1 短期目标 → 留下来") })).ok()).toBe(true);
   expect((await api("/plan-nodes/n3", { title: LONG, fieldValues: FULL("7.3 雾里看花，纸比字先说话") })).ok()).toBe(true);
   expect((await api("/plan-nodes/n6", { fieldValues: { [FIELDS[0].id]: FIELDS[0].options[0].id } })).ok()).toBe(true);
@@ -290,6 +295,23 @@ for (const fallback of [false, true]) {
         await expect.poll(async () => (await measure(head(page, id))).title.fits).toBe(true);
         rules(await measure(head(page, id)), where);
       }
+      // 章名那一枚：最宽一整行（窄的时候它比一行还长），再长截断加省略号、悬停看全（`title`）——每一枚自己的样子照旧。
+      const chapterTag = await head(page, "n1")
+        .locator('[title^="对应正文"]')
+        .evaluate((node) => {
+          const text = node.querySelector<HTMLElement>(".truncate");
+          return {
+            width: node.getBoundingClientRect().width,
+            row: node.closest("[data-outline-head]")?.getBoundingClientRect().width ?? 0,
+            cut: text !== null && text.scrollWidth > text.clientWidth + 0.5,
+            ellipsis: text === null ? "" : getComputedStyle(text).textOverflow,
+            title: node.getAttribute("title"),
+          };
+        });
+      expect(chapterTag.width, `${width}：章名那一枚不比一行宽`).toBeLessThanOrEqual(chapterTag.row + 0.5);
+      expect(chapterTag.title).toBe(`对应正文：第1章 ${LONG_CHAPTER}`);
+      expect(chapterTag.ellipsis).toBe("ellipsis");
+      if (width === 1000) expect(chapterTag.cut, "窄的时候章名那一枚比一行还长：截断").toBe(true);
       await shoot(page, `${name}${fallback ? "-fallback" : ""}.png`, mainLine(page));
     }
   });
