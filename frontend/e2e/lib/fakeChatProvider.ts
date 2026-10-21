@@ -13,8 +13,14 @@ import type { AddressInfo } from "node:net";
  * 每一轮的用量那一单（作者 2026-10-15）另加两样：`usage(…)` 让收尾那一块带上用量（OpenAI 的写法，`null` = 不带，像不回用量的中转）；
  * `pace(first, speaking)` 是回话的节奏——吐第一块之前停 `first` 毫秒、吐完头一句到说完之间停 `speaking` 毫秒（问耗时、首字、TPS）。
  * `trickle(count, every)`（作者 10-16：进行中那一行一直更新）：头一句之后再一个字一个字吐 `count` 块「字」，块与块之间停 `every` 毫秒——问「边跑边动」。
+ * `parallelTools(calls, pieces)`（作者 10-21 转来的另一位用户的包：`gemini-4-argon` 走中转，一次并行调 5 个工具、参数片段交错着回）：照 Gemini
+ * 中转那样回——每一轮头一次被问（请求里还没有工具结果）先一块一个把这几个调用都开起来（`tool_calls[i]` 带 id、名字、空参数），再把每一个的参数
+ * 切成 `pieces` 截、倒着轮着发（最后一个、倒数第二个……第一个，再下一截）；工具结果回来之后那一次、不带工具的那种（读章顺手写摘要）照旧回话。
  */
 export type ChatSeen = { model: string; effort: string | null; at: number; closed: boolean };
+
+/** `parallelTools` 的一个调用：id、工具名、参数（整份，切截之前）。 */
+export type ParallelCall = { id: string; name: string; args: Record<string, unknown> };
 
 export type FakeChatProvider = {
   readonly baseUrl: string;
@@ -31,6 +37,8 @@ export type FakeChatProvider = {
   /** 吐第一块之前停 `first` 毫秒，头一句到说完之间停 `speaking` 毫秒（缺省都是 0）。 */
   pace(first: number, speaking: number): void;
   trickle(count: number, every: number): void;
+  /** 每一轮头一次被问时并行调这几个工具、参数切成 `pieces` 截交错着发（`null` 还原成只回话）。 */
+  parallelTools(calls: readonly ParallelCall[] | null, pieces?: number): void;
   close(): Promise<void>;
 };
 
@@ -51,6 +59,30 @@ const chunk = (
 
 const pause = (ms: number) => (ms > 0 ? new Promise<void>((done) => setTimeout(done, ms)) : Promise.resolve());
 
+/** 一份参数切成 `pieces` 截（按字数，最后一截可以短）。 */
+function slices(text: string, pieces: number): string[] {
+  const size = Math.ceil(text.length / pieces);
+  const out: string[] = [];
+  for (let at = 0; at < text.length; at += size) out.push(text.slice(at, at + size));
+  return out;
+}
+
+/** `parallelTools` 那一次回复的整串：开起来那几块、交错的参数那几块、收尾那一块（`finish_reason: tool_calls`）。 */
+function interleavedToolCalls(model: string, calls: readonly ParallelCall[], pieces: number, usage: Record<string, unknown> | null): string {
+  let out = chunk(model, { role: "assistant", content: "" });
+  calls.forEach((call, index) => {
+    out += chunk(model, { tool_calls: [{ index, id: call.id, type: "function", function: { name: call.name, arguments: "" } }] });
+  });
+  const parts = calls.map((call) => slices(JSON.stringify(call.args), pieces));
+  for (let at = 0; at < pieces; at += 1) {
+    for (let index = calls.length - 1; index >= 0; index -= 1) {
+      const piece = parts[index][at];
+      if (piece !== undefined) out += chunk(model, { tool_calls: [{ index, function: { arguments: piece } }] });
+    }
+  }
+  return out + chunk(model, {}, "tool_calls", usage);
+}
+
 export async function startFakeChatProvider(models: readonly string[]): Promise<FakeChatProvider> {
   const seen: ChatSeen[] = [];
   let holding = false;
@@ -58,10 +90,11 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let usage: Record<string, unknown> | null = null;
   let rhythm = { first: 0, speaking: 0 };
   let drip = { count: 0, every: 0 };
+  let parallel: { calls: readonly ParallelCall[]; pieces: number } | null = null;
   const waiting: (() => void)[] = [];
 
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
-    const body = JSON.parse(raw) as { model: string; reasoning_effort?: string };
+    const body = JSON.parse(raw) as { model: string; reasoning_effort?: string; messages?: { role: string }[]; tools?: unknown[] };
     const one: ChatSeen = { model: body.model, effort: body.reasoning_effort ?? null, at: Date.now(), closed: false };
     seen.push(one);
     request.on("close", () => {
@@ -72,6 +105,11 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     await pause(first);
     if (response.destroyed) return;
+    // 只换对话那一次（带着工具的）；读章顺手写摘要那种不带工具的照旧回话。
+    if (parallel !== null && (body.tools ?? []).length > 0 && !(body.messages ?? []).some((message) => message.role === "tool")) {
+      response.end(interleavedToolCalls(name, parallel.calls, parallel.pieces, usage) + "data: [DONE]\n\n");
+      return;
+    }
     response.write(chunk(name, { role: "assistant", content: `收到（${name}）` }));
     if (holding) await new Promise<void>((done) => waiting.push(done));
     for (let index = 0; index < drip.count; index += 1) {
@@ -124,6 +162,9 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     },
     trickle: (count, every) => {
       drip = { count, every };
+    },
+    parallelTools: (calls, pieces = 3) => {
+      parallel = calls === null ? null : { calls, pieces };
     },
     close: () =>
       new Promise<void>((done) => {

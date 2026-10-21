@@ -2873,14 +2873,54 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
     `live`：这一轮进行中那一行（作者 10-16，`LIVE_USAGE_EVENT`）。开跑那一下（`RUN_STARTED` 之后）报一份；每一步开头把那一步的字数清零、流过来的字
     记上，最多隔 `LIVE_USAGE_EVERY` 秒报一份（估算的）；每一步结束（转去调工具、或者整轮跑完，那时这一步已经进了 `capture_run_messages`）报一份真数。
     出错、停掉不另报：界面停在最后那一份。
+
+    工具调用的 `TOOL_CALL_END` 压到**这一次回复流完**再发（作者 10-21 转来另一位用户的包：`gemini-4-argon` 走中转，一次回复并行调 5 个工具，
+    协作栏报「这一轮没有说完：Cannot send 'TOOL_CALL_ARGS' event: No active tool call found with ID …」）。pydantic-ai 同一时刻只开一块：
+    下一块一开始，模型那一层就给上一块发 `PartEndEvent`，AG-UI 跟着发 `TOOL_CALL_END`；中转把几个并行调用的参数交错着发（0、1、0、1），
+    前一个调用后来的片段就落在它的 END 后面，`@ag-ui/client` 的校验不许（几个调用同时开着它许）。下一块开始那一刻，流里没有任何东西说得出
+    前一个调用还有没有片段要来，所以只能等这一次回复真流完：最后那一块的 `PartEndEvent`（`next_part_kind` 是 `None`），把压着的按收到 PartEnd
+    的先后一起发。`START` / `ARGS` 照旧边流边发、位置不动（提议卡的 live 预览靠它们）；一次回复只有一个工具调用、或工具调用就是最后一块的，
+    事件和原来逐条一样。另两处兜底：最后一块不是字、思考、工具调用的（内置工具的回包、文件，模型那一层不给它发 PartEnd），转去调工具那一下
+    （`after_response`）发；出错时 pydantic-ai 给开着的那一块补一个收尾（`next_part_kind` 也是 `None`），那时一块都没开着的（我们自己的钩子在两块
+    之间抛了），`on_error` 在 RUN_ERROR 之前发——`@ag-ui/client` 在 RUN_ERROR 之后一个事件都不收，`RUN_FINISHED` 时还开着工具调用也不收。作者点
+    停止是浏览器掐断连接，之后什么都不发，不用管。存进库的那一份不经过这里。
     """
+    from pydantic_ai.messages import BaseToolCallPart
     from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 
     live_usage_event = _live_usage_event_class()
 
     class FailureLoggingEventStream(AGUIEventStream):  # type: ignore[type-arg]
+        def __post_init__(self) -> None:
+            super().__post_init__()
+            # 这一次回复里收到了 PartEnd、`TOOL_CALL_END` 还压着的工具调用：tool_call_id → 那一个 PartEndEvent，按收到的先后。
+            self.held_tool_call_ends: dict[str, Any] = {}
+
+        async def release_tool_call_ends(self) -> Any:
+            held = list(self.held_tool_call_ends.values())
+            self.held_tool_call_ends.clear()
+            for end in held:
+                async for event in super().handle_part_end(end):
+                    # 从 `handle_event` 走过来的才有时间戳（AG-UI 那一层在那儿补）；出错、转去调工具那两处是直接调的，这里补上。
+                    if event.timestamp is None:
+                        event.timestamp = self._get_timestamp()
+                    yield event
+
+        async def handle_part_end(self, event: Any) -> Any:
+            tool_call = isinstance(event.part, BaseToolCallPart)
+            if tool_call:
+                self.held_tool_call_ends[event.part.tool_call_id] = event
+            if event.next_part_kind is None:  # 这一次回复的最后一块（出错时补的那一个收尾也是 None）
+                async for one in self.release_tool_call_ends():
+                    yield one
+            if not tool_call:
+                async for one in super().handle_part_end(event):
+                    yield one
+
         async def on_error(self, error: Exception) -> Any:
             report(error)
+            async for one in self.release_tool_call_ends():
+                yield one
             async for event in super().on_error(error):
                 yield event
 
@@ -2903,9 +2943,13 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                 live.chars = 0
 
         async def after_response(self) -> Any:
+            async for one in self.release_tool_call_ends():
+                yield one
             async for event in super().after_response():
                 yield event
-            if live is not None:
+            # 出错之后不报（上面说的「出错不另报」；pydantic-ai 发完 RUN_ERROR 还会收一下这一步、走到这里）：`@ag-ui/client` 在 RUN_ERROR
+            # 之后一个事件都不收，多出的这一份过不了它的校验，前端的 onError 又被叫一次（报的是「Cannot send event type 'CUSTOM'…」）。
+            if live is not None and not self._error:
                 live.streaming = None
                 live.chars = 0
                 async for one in self.live_events():
