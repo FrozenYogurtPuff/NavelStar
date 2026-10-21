@@ -2541,3 +2541,22 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - fe 四刀都红；
     - **CONTROL 打 M1（卸掉这一格时圈子不停）、M2（半路关开关剩下的拍板照按，会写书）全绿，没守住**。产品代码是对的，派 fe 补测试（`order-fe-global-lock-title-test.md` 末尾，和 C2 那一条同一单）。
   - 合前等到 03:35–03:37 两分钟没有写入才快进。
+- 10-22 · **写作守则的适用范围 + 补三条测试，合入，schema 13 → 14**。fe-gl-title-test 一笔 ca493ae（从 746342d 起，只有测试）、be-rules-scope-2 三笔 09b655f / 3acc28c（摘自 1c2bbcb / 6d87c30，`-x`）/ ee9baeb（从 ca493ae 起），快进到 `ee9baeb`。
+  - 适用范围（作者 10-21 使用意见第 8 条「可以加一个适用范围字段，然后定向注入」）：
+    - 每条守则四档多选：正文 / 大纲 / 故事计划 / 设定，不选 = 全部；旧守则迁移后全是「全部」，开场逐字不变。
+    - 带给 AI 按作者发这一轮时在哪一页定，CONTROL 10-22 定，~~按 focus_json 的 kind~~，前端只发 chapter / work 两种：
+      - 创作页 → 正文 + 大纲；故事计划页 → 故事计划（卷那一栏 → 大纲）；世界观页 → 设定；空书 → 只带「全部」。
+      - 前端发 `forwardedProps.ruleScopes`。
+    - 没对上的只列一行开头，写那一类内容时在工具调用成功的返回里附全文，不改工具说明（缓存前缀）。
+    - **按条去重**（CONTROL 定）：一条一轮全文最多一次，后面只列一行「前面已附」。
+    - 界面：设置 · 写作守则，四个小签多选，按范围分组，勾了几档的只在第一组出现。
+    - `propose_writing_rule` 带范围，改范围是单独的 `set_scope` 动作。
+    - `read_context_list` 照 `ruleScopes` 只给开头，`read_skill` 读守则照旧全文。
+  - 合并带出来的：be 的分支从 8ae8969 起，和 main 上自动模式界面在 `e2e/lib/fakeChatProvider.ts` 同一处都加了东西，是真冲突、两样都留。be 挪到 ca493ae 上 cherry-pick 解掉。
+  - 补三条测试（ca493ae）：C2（两样锁都碰到说「已锁定」）、M1（卸掉这一格圈子停）、M2（半路关开关剩下的不按）。CONTROL 重打三刀，各自红在新加那一条上。
+  - 门槛：CONTROL `ee9baeb` GATE=PASS，pytest 3712 / verify 6711 / e2e 509。
+  - 刀：
+    - be R1–R7 都红；
+    - CONTROL 打 S1（故事计划页卷那一栏不算大纲）vitest 红；S2（停用的守则也附）pytest 红 3 条。
+  - **合前停 8000、四本真书整本备份**到 `NavelStar-backups/<书名>-20261022-053132-before-rules-scope-schema14.navelstar`：魔女小姐的速通手册 51M、巡夜录 2.1M、魔法少女放送中 24M、从魔法少女开始独断万古 70M。四本 diff 一致，各库 integrity ok。
+  - 合前等到 05:29–05:31 两分钟没有写入。合后照原命令起 8000（ppid 1），`GET /work` 409 是设计如此，作者点开那本书时迁移 14 才跑。
