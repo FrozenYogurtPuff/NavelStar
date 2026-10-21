@@ -58,12 +58,14 @@ import {
 import {
   decideCard,
   REROLL_DEFAULT,
+  type AdoptEnd,
   type CardDecision,
   type CardHands,
   type LiveDeckHandle,
   type TogetherEnd,
 } from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
+import { AUTO_RUNNING_TITLE, useAutoRunning } from "./autoMode";
 import { STILL_SAVING_TITLE, aiPayloadOf, dropProposalEdit, holdUntilListed, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
 import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { planChains, type PlanChain } from "../planChain";
@@ -705,8 +707,11 @@ type ItemActions = {
    * 采纳；依赖的那条放弃了的，采纳不了、卡上说为什么。
    */
   chains: ReadonlyMap<string, PlanChain>;
-  /** 放弃这一条。点一下就放弃，不带理由（作者 2026-10-11）。~~`note`：作者顺手写的那句为什么（P2）~~。 */
-  discard: (item: ChangeItemView) => void;
+  /**
+   * 放弃这一条。点一下就放弃，不带理由（作者 2026-10-11）。~~`note`：作者顺手写的那句为什么（P2）~~。`onEnd`（可选）：落定那一下回一次成没成
+   * （替自动模式放弃的那一下等它，`rejectForAi`）。
+   */
+  discard: (item: ChangeItemView, onEnd?: (end: AdoptEnd) => void) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
   busyId: string | null;
   /**
@@ -993,6 +998,12 @@ function Item({
   actions: ItemActions;
   place?: ItemPlace;
 }) {
+  /**
+   * 自动模式在跑（作者 10-21「运行期间用户不能干预」）：这张卡上作者点得到的几颗——应用那几颗、放弃、重新抽卡、按新原文重出——都灰掉，悬停
+   * 「自动模式进行中，关掉「自动模式」就停」。替身拍板走的是登记表里那只手（`LiveDeckSlot`），不经过这几颗，不受影响。排在下面那个分支前面：
+   * hook 不能跟着状态换路。
+   */
+  const autoRunning = useAutoRunning();
   // 「还等着拿主意」读的是 `awaitsDecision`；已处理的走另一个组件（同一个卡框）。
   if (!awaitsDecision(item.status)) {
     return <SettledItem item={item} work={work} actions={actions} />;
@@ -1025,7 +1036,10 @@ function Item({
     typeof (item.target as Record<string, unknown>)["anchor"] === "string"
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
       : "";
-  const busy = actions.busyId !== null;
+  // 面板手上有一件没完，或者自动模式在跑：这几颗都按不下去（`autoRunning` 那一段）。
+  const busy = actions.busyId !== null || autoRunning;
+  /** 跑着时这几颗悬停那一句；没在跑是 `undefined`，各颗照原来那一句。 */
+  const autoTitle = autoRunning ? AUTO_RUNNING_TITLE : undefined;
   /** 作者在 diff 上改的字还没存上：「应用」先按不下去（`ItemActions.unsavedEdits`）。 */
   const editing = actions.unsavedEdits.has(item.id);
   /**
@@ -1034,7 +1048,7 @@ function Item({
    */
   const lockTitle = lockOfItem(item, work);
   const locking = lockTitle !== null;
-  const adoptTitle = lockTitle ?? (editing ? STILL_SAVING_TITLE : undefined);
+  const adoptTitle = autoTitle ?? lockTitle ?? (editing ? STILL_SAVING_TITLE : undefined);
   const gap = cardGapNote(cardSpotOf(item), timePoint);
   /** 挪一拍有范围的节拍：采纳完它在列表上不会挪（按正文位置排），事先说一句（调度员 09-27）。 */
   const pinned = beatMoveNote(item.kind, item.payload as Record<string, unknown>, work);
@@ -1183,7 +1197,7 @@ function Item({
                 type="button"
                 className={`${BUTTON} mt-1`}
                 disabled={busy || locking}
-                title={lockTitle ?? undefined}
+                title={autoTitle ?? lockTitle ?? undefined}
                 onClick={stopRow(() => {
                   // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义就是不替他猜。
                   const picked = applyAtOccurrence(item, work, occurrence.index);
@@ -1261,6 +1275,7 @@ function Item({
               type="button"
               className={CARD_BUTTON}
               disabled={busy || actions.refine === null}
+              title={autoTitle}
               onClick={stopRow(() =>
                 actions.refine?.begin(
                   item,
@@ -1288,7 +1303,7 @@ function Item({
               type="button"
               className={CARD_BUTTON}
               disabled={busy || locking}
-              title={lockTitle ?? undefined}
+              title={autoTitle ?? lockTitle ?? undefined}
               onClick={stopRow(() => decideCard(actions.cardHands, item, together))}
             >
               连同它依赖的那几条一起采纳
@@ -1322,6 +1337,7 @@ function Item({
           type="button"
           className={CARD_BUTTON}
           disabled={busy}
+          title={autoTitle}
           onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "reject" }))}
         >
           放弃
@@ -1336,6 +1352,7 @@ function Item({
             type="button"
             className={CARD_BUTTON}
             disabled={busy}
+            title={autoTitle}
             onClick={stopRow(() => actions.refine?.begin(item))}
           >
             重新抽卡
@@ -2001,7 +2018,7 @@ function LiveDeckSlot({
     unsaved,
     targetLocked,
     lockedTitle,
-    reject: pending ? () => decideCard(actions.hands, item, { kind: "reject" }) : null,
+    reject: pending ? (onEnd) => decideCard(actions.hands, item, { kind: "reject", onEnd }) : null,
     revise:
       pending && actions.hands.revise !== null
         ? (text) => decideCard(actions.hands, item, { kind: "revise", text, lead: "" })
@@ -3164,18 +3181,22 @@ export function ChangeListPanel({
    * ~~顺带记下作者写的那句为什么（P2）：空串就不发那一格~~——理由框撤了，这里一句话都不收。不发而不是发空串：后端「不带那一格时原来
    * 那句不会被清掉」，空串是一次真的写入（撤回一次拒绝时后端会把那句清掉，见 `revert_status`）。
    */
-  const discard = (item: ChangeItemView) => {
+  const discard = (item: ChangeItemView, onEnd?: (end: AdoptEnd) => void) => {
     // 按下去到落定（记下、重读回来）之间，胶囊 / live 面板上那一颗「放弃」转圈（`settling`）。
     setDiscarding(item.id);
     void (async () => {
+      let end: AdoptEnd = { ok: false, why: "放弃没有落定" };
       try {
         const patched = await setChangeItemStatus(item.id, "rejected");
         if (!patched.ok) setFailure(patched.failure.detail);
+        end = patched.ok ? { ok: true } : { ok: false, why: patched.failure.detail };
         const reading = reload(afterWrite(patched.ok));
         if (patched.ok) onDecision?.();
         await reading;
       } finally {
         setDiscarding((held) => (held === item.id ? null : held));
+        // 替自动模式放弃的那一下（`rejectForAi`）等的就是这一声：记下、重读回来之后才报，下一步问替身时清单里已经没有它。
+        onEnd?.(end);
       }
     })();
   };
@@ -3678,9 +3699,9 @@ export function ChangeListPanel({
         onCardDecided?.(item.id, "adopted");
         adopt(item, apply);
       },
-      discard: (item) => {
+      discard: (item, onEnd) => {
         onCardDecided?.(item.id, "rejected");
-        discard(item);
+        discard(item, onEnd);
       },
       adoptTogether: (itemIds, onEnd, onStep) => adoptTogether(itemIds, onEnd, onStep, onCardTogether?.(itemIds) ?? null),
     },

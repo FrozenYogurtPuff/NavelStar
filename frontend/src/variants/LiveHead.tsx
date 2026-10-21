@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { AUTO_RUNNING_TITLE, useAutoRunning } from "../agent/autoMode";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { STILL_SAVING_TITLE, useUnsavedProposalEdits } from "../agent/proposalEdits";
 import { LOCKED_PROPOSAL_TITLE } from "../lockView";
@@ -1221,13 +1222,18 @@ function DeckButton({
   loading?: boolean;
   onClick: () => void;
 }) {
+  /*
+    自动模式在跑（作者 10-21「运行期间用户不能干预」）：胶囊上这一排（应用、一次同意、放弃、重新抽卡、撤销，多选那一组同样）都灰掉，悬停说怎么停。
+    替身拍板走的是登记表里那只手，不经过这几颗。转圈的那一颗照转（替身正在按的那一条）。
+  */
+  const autoRunning = useAutoRunning();
   return (
     <button
       type="button"
       aria-label={label}
       aria-busy={loading ? true : undefined}
-      title={title}
-      disabled={disabled}
+      title={autoRunning ? AUTO_RUNNING_TITLE : title}
+      disabled={disabled || autoRunning}
       onClick={onClick}
       // 转圈的那一颗也按不下去，但不跟着淡下去：淡了转圈就看不清了。
       className={`${ICON_BUTTON} text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] disabled:hover:bg-transparent ${loading ? "disabled:opacity-100" : "disabled:opacity-40"}`}

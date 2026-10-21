@@ -2836,6 +2836,8 @@ function CollabTab({
         onAskContinuation={askContinuation}
         // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
         onAiDecision={session.noteAiDecision}
+        // 自动模式的替身这一步怎么拍板（作者 10-21）：同 AI 采纳那只没包的手、同一条队（`session.decideForAuto`）。
+        onAutoDecisions={session.decideForAuto}
         /*
          * 作者 2026-09-12 定了两句，都是「发了就是要看回答」：「发了就自动收起历史」、「发了
          * 就自动摊开『协作』」。只管输入框那一条路——摊开历史、折起「协作」这两个动作本身

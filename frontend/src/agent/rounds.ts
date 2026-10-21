@@ -21,6 +21,7 @@
  */
 // 提议快照的形状只认一份：清单读回来的条目用的是同一个判断（`writes.ts`）。
 import { isChangeItemView, type ChangeItemView } from "../api/writes";
+import { parseAutoSteps, parseRoundAuto, type AutoStepRecord, type RoundAuto } from "./autoMode";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
 import { parseRoundQuote, type RoundQuote } from "./quote";
@@ -217,6 +218,17 @@ export type Round = {
    * （`usage` / `model`）之前也留着，画在那里的就是最后一份。库里读回来的轮次没有。
    */
   readonly live?: RoundLive | null;
+  /**
+   * 这一轮是自动模式替作者发的（作者 10-21，`autoMode.ts`）：哪一次开跑、第几步。气泡换颜色、抬头「AI 自动 · 第 N 步」。库里读回来的轮次从
+   * 服务端那一轮的 `auto` 认（刷新以后照样）；本次会话里的轮次用发送那一刻带出去的那一份（`buildRounds` 的 `sentAuto`，同 `contextText` 按
+   * 发送顺序配回）。没有这一格 / `null` = 作者自己发的（第 0 步那一句也是）。
+   */
+  readonly auto?: RoundAuto | null;
+  /**
+   * 挂在这一轮后面的替身那几步（读对话时每一轮的 `autoSteps`，按先后）：第 N 步的拍板记在第 N−1 步那一轮后面。刷新以后「AI 自动」气泡上那一行
+   * 「采纳了 2 条……」从这里读。本次会话里的轮次没有（那几步的结局这一格自己记着）。
+   */
+  readonly autoSteps?: readonly AutoStepRecord[];
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -487,6 +499,7 @@ export function buildRounds(
   sentQuotes: readonly (RoundQuote | null)[] = [],
   sentStopped: readonly boolean[] = [],
   sentMeta: readonly (RoundMeta | null)[] = [],
+  sentAuto: readonly (RoundAuto | null)[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -509,6 +522,7 @@ export function buildRounds(
       stopped: sentStopped[index] === true,
       usage: sentMeta[index]?.usage ?? null,
       model: sentMeta[index]?.model ?? null,
+      auto: sentAuto[index] ?? null,
       live,
       segments,
       tools: toolsOfSegments(segments),
@@ -699,6 +713,8 @@ export function parseStoredThread(payload: unknown): StoredThread {
         ended?: unknown;
         usage?: unknown;
         model?: unknown;
+        auto?: unknown;
+        autoSteps?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
       const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";
@@ -736,6 +752,9 @@ export function parseStoredThread(payload: unknown): StoredThread {
         // 老轮次（这两样记下来之前存的）是 `null`：气泡上不画。
         usage: parseRoundUsage(record.usage),
         model: parseRoundModel(record.model),
+        // 自动模式那两格（be 那一单）：旧后端没有，就是作者自己发的、后面没挂替身那几步。
+        auto: parseRoundAuto(record.auto),
+        autoSteps: parseAutoSteps(record.autoSteps),
         source: "stored",
       };
     }),

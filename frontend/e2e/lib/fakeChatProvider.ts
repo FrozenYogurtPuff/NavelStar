@@ -19,6 +19,9 @@ import type { AddressInfo } from "node:net";
  * `say(text)`（作者 10-21 转来的使用意见第 7 条：回复里的段号能点）：对话那一次（带工具的）回这一段话、不回「收到（…）。」；`null` 还原。
  * `fail(how)`（作者 10-21「出错说人话」）：对话那一次照服务商出错的样子回——`"empty"` 是 200 的流里一块都没有（模型那一层报「Streamed response
  * ended without content or tool calls」），`{ status, body }` 是那个状态码加一份 JSON 错误（401、429、带 context length 的 400……）。`null` 还原。
+ * `standIn(answers)`（作者 10-21 自动模式）：替身那一次（`backend/auto_step.py`，pydantic-ai 结构化输出——请求里只有一个 `final_result` 工具、不流式）
+ * 按先后一次回一份：`{decisions, next}` 照原样当 `final_result` 的参数回，`{ fail }` 照 `fail` 那两种回法。用完了回 `stop`「桩里没有了」。替身那几次
+ * 不进 `seen`（那是对话那几次），记在 `standInSeen`。`holdStandIn()` 让之后到的替身那一次停在闸上，`releaseStandIn()` 放——拿来做「替身还在想」。
  */
 export type ChatSeen = {
   model: string;
@@ -33,6 +36,17 @@ export type ChatSeen = {
 
 /** `fail` 的回法：一块都没有的流，或者一个状态码加一份 JSON。 */
 export type ChatFailureMode = "empty" | { status: number; body: unknown };
+
+/** 替身那一次回什么：照原样当 `final_result` 的参数（`{decisions, next}`，形状不对后端自己报），或者照出错的样子回。 */
+export type StandInAnswer =
+  | {
+      decisions?: readonly { itemId: string; decision: string }[];
+      next: { kind: string; text?: string | null; chosenDirectionId?: string | null; reason?: string | null };
+    }
+  | { fail: ChatFailureMode };
+
+/** 替身那一次请求：几时到的、交给模型的简报（用户那一条的原文）、请求关掉没有（后端那一头被掐了）。 */
+export type StandInSeen = { at: number; brief: string; closed: boolean };
 
 /** `parallelTools` 的一个调用：id、工具名、参数（整份，切截之前）。 */
 export type ParallelCall = { id: string; name: string; args: Record<string, unknown> };
@@ -58,6 +72,14 @@ export type FakeChatProvider = {
   fail(how: ChatFailureMode | null): void;
   /** 对话那一次（带工具的）回这一段话（`null` 还原成「收到（模型名）。」）。 */
   say(text: string | null): void;
+  /** 替身那几次按先后回的那几份（换掉还没用的）。 */
+  standIn(answers: readonly StandInAnswer[]): void;
+  /** 替身那几次请求，按到达先后。 */
+  readonly standInSeen: StandInSeen[];
+  /** 之后到的替身那一次先停在闸上。 */
+  holdStandIn(): void;
+  /** 放闸：停着的替身那几次回话，之后的也不再停。 */
+  releaseStandIn(): void;
   close(): Promise<void>;
 };
 
@@ -102,8 +124,45 @@ function interleavedToolCalls(model: string, calls: readonly ParallelCall[], pie
   return out + chunk(model, {}, "tool_calls", usage);
 }
 
+/** 替身那一次的回包（不流式的 `chat.completion`）：一次 `final_result` 调用，参数就是那一份。 */
+function standInCompletion(model: string, args: unknown): string {
+  return JSON.stringify({
+    id: "fake-stand-in",
+    object: "chat.completion",
+    created: 0,
+    model,
+    choices: [
+      {
+        index: 0,
+        finish_reason: "tool_calls",
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: "call-stand-in", type: "function", function: { name: "final_result", arguments: JSON.stringify(args) } }],
+        },
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  });
+}
+
+/** 用户那一条的原文（替身的简报）：字符串或者分段的那种都认。 */
+function lastUserText(messages: readonly { role: string; content?: unknown }[]): string {
+  const user = [...messages].reverse().find((message) => message.role === "user");
+  if (user === undefined) return "";
+  if (typeof user.content === "string") return user.content;
+  if (Array.isArray(user.content)) {
+    return user.content.map((part) => (typeof part === "object" && part !== null && "text" in part ? String(part.text) : "")).join("");
+  }
+  return "";
+}
+
 export async function startFakeChatProvider(models: readonly string[]): Promise<FakeChatProvider> {
   const seen: ChatSeen[] = [];
+  const standInSeen: StandInSeen[] = [];
+  let standIns: StandInAnswer[] = [];
+  let holdingStandIn = false;
+  const standInWaiting: (() => void)[] = [];
   let holding = false;
   let served: string | null = null;
   let usage: Record<string, unknown> | null = null;
@@ -130,6 +189,30 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     const tools = (body.tools ?? [])
       .map((tool) => (tool as { function?: { name?: unknown } }).function?.name)
       .filter((name): name is string => typeof name === "string");
+    // 替身那一次（自动模式）：手上只有 `final_result`，不流式。排在别的回法前面——它也「带着工具」。
+    if (tools.length === 1 && tools[0] === "final_result") {
+      const asked: StandInSeen = { at: Date.now(), brief: lastUserText(body.messages ?? []), closed: false };
+      standInSeen.push(asked);
+      request.on("close", () => {
+        if (!response.writableEnded) asked.closed = true;
+      });
+      if (holdingStandIn) await new Promise<void>((done) => standInWaiting.push(done));
+      if (response.destroyed) return;
+      const answer = standIns.shift() ?? { next: { kind: "stop", reason: "桩里没有了" } };
+      if ("fail" in answer) {
+        if (answer.fail === "empty") {
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ id: "fake", object: "chat.completion", created: 0, model: body.model, choices: [] }));
+        } else {
+          response.writeHead(answer.fail.status, { "Content-Type": "application/json" });
+          response.end(JSON.stringify(answer.fail.body));
+        }
+        return;
+      }
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(standInCompletion(served ?? body.model, { decisions: answer.decisions ?? [], next: answer.next }));
+      return;
+    }
     const one: ChatSeen = { model: body.model, effort: body.reasoning_effort ?? null, at: Date.now(), closed: false, toolResults, tools };
     seen.push(one);
     request.on("close", () => {
@@ -225,9 +308,21 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     say: (text) => {
       saying = text;
     },
+    standIn: (answers) => {
+      standIns = [...answers];
+    },
+    standInSeen,
+    holdStandIn: () => {
+      holdingStandIn = true;
+    },
+    releaseStandIn: () => {
+      holdingStandIn = false;
+      for (const done of standInWaiting.splice(0)) done();
+    },
     close: () =>
       new Promise<void>((done) => {
         for (const go of waiting.splice(0)) go();
+        for (const go of standInWaiting.splice(0)) go();
         server.closeAllConnections();
         server.close(() => done());
       }),

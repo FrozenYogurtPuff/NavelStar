@@ -69,12 +69,38 @@ import {
   NavelStarAgent,
   NO_SEND_ONCE,
   probeModel,
+  requestAutoStep,
   type ModelProbe,
   type RunParams,
 } from "./transport";
 import type { ForcedSkill } from "./forcedSkills";
 import type { RoundMeta } from "./roundUsage";
 import { waitingAdoptions } from "./aiDecisions";
+import { createHistoryVersion } from "../api/writes";
+import {
+  AUTO_MODE_LABEL,
+  AUTO_PLACEHOLDER,
+  AUTO_RUNNING_TITLE,
+  AUTO_SEND_BLOCKED,
+  AUTO_SNAPSHOT_FAILED,
+  autoEndLine,
+  cleanMaxSteps,
+  MAX_STEPS_LABEL,
+  MAX_STEPS_PLACEHOLDER,
+  maxStepsOf,
+  newAutoRunId,
+  NO_TALLY,
+  setAutoRunning,
+  tallyDropped,
+  tallyLine,
+  tallyOfRecord,
+  type AutoDecision,
+  type AutoEnd,
+  type AutoTally,
+  type RoundAuto,
+} from "./autoMode";
+import { directionsOf, OFFER_DIRECTIONS } from "./directions";
+import { directionsQuote } from "./quote";
 
 /**
  * 「协作」那一格 —— 一条能来回、agent 能调工具的对话。
@@ -311,6 +337,11 @@ export type CollabThreadProps = {
    * （`session.noteAiDecision`）。不传表示没人在听——那一次后端等满了回「作者那边没有执行」。
    */
   onAiDecision?: (threadId: string, callId: string, itemIds: readonly string[]) => void;
+  /**
+   * 自动模式的替身这一步怎么拍板（作者 10-21，`autoMode.ts`）：交给会话照那只没包的手去做（`session.decideForAuto`），交回结局。不传 = 没人做，
+   * 替身拍的那几条都算没动（只单独挂这一格的那些测试）。
+   */
+  onAutoDecisions?: (decisions: readonly AutoDecision[], cancelled: () => boolean) => Promise<AutoTally>;
   /*
    * ~~`onRoundStart`：新的一轮开始了（L11 补）。live 那台状态机要它来放开「作者接管了本轮」那道闸（`liveMode.ts` 的 `round`）~~——作者 2026-10-15：
    * 「live mode不自动跳转，只要用户不点击，永远停留在第一条。」没有那道闸了，这一声只有 live 在听，连同它一起拿掉。一轮的另一头（`onRoundEnd`）照旧：
@@ -499,6 +530,7 @@ function PinnedThread({
   onPendingAskDone,
   onCollabActivity,
   onAiDecision,
+  onAutoDecisions,
   onRoundEnd,
   onLatestRound,
   onProposed,
@@ -830,6 +862,8 @@ function PinnedThread({
   const sentQuotes = useRef<(RoundQuote | null)[]>([]);
   /** 第 n 次发送那一轮作者按没按「停止回复」（作者 2026-10-15），同上按位置配回——气泡底下那句「已停止」。库里读回来的轮次用服务端记下的。 */
   const sentStopped = useRef<boolean[]>([]);
+  /** 第 n 次发送那一轮是不是自动模式替作者发的（作者 10-21），同上按位置配回——「AI 自动」气泡。库里读回来的轮次用服务端记下的 `auto`。 */
+  const sentAuto = useRef<(RoundAuto | null)[]>([]);
   /** 接续那个框正悬着。发送键按不下去——回车按两下不许开出两个框。 */
   const [deciding, setDeciding] = useState(false);
   /** 同一件事的同步那一份：两下落在同一拍里时 state 还没来得及变，靠它挡住第二下（同 `waitingRef`）。 */
@@ -857,7 +891,13 @@ function PinnedThread({
   const send = useCallback(
     (
       text: string,
-      forwarded: { derivedFromItemId?: string | null; direction?: DirectionPick | null; quote?: QuoteTarget | null } = {},
+      forwarded: {
+        derivedFromItemId?: string | null;
+        direction?: DirectionPick | null;
+        quote?: QuoteTarget | null;
+        /** 自动模式替作者发的这一轮（`forwardedProps.auto`）。不给 = 作者自己发的。 */
+        auto?: RoundAuto | null;
+      } = {},
     ): boolean | Promise<boolean> => {
       if (waitingRef.current) return false;
       const deliver = () => {
@@ -869,11 +909,13 @@ function PinnedThread({
         */
         const forced = forcedRef.current;
         const quote = forwarded.quote ?? null;
+        const auto = forwarded.auto ?? null;
         params.current.once = {
           derivedFromItemId: forwarded.derivedFromItemId ?? null,
           direction: forwarded.direction ?? null,
           forcedSkillIds: forced.map((skill) => skill.id),
           quote,
+          auto,
         };
         forcedInFlight.current = forced.map((skill) => skill.id);
         // ~~`onRoundStart?.()`：一轮的边界就在这一下（L11）~~——10-15 拿掉了（见那个入参上的删除线）。
@@ -887,6 +929,7 @@ function PinnedThread({
         // 气泡顶上那一条引用块（作者 10-11）：同一拍按发送顺序压一笔，选方向的那一路配上选的是哪一个。
         sentQuotes.current = [...sentQuotes.current, sentQuote(quote, forwarded.direction ?? null)];
         sentStopped.current = [...sentStopped.current, false];
+        sentAuto.current = [...sentAuto.current, auto];
         sentRunIds.current = [...sentRunIds.current, null];
         setContextRevision((value) => value + 1);
         setFailure(null);
@@ -1032,6 +1075,7 @@ function PinnedThread({
         sentQuotes.current,
         sentStopped.current,
         sentMeta,
+        sentAuto.current,
       ),
     // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来（按停止那一下也加一，见 `stop`）。
     [messages, contextRevision, sentMeta],
@@ -1356,9 +1400,263 @@ function PinnedThread({
     void runtime.thread.cancelRun();
   };
 
+  /*
+    ---------------------------------------------------------------------------------------------------------------------------------------
+    自动模式（作者 10-21，`autoMode.ts` 头上那一段是整体怎么走）。圈子在这一格里：发送、停止、「这一轮结束了」（`roundEnds`）都在这里。
+    ---------------------------------------------------------------------------------------------------------------------------------------
+  */
+  /** 开关开着没有（平时关着）。开着按发送就是开跑；跑完 / 停下自己回到关着。 */
+  const [autoOn, setAutoOn] = useState(false);
+  /** 同上，当下那一份：开跑前等写入、存快照那一下作者可能又把开关关了，回来那一刻读它。 */
+  const autoOnRef = useRef(autoOn);
+  autoOnRef.current = autoOn;
+  /** 「最大步数」那个框里的字（`cleanMaxSteps` 洗过的）。空着 = 不限。 */
+  const [maxStepsText, setMaxStepsText] = useState("");
+  /**
+   * 正在跑的那一次。`step` 是最近发出去的那一轮是第几步（第 0 步是作者写的那一句）；`phase` 是此刻在等哪一件——那一轮回完（`round`）、
+   * 替身那一次回来（`asking`）。作者关开关 / 点停止那一下 `cancelled` 置真、`abort` 掐掉替身那一次。**只此一处在跑**：开跑时有一份就不开第二份。
+   */
+  const autoRef = useRef<{
+    readonly runId: string;
+    readonly goal: string;
+    readonly maxSteps: number | null;
+    step: number;
+    phase: "round" | "asking";
+    cancelled: boolean;
+    abort: AbortController | null;
+  } | null>(null);
+  /** 同上那一份在不在（画用）：跑着时输入框、发送灰掉，停止那一颗一直在。 */
+  const [autoActive, setAutoActive] = useState(false);
+  /** 上一次为什么停（对话底下那一句）。下一次发送时收掉。 */
+  const [autoEnd, setAutoEnd] = useState<AutoEnd | null>(null);
+  /** 开跑前那一份快照没存上：不开跑，框上挂这一句（原文进「详情」）。 */
+  const [autoSnapshotFailure, setAutoSnapshotFailure] = useState<{ detail: string } | null>(null);
+  /** 本次会话里每一步替身拍板的结局（`runId:step`）：「AI 自动」气泡上那一行。刷新以后从读回来的 `autoSteps` 算。 */
+  const [autoTallies, setAutoTallies] = useState<ReadonlyMap<string, AutoTally>>(() => new Map());
+  const onAutoDecisionsRef = useRef(onAutoDecisions);
+  onAutoDecisionsRef.current = onAutoDecisions;
+  /** 发送那一个当下的身份（它跟着 `onFlushWrites` 每次渲染换）：圈子里隔着几拍才发，读的是那一刻的。 */
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  /** 此刻屏幕上的那几轮：点方向那一路要找上一轮给方向的那一次调用。 */
+  const roundsRef = useRef<readonly Round[]>(rounds);
+  roundsRef.current = rounds;
+
+  /** 停下：记为什么、开关回到关着、点不了的那几颗放开。替身那一次还在路上就掐掉。 */
+  const finishAuto = useCallback((end: AutoEnd) => {
+    const run = autoRef.current;
+    if (run === null) return;
+    run.cancelled = true;
+    run.abort?.abort();
+    autoRef.current = null;
+    setAutoRunning(false);
+    if (!alive.current) return;
+    setAutoActive(false);
+    setAutoOn(false);
+    setAutoEnd(end);
+  }, []);
+
+  /** 这一格卸了（换了一条对话、关了页面）：圈子跟着停，不自己接着跑（单子第 6 条）。 */
+  useEffect(
+    () => () => {
+      const run = autoRef.current;
+      if (run === null) return;
+      run.cancelled = true;
+      run.abort?.abort();
+      autoRef.current = null;
+      setAutoRunning(false);
+    },
+    [],
+  );
+
+  /**
+   * 替身说要点 AI 上一轮给的某个方向（`chosenDirectionId`）：走点方向那一套——这一轮带 `chosenDirectionId`、气泡顶上那一条引用块指着那一块
+   * （同作者在方向块上点的那一下，`directionsQuote`）。找不到那一块（读回来的那一轮没有画它）就只带方向。
+   */
+  const directionPickOf = (id: string): { direction: DirectionPick; quote: QuoteTarget | null } => {
+    const all = roundsRef.current;
+    const last = all.length > 0 ? all[all.length - 1] : null;
+    const offers = (last?.tools ?? []).filter((tool) => tool.name === OFFER_DIRECTIONS && tool.result !== null);
+    for (let at = offers.length - 1; at >= 0; at -= 1) {
+      const tool = offers[at];
+      const directions = directionsOf(tool.args);
+      if (tool.callId != null && directions.some((one) => one.id === id)) {
+        return { direction: { kind: "offered", id }, quote: directionsQuote(tool.callId, directions) };
+      }
+    }
+    return { direction: { kind: "offered", id }, quote: null };
+  };
+
+  /** 问替身下一步，先照它拍板，再照它说话（或者停）。 */
+  const askAuto = async (run: NonNullable<typeof autoRef.current>) => {
+    const step = run.step + 1;
+    run.phase = "asking";
+    const abort = new AbortController();
+    run.abort = abort;
+    const outcome = await requestAutoStep(threadIdRef.current, { goal: run.goal, runId: run.runId, step, maxSteps: run.maxSteps }, abort.signal);
+    if (autoRef.current !== run || run.cancelled) return;
+    run.abort = null;
+    if (outcome.kind === "aborted") return;
+    if (outcome.kind === "failed") {
+      finishAuto({ kind: "failed", message: outcome.message, detail: outcome.detail });
+      return;
+    }
+    const reply = outcome.reply;
+    // 先拍板：一条一条替它按（会话那只没包的手），作者半路停了就不再按。
+    const decide = onAutoDecisionsRef.current;
+    const decided =
+      reply.decisions.length === 0
+        ? NO_TALLY
+        : decide === undefined
+          ? { ...NO_TALLY, other: reply.decisions.length }
+          : await decide(reply.decisions, () => run.cancelled || autoRef.current !== run);
+    const tally = tallyDropped(decided, reply.dropped);
+    if (autoRef.current !== run || run.cancelled) return;
+    if (reply.next.kind === "stop") {
+      finishAuto({ kind: "done", reason: reply.next.reason, step, tally });
+      return;
+    }
+    // 再说话：这一步的结局先记上（气泡一画出来那一行就在），再发。
+    const key = `${run.runId}:${step}`;
+    setAutoTallies((was) => new Map(was).set(key, tally));
+    run.step = step;
+    run.phase = "round";
+    const picked = reply.next.chosenDirectionId === null ? null : directionPickOf(reply.next.chosenDirectionId);
+    const sent = await Promise.resolve(
+      sendRef.current(reply.next.text, {
+        auto: { runId: run.runId, step },
+        direction: picked?.direction ?? null,
+        quote: picked?.quote ?? null,
+      }),
+    );
+    if (!sent && autoRef.current === run) finishAuto({ kind: "failed", message: AUTO_SEND_BLOCKED, detail: null });
+  };
+
+  /**
+   * 一轮回完了：自动模式在跑、等的正是这一轮，就接着走——这一轮出错了、作者停了、到了最大步数就停，不然问替身下一步。
+   *
+   * 推迟一拍再看：流断在半路时 `onError` 可能紧跟在「停了」之后才到（同 `askInFlight` 那一段），先看就会把出错的一轮当成正常收尾。
+   */
+  const afterAutoRound = (run: NonNullable<typeof autoRef.current>) => {
+    if (autoRef.current !== run || run.cancelled || run.phase !== "round") return;
+    const failed = failureRef.current;
+    if (failed !== null) {
+      finishAuto({ kind: "failed", message: failed.message, detail: failed.detail ?? null });
+      return;
+    }
+    const at = sentStopped.current.length - 1;
+    if (at >= 0 && sentStopped.current[at]) {
+      finishAuto({ kind: "stopped" });
+      return;
+    }
+    if (run.maxSteps !== null && run.step >= run.maxSteps) {
+      finishAuto({ kind: "max", steps: run.maxSteps });
+      return;
+    }
+    void askAuto(run);
+  };
+  const afterAutoRoundRef = useRef(afterAutoRound);
+  afterAutoRoundRef.current = afterAutoRound;
+  useEffect(() => {
+    if (roundEnds === 0) return;
+    const run = autoRef.current;
+    if (run === null || run.phase !== "round") return;
+    const timer = setTimeout(() => afterAutoRoundRef.current(run), 0);
+    return () => clearTimeout(timer);
+  }, [roundEnds]);
+
+  /**
+   * 开跑（开着开关按发送）：先把等在防抖里的写入推出去、落定，再存一份「自动模式开始前」，存上了才把那句话当作者自己的话发出去（第 0 步）。
+   * 哪一步没成都不开跑：写入没存上照「还没存上、这句先不发」那一句；快照没存上挂 `AUTO_SNAPSHOT_FAILED`。字都留在框里。
+   *
+   * 不走接续规则（`continuationFor`）：作者就是在这一条里开的自动模式，判成「另起一条」会把圈子连同这一格一起换掉。
+   */
+  const startAuto = async (goal: string): Promise<boolean> => {
+    if (autoRef.current !== null || waitingRef.current) return false;
+    setAutoEnd(null);
+    setAutoSnapshotFailure(null);
+    waitingRef.current = true;
+    setWaiting(true);
+    const flushed = onFlushWrites();
+    const landed = isThenable(flushed)
+      ? await Promise.resolve(flushed).then(
+          (value) => value !== false,
+          () => false,
+        )
+      : true;
+    const saved = landed ? await createHistoryVersion(null, "before-auto") : null;
+    waitingRef.current = false;
+    if (!alive.current) return false;
+    setWaiting(false);
+    if (!landed) {
+      setBlocked(true);
+      return false;
+    }
+    if (saved === null || !saved.ok) {
+      setAutoSnapshotFailure({ detail: saved === null ? "" : saved.failure.detail });
+      return false;
+    }
+    // 等的那一下作者把开关关了：不开跑，字留在框里（快照已经存下了，多一份不碍事）。
+    if (!autoOnRef.current) return false;
+    const run = {
+      runId: newAutoRunId(),
+      goal,
+      maxSteps: maxStepsOf(maxStepsText),
+      step: 0,
+      phase: "round" as const,
+      cancelled: false,
+      abort: null,
+    };
+    autoRef.current = run;
+    setAutoActive(true);
+    setAutoRunning(true);
+    const sent = await Promise.resolve(send(goal));
+    if (!sent) {
+      if (autoRef.current === run) {
+        autoRef.current = null;
+        setAutoRunning(false);
+        if (alive.current) setAutoActive(false);
+      }
+      return false;
+    }
+    onComposerSend?.();
+    return true;
+  };
+
+  /** 作者关掉开关、或者点停止（单子第 3 条）：正在跑的那一轮照「停止回复」那一套停，圈子不再往下走。 */
+  const interruptAuto = () => {
+    if (autoRef.current === null) return;
+    const answering = roundInFlight.current !== null || runtime.thread.getState().isRunning;
+    finishAuto({ kind: "stopped" });
+    if (answering) stop();
+  };
+
+  /** 开关那一下：跑着就是中断；没跑就是开 / 关。 */
+  const toggleAuto = () => {
+    if (autoRef.current !== null) {
+      interruptAuto();
+      return;
+    }
+    setAutoOn((on) => !on);
+  };
+
+  /** 「AI 自动」气泡上那一行：本次会话里那一步记着的结局；刷新以后照读回来的那一步算（再照此刻的状态核一遍，`tallyOfRecord`）。 */
+  const autoLineOf = (auto: RoundAuto): string | null => {
+    const live = autoTallies.get(`${auto.runId}:${auto.step}`);
+    if (live !== undefined) return tallyLine(live);
+    for (const round of rounds) {
+      const record = round.autoSteps?.find((one) => one.runId === auto.runId && one.step === auto.step);
+      if (record !== undefined) return tallyLine(tallyOfRecord(record, (itemId) => namingStatuses?.get(itemId)));
+    }
+    return null;
+  };
+
   const sendFromComposer = (text: string): boolean | Promise<boolean> => {
     // 上一问的框还悬着：这一下不算数（回车按两下不许开出两个框）。
     if (decidingRef.current) return false;
+    // 开着开关按发送：开跑（`startAuto`），不走下面的接续规则。
+    if (autoOn) return startAuto(text);
+    setAutoEnd(null);
     const last = lastRoundRef.current;
     /*
       规则只认章：整本书（书里还没有章）那一头是 `null`，判成「判不出是不是跨章」、接着说（`continuationFor`）。
@@ -1409,15 +1707,29 @@ function PinnedThread({
         onDismiss={() => setBlocked(false)}
       />
     ) : null;
+  /** 开跑前那一份快照没存上（`AUTO_SNAPSHOT_FAILED`）：同「还没存上」那一句一个样子（`LeaveBlockedNotice`），原文收在「详情」里。 */
+  const snapshotNotice =
+    autoSnapshotFailure === null ? null : (
+      <div data-auto-snapshot-failed="" className="mb-2">
+        <LeaveBlockedNotice message={AUTO_SNAPSHOT_FAILED} retryWrite={null} onDismiss={() => setAutoSnapshotFailure(null)} />
+        <FailureDetail detail={autoSnapshotFailure.detail} />
+      </div>
+    );
   const composerProps = {
     text: draft,
     onTextChange: setDraft,
+    // 自动模式（作者 10-21）：左下角那颗开关、旁边「最大步数」那个框；跑着时框和发送灰掉，停止那一颗一直在（`autoActive`）。
+    autoOn,
+    onToggleAuto: toggleAuto,
+    maxStepsText,
+    onMaxStepsText: (next: string) => setMaxStepsText(cleanMaxSteps(next)),
+    autoActive,
     // 全局锁定（作者 10-21「全局锁定（只读模式）」）：整本书一个开关，外面给（会话那一格，存在书里），底栏那颗开关读它、改它。
     globalLock,
     onGlobalLock,
     waiting,
     deciding,
-    notice: unsavedNotice,
+    notice: unsavedNotice ?? snapshotNotice,
     // 书里还没有章时没有「这一章」可言（作者 2026-10-01 那一单）：框上那句话跟着焦点说。
     label: focus.kind === "work" ? COMPOSER_LABEL_WHOLE_BOOK : COMPOSER_LABEL,
   };
@@ -1528,6 +1840,7 @@ function PinnedThread({
                         : () => setQuoteReveal((was) => ({ roundId: home, quote, token: (was?.token ?? 0) + 1 }))
                     }
                     revealRequest={quoteReveal !== null && quoteReveal.roundId === round.id ? quoteReveal : null}
+                    auto={round.auto == null ? null : { step: round.auto.step, line: autoLineOf(round.auto) }}
                     onRetry={
                       last && roundFailure !== null
                         ? () => {
@@ -1562,6 +1875,8 @@ function PinnedThread({
             </div>
             {/* 一轮都还没画出来时的失败没有最后一轮可挂：照旧画在这里，不吞掉。 */}
             {roundFailure !== null && rounds.length === 0 && <FailureNote failure={roundFailure} />}
+            {/* 自动模式停下了：对话底下一句为什么停（单子第 4 条）。下一次发送时收掉。 */}
+            {autoEnd !== null && <AutoEndNote end={autoEnd} />}
           </div>
         )}
         {/*
@@ -1606,7 +1921,7 @@ function PinnedThread({
             <Composer
               {...composerProps}
               onSend={sendFromComposer}
-              onStop={stop}
+              onStop={autoActive ? interruptAuto : stop}
               running={running}
               floating={composerSlotFloating}
               quote={quote}
@@ -1628,7 +1943,7 @@ function PinnedThread({
           <Composer
             {...composerProps}
             onSend={sendFromComposer}
-            onStop={stop}
+            onStop={autoActive ? interruptAuto : stop}
             running={running}
             quote={quote}
             onQuoteDismiss={onQuoteDismiss}
@@ -1690,6 +2005,34 @@ function FailureNote({ failure }: { failure: ChatFailure }) {
         <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">{failure.remedy}</p>
       )}
       <FailureDetail detail={failure.detail} />
+    </div>
+  );
+}
+
+/**
+ * 自动模式停下的那一句（单子第 4 条）：完成（替身说的为什么停）、到了最大步数、作者停下、出错（出错说人话那一句，原文收在「详情」里）。完成时
+ * 最后那一步替身也拍过板的，下面再一行说拍了什么（那一步没有自己的气泡）。
+ */
+function AutoEndNote({ end }: { end: AutoEnd }) {
+  const tally = end.kind === "done" ? tallyLine(end.tally) : null;
+  const failed = end.kind === "failed";
+  return (
+    <div
+      role="status"
+      data-auto-end={end.kind}
+      className={
+        failed
+          ? "rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2 text-[12px] leading-5 text-[#8b5716]"
+          : "rounded-xl border border-auto-edge bg-auto-wash px-3 py-2 text-[12px] leading-5 text-auto-ink"
+      }
+    >
+      <p>{autoEndLine(end)}</p>
+      {end.kind === "done" && tally !== null && (
+        <p data-auto-end-tally="" className="text-auto-mark">
+          第 {end.step} 步：{tally}
+        </p>
+      )}
+      {end.kind === "failed" && <FailureDetail detail={end.detail} />}
     </div>
   );
 }
@@ -1765,6 +2108,11 @@ function Composer({
   label = COMPOSER_LABEL,
   globalLock = false,
   onGlobalLock,
+  autoOn = false,
+  onToggleAuto,
+  maxStepsText = "",
+  onMaxStepsText,
+  autoActive = false,
 }: {
   /** 框里的字。由 `CollabThread` 拿着——没发出去的那句话也要能落回框里（见那边的 `draft`）。 */
   text: string;
@@ -1815,6 +2163,15 @@ function Composer({
   globalLock?: boolean;
   /** 按那颗开关。不给就不摆。 */
   onGlobalLock?: (on: boolean) => void;
+  /** 「自动模式」开关开着没有（见 `CollabThread` 的 `autoOn`）。 */
+  autoOn?: boolean;
+  /** 按那颗开关（跑着时就是中断）。不给就不摆。 */
+  onToggleAuto?: () => void;
+  /** 「最大步数」那个框里的字。空着 = 不限。 */
+  maxStepsText?: string;
+  onMaxStepsText?: (next: string) => void;
+  /** 自动模式正在跑：框、发送灰掉，悬停那一句；停止那一颗一直在（等替身那一下也在），按下去就是中断（`onStop`）。 */
+  autoActive?: boolean;
 }) {
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
@@ -1825,8 +2182,9 @@ function Composer({
   // 接着哪条对话那个框悬着的时候也送不出去（`deciding`）：作者还没答，这一下不该再判一次。
   // 停用着当然也送不出去（`disabledReason`）——**加在这一条上，不另起一道闸**：发送键的
   // `disabled` 和 Enter 读的是同一个 `sendable`，另写一份迟早变成「按钮灰着、回车还能发」。
+  // 自动模式跑着（`autoActive`）也送不出去：作者「运行期间不能干预」（作者 10-21），同一条 `sendable` 上加，不另起一道闸。
   const sendable =
-    disabledReason === null && !running && !waiting && !deciding && text.trim() !== "";
+    disabledReason === null && !running && !waiting && !deciding && !autoActive && text.trim() !== "";
   const submit = () => {
     if (!sendable) return;
     const trimmed = text.trim();
@@ -1887,6 +2245,9 @@ function Composer({
         value={text}
         onChange={(event) => onTextChange(event.target.value)}
         readOnly={waiting}
+        // 自动模式跑着：框灰掉、点不进去，悬停说怎么停（作者 10-21「运行期间用户不能干预」）。
+        disabled={autoActive}
+        title={autoActive ? AUTO_RUNNING_TITLE : undefined}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey) return;
           /*
@@ -1904,8 +2265,9 @@ function Composer({
           submit();
         }}
         rows={floating ? 1 : 3}
-        placeholder={`${label}…`}
-        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none${
+        // 开着「自动模式」：占位换成那一句（作者 10-21）；可访问名不变（`label`）。
+        placeholder={autoOn || autoActive ? AUTO_PLACEHOLDER : `${label}…`}
+        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none disabled:cursor-not-allowed disabled:opacity-50${
           floating ? " overflow-y-auto" : ""
         }`}
       />
@@ -2056,6 +2418,49 @@ function Composer({
           （「收起两个字改成移动到对话框上的时候，左上角多一个小小的最小化按钮」）——现在它
           在这个白盒子的左上角，和输入框排在同一行的最前面。这一排从此只剩右边那三样。
         */}
+        {/*
+          「自动模式」（作者 10-21）：**左下角**（右下角是模型、思考设置和发送，作者 09-11 定的，不动）——`mr-auto` 把这一组顶到最左，整条照旧
+          `justify-end`，折行时它也在左边。开着时旁边一个小框「最大步数」：空着不限，只收正整数（`cleanMaxSteps`）。跑着时开关照样按得下去（按下去
+          就是中断），框灰掉。
+        */}
+        {onToggleAuto !== undefined && (
+          <div data-auto-mode-group="" className="mr-auto flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={autoOn || autoActive}
+              data-auto-mode={autoActive ? "running" : autoOn ? "on" : "off"}
+              title={autoActive ? "关掉就停下自动模式" : autoOn ? "开着：按发送，AI 会替你一步步推进" : "开了以后写下要做成的事，AI 会替你一步步推进"}
+              onClick={onToggleAuto}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition ${
+                autoOn || autoActive
+                  ? "bg-auto-wash font-medium text-auto-ink ring-1 ring-auto-edge hover:bg-auto-bubble"
+                  : "text-[#8d8277] hover:bg-[#f2ede5] hover:text-[#5c554e]"
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`inline-block h-1.5 w-1.5 rounded-full ${autoActive ? "animate-pulse bg-auto-mark" : autoOn ? "bg-auto-mark" : "bg-[#c9bfb3]"}`}
+              />
+              {AUTO_MODE_LABEL}
+            </button>
+            {(autoOn || autoActive) && (
+              <label className="inline-flex items-center gap-1 text-[12px] text-[#8d8277]">
+                <span>{MAX_STEPS_LABEL}</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={MAX_STEPS_LABEL}
+                  placeholder={MAX_STEPS_PLACEHOLDER}
+                  value={maxStepsText}
+                  disabled={autoActive}
+                  title={autoActive ? AUTO_RUNNING_TITLE : "空着就是不限"}
+                  onChange={(event) => onMaxStepsText?.(event.target.value)}
+                  className="w-10 rounded-md border border-[#e4ddd3] bg-white px-1.5 py-0.5 text-center text-[12px] text-[#3f4844] outline-none placeholder:text-[#b3a89c] focus:border-auto-edge disabled:cursor-not-allowed disabled:opacity-50"
+                />
+              </label>
+            )}
+          </div>
+        )}
         <AgentPicker variant="inline" />
         {/*
           全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书、所有对话一个开关，
@@ -2081,7 +2486,7 @@ function Composer({
             全局锁定
           </button>
         )}
-        {running && !waiting && onStop !== undefined ? (
+        {((running && !waiting) || autoActive) && onStop !== undefined ? (
           /*
             **一轮在跑时，这一颗是「停止回复」**（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：
             同一个位置、同一个圆钮，记号换成实心方块（`Glyph` 的 `stop`），按得下去。下面那一段写的「正在回答时记号不换，只让它慢慢闪……

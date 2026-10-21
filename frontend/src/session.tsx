@@ -201,6 +201,7 @@ import {
   type LiveState,
 } from "./liveMode";
 import { adoptForAi } from "./agent/aiDecisions";
+import { NO_TALLY, settleAutoDecisions, type AutoDecision, type AutoTally } from "./agent/autoMode";
 import type { LiveDeckHandle, TogetherEnd } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
 import { cardReveal, type CardRef } from "./cardTemplates";
@@ -530,6 +531,12 @@ export type Session = {
    * 没成把卡上那一句报回后端那一次调用（`reportAiDecisionMiss`）。同一次调用只交一次由交的那一头管。
    */
   noteAiDecision: (threadId: string, callId: string, itemIds: readonly string[]) => void;
+  /**
+   * 自动模式的替身这一步怎么拍板（作者 10-21，`agent/autoMode.ts`）：协作栏那一格问完替身，把它的 `decisions` 交到这里。会话按给的先后一条一条
+   * 替它按——采纳走 `adoptForAi`、放弃走 `rejectForAi`，同 `noteAiDecision` 那只没包的手、同一条队（同一个面板同一时刻只做一件）；锁着、字还没
+   * 存上的，那只手本来就没有入口，照样没动。交回这一步的结局（几条成了、几条为什么没动）。`cancelled` 每做一条之前问一次：作者半路停了就不再按。
+   */
+  decideForAuto: (decisions: readonly AutoDecision[], cancelled: () => boolean) => Promise<AutoTally>;
   /**
    * 有 AI 的采纳还没走完。兜底面板（`LiveDeckHost`）照它也挂上：卡没画出来（协作栏收着、那一轮切到「过程」、合成那一行折着）时，登记表里
    * 那一条只能由它登记；走完才卸——采纳是那个面板在做，半路卸掉，记账那一步就没人收了。
@@ -3130,6 +3137,31 @@ function SessionState({
       .catch(() => undefined)
       .then(() => setAiAdoptingCount((count) => count - 1));
     // `liveDeckOf` 只读 ref（登记表）；别的都是模块里的函数。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /** 见 `Session.decideForAuto`。排在同一条队上；做的时候兜底面板挂着（`aiAdopting`），卡没画出来的那几条也有人登记。 */
+  const decideForAuto = useCallback((decisions: readonly AutoDecision[], cancelled: () => boolean): Promise<AutoTally> => {
+    if (decisions.length === 0) return Promise.resolve(NO_TALLY);
+    setAiAdoptingCount((count) => count + 1);
+    const settled = aiQueueRef.current.then(() =>
+      settleAutoDecisions(
+        decisions,
+        {
+          deckOf: (itemId) => liveDeckOf(itemId)?.handle ?? null,
+          sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+          now: () => Date.now(),
+        },
+        cancelled,
+      ),
+    );
+    aiQueueRef.current = settled
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => setAiAdoptingCount((count) => count - 1));
+    return settled.catch(() => ({ ...NO_TALLY, other: decisions.length }));
+    // 同上：`liveDeckOf` 只读 ref。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   /** 正看着的这一处有几版、画的是第几版（L7）。只有一版时是 `null`，胶囊上不摆那一格。 */
@@ -8602,6 +8634,7 @@ function SessionState({
       liveCardDecided,
       liveCardTogether,
       noteAiDecision,
+      decideForAuto,
       aiAdopting: aiAdoptingCount > 0,
       liveStep: (delta) => runLiveFollowing({ kind: "stepped", delta, now: Date.now() }),
       liveJump: (index) => {

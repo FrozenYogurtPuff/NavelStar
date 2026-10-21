@@ -1,0 +1,258 @@
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
+import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+
+/**
+ * 自动模式（作者 10-21：开着开关写下要做成的事，AI 替作者一步步推进；单子 order-fe-auto-mode，后端 be 那一单）。
+ *
+ * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络（README 第 1 条）。对话那几轮和替身那一次都由本机的假服务商回
+ * （`lib/fakeChatProvider.ts`：对话那一次回「收到（model-a）。」，替身那一次照 `standIn` 排好的那几份回 `final_result`）——后端照常问模型、
+ * 照常滤（锁着的进 `dropped`）、照常记账（`round_auto` / `auto_step`），前端照常拍板、照常发。
+ *
+ * 第 3 章先进库一条正文提议（`proposeTextRounds`，同 `global-lock.spec.ts`，不经过模型），从历史目录进这条对话。
+ *
+ * 锁那两条各问一道闸：
+ * - 后端那一道：开跑前就锁着，替身要采纳它，后端在问模型之前读的锁，那一条进 `dropped`（前端收不到）。
+ * - 前端那一道：替身还在想（假服务商按住替身那一次）的时候作者在章树上锁了这一章，后端那一刻读到的是没锁、照样交下来；前端替它按「应用」那只手
+ *   这时没有入口（`lockOfItem`）。另写一条写作品的路、不过锁，红在这一条。
+ */
+
+const MODELS = ["model-a"];
+const THREAD = "e2e-auto-mode";
+const ORIGINAL = "雨落到第三更才停";
+const PROPOSED = "雨下到三更才歇";
+const RUNNING_TITLE = "自动模式进行中，关掉「自动模式」就停";
+
+const test = base.extend<{ world: World; provider: FakeChatProvider }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  provider: async ({}, use) => {
+    const provider = await startFakeChatProvider(MODELS);
+    try {
+      await use(provider);
+    } finally {
+      await provider.close();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
+const rounds = (page: Page): Locator => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
+const toggle = (page: Page): Locator => page.getByRole("button", { name: "自动模式", exact: true }).filter({ visible: true }).first();
+const stepsBox = (page: Page): Locator => page.getByRole("textbox", { name: "最大步数" }).filter({ visible: true }).first();
+const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对这一章说点什么" });
+const endLine = (page: Page): Locator => sidebar(page).locator("[data-auto-end]");
+const bubble = (page: Page, step: number): Locator => sidebar(page).locator(`[data-auto-bubble="${step}"]`);
+const seededCard = (page: Page): Locator =>
+  sidebar(page).locator('article[data-round-index="0"] [data-proposed-item-id] li[data-fold-block]').first();
+const chapterLock = (page: Page): Locator => page.locator('[data-lock-target="chapter:c3"]');
+
+async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
+  const response = await fetch(`${world.backendBase}${route}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  expect(response.ok, `${method} ${route} → ${response.status}`).toBe(true);
+  return response.json();
+}
+
+type WorkRow = { locks: { kind: string; id: string }[]; chapters: { id: string; text: string }[] };
+const work = async (world: World) => (await api(world, "GET", "/work")) as WorkRow;
+const chapterText = async (world: World, id: string) => (await work(world)).chapters.find((one) => one.id === id)?.text ?? "";
+const beforeAutoVersions = async (world: World) =>
+  ((await api(world, "GET", "/history")) as { label: string; source: string }[]).filter((one) => one.source === "before-auto");
+const storedAutos = async (world: World) =>
+  ((await api(world, "GET", `/agent/threads/${THREAD}`)) as { rounds: { auto: { runId: string; step: number } | null }[] }).rounds.map(
+    (one) => one.auto,
+  );
+/** 对话那几次（带工具的）；读章顺手写摘要那种不带工具的不算。 */
+const chatAsks = (provider: FakeChatProvider) => provider.seen.filter((one) => one.tools.length > 0);
+
+async function useFakeModel(world: World, provider: FakeChatProvider) {
+  await api(world, "PUT", "/settings/provider", {
+    profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS,
+  });
+  await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
+}
+
+/** 第 3 章一条正文提议进库，开书、站到第 3 章、从历史目录进这条对话，卡流过来、还待处理。交回那一条的 id。 */
+async function seedAndOpen(page: Page, world: World, provider: FakeChatProvider): Promise<string> {
+  await useFakeModel(world, provider);
+  const [[itemId]] = await proposeTextRounds(world, { threadId: THREAD, chapterId: "c3", rounds: [[{ exact: ORIGINAL, text: PROPOSED }]] });
+  await page.goto("/");
+  await openThread(page);
+  await expect(seededCard(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
+  return itemId;
+}
+
+async function openThread(page: Page) {
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await expect(composer(page)).toBeVisible();
+  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  await expect(seededCard(page)).toBeVisible({ timeout: 30_000 });
+}
+
+/** 开开关、填最大步数（空着 = 不限）、写目标、按发送。 */
+async function startAuto(page: Page, goal: string, maxSteps: string) {
+  await toggle(page).click();
+  await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
+  await stepsBox(page).fill(maxSteps);
+  await composer(page).fill(goal);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+}
+
+/** 在章树上锁第 3 章，等它写进书里。 */
+async function lockChapter3(page: Page, world: World) {
+  await chapterLock(page).click();
+  await expect(chapterLock(page)).toHaveAttribute("data-lock", "own", { timeout: 10_000 });
+  await expect.poll(async () => (await work(world)).locks.map((one) => `${one.kind}:${one.id}`), { timeout: 10_000 }).toContain("chapter:c3");
+}
+
+test("最大步数 2：快照多一份「自动模式开始前」→ 第 0 步作者气泡 → 两步「AI 自动」→ 停在「到了最大步数（2 步）」；替身采纳的那条书里是新字；刷新以后还是「AI 自动」", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(180_000);
+  const itemId = await seedAndOpen(page, world, provider);
+  provider.standIn([
+    { decisions: [{ itemId, decision: "adopt" }], next: { kind: "say", text: "第一步：照这条改，接着写巷口那人", chosenDirectionId: null } },
+    { decisions: [], next: { kind: "say", text: "第二步：再收一收", chosenDirectionId: null } },
+    { next: { kind: "say", text: "第三步：不该被问到" } },
+  ]);
+  const before = (await beforeAutoVersions(world)).length;
+  expect(await chapterText(world, "c3")).toContain(ORIGINAL);
+
+  await startAuto(page, "把第三章雨夜那一段收紧", "2");
+  await expect(endLine(page)).toHaveText("到了最大步数（2 步）", { timeout: 90_000 });
+
+  // 快照：多一份，标签是后端出的「自动模式开始前」。
+  const versions = await beforeAutoVersions(world);
+  expect(versions.length - before).toBe(1);
+  expect(versions.map((one) => one.label)).toContain("自动模式开始前");
+  // 种进来的那一轮（第 0 个）之后：第 0 步作者的气泡、两步「AI 自动」。
+  await expect(rounds(page)).toHaveCount(4);
+  await expect(rounds(page).nth(1)).toContainText("把第三章雨夜那一段收紧");
+  await expect(rounds(page).nth(1).locator("[data-auto-bubble]")).toHaveCount(0);
+  await expect(bubble(page, 1).locator("[data-auto-head]")).toHaveText("AI 自动 · 第 1 步");
+  await expect(bubble(page, 1)).toContainText("第一步：照这条改，接着写巷口那人");
+  await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("采纳了 1 条");
+  await expect(bubble(page, 2).locator("[data-auto-head]")).toHaveText("AI 自动 · 第 2 步");
+  // 替身只被问了两次：到了最大步数就不问第 3 步。
+  expect(provider.standInSeen).toHaveLength(2);
+  expect(chatAsks(provider)).toHaveLength(3);
+  // 书里是新字。
+  await expect.poll(() => chapterText(world, "c3"), { timeout: 10_000 }).toContain(PROPOSED);
+  expect(await chapterText(world, "c3")).not.toContain(ORIGINAL);
+  // 开关回到关着。
+  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  // 后端记下的：种进来那一轮、作者那一句不带 auto，后两轮是同一次开跑的第 1、2 步。
+  const autos = await storedAutos(world);
+  expect(autos.slice(0, 2)).toEqual([null, null]);
+  expect(autos[2]?.step).toBe(1);
+  expect(autos[3]).toEqual({ runId: autos[2]?.runId, step: 2 });
+
+  // 刷新：圈子不自己接着跑，两个气泡读回来还是「AI 自动」。
+  await page.reload();
+  await openThread(page);
+  await expect(rounds(page)).toHaveCount(4);
+  await expect(bubble(page, 1).locator("[data-auto-head]")).toHaveText("AI 自动 · 第 1 步");
+  await expect(bubble(page, 2).locator("[data-auto-head]")).toHaveText("AI 自动 · 第 2 步");
+  await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("采纳了 1 条");
+  await expect(rounds(page).nth(1).locator("[data-auto-bubble]")).toHaveCount(0);
+  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  await page.waitForTimeout(1_000);
+  expect(provider.standInSeen).toHaveLength(2);
+});
+
+test("替身要采纳一条锁着的（开跑前就锁着，后端那一道）：书不动，气泡里「1 条锁着，没动」", async ({ page, world, provider }) => {
+  test.setTimeout(150_000);
+  const itemId = await seedAndOpen(page, world, provider);
+  await lockChapter3(page, world);
+  provider.standIn([{ decisions: [{ itemId, decision: "adopt" }], next: { kind: "say", text: "第一步：先采纳那一条", chosenDirectionId: null } }]);
+  const text = await chapterText(world, "c3");
+
+  await startAuto(page, "把第三章雨夜那一段收紧", "1");
+  await expect(endLine(page)).toHaveText("到了最大步数（1 步）", { timeout: 90_000 });
+  await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("1 条锁着，没动");
+  expect(await chapterText(world, "c3")).toBe(text);
+  await expect(seededCard(page).getByRole("button", { name: "应用", exact: true })).toBeDisabled();
+});
+
+test("替身还在想的时候作者锁上了这一章（前端那一道）：后端照样交下来，替它按「应用」的那只手没有入口——书不动，气泡里「1 条锁着，没动」", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(150_000);
+  const itemId = await seedAndOpen(page, world, provider);
+  provider.standIn([{ decisions: [{ itemId, decision: "adopt" }], next: { kind: "say", text: "第一步：先采纳那一条", chosenDirectionId: null } }]);
+  provider.holdStandIn();
+  const text = await chapterText(world, "c3");
+
+  await startAuto(page, "把第三章雨夜那一段收紧", "1");
+  // 第 0 步那一轮回完、替身那一次到了、停在闸上：这时锁。
+  await expect.poll(() => provider.standInSeen.length, { timeout: 60_000 }).toBe(1);
+  await lockChapter3(page, world);
+  provider.releaseStandIn();
+
+  await expect(endLine(page)).toHaveText("到了最大步数（1 步）", { timeout: 90_000 });
+  await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("1 条锁着，没动");
+  expect(await chapterText(world, "c3")).toBe(text);
+  expect(await chapterText(world, "c3")).not.toContain(PROPOSED);
+});
+
+test("跑着时输入框和「应用」都点不了；跑到一半关掉开关：那一轮停下，不再有下一步，底下「你停下了自动模式」", async ({ page, world, provider }) => {
+  test.setTimeout(150_000);
+  await seedAndOpen(page, world, provider);
+  provider.standIn([
+    { next: { kind: "say", text: "第一步：接着写", chosenDirectionId: null } },
+    { next: { kind: "say", text: "第二步：不该被问到", chosenDirectionId: null } },
+  ]);
+  provider.holdStandIn();
+
+  await startAuto(page, "把第三章雨夜那一段收紧", "");
+  await expect.poll(() => provider.standInSeen.length, { timeout: 60_000 }).toBe(1);
+  // 第 1 步那一轮：吐完头一句停在闸上（还在跑）。
+  provider.hold();
+  provider.releaseStandIn();
+  await expect(bubble(page, 1)).toBeVisible({ timeout: 30_000 });
+  await expect(rounds(page).nth(2)).toContainText("收到（model-a）", { timeout: 30_000 });
+  const asksBefore = chatAsks(provider).length;
+
+  // 跑着：输入框、卡上「应用」点不了，悬停那一句；开关、停止能点。
+  await expect(composer(page)).toBeDisabled();
+  await expect(composer(page)).toHaveAttribute("title", RUNNING_TITLE);
+  const apply = seededCard(page).getByRole("button", { name: "应用", exact: true });
+  await expect(apply).toBeDisabled();
+  await expect(apply).toHaveAttribute("title", RUNNING_TITLE);
+  await expect(page.getByRole("button", { name: "停止回复" })).toBeEnabled();
+  await expect(toggle(page)).toBeEnabled();
+
+  await toggle(page).click();
+  await expect(endLine(page)).toHaveText("你停下了自动模式");
+  // 那一轮照「停止回复」那一套停：请求掐掉了、气泡底下「已停止」。
+  await expect.poll(() => chatAsks(provider).at(-1)?.closed, { timeout: 10_000 }).toBe(true);
+  await expect(rounds(page).nth(2)).toContainText("已停止", { timeout: 10_000 });
+  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(composer(page)).toBeEnabled();
+  await expect(apply).toBeEnabled();
+  // 不再有下一步：替身不再被问、不再发一轮。
+  await page.waitForTimeout(3_000);
+  expect(provider.standInSeen).toHaveLength(1);
+  expect(chatAsks(provider)).toHaveLength(asksBefore);
+  await expect(rounds(page)).toHaveCount(3);
+  provider.release();
+});

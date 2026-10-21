@@ -93,19 +93,36 @@ export async function adoptForAi(itemIds: readonly string[], hands: AiAdoptHands
   for (const itemId of itemIds) await adoptOne(itemId, hands);
 }
 
+/** 卡上没有「放弃」那一颗时报回去的那一句（已经有结论、失败的那一条）。 */
+export const CANNOT_REJECT = "这一条现在放弃不了（卡上没有「放弃」）";
+
+/**
+ * 按次序替 AI 按下这几条的「放弃」（自动模式的替身，`autoMode.ts`），一条走完再下一条。同 `adoptForAi` 那一套等法：等登记表里有它、作者正对
+ * 它落定就不按、面板忙着就等、到时就不按；卡上没有「放弃」报 `CANNOT_REJECT`；按下去带 `onEnd`，没成把那一句报回去。
+ *
+ * ~~拒绝后端在工具里自己记、前端什么都不做~~ 是 `decide_proposals` 那一路；替身只拍板、不落库，放弃也由这一头照作者点「放弃」那条路去做。
+ */
+export async function rejectForAi(itemIds: readonly string[], hands: AiAdoptHands): Promise<void> {
+  for (const itemId of itemIds) await decideOne(itemId, hands, "reject");
+}
+
 async function adoptOne(itemId: string, hands: AiAdoptHands): Promise<void> {
+  return decideOne(itemId, hands, "adopt");
+}
+
+async function decideOne(itemId: string, hands: AiAdoptHands, decision: "adopt" | "reject"): Promise<void> {
   const deadline = hands.now() + AI_ADOPT_WAIT_MS;
   for (;;) {
     const handle = hands.deckOf(itemId);
     if (handle !== null && handle.working !== null) return;
     if (handle !== null && !handle.busy) {
-      const adopt = handle.adopt;
-      if (adopt === null) {
-        hands.report(itemId, CANNOT_ADOPT);
+      const act = decision === "adopt" ? handle.adopt : handle.reject;
+      if (act === null) {
+        hands.report(itemId, decision === "adopt" ? CANNOT_ADOPT : CANNOT_REJECT);
         return;
       }
       const end = await Promise.race([
-        new Promise<AdoptEnd>((resolve) => adopt(resolve)),
+        new Promise<AdoptEnd>((resolve) => act(resolve)),
         hands.sleep(Math.max(0, deadline - hands.now())).then(() => null),
       ]);
       if (end !== null && !end.ok) hands.report(itemId, end.why);

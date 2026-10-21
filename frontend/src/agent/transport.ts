@@ -2,7 +2,15 @@ import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/cli
 import { API_BASE } from "../api/client";
 import { chosenAgent } from "../settings/store";
 import type { DirectionPick } from "./directions";
-import { classifyChatFailure, classifyRunError, notEventStream, streamInterrupted, type ChatFailure } from "./errors";
+import { AUTO_STEP_UNKNOWN, parseAutoStepReply, type AutoStepReply, type RoundAuto } from "./autoMode";
+import {
+  classifyChatFailure,
+  classifyRunError,
+  notEventStream,
+  RUN_ERROR_SENTENCES,
+  streamInterrupted,
+  type ChatFailure,
+} from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
 import type { QuoteTarget } from "./quote";
 import { parseRoundMeta, type RoundMeta } from "./roundUsage";
@@ -76,9 +84,14 @@ export type SendOnce = {
   readonly forcedSkillIds: readonly string[];
   /** 这一句引用的是上文哪一块（作者 10-11，`quote.ts`）：气泡顶上那一条引用块。`null` = 不引用（底下输入框发的一律是这个）。 */
   readonly quote: QuoteTarget | null;
+  /**
+   * 自动模式替作者发的这一轮（作者 10-21，`autoMode.ts`）：哪一次开跑、第几步。`null` = 作者自己发的（第 0 步那一句也是作者自己的话，不带）。
+   * 可以不写：没写的就是 `null`。
+   */
+  readonly auto?: RoundAuto | null;
 };
 
-export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null };
+export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null, auto: null };
 
 /**
  * `HttpAgent` 加上这条路要的 header 与 `forwardedProps`。
@@ -113,6 +126,7 @@ export class NavelStarAgent extends HttpAgent {
     this.onRun?.(input.runId);
     const { threadId, focus, nowTimeId, contextText, includeRecap, once } = this.params;
     const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
+    const auto = once.auto ?? null;
     // 在这里读，不存进 `params`：`requestInit` 每次请求现调一次，读到的就是发出去这一刻的（同上面「此刻」那一句）。
     const agentChoice = chosenAgent();
     const headers: Record<string, string> = {
@@ -166,6 +180,11 @@ export class NavelStarAgent extends HttpAgent {
             这一轮照发（`backend/agent.py` 的 `_round_quote`）。模型那一侧不读它。
           */
           ...(quote === null ? {} : { quote: { kind: quote.kind, targetId: quote.targetId, label: quote.label } }),
+          /*
+            自动模式替作者发的这一轮（作者 10-21）：恰好两格 `{runId, step}`，后端记进 `round_auto`，读对话时这一轮回一格 `auto`，气泡上「AI 自动」
+            读它。作者自己发的整格不带（后端按「键在不在」判，形状不对整轮 422）。
+          */
+          ...(auto === null ? {} : { auto: { runId: auto.runId, step: auto.step } }),
           /*
             这一轮用哪个模型、想多久：**发出去这一刻**选择器上显示的那一个（`settings/store.ts` 的 `chosenAgent`，作者刚选、`PUT
             /settings/agent` 还没落地的也算）。后端照它用、不读设置（作者 10-15：「偶现切换模型不生效，或看似生效实则还在用之前模型」——
@@ -411,6 +430,62 @@ export async function loadStoredThread(
   if (!response.ok) return { kind: "unsupported" };
   const body = await response.json().catch(() => null);
   return parseStoredThread(body);
+}
+
+/** 问一次替身的结局：拿到了这一步；出错（照「出错说人话」那一套说的那一句、原文）；作者半路停了（请求掐掉了）。 */
+export type AutoStepOutcome =
+  | { kind: "ok"; reply: AutoStepReply }
+  | { kind: "failed"; message: string; detail: string | null }
+  | { kind: "aborted" };
+
+/**
+ * 替身那一次出错时说什么（CONTROL 10-21：「替身那一次出错回 502 `{error: "auto_step_failed", code, message, detail}`，照『出错说人话』摆」）：
+ * 认得出的 `code` 照这一头那张表说（同 `classifyRunError`，不用后端 `message` 那一份），认不出说 `AUTO_STEP_UNKNOWN`，原文进「详情」。别的状态码
+ * （没配模型的 503、连不上的 502 / 504、404……）照 `/agent/chat` 那一套分。
+ */
+export function autoStepFailure(status: number | null, body: unknown): { message: string; detail: string | null } {
+  const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : null;
+  if (status === 502 && record?.error === "auto_step_failed") {
+    const code = record.code;
+    const detail = typeof record.detail === "string" && record.detail !== "" ? record.detail : null;
+    if (typeof code === "string" && Object.prototype.hasOwnProperty.call(RUN_ERROR_SENTENCES, code)) {
+      return { message: RUN_ERROR_SENTENCES[code as keyof typeof RUN_ERROR_SENTENCES], detail };
+    }
+    return { message: AUTO_STEP_UNKNOWN, detail };
+  }
+  const failure = classifyChatFailure(status, body);
+  return { message: failure.message, detail: failure.detail ?? null };
+}
+
+/**
+ * 问一次替身（`POST /agent/threads/{threadId}/auto-step`，be 那一单）：第 `step` 步该怎么拍板、说什么。模型、思考深度照这一刻选择器上那一个
+ * （`chosenAgent`，同一轮对话那一格）；`signal` 是作者半路停下时掐掉它的那一下。
+ */
+export async function requestAutoStep(
+  threadId: string,
+  body: { goal: string; runId: string; step: number; maxSteps: number | null },
+  signal: AbortSignal,
+  baseFetch: typeof fetch = fetch,
+): Promise<AutoStepOutcome> {
+  let response: Response;
+  try {
+    response = await baseFetch(`${agentThreadUrl(threadId)}/auto-step`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ ...body, agentChoice: chosenAgent() }),
+      signal,
+    });
+  } catch (error) {
+    if (signal.aborted) return { kind: "aborted" };
+    const failure = autoStepFailure(null, null);
+    return { kind: "failed", message: failure.message, detail: error instanceof Error ? error.message : String(error) };
+  }
+  const payload: unknown = await response.json().catch(() => null);
+  if (signal.aborted) return { kind: "aborted" };
+  if (!response.ok) return { kind: "failed", ...autoStepFailure(response.status, payload) };
+  const reply = parseAutoStepReply(payload);
+  if (reply === null) return { kind: "failed", message: AUTO_STEP_UNKNOWN, detail: `回包认不出：${JSON.stringify(payload)}` };
+  return { kind: "ok", reply };
 }
 
 export const AGENT_THREADS_URL = `${API_BASE}/agent/threads`;

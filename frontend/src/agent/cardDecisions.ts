@@ -15,7 +15,11 @@ export type CardDecision =
    * 放弃。**点一下就放弃，不带理由**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。
    * ~~`note`：作者写的那句为什么，空串 = 没写~~——那个框（`RejectNote`，作者 09-23 P2）跟着撤了；已经存下的理由卡上照旧显示。
    */
-  | { kind: "reject" }
+  | {
+      kind: "reject";
+      /** 落定那一下回一次成没成（自动模式的替身要知道，`aiDecisions.ts` 的 `rejectForAi`）。卡上、胶囊上都不传，照旧。 */
+      onEnd?: (end: AdoptEnd) => void;
+    }
   /**
    * 「重新抽卡」（作者 2026-10-11：「改一改」和「在此基础上修改」合并成它）：`text` 是作者写的那句话，可以是空串——空串发
    * `REROLL_DEFAULT`；`lead` 是「按新原文重出」那一句由头。
@@ -67,7 +71,8 @@ export type AdoptEnd = { ok: true } | { ok: false; why: string };
  */
 export type CardHands = {
   adopt: (item: ChangeItemView, apply: ChangeApply) => void;
-  discard: (item: ChangeItemView) => void;
+  /** `onEnd`（可选）：落定那一下回一次成没成，同 `adopt` 那一格的 `onEnd`。 */
+  discard: (item: ChangeItemView, onEnd?: (end: AdoptEnd) => void) => void;
   /** `null` = 上层没接「继续修改」这条路。 */
   revise: ((item: ChangeItemView, text: string, lead: string) => void) | null;
   undo: (item: ChangeItemView) => void;
@@ -95,7 +100,7 @@ export function decideCard(
       hands.adopt(item, decision.apply);
       return;
     case "reject":
-      hands.discard(item);
+      hands.discard(item, decision.onEnd);
       return;
     case "revise":
       hands.revise?.(item, decision.text, decision.lead);
@@ -148,7 +153,8 @@ export type LiveDeckHandle = {
    * `lockOfItem`，一处判）。没锁是 `null`。
    */
   lockedTitle: string | null;
-  reject: (() => void) | null;
+  /** 放弃这一条。`onEnd`（可选）：落定那一下回一次成没成（自动模式的替身放弃，`rejectForAi`）。胶囊、面板、卡上都不传，照旧。 */
+  reject: ((onEnd?: (end: AdoptEnd) => void) => void) | null;
   revise: ((text: string) => void) | null;
   undo: (() => void) | null;
   /**

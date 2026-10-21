@@ -6,6 +6,18 @@
      后缀——字还是同一套字、同一个上游版本，只是名字多了一截（143-FE）。 */
   --font-sans: "Noto Sans SC Variable", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Noto Serif SC Variable", "Songti SC", serif;
+
+  /*
+    自动模式（作者 10-21）那几处的色：「AI 自动」气泡（`CollabRound` 的 `UserBubble`）、底栏那颗开关、对话底下停下的那一句。和作者自己的
+    气泡（暖米色 `#ebe2d4`）分得开，用一档冷的灰绿；字色在气泡底色上对比 ≥ 7:1，抬头那一档 ≥ 4.5:1。Tailwind 4 照它们生成
+    `bg-auto-bubble`、`text-auto-ink` 这几个类。界面外框只有这一套亮色（「夜间」那一档只换正文那一列的底色和墨色，`appearance.ts`），
+    这几处都画在白底的侧栏和底栏胶囊上。
+  */
+  --color-auto-bubble: #dce8e2;
+  --color-auto-wash: #eef4f1;
+  --color-auto-edge: #b8cfc5;
+  --color-auto-ink: #1f3a33;
+  --color-auto-mark: #3b6b5e;
 }
 
 html,

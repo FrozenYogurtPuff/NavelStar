@@ -3,6 +3,7 @@ import { Chevron, Glyph } from "../ui";
 import { imeComposing } from "../ime";
 import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
+import { AUTO_RUNNING_TITLE, autoBubbleHead, useAutoRunning } from "./autoMode";
 import {
   directionSentence,
   directionsOf,
@@ -140,6 +141,11 @@ export type CollabRoundProps = {
    * 「你选了：其他——……」，刷新之后也在（作者 10-11）。不传 = 没有存下的记号。
    */
   directionMarks?: ReadonlyMap<string, DirectionMark>;
+  /**
+   * 这一轮是自动模式替作者发的（作者 10-21，`autoMode.ts`）：第几步、那一步替身拍板了什么（「采纳了 2 条、放弃了 1 条」「1 条锁着，没动」，
+   * 一条都没拍是 `null`）。气泡换颜色、抬头「AI 自动 · 第 N 步」。不传 / `null` = 作者自己发的。
+   */
+  auto?: { readonly step: number; readonly line: string | null } | null;
 };
 
 /**
@@ -408,6 +414,7 @@ export function CollabRound({
   onQuote,
   revealRequest = null,
   directionMarks,
+  auto = null,
 }: CollabRoundProps) {
   const [tab, setTab] = useState<RoundTab>("reply");
   /*
@@ -558,7 +565,7 @@ export function CollabRound({
         </span>
         {modelText !== null && <ModelTag text={modelText} />}
       </div>
-      <UserBubble text={round.question} quote={round.quote ?? null} onQuote={onQuote} />
+      <UserBubble text={round.question} quote={round.quote ?? null} onQuote={onQuote} auto={auto} />
       <Sources
         sources={sources}
         onPick={(toolId) => {
@@ -709,11 +716,39 @@ function UserBubble({
   text,
   quote,
   onQuote,
+  auto,
 }: {
   text: string;
   quote: RoundQuote | null;
   onQuote: (() => void) | undefined;
+  /** 自动模式替作者发的这一句（见 `CollabRoundProps.auto`）。`null` = 作者自己说的。 */
+  auto: { readonly step: number; readonly line: string | null } | null;
 }) {
+  if (auto !== null) {
+    /*
+      「AI 自动」的气泡（作者 10-21）：和作者自己的那种分得开——底色、字色走 `index.css` 里自动模式那几个色（`--color-auto-*`），抬头一行
+      「AI 自动 · 第 N 步」，底下一行那一步替身拍了什么。位置、圆角同作者的气泡：它说的仍是「作者这一侧」的话，只是替作者说的。
+    */
+    return (
+      <div className="mt-1.5 flex justify-end">
+        <div
+          data-auto-bubble={auto.step}
+          className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md border border-auto-edge bg-auto-bubble px-3 py-2 text-[13px] leading-5 text-auto-ink"
+        >
+          <div data-auto-head="" className="mb-0.5 text-[11px] font-medium leading-4 text-auto-mark">
+            {autoBubbleHead(auto.step)}
+          </div>
+          {quote !== null && <QuoteLine quote={quote} onQuote={onQuote} />}
+          <div className="whitespace-pre-wrap break-words">{text}</div>
+          {auto.line !== null && (
+            <div data-auto-tally="" className="mt-1 border-t border-auto-edge pt-1 text-[12px] leading-5 text-auto-mark">
+              {auto.line}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="mt-1.5 flex justify-end">
       <div className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md bg-[#ebe2d4] px-3 py-2 text-[13px] leading-5 text-[#3a332d]">
@@ -1699,6 +1734,8 @@ function Directions({
   /** 「其他」那个框开着没有、里面写着什么。 */
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
+  /** 自动模式在跑：这几颗作者点不了（作者 10-21「运行期间用户不能干预」），替身点方向走的是协作栏那一格自己的路。 */
+  const autoRunning = useAutoRunning();
   const directions = directionsOf(args);
   // 认不出来（参数坏了、一条合格的都没有）就整块不画——不画半个选项，理由写在
   // `directionsOf` 上。「其他」也跟着不画：AI 没给出能选的方向，这一块就不是「挑一个」。不传 `onPick` 的那一处（历史）同样
@@ -1744,12 +1781,14 @@ function Directions({
             type="button"
             data-direction={one.id}
             aria-pressed={on}
+            disabled={autoRunning}
+            title={autoRunning ? AUTO_RUNNING_TITLE : undefined}
             onClick={() => {
               setPicked({ kind: "offered", id: one.id });
               setWriting(false);
               onPick({ kind: "offered", id: one.id }, directionSentence(one.title), quote);
             }}
-            className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
+            className={`block w-full rounded-xl border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
               on
                 ? "border-[#d8b775] bg-[#fdf7ec]"
                 : "border-[#e8e1d9] bg-white hover:border-[#d8cfc4] hover:bg-[#faf7f1]"
@@ -1780,8 +1819,10 @@ function Directions({
         data-direction-own=""
         aria-pressed={ownPicked !== null}
         aria-expanded={writing}
+        disabled={autoRunning}
+        title={autoRunning ? AUTO_RUNNING_TITLE : undefined}
         onClick={() => setWriting((open) => !open)}
-        className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
+        className={`block w-full rounded-xl border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
           ownPicked !== null
             ? "border-[#d8b775] bg-[#fdf7ec]"
             : "border-dashed border-[#e0d7cc] bg-white hover:border-[#d8cfc4] hover:bg-[#faf7f1]"
@@ -1808,7 +1849,8 @@ function Directions({
             <button
               type="button"
               className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
-              disabled={empty}
+              disabled={empty || autoRunning}
+              title={autoRunning ? AUTO_RUNNING_TITLE : undefined}
               onClick={sendOwn}
             >
               发送
