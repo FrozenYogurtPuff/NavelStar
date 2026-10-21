@@ -108,6 +108,9 @@ CONTEXT_BODY = {"error": {"message": "This model's maximum context length is 128
     pytest.param(_status(401, {"error": {"message": f"Incorrect API key provided: {SECRET}", "code": "invalid_api_key"}}),
                  "provider_auth", "status=401", id="401"),
     pytest.param(_status(403, {"error": {"message": "This model is not enabled for your account"}}), "provider_auth", "status=403", id="403"),
+    # 404 单独一类（CONTROL 10-21 定），不并进密钥那一句。
+    pytest.param(_status(404, {"error": {"message": f"The model `{MODEL}` does not exist", "code": "model_not_found"}}),
+                 "provider_not_found", "status=404", id="404"),
     pytest.param(_status(429, {"error": {"message": "Rate limit reached for requests"}}), "provider_rate_limit", "status=429", id="429"),
     pytest.param(_status(500, {"error": {"message": "upstream exploded"}}), "provider_unavailable", "status=500", id="500"),
     pytest.param(_status(503, {"error": {"message": "overloaded"}}), "provider_unavailable", "status=503", id="503"),
@@ -144,7 +147,8 @@ def test_an_unknown_failure_keeps_its_raw_text_and_has_no_code(seeded: Path, mon
     pytest.param(ModelHTTPError(413, MODEL, "Request Entity Too Large"), "context_too_long", id="413"),
     pytest.param(ModelHTTPError(400, MODEL, {"error": {"message": "max_tokens is too large: 200000. This model supports at most 8192 completion tokens"}}),
                  None, id="max-tokens-is-not-context"),
-    pytest.param(ModelHTTPError(404, MODEL, {"error": {"message": "model not found"}}), None, id="404"),
+    pytest.param(ModelHTTPError(404, MODEL, {"error": {"message": "model not found"}}), "provider_not_found", id="404"),
+    pytest.param(ModelHTTPError(400, MODEL, {"error": {"message": "Unsupported parameter: 'top_k'"}}), None, id="400-bad-parameter"),
     pytest.param(UnexpectedModelBehavior("Tool 'read_chapter' exceeded max retries count of 3"), None, id="tool-retries"),
     pytest.param(RuntimeError("我们自己的代码抛了"), None, id="our-own-bug"),
 ])

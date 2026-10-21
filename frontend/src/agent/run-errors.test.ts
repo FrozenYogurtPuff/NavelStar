@@ -8,6 +8,7 @@ import {
   classifyRunFailure,
   notEventStream,
   RUN_ERROR_SENTENCES,
+  STREAM_INTERRUPTED_SENTENCE,
   STREAM_MALFORMED_SENTENCE,
   UNKNOWN_FAILURE_PREFIX,
   UNKNOWN_FAILURE_REMEDY,
@@ -27,6 +28,7 @@ const contract = JSON.parse(contractRaw) as {
   frontend: {
     stream_malformed: { message: string; remedy: null };
     backend_unreachable: { message: string; remedy: string };
+    stream_interrupted: { message: string; remedy: string };
     unknown: { prefix: string; remedy: string };
   };
 };
@@ -45,6 +47,10 @@ describe("几句话和合同逐字一样（contracts/run-errors.json）", () => 
       contract.frontend.backend_unreachable.remedy,
     ]);
     expect([UNKNOWN_FAILURE_PREFIX, UNKNOWN_FAILURE_REMEDY]).toEqual([contract.frontend.unknown.prefix, contract.frontend.unknown.remedy]);
+    expect([STREAM_INTERRUPTED_SENTENCE, UNREACHABLE_REMEDY]).toEqual([
+      contract.frontend.stream_interrupted.message,
+      contract.frontend.stream_interrupted.remedy,
+    ]);
   });
 });
 
@@ -174,5 +180,47 @@ describe("makeChatFetch 在流里截到 RUN_ERROR", () => {
     );
     await wrapped(AGENT_CHAT_URL, {});
     expect(seen.map((failure) => [failure.kind, failure.remedy])).toEqual([["unreachable", UNREACHABLE_REMEDY]]);
+  });
+});
+
+/** 先吐一块，再在读下一块时抛 `error`（流到一半连接断了的样子）。 */
+function brokenAfterFirstChunk(error: Error): Response {
+  let sent = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (!sent) {
+        sent = true;
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "RUN_STARTED", threadId: "t", runId: "r" })}\n\n`));
+        return;
+      }
+      controller.error(error);
+    },
+  });
+  return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
+
+describe("流到一半连接断了（CONTROL 10-21 定：算连不上后端那一类）", () => {
+  it("读的那一下抛了：报「连接中途断了」，补救是「看看后端还在不在」，原话进详情；已经到的那一块照样往下交", async () => {
+    const seen: ChatFailure[] = [];
+    const wrapped = makeChatFetch((failure) => seen.push(failure), async () => brokenAfterFirstChunk(new TypeError("network error")));
+    const reader = (await wrapped(AGENT_CHAT_URL, {})).body!.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain("RUN_STARTED");
+    await expect(reader.read()).rejects.toThrow("network error");
+    expect(seen).toEqual([
+      { kind: "unreachable", message: STREAM_INTERRUPTED_SENTENCE, remedy: UNREACHABLE_REMEDY, disablesChat: false, detail: "TypeError: network error" },
+    ]);
+    expect(`${seen[0].message}${seen[0].remedy}`).toBe("连接中途断了。再问一次；一直这样就先看看后端还在不在。");
+  });
+
+  it("作者点了停止（请求被 abort）不算", async () => {
+    const seen: ChatFailure[] = [];
+    const stop = new AbortController();
+    const wrapped = makeChatFetch((failure) => seen.push(failure), async () => brokenAfterFirstChunk(new DOMException("aborted", "AbortError")));
+    const reader = (await wrapped(AGENT_CHAT_URL, { signal: stop.signal })).body!.getReader();
+    await reader.read();
+    stop.abort();
+    await expect(reader.read()).rejects.toThrow();
+    expect(seen).toEqual([]);
   });
 });

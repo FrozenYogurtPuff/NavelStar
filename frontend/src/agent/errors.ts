@@ -34,13 +34,20 @@ export type ChatFailureKind =
   | "other";
 
 /** 后端认得出、`RUN_ERROR` 带着的那几类（`backend/run_errors.py` 的 `RUN_ERROR_SENTENCES`）。 */
-export type RunErrorCode = "empty_reply" | "context_too_long" | "provider_auth" | "provider_rate_limit" | "provider_unavailable";
+export type RunErrorCode =
+  | "empty_reply"
+  | "context_too_long"
+  | "provider_auth"
+  | "provider_not_found"
+  | "provider_rate_limit"
+  | "provider_unavailable";
 
 /** 每一类那一句（同 `contracts/run-errors.json` 的 `backend`，`errors.test.ts` 逐字比）。界面照 code 摆这一句，不用后端 `message` 那一份。 */
 export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
   empty_reply: "这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。",
   context_too_long: "这一轮带的内容超过了模型能接受的长度。缩小范围再问，或换一个长上下文的模型。",
   provider_auth: "服务商拒绝了这次请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼。",
+  provider_not_found: "服务商找不到这个模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼。",
   provider_rate_limit: "请求太频繁或额度用完了，稍等再试。",
   provider_unavailable: "服务商那边出错或超时了，稍后再问一次。",
 };
@@ -50,6 +57,8 @@ export const STREAM_MALFORMED_SENTENCE = "这一轮回复的格式乱了，再�
 /** 连不上后端：**只有这一类**说「看看后端还在不在」。 */
 export const UNREACHABLE_SENTENCE = "连不上本机后端。";
 export const UNREACHABLE_REMEDY = "再问一次；一直这样就先看看后端还在不在。";
+/** 流到一半连接断了（读流时的网络错误，CONTROL 10-21 定）：也算连不上后端那一类，补救同一句。 */
+export const STREAM_INTERRUPTED_SENTENCE = "连接中途断了。";
 /** 认不出的：原文照旧摆在这一句后面。 */
 export const UNKNOWN_FAILURE_PREFIX = "这一轮没有说完：";
 export const UNKNOWN_FAILURE_REMEDY = "再问一次。";
@@ -226,4 +235,10 @@ export function classifyRunFailure(error: unknown, isVerifierError: (error: unkn
     return { kind: "stream_malformed", message: STREAM_MALFORMED_SENTENCE, remedy: null, disablesChat: false, detail: message };
   }
   return { kind: "other", message: `${UNKNOWN_FAILURE_PREFIX}${message}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail: null };
+}
+
+/** 流到一半读不下去了（`makeChatFetch` 读响应体时那一下抛的网络错误）：连不上后端那一类，原话进详情。 */
+export function streamInterrupted(error: unknown): ChatFailure {
+  const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  return { kind: "unreachable", message: STREAM_INTERRUPTED_SENTENCE, remedy: UNREACHABLE_REMEDY, disablesChat: false, detail };
 }

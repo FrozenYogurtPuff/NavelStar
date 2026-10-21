@@ -1,15 +1,29 @@
 {
-  "why": "一轮出错时给作者的那一句（作者 10-21 转来的使用意见第 5 条：「出错时把原因说成人话」）。backend 那几类后端认（backend/run_errors.py 的 run_error_code），RUN_ERROR 带上 code、message 是这一句；frontend 那几类前端认（frontend/src/agent/errors.ts：@ag-ui/client 校验器报的流格式错、连不上后端）。认不出的照旧摆原文、不说「看看后端还在不在」——那一句只有 frontend.backend_unreachable 说。两边各有一条测试和这一份逐字比（backend/tests/test_run_errors.py、frontend/src/agent/errors.test.ts）。",
+  "why": "一轮出错时给作者的那一句（作者 10-21 转来的使用意见第 5 条：「出错时把原因说成人话」）。backend 那几类后端认（backend/run_errors.py 的 run_error_code），RUN_ERROR 带上 code、message 是这一句；frontend 那几类前端认（frontend/src/agent/errors.ts：@ag-ui/client 校验器报的流格式错、连不上后端、流到一半连接断了）。认不出的照旧摆原文、不说「看看后端还在不在」——那一句只有连不上后端那一类说（frontend.backend_unreachable、frontend.stream_interrupted）。两边各有一条测试和这一份逐字比（backend/tests/test_run_errors.py、frontend/src/agent/run-errors.test.ts）。",
   "backend": {
     "empty_reply": "这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。",
     "context_too_long": "这一轮带的内容超过了模型能接受的长度。缩小范围再问，或换一个长上下文的模型。",
     "provider_auth": "服务商拒绝了这次请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼。",
+    "provider_not_found": "服务商找不到这个模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼。",
     "provider_rate_limit": "请求太频繁或额度用完了，稍等再试。",
     "provider_unavailable": "服务商那边出错或超时了，稍后再问一次。"
   },
   "frontend": {
-    "stream_malformed": {"message": "这一轮回复的格式乱了，再问一次通常就好；一直这样请把详情发给我们。", "remedy": null},
-    "backend_unreachable": {"message": "连不上本机后端。", "remedy": "再问一次；一直这样就先看看后端还在不在。"},
-    "unknown": {"prefix": "这一轮没有说完：", "remedy": "再问一次。"}
+    "stream_malformed": {
+      "message": "这一轮回复的格式乱了，再问一次通常就好；一直这样请把详情发给我们。",
+      "remedy": null
+    },
+    "backend_unreachable": {
+      "message": "连不上本机后端。",
+      "remedy": "再问一次；一直这样就先看看后端还在不在。"
+    },
+    "stream_interrupted": {
+      "message": "连接中途断了。",
+      "remedy": "再问一次；一直这样就先看看后端还在不在。"
+    },
+    "unknown": {
+      "prefix": "这一轮没有说完：",
+      "remedy": "再问一次。"
+    }
   }
 }

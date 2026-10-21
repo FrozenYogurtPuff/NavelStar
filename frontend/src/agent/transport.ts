@@ -2,7 +2,7 @@ import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/cli
 import { API_BASE } from "../api/client";
 import { chosenAgent } from "../settings/store";
 import type { DirectionPick } from "./directions";
-import { classifyChatFailure, classifyRunError, notEventStream, type ChatFailure } from "./errors";
+import { classifyChatFailure, classifyRunError, notEventStream, streamInterrupted, type ChatFailure } from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
 import type { QuoteTarget } from "./quote";
 import { parseRoundMeta, type RoundMeta } from "./roundUsage";
@@ -223,17 +223,31 @@ export function makeChatFetch(
       onFailure(wrong);
       return response;
     }
-    return watchRunErrors(response, (event) => onFailure(classifyRunError(event)));
+    return watchStream(
+      response,
+      init?.signal,
+      (event) => onFailure(classifyRunError(event)),
+      (error) => onFailure(streamInterrupted(error)),
+    );
   };
 }
 
 /**
  * 流里那一条 `RUN_ERROR`（作者 10-21「出错说人话」）：后端带着 `code`、中文、`rawEvent.detail` 里的原文发来，可 `useAgUiRuntime` 的 `onError`
- * 只拿得到一个 `Error`（`message` 和 `code`），原文那一格到不了。所以在 fetch 这一层把流分一路出来读：一块一块原样往下交，读到 `RUN_ERROR`
- * 那一块就报——报在交给 `@ag-ui/client` 之前，`onError` 晚到一步，`setFailure` 的「先到的算」留下的是这一份。
+ * 只拿得到一个 `Error`（`message` 和 `code`），原文那一格到不了。所以在 fetch 这一层自己读响应体：一块一块原样往下交，读到 `RUN_ERROR` 那一块
+ * 就报——报在交给 `@ag-ui/client` 之前，`onError` 晚到一步，`setFailure` 的「先到的算」留下的是这一份。
+ *
+ * 读到一半读不下去（读流时的网络错误：后端半路没了、连接被掐断）也在这里认：连不上后端那一类（「连接中途断了」，CONTROL 10-21 定），各家浏览器
+ * 报的那一句英文不一样，认的是「读的那一下抛了」，不认话。作者点了停止（请求被 abort）不算。
  */
-function watchRunErrors(response: Response, onRunError: (event: { message?: unknown; code?: unknown; rawEvent?: unknown }) => void): Response {
+function watchStream(
+  response: Response,
+  signal: AbortSignal | null | undefined,
+  onRunError: (event: { message?: unknown; code?: unknown; rawEvent?: unknown }) => void,
+  onInterrupted: (error: unknown) => void,
+): Response {
   if (response.body === null) return response;
+  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffered = "";
   const read = (text: string) => {
@@ -255,17 +269,29 @@ function watchRunErrors(response: Response, onRunError: (event: { message?: unkn
       }
     }
   };
-  const body = response.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        read(decoder.decode(chunk, { stream: true }));
-        controller.enqueue(chunk);
-      },
-      flush() {
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        const stopped = signal?.aborted === true || (error instanceof DOMException && error.name === "AbortError");
+        if (!stopped) onInterrupted(error);
+        controller.error(error);
+        return;
+      }
+      if (chunk.done) {
         read(`${decoder.decode()}\n\n`);
-      },
-    }),
-  );
+        controller.close();
+        return;
+      }
+      read(decoder.decode(chunk.value, { stream: true }));
+      controller.enqueue(chunk.value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 

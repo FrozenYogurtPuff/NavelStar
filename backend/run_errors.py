@@ -18,6 +18,7 @@ from typing import Any
 EMPTY_REPLY = "empty_reply"
 CONTEXT_TOO_LONG = "context_too_long"
 PROVIDER_AUTH = "provider_auth"
+PROVIDER_NOT_FOUND = "provider_not_found"
 PROVIDER_RATE_LIMIT = "provider_rate_limit"
 PROVIDER_UNAVAILABLE = "provider_unavailable"
 
@@ -25,6 +26,8 @@ RUN_ERROR_SENTENCES: dict[str, str] = {
     EMPTY_REPLY: "这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。",
     CONTEXT_TOO_LONG: "这一轮带的内容超过了模型能接受的长度。缩小范围再问，或换一个长上下文的模型。",
     PROVIDER_AUTH: "服务商拒绝了这次请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼。",
+    # 404 单独一类（CONTROL 10-21 定）：不并进密钥那一句——密钥对、模型名错了的，照那一句去换密钥是白忙。
+    PROVIDER_NOT_FOUND: "服务商找不到这个模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼。",
     PROVIDER_RATE_LIMIT: "请求太频繁或额度用完了，稍等再试。",
     PROVIDER_UNAVAILABLE: "服务商那边出错或超时了，稍后再问一次。",
 }
@@ -66,7 +69,7 @@ def _text(error: BaseException) -> str:
 def run_error_code(error: BaseException) -> str | None:
     """这一轮的错认成哪一类（`RUN_ERROR_SENTENCES` 的键）；认不出是 None（照旧原文）。
 
-    先后有讲究：空回、超长先认（中转常把超长报成 400、500，甚至流里的一条错误），再按状态码（401 / 403、429、5xx），最后是连不上、超时那一类
+    先后有讲究：空回、超长先认（中转常把超长报成 400、500，甚至流里的一条错误），再按状态码（401 / 403、404、429、5xx），最后是连不上、超时那一类
     （`ModelAPIError` 没有状态码的那种：连不上服务商、读超时、流里一条错误对象）。
     """
     from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
@@ -82,6 +85,8 @@ def run_error_code(error: BaseException) -> str | None:
         return CONTEXT_TOO_LONG
     if status in (401, 403):
         return PROVIDER_AUTH
+    if status == 404:
+        return PROVIDER_NOT_FOUND
     if status == 429:
         return PROVIDER_RATE_LIMIT
     if status is not None and status >= 500:
