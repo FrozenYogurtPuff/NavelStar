@@ -73,6 +73,8 @@ from .collab import (
     delete_round,
     delete_thread,
     load_thread,
+    read_global_lock,
+    set_global_lock,
 )
 from .data_migration import (
     MigrationRefused,
@@ -209,6 +211,8 @@ from .response_models import (
     DataImportSummary,
     DeleteImpact,
     DeletionResponse,
+    GlobalLockResponse,
+    GlobalLockState,
     IndexRebuildResponse,
     IndexStatus,
     LockToggleResponse,
@@ -441,6 +445,12 @@ class WritingRulePatch(StrictRequest):
     text: str | None = None
     enabled: bool | None = None
     updatedAt: str | None = None
+
+
+class GlobalLockBody(StrictRequest):
+    """全局锁定（作者 10-21「全局锁定（只读模式）」）开 / 关：整本书、所有对话一个开关，存在书里（`collab.global_lock`）。"""
+
+    on: bool
 
 
 class LockToggle(StrictRequest):
@@ -2119,6 +2129,18 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
+
+    @app.get("/global-lock", response_model=None, responses={200: {"model": GlobalLockState}})
+    def get_global_lock(package: str | None = None) -> dict[str, Any]:
+        """全局锁定（作者 10-21）开着没有。前端读作品时一起读（`api/client.ts` 的 `fetchGlobalLock`）。"""
+        return {"on": read_global_lock(selected_package(package))}
+
+    @app.put("/global-lock", response_model=None, responses={200: {"model": GlobalLockResponse}})
+    def put_global_lock(body: GlobalLockBody, package: str | None = None) -> dict[str, Any]:
+        """开 / 关全局锁定：只写协作库那一行，作品库一个字不动（`content_lock` 也不动），回作品此刻的 revision。"""
+        chosen = selected_package(package)
+        set_global_lock(chosen, body.on)
+        return {"on": body.on, "revision": int(load_work(chosen)["revision"])}
 
     @app.post("/locks/toggle", response_model=None, responses={200: {"model": LockToggleResponse}})
     def post_lock_toggle(body: LockToggle, package: str | None = None) -> dict[str, Any]:

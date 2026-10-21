@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { fetchCardCategories, fetchWork, type WorkLoadFailure } from "./api/client";
+import { fetchCardCategories, fetchGlobalLock, fetchWork, type WorkLoadFailure } from "./api/client";
 import type { ThreadPin } from "./agent/activeThread";
 import {
   createBeat,
@@ -108,6 +108,7 @@ import {
   putCardCategoryOrder,
   reportAiDecisionMiss,
   postLockToggle,
+  putGlobalLock,
 } from "./api/writes";
 import { lockKey } from "./locks";
 import {
@@ -1121,6 +1122,12 @@ export type Session = {
    */
   toggleLock: (ref: LockRef, locked: boolean) => void;
   lockPending: Readonly<Record<string, boolean>>;
+  /**
+   * 全局锁定（只读模式）开着没有（作者 10-21，整本书一个开关，存在书里）。开着时待处理提议的「应用」都灰（`workTextOf` 带给判定层），后端那一头
+   * 只给 AI 读工具、挡记提议。各条锁照旧。
+   */
+  globalLock: boolean;
+  setGlobalLock: (on: boolean) => void;
   createStoryLine: (title: string) => string;
   /**
    * 删一条故事线，连它底下的计划节点与这些节点身上的对应正文一起。四步照
@@ -2012,6 +2019,11 @@ type SessionProviderProps = {
    * book here so they stay synchronous; the app never passes it.
    */
   work?: Work & { cardCategories?: CardCategory[] };
+  /**
+   * 全局锁定（只读模式）开着没有（作者 10-21，存在书里、`GET /global-lock`）。和 `work` 同一种用法：测试直接给；app 由 `LoadedSessionProvider`
+   * 和 `/work` 一起读回来给。缺省关着。
+   */
+  globalLock?: boolean;
 };
 
 /**
@@ -2098,7 +2110,7 @@ function withMockedPanels(loaded: Work): Work {
 
 type WorkLoad =
   | { status: "loading" }
-  | { status: "ready"; work: Work }
+  | { status: "ready"; work: Work; globalLock: boolean }
   | { status: "failed"; failure: WorkLoadFailure }
   /**
    * 作者从作品菜单里「退出作品」回来的。**不重新读 `/work`**：后端手上那一部还开着
@@ -2117,11 +2129,12 @@ function LoadedSessionProvider({
     const controller = new AbortController();
     let live = true;
     setLoad({ status: "loading" });
-    void fetchWork(controller.signal).then((result) => {
+    // 全局锁定和作品一起读（`fetchGlobalLock`）：开书那一刻就知道，提议上的「应用」不会有按得下去的那一拍。
+    void Promise.all([fetchWork(controller.signal), fetchGlobalLock(controller.signal)]).then(([result, globalLock]) => {
       if (!live) return;
       setLoad(
         result.ok
-          ? { status: "ready", work: withMockedPanels(result.work) }
+          ? { status: "ready", work: withMockedPanels(result.work), globalLock }
           : { status: "failed", failure: result.failure },
       );
     });
@@ -2163,7 +2176,7 @@ function LoadedSessionProvider({
     );
   }
   return (
-    <SessionState {...rest} work={load.work} onExitWork={exitToHome}>
+    <SessionState {...rest} work={load.work} globalLock={load.globalLock} onExitWork={exitToHome}>
       {children}
     </SessionState>
   );
@@ -2208,6 +2221,7 @@ function SessionState({
   initialSurface = "write",
   initialNodes,
   work: loadedWork,
+  globalLock: loadedGlobalLock = false,
   onExitWork,
 }: Omit<SessionProviderProps, "work"> & { work: Work & { cardCategories?: CardCategory[] }; onExitWork?: (migrationOutcome?: string) => void }) {
   /**
@@ -2983,6 +2997,7 @@ function SessionState({
             chosen.handle.adopt !== null,
             chosen.handle.unsaved,
             chosen.handle.targetLocked,
+            chosen.handle.lockedTitle,
             chosen.handle.reject !== null,
             chosen.handle.revise !== null,
             chosen.handle.undo !== null,
@@ -3029,6 +3044,7 @@ function SessionState({
     working: shown.working,
     unsaved: shown.unsaved,
     targetLocked: shown.targetLocked,
+    lockedTitle: shown.lockedTitle,
     /*
       胶囊 / 面板上的 ✓ ✕：记下之后跳到下一条待处理的，一条都不剩才停下（作者 2026-09-27，`afterDecision`）。~~写成之后切到它的正式页面
       （作者 2026-09-26，`wantLiveFormal`）~~——那一下现在只在没有下一条时发生。~~侧栏卡上的「应用」「放弃」不走这里，不跳。~~——作者
@@ -3327,6 +3343,12 @@ function SessionState({
    * 后端的规矩，等回包整份换上 `locks` 才重画（`lockView.ts`）。落定（成了、失败回滚、没发出去）都清掉。
    */
   const [lockPending, setLockPending] = useState<Readonly<Record<string, boolean>>>({});
+  /**
+   * 全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书一个开关，存在书里
+   * （`PUT /global-lock`）。和 `locks` 是两样：开着时各条锁一条不动，它是另一道「或」（`ChangeListPanel` 的 `lockOfItem`）。
+   */
+  const [globalLock, setGlobalLockState] = useState(loadedGlobalLock);
+  const globalLockRef = useRef(globalLock);
   /** 笔记（N2）：同 `materials`，一份本地状态，最近改过的在最前。 */
   const [notes, setNotesState] = useState<Note[]>(() => work.notes.map((item) => ({ ...item })));
   const notesRef = useRef(notes);
@@ -4529,6 +4551,11 @@ function SessionState({
     setLocksState(next);
   };
 
+  const setGlobalLockLocal = (next: boolean) => {
+    globalLockRef.current = next;
+    setGlobalLockState(next);
+  };
+
   const setNotes = (next: Note[]) => {
     notesRef.current = next;
     setNotesState(next);
@@ -4590,6 +4617,17 @@ function SessionState({
     });
   }
   const lockSlot = lockSlotRef.current;
+
+  /** 全局锁定那一格的槽：乐观先改，失败放回已确认的那一个。 */
+  const globalLockSlotRef = useRef<Slot<boolean> | null>(null);
+  if (globalLockSlotRef.current === null) {
+    globalLockSlotRef.current = queue.register<boolean>({
+      read: () => globalLockRef.current,
+      restore: (confirmed) => setGlobalLockLocal(confirmed),
+      initial: loadedGlobalLock,
+    });
+  }
+  const globalLockSlot = globalLockSlotRef.current;
 
   /** 笔记那一片的槽（N2）：同资料那一片，回滚放回去的是新对象。 */
   const noteSlotRef = useRef<Slot<Note[]> | null>(null);
@@ -5038,6 +5076,20 @@ function SessionState({
           delete next[key];
           return next;
         }),
+    });
+  };
+
+  /**
+   * 开 / 关全局锁定（只读模式）（作者 10-21）。乐观先改，`PUT /global-lock` 没写成就放回去（写入失败那一套照常报）。只写这一格：各条锁、作品一个
+   * 字不动。
+   */
+  const setGlobalLock = (on: boolean) => {
+    if (globalLockRef.current === on) return;
+    setGlobalLockLocal(on);
+    globalLockSlot.write({
+      send: () => putGlobalLock({ on }),
+      confirm: () => on,
+      describe: { scope: "全局锁定", action: "update" },
     });
   };
 
@@ -8059,7 +8111,8 @@ function SessionState({
    * 那时候会话还不存在，而这里的还原发生在会话正开着的时候。
    */
   const reloadWork = async (): Promise<boolean> => {
-    const result = await fetchWork();
+    // 全局锁定一起读（同载入那一处）：换了一整本，开关也是那一本的。
+    const [result, nextGlobalLock] = await Promise.all([fetchWork(), fetchGlobalLock()]);
     if (!result.ok) return false;
     // 还没有表的那两个面板照旧由种子填（~~五个~~ → 两个，见 `withMockedPanels`：
     // `revisions` / `context` / `analysis` 三格背后已经没有面板了）——重载一次不该
@@ -8090,6 +8143,7 @@ function SessionState({
     setWritingRules(next.writingRules.map((rule) => ({ ...rule })));
     setLocks(next.locks.map((ref) => ({ ...ref })));
     setLockPending({});
+    setGlobalLockLocal(nextGlobalLock);
     draftsRef.current = {};
     setDrafts({});
     // 「屏幕上留着作者那一份」那几章：草稿刚整份丢掉了，屏幕上就是新包那一份，那句话不再成立。
@@ -8149,6 +8203,7 @@ function SessionState({
     noteFolderSlot.commit(orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
     writingRuleSlot.commit(next.writingRules.map((rule) => ({ ...rule })));
     lockSlot.commit(next.locks.map((ref) => ({ ...ref })));
+    globalLockSlot.commit(nextGlobalLock);
     return true;
   };
 
@@ -8764,6 +8819,8 @@ function SessionState({
       setWorkTitle,
       toggleLock,
       lockPending,
+      globalLock,
+      setGlobalLock,
       createStoryLine,
       deleteStoryLine,
       createChapter,
@@ -9354,6 +9411,8 @@ function SessionState({
       aiAdoptingCount,
       // 锁定：点了还没落定的那一个照它画；漏掉它，点了那颗锁要等下一次别的变动才变样子。
       lockPending,
+      // 全局锁定：漏掉它，开关点了不变样子、提议上的「应用」不跟着灰。
+      globalLock,
       threadPin,
       collabRevealToken,
       selectionRequest,

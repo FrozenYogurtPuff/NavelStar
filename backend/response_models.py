@@ -816,6 +816,19 @@ class LockRef(ResponseModel):
     version_key: str | None = Field(description="只有 card_version 有：那一版的时间点 id，最初那一版是 origin；别的种类是 null。")
 
 
+class GlobalLockState(ResponseModel):
+    """`GET /global-lock`：这本书的全局锁定（作者 10-21「全局锁定（只读模式）」）开着没有。"""
+
+    on: bool
+
+
+class GlobalLockResponse(ResponseModel):
+    """`PUT /global-lock` 之后：开着没有，和作品此刻的 revision（开关不改作品，revision 照旧，前端写入那一套要它）。"""
+
+    on: bool
+    revision: int
+
+
 class LockToggleResponse(ResponseModel):
     """点一下之后（`POST /locks/toggle`）：新的 revision，和这一下之后全书的显式锁（同 `GET /work` 的 `locks`，不用再读一遍作品）。"""
 

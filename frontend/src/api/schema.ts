@@ -971,6 +971,30 @@ export interface paths {
         patch: operations["patch_work_work_patch"];
         trace?: never;
     };
+    "/global-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Global Lock
+         * @description 全局锁定（作者 10-21）开着没有。前端读作品时一起读（`api/client.ts` 的 `fetchGlobalLock`）。
+         */
+        get: operations["get_global_lock_global_lock_get"];
+        /**
+         * Put Global Lock
+         * @description 开 / 关全局锁定：只写协作库那一行，作品库一个字不动（`content_lock` 也不动），回作品此刻的 revision。
+         */
+        put: operations["put_global_lock_global_lock_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/locks/toggle": {
         parameters: {
             query?: never;
@@ -3159,6 +3183,32 @@ export interface components {
             id: string;
             /** Label */
             label: string;
+        };
+        /**
+         * GlobalLockBody
+         * @description 全局锁定（作者 10-21「全局锁定（只读模式）」）开 / 关：整本书、所有对话一个开关，存在书里（`collab.global_lock`）。
+         */
+        GlobalLockBody: {
+            /** On */
+            on: boolean;
+        };
+        /**
+         * GlobalLockResponse
+         * @description `PUT /global-lock` 之后：开着没有，和作品此刻的 revision（开关不改作品，revision 照旧，前端写入那一套要它）。
+         */
+        GlobalLockResponse: {
+            /** On */
+            on: boolean;
+            /** Revision */
+            revision: number;
+        };
+        /**
+         * GlobalLockState
+         * @description `GET /global-lock`：这本书的全局锁定（作者 10-21「全局锁定（只读模式）」）开着没有。
+         */
+        GlobalLockState: {
+            /** On */
+            on: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -6937,6 +6987,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_global_lock_global_lock_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalLockState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_global_lock_global_lock_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GlobalLockBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalLockResponse"];
                 };
             };
             /** @description Validation Error */

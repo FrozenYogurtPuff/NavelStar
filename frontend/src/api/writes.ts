@@ -1817,6 +1817,16 @@ export function patchWork(body: WorkPatchBody): Promise<WriteResult> {
   return send("/work", "PATCH", body);
 }
 
+export type GlobalLockBody = Body<"put_global_lock_global_lock_put">;
+
+/**
+ * 开 / 关全局锁定（只读模式）（作者 10-21）：整本书一个开关，存在书里（协作库那一行）。回 `{on, revision}`，revision 是作品此刻那一个（开关不改作品）。
+ * 作品库一个字不动、`content_lock` 也不动——各条锁照旧。
+ */
+export function putGlobalLock(body: GlobalLockBody): Promise<WriteResult> {
+  return send("/global-lock", "PUT", body);
+}
+
 export type LockToggleBody = Body<"post_lock_toggle_locks_toggle_post">;
 type LockRefWire = components["schemas"]["LockRef"];
 

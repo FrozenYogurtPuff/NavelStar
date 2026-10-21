@@ -71,7 +71,7 @@ import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, s
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron, Glyph } from "../ui";
 import { itemLock } from "../lockTouches";
-import { LOCKED_PROPOSAL_TITLE } from "../lockView";
+import { GLOBAL_LOCK_PROPOSAL_TITLE, LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 
 /**
@@ -1032,8 +1032,9 @@ function Item({
    * 锁定（作者 10-21）：它动到的东西锁着（`lockOfItem`）——采纳那几颗（应用、仍然应用、就用这一处、连同它依赖的那几条一起采纳）灰掉、悬停说
    * 「已锁定，解锁后才能应用」，标题旁一颗小锁；「放弃」「重新抽卡」照常。作者解了锁，下一次渲染就按得下去。
    */
-  const locking = lockOfItem(item, work) !== null;
-  const adoptTitle = locking ? LOCKED_PROPOSAL_TITLE : editing ? STILL_SAVING_TITLE : undefined;
+  const lockTitle = lockOfItem(item, work);
+  const locking = lockTitle !== null;
+  const adoptTitle = lockTitle ?? (editing ? STILL_SAVING_TITLE : undefined);
   const gap = cardGapNote(cardSpotOf(item), timePoint);
   /** 挪一拍有范围的节拍：采纳完它在列表上不会挪（按正文位置排），事先说一句（调度员 09-27）。 */
   const pinned = beatMoveNote(item.kind, item.payload as Record<string, unknown>, work);
@@ -1089,7 +1090,7 @@ function Item({
    * 标题那一行。能预览的时候它就是那个可聚焦的点击目标（外面那个 `<li>` 上挂着点击；这里再挂一个，一次点击会触发两遍）。
    * 也不给 `<li>` 加 `role="button"`：那一条里本来就装着好几个真按钮，嵌在按钮里的按钮是无效结构。
    */
-  const lockMark = locking ? <LockedMark /> : null;
+  const lockMark = lockTitle !== null ? <LockedMark title={lockTitle} /> : null;
   const title =
     onScreen === null ? (
       <p data-card-title="">
@@ -1182,7 +1183,7 @@ function Item({
                 type="button"
                 className={`${BUTTON} mt-1`}
                 disabled={busy || locking}
-                title={locking ? LOCKED_PROPOSAL_TITLE : undefined}
+                title={lockTitle ?? undefined}
                 onClick={stopRow(() => {
                   // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义就是不替他猜。
                   const picked = applyAtOccurrence(item, work, occurrence.index);
@@ -1287,7 +1288,7 @@ function Item({
               type="button"
               className={CARD_BUTTON}
               disabled={busy || locking}
-              title={locking ? LOCKED_PROPOSAL_TITLE : undefined}
+              title={lockTitle ?? undefined}
               onClick={stopRow(() => decideCard(actions.cardHands, item, together))}
             >
               连同它依赖的那几条一起采纳
@@ -1844,11 +1845,11 @@ function deckFacts(
   work: WorkText,
   actions: ItemActions,
   place: ItemPlace | undefined,
-): { adopt: CardDecision | null; undoable: boolean; unsaved: boolean; targetLocked: boolean } {
+): { adopt: CardDecision | null; undoable: boolean; unsaved: boolean; targetLocked: boolean; lockedTitle: string | null } {
   if (!awaitsDecision(item.status)) {
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
-    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions), unsaved: false, targetLocked: false };
+    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions), unsaved: false, targetLocked: false, lockedTitle: null };
   }
   const verdict = assess(item, work);
   const adopt: CardDecision | null =
@@ -1863,26 +1864,31 @@ function deckFacts(
     锁定（作者 10-21）：它动到的东西锁着——此刻没有可应用的（`adopt: null`，替 AI 按「应用」的那只手就落空、报 `CANNOT_ADOPT`），胶囊照 `targetLocked`
     摆一颗灰的、说为什么，同卡上那颗。排在「字还没存上」前面：存上了也应用不了，说锁那一句。
   */
-  if (lockOfItem(item, work) !== null) return { adopt: null, undoable: false, unsaved: false, targetLocked: adopt !== null };
-  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null, targetLocked: false };
-  return { adopt, undoable: false, unsaved: false, targetLocked: false };
+  const lockTitle = lockOfItem(item, work);
+  if (lockTitle !== null) return { adopt: null, undoable: false, unsaved: false, targetLocked: adopt !== null, lockedTitle: lockTitle };
+  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null, targetLocked: false, lockedTitle: null };
+  return { adopt, undoable: false, unsaved: false, targetLocked: false, lockedTitle: null };
 }
 
 /**
- * 锁定（作者 10-21）：这一条动到的东西此刻锁着吗——锁着回那一样和后端会说的那一句，没锁回 `null`。认「动到哪几样」用后端同一张表（`itemLock`，
- * `lockTouches.ts`，和 `PROPOSAL_TOUCHES` 对拍）：正文改动碰到锁着节拍那一截才算，只锁了别的节拍不算。`work.lockState` 缺（夹具）或是 `null`
- * （书里一把锁都没有）就是没锁。
+ * 锁定（作者 10-21）：这一条此刻能不能应用——不能就回「应用」上悬停那一句，能回 `null`。**两样锁一处判**（卡上、胶囊上、「一次同意」、
+ * 「应用选中的 N 条」、替 AI 按的那只手、采纳那一道口子都走这里，不另写一份）：
+ * - 它动到的东西锁着（「已锁定，解锁后才能应用」）：认「动到哪几样」用后端同一张表（`itemLock`，`lockTouches.ts`，和 `PROPOSAL_TOUCHES` 对拍）；
+ *   正文改动碰到锁着节拍那一截才算，只锁了别的节拍不算。`work.lockState` 缺（夹具）或是 `null`（书里一把锁都没有）就是没锁。排在前面：全局锁定
+ *   关掉它照样应用不了，说这一句。
+ * - 全局锁定（只读模式）开着（「全局锁定中，关掉才能应用」，作者 10-21）：每一条都是。
  */
-function lockOfItem(item: ChangeItemView, work: WorkText) {
+function lockOfItem(item: ChangeItemView, work: WorkText): string | null {
   const state = work.lockState ?? null;
-  if (state === null) return null;
-  return itemLock(state, { kind: item.kind, target: item.target, payload: item.payload });
+  if (state !== null && itemLock(state, { kind: item.kind, target: item.target, payload: item.payload }) !== null) return LOCKED_PROPOSAL_TITLE;
+  if (work.globalLock === true) return GLOBAL_LOCK_PROPOSAL_TITLE;
+  return null;
 }
 
-/** 卡标题旁那颗小锁（作者 10-21「锁定」）：它动到的东西锁着，「应用」按不下去。 */
-function LockedMark() {
+/** 卡标题旁那颗小锁（作者 10-21「锁定」）：它动到的东西锁着、或者全局锁定开着，「应用」按不下去；悬停说的同「应用」上那一句。 */
+function LockedMark({ title }: { title: string }) {
   return (
-    <span data-card-locked="" title={LOCKED_PROPOSAL_TITLE} className="ml-1 inline-flex align-[-1px] text-[11px] text-[#81766d]">
+    <span data-card-locked="" title={title} className="ml-1 inline-flex align-[-1px] text-[11px] text-[#81766d]">
       <Glyph name="lock" />
       <span className="sr-only">已锁定</span>
     </span>
@@ -1949,6 +1955,7 @@ function LiveDeckSlot({
   undoable,
   unsaved,
   targetLocked,
+  lockedTitle,
 }: {
   item: ChangeItemView;
   actions: ItemActions;
@@ -1959,6 +1966,8 @@ function LiveDeckSlot({
   unsaved: boolean;
   /** 见 `LiveDeckHandle.targetLocked`。 */
   targetLocked: boolean;
+  /** 见 `LiveDeckHandle.lockedTitle`。 */
+  lockedTitle: string | null;
 }) {
   const register = actions.liveDeck;
   /*
@@ -1991,6 +2000,7 @@ function LiveDeckSlot({
           },
     unsaved,
     targetLocked,
+    lockedTitle,
     reject: pending ? () => decideCard(actions.hands, item, { kind: "reject" }) : null,
     revise:
       pending && actions.hands.revise !== null
@@ -3008,9 +3018,10 @@ export function ChangeListPanel({
       按的那只手也拿不到入口（`deckFacts` 给 `adopt: null`）；这一道是兜底——「一次同意」「连同……一起采纳」逐条走到它、锁是刚点上的那一拍，
       都停在这里。对着最新那一份作品问（锁可能是按下去之后才点上的）。
     */
-    if (lockOfItem(item, latest.current.work) !== null) {
-      setRefused((prev) => ({ ...prev, [item.id]: `${LOCKED_PROPOSAL_TITLE}。` }));
-      landed.current?.(false, LOCKED_PROPOSAL_TITLE);
+    const lockTitle = lockOfItem(item, latest.current.work);
+    if (lockTitle !== null) {
+      setRefused((prev) => ({ ...prev, [item.id]: `${lockTitle}。` }));
+      landed.current?.(false, lockTitle);
       landed.current = null;
       return;
     }

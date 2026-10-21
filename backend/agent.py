@@ -133,6 +133,7 @@ from .collab import (
     clear_round_running,
     load_history,
     mark_round_running,
+    read_global_lock,
     responded_models,
     responded_view,
     round_token_usage,
@@ -174,6 +175,24 @@ READ_BUDGET_TOOLS: frozenset[str] = frozenset({
     "find_style_examples",
 })
 
+# 全局锁定（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」；最早是转来的使用意见第 6 条「审稿模式：这一轮
+# 只给读工具、不给 `propose_*`」）。整本书一个开关，存在书里（`collab.read_global_lock`），开着时每一轮都只给锁着也给的工具：登记时带这一格
+# （`_register_tools`），`_global_lock_tools` 只放行带着它的——**没带的一律不给**：新加一个工具忘了标，锁着时它不出现，不是悄悄混进去。带它的是
+# 不改书、不记提议的那几个：读的十五个（`READ_BUDGET_TOOLS`），加 `offer_directions`（只给作者几个方向选，不写正文、不进清单，是意见）。会改书、
+# 记提议的（`propose_*`、`decide_proposals`——它让前端去采纳）都不带。靠工具清单，不只靠开场那一句：模型就算想提议也没有那个工具可调；清单哪天
+# 漏了一个，`locks.check_proposal`（`change_set.append_item` 记每一条之前）再挡一道。
+GLOBAL_LOCK_OK_KEY = "global_lock_ok"
+GLOBAL_LOCK_OK: dict[str, Any] = {GLOBAL_LOCK_OK_KEY: True}
+# 全局锁定开着的那一轮，开场那一句（这一轮的那一段里）。
+GLOBAL_LOCK_LINE = "全局锁定中：这本书只读，只给意见，不要提议任何修改。"
+
+
+async def _global_lock_tools(ctx: Any, tool_defs: list[Any]) -> list[Any]:
+    """每一步交给模型的工具清单：全局锁定开着（`AgentDeps.global_lock`）时只留登记时带 `GLOBAL_LOCK_OK` 的；关着原样不动。"""
+    if not getattr(ctx.deps, "global_lock", False):
+        return tool_defs
+    return [one for one in tool_defs if (one.metadata or {}).get(GLOBAL_LOCK_OK_KEY) is True]
+
 
 def read_budget_note(chars: int) -> str:
     """那一句。N 是万字、一位小数、四舍五入（52,345 → 5.2，52,500 → 5.3），整数不带「.0」（50,000 → 5）。"""
@@ -195,6 +214,9 @@ class AgentDeps:
     # 这一轮是不是从界面上发的（`forwardedProps.canDecide`，CONTROL 10-11）：只有界面那一头会照 `decide_proposals` 去采纳，curl、夹具
     # 直接打的一轮没人执行，采纳当场回「没采纳」，不白等。
     can_decide: bool = False
+    # 全局锁定（作者 10-21「全局锁定（只读模式）」，书里那一格 `collab.read_global_lock`，这一轮开跑时读）：只给模型锁着也给的那几个工具
+    # （`_global_lock_tools`）。
+    global_lock: bool = False
     # 这一轮读工具交回给模型的字数（`_count_read`，`READ_BUDGET_CHARS`）。
     read_chars: int = 0
     # 这一轮收尾那一下（`close`）之后才落定的工具调用怎么记（`record_late`），见 `close` 上那一段。
@@ -375,9 +397,12 @@ def _get_agent() -> Any:
     global _agent
     if _agent is None:
         from pydantic_ai import Agent, RunContext
+        from pydantic_ai.capabilities import PrepareTools
         globals()["RunContext"] = RunContext
         # 只设工具那一类（`TOOL_RETRIES`）；输出校验那一类照旧（这里输出是纯文字，没有校验器）。
-        _agent = Agent(defer_model_check=True, deps_type=AgentDeps, retries={"tools": TOOL_RETRIES}, system_prompt=(SYSTEM_OVERVIEW, (
+        # 全局锁定开着时的工具清单在这里筛（`_global_lock_tools`，每一步交给模型之前），登记那一处一个不少。
+        _agent = Agent(defer_model_check=True, deps_type=AgentDeps, retries={"tools": TOOL_RETRIES},
+                       capabilities=[PrepareTools(_global_lock_tools)], system_prompt=(SYSTEM_OVERVIEW, (
             "你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
@@ -409,22 +434,23 @@ def _register_tools(target: Any) -> None:
     `prd.md` §3 按名字写死的摘要句式表。默认值是函数名 `*_tool`，与前两者一比就差
     一个后缀，界面上每次调用都会掉进「未登记的工具」分支、后半句全空。
     """
-    target.tool(offer_directions_tool, name="offer_directions")
-    target.tool(search_manuscript_tool, name="search_manuscript")
-    target.tool(list_chapters_tool, name="list_chapters")
-    target.tool(list_story_lines_tool, name="list_story_lines")
-    target.tool(list_card_categories_tool, name="list_card_categories")
-    target.tool(read_timeline_tool, name="read_timeline")
-    target.tool(read_chapter_tool, name="read_chapter")
-    target.tool(read_card_tool, name="read_card")
-    target.tool(read_plan_node_tool, name="read_plan_node")
-    target.tool(read_material_tool, name="read_material")
-    target.tool(read_note_tool, name="read_note")
-    target.tool(read_context_list_tool, name="read_context_list")
-    target.tool(read_writing_rules_tool, name="read_writing_rules")
-    target.tool(read_skill_tool, name="read_skill")
-    target.tool(check_draft_tool, name="check_draft")
-    target.tool(find_style_examples_tool, name="find_style_examples")
+    # 全局锁定开着时也给的就是下面这十六个（`GLOBAL_LOCK_OK`）：不改书、不记提议。下面那一段 sequential 的（写清单的）都不带。
+    target.tool(offer_directions_tool, name="offer_directions", metadata=GLOBAL_LOCK_OK)
+    target.tool(search_manuscript_tool, name="search_manuscript", metadata=GLOBAL_LOCK_OK)
+    target.tool(list_chapters_tool, name="list_chapters", metadata=GLOBAL_LOCK_OK)
+    target.tool(list_story_lines_tool, name="list_story_lines", metadata=GLOBAL_LOCK_OK)
+    target.tool(list_card_categories_tool, name="list_card_categories", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_timeline_tool, name="read_timeline", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_chapter_tool, name="read_chapter", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_card_tool, name="read_card", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_plan_node_tool, name="read_plan_node", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_material_tool, name="read_material", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_note_tool, name="read_note", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_context_list_tool, name="read_context_list", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_writing_rules_tool, name="read_writing_rules", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_skill_tool, name="read_skill", metadata=GLOBAL_LOCK_OK)
+    target.tool(check_draft_tool, name="check_draft", metadata=GLOBAL_LOCK_OK)
+    target.tool(find_style_examples_tool, name="find_style_examples", metadata=GLOBAL_LOCK_OK)
     # 写清单的 propose_* 各自单独、按回复里的先后跑（作者 09-27：live 队列「为什么不按照输出的顺序显示」）。
     # 清单序号是拿 append_item 写锁的先后，并发执行时就成了抢锁顺序。pydantic-ai 的 sequential 工具是
     # 一道栅栏：前面的跑完它才开始、它跑完后面的才开始；相邻的只读工具照样并行。
@@ -3122,6 +3148,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     include_recap = isinstance(forwarded_props, dict) and forwarded_props.get("includeRecap") is True
     # 只认 JSON 的 true（同 `includeRecap`）：界面发的一律带；不带的（curl、夹具直接打）`decide_proposals` 采纳当场回「没采纳」。
     can_decide = isinstance(forwarded_props, dict) and forwarded_props.get("canDecide") is True
+    # 全局锁定（作者 10-21）：照书里那一格（`collab.global_lock`），不靠前端每一轮带。这一轮开跑这一刻读：跑到一半作者关掉，这一轮照旧只读。
+    global_lock = read_global_lock(package)
     try:
         chosen_direction_id = _chosen_direction_id(payload)
         derived_item_id = validate_derived_from_item(
@@ -3152,7 +3180,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
-        summary_generator=_summary_generator(model), can_decide=can_decide,
+        summary_generator=_summary_generator(model), can_decide=can_decide, global_lock=global_lock,
     )
     history = load_history(package, thread_id)
     focus_line = _focus_line(focus, work)
@@ -3186,6 +3214,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         focus_line,
         # 锁定（作者 10-21）：书里有锁才说这一句（读工具给锁着的那几样标「定版」）；没锁的书开场一个字都不变。
         lock_line(work),
+        # 全局锁定开着才有这一句（工具清单那一头同时只给不改书的那几个，`_global_lock_tools`）。在这一段里、不在固定段里：关掉之后的下一轮
+        # 开头照旧逐字一样，缓存前缀不作废。
+        GLOBAL_LOCK_LINE if global_lock else None,
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
         # 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）：正文整段附上，**在这一段里、不在固定段里**——固定段（「可用技能」）

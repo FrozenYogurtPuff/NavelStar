@@ -26,6 +26,8 @@ export type ChatSeen = {
   closed: boolean;
   /** 这一次请求里带回来的工具结果（`role: "tool"` 那几条）：后端回给模型的原文（作者 10-21「锁定」：AI 收到的是不是那一句）。 */
   toolResults: { toolCallId: string; content: string }[];
+  /** 这一次请求交给模型的工具名（`tools[].function.name`，按原样先后）：「只审不改」那一轮手上有没有会改书的工具（作者 10-21 转来的使用意见第 6 条）。 */
+  tools: string[];
 };
 
 /** `fail` 的回法：一块都没有的流，或者一个状态码加一份 JSON。 */
@@ -121,7 +123,10 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
         toolCallId: String(message.tool_call_id ?? ""),
         content: typeof message.content === "string" ? message.content : JSON.stringify(message.content),
       }));
-    const one: ChatSeen = { model: body.model, effort: body.reasoning_effort ?? null, at: Date.now(), closed: false, toolResults };
+    const tools = (body.tools ?? [])
+      .map((tool) => (tool as { function?: { name?: unknown } }).function?.name)
+      .filter((name): name is string => typeof name === "string");
+    const one: ChatSeen = { model: body.model, effort: body.reasoning_effort ?? null, at: Date.now(), closed: false, toolResults, tools };
     seen.push(one);
     request.on("close", () => {
       if (!response.writableEnded) one.closed = true;

@@ -731,8 +731,20 @@ def has_locks(package_path: str | Path) -> bool:
         return bool(read_lock_rows(conn))
 
 
+# 全局锁定（作者 10-21「全局锁定（只读模式）」）开着时，AI 想记任何一条提议回的那一句，同锁着的那一句一个形状。
+GLOBAL_LOCK_MESSAGE = "全局锁定中：整本书已经由作者锁定（只读），只能读，不能改；别再对它提议。"
+
+
 def check_proposal(package_path: str | Path, kind: str, target: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
-    """记一条 AI 提议之前（`change_set.append_item`）：动到锁着的就抛 `LockedTarget`。书里一把锁都没有的，不读作品，直接放行。"""
+    """记一条 AI 提议之前（`change_set.append_item`）：动到锁着的就抛 `LockedTarget`。书里一把锁都没有的，不读作品，直接放行。
+
+    全局锁定开着（`collab.read_global_lock`）时，什么都不放行——那一轮本来就只给了读工具（`agent._global_lock_tools`），这一道是兜底：工具清单
+    哪天漏了一个写入工具，提议照样记不进来。
+    """
+    from .collab import read_global_lock
+
+    if read_global_lock(package_path):
+        raise LockedTarget(GLOBAL_LOCK_MESSAGE)
     if not has_locks(package_path):
         return
     message = proposal_lock_message(load_work(package_path), kind, target, payload)

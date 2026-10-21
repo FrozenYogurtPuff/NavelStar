@@ -155,6 +155,15 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         -- `first_token_ms` 从收到这一轮到模型吐出第一块（字、思考、工具调用），一块都没吐是 NULL。停掉、出错的轮照样记到停下那一刻。
         -- `run_id` 是这一轮请求里前端带的 AG-UI runId（`round.id` 是后端自己起的，前端不知道）：本次会话里刚回完的那一轮，前端按它来要这一份。
         -- 同 round_forced_skill：只加一张表、不升版本号；这一张出现之前的旧轮没有这一行。
+        -- 全局锁定（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书、所有对话一个开关。至多一行
+        -- （id = 1），`enabled` 是 0 / 1；没有这一行 = 关着。存在书里（不在浏览器本地：包版的端口会变，localStorage 会丢）。放协作库：同
+        -- round_forced_skill，只加一张表、不升版本号，旧版本程序不认它也照样读得动这本书；作品库那边加表就要升版本、带迁移。和作品库的
+        -- `content_lock` 无关：开关一个字不动它（`read_global_lock` 是另一道「或」）。
+        CREATE TABLE IF NOT EXISTS global_lock (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          enabled INTEGER NOT NULL,
+          updated_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS round_usage (
           round_id TEXT PRIMARY KEY REFERENCES round(id),
           run_id TEXT,
@@ -616,6 +625,26 @@ def _restore_user_prompt(messages: list[Any], user_message: str, opening: str | 
         conversation_id=getattr(first, "conversation_id", None),
     )
     return [request, *messages]
+
+
+def read_global_lock(package: str | Path) -> bool:
+    """这本书的全局锁定开着没有（`global_lock` 那一行）。这本书还没有协作库（一轮没聊过、开关也没开过）就是关着——**读不建库**。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return False
+    with closed_after(_connect(package)) as conn:
+        row = conn.execute("SELECT enabled FROM global_lock WHERE id = 1").fetchone()
+    return row is not None and bool(row["enabled"])
+
+
+def set_global_lock(package: str | Path, on: bool) -> None:
+    """开 / 关这本书的全局锁定。只写 `global_lock` 那一行，别的一样不碰（作品库的 `content_lock`、清单、对话都不动）。"""
+    with closed_after(_connect(package)) as conn:
+        conn.execute(
+            "INSERT INTO global_lock(id, enabled, updated_at) VALUES (1, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
+            (1 if on else 0, _now()),
+        )
+        conn.commit()
 
 
 def thread_opening(package: str | Path, thread_id: str) -> tuple[bool, str | None]:

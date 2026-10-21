@@ -308,6 +308,9 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/work"): ("RevisionResponse", {"revision"}),
         # 锁定（作者 10-21）：点一下，回新的 revision 和这一下之后的显式锁（同 GET /work 的 locks）。
         ("post", "/locks/toggle"): ("LockToggleResponse", {"revision", "locks"}),
+        # 全局锁定（作者 10-21「全局锁定（只读模式）」）：开着没有；开 / 关之后回开着没有和作品此刻的 revision。
+        ("get", "/global-lock"): ("GlobalLockState", {"on"}),
+        ("put", "/global-lock"): ("GlobalLockResponse", {"on", "revision"}),
         ("post", "/materials"): ("RevisionResponse", {"revision"}),
             ("post", "/writing-rules"): ("RevisionResponse", {"revision"}),
             ("patch", "/writing-rules/{rule_id}"): ("RevisionResponse", {"revision"}),

@@ -206,6 +206,11 @@ export type WorkText = {
    */
   lockState?: LockState | null;
   /**
+   * 全局锁定（只读模式）开着没有（作者 10-21，整本书一个开关，`session.globalLock`）。开着时每一条待处理的「应用」都灰（`ChangeListPanel` 的
+   * `lockOfItem`，同锁那一套）。**可缺**：别处早先写下的夹具没有它，就是关着。接线层（`workTextOf`）总给。
+   */
+  globalLock?: boolean;
+  /**
    * 拆 / 合那几类要的**整份书稿**：现算「这一章现在是什么结构」（`manuscriptStructure.ts` 的
    * `chapterStructureNow` / `beatStructureNow`），拿去和提议里的 `base` 逐字比。章的正文同样是屏幕上那一份。
    *

@@ -270,7 +270,8 @@ def seed() -> dict[str, Any]:
 
 def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: str,
                       context_text: str = "", focus: dict[str, Any] | None = None,
-                      derived_from_item_id: str | None = None, now_time_id: str | None = "t1") -> tuple[int, str]:
+                      derived_from_item_id: str | None = None, now_time_id: str | None = "t1",
+                      forwarded: dict[str, Any] | None = None) -> tuple[int, str]:
     """Drive one AG-UI round through the production dispatch path and return the stream.
 
     Keep the receive callable alive after the body; disconnect truncates the stream.
@@ -282,6 +283,8 @@ def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: 
     forwarded_props = {"contextText": context_text}
     if derived_from_item_id is not None:
         forwarded_props["derivedFromItemId"] = derived_from_item_id
+    # 别的 forwardedProps 格子（「只审不改」的 `reviewOnly` 之类）原样并进去。
+    forwarded_props.update(forwarded or {})
     body = json.dumps({
         "threadId": thread_id, "runId": run_id,
         "messages": [{"id": "msg", "role": "user", "content": user_message}],

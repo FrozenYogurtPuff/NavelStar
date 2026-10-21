@@ -143,6 +143,11 @@ export type LiveDeckHandle = {
    * 胶囊上那颗「应用」照样摆着、灰掉说「已锁定，解锁后才能应用」，同 `unsaved`。「放弃」照常。
    */
   targetLocked: boolean;
+  /**
+   * `targetLocked` 时悬停那一句：动到的东西锁着是「已锁定，解锁后才能应用」，全局锁定开着是「全局锁定中，关掉才能应用」（`ChangeListPanel` 的
+   * `lockOfItem`，一处判）。没锁是 `null`。
+   */
+  lockedTitle: string | null;
   reject: (() => void) | null;
   revise: ((text: string) => void) | null;
   undo: (() => void) | null;

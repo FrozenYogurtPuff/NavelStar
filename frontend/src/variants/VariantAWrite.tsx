@@ -2732,7 +2732,7 @@ function CollabTab({
     一遍。作品是 `workTextOf`，和卡上判定用的是同一份。
   */
   const sameSpotWork = useMemo<WorkText>(
-    () => workTextOf(session.planWork, session.drafts),
+    () => workTextOf(session.planWork, session.drafts, session.globalLock),
     [session.planWork, session.drafts],
   );
   /** 全书待处理里哪几条判成「失败」（历史红点不替它们亮）。跟着作品变才重算。 */
@@ -2820,6 +2820,9 @@ function CollabTab({
       live={
       <CollabThread
         threadId={threadId}
+        // 全局锁定（作者 10-21「全局锁定（只读模式）」）：底栏那颗开关，整本书一个，存在书里（会话那一格）。
+        globalLock={session.globalLock}
+        onGlobalLock={session.setGlobalLock}
         /* 看目录或只读那一条时，正在说的那一条藏着（`CollabPane`），导航条也不挂（D18）。 */
         transcriptHidden={view.kind !== "live"}
         onConversationState={handleConversationState}
@@ -3157,7 +3160,7 @@ type ChangeListTabProps = {
  *
  * `drafts` 优先于已存的正文：判定比的是**作者眼前**那一份。
  */
-export function workTextOf(planWork: Work, drafts: Record<string, string>): WorkText {
+export function workTextOf(planWork: Work, drafts: Record<string, string>, globalLock = false): WorkText {
     const chapters: Record<string, string> = {};
     planWork.chapters.forEach((item) => {
       chapters[item.id] = drafts[item.id] ?? item.text;
@@ -3408,6 +3411,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       conceptRelations,
       // 锁定（作者 10-21）：动到锁着的东西的那几条，「应用」灰掉、替 AI 按的那只手落空（`ChangeListPanel`）。
       lockState: lockStateOf(planWork),
+      // 全局锁定（作者 10-21「全局锁定（只读模式）」）开着：每一条都那样（同一处判，`lockOfItem`）。
+      globalLock,
     };
 }
 
@@ -3513,7 +3518,8 @@ function ChangeListTab({
     clear: session.releasePreview,
   };
 
-  const work = useMemo<WorkText>(() => workTextOf(planWork, drafts), [planWork, drafts]);
+  const globalLock = session.globalLock;
+  const work = useMemo<WorkText>(() => workTextOf(planWork, drafts, globalLock), [planWork, drafts, globalLock]);
 
   // 撤回判定（与采纳记录）要看的整张表（BU-F，`changeList.ts` 的 `UndoWork`）。章正文就是上面那一份——屏幕上的字，
   // 含还没存下去的草稿；其余几张表直接是 `planWork` 上的（章钉的时刻已经合并了作者重新钉过的那一份）。

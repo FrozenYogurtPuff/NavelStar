@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
+import { GLOBAL_LOCK_TITLE } from "../lockView";
 import {
   useComposerSlot,
   useComposerSlotCollapse,
@@ -123,6 +124,12 @@ export type PendingAsk = {
 export type CollabThreadProps = {
   /** `null` 表示还没有落在任何一章上——没有焦点就没有脉络。 */
   focus: AgentFocus | null;
+  /**
+   * 全局锁定（只读模式）开着没有（作者 10-21）：整本书一个开关，存在书里，会话那一格（`session.globalLock`）。底栏那颗「全局锁定」照它画；
+   * 不给 `onGlobalLock` 就不摆那一颗。
+   */
+  globalLock?: boolean;
+  onGlobalLock?: (on: boolean) => void;
   /**
    * 这一格跑的是哪一条对话——**由外面给**，不在这里从焦点算。
    *
@@ -511,6 +518,8 @@ function PinnedThread({
   onQuoteDismiss,
   onQuoteReveal,
   threadId,
+  globalLock = false,
+  onGlobalLock,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailureState] = useState<ChatFailure | null>(null);
   /**
@@ -1403,6 +1412,9 @@ function PinnedThread({
   const composerProps = {
     text: draft,
     onTextChange: setDraft,
+    // 全局锁定（作者 10-21「全局锁定（只读模式）」）：整本书一个开关，外面给（会话那一格，存在书里），底栏那颗开关读它、改它。
+    globalLock,
+    onGlobalLock,
     waiting,
     deciding,
     notice: unsavedNotice,
@@ -1751,6 +1763,8 @@ function Composer({
   disabledReason = null,
   onOpenSettings,
   label = COMPOSER_LABEL,
+  globalLock = false,
+  onGlobalLock,
 }: {
   /** 框里的字。由 `CollabThread` 拿着——没发出去的那句话也要能落回框里（见那边的 `draft`）。 */
   text: string;
@@ -1797,6 +1811,10 @@ function Composer({
   onOpenSettings?: () => void;
   /** 框上那句话（可访问名，占位字后面多一个「…」）。缺省是「对这一章说点什么」。 */
   label?: string;
+  /** 全局锁定开着没有（见 `CollabThreadProps.globalLock`）。 */
+  globalLock?: boolean;
+  /** 按那颗开关。不给就不摆。 */
+  onGlobalLock?: (on: boolean) => void;
 }) {
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
@@ -2039,6 +2057,30 @@ function Composer({
           在这个白盒子的左上角，和输入框排在同一行的最前面。这一排从此只剩右边那三样。
         */}
         <AgentPicker variant="inline" />
+        {/*
+          全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书、所有对话一个开关，
+          存在书里（`session.globalLock`，`PUT /global-lock`）。开着时 AI 只读、只给意见——后端每一轮只给模型不改书的那几个工具（`backend/agent.py`
+          的 `_global_lock_tools`），记提议那一道也挡（`locks.check_proposal`）；已有提议的「应用」都灰（`ChangeListPanel` 的 `lockOfItem`）。各条锁
+          照常显示、照常能点，作者自己照样能改。摆在模型、思考那两格和发送键之间（整条靠右）：左下角留给以后的「自动模式」（CONTROL 10-21）。开着时
+          那一颗上色、锁合上（`drawnGlyphs` 的 `lock`），不用点开就看得出这本书锁着。
+        */}
+        {onGlobalLock !== undefined && (
+          <button
+            type="button"
+            aria-pressed={globalLock}
+            title={GLOBAL_LOCK_TITLE}
+            data-global-lock={globalLock ? "on" : "off"}
+            onClick={() => onGlobalLock(!globalLock)}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition ${
+              globalLock
+                ? "bg-[#fbecd0] font-medium text-[#7a4f0e] ring-1 ring-[#e3c58c] hover:bg-[#f7e2bb]"
+                : "text-[#8d8277] hover:bg-[#f2ede5] hover:text-[#5c554e]"
+            }`}
+          >
+            <Glyph name={globalLock ? "lock" : "lockOpen"} className="text-[12px]" />
+            全局锁定
+          </button>
+        )}
         {running && !waiting && onStop !== undefined ? (
           /*
             **一轮在跑时，这一颗是「停止回复」**（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：

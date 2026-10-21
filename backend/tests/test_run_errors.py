@@ -165,7 +165,7 @@ class _Registry:
     def __init__(self) -> None:
         self.tools: dict[str, bool] = {}
 
-    def tool(self, function: Any, *, name: str, sequential: bool = False) -> None:
+    def tool(self, function: Any, *, name: str, sequential: bool = False, **_: Any) -> None:
         self.tools[name] = sequential
 
 

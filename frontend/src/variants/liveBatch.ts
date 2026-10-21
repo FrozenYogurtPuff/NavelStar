@@ -45,12 +45,17 @@ export function batchStopNote({
 }
 
 /**
- * 要一次采纳的那几条里，有没有一条动到锁着的东西（作者 10-21「锁定」；登记表里那一条的 `targetLocked`）。胶囊上 ✓✓「一次同意到这一条」和多选
- * 「应用选中的 N 条」**共用这一句**：有就整颗灰掉、悬停「已锁定，解锁后才能应用」——作者点之前就该知道点不下去（CONTROL 10-21：~~前几条照写、
- * 停在锁着那一条~~）。逐条走到锁着那一条时 `adopt()` 那道兜底照旧在，这一句管的是按钮按不按得下去。
+ * 要一次采纳的那几条里，有没有一条此刻应用不了（作者 10-21「锁定」；登记表里那一条的 `targetLocked`）——有就回它「应用」上悬停那一句（动到的东西
+ * 锁着是「已锁定，解锁后才能应用」，全局锁定开着是「全局锁定中，关掉才能应用」，`lockedTitle`），没有回 `null`。胶囊上 ✓✓「一次同意到这一条」和
+ * 多选「应用选中的 N 条」**共用这一句**：有就整颗灰掉、悬停那一句——作者点之前就该知道点不下去（CONTROL 10-21：~~前几条照写、停在锁着那一条~~）。
+ * 逐条走到锁着那一条时 `adopt()` 那道兜底照旧在，这一句管的是按钮按不按得下去。
  */
-export function anyTargetLocked(liveDeckFor: (itemId: string) => LiveDeckHandle | null, itemIds: readonly string[]): boolean {
-  return itemIds.some((itemId) => liveDeckFor(itemId)?.targetLocked === true);
+export function lockedTitleAmong(liveDeckFor: (itemId: string) => LiveDeckHandle | null, itemIds: readonly string[]): string | null {
+  for (const itemId of itemIds) {
+    const deck = liveDeckFor(itemId);
+    if (deck?.targetLocked === true) return deck.lockedTitle;
+  }
+  return null;
 }
 
 /**

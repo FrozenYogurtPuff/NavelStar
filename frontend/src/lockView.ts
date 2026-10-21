@@ -21,6 +21,16 @@ export type LockLook = "none" | "own" | "inherited" | "partial";
 /** 待处理的提议动到锁着的东西：卡上、胶囊上「应用」「一次同意」灰掉时悬停的那一句（单子原话），卡上那颗小锁也说它。 */
 export const LOCKED_PROPOSAL_TITLE = "已锁定，解锁后才能应用";
 
+/**
+ * 全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书一个开关，存在书里。
+ * 开着时待处理的提议「应用」「一次同意」「应用选中的 N 条」都灰，悬停这一句（同 `LOCKED_PROPOSAL_TITLE` 那一套，`ChangeListPanel` 的
+ * `lockOfItem` 一处判）。
+ */
+export const GLOBAL_LOCK_PROPOSAL_TITLE = "全局锁定中，关掉才能应用";
+
+/** 底栏那颗「全局锁定」开关上悬停那一句（单子原话）。 */
+export const GLOBAL_LOCK_TITLE = "开着时 AI 只读、只给意见，不改这本书；你自己照样能改";
+
 export type LockView = {
   look: LockLook;
   /** `aria-pressed`：此刻锁着（自己的或继承来的）。 */
