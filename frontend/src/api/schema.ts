@@ -571,6 +571,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}/auto-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Auto Step */
+        post: operations["post_auto_step_agent_threads__thread_id__auto_step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/threads/{thread_id}/rounds/{round_id}": {
         parameters: {
             query?: never;
@@ -2078,6 +2095,27 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AgentAutoStep
+         * @description 读对话时挂在一轮后面的替身那一步（`collab.auto_step`）：成了的 `next` 有值、`error` 是 `null`；出错的反过来。
+         */
+        AgentAutoStep: {
+            /** Runid */
+            runId: string;
+            /** Step */
+            step: number;
+            /** Goal */
+            goal: string;
+            /** Decisions */
+            decisions: components["schemas"]["AutoStepDecision"][];
+            /** Dropped */
+            dropped: components["schemas"]["AutoStepDropped"][];
+            /** Next */
+            next: (components["schemas"]["AutoStepSay"] | components["schemas"]["AutoStepStop"]) | null;
+            error: components["schemas"]["AutoStepError"] | null;
+            /** Createdat */
+            createdAt: string;
+        };
+        /**
          * AgentForcedSkill
          * @description 这一轮作者在「上下文」里点名直接带上的一项技能（作者 10-10）。
          */
@@ -2126,6 +2164,19 @@ export interface components {
             ended: ("stopped" | "failed") | null;
             usage: components["schemas"]["AgentRoundUsage"] | null;
             model: components["schemas"]["AgentRoundModel"] | null;
+            auto: components["schemas"]["AgentRoundAuto"] | null;
+            /** Autosteps */
+            autoSteps: components["schemas"]["AgentAutoStep"][];
+        };
+        /**
+         * AgentRoundAuto
+         * @description 这一轮是自动模式替作者发的（`forwardedProps.auto`，作者 10-21）：第几次自动跑（`runId`，前端起的）的第几步（从 1 起）。
+         */
+        AgentRoundAuto: {
+            /** Runid */
+            runId: string;
+            /** Step */
+            step: number;
         };
         /**
          * AgentRoundMeta
@@ -2311,6 +2362,121 @@ export interface components {
             body: string;
             /** Evidence */
             evidence: string;
+        };
+        /**
+         * AutoStepBody
+         * @description 替作者走下一步（自动模式，作者 10-21）：目标、这一次自动跑的 id、这一步是第几步（从 1 起）、最多几步（`null` 不限）、开跑那一刻选择器上的
+         *     模型（同 `forwardedProps.agentChoice`，`null` / 不带读设置）。后端只收这几样，对话里说过什么、还待处理什么，自己从协作记录里读。
+         */
+        AutoStepBody: {
+            /** Goal */
+            goal: string;
+            /** Runid */
+            runId: string;
+            /** Step */
+            step: number;
+            /** Maxsteps */
+            maxSteps?: number | null;
+            /** Agentchoice */
+            agentChoice?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * AutoStepDecision
+         * @description 替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。
+         */
+        AutoStepDecision: {
+            /** Itemid */
+            itemId: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "adopt" | "reject";
+        };
+        /**
+         * AutoStepDropped
+         * @description 替身拍了、后端滤掉的一条：不在这条对话的待处理清单里、锁着、拍板不认识、拍了两次。`why` 是给人看的一句。
+         */
+        AutoStepDropped: {
+            /** Itemid */
+            itemId: string;
+            /** Why */
+            why: string;
+        };
+        /**
+         * AutoStepError
+         * @description 替身那一次调用出错：`code` / `message` 同「出错说人话」那几类（`run_errors`，认不出的两格都是 `null`），`detail` 是打过码的原文。
+         */
+        AutoStepError: {
+            /** Code */
+            code: string | null;
+            /** Message */
+            message: string | null;
+            /** Detail */
+            detail: string;
+        };
+        /**
+         * AutoStepFailure
+         * @description 替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`。不重试，前端停下、把这一句摆出来。
+         */
+        AutoStepFailure: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "auto_step_failed";
+            /** Code */
+            code: string | null;
+            /** Message */
+            message: string | null;
+            /** Detail */
+            detail: string;
+        };
+        /**
+         * AutoStepResponse
+         * @description `POST /agent/threads/{thread_id}/auto-step` 的回包：替身这一步拍板了什么、滤掉了什么、下一步。
+         */
+        AutoStepResponse: {
+            /** Runid */
+            runId: string;
+            /** Step */
+            step: number;
+            /** Decisions */
+            decisions: components["schemas"]["AutoStepDecision"][];
+            /** Dropped */
+            dropped: components["schemas"]["AutoStepDropped"][];
+            /** Next */
+            next: components["schemas"]["AutoStepSay"] | components["schemas"]["AutoStepStop"];
+        };
+        /**
+         * AutoStepSay
+         * @description 接下来作者说这一句：前端照作者发话那样发一轮（带 `forwardedProps.auto`），`chosenDirectionId` 不是 `null` 的照点方向那样带上。
+         */
+        AutoStepSay: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "say";
+            /** Text */
+            text: string;
+            /** Chosendirectionid */
+            chosenDirectionId: string | null;
+        };
+        /**
+         * AutoStepStop
+         * @description 替身说停：做完了、连着没进展、要作者本人拿主意，或者没说话（「替身没说话」）。
+         */
+        AutoStepStop: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "stop";
+            /** Reason */
+            reason: string;
         };
         /** Beat */
         Beat: {
@@ -2788,7 +2954,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-delete";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
             /**
              * Presence
              * @enum {string}
@@ -2815,7 +2981,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-delete";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
             /**
              * Presence
              * @enum {string}
@@ -3302,7 +3468,7 @@ export interface components {
              * @default manual
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto";
             /** Itemids */
             itemIds?: string[] | null;
         };
@@ -3420,7 +3586,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-delete";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
             summary: components["schemas"]["HistorySummary"];
         };
         /** HistoryRename */
@@ -3510,7 +3676,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-delete";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
         };
         /** IndexRebuildResponse */
         IndexRebuildResponse: {
@@ -6120,6 +6286,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_auto_step_agent_threads__thread_id__auto_step_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoStepBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoStepResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoStepFailure"];
                 };
             };
         };

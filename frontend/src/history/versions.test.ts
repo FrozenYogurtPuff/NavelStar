@@ -272,8 +272,8 @@ describe("rowClock / fullClock", () => {
 });
 
 describe("来源小签", () => {
-  it("七种来源各有一个词，和应用里别处对作者说的一致", () => {
-    // 集合先钉住：七种一种不少（`Record<HistorySource, string>` 是编译期那一道，这一句是运行时那一道）。
+  it("八种来源各有一个词，和应用里别处对作者说的一致", () => {
+    // 集合先钉住：八种一种不少（`Record<HistorySource, string>` 是编译期那一道，这一句是运行时那一道）。
     expect(SOURCE_TAG).toEqual({
       manual: "手动",
       session: "自动",
@@ -282,6 +282,7 @@ describe("来源小签", () => {
       "before-restore": "还原前",
       "before-revert": "撤回前",
       "before-delete": "删除前",
+      "before-auto": "自动模式前",
     });
   });
 

@@ -940,6 +940,8 @@ const HISTORY_SOURCES: readonly HistorySource[] = [
   "session",
   // 删一个非空的笔记文件夹之前后端自己打的那一份（2026-09-29）。漏了它，删过一次文件夹之后整张历史列表都读不回来（`every`）。
   "before-delete",
+  // 自动模式开跑之前打的那一份（作者 10-21）。漏了它，自动模式跑过一次之后整张历史列表都读不回来（`every`）。
+  "before-auto",
 ];
 
 function field(value: unknown, key: string): unknown {

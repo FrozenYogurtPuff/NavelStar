@@ -52,6 +52,8 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
   session: "当天第一次改动前",
   // 删一个非空的笔记文件夹之前（2026-09-29）。屏幕上印的是后端那句标签（带着文件夹名，见 `versionTitle`），这一句只在标签空着时兜底。
   "before-delete": "删除文件夹前",
+  // 自动模式开跑之前（作者 10-21）：后端那句标签就是这一句，这里同一句兜底。
+  "before-auto": "自动模式开始前",
 };
 
 /**
@@ -153,6 +155,7 @@ export const SOURCE_TAG: Record<HistorySource, string> = {
   "before-restore": "还原前",
   "before-revert": "撤回前",
   "before-delete": "删除前",
+  "before-auto": "自动模式前",
 };
 
 /**
