@@ -186,8 +186,9 @@ test("替身要采纳一条锁着的（开跑前就锁着，后端那一道）�
 
   await startAuto(page, "把第三章雨夜那一段收紧", "1");
   await expect(endLine(page)).toHaveText("到了最大步数（1 步）", { timeout: 90_000 });
-  await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("1 条锁着，没动");
+  // 书不动排在气泡那一行前面：另一条路写了书、却照样说「锁着」的，红在这一句。
   expect(await chapterText(world, "c3")).toBe(text);
+  await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("1 条锁着，没动");
   await expect(seededCard(page).getByRole("button", { name: "应用", exact: true })).toBeDisabled();
 });
 
@@ -209,9 +210,10 @@ test("替身还在想的时候作者锁上了这一章（前端那一道）：�
   provider.releaseStandIn();
 
   await expect(endLine(page)).toHaveText("到了最大步数（1 步）", { timeout: 90_000 });
-  await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("1 条锁着，没动");
+  // 书不动排在气泡那一行前面：另一条路写了书、却照样说「锁着」的，红在这一句。
   expect(await chapterText(world, "c3")).toBe(text);
   expect(await chapterText(world, "c3")).not.toContain(PROPOSED);
+  await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("1 条锁着，没动");
 });
 
 test("跑着时输入框和「应用」都点不了；跑到一半关掉开关：那一轮停下，不再有下一步，底下「你停下了自动模式」", async ({ page, world, provider }) => {
