@@ -16,6 +16,9 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
  * - `width`（大纲节点标题，作者 10-21「标题先占满第一行」：标题那一格就是字那么宽，第一行剩下的给小标签）：宽也跟着字。认的浏览器里
  *   `field-sizing: content` 本来宽高一起跟着字；不认的停在 `cols` 那 20 个字宽，短标题把小标签挤到下一行，所以先写宽、再按新的宽写高。
  *   最宽一整行，靠那一格自己的 `max-width: 100%` 夹住，再长就折行。
+ * - 网页字体后到（`document.fonts` 派 `loadingdone`）也重写一次：字没变、宽度没变，上面两路都不会写，可同一串字换了字体宽高就变了。
+ *   10-21 Firefox 109 量到：头一次是按后备字体量的（书名号「〔〕」在那里一个字宽，Noto Sans SC 里半个），框比字宽出 16px；反过来就是框比字窄、
+ *   最后几个字折到看不见的第二行。
  */
 export function useFieldSizingFallback(ref: RefObject<HTMLTextAreaElement | null>, value: string, { width = false }: { width?: boolean } = {}): void {
   const seen = useRef<{
@@ -23,7 +26,8 @@ export function useFieldSizingFallback(ref: RefObject<HTMLTextAreaElement | null
     value: string | null;
     active: boolean;
     observer: ResizeObserver | null;
-  }>({ element: null, value: null, active: false, observer: null });
+    unwatchFonts: (() => void) | null;
+  }>({ element: null, value: null, active: false, observer: null, unwatchFonts: null });
 
   // 不带依赖：这一格可能换节点（标题那一格画着 diff 时是别的元素，`ref` 那一个对象不变），每次提交后比一下节点和字。
   useLayoutEffect(() => {
@@ -33,9 +37,14 @@ export function useFieldSizingFallback(ref: RefObject<HTMLTextAreaElement | null
     if (element !== held.element) {
       held.observer?.disconnect();
       held.observer = null;
+      held.unwatchFonts?.();
+      held.unwatchFonts = null;
       held.element = element;
       held.active = element !== null && !sizesToContent(element);
-      if (element !== null && held.active) held.observer = watchWidth(element, width);
+      if (element !== null && held.active) {
+        held.observer = watchWidth(element, width);
+        held.unwatchFonts = watchFonts(element, width);
+      }
     }
     held.value = value;
     if (element !== null && held.active) fitToContent(element, width);
@@ -48,10 +57,21 @@ export function useFieldSizingFallback(ref: RefObject<HTMLTextAreaElement | null
     return () => {
       held.observer?.disconnect();
       held.observer = null;
+      held.unwatchFonts?.();
+      held.unwatchFonts = null;
       held.element = null;
       held.value = null;
     };
   }, []);
+}
+
+/** 网页字体下完（`loadingdone`）重写一次；不认 `document.fonts` 的（jsdom）不挂。交回断开那一手。 */
+function watchFonts(element: HTMLTextAreaElement, fitWidth: boolean): (() => void) | null {
+  const fonts = typeof document === "undefined" ? undefined : (document.fonts as FontFaceSet | undefined);
+  if (fonts === undefined || typeof fonts.addEventListener !== "function") return null;
+  const refit = () => fitToContent(element, fitWidth);
+  fonts.addEventListener("loadingdone", refit);
+  return () => fonts.removeEventListener("loadingdone", refit);
 }
 
 /** 这一格此刻是不是按内容长（`field-sizing: content` 生效着）。 */

@@ -78,7 +78,8 @@ const FULL = (expect: string) => ({
   [FIELDS[3].id]: FIELDS[3].options[0].id,
 });
 
-const MEDIUM = "〔确定〕第三十天夜试：沈砚能不能留在巡夜司";
+// 带半角的数字（作者的标题也这样写「第30天」）：字宽不是整像素，兜底不留光标那 2px 就折行（见 `fieldSizingFallback.ts` 的 `CARET`）。
+const MEDIUM = "〔确定〕第30天夜试：沈砚能不能留在巡夜司";
 const LONG = "〔悬念〕青绫私信是谁送进巡夜司的、火漆印为什么和北衙旧档里那一枚对不上，以及送信的人到底想让沈砚先查哪一头";
 const SHORT = "当众揭穿";
 

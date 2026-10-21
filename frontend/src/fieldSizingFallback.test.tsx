@@ -12,6 +12,8 @@ import { useFieldSizingFallback } from "./fieldSizingFallback";
 let width = 240;
 const CHAR = 12;
 const LINE = 24;
+/** 不折行时一个字量出来多宽（`stubTextWidth`）：平常同 `CHAR`；网页字体后到那一条把它换掉。 */
+let glyph = CHAR;
 
 /** 手动派的 `ResizeObserver`：记着每一个还连着的观察器。 */
 const observers = new Set<{ callback: ResizeObserverCallback; targets: Set<Element> }>();
@@ -45,6 +47,7 @@ function resizeTo(element: Element, next: number) {
 
 beforeEach(() => {
   width = 240;
+  glyph = CHAR;
   observers.clear();
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
   Object.defineProperty(HTMLTextAreaElement.prototype, "clientWidth", { configurable: true, get: () => width });
@@ -62,6 +65,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLTextAreaElement.prototype, "clientWidth");
   Reflect.deleteProperty(HTMLTextAreaElement.prototype, "scrollHeight");
   Reflect.deleteProperty(HTMLTextAreaElement.prototype, "scrollWidth");
+  Reflect.deleteProperty(document, "fonts");
 });
 
 function Title({ value, width = false }: { value: string; width?: boolean }) {
@@ -89,7 +93,7 @@ function stubTextWidth() {
   Object.defineProperty(HTMLTextAreaElement.prototype, "scrollWidth", {
     configurable: true,
     get(this: HTMLTextAreaElement) {
-      return this.style.whiteSpace === "pre" ? this.value.length * CHAR : width;
+      return this.style.whiteSpace === "pre" ? this.value.length * glyph : width;
     },
   });
 }
@@ -124,6 +128,28 @@ describe("field-sizing 的兜底", () => {
     // 不要宽的那一种（默认）：只写高。
     render(<Title value="当众揭穿" />);
     expect(screen.getAllByRole("textbox", { name: "标题" })[1].style.width).toBe("");
+  });
+
+  it("网页字体后到（`document.fonts` 派 `loadingdone`）：字和宽度都没变，照样按新字体重写宽；卸掉之后不再写", () => {
+    /*
+      10-21 Firefox 109 量到：头一次按后备字体量（书名号在那里一个字宽，Noto Sans SC 里半个），框比字宽出 16px；字、宽度都没变，
+      上面两路（字变了、`ResizeObserver`）都不会重写。
+    */
+    const fonts = new EventTarget();
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+    stubTextWidth();
+    const { unmount } = render(<Title value="当众揭穿" width />);
+    expect(field().style.width).toBe(`${4 * CHAR + 2}px`);
+    glyph = 10;
+    act(() => {
+      fonts.dispatchEvent(new Event("loadingdone"));
+    });
+    expect(field().style.width).toBe(`${4 * 10 + 2}px`);
+    const gone = field();
+    unmount();
+    glyph = 14;
+    fonts.dispatchEvent(new Event("loadingdone"));
+    expect(gone.style.width).toBe(`${4 * 10 + 2}px`);
   });
 
   it("宽也跟着字：没排版（`scrollHeight` 为 0，藏着）就一笔都不写", () => {
