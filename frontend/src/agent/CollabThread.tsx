@@ -73,6 +73,7 @@ import {
   type ModelProbe,
   type RunParams,
 } from "./transport";
+import type { RuleScope } from "../ruleScopes";
 import type { ForcedSkill } from "./forcedSkills";
 import type { RoundMeta } from "./roundUsage";
 import { waitingAdoptions } from "./aiDecisions";
@@ -212,6 +213,11 @@ export type CollabThreadProps = {
   contextText: string;
   /** 本轮送不送「前情提要」：清单里那一格勾着没有（T9-b）。 */
   includeRecap: boolean;
+  /**
+   * 本轮开场带全文的那几档写作守则（作者 10-21 使用意见第 8 条）：和 `contextText` 出自同一份清单（`ContextList.ruleScopes`），照它填
+   * `forwardedProps.ruleScopes`。不传 = 整格不带（后端当每一条都带了全文）。
+   */
+  ruleScopes?: readonly RuleScope[];
   /**
    * 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10，`forcedSkills.ts`）。按下发送那一下随这一轮走（`SendOnce.forcedSkillIds`），
    * 「过程」第一步写出来。不传 = 没点名。
@@ -514,6 +520,7 @@ function PinnedThread({
   focus,
   contextText,
   includeRecap,
+  ruleScopes,
   forcedSkills = NO_FORCED_SKILLS,
   onForcedSkillsAccepted,
   nowTimeId,
@@ -671,6 +678,7 @@ function PinnedThread({
     nowTimeId,
     contextText,
     includeRecap,
+    ruleScopes,
     once: NO_SEND_ONCE,
   });
   params.current.threadId = threadId;
@@ -678,6 +686,7 @@ function PinnedThread({
   params.current.nowTimeId = nowTimeId;
   params.current.contextText = contextText;
   params.current.includeRecap = includeRecap;
+  params.current.ruleScopes = ruleScopes;
   /*
     **`once` 故意不在这里赋值**（基于哪一条改、照哪个方向、点名带上的技能）。上面几格每次渲染都从当下的 props 抄一遍；这一格是
     「按下发送的那一下才定」的东西，写在 `deliver()` 里（下面 `send` 那一段）。要是也在这里抄一遍，送出去到 `requestInit` 拼请求体之间

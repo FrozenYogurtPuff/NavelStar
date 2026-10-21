@@ -92,6 +92,7 @@ describe("写作守则 · 增删改走的是写入队列", () => {
     createdAt: "2026-09-15T01:00:00.000Z",
     updatedAt: "2026-09-15T01:00:00.000Z",
     sourceChangeItemId: null,
+    scope: [],
   };
   const book: Work = { ...work, writingRules: [RULE] };
 
@@ -186,6 +187,36 @@ describe("写作守则 · 增删改走的是写入队列", () => {
     expect(sent[0].method).toBe("DELETE");
     expect(sent[0].url.endsWith(`/writing-rules/${RULE.id}`)).toBe(true);
     expect(sent[0].body).toBeNull();
+  });
+
+  it("写作守则 · 适用范围：点一下小签当场存，整份发出去；「全部」清掉所有勾；勾了的那一条挪到它那一组（作者 10-21 使用意见第 8 条）", async () => {
+    const sent = mountPanel();
+    const scopes = () => screen.getByRole("group", { name: "第 1 条写作守则的适用范围" });
+    expect(within(scopes()).getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("region", { name: "写作守则 · 全部" })).toContainElement(screen.getByLabelText("第 1 条写作守则"));
+
+    fireEvent.click(within(scopes()).getByRole("button", { name: "设定" }));
+    await settle();
+    fireEvent.click(within(scopes()).getByRole("button", { name: "正文" }));
+    await settle();
+    // 一次点一档就发一次，发的是改完之后的整份（按四档的先后，不按点的先后）。
+    expect(sent.map((one) => [one.method, one.body])).toEqual([
+      ["PATCH", { scope: ["setting"] }],
+      ["PATCH", { scope: ["text", "setting"] }],
+    ]);
+    expect(within(scopes()).getByRole("button", { name: "正文" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(scopes()).getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "false");
+    // 勾了两档的只在第一档那一组出现一次（同一条守则不摆两个能打字的框）。
+    expect(screen.queryByRole("region", { name: "写作守则 · 全部" })).toBeNull();
+    expect(screen.getByRole("region", { name: "写作守则 · 正文" })).toContainElement(screen.getByLabelText("第 1 条写作守则"));
+    expect(screen.queryByRole("region", { name: "写作守则 · 设定" })).toBeNull();
+    expect(screen.getAllByLabelText("第 1 条写作守则")).toHaveLength(1);
+
+    sent.length = 0;
+    fireEvent.click(within(scopes()).getByRole("button", { name: "全部" }));
+    await settle();
+    expect(sent.map((one) => [one.method, one.body])).toEqual([["PATCH", { scope: [] }]]);
+    expect(screen.getByRole("region", { name: "写作守则 · 全部" })).toContainElement(screen.getByLabelText("第 1 条写作守则"));
   });
 
   it("写作守则 · 停用的那一条灰着留在原处，不挪到最后", async () => {

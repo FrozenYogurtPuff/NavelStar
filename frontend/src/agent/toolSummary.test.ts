@@ -2394,8 +2394,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
   const ACTIONS: Record<string, readonly string[]> = {
     // `move` / `remove`：H 单（作者 10-15）。
     propose_material: ["add", "edit", "move", "remove"],
-    // F 单（作者 10-15）：原来只有加一条（不带 action），现在加 / 改字 / 停用启用 / 删。
-    propose_writing_rule: ["add", "edit", "set_enabled", "remove"],
+    // F 单（作者 10-15）：原来只有加一条（不带 action），现在加 / 改字 / 停用启用 / 删；改适用范围（作者 10-21 使用意见第 8 条）。
+    propose_writing_rule: ["add", "edit", "set_enabled", "set_scope", "remove"],
     // 笔记、笔记文件夹（G 单，作者 10-15）。
     propose_note: ["add", "edit", "move", "remove", "add_folder", "rename_folder", "move_folder", "remove_folder"],
     // `set_value`、`propose_card` 的 `set_type`：作者 10-06 的设定卡分类那一单（`card.fields`）。`set_ends` / `set_directed` / `set_aliases`：E 单（10-15）。
@@ -2766,6 +2766,10 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    * `directions` 那条：样例要和参数的类型对得上）。`kind` 是分类那一支建的是概念分类还是关系分类，别的工具没有这一格。两列名字不一样。
    */
   const SAMPLES_BY_TOOL: Record<string, Record<string, readonly [unknown, unknown]>> = {
+    // 守则的适用范围（作者 10-21 使用意见第 8 条）：和 `propose_outline` 那个同名的 `scope` 不是一回事——这里是四档的一串，两列取不同的几档。
+    propose_writing_rule: {
+      scope: [["text"], ["outline", "setting"]],
+    },
     propose_card_category: {
       kind: ["concept", "relation"],
       fields: [

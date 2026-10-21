@@ -3,6 +3,8 @@ import { ghostsAfter, liveShadowOf } from "../liveShadow";
 import { LiveWholeDiff } from "../variants/CardFieldValues";
 import { LiveCharDiff, LiveGhostRow, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
 import { useSession } from "../session";
+import { ALL_SCOPES_LABEL, RULE_SCOPE_HINTS, RULE_SCOPE_LABELS, RULE_SCOPES, type RuleScope } from "../ruleScopes";
+import type { WritingRule } from "../types";
 import {
   RULES_ADD_LABEL,
   RULES_DELETE_LABEL,
@@ -10,6 +12,7 @@ import {
   RULES_EMPTY,
   RULES_ENABLED_LABEL,
   RULES_EXPLANATION,
+  RULES_SCOPE_LABEL,
   RULES_SUBMIT_LABEL,
   writingRuleTextProblem,
 } from "./panel";
@@ -32,7 +35,17 @@ import {
  *   才找得回来。灰的是正文那一格，不是整行——「启用」和「删除」还得点得动。
  * - **原样全列，不裁剪、不分页**（§3.2）：它是规矩，不是材料。相关性裁剪是开场清单那一头的
  *   事，这里裁掉一条就等于作者写过的规矩不见了。
+ * - **按适用范围分组摆**（作者 10-21 使用意见第 8 条：「希望能分组」）：全部 / 正文 / 大纲 / 故事计划 / 设定，空的组不画。勾了几档的
+ *   **只在第一档那一组出现**，那一排小签上看得到它还管哪几档——每组都摆一份的话，同一条守则有两个能打字的框，改了一个另一个跟着跳，
+ *   作者分不清自己在改哪一份。组里按建的先后排，「第 N 条」的编号仍按全书的先后（读屏、测试都认它）。
  */
+/** 范围小签的样子：按下去的实心、没按的描边。 */
+function scopeChipClass(pressed: boolean): string {
+  return `rounded-full border px-2 py-0.5 text-[11px] leading-4 transition disabled:cursor-not-allowed ${
+    pressed ? "border-[#172c2a] bg-[#172c2a] text-[#f6e7b0]" : "border-[#d8cfc4] bg-white text-[#5c554e] hover:bg-[#f7f3ec]"
+  }`;
+}
+
 export function WritingRulesPanel() {
   const session = useSession();
   /**
@@ -64,6 +77,23 @@ export function WritingRulesPanel() {
     session.flushWritingRuleWrites();
   };
 
+  /** 改适用范围：点一下就存（同「启用」那颗勾，不进合并器等打字）。 */
+  const setScope = (rule: WritingRule, scope: RuleScope[]) => {
+    if (locked) return;
+    session.updateWritingRule(rule.id, { scope });
+    commit();
+  };
+  const toggleScope = (rule: WritingRule, scope: RuleScope) => {
+    const picked = rule.scope.includes(scope) ? rule.scope.filter((one) => one !== scope) : [...rule.scope, scope];
+    setScope(rule, RULE_SCOPES.filter((one) => picked.includes(one)));
+  };
+  /** 这一条摆在哪一组：没勾就是全部；勾了几档的摆在第一档那一组。 */
+  const groupOf = (rule: WritingRule): RuleScope | "all" => rule.scope[0] ?? "all";
+  const groups: { key: RuleScope | "all"; title: string }[] = [
+    { key: "all", title: ALL_SCOPES_LABEL },
+    ...RULE_SCOPES.map((scope) => ({ key: scope, title: RULE_SCOPE_LABELS[scope] })),
+  ];
+
   const add = () => {
     if (locked) return;
     if (draft === null || problem !== null) return;
@@ -73,21 +103,7 @@ export function WritingRulesPanel() {
     setDraft(null);
   };
 
-  return (
-    <div className="flex flex-col gap-4">
-      <p className="text-[12px] leading-5 text-[#a09585]">{RULES_EXPLANATION}</p>
-
-      {rules.length === 0 && draft === null ? (
-        <p className="text-[13px] leading-5 text-[#5c554e]">{RULES_EMPTY}</p>
-      ) : null}
-
-      {/* 新添那一条的绿影摆在最前：守则只追加，这一族没有「排在谁后面」。 */}
-      {ghostsAfter(shadow, null).map((ghost, at) => (
-        <LiveGhostRow key={`rule-ghost-${at}`} ghost={ghost} indent="" />
-      ))}
-
-      <ul className="flex flex-col gap-3">
-        {rules.map((rule, index) => {
+  const renderRow = (rule: WritingRule, index: number) => {
           /*
             live（F 单）：AI 提的改一格 / 删落在这一条上，原地画。改的那一格只画 diff、原控件不画（作者 10-15，fe-card-diff-no-dup）：正文
             那一框换成逐字 diff（`textarea` 里的字划不了线，换成普通文字），启用那颗勾换成整格「是 → 否」；删的那一行罩红、行尾「要删掉」。
@@ -96,6 +112,8 @@ export function WritingRulesPanel() {
           const changed = mark?.of === "changed" ? mark.fields : [];
           const textDiff = changed.find((one) => one.key === "text");
           const enabledDiff = changed.find((one) => one.key === "enabled");
+          // 适用范围（作者 10-21 使用意见第 8 条）：AI 提的改范围（`set_scope`）同启用那一格，整格「正文 → 正文、大纲」，小签不画。
+          const scopeDiff = changed.find((one) => one.key === "scope");
           const markLabel = liveMarkLabel(mark);
           return (
           <li
@@ -129,6 +147,43 @@ export function WritingRulesPanel() {
                 rule.enabled ? "text-[#3f3934]" : "text-[#a79b8d]"
               }`}
             />
+            )}
+            {scopeDiff !== undefined ? (
+              <span data-live-rule-scope="" className="mt-2 flex items-center gap-2 text-[12px] text-[#5c554e]">
+                <span>{RULES_SCOPE_LABEL}</span>
+                <LiveWholeDiff diff={{ ...scopeDiff, faint: mark?.faint }} />
+              </span>
+            ) : (
+              <div
+                role="group"
+                aria-label={`第 ${index + 1} 条写作守则的${RULES_SCOPE_LABEL}`}
+                className="mt-2 flex flex-wrap items-center gap-1.5"
+              >
+                <span className="mr-1 text-[11px] text-[#a09585]">{RULES_SCOPE_LABEL}</span>
+                {/* 「全部」：一档都不勾。按下去就是清掉所有勾。 */}
+                <button
+                  type="button"
+                  aria-pressed={rule.scope.length === 0}
+                  disabled={locked}
+                  onClick={() => setScope(rule, [])}
+                  className={scopeChipClass(rule.scope.length === 0)}
+                >
+                  {ALL_SCOPES_LABEL}
+                </button>
+                {RULE_SCOPES.map((scope) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    aria-pressed={rule.scope.includes(scope)}
+                    title={RULE_SCOPE_HINTS[scope]}
+                    disabled={locked}
+                    onClick={() => toggleScope(rule, scope)}
+                    className={scopeChipClass(rule.scope.includes(scope))}
+                  >
+                    {RULE_SCOPE_LABELS[scope]}
+                  </button>
+                ))}
+              </div>
             )}
             <div className="mt-2 flex items-center justify-between gap-3 border-t border-[#f0eae2] pt-2">
               {enabledDiff !== undefined ? (
@@ -175,8 +230,31 @@ export function WritingRulesPanel() {
             </div>
           </li>
           );
-        })}
-      </ul>
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-[12px] leading-5 text-[#a09585]">{RULES_EXPLANATION}</p>
+
+      {rules.length === 0 && draft === null ? (
+        <p className="text-[13px] leading-5 text-[#5c554e]">{RULES_EMPTY}</p>
+      ) : null}
+
+      {/* 新添那一条的绿影摆在最前：守则只追加，这一族没有「排在谁后面」。 */}
+      {ghostsAfter(shadow, null).map((ghost, at) => (
+        <LiveGhostRow key={`rule-ghost-${at}`} ghost={ghost} indent="" />
+      ))}
+
+      {groups.map((group) => {
+        const members = rules.filter((rule) => groupOf(rule) === group.key);
+        if (members.length === 0) return null;
+        return (
+          <section key={group.key} data-rule-group={group.key} aria-label={`写作守则 · ${group.title}`} className="flex flex-col gap-2">
+            <h3 className="text-[12px] font-medium text-[#8d8277]">{group.title}</h3>
+            <ul className="flex flex-col gap-3">{members.map((rule) => renderRow(rule, rules.indexOf(rule)))}</ul>
+          </section>
+        );
+      })}
 
       {draft === null ? (
         <button

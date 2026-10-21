@@ -32,6 +32,11 @@ export type ChatSeen = {
   toolResults: { toolCallId: string; content: string }[];
   /** 这一次请求交给模型的工具名（`tools[].function.name`，按原样先后）：「只审不改」那一轮手上有没有会改书的工具（作者 10-21 转来的使用意见第 6 条）。 */
   tools: string[];
+  /**
+   * 这一次请求里每一条 user 消息的字，按先后、空一行接起来（字不是一整串的那种取其中的文字块）：开场清单（「本轮开场上下文清单」那一段）也在里面——
+   * 作者 10-21 使用意见第 8 条「写作守则的适用范围」问的就是模型开场拿到的守则是全文还是只有开头。
+   */
+  userText: string;
 };
 
 /** `fail` 的回法：一块都没有的流，或者一个状态码加一份 JSON。 */
@@ -213,7 +218,19 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       response.end(standInCompletion(served ?? body.model, { decisions: answer.decisions ?? [], next: answer.next }));
       return;
     }
-    const one: ChatSeen = { model: body.model, effort: body.reasoning_effort ?? null, at: Date.now(), closed: false, toolResults, tools };
+    const userText = (body.messages ?? [])
+      .filter((message) => message.role === "user")
+      .map((message) =>
+        typeof message.content === "string"
+          ? message.content
+          : Array.isArray(message.content)
+            ? message.content
+                .map((part) => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""))
+                .join("")
+            : "",
+      )
+      .join("\n\n");
+    const one: ChatSeen = { model: body.model, effort: body.reasoning_effort ?? null, at: Date.now(), closed: false, toolResults, tools, userText };
     seen.push(one);
     request.on("close", () => {
       if (!response.writableEnded) one.closed = true;

@@ -1224,6 +1224,8 @@ describe("采纳 · 稿子那一族：加进写作守则", () => {
       kind: "writingRuleAdd",
       ruleId: "rule-7",
       text: RULE,
+      // 适用范围（作者 10-21 使用意见第 8 条）：全部是空的。
+      scope: [],
     });
     expect(
       await screen.findByRole("button", { name: "撤回" }),

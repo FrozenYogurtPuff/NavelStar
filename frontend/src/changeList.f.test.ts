@@ -24,7 +24,9 @@ import applicationsRaw from "../../contracts/change-applications.json?raw";
   采纳记录（键集合照合同）、撤回（删的守则六格原样放回）。后端那一半在 `backend/tests/` 里。
 */
 
-const applicationContract = JSON.parse(applicationsRaw) as { kinds: Record<string, { fields: string[]; proposalKind: string | null }> };
+const applicationContract = JSON.parse(applicationsRaw) as {
+  kinds: Record<string, { fields: string[]; legacyFields?: string[]; proposalKind: string | null }>;
+};
 
 const rule = (id: string, text: string, extra: Partial<WritingRule> = {}): WritingRule => ({
   id,
@@ -33,6 +35,7 @@ const rule = (id: string, text: string, extra: Partial<WritingRule> = {}): Writi
   createdAt: `2026-10-01T00:00:0${id.slice(-1)}Z`,
   updatedAt: `2026-10-02T00:00:0${id.slice(-1)}Z`,
   sourceChangeItemId: null,
+  scope: [],
   ...extra,
 });
 
@@ -59,7 +62,7 @@ function work(rules: readonly WritingRule[] = RULES, workTitle: string | null = 
     material: () => undefined,
     writingRule: (id) => {
       const one = rules.find((x) => x.id === id);
-      return one === undefined ? undefined : { id: one.id, text: one.text, enabled: one.enabled };
+      return one === undefined ? undefined : { id: one.id, text: one.text, enabled: one.enabled, scope: one.scope };
     },
     ...(workTitle === null ? {} : { workTitle }),
     volume: () => undefined,
@@ -224,6 +227,8 @@ describe("F 单 · 采纳记录", () => {
       createdAt: "2026-10-01T00:00:02Z",
       updatedAt: "2026-10-02T00:00:02Z",
       sourceChangeItemId: "ci9",
+      // 适用范围（作者 10-21 使用意见第 8 条）：撤回连它建回来。
+      scope: [],
     });
     expect(recordOf({ to: "writingRuleEdit", ruleId: "r2", patch: { enabled: true } })).toEqual({
       kind: "writingRuleEdit",
@@ -271,6 +276,7 @@ describe("F 单 · 撤回", () => {
         createdAt: "2026-10-01T00:00:02Z",
         updatedAt: "2026-10-02T00:00:02Z",
         sourceChangeItemId: "ci9",
+        scope: [],
       },
     });
     expect(undo("writing.rule.remove", { to: "writingRuleRemove", ruleId: "r2" }, undoWork(), undoWork(), now).outcome).toBe("modified");
@@ -301,5 +307,82 @@ describe("F 单 · 撤回", () => {
     expect(undo("work.title", apply, undoWork(RULES, "青绫夜巡"))).toEqual({ outcome: "revertible", apply: { to: "workTitle", title: "青绫记" } });
     expect(undo("work.title", apply, undoWork(RULES, "作者又改了"), undoWork(), undoWork(RULES, "青绫夜巡")).outcome).toBe("modified");
     expect(undo("work.title", apply, undoWork(RULES, "青绫夜巡"), undoWork(RULES, ""))).toEqual({ outcome: "modified", why: WORK_WAS_UNNAMED });
+  });
+});
+
+/*
+  写作守则的适用范围（作者 10-21 使用意见第 8 条）：新增带范围、改范围（`set_scope`）、删的那一条连范围记下，撤回照样建回来；适用范围那一格
+  在卡上写「正文、大纲」，空是「全部」。之前采纳的老记录没有 `scope`（合同 `legacyFields`），照认、照撤，建回来是全部。
+*/
+describe("写作守则的适用范围", () => {
+  const SCOPED: readonly WritingRule[] = [rule("r1", "对话多一点，别大段描写心理。", { scope: ["text"] }), RULES[1]];
+  const addItem = (payload: Record<string, unknown>) =>
+    item("writing.rule.add", { ruleId: "r9", text: "设定卡只写事实。" }, { ruleId: "r9", text: "设定卡只写事实。", ...payload }, { exists: false, ruleId: "r9" });
+  const setScope = (was: string[]) =>
+    item("writing.rule.edit", { ruleId: "r1" }, { ruleId: "r1", before: { scope: was }, after: { scope: ["text", "outline"] } }, {
+      exists: true, text: "对话多一点，别大段描写心理。", enabled: true, scope: was,
+    });
+
+  it("新增带范围：照提议的范围建，卡上多一行「适用范围」；不带是全部、卡上和从前一样；范围不是库里那种样子 → 读不懂", () => {
+    const scoped = assess(addItem({ scope: ["setting"] }), work());
+    expect(scoped.outcome === "ready" && scoped.apply).toEqual({ to: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"], sourceItemId: "i1" });
+    expect(shown(scoped).after).toEqual({ text: "设定卡只写事实。", scope: "设定" });
+    const everywhere = assess(addItem({}), work());
+    expect(everywhere.outcome === "ready" && everywhere.apply).toEqual({ to: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: [], sourceItemId: "i1" });
+    expect(shown(everywhere).after).toEqual({ text: "设定卡只写事实。" });
+    for (const bad of [{ scope: ["setting", "text"] }, { scope: ["正文"] }, { scope: "setting" }]) {
+      expect(assess(addItem(bad), work()).outcome).toBe("unrecognised");
+    }
+  });
+
+  it("改范围：卡上「适用范围 正文 → 正文、大纲」；作者后来自己改过范围 → 已经变过", () => {
+    const ready = assess(setScope(["text"]), work(SCOPED));
+    expect(ready.outcome).toBe("ready");
+    expect(ready.outcome === "ready" && ready.apply).toEqual({ to: "writingRuleEdit", ruleId: "r1", patch: { scope: ["text", "outline"] } });
+    expect(shown(ready)).toEqual({ before: { scope: "正文" }, after: { scope: "正文、大纲" } });
+    const moved = assess(setScope(["setting"]), work(SCOPED));
+    expect(moved.outcome).toBe("drifted");
+  });
+
+  it("采纳记录：新增记范围；改范围记前后整份；删的那一条记范围——键集合照合同、读得回来", () => {
+    const added = recordOf(
+      { to: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"], sourceItemId: "i1" },
+      undoWork(),
+      undoWork([...RULES, rule("r9", "设定卡只写事实。", { scope: ["setting"] })]),
+    );
+    expect(added).toEqual({ kind: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"] });
+    expect(Object.keys(added).sort()).toEqual([...applicationContract.kinds.writingRuleAdd.fields].sort());
+    const edited = recordOf({ to: "writingRuleEdit", ruleId: "r1", patch: { scope: ["text", "outline"] } }, undoWork(SCOPED));
+    expect(edited).toMatchObject({ before: { scope: ["text"] }, after: { scope: ["text", "outline"] } });
+    const removed = recordOf({ to: "writingRuleRemove", ruleId: "r1" }, undoWork(SCOPED));
+    expect(removed).toMatchObject({ kind: "writingRuleRemove", ruleId: "r1", scope: ["text"] });
+    for (const one of [added, edited, removed]) expect(parseApplication(JSON.parse(JSON.stringify(one)))).toEqual(one);
+  });
+
+  it("撤回：改范围那一格还是写进去的那一份才撤；删的那一条连范围建回来；老记录（没有 scope）照认、建回来是全部", () => {
+    const now = undoWork([rule("r1", "对话多一点，别大段描写心理。", { scope: ["text", "outline"] }), RULES[1]]);
+    const edit: ChangeApply = { to: "writingRuleEdit", ruleId: "r1", patch: { scope: ["text", "outline"] } };
+    expect(assessUndo(adopted("writing.rule.edit", recordOf(edit, undoWork(SCOPED), now)), now)).toEqual({
+      outcome: "revertible",
+      apply: { to: "writingRuleEdit", ruleId: "r1", patch: { scope: ["text"] }, updatedAt: "2026-10-02T00:00:01Z" },
+    });
+    expect(assessUndo(adopted("writing.rule.edit", recordOf(edit, undoWork(SCOPED), now)), undoWork(SCOPED)).outcome).toBe("modified");
+
+    const gone = undoWork([RULES[1]]);
+    const removed = assessUndo(adopted("writing.rule.remove", recordOf({ to: "writingRuleRemove", ruleId: "r1" }, undoWork(SCOPED), gone)), gone);
+    expect(removed.outcome === "revertible" && removed.apply).toMatchObject({ to: "writingRuleRestore", ruleId: "r1", scope: ["text"] });
+
+    // 第 14 版之前采纳的老记录：没有 `scope`。
+    const legacy = {
+      kind: "writingRuleRemove", ruleId: "r1", text: "对话多一点，别大段描写心理。", enabled: true,
+      createdAt: "2026-10-01T00:00:01Z", updatedAt: "2026-10-02T00:00:01Z", sourceChangeItemId: null,
+    };
+    expect(Object.keys(legacy).sort()).toEqual([...(applicationContract.kinds.writingRuleRemove.legacyFields ?? [])].sort());
+    const parsed = parseApplication(legacy);
+    expect(parsed).toEqual(legacy);
+    const restored = assessUndo(adopted("writing.rule.remove", parsed as Application), gone);
+    expect(restored.outcome === "revertible" && restored.apply).toMatchObject({ to: "writingRuleRestore", ruleId: "r1", scope: [] });
+    expect(parseApplication({ kind: "writingRuleAdd", ruleId: "r9", text: "老的一条" })).not.toBeNull();
+    expect(parseApplication({ kind: "writingRuleAdd", ruleId: "r9", text: "坏的", scope: ["setting", "text"] })).toBeNull();
   });
 });

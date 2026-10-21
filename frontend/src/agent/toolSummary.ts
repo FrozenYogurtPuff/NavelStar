@@ -24,6 +24,7 @@ import { WRITING_RULES_SKILL_ID } from "../api/skills";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
 import { kindName, paragraphSpanLabel, type ParagraphSpan } from "../changeList";
 import { noteTitle } from "../model";
+import { isScopeList, scopeLabel } from "../ruleScopes";
 
 /**
  * 「过程」里那一步的开头：这一条提议的**类名**，和卡上那一行抬头同一张表（`changeList.ts` 的 `KIND_NAMES`）。~~「提议新建设定卡」
@@ -490,14 +491,22 @@ function summaryOf(
       const text = typeof args.text === "string" ? args.text.trim() : "";
       const rule = typeof args.id === "string" && args.id !== "" ? cardLabel(args.id, lookupCardLabel, RULE_KINDS) : null;
       switch (action) {
-        case "add":
-          return text !== "" ? `${named("writing.rule.add")} · 「${text.slice(0, 12)}」` : named("writing.rule.add");
+        case "add": {
+          // 适用范围（作者 10-21 使用意见第 8 条）：带了才印「只对正文」，全部的那一句和从前一样。
+          const only = isScopeList(args.scope) && args.scope.length > 0 ? ` · 只对${scopeLabel(args.scope)}` : "";
+          return text !== "" ? `${named("writing.rule.add")} · 「${text.slice(0, 12)}」${only}` : `${named("writing.rule.add")}${only}`;
+        }
         case "edit":
           return rule === null ? null : `${named("writing.rule.edit")} · ${rule}${text === "" ? "" : ` → 「${text.slice(0, 12)}」`}`;
         case "set_enabled":
           return rule === null || typeof args.enabled !== "boolean"
             ? null
             : `${named("writing.rule.edit")} · ${rule} · ${args.enabled ? "启用" : "停用"}`;
+        // 适用范围（作者 10-21 使用意见第 8 条）：改成哪几类，空是全部（同守则页上那一排小签的说法）。
+        case "set_scope":
+          return rule === null || !isScopeList(args.scope)
+            ? null
+            : `${named("writing.rule.edit")} · ${rule} · 适用范围改成「${scopeLabel(args.scope)}」`;
         case "remove":
           return rule === null ? null : `${named("writing.rule.remove")} · ${rule}`;
         default:

@@ -517,6 +517,7 @@ describe("① 写作守则", () => {
       createdAt: "2026-09-15T01:00:00.000Z",
       updatedAt: "2026-09-15T01:00:00.000Z",
       sourceChangeItemId: null,
+      scope: [],
     },
     {
       id: "wr2",
@@ -525,6 +526,7 @@ describe("① 写作守则", () => {
       createdAt: "2026-09-15T02:00:00.000Z",
       updatedAt: "2026-09-15T02:00:00.000Z",
       sourceChangeItemId: null,
+      scope: [],
     },
   ];
   const ruled: Work = { ...work, writingRules: RULES };

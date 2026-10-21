@@ -80,6 +80,7 @@ import {
   renderContextList,
   selectionQuote,
 } from "../contextList";
+import { pageRuleScopes } from "../ruleScopes";
 import type {
   ContextEntry,
   ContextList,
@@ -2876,6 +2877,7 @@ function CollabTab({
         onQuoteReveal={() => session.requestSelection("reveal")}
         focus={focus}
         contextText={renderContextList(list)}
+        ruleScopes={list.ruleScopes}
         forcedSkills={forcedSkills}
         onForcedSkillsAccepted={(sent) => setForcedSkills((current) => current.filter((skill) => !sent.includes(skill.id)))}
         /*
@@ -3315,7 +3317,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>, globa
     const writingRuleNow: WorkText["writingRule"] = (id) => {
       const rule = planWork.writingRules.find((one) => one.id === id);
       if (rule === undefined) return undefined;
-      return { id: rule.id, text: rule.text, enabled: rule.enabled };
+      return { id: rule.id, text: rule.text, enabled: rule.enabled, scope: rule.scope };
     };
     // 卷那一张。**只有名字**：这一族拿它翻「所在卷」那一格的 id，以及回答「这一卷还在不在」
     // （`chapter.add` 判 missing）。卷内那一组章的先后在 `chapterNow.siblings` 上，不在这里。
@@ -4137,6 +4139,8 @@ function ChangeListTab({
           session.insertWritingRule(apply.text, {
             id: apply.ruleId,
             sourceChangeItemId: apply.sourceItemId,
+            // 适用范围（作者 10-21 使用意见第 8 条）：照提议的建（全部是空的，请求体和从前一样）。
+            scope: apply.scope,
           });
           return true;
         }
@@ -4161,6 +4165,7 @@ function ChangeListTab({
             id: apply.ruleId,
             sourceChangeItemId: apply.sourceChangeItemId,
             restore: { enabled: apply.enabled, createdAt: apply.createdAt, updatedAt: apply.updatedAt },
+            scope: apply.scope,
           });
           return true;
         }
@@ -5438,6 +5443,15 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
   // spell 「不在任何位置」, so this spells it the way the session does.
   const chapterId = chapter?.id ?? "";
   const caret = selection?.from ?? 0;
+  /*
+    这一轮开场带全文的那几档写作守则（作者 10-21 使用意见第 8 条，CONTROL 10-22 定：按作者发这一轮时在哪一页）。清单带出去（`ruleScopes`），
+    发的时候照它填 `forwardedProps.ruleScopes`——开场里带了什么、告诉后端的是同一份。
+  */
+  const hasChapters = work.chapters.length > 0;
+  const ruleScopes = useMemo(
+    () => pageRuleScopes({ surface: session.surface, planPane: session.planPane, hasChapters }),
+    [session.surface, session.planPane, hasChapters],
+  );
   const base = useMemo(
     () => {
       const built = buildContextList(
@@ -5456,7 +5470,7 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
           **不写死在 `buildContextList` 里**：那个函数被黄金合同整份钉着（见那个选项上
           的注释）。
         */
-        { tailParagraphs: TAIL_PARAGRAPHS },
+        { tailParagraphs: TAIL_PARAGRAPHS, ruleScopes },
       );
       /*
         写作简报那几块（T5）和「笔记」那一段（09-30）**在这里合进来**，不在 `buildContextList` 里边：那个函数被
@@ -5471,7 +5485,7 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
       );
       return assembleContextList(built, brief);
     },
-    [work, chapterId, session.beatId, selected, session.nowTimeId, caret],
+    [work, chapterId, session.beatId, selected, session.nowTimeId, caret, ruleScopes],
   );
 
   /*

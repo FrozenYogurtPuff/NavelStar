@@ -269,3 +269,32 @@ def test_a_round_reads_rule_scopes_and_the_model_sees_the_attached_rules(seeded:
     for bad in ("setting", ["settings"], None):
         refused = _chat(client, "run-bad", {"ruleScopes": bad})
         assert refused.status_code == 422 and "forwardedProps.ruleScopes" in refused.json()["detail"], (bad, refused.text)
+
+
+# ---------------------------------------------------------------------------
+# 开场清单那一段：和前端同一份对拍用例
+# ---------------------------------------------------------------------------
+
+GOLDEN: dict[str, Any] = json.loads((Path(__file__).resolve().parents[2] / "contracts" / "context-list-golden.json").read_text(encoding="utf-8"))
+RULE_SCOPE_CASES: list[dict[str, Any]] = GOLDEN["ruleScopeCases"]["cases"]
+
+
+@pytest.mark.parametrize("case", RULE_SCOPE_CASES, ids=[case["id"] for case in RULE_SCOPE_CASES])
+def test_the_rule_section_matches_the_shared_golden(case: dict[str, Any]) -> None:
+    """`contracts/context-list-golden.json` 的 `ruleScopeCases`：「写作守则」那一段的条目、小字、发出去的字（前端 `contextList.golden.test.ts` 读同一份）。"""
+    from backend.context_list import build_context_list
+    from backend.rule_scopes import rule_line
+    from backend.skills import WRITING_RULES_HEADING, _join_blocks
+
+    work = {**GOLDEN["work"], "writingRules": case["rules"]}
+    options = None if case["ruleScopes"] is None else {"ruleScopes": case["ruleScopes"]}
+    section = build_context_list(work, {"at": {"chapterId": "c1", "beatId": None}}, "t1", options)["sections"][0]
+    assert (section["id"], section["hint"], section["entries"]) == ("rule", case["expect"]["hint"], case["expect"]["entries"])
+    lines = [rule_line(rule, case["ruleScopes"]) for rule in case["rules"] if rule["enabled"]]
+    assert f"{WRITING_RULES_HEADING}\n{_join_blocks(lines)}" == case["expect"]["text"]
+
+
+def test_the_golden_covers_every_page_and_an_old_book() -> None:
+    covered = [case["ruleScopes"] for case in RULE_SCOPE_CASES]
+    assert ["setting"] in covered and ["text", "outline"] in covered and [] in covered and None in covered
+    assert any(all(not rule["scope"] for rule in case["rules"]) for case in RULE_SCOPE_CASES)

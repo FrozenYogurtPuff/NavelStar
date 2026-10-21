@@ -139,7 +139,7 @@ function stubBackend(options: { refuse?: string; skillsDown?: boolean; skills?: 
 const RULED: Work = {
   ...work,
   writingRules: [
-    { id: "r1", text: "对白少用感叹号", enabled: true, createdAt: "2026-10-10T00:00:00Z", updatedAt: "2026-10-10T00:00:00Z", sourceChangeItemId: null },
+    { id: "r1", text: "对白少用感叹号", enabled: true, createdAt: "2026-10-10T00:00:00Z", updatedAt: "2026-10-10T00:00:00Z", sourceChangeItemId: null, scope: [] },
   ],
 };
 

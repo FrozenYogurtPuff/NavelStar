@@ -5066,6 +5066,8 @@ export interface components {
             updatedAt: string;
             /** Sourcechangeitemid */
             sourceChangeItemId: string | null;
+            /** Scope */
+            scope: string[];
         };
         /**
          * WritingRuleCreate
@@ -5086,6 +5088,8 @@ export interface components {
             createdAt?: string | null;
             /** Updatedat */
             updatedAt?: string | null;
+            /** Scope */
+            scope?: string[] | null;
         };
         /**
          * WritingRulePatch
@@ -5099,6 +5103,8 @@ export interface components {
             enabled?: boolean | null;
             /** Updatedat */
             updatedAt?: string | null;
+            /** Scope */
+            scope?: string[] | null;
         };
     };
     responses: never;

@@ -4577,11 +4577,11 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   // F 单（作者 10-15，五十二 → 五十五）：写作守则改一格 / 删、改书名。逐类的判定、撤回在 `changeList.f.test.ts`。
   "writing.rule.edit": {
     item: noteItem("writing.rule.edit", { ruleId: "wr9" }, { ruleId: "wr9", before: { enabled: true }, after: { enabled: false } }, { exists: true, text: "别写心理。", enabled: true }),
-    work: work({ writingRule: (id) => (id === "wr9" ? { id, text: "别写心理。", enabled: true } : undefined) }),
+    work: work({ writingRule: (id) => (id === "wr9" ? { id, text: "别写心理。", enabled: true, scope: [] } : undefined) }),
   },
   "writing.rule.remove": {
     item: noteItem("writing.rule.remove", { ruleId: "wr9" }, { ruleId: "wr9" }, { exists: true, text: "别写心理。", enabled: true, createdAt: "a", updatedAt: "b", sourceChangeItemId: null }),
-    work: work({ writingRule: (id) => (id === "wr9" ? { id, text: "别写心理。", enabled: true } : undefined) }),
+    work: work({ writingRule: (id) => (id === "wr9" ? { id, text: "别写心理。", enabled: true, scope: [] } : undefined) }),
   },
   "work.title": {
     item: noteItem("work.title", {}, { title: "青绫夜巡" }, { exists: true, title: "青绫记" }),
@@ -4755,6 +4755,8 @@ describe("稿子那一族 · 加进写作守则", () => {
       to: "writingRuleAdd",
       ruleId: "r1",
       text: "别写回忆杀。",
+      // 适用范围（作者 10-21 使用意见第 8 条）：提议里没有这一格就是全部。
+      scope: [],
       sourceItemId: "wr1",
     });
   });
@@ -4774,6 +4776,7 @@ describe("稿子那一族 · 加进写作守则", () => {
       to: "writingRuleAdd",
       ruleId: "r1",
       text: "别写  \n 回忆杀。",
+      scope: [],
       sourceItemId: "wr1",
     });
   });

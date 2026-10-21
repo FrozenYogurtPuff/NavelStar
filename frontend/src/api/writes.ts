@@ -9,6 +9,7 @@ import type {
   TextRef,
   TimeNode,
   Volume,
+  RuleScope,
   WritingRule,
 } from "../types";
 import { isBeatStructure, isChapterStructure } from "../manuscriptStructure";
@@ -668,11 +669,14 @@ export function deleteMaterial(materialId: string): Promise<WriteResult> {
 
 export type WritingRuleCreateBody = Body<"post_writing_rule_writing_rules_post">;
 
-/** Everything `PATCH /writing-rules/{id}` is allowed to change. */
-export type WritingRulePatch = Patch<
-  "patch_writing_rule_writing_rules__rule_id__patch",
-  WritingRule
->;
+/**
+ * Everything `PATCH /writing-rules/{id}` is allowed to change. 适用范围（作者 10-21 使用意见第 8 条）那一格生成出来是宽的 `string[]`，
+ * 这里收窄成四档（`RuleScope`）：界面和采纳只发得出这四个，宽着写会让一个拼错的档一路过到服务端才 422。
+ */
+export type WritingRulePatch = Omit<
+  Patch<"patch_writing_rule_writing_rules__rule_id__patch", WritingRule>,
+  "scope"
+> & { scope?: RuleScope[] };
 
 /**
  * id 由调用方铸好带进来，同 `createMaterial`：`insertWritingRule` 要在同一拍里把 id 交回
@@ -692,6 +696,11 @@ export function createWritingRule(rule: WritingRule, restore = false): Promise<W
       就跑到最后。平常新建不发这三格，时刻由服务端记（同 G 单撤回删笔记那一条路）。
     */
     ...(restore ? { enabled: rule.enabled, createdAt: rule.createdAt, updatedAt: rule.updatedAt } : {}),
+    /*
+      适用范围（作者 10-21 使用意见第 8 条）：有范围才带这一格（采纳一条带范围的「新增守则」、撤回删掉的一条有范围的守则）；全部不带，
+      服务端缺省就是全部——作者在守则页新建的这一条和从前一字不差。
+    */
+    ...(rule.scope.length > 0 ? { scope: rule.scope } : {}),
   };
   return send("/writing-rules", "POST", body);
 }

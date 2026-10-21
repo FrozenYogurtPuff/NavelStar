@@ -143,7 +143,13 @@ export function categoriesFor(
  * 两件事一句话说完：**全书一份**（不分章、不分对话、不按时间点生效——作者定过「全书一份」，
  * `design.md §9.1`），以及**每一轮都会带给 AI**（它进开场清单，所有对话同享）。
  */
-export const RULES_EXPLANATION = "全书一份，每一轮都会带给 AI。";
+export const RULES_EXPLANATION = "全书一份，每一轮都会带给 AI。可以给一条守则勾上适用范围，它就只在写那几类内容时照做；不勾是全部。";
+
+/**
+ * 适用范围那一排小签（作者 10-21 使用意见第 8 条，四档见 `ruleScopes.ts`）的名字：读屏念「第 N 条写作守则的适用范围」。
+ * 小签本身的字就是那一档的名字（「正文」「大纲」……）加一颗「全部」，按下去的那几颗 `aria-pressed`。
+ */
+export const RULES_SCOPE_LABEL = "适用范围";
 
 /** 一条都还没有时那一句。**说清它还有另一条来路**：AI 会提议，作者不必全手写。 */
 export const RULES_EMPTY = "还没有写作守则。作者在对话里说出偏好时，AI 会提议加进来。";

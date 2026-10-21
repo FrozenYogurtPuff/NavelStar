@@ -86,6 +86,19 @@ describe("请求真正带出去的东西", () => {
     expect(JSON.parse(String(capture[0].body)).forwardedProps.canDecide).toBe(true);
   });
 
+  it("这一轮开场带全文的那几档守则走 forwardedProps.ruleScopes；没给就整格不带（作者 10-21 使用意见第 8 条）", async () => {
+    // 后端照它判写那一类内容的工具返回里要不要再附守则全文：带错通道不报错，只是该附的附不上、不该附的重复附。断言落在请求体上。
+    const once = { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null };
+    const capture: RequestInit[] = [];
+    await runOnce({ threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", includeRecap: true, ruleScopes: ["setting"], once }, capture);
+    await runOnce({ threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", includeRecap: true, ruleScopes: [], once }, capture);
+    await runOnce({ threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", includeRecap: true, once }, capture);
+    const sent = capture.map((init) => JSON.parse(String(init.body)).forwardedProps);
+    expect(sent[0].ruleScopes).toEqual(["setting"]);
+    expect(sent[1].ruleScopes).toEqual([]);
+    expect("ruleScopes" in sent[2]).toBe(false);
+  });
+
   it("「在此基础上继续修改」那一轮，基于哪一条走 forwardedProps.derivedFromItemId", async () => {
     // 和 contextText 同一条理由：走错通道不报错——这一轮照样有回答、照样落库，只是
     // 新出的那几条提议身上没有「由哪一版改出」，两版并排那一套从此全线哑掉，而屏幕

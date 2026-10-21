@@ -167,7 +167,8 @@ function argsFor(name: string, action?: string, scope?: string): Record<string, 
     else if (kind === "ids") args[param] = [ulid(), ulid()];
     else if (kind === "number") args[param] = 3;
     else if (kind === "text") args[param] = TEXT[param] ?? `${param}的字`;
-    else if (kind === "special") args[param] = special(param, action, scope);
+    // 守则的适用范围（作者 10-21 使用意见第 8 条）：和 `propose_outline` 那个同名的 `scope` 不是一回事，是四档的一串。
+    else if (kind === "special") args[param] = name === "propose_writing_rule" && param === "scope" ? ["text"] : special(param, action, scope);
   }
   return args;
 }

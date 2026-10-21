@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildContextList } from "./contextList";
+import { buildContextList, renderContextList } from "./contextList";
 import type { ContextFocus, ContextListOptions } from "./contextList";
 // 合同正文，不是 fixture：仓库根 contracts/ 下那一份，后端的移植读的是同一个文件。
 // `?raw` 而非 JSON import —— tsconfig 没开 resolveJsonModule，照 model.test.ts
 // 读 projection-golden.json 的那条既有做法。
 import goldenRaw from "../../contracts/context-list-golden.json?raw";
-import type { CardCategory, Concept, FieldDef, PlanNode, Work } from "./types";
+import type { CardCategory, Concept, FieldDef, PlanNode, RuleScope, Work } from "./types";
 
 /**
  * 上下文清单的黄金合同 —— 前端这一侧的断言。
@@ -45,7 +45,22 @@ type PlanFieldCase = {
   expectPlan: Record<string, unknown>;
 };
 
-const golden = JSON.parse(goldenRaw) as { why: string; work: Work; cases: Case[]; fieldCase: FieldCase; planFieldCase: PlanFieldCase };
+type RuleScopeCase = {
+  id: string;
+  why: string;
+  rules: Work["writingRules"];
+  ruleScopes: RuleScope[] | null;
+  expect: { hint: string; entries: unknown[]; text: string };
+};
+
+const golden = JSON.parse(goldenRaw) as {
+  why: string;
+  work: Work;
+  cases: Case[];
+  fieldCase: FieldCase;
+  planFieldCase: PlanFieldCase;
+  ruleScopeCases: { why: string; cases: RuleScopeCase[] };
+};
 
 describe("上下文清单黄金合同", () => {
   it("用例表不是空的", () => {
@@ -105,5 +120,28 @@ describe("上下文清单黄金合同 · 计划节点的字段值", () => {
     );
     expect(details).toEqual(plan.expectPlan);
     expect(Object.keys(details).length).toBe(Object.keys(plan.expectPlan).length);
+  });
+});
+
+/**
+ * 写作守则的适用范围（作者 10-21 使用意见第 8 条）：合同 `ruleScopeCases` 给 world 换上几条有范围的守则，按这一轮带全文的那几档
+ * （`ruleScopes`，null = 不带这个选项）算「写作守则」那一段，比条目、小字和发出去的字（后端 `test_rule_scopes.py` 读同一份）。
+ */
+describe("写作守则的适用范围（ruleScopeCases）", () => {
+  it("用例表不是空的", () => {
+    expect(golden.ruleScopeCases.cases.length).toBeGreaterThan(0);
+  });
+
+  it.each(golden.ruleScopeCases.cases.map((one) => [one.id, one] as const))("%s", (_id, one) => {
+    const work = { ...golden.work, writingRules: one.rules };
+    const options = one.ruleScopes === null ? {} : { ruleScopes: one.ruleScopes };
+    const list = buildContextList(work, { at: { chapterId: "c1", beatId: null } }, "t1", options);
+    const section = list.sections[0];
+    expect(section.id).toBe("rule");
+    expect(section.hint).toBe(one.expect.hint);
+    expect(section.entries).toEqual(one.expect.entries);
+    expect(renderContextList({ ...list, sections: [section] })).toBe(one.expect.text);
+    // 带了这个选项，清单把它原样带出来（发的时候照它填 `forwardedProps.ruleScopes`）；没带就没有这一格。
+    expect(list.ruleScopes).toEqual(one.ruleScopes ?? undefined);
   });
 });

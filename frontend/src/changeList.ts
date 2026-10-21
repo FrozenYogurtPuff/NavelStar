@@ -1,6 +1,7 @@
 import type { LockState } from "./lockTouches";
 import type { ChangeItemView } from "./api/writes";
 import { looksLikeId } from "./idLike";
+import { isScopeList, scopeLabel, type RuleScope } from "./ruleScopes";
 import { NOT_APPLIED, pendingNamesOf } from "./pendingNames";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
 import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
@@ -394,7 +395,7 @@ export type StoryLineNow = {
 export type ConceptNow = { id: string; title: string; type: string; aliases?: readonly string[] };
 
 /** 一条写作守则现在的样子。`enabled` 撤回「加进守则」时要问（§5.2）。 */
-export type WritingRuleNow = { id: string; text: string; enabled: boolean };
+export type WritingRuleNow = { id: string; text: string; enabled: boolean; scope: RuleScope[] };
 
 /** 时间轴上一条现在的样子。 */
 export type TimePointNow = {
@@ -646,7 +647,7 @@ export type ChangeApply =
    * `sourceItemId` 是这条**变更条目**的 id，落进 `WritingRuleCreate.sourceChangeItemId`
    * ——它是「AI 提的这一条」和「作者自己在守则页写的那一条」唯一的分别。
    */
-  | { to: "writingRuleAdd"; ruleId: string; text: string; sourceItemId: string }
+  | { to: "writingRuleAdd"; ruleId: string; text: string; scope: RuleScope[]; sourceItemId: string }
   /**
    * 改一条守则的一格（F 单，`writing.rule.edit`）：正文或启用。走作者在守则页用的那一个写法（`session.updateWritingRule`）；撤回同一条路
    * 写回采纳那一刻的那一格，**连「改的时刻」一起**（`updatedAt`，只有撤回给）：`PATCH` 不给它就刷成撤回那一刻，作品回不到原样（同 G 单
@@ -922,7 +923,7 @@ export type BeatFieldsPatch = { title?: string; color?: string; tailFollowing?: 
 const BEAT_FIELD_KEYS = ["title", "color", "tailFollowing"] as const;
 
 /** 一条写作守则改得动的那两格里的一格（F 单，`writing.rule.edit`）：正文、启用。**一条提议恰好一格**（同 `beat.fields`）。 */
-export type WritingRuleEditPatch = { text?: string; enabled?: boolean };
+export type WritingRuleEditPatch = { text?: string; enabled?: boolean; scope?: RuleScope[] };
 
 /** `title`：H 单（作者 10-15「建议做的全做」）起 AI 也能改参考资料的标题。 */
 export type MaterialEditPatch = { title?: string; body?: string; useWhen?: string };
@@ -3321,13 +3322,21 @@ const RECORD_FIELD_LABELS = new Map<string, string>([
  * 这个键、或者表里根本没有这一类，就退回上面那张共用的。
  */
 const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
-  ["writing.rule.add", new Map([["text", "守则"]])],
-  // 写作守则改一格 / 删、改书名（F 单）：同守则页上那几格的字（「启用」那颗勾的字照 `RULES_ENABLED_LABEL`）、顶栏书名。
+  [
+    "writing.rule.add",
+    new Map([
+      ["text", "守则"],
+      ["scope", "适用范围"],
+    ]),
+  ],
+  // 写作守则改一格 / 删、改书名（F 单）：同守则页上那几格的字（「启用」那颗勾的字照 `RULES_ENABLED_LABEL`）、顶栏书名。适用范围（作者 10-21
+  // 使用意见第 8 条）同守则页上那一排小签的说法。
   [
     "writing.rule.edit",
     new Map([
       ["text", "守则"],
       ["enabled", "启用"],
+      ["scope", "适用范围"],
     ]),
   ],
   ["writing.rule.remove", new Map([["ruleId", "守则"]])],
@@ -3533,6 +3542,8 @@ function renderRecordValue(
   work: WorkText,
 ): string | null {
   if (typeof value === "boolean") return value ? "是" : "否";
+  // 守则的适用范围（作者 10-21 使用意见第 8 条）：「正文、设定」，空的是「全部」——同守则页上那一排小签。
+  if (key === "scope" && kind.startsWith("writing.rule.") && isScopeList(value)) return scopeLabel(value);
   // 笔记 / 文件夹放在最外层（`null`）：说「最外层」，~~（无）~~——那不是「没有」，是一个真的位置（同界面上笔记那一段的最上一层）。
   if (value === null && kind.startsWith("note.") && (key === "folderId" || key === "parentId")) return "最外层";
   // 新建时间轴分组（H 单）：放在最上层 / 排在最前（`null`），同时间轴上那两种说法。
@@ -4797,17 +4808,20 @@ function assessWritingRuleAdd(
   const kind = "writing.rule.add";
   const ruleId = str(payload, "ruleId");
   const text = str(payload, "text");
+  // 适用范围（作者 10-21 使用意见第 8 条）：不带是全部（加这一格之前的提议都不带）；带了就得是库里存的那种样子，不是就认不出。
+  const scope = payload.scope === undefined ? [] : isScopeList(payload.scope) ? [...payload.scope] : null;
   // 空正文不是一条守则——后端提议那一刻就拒了，写入口也 422（`_text`）。
-  if (ruleId === null || ruleId === "" || text === null || text.trim() === "") {
+  if (ruleId === null || ruleId === "" || text === null || text.trim() === "" || scope === null) {
     return { outcome: "unrecognised", kind };
   }
 
   // 「前」那一侧空着（`{}`）：这是一条**新添**，没有旧值可摆。`recordFaces` 认得这一点
-  // （`isNewRecord`），前一侧一行都不摆——和新增那几类在屏幕上是同一种样子。
-  return recordVerdict(kind, {}, { text }, work, null, {
+  // （`isNewRecord`），前一侧一行都不摆——和新增那几类在屏幕上是同一种样子。范围只在有的时候摆一行（全部的卡和从前一样）。
+  return recordVerdict(kind, {}, scope.length === 0 ? { text } : { text, scope }, work, null, {
     to: "writingRuleAdd",
     ruleId,
     text,
+    scope,
     sourceItemId: itemId,
   });
 }
@@ -7263,7 +7277,7 @@ function assessMaterialRemove(
  * 写作守则改一格 / 删、改书名（F 单，作者 10-15「建议做的全做」）：都走稿子那一族（一格一行）
  * ========================================================================== */
 
-/** 守则那两格里的一格；不是恰好一格、类型不对（正文不是字或者空白、启用不是布尔）回 `null`。 */
+/** 守则那三格里的一格；不是恰好一格、类型不对（正文不是字或者空白、启用不是布尔、范围不是库里存的那种样子）回 `null`。 */
 function writingRuleEditSide(source: Record<string, unknown>, key: string): WritingRuleEditPatch | null {
   const side = source[key];
   if (!isRecord(side)) return null;
@@ -7271,7 +7285,14 @@ function writingRuleEditSide(source: Record<string, unknown>, key: string): Writ
   if (keys.length !== 1) return null;
   if (keys[0] === "text") return typeof side.text === "string" && side.text.trim() !== "" ? { text: side.text } : null;
   if (keys[0] === "enabled") return typeof side.enabled === "boolean" ? { enabled: side.enabled } : null;
+  // 适用范围（作者 10-21 使用意见第 8 条，`set_scope`）：整份，空 = 全部。
+  if (keys[0] === "scope") return isScopeList(side.scope) ? { scope: [...side.scope] } : null;
   return null;
+}
+
+/** 两份适用范围是不是同一份（逐项比；库里存的都是按四档先后的样子）。不是数组的当不一样。 */
+function sameScope(a: unknown, b: readonly RuleScope[]): boolean {
+  return Array.isArray(a) && a.length === b.length && a.every((one, index) => one === b[index]);
 }
 
 /** 守则在卡上的名字：正文前十几个字（同「写作守则新增」那张卡的抬头）。「过程」那几句也用它（`VariantAWrite` 的 `lookupCardLabel`）。 */
@@ -7314,7 +7335,12 @@ function assessWritingRuleEdit(
   const current = now[key];
   const was = base[key];
   const moved =
-    was !== undefined && (key === "text" && typeof was === "string" ? foldSpaces(was) !== foldSpaces(now.text) : was !== current);
+    was !== undefined &&
+    (key === "text" && typeof was === "string"
+      ? foldSpaces(was) !== foldSpaces(now.text)
+      : key === "scope"
+        ? !sameScope(was, now.scope)
+        : was !== current);
   return recordVerdict(kind, { [key]: current }, after, work, moved ? recordLabelOf(kind, key) : null, {
     to: "writingRuleEdit",
     ruleId,
@@ -10439,7 +10465,7 @@ export type Application =
    * 可记（同 `timePointAdd` / `planNodeAdd` / `relationAdd` 那三支）。`text` 记的是**未折
    * 空白的原文**，撤回时折过再比（见 `foldSpaces`）。
    */
-  | { kind: "writingRuleAdd"; ruleId: string; text: string }
+  | { kind: "writingRuleAdd"; ruleId: string; text: string; scope?: RuleScope[] }
   /**
    * 新添一章。**没有 `before`**：这是一条新添，采纳之前那一章不存在，没有旧值可记（同
    * `timePointAdd` / `planNodeAdd` / `relationAdd` 那三支）。六格逐字照后端
@@ -10552,6 +10578,8 @@ export type Application =
       createdAt: string;
       updatedAt: string;
       sourceChangeItemId: string | null;
+      /** 适用范围（第 14 版起记；之前采纳的老记录没有这一格，撤回建回来是全部）。 */
+      scope?: RuleScope[];
     }
   /** 改书名（F 单）：按下采纳那一刻的书名、写进去的书名。 */
   | { kind: "workTitle"; before: string; after: string }
@@ -10960,7 +10988,8 @@ export function parseApplication(value: unknown): Application | null {
     case "writingRuleAdd":
       // 空正文后端存不下（`_validate_application` 对这一类单查 `text.strip()`），
       // 这一端同一道判据。
-      return isString(v.ruleId) && isString(v.text) && v.text.trim() !== ""
+      // 适用范围（第 14 版起记）：带了就得是库里存的那种样子；老记录没有这一格（合同 `legacyFields`），照旧认。
+      return isString(v.ruleId) && isString(v.text) && v.text.trim() !== "" && (v.scope === undefined || isScopeList(v.scope))
         ? (v as Application)
         : null;
     case "writingRuleEdit": {
@@ -10977,7 +11006,8 @@ export function parseApplication(value: unknown): Application | null {
         typeof v.enabled === "boolean" &&
         isString(v.createdAt) &&
         isString(v.updatedAt) &&
-        isStringOrNull(v.sourceChangeItemId)
+        isStringOrNull(v.sourceChangeItemId) &&
+        (v.scope === undefined || isScopeList(v.scope))
         ? (v as Application)
         : null;
     case "workTitle":
@@ -11678,7 +11708,7 @@ export function applicationOf(
       // **不走 `receipt.createdId`**：id 是后端提议那一刻就铸好的，随 payload 一路传下来
       // （`design.md §10`）。新增那三类要 `createdId` 是因为它们的 id 由接线层现铸，
       // 这一类不是——拿 `createdId` 去兜底，反而会在接线层没交回 id 时悄悄记成 `null`。
-      return { kind: "writingRuleAdd", ruleId: apply.ruleId, text: apply.text };
+      return { kind: "writingRuleAdd", ruleId: apply.ruleId, text: apply.text, scope: [...apply.scope] };
     // 写作守则改一格 / 删、改书名（F 单）：「前」是按下采纳那一刻的（`before`），删的那一条记它删之前的六格。
     case "writingRuleEdit": {
       const rule = before.writingRules.find((one) => one.id === apply.ruleId);
@@ -11697,6 +11727,7 @@ export function applicationOf(
         createdAt: rule.createdAt,
         updatedAt: rule.updatedAt,
         sourceChangeItemId: rule.sourceChangeItemId,
+        scope: [...rule.scope],
       };
     }
     case "workTitle":
@@ -12243,6 +12274,8 @@ export type UndoApply =
       createdAt: string;
       updatedAt: string;
       sourceChangeItemId: string | null;
+      /** 适用范围：照记录建回来；老记录没有这一格，是全部。 */
+      scope: RuleScope[];
     }
   /*
     ~~撤回一条「新参考资料」= 删掉它，`materialRemove` 只在撤回里出现、摆在这里~~：H 单起有了 `material.remove`，那一支搬到 `ChangeApply`
@@ -13079,7 +13112,9 @@ export function assessUndo(
       const same =
         application.after.text !== undefined
           ? foldSpaces(rule.text) === foldSpaces(application.after.text)
-          : rule.enabled === application.after.enabled;
+          : application.after.scope !== undefined
+            ? sameScope(rule.scope, application.after.scope)
+            : rule.enabled === application.after.enabled;
       return same
         ? revertible({ to: "writingRuleEdit", ruleId: rule.id, patch: { ...application.before }, updatedAt: application.updatedAt })
         : MODIFIED;
@@ -13095,6 +13130,7 @@ export function assessUndo(
         createdAt: application.createdAt,
         updatedAt: application.updatedAt,
         sourceChangeItemId: application.sourceChangeItemId,
+        scope: application.scope === undefined ? [] : [...application.scope],
       });
     // 改书名（F 单）：书名现在还是写进去的那一个才撤，撤 = 写回采纳那一刻的。
     case "workTitle":

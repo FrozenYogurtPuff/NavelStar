@@ -22,12 +22,14 @@ import { fieldSummaryLine, fieldsOfCategory } from "./fieldTemplates";
 import { backlinks, cardTitle, type CardRef } from "./cardTemplates";
 import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import { defaultMoments } from "./pickers";
+import { ruleHead, ruleInFull, scopeLabel } from "./ruleScopes";
 import type {
   Chapter,
   Material,
   NarrativePoint,
   PlanNode,
   Relation,
+  RuleScope,
   Work,
 } from "./types";
 
@@ -128,8 +130,11 @@ export type EntryDetail =
   /**
    * 一条写作守则。带 id 是因为送出去的每一行都带 id（见 `renderContextList` 抬头那段：
    * 模型除了 id 没有别的抓手），而守则将来要能被指名改、指名撤。
+   *
+   * 适用范围（作者 10-21 使用意见第 8 条，`ruleScopes.ts`）：有范围的那几条多一格 `scope`；这一轮开场对不上这一页、只列一行开头的，
+   * 再多一格 `brief`。「全部」的那几条两格都没有——`contracts/context-list-golden.json` 那十二例一字不动。
    */
-  | { kind: "rule"; ruleId: string; text: string }
+  | { kind: "rule"; ruleId: string; text: string; scope?: RuleScope[]; brief?: true }
   | { kind: "selection"; where: string; text: string }
   /**
    * 计划节点。`fields`（C2 B 步）：按节点所在那条线的节点模板拼成的一行值（「方向：↘ 下行；作用：铺垫」，`fieldSummaryLine`），一行里
@@ -253,6 +258,11 @@ export type ContextList = {
   now: { id: string | null; title: string };
   focus: NarrativePoint;
   sections: ContextSection[];
+  /**
+   * 这一轮开场带全文的那几档守则（`ContextListOptions.ruleScopes` 原样带出来）：发的时候照它填 `forwardedProps.ruleScopes`，开场里
+   * 带了什么和告诉后端的是同一份。没给这个选项就没有这一格（黄金合同那十二例）。
+   */
+  ruleScopes?: RuleScope[];
 };
 
 /** Where the caret is and what is under it. */
@@ -278,6 +288,11 @@ export type ContextListOptions = {
    * **当前章不受它管**：作者正写在那儿，整章都是上下文。
    */
   tailParagraphs?: number;
+  /**
+   * 这一轮开场带全文的那几档守则（作者 10-21 使用意见第 8 条，CONTROL 10-22 定按作者在哪一页，`ruleScopes.ts` 的 `pageRuleScopes`）。
+   * 有范围、对不上的守则只列一行开头。**不给 = 每一条都带全文**（加这一格之前的样子；黄金合同那十二例都不带）。
+   */
+  ruleScopes?: readonly RuleScope[];
 };
 
 const DEFAULT_BUDGET = 4000;
@@ -607,8 +622,9 @@ export function buildContextList(
   return {
     now: { id: nowId, title: timeTitle(work, nowId) },
     focus: focus.at,
+    ...(options.ruleScopes === undefined ? {} : { ruleScopes: [...options.ruleScopes] }),
     sections: [
-      ruleSection(work),
+      ruleSection(work, options.ruleScopes),
       selectionSection(work, chapter, beat?.title ?? null, selection),
       planSection(work, chain, chapter),
       textSection(work, chapter, beat?.title ?? null, budget, tail),
@@ -665,23 +681,37 @@ type PlanLink = { node: PlanNode; head: boolean };
  * 作者可以在「上下文」卡里临时勾掉某一条（§8.1 第 1 条）——这一栏里每一条本来都勾得掉，
  * 守则单独不给勾就成了例外。
  */
-function ruleSection(work: Work): ContextSection {
+function ruleSection(work: Work, ruleScopes: readonly RuleScope[] | undefined): ContextSection {
   const entries: ContextEntry[] = work.writingRules
     .filter((rule) => rule.enabled)
-    .map((rule) => ({
-      // 跨重建稳定：钉的是守则自己的 id，不是它在数组里的位置。
-      id: `rule:${rule.id}`,
-      section: "rule",
-      title: rule.text,
-      sendTitle: rule.text,
-      badge: "",
-      included: true,
-      available: true,
-      pinned: false,
-      note: "",
-      reason: "全书写作守则",
-      detail: { kind: "rule", ruleId: rule.id, text: rule.text },
-    }));
+    .map((rule) => {
+      /*
+        适用范围（作者 10-21 使用意见第 8 条）：全部的那几条和从前一字不差；有范围的签上写哪几类、`detail` 带 `scope`；这一页对不上的
+        再带 `brief`，送出去只列一行开头（`renderEntry`）。同后端 `rule_scopes.rule_entry`，黄金合同 `ruleScopeCases` 对拍。
+      */
+      const scope = rule.scope ?? [];
+      const label = scopeLabel(scope);
+      const detail: EntryDetail =
+        scope.length === 0
+          ? { kind: "rule", ruleId: rule.id, text: rule.text }
+          : ruleInFull(scope, ruleScopes)
+            ? { kind: "rule", ruleId: rule.id, text: rule.text, scope: [...scope] }
+            : { kind: "rule", ruleId: rule.id, text: rule.text, scope: [...scope], brief: true };
+      return {
+        // 跨重建稳定：钉的是守则自己的 id，不是它在数组里的位置。
+        id: `rule:${rule.id}`,
+        section: "rule",
+        title: rule.text,
+        sendTitle: rule.text,
+        badge: scope.length === 0 ? "" : label,
+        included: true,
+        available: true,
+        pinned: false,
+        note: "",
+        reason: scope.length === 0 ? "全书写作守则" : `只对${label}`,
+        detail,
+      };
+    });
 
   return {
     id: "rule",
@@ -1488,7 +1518,15 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
 
   switch (detail.kind) {
     case "rule":
-      lines.push(`${detail.ruleId} · ${detail.text}`);
+      if (detail.scope === undefined) {
+        // 全部的那几条：和加「适用范围」之前一字不差（`backend/skills.py` 的守则正文同一行，`test_skills.py` 从这里认它）。
+        lines.push(`${detail.ruleId} · ${detail.text}`);
+      } else if (detail.brief) {
+        // 这一页对不上：只列一行开头，写到那一类内容时工具返回里附全文（后端 `rule_scopes.rule_line`）。
+        lines.push(`${detail.ruleId} · （只对${scopeLabel(detail.scope)}，写到这一类内容时会附上全文）${ruleHead(detail.text)}`);
+      } else {
+        lines.push(`${detail.ruleId} · （只对${scopeLabel(detail.scope)}）${detail.text}`);
+      }
       break;
     case "selection":
       lines.push(focusIds(focus));

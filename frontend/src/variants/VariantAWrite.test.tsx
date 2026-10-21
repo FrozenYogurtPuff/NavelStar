@@ -1543,6 +1543,7 @@ describe("写作守则 · 会话这一头", () => {
     createdAt: "2026-09-15T01:00:00.000Z",
     updatedAt: "2026-09-15T01:00:00.000Z",
     sourceChangeItemId: null,
+    scope: [],
   };
   const RULE_OFF = {
     id: "wr-off",
@@ -1551,6 +1552,7 @@ describe("写作守则 · 会话这一头", () => {
     createdAt: "2026-09-15T02:00:00.000Z",
     updatedAt: "2026-09-15T02:00:00.000Z",
     sourceChangeItemId: null,
+    scope: [],
   };
   const ruled: Work = { ...work, writingRules: [RULE_ON, RULE_OFF] };
 

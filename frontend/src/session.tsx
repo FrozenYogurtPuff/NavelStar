@@ -261,6 +261,7 @@ import type {
   TextRef,
   TimeNode,
   Work,
+  RuleScope,
   WorldPane,
   WritingRule,
   WritingTarget,
@@ -309,6 +310,8 @@ export type WritingRuleOrigin = {
    * 也照这几格发给服务端（`createWritingRule` 的 `restore`）。别的路不给。
    */
   restore?: { enabled: boolean; createdAt: string; updatedAt: string };
+  /** 适用范围（作者 10-21 使用意见第 8 条）：采纳一条带范围的「新增守则」、撤回删掉的一条有范围的守则时给；不给是全部。 */
+  scope?: RuleScope[];
 };
 
 /**
@@ -7070,6 +7073,8 @@ function SessionState({
       updatedAt: origin.restore?.updatedAt ?? at,
       // 作者在守则页手写的这一条没有来源；有来源的只有「加进写作守则」那张提议卡采纳出来的。
       sourceChangeItemId: origin.sourceChangeItemId ?? null,
+      // 新建的一律是全部（守则页上建好再勾）；采纳、撤回带进来的照它。
+      scope: origin.scope ?? [],
     };
     setWritingRules([...writingRulesRef.current, rule]);
     writingRuleSlot.write({

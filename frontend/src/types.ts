@@ -575,7 +575,22 @@ export type ThreadEntry = {
   text: string;
 };
 
-export type WritingRule = { id: string; text: string; enabled: boolean; createdAt: string; updatedAt: string; sourceChangeItemId: string | null };
+/**
+ * 写作守则的适用范围（作者 10-21 使用意见第 8 条，四档的键和名字见 `ruleScopes.ts`）：正文、大纲、故事计划、设定。
+ * 一条守则可以勾几档；一档都不勾（空数组）就是「全部」。
+ */
+export type RuleScope = "text" | "outline" | "plan" | "setting";
+
+export type WritingRule = {
+  id: string;
+  text: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  sourceChangeItemId: string | null;
+  /** 适用范围，按四档的先后、不重复；空 = 全部（旧书升上来的每一条都是它）。 */
+  scope: RuleScope[];
+};
 
 /**
  * 锁定（作者 10-21）能锁的几种（`backend/storage.py` 的 `LOCK_KINDS`，先后同 `GET /work` 里 `locks` 的排法）：卷、章、节拍、故事线、计划节点、

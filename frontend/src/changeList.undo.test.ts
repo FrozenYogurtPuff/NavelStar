@@ -194,6 +194,7 @@ const ruleRow = (id: string, text: string, extra: Partial<WritingRule> = {}): Wr
   createdAt: "",
   updatedAt: "",
   sourceChangeItemId: null,
+  scope: [],
   ...extra,
 });
 
@@ -353,7 +354,7 @@ describe("采纳记录 · 键集合", () => {
 
   it("加进写作守则 · 采纳记录的键集合逐字等于后端合同", () => {
     const recorded = applicationOf(
-      { to: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。", sourceItemId: "i1" },
+      { to: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。", scope: [], sourceItemId: "i1" },
       work(),
       work({ writingRules: [ruleRow("r1", "别写回忆杀。")] }),
       NO_RECEIPT,
@@ -365,7 +366,8 @@ describe("采纳记录 · 键集合", () => {
     );
     // `sourceItemId` **不进记录**：合同的键集合是 `{kind, ruleId, text}`，后端 `_exact_keys`
     // 多一个键就是 422。它只活在采纳那一笔的请求体里。
-    expect(recorded).toEqual({ kind: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。" });
+    // 适用范围（作者 10-21 使用意见第 8 条）：建出来那一条的范围也记下（全部是空的）。
+    expect(recorded).toEqual({ kind: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。", scope: [] });
     expect(parseApplication(recorded)).toEqual(recorded);
     // 空正文后端存不下（那一类单查 `text.strip()`），这一端同一道判据。
     expect(parseApplication({ ...recorded, text: "   " })).toBeNull();
@@ -1340,7 +1342,7 @@ describe("撤回 · 加进写作守则", () => {
 
   const added = (): ChangeItemView =>
     adopt(
-      { to: "writingRuleAdd", ruleId: "r1", text: RULE, sourceItemId: "i1" },
+      { to: "writingRuleAdd", ruleId: "r1", text: RULE, scope: [], sourceItemId: "i1" },
       work(),
       work({ writingRules: [ruleRow("r1", RULE)] }),
     );
@@ -1348,7 +1350,7 @@ describe("撤回 · 加进写作守则", () => {
   it("加进写作守则 · 撤回：删掉它", () => {
     const one = added();
 
-    expect(one.application).toEqual({ kind: "writingRuleAdd", ruleId: "r1", text: RULE });
+    expect(one.application).toEqual({ kind: "writingRuleAdd", ruleId: "r1", text: RULE, scope: [] });
     expect(assessUndo(one, work({ writingRules: [ruleRow("r1", RULE)] }))).toEqual({
       outcome: "revertible",
       apply: { to: "writingRuleRemove", ruleId: "r1" },

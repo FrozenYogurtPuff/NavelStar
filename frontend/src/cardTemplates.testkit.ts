@@ -37,6 +37,7 @@ export const cardsBook: Work = {
       createdAt: "2026-09-01T00:00:00Z",
       updatedAt: "2026-09-01T00:00:00Z",
       sourceChangeItemId: null,
+      scope: [],
     },
     {
       id: "r2",
@@ -45,6 +46,7 @@ export const cardsBook: Work = {
       createdAt: "2026-09-02T00:00:00Z",
       updatedAt: "2026-09-02T00:00:00Z",
       sourceChangeItemId: null,
+      scope: [],
     },
   ],
   concepts: work.concepts.map((card) => {

@@ -1173,7 +1173,7 @@ const CASES: Record<string, Case> = {
       payload: { ruleId: "r1", before: { enabled: true }, after: { enabled: false } },
       base: { exists: true, text: "别写回忆杀。", enabled: true },
     }),
-    work: work({ writingRule: (id) => (id === "r1" ? { id, text: "别写回忆杀。", enabled: true } : undefined) }),
+    work: work({ writingRule: (id) => (id === "r1" ? { id, text: "别写回忆杀。", enabled: true, scope: [] } : undefined) }),
     place: { page: "settings", category: "rules" },
     // 原地改一格：没有位置，那一行画「启用」那一格的前后。
     paint: { of: "fields", subject: "r1", from: null, to: null },
@@ -1186,7 +1186,7 @@ const CASES: Record<string, Case> = {
       payload: { ruleId: "r1" },
       base: { exists: true, text: "别写回忆杀。", enabled: true, createdAt: "a", updatedAt: "b", sourceChangeItemId: null },
     }),
-    work: work({ writingRule: (id) => (id === "r1" ? { id, text: "别写回忆杀。", enabled: true } : undefined) }),
+    work: work({ writingRule: (id) => (id === "r1" ? { id, text: "别写回忆杀。", enabled: true, scope: [] } : undefined) }),
     place: { page: "settings", category: "rules" },
     // 那一行罩红（守则这一组没有「排在谁后面」）。
     paint: { of: "fields", subject: "r1", from: { in: "writingRules" }, to: null },

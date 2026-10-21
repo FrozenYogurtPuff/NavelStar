@@ -1,5 +1,6 @@
 import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/client";
 import { API_BASE } from "../api/client";
+import type { RuleScope } from "../ruleScopes";
 import { chosenAgent } from "../settings/store";
 import type { DirectionPick } from "./directions";
 import { AUTO_STEP_UNKNOWN, parseAutoStepReply, type AutoStepReply, type RoundAuto } from "./autoMode";
@@ -61,6 +62,11 @@ export type RunParams = {
    * 就不带」那一类）：`false` 在这里是一个有意义的值——作者明确说了这一轮别带。
    */
   includeRecap: boolean;
+  /**
+   * 这一轮开场带全文的那几档写作守则（作者 10-21 使用意见第 8 条，`ruleScopes.ts`）：和 `contextText` 出自同一份清单（`ContextList.ruleScopes`），
+   * 后端照它判写那一类内容的工具返回里要不要再附守则全文、`read_context_list` 给不给全文。不给 = 整格不带（后端当每一条都带了全文）。
+   */
+  ruleScopes?: readonly RuleScope[];
   /**
    * 只管这一轮、只在按下发送那一下写一次的那几样（`SendOnce`）。
    *
@@ -124,7 +130,7 @@ export class NavelStarAgent extends HttpAgent {
 
   protected override requestInit(input: RunAgentInput): RequestInit {
     this.onRun?.(input.runId);
-    const { threadId, focus, nowTimeId, contextText, includeRecap, once } = this.params;
+    const { threadId, focus, nowTimeId, contextText, includeRecap, ruleScopes, once } = this.params;
     const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
     const auto = once.auto ?? null;
     // 在这里读，不存进 `params`：`requestInit` 每次请求现调一次，读到的就是发出去这一刻的（同上面「此刻」那一句）。
@@ -163,6 +169,8 @@ export class NavelStarAgent extends HttpAgent {
             `true`；不带的一轮（curl、夹具直接打）采纳当场回「没采纳：这一轮不是从界面上发的」，不白等（CONTROL 10-11）。界面发的一律带。
           */
           canDecide: true,
+          // 同下：没有就整格不带（后端按「键在不在」判，不带是每一条守则都带了全文）。
+          ...(ruleScopes === undefined ? {} : { ruleScopes: [...ruleScopes] }),
           ...(derivedFromItemId === null ? {} : { derivedFromItemId }),
           /*
             同上：没有就整格不带。后端那一侧同样按「键在不在」判。点了 AI 给的方向带 `chosenDirectionId`；「其他：我自己说」带
