@@ -17,6 +17,11 @@
  * - 连不上 —— 后端没起。
  * - 其余失败（包括未知的 `409`）——保留服务端 detail，落到通用失败；不能再把
  *   `409` 解释成「对话钉在另一个焦点」，因为作者 2026-09-16 已取消对话归属。
+ *
+ * 一轮跑到一半出的错（作者 10-21 转来的使用意见第 5 条：「出错时把原因说成人话」）另走 `classifyRunError` / `classifyRunFailure`：后端认得出
+ * 的几类（`RUN_ERROR` 带 `code`，`backend/run_errors.py`）照 code 摆那一句中文；流的格式不对（`@ag-ui/client` 的校验器）在这里认；认不出的
+ * 照旧摆原文。原文都收进 `detail`，界面上「详情」点开才看得到。「一直这样就先看看后端还在不在」只有连不上后端那一类说。几句话和后端同一份：
+ * `contracts/run-errors.json`。
  */
 
 export type ChatFailureKind =
@@ -24,7 +29,30 @@ export type ChatFailureKind =
   | "model_unavailable"
   | "history_unreadable"
   | "unreachable"
+  | RunErrorCode
+  | "stream_malformed"
   | "other";
+
+/** 后端认得出、`RUN_ERROR` 带着的那几类（`backend/run_errors.py` 的 `RUN_ERROR_SENTENCES`）。 */
+export type RunErrorCode = "empty_reply" | "context_too_long" | "provider_auth" | "provider_rate_limit" | "provider_unavailable";
+
+/** 每一类那一句（同 `contracts/run-errors.json` 的 `backend`，`errors.test.ts` 逐字比）。界面照 code 摆这一句，不用后端 `message` 那一份。 */
+export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
+  empty_reply: "这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。",
+  context_too_long: "这一轮带的内容超过了模型能接受的长度。缩小范围再问，或换一个长上下文的模型。",
+  provider_auth: "服务商拒绝了这次请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼。",
+  provider_rate_limit: "请求太频繁或额度用完了，稍等再试。",
+  provider_unavailable: "服务商那边出错或超时了，稍后再问一次。",
+};
+
+/** 流的格式不对（`@ag-ui/client` 校验器报的 `AGUIError`，上一单交错工具调用就是这种）：后端好好的，再问一次通常就好。 */
+export const STREAM_MALFORMED_SENTENCE = "这一轮回复的格式乱了，再问一次通常就好；一直这样请把详情发给我们。";
+/** 连不上后端：**只有这一类**说「看看后端还在不在」。 */
+export const UNREACHABLE_SENTENCE = "连不上本机后端。";
+export const UNREACHABLE_REMEDY = "再问一次；一直这样就先看看后端还在不在。";
+/** 认不出的：原文照旧摆在这一句后面。 */
+export const UNKNOWN_FAILURE_PREFIX = "这一轮没有说完：";
+export const UNKNOWN_FAILURE_REMEDY = "再问一次。";
 
 export type ChatFailure = {
   readonly kind: ChatFailureKind;
@@ -39,6 +67,8 @@ export type ChatFailure = {
   readonly remedy: string | null;
   /** 这一类失败要不要把整个对话面停用（而不只是这一轮失败）。 */
   readonly disablesChat: boolean;
+  /** 原文（服务商 / 后端 / 校验器说的那一行），界面上「详情」点开才看得到，方便作者截图给我们。没有就不出「详情」。 */
+  readonly detail?: string | null;
 };
 
 /** 协作历史读不动时服务端那句话的开头。整句由服务端给，这里只用来认出它。 */
@@ -81,12 +111,17 @@ function errorCodeOf(body: unknown): string | null {
  * @param body   已经解析好的响应体，解析不了就传 `null`。
  */
 export function classifyChatFailure(status: number | null, body: unknown): ChatFailure {
-  if (status === null) {
+  /*
+    连不上后端：请求根本没出去（打包版里后端没起），或者 vite 的反代说后端不在（开发时，`vite.config.ts` 回 `503 backend_unreachable`），
+    或者路上别的网关回 502 / 504。~~「启动后端后再试一次」~~：作者分不清哪一回是一时没连上，先说再问一次。
+  */
+  if (status === null || (status === 503 && errorCodeOf(body) === "backend_unreachable") || status === 502 || status === 504) {
     return {
       kind: "unreachable",
-      message: "连不上本机后端。",
-      remedy: "启动后端后再试一次。",
+      message: UNREACHABLE_SENTENCE,
+      remedy: UNREACHABLE_REMEDY,
       disablesChat: false,
+      detail: status === null ? null : detailOf(body) ?? `服务返回了 ${status}。`,
     };
   }
 
@@ -136,4 +171,59 @@ export function classifyChatFailure(status: number | null, body: unknown): ChatF
     remedy: null,
     disablesChat: false,
   };
+}
+
+/**
+ * 拿到的不是对话流（2xx，却是一页网页或一份 JSON）：端口上答话的不是这个后端。同连不上后端那一类说。只认这两种：`text/plain` 不算——
+ * 没写类型的回包（测试里那几种）就是它。
+ */
+export function notEventStream(contentType: string | null): ChatFailure | null {
+  const type = (contentType ?? "").toLowerCase();
+  if (!type.startsWith("text/html") && !type.includes("application/json")) return null;
+  return {
+    kind: "unreachable",
+    message: UNREACHABLE_SENTENCE,
+    remedy: UNREACHABLE_REMEDY,
+    disablesChat: false,
+    detail: `收到的不是对话流（${contentType}）`,
+  };
+}
+
+function isRunErrorCode(value: unknown): value is RunErrorCode {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(RUN_ERROR_SENTENCES, value);
+}
+
+/** `RUN_ERROR` 里收着的原文（后端 `rawEvent.detail`，打过码的那一行）。 */
+function rawDetailOf(event: { rawEvent?: unknown }): string | null {
+  const raw = event.rawEvent;
+  if (typeof raw !== "object" || raw === null) return null;
+  const detail = (raw as { detail?: unknown }).detail;
+  return typeof detail === "string" && detail !== "" ? detail : null;
+}
+
+/**
+ * 后端发来的那一条 `RUN_ERROR`（`makeChatFetch` 在流里截到的）：带着认得出的 `code` 就摆那一句，认不出的摆原文。原文进 `detail`。
+ */
+export function classifyRunError(event: { message?: unknown; code?: unknown; rawEvent?: unknown }): ChatFailure {
+  const detail = rawDetailOf(event);
+  const message = typeof event.message === "string" && event.message !== "" ? event.message : "Run failed";
+  if (isRunErrorCode(event.code)) {
+    return { kind: event.code, message: RUN_ERROR_SENTENCES[event.code], remedy: null, disablesChat: false, detail: detail ?? message };
+  }
+  return { kind: "other", message: `${UNKNOWN_FAILURE_PREFIX}${message}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail };
+}
+
+/** `@ag-ui/client` 校验器那几句的开头（`verifyEvents`）：同一份包里没认出 `AGUIError` 的类时，照话认。 */
+const VERIFIER_PREFIXES = ["Cannot send ", "First event must be "];
+
+/**
+ * 一轮跑到一半抛到 `useAgUiRuntime` 的 `onError` 里的错（流里的 `RUN_ERROR` 已经由 `makeChatFetch` 先认过了，这里只管别的）：校验器的
+ * `AGUIError` 是「格式乱了」，别的认不出、摆原文。
+ */
+export function classifyRunFailure(error: unknown, isVerifierError: (error: unknown) => boolean): ChatFailure {
+  const message = error instanceof Error ? error.message : String(error);
+  if (isVerifierError(error) || VERIFIER_PREFIXES.some((prefix) => message.startsWith(prefix))) {
+    return { kind: "stream_malformed", message: STREAM_MALFORMED_SENTENCE, remedy: null, disablesChat: false, detail: message };
+  }
+  return { kind: "other", message: `${UNKNOWN_FAILURE_PREFIX}${message}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail: null };
 }

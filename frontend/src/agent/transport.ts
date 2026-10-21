@@ -2,7 +2,7 @@ import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/cli
 import { API_BASE } from "../api/client";
 import { chosenAgent } from "../settings/store";
 import type { DirectionPick } from "./directions";
-import { classifyChatFailure, type ChatFailure } from "./errors";
+import { classifyChatFailure, classifyRunError, notEventStream, type ChatFailure } from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
 import type { QuoteTarget } from "./quote";
 import { parseRoundMeta, type RoundMeta } from "./roundUsage";
@@ -215,9 +215,58 @@ export function makeChatFetch(
         .json()
         .catch(() => null);
       onFailure(classifyChatFailure(response.status, body));
+      return response;
     }
-    return response;
+    // 2xx 却不是对话流（一页网页、一份 JSON）：端口上答话的不是这个后端（作者 10-21「出错说人话」，同连不上后端那一类说）。
+    const wrong = notEventStream(response.headers.get("content-type"));
+    if (wrong !== null) {
+      onFailure(wrong);
+      return response;
+    }
+    return watchRunErrors(response, (event) => onFailure(classifyRunError(event)));
   };
+}
+
+/**
+ * 流里那一条 `RUN_ERROR`（作者 10-21「出错说人话」）：后端带着 `code`、中文、`rawEvent.detail` 里的原文发来，可 `useAgUiRuntime` 的 `onError`
+ * 只拿得到一个 `Error`（`message` 和 `code`），原文那一格到不了。所以在 fetch 这一层把流分一路出来读：一块一块原样往下交，读到 `RUN_ERROR`
+ * 那一块就报——报在交给 `@ag-ui/client` 之前，`onError` 晚到一步，`setFailure` 的「先到的算」留下的是这一份。
+ */
+function watchRunErrors(response: Response, onRunError: (event: { message?: unknown; code?: unknown; rawEvent?: unknown }) => void): Response {
+  if (response.body === null) return response;
+  const decoder = new TextDecoder();
+  let buffered = "";
+  const read = (text: string) => {
+    buffered += text;
+    const blocks = buffered.split(/\r?\n\r?\n/);
+    buffered = blocks.pop() ?? "";
+    for (const block of blocks) {
+      if (!block.includes("RUN_ERROR")) continue;
+      const data = block
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      try {
+        const event = JSON.parse(data) as { type?: unknown; message?: unknown; code?: unknown; rawEvent?: unknown };
+        if (event.type === "RUN_ERROR") onRunError(event);
+      } catch {
+        // 读不懂的那一块交给 `@ag-ui/client` 自己报（那是「格式乱了」那一类）。
+      }
+    }
+  };
+  const body = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        read(decoder.decode(chunk, { stream: true }));
+        controller.enqueue(chunk);
+      },
+      flush() {
+        read(`${decoder.decode()}\n\n`);
+      },
+    }),
+  );
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
 export type ModelProbe =

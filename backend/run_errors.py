@@ -1,0 +1,91 @@
+"""一轮跑挂了，给作者的那一句（作者 10-21 转来的使用意见第 5 条：「出错时把原因说成人话」）。
+
+从前协作栏不管出什么错都是「这一轮没有说完：<一行英文>」，结尾一句「一直这样就先看看后端还在不在」——后端好好的时候这句把人往错的方向引。
+现在事件流（`agent._failure_logging_adapter` 的 `on_error`）先在这里认一遍：认出来的几类，`RUN_ERROR` 带上 `code` 和一句中文（`message`）；
+认不出的照旧是原文、不带 `code`。不管认没认出来，原文都放进 `rawEvent.detail`（打过码的那一行，同记日志的 `describe_run_error`），
+前端收进「详情」，作者截图给我们看。
+
+只认后端这一侧看得见的：服务商回的状态码、回包里的话、模型那一层抛的错。流的格式不对（前端 `@ag-ui/client` 的校验器）、连不上后端，
+在前端认（`frontend/src/agent/errors.ts`）。这几句和前端那几句同一份：`contracts/run-errors.json`，两边各有一条测试逐字比。
+
+不重试（单子：会白花作者的额度）：模型客户端本来就是 `max_retries=0`（`settings.py`），这里只认、只说。
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+EMPTY_REPLY = "empty_reply"
+CONTEXT_TOO_LONG = "context_too_long"
+PROVIDER_AUTH = "provider_auth"
+PROVIDER_RATE_LIMIT = "provider_rate_limit"
+PROVIDER_UNAVAILABLE = "provider_unavailable"
+
+RUN_ERROR_SENTENCES: dict[str, str] = {
+    EMPTY_REPLY: "这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。",
+    CONTEXT_TOO_LONG: "这一轮带的内容超过了模型能接受的长度。缩小范围再问，或换一个长上下文的模型。",
+    PROVIDER_AUTH: "服务商拒绝了这次请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼。",
+    PROVIDER_RATE_LIMIT: "请求太频繁或额度用完了，稍等再试。",
+    PROVIDER_UNAVAILABLE: "服务商那边出错或超时了，稍后再问一次。",
+}
+
+# 模型那一层流完了一块都没有（pydantic-ai 各家模型类抛的原话，`UnexpectedModelBehavior`）。作者那一轮读了 10 章、13 张卡之后就是它。
+EMPTY_REPLY_TEXT = "ended without content or tool calls"
+
+# 各家说「带的内容太长」的原话（小写比）：OpenAI / DeepSeek / 走 OpenAI 协议的中转「maximum context length」「context_length_exceeded」，
+# Anthropic「prompt is too long」，Gemini「input token count … exceeds the maximum number of tokens」，还有中转常见的「too many tokens」
+# 「context window」「reduce the length」。~~`max_tokens`~~：那是输出上限设得太大，缩小范围没用，不算这一类。
+CONTEXT_TOO_LONG_TEXTS: tuple[str, ...] = (
+    "context length", "context_length", "maximum context", "context window", "too many tokens", "prompt is too long",
+    "input is too long", "exceeds the maximum number of tokens", "token count exceeds", "reduce the length",
+)
+
+
+def _chain(error: BaseException) -> list[BaseException]:
+    """它自己，再往里找它是因为谁（`raise … from`、处理时又抛的），不绕圈。"""
+    out: list[BaseException] = []
+    current: BaseException | None = error
+    while current is not None and current not in out:
+        out.append(current)
+        current = current.__cause__ or current.__context__
+    return out
+
+
+def _text(error: BaseException) -> str:
+    """一个错能读出来的字：异常本身的字，加上服务商回包（`ModelHTTPError.body`、`UnexpectedModelBehavior.body`），小写。"""
+    parts = [str(error)]
+    body: Any = getattr(error, "body", None)
+    if body is not None:
+        parts.append(body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str))
+    message = getattr(error, "message", None)
+    if isinstance(message, str):
+        parts.append(message)
+    return " ".join(parts).lower()
+
+
+def run_error_code(error: BaseException) -> str | None:
+    """这一轮的错认成哪一类（`RUN_ERROR_SENTENCES` 的键）；认不出是 None（照旧原文）。
+
+    先后有讲究：空回、超长先认（中转常把超长报成 400、500，甚至流里的一条错误），再按状态码（401 / 403、429、5xx），最后是连不上、超时那一类
+    （`ModelAPIError` 没有状态码的那种：连不上服务商、读超时、流里一条错误对象）。
+    """
+    from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
+
+    chain = _chain(error)
+    if any(isinstance(one, UnexpectedModelBehavior) and EMPTY_REPLY_TEXT in _text(one) for one in chain):
+        return EMPTY_REPLY
+    text = " ".join(_text(one) for one in chain)
+    if any(phrase in text for phrase in CONTEXT_TOO_LONG_TEXTS):
+        return CONTEXT_TOO_LONG
+    status = next((one.status_code for one in chain if isinstance(one, ModelHTTPError)), None)
+    if status == 413:
+        return CONTEXT_TOO_LONG
+    if status in (401, 403):
+        return PROVIDER_AUTH
+    if status == 429:
+        return PROVIDER_RATE_LIMIT
+    if status is not None and status >= 500:
+        return PROVIDER_UNAVAILABLE
+    if status is None and any(isinstance(one, ModelAPIError) or "timeout" in type(one).__name__.lower() for one in chain):
+        return PROVIDER_UNAVAILABLE
+    return None

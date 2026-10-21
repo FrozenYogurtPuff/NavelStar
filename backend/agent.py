@@ -143,6 +143,7 @@ from .collab import (
 )
 from .locks import LockState, item_lock_message, lock_line
 from .projection import point_ranks
+from .run_errors import RUN_ERROR_SENTENCES, run_error_code
 from .semantic_search import semantic_search
 from .settings import (
     REASONING_EFFORTS,
@@ -154,6 +155,31 @@ from .settings import (
 from .settings import configured_model as _configured_model
 from .skills import forced_skills, forced_skills_section, read_skill, skills_prompt_section
 from .storage import load_chapter_summary, load_work
+
+# 一轮读太多先提醒（作者 10-21 转来的使用意见第 5 条：「它连读了 10 章正文、13 张卡、4 个节点（34 次工具调用，446 秒），最后 `RUN_ERROR: Streamed
+# response ended without content or tool calls`，一个字没出……建议：每轮给模型一个读取预算的提示」）。这一轮读工具交回给模型的字数（结果的 JSON，
+# 按字符数）加起来，到了 `READ_BUDGET_CHARS` 起，每一次读工具的返回末尾都加一格 `read_budget_note`（`read_budget_note()` 那一句）。不拦读，只提醒；
+# 门槛以前一个字不加。按字算，不按调用次数：一次读一张卡和一次读一整章差几十倍。
+#
+# 5 万字的依据：作者四本真书章节正文的中位数 2.4k–6k 字（90 分位 2.8k–9.5k，只读真书、`immutable=1` 量的），一章读回来连 JSON 外壳多一成，
+# 5 万字 ≈ 8–20 章——审一段、改一处要先读完的，远到不了这么多；作者那一轮（10 章、13 张卡、4 个节点）大约 7 万字，提醒落在它空回之前。
+# 一轮开场固定带的另有约 5 万字（35 个工具的说明和参数 ~4.5 万、总说明 ~3 千，多半是英文 schema），中文按常见分词 0.7–1.3 token / 字算，
+# 读到 5 万字时一轮已经接近 128k token 那一档模型的一半到大半。
+READ_BUDGET_CHARS = 50_000
+READ_BUDGET_KEY = "read_budget_note"
+# 算进预算的读工具：登记处里只读的那几个（不记提议、不改书），`offer_directions` 不读东西、不算（测试从登记处对这份名单）。
+READ_BUDGET_TOOLS: frozenset[str] = frozenset({
+    "search_manuscript", "list_chapters", "list_story_lines", "list_card_categories", "read_timeline", "read_chapter", "read_card",
+    "read_plan_node", "read_material", "read_note", "read_context_list", "read_writing_rules", "read_skill", "check_draft",
+    "find_style_examples",
+})
+
+
+def read_budget_note(chars: int) -> str:
+    """那一句。N 是万字、一位小数、四舍五入（52,345 → 5.2，52,500 → 5.3），整数不带「.0」（50,000 → 5）。"""
+    tenths = (chars * 10 + 5_000) // 10_000
+    wan = str(tenths // 10) if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}"
+    return f"（本轮已读约 {wan} 万字，内容已经很多。先根据已经读到的给出结论；确实还要再读，先说要读什么、为什么。）"
 
 
 @dataclass
@@ -169,6 +195,8 @@ class AgentDeps:
     # 这一轮是不是从界面上发的（`forwardedProps.canDecide`，CONTROL 10-11）：只有界面那一头会照 `decide_proposals` 去采纳，curl、夹具
     # 直接打的一轮没人执行，采纳当场回「没采纳」，不白等。
     can_decide: bool = False
+    # 这一轮读工具交回给模型的字数（`_count_read`，`READ_BUDGET_CHARS`）。
+    read_chars: int = 0
     # 这一轮收尾那一下（`close`）之后才落定的工具调用怎么记（`record_late`），见 `close` 上那一段。
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _closed: bool = field(default=False, repr=False)
@@ -176,6 +204,8 @@ class AgentDeps:
     _late_pending: list[dict[str, Any]] = field(default_factory=list, repr=False)
 
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+        if name in READ_BUDGET_TOOLS:
+            self._count_read(result)
         entry = {"name": name, "arguments": arguments, "result": result}
         with self._lock:
             if not self._closed:
@@ -187,6 +217,15 @@ class AgentDeps:
                 return result
         late(entry)
         return result
+
+    def _count_read(self, result: dict[str, Any]) -> None:
+        """这一次读工具交回去的字数记进这一轮；记完到了门槛，返回末尾加那一句（`READ_BUDGET_CHARS`）。并行的几个读工具在不同线程里，同一把锁。"""
+        size = len(json.dumps(result, ensure_ascii=False, default=str))
+        with self._lock:
+            self.read_chars += size
+            total = self.read_chars
+        if total >= READ_BUDGET_CHARS:
+            result[READ_BUDGET_KEY] = read_budget_note(total)
 
     def close(self) -> list[dict[str, Any]]:
         """这一轮收尾、要存了：交出到这一刻为止记下的工具调用（作者 2026-10-15 停止回复）。
@@ -2878,8 +2917,13 @@ def _live_usage_event_class() -> Any:
 
 
 def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None,
-                             live: _LiveRound | None = None) -> Any:
+                             live: _LiveRound | None = None,
+                             describe: Callable[[BaseException], str] = describe_run_error) -> Any:
     """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
+
+    出错说人话（作者 10-21 转来的使用意见第 5 条，`run_errors`）：认得出的几类，RUN_ERROR 的 `message` 换成那一句中文、带上 `code`；认不出的
+    照旧是原文、不带 `code`。两种都把原文放进 `rawEvent.detail`——`describe` 打过码的那一行（同记日志那一行：key、作者的话、上下文清单
+    换成「…」），前端收进「详情」。
 
     `on_output`：模型每吐出一块（字、思考、工具调用）开头那一下报一声——这一轮的「首字」是第一声（`round_usage` 的 `first_output`，作者 2026-10-15）。
 
@@ -2934,8 +2978,15 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
             report(error)
             async for one in self.release_tool_call_ends():
                 yield one
+            code = run_error_code(error)
             async for event in super().on_error(error):
-                yield event
+                # 交出来的就是那一条 RunErrorEvent（不 import `ag_ui`：它只是 pydantic-ai 带进来的，运行清单里没有它），几格就地改。
+                run_error: Any = event
+                if code is not None:
+                    run_error.code = code
+                    run_error.message = RUN_ERROR_SENTENCES[code]
+                run_error.raw_event = {"detail": describe(error)}
+                yield run_error
 
         async def live_events(self) -> Any:
             assert live is not None
@@ -3195,6 +3246,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     live = _LiveRound(round_id=round_id, started=started, first_output=first_output, selection=selection, model=model)
     adapter = _failure_logging_adapter(
         lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets), note_output, live,
+        lambda error: describe_run_error(error, secrets),
     )
     # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
     # 提议却已经一条条写进库了。

@@ -14,6 +14,7 @@ import {
 } from "./directions";
 import type { ChangeItemView } from "../api/writes";
 import type { ChatFailure } from "./errors";
+import { FailureDetail } from "./FailureDetail";
 import { focusLabel } from "./focus";
 import { forcedSkillsLine, type ForcedSkill } from "./forcedSkills";
 import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
@@ -1240,6 +1241,7 @@ function FailedReply({ failure, onRetry }: { failure: ChatFailure; onRetry: (() 
       <div className="font-medium text-[#9c4c4c]">无响应</div>
       <div className="text-[#8a5a52]">{failure.message}</div>
       {failure.remedy !== null && <div className="text-[#a0958a]">{failure.remedy}</div>}
+      <FailureDetail detail={failure.detail} />
       {onRetry !== undefined && (
         <button
           type="button"

@@ -16,6 +16,8 @@ import type { AddressInfo } from "node:net";
  * `parallelTools(calls, pieces)`（作者 10-21 转来的另一位用户的包：`gemini-4-argon` 走中转，一次并行调 5 个工具、参数片段交错着回）：照 Gemini
  * 中转那样回——每一轮头一次被问（请求里还没有工具结果）先一块一个把这几个调用都开起来（`tool_calls[i]` 带 id、名字、空参数），再把每一个的参数
  * 切成 `pieces` 截、倒着轮着发（最后一个、倒数第二个……第一个，再下一截）；工具结果回来之后那一次、不带工具的那种（读章顺手写摘要）照旧回话。
+ * `fail(how)`（作者 10-21「出错说人话」）：对话那一次照服务商出错的样子回——`"empty"` 是 200 的流里一块都没有（模型那一层报「Streamed response
+ * ended without content or tool calls」），`{ status, body }` 是那个状态码加一份 JSON 错误（401、429、带 context length 的 400……）。`null` 还原。
  */
 export type ChatSeen = {
   model: string;
@@ -25,6 +27,9 @@ export type ChatSeen = {
   /** 这一次请求里带回来的工具结果（`role: "tool"` 那几条）：后端回给模型的原文（作者 10-21「锁定」：AI 收到的是不是那一句）。 */
   toolResults: { toolCallId: string; content: string }[];
 };
+
+/** `fail` 的回法：一块都没有的流，或者一个状态码加一份 JSON。 */
+export type ChatFailureMode = "empty" | { status: number; body: unknown };
 
 /** `parallelTools` 的一个调用：id、工具名、参数（整份，切截之前）。 */
 export type ParallelCall = { id: string; name: string; args: Record<string, unknown> };
@@ -46,6 +51,8 @@ export type FakeChatProvider = {
   trickle(count: number, every: number): void;
   /** 每一轮头一次被问时并行调这几个工具、参数切成 `pieces` 截交错着发（`null` 还原成只回话）。 */
   parallelTools(calls: readonly ParallelCall[] | null, pieces?: number): void;
+  /** 对话那一次照出错的样子回（`null` 还原）。 */
+  fail(how: ChatFailureMode | null): void;
   close(): Promise<void>;
 };
 
@@ -98,6 +105,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let rhythm = { first: 0, speaking: 0 };
   let drip = { count: 0, every: 0 };
   let parallel: { calls: readonly ParallelCall[]; pieces: number } | null = null;
+  let failing: ChatFailureMode | null = null;
   const waiting: (() => void)[] = [];
 
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
@@ -120,6 +128,17 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     });
     const name = served ?? body.model;
     const { first, speaking } = rhythm;
+    // 只换对话那一次（带着工具的）：读章顺手写摘要那种照旧回话。
+    if (failing !== null && (body.tools ?? []).length > 0) {
+      if (failing === "empty") {
+        response.writeHead(200, { "Content-Type": "text/event-stream" });
+        response.end("data: [DONE]\n\n");
+      } else {
+        response.writeHead(failing.status, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(failing.body));
+      }
+      return;
+    }
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     await pause(first);
     if (response.destroyed) return;
@@ -183,6 +202,9 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     },
     parallelTools: (calls, pieces = 3) => {
       parallel = calls === null ? null : { calls, pieces };
+    },
+    fail: (how) => {
+      failing = how;
     },
     close: () =>
       new Promise<void>((done) => {

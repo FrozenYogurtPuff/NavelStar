@@ -1,3 +1,4 @@
+import { AGUIError } from "@ag-ui/client";
 import {
   useCallback,
   useEffect,
@@ -35,7 +36,8 @@ import {
 } from "./CollabRound";
 import { railResultLine, roundOutcome } from "./collabOutcome";
 import { continuationFor } from "./continuation";
-import type { ChatFailure } from "./errors";
+import { classifyRunFailure, type ChatFailure } from "./errors";
+import { FailureDetail } from "./FailureDetail";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
 import { focusChapterId, type AgentFocus } from "./focus";
 import { directionMarks, quoteHome, sentQuote, type QuoteTarget, type RoundQuote } from "./quote";
@@ -692,13 +694,12 @@ function PinnedThread({
     */
     onError: (error) =>
       setFailure(
-        (current) =>
-          current ?? {
-            kind: "other",
-            message: `这一轮没有说完：${error.message}`,
-            remedy: "再问一次；一直这样就先看看后端还在不在。",
-            disablesChat: false,
-          },
+        /*
+          先到的算：流里那一条 `RUN_ERROR`、连不上、非 2xx 都已经在 `makeChatFetch` 认过了（`current`）。走到这里还没有的，是校验器报的流格式错
+          （`AGUIError`，「格式乱了」）或者认不出的错（摆原文）。~~一律「一直这样就先看看后端还在不在」~~（作者 10-21 转来的使用意见第 5 条）：
+          后端好好的时候这句把人往错的方向引，现在只有连不上后端那一类说。
+        */
+        (current) => current ?? classifyRunFailure(error, (one) => one instanceof AGUIError),
       ),
   });
 
@@ -1676,6 +1677,7 @@ function FailureNote({ failure }: { failure: ChatFailure }) {
       {failure.remedy !== null && (
         <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">{failure.remedy}</p>
       )}
+      <FailureDetail detail={failure.detail} />
     </div>
   );
 }
