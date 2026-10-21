@@ -383,6 +383,8 @@ class WritingRule(ResponseModel):
     created_at: str
     updated_at: str
     source_change_item_id: str | None
+    # 适用范围（第 14 版，作者 10-21 使用意见第 8 条）：text / outline / plan / setting 的几档，空 = 全部（`rule_scopes`）。
+    scope: list[str]
 
 
 class PackageNameResponse(ResponseModel):

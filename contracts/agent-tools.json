@@ -114,6 +114,7 @@
     "id",
     "text",
     "enabled",
+    "scope",
     "rationale"
   ],
   "propose_material": [

@@ -94,9 +94,9 @@ LEGAL: dict[str, dict[str, set[str]]] = {
         "add": {"body"}, "edit": {"id", "body"}, "move": {"id", "folder_id"}, "remove": {"id"},
         "add_folder": {"title"}, "rename_folder": {"id", "title"}, "move_folder": {"id", "parent_id"}, "remove_folder": {"id"},
     },
-    # 写作守则（F 单，10-15）：~~只收 text~~，加了 action。
+    # 写作守则（F 单，10-15）：~~只收 text~~，加了 action。适用范围（作者 10-21 使用意见第 8 条）：多一个 set_scope。
     "propose_writing_rule": {
-        "add": {"text"}, "edit": {"id", "text"}, "set_enabled": {"id", "enabled"}, "remove": {"id"},
+        "add": {"text"}, "edit": {"id", "text"}, "set_enabled": {"id", "enabled"}, "set_scope": {"id", "scope"}, "remove": {"id"},
     },
 }
 
@@ -117,7 +117,7 @@ EMPTY: dict[str, dict[str, Any]] = {
     "propose_card_category": {"kind": None, "id": None, "name": None, "after_id": None, "description": None, "template": None, "fields": None},
     "propose_text_ref": {"node_id": None, "ref_id": None, "from_chapter_id": None, "from_beat_id": None, "to_chapter_id": None, "to_beat_id": None, "time_point_id": None},
     "propose_note": {"id": None, "body": None, "folder_id": None, "title": None, "parent_id": None},
-    "propose_writing_rule": {"id": None, "text": None, "enabled": None},
+    "propose_writing_rule": {"id": None, "text": None, "enabled": None, "scope": None},
 }
 
 

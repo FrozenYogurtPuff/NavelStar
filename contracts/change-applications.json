@@ -264,7 +264,8 @@
       "proposalKind": "work.title"
     },
     "writingRuleAdd": {
-      "fields": ["kind", "ruleId", "text"],
+      "fields": ["kind", "ruleId", "scope", "text"],
+      "legacyFields": ["kind", "ruleId", "text"],
       "proposalKind": "writing.rule.add"
     },
     "writingRuleEdit": {
@@ -272,7 +273,8 @@
       "proposalKind": "writing.rule.edit"
     },
     "writingRuleRemove": {
-      "fields": ["createdAt", "enabled", "kind", "ruleId", "sourceChangeItemId", "text", "updatedAt"],
+      "fields": ["createdAt", "enabled", "kind", "ruleId", "scope", "sourceChangeItemId", "text", "updatedAt"],
+      "legacyFields": ["createdAt", "enabled", "kind", "ruleId", "sourceChangeItemId", "text", "updatedAt"],
       "proposalKind": "writing.rule.remove"
     }
   }

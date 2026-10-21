@@ -114,6 +114,7 @@
     "add",
     "edit",
     "set_enabled",
+    "set_scope",
     "remove"
   ]
 }

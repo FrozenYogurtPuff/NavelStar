@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal
 
+from .rule_scopes import rule_line
 from .settings import app_data_dir, disabled_skills, set_skill_disabled
 
 # 小写（作者 10-02：「应该是用小写文件夹名」）。``SKILL.md`` 那个文件名照通行写法大写，不跟着改。
@@ -135,7 +136,8 @@ def writing_rules_body(rules: Sequence[Mapping[str, Any]] | None) -> str:
     enabled = enabled_writing_rules(rules)
     if not enabled:
         return ""
-    lines = [f"{rule.get('id')} · {rule.get('text', '')}" for rule in enabled]
+    # 每一条的那一行同开场清单（`rule_scopes.rule_line`）：全部的照旧 `id · 正文`；有范围的前面标只对哪几类（这里列的是全部守则，都带全文）。
+    lines = [rule_line(rule, None) for rule in enabled]
     return f"{WRITING_RULES_HEADING}\n{_join_blocks(lines)}"
 
 

@@ -257,9 +257,13 @@ def test_writing_rules_migrate_and_round_trip(tmp_path: Path) -> None:
     create_package(package, {"title": "规则书", "concepts": [], "relations": []})
     assert load_work(package)["writingRules"] == []
     with connect(package) as conn:
-        conn.execute("INSERT INTO writing_rule VALUES(?,?,?,?,?,?)", ("wr1", "保持克制", 1, "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", None))
+        # 第 14 版起多一列 `scope`（适用范围）：按列名插，不写它就是默认的全部。
+        conn.execute(
+            "INSERT INTO writing_rule(id,text,enabled,created_at,updated_at,source_change_item_id) VALUES(?,?,?,?,?,?)",
+            ("wr1", "保持克制", 1, "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", None),
+        )
         conn.commit()
-    assert load_work(package)["writingRules"] == [{"id":"wr1", "text":"保持克制", "enabled":True, "createdAt":"2026-01-01T00:00:00Z", "updatedAt":"2026-01-02T00:00:00Z", "sourceChangeItemId":None}]
+    assert load_work(package)["writingRules"] == [{"id":"wr1", "text":"保持克制", "enabled":True, "createdAt":"2026-01-01T00:00:00Z", "updatedAt":"2026-01-02T00:00:00Z", "sourceChangeItemId":None, "scope": []}]
 
 
 def test_old_package_migration_creates_empty_writing_rules_table(tmp_path: Path) -> None:

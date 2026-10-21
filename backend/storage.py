@@ -21,9 +21,10 @@ from typing import Any
 from urllib.parse import quote
 
 from .aggregate import aggregate_assembler
+from .rule_scopes import rule_scope
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 13
+CURRENT_SCHEMA_VERSION = 14
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -427,6 +428,18 @@ def _migration_13(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (13, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+def _migration_14(conn: sqlite3.Connection) -> None:
+    """写作守则的「适用范围」（作者 10-21 使用意见第 8 条；四档见 `rule_scopes`）。
+
+    **只给 `writing_rule` 加一列 `scope`**（JSON 数组，四档的键；空数组 = 全部），默认 `'[]'`：旧书升上来每一条都是「全部」，开场清单、
+    读守则、AI 那一侧和原来一字不差。别的表一个字节不动。重跑是空操作（列已经在了就不加，同 `_migration_6`）。
+    """
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(writing_rule)")}
+    if existing and "scope" not in existing:
+        conn.execute("ALTER TABLE writing_rule ADD COLUMN scope TEXT NOT NULL DEFAULT '[]'")
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (14, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -495,6 +508,7 @@ MIGRATIONS: dict[int, Migration] = {
     11: _migration_11,
     12: _migration_12,
     13: _migration_13,
+    14: _migration_14,
 }
 
 
@@ -1299,6 +1313,8 @@ def _load_writing_rules(conn: sqlite3.Connection) -> dict[str, Any]:
                 "id": row["id"], "text": row["text"], "enabled": bool(row["enabled"]),
                 "createdAt": row["created_at"], "updatedAt": row["updated_at"],
                 "sourceChangeItemId": row["source_change_item_id"],
+                # 适用范围（第 14 版，`rule_scopes`）：四档的键，空 = 全部。
+                "scope": rule_scope({"scope": json.loads(row["scope"])}),
             }
             for row in _rows(conn, "writing_rule", "created_at, id")
         ]

@@ -337,9 +337,15 @@ def v12_book(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return package
 
 
-def test_a_v12_book_opens_as_v13_adding_only_the_lock_table_and_its_triggers(v12_book: Path, seeded: Path) -> None:
+def test_a_v12_book_opens_as_v13_adding_only_the_lock_table_and_its_triggers(
+    v12_book: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     before = _dump(v12_book)
-    work = load_work(v12_book)
+    # 只看迁移 13 这一步：第 14 版（守则的适用范围）起打开旧书会接着升，那一步另由 `test_rule_scopes` 钉。只在打开这本 v12 书那一下钉住
+    # 13——后面拿来比的新建样例书是第 14 版的，钉着它就读不了。
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "CURRENT_SCHEMA_VERSION", 13)
+        work = load_work(v12_book)
     after = _dump(v12_book)
     added = set(after["objects"]) - set(before["objects"])
     assert added == {("table", "content_lock")} | {("trigger", f"content_lock_gone_{table}") for table in (

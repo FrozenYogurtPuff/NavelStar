@@ -18,6 +18,7 @@ from . import field_templates
 from .collab import _connect
 from .plan import PlanConstraintError, validate_plan_node_landing
 from .projection import INITIAL_VALUE_KEY, field_value_at, version_at
+from .rule_scopes import RuleScopeError, normalize_scope
 from .storage import NotFoundError, load_work, normalize_chapter_title, open_package
 
 ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
@@ -733,8 +734,9 @@ _APPLICATION_KINDS = {
 RULE_TITLE_APPLICATION_KINDS: dict[str, str] = {
     "writingRuleEdit": "writing.rule.edit", "writingRuleRemove": "writing.rule.remove", "workTitle": "work.title",
 }
-# 改守则的一格（`writing.rule.edit`）：作者界面 `WritingRulePatch` 能改的那两格。一条只改一格，采纳记录 before / after 恰好是同一格。
-WRITING_RULE_FIELD_KEYS: frozenset[str] = frozenset({"text", "enabled"})
+# 改守则的一格（`writing.rule.edit`）：作者界面 `WritingRulePatch` 能改的那三格（适用范围 `scope` 第 14 版起）。一条只改一格，采纳记录
+# before / after 恰好是同一格。
+WRITING_RULE_FIELD_KEYS: frozenset[str] = frozenset({"text", "enabled", "scope"})
 
 # 参考资料挪 / 删、节拍改一格、时间轴新建 / 解散分组那五类（H 单，作者 10-15）：采纳记录 kind -> 提议 kind。前端照作者界面那几条路写
 # （`PUT /materials/order`、`DELETE /materials/{id}`、`PATCH /beats/{id}`、`POST /time-nodes`、`POST /time-nodes/{id}/dissolve`），再交这一份；
@@ -778,7 +780,8 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "conceptRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "chapterRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "beatRemove": frozenset({"kind", "targetId", "tombstoneId"}),
-    "writingRuleAdd": frozenset({"kind", "ruleId", "text"}),
+    # 加守则：`scope` 是建出来那一条的适用范围（`rule_scopes`，空 = 全部），要和提议的一样。
+    "writingRuleAdd": frozenset({"kind", "ruleId", "text", "scope"}),
     "materialEdit": frozenset({"kind", "materialId", "before", "after"}),
     "materialAdd": frozenset({"kind", "materialId", "title", "body", "useWhen", "afterId"}),
     "cardAdd": frozenset({"kind", "cardKind", "cardId", "cardType", "title", "description", "existsFrom", "existsUntil", "afterId"}),
@@ -856,7 +859,7 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     # 撤回 = `PATCH /writing-rules/{id}` 写回 before 连同 updatedAt，同 `noteEdit`）；删掉的那一条整条（撤回 = `POST /writing-rules` 照这几格
     # 一样不少地建回来）。
     "writingRuleEdit": frozenset({"kind", "ruleId", "before", "after", "updatedAt"}),
-    "writingRuleRemove": frozenset({"kind", "ruleId", "text", "enabled", "createdAt", "updatedAt", "sourceChangeItemId"}),
+    "writingRuleRemove": frozenset({"kind", "ruleId", "text", "enabled", "createdAt", "updatedAt", "sourceChangeItemId", "scope"}),
     # 改书名（F 单）：前后两个书名（撤回 = 书名现在还是 after 才 `PATCH /work` 写回 before）。
     "workTitle": frozenset({"kind", "before", "after"}),
 }
@@ -867,6 +870,9 @@ LEGACY_APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "planNodeMove": frozenset({"kind", "planNodeId", "parentId", "before", "after"}),
     # C2 B 步之前：线上还没有作用描述、节点模板。
     "storyLineRemove": frozenset({"kind", "lineId", "title", "color", "position"}),
+    # 守则有「适用范围」之前（第 14 版，作者 10-21 使用意见第 8 条）：加的、删的那一条都没有 `scope`，当「全部」。
+    "writingRuleAdd": frozenset({"kind", "ruleId", "text"}),
+    "writingRuleRemove": frozenset({"kind", "ruleId", "text", "enabled", "createdAt", "updatedAt", "sourceChangeItemId"}),
 }
 
 
@@ -1095,12 +1101,24 @@ def _material_beat_time_application_shape(application: Mapping[str, Any]) -> boo
     )
 
 
+def _rule_scope_cell(value: Any) -> bool:
+    """适用范围那一格：四档的键、不重复、按 `RULE_SCOPES` 的先后（库里存的样子，`rule_scopes.normalize_scope`）；空 = 全部。"""
+    if not isinstance(value, list):
+        return False
+    try:
+        return normalize_scope(value) == value
+    except RuleScopeError:
+        return False
+
+
 def _rule_field_cells(value: Any) -> bool:
-    """`writingRuleEdit` 的一侧：恰好一格，正文是不空白的字（库里存不进空的）、启用是真假。"""
+    """`writingRuleEdit` 的一侧：恰好一格，正文是不空白的字（库里存不进空的）、启用是真假、适用范围是库里存的那种样子。"""
     if not isinstance(value, dict) or len(value) != 1 or not set(value) <= WRITING_RULE_FIELD_KEYS:
         return False
     if "text" in value:
         return _is_str(value["text"]) and bool(value["text"].strip())
+    if "scope" in value:
+        return _rule_scope_cell(value["scope"])
     return isinstance(value["enabled"], bool)
 
 
@@ -1131,6 +1149,7 @@ def _rule_title_application_shape(application: Mapping[str, Any]) -> bool:
             bool(application["ruleId"]) and bool(application["text"].strip()) and isinstance(application["enabled"], bool)
             and _is_iso_time(application["createdAt"]) and _is_iso_time(application["updatedAt"])
             and _is_optional_str(application["sourceChangeItemId"])
+            and ("scope" not in application or _rule_scope_cell(application["scope"]))
         )
     # workTitle：前后两个书名都是字，改成的不空白。
     return _is_str(application["before"]) and _is_str(application["after"]) and bool(application["after"].strip())
@@ -1162,12 +1181,12 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
         "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil", "position",
         "fromBeatId", "toBeatId", "timePointId", "hadOwnValues", "fields", "droppedValues", "folderId", "childIds",
-        "enabled", "sourceChangeItemId",
+        "enabled", "sourceChangeItemId", "scope",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
     if kind == "writingRuleAdd":
-        if not application["text"].strip():
+        if not application["text"].strip() or ("scope" in application and not _rule_scope_cell(application["scope"])):
             raise ChangeApplicationError("bad_application")
     elif kind == "materialAdd":
         if not application["title"].strip():
@@ -1810,6 +1829,9 @@ def update_status(
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "writingRuleAdd":
                 if application["ruleId"] != payload.get("ruleId") or " ".join(application["text"].split()) != " ".join(str(payload.get("text", "")).split()):
+                    raise ChangeApplicationError("bad_application")
+                # 适用范围（第 14 版）：建出来的那一条要和提议的一样；提议里没有这一格是「全部」。老形状的记录没有这一格，不核。
+                if "scope" in application and application["scope"] != (payload.get("scope") or []):
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "materialAdd":
                 if any(application[key] != payload.get(key) for key in ("materialId", "title", "body", "useWhen", "afterId")):

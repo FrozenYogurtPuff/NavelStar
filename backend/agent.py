@@ -98,6 +98,7 @@ from .agent_tools import (
     propose_writing_rule_edit,
     propose_writing_rule_remove,
     propose_writing_rule_set_enabled,
+    propose_writing_rule_set_scope,
     read_aliases_terms,
     read_card_versions,
     read_chapter,
@@ -144,6 +145,13 @@ from .collab import (
 )
 from .locks import LockState, item_lock_message, lock_line
 from .projection import point_ranks
+from .rule_scopes import (
+    RULE_SCOPES,
+    RuleScopeError,
+    attached_rules,
+    attached_rules_text,
+    normalize_scope,
+)
 from .run_errors import RUN_ERROR_SENTENCES, run_error_code
 from .semantic_search import semantic_search
 from .settings import (
@@ -201,6 +209,18 @@ def read_budget_note(chars: int) -> str:
     return f"（本轮已读约 {wan} 万字，内容已经很多。先根据已经读到的给出结论；确实还要再读，先说要读什么、为什么。）"
 
 
+# 写哪一类内容的工具（作者 10-21 使用意见第 8 条，`rule_scopes` 四档）：调用成功时，这一档里开场只列了开头的守则附上全文
+# （`AgentDeps._attach_rules`）。写作守则、笔记、书名不在四档里。拆章并章、卷、章的增删改名、节拍都算大纲（章怎么分、叫什么、节拍怎么排）。
+RULE_SCOPE_TOOLS: dict[str, str] = {
+    "propose_text_change": "text",
+    "propose_outline": "outline", "propose_volume": "outline", "propose_chapter": "outline",
+    "propose_chapter_structure": "outline", "propose_beat": "outline", "propose_beat_structure": "outline",
+    "propose_story_line": "plan", "propose_plan_node": "plan", "propose_text_ref": "plan", "propose_time_point": "plan",
+    "propose_card": "setting", "propose_relation": "setting", "propose_card_category": "setting", "propose_material": "setting",
+}
+WRITING_RULES_KEY = "writing_rules"
+
+
 @dataclass
 class AgentDeps:
     work: dict[str, Any]
@@ -219,6 +239,10 @@ class AgentDeps:
     global_lock: bool = False
     # 这一轮读工具交回给模型的字数（`_count_read`，`READ_BUDGET_CHARS`）。
     read_chars: int = 0
+    # 这一轮开场带全文的那几档守则（`forwardedProps.ruleScopes`，作者在哪一页，`rule_scopes`）；`None` = 前端没说，每一条都带了全文。
+    rule_scopes: tuple[str, ...] | None = None
+    # 这一轮已经在工具返回里附过守则的那几档（同一档只附一次）。
+    rules_attached: set[str] = field(default_factory=set, repr=False)
     # 这一轮收尾那一下（`close`）之后才落定的工具调用怎么记（`record_late`），见 `close` 上那一段。
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _closed: bool = field(default=False, repr=False)
@@ -228,6 +252,8 @@ class AgentDeps:
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         if name in READ_BUDGET_TOOLS:
             self._count_read(result)
+        if name in RULE_SCOPE_TOOLS and "error" not in result:
+            self._attach_rules(RULE_SCOPE_TOOLS[name], result)
         entry = {"name": name, "arguments": arguments, "result": result}
         with self._lock:
             if not self._closed:
@@ -239,6 +265,18 @@ class AgentDeps:
                 return result
         late(entry)
         return result
+
+    def _attach_rules(self, scope: str, result: dict[str, Any]) -> None:
+        """写 `scope` 那一类内容的工具成功了：开场里只列了开头的那几条守则，全文附进返回（`writing_rules` 那一格）。同一轮同一档只附一次，
+        没有要附的什么都不加（没有范围守则的书，返回一个字不变）。并行的几个写入工具在不同线程里，同一把锁。"""
+        rules = attached_rules(self.work.get("writingRules") or [], scope, self.rule_scopes)
+        if not rules:
+            return
+        with self._lock:
+            if scope in self.rules_attached:
+                return
+            self.rules_attached.add(scope)
+        result[WRITING_RULES_KEY] = attached_rules_text(scope, rules)
 
     def _count_read(self, result: dict[str, Any]) -> None:
         """这一次读工具交回去的字数记进这一轮；记完到了门槛，返回末尾加那一句（`READ_BUDGET_CHARS`）。并行的几个读工具在不同线程里，同一把锁。"""
@@ -892,7 +930,7 @@ def read_context_list_tool(
     at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
     return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at, ctx.deps.now_time_id,
-                                                                      package=ctx.deps.package))
+                                                                      package=ctx.deps.package, rule_scopes=ctx.deps.rule_scopes))
 
 
 def read_plan_node_tool(
@@ -1049,9 +1087,10 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
     }),
     # 写作守则（F 单，作者 10-15）：~~只能加一条~~，另加改正文、停用 / 启用、删。不填 action 就是 add（兼容只给 text 的调法）。
     "propose_writing_rule": ("写作守则", {
-        "add": "要填 text；不给 id；新守则一律启用，不填 enabled；不填 action 就是 add",
-        "edit": "要填 id、text；text 是改完之后的整条守则，改完要和现在不一样；只改正文，停用、启用用 set_enabled",
+        "add": "要填 text；不给 id；新守则一律启用，不填 enabled；scope 可选，不给就是全部；不填 action 就是 add",
+        "edit": "要填 id、text；text 是改完之后的整条守则，改完要和现在不一样；只改正文，停用、启用用 set_enabled，适用范围用 set_scope",
         "set_enabled": "要填 id、enabled；enabled 为 true 是启用、false 是停用，要和现在不一样；停用的守则在 read_writing_rules 回包的 disabled 里",
+        "set_scope": "要填 id、scope；scope 是改完之后的整份适用范围，给 [] 是改回全部，要和现在不一样；只改适用范围",
         "remove": "要填 id",
     }),
     "propose_volume": ("卷", {
@@ -1291,10 +1330,15 @@ def propose_writing_rule_tool(
     id: Annotated[str | None, Field(description="edit / set_enabled / remove 用：守则 id（用 read_writing_rules 查：启用的在 rules 里，停用的在 disabled 里）；add 时不填。")] = None,
     text: Annotated[str | None, Field(description="add / edit 用：守则原文，一句话说清要怎么写或不许怎么写；edit 时是改完之后的整条守则。")] = None,
     enabled: Annotated[bool | None, Field(description="set_enabled 用：true 是启用、false 是停用。别的动作不填。")] = None,
+    scope: Annotated[list[str] | None, Field(
+        description="add / set_scope 用：适用范围，多选——text 正文；outline 大纲（卷纲、章纲、节拍）；plan 故事计划（故事线、计划节点、时间轴）；"
+                    "setting 设定（设定卡、关系卡、参考资料）。add 时不给就是全部；set_scope 时是改完之后的整份，给 [] 是改回全部。别的动作不填。",
+        json_schema_extra={"items": {"type": "string", "enum": list(RULE_SCOPES)}},
+    )] = None,
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """提议给全书加一条写作守则（全书都要守的规矩，如人称、用词、禁忌），或者改一条的正文、停用 / 启用一条、删掉一条。只记进变更清单，作者采纳后才生效。停用的守则不进开场清单、不用照做，但还留在书里，要用时 set_enabled 启用回来。"""
-    args = {"action": action, "id": id, "text": text, "enabled": enabled, "rationale": rationale}
+    """提议给全书加一条写作守则（全书都要守的规矩，如人称、用词、禁忌），或者改一条的正文、停用 / 启用一条、改它的适用范围、删掉一条。只记进变更清单，作者采纳后才生效。停用的守则不进开场清单、不用照做，但还留在书里，要用时 set_enabled 启用回来。适用范围只勾了某几类的守则，只在写那几类内容时照做。"""
+    args = {"action": action, "id": id, "text": text, "enabled": enabled, "scope": scope, "rationale": rationale}
     action = action or "add"
     id, text = (value or None for value in (id, text))
     text = _unescaped("propose_writing_rule", "text", text)
@@ -1309,11 +1353,19 @@ def propose_writing_rule_tool(
                 raise InvalidTarget("新增守则不填 enabled：新守则一律启用；要停用一条已有的守则用 set_enabled")
             if text is None or not text.strip():
                 raise InvalidTarget("守则正文不能为空：text 写一句话说清要怎么写或不许怎么写")
-            result = propose_writing_rule(package, thread_id, round_id, text, rationale)
+            result = propose_writing_rule(package, thread_id, round_id, text, rationale, scope)
         else:
             if id is None:
                 raise InvalidTarget(f"{action} 要填 id：守则 id 用 read_writing_rules 查，启用的在 rules 里、停用的在 disabled 里")
-            if action == "edit":
+            if scope is not None and action != "set_scope":
+                raise InvalidTarget(f"{action} 不填 scope；改适用范围用 set_scope，一条只做一样")
+            if action == "set_scope":
+                if text is not None or enabled is not None:
+                    raise InvalidTarget("set_scope 只改适用范围，不填 text、enabled；一条只做一样")
+                if scope is None:
+                    raise InvalidTarget("set_scope 要填 scope：改完之后的整份适用范围，给 [] 是改回全部")
+                result = propose_writing_rule_set_scope(package, thread_id, round_id, id, scope, rationale)
+            elif action == "edit":
                 if enabled is not None:
                     raise InvalidTarget("edit 只改正文，不填 enabled；停用、启用用 set_enabled，一条只做一样")
                 if text is None:
@@ -2271,6 +2323,21 @@ def _auto_mark(payload: dict[str, Any]) -> dict[str, Any] | None:
     return {"runId": run_id, "step": step}
 
 
+def _rule_scopes(payload: dict[str, Any]) -> tuple[str, ...] | None:
+    """这一轮开场清单里带全文的那几档守则（`forwardedProps.ruleScopes`，作者 10-21 使用意见第 8 条，CONTROL 10-22 定：按作者发这一轮时在
+    哪一页——创作页 text + outline、故事计划页 plan（卷那一栏 outline）、世界观页 setting、空书一档都没有）。没带是 `None`（老前端、curl、
+    夹具直接打：每一条都带了全文，工具返回里不再附）。带了就得是四档的键组成的数组，不是就抛 `ValueError`（整轮 422）。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or "ruleScopes" not in forwarded:
+        return None
+    value = forwarded["ruleScopes"]
+    try:
+        # 不是数组的（一个字符串、null……）当成一个认不出的档（拿它的 repr，`"text"` 也不会被当成 text 那一档）：同一句话报回去。
+        return tuple(normalize_scope(value if isinstance(value, list) else [repr(value)]))
+    except RuleScopeError as exc:
+        raise ValueError(f"forwardedProps.ruleScopes must be a list of rule scopes: {exc}") from exc
+
+
 def _chosen_direction_id(payload: dict[str, Any]) -> str | None:
     forwarded = payload.get("forwardedProps")
     if not isinstance(forwarded, dict) or "chosenDirectionId" not in forwarded:
@@ -3174,6 +3241,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     try:
         chosen_direction_id = _chosen_direction_id(payload)
         auto_mark = _auto_mark(payload)
+        rule_scopes = _rule_scopes(payload)
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
         )
@@ -3202,7 +3270,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
-        summary_generator=_summary_generator(model), can_decide=can_decide, global_lock=global_lock,
+        summary_generator=_summary_generator(model), can_decide=can_decide, global_lock=global_lock, rule_scopes=rule_scopes,
     )
     history = load_history(package, thread_id)
     focus_line = _focus_line(focus, work)

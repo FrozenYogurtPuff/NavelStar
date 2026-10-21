@@ -60,6 +60,7 @@ from .projection import (
     standing_at,
     version_at,
 )
+from .rule_scopes import RuleScopeError, normalize_scope, rule_head, rule_scope, scope_label
 from .skills import writing_rules_skill
 from .storage import (
     NotFoundError,
@@ -1082,9 +1083,23 @@ def _ambiguous(
     return result
 
 
+def _rule_options(rule_scopes: Sequence[str] | None) -> dict[str, Any] | None:
+    return None if rule_scopes is None else {"ruleScopes": list(rule_scopes)}
+
+
 def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) -> dict[str, Any]:
-    """Expose only identifiers that the registered read tools can consume."""
+    """Expose only identifiers that the registered read tools can consume.
+
+    只列一行的守则（``detail.brief``，这一轮开场里对不上这一页的那几条）：正文那几格换成开头（``rule_scopes.rule_head``），和发出去的开场
+    清单一个样——全文等写到那一类内容时随工具返回附上。
+    """
     normalized = copy.deepcopy(result)
+    for section in normalized.get("sections", []):
+        for entry in section.get("entries", []):
+            detail = entry.get("detail", {})
+            if detail.get("kind") == "rule" and detail.get("brief"):
+                head = rule_head(str(detail.get("text", "")))
+                detail["text"] = entry["title"] = entry["sendTitle"] = head
     chapter_titles = {str(item.get("id")): str(item.get("title", "")) for item in _items(work, "chapters")}
     card_titles = {
         str(card.get("id")): _card_title(work, kind, card)
@@ -1132,9 +1147,12 @@ def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) ->
 def read_context_list(
     work: Mapping[str, Any], chapter_id: str | None, beat_id: str | None = None,
     selection: str | None = None, at: str | None = None,
-    now_time_id: str | None = None, *, package: str | None = None,
+    now_time_id: str | None = None, *, package: str | None = None, rule_scopes: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。
+
+    ``rule_scopes``：这一轮开场带全文的那几档守则（``forwardedProps.ruleScopes``，作者在哪一页）。和开场一样：对不上的守则只给开头
+    （``_tool_context_list_shape``）；不给是每一条都给全文。
 
     ``chapter_id`` 为 ``None`` 是整本书（书里还没有章时协作钉在整本书上，2026-10-01）：跟着「这一章」走的那几段空着，
     守则、设定、资料照常（``build_context_list``）。给了章 id（或准确的章名，同 ``read_chapter`` 的认法）却认不出，
@@ -1171,14 +1189,14 @@ def read_context_list(
         focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
         if selection is not None:
             focus["selection"] = selection
-        result = _tool_context_list_shape(build_context_list(work, focus, None), work)
+        result = _tool_context_list_shape(build_context_list(work, focus, None, _rule_options(rule_scopes)), work)
         result["now"] = _time_shape(work, now_time_id)
         return result
     final_focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
     if selection is not None:
         final_focus["selection"] = selection
     return _tool_context_list_shape(
-        build_context_list(work, final_focus, None if at == "origin" else at), work
+        build_context_list(work, final_focus, None if at == "origin" else at, _rule_options(rule_scopes)), work
     )
 
 
@@ -1291,10 +1309,14 @@ def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[s
 
     ``disabled``（F 单，作者 10-15）：~~只回启用的~~，AI 看不见停用的那几条，「启用一条停用的」无从谈起。停用的另列一段，同样的形状、
     ``enabled`` 是假，按 ``created_at, id``（同书里的先后）。``version`` 照旧只看启用的那几条。
+
+    ``scope`` / ``scope_label``（作者 10-21 使用意见第 8 条，``rule_scopes``）：每条的适用范围，四档的键（空 = 全部）和对作者说的那几个字。
     """
     def shaped(rule: Mapping[str, Any], enabled: bool) -> dict[str, Any]:
+        scope = rule_scope(rule)
         return {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": enabled,
-                "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt")}
+                "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt"),
+                "scope": scope, "scope_label": scope_label(scope)}
 
     every = list(work.get("writingRules", []) or [])
     rules = [shaped(rule, True) for rule in writing_rules_skill(every).rules]
@@ -2794,13 +2816,18 @@ def propose_outline(
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
-def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str, rationale: str) -> dict[str, Any]:
-    """提议新增写作守则，只写入变更清单，不修改作品。"""
+def propose_writing_rule(
+    package: str, thread_id: str, round_id: str, text: str, rationale: str, scope: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """提议新增写作守则，只写入变更清单，不修改作品。`scope`：适用范围（`rule_scopes`），不给 / 空 = 全部——全部时 payload 里不带这一格
+    （和加这一格之前的提议一个样）。"""
     normalized = " ".join(text.split())
     if not normalized:
         return {"error": "invalid_target", "reason": "守则正文不能为空"}
+    picked = _rule_scope_arg(scope)
     rule_id = _new_ulid()
-    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing.rule.add", target={"ruleId": rule_id, "text": normalized}, payload={"ruleId": rule_id, "text": text}, rationale=rationale, base={"exists": False, "ruleId": rule_id})
+    payload: dict[str, Any] = {"ruleId": rule_id, "text": text, **({"scope": picked} if picked else {})}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing.rule.add", target={"ruleId": rule_id, "text": normalized}, payload=payload, rationale=rationale, base={"exists": False, "ruleId": rule_id})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
@@ -2816,6 +2843,14 @@ def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str,
 # - **删的撤回 = `POST /writing-rules` 照记录建回来**（同 id、正文、启用、createdAt、updatedAt、sourceChangeItemId；守则按 `created_at, id`
 #   排，时刻放回去位置就回去了）。建守则那条路收任何 id，样例书、导入来的守则都放得回去，所以不像参考资料那样挑 id。
 # ---------------------------------------------------------------------------
+
+
+def _rule_scope_arg(scope: Sequence[str] | None) -> list[str]:
+    """AI 给的适用范围：四档的键（`rule_scopes`），不认识的拒（`InvalidTarget`，说清四档是哪几个）。"""
+    try:
+        return normalize_scope(scope)
+    except RuleScopeError as exc:
+        raise InvalidTarget(str(exc)) from exc
 
 
 def _rule_head(text: str) -> str:
@@ -2870,12 +2905,29 @@ def propose_writing_rule_set_enabled(
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
+def propose_writing_rule_set_scope(
+    package: str, thread_id: str, round_id: str, rule_id: str, scope: Sequence[str], rationale: str,
+) -> dict[str, Any]:
+    """改一条守则的适用范围（整份替换，空 = 全部）。payload 的 before / after 恰好一格 `scope`；和现在一样就拒。"""
+    picked = _rule_scope_arg(scope)
+    rule = _rule_in_book(package, rule_id)
+    current = rule_scope(rule)
+    if current == picked:
+        raise InvalidTarget(f"守则「{_rule_head(str(rule.get('text', '')))}」的适用范围已经是「{scope_label(current)}」，没有改动")
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="writing.rule.edit", target={"ruleId": rule_id},
+        payload={"ruleId": rule_id, "before": {"scope": current}, "after": {"scope": picked}}, rationale=rationale,
+        base={**_rule_base(rule), "scope": current},
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
 def propose_writing_rule_remove(package: str, thread_id: str, round_id: str, rule_id: str, rationale: str) -> dict[str, Any]:
-    """删一条守则。base 记删之前的样子（正文、启用、两个时刻、来自哪一条提议）：卡上画删了什么；撤回照采纳记录那一份一样不少地建回来。"""
+    """删一条守则。base 记删之前的样子（正文、启用、两个时刻、来自哪一条提议、适用范围）：卡上画删了什么；撤回照采纳记录那一份一样不少地建回来。"""
     rule = _rule_in_book(package, rule_id)
     base = {
         **_rule_base(rule), "createdAt": rule.get("createdAt"), "updatedAt": rule.get("updatedAt"),
-        "sourceChangeItemId": rule.get("sourceChangeItemId"),
+        "sourceChangeItemId": rule.get("sourceChangeItemId"), "scope": rule_scope(rule),
     }
     item = append_item(
         package, thread_id=thread_id, round_id=round_id, kind="writing.rule.remove", target={"ruleId": rule_id},

@@ -438,6 +438,8 @@ class WritingRuleCreate(StrictRequest):
     enabled: bool | None = None
     createdAt: str | None = None
     updatedAt: str | None = None
+    # 适用范围（作者 10-21 使用意见第 8 条，`rule_scopes`）：text / outline / plan / setting 多选，不给 / 空 = 全部。
+    scope: list[str] | None = None
 
 class WritingRulePatch(StrictRequest):
     """改守则的正文 / 启用。`updatedAt`（F 单）：**只有撤回 AI 提议的「改守则一格」时前端带**，连最后修改时间一起写回去（照 `NotePatch`）；
@@ -446,6 +448,8 @@ class WritingRulePatch(StrictRequest):
     text: str | None = None
     enabled: bool | None = None
     updatedAt: str | None = None
+    # 改适用范围：整份替换，空 = 全部（`rule_scopes`）。
+    scope: list[str] | None = None
 
 
 class GlobalLockBody(StrictRequest):
@@ -2388,7 +2392,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def post_writing_rule(body: WritingRuleCreate, package: str | None = None) -> dict[str, int]:
         return create_writing_rule(
             str(selected_package(package)), body.text, body.id, body.sourceChangeItemId,
-            enabled=body.enabled, created_at=body.createdAt, updated_at=body.updatedAt,
+            enabled=body.enabled, created_at=body.createdAt, updated_at=body.updatedAt, scope=body.scope,
         )
 
     @app.patch("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": RevisionResponse}})

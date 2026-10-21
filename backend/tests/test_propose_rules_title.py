@@ -44,7 +44,10 @@ MISSING = "01JF00000000000000000000Z9"
 def book(seeded: Path) -> Path:
     # 直接写库，不走 `POST /writing-rules`：删守则撤回放回原样靠的正是那条路收 createdAt / enabled，刀要红在那一条上，不红在夹具上。
     with sqlite3.connect(package_db_path(seeded)) as conn:
-        conn.executemany("INSERT INTO writing_rule VALUES (?,?,?,?,?,?)", RULES)
+        # 按列名插：第 14 版起多一列 `scope`（适用范围），不写它就是默认的全部。
+        conn.executemany(
+            "INSERT INTO writing_rule(id,text,enabled,created_at,updated_at,source_change_item_id) VALUES (?,?,?,?,?,?)", RULES,
+        )
         conn.commit()
     assert [rule["id"] for rule in _rules(seeded)] == [RULE_A, RULE_B, RULE_C]
     return seeded
@@ -189,6 +192,8 @@ def test_remove_a_rule_then_undo_puts_it_back_in_place(book: Path) -> None:
     assert item["base"] == {
         "exists": True, "text": "不写心理独白。", "enabled": False, "createdAt": "2026-01-03T00:00:00.000001Z",
         "updatedAt": "2026-01-04T00:00:00.000001Z", "sourceChangeItemId": "item-earlier",
+        # 适用范围（作者 10-21 使用意见第 8 条）：撤回时照它一样不少地建回来。
+        "scope": [],
     }
 
     client = TestClient(create_app(book))
@@ -278,7 +283,8 @@ def test_read_writing_rules_lists_the_disabled_ones_apart(book: Path) -> None:
     read = tool.function(ctx, at=None)
     assert [(rule["id"], rule["enabled"]) for rule in read["rules"]] == [(RULE_A, True), (RULE_C, True)]
     assert read["disabled"] == [
-        {"id": RULE_B, "text": "不写心理独白。", "enabled": False, "source": "item-earlier", "updated_at": "2026-01-04T00:00:00.000001Z"},
+        {"id": RULE_B, "text": "不写心理独白。", "enabled": False, "source": "item-earlier", "updated_at": "2026-01-04T00:00:00.000001Z",
+         "scope": [], "scope_label": "全部"},
     ]
     assert "disabled" in tool.function_schema.description and "set_enabled" in tool.function_schema.description
 
