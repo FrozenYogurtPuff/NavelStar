@@ -2376,3 +2376,12 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - CONTROL 复打 O2（字体后到不重写）vitest 红；O1（标题去掉 shrink-0）全绿，判等价：折行的 flex 先换行后收缩，标题又有 max-w-full 夹着，shrink-0 多余。
   - 真 Firefox 109 / 158 fe 都量过，CONTROL 看过 109 窄窗口那张图。
   - 合前等到 11:17–11:19 两分钟没有写入才快进，合后 5174 已在给新代码。
+- 10-21 · 并行工具调用交错修好，合入（be-interleaved-tool-calls 一笔 009128c，CONTROL 在 main 3501cf6 上演练摘过来 = `d621297`，快进）。
+  - 来由：作者 10-21 转来另一位用户的 data 包，协作栏反复报「这一轮没有说完：Cannot send 'TOOL_CALL_ARGS' event: No active tool call found with ID 'call_fc7c…'」。CONTROL 只读副本核到：gemini-4-argon 走中转，一次回复并行调 5 个工具，库里存的完整，坏的是流给前端的事件顺序。
+  - 根因：pydantic-ai 同一时刻只开一块，下一块一开始就给上一个工具调用发 END；中转交错发参数时，前一个调用的后续片段落在它的 END 之后。`@ag-ui/client` 的校验不许这样，几个调用同时开着它是许的。CONTROL 用 FunctionModel 复现过。
+  - 修法：在我们那层 `FailureLoggingEventStream` 里，工具调用的 END 压到这一次回复流完再一起发；START / ARGS 照旧边流边发。另有两处兜底：转去调工具那一下发、`on_error` 在 RUN_ERROR 前发。be 查过 pydantic-ai 2.57 / 2.58 没修，不升级。
+  - 顺手修了一处：出错那一轮在 RUN_ERROR 之后还多发一条 CUSTOM，前端 onError 又被叫一次。
+  - 门槛：CONTROL GATE=PASS，pytest 3255 / verify 6259 / e2e 469。
+  - 刀：be KA–KF 都红，KA 的 e2e 红在校验那一句；CONTROL 复打 J1（END 也当场发一次）、J2（压着的不清空），pytest + e2e 都红。
+  - 合前等到 11:45–11:47 两分钟没有写入、没有协作轮，才快进。
+  - 前端那句「一直这样就先看看后端还在不在」放进「出错说人话」那一单改。
