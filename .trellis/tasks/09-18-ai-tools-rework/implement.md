@@ -2494,3 +2494,24 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - **C2（两样都碰到时全局那一句排前面）全绿，没守住**：行为是 fe 的定法、没有测试钉，记下以后补一条。
   - 合前等到 23:11–23:13 两分钟没有写入才快进。合后 8000 自动重载、书照旧开着（`/work` 200），`GET /global-lock` 回 `{"on":false}`。
   - 跟着要补：be 自动模式的 `auto-step` 认全局锁定（开着时采纳一律进 `dropped`），见 `order-fe-auto-mode.md` 末尾。
+- 10-22 · **自动模式后端 + 回复里的段落跳转链接，一起合入**。be-auto-mode 三笔 fa98495 / a2d4ff8 / 94128ec（从 e4ef4d1 起）、be-auto-step-gl 一笔 3b2e6c5（合并带出来的测试修补）、fe-reply-paragraph-links 一笔 f77423e（从 4baf023 起）。CONTROL 在 main 472a445 上依次摘过来 = `10a7117`，快进。
+  - 自动模式后端（作者 10-21「开启agent模式……ai将会在当前对话中自驱开发，也就是能够自动充当作者本人」）：
+    - `POST /agent/threads/{threadId}/auto-step`：替作者走下一步。后端自己读最近 4 轮（作者留前 300 字、AI 留最后 1200 字）、最后一轮给的方向、待处理提议（标锁）。
+    - 替身说明在 `backend/auto_step_instructions.md`，每次现读。结构化输出，枚举走 `json_schema_extra`，`retries=0`。
+    - `settle` 滤掉不在清单 / 锁着 / 拍板不认 / 同一条两次的；空 `text` 当停；方向不认当没点；超最大步数直接停。
+    - 记账：协作库新表 `round_auto`、`auto_step`，`CREATE TABLE IF NOT EXISTS`，不升版本号。读对话每轮多 `auto` / `autoSteps`。
+    - 快照来源 `before-auto`，标签「自动模式开始前」。
+    - 前端破例四个文件，CONTROL 认：`schema.ts`、`versions.ts` 两张表、`writes.ts` 的 `HISTORY_SOURCES`、`versions.test.ts`。不跟的话历史列表读不回来。
+  - **合并带出来的红**：`f9de67d`（自动模式三笔摘到有全局锁定的 main 上）门槛 FAIL 1 条。`test_auto_step.py` 的假 `_Registry.tool` 不收全局锁定加的 `metadata`，是并行写出来的；be 单独补一笔 3b2e6c5。
+  - 段落跳转链接（作者 10-21 转来的使用意见第 7 条）：
+    - 回复里「第N章第a—b段」画成链接，点了切到那一章、第 a 段落在上部，那几段淡黄闪一下；段号超出只跳章。
+    - 段号同 `read_chapter`，章号全书连着数。合同 `contracts/paragraph-links-golden.json` 两边各跑。
+    - fe 定、CONTROL 认：逗号顿号认、只认阿拉伯数字、代码里不认、引用块里认。
+  - 门槛：
+    - `f9de67d` FAIL（上面那 1 条，vitest 6636 / e2e 501 全过）；
+    - `10a7117` CONTROL GATE=PASS，pytest 3692 / verify 6670 / e2e 504，等于 472a445 + 两边净增。
+  - 刀：
+    - be A1–A8 都红，fe 段落三刀都红；
+    - CONTROL 打 X2（方向不认也照用）、X3（最大步数那一道拿掉）pytest 红；Q1（章后逗号不认）、Q2（止段小于起段不照起段）vitest 红；
+    - **X1（同一条拍两次不去重）全绿，没守住**，已派 be 在 be-auto-step-gl 那一单里补一条。
+  - 没有 schema 变化。合前等到 00:40–00:42 两分钟没有写入才快进。合后 5174 / 8000 都回 200。
