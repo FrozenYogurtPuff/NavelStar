@@ -966,11 +966,11 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "set_aliases": "要填 id、aliases；id 是关系 id；aliases 是改完之后的整份别名，给 [] 是清空",
     }),
     "propose_story_line": ("故事线", {
-        "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前；description 写这条线管什么，template 是节点模板，给预设名或字段表，两个都可选；期待卡、故事卡想做成选项，读对应技能里的字段表（期待卡 refs/期待账字段表.md、故事卡 refs/单元故事字段表.md），整份传给 template",
+        "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前；description 写这条线管什么，template 是节点模板，给预设名或字段表，两个都可选；期待卡、故事卡想做成选项，读对应技能里的字段表——期待卡技能 refs/期待账字段表.md、故事卡技能 refs/单元故事字段表.md——整份传给 template",
         "rename": "要填 id、title",
         "move": "要填 id；after_id 为空排在最前",
         "remove": "要填 id；只有这条线下面一个计划节点都没有时才能删",
-        "set_template": "要填 id、template；template 是预设名：情绪折线、期待账、单元故事，或整份字段表 [{name, type, options}]；同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉模板；期待卡、故事卡想做成选项，读对应技能里的字段表（期待卡 refs/期待账字段表.md、故事卡 refs/单元故事字段表.md），整份传给 template",
+        "set_template": "要填 id、template；template 是预设名：情绪折线、期待账、单元故事，或整份字段表 [{name, type, options}]；同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉模板；期待卡、故事卡想做成选项，读对应技能里的字段表——期待卡技能 refs/期待账字段表.md、故事卡技能 refs/单元故事字段表.md——整份传给 template",
         "set_description": "要填 id、description；description 是这条线管什么，整段替换",
     }),
     "propose_card_category": ("设定卡分类", {

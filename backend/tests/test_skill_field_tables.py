@@ -170,7 +170,9 @@ def test_the_story_line_tool_points_the_model_at_both_tables() -> None:
     template = str(tool.function_schema.json_schema["properties"]["template"]["description"])
     actions = agent_module.PROPOSE_ACTIONS["propose_story_line"][1]
     for text in (tool.description or "", template, actions["add"], actions["set_template"]):
-        assert "期待卡 refs/期待账字段表.md" in text and "故事卡 refs/单元故事字段表.md" in text, text
+        # 认路径，不认前后的措辞（action 那两条里不许带全角括号：非法 action 的报错按「action（参数）」列，带了就拆不开，见
+        # `test_propose_action_errors.py`）。
+        assert "refs/期待账字段表.md" in text and "refs/单元故事字段表.md" in text, text
 
 
 # ---------------------------------------------------------------------------
