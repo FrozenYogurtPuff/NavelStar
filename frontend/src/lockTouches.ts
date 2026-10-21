@@ -19,8 +19,8 @@ import type { CardCategory, LockKind, Work } from "./types";
 /** 能锁的一样：同 `LockRef`，`versionKey` 只有卡的某一版有（这里建出来的都带上，别的种类是 `null`）。 */
 export type LockTarget = { kind: LockKind; id: string; versionKey?: string | null };
 
-/** 怎么动到它：`edit` 改它、`into` 往它里面加（或挪进去）、`inside` 这一条会连带动到它。同后端 `LockState.message` 的 `how`。 */
-export type LockHow = "edit" | "into" | "inside";
+/** 怎么动到它：`edit` 改它、`into` 往它里面加（或挪进去）、`version` 给这张卡加它还没有的一版、`inside` 这一条会连带动到它。同后端 `LockState.message` 的 `how`。 */
+export type LockHow = "edit" | "into" | "version" | "inside";
 
 export type LockTreeWork = Pick<
   Work,
@@ -338,6 +338,7 @@ function locksOf(work: unknown): LockTarget[] {
 const VERBS: Record<LockHow, string> = {
   edit: "不能改",
   into: "不能往里面加、也不能把东西挪进来",
+  version: "不能给它加新的一版",
   inside: "这一条会连带动到它，不能这样改",
 };
 
@@ -528,15 +529,57 @@ function timeParentInto(key: string, where: Where = "target"): Toucher {
   };
 }
 
-/** 后端 `_versions_at`：删一个时间点，每张卡在这个时间点的那一版跟着删。 */
-const versionsAt: Toucher = (state, target) => {
+/** 后端 `_text_refs`：计划节点的对应正文（节点的 `textRefs`）。 */
+function textRefs(node: Row): Row[] {
+  return listOf(node.textRefs).filter(isRow);
+}
+
+/** 后端 `_ref_chapters`：一段对应正文起止两头落在哪一章（不是对象的那一头算没有）。 */
+function refChapters(ref: Row): (string | null)[] {
+  return [ref.from, ref.to].map((end) => (isRow(end) ? text(end.chapterId) : null));
+}
+
+/**
+ * 后端 `_time_removal`：删一个时间点或分组，它和它底下的每一样；底下每一刻上卡的那几版跟着删；卡的登场 / 退场、章的时间点、计划节点的时间点、
+ * 计划节点每一段对应正文的时间点，指着这几刻的那一格跟着清掉。先后同后端：它自己、底下各级、各刻上的版本（按刻、再按卡）、卡、章、计划节点。
+ */
+const timeRemoval: Toucher = (state, target) => {
   const timeId = text(target.id);
   if (timeId === null) return [];
-  const out: Touch[] = [];
-  for (const [cardId, versions] of state.tree.cardVersions) {
-    if (versions.includes(timeId)) out.push([lockTarget("card_version", cardId, timeId), "inside"]);
+  const root = lockTarget("time_point", timeId);
+  const moments = state.tree.subtree(root).map((ref) => ref.id);
+  const gone = new Set(moments);
+  const hits = (value: unknown): boolean => {
+    const id = text(value);
+    return id !== null && gone.has(id);
+  };
+  const out: Touch[] = [[root, "edit"], ...inside(state, root)];
+  for (const moment of moments) {
+    for (const [cardId, versions] of state.tree.cardVersions) {
+      if (versions.includes(moment)) out.push([lockTarget("card_version", cardId, moment), "inside"]);
+    }
+  }
+  for (const card of [...rows(state.work, "concepts"), ...rows(state.work, "relations")]) {
+    if (hits(card.existsFrom) || hits(card.existsUntil)) out.push([lockTarget("card", pyStr(card.id)), "inside"]);
+  }
+  for (const chapter of rows(state.work, "chapters")) {
+    if (hits(chapter.timePointId)) out.push([lockTarget("chapter", pyStr(chapter.id)), "inside"]);
+  }
+  for (const node of rows(state.work, "nodes")) {
+    if (hits(node.timePointId) || textRefs(node).some((ref) => hits(ref.timePointId))) {
+      out.push([lockTarget("plan_node", pyStr(node.id)), "inside"]);
+    }
   }
   return out;
+};
+
+/** 后端 `_chapter_refs`：删一章，计划节点上起止落在这一章的对应正文跟着删，那几个节点都被动到（拆章、并章改指对应正文，不算）。 */
+const chapterRefs: Toucher = (state, target) => {
+  const chapterId = text(target.chapterId);
+  if (chapterId === null) return [];
+  return rows(state.work, "nodes")
+    .filter((node) => textRefs(node).some((ref) => refChapters(ref).includes(chapterId)))
+    .map((node): Touch => [lockTarget("plan_node", pyStr(node.id)), "inside"]);
 };
 
 /** 后端 `_folder_children`：解散分组，分组里的那几样挪到上一级去。 */
@@ -547,13 +590,16 @@ const folderChildren: Toucher = (state, target) => {
   return below.map((child): Touch => [child, "edit"]);
 };
 
-/** 后端 `_card_version`：卡的某一版，`at` 是时间点 id，空就是最初那一版。 */
+/** 后端 `_card_version`：卡的某一版，`at` 是时间点 id，空就是最初那一版。卡还没有这一版的（采纳时新加一版），按卡问（`version`）。 */
 function cardVersion(atKey: string, where: Where): Toucher {
-  return (_state, target, payload) => {
+  return (state, target, payload) => {
     const cardId = text(target.id);
     if (cardId === null) return [];
     const at = text(source(where, target, payload)[atKey]);
-    return [[lockTarget("card_version", cardId, at ?? ORIGIN_VERSION), "edit"]];
+    const version = lockTarget("card_version", cardId, at ?? ORIGIN_VERSION);
+    const card = lockTarget("card", cardId);
+    if (!state.tree.has(version) && state.tree.has(card)) return [[card, "version"]];
+    return [[version, "edit"]];
   };
 }
 
@@ -604,7 +650,7 @@ const PROPOSAL_TOUCHES: Readonly<Record<string, Toucher>> = {
   "chapter.outline": one("chapter", "chapter_id"),
   "chapter.rename": one("chapter", "chapterId"),
   "chapter.move": all(one("chapter", "chapterId"), one("volume", "volumeId", "into", "payload")),
-  "chapter.remove": whole("chapter", "chapterId"),
+  "chapter.remove": all(whole("chapter", "chapterId"), chapterRefs),
   "chapter.split": whole("chapter", "chapterId"),
   "chapter.merge": many("chapter", "chapterIds"),
   "chapter.add": one("volume", "volumeId", "into"),
@@ -635,7 +681,7 @@ const PROPOSAL_TOUCHES: Readonly<Record<string, Toucher>> = {
   "plan.node.ref.remove": one("plan_node", "node_id"),
   "time.point.rename": one("time_point", "id"),
   "time.point.move": all(one("time_point", "id"), timeParentInto("parent_id", "payload")),
-  "time.point.remove": all(whole("time_point", "id"), versionsAt),
+  "time.point.remove": timeRemoval,
   "time.point.add": timeParentInto("parent_id"),
   "time.folder.add": timeParentInto("parentId"),
   "time.folder.dissolve": all(one("time_point", "folderId"), folderChildren),

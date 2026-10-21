@@ -344,9 +344,11 @@ class LockState:
         return {"locked": True, "locked_note": LOCKED_NOTE}
 
     def message(self, ref: LockRef, how: str) -> str:
-        """AI 想动 `ref` 时回的那一句。`how`：edit 改它、into 往它里面加（或挪进去）、inside 这一条会连带动到它。"""
+        """AI 想动 `ref` 时回的那一句。`how`：edit 改它、into 往它里面加（或挪进去）、version 给这张卡加它还没有的一版、inside 这一条会连带动到它。"""
         cause = self.cause(ref)
-        verb = {"into": "不能往里面加、也不能把东西挪进来", "inside": "这一条会连带动到它，不能这样改"}.get(how, "不能改")
+        verb = {
+            "into": "不能往里面加、也不能把东西挪进来", "version": "不能给它加新的一版", "inside": "这一条会连带动到它，不能这样改",
+        }.get(how, "不能改")
         if cause is None or cause == ref:
             return f"『{self.name(ref)}』已经由作者锁定（定版），只能读，{verb}；别再对它提议。"
         return f"『{self.name(ref)}』在作者锁定（定版）的『{self.name(cause)}』里，只能读，{verb}；别再对它提议。"
@@ -507,13 +509,55 @@ def _time_parent_into(key: str, where: str = "target") -> Toucher:
     return touches
 
 
-def _versions_at(state: LockState, target: Mapping[str, Any], payload: Mapping[str, Any]) -> list[Touch]:
-    """删一个时间点：每张卡在这个时间点的那一版跟着删（`cards` 登记在时间点删除上的清理）。"""
+def _text_refs(node: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """计划节点的对应正文（`GET /work` 里节点的 `textRefs`）。"""
+    return [ref for ref in node.get("textRefs") or [] if isinstance(ref, Mapping)]
+
+
+def _ref_chapters(ref: Mapping[str, Any]) -> list[str | None]:
+    """一段对应正文起止两头落在哪一章。"""
+    return [_s(end.get("chapterId")) if isinstance(end, Mapping) else None for end in (ref.get("from"), ref.get("to"))]
+
+
+def _time_removal(state: LockState, target: Mapping[str, Any], payload: Mapping[str, Any]) -> list[Touch]:
+    """删一个时间点或分组（`timeline.delete_time_node`）：它和它底下的每一样一起删。底下每一刻采纳时还要连带两样：
+
+    - 删掉：每张卡在这几刻的那一版（`cards` 登记的清理删描述快照、字段值）。~~只看分组自己那一刻~~：分组上不会有卡的版本，锁着的那一版在
+      底下的时间点上，删分组照样连带删掉它（fe 读代码看出来的洞，CONTROL 10-21 派单）。
+    - 清掉：卡的登场 / 退场、章的时间点、计划节点的时间点、计划节点每一段对应正文的时间点，指着这几刻的那一格清空（`cards`、`timeline` 登记的清理）。
+    """
     time_id = _s(target.get("id"))
     if time_id is None:
         return []
-    return [(LockRef("card_version", card_id, time_id), "inside")
-            for card_id, versions in state.tree.card_versions.items() if time_id in versions]
+    root = LockRef("time_point", time_id)
+    moments = [ref.id for ref in state.tree.subtree(root)]
+    gone = set(moments)
+    out: list[Touch] = [(root, "edit"), *((one, "inside") for one in state.tree.descendants(root))]
+    for moment in moments:
+        out.extend((LockRef("card_version", card_id, moment), "inside")
+                   for card_id, versions in state.tree.card_versions.items() if moment in versions)
+    for card in [*_items(state.work, "concepts"), *_items(state.work, "relations")]:
+        if _s(card.get("existsFrom")) in gone or _s(card.get("existsUntil")) in gone:
+            out.append((LockRef("card", str(card.get("id"))), "inside"))
+    for chapter in _items(state.work, "chapters"):
+        if _s(chapter.get("timePointId")) in gone:
+            out.append((LockRef("chapter", str(chapter.get("id"))), "inside"))
+    for node in _items(state.work, "nodes"):
+        if _s(node.get("timePointId")) in gone or any(_s(ref.get("timePointId")) in gone for ref in _text_refs(node)):
+            out.append((LockRef("plan_node", str(node.get("id"))), "inside"))
+    return out
+
+
+def _chapter_refs(state: LockState, target: Mapping[str, Any], payload: Mapping[str, Any]) -> list[Touch]:
+    """删一章（`manuscript.delete_chapter`）：计划节点上起止落在这一章的对应正文跟着删，那几个节点都被动到。
+
+    ~~拆章、并章、拆节拍、并节拍也算~~：那几样把对应正文改指到新的章 / 节拍上，跟着正文走，节点指的还是那几段字，不算动到节点（报告里交 CONTROL 定）。
+    """
+    chapter_id = _s(target.get("chapterId"))
+    if chapter_id is None:
+        return []
+    return [(LockRef("plan_node", str(node.get("id"))), "inside") for node in _items(state.work, "nodes")
+            if any(chapter_id in _ref_chapters(ref) for ref in _text_refs(node))]
 
 
 def _folder_children(state: LockState, target: Mapping[str, Any], payload: Mapping[str, Any]) -> list[Touch]:
@@ -525,13 +569,20 @@ def _folder_children(state: LockState, target: Mapping[str, Any], payload: Mappi
 
 
 def _card_version(at_key: str, where: str) -> Toucher:
-    """卡的某一版：`at` 是时间点 id，空就是最初那一版。"""
+    """卡的某一版：`at` 是时间点 id，空就是最初那一版。
+
+    卡还没有这一版的（那一刻还没写过描述、字段值），采纳时给它新加一版，落在这张卡底下：按卡问锁（`version`）。~~只问那一版自己~~：
+    还没有的那一版不在层级里，整张卡锁着也挡不住（fe 读代码看出来的洞，CONTROL 10-21 派单）。
+    """
     def touches(state: LockState, target: Mapping[str, Any], payload: Mapping[str, Any]) -> list[Touch]:
         card_id = _s(target.get("id"))
         if card_id is None:
             return []
         at = _s((target if where == "target" else payload).get(at_key))
-        return [(LockRef("card_version", card_id, at or ORIGIN_VERSION), "edit")]
+        version, card = LockRef("card_version", card_id, at or ORIGIN_VERSION), LockRef("card", card_id)
+        if version not in state.tree and card in state.tree:
+            return [(card, "version")]
+        return [(version, "edit")]
     return touches
 
 
@@ -584,7 +635,9 @@ def _category_cards(with_versions: bool, only_fields: bool = False) -> Toucher:
 # - 改、删、挪、拆、并一样东西：它自己；删、拆、并另算它底下的每一样（底下有一把显式锁也不行）。~~再算它的上一级~~：上一级锁着，它自己就是
 #   继承来的锁，在它那一下已经挡住了——多一道是一道打不红的门。
 # - 往一个上一级里加东西（新章、新节拍、新节点、新时间点、新分组）、把东西挪进另一个上一级：那个上一级（`into`）。锁着的章里加节拍、锁着的线上
-#   加节点、锁着的卷里加章都挡。
+#   加节点、锁着的卷里加章都挡。给卡加它还没有的那一版：那张卡（`version`）。新东西还不在层级里，只能按它要落进的那一级问。
+# - 删一样东西，采纳时连带删掉、清掉的别处的东西也算（`inside`）：删时间点 / 分组连带底下每一刻上卡的那几版，和卡、章、计划节点、对应正文上指着
+#   这几刻的那一格（`_time_removal`）；删章连带计划节点上指着它的对应正文（`_chapter_refs`）；删概念卡连带挂在它身上的关系卡（`_card_removal`）。
 # - 写作守则、笔记、书名、新建的卷 / 线 / 卡 / 关系 / 资料 / 分类、给分类排先后不在能锁的那几种里，一样都不动（`_none`）。
 #
 # 测试钉着这张表的键和那一张清单一样多：新加一类提议不进这张表就红。
@@ -594,7 +647,7 @@ PROPOSAL_TOUCHES: dict[str, Toucher] = {
     "chapter.outline": _one("chapter", "chapter_id"),
     "chapter.rename": _one("chapter", "chapterId"),
     "chapter.move": _all(_one("chapter", "chapterId"), _one("volume", "volumeId", how="into", where="payload")),
-    "chapter.remove": _whole("chapter", "chapterId"),
+    "chapter.remove": _all(_whole("chapter", "chapterId"), _chapter_refs),
     "chapter.split": _whole("chapter", "chapterId"),
     "chapter.merge": _many("chapter", "chapterIds"),
     "chapter.add": _one("volume", "volumeId", how="into"),
@@ -625,7 +678,7 @@ PROPOSAL_TOUCHES: dict[str, Toucher] = {
     "plan.node.ref.remove": _one("plan_node", "node_id"),
     "time.point.rename": _one("time_point", "id"),
     "time.point.move": _all(_one("time_point", "id"), _time_parent_into("parent_id", where="payload")),
-    "time.point.remove": _all(_whole("time_point", "id"), _versions_at),
+    "time.point.remove": _time_removal,
     "time.point.add": _time_parent_into("parent_id"),
     "time.folder.add": _time_parent_into("parentId"),
     "time.folder.dissolve": _all(_one("time_point", "folderId"), _folder_children),

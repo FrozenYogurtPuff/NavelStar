@@ -10,7 +10,7 @@
       {"id": "c1", "volumeId": "v1", "position": 0, "title": "夜巡", "text": "雨落到第三更才停，𠮷野家、𠀋屋、𡈽井的灯还亮着。\n\n沈砚提灯出门，巷口有人等他。\n\n那人递来一封信，青绫纸封口。\n \n他没有拆，把信收进袖里。\n\n天亮以前，他回到了巡夜司。", "beats": [{"id": "b1", "position": 0, "title": "起", "range": {"start": 0, "end": 27}}, {"id": "b2", "position": 1, "title": "承", "range": {"start": 29, "end": 59}}, {"id": "b3", "position": 2, "title": "转", "range": {"start": 76, "end": 89}}, {"id": "b4", "position": 3, "title": "", "range": null}]},
       {"id": "c4", "volumeId": null, "position": 0, "title": "", "text": "", "beats": []},
       {"id": "c5", "volumeId": "vx", "position": 1, "title": "残章", "text": "", "beats": []},
-      {"id": "c2", "volumeId": "v1", "position": 1, "title": "二", "text": "第二章只有一段。", "beats": [{"id": "b5", "position": 0, "title": "独拍", "range": {"start": 0, "end": 8}}]}
+      {"id": "c2", "volumeId": "v1", "position": 1, "title": "二", "timePointId": "t2", "text": "第二章只有一段。", "beats": [{"id": "b5", "position": 0, "title": "独拍", "range": {"start": 0, "end": 8}}]}
     ],
     "lines": [
       {"id": "l1", "position": 0, "title": "主线"},
@@ -21,8 +21,8 @@
       {"id": "n2", "lineId": "l1", "parentId": "n1", "position": 0, "title": "入局"},
       {"id": "n3", "lineId": "l1", "parentId": "n1", "position": 1, "title": "破局"},
       {"id": "n6", "lineId": "l1", "parentId": "n3", "position": 0, "title": "破局之后"},
-      {"id": "n4", "lineId": "l1", "parentId": null, "position": 1, "title": "第二幕"},
-      {"id": "n5", "lineId": "l2", "parentId": null, "position": 0, "title": "初见"}
+      {"id": "n4", "lineId": "l1", "parentId": null, "position": 1, "title": "第二幕", "timePointId": "t2"},
+      {"id": "n5", "lineId": "l2", "parentId": null, "position": 0, "title": "初见", "textRefs": [{"id": "x1", "position": 0, "from": {"chapterId": "c2", "beatId": null}, "to": {"chapterId": "c2", "beatId": "b5"}, "timePointId": "t1"}]}
     ],
     "timeNodes": [
       {"id": "f1", "parentId": null, "position": 0, "kind": "folder", "title": "第一年"},
@@ -34,14 +34,14 @@
     ],
     "concepts": [
       {"id": "k1", "title": "沈砚", "type": "人物", "snapshots": {"t1": "春天的沈砚"}, "fieldValues": {"fa": {"": "巡夜人", "t2": "统领"}}},
-      {"id": "k2", "title": "顾明", "type": "人物", "snapshots": {}, "fieldValues": {}},
+      {"id": "k2", "title": "顾明", "type": "人物", "snapshots": {}, "fieldValues": {}, "existsFrom": "t2"},
       {"id": "k3", "title": "巡夜司", "type": "势力", "snapshots": {"t3": "次年的巡夜司"}, "fieldValues": {}},
       {"id": "k4", "title": "", "type": "", "snapshots": {}, "fieldValues": {}}
     ],
     "relations": [
       {"id": "r1", "aId": "k1", "bId": "k2", "type": "人物关系", "snapshots": {"t3": "反目"}, "fieldValues": {}},
       {"id": "r2", "aId": "k1", "bId": "k3", "type": "隶属", "snapshots": {}, "fieldValues": {"fb": {"t1": "从属"}}},
-      {"id": "r3", "aId": "k2", "bId": "k4", "type": "人物关系", "snapshots": {}, "fieldValues": {}}
+      {"id": "r3", "aId": "k2", "bId": "k4", "type": "人物关系", "snapshots": {}, "fieldValues": {}, "existsUntil": "t3"}
     ],
     "materials": [
       {"id": "m2", "position": 1, "title": "地名"},
@@ -265,6 +265,28 @@
     {"name": "挪笔记文件夹", "locks": [{"kind": "volume", "id": "v1", "versionKey": null}, {"kind": "story_line", "id": "l1", "versionKey": null}, {"kind": "time_point", "id": "f1", "versionKey": null}, {"kind": "card", "id": "k1", "versionKey": null}, {"kind": "material", "id": "m1", "versionKey": null}], "kind": "note.folder.move", "target": {"folderId": "of1"}, "payload": {"folderId": "of1", "parentId": null}, "message": null},
     {"name": "删笔记文件夹", "locks": [{"kind": "volume", "id": "v1", "versionKey": null}, {"kind": "story_line", "id": "l1", "versionKey": null}, {"kind": "time_point", "id": "f1", "versionKey": null}, {"kind": "card", "id": "k1", "versionKey": null}, {"kind": "material", "id": "m1", "versionKey": null}], "kind": "note.folder.remove", "target": {"folderId": "of1"}, "payload": {}, "message": null},
     {"name": "改书名", "locks": [{"kind": "volume", "id": "v1", "versionKey": null}, {"kind": "story_line", "id": "l1", "versionKey": null}, {"kind": "time_point", "id": "f1", "versionKey": null}, {"kind": "card", "id": "k1", "versionKey": null}, {"kind": "material", "id": "m1", "versionKey": null}], "kind": "work.title", "target": {}, "payload": {"title": "巡夜录"}, "message": null},
-    {"name": "不认识的类按动不到算", "locks": [{"kind": "chapter", "id": "c1", "versionKey": null}], "kind": "chapter.unknown", "target": {"chapterId": "c1"}, "payload": {}, "message": null}
+    {"name": "不认识的类按动不到算", "locks": [{"kind": "chapter", "id": "c1", "versionKey": null}], "kind": "chapter.unknown", "target": {"chapterId": "c1"}, "payload": {}, "message": null},
+    {"name": "卡的描述 · 整张卡锁着，给它加还没有的那一版（沈砚没有次年那一版）", "locks": [{"kind": "card", "id": "k1", "versionKey": null}], "kind": "card.description", "target": {"kind": "concept", "id": "k1", "at": "t3"}, "payload": {"description": "次年的沈砚"}, "message": "『设定卡「沈砚」』已经由作者锁定（定版），只能读，不能给它加新的一版；别再对它提议。"},
+    {"name": "卡的字段值 · 整张卡锁着，给它加还没有的那一版", "locks": [{"kind": "card", "id": "k1", "versionKey": null}], "kind": "card.field_values", "target": {"kind": "concept", "id": "k1"}, "payload": {"at": "t3", "values": {"fa": "统领"}}, "message": "『设定卡「沈砚」』已经由作者锁定（定版），只能读，不能给它加新的一版；别再对它提议。"},
+    {"name": "卡的描述 · 整张关系卡锁着，给它加还没有的那一版", "locks": [{"kind": "card", "id": "r3", "versionKey": null}], "kind": "card.description", "target": {"kind": "relation", "id": "r3", "at": "t1"}, "payload": {"description": "初识"}, "message": "『关系卡「顾明—未命名」』已经由作者锁定（定版），只能读，不能给它加新的一版；别再对它提议。"},
+    {"name": "卡的描述 · 只锁了春那一版，给它加次年那一版放行", "locks": [{"kind": "card_version", "id": "k1", "versionKey": "t1"}], "kind": "card.description", "target": {"kind": "concept", "id": "k1", "at": "t3"}, "payload": {"description": "次年的沈砚"}, "message": null},
+    {"name": "卡的字段值 · 整张卡锁着，写它已经有的冬那一版：照旧报那一版", "locks": [{"kind": "card", "id": "k1", "versionKey": null}], "kind": "card.field_values", "target": {"kind": "concept", "id": "k1"}, "payload": {"at": "t2", "values": {"fa": "副统领"}}, "message": "『设定卡「沈砚」「冬」那一版』在作者锁定（定版）的『设定卡「沈砚」』里，只能读，不能改；别再对它提议。"},
+    {"name": "删时间点 · 删分组：底下某一刻上卡的那一版锁着", "locks": [{"kind": "card_version", "id": "k1", "versionKey": "t2"}], "kind": "time.point.remove", "target": {"id": "f2"}, "payload": {}, "message": "『设定卡「沈砚」「冬」那一版』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 删分组隔一层：第一年底下秋冬里冬那一版锁着", "locks": [{"kind": "card_version", "id": "k1", "versionKey": "t2"}], "kind": "time.point.remove", "target": {"id": "f1"}, "payload": {}, "message": "『设定卡「沈砚」「冬」那一版』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 删分组：底下某一刻上关系卡的那一版锁着", "locks": [{"kind": "card_version", "id": "r2", "versionKey": "t1"}], "kind": "time.point.remove", "target": {"id": "f1"}, "payload": {}, "message": "『关系卡「沈砚—巡夜司」「春」那一版』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 删分组：底下各刻上的版本都没锁，放行", "locks": [{"kind": "card_version", "id": "k1", "versionKey": "origin"}], "kind": "time.point.remove", "target": {"id": "f1"}, "payload": {}, "message": null},
+    {"name": "删时间点 · 锁着的计划节点的时间点是这一刻", "locks": [{"kind": "plan_node", "id": "n4", "versionKey": null}], "kind": "time.point.remove", "target": {"id": "t2"}, "payload": {}, "message": "『计划节点「第二幕」』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 锁着的章的时间点是这一刻", "locks": [{"kind": "chapter", "id": "c2", "versionKey": null}], "kind": "time.point.remove", "target": {"id": "t2"}, "payload": {}, "message": "『第2章「二」』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 删分组：锁着的章的时间点在分组底下", "locks": [{"kind": "chapter", "id": "c2", "versionKey": null}], "kind": "time.point.remove", "target": {"id": "f1"}, "payload": {}, "message": "『第2章「二」』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 锁着的卡在这一刻登场", "locks": [{"kind": "card", "id": "k2", "versionKey": null}], "kind": "time.point.remove", "target": {"id": "t2"}, "payload": {}, "message": "『设定卡「顾明」』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 锁着的关系卡在这一刻退场", "locks": [{"kind": "card", "id": "r3", "versionKey": null}], "kind": "time.point.remove", "target": {"id": "t3"}, "payload": {}, "message": "『关系卡「顾明—未命名」』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 锁着的节点有一段对应正文记着这一刻", "locks": [{"kind": "plan_node", "id": "n5", "versionKey": null}], "kind": "time.point.remove", "target": {"id": "t1"}, "payload": {}, "message": "『计划节点「初见」』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 锁着整条线，线上节点的对应正文记着这一刻", "locks": [{"kind": "story_line", "id": "l2", "versionKey": null}], "kind": "time.point.remove", "target": {"id": "t1"}, "payload": {}, "message": "『计划节点「初见」』在作者锁定（定版）的『故事线「感情线」』里，只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删时间点 · 锁着的节点指着的是别一刻，放行", "locks": [{"kind": "plan_node", "id": "n4", "versionKey": null}], "kind": "time.point.remove", "target": {"id": "t3"}, "payload": {}, "message": null},
+    {"name": "删章 · 锁着的节点有一段对应正文落在这一章", "locks": [{"kind": "plan_node", "id": "n5", "versionKey": null}], "kind": "chapter.remove", "target": {"chapterId": "c2"}, "payload": {"chapterId": "c2"}, "message": "『计划节点「初见」』已经由作者锁定（定版），只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删章 · 锁着整条线，线上节点的对应正文落在这一章", "locks": [{"kind": "story_line", "id": "l2", "versionKey": null}], "kind": "chapter.remove", "target": {"chapterId": "c2"}, "payload": {"chapterId": "c2"}, "message": "『计划节点「初见」』在作者锁定（定版）的『故事线「感情线」』里，只能读，这一条会连带动到它，不能这样改；别再对它提议。"},
+    {"name": "删章 · 锁着的节点的对应正文落在别的章，放行", "locks": [{"kind": "plan_node", "id": "n5", "versionKey": null}], "kind": "chapter.remove", "target": {"chapterId": "c1"}, "payload": {"chapterId": "c1"}, "message": null},
+    {"name": "并章 · 锁着的节点有对应正文落在并掉的那一章：对应正文跟着改指留下那一章，放行", "locks": [{"kind": "plan_node", "id": "n5", "versionKey": null}], "kind": "chapter.merge", "target": {"chapterIds": ["c1", "c2"]}, "payload": {"chapterIds": ["c1", "c2"], "keepChapterId": "c1", "preview": ""}, "message": null},
+    {"name": "拆章 · 锁着的节点有对应正文落在拆的那一章：放行", "locks": [{"kind": "plan_node", "id": "n5", "versionKey": null}], "kind": "chapter.split", "target": {"chapterId": "c2"}, "payload": {"chapterId": "c2", "newChapterId": "c9", "offset": 4, "newTitle": "下半", "preview": ""}, "message": null}
   ]
 }
