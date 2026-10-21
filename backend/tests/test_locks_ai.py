@@ -24,6 +24,7 @@ from pydantic_ai.messages import ModelRequest
 from pydantic_ai.models.function import FunctionModel
 
 import backend.agent as agent_module
+from backend.card_categories import update_category
 from backend.locks import LOCKED_NOTE, OPENING_LOCKS_LINE, PROPOSAL_TOUCHES, toggle_lock
 from backend.materials import create_material
 from backend.storage import load_work, new_ulid
@@ -273,6 +274,65 @@ def test_a_text_change_is_refused_only_where_it_touches_a_locked_beat(beat_locke
     else:
         assert "error" not in result, result
         assert len(_items(beat_locked)) == 1
+
+
+# ---------------------------------------------------------------------------
+# 锁的两个洞（fe 做锁定界面时读代码看出来的，CONTROL 10-21 派单按类查全）：锁着的父级挡不住「往里加新的」、删父级漏看底下锁着的
+# ---------------------------------------------------------------------------
+
+# (只上这一把锁, 工具, 参数, 报错里该点到的那一样)。每条一本新的样例书。参数都合规：锁的是别的东西时，这一条记得进清单（下一条测试钉着）。
+HOLES: list[tuple[tuple[str, str, str | None], str, dict[str, Any], str]] = [
+    # 往锁着的父级里加新的：整张卡锁着，给它加它还没有的那一版。沈砚只有最初那一版和「青绫抵司」那一版，没有「入司夜」那一版；
+    # 关系卡「沈砚—巡夜司」只有最初那一版。
+    (("card", "k1", None), "propose_card", {"action": "set_description", "id": "k1", "at": "t1", "description": "入司那夜的沈砚"}, "设定卡「沈砚」"),
+    (("card", "k1", None), "propose_card", {"action": "set_fields", "id": "k1", "at": "t1", "fields": {"身份": "巡夜人"}}, "设定卡「沈砚」"),
+    (("card", "rel2", None), "propose_card", {"action": "set_description", "id": "rel2", "at": "t2", "description": "名册被点之后"},
+     "关系卡「沈砚—巡夜司」"),
+    # 删父级连带删掉底下的：删分组，分组底下「青绫抵司」上「青绫纸」那一版锁着（分组「青绫案发」、它的上一级「卷一 · 青绫」都没锁）。
+    (("card_version", "k3", "t3"), "propose_time_point", {"action": "remove", "id": "sf3"}, "设定卡「青绫纸」「青绫抵司」那一版"),
+    (("card_version", "k3", "t3"), "propose_time_point", {"action": "remove", "id": "sf2"}, "设定卡「青绫纸」「青绫抵司」那一版"),
+    # 同一类：删时间点，采纳时（`timeline.delete_time_node`）把锁着的东西上指着这一刻的那一格清掉。
+    (("plan_node", "n3", None), "propose_time_point", {"action": "remove", "id": "t3"}, "计划节点「青绫私信」"),  # 节点的时间点是这一刻
+    (("chapter", "c3", None), "propose_time_point", {"action": "remove", "id": "t3"}, "第3章「青绫纸」"),  # 章的时间点是这一刻
+    (("card", "k5", None), "propose_time_point", {"action": "remove", "id": "t3"}, "设定卡「程录事」"),  # 程录事在这一刻登场
+    (("plan_node", "n8", None), "propose_time_point", {"action": "remove", "id": "t4"}, "计划节点「核心诡计 · 青绫辨伪」"),  # 它第 4 段对应正文记着这一刻
+    # 同一类：删章，采纳时（`manuscript.delete_chapter`）计划节点上指着这一章的对应正文跟着删。
+    (("plan_node", "n8", None), "propose_chapter", {"action": "remove", "id": "c6"}, "计划节点「核心诡计 · 青绫辨伪」"),
+]
+HOLE_IDS = [f"{lock[0]}:{tool}:{kwargs['action']}:{kwargs['id']}" for lock, tool, kwargs, _ in HOLES]
+
+
+def _with_identity_field(package: Path) -> None:
+    """「人物」那一类加一格「身份」（样例书的分类都没有字段），set_fields 那一条才写得进去。"""
+    people = next(row for row in load_work(package)["cardCategories"] if row["kind"] == "concept" and row["name"] == "人物")
+    update_category(package, str(people["id"]), {"fields": [{"id": new_ulid(), "name": "身份", "type": "text", "options": []}]})
+
+
+@pytest.mark.parametrize(("lock", "tool", "kwargs", "name"), HOLES, ids=HOLE_IDS)
+def test_a_proposal_that_adds_under_or_cascades_into_something_locked_is_refused(
+    seeded: Path, lock: tuple[str, str, str | None], tool: str, kwargs: dict[str, Any], name: str,
+) -> None:
+    _with_identity_field(seeded)
+    toggle_lock(seeded, *lock)
+    before = _book(seeded)
+    result = _call(seeded, tool, kwargs)
+    # 变异点：新的一版只查那一版自己、删分组只查分组自己那一刻，这里是「已记入清单第 1 条」。
+    assert result.get("error") == "invalid_target", result
+    message = str(result["message"])
+    assert "定版" in message and f"『{name}』" in message and "别再对它提议" in message, message
+    assert _items(seeded) == []
+    assert _book(seeded) == before
+
+
+@pytest.mark.parametrize(("lock", "tool", "kwargs", "name"), HOLES, ids=HOLE_IDS)
+def test_the_same_proposals_go_through_when_only_something_else_is_locked(
+    seeded: Path, lock: tuple[str, str, str | None], tool: str, kwargs: dict[str, Any], name: str,
+) -> None:
+    _with_identity_field(seeded)
+    toggle_lock(seeded, "material", "m1")
+    result = _call(seeded, tool, kwargs)
+    assert "error" not in result, result
+    assert len(_items(seeded)) == 1
 
 
 def test_deciding_a_pending_proposal_whose_target_got_locked_leaves_it_pending(seeded: Path) -> None:
