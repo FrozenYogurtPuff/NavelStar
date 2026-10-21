@@ -30,10 +30,12 @@ from backend.app import create_app
 from backend.auto_step import (
     AI_LIMIT,
     AUTHOR_LIMIT,
+    GLOBAL_LOCK_BRIEF_LINE,
     INSTRUCTIONS_PATH,
     RECENT_ROUNDS,
     SILENT_REASON,
 )
+from backend.collab import set_global_lock
 from backend.history import BEFORE_AUTO_LABEL
 from backend.locks import toggle_lock
 from backend.run_errors import RUN_ERROR_SENTENCES
@@ -178,6 +180,55 @@ def test_the_stand_in_sees_the_locked_proposal_marked_and_what_it_adopts_there_i
     ]
     from backend.change_set import list_pending_thread_items
     assert {item["id"] for item in list_pending_thread_items(str(package), THREAD)} == {free, locked}
+
+
+def test_the_same_item_decided_twice_keeps_only_the_first(book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
+    """模型对同一条先采纳、再放弃：只认第一次（采纳），第二次进 `dropped`。不滤的话两条都交给前端，前端先采纳、再放弃同一条。"""
+    package, client = book
+    item = _propose(package, "propose_chapter", action="rename", id="c1", title="入司之夜")
+    _stand_in(monkeypatch, _StandIn({"decisions": [{"itemId": item, "decision": "adopt"}, {"itemId": item, "decision": "reject"}],
+                                     "next": SAY}))
+    body = _step(client).json()
+    # 变异点：去掉「同一条拍了两次只认第一次」，这里 adopt、reject 两条都在。
+    assert body["decisions"] == [{"itemId": item, "decision": "adopt"}]
+    assert body["dropped"] == [{"itemId": item, "why": "同一条拍了两次，只认第一次"}]
+
+
+def test_with_the_global_lock_on_adoptions_are_dropped_rejections_go_through_and_the_brief_says_so(
+    book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """全局锁定（作者 10-21）开着：采纳的一律进 `dropped`（「全局锁定中」），放弃照常；逐条锁着的照旧报它自己那一句；简报里多那一句。
+    关掉再问同一步：简报只差那一行（关着时和加这一格之前逐字一样），拍板照常。"""
+    package, client = book
+    free = _propose(package, "propose_chapter", action="rename", id="c1", title="入司之夜")
+    other = _propose(package, "propose_chapter", action="rename", id="c2", title="名册夜点")
+    locked = _propose(package, "propose_chapter", action="rename", id="c3", title="青绫")
+    toggle_lock(package, "chapter", "c3")
+    decisions = [{"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"},
+                 {"itemId": locked, "decision": "reject"}]
+    locked_why = "『第3章「青绫纸」』已经由作者锁定（定版），只能读，不能改；别再对它提议。"
+
+    set_global_lock(package, True)
+    on = _StandIn({"decisions": decisions, "next": SAY})
+    _stand_in(monkeypatch, on)
+    body = _step(client).json()
+    # 变异点：不看全局锁定，这里多一条采纳；放弃也滤，这里是空的。
+    assert body["decisions"] == [{"itemId": other, "decision": "reject"}]
+    assert body["dropped"] == [{"itemId": free, "why": "全局锁定中"}, {"itemId": locked, "why": locked_why}]
+    assert GLOBAL_LOCK_BRIEF_LINE == "全局锁定中：这本书只读，只能讨论、给意见，不要叫 AI 改书，也不要采纳。"
+    assert f"现在是第 1 步，不限步数。\n{GLOBAL_LOCK_BRIEF_LINE}\n" in on.briefs[0]
+    lines = {line.split("；")[0]: line for line in on.briefs[0].splitlines() if line.startswith("- id=")}
+    assert lines[f"- id={locked}"].endswith(f"锁着（不能采纳、也不能放弃）：{locked_why}")
+    assert lines[f"- id={free}"].endswith("；没锁")
+
+    set_global_lock(package, False)
+    off = _StandIn({"decisions": decisions, "next": SAY})
+    _stand_in(monkeypatch, off)
+    body = _step(client).json()
+    assert body["decisions"] == [{"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"}]
+    assert body["dropped"] == [{"itemId": locked, "why": locked_why}]
+    assert "全局锁定" not in off.briefs[0]
+    assert off.briefs[0] == on.briefs[0].replace(f"{GLOBAL_LOCK_BRIEF_LINE}\n", "", 1)
 
 
 @pytest.mark.parametrize(("next_step", "expected"), [
