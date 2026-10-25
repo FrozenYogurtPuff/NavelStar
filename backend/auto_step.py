@@ -40,8 +40,8 @@ SILENT_REASON = "替身没说话"
 NO_REASON = "替身没说为什么停"
 # 全局锁定（作者 10-21「全局锁定（只读模式）」，`collab.read_global_lock`）开着：简报里多这一句；采纳的一律滤掉（why 是下面那一句），放弃照常——
 # 放弃不改书，作者关掉全局锁定以后它也不该再冒出来。关着时简报一个字不变。
-GLOBAL_LOCK_BRIEF_LINE = "全局锁定中：这本书只读，只能讨论、给意见，不要叫 AI 改书，也不要采纳。"
-GLOBAL_LOCK_WHY = "全局锁定中"
+GLOBAL_LOCK_BRIEF_LINE = "只读锁定中：这本书只读，只能讨论、给意见，不要叫 AI 改书，也不要采纳。"
+GLOBAL_LOCK_WHY = "只读锁定中"
 
 _LOG = logging.getLogger("uvicorn.error")
 

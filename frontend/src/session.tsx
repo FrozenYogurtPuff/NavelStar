@@ -5138,7 +5138,7 @@ function SessionState({
     globalLockSlot.write({
       send: () => putGlobalLock({ on }),
       confirm: () => on,
-      describe: { scope: "全局锁定", action: "update" },
+      describe: { scope: "只读锁定", action: "update" },
     });
   };
 

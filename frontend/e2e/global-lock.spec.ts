@@ -35,11 +35,11 @@ const test = base.extend<{ world: World; provider: FakeChatProvider }>({
 });
 test.use({ viewport: { width: 1440, height: 900 } });
 
-const GLOBAL_TITLE = "全局锁定中，关掉才能应用";
+const GLOBAL_TITLE = "只读锁定中，关掉才能应用";
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const rounds = (page: Page): Locator => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
-const toggle = (page: Page): Locator => page.getByRole("button", { name: "全局锁定", exact: true }).filter({ visible: true }).first();
+const toggle = (page: Page): Locator => page.getByRole("button", { name: "只读锁定", exact: true }).filter({ visible: true }).first();
 const capsule = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
 
 async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
@@ -93,7 +93,7 @@ async function send(page: Page, provider: FakeChatProvider, words: string): Prom
 
 const WRITERS = /^(propose_|decide_proposals$)/;
 
-test("开全局锁定发一轮：模型手上没有 propose_* 和 decide_proposals，读的都在；换一条对话还开着；刷新还开着；关掉再发，写的回来", async ({
+test("开只读锁定发一轮：模型手上没有 propose_* 和 decide_proposals，读的都在；换一条对话还开着；刷新还开着；关掉再发，写的回来", async ({
   page,
   world,
   provider,
@@ -143,7 +143,7 @@ async function withProposals(page: Page, world: World) {
 const firstCard = (page: Page): Locator =>
   sidebar(page).locator('article[data-round-index="0"] [data-proposed-item-id] li[data-fold-block]').first();
 
-test("已有提议：开全局锁定「应用」灰、悬停那句、放弃照常；锁一章照常锁上、库里只有那一把；关掉之后那一章的锁还在，提议能应用", async ({ page, world }) => {
+test("已有提议：开只读锁定「应用」灰、悬停那句、放弃照常；锁一章照常锁上、库里只有那一把；关掉之后那一章的锁还在，提议能应用", async ({ page, world }) => {
   test.setTimeout(150_000);
   await withProposals(page, world);
   const apply = firstCard(page).getByRole("button", { name: "应用", exact: true });
@@ -175,7 +175,7 @@ test("已有提议：开全局锁定「应用」灰、悬停那句、放弃照�
   await expect.poll(() => chapterText(world, "c3"), { timeout: 15_000 }).toContain("雨下到三更才歇");
 });
 
-test("live 胶囊上：开全局锁定「应用」「一次同意到这一条」都灰、悬停那句；书没动", async ({ page, world }) => {
+test("live 胶囊上：开只读锁定「应用」「一次同意到这一条」都灰、悬停那句；书没动", async ({ page, world }) => {
   test.setTimeout(150_000);
   await withProposals(page, world);
   const before = await chapterText(world, "c3");

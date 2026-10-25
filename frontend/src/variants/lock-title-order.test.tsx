@@ -112,11 +112,11 @@ const apply = () => {
   if (card === null) throw new Error("对话里没有那张卡");
   return within(card).getByRole("button", { name: "应用" });
 };
-const globalSwitch = () => screen.getAllByRole("button", { name: "全局锁定" })[0];
+const globalSwitch = () => screen.getAllByRole("button", { name: "只读锁定" })[0];
 const chapterLockButton = () => document.querySelector<HTMLElement>('[data-lock-target="chapter:c3"]');
 
 describe("两样锁都碰到同一条提议：「应用」上说哪一句", () => {
-  it("锁着 + 全局锁定开着说「已锁定，解锁后才能应用」；只关全局锁定还是这一句；只解锁变成「全局锁定中，关掉才能应用」", async () => {
+  it("锁着 + 只读锁定开着说「已锁定，解锁后才能应用」；只关只读锁定还是这一句；只解锁变成「只读锁定中，关掉才能应用」", async () => {
     const calls = stub([proposal()]);
     const session = open();
     await waitFor(() => expect(apply()).toBeInTheDocument());

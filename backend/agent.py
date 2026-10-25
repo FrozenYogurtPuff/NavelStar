@@ -192,7 +192,7 @@ READ_BUDGET_TOOLS: frozenset[str] = frozenset({
 GLOBAL_LOCK_OK_KEY = "global_lock_ok"
 GLOBAL_LOCK_OK: dict[str, Any] = {GLOBAL_LOCK_OK_KEY: True}
 # 全局锁定开着的那一轮，开场那一句（这一轮的那一段里）。
-GLOBAL_LOCK_LINE = "全局锁定中：这本书只读，只给意见，不要提议任何修改。"
+GLOBAL_LOCK_LINE = "只读锁定中：这本书只读，只给意见，不要提议任何修改。"
 
 
 async def _global_lock_tools(ctx: Any, tool_defs: list[Any]) -> list[Any]:

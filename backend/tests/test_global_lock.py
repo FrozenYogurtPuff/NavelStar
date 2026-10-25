@@ -127,9 +127,9 @@ def test_a_round_under_global_lock_gives_the_model_no_writing_tool(seeded: Path,
     set_global_lock(seeded, True)
     seen = _round(seeded, monkeypatch, "locked-round")
     writers = set(_registered()) - _lock_ok()
-    assert set(seen["tools"]) & writers == set(), f"全局锁定那一轮模型手上还有：{sorted(set(seen['tools']) & writers)}"
+    assert set(seen["tools"]) & writers == set(), f"只读锁定那一轮模型手上还有：{sorted(set(seen['tools']) & writers)}"
     assert seen["tools"] == sorted(_lock_ok())
-    assert agent_module.GLOBAL_LOCK_LINE == "全局锁定中：这本书只读，只给意见，不要提议任何修改。"
+    assert agent_module.GLOBAL_LOCK_LINE == "只读锁定中：这本书只读，只给意见，不要提议任何修改。"
     assert agent_module.GLOBAL_LOCK_LINE in seen["instructions"]
 
 

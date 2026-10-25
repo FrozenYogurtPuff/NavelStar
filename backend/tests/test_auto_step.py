@@ -214,8 +214,8 @@ def test_with_the_global_lock_on_adoptions_are_dropped_rejections_go_through_and
     body = _step(client).json()
     # 变异点：不看全局锁定，这里多一条采纳；放弃也滤，这里是空的。
     assert body["decisions"] == [{"itemId": other, "decision": "reject"}]
-    assert body["dropped"] == [{"itemId": free, "why": "全局锁定中"}, {"itemId": locked, "why": locked_why}]
-    assert GLOBAL_LOCK_BRIEF_LINE == "全局锁定中：这本书只读，只能讨论、给意见，不要叫 AI 改书，也不要采纳。"
+    assert body["dropped"] == [{"itemId": free, "why": "只读锁定中"}, {"itemId": locked, "why": locked_why}]
+    assert GLOBAL_LOCK_BRIEF_LINE == "只读锁定中：这本书只读，只能讨论、给意见，不要叫 AI 改书，也不要采纳。"
     assert f"现在是第 1 步，不限步数。\n{GLOBAL_LOCK_BRIEF_LINE}\n" in on.briefs[0]
     lines = {line.split("；")[0]: line for line in on.briefs[0].splitlines() if line.startswith("- id=")}
     assert lines[f"- id={locked}"].endswith(f"锁着（不能采纳、也不能放弃）：{locked_why}")
@@ -227,7 +227,7 @@ def test_with_the_global_lock_on_adoptions_are_dropped_rejections_go_through_and
     body = _step(client).json()
     assert body["decisions"] == [{"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"}]
     assert body["dropped"] == [{"itemId": locked, "why": locked_why}]
-    assert "全局锁定" not in off.briefs[0]
+    assert "只读锁定" not in off.briefs[0]
     assert off.briefs[0] == on.briefs[0].replace(f"{GLOBAL_LOCK_BRIEF_LINE}\n", "", 1)
 
 

@@ -465,10 +465,52 @@ describe("刷新以后", () => {
     expect(document.querySelector('article[data-round-index="0"] [data-auto-bubble]')).toBeNull();
   });
 
+  it("改名以前存下的那一步（作者 10-25 改名「只读锁定」）：后端记的是旧名那一句，刷新以后照样算只读锁定那一类", async () => {
+    const step1 = {
+      runId: "auto-old1",
+      step: 1,
+      goal: "把第一章写完",
+      decisions: [],
+      // 一条是改名以前那一句、一条是改名以后那一句、一条是逐条锁着的那一句。
+      dropped: [
+        { itemId: "i1", why: "全局锁定中" },
+        { itemId: "i2", why: "只读锁定中" },
+        { itemId: "i3", why: "『第3章「青绫纸」』已经由作者锁定（定版），只能读，不能改；别再对它提议。" },
+      ],
+      next: { kind: "say", text: "第一步", chosenDirectionId: null },
+      error: null,
+      createdAt: "2026-10-21T13:52:21Z",
+    };
+    const round = (id: string, userMessage: string, auto: unknown, autoSteps: unknown[]) => ({
+      id,
+      createdAt: "2026-10-21T13:52:20Z",
+      userMessage,
+      contextText: "",
+      assistantText: "好。",
+      segments: [{ kind: "text", text: "好。" }],
+      toolCalls: [],
+      focus: { kind: "chapter", chapterId: "c1" },
+      auto,
+      autoSteps,
+    });
+    stub({
+      stored: () =>
+        json(200, {
+          threadId: THREAD,
+          rounds: [round("s0", "把第一章写完", null, [step1]), round("s1", "第一步", { runId: "auto-old1", step: 1 }, [])],
+        }),
+    });
+    mount();
+    await waitFor(() => expect(document.querySelectorAll("[data-auto-bubble]")).toHaveLength(1));
+    const bubble = document.querySelector('article[data-round-index="1"] [data-auto-bubble]');
+    // 只认新开头的话，旧的那一条掉进「N 条没动」：这一句就成了「1 条锁着，没动；只读锁定中，1 条没动；1 条没动」。
+    expect(bubble?.querySelector("[data-auto-tally]")?.textContent).toBe("1 条锁着，没动；只读锁定中，2 条没动");
+  });
+
   it("那一行的说法", () => {
     expect(tallyLine({ adopted: 2, rejected: 1, locked: 0, globalLocked: 0, other: 0 })).toBe("采纳了 2 条、放弃了 1 条");
     expect(tallyLine({ adopted: 0, rejected: 0, locked: 1, globalLocked: 0, other: 0 })).toBe("1 条锁着，没动");
-    expect(tallyLine({ adopted: 1, rejected: 0, locked: 0, globalLocked: 2, other: 0 })).toBe("采纳了 1 条；全局锁定中，2 条没动");
+    expect(tallyLine({ adopted: 1, rejected: 0, locked: 0, globalLocked: 2, other: 0 })).toBe("采纳了 1 条；只读锁定中，2 条没动");
     expect(tallyLine({ adopted: 0, rejected: 0, locked: 0, globalLocked: 0, other: 0 })).toBeNull();
   });
 });

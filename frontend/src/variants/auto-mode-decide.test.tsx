@@ -250,7 +250,7 @@ describe("替身拍板走的是哪一只手", () => {
     expect(bubble?.querySelector("[data-auto-tally]")?.textContent).toBe("采纳了 1 条、放弃了 1 条");
   });
 
-  it("没做成的那几条照为什么分：锁着、全局锁定中、卡上没有入口（登记表里那只手是 null）都算没动，探针照样被调", async () => {
+  it("没做成的那几条照为什么分：锁着、只读锁定中、卡上没有入口（登记表里那只手是 null）都算没动，探针照样被调", async () => {
     const handle = (itemId: string, over: Partial<LiveDeckHandle>): LiveDeckHandle => ({
       itemId,
       busy: false,

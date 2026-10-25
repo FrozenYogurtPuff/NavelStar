@@ -732,7 +732,7 @@ def has_locks(package_path: str | Path) -> bool:
 
 
 # 全局锁定（作者 10-21「全局锁定（只读模式）」）开着时，AI 想记任何一条提议回的那一句，同锁着的那一句一个形状。
-GLOBAL_LOCK_MESSAGE = "全局锁定中：整本书已经由作者锁定（只读），只能读，不能改；别再对它提议。"
+GLOBAL_LOCK_MESSAGE = "只读锁定中：整本书已经由作者锁定（只读），只能读，不能改；别再对它提议。"
 
 
 def check_proposal(package_path: str | Path, kind: str, target: Mapping[str, Any], payload: Mapping[str, Any]) -> None:

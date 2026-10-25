@@ -2493,7 +2493,7 @@ function Composer({
               }`}
             >
               <Glyph name={globalLock ? "lock" : "lockOpen"} className="text-[12px]" />
-              全局锁定
+              只读锁定
             </button>
           )}
           {((running && !waiting) || autoActive) && onStop !== undefined ? (

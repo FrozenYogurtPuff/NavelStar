@@ -44,7 +44,7 @@ function open(globalLock: boolean): () => Session {
   };
 }
 
-describe("全局锁定那一格", () => {
+describe("只读锁定那一格", () => {
   it("开：乐观先亮，写成了就亮着；各条锁一把不动", async () => {
     put.mockReset();
     const answer = held();
@@ -70,7 +70,7 @@ describe("全局锁定那一格", () => {
     answer({ ok: false, failure: { kind: "internal_error", detail: "服务端 500" } });
     await waitFor(() => expect(session().globalLock).toBe(false));
     expect(session().writeError).not.toBeNull();
-    expect(session().writeError).toContain("全局锁定");
+    expect(session().writeError).toContain("只读锁定");
     expect(session().planWork.locks).toEqual([chapterLock]);
   });
 

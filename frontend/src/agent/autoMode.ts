@@ -196,9 +196,12 @@ export const NO_TALLY: AutoTally = { adopted: 0, rejected: 0, locked: 0, globalL
 
 type MissKind = "locked" | "globalLocked" | "other";
 
-/** 后端滤掉的那一句是哪一类：全局锁定那一句排在前面（它里面也有「已经由作者锁定」）。 */
+/**
+ * 后端滤掉的那一句是哪一类：只读锁定那一句排在前面（它里面也有「已经由作者锁定」）。作者 10-25 把「全局锁定」改名「只读锁定」：
+ * 改名以前存进书里的自动步记录写的是旧名（「全局锁定中」），刷新以后照样认成这一类，新旧两个开头都认。
+ */
 export function droppedKind(why: string): MissKind {
-  if (why.startsWith("全局锁定")) return "globalLocked";
+  if (why.startsWith("只读锁定") || why.startsWith("全局锁定")) return "globalLocked";
   if (why.includes("已经由作者锁定")) return "locked";
   return "other";
 }
@@ -221,7 +224,7 @@ export function tallyLine(tally: AutoTally): string | null {
   if (tally.rejected > 0) done.push(`放弃了 ${tally.rejected} 条`);
   const left: string[] = [];
   if (tally.locked > 0) left.push(`${tally.locked} 条锁着，没动`);
-  if (tally.globalLocked > 0) left.push(`全局锁定中，${tally.globalLocked} 条没动`);
+  if (tally.globalLocked > 0) left.push(`只读锁定中，${tally.globalLocked} 条没动`);
   if (tally.other > 0) left.push(`${tally.other} 条没动`);
   const parts = [...(done.length > 0 ? [done.join("、")] : []), ...left];
   return parts.length === 0 ? null : parts.join("；");
