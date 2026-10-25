@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Literal, get_args
 
+from .fulltext_index import KEPT_ON_RESTORE as FULLTEXT_KEPT_ON_RESTORE
 from .history_compare import (
     CURRENT,
     BookState,
@@ -646,10 +647,12 @@ def restore_impact(package: str | Path, version_id: str) -> dict[str, Any]:
 
 def _clear_derived(derived: Path) -> None:
     """还原之后清 `derived/`，**整理器的库留着**（`organizer_store.KEPT_ON_RESTORE`，作者 10-26 那一单）：它按正文内容的哈希认过期，
-    还原以后和整理时一样的章照样能用；删了就得重新整理整本书，花的是作者的额度。别的（向量索引……）照旧清掉。~~整个 `derived/` 删掉重建~~。"""
+    还原以后和整理时一样的章照样能用；删了就得重新整理整本书，花的是作者的额度。别的（向量索引……）照旧清掉。~~整个 `derived/` 删掉重建~~。
+
+    **全文索引也留着**（`fulltext_index.KEPT_ON_RESTORE`，第 2c 步）：同样按每章正文的哈希认过期，下一次搜索只重切还原后变了的那几章。"""
     if derived.is_dir():
         for child in derived.iterdir():
-            if child.name in KEPT_ON_RESTORE:
+            if child.name in KEPT_ON_RESTORE or child.name in FULLTEXT_KEPT_ON_RESTORE:
                 continue
             if child.is_dir() and not child.is_symlink():
                 shutil.rmtree(child, ignore_errors=True)

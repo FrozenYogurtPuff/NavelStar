@@ -1631,15 +1631,16 @@ def _search_truncation_note(result: dict[str, Any], limit: int) -> tuple[int, bo
 
 def search_manuscript_tool(
     ctx: RunContext[AgentDeps],
-    query: Annotated[str, Field(description="要找的词或一句话。")],
+    query: Annotated[str, Field(description="要找的词或一句话。keyword 模式下空格隔开几个词，表示同一段里这几个词都要有。")],
     mode: Annotated[str, _choices("keyword 按字面找含这个词的段落；semantic 按意思找（语义索引用不了时会改用关键词，回包的 mode 会照实说）。", ["keyword", "semantic"])],
     chapter_ids: Annotated[list[str] | None, Field(description="只在这几章里找（章 id 列表，从 list_chapters 取）；不填找全书。")] = None,
     limit: Annotated[int, Field(description="最多回几条命中，默认 8。")] = 8,
 ) -> dict[str, Any]:
-    """在正文里找内容。一个换行就是一段，同 read_chapter。每条命中带两种段号：paragraph_no 是第几段，1 起，同 propose_text_change 和回复里的段落链接；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一条的全文。keyword：一段含这个词算一条，同一章几段各算一条；paragraph 是命中那一段（原样），before / after 是前后各一段，三段合起来超过 600 字时截短 before / after、截掉处写「…」。semantic：每条是连续几段合成的一块（excerpt，不超过约 400 字），paragraph_no 是这一块的第一段。回包 truncated 为真时说明还有没回来的命中，照提示提高 limit、换词或缩小章节范围继续查，不能把这一页当成全书。要知道有哪些章用 list_chapters。"""
+    """在正文里找内容。一个换行就是一段，同 read_chapter。每条命中带两种段号：paragraph_no 是第几段，1 起，同 propose_text_change 和回复里的段落链接；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一条的全文。keyword：一段含这个词算一条（空格隔开几个词时，同一段里每个词都有才算），同一章几段各算一条；三个字以上的词走全文索引、按相关度排（回包 order 是 relevance），只有一两个字的词（比如两个字的人名）逐段比字面、按书序排（order 是 book）；回包 mode 是 fulltext，全文索引用不了时是 substring（逐段比字面、按书序，fallback_reason 说为什么），找到的段一样。paragraph 是命中那一段（原样），before / after 是前后各一段，三段合起来超过 600 字时截短 before / after、截掉处写「…」。semantic：每条是连续几段合成的一块（excerpt，不超过约 400 字），paragraph_no 是这一块的第一段。回包 truncated 为真时说明还有没回来的命中，照提示提高 limit、换词或缩小章节范围继续查，不能把这一页当成全书。要知道有哪些章用 list_chapters。"""
     args = {"query": query, "mode": mode, "chapter_ids": chapter_ids, "limit": limit}
     if mode == "keyword":
-        result = {**search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, limit, package=ctx.deps.package, thread_id=ctx.deps.thread_id), "mode": "keyword"}
+        # `mode` 由 `search_text` 照实说（fulltext / substring，第 2c 步）：~~一律盖成 "keyword"~~，那样全文索引用不了、退回逐段子串时模型看不出来。
+        result = search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, limit, package=ctx.deps.package, thread_id=ctx.deps.thread_id)
     elif mode == "semantic":
         result = _semantic_search_result(ctx, query, chapter_ids, limit)
     else:

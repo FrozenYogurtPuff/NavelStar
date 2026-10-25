@@ -33,6 +33,11 @@
 作者 10-26 定了调研里的第 0 步（`docs/调研-分层索引替换上下文检索-20261025.md` 第三节），`_paragraphs` 拿掉了：作者的书段与段之间大多只有一个换行，按空行切一章就是一块，关键词每命中一处带回整章（默认 8 条一次可能 4 万字），语义索引一章一个向量，文风样例也是整章。现在只有 `_addressable_paragraphs` 一种分段：
 
 - 关键词搜索（`search_text`）：一段含这个词算一条，同一章几段各一条；回命中那一段（`paragraph`，原样）和前后各一段（`before` / `after`，`_search_window`：三段合起来超过 600 字截前后两段，留挨着命中那一头，截掉处写「…」）。
+  - 10-26 第 2c 步（作者定删掉嵌入模型）：~~每次在 Python 里逐段 `keyword in paragraph`~~，走 `backend/fulltext_index.py` 的全文索引（`derived/fulltext.sqlite3`，FTS5 `trigram case_sensitive 1`，一段一行、段号 1 起）。
+    - 空格（半角、全角）隔开几个词 = 同一段里都要有。三个字以上的词当短语 MATCH、按 bm25 排（同分按书序）；不到三个字的词逐段 `instr` 比字面（不用 LIKE：LIKE 不分 ASCII 大小写、`%` `_` 要转义），按书序。每个词都再 `instr` 核一遍，答案集合和逐段子串一致。
+    - **随用随补**：搜之前按每章正文 sha256 补索引（变了的章按 rowid 区间删掉重写，`rowid = slot << 20 | 段号`），补和查在同一个 `BEGIN IMMEDIATE` 事务里；补成的是这一次搜的那一份（作品叠上这一轮没采纳的提议，`_merged_work`）。还原历史不删它（`history._clear_derived` 留 `fulltext_index.KEPT_ON_RESTORE`）。
+    - FTS5 / trigram 用不了：退回逐段子串（`_substring_matches`），回包 `mode` 是 `substring`、`fallback_reason` 说为什么；正常是 `fulltext`。回包另有 `order`（`relevance` / `book`）、`terms`。
+    - 判据：`backend/tests/test_fulltext_search.py`（各长度的词和独立写的逐段子串逐条比、多词同段、改一章只补那一章、还原不删、退路、段号拿 `read_chapter` 逐字核）。
 - 语义索引：`_paragraph_blocks` 把连续几段合成不超过约 400 字的一块、不切开一段（一段本身更长就单独一块），块存 `paragraph_start` / `paragraph_end`。不按单段切：一章 150–230 段，一本八九万个向量，纯 Python 余弦一次查询要十几秒。`index_meta.chunk_version` 记切法（现在是 2，没有这一格的是 1）；版本不对的索引 `mismatch`、要重建（同换了模型那一档），**不当过期照用**——旧块没有段号。
 - 每条命中都带 `paragraph_no`（1 起，同 `propose_text_change` 和回复里的段落链接）和 `read_from` / `read_to`（`read_chapter` 的 0 起左闭右开，原样填进去就读到这一条）。两种口径都写在工具说明里。
 - 卡、纲、节点、资料那几格的切法不动，只有章正文这样切。
@@ -48,7 +53,7 @@
 ### 证据
 
 - 定位实现与调用：`backend/agent_tools.py` 的 `_addressable_paragraphs` 及 `propose_text_change` 段落分支。
-- 搜索/索引实现：`backend/agent_tools.py` 的 `search_text`、`_search_window`、`_paragraph_blocks`；`backend/vector_index.py` 的 `CHUNK_VERSION`；`backend/agent.py` 的 `_block_paragraphs`、`_chapter_block_hits`。
+- 搜索/索引实现：`backend/agent_tools.py` 的 `search_text`、`_substring_matches`、`_search_window`、`_paragraph_blocks`；`backend/fulltext_index.py`；`backend/vector_index.py` 的 `CHUNK_VERSION`；`backend/agent.py` 的 `_block_paragraphs`、`_chapter_block_hits`。
 - 跨层合同：`contracts/manuscript-paragraph-cases.json`。
 - 防止两者漂移：`backend/tests/test_change_set.py` 中消费该合同的段落地址测试。
 

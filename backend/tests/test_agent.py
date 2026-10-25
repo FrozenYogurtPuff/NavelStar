@@ -2358,7 +2358,8 @@ def test_t7_read_card_combines_includes_and_search_mode_is_explicit(seeded: Path
     assert {"found", "hits"} <= set(card["appearances"])
     assert isinstance(card["aliases_terms"], list)
     keyword = agent_module.search_manuscript_tool(context, "夜", "keyword", None, 8)
-    assert keyword["mode"] == "keyword"
+    # ~~`mode == "keyword"`~~：第 2c 步起关键词这一支照实说走的是哪一条（全文索引 fulltext / 退回逐段子串 substring）。
+    assert keyword["mode"] == "fulltext"
 
 
 def test_list_chapters_registered_entry_runs_catalog_behavior() -> None:

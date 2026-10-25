@@ -64,9 +64,10 @@ def test_keyword_hits_are_paragraph_windows_numbered_like_read_chapter(tmp_path:
 
     result = agent_module.search_manuscript_tool(ctx, "青绫纸", "keyword")
 
-    assert result["mode"] == "keyword" and result["found"] is True
-    # 一章几段命中各算一条：第一章两条、第三章两条。
-    assert [(hit["chapter_id"], hit["paragraph_no"]) for hit in result["hits"]] == [
+    # ~~`mode == "keyword"`~~：第 2c 步起照实说走的是全文索引（fulltext）还是退回的逐段子串（substring）。
+    assert result["mode"] == "fulltext" and result["found"] is True
+    # 一章几段命中各算一条：第一章两条、第三章两条。~~按书序~~：三个字的词走全文索引、按相关度排（第 2c 步），这里只问是哪几条。
+    assert sorted((hit["chapter_id"], hit["paragraph_no"]) for hit in result["hits"]) == [
         ("c1", 41), ("c1", 43), ("c3", 1), ("c3", PARAGRAPHS),
     ]
     assert result["total"] == 4 and result["truncated"] is False
@@ -91,7 +92,9 @@ def test_keyword_hits_are_paragraph_windows_numbered_like_read_chapter(tmp_path:
             from_paragraph=hit["paragraph_no"], to_paragraph=hit["paragraph_no"], head=hit["paragraph"][:12],
         )
         assert "error" not in proposed, proposed
-    first, last = result["hits"][2], result["hits"][3]
+    # 第三章第 1 段、最后一段（按章、段认：三个字的词按相关度排，第几条不一定）。
+    by_place = {(hit["chapter_id"], hit["paragraph_no"]): hit for hit in result["hits"]}
+    first, last = by_place[("c3", 1)], by_place[("c3", PARAGRAPHS)]
     assert (first["before"], first["read_from"], first["read_to"]) == ("", 0, 2)
     assert (last["after"], last["read_from"], last["read_to"]) == ("", PARAGRAPHS - 2, PARAGRAPHS)
 

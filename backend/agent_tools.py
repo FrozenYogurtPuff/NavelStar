@@ -16,7 +16,7 @@ from secrets import token_bytes
 from time import time
 from typing import Any, cast
 
-from . import field_templates
+from . import field_templates, fulltext_index
 from .card_categories import templated_on_create, templated_on_retype
 from .change_set import (
     CARD_FIELD_KEYS,
@@ -772,48 +772,85 @@ def search_text(
     work: Mapping[str, Any], keyword: str, now_time_id: str | None, chapter_ids: Sequence[str] | None = None,
     limit: int = MAX_SEARCH_HITS, package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
-    """Find keyword-containing paragraphs, optionally limited to chapters.
+    """Find paragraphs that contain every whitespace-separated word of `keyword`, optionally limited to chapters.
 
     A paragraph is what `read_chapter` numbers (one newline); a hit is that paragraph and one
     neighbour on each side (`_search_window`). ~~Blank-line chunks~~: the author's books mostly
     have no blank line, so a chunk was a whole chapter and eight hits could be 40 000 characters.
+
+    第 2c 步（作者 10-26 定删掉嵌入模型，关键词搜索换成全文检索）：~~每次在 Python 里逐段 `keyword in paragraph`~~，现在走
+    `fulltext_index`（`derived/fulltext.sqlite3`，FTS5 trigram，搜之前按章哈希补）。
+    - 空格（半角、全角都算）隔开几个词：同一段里都要有才算一条。
+    - 有三个字以上的词：它们当短语 MATCH，按 bm25 排（越相关越前，同分按书序）；只有不到三个字的词：逐段比字面，按书序。
+    - FTS5 / trigram 用不了：退回原来的逐段子串（`_substring_matches`），按书序，`mode` 说 `substring`、`fallback_reason` 说为什么。
+    命中、段号、`read_from` / `read_to`、那一扇窗都和原来一样；`total` 是全部命中数，`hits` 是排在前面的 `limit` 条。
     """
     work, view = _merged_work(work, package, thread_id)
+    terms = keyword.split()
     allowed = set(chapter_ids) if chapter_ids is not None else None
     selected_limit = max(0, limit)
+    chapters = _items(work, "chapters")
+    by_id = {str(chapter["id"]): chapter for chapter in chapters}
+    order = {chapter_id: index for index, chapter_id in enumerate(by_id)}
+    mode, fallback_reason = "fulltext", None
+    matches: list[tuple[str, int, float | None]] = []
+    if terms:
+        try:
+            found, _ = fulltext_index.search(package, [(chapter_id, str(chapter.get("text", ""))) for chapter_id, chapter in by_id.items()], terms)
+            matches = [(match.chapter_id, match.paragraph_no, match.rank) for match in found]
+        except fulltext_index.Unavailable as error:
+            mode, fallback_reason = "substring", str(error)
+            matches = _substring_matches(by_id, terms)
+    if allowed is not None:
+        matches = [match for match in matches if match[0] in allowed]
+    relevance = mode == "fulltext" and any(len(term) >= fulltext_index.MIN_MATCH_CHARS for term in terms)
+    if relevance:
+        matches.sort(key=lambda match: (match[2] if match[2] is not None else 0.0, order[match[0]], match[1]))
+    else:
+        matches.sort(key=lambda match: (order[match[0]], match[1]))
+    shape: dict[str, Any] = {"mode": mode, "order": "relevance" if relevance else "book", "terms": terms}
+    if fallback_reason is not None:
+        shape["fallback_reason"] = fallback_reason
+    total = len(matches)
     hits: list[dict[str, Any]] = []
-    total = 0
-    for chapter in _items(work, "chapters"):
-        chapter_id = str(chapter["id"])
-        if allowed is not None and chapter_id not in allowed:
-            continue
-        text = str(chapter.get("text", ""))
-        paragraphs = _addressable_paragraphs(text)
-        spans: list[tuple[int, int]] | None = None
-        for index, paragraph in enumerate(paragraphs):
-            if keyword and keyword in paragraph:
-                total += 1
-                if len(hits) < selected_limit:
-                    spans = spans if spans is not None else _paragraph_spans(text)
-                    hits.append({
-                        "chapter_id": chapter_id,
-                        "chapter_title": chapter.get("title", ""),
-                        "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
-                        "beat": _beat_for_span(chapter, spans[index]),
-                        "paragraph_no": index + 1,
-                        "read_from": max(0, index - 1),
-                        "read_to": min(len(paragraphs), index + 2),
-                        **_search_window(paragraphs, index),
-                    })
+    split: dict[str, tuple[list[str], list[tuple[int, int]]]] = {}
+    for chapter_id, number, _ in matches[:selected_limit]:
+        chapter = by_id[chapter_id]
+        if chapter_id not in split:
+            text = str(chapter.get("text", ""))
+            split[chapter_id] = (_addressable_paragraphs(text), _paragraph_spans(text))
+        paragraphs, spans = split[chapter_id]
+        index = number - 1
+        hits.append({
+            "chapter_id": chapter_id,
+            "chapter_title": chapter.get("title", ""),
+            "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
+            "beat": _beat_for_span(chapter, spans[index]),
+            "paragraph_no": number,
+            "read_from": max(0, index - 1),
+            "read_to": min(len(paragraphs), index + 2),
+            **_search_window(paragraphs, index),
+        })
     if total == 0:
         result = _not_found(f"正文关键词「{keyword}」", work, now_time_id,
                             ("chapters",), keyword)
+        result.update(shape)
         result["view"] = view
         return result
     remaining = total - len(hits)
-    return {**_now(work, now_time_id), "found": True, "keyword": keyword,
+    return {**_now(work, now_time_id), "found": True, "keyword": keyword, **shape,
             "hits": hits, "total": total, "remaining": remaining,
             "truncated": remaining > 0, "view": view}
+
+
+def _substring_matches(chapters: Mapping[str, Mapping[str, Any]], terms: Sequence[str]) -> list[tuple[str, int, float | None]]:
+    """全文索引用不了时的退路：原来那一套，逐章逐段比字面，`terms` 每一个都在同一段里才算（书序，没有相关度）。"""
+    matches: list[tuple[str, int, float | None]] = []
+    for chapter_id, chapter in chapters.items():
+        for index, paragraph in enumerate(_addressable_paragraphs(str(chapter.get("text", "")))):
+            if all(term in paragraph for term in terms):
+                matches.append((chapter_id, index + 1, None))
+    return matches
 
 
 def _search_window(paragraphs: Sequence[str], index: int) -> dict[str, str]:
