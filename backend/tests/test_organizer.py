@@ -602,6 +602,114 @@ def test_every_connection_it_opens_is_closed(book: Path, tidy, monkeypatch: pyte
     assert still_open == []
 
 
+def _zip_names(payload: bytes) -> list[str]:
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        return sorted(archive.namelist())
+
+
+def _without_index(payload: bytes) -> bytes:
+    """同一份作品包去掉索引库：旧版程序导出的就是这样（那时 `derived/` 一样都不带）。"""
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(payload)) as source, zipfile.ZipFile(out, "w") as target:
+        for name in source.namelist():
+            if not name.startswith("derived/"):
+                target.writestr(name, source.read(name))
+    return out.getvalue()
+
+
+def test_a_package_exported_and_imported_keeps_its_index(tmp_path: Path, tidy) -> None:
+    """CONTROL 10-26 替作者定：作品包带上索引库（只有字、重做要花额度），向量索引照旧不带。导入后照样按哈希认：对得上的不重做，改过的过期。"""
+    from backend.package_transfer import export_package, import_package
+
+    model, _ = tidy
+    _settings()
+    source = tmp_path / "源.navelstar"
+    create_package(source, _seed())
+    clock = _Clock()
+    assert _drain(Organizer(source, clock=clock), clock) == 3
+    # 索引完以后又改了第二章（还没重做），导出：到了那边它该是过期的。
+    save_chapter_text(str(source), "k2", TEXTS["k2"] + "\n导出前改的。")
+    (source / "derived" / "index.sqlite3").write_bytes(b"vector index")
+    artifact = export_package(source)
+    payload = artifact.read_bytes()
+    artifact.unlink()
+    assert [name for name in _zip_names(payload) if name.startswith("derived/")] == ["derived/organizer.sqlite3"]
+
+    target = tmp_path / "目标.navelstar"
+    create_package(target, {"title": "旧书", "volumes": [], "chapters": []})
+    assert import_package(target, payload) == {"imported": True}
+    assert set(_digests(target)) == {"k1", "k2", "k3"}
+    status = organizer_status(target, None)
+    assert (status["done"], status["stale"], status["pending"]) == (2, 1, 0)
+
+    clock.advance(organizer.DEBOUNCE_SECONDS * 10)
+    assert _drain(Organizer(target, clock=clock), clock) == 1
+    assert model.titles() == ["雨夜", "名册", "南市", "名册"]
+    assert "【3】导出前改的。" in model.prompts[-1]
+
+
+def test_a_package_without_the_index_still_imports_and_is_indexed_from_scratch(tmp_path: Path, tidy) -> None:
+    from backend.package_transfer import export_package, import_package
+
+    model, _ = tidy
+    _settings()
+    source = tmp_path / "源.navelstar"
+    create_package(source, _seed())
+    clock = _Clock()
+    _drain(Organizer(source, clock=clock), clock)
+    artifact = export_package(source)
+    old_style = _without_index(artifact.read_bytes())
+    artifact.unlink()
+    assert not any(name.startswith("derived/") for name in _zip_names(old_style))
+
+    # 目标书自己原来有一份索引库：导入换掉整本书，它跟着旧书进备份，不留在新书里。
+    target = tmp_path / "目标.navelstar"
+    create_package(target, _seed())
+    _drain(Organizer(target, clock=clock), clock)
+    assert import_package(target, old_style) == {"imported": True}
+    assert not organizer_store.path_of(target).exists()
+    assert organizer_status(target, None)["pending"] == 3
+    assert _drain(Organizer(target, clock=clock), clock) == 3
+    assert len(model.prompts) == 9
+
+
+def test_a_broken_index_neither_blocks_export_nor_import(tmp_path: Path, tidy) -> None:
+    """坏了的索引库：导出时不带它，导入时不装它（照第 8 条：派生的，删了重建）。书照样导、照样进。"""
+    from backend.package_transfer import export_package, import_package
+
+    _settings()  # `tidy`：模型换成假的，最后那一步从头索引用
+    source = tmp_path / "源.navelstar"
+    create_package(source, _seed())
+    organizer_store.path_of(source).write_bytes(b"not a database")
+    artifact = export_package(source)
+    payload = artifact.read_bytes()
+    artifact.unlink()
+    assert "work.sqlite3" in _zip_names(payload)
+    assert not any(name.startswith("derived/") for name in _zip_names(payload))
+
+    # 包里那一份坏了（比如传的时候坏的）：照样导入，只是不装它。
+    import io
+    import zipfile
+
+    broken = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(payload)) as good, zipfile.ZipFile(broken, "w") as out:
+        for name in good.namelist():
+            out.writestr(name, good.read(name))
+        out.writestr("derived/organizer.sqlite3", b"not a database either")
+    target = tmp_path / "目标.navelstar"
+    create_package(target, {"title": "旧书", "volumes": [], "chapters": []})
+    assert import_package(target, broken.getvalue()) == {"imported": True}
+    assert not organizer_store.path_of(target).exists()
+    clock = _Clock()
+    assert _drain(Organizer(target, clock=clock), clock) == 3
+
+
 def _wait_for(check: Callable[[], bool], what: str, seconds: float = 20.0) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:

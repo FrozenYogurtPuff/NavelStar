@@ -4,10 +4,15 @@ Import validates the staged archive before moving the old package aside as a
 filesystem backup. The validated portable assets become the new live package;
 the old package's settings file is copied forward, while history and derived
 files remain with the backup or are rebuilt respectively.
+
+索引器的结果（`derived/organizer.sqlite3`）是 `derived/` 里唯一跟着作品包走的（CONTROL 10-26 替作者定）：它只有字、很小，
+重做一本要几百次调用、花作者的额度；导入以后照样按正文哈希认过期，对得上的不重做、改过的过期。向量索引照旧不带。
+它坏了不挡导出也不挡导入：导出时不带、导入时不装，那边从头索引（派生的，删了能重建）。
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sqlite3
@@ -20,10 +25,14 @@ from shutil import copyfileobj
 from typing import Any
 
 from .history import before_import
+from .organizer_store import FILENAME as ORGANIZER_FILENAME
 from .settings import write_file_atomically
-from .storage import PackageError, closed_after, make_wal, package_db_path
+from .storage import DERIVED_DIRNAME, PackageError, closed_after, make_wal, package_db_path
 
 _SQLITE_ASSETS = ("work.sqlite3", "collab.sqlite3", "history/index.sqlite3")
+# 跟着作品包走的那一份派生物（见模块说明）。不进 `_SQLITE_ASSETS`：它坏了要跳过，不能让整次导出 / 导入失败。
+_ORGANIZER_ASSET = f"{DERIVED_DIRNAME}/{ORGANIZER_FILENAME}"
+_LOG = logging.getLogger(__name__)
 
 
 def _vacuum_into(source: Path, destination: Path) -> None:
@@ -39,7 +48,9 @@ def export_package(package: str | Path) -> Path:
     """Create a zip artifact containing all portable package assets.
 
     SQLite assets are snapshotted with ``VACUUM INTO`` so committed WAL content
-    is included. ``derived/`` is intentionally omitted because it is rebuildable.
+    is included. ``derived/`` is intentionally omitted because it is rebuildable —
+    except the organizer's results (``derived/organizer.sqlite3``, see the module
+    docstring), which are snapshotted the same way and skipped if unreadable.
     The returned temporary file is owned by the caller.
     """
     root = package_db_path(package).parent
@@ -53,6 +64,13 @@ def export_package(package: str | Path) -> Path:
                 source = root / relative
                 if source.is_file():
                     _vacuum_into(source, staging / relative)
+            organizer = root / _ORGANIZER_ASSET
+            if organizer.is_file():
+                try:
+                    _vacuum_into(organizer, staging / _ORGANIZER_ASSET)
+                except sqlite3.Error as exc:
+                    (staging / _ORGANIZER_ASSET).unlink(missing_ok=True)
+                    _LOG.warning("export: organizer store skipped reason=%s", type(exc).__name__)
             history_dir = root / "history"
             if history_dir.is_dir():
                 for source in history_dir.glob("*.sqlite3"):
@@ -142,12 +160,27 @@ def _repair_dangling_card_existence_bounds(staging: Path) -> int:
     return repaired
 
 
+def _usable_organizer_store(candidate: Path) -> bool:
+    """包里那一份索引库打得开、校验过得去。新版本程序写的照样装（这一版不动它，见 `organizer_store.NewerFormatError`）。"""
+    try:
+        with closed_after(sqlite3.connect(candidate)) as connection:
+            return connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    except sqlite3.Error:
+        return False
+
+
 def _portable_import_files(contents: Path) -> dict[str, Path]:
     files: dict[str, Path] = {}
     for relative in _SQLITE_ASSETS:
         candidate = contents / relative
         if candidate.is_file():
             files[relative] = candidate
+    organizer = contents / _ORGANIZER_ASSET
+    if organizer.is_file():
+        if _usable_organizer_store(organizer):
+            files[_ORGANIZER_ASSET] = organizer
+        else:
+            _LOG.warning("import: organizer store in the package is unreadable; not installed")
     history = contents / "history"
     if history.is_dir():
         for candidate in history.glob("*.sqlite3"):
