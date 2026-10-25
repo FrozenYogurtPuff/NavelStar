@@ -93,6 +93,9 @@
       }
     ],
     "modelStatus": {"usable": true, "reason": null},
-    "embeddingModelStatus": {"usable": false, "reason": "这本书还没选嵌入模型"}
+    "embeddingModelStatus": {"usable": false, "reason": "这本书还没选嵌入模型"},
+    "organizerModel": null,
+    "organizerReasoningEffort": null,
+    "organizerModelStatus": {"usable": false, "reason": "还没指定索引模型"}
   }
 }

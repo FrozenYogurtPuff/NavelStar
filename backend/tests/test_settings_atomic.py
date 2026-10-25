@@ -572,6 +572,8 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     "delete_provider": lambda book: settings.delete_provider("spare"),
     "write_agent": lambda book: settings.write_agent(book, profile_id="base", model="m1", reasoning_effort="high"),
     "write_embedding": lambda book: settings.write_embedding(book, None),
+    # 索引模型（作者 10-26，单子 order-be-step1a-organizer）。
+    "write_organizer": lambda book: settings.write_organizer("base", "m1", "low"),
     "adopt_imported_settings": lambda book: settings.adopt_imported_settings({"version": 3, "profiles": []}, 4, {"book.navelstar"}),
 }
 
