@@ -30,6 +30,8 @@ EXPLAINED = {
 WORKFLOWS = [
     "通读或拆书：先 list_chapters 列目录（全书的卷和卷纲在回包的 volumes 里），再按需 read_chapter；要补章纲就读完一章、用 propose_outline 提这一章的章纲；大范围的事不要只看一章就下结论。",
     "搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。",
+    # 读前文先看章索引（第 1b 步，CONTROL 10-26 定的那一句）。
+    "审稿、续写要读前文：先用 read_chapter_index 看摘要和关键事件定位，再按段号用 read_chapter 读原文。",
     "续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，对照写作守则，再用 propose_text_change 提正文。",
     "分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。",
     # 作者 09-27：「给一章划分节拍的时候，AI提议有可能会有空缺……上下之间不要留空隙，从开始到结尾占满」。
@@ -71,3 +73,15 @@ def test_prompt_names_tools_that_exist() -> None:
         "list_chapters", "list_story_lines", "read_chapter", "propose_plan_node", "propose_text_change",
         "propose_story_line", "propose_outline", "propose_volume", "propose_chapter",
     } <= mentioned
+
+
+def test_plan_restructuring_guidance_moved_out_of_the_overview_word_for_word() -> None:
+    """调整大纲那一句（作者 10-07）：10-26 为了给「读前文先看章索引」腾地方、守住总说明 1500 字，从「常见的几种做法」挪到后面那一段系统提示，
+    字一个没改。挪走的是位置，不是这句话：它还得在模型每一轮看到的系统提示里。"""
+    sentence = (
+        "调整大纲：propose_plan_node 的 indent、outdent、relocate 缩进、提级、换上级或换线，set_title、set_time 改标题、时间，"
+        "edit_body 改正文；节点对上正文用 propose_text_ref。"
+    )
+    prompts = _prompts()
+    assert sentence not in prompts[0]
+    assert sentence in "\n".join(prompts[1:])
