@@ -914,6 +914,31 @@ describe("锁", () => {
     confirm.mockRestore();
   });
 
+  it("删节拍（作者 10-25 章树里节拍那一行的 ×）：按下去不问、一笔没写出去，那一拍还在", async () => {
+    open();
+    // 先站到第 3 章：节拍只画在正在写的那一章底下。
+    const row = within(structure()).getByText("青绫纸").closest("button");
+    if (row === null) throw new Error("章名不在一颗按钮里");
+    fireEvent.click(row);
+    pick(renameItem);
+    await settleWrites();
+    expect(session().liveLocked).toBe(true);
+    vi.mocked(globalThis.fetch).mockClear();
+    const beatsOf = () => session().planWork.chapters.find((one) => one.id === "c3")?.beats.map((one) => one.id);
+    const before = beatsOf();
+
+    // `confirm` 桩成 `true`（理由同上一条删章）：闸在问之前，画着影子时连问都不该问。
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(within(structure()).getByRole("button", { name: "删除节拍「雨停」" }));
+    await settleWrites();
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+    expect(beatsOf()).toEqual(before);
+    expect(before).toContain("b4");
+    confirm.mockRestore();
+  });
+
   it("拖章：「·」不给抓手光标，按下拖动拖不起来，一笔没写出去", async () => {
     // 作者 09-30 的拖章「live mode / 冻结时不给拖」。拖不起来 = 没有跟手的那一行、没有插入线；闸在按下那一刻（`canDrag`）。
     open();

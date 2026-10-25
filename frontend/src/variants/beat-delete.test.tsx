@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
+import { planNodesAnchoredAtBeat } from "../model";
 import { SessionProvider, useSession, type Session } from "../session";
-import type { LockRef, Work } from "../types";
+import type { LockRef, PlanNode, TextRef, Work } from "../types";
 import { VariantA } from "./VariantA";
 
 /**
@@ -19,7 +20,8 @@ import { VariantA } from "./VariantA";
 
 type Call = { method: string; url: string };
 
-function stub(): Call[] {
+/** `holdSplit`：拆节拍那一趟（`POST /beats/{id}/split`）攥在桩手里不回——那一章在请求路上冻着（问「会话当场拒了」）。 */
+function stub(options: { holdSplit?: boolean } = {}): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
@@ -29,6 +31,7 @@ function stub(): Call[] {
       calls.push({ method, url });
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (options.holdSplit === true && method === "POST" && /\/beats\/[^/]+\/split$/.test(url)) return new Promise<Response>(() => {});
       const deleted = /\/beats\/([^/?]+)/.exec(url);
       if (method === "DELETE" && deleted !== null) return json({ revision: 2, deleted: [decodeURIComponent(deleted[1])] });
       if (url.endsWith("/agent/threads")) return json([]);
@@ -135,6 +138,51 @@ describe("章树里节拍那一行的 ×（作者 10-25）", () => {
     expect(deleteButton("雨停")).toBeNull();
     expect(deleteButton("未拆的信")).not.toBeNull();
     expect(deleteButton("南市火光")).not.toBeNull();
+  });
+
+  it("对应正文的终点落在这一拍（起点不在）也算；一个节点几处都落在这一拍只算一个——确认框里「2 条」", () => {
+    stub();
+    const ref = (id: string, from: string, to: string): TextRef => ({
+      id,
+      position: 0,
+      from: { chapterId: "c3", beatId: from },
+      to: { chapterId: "c3", beatId: to },
+      timePointId: null,
+    });
+    const node = (id: string, textRefs: TextRef[]): PlanNode => ({ ...work.nodes[0], id, title: id, textRefs });
+    // 南市火光（b6）：一个节点只有终点在它（起点在雨停），一个节点两处起点终点都在它。夹具里原来没有节点指着它。
+    const book: Work = {
+      ...work,
+      nodes: [...work.nodes, node("n-end", [ref("r-end", "b4", "b6")]), node("n-both", [ref("r-both-1", "b6", "b6"), ref("r-both-2", "b6", "b6")])],
+    };
+    expect(planNodesAnchoredAtBeat(work, "b6")).toEqual([]);
+    expect(planNodesAnchoredAtBeat(book, "b6").map((one) => one.id)).toEqual(["n-end", "n-both"]);
+    open(book);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(deleteButton("南市火光")!);
+    expect(confirm.mock.calls[0][0]).toBe(
+      ["删除节拍「南市火光」？", "", "这一段正文不会删，只是不再分成这一拍。", "2 条计划安排的对应正文指着它，删掉以后会找不到这一拍。"].join("\n"),
+    );
+  });
+
+  it("会话当场拒了（这一章正在拆节拍、冻着）：写入失败那条横条说「节拍「X」没有删：<为什么>」，一笔不发、那一拍还在、不给「重试保存」", async () => {
+    const calls = stub({ holdSplit: true });
+    const session = open();
+    // 拆雨停那一趟在路上：第 3 章冻着。
+    act(() => {
+      session().splitBeat("b4", { newBeatId: "b4-tail", offset: 10, newTitle: "雨停（后）" }, () => {});
+    });
+    expect(session().frozenChapters.c3).toBeDefined();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(deleteButton("未拆的信")!);
+
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent("节拍「未拆的信」没有删：这一章里正在拆节拍");
+    expect(session().writeError).toBe("节拍「未拆的信」没有删：这一章里正在拆节拍");
+    expect(within(banner).queryByRole("button", { name: "重试保存" })).toBeNull();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(deletes(calls)).toEqual([]);
+    expect(c3Beats(session)).toContain("b5");
   });
 
   it("锁着的那一拍照样能删：× 不灰、问过就删（锁只管 AI）", async () => {
