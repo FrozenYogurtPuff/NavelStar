@@ -45,6 +45,16 @@ const STATUS = {
     detail: "error=ModelHTTPError status=401 at=backend/organizer.py:456 _ask detail=invalid api key …",
     at: "2026-10-25T17:28:55+00:00",
   },
+  // 第 2b 步（be）加的两格：形状照 be 2b 报告里那份真回包，值照这本书推（第 1 章记了、名册改过，账停在它那里；四章不分卷，地图一段）。
+  threads: {
+    through: { chapterNumber: 1, chapterId: "01JCH000000000000000000001", title: "入司" },
+    stoppedAt: { chapterNumber: 2, chapterId: "01JCH000000000000000000002", title: "名册", reason: "index_not_ready" },
+    open: 1,
+    resolved: 0,
+    progress: "账记到第 1 章",
+    lastError: null,
+  },
+  map: { done: 0, stale: 0, pending: 1, total: 1, progress: "地图做了 0 / 1 段" },
 };
 
 /** `GET /organizer/chapters?from=1&to=4`：已索引 / 过期 / 待索引（带一次错）/ 空章各一章。 */
@@ -170,6 +180,21 @@ describe("进度（`GET /organizer/status` 和三条动作的回包）", () => {
     expect(parseOrganizerStatus(fresh)).toEqual(fresh);
   });
 
+  it("账记完了（`stoppedAt` 是 `null`）、上一回记账出过错的那一份也认", () => {
+    const done = {
+      ...STATUS,
+      threads: {
+        through: { chapterNumber: 3, chapterId: "01JCH000000000000000000003", title: "青绫纸" },
+        stoppedAt: null,
+        open: 2,
+        resolved: 1,
+        progress: "账记到第 3 章",
+        lastError: { code: "provider_unavailable", detail: "error=ModelHTTPError status=503 at=…", at: "2026-10-26T01:00:00+00:00", attempts: 1 },
+      },
+    };
+    expect(parseOrganizerStatus(done)).toEqual(done);
+  });
+
   it.each(Object.keys(STATUS))("缺了「%s」整份拒绝（`null` 的那几格也一样：缺了不猜成 `null`）", (key) => {
     expect(parseOrganizerStatus(without(STATUS, key))).toBeNull();
   });
@@ -185,6 +210,12 @@ describe("进度（`GET /organizer/status` 和三条动作的回包）", () => {
     ["最近一次错误缺原文", { lastError: { ...STATUS.lastError, detail: undefined } }],
     ["退避秒数是负的", { retryInSeconds: -3 }],
     ["modelStatus.usable 不是布尔", { modelStatus: { usable: 1, reason: null } }],
+    ["账停下的原因认不得", { threads: { ...STATUS.threads, stoppedAt: { ...STATUS.threads.stoppedAt, reason: "skipped" } } }],
+    ["账记到的那一章缺章号", { threads: { ...STATUS.threads, through: { chapterId: "01JCH000000000000000000001", title: "入司" } } }],
+    ["账那一句是空的", { threads: { ...STATUS.threads, progress: "" } }],
+    ["账上一回出的错缺次数", { threads: { ...STATUS.threads, lastError: { code: "bad_output", detail: "x", at: null } } }],
+    ["地图段数是负的", { map: { ...STATUS.map, done: -1 } }],
+    ["地图缺共几段", { map: { done: 0, stale: 0, pending: 1, progress: "地图做了 0 / 1 段" } }],
   ])("%s：整份拒绝", (_name, change) => {
     expect(parseOrganizerStatus({ ...STATUS, ...change })).toBeNull();
   });

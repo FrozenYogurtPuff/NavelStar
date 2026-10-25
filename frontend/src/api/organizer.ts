@@ -79,8 +79,53 @@ function parseLastError(value: unknown): OrganizerStatus["lastError"] | undefine
   return { chapterId: held.chapterId, title: held.title, code: held.code, message: held.message, detail: held.detail, at: held.at };
 }
 
+/** 账说到的一章（第 2b 步）：书序第几章、章 id、章名。`null` 的那几格由调用方先放行。 */
+function parseLedgerChapter(value: unknown): { chapterNumber: number; chapterId: string; title: string } | null {
+  const held = record(value);
+  if (held === null || !isOrdinal(held.chapterNumber) || typeof held.chapterId !== "string" || typeof held.title !== "string") return null;
+  return { chapterNumber: held.chapterNumber, chapterId: held.chapterId, title: held.title };
+}
+
+const LEDGER_STOP_REASONS = ["index_not_ready", "not_recorded", "changed", "failed"] as const;
+
 /**
- * `GET /organizer/status`（和三条动作的回包）。**十八个键一个都不许缺**，畸形就整份拒绝。
+ * `threads` 那一格（第 2b 步，be：`backend/open_threads.py` 的 `status_block`）：账记到第几章、停在哪一章和为什么、开着 / 回收了几件、
+ * 上一回记账出的错。「账记到第 N 章」那一句（`progress`）是后端拼的，原样上屏。畸形 → `undefined`。
+ */
+function parseThreadsStatus(value: unknown): OrganizerStatus["threads"] | undefined {
+  const held = record(value);
+  if (held === null || !isCount(held.open) || !isCount(held.resolved)) return undefined;
+  if (typeof held.progress !== "string" || held.progress === "") return undefined;
+  const through = held.through === null ? null : parseLedgerChapter(held.through);
+  if (through === null && held.through !== null) return undefined;
+  let stoppedAt: OrganizerStatus["threads"]["stoppedAt"] = null;
+  if (held.stoppedAt !== null) {
+    const chapter = parseLedgerChapter(held.stoppedAt);
+    const reason = LEDGER_STOP_REASONS.find((one) => one === record(held.stoppedAt)?.reason);
+    if (chapter === null || reason === undefined) return undefined;
+    stoppedAt = { ...chapter, reason };
+  }
+  let lastError: OrganizerStatus["threads"]["lastError"] = null;
+  if (held.lastError !== null) {
+    const error = record(held.lastError);
+    if (error === null || typeof error.code !== "string" || typeof error.detail !== "string" || !nullableString(error.at) || !isCount(error.attempts)) {
+      return undefined;
+    }
+    lastError = { code: error.code, detail: error.detail, at: error.at, attempts: error.attempts };
+  }
+  return { through, stoppedAt, open: held.open, resolved: held.resolved, progress: held.progress, lastError };
+}
+
+/** `map` 那一格（第 2b 步，be：`backend/book_map.py` 的 `status_block`）：段数按已做 / 过期 / 还没做、共几段，「地图做了 d / t 段」原样上屏。 */
+function parseMapStatus(value: unknown): OrganizerStatus["map"] | undefined {
+  const held = record(value);
+  if (held === null || !isCount(held.done) || !isCount(held.stale) || !isCount(held.pending) || !isCount(held.total)) return undefined;
+  if (typeof held.progress !== "string" || held.progress === "") return undefined;
+  return { done: held.done, stale: held.stale, pending: held.pending, total: held.total, progress: held.progress };
+}
+
+/**
+ * `GET /organizer/status`（和三条动作的回包）。**十八个键一个都不许缺**，畸形就整份拒绝。第 2b 步（be）又加了 `threads`、`map` 两格，同样不许缺。
  *
  * 最要紧的是那几个数：凑成 0 的话，「待索引 0 章、失败 0 章」在屏幕上就是「全做完了」，而后端其实没说；`progress` 那一句是后端拼的
  * （「已索引 N / M 章」，M 不算空章），这一侧不拿 `done` 和 `chapters` 自己再拼一句——两种拼法一旦各自漂，同一屏上就是两个数。
@@ -102,6 +147,10 @@ export function parseOrganizerStatus(payload: unknown): OrganizerStatus | null {
   if (current === undefined) return null;
   const lastError = parseLastError(held.lastError);
   if (lastError === undefined) return null;
+  const threads = parseThreadsStatus(held.threads);
+  if (threads === undefined) return null;
+  const map = parseMapStatus(held.map);
+  if (map === undefined) return null;
   return {
     modelConfigured: held.modelConfigured,
     modelStatus,
@@ -120,6 +169,8 @@ export function parseOrganizerStatus(payload: unknown): OrganizerStatus | null {
     current,
     pendingChars: held.pendingChars as number,
     lastError,
+    threads,
+    map,
   };
 }
 

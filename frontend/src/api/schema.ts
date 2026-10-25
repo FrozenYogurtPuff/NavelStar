@@ -499,6 +499,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organizer/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Organizer Threads */
+        get: operations["get_organizer_threads_organizer_threads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizer/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Organizer Map */
+        get: operations["get_organizer_map_organizer_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizer/pause": {
         parameters: {
             query?: never;
@@ -2682,6 +2716,30 @@ export interface components {
             /** End */
             end: number;
         };
+        /**
+         * BookMap
+         * @description `GET /organizer/map`：各段按书序；整份（每段一行「第 a–b 章 · 卷名：摘要」）不超过 `maxChars` 字，`omitted` 是放不下省掉的段数。
+         */
+        BookMap: {
+            /** Segments */
+            segments: components["schemas"]["MapSegment"][];
+            /** Done */
+            done: number;
+            /** Stale */
+            stale: number;
+            /** Pending */
+            pending: number;
+            /** Total */
+            total: number;
+            /** Omitted */
+            omitted: number;
+            /** Totalchars */
+            totalChars: number;
+            /** Maxchars */
+            maxChars: number;
+            /** Progress */
+            progress: string;
+        };
         /** CandidateVersion */
         CandidateVersion: {
             /** Id */
@@ -3827,6 +3885,100 @@ export interface components {
             paragraphNo: number;
         };
         /**
+         * LedgerChapter
+         * @description 未回收事项账（第 2b 步，`open_threads.py`）说到的一章：书序第几章（1 起，空章也算号）。
+         */
+        LedgerChapter: {
+            /** Chapternumber */
+            chapterNumber: number;
+            /** Chapterid */
+            chapterId: string;
+            /** Title */
+            title: string;
+        };
+        /** LedgerError */
+        LedgerError: {
+            /** Code */
+            code: string;
+            /** Detail */
+            detail: string;
+            /** At */
+            at: string | null;
+            /** Attempts */
+            attempts: number;
+        };
+        /** LedgerPlace */
+        LedgerPlace: {
+            /** Chapternumber */
+            chapterNumber: number;
+            /** Chapterid */
+            chapterId: string;
+            /** Title */
+            title: string;
+            /** Paragraphno */
+            paragraphNo: number;
+        };
+        /**
+         * LedgerStoppedAt
+         * @description 账停在这一章：`index_not_ready` 这一章的索引还没做好或过期 / `not_recorded` 还没记到 / `changed` 这一章的索引变了、等重记 /
+         *     `failed` 记这一章连错满三次。
+         */
+        LedgerStoppedAt: {
+            /** Chapternumber */
+            chapterNumber: number;
+            /** Chapterid */
+            chapterId: string;
+            /** Title */
+            title: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "index_not_ready" | "not_recorded" | "changed" | "failed";
+        };
+        /** LedgerThread */
+        LedgerThread: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "resolved";
+            opened: components["schemas"]["LedgerPlace"];
+            resolved: components["schemas"]["LedgerPlace"] | null;
+        };
+        /**
+         * LedgerThreadList
+         * @description `GET /organizer/threads`：账到第 `asOf` 章为止（含；不超过账记到的那一章）的一页事，按埋下的先后。
+         */
+        LedgerThreadList: {
+            recordedThrough: components["schemas"]["LedgerChapter"] | null;
+            stoppedAt: components["schemas"]["LedgerStoppedAt"] | null;
+            /** Progress */
+            progress: string;
+            asOf: components["schemas"]["LedgerChapter"] | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "resolved" | "all";
+            /** Opencount */
+            openCount: number;
+            /** Resolvedcount */
+            resolvedCount: number;
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
+            /** Threads */
+            threads: components["schemas"]["LedgerThread"][];
+        };
+        /**
          * LockRef
          * @description 一把显式锁（作者 10-21「锁定」，`backend/locks.py`）：锁的是哪一种、哪一个。
          */
@@ -3896,6 +4048,49 @@ export interface components {
             overrides?: {
                 [key: string]: "volume" | "chapter" | "prose";
             };
+        };
+        /**
+         * MapSegment
+         * @description 全书地图的一段（第 2b 步，`book_map.py`）：一卷，或者十章一段。`summary` 截过的标 `cut`；还没做的是 `null`。
+         */
+        MapSegment: {
+            /** Id */
+            id: string;
+            /** Number */
+            number: number;
+            /** Volumeid */
+            volumeId: string | null;
+            /** Volumetitle */
+            volumeTitle: string | null;
+            /** Fromchapter */
+            fromChapter: number;
+            /** Tochapter */
+            toChapter: number;
+            /** Chaptercount */
+            chapterCount: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "done" | "stale" | "pending";
+            /** Summary */
+            summary: string | null;
+            /** Cut */
+            cut: boolean;
+            /** Builtat */
+            builtAt: string | null;
+            error: components["schemas"]["MapSegmentError"] | null;
+        };
+        /** MapSegmentError */
+        MapSegmentError: {
+            /** Code */
+            code: string;
+            /** Detail */
+            detail: string;
+            /** At */
+            at: string | null;
+            /** Attempts */
+            attempts: number;
         };
         /** MaskedApiKey */
         MaskedApiKey: {
@@ -4253,6 +4448,19 @@ export interface components {
             /** At */
             at: string | null;
         };
+        /** OrganizerMapStatus */
+        OrganizerMapStatus: {
+            /** Done */
+            done: number;
+            /** Stale */
+            stale: number;
+            /** Pending */
+            pending: number;
+            /** Total */
+            total: number;
+            /** Progress */
+            progress: string;
+        };
         /** OrganizerName */
         OrganizerName: {
             /** Name */
@@ -4307,6 +4515,8 @@ export interface components {
             /** Pendingchars */
             pendingChars: number;
             lastError: components["schemas"]["OrganizerLastError"] | null;
+            threads: components["schemas"]["OrganizerThreadsStatus"];
+            map: components["schemas"]["OrganizerMapStatus"];
         };
         /** OrganizerThread */
         OrganizerThread: {
@@ -4314,6 +4524,18 @@ export interface components {
             text: string;
             /** Paragraph */
             paragraph: number;
+        };
+        /** OrganizerThreadsStatus */
+        OrganizerThreadsStatus: {
+            through: components["schemas"]["LedgerChapter"] | null;
+            stoppedAt: components["schemas"]["LedgerStoppedAt"] | null;
+            /** Open */
+            open: number;
+            /** Resolved */
+            resolved: number;
+            /** Progress */
+            progress: string;
+            lastError: components["schemas"]["LedgerError"] | null;
         };
         /** PackageDetail */
         PackageDetail: {
@@ -6360,6 +6582,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndexedNameDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_organizer_threads_organizer_threads_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+                status?: "open" | "resolved" | "all";
+                before?: number | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerThreadList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_organizer_map_organizer_map_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookMap"];
                 };
             };
             /** @description Validation Error */

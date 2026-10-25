@@ -26,6 +26,9 @@ import type { AddressInfo } from "node:net";
  * `summary`）：照交过来的那一章（「章标题：…」和一行一段的「【N】…」）回一份确定的摘要、关键事件、出场名字、埋下 / 回收（`organizerDigest`，
  * `organize(fn)` 换成用例自己的）。不进 `seen` / `standInSeen`，记在 `organizerSeen`；`holdOrganizer()` 让之后到的那一次停在闸上、
  * `releaseOrganizer()` 放——拿来做「正在索引第几章」。
+ * 索引闲下来以后那几次（第 2a / 2b 步，be）：并叫法（`name_index`，参数是 `groups`）回「一组都不并」，段摘要（`book_map`，参数只有 `summary`）
+ * 回一句固定的段摘要，记账（`open_threads`，参数是 `opened` / `resolved`）回「这一章什么都不记」。都记在 `indexSideSeen`，不进 `organizerSeen`
+ * （那是「索引一章」那几次）、不进 `standInSeen`。不认它们的话会落进替身那一支、回成格式不对：索引那一个照 1a 的规矩退避，下一章就晚 30 秒起。
  */
 export type ChatSeen = {
   model: string;
@@ -71,6 +74,9 @@ export type OrganizerDigest = {
 
 /** 索引那一次请求：几时到的、哪一章（交过来的原样）、用的哪个模型、思考深度带没带。 */
 export type OrganizerSeen = { at: number; model: string; effort: string | null; chapter: OrganizerChapterInput };
+
+/** 索引闲下来以后那几次：并叫法 / 段摘要 / 记账。 */
+export type IndexSideSeen = { at: number; kind: "names" | "segment" | "ledger" };
 
 /**
  * 缺省的那一份：摘要是「「章名」的摘要：第一段」，关键事件是开头两段和最后一段，名字是「沈砚」（人物）和「巡夜司」（地点），第一段埋下一件、
@@ -133,6 +139,8 @@ export type FakeChatProvider = {
   releaseStandIn(): void;
   /** 索引那几次请求，按到达先后。 */
   readonly organizerSeen: OrganizerSeen[];
+  /** 并叫法、段摘要、记账那几次，按到达先后。 */
+  readonly indexSideSeen: IndexSideSeen[];
   /** 索引那一次交回什么（缺省 `organizerDigest`）。 */
   organize(fn: (chapter: OrganizerChapterInput) => OrganizerDigest): void;
   /** 之后到的索引那一次先停在闸上（后端那一头就停在「正在索引这一章」）。 */
@@ -222,6 +230,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let standIns: StandInAnswer[] = [];
   let holdingStandIn = false;
   const organizerSeen: OrganizerSeen[] = [];
+  const indexSideSeen: IndexSideSeen[] = [];
   let organizing: (chapter: OrganizerChapterInput) => OrganizerDigest = organizerDigest;
   let holdingOrganizer = false;
   const organizerWaiting: (() => void)[] = [];
@@ -272,6 +281,23 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       }
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(standInCompletion(name, args));
+      return;
+    }
+    // 索引闲下来以后那几次（抬头那一段）：认 `final_result` 的参数。排在替身那一支前面。
+    const side =
+      outputSchema === undefined
+        ? null
+        : "groups" in outputSchema
+          ? ({ kind: "names", args: { groups: [] } } as const)
+          : "summary" in outputSchema && !("key_events" in outputSchema)
+            ? ({ kind: "segment", args: { summary: "这一段的段摘要。" } } as const)
+            : "opened" in outputSchema && "resolved" in outputSchema && !("summary" in outputSchema)
+              ? ({ kind: "ledger", args: { opened: [], resolved: [] } } as const)
+              : null;
+    if (tools.length === 1 && tools[0] === "final_result" && side !== null) {
+      indexSideSeen.push({ at: Date.now(), kind: side.kind });
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(standInCompletion(served ?? body.model, side.args));
       return;
     }
     // 替身那一次（自动模式）：手上只有 `final_result`，不流式。排在别的回法前面——它也「带着工具」。
@@ -417,6 +443,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       for (const done of standInWaiting.splice(0)) done();
     },
     organizerSeen,
+    indexSideSeen,
     organize: (fn) => {
       organizing = fn;
     },
