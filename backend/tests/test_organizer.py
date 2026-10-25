@@ -283,6 +283,9 @@ def test_changing_a_chapter_back_to_its_organized_text_does_not_redo_it(book: Pa
     status = organizer_status(book, worker)
     assert (status["done"], status["stale"]) == (2, 1)
     save_chapter_text(str(book), "k3", TEXTS["k3"])
+    # 先让它看见「又变了」（改回去本身也是一次变化，防抖从这一刻重新算），再等满防抖：这时还不重做，靠的才是哈希对得上，
+    # 不是防抖还没到（「比的是开书以来变没变过、不比记录的哈希」那种写法，原来这一条拦不住）。
+    assert not _step(worker)
     clock.advance(organizer.DEBOUNCE_SECONDS + 1)
     assert _drain(worker, clock) == 0
     assert len(model.prompts) == 3
@@ -445,6 +448,8 @@ def test_restoring_history_keeps_the_organizer_results(book: Path, tidy) -> None
     assert not (derived / "index.sqlite3").exists() and not (derived / "cache").exists()
     assert organizer_store.path_of(book).is_file()
     assert set(_digests(book)) == {"k1", "k2", "k3"}
+    # 同上：先看见第二章（还原成了原文）又变了，再等满防抖。
+    assert not _step(worker)
     clock.advance(organizer.DEBOUNCE_SECONDS + 1)
     assert _drain(worker, clock) == 0
     assert _drain(Organizer(book, clock=clock), clock) == 0
