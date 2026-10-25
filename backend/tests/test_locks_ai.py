@@ -49,6 +49,8 @@ READ_ONLY = {
     "read_skill", "check_draft", "find_style_examples",
     # 读索引（第 1b 步，作者 10-26）：锁着的章照样给、标「定版，只读」。
     "read_chapter_index",
+    # 查名字（第 2a 步）：只读名字表，不改书。
+    "lookup_name",
 }
 # 记提议，但动的东西不在能锁的那几种里（单子：写作守则、笔记这一单不锁；书名也不在）。
 NOT_LOCKABLE = {"propose_writing_rule", "propose_note", "propose_work_title"}

@@ -31,6 +31,9 @@
 - 连着 `HALT_AFTER_FAILED_CHAPTERS`（2）章都错满三次：也停下，同上。所以服务商一直不行时，一共最多白问 6 次，不会自己无限重试。
 停下、退避只记在内存里（重开程序就重新试一轮）；暂停是作者点的，按书记在派生库里。
 
+**名字索引**（第 2a 步，`name_index.py`）：每一步先补名字的出现位置（不花额度）；没归过的名字攒够一批、或者这一章也没有要索引的了，这一步拿去问
+索引模型并叫法，不索引章。并叫法出错同索引一章的规矩（退避、密钥被拒当场停），同一整串连错三次不再问它，等有新名字。
+
 **生命周期**：`OrganizerSupervisor` 挂在 `app.state.organizer` 上，跟着 lifespan 起停：每 `SUPERVISE_SECONDS` 看一眼开着的是哪本书
 （`app.state.default_package`），开书起一个后台任务、换书 / 关书停掉旧的换新的、关程序全停。不在模块里存「开着的那本」（规范：开着的书是运行时状态）。
 """
@@ -304,6 +307,18 @@ def error_code(error: BaseException) -> str:
     return UNKNOWN
 
 
+def _prompt_secrets(secrets: tuple[str, ...]) -> tuple[str, ...]:
+    """打码要换掉的字：密钥，加上交给模型的那一份（整份，再一行一行——错误文字里引的多半是重排过的一段，整份对不上，一行一行对得上）。"""
+    lines = tuple(line for secret in secrets[1:] for line in secret.splitlines() if len(line.strip()) >= 4)
+    return (*secrets, *lines)
+
+
+def _without_detail(detail: str) -> str:
+    """记日志的那一行只到 `at=` 为止（类型、状态码、出在哪），不带 `detail=` 后面那段错误文字：那段可能引着交给模型的正文、名字，
+    日志里不许有书里的字（`logging-guidelines.md`：只记理由码，不记内容）。打过码的整行存进派生库，界面上作者自己看得到。"""
+    return detail.split(" detail=", 1)[0]
+
+
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -394,6 +409,10 @@ class Organizer:
         self._observe(book, now)
         digests = await asyncio.to_thread(organizer_store.read_digests, self.package)
         queue = self._queue(book, digests, now)
+        # 名字索引（第 2a 步，`name_index`）：每一步先补出现位置（不花额度）；没归过的名字攒够一批、或者这一章也没有要索引的了，这一步拿去问
+        # 索引模型并叫法，不索引章。
+        if await self._names_step(selection, key, digests, idle=not queue):
+            return True
         if not queue:
             return False
         try:
@@ -438,16 +457,20 @@ class Organizer:
         far = [chapter for index, chapter in waiting if not focus - FOCUS_BEFORE <= index <= focus + FOCUS_AFTER]
         return near + far
 
-    async def _ask(self, selection: Selection, key: tuple[str, ...], prompt: str) -> ChapterDigestOutput:
-        from pydantic_ai import Agent, ModelRetry
-
-        provider, model_name, effort = selection
+    def _model_for(self, selection: Selection, key: tuple[str, ...]) -> Any:
+        provider, model_name, _ = selection
         if self._model_key != key:
             self._model = _settings.build_model(provider, model_name)
             self._model_key = key
         if self._model is None:
             raise OrganizerModelMissing("organizer profile has no base url")
-        tidy = Agent(self._model, output_type=ChapterDigestOutput, instructions=instructions(), retries=0)
+        return self._model
+
+    async def _ask(self, selection: Selection, key: tuple[str, ...], prompt: str) -> ChapterDigestOutput:
+        from pydantic_ai import Agent, ModelRetry
+
+        effort = selection[2]
+        tidy = Agent(self._model_for(selection, key), output_type=ChapterDigestOutput, instructions=instructions(), retries=0)
 
         @tidy.output_validator
         def has_summary(output: ChapterDigestOutput) -> ChapterDigestOutput:
@@ -493,14 +516,14 @@ class Organizer:
         from .agent import describe_run_error
 
         code = error_code(error)
-        detail = describe_run_error(error, secrets)
+        detail = describe_run_error(error, _prompt_secrets(secrets))
         attempts = None
         if self._is_current():
             attempts = await asyncio.to_thread(
                 organizer_store.save_failure, self.package, chapter.id, text_hash=chapter.hash, code=code,
                 detail=detail, at=_now_iso(), at_epoch=at_epoch,
             )
-        _LOG.warning("organizer: chapter=%s failed code=%s attempts=%s %s", chapter.id, code, attempts, detail)
+        _LOG.warning("organizer: chapter=%s failed code=%s attempts=%s %s", chapter.id, code, attempts, _without_detail(detail))
         if code in HALTING:
             self._block(code, f"{ERROR_SENTENCES[code]}索引先停下了，{RESUME_HINT}", key)
             return
@@ -511,6 +534,61 @@ class Organizer:
             self._failed_chapters_in_a_row += 1
             if self._failed_chapters_in_a_row >= HALT_AFTER_FAILED_CHAPTERS:
                 self._block(HALTED, HALTED_MESSAGE, key)
+
+
+    async def _names_step(self, selection: Selection, key: tuple[str, ...], digests: dict[str, Digest], *, idle: bool) -> bool:
+        """名字索引那一步（`name_index` 模块说明）：补出现位置；该归一批了就问一次索引模型，问了（不管成没成）回 `True`。"""
+        from pydantic_ai import Agent
+
+        from . import name_index
+
+        snapshot = await asyncio.to_thread(name_index.update, self.package)
+        failure = await asyncio.to_thread(organizer_store.name_group_failure, self.package)
+        plan = name_index.next_batch(snapshot, idle=idle, failure=failure)
+        if plan is None:
+            return False
+        batch, batch_key = plan
+        provider, model_name, effort = selection
+        prompt = name_index.grouping_prompt(snapshot, digests, batch)
+        started = time.monotonic()
+        try:
+            grouper = Agent(self._model_for(selection, key), output_type=name_index.NameGroupingOutput,
+                            instructions=name_index.instructions(), retries=0)
+            output = (await grouper.run(prompt, model_settings=model_settings(effort))).output
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - 同索引一章：记下、照规矩退避 / 停下，不往外抛
+            await self._names_failed(error, key, batch_key, (str(provider.get("apiKey") or ""), prompt))
+            return True
+        if not self._is_current():
+            return True
+        decisions = name_index.decide(snapshot, batch, output)
+        await asyncio.to_thread(organizer_store.save_grouping, self.package, decisions,
+                                model=f"{provider.get('id')}:{model_name}", at=_now_iso())
+        self._backoff_until = None
+        self._failures_in_a_row = 0
+        merged = sum(1 for name, (canonical, _) in decisions.items() if canonical != name)
+        _LOG.info("organizer: names grouped batch=%s merged=%s input_chars=%s seconds=%.1f",
+                  len(batch), merged, len(prompt), time.monotonic() - started)
+        return True
+
+    async def _names_failed(self, error: Exception, key: tuple[str, ...], batch_key: str, secrets: tuple[str, ...]) -> None:
+        """并叫法那一次没成：同一章的规矩（`_failed`）——记下、退避；密钥被拒这一类当场停；同一整串连错三次就不再问它（`next_batch`）。"""
+        from .agent import describe_run_error
+
+        code = error_code(error)
+        detail = describe_run_error(error, _prompt_secrets(secrets))
+        attempts = None
+        if self._is_current():
+            attempts = await asyncio.to_thread(organizer_store.save_name_group_failure, self.package, batch=batch_key,
+                                               code=code, detail=detail, at=_now_iso())
+        _LOG.warning("organizer: names grouping failed code=%s attempts=%s %s", code, attempts, _without_detail(detail))
+        if code in HALTING:
+            self._block(code, f"{ERROR_SENTENCES[code]}索引先停下了，{RESUME_HINT}", key)
+            return
+        self._failures_in_a_row += 1
+        self._backoff_until = self._clock() + min(BACKOFF_FIRST_SECONDS * 2 ** (self._failures_in_a_row - 1),
+                                                   BACKOFF_MAX_SECONDS)
 
 
 class OrganizerSupervisor:

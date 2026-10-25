@@ -181,6 +181,8 @@ READ_BUDGET_TOOLS: frozenset[str] = frozenset({
     "find_style_examples",
     # 读索引（第 1b 步，作者 10-26）。
     "read_chapter_index",
+    # 查名字（第 2a 步，作者 10-26）。
+    "lookup_name",
 })
 
 # 全局锁定（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」；最早是转来的使用意见第 6 条「审稿模式：这一轮
@@ -488,6 +490,7 @@ def _register_tools(target: Any) -> None:
     target.tool(read_timeline_tool, name="read_timeline", metadata=GLOBAL_LOCK_OK)
     target.tool(read_chapter_tool, name="read_chapter", metadata=GLOBAL_LOCK_OK)
     target.tool(read_chapter_index_tool, name="read_chapter_index", metadata=GLOBAL_LOCK_OK)
+    target.tool(lookup_name_tool, name="lookup_name", metadata=GLOBAL_LOCK_OK)
     target.tool(read_card_tool, name="read_card", metadata=GLOBAL_LOCK_OK)
     target.tool(read_plan_node_tool, name="read_plan_node", metadata=GLOBAL_LOCK_OK)
     target.tool(read_material_tool, name="read_material", metadata=GLOBAL_LOCK_OK)
@@ -918,6 +921,19 @@ async def read_chapter_tool(
         summary = summary_reader(ctx.deps.package)(chapter) if chapter is not None else None
         result = {**result, "chapter_summary": summary if summary is not None else NO_SUMMARY}
     return ctx.deps.call("read_chapter", args, result)
+
+
+def lookup_name_tool(
+    ctx: RunContext[AgentDeps],
+    name: Annotated[str, Field(description="要查的名字或叫法（人名、地名、物件名……），照书里的写法；设定卡的卡名、别名都认。")],
+) -> dict[str, Any]:
+    """查一个名字（第 2a 步的名字索引）：它归在哪个「谁」下面（规范名、全部叫法、人物 / 地点 / 物品 / 其他、有没有设定卡），首次和最近一次出现在哪章第几段、一共出现在几段，最多给 30 处出现（每处带章、paragraph_no（1 起，同 propose_text_change）、read_from / read_to 和那一段的开头）。查不到会给几个字面相近的名字。名字表是派生的：设定卡的名字和别名照卡，别的叫法是索引模型猜着并的，可能并错；出现位置按字面找，一个字的叫法不算、两个字的可能误命中。要下定论、要引用，按 read_from / read_to 用 read_chapter 读原文。回包里说这个名字出现了很多次还没有设定卡时，可以提议作者建卡（propose_card），作者采纳才进书。"""
+    from .name_index import lookup, view
+
+    args = {"name": name}
+    if not isinstance(name, str) or not name.strip():
+        return ctx.deps.call("lookup_name", args, {"error": "invalid_target", "message": "要给一个名字"})
+    return ctx.deps.call("lookup_name", args, lookup(view(ctx.deps.package), name))
 
 
 def read_chapter_index_tool(

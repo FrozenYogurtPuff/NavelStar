@@ -190,6 +190,7 @@ const SHAPED: Record<string, "auto" | (() => Record<string, unknown>[])> = {
   read_timeline: "auto",
   read_chapter: "auto",
   read_chapter_index: "auto",
+  lookup_name: "auto",
   read_card: "auto",
   read_plan_node: "auto",
   read_material: "auto",

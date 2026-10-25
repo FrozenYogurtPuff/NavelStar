@@ -728,6 +728,43 @@ class OrganizerChapter(ResponseModel):
     error: OrganizerChapterError | None
 
 
+# 名字索引（第 2a 步，`name_index.py`）：名字表和一个「谁」的出现位置。界面（2d）照这两个做。
+class IndexedNamePlace(ResponseModel):
+    chapter_number: int
+    chapter_id: str
+    title: str
+    paragraph_no: int
+
+
+class IndexedName(ResponseModel):
+    id: str
+    canonical: str
+    aliases: list[str]
+    kind: Literal["人物", "地点", "物品", "其他"]
+    card_id: str | None
+    count: int
+    chapter_count: int
+    first: IndexedNamePlace | None
+    last: IndexedNamePlace | None
+
+
+class IndexedNameList(ResponseModel):
+    total: int
+    offset: int
+    limit: int
+    names: list[IndexedName]
+
+
+class IndexedNameOccurrence(IndexedNamePlace):
+    excerpt: str
+
+
+class IndexedNameDetail(IndexedName):
+    offset: int
+    limit: int
+    occurrences: list[IndexedNameOccurrence]
+
+
 class OrganizerChapters(ResponseModel):
     total: int
     first: int

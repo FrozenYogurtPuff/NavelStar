@@ -381,6 +381,11 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/organizer/pause"): ("OrganizerStatus", ORGANIZER_STATUS_KEYS),
         ("post", "/organizer/resume"): ("OrganizerStatus", ORGANIZER_STATUS_KEYS),
         ("post", "/organizer/rebuild"): ("OrganizerStatus", ORGANIZER_STATUS_KEYS),
+        # 名字索引（第 2a 步，作者 10-26）：名字表、一个「谁」的出现位置。
+        ("get", "/organizer/names"): ("IndexedNameList", {"total", "offset", "limit", "names"}),
+        ("get", "/organizer/names/{name_id}"): ("IndexedNameDetail", {
+            "id", "canonical", "aliases", "kind", "cardId", "count", "chapterCount", "first", "last", "offset", "limit", "occurrences",
+        }),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus",
                                                                # 索引模型（作者 10-26，单子 order-be-step1a-organizer）。
                                                                "organizerModel", "organizerReasoningEffort", "organizerModelStatus"}),

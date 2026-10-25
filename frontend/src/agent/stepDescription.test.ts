@@ -101,6 +101,33 @@ describe("每一步的描述 · 读到了什么", () => {
     );
   });
 
+  it("查名字（第 2a 步）：规范名（种类 · 有没有设定卡）、出现几段几章、叫法、一处一行、截住补一句、没卡的那一句；不印 id", () => {
+    const result = json({
+      found: true,
+      query: "沈大人",
+      name: { id: "name-0123456789ab", canonical: "沈砚", aliases: ["沈砚", "沈大人"], kind: "人物", has_card: false, card_id: null },
+      count: 12,
+      chapter_count: 5,
+      first: { number: 1, chapter_id: "01JCH000000000000000000001", title: "入司", paragraph_no: 2, read_from: 1, read_to: 2 },
+      last: { number: 9, chapter_id: "01JCH000000000000000000009", title: "对质", paragraph_no: 4, read_from: 3, read_to: 4 },
+      occurrences: [
+        { number: 1, chapter_id: "01JCH000000000000000000001", title: "入司", paragraph_no: 2, read_from: 1, read_to: 2, excerpt: "沈砚站在廊下。" },
+        { number: 2, chapter_id: "01JCH000000000000000000002", title: "名册", paragraph_no: 1, read_from: 0, read_to: 1, excerpt: "沈大人把名册合上。" },
+      ],
+      truncated: true,
+      usage_note: "说给模型听的那一段",
+      no_card_note: "这个名字出现了 12 次，还没有设定卡",
+    });
+    expect(stepDescription("lookup_name", result)).toBe(
+      "沈砚（人物 · 没有设定卡）：出现在 12 段（5 章）\n叫法：沈砚、沈大人\n入司 · 第 2 段：沈砚站在廊下。\n名册 · 第 1 段：沈大人把名册合上。\n……一共 12 段，这里列了前 2 段\n这个名字出现了 12 次，还没有设定卡",
+    );
+  });
+
+  it("查名字查不到：印后端那句话（带着字面相近的几个）", () => {
+    const missing = json({ found: false, query: "沈", message: "名字表里没有「沈」；字面相近的有：沈砚、沈青", similar: ["沈砚", "沈青"] });
+    expect(stepDescription("lookup_name", missing)).toBe("名字表里没有「沈」；字面相近的有：沈砚、沈青");
+  });
+
   it("读章索引章号不对：印后端那句话", () => {
     const bad = json({ error: "invalid_target", message: "这本书一共 6 章，from_chapter 最大是 6" });
     expect(stepDescription("read_chapter_index", bad)).toBe("这本书一共 6 章，from_chapter 最大是 6");

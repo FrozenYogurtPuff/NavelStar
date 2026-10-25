@@ -60,6 +60,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_chapter: "读取章节",
   // 读的是索引层（第 1b 步，作者 10-26：「整理模型改名叫索引模型」）：后台按章整理的摘要、事件段号、名字，给 AI 定位用。
   read_chapter_index: "读章索引",
+  // 查的是名字索引（第 2a 步，作者 10-26）：一个名字归在哪个「谁」下面、出现在哪章哪段。
+  lookup_name: "查名字",
   read_card: "读取设定卡",
   read_plan_node: "读取计划节点",
   read_material: "读取参考资料",

@@ -27,6 +27,9 @@
     "from_chapter",
     "to_chapter"
   ],
+  "lookup_name": [
+    "name"
+  ],
   "read_card": [
     "id",
     "at",

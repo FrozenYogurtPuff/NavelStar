@@ -312,6 +312,11 @@ function summaryOf(
     }
     case "read_chapter":
       return readChapterSummary(args, lookupChapterName);
+    // 查名字（第 2a 步，作者 10-26）：查的是哪个名字，原样印（名字本来就是作者书里的字，不是 id）。
+    case "lookup_name": {
+      const name = lookupNameOf(args);
+      return name === null ? null : `查了名字「${name}」`;
+    }
     // 读章索引（第 1b 步，作者 10-26）：书序第几章到第几章。
     case "read_chapter_index": {
       const range = chapterIndexRange(args);
@@ -888,6 +893,11 @@ function basisPartOf(
       const range = chapterIndexRange(args);
       return range === null ? null : { main: range, kind: CHAPTER_INDEX_KIND };
     }
+    // 查名字（第 2a 步）：「沈砚（名字）」——查的是名字索引里的那一个，点了跳到「过程」里那一步。
+    case "lookup_name": {
+      const name = lookupNameOf(args);
+      return name === null ? null : { main: name, kind: LOOKUP_NAME_KIND };
+    }
     /*
       读卡那一支（T7 R3 四合一）。「参考了」那一排列的是**这一轮读到手的东西**，而四种读法
       读的都是**同一张卡**——所以这里只报那张卡，类别照旧「设定卡」。
@@ -1177,6 +1187,13 @@ export function basisSources<
 const SKILL_KIND = "技能";
 /** 「参考了」里读章索引那一格的类别字（「第 1–30 章（章索引）」）。 */
 const CHAPTER_INDEX_KIND = "章索引";
+/** 「参考了」里查名字那一格的类别字（「沈砚（名字）」）。 */
+const LOOKUP_NAME_KIND = "名字";
+
+/** `lookup_name` 查的那个名字（去掉首尾空白）；空的、不是字串（参数坏了）→ `null`。 */
+function lookupNameOf(args: Record<string, unknown>): string | null {
+  return typeof args.name === "string" && args.name.trim() !== "" ? args.name.trim() : null;
+}
 
 /**
  * `read_chapter_index` 读的是哪一段：「第 3–8 章」，只给起点是「第 3 章起」（后端从起点往后读 30 章，`CHAPTER_INDEX_LIMIT`）。

@@ -216,6 +216,8 @@ from .response_models import (
     DeletionResponse,
     GlobalLockResponse,
     GlobalLockState,
+    IndexedNameDetail,
+    IndexedNameList,
     IndexRebuildResponse,
     IndexStatus,
     LockToggleResponse,
@@ -1882,6 +1884,31 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         from .organizer import organizer_chapters
         chosen = selected_package(package)
         return organizer_chapters(chosen, first, last, app.state.organizer.worker_for(chosen))
+
+    # 名字索引（第 2a 步，`name_index.py`）：名字表和一个「谁」的出现位置，只读。用之前先补扫变了的（`name_index.view`）。
+    @app.get("/organizer/names", response_model=None, responses={200: {"model": IndexedNameList}})
+    def get_organizer_names(
+        package: str | None = None,
+        kind: Literal["人物", "地点", "物品", "其他"] | None = None,
+        q: str | None = None,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> dict[str, Any]:
+        from .name_index import names_page, view
+        return names_page(view(selected_package(package)), kind, q, offset, limit)
+
+    @app.get("/organizer/names/{name_id}", response_model=None, responses={200: {"model": IndexedNameDetail}})
+    def get_organizer_name(
+        name_id: str,
+        package: str | None = None,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> dict[str, Any]:
+        from .name_index import name_detail, view
+        detail = name_detail(view(selected_package(package)), name_id, offset, limit)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="名字表里没有这个名字")
+        return detail
 
     @app.post("/organizer/pause", response_model=None, responses={200: {"model": OrganizerStatus}})
     def post_organizer_pause(package: str | None = None) -> dict[str, Any]:

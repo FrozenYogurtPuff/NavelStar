@@ -243,6 +243,36 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     ]);
   },
   /*
+    查名字（第 2a 步，作者 10-26）：一行「规范名（种类 · 有没有设定卡）：出现在 n 段（m 章）」，一行全部叫法，再一处一行「章名 · 第 p 段：那一段的开头」，
+    给不全补一句。查不到印后端那句话（里面带着字面相近的几个）。章 id、卡 id 不印。
+  */
+  lookup_name(result) {
+    if (str(result.error) !== null || result.found === false) return str(result.message);
+    const name = isObject(result.name) ? result.name : null;
+    if (name === null) return null;
+    const canonical = str(name.canonical);
+    if (canonical === null) return null;
+    const facts = [str(name.kind), name.has_card === true ? "有设定卡" : "没有设定卡"].filter((one): one is string => one !== null);
+    const count = typeof result.count === "number" ? result.count : null;
+    const chapters = typeof result.chapter_count === "number" ? result.chapter_count : null;
+    const head = `${canonical}（${facts.join(" · ")}）${count === null ? "" : `：出现在 ${count} 段${chapters === null ? "" : `（${chapters} 章）`}`}`;
+    const aliases = list(name.aliases).map(str).filter((one): one is string => one !== null);
+    const rows = list(result.occurrences).map((one) => {
+      if (!isObject(one)) return null;
+      const title = str(one.title);
+      const paragraph = typeof one.paragraph_no === "number" ? one.paragraph_no : null;
+      if (title === null || paragraph === null) return null;
+      return `${title} · 第 ${paragraph} 段：${str(one.excerpt) ?? ""}`;
+    });
+    return joined([
+      head,
+      aliases.length > 1 ? `叫法：${aliases.join("、")}` : null,
+      ...rows,
+      result.truncated === true && count !== null ? `……一共 ${count} 段，这里列了前 ${rows.length} 段` : null,
+      str(result.no_card_note),
+    ]);
+  },
+  /*
     读章索引（第 1b 步，作者 10-26）：先一行「第 a–b 章：已索引 n 章、过期 n 章……」（只列不是 0 的几种），再一章一行「章名（状态）：摘要」，
     没有索引的那几章只到状态为止。一次最多 30 章、被截住了补一句「……后面的这一次没读」。章 id 不印（同 `read_chapter`）。
     章号不对（`error`）只有一句 `message`，原样。

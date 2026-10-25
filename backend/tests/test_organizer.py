@@ -129,6 +129,15 @@ class _Clock:
         self.now += seconds
 
 
+@pytest.fixture(autouse=True)
+def no_name_grouping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """这一份测的是索引一章（1a）；第 2a 步起索引闲下来还会拿名字去问模型并叫法（`name_index`），那一路的判据在 `test_name_index.py`。
+    这里把它关掉（`next_batch` 总说「不用问」），不然下面这个只会回章索引的假模型会被问到并叫法、记错退避，数的调用次数也对不上。"""
+    from backend import name_index
+
+    monkeypatch.setattr(name_index, "next_batch", lambda *_args, **_kwargs: None)
+
+
 @pytest.fixture
 def tidy(monkeypatch: pytest.MonkeyPatch) -> tuple[_Tidy, list[tuple[str, str]]]:
     """`build_model` 换成假的索引模型；`builds` 记下整理器要的是哪一档、哪个模型。"""

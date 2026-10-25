@@ -2784,6 +2784,10 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       ],
       name: ["人物", "角色"],
     },
+    // 查名字（第 2a 步）：`name` 是要查的那个名字（不是分类名那一格）。
+    lookup_name: {
+      name: ["沈砚", "林照"],
+    },
   };
 
   const sampleFor = (param: string, which: 0 | 1, name?: string): unknown =>
@@ -4203,6 +4207,25 @@ describe("read_note —— 读作者的笔记", () => {
     expect(summaryOf({ title_or_id: null })).toBe("读取笔记 · 列出全部");
     expect(summaryOf({})).toBe("读取笔记 · 列出全部");
     expect(basisOf("read_note", { title_or_id: null })).toBeNull();
+  });
+});
+
+/** 查名字（第 2a 步，作者 10-26，`lookup_name`）：查的那个名字原样印；「参考了」那一格「沈砚（名字）」。 */
+describe("lookup_name —— 查名字", () => {
+  const summaryOf = (args: Record<string, unknown>) =>
+    toolSummary("lookup_name", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  const basisOf = (args: Record<string, unknown>) =>
+    basisLine("lookup_name", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("「查了名字「沈大人」」，「参考了」里是「沈大人（名字）」", () => {
+    expect(summaryOf({ name: " 沈大人 " })).toBe("查了名字「沈大人」");
+    expect(basisOf({ name: "沈大人" })).toBe("沈大人（名字）");
+  });
+
+  it("名字空着、不是字串（参数坏了）：说不出话，不编一句", () => {
+    expect(summaryOf({ name: "  " })).toBeNull();
+    expect(summaryOf({})).toBeNull();
+    expect(basisOf({ name: 3 })).toBeNull();
   });
 });
 
