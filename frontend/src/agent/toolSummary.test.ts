@@ -2367,6 +2367,18 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
  *
  * `api:check` 管不着这一层：agent 工具是 pydantic-ai 注册的，不在 OpenAPI 文档里。
  */
+describe("工具摘要 · 找文风样子（第 2e 步：按人物找对白、按关键词找场面）", () => {
+  const summary = (args: Record<string, unknown>) => toolSummary("find_style_examples", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  it("人物、关键词、两样一起、对白 / 叙述 / 场面各一句；老记录里的 query 照旧", () => {
+    expect(summary({ name: "沈砚", viewpoint_card_id: null, keywords: null, kind: "auto", limit: 3 })).toBe("找了「沈砚」的对白样子");
+    expect(summary({ name: "沈砚", keywords: "青绫纸", kind: "auto" })).toBe("找了「沈砚」在「青绫纸」附近的对白样子");
+    expect(summary({ name: "沈砚", kind: "narration" })).toBe("找了「沈砚」的叙述样子");
+    expect(summary({ keywords: "雨夜 对峙", kind: "auto" })).toBe("找了「雨夜 对峙」的场面样子");
+    expect(summary({ keywords: "雨夜", kind: "dialogue" })).toBe("找了「雨夜」的对白样子");
+    expect(summary({ query: "雨夜里两人对峙", viewpoint_card_id: null, limit: 3 })).toBe("找了「雨夜里两人对峙」的文风样本");
+  });
+});
+
 describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成的合同", () => {
   const contract = JSON.parse(agentToolsRaw) as Record<string, readonly string[]>;
 
@@ -2533,7 +2545,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       探针有用——删错了当场有人喊。
     */
     find_style_examples: {
-      viewpoint_card_id: "视角卡由工具内部筛选，不在短摘要中重复。",
+      // ~~视角卡由工具内部筛选~~：第 2e 步起卡 id 也是认人的一种，可句子里人物写的是 `name`（作者给的叫法更好认），只有没给 `name` 才换卡名；
+      // 「甲」把参数一起喂进来时 `name` 在，卡 id 那一格就进不了句子。
+      viewpoint_card_id: "人物先写 name（作者给的那个叫法），没给 name 才拿卡 id 换卡名；两个都给时句子里只有 name。",
       limit: "限制数量不是作者要读的定位。",
     },
     propose_writing_rule: { rationale: "理由是内容，不放进短摘要。" },
@@ -2787,6 +2801,12 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 查名字（第 2a 步）：`name` 是要查的那个名字（不是分类名那一格）。
     lookup_name: {
       name: ["沈砚", "林照"],
+    },
+    // 找文风样子（第 2e 步）：`kind` 要合法的两档（缺省两个字串都当 auto，换过去句子一个字不变）；拿掉 `narration` 回到 auto（有人物算对白），句子跟着变。
+    find_style_examples: {
+      name: ["沈砚", "林照"],
+      keywords: ["雨夜 对峙", "青绫纸"],
+      kind: ["narration", "any"],
     },
   };
 

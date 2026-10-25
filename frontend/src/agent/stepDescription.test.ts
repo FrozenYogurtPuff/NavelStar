@@ -354,6 +354,16 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
     }
   });
 
+  it("过程描述 · 找文风样子（第 2e 步）：一块一行「章名：摘录」，找不到时说后端那句为什么", () => {
+    const found = json({
+      found: true, mode: "name_index", kind: "dialogue",
+      hits: [{ chapter_id: "c6", chapter_number: 6, chapter_title: "第6回", paragraph_no: 3, read_from: 0, read_to: 3, kind: "dialogue", excerpt: "「原来是你。」沈砚说。" }],
+    });
+    expect(stepDescription("find_style_examples", found)).toBe("第6回：「原来是你。」沈砚说。");
+    const missing = json({ found: false, mode: "literal", hits: [], reason: "「周无名」：名字表里没有它，正文里按字面也没找到" });
+    expect(stepDescription("find_style_examples", missing)).toBe("「周无名」：名字表里没有它，正文里按字面也没找到");
+  });
+
   it("过程描述 · 按意思找 · 索引过期时第一行说清是旧结果", () => {
     const result = json({ mode: "stale", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "旧结果。" }], truncated: false });
     expect(stepDescription("search_manuscript", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧结果。");

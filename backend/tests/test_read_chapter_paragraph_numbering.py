@@ -106,7 +106,8 @@ def test_paragraph_blocks_pack_up_to_the_cap_without_splitting_a_paragraph() -> 
     assert [(start, end) for start, end, _ in blocks] == [(0, 2), (2, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 12)]
 
 
-@pytest.mark.parametrize("tool_name", ["semantic", "style"])
+# ~~连同 `find_style_examples`~~：第 2e 步起它不走语义索引（名字表 + 全文检索，`test_style_examples.py`），这里只剩 `search_manuscript` 的 semantic。
+@pytest.mark.parametrize("tool_name", ["semantic"])
 def test_semantic_hits_are_numbered_like_read_chapter(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool_name: str,
 ) -> None:
@@ -127,10 +128,7 @@ def test_semantic_hits_are_numbered_like_read_chapter(
 
     monkeypatch.setattr(agent_module, "semantic_search", fake)
     ctx = cast(Any, SimpleNamespace(deps=deps))
-    if tool_name == "semantic":
-        result = agent_module.search_manuscript_tool(ctx, "乙", "semantic")
-    else:
-        result = agent_module.find_style_examples_tool(ctx, "乙")
+    result = agent_module.search_manuscript_tool(ctx, "乙", "semantic")
 
     hit = result["hits"][0]
     assert (hit["paragraph_no"], hit["read_from"], hit["read_to"]) == (3, 2, 5)

@@ -162,6 +162,8 @@ from .settings import (
 from .settings import configured_model as _configured_model
 from .skills import forced_skills, forced_skills_section, read_skill, skills_prompt_section
 from .storage import load_work
+from .style_examples import KINDS as STYLE_KINDS
+from .style_examples import find_style_examples
 
 # 一轮读太多先提醒（作者 10-21 转来的使用意见第 5 条：「它连读了 10 章正文、13 张卡、4 个节点（34 次工具调用，446 秒），最后 `RUN_ERROR: Streamed
 # response ended without content or tool calls`，一个字没出……建议：每轮给模型一个读取预算的提示」）。这一轮读工具交回给模型的字数（结果的 JSON，
@@ -455,7 +457,7 @@ def _get_agent() -> Any:
             # 调整大纲那一句（作者 10-07）原在总说明「常见的几种做法」里；10-26 第 1b 步那里加了「审稿、续写读前文先看章索引」一条，总说明
             # 要守 1500 字（`test_system_prompt_overview`），这一句原样挪到这里，字一个没改。
             "调整大纲：propose_plan_node 的 indent、outdent、relocate 缩进、提级、换上级或换线，set_title、set_time 改标题、时间，edit_body 改正文；节点对上正文用 propose_text_ref。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
@@ -862,20 +864,16 @@ def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, 
 
 def find_style_examples_tool(
     ctx: RunContext[AgentDeps],
-    query: Annotated[str, Field(description="要找什么样的场面，用一句话描述，如「雨夜里两人对峙」。")],
-    viewpoint_card_id: Annotated[str | None, Field(description="只要这个人物（概念卡 id）出现的那几块；不填不限。")] = None,
-    limit: Annotated[int, Field(description="最多回几块，默认 3。")] = 3,
+    name: Annotated[str | None, Field(description="要看谁怎么说话 / 怎么写他：人物的名字或任一种叫法（别名、称呼都行），经名字表认成同一个人，拿他的全部叫法去找。")] = None,
+    viewpoint_card_id: Annotated[str | None, Field(description="人物的设定卡 id（旧用法，照样认）：给了就按这张卡认人，比 name 优先。")] = None,
+    keywords: Annotated[str | None, Field(description="场面的几个词，空格隔开，同一段里都要有（同 search_manuscript 的 keyword）。和人物一起给时，只要这个人那几段附近（同一段或前后一段）有这些词的。")] = None,
+    kind: Annotated[str, _choices("dialogue 对白（带引号的段）；narration 叙述（不带引号的段）；any 都要；auto（缺省）给了人物算 dialogue，没给算 any。", list(STYLE_KINDS))] = "auto",
+    limit: Annotated[int, Field(description="最多回几条，默认 3，最多 10。同一章最多一条，从后面的章往前排。")] = 3,
 ) -> dict[str, Any]:
-    """按意思找作者自己写过的同类场面，当文风的样子。只回正文：每条是连续几段合成的一块（excerpt，不超过约 400 字，一段本身更长就是那一段）；paragraph_no 是这一块的第一段，1 起，同 propose_text_change；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一块和它的上下文。按人物筛完不够就少给，不拿设定说明凑数。"""
-    result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER), blocks=True))
-    mode = "stale" if result.get("stale") and result.get("available") else ("semantic" if result.get("available") else "unavailable")
-    semantic_reason = "没有和这句话意思相近的内容" if mode == "semantic" and not result.get("hits") else None
-    cards = {str(c.get("id")): c for c in ctx.deps.work.get("concepts", [])}
-    card = cards.get(str(viewpoint_card_id)) if viewpoint_card_id else None
-    terms = ([str(card.get("title", ""))] + [str(x) for x in card.get("aliases", [])]) if card else []
-    hits = [] if mode == "unavailable" else _chapter_block_hits(ctx.deps.work, result.get("hits", []), stale=mode == "stale", terms=terms)
-    output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": semantic_reason or result.get("reason") or ("索引过期，以下结果来自旧索引" if mode == "stale" else ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引"))}
-    return ctx.deps.call("find_style_examples", {"query": query, "viewpoint_card_id": viewpoint_card_id, "limit": limit}, output)
+    """找作者自己写过的样子当文风参照：某个人以前怎么说话（给 name：只回他的对白段——带引号、他的叫法在同一段或上一段），某种场面作者以前怎么写（给 keywords），或者两样一起（他那几段附近有这些词的）。不靠嵌入模型：人物走名字表（名字表里没有就按字面找这个名字），关键词走全文检索；回包 mode 照实说走了哪几路（name_index / card / literal，fulltext / substring），找不到时 reason 说为什么。同一章最多一条，章从后往前（近的章更像作者现在的写法）。每条是命中那一段连同上下文的一块（excerpt，不超过约 400 字，不切开一段）：paragraph_no 是命中那一段，1 起，同 propose_text_change；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一块。样例只是参照，学句式、用词、段落长短和对白怎么起头，别照抄原句。"""
+    args = {"name": name, "viewpoint_card_id": viewpoint_card_id, "keywords": keywords, "kind": kind, "limit": limit}
+    output = find_style_examples(ctx.deps.package, name=name, card_id=viewpoint_card_id, keywords=keywords, kind=kind, limit=limit)
+    return ctx.deps.call("find_style_examples", args, output)
 
 
 def read_timeline_tool(

@@ -91,8 +91,10 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   path: "text",
   template: "text",
   color: "text",
-  // 设定卡分类的名字（`propose_card_category`，D）。
+  // 设定卡分类的名字（`propose_card_category`，D）；查名字、找文风样子里的人物名（第 2a / 2e 步）。
   name: "text",
+  // 找文风样子的场面关键词（第 2e 步），同 `query`。
+  keywords: "text",
   // 数。
   limit: "number",
   offset: "number",

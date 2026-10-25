@@ -65,8 +65,10 @@
     "card_ids"
   ],
   "find_style_examples": [
-    "query",
+    "name",
     "viewpoint_card_id",
+    "keywords",
+    "kind",
     "limit"
   ],
   "propose_text_change": [

@@ -44,11 +44,13 @@
 
 `_addressable_paragraphs` 以跨层合同校准：`contracts/manuscript-paragraph-cases.json`。
 
-**给模型看的段号只有一套：可寻址段落。** `read_chapter` 按 `_addressable_paragraphs` 出段落（`paragraphs[i]` 是第 `paragraph_start+i+1` 段，和 `propose_text_change` 的段号同一套）；语义命中（`search_manuscript` 的 semantic、`find_style_examples`）~~仍按索引块找，回给模型的 `paragraph_start/end` 用 `_search_chunk_spans` 换算成可寻址段落的半开区间~~ 按索引里存的区间认（`_block_paragraphs`：先核那几段原文还在不在原处；索引过期、作者改过时找一模一样的连续几段、挑离原位置最近的一处，找不到标 `position: changed`、段号三格是 null）。作者的书单换行分段、没有空行：`read_chapter` 曾借用搜索切块，300 章里有 200 章回 `total: 1`，模型读到的“第 1 段”是整章，按段号改却要数单换行（2026-09-24）。
+**给模型看的段号只有一套：可寻址段落。** `read_chapter` 按 `_addressable_paragraphs` 出段落（`paragraphs[i]` 是第 `paragraph_start+i+1` 段，和 `propose_text_change` 的段号同一套）；语义命中（`search_manuscript` 的 semantic；~~`find_style_examples`~~ 第 2e 步起不走语义索引，见下）~~仍按索引块找，回给模型的 `paragraph_start/end` 用 `_search_chunk_spans` 换算成可寻址段落的半开区间~~ 按索引里存的区间认（`_block_paragraphs`：先核那几段原文还在不在原处；索引过期、作者改过时找一模一样的连续几段、挑离原位置最近的一处，找不到标 `position: changed`、段号三格是 null）。作者的书单换行分段、没有空行：`read_chapter` 曾借用搜索切块，300 章里有 200 章回 `total: 1`，模型读到的“第 1 段”是整章，按段号改却要数单换行（2026-09-24）。
 
 - 判据：`backend/tests/test_read_chapter_paragraph_numbering.py`——单换行 / 空行 / 混合三种正文，读到的第 k 段拿去 `replace_range` 必须通过 head 校验；语义命中的区间读回来正好是那一块；`_paragraph_blocks` 在小字母表上穷举，块与可寻址段落首尾相接、不重不漏、不超上限（单段超长除外）。
 - 判据：`backend/tests/test_search_paragraph_windows.py`（一章 120 段的夹具书：命中是窗口不是整章、`paragraph_no` 拿 `read_from` / `read_to` 真读一遍逐字对上、截短规则）；`backend/tests/test_vector_index.py` 的旧格式索引那一条（→ `mismatch`、要重建）；`backend/tests/test_semantic_search.py` 的真索引那一条（块读回来逐字一样、同一章两块各一条）。
 - ~~关键词搜索的命中和索引切块照旧是空行块（单换行分段的书里一块就是整章）。~~ 10-26 起不是了，见上。
+
+- `find_style_examples`（10-26 第 2e 步，作者定删掉嵌入模型）：~~按意思找~~，`backend/style_examples.py`——人物（`name` / `viewpoint_card_id`）经名字索引认人、拿全部叫法和出现的段（名字表里没有就按字面找），`dialogue` 是带「」『』“” 且叫法在同一段或上一段的段，`narration` 是叫法出现、不带引号的段；关键词走 `fulltext_index`，和人物一起给时取同一段或前后一段之内的。同一章最多 `MAX_PER_CHAPTER`（1）条，一章里先挑叫法就在那一段里的，章按书序从后往前；每条一块（命中段加上下文，≤ `BLOCK_CHARS` 400 字、不切开一段），段号、`read_from` / `read_to` 同 `read_chapter`。不 import `semantic_search`。判据：`backend/tests/test_style_examples.py`。
 
 ### 证据
 

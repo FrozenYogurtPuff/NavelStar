@@ -283,7 +283,7 @@ function summaryOf(
     case "read_skill":
       return readSkillSummary(args);
     case "find_style_examples":
-      return typeof args.query === "string" && args.query ? `找了「${args.query}」的文风样本` : "找了同类场面的样子";
+      return styleExamplesSummary(args, lookupCardLabel);
     /*
       「先给方向，再写全文」那一次调用（T8，设计见
       `.trellis/tasks/09-18-ai-tools-rework/design-t8-directions-first.md`）。
@@ -1391,6 +1391,29 @@ function readSkillSummary(args: Dict): string | null {
   if (path === null || path === undefined || path === "") return `读了技能「${name}」`;
   if (typeof path !== "string") return null;
   return `读了技能「${name}」里的 ${path}`;
+}
+
+/**
+ * 找文风样子（第 2e 步，单子 order-fe-step2e-style-examples：~~按意思找「一句话描述的场面」~~，改成按人物找对白、按场面关键词找）：
+ * 「找了「沈砚」的对白样子」「找了「沈砚」在「青绫纸」附近的对白样子」「找了「雨夜 对峙」的场面样子」。
+ *
+ * 人物是 `name`，没给才拿 `viewpoint_card_id` 换卡名（后端卡 id 优先认人，可句子里写作者给的那个叫法更好认；两个都给时卡 id 那一格不进句子，
+ * 豁免见 `toolSummary.test.ts`）。`kind`：对白 / 叙述 / 段落（给了人物时 `any`）/ 场面（只给关键词时）；`auto` 照后端的缺省（有人物算对白）。
+ * 老记录里的 `query`（按意思找那时候的参数）照旧印成老那一句。
+ */
+function styleExamplesSummary(args: Dict, lookupCardLabel: LookupCardLabel): string {
+  const name = typeof args.name === "string" && args.name.trim() !== "" ? args.name.trim() : null;
+  const card = typeof args.viewpoint_card_id === "string" && args.viewpoint_card_id !== "" ? args.viewpoint_card_id : null;
+  const person = name ?? (card === null ? null : cardLabel(card, lookupCardLabel, SETTING_CARD_KINDS));
+  const keywords = typeof args.keywords === "string" && args.keywords.trim() !== "" ? args.keywords.trim() : null;
+  if (person === null && keywords === null) {
+    return typeof args.query === "string" && args.query ? `找了「${args.query}」的文风样本` : "找了同类场面的样子";
+  }
+  const kind = args.kind;
+  const what =
+    kind === "narration" ? "叙述" : kind === "any" ? (person === null ? "场面" : "段落") : kind === "dialogue" || person !== null ? "对白" : "场面";
+  if (person !== null && keywords !== null) return `找了「${person}」在「${keywords}」附近的${what}样子`;
+  return `找了「${person ?? keywords}」的${what}样子`;
 }
 
 function searchManuscriptSummary(args: Dict): string | null {

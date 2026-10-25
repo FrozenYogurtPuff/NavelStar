@@ -173,7 +173,8 @@ def test_ai_hits_from_a_real_index_are_blocks_that_read_chapter_reads_back(tmp_p
     deps = agent_module.AgentDeps(work=load_work(package), now_time_id=None, focus={}, package=str(package), thread_id="t", round_id="r")
     ctx = cast(Any, SimpleNamespace(deps=deps))
     paragraphs = _addressable_paragraphs(work["chapters"][0]["text"])
-    for result in (agent_module.search_manuscript_tool(ctx, "match", "semantic"), agent_module.find_style_examples_tool(ctx, "match")):
+    # ~~连同 `find_style_examples`~~：第 2e 步起它不走语义索引（名字表 + 全文检索，`test_style_examples.py`），这里只剩 `search_manuscript` 的 semantic。
+    for result in (agent_module.search_manuscript_tool(ctx, "match", "semantic"),):
         assert result["mode"] == "semantic"
         hits = sorted(result["hits"], key=lambda hit: hit["read_from"])
         assert [hit["read_from"] <= marked < hit["read_to"] for hit, marked in zip(hits, (20, 140), strict=True)] == [True, True]
