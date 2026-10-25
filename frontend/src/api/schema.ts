@@ -533,6 +533,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organizer/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Organizer Names */
+        get: operations["get_organizer_names_organizer_names_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizer/names/{name_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Organizer Name */
+        get: operations["get_organizer_name_organizer_names__name_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizer/pause": {
         parameters: {
             query?: never;
@@ -3818,6 +3852,91 @@ export interface components {
             /** Reason */
             reason: string | null;
         };
+        /** IndexedName */
+        IndexedName: {
+            /** Id */
+            id: string;
+            /** Canonical */
+            canonical: string;
+            /** Aliases */
+            aliases: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "人物" | "地点" | "物品" | "其他";
+            /** Cardid */
+            cardId: string | null;
+            /** Count */
+            count: number;
+            /** Chaptercount */
+            chapterCount: number;
+            first: components["schemas"]["IndexedNamePlace"] | null;
+            last: components["schemas"]["IndexedNamePlace"] | null;
+        };
+        /** IndexedNameDetail */
+        IndexedNameDetail: {
+            /** Id */
+            id: string;
+            /** Canonical */
+            canonical: string;
+            /** Aliases */
+            aliases: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "人物" | "地点" | "物品" | "其他";
+            /** Cardid */
+            cardId: string | null;
+            /** Count */
+            count: number;
+            /** Chaptercount */
+            chapterCount: number;
+            first: components["schemas"]["IndexedNamePlace"] | null;
+            last: components["schemas"]["IndexedNamePlace"] | null;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
+            /** Occurrences */
+            occurrences: components["schemas"]["IndexedNameOccurrence"][];
+        };
+        /** IndexedNameList */
+        IndexedNameList: {
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
+            /** Names */
+            names: components["schemas"]["IndexedName"][];
+        };
+        /** IndexedNameOccurrence */
+        IndexedNameOccurrence: {
+            /** Chapternumber */
+            chapterNumber: number;
+            /** Chapterid */
+            chapterId: string;
+            /** Title */
+            title: string;
+            /** Paragraphno */
+            paragraphNo: number;
+            /** Excerpt */
+            excerpt: string;
+        };
+        /** IndexedNamePlace */
+        IndexedNamePlace: {
+            /** Chapternumber */
+            chapterNumber: number;
+            /** Chapterid */
+            chapterId: string;
+            /** Title */
+            title: string;
+            /** Paragraphno */
+            paragraphNo: number;
+        };
         /**
          * LockRef
          * @description 一把显式锁（作者 10-21「锁定」，`backend/locks.py`）：锁的是哪一种、哪一个。
@@ -6451,6 +6570,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrganizerChapters"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_organizer_names_organizer_names_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+                kind?: ("人物" | "地点" | "物品" | "其他") | null;
+                q?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexedNameList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_organizer_name_organizer_names__name_id__get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                name_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexedNameDetail"];
                 };
             };
             /** @description Validation Error */
