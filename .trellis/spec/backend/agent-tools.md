@@ -21,27 +21,34 @@
 - 负向：`backend/tests/test_change_set.py:test_text_proposal_rejects_stale_or_out_of_range_paragraph_address_without_append`、`test_text_proposal_rejects_reverse_range_without_append`、`test_text_proposal_rejects_replace_range_out_of_bounds_without_append`。
 - 合同样例：`contracts/manuscript-paragraph-cases.json`，由后端段落地址测试消费；不要另造一套段号口径。
 
-## 两种分段器：搜索切块和定位地址不能混用
+## ~~两种分段器：搜索切块和定位地址不能混用~~ 一种分段：搜索、索引、定位都按可寻址段落（2026-10-26）
 
 ### 我应该问什么
 
-为什么不能直接改现有 `_paragraphs` 来满足正文定位？
+~~为什么不能直接改现有 `_paragraphs` 来满足正文定位？~~ 搜索命中、索引块报给模型的段号，和 `read_chapter`、`propose_text_change` 是不是同一套？一条命中会不会带回整章？
 
 ### 约定
 
-`_paragraphs` 是搜索/向量索引的切块器：按现有搜索契约处理空行分段。`_addressable_paragraphs` 是正文定位器：按前端段号合同处理单回车段落。两者是有意分开的职责，不得为了一个工具把搜索和索引的切块行为改掉。
+~~`_paragraphs` 是搜索/向量索引的切块器：按现有搜索契约处理空行分段。`_addressable_paragraphs` 是正文定位器：按前端段号合同处理单回车段落。两者是有意分开的职责，不得为了一个工具把搜索和索引的切块行为改掉。~~
+作者 10-26 定了调研里的第 0 步（`docs/调研-分层索引替换上下文检索-20261025.md` 第三节），`_paragraphs` 拿掉了：作者的书段与段之间大多只有一个换行，按空行切一章就是一块，关键词每命中一处带回整章（默认 8 条一次可能 4 万字），语义索引一章一个向量，文风样例也是整章。现在只有 `_addressable_paragraphs` 一种分段：
 
-两边必须以同一份跨层合同校准：`contracts/manuscript-paragraph-cases.json`。修改任一实现时，先跑合同用例，再检查搜索和向量索引的既有测试；不能用“看起来都是段落”的直觉替换其中一个 helper。
+- 关键词搜索（`search_text`）：一段含这个词算一条，同一章几段各一条；回命中那一段（`paragraph`，原样）和前后各一段（`before` / `after`，`_search_window`：三段合起来超过 600 字截前后两段，留挨着命中那一头，截掉处写「…」）。
+- 语义索引：`_paragraph_blocks` 把连续几段合成不超过约 400 字的一块、不切开一段（一段本身更长就单独一块），块存 `paragraph_start` / `paragraph_end`。不按单段切：一章 150–230 段，一本八九万个向量，纯 Python 余弦一次查询要十几秒。`index_meta.chunk_version` 记切法（现在是 2，没有这一格的是 1）；版本不对的索引 `mismatch`、要重建（同换了模型那一档），**不当过期照用**——旧块没有段号。
+- 每条命中都带 `paragraph_no`（1 起，同 `propose_text_change` 和回复里的段落链接）和 `read_from` / `read_to`（`read_chapter` 的 0 起左闭右开，原样填进去就读到这一条）。两种口径都写在工具说明里。
+- 卡、纲、节点、资料那几格的切法不动，只有章正文这样切。
 
-**给模型看的段号只有一套：可寻址段落。** `read_chapter` 按 `_addressable_paragraphs` 出段落（`paragraphs[i]` 是第 `paragraph_start+i+1` 段，和 `propose_text_change` 的段号同一套）；语义命中（`search_manuscript` 的 semantic、`find_style_examples`）仍按索引块找，回给模型的 `paragraph_start/end` 用 `_search_chunk_spans` 换算成可寻址段落的半开区间。作者的书单换行分段、没有空行：`read_chapter` 曾借用搜索切块，300 章里有 200 章回 `total: 1`，模型读到的“第 1 段”是整章，按段号改却要数单换行（2026-09-24）。
+`_addressable_paragraphs` 以跨层合同校准：`contracts/manuscript-paragraph-cases.json`。
 
-- 判据：`backend/tests/test_read_chapter_paragraph_numbering.py`——单换行 / 空行 / 混合三种正文，读到的第 k 段拿去 `replace_range` 必须通过 head 校验；语义命中的区间读回来正好是那一块；`_search_chunk_spans` 在小字母表上穷举，块与可寻址段落首尾相接、不重不漏。
-- 关键词搜索的命中和索引切块照旧是空行块（单换行分段的书里一块就是整章）。
+**给模型看的段号只有一套：可寻址段落。** `read_chapter` 按 `_addressable_paragraphs` 出段落（`paragraphs[i]` 是第 `paragraph_start+i+1` 段，和 `propose_text_change` 的段号同一套）；语义命中（`search_manuscript` 的 semantic、`find_style_examples`）~~仍按索引块找，回给模型的 `paragraph_start/end` 用 `_search_chunk_spans` 换算成可寻址段落的半开区间~~ 按索引里存的区间认（`_block_paragraphs`：先核那几段原文还在不在原处；索引过期、作者改过时找一模一样的连续几段、挑离原位置最近的一处，找不到标 `position: changed`、段号三格是 null）。作者的书单换行分段、没有空行：`read_chapter` 曾借用搜索切块，300 章里有 200 章回 `total: 1`，模型读到的“第 1 段”是整章，按段号改却要数单换行（2026-09-24）。
+
+- 判据：`backend/tests/test_read_chapter_paragraph_numbering.py`——单换行 / 空行 / 混合三种正文，读到的第 k 段拿去 `replace_range` 必须通过 head 校验；语义命中的区间读回来正好是那一块；`_paragraph_blocks` 在小字母表上穷举，块与可寻址段落首尾相接、不重不漏、不超上限（单段超长除外）。
+- 判据：`backend/tests/test_search_paragraph_windows.py`（一章 120 段的夹具书：命中是窗口不是整章、`paragraph_no` 拿 `read_from` / `read_to` 真读一遍逐字对上、截短规则）；`backend/tests/test_vector_index.py` 的旧格式索引那一条（→ `mismatch`、要重建）；`backend/tests/test_semantic_search.py` 的真索引那一条（块读回来逐字一样、同一章两块各一条）。
+- ~~关键词搜索的命中和索引切块照旧是空行块（单换行分段的书里一块就是整章）。~~ 10-26 起不是了，见上。
 
 ### 证据
 
 - 定位实现与调用：`backend/agent_tools.py` 的 `_addressable_paragraphs` 及 `propose_text_change` 段落分支。
-- 搜索/索引实现：`backend/agent_tools.py` 的既有 `_paragraphs` 使用点及搜索、向量索引测试。
+- 搜索/索引实现：`backend/agent_tools.py` 的 `search_text`、`_search_window`、`_paragraph_blocks`；`backend/vector_index.py` 的 `CHUNK_VERSION`；`backend/agent.py` 的 `_block_paragraphs`、`_chapter_block_hits`。
 - 跨层合同：`contracts/manuscript-paragraph-cases.json`。
 - 防止两者漂移：`backend/tests/test_change_set.py` 中消费该合同的段落地址测试。
 
