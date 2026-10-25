@@ -63,7 +63,7 @@ import {
 // 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
 import type { VolumeDissolvePlan } from "../session";
 import type { Volume } from "../types";
-import { chapterOrderAfterDrop } from "../model";
+import { chapterOrderAfterDrop, planNodesAnchoredAtBeat } from "../model";
 import { noteFolderTitle } from "../noteFolders";
 import { LAYER } from "../layers";
 import { useChapterDrag } from "./chapterDrag";
@@ -277,6 +277,25 @@ function confirmDissolveVolume({ volume, into, chapters }: VolumeDissolvePlan): 
         ? "这一卷里没有章。"
         : `里面的 ${chapters} 章会并进${into === null ? UNVOLUMED_TITLE : `「${name(into)}」`}（章的序号不变）。`,
       "这一卷的卷纲会一起删掉。",
+    ].join("\n"),
+  );
+}
+
+/**
+ * 删这一拍之前问一句（作者 10-25：「侧边栏节拍hover上去显示删除按钮」；同删章、删卷那一族，`window.confirm`、标题、空行、会发生的事）。
+ *
+ * 要说清的是**正文不动**：节拍只是正文上划出来的一段，删掉的是这一道划分，字一个不少——作者按下去之前担心的正是这个。
+ *
+ * 计划节点的对应正文要是有一处起点或终点就是这一拍（`planNodesAnchoredAtBeat`），多说一句：删了以后那几处找不到这一拍。数是 0 就**不说这一句**
+ * （不印「0 条」）：同删卷那一句的口径，没有受影响的就不提；数是会话手上的作品现数的，不猜。
+ */
+export function confirmDeleteBeat(title: string, anchoredNodes: number): boolean {
+  return window.confirm(
+    [
+      `删除节拍「${title}」？`,
+      "",
+      "这一段正文不会删，只是不再分成这一拍。",
+      ...(anchoredNodes > 0 ? [`${anchoredNodes} 条计划安排的对应正文指着它，删掉以后会找不到这一拍。`] : []),
     ].join("\n"),
   );
 }
@@ -1729,13 +1748,22 @@ function StructureTree({
 
                               占位是 `aria-hidden` 的空 `<span>`：屏幕上什么都没有，
                               读屏器那边也不多报一格。
+
+                              **上面这笔账 2026-09-20 起就对不上了，10-25 重算**（作者 10-25 要节拍那一行加删除按钮那一单，量出来节拍的字数右缘比章
+                              那一行的往左差 36px，在改之前的 main `8472514` 上就是这样）：那天章那一行的 ↗ × 挪成叠在行上（见章那一行「叠在行上」
+                              那一段），章名那颗按钮一直铺到行的右边，章的字数右缘离行右边只剩 6px（行的 `pr-1` 4 + 按钮的 `pr-0.5` 2），节拍这边
+                              还照四段 42px 留着那一格空地。~~`pr-2.5` + `gap-1` + `w-6` 占位~~ → 下面那一格只留 `pr-0.5`：行上 `pr-1` 4 + 2 = 6，
+                              和章那一行同样两段、同样的类。
+                              - 锁显出来时（锁着、继承来的、部分锁定）锁叠在最右边：字数往左让一格（`mr-6`），同章那一行那一句。
+                              - 指着这一行时锁（淡）和删除那颗 × 都显出来：字数让到 × 左边（`mr-11`），不叠在一起（见 × 那一段）。
+                              - 改名那一阵 ✓ 同样让开锁（`mr-6`）：改名时多半正指着这一行，锁是显着的。
                             */}
                             {(liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title", "color"])) !== undefined && (
                               <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
                                 {liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title", "color"])}
                               </span>
                             )}
-                            <span className="ml-auto flex shrink-0 items-center gap-1 pr-2.5">
+                            <span className="ml-auto flex shrink-0 items-center pr-0.5">
                             {editing ? (
                               <button
                                 type="button"
@@ -1744,7 +1772,7 @@ function StructureTree({
                                   event.stopPropagation();
                                   confirmRename(beat.id);
                                 }}
-                                className="grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
+                                className="mr-6 grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
                               >
                                 ✓
                               </button>
@@ -1770,18 +1798,52 @@ function StructureTree({
                                     setEditingBeatId(beat.id);
                                     setEditingTitle(beat.title);
                                   }}
-                                  className="text-[12px] tabular-nums opacity-60"
+                                  /*
+                                    让位（作者 10-25，照章那一行「锁显出来时字数往左让一格」那种让法，见上面那一段）：平时右缘和章那一行的字数对齐；锁显出来
+                                    时让一格（`mr-6`）；指着这一行时让到删除那颗 × 左边（`mr-11`：× 占右边 28–44px，字数右缘落在 50px）。
+                                  */
+                                  className={`text-[12px] tabular-nums opacity-60 transition-[margin] group-hover/beat:mr-11 ${
+                                    lockLookOf(session, { kind: "beat", id: beat.id }) === "none" ? "" : "mr-6"
+                                  }`}
                                 >
                                   {characterCount}
                                 </button>
                               )
                             )}
-                              <span aria-hidden className="w-6 shrink-0" />
                             </span>
                             {/*
                               锁定（作者 10-21）：同卷、章那两行，最右边那一格；落在上面那一格留出来的右边那一块里，不挤字数。没锁时指到这一行才显
                               （`group/beat`）。
                             */}
+                            {/*
+                              删这一拍（作者 10-25：「侧边栏节拍hover上去显示删除按钮」）：样子照章那一行那颗 ×（同一个 `Glyph`、同尺寸、同颜色、同悬停红），
+                              平时看不见，指到这一行（`group/beat`）或 Tab 停上去（`focus-visible`，自带白底，压在字数上也读得清，同 `OutlineJump`）才显。
+                              叠在锁左边：锁占右边 4–24px，× 隔 4px（同章那一行 × 和右边那一颗的间距）占 28–44px；字数指着时让到它左边（见字数那一格）。
+
+                              - 改名那一阵（显示 ✓）不画：作者正在给它起名，旁边冒一颗删除是手滑的地方。
+                              - 锁着照样能删：锁只管 AI（作者 10-21「只有用户本人通过前端能修改」），这一颗不因为锁灰掉。全局锁定、自动模式在跑也照常
+                                （10-22 CONTROL 定：跑着时正文编辑不锁，章树也一样）。
+                              - 画着影子（`treeLocked`）的时候删不掉，同删章那一句。
+                              - 先问一句（`confirmDeleteBeat`），作者自己删不带墓碑；会话当场拒了（这一章冻着之类）照写入失败那一套报。
+                            */}
+                            {!editing && (
+                              <button
+                                type="button"
+                                data-beat-delete=""
+                                aria-label={`删除节拍「${beat.title === "" ? "未命名节拍" : beat.title}」`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (treeLocked) return;
+                                  const title = beat.title === "" ? "未命名节拍" : beat.title;
+                                  if (!confirmDeleteBeat(title, planNodesAnchoredAtBeat(session.planWork, beat.id).length)) return;
+                                  const refused = session.deleteBeat(beat.id);
+                                  if (refused !== undefined) session.reportRefusal(`节拍「${title}」没有删：${refused.why}`);
+                                }}
+                                className="absolute right-7 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
+                              >
+                                <Glyph name="close" />
+                              </button>
+                            )}
                             <LockToggle
                               target={{ kind: "beat", id: beat.id }}
                               reveal="group-hover/beat:opacity-60"

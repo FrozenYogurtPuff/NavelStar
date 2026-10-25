@@ -861,6 +861,15 @@ export function planNodesForChapter(work: Work, chapterId: string): PlanNode[] {
   );
 }
 
+/**
+ * 有一处对应正文的起点或终点**就落在这一拍上**的计划节点（作者 10-25 删节拍：问一句之前数它）。只认端点上写着这一拍（`from.beatId` /
+ * `to.beatId`），不认「这一拍落在某段对应正文的中间」：删掉中间那一拍，那一段的两头还在，照样找得到；端点上那一拍删了，那一处就找不到起点 / 终点了。
+ * 一个节点几处都指着它，算一个。
+ */
+export function planNodesAnchoredAtBeat(work: Work, beatId: string): PlanNode[] {
+  return work.nodes.filter((node) => node.textRefs.some((ref) => ref.from.beatId === beatId || ref.to.beatId === beatId));
+}
+
 /** Every node whose 对应正文 covers this exact position, deepest last. */
 export function planNodesAt(work: Work, point: NarrativePoint): PlanNode[] {
   return work.nodes.filter((node) =>

@@ -1616,6 +1616,11 @@ export type Session = {
   writeError: string | null;
   dismissWriteError: () => void;
   /**
+   * 作者自己在界面上动手、会话当场拒了（`WriteRefusal`：这一章冻着、那一拍已经不在了……，一笔都没往链上放）：把那一句报进同一条横条
+   * （`writeError`），同写入失败那一套，没得重试。作者 10-25 章树里删节拍那一颗 × 用它。
+   */
+  reportRefusal: (message: string) => void;
+  /**
    * 横条上那颗「重试保存」按下去调的东西，**没得重试的时候是 `null`**。
    *
    * 交出来的是一颗按钮或者没有，不是一个 `canRetry: boolean`：布尔顺手忽略掉
@@ -8961,6 +8966,10 @@ function SessionState({
       flushWritingRuleWrites: queue.flush,
       writeError,
       dismissWriteError: () => setWriteError(null),
+      reportRefusal: (message) => {
+        setWriteError(message);
+        setWriteRetryable(false);
+      },
       /**
        * 用 `queue.retry` 而不是 `queue.flush`——两个名字走的是同一条路径
        * （`api/writeQueue.ts` 的 `flush` / `retry`），但这个调用点想说的是
