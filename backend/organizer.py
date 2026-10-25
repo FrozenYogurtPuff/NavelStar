@@ -163,14 +163,20 @@ def _file_marks(db: Path) -> tuple[Any, ...]:
     return tuple(marks)
 
 
+def chapter_text(chapter_id: str, title: str, text: str) -> ChapterText:
+    """一章此刻的样子。后台（`read_book`）和协作那一侧（`index_reading`）共用这一份：段怎么切、哈希、字数都同一个口径。"""
+    from .agent_tools import _addressable_paragraphs
+
+    return ChapterText(id=chapter_id, title=title, text=text, hash=text_hash(text),
+                       paragraphs=tuple(_addressable_paragraphs(text)), chars=manuscript_character_count(text))
+
+
 def read_book(package: str | Path, *, migrate: bool) -> list[ChapterText] | None:
     """全书按书序（同 `storage._load_chapters`）每章的正文和哈希。文件没变就用上一次读到的。
 
     `migrate`：接口那一侧照别的路由那样开书（`connect`，旧书会升级、新版本的书抛 `FutureSchemaError`）；后台那一侧不替作者升级书——
     书不是这一版的格式就回 `None`、什么都不做，等作者自己打开。
     """
-    from .agent_tools import _addressable_paragraphs
-
     db = package_db_path(package)
     marks = _file_marks(db)
     key = db.resolve()
@@ -186,11 +192,7 @@ def read_book(package: str | Path, *, migrate: bool) -> list[ChapterText] | None
             "SELECT c.id, c.title, c.text FROM chapter c LEFT JOIN volume v ON v.id = c.volume_id "
             "ORDER BY (v.position IS NULL), v.position, c.position, c.id"
         ).fetchall()
-    chapters = [
-        ChapterText(id=str(one[0]), title=str(one[1]), text=str(one[2]), hash=text_hash(str(one[2])),
-                    paragraphs=tuple(_addressable_paragraphs(str(one[2]))), chars=manuscript_character_count(str(one[2])))
-        for one in rows
-    ]
+    chapters = [chapter_text(str(one[0]), str(one[1]), str(one[2])) for one in rows]
     with _BOOK_CACHE_LOCK:
         _BOOK_CACHE.pop(key, None)
         _BOOK_CACHE[key] = (marks, chapters)
@@ -555,7 +557,7 @@ class OrganizerSupervisor:
 
 # ---------------------------------------------------------------- 进度和只读接口
 
-def _state(chapter: ChapterText, row: Digest | None) -> str:
+def state_of(chapter: ChapterText, row: Digest | None) -> str:
     """已整理 `done` / 过期 `stale`（有上一版、正文改过了）/ 待整理 `pending` / 失败 `failed`（这一份正文连错三次）/ 空章 `empty`（没有正文，不用整理）。"""
     if not chapter.paragraphs:
         return "empty"
@@ -569,7 +571,7 @@ def _state(chapter: ChapterText, row: Digest | None) -> str:
     return "pending"
 
 
-def _sentence(code: str) -> str:
+def error_sentence(code: str) -> str:
     return ERROR_SENTENCES.get(code, ERROR_SENTENCES[UNKNOWN])
 
 
@@ -583,7 +585,7 @@ def organizer_status(package: str | Path, worker: Organizer | None) -> dict[str,
         model_status = {"usable": False, "reason": str(exc)}
     book = read_book(package, migrate=True) or []
     digests = organizer_store.read_digests(package)
-    states = [_state(chapter, digests.get(chapter.id)) for chapter in book]
+    states = [state_of(chapter, digests.get(chapter.id)) for chapter in book]
     paused = organizer_store.is_paused(package)
     blocked = dict(worker.blocked) if worker is not None and worker.blocked is not None else None
     current = None
@@ -596,7 +598,7 @@ def organizer_status(package: str | Path, worker: Organizer | None) -> dict[str,
     if errors:
         row, chapter = max(errors, key=lambda pair: pair[0].error_at or "")
         code = str(row.error)
-        last_error = {"chapterId": chapter.id, "title": chapter.title, "code": code, "message": _sentence(code),
+        last_error = {"chapterId": chapter.id, "title": chapter.title, "code": code, "message": error_sentence(code),
                       "detail": row.error_detail or "", "at": row.error_at}
     reason = model_status["reason"] or (PAUSED_REASON if paused else None) or (blocked["message"] if blocked else None)
     return {
@@ -618,11 +620,11 @@ def organizer_status(package: str | Path, worker: Organizer | None) -> dict[str,
 
 
 def _chapter_view(index: int, chapter: ChapterText, row: Digest | None, worker: Organizer | None) -> dict[str, Any]:
-    state = _state(chapter, row)
+    state = state_of(chapter, row)
     shown = row if row is not None and row.text_hash is not None and state in ("done", "stale") else None
     error = None
     if row is not None and row.error is not None and row.error_hash == chapter.hash:
-        error = {"code": row.error, "message": _sentence(row.error), "detail": row.error_detail or "", "at": row.error_at,
+        error = {"code": row.error, "message": error_sentence(row.error), "detail": row.error_detail or "", "at": row.error_at,
                  "attempts": row.attempts}
     return {
         "index": index,
@@ -678,6 +680,6 @@ def rebuild(package: str | Path) -> None:
 
 __all__ = [
     "CHAPTER_PAGE_LIMIT", "ChapterDigestOutput", "ChapterText", "Organizer", "OrganizerSupervisor", "chapter_prompt",
-    "clean", "error_code", "instructions", "organizer_chapters", "organizer_status", "pause", "read_book", "rebuild",
-    "resume", "text_hash",
+    "chapter_text", "clean", "error_code", "error_sentence", "instructions", "organizer_chapters", "organizer_status", "pause",
+    "read_book", "rebuild", "resume", "state_of", "text_hash",
 ]

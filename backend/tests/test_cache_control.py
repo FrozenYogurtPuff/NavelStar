@@ -149,8 +149,10 @@ def test_claude_gets_one_breakpoint_on_the_fixed_opening_and_one_on_the_end_of_t
     assert _plain(first_before_read[3])["content"].startswith(agent_module.OPENING_LEAD)
     assert _marked(first_before_read) == [2, 3]
     assert _marked(first_after_read) == [2, 3]
-    assert _marked(second) == [2, second.index(next(m for m in second if _plain(m).get("content") == "第 3 次回答"))]
-    assert _marked(third) == [2, third.index(next(m for m in third if _plain(m).get("content") == "第 4 次回答"))]
+    # 回答按服务商收到的第几次请求编号（`_model`）。~~第 3 次 / 第 4 次~~：第 1 轮读章时原来还用这一轮的模型现写一次摘要，多一次请求；
+    # 第 1b 步（作者 10-26）起读章不现写摘要，第 1 轮的回答是第 2 次请求。
+    assert _marked(second) == [2, second.index(next(m for m in second if _plain(m).get("content") == "第 2 次回答"))]
+    assert _marked(third) == [2, third.index(next(m for m in third if _plain(m).get("content") == "第 3 次回答"))]
     for messages in (first_before_read, first_after_read, second, third):
         # 第 2 处后面紧跟着的就是这一轮那一段：这一轮的开场、作者这一轮的话都不带断点。
         last = _marked(messages)[-1]
@@ -167,13 +169,14 @@ def test_a_breakpoint_keeps_the_words_and_hangs_on_the_last_block_and_the_messag
     """字符串转成只有一块的内容列表，字一个不改；`cache_control` 在最后那一块上、也在消息上，都是 `{"type": "ephemeral", "ttl": "1h"}`。"""
     _, _, second, third = _three_claude_rounds(seeded, monkeypatch)
     answer = second[_marked(second)[-1]]
+    # ~~第 3 次回答~~：同上一条，第 1b 步起读章不再多一次现写摘要的请求。
     assert answer == {
         "role": "assistant",
-        "content": [{"type": "text", "text": "第 3 次回答", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+        "content": [{"type": "text", "text": "第 2 次回答", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
         "cache_control": {"type": "ephemeral", "ttl": "1h"},
     }
     # 下一轮它不再是历史末尾：照旧是原来那一条字符串。
-    assert {"role": "assistant", "content": "第 3 次回答"} in third
+    assert {"role": "assistant", "content": "第 2 次回答"} in third
 
 
 def test_every_round_resends_the_marked_prefix_word_for_word(

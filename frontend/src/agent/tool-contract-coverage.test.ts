@@ -95,6 +95,8 @@ function argsFor(name: string): Record<string, unknown> {
     // 段号、条数这些是**数字**。喂字符串的话那一支会当成坏参数、整行不出——探针就会把
     // 「我把类型喂错了」错报成「这个工具没进表」（`read_chapter` 当场被这么误报过一次）。
     else if (param === "limit" || param.startsWith("paragraph_")) listed[param] = 3;
+    // 读章索引的章号（第 1b 步）同上：是数字。
+    else if (param === "from_chapter" || param === "to_chapter") listed[param] = 3;
     else if (param === "directions") listed[param] = [{ id: "d1", title: "一个方向", note: "" }];
     else listed[param] = "k1";
   }

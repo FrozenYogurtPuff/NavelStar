@@ -23,6 +23,10 @@
     "paragraph_start",
     "paragraph_end"
   ],
+  "read_chapter_index": [
+    "from_chapter",
+    "to_chapter"
+  ],
   "read_card": [
     "id",
     "at",

@@ -2628,6 +2628,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     chapter_id: ["c1", "c2"],
     paragraph_start: [3, 4],
     paragraph_end: [9, 10],
+    // 读章索引的章号（第 1b 步）：起点不给是第 1 章，所以样例别用 1——拿掉它要看得出句子变了。
+    from_chapter: [3, 5],
+    to_chapter: [8, 9],
     at: ["t1", "t2"],
     // 结构族那五个工具的槽。**三个时刻槽故意给三组互不相同的值**：给同一组的话，
     // `propose_time_point_move` 的完整句子会是「时间点移动 · 雨夜之后 · 到「雨夜
@@ -4200,6 +4203,36 @@ describe("read_note —— 读作者的笔记", () => {
     expect(summaryOf({ title_or_id: null })).toBe("读取笔记 · 列出全部");
     expect(summaryOf({})).toBe("读取笔记 · 列出全部");
     expect(basisOf("read_note", { title_or_id: null })).toBeNull();
+  });
+});
+
+/**
+ * 读章索引（第 1b 步，作者 10-26，`read_chapter_index`）：书序第几章到第几章；「参考了」里那一格是「第 a–b 章（章索引）」——读的是索引层，
+ * 不是那几章的正文，所以不报成章名。
+ */
+describe("read_chapter_index —— 读章索引", () => {
+  const summaryOf = (args: Record<string, unknown>) =>
+    toolSummary("read_chapter_index", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  const basisOf = (args: Record<string, unknown>) =>
+    basisLine("read_chapter_index", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("给了两头：「读了第 a–b 章的索引」，「参考了」里是同一段", () => {
+    expect(summaryOf({ from_chapter: 41, to_chapter: 46 })).toBe("读了第 41–46 章的索引");
+    expect(basisOf({ from_chapter: 41, to_chapter: 46 })).toBe("第 41–46 章（章索引）");
+    expect(summaryOf({ from_chapter: 7, to_chapter: 7 })).toBe("读了第 7 章的索引");
+  });
+
+  it("只给起点是「第 a 章起」；起点不给是第 1 章（同后端的缺省）", () => {
+    expect(summaryOf({ from_chapter: 31, to_chapter: null })).toBe("读了第 31 章起的索引");
+    expect(summaryOf({})).toBe("读了第 1 章起的索引");
+    expect(basisOf({})).toBe("第 1 章起（章索引）");
+  });
+
+  it("章号不是正整数（参数坏了）：说不出话，不编一句", () => {
+    expect(summaryOf({ from_chapter: 0 })).toBeNull();
+    expect(summaryOf({ from_chapter: "三" })).toBeNull();
+    expect(summaryOf({ from_chapter: 3, to_chapter: 2.5 })).toBeNull();
+    expect(basisOf({ from_chapter: 0 })).toBeNull();
   });
 });
 

@@ -1121,22 +1121,8 @@ def test_round_carries_its_own_focus(seeded: Path, monkeypatch) -> None:
     ]
 
 
-def test_dispatch_wires_summary_generator_into_read_chapter_tool(seeded: Path, monkeypatch) -> None:
-    model = TestModel(call_tools=["read_chapter"], custom_output_text="回答")
-    calls: list[dict[str, str]] = []
-
-    def wired_generator(_model):
-        async def generate(**kwargs):
-            calls.append(kwargs)
-            return "摘要"
-        return generate
-
-    monkeypatch.setattr(model, "gen_tool_args", lambda _tool_def: {"chapter_id": "c1"})
-    monkeypatch.setattr(agent_module, "configured_model", lambda: model)
-    monkeypatch.setattr(agent_module, "_summary_generator", wired_generator)
-    status, _stream = run_agui_dispatch(seeded, "summary-wire", "summary-wire-run", "查章节")
-    assert status == 200
-    assert calls and calls[0]["chapter_id"] == "c1"
+# ~~test_dispatch_wires_summary_generator_into_read_chapter_tool~~（读章时用这一轮的模型现写摘要）：第 1b 步拿掉了现写，
+# 反过来的判据（一轮里 read_chapter 一次都不问模型要摘要）在 `test_index_reading.py`。
 
 
 def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
@@ -1984,6 +1970,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_volume": (agent_module.propose_volume_tool, {"action": "rename", "id": "v1", "title": "新卷名", "outline": None, "after_id": None, "rationale": "r"}),
         "find_style_examples": (agent_module.find_style_examples_tool, {"query": "夜", "limit": 3}),
         "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
+        # 按章读索引（第 1b 步，作者 10-26）。
+        "read_chapter_index": (agent_module.read_chapter_index_tool, {"from_chapter": 1, "to_chapter": 3}),
         "read_card": (agent_module.read_card_tool, {"id": "k1", "at": "t1", "include": ["current"], "version_at_ids": None}),
         "read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "n1"}),
         "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"}),
@@ -2030,21 +2018,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
     }
 
 
-@pytest.mark.anyio
-async def test_chapter_summary_generator_uses_current_round_model_and_title(monkeypatch) -> None:
-    seen: dict[str, Any] = {}
-    model = object()
-
-    async def fake_generate(**kwargs: Any) -> str:
-        seen.update(kwargs)
-        return "摘要"
-
-    monkeypatch.setattr(agent_module, "generate_chapter_summary", fake_generate)
-    result = await agent_module._summary_generator(model)(
-        chapter_id="c1", chapter_title="入司", chapter_text="正文",
-    )
-    assert result == "摘要"
-    assert seen == {"chapter_id": "c1", "chapter_title": "入司", "chapter_text": "正文", "model": model}
+# ~~test_chapter_summary_generator_uses_current_round_model_and_title~~：现写摘要那一个（`_summary_generator`）第 1b 步拿掉了。
 
 
 def test_t7_r2_registers_merged_tools_and_removes_old_names() -> None:
@@ -2804,10 +2778,11 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
 
     # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）；~~30~~：10-06 加了 list_card_categories（设定卡的分类和模板）；
     # ~~31~~：10-12 加了 decide_proposals（照作者的话采纳 / 拒绝之前的提议）；~~32~~：10-15 加了 propose_note（G 单，笔记和笔记文件夹）；
-    # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）；~~34~~：10-15 加了 propose_work_title（F 单，改书名）。
-    assert len(recorded) == 35
+    # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）；~~34~~：10-15 加了 propose_work_title（F 单，改书名）；
+    # ~~35~~：10-26 加了 read_chapter_index（第 1b 步，按章读索引）。
+    assert len(recorded) == 36
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十五个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十六个名字写死了工具名和参数"
     )
 
 
@@ -3265,21 +3240,13 @@ def test_chapter_recap_marks_missing_or_stale_without_generating(seeded: Path, m
     chapters = sorted(work["chapters"], key=lambda row: (row["position"], row["id"]))
     current = chapters[-1]
     chapters[0]["outline"] = "章纲替代不应出现"
-    calls = 0
-
-    def forbidden(**_kwargs: Any) -> str:
-        nonlocal calls
-        calls += 1
-        raise AssertionError("前情提要不应生成摘要")
-
     save_chapter_summary(seeded, chapters[0]["id"], int(chapters[0]["version"]) - 1, "过期摘要不应出现")
-    monkeypatch.setattr(agent_module, "generate_chapter_summary", forbidden)
+    # ~~monkeypatch generate_chapter_summary → forbidden，断言一次都没调~~：现写摘要的那一个第 1b 步整个拿掉了，前情提要想生成也没东西可调。
     recap = agent_module._chapter_recap(work, str(seeded), current["id"])
     assert recap is not None
     assert "这一章还没有摘要" in recap
     assert "过期摘要不应出现" not in recap
     assert "章纲替代不应出现" not in recap
-    assert calls == 0
 
 
 def test_chapter_recap_in_a_two_volume_book_follows_the_narrative_order(
@@ -3560,8 +3527,9 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
     # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories；~~31~~：10-12 加了 decide_proposals；
-    # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）；~~34~~：10-15 加了 propose_work_title（F 单）。
-    assert isinstance(tools, list) and len(tools) == 35
+    # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）；~~34~~：10-15 加了 propose_work_title（F 单）；
+    # ~~35~~：10-26 加了 read_chapter_index（第 1b 步）。
+    assert isinstance(tools, list) and len(tools) == 36
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

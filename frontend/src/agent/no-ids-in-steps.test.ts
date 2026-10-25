@@ -98,6 +98,9 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   offset: "number",
   paragraph_start: "number",
   paragraph_end: "number",
+  // 读章索引的章号（第 1b 步）。
+  from_chapter: "number",
+  to_chapter: "number",
   after_paragraph: "number",
   from_paragraph: "number",
   to_paragraph: "number",
@@ -186,6 +189,7 @@ const SHAPED: Record<string, "auto" | (() => Record<string, unknown>[])> = {
   list_card_categories: "auto",
   read_timeline: "auto",
   read_chapter: "auto",
+  read_chapter_index: "auto",
   read_card: "auto",
   read_plan_node: "auto",
   read_material: "auto",

@@ -243,6 +243,34 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     ]);
   },
   /*
+    读章索引（第 1b 步，作者 10-26）：先一行「第 a–b 章：已索引 n 章、过期 n 章……」（只列不是 0 的几种），再一章一行「章名（状态）：摘要」，
+    没有索引的那几章只到状态为止。一次最多 30 章、被截住了补一句「……后面的这一次没读」。章 id 不印（同 `read_chapter`）。
+    章号不对（`error`）只有一句 `message`，原样。
+  */
+  read_chapter_index(result) {
+    if (str(result.error) !== null) return str(result.message);
+    const from = typeof result.from_chapter === "number" ? result.from_chapter : null;
+    const to = typeof result.to_chapter === "number" ? result.to_chapter : null;
+    const counts = isObject(result.counts)
+      ? Object.entries(result.counts)
+          .filter(([, count]) => typeof count === "number" && count > 0)
+          .map(([word, count]) => `${word} ${count as number} 章`)
+      : [];
+    const head =
+      from === null || to === null
+        ? null
+        : `${from === to ? `第 ${from} 章` : `第 ${from}–${to} 章`}${counts.length === 0 ? "" : `：${counts.join("、")}`}`;
+    const rows = list(result.chapters).map((row) => {
+      if (!isObject(row)) return null;
+      const title = str(row.title) ?? idAsName(str(row.chapter_id));
+      if (title === null) return null;
+      const state = str(row.state);
+      const summary = str(row.summary);
+      return `${title}${state === null ? "" : `（${state}）`}${summary === null ? "" : `：${summary}`}`;
+    });
+    return joined([head, ...rows, result.truncated === true ? "……后面的这一次没读" : null]);
+  },
+  /*
     ~~`search_text` / `semantic_search` 两个~~ **T7 R3 起是一个 `search_manuscript`**，
     关键词还是按意思由 `mode` 说。
 

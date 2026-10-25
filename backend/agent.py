@@ -29,7 +29,6 @@ from .agent_tools import (
     card_category_template,
     card_named_values,
     check_draft,
-    generate_chapter_summary,
     list_card_categories,
     list_story_lines,
     note_title,
@@ -101,7 +100,6 @@ from .agent_tools import (
     read_aliases_terms,
     read_card_versions,
     read_chapter,
-    read_chapter_with_summary,
     read_context_list,
     read_material,
     read_note,
@@ -142,6 +140,7 @@ from .collab import (
     thread_has_tool_call,
     thread_opening,
 )
+from .index_reading import CHAPTER_INDEX_LIMIT, NO_SUMMARY, chapter_index, summary_reader
 from .locks import LockState, item_lock_message, lock_line
 from .projection import point_ranks
 from .rule_scopes import (
@@ -162,7 +161,7 @@ from .settings import (
 )
 from .settings import configured_model as _configured_model
 from .skills import forced_skills, forced_skills_section, read_skill, skills_prompt_section
-from .storage import load_chapter_summary, load_work
+from .storage import load_work
 
 # 一轮读太多先提醒（作者 10-21 转来的使用意见第 5 条：「它连读了 10 章正文、13 张卡、4 个节点（34 次工具调用，446 秒），最后 `RUN_ERROR: Streamed
 # response ended without content or tool calls`，一个字没出……建议：每轮给模型一个读取预算的提示」）。这一轮读工具交回给模型的字数（结果的 JSON，
@@ -180,12 +179,14 @@ READ_BUDGET_TOOLS: frozenset[str] = frozenset({
     "search_manuscript", "list_chapters", "list_story_lines", "list_card_categories", "read_timeline", "read_chapter", "read_card",
     "read_plan_node", "read_material", "read_note", "read_context_list", "read_writing_rules", "read_skill", "check_draft",
     "find_style_examples",
+    # 读索引（第 1b 步，作者 10-26）。
+    "read_chapter_index",
 })
 
 # 全局锁定（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」；最早是转来的使用意见第 6 条「审稿模式：这一轮
 # 只给读工具、不给 `propose_*`」）。整本书一个开关，存在书里（`collab.read_global_lock`），开着时每一轮都只给锁着也给的工具：登记时带这一格
 # （`_register_tools`），`_global_lock_tools` 只放行带着它的——**没带的一律不给**：新加一个工具忘了标，锁着时它不出现，不是悄悄混进去。带它的是
-# 不改书、不记提议的那几个：读的十五个（`READ_BUDGET_TOOLS`），加 `offer_directions`（只给作者几个方向选，不写正文、不进清单，是意见）。会改书、
+# 不改书、不记提议的那几个：读的那几个（`READ_BUDGET_TOOLS`），加 `offer_directions`（只给作者几个方向选，不写正文、不进清单，是意见）。会改书、
 # 记提议的（`propose_*`、`decide_proposals`——它让前端去采纳）都不带。靠工具清单，不只靠开场那一句：模型就算想提议也没有那个工具可调；清单哪天
 # 漏了一个，`locks.check_proposal`（`change_set.append_item` 记每一条之前）再挡一道。
 GLOBAL_LOCK_OK_KEY = "global_lock_ok"
@@ -228,7 +229,7 @@ class AgentDeps:
     package: str
     thread_id: str
     round_id: str
-    summary_generator: Any | None = None
+    # ~~summary_generator~~：读章时现写摘要（第 1b 步拿掉，摘要归索引层，`index_reading`）。
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     # 这一轮是不是从界面上发的（`forwardedProps.canDecide`，CONTROL 10-11）：只有界面那一头会照 `decide_proposals` 去采纳，curl、夹具
     # 直接打的一轮没人执行，采纳当场回「没采纳」，不白等。
@@ -475,7 +476,7 @@ def _register_tools(target: Any) -> None:
     `prd.md` §3 按名字写死的摘要句式表。默认值是函数名 `*_tool`，与前两者一比就差
     一个后缀，界面上每次调用都会掉进「未登记的工具」分支、后半句全空。
     """
-    # 全局锁定开着时也给的就是下面这十六个（`GLOBAL_LOCK_OK`）：不改书、不记提议。下面那一段 sequential 的（写清单的）都不带。
+    # 全局锁定开着时也给的就是下面这几个（`GLOBAL_LOCK_OK`）：不改书、不记提议。下面那一段 sequential 的（写清单的）都不带。
     target.tool(offer_directions_tool, name="offer_directions", metadata=GLOBAL_LOCK_OK)
     target.tool(search_manuscript_tool, name="search_manuscript", metadata=GLOBAL_LOCK_OK)
     target.tool(list_chapters_tool, name="list_chapters", metadata=GLOBAL_LOCK_OK)
@@ -483,6 +484,7 @@ def _register_tools(target: Any) -> None:
     target.tool(list_card_categories_tool, name="list_card_categories", metadata=GLOBAL_LOCK_OK)
     target.tool(read_timeline_tool, name="read_timeline", metadata=GLOBAL_LOCK_OK)
     target.tool(read_chapter_tool, name="read_chapter", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_chapter_index_tool, name="read_chapter_index", metadata=GLOBAL_LOCK_OK)
     target.tool(read_card_tool, name="read_card", metadata=GLOBAL_LOCK_OK)
     target.tool(read_plan_node_tool, name="read_plan_node", metadata=GLOBAL_LOCK_OK)
     target.tool(read_material_tool, name="read_material", metadata=GLOBAL_LOCK_OK)
@@ -891,7 +893,7 @@ async def read_chapter_tool(
     paragraph_start: Annotated[int | None, Field(description="从第几段读起，0 起（0 是第 1 段）。不填从头读。")] = None,
     paragraph_end: Annotated[int | None, Field(description="读到第几段之前为止（这一段不读），0 起。不填就从起点往后读 100 段。")] = None,
 ) -> dict[str, Any]:
-    """读一章的正文段落，附这一章的章纲和摘要（摘要只给你看，作者看不到）。一个换行就是一段（空行不算一段）；paragraphs[i] 是第 paragraph_start+i+1 段，total 是全章段数。propose_text_change 的 after_paragraph / from_paragraph / to_paragraph 用的就是这套段号（1 起）。"""
+    """读一章的正文段落，附这一章的章纲和摘要（摘要来自索引、只给你看，作者看不到；不当证据，以正文为准）。一个换行就是一段（空行不算一段）；paragraphs[i] 是第 paragraph_start+i+1 段，total 是全章段数。propose_text_change 的 after_paragraph / from_paragraph / to_paragraph 用的就是这套段号（1 起）。"""
     if paragraph_start is None and paragraph_end is None:
         paragraph_range = None
     else:
@@ -902,18 +904,30 @@ async def read_chapter_tool(
     blocked = _no_chapters(ctx, "read", chapter_id)
     if blocked is not None:
         return ctx.deps.call("read_chapter", args, blocked)
-    if ctx.deps.summary_generator is None:
-        result = read_chapter(
-            ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range,
-            package=ctx.deps.package, thread_id=ctx.deps.thread_id,
-        )
-    else:
-        result = await read_chapter_with_summary(
-            ctx.deps.work, chapter_id, ctx.deps.now_time_id, package=ctx.deps.package,
-            summary_generator=ctx.deps.summary_generator, paragraph_range=paragraph_range,
-            thread_id=ctx.deps.thread_id,
-        )
+    result = read_chapter(
+        ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range,
+        package=ctx.deps.package, thread_id=ctx.deps.thread_id,
+    )
+    if result.get("found"):
+        # 摘要读索引层（`index_reading.summary_reader`）。~~没有或过期就用这一轮的对话模型当场现写一份、写进作品库的 `chapter_summary`~~
+        # （第 1b 步，作者 10-26）：不现写、不写那张表；过期的照样给、标出来。按已采纳的正文认（`ctx.deps.work`），同索引。
+        chapter = next((one for one in ctx.deps.work.get("chapters", []) if str(one.get("id")) == str(result["chapter_id"])), None)
+        summary = summary_reader(ctx.deps.package)(chapter) if chapter is not None else None
+        result = {**result, "chapter_summary": summary if summary is not None else NO_SUMMARY}
     return ctx.deps.call("read_chapter", args, result)
+
+
+def read_chapter_index_tool(
+    ctx: RunContext[AgentDeps],
+    from_chapter: Annotated[int, Field(description="从书序第几章读起（1 起，含这一章）。第几章同 list_chapters 不分卷时的先后：第 1 章是全书第一章。")] = 1,
+    to_chapter: Annotated[int | None, Field(description=f"读到第几章（含）；不填就从 from_chapter 往后 {CHAPTER_INDEX_LIMIT} 章。一次最多 {CHAPTER_INDEX_LIMIT} 章。")] = None,
+) -> dict[str, Any]:
+    """按书序读一段章节的索引（一次最多 30 章）：每章的摘要、关键事件（「第 a—b 段」，1 起，同 propose_text_change）、出场名字（人物 / 地点 / 物品 / 其他）、这一章埋下 / 回收的事，以及索引状态（已索引 / 过期 / 待索引 / 失败 / 空章）。要找前面某件事在哪一章、哪几段，先用它定位，再用 read_chapter 读原文：事件、埋下、回收各带 read_from / read_to，原样填进 read_chapter 的 paragraph_start / paragraph_end。摘要不当证据，引用、改稿一律回到原文；过期的那几章正文改过了，段号以 read_chapter 为准。"""
+    args = {"from_chapter": from_chapter, "to_chapter": to_chapter}
+    return ctx.deps.call(
+        "read_chapter_index", args,
+        chapter_index(ctx.deps.work, ctx.deps.package, ctx.deps.thread_id, from_chapter, to_chapter),
+    )
 
 
 
@@ -2525,7 +2539,11 @@ CHAPTER_RECAP_BUDGET = 1500
 
 
 def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) -> str | None:
-    """Render model-only recap; stale summaries stay honest and never generate here."""
+    """Render model-only recap; stale summaries stay honest and never generate here.
+
+    摘要读索引层（第 1b 步，作者 10-26，`index_reading.summary_reader`）：对得上的照给；正文后来改过的写「（这一章改过了，摘要是改之前的）」
+    再给旧的；没有的写「这一章还没有摘要」。没指定索引模型时退回作品库旧的 `chapter_summary`（版本对得上才用，不再写它）。
+    """
     # `work["chapters"]` 已经是叙事顺序（`storage._load_chapters`：卷序、卷内章序，不分卷的排最后）。~~按 position 重排~~：
     # position 是卷内序号，多卷书会把各卷的章搅在一起、漏掉前几卷的章（C1 派单 1.5）。
     chapters = list(work.get("chapters", []))
@@ -2535,13 +2553,9 @@ def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) 
 
     selected: list[str] = []
     used = len("前情提要：")
+    summary = summary_reader(package)
     for chapter in reversed(chapters[:current_index]):
-        chapter_id = str(chapter["id"])
-        loaded = load_chapter_summary(package, chapter_id, int(chapter.get("version", 0)))
-        if loaded is None or not loaded[0] or not loaded[1]:
-            text = "这一章还没有摘要"
-        else:
-            text = loaded[0]
+        text = summary(chapter) or NO_SUMMARY
         line = f"{chapter.get('title') or '未命名章节'}：{text}"
         extra = len(line) + (1 if selected else 0)
         if selected and used + extra > CHAPTER_RECAP_BUDGET:
@@ -2676,14 +2690,6 @@ def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     latest = users[-1]
     content = latest.get("content", "")
     return latest, content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-
-def _summary_generator(model: Any) -> Any:
-    async def generate(*, chapter_id: str, chapter_title: str, chapter_text: str) -> str:
-        return await generate_chapter_summary(
-            chapter_id=chapter_id, chapter_title=chapter_title, chapter_text=chapter_text, model=model,
-        )
-
-    return generate
 
 async def _settle_previous_rounds(package: str, thread_id: str, timeout: float = 10.0) -> None:
     """同一条对话上一轮还在跑就先等它收尾，最多 `timeout` 秒（作者 2026-10-15 停止回复：「停掉以后马上发下一轮，不许撞上『上一轮还没
@@ -3271,7 +3277,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
-        summary_generator=_summary_generator(model), can_decide=can_decide, global_lock=global_lock, rule_scopes=rule_scopes,
+        can_decide=can_decide, global_lock=global_lock, rule_scopes=rule_scopes,
     )
     history = load_history(package, thread_id)
     focus_line = _focus_line(focus, work)

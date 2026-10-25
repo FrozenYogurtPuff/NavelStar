@@ -1106,7 +1106,17 @@ def load_chapter_summary(package_path: str | Path, chapter_id: str, version: int
     return str(row[0]), int(row[1]) == version
 
 
+def load_chapter_summaries(package_path: str | Path) -> dict[str, tuple[str, int]]:
+    """作品库里旧的 `chapter_summary` 整张：章 id → (摘要, 写它时那一章的 version)。一次读完（`load_chapter_summary` 一章读一次，书开着时
+    每一次都要把整个库连 `-wal` 拷一份）。没指定索引模型时前情提要、`read_chapter` 退回读它（`index_reading`）。"""
+    with _readonly_database(package_db_path(package_path)) as conn:
+        rows = conn.execute("SELECT chapter_id, summary, summary_of_version FROM chapter_summary").fetchall()
+    return {str(row[0]): (str(row[1]), int(row[2])) for row in rows}
+
+
 def save_chapter_summary(package_path: str | Path, chapter_id: str, version: int, summary: str) -> None:
+    """~~读章时现写的摘要存这里~~：10-26 起（第 1b 步）产品代码不再写这张表，摘要归索引层（`derived/organizer.sqlite3`）。表的去留
+    不在那一单（不删、不迁）；留着这个函数给测试造旧书里已有的那几行。"""
     with closed_after(connect(package_path)) as conn:
         conn.execute(
             "INSERT INTO chapter_summary(chapter_id, summary, summary_of_version) VALUES (?, ?, ?) "

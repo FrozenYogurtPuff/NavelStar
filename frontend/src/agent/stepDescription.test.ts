@@ -80,6 +80,32 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("list_chapters", bad)).toBe("章节目录 limit 必须是 1 到 100 的整数");
   });
 
+  it("读章索引（第 1b 步）：先一行几章各什么状态，再一章一行「章名（状态）：摘要」；被截住补一句；不印章 id", () => {
+    const result = json({
+      found: true,
+      from_chapter: 1,
+      to_chapter: 3,
+      total_chapters: 377,
+      truncated: true,
+      usage_note: "说给模型听的那一段",
+      counts: { 已索引: 1, 过期: 1, 待索引: 1, 失败: 0, 空章: 0 },
+      chapters: [
+        { number: 1, chapter_id: "01JCH000000000000000000001", title: "入司", state: "已索引", summary: "沈砚入巡夜司。" },
+        { number: 2, chapter_id: "01JCH000000000000000000002", title: "名册", state: "过期", summary: "名册被墨点过。", state_note: "改过了" },
+        { number: 3, chapter_id: "01JCH000000000000000000003", title: "青绫纸", state: "待索引", state_note: "用 read_chapter 读原文" },
+      ],
+      truncation_note: "一次最多 30 章：……",
+    });
+    expect(stepDescription("read_chapter_index", result)).toBe(
+      "第 1–3 章：已索引 1 章、过期 1 章、待索引 1 章\n入司（已索引）：沈砚入巡夜司。\n名册（过期）：名册被墨点过。\n青绫纸（待索引）\n……后面的这一次没读",
+    );
+  });
+
+  it("读章索引章号不对：印后端那句话", () => {
+    const bad = json({ error: "invalid_target", message: "这本书一共 6 章，from_chapter 最大是 6" });
+    expect(stepDescription("read_chapter_index", bad)).toBe("这本书一共 6 章，from_chapter 最大是 6");
+  });
+
   it("读故事线：先说共几条，一条一行（标题，几个计划节点）；一条都没有就说没有，不印说给模型的那句", () => {
     const result = json({
       lines: [

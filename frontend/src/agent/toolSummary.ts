@@ -312,6 +312,11 @@ function summaryOf(
     }
     case "read_chapter":
       return readChapterSummary(args, lookupChapterName);
+    // 读章索引（第 1b 步，作者 10-26）：书序第几章到第几章。
+    case "read_chapter_index": {
+      const range = chapterIndexRange(args);
+      return range === null ? null : `读了${range}的索引`;
+    }
     /*
       读卡那一族（T7 R3，`read_setting_card` + `read_card_versions` + `read_appearances`
       + `read_aliases_terms` 四合一）。**`include` 要进句子**：四合一之后它是唯一能分辨
@@ -876,6 +881,14 @@ function basisPartOf(
     case "read_chapter":
       return plain(chapterBasis(args, lookupChapterName));
     /*
+      读章索引（第 1b 步，作者 10-26「给 AI 的东西作者心里有数」）：读的是索引层，不是哪一章的正文——所以不报成那几章，类别写「章索引」，
+      点了照这一排的规矩跳到「过程」里那一步（`toolId`）。
+    */
+    case "read_chapter_index": {
+      const range = chapterIndexRange(args);
+      return range === null ? null : { main: range, kind: CHAPTER_INDEX_KIND };
+    }
+    /*
       读卡那一支（T7 R3 四合一）。「参考了」那一排列的是**这一轮读到手的东西**，而四种读法
       读的都是**同一张卡**——所以这里只报那张卡，类别照旧「设定卡」。
 
@@ -1162,6 +1175,22 @@ export function basisSources<
 
 /** 「参考了」里技能那一格的类别字（同「沈砚（设定卡）」里的「设定卡」）。 */
 const SKILL_KIND = "技能";
+/** 「参考了」里读章索引那一格的类别字（「第 1–30 章（章索引）」）。 */
+const CHAPTER_INDEX_KIND = "章索引";
+
+/**
+ * `read_chapter_index` 读的是哪一段：「第 3–8 章」，只给起点是「第 3 章起」（后端从起点往后读 30 章，`CHAPTER_INDEX_LIMIT`）。
+ * 起点不给是第 1 章（同后端的缺省）。章号不是正整数（参数坏了）→ `null`。
+ */
+function chapterIndexRange(args: Record<string, unknown>): string | null {
+  const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 1;
+  const from = args.from_chapter === undefined || args.from_chapter === null ? 1 : args.from_chapter;
+  const to = args.to_chapter;
+  if (!whole(from)) return null;
+  if (to === undefined || to === null) return `第 ${from} 章起`;
+  if (!whole(to)) return null;
+  return from === to ? `第 ${from} 章` : `第 ${from}–${to} 章`;
+}
 /** 写作守则那一项技能的名字（`backend/skills.py` 的 `WRITING_RULES_SKILL_NAME`）。 */
 const WRITING_RULES_NAME = "写作守则";
 
