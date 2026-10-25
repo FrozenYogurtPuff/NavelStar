@@ -8,7 +8,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
 from uuid import uuid4
@@ -24,9 +24,8 @@ from .agent_tools import (
     NO_STORY_LINES,
     TEXT_PROPOSAL_HEAD_LENGTH,
     PlanLandings,
+    _addressable_paragraphs,
     _new_ulid,
-    _paragraphs,
-    _search_chunk_spans,
     card_category_template,
     card_named_values,
     check_draft,
@@ -672,15 +671,55 @@ item_id 是提议的 id：提议工具回给你的 item.id，或者开场「还�
     return deps.call("decide_proposals", args, result)
 
 
-def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | list[int] | None:
-    if hit.get("field") != "text":
+def _block_paragraphs(hit: Mapping[str, Any], paragraphs: list[str]) -> tuple[int, int] | None:
+    """语义索引里那一块现在是这一章的哪几段：read_chapter 用的 0 起左闭右开区间；正文里已经没有这几段原文了是 None。
+
+    先核存下的区间还是不是这几段原文（索引过期时作者可能改过）；不是就在这一章里找一模一样的连续几段，
+    挑离原来位置最近的一处——前面插了一段、整块往后挪了也认得出。~~拿 excerpt 开头去比每一段~~：
+    那是一块就是一段（按空行切）时的认法，一块现在是好几段。
+    """
+    text, start, end = hit.get("text"), hit.get("paragraph_start"), hit.get("paragraph_end")
+    if hit.get("field") != "text" or not isinstance(text, str) or not isinstance(start, int) or not isinstance(end, int):
         return None
-    indexed = hit.get("paragraph_start")
-    if isinstance(indexed, int) and 0 <= indexed < len(paragraphs):
-        return indexed
-    prefix = str(hit.get("excerpt", "")).rstrip("…")
-    matches = [i for i, paragraph in enumerate(paragraphs) if paragraph.startswith(prefix)]
-    return matches[0] if len(matches) == 1 else matches or None
+    lines = text.split("\n")
+    size = len(lines)
+    if paragraphs[start:start + size] == lines:
+        return start, start + size
+    found = [at for at in range(len(paragraphs) - size + 1) if paragraphs[at] == lines[0] and paragraphs[at:at + size] == lines]
+    if not found:
+        return None
+    at = min(found, key=lambda at: abs(at - start))
+    return at, at + size
+
+
+def _chapter_block_hits(
+    work: Mapping[str, Any], found: Sequence[Mapping[str, Any]], *, stale: bool,
+    chapter_ids: Sequence[str] | None = None, terms: Sequence[str] = (),
+) -> list[dict[str, Any]]:
+    """语义命中里章正文那几块，换成给 AI 的形状：excerpt 是那一块原文，paragraph_no 是它的第一段（1 起），
+    read_from / read_to 照原样能交给 read_chapter。索引过期、这一块的原文已经找不到了的，照实标 position: changed
+    （段号三格是 null），不悄悄丢掉。`terms` 不空时只留含其中一个词的块（按人物筛）。"""
+    allowed = set(chapter_ids) if chapter_ids is not None else None
+    chapters = {str(ch.get("id")): ch for ch in work.get("chapters", [])}
+    hits: list[dict[str, Any]] = []
+    for hit in found:
+        if hit.get("kind") != "chapter" or hit.get("field") != "text":
+            continue
+        chapter_id = str(hit.get("id"))
+        chapter = chapters.get(chapter_id)
+        if chapter is None or (allowed is not None and chapter_id not in allowed):
+            continue
+        block = str(hit.get("text", ""))
+        if terms and not any(term and term in block for term in terms):
+            continue
+        position = _block_paragraphs(hit, _addressable_paragraphs(str(chapter.get("text", ""))))
+        if position is None:
+            if stale:
+                hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_no": None, "read_from": None, "read_to": None, "score": hit.get("score"), "excerpt": block, "position": "changed"})
+            continue
+        start, end = position
+        hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_no": start + 1, "read_from": start, "read_to": end, "score": hit.get("score"), "excerpt": block})
+    return hits
 
 
 SEMANTIC_CORE_MIN_LIMIT = 20
@@ -688,7 +727,7 @@ SEMANTIC_CORE_LIMIT_MULTIPLIER = 5
 
 def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
     """按意思搜索正文；索引过期时保留旧索引结果并标记 stale，不假装它包含最近改动。"""
-    result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER)))
+    result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER), blocks=True))
     semantic_hits = result.get("hits", [])
     source_truncated = bool(result.get("truncated"))
     fallback_total: int | None = None
@@ -696,47 +735,29 @@ def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids:
     stale = bool(result.get("stale"))
     if result.get("available") and not stale:
         mode, reason = "semantic", ("没有和这句话意思相近的内容" if not semantic_hits else "使用新鲜的语义索引")
+        hits = _chapter_block_hits(ctx.deps.work, semantic_hits, stale=False, chapter_ids=chapter_ids)
     elif result.get("available") and semantic_hits and stale:
         mode, reason = "stale", "索引过期，以下结果来自旧索引；不许当成最近改动的完整结果"
+        hits = _chapter_block_hits(ctx.deps.work, semantic_hits, stale=True, chapter_ids=chapter_ids)
     else:
         keyword = search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id, limit=limit)
+        hits = []
         if not query or not keyword.get("found"):
-            mode, reason, semantic_hits = "unavailable", "语义索引不可用，关键词搜索也没有命中", []
+            mode, reason = "unavailable", "语义索引不可用，关键词搜索也没有命中"
         else:
             mode = "keyword_fallback"
             reason = "语义索引已过期，改用关键词搜索" if stale else "语义索引不可用，改用关键词搜索"
-            semantic_hits = [
-                {"kind": "chapter", "id": hit["chapter_id"], "field": "text", "score": None, "excerpt": hit["paragraph"], "chapter_title": hit.get("chapter_title", "")}
+            # 同关键词那一支的段号和窗口；excerpt 是那一扇窗（命中那一段连同前后各一段）。
+            hits = [
+                {"chapter_id": hit["chapter_id"], "chapter_title": hit.get("chapter_title", ""),
+                 "paragraph_no": hit["paragraph_no"], "read_from": hit["read_from"], "read_to": hit["read_to"], "score": None,
+                 "excerpt": "\n".join(part for part in (hit["before"], hit["paragraph"], hit["after"]) if part)}
                 for hit in keyword.get("hits", [])
             ]
-            fallback_total = int(keyword.get("total", len(semantic_hits)))
-            fallback_remaining = int(keyword.get("remaining", max(0, fallback_total - len(semantic_hits))))
+            fallback_total = int(keyword.get("total", len(hits)))
+            fallback_remaining = int(keyword.get("remaining", max(0, fallback_total - len(hits))))
             source_truncated = bool(keyword.get("truncated"))
-    result = {**result, "mode": mode, "reason": reason, "hits": semantic_hits}
-    allowed = set(chapter_ids) if chapter_ids is not None else None
-    chapters = {str(ch.get("id")): ch for ch in ctx.deps.work.get("chapters", [])}
-    hits: list[dict[str, Any]] = []
-    for hit in result.get("hits", []):
-        if hit.get("kind") != "chapter":
-            continue
-        chapter_id = str(hit.get("id"))
-        if allowed is not None and chapter_id not in allowed:
-            continue
-        chapter = chapters.get(chapter_id)
-        if chapter is None:
-            continue
-        text = str(chapter.get("text", ""))
-        paragraphs = _paragraphs(text)
-        spans = _search_chunk_spans(text)
-        paragraph_index = _hit_paragraph(hit, paragraphs)
-        if paragraph_index is None:
-            if stale and hit.get("field") == "text":
-                hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": hit.get("excerpt", ""), "position": "changed"})
-            continue
-        indices = paragraph_index if isinstance(paragraph_index, list) else [paragraph_index]
-        for index in indices:
-            start, end = spans[index]
-            hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_start": start, "paragraph_end": end, "score": hit.get("score"), "excerpt": paragraphs[index]})
+    result = {**result, "mode": mode, "reason": reason}
     selected = hits[:max(0, limit)]
     if fallback_total is not None and fallback_remaining is not None:
         total = fallback_total
@@ -834,41 +855,17 @@ def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, 
 def find_style_examples_tool(
     ctx: RunContext[AgentDeps],
     query: Annotated[str, Field(description="要找什么样的场面，用一句话描述，如「雨夜里两人对峙」。")],
-    viewpoint_card_id: Annotated[str | None, Field(description="只要这个人物（概念卡 id）出现的段落；不填不限。")] = None,
-    limit: Annotated[int, Field(description="最多回几段，默认 3。")] = 3,
+    viewpoint_card_id: Annotated[str | None, Field(description="只要这个人物（概念卡 id）出现的那几块；不填不限。")] = None,
+    limit: Annotated[int, Field(description="最多回几块，默认 3。")] = 3,
 ) -> dict[str, Any]:
-    """按意思找作者自己写过的同类场面，当文风的样子。只回正文段落；按人物筛完不够就少给，不拿设定说明凑数。"""
-    result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER)))
+    """按意思找作者自己写过的同类场面，当文风的样子。只回正文：每条是连续几段合成的一块（excerpt，不超过约 400 字，一段本身更长就是那一段）；paragraph_no 是这一块的第一段，1 起，同 propose_text_change；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一块和它的上下文。按人物筛完不够就少给，不拿设定说明凑数。"""
+    result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER), blocks=True))
     mode = "stale" if result.get("stale") and result.get("available") else ("semantic" if result.get("available") else "unavailable")
     semantic_reason = "没有和这句话意思相近的内容" if mode == "semantic" and not result.get("hits") else None
-    hits: list[dict[str, Any]] = []
     cards = {str(c.get("id")): c for c in ctx.deps.work.get("concepts", [])}
     card = cards.get(str(viewpoint_card_id)) if viewpoint_card_id else None
     terms = ([str(card.get("title", ""))] + [str(x) for x in card.get("aliases", [])]) if card else []
-    for hit in result.get("hits", []):
-        if hit.get("kind") != "chapter":
-            continue
-        chapter = next((c for c in ctx.deps.work.get("chapters", []) if str(c.get("id")) == str(hit.get("id"))), None)
-        if chapter is None:
-            continue
-        text = str(chapter.get("text", ""))
-        paragraphs = _paragraphs(text)
-        spans = _search_chunk_spans(text)
-        paragraph_index = _hit_paragraph(hit, paragraphs)
-        if paragraph_index is None:
-            if mode == "stale" and hit.get("field") == "text":
-                excerpt = str(hit.get("excerpt", ""))
-                if not terms or any(term and term in excerpt for term in terms):
-                    hits.append({"chapter_id": str(hit["id"]), "chapter_title": chapter.get("title", ""), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": excerpt, "position": "changed"})
-            continue
-        indices = paragraph_index if isinstance(paragraph_index, list) else [paragraph_index]
-        for index in indices:
-            if terms and not any(term and term in paragraphs[index] for term in terms):
-                continue
-            start, end = spans[index]
-            hits.append({"chapter_id": str(hit["id"]), "chapter_title": chapter.get("title", ""), "paragraph_start": start, "paragraph_end": end, "score": hit.get("score"), "excerpt": paragraphs[index]})
-    if mode == "unavailable":
-        hits = []
+    hits = [] if mode == "unavailable" else _chapter_block_hits(ctx.deps.work, result.get("hits", []), stale=mode == "stale", terms=terms)
     output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": semantic_reason or result.get("reason") or ("索引过期，以下结果来自旧索引" if mode == "stale" else ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引"))}
     return ctx.deps.call("find_style_examples", {"query": query, "viewpoint_card_id": viewpoint_card_id, "limit": limit}, output)
 
@@ -1606,7 +1603,7 @@ def search_manuscript_tool(
     chapter_ids: Annotated[list[str] | None, Field(description="只在这几章里找（章 id 列表，从 list_chapters 取）；不填找全书。")] = None,
     limit: Annotated[int, Field(description="最多回几条命中，默认 8。")] = 8,
 ) -> dict[str, Any]:
-    """在正文里找内容。回包 truncated 为真时说明还有没回来的命中，照提示提高 limit、换词或缩小章节范围继续查，不能把这一页当成全书。要知道有哪些章用 list_chapters。"""
+    """在正文里找内容。一个换行就是一段，同 read_chapter。每条命中带两种段号：paragraph_no 是第几段，1 起，同 propose_text_change 和回复里的段落链接；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一条的全文。keyword：一段含这个词算一条，同一章几段各算一条；paragraph 是命中那一段（原样），before / after 是前后各一段，三段合起来超过 600 字时截短 before / after、截掉处写「…」。semantic：每条是连续几段合成的一块（excerpt，不超过约 400 字），paragraph_no 是这一块的第一段。回包 truncated 为真时说明还有没回来的命中，照提示提高 limit、换词或缩小章节范围继续查，不能把这一页当成全书。要知道有哪些章用 list_chapters。"""
     args = {"query": query, "mode": mode, "chapter_ids": chapter_ids, "limit": limit}
     if mode == "keyword":
         result = {**search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, limit, package=ctx.deps.package, thread_id=ctx.deps.thread_id), "mode": "keyword"}

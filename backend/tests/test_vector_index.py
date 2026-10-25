@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.semantic_search import semantic_search
 from backend.storage import create_package, load_work
-from backend.vector_index import _chunks, embed_texts, index_status, rebuild_index
+from backend.vector_index import CHUNK_VERSION, _chunks, embed_texts, index_status, rebuild_index
 
 SEED: dict[str, Any] = {
     "title": "向量书",
@@ -124,16 +125,48 @@ def test_embed_batch_boundary_rebuild_and_search_are_end_to_end(tmp_path: Path, 
 
 
 def test_chunks_follow_shared_fields_and_paragraphs(tmp_path: Path) -> None:
+    """~~按空行切成「甲段\\n同段」「乙段」「丙段」三块~~：10-26 起一个换行一段、空行不算一段，四段合起来没到 400 字，是一块，
+    段号区间是 read_chapter 的 0..4。别的格子没有段号。"""
     chunks = _chunks(SEED)
-    assert [(c["kind"], c["field"], c["text"]) for c in chunks] == [
-        ("chapter", "title", "第一章"),
-        ("chapter", "text", "甲段\n同段"),
-        ("chapter", "text", "乙段"),
-        ("chapter", "text", "丙段"),
-        ("chapter", "outline", "章纲"),
-        ("volume", "title", "第一卷"),
-        ("volume", "outline", "卷纲"),
+    assert [(c["kind"], c["field"], c["text"], c["paragraph_start"], c["paragraph_end"]) for c in chunks] == [
+        ("chapter", "title", "第一章", None, None),
+        ("chapter", "text", "甲段\n同段\n乙段\n丙段", 0, 4),
+        ("chapter", "outline", "章纲", None, None),
+        ("volume", "title", "第一卷", None, None),
+        ("volume", "outline", "卷纲", None, None),
     ]
+
+
+def _long_chapter(paragraphs: int = 150, seed: int = 7) -> str:
+    """照作者的书：一个换行一段、没有空行，段长从一个字的「嗯。」到三百来字不等，偶尔一段比一块的上限还长。"""
+    import random
+    rng = random.Random(seed)
+    lengths = [rng.choice([1, 3, 12, 25, 40, 60, 90, 150, 320]) for _ in range(paragraphs)]
+    lengths[37] = 520
+    return "\n".join(f"{index:03d}" + "字" * length for index, length in enumerate(lengths))
+
+
+def test_long_chapter_blocks_stay_under_the_cap_keep_paragraphs_whole_and_carry_their_range(tmp_path: Path) -> None:
+    from backend.agent_tools import SEMANTIC_BLOCK_CHARS, _addressable_paragraphs, read_chapter
+
+    text = _long_chapter()
+    work = {**SEED, "chapters": [{**SEED["chapters"][0], "text": text}]}
+    paragraphs = _addressable_paragraphs(text)
+    assert len(paragraphs) == 150
+    blocks = [c for c in _chunks(work) if c["field"] == "text"]
+    assert 15 < len(blocks) < 150
+    covered = 0
+    for block in blocks:
+        start, end = block["paragraph_start"], block["paragraph_end"]
+        assert start == covered and end > start
+        assert len(block["text"]) <= SEMANTIC_BLOCK_CHARS or end - start == 1
+        # 不切开一段：块的原文正好是这几段整段接起来，读这个区间读到的就是它。
+        assert block["text"] == "\n".join(paragraphs[start:end])
+        assert read_chapter(work, "c1", None, (start, end))["paragraphs"] == block["text"].split("\n")
+        covered = end
+    assert covered == len(paragraphs)
+    alone = next(block for block in blocks if block["paragraph_start"] == 37)
+    assert (alone["paragraph_end"], len(alone["text"])) == (38, 523)
 
 
 def test_rebuild_writes_derived_index_and_status(tmp_path: Path, monkeypatch) -> None:
@@ -141,12 +174,14 @@ def test_rebuild_writes_derived_index_and_status(tmp_path: Path, monkeypatch) ->
     package = _package(tmp_path)
     _configure(tmp_path, package)
     result = asyncio.run(rebuild_index(package, _fake_embedder))
-    assert result == {"chunks": 7, "reused": 0, "embedded": 7, "model": "embed-model", "profileId": "p1", "indexedRevision": 0}
+    assert result == {"chunks": 5, "reused": 0, "embedded": 5, "model": "embed-model", "profileId": "p1", "indexedRevision": 0}
     index = package / "derived" / "index.sqlite3"
     assert index.is_file()
     assert (package / "work.sqlite3").stat().st_size != 0
     status = index_status(package)
-    assert status == {"built": True, "model": "embed-model", "profileId": "p1", "indexedRevision": 0, "currentRevision": 0, "chunks": 7, "stale": False, "mismatch": False, "reason": None}
+    assert status == {"built": True, "model": "embed-model", "profileId": "p1", "indexedRevision": 0, "currentRevision": 0, "chunks": 5, "stale": False, "mismatch": False, "reason": None}
+    with sqlite3.connect(index) as conn:
+        assert conn.execute("SELECT chunk_version FROM index_meta").fetchone() == (CHUNK_VERSION,)
     index.unlink()
     assert load_work(package)["chapters"][0]["text"] == "甲段\n同段\n\n乙段\n\n丙段"
 
@@ -187,9 +222,9 @@ def test_incremental_rebuild_reuses_unchanged_chunks_and_reembeds_changed_text(t
         conn.commit()
     second = asyncio.run(rebuild_index(package, recording))
     assert first["reused"] == 0 and first["embedded"] == first["chunks"]
-    assert second["reused"] == 6 and second["embedded"] == 1
+    assert second["reused"] == 4 and second["embedded"] == 1
     assert second["reused"] + second["embedded"] == second["chunks"]
-    assert sum(len(batch) for batch in calls) == 8
+    assert sum(len(batch) for batch in calls) == 6
 
 
 def test_incremental_rebuild_does_not_reuse_when_model_or_profile_changes(tmp_path: Path, monkeypatch) -> None:
@@ -228,17 +263,79 @@ def test_incremental_rebuild_does_not_reuse_changed_text_vector(tmp_path: Path, 
     asyncio.run(rebuild_index(package, recording))
     embedded.clear()
     index = package / "derived" / "index.sqlite3"
-    changed_key = ("chapter", "c1", "text", None, "修改后的乙段")
+    changed_block = "甲段\n同段\n修改后的乙段\n丙段"
+    changed_key = ("chapter", "c1", "text", None, changed_block)
     with sqlite3.connect(package / "work.sqlite3") as conn:
         conn.execute("UPDATE chapter SET text = ? WHERE id = ?", ("甲段\n同段\n\n修改后的乙段\n\n丙段", "c1")); conn.execute("UPDATE work SET revision = 1"); conn.commit()
     asyncio.run(rebuild_index(package, recording))
-    assert embedded == ["修改后的乙段"]
+    assert embedded == [changed_block]
     with sqlite3.connect(index) as conn:
-        row = conn.execute("SELECT kind,object_id,field,time_point_id,text,vector FROM chunk WHERE text = ?", ("修改后的乙段",)).fetchone()
+        row = conn.execute("SELECT kind,object_id,field,time_point_id,text,vector,paragraph_start,paragraph_end FROM chunk WHERE text = ?", (changed_block,)).fetchone()
     assert row is not None
     assert row[:5] == changed_key
-    vector = asyncio.run(_fake_embedder(["修改后的乙段"], "embed-model", {"id": "p1"}))[0]
+    assert row[6:] == (0, 4)
+    vector = asyncio.run(_fake_embedder([changed_block], "embed-model", {"id": "p1"}))[0]
     assert row[5] == __import__("array").array("f", vector).tobytes()
+
+
+def _write_legacy_index(package: Path, profile_id: str, model: str, revision: int) -> None:
+    """10-26 之前建的索引，照那时 `_write_index` 的表结构原样：块没有段号两格，index_meta 没有切块版本那一格，
+    正文按空行切（「甲段\\n同段」「乙段」「丙段」三块）。"""
+    import array
+    path = package / "derived" / "index.sqlite3"
+    path.parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript("""
+        CREATE TABLE chunk (
+          id INTEGER PRIMARY KEY, kind TEXT NOT NULL, object_id TEXT NOT NULL,
+          field TEXT NOT NULL, time_point_id TEXT NULL, text TEXT NOT NULL,
+          vector BLOB NOT NULL
+        );
+        CREATE TABLE index_meta (
+          built_with_profile TEXT NOT NULL, built_with_model TEXT NOT NULL,
+          built_at TEXT NOT NULL, indexed_revision INTEGER NOT NULL
+        );
+        """)
+        for text in ("甲段\n同段", "乙段", "丙段"):
+            conn.execute(
+                "INSERT INTO chunk(kind,object_id,field,time_point_id,text,vector) VALUES(?,?,?,?,?,?)",
+                ("chapter", "c1", "text", None, text, array.array("f", [1.0] * 8).tobytes()),
+            )
+        conn.execute("INSERT INTO index_meta VALUES(?,?,?,?)", (profile_id, model, "2026-10-20T00:00:00+00:00", revision))
+        conn.commit()
+
+
+def test_legacy_index_is_unusable_and_asks_for_rebuild_not_stale(tmp_path: Path, monkeypatch) -> None:
+    """旧的整章（按空行切）索引：同一个档案、同一个模型、作品也没改过，照样当「不可用、要重建」（同换了模型那一档）。
+    不能当「过期但照用」：旧块没有段号，段号口径也对不上。"""
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path)
+    _configure(tmp_path, package)
+    _write_legacy_index(package, "p1", "embed-model", 0)
+
+    status = index_status(package)
+    # 界面那一句照「要重建」那一套走（built 真、mismatch 真 → 「重建索引」），不是「索引损坏、没建过」那一档。
+    assert status == {"built": True, "model": "embed-model", "profileId": "p1", "indexedRevision": 0, "currentRevision": 0,
+                      "chunks": 3, "stale": False, "mismatch": True,
+                      "reason": "索引是旧的切法建的（按空行分块），段号对不上，需要重建索引"}
+    searched = asyncio.run(semantic_search(package, "甲段", 5, _fake_embedder))
+    assert searched["available"] is False and searched["hits"] == []
+
+    # AI 那一头：按意思找不拿旧块，改用关键词，照实说语义索引不可用。
+    from types import SimpleNamespace
+    from typing import cast
+
+    from backend import agent as agent_module
+    monkeypatch.setattr("backend.semantic_search.embed_texts", _fake_embedder)
+    deps = agent_module.AgentDeps(work=load_work(package), now_time_id=None, focus={}, package=str(package), thread_id="t", round_id="r")
+    result = agent_module.search_manuscript_tool(cast(Any, SimpleNamespace(deps=deps)), "乙段", "semantic")
+    assert (result["mode"], result["reason"]) == ("keyword_fallback", "语义索引不可用，改用关键词搜索")
+    assert [(hit["paragraph_no"], hit["read_from"], hit["read_to"]) for hit in result["hits"]] == [(3, 1, 4)]
+
+    # 重建一次就好了：新切法、带切块版本。
+    asyncio.run(rebuild_index(package, _fake_embedder))
+    rebuilt = index_status(package)
+    assert (rebuilt["mismatch"], rebuilt["stale"], rebuilt["reason"], rebuilt["chunks"]) == (False, False, None, 5)
 
 
 def test_unconfigured_status_is_explicit(tmp_path: Path, monkeypatch) -> None:

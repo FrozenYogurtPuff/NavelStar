@@ -764,13 +764,22 @@ def _skip_detail(kind: str, reason: str, target: Mapping[str, Any],
 
 MAX_SEARCH_HITS = 100
 MAX_CHAPTER_PARAGRAPHS = 100
+# 关键词命中那一扇窗（命中那一段 + 前后各一段）合起来的字数上限；命中那一段本身不截（作者 10-26 定的第 0 步）。
+SEARCH_WINDOW_CHARS = 600
+# 语义索引里一块正文的字数上限：连续几段合成一块，不切开一段；一段本身更长就单独一块。
+SEMANTIC_BLOCK_CHARS = 400
 
 
 def search_text(
     work: Mapping[str, Any], keyword: str, now_time_id: str | None, chapter_ids: Sequence[str] | None = None,
     limit: int = MAX_SEARCH_HITS, package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
-    """Find keyword-containing paragraphs, optionally limited to chapters."""
+    """Find keyword-containing paragraphs, optionally limited to chapters.
+
+    A paragraph is what `read_chapter` numbers (one newline); a hit is that paragraph and one
+    neighbour on each side (`_search_window`). ~~Blank-line chunks~~: the author's books mostly
+    have no blank line, so a chunk was a whole chapter and eight hits could be 40 000 characters.
+    """
     work, view = _merged_work(work, package, thread_id)
     allowed = set(chapter_ids) if chapter_ids is not None else None
     selected_limit = max(0, limit)
@@ -781,16 +790,22 @@ def search_text(
         if allowed is not None and chapter_id not in allowed:
             continue
         text = str(chapter.get("text", ""))
-        for paragraph in _paragraphs(text):
+        paragraphs = _addressable_paragraphs(text)
+        spans: list[tuple[int, int]] | None = None
+        for index, paragraph in enumerate(paragraphs):
             if keyword and keyword in paragraph:
                 total += 1
                 if len(hits) < selected_limit:
+                    spans = spans if spans is not None else _paragraph_spans(text)
                     hits.append({
                         "chapter_id": chapter_id,
                         "chapter_title": chapter.get("title", ""),
                         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
-                        "beat": _beat_for_paragraph(chapter, paragraph),
-                        "paragraph": paragraph,
+                        "beat": _beat_for_span(chapter, spans[index]),
+                        "paragraph_no": index + 1,
+                        "read_from": max(0, index - 1),
+                        "read_to": min(len(paragraphs), index + 2),
+                        **_search_window(paragraphs, index),
                     })
     if total == 0:
         result = _not_found(f"正文关键词「{keyword}」", work, now_time_id,
@@ -803,18 +818,60 @@ def search_text(
             "truncated": remaining > 0, "view": view}
 
 
-def _paragraphs(text: str) -> list[str]:
-    if not text:
-        return []
-    # Preserve the search/index chunk boundary: paragraphs are separated by a
-    # blank line, while a single newline remains inside one searchable chunk.
-    return [part for part in re.split(r"\n(?:[\t ]*\n)+", text) if part]
+def _search_window(paragraphs: Sequence[str], index: int) -> dict[str, str]:
+    """命中那一段原样，前后各一段；三段合起来超过 SEARCH_WINDOW_CHARS 时截前后那两段，留靠近命中那一头，截掉的地方写「…」。
+
+    前后没有那一段时是空串；有、但一个字都放不下时只剩「…」，好让模型知道 read_from / read_to 里还有它。
+    """
+    paragraph = paragraphs[index]
+    before = paragraphs[index - 1] if index > 0 else ""
+    after = paragraphs[index + 1] if index + 1 < len(paragraphs) else ""
+    room = max(0, SEARCH_WINDOW_CHARS - len(paragraph))
+    if len(before) + len(after) > room:
+        if len(before) <= room // 2:
+            after = _clip_head(after, room - len(before))
+        elif len(after) <= room - room // 2:
+            before = _clip_tail(before, room - len(after))
+        else:
+            before, after = _clip_tail(before, room // 2), _clip_head(after, room - room // 2)
+    return {"before": before, "paragraph": paragraph, "after": after}
+
+
+def _clip_tail(text: str, room: int) -> str:
+    """留结尾（挨着下一段那头）。"""
+    return text if len(text) <= room else "…" + text[len(text) - max(0, room - 1):]
+
+
+def _clip_head(text: str, room: int) -> str:
+    """留开头（挨着上一段那头）。"""
+    return text if len(text) <= room else text[:max(0, room - 1)] + "…"
 
 
 def _addressable_paragraphs(text: str) -> list[str]:
     if not text:
         return []
     return [part for part in re.split(r"\n(?:[\t ]*\n)*", text) if part]
+
+
+def _paragraph_blocks(text: str) -> list[tuple[int, int, str]]:
+    """语义索引的正文块：连续几段（`_addressable_paragraphs` 那一套）合起来不超过 SEMANTIC_BLOCK_CHARS，不切开一段。
+
+    回 (起, 止, 原文)：起止是 read_chapter 用的 0 起左闭右开区间，原文是那几段用一个换行接起来。
+    ~~按空行切~~：作者的书大多一个换行一段，按空行切一章就是一块（10-26）。也不一段一块：一章 150–230 段，
+    一本八九万个向量，纯 Python 余弦一次查询要十几秒。
+    """
+    paragraphs = _addressable_paragraphs(text)
+    blocks: list[tuple[int, int, str]] = []
+    start, size = 0, 0
+    for index, paragraph in enumerate(paragraphs):
+        if index > start and size + 1 + len(paragraph) > SEMANTIC_BLOCK_CHARS:
+            blocks.append((start, index, "\n".join(paragraphs[start:index])))
+            start, size = index, len(paragraph)
+        else:
+            size = len(paragraph) if index == start else size + 1 + len(paragraph)
+    if paragraphs:
+        blocks.append((start, len(paragraphs), "\n".join(paragraphs[start:])))
+    return blocks
 
 
 def _paragraph_spans(text: str) -> list[tuple[int, int]]:
@@ -906,26 +963,12 @@ def _recorded_beat(item: Mapping[str, Any], package: str, round_id: str, chapter
     return {"message": message, "item": item}
 
 
-def _search_chunk_spans(text: str) -> list[tuple[int, int]]:
-    """Half-open addressable-paragraph range covered by each `_paragraphs` chunk.
+def _beat_for_span(chapter: Mapping[str, Any], span: tuple[int, int]) -> dict[str, Any] | None:
+    """盖住这一段（`_paragraph_spans` 给的 UTF-16 区间，和节拍的 range 同一套）的第一个节拍。
 
-    The index and keyword search keep their blank-line chunks; numbers shown to
-    the model are addressable paragraphs, the ones `propose_text_change` edits.
-    A chunk holds no blank line, so its own addressable split is its share.
+    ~~拿段落原文 `text.find` 找位置~~：按段切以后「「是。」」这样的短段一章里常有好几处，找到的总是第一处。
     """
-    spans: list[tuple[int, int]] = []
-    start = 0
-    for chunk in _paragraphs(text):
-        end = start + len(_addressable_paragraphs(chunk))
-        spans.append((start, end))
-        start = end
-    return spans
-
-
-def _beat_for_paragraph(chapter: Mapping[str, Any], paragraph: str) -> dict[str, Any] | None:
-    text = str(chapter.get("text", ""))
-    start = text.find(paragraph)
-    end = start + len(paragraph)
+    start, end = span
     for beat in chapter.get("beats", []):
         rng = beat.get("range")
         if rng and start < rng.get("end", 0) and end > rng.get("start", 0):

@@ -11,7 +11,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from .agent_tools import _paragraphs
+from .agent_tools import _paragraph_blocks
 from .projection import point_ranks
 from .search import SEARCH_FIELDS
 from .settings import package_settings, resolve_model, safe_api_key, user_settings
@@ -19,6 +19,11 @@ from .storage import DERIVED_DIRNAME, closed_after, load_work
 
 INDEX_FILENAME = "index.sqlite3"
 EMBED_BATCH = 50
+# 章正文怎么切块。块的段号区间存在索引里、原样交给 AI，切法一变旧索引的段号就对不上：切法每变一次加一，
+# 版本不一样的索引当「要重建」（同换了模型），不当「过期但照用」。
+# 1：按空行切（index_meta 里没有这一格）；2：连续几段合成不超过约 400 字的一块（10-26，`_paragraph_blocks`）。
+CHUNK_VERSION = 2
+LEGACY_CHUNK_VERSION = 1
 Embedder = Callable[[Sequence[str], str, Mapping[str, Any]], Awaitable[list[list[float]]]]
 
 
@@ -61,18 +66,23 @@ def _chunks(work: Mapping[str, Any]) -> list[dict[str, Any]]:
     chunks: list[dict[str, Any]] = []
     ranks = point_ranks(work)
 
-    def add(kind: str, item: Mapping[str, Any], field: str, text: str, time_id: str | None = None) -> None:
+    def add(
+        kind: str, item: Mapping[str, Any], field: str, text: str, time_id: str | None = None,
+        paragraphs: tuple[int, int] | None = None,
+    ) -> None:
         if text:
             chunks.append({
                 "kind": kind, "object_id": str(item["id"]), "field": field,
                 "time_point_id": time_id, "text": text,
+                "paragraph_start": None if paragraphs is None else paragraphs[0],
+                "paragraph_end": None if paragraphs is None else paragraphs[1],
             })
 
     for chapter in work.get("chapters", []):
         for field in SEARCH_FIELDS["chapter"]:
             if field == "text":
-                for paragraph in _paragraphs(str(chapter.get(field, ""))):
-                    add("chapter", chapter, field, paragraph)
+                for start, end, block in _paragraph_blocks(str(chapter.get(field, ""))):
+                    add("chapter", chapter, field, block, paragraphs=(start, end))
             else:
                 add("chapter", chapter, field, str(chapter.get(field, "")))
     for volume in work.get("volumes", []):
@@ -102,27 +112,31 @@ def _chunks(work: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _write_index(path: Path, chunks: Sequence[Mapping[str, Any]], vectors: Sequence[Sequence[float]], profile_id: str, model: str, revision: int) -> None:
     conn = sqlite3.connect(path)
     try:
+        # paragraph_start / paragraph_end：章正文那一块在 read_chapter 里的 0 起左闭右开区间，别的格子是 NULL。
         conn.executescript("""
         CREATE TABLE chunk (
           id INTEGER PRIMARY KEY, kind TEXT NOT NULL, object_id TEXT NOT NULL,
           field TEXT NOT NULL, time_point_id TEXT NULL, text TEXT NOT NULL,
-          vector BLOB NOT NULL
+          vector BLOB NOT NULL, paragraph_start INTEGER NULL, paragraph_end INTEGER NULL
         );
         CREATE TABLE index_meta (
           built_with_profile TEXT NOT NULL, built_with_model TEXT NOT NULL,
-          built_at TEXT NOT NULL, indexed_revision INTEGER NOT NULL
+          built_at TEXT NOT NULL, indexed_revision INTEGER NOT NULL,
+          chunk_version INTEGER NOT NULL
         );
         """)
         import array
         for chunk, vector in zip(chunks, vectors):
             values = array.array("f", vector).tobytes()
             conn.execute(
-                "INSERT INTO chunk(kind,object_id,field,time_point_id,text,vector) VALUES(?,?,?,?,?,?)",
-                (chunk["kind"], chunk["object_id"], chunk["field"], chunk["time_point_id"], chunk["text"], values),
+                "INSERT INTO chunk(kind,object_id,field,time_point_id,text,vector,paragraph_start,paragraph_end)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (chunk["kind"], chunk["object_id"], chunk["field"], chunk["time_point_id"], chunk["text"], values,
+                 chunk.get("paragraph_start"), chunk.get("paragraph_end")),
             )
         conn.execute(
-            "INSERT INTO index_meta VALUES(?,?,?,?)",
-            (profile_id, model, datetime.now(UTC).isoformat(), revision),
+            "INSERT INTO index_meta VALUES(?,?,?,?,?)",
+            (profile_id, model, datetime.now(UTC).isoformat(), revision, CHUNK_VERSION),
         )
         conn.commit()
     finally:
@@ -166,6 +180,7 @@ async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts) -
     chunks = _chunks(work)
     target = _index_path(package)
     reusable: dict[tuple[str, str, str, str | None, str], list[bytes]] = {}
+    # 切法版本不一样的旧索引也照样复用：向量只看模型和原文，原文一字不差的块（卡、纲，短得成一块的章）算出来是同一个。
     if target.is_file():
         try:
             with closed_after(sqlite3.connect(target)) as old_conn:
@@ -233,7 +248,9 @@ def index_status(package: str | Path) -> dict[str, Any]:
         return result
     try:
         conn = sqlite3.connect(path)
-        meta = conn.execute("SELECT built_with_profile,built_with_model,indexed_revision FROM index_meta").fetchone()
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(index_meta)")}
+        version = "chunk_version" if "chunk_version" in columns else str(LEGACY_CHUNK_VERSION)
+        meta = conn.execute(f"SELECT built_with_profile,built_with_model,indexed_revision,{version} FROM index_meta").fetchone()
         chunks = conn.execute("SELECT COUNT(*) FROM chunk").fetchone()[0]
     except sqlite3.Error:
         result["reason"] = "索引损坏"
@@ -244,18 +261,22 @@ def index_status(package: str | Path) -> dict[str, Any]:
     if meta is None:
         result["reason"] = "索引损坏"
         return result
-    built_profile, built_model, indexed_revision = meta
+    built_profile, built_model, indexed_revision, chunk_version = meta
     result.update({"built": True, "model": built_model, "profileId": built_profile, "indexedRevision": indexed_revision, "chunks": int(chunks)})
     result["stale"] = int(indexed_revision) != current_revision
     missing_profile = not profile
-    result["mismatch"] = built_model != model or built_profile != profile_id or missing_profile
+    config_differs = built_model != model or built_profile != profile_id
+    old_chunking = chunk_version != CHUNK_VERSION
+    result["mismatch"] = config_differs or missing_profile or old_chunking
     if missing_profile:
         result["reason"] = "向量索引用的那个服务商档案已经不在了"
-    elif result["mismatch"]:
+    elif config_differs:
         result["reason"] = "索引配置与当前 Embedding 配置不一致"
+    elif old_chunking:
+        result["reason"] = "索引是旧的切法建的（按空行分块），段号对不上，需要重建索引"
     elif result["stale"]:
         result["reason"] = "作品已变更，需要重建索引"
     return result
 
 
-__all__ = ["EmbeddingNotConfiguredError", "embed_texts", "index_status", "rebuild_index"]
+__all__ = ["CHUNK_VERSION", "EmbeddingNotConfiguredError", "embed_texts", "index_status", "rebuild_index"]

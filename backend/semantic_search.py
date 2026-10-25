@@ -70,7 +70,14 @@ async def semantic_search(
     query: str,
     limit: int,
     embedder: Callable[[Sequence[str], str, Mapping[str, Any]], Awaitable[list[list[float]]]] | None = None,
+    *,
+    blocks: bool = False,
 ) -> dict[str, Any]:
+    """按意思找。缺省（搜索那一层 `/search/semantic`）一个对象的一格只留分数最高的一条。
+
+    `blocks=True`（AI 的两个工具）：章正文一块一条，同一章几块都可以回来，每条另带那一块的原文 `text`
+    和段号区间 `paragraph_start` / `paragraph_end`（read_chapter 用的 0 起左闭右开）。
+    """
     if embedder is None:
         embedder = embed_texts
     status = index_status(package)
@@ -85,7 +92,7 @@ async def semantic_search(
         result = embedder([query], model, profile)
         vectors = await result if inspect.isawaitable(result) else result
         q = vectors[0]
-        conn = sqlite3.connect(_index_path(package)); rows = conn.execute("SELECT kind,object_id,field,time_point_id,text,vector FROM chunk").fetchall(); conn.close()
+        conn = sqlite3.connect(_index_path(package)); rows = conn.execute("SELECT kind,object_id,field,time_point_id,text,vector,paragraph_start,paragraph_end FROM chunk").fetchall(); conn.close()
         scored = []
         for row in rows:
             v = array.array("f"); v.frombytes(row[5]); scored.append((row, _cosine(q, list(v))))
@@ -99,13 +106,16 @@ async def semantic_search(
         if not scored:
             base.update(hits=[], reason=_reason(calibrated=floor is not None, stale=bool(status["stale"]), empty=True))
             return base
-        best: dict[tuple[str,str,str], tuple[dict[str,Any],float]] = {}
+        best: dict[tuple[str, str, str, int | None], tuple[dict[str, Any], float]] = {}
         work = load_work(package)
         for row, score in scored:
             if floor is not None and score < floor: continue
             hit = _hit(work, dict(zip(("kind","object_id","field","time_point_id","text"), row[:5])), score)
             if hit is None: continue
-            key = (hit["kind"], hit["id"], hit["field"])
+            block = row[6] if blocks else None
+            if blocks and block is not None:
+                hit.update(text=str(row[4]), paragraph_start=row[6], paragraph_end=row[7])
+            key = (hit["kind"], hit["id"], hit["field"], block)
             if key not in best or score > best[key][1]: best[key] = (hit, score)
         hits = [x[0] for x in sorted(best.values(), key=lambda x: (-x[1], x[0]["kind"], x[0]["id"], x[0]["field"] ))]
         base.update(available=True, truncated=len(hits)>limit, hits=hits[:limit])

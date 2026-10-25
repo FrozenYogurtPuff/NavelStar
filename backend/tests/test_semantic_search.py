@@ -140,6 +140,45 @@ def test_calibrated_model_stale_empty_result_keeps_both_reasons(tmp_path: Path, 
     assert result["reason"] == "没有和这句话意思相近的内容；索引建于这次改动之前，最近的改动没算进来"
 
 
+def test_ai_hits_from_a_real_index_are_blocks_that_read_chapter_reads_back(tmp_path: Path, monkeypatch) -> None:
+    """真索引、真 semantic_search（只换 embedder）：一章 150 段、一个换行一段，命中的是那一块，不是整章；
+    paragraph_no 是块的第一段，read_from / read_to 交给 read_chapter 读回来逐字就是那一块。"""
+    from types import SimpleNamespace
+    from typing import cast
+
+    from backend import agent as agent_module
+    from backend.agent_tools import SEMANTIC_BLOCK_CHARS, _addressable_paragraphs
+    from backend.storage import load_work
+
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    lines = [f"第{index + 1}段，" + "雨声" * (8 + index % 9) + "。" for index in range(150)]
+    lines[77] = "沈砚在檐下看见match那一封信。"
+    work = _work(); work["chapters"] = [{**work["chapters"][0], "text": "\n".join(lines)}, work["chapters"][1]]
+    package = tmp_path / "book.navelstar"; create_package(package, work); _configure(tmp_path, package)
+    asyncio.run(rebuild_index(package, _fake))
+    monkeypatch.setattr("backend.semantic_search.embed_texts", _fake)
+
+    # semantic_search 的 blocks 那一种回包形状：test_agent.py 的 `_block_hit` 照它造假命中，这里钉住它没走样。
+    raw = asyncio.run(semantic_search(package, "match", 50, blocks=True))
+    (block,) = [hit for hit in raw["hits"] if hit["field"] == "text"]
+    assert set(block) == {"kind", "id", "title", "path", "field", "timePointId", "score", "excerpt", "text", "paragraph_start", "paragraph_end"}
+    # 搜索那一层（/search/semantic）不带这几格，形状同 SemanticSearchHit。
+    plain = asyncio.run(semantic_search(package, "match", 50))
+    assert all(set(hit) == {"kind", "id", "title", "path", "field", "timePointId", "score", "excerpt"} for hit in plain["hits"])
+
+    deps = agent_module.AgentDeps(work=load_work(package), now_time_id=None, focus={}, package=str(package), thread_id="t", round_id="r")
+    ctx = cast(Any, SimpleNamespace(deps=deps))
+    for result in (agent_module.search_manuscript_tool(ctx, "match", "semantic"), agent_module.find_style_examples_tool(ctx, "match")):
+        assert result["mode"] == "semantic"
+        (hit,) = result["hits"]
+        assert hit["chapter_id"] == "c1" and "match" in hit["excerpt"]
+        assert len(hit["excerpt"]) <= SEMANTIC_BLOCK_CHARS < len(work["chapters"][0]["text"])
+        assert hit["read_from"] <= 77 < hit["read_to"] and hit["paragraph_no"] == hit["read_from"] + 1
+        read = asyncio.run(agent_module.read_chapter_tool(ctx, "c1", paragraph_start=hit["read_from"], paragraph_end=hit["read_to"]))
+        assert "\n".join(read["paragraphs"]) == hit["excerpt"]
+        assert read["paragraphs"] == _addressable_paragraphs(work["chapters"][0]["text"])[hit["read_from"]:hit["read_to"]]
+
+
 def test_query_uses_built_model_and_drops_deleted_object(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
     calls = []
