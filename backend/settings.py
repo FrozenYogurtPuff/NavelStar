@@ -611,6 +611,7 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
     ]
     flat_models = [{"qualified": f"{p.get('id')}:{model}", "profileId": str(p.get('id')), "providerName": str(p.get('name', '')), "model": str(model)} for p in profiles if p.get('enabled', True) for model in p.get('enabledModels', [])]
     return {
+        **_organizer_view(_organizer_setting(user), profiles),
         "models": flat_models,
         "model": model,
         "profileName": selected_profile.get("name") if selected_profile is not None else agent.get("profileName"),
@@ -1550,6 +1551,104 @@ def write_embedding(package: str | Path, model: str | None, legacy_model: str | 
     return {"saved": True}
 
 
+# 索引模型（作者 10-26：「添加一个整理模型，在设置里需要指定」，发单后改名「整理模型改名叫索引模型」）：后台整理器（`organizer.py`）逐章整理正文用的那一个。存全局设置的
+# `organizer` 那一格，形状同 `agent`（`profileId` / `profileName` / `model` / `reasoningEffort`），跟着人走、不跟书走。
+# **没指定就不整理，不拿对话模型顶替**：整一本书是几百次调用，花的是作者的额度，用哪个模型由作者自己定（调研报告第七节）。
+# 思考深度可以不指定（`null`）：那一格就不发，走服务商的默认——对话那边「界面上不再有不指定」（`reasoning_effort`）管不到这里。
+ORGANIZER_KEY = "organizer"
+ORGANIZER_NOT_CHOSEN = "还没指定索引模型"
+
+
+def _organizer_setting(user: dict[str, Any]) -> dict[str, Any]:
+    raw = user.get(ORGANIZER_KEY)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _organizer_value(setting: dict[str, Any]) -> str | None:
+    """存着的那一格写成限定名（`档案 id:模型名`，同 `models[].qualified`）；没指定是 `None`。"""
+    model = setting.get("model")
+    if not isinstance(model, str) or not model:
+        return None
+    profile_id = setting.get("profileId")
+    return f"{profile_id}:{model}" if isinstance(profile_id, str) and profile_id else model
+
+
+def _organizer_effort(setting: dict[str, Any]) -> str | None:
+    effort = setting.get("reasoningEffort")
+    return effort if isinstance(effort, str) and effort in REASONING_EFFORTS else None
+
+
+def _organizer_view(setting: dict[str, Any], profiles: list[dict[str, Any]]) -> dict[str, Any]:
+    """`GET /settings/model` 里索引模型那三格。"""
+    value = _organizer_value(setting)
+    if value is None:
+        status: dict[str, Any] = {"usable": False, "reason": ORGANIZER_NOT_CHOSEN}
+    else:
+        try:
+            _organizer_found(value, profiles)
+            status = {"usable": True, "reason": None}
+        except ModelUnavailableError as exc:
+            status = {"usable": False, "reason": str(exc)}
+    return {"organizerModel": value, "organizerReasoningEffort": _organizer_effort(setting),
+            "organizerModelStatus": status}
+
+
+def _organizer_found(value: str, profiles: list[dict[str, Any]]) -> tuple[dict[str, Any], str]:
+    found = _find_model(value, profiles)
+    if found is None:
+        raise ModelUnavailableError("索引模型所在的档案已删除")
+    provider, model_name = found
+    if not provider.get("enabled", True):
+        raise ModelUnavailableError(f"索引模型“{model_name}”所在的档案“{provider.get('name', '')}”已停用")
+    if model_name not in provider.get("enabledModels", []):
+        raise ModelUnavailableError(f"索引模型“{model_name}”在档案“{provider.get('name', '')}”中未启用")
+    return provider, model_name
+
+
+def organizer_selection() -> tuple[dict[str, Any], str, str | None] | None:
+    """整理器这一次用哪一档的哪个模型、想多久：`(档案, 模型名, 思考深度或 None)`。每次现读全局设置（作者改了设置不用重启）。
+
+    没指定是 `None`——**只认 `organizer` 那一格，不读 `agent`**。指定了却用不了（档案删了 / 停用了 / 模型没勾）抛 `ModelUnavailableError`，
+    那句话进整理状态。
+    """
+    user = user_settings()
+    setting = _organizer_setting(user)
+    value = _organizer_value(setting)
+    if value is None:
+        return None
+    provider, model_name = _organizer_found(value, _profile_list(user))
+    return provider, model_name, _organizer_effort(setting)
+
+
+@_one_writer_at_a_time
+def write_organizer(profile_id: str | None = None, model: str | None = None,
+                    reasoning_effort: str | None = None) -> dict[str, Any]:
+    """存索引模型（`PUT /settings/organizer`）。`model` 是空的 = 不指定，整格拿掉（不整理）。认法同 `write_agent`：限定名或档案 id + 裸名，
+    只给裸名就按启用池认唯一的那一档；档案不在抛 `ModelUnavailableError`（422）。"""
+    user = user_settings()
+    profiles = _profile_list(user)
+    existing = dict(user)
+    if not model:
+        existing.pop(ORGANIZER_KEY, None)
+        _write(user_settings_path(), _canonical_settings(existing, profiles))
+        return {"saved": True}
+    if profile_id is None:
+        found = _find_model(model, profiles)
+        if found is not None:
+            profile_id, model = str(found[0].get("id")), found[1]
+    profile = next((p for p in profiles if str(p.get("id")) == str(profile_id)), None) if profile_id else None
+    if profile is None:
+        raise ModelUnavailableError("模型所在的档案已删除")
+    existing[ORGANIZER_KEY] = {
+        "profileId": str(profile_id),
+        "profileName": str(profile.get("name", profile_id)),
+        "model": model,
+        "reasoningEffort": reasoning_effort,
+    }
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return {"saved": True}
+
+
 class ModelUnavailableError(Exception):
     """The package model is configured but not enabled on this machine."""
 
@@ -1641,6 +1740,11 @@ def configured_model(package: str | Path | None = None,
     if found is None:
         return None
     provider, model_name = found
+    return build_model(provider, model_name)
+
+
+def build_model(provider: dict[str, Any], model_name: str) -> OpenAIChatModel | AnthropicModel | None:
+    """一档的一个模型做成 pydantic-ai 的模型对象（对话那一轮 `configured_model`、后台整理器 `organizer` 共用）。档案没填地址是 `None`。"""
     base_url = provider.get("baseUrl")
     if not isinstance(base_url, str) or not base_url:
         return None

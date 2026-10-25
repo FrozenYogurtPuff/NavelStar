@@ -370,7 +370,9 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/import/manuscript/extract"): ("WordExtractResponse", {"text", "filename", "format"}),
         ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "reused", "embedded", "model", "profileId", "indexedRevision"}),
         ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "mismatchKind", "reason"}),
-        ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
+        ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus",
+                                                               # 索引模型（作者 10-26，单子 order-be-step1a-organizer）。
+                                                               "organizerModel", "organizerReasoningEffort", "organizerModelStatus"}),
         ("get", "/settings/collaboration"): (
             "CollaborationSettingsResponse",
             # ~~"liveModeEnabled"~~：2026-10-15 起 live mode 永远开着，不回了。
@@ -384,6 +386,7 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/embedding"): ("SettingsSavedResponse", {"saved"}),
+        ("put", "/settings/organizer"): ("SettingsSavedResponse", {"saved"}),
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),

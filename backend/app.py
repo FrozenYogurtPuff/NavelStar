@@ -570,6 +570,13 @@ class EmbeddingSettingsBody(StrictRequest):
     model: str | None = None
 
 
+class OrganizerSettingsBody(StrictRequest):
+    """索引模型（`settings.write_organizer`）。`model` 空着 = 不指定、不整理；思考深度 `null` = 不指定（那一格不发）。"""
+    profileId: str | None = None
+    model: str | None = None
+    reasoningEffort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+
+
 class CollaborationSettingsBody(StrictRequest):
     # ``ge=0`` and not ``ge=1``: zero means "a chapter change always starts a new
     # conversation", a setting nothing else expresses — one minute only approximates it
@@ -1790,6 +1797,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def put_embedding_settings(body: EmbeddingSettingsBody, package: str | None = None) -> dict[str, Any]:
         from .settings import write_embedding
         return write_embedding(str(selected_package(package)), body.model)
+
+    @app.put("/settings/organizer", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    def put_organizer_settings(body: OrganizerSettingsBody) -> dict[str, Any]:
+        from .settings import write_organizer
+        return write_organizer(body.profileId, body.model, body.reasoningEffort)
 
     # 技能（`docs/skills-design.md` §5）。技能跟着人走（`data/skills` + 全局设置），写作守则那一项跟着书走：
     # 开着书才有，主页上要不要露出来由前端定（后端手里还开着刚才那一本时照样回）。

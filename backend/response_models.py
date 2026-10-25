@@ -560,6 +560,10 @@ class ModelSettingsResponse(ResponseModel):
     models: list[ModelOption] = Field(default_factory=list)
     model_status: ModelStatus
     embedding_model_status: ModelStatus
+    # 索引模型（作者 10-26，`settings.ORGANIZER_KEY`）：限定名或 `null`（没指定 = 不整理）；思考深度 `null` 是不指定、不发。
+    organizer_model: str | None
+    organizer_reasoning_effort: str | None
+    organizer_model_status: ModelStatus
 
 
 class CollaborationSettingsResponse(ResponseModel):
