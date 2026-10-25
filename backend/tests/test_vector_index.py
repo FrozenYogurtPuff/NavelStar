@@ -179,7 +179,7 @@ def test_rebuild_writes_derived_index_and_status(tmp_path: Path, monkeypatch) ->
     assert index.is_file()
     assert (package / "work.sqlite3").stat().st_size != 0
     status = index_status(package)
-    assert status == {"built": True, "model": "embed-model", "profileId": "p1", "indexedRevision": 0, "currentRevision": 0, "chunks": 5, "stale": False, "mismatch": False, "reason": None}
+    assert status == {"built": True, "model": "embed-model", "profileId": "p1", "indexedRevision": 0, "currentRevision": 0, "chunks": 5, "stale": False, "mismatch": False, "mismatchKind": None, "reason": None}
     with sqlite3.connect(index) as conn:
         assert conn.execute("SELECT chunk_version FROM index_meta").fetchone() == (CHUNK_VERSION,)
     index.unlink()
@@ -196,6 +196,7 @@ def test_status_keeps_stale_and_mismatch_independent(tmp_path: Path, monkeypatch
     status = index_status(package)
     assert status["stale"] is False
     assert status["mismatch"] is True
+    assert status["mismatchKind"] == "config"
 
     _configure(tmp_path, package)
     with sqlite3.connect(package / "work.sqlite3") as conn:
@@ -204,6 +205,7 @@ def test_status_keeps_stale_and_mismatch_independent(tmp_path: Path, monkeypatch
     status = index_status(package)
     assert status["stale"] is True
     assert status["mismatch"] is False
+    assert status["mismatchKind"] is None
 
 
 def test_incremental_rebuild_reuses_unchanged_chunks_and_reembeds_changed_text(tmp_path: Path, monkeypatch) -> None:
@@ -316,7 +318,7 @@ def test_legacy_index_is_unusable_and_asks_for_rebuild_not_stale(tmp_path: Path,
     status = index_status(package)
     # 界面那一句照「要重建」那一套走（built 真、mismatch 真 → 「重建索引」），不是「索引损坏、没建过」那一档。
     assert status == {"built": True, "model": "embed-model", "profileId": "p1", "indexedRevision": 0, "currentRevision": 0,
-                      "chunks": 3, "stale": False, "mismatch": True,
+                      "chunks": 3, "stale": False, "mismatch": True, "mismatchKind": "chunking",
                       "reason": "索引是旧的切法建的（按空行分块），段号对不上，需要重建索引"}
     searched = asyncio.run(semantic_search(package, "甲段", 5, _fake_embedder))
     assert searched["available"] is False and searched["hits"] == []
@@ -335,7 +337,23 @@ def test_legacy_index_is_unusable_and_asks_for_rebuild_not_stale(tmp_path: Path,
     # 重建一次就好了：新切法、带切块版本。
     asyncio.run(rebuild_index(package, _fake_embedder))
     rebuilt = index_status(package)
-    assert (rebuilt["mismatch"], rebuilt["stale"], rebuilt["reason"], rebuilt["chunks"]) == (False, False, None, 5)
+    assert (rebuilt["mismatch"], rebuilt["mismatchKind"], rebuilt["stale"], rebuilt["reason"], rebuilt["chunks"]) == (False, None, False, None, 5)
+
+
+@pytest.mark.parametrize("change", ["model", "profile_gone"])
+def test_legacy_index_with_changed_config_says_config(tmp_path: Path, monkeypatch, change: str) -> None:
+    """旧切法建的、配置也变了：两种都要重建，界面说换了模型那一句（mismatchKind 是 config），那才是作者要动手的那一件。"""
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = _package(tmp_path)
+    _configure(tmp_path, package)
+    if change == "model":
+        _write_legacy_index(package, "p1", "older-model", 0)
+    else:
+        _write_legacy_index(package, "p-gone", "embed-model", 0)
+        (package / "settings.json").write_text(json.dumps({"version": 1, "embedding": {"model": "p-gone:embed-model"}}), encoding="utf-8")
+
+    status = index_status(package)
+    assert (status["built"], status["mismatch"], status["mismatchKind"]) == (True, True, "config")
 
 
 def test_unconfigured_status_is_explicit(tmp_path: Path, monkeypatch) -> None:
@@ -468,6 +486,7 @@ def test_profile_change_is_mismatch_even_same_model(tmp_path: Path, monkeypatch)
     (package / "settings.json").write_text(json.dumps({"version": 1, "embedding": {"model": "p2:embed-model"}}), encoding="utf-8")
     status = index_status(package)
     assert status["mismatch"] is True and status["stale"] is False
+    assert status["mismatchKind"] == "config"
 
 
 def test_disabled_embedding_model_rejects_before_embedder(tmp_path: Path, monkeypatch) -> None:

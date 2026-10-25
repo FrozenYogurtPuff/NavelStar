@@ -333,7 +333,7 @@ describe("嵌入模型列的是同一张表", () => {
       settings: [{}, { embeddingModel: Q_EMBED, embeddingModelStatus: { usable: true, reason: null } }],
       status: [
         indexStatus({ model: null, profileId: null, built: false, indexedRevision: null, chunks: 0 }),
-        indexStatus({ mismatch: true, reason: "索引配置与当前 Embedding 配置不一致" }),
+        indexStatus({ mismatch: true, mismatchKind: "config", reason: "索引配置与当前 Embedding 配置不一致" }),
       ],
     });
 
@@ -394,7 +394,7 @@ describe("索引状态是后端说的那一份", () => {
    */
   it("后端那句 `reason` 不再印——以这一侧按结构字段拼的那一句为准", async () => {
     const REASON = "向量索引用的那个服务商档案已经不在了";
-    await renderSection({ status: [indexStatus({ mismatch: true, reason: REASON })] });
+    await renderSection({ status: [indexStatus({ mismatch: true, mismatchKind: "config", reason: REASON })] });
 
     expect(await screen.findByText(indexSentence("mismatch", 12))).toBeInTheDocument();
     expect(screen.queryByText(REASON)).not.toBeInTheDocument();
@@ -416,9 +416,9 @@ describe("索引状态是后端说的那一份", () => {
 
   /*
    * ~~「段数和两个版本号都摆在明面上」：`chunks` 和 `indexedRevision` 不许藏。~~
-   * 作者 2026-09-12：「删掉版本，就变成已经建立，需要增量等等描述即可，根据你的实际情况来写，不要写版本号」。段数照旧摆着（那一句里的「共 N 段」），版本号一个都不印。
+   * 作者 2026-09-12：「删掉版本，就变成已经建立，需要增量等等描述即可，根据你的实际情况来写，不要写版本号」。块数照旧摆着（那一句里的「共 N 块」，~~「共 N 段」~~ 10-26 起一块是连续几段），版本号一个都不印。
    */
-  it("段数摆在明面上，版本号一个都不印", async () => {
+  it("块数摆在明面上，版本号一个都不印", async () => {
     await renderSection({
       status: [indexStatus({ chunks: 612, indexedRevision: 7, currentRevision: 9, stale: true })],
     });
@@ -469,12 +469,58 @@ describe("索引状态是后端说的那一份", () => {
     */
     await renderSection({
       status: [
-        indexStatus({ stale: true, mismatch: true, reason: "索引配置与当前 Embedding 配置不一致" }),
+        indexStatus({ stale: true, mismatch: true, mismatchKind: "config", reason: "索引配置与当前 Embedding 配置不一致" }),
       ],
     });
 
     expect(await screen.findByText(indexSentence("mismatch", 12))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重建索引" })).toBeInTheDocument();
+  });
+
+  /*
+   * 对不上分两种说（CONTROL 10-26）：后端 `mismatch` 一个布尔盖着两件事——换了嵌入模型 / 档案，和 10-26 之前旧切法建的
+   * （那时整章算一块）。从前一律说「用的嵌入模型和现在设置的不一样」，对后一种前半句是错的。现在按 `mismatchKind` 分，
+   * **逐字**钉两句：拿 `indexSentence` 去比的那几条，把句子换成什么都照样绿。
+   */
+  const MISMATCH_SENTENCES = [
+    {
+      kind: "config" as const,
+      reason: "索引配置与当前 Embedding 配置不一致",
+      situation: "mismatch",
+      said: "已经建立（共 612 块），但用的嵌入模型和现在设置的不一样，需要重建。",
+      notSaid: /旧版建的/,
+    },
+    {
+      kind: "chunking" as const,
+      reason: "索引是旧的切法建的（按空行分块），段号对不上，需要重建索引",
+      situation: "old-chunking",
+      said: "已经建立（共 612 块），但这是旧版建的（那时整章算一块），需要重建一次才能按段落找。",
+      notSaid: /嵌入模型和现在设置的不一样/,
+    },
+  ];
+  for (const one of MISMATCH_SENTENCES) {
+    it(`对不上的是「${one.kind}」：说「${one.said}」，按钮「重建索引」`, async () => {
+      await renderSection({ status: [indexStatus({ chunks: 612, mismatch: true, mismatchKind: one.kind, reason: one.reason })] });
+
+      expect(await screen.findByText(one.said)).toBeInTheDocument();
+      expect(document.querySelector("[data-index-situation]")?.getAttribute("data-index-situation")).toBe(one.situation);
+      expect(screen.getByRole("button", { name: "重建索引" })).toBeInTheDocument();
+      expect(screen.queryByText(one.notSaid)).not.toBeInTheDocument();
+      expect(screen.queryByText(one.reason)).not.toBeInTheDocument();
+    });
+  }
+
+  it("回包里没有 `mismatchKind` 就说读不懂，不猜成「两种都不是」", async () => {
+    /*
+      同 `stale` / `mismatch` 那三个布尔：缺了这一格，凑一份 `null` 出来就是替后端说「不是旧切法」——一份旧切法的索引
+      于是又说回「用的嵌入模型和现在设置的不一样」。
+    */
+    const { mismatchKind: _dropped, ...withoutKind } = indexStatus({ mismatch: true, mismatchKind: "chunking" });
+    stubBackend({ statusResponse: () => json(200, withoutKind) });
+    render(<EmbeddingSection />);
+
+    expect(await screen.findByText("读不到索引状态：GET /search/index 的响应不是索引状态的形状。")).toBeInTheDocument();
+    expect(document.querySelector("[data-index-situation]")).toBeNull();
   });
 
   it("读不到状态就说读不到，不假装成「还没建索引」", async () => {
@@ -537,7 +583,7 @@ describe("建索引这一下由作者按出来", () => {
   });
 
   it("建过、嵌入模型对不上：按钮说「重建索引」", async () => {
-    await renderSection({ status: [indexStatus({ built: true, mismatch: true })] });
+    await renderSection({ status: [indexStatus({ built: true, mismatch: true, mismatchKind: "config" })] });
 
     expect(await screen.findByRole("button", { name: "重建索引" })).toBeInTheDocument();
   });
@@ -549,7 +595,7 @@ describe("建索引这一下由作者按出来", () => {
       - **按钮在跑着的时候按不动。** 重建是几分钟的活，按钮不变样的话作者会以为没反
         应而再按一次，后端于是同时算两遍同一本书。
       - **建完重新读一次 `GET /search/index`。** 屏幕上那份状态永远是磁盘上那一份，
-        不是这一侧从「我刚按过按钮」推出来的：这一次到底建成了几段、落在第几版，只
+        不是这一侧从「我刚按过按钮」推出来的：这一次到底建成了几块、落在第几版，只
         有后端知道。
     */
     // 重建那一下停在半路，「正在建」那一态才有得看。
@@ -632,14 +678,14 @@ describe("建索引这一下由作者按出来", () => {
   });
 });
 
-describe("建完那一次的流水：复用了几段、新算了几段", () => {
+describe("建完那一次的流水：复用了几块、新算了几块", () => {
   /*
     这一格问的是同一件事的三面：**那两个数在不在**、**0 是不是真的 0**、**那一句会
     不会自己走掉**。
 
     为什么要它。增量重建落地之后，作者按下那颗按钮，快的时候几秒就回来了——快到他
     会怀疑这一次到底动了没有。上面那块状态回答不了：`GET /search/index` 回来的
-    `chunks` 是「现在一共几段」，复用的和新算的加在一起，拆不开。分得开这两者的只有
+    `chunks` 是「现在一共几块」，复用的和新算的加在一起，拆不开。分得开这两者的只有
     这一次作业自己回的 `reused` / `embedded`，而作业一结束，后端就不再留着它们了。
   */
 
@@ -654,13 +700,13 @@ describe("建完那一次的流水：复用了几段、新算了几段", () => {
       indexedRevision: 9,
     });
 
-  it("建完之后，复用了几段、新算了几段，两个数都摆出来", async () => {
+  it("建完之后，复用了几块、新算了几块，两个数都摆出来", async () => {
     /*
       判据：成功那一支不显示这两个数必须红。
 
       只说「建好了」等于什么都没说——那句话在整本书重算了一遍的时候也是真的。作者要
       判断的恰恰是「刚才那几秒里是不是只算了我改的那一章」，而回答这件事需要两个数
-      同时在场：单看「新算 4 段」分不出「全书只有 4 段」和「16 段里只重算了 4 段」。
+      同时在场：单看「新算 4 块」分不出「全书只有 4 块」和「16 块里只重算了 4 块」。
     */
     await renderSection({
       status: [indexStatus({ chunks: 12 }), indexStatus({ chunks: 16, indexedRevision: 9, currentRevision: 9 })],
@@ -669,7 +715,7 @@ describe("建完那一次的流水：复用了几段、新算了几段", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "更新索引" }));
 
-    expect(await screen.findByText("建好了：复用 12 段，新算 4 段。")).toBeInTheDocument();
+    expect(await screen.findByText("建好了：复用 12 块，新算 4 块。")).toBeInTheDocument();
     // 上面那块状态照旧重读一次，两者说的不是同一件事：那一块是「索引现在什么样」，
     // 这一句是「刚才那一次干了什么」。
     expect(screen.getByText(indexSentence("fresh", 16))).toBeInTheDocument();
@@ -688,7 +734,7 @@ describe("建完那一次的流水：复用了几段、新算了几段", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "建立索引" }));
 
-    expect(await screen.findByText("建好了：复用 0 段，新算 612 段。")).toBeInTheDocument();
+    expect(await screen.findByText("建好了：复用 0 块，新算 612 块。")).toBeInTheDocument();
   });
 
   it("后端没给这两个数，就说读不懂——不许拿 0 顶上去", async () => {
@@ -696,9 +742,9 @@ describe("建完那一次的流水：复用了几段、新算了几段", () => {
       判据：把 `reused` / `embedded` 缺省成 0 必须红，而且要红在**「后端没给」和
       「后端给了 0」分不开**这一句上。
 
-      缺省成 0 之后，这一份缺了字段的回包会在屏幕上长成「建好了：复用 0 段，新算 0
-      段。」——一句语法通顺、语义全错的话：它同时宣布了「建好了」和「一段都没算」，
-      而真相是这一侧根本不知道后端干了什么。上一条已经证明「复用 0 段」是一句会在
+      缺省成 0 之后，这一份缺了字段的回包会在屏幕上长成「建好了：复用 0 块，新算 0
+      块。」——一句语法通顺、语义全错的话：它同时宣布了「建好了」和「一块都没算」，
+      而真相是这一侧根本不知道后端干了什么。上一条已经证明「复用 0 块」是一句会在
       真实情形下出现的话，所以作者没有任何办法分辨他看到的是哪一种。
     */
     await renderSection({
@@ -719,7 +765,7 @@ describe("建完那一次的流水：复用了几段、新算了几段", () => {
       ),
     ).toBeInTheDocument();
     // 关键的一半：它没有伪装成一次成功的重建。
-    expect(screen.queryByText(/复用 0 段/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/复用 0 块/)).not.toBeInTheDocument();
     expect(screen.queryByText(/^建好了/)).not.toBeInTheDocument();
   });
 
@@ -754,11 +800,11 @@ describe("建完那一次的流水：复用了几段、新算了几段", () => {
       await act(async () => {
         fireEvent.click(button);
       });
-      expect(screen.getByText("建好了：复用 12 段，新算 4 段。")).toBeInTheDocument();
+      expect(screen.getByText("建好了：复用 12 块，新算 4 块。")).toBeInTheDocument();
       expect(vi.getTimerCount()).toBe(0);
 
       await act(async () => void vi.advanceTimersByTime(600_000));
-      expect(screen.getByText("建好了：复用 12 段，新算 4 段。")).toBeInTheDocument();
+      expect(screen.getByText("建好了：复用 12 块，新算 4 块。")).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -821,15 +867,29 @@ describe("一种状态一句话，一个版本号都不印", () => {
     {
       name: "嵌入模型和现在设置的不一样",
       settings: [chosen],
-      status: indexStatus({ chunks: 612, mismatch: true, reason: "索引配置与当前 Embedding 配置不一致" }),
+      status: indexStatus({ chunks: 612, mismatch: true, mismatchKind: "config", reason: "索引配置与当前 Embedding 配置不一致" }),
       situation: "mismatch",
       button: "重建索引",
     },
     {
       name: "建索引用的那一档服务商档案已经不在了",
       settings: [chosen],
-      status: indexStatus({ chunks: 612, mismatch: true, reason: "向量索引用的那个服务商档案已经不在了" }),
+      status: indexStatus({ chunks: 612, mismatch: true, mismatchKind: "config", reason: "向量索引用的那个服务商档案已经不在了" }),
       situation: "mismatch",
+      button: "重建索引",
+    },
+    {
+      name: "旧版建的（那时整章算一块）",
+      settings: [chosen],
+      status: indexStatus({ chunks: 1800, mismatch: true, mismatchKind: "chunking", reason: "索引是旧的切法建的（按空行分块），段号对不上，需要重建索引" }),
+      situation: "old-chunking",
+      button: "重建索引",
+    },
+    {
+      name: "旧版建的、作品之后也改过",
+      settings: [chosen],
+      status: indexStatus({ chunks: 1800, indexedRevision: 30, currentRevision: 35, stale: true, mismatch: true, mismatchKind: "chunking", reason: "索引是旧的切法建的（按空行分块），段号对不上，需要重建索引" }),
+      situation: "old-chunking",
       button: "重建索引",
     },
   ];

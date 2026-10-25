@@ -3711,6 +3711,8 @@ export interface components {
             stale: boolean;
             /** Mismatch */
             mismatch: boolean;
+            /** Mismatchkind */
+            mismatchKind: ("config" | "chunking") | null;
             /** Reason */
             reason: string | null;
         };

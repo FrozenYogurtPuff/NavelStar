@@ -235,10 +235,12 @@ def index_status(package: str | Path) -> dict[str, Any]:
     model, profile = _embedding_model(package)
     profile_id = str(profile.get("id", ""))
     path = _index_path(package)
+    # mismatchKind：mismatch 为真时是哪一种，给界面分开说（`reason` 那句中文不上屏）。"config"：换了嵌入模型或档案、
+    # 或者那一档已经不在了；"chunking"：配置没变，是旧切法建的（CHUNK_VERSION 不对）。两种都成立时说 "config"。
     result: dict[str, Any] = {
         "built": False, "model": None, "profileId": None, "indexedRevision": None,
         "currentRevision": current_revision, "chunks": 0, "stale": False,
-        "mismatch": False, "reason": None,
+        "mismatch": False, "mismatchKind": None, "reason": None,
     }
     if not isinstance(model, str) or not model:
         result["reason"] = "未配置 Embedding 模型"
@@ -268,6 +270,7 @@ def index_status(package: str | Path) -> dict[str, Any]:
     config_differs = built_model != model or built_profile != profile_id
     old_chunking = chunk_version != CHUNK_VERSION
     result["mismatch"] = config_differs or missing_profile or old_chunking
+    result["mismatchKind"] = "config" if config_differs or missing_profile else ("chunking" if old_chunking else None)
     if missing_profile:
         result["reason"] = "向量索引用的那个服务商档案已经不在了"
     elif config_differs:

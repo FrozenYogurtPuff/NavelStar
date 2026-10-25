@@ -2,7 +2,8 @@ import type { SearchIndexStatus } from "../api/searchIndex";
 
 /**
  * `GET /search/index` 的一份答复。**形状照 `backend/vector_index.py` 的
- * `index_status()` 实物抄：九个键，一个不多一个不少。**
+ * `index_status()` 实物抄：十个键，一个不多一个不少。**（`mismatchKind` 2026-10-26 加的：`mismatch: true` 的桩
+ * 要连它一起给，后端从不回 `mismatch: true` 而 `mismatchKind: null`。）
  *
  * 单独成文件而不是在每个桩里各抄一份，是因为它现在有八处要用：设置面板一挂上去就
  * 会读一次索引状态，于是每一个渲染 `ModelPanel` 的测试都得有这条路由——抄八份，后端
@@ -23,6 +24,7 @@ export function indexStatus(over: Partial<SearchIndexStatus> = {}): SearchIndexS
     chunks: 12,
     stale: false,
     mismatch: false,
+    mismatchKind: null,
     reason: null,
     ...over,
   };

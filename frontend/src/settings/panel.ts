@@ -788,9 +788,12 @@ export const REBUILD_TAKES_MINUTES =
  * 两个数摆在一起才回答得了这件事。
  *
  * 和 `REBUILD_TAKES_MINUTES` 的分工：那一句是按之前的估计，这一句是按之后的实况。
+ *
+ * ~~「复用 N 段，新算 M 段」~~：2026-10-26 起索引一块是连续几段（约 400 字），数的是块，不是正文的段——和上面
+ * 那一句「共 N 块」同一个数、同一个字（CONTROL 10-26）。
  */
 export function rebuildLedgerLine(reused: number, embedded: number): string {
-  return `建好了：复用 ${reused} 段，新算 ${embedded} 段。`;
+  return `建好了：复用 ${reused} 块，新算 ${embedded} 块。`;
 }
 
 /*
@@ -814,26 +817,31 @@ export function rebuildLedgerLine(reused: number, embedded: number): string {
  *   两种的出路也是同一条（建一次）。
  * - `mismatch`：建过，但用的嵌入模型（或服务商档案）和现在设置的不一样，或者那一档已经不在了——要**重建**。
  *   和 `stale` 同时成立时说这一件：重建把增量那件事一起做了。
+ * - `old-chunking`：建过、配置也没变，但是旧版建的（2026-10-26 之前那时整章算一块，段号对不上）——也要**重建**。
+ *   后端那一侧也是 `mismatch`，靠 `mismatchKind: "chunking"` 分出来（CONTROL 10-26：「换了模型」那句对这一种不准）。
+ *   两种都成立时后端给 `"config"`，说换了模型那一句：那才是作者要动手的那一件，重建把切法一起换了。
  * - `stale`：建过、模型也对，作品之后改过——要**增量更新**；搜索照样能用，只是结果可能不含最新改动。
  * - `fresh`：建过，和作品一致。
  *
  * `embeddingModel` 是 `undefined` 时（设置那一份还没读到）不说「没选」：没读到不等于没选。
  */
-export type IndexSituation = "no-model" | "absent" | "mismatch" | "stale" | "fresh";
+export type IndexSituation = "no-model" | "absent" | "mismatch" | "old-chunking" | "stale" | "fresh";
 
 export function indexSituation(
-  status: { built: boolean; stale: boolean; mismatch: boolean },
+  status: { built: boolean; stale: boolean; mismatch: boolean; mismatchKind: "config" | "chunking" | null },
   embeddingModel: string | null | undefined,
 ): IndexSituation {
   if (!status.built) return embeddingModel === null ? "no-model" : "absent";
-  if (status.mismatch) return "mismatch";
+  if (status.mismatch) return status.mismatchKind === "chunking" ? "old-chunking" : "mismatch";
   if (status.stale) return "stale";
   return "fresh";
 }
 
 /**
- * 屏幕上那一句。**不带任何版本号**（作者：「不要写版本号」）；段数不是版本号，建过的时候带着——建完之后
+ * 屏幕上那一句。**不带任何版本号**（作者：「不要写版本号」）；块数不是版本号，建过的时候带着——建完之后
  * 作者拿它和重建那一次的流水（`rebuildLedgerLine`）对得上，就知道这一次真的动了。
+ *
+ * ~~「共 N 段」~~：2026-10-26 起索引一块是连续几段（约 400 字），N 数的是块（CONTROL 10-26：「共 N 段」都改成「共 N 块」）。
  */
 export function indexSentence(situation: IndexSituation, chunks: number): string {
   switch (situation) {
@@ -842,11 +850,13 @@ export function indexSentence(situation: IndexSituation, chunks: number): string
     case "absent":
       return "还没有可用的索引（没建过，或者读不出来了），需要建立。";
     case "mismatch":
-      return `已经建立（共 ${chunks} 段），但用的嵌入模型和现在设置的不一样，需要重建。`;
+      return `已经建立（共 ${chunks} 块），但用的嵌入模型和现在设置的不一样，需要重建。`;
+    case "old-chunking":
+      return `已经建立（共 ${chunks} 块），但这是旧版建的（那时整章算一块），需要重建一次才能按段落找。`;
     case "stale":
-      return `已经建立（共 ${chunks} 段）；作品之后改过，需要增量更新。搜索照样能用，结果可能不含最新改动。`;
+      return `已经建立（共 ${chunks} 块）；作品之后改过，需要增量更新。搜索照样能用，结果可能不含最新改动。`;
     case "fresh":
-      return `已经建立，和作品一致，共 ${chunks} 段。`;
+      return `已经建立，和作品一致，共 ${chunks} 块。`;
   }
 }
 
@@ -862,7 +872,7 @@ export function indexActionLabel(situation: IndexSituation | null, running: bool
       ? "更新索引"
       : situation === "stale"
         ? "增量更新"
-        : situation === "mismatch"
+        : situation === "mismatch" || situation === "old-chunking"
           ? "重建索引"
           : "建立索引";
   if (!running) return action;

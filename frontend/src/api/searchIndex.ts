@@ -17,7 +17,7 @@ import { request, type WriteFailure } from "./writes";
  */
 
 /**
- * `index_status()` 回来的那九个字段（`backend/vector_index.py`）。
+ * `index_status()` 回来的那十个字段（`backend/vector_index.py`）。
  *
  * **`model` 和 `profileId` 是两个字段，不许拼成一个。** 作者屏幕上要能看出「这个索引
  * 是哪一档的哪个模型建的」——他的对话在 DeepSeek、嵌入在本机 ollama，分得清两者靠的
@@ -36,8 +36,14 @@ export type SearchIndexStatus = {
   chunks: number;
   /** 后端的结论：作品变过了。**不是这一侧比两个 revision 比出来的。** */
   stale: boolean;
-  /** 后端的结论：索引是拿另一档/另一个模型建的，或者那一档已经没了。 */
+  /** 后端的结论：索引是拿另一档/另一个模型建的，或者那一档已经没了，或者是旧切法建的（2026-10-26 起，那时整章算一块）。 */
   mismatch: boolean;
+  /**
+   * 后端的结论：`mismatch` 是哪一种（2026-10-26）。`"config"` 换了嵌入模型 / 档案（或那一档没了），`"chunking"`
+   * 配置没变、是旧切法建的；两种都成立时后端给 `"config"`。不 `mismatch` 时是 `null`。屏幕上那一句按它分开说
+   * （`settings/panel.ts` 的 `indexSituation`）——**不拿 `reason` 的中文去分**，同 `stale` / `mismatch`。
+   */
+  mismatchKind: "config" | "chunking" | null;
   /** 「为什么现在用不了」那一句中文。~~**原样显示**。~~ 2026-09-12 起不上屏，见文件头。一切正常时是 `null`。 */
   reason: string | null;
 };
@@ -93,6 +99,8 @@ function parseIndexStatus(payload: unknown): SearchIndexStatus | null {
   if (typeof held.built !== "boolean") return null;
   if (typeof held.stale !== "boolean") return null;
   if (typeof held.mismatch !== "boolean") return null;
+  // 同那三个布尔：缺了不猜成 `null`（猜了就是替后端说「两种都不是」）。
+  if (held.mismatchKind !== null && held.mismatchKind !== "config" && held.mismatchKind !== "chunking") return null;
   if (typeof held.chunks !== "number") return null;
   if (typeof held.currentRevision !== "number") return null;
   if (!isNullableNumber(held.indexedRevision)) return null;
@@ -108,6 +116,7 @@ function parseIndexStatus(payload: unknown): SearchIndexStatus | null {
     chunks: held.chunks,
     stale: held.stale,
     mismatch: held.mismatch,
+    mismatchKind: held.mismatchKind,
     reason: nullableString(held.reason),
   };
 }

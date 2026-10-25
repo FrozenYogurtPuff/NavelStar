@@ -631,6 +631,8 @@ class IndexStatus(ResponseModel):
     chunks: int
     stale: bool
     mismatch: bool
+    # mismatch 为真时是哪一种：config 换了嵌入模型 / 档案（或那一档不在了），chunking 旧切法建的；不 mismatch 时是 null。
+    mismatch_kind: Literal["config", "chunking"] | None
     reason: str | None
 
 
