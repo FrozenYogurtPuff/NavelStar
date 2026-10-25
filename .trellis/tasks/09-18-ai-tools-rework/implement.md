@@ -2564,3 +2564,20 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 作者 10-21 23:45：「你按照你节奏来吧，把所有现在这些都做完再打包」。这一版带上 local-30（1de69f2）之后的全部：锁定前后端、全局锁定、自动模式前后端、写作守则适用范围、段落跳转链接、出错说人话 / 读预算、能搜的下拉框 + 期待卡 / 故事卡字段表、大纲标题先排、世界观标题整条、半对图标、交错工具调用修复。
   - 三个包 verify 都 OK，macos-arm64 冒烟 9 步全过；秘密扫描 48 个提交、真 key 命中 0；main 快进推到 origin（1de69f2..4d20358）。
   - CHANGELOG 开头提醒：第一次打开以前的书会升级格式，先复制 data 文件夹留底（local-30 的书是 schema 12，这一版打开会迁到 14）。
+- 10-25 · **节拍删除按钮 + 「全局锁定」改名「只读锁定」，一起合入**。fe-beat-delete 一笔 a300c21、be-readonly-rename 两笔 03079dc / b22f215（都从 8472514 起）。CONTROL 在 a300c21 上摘 be 两笔 = `26a4fef`，快进。
+  - 节拍删除（作者 10-25「侧边栏节拍hover上去显示删除按钮」）：
+    - 章树节拍那一行一颗 ×，样子同章那一行，指到 / 聚焦才显；
+    - 点了先 `window.confirm`：「删除节拍「X」？」+「这一段正文不会删，只是不再分成这一拍。」+ 有计划节点对应正文端点落在这一拍时「N 条计划安排……」；
+    - 锁着的照样能删；画着影子时同删章不动；删不掉进写入失败横条（`session.reportRefusal`）。
+    - fe 顺带对齐：改之前节拍字数右缘本来就比章那一行往左差 36px（09-20 章那一行按钮改成叠在行上以后），这次对齐。
+  - 改名（作者 10-25「对话框中的全局锁定改名为只读锁定，只改描述。我认为这个改动应该不需要再跑门槛」）：
+    - 界面上 5 处 + 交给模型的 4 句 + 替身说明 1 条，「全局锁定」→「只读锁定」；代码名 / 接口 / 表不动；
+    - `autoMode.droppedKind` 新旧两个开头都认（书里旧自动步记录）。
+    - 作者 10-25 22:48 直接在 be 那一格说「（只读）可以删掉，就改这一处……不需要再跑测试了」（CONTROL 在 be 会话记录里核到原话），b22f215 去掉 locks 那句里的「（只读）」。CONTROL 先前定的「不拿掉」作废。
+  - **门槛（照作者 10-25 两条新做法，memory skip-regate-when-tree-identical）**：
+    - a300c21 直接接在 main 上，fe 跑门槛的就是这一版、工作树干净 → CONTROL 不重跑，核 fe 原始输出：ruff 0 / mypy 0 / pytest 3712 / verify 6716 / e2e 513。
+    - 改名只单跑：在 `26a4fef` 上 ruff / mypy / api:check / typecheck 0，pytest 164（global_lock、auto_step、locks_ai），vitest 242（global-lock、auto-mode、auto-mode-decide、lock-title-order、beat-delete、model），e2e 7（global-lock、beat-delete），全绿。
+  - 刀：
+    - fe 三刀、be 一刀都红；
+    - **CONTROL 打 B1（画着影子时 × 照删）、B2（只认对应正文起点）全绿，没守住**；核过 `beatFrozenRefusal` 只管拆 / 合冻结，不是冗余闸门。产品行为是对的，派 fe 补测试（`order-fe-beat-delete-tests.md`，连同 reportRefusal 一条）。
+  - 合前等到 22:51–22:53 两分钟没有写入才快进。合后 5174 / 8000 都回 200。
