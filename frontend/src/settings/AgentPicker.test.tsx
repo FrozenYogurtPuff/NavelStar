@@ -38,6 +38,9 @@ const STORED = {
   modelStatus: { usable: true, reason: null as string | null },
   embeddingModel: null as string | null,
   embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
   // 显式写宽：旧设置里这一格可能是 `null`（不指定）或 `"none"`，读的时候各当一档（`effortChoice`）。
   reasoningEffort: "medium" as string | null,
   configPath: "/Users/an/.config/navelstar/settings.json",

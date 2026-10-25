@@ -72,10 +72,35 @@ export type ParagraphLinks = {
 export const ParagraphLinkContext = createContext<ParagraphLinks | null>(null);
 
 /**
- * 一截普通字（`markdown.tsx` 攒下来的、不在任何标记里的那一截）：认得出的段号画成链接，别的字一个不动。
+ * 一处跳到正文那几段的链接：`chapterId` 那一章的第 `from` 到第 `to` 段（1 起，同 `read_chapter`），屏幕上是 `label` 那几个字。
  *
  * 链接是一颗按钮（不是 `<a href>`：不跳页面，跳的是正文）：正文里的链接色、悬停有下划线；可访问名就是那几个字，悬停说跳到哪。**按下去不抢焦点**
  * （`mousedown` 不走默认）：作者在底栏框里打着的字、光标都还在原处；键盘照样能 Tab 到它、回车点它。
+ *
+ * 点了交给挂着的那一层（`ParagraphLinkContext` 的 `open`，应用里是 `session.jumpToParagraphs`）；没挂就是原样字。回复里认出来的段号
+ * （`ParagraphRefText`）和索引层翻看里的关键事件、埋下 / 回收（`settings/IndexViewer.tsx`，作者 10-26）画的都是这一颗，**不另写一份**。
+ */
+export function ParagraphLink({ chapterId, from, to, label }: { chapterId: string; from: number; to: number; label: string }) {
+  const links = useContext(ParagraphLinkContext);
+  if (links === null) return <>{label}</>;
+  return (
+    <button
+      type="button"
+      data-paragraph-link=""
+      data-chapter-id={chapterId}
+      data-paragraphs={`${from}-${to}`}
+      title={`跳到正文：${label}`}
+      onMouseDown={(event: MouseEvent) => event.preventDefault()}
+      onClick={() => links.open({ chapterId, from, to })}
+      className="inline text-[#9a5a00] underline-offset-2 hover:underline"
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * 一截普通字（`markdown.tsx` 攒下来的、不在任何标记里的那一截）：认得出的段号画成链接（`ParagraphLink`），别的字一个不动。
  */
 export function ParagraphRefText({ text }: { text: string }) {
   const links = useContext(ParagraphLinkContext);
@@ -87,21 +112,7 @@ export function ParagraphRefText({ text }: { text: string }) {
     if (chapterId === null) continue;
     if (ref.index > at) parts.push(text.slice(at, ref.index));
     const label = text.slice(ref.index, ref.index + ref.length);
-    parts.push(
-      <button
-        key={ref.index}
-        type="button"
-        data-paragraph-link=""
-        data-chapter-id={chapterId}
-        data-paragraphs={`${ref.from}-${ref.to}`}
-        title={`跳到正文：${label}`}
-        onMouseDown={(event: MouseEvent) => event.preventDefault()}
-        onClick={() => links.open({ chapterId, from: ref.from, to: ref.to })}
-        className="inline text-[#9a5a00] underline-offset-2 hover:underline"
-      >
-        {label}
-      </button>,
-    );
+    parts.push(<ParagraphLink key={ref.index} chapterId={chapterId} from={ref.from} to={ref.to} label={label} />);
     at = ref.index + ref.length;
   }
   if (at === 0) return <>{text}</>;

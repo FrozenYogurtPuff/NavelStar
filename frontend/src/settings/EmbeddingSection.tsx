@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { saveEmbeddingModel } from "../api/settings";
 import { fetchIndexStatus, rebuildSearchIndex, type SearchIndexStatus } from "../api/searchIndex";
 import {
+  EMBEDDING_PURPOSE,
   EMBEDDING_SCOPE_NOTE,
   embeddingEndpoint,
   indexActionLabel,
@@ -182,6 +183,8 @@ export function EmbeddingSection() {
   return (
     <div className="border-t border-[#e1d8ce] pt-4">
       <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">向量检索</div>
+      {/* 嵌入模型管什么、花不花额度（单子 1c：同一页上对话 / 嵌入 / 索引三样模型各一句话）。 */}
+      <p className="mb-1 text-[12px] leading-5 text-[#a09585]">{EMBEDDING_PURPOSE}</p>
 
       {/*
         作用域那句话在**这一段的开头**，在作者做出选择之前。放到下面去，他是选完才

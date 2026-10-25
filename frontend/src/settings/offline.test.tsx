@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { API_BASE } from "../api/client";
 import { indexStatus } from "./indexStatus.fixture";
+import { organizerStatus } from "./organizerStatus.fixture";
 import { SettingsModal } from "./SettingsModal";
 
 /**
@@ -35,6 +36,9 @@ const STORED = {
   modelStatus: { usable: false, reason: "这本书还没有选择模型" },
   embeddingModel: null,
   embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
   reasoningEffort: null,
   configPath: "/Users/an/.config/navelstar/settings.json",
   profiles: [
@@ -72,6 +76,7 @@ function trapOutbound(): Outbound[] {
       if (url.endsWith("/settings/model")) return json(200, STORED);
       // 面板最下面那一段挂上去就读一次索引状态——它也走本机后端，和上面几条一样。
       if (url.endsWith("/search/index")) return json(200, indexStatus());
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       // 打到这儿说明有人绕过了本机后端。**不抛**：抛出去会被当成一次普通的
       // 失败吞掉，而下面那条断言要的是把地址原样报出来。
       return json(200, { models: [] });

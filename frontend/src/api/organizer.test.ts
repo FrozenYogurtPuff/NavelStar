@@ -1,0 +1,268 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  fetchOrganizerChapters,
+  fetchOrganizerStatus,
+  parseOrganizerChapters,
+  parseOrganizerStatus,
+  pauseOrganizer,
+  rebuildOrganizer,
+  resumeOrganizer,
+} from "./organizer";
+
+/*
+  索引（organizer）那五条接口的解析。回包例子**照 be 1a 报告第二节那几份真回包抄**（一本四章的小书，第四章是空章；青绫纸那一章 401 停下）：
+  解析器认得真回包，缺一格、错一格就具名拒绝，不凑一份出来。
+*/
+
+/** `GET /organizer/status`：名册改过、青绫纸 401 停下之后那一份。 */
+const STATUS = {
+  modelConfigured: true,
+  modelStatus: { usable: true, reason: null },
+  paused: false,
+  running: true,
+  blocked: {
+    code: "provider_auth",
+    message:
+      "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。索引先停下了，改了索引模型的设置或者点「继续」，再接着来。",
+  },
+  retryInSeconds: null,
+  reason:
+    "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。索引先停下了，改了索引模型的设置或者点「继续」，再接着来。",
+  chapters: 4,
+  done: 1,
+  stale: 1,
+  pending: 1,
+  failed: 0,
+  empty: 1,
+  progress: "已索引 1 / 3 章",
+  current: null,
+  pendingChars: 85,
+  lastError: {
+    chapterId: "01JCH000000000000000000003",
+    title: "青绫纸",
+    code: "provider_auth",
+    message: "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。",
+    detail: "error=ModelHTTPError status=401 at=backend/organizer.py:456 _ask detail=invalid api key …",
+    at: "2026-10-25T17:28:55+00:00",
+  },
+};
+
+/** `GET /organizer/chapters?from=1&to=4`：已索引 / 过期 / 待索引（带一次错）/ 空章各一章。 */
+const CHAPTERS = {
+  total: 4,
+  first: 1,
+  last: 4,
+  chapters: [
+    {
+      index: 1,
+      chapterId: "01JCH000000000000000000001",
+      title: "入司",
+      state: "done",
+      working: false,
+      paragraphCount: 3,
+      summary: "沈砚在无月之夜进入巡夜司，门房给他一盏灯并叮嘱灯灭就回来；他发现灯罩上有一道裂纹。",
+      keyEvents: [
+        { fromParagraph: 1, toParagraph: 2, text: "沈砚入巡夜司，门房递灯并叮嘱" },
+        { fromParagraph: 3, toParagraph: 3, text: "沈砚发现灯罩有裂纹" },
+      ],
+      names: [
+        { name: "沈砚", kind: "人物" },
+        { name: "巡夜司", kind: "其他" },
+      ],
+      opened: [{ text: "灯罩上的裂纹", paragraph: 3 }],
+      resolved: [],
+      model: "p1:tidy-mini",
+      builtAt: "2026-10-25T17:28:55+00:00",
+      error: null,
+    },
+    {
+      index: 2,
+      chapterId: "01JCH000000000000000000002",
+      title: "名册",
+      state: "stale",
+      working: false,
+      paragraphCount: 3,
+      summary: "名册第三十七行被墨点过，沈砚追问无人回答；天亮时被遮住的名字自己显出来，是林照。",
+      keyEvents: [
+        { fromParagraph: 1, toParagraph: 2, text: "沈砚发现名册第三十七行被墨点过，追问无人答" },
+        { fromParagraph: 3, toParagraph: 3, text: "天亮时那一行显出名字：林照" },
+      ],
+      names: [
+        { name: "沈砚", kind: "人物" },
+        { name: "林照", kind: "人物" },
+        { name: "名册", kind: "物品" },
+      ],
+      opened: [{ text: "谁点了第三十七行", paragraph: 2 }],
+      resolved: [{ text: "被遮住的名字是林照", paragraph: 3 }],
+      model: "p1:tidy-mini",
+      builtAt: "2026-10-25T17:28:55+00:00",
+      error: null,
+    },
+    {
+      index: 3,
+      chapterId: "01JCH000000000000000000003",
+      title: "青绫纸",
+      state: "pending",
+      working: false,
+      paragraphCount: null,
+      summary: null,
+      keyEvents: [],
+      names: [],
+      opened: [],
+      resolved: [],
+      model: null,
+      builtAt: null,
+      error: {
+        code: "provider_auth",
+        message: "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。",
+        detail: "error=ModelHTTPError status=401 at=backend/organizer.py:456 _ask detail=invalid api key …",
+        at: "2026-10-25T17:28:55+00:00",
+        attempts: 1,
+      },
+    },
+    {
+      index: 4,
+      chapterId: "01JCH000000000000000000004",
+      title: "南市",
+      state: "empty",
+      working: false,
+      paragraphCount: null,
+      summary: null,
+      keyEvents: [],
+      names: [],
+      opened: [],
+      resolved: [],
+      model: null,
+      builtAt: null,
+      error: null,
+    },
+  ],
+};
+
+type Json = Record<string, unknown>;
+
+function without(source: Json, key: string): Json {
+  const copy = { ...source };
+  delete copy[key];
+  return copy;
+}
+
+describe("进度（`GET /organizer/status` 和三条动作的回包）", () => {
+  it("真回包原样认下来：十八格一格不少、一格不改", () => {
+    expect(parseOrganizerStatus(STATUS)).toEqual(STATUS);
+  });
+
+  it("还没指定索引模型那一份（`current` / `blocked` / `lastError` 都是 `null`）也认", () => {
+    const fresh = {
+      ...STATUS,
+      modelConfigured: false,
+      modelStatus: { usable: false, reason: "还没指定索引模型" },
+      running: false,
+      blocked: null,
+      reason: "还没指定索引模型",
+      done: 0,
+      stale: 0,
+      pending: 3,
+      progress: "已索引 0 / 3 章",
+      pendingChars: 125,
+      lastError: null,
+    };
+    expect(parseOrganizerStatus(fresh)).toEqual(fresh);
+  });
+
+  it.each(Object.keys(STATUS))("缺了「%s」整份拒绝（`null` 的那几格也一样：缺了不猜成 `null`）", (key) => {
+    expect(parseOrganizerStatus(without(STATUS, key))).toBeNull();
+  });
+
+  it.each([
+    ["章数是负的", { pending: -1 }],
+    ["章数不是整数", { done: 1.5 }],
+    ["字数是字符串", { pendingChars: "85" }],
+    ["进度那一句是空的", { progress: "" }],
+    ["暂停不是布尔", { paused: "false" }],
+    ["正在索引的那一章缺章号", { current: { chapterId: "c1", title: "入司" } }],
+    ["停下那一格缺人话", { blocked: { code: "provider_auth" } }],
+    ["最近一次错误缺原文", { lastError: { ...STATUS.lastError, detail: undefined } }],
+    ["退避秒数是负的", { retryInSeconds: -3 }],
+    ["modelStatus.usable 不是布尔", { modelStatus: { usable: 1, reason: null } }],
+  ])("%s：整份拒绝", (_name, change) => {
+    expect(parseOrganizerStatus({ ...STATUS, ...change })).toBeNull();
+  });
+});
+
+describe("索引层（`GET /organizer/chapters`）", () => {
+  it("真回包原样认下来：四种状态各一章", () => {
+    expect(parseOrganizerChapters(CHAPTERS)).toEqual(CHAPTERS);
+  });
+
+  const chapter = (change: Json) => ({ ...CHAPTERS, chapters: [{ ...CHAPTERS.chapters[0], ...change }] });
+
+  it.each([
+    ["认不出的状态", { state: "organizing" }],
+    ["认不出的名字种类（后端存之前已经归成「其他」，再出现就是回包坏了）", { names: [{ name: "沈砚", kind: "角色" }] }],
+    ["关键事件的段号是 0", { keyEvents: [{ fromParagraph: 0, toParagraph: 1, text: "x" }] }],
+    ["关键事件缺一句话", { keyEvents: [{ fromParagraph: 1, toParagraph: 2 }] }],
+    ["埋下的事缺段号", { opened: [{ text: "灯罩上的裂纹" }] }],
+    ["摘要是数字", { summary: 3 }],
+    ["章 id 是空的", { chapterId: "" }],
+    ["错的那一格缺次数", { error: { code: "x", message: "y", detail: "z", at: null } }],
+  ])("%s：整份拒绝，不挑认得的凑一页", (_name, change) => {
+    expect(parseOrganizerChapters(chapter(change))).toBeNull();
+  });
+
+  it.each(Object.keys(CHAPTERS.chapters[0]))("一章缺了「%s」整份拒绝", (key) => {
+    expect(parseOrganizerChapters({ ...CHAPTERS, chapters: [without(CHAPTERS.chapters[0], key)] })).toBeNull();
+  });
+});
+
+describe("请求：走哪条路、什么方法", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stub(body: unknown, status = 200) {
+    const calls: [string, string][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push([init?.method ?? "GET", String(input)]);
+        return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    return calls;
+  }
+
+  it("读进度、暂停、继续、全部重建：一条 GET、三条 POST，都回进度", async () => {
+    const calls = stub(STATUS);
+    for (const run of [fetchOrganizerStatus, pauseOrganizer, resumeOrganizer, rebuildOrganizer]) {
+      const result = await run();
+      expect(result.ok && result.status.progress).toBe("已索引 1 / 3 章");
+    }
+    expect(calls).toEqual([
+      ["GET", "/api/organizer/status"],
+      ["POST", "/api/organizer/pause"],
+      ["POST", "/api/organizer/resume"],
+      ["POST", "/api/organizer/rebuild"],
+    ]);
+  });
+
+  it("一页章：带 from / to（1 起、含两头）", async () => {
+    const calls = stub(CHAPTERS);
+    const result = await fetchOrganizerChapters(51, 100);
+    expect(result.ok && result.page.total).toBe(4);
+    expect(calls).toEqual([["GET", "/api/organizer/chapters?from=51&to=100"]]);
+  });
+
+  it("回包不是那个形状：具名的一句，不是凑一份", async () => {
+    stub({ ...STATUS, progress: undefined });
+    expect(await fetchOrganizerStatus()).toEqual({
+      ok: false,
+      failure: { kind: "invalid_response", detail: "GET /organizer/status 的响应不是索引进度的形状。" },
+    });
+    stub({ total: 4 });
+    expect(await fetchOrganizerChapters(1, 50)).toEqual({
+      ok: false,
+      failure: { kind: "invalid_response", detail: "GET /organizer/chapters 的响应不是索引层的形状。" },
+    });
+  });
+});

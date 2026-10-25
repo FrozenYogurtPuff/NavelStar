@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PROFILE_ENABLE_MISSING, PROFILE_RENAME_MISSING } from "../api/settings";
 import { AgentPicker } from "./AgentPicker";
 import { indexStatus } from "./indexStatus.fixture";
+import { organizerStatus } from "./organizerStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 import {
   BLANK_PROFILE_NAME,
@@ -163,6 +164,9 @@ function statefulBackend(initial?: Partial<Stored>) {
     modelStatus: statusOf(state.model),
     embeddingModel: state.embeddingModel,
     embeddingModelStatus: statusOf(state.embeddingModel),
+    organizerModel: null,
+    organizerReasoningEffort: null,
+    organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
     reasoningEffort: state.reasoningEffort,
     configPath: state.configPath,
     profiles: state.profiles,
@@ -187,6 +191,7 @@ function statefulBackend(initial?: Partial<Stored>) {
         那几条断言问的是保存回执那一个槽，多一个 role=status 它们就不知道该指谁了。
       */
       if (url.endsWith("/search/index")) return json(indexStatus());
+      if (url.endsWith("/organizer/status")) return json(organizerStatus());
 
       /*
         启用 / 停用。**只写那一位**：这一档的 `baseUrl`、`apiKey`、`enabledModels`、
@@ -1720,6 +1725,7 @@ describe("老形状的响应（顶层投影、没有 `models`）", () => {
         // 设置读不出来和索引读不读得出来是两件事：这一条给一份正常的，好让下面那句
         // 「读不到当前设置」只可能来自上面那份畸形的响应。
         if (url.endsWith("/search/index")) return json(indexStatus());
+        if (url.endsWith("/organizer/status")) return json(organizerStatus());
         throw new Error(`没有预料到的请求：${url}`);
       }),
     );

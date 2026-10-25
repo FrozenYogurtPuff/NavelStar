@@ -7,6 +7,7 @@ import { CollabThread, UNSAVED_BEFORE_ASK, type PendingAsk } from "./CollabThrea
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import { indexStatus } from "../settings/indexStatus.fixture";
+import { organizerStatus } from "../settings/organizerStatus.fixture";
 
 const FOCUS: AgentFocus = { kind: "chapter", id: "c1" };
 const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系支持人员";
@@ -34,6 +35,9 @@ const MODEL_SETTINGS = {
   modelStatus: { usable: true, reason: null },
   embeddingModel: null,
   embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
   profiles: [
@@ -220,6 +224,7 @@ function stubBackend(options: BackendOptions = {}): Call[] {
       // **这一条要在 `/settings/` 前面**：不然它会被那一条顺手接走，答一份模型设置
       // 回去——而屏幕上就会多出一句「读不到索引状态」。
       if (url.endsWith("/search/index")) return json(200, indexStatus());
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       if (url.includes("/settings/")) {
         return (options.settings ?? (() => json(200, MODEL_SETTINGS)))();
       }

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollabThread, type PendingAsk } from "./CollabThread";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import { indexStatus } from "../settings/indexStatus.fixture";
+import { organizerStatus } from "../settings/organizerStatus.fixture";
 
 /**
  * 对话气泡顶上的引用块（作者 10-11：「在卡片上附理由重新修改后……UI上没有显示是针对哪一个卡片的修改……请在输入中可以加上引用回复之类的
@@ -27,6 +28,9 @@ const MODEL_SETTINGS = {
   modelStatus: { usable: true, reason: null },
   embeddingModel: null,
   embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
   reasoningEffort: "medium",
   configPath: "/tmp/settings.json",
   profiles: [
@@ -120,6 +124,7 @@ function stub(stored: unknown = STORED): Call[] {
       const url = String(input instanceof Request ? input.url : input);
       calls.push({ url, init });
       if (url.endsWith("/search/index")) return json(200, indexStatus());
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       if (url.includes("/settings/")) return json(200, MODEL_SETTINGS);
       if (url.includes("/agent/threads/")) return json(200, stored);
       if (url.includes("/agent/chat")) {

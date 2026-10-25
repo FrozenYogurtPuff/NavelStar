@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { indexStatus } from "./indexStatus.fixture";
-import { BOOK_BOUND_ON_HOME, GENERAL_SETTINGS_TITLE, SETTINGS_TITLE } from "./panel";
+import { organizerStatus } from "./organizerStatus.fixture";
+import { BOOK_BOUND_ON_HOME, GENERAL_SETTINGS_TITLE, INDEX_BOOK_BOUND_ON_HOME, SETTINGS_TITLE } from "./panel";
 import { SettingsModal } from "./SettingsModal";
 
 /**
@@ -44,6 +45,9 @@ const SETTINGS = {
   modelStatus: { usable: true, reason: null },
   embeddingModel: null,
   embeddingModelStatus: { usable: false, reason: null },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
   reasoningEffort: null,
   configPath: null,
   profiles: [PROFILE],
@@ -58,6 +62,7 @@ function stub(): string[] {
       calls.push(`${(init?.method ?? "GET").toUpperCase()} ${url}`);
       if (url.endsWith("/settings/model")) return json(200, SETTINGS);
       if (url.endsWith("/search/index")) return json(200, indexStatus());
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       throw new Error(`没有预料到的请求：${url}`);
     }),
   );
@@ -65,7 +70,7 @@ function stub(): string[] {
 }
 
 describe("设置框从哪儿打开", () => {
-  it("从主页打开：框叫「设置」；向量检索那一节不在，换成那一句；服务商档案照常；这本书的索引状态一次都不读", async () => {
+  it("从主页打开：框叫「设置」；向量检索那一节不在，换成那一句；服务商档案照常；这本书的索引状态、索引进度一次都不读", async () => {
     const calls = stub();
     render(<SettingsModal scope="home" onClose={() => {}} />);
 
@@ -74,6 +79,10 @@ describe("设置框从哪儿打开", () => {
     expect(screen.getByText(BOOK_BOUND_ON_HOME)).toBeInTheDocument();
     expect(screen.queryByLabelText("嵌入模型")).toBeNull();
     expect(calls.some((call) => call.endsWith("/search/index"))).toBe(false);
+    // 索引层那一节：索引模型跟人走、照样能选，进度和翻看跟书走——主页上只说一句什么时候能看，进度一次都不问（10-26）。
+    expect(screen.getByText(INDEX_BOOK_BOUND_ON_HOME)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "翻看索引层" })).toBeNull();
+    expect(calls.some((call) => call.includes("/organizer/"))).toBe(false);
   });
 
   it("在书里面打开（缺省）：框叫「项目设置」，向量检索那一节在，那一句不在", async () => {
@@ -83,5 +92,7 @@ describe("设置框从哪儿打开", () => {
     expect(screen.getByRole("dialog", { name: SETTINGS_TITLE })).toBeInTheDocument();
     expect(await screen.findByLabelText("嵌入模型")).toBeInTheDocument();
     expect(screen.queryByText(BOOK_BOUND_ON_HOME)).toBeNull();
+    expect(await screen.findByRole("button", { name: "翻看索引层" })).toBeInTheDocument();
+    expect(screen.queryByText(INDEX_BOOK_BOUND_ON_HOME)).toBeNull();
   });
 });

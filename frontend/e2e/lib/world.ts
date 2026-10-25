@@ -311,11 +311,20 @@ export async function startDecideWorld(): Promise<World> {
 }
 
 /**
+ * 样书 + 产品原样的后端，只是索引器看书的间隔和防抖调短了（`backend/e2e_fixture.py` 的 `organizer-server`：每 0.5 秒看一次书、一章改完 10 秒
+ * 没再动就重做；原样是 10 秒、3 分钟）。设置里的索引层（作者 10-26，单子 order-fe-step1c-index-ui）用：索引模型照旧是作者在设置里选的那一档
+ * （用例里指到本机的假服务商，`fakeChatProvider.ts` 认得出索引那一次），浏览器那一路一条不拦。
+ */
+export async function startOrganizerWorld(): Promise<World> {
+  return startSeededWorld(true, "organizer");
+}
+
+/**
  * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`；流四条的是
  * `carousel4`）、每一轮都提议的模型（`revise`）、照作者的话拍板的模型（`decide`）、`PUT /settings/agent` 晚落地的产品原样（`slow-settings`）、
- * 停止回复那一份（`stop`）。
+ * 停止回复那一份（`stop`）、索引器调快了的产品原样（`organizer`）。
  */
-type BackendMode = "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings" | "stop";
+type BackendMode = "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings" | "stop" | "organizer";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
   const gated = mode === "gated";
@@ -356,7 +365,9 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
             ? ["-m", "backend.e2e_fixture", "decide-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
             : mode === "slow-settings"
               ? ["-m", "backend.e2e_fixture", "slow-settings-server", packagePath, "--delay-ms", "1500", "--host", "127.0.0.1", "--port", String(backendPort)]
-              : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
+              : mode === "organizer"
+                ? ["-m", "backend.e2e_fixture", "organizer-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
+                : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
   const spawnBackend = () =>
     trace(
       spawn(python, backendArgs, {

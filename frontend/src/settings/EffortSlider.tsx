@@ -18,20 +18,34 @@ import { EFFORT_LABELS } from "./panel";
  *   先后顺序归 `AgentPicker` 的 `commit`（排队、后一次为准）。
  * - **屏幕上的五个词是 `EFFORT_LABELS`**（`medium` 写作 `mid`），发出去的是 `REASONING_EFFORTS` 里那个值。
  * - 浮层的层级是 `LAYER.popup`（`layers.ts`：临时弹出、贴着某一处、要作者当下处理的）；往上弹——底栏在页面最底下。
+ * - **「不指定」那一档只在给了 `unset` 时有**（设置里的索引模型，作者 10-26 起；be 1a：`null` = 不发、走服务商默认）：它排在最左，
+ *   五档往右挪一格，发出去的是 `null`。对话那一格（`AgentPicker`）不给，照旧五档、没有「不指定」（作者 10-05）。
  */
 export function EffortSlider({
   value,
   saving,
   inline,
   onCommit,
+  unset,
+  name = "思考深度",
+  align = "right",
 }: {
-  /** 现在这一档（`AgentPicker` 算好的：后端说的，或者作者刚选、后端还没回的那一个）。 */
-  value: ReasoningEffort;
+  /** 现在这一档（`AgentPicker` 算好的：后端说的，或者作者刚选、后端还没回的那一个）。`null` 只在给了 `unset` 时出现。 */
+  value: ReasoningEffort | null;
   saving: boolean;
   /** 坐进输入框底栏（不画边框、不铺白底），同 `AgentPicker` 的 `variant`。 */
   inline: boolean;
-  onCommit: (next: ReasoningEffort) => void;
+  onCommit: (next: ReasoningEffort | null) => void;
+  /** 给了就多一档「不指定」（这几个字就是它在屏幕上的名字），值是 `null`。 */
+  unset?: string;
+  /** 这一格叫什么（按钮、滑块的可及名，浮层里那一行小字）。一屏上有两格时分得清是谁的。 */
+  name?: string;
+  /** 浮层贴着按钮的哪一边往外长：底栏那一格贴右（右边是发送按钮），设置里那一格在一行的开头，贴左才不出框。 */
+  align?: "left" | "right";
 }) {
+  /** 滑块上的几个停点，从左到右。 */
+  const stops: readonly (ReasoningEffort | null)[] = unset === undefined ? REASONING_EFFORTS : [null, ...REASONING_EFFORTS];
+  const labelOf = (level: ReasoningEffort | null): string => (level === null ? (unset ?? "") : EFFORT_LABELS[level]);
   const [open, setOpen] = useState(false);
   /*
     拖动中滑块停在哪一格；**不拖的时候是 `null`，跟着 `value` 走**。
@@ -61,7 +75,7 @@ export function EffortSlider({
     const slider = sliderRef.current;
     if (slider === null) return;
     const settle = () => {
-      const next = REASONING_EFFORTS[Number(slider.value)];
+      const next = stops[Number(slider.value)];
       // 手松开了：不管存没存，滑块从此跟着 `value` 走（存的那一下 `value` 就是这一档；失败了它退回去，滑块跟着退）。
       setDraft(null);
       if (next === undefined || next === latest.current.value) return;
@@ -69,6 +83,7 @@ export function EffortSlider({
     };
     slider.addEventListener("change", settle);
     return () => slider.removeEventListener("change", settle);
+    // 装的那一拍的 `stops` 就够：它只跟 `unset` 有没有走，一个组件挂上以后不变。
   }, [open]);
 
   // 点到别处就收起来。在 `pointerdown` 上收，不是 `click`——理由同 `TypographyPanel`。
@@ -97,15 +112,15 @@ export function EffortSlider({
     return () => window.removeEventListener("keydown", escape, true);
   }, [open]);
 
-  const at = draft ?? REASONING_EFFORTS.indexOf(value);
-  const shown = REASONING_EFFORTS[at] ?? value;
+  const at = draft ?? stops.indexOf(value);
+  const shown = at >= 0 && at < stops.length ? stops[at] : value;
   /*
     宽度定死、不随那一档的字变：从 `low` 换到 `xhigh`，底栏那一行不该跟着抖一下、把模型那一格挤来挤去。量的是最长那个词
     `xhigh`（12px 下约 30）+ 箭头 14 + 内边距——`inline` 56、`bar` 64；`AgentPicker` 头上那段宽度账按这个数算（这一格的预算是 64）。
   */
   const button = inline
     ? "inline-flex w-[56px] items-center justify-between gap-0.5 rounded-md border-0 bg-transparent px-1 py-0.5 text-[12px] text-[#5c554e] transition hover:bg-[#f2ede5]"
-    : "inline-flex w-[64px] items-center justify-between gap-0.5 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]";
+    : `inline-flex ${unset === undefined ? "w-[64px]" : "w-[76px]"} items-center justify-between gap-0.5 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]`;
 
   return (
     <div ref={rootRef} className="relative">
@@ -115,25 +130,25 @@ export function EffortSlider({
         aria-haspopup="true"
         aria-expanded={open}
         // 可及名带着现在那一档：读屏的人不点开也知道停在哪。点开之后滑块自己叫「思考深度」。
-        aria-label={`思考深度：${EFFORT_LABELS[value]}`}
+        aria-label={`${name}：${labelOf(value)}`}
         onClick={() => setOpen((held) => !held)}
         className={button}
       >
-        <span>{EFFORT_LABELS[value]}</span>
+        <span>{labelOf(value)}</span>
         <Chevron open={open} className="text-[#a0958a]" />
       </button>
       {open && (
         <div
           data-effort-popover=""
-          className={`absolute bottom-[calc(100%+6px)] right-0 ${LAYER.popup} w-[248px] rounded-xl border border-[#e3dbd2] bg-white px-3.5 pt-3 pb-3 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
+          className={`absolute bottom-[calc(100%+6px)] ${align === "left" ? "left-0" : "right-0"} ${LAYER.popup} ${unset === undefined ? "w-[248px]" : "w-[288px]"} rounded-xl border border-[#e3dbd2] bg-white px-3.5 pt-3 pb-3 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
         >
           <div className="mb-2 flex items-baseline justify-between">
-            <span className="text-[12px] text-[#8d8277]">思考深度</span>
+            <span className="text-[12px] text-[#8d8277]">{name}</span>
             {/* 滑到哪一档，旁边就写那一档。保存中照旧说一声——这一格不锁，只能靠这几个字告诉作者还在路上。 */}
             <span className="flex items-baseline gap-2">
               {saving && <span className="text-[11px] text-[#a0958a]">保存中…</span>}
               <span data-effort-current="" className="text-[14px] font-medium text-[#3f3934]">
-                {EFFORT_LABELS[shown]}
+                {labelOf(shown)}
               </span>
             </span>
           </div>
@@ -141,12 +156,12 @@ export function EffortSlider({
             ref={sliderRef}
             type="range"
             min={0}
-            max={REASONING_EFFORTS.length - 1}
+            max={stops.length - 1}
             step={1}
             value={at}
             list={ticksId}
-            aria-label="思考深度"
-            aria-valuetext={EFFORT_LABELS[shown]}
+            aria-label={name}
+            aria-valuetext={labelOf(shown)}
             /*
               拖动中的显示只听 `input`。**不写在 `onChange` 里**：React 把 range 的原生 `change`（松手、键盘那一下）也派给
               `onChange`，而它冒泡到根上、排在上面那个原生 `change` 监听**之后**——那边刚把 `draft` 清回 `null`，这边又把它设
@@ -158,14 +173,14 @@ export function EffortSlider({
           />
           {/* 五个刻度（浏览器在轨道下画小竖线）和五个词：两头的词贴着两头，中间的按格均分，和滑块的五个停点对齐。 */}
           <datalist id={ticksId}>
-            {REASONING_EFFORTS.map((level, index) => (
-              <option key={level} value={index} />
+            {stops.map((level, index) => (
+              <option key={level ?? "unset"} value={index} />
             ))}
           </datalist>
           <div aria-hidden="true" className="mt-1 flex justify-between px-0.5 text-[11px]">
-            {REASONING_EFFORTS.map((level, index) => (
-              <span key={level} className={index === at ? "font-medium text-[#3f3934]" : "text-[#a0958a]"}>
-                {EFFORT_LABELS[level]}
+            {stops.map((level, index) => (
+              <span key={level ?? "unset"} className={index === at ? "font-medium text-[#3f3934]" : "text-[#a0958a]"}>
+                {labelOf(level)}
               </span>
             ))}
           </div>

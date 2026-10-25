@@ -22,6 +22,10 @@ import type { AddressInfo } from "node:net";
  * `standIn(answers)`（作者 10-21 自动模式）：替身那一次（`backend/auto_step.py`，pydantic-ai 结构化输出——请求里只有一个 `final_result` 工具、不流式）
  * 按先后一次回一份：`{decisions, next}` 照原样当 `final_result` 的参数回，`{ fail }` 照 `fail` 那两种回法。用完了回 `stop`「桩里没有了」。替身那几次
  * 不进 `seen`（那是对话那几次），记在 `standInSeen`。`holdStandIn()` 让之后到的替身那一次停在闸上，`releaseStandIn()` 放——拿来做「替身还在想」。
+ * 索引那一次（作者 10-26 设置里的索引层，`backend/organizer.py`：pydantic-ai 结构化输出，手上也只有一个 `final_result` 工具，但它的参数里有
+ * `summary`）：照交过来的那一章（「章标题：…」和一行一段的「【N】…」）回一份确定的摘要、关键事件、出场名字、埋下 / 回收（`organizerDigest`，
+ * `organize(fn)` 换成用例自己的）。不进 `seen` / `standInSeen`，记在 `organizerSeen`；`holdOrganizer()` 让之后到的那一次停在闸上、
+ * `releaseOrganizer()` 放——拿来做「正在索引第几章」。
  */
 export type ChatSeen = {
   model: string;
@@ -52,6 +56,48 @@ export type StandInAnswer =
 
 /** 替身那一次请求：几时到的、交给模型的简报（用户那一条的原文）、请求关掉没有（后端那一头被掐了）。 */
 export type StandInSeen = { at: number; brief: string; closed: boolean };
+
+/** 索引那一次交过来的那一章：章标题、一段一项的正文（「【N】」那几行，N 从 1 起，去掉了「【N】」）。 */
+export type OrganizerChapterInput = { title: string; paragraphs: string[] };
+
+/** 索引那一次交回去的那一份：`final_result` 的参数，键照 `backend/organizer.py` 的 `ChapterDigestOutput`（段号 1 起）。 */
+export type OrganizerDigest = {
+  summary: string;
+  key_events: { from_paragraph: number; to_paragraph: number; text: string }[];
+  names: { name: string; kind: string }[];
+  opened: { text: string; paragraph: number }[];
+  resolved: { text: string; paragraph: number }[];
+};
+
+/** 索引那一次请求：几时到的、哪一章（交过来的原样）、用的哪个模型、思考深度带没带。 */
+export type OrganizerSeen = { at: number; model: string; effort: string | null; chapter: OrganizerChapterInput };
+
+/**
+ * 缺省的那一份：摘要是「「章名」的摘要：第一段」，关键事件是开头两段和最后一段，名字是「沈砚」（人物）和「巡夜司」（地点），第一段埋下一件、
+ * 最后一段回收一件。全由交过来的正文算出来：改了一章，交回的就跟着变。
+ */
+export function organizerDigest(chapter: OrganizerChapterInput): OrganizerDigest {
+  const count = Math.max(1, chapter.paragraphs.length);
+  const events = [{ from_paragraph: 1, to_paragraph: Math.min(2, count), text: `「${chapter.title}」开头那件事` }];
+  if (count >= 3) events.push({ from_paragraph: count, to_paragraph: count, text: `「${chapter.title}」收尾那件事` });
+  return {
+    summary: `「${chapter.title}」的摘要：${chapter.paragraphs[0] ?? ""}`,
+    key_events: events,
+    names: [
+      { name: "沈砚", kind: "人物" },
+      { name: "巡夜司", kind: "地点" },
+    ],
+    opened: [{ text: `「${chapter.title}」埋下的事`, paragraph: 1 }],
+    resolved: [{ text: `「${chapter.title}」回收的事`, paragraph: count }],
+  };
+}
+
+/** 索引那一次的 user 消息（`organizer.chapter_prompt`）拆回那一章：「章标题：…」那一行、「【N】…」那几行。 */
+function organizerChapterOf(text: string): OrganizerChapterInput {
+  const title = /^章标题：(.*)$/m.exec(text)?.[1] ?? "";
+  const paragraphs = [...text.matchAll(/^【(\d+)】(.*)$/gm)].map((match) => match[2]);
+  return { title, paragraphs };
+}
 
 /** `parallelTools` 的一个调用：id、工具名、参数（整份，切截之前）。 */
 export type ParallelCall = { id: string; name: string; args: Record<string, unknown> };
@@ -85,6 +131,14 @@ export type FakeChatProvider = {
   holdStandIn(): void;
   /** 放闸：停着的替身那几次回话，之后的也不再停。 */
   releaseStandIn(): void;
+  /** 索引那几次请求，按到达先后。 */
+  readonly organizerSeen: OrganizerSeen[];
+  /** 索引那一次交回什么（缺省 `organizerDigest`）。 */
+  organize(fn: (chapter: OrganizerChapterInput) => OrganizerDigest): void;
+  /** 之后到的索引那一次先停在闸上（后端那一头就停在「正在索引这一章」）。 */
+  holdOrganizer(): void;
+  /** 放闸：停着的索引那几次回话，之后的也不再停。 */
+  releaseOrganizer(): void;
   close(): Promise<void>;
 };
 
@@ -167,6 +221,10 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   const standInSeen: StandInSeen[] = [];
   let standIns: StandInAnswer[] = [];
   let holdingStandIn = false;
+  const organizerSeen: OrganizerSeen[] = [];
+  let organizing: (chapter: OrganizerChapterInput) => OrganizerDigest = organizerDigest;
+  let holdingOrganizer = false;
+  const organizerWaiting: (() => void)[] = [];
   const standInWaiting: (() => void)[] = [];
   let holding = false;
   let served: string | null = null;
@@ -181,6 +239,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
     const body = JSON.parse(raw) as {
       model: string;
+      stream?: boolean;
       reasoning_effort?: string;
       messages?: { role: string; tool_call_id?: string; content?: unknown }[];
       tools?: unknown[];
@@ -194,6 +253,27 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     const tools = (body.tools ?? [])
       .map((tool) => (tool as { function?: { name?: unknown } }).function?.name)
       .filter((name): name is string => typeof name === "string");
+    /*
+      索引那一次（`backend/organizer.py` 的 `_ask`）：手上也只有一个 `final_result`，认它的参数里有没有 `summary`（`ChapterDigestOutput`）。
+      排在替身那一支前面。照不流式回（`Agent.run`）；万一是流式，就一块一个调用照流式回。
+    */
+    const outputSchema = (body.tools?.[0] as { function?: { parameters?: { properties?: Record<string, unknown> } } } | undefined)?.function?.parameters?.properties;
+    if (tools.length === 1 && tools[0] === "final_result" && outputSchema !== undefined && "summary" in outputSchema && "key_events" in outputSchema) {
+      const chapter = organizerChapterOf(lastUserText(body.messages ?? []));
+      organizerSeen.push({ at: Date.now(), model: body.model, effort: body.reasoning_effort ?? null, chapter });
+      if (holdingOrganizer) await new Promise<void>((done) => organizerWaiting.push(done));
+      if (response.destroyed) return;
+      const args = organizing(chapter);
+      const name = served ?? body.model;
+      if (body.stream === true) {
+        response.writeHead(200, { "Content-Type": "text/event-stream" });
+        response.end(interleavedToolCalls(name, [{ id: "call-organizer", name: "final_result", args }], 1, usage) + "data: [DONE]\n\n");
+        return;
+      }
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(standInCompletion(name, args));
+      return;
+    }
     // 替身那一次（自动模式）：手上只有 `final_result`，不流式。排在别的回法前面——它也「带着工具」。
     if (tools.length === 1 && tools[0] === "final_result") {
       const asked: StandInSeen = { at: Date.now(), brief: lastUserText(body.messages ?? []), closed: false };
@@ -336,10 +416,22 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       holdingStandIn = false;
       for (const done of standInWaiting.splice(0)) done();
     },
+    organizerSeen,
+    organize: (fn) => {
+      organizing = fn;
+    },
+    holdOrganizer: () => {
+      holdingOrganizer = true;
+    },
+    releaseOrganizer: () => {
+      holdingOrganizer = false;
+      for (const done of organizerWaiting.splice(0)) done();
+    },
     close: () =>
       new Promise<void>((done) => {
         for (const go of waiting.splice(0)) go();
         for (const go of standInWaiting.splice(0)) go();
+        for (const go of organizerWaiting.splice(0)) go();
         server.closeAllConnections();
         server.close(() => done());
       }),

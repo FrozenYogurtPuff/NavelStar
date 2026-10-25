@@ -131,6 +131,15 @@ export type ModelSettings = {
   /** 这本书的 effort；跟书走。落库的可能是界面不出的档位，见 `effortChoice()`。 */
   reasoningEffort: string | null;
   /**
+   * 索引模型（作者 10-26：「添加一个整理模型，在设置里需要指定」「整理模型改名叫索引模型」），**限定名**，同 `model`；`null` = 没指定，
+   * 索引不会开始（后端不拿对话模型顶）。**跟人走，不跟书走**：存在全局设置的 `organizer` 那一格，这台电脑上所有书共用一个。
+   */
+  organizerModel: string | null;
+  /** 索引模型的思考深度。`null` = 不指定：发的时候那一格不带，走服务商默认（be 1a）。认不出的旧值照样原样交上来。 */
+  organizerReasoningEffort: string | null;
+  /** 索引模型现在能不能用，以及为什么不能（「还没指定索引模型」、档案停用 / 没勾 / 删了），同 `modelStatus`：那一句是后端的，原样显示。 */
+  organizerModelStatus: ModelStatus;
+  /**
    * 用户级配置文件的绝对路径，用来在面板上如实写明 key 存在哪儿（design 8.2）。
    *
    * **后端现在还不回这个字段**（`settings.py:72 model_view()` 的六个键里没有它，
@@ -391,6 +400,14 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
   if (modelStatus === null) return null;
   const embeddingModelStatus = parseStatus(held.embeddingModelStatus);
   if (embeddingModelStatus === null) return null;
+  /*
+    索引模型那三格（be 1a 加的）：**键必须在**，`null` 照常收。不像 `model` / `configPath` 那样放过缺席——前后端一起出包，不会有不回这三格的
+    后端；缺了猜成 `null`，屏幕上就是一句「还没指定索引模型，索引不会开始」，作者会去重选一个，而他磁盘上那一个一直都在。
+  */
+  if (held.organizerModel === undefined || !isNullableString(held.organizerModel)) return null;
+  if (held.organizerReasoningEffort === undefined || !isNullableString(held.organizerReasoningEffort)) return null;
+  const organizerModelStatus = parseStatus(held.organizerModelStatus);
+  if (organizerModelStatus === null) return null;
   const profiles = parseProfiles(held.profiles);
   if (profiles === null) return null;
   return {
@@ -400,6 +417,9 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
     embeddingModel: nullable(held.embeddingModel),
     embeddingModelStatus,
     reasoningEffort: nullable(held.reasoningEffort),
+    organizerModel: nullable(held.organizerModel),
+    organizerReasoningEffort: nullable(held.organizerReasoningEffort),
+    organizerModelStatus,
     // 后端还没有这个键时是 `undefined` → `null`，面板据此退到不写路径那句话。
     configPath: nullable(held.configPath),
     profiles,
@@ -567,6 +587,22 @@ export async function saveAgent(body: {
  */
 export async function saveEmbeddingModel(model: string | null): Promise<SettingsSave> {
   return saved(await request("/settings/embedding", "PUT", { model }));
+}
+
+/**
+ * 索引模型（`PUT /settings/organizer`，be 1a）。**限定名**，同 `saveAgent` 的 `model`；`null` = 不指定：后端把整格拿掉，索引停下（思考深度跟着没了）。
+ *
+ * 和对话、嵌入是**第三条独立的路**：索引模型给每章做摘要、名字、伏笔账，一章问一次，作者多半要挑一个便宜的，不该和对话绑在一起。
+ * 不带 `profileId`：限定名里已经有档案了（后端两种都认，带两份就是两处能分家的地方）。
+ *
+ * 思考深度 `null` = 不指定（发给服务商时那一格不带，走服务商默认），**不是**「读成 mid」——这一条和对话那一格不一样（`effortChoice`），
+ * 界面上给了「不指定」这一档（`IndexSection`）。后端只收五档和 `null`。
+ */
+export async function saveOrganizerModel(body: {
+  model: string | null;
+  reasoningEffort: ReasoningEffort | null;
+}): Promise<SettingsSave> {
+  return saved(await request("/settings/organizer", "PUT", body));
 }
 
 // ---------------------------------------------------------------------------

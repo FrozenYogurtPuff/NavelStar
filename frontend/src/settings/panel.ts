@@ -7,6 +7,7 @@ import {
 } from "../api/settings";
 import type { ProviderProtocol } from "../api/providerProtocol";
 import type { SkillSummary } from "../api/skills";
+import type { OrganizerChapterState, OrganizerStatus } from "../api/organizer";
 
 /**
  * 设置面板的判断，一条 React 都不含。
@@ -919,4 +920,131 @@ export function embeddingEndpoint(
   if (chosen === undefined) return null;
   const profile = profiles.find((one) => one.id === chosen.profileId);
   return profile === undefined || profile.baseUrl === "" ? null : profile.baseUrl;
+}
+
+/*
+  ── 索引层（索引模型 + 后台逐章索引，作者 10-26）──────────────────────────────────────
+
+  作者 10-26：「0-3都做，添加一个整理模型，在设置里需要指定。整理出来的内容用户能翻看，但是目前仅只读即可，也要显示进度。」
+  「整理模型改名叫索引模型」「整理层改名叫索引层」。屏幕上一律「索引 / 索引模型 / 索引层」，不出「整理」（后端代码名 organizer 不改）。
+
+  同一页上有三样模型，各一句话说清它管什么、花不花额度（单子 1c 第 1 条：「三样要一眼分得清」）：对话模型（不在这一页选，在协作框底栏）、
+  嵌入模型（「向量检索」那一节）、索引模型（这一节）。
+*/
+
+/** 对话模型那一句。它不在设置里选（`AgentPicker` 在协作框底栏），这一句只是让三样摆在一处、分得清。 */
+export const CHAT_MODEL_PURPOSE = "对话模型在协作框底栏那一格选：和你说话、提议改稿的是它，每说一轮都花额度。";
+
+/** 嵌入模型那一句，摆在「向量检索」小标题底下、作用域那句（`EMBEDDING_SCOPE_NOTE`）前面。 */
+export const EMBEDDING_PURPOSE = "嵌入模型管「按意思找」：建索引时把全书算一遍，之后每次按意思搜也要算一下，用服务商的模型会花额度。";
+
+/** 这一节的小标题。「向量检索」那一节自己也有「建立索引」「重建索引」，这一节叫「索引层」，按钮也都带着这几个字之外的说法，两样不混。 */
+export const INDEX_LAYER_TITLE = "索引层";
+
+/** 索引模型那一句：做什么、花额度、跟谁走（全局设置 `organizer` 那一格，所有书共用）。 */
+export const INDEX_PURPOSE =
+  "索引模型管「给每章做摘要、名字、伏笔账」：后台每章问它一次、改过的章再问一次，会花额度。这台电脑上所有书共用这一个。";
+
+/**
+ * 没指定索引模型时这一节明说的那一句（单子 1c 第 1 条原文）。**不默认、不拿对话模型顶**：后端也不顶（be 1a 刀 K3），这一侧的下拉也不替作者
+ * 预选一个。
+ */
+export const NO_INDEX_MODEL = "还没指定索引模型，索引不会开始。";
+
+/** 下拉里「不指定」那一项。选它等于清掉索引模型（`PUT /settings/organizer` 发 `model: null`），索引停下。 */
+export const INDEX_MODEL_NONE = "不指定（不索引）";
+
+/**
+ * 索引模型的思考深度里「不指定」那一档的名字（`EffortSlider` 的 `unset`）。`null` = 不发、走服务商默认（be 1a）。
+ *
+ * **给这一档，和对话那一格不一样**（对话那一格作者 10-05 定了五档、没有「不指定」）：索引模型多半挑便宜的普通模型，很多不认思考深度，
+ * 带上了有的服务商会整个拒掉这一次——一章错满三次就停在那一章。所以缺省不发，要的人自己拨。
+ */
+export const INDEX_EFFORT_UNSET = "不指定";
+
+/** 主页上（没有打开的书）这一节只摆索引模型的选择（它跟人走），进度和翻看跟书走，说一句什么时候能看。 */
+export const INDEX_BOOK_BOUND_ON_HOME = "进度和翻看跟着一本书走：打开一本书之后在这里看。";
+
+/**
+ * 开着设置（「模型」那一页）时多久问一次进度。**关了设置、换到别的分类就不问**（`IndexSection` 卸掉，定时器跟着收）。
+ *
+ * 5 秒：后端每 10 秒看一次书、一章问一次模型要几秒到几十秒，5 秒问一次「正在索引第几章」看得出在走；问一次进度很便宜（书没变时只 stat 两个
+ * 文件，be 1a 量过中位 0.05 ms）。翻看那一窗跟着这一份刷新（进度变了才重读那一页），不另起一个定时器。
+ */
+export const ORGANIZER_POLL_MS = 5000;
+
+/** 每章的状态在屏幕上叫什么。`empty`（空章）是 be 1a 单列的：没有正文不用索引，不算进「已索引 N / M 章」的 M。 */
+export const ORGANIZER_STATE_LABELS: Record<OrganizerChapterState, string> = {
+  done: "已索引",
+  stale: "过期",
+  pending: "待索引",
+  failed: "失败",
+  empty: "空章",
+};
+
+/** 过期、待索引、失败三样的章数，一行。三样都写、是 0 也写（单子要的就是这三个数）；空章另说一句，免得作者对不上总章数。 */
+export function organizerCountsLine(status: Pick<OrganizerStatus, "stale" | "pending" | "failed" | "empty">): string {
+  const line = `过期 ${status.stale} 章 · 待索引 ${status.pending} 章 · 失败 ${status.failed} 章`;
+  return status.empty > 0 ? `${line}（另有 ${status.empty} 章空章，不用索引）` : line;
+}
+
+/** 一个字数：一万以下照写，以上写成「N 万」（一位小数，整数不带「.0」）。后端数的是作者看得到的字，不算空白（同字数统计）。 */
+export function charCountLabel(chars: number): string {
+  if (chars < 10000) return `${chars} 字`;
+  return `${(chars / 10000).toFixed(1).replace(/\.0$/, "")} 万字`;
+}
+
+/** 待索引还有多少字（让作者心里有数会花多少）。后端算的是待索引 + 过期的章，不含失败的（失败的要等正文再变才重试）。没有就不说。 */
+export function pendingCharsLine(chars: number): string | null {
+  return chars > 0 ? `待索引的章还有约 ${charCountLabel(chars)}（含过期的章），会按这些字数花额度。` : null;
+}
+
+/** 「第 N 章「标题」」。 */
+export function organizerChapterLabel(index: number, title: string): string {
+  return `第 ${index} 章「${title}」`;
+}
+
+/**
+ * 「现在在干什么」那一句，按先后取一句：
+ *
+ * 1. 没指定索引模型：`NO_INDEX_MODEL`（单子原文，不印后端那句「还没指定索引模型」——同一屏上一句就够）；
+ * 2. 指定了但用不了（档案停用 / 模型没勾 / 档案删了）：后端那句 `modelStatus.reason`，原样；
+ * 3. 作者点了暂停、或者出错停下了：后端那句 `reason`，原样（「索引已暂停」、停下的那一句人话）；
+ * 4. 正在索引：「正在索引第 k 章「…」」；
+ * 5. 出错以后在退避：「上一次出错了，约 N 秒后再试」。
+ *
+ * 都不是就没有这一句（进度那一行自己说得清）。暂停和停下同时成立时后端的 `reason` 说的是暂停，停下那一句另起一行（`IndexSection`）。
+ */
+export function organizerActivityLine(status: OrganizerStatus): string | null {
+  if (!status.modelConfigured) return NO_INDEX_MODEL;
+  if (!status.modelStatus.usable) return status.modelStatus.reason;
+  if (status.reason !== null) return status.reason;
+  if (status.current !== null) return `正在索引${organizerChapterLabel(status.current.index, status.current.title)}。`;
+  if (status.retryInSeconds !== null) return `上一次出错了，约 ${status.retryInSeconds} 秒后再试。`;
+  return null;
+}
+
+/**
+ * 「全部重建」先确认的那一句：**说清会重新花一遍额度**（单子 1c 第 2 条）。M 是要索引的章（不含空章），同进度那一行的分母。
+ */
+export function rebuildConfirmLine(status: Pick<OrganizerStatus, "chapters" | "empty">): string {
+  return `全部重建会清掉这本书已有的索引，把 ${status.chapters - status.empty} 章从头再索引一遍，会重新花一遍额度。`;
+}
+
+/** 段落链接上那几个字：「第 a—b 段」，只有一段时「第 a 段」。 */
+export function paragraphRangeLabel(from: number, to: number): string {
+  return from === to ? `第 ${from} 段` : `第 ${from}—${to} 段`;
+}
+
+/**
+ * 过期的那几章写清「这是改之前的样子」（单子 1c 第 3 条）。段号也是改之前那一版的，点过去会对不上，所以这几章的段号**不画成链接**。
+ */
+export const STALE_CHAPTER_NOTE = "这是改之前的样子：这一章后来改过，下面是改之前那一版的索引，段号也是那一版的，所以不能点着跳过去。重新索引好了会换成新的。";
+
+/** 一个时刻（后端给的 ISO，UTC）照本机时区写成「10-26 01:28」。读不出来就原样。 */
+export function organizerTimeLabel(at: string): string {
+  const time = new Date(at);
+  if (Number.isNaN(time.getTime())) return at;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())}`;
 }

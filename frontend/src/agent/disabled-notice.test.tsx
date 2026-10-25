@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { indexStatus } from "../settings/indexStatus.fixture";
+import { organizerStatus } from "../settings/organizerStatus.fixture";
 import { enterLiveThread } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
@@ -87,6 +88,9 @@ function stubBook({ configured: initiallyConfigured = false }: { configured?: bo
           : { usable: true, reason: null },
       embeddingModel: null,
       embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+      organizerModel: null,
+      organizerReasoningEffort: null,
+      organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
       reasoningEffort: "medium",
       configPath: "/Users/an/.config/navelstar/settings.json",
       profiles: [
@@ -121,6 +125,7 @@ function stubBook({ configured: initiallyConfigured = false }: { configured?: bo
       }
       if (url.includes("/settings/model")) return json(200, modelSettings());
       if (url.endsWith("/search/index")) return json(200, indexStatus());
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       // 目录：`/agent/threads` 后面**没有**那一道斜杠。这本书一条协作记录都没有。
       if (url.endsWith("/agent/threads")) return json(200, []);
       if (url.includes("/agent/threads/")) return json(200, { rounds: [] });

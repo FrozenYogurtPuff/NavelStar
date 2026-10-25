@@ -6,6 +6,7 @@ import {
   fetchWorksRoot,
   PROFILE_ENABLE_FAILED,
   PROFILE_ENABLE_MISSING,
+  saveOrganizerModel,
   saveWorksRoot,
   setProviderProfileEnabled,
 } from "./settings";
@@ -42,6 +43,9 @@ const WELL_FORMED = {
   modelStatus: { usable: true, reason: null },
   embeddingModel: null,
   embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
 };
@@ -177,6 +181,13 @@ describe("畸形的模型设置响应被具名拒绝", () => {
     ["embeddingModel 不是字符串", { embeddingModel: 123 }],
     ["reasoningEffort 不是字符串", { reasoningEffort: {} }],
     ["configPath 不是字符串", { configPath: 7 }],
+    // 索引模型那三格（be 1a，10-26）：键必须在——缺了猜成 `null` 就是替后端说「还没指定索引模型」。
+    ["organizerModel 缺席", { organizerModel: undefined }],
+    ["organizerModel 不是字符串", { organizerModel: 7 }],
+    ["organizerReasoningEffort 缺席", { organizerReasoningEffort: undefined }],
+    ["organizerReasoningEffort 不是字符串", { organizerReasoningEffort: 3 }],
+    ["organizerModelStatus 缺席", { organizerModelStatus: undefined }],
+    ["organizerModelStatus.usable 不是布尔", { organizerModelStatus: { usable: "no", reason: null } }],
   ];
 
   for (const [what, defect] of ONE_BAD_FIELD) {
@@ -280,6 +291,9 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
       modelStatus: { usable: false, reason: "这本书还没有选择模型" },
       embeddingModel: null,
       embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+      organizerModel: null,
+      organizerReasoningEffort: null,
+      organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
       reasoningEffort: null,
       configPath: null,
     });
@@ -294,6 +308,9 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
       modelStatus: { usable: false, reason: "这本书还没有选择模型" },
       embeddingModel: null,
       embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+      organizerModel: null,
+      organizerReasoningEffort: null,
+      organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
       reasoningEffort: null,
       configPath: null,
       /*
@@ -475,6 +492,23 @@ function stubWrite(expectUrl: string, expectMethod: string, payload: unknown, st
   );
   return seen;
 }
+
+describe("索引模型（`PUT /settings/organizer`，10-26）", () => {
+  it("发的是限定名和思考深度两格，不带 `profileId`；`null` 照发（不指定 = 不发给服务商）", async () => {
+    const seen = stubWrite("/settings/organizer", "PUT", { saved: true });
+
+    expect(await saveOrganizerModel({ model: "p1:tidy-mini", reasoningEffort: null })).toEqual({ ok: true });
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ model: "p1:tidy-mini", reasoningEffort: null });
+  });
+
+  it("清掉索引模型发 `model: null`；没回 `saved: true` 不算存上", async () => {
+    const seen = stubWrite("/settings/organizer", "PUT", { saved: false });
+
+    const result = await saveOrganizerModel({ model: null, reasoningEffort: "high" });
+    expect(result.ok).toBe(false);
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ model: null, reasoningEffort: "high" });
+  });
+});
 
 describe("启用 / 停用档案", () => {
   it("**只发 `{enabled}`，不发这一档的任何内容**", async () => {

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { indexStatus } from "./indexStatus.fixture";
+import { organizerStatus } from "./organizerStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 import { COMPOSING } from "../ime.testkit";
 import {
@@ -67,6 +68,9 @@ function stored(profile: Partial<typeof PROFILE> = {}) {
     modelStatus: { usable: true, reason: null },
     embeddingModel: null,
     embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+    organizerModel: null,
+    organizerReasoningEffort: null,
+    organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
     reasoningEffort: "medium",
     configPath: CONFIG_PATH,
     profiles: [one],
@@ -93,6 +97,7 @@ function stubBackend(options: BackendOptions = {}): Call[] {
       }
       // 面板最下面那一段挂上去就读一次索引状态。这个文件问的不是索引，给一份正常的。
       if (url.endsWith("/search/index")) return json(200, indexStatus());
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       throw new Error(`没有预料到的请求：${url}`);
     }),
   );
@@ -518,7 +523,7 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
     /*
       面板上一个 `<button>` 都不该多出来。这份清单里现在多了档案那一段的三颗——
       新建、以及那一行上的改名和删除（这份读数里只有一档）——和最下面向量检索那一段
-      的一颗。**开关和单选钮不在这份清单里**：它们是 `checkbox` / `radio`，不是
+      的一颗，再加索引层那一节的「翻看索引层」（10-26；这份读数里没指定索引模型，暂停 / 全部重建那两颗不出来）。**开关和单选钮不在这份清单里**：它们是 `checkbox` / `radio`，不是
       `button`，这一条不该管到它们。
 
       先等那一颗到位再点清单：它的字随索引状态变（没建是「建立索引」，建过~~是
@@ -539,6 +544,7 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
       "+添加",
       "保存",
       "更新索引",
+      "翻看索引层",
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
@@ -556,6 +562,7 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
       "取消",
       "保存",
       "更新索引",
+      "翻看索引层",
     ]);
   });
 });

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { indexStatus } from "../settings/indexStatus.fixture";
+import { organizerStatus } from "../settings/organizerStatus.fixture";
 import { ModelPanel } from "../settings/ModelPanel";
 import { CollabThread } from "./CollabThread";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
@@ -99,6 +100,9 @@ function statefulBackend(initial?: Partial<Stored>) {
           : { usable: true, reason: null },
       embeddingModel: null,
       embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+      organizerModel: null,
+      organizerReasoningEffort: null,
+      organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
       reasoningEffort: "medium",
       configPath: "/Users/an/.config/navelstar/settings.json",
       profiles: [
@@ -143,6 +147,7 @@ function statefulBackend(initial?: Partial<Stored>) {
       // 「模型」面板最下面那一段挂上去就读一次索引状态。这个文件问的是「保存后
       // 右下角那个下拉跟不跟得上」，索引这条路只要不挡道就行。
       if (url.endsWith("/search/index")) return json(200, indexStatus());
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       if (url.includes("/agent/threads/")) {
         // 这条脉络还没说过话。历史那一路不是这个文件问的事。
         return json(404, { detail: "Not Found" });

@@ -1497,6 +1497,32 @@ def _slow_settings_main(argv: Sequence[str]) -> None:
     uvicorn.run(_slow_agent_writes(_agent_app(str(args.package)), args.delay_ms / 1000), host=args.host, port=args.port)
 
 
+def _organizer_main(argv: Sequence[str]) -> None:
+    """产品原样的后端，只把索引器（`organizer.py`）看书的间隔和防抖调短（设置里的索引层 e2e，单子 order-fe-step1c-index-ui）。
+
+    索引模型照旧走作者在设置里选的那一档（e2e 里是本机的假服务商，`frontend/e2e/lib/fakeChatProvider.ts`），这里不换模型、不拦请求；
+    改的只有两个时长：每 10 秒看一次书、一章改完等 3 分钟没再动才重做——照原样跑，「改一章 → 过期 → 过一阵又变已索引」一条用例要等三分多钟。
+    """
+    import uvicorn
+
+    from . import organizer as _organizer
+
+    parser = argparse.ArgumentParser(description="Serve a package with a fast-polling organizer (index-layer e2e)")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--poll-seconds", default=0.5, type=float)
+    parser.add_argument("--debounce-seconds", default=10.0, type=float)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    previous = (_organizer.POLL_SECONDS, _organizer.DEBOUNCE_SECONDS)
+    _organizer.POLL_SECONDS = args.poll_seconds
+    _organizer.DEBOUNCE_SECONDS = args.debounce_seconds
+    try:
+        uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
+    finally:
+        _organizer.POLL_SECONDS, _organizer.DEBOUNCE_SECONDS = previous
+
+
 def _stop_main(argv: Sequence[str]) -> None:
     import uvicorn
 
@@ -1564,6 +1590,8 @@ def main() -> None:
         _slow_settings_main(argv[1:])
     elif argv and argv[0] == "stop-server":
         _stop_main(argv[1:])
+    elif argv and argv[0] == "organizer-server":
+        _organizer_main(argv[1:])
     else:
         # The original three-position CLI remains intentionally command-less.
         _legacy_main(argv)

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { indexStatus } from "./indexStatus.fixture";
+import { organizerStatus } from "./organizerStatus.fixture";
 import { SettingsModal } from "./SettingsModal";
 import { SETTINGS_CATEGORIES } from "./panel";
 
@@ -18,6 +19,9 @@ const STORED = {
   modelStatus: { usable: true, reason: null },
   embeddingModel: null,
   embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
   profiles: [
@@ -49,6 +53,13 @@ function stubBackend(): void {
       // 「模型」那一类最下面那一段挂上去就读一次索引状态。
       if (url.endsWith("/search/index")) {
         return new Response(JSON.stringify(indexStatus()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      // 再往下「索引层」那一节挂上去就读一次索引进度（之后每 5 秒一次，开着才问）。
+      if (url.endsWith("/organizer/status")) {
+        return new Response(JSON.stringify(organizerStatus()), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -138,14 +149,15 @@ describe("项目设置模态框", () => {
     /*
       打开设置**不是**一次修改。真正的写只能由作者按「保存」发起。
 
-      清单里现在有两条读：模型面板那一份设置，和最下面向量检索那一段的索引状态。
-      两条都是 `GET`。这一条守的正是那一段最贵的一件事——**打开设置不许自动重建
-      索引**：真去自动跑一次，这儿会多出一条 `["POST", "/api/search/index/rebuild"]`
-      而红掉。
+      清单里现在有三条读：模型面板那一份设置、向量检索那一段的索引状态、索引层那一节的进度（10-26 起）。
+      三条都是 `GET`。这一条守的正是那两段最贵的那件事——**打开设置不许自动重建**：向量索引真去自动跑一次，
+      这儿会多出一条 `["POST", "/api/search/index/rebuild"]`；索引层那一节自己发一次「全部重建」，会多出一条
+      `["POST", "/api/organizer/rebuild"]`，都会红掉。
     */
     expect(calls.map((call) => [(call[1] as RequestInit | undefined)?.method, String(call[0])])).toEqual([
       ["GET", "/api/settings/model"],
       ["GET", "/api/search/index"],
+      ["GET", "/api/organizer/status"],
     ]);
   });
 });

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { indexStatus } from "./indexStatus.fixture";
+import { organizerStatus } from "./organizerStatus.fixture";
 import {
   WORKS_CATEGORY_LABEL,
   WORKS_ROOT_EFFECTIVE_LABEL,
@@ -84,6 +85,7 @@ describe("作品文件夹这一格", () => {
         const url = String(request instanceof Request ? request.url : request);
         if (url.endsWith("/settings/works-root")) return json(200, STORED);
         if (url.endsWith("/search/index")) return json(200, indexStatus());
+        if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
         if (url.endsWith("/settings/model")) {
           return json(200, {
             models: [],
@@ -91,6 +93,9 @@ describe("作品文件夹这一格", () => {
             modelStatus: { usable: false, reason: "还没配模型" },
             embeddingModel: null,
             embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+            organizerModel: null,
+            organizerReasoningEffort: null,
+            organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
             reasoningEffort: "medium",
             configPath: "/Users/an/.config/navelstar/settings.json",
             profiles: [],

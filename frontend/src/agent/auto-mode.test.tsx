@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { indexStatus } from "../settings/indexStatus.fixture";
+import { organizerStatus } from "../settings/organizerStatus.fixture";
 import {
   AUTO_PLACEHOLDER,
   AUTO_RUNNING_TITLE,
@@ -33,6 +34,9 @@ const MODEL_SETTINGS = {
   modelStatus: { usable: true, reason: null },
   embeddingModel: null,
   embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
   profiles: [
@@ -121,6 +125,7 @@ function stub(options: Backend = {}): Call[] {
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body: raw === null ? null : (JSON.parse(raw) as Record<string, unknown>) });
       if (url.endsWith("/search/index")) return json(200, indexStatus());
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       if (url.includes("/settings/")) return json(200, MODEL_SETTINGS);
       if (url.endsWith("/auto-step")) {
         const asked = JSON.parse(raw ?? "{}") as { runId: string; step: number };
