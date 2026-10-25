@@ -86,6 +86,8 @@ type Options = {
   /** 三颗按钮回什么（缺省：照 `status` 那一串的下一份，暂停 / 继续把 `paused` 翻过去）。 */
   action?: (which: "pause" | "resume" | "rebuild") => Response;
   organizerPut?: () => Response;
+  /** 读进度回包之前先等它（拿来把一次请求攥在半路上）。 */
+  beforeStatus?: () => Promise<void>;
 };
 
 function stubBackend(options: Options = {}): Call[] {
@@ -100,7 +102,10 @@ function stubBackend(options: Options = {}): Call[] {
       calls.push({ method, url, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
       if (url.endsWith("/settings/model")) return json(200, { ...SETTINGS, ...nextSettings() });
       if (url.endsWith("/settings/organizer") && method === "PUT") return (options.organizerPut ?? (() => json(200, { saved: true })))();
-      if (url.endsWith("/organizer/status")) return json(200, nextStatus());
+      if (url.endsWith("/organizer/status")) {
+        if (options.beforeStatus !== undefined) await options.beforeStatus();
+        return json(200, nextStatus());
+      }
       const action = /\/organizer\/(pause|resume|rebuild)$/.exec(url);
       if (action !== null && method === "POST") {
         const which = action[1] as "pause" | "resume" | "rebuild";
@@ -396,6 +401,44 @@ describe("进度会动：开着才刷", () => {
     await act(async () => void vi.advanceTimersByTime(ORGANIZER_POLL_MS * 3));
     await flush();
     expect(statusReads(calls)).toBe(3);
+  });
+
+  it("关设置那一下进度请求还在路上：卸掉以后它才回来，也不再排下一次（一直每 5 秒问下去的那种漏）", async () => {
+    /*
+      上一条卸掉时请求都已经回来了，定时器清掉就够；这一条是请求还没回来就卸掉——回来那一下要认出「已经卸掉了」，不许再排下一次。
+      CONTROL 10-26 的刀 U1（拿掉 `tick` 里那句 `if (stopped) return;`）在上一条下面是绿的，这一条要红。
+    */
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let holding = false;
+    const waiting: (() => void)[] = [];
+    const calls = stubBackend({
+      settings: [CHOSEN],
+      status: [RUNNING],
+      beforeStatus: () => (holding ? new Promise<void>((done) => waiting.push(done)) : Promise.resolve()),
+    });
+    const flush = async () => {
+      for (let n = 0; n < 5; n += 1) await act(async () => {});
+    };
+    const view = render(<IndexSection />);
+    await flush();
+    expect(statusReads(calls)).toBe(1);
+
+    // 第二次读进度攥在半路上，这时关掉设置。
+    holding = true;
+    await act(async () => void vi.advanceTimersByTime(ORGANIZER_POLL_MS));
+    await flush();
+    expect(statusReads(calls)).toBe(2);
+    expect(waiting).toHaveLength(1);
+    view.unmount();
+
+    // 放它回来，再过好几个周期：一次都不再问，定时器一个不剩。
+    holding = false;
+    for (const done of waiting.splice(0)) done();
+    await flush();
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => void vi.advanceTimersByTime(ORGANIZER_POLL_MS * 4));
+    await flush();
+    expect(statusReads(calls)).toBe(2);
   });
 
   it("主页上（没有打开的书）：只摆索引模型的选择，进度一次都不问", async () => {
