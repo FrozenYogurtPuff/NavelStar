@@ -864,7 +864,7 @@ def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, 
 
 def find_style_examples_tool(
     ctx: RunContext[AgentDeps],
-    name: Annotated[str | None, Field(description="要看谁怎么说话 / 怎么写他：人物的名字或任一种叫法（别名、称呼都行），经名字表认成同一个人，拿他的全部叫法去找。")] = None,
+    name: Annotated[str | None, Field(description="要看谁怎么说话 / 怎么写他：人物的名字或任一种叫法（卡名、别名、书里别的叫法都行），经名字表认成同一个人，拿他的全部叫法去找。")] = None,
     viewpoint_card_id: Annotated[str | None, Field(description="人物的设定卡 id（旧用法，照样认）：给了就按这张卡认人，比 name 优先。")] = None,
     keywords: Annotated[str | None, Field(description="场面的几个词，空格隔开，同一段里都要有（同 search_manuscript 的 keyword）。和人物一起给时，只要这个人那几段附近（同一段或前后一段）有这些词的。")] = None,
     kind: Annotated[str, _choices("dialogue 对白（带引号的段）；narration 叙述（不带引号的段）；any 都要；auto（缺省）给了人物算 dialogue，没给算 any。", list(STYLE_KINDS))] = "auto",
