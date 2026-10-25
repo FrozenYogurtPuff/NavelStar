@@ -644,6 +644,97 @@ class SettingsSavedResponse(ResponseModel):
     saved: bool
 
 
+# 后台整理器（作者 10-26，`backend/organizer.py`）：进度和只读翻看。界面（1c）照这几个做。
+class OrganizerBlocked(ResponseModel):
+    """停下了（密钥被拒、找不到模型、连着两章错满三次……）：等作者改索引模型的设置或者点「继续」。"""
+    code: str
+    message: str
+
+
+class OrganizerCurrent(ResponseModel):
+    chapter_id: str
+    title: str
+    index: int
+
+
+class OrganizerLastError(ResponseModel):
+    chapter_id: str
+    title: str
+    code: str
+    message: str
+    detail: str
+    at: str | None
+
+
+class OrganizerStatus(ResponseModel):
+    model_configured: bool
+    model_status: ModelStatus
+    paused: bool
+    running: bool
+    blocked: OrganizerBlocked | None
+    retry_in_seconds: int | None
+    reason: str | None
+    chapters: int
+    done: int
+    stale: int
+    pending: int
+    failed: int
+    empty: int
+    # 「已索引 N / M 章」：N 是已索引的，M 是有正文的章（空章不算）。界面原样摆。
+    progress: str
+    current: OrganizerCurrent | None
+    pending_chars: int
+    last_error: OrganizerLastError | None
+
+
+class OrganizerKeyEvent(ResponseModel):
+    from_paragraph: int
+    to_paragraph: int
+    text: str
+
+
+class OrganizerName(ResponseModel):
+    name: str
+    kind: Literal["人物", "地点", "物品", "其他"]
+
+
+class OrganizerThread(ResponseModel):
+    text: str
+    paragraph: int
+
+
+class OrganizerChapterError(ResponseModel):
+    code: str
+    message: str
+    detail: str
+    at: str | None
+    attempts: int
+
+
+class OrganizerChapter(ResponseModel):
+    index: int
+    chapter_id: str
+    title: str
+    state: Literal["done", "stale", "pending", "failed", "empty"]
+    working: bool
+    paragraph_count: int | None
+    summary: str | None
+    key_events: list[OrganizerKeyEvent]
+    names: list[OrganizerName]
+    opened: list[OrganizerThread]
+    resolved: list[OrganizerThread]
+    model: str | None
+    built_at: str | None
+    error: OrganizerChapterError | None
+
+
+class OrganizerChapters(ResponseModel):
+    total: int
+    first: int
+    last: int
+    chapters: list[OrganizerChapter]
+
+
 class ProfileDeletedResponse(ResponseModel):
     saved: bool
     reason: str | None = None

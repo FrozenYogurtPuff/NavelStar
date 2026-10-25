@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import os
 import sqlite3
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
@@ -151,6 +152,7 @@ from .notes import (
     rename_note_folder,
     update_note,
 )
+from .organizer import OrganizerSupervisor
 from .package_transfer import export_package
 from .plan import (
     DuplicatePlanIdError,
@@ -219,6 +221,8 @@ from .response_models import (
     LockToggleResponse,
     ModelSettingsResponse,
     NoteFolderDeletionResponse,
+    OrganizerChapters,
+    OrganizerStatus,
     PackageListResponse,
     PackageNameResponse,
     PackageSelectionResponse,
@@ -1196,7 +1200,7 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or request.url.path.startswith("/data-migration"):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or request.url.path.startswith(("/data-migration", "/organizer/")):
         # Preview and collaboration-only actions must not create work history.
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
@@ -1266,7 +1270,14 @@ async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
         # the one open tabs hold, and a tab from before can never match a later pick.
         app.state.package_generation = last_package_generation()
         app.state.default_package = startup_package()
-    yield
+    # 后台整理器（`organizer.py`）跟着开着的那本书起停：开书起、换书换、关程序停。没指定索引模型时它什么都不读、不写。
+    supervising = asyncio.create_task(app.state.organizer.run(lambda: app.state.default_package), name="organizer-supervisor")
+    try:
+        yield
+    finally:
+        supervising.cancel()
+        with suppress(asyncio.CancelledError):
+            await supervising
 
 
 # 同源出界面时，从 /api/... 进来的请求在 scope 里带这一格：接口没有这条路就回 404，不回落 index.html。
@@ -1332,6 +1343,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     app.state.default_package = Path(default_package).expanduser() if default_package else None
     app.state.package_generation = 0
     app.state.manuscript_preview_cache = ManuscriptPreviewCache()
+    app.state.organizer = OrganizerSupervisor()
 
     @app.middleware("http")
     async def add_package_generation_header(request: Request, call_next: Any) -> Response:
@@ -1852,6 +1864,46 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def get_search_index_status(package: str | None = None) -> dict[str, Any]:
         from .vector_index import index_status
         return index_status(str(selected_package(package)))
+
+    # 后台整理器（作者 10-26，`organizer.py`）：进度、只读翻看、暂停 / 继续 / 全部重建。只读写 `derived/organizer.sqlite3`，不碰书，
+    # 所以锁定、只读锁定都不挡它，也不打「当天第一次改动前」的存档点（`history_write_guard`）。
+    @app.get("/organizer/status", response_model=None, responses={200: {"model": OrganizerStatus}})
+    def get_organizer_status(package: str | None = None) -> dict[str, Any]:
+        from .organizer import organizer_status
+        chosen = selected_package(package)
+        return organizer_status(chosen, app.state.organizer.worker_for(chosen))
+
+    @app.get("/organizer/chapters", response_model=None, responses={200: {"model": OrganizerChapters}})
+    def get_organizer_chapters(
+        package: str | None = None,
+        first: Annotated[int | None, Query(alias="from", ge=1)] = None,
+        last: Annotated[int | None, Query(alias="to", ge=1)] = None,
+    ) -> dict[str, Any]:
+        from .organizer import organizer_chapters
+        chosen = selected_package(package)
+        return organizer_chapters(chosen, first, last, app.state.organizer.worker_for(chosen))
+
+    @app.post("/organizer/pause", response_model=None, responses={200: {"model": OrganizerStatus}})
+    def post_organizer_pause(package: str | None = None) -> dict[str, Any]:
+        from .organizer import organizer_status, pause
+        chosen = selected_package(package)
+        pause(chosen)
+        return organizer_status(chosen, app.state.organizer.worker_for(chosen))
+
+    @app.post("/organizer/resume", response_model=None, responses={200: {"model": OrganizerStatus}})
+    def post_organizer_resume(package: str | None = None) -> dict[str, Any]:
+        from .organizer import organizer_status, resume
+        chosen = selected_package(package)
+        worker = app.state.organizer.worker_for(chosen)
+        resume(chosen, worker)
+        return organizer_status(chosen, worker)
+
+    @app.post("/organizer/rebuild", response_model=None, responses={200: {"model": OrganizerStatus}})
+    def post_organizer_rebuild(package: str | None = None) -> dict[str, Any]:
+        from .organizer import organizer_status, rebuild
+        chosen = selected_package(package)
+        rebuild(chosen)
+        return organizer_status(chosen, app.state.organizer.worker_for(chosen))
 
     @app.post("/agent/chat", response_model=None)
     async def post_agent_chat(request: Request, package: str | None = None) -> Any:

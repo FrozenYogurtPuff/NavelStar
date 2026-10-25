@@ -29,6 +29,7 @@ from .history_compare import (
     summarize,
 )
 from .history_labels import items_label
+from .organizer_store import KEPT_ON_RESTORE
 from .storage import (
     DERIVED_DIRNAME,
     NotFoundError,
@@ -643,8 +644,25 @@ def restore_impact(package: str | Path, version_id: str) -> dict[str, Any]:
     }
 
 
+def _clear_derived(derived: Path) -> None:
+    """还原之后清 `derived/`，**整理器的库留着**（`organizer_store.KEPT_ON_RESTORE`，作者 10-26 那一单）：它按正文内容的哈希认过期，
+    还原以后和整理时一样的章照样能用；删了就得重新整理整本书，花的是作者的额度。别的（向量索引……）照旧清掉。~~整个 `derived/` 删掉重建~~。"""
+    if derived.is_dir():
+        for child in derived.iterdir():
+            if child.name in KEPT_ON_RESTORE:
+                continue
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                try:
+                    child.unlink()
+                except OSError:
+                    pass
+    derived.mkdir(exist_ok=True)
+
+
 def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
-    """Save before restoring, then replace only work.sqlite3 and clear derived."""
+    """Save before restoring, then replace only work.sqlite3 and clear derived (except the organizer's results)."""
     conn = _index(package)
     try:
         row = conn.execute("SELECT id FROM version WHERE id = ?", (version_id,)).fetchone()
@@ -698,8 +716,7 @@ def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
         # Derived cleanup is best-effort in v1; there are no current readers,
         # so a locked/unwritable cache is tolerated until a rebuild consumer
         # exists and can turn this into an observable error.
-        shutil.rmtree(db.parent / DERIVED_DIRNAME, ignore_errors=True)
-        (db.parent / DERIVED_DIRNAME).mkdir(exist_ok=True)
+        _clear_derived(db.parent / DERIVED_DIRNAME)
     except Exception:
         replacement.unlink(missing_ok=True)
         raise

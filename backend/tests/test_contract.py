@@ -32,6 +32,11 @@ LINE_FIELDS = {"id", "position", "title", "color", "description", "fields"}
 MATERIAL_FIELDS = {"id", "position", "title", "useWhen", "body"}
 NOTE_FIELDS = {"id", "body", "createdAt", "updatedAt", "folderId"}
 NOTE_FOLDER_FIELDS = {"id", "parentId", "title"}
+# 整理器的进度（`GET /organizer/status`，暂停 / 继续 / 全部重建也回这一份）。
+ORGANIZER_STATUS_KEYS = {
+    "modelConfigured", "modelStatus", "paused", "running", "blocked", "retryInSeconds", "reason",
+    "chapters", "done", "stale", "pending", "failed", "empty", "progress", "current", "pendingChars", "lastError",
+}
 
 
 def test_top_level_shape_tracks_types_ts(seeded: Path) -> None:
@@ -370,6 +375,12 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/import/manuscript/extract"): ("WordExtractResponse", {"text", "filename", "format"}),
         ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "reused", "embedded", "model", "profileId", "indexedRevision"}),
         ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "mismatchKind", "reason"}),
+        # 后台整理器（作者 10-26，单子 order-be-step1a-organizer）：进度、只读翻看、暂停 / 继续 / 全部重建（后三条回的都是进度）。
+        ("get", "/organizer/status"): ("OrganizerStatus", ORGANIZER_STATUS_KEYS),
+        ("get", "/organizer/chapters"): ("OrganizerChapters", {"total", "first", "last", "chapters"}),
+        ("post", "/organizer/pause"): ("OrganizerStatus", ORGANIZER_STATUS_KEYS),
+        ("post", "/organizer/resume"): ("OrganizerStatus", ORGANIZER_STATUS_KEYS),
+        ("post", "/organizer/rebuild"): ("OrganizerStatus", ORGANIZER_STATUS_KEYS),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus",
                                                                # 索引模型（作者 10-26，单子 order-be-step1a-organizer）。
                                                                "organizerModel", "organizerReasoningEffort", "organizerModelStatus"}),
