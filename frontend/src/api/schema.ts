@@ -397,6 +397,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/organizer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Organizer Settings */
+        put: operations["put_organizer_settings_settings_organizer_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/skills": {
         parameters: {
             query?: never;
@@ -476,6 +493,91 @@ export interface paths {
         get: operations["get_search_index_status_search_index_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizer/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Organizer Status */
+        get: operations["get_organizer_status_organizer_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizer/chapters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Organizer Chapters */
+        get: operations["get_organizer_chapters_organizer_chapters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizer/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Organizer Pause */
+        post: operations["post_organizer_pause_organizer_pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizer/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Organizer Resume */
+        post: operations["post_organizer_resume_organizer_resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizer/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Organizer Rebuild */
+        post: operations["post_organizer_rebuild_organizer_rebuild_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3875,6 +3977,11 @@ export interface components {
             models?: components["schemas"]["ModelOption"][];
             modelStatus: components["schemas"]["ModelStatus"];
             embeddingModelStatus: components["schemas"]["ModelStatus"];
+            /** Organizermodel */
+            organizerModel: string | null;
+            /** Organizerreasoningeffort */
+            organizerReasoningEffort: string | null;
+            organizerModelStatus: components["schemas"]["ModelStatus"];
         };
         /** ModelStatus */
         ModelStatus: {
@@ -4040,6 +4147,168 @@ export interface components {
             body?: string | null;
             /** Updatedat */
             updatedAt?: string | null;
+        };
+        /**
+         * OrganizerBlocked
+         * @description 停下了（密钥被拒、找不到模型、连着两章错满三次……）：等作者改索引模型的设置或者点「继续」。
+         */
+        OrganizerBlocked: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /** OrganizerChapter */
+        OrganizerChapter: {
+            /** Index */
+            index: number;
+            /** Chapterid */
+            chapterId: string;
+            /** Title */
+            title: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "done" | "stale" | "pending" | "failed" | "empty";
+            /** Working */
+            working: boolean;
+            /** Paragraphcount */
+            paragraphCount: number | null;
+            /** Summary */
+            summary: string | null;
+            /** Keyevents */
+            keyEvents: components["schemas"]["OrganizerKeyEvent"][];
+            /** Names */
+            names: components["schemas"]["OrganizerName"][];
+            /** Opened */
+            opened: components["schemas"]["OrganizerThread"][];
+            /** Resolved */
+            resolved: components["schemas"]["OrganizerThread"][];
+            /** Model */
+            model: string | null;
+            /** Builtat */
+            builtAt: string | null;
+            error: components["schemas"]["OrganizerChapterError"] | null;
+        };
+        /** OrganizerChapterError */
+        OrganizerChapterError: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Detail */
+            detail: string;
+            /** At */
+            at: string | null;
+            /** Attempts */
+            attempts: number;
+        };
+        /** OrganizerChapters */
+        OrganizerChapters: {
+            /** Total */
+            total: number;
+            /** First */
+            first: number;
+            /** Last */
+            last: number;
+            /** Chapters */
+            chapters: components["schemas"]["OrganizerChapter"][];
+        };
+        /** OrganizerCurrent */
+        OrganizerCurrent: {
+            /** Chapterid */
+            chapterId: string;
+            /** Title */
+            title: string;
+            /** Index */
+            index: number;
+        };
+        /** OrganizerKeyEvent */
+        OrganizerKeyEvent: {
+            /** Fromparagraph */
+            fromParagraph: number;
+            /** Toparagraph */
+            toParagraph: number;
+            /** Text */
+            text: string;
+        };
+        /** OrganizerLastError */
+        OrganizerLastError: {
+            /** Chapterid */
+            chapterId: string;
+            /** Title */
+            title: string;
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Detail */
+            detail: string;
+            /** At */
+            at: string | null;
+        };
+        /** OrganizerName */
+        OrganizerName: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "人物" | "地点" | "物品" | "其他";
+        };
+        /**
+         * OrganizerSettingsBody
+         * @description 索引模型（`settings.write_organizer`）。`model` 空着 = 不指定、不整理；思考深度 `null` = 不指定（那一格不发）。
+         */
+        OrganizerSettingsBody: {
+            /** Profileid */
+            profileId?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Reasoningeffort */
+            reasoningEffort?: ("low" | "medium" | "high" | "xhigh" | "max") | null;
+        };
+        /** OrganizerStatus */
+        OrganizerStatus: {
+            /** Modelconfigured */
+            modelConfigured: boolean;
+            modelStatus: components["schemas"]["ModelStatus"];
+            /** Paused */
+            paused: boolean;
+            /** Running */
+            running: boolean;
+            blocked: components["schemas"]["OrganizerBlocked"] | null;
+            /** Retryinseconds */
+            retryInSeconds: number | null;
+            /** Reason */
+            reason: string | null;
+            /** Chapters */
+            chapters: number;
+            /** Done */
+            done: number;
+            /** Stale */
+            stale: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
+            /** Empty */
+            empty: number;
+            /** Progress */
+            progress: string;
+            current: components["schemas"]["OrganizerCurrent"] | null;
+            /** Pendingchars */
+            pendingChars: number;
+            lastError: components["schemas"]["OrganizerLastError"] | null;
+        };
+        /** OrganizerThread */
+        OrganizerThread: {
+            /** Text */
+            text: string;
+            /** Paragraph */
+            paragraph: number;
         };
         /** PackageDetail */
         PackageDetail: {
@@ -5937,6 +6206,39 @@ export interface operations {
             };
         };
     };
+    put_organizer_settings_settings_organizer_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganizerSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_skills_skills_get: {
         parameters: {
             query?: {
@@ -6085,6 +6387,163 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndexStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_organizer_status_organizer_status_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizerStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_organizer_chapters_organizer_chapters_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+                from?: number | null;
+                to?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizerChapters"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_organizer_pause_organizer_pause_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizerStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_organizer_resume_organizer_resume_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizerStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_organizer_rebuild_organizer_rebuild_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizerStatus"];
                 };
             };
             /** @description Validation Error */
