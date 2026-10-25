@@ -138,6 +138,16 @@ def no_name_grouping(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(name_index, "next_batch", lambda *_args, **_kwargs: None)
 
 
+@pytest.fixture(autouse=True)
+def no_map_or_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """同上：第 2b 步起空闲了还会做段摘要、记未回收事项账（`book_map`、`open_threads`），判据在 `test_threads_map.py`；这里关掉。"""
+    async def off(*_args: Any, **_kwargs: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(Organizer, "_map_step", off)
+    monkeypatch.setattr(Organizer, "_ledger_step", off)
+
+
 @pytest.fixture
 def tidy(monkeypatch: pytest.MonkeyPatch) -> tuple[_Tidy, list[tuple[str, str]]]:
     """`build_model` 换成假的索引模型；`builds` 记下整理器要的是哪一档、哪个模型。"""
@@ -520,6 +530,10 @@ def test_status_and_chapter_list_shapes(book: Path, tidy) -> None:
         "progress": "已索引 1 / 3 章",
         "current": None,
         "pendingChars": len(edited.replace("\n", "")),
+        # 第 2b 步：这里把记账、段摘要关了（`no_map_or_ledger`），所以账停在第 1 章、两卷两段都还没做。
+        "threads": {"through": None, "stoppedAt": {"chapterNumber": 1, "chapterId": "k1", "title": "雨夜", "reason": "not_recorded"},
+                    "open": 0, "resolved": 0, "progress": "账还没开始记", "lastError": None},
+        "map": {"done": 0, "stale": 0, "pending": 2, "total": 2, "progress": "地图做了 0 / 2 段"},
     }
     assert last_error["chapterId"] == "k3" and last_error["title"] == "南市"
     assert last_error["code"] == "bad_output" and last_error["message"] == "索引模型交回的格式不对。"

@@ -2648,6 +2648,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 读章索引的章号（第 1b 步）：起点不给是第 1 章，所以样例别用 1——拿掉它要看得出句子变了。
     from_chapter: [3, 5],
     to_chapter: [8, 9],
+    // 未回收的事（第 2b 步）：两个都别用缺省值（不给 / 0），拿掉它要看得出句子变了。
+    up_to_chapter: [5, 7],
+    recent_resolved: [3, 4],
     at: ["t1", "t2"],
     // 结构族那五个工具的槽。**三个时刻槽故意给三组互不相同的值**：给同一组的话，
     // `propose_time_point_move` 的完整句子会是「时间点移动 · 雨夜之后 · 到「雨夜
@@ -2847,7 +2850,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       **没有参数的工具要点名**（2026-09-24，`list_story_lines`）。合同由后端测试从模型 schema 生成，空名单只可能是它真没参数；
       可一个本来有参数的工具名单掉成空的，下面「甲」对它就整个空转——所以照旧要非空，只放过这里点了名的。
     */
-    const NO_PARAMETERS = ["list_story_lines", "list_card_categories"];
+    const NO_PARAMETERS = ["list_story_lines", "list_card_categories", "read_book_map"];
     for (const [name, params] of Object.entries(contract)) {
       expect(
         Array.isArray(params) && (params.length > 0 || NO_PARAMETERS.includes(name)),
@@ -4224,6 +4227,33 @@ describe("read_note —— 读作者的笔记", () => {
     expect(summaryOf({ title_or_id: null })).toBe("读取笔记 · 列出全部");
     expect(summaryOf({})).toBe("读取笔记 · 列出全部");
     expect(basisOf("read_note", { title_or_id: null })).toBeNull();
+  });
+});
+
+/** 全书地图、未回收的事（第 2b 步，作者 10-26）：「看了全书地图」「看了到第 5 章为止还开着的事」；「参考了」里「全书（地图）」「第 5 章为止（未回收的事）」。 */
+describe("read_book_map / read_open_threads —— 全书地图、未回收的事", () => {
+  const summaryOf = (name: string, args: Record<string, unknown>) =>
+    toolSummary(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  const basisOf = (name: string, args: Record<string, unknown>) =>
+    basisLine(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("地图没有参数：一句话，「参考了」里是「全书（地图）」", () => {
+    expect(summaryOf("read_book_map", {})).toBe("看了全书地图");
+    expect(basisOf("read_book_map", {})).toBe("全书（地图）");
+  });
+
+  it("未回收的事：到第几章为止、带最近回收的几件都进句子；不给章号是账记到的那一章", () => {
+    expect(summaryOf("read_open_threads", { up_to_chapter: 5, recent_resolved: 3 })).toBe("看了到第 5 章为止还开着的事，带最近回收的 3 件");
+    expect(summaryOf("read_open_threads", { up_to_chapter: null, recent_resolved: 0 })).toBe("看了还开着的事");
+    expect(basisOf("read_open_threads", { up_to_chapter: 5 })).toBe("第 5 章为止（未回收的事）");
+    expect(basisOf("read_open_threads", {})).toBe("全书（未回收的事）");
+  });
+
+  it("章号、件数坏了：说不出话，不编一句", () => {
+    expect(summaryOf("read_open_threads", { up_to_chapter: 0 })).toBeNull();
+    expect(summaryOf("read_open_threads", { up_to_chapter: "5" })).toBeNull();
+    expect(summaryOf("read_open_threads", { recent_resolved: -1 })).toBeNull();
+    expect(basisOf("read_open_threads", { up_to_chapter: 2.5 })).toBeNull();
   });
 });
 

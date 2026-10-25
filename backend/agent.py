@@ -139,7 +139,14 @@ from .collab import (
     thread_has_tool_call,
     thread_opening,
 )
-from .index_reading import CHAPTER_INDEX_LIMIT, NO_SUMMARY, chapter_index, summary_reader
+from .index_reading import (
+    CHAPTER_INDEX_LIMIT,
+    NO_SUMMARY,
+    book_map_view,
+    chapter_index,
+    open_threads_view,
+    summary_reader,
+)
 from .locks import LockState, item_lock_message, lock_line
 from .projection import point_ranks
 from .rule_scopes import (
@@ -183,6 +190,8 @@ READ_BUDGET_TOOLS: frozenset[str] = frozenset({
     "read_chapter_index",
     # 查名字（第 2a 步，作者 10-26）。
     "lookup_name",
+    # 全书地图、未回收事项账（第 2b 步，作者 10-26）。
+    "read_book_map", "read_open_threads",
 })
 
 # 全局锁定（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」；最早是转来的使用意见第 6 条「审稿模式：这一轮
@@ -495,6 +504,8 @@ def _register_tools(target: Any) -> None:
     target.tool(read_chapter_tool, name="read_chapter", metadata=GLOBAL_LOCK_OK)
     target.tool(read_chapter_index_tool, name="read_chapter_index", metadata=GLOBAL_LOCK_OK)
     target.tool(lookup_name_tool, name="lookup_name", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_book_map_tool, name="read_book_map", metadata=GLOBAL_LOCK_OK)
+    target.tool(read_open_threads_tool, name="read_open_threads", metadata=GLOBAL_LOCK_OK)
     target.tool(read_card_tool, name="read_card", metadata=GLOBAL_LOCK_OK)
     target.tool(read_plan_node_tool, name="read_plan_node", metadata=GLOBAL_LOCK_OK)
     target.tool(read_material_tool, name="read_material", metadata=GLOBAL_LOCK_OK)
@@ -844,6 +855,22 @@ def read_chapter_index_tool(
         "read_chapter_index", args,
         chapter_index(ctx.deps.work, ctx.deps.package, ctx.deps.thread_id, from_chapter, to_chapter),
     )
+
+
+def read_book_map_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
+    """读全书地图（第 2b 步）：按书序每一卷、或者连着的十来章一段的摘要，每段带章号范围（from_chapter / to_chapter，书序第几章，同 read_chapter_index）、卷名和状态（done 已做 / stale 过期：后来有章改过 / pending 还没做）。整份不超过 6000 字，超了长的几段截短（标 cut）。要先知道整本书走到哪、某件事大概在哪一段，先看它，再按章号用 read_chapter_index 看那几章，用 read_chapter 读原文。地图是派生的：AI 拿各章的索引摘要缩写的，可能漏、可能错，不当证据，引用、下定论一律回原文；作者自己的卷纲、章纲、计划节点才是定稿。"""
+    return ctx.deps.call("read_book_map", {}, book_map_view(ctx.deps.work, ctx.deps.package))
+
+
+def read_open_threads_tool(
+    ctx: RunContext[AgentDeps],
+    up_to_chapter: Annotated[int | None, Field(description="到书序第几章为止（含这一章，1 起，同 read_chapter_index）还开着的事；不填就是到账记到的那一章。")] = None,
+    recent_resolved: Annotated[int | None, Field(description="再带上到那一章为止最近回收的几件（最多 30）；不填或 0 就不带。")] = None,
+) -> dict[str, Any]:
+    """读未回收事项账（第 2b 步）：到第几章为止还开着（埋下了、还没回收）的事，每件一句话，带埋下的章、paragraph_no（1 起，同 propose_text_change）和 read_from / read_to；可选再带最近回收的几件（带回收在哪）。回包写清账记到第几章：账按书序一章一章记，中间有一章的索引没好就停在它前一章，后面的章还没算进去。审稿、续写前看一眼，免得前面埋下的事被忘掉、写岔。这本账是派生的：AI 读各章索引记的，可能漏记、错记，要下定论、要引用，按 read_from / read_to 用 read_chapter 读原文。作者的期待账（期待卡、计划节点）才是定稿：作者那边没记、你觉得该记的，用现有的提议提给作者，作者采纳才进书。"""
+    args = {"up_to_chapter": up_to_chapter, "recent_resolved": recent_resolved}
+    return ctx.deps.call("read_open_threads", args,
+                         open_threads_view(ctx.deps.work, ctx.deps.package, up_to_chapter, recent_resolved))
 
 
 

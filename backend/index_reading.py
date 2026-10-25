@@ -5,6 +5,8 @@
 - 前情提要（`agent._chapter_recap`）、`read_chapter` 附的那一份摘要，都从 `summary_reader` 取。~~读到的章没有摘要或摘要过期，就用这一轮的
   对话模型当场现写一份、写进作品库的 `chapter_summary`~~：拖慢这一轮、花对话模型的额度、往作品库里写只给 AI 看的东西。现在不现写、不写那张表。
 - 新工具 `read_chapter_index`（`chapter_index`）：按书序第几章到第几章读索引，先定位，再用 `read_chapter` 按段号读原文。
+- 第 2b 步又加两个：`read_book_map`（`book_map_view`，全书地图：卷 / 十章一段的摘要，`book_map.py`）、`read_open_threads`（`open_threads_view`，
+  未回收事项账：到第几章为止还开着的事，`open_threads.py`）。同 `read_chapter_index`，章按已采纳的正文认（`work`）。
 
 **一章的摘要从哪来**（`summary_reader`，一章一章定）：
 1. 有索引、和现在的正文对得上（`text_hash`）：那一份。
@@ -20,9 +22,9 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from . import organizer_store
+from . import book_map, open_threads, organizer_store
 from .locks import LockState
-from .organizer import ChapterText, chapter_text, error_sentence, state_of
+from .organizer import MAX_ATTEMPTS, ChapterText, chapter_text, error_sentence, state_of
 from .settings import ModelUnavailableError, organizer_selection
 from .storage import PackageError, load_chapter_summaries
 
@@ -40,6 +42,8 @@ USAGE_NOTE = (
 NO_INDEX_MODEL_NOTE = (
     "还没指定索引模型，书里的章没有索引：要找某件事在哪，用 list_chapters 看目录、search_manuscript 搜正文，再 read_chapter 读原文。"
 )
+NO_INDEX_MODEL_LEDGER_NOTE = "还没指定索引模型，账不会往下记：要找前面埋下的事，用 read_chapter_index、search_manuscript 找，再 read_chapter 读原文。"
+NO_INDEX_MODEL_MAP_NOTE = "还没指定索引模型，地图不会往下做：要看前面写了什么，用 list_chapters 看目录、read_chapter_index 看各章摘要。"
 PENDING_CHANGES_NOTE = (
     "这条对话里有改这一章正文的待定提议：read_chapter 读到的是叠上它之后的样子，索引按已采纳的正文，段号可能对不上，以 read_chapter 为准。"
 )
@@ -182,6 +186,39 @@ def chapter_index(work: Mapping[str, Any], package: str, thread_id: str | None, 
     return result
 
 
+def _book(work: Mapping[str, Any]) -> list[ChapterText]:
+    return [_as_chapter(chapter) for chapter in work.get("chapters", [])]
+
+
+def book_map_view(work: Mapping[str, Any], package: str) -> dict[str, Any]:
+    """`read_book_map` 的回包（`book_map.tool_view`）。"""
+    titles = {str(volume.get("id")): str(volume.get("title") or "") for volume in work.get("volumes", [])}
+    volumes: dict[str, tuple[str | None, str | None]] = {}
+    for chapter in work.get("chapters", []):
+        volume_id = chapter.get("volumeId")
+        volumes[str(chapter.get("id"))] = (str(volume_id), titles[str(volume_id)]) if volume_id is not None and str(volume_id) in titles else (None, None)
+    made = book_map.book_map(book_map.segments(_book(work), volumes), organizer_store.read_segments(package),
+                             organizer_store.read_digests(package))
+    result = book_map.tool_view(made)
+    if not index_model_usable():
+        result["index_note"] = NO_INDEX_MODEL_MAP_NOTE
+    return result
+
+
+def open_threads_view(work: Mapping[str, Any], package: str, up_to_chapter: int | None, recent_resolved: int | None) -> dict[str, Any]:
+    """`read_open_threads` 的回包（`open_threads.open_threads`）。"""
+    bad = [name for name, value, least in (("up_to_chapter", up_to_chapter, 1), ("recent_resolved", recent_resolved, 0))
+           if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < least)]
+    if bad:
+        return {"error": "invalid_target", "message": "up_to_chapter 要填 1 起的章号（书序第几章），recent_resolved 要填 0 或更大的数"}
+    ledger = open_threads.read_state(package, _book(work), organizer_store.read_digests(package), MAX_ATTEMPTS)
+    result = open_threads.open_threads(ledger, up_to_chapter, recent_resolved or 0)
+    if not index_model_usable():
+        result["index_note"] = NO_INDEX_MODEL_LEDGER_NOTE
+    return result
+
+
 __all__ = [
-    "CHAPTER_INDEX_LIMIT", "NO_SUMMARY", "STALE_PREFIX", "STATE_WORDS", "chapter_index", "index_model_usable", "summary_reader",
+    "CHAPTER_INDEX_LIMIT", "NO_SUMMARY", "STALE_PREFIX", "STATE_WORDS", "book_map_view", "chapter_index", "index_model_usable",
+    "open_threads_view", "summary_reader",
 ]

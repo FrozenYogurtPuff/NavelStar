@@ -194,6 +194,7 @@ from .response_models import (
     BeatDeletionResponse,
     BeatStructureChange,
     BeatTextRange,
+    BookMap,
     CardCategories,
     CardCategoryCreated,
     CardCategoryDeleted,
@@ -218,6 +219,7 @@ from .response_models import (
     GlobalLockState,
     IndexedNameDetail,
     IndexedNameList,
+    LedgerThreadList,
     LockToggleResponse,
     ModelSettingsResponse,
     NoteFolderDeletionResponse,
@@ -1883,6 +1885,23 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if detail is None:
             raise HTTPException(status_code=404, detail="名字表里没有这个名字")
         return detail
+
+    # 未回收事项账、全书地图（第 2b 步，`open_threads.py`、`book_map.py`）：只读。`before` 是「到第几章为止（含）」，不填是账记到的那一章。
+    @app.get("/organizer/threads", response_model=None, responses={200: {"model": LedgerThreadList}})
+    def get_organizer_threads(
+        package: str | None = None,
+        status: Literal["open", "resolved", "all"] = "open",
+        before: Annotated[int | None, Query(ge=1)] = None,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> dict[str, Any]:
+        from .organizer import organizer_threads
+        return organizer_threads(selected_package(package), status, before, offset, limit)
+
+    @app.get("/organizer/map", response_model=None, responses={200: {"model": BookMap}})
+    def get_organizer_map(package: str | None = None) -> dict[str, Any]:
+        from .organizer import organizer_map
+        return organizer_map(selected_package(package))
 
     @app.post("/organizer/pause", response_model=None, responses={200: {"model": OrganizerStatus}})
     def post_organizer_pause(package: str | None = None) -> dict[str, Any]:

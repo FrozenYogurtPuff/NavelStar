@@ -62,6 +62,9 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_chapter_index: "读章索引",
   // 查的是名字索引（第 2a 步，作者 10-26）：一个名字归在哪个「谁」下面、出现在哪章哪段。
   lookup_name: "查名字",
+  // 第 2b 步（作者 10-26）：全书地图是卷 / 十章一段的摘要排起来；未回收的事是后台按书序记的那本账（埋下了、还没回收的）。
+  read_book_map: "看全书地图",
+  read_open_threads: "看未回收的事",
   read_card: "读取设定卡",
   read_plan_node: "读取计划节点",
   read_material: "读取参考资料",

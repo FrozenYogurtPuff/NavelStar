@@ -51,6 +51,8 @@ READ_ONLY = {
     "read_chapter_index",
     # 查名字（第 2a 步）：只读名字表，不改书。
     "lookup_name",
+    # 全书地图、未回收事项账（第 2b 步）：只读派生库，不改书。
+    "read_book_map", "read_open_threads",
 }
 # 记提议，但动的东西不在能锁的那几种里（单子：写作守则、笔记这一单不锁；书名也不在）。
 NOT_LOCKABLE = {"propose_writing_rule", "propose_note", "propose_work_title"}

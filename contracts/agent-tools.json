@@ -30,6 +30,11 @@
   "lookup_name": [
     "name"
   ],
+  "read_book_map": [],
+  "read_open_threads": [
+    "up_to_chapter",
+    "recent_resolved"
+  ],
   "read_card": [
     "id",
     "at",

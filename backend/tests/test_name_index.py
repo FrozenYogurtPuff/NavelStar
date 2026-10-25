@@ -86,6 +86,17 @@ class _Grouper:
         return ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args={"groups": self.groups})])
 
 
+@pytest.fixture(autouse=True)
+def no_map_or_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """这一份测并叫法（2a）；第 2b 步起空闲了还会做段摘要、记未回收事项账（`book_map`、`open_threads`），那两路的判据在
+    `test_threads_map.py`。这里把它们关掉，不然只会回并叫法的假模型会被问到段摘要、记错退避，「都归过了不再问」那几步也对不上。"""
+    async def off(*_args: Any, **_kwargs: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(Organizer, "_map_step", off)
+    monkeypatch.setattr(Organizer, "_ledger_step", off)
+
+
 @pytest.fixture
 def grouper(monkeypatch: pytest.MonkeyPatch) -> _Grouper:
     model = _Grouper()

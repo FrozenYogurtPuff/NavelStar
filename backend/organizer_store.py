@@ -16,6 +16,10 @@
 出现在哪章第几段）、`name_scanned_alias` / `name_scanned_chapter`（哪些叫法、哪一份正文已经扫过）。只加表、不改原来的，所以
 `format_version` 还是 1：1a 那一版的程序打开这个库照样能用（不认得的表不碰）。
 
+第 2b 步又加三张，同样只加表：`thread_ledger`（未回收事项账记到哪：第 `seq` 个有正文的章是哪一章、记的时候它的索引是哪一份）、`thread`
+（账上的每一件事：埋在哪、回收在哪）——见 `open_threads`；`map_segment`（卷 / 十章一段的摘要，出错同 `chapter_digest` 那一组）——见 `book_map`。
+账那一路的出错记在 `meta` 的 `ledger_*`。
+
 连接一次一开一关（`storage.closed_after`：Windows 上开着的文件不能改名、删除）。不开 WAL，旁边最多一个 `-journal`。
 """
 from __future__ import annotations
@@ -70,6 +74,35 @@ CREATE TABLE IF NOT EXISTS name_hit (
 CREATE INDEX IF NOT EXISTS ix_name_hit_chapter ON name_hit(chapter_id);
 CREATE TABLE IF NOT EXISTS name_scanned_alias (alias TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS name_scanned_chapter (chapter_id TEXT PRIMARY KEY, text_hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS thread_ledger (
+  seq INTEGER PRIMARY KEY,
+  chapter_id TEXT NOT NULL,
+  input_key TEXT NOT NULL,
+  recorded_at TEXT,
+  model TEXT
+);
+CREATE TABLE IF NOT EXISTS thread (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  opened_seq INTEGER NOT NULL,
+  opened_chapter_id TEXT NOT NULL,
+  opened_paragraph INTEGER NOT NULL,
+  resolved_seq INTEGER,
+  resolved_chapter_id TEXT,
+  resolved_paragraph INTEGER
+);
+CREATE TABLE IF NOT EXISTS map_segment (
+  segment_id TEXT PRIMARY KEY,
+  input_key TEXT,
+  summary TEXT,
+  model TEXT,
+  built_at TEXT,
+  error TEXT,
+  error_detail TEXT,
+  error_key TEXT,
+  error_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -365,25 +398,215 @@ def _clear_group_failure(conn: sqlite3.Connection) -> None:
                  " 'name_group_error_detail', 'name_group_error_at')")
 
 
+# ---------------------------------------------------------------- 未回收事项账（第 2b 步，`open_threads.py`）
+
+@dataclass(frozen=True)
+class LedgerRow:
+    """账的第 `seq` 位（0 起，第 seq+1 个有正文的章）记的是哪一章、记的时候它的索引是哪一份（`input_key`）。"""
+
+    seq: int
+    chapter_id: str
+    input_key: str
+    recorded_at: str | None
+    model: str | None
+
+
+@dataclass(frozen=True)
+class Thread:
+    """账上的一件事。`resolved_seq` 是 `None`：还开着。"""
+
+    id: int
+    text: str
+    opened_seq: int
+    opened_chapter_id: str
+    opened_paragraph: int
+    resolved_seq: int | None
+    resolved_chapter_id: str | None
+    resolved_paragraph: int | None
+
+
+@dataclass(frozen=True)
+class Failure:
+    """一路后台活上一回出错：对的是哪一份输入（`key`）、连错几次、哪一类、打过码的那一行、什么时候。"""
+
+    key: str | None
+    attempts: int
+    code: str | None
+    detail: str | None
+    at: str | None
+
+
+NO_FAILURE = Failure(key=None, attempts=0, code=None, detail=None, at=None)
+_LEDGER_FAILURE_KEYS = ("ledger_key", "ledger_attempts", "ledger_error", "ledger_error_detail", "ledger_error_at")
+
+
+def read_ledger(package: str | Path) -> tuple[list[LedgerRow], list[Thread]]:
+    """账记过的每一位（按 `seq`）和账上的每一件事（按 id）。库不在是两个空的。"""
+    try:
+        with _opened(package, create=False) as conn:
+            if conn is None:
+                return [], []
+            rows = conn.execute("SELECT seq, chapter_id, input_key, recorded_at, model FROM thread_ledger ORDER BY seq").fetchall()
+            threads = conn.execute(
+                "SELECT id, text, opened_seq, opened_chapter_id, opened_paragraph, resolved_seq, resolved_chapter_id,"
+                " resolved_paragraph FROM thread ORDER BY id"
+            ).fetchall()
+    except (NewerFormatError, sqlite3.DatabaseError):
+        return [], []
+    return (
+        [LedgerRow(seq=int(row[0]), chapter_id=str(row[1]), input_key=str(row[2]), recorded_at=row[3], model=row[4]) for row in rows],
+        [Thread(id=int(row[0]), text=str(row[1]), opened_seq=int(row[2]), opened_chapter_id=str(row[3]), opened_paragraph=int(row[4]),
+                resolved_seq=row[5], resolved_chapter_id=row[6], resolved_paragraph=row[7]) for row in threads],
+    )
+
+
+def record_ledger(package: str | Path, *, seq: int, chapter_id: str, input_key: str, resolved: list[tuple[int, int]],
+                  opened: list[tuple[str, int]], model: str | None, at: str) -> list[int]:
+    """账的第 `seq` 位记成这一章，一个事务：先丢掉 `seq` 及以后的那几位（行、那几章埋下的事、那几章的回收），再回收 `resolved` 里的
+    (事的 id, 段号)（只认这一位之前埋下、还开着的），新记 `opened` 里的 (一句话, 段号)。账那一路的出错清掉。回新记的那几件的 id。"""
+    with _opened(package, create=True) as conn:
+        assert conn is not None
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM thread_ledger WHERE seq >= ?", (seq,))
+        conn.execute("DELETE FROM thread WHERE opened_seq >= ?", (seq,))
+        conn.execute("UPDATE thread SET resolved_seq=NULL, resolved_chapter_id=NULL, resolved_paragraph=NULL WHERE resolved_seq >= ?", (seq,))
+        conn.executemany(
+            "UPDATE thread SET resolved_seq=?, resolved_chapter_id=?, resolved_paragraph=? WHERE id=? AND opened_seq < ? AND resolved_seq IS NULL",
+            [(seq, chapter_id, paragraph, thread_id, seq) for thread_id, paragraph in resolved],
+        )
+        ids: list[int] = []
+        for text, paragraph in opened:
+            cursor = conn.execute(
+                "INSERT INTO thread(text, opened_seq, opened_chapter_id, opened_paragraph) VALUES (?,?,?,?)", (text, seq, chapter_id, paragraph))
+            ids.append(int(cursor.lastrowid or 0))
+        conn.execute("INSERT INTO thread_ledger(seq, chapter_id, input_key, recorded_at, model) VALUES (?,?,?,?,?)",
+                     (seq, chapter_id, input_key, at, model))
+        conn.execute(f"DELETE FROM meta WHERE key IN ({','.join('?' * len(_LEDGER_FAILURE_KEYS))})", _LEDGER_FAILURE_KEYS)
+        return ids
+
+
+def ledger_failure(package: str | Path) -> Failure:
+    try:
+        with _opened(package, create=False) as conn:
+            if conn is None:
+                return NO_FAILURE
+            key, attempts, code, detail, at = (_meta(conn, name, "") for name in _LEDGER_FAILURE_KEYS)
+    except (NewerFormatError, sqlite3.DatabaseError):
+        return NO_FAILURE
+    if not key:
+        return NO_FAILURE
+    return Failure(key=key, attempts=int(attempts or 0), code=code or None, detail=detail or None, at=at or None)
+
+
+def save_ledger_failure(package: str | Path, *, key: str, code: str, detail: str, at: str) -> int:
+    """记下账那一路这一次没成（`key` 是这一位、这一章、这一份索引）：回同一个 `key` 上连错了几次（换了就从 1 算）。"""
+    with _opened(package, create=True) as conn:
+        assert conn is not None
+        conn.execute("BEGIN IMMEDIATE")
+        same = _meta(conn, "ledger_key", "") == key
+        attempts = (int(_meta(conn, "ledger_attempts", "0")) if same else 0) + 1
+        for name, value in zip(_LEDGER_FAILURE_KEYS, (key, str(attempts), code, detail, at), strict=True):
+            _set_meta(conn, name, value)
+        return attempts
+
+
+# ---------------------------------------------------------------- 卷 / 十章一段的摘要（第 2b 步，`book_map.py`）
+
+@dataclass(frozen=True)
+class SegmentRow:
+    """一段的那一行。`summary` 是 `None`：还没做成过（只记着错）。出错那一组同 `Digest`：`error_key` 是错在哪一份输入上。"""
+
+    segment_id: str
+    input_key: str | None
+    summary: str | None
+    model: str | None
+    built_at: str | None
+    error: str | None
+    error_detail: str | None
+    error_key: str | None
+    error_at: str | None
+    attempts: int
+
+
+def read_segments(package: str | Path) -> dict[str, SegmentRow]:
+    try:
+        with _opened(package, create=False) as conn:
+            if conn is None:
+                return {}
+            rows = conn.execute(
+                "SELECT segment_id, input_key, summary, model, built_at, error, error_detail, error_key, error_at, attempts FROM map_segment"
+            ).fetchall()
+    except (NewerFormatError, sqlite3.DatabaseError):
+        return {}
+    return {str(row[0]): SegmentRow(segment_id=str(row[0]), input_key=row[1], summary=row[2], model=row[3], built_at=row[4], error=row[5],
+                                    error_detail=row[6], error_key=row[7], error_at=row[8], attempts=int(row[9] or 0))
+            for row in rows}
+
+
+def save_segment(package: str | Path, segment_id: str, *, input_key: str, summary: str, model: str, built_at: str,
+                 keep: set[str]) -> None:
+    """记下一段做成了（错和次数清掉）；书里已经没有的段（不在 `keep` 里的）顺手删掉。"""
+    with _opened(package, create=True) as conn:
+        assert conn is not None
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "INSERT INTO map_segment(segment_id, input_key, summary, model, built_at, error, error_detail, error_key, error_at, attempts)"
+            " VALUES (?,?,?,?,?,NULL,NULL,NULL,NULL,0)"
+            " ON CONFLICT(segment_id) DO UPDATE SET input_key=excluded.input_key, summary=excluded.summary, model=excluded.model,"
+            " built_at=excluded.built_at, error=NULL, error_detail=NULL, error_key=NULL, error_at=NULL, attempts=0",
+            (segment_id, input_key, summary, model, built_at),
+        )
+        gone = [str(row[0]) for row in conn.execute("SELECT segment_id FROM map_segment") if str(row[0]) not in keep | {segment_id}]
+        conn.executemany("DELETE FROM map_segment WHERE segment_id=?", [(one,) for one in gone])
+
+
+def save_segment_failure(package: str | Path, segment_id: str, *, input_key: str, code: str, detail: str, at: str) -> int:
+    """记下一段这一次没做成：回这一份输入上一共错了几次（输入换过就从 1 算）。上一次做成的那一份不抹掉。"""
+    with _opened(package, create=True) as conn:
+        assert conn is not None
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT error_key, attempts FROM map_segment WHERE segment_id=?", (segment_id,)).fetchone()
+        attempts = (int(row[1] or 0) if row is not None and row[0] == input_key else 0) + 1
+        conn.execute(
+            "INSERT INTO map_segment(segment_id, error, error_detail, error_key, error_at, attempts) VALUES (?,?,?,?,?,?)"
+            " ON CONFLICT(segment_id) DO UPDATE SET error=excluded.error, error_detail=excluded.error_detail,"
+            " error_key=excluded.error_key, error_at=excluded.error_at, attempts=excluded.attempts",
+            (segment_id, code, detail, input_key, at, attempts),
+        )
+        return attempts
+
+
 __all__ = [
     "FILENAME",
     "FORMAT_VERSION",
     "KEPT_ON_RESTORE",
+    "NO_FAILURE",
     "Digest",
+    "Failure",
+    "LedgerRow",
     "NewerFormatError",
+    "SegmentRow",
+    "Thread",
     "apply_name_scan",
     "clear_digests",
     "epoch",
     "is_paused",
+    "ledger_failure",
     "name_group_failure",
     "path_of",
     "read_digests",
     "read_grouping",
+    "read_ledger",
     "read_name_hits",
     "read_name_scan",
+    "read_segments",
+    "record_ledger",
     "save_digest",
     "save_failure",
     "save_grouping",
+    "save_ledger_failure",
     "save_name_group_failure",
+    "save_segment",
+    "save_segment_failure",
     "set_paused",
 ]

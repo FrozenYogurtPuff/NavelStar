@@ -279,6 +279,77 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     ]);
   },
   /*
+    全书地图（第 2b 步，作者 10-26）：先一行「已做 n 段、过期 n 段、还没做 n 段」（只列不是 0 的几种），再一段一行「第 a–b 章 · 卷名：摘要」，
+    过期的标「（过期）」，还没做的只到「（还没做）」为止；截短了、省了几段，补后端那一句。书里还没有正文，只有一句 `message`。
+  */
+  read_book_map(result) {
+    if (str(result.error) !== null) return str(result.message);
+    const words: Record<string, string> = { done: "已做", stale: "过期", pending: "还没做" };
+    const counts = isObject(result.counts)
+      ? Object.entries(words)
+          .map(([state, word]) => {
+            const count = isObject(result.counts) ? result.counts[state] : null;
+            return typeof count === "number" && count > 0 ? `${word} ${count} 段` : null;
+          })
+          .filter((one): one is string => one !== null)
+      : [];
+    const rows = list(result.segments).map((segment) => {
+      if (!isObject(segment)) return null;
+      const from = typeof segment.from_chapter === "number" ? segment.from_chapter : null;
+      const to = typeof segment.to_chapter === "number" ? segment.to_chapter : null;
+      if (from === null || to === null) return null;
+      const label = `${from === to ? `第 ${from} 章` : `第 ${from}–${to} 章`} · ${str(segment.volume) ?? "没分卷"}`;
+      const summary = str(segment.summary);
+      if (segment.state === "pending" || summary === null) return `${label}（还没做）`;
+      return `${label}${segment.state === "stale" ? "（过期）" : ""}：${summary}`;
+    });
+    return joined([
+      counts.length === 0 ? str(result.message) : counts.join("、"),
+      ...rows,
+      str(result.truncation_note),
+      str(result.omitted_note),
+    ]);
+  },
+  /*
+    未回收的事（第 2b 步，作者 10-26）：先后端那一句「账记到第 N 章……」，要的章过了账记到的那一章再补一句；一行「开着 n 件」，一件一行
+    「那件事（章名 · 第 p 段埋下）」；给不全补一句；要了最近回收的，再一行「最近回收的：」一件一行「那件事（章名埋下，章名 · 第 p 段回收）」。
+    事的 id（t12）、章 id 不印。参数不对（`error`）只有一句 `message`，原样。
+  */
+  read_open_threads(result) {
+    if (str(result.error) !== null) return str(result.message);
+    const where = (place: unknown): { title: string; paragraph: number } | null => {
+      if (!isObject(place)) return null;
+      const title = str(place.title);
+      const paragraph = typeof place.paragraph_no === "number" ? place.paragraph_no : null;
+      return title === null || paragraph === null ? null : { title, paragraph };
+    };
+    const open = list(result.open).map((one) => {
+      if (!isObject(one)) return null;
+      const text = str(one.text);
+      const opened = where(one.opened);
+      if (text === null || opened === null) return null;
+      return `${text}（${opened.title} · 第 ${opened.paragraph} 段埋下）`;
+    });
+    const resolved = list(result.recently_resolved).map((one) => {
+      if (!isObject(one)) return null;
+      const text = str(one.text);
+      const opened = where(one.opened);
+      const closed = where(one.resolved);
+      if (text === null || opened === null || closed === null) return null;
+      return `${text}（${opened.title}埋下，${closed.title} · 第 ${closed.paragraph} 段回收）`;
+    });
+    const count = typeof result.open_count === "number" ? result.open_count : null;
+    return joined([
+      str(result.ledger_note),
+      str(result.as_of_note),
+      count === null ? null : `开着 ${count} 件`,
+      ...open,
+      str(result.truncation_note),
+      resolved.length === 0 ? null : "最近回收的：",
+      ...resolved,
+    ]);
+  },
+  /*
     读章索引（第 1b 步，作者 10-26）：先一行「第 a–b 章：已索引 n 章、过期 n 章……」（只列不是 0 的几种），再一章一行「章名（状态）：摘要」，
     没有索引的那几章只到状态为止。一次最多 30 章、被截住了补一句「……后面的这一次没读」。章 id 不印（同 `read_chapter`）。
     章号不对（`error`）只有一句 `message`，原样。

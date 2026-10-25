@@ -34,6 +34,9 @@
 **名字索引**（第 2a 步，`name_index.py`）：每一步先补名字的出现位置（不花额度）；没归过的名字攒够一批、或者这一章也没有要索引的了，这一步拿去问
 索引模型并叫法，不索引章。并叫法出错同索引一章的规矩（退避、密钥被拒当场停），同一整串连错三次不再问它，等有新名字。
 
+**段摘要、未回收事项账**（第 2b 步，`book_map.py`、`open_threads.py`）：没有要索引的章了（空闲），这一步先做一段卷 / 十章摘要，没有要做的段再记一章账；
+都只给索引、不给正文。出错同上（退避、密钥被拒当场停，同一份输入连错三次不再试）。账的重记有自己的防抖（`open_threads.Pacer`）。
+
 **生命周期**：`OrganizerSupervisor` 挂在 `app.state.organizer` 上，跟着 lifespan 起停：每 `SUPERVISE_SECONDS` 看一眼开着的是哪本书
 （`app.state.default_package`），开书起一个后台任务、换书 / 关书停掉旧的换新的、关程序全停。不在模块里存「开着的那本」（规范：开着的书是运行时状态）。
 """
@@ -54,7 +57,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel, Field
 
-from . import organizer_store
+from . import book_map, open_threads, organizer_store
 from . import settings as _settings
 from .organizer_store import Digest
 from .run_errors import (
@@ -354,6 +357,7 @@ class Organizer:
         self._failed_chapters_in_a_row = 0
         self._model: Any = None
         self._model_key: tuple[str, ...] | None = None
+        self._pacer = open_threads.Pacer()
 
     def retry_in(self) -> int | None:
         """还要退避几秒（没在退避是 `None`）。"""
@@ -414,7 +418,8 @@ class Organizer:
         if await self._names_step(selection, key, digests, idle=not queue):
             return True
         if not queue:
-            return False
+            # 第 2b 步：空闲了，先做段摘要（一本书几十段），再记账（一章一次）。
+            return await self._map_step(selection, key, book, digests) or await self._ledger_step(selection, key, book, digests)
         try:
             at_epoch = await asyncio.to_thread(organizer_store.epoch, self.package)
         except organizer_store.NewerFormatError:
@@ -583,12 +588,118 @@ class Organizer:
             attempts = await asyncio.to_thread(organizer_store.save_name_group_failure, self.package, batch=batch_key,
                                                code=code, detail=detail, at=_now_iso())
         _LOG.warning("organizer: names grouping failed code=%s attempts=%s %s", code, attempts, _without_detail(detail))
+        self._after_failure(code, key)
+
+    def _after_failure(self, code: str, key: tuple[str, ...]) -> None:
+        """并叫法、段摘要、记账没成以后：密钥被拒这一类当场停，别的退避（同 `_failed`）。"""
         if code in HALTING:
             self._block(code, f"{ERROR_SENTENCES[code]}索引先停下了，{RESUME_HINT}", key)
             return
         self._failures_in_a_row += 1
         self._backoff_until = self._clock() + min(BACKOFF_FIRST_SECONDS * 2 ** (self._failures_in_a_row - 1),
                                                    BACKOFF_MAX_SECONDS)
+
+    def _succeeded(self) -> None:
+        self._backoff_until = None
+        self._failures_in_a_row = 0
+
+    async def _side_failed(self, error: Exception, key: tuple[str, ...], secrets: tuple[str, ...], what: str,
+                           save: Callable[[str, str], int]) -> None:
+        """段摘要、记账那一次没成：同并叫法（`_names_failed`）——记下（`save(code, 打过码的那一行)` 回连错几次）、日志只记类型和次数、退避或停下。"""
+        from .agent import describe_run_error
+
+        code = error_code(error)
+        detail = describe_run_error(error, _prompt_secrets(secrets))
+        attempts = await asyncio.to_thread(save, code, detail) if self._is_current() else None
+        _LOG.warning("organizer: %s failed code=%s attempts=%s %s", what, code, attempts, _without_detail(detail))
+        self._after_failure(code, key)
+
+    async def _map_step(self, selection: Selection, key: tuple[str, ...], book: Sequence[ChapterText],
+                        digests: dict[str, Digest]) -> bool:
+        """段摘要那一步（`book_map` 模块说明）：按书序头一段要做的，问一次索引模型；问了（不管成没成）回 `True`。"""
+        from pydantic_ai import Agent, ModelRetry
+
+        volumes = await asyncio.to_thread(book_map.read_volumes, self.package)
+        found = book_map.segments(book, volumes)
+        rows = await asyncio.to_thread(organizer_store.read_segments, self.package)
+        plan = book_map.next_segment(found, rows, digests, MAX_ATTEMPTS)
+        if plan is None:
+            return False
+        segment, input_key = plan
+        provider, model_name, effort = selection
+        prompt = book_map.prompt(segment, digests)
+        started = time.monotonic()
+        try:
+            summarizer = Agent(self._model_for(selection, key), output_type=book_map.SegmentSummaryOutput,
+                               instructions=book_map.instructions(), retries=0)
+
+            @summarizer.output_validator
+            def has_summary(output: book_map.SegmentSummaryOutput) -> book_map.SegmentSummaryOutput:
+                if not output.summary.strip():
+                    raise ModelRetry("summary 是空的")
+                return output
+
+            output = (await summarizer.run(prompt, model_settings=model_settings(effort))).output
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - 同索引一章：记下、照规矩退避 / 停下，不往外抛
+            await self._side_failed(error, key, (str(provider.get("apiKey") or ""), prompt), f"map segment={segment.id}",
+                                    lambda code, detail: organizer_store.save_segment_failure(
+                                        self.package, segment.id, input_key=input_key, code=code, detail=detail, at=_now_iso()))
+            return True
+        if not self._is_current():
+            return True
+        await asyncio.to_thread(organizer_store.save_segment, self.package, segment.id, input_key=input_key,
+                                summary=output.summary.strip(), model=f"{provider.get('id')}:{model_name}", built_at=_now_iso(),
+                                keep={one.id for one in found})
+        self._succeeded()
+        _LOG.info("organizer: map segment=%s summarized chapters=%s input_chars=%s seconds=%.1f",
+                  segment.id, len(segment.chapters), len(prompt), time.monotonic() - started)
+        return True
+
+    async def _ledger_step(self, selection: Selection, key: tuple[str, ...], book: Sequence[ChapterText],
+                           digests: dict[str, Digest]) -> bool:
+        """记账那一步（`open_threads` 模块说明）：账停下的那一章能记就记一章；要问模型就问一次。记了一章（问没问模型、成没成）回 `True`。"""
+        from pydantic_ai import Agent
+
+        ledger = await asyncio.to_thread(open_threads.read_state, self.package, book, digests, MAX_ATTEMPTS)
+        if ledger.reason not in (open_threads.NOT_RECORDED, open_threads.CHANGED):
+            return False
+        if not self._pacer.ready(ledger, self._clock()):
+            return False
+        link = ledger.links[ledger.valid]
+        digest = digests[link.chapter.id]
+        input_key = ledger.keys[ledger.valid]
+        assert input_key is not None
+        provider, model_name, effort = selection
+        if not open_threads.needs_model(ledger, digest):
+            await asyncio.to_thread(organizer_store.record_ledger, self.package, seq=link.seq, chapter_id=link.chapter.id,
+                                    input_key=input_key, resolved=[], opened=[], model=None, at=_now_iso())
+            return True
+        prompt, ids = open_threads.prompt(ledger, digest)
+        started = time.monotonic()
+        try:
+            recorder = Agent(self._model_for(selection, key), output_type=open_threads.output_type(ids),
+                             instructions=open_threads.instructions(), retries=0)
+            output = (await recorder.run(prompt, model_settings=model_settings(effort))).output
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - 同索引一章：记下、照规矩退避 / 停下，不往外抛
+            await self._side_failed(error, key, (str(provider.get("apiKey") or ""), prompt), f"ledger chapter={link.chapter.id}",
+                                    lambda code, detail: organizer_store.save_ledger_failure(
+                                        self.package, key=open_threads.failure_key(link, input_key), code=code, detail=detail,
+                                        at=_now_iso()))
+            return True
+        if not self._is_current():
+            return True
+        resolved, opened = open_threads.decide(ledger, output)
+        await asyncio.to_thread(organizer_store.record_ledger, self.package, seq=link.seq, chapter_id=link.chapter.id,
+                                input_key=input_key, resolved=resolved, opened=opened, model=f"{provider.get('id')}:{model_name}",
+                                at=_now_iso())
+        self._succeeded()
+        _LOG.info("organizer: ledger chapter=%s recorded seq=%s resolved=%s opened=%s input_chars=%s seconds=%.1f",
+                  link.chapter.id, link.seq, len(resolved), len(opened), len(prompt), time.monotonic() - started)
+        return True
 
 
 class OrganizerSupervisor:
@@ -694,6 +805,9 @@ def organizer_status(package: str | Path, worker: Organizer | None) -> dict[str,
         "current": current,
         "pendingChars": sum(chapter.chars for chapter, state in zip(book, states) if state in ("pending", "stale")),
         "lastError": last_error,
+        # 第 2b 步：账记到第几章（停在哪一章、为什么）、地图做了几段 / 共几段。
+        "threads": open_threads.status_block(open_threads.read_state(package, book, digests, MAX_ATTEMPTS)),
+        "map": book_map.status_block(book_map.read_map(package, book, digests)),
     }
 
 
@@ -740,6 +854,22 @@ def organizer_chapters(package: str | Path, first: int | None, last: int | None,
     }
 
 
+def organizer_threads(package: str | Path, status: str, before: int | None, offset: int, limit: int) -> dict[str, Any]:
+    """`GET /organizer/threads`（第 2b 步，`open_threads.threads_page`）。"""
+    book = read_book(package, migrate=True) or []
+    return open_threads.threads_page(open_threads.read_state(package, book, organizer_store.read_digests(package), MAX_ATTEMPTS),
+                                     status, before, offset, limit)
+
+
+def organizer_map(package: str | Path) -> dict[str, Any]:
+    """`GET /organizer/map`（第 2b 步，`book_map.api_view`）。"""
+    book = read_book(package, migrate=True) or []
+    rows = organizer_store.read_segments(package)
+    made = book_map.book_map(book_map.segments(book, book_map.read_volumes(package) if book else {}), rows,
+                             organizer_store.read_digests(package))
+    return book_map.api_view(made, rows)
+
+
 def pause(package: str | Path) -> None:
     organizer_store.set_paused(package, True)
 
@@ -758,6 +888,7 @@ def rebuild(package: str | Path) -> None:
 
 __all__ = [
     "CHAPTER_PAGE_LIMIT", "ChapterDigestOutput", "ChapterText", "Organizer", "OrganizerSupervisor", "chapter_prompt",
-    "chapter_text", "clean", "error_code", "error_sentence", "instructions", "organizer_chapters", "organizer_status", "pause",
+    "chapter_text", "clean", "error_code", "error_sentence", "instructions", "organizer_chapters", "organizer_map", "organizer_status",
+    "organizer_threads", "pause",
     "read_book", "rebuild", "resume", "state_of", "text_hash",
 ]

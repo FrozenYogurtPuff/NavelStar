@@ -123,6 +123,50 @@ describe("每一步的描述 · 读到了什么", () => {
     );
   });
 
+  it("全书地图（第 2b 步）：状态计数、一段一行「第 a–b 章 · 卷名：摘要」，过期标出来、还没做只到状态；截短了补一句", () => {
+    const result = json({
+      segments: [
+        { number: 1, volume: "卷一", from_chapter: 1, to_chapter: 12, chapter_count: 12, state: "done", summary: "沈砚入巡夜司。" },
+        { number: 2, volume: null, from_chapter: 13, to_chapter: 22, chapter_count: 10, state: "stale", summary: "南市起火…", cut: true },
+        { number: 3, volume: null, from_chapter: 23, to_chapter: 23, chapter_count: 1, state: "pending", summary: null },
+      ],
+      counts: { done: 1, stale: 1, pending: 1 },
+      total_chars: 80,
+      max_chars: 6000,
+      usage_note: "说给模型听的那一段",
+      truncation_note: "整份超过 6000 字，长过 4 字的段摘要截到了 4 字（标 cut）。",
+    });
+    expect(stepDescription("read_book_map", result)).toBe(
+      "已做 1 段、过期 1 段、还没做 1 段\n第 1–12 章 · 卷一：沈砚入巡夜司。\n第 13–22 章 · 没分卷（过期）：南市起火…\n第 23 章 · 没分卷（还没做）\n整份超过 6000 字，长过 4 字的段摘要截到了 4 字（标 cut）。",
+    );
+    expect(stepDescription("read_book_map", json({ segments: [], counts: { done: 0, stale: 0, pending: 0 }, message: "书里还没有有正文的章，地图是空的。" })))
+      .toBe("书里还没有有正文的章，地图是空的。");
+  });
+
+  it("未回收的事（第 2b 步）：账记到哪、开着几件、一件一行（章名 · 第 p 段埋下）、最近回收的；不印事的 id、章 id", () => {
+    const place = (title: string, paragraph: number) => ({
+      number: 3, chapter_id: "01JCH000000000000000000003", title, paragraph_no: paragraph, read_from: paragraph - 1, read_to: paragraph,
+    });
+    const result = json({
+      recorded_through: { number: 9, chapter_id: "01JCH000000000000000000009", title: "对质" },
+      ledger_note: "账记到第 9 章；停在第 10 章「夜巡」：这一章的索引还没做好或者过期了，等它索引完再往后记。",
+      as_of: { number: 9, chapter_id: "01JCH000000000000000000009", title: "对质" },
+      as_of_note: "你要的是到第 12 章为止，账只记到第 9 章，这里给的是到第 9 章为止的。",
+      open_count: 2,
+      open: [
+        { id: "t3", text: "沈砚没拆的那封信是谁写的", opened: place("入司", 2) },
+        { id: "t7", text: "名册上被墨点过的第三十七行是谁", opened: place("名册", 1) },
+      ],
+      recently_resolved: [{ id: "t2", text: "南市的火是谁放的", opened: place("南市", 3), resolved: place("对质", 4) }],
+      usage_note: "说给模型听的那一段",
+    });
+    expect(stepDescription("read_open_threads", result)).toBe(
+      "账记到第 9 章；停在第 10 章「夜巡」：这一章的索引还没做好或者过期了，等它索引完再往后记。\n你要的是到第 12 章为止，账只记到第 9 章，这里给的是到第 9 章为止的。\n开着 2 件\n沈砚没拆的那封信是谁写的（入司 · 第 2 段埋下）\n名册上被墨点过的第三十七行是谁（名册 · 第 1 段埋下）\n最近回收的：\n南市的火是谁放的（南市埋下，对质 · 第 4 段回收）",
+    );
+    expect(stepDescription("read_open_threads", json({ error: "invalid_target", message: "up_to_chapter 要填 1 起的章号（书序第几章），recent_resolved 要填 0 或更大的数" })))
+      .toBe("up_to_chapter 要填 1 起的章号（书序第几章），recent_resolved 要填 0 或更大的数");
+  });
+
   it("查名字查不到：印后端那句话（带着字面相近的几个）", () => {
     const missing = json({ found: false, query: "沈", message: "名字表里没有「沈」；字面相近的有：沈砚、沈青", similar: ["沈砚", "沈青"] });
     expect(stepDescription("lookup_name", missing)).toBe("名字表里没有「沈」；字面相近的有：沈砚、沈青");

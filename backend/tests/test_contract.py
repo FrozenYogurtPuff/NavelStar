@@ -36,6 +36,8 @@ NOTE_FOLDER_FIELDS = {"id", "parentId", "title"}
 ORGANIZER_STATUS_KEYS = {
     "modelConfigured", "modelStatus", "paused", "running", "blocked", "retryInSeconds", "reason",
     "chapters", "done", "stale", "pending", "failed", "empty", "progress", "current", "pendingChars", "lastError",
+    # 第 2b 步：账记到第几章、地图做了几段。
+    "threads", "map",
 }
 
 
@@ -383,6 +385,13 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/organizer/names"): ("IndexedNameList", {"total", "offset", "limit", "names"}),
         ("get", "/organizer/names/{name_id}"): ("IndexedNameDetail", {
             "id", "canonical", "aliases", "kind", "cardId", "count", "chapterCount", "first", "last", "offset", "limit", "occurrences",
+        }),
+        # 未回收事项账、全书地图（第 2b 步，作者 10-26）。
+        ("get", "/organizer/threads"): ("LedgerThreadList", {
+            "recordedThrough", "stoppedAt", "progress", "asOf", "status", "openCount", "resolvedCount", "total", "offset", "limit", "threads",
+        }),
+        ("get", "/organizer/map"): ("BookMap", {
+            "segments", "done", "stale", "pending", "total", "omitted", "totalChars", "maxChars", "progress",
         }),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus",
                                                                # 索引模型（作者 10-26，单子 order-be-step1a-organizer）。

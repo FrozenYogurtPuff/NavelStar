@@ -322,6 +322,15 @@ function summaryOf(
       const range = chapterIndexRange(args);
       return range === null ? null : `读了${range}的索引`;
     }
+    // 全书地图（第 2b 步，作者 10-26）：没有参数，一句话。
+    case "read_book_map":
+      return "看了全书地图";
+    // 未回收的事（第 2b 步）：到第几章为止（不给是账记到的那一章），要了最近回收的几件也说。章号坏了（参数坏了）→ `null`。
+    case "read_open_threads": {
+      const asked = openThreadsAsked(args);
+      if (asked === null) return null;
+      return `看了${asked.upTo === null ? "" : `到第 ${asked.upTo} 章为止`}还开着的事${asked.recent > 0 ? `，带最近回收的 ${asked.recent} 件` : ""}`;
+    }
     /*
       读卡那一族（T7 R3，`read_setting_card` + `read_card_versions` + `read_appearances`
       + `read_aliases_terms` 四合一）。**`include` 要进句子**：四合一之后它是唯一能分辨
@@ -898,6 +907,14 @@ function basisPartOf(
       const name = lookupNameOf(args);
       return name === null ? null : { main: name, kind: LOOKUP_NAME_KIND };
     }
+    // 第 2b 步：「全书（地图）」「第 5 章为止（未回收的事）」——读的是索引层，不是哪一章的正文；点了跳到「过程」里那一步。
+    case "read_book_map":
+      return { main: "全书", kind: BOOK_MAP_KIND };
+    case "read_open_threads": {
+      const asked = openThreadsAsked(args);
+      if (asked === null) return null;
+      return { main: asked.upTo === null ? "全书" : `第 ${asked.upTo} 章为止`, kind: OPEN_THREADS_KIND };
+    }
     /*
       读卡那一支（T7 R3 四合一）。「参考了」那一排列的是**这一轮读到手的东西**，而四种读法
       读的都是**同一张卡**——所以这里只报那张卡，类别照旧「设定卡」。
@@ -1189,6 +1206,22 @@ const SKILL_KIND = "技能";
 const CHAPTER_INDEX_KIND = "章索引";
 /** 「参考了」里查名字那一格的类别字（「沈砚（名字）」）。 */
 const LOOKUP_NAME_KIND = "名字";
+
+/** 「参考了」里全书地图、未回收的事那两格的类别字（第 2b 步）。 */
+const BOOK_MAP_KIND = "地图";
+const OPEN_THREADS_KIND = "未回收的事";
+
+/**
+ * `read_open_threads` 问的是什么：到第几章为止（不给 → `null`，后端按账记到的那一章）、要不要最近回收的几件（不给、0 → 0）。
+ * 章号不是正整数、件数不是非负整数（参数坏了）→ `null`。
+ */
+function openThreadsAsked(args: Record<string, unknown>): { upTo: number | null; recent: number } | null {
+  const upTo = args.up_to_chapter ?? null;
+  const recent = args.recent_resolved ?? 0;
+  if (upTo !== null && !(typeof upTo === "number" && Number.isInteger(upTo) && upTo >= 1)) return null;
+  if (!(typeof recent === "number" && Number.isInteger(recent) && recent >= 0)) return null;
+  return { upTo, recent };
+}
 
 /** `lookup_name` 查的那个名字（去掉首尾空白）；空的、不是字串（参数坏了）→ `null`。 */
 function lookupNameOf(args: Record<string, unknown>): string | null {

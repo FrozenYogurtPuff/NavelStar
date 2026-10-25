@@ -1,0 +1,619 @@
+"""未回收事项账、卷 / 十章一段的摘要、全书地图（作者 10-26 定 0–3 都做，第 2b 步，单子 order-be-step2b-threads-map）。
+
+章索引直接写进派生库（`organizer_store.save_digest`，同 1a 的索引器存的那一份，正文对得上，后台那一个不会再去索引）；记账、做段摘要那两次换成
+`FunctionModel`（换的是 `settings.build_model` 那一层，认哪个模型照真的走），由后台那一个（`Organizer.step`，时间注入）去问。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+import backend.agent as agent_module
+from backend import book_map, open_threads, organizer, organizer_store
+from backend import settings as settings_module
+from backend.agent_tools import _addressable_paragraphs
+from backend.app import create_app
+from backend.organizer import Organizer, chapter_text, text_hash
+from backend.organizer_store import SegmentRow
+from backend.settings import user_settings_path
+from backend.storage import create_package, load_work
+
+
+def _settings(*, index_model: bool = True) -> None:
+    path = user_settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    value: dict[str, Any] = {
+        "version": 3,
+        "profiles": [{"id": "a", "name": "档案甲", "baseUrl": "http://a/v1", "apiKey": "sk-a-0123456789",
+                      "enabled": True, "enabledModels": ["chat", "tidy"]}],
+        "agent": {"profileId": "a", "profileName": "档案甲", "model": "chat", "reasoningEffort": "high"},
+    }
+    if index_model:
+        value["organizer"] = {"profileId": "a", "profileName": "档案甲", "model": "tidy", "reasoningEffort": None}
+    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+
+
+def _text(chapter_id: str, paragraphs: int = 5) -> str:
+    """一章的正文：每段带着章 id 和段号（「c3 第 2 段……」），读回来认得出是哪一段；中间夹一行空行（空行不算一段）。"""
+    lines = [f"{chapter_id} 第 {number} 段，正文暗号{chapter_id}x{number}。" for number in range(1, paragraphs + 1)]
+    return "\n".join(lines[:2] + [""] + lines[2:])
+
+
+def _book(tmp_path: Path, chapter_ids: Sequence[str], *, volumes: dict[str, list[str]] | None = None,
+          empty: Sequence[str] = ()) -> Path:
+    """一本书：`chapter_ids` 按书序，章名「第N章」；`volumes` 是卷 id → 那几章（按顺序，卷名「卷<id>」）；没进卷的章排在最后（同 `read_book`）。"""
+    package = tmp_path / "巡夜录.navelstar"
+    in_volume = {chapter_id: volume_id for volume_id, ids in (volumes or {}).items() for chapter_id in ids}
+    positions: dict[str | None, int] = {}
+    chapters = []
+    for number, chapter_id in enumerate(chapter_ids, start=1):
+        volume_id = in_volume.get(chapter_id)
+        positions[volume_id] = positions.get(volume_id, -1) + 1
+        chapters.append({"id": chapter_id, "volumeId": volume_id, "position": positions[volume_id], "title": f"第{number}章",
+                         "text": "" if chapter_id in empty else _text(chapter_id)})
+    create_package(package, {
+        "title": "巡夜录",
+        "volumes": [{"id": volume_id, "position": index, "title": f"卷{volume_id}"} for index, volume_id in enumerate(volumes or {})],
+        "chapters": chapters,
+    })
+    return package
+
+
+def _index(package: Path, chapter_id: str, *, opened: Sequence[tuple[str, int]] = (), resolved: Sequence[tuple[str, int]] = (),
+           summary: str | None = None, text: str | None = None) -> None:
+    """照现在的正文存一份章索引（对得上，后台那一个不会再去索引这一章）。"""
+    body = text if text is not None else _text(chapter_id)
+    organizer_store.save_digest(
+        package, chapter_id, text_hash=text_hash(body), paragraph_count=len(_addressable_paragraphs(body)),
+        digest={"summary": summary or f"{chapter_id}的章摘要", "key_events": [], "names": [],
+                "opened": [{"text": one, "paragraph": paragraph} for one, paragraph in opened],
+                "resolved": [{"text": one, "paragraph": paragraph} for one, paragraph in resolved]},
+        model="a:tidy", built_at="2026-10-26T00:00:00+00:00", at_epoch=organizer_store.epoch(package),
+    )
+
+
+_OPEN_LINE = re.compile(r"^- \[(t\d+)\] (.*)（第 \d+ 章第 \d+ 段埋下）$")
+_ITEM_LINE = re.compile(r"^- (.*)（第 (\d+) 段）$")
+
+
+class _Index:
+    """假的索引模型。
+    - 记账那一次（输入头一行「这一章：」）：照抄——这一章索引里埋下的都记成新的事；回收的，开着的事里有一样的那一句就回收它。`script[第几章]`
+      给了就照它回（拿到「开着的事：一句话 → id」，回那一份）。
+    - 做段摘要那一次（「这一段：」）：回「<标签>的摘要」，后面再接 `padding` 个字。
+    `errors` 依次抛（`None` 是这一次不抛）。"""
+
+    def __init__(self) -> None:
+        self.ledger_prompts: list[str] = []
+        self.segment_prompts: list[str] = []
+        self.script: dict[int, Callable[[dict[str, str]], dict[str, Any]]] = {}
+        self.errors: list[Exception | None] = []
+        self.padding = 0
+        self.schemas: list[dict[str, Any]] = []
+
+    def chapters(self) -> list[int]:
+        return [int(re.match(r"这一章：第 (\d+) 章", prompt).group(1)) for prompt in self.ledger_prompts]  # type: ignore[union-attr]
+
+    def __call__(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        request = messages[-1]
+        assert isinstance(request, ModelRequest)
+        prompt = "".join(str(part.content) for part in request.parts if isinstance(part, UserPromptPart))
+        first = prompt.splitlines()[0]
+        self.schemas.append(info.output_tools[0].parameters_json_schema)
+        if first.startswith("这一章："):
+            self.ledger_prompts.append(prompt)
+        elif first.startswith("这一段："):
+            self.segment_prompts.append(prompt)
+        else:
+            raise AssertionError(f"没想到的输入：{first}")
+        if self.errors:
+            error = self.errors.pop(0)
+            if error is not None:
+                raise error
+        if first.startswith("这一段："):
+            args: dict[str, Any] = {"summary": first.removeprefix("这一段：").split("（共")[0] + "的摘要" + "长" * self.padding}
+        else:
+            args = self._ledger(prompt)
+        return ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args=args)])
+
+    def _ledger(self, prompt: str) -> dict[str, Any]:
+        number = int(re.match(r"这一章：第 (\d+) 章", prompt).group(1))  # type: ignore[union-attr]
+        ids = {match.group(2): match.group(1) for line in prompt.splitlines() if (match := _OPEN_LINE.match(line))}
+        if number in self.script:
+            return self.script[number](ids)
+        section = None
+        opened: list[dict[str, Any]] = []
+        resolved: list[dict[str, Any]] = []
+        for line in prompt.splitlines():
+            if line.startswith(("埋下的：", "回收的：")):
+                section = line[:3]
+                continue
+            match = _ITEM_LINE.match(line)
+            if match is None or section is None:
+                continue
+            text, paragraph = match.group(1), int(match.group(2))
+            if section == "埋下的":
+                opened.append({"text": text, "paragraph": paragraph})
+            elif text in ids:
+                resolved.append({"id": ids[text], "paragraph": paragraph})
+        return {"opened": opened, "resolved": resolved}
+
+
+@pytest.fixture
+def model(monkeypatch: pytest.MonkeyPatch) -> _Index:
+    fake = _Index()
+    monkeypatch.setattr(settings_module, "build_model", lambda _provider, _name: FunctionModel(function=fake))
+    return fake
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _step(worker: Organizer) -> bool:
+    return asyncio.run(worker.step())
+
+
+def _drain(worker: Organizer, clock: _Clock | None = None, *, wait: float = 0.0, limit: int = 200) -> int:
+    """一直走，走到这一步什么都没做为止（`wait`：每一步之前先把钟拨过这么久，用来跨过退避）。回做了几步。"""
+    for done in range(limit):
+        if clock is not None:
+            clock.advance(wait)
+        if not _step(worker):
+            return done
+    raise AssertionError("后台那一个停不下来")
+
+
+def _ctx(package: Path, **extra: Any) -> Any:
+    deps = agent_module.AgentDeps(work=load_work(package), now_time_id=None, focus={}, package=str(package),
+                                  thread_id="threads-thread", round_id="threads-round", **extra)
+    return cast(Any, SimpleNamespace(deps=deps))
+
+
+def _threads(package: Path, up_to: int | None = None, recent: int | None = None) -> dict[str, Any]:
+    return agent_module.read_open_threads_tool(_ctx(package), up_to, recent)
+
+
+def _open_texts(result: dict[str, Any]) -> list[str]:
+    return [one["text"] for one in result["open"]]
+
+
+# ---------------------------------------------------------------- 账
+
+
+def test_threads_are_kept_in_book_order_opened_in_three_and_resolved_in_seven(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 10)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id)
+    _index(package, "c3", opened=[("玉佩是谁留下的", 2)])
+    _index(package, "c7", resolved=[("玉佩是谁留下的", 4)])
+    assert _drain(Organizer(package, clock=_Clock())) > 0
+
+    at_five = _threads(package, 5)
+    assert at_five["recorded_through"] == {"number": 9, "chapter_id": "c9", "title": "第9章"}
+    assert _open_texts(at_five) == ["玉佩是谁留下的"]
+    (opened,) = at_five["open"]
+    assert opened["opened"] == {"number": 3, "chapter_id": "c3", "title": "第3章", "paragraph_no": 2, "read_from": 1, "read_to": 2}
+    assert at_five["as_of"]["number"] == 5 and at_five["open_count"] == 1
+    assert _open_texts(_threads(package, 6)) == ["玉佩是谁留下的"]
+    at_eight = _threads(package, 8, recent=5)
+    assert at_eight["open"] == [] and at_eight["open_count"] == 0
+    (done,) = at_eight["recently_resolved"]
+    assert done["text"] == "玉佩是谁留下的" and done["resolved"]["number"] == 7 and done["resolved"]["paragraph_no"] == 4
+    # 一章一次：只有索引里埋下 / 回收了事的那两章问了模型，别的章直接记一行；输入里没有正文。
+    assert model.chapters() == [3, 7]
+    for prompt in model.ledger_prompts + model.segment_prompts:
+        assert "正文暗号" not in prompt
+    assert "[t1] 玉佩是谁留下的（第 3 章第 2 段埋下）" in model.ledger_prompts[1]
+
+
+def test_a_chapter_whose_index_is_not_ready_stops_the_ledger_right_before_it(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 7)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id, opened=[(f"{chapter_id}埋下的事", 1)])
+    # 第 4 章索引失败了（这一份正文连错三次，后台那一个不再试它）。
+    organizer_store.clear_digests(package)
+    for chapter_id in ("c1", "c2", "c3", "c5", "c6"):
+        _index(package, chapter_id, opened=[(f"{chapter_id}埋下的事", 1)])
+    for _ in range(organizer.MAX_ATTEMPTS):
+        organizer_store.save_failure(package, "c4", text_hash=text_hash(_text("c4")), code="bad_output", detail="x", at="t",
+                                     at_epoch=organizer_store.epoch(package))
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    result = _threads(package)
+    assert result["recorded_through"]["number"] == 3
+    assert _open_texts(result) == ["c1埋下的事", "c2埋下的事", "c3埋下的事"]
+    assert "停在第 4 章" in result["ledger_note"] and "索引还没做好" in result["ledger_note"]
+    # 要第 6 章的也只给到第 3 章，说清楚。
+    asked = _threads(package, 6)
+    assert asked["as_of"]["number"] == 3 and "账只记到第 3 章" in asked["as_of_note"]
+    assert model.chapters() == [1, 2, 3]
+    status = TestClient(create_app(package)).get("/organizer/status").json()["threads"]
+    assert status["progress"] == "账记到第 3 章"
+    assert status["stoppedAt"] == {"chapterNumber": 4, "chapterId": "c4", "title": "第4章", "reason": "index_not_ready"}
+    # 第 4 章索引好了：接着往后记。
+    _index(package, "c4", opened=[("c4埋下的事", 1)])
+    _drain(worker, clock)
+    assert _threads(package)["recorded_through"]["number"] == 6
+    assert model.chapters() == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_stale_index_also_stops_the_ledger_before_that_chapter(tmp_path: Path) -> None:
+    """正文改过、索引还没重做（过期）：同没做好，账停在它前一章（只看判定，不跑后台）。"""
+    package = _book(tmp_path, ["c1", "c2", "c3"])
+    for chapter_id in ("c1", "c3"):
+        _index(package, chapter_id)
+    _index(package, "c2", text=_text("c2") + "\n改之前多一段。")
+    book = organizer.read_book(package, migrate=False) or []
+    digests = organizer_store.read_digests(package)
+    # 第 1、2 章都记过（第 2 章记的是改之前那一份索引），第 2 章的正文后来改了。
+    rows = [organizer_store.LedgerRow(seq=0, chapter_id="c1", input_key=str(open_threads.input_key(book[0], digests["c1"])),
+                                      recorded_at=None, model=None),
+            organizer_store.LedgerRow(seq=1, chapter_id="c2", input_key="改之前那一份", recorded_at=None, model=None)]
+    ledger = open_threads.state(book, digests, rows, [])
+    assert (ledger.valid, ledger.reason, ledger.stopped_at.number if ledger.stopped_at else None) == (1, open_threads.INDEX_NOT_READY, 2)
+    assert ledger.through is not None and ledger.through.number == 1
+
+
+def test_changing_chapter_five_rerecords_from_five_on_and_leaves_one_to_four_alone(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 9)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id, opened=[(f"{chapter_id}埋下的事", 2)])
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    assert model.chapters() == list(range(1, 9))
+    before = {one["text"]: one["id"] for one in _threads(package)["open"]}
+
+    _index(package, "c5", opened=[("c5改过以后埋下的事", 3)])
+    model.ledger_prompts.clear()
+    # 要丢掉 4 行（第 5–8 章），超过 LEDGER_FREE_REDO：先等账上那几章连着 LEDGER_SETTLE_SECONDS 没再变。
+    assert _threads(package)["recorded_through"]["number"] == 4
+    assert not _step(worker) and model.ledger_prompts == []
+    clock.advance(open_threads.LEDGER_SETTLE_SECONDS - 1)
+    assert not _step(worker)
+    clock.advance(1)
+    _drain(worker, clock)
+    # 从第 5 章起重记：一共 4 次，前 4 章一次没问，它们的事 id 都没变。
+    assert model.chapters() == [5, 6, 7, 8]
+    after = {one["text"]: one["id"] for one in _threads(package)["open"]}
+    assert {text: after[text] for text in ("c1埋下的事", "c2埋下的事", "c3埋下的事", "c4埋下的事")} == {
+        text: before[text] for text in ("c1埋下的事", "c2埋下的事", "c3埋下的事", "c4埋下的事")}
+    assert "c5埋下的事" not in after and "c5改过以后埋下的事" in after
+    assert _threads(package)["recorded_through"]["number"] == 8
+
+
+def test_editing_the_last_chapters_rerecords_at_once_without_waiting(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 7)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id, opened=[(f"{chapter_id}埋下的事", 1)])
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    _index(package, "c6", opened=[("最后一章改过", 1)])
+    model.ledger_prompts.clear()
+    _drain(worker, clock)
+    assert model.chapters() == [6]
+
+
+def test_the_same_thread_said_twice_is_one_thread(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    package = _book(tmp_path, ["c1", "c2", "c3"])
+    _index(package, "c1", opened=[("那封信是谁写的", 2)])
+    _index(package, "c2", opened=[("信到底是谁写的", 1), ("玉佩丢了", 3)])
+    _index(package, "c3", opened=[("那封信是谁写的。", 4)])
+    # 第 2 章：模型说头一条和开着的「那封信是谁写的」是同一件；「玉佩丢了」这一章自己说了两遍。
+    model.script[2] = lambda ids: {"opened": [
+        {"text": "信到底是谁写的", "paragraph": 1, "same_as": ids["那封信是谁写的"]},
+        {"text": "玉佩丢了", "paragraph": 3},
+        {"text": " 玉佩丢了 ", "paragraph": 4},
+    ], "resolved": []}
+    _drain(Organizer(package, clock=_Clock()))
+    result = _threads(package)
+    assert _open_texts(result) == ["那封信是谁写的", "玉佩丢了"]
+    assert [one["opened"]["number"] for one in result["open"]] == [1, 2]
+    # 交给模型的枚举：开着的那几件的 id（`json_schema_extra`，只是提示）。
+    schema = json.dumps(model.schemas[-1], ensure_ascii=False)
+    assert '"enum": ["t1", "t2"]' in schema and '"enum": ["", "t1", "t2"]' in schema
+
+
+def test_unknown_ids_and_out_of_range_paragraphs_are_dropped(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    package = _book(tmp_path, ["c1", "c2"])
+    _index(package, "c1", opened=[("门房知道些什么", 1)])
+    _index(package, "c2", opened=[("新的事", 2)], resolved=[("门房知道些什么", 2)])
+    model.script[2] = lambda ids: {"resolved": [{"id": "t99", "paragraph": 2}, {"id": ids["门房知道些什么"], "paragraph": 99}],
+                                   "opened": [{"text": "越界的段号", "paragraph": 0}, {"text": "新的事", "paragraph": 2}]}
+    _drain(Organizer(package, clock=_Clock()))
+    assert _open_texts(_threads(package)) == ["门房知道些什么", "新的事"]
+
+
+def test_without_an_index_model_nothing_is_recorded_or_summarized(tmp_path: Path, model: _Index) -> None:
+    _settings(index_model=False)
+    package = _book(tmp_path, ["c1", "c2"])
+    _index(package, "c1", opened=[("那封信是谁写的", 2)])
+    _index(package, "c2")
+    assert not _step(Organizer(package, clock=_Clock()))
+    assert model.ledger_prompts == [] and model.segment_prompts == []
+    assert organizer_store.read_ledger(package) == ([], []) and organizer_store.read_segments(package) == {}
+    result = _threads(package)
+    assert result["recorded_through"] is None and result["open"] == [] and "还没指定索引模型" in result["index_note"]
+    assert "还没指定索引模型" in agent_module.read_book_map_tool(_ctx(package))["index_note"]
+
+
+def test_ledger_failures_back_off_stop_after_three_and_go_on_when_that_index_changes(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    package = _book(tmp_path, ["c1", "c2"])
+    _index(package, "c1", opened=[("那封信是谁写的", 2)])
+    _index(package, "c2", opened=[("玉佩丢了", 1)])
+    # 段摘要先做（一段），不出错；之后记账那两次照规矩出错。
+    model.errors = [None, *[ModelHTTPError(status_code=503, model_name="tidy", body="busy")] * 3]
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    assert _step(worker) and model.segment_prompts
+    assert _step(worker) and worker.retry_in() == int(organizer.BACKOFF_FIRST_SECONDS)
+    assert not _step(worker)  # 退避中
+    _drain(worker, clock, wait=organizer.BACKOFF_MAX_SECONDS + 1)
+    assert len(model.ledger_prompts) == organizer.MAX_ATTEMPTS
+    status = TestClient(create_app(package)).get("/organizer/status").json()["threads"]
+    assert status["stoppedAt"]["reason"] == "failed" and status["lastError"]["code"] == "provider_unavailable"
+    assert status["lastError"]["attempts"] == organizer.MAX_ATTEMPTS
+    # 那一章的索引变了：接着来，成了就把错清掉。
+    _index(package, "c1", opened=[("那封信是谁写的，改过", 2)])
+    _drain(worker, clock, wait=organizer.BACKOFF_MAX_SECONDS + 1)
+    status = TestClient(create_app(package)).get("/organizer/status").json()["threads"]
+    assert status["progress"] == "账记到第 2 章" and status["lastError"] is None
+
+
+def test_a_rejected_key_while_recording_stops_everything(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    package = _book(tmp_path, ["c1"])
+    _index(package, "c1", opened=[("那封信是谁写的", 2)])
+    model.errors = [None, ModelHTTPError(status_code=401, model_name="tidy", body="bad key")]
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock, wait=organizer.BACKOFF_MAX_SECONDS + 1)
+    assert worker.blocked is not None and worker.blocked["code"] == "provider_auth"
+    assert len(model.ledger_prompts) == 1
+
+
+def test_a_ledger_failure_logs_no_index_text(tmp_path: Path, model: _Index, caplog: pytest.LogCaptureFixture) -> None:
+    """出错那一行日志只到类型、状态码、出在哪；错误文字（可能引着交给模型的那一份）不进日志（`logging-guidelines.md`）。"""
+    _settings()
+    package = _book(tmp_path, ["c1"])
+    _index(package, "c1", opened=[("沈砚没拆的那封信", 2)], summary="沈砚站在廊下")
+    # 段摘要连错三次（不再试它），再轮到记账错一次。
+    model.errors.extend([RuntimeError("上游说：沈砚站在廊下")] * organizer.MAX_ATTEMPTS)
+    model.errors.append(RuntimeError("上游说：沈砚没拆的那封信"))
+    clock = _Clock()
+    with caplog.at_level(logging.DEBUG):
+        _drain(Organizer(package, clock=clock), clock, wait=organizer.BACKOFF_MAX_SECONDS + 1)
+    assert "map segment=-:0 failed" in caplog.text and "ledger chapter=c1 failed" in caplog.text
+    assert "error=RuntimeError" in caplog.text
+    for fragment in ("沈砚", "廊下", "那封信"):
+        assert fragment not in caplog.text
+
+
+# ---------------------------------------------------------------- 段和地图
+
+
+def _fake_book(volume_of: Sequence[str | None], empty: Sequence[int] = ()) -> tuple[list[Any], dict[str, tuple[str | None, str | None]]]:
+    """不建书，只拼 `segments` 要的：第 n 章（1 起）在 `volume_of[n-1]` 那一卷（`None` 是没分卷）；`empty` 里的章号是空章。"""
+    book = [chapter_text(f"c{number}", f"第{number}章", "" if number in empty else f"第{number}章的正文。")
+            for number in range(1, len(volume_of) + 1)]
+    return book, {f"c{number}": (volume, f"卷{volume}" if volume else None) for number, volume in enumerate(volume_of, start=1)}
+
+
+def _spans(found: Sequence[book_map.Segment]) -> list[tuple[str | None, int, int, int]]:
+    return [(segment.volume_id, segment.first, segment.last, len(segment.chapters)) for segment in found]
+
+
+def test_segments_follow_volumes_or_ten_chapters_and_a_35_chapter_volume_is_cut_10_10_10_5() -> None:
+    # 有卷：两卷各一段（12 章、30 章都不超过上限）。
+    book, volumes = _fake_book(["v1"] * 12 + ["v2"] * 30)
+    assert _spans(book_map.segments(book, volumes)) == [("v1", 1, 12, 12), ("v2", 13, 42, 30)]
+    assert [segment.id for segment in book_map.segments(book, volumes)] == ["v1:all", "v2:all"]
+    # 没分卷：从头每 10 章一段，最后一段是剩下的。
+    book, volumes = _fake_book([None] * 25)
+    assert _spans(book_map.segments(book, volumes)) == [(None, 1, 10, 10), (None, 11, 20, 10), (None, 21, 25, 5)]
+    # 一卷 35 章：10、10、10、5；它后面那一卷照旧整卷一段。
+    book, volumes = _fake_book(["v1"] * 35 + ["v2"] * 3)
+    found = book_map.segments(book, volumes)
+    assert _spans(found) == [("v1", 1, 10, 10), ("v1", 11, 20, 10), ("v1", 21, 30, 10), ("v1", 31, 35, 5), ("v2", 36, 38, 3)]
+    assert [segment.label for segment in found][-2:] == ["第 31–35 章 · 卷v1", "第 36–38 章 · 卷v2"]
+    # 只数有正文的章，章号照书序（空章也算号）：第 3 章是空章，第一段到第 11 章。
+    book, volumes = _fake_book([None] * 12, empty=[3])
+    assert _spans(book_map.segments(book, volumes)) == [(None, 1, 11, 10), (None, 12, 12, 1)]
+
+
+def test_one_changed_chapter_summary_only_makes_its_own_segment_stale(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 26)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id)
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    assert len(model.segment_prompts) == 3
+    assert "第 11 章「第11章」：c11的章摘要" in model.segment_prompts[1]
+    client = TestClient(create_app(package))
+    assert [one["state"] for one in client.get("/organizer/map").json()["segments"]] == ["done", "done", "done"]
+
+    _index(package, "c14", summary="c14改过的章摘要")
+    shown = client.get("/organizer/map").json()["segments"]
+    assert [one["state"] for one in shown] == ["done", "stale", "done"]
+    assert shown[1]["summary"] == "第 11–20 章 · 没分卷的摘要"  # 过期的照旧给上一版
+    model.segment_prompts.clear()
+    _drain(worker, clock)
+    assert len(model.segment_prompts) == 1 and "c14改过的章摘要" in model.segment_prompts[0]
+    assert [one["state"] for one in client.get("/organizer/map").json()["segments"]] == ["done", "done", "done"]
+
+
+def _rows(found: Sequence[book_map.Segment], digests: dict[str, Any], summary: Callable[[int], str]) -> dict[str, SegmentRow]:
+    return {segment.id: SegmentRow(segment_id=segment.id, input_key=book_map.input_key(segment, digests), summary=summary(segment.number),
+                                   model="a:tidy", built_at="t", error=None, error_detail=None, error_key=None, error_at=None, attempts=0)
+            for segment in found}
+
+
+def _digests_for(book: Sequence[Any]) -> dict[str, Any]:
+    return {chapter.id: organizer_store.Digest(chapter_id=chapter.id, text_hash=chapter.hash, paragraph_count=1, summary="摘要")
+            for chapter in book}
+
+
+def test_the_map_never_exceeds_its_limit_long_segments_give_way_first() -> None:
+    book, volumes = _fake_book([None] * 600)
+    found = book_map.segments(book, volumes)
+    digests = _digests_for(book)
+    # 60 段，第 1 段很短，别的都 300 字：整份超过 6000，长的截到同一个长度，短的一个字不少。
+    made = book_map.book_map(found, _rows(found, digests, lambda number: "短" if number == 1 else "长" * 300), digests)
+    assert made["total_chars"] <= book_map.MAP_MAX_CHARS and made["total_chars"] == len(made["text"])
+    assert made["entries"][0]["summary"] == "短" and made["entries"][0]["cut"] is False
+    cut = [entry["summary"] for entry in made["entries"][1:]]
+    assert all(entry["cut"] for entry in made["entries"][1:]) and len({len(one) for one in cut}) == 1
+    assert cut[0].endswith("…") and len(cut[0]) == made["cap"]
+    # 截长取放得下的最大那个：再长一个字就超了。
+    assert made["total_chars"] + len(cut) > book_map.MAP_MAX_CHARS
+    # 不超就不截。
+    small = book_map.book_map(found[:5], _rows(found[:5], digests, lambda _number: "长" * 150), digests)
+    assert small["cap"] is None and not any(entry["cut"] for entry in small["entries"])
+    # 几千章：连标签都放不下，从后往前整段省掉，说一句。
+    book, volumes = _fake_book([None] * 6000)
+    found = book_map.segments(book, volumes)
+    digests = _digests_for(book)
+    huge = book_map.book_map(found, _rows(found, digests, lambda _number: "长" * 150), digests)
+    assert huge["total_chars"] <= book_map.MAP_MAX_CHARS and huge["omitted"] > 0
+    assert huge["text"].endswith(f"（后面还有 {huge['omitted']} 段，地图放不下）")
+
+
+def test_tool_paragraph_and_chapter_numbers_read_back_through_read_chapter(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    package = _book(tmp_path, ["c1", "c2", "c3", "c4"], empty=["c2"])
+    _index(package, "c1", opened=[("c1 第 4 段埋下的事", 4)])
+    _index(package, "c3", resolved=[("c1 第 4 段埋下的事", 3)])
+    _index(package, "c4")
+    _drain(Organizer(package, clock=_Clock()))
+    ctx = _ctx(package)
+    result = agent_module.read_open_threads_tool(ctx, None, 3)
+    (done,) = result["recently_resolved"]
+    for place, expected in ((done["opened"], "c1 第 4 段"), (done["resolved"], "c3 第 3 段")):
+        read = asyncio.run(agent_module.read_chapter_tool(ctx, place["chapter_id"], paragraph_start=place["read_from"],
+                                                          paragraph_end=place["read_to"]))
+        (paragraph,) = read["paragraphs"]
+        assert paragraph.startswith(expected)
+    # 地图的章号就是 read_chapter_index 的章号（空章也算号）。
+    (segment,) = agent_module.read_book_map_tool(ctx)["segments"]
+    assert (segment["from_chapter"], segment["to_chapter"], segment["chapter_count"]) == (1, 4, 3)
+    index = agent_module.read_chapter_index_tool(ctx, segment["from_chapter"], segment["to_chapter"])
+    assert [(one["number"], one["chapter_id"]) for one in index["chapters"]] == [(1, "c1"), (2, "c2"), (3, "c3"), (4, "c4")]
+
+
+def test_both_tools_are_read_tools_given_under_the_global_lock(tmp_path: Path) -> None:
+    _settings(index_model=False)
+    package = _book(tmp_path, ["c1"])
+    tools = agent_module._get_agent()._function_toolset.tools
+    for name in ("read_book_map", "read_open_threads"):
+        assert (tools[name].metadata or {}).get(agent_module.GLOBAL_LOCK_OK_KEY) is True
+        assert name in agent_module.READ_BUDGET_TOOLS
+    ctx = _ctx(package, global_lock=True)
+    assert "segments" in agent_module.read_book_map_tool(ctx)
+    assert "open" in agent_module.read_open_threads_tool(ctx, None, None)
+    assert ctx.deps.read_chars > 0 and [one["name"] for one in ctx.deps.tool_calls] == ["read_book_map", "read_open_threads"]
+    assert agent_module.read_open_threads_tool(ctx, 0, None)["error"] == "invalid_target"
+    for name in ("read_book_map", "read_open_threads"):
+        description = tools[name].description or ""
+        assert "派生" in description and "read_chapter" in description
+    assert "期待卡" in (tools["read_open_threads"].description or "")
+
+
+# ---------------------------------------------------------------- 接口
+
+
+def test_threads_and_map_routes_shapes(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    package = _book(tmp_path, ["c1", "c2", "c3", "c4"], volumes={"v1": ["c1", "c2"]})
+    _index(package, "c1", opened=[("那封信是谁写的", 2), ("玉佩丢了", 3)])
+    _index(package, "c2", resolved=[("玉佩丢了", 1)])
+    _index(package, "c3", opened=[("门房知道些什么", 4)])
+    _index(package, "c4")
+    _drain(Organizer(package, clock=_Clock()))
+    client = TestClient(create_app(package))
+
+    page = client.get("/organizer/threads").json()
+    assert page == {
+        "recordedThrough": {"chapterNumber": 4, "chapterId": "c4", "title": "第4章"},
+        "stoppedAt": None,
+        "progress": "账记到第 4 章",
+        "asOf": {"chapterNumber": 4, "chapterId": "c4", "title": "第4章"},
+        "status": "open", "openCount": 2, "resolvedCount": 1, "total": 2, "offset": 0, "limit": 50,
+        "threads": [
+            {"id": "t1", "text": "那封信是谁写的", "state": "open",
+             "opened": {"chapterNumber": 1, "chapterId": "c1", "title": "第1章", "paragraphNo": 2}, "resolved": None},
+            {"id": "t3", "text": "门房知道些什么", "state": "open",
+             "opened": {"chapterNumber": 3, "chapterId": "c3", "title": "第3章", "paragraphNo": 4}, "resolved": None},
+        ],
+    }
+    everything = client.get("/organizer/threads", params={"status": "all"}).json()
+    assert [(one["id"], one["state"]) for one in everything["threads"]] == [("t1", "open"), ("t2", "resolved"), ("t3", "open")]
+    assert everything["threads"][1]["resolved"] == {"chapterNumber": 2, "chapterId": "c2", "title": "第2章", "paragraphNo": 1}
+    resolved = client.get("/organizer/threads", params={"status": "resolved"}).json()
+    assert [one["id"] for one in resolved["threads"]] == ["t2"]
+    # before：到第几章为止（含）。到第 1 章为止，玉佩还开着、门房的事还没埋。
+    early = client.get("/organizer/threads", params={"before": 1}).json()
+    assert [one["id"] for one in early["threads"]] == ["t1", "t2"] and early["asOf"]["chapterNumber"] == 1
+    paged = client.get("/organizer/threads", params={"status": "all", "offset": 1, "limit": 1}).json()
+    assert [one["id"] for one in paged["threads"]] == ["t2"] and paged["total"] == 3
+    for bad in ({"status": "closed"}, {"before": 0}, {"limit": 0}, {"offset": -1}):
+        assert client.get("/organizer/threads", params=bad).status_code == 422
+
+    shown = client.get("/organizer/map").json()
+    segments = shown.pop("segments")
+    assert shown == {"done": 2, "stale": 0, "pending": 0, "total": 2, "omitted": 0,
+                     "totalChars": len("第 1–2 章 · 卷v1：第 1–2 章 · 卷v1的摘要\n第 3–4 章 · 没分卷：第 3–4 章 · 没分卷的摘要"),
+                     "maxChars": book_map.MAP_MAX_CHARS, "progress": "地图做了 2 / 2 段"}
+    built_at = segments[0].pop("builtAt")
+    assert built_at and segments[1].pop("builtAt")
+    assert segments == [
+        {"id": "v1:all", "number": 1, "volumeId": "v1", "volumeTitle": "卷v1", "fromChapter": 1, "toChapter": 2, "chapterCount": 2,
+         "state": "done", "summary": "第 1–2 章 · 卷v1的摘要", "cut": False, "error": None},
+        {"id": "-:0", "number": 2, "volumeId": None, "volumeTitle": None, "fromChapter": 3, "toChapter": 4, "chapterCount": 2,
+         "state": "done", "summary": "第 3–4 章 · 没分卷的摘要", "cut": False, "error": None},
+    ]
+    status = client.get("/organizer/status").json()
+    assert status["threads"] == {"through": {"chapterNumber": 4, "chapterId": "c4", "title": "第4章"}, "stoppedAt": None,
+                                 "open": 2, "resolved": 1, "progress": "账记到第 4 章", "lastError": None}
+    assert status["map"] == {"done": 2, "stale": 0, "pending": 0, "total": 2, "progress": "地图做了 2 / 2 段"}

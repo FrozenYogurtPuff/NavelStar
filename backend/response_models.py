@@ -625,6 +625,45 @@ class OrganizerLastError(ResponseModel):
     at: str | None
 
 
+class LedgerChapter(ResponseModel):
+    """未回收事项账（第 2b 步，`open_threads.py`）说到的一章：书序第几章（1 起，空章也算号）。"""
+    chapter_number: int
+    chapter_id: str
+    title: str
+
+
+class LedgerStoppedAt(LedgerChapter):
+    """账停在这一章：`index_not_ready` 这一章的索引还没做好或过期 / `not_recorded` 还没记到 / `changed` 这一章的索引变了、等重记 /
+    `failed` 记这一章连错满三次。"""
+    reason: Literal["index_not_ready", "not_recorded", "changed", "failed"]
+
+
+class LedgerError(ResponseModel):
+    code: str
+    detail: str
+    at: str | None
+    attempts: int
+
+
+class OrganizerThreadsStatus(ResponseModel):
+    # 「账记到第 N 章」（还一章没记是「账还没开始记」）。界面原样摆。
+    through: LedgerChapter | None
+    stopped_at: LedgerStoppedAt | None
+    open: int
+    resolved: int
+    progress: str
+    last_error: LedgerError | None
+
+
+class OrganizerMapStatus(ResponseModel):
+    # 段数按状态：已做 / 过期 / 还没做；「地图做了 d / t 段」界面原样摆。
+    done: int
+    stale: int
+    pending: int
+    total: int
+    progress: str
+
+
 class OrganizerStatus(ResponseModel):
     model_configured: bool
     model_status: ModelStatus
@@ -644,6 +683,8 @@ class OrganizerStatus(ResponseModel):
     current: OrganizerCurrent | None
     pending_chars: int
     last_error: OrganizerLastError | None
+    threads: OrganizerThreadsStatus
+    map: OrganizerMapStatus
 
 
 class OrganizerKeyEvent(ResponseModel):
@@ -722,6 +763,69 @@ class IndexedNameDetail(IndexedName):
     offset: int
     limit: int
     occurrences: list[IndexedNameOccurrence]
+
+
+class LedgerPlace(LedgerChapter):
+    paragraph_no: int
+
+
+class LedgerThread(ResponseModel):
+    id: str
+    text: str
+    state: Literal["open", "resolved"]
+    opened: LedgerPlace
+    resolved: LedgerPlace | None
+
+
+class LedgerThreadList(ResponseModel):
+    """`GET /organizer/threads`：账到第 `asOf` 章为止（含；不超过账记到的那一章）的一页事，按埋下的先后。"""
+    recorded_through: LedgerChapter | None
+    stopped_at: LedgerStoppedAt | None
+    progress: str
+    as_of: LedgerChapter | None
+    status: Literal["open", "resolved", "all"]
+    open_count: int
+    resolved_count: int
+    total: int
+    offset: int
+    limit: int
+    threads: list[LedgerThread]
+
+
+class MapSegmentError(ResponseModel):
+    code: str
+    detail: str
+    at: str | None
+    attempts: int
+
+
+class MapSegment(ResponseModel):
+    """全书地图的一段（第 2b 步，`book_map.py`）：一卷，或者十章一段。`summary` 截过的标 `cut`；还没做的是 `null`。"""
+    id: str
+    number: int
+    volume_id: str | None
+    volume_title: str | None
+    from_chapter: int
+    to_chapter: int
+    chapter_count: int
+    state: Literal["done", "stale", "pending"]
+    summary: str | None
+    cut: bool
+    built_at: str | None
+    error: MapSegmentError | None
+
+
+class BookMap(ResponseModel):
+    """`GET /organizer/map`：各段按书序；整份（每段一行「第 a–b 章 · 卷名：摘要」）不超过 `maxChars` 字，`omitted` 是放不下省掉的段数。"""
+    segments: list[MapSegment]
+    done: int
+    stale: int
+    pending: int
+    total: int
+    omitted: int
+    total_chars: int
+    max_chars: int
+    progress: str
 
 
 class OrganizerChapters(ResponseModel):
