@@ -2640,3 +2640,16 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - CONTROL 打 O1（重试不封顶）红 4、O2（重建不清）红 1。
   - 书的 schema 不变（diff 里两处 `CURRENT_SCHEMA_VERSION` 是 import 和比较，核过），不用备份。合前等到 03:09–03:11 两分钟没有写入。
   - 合后 8000 `GET /organizer/status` 回「还没指定索引模型」，不会花额度。
+- 10-26 · **第 1b 步：AI 用上索引层，合入**。be-step1b-use-index 三笔 b939463 / c19eedd / 176f0ca（从 3f8a963 起），CONTROL 摘到 main ebd641e 上 = `66bed24`，快进。
+  - 前情提要、`read_chapter` 附的摘要改读章索引，过期的标出来；不再当轮现生成，不再写 `chapter_summary`。
+  - 没指定索引模型时退回旧表；指定了就不退回（be 定、CONTROL 认：旧表每本十来条、多半过期，混着说不清新旧）。
+  - 新工具 `read_chapter_index`：按章号范围（≤30 章），给摘要、关键事件（1 起段号 + read_from/read_to）、名字、埋下 / 回收、状态；进读预算、`GLOBAL_LOCK_OK`。
+  - 技能（审稿、续写读前文先看章索引）、工具规矩各一处。
+  - 总说明「常见的几种做法」加一条（CONTROL 10-26 定）。为守 1500 字，「调整大纲」那一句原样挪到后面那段系统提示；CONTROL 核过它还在（agent.py 约 455）。
+  - 门槛：
+    - be 在 176f0ca PASS（ruff / mypy 188 / pytest 3768 / vitest 6730 / e2e 513）；
+    - 演练 66bed24 和 176f0ca 只差两份文档，照作者 10-25 的做法不重跑，CONTROL 核了 be 的原始输出、工作树干净。
+  - 刀：
+    - be KR1–KR4、KP1 都红；
+    - CONTROL 打 N1（30 章上限拿掉）红 1、N2（不进读预算）红 3。
+  - 合前等到 04:21–04:23 两分钟没有写入。
