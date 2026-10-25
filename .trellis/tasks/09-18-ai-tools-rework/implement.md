@@ -2581,3 +2581,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - fe 三刀、be 一刀都红；
     - **CONTROL 打 B1（画着影子时 × 照删）、B2（只认对应正文起点）全绿，没守住**；核过 `beatFrozenRefusal` 只管拆 / 合冻结，不是冗余闸门。产品行为是对的，派 fe 补测试（`order-fe-beat-delete-tests.md`，连同 reportRefusal 一条）。
   - 合前等到 22:51–22:53 两分钟没有写入才快进。合后 5174 / 8000 都回 200。
+- 10-25 · **发包 local-32**（`0b67ed7`，本机打包）：https://github.com/FrozenYogurtPuff/NavelStar/releases/tag/local-32
+  - 作者 10-25：「调研是下一个包的任务，现在修改好了的几个如果没问题，就先发包」。带 local-31 之后的两样：章树节拍删除按钮、「全局锁定」改名「只读锁定」。
+  - 三个包 verify 都 OK，macos-arm64 冒烟全过；main 快进推到 origin（4d20358..0b67ed7）。这一版没有 schema 变化。
+  - fe 补的三条测试 472adf1（只有测试）不在包里，等核完另合。
+- 10-25 · 调研报告 `docs/调研-分层索引替换上下文检索-20261025.md`（作者给的 ChatGPT 调研 + MemoryBooks 源码核对 + 本仓库勘察 + 真书规模统计）。结论：可做，补一层不替换；先修「搜索 / 向量按空行切段，作者的书单换行 → 整章成一块」。等作者看。
