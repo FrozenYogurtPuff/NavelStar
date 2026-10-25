@@ -2617,3 +2617,26 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - CONTROL 打 K1（窗口不截）pytest 红 1、K2（两种都成立时切法排前）红 2。
   - 没有 schema 变化。合前等到 01:49–01:51 两分钟没有写入才快进。
   - **每本书的语义索引要在设置里重建一次**才能按意思找，下次发包的说明里要写。
+- 10-26 · **第 1a 步：索引器本体，合入**。be-organizer-2 六笔（从 297d35e 起 cherry-pick -x 自 be-organizer：e303ee1 / 1b151c2 / 06fa737 / 9aadaba / 14f330b，加 schema.ts 重新生成 3f8a963），最后一笔就是 `3f8a963`，快进。
+  - 作者 10-26：「添加一个整理模型，在设置里需要指定」→ 发单后改名「整理模型改名叫索引模型」「整理层改名叫索引层」。
+  - 索引模型设置：全局，走对话模型那套连接档案；**没指定就不索引**，不拿对话模型顶。作者看得到的字照新名字，代码名 / `organizer.sqlite3` / `/organizer/*` 不改。
+  - 派生库 `derived/organizer.sqlite3`：`chapter_digest` 存摘要、关键事件段号（1 起）、名字（人物 / 地点 / 物品 / 其他）、埋下 / 回收、哈希、次数和错误；不进作品库、不升 schema。
+  - 后台逐章：
+    - 按正文 sha256 判过期，防抖 3 分钟；先做最近改过的那一章前 10 后 2，再按书序；
+    - 出错：同一份正文 3 次停、401 / 403 / 404 当场停、连着 2 章错满停，退避 30–600 秒；
+    - 空章算 `empty`。
+  - 接口：`GET /organizer/status`、`GET /organizer/chapters`、`POST /organizer/pause|resume|rebuild`、`PUT /settings/organizer`。
+  - 还原历史不删 `organizer.sqlite3`。
+  - **作品包导出带上 `organizer.sqlite3`**：CONTROL 10-26 替作者定，理由是小、重做要花额度、导入后照样按哈希认过期；向量索引照旧不带。
+  - 合并带出来的：test_contract 写接口表 `/search/index` 那一行，main（第 0 步）加了 mismatchKind、be 加了 organizer 五行 + `/settings/model` 三格，两样都留。be 挪到 297d35e 上解掉，schema.ts 按新 sha 在游离树生成。
+  - 量：
+    - 一次调用输入约「一章正文 + 2300 字固定 + 段号」，独断万古约 377 次 / 397 万字输入，魔女小姐 300 次 / 262 万字；
+    - 轮询：书没变 0.05 ms，变了 41 ms（线程里）。
+  - 门槛：
+    - be 在 9aadaba PASS，挪底子后在 3f8a963 单跑全量 pytest 3754、typecheck、api:check；
+    - CONTROL `3f8a963` GATE=PASS，pytest 3754 / verify 6725 / e2e 513。
+  - 刀：
+    - be K1–K4、K1b、KX1–KX4 都红；
+    - CONTROL 打 O1（重试不封顶）红 4、O2（重建不清）红 1。
+  - 书的 schema 不变（diff 里两处 `CURRENT_SCHEMA_VERSION` 是 import 和比较，核过），不用备份。合前等到 03:09–03:11 两分钟没有写入。
+  - 合后 8000 `GET /organizer/status` 回「还没指定索引模型」，不会花额度。
