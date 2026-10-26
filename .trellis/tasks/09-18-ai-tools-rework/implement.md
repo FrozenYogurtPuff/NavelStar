@@ -2936,3 +2936,16 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - CONTROL 工具：`local-release.zsh` 拼包传正式私钥（冒烟不给私钥）；`verify-release.py` 认新布局、用正式公钥 `inspect_zip` 整包核（测试签名的包拦下，已核）；正式私钥的格式 build.py 认得。
   - 合前 04:14 后端 300 行没有写入；没改书的结构，不停 8000；合后 /work、/update/status 都 200。
   - **作者手里的包都是老布局，第一个带这功能的版本要手动换一次**；那一版 CHANGELOG 写明。
+- 10-27 · **三个模式的后端合入**：be-ai-modes 三笔（9160c09 / 478ca40 / 56a2326，be 挪到 main 40b0517 上），快进 = `56a2326`。
+  - 来由：作者 10-26 定三个模式：只读锁定 / 允许修改 >（正文需复核、连贯修改；收起时写「允许修改·复核」「允许修改·连贯」）/ 全自动模式。调研报告 `docs/调研-正文模型与交接-20261026.md` 第十一节。
+  - 做了什么：
+    - 档位存在书里（collab 新表 `ai_mode`、`mode_change`、`round_mode`，`handoff` 加 `approved_by`）。升上来照 `global_lock` 读；换档同步写 `global_lock`，旧版本程序认得；旧版本后来开关过锁就照它（be 加的）；
+    - `GET` / `PUT /ai-mode`；各档放行：只读同原来的只读锁定；复核同两段式；连贯、全自动起草了同一轮接着写，一轮最多一段；
+    - 中途换档不让等批准的交接单自己开写；每一轮记档（一轮、meta 带 `mode`），对话顶层带 `modeChanges`；
+    - 替身简报去掉「只读锁定中」那一句（「自动 + 只读」组合没了）；`/global-lock` 留着当兼容，等 fe 换成下拉在它那一单拿掉。
+    - 另带 FC2 那条测试（9160c09）。
+  - 门槛：be @ 5c78e4c PASS；挪到 40b0517 以后 @ 56a2326 PASS——ruff / mypy 210 / pytest 4028 / verify 280 份 6932 / e2e 524。快进，树就是门槛那一份。
+  - 刀：
+    - be 18 把都红；
+    - CONTROL 打 M1（存 auto，两道一起拿）红 1；M2（连贯时正文模型用不了悄悄换成对话模型）第一次没红——测试缺口，be 补 56a2326（连贯 / 全自动 × 停用 / 删了四条），重打红 4（`knife/mut-md.py`）。
+  - 加表：合前 04:44 停 8000，四本书备份 `NavelStar-backups/*-20261027-044444-before-ai-modes-tables`（integrity 都 ok）；合后 8000 重起，/work 200，/ai-mode 读出 review（照 global_lock 换算）。
