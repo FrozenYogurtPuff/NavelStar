@@ -1,0 +1,53 @@
+import { useEffect, useState } from "react";
+import { fetchUpdateStatus, markUpdateSeen, updateNoticeText, type UpdateResult } from "./api/update";
+import { LAYER } from "./layers";
+
+/**
+ * 升级之后页面上提示一次（本地更新包自动升级，作者 10-27；单子 order-fe-auto-update 第 3 条）：
+ *
+ * - 「已经升级到 X（原来是 Y）」；
+ * - 「这次升级没成功，已经回到 Y：原因……」；
+ * - 「update 文件夹里的包没用上：原因……」。
+ *
+ * 页面打开时读一次最近的结果（`GET /update/status`），作者还没看过才出来；点「知道了」就记成看过（`POST /update/seen`），下次打开不再出。
+ * **不抢眼**：左下角一张小卡，宽 200（左栏最窄 224，卡落在左栏里），不挡正文、不挡底下的协作栏和右边的侧栏；不弹框、不抢焦点。
+ * ~~宽到 380~~：截图里右半截压在底下协作栏的输入框、「自动模式」上。层级是 `LAYER.dock`（常驻浮层那一档）：浮窗、弹出、框都压在它上面。
+ * 没成功的那两种字色深一点，看得出不是好消息。
+ * 读不到、认不出就什么都不画（这一条提示可有可无，不挡作者打开书）。
+ */
+export function UpdateNotice() {
+  const [result, setResult] = useState<UpdateResult | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void fetchUpdateStatus().then((found) => {
+      if (alive && found !== null && !found.seen) setResult(found);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (result === null) return null;
+  const good = result.kind === "upgraded";
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-update-notice={result.kind}
+      className={`pointer-events-auto fixed bottom-4 left-4 ${LAYER.dock} w-[200px] rounded-xl border border-[#e1d8ce] bg-[#fffdf9] px-3 pb-2 pt-2.5 text-[12.5px] leading-[1.6] shadow-[0_2px_10px_rgba(60,40,20,0.08)]`}
+    >
+      <p className={`break-words ${good ? "text-[#3f3934]" : "text-[#8a4b3c]"}`}>{updateNoticeText(result)}</p>
+      <div className="mt-1 flex justify-end">
+        <button
+          type="button"
+          onClick={() => {
+            setResult(null);
+            void markUpdateSeen();
+          }}
+          className="rounded-md px-1.5 text-[12px] leading-5 text-[#8d8277] transition hover:bg-[#f2ece3] hover:text-[#5c554e]"
+        >
+          知道了
+        </button>
+      </div>
+    </div>
+  );
+}
