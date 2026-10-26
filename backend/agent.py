@@ -216,10 +216,10 @@ GLOBAL_LOCK_LINE = "只读锁定中：这本书只读，只给意见，不要提
 async def _global_lock_tools(ctx: Any, tool_defs: list[Any]) -> list[Any]:
     """每一步交给模型的工具清单：全局锁定开着（`AgentDeps.global_lock`）时只留登记时带 `GLOBAL_LOCK_OK` 的；关着原样不动。
 
-    `write_prose`（只在作者批准交接单的那一轮挂上，`_approval_toolset`）只留在那一轮的第一步——那一步是本地替对话模型发的（`_approved_handoff_model`），
-    不打服务商；那一次跑过以后（`_Approval.used`）就拿掉，之后发给服务商的每一次请求里都没有它。"""
+    `write_prose` 只在作者批准交接单的那一轮挂上（`_approval_toolset`；平常的一轮压根没挂，这里不另管），而且只留在那一轮的第一步——那一步是本地
+    替对话模型发的（`_approved_handoff_model`），不打服务商；那一次跑过以后（`_Approval.used`）就拿掉，之后发给服务商的每一次请求里都没有它。"""
     approval = getattr(ctx.deps, "approval", None)
-    if approval is None or approval.used:
+    if approval is not None and approval.used:
         tool_defs = [one for one in tool_defs if one.name != "write_prose"]
     if not getattr(ctx.deps, "global_lock", False):
         return tool_defs
