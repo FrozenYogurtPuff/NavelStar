@@ -574,6 +574,8 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     # ~~write_embedding~~：第 2f 步删了（作者 10-26 定删掉嵌入模型）。
     # 索引模型（作者 10-26，单子 order-be-step1a-organizer）。
     "write_organizer": lambda book: settings.write_organizer("base", "m1", "low"),
+    # 正文模型（作者 10-26，单子 order-be-writer-model）。
+    "write_writer": lambda book: settings.write_writer("base", "m1", "high"),
     "adopt_imported_settings": lambda book: settings.adopt_imported_settings({"version": 3, "profiles": []}, 4, {"book.navelstar"}),
 }
 

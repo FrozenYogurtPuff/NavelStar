@@ -395,7 +395,9 @@ def test_write_responses_describe_contract_shapes(
         }),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus",
                                                                # 索引模型（作者 10-26，单子 order-be-step1a-organizer）。
-                                                               "organizerModel", "organizerReasoningEffort", "organizerModelStatus"}),
+                                                               "organizerModel", "organizerReasoningEffort", "organizerModelStatus",
+                                                               # 正文模型（作者 10-26，单子 order-be-writer-model）。
+                                                               "writerModel", "writerReasoningEffort", "writerModelStatus"}),
         ("get", "/settings/collaboration"): (
             "CollaborationSettingsResponse",
             # ~~"liveModeEnabled"~~：2026-10-15 起 live mode 永远开着，不回了。
@@ -409,6 +411,7 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/organizer"): ("SettingsSavedResponse", {"saved"}),
+        ("put", "/settings/writer"): ("SettingsSavedResponse", {"saved"}),
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),

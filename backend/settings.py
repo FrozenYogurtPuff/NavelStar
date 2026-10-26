@@ -600,6 +600,7 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
     flat_models = [{"qualified": f"{p.get('id')}:{model}", "profileId": str(p.get('id')), "providerName": str(p.get('name', '')), "model": str(model)} for p in profiles if p.get('enabled', True) for model in p.get('enabledModels', [])]
     return {
         **_organizer_view(_organizer_setting(user), profiles),
+        **_writer_view(dict(user[WRITER_KEY]) if isinstance(user.get(WRITER_KEY), dict) else {}, profiles),
         "models": flat_models,
         "model": model,
         "profileName": selected_profile.get("name") if selected_profile is not None else agent.get("profileName"),
@@ -1569,15 +1570,16 @@ def _organizer_view(setting: dict[str, Any], profiles: list[dict[str, Any]]) -> 
             "organizerModelStatus": status}
 
 
-def _organizer_found(value: str, profiles: list[dict[str, Any]]) -> tuple[dict[str, Any], str]:
+def _organizer_found(value: str, profiles: list[dict[str, Any]], subject: str = "索引模型") -> tuple[dict[str, Any], str]:
+    """限定名认到哪一档的哪个模型；用不了抛 `ModelUnavailableError`。`subject` 是那句话的主语（正文模型那一格也用它，`_writer_view`）。"""
     found = _find_model(value, profiles)
     if found is None:
-        raise ModelUnavailableError("索引模型所在的档案已删除")
+        raise ModelUnavailableError(f"{subject}所在的档案已删除")
     provider, model_name = found
     if not provider.get("enabled", True):
-        raise ModelUnavailableError(f"索引模型“{model_name}”所在的档案“{provider.get('name', '')}”已停用")
+        raise ModelUnavailableError(f"{subject}“{model_name}”所在的档案“{provider.get('name', '')}”已停用")
     if model_name not in provider.get("enabledModels", []):
-        raise ModelUnavailableError(f"索引模型“{model_name}”在档案“{provider.get('name', '')}”中未启用")
+        raise ModelUnavailableError(f"{subject}“{model_name}”在档案“{provider.get('name', '')}”中未启用")
     return provider, model_name
 
 
@@ -1596,18 +1598,14 @@ def organizer_selection() -> tuple[dict[str, Any], str, str | None] | None:
     return provider, model_name, _organizer_effort(setting)
 
 
-@_one_writer_at_a_time
-def write_organizer(profile_id: str | None = None, model: str | None = None,
-                    reasoning_effort: str | None = None) -> dict[str, Any]:
-    """存索引模型（`PUT /settings/organizer`）。`model` 是空的 = 不指定，整格拿掉（不整理）。认法同 `write_agent`：限定名或档案 id + 裸名，
-    只给裸名就按启用池认唯一的那一档；档案不在抛 `ModelUnavailableError`（422）。"""
-    user = user_settings()
-    profiles = _profile_list(user)
+def _with_model_slot(user: dict[str, Any], profiles: list[dict[str, Any]], key: str, profile_id: str | None,
+                     model: str | None, reasoning_effort: str | None) -> dict[str, Any]:
+    """全局设置里 `key` 那一格（索引模型、正文模型，形状同 `agent`）换成这一次给的，交回整份要写的设置。`model` 是空的 = 不指定，整格拿掉。
+    认法同 `write_agent`：限定名或档案 id + 裸名，只给裸名就按启用池认唯一的那一档；档案不在抛 `ModelUnavailableError`（422）。"""
     existing = dict(user)
     if not model:
-        existing.pop(ORGANIZER_KEY, None)
-        _write(user_settings_path(), _canonical_settings(existing, profiles))
-        return {"saved": True}
+        existing.pop(key, None)
+        return existing
     if profile_id is None:
         found = _find_model(model, profiles)
         if found is not None:
@@ -1615,12 +1613,70 @@ def write_organizer(profile_id: str | None = None, model: str | None = None,
     profile = next((p for p in profiles if str(p.get("id")) == str(profile_id)), None) if profile_id else None
     if profile is None:
         raise ModelUnavailableError("模型所在的档案已删除")
-    existing[ORGANIZER_KEY] = {
+    existing[key] = {
         "profileId": str(profile_id),
         "profileName": str(profile.get("name", profile_id)),
         "model": model,
         "reasoningEffort": reasoning_effort,
     }
+    return existing
+
+
+@_one_writer_at_a_time
+def write_organizer(profile_id: str | None = None, model: str | None = None,
+                    reasoning_effort: str | None = None) -> dict[str, Any]:
+    """存索引模型（`PUT /settings/organizer`）。`model` 是空的 = 不指定，整格拿掉（不整理）。认法见 `_with_model_slot`。"""
+    user = user_settings()
+    profiles = _profile_list(user)
+    existing = _with_model_slot(user, profiles, ORGANIZER_KEY, profile_id, model, reasoning_effort)
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return {"saved": True}
+
+
+# 正文模型（作者 10-26 认了 `docs/调研-正文模型与交接-20261026.md` 第六节第 1 步）：对话模型写长段新正文时，交接给它写（`writer.py`、工具
+# `write_prose`）。存全局设置的 `writer` 那一格，形状同 `organizer`，跟着人走、不跟书走。
+# **没指定就用这一轮的对话模型写**（作者 10-26 改，调研报告第九节：「没有定义正文模型的时候，使用同一个模型，也建议使用相同的handoff方法」）：
+# 照样走交接，所以没指定也是「能用」（`writerModelStatus` 是 `{usable: true, reason: null}`）。**指定了却用不了**（档案删了 / 停用了 / 模型
+# 没勾）就回那句话、不写，**不悄悄换成对话模型**（作者 10-15「看似生效实则还在用之前模型」）。思考深度同索引模型：可以不指定（`null`，不发）。
+WRITER_KEY = "writer"
+WRITER_SUBJECT = "正文模型"
+
+
+def _writer_view(setting: dict[str, Any], profiles: list[dict[str, Any]]) -> dict[str, Any]:
+    """`GET /settings/model` 里正文模型那三格。没指定：`writerModel` 是 `null`、状态是能用（用这一轮的对话模型）。"""
+    value = _organizer_value(setting)
+    status: dict[str, Any] = {"usable": True, "reason": None}
+    if value is not None:
+        try:
+            _organizer_found(value, profiles, WRITER_SUBJECT)
+        except ModelUnavailableError as exc:
+            status = {"usable": False, "reason": str(exc)}
+    return {"writerModel": value, "writerReasoningEffort": _organizer_effort(setting), "writerModelStatus": status}
+
+
+def writer_selection() -> tuple[dict[str, Any], str, str | None] | None:
+    """交接写正文这一次用哪一档的哪个模型、想多久：`(档案, 模型名, 思考深度或 None)`。每次现读全局设置（作者改了设置不用重启）。
+
+    没指定是 `None`（交接那一步用这一轮的对话模型）——**只认 `writer` 那一格**，不读 `agent`、不读 `organizer`。指定了却用不了（档案删了 /
+    停用了 / 模型没勾）抛 `ModelUnavailableError`，那句话回给对话模型，这一次不写。
+    """
+    user = user_settings()
+    raw = user.get(WRITER_KEY)
+    setting = dict(raw) if isinstance(raw, dict) else {}
+    value = _organizer_value(setting)
+    if value is None:
+        return None
+    provider, model_name = _organizer_found(value, _profile_list(user), WRITER_SUBJECT)
+    return provider, model_name, _organizer_effort(setting)
+
+
+@_one_writer_at_a_time
+def write_writer(profile_id: str | None = None, model: str | None = None,
+                 reasoning_effort: str | None = None) -> dict[str, Any]:
+    """存正文模型（`PUT /settings/writer`）。`model` 是空的 = 不指定，整格拿掉（交接时用这一轮的对话模型）。认法见 `_with_model_slot`。"""
+    user = user_settings()
+    profiles = _profile_list(user)
+    existing = _with_model_slot(user, profiles, WRITER_KEY, profile_id, model, reasoning_effort)
     _write(user_settings_path(), _canonical_settings(existing, profiles))
     return {"saved": True}
 

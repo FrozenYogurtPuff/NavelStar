@@ -564,6 +564,11 @@ class ModelSettingsResponse(ResponseModel):
     organizer_model: str | None
     organizer_reasoning_effort: str | None
     organizer_model_status: ModelStatus
+    # 正文模型（作者 10-26，`settings.WRITER_KEY`）：限定名或 `null`（没指定 = 交接写正文时用这一轮的对话模型，状态照样是能用）；
+    # 思考深度 `null` 是不指定、不发。
+    writer_model: str | None
+    writer_reasoning_effort: str | None
+    writer_model_status: ModelStatus
 
 
 class CollaborationSettingsResponse(ResponseModel):
