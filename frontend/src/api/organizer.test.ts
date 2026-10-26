@@ -189,7 +189,13 @@ describe("进度（`GET /organizer/status` 和三条动作的回包）", () => {
         open: 2,
         resolved: 1,
         progress: "账记到第 3 章",
-        lastError: { code: "provider_unavailable", detail: "error=ModelHTTPError status=503 at=…", at: "2026-10-26T01:00:00+00:00", attempts: 1 },
+        lastError: {
+          code: "provider_unavailable",
+          message: "服务商那边出错或超时了，过一会儿自动再试。",
+          detail: "error=ModelHTTPError status=503 at=…",
+          at: "2026-10-26T01:00:00+00:00",
+          attempts: 1,
+        },
       },
     };
     expect(parseOrganizerStatus(done)).toEqual(done);
@@ -213,7 +219,8 @@ describe("进度（`GET /organizer/status` 和三条动作的回包）", () => {
     ["账停下的原因认不得", { threads: { ...STATUS.threads, stoppedAt: { ...STATUS.threads.stoppedAt, reason: "skipped" } } }],
     ["账记到的那一章缺章号", { threads: { ...STATUS.threads, through: { chapterId: "01JCH000000000000000000001", title: "入司" } } }],
     ["账那一句是空的", { threads: { ...STATUS.threads, progress: "" } }],
-    ["账上一回出的错缺次数", { threads: { ...STATUS.threads, lastError: { code: "bad_output", detail: "x", at: null } } }],
+    ["账上一回出的错缺次数", { threads: { ...STATUS.threads, lastError: { code: "bad_output", message: "索引模型交回的格式不对。", detail: "x", at: null } } }],
+    ["账上一回出的错缺人话", { threads: { ...STATUS.threads, lastError: { code: "bad_output", detail: "x", at: null, attempts: 1 } } }],
     ["地图段数是负的", { map: { ...STATUS.map, done: -1 } }],
     ["地图缺共几段", { map: { done: 0, stale: 0, pending: 1, progress: "地图做了 0 / 1 段" } }],
   ])("%s：整份拒绝", (_name, change) => {

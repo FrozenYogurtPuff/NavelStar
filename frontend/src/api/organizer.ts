@@ -108,10 +108,17 @@ function parseThreadsStatus(value: unknown): OrganizerStatus["threads"] | undefi
   let lastError: OrganizerStatus["threads"]["lastError"] = null;
   if (held.lastError !== null) {
     const error = record(held.lastError);
-    if (error === null || typeof error.code !== "string" || typeof error.detail !== "string" || !nullableString(error.at) || !isCount(error.attempts)) {
+    if (
+      error === null ||
+      typeof error.code !== "string" ||
+      typeof error.message !== "string" ||
+      typeof error.detail !== "string" ||
+      !nullableString(error.at) ||
+      !isCount(error.attempts)
+    ) {
       return undefined;
     }
-    lastError = { code: error.code, detail: error.detail, at: error.at, attempts: error.attempts };
+    lastError = { code: error.code, message: error.message, detail: error.detail, at: error.at, attempts: error.attempts };
   }
   return { through, stoppedAt, open: held.open, resolved: held.resolved, progress: held.progress, lastError };
 }

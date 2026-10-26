@@ -3900,6 +3900,8 @@ export interface components {
         LedgerError: {
             /** Code */
             code: string;
+            /** Message */
+            message: string;
             /** Detail */
             detail: string;
             /** At */
