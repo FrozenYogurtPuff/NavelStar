@@ -137,10 +137,13 @@ type StoredSegment = { kind: string; name?: string; args?: unknown; result?: unk
 type StoredRound = { id: string; userMessage: string; writer: unknown; segments: StoredSegment[] };
 type StoredHandoff = { id: string; version: number; editedBy: string; status: string; handoff: { goal: string }; proposalItemId: string | null };
 
-/** 这条对话的真回包（`GET /agent/threads/{id}`）：每一轮（`writer`、段流）和顶层那一份交接单。 */
+/**
+ * 这条对话的真回包（`GET /agent/threads/{id}`）：每一轮（`writer`、段流）和顶层那一份交接单。
+ * 对话那一行是第一轮收尾存进库时（后端 `on_complete`）才有：还没有时回空的，调用处用 `expect.poll` 等（`expect.poll` 里抛错不重试、当场红）。
+ */
 async function storedThread(world: World): Promise<{ rounds: StoredRound[]; handoffs: StoredHandoff[] }> {
   const list = (await api(world, "GET", "/agent/threads")) as { threadId: string }[];
-  expect(list.length).toBeGreaterThan(0);
+  if (list.length === 0) return { rounds: [], handoffs: [] };
   return (await api(world, "GET", `/agent/threads/${encodeURIComponent(list[0].threadId)}`)) as { rounds: StoredRound[]; handoffs: StoredHandoff[] };
 }
 
@@ -160,7 +163,15 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
   // 设置：选「桩 · prose-pro」——真 PUT；读回来的那一份说能用，下拉停在它上面、写明请求发往哪里。
   const section = await openWriterSection(page);
   await expect(section.getByLabel("正文模型")).toHaveValue("");
+  // 下拉一选，思考深度、「正文请求发往」当场就画（`WriterSection` 的 `pending`），那时 PUT 可能还在路上：问后端之前先等它回来（存着时下拉是灰的，
+  // 回来了才亮）。~~选完等那两样画出来就去 GET~~：满负载时 PUT 还没到后端，读回来是 null（CONTROL 10-27 门槛红在这一句）。
+  const saved = page.waitForResponse(
+    (response) => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/settings/writer",
+  );
   await section.getByLabel("正文模型").selectOption("p1:prose-pro");
+  expect((await saved).ok()).toBe(true);
+  // 按全名认：选完以后「正文模型的思考深度」那颗按钮的名字里也有这四个字。
+  await expect(section.getByLabel("正文模型", { exact: true })).toBeEnabled();
   await expect(section.getByRole("button", { name: /^正文模型的思考深度/ })).toBeVisible();
   await expect(section.getByText(`正文请求发往：${provider.baseUrl}`)).toBeVisible();
   const settings = (await api(world, "GET", "/settings/model")) as { writerModel: unknown; writerModelStatus: unknown };
@@ -190,8 +201,10 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
   await card.getByRole("button", { name: "存", exact: true }).click();
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 2 版 · 最后是你改的");
   await expect(card.locator('[data-handoff-row="goal"] dd')).toHaveText(AUTHOR_GOAL);
-  const edited = (await storedThread(world)).handoffs;
-  expect(edited.map((one) => [one.version, one.editedBy, one.status, one.handoff.goal])).toEqual([[2, "author", "pending", AUTHOR_GOAL]]);
+  // 卡上「第 2 版」是 PATCH 回包画的，交接单那一行已经写了；可这条对话是第一轮收尾时才存下来的，作者改卡比它快时列表里还没有它。
+  await expect
+    .poll(async () => (await storedThread(world)).handoffs.map((one) => [one.version, one.editedBy, one.status, one.handoff.goal]), { timeout: 15_000 })
+    .toEqual([[2, "author", "pending", AUTHOR_GOAL]]);
   await shot(page, card, "2-card.png");
 
   // 批准：发一轮（作者那句「批准交接单（第 2 版），开始写」）；正文那一边吐完两块就停住——进行中那一行另起一行写正文模型在写、已写多少字（不是 0），和对话那一行分开。
@@ -220,6 +233,8 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
   expect(asked.tools).toEqual([]);
   expect(asked.text).toContain(AUTHOR_GOAL);
   expect(asked.text).not.toContain(AI_GOAL);
+  // 这一轮存进库是在它收尾那一下（后端 `on_complete`），回复的字、提议、卡上「写好了」都比它早：库里有了这两轮再读，下面拿最后一轮比 `writer`。
+  await expect.poll(async () => (await storedThread(world)).rounds.length, { timeout: 15_000 }).toBe(2);
   const thread = await storedThread(world);
   const done = thread.handoffs[0];
   expect([done.status, done.version]).toEqual(["written", 2]);
@@ -289,6 +304,8 @@ test("没选正文模型：照样起草、批准，交给这一轮的对话模�
   const prose = approving.locator("[data-round-writer-usage]");
   await expect(prose.locator("[data-usage-who]")).toHaveText("正文（用对话模型）", { timeout: 15_000 });
   expect(provider.writerSeen.map((one) => [one.model, one.tools])).toEqual([["model-a", []]]);
+  // 同上：上面等到的那一行进行中那一份里也有（`LiveWriterLine` 也画 `data-round-writer-usage`），那时这一轮还没存。
+  await expect.poll(async () => (await storedThread(world)).rounds.length, { timeout: 15_000 }).toBe(2);
   const thread = await storedThread(world);
   expect(thread.rounds[thread.rounds.length - 1].writer).toMatchObject({ usesChatModel: true, calls: 1 });
   await approving.getByRole("tab", { name: /^过程 · / }).click();

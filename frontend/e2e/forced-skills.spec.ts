@@ -78,8 +78,13 @@ async function shoot(target: Locator, page: Page, name: string, dir: string = SH
 
 type StoredRound = { userMessage: string; forcedSkills: { id: string; name: string }[] };
 
+/**
+ * 库里存下的那几轮。一轮存进库是在它收尾那一下（后端 `on_complete`），屏幕上那一句、「过程」那一步都比它早：调用处用 `expect.poll` 等到那几轮都在。
+ * 这条对话还没存下来时回空的（`expect.poll` 里抛错不重试、当场红）；不止一条对话是真错，照旧当场红。
+ */
 async function storedRounds(world: World): Promise<StoredRound[]> {
   const threads = (await (await fetch(`${world.backendBase}/agent/threads`)).json()) as { threadId: string }[];
+  if (threads.length === 0) return [];
   expect(threads).toHaveLength(1);
   const thread = (await (await fetch(`${world.backendBase}/agent/threads/${encodeURIComponent(threads[0].threadId)}`)).json()) as {
     rounds: StoredRound[];
@@ -130,7 +135,7 @@ test("选两项内置技能发一轮：模型读到正文、「过程」第一�
   await expect(first.locator("li[data-step-kind]").first()).toHaveAttribute("data-step-kind", "skills");
   await expect(first.locator("[data-step-forced-skills]")).toHaveText("带上技能「卷纲规划」、「审稿」");
   await shoot(first, page, "4-process-step.png");
-  expect((await storedRounds(world)).map((one) => one.forcedSkills)).toEqual([
+  await expect.poll(async () => (await storedRounds(world)).map((one) => one.forcedSkills), { timeout: 15_000 }).toEqual([
     [
       { id: "卷纲规划", name: "卷纲规划" },
       { id: "审稿", name: "审稿" },
@@ -143,7 +148,7 @@ test("选两项内置技能发一轮：模型读到正文、「过程」第一�
   await expect(sidebar(page).getByText(`收到：${Q2}（这一轮钉在整本书上）`, { exact: true })).toBeVisible();
   const second = sidebar(page).locator("article[data-round-index]").filter({ hasText: Q2 });
   await expect(second.locator("[data-step-forced-skills]")).toHaveCount(0);
-  expect((await storedRounds(world)).map((one) => one.forcedSkills)).toEqual([
+  await expect.poll(async () => (await storedRounds(world)).map((one) => one.forcedSkills), { timeout: 15_000 }).toEqual([
     [
       { id: "卷纲规划", name: "卷纲规划" },
       { id: "审稿", name: "审稿" },
