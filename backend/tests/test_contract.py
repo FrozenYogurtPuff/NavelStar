@@ -333,6 +333,9 @@ def test_write_responses_describe_contract_shapes(
         # 本地更新包自动升级（作者 10-27）：最近一次的结果（没有是 null）；作者关掉提示记成看过了。
         ("get", "/update/status"): ("UpdateStatus", {"result"}),
         ("post", "/update/seen"): ("UpdateSeenResponse", {"seen"}),
+        # 三个模式（作者 10-26，单子 order-be-ai-modes）：这本书是哪一档、上一次选的「允许修改」子选项、换档的时间。
+        ("get", "/ai-mode"): ("AiModeState", {"mode", "editMode", "updatedAt"}),
+        ("put", "/ai-mode"): ("AiModeState", {"mode", "editMode", "updatedAt"}),
         ("post", "/materials"): ("RevisionResponse", {"revision"}),
             ("post", "/writing-rules"): ("RevisionResponse", {"revision"}),
             ("patch", "/writing-rules/{rule_id}"): ("RevisionResponse", {"revision"}),

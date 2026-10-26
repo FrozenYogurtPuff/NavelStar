@@ -739,14 +739,14 @@ def check_proposal(package_path: str | Path, kind: str, target: Mapping[str, Any
                    unmapped: bool = False) -> None:
     """记一条 AI 提议之前（`change_set.append_item`）：动到锁着的就抛 `LockedTarget`。书里一把锁都没有的，不读作品，直接放行。
 
-    全局锁定开着（`collab.read_global_lock`）时，什么都不放行——那一轮本来就只给了读工具（`agent._global_lock_tools`），这一道是兜底：工具清单
-    哪天漏了一个写入工具，提议照样记不进来。
+    只读锁定时，什么都不放行——那一轮本来就只给了读工具（`agent._global_lock_tools`），这一道是兜底：工具清单哪天漏了一个写入工具，提议照样记
+    不进来。一轮里照这一轮开跑时定的那一档（`collab.readonly_now`：全自动模式那几轮不是只读，书里存的是只读锁定也照常记，单子 order-be-ai-modes）。
 
     `unmapped`：说段号的正文提议，段号换算不回原书（`agent_tools.book_lock_target`）——量不了碰到哪一截，按 `unmapped_text_lock_message` 量。
     """
-    from .collab import read_global_lock
+    from .collab import readonly_now
 
-    if read_global_lock(package_path):
+    if readonly_now(package_path):
         raise LockedTarget(GLOBAL_LOCK_MESSAGE)
     if not has_locks(package_path):
         return

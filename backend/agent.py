@@ -133,9 +133,10 @@ from .collab import (
     load_history,
     mark_round_running,
     model_replies,
-    read_global_lock,
+    read_ai_mode,
     responded_models,
     responded_view,
+    round_mode,
     round_token_usage,
     running_rounds,
     save_round,
@@ -203,7 +204,7 @@ READ_BUDGET_TOOLS: frozenset[str] = frozenset({
 })
 
 # 全局锁定（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」；最早是转来的使用意见第 6 条「审稿模式：这一轮
-# 只给读工具、不给 `propose_*`」）。整本书一个开关，存在书里（`collab.read_global_lock`），开着时每一轮都只给锁着也给的工具：登记时带这一格
+# 只给读工具、不给 `propose_*`」）。整本书一个开关，存在书里（10-26 起是三个模式里的只读锁定那一档，`collab.read_ai_mode`），开着时每一轮都只给锁着也给的工具：登记时带这一格
 # （`_register_tools`），`_global_lock_tools` 只放行带着它的——**没带的一律不给**：新加一个工具忘了标，锁着时它不出现，不是悄悄混进去。带它的是
 # 不改书、不记提议的那几个：读的那几个（`READ_BUDGET_TOOLS`），加 `offer_directions`（只给作者几个方向选，不写正文、不进清单，是意见）。会改书、
 # 记提议的（`propose_*`、`decide_proposals`——它让前端去采纳）都不带。靠工具清单，不只靠开场那一句：模型就算想提议也没有那个工具可调；清单哪天
@@ -217,10 +218,11 @@ GLOBAL_LOCK_LINE = "只读锁定中：这本书只读，只给意见，不要提
 async def _global_lock_tools(ctx: Any, tool_defs: list[Any]) -> list[Any]:
     """每一步交给模型的工具清单：全局锁定开着（`AgentDeps.global_lock`）时只留登记时带 `GLOBAL_LOCK_OK` 的；关着原样不动。
 
-    `write_prose` 只在作者批准交接单的那一轮挂上（`_approval_toolset`；平常的一轮压根没挂，这里不另管），而且只留在那一轮的第一步——那一步是本地
-    替对话模型发的（`_approved_handoff_model`），不打服务商；那一次跑过以后（`_Approval.used`）就拿掉，之后发给服务商的每一次请求里都没有它。"""
+    `write_prose` 只在作者批准交接单的那一轮、允许修改·连贯和全自动模式的每一轮挂上（`_approval_toolset`；别的轮压根没挂），而且只留在挂上了
+    交接单（`AgentDeps.approval`）、还没写的那一步——那一步是本地替对话模型发的（`_handoff_writing_model`），不打服务商。还没挂上（连贯那几轮
+    起草之前）、写过了（`_Approval.used`）都拿掉，发给服务商的每一次请求里都没有它。"""
     approval = getattr(ctx.deps, "approval", None)
-    if approval is not None and approval.used:
+    if approval is None or approval.used:
         tool_defs = [one for one in tool_defs if one.name != "write_prose"]
     if not getattr(ctx.deps, "global_lock", False):
         return tool_defs
@@ -259,9 +261,12 @@ class AgentDeps:
     # 这一轮是不是从界面上发的（`forwardedProps.canDecide`，CONTROL 10-11）：只有界面那一头会照 `decide_proposals` 去采纳，curl、夹具
     # 直接打的一轮没人执行，采纳当场回「没采纳」，不白等。
     can_decide: bool = False
-    # 全局锁定（作者 10-21「全局锁定（只读模式）」，书里那一格 `collab.read_global_lock`，这一轮开跑时读）：只给模型锁着也给的那几个工具
+    # 只读锁定（作者 10-21「全局锁定（只读模式）」；10-26 起是三个模式里的那一档，`mode == "readonly"`）：只给模型锁着也给的那几个工具
     # （`_global_lock_tools`）。
     global_lock: bool = False
+    # 这一轮照哪一档放行（单子 order-be-ai-modes，`dispatch` 开跑时定）：readonly / review / continuous / auto（全自动模式那几轮）。continuous、auto
+    # 起草了交接单就接着写（`_write_on_draft`）；记进这一轮（`round_mode`）。直接调工具的测试不填，是 review。
+    mode: str = "review"
     # 这一轮读工具交回给模型的字数（`_count_read`，`READ_BUDGET_CHARS`）。
     read_chars: int = 0
     # 这一轮开场带全文的那几档守则（`forwardedProps.ruleScopes`，作者在哪一页，`rule_scopes`）；`None` = 前端没说，每一条都带了全文。
@@ -1965,6 +1970,24 @@ APPROVED_LINE = (
     "什么、埋了什么、收了什么、哪里不确定。你没有工具能改这一版，也不能让正文模型再写一次；要重写，就用 draft_handoff 再起草或改交接单、等作者再批。"
 )
 APPROVAL_REFUSED_LINE = "作者点了批准交接单 {id}（第 {version} 版），但这一次没有交给正文模型写：{reason}交接单没动，照实跟作者说一声。"
+# 本地替对话模型发的那一次 `write_prose` 的调用 id 开头（批准那一轮、起草了就写那一轮都是这一个）：后面接「交接单 id-v版本」。
+LOCAL_WRITE_CALL_PREFIX = "approved-handoff-"
+# 允许修改·连贯、全自动模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）：起草了就写，不等作者批准。
+WRITE_ON_DRAFT_MODES: dict[str, str] = {"continuous": "允许修改·连贯", "auto": "全自动模式"}
+WRITE_ON_DRAFT_LINE = (
+    "这一轮是{mode}：draft_handoff 起草成功以后，系统这一轮接着就把存下的那一版原样交给正文模型写，不等作者批准；写出的正文照样记成提议，作者采纳"
+    "才进书。一轮最多这样写一段。"
+)
+WRITING_ON_DRAFT = (
+    "交接单存下了（{id}，第 {version} 版）。这一轮是{mode}：系统接着就把这一版原样交给正文模型写，不等作者批准，写回来的在 write_prose 的回包里。"
+    "核一遍，再跟作者说这一段写了什么、埋了什么、收了什么、哪里不确定；写出的正文仍是提议，作者采纳才进书。你没有工具能让正文模型再写一次，"
+    "要重写就再起草一张。"
+)
+ONE_WRITE_PER_ROUND = (
+    "交接单存下了（{id}，第 {version} 版），这一张这一轮不接着写：这一轮已经交给正文模型写过一段了。下一轮带 handoff_id 再起草一次就会接着写，"
+    "或者等作者批准。"
+)
+NOT_WRITTEN_ON_DRAFT = "交接单存下了（{id}，第 {version} 版），可这一次没有交给正文模型写：{reason}交接单还在等作者批准，照实跟作者说一声。"
 
 
 class ProseRef(BaseModel):
@@ -1997,6 +2020,9 @@ class _Approval:
     # 核的时候选好的那一个（`writer.choose_writer`）：同一轮里不再现建一次正文模型。
     choice: Any = None
     used: bool = False
+    # 本地替对话模型发的那一次 `write_prose` 已经发出去了（`_handoff_writing_model`）。批准那一轮是第一步就发；允许修改·连贯、全自动模式是
+    # 起草成功以后的下一步发（单子 order-be-ai-modes）。
+    scripted: bool = False
 
 
 def _handoff_from_args(action: str, chapter_id: str | None, after_paragraph: int | None, from_paragraph: int | None,
@@ -2141,7 +2167,7 @@ def draft_handoff_tool(
     notes: Annotated[HandoffNotes, Field(description="交接笔记，必填：{approach 思路, details 要保持一致的细节（至少一条）, open_questions 拿不准的}。正文模型只看得到交接包，动笔前先把思路和细节写进这里。")],
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """起草或改一张交接单，给作者看（写一段长的新正文：续写、扩写、重写一段、写新的一章）。不写正文：作者在界面上看过、改过、点了批准，那一轮才把这一版原样交给正文模型写（作者没选正文模型时交给这一轮的对话模型），写回来照 propose_text_change（新的一章照 propose_chapter 的 add）记进变更清单。
+    """起草或改一张交接单，给作者看（写一段长的新正文：续写、扩写、重写一段、写新的一章）。不写正文：作者在界面上看过、改过、点了批准，那一轮才把这一版原样交给正文模型写（作者没选正文模型时交给这一轮的对话模型；这本书设成「允许修改·连贯」、或者全自动模式跑的时候，起草成功了这一轮就接着写、不等批准，开场那一段会说），写回来照 propose_text_change（新的一章照 propose_chapter 的 add）记进变更清单。
 - 写超过 800 字的新正文用它；改一句、删几段、小修小补照旧用 propose_text_change（那里一次最多收 800 字的新正文）。
 - 动笔前先把思路和要保持一致的细节写进交接笔记（notes）：正文模型只看得到交接包（写法要点、写正文的守则、开场清单、写的位置前后的原文、你点名要照应的前文、出场的人以前怎么说话、交接单、交接笔记、作者的原话），看不到你和作者的对话、你读过的东西；没写进交接单和笔记的它不知道。笔记空着不收。
 - 段号和 head 同 propose_text_change：照 read_chapter 读到的那一份（叠着这条对话里还没采纳的提议，1 起，head 是那一段开头的字），同一章刚提议改过一处、还要再写，先重读这一章；refs 的区间同 read_chapter（0 起、左闭右开）。
@@ -2153,7 +2179,48 @@ def draft_handoff_tool(
 
     problem = writer_module.check_fields(handoff)
     result = problem if problem is not None else _save_draft(ctx.deps, handoff, handoff_id or None)
+    if "error" not in result and ctx.deps.mode in WRITE_ON_DRAFT_MODES:
+        result = _write_on_draft(ctx.deps, result)
     return ctx.deps.call("draft_handoff", args, result)
+
+
+def _write_on_draft(deps: AgentDeps, saved: dict[str, Any]) -> dict[str, Any]:
+    """允许修改·连贯、全自动模式（单子 order-be-ai-modes）：交接单起草成功以后，这一轮接着就写。同作者批准那一轮（`_approve`）的几道核对，只是不核
+    版本（刚存下的就是那一版）、位置刚核过（`_save_draft`）、记成 `approved_by` = 这一档。核过了改成正在写、挂上 `deps.approval`，下一步由本地替对话
+    模型发那一次 `write_prose`（`_handoff_writing_model`）。一轮最多写一段：这一轮已经挂过（作者批准的、前面起草的）就不再挂。不行交接单照旧待批准，
+    回包里那一句说为什么。"""
+    from . import handoff_store
+    from . import writer as writer_module
+    from .settings import ModelUnavailableError
+
+    handoff_id, version = str(saved["handoff_id"]), int(saved["version"])
+    mode = WRITE_ON_DRAFT_MODES[deps.mode]
+    if deps.approval is not None:
+        return {**saved, "message": ONE_WRITE_PER_ROUND.format(id=handoff_id, version=version)}
+
+    def not_written(reason: str) -> dict[str, Any]:
+        return {**saved, "message": NOT_WRITTEN_ON_DRAFT.format(id=handoff_id, version=version,
+                                                                 reason=reason if reason.endswith("。") else f"{reason}。")}
+
+    try:
+        choice = writer_module.choose_writer(deps.chat_model, deps.chat_selection)
+    except ModelUnavailableError as exc:
+        return not_written(f"{exc}，去「项目设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
+    except writer_module.WriterModelMissing:
+        return not_written(writer_module.error_sentence(writer_module.MODEL_MISSING))
+    try:
+        # 作者这一轮的话起草时已经记进原话了（`draft` 那一次），这里不再记一遍。
+        started = handoff_store.start_writing(deps.package, deps.thread_id, handoff_id, version, deps.round_id, "", approved_by=deps.mode)
+    except (handoff_store.HandoffNotFound, handoff_store.HandoffConflict) as exc:
+        return not_written(str(exc))
+    handoff = writer_module.handoff_from_dict(started["handoff"])
+    deps.approval = _Approval(
+        handoff_id=handoff_id, version=int(started["version"]), handoff=handoff,
+        words=handoff_store.author_words(deps.package, deps.thread_id, handoff_id),
+        call_id=f"{LOCAL_WRITE_CALL_PREFIX}{handoff_id}-v{version}",
+        args={"handoff_id": handoff_id, "version": version, **writer_module.handoff_dict(handoff)}, choice=choice,
+    )
+    return {**saved, "status": started["status"], "message": WRITING_ON_DRAFT.format(id=handoff_id, version=version, mode=mode)}
 
 
 @_lists_actions("write_prose", WRITE_ACTIONS)
@@ -2213,37 +2280,37 @@ def _approval_toolset() -> Any:
     return toolset
 
 
-def _approved_handoff_model(model: Any, approval: _Approval) -> Any:
-    """批准交接单那一轮的模型：第一步不打服务商，本地交回「调一次 `write_prose`、参数是存下的那一版」（那一条回复的 `model_name` 是
-    `collab.APPROVED_HANDOFF_STEP`，不算请求数、用量、回包里说的模型）；之后每一步照旧交给这一轮的对话模型。服务商因此从没收到过带 `write_prose`
-    的工具清单：第一步的清单只给了这个本地的一步，之后几步 `_global_lock_tools` 把它拿掉了。"""
+def _handoff_writing_model(model: Any, deps: AgentDeps) -> Any:
+    """要交给正文模型写的那一轮的模型：`deps.approval` 挂上了、还没发过（批准那一轮是开跑时就挂上，第一步；允许修改·连贯、全自动模式是起草成功时
+    挂上，下一步）的那一步不打服务商，本地交回「调一次 `write_prose`、参数是存下的那一版」（那一条回复的 `model_name` 是
+    `collab.APPROVED_HANDOFF_STEP`，不算请求数、用量、回包里说的模型）；别的每一步照旧交给这一轮的对话模型。服务商因此从没收到过带 `write_prose`
+    的工具清单：只有挂上了、还没写的那一步清单里有它（`_global_lock_tools`），那一步是本地的。"""
     from contextlib import asynccontextmanager
 
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
     from pydantic_ai.models.wrapper import WrapperModel
 
-    async def first_step(_messages: Any, _info: Any) -> Any:
+    async def write_step(_messages: Any, _info: Any) -> Any:
+        approval = deps.approval
+        assert approval is not None
         yield {0: DeltaToolCall(name="write_prose", json_args=json.dumps(approval.args, ensure_ascii=False), tool_call_id=approval.call_id)}
 
-    scripted = FunctionModel(stream_function=first_step, model_name=APPROVED_HANDOFF_STEP)
+    scripted = FunctionModel(stream_function=write_step, model_name=APPROVED_HANDOFF_STEP)
 
-    class ApprovedHandoffModel(WrapperModel):
-        def __init__(self, wrapped: Any) -> None:
-            super().__init__(wrapped)
-            self.scripted_done = False
-
+    class HandoffWritingModel(WrapperModel):
         @asynccontextmanager
         async def request_stream(self, messages: Any, model_settings: Any, model_request_parameters: Any,
                                  run_context: Any = None) -> Any:
-            if self.scripted_done:
+            approval = deps.approval
+            if approval is None or approval.scripted:
                 async with self.wrapped.request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
                     yield stream
                 return
-            self.scripted_done = True
+            approval.scripted = True
             async with scripted.request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
                 yield stream
 
-    return ApprovedHandoffModel(model)
+    return HandoffWritingModel(model)
 
 
 def _approve(package: str, thread_id: str, round_id: str, ask: dict[str, Any], user_message: str, global_lock: bool,
@@ -2286,7 +2353,7 @@ def _approve(package: str, thread_id: str, round_id: str, ask: dict[str, Any], u
     words = handoff_store.author_words(package, thread_id, handoff_id)
     args = {"handoff_id": handoff_id, "version": version, **writer_module.handoff_dict(handoff)}
     approval = _Approval(handoff_id=handoff_id, version=started["version"], handoff=handoff, words=words,
-                         call_id=f"approved-handoff-{handoff_id}-v{version}", args=args, choice=choice)
+                         call_id=f"{LOCAL_WRITE_CALL_PREFIX}{handoff_id}-v{version}", args=args, choice=choice)
     return approval, APPROVED_LINE.format(id=handoff_id, version=version)
 
 @_lists_actions("propose_plan_node")
@@ -3408,7 +3475,7 @@ def _live_usage_event_class() -> Any:
 def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None,
                              live: _LiveRound | None = None,
                              describe: Callable[[BaseException], str] = describe_run_error,
-                             local_call_id: str | None = None) -> Any:
+                             local_call: Callable[[Any], bool] = lambda _call_id: False) -> Any:
     """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
 
     出错说人话（作者 10-21 转来的使用意见第 5 条，`run_errors`）：认得出的几类，RUN_ERROR 的 `message` 换成那一句中文、带上 `code`；认不出的
@@ -3510,8 +3577,9 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                     yield one
 
         async def handle_part_start(self, event: Any) -> Any:
-            # 批准交接单那一轮本地替对话模型发的那一次 `write_prose`（`local_call_id`）：不是模型吐的字，不算首字、不算进行中那一行的字。
-            if local_call_id is not None and getattr(event.part, "tool_call_id", None) == local_call_id:
+            # 本地替对话模型发的那一次 `write_prose`（`local_call`：批准那一轮、起草了就写那一轮，那一张交接单的调用 id 到起草成功才有）：不是模型吐
+            # 的字，不算首字、不算进行中那一行的字。
+            if local_call(getattr(event.part, "tool_call_id", None)):
                 self.local_part_index = event.index
                 async for one in super().handle_part_start(event):
                     yield one
@@ -3618,8 +3686,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     include_recap = isinstance(forwarded_props, dict) and forwarded_props.get("includeRecap") is True
     # 只认 JSON 的 true（同 `includeRecap`）：界面发的一律带；不带的（curl、夹具直接打）`decide_proposals` 采纳当场回「没采纳」。
     can_decide = isinstance(forwarded_props, dict) and forwarded_props.get("canDecide") is True
-    # 全局锁定（作者 10-21）：照书里那一格（`collab.global_lock`），不靠前端每一轮带。这一轮开跑这一刻读：跑到一半作者关掉，这一轮照旧只读。
-    global_lock = read_global_lock(package)
+    # 三个模式（作者 10-26，单子 order-be-ai-modes；~~全局锁定那一格~~）：照书里存的那一档（`collab.read_ai_mode`），不靠前端每一轮带。这一轮开跑
+    # 这一刻读：跑到一半作者换了档，这一轮照旧。
+    stored_mode = str(read_ai_mode(package)["mode"])
     try:
         chosen_direction_id = _chosen_direction_id(payload)
         auto_mark = _auto_mark(payload)
@@ -3637,6 +3706,10 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     # 引用那一格对不上不拦这一轮（见 `_round_quote`），所以不在上面那一串核验里。
     quote = _round_quote(payload, package, thread_id, chosen_direction_id)
+    # 这一轮照哪一档放行（单子 order-be-ai-modes）：带着 `auto` 的那几轮（全自动模式跑的时候）不管书里存的是哪一档，都照允许修改·连贯放行，记成 auto；
+    # 别的轮照书里存的。只读锁定只给不改书的那几个工具（`_global_lock_tools`）。
+    mode = "auto" if auto_mark is not None else stored_mode
+    global_lock = mode == "readonly"
     body = json.dumps(filtered, ensure_ascii=False).encode()
     sent = False
 
@@ -3653,7 +3726,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
-        can_decide=can_decide, global_lock=global_lock, rule_scopes=rule_scopes,
+        can_decide=can_decide, global_lock=global_lock, mode=mode, rule_scopes=rule_scopes,
         # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。
         user_message=user_message, context_text=context_text, chat_model=model,
     )
@@ -3701,6 +3774,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         # 全局锁定开着才有这一句（工具清单那一头同时只给不改书的那几个，`_global_lock_tools`）。在这一段里、不在固定段里：关掉之后的下一轮
         # 开头照旧逐字一样，缓存前缀不作废。
         GLOBAL_LOCK_LINE if global_lock else None,
+        # 允许修改·连贯、全自动模式那几轮（单子 order-be-ai-modes）：起草了交接单就接着写，不等作者批准（draft_handoff 的说明写的是平常那一档）。同上，
+        # 在这一段里。
+        WRITE_ON_DRAFT_LINE.format(mode=WRITE_ON_DRAFT_MODES[mode]) if mode in WRITE_ON_DRAFT_MODES else None,
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
         # 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）：正文整段附上，**在这一段里、不在固定段里**——固定段（「可用技能」）
@@ -3744,7 +3820,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                                  **round_usage(messages, started=started, first_output=first_output[0] if first_output else None,
                                                ended=_clock())},
                    # 这一轮交接写正文用了多少（作者 10-26）：没交接过是 `None`，不记那一行。
-                   writer_record=deps.writer.record())
+                   writer_record=deps.writer.record(),
+                   # 这一轮照哪一档放行（单子 order-be-ai-modes）：全自动模式那几轮记 auto。
+                   mode=deps.mode)
         round_saved = True
         # 存下去之后才落定的工具调用补记进这一轮（作者停掉时正在线程里写清单的那一条，见 `AgentDeps.close`）。
         deps.record_late(lambda entry: append_round_tool_call(package, round_id, entry))
@@ -3767,8 +3845,10 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     adapter = _failure_logging_adapter(
         lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets), note_output, live,
         lambda error: describe_run_error(error, secrets),
-        local_call_id=deps.approval.call_id if deps.approval is not None else None,
+        local_call=lambda call_id: deps.approval is not None and call_id == deps.approval.call_id,
     )
+    # 这一轮可能交给正文模型写：作者批准了一张（开跑时就挂上了），或者这一档起草了就写（允许修改·连贯、全自动模式）。
+    writes = deps.approval is not None or mode in WRITE_ON_DRAFT_MODES
 
     def settle_approval() -> None:
         # 批准的那一张这一轮结束时还在「正在写」（还没轮到它就停了、这一轮出错了）：回到待批准，记下那句话。写成了的不动（`back_to_pending` 只认正在写的）。
@@ -3778,18 +3858,18 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     # 提议却已经一条条写进库了。
     mark_round_running(package, thread_id, round_id)
     try:
-        with derived_from_item(derived_item_id):
+        with derived_from_item(derived_item_id), round_mode(mode):
             # 不传 `allowed_content_types`：pydantic-ai 2.44 起默认只收 `application/json`、别的回 415，挡的是跨站页面能发的「简单请求」
             # （对话 id 走查询参数就开得了一轮）。前端一律发 `application/json`（作者 10-16 升级依赖时留着它，见
             # `test_a_chat_request_that_is_not_json_is_refused_before_the_model_is_asked`）。
-            # 批准交接单那一轮：多挂一个 `write_prose`，第一步由本地替对话模型发出（`_approved_handoff_model`）；平常的一轮两样都没有。
+            # 可能交给正文模型写的那一轮：多挂一个 `write_prose`，挂上交接单的那一步由本地替对话模型发出（`_handoff_writing_model`）；别的轮两样都没有。
             response = await adapter.dispatch_request(
                 filtered_request, agent=_get_agent(),
-                model=model if deps.approval is None else _approved_handoff_model(model, deps.approval),
+                model=_handoff_writing_model(model, deps) if writes else model,
                 message_history=history, deps=deps,
                 instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
                 model_settings=model_settings, run_id=round_id,
-                toolsets=None if deps.approval is None else [_approval_toolset()],
+                toolsets=[_approval_toolset()] if writes else None,
             )
     except BaseException:
         settle_approval()
@@ -3818,7 +3898,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         with capture_run_messages() as run_messages:
             live.messages = run_messages
             try:
-                with derived_from_item(derived_item_id), live_stream_sink(lambda streamed: setattr(live, "streaming", streamed)):
+                with derived_from_item(derived_item_id), round_mode(mode), \
+                        live_stream_sink(lambda streamed: setattr(live, "streaming", streamed)):
                     async for chunk in original_body:
                         yield chunk
             except (asyncio.CancelledError, GeneratorExit):

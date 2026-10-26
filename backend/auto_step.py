@@ -38,10 +38,9 @@ DECISIONS = ("adopt", "reject")
 NEXT_KINDS = ("say", "stop")
 SILENT_REASON = "替身没说话"
 NO_REASON = "替身没说为什么停"
-# 全局锁定（作者 10-21「全局锁定（只读模式）」，`collab.read_global_lock`）开着：简报里多这一句；采纳的一律滤掉（why 是下面那一句），放弃照常——
-# 放弃不改书，作者关掉全局锁定以后它也不该再冒出来。关着时简报一个字不变。
-GLOBAL_LOCK_BRIEF_LINE = "只读锁定中：这本书只读，只能讨论、给意见，不要叫 AI 改书，也不要采纳。"
-GLOBAL_LOCK_WHY = "只读锁定中"
+# ~~全局锁定开着：简报里多一句「只读锁定中：……也不要采纳」、采纳的一律滤掉（why「只读锁定中」）~~：10-27 起全自动模式是三个模式里的一档（作者 10-26，
+# 调研报告第十一节；单子 order-be-ai-modes），它跑的那几轮不管书里存的是哪一档都照允许修改·连贯放行（`agent.dispatch` 的 `mode == "auto"`），不再
+# 是只读——「自动 + 只读」这个组合没了，替身照常拍板。逐条的锁（章、节拍定版）照旧滤（`pending_proposals` 的 `locked`）。
 
 _LOG = logging.getLogger("uvicorn.error")
 
@@ -139,11 +138,10 @@ def pending_proposals(package: str, thread_id: str) -> list[dict[str, Any]]:
 
 
 def brief(*, goal: str, step: int, max_steps: int | None, rounds: Sequence[Mapping[str, Any]],
-          directions: Sequence[Mapping[str, str]], pending: Sequence[Mapping[str, Any]], global_lock: bool = False) -> str:
-    """这一步交给模型的简报（模型那一侧的「作者这一轮的话」）。`global_lock`：全局锁定开着，第几步那一行后面多 `GLOBAL_LOCK_BRIEF_LINE` 一行。"""
+          directions: Sequence[Mapping[str, str]], pending: Sequence[Mapping[str, Any]]) -> str:
+    """这一步交给模型的简报（模型那一侧的「作者这一轮的话」）。"""
     lines = ["目标（作者开自动模式时写下的）：", goal.strip(), "",
-             f"现在是第 {step} 步，{'不限步数' if max_steps is None else f'最多 {max_steps} 步'}。",
-             *([GLOBAL_LOCK_BRIEF_LINE] if global_lock else []), ""]
+             f"现在是第 {step} 步，{'不限步数' if max_steps is None else f'最多 {max_steps} 步'}。", ""]
     recent = list(rounds)[-RECENT_ROUNDS:]
     first = len(rounds) - len(recent) + 1
     lines.append(f"最近 {len(recent)} 轮（先早后晚；作者的话只留前 {AUTHOR_LIMIT} 字，AI 的回复只留最后 {AI_LIMIT} 字）：")
@@ -175,9 +173,8 @@ def brief(*, goal: str, step: int, max_steps: int | None, rounds: Sequence[Mappi
 
 
 def settle(output: AutoStepOutput, pending: Sequence[Mapping[str, Any]], directions: Sequence[Mapping[str, str]],
-           global_lock: bool = False) -> tuple[list[dict[str, str]], list[dict[str, str]], dict[str, Any]]:
-    """模型回来的那一份滤一道：`(decisions, dropped, next)`，回包、记账都照它。`global_lock`：全局锁定开着，采纳的挪进 `dropped`（逐条锁着的照旧报
-    它自己那一句，两样都在时先说逐条的）。"""
+           ) -> tuple[list[dict[str, str]], list[dict[str, str]], dict[str, Any]]:
+    """模型回来的那一份滤一道：`(decisions, dropped, next)`，回包、记账都照它。逐条锁着的挪进 `dropped`、报它自己那一句。"""
     locks = {str(one["id"]): one.get("locked") for one in pending}
     decisions: list[dict[str, str]] = []
     dropped: list[dict[str, str]] = []
@@ -193,8 +190,6 @@ def settle(output: AutoStepOutput, pending: Sequence[Mapping[str, Any]], directi
             dropped.append({"itemId": one.itemId, "why": "不在这条对话的待处理清单里"})
         elif locks[one.itemId]:
             dropped.append({"itemId": one.itemId, "why": str(locks[one.itemId])})
-        elif global_lock and one.decision == "adopt":
-            dropped.append({"itemId": one.itemId, "why": GLOBAL_LOCK_WHY})
         else:
             decisions.append({"itemId": one.itemId, "decision": one.decision})
     step = output.next
@@ -214,7 +209,7 @@ async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str,
     from pydantic_ai import Agent, ModelRetry
 
     from . import agent as agent_module
-    from .collab import last_round_id, load_thread, read_global_lock, record_auto_step
+    from .collab import last_round_id, load_thread, record_auto_step
     from .run_errors import RUN_ERROR_SENTENCES, run_error_code
     from .settings import ModelUnavailableError, reset_package, set_package
 
@@ -247,10 +242,7 @@ async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str,
     rounds = thread["rounds"]
     directions = last_directions(rounds)
     pending = pending_proposals(package, thread_id)
-    # 全局锁定照书里那一格、这一步开问这一刻读（同 `dispatch`）：问到一半作者关掉，这一步照旧按开着滤。
-    global_lock = read_global_lock(package)
-    text = brief(goal=goal, step=step, max_steps=max_steps, rounds=rounds, directions=directions, pending=pending,
-                 global_lock=global_lock)
+    text = brief(goal=goal, step=step, max_steps=max_steps, rounds=rounds, directions=directions, pending=pending)
     stand_in = Agent(model, output_type=AutoStepOutput, instructions=instructions(), retries=0)
 
     @stand_in.output_validator
@@ -272,6 +264,6 @@ async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str,
         _LOG.warning("auto step failed: thread=%s run=%s step=%s %s", thread_id, run_id, step, failure["detail"])
         record([], [], None, failure)
         raise AutoStepFailed(failure) from error
-    decisions, dropped, next_step = settle(result.output, pending, directions, global_lock)
+    decisions, dropped, next_step = settle(result.output, pending, directions)
     record(decisions, dropped, next_step)
     return {"runId": run_id, "step": step, "decisions": decisions, "dropped": dropped, "next": next_step}

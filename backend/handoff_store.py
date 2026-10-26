@@ -4,7 +4,7 @@
 （`PATCH …/handoffs/{id}`，`edited_by` author），每改一次 `version` 加一；作者点批准那一轮先核版本、位置，核过了 `pending` → `writing`，写成 `written`
 （记下提议的 item id），停掉 / 出错回 `pending`（记下那句话）；作者放弃是 `discarded`。只有 `pending` 的能改、能批、能放弃。
 
-接口给的那一份（`view`）：`{id, version, editedBy, status, createdRoundId, updatedRoundId, handoff, proposalItemId, lastError}`，`handoff` 是交接单那几格
+接口给的那一份（`view`）：`{id, version, editedBy, status, createdRoundId, updatedRoundId, handoff, proposalItemId, lastError, approvedBy}`，`handoff` 是交接单那几格
 （`write_prose` / `draft_handoff` 的参数名，snake_case 原样），`lastError` 是 `{message}` 或 `None`。作者的原话不进接口：只给交接包用（`author_words`）。
 """
 from __future__ import annotations
@@ -48,6 +48,9 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
         "createdRoundId": row["created_round_id"], "updatedRoundId": row["updated_round_id"],
         "handoff": json.loads(row["handoff_json"]), "proposalItemId": row["proposal_item_id"],
         "lastError": None if row["last_error"] is None else {"message": row["last_error"]},
+        # 谁让它开写的（单子 order-be-ai-modes）：author 作者批准 / continuous 允许修改·连贯起草了就写 / auto 全自动模式；还没写（待批准、放弃了、
+        # 没写成回到待批准）是 `None`。
+        "approvedBy": row["approved_by"],
     }
 
 
@@ -146,9 +149,11 @@ def discard(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, A
         return _view(_row(conn, thread_id, handoff_id))
 
 
-def start_writing(package: str | Path, thread_id: str, handoff_id: str, version: int, round_id: str, words: str) -> dict[str, Any]:
+def start_writing(package: str | Path, thread_id: str, handoff_id: str, version: int, round_id: str, words: str,
+                  approved_by: str = "author") -> dict[str, Any]:
     """作者批准的这一张、这一版开写：还是待批准、版本对得上就改成正在写（作者这一轮的话记进原话），交回那一份；不行抛 `HandoffNotFound` /
-    `HandoffConflict`（那句话就是这一轮开场里告诉对话模型的为什么）。"""
+    `HandoffConflict`（那句话就是这一轮开场里告诉对话模型的为什么）。`approved_by`：谁让它开写的（author / continuous / auto），没写成回到
+    待批准时清掉（`back_to_pending`）。"""
     with closed_after(_connect(package)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _row(conn, thread_id, handoff_id)
@@ -157,8 +162,8 @@ def start_writing(package: str | Path, thread_id: str, handoff_id: str, version:
         if row["version"] != version:
             raise HandoffConflict(f"作者批准的是第 {version} 版，可这张交接单现在是第 {row['version']} 版（批准之后又改过）", _view(row))
         conn.execute(
-            "UPDATE handoff SET status=?, author_words_json=?, last_error=NULL, updated_at=? WHERE id=?",
-            (WRITING, _with_words(row, round_id, "approve", words), _now(), handoff_id),
+            "UPDATE handoff SET status=?, author_words_json=?, last_error=NULL, approved_by=?, updated_at=? WHERE id=?",
+            (WRITING, _with_words(row, round_id, "approve", words), approved_by, _now(), handoff_id),
         )
         conn.commit()
         return _view(_row(conn, thread_id, handoff_id))
@@ -175,6 +180,6 @@ def finish_writing(package: str | Path, handoff_id: str, item_id: str) -> None:
 def back_to_pending(package: str | Path, handoff_id: str, message: str) -> None:
     """没写成（停掉、出错、这一轮收尾时还在写）：回到待批准，记下那句话。已经写成的不动。"""
     with closed_after(_connect(package)) as conn:
-        conn.execute("UPDATE handoff SET status=?, last_error=?, updated_at=? WHERE id=? AND status=?",
+        conn.execute("UPDATE handoff SET status=?, last_error=?, approved_by=NULL, updated_at=? WHERE id=? AND status=?",
                      (PENDING, message, _now(), handoff_id, WRITING))
         conn.commit()

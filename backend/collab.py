@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -103,6 +105,9 @@ def _connect(package: str | Path) -> sqlite3.Connection:
     # 旧对话这一格是空的——它们开始的时候没有盘点，照旧聊、不补（作者定的「只放开场那一份」）。只加一列、不动别的行，一个字不丢。
     if "thread" in tables:
         _add_column(conn, "thread", "opening_text", "TEXT")
+    # 交接单是谁批的（单子 order-be-ai-modes：作者 / 允许修改·连贯 / 全自动模式）：只加一列，旧的几张是空的（= 还没写）。
+    if "handoff" in tables:
+        _add_column(conn, "handoff", "approved_by", "TEXT")
     conn.execute("PRAGMA user_version = 2")
     conn.executescript(
         """
@@ -196,7 +201,29 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           version INTEGER NOT NULL, edited_by TEXT NOT NULL, status TEXT NOT NULL,
           handoff_json TEXT NOT NULL, author_words_json TEXT NOT NULL,
           proposal_item_id TEXT, last_error TEXT,
-          created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          approved_by TEXT
+        );
+        -- 三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）：整本书一个档，替掉 `global_lock` 那一格的意思（`read_ai_mode`）。
+        -- 至多一行（id = 1）：`mode` 是 readonly（只读锁定）/ review（允许修改·复核）/ continuous（允许修改·连贯）；`edit_mode` 是上一次选的
+        -- 「允许修改」子选项（review / continuous），直接点「允许修改」沿用它。全自动模式不存：它是「跑一次」，跑的那几轮请求里带着。没有这一行
+        -- = 还没换过档，照 `global_lock` 升上来。`global_lock` 照旧跟着写（只读锁定是 1，别的是 0），旧版本程序只认它。同 global_lock：只加表、
+        -- 不升版本号。
+        CREATE TABLE IF NOT EXISTS ai_mode (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          mode TEXT NOT NULL, edit_mode TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        -- 换档那一刻（作者 10-26「换档那一刻在对话里留一行『从 A 换到 B』」）：整本书的，读对话时只带这条对话第一轮到最后一轮之间的。
+        CREATE TABLE IF NOT EXISTS mode_change (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          changed_at TEXT NOT NULL, from_mode TEXT NOT NULL, to_mode TEXT NOT NULL
+        );
+        -- 这一轮开跑时是哪一档（作者 10-26「每一轮记下当时是哪一档」）：readonly / review / continuous / auto（带 `forwardedProps.auto` 的那几轮，
+        -- 不管书里存的是哪一档）。这一张出现之前的旧轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_mode (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          mode TEXT NOT NULL
         );
         -- 这一轮是自动模式替作者发的（作者 10-21「ai回复的气泡颜色要与用户有所差异 并且注明是 AI 自动」）：请求里 `forwardedProps.auto`
         -- 的那两格，`run_id` 是这一次自动跑的 id（前端起的），`step` 是第几步（从 1 起；第 0 步是作者自己写目标的那一轮，不带这一格）。
@@ -511,7 +538,15 @@ def load_round_meta(package: str | Path, thread_id: str, run_id: str) -> dict[st
             "ended": None if ended is None else ended["ended"],
             # 交接写正文（作者 10-26）：同整条对话里那一轮的 `writer`（气泡底下读这一份，不重读整条对话）。
             "writer": _writer_view(conn, round_id),
+            # 这一轮开跑时是哪一档（单子 order-be-ai-modes）：同整条对话里那一轮的 `mode`。
+            "mode": _round_mode_view(conn, round_id),
         }
+
+
+def _round_mode_view(conn: sqlite3.Connection, round_id: str) -> str | None:
+    """这一轮开跑时是哪一档（`round_mode`）；这一张出现之前的旧轮是 `None`。"""
+    row = conn.execute("SELECT mode FROM round_mode WHERE round_id=?", (round_id,)).fetchone()
+    return None if row is None else str(row["mode"])
 
 
 def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
@@ -601,14 +636,18 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     "auto": None if auto is None else {"runId": auto["run_id"], "step": auto["step"]},
                     # 这一轮之后替身走的那几步（一般一次；前端只在一轮收尾后问一次）：拍板、滤掉、下一步 / 为什么停、出错。
                     "autoSteps": auto_steps,
+                    # 这一轮开跑时是哪一档（单子 order-be-ai-modes，气泡上标出来）；旧轮是 `None`。
+                    "mode": _round_mode_view(conn, row["id"]),
                 })
+            # 换档那几刻（作者 10-26「换档那一刻在对话里留一行」）：只带这条对话第一轮到最后一轮之间的，前端按时间插在气泡之间。
+            mode_changes = mode_changes_between(conn, rounds[0]["created_at"], rounds[-1]["created_at"]) if rounds else []
         except InvalidCollaborationHistoryError:
             raise
         except (TypeError, ValueError) as exc:
             raise InvalidCollaborationHistoryError(
                 "协作历史无法读取；请保留作品包并联系支持人员"
             ) from exc
-    return {"threadId": thread["id"], "focus": focus, "rounds": result}
+    return {"threadId": thread["id"], "focus": focus, "rounds": result, "modeChanges": mode_changes}
 
 
 def _auto_step_view(row: sqlite3.Row) -> dict[str, Any]:
@@ -749,24 +788,111 @@ def _restore_user_prompt(messages: list[Any], user_message: str, opening: str | 
     return [request, *messages]
 
 
-def read_global_lock(package: str | Path) -> bool:
-    """这本书的全局锁定开着没有（`global_lock` 那一行）。这本书还没有协作库（一轮没聊过、开关也没开过）就是关着——**读不建库**。"""
+# 三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）。书里存的那三档；一轮记的多一档 auto（全自动模式跑的那几轮）。
+MODES = ("readonly", "review", "continuous")
+EDIT_MODES = ("review", "continuous")
+ROUND_MODES = (*MODES, "auto")
+DEFAULT_EDIT_MODE = "review"
+
+
+def _mode_view(row: sqlite3.Row | None, lock: sqlite3.Row | None) -> dict[str, Any]:
+    """`{mode, editMode, updatedAt}`。
+
+    - 还没换过档（没有 `ai_mode` 那一行）：照 `global_lock` 升上来——开着的是只读锁定，别的是允许修改·复核（作者 10-26「现在开着只读锁定的书是
+      「只读锁定」，其余是「允许修改 · 正文需复核」」）；
+    - 旧版本程序只认 `global_lock`：它在这一行之后又开 / 关过（`global_lock.updated_at` 比这一行新），照它——开着是只读锁定；关着的话，原来是
+      只读锁定的回到上一次选的「允许修改」子选项，原来是允许修改的不动。新程序两格同一刻一起写，时间一样，照这一行。"""
+    edit = str(row["edit_mode"]) if row is not None else DEFAULT_EDIT_MODE
+    if row is None:
+        on = lock is not None and bool(lock["enabled"])
+        return {"mode": "readonly" if on else DEFAULT_EDIT_MODE, "editMode": edit, "updatedAt": None if lock is None else lock["updated_at"]}
+    mode, at = str(row["mode"]), str(row["updated_at"])
+    if lock is not None and str(lock["updated_at"]) > at:
+        mode = "readonly" if lock["enabled"] else (edit if mode == "readonly" else mode)
+        at = str(lock["updated_at"])
+    return {"mode": mode, "editMode": edit, "updatedAt": at}
+
+
+def _read_mode_rows(conn: sqlite3.Connection) -> dict[str, Any]:
+    return _mode_view(conn.execute("SELECT * FROM ai_mode WHERE id = 1").fetchone(),
+                      conn.execute("SELECT enabled, updated_at FROM global_lock WHERE id = 1").fetchone())
+
+
+def read_ai_mode(package: str | Path) -> dict[str, Any]:
+    """这本书现在是哪一档（`GET /ai-mode`）：`{mode, editMode, updatedAt}`，见 `_mode_view`。这本书还没有协作库（一轮没聊过、没换过档）就是
+    允许修改·复核、`updatedAt` 是 `None`——**读不建库**。"""
     if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
-        return False
+        return {"mode": DEFAULT_EDIT_MODE, "editMode": DEFAULT_EDIT_MODE, "updatedAt": None}
     with closed_after(_connect(package)) as conn:
-        row = conn.execute("SELECT enabled FROM global_lock WHERE id = 1").fetchone()
-    return row is not None and bool(row["enabled"])
+        return _read_mode_rows(conn)
 
 
-def set_global_lock(package: str | Path, on: bool) -> None:
-    """开 / 关这本书的全局锁定。只写 `global_lock` 那一行，别的一样不碰（作品库的 `content_lock`、清单、对话都不动）。"""
+def set_ai_mode(package: str | Path, mode: str) -> dict[str, Any]:
+    """换档（`PUT /ai-mode`）：`mode` 是 `MODES` 里的一个（全自动模式不存，`ValueError`）。是 review / continuous 时 `editMode` 跟着改；
+    `global_lock` 跟着写（只读锁定是 1，别的是 0：旧版本程序打开这本书看到的「锁没锁」和这里一致）；档真变了记一行 `mode_change`。
+    别的一样不碰（作品库的 `content_lock`、清单、对话、还在等批准的交接单都不动——换到连贯修改，它们也不会自己开写）。交回换完的那一份。"""
+    if mode not in MODES:
+        raise ValueError(f"mode 只能是 {' / '.join(MODES)}")
+    now = _now()
     with closed_after(_connect(package)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        before = _read_mode_rows(conn)
+        edit = mode if mode in EDIT_MODES else str(before["editMode"])
+        conn.execute(
+            "INSERT INTO ai_mode(id, mode, edit_mode, updated_at) VALUES (1, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, edit_mode = excluded.edit_mode, updated_at = excluded.updated_at",
+            (mode, edit, now),
+        )
         conn.execute(
             "INSERT INTO global_lock(id, enabled, updated_at) VALUES (1, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
-            (1 if on else 0, _now()),
+            (1 if mode == "readonly" else 0, now),
         )
+        if before["mode"] != mode:
+            conn.execute("INSERT INTO mode_change(changed_at, from_mode, to_mode) VALUES (?, ?, ?)", (now, before["mode"], mode))
         conn.commit()
+        return _read_mode_rows(conn)
+
+
+def read_global_lock(package: str | Path) -> bool:
+    """这本书现在是不是只读锁定（`read_ai_mode` 的 `mode`）。~~`global_lock` 那一行~~：10-27 起三个模式替掉它（单子 order-be-ai-modes），
+    这一格照旧跟着写、给旧版本程序看，读以 `ai_mode` 为准（旧版本后来又开关过的照它，见 `_mode_view`）。**读不建库**。"""
+    return read_ai_mode(package)["mode"] == "readonly"
+
+
+def set_global_lock(package: str | Path, on: bool) -> None:
+    """开 / 关只读锁定（`PUT /global-lock`，界面换成三个模式那个下拉之前它还在用）：开 = 换到只读锁定；关 = 换到上一次选的「允许修改」子选项。
+    照 `set_ai_mode` 写（`global_lock` 跟着写、换档记一行）。"""
+    set_ai_mode(package, "readonly" if on else str(read_ai_mode(package)["editMode"]))
+
+
+_ROUND_MODE: ContextVar[str | None] = ContextVar("round_ai_mode", default=None)
+
+
+@contextmanager
+def round_mode(mode: str | None) -> Iterator[None]:
+    """一轮里那几次记提议（工具在线程里跑）照这一轮开跑时定的那一档挡不挡（`readonly_now`）。`agent.dispatch` 包着跑那一轮、读回包那一段。"""
+    token = _ROUND_MODE.set(mode)
+    try:
+        yield
+    finally:
+        _ROUND_MODE.reset(token)
+
+
+def readonly_now(package: str | Path) -> bool:
+    """记一条提议那一刻挡不挡（`locks.check_proposal`）：一轮里照这一轮开跑时定的那一档（全自动模式那几轮是 auto，书里存的是只读锁定也照常记；
+    跑到一半作者换了档，这一轮照旧），一轮以外照书里存的（`read_global_lock`）。"""
+    mode = _ROUND_MODE.get()
+    return mode == "readonly" if mode is not None else read_global_lock(package)
+
+
+def mode_changes_between(conn: sqlite3.Connection, start: str, end: str) -> list[dict[str, str]]:
+    """这一段时间里换过的档（含两头）：`[{at, from, to}]`，按时间。"""
+    rows = conn.execute(
+        "SELECT changed_at, from_mode, to_mode FROM mode_change WHERE changed_at >= ? AND changed_at <= ? ORDER BY changed_at, id",
+        (start, end),
+    ).fetchall()
+    return [{"at": row["changed_at"], "from": row["from_mode"], "to": row["to_mode"]} for row in rows]
 
 
 def thread_opening(package: str | Path, thread_id: str) -> tuple[bool, str | None]:
@@ -813,6 +939,7 @@ def save_round(
     usage_record: Mapping[str, Any] | None = None,
     auto: Mapping[str, Any] | None = None,
     writer_record: Mapping[str, Any] | None = None,
+    mode: str | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
@@ -831,7 +958,9 @@ def save_round(
 
     `auto`：这一轮是自动模式替作者发的（`round_auto`，`{runId, step}`，`agent.dispatch` 核过形状交来的）；`None` = 作者自己发的。
 
-    `writer_record`：这一轮交接写正文用了多少（`round_writer`，`writer.WriterTally.record()` 那个形状）；`None` = 没交接过。"""
+    `writer_record`：这一轮交接写正文用了多少（`round_writer`，`writer.WriterTally.record()` 那个形状）；`None` = 没交接过。
+
+    `mode`：这一轮开跑时是哪一档（`round_mode`，`ROUND_MODES` 里的一个，`agent.dispatch` 定的）；`None` = 不记（老调用方、夹具）。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -893,6 +1022,8 @@ def save_round(
                  writer_record.get("outputTokens"), writer_record.get("cacheReadTokens"), writer_record.get("cacheWriteTokens"),
                  writer_record["elapsedMs"]),
             )
+        if mode is not None:
+            conn.execute("INSERT INTO round_mode(round_id, mode) VALUES(?, ?)", (round_id, mode))
         conn.commit()
 
 
@@ -960,7 +1091,7 @@ def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool
 
 _ROUND_TABLES_DELETE_ORDER = (
     "tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model", "round_end", "round_usage", "round_auto",
-    "round_writer",
+    "round_writer", "round_mode",
 )
 
 

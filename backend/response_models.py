@@ -1049,9 +1049,22 @@ class UpdateSeenResponse(ResponseModel):
 
 
 class GlobalLockState(ResponseModel):
-    """`GET /global-lock`：这本书的全局锁定（作者 10-21「全局锁定（只读模式）」）开着没有。"""
+    """`GET /global-lock`：这本书是不是只读锁定（作者 10-21「全局锁定（只读模式）」；10-26 起是三个模式里的那一档，同 `GET /ai-mode` 的 `mode == "readonly"`）。"""
 
     on: bool
+
+
+AiMode = Literal["readonly", "review", "continuous"]
+EditMode = Literal["review", "continuous"]
+
+
+class AiModeState(ResponseModel):
+    """`GET` / `PUT /ai-mode`：这本书现在是哪一档（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）。全自动模式不在这里：它是「跑一次」，跑的那几轮
+    请求里带 `forwardedProps.auto`。"""
+
+    mode: AiMode = Field(description="readonly 只读锁定 / review 允许修改·复核（交接单要作者批准才写）/ continuous 允许修改·连贯（交接单起草了就写）。")
+    edit_mode: EditMode = Field(description="上一次选的「允许修改」子选项：直接点「允许修改」沿用它；第一次是 review。")
+    updated_at: str | None = Field(description="上一次换档的时间；还没换过（照旧的只读锁定升上来的、从来没开过）是 null。")
 
 
 class GlobalLockResponse(ResponseModel):

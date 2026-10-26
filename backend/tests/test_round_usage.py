@@ -153,8 +153,9 @@ def test_one_request_records_tokens_cache_timing_tps_and_the_served_model(
     }
     assert one["model"]["responded"] == [{"name": "served-x", "requests": 1}]
     # 本次会话里刚回完的那一轮按 round id 来要的那一份，和整条对话里那一轮是同一份。
-    # `writer`：这一轮没交接写正文（作者 10-26，单子 order-be-writer-model）。
-    assert load_round_meta(str(seeded), THREAD, "run-1") == {"usage": one["usage"], "model": one["model"], "ended": None, "writer": None}
+    # `writer`：这一轮没交接写正文（作者 10-26，单子 order-be-writer-model）；`mode`：这一轮开跑时的档（单子 order-be-ai-modes，没换过档是复核）。
+    assert load_round_meta(str(seeded), THREAD, "run-1") == {"usage": one["usage"], "model": one["model"], "ended": None, "writer": None,
+                                                             "mode": "review"}
 
 
 def test_several_requests_in_one_round_add_up_and_models_rank_by_use(
@@ -255,6 +256,8 @@ def test_round_meta_route_finds_the_round_by_the_frontend_run_id_and_answers_404
         "ended": "stopped",
         # 这一轮没交接写正文（作者 10-26，单子 order-be-writer-model）。
         "writer": None,
+        # 直接存的这一轮没记档（单子 order-be-ai-modes：`save_round` 不带 `mode` 就不记，同这一格出现之前的旧轮）。
+        "mode": None,
     }
     # 别的对话里没有这一轮。
     assert client.get("/agent/threads/other/runs/run-x/meta").status_code == 404

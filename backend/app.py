@@ -74,7 +74,9 @@ from .collab import (
     delete_round,
     delete_thread,
     load_thread,
+    read_ai_mode,
     read_global_lock,
+    set_ai_mode,
     set_global_lock,
 )
 from .data_migration import (
@@ -191,6 +193,7 @@ from .plan_request_models import (
 )
 from .response_models import (
     AiDecisionReport,
+    AiModeState,
     BeatDeletionResponse,
     BeatStructureChange,
     BeatTextRange,
@@ -460,9 +463,16 @@ class WritingRulePatch(StrictRequest):
 
 
 class GlobalLockBody(StrictRequest):
-    """全局锁定（作者 10-21「全局锁定（只读模式）」）开 / 关：整本书、所有对话一个开关，存在书里（`collab.global_lock`）。"""
+    """全局锁定（作者 10-21「全局锁定（只读模式）」）开 / 关：整本书、所有对话一个开关。10-26 起是三个模式里的只读锁定那一档：开 = 换到只读锁定，
+    关 = 换到上一次选的「允许修改」子选项（`collab.set_global_lock`）。界面换成三个模式那个下拉之前它还在用。"""
 
     on: bool
+
+
+class AiModeBody(StrictRequest):
+    """换档（作者 10-26，单子 order-be-ai-modes）：readonly / review / continuous。全自动模式不存（它是「跑一次」），不收。"""
+
+    mode: Literal["readonly", "review", "continuous"]
 
 
 class LockToggle(StrictRequest):
@@ -1012,6 +1022,10 @@ class AgentRoundWriter(ResponseModel):
     elapsed_ms: int
 
 
+# 一轮开跑时是哪一档（单子 order-be-ai-modes，`collab.round_mode`）：书里存的那三档，加全自动模式那几轮的 auto。
+RoundMode = Literal["readonly", "review", "continuous", "auto"]
+
+
 class AgentRoundMeta(ResponseModel):
     """本次会话里刚回完的那一轮（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）：用了多少、用的哪个模型、怎么结束的、交接写正文用了多少。"""
 
@@ -1020,6 +1034,8 @@ class AgentRoundMeta(ResponseModel):
     ended: Literal["stopped", "failed"] | None
     # 交接写正文（作者 10-26）：同整条对话里那一轮的 `writer`；没交接过是 `null`。
     writer: AgentRoundWriter | None
+    # 这一轮开跑时是哪一档（单子 order-be-ai-modes）：同整条对话里那一轮的 `mode`。
+    mode: RoundMode | None
 
 
 class AgentRoundAuto(ResponseModel):
@@ -1123,6 +1139,9 @@ class AgentRound(ResponseModel):
     # 自动模式（作者 10-21）：这一轮是替作者发的那一格（作者自己发的是 `null`，气泡上「AI 自动」读它），和这一轮之后替身走的那几步。
     auto: AgentRoundAuto | None
     auto_steps: list[AgentAutoStep]
+    # 这一轮开跑时是哪一档（单子 order-be-ai-modes，气泡上标出来）：readonly / review / continuous / auto（全自动模式那几轮，不管书里存的是哪一档）；
+    # 这一格出现之前的旧轮是 `null`。
+    mode: RoundMode | None
 
 
 class HandoffRefShape(BaseModel):
@@ -1178,6 +1197,16 @@ class AgentHandoff(ResponseModel):
     handoff: HandoffShape
     proposal_item_id: str | None
     last_error: HandoffLastError | None
+    # 谁让它开写的（单子 order-be-ai-modes）：author 作者批准 / continuous 允许修改·连贯起草了就写 / auto 全自动模式；还没写的是 `null`。
+    approved_by: Literal["author", "continuous", "auto"] | None
+
+
+class AgentModeChange(ResponseModel):
+    """换档那一刻（作者 10-26「换档那一刻在对话里留一行『从 A 换到 B』」）。全自动模式不存，`from` / `to` 只会是书里存的那三档。"""
+
+    at: str
+    from_: Literal["readonly", "review", "continuous"] = Field(alias="from")
+    to: Literal["readonly", "review", "continuous"]
 
 
 class AgentThread(ResponseModel):
@@ -1186,6 +1215,8 @@ class AgentThread(ResponseModel):
     rounds: list[AgentRound]
     # 这条对话的全部交接单（作者 10-26 再改），同 `GET /agent/threads/{thread_id}/handoffs`。
     handoffs: list[AgentHandoff]
+    # 换档那几刻（单子 order-be-ai-modes）：只带这条对话第一轮到最后一轮之间的，按时间；前端插在气泡之间。
+    mode_changes: list[AgentModeChange]
 
 
 class HandoffRefBody(StrictRequest):
@@ -2549,14 +2580,16 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
 
+    # ~~全局锁定一个开关~~：10-26 起是三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）。`/global-lock` 两条留着当兼容：界面换成三个模式
+    # 那个下拉（fe 那一单）之前它还在用；读写的是同一份（`collab.read_ai_mode` / `set_ai_mode`），只读锁定 = 开着。
     @app.get("/global-lock", response_model=None, responses={200: {"model": GlobalLockState}})
     def get_global_lock(package: str | None = None) -> dict[str, Any]:
-        """全局锁定（作者 10-21）开着没有。前端读作品时一起读（`api/client.ts` 的 `fetchGlobalLock`）。"""
+        """这本书是不是只读锁定（三个模式里的那一档）。前端读作品时一起读（`api/client.ts` 的 `fetchGlobalLock`）。"""
         return {"on": read_global_lock(selected_package(package))}
 
     @app.put("/global-lock", response_model=None, responses={200: {"model": GlobalLockResponse}})
     def put_global_lock(body: GlobalLockBody, package: str | None = None) -> dict[str, Any]:
-        """开 / 关全局锁定：只写协作库那一行，作品库一个字不动（`content_lock` 也不动），回作品此刻的 revision。"""
+        """开 = 换到只读锁定，关 = 换到上一次选的「允许修改」子选项：只写协作库，作品库一个字不动（`content_lock` 也不动），回作品此刻的 revision。"""
         chosen = selected_package(package)
         set_global_lock(chosen, body.on)
         return {"on": body.on, "revision": int(load_work(chosen)["revision"])}
@@ -2582,6 +2615,17 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         from .updater import mark_seen
 
         return {"seen": mark_seen(app_data_dir())}
+
+    @app.get("/ai-mode", response_model=None, responses={200: {"model": AiModeState}})
+    def get_ai_mode(package: str | None = None) -> dict[str, Any]:
+        """这本书现在是哪一档（作者 10-26：只读锁定 / 允许修改·复核 / 允许修改·连贯；全自动模式是「跑一次」，不在这里）。没换过档的照旧的只读锁定升上来。"""
+        return read_ai_mode(selected_package(package))
+
+    @app.put("/ai-mode", response_model=None, responses={200: {"model": AiModeState}})
+    def put_ai_mode(body: AiModeBody, package: str | None = None) -> dict[str, Any]:
+        """换档：整本书、所有对话一个档。review / continuous 时「允许修改」的子选项跟着记下；只读锁定那一格（`global_lock`）跟着写，旧版本程序认它。
+        档真变了记一行换档（对话里「从 A 换到 B」）。还在等批准的交接单不动：换到连贯修改，它们也不会自己开写。回换完的那一份。"""
+        return set_ai_mode(selected_package(package), body.mode)
 
     @app.post("/locks/toggle", response_model=None, responses={200: {"model": LockToggleResponse}})
     def post_lock_toggle(body: LockToggle, package: str | None = None) -> dict[str, Any]:

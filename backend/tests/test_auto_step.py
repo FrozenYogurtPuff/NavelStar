@@ -30,7 +30,6 @@ from backend.app import create_app
 from backend.auto_step import (
     AI_LIMIT,
     AUTHOR_LIMIT,
-    GLOBAL_LOCK_BRIEF_LINE,
     INSTRUCTIONS_PATH,
     RECENT_ROUNDS,
     SILENT_REASON,
@@ -194,11 +193,12 @@ def test_the_same_item_decided_twice_keeps_only_the_first(book: tuple[Path, Test
     assert body["dropped"] == [{"itemId": item, "why": "同一条拍了两次，只认第一次"}]
 
 
-def test_with_the_global_lock_on_adoptions_are_dropped_rejections_go_through_and_the_brief_says_so(
+def test_a_stored_read_only_mode_no_longer_holds_the_stand_in_back(
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """全局锁定（作者 10-21）开着：采纳的一律进 `dropped`（「全局锁定中」），放弃照常；逐条锁着的照旧报它自己那一句；简报里多那一句。
-    关掉再问同一步：简报只差那一行（关着时和加这一格之前逐字一样），拍板照常。"""
+    """~~全局锁定开着：采纳的一律进 `dropped`（「只读锁定中」），简报里多那一句~~：10-27 起全自动模式是三个模式里的一档（单子 order-be-ai-modes），
+    它跑的时候不管书里存的是哪一档都照允许修改·连贯放行，「自动 + 只读」这个组合没了。书里存着只读锁定：采纳照常、只滤逐条锁着的（报它自己那一句），
+    简报里没有「只读锁定中」那一句；换回允许修改再问同一步，简报逐字一样、拍板一样。"""
     package, client = book
     free = _propose(package, "propose_chapter", action="rename", id="c1", title="入司之夜")
     other = _propose(package, "propose_chapter", action="rename", id="c2", title="名册夜点")
@@ -212,11 +212,9 @@ def test_with_the_global_lock_on_adoptions_are_dropped_rejections_go_through_and
     on = _StandIn({"decisions": decisions, "next": SAY})
     _stand_in(monkeypatch, on)
     body = _step(client).json()
-    # 变异点：不看全局锁定，这里多一条采纳；放弃也滤，这里是空的。
-    assert body["decisions"] == [{"itemId": other, "decision": "reject"}]
-    assert body["dropped"] == [{"itemId": free, "why": "只读锁定中"}, {"itemId": locked, "why": locked_why}]
-    assert GLOBAL_LOCK_BRIEF_LINE == "只读锁定中：这本书只读，只能讨论、给意见，不要叫 AI 改书，也不要采纳。"
-    assert f"现在是第 1 步，不限步数。\n{GLOBAL_LOCK_BRIEF_LINE}\n" in on.briefs[0]
+    assert body["decisions"] == [{"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"}]
+    assert body["dropped"] == [{"itemId": locked, "why": locked_why}]
+    assert "只读锁定" not in on.briefs[0]
     lines = {line.split("；")[0]: line for line in on.briefs[0].splitlines() if line.startswith("- id=")}
     assert lines[f"- id={locked}"].endswith(f"锁着（不能采纳、也不能放弃）：{locked_why}")
     assert lines[f"- id={free}"].endswith("；没锁")
@@ -227,8 +225,7 @@ def test_with_the_global_lock_on_adoptions_are_dropped_rejections_go_through_and
     body = _step(client).json()
     assert body["decisions"] == [{"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"}]
     assert body["dropped"] == [{"itemId": locked, "why": locked_why}]
-    assert "只读锁定" not in off.briefs[0]
-    assert off.briefs[0] == on.briefs[0].replace(f"{GLOBAL_LOCK_BRIEF_LINE}\n", "", 1)
+    assert off.briefs[0] == on.briefs[0]
 
 
 @pytest.mark.parametrize(("next_step", "expected"), [

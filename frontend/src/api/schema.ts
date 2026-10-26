@@ -1174,12 +1174,12 @@ export interface paths {
         };
         /**
          * Get Global Lock
-         * @description 全局锁定（作者 10-21）开着没有。前端读作品时一起读（`api/client.ts` 的 `fetchGlobalLock`）。
+         * @description 这本书是不是只读锁定（三个模式里的那一档）。前端读作品时一起读（`api/client.ts` 的 `fetchGlobalLock`）。
          */
         get: operations["get_global_lock_global_lock_get"];
         /**
          * Put Global Lock
-         * @description 开 / 关全局锁定：只写协作库那一行，作品库一个字不动（`content_lock` 也不动），回作品此刻的 revision。
+         * @description 开 = 换到只读锁定，关 = 换到上一次选的「允许修改」子选项：只写协作库，作品库一个字不动（`content_lock` 也不动），回作品此刻的 revision。
          */
         put: operations["put_global_lock_global_lock_put"];
         post?: never;
@@ -1217,6 +1217,31 @@ export interface paths {
         put?: never;
         /** Post Update Seen */
         post: operations["post_update_seen_update_seen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ai Mode
+         * @description 这本书现在是哪一档（作者 10-26：只读锁定 / 允许修改·复核 / 允许修改·连贯；全自动模式是「跑一次」，不在这里）。没换过档的照旧的只读锁定升上来。
+         */
+        get: operations["get_ai_mode_ai_mode_get"];
+        /**
+         * Put Ai Mode
+         * @description 换档：整本书、所有对话一个档。review / continuous 时「允许修改」的子选项跟着记下；只读锁定那一格（`global_lock`）跟着写，旧版本程序认它。
+         *     档真变了记一行换档（对话里「从 A 换到 B」）。还在等批准的交接单不动：换到连贯修改，它们也不会自己开写。回换完的那一份。
+         */
+        put: operations["put_ai_mode_ai_mode_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2364,6 +2389,26 @@ export interface components {
             /** Proposalitemid */
             proposalItemId: string | null;
             lastError: components["schemas"]["HandoffLastError"] | null;
+            /** Approvedby */
+            approvedBy: ("author" | "continuous" | "auto") | null;
+        };
+        /**
+         * AgentModeChange
+         * @description 换档那一刻（作者 10-26「换档那一刻在对话里留一行『从 A 换到 B』」）。全自动模式不存，`from` / `to` 只会是书里存的那三档。
+         */
+        AgentModeChange: {
+            /** At */
+            at: string;
+            /**
+             * From
+             * @enum {string}
+             */
+            from: "readonly" | "review" | "continuous";
+            /**
+             * To
+             * @enum {string}
+             */
+            to: "readonly" | "review" | "continuous";
         };
         /**
          * AgentRespondedModel
@@ -2408,6 +2453,8 @@ export interface components {
             auto: components["schemas"]["AgentRoundAuto"] | null;
             /** Autosteps */
             autoSteps: components["schemas"]["AgentAutoStep"][];
+            /** Mode */
+            mode: ("readonly" | "review" | "continuous" | "auto") | null;
         };
         /**
          * AgentRoundAuto
@@ -2429,6 +2476,8 @@ export interface components {
             /** Ended */
             ended: ("stopped" | "failed") | null;
             writer: components["schemas"]["AgentRoundWriter"] | null;
+            /** Mode */
+            mode: ("readonly" | "review" | "continuous" | "auto") | null;
         };
         /**
          * AgentRoundModel
@@ -2574,6 +2623,8 @@ export interface components {
             rounds: components["schemas"]["AgentRound"][];
             /** Handoffs */
             handoffs: components["schemas"]["AgentHandoff"][];
+            /** Modechanges */
+            modeChanges: components["schemas"]["AgentModeChange"][];
         };
         /** AgentThreadSummary */
         AgentThreadSummary: {
@@ -2623,6 +2674,41 @@ export interface components {
              * @description 收下了：那一次 decide_proposals 还在等。false = 它已经回了（成了、超时了），这一句不记。
              */
             accepted: boolean;
+        };
+        /**
+         * AiModeBody
+         * @description 换档（作者 10-26，单子 order-be-ai-modes）：readonly / review / continuous。全自动模式不存（它是「跑一次」），不收。
+         */
+        AiModeBody: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "readonly" | "review" | "continuous";
+        };
+        /**
+         * AiModeState
+         * @description `GET` / `PUT /ai-mode`：这本书现在是哪一档（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）。全自动模式不在这里：它是「跑一次」，跑的那几轮
+         *     请求里带 `forwardedProps.auto`。
+         */
+        AiModeState: {
+            /**
+             * Mode
+             * @description readonly 只读锁定 / review 允许修改·复核（交接单要作者批准才写）/ continuous 允许修改·连贯（交接单起草了就写）。
+             * @enum {string}
+             */
+            mode: "readonly" | "review" | "continuous";
+            /**
+             * Editmode
+             * @description 上一次选的「允许修改」子选项：直接点「允许修改」沿用它；第一次是 review。
+             * @enum {string}
+             */
+            editMode: "review" | "continuous";
+            /**
+             * Updatedat
+             * @description 上一次换档的时间；还没换过（照旧的只读锁定升上来的、从来没开过）是 null。
+             */
+            updatedAt: string | null;
         };
         /** AnalysisPoint */
         AnalysisPoint: {
@@ -3643,7 +3729,8 @@ export interface components {
         };
         /**
          * GlobalLockBody
-         * @description 全局锁定（作者 10-21「全局锁定（只读模式）」）开 / 关：整本书、所有对话一个开关，存在书里（`collab.global_lock`）。
+         * @description 全局锁定（作者 10-21「全局锁定（只读模式）」）开 / 关：整本书、所有对话一个开关。10-26 起是三个模式里的只读锁定那一档：开 = 换到只读锁定，
+         *     关 = 换到上一次选的「允许修改」子选项（`collab.set_global_lock`）。界面换成三个模式那个下拉之前它还在用。
          */
         GlobalLockBody: {
             /** On */
@@ -3661,7 +3748,7 @@ export interface components {
         };
         /**
          * GlobalLockState
-         * @description `GET /global-lock`：这本书的全局锁定（作者 10-21「全局锁定（只读模式）」）开着没有。
+         * @description `GET /global-lock`：这本书是不是只读锁定（作者 10-21「全局锁定（只读模式）」；10-26 起是三个模式里的那一档，同 `GET /ai-mode` 的 `mode == "readonly"`）。
          */
         GlobalLockState: {
             /** On */
@@ -8475,6 +8562,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpdateSeenResponse"];
+                };
+            };
+        };
+    };
+    get_ai_mode_ai_mode_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiModeState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_ai_mode_ai_mode_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiModeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiModeState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
