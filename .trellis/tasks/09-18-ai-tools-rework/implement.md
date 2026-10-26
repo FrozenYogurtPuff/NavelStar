@@ -2736,3 +2736,21 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - fe 12 把都红；
     - CONTROL 打 F1（设置回包又多出 embeddingModel）、F2（传 semantic 的那次不记账）：F1 红 20（合同、老书、设置金样），F2 红 1，正是「照样记账」那一条。
   - 合前 09:30–09:32 两分钟没有写入。
+- 10-26 · **第 2b 步：未回收事项账、卷 / 10 章一段摘要、全书地图，合入**。be-step2b-threads-map 两笔 4ba1dd7 / 700b86a（从 9a947d3 起），CONTROL 摘到 main 328f650 上 = `5e473cc`，快进。
+  - 摘的时候撞两处，CONTROL 解：`app.py` 的 import（留 2f 删掉的、加 LedgerThreadList）；`test_contract.py` 路由表（加两条，设置那一行用 2f 去掉嵌入的版本）。schema.ts 自动合上，api:check 核过。
+  - 做了什么：
+    - `open_threads.py`：按书序一章一次记账，只给索引里的埋下 / 回收、不给正文，只能连着记，改前面一章从那一章起重记，有防抖；
+    - `book_map.py`：有卷按卷，没卷或一卷超过 30 章就每 10 章一段；全书地图 ≤ 6000 字，按水位截；
+    - 工具 `read_book_map` / `read_open_threads`（读工具、锁着照给）；
+    - `GET /organizer/threads`、`GET /organizer/map`，进度加账和地图两格；
+    - 『期待卡』『审稿』技能各补一句。
+  - be 也改了 fe 的四个文件（organizer.ts 解析器、它的测试、进度夹具、e2e 假模型），CONTROL 认：类型检查和 e2e 要这几处。
+  - be 八节，CONTROL 认 1、2、5–13。3、4 两条（只给最近 80 件，假书 275 次回收认上 155 次；改第 10 章要重记 333 次、140 万字）是同一个根，派 2b-2（`order-be-step2b2-ledger-recall.md`）：候选按字面在全部开着的事里找、每行记输入指纹、重记完接着往后核、id 沿用。
+  - 门槛：
+    - be 在 700b86a FAIL，只红 fe 的 `lock-title-order.test.tsx:143`（底子里就有）；be 做了 A/B，单跑、按进程组节流各 40 次，0 红。
+    - CONTROL 在 5e473cc 跑完整门槛 PASS（ruff / mypy / pytest 3771 / verify 272 文件 6795 / e2e 516），那一条也绿。
+    - 记为偶发红，交 fe 查（be 读代码的说法：142 行等的是乐观改掉的 data-lock，143 行同步读的 locks 要等 postLockToggle 回来）。
+  - 刀：
+    - be 7 把都红；
+    - CONTROL 打 B1（空章也问模型）、B2（before 改成不含那一章）：B1 红在调用数 `[1…] ≠ [3, 7]`，B2 红 2 条（含接口形状）。
+  - 合前 10:09–10:11 两分钟没有写入；合后 8000 上 /organizer/threads、/organizer/map 200，作者那本「账还没开始记」「地图做了 0 / 6 段」（还没指定索引模型）。
