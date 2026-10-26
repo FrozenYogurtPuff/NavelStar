@@ -2848,3 +2848,14 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - 头一回拼包，macOS arm64 的 Python 运行时下坏（sha256 a2bb31ef… ≠ 写死的 e1d745b0…）。GitHub API 上这个文件登记的 digest 就是 e1d745b0…、9-24 以后没改过，重拼就过了。派 be 小单：校验不对删掉重下，共 3 次。
     - publish 的数据闸用 `settings\.json` 认设置，把接口合同 `contracts/model-settings.json`、`model-settings-golden.json` 认成了设置（里面只有回包形状和占位符，秘密扫描 0 命中）。CONTROL 把闸收窄成 `(^|/)settings\.json$`，核过 data/settings.json、任何目录下的 settings.json、sqlite、.env 照旧挡。
     - 第一次 publish 推了 main（0b67ed7..9102391），可 Release 挂 macos-arm64 包时 HTTP 408 超时，gh 把草稿删了、没留标签；重跑 publish（推送是空操作）一次挂齐。线上四个附件的大小和本机逐个对上。
+- 10-26 · **打包脚本下载运行时校验不对时删掉重下，合入**：be-fetch-retry 一笔 0e68be2（从 9102391 起），CONTROL 摘到 main 2e6b90e 上 = `a61923c`，快进。
+  - 来由：local-33 头一回拼包，macOS 运行时下坏，fetch 当场放弃。
+  - 改法：
+    - 先下到 `.part`，sha256 对上才改名进缓存；
+    - 对不上、或下载出错，就删掉重下，合起来共 `FETCH_ATTEMPTS` = 3 次；
+    - 三次都不对时报错写清每次的 sha256 和大小；
+    - 写死的 sha256 一个没改。
+  - 验证：
+    - be 全量 pytest 3805、ruff、mypy 都过，没跑 worker-gate（只动打包脚本和它的测试）；
+    - 刀：be 6 把都红；CONTROL 打 F1（只试 1 次）红 4、F2（报错不写每次的 sha256）红 2。
+  - 合前 14:25–14:27 两分钟没有写入。
