@@ -1024,6 +1024,30 @@ class LockRef(ResponseModel):
     version_key: str | None = Field(description="只有 card_version 有：那一版的时间点 id，最初那一版是 origin；别的种类是 null。")
 
 
+class UpdateResult(ResponseModel):
+    """最近一次升级的结果（本地更新包自动升级，`backend/updater.py` 写在 `data/update-result.json`）：``upgraded`` 升级成功 / ``rolled_back``
+    没成功、已回到旧版本 / ``unused`` update 文件夹里的包没用上；从哪个版本（``fromVersion``）到哪个版本（``toVersion``）、为什么、什么时候、作者看过没有。"""
+
+    kind: Literal["upgraded", "rolled_back", "unused"]
+    from_version: str | None
+    to_version: str | None
+    reason: str | None
+    at: str | None
+    seen: bool
+
+
+class UpdateStatus(ResponseModel):
+    """`GET /update/status`：最近一次升级的结果，没有（从没升级过、开发时）是 ``null``。"""
+
+    result: UpdateResult | None
+
+
+class UpdateSeenResponse(ResponseModel):
+    """`POST /update/seen`：记成看过了；没有结果可记时 ``seen`` 是 ``false``（什么都没写）。"""
+
+    seen: bool
+
+
 class GlobalLockState(ResponseModel):
     """`GET /global-lock`：这本书的全局锁定（作者 10-21「全局锁定（只读模式）」）开着没有。"""
 

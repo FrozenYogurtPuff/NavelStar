@@ -1189,6 +1189,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/update/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Update Status */
+        get: operations["get_update_status_update_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Update Seen */
+        post: operations["post_update_seen_update_seen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/locks/toggle": {
         parameters: {
             query?: never;
@@ -5644,6 +5678,43 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /**
+         * UpdateResult
+         * @description 最近一次升级的结果（本地更新包自动升级，`backend/updater.py` 写在 `data/update-result.json`）：``upgraded`` 升级成功 / ``rolled_back``
+         *     没成功、已回到旧版本 / ``unused`` update 文件夹里的包没用上；从哪个版本（``fromVersion``）到哪个版本（``toVersion``）、为什么、什么时候、作者看过没有。
+         */
+        UpdateResult: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "upgraded" | "rolled_back" | "unused";
+            /** Fromversion */
+            fromVersion: string | null;
+            /** Toversion */
+            toVersion: string | null;
+            /** Reason */
+            reason: string | null;
+            /** At */
+            at: string | null;
+            /** Seen */
+            seen: boolean;
+        };
+        /**
+         * UpdateSeenResponse
+         * @description `POST /update/seen`：记成看过了；没有结果可记时 ``seen`` 是 ``false``（什么都没写）。
+         */
+        UpdateSeenResponse: {
+            /** Seen */
+            seen: boolean;
+        };
+        /**
+         * UpdateStatus
+         * @description `GET /update/status`：最近一次升级的结果，没有（从没升级过、开发时）是 ``null``。
+         */
+        UpdateStatus: {
+            result: components["schemas"]["UpdateResult"] | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -8364,6 +8435,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_update_status_update_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateStatus"];
+                };
+            };
+        };
+    };
+    post_update_seen_update_seen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateSeenResponse"];
                 };
             };
         };

@@ -1,10 +1,14 @@
 """拼包脚本 packaging/build.py：锁文件跟着依赖清单走；zip 打完的自查真能拦住丢了可执行位、改了换行的包。
 
-真拼一个包要下载运行时、装依赖、构建前端，放在自动打包（.github/workflows/portable.yml）里做；这里只守
+真拼一个包要下载运行时、装依赖、构建前端，放在本机出包（``control-tools/local-release.zsh``）和冒烟里做；这里只守
 脚本里不联网的那几段（下载运行时用假的 urlopen：下坏了删掉重下、坏文件不用不留）。
+
+本地更新包自动升级那一单起：新布局（``versions/<版本>/``）、清单和签名用真的 ``write_manifest`` 写，自查照升级时核包那一套
+（``release_manifest.inspect_zip``）再核一遍；签名二选一，都不给就不拼。
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import importlib.util
 import io
@@ -17,6 +21,9 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+
+from backend import ed25519
+from backend import release_manifest as manifests
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -47,28 +54,17 @@ def test_a_bumped_requirement_makes_the_lock_stale(tmp_path: Path, monkeypatch: 
     assert build.check_lock(build.TARGETS["windows-x64"]) == ["fastapi==0.999.0 在锁文件里是 0.141.1"]
 
 
-def _stage_mac(root: Path) -> Any:
-    top = root / "NavelStar"
-    (top / "runtime" / "python" / "bin").mkdir(parents=True)
-    (top / "runtime" / "python" / "bin" / "python3.11").write_bytes(b"\xcf\xfa\xed\xfe fake mach-o")
-    (top / "runtime" / "python" / "bin" / "python3").symlink_to("python3.11")
-    (top / "app" / "web").mkdir(parents=True)
-    (top / "app" / "web" / "index.html").write_text("<!doctype html>", encoding="utf-8")
-    (top / "app" / "backend").mkdir(parents=True)
-    (top / "app" / "backend" / "launcher.py").write_text("", encoding="utf-8")
-    build.copy_tree(build.BUILTIN_SKILLS, top / "app" / "backend" / "builtin_skills", build.BACKEND_SKIP_DIRS)
-    (top / "NavelStar.command").write_bytes((ROOT / "packaging" / "macos" / "NavelStar.command").read_bytes())
-    (top / "使用说明.txt").write_text("说明", encoding="utf-8")
-    (top / "VERSION").write_text("20260929-0000000\n", encoding="utf-8")
-    return build.Staged(
-        root=top,
-        modes={
-            "runtime/python/bin/python3.11": stat.S_IFREG | 0o755,
-            "runtime/python/bin/python3": stat.S_IFLNK | 0o777,
-            "NavelStar.command": stat.S_IFREG | 0o755,
-        },
-        links={"runtime/python/bin/python3": "python3.11"},
-    )
+# --------------------------------------------------------------------------- 新布局 + 清单 + 签名（本地更新包自动升级那一单）
+
+VERSION = "20261027-0000000"
+COMMITTED = "2026-10-27T10:00:00+08:00"
+SECRET = bytes(range(32))
+OTHER = bytes(range(1, 33))
+V = f"versions/{VERSION}"
+
+
+def _signing(secret: bytes = SECRET) -> Any:
+    return build.Signing(secret, f"# 测试\n{ed25519.public_key(secret).hex()}\n", "测试")
 
 
 def _launcher_bytes(target: str) -> bytes:
@@ -76,28 +72,91 @@ def _launcher_bytes(target: str) -> bytes:
     return (ROOT / "packaging" / spec.system / spec.launcher).read_bytes()
 
 
+def _stage(root: Path, target: str, *, signing: Any = None, launcher: bytes | None = None) -> Any:
+    """照 ``build.stage`` 的布局摆一个小的运行文件夹（运行时是假的几个字节），清单和签名用真的 ``write_manifest`` 写。"""
+    spec = build.TARGETS[target]
+    signing = signing or _signing()
+    top = root / "NavelStar"
+    version_dir = top / V
+    staged = build.Staged(root=top, modes={spec.launcher: stat.S_IFREG | 0o755}, links={})
+    if spec.system == "macos":
+        (version_dir / "runtime" / "python" / "bin").mkdir(parents=True)
+        (version_dir / "runtime" / "python" / "bin" / "python3.11").write_bytes(b"\xcf\xfa\xed\xfe fake mach-o")
+        (version_dir / "runtime" / "python" / "bin" / "python3").symlink_to("python3.11")
+        staged.modes[f"{V}/runtime/python/bin/python3.11"] = stat.S_IFREG | 0o755
+        staged.modes[f"{V}/runtime/python/bin/python3"] = stat.S_IFLNK | 0o777
+        staged.links[f"{V}/runtime/python/bin/python3"] = "python3.11"
+    else:
+        (version_dir / "runtime" / "python").mkdir(parents=True)
+        (version_dir / "runtime" / "python" / "python.exe").write_bytes(b"MZ")
+        (version_dir / "runtime" / "python" / "python311._pth").write_bytes(b"python311.zip\r\n")
+    (version_dir / "app" / "web").mkdir(parents=True)
+    (version_dir / "app" / "web" / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    (version_dir / "app" / "backend").mkdir(parents=True)
+    for name in ("launcher.py", "updater.py"):
+        (version_dir / "app" / "backend" / name).write_text("", encoding="utf-8")
+    build.copy_tree(build.BUILTIN_SKILLS, version_dir / "app" / "backend" / "builtin_skills", build.BACKEND_SKIP_DIRS)
+    (version_dir / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
+    (version_dir / "update-signing.pub").write_text(signing.keys_text, encoding="utf-8")
+    (top / spec.launcher).write_bytes(launcher if launcher is not None else _launcher_bytes(target))
+    (top / "使用说明.txt").write_text("说明", encoding="utf-8")
+    (top / "update").mkdir()
+    newline = b"\r\n" if spec.system == "windows" else b"\n"
+    (top / "versions" / "current").write_bytes(VERSION.encode() + newline)
+    build.write_manifest(staged, spec, VERSION, COMMITTED, signing)
+    return staged
+
+
+def _zip(tmp_path: Path, staged: Any, target: str) -> Path:
+    out = tmp_path / f"NavelStar-{target}.zip"
+    build.write_zip(staged, out)
+    return out
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
 def test_a_mac_zip_keeps_the_launcher_executable_and_the_python_link(tmp_path: Path) -> None:
-    staged = _stage_mac(tmp_path)
-    out = tmp_path / "NavelStar-macos-arm64.zip"
-    build.write_zip(staged, out)
-    build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))
+    out = _zip(tmp_path, _stage(tmp_path, "macos-arm64"), "macos-arm64")
+    build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"), _signing().keys_text)
     with zipfile.ZipFile(out) as zf:
         modes = {info.filename: info.external_attr >> 16 for info in zf.infolist()}
         assert modes["NavelStar/NavelStar.command"] == stat.S_IFREG | 0o755
-        assert modes["NavelStar/runtime/python/bin/python3"] == stat.S_IFLNK | 0o777
-        assert zf.read("NavelStar/runtime/python/bin/python3") == b"python3.11"
-        assert modes["NavelStar/runtime/python/bin/python3.11"] == stat.S_IFREG | 0o755
+        assert modes[f"NavelStar/{V}/runtime/python/bin/python3"] == stat.S_IFLNK | 0o777
+        assert zf.read(f"NavelStar/{V}/runtime/python/bin/python3") == b"python3.11"
+        assert modes[f"NavelStar/{V}/runtime/python/bin/python3.11"] == stat.S_IFREG | 0o755
         assert zf.getinfo("NavelStar/使用说明.txt").flag_bits & 0x800
+        assert zf.read("NavelStar/versions/current") == VERSION.encode() + b"\n"
+        assert "NavelStar/update/" in zf.namelist()
+        assert not any(name.split("/")[1] in ("data", "backups") for name in zf.namelist())
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
-@pytest.mark.parametrize("dropped", ["NavelStar.command", "runtime/python/bin/python3.11"])
+def test_the_manifest_lists_every_file_with_its_mode_and_link_and_is_signed(tmp_path: Path) -> None:
+    staged = _stage(tmp_path, "macos-arm64")
+    version_dir = staged.root / V
+    data = (version_dir / "MANIFEST.json").read_bytes()
+    manifest = manifests.parse(data)
+    assert (manifest.target, manifest.version, manifest.commit_time) == ("macos-arm64", VERSION, COMMITTED)
+    by_path = {entry.path: entry for entry in manifest.files}
+    on_disk = sorted(
+        path.relative_to(version_dir).as_posix() for path in version_dir.rglob("*")
+        if (path.is_file() or path.is_symlink()) and path.name not in ("MANIFEST.json", "MANIFEST.sig")
+    )
+    assert sorted(by_path) == on_disk
+    assert by_path["runtime/python/bin/python3"].link == "python3.11"
+    assert by_path["runtime/python/bin/python3.11"].mode == 0o755
+    assert by_path["VERSION"].sha256 == hashlib.sha256((VERSION + "\n").encode()).hexdigest()
+    assert [entry.path for entry in manifest.outside] == ["NavelStar.command", "使用说明.txt"]
+    assert manifest.outside[0].mode == 0o755
+    assert manifests.verify_signature(data, (version_dir / "MANIFEST.sig").read_bytes(), [ed25519.public_key(SECRET)])
+    assert not manifests.verify_signature(data, (version_dir / "MANIFEST.sig").read_bytes(), [ed25519.public_key(OTHER)])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
+@pytest.mark.parametrize("dropped", ["NavelStar.command", f"{V}/runtime/python/bin/python3.11"])
 def test_the_self_check_rejects_a_mac_zip_that_lost_an_executable_bit(tmp_path: Path, dropped: str) -> None:
-    staged = _stage_mac(tmp_path)
+    staged = _stage(tmp_path, "macos-arm64")
     staged.modes[dropped] = stat.S_IFREG | 0o644
-    out = tmp_path / "NavelStar-macos-arm64.zip"
-    build.write_zip(staged, out)
+    out = _zip(tmp_path, staged, "macos-arm64")
     with pytest.raises(build.BuildError, match="0755|可执行"):
         build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))
 
@@ -105,20 +164,107 @@ def test_the_self_check_rejects_a_mac_zip_that_lost_an_executable_bit(tmp_path: 
 def test_the_self_check_rejects_a_windows_zip_whose_bat_lost_its_crlf(tmp_path: Path) -> None:
     raw = _launcher_bytes("windows-x64")
     assert b"\r\n" in raw
-    out = tmp_path / "NavelStar-windows-x64.zip"
-    with zipfile.ZipFile(out, "w") as zf:
-        for name, data in {
-            "NavelStar/NavelStar.bat": raw.replace(b"\r\n", b"\n"),
-            "NavelStar/使用说明.txt": "说明".encode(),
-            "NavelStar/VERSION": b"20260929-0000000\n",
-            "NavelStar/app/web/index.html": b"<!doctype html>",
-            "NavelStar/app/backend/launcher.py": b"",
-            "NavelStar/runtime/python/python.exe": b"MZ",
-            "NavelStar/runtime/python/python311._pth": b"python311.zip\r\n",
-        }.items():
-            zf.writestr(name, data)
+    staged = _stage(tmp_path, "windows-x64", launcher=raw.replace(b"\r\n", b"\n"))
+    out = _zip(tmp_path, staged, "windows-x64")
     with pytest.raises(build.BuildError, match="字节不一样"):
         build.check_zip(out, build.TARGETS["windows-x64"], raw)
+
+
+def test_a_good_windows_zip_passes_and_its_current_is_crlf(tmp_path: Path) -> None:
+    out = _zip(tmp_path, _stage(tmp_path, "windows-x64"), "windows-x64")
+    build.check_zip(out, build.TARGETS["windows-x64"], _launcher_bytes("windows-x64"), _signing().keys_text)
+    with zipfile.ZipFile(out) as zf:
+        assert zf.read("NavelStar/versions/current") == VERSION.encode() + b"\r\n"
+
+
+def test_the_self_check_rejects_a_windows_current_without_crlf(tmp_path: Path) -> None:
+    staged = _stage(tmp_path, "windows-x64")
+    (staged.root / "versions" / "current").write_bytes(VERSION.encode() + b"\n")
+    out = _zip(tmp_path, staged, "windows-x64")
+    with pytest.raises(build.BuildError, match="versions/current 不是 CRLF"):
+        build.check_zip(out, build.TARGETS["windows-x64"], _launcher_bytes("windows-x64"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
+@pytest.mark.parametrize(
+    ("spoil", "message"),
+    [
+        (lambda top: (top / V / "app" / "web" / "index.html").write_text("<!doctype html><!-- 改过 -->", encoding="utf-8"),
+         "照升级时核包那一套没核过：文件和清单对不上"),
+        (lambda top: (top / V / "MANIFEST.sig").write_bytes(manifests.sign(OTHER, (top / V / "MANIFEST.json").read_bytes())),
+         "照升级时核包那一套没核过：.*签名对不上"),
+        (lambda top: (top / V / "app" / "web" / "extra.js").write_text("", encoding="utf-8"), "多了清单上没有的文件"),
+        (lambda top: (top / "versions" / "20261001-1111111").mkdir() or (top / "versions" / "20261001-1111111" / "VERSION").write_text(""),
+         "版本文件夹不止一个"),
+        (lambda top: (top / "data").mkdir() or (top / "data" / "settings.json").write_text("{}"), "包里带了 data/"),
+        (lambda top: (top / "update").rmdir(), "缺空文件夹 NavelStar/update/"),
+        (lambda top: (top / "versions" / "current").unlink(), "缺 NavelStar/versions/current"),
+        (lambda top: (top / V / "app" / "backend" / "updater.py").unlink(), f"缺 NavelStar/{V}/app/backend/updater.py"),
+    ],
+    ids=["改了一个文件", "别的钥匙签的", "多一个文件", "两个版本文件夹", "带了 data", "没有 update", "没有 current", "没有 updater"],
+)
+def test_the_self_check_rejects_a_zip_the_updater_would_refuse(tmp_path: Path, spoil: Any, message: str) -> None:
+    staged = _stage(tmp_path, "macos-arm64")
+    spoil(staged.root)
+    out = _zip(tmp_path, staged, "macos-arm64")
+    with pytest.raises(build.BuildError, match=message):
+        build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
+def test_the_self_check_wants_the_public_keys_this_build_signed_with(tmp_path: Path) -> None:
+    out = _zip(tmp_path, _stage(tmp_path, "macos-arm64"), "macos-arm64")
+    with pytest.raises(build.BuildError, match="不是这一次签名用的那一份公钥清单"):
+        build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"), _signing(OTHER).keys_text)
+
+
+# --------------------------------------------------------------------------- 签名二选一
+
+def test_the_official_public_key_file_holds_the_one_key_control_generated() -> None:
+    assert manifests.read_keys(build.OFFICIAL_KEY.read_text(encoding="utf-8")) == [
+        bytes.fromhex("09f3f02670186ed6c3b5f1c1fc373a79acd07af2ca9f2fc8c90ab838fe39f76e")
+    ]
+    assert manifests.read_keys(build.official_keys_text()) == manifests.read_keys(build.OFFICIAL_KEY.read_text(encoding="utf-8"))
+
+
+def test_building_without_saying_how_to_sign_is_refused(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(build, "build_web", lambda npm_ci: pytest.fail("不签就不该走到构建前端"))
+    assert build.main(["--target", "macos-arm64"]) == 1
+    err = capsys.readouterr().err
+    assert "--sign-key" in err and "--test-signing" in err
+
+
+def test_a_private_key_that_is_not_the_official_one_is_refused(tmp_path: Path) -> None:
+    key_file = tmp_path / "not-official.key"
+    key_file.write_text(SECRET.hex() + "\n", encoding="ascii")
+    with pytest.raises(build.BuildError, match="对不上 packaging/update-signing.pub"):
+        build.official_signing(key_file)
+
+
+def test_the_private_key_file_formats_that_are_read(tmp_path: Path) -> None:
+    public = ed25519.public_key(SECRET)
+    pem = (
+        "-----BEGIN PRIVATE KEY-----\n"
+        + base64.b64encode(bytes.fromhex("302e020100300506032b657004220420") + SECRET).decode()
+        + "\n-----END PRIVATE KEY-----\n"
+    )
+    for raw in (SECRET, SECRET + public, SECRET.hex().encode(), (SECRET + public).hex().encode() + b"\n", pem.encode()):
+        assert build.read_secret(raw) == SECRET
+    for broken in (b"", SECRET[:31], SECRET + OTHER, b"-----BEGIN PRIVATE KEY-----\n!!!\n-----END PRIVATE KEY-----\n"):
+        with pytest.raises(build.BuildError) as raised:
+            build.read_secret(broken)
+        assert SECRET.hex() not in str(raised.value)
+
+
+def test_a_test_key_file_is_made_once_kept_private_and_reused(tmp_path: Path) -> None:
+    key_file = tmp_path / "keys" / "test.key"
+    first = build.test_signing(key_file)
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600 or sys.platform == "win32"
+    again = build.test_signing(key_file)
+    assert again.public == first.public and again.kind == "测试"
+    assert manifests.read_keys(first.keys_text) == [first.public]
+    assert build.test_signing(None).public != first.public, "不给钥匙文件：每一次现生成一把"
+    assert first.public not in manifests.read_keys(build.official_keys_text())
 
 
 def test_the_staged_backend_carries_every_builtin_skill_file_byte_for_byte(tmp_path: Path) -> None:
@@ -137,11 +283,10 @@ def test_the_staged_backend_carries_every_builtin_skill_file_byte_for_byte(tmp_p
 
 @pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
 def test_the_self_check_rejects_a_zip_that_lost_a_builtin_skill_file(tmp_path: Path) -> None:
-    staged = _stage_mac(tmp_path)
+    staged = _stage(tmp_path, "macos-arm64")
     dropped = next(name for name in build.builtin_skill_files() if PurePosixPath(name).name == "SKILL.md")
-    (staged.root / "app" / "backend" / "builtin_skills" / dropped).unlink()
-    out = tmp_path / "NavelStar-macos-arm64.zip"
-    build.write_zip(staged, out)
+    (staged.root / V / "app" / "backend" / "builtin_skills" / dropped).unlink()
+    out = _zip(tmp_path, staged, "macos-arm64")
     with pytest.raises(build.BuildError, match=f"缺内置技能的文件 backend/builtin_skills/{dropped}"):
         build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))
 

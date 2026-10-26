@@ -247,6 +247,8 @@ from .response_models import (
     TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
+    UpdateSeenResponse,
+    UpdateStatus,
     WordExtractResponse,
     Work,
     WorksRootResponse,
@@ -2558,6 +2560,28 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         chosen = selected_package(package)
         set_global_lock(chosen, body.on)
         return {"on": body.on, "revision": int(load_work(chosen)["revision"])}
+
+    # 本地更新包自动升级（作者 10-27，`backend/updater.py`）：页面打开后读最近一次的结果，作者还没看过就提示一次；关掉提示记成看过了。
+    # 结果在运行文件夹的 data/update-result.json（跟人走，不跟书走）；开发时没有这个文件，读出来是 null、记看过什么都不写。
+    @app.get("/update/status", response_model=None, responses={200: {"model": UpdateStatus}})
+    def get_update_status() -> dict[str, Any]:
+        from .settings import app_data_dir
+        from .updater import read_result
+
+        found = read_result(app_data_dir())
+        if found is None:
+            return {"result": None}
+        return {"result": {
+            "kind": found["kind"], "fromVersion": found["from"], "toVersion": found["to"], "reason": found["reason"],
+            "at": found["at"], "seen": found["seen"],
+        }}
+
+    @app.post("/update/seen", response_model=None, responses={200: {"model": UpdateSeenResponse}})
+    def post_update_seen() -> dict[str, Any]:
+        from .settings import app_data_dir
+        from .updater import mark_seen
+
+        return {"seen": mark_seen(app_data_dir())}
 
     @app.post("/locks/toggle", response_model=None, responses={200: {"model": LockToggleResponse}})
     def post_lock_toggle(body: LockToggle, package: str | None = None) -> dict[str, Any]:

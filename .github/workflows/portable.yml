@@ -85,11 +85,13 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: 装 uv
         run: python -m pip install uv==0.11.21
+      # 云电脑上没有正式私钥（只在作者的 Mac 上）：这里拼的是测试签名的包，认正式公钥的版本不认它，不发给作者用。
+      # 测试钥匙存在这次运行的临时目录里，冒烟拿同一把给改过版本的「新包」重签，把升级那几步也跑一遍（Windows 上真跑 NavelStar.bat）。
       - name: 拼包
         id: build
-        run: python packaging/build.py --target ${{ matrix.target }}
+        run: python packaging/build.py --target ${{ matrix.target }} --test-signing "${{ runner.temp }}/navelstar-test-signing.key"
       - name: 冒烟
-        run: python packaging/smoke.py "${{ steps.build.outputs.zip }}" --logs-out smoke-logs
+        run: python packaging/smoke.py "${{ steps.build.outputs.zip }}" --logs-out smoke-logs --signing-key "${{ runner.temp }}/navelstar-test-signing.key"
       # Windows 上默认是 pwsh，调 gh 的步骤一律 bash（Git Bash）。zip 路径经 env 传，
       # 不拼进脚本：Windows 上是 D:\a\… 的反斜杠路径，原样交给 gh。
       - name: 把 zip 挂到 Release

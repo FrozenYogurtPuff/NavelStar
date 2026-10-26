@@ -1,27 +1,41 @@
 """拼解压即用版：前端产物 + 自带的 Python + 运行依赖 + 后端 + 启动器 → ``dist/NavelStar-<目标>-<版本>.zip``。
 
-    python packaging/build.py --target windows-x64            # 拼一个
-    python packaging/build.py --target all                    # 三个都拼（前端只构建一次）
-    python packaging/build.py --relock                        # 改了 backend/requirements-runtime.txt 之后：重算三份锁文件
-    python packaging/build.py --relock --target macos-arm64   # 只重算这一份，然后接着拼
+    python packaging/build.py --target windows-x64 --sign-key <私钥文件>   # 拼一个正式包（出包脚本用）
+    python packaging/build.py --target macos-arm64 --test-signing          # 拼一个测试包（冒烟、门槛用）
+    python packaging/build.py --target all --test-signing                  # 三个都拼（前端只构建一次）
+    python packaging/build.py --relock                                     # 改了 backend/requirements-runtime.txt 之后：重算三份锁文件
+    python packaging/build.py --relock --target macos-arm64 --test-signing # 只重算这一份，然后接着拼
 
 只要标准库 + ``uv`` + ``npm``。三个目标在任何一台机器上都能拼：依赖一律按目标平台装现成的 wheel
 （``--python-platform`` / ``--python-version`` / ``--only-binary :all:``），不在本机编译。
 
-解压后的布局、启动命令、要保的可执行权限，以 B1 的约定为准（``backend/launcher.py`` 头上、``packaging/<系统>/``）：
+解压后的布局（本地更新包自动升级那一单起，调研 ``docs/调研-本地更新包自动升级-20261027.md`` 第三节；清单和签名的格式在
+``backend/release_manifest.py`` 头上）::
 
     NavelStar/
-      NavelStar.bat | NavelStar.command   启动器（按字节拷：bat 保 CRLF；command 在 zip 里是 0755）
+      NavelStar.bat | NavelStar.command   小启动脚本：看 versions/current 用哪个版本（按字节拷：bat 保 CRLF；command 在 zip 里是 0755）
       使用说明.txt
-      VERSION                             日期 + 短 sha
-      runtime/python/                     自带的 CPython（版本和 sha256 写死在下面）
-      app/backend/                        仓库 backend/，不带 tests、fixtures、__pycache__（内置技能 builtin_skills/ 跟着进来）
-      app/web/                            前端 npm run build 的产物（不设 VITE_API_BASE）
-      （data/ 不在包里：第一次运行时建）
+      update/                             空文件夹：以后把新版本的压缩包整个放进来，下次启动自动升级
+      versions/current                    一行：现在用哪个版本
+      versions/<版本>/
+        runtime/python/                   自带的 CPython（版本和 sha256 写死在下面）
+        app/backend/                      仓库 backend/，不带 tests、fixtures、__pycache__（内置技能 builtin_skills/ 跟着进来）
+        app/web/                          前端 npm run build 的产物（不设 VITE_API_BASE）
+        VERSION                           日期 + 短 sha
+        update-signing.pub                这个版本升级时认的公钥（正式包：仓库 packaging/update-signing.pub；测试包：这一次现生成的）
+        MANIFEST.json  MANIFEST.sig       每个文件的大小、sha256、权限；对清单原样字节的 Ed25519 签名
+      （data/、backups/ 不在包里：第一次运行时建 data/，升级时建 backups/）
+
+**签名二选一，都不给就不拼**（CONTROL 10-27 定签）：
+- ``--sign-key <私钥文件>``：正式包。私钥对不上仓库里的 ``packaging/update-signing.pub`` 就不拼。私钥只读进内存签一次，不打印、不写到别处。
+- ``--test-signing [钥匙文件]``：测试包。现生成一把临时钥匙，公钥写进这一次的程序里、用它签；不给钥匙文件时私钥只在内存里，拼完就丢。
+  给了钥匙文件：文件在就用它（同一把测试钥匙签的包之间能互相升级，冒烟拿它给改过版本的包重签）、不在就生成一把存进去。
+  测试钥匙签的包，认正式公钥的版本不认；反过来也一样。
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import os
 import re
@@ -34,11 +48,19 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))  # 清单和签名和程序里共用一份（backend/release_manifest.py、backend/ed25519.py），只用标准库
+
+from backend import ed25519
+from backend import release_manifest as manifests
+
 PACKAGING = ROOT / "packaging"
+# 正式包认的公钥（CONTROL 10-27 生成；私钥只在作者的 Mac 上，不进仓库）。
+OFFICIAL_KEY = PACKAGING / "update-signing.pub"
 LOCKS = PACKAGING / "locks"
 REQUIREMENTS = ROOT / "backend" / "requirements-runtime.txt"
 # 内置技能（`backend/skills.py` 的 `builtin_skills_root`）：在 backend/ 底下，跟着 `stage_backend` 进包；`check_zip` 逐个文件核。
@@ -152,6 +174,13 @@ def tool(name: str) -> str:
 # --------------------------------------------------------------------------- 版本
 
 
+def commit_time() -> str:
+    """那一笔的提交时间（严格 ISO 8601、带时区），清单里比新旧用它。"""
+    return subprocess.run(
+        ["git", "log", "-1", "--format=%cI"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
 def version() -> str:
     """日期 + 短 sha，例如 ``20260929-b368a43``。日期取那一笔的提交日期（同一个 sha 拼几次都一样）；
     已跟踪的文件有没提交的改动时加 ``-dirty``。"""
@@ -237,6 +266,80 @@ def check_lock(target: Target) -> list[str]:
     return problems
 
 
+# --------------------------------------------------------------------------- 签名
+
+
+@dataclass(frozen=True)
+class Signing:
+    """这一次拼包用哪把钥匙签、程序里写进哪几把公钥（``update-signing.pub`` 的内容）。私钥只在这个对象里。"""
+
+    secret: bytes = field(repr=False)
+    keys_text: str
+    kind: str  # "正式" | "测试"
+
+    @property
+    def public(self) -> bytes:
+        return ed25519.public_key(self.secret)
+
+
+_PKCS8_ED25519_PREFIX = bytes.fromhex("302e020100300506032b657004220420")
+
+
+def read_secret(raw: bytes) -> bytes:
+    """私钥文件认这几种写法：32 字节原样、64 字节（种子 + 公钥，NaCl 那种）、它们的十六进制、PKCS#8 PEM（openssl / cryptography 存的）。
+    认不出就抛 BuildError——只说格式不对，不把文件内容带出来。"""
+    text = raw.decode("ascii", errors="ignore").strip()
+    if text.startswith("-----BEGIN PRIVATE KEY-----"):
+        body = "".join(line for line in text.splitlines() if not line.startswith("-----"))
+        try:
+            der = base64.b64decode(body, validate=True)
+        except ValueError as exc:
+            raise BuildError("私钥文件是 PEM，可里面的 base64 读不出来") from exc
+        if len(der) == 48 and der.startswith(_PKCS8_ED25519_PREFIX):
+            return der[16:]
+        raise BuildError("私钥文件是 PEM，可不是 Ed25519 的 PKCS#8")
+    compact = "".join(text.split())
+    if len(compact) in (64, 128) and re.fullmatch(r"[0-9a-fA-F]+", compact):
+        raw = bytes.fromhex(compact)
+    if len(raw) == 64 and ed25519.public_key(raw[:32]) == raw[32:]:
+        return raw[:32]
+    if len(raw) == 32:
+        return raw
+    raise BuildError("认不出私钥文件的格式（要 32 字节的 Ed25519 私钥：原样、十六进制或者 PKCS#8 PEM）")
+
+
+def official_keys_text() -> str:
+    keys = manifests.read_keys(OFFICIAL_KEY.read_text(encoding="utf-8"))
+    if len(keys) != 1:
+        raise BuildError(f"{OFFICIAL_KEY.relative_to(ROOT)} 里要恰好一把公钥，现在是 {len(keys)} 把")
+    return f"# NavelStar 正式包认的公钥（{OFFICIAL_KEY.relative_to(ROOT).as_posix()}）\n{keys[0].hex()}\n"
+
+
+def official_signing(key_file: Path) -> Signing:
+    try:
+        secret = read_secret(key_file.read_bytes())
+    except OSError as exc:
+        raise BuildError(f"读不了私钥文件 {key_file}：{exc.strerror}") from exc
+    keys_text = official_keys_text()
+    if ed25519.public_key(secret) not in manifests.read_keys(keys_text):
+        raise BuildError(f"这把私钥对不上 {OFFICIAL_KEY.relative_to(ROOT)} 里的公钥：不拼（拿错钥匙签出来的包，作者的程序不认）")
+    return Signing(secret, keys_text, "正式")
+
+
+def test_signing(key_file: Path | None) -> Signing:
+    """测试钥匙：给了文件且文件在就用它；给了文件不在就生成一把存进去（只给自己看，0600）；不给文件就只在内存里。"""
+    if key_file is not None and key_file.is_file():
+        secret = read_secret(key_file.read_bytes())
+    else:
+        secret = os.urandom(32)
+        if key_file is not None:
+            key_file.parent.mkdir(parents=True, exist_ok=True)
+            key_file.write_text(secret.hex() + "\n", encoding="ascii")
+            key_file.chmod(0o600)
+    keys_text = f"# 测试拼包（--test-signing）的临时公钥：只认同一把测试钥匙签的包，正式包不认\n{ed25519.public_key(secret).hex()}\n"
+    return Signing(secret, keys_text, "测试")
+
+
 # --------------------------------------------------------------------------- 下载运行时
 
 
@@ -293,11 +396,16 @@ def sha256_of(path: Path) -> str:
 
 @dataclass
 class Staged:
-    """拼好的运行文件夹，以及 zip 里要用的权限：tar 里带出来的（含符号链接）原样用。"""
+    """拼好的运行文件夹（顶层 ``NavelStar/``），以及 zip 里要用的权限：tar 里带出来的（含符号链接）原样用。"""
 
     root: Path
     modes: dict[str, int]  # 相对 root 的 posix 路径 → st_mode（含 S_IFLNK / S_IFREG）
     links: dict[str, str]  # 相对 root 的 posix 路径 → 链接目标
+
+
+def version_prefix(build_version: str) -> str:
+    """版本文件夹相对 ``NavelStar/`` 的 posix 路径。"""
+    return f"{manifests.VERSIONS}/{build_version}"
 
 
 def build_web(npm_ci: bool) -> Path:
@@ -350,7 +458,9 @@ def builtin_skill_files() -> list[str]:
 
 
 def unpack_runtime(target: Target, archive: Path, runtime_dir: Path, staged: Staged) -> None:
+    """``runtime_dir`` 是版本文件夹下的 ``runtime/``；权限、符号链接按它相对 ``NavelStar/`` 的路径记。"""
     python_dir = runtime_dir / "python"
+    base = PurePosixPath(runtime_dir.relative_to(staged.root).as_posix())
     if target.runtime.kind == "embed-zip":
         python_dir.mkdir(parents=True)
         with zipfile.ZipFile(archive) as zf:
@@ -369,7 +479,7 @@ def unpack_runtime(target: Target, archive: Path, runtime_dir: Path, staged: Sta
             members = tf.getmembers()
             tf.extractall(runtime_dir, filter="data")
         for member in members:
-            rel = PurePosixPath("runtime") / member.name.rstrip("/")
+            rel = base / member.name.rstrip("/")
             key = rel.as_posix()
             if member.issym():
                 staged.modes[key] = stat.S_IFLNK | 0o777
@@ -403,19 +513,23 @@ def install_dependencies(target: Target, site_packages: Path) -> None:
         shutil.rmtree(site_packages / scripts, ignore_errors=True)
 
 
-def stage(target: Target, web_dist: Path, build_version: str) -> Staged:
+def stage(target: Target, web_dist: Path, build_version: str, committed: str, signing: Signing) -> Staged:
     folder = BUILD / target.name
     shutil.rmtree(folder, ignore_errors=True)
     root = folder / TOP
     root.mkdir(parents=True)
     staged = Staged(root=root, modes={}, links={})
+    version_dir = root / manifests.VERSIONS / build_version
+    version_dir.mkdir(parents=True)
 
     archive = fetch(target.runtime)
-    unpack_runtime(target, archive, root / "runtime", staged)
-    install_dependencies(target, root / "runtime" / "python" / target.site_packages)
+    unpack_runtime(target, archive, version_dir / "runtime", staged)
+    install_dependencies(target, version_dir / "runtime" / "python" / target.site_packages)
 
-    stage_backend(root / "app" / "backend")
-    shutil.copytree(web_dist, root / "app" / "web", ignore=shutil.ignore_patterns(*SKIP_FILES))
+    stage_backend(version_dir / "app" / "backend")
+    shutil.copytree(web_dist, version_dir / "app" / "web", ignore=shutil.ignore_patterns(*SKIP_FILES))
+    (version_dir / manifests.VERSION_NAME).write_text(build_version + "\n", encoding="utf-8", newline="\n")
+    (version_dir / manifests.KEYS_NAME).write_text(signing.keys_text, encoding="utf-8", newline="\n")
 
     source = PACKAGING / target.system
     for name in (target.launcher, "使用说明.txt"):
@@ -423,11 +537,44 @@ def stage(target: Target, web_dist: Path, build_version: str) -> Staged:
     staged.modes[target.launcher] = stat.S_IFREG | 0o755
     if target.system == "macos":
         (root / target.launcher).chmod(0o755)
+    (root / manifests.UPDATE).mkdir()
+    # Windows 的启动脚本用 `set /p` 读这一行：按 CRLF 写，Mac 按 LF。
+    newline = "\r\n" if target.system == "windows" else "\n"
+    (root / manifests.VERSIONS / manifests.CURRENT).write_bytes((build_version + newline).encode("ascii"))
 
-    (root / "VERSION").write_text(build_version + "\n", encoding="utf-8", newline="\n")
-    if (root / "data").exists():
-        raise BuildError("包里不许带 data/")
+    for unwanted in ("data", "backups"):
+        if (root / unwanted).exists():
+            raise BuildError(f"包里不许带 {unwanted}/")
+    write_manifest(staged, target, build_version, committed, signing)
     return staged
+
+
+def write_manifest(staged: Staged, target: Target, build_version: str, committed: str, signing: Signing) -> None:
+    """版本文件夹里每个文件（清单、签名自己除外）记一笔，外面那两个（启动脚本、使用说明）另记一份；签清单原样的字节。"""
+    prefix = version_prefix(build_version)
+    version_dir = staged.root / prefix
+    files: list[manifests.Entry] = []
+    for dirpath, dirnames, filenames in os.walk(version_dir):
+        dirnames.sort()
+        here = Path(dirpath)
+        names = sorted(filenames) + sorted(name for name in dirnames if (here / name).is_symlink())
+        for name in names:
+            path = here / name
+            in_version = path.relative_to(version_dir).as_posix()
+            if in_version in (manifests.MANIFEST_NAME, manifests.SIGNATURE_NAME):
+                continue
+            key = f"{prefix}/{in_version}"
+            link = staged.links.get(key) or (os.readlink(path) if path.is_symlink() else None)
+            mode = staged.modes.get(key, stat.S_IFREG | 0o644)
+            files.append(manifests.entry_for(path, in_version, stat.S_IMODE(mode), link))
+    outside = [
+        manifests.entry_for(staged.root / name, name, stat.S_IMODE(staged.modes.get(name, stat.S_IFREG | 0o644)))
+        for name in (target.launcher, "使用说明.txt")
+    ]
+    manifest = manifests.Manifest(target.name, build_version, committed, tuple(files), tuple(outside))
+    data = manifests.dumps(manifest)
+    (version_dir / manifests.MANIFEST_NAME).write_bytes(data)
+    (version_dir / manifests.SIGNATURE_NAME).write_bytes(manifests.sign(signing.secret, data))
 
 
 # --------------------------------------------------------------------------- 打 zip
@@ -480,8 +627,10 @@ def _mtime(path: Path) -> tuple[int, int, int, int, int, int]:
     return (moment.tm_year, moment.tm_mon, moment.tm_mday, moment.tm_hour, moment.tm_min, moment.tm_sec)
 
 
-def check_zip(out: Path, target: Target, source_launcher: bytes) -> dict[str, int]:
-    """打完再读一遍：顶层、启动器字节、可执行位、符号链接、不该进包的东西。有问题就抛 BuildError。"""
+def check_zip(out: Path, target: Target, source_launcher: bytes, keys_text: str | None = None) -> dict[str, int]:
+    """打完再读一遍：顶层、新布局该有的那几样、启动器字节、可执行位、符号链接、不该进包的东西；再照升级时核包那一套
+    （``release_manifest.inspect_zip``）核一遍清单、签名、每个文件的 sha256——自己拼的包自己先过一遍，升级时才过得去。
+    ``keys_text``：要求版本文件夹里那份公钥清单就是它（拼包时传这一次签名用的那一份）。有问题就抛 BuildError。"""
     problems: list[str] = []
     with zipfile.ZipFile(out) as zf:
         infos = {info.filename: info for info in zf.infolist()}
@@ -493,35 +642,51 @@ def check_zip(out: Path, target: Target, source_launcher: bytes) -> dict[str, in
         stray = [name for name in infos if not name.startswith(f"{TOP}/")]
         if stray:
             problems.append(f"不在 {TOP}/ 下：{stray[:3]}")
+        current = f"{TOP}/{manifests.VERSIONS}/{manifests.CURRENT}"
+        build_version = zf.read(current).decode("ascii", errors="replace").strip() if current in infos else ""
+        if not build_version:
+            problems.append(f"缺 {current}")
+        version_root = f"{TOP}/{version_prefix(build_version)}"
         for name, info in infos.items():
             if not name.isascii() and not info.flag_bits & 0x800:
                 problems.append(f"非 ASCII 的名字没标 UTF-8：{name}")
             parts = PurePosixPath(name).parts
-            if len(parts) > 1 and parts[1] == "data":
-                problems.append(f"包里带了 data/：{name}")
+            if len(parts) > 1 and parts[1] in ("data", "backups"):
+                problems.append(f"包里带了 {parts[1]}/：{name}")
             # 自带运行时里的 __pycache__ 是它发布时预编译好的标准库，留着；我们自己拷的 app/ 里不许有。
-            if len(parts) > 2 and parts[1] == "app" and ("__pycache__" in parts or "tests" in parts):
+            if len(parts) > 4 and parts[1] == manifests.VERSIONS and parts[3] == "app" and (
+                "__pycache__" in parts or "tests" in parts
+            ):
                 problems.append(f"不该进包：{name}")
+            if len(parts) > 2 and parts[1] == manifests.VERSIONS and parts[2] != manifests.CURRENT and parts[2] != build_version:
+                problems.append(f"版本文件夹不止一个：{name}")
+        if f"{TOP}/{manifests.UPDATE}/" not in infos:
+            problems.append(f"缺空文件夹 {TOP}/{manifests.UPDATE}/")
         for required in (
-            f"{TOP}/{target.launcher}", f"{TOP}/使用说明.txt", f"{TOP}/VERSION",
-            f"{TOP}/app/web/index.html", f"{TOP}/app/backend/launcher.py", f"{TOP}/{target.python_exe}",
+            f"{TOP}/{target.launcher}", f"{TOP}/使用说明.txt", f"{version_root}/{manifests.VERSION_NAME}",
+            f"{version_root}/app/web/index.html", f"{version_root}/app/backend/launcher.py",
+            f"{version_root}/app/backend/updater.py", f"{version_root}/{target.python_exe}",
+            f"{version_root}/{manifests.MANIFEST_NAME}", f"{version_root}/{manifests.SIGNATURE_NAME}",
+            f"{version_root}/{manifests.KEYS_NAME}",
         ):
             if required not in infos:
                 problems.append(f"缺 {required}")
         for relative in builtin_skill_files():
-            if f"{TOP}/app/backend/builtin_skills/{relative}" not in infos:
+            if f"{version_root}/app/backend/builtin_skills/{relative}" not in infos:
                 problems.append(f"缺内置技能的文件 backend/builtin_skills/{relative}")
         launcher = f"{TOP}/{target.launcher}"
         if launcher in infos and zf.read(launcher) != source_launcher:
             problems.append(f"{target.launcher} 和 packaging/{target.system}/ 里的字节不一样")
         if target.system == "windows":
-            if not any(PurePosixPath(n).parent == PurePosixPath(TOP, "runtime/python") and n.endswith("._pth")
-                       for n in infos):
-                problems.append("缺 runtime/python/python3xx._pth")
+            runtime_python = PurePosixPath(version_root, "runtime/python")
+            if not any(PurePosixPath(n).parent == runtime_python and n.endswith("._pth") for n in infos):
+                problems.append(f"缺 {runtime_python}/python3xx._pth")
+            if current in infos and not zf.read(current).endswith(b"\r\n"):
+                problems.append("versions/current 不是 CRLF（Windows 的启动脚本用 set /p 读它）")
         else:
             if launcher in infos and not (stat.S_ISREG(mode(launcher)) and mode(launcher) & 0o777 == 0o755):
                 problems.append(f"{target.launcher} 在 zip 里的权限是 {oct(mode(launcher))}，不是 0755 的普通文件")
-            python = f"{TOP}/{target.python_exe}"
+            python = f"{version_root}/{target.python_exe}"
             seen: set[str] = set()
             while python in infos and stat.S_ISLNK(mode(python)) and python not in seen:
                 seen.add(python)
@@ -530,7 +695,19 @@ def check_zip(out: Path, target: Target, source_launcher: bytes) -> dict[str, in
                 problems.append(f"{target.python_exe} 最后指向的 {python} 不是可执行的普通文件")
             if any(info.create_system != 3 for info in infos.values()):
                 problems.append("有条目的 create_system 不是 Unix：解压时权限位会被丢掉")
+        keys_name = f"{version_root}/{manifests.KEYS_NAME}"
+        written_keys = zf.read(keys_name).decode("utf-8", errors="replace") if keys_name in infos else ""
+        if keys_text is not None and written_keys != keys_text:
+            problems.append(f"{manifests.KEYS_NAME} 不是这一次签名用的那一份公钥清单")
         unpacked = sum(info.file_size for info in files)
+    if not problems:
+        try:
+            inspection = manifests.inspect_zip(out, keys=manifests.read_keys(written_keys), target=target.name)
+        except manifests.PackageRejected as exc:
+            problems.append(f"照升级时核包那一套没核过：{exc}")
+        else:
+            if inspection.manifest.version != build_version:
+                problems.append(f"清单里的版本是 {inspection.manifest.version}，versions/current 是 {build_version}")
     if problems:
         raise BuildError(f"{out.name} 没通过自查：\n  " + "\n  ".join(problems))
     return {"files": len(files), "unpacked": unpacked}
@@ -543,7 +720,7 @@ def mb(size: int) -> str:
     return f"{size / 1_000_000:.1f} MB"
 
 
-def build(target: Target, web_dist: Path, build_version: str) -> Path:
+def build(target: Target, web_dist: Path, build_version: str, committed: str, signing: Signing) -> Path:
     problems = check_lock(target)
     if problems:
         raise BuildError(
@@ -551,14 +728,14 @@ def build(target: Target, web_dist: Path, build_version: str) -> Path:
             f"python packaging/build.py --relock --target {target.name}：\n  " + "\n  ".join(problems)
         )
     log(f"=== {target.name}（CPython {target.python_version}）")
-    staged = stage(target, web_dist, build_version)
+    staged = stage(target, web_dist, build_version, committed, signing)
     out = DIST / f"NavelStar-{target.name}-{build_version}.zip"
     write_zip(staged, out)
     source_launcher = (PACKAGING / target.system / target.launcher).read_bytes()
-    summary = check_zip(out, target, source_launcher)
+    summary = check_zip(out, target, source_launcher, signing.keys_text)
     log(
         f"{out.relative_to(ROOT)}：zip {mb(out.stat().st_size)}，解压后 {mb(summary['unpacked'])}，"
-        f"{summary['files']} 个文件，sha256 {sha256_of(out)}"
+        f"{summary['files']} 个文件，sha256 {sha256_of(out)}；{signing.kind}签名，公钥 {signing.public.hex()}"
     )
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
@@ -580,6 +757,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--relock", action="store_true", help="先按 requirements-runtime.txt 重算锁文件（不给 --target 就只重算三份、不拼）")
     parser.add_argument("--no-npm-ci", action="store_true", help="前端不重装依赖，直接 npm run build（node_modules 是软链时用）")
+    signing = parser.add_mutually_exclusive_group()
+    signing.add_argument("--sign-key", type=Path, help="正式包：用这个私钥文件签（要对得上 packaging/update-signing.pub）")
+    signing.add_argument(
+        "--test-signing", nargs="?", const="", default=None, metavar="钥匙文件",
+        help="测试包：现生成一把临时钥匙签；给了钥匙文件就用它（不在就生成一把存进去），同一把签的测试包之间能互相升级",
+    )
     args = parser.parse_args(argv)
 
     chosen = args.target or []
@@ -592,10 +775,20 @@ def main(argv: list[str] | None = None) -> int:
             if not args.relock:
                 parser.error("要给 --target（或者只 --relock）")
             return 0
+        if args.sign_key is not None:
+            chosen_signing = official_signing(args.sign_key)
+        elif args.test_signing is not None:
+            chosen_signing = test_signing(Path(args.test_signing) if args.test_signing else None)
+        else:
+            raise BuildError(
+                "要说这一次怎么签：正式包给 --sign-key <私钥文件>（出包脚本用），测试包给 --test-signing（冒烟、门槛用）。"
+                "不签的包，程序升级时不认。"
+            )
         build_version = version()
+        committed = commit_time()
         web_dist = build_web(npm_ci=not args.no_npm_ci)
         for name in names:
-            build(TARGETS[name], web_dist, build_version)
+            build(TARGETS[name], web_dist, build_version, committed, chosen_signing)
     except BuildError as exc:
         print(f"[build] 失败：{exc}", file=sys.stderr, flush=True)
         return 1

@@ -13,6 +13,10 @@
 - 单实例：``data/.running.json`` 记 pid、端口和运行文件夹；再双击时那个还活着、也答话，就只在浏览器里再开一次页面。
   记录里的运行文件夹不是这一个（data 从别的文件夹复制过来的），就当没有这份记录。
 - ``--no-browser``：不开浏览器（给自动打包的冒烟测试用），其余一样。
+- 升级（本地更新包自动升级那一单，``backend/updater.py``）：起服务之前先看 ``update/`` 里有没有新包，换到了新版本就以 75 退出，小启动脚本
+  重新读 ``versions/current`` 再起；新版本第一次真启动、服务答话了再收尾（``updater.confirm``）。``--rollback``：小启动脚本发现新版本没起来，
+  用旧版本带这个参数起一次，由旧版本退回去（``updater.rollback``），也以 75 退出。
+- 前端产物：缺省用这份代码旁边的 ``app/web``（新布局在 ``versions/<版本>/app/``）；老布局是运行文件夹下的 ``app/web``，两处都认。
 
 ~~上一版（同一天）：找 Edge / Chrome 用 ``--app`` 开独立窗口、等窗口进程退出就停服务；窗口进程一开就退当成
 交接、改按空闲超时等；两个浏览器都没有就用默认浏览器 + 2 小时没请求自己退出。~~ 作者随即改口：开普通页面、
@@ -38,6 +42,8 @@ import webbrowser
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from . import updater
 
 LOG = logging.getLogger("navelstar.launcher")
 
@@ -163,27 +169,8 @@ def remove_running(home: Path) -> None:
         running_path(home).unlink(missing_ok=True)
 
 
-def pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if sys.platform == "win32":
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return False
-        code = ctypes.c_ulong()
-        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-        kernel32.CloseHandle(handle)
-        return bool(ok) and code.value == 259  # STILL_ACTIVE
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+# 和升级那把锁共用一份（``updater`` 不 import 这里：这里 import 它）。
+pid_alive = updater.pid_alive
 
 
 # 问本机回环一律不走代理：作者开着系统代理（Clash 之类）时，默认的 urlopen 会把 127.0.0.1 也交给代理，
@@ -327,9 +314,40 @@ def wait_until_stopped() -> None:
 # --------------------------------------------------------------------------- 主流程
 
 
-def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None) -> int:
+def default_web_dir(home: Path) -> Path | None:
+    """前端产物在哪：这份代码旁边的 ``app/web``（新布局：``versions/<版本>/app/``），或者运行文件夹下的 ``app/web``（老布局）。都没有是 ``None``。"""
+    for candidate in (Path(__file__).resolve().parents[1] / "web", home / "app" / "web"):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+BUSY_MESSAGE = "另一个 NavelStar 窗口正在升级或者启动，等它好了页面会自己打开。这个窗口可以关掉。"
+
+
+def rollback_once(home: Path) -> int:
+    """``--rollback``：小启动脚本发现新版本没起来，用旧版本（就是这一份）退回去。退回要把整个 data 改名挪走，Windows 上 data 里有文件开着
+    就改不了名——所以这一次不开启动器自己的日志（退回那几步记进 ``data/logs/update.log``，写完就关）。"""
+    if live_instance(home) is not None:
+        say("NavelStar 已经开着了，不用退回。")
+        return 0
+    if not updater.claim(home):
+        say(BUSY_MESSAGE)
+        return 0
+    try:
+        code = updater.rollback(home, say=say)
+    finally:
+        updater.release(home)
+    if code != updater.RESTART:
+        pause()  # 退不回去：话留在窗口里，Windows 上双击起的窗口一退出就没了
+    return code
+
+
+def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None, rollback: bool = False) -> int:
     home = home.resolve()
     data_dir(home).mkdir(parents=True, exist_ok=True)
+    if rollback:
+        return rollback_once(home)
     handler = start_logging(home)
     stop_requested.clear()
     stopped.clear()
@@ -342,17 +360,27 @@ def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None) -> i
             if open_page:
                 open_browser(str(existing["url"]))
             return 0
+        # 已经开着一个时上面就回去了：开着的时候不升级。还没开起来、可另一个窗口正在升级（或者新版本第一次真启动还没答话）：这个窗口不跟着做。
+        if not updater.claim(home):
+            say(BUSY_MESSAGE)
+            return 0
+        if updater.before_start(home, say=say) == updater.RESTART:
+            return updater.RESTART
+        if not updater.trial_pending(home):
+            updater.release(home)  # 新版本第一次真启动才一直拿到服务答话（confirm）为止
         prepare_environment(home)
         from .app import create_app
 
-        chosen_web = web_dir if web_dir is not None else home / "app" / "web"
-        app = create_app(web_dir=chosen_web if chosen_web.is_dir() else None)
+        chosen_web = web_dir if web_dir is not None else default_web_dir(home)
+        app = create_app(web_dir=chosen_web if chosen_web is not None and chosen_web.is_dir() else None)
         install_stop_handlers()
         service, port, url = start_service(app)
         try:
             wait_ready(url, service)
             write_running(home, port, url)
             LOG.info("serving %s for %s", url, home)
+            updater.confirm(home, say=say)
+            updater.release(home)
             banner(url, home)
             if open_page:
                 open_browser(url)
@@ -368,9 +396,15 @@ def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None) -> i
         LOG.exception("launch failed")
         say(f"NavelStar 启动失败：{exc}")
         say(f"日志在：{log_path(home)}")
+        if updater.trial_pending(home):
+            # 新版本第一次真启动就没起来：写下为什么，不等回车——小启动脚本马上用旧版本回退。
+            updater.note_trial_failure(home, f"{type(exc).__name__}: {exc}")
+            say("新版本没起来，马上回到旧版本……")
+            return 1
         pause()
         return 1
     finally:
+        updater.release(home)
         stop_logging(handler)
 
 
@@ -381,10 +415,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-browser", "--no-window", dest="no_browser", action="store_true",
         help="不开浏览器（冒烟测试用）；--no-window 是上一版的名字，照认",
     )
-    parser.add_argument("--web-dir", type=Path, default=None, help="前端产物目录，缺省 <home>/app/web")
+    parser.add_argument("--web-dir", type=Path, default=None, help="前端产物目录，缺省这份代码旁边的 app/web（老布局：<home>/app/web）")
+    parser.add_argument("--rollback", action="store_true", help="小启动脚本用：新版本没起来，由这个（旧）版本退回去，然后以 75 退出")
     args = parser.parse_args(argv)
     prepare_console()
-    return run(args.home, open_page=not args.no_browser, web_dir=args.web_dir)
+    return run(args.home, open_page=not args.no_browser, web_dir=args.web_dir, rollback=args.rollback)
 
 
 if __name__ == "__main__":
