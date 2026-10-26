@@ -30,6 +30,7 @@ from .test_writer_handoff import (
     CONTEXT,
     FIRST,
     FOCUS,
+    PEN_WRITER,
     THREAD,
     Providers,
     _handoff,
@@ -236,6 +237,30 @@ def test_a_continuous_write_that_fails_puts_the_handoff_back_unapproved(book: Pa
     [stored] = _handoffs(book)
     assert (stored["status"], stored["approvedBy"]) == ("pending", None) and stored["lastError"] is not None
     assert list_thread_items(book, THREAD) == []
+
+
+@pytest.mark.parametrize("case", ["writer-disabled", "writer-deleted"])
+@pytest.mark.parametrize("mode", ["continuous", "auto"])
+def test_a_chosen_writer_that_cannot_be_used_is_not_swapped_for_the_chat_model(
+    book: Path, monkeypatch: pytest.MonkeyPatch, mode: str, case: str,
+) -> None:
+    """连贯、全自动起草了就写，可选了正文模型、那个档案停用了 / 删了：不写，**不悄悄换成对话模型写**（作者 10-15「看似生效实则还在用之前模型」；复核那一路
+    批准时同一道，`test_writer_handoff.py` 的 writer-unusable / writer-deleted）。起草那一轮正文模型、对话模型都一个写正文的请求没收到，正文模型也没建；
+    交接单待批准、`approvedBy` 是 `null`；`draft_handoff` 的回包那一句说为什么、去哪里换（刀 M2：用不了时换成对话模型写 → 这一条红）。"""
+    _settings(writer={**PEN_WRITER, "profileId": "gone"} if case == "writer-deleted" else PEN_WRITER,
+              pen_enabled=case != "writer-disabled")
+    set_ai_mode(book, "review" if mode == "auto" else mode)
+    providers = Providers([[("draft_handoff", _handoff())], "没写成，跟作者说一声。"], [FIRST])
+    providers.install(monkeypatch)
+    _post(book, run="run-1", auto=AUTO if mode == "auto" else None)
+    assert providers.handoffs == [] and providers.built == []
+    drafted = _results(book, "draft_handoff")[0]
+    assert drafted["status"] == "pending"
+    assert drafted["message"].startswith(f"交接单存下了（{drafted['handoff_id']}，第 1 版），可这一次没有交给正文模型写：")
+    assert "去「项目设置 · 模型」换一个正文模型" in drafted["message"] and "交接单还在等作者批准" in drafted["message"]
+    [stored] = _handoffs(book)
+    assert (stored["status"], stored["approvedBy"]) == ("pending", None)
+    assert _round_tools(book) == [["draft_handoff"]] and list_thread_items(book, THREAD) == []
 
 
 def test_continuous_writes_at_most_once_per_round(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
