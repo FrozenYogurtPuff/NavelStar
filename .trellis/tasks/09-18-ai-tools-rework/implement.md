@@ -2814,3 +2814,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - CONTROL 打 D1（拿掉一字不差兜底）红 2；
     - D2（同一件准许沿用两次）**没红**：decide 只按字面去重、不管 same_as，两条不同说法都认成同一件时，第二条会把那件的段号改掉，没有测试守着。be 自己定的行为，影响是派生数据里一个段号，不挡合并，交 be 补一条测试。
   - 合前 12:42–12:44 两分钟没有写入；合后 8000 的 /organizer/* 都 200。
+- 10-26 · **2b-3 补测试，合入**：be beb7e37（从 5f66d25 起，只动 `test_threads_map.py` +29），新加 `test_two_new_lines_pointing_at_the_same_old_thread_keep_only_the_first`。be 提交前全量 pytest 3800、ruff、mypy 都过，没跑 worker-gate（只动后端测试）。CONTROL 重打 D2：红 1，正是这一条。main 快进到 `beb7e37`。合前漏了等两分钟，事后查过那几分钟没有写入，8000 重载后 200。
