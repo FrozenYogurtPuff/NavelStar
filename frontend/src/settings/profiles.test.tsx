@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { PROFILE_ENABLE_MISSING, PROFILE_RENAME_MISSING } from "../api/settings";
 import { AgentPicker } from "./AgentPicker";
-import { indexStatus } from "./indexStatus.fixture";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 import {
@@ -48,7 +47,6 @@ type Profile = {
 type Stored = {
   profiles: Profile[];
   model: string | null;
-  embeddingModel: string | null;
   reasoningEffort: string | null;
   configPath: string;
 };
@@ -113,7 +111,6 @@ function statefulBackend(initial?: Partial<Stored>) {
   const state: Stored = {
     profiles: [profileA(), profileB()],
     model: null,
-    embeddingModel: null,
     reasoningEffort: "medium",
     configPath: "/Users/an/.config/navelstar/settings.json",
     ...initial,
@@ -162,8 +159,6 @@ function statefulBackend(initial?: Partial<Stored>) {
     models: flat(),
     model: state.model,
     modelStatus: statusOf(state.model),
-    embeddingModel: state.embeddingModel,
-    embeddingModelStatus: statusOf(state.embeddingModel),
     organizerModel: null,
     organizerReasoningEffort: null,
     organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -186,11 +181,10 @@ function statefulBackend(initial?: Partial<Stored>) {
       if (url.endsWith("/settings/model")) return json(view());
 
       /*
-        面板最下面那一段一挂上去就读一次索引状态。这个文件问的不是索引，所以给一份
-        「一切正常」的：`reason` 是 `null`，屏幕上就不会多出一句报错——`getByRole("status")`
+        面板最下面那一段（索引层，~~向量检索那一段的 `/search/index`~~ 第 2f 步删了）一挂上去就读一次索引进度。这个文件问的不是索引，
+        所以给一份「一切正常」的：`reason` 是 `null`，屏幕上就不会多出一句报错——`getByRole("status")`
         那几条断言问的是保存回执那一个槽，多一个 role=status 它们就不知道该指谁了。
       */
-      if (url.endsWith("/search/index")) return json(indexStatus());
       if (url.endsWith("/organizer/status")) return json(organizerStatus());
 
       /*
@@ -1724,7 +1718,6 @@ describe("老形状的响应（顶层投影、没有 `models`）", () => {
         }
         // 设置读不出来和索引读不读得出来是两件事：这一条给一份正常的，好让下面那句
         // 「读不到当前设置」只可能来自上面那份畸形的响应。
-        if (url.endsWith("/search/index")) return json(indexStatus());
         if (url.endsWith("/organizer/status")) return json(organizerStatus());
         throw new Error(`没有预料到的请求：${url}`);
       }),

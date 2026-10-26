@@ -10,10 +10,7 @@ pytest 就红在这上面：导入整本书回 422「导入产物覆盖失败」
 from __future__ import annotations
 
 import ast
-import asyncio
-import json
 import sqlite3
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +19,6 @@ import pytest
 from backend.history import create_version, restore_impact
 from backend.package_transfer import export_package, import_package
 from backend.storage import create_package
-from backend.vector_index import rebuild_index
 
 BACKEND = Path(__file__).resolve().parents[1]
 FACTORIES = {"connect", "_connect", "_open", "_index", "_open_connection"}
@@ -139,26 +135,7 @@ def test_a_data_migration_round_trip_closes_every_connection_it_opened(
     assert _still_open(opened) == []
 
 
-def test_rebuilding_the_search_index_twice_closes_every_connection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[Any],
-) -> None:
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
-    package = tmp_path / "book.navelstar"
-    create_package(package, SEED)
-    (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "settings.json").write_text(json.dumps({"version": 2, "profiles": [{
-        "id": "p1", "name": "本地", "baseUrl": "http://fake/v1", "apiKey": "x", "enabled": True,
-        "enabledModels": ["embed-model"],
-    }]}), encoding="utf-8")
-    (package / "settings.json").write_text(json.dumps({"version": 1, "embedding": {"model": "embed-model"}}), encoding="utf-8")
-
-    async def embedder(texts: Sequence[str], model: str, profile: Mapping[str, Any]) -> list[list[float]]:
-        return [[float(len(text)), 1.0] for text in texts]
-
-    asyncio.run(rebuild_index(package, embedder))
-    opened.clear()
-    asyncio.run(rebuild_index(package, embedder))  # 第二次要先读旧索引（能复用的向量），再把新的换上去
-    assert _still_open(opened) == []
+# ~~`test_rebuilding_the_search_index_twice_closes_every_connection`~~：第 2f 步删了语义索引（`vector_index.py`），没有那条重建了。
 
 
 def test_previewing_a_restore_closes_the_snapshot(tmp_path: Path, opened: list[Any]) -> None:

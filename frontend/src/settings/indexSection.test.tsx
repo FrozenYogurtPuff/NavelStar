@@ -43,8 +43,6 @@ const SETTINGS = {
   ],
   model: "p1:chat-big",
   modelStatus: { usable: true, reason: null },
-  embeddingModel: null,
-  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   organizerModel: null as string | null,
   organizerReasoningEffort: null as string | null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" as string | null },

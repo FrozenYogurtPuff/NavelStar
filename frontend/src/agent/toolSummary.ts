@@ -250,8 +250,8 @@ function summaryOf(
 
   switch (name) {
     /*
-      搜索那一族（T7 R3，`search_text` + `semantic_search` 合成一个）。**按 `mode` 分两句**
-      ——同一个词用关键词找和按意思找是两件事，印同一句的话作者分不出这一笔查的是哪一种。
+      搜索那一族（T7 R3，`search_text` + `semantic_search` 合成一个）。~~按 `mode` 分两句~~：第 2f 步删了按意思那一档（作者 10-26），
+      只剩关键词一句。
     */
     case "search_manuscript":
       return searchManuscriptSummary(args);
@@ -1301,15 +1301,6 @@ function collectBasis<
 }
 
 /**
- * 搜索那一句（T7 R3 合并之后）。
- *
- * **按 `mode` 分两句**：`keyword` 那一支说「搜索「…」」，`semantic` 那一支说「按意思找了
- * 「…」」——合并之前这两句就是两个工具各自的原话，逐字搬过来。
- *
- * `chapter_ids` 只在关键词那一支进句子，理由同合并之前：语义搜索那一支的范围由工具内部
- * 处理，摘要只报查询词（那条豁免也原样搬进新名字底下）。
- */
-/**
  * 拆 / 合那两支的句子（`propose_chapter_structure` / `propose_beat_structure`）。
  *
  * 章和节拍**共用这一份**：合并之后两族的签名一模一样（`action` / `ids` / `split_at_text` /
@@ -1416,10 +1407,16 @@ function styleExamplesSummary(args: Dict, lookupCardLabel: LookupCardLabel): str
   return `找了「${person ?? keywords}」的${what}样子`;
 }
 
+/**
+ * 搜索那一句（T7 R3 合并之后）：「搜索「…」」，给了章就「在 N 章里搜索「…」」。
+ *
+ * ~~按 `mode` 分两句（`semantic` 那一支说「按意思找了「…」」，`chapter_ids` 不进那一句）~~：作者 10-26 定删掉嵌入模型（第 2f 步），`mode`
+ * 只剩 `keyword` 一档。删之前那几轮老记录里的 `mode: "semantic"` 也印这一句——书里没有一本建过那个索引（CONTROL 10-26 核过），那几次后端都是
+ * 退回关键词找的，底下那一行（`stepDescription` 的 `retiredModeLine`）照印后端当时写进记录的那句为什么。
+ */
 function searchManuscriptSummary(args: Dict): string | null {
   const query = requiredString(args, "query");
   if (query === null) return null;
-  if (requiredString(args, "mode") === "semantic") return `按意思找了「${query}」`;
 
   const chapterIds = args["chapter_ids"];
   if (chapterIds === null || chapterIds === undefined) return `搜索「${query}」`;

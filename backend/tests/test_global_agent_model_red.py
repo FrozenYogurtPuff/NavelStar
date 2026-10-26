@@ -202,7 +202,8 @@ def test_model_settings_contract_matches_global_agent_storage_and_api() -> None:
     }
     assert contract["putAgent"]["legacyPackageQuery"] == "ignored"
     assert contract["packageSnapshot"]["authority"] == "display and provenance only"
-    assert contract["embedding"] == "unchanged"
+    # ~~"unchanged"~~：第 2f 步删了嵌入模型（作者 10-26），书里那一格不读不删。
+    assert contract["embedding"] == "removed"
 
 
 def test_agent_selection_survives_profile_rename_by_id(tmp_path: Path, monkeypatch) -> None:

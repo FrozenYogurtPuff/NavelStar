@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ParagraphLink, ParagraphLinkContext, type ParagraphLinks } from "../agent/paragraphLinks";
 import type { OrganizerChapter, OrganizerStatus } from "../api/organizer";
-import { indexStatus } from "./indexStatus.fixture";
 import { IndexViewer, PAGE_SIZE, type BookChapter } from "./IndexViewer";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { STALE_CHAPTER_NOTE, organizerTimeLabel } from "./panel";
@@ -406,8 +405,6 @@ describe("挂在设置框上：Esc 只关这一窗，点段号连设置框一起
     models: [],
     model: null,
     modelStatus: { usable: false, reason: null },
-    embeddingModel: null,
-    embeddingModelStatus: { usable: false, reason: null },
     organizerModel: null,
     organizerReasoningEffort: null,
     organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -425,7 +422,6 @@ describe("挂在设置框上：Esc 只关这一窗，点段号连设置框一起
         const method = (init?.method ?? "GET").toUpperCase();
         calls.push({ method, url });
         if (url.endsWith("/settings/model")) return json(200, SETTINGS);
-        if (url.endsWith("/search/index")) return json(200, indexStatus());
         if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
         if (url.includes("/organizer/chapters")) return json(200, { total: 5, first: 1, last: 5, chapters: FIVE });
         throw new Error(`没有预料到的请求：${method} ${url}`);

@@ -764,8 +764,7 @@ MAX_SEARCH_HITS = 100
 MAX_CHAPTER_PARAGRAPHS = 100
 # 关键词命中那一扇窗（命中那一段 + 前后各一段）合起来的字数上限；命中那一段本身不截（作者 10-26 定的第 0 步）。
 SEARCH_WINDOW_CHARS = 600
-# 语义索引里一块正文的字数上限：连续几段合成一块，不切开一段；一段本身更长就单独一块。
-SEMANTIC_BLOCK_CHARS = 400
+# ~~`SEMANTIC_BLOCK_CHARS`（语义索引一块正文的字数上限）~~：第 2f 步删了嵌入模型（作者 10-26），块切法跟着删；关键词按段切（上面那一套）留着。
 
 
 def search_text(
@@ -778,7 +777,7 @@ def search_text(
     neighbour on each side (`_search_window`). ~~Blank-line chunks~~: the author's books mostly
     have no blank line, so a chunk was a whole chapter and eight hits could be 40 000 characters.
 
-    第 2c 步（作者 10-26 定删掉嵌入模型，关键词搜索换成全文检索）：~~每次在 Python 里逐段 `keyword in paragraph`~~，现在走
+    第 2c 步（作者 10-26 定删掉语义索引，关键词搜索换成全文检索）：~~每次在 Python 里逐段 `keyword in paragraph`~~，现在走
     `fulltext_index`（`derived/fulltext.sqlite3`，FTS5 trigram，搜之前按章哈希补）。
     - 空格（半角、全角都算）隔开几个词：同一段里都要有才算一条。
     - 有三个字以上的词：它们当短语 MATCH，按 bm25 排（越相关越前，同分按书序）；只有不到三个字的词：逐段比字面，按书序。
@@ -888,25 +887,7 @@ def _addressable_paragraphs(text: str) -> list[str]:
     return [part for part in re.split(r"\n(?:[\t ]*\n)*", text) if part]
 
 
-def _paragraph_blocks(text: str) -> list[tuple[int, int, str]]:
-    """语义索引的正文块：连续几段（`_addressable_paragraphs` 那一套）合起来不超过 SEMANTIC_BLOCK_CHARS，不切开一段。
-
-    回 (起, 止, 原文)：起止是 read_chapter 用的 0 起左闭右开区间，原文是那几段用一个换行接起来。
-    ~~按空行切~~：作者的书大多一个换行一段，按空行切一章就是一块（10-26）。也不一段一块：一章 150–230 段，
-    一本八九万个向量，纯 Python 余弦一次查询要十几秒。
-    """
-    paragraphs = _addressable_paragraphs(text)
-    blocks: list[tuple[int, int, str]] = []
-    start, size = 0, 0
-    for index, paragraph in enumerate(paragraphs):
-        if index > start and size + 1 + len(paragraph) > SEMANTIC_BLOCK_CHARS:
-            blocks.append((start, index, "\n".join(paragraphs[start:index])))
-            start, size = index, len(paragraph)
-        else:
-            size = len(paragraph) if index == start else size + 1 + len(paragraph)
-    if paragraphs:
-        blocks.append((start, len(paragraphs), "\n".join(paragraphs[start:])))
-    return blocks
+# ~~`_paragraph_blocks`（语义索引的正文块，第 0 步加的约 400 字一块）~~：第 2f 步删了，只有语义索引用它。
 
 
 def _paragraph_spans(text: str) -> list[tuple[int, int]]:

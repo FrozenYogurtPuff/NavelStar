@@ -888,6 +888,9 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
     const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
       ["search_manuscript", { query: "灯塔", chapter_ids: null }, "搜索「灯塔」"],
       ["search_manuscript", { query: "灯塔", chapter_ids: ["c1", "c2", "c3"] }, "在 3 章里搜索「灯塔」"],
+      // 第 2f 步删了 semantic 那一档（作者 10-26）：删之前那几轮老记录里带着 `mode: "semantic"` 的，也印关键词这一句，不再说~~「按意思找了「…」」~~。
+      ["search_manuscript", { query: "灯塔", mode: "semantic" }, "搜索「灯塔」"],
+      ["search_manuscript", { query: "灯塔", mode: "semantic", chapter_ids: ["c1"] }, "在 1 章里搜索「灯塔」"],
       ["read_card", { id: "沈砚" }, "读取设定卡 · 沈砚"],
       ["read_plan_node", { title_or_id: "第三幕转折" }, "读取计划节点 · 第三幕转折"],
       ["read_material", { title_or_id: "灯塔史料" }, "读取参考资料 · 灯塔史料"],
@@ -2434,11 +2437,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 对应正文（2026-10-05）。
     propose_text_ref: ["add", "update", "remove"],
     /*
-      `search_manuscript` 的 `mode` 不是 `action`，但**作用一样**：一格参数分出两句话。
-      这张表按「哪一格分支」用，所以它也进来——不然「乙」只会按 `mode` 的缺省样例试一次，
-      另一支整支没写也照样绿。
+      ~~`search_manuscript: ["keyword", "semantic"]`（`mode` 不是 `action`，但作用一样：一格参数分出两句话）~~：第 2f 步删了 `semantic`
+      那一档（作者 10-26），`mode` 只剩 `keyword`，分不出第二句了，这一行跟着拿掉；下面认 `mode` 那几处也一起拿掉。
     */
-    search_manuscript: ["keyword", "semantic"],
   };
 
   const IN_THE_PRD_TABLE = [
@@ -2558,7 +2559,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       at: "查询时刻不放进一句短摘要（合并之前 `read_appearances` / `read_aliases_terms` 那两支就是这条）。这一行说的是「翻的是哪张卡、翻了哪几样」，哪一刻由卡自己那一层说。",
     },
     search_manuscript: {
-      chapter_ids: "语义那一支的范围由工具内部处理，摘要只报查询词（关键词那一支印得出来，所以这一格在「甲」里是过得去的，这条豁免只为语义那一支留着）。",
+      // ~~`chapter_ids`（语义那一支的范围由工具内部处理）~~：那一支第 2f 步删了，关键词那一支印得出来，豁免跟着拿掉。
+      // `mode` 只剩 `keyword` 一档（老历史里带着它的调用照样认），不是作者要读的定位。
+      mode: "只剩 keyword 一档，不分句子；留着这一格是为了老历史里带着它的调用照样过参数校验（第 2f 步）。",
       limit: "限制数量不是作者要读的定位。",
     },
     propose_outline: {
@@ -2822,11 +2825,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     const built = Object.fromEntries(params.map((param) => [param, sampleFor(param, which, name)]));
     // `action` 不走样例表：它的合法值是每个工具自己的（见 `ACTIONS`），
     // 喂一个缺省字符串的话那一支整个走不到 `default` 之外。
-    if (action !== undefined) {
-      // `search_manuscript` 分支靠的是 `mode` 那一格，不是 `action`（见 `ACTIONS` 上那段）。
-      if (params.includes("mode")) built.mode = action;
-      else built.action = action;
-    }
+    // ~~`search_manuscript` 分支靠的是 `mode` 那一格~~：第 2f 步 `mode` 只剩一档，不再分支（见 `ACTIONS` 上那段）。
+    if (action !== undefined) built.action = action;
     return built;
   };
 
@@ -2991,18 +2991,15 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     for (const [name, actions] of Object.entries(ACTIONS)) {
       expect(Object.keys(contract), `ACTIONS 上有 ${name}，可它已经不在合同里了`).toContain(name);
       /*
-        分支靠的那一格叫 `action` 或 `mode`（`search_manuscript` 是后者）——两个名字都认，
-        但**必须有一个**：一个都没有说明这张表指着一个不存在的分支。
+        分支靠的那一格叫 `action`，**必须有**：没有说明这张表指着一个不存在的分支。~~`mode` 也认（`search_manuscript`）~~：第 2f 步
+        那一格只剩一档，不再分支。
       */
-      expect(
-        contract[name].includes("action") || contract[name].includes("mode"),
-        `ACTIONS 给 ${name} 列了动作，可它既没有 action 也没有 mode 这一格`,
-      ).toBe(true);
+      expect(contract[name].includes("action"), `ACTIONS 给 ${name} 列了动作，可它没有 action 这一格`).toBe(true);
       expect(actions.length).toBeGreaterThan(1);
     }
     // 反方向：合同里带 action 的工具，都得在这张表上——不然「乙」「丙」够不到它。
     const withAction = Object.entries(contract)
-      .filter(([, params]) => params.includes("action") || params.includes("mode"))
+      .filter(([, params]) => params.includes("action"))
       .map(([name]) => name);
     expect(withAction.filter((name) => ACTIONS[name] === undefined)).toEqual([]);
   });

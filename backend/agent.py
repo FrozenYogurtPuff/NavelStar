@@ -8,7 +8,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
 from uuid import uuid4
@@ -24,7 +24,6 @@ from .agent_tools import (
     NO_STORY_LINES,
     TEXT_PROPOSAL_HEAD_LENGTH,
     PlanLandings,
-    _addressable_paragraphs,
     _new_ulid,
     card_category_template,
     card_named_values,
@@ -151,7 +150,6 @@ from .rule_scopes import (
     normalize_scope,
 )
 from .run_errors import RUN_ERROR_SENTENCES, run_error_code
-from .semantic_search import semantic_search
 from .settings import (
     REASONING_EFFORTS,
     chat_selection,
@@ -360,6 +358,10 @@ Rationale = Annotated[str, Field(description="给作者看的一句话：为什�
 TOOL_RETRIES = 3
 
 
+# `search_manuscript` 的 `mode` 认哪几档：第 2f 步起只有 keyword（~~semantic~~ 按意思找删了，作者 10-26）。
+SEARCH_MODES = ("keyword",)
+
+
 def _choices(description: str, choices: list[str]) -> Any:
     """A parameter whose legal values show in the schema but are checked by the tool itself.
 
@@ -457,7 +459,7 @@ def _get_agent() -> Any:
             # 调整大纲那一句（作者 10-07）原在总说明「常见的几种做法」里；10-26 第 1b 步那里加了「审稿、续写读前文先看章索引」一条，总说明
             # 要守 1500 字（`test_system_prompt_overview`），这一句原样挪到这里，字一个没改。
             "调整大纲：propose_plan_node 的 indent、outdent、relocate 缩进、提级、换上级或换线，set_title、set_time 改标题、时间，edit_body 改正文；节点对上正文用 propose_text_ref。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词找正文（空格隔开几个词表示同一段里都要有），回包 mode 照实说走的是全文索引还是逐段比字面；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
@@ -681,111 +683,8 @@ item_id 是提议的 id：提议工具回给你的 item.id，或者开场「还�
     return deps.call("decide_proposals", args, result)
 
 
-def _block_paragraphs(hit: Mapping[str, Any], paragraphs: list[str]) -> tuple[int, int] | None:
-    """语义索引里那一块现在是这一章的哪几段：read_chapter 用的 0 起左闭右开区间；正文里已经没有这几段原文了是 None。
-
-    先核存下的区间还是不是这几段原文（索引过期时作者可能改过）；不是就在这一章里找一模一样的连续几段，
-    挑离原来位置最近的一处——前面插了一段、整块往后挪了也认得出。~~拿 excerpt 开头去比每一段~~：
-    那是一块就是一段（按空行切）时的认法，一块现在是好几段。
-    """
-    text, start, end = hit.get("text"), hit.get("paragraph_start"), hit.get("paragraph_end")
-    if hit.get("field") != "text" or not isinstance(text, str) or not isinstance(start, int) or not isinstance(end, int):
-        return None
-    lines = text.split("\n")
-    size = len(lines)
-    if paragraphs[start:start + size] == lines:
-        return start, start + size
-    found = [at for at in range(len(paragraphs) - size + 1) if paragraphs[at] == lines[0] and paragraphs[at:at + size] == lines]
-    if not found:
-        return None
-    at = min(found, key=lambda at: abs(at - start))
-    return at, at + size
-
-
-def _chapter_block_hits(
-    work: Mapping[str, Any], found: Sequence[Mapping[str, Any]], *, stale: bool,
-    chapter_ids: Sequence[str] | None = None, terms: Sequence[str] = (),
-) -> list[dict[str, Any]]:
-    """语义命中里章正文那几块，换成给 AI 的形状：excerpt 是那一块原文，paragraph_no 是它的第一段（1 起），
-    read_from / read_to 照原样能交给 read_chapter。索引过期、这一块的原文已经找不到了的，照实标 position: changed
-    （段号三格是 null），不悄悄丢掉。`terms` 不空时只留含其中一个词的块（按人物筛）。"""
-    allowed = set(chapter_ids) if chapter_ids is not None else None
-    chapters = {str(ch.get("id")): ch for ch in work.get("chapters", [])}
-    hits: list[dict[str, Any]] = []
-    for hit in found:
-        if hit.get("kind") != "chapter" or hit.get("field") != "text":
-            continue
-        chapter_id = str(hit.get("id"))
-        chapter = chapters.get(chapter_id)
-        if chapter is None or (allowed is not None and chapter_id not in allowed):
-            continue
-        block = str(hit.get("text", ""))
-        if terms and not any(term and term in block for term in terms):
-            continue
-        position = _block_paragraphs(hit, _addressable_paragraphs(str(chapter.get("text", ""))))
-        if position is None:
-            if stale:
-                hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_no": None, "read_from": None, "read_to": None, "score": hit.get("score"), "excerpt": block, "position": "changed"})
-            continue
-        start, end = position
-        hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_no": start + 1, "read_from": start, "read_to": end, "score": hit.get("score"), "excerpt": block})
-    return hits
-
-
-SEMANTIC_CORE_MIN_LIMIT = 20
-SEMANTIC_CORE_LIMIT_MULTIPLIER = 5
-
-def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
-    """按意思搜索正文；索引过期时保留旧索引结果并标记 stale，不假装它包含最近改动。"""
-    result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER), blocks=True))
-    semantic_hits = result.get("hits", [])
-    source_truncated = bool(result.get("truncated"))
-    fallback_total: int | None = None
-    fallback_remaining: int | None = None
-    stale = bool(result.get("stale"))
-    if result.get("available") and not stale:
-        mode, reason = "semantic", ("没有和这句话意思相近的内容" if not semantic_hits else "使用新鲜的语义索引")
-        hits = _chapter_block_hits(ctx.deps.work, semantic_hits, stale=False, chapter_ids=chapter_ids)
-    elif result.get("available") and semantic_hits and stale:
-        mode, reason = "stale", "索引过期，以下结果来自旧索引；不许当成最近改动的完整结果"
-        hits = _chapter_block_hits(ctx.deps.work, semantic_hits, stale=True, chapter_ids=chapter_ids)
-    else:
-        keyword = search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id, limit=limit)
-        hits = []
-        if not query or not keyword.get("found"):
-            mode, reason = "unavailable", "语义索引不可用，关键词搜索也没有命中"
-        else:
-            mode = "keyword_fallback"
-            reason = "语义索引已过期，改用关键词搜索" if stale else "语义索引不可用，改用关键词搜索"
-            # 同关键词那一支的段号和窗口；excerpt 是那一扇窗（命中那一段连同前后各一段）。
-            hits = [
-                {"chapter_id": hit["chapter_id"], "chapter_title": hit.get("chapter_title", ""),
-                 "paragraph_no": hit["paragraph_no"], "read_from": hit["read_from"], "read_to": hit["read_to"], "score": None,
-                 "excerpt": "\n".join(part for part in (hit["before"], hit["paragraph"], hit["after"]) if part)}
-                for hit in keyword.get("hits", [])
-            ]
-            fallback_total = int(keyword.get("total", len(hits)))
-            fallback_remaining = int(keyword.get("remaining", max(0, fallback_total - len(hits))))
-            source_truncated = bool(keyword.get("truncated"))
-    result = {**result, "mode": mode, "reason": reason}
-    selected = hits[:max(0, limit)]
-    if fallback_total is not None and fallback_remaining is not None:
-        total = fallback_total
-        remaining = fallback_remaining
-        remaining_exact = True
-    else:
-        known_remaining = max(0, len(hits) - len(selected))
-        remaining = max(1, known_remaining) if source_truncated else known_remaining
-        total = len(selected) + remaining
-        remaining_exact = not source_truncated
-    return {
-        **result,
-        "hits": selected,
-        "total": total,
-        "remaining": remaining,
-        "remaining_exact": remaining_exact,
-        "truncated": remaining > 0,
-    }
+# ~~`_block_paragraphs` / `_chapter_block_hits` / `_semantic_search_result`（语义命中换成给 AI 的形状、按意思找）~~：作者 10-26 定删掉嵌入模型
+# （第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md` 第八节），`semantic_search.py`、`vector_index.py` 整个删了。
 
 
 def check_draft_tool(
@@ -870,7 +769,7 @@ def find_style_examples_tool(
     kind: Annotated[str, _choices("dialogue 对白（带引号的段）；narration 叙述（不带引号的段）；any 都要；auto（缺省）给了人物算 dialogue，没给算 any。", list(STYLE_KINDS))] = "auto",
     limit: Annotated[int, Field(description="最多回几条，默认 3，最多 10。同一章最多一条，从后面的章往前排。")] = 3,
 ) -> dict[str, Any]:
-    """找作者自己写过的样子当文风参照：某个人以前怎么说话（给 name：只回他的对白段——带引号、他的叫法在同一段或上一段），某种场面作者以前怎么写（给 keywords），或者两样一起（他那几段附近有这些词的）。不靠嵌入模型：人物走名字表（名字表里没有就按字面找这个名字），关键词走全文检索；回包 mode 照实说走了哪几路（name_index / card / literal，fulltext / substring），找不到时 reason 说为什么。同一章最多一条，章从后往前（近的章更像作者现在的写法）。每条是命中那一段连同上下文的一块（excerpt，不超过约 400 字，不切开一段）：paragraph_no 是命中那一段，1 起，同 propose_text_change；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一块。样例只是参照，学句式、用词、段落长短和对白怎么起头，别照抄原句。"""
+    """找作者自己写过的样子当文风参照：某个人以前怎么说话（给 name：只回他的对白段——带引号、他的叫法在同一段或上一段），某种场面作者以前怎么写（给 keywords），或者两样一起（他那几段附近有这些词的）。人物走名字表（名字表里没有就按字面找这个名字），关键词走全文检索；回包 mode 照实说走了哪几路（name_index / card / literal，fulltext / substring），找不到时 reason 说为什么。同一章最多一条，章从后往前（近的章更像作者现在的写法）。每条是命中那一段连同上下文的一块（excerpt，不超过约 400 字，不切开一段）：paragraph_no 是命中那一段，1 起，同 propose_text_change；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一块。样例只是参照，学句式、用词、段落长短和对白怎么起头，别照抄原句。"""
     args = {"name": name, "viewpoint_card_id": viewpoint_card_id, "keywords": keywords, "kind": kind, "limit": limit}
     output = find_style_examples(ctx.deps.package, name=name, card_id=viewpoint_card_id, keywords=keywords, kind=kind, limit=limit)
     return ctx.deps.call("find_style_examples", args, output)
@@ -1629,20 +1528,20 @@ def _search_truncation_note(result: dict[str, Any], limit: int) -> tuple[int, bo
 
 def search_manuscript_tool(
     ctx: RunContext[AgentDeps],
-    query: Annotated[str, Field(description="要找的词或一句话。keyword 模式下空格隔开几个词，表示同一段里这几个词都要有。")],
-    mode: Annotated[str, _choices("keyword 按字面找含这个词的段落；semantic 按意思找（语义索引用不了时会改用关键词，回包的 mode 会照实说）。", ["keyword", "semantic"])],
+    query: Annotated[str, Field(description="要找的词。空格隔开几个词，表示同一段里这几个词都要有。")],
+    mode: Annotated[str, _choices("只有 keyword（按字面找）一种，可以不填；semantic 那一档已经删了。", list(SEARCH_MODES))] = "keyword",
     chapter_ids: Annotated[list[str] | None, Field(description="只在这几章里找（章 id 列表，从 list_chapters 取）；不填找全书。")] = None,
     limit: Annotated[int, Field(description="最多回几条命中，默认 8。")] = 8,
 ) -> dict[str, Any]:
-    """在正文里找内容。一个换行就是一段，同 read_chapter。每条命中带两种段号：paragraph_no 是第几段，1 起，同 propose_text_change 和回复里的段落链接；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一条的全文。keyword：一段含这个词算一条（空格隔开几个词时，同一段里每个词都有才算），同一章几段各算一条；三个字以上的词走全文索引、按相关度排（回包 order 是 relevance），只有一两个字的词（比如两个字的人名）逐段比字面、按书序排（order 是 book）；回包 mode 是 fulltext，全文索引用不了时是 substring（逐段比字面、按书序，fallback_reason 说为什么），找到的段一样。paragraph 是命中那一段（原样），before / after 是前后各一段，三段合起来超过 600 字时截短 before / after、截掉处写「…」。semantic：每条是连续几段合成的一块（excerpt，不超过约 400 字），paragraph_no 是这一块的第一段。回包 truncated 为真时说明还有没回来的命中，照提示提高 limit、换词或缩小章节范围继续查，不能把这一页当成全书。要知道有哪些章用 list_chapters。"""
+    """在正文里按关键词找内容。一个换行就是一段，同 read_chapter。一段含这个词算一条（空格隔开几个词时，同一段里每个词都有才算），同一章几段各算一条。三个字以上的词走全文索引、按相关度排（回包 order 是 relevance）；只有一两个字的词（比如两个字的人名）逐段比字面、按书序排（order 是 book）。回包 mode 是 fulltext，全文索引用不了时是 substring（逐段比字面、按书序，fallback_reason 说为什么），找到的段一样。每条命中带两种段号：paragraph_no 是第几段，1 起，同 propose_text_change 和回复里的段落链接；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一条的全文。paragraph 是命中那一段（原样），before / after 是前后各一段，三段合起来超过 600 字时截短 before / after、截掉处写「…」。回包 truncated 为真时说明还有没回来的命中，照提示提高 limit、换词或缩小章节范围继续查，不能把这一页当成全书。要知道有哪些章用 list_chapters；要找某个人以前怎么说话、某种场面作者怎么写，用 find_style_examples。"""
     args = {"query": query, "mode": mode, "chapter_ids": chapter_ids, "limit": limit}
+    # ~~semantic 按意思找（语义索引用不了时退回关键词）~~：作者 10-26 定删掉嵌入模型（第 2f 步）。`mode` 这一格留着、只认 keyword：老对话的历史里
+    # 模型照着从前的调用传 mode，整格拿掉的话每一次都是参数校验失败（连错几次整轮中断，见 `_choices`）；传 semantic 由这里说一句为什么。
     if mode == "keyword":
         # `mode` 由 `search_text` 照实说（fulltext / substring，第 2c 步）：~~一律盖成 "keyword"~~，那样全文索引用不了、退回逐段子串时模型看不出来。
         result = search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, limit, package=ctx.deps.package, thread_id=ctx.deps.thread_id)
-    elif mode == "semantic":
-        result = _semantic_search_result(ctx, query, chapter_ids, limit)
     else:
-        result = {"error": "invalid_target", "message": "搜索 mode 必须是 keyword 或 semantic"}
+        result = {"error": "invalid_target", "message": "搜索 mode 只有 keyword（按字面找），可以不填；semantic 那一档已经删了，换成关键词，或者用 find_style_examples 按人物 / 场面找。"}
     if result.get("truncated") is True:
         remaining, exact, note = _search_truncation_note(result, limit)
         result = {

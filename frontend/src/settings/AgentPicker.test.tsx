@@ -36,8 +36,6 @@ const STORED = {
   })),
   model: Q("gpt-4o-mini"),
   modelStatus: { usable: true, reason: null as string | null },
-  embeddingModel: null as string | null,
-  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },

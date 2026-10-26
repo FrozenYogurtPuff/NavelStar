@@ -35,8 +35,6 @@ const NO_MODEL_SETTINGS = {
   models: [],
   model: null,
   modelStatus: { usable: false, reason: "还没配模型" },
-  embeddingModel: null,
-  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },

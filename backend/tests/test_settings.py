@@ -137,79 +137,13 @@ def test_model_settings_are_available_without_selected_package(tmp_path: Path, m
     assert payload["settingsRecovery"] is None
     assert payload["model"] is None
     assert payload["reasoningEffort"] is None
-    assert payload["embeddingModel"] is None
     assert payload["modelStatus"] == {"usable": False, "reason": "还没选过模型"}
-    assert payload["embeddingModelStatus"] == {"usable": False, "reason": "还没有选择作品"}
+    # ~~embeddingModel / embeddingModelStatus~~：第 2f 步删了嵌入模型（作者 10-26），设置回包不再有这两格。
+    assert "embeddingModel" not in payload and "embeddingModelStatus" not in payload
 
 
-def _embedding_profiles(config: Path) -> None:
-    config.mkdir()
-    (config / "settings.json").write_text(json.dumps({
-        "version": 3,
-        "profiles": [{
-            "id": "a", "name": "档案甲", "baseUrl": "http://a/v1",
-            "apiKey": "", "enabled": True, "enabledModels": ["demo", "embed"],
-        }],
-    }), encoding="utf-8")
-
-
-def test_embedding_reason_when_the_open_book_has_no_embedding_model(tmp_path: Path, monkeypatch) -> None:
-    # 书开着、只是这本书没选嵌入模型：从前回的是「还没有选择作品」，作者读到的是书没打开（CONTROL 09-29）。
-    # 走作者真走的那条路：从书架打开一本（`/packages/select`），不是起 app 时直接塞一个包。
-    root = tmp_path / "works"
-    fake_home = tmp_path / "fake-home"
-    monkeypatch.setenv("HOME", str(fake_home))
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
-    monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(root))
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
-    _embedding_profiles(tmp_path / "config")
-    root.mkdir()
-    client = TestClient(create_app())
-    assert client.post("/packages", json={"name": "巡夜录"}).status_code == 200
-
-    before = client.get("/settings/model").json()
-    assert before["embeddingModelStatus"] == {"usable": False, "reason": "还没有选择作品"}
-
-    assert client.post("/packages/select", json={"name": "巡夜录.navelstar"}).status_code == 200
-    opened = client.get("/settings/model").json()
-    assert opened["embeddingModel"] is None
-    assert opened["embeddingModelStatus"] == {"usable": False, "reason": "这本书还没选嵌入模型"}
-
-
-def test_embedding_reason_after_choosing_then_clearing_the_books_embedding_model(tmp_path: Path, monkeypatch) -> None:
-    # 选过、又改回「不用嵌入」（包里那一格 model 是 null）：和从没选过是同一件事，说同一句。
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
-    _embedding_profiles(tmp_path / "config")
-    package = tmp_path / "book.navelstar"
-    seed_package(package)
-    client = TestClient(create_app(package))
-
-    assert client.put("/settings/embedding", json={"model": "a:embed"}).status_code == 200
-    chosen = client.get("/settings/model").json()
-    assert chosen["embeddingModel"] == "a:embed"
-    assert chosen["embeddingModelStatus"] == {"usable": True, "reason": None}
-
-    assert client.put("/settings/embedding", json={"model": None}).status_code == 200
-    cleared = client.get("/settings/model").json()
-    assert cleared["embeddingModel"] is None
-    assert cleared["embeddingModelStatus"] == {"usable": False, "reason": "这本书还没选嵌入模型"}
-
-
-def test_embedding_reason_when_the_books_embedding_model_is_unusable(tmp_path: Path, monkeypatch) -> None:
-    # 开了书、选过、但那个模型此刻用不了：照旧是后端分得清的那一句（这一改只动了「没选」那一支）。
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
-    _embedding_profiles(tmp_path / "config")
-    package = tmp_path / "book.navelstar"
-    seed_package(package)
-    client = TestClient(create_app(package))
-    assert client.put("/settings/embedding", json={"model": "a:embed"}).status_code == 200
-    settings_file = tmp_path / "config" / "settings.json"
-    stored = json.loads(settings_file.read_text(encoding="utf-8"))
-    stored["profiles"][0]["enabledModels"] = ["demo"]
-    settings_file.write_text(json.dumps(stored), encoding="utf-8")
-
-    status = client.get("/settings/model").json()["embeddingModelStatus"]
-    assert status == {"usable": False, "reason": "模型“embed”在档案“档案甲”中未启用"}
+# ~~`_embedding_profiles` 和「这本书没选嵌入模型 / 选过又清掉 / 选的用不了」三条~~：第 2f 步删了嵌入模型（作者 10-26），那三句话和
+# `PUT /settings/embedding` 都没了。老书 `settings.json` 里的 `embedding` 那一格照旧留着：下面 `test_model_settings_survive_reopening_the_app`。
 
 
 def test_model_settings_survive_reopening_the_app(tmp_path: Path, monkeypatch) -> None:
@@ -1554,7 +1488,8 @@ def test_normalize_v2_keyless_defaults_and_preserves_true() -> None:
     assert keyless["profiles"][0]["keyless"] is True
 
 
-@pytest.mark.parametrize("route", ["/settings/agent", "/settings/embedding"])
+# ~~`/settings/embedding` 那一档~~：第 2f 步删了这条接口。
+@pytest.mark.parametrize("route", ["/settings/agent"])
 def test_model_write_returns_human_error_when_model_is_not_available(
     tmp_path: Path, monkeypatch, route: str,
 ) -> None:
@@ -1580,11 +1515,11 @@ def test_model_write_returns_human_error_when_model_is_not_available(
     assert response.status_code == 422
     assert response.json() == {
         "error": "model_unavailable",
-        "detail": "模型所在的档案已删除" if route == "/settings/agent" else "这本书指定的模型本机没有，去设置里选",
+        "detail": "模型所在的档案已删除",
     }
 
 
-@pytest.mark.parametrize("route", ["/settings/agent", "/settings/embedding"])
+@pytest.mark.parametrize("route", ["/settings/agent"])
 def test_model_write_returns_both_profile_names_for_ambiguous_bare_model(
     tmp_path: Path, monkeypatch, route: str,
 ) -> None:

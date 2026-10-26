@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillSummary } from "../api/skills";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { indexStatus } from "./indexStatus.fixture";
 import { organizerStatus } from "./organizerStatus.fixture";
 import {
   BUILTIN_OVERVIEW_ID,
@@ -117,8 +116,6 @@ const MODEL_SETTINGS = {
   models: [],
   model: null,
   modelStatus: { usable: true, reason: null },
-  embeddingModel: null,
-  embeddingModelStatus: { usable: false, reason: null },
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -145,7 +142,6 @@ function stubBackend(routes: Routes): Call[] {
       const path = decodeURIComponent(url.pathname.replace(/^\/api/, ""));
       calls.push({ method, path, body: init?.body === undefined ? null : JSON.parse(String(init.body)) });
       if (path === "/settings/model") return json(200, MODEL_SETTINGS);
-      if (path === "/search/index") return json(200, indexStatus());
       if (path === "/organizer/status") return json(200, organizerStatus());
       const route = routes[`${method} ${path}`];
       if (route === undefined) throw new Error(`没有预料到的请求：${method} ${path}`);

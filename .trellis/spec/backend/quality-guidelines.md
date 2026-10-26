@@ -48,7 +48,7 @@ python3 -m pytest backend/tests
 
 ### 3. Contracts
 - 全局选择以 `profileId` 解析身份；`profileName` 是显示快照，不参与查找。
-- 作品 `agent` 快照不参与 `modelStatus` 可用性判定；`embedding.model` 保持独立。
+- 作品 `agent` 快照不参与 `modelStatus` 可用性判定；~~`embedding.model` 保持独立~~（嵌入模型 10-26 作者定删，第 2f 步：书里 `settings.json` 的 `embedding` 那一格不读、不删，`write_agent` 原样写回）。
 - `modelStatus.reason` 必须区分：未选择、档案已删除、档案停用、模型未启用及多档案歧义。
 
 ### 4. Validation & Error Matrix

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import importlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -176,19 +177,16 @@ def test_hits_are_blocks_numbered_like_read_chapter(tmp_path: Path) -> None:
     assert all(grown + 1 + size > style_examples.BLOCK_CHARS for size in can_grow)
 
 
-def test_it_does_not_touch_the_semantic_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """不靠嵌入：这个模块不 import `semantic_search`；把语义搜索换成一碰就炸的，工具照样找得到。"""
+def test_it_does_not_touch_the_semantic_index(tmp_path: Path) -> None:
+    """不靠语义索引：这个模块不 import 语义检索；第 2f 步起那个模块整个删了（import 不到），工具照样找得到。"""
     tree = ast.parse(Path(style_examples.__file__).read_text(encoding="utf-8"))
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
                 for alias in node.names} | {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
     assert not any("semantic" in name for name in imported), imported
 
-    def boom(*_: Any, **__: Any) -> Any:
-        raise AssertionError("find_style_examples 不该再碰语义索引")
-
-    import backend.semantic_search as semantic_module
-    monkeypatch.setattr(semantic_module, "semantic_search", boom)
-    monkeypatch.setattr(agent_module, "semantic_search", boom)
+    # ~~把 `semantic_search` 换成一碰就炸的~~：第 2f 步那个模块删了，import 不到，也就不用换。
+    with pytest.raises(ImportError):
+        importlib.import_module("backend.semantic_search")
     package = _book(tmp_path)
     deps = agent_module.AgentDeps(work=load_work(package), now_time_id=None, focus={}, package=str(package), thread_id="s", round_id="s")
     result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), name="沈砚", keywords="青绫纸")

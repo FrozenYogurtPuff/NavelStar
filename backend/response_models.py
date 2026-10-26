@@ -552,14 +552,14 @@ class ModelSettingsResponse(ResponseModel):
     model: str | None
     profile_name: str | None
     model_name: str | None
-    embedding_model: str | None
+    # ~~embedding_model: str | None~~：第 2f 步（作者 10-26 定删掉嵌入模型）不回了。
     reasoning_effort: str | None
     config_path: str
     settings_recovery: dict[str, str] | None = None
     profiles: list[ProviderProfileView] = Field(default_factory=list)
     models: list[ModelOption] = Field(default_factory=list)
     model_status: ModelStatus
-    embedding_model_status: ModelStatus
+    # ~~embedding_model_status: ModelStatus~~：同上。
     # 索引模型（作者 10-26，`settings.ORGANIZER_KEY`）：限定名或 `null`（没指定 = 不整理）；思考深度 `null` 是不指定、不发。
     organizer_model: str | None
     organizer_reasoning_effort: str | None
@@ -570,15 +570,6 @@ class CollaborationSettingsResponse(ResponseModel):
     collab_new_thread_timeout_minutes: int
     collab_new_thread_on_cross_chapter_timeout: bool
     # ~~live_mode_enabled: bool~~ —— 2026-10-15 起 live mode 永远开着，不回这一项。
-
-
-class IndexRebuildResponse(ResponseModel):
-    chunks: int
-    reused: int
-    embedded: int
-    model: str
-    profile_id: str
-    indexed_revision: int
 
 
 class TxtPreviewResponse(ResponseModel):
@@ -605,39 +596,7 @@ class WordExtractResponse(ResponseModel):
     format: Literal["docx", "doc"]
 
 
-class SemanticSearchHit(ResponseModel):
-    kind: str
-    id: str
-    title: str
-    path: str
-    field: str
-    time_point_id: str | None
-    score: float
-    excerpt: str
-
-
-class SemanticSearchResults(ResponseModel):
-    query: str
-    available: bool
-    calibrated: bool
-    stale: bool
-    reason: str | None
-    truncated: bool
-    hits: list[SemanticSearchHit]
-
-
-class IndexStatus(ResponseModel):
-    built: bool
-    model: str | None
-    profile_id: str | None
-    indexed_revision: int | None
-    current_revision: int
-    chunks: int
-    stale: bool
-    mismatch: bool
-    # mismatch 为真时是哪一种：config 换了嵌入模型 / 档案（或那一档不在了），chunking 旧切法建的；不 mismatch 时是 null。
-    mismatch_kind: Literal["config", "chunking"] | None
-    reason: str | None
+# ~~IndexRebuildResponse / SemanticSearchHit / SemanticSearchResults / IndexStatus~~：语义索引的重建、按意思找、索引状态那三个接口第 2f 步删了。
 
 
 class SettingsSavedResponse(ResponseModel):

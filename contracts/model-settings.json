@@ -65,5 +65,5 @@
     "priceMultipliers": {"write5m": 1.25, "write1h": 2.0, "read": 0.1, "readOpus55": 0.05},
     "usageFields": ["cache_creation.ephemeral_1h_input_tokens", "cache_creation.ephemeral_5m_input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
   },
-  "embedding": "unchanged"
+  "embedding": "removed"
 }

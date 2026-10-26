@@ -24,24 +24,15 @@ export const SETTINGS_TITLE = "项目设置";
  * 从作品选择主页打开时，框的标题和那颗按钮上的字（`packages/library.ts` 的 `HOME_SETTINGS_LABEL` 就是它）。
  *
  * 作者 2026-09-12 对着主页那颗「⚙ 项目设置」：「这个不应该是项目设置，应该是通用的吧？修改为设置即
- * 可」。主页上没有打开着的书，框里跟书绑定的那几块也就不在（见 `BOOK_BOUND_ON_HOME`）；按钮叫「设置」、
+ * 可」。主页上没有打开着的书，框里跟书绑定的那几块也就不在（见 `INDEX_BOOK_BOUND_ON_HOME`）；按钮叫「设置」、
  * 框却自称「项目设置」，两处说的不是一回事。在一本书里面从「作品菜单 → 项目设置」打开时照旧叫「项目设置」。
  */
 export const GENERAL_SETTINGS_TITLE = "设置";
 
-/**
- * 从主页打开设置时，向量检索那一节换成的这一句。
- *
- * 向量检索整节都跟**某一本书**走：用哪个嵌入模型存在那本书的包里（`PUT /settings/embedding?package=`），
- * 索引就是那本书磁盘上的一个文件。主页上一本书都没打开——退出作品回到主页时，后端手里还开着刚才那一本，
- * 这一节会读出**刚才那一本**的状态，摆在主页上等于替一本没打开的书说话。所以主页上不画这一节，只说一句
- * 什么时候能设。
- */
 /*
- * 这一句就摆在「向量检索」那个小标题底下，所以不再以「向量检索」开头——第一版这么写，浏览器里一看是两个
- * 「向量检索」挨着。
+ * ~~`BOOK_BOUND_ON_HOME`：从主页打开设置时，向量检索那一节换成的那一句~~——作者 10-26 定删掉嵌入模型（第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md`
+ * 第八节），向量检索那一节整个没了。主页上跟书走的只剩索引层的进度和翻看（`INDEX_BOOK_BOUND_ON_HOME`）。
  */
-export const BOOK_BOUND_ON_HOME = "它跟着一本书走（用哪个嵌入模型、那本书的索引）：打开一本书之后才能设这些。";
 
 /**
  * 设置框是**从哪儿打开的**。
@@ -62,9 +53,9 @@ export type SettingsCategory = {
   /**
    * 这一类**跟着一本书走**：主页上没有打开的书，整类不画。
    *
-   * 和 `BOOK_BOUND_ON_HOME` 那一句不是一回事，别混：那句话是给「向量检索」**一节**写的
-   * ——那一节所在的「模型」这一类在主页上照样有意义（服务商、启用哪些模型都跟机器走），
-   * 所以那里画出来再说一句「打开一本书之后才能设」。写作守则**整栏**在主页上都没有意义
+   * 和 `INDEX_BOOK_BOUND_ON_HOME` 那一句不是一回事，别混（~~`BOOK_BOUND_ON_HOME`，「向量检索」那一节，第 2f 步删了~~）：那句话是给
+   * 「索引层」**一节**写的——那一节所在的「模型」这一类在主页上照样有意义（服务商、启用哪些模型、索引模型都跟机器走），
+   * 所以那里画出来再说一句「打开一本书之后在这里看」。写作守则**整栏**在主页上都没有意义
    * （守则存在作品包里），画出来再说一句等于请作者去改一份不存在的东西。
    */
   bookBound?: true;
@@ -92,7 +83,7 @@ export const WORKS_CATEGORY_LABEL = "作品文件夹";
 /**
  * 「协作」这一节（⑤：接着哪条对话）。
  *
- * **两个页面上都画**，不进 `BOOK_BOUND_ON_HOME` 那一族：这两项跟着**人**走、不跟着书走
+ * **两个页面上都画**，不进 ~~`BOOK_BOUND_ON_HOME`~~（第 2f 步删了）那一族：这两项跟着**人**走、不跟着书走
  * （后端存在用户设置里，守卫见 `backend/tests/test_settings.py` 的
  * `test_collaboration_settings_follow_the_author_not_the_book`）。
  */
@@ -731,186 +722,29 @@ export function newProfile(profiles: readonly ProviderProfile[]): DraftProfile {
 }
 
 /*
-  ── 向量检索 ─────────────────────────────────────────────────────────────────
+  ── ~~向量检索~~ ─────────────────────────────────────────────────────────────
 
-  下面这一段是「嵌入模型 + 那个索引」的判断。和上面那些放在同一个文件里，理由一样：
-  「哪一档的地址」「空表时说什么」「索引是谁建的」都是能单独钉住的事实。
+  ~~「嵌入模型 + 那个索引」的判断（`EMBEDDING_SCOPE_NOTE`、`REBUILD_TAKES_MINUTES`、`rebuildLedgerLine`、`indexSituation` / `indexSentence` /
+  `indexActionLabel`、`indexProfileName`）~~：作者 10-26 定删掉嵌入模型（第 2f 步）。留下的两样是索引层那一节借用的：一个模型都选不到时那句话、
+  选中的模型请求发往哪个地址（原来叫 `NO_MODELS_FOR_EMBEDDING` / `embeddingEndpoint`）。
 */
 
 /**
- * 「向量检索」那一段开头那句话：**哪一半跟机器走、哪一半跟这本书走。**
+ * 一个模型都选不到时那句话（索引模型那个下拉）。
  *
- * 这句话不是装饰。作者的两件事**必然**落在两个档案里——对话在 DeepSeek，嵌入在本机
- * ollama（DeepSeek 那把 key 的 `/v1/embeddings` 实测 404）。而屏幕上这两处长得一模
- * 一样：都是一个下拉，列的还是同一张表。没有这句话，他改完这里的选择，会以为对话
- * 也跟着换了服务商；或者反过来，以为在别的书里也已经配好了。
- *
- * 两句话的分界是真的：服务商档案在用户级配置文件里（这台机器上每本书共用），嵌入
- * 模型写在作品包里（`PUT /settings/embedding?package=`）。
- *
- * 措辞上**避开了 `storageNote` 那几个字**（「跟这台机器走」「用户级配置文件」）。
- * 那一段是作者自己要求删掉的解释性文字，`ModelPanel.test.tsx` 里那条「整段都不在，
- * 不是换了个说法」拿那几个字当绊线——这一句是另一件事（作用域），不该去踩它的线，
- * 也不该反过来把那条线放松。
+ * **不许只留一个空下拉框。** 空下拉在作者眼里是「这儿坏了」，不是「我还没配」——而这两种情况下他该做的事完全不同。话里说的是接下来做什么，
+ * 空这件事他自己看得见。~~`NO_MODELS_FOR_EMBEDDING`~~（嵌入模型那个下拉先用的，第 2f 步删了那一节，改了名）。
  */
-export const EMBEDDING_SCOPE_NOTE =
-  "上面那些服务商档案是这台电脑上所有书共用的；下面选的嵌入模型只属于这一个作品包，换一本书要再选一次。";
+export const NO_MODELS_TO_CHOOSE = "还没有可用的模型。先在上面启用一个档案、勾上要用的模型，这里才选得到。";
 
 /**
- * 一个模型都选不到时那句话。
+ * 选中的这个模型，请求会发到哪个地址（索引模型旁边那一行「索引请求发往：…」）。
  *
- * **不许只留一个空下拉框。** 空下拉在作者眼里是「这儿坏了」，不是「我还没配」——
- * 而这两种情况下他该做的事完全不同。话里说的是接下来做什么，空这件事他自己看得见。
+ * 两个下拉长得一样、列的是同一张表，光看「档案名 · 模型名」分不出请求最后打到哪儿去；把那一档的 `baseUrl` 摆出来，本机和服务商一眼就是两回事。
+ * 走的是 `qualified → profileId → profiles`，**不拿 `providerName` 去 `profiles` 里按名字找**：档案随时能改名，而且两档同名并不违法。
+ * ~~`embeddingEndpoint`~~（嵌入模型那一节先用的，第 2f 步改了名）。
  */
-export const NO_MODELS_FOR_EMBEDDING =
-  "还没有可用的模型。先在上面启用一个档案、勾上要用的模型，这里才选得到。";
-
-/**
- * 重建要多久。**写实测的数，不写「可能较慢」。**
- *
- * 这颗按钮按下去之后几分钟里屏幕上没有别的动静，作者不知道该等还是该重来。一个量级
- * 摆在那儿他才等得下去：作者本机 ollama + `qwen3-embedding:0.6b`，六百段中文实测
- * 37.7 秒；一本一百万字的书是一千六百多段。
- */
-/*
- * ~~「重建要把整本书重新算一遍：……」~~ 这半句从来就不对：重建是**增量**的（「增量重建 + 过期也出结果」那条
- * 裁决），只有第一次建、或者换了嵌入模型才整本重算，之后只补改过的那几段。2026-09-12 屏幕上改说「需要增量
- * 更新」之后，这一句再说「整本书重新算一遍」就成了同一屏上的两种说法，一起改对。
- */
-export const REBUILD_TAKES_MINUTES =
-  "第一次建立（或者换了嵌入模型）要把整本书算一遍：本机小模型六百段中文约半分钟，一本长篇要几分钟；之后的增量更新只算改过的那几段。";
-
-/**
- * 建完那一次的流水，一句话。
- *
- * **两个数都要说出来，不许只说一个。** 「新算 4 段」单独摆着看不出增量重建有没有生
- * 效——4 段可能是全书只有 4 段，也可能是 612 段里只重算了 4 段，作者关心的恰好是后
- * 者：他刚改了一章，等了几秒而不是几分钟，这句话要能替他确认「其余那些真的没重算」。
- * 两个数摆在一起才回答得了这件事。
- *
- * 和 `REBUILD_TAKES_MINUTES` 的分工：那一句是按之前的估计，这一句是按之后的实况。
- *
- * ~~「复用 N 段，新算 M 段」~~：2026-10-26 起索引一块是连续几段（约 400 字），数的是块，不是正文的段——和上面
- * 那一句「共 N 块」同一个数、同一个字（CONTROL 10-26）。
- */
-export function rebuildLedgerLine(reused: number, embedded: number): string {
-  return `建好了：复用 ${reused} 块，新算 ${embedded} 块。`;
-}
-
-/*
- * ~~索引状态那两枚小字（`INDEX_STALE_BADGE`「已过期」/ `INDEX_MISMATCH_BADGE`「配置对不上」）……它们只说
- * 状态，不解释：解释是后端那一句的活。~~
- * ~~重建那颗按钮上写什么（`rebuildLabel`）：没建是「建立索引」，建过是「重建索引」。~~
- *
- * 作者 2026-09-12 对着这一节里那句「作品现在是第 35 版」：「删掉版本，就变成已经建立，需要增量等等描述即可，根据你的实际情况来写，不要写版本号」。
- *
- * 这一节从此**按结构字段拼一句人话**（`indexSituation` → `indexSentence`），不再印版本号、不再印后端那句
- * `reason`、也不再挂那两枚小字——三样说的是同一件事，同一屏上并存就是两三种说法（比如后端那句「需要**重建**
- * 索引」和这一句「需要**增量更新**」）。按钮上的字跟着同一个状态走（`indexActionLabel`）。
- */
-
-/**
- * 这一本书的索引现在是哪一种情况。**只看结构字段**：`built`、`stale`、`mismatch`，加上这本书选没选嵌入模型。
- *
- * - `no-model`：没选嵌入模型（后端这时 `built` 一定是 `false`：没模型它连索引文件都不看）。
- * - `absent`：选了，但没有可用的索引——**没建过、或者读不出来（损坏）两种合在这里**：后端给这两种的结构
- *   字段一模一样（`built: false`、`chunks: 0`），只有那句 `reason` 的中文不同，而这一侧不拿后端的原文当判据。
- *   两种的出路也是同一条（建一次）。
- * - `mismatch`：建过，但用的嵌入模型（或服务商档案）和现在设置的不一样，或者那一档已经不在了——要**重建**。
- *   和 `stale` 同时成立时说这一件：重建把增量那件事一起做了。
- * - `old-chunking`：建过、配置也没变，但是旧版建的（2026-10-26 之前那时整章算一块，段号对不上）——也要**重建**。
- *   后端那一侧也是 `mismatch`，靠 `mismatchKind: "chunking"` 分出来（CONTROL 10-26：「换了模型」那句对这一种不准）。
- *   两种都成立时后端给 `"config"`，说换了模型那一句：那才是作者要动手的那一件，重建把切法一起换了。
- * - `stale`：建过、模型也对，作品之后改过——要**增量更新**；搜索照样能用，只是结果可能不含最新改动。
- * - `fresh`：建过，和作品一致。
- *
- * `embeddingModel` 是 `undefined` 时（设置那一份还没读到）不说「没选」：没读到不等于没选。
- */
-export type IndexSituation = "no-model" | "absent" | "mismatch" | "old-chunking" | "stale" | "fresh";
-
-export function indexSituation(
-  status: { built: boolean; stale: boolean; mismatch: boolean; mismatchKind: "config" | "chunking" | null },
-  embeddingModel: string | null | undefined,
-): IndexSituation {
-  if (!status.built) return embeddingModel === null ? "no-model" : "absent";
-  if (status.mismatch) return status.mismatchKind === "chunking" ? "old-chunking" : "mismatch";
-  if (status.stale) return "stale";
-  return "fresh";
-}
-
-/**
- * 屏幕上那一句。**不带任何版本号**（作者：「不要写版本号」）；块数不是版本号，建过的时候带着——建完之后
- * 作者拿它和重建那一次的流水（`rebuildLedgerLine`）对得上，就知道这一次真的动了。
- *
- * ~~「共 N 段」~~：2026-10-26 起索引一块是连续几段（约 400 字），N 数的是块（CONTROL 10-26：「共 N 段」都改成「共 N 块」）。
- */
-export function indexSentence(situation: IndexSituation, chunks: number): string {
-  switch (situation) {
-    case "no-model":
-      return "还没选嵌入模型，先在上面选一个。";
-    case "absent":
-      return "还没有可用的索引（没建过，或者读不出来了），需要建立。";
-    case "mismatch":
-      return `已经建立（共 ${chunks} 块），但用的嵌入模型和现在设置的不一样，需要重建。`;
-    case "old-chunking":
-      return `已经建立（共 ${chunks} 块），但这是旧版建的（那时整章算一块），需要重建一次才能按段落找。`;
-    case "stale":
-      return `已经建立（共 ${chunks} 块）；作品之后改过，需要增量更新。搜索照样能用，结果可能不含最新改动。`;
-    case "fresh":
-      return `已经建立，和作品一致，共 ${chunks} 块。`;
-  }
-}
-
-/**
- * 那颗按钮上写什么，跟着同一个状态走。按下去发的都是同一条 `POST /search/index/rebuild`（后端自己增量），
- * 字不一样是因为作者要知道这一下大概要多久：「增量更新」只算改过的几段，「重建」要整本重算。
- *
- * 还没读到状态（`null`）时写「建立索引」——和从前一样，按钮不按「配没配好」去禁用。
- */
-export function indexActionLabel(situation: IndexSituation | null, running: boolean): string {
-  const action =
-    situation === "fresh"
-      ? "更新索引"
-      : situation === "stale"
-        ? "增量更新"
-        : situation === "mismatch" || situation === "old-chunking"
-          ? "重建索引"
-          : "建立索引";
-  if (!running) return action;
-  return action === "建立索引" ? "正在建立索引…" : `正在${action}…`;
-}
-
-/**
- * 这个索引是**哪一档**建的——拿 `profileId` 去换作者看得见的那个名字。
- *
- * **`profileId` 和 `model` 是后端分好的两个字段，这一侧不许把它们拼成一个字符串。**
- * 拼出来的 `profile-a:qwen3-embedding:0.6b` 有两处坏：一是屏幕上那几个字不再是作者
- * 认得的档案名（他给档案起的名字叫「自建 Ollama」），二是模型名自己带冒号，拼进去
- * 之后谁也拆不回来。而这两个字段正是作者分得清「这份索引是 ollama 建的还是 DeepSeek
- * 建的」的唯一线索。
- *
- * 那一档已经不在了时退回 id 本身：**那仍然是数据**，不是这一侧编的一句话，而且后端
- * 的 `reason` 那时正好在说「那个服务商档案已经不在了」。
- */
-export function indexProfileName(
-  profileId: string | null,
-  profiles: readonly ProviderProfile[],
-): string | null {
-  if (profileId === null) return null;
-  return profiles.find((profile) => profile.id === profileId)?.name ?? profileId;
-}
-
-/**
- * 选中的这个嵌入模型，请求会发到哪个地址。
- *
- * **这是作者今晚唯一能确认「嵌入没走 DeepSeek」的地方。** 两个下拉长得一样、列的是
- * 同一张表，光看「档案名 · 模型名」他分不出请求最后打到哪儿去；把那一档的 `baseUrl`
- * 摆出来，`http://127.0.0.1:11434/v1` 和 `https://api.deepseek.com` 一眼就是两回事。
- *
- * 走的是 `qualified → profileId → profiles`，**不拿 `providerName` 去 `profiles` 里
- * 按名字找**：档案随时能改名，而且两档同名并不违法。
- */
-export function embeddingEndpoint(
+export function modelEndpoint(
   qualified: string | null,
   models: readonly QualifiedModel[],
   profiles: readonly ProviderProfile[],
@@ -928,17 +762,16 @@ export function embeddingEndpoint(
   作者 10-26：「0-3都做，添加一个整理模型，在设置里需要指定。整理出来的内容用户能翻看，但是目前仅只读即可，也要显示进度。」
   「整理模型改名叫索引模型」「整理层改名叫索引层」。屏幕上一律「索引 / 索引模型 / 索引层」，不出「整理」（后端代码名 organizer 不改）。
 
-  同一页上有三样模型，各一句话说清它管什么、花不花额度（单子 1c 第 1 条：「三样要一眼分得清」）：对话模型（不在这一页选，在协作框底栏）、
-  嵌入模型（「向量检索」那一节）、索引模型（这一节）。
+  同一页上的模型各一句话说清它管什么、花不花额度（单子 1c 第 1 条：「三样要一眼分得清」）：对话模型（不在这一页选，在协作框底栏）、
+  索引模型（这一节）。~~嵌入模型（「向量检索」那一节）~~：第 2f 步删了（作者 10-26），删完设置「模型」页只剩对话模型和索引层两节。
 */
 
-/** 对话模型那一句。它不在设置里选（`AgentPicker` 在协作框底栏），这一句只是让三样摆在一处、分得清。 */
+/** 对话模型那一句。它不在设置里选（`AgentPicker` 在协作框底栏），这一句只是让两样摆在一处、分得清。 */
 export const CHAT_MODEL_PURPOSE = "对话模型在协作框底栏那一格选：和你说话、提议改稿的是它，每说一轮都花额度。";
 
-/** 嵌入模型那一句，摆在「向量检索」小标题底下、作用域那句（`EMBEDDING_SCOPE_NOTE`）前面。 */
-export const EMBEDDING_PURPOSE = "嵌入模型管「按意思找」：建索引时把全书算一遍，之后每次按意思搜也要算一下，用服务商的模型会花额度。";
+// ~~`EMBEDDING_PURPOSE`（嵌入模型那一句）~~：第 2f 步删了。
 
-/** 这一节的小标题。「向量检索」那一节自己也有「建立索引」「重建索引」，这一节叫「索引层」，按钮也都带着这几个字之外的说法，两样不混。 */
+/** 这一节的小标题。~~「向量检索」那一节自己也有「建立索引」「重建索引」~~（第 2f 步删了），这一节叫「索引层」。 */
 export const INDEX_LAYER_TITLE = "索引层";
 
 /** 索引模型那一句：做什么、花额度、跟谁走（全局设置 `organizer` 那一格，所有书共用）。 */

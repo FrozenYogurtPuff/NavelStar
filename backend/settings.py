@@ -553,8 +553,7 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
     user = user_settings()
     profiles = _profile_list(user)
     agent = _global_agent(user)
-    package_data = package_settings(package)
-    has_package = package is not None
+    # `package` 只剩接口那一侧传进来：~~读书里 `settings.json` 的 `embedding` 那一格~~（第 2f 步删了嵌入模型），这里不再读书里那一份。
     selected_model = _global_model_value(agent)
     stored_profile_id = agent.get("profileId")
     selected_profile = next((p for p in profiles if str(p.get("id")) == str(stored_profile_id)), None)
@@ -580,19 +579,8 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
         model = _view_model(selected_model, profiles)
         model_status = _model_status(selected_model, profiles)
 
-    embedding = package_data.get("embedding")
-    embedding_value = embedding.get("model") if isinstance(embedding, dict) else None
-    embedding_model = _view_model(embedding_value, profiles) if has_package else None
-    # 三种情况三句话。「没开书」和「开了书、这本书没选嵌入模型」从前共用一句「还没有选择作品」——书明明开着，
-    # 作者读到的却是书没打开。这本书从没选过（包里没有 embedding 那一格）和选过又改回「不用嵌入」
-    # （那一格的 model 是 null）是同一件事，说同一句。措辞跟设置面板这一节的词：「嵌入模型」
-    # （下拉的名字、`panel.ts` 那句「还没选嵌入模型，先在上面选一个。」），不说「向量模型」。
-    if not has_package:
-        embedding_status: dict[str, Any] = {"usable": False, "reason": "还没有选择作品"}
-    elif not isinstance(embedding_value, str) or not embedding_value:
-        embedding_status = {"usable": False, "reason": "这本书还没选嵌入模型"}
-    else:
-        embedding_status = _model_status(embedding_value, profiles)
+    # ~~`embeddingModel` / `embeddingModelStatus`（这本书用哪个嵌入模型、能不能用）~~：作者 10-26 定删掉嵌入模型（第 2f 步）。老书 `settings.json`
+    # 里的 `embedding` 那一格不读、不删：写书里这一份的几处（`write_agent`）都是读出来整份再改自己那一格，它原样留着。
     views = [
         {
             "id": item.get("id", ""),
@@ -616,13 +604,11 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
         "model": model,
         "profileName": selected_profile.get("name") if selected_profile is not None else agent.get("profileName"),
         "modelName": selected_model,
-        "embeddingModel": embedding_model,
         "reasoningEffort": agent.get("reasoningEffort"),
         "configPath": str(user_settings_path()),
         "settingsRecovery": _damaged_settings_recovery(user_settings_path()),
         "profiles": views,
         "modelStatus": model_status,
-        "embeddingModelStatus": embedding_status,
     }
 
 
@@ -1538,17 +1524,7 @@ def write_agent(package: str | Path | None = None, profile_id: str | None = None
     return {"saved": True}
 
 
-@_one_writer_at_a_time
-def write_embedding(package: str | Path, model: str | None, legacy_model: str | None = None) -> dict[str, Any]:
-    existing = package_settings(package)
-    profiles = _profile_list(user_settings())
-    # The route accepts only ``model``.  The optional third argument keeps old
-    # internal callers readable while they migrate to qualified model values.
-    if legacy_model is not None:
-        model = f"{model}:{legacy_model}"
-    existing.update({"version": 1, "embedding": {"model": _qualified(model, profiles)}})
-    _write(package_settings_path(package), existing)
-    return {"saved": True}
+# ~~`write_embedding`（`PUT /settings/embedding`，这本书用哪个嵌入模型）~~：第 2f 步删了，作者 10-26 定删掉嵌入模型。
 
 
 # 索引模型（作者 10-26：「添加一个整理模型，在设置里需要指定」，发单后改名「整理模型改名叫索引模型」）：后台整理器（`organizer.py`）逐章整理正文用的那一个。存全局设置的

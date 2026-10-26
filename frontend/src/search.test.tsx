@@ -1,16 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shell } from "./App";
-import type { SemanticSearchHit, SemanticSearchResults } from "./api/semanticSearch";
 import type { SearchHit, SearchHitKind, SearchResults } from "./api/writes";
 import { work } from "./fixture";
 import {
   SEARCH_IDLE_HINT,
   SEARCH_STRANDED_NOTICE,
   SEARCH_TRUNCATED_NOTICE,
-  SEMANTIC_DEBOUNCE_MS,
-  SEMANTIC_HEADING,
-  SEMANTIC_TRUNCATED_NOTICE,
   hitActionLabel,
   hitFieldLabel,
   jumpToHit,
@@ -95,120 +91,7 @@ const found = (query: string, hits: SearchHit[], truncated = false): SearchResul
   hits,
 });
 
-/**
- * 按意思找回来的三条，**次序照后端给的**（它按分数降序排过了）。
- *
- * 两处故意：
- *
- *  - 三条的 `kind` 次序是章 → 资料 → 设定，和上面 `HITS` 的章 → 设定 → 资料**不
- *    一样**。两段要是被合起来排（不管按什么排），这两串就再也不会同时成立；
- *  - 三条的标题按 UTF-16 排是「沈砚」<「第三章 青绫纸」<「青绫与笺纸笔记」，和这里
- *    的次序**三个位置全不同**。前端偷偷按标题排一次，那条 `toEqual` 立刻红。
- */
-const SEMANTIC_HITS: SemanticSearchHit[] = [
-  {
-    kind: "chapter",
-    id: "c3",
-    title: "第三章 青绫纸",
-    path: "卷一 · 青绫 / 第三章 青绫纸",
-    field: "text",
-    timePointId: null,
-    score: 0.812,
-    excerpt: CHAPTER_EXCERPT,
-  },
-  {
-    kind: "material",
-    id: "m2",
-    title: "青绫与笺纸笔记",
-    path: "",
-    field: "body",
-    timePointId: null,
-    score: 0.534,
-    excerpt: MATERIAL_EXCERPT,
-  },
-  {
-    kind: "concept",
-    id: "k1",
-    title: "沈砚",
-    path: "",
-    field: "snapshot",
-    timePointId: "t3",
-    score: 0.487,
-    excerpt: CONCEPT_EXCERPT,
-  },
-];
-
-/** 上面那三条读出来各是什么。顺序就是 `SEMANTIC_HITS` 的顺序。 */
-const SEMANTIC_LABELS = [
-  "打开章「第三章 青绫纸」的正文",
-  "打开参考资料「青绫与笺纸笔记」的正文",
-  "打开设定「沈砚」在「青绫抵司」那一刻的说明",
-];
-
-/**
- * 同一章的两处命中：`kind` 和 `id` 一模一样，只有 `field` 不同。
- *
- * **这不是脏数据，是后端的设计。** 它去重的键是三段的
- * `key = (hit["kind"], hit["id"], hit["field"])`（`semantic_search.py`），所以「正文
- * 里像」和「章名里像」天然就是两条，回来的 id 序列真的会重。前端这一侧的身份
- * `hitKey()` 也是四段的（`kind:id:field:timePointId`），画得出两条。
- *
- * 摆这一份出来，是为了让「同一章不要出现两遍」那一手有人拦：在这一列上加一道按 `id`
- * 的去重，列表悄悄少一半，而上面那几条断言一条都不会红——它们用的 `SEMANTIC_HITS`
- * 三条的 `id` 各不相同。
- */
-const SAME_ID_HITS: SemanticSearchHit[] = [
-  {
-    kind: "chapter",
-    id: "c3",
-    title: "第三章 青绫纸",
-    path: "卷一 · 青绫 / 第三章 青绫纸",
-    field: "text",
-    timePointId: null,
-    score: 0.771,
-    excerpt: CHAPTER_EXCERPT,
-  },
-  {
-    kind: "chapter",
-    id: "c3",
-    title: "第三章 青绫纸",
-    path: "卷一 · 青绫 / 第三章 青绫纸",
-    field: "title",
-    timePointId: null,
-    score: 0.642,
-    excerpt: "第三章 青绫纸",
-  },
-];
-
-/** 上面那两条读出来各是什么——分开它们的正是 `field` 那一格。 */
-const SAME_ID_LABELS = ["打开章「第三章 青绫纸」的正文", "打开章「第三章 青绫纸」的章名"];
-
-/** 后端那几句原话，**一个字都不许在前端改写**，所以这里也照抄 `semantic_search.py`。 */
-const NO_EMBEDDING_MODEL = "未配置 Embedding 模型";
-const NOT_CALIBRATED =
-  "这个 Embedding 模型我没校准过，下面是最接近的几段，可能都不相关";
-const NOTHING_ALIKE = "没有和这句话意思相近的内容";
-const INDEX_IS_STALE = "索引建于这次改动之前，最近的改动没算进来";
-
-/**
- * 一份语义回包。缺省是**一切正常、什么都没找到**——桩子的缺省得是「没什么要说的」。
- *
- * 缺省的 `available` 是真：`stubSearch` 那一侧另有一份「没配过模型」的缺省，两者分
- * 工不同，那一份是给**别的**测试用的背景，这一份是给这一格自己用的底。
- */
-const semanticFound = (
-  query: string,
-  over: Partial<SemanticSearchResults> = {},
-): SemanticSearchResults => ({
-  query,
-  available: true,
-  calibrated: true,
-  stale: false,
-  reason: null,
-  truncated: false,
-  hits: [],
-  ...over,
-});
+// ~~按意思找那一段的夹具（`SEMANTIC_HITS` / `SAME_ID_HITS` / 后端那几句原话 / `semanticFound`）~~：第 2f 步删了（作者 10-26 定删掉嵌入模型）。
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -221,41 +104,27 @@ const json = (status: number, body: unknown) =>
  * 只有在这里问得到：前端要是自己把空 `q` 拦下来，`calls` 里就没有那一次。
  *
  * 别的请求（挂载时那几次读）一律抛出去：`attempt()` 会把它认成「连不上本机服务」，
- * 界面照样渲染得出来。同 `manuscriptExport.test.tsx` 那处的写法。
+ * 界面照样渲染得出来。同 `manuscriptExport.test.tsx` 那处的写法。抛之前记进 `stray`：
+ * ~~按意思找那一条（`/api/search/semantic`）~~第 2f 步删了，它要是还在发，「只发按词找那一条」那一条问得到。
  */
-function stubSearch(
-  reply: (query: string) => Response = (q) => json(200, found(q, HITS)),
-  /*
-    语义那条路的缺省答复是「**这台机器上还没配嵌入模型**」——那是作者今天最可能碰到
-    的一态（他的 key 在 DeepSeek，而 DeepSeek 那把 key 打 `/v1/embeddings` 是 404）。
-    缺省成「有结果」的话，上面那一格里每一条关键词的断言都会在屏幕上多撞见一份长得
-    很像的结果。
-  */
-  semanticReply: (query: string) => Response | Promise<Response> = (q) =>
-    json(200, semanticFound(q, { available: false, calibrated: false, reason: NO_EMBEDDING_MODEL })),
-) {
+function stubSearch(reply: (query: string) => Response = (q) => json(200, found(q, HITS))) {
   const calls: string[] = [];
-  const semanticCalls: string[] = [];
+  const stray: string[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       const asked = new URL(url, "http://localhost").searchParams.get("q") ?? "";
-      // 语义那条先认：它比关键词那条长，而 `startsWith("/api/search")` 那种写法会
-      // 把它一起吞掉。
-      if (method === "GET" && url.startsWith("/api/search/semantic?")) {
-        semanticCalls.push(url);
-        return semanticReply(asked);
-      }
       if (method === "GET" && url.startsWith("/api/search?")) {
         calls.push(url);
         return reply(asked);
       }
+      stray.push(`${method} ${url}`);
       throw new Error(`没有预料到的请求 ${method} ${url}`);
     }),
   );
-  return { calls, semanticCalls };
+  return { calls, stray };
 }
 
 afterEach(() => {
@@ -297,6 +166,19 @@ describe("全书搜索 · 从左栏点开搜到底", () => {
     // 好意的那个「出现次数多的排前面」。
     expect(HITS.map((hit) => hit.count)).toEqual([1, 5, 2]);
     expect(hitLabels(list)).toEqual(HIT_LABELS);
+  });
+
+  it("只发按词找那一条：敲了词、停下来等一会儿，也没有第二条请求，屏幕上没有「按意思」那一段（第 2f 步）", async () => {
+    const { calls, stray } = stubSearch();
+    openSearch();
+    typeQuery("青绫");
+    expect(await screen.findByRole("list", { name: "搜索结果" })).toBeInTheDocument();
+    // 原来按意思找那一条防抖 250 毫秒（`SEMANTIC_DEBOUNCE_MS`）才发；等过它再数。
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(calls).toContain(`/api/search?q=${encodeURIComponent("青绫")}`);
+    expect(stray.filter((call) => call.includes("/search"))).toEqual([]);
+    expect(screen.getAllByRole("list").map((list) => list.getAttribute("aria-label"))).not.toContain("意思相近的结果");
+    expect(document.body.textContent).not.toContain("按意思");
   });
 
   it("truncated 为真就说出来——不许静默截断", async () => {
@@ -721,382 +603,7 @@ describe("全书搜索 · 那几句话怎么说", () => {
   });
 });
 
-describe("按意思找 · 另起一段，不和按词找那一段混在一起", () => {
-  /*
-    这一整格问的是同一件事：**两段是两件事，而屏幕上要看得出来。**
-
-    上面那一段回答「这个词在哪几处出现过」，`count` 是次数；这一段回答「哪几段的意思
-    和这句话最近」，`score` 是余弦距离。两个数不可比，所以它们从来不进同一个列表，也
-    没有任何一个排序键能把它们排到一起——凑一个出来，作者读到的是一份他会当成相关度
-    的假排名。
-
-    另外三件事在这一格里是承重的：后端那几句中文**原样贴**（用不了有六种原因，只有
-    后端分得清是哪一种）；分数**必须画出来**；索引过期的时候结果**照常画**。
-  */
-
-  it("照后端给的次序画，一个 sort 都没有，也不和上面那一列合并", async () => {
-    const { semanticCalls } = stubSearch(undefined, (q) =>
-      json(200, semanticFound(q, { hits: SEMANTIC_HITS })),
-    );
-
-    openSearch();
-    typeQuery("青绫");
-
-    const semantic = await screen.findByRole("list", { name: "意思相近的结果" });
-    expect(semanticCalls).toContain("/api/search/semantic?q=%E9%9D%92%E7%BB%AB");
-    // 后端已经按分数降序排好了；标题序和它三个位置全不同（见 `SEMANTIC_HITS` 抬头）。
-    expect(SEMANTIC_HITS.map((hit) => hit.score)).toEqual([0.812, 0.534, 0.487]);
-    expect(hitLabels(semantic)).toEqual(SEMANTIC_LABELS);
-
-    // 两段各自成列，各排各的。合成一列之后上面这个 `list` 就不存在了，而下面这一串
-    // 也不会再是关键词那一侧的次序。
-    expect(hitLabels(screen.getByRole("list", { name: "搜索结果" }))).toEqual(HIT_LABELS);
-  });
-
-  it("同一章的正文和章名都命中，两条都画出来——后端去重看的是三段，不是 id", async () => {
-    /*
-      判据：在这一列上加一道按 `id` 的去重必须红。
-
-      后端的去重键是 `(kind, id, field)` 三段（`semantic_search.py` 里那一行），同一
-      章的正文和章名各自命中，回来就是两条 `id` 相同的结果——设计如此，真机上跑一次
-      就能看到重复的 id。前端这一侧的身份 `hitKey()` 同样是四段的，本来就画得出两条。
-
-      按 `id` 去重看起来像好意（「同一章不要出现两遍」），代价却是作者读到「这一章只
-      有正文沾边」，而屏幕上没有任何东西告诉他还有一条被吃掉了——他要是正想知道这个
-      词是不是也落在章名里，这一手正好把答案删了。
-    */
-    stubSearch(undefined, (q) => json(200, semanticFound(q, { hits: SAME_ID_HITS })));
-
-    openSearch();
-    typeQuery("青绫");
-
-    const semantic = await screen.findByRole("list", { name: "意思相近的结果" });
-    // 前提先摆出来：这两条的 `kind` 和 `id` 真的一样，差的只有 `field`。
-    expect(SAME_ID_HITS.map((hit) => `${hit.kind}:${hit.id}`)).toEqual([
-      "chapter:c3",
-      "chapter:c3",
-    ]);
-    expect(within(semantic).getAllByRole("listitem")).toHaveLength(2);
-    expect(hitLabels(semantic)).toEqual(SAME_ID_LABELS);
-  });
-
-  it("每一条都带着分数——那是作者判断一条离谱结果的唯一凭据", async () => {
-    /*
-      判据：把分数那一格删掉必须红。
-
-      真机上的理由：作者搜「老鸦」（全书没有这两个字），回来的第一条是「北衙」，
-      0.534——鸦和衙在这个模型的向量空间里挨得近，而 0.48 那道地板放它过去了。分数
-      藏起来之后，这一条在屏幕上和一条真正相关的结果长得一模一样，作者没有任何办法
-      判断该不该点进去。
-    */
-    stubSearch(undefined, (q) =>
-      json(
-        200,
-        semanticFound(q, {
-          hits: [semanticHitOf({ id: "c7", title: "第七章 北衙", score: 0.534 })],
-        }),
-      ),
-    );
-
-    openSearch();
-    typeQuery("老鸦");
-
-    const semantic = await screen.findByRole("list", { name: "意思相近的结果" });
-    expect(within(semantic).getByText("相近度 0.53")).toBeInTheDocument();
-  });
-
-  it("用不了的时候贴的是后端那一句，不是前端编的话", async () => {
-    /*
-      判据：换成前端自己写的一句必须红，而且要红在**那句话的内容**上。
-
-      用不了有六种原因（没配模型 / 还没建 / 索引损坏 / 那一档没了 / 配置对不上 /
-      作品变了），只有后端分得清是哪一种。前端写一句通稿，作者读到「按意思找暂时不
-      可用」，接下来会去重装 ollama——而他其实只差上面那个下拉没选。
-    */
-    stubSearch(undefined, (q) =>
-      json(200, semanticFound(q, { available: false, calibrated: false, reason: NO_EMBEDDING_MODEL })),
-    );
-
-    openSearch();
-    typeQuery("青绫");
-
-    expect(await screen.findByText(NO_EMBEDDING_MODEL)).toBeInTheDocument();
-    // 用不了就没有列表，但标题还在：那句话得看得出是在说哪一件事。
-    expect(screen.getByText(SEMANTIC_HEADING)).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "意思相近的结果" })).not.toBeInTheDocument();
-  });
-
-  it("按意思找用不了，按词找那一段照常工作", async () => {
-    /*
-      判据：`available: false` 顺手把关键词那一段也收掉必须红。
-
-      这是这一格里最贵的一条。作者多半从来没配过 ollama，也就是说**今天这条路的常态
-      就是 `available: false`**；把整格收掉，等于因为一个他没开的功能没开，把一个他天
-      天在用的功能一起关了。
-    */
-    stubSearch(undefined, (q) =>
-      json(200, semanticFound(q, { available: false, calibrated: false, reason: NO_EMBEDDING_MODEL })),
-    );
-
-    openSearch();
-    typeQuery("青绫");
-
-    await screen.findByText(NO_EMBEDDING_MODEL);
-    const keyword = screen.getByRole("list", { name: "搜索结果" });
-    expect(hitLabels(keyword)).toEqual(HIT_LABELS);
-    // 点得动也照旧：那一列不是画在那儿看的。
-    expect(within(keyword).getAllByRole("button")).toHaveLength(3);
-  });
-
-  it("没校准过的模型：那一句要摆在结果前面，而且比一般的提示显眼", async () => {
-    /*
-      判据：这一句不画出来必须红。
-
-      `calibrated: false` 那一档**后端根本没做分数过滤**（`semantic_search.py` 里
-      `floor is None` 那一支不筛），下面这几条是全库最接近的前几段，几乎一定夹着不相
-      关的东西。所以它得在作者读到第一条之前就出现，而且不能和「索引有点旧」画成同
-      一个灰——两句份量不一样，一样灰他会一起略过去。
-
-      `stale` 在这里必须是假：后端那一侧 `if status["stale"]` 会把 `reason` 覆写成过期
-      那一句，真过期的时候作者根本收不到这句话。这是后端的事，这一条只测收得到的时候。
-    */
-    stubSearch(undefined, (q) =>
-      json(
-        200,
-        semanticFound(q, { calibrated: false, stale: false, reason: NOT_CALIBRATED, hits: SEMANTIC_HITS }),
-      ),
-    );
-
-    openSearch();
-    typeQuery("青绫");
-
-    const said = await screen.findByText(NOT_CALIBRATED);
-    const list = screen.getByRole("list", { name: "意思相近的结果" });
-    expect(said.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // 显眼：底色和一般提示不是同一种。样式作者授权自定，但「两者要分得开」不是样式。
-    expect(said.className).toContain("#faf4e6");
-  });
-
-  it("索引过期：那几条照常画出来，不藏、不置灰", async () => {
-    /*
-      判据：`stale: true` 把结果藏起来必须红。
-
-      作者自己裁过的（增量重建 + 过期也出结果）：一份建于十分钟前的索引对全书里绝大
-      多数段落仍然是准的，藏起来等于因为一章刚改过而把整本书的检索关掉。
-    */
-    stubSearch(undefined, (q) =>
-      json(200, semanticFound(q, { stale: true, reason: INDEX_IS_STALE, hits: SEMANTIC_HITS })),
-    );
-
-    openSearch();
-    typeQuery("青绫");
-
-    const semantic = await screen.findByRole("list", { name: "意思相近的结果" });
-    expect(hitLabels(semantic)).toEqual(SEMANTIC_LABELS);
-  });
-
-  it("索引过期：那一句也要说出来，摆在列表外面", async () => {
-    /*
-      判据：`stale: true` 不画那一句必须红。上一条和这一条是一对，两个方向各一条：
-      藏了结果红在上一条，吞了那句话红在这一条。
-
-      摆在滚动区外面：一句在列表里面的话，作者往下滚两条就再也看不见它了，而它说的
-      是整份结果的事。
-    */
-    stubSearch(undefined, (q) =>
-      json(200, semanticFound(q, { stale: true, reason: INDEX_IS_STALE, hits: SEMANTIC_HITS })),
-    );
-
-    openSearch();
-    typeQuery("青绫");
-
-    const said = await screen.findByText(INDEX_IS_STALE);
-    const list = screen.getByRole("list", { name: "意思相近的结果" });
-    expect(within(list).queryByText(INDEX_IS_STALE)).not.toBeInTheDocument();
-    expect(said.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("一条相近的都没有，说的是后端那一句，不是关键词那句「没有找到」", async () => {
-    /*
-      两句话分得开，作者才知道刚才哪一半在工作：按词没找到说明这几个字全书没出现
-      过，按意思没找到说明**意思**上没有——同一个词上这两件事完全可能一真一假。
-    */
-    stubSearch(
-      (q) => json(200, found(q, HITS)),
-      (q) => json(200, semanticFound(q, { reason: NOTHING_ALIKE })),
-    );
-
-    openSearch();
-    typeQuery("青绫");
-
-    expect(await screen.findByText(NOTHING_ALIKE)).toBeInTheDocument();
-    expect(screen.queryByText(/没有找到/)).not.toBeInTheDocument();
-  });
-
-  it("truncated 那一句是这一段自己的，不借关键词那一句", async () => {
-    // 关键词那一句给的建议是「把词写得更长一些能少一些」——那对这一侧是假话：这一段
-    // 被切掉尾巴是 `limit` 决定的，和词长不长没关系。
-    stubSearch(undefined, (q) =>
-      json(200, semanticFound(q, { truncated: true, hits: SEMANTIC_HITS })),
-    );
-
-    openSearch();
-    typeQuery("青绫");
-
-    expect(await screen.findByText(SEMANTIC_TRUNCATED_NOTICE)).toBeInTheDocument();
-    expect(screen.queryByText(SEARCH_TRUNCATED_NOTICE)).not.toBeInTheDocument();
-  });
-});
-
-describe("按意思找 · 那一次请求什么时候发", () => {
-  it("敲字的过程中不是敲一下发一次，只发停下来时的那个词", async () => {
-    /*
-      判据：把防抖去掉必须红。
-
-      这一次不是本机内存里的一次扫描，是把作者敲的那句话送去他自己机器上的 ollama 算
-      一遍向量：「青绫纸」三个字敲一下发一次就是三次模型调用，前两次的结果他一眼都不
-      会看到，而那三次花的是他自己的算力。
-    */
-    const { semanticCalls } = stubSearch(undefined, (q) =>
-      json(200, semanticFound(q, { hits: SEMANTIC_HITS })),
-    );
-
-    openSearch();
-    typeQuery("青");
-    typeQuery("青绫纸");
-
-    await screen.findByRole("list", { name: "意思相近的结果" });
-    // 只有一次，而且带的是后一个词。少一个字的那一次连发都没发出去。
-    expect(semanticCalls).toEqual([`/api/search/semantic?q=${encodeURIComponent("青绫纸")}`]);
-  });
-
-  it("先发的那一次后回来，也不许盖掉新词的结果", async () => {
-    /*
-      判据：把这一段自己的 `live` 闸去掉必须红。
-
-      **这一段要有一把自己的**，不是上面那一把顺带管着的：两段是两次请求，快慢差着
-      几百毫秒到几秒，先后颠倒是常态而不是意外。没有这一闸，屏幕上会是上一个词的语义
-      结果，而那几条每一条都点得动——点下去把作者送到一个和他眼前这个词无关的地方。
-    */
-    const gates = new Map<string, (answer: Response) => void>();
-    const { semanticCalls } = stubSearch(
-      undefined,
-      (q) => new Promise<Response>((resolve) => gates.set(q, resolve)),
-    );
-
-    openSearch();
-    typeQuery("北衙");
-    await waitFor(() => expect(semanticCalls).toHaveLength(1));
-    typeQuery("青绫");
-    await waitFor(() => expect(semanticCalls).toHaveLength(2));
-
-    const answer = (word: string) =>
-      json(200, semanticFound(word, { hits: [semanticHitOf({ title: word })] }));
-
-    // 新的那一次先回来。
-    gates.get("青绫")!(answer("青绫"));
-    const list = await screen.findByRole("list", { name: "意思相近的结果" });
-    expect(hitLabels(list)).toEqual(["打开章「青绫」的正文"]);
-
-    // 旧的那一次迟到了。它已经不说谁了。
-    gates.get("北衙")!(answer("北衙"));
-    await act(async () => {
-      for (let tick = 0; tick < 5; tick += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-    });
-
-    expect(hitLabels(screen.getByRole("list", { name: "意思相近的结果" }))).toEqual([
-      "打开章「青绫」的正文",
-    ]);
-  });
-
-  it("一个字都没敲的时候，这一次连排队都没排过", async () => {
-    /*
-      空词照发是关键词那一侧的规矩（回包里那个 `query` 是界面分辨「还没搜」和「搜了
-      没有」的唯一依据），这一侧正好相反：空词算出来的向量不指向任何东西，发出去只是
-      白烧一次作者自己的算力。
-
-      断言的不是「这一帧还没发」——那句话在防抖窗口里永远是真的，什么都不证明。这里
-      装的是假定时器，而且**装在这一段挂上去之前**：那个防抖定时器是挂载时那一趟
-      effect 排的，装晚一步它排在真的计时器上，推时间推不动它，这一条就成了一句永远
-      为真的话（先挂后装的写法我试过，把空词那一闸拆掉它照样绿）。代价是这一格里不
-      许出现 `findBy` / `waitFor`（RTL 那两个自己要用真计时器），而不用它们也到得
-      了：挂载到「还没搜」那一句之间全是 promise，`act` 冲一遍就够。
-
-      不数 `getTimerCount()`：整屏挂上去，别处（不是这一段）本来就排着两个定时器，
-      那个数说不清是谁的。推过十个防抖窗口再看那一次发没发，问的是同一件事，而且只
-      关这一段的事。
-    */
-    const { calls, semanticCalls } = stubSearch();
-
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      openSearch();
-      await act(async () => {});
-
-      expect(screen.getByText(SEARCH_IDLE_HINT)).toBeInTheDocument();
-      // 关键词那一次照发不误：这一闸只拦语义那一条。
-      expect(calls).toContain("/api/search?q=");
-
-      await act(async () => void vi.advanceTimersByTime(SEMANTIC_DEBOUNCE_MS * 10));
-      expect(semanticCalls).toEqual([]);
-      // 一个字都没敲，这一段整个不画——包括标题。
-      expect(screen.queryByText(SEMANTIC_HEADING)).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("只敲了几个空格也不发——那一闸拦的是空白，不只是空串", async () => {
-    /*
-      判据：把 `query.trim() === ""` 里的 `.trim()` 拆掉必须红。
-
-      上面那一条只喂过空串，而空白串走的是同一个闸门的另一半：三个空格算出来的向量和
-      空串一样不指向任何东西，可这一次是真的一次本机模型调用。屏幕上更说不过去——关键
-      词那一侧看的是回包里的 `results.query.trim()`，三个空格照旧是那句「还没搜」的初
-      始态：作者眼前写着还没搜，机器已经替他烧过一次算力了。
-
-      写法照上面那一条，理由也照上面那一条：假定时器**装在挂载之前**，装晚一步那个防
-      抖定时器排在真的计时器上，推时间推不动它，这一条就成了一句永远为真的话。代价同
-      样是这一格里不许出现 `findBy` / `waitFor`。
-    */
-    const { calls, semanticCalls } = stubSearch();
-
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      openSearch();
-      typeQuery("   ");
-      await act(async () => {});
-
-      // 关键词那一次照发不误（这一闸只拦语义那一条），而屏幕上仍然是「还没搜」。
-      expect(calls).toContain(`/api/search?q=${encodeURIComponent("   ")}`);
-      expect(screen.getByText(SEARCH_IDLE_HINT)).toBeInTheDocument();
-
-      await act(async () => void vi.advanceTimersByTime(SEMANTIC_DEBOUNCE_MS * 10));
-      expect(semanticCalls).toEqual([]);
-      // 这一段整个不画——包括标题。
-      expect(screen.queryByText(SEMANTIC_HEADING)).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-});
-
-/** 造一条语义命中。缺省是一条章命中，改哪一格就传哪一格。 */
-function semanticHitOf(patch: Partial<SemanticSearchHit> = {}): SemanticSearchHit {
-  return {
-    kind: "chapter",
-    id: "c3",
-    title: "某一条",
-    path: "",
-    field: "text",
-    timePointId: null,
-    score: 0.5,
-    excerpt: "…",
-    ...patch,
-  };
-}
+// ~~「按意思找 · 另起一段」「按意思找 · 那一次请求什么时候发」两格（14 条）和 `semanticHitOf`~~：第 2f 步删了（作者 10-26 定删掉嵌入模型）。
 
 /** 造一条命中。放在文件末尾，因为上面两格都要用。 */
 function hitOf(patch: Partial<SearchHit> & Pick<SearchHit, "kind" | "id">): SearchHit {

@@ -41,8 +41,6 @@ const WELL_FORMED = {
   ],
   model: "profile-1:gpt-4o-mini",
   modelStatus: { usable: true, reason: null },
-  embeddingModel: null,
-  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -175,10 +173,8 @@ describe("畸形的模型设置响应被具名拒绝", () => {
     ["modelStatus 不是对象", { modelStatus: "能用" }],
     ["modelStatus.usable 不是布尔", { modelStatus: { usable: "yes", reason: null } }],
     ["modelStatus.reason 不是字符串", { modelStatus: { usable: false, reason: 7 } }],
-    ["embeddingModelStatus 缺席", { embeddingModelStatus: undefined }],
-    ["embeddingModelStatus.usable 不是布尔", { embeddingModelStatus: { usable: 1, reason: null } }],
+    // ~~`embeddingModelStatus` 缺席 / 不是布尔、`embeddingModel` 不是字符串~~：嵌入那几格第 2f 步删了（作者 10-26），后端不回了。
     ["model 不是字符串", { model: 123 }],
-    ["embeddingModel 不是字符串", { embeddingModel: 123 }],
     ["reasoningEffort 不是字符串", { reasoningEffort: {} }],
     ["configPath 不是字符串", { configPath: 7 }],
     // 索引模型那三格（be 1a，10-26）：键必须在——缺了猜成 `null` 就是替后端说「还没指定索引模型」。
@@ -284,13 +280,11 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
     expect(result.ok === true && result.settings.models).toEqual(WELL_FORMED.models);
   });
 
-  it("`model` / `embeddingModel` / `reasoningEffort` 收到 `null` 都是合法的", async () => {
+  it("`model` / `reasoningEffort` 收到 `null` 都是合法的", async () => {
     stubModelResponse({
       models: [],
       model: null,
       modelStatus: { usable: false, reason: "这本书还没有选择模型" },
-      embeddingModel: null,
-      embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
       organizerModel: null,
       organizerReasoningEffort: null,
       organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -306,8 +300,6 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
       models: [],
       model: null,
       modelStatus: { usable: false, reason: "这本书还没有选择模型" },
-      embeddingModel: null,
-      embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
       organizerModel: null,
       organizerReasoningEffort: null,
       organizerModelStatus: { usable: false, reason: "还没指定索引模型" },

@@ -64,7 +64,6 @@
     "model": "profile-1:gemini-3.8-flash-high",
     "profileName": "cpa",
     "modelName": "gemini-3.8-flash-high",
-    "embeddingModel": null,
     "reasoningEffort": "xhigh",
     "configPath": "<NAVELSTAR_CONFIG_HOME>/settings.json",
     "settingsRecovery": null,
@@ -93,7 +92,6 @@
       }
     ],
     "modelStatus": {"usable": true, "reason": null},
-    "embeddingModelStatus": {"usable": false, "reason": "这本书还没选嵌入模型"},
     "organizerModel": null,
     "organizerReasoningEffort": null,
     "organizerModelStatus": {"usable": false, "reason": "还没指定索引模型"}

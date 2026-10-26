@@ -38,16 +38,18 @@
     - **随用随补**：搜之前按每章正文 sha256 补索引（变了的章按 rowid 区间删掉重写，`rowid = slot << 20 | 段号`），补和查在同一个 `BEGIN IMMEDIATE` 事务里；补成的是这一次搜的那一份（作品叠上这一轮没采纳的提议，`_merged_work`）。还原历史不删它（`history._clear_derived` 留 `fulltext_index.KEPT_ON_RESTORE`）。
     - FTS5 / trigram 用不了：退回逐段子串（`_substring_matches`），回包 `mode` 是 `substring`、`fallback_reason` 说为什么；正常是 `fulltext`。回包另有 `order`（`relevance` / `book`）、`terms`。
     - 判据：`backend/tests/test_fulltext_search.py`（各长度的词和独立写的逐段子串逐条比、多词同段、改一章只补那一章、还原不删、退路、段号拿 `read_chapter` 逐字核）。
-- 语义索引：`_paragraph_blocks` 把连续几段合成不超过约 400 字的一块、不切开一段（一段本身更长就单独一块），块存 `paragraph_start` / `paragraph_end`。不按单段切：一章 150–230 段，一本八九万个向量，纯 Python 余弦一次查询要十几秒。`index_meta.chunk_version` 记切法（现在是 2，没有这一格的是 1）；版本不对的索引 `mismatch`、要重建（同换了模型那一档），**不当过期照用**——旧块没有段号。
+- ~~语义索引：`_paragraph_blocks` 把连续几段合成不超过约 400 字的一块、不切开一段（一段本身更长就单独一块），块存 `paragraph_start` / `paragraph_end`。不按单段切：一章 150–230 段，一本八九万个向量，纯 Python 余弦一次查询要十几秒。`index_meta.chunk_version` 记切法（现在是 2，没有这一格的是 1）；版本不对的索引 `mismatch`、要重建（同换了模型那一档），**不当过期照用**——旧块没有段号。~~
+  - **10-26 作者定删掉嵌入模型**（第 2f 步，单子 order-fe-step2f-remove-embeddings；`docs/调研-分层索引替换上下文检索-20261025.md` 第八节）：`backend/vector_index.py`、`backend/semantic_search.py`、`_paragraph_blocks` 整个删了，`GET /search/semantic`、`GET /search/index`、`POST /search/index/rebuild`、`PUT /settings/embedding` 四条接口没了（404），`search_manuscript` 只剩 `mode: keyword`（缺省就是它；为了老历史里带着 `mode` 的调用照样过参数校验，这一格留着，传别的回 `invalid_target` 说为什么）。作者四本书、朋友那份数据一本都没建过语义索引、没配嵌入模型（CONTROL 核过）。
+  - 老书照常打开：书里 `settings.json` 的 `embedding` 那一格、`derived/index.sqlite3` **不读、不报错、不删**（`settings.write_agent` 照样把 `embedding` 原样写回）。判据：`backend/tests/test_no_embeddings.py`。
 - 每条命中都带 `paragraph_no`（1 起，同 `propose_text_change` 和回复里的段落链接）和 `read_from` / `read_to`（`read_chapter` 的 0 起左闭右开，原样填进去就读到这一条）。两种口径都写在工具说明里。
 - 卡、纲、节点、资料那几格的切法不动，只有章正文这样切。
 
 `_addressable_paragraphs` 以跨层合同校准：`contracts/manuscript-paragraph-cases.json`。
 
-**给模型看的段号只有一套：可寻址段落。** `read_chapter` 按 `_addressable_paragraphs` 出段落（`paragraphs[i]` 是第 `paragraph_start+i+1` 段，和 `propose_text_change` 的段号同一套）；语义命中（`search_manuscript` 的 semantic；~~`find_style_examples`~~ 第 2e 步起不走语义索引，见下）~~仍按索引块找，回给模型的 `paragraph_start/end` 用 `_search_chunk_spans` 换算成可寻址段落的半开区间~~ 按索引里存的区间认（`_block_paragraphs`：先核那几段原文还在不在原处；索引过期、作者改过时找一模一样的连续几段、挑离原位置最近的一处，找不到标 `position: changed`、段号三格是 null）。作者的书单换行分段、没有空行：`read_chapter` 曾借用搜索切块，300 章里有 200 章回 `total: 1`，模型读到的“第 1 段”是整章，按段号改却要数单换行（2026-09-24）。
+**给模型看的段号只有一套：可寻址段落。** `read_chapter` 按 `_addressable_paragraphs` 出段落（`paragraphs[i]` 是第 `paragraph_start+i+1` 段，和 `propose_text_change` 的段号同一套）；~~语义命中（`search_manuscript` 的 semantic；`find_style_examples` 第 2e 步起不走语义索引，见下）仍按索引块找，回给模型的 `paragraph_start/end` 用 `_search_chunk_spans` 换算成可寻址段落的半开区间，按索引里存的区间认（`_block_paragraphs`：先核那几段原文还在不在原处；索引过期、作者改过时找一模一样的连续几段、挑离原位置最近的一处，找不到标 `position: changed`、段号三格是 null）~~——语义那一档 10-26 作者定删（第 2f 步）。作者的书单换行分段、没有空行：`read_chapter` 曾借用搜索切块，300 章里有 200 章回 `total: 1`，模型读到的“第 1 段”是整章，按段号改却要数单换行（2026-09-24）。
 
-- 判据：`backend/tests/test_read_chapter_paragraph_numbering.py`——单换行 / 空行 / 混合三种正文，读到的第 k 段拿去 `replace_range` 必须通过 head 校验；语义命中的区间读回来正好是那一块；`_paragraph_blocks` 在小字母表上穷举，块与可寻址段落首尾相接、不重不漏、不超上限（单段超长除外）。
-- 判据：`backend/tests/test_search_paragraph_windows.py`（一章 120 段的夹具书：命中是窗口不是整章、`paragraph_no` 拿 `read_from` / `read_to` 真读一遍逐字对上、截短规则）；`backend/tests/test_vector_index.py` 的旧格式索引那一条（→ `mismatch`、要重建）；`backend/tests/test_semantic_search.py` 的真索引那一条（块读回来逐字一样、同一章两块各一条）。
+- 判据：`backend/tests/test_read_chapter_paragraph_numbering.py`——单换行 / 空行 / 混合三种正文，读到的第 k 段拿去 `replace_range` 必须通过 head 校验；~~语义命中的区间读回来正好是那一块；`_paragraph_blocks` 在小字母表上穷举，块与可寻址段落首尾相接、不重不漏、不超上限（单段超长除外）~~（10-26 作者定删，第 2f 步）。
+- 判据：`backend/tests/test_search_paragraph_windows.py`（一章 120 段的夹具书：命中是窗口不是整章、`paragraph_no` 拿 `read_from` / `read_to` 真读一遍逐字对上、截短规则）；~~`backend/tests/test_vector_index.py` 的旧格式索引那一条（→ `mismatch`、要重建）；`backend/tests/test_semantic_search.py` 的真索引那一条（块读回来逐字一样、同一章两块各一条）~~（两个文件 10-26 作者定删，第 2f 步）。
 - ~~关键词搜索的命中和索引切块照旧是空行块（单换行分段的书里一块就是整章）。~~ 10-26 起不是了，见上。
 
 - `find_style_examples`（10-26 第 2e 步，作者定删掉嵌入模型）：~~按意思找~~，`backend/style_examples.py`——人物（`name` / `viewpoint_card_id`）经名字索引认人、拿全部叫法和出现的段（名字表里没有就按字面找），`dialogue` 是带「」『』“” 且叫法在同一段或上一段的段，`narration` 是叫法出现、不带引号的段；关键词走 `fulltext_index`，和人物一起给时取同一段或前后一段之内的。同一章最多 `MAX_PER_CHAPTER`（1）条，一章里先挑叫法就在那一段里的，章按书序从后往前；每条一块（命中段加上下文，≤ `BLOCK_CHARS` 400 字、不切开一段），段号、`read_from` / `read_to` 同 `read_chapter`。不 import `semantic_search`。判据：`backend/tests/test_style_examples.py`。
@@ -55,7 +57,7 @@
 ### 证据
 
 - 定位实现与调用：`backend/agent_tools.py` 的 `_addressable_paragraphs` 及 `propose_text_change` 段落分支。
-- 搜索/索引实现：`backend/agent_tools.py` 的 `search_text`、`_substring_matches`、`_search_window`、`_paragraph_blocks`；`backend/fulltext_index.py`；`backend/vector_index.py` 的 `CHUNK_VERSION`；`backend/agent.py` 的 `_block_paragraphs`、`_chapter_block_hits`。
+- 搜索/索引实现：`backend/agent_tools.py` 的 `search_text`、`_substring_matches`、`_search_window`；`backend/fulltext_index.py`。~~`_paragraph_blocks`；`backend/vector_index.py` 的 `CHUNK_VERSION`；`backend/agent.py` 的 `_block_paragraphs`、`_chapter_block_hits`~~（10-26 作者定删，第 2f 步）。
 - 跨层合同：`contracts/manuscript-paragraph-cases.json`。
 - 防止两者漂移：`backend/tests/test_change_set.py` 中消费该合同的段落地址测试。
 

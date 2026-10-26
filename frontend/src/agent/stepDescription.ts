@@ -76,15 +76,21 @@ export const MISSES: Readonly<Record<string, (result: Json) => string | null>> =
   },
 };
 
-function semanticModeLine(result: Json, includeSemanticReason: boolean): string | null {
+/**
+ * 老记录里那一行模式说明。~~按意思找那一档自己写的几句（`stale` 索引过期、`keyword_fallback` 改用关键词、`unavailable` 不可用）~~：
+ * 作者 10-26 定删掉嵌入模型（第 2f 步），那一档没了，新记录里不会再有这几种 `mode`。删之前那几轮的记录还在书里，那一行改印**后端当时写进
+ * 记录的 `reason`**——这一侧不再替一个不存在的功能编句子。`semantic` 那一种原来只在一条没命中时才说（「使用语义索引」那种不是作者要读的），照旧。
+ */
+const RETIRED_SEARCH_MODES: ReadonlySet<string> = new Set(["semantic", "stale", "keyword_fallback", "unavailable"]);
+
+function retiredModeLine(result: Json, includeQuietReason: boolean): string | null {
   const mode = str(result.mode);
-  if (mode === "stale") return "索引过期，下面是旧索引里的结果";
-  if (mode === "keyword_fallback") return "按意思找不可用，改用了关键词搜索";
-  if (mode === "unavailable") return "按意思找不可用";
-  return includeSemanticReason && mode === "semantic" ? str(result.reason) : null;
+  if (mode === null || !RETIRED_SEARCH_MODES.has(mode)) return null;
+  return mode !== "semantic" || includeQuietReason ? str(result.reason) : null;
 }
 
-function semanticHits(result: Json): string[] {
+/** 一块一行「章名：摘录」：`find_style_examples` 的块，和老记录里那一档的块（~~`semanticHits`~~，第 2f 步改了名）。 */
+function excerptHits(result: Json): string[] {
   return list(result.hits)
     .map((hit) => {
       if (!isObject(hit)) return null;
@@ -301,17 +307,16 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     return joined([head, ...rows, result.truncated === true ? "……后面的这一次没读" : null]);
   },
   /*
-    ~~`search_text` / `semantic_search` 两个~~ **T7 R3 起是一个 `search_manuscript`**，
-    关键词还是按意思由 `mode` 说。
+    ~~`search_text` / `semantic_search` 两个~~ **T7 R3 起是一个 `search_manuscript`**。~~关键词还是按意思由 `mode` 说~~：
+    第 2f 步删了按意思那一档（作者 10-26），新记录只有关键词这一种（`paragraph`）。
 
-    后端两种模式的返回形状不一样（关键词那一支给 `paragraph`，语义那一支另有分数和一行
-    模式说明），所以这一支**两种都认**：先按语义那一套读，读不出来再按关键词那一套。
-    认错了不会编——两边都挑不出字段就回 `null`，那一步只剩摘要行。
+    删之前那几轮的老记录还在书里，返回形状是另一套（一块一行 `excerpt`，另有一行模式说明），所以这一支**两种都认**：先按老那一套读，
+    读不出来再按关键词那一套。认错了不会编——两边都挑不出字段就回 `null`，那一步只剩摘要行。
   */
   search_manuscript(result) {
-    const semantic = semanticHits(result);
-    if (semantic.length > 0) {
-      return joined([semanticModeLine(result, false), ...semantic, moreHitsLine(result)]);
+    const retired = excerptHits(result);
+    if (retired.length > 0) {
+      return joined([retiredModeLine(result, false), ...retired, moreHitsLine(result)]);
     }
     const hits = list(result.hits).map((hit) =>
       isObject(hit) && str(hit.paragraph) !== null
@@ -319,8 +324,8 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
         : null,
     );
     const keyword = joined([...hits, moreHitsLine(result)]);
-    // 关键词那一套也没挑出东西：可能是语义那一支一条没命中，那一行模式说明仍然要说。
-    return keyword ?? semanticModeLine(result, true);
+    // 关键词那一套也没挑出东西：可能是老记录里那一档一条没命中，那一行说明仍然要说。
+    return keyword ?? retiredModeLine(result, true);
   },
   /*
     ~~`read_setting_card` / `read_card_versions` / `read_appearances` /
@@ -502,8 +507,8 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     return str(result.body);
   },
   find_style_examples(result) {
-    const hits = semanticHits(result);
-    return joined([semanticModeLine(result, hits.length === 0), ...hits]);
+    const hits = excerptHits(result);
+    return joined([retiredModeLine(result, hits.length === 0), ...hits]);
   },
 };
 

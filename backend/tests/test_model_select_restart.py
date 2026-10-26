@@ -111,18 +111,7 @@ def test_the_pickers_own_put_survives_a_restart(package: Path) -> None:
     assert _normalized(body) == GOLDEN["response"]
 
 
-def test_embedding_choice_reads_back_as_the_same_qualified_value_after_a_restart(package: Path) -> None:
-    # 嵌入模型那一格：写的时候就存限定名（`write_embedding` → `_qualified`），读的时候回 `_view_model`。没有同样的毛病，钉住它。
-    _write_settings(GOLDEN["storedAgents"]["byProfileId"])
-    chosen = GOLDEN["response"]["models"][0]["qualified"]
-    client = TestClient(create_app(package))
-    assert client.put("/settings/embedding", json={"model": chosen}).status_code == 200
-
-    body = _fresh_process_view(package)
-
-    assert body["embeddingModel"] == chosen
-    assert body["embeddingModel"] in [one["qualified"] for one in body["models"]]
-    assert body["embeddingModelStatus"] == {"usable": True, "reason": None}
+# ~~`test_embedding_choice_reads_back_as_the_same_qualified_value_after_a_restart`~~：第 2f 步删了嵌入模型（作者 10-26）和 `PUT /settings/embedding`。
 
 
 def test_a_deleted_profile_keeps_its_id_and_a_resend_never_rebinds_to_a_same_named_model(package: Path) -> None:

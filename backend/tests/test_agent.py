@@ -1313,119 +1313,18 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
     assert result["hits"][2]["excerpt"] == late_text[late_pos - 40:late_pos + len("玄司府") + 40]
 
 
-def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any, tmp_path: Path) -> None:
-    package = str(tmp_path / "book")
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
-    async def fresh(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        assert kwargs.get("blocks") is True
-        return {"available": True, "stale": False, "hits": [_block_hit("c1", "命中正文")]}
-    monkeypatch.setattr(agent_module, "semantic_search", fresh)
-    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
-    assert result["mode"] == "semantic" and result["reason"]
-    assert set(result["hits"][0]) == AI_SEMANTIC_HIT_KEYS
-    assert result["hits"][0] | {"score": None} == {"chapter_id": "c1", "chapter_title": "", "paragraph_no": 1, "read_from": 0, "read_to": 1, "score": None, "excerpt": "命中正文"}
 
 
-def test_semantic_search_keyword_fallback_matches_search_text(monkeypatch: Any, tmp_path: Path) -> None:
-    package = str(tmp_path / "book")
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
-    async def absent(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "hits": []}
-    monkeypatch.setattr(agent_module, "semantic_search", absent)
-    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
-    direct = agent_module.search_text(deps.work, "命中", None, package=package, thread_id="t")
-    assert result["mode"] == "keyword_fallback" and result["reason"]
-    assert [h["chapter_id"] for h in result["hits"]] == [h["chapter_id"] for h in direct["hits"]]
 
 
-def test_semantic_search_stale_uses_stale_mode(monkeypatch: Any, tmp_path: Path) -> None:
-    package = str(tmp_path / "book")
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
-    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": True, "hits": [_block_hit("c1", "命中正文")]}
-    monkeypatch.setattr(agent_module, "semantic_search", stale)
-    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
-    assert result["mode"] == "stale" and "索引过期" in result["reason"]
 
 
-def test_semantic_search_empty_is_unavailable(monkeypatch: Any, tmp_path: Path) -> None:
-    package = str(tmp_path / "book")
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
-    async def absent(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "hits": []}
-    monkeypatch.setattr(agent_module, "semantic_search", absent)
-    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "")
-    assert result["mode"] == "unavailable" and result["reason"] and result["hits"] == []
 
 
-@pytest.mark.parametrize(
-    "tool_name, hit_kind",
-    [
-        ("semantic", "fresh"),
-        ("semantic", "stale"),
-        ("semantic", "keyword_fallback"),
-    ],
-)
-def test_semantic_tools_hits_carry_chapter_title(
-    monkeypatch: Any, tmp_path: Path, tool_name: str, hit_kind: str,
-) -> None:
-    work = {
-        "chapters": [
-            {"id": "c1", "title": "第一章 入司", "text": "命中正文"},
-            {"id": "c2", "title": "第二章 夜行", "text": "另一段正文"},
-        ],
-        "concepts": [],
-    }
-    deps = agent_module.AgentDeps(
-        work=work, now_time_id=None, focus={}, package=str(tmp_path / "book"),
-        thread_id="t", round_id="r",
-    )
-    if hit_kind == "fresh":
-        async def search(*args: Any, **kwargs: Any) -> dict[str, Any]:
-            return {"available": True, "stale": False, "hits": [_block_hit("c1", "命中正文")]}
-    elif hit_kind == "stale":
-        async def search(*args: Any, **kwargs: Any) -> dict[str, Any]:
-            return {"available": True, "stale": True, "hits": [_block_hit("c1", "旧索引中的正文")]}
-    else:
-        async def search(*args: Any, **kwargs: Any) -> dict[str, Any]:
-            return {"available": False, "stale": False, "hits": []}
-
-        # 关键词这一支走真的 search_text：桩一份会和它的回包形状走散（10-26 起多了段号和前后两段）。
-    monkeypatch.setattr(agent_module, "semantic_search", search)
-    # ~~连同 `find_style_examples`~~：第 2e 步起它不走语义索引（名字表 + 全文检索，`test_style_examples.py`），这里只剩 `search_manuscript` 的 semantic。
-    tool = _semantic_search_tool
-
-    result = tool(cast(Any, SimpleNamespace(deps=deps)), "正文")
-    assert result["hits"]
-    chapter_titles = {str(chapter["id"]): chapter["title"] for chapter in work["chapters"]}
-    assert all(hit["chapter_title"] == chapter_titles[hit["chapter_id"]] for hit in result["hits"])
 
 
-def test_tools_place_a_block_by_its_stored_range_and_ignore_title(monkeypatch: Any, tmp_path: Path) -> None:
-    """~~拿 excerpt 开头去认是哪一段~~（按空行切、一块一段那时候的认法）：10-26 起一块是连续几段，按索引存下的区间认。
-    「乙丙」在第 1 段里也出现（「甲乙丙丁」），认的是存下的第 2 段；标题那一条不是正文，不回。"""
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙丙丁\n乙丙"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
-    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        title = {"kind": "chapter", "id": "c1", "title": "", "path": "", "field": "title", "timePointId": None, "score": .8, "excerpt": "乙丙"}
-        return {"available": True, "stale": False, "hits": [_block_hit("c1", "乙丙", start=1), title]}
-    monkeypatch.setattr(agent_module, "semantic_search", fake)
-    # ~~连同 `find_style_examples`~~：第 2e 步起它不走语义索引（名字表 + 全文检索，`test_style_examples.py`），这里只剩 `search_manuscript` 的 semantic。
-    for tool, args in ((_semantic_search_tool, ("乙丙",)),):
-        result = tool(cast(Any, SimpleNamespace(deps=deps)), *args)
-        assert result["hits"] == [{"chapter_id": "c1", "chapter_title": "", "paragraph_no": 2, "read_from": 1, "read_to": 2, "score": .9, "excerpt": "乙丙"}]
 
 
-def test_semantic_search_tool_returns_only_chapter_paragraph_hits_and_filters_chapters(monkeypatch: Any, tmp_path: Path) -> None:
-    package = str(tmp_path / "book")
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙\n命中正文"}, {"id": "c2", "text": "另一段"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
-    async def fake_semantic_search(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"available": True, "hits": [
-        _block_hit("c1", "命中正文", start=1, score=0.9),
-        {"kind": "concept", "id": "k1", "score": 0.8, "excerpt": "命中正文"},
-        {"kind": "planNode", "id": "n1", "score": 0.7, "excerpt": "计划"},
-        _block_hit("c2", "另一段", score=0.6),
-        ]}
-    monkeypatch.setattr(agent_module, "semantic_search", fake_semantic_search)
-    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中", ["c1"])
-    assert set(result["hits"][0]) == AI_SEMANTIC_HIT_KEYS
-    assert result["hits"] == [{"chapter_id": "c1", "chapter_title": "", "paragraph_no": 2, "read_from": 1, "read_to": 2, "score": 0.9, "excerpt": "命中正文"}]
 
 
 def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_appending(seeded: Path) -> None:
@@ -1997,6 +1896,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
 # ~~test_chapter_summary_generator_uses_current_round_model_and_title~~：现写摘要那一个（`_summary_generator`）第 1b 步拿掉了。
 
 
+
+
 def test_t7_r2_registers_merged_tools_and_removes_old_names() -> None:
     class Registry:
         def __init__(self) -> None:
@@ -2526,56 +2427,16 @@ def test_search_manuscript_keyword_truncation_reports_exact_remaining_count(tmp_
     )
 
 
-def test_search_manuscript_semantic_truncation_reports_exact_remaining_count(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    work = {
-        "chapters": [
-            {"id": f"c{index}", "title": f"第 {index + 1} 章", "text": f"命中{index}"}
-            for index in range(5)
-        ],
-    }
-    deps = agent_module.AgentDeps(
-        work=work, now_time_id=None, focus={}, package="unused",
-        thread_id="search-semantic-truncated", round_id="search-semantic-truncated",
-    )
-
-    async def fake_semantic_search(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        return {
-            "available": True,
-            "stale": False,
-            "truncated": False,
-            "hits": [_block_hit(f"c{index}", f"命中{index}", score=1 - index / 10) for index in range(5)],
-        }
-
-    monkeypatch.setattr(agent_module, "semantic_search", fake_semantic_search)
-    result = agent_module.search_manuscript_tool(
-        cast(Any, SimpleNamespace(deps=deps)), "命中", "semantic", None, 2,
-    )
-
-    assert len(result["hits"]) == 2
-    assert result["total"] == 5 and result["remaining"] == 3
-    assert result["truncated"] is True
-    assert result["truncation_note"] == (
-        "还有 3 条命中未返回；可提高 limit（当前为 2）或换关键词、缩小 chapter_ids 范围继续检索；"
-        "不能把当前结果当成全书完整命中。"
-    )
 
 
-def test_t7_search_manuscript_semantic_uses_semantic_route(monkeypatch, seeded: Path) -> None:
-    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-semantic", round_id="t7-semantic")
-    context = cast(Any, SimpleNamespace(deps=deps))
-    monkeypatch.setattr(agent_module, "_semantic_search_result", lambda *args, **kwargs: {"available": True, "stale": False, "hits": [{"id": "semantic-hit"}], "mode": "semantic"})
-    result = agent_module.search_manuscript_tool(context, "夜", "semantic", None, 8)
-    assert result["mode"] == "semantic"
-    assert result["hits"] == [{"id": "semantic-hit"}]
 
 
 def test_t7_search_manuscript_rejects_unknown_mode(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-mode", round_id="t7-r3-mode")
     result = agent_module.search_manuscript_tool(cast(Any, SimpleNamespace(deps=deps)), "夜", "bogus", None, 8)
     assert result["error"] == "invalid_target"
-    assert result["message"] == "搜索 mode 必须是 keyword 或 semantic"
+    # ~~「必须是 keyword 或 semantic」~~：第 2f 步删了按意思找，只剩 keyword。
+    assert result["message"].startswith("搜索 mode 只有 keyword（按字面找），可以不填；semantic 那一档已经删了")
 
 
 @pytest.mark.parametrize("function_name, arguments, message", [
@@ -2962,13 +2823,14 @@ def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
     assert "先调 offer_directions 给 2–3 个方向，不要直接写全文" in prompt
     assert "作者选定方向之后" in prompt and "这时才提进清单" in prompt
     assert "请求已经足够具体时不要给方向" in prompt
-    assert "search_manuscript" in prompt and "按关键词或意思找正文" in prompt
+    # ~~「按关键词或意思找正文」~~：第 2f 步删了按意思找（作者 10-26 定删掉嵌入模型）。
+    assert "search_manuscript" in prompt and "按关键词找正文" in prompt
     assert "read_card" in prompt and "按 id、时刻和 include 组合读取卡片" in prompt
     assert "此刻之后的出场会标 after_now，不许当成已经发生的事" in prompt
     assert "此刻之后不列出" not in prompt
     # ~~「同类场面当样子」~~：第 2e 步起按人物找对白、按关键词找场面（不靠嵌入），样子只是参照。
     assert "find_style_examples" in prompt and "找他以前怎么说话" in prompt and "同类场面" in prompt and "别照抄" in prompt
-    assert "search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过" in prompt
+    assert "按意思找" not in prompt and "semantic" not in prompt
     assert "不可用或索引过期时，照实说，改用 search_manuscript" not in prompt
     assert "先调 check_draft" not in prompt
     assert "有自检工具时先调" not in prompt
@@ -3716,40 +3578,8 @@ def test_collaboration_records_are_outside_work_database(tmp_path: Path) -> None
             "thread", "round", "context_snapshot", "tool_call",
         }
 
-# ~~连同 `find_style_examples`~~：第 2e 步起它不走语义索引（名字表 + 全文检索，`test_style_examples.py`），这里只剩 `search_manuscript` 的 semantic。
-@pytest.mark.parametrize("tool", ["semantic"])
-def test_stale_changed_paragraph_is_not_silently_dropped(monkeypatch: Any, tmp_path: Path, tool: str) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "新开头内容"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
-    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"available": True, "stale": True, "hits": [_block_hit("c1", "旧开头内容", score=.8)]}
-    monkeypatch.setattr(agent_module, "semantic_search", stale)
-    fn = _semantic_search_tool
-    result = fn(cast(Any, SimpleNamespace(deps=deps)), "内容")
-    assert result["mode"] == "stale" and result["hits"]
-    assert result["hits"][0]["position"] == "changed"
-    assert (result["hits"][0]["paragraph_no"], result["hits"][0]["read_from"], result["hits"][0]["read_to"]) == (None, None, None)
-    assert result["hits"][0]["excerpt"] == "旧开头内容"
 
-@pytest.mark.parametrize("tool", ["semantic"])
-def test_available_empty_semantic_index_is_not_unavailable(monkeypatch: Any, tmp_path: Path, tool: str) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
-    async def empty(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": False, "hits": []}
-    monkeypatch.setattr(agent_module, "semantic_search", empty)
-    fn = _semantic_search_tool
-    result = fn(cast(Any, SimpleNamespace(deps=deps)), "不存在")
-    assert result["mode"] == "semantic" and "不可用" not in result["reason"]
 
-def test_search_tools_request_headroom_before_filtering(monkeypatch: Any, tmp_path: Path) -> None:
-    calls: list[int] = []
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "正文"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
-    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        calls.append(int(args[2])); return {"available": True, "stale": False, "hits": [{"kind": "concept", "id": f"k{i}"} for i in range(3)] + [_block_hit("c1", "正文", score=.8)]}
-    monkeypatch.setattr(agent_module, "semantic_search", fake)
-    # ~~连同 `find_style_examples`~~：第 2e 步起它不走语义索引（名字表 + 全文检索，`test_style_examples.py`），这里只剩 `search_manuscript` 的 semantic。
-    for fn in (_semantic_search_tool,):
-        result = fn(cast(Any, SimpleNamespace(deps=deps)), "正文", limit=1)
-        assert result["hits"] and result["hits"][0]["chapter_id"] == "c1"
-    assert calls == [20]
 
 def test_writing_rule_proposal_rejects_blank_text(seeded: Path) -> None:
     before = list_items(seeded)
@@ -4111,59 +3941,12 @@ def test_read_writing_rules_tool_is_shared_across_threads(seeded: Path) -> None:
     assert [result['rules'][0]['text'] for result in results] == ['跨对话可见', '跨对话可见']
 
 
-def test_duplicate_paragraph_hits_use_index_and_survive_stale(monkeypatch: Any, tmp_path: Path) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "「是。」\n沈砚点头。\n「是。」"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
-    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"available": True, "stale": False, "hits": [_block_hit("c1", "「是。」", start=2)]}
-    monkeypatch.setattr(agent_module, "semantic_search", fake)
-    fresh = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
-    assert (fresh["hits"][0]["paragraph_no"], fresh["hits"][0]["read_from"], fresh["hits"][0]["read_to"]) == (3, 2, 3)
-    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"available": True, "stale": True, "hits": [_block_hit("c1", "「是。」", start=2)]}
-    monkeypatch.setattr(agent_module, "semantic_search", stale)
-    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
-    assert result["hits"][0]["paragraph_no"] == 3
-    assert result["hits"][0].get("position") != "changed"
 
 
-def test_filtered_hits_also_report_truncated(monkeypatch: Any, tmp_path: Path) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": [{"id": f"c{i}", "text": f"段落{i}"} for i in range(5)]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
-    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"available": True, "stale": False, "hits": [_block_hit(f"c{i}", f"段落{i}") for i in range(5)]}
-    monkeypatch.setattr(agent_module, "semantic_search", fake)
-    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "段落", limit=2)
-    assert len(result["hits"]) == 2 and result["truncated"] is True
 
 
-def test_semantic_core_request_uses_five_times_default_limit(monkeypatch: Any, tmp_path: Path) -> None:
-    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
-    seen: list[int] = []
-    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]: seen.append(args[2]); return {"available": True, "stale": False, "hits": []}
-    monkeypatch.setattr(agent_module, "semantic_search", fake)
-    _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
-    assert seen == [40]
 
 
-@pytest.mark.parametrize("tool", ["semantic"])
-def test_stale_block_that_moved_is_found_where_it_went(monkeypatch: Any, tmp_path: Path, tool: str) -> None:
-    """~~没有段号的命中拿 excerpt 去认，一模一样的两段都列出来~~（按空行切、一块一段那时候）：10-26 起索引给每一块存了段号区间。
-    索引过期、作者在前面插了一段，那一块整体往后挪了一段：照原文找回来，一模一样的有几处时挑离原来位置最近的那一处。"""
-    deps = agent_module.AgentDeps(
-        work={"chapters": [{"id": "c1", "text": "新插的一段\n「是。」\n沈砚点头。\n雨停了。\n「是。」\n沈砚点头。"}]},
-        now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r",
-    )
-    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        # 建索引那时这一章是「「是。」／沈砚点头。／雨停了。／「是。」／沈砚点头。」，这一块是后面那一对（区间 3..5）。
-        return {"available": True, "stale": True, "hits": [_block_hit("c1", "「是。」\n沈砚点头。", start=3)]}
-    monkeypatch.setattr(agent_module, "semantic_search", stale)
-    fn = _semantic_search_tool
-    result = fn(cast(Any, SimpleNamespace(deps=deps)), "是")
-    hit = result["hits"][0]
-    assert hit.get("position") != "changed"
-    # 现在 1..3 和 4..6 都是这两段：4..6 离原来的 3 近，是原来那一对往后挪了一段。
-    assert (hit["paragraph_no"], hit["read_from"], hit["read_to"]) == (5, 4, 6)
-    read = asyncio.run(agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1", paragraph_start=hit["read_from"], paragraph_end=hit["read_to"]))
-    assert "\n".join(read["paragraphs"]) == hit["excerpt"]
 
 
 def _chapter_structure_tool(ctx: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -4206,19 +3989,10 @@ def _search_text_tool(ctx: Any, keyword: str, chapter_ids: list[str] | None = No
     return agent_module.search_manuscript_tool(ctx, keyword, "keyword", chapter_ids, 8)
 
 
-def _semantic_search_tool(ctx: Any, query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
-    return agent_module.search_manuscript_tool(ctx, query, "semantic", chapter_ids, limit)
 
 
-def _block_hit(chapter_id: str, text: str, start: int = 0, score: float | None = .9) -> dict[str, Any]:
-    """`semantic_search(..., blocks=True)` 回的一条章正文命中，照真回包的形状：那一块原文 `text` 和它在 read_chapter 里的
-    段号区间（0 起左闭右开）。`test_semantic_search.py` 里有一条拿真索引核这几格。"""
-    return {"kind": "chapter", "id": chapter_id, "title": "", "path": "", "field": "text", "timePointId": None,
-            "score": score, "excerpt": text[:80] + ("…" if len(text) > 80 else ""), "text": text,
-            "paragraph_start": start, "paragraph_end": start + len(text.split("\n"))}
 
 
-AI_SEMANTIC_HIT_KEYS = {"chapter_id", "chapter_title", "paragraph_no", "read_from", "read_to", "score", "excerpt"}
 
 
 def _read_appearances_tool(ctx: Any, card_id_or_title: str, at: str | None = None) -> dict[str, Any]:

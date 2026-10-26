@@ -369,12 +369,10 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
         ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
         ("get", "/search"): ("SearchResults", {"query", "truncated", "hits"}),
-        ("get", "/search/semantic"): ("SemanticSearchResults", {"query", "available", "calibrated", "stale", "reason", "truncated", "hits"}),
+        # ~~`GET /search/semantic`、`POST /search/index/rebuild`、`GET /search/index`、`PUT /settings/embedding`~~：第 2f 步删了（作者 10-26 定删掉嵌入模型）。
         ("post", "/import/manuscript/preview"): ("TxtPreviewResponse", {"textHash", "volumes", "chapters", "rejected"}),
         ("post", "/import/manuscript"): ("TxtImportResponse", {"revision", "volumes", "chapters"}),
         ("post", "/import/manuscript/extract"): ("WordExtractResponse", {"text", "filename", "format"}),
-        ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "reused", "embedded", "model", "profileId", "indexedRevision"}),
-        ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "mismatchKind", "reason"}),
         # 后台整理器（作者 10-26，单子 order-be-step1a-organizer）：进度、只读翻看、暂停 / 继续 / 全部重建（后三条回的都是进度）。
         ("get", "/organizer/status"): ("OrganizerStatus", ORGANIZER_STATUS_KEYS),
         ("get", "/organizer/chapters"): ("OrganizerChapters", {"total", "first", "last", "chapters"}),
@@ -386,7 +384,7 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/organizer/names/{name_id}"): ("IndexedNameDetail", {
             "id", "canonical", "aliases", "kind", "cardId", "count", "chapterCount", "first", "last", "offset", "limit", "occurrences",
         }),
-        ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus",
+        ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "profileName", "modelName", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus",
                                                                # 索引模型（作者 10-26，单子 order-be-step1a-organizer）。
                                                                "organizerModel", "organizerReasoningEffort", "organizerModelStatus"}),
         ("get", "/settings/collaboration"): (
@@ -401,7 +399,6 @@ def test_write_responses_describe_contract_shapes(
         ("delete", "/settings/provider/profiles/{profile_id}"): ("ProfileDeletedResponse", {"saved"}),
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
-        ("put", "/settings/embedding"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/organizer"): ("SettingsSavedResponse", {"saved"}),
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),

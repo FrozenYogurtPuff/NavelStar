@@ -16,7 +16,8 @@ from backend.tests.test_propose_action_errors import LEGAL
 FOR_PROGRAMMERS = ("落库", "旧字段", "target", "兼容", "合同", "落表", "记录到本轮", "反查", "独立于", "story line", "chapter ID")
 
 OTHER_CHOICES: dict[tuple[str, str], set[str]] = {
-    ("search_manuscript", "mode"): {"keyword", "semantic"},
+    # ~~semantic~~：第 2f 步删了按意思找，mode 只剩 keyword（可以不填）。
+    ("search_manuscript", "mode"): {"keyword"},
     ("propose_outline", "scope"): {"chapter", "volume"},
 }
 INCLUDE = {"current", "versions", "appearances", "aliases_terms"}

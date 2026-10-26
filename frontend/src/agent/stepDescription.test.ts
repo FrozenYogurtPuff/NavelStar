@@ -325,7 +325,7 @@ describe("每一步的描述 · 读到了什么", () => {
 
 describe("过程描述 · 设计稿二 S1 六个新工具", () => {
   it("过程描述 · 六个新工具都写得出描述，没有一个落回原样 JSON", () => {
-    // semantic_search：backend/agent.py 的 semantic_search_tool 包装结果。
+    // semantic_search：backend/agent.py 的 semantic_search_tool 包装结果（~~按意思找~~ 第 2f 步删了那一档，这是删之前的老记录）。
     const semantic = { mode: "semantic", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "沈砚推门。" }], truncated: false };
     // read_appearances：backend/agent.py 的 read_appearances_tool 包装结果。
     const appearances = { found: true, title: "沈砚", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", excerpt: "沈砚推门。", first: true, latest: true }] };
@@ -364,9 +364,18 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
     expect(stepDescription("find_style_examples", missing)).toBe("「周无名」：名字表里没有它，正文里按字面也没找到");
   });
 
-  it("过程描述 · 按意思找 · 索引过期时第一行说清是旧结果", () => {
-    const result = json({ mode: "stale", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "旧结果。" }], truncated: false });
-    expect(stepDescription("search_manuscript", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧结果。");
+  /*
+    ~~按意思找~~那一档第 2f 步删了（作者 10-26），下面几条读的是删之前的老记录：那一行说明印后端当时写进记录的 `reason`（原话照
+    `git show 332c00f:backend/agent.py` 的 `_semantic_search_result`），这一侧不再自己写。
+  */
+  it("过程描述 · 老记录 · 索引过期时第一行是记录里那句为什么", () => {
+    const result = json({ mode: "stale", reason: "索引过期，以下结果来自旧索引；不许当成最近改动的完整结果", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "旧结果。" }], truncated: false });
+    expect(stepDescription("search_manuscript", result)).toBe("索引过期，以下结果来自旧索引；不许当成最近改动的完整结果\n第一章 入司：旧结果。");
+  });
+
+  it("过程描述 · 老记录 · 没写 reason 就不编那一行，只印命中", () => {
+    const result = json({ mode: "keyword_fallback", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "关键词命中。" }] });
+    expect(stepDescription("search_manuscript", result)).toBe("第一章 入司：关键词命中。");
   });
 
   it("过程描述 · 查出场 · 此刻之后的那几次标出来", () => {
@@ -398,24 +407,24 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
     expect(stepDescription("check_draft", json({ found: false, reason: "找不到章「c99」" }))).toBe("找不到章「c99」");
   });
 
-  it("过程描述 · 按意思找 · 命中行用章名，关键词降级和不可用各说清楚", () => {
-    const keyword = stepDescription("search_manuscript", json({ mode: "keyword_fallback", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "关键词命中。" }] }));
+  it("过程描述 · 老记录 · 命中行用章名，关键词降级和不可用各印记录里那句", () => {
+    const keyword = stepDescription("search_manuscript", json({ mode: "keyword_fallback", reason: "语义索引不可用，改用关键词搜索", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "关键词命中。" }] }));
     const unavailable = stepDescription("find_style_examples", json({ found: false, mode: "unavailable", hits: [], reason: "按意思搜索不可用" }));
-    expect(keyword).toBe("按意思找不可用，改用了关键词搜索\n第一章 入司：关键词命中。");
+    expect(keyword).toBe("语义索引不可用，改用关键词搜索\n第一章 入司：关键词命中。");
     expect(unavailable).toBe("按意思搜索不可用");
     expect(keyword).not.toContain("c1：");
   });
 
-  it("过程描述 · 按意思找 · 找不到时保留 reason", () => {
+  it("过程描述 · 老记录 · 找不到时保留 reason", () => {
     expect(stepDescription("search_manuscript", json({ mode: "semantic", hits: [], reason: "没有和这句话意思相近的内容" }))).toBe("没有和这句话意思相近的内容");
   });
 
-  it("过程描述 · 按意思找 · 旧索引里定不到段的那一条，行尾标「（这一段之后改过）」", () => {
+  it("过程描述 · 老记录 · 旧索引里定不到段的那一条，行尾标「（这一段之后改过）」", () => {
     const result = json({
       mode: "stale",
       hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "旧段落。", position: "changed" }],
     });
-    expect(stepDescription("search_manuscript", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧段落。（这一段之后改过）");
+    expect(stepDescription("search_manuscript", result)).toBe("第一章 入司：旧段落。（这一段之后改过）");
   });
 });
 

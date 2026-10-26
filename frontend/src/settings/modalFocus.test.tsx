@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
-import { indexStatus } from "./indexStatus.fixture";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { SettingsModal } from "./SettingsModal";
 import { focusables } from "./focusTrap";
@@ -31,8 +30,6 @@ const STORED = {
   ],
   model: "profile-1:gpt-4o-mini",
   modelStatus: { usable: true, reason: null },
-  embeddingModel: null,
-  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -64,14 +61,8 @@ function stubBackend(): void {
           headers: { "Content-Type": "application/json" },
         });
       }
-      // 「模型」那一类最下面那一段挂上去就读一次索引状态。
-      if (url.endsWith("/search/index")) {
-        return new Response(JSON.stringify(indexStatus()), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      // 再往下「索引层」那一节挂上去就读一次索引进度（之后每 5 秒一次，开着才问）。
+      // ~~「模型」那一类最下面那一段挂上去就读一次索引状态（`/search/index`）~~：向量检索那一节第 2f 步删了。
+      // 「索引层」那一节挂上去就读一次索引进度（之后每 5 秒一次，开着才问）。
       if (url.endsWith("/organizer/status")) {
         return new Response(JSON.stringify(organizerStatus()), {
           status: 200,

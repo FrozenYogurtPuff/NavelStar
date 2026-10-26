@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ProviderProtocol } from "../api/providerProtocol";
-import { indexStatus } from "./indexStatus.fixture";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 import { baseUrlPlaceholder, OTHER_PROVIDER_KEY_NOTE } from "./panel";
@@ -98,8 +97,6 @@ function backend({ profiles }: { profiles: Profile[] }) {
       ),
     model: null,
     modelStatus: { usable: false, reason: "这本书还没有选择模型" },
-    embeddingModel: null,
-    embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
     organizerModel: null,
     organizerReasoningEffort: null,
     organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -125,7 +122,6 @@ function backend({ profiles }: { profiles: Profile[] }) {
       if (method !== "GET") sent.push({ method, url, body });
 
       if (url.endsWith("/settings/model")) return json(200, view());
-      if (url.endsWith("/search/index")) return json(200, indexStatus());
       if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
 
       if (url.endsWith("/settings/provider") && method === "PUT") {

@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { indexStatus } from "../settings/indexStatus.fixture";
 import { organizerStatus } from "../settings/organizerStatus.fixture";
 import { enterLiveThread } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
@@ -86,8 +85,6 @@ function stubBook({ configured: initiallyConfigured = false }: { configured?: bo
         stored === null
           ? { usable: false, reason: "这本书还没有选择模型" }
           : { usable: true, reason: null },
-      embeddingModel: null,
-      embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
       organizerModel: null,
       organizerReasoningEffort: null,
       organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -124,7 +121,6 @@ function stubBook({ configured: initiallyConfigured = false }: { configured?: bo
         return json(200, { saved: true });
       }
       if (url.includes("/settings/model")) return json(200, modelSettings());
-      if (url.endsWith("/search/index")) return json(200, indexStatus());
       if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       // 目录：`/agent/threads` 后面**没有**那一道斜杠。这本书一条协作记录都没有。
       if (url.endsWith("/agent/threads")) return json(200, []);

@@ -16,8 +16,8 @@ import { expect, test } from "./fixtures";
  * 然后断言：每一个请求的主机都是这套世界自己的 vite 或 uvicorn 那两个端口之一。
  *
  * **下界**：一个请求都没记到的话，「没有外发」对空集合成立。所以先断言记到的请求里真有页面本身、
- * `/settings/model`、探模型那一次 `/agent/chat`、以及 `/search/index`——四样都是这一路上一定会发
- * 的，少一样就是记录器没接上，而不是「没有外发」。
+ * `/settings/model`、探模型那一次 `/agent/chat`、以及索引层那一节的 `/organizer/status`——四样都是这一路上一定会发
+ * 的，少一样就是记录器没接上，而不是「没有外发」。（~~`/search/index`~~：向量检索那一节第 2f 步删了，作者 10-26 定删掉嵌入模型。）
  *
  * `data:` / `blob:` 不是网络请求（内容就在地址里 / 就在这一页的内存里），不算外发，也不参与判定。
  */
@@ -50,14 +50,16 @@ test("没配模型的整机：从打开到稳定，页面发出去的每一个�
   // 那一格停用。没有这一句，下面问的就是一台配好了模型的机器。
   await expect(page.getByText("对话暂时停用")).toBeVisible();
 
-  // 打开设置框，翻到「模型」。那一类最下面向量检索那一句要等 `GET /search/index` 回来才有。
+  // 打开设置框，翻到「模型」。那一类最下面索引层那一行数要等 `GET /organizer/status` 回来才有（~~向量检索那一句等的是
+  // `GET /search/index`~~，那一节第 2f 步删了）。
   // 「模型」圈在左边「设置分类」那一栏里认：面板里另有一颗同名的按钮（拉模型列表那一颗），
   // 不圈的话认不准是哪一颗。
   await page.getByRole("button", { name: "作品菜单" }).click();
   await page.getByRole("button", { name: "项目设置" }).click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型" }).click();
-  await expect(settings.getByText("还没选嵌入模型，先在上面选一个。")).toBeVisible();
+  await expect(settings.locator("[data-organizer-counts]")).toBeVisible();
+  await expect(settings.getByText("嵌入模型")).toHaveCount(0);
   await settings.getByRole("button", { name: "关闭项目设置" }).click();
   await expect(settings).toBeHidden();
 
@@ -67,7 +69,7 @@ test("没配模型的整机：从打开到稳定，页面发出去的每一个�
 
   // —— 下界：记录器真的接上了。——
   expect(seen.some(({ kind }) => kind === "document")).toBe(true);
-  for (const path of ["/api/settings/model", "/api/agent/chat", "/api/search/index"]) {
+  for (const path of ["/api/settings/model", "/api/agent/chat", "/api/organizer/status"]) {
     expect(seen.map(({ url }) => new URL(url).pathname), `这一路上一定会发 ${path}`).toContain(path);
   }
 

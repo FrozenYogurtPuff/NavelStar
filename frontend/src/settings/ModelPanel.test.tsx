@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { indexStatus } from "./indexStatus.fixture";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 import { COMPOSING } from "../ime.testkit";
 import {
   KEY_CONFIGURED_PLACEHOLDER,
   KEY_EMPTY_PLACEHOLDER,
+  INDEX_LAYER_TITLE,
   OTHER_PROVIDER_KEY_NOTE,
   SAVED_NOTICE_MS,
 } from "./panel";
@@ -66,8 +66,6 @@ function stored(profile: Partial<typeof PROFILE> = {}) {
     })),
     model: `${one.id}:gpt-4o-mini`,
     modelStatus: { usable: true, reason: null },
-    embeddingModel: null,
-    embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
     organizerModel: null,
     organizerReasoningEffort: null,
     organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -95,8 +93,7 @@ function stubBackend(options: BackendOptions = {}): Call[] {
       if (url.endsWith("/settings/model")) {
         return (options.model ?? (() => json(200, STORED)))();
       }
-      // 面板最下面那一段挂上去就读一次索引状态。这个文件问的不是索引，给一份正常的。
-      if (url.endsWith("/search/index")) return json(200, indexStatus());
+      // 面板最下面那一段（索引层）挂上去就读一次索引进度。这个文件问的不是索引，给一份正常的。
       if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       throw new Error(`没有预料到的请求：${url}`);
     }),
@@ -522,15 +519,14 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
     }
     /*
       面板上一个 `<button>` 都不该多出来。这份清单里现在多了档案那一段的三颗——
-      新建、以及那一行上的改名和删除（这份读数里只有一档）——和最下面向量检索那一段
-      的一颗，再加索引层那一节的「翻看索引层」（10-26；这份读数里没指定索引模型，暂停 / 全部重建那两颗不出来）。**开关和单选钮不在这份清单里**：它们是 `checkbox` / `radio`，不是
+      新建、以及那一行上的改名和删除（这份读数里只有一档）——~~和最下面向量检索那一段的一颗（「更新索引」）~~（第 2f 步删了那一节），
+      再加索引层那一节的「翻看索引层」（10-26；这份读数里没指定索引模型，暂停 / 全部重建那两颗不出来）。**开关和单选钮不在这份清单里**：它们是 `checkbox` / `radio`，不是
       `button`，这一条不该管到它们。
 
-      先等那一颗到位再点清单：它的字随索引状态变（没建是「建立索引」，建过~~是
-      「重建索引」~~、和作品一致是「更新索引」——2026-09-12 起跟着状态走，见 `panel.ts` 的 `indexActionLabel`），而 `renderPanel` 只等到 Base URL 有值就返回，那时索引状态
-      多半还在路上。不等，这一条会按微任务的先后随机红。
+      先等最下面那一颗到位再点清单：`renderPanel` 只等到 Base URL 有值就返回，那时索引进度多半还在路上。不等，这一条会按微任务的先后随机红。
+      （~~等的是向量检索那一颗「更新索引」，它的字随索引状态变~~：那一节第 2f 步删了，改等索引层那一颗。）
     */
-    await screen.findByRole("button", { name: "更新索引" });
+    await screen.findByRole("button", { name: "翻看索引层" });
     /*
       2026-10-04 起多了「看 / 编辑」两种状态，清单按状态各点一遍：「看」多一颗「编辑档案」，
       「编辑」换成「取消」。**两边都不许多出别的**——翻出明文的开关在哪一种状态里冒出来都一样。
@@ -543,7 +539,6 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
       "获取模型列表",
       "+添加",
       "保存",
-      "更新索引",
       "翻看索引层",
     ]);
 
@@ -561,9 +556,27 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
       "+添加",
       "取消",
       "保存",
-      "更新索引",
       "翻看索引层",
     ]);
+  });
+});
+
+describe("第 2f 步：删掉嵌入模型之后「模型」这一页只剩两节", () => {
+  /*
+    作者 10-26 定删掉嵌入模型（单子 order-fe-step2f-remove-embeddings：「删完设置「模型」页只剩对话模型和索引层两节」）。服务商档案那一段
+    不算一节「模型」——它管的是从哪儿取模型，两节都从它那张表里选。
+  */
+  it("对话模型、索引层两节在；嵌入模型、向量检索、按意思找一个字都不在，也不问 /search/ 那几条", async () => {
+    const calls = stubBackend();
+    await renderPanel();
+    await screen.findByRole("button", { name: "翻看索引层" });
+
+    expect(screen.getByText("对话模型")).toBeInTheDocument();
+    expect(screen.getByText(INDEX_LAYER_TITLE)).toBeInTheDocument();
+    for (const gone of ["嵌入模型", "向量检索", "按意思", "建立索引", "更新索引", "重建索引"]) {
+      expect(document.body.textContent, gone).not.toContain(gone);
+    }
+    expect(calls.map((call) => call.url).filter((url) => url.includes("/search/"))).toEqual([]);
   });
 });
 

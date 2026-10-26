@@ -11,14 +11,12 @@ import {
 import { PROVIDER_PROTOCOLS, type ProviderProtocol } from "../api/providerProtocol";
 import { Glyph } from "../ui";
 import { imeComposing } from "../ime";
-import { EmbeddingSection } from "./EmbeddingSection";
 import { IndexSection } from "./IndexSection";
 import { ProtocolIcon } from "./ProtocolIcon";
 import {
   apiKeyForProvider,
   baseUrlPlaceholder,
   BLANK_PROFILE_NAME,
-  BOOK_BOUND_ON_HOME,
   CHAT_MODEL_PURPOSE,
   KEY_NOT_NEEDED,
   keyPlaceholder,
@@ -1056,35 +1054,14 @@ export function ModelPanel({
       )}
 
       {/*
-        向量检索那一段，摆在最下面。**不另起一类**（`SETTINGS_CATEGORIES` 一个字没动）：
-        它列的是和上面「启用哪些模型」同一张表，而作者多半要把嵌入指到另一档去——分成
-        两类之后这两个选择再也不同框，「它们不是一回事」这件事就没地方看得见了。
-
-        它自己订阅 `store.ts` 那一份，也自己读索引状态：这一段和上面那半屏之间**没有
-        共享状态**，上面那些草稿（还没保存的 Base URL、勾选）一个字都不该影响到它。
-      */}
-      {/*
-        作者 2026-09-12 对着主页那颗按钮：「这个不应该是项目设置，应该是通用的吧？」——从主页打开时只留跟书无关的
-        那几块（服务商档案、启用哪些模型、作品文件夹），这一节整个换成一句什么时候能设。census 过：设置框里跟书
-        绑定的**只有这一节**（嵌入模型的选择、那本书的索引）；「这本书用哪个模型 / 思考深度」不在设置框里，在
-        协作输入框底栏的 `AgentPicker`，主页上本来就没有。
-      */}
-      {/*
-        三样模型各管什么，摆在一处（单子 1c：「和对话模型、嵌入模型挨着，但三样要一眼分得清」，各一句话说清做什么、会花额度）。对话模型不在设置框里
-        选（协作框底栏的 `AgentPicker`），这里只说一句；嵌入模型那一句在「向量检索」里，索引模型那一句在「索引层」里。
+        ~~三样模型各管什么~~ 两样：对话模型（不在设置框里选，协作框底栏的 `AgentPicker`，这里只说一句）、索引层（下面那一节）。~~向量检索那一段（嵌入模型 +
+        那本书的向量索引，`EmbeddingSection`）、主页上换成的那一句（`BOOK_BOUND_ON_HOME`）~~：作者 10-26 定删掉嵌入模型（第 2f 步），删完这一页只剩对话模型
+        和索引层两节。
       */}
       <div className="border-t border-[#e1d8ce] pt-4">
         <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">对话模型</div>
         <p className="text-[12px] leading-5 text-[#a09585]">{CHAT_MODEL_PURPOSE}</p>
       </div>
-      {scope === "work" ? (
-        <EmbeddingSection />
-      ) : (
-        <div className="border-t border-[#e1d8ce] pt-4">
-          <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">向量检索</div>
-          <p className="text-[12px] leading-5 text-[#a09585]">{BOOK_BOUND_ON_HOME}</p>
-        </div>
-      )}
       {/*
         索引层（作者 10-26，单子 1c）：索引模型跟人走（全局设置），主页上也能选；进度和翻看跟书走，主页上只说一句什么时候能看（`IndexSection`）。
       */}

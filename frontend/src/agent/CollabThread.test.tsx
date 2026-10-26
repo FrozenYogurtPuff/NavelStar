@@ -6,7 +6,6 @@ import { RETRY_SAVE_ACTION } from "../packages/library";
 import { CollabThread, UNSAVED_BEFORE_ASK, type PendingAsk } from "./CollabThread";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
-import { indexStatus } from "../settings/indexStatus.fixture";
 import { organizerStatus } from "../settings/organizerStatus.fixture";
 
 const FOCUS: AgentFocus = { kind: "chapter", id: "c1" };
@@ -33,8 +32,6 @@ const MODEL_SETTINGS = {
   ],
   model: "profile-1:gpt-4o-mini",
   modelStatus: { usable: true, reason: null },
-  embeddingModel: null,
-  embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -220,10 +217,9 @@ function stubBackend(options: BackendOptions = {}): Call[] {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       calls.push({ url, init });
-      // 「去设置里配」会把整个「模型」面板挂起来，那一段最下面要读一次索引状态。
+      // 「去设置里配」会把整个「模型」面板挂起来，那一段最下面（索引层）要读一次索引进度。
       // **这一条要在 `/settings/` 前面**：不然它会被那一条顺手接走，答一份模型设置
-      // 回去——而屏幕上就会多出一句「读不到索引状态」。
-      if (url.endsWith("/search/index")) return json(200, indexStatus());
+      // 回去——而屏幕上就会多出一句读不到索引进度的报错。
       if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       if (url.includes("/settings/")) {
         return (options.settings ?? (() => json(200, MODEL_SETTINGS)))();

@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AgentPicker } from "./AgentPicker";
-import { indexStatus } from "./indexStatus.fixture";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
 
@@ -108,8 +107,6 @@ function statefulBackend(initial?: Partial<Stored>) {
     })),
     model: state.model,
     modelStatus: statusOf(state.model),
-    embeddingModel: null,
-    embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
     organizerModel: null,
     organizerReasoningEffort: null,
     organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -144,9 +141,8 @@ function statefulBackend(initial?: Partial<Stored>) {
       if (url.endsWith("/settings/provider/models")) {
         return json({ models: state.availableModels });
       }
-      // 面板最下面那一段挂上去就读一次索引状态。这个文件问的是「保存后重新读设置」，
+      // 面板最下面那一段（索引层）挂上去就读一次索引进度。这个文件问的是「保存后重新读设置」，
       // 索引这条路只要不挡道就行，给一份正常的。
-      if (url.endsWith("/search/index")) return json(indexStatus());
       if (url.endsWith("/organizer/status")) return json(organizerStatus());
       if (url.endsWith("/settings/provider") && method === "PUT") {
         // 写哪一档是必填的（`ProviderSettingsBody` 是 StrictRequest）。

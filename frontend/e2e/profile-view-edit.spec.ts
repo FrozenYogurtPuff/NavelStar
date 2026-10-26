@@ -95,7 +95,7 @@ test("服务商档案：新建落在编辑 → 存完回到看（锁着）→ �
 }) => {
   const provider = await startFakeProvider();
   try {
-    // 三张截图要把整块详情装下：设置框随视口高，默认 900 装不下列表 + 详情 + 向量检索。
+    // 三张截图要把整块详情装下：设置框随视口高，默认 900 装不下列表 + 详情 + 下面那几节（~~向量检索~~第 2f 步删了，现在是对话模型、索引层）。
     await page.setViewportSize({ width: 1440, height: 1300 });
     await page.goto("/");
     await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();

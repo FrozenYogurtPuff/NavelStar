@@ -14,14 +14,14 @@ import { useOptionalSession } from "../session";
 import { EffortSlider } from "./EffortSlider";
 import { IndexViewer, type BookChapter } from "./IndexViewer";
 import {
-  embeddingEndpoint,
   INDEX_BOOK_BOUND_ON_HOME,
   INDEX_EFFORT_UNSET,
   INDEX_LAYER_TITLE,
   INDEX_MODEL_NONE,
   INDEX_PURPOSE,
+  modelEndpoint,
   NO_INDEX_MODEL,
-  NO_MODELS_FOR_EMBEDDING,
+  NO_MODELS_TO_CHOOSE,
   ORGANIZER_POLL_MS,
   organizerActivityLine,
   organizerCountsLine,
@@ -34,14 +34,14 @@ import { reloadModelSettings, useModelSettings } from "./store";
 
 /**
  * 「模型」面板里「索引层」那一节（作者 10-26：「添加一个整理模型，在设置里需要指定。整理出来的内容用户能翻看，但是目前仅只读即可，也要显示进度」；
- * 改名「索引模型」「索引层」）。摆在「向量检索」下面：三样模型（对话 / 嵌入 / 索引）各一句话说清管什么（`panel.ts` 那三句）。
+ * 改名「索引模型」「索引层」）。摆在「对话模型」那一句下面（~~「向量检索」下面、三样模型~~：第 2f 步删了嵌入模型），各一句话说清管什么。
  *
  * 几件这一节必须一直成立的事：
  *
  * - **没指定索引模型就明说「还没指定索引模型，索引不会开始」**（`NO_INDEX_MODEL`）。下拉的缺省是「不指定」，不替作者预选，也不拿对话模型顶
  *   （后端同样不顶，be 1a 刀 K3）。
  * - **选模型照对话模型那一套**：列的是后端摊平的那张表（`models`），发出去的是限定名，屏幕上是「档案名 · 模型名」；落库的那个不在表里也照实
- *   列出来、标签用后端那一句（同 `AgentPicker` / `EmbeddingSection`）。思考深度用同一颗滑动条（`EffortSlider`），多一档「不指定」（`INDEX_EFFORT_UNSET`）。
+ *   列出来、标签用后端那一句（同 `AgentPicker`；~~`EmbeddingSection`~~ 第 2f 步删了）。思考深度用同一颗滑动条（`EffortSlider`），多一档「不指定」（`INDEX_EFFORT_UNSET`）。
  * - **进度那几个数照回包画**：「已索引 N / M 章」是后端那一句（`progress`），过期 / 待索引 / 失败的章数、正在索引第几章、待索引的字数、最近一次
  *   错误都是后端的数，这一侧不从章列表里再数一遍。
  * - **进度会动**：挂着的时候每 `ORGANIZER_POLL_MS` 问一次；关了设置、换到别的分类，这一节卸掉，定时器跟着收，**一次都不再问**。
@@ -58,7 +58,7 @@ type Action = "pause" | "resume" | "rebuild";
 
 const ACTION_LABELS: Record<Action, string> = { pause: "暂停索引", resume: "继续索引", rebuild: "全部重建" };
 
-/** 那三颗按钮的一次。失败那句留着（同 `EmbeddingSection`：一句会自己消失的报错，作者回头看到的是一块空白）。 */
+/** 那三颗按钮的一次。失败那句留着（~~同 `EmbeddingSection`~~，那一节第 2f 步删了：一句会自己消失的报错，作者回头看到的是一块空白）。 */
 type Acting = { state: "idle" } | { state: "busy"; action: Action } | { state: "failed"; action: Action; detail: string };
 
 /** 换索引模型 / 思考深度那一下。 */
@@ -77,7 +77,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
   const load = snapshot.state === "ready" ? snapshot.settings : null;
 
   /*
-    作者刚选下去、后端还没确认的那一个，同 `EmbeddingSection` 的 `pending`：只活在这里，不写回共用的那一份；读到一份新的就作废。
+    作者刚选下去、后端还没确认的那一个，同 `AgentPicker` 的 `pending`（~~`EmbeddingSection` 那一份~~ 第 2f 步删了）：只活在这里，不写回共用的那一份；读到一份新的就作废。
   */
   const [pending, setPending] = useState<Choice | null>(null);
   useEffect(() => {
@@ -178,7 +178,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
   const effort = pending === null ? effortOf(load?.organizerReasoningEffort ?? null) : pending.reasoningEffort;
   const orphan = load !== null && model !== null && !load.models.some((one) => one.qualified === model) ? model : null;
   const orphanLabel = load?.organizerModelStatus.reason ?? orphan;
-  const endpoint = embeddingEndpoint(model, load?.models ?? [], load?.profiles ?? []);
+  const endpoint = modelEndpoint(model, load?.models ?? [], load?.profiles ?? []);
   /*
     「还没指定」/「用不了」那一句看的是**后端确认过的**那一个（`load`），不是下拉里刚点下去、还没落库的那个。设置还没读到时不说：没读到不等于没指定。
   */
@@ -213,7 +213,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
 
       {load !== null &&
         (load.models.length === 0 ? (
-          <p className="text-[13px] leading-5 text-[#a1968b]">{NO_MODELS_FOR_EMBEDDING}</p>
+          <p className="text-[13px] leading-5 text-[#a1968b]">{NO_MODELS_TO_CHOOSE}</p>
         ) : (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -228,7 +228,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
                 >
                   <option value="">{INDEX_MODEL_NONE}</option>
                   {load.models.map((one) => (
-                    // 同对话、嵌入那两个下拉：`value` 是限定名，屏幕上是后端分好的两个字段，这一侧不切那个字符串。
+                    // 同对话那个下拉（~~和嵌入那个~~，第 2f 步删了）：`value` 是限定名，屏幕上是后端分好的两个字段，这一侧不切那个字符串。
                     <option key={one.qualified} value={one.qualified}>
                       {one.providerName} · {one.model}
                     </option>

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import type { Work } from "../types";
-import { indexStatus } from "./indexStatus.fixture";
 import { organizerStatus } from "./organizerStatus.fixture";
 import {
   RULES_ADD_LABEL,
@@ -37,8 +36,6 @@ const MODEL_SETTINGS = {
   models: [],
   model: null,
   modelStatus: { usable: true, reason: null },
-  embeddingModel: null,
-  embeddingModelStatus: { usable: false, reason: null },
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
@@ -53,7 +50,6 @@ function stubSettings() {
     vi.fn(async (input: unknown) => {
       const url = String(input);
       if (url.endsWith("/settings/model")) return json(200, MODEL_SETTINGS);
-      if (url.endsWith("/search/index")) return json(200, indexStatus());
       if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       return json(200, {});
     }),

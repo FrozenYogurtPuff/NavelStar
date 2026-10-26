@@ -1,4 +1,4 @@
-"""AI 关键词搜索用的全文索引：`<书>/derived/fulltext.sqlite3`（单子 order-fe-step2c-fulltext；作者 10-26 定 0–3 都做、删掉嵌入模型）。
+"""AI 关键词搜索用的全文索引：`<书>/derived/fulltext.sqlite3`（单子 order-fe-step2c-fulltext；作者 10-26 定 0–3 都做、删掉语义索引）。
 
 一段一行，段就是 `read_chapter` 的段（`agent_tools._addressable_paragraphs`：一个换行一段，空行不算一段），段号 1 起。表是 SQLite 自带的 FTS5，
 分词用 trigram（`case_sensitive 1`：和原来的逐段子串一样分大小写）：三个字以上的词能当短语 MATCH、按 bm25 排相关度；不到三个字的词 MATCH

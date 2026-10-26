@@ -218,8 +218,6 @@ from .response_models import (
     GlobalLockState,
     IndexedNameDetail,
     IndexedNameList,
-    IndexRebuildResponse,
-    IndexStatus,
     LockToggleResponse,
     ModelSettingsResponse,
     NoteFolderDeletionResponse,
@@ -237,7 +235,6 @@ from .response_models import (
     RestoreStructureResponse,
     RevisionResponse,
     SearchResults,
-    SemanticSearchResults,
     SettingsSavedResponse,
     SkillDetailResponse,
     SkillListResponse,
@@ -570,10 +567,6 @@ class AgentSettingsBody(StrictRequest):
     # 五档（`settings.REASONING_EFFORTS`，合同 contracts/model-settings.json）。~~`"none"`~~ 不再收：界面上没有这一档了，存着
     # 的旧 `"none"` 读的时候当 `low`（`settings.effective_reasoning_effort`）。`null` 照旧收（读的时候当 `medium`）。
     reasoningEffort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
-
-
-class EmbeddingSettingsBody(StrictRequest):
-    model: str | None = None
 
 
 class OrganizerSettingsBody(StrictRequest):
@@ -1471,10 +1464,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     ) -> dict[str, Any]:
         return search_work(load_work(selected_package(package)), q, limit)
 
-    @app.get("/search/semantic", response_model=None, responses={200: {"model": SemanticSearchResults}})
-    async def search_semantic(q: str = "", limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULTS)] = DEFAULT_SEARCH_LIMIT, package: str | None = None) -> dict[str, Any]:
-        from .semantic_search import semantic_search
-        return await semantic_search(str(selected_package(package)), q, limit)
+    # ~~`GET /search/semantic`（按意思找）~~：作者 10-26 定删掉嵌入模型（第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md` 第八节）。
 
     @app.get("/export/manuscript", response_model=None)
     def export_current_manuscript(package: str | None = None) -> Response:
@@ -1807,10 +1797,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             body.profileName,
         )
 
-    @app.put("/settings/embedding", response_model=None, responses={200: {"model": SettingsSavedResponse}})
-    def put_embedding_settings(body: EmbeddingSettingsBody, package: str | None = None) -> dict[str, Any]:
-        from .settings import write_embedding
-        return write_embedding(str(selected_package(package)), body.model)
+    # ~~`PUT /settings/embedding`（这本书用哪个嵌入模型）~~：第 2f 步删了。老书 `settings.json` 里的 `embedding` 那一格不读、不删，照常打开。
 
     @app.put("/settings/organizer", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_organizer_settings(body: OrganizerSettingsBody) -> dict[str, Any]:
@@ -1851,21 +1838,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         except SkillNotFound as exc:
             raise HTTPException(status_code=404, detail="没有这个技能") from exc
 
-    @app.post("/search/index/rebuild", response_model=None, responses={200: {"model": IndexRebuildResponse}})
-    async def rebuild_search_index(package: str | None = None) -> dict[str, Any]:
-        from .vector_index import rebuild_index
-        try:
-            return await rebuild_index(str(selected_package(package)))
-        except Exception as exc:  # provider errors must retain their source text
-            from .vector_index import EmbeddingNotConfiguredError
-            if isinstance(exc, EmbeddingNotConfiguredError):
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    @app.get("/search/index", response_model=None, responses={200: {"model": IndexStatus}})
-    def get_search_index_status(package: str | None = None) -> dict[str, Any]:
-        from .vector_index import index_status
-        return index_status(str(selected_package(package)))
+    # ~~`POST /search/index/rebuild`、`GET /search/index`（语义索引的重建和状态）~~：第 2f 步删了，`vector_index.py` 整个删了。老书 `derived/` 里的
+    # `index.sqlite3` 留着不碍事：没有谁再读它，也不删它（还原历史清 `derived/` 时照旧清掉，同别的派生物）。
 
     # 后台整理器（作者 10-26，`organizer.py`）：进度、只读翻看、暂停 / 继续 / 全部重建。只读写 `derived/organizer.sqlite3`，不碰书，
     # 所以锁定、只读锁定都不挡它，也不打「当天第一次改动前」的存档点（`history_write_guard`）。

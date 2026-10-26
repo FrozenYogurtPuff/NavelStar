@@ -124,10 +124,7 @@ export type ModelSettings = {
   model: string | null;
   /** 这本书选的那个模型现在能不能用，以及为什么不能。 */
   modelStatus: ModelStatus;
-  /** 这本书用哪个模型做嵌入，**限定名**；跟包走（`PUT /settings/embedding?package=`）。 */
-  embeddingModel: string | null;
-  /** 嵌入模型那一边的同一件事。 */
-  embeddingModelStatus: ModelStatus;
+  // ~~`embeddingModel` / `embeddingModelStatus`（这本书用哪个嵌入模型、能不能用）~~：作者 10-26 定删掉嵌入模型（第 2f 步），后端不回了。
   /** 这本书的 effort；跟书走。落库的可能是界面不出的档位，见 `effortChoice()`。 */
   reasoningEffort: string | null;
   /**
@@ -391,15 +388,12 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
   const held = record(payload);
   if (held === null) return null;
   if (!isNullableString(held.model)) return null;
-  if (!isNullableString(held.embeddingModel)) return null;
   if (!isNullableString(held.reasoningEffort)) return null;
   if (!isNullableString(held.configPath)) return null;
   const models = parseModels(held.models);
   if (models === null) return null;
   const modelStatus = parseStatus(held.modelStatus);
   if (modelStatus === null) return null;
-  const embeddingModelStatus = parseStatus(held.embeddingModelStatus);
-  if (embeddingModelStatus === null) return null;
   /*
     索引模型那三格（be 1a 加的）：**键必须在**，`null` 照常收。不像 `model` / `configPath` 那样放过缺席——前后端一起出包，不会有不回这三格的
     后端；缺了猜成 `null`，屏幕上就是一句「还没指定索引模型，索引不会开始」，作者会去重选一个，而他磁盘上那一个一直都在。
@@ -414,8 +408,6 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
     models,
     model: nullable(held.model),
     modelStatus,
-    embeddingModel: nullable(held.embeddingModel),
-    embeddingModelStatus,
     reasoningEffort: nullable(held.reasoningEffort),
     organizerModel: nullable(held.organizerModel),
     organizerReasoningEffort: nullable(held.organizerReasoningEffort),
@@ -567,27 +559,7 @@ export async function saveAgent(body: {
   return saved(await request("/settings/agent", "PUT", body));
 }
 
-/**
- * 这本书用哪个模型做嵌入。**限定名，跟 `saveAgent` 的 `model` 同一种字符串。**
- *
- * 和对话模型是**两条独立的路**，这一点是这本书的作者亲自撞出来的：他的对话在
- * DeepSeek，而 DeepSeek 那把 key 打 `/v1/embeddings` 实测 404——嵌入只能落在本机
- * ollama 那一档。两件事共用一个选择就是让他二选一，而两个他都要。
- *
- * `?package=` **不传**，和 `/settings/model` 同一条规矩。**那条规矩的理由换过一
- * 次**：从前写的是「后端有默认选中的包」，而包身份现在是由一条专门的切包请求
- * （`POST /packages/select`）换的。结论没被推翻，反倒更硬——多传一个参数就是多一处
- * 能和它分家的地方，而那个「它」现在会动。另一头由代次兜着（`client.ts` 的
- * `PACKAGE_GENERATION_HEADER`）：`/settings/*` **不豁免**代次守卫，别的地方切过包
- * 之后，这条 PUT 会被 409 拦掉而不是落到新那一部上。
- *
- * 请求体只有 `model` 一个键（`EmbeddingSettingsBody`），`null` 是「不用嵌入」，
- * 后端会把它写成空——**不是「别动磁盘上那一份」**。这条路上没有 key，也就没有
- * `apiKey: null` 那种「保持原样」的语义，别照着 `saveProvider` 长回来一份。
- */
-export async function saveEmbeddingModel(model: string | null): Promise<SettingsSave> {
-  return saved(await request("/settings/embedding", "PUT", { model }));
-}
+// ~~`saveEmbeddingModel`（`PUT /settings/embedding`，这本书用哪个嵌入模型）~~：第 2f 步删了（作者 10-26 定删掉嵌入模型）。
 
 /**
  * 索引模型（`PUT /settings/organizer`，be 1a）。**限定名**，同 `saveAgent` 的 `model`；`null` = 不指定：后端把整格拿掉，索引停下（思考深度跟着没了）。

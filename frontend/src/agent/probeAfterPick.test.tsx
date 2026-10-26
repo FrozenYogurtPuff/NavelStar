@@ -58,8 +58,6 @@ function twoProfiles(options: { failAgentWrite?: boolean } = {}) {
         : usable(state.model)
           ? { usable: true, reason: null }
           : { usable: false, reason: OFF_REASON },
-    embeddingModel: null,
-    embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
     organizerModel: null,
     organizerReasoningEffort: null,
     organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
