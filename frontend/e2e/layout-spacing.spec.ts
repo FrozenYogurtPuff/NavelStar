@@ -536,8 +536,22 @@ test("字数那一格：选中不让位，hover 才让位", async ({ page }) => 
       };
     }, index);
 
+  /**
+   * 等章那几行上的过渡都走完再读（〇丙，CONTROL 10-26：be 2b-3 的门槛红在「选中之后」那一句，读到 0.999655）。字数那一格和 ↗ 都带 `transition`：
+   * 点那一行时鼠标先指到它上面（字数开始淡出、↗ 开始淡入），挪开以后两样往回走，`getComputedStyle` 紧接着读到的是回到一半的值。机器一忙，点下去之前
+   * 那一下悬停就长，往回走的那一截也长——拉长法（悬停多停 1 秒、过渡拉到 2 秒）照原来那样读，5 次红 5 次（字数读到 0.18–0.20）。
+   * 只看章那几行（`getAnimations({ subtree: true })`）：页面别处有没走完的动画不碍这里。
+   */
+  const settled = () =>
+    page.waitForFunction(() =>
+      [...document.querySelectorAll("[data-chapter-block]")].every((row) =>
+        row.getAnimations({ subtree: true }).every((one) => one.playState !== "running"),
+      ),
+    );
+
   // 把鼠标挪到谁都碰不到的地方，好让「未 hover」是真的未 hover。
   await page.mouse.move(1400, 850);
+  await settled();
 
   // 一、未选中、未 hover → 有字数。
   const rows = await page.evaluate(() => document.querySelectorAll("[data-chapter-block]").length);
@@ -564,6 +578,8 @@ test("字数那一格：选中不让位，hover 才让位", async ({ page }) => 
   const line = chapterRows.nth(plainIndex).locator("button").first();
   await line.click();
   await page.mouse.move(1400, 850);
+  // ~~挪开就读~~：点的时候指过它，字数、↗ 都在往回走，等走完（见 `settled`）。
+  await settled();
   const selected = await cell(plainIndex);
   expect(selected, "选中之后那一行没有字数那一格了").not.toBeNull();
   expect(selected!.selected).toBe(true);
@@ -580,6 +596,8 @@ test("字数那一格：选中不让位，hover 才让位", async ({ page }) => 
   await expect
     .poll(async () => (await cell(plainIndex))?.count, { timeout: 5_000 })
     .toBe(0);
+  // ↗ 的淡入和字数的淡出是两个过渡，字数到 0 了 ↗ 不一定到 1：一起等走完。
+  await settled();
   const hovered = await cell(plainIndex);
   expect(hovered!.count).toBe(0);
   expect(hovered!.jump).toBe(1);
