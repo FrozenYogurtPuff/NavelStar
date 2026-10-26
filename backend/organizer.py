@@ -114,6 +114,30 @@ ERROR_SENTENCES: dict[str, str] = {
     MODEL_UNUSABLE: "索引模型所在的档案没填地址。",
     UNKNOWN: "索引这一章时出错了。",
 }
+# 账那一路（进度里账那一格的 `lastError.message`）、地图那一路（`GET /organizer/map` 每段 `error.message`）各一张，键同上，说的是屏幕上的
+# 「记账」「做地图」（第 2b-3 步：借章索引那一份的话，「认不出的错」就成了「索引这一章时出错了」）。
+LEDGER_ERROR_SENTENCES: dict[str, str] = {
+    EMPTY_REPLY: "记账时索引模型没有交回内容。",
+    CONTEXT_TOO_LONG: "记这一章的账时，交给索引模型的超过了它能接受的长度，换一个长上下文的索引模型。",
+    PROVIDER_AUTH: "服务商拒绝了记账的请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。",
+    PROVIDER_NOT_FOUND: "记账时服务商找不到这个索引模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼索引模型。",
+    PROVIDER_RATE_LIMIT: "记账的请求太频繁或额度用完了，过一会儿自动再试。",
+    PROVIDER_UNAVAILABLE: "记账时服务商那边出错或超时了，过一会儿自动再试。",
+    BAD_OUTPUT: "记账时索引模型交回的格式不对。",
+    MODEL_UNUSABLE: "索引模型所在的档案没填地址，记不了账。",
+    UNKNOWN: "记这一章的账时出错了。",
+}
+MAP_ERROR_SENTENCES: dict[str, str] = {
+    EMPTY_REPLY: "做地图时索引模型没有交回内容。",
+    CONTEXT_TOO_LONG: "做这一段地图时，交给索引模型的超过了它能接受的长度，换一个长上下文的索引模型。",
+    PROVIDER_AUTH: "服务商拒绝了做地图的请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。",
+    PROVIDER_NOT_FOUND: "做地图时服务商找不到这个索引模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼索引模型。",
+    PROVIDER_RATE_LIMIT: "做地图的请求太频繁或额度用完了，过一会儿自动再试。",
+    PROVIDER_UNAVAILABLE: "做地图时服务商那边出错或超时了，过一会儿自动再试。",
+    BAD_OUTPUT: "做地图时索引模型交回的格式不对。",
+    MODEL_UNUSABLE: "索引模型所在的档案没填地址，做不了地图。",
+    UNKNOWN: "做这一段地图时出错了。",
+}
 # 换哪一章都一样的错：当场停下，不再一章一章地试。
 HALTING = frozenset({PROVIDER_AUTH, PROVIDER_NOT_FOUND, MODEL_UNUSABLE})
 RESUME_HINT = "改了索引模型的设置或者点「继续」，再接着来。"
@@ -764,6 +788,14 @@ def error_sentence(code: str) -> str:
     return ERROR_SENTENCES.get(code, ERROR_SENTENCES[UNKNOWN])
 
 
+def ledger_error_sentence(code: str) -> str:
+    return LEDGER_ERROR_SENTENCES.get(code, LEDGER_ERROR_SENTENCES[UNKNOWN])
+
+
+def map_error_sentence(code: str) -> str:
+    return MAP_ERROR_SENTENCES.get(code, MAP_ERROR_SENTENCES[UNKNOWN])
+
+
 def organizer_status(package: str | Path, worker: Organizer | None) -> dict[str, Any]:
     """`GET /organizer/status`：有没有指定索引模型、暂停没有、各种状态的章数、正在整理哪一章、待整理的字数、最近一次错误。"""
     try:
@@ -888,7 +920,7 @@ def rebuild(package: str | Path) -> None:
 
 __all__ = [
     "CHAPTER_PAGE_LIMIT", "ChapterDigestOutput", "ChapterText", "Organizer", "OrganizerSupervisor", "chapter_prompt",
-    "chapter_text", "clean", "error_code", "error_sentence", "instructions", "organizer_chapters", "organizer_map", "organizer_status",
-    "organizer_threads", "pause",
+    "chapter_text", "clean", "error_code", "error_sentence", "instructions", "ledger_error_sentence", "map_error_sentence", "organizer_chapters",
+    "organizer_map", "organizer_status", "organizer_threads", "pause",
     "read_book", "rebuild", "resume", "state_of", "text_hash",
 ]

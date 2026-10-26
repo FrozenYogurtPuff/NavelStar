@@ -410,7 +410,8 @@ def test_a_reworded_thread_keeps_its_id_when_the_model_says_same_as(tmp_path: Pa
     for chapter_id in ids:
         _index(package, chapter_id)
     _index(package, "c10", opened=[("沈砚没拆的那封信是谁写的", 2)])
-    _index(package, "c20", resolved=[("沈砚没拆的那封信是谁写的", 3)])
+    # 第 20 章回收它，自己也埋一件（候选一变就得问模型，调用数看得出来）。
+    _index(package, "c20", resolved=[("沈砚没拆的那封信是谁写的", 3)], opened=[("火班里有人通风报信", 1)])
     clock = _Clock()
     worker = Organizer(package, clock=clock)
     _drain(worker, clock)
@@ -427,13 +428,13 @@ def test_a_reworded_thread_keeps_its_id_when_the_model_says_same_as(tmp_path: Pa
     model.schemas.clear()
     _drain(worker, clock)
     assert model.chapters() == [10]
+    assert _threads(package, recent=10) == before
+    assert _threads(package, 10)["open"][0]["text"] == "沈砚没拆的那封信是谁写的"
     (asked,) = model.ledger_prompts
     assert f"{_PREVIOUS_HEAD}" in asked and "- [t1] 沈砚没拆的那封信是谁写的（第 2 段）" in asked
     # same_as 的枚举加上原来那几件；回收的枚举只有候选（这一章前面没有开着的，没有候选，也就没有枚举）。
     schema = json.dumps(model.schemas[-1], ensure_ascii=False)
     assert '"enum": ["", "t1"]' in schema and '"enum": ["t1"]' not in schema
-    assert _threads(package, recent=10) == before
-    assert _threads(package, 10)["open"][0]["text"] == "沈砚没拆的那封信是谁写的"
 
 
 def test_an_unrelated_thread_in_the_same_paragraph_is_new_and_the_old_one_is_gone(tmp_path: Path, model: _Index) -> None:
@@ -600,13 +601,46 @@ def test_ledger_failures_back_off_stop_after_three_and_go_on_when_that_index_cha
     status = TestClient(create_app(package)).get("/organizer/status").json()["threads"]
     assert status["stoppedAt"]["reason"] == "failed" and status["lastError"]["code"] == "provider_unavailable"
     assert status["lastError"]["attempts"] == organizer.MAX_ATTEMPTS
-    # 给界面摆的那一句人话，同章索引那一格（第 2b-2 步）。
-    assert status["lastError"]["message"] == organizer.error_sentence("provider_unavailable") != ""
+    # 给界面摆的那一句人话，格名同章索引那一格（第 2b-2 步），句子是账自己的（第 2b-3 步）。
+    assert status["lastError"]["message"] == organizer.ledger_error_sentence("provider_unavailable")
+    assert "记账" in status["lastError"]["message"]
     # 那一章的索引变了：接着来，成了就把错清掉。
     _index(package, "c1", opened=[("那封信是谁写的，改过", 2)])
     _drain(worker, clock, wait=organizer.BACKOFF_MAX_SECONDS + 1)
     status = TestClient(create_app(package)).get("/organizer/status").json()["threads"]
     assert status["progress"] == "账记到第 2 章" and status["lastError"] is None
+
+
+def test_ledger_and_map_errors_speak_of_recording_and_the_map(tmp_path: Path, model: _Index) -> None:
+    """账、地图出错各用自己的一句（第 2b-3 步）：说「记账」「做地图」，不借章索引那一份（那一份的「认不出的错」是「索引这一章时出错了」）。"""
+    for table, word in ((organizer.LEDGER_ERROR_SENTENCES, "账"), (organizer.MAP_ERROR_SENTENCES, "地图")):
+        assert set(table) == set(organizer.ERROR_SENTENCES)
+        for code, sentence in table.items():
+            assert word in sentence and "索引这一章" not in sentence and sentence != organizer.ERROR_SENTENCES[code]
+    # 真走一遍地图那一路：段摘要连错三次（不再试它），认不出的错。
+    _settings()
+    package = _book(tmp_path, ["c1"])
+    _index(package, "c1", opened=[("那封信是谁写的", 2)])
+    model.errors.extend([RuntimeError("段摘要那边炸了")] * organizer.MAX_ATTEMPTS)
+    clock = _Clock()
+    _drain(Organizer(package, clock=clock), clock, wait=organizer.BACKOFF_MAX_SECONDS + 1)
+    (segment,) = TestClient(create_app(package)).get("/organizer/map").json()["segments"]
+    assert segment["error"]["code"] == "unknown" and segment["error"]["attempts"] == organizer.MAX_ATTEMPTS
+    assert segment["error"]["message"] == organizer.MAP_ERROR_SENTENCES["unknown"]
+
+
+def test_the_ledger_cell_says_recording_failed_not_indexing(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    package = _book(tmp_path, ["c1"])
+    _index(package, "c1", opened=[("那封信是谁写的", 2)])
+    model.errors.extend([None, RuntimeError("记账那边炸了")])  # 段摘要成了，记账那一次认不出的错
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    assert _step(worker) and _step(worker)
+    status = TestClient(create_app(package)).get("/organizer/status").json()["threads"]
+    assert status["lastError"]["code"] == "unknown"
+    assert status["lastError"]["message"] == organizer.LEDGER_ERROR_SENTENCES["unknown"]
+    assert "索引这一章" not in status["lastError"]["message"]
 
 
 def test_a_rejected_key_while_recording_stops_everything(tmp_path: Path, model: _Index) -> None:

@@ -470,14 +470,14 @@ def _api_chapter(link: Link | None) -> dict[str, Any] | None:
 
 def status_block(ledger: LedgerState) -> dict[str, Any]:
     """`/organizer/status` 的 `threads` 那一格：账记到第几章、停在哪一章和为什么、开着 / 回收了几件、上一回记账出的错（成了一次就清掉；
-    `message` 是给界面摆的那一句人话，同章索引那一格的 `lastError`）。"""
-    from .organizer import error_sentence
+    `message` 是给界面摆的那一句人话，格名同章索引那一格的 `lastError`，句子是账自己的 `organizer.LEDGER_ERROR_SENTENCES`）。"""
+    from .organizer import ledger_error_sentence
 
     stopped = ledger.stopped_at
     failure = ledger.failure
     last_error = None
     if failure.key is not None and failure.code:
-        last_error = {"code": failure.code, "message": error_sentence(failure.code), "detail": failure.detail or "", "at": failure.at,
+        last_error = {"code": failure.code, "message": ledger_error_sentence(failure.code), "detail": failure.detail or "", "at": failure.at,
                       "attempts": failure.attempts}
     return {
         "through": _api_chapter(ledger.through),

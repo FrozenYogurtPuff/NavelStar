@@ -231,12 +231,15 @@ def tool_view(made: dict[str, Any]) -> dict[str, Any]:
 
 
 def api_view(made: dict[str, Any], rows: Mapping[str, SegmentRow]) -> dict[str, Any]:
-    """`GET /organizer/map`。"""
+    """`GET /organizer/map`。每段出错那一格的 `message` 是给界面摆的那一句人话（地图自己的 `organizer.MAP_ERROR_SENTENCES`，第 2b-3 步）。"""
+    from .organizer import map_error_sentence
+
     def error(segment: Segment) -> dict[str, Any] | None:
         row = rows.get(segment.id)
         if row is None or row.error is None:
             return None
-        return {"code": row.error, "detail": row.error_detail or "", "at": row.error_at, "attempts": row.attempts}
+        return {"code": row.error, "message": map_error_sentence(row.error), "detail": row.error_detail or "", "at": row.error_at,
+                "attempts": row.attempts}
 
     return {
         "segments": [
