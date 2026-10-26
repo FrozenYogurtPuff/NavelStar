@@ -65,6 +65,7 @@ type HandoffFixture = {
   handoff: typeof SHEET;
   proposalItemId: string | null;
   lastError: { message: string } | null;
+  approvedBy: "author" | "continuous" | "auto" | null;
 };
 
 const HANDOFF: HandoffFixture = {
@@ -77,6 +78,7 @@ const HANDOFF: HandoffFixture = {
   handoff: SHEET,
   proposalItemId: null,
   lastError: null,
+  approvedBy: null,
 };
 
 /** 一轮：AI 写了一张交接单（`draft_handoff` 的回包 `{handoff_id, version, status, message}`），说一句话。 */
@@ -224,6 +226,23 @@ describe("卡上画的是活的那一份", () => {
     expect(card().querySelector("[data-handoff-last-error]")?.textContent).toBe("上一次没写成：正文模型那一档停用了，这一段没写。");
   });
 
+  it("谁批的（三个模式，作者 10-26）：作者批的「你批准的」、连贯修改「没等你批，直接写了」、全自动模式「替你批了」；还没批的不写", async () => {
+    for (const [approvedBy, line] of [
+      ["author", "你批准的"],
+      ["continuous", "连贯修改：没等你批，直接写了"],
+      ["auto", "全自动模式替你批了"],
+    ] as const) {
+      const { view } = await openCard({ lists: [[{ ...HANDOFF, status: "written", proposalItemId: "item-9", approvedBy }]] });
+      const said = card().querySelector(`[data-handoff-approved-by="${approvedBy}"]`);
+      expect(said?.textContent, approvedBy).toBe(line);
+      // 写在抬头那一行（状态、第几版后面），不另起一块。
+      expect(said?.parentElement?.contains(card().querySelector("[data-handoff-version-line]"))).toBe(true);
+      view.unmount();
+    }
+    await openCard();
+    expect(card().querySelector("[data-handoff-approved-by]")).toBeNull();
+  });
+
   it("交接单读不到（形状认不出）：说一句，不画一张空卡", async () => {
     stubBackend({ lists: [[{ ...HANDOFF, status: "maybe" as never }]] });
     renderThread();
@@ -260,11 +279,12 @@ describe("批准、不要了", () => {
     expect("approveHandoff" in (chat?.body as { forwardedProps: Record<string, unknown> }).forwardedProps).toBe(false);
   });
 
-  it("全局锁定开着：「批准」点不了，写明为什么；不发请求", async () => {
+  it("只读锁定（三个模式里的那一档，~~全局锁定开着~~）：「批准」点不了，写明为什么、换到哪一档；不发请求", async () => {
     const { calls } = await openCard({}, { globalLock: true });
     const approve = within(card()).getByRole("button", { name: "批准，开始写" });
     expect(approve).toBeDisabled();
     expect(card().querySelector("[data-handoff-approve-blocked]")?.textContent).toBe(APPROVE_BLOCKED_BY_GLOBAL_LOCK);
+    expect(APPROVE_BLOCKED_BY_GLOBAL_LOCK).toBe("只读锁定中，AI 不能写正文。换到「允许修改」再批准。");
     fireEvent.click(approve);
     expect(calls.filter((call) => call.url.includes("/agent/chat") && call.body !== undefined)).toEqual([]);
   });

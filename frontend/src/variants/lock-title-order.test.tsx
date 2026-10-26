@@ -11,13 +11,13 @@ import { VariantA } from "./VariantA";
 
 /**
  * 两样锁都碰到同一条提议时，卡上「应用」悬停说哪一句（全局锁定那一单 fe 定、CONTROL 认的：`ChangeListPanel` 的 `lockOfItem` 里「它动到的东西
- * 锁着」排在「全局锁定开着」前面）。理由：只关全局锁定它照样应用不了，该说的是「已锁定，解锁后才能应用」。
+ * 锁着」排在「只读锁定」前面）。理由：只换出只读锁定它照样应用不了，该说的是「已锁定，解锁后才能应用」。
  *
- * 同一张卡、同一条提议，照作者会做的那几下真切：两样都开着 → 只关全局锁定 → 再开回来 → 只解锁那一章。每切一下先等屏幕上跟着那一下变的那一处变了
- * （底栏那颗「全局锁定」、章树上那颗锁），再问卡上那一句，不在上一拍就问。
+ * 同一张卡、同一条提议，照作者会做的那几下真切：两样都开着 → 只换到「允许修改」→ 再换回只读锁定 → 只解锁那一章。每切一下先等屏幕上跟着那一下变的
+ * 那一处变了（左下角那个下拉、章树上那颗锁），再问卡上那一句，不在上一拍就问。~~底栏那颗「全局锁定」开关~~（10-26 起是三个模式那个下拉）。
  *
- * 挂的是真组合（`VariantA` + 协作栏 + 清单面板），网络换成桩（同 `ai-decide.test.tsx`）：锁、全局锁定都走会话那两条写（`POST /locks/toggle`、
- * `PUT /global-lock`），回包由桩照真后端的形状给。
+ * 挂的是真组合（`VariantA` + 协作栏 + 清单面板），网络换成桩（同 `ai-decide.test.tsx`）：锁、换档都走会话那两条写（`POST /locks/toggle`、
+ * `PUT /ai-mode`），回包由桩照真后端的形状给。
  */
 
 afterEach(() => {
@@ -79,6 +79,11 @@ function stub(items: ChangeItemView[], lockAnswer: Promise<void> = Promise.resol
         await lockAnswer;
         return json({ revision: 2, locks: [] });
       }
+      // 换档：回换完的那一份（真后端 `AiModeState` 的形状）。
+      if (url.endsWith("/ai-mode") && method === "PUT") {
+        const mode = (JSON.parse(raw ?? "{}") as { mode: string }).mode;
+        return json({ mode, editMode: mode === "readonly" ? "review" : mode, updatedAt: "2026-10-27T10:00:00+00:00" });
+      }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
       if (url.includes("/agent/chat")) return json({ detail: "request body must be non-empty JSON" }, 400);
@@ -98,7 +103,7 @@ function open(): () => Session {
     return null;
   }
   render(
-    <SessionProvider work={{ ...work, locks: [CHAPTER_LOCK] }} globalLock initialSurface="write">
+    <SessionProvider work={{ ...work, locks: [CHAPTER_LOCK] }} aiMode={{ mode: "readonly", editMode: "review", updatedAt: null }} initialSurface="write">
       <VariantA />
       <Probe />
     </SessionProvider>,
@@ -119,35 +124,35 @@ const apply = () => {
   if (card === null) throw new Error("对话里没有那张卡");
   return within(card).getByRole("button", { name: "应用" });
 };
-const globalSwitch = () => screen.getAllByRole("button", { name: "只读锁定" })[0];
+const modeMenu = () => screen.getAllByRole("button", { name: /^AI 模式：/ })[0];
 const chapterLockButton = () => document.querySelector<HTMLElement>('[data-lock-target="chapter:c3"]');
 
 describe("两样锁都碰到同一条提议：「应用」上说哪一句", () => {
-  it("锁着 + 只读锁定开着说「已锁定，解锁后才能应用」；只关只读锁定还是这一句；只解锁变成「只读锁定中，关掉才能应用」", async () => {
+  it("锁着 + 只读锁定说「已锁定，解锁后才能应用」；只换到允许修改还是这一句；只解锁变成「只读锁定中，换到「允许修改」才能应用」", async () => {
     let answerLock: () => void = () => {};
     const calls = stub([proposal()], new Promise<void>((resolve) => (answerLock = resolve)));
     const session = open();
     await waitFor(() => expect(apply()).toBeInTheDocument());
 
-    // 两样都开着：说锁的那一句（关全局锁定它照样应用不了）。
-    expect(globalSwitch()).toHaveAttribute("aria-pressed", "true");
+    // 两样都开着：说锁的那一句（换出只读锁定它照样应用不了）。
+    expect(modeMenu()).toHaveAttribute("data-mode-trigger", "readonly");
     expect(chapterLockButton()).toHaveAttribute("data-lock", "own");
     expect(apply()).toBeDisabled();
     expect(apply()).toHaveAttribute("title", LOCKED_PROPOSAL_TITLE);
 
-    // 只关全局锁定：底栏那颗先变成关着、写出去了，卡上还是锁那一句。
-    act(() => session().setGlobalLock(false));
-    await waitFor(() => expect(globalSwitch()).toHaveAttribute("aria-pressed", "false"));
-    await waitFor(() => expect(calls.some((call) => call.method === "PUT" && call.url.endsWith("/global-lock"))).toBe(true));
+    // 只换到允许修改：下拉先换过去、写出去了，卡上还是锁那一句。
+    act(() => session().setAiMode("review"));
+    await waitFor(() => expect(modeMenu()).toHaveAttribute("data-mode-trigger", "review"));
+    await waitFor(() => expect(calls.some((call) => call.method === "PUT" && call.url.endsWith("/ai-mode"))).toBe(true));
     expect(apply()).toBeDisabled();
     expect(apply()).toHaveAttribute("title", LOCKED_PROPOSAL_TITLE);
 
-    // 开回来，再只解那一章：章树上那颗锁先变成没锁，卡上换成全局锁定那一句。
-    act(() => session().setGlobalLock(true));
-    await waitFor(() => expect(globalSwitch()).toHaveAttribute("aria-pressed", "true"));
+    // 换回只读锁定，再只解那一章：章树上那颗锁先变成没锁，卡上换成只读锁定那一句。
+    act(() => session().setAiMode("readonly"));
+    await waitFor(() => expect(modeMenu()).toHaveAttribute("data-mode-trigger", "readonly"));
     expect(apply()).toHaveAttribute("title", LOCKED_PROPOSAL_TITLE);
     // ~~等章树那颗锁变成 `none` 就同步读 `planWork.locks`~~（10-26 be 2b 的门槛偶发红在这一句）：那颗锁是乐观的、一点就变，`locks` 要等
-    // `POST /locks/toggle` 回来才换——机器一忙回包晚一拍（或者排在前面那一次 `PUT /global-lock` 后面），同步读到的还是那一把锁。攥着回包
+    // `POST /locks/toggle` 回来才换——机器一忙回包晚一拍（或者排在前面那一次 ~~`PUT /global-lock`~~ `PUT /ai-mode` 后面），同步读到的还是那一把锁。攥着回包
     // 20 次红 20 次（fe 10-26 〇乙）。现在回包攥着：先看乐观的那一拍（章树上已经没锁、书里那一把还在），放行之后等 `locks` 真换了再问卡上那一句。
     act(() => session().toggleLock(CHAPTER_LOCK, true));
     await waitFor(() => expect(chapterLockButton()).toHaveAttribute("data-lock", "none"));
@@ -156,9 +161,11 @@ describe("两样锁都碰到同一条提议：「应用」上说哪一句", () =
     await waitFor(() => expect(session().planWork.locks).toEqual([]));
     expect(apply()).toBeDisabled();
     expect(apply()).toHaveAttribute("title", GLOBAL_LOCK_PROPOSAL_TITLE);
+    // 字句照单子写死一遍（三个模式，单子 order-fe-ai-modes 第 3 条）：常量写错了，上面那几句跟着一起错、照样绿。
+    expect(GLOBAL_LOCK_PROPOSAL_TITLE).toBe("只读锁定中，换到「允许修改」才能应用");
 
     // 对照：两样都没了，按得下去、不挂那两句——上面那两句确实是这两样锁给的。
-    act(() => session().setGlobalLock(false));
+    act(() => session().setAiMode("review"));
     await waitFor(() => expect(apply()).toBeEnabled());
     expect(apply()).not.toHaveAttribute("title", LOCKED_PROPOSAL_TITLE);
     expect(apply()).not.toHaveAttribute("title", GLOBAL_LOCK_PROPOSAL_TITLE);

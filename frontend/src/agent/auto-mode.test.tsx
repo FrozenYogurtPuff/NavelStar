@@ -11,13 +11,15 @@ import {
   maxStepsOf,
   tallyLine,
 } from "./autoMode";
+import type { AiModeState } from "../api/aiMode";
 import { CollabThread } from "./CollabThread";
 import { RUN_ERROR_SENTENCES } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 
 /**
- * 自动模式（作者 10-21，单子 order-fe-auto-mode）协作栏那一格的圈子：开关和步数、say → say → stop、到最大步数就停、跑着时作者点得到什么、
- * 中断、开跑前快照、替身出错、刷新以后的「AI 自动」气泡。
+ * 自动模式（作者 10-21，单子 order-fe-auto-mode）协作栏那一格的圈子：选「全自动模式」和步数、say → say → stop、到最大步数就停、跑着时作者点得到什么、
+ * 中断、开跑前快照、替身出错、刷新以后的「AI 自动」气泡。10-26 起~~左下角那颗「自动模式」开关~~换成三个模式那个下拉里的「全自动模式」（单子 order-fe-ai-modes
+ * 第 2 条）：停了下拉回到开跑前那一档；跑着时下拉灰着。
  *
  * 挂的是真的 `CollabThread`（真 runtime、真 `send`），网络换成桩：`/agent/chat` 每一轮回一段流（或者一段不关的流，问「跑着的时候」），
  * `auto-step` 按先后回桩里那几份，`POST /history` 回快照（或者失败）。拍板那只手不在这一层（`onAutoDecisions` 不传），在
@@ -162,12 +164,13 @@ const chats = (calls: readonly Call[]) => calls.filter((call) => call.url.includ
 const stepsAsked = (calls: readonly Call[]) => calls.filter((call) => call.url.endsWith("/auto-step"));
 const autoOf = (call: Call) => (call.body?.forwardedProps as Record<string, unknown> | undefined)?.auto;
 
-/** 挂这一格。`threadId` 换一个就是换了一条对话（`CollabThread` 按它做 key，这一格卸掉、另挂一份）。 */
-function thread(threadId = THREAD) {
+/** 挂这一格。`threadId` 换一个就是换了一条对话（`CollabThread` 按它做 key，这一格卸掉、另挂一份）。`aiMode`：书里存的那一档（缺省「允许修改·复核」）。 */
+function thread(threadId = THREAD, aiMode?: AiModeState) {
   return (
     <CollabThread
       focus={FOCUS}
       threadId={threadId}
+      aiMode={aiMode}
       contextText=""
       includeRecap
       nowTimeId={null}
@@ -181,18 +184,24 @@ function thread(threadId = THREAD) {
   );
 }
 
-function mount() {
-  return render(thread());
+function mount(aiMode?: AiModeState) {
+  return render(thread(THREAD, aiMode));
 }
 
-const toggle = () => screen.getByRole("button", { name: "自动模式" });
+/** 左下角那个下拉（三个模式，~~「自动模式」开关~~）。 */
+const modeTrigger = () => screen.getByRole("button", { name: /^AI 模式：/ });
+/** 打开下拉，选第一层那一项（「只读锁定」「允许修改」「全自动模式」，按开头的字认：一项的可及名连着下面那一行小字）。 */
+function pickMode(name: "只读锁定" | "允许修改" | "全自动模式") {
+  fireEvent.click(modeTrigger());
+  fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}`) }));
+}
 const box = () => screen.getByLabelText("对这一章说点什么");
 const stepsBox = () => screen.getByRole("textbox", { name: "最大步数" });
 
-/** 开开关、填步数（空着 = 不限）、写目标、按发送。 */
+/** 下拉选「全自动模式」、填步数（空着 = 不限）、写目标、按发送。 */
 async function start(goal: string, maxSteps = "") {
-  await waitFor(() => expect(toggle()).toBeInTheDocument());
-  fireEvent.click(toggle());
+  await waitFor(() => expect(modeTrigger()).toBeInTheDocument());
+  pickMode("全自动模式");
   fireEvent.change(stepsBox(), { target: { value: maxSteps } });
   fireEvent.change(box(), { target: { value: goal } });
   await act(async () => {
@@ -208,37 +217,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("开关和步数", () => {
-  it("平时关着；开了才有「最大步数」（占位「不限」）、输入框换占位；关了框就没了", async () => {
+describe("选全自动模式和步数", () => {
+  it("平时是书里那一档；选了全自动模式才有「最大步数」（占位「不限」）、输入框换占位；换回别的档框就没了", async () => {
     stub();
     mount();
-    await waitFor(() => expect(toggle()).toHaveAttribute("aria-pressed", "false"));
+    await waitFor(() => expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "review"));
     expect(screen.queryByRole("textbox", { name: "最大步数" })).toBeNull();
     expect(box()).toHaveAttribute("placeholder", "对这一章说点什么…");
 
-    fireEvent.click(toggle());
-    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    pickMode("全自动模式");
+    expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "auto");
+    expect(modeTrigger()).toHaveTextContent("全自动模式");
     expect(stepsBox()).toHaveAttribute("placeholder", "不限");
     expect(stepsBox()).toHaveValue("");
     expect(box()).toHaveAttribute("placeholder", AUTO_PLACEHOLDER);
-    // 开关在底栏最左（左下角）：底栏分两格，第一格是它那一组（`mr-auto`），第二格是原来那一整条（两个下拉、全局锁定、发送）。
+    // 下拉在底栏最左（左下角）：底栏分两格，第一格是它那一组（`mr-auto`），第二格是原来那一整条（两个下拉、发送）。
     const cluster = screen.getByRole("button", { name: "发送" }).parentElement;
     const foot = cluster?.parentElement;
     expect(foot?.hasAttribute("data-composer-foot")).toBe(true);
-    expect(foot?.firstElementChild?.contains(toggle())).toBe(true);
+    expect(foot?.firstElementChild?.contains(modeTrigger())).toBe(true);
     expect(foot?.firstElementChild?.className.split(/\s+/)).toContain("mr-auto");
     expect(foot?.lastElementChild).toBe(cluster);
+    // ~~右边那颗「只读锁定」按钮~~：并进了这个下拉。
+    expect(screen.queryByRole("button", { name: "只读锁定" })).toBeNull();
 
-    fireEvent.click(toggle());
-    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    pickMode("允许修改");
+    expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "review");
     expect(screen.queryByRole("textbox", { name: "最大步数" })).toBeNull();
   });
 
   it("「最大步数」只收正整数：字母、符号、小数点、打头的 0 都去掉；空着 = 不限", async () => {
     stub();
     mount();
-    await waitFor(() => expect(toggle()).toBeInTheDocument());
-    fireEvent.click(toggle());
+    await waitFor(() => expect(modeTrigger()).toBeInTheDocument());
+    pickMode("全自动模式");
     for (const [typed, kept] of [
       ["3", "3"],
       ["a1b2", "12"],
@@ -258,7 +270,7 @@ describe("开关和步数", () => {
 });
 
 describe("圈子", () => {
-  it("say → say → stop：第 0 步是作者自己的话（不带 auto），之后每一步 forwardedProps.auto.step 递增、runId 同一个；停在替身说的为什么，开关回到关着", async () => {
+  it("say → say → stop：第 0 步是作者自己的话（不带 auto），之后每一步 forwardedProps.auto.step 递增、runId 同一个；停在替身说的为什么，下拉回到开跑前那一档", async () => {
     const calls = stub({
       steps: [
         { next: { kind: "say", text: "第一步：先写巷口那人", chosenDirectionId: null } },
@@ -269,7 +281,7 @@ describe("圈子", () => {
     mount();
     await start("把第一章写完");
 
-    await waitFor(() => expect(endLine()?.textContent).toBe("自动模式完成：第一章补完了"));
+    await waitFor(() => expect(endLine()?.textContent).toBe("全自动模式完成：第一章补完了"));
     const sent = chats(calls);
     expect(sent.map((call) => (call.body?.messages as { content: string }[]).at(-1)?.content)).toEqual([
       "把第一章写完",
@@ -293,7 +305,7 @@ describe("圈子", () => {
     const bubbles = [...document.querySelectorAll("[data-auto-bubble]")];
     expect(bubbles.map((one) => one.querySelector("[data-auto-head]")?.textContent)).toEqual(["AI 自动 · 第 1 步", "AI 自动 · 第 2 步"]);
     expect(document.querySelector('article[data-round-index="0"] [data-auto-bubble]')).toBeNull();
-    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "review");
     expect(isAutoRunning()).toBe(false);
   });
 
@@ -309,7 +321,7 @@ describe("圈子", () => {
     expect(stepsAsked(calls).map((call) => call.body?.step)).toEqual([1, 2]);
     expect(stepsAsked(calls)[0]?.body?.maxSteps).toBe(2);
     expect(chats(calls)).toHaveLength(3);
-    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "review");
   });
 
   it("替身点了 AI 上一轮给的方向：那一轮带 chosenDirectionId，同点方向那一路", async () => {
@@ -324,9 +336,10 @@ describe("圈子", () => {
 });
 
 describe("跑着的时候", () => {
-  it("输入框、「最大步数」灰掉、悬停那一句，发不出去；开关和停止能点；关掉开关 = 中断：那一轮照停止回复停，不再问替身", async () => {
+  it("输入框、「最大步数」、下拉灰掉、悬停那一句，发不出去；停止能点：那一轮照停止回复停，不再问替身；下拉回到开跑前那一档（书里存的是连贯修改）", async () => {
     const calls = stub({ hangAt: 1, steps: [{ next: { kind: "say", text: "第一步", chosenDirectionId: null } }] });
-    mount();
+    mount({ mode: "continuous", editMode: "continuous", updatedAt: null });
+    await waitFor(() => expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "continuous"));
     await start("写下去");
     // 第 1 步那一轮挂着。
     await waitFor(() => expect(chats(calls)).toHaveLength(2));
@@ -336,26 +349,30 @@ describe("跑着的时候", () => {
     expect(box()).toHaveAttribute("title", AUTO_RUNNING_TITLE);
     expect(stepsBox()).toBeDisabled();
     expect(screen.queryByRole("button", { name: "发送" })).toBeNull();
-    expect(toggle()).toBeEnabled();
-    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(modeTrigger()).toBeDisabled();
+    expect(modeTrigger()).toHaveAttribute("title", AUTO_RUNNING_TITLE);
+    expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "auto");
     expect(isAutoRunning()).toBe(true);
 
     await act(async () => {
-      fireEvent.click(toggle());
+      fireEvent.click(screen.getByRole("button", { name: "停止回复" }));
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
-    expect(endLine()?.textContent).toBe("你停下了自动模式");
+    expect(endLine()?.textContent).toBe("你停下了全自动模式");
     // 那一轮照「停止回复」那一套停：气泡底下「已停止」。
     await waitFor(() => expect(within(document.querySelector('article[data-round-index="1"]') as HTMLElement).getByText("已停止")).toBeInTheDocument());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(stepsAsked(calls)).toHaveLength(1);
     expect(chats(calls)).toHaveLength(2);
-    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    // 停了：下拉回到开跑前那一档（全自动模式不存进书里，书里那一档跑的时候没动），亮回来。
+    expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "continuous");
+    expect(modeTrigger()).toHaveTextContent("允许修改·连贯");
+    expect(modeTrigger()).toBeEnabled();
     expect(box()).toBeEnabled();
     expect(isAutoRunning()).toBe(false);
   });
 
-  it("点停止也是中断：底下「你停下了自动模式」，不再问替身", async () => {
+  it("点停止也是中断：底下「你停下了全自动模式」，不再问替身", async () => {
     const calls = stub({ hangAt: 1, steps: [{ next: { kind: "say", text: "第一步", chosenDirectionId: null } }] });
     mount();
     await start("写下去");
@@ -365,9 +382,9 @@ describe("跑着的时候", () => {
       fireEvent.click(screen.getByRole("button", { name: "停止回复" }));
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    expect(endLine()?.textContent).toBe("你停下了自动模式");
+    expect(endLine()?.textContent).toBe("你停下了全自动模式");
     expect(stepsAsked(calls)).toHaveLength(1);
-    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "review");
   });
 });
 
@@ -399,7 +416,7 @@ describe("卸掉这一格", () => {
 });
 
 describe("开跑前、出错", () => {
-  it("快照没存上：不开跑（一轮都不发），框上挂那一句，字留在框里，开关照旧开着", async () => {
+  it("快照没存上：不开跑（一轮都不发），框上挂那一句，字留在框里，下拉照旧停在全自动模式", async () => {
     const calls = stub({ history: () => json(500, { error: "storage_busy", detail: "数据库正忙" }) });
     mount();
     await start("写下去");
@@ -407,7 +424,7 @@ describe("开跑前、出错", () => {
     expect(calls.filter((call) => call.url.endsWith("/history") && call.method === "POST").map((call) => call.body)).toEqual([{ source: "before-auto" }]);
     expect(chats(calls)).toHaveLength(0);
     expect(box()).toHaveValue("写下去");
-    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(modeTrigger()).toHaveAttribute("data-mode-trigger", "auto");
     expect(isAutoRunning()).toBe(false);
   });
 
@@ -417,7 +434,7 @@ describe("开跑前、出错", () => {
     });
     mount();
     await start("写下去");
-    await waitFor(() => expect(endLine()?.textContent).toContain(`自动模式出错停下：${RUN_ERROR_SENTENCES.provider_rate_limit}`));
+    await waitFor(() => expect(endLine()?.textContent).toContain(`全自动模式出错停下：${RUN_ERROR_SENTENCES.provider_rate_limit}`));
     expect(endLine()?.querySelector("[data-failure-detail] pre")?.textContent).toBe("error=RateLimit status=429");
     expect(chats(calls)).toHaveLength(1);
     cleanup();
@@ -425,7 +442,7 @@ describe("开跑前、出错", () => {
     stub({ steps: [{ status: 502, body: { error: "auto_step_failed", code: null, message: null, detail: "Exceeded maximum output retries (0)" } }] });
     mount();
     await start("写下去");
-    await waitFor(() => expect(endLine()?.firstChild?.textContent).toBe(`自动模式出错停下：${AUTO_STEP_UNKNOWN}`));
+    await waitFor(() => expect(endLine()?.firstChild?.textContent).toBe(`全自动模式出错停下：${AUTO_STEP_UNKNOWN}`));
     expect(endLine()?.querySelector("[data-failure-detail] pre")?.textContent).toBe("Exceeded maximum output retries (0)");
   });
 });

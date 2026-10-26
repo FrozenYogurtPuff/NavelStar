@@ -193,7 +193,7 @@ export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
       ? {
           count: chosen.length,
           busy: batching,
-          // 锁定（作者 10-21）：选中的里面有一条应用不了（锁着、全局锁定开着），「应用选中的 N 条」整颗灰掉（同胶囊上 ✓✓ 那一句，`lockedTitleAmong`）。
+          // 锁定（作者 10-21）：选中的里面有一条应用不了（锁着、只读锁定），「应用选中的 N 条」整颗灰掉（同胶囊上 ✓✓ 那一句，`lockedTitleAmong`）。
           lockedTitle: lockedTitleAmong(session.liveDeckFor, chosen),
           onAdopt: adoptChosen,
           onReject: rejectChosen,

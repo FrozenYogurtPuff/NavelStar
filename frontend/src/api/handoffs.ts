@@ -23,12 +23,18 @@ export type Handoff = components["schemas"]["AgentHandoff"];
 export type HandoffShape = components["schemas"]["HandoffShape"];
 export type HandoffStatus = Handoff["status"];
 export type HandoffEditor = Handoff["editedBy"];
+/**
+ * 谁批的（三个模式，作者 10-26；be 单子「接口形状」：交接单加 `approvedBy: "author" | "continuous" | "auto" | null`，还没写的是 `null`）：作者点的「批准」、
+ * 连贯修改起草了就写、全自动模式替作者批。生成的那一格（be `478ca40`）。
+ */
+export type HandoffApprover = NonNullable<Handoff["approvedBy"]>;
 
 type Json = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
 const STATUSES: readonly HandoffStatus[] = ["pending", "writing", "written", "discarded"];
 const EDITORS: readonly HandoffEditor[] = ["ai", "author"];
+const APPROVERS: readonly HandoffApprover[] = ["author", "continuous", "auto"];
 const nullableString = (value: unknown): value is string | null => value === null || typeof value === "string";
 const stringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === "string");
 
@@ -59,8 +65,22 @@ export function parseHandoff(value: unknown): Handoff | null {
   const lastError = value.lastError;
   if (lastError !== null && !(isObject(lastError) && typeof lastError.message === "string")) return null;
   if (parseSheet(value.handoff) === null) return null;
+  // 谁批的：同上面几格，缺了、认不出都整张不认（画一张说错了谁批的卡，比不画更糟）。还没批是 `null`。
+  if (value.approvedBy !== null && !APPROVERS.includes(value.approvedBy as HandoffApprover)) return null;
   return value as unknown as Handoff;
 }
+
+/** 这一张谁批的（见 `HandoffApprover`）。还没批：`null`。 */
+export function approvedByOf(handoff: Handoff): HandoffApprover | null {
+  return handoff.approvedBy;
+}
+
+/** 卡上那一句「谁批的」（单子 order-fe-ai-modes 第 6 条）。 */
+export const APPROVED_BY_LINE: Readonly<Record<HandoffApprover, string>> = {
+  author: "你批准的",
+  continuous: "连贯修改：没等你批，直接写了",
+  auto: "全自动模式替你批了",
+};
 
 /** 一串交接单（`GET …/handoffs` 回的数组）：有一张认不出就整份不认（`null`），不画一份少了几张的。 */
 export function parseHandoffList(value: unknown): Handoff[] | null {
@@ -172,8 +192,11 @@ export function approveHandoffText(version: number): string {
   return `批准交接单（第 ${version} 版），开始写`;
 }
 
-/** 全局锁定开着时「批准」点不了，写明为什么（单子 3）。 */
-export const APPROVE_BLOCKED_BY_GLOBAL_LOCK = "全局锁定开着，AI 现在只读，不能写正文。关掉全局锁定再批准。";
+/**
+ * 只读锁定时「批准」点不了，写明为什么（单子 order-fe-ai-modes 第 3 条）。~~「全局锁定开着……关掉全局锁定再批准」~~：10-26 起是三个模式里的那一档，
+ * 换档在协作栏左下角那个下拉里。
+ */
+export const APPROVE_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，AI 不能写正文。换到「允许修改」再批准。";
 
 /** 这一轮还在跑时「批准」点不了：批准是另发一轮，等这一轮说完。 */
 export const APPROVE_BLOCKED_BY_RUNNING = "这一轮还没说完，等它说完再批准。";

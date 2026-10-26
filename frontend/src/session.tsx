@@ -9,7 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { fetchCardCategories, fetchGlobalLock, fetchWork, type WorkLoadFailure } from "./api/client";
+import { fetchCardCategories, fetchWork, type WorkLoadFailure } from "./api/client";
+import { DEFAULT_AI_MODE, fetchAiMode, putAiMode, type AiMode, type AiModeState, type ModeChange } from "./api/aiMode";
 import type { ThreadPin } from "./agent/activeThread";
 import {
   createBeat,
@@ -108,7 +109,6 @@ import {
   putCardCategoryOrder,
   reportAiDecisionMiss,
   postLockToggle,
-  putGlobalLock,
 } from "./api/writes";
 import { lockKey } from "./locks";
 import {
@@ -201,7 +201,7 @@ import {
   type LiveState,
 } from "./liveMode";
 import { adoptForAi } from "./agent/aiDecisions";
-import { NO_TALLY, settleAutoDecisions, type AutoDecision, type AutoTally } from "./agent/autoMode";
+import { NO_TALLY, settleAutoDecisions, useAutoRunning, type AutoDecision, type AutoTally } from "./agent/autoMode";
 import type { LiveDeckHandle, TogetherEnd } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
 import { cardReveal, type CardRef } from "./cardTemplates";
@@ -1137,11 +1137,23 @@ export type Session = {
   toggleLock: (ref: LockRef, locked: boolean) => void;
   lockPending: Readonly<Record<string, boolean>>;
   /**
-   * 全局锁定（只读模式）开着没有（作者 10-21，整本书一个开关，存在书里）。开着时待处理提议的「应用」都灰（`workTextOf` 带给判定层），后端那一头
-   * 只给 AI 读工具、挡记提议。各条锁照旧。
+   * 这本书现在是哪一档（三个模式，作者 10-26，`api/aiMode.ts`）：只读锁定 / 允许修改·复核 / 允许修改·连贯，存在书里（`GET` / `PUT /ai-mode`），
+   * 整本书、所有对话一个档。全自动模式不在这里（它是「跑一次」，协作栏那一格自己拿着）。
+   */
+  aiMode: AiModeState;
+  /** 换档：乐观先改，`PUT /ai-mode` 没写成就放回去（写入失败那一套照常报）。同一档再点一次什么都不发。 */
+  setAiMode: (mode: AiMode) => void;
+  /**
+   * 本次会话里换过的档（`PUT /ai-mode` 写成了才记，`at` 是后端回的那一刻）。对话里「从 A 换到 B」那一行：库里读回来的对话自己带 `modeChanges`，
+   * 本次会话里刚换的还不在那一份里（后端只带这条对话第一轮到最后一轮之间的），协作栏把两份并起来按时间插。
+   */
+  modeChanges: readonly ModeChange[];
+  /**
+   * 只读锁定此刻管不管用：书里存的是只读锁定、而且全自动模式没在跑（全自动跑的那几轮后端照「连贯修改」放行，替身照样能按「应用」）。开着时待处理
+   * 提议的「应用」都灰（`workTextOf` 带给判定层，`lockOfItem`），交接单的「批准」也灰。各条锁照旧。~~全局锁定（只读模式）开关~~（作者 10-21）
+   * 10-26 起是三个模式里的那一档；判定层那几处叫法没改（意思没变：AI 只读）。
    */
   globalLock: boolean;
-  setGlobalLock: (on: boolean) => void;
   createStoryLine: (title: string) => string;
   /**
    * 删一条故事线，连它底下的计划节点与这些节点身上的对应正文一起。四步照
@@ -2039,10 +2051,10 @@ type SessionProviderProps = {
    */
   work?: Work & { cardCategories?: CardCategory[] };
   /**
-   * 全局锁定（只读模式）开着没有（作者 10-21，存在书里、`GET /global-lock`）。和 `work` 同一种用法：测试直接给；app 由 `LoadedSessionProvider`
-   * 和 `/work` 一起读回来给。缺省关着。
+   * 这本书是哪一档（三个模式，作者 10-26，存在书里、`GET /ai-mode`）。和 `work` 同一种用法：测试直接给；app 由 `LoadedSessionProvider`
+   * 和 `/work` 一起读回来给。缺省「允许修改·复核」（`DEFAULT_AI_MODE`）。~~`globalLock?: boolean`~~（`GET /global-lock`，10-26 换成三个模式）。
    */
-  globalLock?: boolean;
+  aiMode?: AiModeState;
 };
 
 /**
@@ -2129,7 +2141,7 @@ function withMockedPanels(loaded: Work): Work {
 
 type WorkLoad =
   | { status: "loading" }
-  | { status: "ready"; work: Work; globalLock: boolean }
+  | { status: "ready"; work: Work; aiMode: AiModeState }
   | { status: "failed"; failure: WorkLoadFailure }
   /**
    * 作者从作品菜单里「退出作品」回来的。**不重新读 `/work`**：后端手上那一部还开着
@@ -2148,12 +2160,12 @@ function LoadedSessionProvider({
     const controller = new AbortController();
     let live = true;
     setLoad({ status: "loading" });
-    // 全局锁定和作品一起读（`fetchGlobalLock`）：开书那一刻就知道，提议上的「应用」不会有按得下去的那一拍。
-    void Promise.all([fetchWork(controller.signal), fetchGlobalLock(controller.signal)]).then(([result, globalLock]) => {
+    // 这本书是哪一档和作品一起读（`fetchAiMode`，~~`fetchGlobalLock`~~）：开书那一刻就知道，只读锁定时提议上的「应用」不会有按得下去的那一拍。
+    void Promise.all([fetchWork(controller.signal), fetchAiMode(controller.signal)]).then(([result, aiMode]) => {
       if (!live) return;
       setLoad(
         result.ok
-          ? { status: "ready", work: withMockedPanels(result.work), globalLock }
+          ? { status: "ready", work: withMockedPanels(result.work), aiMode }
           : { status: "failed", failure: result.failure },
       );
     });
@@ -2195,7 +2207,7 @@ function LoadedSessionProvider({
     );
   }
   return (
-    <SessionState {...rest} work={load.work} globalLock={load.globalLock} onExitWork={exitToHome}>
+    <SessionState {...rest} work={load.work} aiMode={load.aiMode} onExitWork={exitToHome}>
       {children}
     </SessionState>
   );
@@ -2240,7 +2252,7 @@ function SessionState({
   initialSurface = "write",
   initialNodes,
   work: loadedWork,
-  globalLock: loadedGlobalLock = false,
+  aiMode: loadedAiMode = DEFAULT_AI_MODE,
   onExitWork,
 }: Omit<SessionProviderProps, "work"> & { work: Work & { cardCategories?: CardCategory[] }; onExitWork?: (migrationOutcome?: string) => void }) {
   /**
@@ -3393,11 +3405,20 @@ function SessionState({
    */
   const [lockPending, setLockPending] = useState<Readonly<Record<string, boolean>>>({});
   /**
-   * 全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书一个开关，存在书里
-   * （`PUT /global-lock`）。和 `locks` 是两样：开着时各条锁一条不动，它是另一道「或」（`ChangeListPanel` 的 `lockOfItem`）。
+   * 这本书是哪一档（三个模式，作者 10-26，`api/aiMode.ts`）：整本书一个，存在书里（`PUT /ai-mode`）。和 `locks` 是两样：只读锁定时各条锁一条不动，
+   * 它是另一道「或」（`ChangeListPanel` 的 `lockOfItem`，判定层那一格叫 `globalLock`）。~~全局锁定（只读模式）开关~~（作者 10-21，`PUT /global-lock`）
+   * 10-26 起是三个模式里的那一档。
    */
-  const [globalLock, setGlobalLockState] = useState(loadedGlobalLock);
-  const globalLockRef = useRef(globalLock);
+  const [aiMode, setAiModeState] = useState<AiModeState>(loadedAiMode);
+  const aiModeRef = useRef(aiMode);
+  /** 本次会话里换过的档（见 `Session.modeChanges`）。 */
+  const [modeChanges, setModeChanges] = useState<readonly ModeChange[]>([]);
+  /**
+   * 只读锁定此刻管不管用（判定层那一格，`Session.globalLock`）：全自动模式跑的那几轮，后端照「连贯修改」放行（be 单子第 3 条），替身按「应用」
+   * 不能被这一道挡下来（那会记成「只读锁定中，N 条没动」——跑的时候已经不是只读了）。作者自己在跑的时候本来就点不了。
+   */
+  const autoRunning = useAutoRunning();
+  const globalLock = aiMode.mode === "readonly" && !autoRunning;
   /** 笔记（N2）：同 `materials`，一份本地状态，最近改过的在最前。 */
   const [notes, setNotesState] = useState<Note[]>(() => work.notes.map((item) => ({ ...item })));
   const notesRef = useRef(notes);
@@ -4600,9 +4621,9 @@ function SessionState({
     setLocksState(next);
   };
 
-  const setGlobalLockLocal = (next: boolean) => {
-    globalLockRef.current = next;
-    setGlobalLockState(next);
+  const setAiModeLocal = (next: AiModeState) => {
+    aiModeRef.current = next;
+    setAiModeState(next);
   };
 
   const setNotes = (next: Note[]) => {
@@ -4667,16 +4688,16 @@ function SessionState({
   }
   const lockSlot = lockSlotRef.current;
 
-  /** 全局锁定那一格的槽：乐观先改，失败放回已确认的那一个。 */
-  const globalLockSlotRef = useRef<Slot<boolean> | null>(null);
-  if (globalLockSlotRef.current === null) {
-    globalLockSlotRef.current = queue.register<boolean>({
-      read: () => globalLockRef.current,
-      restore: (confirmed) => setGlobalLockLocal(confirmed),
-      initial: loadedGlobalLock,
+  /** 这本书是哪一档那一格的槽：乐观先改，失败放回已确认的那一个（同原来只读锁定那一格）。 */
+  const aiModeSlotRef = useRef<Slot<AiModeState> | null>(null);
+  if (aiModeSlotRef.current === null) {
+    aiModeSlotRef.current = queue.register<AiModeState>({
+      read: () => aiModeRef.current,
+      restore: (confirmed) => setAiModeLocal(confirmed),
+      initial: loadedAiMode,
     });
   }
-  const globalLockSlot = globalLockSlotRef.current;
+  const aiModeSlot = aiModeSlotRef.current;
 
   /** 笔记那一片的槽（N2）：同资料那一片，回滚放回去的是新对象。 */
   const noteSlotRef = useRef<Slot<Note[]> | null>(null);
@@ -5129,16 +5150,28 @@ function SessionState({
   };
 
   /**
-   * 开 / 关全局锁定（只读模式）（作者 10-21）。乐观先改，`PUT /global-lock` 没写成就放回去（写入失败那一套照常报）。只写这一格：各条锁、作品一个
-   * 字不动。
+   * 换档（三个模式，作者 10-26）。乐观先改，`PUT /ai-mode` 没写成就放回去（写入失败那一套照常报）。只写这一格：各条锁、作品一个字不动。
+   * 换到「允许修改」的两种时 `editMode` 跟着改（后端也这么记，直接点「允许修改」沿用它）。写成了记一笔换档（`modeChanges`，`at` 用后端回的那一刻）。
+   * ~~开 / 关全局锁定~~（作者 10-21，`PUT /global-lock`）。
    */
-  const setGlobalLock = (on: boolean) => {
-    if (globalLockRef.current === on) return;
-    setGlobalLockLocal(on);
-    globalLockSlot.write({
-      send: () => putGlobalLock({ on }),
-      confirm: () => on,
-      describe: { scope: "只读锁定", action: "update" },
+  const setAiMode = (mode: AiMode) => {
+    const was = aiModeRef.current;
+    if (was.mode === mode) return;
+    setAiModeLocal({ mode, editMode: mode === "readonly" ? was.editMode : mode, updatedAt: was.updatedAt });
+    let answered: AiModeState | null = null;
+    aiModeSlot.write({
+      send: async () => {
+        const result = await putAiMode(mode);
+        if (!result.ok) return result;
+        answered = result.state;
+        // 写成了才记；`at` 是后端那一刻（`updatedAt`），和库里那几行同一个钟。后端说没变（`updatedAt` 没有）就不记。
+        const at = result.state.updatedAt;
+        if (at !== null) setModeChanges((changes) => [...changes, { at, from: was.mode, to: result.state.mode }]);
+        // 换档不改作品：回包里没有 revision，交回当下那一个（同 6161 那一笔）。队列一笔一笔排着发，不会盖掉别人的。
+        return { ok: true, revision: revisionRef.current };
+      },
+      confirm: (held) => answered ?? held,
+      describe: { scope: "AI 模式", action: "update" },
     });
   };
 
@@ -8172,8 +8205,8 @@ function SessionState({
    * 那时候会话还不存在，而这里的还原发生在会话正开着的时候。
    */
   const reloadWork = async (): Promise<boolean> => {
-    // 全局锁定一起读（同载入那一处）：换了一整本，开关也是那一本的。
-    const [result, nextGlobalLock] = await Promise.all([fetchWork(), fetchGlobalLock()]);
+    // 这本书是哪一档一起读（同载入那一处）：换了一整本，档也是那一本的。
+    const [result, nextAiMode] = await Promise.all([fetchWork(), fetchAiMode()]);
     if (!result.ok) return false;
     // 还没有表的那两个面板照旧由种子填（~~五个~~ → 两个，见 `withMockedPanels`：
     // `revisions` / `context` / `analysis` 三格背后已经没有面板了）——重载一次不该
@@ -8204,7 +8237,7 @@ function SessionState({
     setWritingRules(next.writingRules.map((rule) => ({ ...rule })));
     setLocks(next.locks.map((ref) => ({ ...ref })));
     setLockPending({});
-    setGlobalLockLocal(nextGlobalLock);
+    setAiModeLocal(nextAiMode);
     draftsRef.current = {};
     setDrafts({});
     // 「屏幕上留着作者那一份」那几章：草稿刚整份丢掉了，屏幕上就是新包那一份，那句话不再成立。
@@ -8264,7 +8297,7 @@ function SessionState({
     noteFolderSlot.commit(orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
     writingRuleSlot.commit(next.writingRules.map((rule) => ({ ...rule })));
     lockSlot.commit(next.locks.map((ref) => ({ ...ref })));
-    globalLockSlot.commit(nextGlobalLock);
+    aiModeSlot.commit(nextAiMode);
     return true;
   };
 
@@ -8883,8 +8916,10 @@ function SessionState({
       setWorkTitle,
       toggleLock,
       lockPending,
+      aiMode,
+      setAiMode,
+      modeChanges,
       globalLock,
-      setGlobalLock,
       createStoryLine,
       deleteStoryLine,
       createChapter,
@@ -9481,7 +9516,9 @@ function SessionState({
       lockPending,
       // 段落链接：漏掉它，点了回复里的链接正文不跳。
       manuscriptJump,
-      // 全局锁定：漏掉它，开关点了不变样子、提议上的「应用」不跟着灰。
+      // 三个模式：漏掉它，下拉换了档不变样子、只读锁定时提议上的「应用」不跟着灰；换档那一行不出来。
+      aiMode,
+      modeChanges,
       globalLock,
       threadPin,
       collabRevealToken,

@@ -7,13 +7,14 @@ import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProv
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 
 /**
- * 自动模式（作者 10-21：开着开关写下要做成的事，AI 替作者一步步推进；单子 order-fe-auto-mode，后端 be 那一单）。
+ * 自动模式（作者 10-21：开着开关写下要做成的事，AI 替作者一步步推进；单子 order-fe-auto-mode，后端 be 那一单）。10-26 起是三个模式里的「全自动模式」
+ * （单子 order-fe-ai-modes 第 2 条）：~~左下角那颗开关~~换成协作框左下角那个下拉，选「全自动模式」就是原来的开着；跑着时下拉灰着，停下以后回到开跑前那一档。
  *
  * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络（README 第 1 条）。对话那几轮和替身那一次都由本机的假服务商回
  * （`lib/fakeChatProvider.ts`：对话那一次回「收到（model-a）。」，替身那一次照 `standIn` 排好的那几份回 `final_result`）——后端照常问模型、
  * 照常滤（锁着的进 `dropped`）、照常记账（`round_auto` / `auto_step`），前端照常拍板、照常发。
  *
- * 第 3 章先进库一条正文提议（`proposeTextRounds`，同 `global-lock.spec.ts`，不经过模型），从历史目录进这条对话。
+ * 第 3 章先进库一条正文提议（`proposeTextRounds`，同 `readonly-mode.spec.ts`，不经过模型），从历史目录进这条对话。
  *
  * 锁那两条各问一道闸：
  * - 后端那一道：开跑前就锁着，替身要采纳它，后端在问模型之前读的锁，那一条进 `dropped`（前端收不到）。
@@ -32,7 +33,7 @@ const MODELS = ["model-a"];
 const THREAD = "e2e-auto-mode";
 const ORIGINAL = "雨落到第三更才停";
 const PROPOSED = "雨下到三更才歇";
-const RUNNING_TITLE = "自动模式进行中，关掉「自动模式」就停";
+const RUNNING_TITLE = "全自动模式进行中，点右下角的停止就停";
 
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
   world: async ({}, use) => {
@@ -59,7 +60,7 @@ test.use({ viewport: { width: 1440, height: 900 } });
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const rounds = (page: Page): Locator => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
-const toggle = (page: Page): Locator => page.getByRole("button", { name: "自动模式", exact: true }).filter({ visible: true }).first();
+const modeTrigger = (page: Page): Locator => page.getByRole("button", { name: /^AI 模式：/ }).filter({ visible: true }).first();
 const stepsBox = (page: Page): Locator => page.getByRole("textbox", { name: "最大步数" }).filter({ visible: true }).first();
 const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对这一章说点什么" });
 const endLine = (page: Page): Locator => sidebar(page).locator("[data-auto-end]");
@@ -115,10 +116,12 @@ async function openThread(page: Page) {
   await expect(seededCard(page)).toBeVisible({ timeout: 30_000 });
 }
 
-/** 开开关、填最大步数（空着 = 不限）、写目标、按发送。 */
+/** 下拉里选「全自动模式」、填最大步数（空着 = 不限）、写目标、按发送。 */
 async function startAuto(page: Page, goal: string, maxSteps: string) {
-  await toggle(page).click();
-  await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
+  await modeTrigger(page).click();
+  await page.getByRole("menu", { name: "AI 模式" }).locator('[data-mode-item="auto"]').click();
+  await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "auto");
+  await expect(modeTrigger(page)).toHaveText("全自动模式");
   await stepsBox(page).fill(maxSteps);
   await composer(page).fill(goal);
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -145,13 +148,14 @@ test("最大步数 2：快照多一份「自动模式开始前」→ 第 0 步�
   ]);
   const before = (await beforeAutoVersions(world)).length;
   expect(await chapterText(world, "c3")).toContain(ORIGINAL);
-  // 左下角：开关在模型那一格左边、和发送同一行（右下角那一排一个零件没挪）。
+  // 左下角：下拉在模型那一格左边、和发送同一行（右下角那一排一个零件没挪）。没换过档的书停在「允许修改·复核」。
+  await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "review");
   const at = async (locator: Locator) => {
     const found = await locator.boundingBox();
     if (found === null) throw new Error("量不到");
     return found;
   };
-  const switchBox = await at(toggle(page));
+  const switchBox = await at(modeTrigger(page));
   const modelBox = await at(page.getByRole("combobox", { name: "这本书用哪个模型", exact: true }).filter({ visible: true }).first());
   const sendBox = await at(page.getByRole("button", { name: "发送", exact: true }));
   expect(switchBox.x + switchBox.width).toBeLessThan(modelBox.x);
@@ -178,8 +182,10 @@ test("最大步数 2：快照多一份「自动模式开始前」→ 第 0 步�
   // 书里是新字。
   await expect.poll(() => chapterText(world, "c3"), { timeout: 10_000 }).toContain(PROPOSED);
   expect(await chapterText(world, "c3")).not.toContain(ORIGINAL);
-  // 开关回到关着。
-  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  // 下拉回到开跑前那一档（书里存的那一档一直没动）。
+  await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "review");
+  await expect(modeTrigger(page)).toBeEnabled();
+  expect(((await api(world, "GET", "/ai-mode")) as { mode: string }).mode).toBe("review");
   await bubble(page, 2).scrollIntoViewIfNeeded();
   await shoot(page, "1-two-auto-steps.png");
   // 后端记下的：种进来那一轮、作者那一句不带 auto，后两轮是同一次开跑的第 1、2 步。
@@ -196,7 +202,7 @@ test("最大步数 2：快照多一份「自动模式开始前」→ 第 0 步�
   await expect(bubble(page, 2).locator("[data-auto-head]")).toHaveText("AI 自动 · 第 2 步");
   await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("采纳了 1 条");
   await expect(rounds(page).nth(1).locator("[data-auto-bubble]")).toHaveCount(0);
-  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "review");
   await page.waitForTimeout(1_000);
   expect(provider.standInSeen).toHaveLength(2);
 });
@@ -240,7 +246,7 @@ test("替身还在想的时候作者锁上了这一章（前端那一道）：�
   await expect(bubble(page, 1).locator("[data-auto-tally]")).toHaveText("1 条锁着，没动");
 });
 
-test("跑着时输入框和「应用」都点不了；跑到一半关掉开关：那一轮停下，不再有下一步，底下「你停下了自动模式」", async ({ page, world, provider }) => {
+test("跑着时输入框、「应用」、下拉都点不了；跑到一半点停止：那一轮停下，不再有下一步，底下「你停下了全自动模式」，下拉回到开跑前那一档", async ({ page, world, provider }) => {
   test.setTimeout(150_000);
   await seedAndOpen(page, world, provider);
   provider.standIn([
@@ -258,22 +264,25 @@ test("跑着时输入框和「应用」都点不了；跑到一半关掉开关�
   await expect(rounds(page).nth(2)).toContainText("收到（model-a）", { timeout: 30_000 });
   const asksBefore = chatAsks(provider).length;
 
-  // 跑着：输入框、卡上「应用」点不了，悬停那一句；开关、停止能点。
+  // 跑着：输入框、卡上「应用」、下拉点不了，悬停那一句；停止能点。~~开关能点~~（没有开关了，停在发送键那个位置）。
   await expect(composer(page)).toBeDisabled();
   await expect(composer(page)).toHaveAttribute("title", RUNNING_TITLE);
   const apply = seededCard(page).getByRole("button", { name: "应用", exact: true });
   await expect(apply).toBeDisabled();
   await expect(apply).toHaveAttribute("title", RUNNING_TITLE);
   await expect(page.getByRole("button", { name: "停止回复" })).toBeEnabled();
-  await expect(toggle(page)).toBeEnabled();
+  await expect(modeTrigger(page)).toBeDisabled();
+  await expect(modeTrigger(page)).toHaveAttribute("title", RUNNING_TITLE);
+  await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "auto");
   await shoot(page, "2-running.png");
 
-  await toggle(page).click();
-  await expect(endLine(page)).toHaveText("你停下了自动模式");
+  await page.getByRole("button", { name: "停止回复" }).click();
+  await expect(endLine(page)).toHaveText("你停下了全自动模式");
   // 那一轮照「停止回复」那一套停：请求掐掉了、气泡底下「已停止」。
   await expect.poll(() => chatAsks(provider).at(-1)?.closed, { timeout: 10_000 }).toBe(true);
   await expect(rounds(page).nth(2)).toContainText("已停止", { timeout: 10_000 });
-  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "review");
+  await expect(modeTrigger(page)).toBeEnabled();
   await expect(composer(page)).toBeEnabled();
   await expect(apply).toBeEnabled();
   // 不再有下一步：替身不再被问、不再发一轮。

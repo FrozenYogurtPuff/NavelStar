@@ -147,8 +147,13 @@ describe("认回包", () => {
     expect(parseRoundLive({ ...value, usage: { ...value.usage, elapsedMs: null } })).toBeNull();
   });
 
-  it("按 runId 要回来的那一份：三样各认各的（正文那一份 `writer` 是第 2 步加的，老后端没这一格当 `null`）", () => {
-    expect(parseRoundMeta({ usage: USAGE, model: null, ended: null })).toEqual({ usage: USAGE, model: null, writer: null });
+  it("按 runId 要回来的那一份：各认各的（正文那一份 `writer` 是第 2 步加的、档 `mode` 是三个模式加的，老后端没这两格当 `null`）", () => {
+    expect(parseRoundMeta({ usage: USAGE, model: null, ended: null })).toEqual({ usage: USAGE, model: null, writer: null, mode: null });
+    // 三个模式（作者 10-26）：四种档照认，认不出的当没有（气泡上什么都不标，不编一个档）。
+    for (const mode of ["readonly", "review", "continuous", "auto"] as const) {
+      expect(parseRoundMeta({ usage: USAGE, model: null, mode })?.mode).toBe(mode);
+    }
+    expect(parseRoundMeta({ usage: USAGE, model: null, mode: "global" })?.mode).toBeNull();
   });
 });
 

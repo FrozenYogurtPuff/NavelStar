@@ -99,7 +99,15 @@ type StoredThreadShape = {
       readonly args: unknown;
       readonly result: unknown;
     }[];
+    /**
+     * 那一轮当时是哪一档（三个模式，作者 10-26）：气泡上标它。后端改名，表现是**气泡上再也不标档**，一条报错都没有。
+     *
+     * 能证伪：把下面的 `mode` 改成 `aiMode`，typecheck 必须红。
+     */
+    readonly mode: "readonly" | "review" | "continuous" | "auto" | null;
   }[];
+  /** 换档那几行（三个模式，作者 10-26）：后端改名，对话里那一行「从 A 换到 B」就再也不出来。能证伪：把 `modeChanges` 改成 `mode_changes`，typecheck 必须红。 */
+  readonly modeChanges: readonly { readonly at: string; readonly from: string; readonly to: string }[];
 };
 
 /** `parseStoredThread` 的 `storedSegment` 从每一段里挑的那几个键。 */

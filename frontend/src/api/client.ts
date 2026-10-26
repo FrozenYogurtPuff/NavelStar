@@ -169,22 +169,6 @@ export async function fetchCardCategories(): Promise<CardCategory[] | null> {
   }
 }
 
-/**
- * 这本书的全局锁定（只读模式）开着没有（作者 10-21，`GET /global-lock`）。和 `/work` 一起读（会话载入、换书那两处），开书那一刻就知道——晚一拍读回来，
- * 那一拍里提议上的「应用」是按得下去的。读不到（老后端没有这个接口、一时连不上）当关着：开关不该把作者挡在书外面，后端那一头照书里那一格去工具、挡提议，
- * 不靠这一格。
- */
-export async function fetchGlobalLock(signal?: AbortSignal): Promise<boolean> {
-  try {
-    const response = await fetch(`${API_BASE}/global-lock`, { signal });
-    if (!response.ok) return false;
-    const body: unknown = await response.json().catch(() => null);
-    return typeof body === "object" && body !== null && (body as { on?: unknown }).on === true;
-  } catch {
-    return false;
-  }
-}
-
 export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
   let response: Response;
   try {

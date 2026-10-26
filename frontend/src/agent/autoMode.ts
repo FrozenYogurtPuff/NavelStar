@@ -4,6 +4,8 @@ import { adoptForAi, rejectForAi, type AiAdoptHands } from "./aiDecisions";
 
 /**
  * 自动模式（作者 10-21：开着开关写下要做成的事，AI 替作者一步步推进；「运行期间用户不能干预」；单子 order-fe-auto-mode，后端 be 那一单）。
+ * 10-26 起是三个模式里的「全自动模式」：~~左下角那颗开关~~换成三个模式那个下拉（`ModeMenu.tsx`），选它就是原来的「开着」；它不存进书里，跑完回到
+ * 开跑前那一档（单子 order-fe-ai-modes 第 2 条）。跑的那几轮后端照「连贯修改」放行，书里存的档不改。
  *
  * 一次开跑这样走（圈子本身在 `CollabThread` 里，它手上有发送、停止和「这一轮结束了」）：
  * 1. 先存一份「自动模式开始前」的历史版本（`POST /history {source: "before-auto"}`），存不上不开跑。
@@ -11,22 +13,23 @@ import { adoptForAi, rejectForAi, type AiAdoptHands } from "./aiDecisions";
  * 3. 每一轮正常收尾后问一次替身（`POST /agent/threads/{id}/auto-step`，`step` 从 1 起）：先照它拍板（采纳走 `adoptForAi` 那只手、放弃走
  *    `rejectForAi`——同侧栏卡上那两颗一样的入口，锁、字还没存上那几道闸照样在），再照它说话（`say` 当一轮发出去，带
  *    `forwardedProps.auto = {runId, step}`；`stop` 就停）。
- * 4. 到了最大步数、作者关掉开关或点停止、出错，都停；停下的那一句摆在对话底下，开关回到关着。页面关了 / 刷新了就停，不自己接着跑。
+ * 4. 到了最大步数、作者点停止、出错，都停；停下的那一句摆在对话底下，下拉回到开跑前那一档（~~开关回到关着~~）。页面关了 / 刷新了就停，不自己接着跑。
  */
 
-/** 开关上那两个字。 */
-export const AUTO_MODE_LABEL = "自动模式";
 /** 开关旁边那个小框（可访问名）。 */
 export const MAX_STEPS_LABEL = "最大步数";
 /** 小框空着时的占位：空着就是不限。 */
 export const MAX_STEPS_PLACEHOLDER = "不限";
 /** 开着开关时输入框的占位。 */
 export const AUTO_PLACEHOLDER = "写下要做成的事，AI 会替你一步步推进";
-/** 跑着的时候，作者点不了的那几颗上悬停的那一句。 */
-export const AUTO_RUNNING_TITLE = "自动模式进行中，关掉「自动模式」就停";
+/**
+ * 跑着的时候，作者点不了的那几颗上悬停的那一句。~~「关掉『自动模式』就停」~~：10-26 起没有那颗开关了（左下角是三个模式那个下拉，跑着时灰着），
+ * 停在发送键那个位置（跑着时它是停止）。
+ */
+export const AUTO_RUNNING_TITLE = "全自动模式进行中，点右下角的停止就停";
 /** 开跑前那一份快照没存上（同卡上「打不成点」那一句的说法，`ChangeListPanel` 的 `NO_POINT`）。 */
 export const AUTO_SNAPSHOT_FAILED =
-  "开跑前要先存一份「自动模式开始前」的历史版本，这一步没成功，所以自动模式没有开始。可以再按一次发送。";
+  "开跑前要先存一份「自动模式开始前」的历史版本，这一步没成功，所以全自动模式没有开始。可以再按一次发送。";
 /** 替身那一次出错、后端认不出是哪一类（`code` / `message` 都是 `null`）：说这一句，原文进「详情」。 */
 export const AUTO_STEP_UNKNOWN = "替身这一步没走成";
 /** 自动发的那一句没发出去（写入没存上）：圈子停在这里。 */
@@ -252,17 +255,20 @@ export type AutoEnd =
   | { readonly kind: "stopped" }
   | { readonly kind: "failed"; readonly message: string; readonly detail: string | null };
 
-/** 对话底下那一句。 */
+/**
+ * 对话底下那一句。10-26 起叫「全自动模式」（下拉上那一项的名字，同一件事一个名字）：~~「你停下了自动模式」「自动模式完成：…」~~。气泡抬头「AI 自动 · 第 N 步」
+ * 照旧（单子 order-fe-ai-modes 第 4 条点名留着）；快照的标签「自动模式开始前」是后端写的，不在这里改。
+ */
 export function autoEndLine(end: AutoEnd): string {
   switch (end.kind) {
     case "done":
-      return `自动模式完成：${end.reason}`;
+      return `全自动模式完成：${end.reason}`;
     case "max":
       return `到了最大步数（${end.steps} 步）`;
     case "stopped":
-      return "你停下了自动模式";
+      return "你停下了全自动模式";
     case "failed":
-      return `自动模式出错停下：${end.message}`;
+      return `全自动模式出错停下：${end.message}`;
   }
 }
 

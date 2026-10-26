@@ -149,7 +149,7 @@ export type LiveDeckHandle = {
    */
   targetLocked: boolean;
   /**
-   * `targetLocked` 时悬停那一句：动到的东西锁着是「已锁定，解锁后才能应用」，全局锁定开着是「全局锁定中，关掉才能应用」（`ChangeListPanel` 的
+   * `targetLocked` 时悬停那一句：动到的东西锁着是「已锁定，解锁后才能应用」，只读锁定时是「只读锁定中，换到「允许修改」才能应用」（`ChangeListPanel` 的
    * `lockOfItem`，一处判）。没锁是 `null`。
    */
   lockedTitle: string | null;

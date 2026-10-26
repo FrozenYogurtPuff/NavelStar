@@ -410,7 +410,7 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
       [],
       [],
       [],
-      [{ usage: USAGE, model: MODEL, writer: null }, null],
+      [{ usage: USAGE, model: MODEL, writer: null, mode: null }, null],
     );
     expect(rounds.map((round) => round.usage)).toEqual([USAGE, null, null]);
     expect(rounds.map((round) => round.model)).toEqual([MODEL, null, null]);
@@ -446,7 +446,7 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
     expect(parseRoundMeta({ usage: USAGE, model: MODEL, ended: null })?.writer).toBeNull();
     const rounds = buildRounds([user("一"), assistant([text("甲")]), user("二"), assistant([text("乙")])], [], [], [], [], [], [], [
       meta,
-      { usage: USAGE, model: MODEL, writer: null },
+      { usage: USAGE, model: MODEL, writer: null, mode: null },
     ]);
     expect(rounds.map((round) => round.writer)).toEqual([{ ...WRITER, usesChatModel: true }, null]);
   });

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   APPROVE_BLOCKED_BY_GLOBAL_LOCK,
+  APPROVED_BY_LINE,
+  approvedByOf,
   APPROVE_BLOCKED_BY_RUNNING,
   HANDOFF_STATUS_LABELS,
   handoffConflictLine,
@@ -25,8 +27,9 @@ import type { LookupChapterName } from "./toolSummary";
  * - **作者直接改**（只有待批准的）：能改的是写的内容那几格——要完成什么、视点、出场的人、字数、不许写的、交接笔记三格。「写在哪」「要照应的前文」是段号和
  *   章，改错了正文模型就写到别处去，这两格不在卡上改，要换跟 AI 说（它重写一版）。存的时候 `PATCH` 带上照着改的那一版的版本号、整份替换；409（AI 刚改过）
  *   写清楚、把现在那一版摆出来，作者改的留在框里不丢，可以照它再存一次。
- * - 两颗按钮只在待批准时有：「批准，开始写」（发一轮，`forwardedProps.approveHandoff = {id, version}`）、「不要了」（`discard`）。全局锁定开着、这一轮还没
- *   说完、作者改的还没存时「批准」点不了，写明为什么。
+ * - 两颗按钮只在待批准时有：「批准，开始写」（发一轮，`forwardedProps.approveHandoff = {id, version}`）、「不要了」（`discard`）。只读锁定（三个模式里的那一档，
+ *   ~~全局锁定开着~~）、这一轮还没说完、作者改的还没存时「批准」点不了，写明为什么。
+ * - 谁批的（三个模式，作者 10-26）：抬头那一行写明——作者批的「你批准的」、连贯修改「没等你批，直接写了」、全自动模式「替你批了」（`APPROVED_BY_LINE`）。
  */
 
 type Draft = {
@@ -131,7 +134,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 export type HandoffCardProps = {
   handoff: Handoff;
   lookupChapterName: LookupChapterName;
-  /** 全局锁定开着：「批准」点不了。 */
+  /** 只读锁定此刻管用（三个模式里的那一档，~~全局锁定开着~~）：「批准」点不了。 */
   globalLock: boolean;
   /** 这条对话正有一轮在跑：「批准」点不了（批准是另发一轮）。 */
   running: boolean;
@@ -163,6 +166,7 @@ export function HandoffCard({ handoff, lookupChapterName, globalLock, running, o
   }, [pending]);
 
   const rows = handoffRows(handoff.handoff, lookupChapterName);
+  const approvedBy = approvedByOf(handoff);
   const conflict = editing !== null && editing.base !== handoff.version;
   const approveBlocked = globalLock
     ? APPROVE_BLOCKED_BY_GLOBAL_LOCK
@@ -217,6 +221,12 @@ export function HandoffCard({ handoff, lookupChapterName, globalLock, running, o
         <span data-handoff-version-line="" className="text-[11px] text-[#a0958a]">
           {handoffVersionLine(handoff)}
         </span>
+        {/* 谁批的（三个模式，作者 10-26）：连贯修改、全自动模式没等作者点「批准」就写了，卡上写明；作者自己批的也说一句。还没批的不写。 */}
+        {approvedBy !== null && (
+          <span data-handoff-approved-by={approvedBy} className="text-[11px] text-[#8a7f75]">
+            {APPROVED_BY_LINE[approvedBy]}
+          </span>
+        )}
       </div>
       {handoff.lastError !== null && (
         <p data-handoff-last-error="" className="mt-1 text-[12px] leading-5 text-[#9a5a00]">

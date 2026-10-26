@@ -12,6 +12,7 @@ const SHEET = {
 };
 const HANDOFF = {
   id: "h1", version: 2, editedBy: "ai", status: "pending", createdRoundId: "r1", updatedRoundId: "r1", handoff: SHEET, proposalItemId: null, lastError: null,
+  approvedBy: null,
 };
 
 function json(status: number, body: unknown): Response {
@@ -25,6 +26,10 @@ describe("一张交接单的形状", () => {
     expect(parsed?.handoff.notes.details).toEqual(["信封是青绫纸"]);
     expect(parsed?.lastError).toBeNull();
     expect(parseHandoff({ ...HANDOFF, lastError: { message: "停了" } })?.lastError).toEqual({ message: "停了" });
+    // 谁批的（三个模式，作者 10-26）：三种照收，还没批是 `null`。
+    for (const approvedBy of ["author", "continuous", "auto"] as const) {
+      expect(parseHandoff({ ...HANDOFF, status: "written", approvedBy })?.approvedBy).toBe(approvedBy);
+    }
   });
 
   it.each([
@@ -41,6 +46,8 @@ describe("一张交接单的形状", () => {
     ["refs 里一处缺段号", { handoff: { ...SHEET, refs: [{ chapter_id: "c3", paragraph_start: 0 }] } }],
     ["length 不是数", { handoff: { ...SHEET, length: "300" } }],
     ["createdRoundId 是 null", { createdRoundId: null }],
+    ["approvedBy 认不出", { approvedBy: "someone" }],
+    ["缺了 approvedBy", { approvedBy: undefined }],
   ])("拒：%s", (_what, defect) => {
     expect(parseHandoff({ ...HANDOFF, ...defect })).toBeNull();
   });

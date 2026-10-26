@@ -22,14 +22,11 @@ export type LockLook = "none" | "own" | "inherited" | "partial";
 export const LOCKED_PROPOSAL_TITLE = "已锁定，解锁后才能应用";
 
 /**
- * 全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书一个开关，存在书里。
- * 开着时待处理的提议「应用」「一次同意」「应用选中的 N 条」都灰，悬停这一句（同 `LOCKED_PROPOSAL_TITLE` 那一套，`ChangeListPanel` 的
- * `lockOfItem` 一处判）。
+ * 只读锁定（三个模式里的那一档，作者 10-26；~~全局锁定（只读模式）开关~~，作者 10-21）：整本书一个档，存在书里。只读锁定时待处理的提议「应用」
+ * 「一次同意」「应用选中的 N 条」都灰，悬停这一句（同 `LOCKED_PROPOSAL_TITLE` 那一套，`ChangeListPanel` 的 `lockOfItem` 一处判）。
+ * ~~「只读锁定中，关掉才能应用」~~：没有开关可关了，换档在协作栏左下角那个下拉里（单子 order-fe-ai-modes 第 3 条）。
  */
-export const GLOBAL_LOCK_PROPOSAL_TITLE = "只读锁定中，关掉才能应用";
-
-/** 底栏那颗「全局锁定」开关上悬停那一句（单子原话）。 */
-export const GLOBAL_LOCK_TITLE = "开着时 AI 只读、只给意见，不改这本书；你自己照样能改";
+export const GLOBAL_LOCK_PROPOSAL_TITLE = "只读锁定中，换到「允许修改」才能应用";
 
 export type LockView = {
   look: LockLook;

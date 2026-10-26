@@ -1,5 +1,6 @@
 import { AGUIError } from "@ag-ui/client";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -14,7 +15,9 @@ import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
-import { GLOBAL_LOCK_TITLE } from "../lockView";
+import { DEFAULT_AI_MODE, modeChangeText, type AiMode, type AiModeState, type ModeChange, type ModeChoice } from "../api/aiMode";
+import { mergeModeChanges, modeChangesBeforeRounds } from "./modeChanges";
+import { ModeMenu } from "./ModeMenu";
 import {
   useComposerSlot,
   useComposerSlotCollapse,
@@ -83,7 +86,6 @@ import type { RoundMeta } from "./roundUsage";
 import { waitingAdoptions } from "./aiDecisions";
 import { createHistoryVersion } from "../api/writes";
 import {
-  AUTO_MODE_LABEL,
   AUTO_PLACEHOLDER,
   AUTO_RUNNING_TITLE,
   AUTO_SEND_BLOCKED,
@@ -152,15 +154,25 @@ export type PendingAsk = {
   quote: QuoteTarget | null;
 };
 
+/** 没给 `modeChanges` 时的那一份（缺省参数每次新建一个空数组，依赖表会以为它变了）。 */
+const NO_MODE_CHANGES: readonly ModeChange[] = [];
+
 export type CollabThreadProps = {
   /** `null` 表示还没有落在任何一章上——没有焦点就没有脉络。 */
   focus: AgentFocus | null;
   /**
-   * 全局锁定（只读模式）开着没有（作者 10-21）：整本书一个开关，存在书里，会话那一格（`session.globalLock`）。底栏那颗「全局锁定」照它画；
-   * 不给 `onGlobalLock` 就不摆那一颗。
+   * 这本书是哪一档（三个模式，作者 10-26，会话那一格 `session.aiMode`，存在书里）：左下角那个下拉照它画（~~左下角「自动模式」开关、右边「只读锁定」按钮~~，
+   * 单子 order-fe-ai-modes 第 1 条）。下拉一直在（同原来那颗「自动模式」开关）；不给 `onAiMode` 时选书里那三档什么都不发，全自动模式照常。
+   */
+  aiMode?: AiModeState;
+  onAiMode?: (mode: AiMode) => void;
+  /** 本次会话里换过的档（会话那一格 `session.modeChanges`）：和库里读回来的那一份并起来，按时间在气泡之间插「从 A 换到 B」那一行。 */
+  modeChanges?: readonly ModeChange[];
+  /**
+   * 只读锁定此刻管不管用（`session.globalLock`：书里存的是只读锁定、全自动模式没在跑）。交接单卡上「批准」照它灰。~~全局锁定（只读模式）开关~~
+   * （作者 10-21）。
    */
   globalLock?: boolean;
-  onGlobalLock?: (on: boolean) => void;
   /**
    * 这一格跑的是哪一条对话——**由外面给**，不在这里从焦点算。
    *
@@ -561,8 +573,10 @@ function PinnedThread({
   onQuoteDismiss,
   onQuoteReveal,
   threadId,
+  aiMode = DEFAULT_AI_MODE,
+  onAiMode,
+  modeChanges: sessionModeChanges = NO_MODE_CHANGES,
   globalLock = false,
-  onGlobalLock,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const [failure, setFailureState] = useState<ChatFailure | null>(null);
   /**
@@ -1106,6 +1120,16 @@ function PinnedThread({
   const rounds = deletedRounds.size === 0 ? allRounds : allRounds.filter((round) => !deletedRounds.has(round.id));
   /** 每一块方向最近那一次选的是哪一个（库里读回来的和本次发的一起按先后算，`quote.ts`）：刷新之后方向块上的记号照它标（作者 10-11）。 */
   const marks = directionMarks(rounds);
+  /**
+   * 换档那一行（三个模式，作者 10-26）：库里读回来的那一份（这条对话第一轮到最后一轮之间的）和本次会话里刚换的那几次并起来，插在两轮之间
+   * （`modeChanges.ts`）。
+   */
+  const storedModeChanges = stored?.kind === "ok" ? stored.modeChanges : NO_MODE_CHANGES;
+  const shownModeChanges = useMemo(
+    () => mergeModeChanges(storedModeChanges, sessionModeChanges),
+    [storedModeChanges, sessionModeChanges],
+  );
+  const modeLines = modeChangesBeforeRounds(rounds, shownModeChanges);
   /**
    * 气泡顶上那条引用块点中了哪一轮里的哪一处（作者 10-11）：那一轮切到「回复」、滚过去、闪一下。`token` 每点一次换一个，同一处连点两次
    * 也滚得动。只是跳过去看，不进 live、不改状态。
@@ -1677,13 +1701,19 @@ function PinnedThread({
     if (answering) stop();
   };
 
-  /** 开关那一下：跑着就是中断；没跑就是开 / 关。 */
-  const toggleAuto = () => {
-    if (autoRef.current !== null) {
-      interruptAuto();
+  /**
+   * 下拉选了一档（三个模式，作者 10-26）：「全自动模式」是这一格自己记着（`autoOn`，不存进书里），选别的三档是换书里那一档（`onAiMode`，同一档再选
+   * 一次那一头什么都不发），同时放下全自动模式——停了的时候下拉自然回到开跑前那一档（书里那一档跑的时候没动）。跑着时下拉是灰的，走不到这里。
+   * ~~开关那一下：跑着就是中断；没跑就是开 / 关~~（`toggleAuto`）：停在发送键那个位置（跑着时它是停止）。
+   */
+  const chooseMode = (choice: ModeChoice) => {
+    if (autoRef.current !== null) return;
+    if (choice === "auto") {
+      setAutoOn(true);
       return;
     }
-    setAutoOn((on) => !on);
+    setAutoOn(false);
+    onAiMode?.(choice);
   };
 
   /** 「AI 自动」气泡上那一行：本次会话里那一步记着的结局；刷新以后照读回来的那一步算（再照此刻的状态核一遍，`tallyOfRecord`）。 */
@@ -1814,15 +1844,13 @@ function PinnedThread({
   const composerProps = {
     text: draft,
     onTextChange: setDraft,
-    // 自动模式（作者 10-21）：左下角那颗开关、旁边「最大步数」那个框；跑着时框和发送灰掉，停止那一颗一直在（`autoActive`）。
+    // 三个模式（作者 10-26）：左下角那个下拉，选「全自动模式」时旁边照旧「最大步数」那个框；跑着时下拉、框、发送灰掉，停止那一颗一直在（`autoActive`）。
     autoOn,
-    onToggleAuto: toggleAuto,
     maxStepsText,
     onMaxStepsText: (next: string) => setMaxStepsText(cleanMaxSteps(next)),
     autoActive,
-    // 全局锁定（作者 10-21「全局锁定（只读模式）」）：整本书一个开关，外面给（会话那一格，存在书里），底栏那颗开关读它、改它。
-    globalLock,
-    onGlobalLock,
+    aiMode,
+    onChooseMode: chooseMode,
     waiting,
     deciding,
     notice: unsavedNotice ?? snapshotNotice,
@@ -1914,8 +1942,11 @@ function PinnedThread({
                   (quote.kind === "card" ? renderProposedItem !== undefined : onPickDirection !== undefined);
                 const home = quote === null || !quoteDrawn ? null : quoteHome(rounds, quote);
                 return (
+                  <Fragment key={round.id}>
+                  {(modeLines.get(index) ?? []).map((change) => (
+                    <ModeChangeLine key={`${change.at}|${change.from}|${change.to}`} change={change} />
+                  ))}
                   <CollabRound
-                    key={round.id}
                     round={round}
                     ordinal={index + 1}
                     // 第一轮、以及焦点和上一轮不同的那一轮，抬头上印钉在哪（CONTROL 2026-10-01 返修）。
@@ -1946,6 +1977,7 @@ function PinnedThread({
                         : undefined
                     }
                   />
+                  </Fragment>
                 );
               })}
               </div>
@@ -2203,10 +2235,9 @@ function Composer({
   disabledReason = null,
   onOpenSettings,
   label = COMPOSER_LABEL,
-  globalLock = false,
-  onGlobalLock,
+  aiMode = DEFAULT_AI_MODE,
+  onChooseMode,
   autoOn = false,
-  onToggleAuto,
   maxStepsText = "",
   onMaxStepsText,
   autoActive = false,
@@ -2256,14 +2287,12 @@ function Composer({
   onOpenSettings?: () => void;
   /** 框上那句话（可访问名，占位字后面多一个「…」）。缺省是「对这一章说点什么」。 */
   label?: string;
-  /** 全局锁定开着没有（见 `CollabThreadProps.globalLock`）。 */
-  globalLock?: boolean;
-  /** 按那颗开关。不给就不摆。 */
-  onGlobalLock?: (on: boolean) => void;
-  /** 「自动模式」开关开着没有（见 `CollabThread` 的 `autoOn`）。 */
+  /** 这本书是哪一档（见 `CollabThreadProps.aiMode`）。 */
+  aiMode?: AiModeState;
+  /** 下拉选了一档（见 `CollabThread` 的 `chooseMode`）。不给就不摆那个下拉。 */
+  onChooseMode?: (choice: ModeChoice) => void;
+  /** 下拉上选了「全自动模式」没有（见 `CollabThread` 的 `autoOn`）。 */
   autoOn?: boolean;
-  /** 按那颗开关（跑着时就是中断）。不给就不摆。 */
-  onToggleAuto?: () => void;
   /** 「最大步数」那个框里的字。空着 = 不限。 */
   maxStepsText?: string;
   onMaxStepsText?: (next: string) => void;
@@ -2512,29 +2541,19 @@ function Composer({
       */}
       <div data-composer-foot="" className={`flex flex-wrap-reverse items-center gap-2 ${floating ? "mt-2" : "mt-1"}`}>
         {/*
-          「自动模式」（作者 10-21）：**左下角**（右下角是模型、思考设置和发送，作者 09-11 定的，不动）——`mr-auto` 把这一组顶到最左。开着时旁边
-          一个小框「最大步数」：空着不限，只收正整数（`cleanMaxSteps`）。跑着时开关照样按得下去（按下去就是中断），框灰掉。
+          三个模式那个下拉（作者 10-26；单子 order-fe-ai-modes 第 1 条）：**左下角**（右下角是模型、思考设置和发送，作者 09-11 定的，不动）——`mr-auto`
+          把这一组顶到最左。~~「自动模式」那颗开关~~（作者 10-21）在这个位置；~~右边「只读锁定」那颗按钮~~也并进来。选「全自动模式」时旁边照旧一个小框
+          「最大步数」：空着不限，只收正整数（`cleanMaxSteps`）。跑着时下拉和框都灰掉（停在发送键那个位置）。
         */}
-        {onToggleAuto !== undefined && (
+        {onChooseMode !== undefined && (
           <div data-auto-mode-group="" className="mr-auto flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              aria-pressed={autoOn || autoActive}
-              data-auto-mode={autoActive ? "running" : autoOn ? "on" : "off"}
-              title={autoActive ? "关掉就停下自动模式" : autoOn ? "开着：按发送，AI 会替你一步步推进" : "开了以后写下要做成的事，AI 会替你一步步推进"}
-              onClick={onToggleAuto}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition ${
-                autoOn || autoActive
-                  ? "bg-auto-wash font-medium text-auto-ink ring-1 ring-auto-edge hover:bg-auto-bubble"
-                  : "text-[#8d8277] hover:bg-[#f2ede5] hover:text-[#5c554e]"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-block h-1.5 w-1.5 rounded-full ${autoActive ? "animate-pulse bg-auto-mark" : autoOn ? "bg-auto-mark" : "bg-[#c9bfb3]"}`}
-              />
-              {AUTO_MODE_LABEL}
-            </button>
+            <ModeMenu
+              value={autoOn || autoActive ? "auto" : aiMode.mode}
+              editMode={aiMode.editMode}
+              disabled={autoActive}
+              disabledTitle={AUTO_RUNNING_TITLE}
+              onChoose={onChooseMode}
+            />
             {(autoOn || autoActive) && (
               <label className="inline-flex items-center gap-1 text-[12px] text-[#8d8277]">
                 <span>{MAX_STEPS_LABEL}</span>
@@ -2560,30 +2579,7 @@ function Composer({
             在这个白盒子的左上角，和输入框排在同一行的最前面。这一排从此只剩右边那三样。
           */}
           <AgentPicker variant="inline" />
-          {/*
-            全局锁定（只读模式）（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」）：整本书、所有对话一个开关，
-            存在书里（`session.globalLock`，`PUT /global-lock`）。开着时 AI 只读、只给意见——后端每一轮只给模型不改书的那几个工具（`backend/agent.py`
-            的 `_global_lock_tools`），记提议那一道也挡（`locks.check_proposal`）；已有提议的「应用」都灰（`ChangeListPanel` 的 `lockOfItem`）。各条锁
-            照常显示、照常能点，作者自己照样能改。摆在模型、思考那两格和发送键之间（整条靠右）：左下角留给以后的「自动模式」（CONTROL 10-21）。开着时
-            那一颗上色、锁合上（`drawnGlyphs` 的 `lock`），不用点开就看得出这本书锁着。
-          */}
-          {onGlobalLock !== undefined && (
-            <button
-              type="button"
-              aria-pressed={globalLock}
-              title={GLOBAL_LOCK_TITLE}
-              data-global-lock={globalLock ? "on" : "off"}
-              onClick={() => onGlobalLock(!globalLock)}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition ${
-                globalLock
-                  ? "bg-[#fbecd0] font-medium text-[#7a4f0e] ring-1 ring-[#e3c58c] hover:bg-[#f7e2bb]"
-                  : "text-[#8d8277] hover:bg-[#f2ede5] hover:text-[#5c554e]"
-              }`}
-            >
-              <Glyph name={globalLock ? "lock" : "lockOpen"} className="text-[12px]" />
-              只读锁定
-            </button>
-          )}
+          {/* ~~全局锁定（只读模式）那颗按钮~~（作者 10-21）：10-26 起是三个模式里的只读锁定那一档，在左下角那个下拉里。 */}
           {((running && !waiting) || autoActive) && onStop !== undefined ? (
             /*
               **一轮在跑时，这一颗是「停止回复」**（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：
@@ -2663,5 +2659,22 @@ export function Notice({ title, children }: { title: string; children: ReactNode
       <p className="text-[13px] font-medium text-[#3f4844]">{title}</p>
       <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{children}</p>
     </div>
+  );
+}
+
+/**
+ * 换档那一行（三个模式，作者 10-26；单子 order-fe-ai-modes 第 5 条）：两轮之间一行小字「从「允许修改·复核」换到「允许修改·连贯」」。不抢眼：比气泡上的字
+ * 小一号、淡一点，左右两条细线，不占一张卡。
+ */
+function ModeChangeLine({ change }: { change: ModeChange }) {
+  return (
+    <p
+      data-mode-change={`${change.from}>${change.to}`}
+      className="flex items-center gap-2 text-[11px] leading-4 text-[#a99e93]"
+    >
+      <span aria-hidden="true" className="h-px flex-1 bg-[#ebe4da]" />
+      <span>{modeChangeText(change)}</span>
+      <span aria-hidden="true" className="h-px flex-1 bg-[#ebe4da]" />
+    </p>
   );
 }

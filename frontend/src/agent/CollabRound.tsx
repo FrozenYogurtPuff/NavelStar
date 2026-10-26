@@ -4,6 +4,7 @@ import { imeComposing } from "../ime";
 import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
 import { AUTO_RUNNING_TITLE, autoBubbleHead, useAutoRunning } from "./autoMode";
+import { MODE_LABEL } from "../api/aiMode";
 import {
   directionSentence,
   directionsOf,
@@ -540,6 +541,9 @@ export function CollabRound({
   }, [tab, proposalRequest]);
 
   const showProcess = hasProcess && tab === "process";
+  const roundMode = round.mode ?? null;
+  const modeTag =
+    roundMode === null || roundMode === "auto" || auto !== null ? null : { mode: roundMode, text: MODE_LABEL[roundMode] };
 
   return (
     <article
@@ -584,6 +588,16 @@ export function CollabRound({
             </>
           )}
           {time !== null && ` · ${time}`}
+          {/*
+            这一轮当时是哪一档（三个模式，作者 10-26；单子 order-fe-ai-modes 第 4 条）：同这一行一样大、一样淡，不另起一行、不上色。全自动模式那几轮照旧
+            「AI 自动 · 第 N 步」（气泡上那一行），不另标；旧轮（`null`）什么都不标。
+          */}
+          {modeTag !== null && (
+            <>
+              {" · "}
+              <span data-round-mode={modeTag.mode}>{modeTag.text}</span>
+            </>
+          )}
         </span>
         {modelText !== null && <ModelTag text={modelText} />}
       </div>

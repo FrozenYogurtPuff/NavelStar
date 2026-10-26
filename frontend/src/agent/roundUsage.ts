@@ -1,3 +1,4 @@
+import { parseRoundMode, type RoundMode } from "../api/aiMode";
 import type { components } from "../api/schema";
 import { EFFORT_LABELS } from "../settings/panel";
 
@@ -41,8 +42,16 @@ export type RoundModelInfo = {
  */
 export type RoundWriter = Readonly<components["schemas"]["AgentRoundWriter"]>;
 
-/** 本次会话里刚回完的那一轮按 runId 要回来的那一份（`GET /agent/threads/{threadId}/runs/{runId}/meta`）。 */
-export type RoundMeta = { readonly usage: RoundUsage | null; readonly model: RoundModelInfo | null; readonly writer: RoundWriter | null };
+/**
+ * 本次会话里刚回完的那一轮按 runId 要回来的那一份（`GET /agent/threads/{threadId}/runs/{runId}/meta`）。`mode`：这一轮当时是哪一档（三个模式，作者 10-26；
+ * 老后端没有这一格，是 `null`）。
+ */
+export type RoundMeta = {
+  readonly usage: RoundUsage | null;
+  readonly model: RoundModelInfo | null;
+  readonly writer: RoundWriter | null;
+  readonly mode: RoundMode | null;
+};
 
 /**
  * 一轮进行中，后端在事件流里插的那一份（作者 10-16：「加载的时候，「↑ 1.1M · ↓ 1.1k · 缓存 读 1.1M · 1 min 45 s · 25 tok/s」能不能一直更新呢」；
@@ -168,7 +177,12 @@ export function parseLiveWriter(value: unknown): LiveWriter | null {
 export function parseRoundMeta(value: unknown): RoundMeta | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
-  return { usage: parseRoundUsage(record.usage), model: parseRoundModel(record.model), writer: parseRoundWriter(record.writer) };
+  return {
+    usage: parseRoundUsage(record.usage),
+    model: parseRoundModel(record.model),
+    writer: parseRoundWriter(record.writer),
+    mode: parseRoundMode(record.mode),
+  };
 }
 
 /** 进行中那一份（`RoundLive`）。形状不对（缺了第几份、耗时）当没有：那一行不画，不编数。 */

@@ -21,6 +21,7 @@
  */
 // 提议快照的形状只认一份：清单读回来的条目用的是同一个判断（`writes.ts`）。
 import { isChangeItemView, type ChangeItemView } from "../api/writes";
+import { parseModeChanges, parseRoundMode, type ModeChange, type RoundMode } from "../api/aiMode";
 import { parseAutoSteps, parseRoundAuto, type AutoStepRecord, type RoundAuto } from "./autoMode";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
@@ -242,6 +243,12 @@ export type Round = {
    * 「采纳了 2 条……」从这里读。本次会话里的轮次没有（那几步的结局这一格自己记着）。
    */
   readonly autoSteps?: readonly AutoStepRecord[];
+  /**
+   * 这一轮当时是哪一档（三个模式，作者 10-26，`api/aiMode.ts`）：只读锁定 / 允许修改·复核 / 允许修改·连贯，全自动模式那几轮是 `auto`。气泡上标出来
+   * （`auto` 那几轮照旧「AI 自动 · 第 N 步」，不另标）。库里读回来的轮次从服务端那一轮的 `mode` 认；本次会话里的轮次同 `usage`，是按 runId 要回来的那一份
+   * （`sentMeta`）。旧轮、老后端、还没要回来 = `null` / 没有：什么都不标。
+   */
+  readonly mode?: RoundMode | null;
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -543,6 +550,7 @@ export function buildRounds(
       usage: sentMeta[index]?.usage ?? null,
       model: sentMeta[index]?.model ?? null,
       writer: sentMeta[index]?.writer ?? null,
+      mode: sentMeta[index]?.mode ?? null,
       auto: sentAuto[index] ?? null,
       live,
       segments,
@@ -598,7 +606,11 @@ export function mergeRounds(stored: readonly Round[], live: readonly Round[]): R
  * 话没了」，然后他会去找记录。所以这一支要在界面上说出来。
  */
 export type StoredThread =
-  | { readonly kind: "ok"; readonly rounds: Round[] }
+  /**
+   * `modeChanges`：这条对话从第一轮到最后一轮之间换过的档（三个模式，作者 10-26：「换档那一刻在对话里留一行『从 A 换到 B』」），后端只带这一段时间里的；
+   * 老后端没有这一格，是空的。
+   */
+  | { readonly kind: "ok"; readonly rounds: Round[]; readonly modeChanges: readonly ModeChange[] }
   | { readonly kind: "absent" }
   | { readonly kind: "unreadable"; readonly message: string }
   | { readonly kind: "unsupported" };
@@ -739,6 +751,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         writer?: unknown;
         auto?: unknown;
         autoSteps?: unknown;
+        mode?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
       const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";
@@ -781,8 +794,11 @@ export function parseStoredThread(payload: unknown): StoredThread {
         // 自动模式那两格（be 那一单）：旧后端没有，就是作者自己发的、后面没挂替身那几步。
         auto: parseRoundAuto(record.auto),
         autoSteps: parseAutoSteps(record.autoSteps),
+        // 那一轮当时的档（三个模式，be 那一单）：旧轮、老后端没有，就是 `null`，气泡上什么都不标。
+        mode: parseRoundMode(record.mode),
         source: "stored",
       };
     }),
+    modeChanges: parseModeChanges((payload as { modeChanges?: unknown }).modeChanges),
   };
 }

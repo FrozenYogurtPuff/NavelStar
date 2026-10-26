@@ -2883,9 +2883,12 @@ function CollabTab({
       live={
       <CollabThread
         threadId={threadId}
-        // 全局锁定（作者 10-21「全局锁定（只读模式）」）：底栏那颗开关，整本书一个，存在书里（会话那一格）。
+        // 三个模式（作者 10-26）：左下角那个下拉，整本书一个档，存在书里（会话那一格）；换档那一行要本次会话里换过的那几次。
+        // 只读锁定此刻管不管用（`globalLock`，交接单「批准」照它灰）是会话算好的。~~底栏「全局锁定」开关~~（作者 10-21）。
+        aiMode={session.aiMode}
+        onAiMode={session.setAiMode}
+        modeChanges={session.modeChanges}
         globalLock={session.globalLock}
-        onGlobalLock={session.setGlobalLock}
         /* 看目录或只读那一条时，正在说的那一条藏着（`CollabPane`），导航条也不挂（D18）。 */
         transcriptHidden={view.kind !== "live"}
         onConversationState={handleConversationState}

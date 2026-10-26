@@ -17,7 +17,8 @@ import { VariantA } from "./VariantA";
  * - **拍板走 `adoptForAi` / `rejectForAi`**（单子：「`decisions` 逐条走 `adoptForAi` 那只手……不许另写一条写作品的路」；memory「同一个函数要
  *   用模块探针守」）：探针包的是真实现（`vi.mock` + `vi.fn(actual)`），问的是「会话交出去的那一下有没有调它、调的是哪一条」，作品、状态照真的
  *   记下来。另写一条写作品的路（直接 PUT 正文、PATCH 状态）这里两样都看得见：探针没被调，或者调了却不是那几条。
- * - **跑着时那几颗灰**：卡上「应用」「放弃」、胶囊上那一排，悬停「自动模式进行中，关掉「自动模式」就停」；开关和停止照样按得下去。
+ * - **跑着时那几颗灰**：卡上「应用」「放弃」、胶囊上那一排，悬停「全自动模式进行中，点右下角的停止就停」；停止照样按得下去，左下角那个下拉灰着
+ *   （~~「自动模式」开关照样按得下去、关掉就是中断~~，10-26 起是三个模式那个下拉）。
  *
  * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + live 卡），网络换成桩（同 `ai-decide.test.tsx`）。
  */
@@ -194,7 +195,8 @@ function open(): () => Session {
 
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
 const card = (itemId: string) => document.querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
-const toggle = () => screen.getByRole("button", { name: "自动模式" });
+/** 左下角那个下拉（三个模式，~~「自动模式」开关~~）。 */
+const modeTrigger = () => screen.getByRole("button", { name: /^AI 模式：/ });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => screen.queryByRole("group", { name: "live mode 导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
 
@@ -203,9 +205,10 @@ async function listed(n: number) {
   await act(async () => undefined);
 }
 
-/** 开开关、填步数、写目标、按发送（从底栏那一颗走，同作者）。 */
+/** 下拉选「全自动模式」、填步数、写目标、按发送（从底栏那一个走，同作者）。 */
 async function start(goal: string, maxSteps: string) {
-  fireEvent.click(toggle());
+  fireEvent.click(modeTrigger());
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^全自动模式/ }));
   fireEvent.change(screen.getByRole("textbox", { name: "最大步数" }), { target: { value: maxSteps } });
   fireEvent.change(screen.getByLabelText("对这一章说点什么"), { target: { value: goal } });
   await act(async () => {
@@ -302,14 +305,14 @@ describe("半路关开关", () => {
     await listed(3);
     await start("把这一章收一收", "");
 
-    // 第一条（a）已经按下去、正文那一笔攥在桩手里：这时关开关。
+    // 第一条（a）已经按下去、正文那一笔攥在桩手里：这时点停止（~~关开关~~）。
     await waitFor(() => expect(calls.some((call) => call.method === "PUT" && JSON.stringify(call.body).includes("雨下到三更才歇"))).toBe(true));
     expect(vi.mocked(adoptForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([["a"]]);
     await act(async () => {
-      fireEvent.click(toggle());
+      fireEvent.click(screen.getByRole("button", { name: "停止回复" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(document.querySelector("[data-auto-end]")?.textContent).toBe("你停下了自动模式");
+    expect(document.querySelector("[data-auto-end]")?.textContent).toBe("你停下了全自动模式");
 
     // 放开：a 照它自己那一下落定；之后放空几拍，b 一直没被按。
     await act(async () => {
@@ -327,7 +330,7 @@ describe("半路关开关", () => {
 });
 
 describe("跑着的时候", () => {
-  it("卡上「应用」「放弃」、胶囊上那一排灰掉、悬停那一句；开关、停止能点；关掉开关以后都回来", async () => {
+  it("卡上「应用」「放弃」、胶囊上那一排灰掉、悬停那一句；下拉灰着、停止能点；停了以后都回来", async () => {
     const items = three();
     stub(items, { hang: true });
     open();
@@ -350,13 +353,13 @@ describe("跑着的时候", () => {
       expect(button).toHaveAttribute("title", AUTO_RUNNING_TITLE);
     }
     expect(screen.getByLabelText("对这一章说点什么")).toBeDisabled();
-    expect(toggle()).toBeEnabled();
+    expect(modeTrigger()).toBeDisabled();
 
     await act(async () => {
-      fireEvent.click(toggle());
+      fireEvent.click(screen.getByRole("button", { name: "停止回复" }));
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
-    expect(document.querySelector("[data-auto-end]")?.textContent).toBe("你停下了自动模式");
+    expect(document.querySelector("[data-auto-end]")?.textContent).toBe("你停下了全自动模式");
     await waitFor(() => expect(apply()).toBeEnabled());
     expect(reject()).toBeEnabled();
     expect(apply()).not.toHaveAttribute("title", AUTO_RUNNING_TITLE);

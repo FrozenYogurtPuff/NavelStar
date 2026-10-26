@@ -171,6 +171,11 @@ export type HandoffPlan = {
   usage?: Record<string, unknown> | null;
   drafted?: string;
   reply?: string;
+  /**
+   * 写交接单那一次调用的 id（缺省 `HANDOFF_CALL_ID`）。「这条对话里写过没有」认的就是它：同一条对话里要再起草一张新的（三个模式那一份：连贯写完一张，换回复核
+   * 再起草一张），换一个 id 再 `handoff` 一次——历史里没有这个 id 的结果，就再调一次 `draft_handoff`（不带 `handoff_id`，后端新起一张）。
+   */
+  callId?: string;
 };
 
 /** 正文那一边的一次请求：问的哪个模型、带没带工具、整份请求里的字（说明、交接包都在里面），断没断。 */
@@ -485,14 +490,15 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     }
     // 交接（`handoff`）：这条对话里头一次被问调 `draft_handoff`；那一次的结果回来了（这一轮接着问、之后几轮的历史里）就只说一句话。
     if (handing !== null && tools.includes("draft_handoff")) {
-      const drafted = toolResults.some((one) => one.toolCallId === HANDOFF_CALL_ID);
+      const callId = handing.callId ?? HANDOFF_CALL_ID;
+      const drafted = toolResults.some((one) => one.toolCallId === callId);
       if (!drafted) {
-        response.end(interleavedToolCalls(name, [{ id: HANDOFF_CALL_ID, name: "draft_handoff", args: handing.args }], 3, usage) + "data: [DONE]\n\n");
+        response.end(interleavedToolCalls(name, [{ id: callId, name: "draft_handoff", args: handing.args }], 3, usage) + "data: [DONE]\n\n");
         return;
       }
       // 刚写完交接单（最后一条是那一次调用的结果）说 `drafted`；批准那一轮（最后一条是后端替它调的交给正文模型写的结果）、之后几轮说 `reply`。
       const last = (body.messages ?? []).at(-1);
-      const justDrafted = last?.role === "tool" && last.tool_call_id === HANDOFF_CALL_ID;
+      const justDrafted = last?.role === "tool" && last.tool_call_id === callId;
       response.write(chunk(name, { role: "assistant", content: justDrafted ? (handing.drafted ?? "交接单写好了，你看一眼。") : (handing.reply ?? "写好了，在清单里。") }));
       response.write(chunk(name, {}, "stop", usage));
       response.end("data: [DONE]\n\n");
