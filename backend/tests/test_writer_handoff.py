@@ -530,6 +530,30 @@ def test_an_approval_that_does_not_hold_sends_nothing_and_leaves_the_handoff(boo
     assert _results(book, "write_prose") == [] and list_thread_items(book, THREAD) == []
 
 
+def test_a_lock_set_after_the_approval_check_still_stops_the_write(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """批准那一下核过了，作者紧接着把这一章锁了（核完到开写之间）：`write_prose` 开写之前再查一遍，一个正文模型请求都不发，交接单回到待批准、记着那句话。
+    刀：`write_prose` 不再查一遍（只靠批准前那一道）→ 这一条红。"""
+    from backend.locks import toggle_lock
+
+    _settings()
+    providers, one = _drafted(book, monkeypatch, [FIRST])
+    real_approve = agent_module._approve
+
+    def approve_then_lock(*args: Any, **kwargs: Any) -> Any:
+        checked = real_approve(*args, **kwargs)
+        toggle_lock(book, "chapter", "c3")
+        return checked
+
+    monkeypatch.setattr(agent_module, "_approve", approve_then_lock)
+    _post(book, APPROVE, run="run-2", approve={"id": one["id"], "version": 1})
+    assert providers.handoffs == []
+    result = _results(book, "write_prose")[0]
+    assert result["error"] == "invalid_target" and "定版" in result["message"]
+    after = _handoffs(book)[0]
+    assert after["status"] == "pending" and after["lastError"] == {"message": result["message"]}
+    assert list_thread_items(book, THREAD) == []
+
+
 def test_a_malformed_approval_is_refused_before_anything_runs(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _settings()
     Providers(["好。"], []).install(monkeypatch)
