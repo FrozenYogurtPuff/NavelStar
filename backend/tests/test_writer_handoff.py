@@ -419,6 +419,26 @@ def test_discarding_and_then_approving_writes_nothing(book: Path, monkeypatch: p
     assert "这一次没有交给正文模型写" in json.dumps(providers.chat[-1]["messages"], ensure_ascii=False)
 
 
+@pytest.mark.parametrize("status", ["written", "discarded"])
+def test_a_handoff_that_is_no_longer_pending_cannot_be_patched(book: Path, monkeypatch: pytest.MonkeyPatch, status: str) -> None:
+    """写成了的、作者放弃了的交接单再 PATCH（版本对得上、内容合规）→ 409 `handoff_conflict`，带上现在那一份；存着的那一份一个字没变、版本没变
+    （刀 C5b：接口那一道和 `handoff_store.author_edit` 那一道一起拿掉 → 这一条红）。"""
+    _settings()
+    if status == "written":
+        _draft_and_approve(book, monkeypatch, _handoff(), [FIRST])
+    else:
+        _, one = _drafted(book, monkeypatch)
+        assert TestClient(create_app(book)).post(f"/agent/threads/{THREAD}/handoffs/{one['id']}/discard").status_code == 200
+    [before] = _handoffs(book)
+    assert before["status"] == status
+    response = _patch(book, before["id"], before["version"], {**before["handoff"], "goal": "作者又改了一遍：只写到推门。"})
+    assert response.status_code == 409, response.text
+    current = response.json()["current"]
+    assert response.json()["error"] == "handoff_conflict"
+    assert (current["status"], current["version"], current["handoff"]) == (status, before["version"], before["handoff"])
+    assert _handoffs(book) == [before]
+
+
 # ---------------------------------------------------------------------------
 # 第二段：批准了才写
 # ---------------------------------------------------------------------------
