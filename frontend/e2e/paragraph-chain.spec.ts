@@ -82,9 +82,10 @@ with TestClient(create_app(package)) as client:
         )
         assert response.status_code == 200, response.text
         assert "RUN_ERROR" not in response.text, response.text
-    items = client.get("/change-items", params={"threadId": thread}).json()
-    assert [item["payload"]["text"] for item in items] == [first, second], items
-    print(json.dumps([item["id"] for item in items]))
+    # 按字认（/change-items 回来的先后不是提议的先后）。
+    ids = {item["payload"]["text"]: item["id"] for item in client.get("/change-items", params={"threadId": thread}).json()}
+    assert set(ids) == {first, second}, ids
+    print(json.dumps([ids[first], ids[second]]))
 `;
 
 function propose(world: World): [string, string] {
