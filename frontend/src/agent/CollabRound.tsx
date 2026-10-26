@@ -579,23 +579,33 @@ export function CollabRound({
         右边留出删除 × 的位置（`pr-5`），指上去 × 冒出来时不压住模型名。
       */}
       <div data-round-head="" className={`flex items-baseline justify-between gap-3 text-[11px] text-[#b3a89c]${onDelete !== undefined ? " pr-5" : ""}`}>
-        <span className="shrink-0">
-          第 {ordinal} 轮
-          {where !== null && (
-            <>
-              {" · "}
-              <span data-round-focus="">{where}</span>
-            </>
-          )}
-          {time !== null && ` · ${time}`}
+        {/*
+          「第 N 轮 · 钉在哪 · 时间」一段不折（`whitespace-nowrap`，同原来的 `shrink-0`：这一格最窄也就缩到它那么宽，让模型名去折）。
+        */}
+        <span>
+          <span className="whitespace-nowrap">
+            第 {ordinal} 轮
+            {where !== null && (
+              <>
+                {" · "}
+                <span data-round-focus="">{where}</span>
+              </>
+            )}
+            {time !== null && ` · ${time}`}
+          </span>
           {/*
-            这一轮当时是哪一档（三个模式，作者 10-26；单子 order-fe-ai-modes 第 4 条）：同这一行一样大、一样淡，不另起一行、不上色。全自动模式那几轮照旧
+            这一轮当时是哪一档（三个模式，作者 10-26；单子 order-fe-ai-modes 第 4 条）：同这一行一样大、一样淡，不上色。全自动模式那几轮照旧
             「AI 自动 · 第 N 步」（气泡上那一行），不另标；旧轮（`null`）什么都不标。
+            窄的时候整段折到下一行（前面那个空格是能折的地方）：~~和上面那一段一起放在 `shrink-0` 里~~——侧栏拖到最窄 260px 时这一行撑出 30px 横向滚动条
+            （fe 10-27 门槛 collection-stack.spec.ts 两条红在这里）。
           */}
           {modeTag !== null && (
             <>
-              {" · "}
-              <span data-round-mode={modeTag.mode}>{modeTag.text}</span>
+              {" "}
+              <span className="whitespace-nowrap">
+                {"· "}
+                <span data-round-mode={modeTag.mode}>{modeTag.text}</span>
+              </span>
             </>
           )}
         </span>

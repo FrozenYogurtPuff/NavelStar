@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "./lib/fakeChatProvider";
-import { startSampleWorld, type World } from "./lib/world";
+import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 
 /**
  * 三个模式（作者 10-26，调研 `docs/调研-正文模型与交接-20261026.md` 第十一节；单子 order-fe-ai-modes）：只读锁定 / 允许修改 › 正文需复核、连贯修改 /
@@ -288,6 +288,47 @@ async function boxOf(locator: Locator): Promise<Box> {
   expect(box, "量不到").not.toBeNull();
   return box as Box;
 }
+
+test("侧栏拖到最窄 260px：抬头上那一档折到下一行——不撑出横向滚动条，不压着前面那一段和右边的模型名", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  // ~~档和「第 N 轮 · 时间」一起放在不折的那一格里~~：最窄时这一行撑出 30px 横向滚动条（fe 10-27 门槛 collection-stack.spec.ts 两条红）。只量「不横滚」不够：
+  // 溢进右边模型名那一格时滚动宽照样正常，另量两两不相交。
+  await page.addInitScript(() => {
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 260 }));
+  });
+  await proposeTextRounds(world, {
+    threadId: "e2e-ai-modes-narrow",
+    chapterId: "c3",
+    rounds: [[{ exact: "雨落到第三更才停", text: "雨下到三更才歇" }]],
+  });
+  await page.goto("/");
+  await openChapter(page);
+  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(260);
+  const head = rounds(page).first().locator("[data-round-head]");
+  const tag = head.locator("[data-round-mode]");
+  await expect(tag).toHaveText("允许修改·复核", { timeout: 30_000 });
+  const [scrollWidth, clientWidth] = await sidebar(page)
+    .locator('[data-collab-scroll="live"]')
+    .evaluate((element) => [element.scrollWidth, element.clientWidth]);
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  const lead = await boxOf(head.locator(":scope > span").first().locator(":scope > span").first());
+  expect(await head.locator(":scope > span").first().locator(":scope > span").first().textContent()).toMatch(/^第 1 轮/);
+  const tagBox = await boxOf(tag);
+  const headBox = await boxOf(head);
+  // 折下去了：档那一格在「第 1 轮 · ……」那一段下面一行，整个在抬头这一格里。
+  expect(tagBox.y).toBeGreaterThanOrEqual(lead.y + lead.height - 1);
+  expect(tagBox.x + tagBox.width).toBeLessThanOrEqual(headBox.x + headBox.width + 0.5);
+  expect(apart(tagBox, lead)).toBe(true);
+  const model = head.locator("[data-round-model]");
+  if ((await model.count()) > 0) {
+    const modelBox = await boxOf(model);
+    expect(apart(tagBox, modelBox), `档 ${JSON.stringify(tagBox)} 压着模型名 ${JSON.stringify(modelBox)}`).toBe(true);
+    expect(apart(lead, modelBox), `「第 1 轮 ……」${JSON.stringify(lead)} 压着模型名 ${JSON.stringify(modelBox)}`).toBe(true);
+  }
+  await mkdir(SHOTS, { recursive: true });
+  await rounds(page).first().screenshot({ path: resolve(SHOTS, "7-narrow-head.png"), animations: "disabled" });
+});
 
 /** 升级提示卡（`UpdateNotice`）要的那一份结果（照 `backend/updater.py` 的 `write_result` 那个形状，同 `update-notice.spec.ts`）。 */
 async function leaveUpdateResult(world: World): Promise<void> {
