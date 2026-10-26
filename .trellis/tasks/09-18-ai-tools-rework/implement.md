@@ -2840,3 +2840,11 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - 打刀树 control-mut 的 node_modules 是 10-15 的旧锁，先照 gate.sh 的办法从主检出重新克隆再打。
   - 合前 13:56–13:58 两分钟没有写入；合后 8000 的 /organizer/* 都 200，5174 200。
   - **索引层 0–3 步全部合进 main。**
+- 10-26 · **发包 local-33（9102391）**：https://github.com/FrozenYogurtPuff/NavelStar/releases/tag/local-33 。
+  - 内容：索引层 0–3 步全部，加删掉嵌入模型。
+  - 本机拼三个包，macos-arm64 本机冒烟全过（浏览器打开、无 Traceback），三个包 verify-release 都 OK；Windows 冒烟、全量 pytest 和 macos-x64 冒烟本机跑不了，没跑。
+  - CHANGELOG 用屏幕上的词写，头一条：要先在设置的「模型」页选「索引模型」。
+  - 出包过程三处波折：
+    - 头一回拼包，macOS arm64 的 Python 运行时下坏（sha256 a2bb31ef… ≠ 写死的 e1d745b0…）。GitHub API 上这个文件登记的 digest 就是 e1d745b0…、9-24 以后没改过，重拼就过了。派 be 小单：校验不对删掉重下，共 3 次。
+    - publish 的数据闸用 `settings\.json` 认设置，把接口合同 `contracts/model-settings.json`、`model-settings-golden.json` 认成了设置（里面只有回包形状和占位符，秘密扫描 0 命中）。CONTROL 把闸收窄成 `(^|/)settings\.json$`，核过 data/settings.json、任何目录下的 settings.json、sqlite、.env 照旧挡。
+    - 第一次 publish 推了 main（0b67ed7..9102391），可 Release 挂 macos-arm64 包时 HTTP 408 超时，gh 把草稿删了、没留标签；重跑 publish（推送是空操作）一次挂齐。线上四个附件的大小和本机逐个对上。
