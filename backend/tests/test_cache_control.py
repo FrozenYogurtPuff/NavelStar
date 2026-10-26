@@ -186,9 +186,9 @@ def test_every_round_resends_the_marked_prefix_word_for_word(
     """判据：下一轮发出去的，从开头一直到上一轮第 2 处断点那一条（去掉断点标记之后），和上一轮逐字一样——上一轮写下的缓存这一轮读得到；
     第 1 处那一条连标记都每一轮一模一样。
 
-    第 3 步（历史指针）起**有一处例外**：这一轮刚满岁数的那一轮（离现在满 `KEEP_RECENT_ROUNDS` 轮）读回来的长结果换成了指针，那几条和上一轮
-    不一样（第 3 轮比第 2 轮：第 1 轮读回来的那一章）。从它起，上一轮第 2 处断点写下的那一份这一轮读不到，只读得到第 1 处（开头固定那一段）；
-    这是 K ≥ 1 的代价，K = 0 时没有（报告里给 CONTROL 定）。别的一条都不许变。"""
+    第 3 步（历史指针）起这一轮刚满岁数的那一轮（离现在满 `KEEP_RECENT_ROUNDS` 轮）读回来的长结果换成了指针。K = 0（CONTROL 10-26 定）时
+    那就是上一轮，换掉的那几条都排在上一轮第 2 处断点**后面**（断点在上一轮的历史末尾），所以断点前那一截**一条都不变**——上一轮写下的缓存
+    这一轮照旧读得到。~~K ≥ 1：刚满岁数的那一轮在断点前面，那几条不一样，上一轮第 2 处断点写下的那一份读不到~~（第 3 步交活时是 1）。"""
     requests = _three_claude_rounds(seeded, monkeypatch)
     fixed = [messages[2] for messages in requests]
     assert all(one == fixed[0] for one in fixed)
@@ -196,10 +196,9 @@ def test_every_round_resends_the_marked_prefix_word_for_word(
         end = _marked(previous)[-1]
         now, before = [_plain(m) for m in current[:end + 1]], [_plain(m) for m in previous[:end + 1]]
         changed = [at for at, (one, other) in enumerate(zip(now, before, strict=True)) if one != other]
-        for at in changed:
-            assert now[at]["role"] == "tool" and POINTER_NOTE in now[at]["content"] and POINTER_NOTE not in before[at]["content"]
-        # 换成指针的只有第 3 轮（第 1 轮那一章）。
-        assert len(changed) == (1 if current is requests[-1] else 0), changed
+        assert changed == [], [(now[at], before[at]) for at in changed]
+    # 指针真换上了：第 2、3 轮发出去的第 1 轮那一章是指针（只是排在断点之后，不碍缓存）。
+    assert all(POINTER_NOTE in next(m for m in later if m["role"] == "tool")["content"] for later in requests[2:])
 
 
 @pytest.mark.parametrize("name", ["anthropic/claude-opus-4.6", "Claude-Sonnet-4-5", "claude-opus-4-8"])

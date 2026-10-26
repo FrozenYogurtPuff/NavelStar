@@ -27,8 +27,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-# 最近几轮原样留着（单子：先写 1；0 / 1 / 2 各量一遍，CONTROL 看数再定）。
-KEEP_RECENT_ROUNDS = 1
+# 最近几轮原样留着。0 = 历史里每一轮都换（这一轮自己读回来的不经过 `load_history`，照样是全文）。CONTROL 10-26 看了 0 / 1 / 2 量出来的数定 0：
+# 前缀断的地方和改前一样（第 N 轮作者那句话）、两档缓存价折成钱都最省、Claude 那两条路的显式断点缓存照旧读得到；代价是上一轮读过的原文要
+# 照指针重读。~~先写 1~~（第 3 步交活时照单子写的）。
+KEEP_RECENT_ROUNDS = 0
 # 回包照发给模型的那样序列化之后超过这么多字才换（单子：先写 800 字）。短的回包（提议的结果、报错、列表）原样留着。
 POINTER_MIN_CHARS = 800
 # 指针里给模型看的那一句。系统提示里另有一句同样意思的话（`agent._get_agent` 那一段，「前几轮读过的长内容」那一句）。

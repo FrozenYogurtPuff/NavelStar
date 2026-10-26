@@ -178,7 +178,8 @@ def test_the_next_rounds_first_request_repeats_the_last_one_up_to_where_that_rou
     （总说明、工具、技能、开场盘点、第 N 轮之前那几轮的整段历史）要逐字一样，上一轮写下的缓存这一轮才读得到。
 
     第 3 步（历史指针）起，这一截里**这一轮刚满岁数的那一轮**（离现在满 `KEEP_RECENT_ROUNDS` 轮）的长读取结果换成了指针：公共前缀到它第一个
-    换掉的回包为止（第 3 轮比第 2 轮：第 1 轮读回来的那一章）。断在哪里由 `test_history_pointers.py` 按字节钉死，这里照旧只问「至少到这儿」。
+    换掉的回包为止。K = 0（CONTROL 10-26 定）时刚满岁数的就是上一轮，换掉的回包排在上一轮作者那句话后面，这一截和换指针之前一样长。
+    断在哪里由 `test_history_pointers.py` 按字节钉死，这里照旧只问「至少到这儿」。
     """
     rounds = _three_rounds(seeded, monkeypatch)
     for number in (1, 2):

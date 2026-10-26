@@ -286,13 +286,13 @@ def test_the_read_tools_be_added_in_2b_fall_back_and_stay_byte_stable(book: Path
     monkeypatch.setattr(pointers_module, "POINTER_MIN_CHARS", 200)
     rounds = _run(book, monkeypatch, 4, protocol,
                   extra=lambda r: [("read_book_map", {}), ("read_open_threads", {"up_to_chapter": r})])
-    _assert_breaks_at_the_fresh_pointer(rounds, protocol, 1)
-    # 四轮之后重放：第 1–3 轮那两个换成了兜底的指针，第 4 轮（最近一轮）原样。
+    _assert_breaks_at_the_fresh_pointer(rounds, protocol, pointers_module.KEEP_RECENT_ROUNDS)
+    # 四轮之后重放（K = 0）：四轮里那两个都换成了兜底的指针。~~第 1–3 轮换、第 4 轮原样~~：那是 K = 1。
     returns = [part for part in _returns(load_history(book, THREAD)) if part.tool_name in ("read_book_map", "read_open_threads")]
     pointers = [part.content for part in returns if _is_pointer(part)]
     assert all(set(one) == {POINTER_KEY, "tool", "arguments", "original_chars"} for one in pointers), pointers
-    assert sorted(one["arguments"]["up_to_chapter"] for one in pointers if one["tool"] == "read_open_threads") == [1, 2, 3]
-    assert len(pointers) == 6 and len(returns) == 8
+    assert sorted(one["arguments"]["up_to_chapter"] for one in pointers if one["tool"] == "read_open_threads") == [1, 2, 3, 4]
+    assert len(pointers) == 8 and len(returns) == 8
 
 
 def test_book_map_and_threads_are_short_on_an_unindexed_book(book: Path) -> None:
@@ -332,22 +332,24 @@ def _is_pointer(part: Any) -> bool:
     return isinstance(part.content, dict) and part.content.get(POINTER_KEY) == POINTER_NOTE
 
 
-def test_old_long_reads_turn_into_pointers_and_the_latest_round_stays_as_it_was(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """K = 1（缺省）：三轮之后重放，第 1、2 轮的整章和搜索换成指针，第 3 轮（最近一轮）原样；看时间轴那种短回包哪一轮都原样。"""
-    assert pointers_module.KEEP_RECENT_ROUNDS == 1
-    _run(book, monkeypatch, 3)
+def test_every_round_in_the_history_turns_into_pointers_and_this_rounds_own_reads_stay_whole(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """K = 0（缺省，CONTROL 10-26 定）：三轮之后重放，三轮的整章和搜索都换成指针（历史里最近那一轮也换）；看时间轴那种短回包哪一轮都原样。
+    这一轮自己读回来的不经过 `load_history`：同一轮里第二次请求带着它的全文。~~K = 1：第 1、2 轮换、第 3 轮（最近一轮）原样~~（第 3 步交活时
+    照单子写的 1）。"""
+    assert pointers_module.KEEP_RECENT_ROUNDS == 0
+    rounds = _run(book, monkeypatch, 3)
     # 按调用 id 认（假模型按次序给：第 1 轮 0001–0003，第 2 轮 0004–0005，第 3 轮 0006–0007）：并排的几个工具回包的先后不一定照调用的先后。
     found = {part.tool_call_id: part for part in _returns(load_history(book, THREAD))}
     by_round = [[found[f"call-{n:04d}"] for n in ids] for ids in ((1, 2, 3), (4, 5), (6, 7))]
     assert [part.tool_name for part in by_round[0]] == ["read_chapter", "read_timeline", "search_manuscript"]
-    for old in by_round[:2]:
+    for old in by_round:
         chapter, timeline = old[0], old[1]
         assert _is_pointer(chapter) and not _is_pointer(timeline)
         assert len(timeline.model_response_str()) <= POINTER_MIN_CHARS
     assert _is_pointer(by_round[0][2])
-    latest = by_round[2]
-    assert not any(_is_pointer(part) for part in latest)
-    assert latest[0].content["paragraphs"][0].startswith("第3章第1段")
+    # 第 3 轮第二次请求：它自己刚读的第 3 章是全文，第 1、2 轮读过的那两章只剩指针。
+    this_round = rounds[2][-1].decode()
+    assert "第3章第1段" in this_round and "第1章第1段" not in this_round and "第2章第1段" not in this_round
     # 指针本身：章 id、章名、段的区间、全章段数、原来多少字（照发给模型的那样序列化的字数）。
     pointer = by_round[0][0].content
     assert pointer == {POINTER_KEY: POINTER_NOTE, "tool": "read_chapter", "chapter_id": "c1", "chapter_title": "第1回",
@@ -467,9 +469,10 @@ def test_a_read_tool_without_its_own_shape_falls_back_and_names_that_are_not_rea
         [_, request] = pointerize_round(_exchange(name, LONG, {"up_to_chapter": 3}), age=1)
         made = cast(dict[str, Any], request.parts[0].content)
         assert made["tool"] == name and made["arguments"] == {"up_to_chapter": 3}
-    # 最近那几轮（age < K）一个都不换。
+    # 最近那几轮（age < K）一个都不换：K = 1 时 age 0 原样；缺省 K = 0 时 age 0 也换（CONTROL 10-26 定）。
     recent = _exchange("read_timeline", LONG)
-    assert pointerize_round(recent, age=0) == recent
+    assert pointerize_round(recent, age=0, keep_recent=1) == recent
+    assert _is_pointer(pointerize_round(recent, age=0)[1].parts[0])
 
 
 def test_every_named_tool_gets_its_own_pointer_shape(seeded: Path) -> None:

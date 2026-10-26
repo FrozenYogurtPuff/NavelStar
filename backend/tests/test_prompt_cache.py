@@ -156,15 +156,16 @@ def test_rounds_after_the_first_open_with_everything_the_previous_round_sent_exc
     「上一轮那几条」不含上一轮自己那一段开场：它不存进历史（`save_round` 只存这一轮模型的回复起那几条，作者那句另存），下一轮重放时
     不在了——所以拿上一轮那一串、把合成的那一条换回作者原话（`_as_replayed`），和这一轮开头比。
 
-    第 3 步（历史指针，`history_pointers.py`）起，**唯一的例外**是这一轮刚满岁数的那一轮：离现在满 `KEEP_RECENT_ROUNDS`（1）轮的长读取
-    结果换成指针。第 3 轮发出去时第 1 轮满了一轮，它读回来的那一章换成了指针，只有那一条不一样；第 2 轮发出去时第 1 轮还是最近一轮，原样。
+    第 3 步（历史指针，`history_pointers.py`）起，**唯一的例外**是这一轮刚满岁数的那一轮：离现在满 `KEEP_RECENT_ROUNDS`（0，CONTROL 10-26 定）
+    轮的长读取结果换成指针。K = 0 时那就是上一轮：第 2 轮发出去时第 1 轮读回来的那一章换成了指针，只有那一条不一样（它排在第 1 轮作者那句话
+    后面，第 1 轮的开场那一段本来就到那里为止）；第 3 轮比第 2 轮一条都不多（第 2 轮没读东西）。~~K = 1：第 3 轮比第 2 轮换一条~~。
     ~~第 3 轮的开头一直对到第 1 轮读回来的那一章~~：现在一直对到那一章那一条的前面（前缀的字节比法见 `test_history_pointers.py`）。
     """
     first_before_read, first_after_read, second, third = _three_rounds(seeded, monkeypatch)
 
     # 同一轮里，读章回来那一次的开头就是读章前那一次的整串。
     assert first_after_read[:len(first_before_read)] == first_before_read
-    for previous, current, aged in ((first_after_read, second, 0), (second, third, 1)):
+    for previous, current, aged in ((first_after_read, second, 1), (second, third, 0)):
         kept = _as_replayed(previous)
         assert len(current) >= len(kept)
         changed = [at for at, (one, other) in enumerate(zip(current, kept, strict=False)) if one != other]
@@ -174,10 +175,11 @@ def test_rounds_after_the_first_open_with_everything_the_previous_round_sent_exc
             assert current[at]["role"] == kept[at]["role"] == "tool"
             assert current[at]["tool_call_id"] == kept[at]["tool_call_id"]
             assert POINTER_NOTE in current[at]["content"] and POINTER_NOTE not in kept[at]["content"]
-    # 第 2 轮发出去的还带着第 1 轮读回来的那一章原文（一大段工具回来的正文）；第 3 轮那一条是指针，指着同一章同一段区间。
-    assert "雨落到第三更才停" in next(message for message in second if message["role"] == "tool")["content"]
-    pointer = json.loads(next(message for message in third if message["role"] == "tool")["content"])
-    assert (pointer["tool"], pointer["chapter_id"], pointer["paragraph_start"]) == ("read_chapter", "c3", 0)
+    # 第 1 轮读章回来那一次带着那一章原文（一大段工具回来的正文，同一轮里不换）；第 2、3 轮那一条是指针，指着同一章同一段区间。
+    assert "雨落到第三更才停" in next(message for message in first_after_read if message["role"] == "tool")["content"]
+    for later in (second, third):
+        pointer = json.loads(next(message for message in later if message["role"] == "tool")["content"])
+        assert (pointer["tool"], pointer["chapter_id"], pointer["paragraph_start"]) == ("read_chapter", "c3", 0)
 
 
 def test_round_text_sits_right_before_this_rounds_words_and_nowhere_else(
