@@ -217,7 +217,7 @@ def test_write_responses_describe_contract_shapes(
         # AI 照作者的话采纳的那一条，前端没采纳成：报给后端那一次 decide_proposals（作者 10-11）。
         ("post", "/agent/threads/{thread_id}/decisions/{call_id}"): ("AiDecisionReport", {"accepted"}),
         # 本次会话里刚回完的那一轮按前端的 runId 要用量和模型（作者 10-15）。
-        ("get", "/agent/threads/{thread_id}/runs/{run_id}/meta"): ("AgentRoundMeta", {"usage", "model", "ended"}),
+        ("get", "/agent/threads/{thread_id}/runs/{run_id}/meta"): ("AgentRoundMeta", {"usage", "model", "ended", "writer"}),
         # 自动模式：替作者走下一步（作者 10-21）——拍板了什么、滤掉了什么、下一步说什么或为什么停。
         ("post", "/agent/threads/{thread_id}/auto-step"): ("AutoStepResponse", {"runId", "step", "decisions", "dropped", "next"}),
         ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),

@@ -78,16 +78,26 @@ def _handoff(**changes: Any) -> dict[str, Any]:
     return args
 
 
-@pytest.fixture(autouse=True)
-def _fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+def fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """「哪一家点名不认哪一项」是进程里记住的；每条测试从头记。"""
     monkeypatch.setattr(settings_module, "_EFFORT_CEILING", {})
     monkeypatch.setattr(settings_module, "_CACHE_KEY_UNSUPPORTED", set())
     monkeypatch.setattr(settings_module, "_CACHE_CONTROL_UNSUPPORTED", set())
     monkeypatch.setattr(settings_module, "_CACHE_TTL_UNSUPPORTED", set())
 
 
+@pytest.fixture(autouse=True)
+def _fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    fresh_provider_memory(monkeypatch)
+
+
 @pytest.fixture
 def book(tmp_path: Path) -> Path:
+    return make_book(tmp_path)
+
+
+def make_book(tmp_path: Path) -> Path:
+    """三章、四条守则（全部 / 只对正文 / 只对大纲 / 停用的）、真的「续写与改写」技能。"""
     package = tmp_path / "交接.navelstar"
     create_package(package, SEED)
     for rule_id, text, scope, enabled in RULES:
@@ -128,7 +138,7 @@ def _sse(text: str) -> httpx2.Response:
     return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=text.encode())
 
 
-WRITER_USAGE = {"prompt_tokens": 9000, "completion_tokens": 300, "prompt_tokens_details": {"cached_tokens": 6000}}
+WRITER_USAGE: dict[str, Any] = {"prompt_tokens": 9000, "completion_tokens": 300, "prompt_tokens_details": {"cached_tokens": 6000}}
 
 
 def _prose_sse(model: str, prose: str) -> str:
@@ -147,8 +157,11 @@ Reply = list[tuple[str, dict[str, Any]]] | str
 class Providers:
     """两个假的服务商。`chat` 收对话那一轮（带 tools，照 `script` 回）和没选正文模型时的交接（不带 tools，照 `prose` 回）；`pen` 收选了正文模型时的交接。"""
 
-    def __init__(self, script: list[Reply], prose: list[str], *, before_reply: Callable[[int], None] | None = None) -> None:
+    def __init__(self, script: list[Reply], prose: list[str], *, before_reply: Callable[[int], None] | None = None,
+                 chat_usage: dict[str, Any] | None = None) -> None:
         self.script, self.prose = script, list(prose)
+        # 对话那一轮每一次回包最后带的用量（给了才带）：`usage` 只算这几次、不算交接那一次（用量那几条测试用）。
+        self.chat_usage = chat_usage
         self.chat: list[dict[str, Any]] = []
         self.chat_handoffs: list[dict[str, Any]] = []
         self.pen: list[dict[str, Any]] = []
@@ -168,14 +181,15 @@ class Providers:
         if self.before_reply is not None:
             self.before_reply(len(self.chat))
         reply = self.script[min(len(self.chat) - 1, len(self.script) - 1)]
+        tail = (_chunk(CHAT, None, usage=self.chat_usage) if self.chat_usage is not None else "") + "data: [DONE]\n\n"
         if isinstance(reply, str):
-            return _sse(_chunk(CHAT, {"role": "assistant", "content": reply}) + _chunk(CHAT, {}, "stop") + "data: [DONE]\n\n")
+            return _sse(_chunk(CHAT, {"role": "assistant", "content": reply}) + _chunk(CHAT, {}, "stop") + tail)
         calls = []
         for index, (name, args) in enumerate(reply):
             self.calls += 1
             calls.append({"index": index, "id": f"call-{self.calls:04d}", "type": "function",
                           "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
-        return _sse(_chunk(CHAT, {"role": "assistant", "tool_calls": calls}) + _chunk(CHAT, {}, "tool_calls") + "data: [DONE]\n\n")
+        return _sse(_chunk(CHAT, {"role": "assistant", "tool_calls": calls}) + _chunk(CHAT, {}, "tool_calls") + tail)
 
     def pen_handler(self, request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)

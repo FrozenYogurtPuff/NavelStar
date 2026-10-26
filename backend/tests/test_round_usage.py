@@ -153,7 +153,8 @@ def test_one_request_records_tokens_cache_timing_tps_and_the_served_model(
     }
     assert one["model"]["responded"] == [{"name": "served-x", "requests": 1}]
     # 本次会话里刚回完的那一轮按 round id 来要的那一份，和整条对话里那一轮是同一份。
-    assert load_round_meta(str(seeded), THREAD, "run-1") == {"usage": one["usage"], "model": one["model"], "ended": None}
+    # `writer`：这一轮没交接写正文（作者 10-26，单子 order-be-writer-model）。
+    assert load_round_meta(str(seeded), THREAD, "run-1") == {"usage": one["usage"], "model": one["model"], "ended": None, "writer": None}
 
 
 def test_several_requests_in_one_round_add_up_and_models_rank_by_use(
@@ -252,6 +253,8 @@ def test_round_meta_route_finds_the_round_by_the_frontend_run_id_and_answers_404
         "model": {"source": "request", "profileName": "桩", "model": "model-a", "reasoningEffort": "xhigh",
                   "sentEfforts": ["high"], "responded": [{"name": "served-x", "requests": 1}]},
         "ended": "stopped",
+        # 这一轮没交接写正文（作者 10-26，单子 order-be-writer-model）。
+        "writer": None,
     }
     # 别的对话里没有这一轮。
     assert client.get("/agent/threads/other/runs/run-x/meta").status_code == 404

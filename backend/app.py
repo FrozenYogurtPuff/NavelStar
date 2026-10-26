@@ -993,12 +993,31 @@ class AgentRoundModel(ResponseModel):
     responded: list[AgentRespondedModel]
 
 
+class AgentRoundWriter(ResponseModel):
+    """这一轮交接写正文用了多少（`collab.round_writer`，作者 10-26，单子 order-be-writer-model）：交给谁写、交接了几次、正文模型那几次的四样
+    token（`null` = 不知道，同 `usage`）、交接花了多久（几次加总）。`usesChatModel`：`true` = 没选正文模型，用的是这一轮的对话模型。
+    `usage` 照旧只算对话模型自己的，两样分开画、作者看得出这一轮用了两个模型。"""
+
+    profile_name: str | None
+    model: str | None
+    reasoning_effort: str | None
+    uses_chat_model: bool
+    calls: int
+    input_tokens: int | None
+    output_tokens: int | None
+    cache_read_tokens: int | None
+    cache_write_tokens: int | None
+    elapsed_ms: int
+
+
 class AgentRoundMeta(ResponseModel):
-    """本次会话里刚回完的那一轮（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）：用了多少、用的哪个模型、怎么结束的。"""
+    """本次会话里刚回完的那一轮（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）：用了多少、用的哪个模型、怎么结束的、交接写正文用了多少。"""
 
     usage: AgentRoundUsage | None
     model: AgentRoundModel | None
     ended: Literal["stopped", "failed"] | None
+    # 交接写正文（作者 10-26）：同整条对话里那一轮的 `writer`；没交接过是 `null`。
+    writer: AgentRoundWriter | None
 
 
 class AgentRoundAuto(ResponseModel):
@@ -1097,6 +1116,8 @@ class AgentRound(ResponseModel):
     # 气泡上整行不画、模型那一格不画。
     usage: AgentRoundUsage | None
     model: AgentRoundModel | None
+    # 交接写正文用了多少（作者 10-26，`collab.round_writer`）：没交接过的轮是 `null`。
+    writer: AgentRoundWriter | None
     # 自动模式（作者 10-21）：这一轮是替作者发的那一格（作者自己发的是 `null`，气泡上「AI 自动」读它），和这一轮之后替身走的那几步。
     auto: AgentRoundAuto | None
     auto_steps: list[AgentAutoStep]

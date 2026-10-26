@@ -3087,6 +3087,8 @@ class _LiveRound:
     first_output: list[float]
     selection: dict[str, Any]
     model: Any
+    # 这一轮交接写正文用了多少（`writer.WriterTally`，作者 10-26）：进行中那一行的 `writer` 那一格读它；没交接过是 `null`。
+    writer: WriterTally | None = None
     messages: list[Any] | None = None
     streaming: Any | None = None
     chars: int = 0
@@ -3116,6 +3118,9 @@ class _LiveRound:
                 "model": self.selection.get("model"), "reasoningEffort": self.selection.get("reasoningEffort"),
                 "sentEfforts": sent_efforts(self.model), "responded": responded_view(names),
             },
+            # 交接写正文（作者 10-26）：`{profileName, model, usesChatModel, writing, chars, outputTokens, outputEstimated}`；没在写、这一轮也没写过是
+            # `null`。`usage` 照旧只算对话模型自己的。正文模型写的那一会儿，`write_prose` 每隔 `LIVE_USAGE_EVERY` 秒报一份（`ctx.emit`）。
+            "writer": self.writer.live_view() if self.writer is not None else None,
         }
 
 
@@ -3533,7 +3538,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                    # 这一轮用了多少、花了多久（作者 2026-10-15）：停掉、出错的轮照样记到停下这一刻。
                    usage_record={"runId": request_run_id,
                                  **round_usage(messages, started=started, first_output=first_output[0] if first_output else None,
-                                               ended=_clock())})
+                                               ended=_clock())},
+                   # 这一轮交接写正文用了多少（作者 10-26）：没交接过是 `None`，不记那一行。
+                   writer_record=deps.writer.record())
         round_saved = True
         # 存下去之后才落定的工具调用补记进这一轮（作者停掉时正在线程里写清单的那一条，见 `AgentDeps.close`）。
         deps.record_late(lambda entry: append_round_tool_call(package, round_id, entry))
@@ -3550,7 +3557,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     ) if isinstance(one, str))
     model_name = str(getattr(model, "model_name", "-"))
     # 这一轮进行中那一行（作者 10-16）：读回包那一段挂上 `capture_run_messages` 那一份和收正在流的那一步的收件处（`scoped_body`）。
-    live = _LiveRound(round_id=round_id, started=started, first_output=first_output, selection=selection, model=model)
+    live = _LiveRound(round_id=round_id, started=started, first_output=first_output, selection=selection, model=model,
+                      writer=deps.writer)
+    deps.live = live
     adapter = _failure_logging_adapter(
         lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets), note_output, live,
         lambda error: describe_run_error(error, secrets),

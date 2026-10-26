@@ -172,6 +172,17 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
           elapsed_ms INTEGER NOT NULL, first_token_ms INTEGER
         );
+        -- 这一轮交接写正文用了多少（作者 10-26，单子 order-be-writer-model：`write_prose`，作者 10-15「看似生效实则还在用之前模型」——要让作者
+        -- 看得出用了两个模型）：交给谁写（`profile_name` / `model` / `reasoning_effort`，`uses_chat_model` 是 1 = 没选正文模型、用的是这一轮的
+        -- 对话模型），交接了几次（`calls`），正文模型那几次的四样 token 加总（同 round_usage：NULL = 不知道），交接花了多久（`elapsed_ms`，
+        -- 几次加总）。`round_usage` 照旧只算对话模型自己的。没交接过的轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_writer (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          profile_name TEXT, model TEXT, reasoning_effort TEXT, uses_chat_model INTEGER NOT NULL,
+          calls INTEGER NOT NULL,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+          elapsed_ms INTEGER NOT NULL
+        );
         -- 这一轮是自动模式替作者发的（作者 10-21「ai回复的气泡颜色要与用户有所差异 并且注明是 AI 自动」）：请求里 `forwardedProps.auto`
         -- 的那两格，`run_id` 是这一次自动跑的 id（前端起的），`step` 是第几步（从 1 起；第 0 步是作者自己写目标的那一轮，不带这一格）。
         -- 作者自己发的轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
@@ -436,6 +447,24 @@ def _model_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | Non
     }
 
 
+def _writer_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
+    """这一轮交接写正文用了多少（`round_writer`，作者 10-26）：`{profileName, model, reasoningEffort, usesChatModel, calls, inputTokens,
+    outputTokens, cacheReadTokens, cacheWriteTokens, elapsedMs}`；没交接过（以及这一张出现之前的旧轮）是 `None`。token 那四格 `None` = 不知道。"""
+    row = conn.execute(
+        "SELECT profile_name, model, reasoning_effort, uses_chat_model, calls, input_tokens, output_tokens, cache_read_tokens, "
+        "cache_write_tokens, elapsed_ms FROM round_writer WHERE round_id=?", (round_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "profileName": row["profile_name"], "model": row["model"], "reasoningEffort": row["reasoning_effort"],
+        "usesChatModel": bool(row["uses_chat_model"]), "calls": row["calls"],
+        "inputTokens": row["input_tokens"], "outputTokens": row["output_tokens"],
+        "cacheReadTokens": row["cache_read_tokens"], "cacheWriteTokens": row["cache_write_tokens"],
+        "elapsedMs": row["elapsed_ms"],
+    }
+
+
 def load_round_meta(package: str | Path, thread_id: str, run_id: str) -> dict[str, Any] | None:
     """这一条对话里前端带着 `run_id` 发的那一轮存下了没有、用了多少、用的哪个模型、怎么结束的（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）。
 
@@ -455,6 +484,8 @@ def load_round_meta(package: str | Path, thread_id: str, run_id: str) -> dict[st
             "usage": _usage_view(conn, round_id),
             "model": _model_view(conn, round_id),
             "ended": None if ended is None else ended["ended"],
+            # 交接写正文（作者 10-26）：同整条对话里那一轮的 `writer`（气泡底下读这一份，不重读整条对话）。
+            "writer": _writer_view(conn, round_id),
         }
 
 
@@ -539,6 +570,8 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     # 推不出来的（存档里一个用量、一个模型名都没有）是 `None`，气泡上不画。
                     "usage": usage,
                     "model": model,
+                    # 这一轮交接写正文用了多少（作者 10-26，`round_writer`）；没交接过是 `None`。`usage` 照旧只算对话模型自己的。
+                    "writer": _writer_view(conn, row["id"]),
                     # 自动模式替作者发的这一轮：`{runId, step}`；作者自己发的是 `None`（气泡上「AI 自动」读它）。
                     "auto": None if auto is None else {"runId": auto["run_id"], "step": auto["step"]},
                     # 这一轮之后替身走的那几步（一般一次；前端只在一轮收尾后问一次）：拍板、滤掉、下一步 / 为什么停、出错。
@@ -754,6 +787,7 @@ def save_round(
     ended: str | None = None,
     usage_record: Mapping[str, Any] | None = None,
     auto: Mapping[str, Any] | None = None,
+    writer_record: Mapping[str, Any] | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
@@ -770,7 +804,9 @@ def save_round(
     elapsedMs, firstTokenMs}`，`agent.round_usage` 算好交来的；token 那四格 `None` = 不知道；`runId` 是请求里前端带的那一个）；`None` = 不记
     （老调用方、夹具）。
 
-    `auto`：这一轮是自动模式替作者发的（`round_auto`，`{runId, step}`，`agent.dispatch` 核过形状交来的）；`None` = 作者自己发的。"""
+    `auto`：这一轮是自动模式替作者发的（`round_auto`，`{runId, step}`，`agent.dispatch` 核过形状交来的）；`None` = 作者自己发的。
+
+    `writer_record`：这一轮交接写正文用了多少（`round_writer`，`writer.WriterTally.record()` 那个形状）；`None` = 没交接过。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -823,6 +859,15 @@ def save_round(
             )
         if auto is not None:
             conn.execute("INSERT INTO round_auto(round_id,run_id,step) VALUES(?,?,?)", (round_id, auto["runId"], auto["step"]))
+        if writer_record is not None:
+            conn.execute(
+                "INSERT INTO round_writer(round_id,profile_name,model,reasoning_effort,uses_chat_model,calls,input_tokens,output_tokens,"
+                "cache_read_tokens,cache_write_tokens,elapsed_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (round_id, writer_record.get("profileName"), writer_record.get("model"), writer_record.get("reasoningEffort"),
+                 1 if writer_record.get("usesChatModel") else 0, writer_record["calls"], writer_record.get("inputTokens"),
+                 writer_record.get("outputTokens"), writer_record.get("cacheReadTokens"), writer_record.get("cacheWriteTokens"),
+                 writer_record["elapsedMs"]),
+            )
         conn.commit()
 
 
@@ -890,6 +935,7 @@ def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool
 
 _ROUND_TABLES_DELETE_ORDER = (
     "tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model", "round_end", "round_usage", "round_auto",
+    "round_writer",
 )
 
 
