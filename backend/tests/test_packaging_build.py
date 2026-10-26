@@ -1,14 +1,17 @@
 """拼包脚本 packaging/build.py：锁文件跟着依赖清单走；zip 打完的自查真能拦住丢了可执行位、改了换行的包。
 
 真拼一个包要下载运行时、装依赖、构建前端，放在自动打包（.github/workflows/portable.yml）里做；这里只守
-脚本里不联网的那几段。
+脚本里不联网的那几段（下载运行时用假的 urlopen：下坏了删掉重下、坏文件不用不留）。
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import io
 import stat
 import sys
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
@@ -141,3 +144,120 @@ def test_the_self_check_rejects_a_zip_that_lost_a_builtin_skill_file(tmp_path: P
     build.write_zip(staged, out)
     with pytest.raises(build.BuildError, match=f"缺内置技能的文件 backend/builtin_skills/{dropped}"):
         build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))
+
+
+# --------------------------------------------------------------------------- 下载运行时（假的 urlopen，不联网）
+
+GOOD = b"the real runtime archive"
+
+
+class _Body(io.BytesIO):
+    """假的回应：先给出 data，读完以后要是带着 error 就抛它（下到一半断了）。"""
+
+    def __init__(self, data: bytes, error: OSError | None = None) -> None:
+        super().__init__(data)
+        self.error = error
+
+    def read(self, size: int | None = -1) -> bytes:
+        chunk = super().read(size)
+        if not chunk and self.error is not None:
+            raise self.error
+        return chunk
+
+
+def _fake_downloads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answers: Sequence[bytes | OSError | _Body]
+) -> tuple[Any, list[str]]:
+    """``fetch`` 每下一次就从 answers 里拿下一个：bytes 原样回，OSError 当场抛，_Body 下到一半再抛。"""
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(build, "CACHE", cache)
+    monkeypatch.setattr(build.time, "sleep", lambda seconds: None)
+    calls: list[str] = []
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        calls.append(url)
+        answer = answers[len(calls) - 1]
+        if isinstance(answer, OSError):
+            raise answer
+        return answer if isinstance(answer, _Body) else io.BytesIO(answer)
+
+    monkeypatch.setattr(build.urllib.request, "urlopen", urlopen)
+    runtime = build.Runtime(
+        url="https://example.invalid/releases/cpython-3.11.16%2B20260924-test.tar.gz",
+        sha256=hashlib.sha256(GOOD).hexdigest(),
+        kind="pbs-tar",
+    )
+    return runtime, calls
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_a_download_with_the_wrong_sha256_is_deleted_and_fetched_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = GOOD[:10]  # 没下完整、又没报错
+    runtime, calls = _fake_downloads(monkeypatch, tmp_path, [broken, GOOD])
+    path = build.fetch(runtime)
+    assert len(calls) == 2
+    assert path.read_bytes() == GOOD
+    assert path.name == "cpython-3.11.16+20260924-test.tar.gz"
+    assert sorted(entry.name for entry in build.CACHE.iterdir()) == [path.name]
+    lines = [line for line in capsys.readouterr().out.splitlines() if "sha256 不对" in line]
+    assert len(lines) == 1, lines
+    assert "第 1 次" in lines[0] and _sha(broken) in lines[0] and f"{len(broken)} 字节" in lines[0]
+
+
+def test_three_wrong_downloads_raise_with_every_sha256_and_leave_nothing_in_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = [GOOD[:10], GOOD[:11] + b"?", b"<html>rate limited</html>"]
+    runtime, calls = _fake_downloads(monkeypatch, tmp_path, broken)
+    with pytest.raises(build.BuildError) as raised:
+        build.fetch(runtime)
+    assert len(calls) == 3
+    for attempt, data in enumerate(broken, start=1):
+        assert f"第 {attempt} 次：sha256 是 {_sha(data)}（{len(data)} 字节）" in str(raised.value)
+    assert runtime.sha256 in str(raised.value)
+    assert list(build.CACHE.iterdir()) == []
+
+
+def test_a_failed_download_is_still_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime, calls = _fake_downloads(
+        monkeypatch, tmp_path, [ConnectionResetError("reset"), _Body(GOOD[:7], TimeoutError("timed out")), GOOD]
+    )
+    path = build.fetch(runtime)
+    assert len(calls) == 3
+    assert path.read_bytes() == GOOD
+    assert sorted(entry.name for entry in build.CACHE.iterdir()) == [path.name]
+
+
+def test_failed_and_wrong_downloads_share_the_same_three_tries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = GOOD[:10]
+    runtime, calls = _fake_downloads(
+        monkeypatch, tmp_path, [ConnectionResetError("reset"), broken, _Body(GOOD[:7], TimeoutError("timed out"))]
+    )
+    with pytest.raises(build.BuildError) as raised:
+        build.fetch(runtime)
+    assert len(calls) == 3
+    message = str(raised.value)
+    assert "第 1 次：下载失败：reset" in message
+    assert f"第 2 次：sha256 是 {_sha(broken)}（{len(broken)} 字节）" in message
+    assert "第 3 次：下载失败：timed out" in message
+    assert list(build.CACHE.iterdir()) == []
+
+
+def test_the_cached_runtime_is_used_only_when_its_sha256_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, calls = _fake_downloads(monkeypatch, tmp_path, [GOOD])
+    cached = build.CACHE / "cpython-3.11.16+20260924-test.tar.gz"
+    build.CACHE.mkdir(parents=True)
+    cached.write_bytes(GOOD[:10])  # 缓存里留着一个坏的
+    assert build.fetch(runtime) == cached
+    assert len(calls) == 1 and cached.read_bytes() == GOOD
+    assert build.fetch(runtime) == cached
+    assert len(calls) == 1  # 对得上就不再下

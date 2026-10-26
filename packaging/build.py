@@ -240,30 +240,44 @@ def check_lock(target: Target) -> list[str]:
 # --------------------------------------------------------------------------- 下载运行时
 
 
+FETCH_ATTEMPTS = 3
+
+
 def fetch(runtime: Runtime) -> Path:
+    """缓存里有 sha256 对得上的就用它；没有就下载。下载出错（OSError）和下下来 sha256 不对都算一次，合起来共
+    FETCH_ATTEMPTS 次。sha256 不对的文件绝不用、绝不留：先下到 ``.part``，对得上才改名成缓存里的那个文件，
+    对不上（或下到一半断了）就把 ``.part`` 删掉再下。写死的 sha256 只认它自己。"""
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / urllib.parse.unquote(runtime.url.rsplit("/", 1)[1])
-    for attempt in range(3):
-        if path.is_file() and sha256_of(path) == runtime.sha256:
-            return path
-        path.unlink(missing_ok=True)
+    if path.is_file() and sha256_of(path) == runtime.sha256:
+        return path
+    path.unlink(missing_ok=True)
+    partial = path.with_suffix(path.suffix + ".part")
+    failures: list[str] = []
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        if attempt > 1:
+            time.sleep(3)
         log(f"下载 {runtime.url}")
-        partial = path.with_suffix(path.suffix + ".part")
         try:
             with urllib.request.urlopen(runtime.url, timeout=60) as response, partial.open("wb") as out:
                 shutil.copyfileobj(response, out)
         except OSError as exc:
-            log(f"下载失败（第 {attempt + 1} 次）：{exc}")
-            time.sleep(3)
+            partial.unlink(missing_ok=True)
+            log(f"下载失败（第 {attempt} 次）：{exc}")
+            failures.append(f"第 {attempt} 次：下载失败：{exc}")
             continue
-        partial.replace(path)
-        actual = sha256_of(path)
-        if actual != runtime.sha256:
-            path.unlink()
-            raise BuildError(f"{runtime.url} 的 sha256 是 {actual}，不是写死的 {runtime.sha256}：不用它")
-    if path.is_file() and sha256_of(path) == runtime.sha256:
-        return path
-    raise BuildError(f"下载不下来：{runtime.url}")
+        actual = sha256_of(partial)
+        if actual == runtime.sha256:
+            partial.replace(path)
+            return path
+        size = partial.stat().st_size
+        partial.unlink()
+        log(f"sha256 不对（第 {attempt} 次）：算出来 {actual}，{size} 字节，不是写死的 {runtime.sha256}；已删掉")
+        failures.append(f"第 {attempt} 次：sha256 是 {actual}（{size} 字节）")
+    raise BuildError(
+        f"下载不下来：{runtime.url} 试了 {FETCH_ATTEMPTS} 次，都没拿到 sha256 是 {runtime.sha256} 的文件：\n  "
+        + "\n  ".join(failures)
+    )
 
 
 def sha256_of(path: Path) -> str:
