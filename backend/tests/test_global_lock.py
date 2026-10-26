@@ -1,7 +1,8 @@
 """全局锁定（只读模式）（作者 10-21 20:55：「只审不改干脆叫全局锁定（只读模式）吧……只不过全局锁定不会更改现在的锁定条目」；最早是转来的使用
 意见第 6 条「审稿模式：这一轮只给读工具、不给 `propose_*`」。单子 order-be-review-only-mode 末尾那一节）。
 
-整本书、所有对话一个开关，存在书里（协作库 `global_lock` 那一行，`collab.read_global_lock` / `set_global_lock`；接口 `GET` / `PUT /global-lock`）。
+整本书、所有对话一个开关，存在书里（协作库 `global_lock` 那一行，`collab.read_global_lock` / `set_global_lock`）。10-26 起是三个模式里的只读锁定那一档，
+接口是 `GET` / `PUT /ai-mode`（`test_ai_modes.py`）；~~`GET` / `PUT /global-lock`~~ 10-27 随下拉拿掉（单子 order-fe-ai-modes）。
 开着时：
 
 - `/agent/chat` 每一轮交给模型的工具清单只留登记时带 `GLOBAL_LOCK_OK` 的（`agent._global_lock_tools`），开场多一句 `GLOBAL_LOCK_LINE`；
@@ -73,15 +74,17 @@ def _lock_rows(package: Path) -> list[tuple[Any, ...]]:
 
 def test_the_switch_is_stored_in_the_book_and_still_on_after_reopening(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
-    assert client.get("/global-lock").json() == {"on": False}
-    put = client.put("/global-lock", json={"on": True})
+    assert client.get("/ai-mode").json()["mode"] == "review"
+    revision = load_work(seeded)["revision"]
+    put = client.put("/ai-mode", json={"mode": "readonly"})
     assert put.status_code == 200, put.text
-    assert put.json() == {"on": True, "revision": load_work(seeded)["revision"]}
+    assert put.json()["mode"] == "readonly"
+    assert load_work(seeded)["revision"] == revision
     # 重开这本书（另起一个 app、另读一遍库）：还开着。
-    assert TestClient(create_app(seeded)).get("/global-lock").json() == {"on": True}
+    assert TestClient(create_app(seeded)).get("/ai-mode").json()["mode"] == "readonly"
     assert read_global_lock(seeded) is True
-    assert TestClient(create_app(seeded)).put("/global-lock", json={"on": False}).json()["on"] is False
-    assert TestClient(create_app(seeded)).get("/global-lock").json() == {"on": False}
+    assert TestClient(create_app(seeded)).put("/ai-mode", json={"mode": "review"}).json()["mode"] == "review"
+    assert read_global_lock(seeded) is False
 
 
 def test_reading_the_switch_of_a_book_that_never_talked_creates_nothing(seeded: Path) -> None:
@@ -98,10 +101,10 @@ def test_the_switch_never_touches_content_lock(seeded: Path) -> None:
     locks = load_work(seeded)["locks"]
     assert len(rows) == 2
     client = TestClient(create_app(seeded))
-    client.put("/global-lock", json={"on": True})
+    assert client.put("/ai-mode", json={"mode": "readonly"}).status_code == 200
     assert _lock_rows(seeded) == rows
     assert load_work(seeded)["locks"] == locks
-    client.put("/global-lock", json={"on": False})
+    assert client.put("/ai-mode", json={"mode": "review"}).status_code == 200
     assert _lock_rows(seeded) == rows
     assert load_work(seeded)["locks"] == locks
 

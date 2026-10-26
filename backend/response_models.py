@@ -1048,13 +1048,7 @@ class UpdateSeenResponse(ResponseModel):
     seen: bool
 
 
-class GlobalLockState(ResponseModel):
-    """`GET /global-lock`：这本书是不是只读锁定（作者 10-21「全局锁定（只读模式）」；10-26 起是三个模式里的那一档，同 `GET /ai-mode` 的 `mode == "readonly"`）。"""
-
-    on: bool
-
-
-AiMode = Literal["readonly", "review", "continuous"]
+AiMode =Literal["readonly", "review", "continuous"]
 EditMode = Literal["review", "continuous"]
 
 
@@ -1065,13 +1059,6 @@ class AiModeState(ResponseModel):
     mode: AiMode = Field(description="readonly 只读锁定 / review 允许修改·复核（交接单要作者批准才写）/ continuous 允许修改·连贯（交接单起草了就写）。")
     edit_mode: EditMode = Field(description="上一次选的「允许修改」子选项：直接点「允许修改」沿用它；第一次是 review。")
     updated_at: str | None = Field(description="上一次换档的时间；还没换过（照旧的只读锁定升上来的、从来没开过）是 null。")
-
-
-class GlobalLockResponse(ResponseModel):
-    """`PUT /global-lock` 之后：开着没有，和作品此刻的 revision（开关不改作品，revision 照旧，前端写入那一套要它）。"""
-
-    on: bool
-    revision: int
 
 
 class LockToggleResponse(ResponseModel):

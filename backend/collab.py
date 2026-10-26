@@ -861,8 +861,8 @@ def read_global_lock(package: str | Path) -> bool:
 
 
 def set_global_lock(package: str | Path, on: bool) -> None:
-    """开 / 关只读锁定（`PUT /global-lock`，界面换成三个模式那个下拉之前它还在用）：开 = 换到只读锁定；关 = 换到上一次选的「允许修改」子选项。
-    照 `set_ai_mode` 写（`global_lock` 跟着写、换档记一行）。"""
+    """开 / 关只读锁定：开 = 换到只读锁定；关 = 换到上一次选的「允许修改」子选项。照 `set_ai_mode` 写（`global_lock` 跟着写、换档记一行）。
+    ~~`PUT /global-lock` 走的就是它~~：10-27 那两条接口随下拉拿掉（单子 order-fe-ai-modes），留给测试当开关用。"""
     set_ai_mode(package, "readonly" if on else str(read_ai_mode(package)["editMode"]))
 
 

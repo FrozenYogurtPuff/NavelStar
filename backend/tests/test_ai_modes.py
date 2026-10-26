@@ -1,7 +1,8 @@
 """三个模式（作者 10-26，`docs/调研-正文模型与交接-20261026.md` 第十一节；单子 order-be-ai-modes）：只读锁定 / 允许修改·复核 / 允许修改·连贯存在书里，
 全自动模式是「跑一次」（请求里带 `forwardedProps.auto`）。
 
-- 存：`GET` / `PUT /ai-mode`；没换过档的书照 `global_lock` 升上来；换档时 `global_lock` 跟着写（旧版本程序只认它）；`/global-lock` 两条留着当兼容。
+- 存：`GET` / `PUT /ai-mode`；没换过档的书照 `global_lock` 升上来；换档时 `global_lock` 跟着写（旧版本程序只认它）；~~`/global-lock` 两条留着当兼容~~
+  （10-27 随下拉拿掉，单子 order-fe-ai-modes；书里那一格照旧写）。
 - 放行：只读锁定只给不改书的工具、批准那一轮不写；复核要作者批准才写；连贯起草了就在同一轮里写（`approvedBy: continuous`）；换档不让还在等批准的
   自己开写；全自动那几轮不管书里存的是哪一档都照连贯放行（`approvedBy: auto`）。
 - 记：一轮的回包、meta 带 `mode`；对话顶层带这条对话那段时间里的换档（`modeChanges`）。
@@ -22,7 +23,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.auto_step import brief
 from backend.change_set import list_thread_items
-from backend.collab import load_thread, read_ai_mode, set_ai_mode
+from backend.collab import load_thread, read_ai_mode, read_global_lock, set_ai_mode, set_global_lock
 
 from .test_writer_handoff import (
     APPROVE,
@@ -114,9 +115,9 @@ def test_a_book_without_collaboration_reads_review_and_creates_nothing(tmp_path:
 
 def test_a_book_locked_by_the_old_switch_reads_readonly_and_switching_writes_the_old_switch_too(book: Path) -> None:
     """升上来：`global_lock.enabled = 1`、没有 `ai_mode` 那一行的书是只读锁定；换到 review 以后 `global_lock` 是 0、换回 readonly 又是 1（刀：设 readonly
-    不同步 `global_lock` → 这一条红）。`/global-lock` 读写的是同一份。"""
+    不同步 `global_lock` → 这一条红）。`read_global_lock` / `set_global_lock` 读写的是同一份。"""
     client = _api(book)
-    assert client.put("/global-lock", json={"on": True}).status_code == 200
+    set_global_lock(book, True)
     with closing(sqlite3.connect(book / "collab.sqlite3")) as conn:
         conn.execute("DELETE FROM ai_mode")
         conn.execute("DELETE FROM mode_change")
@@ -128,16 +129,24 @@ def test_a_book_locked_by_the_old_switch_reads_readonly_and_switching_writes_the
     changed = client.put("/ai-mode", json={"mode": "review"}).json()
     assert (changed["mode"], changed["editMode"]) == ("review", "review")
     assert _global_lock_row(book) == (0, changed["updatedAt"])
-    assert client.get("/global-lock").json() == {"on": False}
+    assert read_global_lock(book) is False
 
     client.put("/ai-mode", json={"mode": "continuous"})
     locked = client.put("/ai-mode", json={"mode": "readonly"}).json()
     assert (locked["mode"], locked["editMode"]) == ("readonly", "continuous")
     assert _global_lock_row(book) == (1, locked["updatedAt"])
-    assert client.get("/global-lock").json() == {"on": True}
-    # `/global-lock` 关掉 = 回到上一次选的「允许修改」子选项。
-    assert client.put("/global-lock", json={"on": False}).status_code == 200
+    assert read_global_lock(book) is True
+    # 关掉只读锁定 = 回到上一次选的「允许修改」子选项。
+    set_global_lock(book, False)
     assert client.get("/ai-mode").json()["mode"] == "continuous"
+
+
+def test_the_old_global_lock_endpoints_are_gone(book: Path) -> None:
+    """~~`GET` / `PUT /global-lock`~~：10-27 随下拉拿掉（单子 order-fe-ai-modes），换档只有 `/ai-mode` 这一条；书里那一格 `global_lock` 照旧跟着写。"""
+    client = _api(book)
+    assert client.get("/global-lock").status_code == 404
+    assert client.put("/global-lock", json={"on": True}).status_code in {404, 405}
+    assert read_ai_mode(book)["mode"] == "review"
 
 
 def test_the_old_program_switching_the_lock_later_wins(book: Path) -> None:

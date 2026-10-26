@@ -1165,30 +1165,6 @@ export interface paths {
         patch: operations["patch_work_work_patch"];
         trace?: never;
     };
-    "/global-lock": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Global Lock
-         * @description 这本书是不是只读锁定（三个模式里的那一档）。前端读作品时一起读（`api/client.ts` 的 `fetchGlobalLock`）。
-         */
-        get: operations["get_global_lock_global_lock_get"];
-        /**
-         * Put Global Lock
-         * @description 开 = 换到只读锁定，关 = 换到上一次选的「允许修改」子选项：只写协作库，作品库一个字不动（`content_lock` 也不动），回作品此刻的 revision。
-         */
-        put: operations["put_global_lock_global_lock_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/update/status": {
         parameters: {
             query?: never;
@@ -3726,33 +3702,6 @@ export interface components {
             id: string;
             /** Label */
             label: string;
-        };
-        /**
-         * GlobalLockBody
-         * @description 全局锁定（作者 10-21「全局锁定（只读模式）」）开 / 关：整本书、所有对话一个开关。10-26 起是三个模式里的只读锁定那一档：开 = 换到只读锁定，
-         *     关 = 换到上一次选的「允许修改」子选项（`collab.set_global_lock`）。界面换成三个模式那个下拉之前它还在用。
-         */
-        GlobalLockBody: {
-            /** On */
-            on: boolean;
-        };
-        /**
-         * GlobalLockResponse
-         * @description `PUT /global-lock` 之后：开着没有，和作品此刻的 revision（开关不改作品，revision 照旧，前端写入那一套要它）。
-         */
-        GlobalLockResponse: {
-            /** On */
-            on: boolean;
-            /** Revision */
-            revision: number;
-        };
-        /**
-         * GlobalLockState
-         * @description `GET /global-lock`：这本书是不是只读锁定（作者 10-21「全局锁定（只读模式）」；10-26 起是三个模式里的那一档，同 `GET /ai-mode` 的 `mode == "readonly"`）。
-         */
-        GlobalLockState: {
-            /** On */
-            on: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -8447,72 +8396,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_global_lock_global_lock_get: {
-        parameters: {
-            query?: {
-                package?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GlobalLockState"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_global_lock_global_lock_put: {
-        parameters: {
-            query?: {
-                package?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GlobalLockBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GlobalLockResponse"];
                 };
             };
             /** @description Validation Error */

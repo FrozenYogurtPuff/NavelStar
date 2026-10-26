@@ -75,9 +75,7 @@ from .collab import (
     delete_thread,
     load_thread,
     read_ai_mode,
-    read_global_lock,
     set_ai_mode,
-    set_global_lock,
 )
 from .data_migration import (
     MigrationRefused,
@@ -218,8 +216,6 @@ from .response_models import (
     DataImportSummary,
     DeleteImpact,
     DeletionResponse,
-    GlobalLockResponse,
-    GlobalLockState,
     IndexedNameDetail,
     IndexedNameList,
     LedgerThreadList,
@@ -460,13 +456,6 @@ class WritingRulePatch(StrictRequest):
     updatedAt: str | None = None
     # 改适用范围：整份替换，空 = 全部（`rule_scopes`）。
     scope: list[str] | None = None
-
-
-class GlobalLockBody(StrictRequest):
-    """全局锁定（作者 10-21「全局锁定（只读模式）」）开 / 关：整本书、所有对话一个开关。10-26 起是三个模式里的只读锁定那一档：开 = 换到只读锁定，
-    关 = 换到上一次选的「允许修改」子选项（`collab.set_global_lock`）。界面换成三个模式那个下拉之前它还在用。"""
-
-    on: bool
 
 
 class AiModeBody(StrictRequest):
@@ -2580,19 +2569,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
 
-    # ~~全局锁定一个开关~~：10-26 起是三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）。`/global-lock` 两条留着当兼容：界面换成三个模式
-    # 那个下拉（fe 那一单）之前它还在用；读写的是同一份（`collab.read_ai_mode` / `set_ai_mode`），只读锁定 = 开着。
-    @app.get("/global-lock", response_model=None, responses={200: {"model": GlobalLockState}})
-    def get_global_lock(package: str | None = None) -> dict[str, Any]:
-        """这本书是不是只读锁定（三个模式里的那一档）。前端读作品时一起读（`api/client.ts` 的 `fetchGlobalLock`）。"""
-        return {"on": read_global_lock(selected_package(package))}
-
-    @app.put("/global-lock", response_model=None, responses={200: {"model": GlobalLockResponse}})
-    def put_global_lock(body: GlobalLockBody, package: str | None = None) -> dict[str, Any]:
-        """开 = 换到只读锁定，关 = 换到上一次选的「允许修改」子选项：只写协作库，作品库一个字不动（`content_lock` 也不动），回作品此刻的 revision。"""
-        chosen = selected_package(package)
-        set_global_lock(chosen, body.on)
-        return {"on": body.on, "revision": int(load_work(chosen)["revision"])}
+    # ~~全局锁定一个开关（`GET` / `PUT /global-lock`）~~：10-26 起是三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes），界面换成
+    # 下拉以后前端不再调它，10-27 拿掉（单子 order-fe-ai-modes）。书里那一格 `global_lock` 照旧跟着写（`collab.set_ai_mode`），旧版本程序认它。
 
     # 本地更新包自动升级（作者 10-27，`backend/updater.py`）：页面打开后读最近一次的结果，作者还没看过就提示一次；关掉提示记成看过了。
     # 结果在运行文件夹的 data/update-result.json（跟人走，不跟书走）；开发时没有这个文件，读出来是 null、记看过什么都不写。

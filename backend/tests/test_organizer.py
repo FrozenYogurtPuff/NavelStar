@@ -564,7 +564,7 @@ def test_status_and_chapter_list_shapes(book: Path, tidy) -> None:
 def test_locks_do_not_stop_it_and_it_never_writes_the_book(book: Path, tidy) -> None:
     _settings()
     client = TestClient(create_app(book))
-    assert client.put("/global-lock", json={"on": True}).status_code == 200
+    assert client.put("/ai-mode", json={"mode": "readonly"}).status_code == 200
     with closed_after(connect(book)) as conn:
         before = conn.execute("SELECT revision FROM work").fetchone()[0]
         summaries = conn.execute("SELECT COUNT(*) FROM chapter_summary").fetchone()[0]
