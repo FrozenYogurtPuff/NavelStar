@@ -26,23 +26,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/search/semantic": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Search Semantic */
-        get: operations["search_semantic_search_semantic_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/export/manuscript": {
         parameters: {
             query?: never;
@@ -380,23 +363,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/settings/embedding": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Embedding Settings */
-        put: operations["put_embedding_settings_settings_embedding_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/settings/organizer": {
         parameters: {
             query?: never;
@@ -458,40 +424,6 @@ export interface paths {
         get?: never;
         /** Put Skill Enabled */
         put: operations["put_skill_enabled_skills__skill_id__enabled_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/search/index/rebuild": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Rebuild Search Index */
-        post: operations["rebuild_search_index_search_index_rebuild_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/search/index": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Search Index Status */
-        get: operations["get_search_index_status_search_index_get"];
-        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3410,11 +3342,6 @@ export interface components {
             /** Deleted */
             deleted: string[];
         };
-        /** EmbeddingSettingsBody */
-        EmbeddingSettingsBody: {
-            /** Model */
-            model?: string | null;
-        };
         /**
          * FieldDef
          * @description 模板里的一个字段（设定卡分类、故事线共用）。值按 `id` 存，改名不动值；任意值字段 `options` 恒为空表。
@@ -3814,44 +3741,6 @@ export interface components {
              */
             source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
         };
-        /** IndexRebuildResponse */
-        IndexRebuildResponse: {
-            /** Chunks */
-            chunks: number;
-            /** Reused */
-            reused: number;
-            /** Embedded */
-            embedded: number;
-            /** Model */
-            model: string;
-            /** Profileid */
-            profileId: string;
-            /** Indexedrevision */
-            indexedRevision: number;
-        };
-        /** IndexStatus */
-        IndexStatus: {
-            /** Built */
-            built: boolean;
-            /** Model */
-            model: string | null;
-            /** Profileid */
-            profileId: string | null;
-            /** Indexedrevision */
-            indexedRevision: number | null;
-            /** Currentrevision */
-            currentRevision: number;
-            /** Chunks */
-            chunks: number;
-            /** Stale */
-            stale: boolean;
-            /** Mismatch */
-            mismatch: boolean;
-            /** Mismatchkind */
-            mismatchKind: ("config" | "chunking") | null;
-            /** Reason */
-            reason: string | null;
-        };
         /** IndexedName */
         IndexedName: {
             /** Id */
@@ -4080,8 +3969,6 @@ export interface components {
             profileName: string | null;
             /** Modelname */
             modelName: string | null;
-            /** Embeddingmodel */
-            embeddingModel: string | null;
             /** Reasoningeffort */
             reasoningEffort: string | null;
             /** Configpath */
@@ -4095,7 +3982,6 @@ export interface components {
             /** Models */
             models?: components["schemas"]["ModelOption"][];
             modelStatus: components["schemas"]["ModelStatus"];
-            embeddingModelStatus: components["schemas"]["ModelStatus"];
             /** Organizermodel */
             organizerModel: string | null;
             /** Organizerreasoningeffort */
@@ -4911,42 +4797,6 @@ export interface components {
             /** Hits */
             hits: components["schemas"]["SearchHit"][];
         };
-        /** SemanticSearchHit */
-        SemanticSearchHit: {
-            /** Kind */
-            kind: string;
-            /** Id */
-            id: string;
-            /** Title */
-            title: string;
-            /** Path */
-            path: string;
-            /** Field */
-            field: string;
-            /** Timepointid */
-            timePointId: string | null;
-            /** Score */
-            score: number;
-            /** Excerpt */
-            excerpt: string;
-        };
-        /** SemanticSearchResults */
-        SemanticSearchResults: {
-            /** Query */
-            query: string;
-            /** Available */
-            available: boolean;
-            /** Calibrated */
-            calibrated: boolean;
-            /** Stale */
-            stale: boolean;
-            /** Reason */
-            reason: string | null;
-            /** Truncated */
-            truncated: boolean;
-            /** Hits */
-            hits: components["schemas"]["SemanticSearchHit"][];
-        };
         /** SettingsSavedResponse */
         SettingsSavedResponse: {
             /** Saved */
@@ -5525,39 +5375,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResults"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    search_semantic_search_semantic_get: {
-        parameters: {
-            query?: {
-                q?: string;
-                limit?: number;
-                package?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SemanticSearchResults"];
                 };
             };
             /** @description Validation Error */
@@ -6290,41 +6107,6 @@ export interface operations {
             };
         };
     };
-    put_embedding_settings_settings_embedding_put: {
-        parameters: {
-            query?: {
-                package?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmbeddingSettingsBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsSavedResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     put_organizer_settings_settings_organizer_put: {
         parameters: {
             query?: never;
@@ -6444,68 +6226,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SkillSummary"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    rebuild_search_index_search_index_rebuild_post: {
-        parameters: {
-            query?: {
-                package?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IndexRebuildResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_search_index_status_search_index_get: {
-        parameters: {
-            query?: {
-                package?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IndexStatus"];
                 };
             };
             /** @description Validation Error */
