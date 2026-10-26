@@ -4087,6 +4087,8 @@ export interface components {
         MapSegmentError: {
             /** Code */
             code: string;
+            /** Message */
+            message: string;
             /** Detail */
             detail: string;
             /** At */
