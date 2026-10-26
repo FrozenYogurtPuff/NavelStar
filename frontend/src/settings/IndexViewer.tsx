@@ -12,8 +12,11 @@ import {
 import { LAYER } from "../layers";
 import { Glyph } from "../ui";
 import { focusables, trapTarget } from "./focusTrap";
+import { MapTab, NamesTab, ThreadsTab } from "./IndexViewerTabs";
 import {
   INDEX_LAYER_TITLE,
+  INDEX_VIEWER_TABS,
+  type IndexViewerTab,
   ORGANIZER_STATE_LABELS,
   organizerChapterLabel,
   organizerTimeLabel,
@@ -26,8 +29,11 @@ import {
  *
  * 入口是设置「模型」那一页「索引层」那一节的「翻看索引层」（`IndexSection`）：开一个大窗，不占创作页的地方。几件这里要做对的事：
  *
- * - **一律只读。** 窗里能按的只有：关窗、搜章名、跳到第几章、翻页、点一章、点段号跳到正文。没有编辑、没有删除、没有重新索引这一章——索引层
- *   是后台按正文自己维护的（只给 AI 用），作者要改的是正文；`IndexViewer.test.tsx` 按「窗里一共有哪些控件」整张比，多一个口子就红。
+ * - **四块**（第 2d 步）：各章（这一个文件）、名字、伏笔、全书地图（`IndexViewerTabs.tsx`）。顶上一排分块，缺省在各章；另三块里点「第 N 章」
+ *   回到各章那一块、选中那一章（`openChapter`）。
+ * - **一律只读。** 窗里能按的只有：分块、关窗、搜章名、跳到第几章、翻页、点一章、点段号跳到正文；另三块是筛、搜、翻页、点开一个名字、点章。没有编辑、
+ *   没有删除、没有重新索引这一章——索引层是后台按正文自己维护的（只给 AI 用），作者要改的是正文；`IndexViewer.test.tsx` 按「窗里一共有哪些控件」
+ *   整张比，多一个口子就红；`indexViewerTabs.test.tsx` 四块点一遍数请求，只许 GET。
  * - **几百章的书要能用**：按页要（一页 `PAGE_SIZE` 章，后端一次最多给 100），不一次拉全书；搜章名、跳到第几章都落到那一章所在的那一页。
  *   章名从打开着的书里搜（`book`，同章树的章号：全书第几章，和后端的书序是同一套——`ParagraphLinkHost` 也靠这一条），不为了搜把全书的索引拉一遍。
  * - **关键事件、埋下 / 回收的段号点一下跳到正文**，画的是回复里段落链接那一颗（`ParagraphLink`，`agent/paragraphLinks.tsx`），**不另写一份**。
@@ -61,10 +67,23 @@ function pageStart(n: number): number {
   return Math.floor((Math.max(1, n) - 1) / PAGE_SIZE) * PAGE_SIZE + 1;
 }
 
-/** 进度里会变的那几样拼成一串：变了，这一页就重读一遍。 */
+/** 进度里会变的那几样拼成一串：变了，这一页就重读一遍。各章、名字（名字表跟着各章的索引变）看这一串。 */
 function statusSignature(status: OrganizerStatus | null): string {
   if (status === null) return "";
   return [status.chapters, status.done, status.stale, status.pending, status.failed, status.empty, status.current?.chapterId ?? "", status.lastError?.at ?? ""].join("|");
+}
+
+/** 伏笔那一块看账那一格（记到哪、停在哪、开着 / 回收几件、上一回出的错）；地图那一块看地图那一格。各看各的：地图做好一段，各章那一页不用重读。 */
+function threadsSignature(status: OrganizerStatus | null): string {
+  if (status === null) return "";
+  const { through, stoppedAt, open, resolved, lastError } = status.threads;
+  return [through?.chapterId ?? "", stoppedAt?.chapterId ?? "", stoppedAt?.reason ?? "", open, resolved, lastError?.at ?? lastError?.code ?? ""].join("|");
+}
+
+function mapSignature(status: OrganizerStatus | null): string {
+  if (status === null) return "";
+  const { done, stale, pending, total } = status.map;
+  return [done, stale, pending, total].join("|");
 }
 
 export function IndexViewer({
@@ -81,6 +100,7 @@ export function IndexViewer({
   /** 点段号跳到正文之前，把设置框也关掉。 */
   onLeave?: () => void;
 }) {
+  const [tab, setTab] = useState<IndexViewerTab>("chapters");
   const [start, setStart] = useState(1);
   const [page, setPage] = useState<Page>({ state: "loading" });
   const [selection, setSelection] = useState<Selection>(null);
@@ -186,6 +206,11 @@ export function IndexViewer({
     setSelection({ index, chapterId });
     setStart(pageStart(index));
   };
+  /** 另三块里点「第 N 章」：回到各章那一块、选中那一章。 */
+  const openChapter = (index: number, chapterId: string | null) => {
+    setTab("chapters");
+    goTo(index, chapterId);
+  };
 
   const submitJump = (event: FormEvent) => {
     event.preventDefault();
@@ -229,114 +254,135 @@ export function IndexViewer({
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1">
-          <div className="flex w-[300px] shrink-0 flex-col border-r border-[#e1d8ce] bg-[#f7f4ef]">
-            <div className="shrink-0 space-y-2 border-b border-[#e1d8ce] p-3">
-              {book !== null && (
-                <input
-                  ref={searchRef}
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="搜章名"
-                  aria-label="搜章名"
-                  className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
-                />
-              )}
-              <form className="flex items-center gap-2" onSubmit={submitJump}>
-                <input
-                  type="number"
-                  min={1}
-                  max={ready?.total}
-                  value={jump}
-                  onChange={(event) => setJump(event.target.value)}
-                  placeholder="第几章"
-                  aria-label="跳到第几章"
-                  className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
-                />
-                <button type="submit" className={pager}>
-                  跳到
-                </button>
-              </form>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto p-2">
-              {found !== null ? (
-                found.length === 0 ? (
-                  <p className="px-2 py-1.5 text-[12px] text-[#a1968b]">没有章名里带「{query.trim()}」的章。</p>
-                ) : (
-                  <ul aria-label="搜到的章" className="space-y-0.5">
-                    {found.map((one) => (
-                      <li key={one.id}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setQuery("");
-                            goTo(one.number, one.id);
-                          }}
-                          className="w-full truncate rounded-lg px-2 py-1.5 text-left text-[13px] text-[#3f3934] transition hover:bg-[#efe9e0]"
-                        >
-                          {organizerChapterLabel(one.number, one.title)}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              ) : (
-                <>
-                  {page.state === "loading" && <p className="px-2 py-1.5 text-[12px] text-[#a1968b]">正在读索引层…</p>}
-                  {page.state === "failed" && (
-                    <p role="status" className="px-2 py-1.5 text-[12px] leading-5 text-[#9a5a00]">
-                      读不到索引层：{page.detail}
-                    </p>
-                  )}
-                  {ready !== null && (
-                    <ul aria-label="各章" className="space-y-0.5">
-                      {ready.chapters.map((one) => (
-                        <li key={one.chapterId}>
-                          <button
-                            type="button"
-                            aria-current={shown?.chapterId === one.chapterId ? "true" : undefined}
-                            data-organizer-state={one.state}
-                            onClick={() => setSelection({ index: one.index, chapterId: one.chapterId })}
-                            className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition ${
-                              shown?.chapterId === one.chapterId ? "bg-white text-[#273331] shadow-sm" : "text-[#5c554e] hover:bg-[#efe9e0]"
-                            }`}
-                          >
-                            <span className="min-w-0 flex-1 truncate">{organizerChapterLabel(one.index, one.title)}</span>
-                            {one.working && <span className="shrink-0 text-[11px] text-[#9a5a00]">正在索引</span>}
-                            <StateBadge state={one.state} />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </>
-              )}
-            </div>
-
-            {ready !== null && found === null && (
-              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#e1d8ce] px-3 py-2 text-[12px] text-[#8d8277]">
-                <button type="button" className={pager} disabled={start <= 1} onClick={() => setStart(Math.max(1, start - PAGE_SIZE))}>
-                  上一页
-                </button>
-                <span>{ready.last >= ready.first ? `第 ${ready.first}–${ready.last} 章，共 ${ready.total} 章` : `共 ${ready.total} 章`}</span>
-                <button type="button" className={pager} disabled={ready.last >= ready.total} onClick={() => setStart(start + PAGE_SIZE)}>
-                  下一页
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-            {ready !== null && ready.chapters.length === 0 && <p className="text-[13px] text-[#a1968b]">这本书还没有章。</p>}
-            {shown !== null && (
-              <ParagraphLinkContext.Provider value={links}>
-                <ChapterDigest chapter={shown} />
-              </ParagraphLinkContext.Provider>
-            )}
-          </div>
+        <div role="tablist" aria-label="索引层的四块" className="flex shrink-0 gap-1 border-b border-[#e1d8ce] px-5 pt-2">
+          {INDEX_VIEWER_TABS.map((one) => (
+            <button
+              key={one.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === one.id}
+              data-index-tab={one.id}
+              onClick={() => setTab(one.id)}
+              className={`-mb-px rounded-t-lg border border-b-0 px-3 py-1.5 text-[13px] transition ${
+                tab === one.id ? "border-[#e1d8ce] bg-[#fffdf9] font-medium text-[#273331]" : "border-transparent text-[#8d8277] hover:text-[#3f3934]"
+              }`}
+            >
+              {one.label}
+            </button>
+          ))}
         </div>
+
+        <ParagraphLinkContext.Provider value={links}>
+          {tab === "names" && <NamesTab status={status} signature={signature} onChapter={openChapter} />}
+          {tab === "threads" && <ThreadsTab status={status} signature={threadsSignature(status)} onChapter={openChapter} />}
+          {tab === "map" && <MapTab status={status} signature={mapSignature(status)} onChapter={openChapter} />}
+          {tab === "chapters" && (
+            <div className="flex min-h-0 flex-1">
+              <div className="flex w-[300px] shrink-0 flex-col border-r border-[#e1d8ce] bg-[#f7f4ef]">
+                <div className="shrink-0 space-y-2 border-b border-[#e1d8ce] p-3">
+                  {book !== null && (
+                    <input
+                      ref={searchRef}
+                      type="search"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder="搜章名"
+                      aria-label="搜章名"
+                      className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+                    />
+                  )}
+                  <form className="flex items-center gap-2" onSubmit={submitJump}>
+                    <input
+                      type="number"
+                      min={1}
+                      max={ready?.total}
+                      value={jump}
+                      onChange={(event) => setJump(event.target.value)}
+                      placeholder="第几章"
+                      aria-label="跳到第几章"
+                      className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+                    />
+                    <button type="submit" className={pager}>
+                      跳到
+                    </button>
+                  </form>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                  {found !== null ? (
+                    found.length === 0 ? (
+                      <p className="px-2 py-1.5 text-[12px] text-[#a1968b]">没有章名里带「{query.trim()}」的章。</p>
+                    ) : (
+                      <ul aria-label="搜到的章" className="space-y-0.5">
+                        {found.map((one) => (
+                          <li key={one.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuery("");
+                                goTo(one.number, one.id);
+                              }}
+                              className="w-full truncate rounded-lg px-2 py-1.5 text-left text-[13px] text-[#3f3934] transition hover:bg-[#efe9e0]"
+                            >
+                              {organizerChapterLabel(one.number, one.title)}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )
+                  ) : (
+                    <>
+                      {page.state === "loading" && <p className="px-2 py-1.5 text-[12px] text-[#a1968b]">正在读索引层…</p>}
+                      {page.state === "failed" && (
+                        <p role="status" className="px-2 py-1.5 text-[12px] leading-5 text-[#9a5a00]">
+                          读不到索引层：{page.detail}
+                        </p>
+                      )}
+                      {ready !== null && (
+                        <ul aria-label="各章" className="space-y-0.5">
+                          {ready.chapters.map((one) => (
+                            <li key={one.chapterId}>
+                              <button
+                                type="button"
+                                aria-current={shown?.chapterId === one.chapterId ? "true" : undefined}
+                                data-organizer-state={one.state}
+                                onClick={() => setSelection({ index: one.index, chapterId: one.chapterId })}
+                                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition ${
+                                  shown?.chapterId === one.chapterId ? "bg-white text-[#273331] shadow-sm" : "text-[#5c554e] hover:bg-[#efe9e0]"
+                                }`}
+                              >
+                                <span className="min-w-0 flex-1 truncate">{organizerChapterLabel(one.index, one.title)}</span>
+                                {one.working && <span className="shrink-0 text-[11px] text-[#9a5a00]">正在索引</span>}
+                                <StateBadge state={one.state} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {ready !== null && found === null && (
+                  <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#e1d8ce] px-3 py-2 text-[12px] text-[#8d8277]">
+                    <button type="button" className={pager} disabled={start <= 1} onClick={() => setStart(Math.max(1, start - PAGE_SIZE))}>
+                      上一页
+                    </button>
+                    <span>{ready.last >= ready.first ? `第 ${ready.first}–${ready.last} 章，共 ${ready.total} 章` : `共 ${ready.total} 章`}</span>
+                    <button type="button" className={pager} disabled={ready.last >= ready.total} onClick={() => setStart(start + PAGE_SIZE)}>
+                      下一页
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+                {ready !== null && ready.chapters.length === 0 && <p className="text-[13px] text-[#a1968b]">这本书还没有章。</p>}
+                {shown !== null && <ChapterDigest chapter={shown} />}
+              </div>
+            </div>
+          )}
+        </ParagraphLinkContext.Provider>
       </div>
     </div>,
     document.body,

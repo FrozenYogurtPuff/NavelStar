@@ -305,3 +305,201 @@ export async function fetchOrganizerChapters(from: number, to: number): Promise<
     ? { ok: false, failure: { kind: "invalid_response", detail: "GET /organizer/chapters 的响应不是索引层的形状。" } }
     : { ok: true, page };
 }
+
+/*
+  ── 名字、未回收事项账（屏幕上叫「伏笔」）、全书地图（第 2d 步，作者 10-26：「整理出来的内容用户能翻看，但是目前仅只读即可，也要显示进度」）──
+
+  接口是 be 2a / 2b 那四条只读的（`/organizer/names`、`/organizer/names/{id}`、`/organizer/threads`、`/organizer/map`）。规矩同上：后端拼好的那几句
+  （`progress`）原样上屏，数和状态照抄；形状不对整份拒绝，不挑认得的凑一份。
+*/
+
+export type IndexedName = components["schemas"]["IndexedName"];
+export type IndexedNamePlace = components["schemas"]["IndexedNamePlace"];
+export type IndexedNameList = components["schemas"]["IndexedNameList"];
+export type IndexedNameDetail = components["schemas"]["IndexedNameDetail"];
+export type LedgerThread = components["schemas"]["LedgerThread"];
+export type LedgerThreadList = components["schemas"]["LedgerThreadList"];
+export type LedgerThreadStatus = LedgerThreadList["status"];
+export type LedgerStopReason = components["schemas"]["LedgerStoppedAt"]["reason"];
+export type BookMap = components["schemas"]["BookMap"];
+export type MapSegment = components["schemas"]["MapSegment"];
+export type MapSegmentState = MapSegment["state"];
+
+export const LEDGER_THREAD_STATUSES: readonly LedgerThreadStatus[] = ["open", "resolved", "all"];
+export const MAP_SEGMENT_STATES: readonly MapSegmentState[] = ["done", "stale", "pending"];
+
+export type Loaded<T> = { ok: true; value: T } | { ok: false; failure: WriteFailure };
+
+function parsePlace(value: unknown): IndexedNamePlace | null {
+  const held = record(value);
+  if (held === null || !isOrdinal(held.chapterNumber) || typeof held.chapterId !== "string" || typeof held.title !== "string") return null;
+  if (!isOrdinal(held.paragraphNo)) return null;
+  return { chapterNumber: held.chapterNumber, chapterId: held.chapterId, title: held.title, paragraphNo: held.paragraphNo };
+}
+
+/** `first` / `last` 那两格：键必须在，可以是 `null`（一处都没出现过）。畸形 → `undefined`。 */
+function parseNullablePlace(value: unknown): IndexedNamePlace | null | undefined {
+  if (value === null) return null;
+  return parsePlace(value) ?? undefined;
+}
+
+function parseIndexedName(value: unknown): IndexedName | null {
+  const held = record(value);
+  if (held === null || typeof held.id !== "string" || typeof held.canonical !== "string") return null;
+  if (!Array.isArray(held.aliases) || !held.aliases.every((one) => typeof one === "string")) return null;
+  const kind = ORGANIZER_NAME_KINDS.find((one) => one === held.kind);
+  if (kind === undefined || !nullableString(held.cardId) || !isCount(held.count) || !isCount(held.chapterCount)) return null;
+  const first = parseNullablePlace(held.first);
+  const last = parseNullablePlace(held.last);
+  if (first === undefined || last === undefined) return null;
+  return {
+    id: held.id, canonical: held.canonical, aliases: [...held.aliases] as string[], kind, cardId: held.cardId,
+    count: held.count, chapterCount: held.chapterCount, first, last,
+  };
+}
+
+/** `GET /organizer/names`：一页名字（`total` 是筛完、搜完一共几个）。 */
+export function parseIndexedNameList(payload: unknown): IndexedNameList | null {
+  const held = record(payload);
+  if (held === null || !isCount(held.total) || !isCount(held.offset) || !isOrdinal(held.limit)) return null;
+  const names = every(held.names, parseIndexedName);
+  return names === null ? null : { total: held.total, offset: held.offset, limit: held.limit, names };
+}
+
+function parseOccurrence(value: unknown): IndexedNameDetail["occurrences"][number] | null {
+  const place = parsePlace(value);
+  const held = record(value);
+  if (place === null || held === null || typeof held.excerpt !== "string") return null;
+  return { ...place, excerpt: held.excerpt };
+}
+
+/** `GET /organizer/names/{id}`：一个名字的全部叫法和出现在哪（一页）。 */
+export function parseIndexedNameDetail(payload: unknown): IndexedNameDetail | null {
+  const name = parseIndexedName(payload);
+  const held = record(payload);
+  if (name === null || held === null || !isCount(held.offset) || !isOrdinal(held.limit)) return null;
+  const occurrences = every(held.occurrences, parseOccurrence);
+  return occurrences === null ? null : { ...name, offset: held.offset, limit: held.limit, occurrences };
+}
+
+function parseLedgerPlace(value: unknown): LedgerThread["opened"] | null {
+  return parsePlace(value);
+}
+
+function parseLedgerThread(value: unknown): LedgerThread | null {
+  const held = record(value);
+  if (held === null || typeof held.id !== "string" || typeof held.text !== "string") return null;
+  if (held.state !== "open" && held.state !== "resolved") return null;
+  const opened = parseLedgerPlace(held.opened);
+  if (opened === null) return null;
+  const resolved = held.resolved === null ? null : parseLedgerPlace(held.resolved);
+  if (resolved === null && held.resolved !== null) return null;
+  // 回收了的才有回收处、开着的没有：两格对不上就是回包坏了，不替后端圆。
+  if ((held.state === "resolved") !== (resolved !== null)) return null;
+  return { id: held.id, text: held.text, state: held.state, opened, resolved };
+}
+
+function parseStoppedAt(value: unknown): LedgerThreadList["stoppedAt"] | undefined {
+  if (value === null) return null;
+  const chapter = parseLedgerChapter(value);
+  const reason = LEDGER_STOP_REASONS.find((one) => one === record(value)?.reason);
+  return chapter === null || reason === undefined ? undefined : { ...chapter, reason };
+}
+
+/** `GET /organizer/threads`：账到第 `asOf` 章为止（含）的一页事，按埋下的先后；头上那几格说账记到哪、停在哪、为什么。 */
+export function parseLedgerThreadList(payload: unknown): LedgerThreadList | null {
+  const held = record(payload);
+  if (held === null) return null;
+  const recordedThrough = held.recordedThrough === null ? null : parseLedgerChapter(held.recordedThrough);
+  if (recordedThrough === null && held.recordedThrough !== null) return null;
+  const asOf = held.asOf === null ? null : parseLedgerChapter(held.asOf);
+  if (asOf === null && held.asOf !== null) return null;
+  const stoppedAt = parseStoppedAt(held.stoppedAt);
+  if (stoppedAt === undefined) return null;
+  if (typeof held.progress !== "string" || held.progress === "") return null;
+  const status = LEDGER_THREAD_STATUSES.find((one) => one === held.status);
+  if (status === undefined) return null;
+  if (![held.openCount, held.resolvedCount, held.total, held.offset].every(isCount) || !isOrdinal(held.limit)) return null;
+  const threads = every(held.threads, parseLedgerThread);
+  if (threads === null) return null;
+  return {
+    recordedThrough, stoppedAt, progress: held.progress, asOf, status,
+    openCount: held.openCount as number, resolvedCount: held.resolvedCount as number, total: held.total as number,
+    offset: held.offset as number, limit: held.limit as number, threads,
+  };
+}
+
+/** 地图一段的出错格：`message` 是做这一段出错时的一句人话（be 2b-3 加的，「做这一段地图时出错了。」那种），原文在 `detail`。 */
+function parseSegmentError(value: unknown): MapSegment["error"] | undefined {
+  if (value === null) return null;
+  const held = record(value);
+  if (held === null || typeof held.code !== "string" || typeof held.message !== "string" || typeof held.detail !== "string") return undefined;
+  if (!nullableString(held.at) || !isCount(held.attempts)) return undefined;
+  return { code: held.code, message: held.message, detail: held.detail, at: held.at, attempts: held.attempts };
+}
+
+function parseSegment(value: unknown): MapSegment | null {
+  const held = record(value);
+  if (held === null || typeof held.id !== "string" || !isOrdinal(held.number)) return null;
+  if (!nullableString(held.volumeId) || !nullableString(held.volumeTitle)) return null;
+  if (!isOrdinal(held.fromChapter) || !isOrdinal(held.toChapter) || !isCount(held.chapterCount)) return null;
+  const state = MAP_SEGMENT_STATES.find((one) => one === held.state);
+  if (state === undefined || !nullableString(held.summary) || typeof held.cut !== "boolean" || !nullableString(held.builtAt)) return null;
+  const error = parseSegmentError(held.error);
+  if (error === undefined) return null;
+  return {
+    id: held.id, number: held.number, volumeId: held.volumeId, volumeTitle: held.volumeTitle, fromChapter: held.fromChapter,
+    toChapter: held.toChapter, chapterCount: held.chapterCount, state, summary: held.summary, cut: held.cut, builtAt: held.builtAt, error,
+  };
+}
+
+/** `GET /organizer/map`：一段一行（卷，或十章一段）；「地图做了 d / t 段」原样上屏。 */
+export function parseBookMap(payload: unknown): BookMap | null {
+  const held = record(payload);
+  if (held === null) return null;
+  const counts = [held.done, held.stale, held.pending, held.total, held.omitted, held.totalChars, held.maxChars];
+  if (!counts.every(isCount) || typeof held.progress !== "string" || held.progress === "") return null;
+  const segments = every(held.segments, parseSegment);
+  if (segments === null) return null;
+  return {
+    segments, done: held.done as number, stale: held.stale as number, pending: held.pending as number, total: held.total as number,
+    omitted: held.omitted as number, totalChars: held.totalChars as number, maxChars: held.maxChars as number, progress: held.progress,
+  };
+}
+
+async function loaded<T>(route: string, parse: (payload: unknown) => T | null, shape: string): Promise<Loaded<T>> {
+  const answered = await request(route, "GET");
+  if (!answered.ok) return answered;
+  const value = parse(answered.payload);
+  return value === null
+    ? { ok: false, failure: { kind: "invalid_response", detail: `GET ${route.split("?")[0]} 的响应不是${shape}的形状。` } }
+    : { ok: true, value };
+}
+
+function query(params: Record<string, string | number | null>): string {
+  const pairs = Object.entries(params).filter((entry): entry is [string, string | number] => entry[1] !== null && entry[1] !== "");
+  return pairs.length === 0 ? "" : `?${pairs.map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`).join("&")}`;
+}
+
+/** 一页名字：按种类筛（`null` 是不筛）、按字搜（规范名和叫法里带这几个字的）。只读。 */
+export function fetchIndexedNames(options: { kind: OrganizerNameKind | null; q: string; offset: number; limit: number }) {
+  return loaded(`/organizer/names${query({ kind: options.kind, q: options.q.trim(), offset: options.offset, limit: options.limit })}`,
+    parseIndexedNameList, "名字表");
+}
+
+/** 一个名字：全部叫法、出现在哪（一页）。后端名字表里没有它是 404（`http_404`，`detail` 是后端那一句「名字表里没有这个名字」）。只读。 */
+export function fetchIndexedName(id: string, options: { offset: number; limit: number }) {
+  return loaded(`/organizer/names/${encodeURIComponent(id)}${query({ offset: options.offset, limit: options.limit })}`,
+    parseIndexedNameDetail, "名字");
+}
+
+/** 一页伏笔（未回收事项账）：`status` 开着 / 已回收 / 全部，`before` 到第几章为止（含，`null` 是到账记到的那一章）。只读。 */
+export function fetchLedgerThreads(options: { status: LedgerThreadStatus; before: number | null; offset: number; limit: number }) {
+  return loaded(`/organizer/threads${query({ status: options.status, before: options.before, offset: options.offset, limit: options.limit })}`,
+    parseLedgerThreadList, "伏笔账");
+}
+
+/** 全书地图。只读。 */
+export function fetchBookMap() {
+  return loaded("/organizer/map", parseBookMap, "全书地图");
+}

@@ -293,6 +293,8 @@ describe("一律只读：没有任何写入口", () => {
     return [...root.querySelectorAll<HTMLElement>("button, input, select, textarea, [contenteditable], a[href]")].map((one) => {
       if (one instanceof HTMLInputElement) return `input:${one.type}:${one.getAttribute("aria-label")}`;
       if (one instanceof HTMLButtonElement) {
+        // 顶上那一排分块（第 2d 步：各章、名字、伏笔、全书地图）。
+        if (one.getAttribute("role") === "tab") return "button:分块";
         if (one.closest("[aria-label='各章']") !== null) return "button:一章";
         if (one.hasAttribute("data-paragraph-link")) return "button:段号";
         return `button:${one.getAttribute("aria-label") ?? one.textContent}`;
@@ -301,11 +303,12 @@ describe("一律只读：没有任何写入口", () => {
     });
   }
 
-  it("能按的只有：关窗、搜章名、跳到第几章、翻页、点一章、点段号；一章一章点过去，只有读、没有写", async () => {
+  it("能按的只有：分块、关窗、搜章名、跳到第几章、翻页、点一章、点段号；一章一章点过去，只有读、没有写", async () => {
     const { calls } = draw(SMALL, { chapters: FIVE.map((one) => ({ id: one.chapterId, number: one.index, title: one.title })) });
     await waitFor(() => expect(rows()).toHaveLength(5));
 
     const allowed = new Set([
+      "button:分块",
       "button:关闭索引层",
       "input:search:搜章名",
       "input:number:跳到第几章",

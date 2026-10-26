@@ -7,7 +7,17 @@ import {
 } from "../api/settings";
 import type { ProviderProtocol } from "../api/providerProtocol";
 import type { SkillSummary } from "../api/skills";
-import type { OrganizerChapterState, OrganizerStatus } from "../api/organizer";
+import type {
+  BookMap,
+  IndexedName,
+  LedgerStopReason,
+  LedgerThreadList,
+  LedgerThreadStatus,
+  MapSegment,
+  MapSegmentState,
+  OrganizerChapterState,
+  OrganizerStatus,
+} from "../api/organizer";
 
 /**
  * 设置面板的判断，一条 React 都不含。
@@ -880,4 +890,125 @@ export function organizerTimeLabel(at: string): string {
   if (Number.isNaN(time.getTime())) return at;
   const two = (n: number) => String(n).padStart(2, "0");
   return `${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())}`;
+}
+
+/*
+  ── 翻看索引层的四块（第 2d 步，作者 10-26：「整理出来的内容用户能翻看，但是目前仅只读即可，也要显示进度」）──
+
+  各章（1c 那一块）、名字（2a 的名字表）、伏笔（2b 的未回收事项账：屏幕上不说「账」「未回收事项」，说「伏笔」——埋下了、后面还没交代的事）、全书地图
+  （2b 的卷 / 十章一段的摘要）。后端拼好的那几句（「账记到第 N 章」「地图做了 d / t 段」）原样上屏，这里只放界面自己的字。
+*/
+
+export type IndexViewerTab = "chapters" | "names" | "threads" | "map";
+
+/** 四块的名字，按这个先后排。 */
+export const INDEX_VIEWER_TABS: readonly { id: IndexViewerTab; label: string }[] = [
+  { id: "chapters", label: "各章" },
+  { id: "names", label: "名字" },
+  { id: "threads", label: "伏笔" },
+  { id: "map", label: "全书地图" },
+];
+
+/** 名字那一块按种类筛的那一排里「不筛」那一个。 */
+export const NAME_KIND_ALL = "全部";
+
+/** 名字那一行的次数和首末：「出现 12 处（3 章）· 第 1—30 章」；一处都没有时说清楚（设定卡的名字正文里可能还没写到）。 */
+export function nameSpanLine(name: Pick<IndexedName, "count" | "chapterCount" | "first" | "last">): string {
+  if (name.count === 0 || name.first === null || name.last === null) return "正文里还没出现过";
+  const span = name.first.chapterNumber === name.last.chapterNumber
+    ? `都在第 ${name.first.chapterNumber} 章`
+    : `第 ${name.first.chapterNumber}—${name.last.chapterNumber} 章`;
+  return `出现 ${name.count} 处（${name.chapterCount} 章）· ${span}`;
+}
+
+/** 有没有设定卡。 */
+export function nameCardLabel(cardId: string | null): string {
+  return cardId === null ? "还没有设定卡" : "有设定卡";
+}
+
+/**
+ * 名字那一块一个都没有时为什么。筛了、搜了没有是一句；整张表是空的看是没指定索引模型（名字表只认设定卡的名字和别名）还是索引还没做出来。
+ */
+export function namesEmptyLine(status: OrganizerStatus | null, filtered: boolean): string {
+  if (filtered) return "没有符合的名字。";
+  if (status === null) return "名字表还是空的。";
+  if (!status.modelConfigured) return `名字表还是空的：${NO_INDEX_MODEL.replace(/。$/, "")}，这时名字表只认设定卡的名字和别名，这本书也还没有设定卡。`;
+  return `名字表还是空的：索引还没做出名字（${status.progress}）。`;
+}
+
+/** 伏笔那一块头上那一句说明（单子原话的意思：这是 AI 记的，作者自己记的才是定稿）。 */
+export const THREADS_NOTE = "这是 AI 按各章的索引记的，可能漏记、错记；你自己记的期待卡、计划节点才是定稿。";
+
+/** 三种看法。默认看还开着的。 */
+export const THREAD_STATUS_LABELS: Record<LedgerThreadStatus, string> = { open: "还开着", resolved: "已回收", all: "全部" };
+
+/** 账停在一章的四种缘由（后端 `LedgerStoppedAt.reason`）。 */
+export const LEDGER_STOP_REASON_LABELS: Record<LedgerStopReason, string> = {
+  index_not_ready: "这一章的索引还没做好（或者改过、过期了），等它索引好了接着记",
+  not_recorded: "还没记到这一章",
+  changed: "这一章的索引变了，等重记",
+  failed: "记这一章连着出错三次，先不试了，这一章再改动会重新试",
+};
+
+/** 「停在第 N 章「标题」：为什么」。 */
+export function ledgerStoppedLine(stopped: NonNullable<LedgerThreadList["stoppedAt"]>): string {
+  return `停在${organizerChapterLabel(stopped.chapterNumber, stopped.title)}：${LEDGER_STOP_REASON_LABELS[stopped.reason]}`;
+}
+
+/** 开着几件、回收了几件（到「到第几章为止」那一章）。 */
+export function ledgerCountsLine(list: Pick<LedgerThreadList, "openCount" | "resolvedCount">): string {
+  return `还开着 ${list.openCount} 件 · 已回收 ${list.resolvedCount} 件`;
+}
+
+/** 一件伏笔埋在哪、回收在哪：这两个字后面跟着那一处（「第 N 章「标题」」点了回各章那一块、「第 M 段」点了跳到正文）。 */
+export const THREAD_OPENED_LEAD = "埋在";
+export const THREAD_RESOLVED_LEAD = "回收在";
+
+/** 账那一格上一回出的错（`/organizer/status` 的 `threads.lastError`，后端那一句人话原样）。 */
+export function ledgerErrorLine(message: string): string {
+  return `上一回记伏笔出错：${message}`;
+}
+
+/** 伏笔那一块一件都没有时为什么。 */
+export function threadsEmptyLine(list: LedgerThreadList, status: OrganizerStatus | null): string {
+  if (list.recordedThrough === null) {
+    if (status !== null && !status.modelConfigured) return `${list.progress}：${NO_INDEX_MODEL.replace(/。$/, "")}。`;
+    return list.stoppedAt === null ? `${list.progress}。` : `${list.progress}：${ledgerStoppedLine(list.stoppedAt)}。`;
+  }
+  if (list.status === "open") return "到这一章为止没有还开着的伏笔。";
+  if (list.status === "resolved") return "到这一章为止还没有回收的伏笔。";
+  return "到这一章为止账上还没有记下伏笔。";
+}
+
+/** 「第 a—b 章」，一章的段写「第 a 章」。 */
+export function segmentRangeLabel(segment: Pick<MapSegment, "fromChapter" | "toChapter">): string {
+  return segment.fromChapter === segment.toChapter ? `第 ${segment.fromChapter} 章` : `第 ${segment.fromChapter}—${segment.toChapter} 章`;
+}
+
+/** 地图一段的标记（做好了的不标）。 */
+export const MAP_STATE_LABELS: Record<MapSegmentState, string | null> = { done: null, stale: "过期", pending: "还没做" };
+export const MAP_CUT_LABEL = "截短了";
+/** 过期那一段的说明：摘要是改之前那一版的。 */
+export const MAP_STALE_NOTE = "这一段里有章改过了，下面是改之前那一版的摘要，空闲时会重做。";
+/** 截短了那一段：整张地图有字数上限，长的段先让。 */
+export function mapCutNote(maxChars: number): string {
+  return `整张地图最多 ${maxChars} 字，这一段的摘要截短了。`;
+}
+
+/** 地图一段上一回出的错：后端那一句人话（`error.message`）原样，带上是第几次；原文收在「详情」里。 */
+export function mapSegmentErrorLine(error: NonNullable<MapSegment["error"]>): string {
+  return `上一次做这一段出错了（第 ${error.attempts} 次）：${error.message}`;
+}
+
+/** 地图放不下的那几段（整段省掉的，不在列表里）。 */
+export function mapOmittedLine(map: Pick<BookMap, "omitted">): string | null {
+  return map.omitted > 0 ? `后面还有 ${map.omitted} 段，地图放不下。` : null;
+}
+
+/** 全书地图一段都没有、或者一段都没做时为什么。 */
+export function mapEmptyLine(map: Pick<BookMap, "total" | "done" | "stale">, status: OrganizerStatus | null): string | null {
+  if (map.total === 0) return "这本书还没有正文，地图里还没有段。";
+  if (map.done + map.stale > 0) return null;
+  if (status !== null && !status.modelConfigured) return `一段都还没做：${NO_INDEX_MODEL.replace(/。$/, "")}。`;
+  return "一段都还没做：一段里的章都索引好了才做这一段。";
 }

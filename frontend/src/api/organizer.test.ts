@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  fetchBookMap,
+  fetchIndexedName,
+  fetchIndexedNames,
+  fetchLedgerThreads,
   fetchOrganizerChapters,
   fetchOrganizerStatus,
+  parseBookMap,
+  parseIndexedNameDetail,
+  parseIndexedNameList,
+  parseLedgerThreadList,
   parseOrganizerChapters,
   parseOrganizerStatus,
   pauseOrganizer,
@@ -302,5 +310,98 @@ describe("请求：走哪条路、什么方法", () => {
       ok: false,
       failure: { kind: "invalid_response", detail: "GET /organizer/chapters 的响应不是索引层的形状。" },
     });
+  });
+});
+
+/*
+  ── 名字、伏笔（未回收事项账）、全书地图（第 2d 步）──回包照真回包：伏笔、地图照 be 2b 报告第四节 / 2b-3 报告第六节，名字照 `schema.ts` 的
+  `IndexedNameList` / `IndexedNameDetail`。认得真回包；缺一格、两格对不上就整份拒绝。
+*/
+
+const LEDGER_PLACE = { chapterNumber: 1, chapterId: "c1", title: "雨夜", paragraphNo: 2 };
+
+const THREADS_ALL = {
+  recordedThrough: { chapterNumber: 4, chapterId: "c4", title: "拆信" },
+  stoppedAt: null,
+  progress: "账记到第 4 章",
+  asOf: { chapterNumber: 4, chapterId: "c4", title: "拆信" },
+  status: "all",
+  openCount: 1,
+  resolvedCount: 1,
+  total: 2,
+  offset: 0,
+  limit: 50,
+  threads: [
+    { id: "t1", text: "沈砚没拆的那封信是谁写的", state: "resolved", opened: LEDGER_PLACE,
+      resolved: { chapterNumber: 4, chapterId: "c4", title: "拆信", paragraphNo: 2 } },
+    { id: "t2", text: "名册上第三十七行被谁墨点过", state: "open", opened: { chapterNumber: 2, chapterId: "c2", title: "名册", paragraphNo: 1 }, resolved: null },
+  ],
+};
+
+const MAP_WITH_ERROR = {
+  segments: [
+    { id: "v1:all", number: 1, volumeId: "v1", volumeTitle: "卷一 雨夜", fromChapter: 1, toChapter: 2, chapterCount: 2, state: "pending", summary: null,
+      cut: false, builtAt: null,
+      error: { code: "unknown", message: "做这一段地图时出错了。", detail: "error=RuntimeError status=- at=backend/organizer.py:666 _map_step detail=upstream exploded",
+        at: "2026-10-26T03:45:52+00:00", attempts: 1 } },
+    { id: "-:0", number: 2, volumeId: null, volumeTitle: null, fromChapter: 3, toChapter: 4, chapterCount: 2, state: "pending", summary: null, cut: false,
+      builtAt: null, error: null },
+  ],
+  done: 0, stale: 0, pending: 2, total: 2, omitted: 0, totalChars: 41, maxChars: 6000, progress: "地图做了 0 / 2 段",
+};
+
+const NAME = { id: "n1", canonical: "沈砚", aliases: ["沈砚", "沈大人"], kind: "人物", cardId: "k1", count: 2, chapterCount: 1,
+  first: LEDGER_PLACE, last: { ...LEDGER_PLACE, paragraphNo: 5 } };
+
+describe("名字、伏笔、全书地图（第 2d 步）", () => {
+  it("真回包原样认下来", () => {
+    expect(parseLedgerThreadList(THREADS_ALL)).toEqual(THREADS_ALL);
+    expect(parseBookMap(MAP_WITH_ERROR)).toEqual(MAP_WITH_ERROR);
+    expect(parseIndexedNameList({ total: 1, offset: 0, limit: 50, names: [NAME] })).toEqual({ total: 1, offset: 0, limit: 50, names: [NAME] });
+    const detail = { ...NAME, offset: 0, limit: 50, occurrences: [{ ...LEDGER_PLACE, excerpt: "沈砚入司的那个晚上没有月亮。" }] };
+    expect(parseIndexedNameDetail(detail)).toEqual(detail);
+  });
+
+  it("缺一格、两格对不上：整份拒绝，不凑一份", () => {
+    // 回收了却没有回收处、开着却有回收处：替后端圆不了。
+    expect(parseLedgerThreadList({ ...THREADS_ALL, threads: [{ ...THREADS_ALL.threads[0], resolved: null }] })).toBeNull();
+    expect(parseLedgerThreadList({ ...THREADS_ALL, threads: [{ ...THREADS_ALL.threads[1], resolved: LEDGER_PLACE }] })).toBeNull();
+    const { progress: _progress, ...noProgress } = THREADS_ALL;
+    expect(parseLedgerThreadList(noProgress)).toBeNull();
+    // 出错格少了那句人话（be 2b-3 加的 `message`）。
+    const { message: _message, ...noMessage } = MAP_WITH_ERROR.segments[0].error as Record<string, unknown>;
+    expect(parseBookMap({ ...MAP_WITH_ERROR, segments: [{ ...MAP_WITH_ERROR.segments[0], error: noMessage }] })).toBeNull();
+    expect(parseBookMap({ ...MAP_WITH_ERROR, segments: [{ ...MAP_WITH_ERROR.segments[1], state: "made" }] })).toBeNull();
+    // `first` 缺了不猜成 `null`（那是替后端说「一处都没出现过」）。
+    const { first: _first, ...noFirst } = NAME;
+    expect(parseIndexedNameList({ total: 1, offset: 0, limit: 50, names: [noFirst] })).toBeNull();
+    expect(parseIndexedNameList({ total: 1, offset: 0, limit: 50, names: [{ ...NAME, kind: "神兽" }] })).toBeNull();
+  });
+
+  it("请求：四条都是 GET，参数照传（空的、`null` 的不带）；不是那个形状是具名的一句", async () => {
+    const calls: { method: string; url: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ method: (init?.method ?? "GET").toUpperCase(), url });
+        const body = url.includes("/threads") ? THREADS_ALL : url.includes("/map") ? MAP_WITH_ERROR : url.includes("/names/") ? { nope: true } : { total: 0, offset: 0, limit: 50, names: [] };
+        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+    expect((await fetchIndexedNames({ kind: "人物", q: " 沈 ", offset: 0, limit: 50 })).ok).toBe(true);
+    expect(await fetchIndexedName("n/1", { offset: 50, limit: 50 })).toEqual({
+      ok: false, failure: { kind: "invalid_response", detail: "GET /organizer/names/n%2F1 的响应不是名字的形状。" },
+    });
+    expect((await fetchLedgerThreads({ status: "resolved", before: null, offset: 0, limit: 50 })).ok).toBe(true);
+    expect((await fetchLedgerThreads({ status: "open", before: 3, offset: 50, limit: 50 })).ok).toBe(true);
+    expect((await fetchBookMap()).ok).toBe(true);
+    expect(calls).toEqual([
+      { method: "GET", url: `/api/organizer/names?kind=${encodeURIComponent("人物")}&q=${encodeURIComponent("沈")}&offset=0&limit=50` },
+      { method: "GET", url: "/api/organizer/names/n%2F1?offset=50&limit=50" },
+      { method: "GET", url: "/api/organizer/threads?status=resolved&offset=0&limit=50" },
+      { method: "GET", url: "/api/organizer/threads?status=open&before=3&offset=50&limit=50" },
+      { method: "GET", url: "/api/organizer/map" },
+    ]);
   });
 });

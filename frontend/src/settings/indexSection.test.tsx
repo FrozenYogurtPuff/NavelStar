@@ -6,6 +6,7 @@ import { organizerStatus } from "./organizerStatus.fixture";
 import {
   INDEX_BOOK_BOUND_ON_HOME,
   INDEX_MODEL_NONE,
+  ledgerErrorLine,
   NO_INDEX_MODEL,
   ORGANIZER_POLL_MS,
   organizerTimeLabel,
@@ -273,6 +274,35 @@ describe("进度那几个数照回包画", () => {
     expect(within(lastError).getByText(`最近一次出错（「青绫纸」，${organizerTimeLabel(at)}）：服务商让慢一点。`)).toBeInTheDocument();
     // 原文收在「详情」里（同协作栏「出错说人话」那一套 `FailureDetail`）。
     expect(lastError.querySelector("[data-failure-detail] pre")?.textContent).toBe("error=ModelHTTPError status=429");
+  });
+
+  it("「已索引 N / M 章」下面两行：账记到第几章（或「账还没开始记」）、地图做了几段，都是后端那一句原样；账出过错给那句人话", async () => {
+    // 缺省那一份：还没开始记、地图一段没做。
+    const fresh = await renderSection();
+    const lines = () => [...document.querySelectorAll<HTMLElement>("[data-organizer-progress] > p")].map((one) => one.textContent);
+    expect(lines().slice(0, 3)).toEqual(["已索引 0 / 3 章", "账还没开始记", "地图做了 0 / 1 段"]);
+    expect(document.querySelector("[data-organizer-threads-error]")).toBeNull();
+    fresh.view.unmount();
+
+    const message = "记伏笔时索引模型交回的格式不对，过一会儿再试。";
+    await renderSection({
+      settings: [CHOSEN],
+      status: [
+        organizerStatus({
+          ...RUNNING,
+          progress: "已索引 4 / 4 章",
+          threads: {
+            through: { chapterNumber: 4, chapterId: "c4", title: "拆信" }, stoppedAt: null, open: 2, resolved: 1, progress: "账记到第 4 章",
+            lastError: { code: "bad_output", message, detail: "error=UnexpectedModelBehavior", at: null, attempts: 2 },
+          },
+          map: { done: 2, stale: 0, pending: 0, total: 2, progress: "地图做了 2 / 2 段" },
+        }),
+      ],
+    });
+    expect(lines().slice(0, 3)).toEqual(["已索引 4 / 4 章", "账记到第 4 章", "地图做了 2 / 2 段"]);
+    const error = document.querySelector<HTMLElement>("[data-organizer-threads-error]") as HTMLElement;
+    expect(within(error).getByText(ledgerErrorLine(message))).toBeInTheDocument();
+    expect(error.querySelector("[data-failure-detail] pre")?.textContent).toBe("error=UnexpectedModelBehavior");
   });
 
   it.each([

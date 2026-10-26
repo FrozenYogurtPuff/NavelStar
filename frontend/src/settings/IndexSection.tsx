@@ -19,6 +19,7 @@ import {
   INDEX_LAYER_TITLE,
   INDEX_MODEL_NONE,
   INDEX_PURPOSE,
+  ledgerErrorLine,
   modelEndpoint,
   NO_INDEX_MODEL,
   NO_MODELS_TO_CHOOSE,
@@ -284,6 +285,15 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
                 <p data-organizer-progress-line="" className="text-[13px] text-[#3f3934]">
                   {status.progress}
                 </p>
+                {/* 账、地图那两行（第 2d 步）：「账记到第 N 章」/「账还没开始记」、「地图做了 d / t 段」，后端拼好的原样。 */}
+                <p data-organizer-threads-progress="">{status.threads.progress}</p>
+                <p data-organizer-map-progress="">{status.map.progress}</p>
+                {status.threads.lastError !== null && (
+                  <div data-organizer-threads-error="" className="text-[#9a5a00]">
+                    <p>{ledgerErrorLine(status.threads.lastError.message)}</p>
+                    <FailureDetail detail={status.threads.lastError.detail} />
+                  </div>
+                )}
                 <p data-organizer-counts="">{organizerCountsLine(status)}</p>
                 {activity !== null && (
                   <p data-organizer-activity="" className={halted ? "text-[#9a5a00]" : undefined}>

@@ -27,7 +27,8 @@ import type { AddressInfo } from "node:net";
  * `organize(fn)` 换成用例自己的）。不进 `seen` / `standInSeen`，记在 `organizerSeen`；`holdOrganizer()` 让之后到的那一次停在闸上、
  * `releaseOrganizer()` 放——拿来做「正在索引第几章」。
  * 索引闲下来以后那几次（第 2a / 2b 步，be）：并叫法（`name_index`，参数是 `groups`）回「一组都不并」，段摘要（`book_map`，参数只有 `summary`）
- * 回一句固定的段摘要，记账（`open_threads`，参数是 `opened` / `resolved`）回「这一章什么都不记」。都记在 `indexSideSeen`，不进 `organizerSeen`
+ * 回一句固定的段摘要，记账（`open_threads`，参数是 `opened` / `resolved`）回「这一章什么都不记」（`ledger(fn)` 换成用例自己的，第 2d 步：
+ * `recordAsIndexed` 照这一章索引里写的记）。都记在 `indexSideSeen`，不进 `organizerSeen`
  * （那是「索引一章」那几次）、不进 `standInSeen`。不认它们的话会落进替身那一支、回成格式不对：索引那一个照 1a 的规矩退避，下一章就晚 30 秒起。
  */
 export type ChatSeen = {
@@ -77,6 +78,53 @@ export type OrganizerSeen = { at: number; model: string; effort: string | null; 
 
 /** 索引闲下来以后那几次：并叫法 / 段摘要 / 记账。 */
 export type IndexSideSeen = { at: number; kind: "names" | "segment" | "ledger" };
+
+/**
+ * 记账那一次交过来的那一份（`backend/open_threads.py` 的 `prompt`，不给正文）：这一章、列出来的候选（开着的事里和这一章说的字面像的几件）、这一章索引里
+ * 埋下的 / 回收的。
+ */
+export type LedgerPrompt = {
+  chapter: string;
+  candidates: { id: string; text: string }[];
+  opened: { text: string; paragraph: number }[];
+  resolved: { text: string; paragraph: number }[];
+};
+
+/** 记账那一次交回去的那一份：`final_result` 的参数，键照 `open_threads.output_type`（段号 1 起；`same_as` 空着是新的事）。 */
+export type LedgerAnswer = {
+  opened: { text: string; paragraph: number; same_as?: string }[];
+  resolved: { id: string; paragraph: number }[];
+};
+
+/** 拆回记账那一次的 user 消息（`open_threads.prompt` 的几行）。 */
+function ledgerPromptOf(text: string): LedgerPrompt {
+  const chapter = /^这一章：(.*)$/m.exec(text)?.[1] ?? "";
+  const candidates = [...text.matchAll(/^- \[(t\d+)\] (.*)（第 \d+ 章第 \d+ 段埋下）$/gm)].map((match) => ({ id: match[1], text: match[2] }));
+  const section = (head: string) => {
+    const from = text.indexOf(`${head}：`);
+    if (from === -1) return [];
+    const rest = text.slice(from + head.length + 1).split("\n");
+    const items: { text: string; paragraph: number }[] = [];
+    for (const line of rest.slice(1)) {
+      const match = /^- (.*)（第 (\d+) 段）$/.exec(line);
+      if (match === null) break;
+      items.push({ text: match[1], paragraph: Number(match[2]) });
+    }
+    return items;
+  };
+  return { chapter, candidates, opened: section("埋下的"), resolved: section("回收的") };
+}
+
+/**
+ * 照这一章的索引原样记（第 2d 步翻看伏笔那一块要看到真记下的账）：埋下的每一条记成一件新的事；回收的每一条，列出来的候选里字一样的那一件算回收了。
+ */
+export function recordAsIndexed(prompt: LedgerPrompt): LedgerAnswer {
+  const resolved = prompt.resolved.flatMap((item) => {
+    const found = prompt.candidates.find((one) => one.text === item.text);
+    return found === undefined ? [] : [{ id: found.id, paragraph: item.paragraph }];
+  });
+  return { opened: prompt.opened.map((item) => ({ text: item.text, paragraph: item.paragraph, same_as: "" })), resolved };
+}
 
 /**
  * 缺省的那一份：摘要是「「章名」的摘要：第一段」，关键事件是开头两段和最后一段，名字是「沈砚」（人物）和「巡夜司」（地点），第一段埋下一件、
@@ -143,6 +191,8 @@ export type FakeChatProvider = {
   readonly indexSideSeen: IndexSideSeen[];
   /** 索引那一次交回什么（缺省 `organizerDigest`）。 */
   organize(fn: (chapter: OrganizerChapterInput) => OrganizerDigest): void;
+  /** 记账那一次交回什么（`null`，缺省：这一章什么都不记）。 */
+  ledger(fn: ((prompt: LedgerPrompt) => LedgerAnswer) | null): void;
   /** 之后到的索引那一次先停在闸上（后端那一头就停在「正在索引这一章」）。 */
   holdOrganizer(): void;
   /** 放闸：停着的索引那几次回话，之后的也不再停。 */
@@ -232,6 +282,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   const organizerSeen: OrganizerSeen[] = [];
   const indexSideSeen: IndexSideSeen[] = [];
   let organizing: (chapter: OrganizerChapterInput) => OrganizerDigest = organizerDigest;
+  let ledgering: ((prompt: LedgerPrompt) => LedgerAnswer) | null = null;
   let holdingOrganizer = false;
   const organizerWaiting: (() => void)[] = [];
   const standInWaiting: (() => void)[] = [];
@@ -292,7 +343,10 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
           : "summary" in outputSchema && !("key_events" in outputSchema)
             ? ({ kind: "segment", args: { summary: "这一段的段摘要。" } } as const)
             : "opened" in outputSchema && "resolved" in outputSchema && !("summary" in outputSchema)
-              ? ({ kind: "ledger", args: { opened: [], resolved: [] } } as const)
+              ? ({
+                  kind: "ledger",
+                  args: ledgering === null ? { opened: [], resolved: [] } : ledgering(ledgerPromptOf(lastUserText(body.messages ?? []))),
+                } as const)
               : null;
     if (tools.length === 1 && tools[0] === "final_result" && side !== null) {
       indexSideSeen.push({ at: Date.now(), kind: side.kind });
@@ -446,6 +500,9 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     indexSideSeen,
     organize: (fn) => {
       organizing = fn;
+    },
+    ledger: (fn) => {
+      ledgering = fn;
     },
     holdOrganizer: () => {
       holdingOrganizer = true;
