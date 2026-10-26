@@ -183,6 +183,21 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
           elapsed_ms INTEGER NOT NULL
         );
+        -- 交接单（作者 10-26 再改，调研报告第十节：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。
+        -- 这个过程可以由用户审阅并批准」）：对话模型用 `draft_handoff` 起草 / 改，作者在界面上看、改、放弃，点批准那一轮才交给正文模型写
+        -- （`handoff_store`）。`version` 每改一次加一；`edited_by` 是 ai / author；`status` 是 pending（待批准）/ writing（正在写）/ written（写成、
+        -- 记成了提议，`proposal_item_id`）/ discarded（作者放弃）；`handoff_json` 是交接单那几格；`author_words_json` 是起草到批准那几轮作者的原话
+        -- （`[{roundId, kind, text}]`，kind 是 draft / approve）；`last_error` 是上一次没写成的那句话。不写外键：第一轮起草时这条对话还没存下来。
+        -- 同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS handoff (
+          id TEXT PRIMARY KEY,
+          thread_id TEXT NOT NULL,
+          created_round_id TEXT NOT NULL, updated_round_id TEXT,
+          version INTEGER NOT NULL, edited_by TEXT NOT NULL, status TEXT NOT NULL,
+          handoff_json TEXT NOT NULL, author_words_json TEXT NOT NULL,
+          proposal_item_id TEXT, last_error TEXT,
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
         -- 这一轮是自动模式替作者发的（作者 10-21「ai回复的气泡颜色要与用户有所差异 并且注明是 AI 自动」）：请求里 `forwardedProps.auto`
         -- 的那两格，`run_id` 是这一次自动跑的 id（前端起的），`step` 是第几步（从 1 起；第 0 步是作者自己写目标的那一轮，不带这一格）。
         -- 作者自己发的轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
@@ -330,19 +345,17 @@ def round_token_usage(messages: list[Any]) -> dict[str, Any]:
     """这一轮用了多少 token：`round_usage` 里和计时无关的那几格。新轮次存进库（`agent.round_usage` 加上耗时、首字）、旧轮次读的时候从存档推
     （`load_thread`）都是这一份，口径只有一处。
 
-    - `requests`：这一轮的模型回复有几条（一次请求一条；停掉时说到一半的那一条也算）。
+    - `requests`：这一轮的模型回复有几条（一次请求一条；停掉时说到一半的那一条也算；批准交接单那一轮本地发的那一步不算，`model_replies`）。
     - 四样 token 是几次请求**加总**，每一格只加「这一次回了」的；一次都没回是 `None`（不知道），不是 0。「回了用量」认法：输入、输出有一个不是 0，
       或者 `details` 里有东西——服务商不回用量时 pydantic-ai 给的是全 0、`details` 空（停掉时说到一半的那一次，OpenAI 的用量在最后一块，也是这样）。
     """
-    from pydantic_ai.messages import ModelResponse
-
     totals: dict[str, int | None] = {"inputTokens": None, "outputTokens": None, "cacheReadTokens": None, "cacheWriteTokens": None}
 
     def add(name: str, value: int | None) -> None:
         if value is not None:
             totals[name] = (totals[name] or 0) + value
 
-    responses = [message for message in messages if isinstance(message, ModelResponse)]
+    responses = model_replies(messages)
     for response in responses:
         usage = response.usage
         details = dict(getattr(usage, "details", None) or {})
@@ -358,9 +371,21 @@ def round_token_usage(messages: list[Any]) -> dict[str, Any]:
 def responded_models(messages: list[Any]) -> list[str]:
     """服务商回包里说的模型名，这一轮一次请求一个、按先后（pydantic-ai 的 `ModelResponse.model_name` 就是回包里那个 `model`）。没说的不记。
     新轮次记进 `round_model.responded_json`、旧轮次从存档推（`load_thread`）都是这一份。"""
-    return [message.model_name for message in messages
-            if getattr(message, "kind", None) == "response" and isinstance(getattr(message, "model_name", None), str)
-            and message.model_name]
+    return [message.model_name for message in model_replies(messages)
+            if isinstance(getattr(message, "model_name", None), str) and message.model_name]
+
+
+# 作者批准交接单那一轮（作者 10-26 再改）：开头那一步「替对话模型发一次 write_prose」是本地做的（`agent.ApprovedHandoffModel`），不打服务商，
+# 那一条回复的 `model_name` 是这个记号。它不算这一轮的请求、用量、回包里说的模型（`model_replies`）；存档里照样留着（过程那一栏、重放要它）。
+APPROVED_HANDOFF_STEP = "navelstar:approved-handoff"
+
+
+def model_replies(messages: Sequence[Any]) -> list[Any]:
+    """这一轮服务商真回的那几条回复（`ModelResponse`），去掉批准交接单那一轮本地发的那一步（`APPROVED_HANDOFF_STEP`）。"""
+    from pydantic_ai.messages import ModelResponse
+
+    return [message for message in messages
+            if isinstance(message, ModelResponse) and message.model_name != APPROVED_HANDOFF_STEP]
 
 
 def responded_view(names: list[str]) -> list[dict[str, Any]]:
@@ -1010,6 +1035,7 @@ def delete_round(package: str | Path, thread_id: str, round_id: str) -> dict[str
             # 最后一轮：整条对话一起删（连那几组没存下轮次的提议——跑到一半断掉、一条消息都没留下的那种）。
             deleted_items = _delete_proposals(conn, tables, "thread_id=?", (thread_id,))
             _delete_round_rows(conn, [round_id])
+            conn.execute("DELETE FROM handoff WHERE thread_id=?", (thread_id,))
             conn.execute("DELETE FROM thread WHERE id=?", (thread_id,))
         else:
             deleted_items = _delete_proposals(conn, tables, "thread_id=? AND round_id=?", (thread_id, round_id))
@@ -1031,6 +1057,8 @@ def delete_thread(package: str | Path, thread_id: str) -> dict[str, int]:
         round_ids = [str(row[0]) for row in conn.execute("SELECT id FROM round WHERE thread_id=?", (thread_id,))]
         deleted_items = _delete_proposals(conn, tables, "thread_id=?", (thread_id,))
         _delete_round_rows(conn, round_ids)
+        # 这条对话的交接单（作者 10-26 再改）跟着走：它们只在这条对话里有意义。
+        conn.execute("DELETE FROM handoff WHERE thread_id=?", (thread_id,))
         conn.execute("DELETE FROM thread WHERE id=?", (thread_id,))
         conn.commit()
     return {"deletedRounds": len(round_ids), "deletedItems": deleted_items}

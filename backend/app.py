@@ -17,7 +17,7 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from . import agent as _agent
@@ -1123,10 +1123,106 @@ class AgentRound(ResponseModel):
     auto_steps: list[AgentAutoStep]
 
 
+class HandoffRefShape(BaseModel):
+    """交接单里要照应的一处前文（0 起、左闭右开，同 `read_chapter`）。名字照工具参数原样（snake_case），不改成驼峰。"""
+
+    chapter_id: str
+    paragraph_start: int
+    paragraph_end: int
+
+
+class HandoffNotesShape(BaseModel):
+    approach: str
+    details: list[str]
+    open_questions: list[str]
+
+
+class HandoffShape(BaseModel):
+    """交接单那几格（`draft_handoff` 的参数，snake_case 原样，作者 10-26 再改、单子第 5 条）。"""
+
+    action: str
+    chapter_id: str | None
+    after_paragraph: int | None
+    from_paragraph: int | None
+    to_paragraph: int | None
+    head: str | None
+    volume_id: str | None
+    after_id: str | None
+    title: str | None
+    goal: str
+    viewpoint: str | None
+    characters: list[str]
+    length: int | None
+    avoid: list[str]
+    refs: list[HandoffRefShape]
+    notes: HandoffNotesShape
+    rationale: str
+
+
+class HandoffLastError(ResponseModel):
+    message: str
+
+
+class AgentHandoff(ResponseModel):
+    """一张交接单（`handoff_store`，作者 10-26 再改：交接分两段）。`status`：pending 待批准 / writing 正在写 / written 写成（`proposalItemId` 是记成的那一条提议）/
+    discarded 作者放弃了；`editedBy`：最后是 ai 还是 author 改的；`version` 每改一次加一，作者改、批准都要带着它；`lastError` 是上一次没写成的那句话。"""
+
+    id: str
+    version: int
+    edited_by: Literal["ai", "author"]
+    status: Literal["pending", "writing", "written", "discarded"]
+    created_round_id: str
+    updated_round_id: str | None
+    handoff: HandoffShape
+    proposal_item_id: str | None
+    last_error: HandoffLastError | None
+
+
 class AgentThread(ResponseModel):
     thread_id: str
     focus: dict[str, Any]
     rounds: list[AgentRound]
+    # 这条对话的全部交接单（作者 10-26 再改），同 `GET /agent/threads/{thread_id}/handoffs`。
+    handoffs: list[AgentHandoff]
+
+
+class HandoffRefBody(StrictRequest):
+    chapter_id: str
+    paragraph_start: int
+    paragraph_end: int
+
+
+class HandoffNotesBody(StrictRequest):
+    approach: str
+    details: list[str]
+    open_questions: list[str] = Field(default_factory=list)
+
+
+class HandoffBody(StrictRequest):
+    """作者改交接单（`PATCH …/handoffs/{id}`）：整份替换，那几格同 `draft_handoff` 的参数。"""
+
+    action: str
+    chapter_id: str | None = None
+    after_paragraph: int | None = None
+    from_paragraph: int | None = None
+    to_paragraph: int | None = None
+    head: str | None = None
+    volume_id: str | None = None
+    after_id: str | None = None
+    title: str | None = None
+    goal: str
+    viewpoint: str | None = None
+    characters: list[str] = Field(default_factory=list)
+    length: int | None = None
+    avoid: list[str] = Field(default_factory=list)
+    refs: list[HandoffRefBody] = Field(default_factory=list)
+    notes: HandoffNotesBody
+    rationale: str = ""
+
+
+class HandoffPatchBody(StrictRequest):
+    version: int
+    handoff: HandoffBody
 
 
 class AgentThreadSummary(ResponseModel):
@@ -2001,7 +2097,76 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
-        return thread
+        from .handoff_store import list_handoffs
+        # 这条对话的交接单（作者 10-26 再改）：顶层也带一份，同 `GET …/handoffs`。
+        return {**thread, "handoffs": list_handoffs(str(selected), thread_id)}
+
+    # 交接单（作者 10-26 再改：交接分两段——对话模型起草、作者看、改、放弃，批准那一轮才交给正文模型写；`handoff_store`）。
+    @app.get(
+        "/agent/threads/{thread_id}/handoffs", response_model=None,
+        responses={200: {"model": list[AgentHandoff]}},
+    )
+    def get_agent_handoffs(thread_id: str, package: str | None = None) -> list[dict[str, Any]]:
+        from .handoff_store import list_handoffs
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            return []
+        return list_handoffs(str(selected), thread_id)
+
+    def handoff_conflict(exc: Any) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"error": "handoff_conflict", "detail": str(exc), "current": exc.current})
+
+    @app.patch(
+        "/agent/threads/{thread_id}/handoffs/{handoff_id}", response_model=None,
+        responses={200: {"model": AgentHandoff}},
+    )
+    def patch_agent_handoff(thread_id: str, handoff_id: str, body: HandoffPatchBody, package: str | None = None) -> Any:
+        """作者改交接单：整份替换，查法同 `draft_handoff`（写在哪、锁、段号、交接笔记必填）。`version` 不是现在那一版、或者它已经不是待批准的了：409，
+        带上现在那一份（`current`）。成了版本加一、`editedBy: author`，回新的那一份。"""
+        from . import handoff_store
+        from . import writer as writer_module
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="handoff not found")
+        try:
+            current = handoff_store.get_handoff(str(selected), thread_id, handoff_id)
+        except handoff_store.HandoffNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        # 先核状态、版本再查内容：作者改的要是旧的那一份，查它对不对没有意义。
+        if current["status"] != handoff_store.PENDING:
+            return handoff_conflict(handoff_store.HandoffConflict(
+                f"这张交接单{handoff_store.STATUS_WORDS.get(current['status'], current['status'])}，不能再改", current))
+        if current["version"] != body.version:
+            return handoff_conflict(handoff_store.HandoffConflict(
+                f"这张交接单现在是第 {current['version']} 版，改的是第 {body.version} 版：先看一眼现在这一份", current))
+        handoff = writer_module.handoff_from_dict(body.handoff.model_dump())
+        problem = writer_module.check_fields(handoff) or writer_module.check_spot(str(selected), thread_id, handoff)
+        if "error" in problem:
+            return JSONResponse(status_code=422, content={"error": "invalid_handoff", "detail": problem["message"]})
+        try:
+            return handoff_store.author_edit(str(selected), thread_id, handoff_id, body.version, writer_module.handoff_dict(handoff))
+        except handoff_store.HandoffConflict as exc:
+            return handoff_conflict(exc)
+
+    @app.post(
+        "/agent/threads/{thread_id}/handoffs/{handoff_id}/discard", response_model=None,
+        responses={200: {"model": AgentHandoff}},
+    )
+    def discard_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
+        """作者放弃这一张：待批准 → 放弃了。不是待批准的：409，带上现在那一份。"""
+        from . import handoff_store
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="handoff not found")
+        try:
+            return handoff_store.discard(str(selected), thread_id, handoff_id)
+        except handoff_store.HandoffNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except handoff_store.HandoffConflict as exc:
+            return handoff_conflict(exc)
 
     # 本次会话里刚回完的那一轮用了多少、用的哪个模型（作者 2026-10-15）：它的气泡是流过来的消息拼的，前端按自己发出去时带的 AG-UI runId 来要这一份，
     # 不重读整条对话（`collab.load_round_meta`）。还没存下（停掉的那一轮正在存）、不在这条对话里：404，前端过一会儿再要。

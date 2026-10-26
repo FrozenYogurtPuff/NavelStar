@@ -1,17 +1,21 @@
-"""交接写正文（作者 10-26 认了 `docs/调研-正文模型与交接-20261026.md` 第六节第 1 步，又改了第九节；单子 order-be-writer-model）。
+"""交接写正文（作者 10-26 认了 `docs/调研-正文模型与交接-20261026.md` 第六节第 1 步，又改了第九、十节；单子 order-be-writer-model）。
 
-对话模型要写一段长的新正文时调工具 `write_prose`（`agent.write_prose_tool`，屏幕上叫「交给正文模型写」），填交接单和交接笔记；这里接着做：
+分两段（作者 10-26 再改：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写」）：对话模型用 `draft_handoff`
+（`agent.draft_handoff_tool`）起草 / 改交接单（交接单那几格 + 交接笔记，存进 `handoff_store`，不调正文模型）；作者看、改、批准；批准那一轮
+`agent.write_prose_tool`（屏幕上叫「交给正文模型写」）用存下的那一版原样写。这里管两段共用的几样：
 
-1. **先查，一个请求都不发**（`agent.write_prose_tool` 调 `check`）：交接笔记写了没有、正文模型能不能用（选了却用不了就回那句话，**不悄悄换成对话模型**）、
-   写的位置对不对（段号 + `head`，同 `propose_text_change`；新的一章同 `propose_chapter` 的 add）、要照应的前文在不在、这一处锁没锁（同
-   `locks.check_proposal`）。不行就回一句人话，不花钱。
-2. **拼交接包**（`package`）：调研报告第三节那张表，**不变的在前、会变的在后**——说明、写法要点、「文字层与 AI 味」放进 system（三样换书都不变，
-   接连交好几次时进得了正文模型自己的缓存）；守则、开场清单、写的位置前后、要照应的前文、说话的样子、交接单、交接笔记、作者这一轮的话放进那一条
-   user。正文一律现读、叠上这条对话里还没采纳的提议（`agent_tools._merged_work`）：一轮里分几块写，后一块看得见前一块。
+1. **先查，一个请求都不发**（`check_fields` + `check_spot`，起草、作者改、批准之后调正文模型之前各查一遍）：交接笔记写了没有、写的位置对不对（段号 +
+   `head`，同 `propose_text_change`；新的一章同 `propose_chapter` 的 add）、要照应的前文在不在、这一处锁没锁（同 `locks.check_proposal`）。正文模型能不能用
+   （`choose_writer`：选了却用不了就回那句话，**不悄悄换成对话模型**）批准那一轮查。不行就回一句人话，不花钱。
+2. **拼交接包**（`build_package`）：调研报告第三节那张表，**不变的在前、会变的在后**——说明、写法要点、「文字层与 AI 味」放进 system（三样换书都不变，
+   接连交好几次时进得了正文模型自己的缓存）；守则、开场清单（批准那一轮的）、写的位置前后、要照应的前文、说话的样子、交接单、交接笔记、作者起草到批准
+   那几轮的原话放进那一条 user。正文一律现读、叠上这条对话里还没采纳的提议（`agent_tools._merged_work`）：分几块写，后一块看得见前一块。
 3. **调正文模型**：选了就用它（`settings.writer_selection` + `settings.build_model`，思考深度那一格照 `organizer.model_settings` 发）；**没选就用这一轮的
    对话模型**（作者 10-26：「没有定义正文模型的时候，使用同一个模型，也建议使用相同的handoff方法」），同一个模型对象、同一档思考深度。不带工具，
-   输出是文字，流式收（`stream_prose`）。工具是 `async` 的：作者点停止、连接断了，这一次请求跟着取消。
+   输出是文字，流式收（`stream_prose`）。`write_prose` 是 `async` 的：作者点停止、连接断了，这一次请求跟着取消。
 4. **回来的文字**（`clean_prose`）：去掉首尾空白、段与段之间的空行，第一行像开场白的去掉；剩下是空的算出错。
+
+每一轮开场那一段里这条对话还待批准的交接单原样（`pending_text`）：对话模型看得到作者改过的字。
 
 **用量另记**（`WriterTally`）：这一轮交接了几次、正文模型的四样 token、花了多久，存进 `collab.round_writer`；进行中那一行（`agent.LIVE_USAGE_EVENT`）
 带 `writer` 那一格。对话模型自己的 `usage` 不算它（TPS 混两个模型没意义）。
@@ -28,7 +32,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import settings as _settings
-from .agent_tools import _addressable_paragraphs, _merged_work
+from .agent_tools import (
+    TEXT_PROPOSAL_HEAD_LENGTH,
+    _addressable_paragraphs,
+    _merged_work,
+    chapter_add_title,
+    text_address,
+)
+from .change_set import InvalidTarget
 from .collab import round_token_usage
 from .rule_scopes import rule_line, rule_scope
 from .run_errors import (
@@ -71,7 +82,20 @@ REFS_LABEL = "要照应的前文"
 STYLE_LABEL = "说话的样子"
 FORM_LABEL = "交接单"
 NOTES_LABEL = "交接笔记"
-AUTHOR_LABEL = "作者这一轮的话"
+# 作者 10-26 再改：交接包里的「作者这一轮的原话」换成这张交接单起草到批准那几轮作者的原话，原样。
+AUTHOR_LABEL = "作者的原话"
+AUTHOR_WORD_KINDS = {"draft": "起草那一轮", "approve": "批准那一轮"}
+
+# 交接单「写在哪」那三种（`draft_handoff` 的 action，工具说明和「action 无效」那一句都从它出）。
+ACTIONS: dict[str, str] = {
+    "insert_after": f"要填 chapter_id、after_paragraph、head；after_paragraph 为 0 表示插在最前，head 是第 after_paragraph 段开头 {TEXT_PROPOSAL_HEAD_LENGTH} 个字，为 0 时给空串",
+    "replace_range": f"要填 chapter_id、from_paragraph、to_paragraph、head；段号 1 起、含两端，head 是第 from_paragraph 段开头 {TEXT_PROPOSAL_HEAD_LENGTH} 个字",
+    "new_chapter": "要填 title；不填 chapter_id；volume_id、after_id 定落点，after_id 为空排在卷首",
+}
+NO_NOTES = (
+    "交接笔记没写：notes.approach 写这一段怎么写，notes.details 至少写一条要保持一致的细节（人物此刻的状态、彼此怎么叫对方、物件和位置、时间天气、"
+    "前文写过的事实、埋着的伏笔）。正文模型只看得到交接包，看不到对话和你读过的东西；先把笔记写好。"
+)
 
 # 写法要点：「续写与改写」`SKILL.md` 里管写正文的那六节，按标题取（标题开头对上就算：「写之前先定这一段的目的（宝剑）」），从技能文件现读、
 # 不另抄一份——作者改了技能文件就跟着变。作者自己那份（`data/skills`）同名时读作者那份，同 `read_skill`。
@@ -297,6 +321,94 @@ class Handoff:
     details: tuple[str, ...]
     open_questions: tuple[str, ...]
     rationale: str
+
+
+# 交接单在库里、接口里的样子（`handoff_store`，单子第 5 条的 `handoff` 那一格）：参数名原样，snake_case。
+FIELDS = ("action", "chapter_id", "after_paragraph", "from_paragraph", "to_paragraph", "head", "volume_id", "after_id", "title",
+          "goal", "viewpoint", "characters", "length", "avoid", "refs", "notes", "rationale")
+
+
+def handoff_dict(handoff: Handoff) -> dict[str, Any]:
+    return {
+        "action": handoff.action, "chapter_id": handoff.chapter_id, "after_paragraph": handoff.after_paragraph,
+        "from_paragraph": handoff.from_paragraph, "to_paragraph": handoff.to_paragraph, "head": handoff.head,
+        "volume_id": handoff.volume_id, "after_id": handoff.after_id, "title": handoff.title, "goal": handoff.goal,
+        "viewpoint": handoff.viewpoint, "characters": list(handoff.characters), "length": handoff.length, "avoid": list(handoff.avoid),
+        "refs": [{"chapter_id": chapter_id, "paragraph_start": start, "paragraph_end": end} for chapter_id, start, end in handoff.refs],
+        "notes": {"approach": handoff.approach, "details": list(handoff.details), "open_questions": list(handoff.open_questions)},
+        "rationale": handoff.rationale,
+    }
+
+
+def handoff_from_dict(value: Mapping[str, Any]) -> Handoff:
+    """库里那一份（或者接口收的那一份，已经核过形状）变回 `Handoff`。空串当没填，同 `draft_handoff` 收参数时。"""
+    def text(key: str) -> str | None:
+        raw = value.get(key)
+        return raw if isinstance(raw, str) and raw else None
+
+    raw_notes = value.get("notes")
+    notes: Mapping[str, Any] = raw_notes if isinstance(raw_notes, Mapping) else {}
+    refs = value.get("refs") or []
+    return Handoff(
+        action=str(value.get("action") or ""), chapter_id=text("chapter_id"), after_paragraph=value.get("after_paragraph"),
+        from_paragraph=value.get("from_paragraph"), to_paragraph=value.get("to_paragraph"),
+        head=value.get("head") if isinstance(value.get("head"), str) else None,
+        volume_id=text("volume_id"), after_id=text("after_id"), title=text("title"), goal=str(value.get("goal") or ""),
+        viewpoint=text("viewpoint"), characters=tuple(str(one) for one in value.get("characters") or ()),
+        length=value.get("length"), avoid=tuple(str(one) for one in value.get("avoid") or ()),
+        refs=tuple((str(one["chapter_id"]), int(one["paragraph_start"]), int(one["paragraph_end"])) for one in refs),
+        approach=str(notes.get("approach") or ""), details=tuple(str(one) for one in notes.get("details") or ()),
+        open_questions=tuple(str(one) for one in notes.get("open_questions") or ()), rationale=str(value.get("rationale") or ""),
+    )
+
+
+def check_fields(handoff: Handoff) -> dict[str, str] | None:
+    """交接单那几格自己对不对（不碰书）：写在哪认得出、goal 写了、交接笔记写了。不对回报错那一格，对了是 `None`。"""
+    if handoff.action not in ACTIONS:
+        listed = "；".join(f"{name}（{need}）" for name, need in ACTIONS.items())
+        return {"error": "invalid_target", "message": f"写在哪的 action 无效：「{handoff.action}」不认识。合法的只有这几种，括号里是各自要填的参数：{listed}"}
+    if not handoff.goal.strip():
+        return {"error": "invalid_target", "message": "goal 要写这一段要完成什么（几个信息团、几拍、情绪怎么起落、收在哪）。"}
+    if missing_notes(handoff):
+        return {"error": "missing_notes", "message": NO_NOTES}
+    return None
+
+
+def check_spot(package: str, thread_id: str, handoff: Handoff) -> dict[str, Any]:
+    """写的位置对不对、锁没锁、要照应的前文在不在（碰书和清单，在线程里跑）。都过了交回现读的书（`{"book": …}`），不过交回报错那一格。
+    同 `propose_text_change` / `propose_chapter` 的 add 那几道核对、同 `locks.check_proposal`（全局锁定开着也挡）——起草、作者改、批准之后调正文模型之前
+    各查一遍，不白花钱。"""
+    from .locks import check_proposal
+    from .storage import load_work
+
+    try:
+        if handoff.action == "new_chapter":
+            if handoff.chapter_id:
+                raise InvalidTarget("new_chapter 不填 chapter_id：新的一章用 volume_id、after_id 定落点、title 起名")
+            if not (handoff.title or "").strip():
+                raise InvalidTarget("new_chapter 要填 title")
+            title = chapter_add_title(package, handoff.volume_id, handoff.after_id, str(handoff.title))
+            check_proposal(package, "chapter.add", {"volumeId": handoff.volume_id, "afterId": handoff.after_id}, {"title": title, "text": ""})
+        else:
+            if not handoff.chapter_id:
+                raise InvalidTarget(f"{handoff.action} 要填 chapter_id")
+            if handoff.action == "insert_after":
+                addressed = text_address(package, handoff.chapter_id, after_paragraph=handoff.after_paragraph, head=handoff.head)
+            else:
+                addressed = text_address(package, handoff.chapter_id, replace_from=handoff.from_paragraph,
+                                         replace_to=handoff.to_paragraph, head=handoff.head)
+            if isinstance(addressed, dict):
+                return addressed
+            kind, target = addressed
+            check_proposal(package, kind, target, {"text": ""})
+    except InvalidTarget as exc:
+        return {"error": "invalid_target", "message": str(exc)}
+    book = load_work(package)
+    merged, _ = _merged_work(book, package, thread_id)
+    problem = check_refs(handoff, merged)
+    if problem is not None:
+        return {"error": "invalid_target", "message": problem}
+    return {"book": book}
 
 
 def missing_notes(handoff: Handoff) -> bool:
@@ -572,8 +684,29 @@ def style_text(package: str, characters: Sequence[str]) -> str | None:
     return "\n\n".join(picked) or None
 
 
+def author_words_text(words: Sequence[Mapping[str, Any]]) -> str | None:
+    """起草到批准那几轮作者的原话（`handoff_store.author_words`），一轮一段，前面一行写是哪一轮，原话一个字不改。"""
+    blocks = [f"（{AUTHOR_WORD_KINDS.get(str(one.get('kind')), '那一轮')}）\n{one.get('text')}" for one in words if one.get("text")]
+    return "\n\n".join(blocks) or None
+
+
+def pending_text(handoffs: Sequence[Mapping[str, Any]], book: Mapping[str, Any]) -> str | None:
+    """每一轮开场那一段里（作者 10-26 再改：「对话模型看得到」）这条对话里还待批准的交接单，原样：第几版、最后是谁改的、交接单和交接笔记那几格
+    （作者改过的字一个不差）。一张都没有是 `None`。"""
+    waiting = [one for one in handoffs if one.get("status") == "pending"]
+    if not waiting:
+        return None
+    blocks = ["还在等作者批准的交接单（作者批准了才交给正文模型写，批准之前不要自己写这一段正文；要改就用 draft_handoff 带 handoff_id 改同一张）："]
+    for one in waiting:
+        handoff = handoff_from_dict(one["handoff"])
+        who = "作者" if one.get("editedBy") == "author" else "你"
+        blocks.append(f"【交接单 {one['id']} · 第 {one['version']} 版 · 最后是{who}改的】\n{form_text(handoff, where_text(handoff, book))}\n"
+                      f"{notes_text(handoff)}")
+    return "\n".join(blocks)
+
+
 def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mapping[str, Any], book: Mapping[str, Any],
-                  context_text: str, user_message: str) -> Package:
+                  context_text: str, author_words: Sequence[Mapping[str, Any]]) -> Package:
     """拼交接包（调研报告第三节那张表的先后，外加作者 10-26 改的交接笔记，排在交接单后面）。`work` 是这一轮的作品（守则读它），`book` 是
     现读的书（段号、「写在哪」照它说），前后文和要照应的前文叠上这条对话里还没采纳的提议现读（`_merged_work`）。空着的块不带。"""
     merged, _ = _merged_work(book, package, thread_id)
@@ -586,7 +719,7 @@ def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mappi
         (STYLE_LABEL, style_text(package, handoff.characters)),
         (FORM_LABEL, form_text(handoff, where_text(handoff, book))),
         (NOTES_LABEL, notes_text(handoff)),
-        (AUTHOR_LABEL, user_message or None),
+        (AUTHOR_LABEL, author_words_text(author_words)),
     ]
     blocks += [Block(label, text) for label, text in optional if text]
     return Package(tuple(blocks), frozenset({INSTRUCTIONS_LABEL, SKILL_LABEL, TEXT_LAYER_LABEL}))

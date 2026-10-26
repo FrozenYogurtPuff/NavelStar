@@ -65,10 +65,10 @@ SF3 = "分组「青绫案发」"
 BLOCKED: list[tuple[str, dict[str, Any], str]] = [
     ("propose_text_change", {"chapter_id": "c3", "action": "replace_exact", "exact_text": "雨落到第三更才停", "new_text": "雨停了"}, CHAPTER3),
     ("propose_text_change", {"chapter_id": "c3", "action": "insert_after", "after_paragraph": 0, "head": "", "new_text": "开头。"}, CHAPTER3),
-    # 交接写正文（作者 10-26，单子 order-be-writer-model）：锁在调正文模型之前就查，挡下来一个请求都不发（没配模型也走得到这一步）。
-    ("write_prose", {"chapter_id": "c3", "action": "insert_after", "after_paragraph": 0, "head": "", "goal": "开头补一段",
+    # 起草交接单（作者 10-26 再改，单子 order-be-writer-model）：锁在存下来之前就查，挡下来什么都不存。
+    ("draft_handoff", {"chapter_id": "c3", "action": "insert_after", "after_paragraph": 0, "head": "", "goal": "开头补一段",
                      "notes": {"approach": "接着写", "details": ["沈砚在场"]}}, CHAPTER3),
-    ("write_prose", {"action": "new_chapter", "volume_id": "v2", "title": "新章", "goal": "写新的一章",
+    ("draft_handoff", {"action": "new_chapter", "volume_id": "v2", "title": "新章", "goal": "写新的一章",
                      "notes": {"approach": "接着写", "details": ["沈砚在场"]}}, VOLUME2),
     ("propose_outline", {"scope": "chapter", "id": "c3", "outline": "改过的章纲"}, CHAPTER3),
     ("propose_outline", {"scope": "volume", "id": "v2", "outline": "改过的卷纲"}, VOLUME2),
@@ -214,7 +214,7 @@ def _resolved(package: Path, kwargs: dict[str, Any]) -> dict[str, Any]:
 def _call(package: Path, tool: str, kwargs: dict[str, Any]) -> dict[str, Any]:
     function, _ = _registered()[tool]
     result = function(cast(Any, SimpleNamespace(deps=_deps(package))), **{"rationale": "测试", **_resolved(package, kwargs)})
-    # `write_prose` 是 async 的（作者点停止要取消得了正文模型那一次请求）。
+    # 万一登记的是 async 的工具（`decide_proposals` 那种）。
     if inspect.iscoroutine(result):
         result = asyncio.run(result)
     return cast(dict[str, Any], result)

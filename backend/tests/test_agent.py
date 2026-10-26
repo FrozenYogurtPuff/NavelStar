@@ -1861,8 +1861,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_text_change": (agent_module.propose_text_change_tool, {
             "chapter_id": "c1", "action": "replace_exact", "new_text": "改", "rationale": "r", "exact_text": "巡夜",
         }),
-        # 交接写正文（作者 10-26）：交接笔记空着，当场回「先写笔记」、一个请求都不发，照样落表一次。
-        "write_prose": (agent_module.write_prose_tool, {
+        # 起草交接单（作者 10-26 再改）：交接笔记空着，当场回「先写笔记」、什么都不存，照样落表一次。
+        "draft_handoff": (agent_module.draft_handoff_tool, {
             "action": "insert_after", "chapter_id": "c1", "after_paragraph": 0, "head": "", "goal": "续写",
             "notes": {"approach": "", "details": []}, "rationale": "r",
         }),
@@ -2626,8 +2626,8 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
     # ~~31~~：10-12 加了 decide_proposals（照作者的话采纳 / 拒绝之前的提议）；~~32~~：10-15 加了 propose_note（G 单，笔记和笔记文件夹）；
     # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）；~~34~~：10-15 加了 propose_work_title（F 单，改书名）；
     # ~~35~~：10-26 加了 read_chapter_index（第 1b 步，按章读索引）；~~36~~：10-26 加了 lookup_name（第 2a 步，查名字）；
-    # ~~37~~：10-26 加了 read_book_map、read_open_threads（第 2b 步，全书地图、未回收事项账）；~~39~~：10-26 加了 write_prose（交接写正文，
-    # 单子 order-be-writer-model）。
+    # ~~37~~：10-26 加了 read_book_map、read_open_threads（第 2b 步，全书地图、未回收事项账）；~~39~~：10-26 加了 draft_handoff（起草交接单，
+    # 单子 order-be-writer-model；真写正文的 write_prose 只在作者批准那一轮挂上，不在登记处）。
     assert len(recorded) == 40
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这四十个名字写死了工具名和参数"
@@ -2944,14 +2944,21 @@ async def test_every_read_tool_pairs_sample_ids_with_names(
 
 
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
-    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text(encoding="utf-8"))
+    """合同 = 登记处 + 作者批准交接单那一轮挂的那一个（`write_prose`，作者 10-26 再改，CONTROL 10-26 补二）；只在批准那一轮挂的，旁边那一份
+    `agent-tools-approval-only.json` 记着（键 = 工具名，值 = 挂它的那一格 forwardedProps），连这一份一起比。"""
+    contracts = Path(__file__).parents[2] / "contracts"
+    contract = json.loads((contracts / "agent-tools.json").read_text(encoding="utf-8"))
+    approval_only = json.loads((contracts / "agent-tools-approval-only.json").read_text(encoding="utf-8"))
     agent_module._agent = None
     registered = agent_module._get_agent()._function_toolset.tools
+    approval = agent_module._approval_toolset().tools
     observed = {
         name: list(tool.function_schema.json_schema.get("properties", {}).keys())
-        for name, tool in registered.items()
+        for name, tool in {**registered, **approval}.items()
     }
     assert observed == contract, f"模型 schema 是 {observed}，合同文件是 {contract}"
+    assert approval_only == {name: "approveHandoff" for name in approval}
+    assert not set(approval) & set(registered), "只在批准那一轮挂的工具不许也在登记处"
 
 
 def test_recorded_propose_arguments_are_json_and_match_contract(seeded: Path) -> None:
@@ -3379,7 +3386,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories；~~31~~：10-12 加了 decide_proposals；
     # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）；~~34~~：10-15 加了 propose_work_title（F 单）；
     # ~~35~~：10-26 加了 read_chapter_index（第 1b 步）；~~36~~：10-26 加了 lookup_name（第 2a 步）；~~37~~：10-26 加了
-    # read_book_map、read_open_threads（第 2b 步）；~~39~~：10-26 加了 write_prose（交接写正文，一直在清单里，全局锁定除外）。
+    # read_book_map、read_open_threads（第 2b 步）；~~39~~：10-26 加了 draft_handoff（起草交接单，一直在清单里，全局锁定除外；write_prose 平常不在）。
     assert isinstance(tools, list) and len(tools) == 40
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",

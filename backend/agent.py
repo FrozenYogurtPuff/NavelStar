@@ -125,11 +125,13 @@ from .change_set import (
     validate_derived_from_item,
 )
 from .collab import (
+    APPROVED_HANDOFF_STEP,
     CACHE_HIT_FIELDS,
     append_round_tool_call,
     clear_round_running,
     load_history,
     mark_round_running,
+    model_replies,
     read_global_lock,
     responded_models,
     responded_view,
@@ -139,6 +141,7 @@ from .collab import (
     thread_has_tool_call,
     thread_opening,
 )
+from .handoff_store import back_to_pending, list_handoffs
 from .index_reading import (
     CHAPTER_INDEX_LIMIT,
     NO_SUMMARY,
@@ -170,8 +173,9 @@ from .storage import load_work
 from .style_examples import KINDS as STYLE_KINDS
 from .style_examples import find_style_examples
 from .text_metrics import manuscript_character_count
+from .writer import ACTIONS as WRITE_ACTIONS
 from .writer import REFS_LIMIT as PROSE_REFS_LIMIT
-from .writer import Handoff, WriterTally
+from .writer import Handoff, WriterTally, pending_text
 
 # 一轮读太多先提醒（作者 10-21 转来的使用意见第 5 条：「它连读了 10 章正文、13 张卡、4 个节点（34 次工具调用，446 秒），最后 `RUN_ERROR: Streamed
 # response ended without content or tool calls`，一个字没出……建议：每轮给模型一个读取预算的提示」）。这一轮读工具交回给模型的字数（结果的 JSON，
@@ -210,7 +214,13 @@ GLOBAL_LOCK_LINE = "只读锁定中：这本书只读，只给意见，不要提
 
 
 async def _global_lock_tools(ctx: Any, tool_defs: list[Any]) -> list[Any]:
-    """每一步交给模型的工具清单：全局锁定开着（`AgentDeps.global_lock`）时只留登记时带 `GLOBAL_LOCK_OK` 的；关着原样不动。"""
+    """每一步交给模型的工具清单：全局锁定开着（`AgentDeps.global_lock`）时只留登记时带 `GLOBAL_LOCK_OK` 的；关着原样不动。
+
+    `write_prose`（只在作者批准交接单的那一轮挂上，`_approval_toolset`）只留在那一轮的第一步——那一步是本地替对话模型发的（`_approved_handoff_model`），
+    不打服务商；那一次跑过以后（`_Approval.used`）就拿掉，之后发给服务商的每一次请求里都没有它。"""
+    approval = getattr(ctx.deps, "approval", None)
+    if approval is None or approval.used:
+        tool_defs = [one for one in tool_defs if one.name != "write_prose"]
     if not getattr(ctx.deps, "global_lock", False):
         return tool_defs
     return [one for one in tool_defs if (one.metadata or {}).get(GLOBAL_LOCK_OK_KEY) is True]
@@ -267,6 +277,8 @@ class AgentDeps:
     chat_selection: dict[str, Any] | None = None
     writer: WriterTally = field(default_factory=lambda: WriterTally(), repr=False)
     live: Any = field(default=None, repr=False)
+    # 作者这一轮批准的那一张交接单（`_approve` 核过了的，`_Approval`）；平常的一轮是 `None`。`write_prose` 只认它。
+    approval: Any = field(default=None, repr=False)
     # 这一轮收尾那一下（`close`）之后才落定的工具调用怎么记（`record_late`），见 `close` 上那一段。
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _closed: bool = field(default=False, repr=False)
@@ -455,7 +467,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 - 通读或拆书：先 list_chapters 列目录（全书的卷和卷纲在回包的 volumes 里），再按需 read_chapter；要补章纲就读完一章、用 propose_outline 提这一章的章纲；大范围的事不要只看一章就下结论。
 - 搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。
 - 审稿、续写要读前文：先用 read_chapter_index 看摘要和关键事件定位，再按段号用 read_chapter 读原文。
-- 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，对照写作守则；超过 800 字的新正文先写好交接笔记、用 write_prose 交给正文模型写，改一句、删几段用 propose_text_change。
+- 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，对照写作守则；超过 800 字的新正文先用 draft_handoff 写交接单和交接笔记，作者批准后交给正文模型写，改一句、删几段用 propose_text_change。
 - 分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。
 - 给一章划节拍：先 read_chapter 读完整章，再从第一段开始按正文先后逐个用 propose_beat 提。相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。每个节拍的 range_text 从它第一段的段首抄到最后一段的段尾。章里已经有节拍时，按 read_chapter 回包里的 beat_coverage 只给还空着的段落补节拍，或用 set_range 调已有节拍的范围；提完看返回里的提醒，还有空着的就接着补。"""
 
@@ -533,8 +545,9 @@ def _register_tools(target: Any) -> None:
     # 清单序号是拿 append_item 写锁的先后，并发执行时就成了抢锁顺序。pydantic-ai 的 sequential 工具是
     # 一道栅栏：前面的跑完它才开始、它跑完后面的才开始；相邻的只读工具照样并行。
     target.tool(propose_text_change_tool, name="propose_text_change", sequential=True)
-    # 交接写正文（作者 10-26）：同 propose_*，sequential、不带 `GLOBAL_LOCK_OK`（全局锁定时不给）。一直在清单里：没选正文模型时交接给这一轮的对话模型。
-    target.tool(write_prose_tool, name="write_prose", sequential=True)
+    # 起草交接单（作者 10-26 再改：交接分两段）：同 propose_*，sequential、不带 `GLOBAL_LOCK_OK`（全局锁定时不给）。它只存交接单、不调正文模型；
+    # 真交给正文模型写的 `write_prose` 不在这里——只在作者批准的那一轮挂上（`_approval_toolset`）。
+    target.tool(draft_handoff_tool, name="draft_handoff", sequential=True)
     target.tool(propose_plan_node_tool, name="propose_plan_node", sequential=True)
     target.tool(propose_text_ref_tool, name="propose_text_ref", sequential=True)
     target.tool(propose_card_tool, name="propose_card", sequential=True)
@@ -1086,7 +1099,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
 # 一次写的新正文、`propose_chapter` add 的 `text` 超过这么多字（`manuscript_character_count`，不算空白，同界面上的字数）就不记，回那一句，叫它
 # 走 `write_prose`。改一句、删几段照旧在这里改：交一次的固定开销比改的字还多。
 DIRECT_PROSE_LIMIT = 800
-DIRECT_PROSE_TOO_LONG = "这么长的新正文交给正文模型写（write_prose）。"
+DIRECT_PROSE_TOO_LONG = "这么长的新正文先用 draft_handoff 写交接单，作者批准后交给正文模型写。"
 
 
 def _too_long_for_direct_writing(text: str) -> dict[str, Any] | None:
@@ -1111,7 +1124,7 @@ _Tool = TypeVar("_Tool", bound=Callable[..., Any])
 def _lists_actions(tool: str, table: dict[str, str] | None = None) -> Callable[[_Tool], _Tool]:
     """Append the legal actions to the docstring pydantic-ai sends as the tool description.
 
-    `table`：不在 `PROPOSE_ACTIONS` 里的工具（`write_prose`，`WRITE_PROSE_ACTIONS`）自己那一张。"""
+    `table`：不在 `PROPOSE_ACTIONS` 里的工具（`draft_handoff` / `write_prose`，`writer.ACTIONS`）自己那一张。"""
     def decorate(function: _Tool) -> _Tool:
         actions = PROPOSE_ACTIONS[tool][1] if table is None else table
         lines = "\n".join(f"- {name}：{need}" for name, need in actions.items())
@@ -1924,20 +1937,32 @@ def propose_text_change_tool(
 
 
 # ---------------------------------------------------------------------------
-# 交接写正文（作者 10-26 认了 `docs/调研-正文模型与交接-20261026.md` 第六节第 1 步、第九节；单子 order-be-writer-model）。先查、拼包、调模型、
-# 收字都在 `writer.py`；这里是工具的那一层：核参数、先查（一个请求都不发）、调正文模型（`async`：作者点停止、连接断了跟着取消，同步工具做不到）、
-# 记成提议、回给对话模型。写的时候进行中那一行接着报（`ctx.emit` 发 `LIVE_USAGE_EVENT`，`_LiveRound.snapshot` 带 `writer` 那一格）。
+# 交接写正文（作者 10-26 认了 `docs/调研-正文模型与交接-20261026.md` 第六节第 1 步、第九节，又改成分两段，第十节；单子 order-be-writer-model）。
+# 拼包、调模型、收字在 `writer.py`，交接单存在 `handoff_store.py`；这里是工具那一层。
+#
+# - **第一段：起草交接单**（`draft_handoff`，对话模型手里只有它）：先查（写在哪、锁、段号、交接笔记）、存下来，**不调正文模型**。作者在界面上
+#   看、改（`PATCH …/handoffs/{id}`）、放弃；这条对话里还待批准的那几张，每一轮开场那一段里原样给对话模型看（`writer.pending_text`）。
+# - **第二段：批准了才写**：作者点批准时前端发一轮带 `forwardedProps.approveHandoff`。`dispatch` 在对话模型开口前先核（`_approve`），核过了这一轮
+#   挂上 `write_prose`（只这一轮、只这一个，`_approval_toolset`），第一步由本地替对话模型发出这一次调用（`_approved_handoff_model`，不打服务商），
+#   `write_prose` 用存下的那一版原样拼包、调正文模型（`async`：作者点停止、连接断了跟着取消，同步工具做不到）、记成提议；之后几步的工具清单里没有
+#   它（`_global_lock_tools`）。过程那一栏、换指针、用量都照一次普通的工具调用走；对话模型拿到回包核一遍、回复。
+# 写的时候进行中那一行接着报（`ctx.emit` 发 `LIVE_USAGE_EVENT`，`_LiveRound.snapshot` 带 `writer` 那一格）。
 # ---------------------------------------------------------------------------
 
-WRITE_PROSE_ACTIONS: dict[str, str] = {
-    "insert_after": f"要填 chapter_id、after_paragraph、head；after_paragraph 为 0 表示插在最前，head 是第 after_paragraph 段开头 {_HEAD} 个字，为 0 时给空串",
-    "replace_range": f"要填 chapter_id、from_paragraph、to_paragraph、head；段号 1 起、含两端，head 是第 from_paragraph 段开头 {_HEAD} 个字",
-    "new_chapter": "要填 title；不填 chapter_id；volume_id、after_id 定落点，after_id 为空排在卷首",
-}
-WRITE_PROSE_NO_NOTES = (
-    "交接笔记没写：notes.approach 写这一段怎么写，notes.details 至少写一条要保持一致的细节（人物此刻的状态、彼此怎么叫对方、物件和位置、时间天气、"
-    "前文写过的事实、埋着的伏笔）。正文模型只看得到交接包，看不到对话和你读过的东西；先把笔记写好再交。这一次没发出去。"
+DRAFT_SAVED = (
+    "交接单已经给作者看（{id}，第 {version} 版）。作者批准之前不要写这一段正文，也别用 propose_text_change 自己写；跟作者说一句这一段打算怎么写、"
+    "请他看看交接单。作者批准了，下一轮会交给正文模型照这一版写；他改了或者说要改，再用 draft_handoff 带 handoff_id 改同一张。"
 )
+WRITE_PROSE_NOT_APPROVED = (
+    "write_prose 只在作者批准一张交接单的那一轮由系统发出一次；要写这一段正文，先用 draft_handoff 起草交接单、等作者批准。"
+)
+WRITE_STOPPED = "停下了：作者点了停止或者连接断了，正文模型没写完，这一段没记进清单。"
+ROUND_ENDED_WRITING = "这一轮结束时正文模型还没写完，这一段没记进清单。"
+APPROVED_LINE = (
+    "作者批准了交接单 {id}（第 {version} 版）：这一轮先交给正文模型照这一版原样写了，写回来的在 write_prose 的回包里。核一遍，再跟作者说这一段写了"
+    "什么、埋了什么、收了什么、哪里不确定。你没有工具能改这一版，也不能让正文模型再写一次；要重写，就用 draft_handoff 再起草或改交接单、等作者再批。"
+)
+APPROVAL_REFUSED_LINE = "作者点了批准交接单 {id}（第 {version} 版），但这一次没有交给正文模型写：{reason}交接单没动，照实跟作者说一声。"
 
 
 class ProseRef(BaseModel):
@@ -1956,42 +1981,44 @@ class HandoffNotes(BaseModel):
     open_questions: Annotated[list[str], Field(default_factory=list, description="拿不准的地方，一条一件；正文模型会挑最稳妥的写法，不替作者拍板。没有就给 []。")]
 
 
-def _prose_where(deps: AgentDeps, handoff: Handoff) -> dict[str, Any]:
-    """先查（在线程里跑，碰书和清单）：写的位置对不对、锁没锁、要照应的前文在不在。都过了交回现读的书（`{"book": …}`），不过交回报错那一格。
-    同 `propose_text_change` / `propose_chapter` 的 add 那几道核对、同 `locks.check_proposal`——在调正文模型**之前**，不白花钱。"""
-    from . import writer as writer_module
-    from .agent_tools import _merged_work, chapter_add_title, text_address
-    from .locks import check_proposal
+@dataclass
+class _Approval:
+    """这一轮作者批准的那一张交接单（`dispatch` 核过、改成正在写了）：`call_id` 是本地替对话模型发的那一次 `write_prose` 的调用 id，`args` 是它的参数
+    （存下的那一版原样，过程那一栏照它画），`words` 是起草到批准那几轮作者的原话。`used`：那一次已经跑过（之后几步清单里不再有它）。"""
 
-    try:
-        if handoff.action == "new_chapter":
-            if handoff.chapter_id:
-                raise InvalidTarget("new_chapter 不填 chapter_id：新的一章用 volume_id、after_id 定落点、title 起名")
-            if not (handoff.title or "").strip():
-                raise InvalidTarget("new_chapter 要填 title")
-            title = chapter_add_title(deps.package, handoff.volume_id, handoff.after_id, str(handoff.title))
-            check_proposal(deps.package, "chapter.add", {"volumeId": handoff.volume_id, "afterId": handoff.after_id},
-                           {"title": title, "text": ""})
-        else:
-            if not handoff.chapter_id:
-                raise InvalidTarget(f"{handoff.action} 要填 chapter_id")
-            if handoff.action == "insert_after":
-                addressed = text_address(deps.package, handoff.chapter_id, after_paragraph=handoff.after_paragraph, head=handoff.head)
-            else:
-                addressed = text_address(deps.package, handoff.chapter_id, replace_from=handoff.from_paragraph,
-                                         replace_to=handoff.to_paragraph, head=handoff.head)
-            if isinstance(addressed, dict):
-                return addressed
-            kind, target = addressed
-            check_proposal(deps.package, kind, target, {"text": ""})
-    except InvalidTarget as exc:
-        return _proposal_error(exc)
-    book = load_work(deps.package)
-    merged, _ = _merged_work(book, deps.package, deps.thread_id)
-    problem = writer_module.check_refs(handoff, merged)
-    if problem is not None:
-        return {"error": "invalid_target", "message": problem}
-    return {"book": book}
+    handoff_id: str
+    version: int
+    handoff: Handoff
+    words: list[dict[str, Any]]
+    call_id: str
+    args: dict[str, Any]
+    # 核的时候选好的那一个（`writer.choose_writer`）：同一轮里不再现建一次正文模型。
+    choice: Any = None
+    used: bool = False
+
+
+def _handoff_from_args(action: str, chapter_id: str | None, after_paragraph: int | None, from_paragraph: int | None,
+                       to_paragraph: int | None, head: str | None, volume_id: str | None, after_id: str | None, title: str | None,
+                       goal: str, viewpoint: str | None, characters: list[str] | None, length: int | None, avoid: list[str] | None,
+                       refs: list[ProseRef] | None, notes: HandoffNotes | dict[str, Any], rationale: str) -> tuple[Handoff, dict[str, Any]]:
+    """交接单那几格（`draft_handoff` / `write_prose` 的参数）→（`Handoff`，记进 `tool_call` 表的那一份参数）。空串当没填。"""
+    given_refs = [one if isinstance(one, ProseRef) else ProseRef.model_validate(one) for one in refs or []]
+    given_notes = notes if isinstance(notes, HandoffNotes) else HandoffNotes.model_validate(notes)
+    args = {
+        "action": action, "chapter_id": chapter_id, "after_paragraph": after_paragraph, "from_paragraph": from_paragraph,
+        "to_paragraph": to_paragraph, "head": head, "volume_id": volume_id, "after_id": after_id, "title": title, "goal": goal,
+        "viewpoint": viewpoint, "characters": characters, "length": length, "avoid": avoid,
+        "refs": [one.model_dump() for one in given_refs], "notes": given_notes.model_dump(), "rationale": rationale,
+    }
+    handoff = Handoff(
+        action=action, chapter_id=chapter_id or None, after_paragraph=after_paragraph, from_paragraph=from_paragraph,
+        to_paragraph=to_paragraph, head=head, volume_id=volume_id or None, after_id=after_id or None, title=title or None,
+        goal=goal, viewpoint=viewpoint, characters=tuple(characters or ()), length=length, avoid=tuple(avoid or ()),
+        refs=tuple((one.chapter_id, one.paragraph_start, one.paragraph_end) for one in given_refs),
+        approach=given_notes.approach, details=tuple(given_notes.details), open_questions=tuple(given_notes.open_questions),
+        rationale=rationale,
+    )
+    return handoff, args
 
 
 def _record_prose(deps: AgentDeps, handoff: Handoff, prose: str) -> dict[str, Any]:
@@ -2010,32 +2037,31 @@ def _record_prose(deps: AgentDeps, handoff: Handoff, prose: str) -> dict[str, An
         return _proposal_error(exc)
 
 
-async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff) -> dict[str, Any]:
+async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_words: list[dict[str, Any]],
+                       chosen: Any = None) -> dict[str, Any]:
+    """调正文模型写这一张交接单，记成提议。调之前照样先查一遍（`dispatch` 核过，可这期间书、锁都可能变）：一个请求都不发就能回绝的当场回绝。
+    `chosen`：`dispatch` 核的时候已经选好的那一个（`writer.WriterChoice`），没给就现选。"""
     from . import writer as writer_module
     from .settings import ModelUnavailableError
 
     deps = ctx.deps
-    if handoff.action not in WRITE_PROSE_ACTIONS:
-        listed = "；".join(f"{name}（{need}）" for name, need in WRITE_PROSE_ACTIONS.items())
-        return {"error": "invalid_target", "message": f"写在哪的 action 无效：「{handoff.action}」不认识。合法的只有这几种，括号里是各自要填的参数：{listed}"}
-    if not handoff.goal.strip():
-        return {"error": "invalid_target", "message": "goal 要写这一段要完成什么（几个信息团、几拍、情绪怎么起落、收在哪）。这一次没发出去。"}
-    if writer_module.missing_notes(handoff):
-        return {"error": "missing_notes", "message": WRITE_PROSE_NO_NOTES}
+    problem = writer_module.check_fields(handoff)
+    if problem is not None:
+        return problem
     try:
-        choice = writer_module.choose_writer(deps.chat_model, deps.chat_selection)
+        choice = chosen if chosen is not None else writer_module.choose_writer(deps.chat_model, deps.chat_selection)
     except ModelUnavailableError as exc:
         # 选了正文模型却用不了：不写，**不悄悄换成对话模型**（作者 10-26 改；作者 10-15「看似生效实则还在用之前模型」）。
         return {"error": "writer_unavailable", "message": f"{exc}，{writer_module.NOT_WRITTEN}去「项目设置 · 模型」换一个正文模型，"
                                                           "或者把正文模型清空（清空就用对话模型写）。"}
     except writer_module.WriterModelMissing:
         return {"error": writer_module.MODEL_MISSING, "message": writer_module.error_sentence(writer_module.MODEL_MISSING) + writer_module.NOT_WRITTEN}
-    where = await asyncio.to_thread(_prose_where, deps, handoff)
+    where = await asyncio.to_thread(writer_module.check_spot, deps.package, deps.thread_id, handoff)
     if "error" in where:
         return where
     package = await asyncio.to_thread(
         writer_module.build_package, handoff, package=deps.package, thread_id=deps.thread_id, work=deps.work,
-        book=where["book"], context_text=deps.context_text, user_message=deps.user_message,
+        book=where["book"], context_text=deps.context_text, author_words=author_words,
     )
     live_event = _live_usage_event_class()
 
@@ -2045,7 +2071,8 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff) -> dict[str
             await ctx.emit(live_event(snapshot=live.snapshot()))
 
     started = time.monotonic()
-    secrets = tuple(one for one in (choice.api_key, deps.user_message, deps.context_text, package.system, package.prompt) if one)
+    secrets = tuple(one for one in (choice.api_key, deps.user_message, deps.context_text, package.system, package.prompt,
+                                    *(str(word.get("text")) for word in author_words)) if one)
     try:
         text = await writer_module.stream_prose(choice, package, deps.writer, report)
     except asyncio.CancelledError:
@@ -2070,11 +2097,31 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff) -> dict[str
             "package": package.sizes()}
 
 
-@_lists_actions("write_prose", WRITE_PROSE_ACTIONS)
-async def write_prose_tool(
+def _save_draft(deps: AgentDeps, handoff: Handoff, handoff_id: str | None) -> dict[str, Any]:
+    """起草 / 改交接单那一步（线程里跑）：写的位置、锁、段号、要照应的前文都对，就存下来、版本加一（改的那一张），回 `{handoff_id, version, status, message}`。"""
+    from . import handoff_store
+    from . import writer as writer_module
+
+    spot = writer_module.check_spot(deps.package, deps.thread_id, handoff)
+    if "error" in spot:
+        return spot
+    try:
+        saved = handoff_store.draft(deps.package, deps.thread_id, deps.round_id, writer_module.handoff_dict(handoff),
+                                    deps.user_message, handoff_id)
+    except handoff_store.HandoffNotFound:
+        return {"error": "invalid_target", "message": "这条对话里没有这一张交接单：handoff_id 抄错了？不填就是新起一张。"}
+    except handoff_store.HandoffConflict as exc:
+        return {"error": "not_pending", "message": f"{exc}。要接着写这一段，不填 handoff_id、新起一张。"}
+    return {"handoff_id": saved["id"], "version": saved["version"], "status": saved["status"],
+            "message": DRAFT_SAVED.format(id=saved["id"], version=saved["version"])}
+
+
+@_lists_actions("draft_handoff", WRITE_ACTIONS)
+def draft_handoff_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("写在哪：insert_after 插在某一段后面（续写、补一段）；replace_range 换掉连续几段（重写一段）；new_chapter 写新的一章。", list(WRITE_PROSE_ACTIONS))],
+    action: Annotated[str, _choices("写在哪：insert_after 插在某一段后面（续写、补一段）；replace_range 换掉连续几段（重写一段）；new_chapter 写新的一章。", list(WRITE_ACTIONS))],
     *,
+    handoff_id: Annotated[str | None, Field(description="不填：新起一张交接单。填：改这条对话里还待批准的那一张（draft_handoff 回给你的 handoff_id，或者开场里「还在等作者批准的交接单」那一段写着的 id），版本加一。")] = None,
     chapter_id: Annotated[str | None, Field(description="insert_after / replace_range 用：写进哪一章（章 id）；new_chapter 不填。")] = None,
     after_paragraph: Annotated[int | None, Field(description="insert_after 用：插在第几段后面，1 起；0 表示插在最前。同 propose_text_change。")] = None,
     from_paragraph: Annotated[int | None, Field(description="replace_range 用：从第几段起，1 起，含这一段。")] = None,
@@ -2092,28 +2139,153 @@ async def write_prose_tool(
     notes: Annotated[HandoffNotes, Field(description="交接笔记，必填：{approach 思路, details 要保持一致的细节（至少一条）, open_questions 拿不准的}。正文模型只看得到交接包，动笔前先把思路和细节写进这里。")],
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """把一段长的新正文交给正文模型写（续写、扩写、重写一段、写新的一章）：你填交接单和交接笔记，后端拼好交接包（写法要点、写正文的守则、这一轮的开场清单、写的位置前后的原文、你点名要照应的前文、出场的人以前怎么说话、交接单、交接笔记、作者这一轮的原话）交给正文模型写；写回来照 propose_text_change（新的一章照 propose_chapter 的 add）记进变更清单，作者采纳后才进书。作者没选正文模型时，交接给这一轮的对话模型写。
+    """起草或改一张交接单，给作者看（写一段长的新正文：续写、扩写、重写一段、写新的一章）。不写正文：作者在界面上看过、改过、点了批准，那一轮才把这一版原样交给正文模型写（作者没选正文模型时交给这一轮的对话模型），写回来照 propose_text_change（新的一章照 propose_chapter 的 add）记进变更清单。
 - 写超过 800 字的新正文用它；改一句、删几段、小修小补照旧用 propose_text_change（那里一次最多收 800 字的新正文）。
-- 动笔前先把思路和要保持一致的细节写进交接笔记（notes）：正文模型看不到你和作者的对话、看不到你读过的东西，没写进交接单和笔记的它不知道。笔记空着不发。
+- 动笔前先把思路和要保持一致的细节写进交接笔记（notes）：正文模型只看得到交接包（写法要点、写正文的守则、开场清单、写的位置前后的原文、你点名要照应的前文、出场的人以前怎么说话、交接单、交接笔记、作者的原话），看不到你和作者的对话、你读过的东西；没写进交接单和笔记的它不知道。笔记空着不收。
 - 段号和 head 同 propose_text_change（1 起，head 是那一段开头的字）；refs 的区间同 read_chapter（0 起、左闭右开）。
-- 回包里 prose 是写回来的全文、package 是交接包各块多少字：先核一遍，再跟作者说这一段的目的、埋了什么、收了什么、哪里不确定。不满意就说清哪里不对，再交一次。"""
-    given_refs = [one if isinstance(one, ProseRef) else ProseRef.model_validate(one) for one in refs or []]
-    given_notes = notes if isinstance(notes, HandoffNotes) else HandoffNotes.model_validate(notes)
-    args = {
-        "action": action, "chapter_id": chapter_id, "after_paragraph": after_paragraph, "from_paragraph": from_paragraph,
-        "to_paragraph": to_paragraph, "head": head, "volume_id": volume_id, "after_id": after_id, "title": title, "goal": goal,
-        "viewpoint": viewpoint, "characters": characters, "length": length, "avoid": avoid,
-        "refs": [one.model_dump() for one in given_refs], "notes": given_notes.model_dump(), "rationale": rationale,
-    }
-    handoff = Handoff(
-        action=action, chapter_id=chapter_id or None, after_paragraph=after_paragraph, from_paragraph=from_paragraph,
-        to_paragraph=to_paragraph, head=head, volume_id=volume_id or None, after_id=after_id or None, title=title or None,
-        goal=goal, viewpoint=viewpoint, characters=tuple(characters or ()), length=length, avoid=tuple(avoid or ()),
-        refs=tuple((one.chapter_id, one.paragraph_start, one.paragraph_end) for one in given_refs),
-        approach=given_notes.approach, details=tuple(given_notes.details), open_questions=tuple(given_notes.open_questions),
-        rationale=rationale,
-    )
-    return ctx.deps.call("write_prose", args, await _write_prose(ctx, handoff))
+- 存下以后作者批准之前不要写这一段正文；作者说要改，带 handoff_id 改同一张（只能改还待批准的），每改一次版本加一。"""
+    handoff, args = _handoff_from_args(action, chapter_id, after_paragraph, from_paragraph, to_paragraph, head, volume_id, after_id,
+                                       title, goal, viewpoint, characters, length, avoid, refs, notes, rationale)
+    args = {"handoff_id": handoff_id, **args}
+    from . import writer as writer_module
+
+    problem = writer_module.check_fields(handoff)
+    result = problem if problem is not None else _save_draft(ctx.deps, handoff, handoff_id or None)
+    return ctx.deps.call("draft_handoff", args, result)
+
+
+@_lists_actions("write_prose", WRITE_ACTIONS)
+async def write_prose_tool(
+    ctx: RunContext[AgentDeps],
+    action: Annotated[str, _choices("写在哪：insert_after / replace_range / new_chapter，同 draft_handoff。", list(WRITE_ACTIONS))],
+    *,
+    handoff_id: Annotated[str, Field(description="作者批准的那一张交接单。")],
+    version: Annotated[int, Field(description="作者批准的是第几版。")],
+    chapter_id: Annotated[str | None, Field(description="同 draft_handoff。")] = None,
+    after_paragraph: Annotated[int | None, Field(description="同 draft_handoff。")] = None,
+    from_paragraph: Annotated[int | None, Field(description="同 draft_handoff。")] = None,
+    to_paragraph: Annotated[int | None, Field(description="同 draft_handoff。")] = None,
+    head: Annotated[str | None, Field(description="同 draft_handoff。")] = None,
+    volume_id: Annotated[str | None, Field(description="同 draft_handoff。")] = None,
+    after_id: Annotated[str | None, Field(description="同 draft_handoff。")] = None,
+    title: Annotated[str | None, Field(description="同 draft_handoff。")] = None,
+    goal: Annotated[str, Field(description="同 draft_handoff。")],
+    viewpoint: Annotated[str | None, Field(description="同 draft_handoff。")] = None,
+    characters: Annotated[list[str] | None, Field(description="同 draft_handoff。")] = None,
+    length: Annotated[int | None, Field(description="同 draft_handoff。")] = None,
+    avoid: Annotated[list[str] | None, Field(description="同 draft_handoff。")] = None,
+    refs: Annotated[list[ProseRef] | None, Field(description="同 draft_handoff。")] = None,
+    notes: Annotated[HandoffNotes, Field(description="同 draft_handoff。")],
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """交给正文模型写一张作者批准了的交接单。只在作者批准的那一轮由系统替你发出一次（参数是存下的那一版原样），平常不在你的工具清单里。"""
+    _, args = _handoff_from_args(action, chapter_id, after_paragraph, from_paragraph, to_paragraph, head, volume_id, after_id,
+                                 title, goal, viewpoint, characters, length, avoid, refs, notes, rationale)
+    args = {"handoff_id": handoff_id, "version": version, **args}
+    from . import handoff_store
+
+    deps = ctx.deps
+    approval = deps.approval
+    if approval is None or approval.used or (approval.handoff_id, approval.version) != (handoff_id, version):
+        return deps.call("write_prose", args, {"error": "not_approved", "message": WRITE_PROSE_NOT_APPROVED})
+    approval.used = True
+    try:
+        # 用存下的那一版原样（不是这一次调用的参数）：作者改过的字一个不差。
+        result = await _write_prose(ctx, approval.handoff, approval.words, approval.choice)
+    except asyncio.CancelledError:
+        handoff_store.back_to_pending(deps.package, handoff_id, WRITE_STOPPED)
+        raise
+    if "error" in result:
+        await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id, str(result["message"]))
+    else:
+        await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(result["item"]["id"]))
+    return deps.call("write_prose", args, result)
+
+
+def _approval_toolset() -> Any:
+    """批准交接单那一轮多挂的那一个工具（`write_prose`）。只这一轮挂；登记处（`_register_tools`）里没有它，平常的一轮对话模型看不见、调不了。"""
+    from pydantic_ai.toolsets import FunctionToolset
+
+    toolset: Any = FunctionToolset()
+    toolset.add_function(write_prose_tool, name="write_prose", sequential=True)
+    return toolset
+
+
+def _approved_handoff_model(model: Any, approval: _Approval) -> Any:
+    """批准交接单那一轮的模型：第一步不打服务商，本地交回「调一次 `write_prose`、参数是存下的那一版」（那一条回复的 `model_name` 是
+    `collab.APPROVED_HANDOFF_STEP`，不算请求数、用量、回包里说的模型）；之后每一步照旧交给这一轮的对话模型。服务商因此从没收到过带 `write_prose`
+    的工具清单：第一步的清单只给了这个本地的一步，之后几步 `_global_lock_tools` 把它拿掉了。"""
+    from contextlib import asynccontextmanager
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+    from pydantic_ai.models.wrapper import WrapperModel
+
+    async def first_step(_messages: Any, _info: Any) -> Any:
+        yield {0: DeltaToolCall(name="write_prose", json_args=json.dumps(approval.args, ensure_ascii=False), tool_call_id=approval.call_id)}
+
+    scripted = FunctionModel(stream_function=first_step, model_name=APPROVED_HANDOFF_STEP)
+
+    class ApprovedHandoffModel(WrapperModel):
+        def __init__(self, wrapped: Any) -> None:
+            super().__init__(wrapped)
+            self.scripted_done = False
+
+        @asynccontextmanager
+        async def request_stream(self, messages: Any, model_settings: Any, model_request_parameters: Any,
+                                 run_context: Any = None) -> Any:
+            if self.scripted_done:
+                async with self.wrapped.request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
+                    yield stream
+                return
+            self.scripted_done = True
+            async with scripted.request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
+                yield stream
+
+    return ApprovedHandoffModel(model)
+
+
+def _approve(package: str, thread_id: str, round_id: str, ask: dict[str, Any], user_message: str, global_lock: bool,
+             model: Any, selection: dict[str, Any]) -> tuple[_Approval | None, str]:
+    """作者点了批准（`forwardedProps.approveHandoff`）：对话模型开口之前先核——还待批准、版本对得上、没有全局锁定、正文模型能用、写的位置还对得上
+    （`head` 核对、锁、要照应的前文）。核过了改成正在写，交回 `_Approval` 和开场里那一句；不行交回 `None` 和告诉对话模型为什么的那一句，交接单不动。"""
+    from . import handoff_store
+    from . import writer as writer_module
+    from .settings import ModelUnavailableError
+
+    handoff_id, version = str(ask["id"]), int(ask["version"])
+
+    def refused(reason: str) -> tuple[None, str]:
+        return None, APPROVAL_REFUSED_LINE.format(id=handoff_id, version=version, reason=reason if reason.endswith("。") else f"{reason}。")
+
+    try:
+        stored = handoff_store.get_handoff(package, thread_id, handoff_id)
+    except handoff_store.HandoffNotFound as exc:
+        return refused(str(exc))
+    if stored["status"] != handoff_store.PENDING:
+        return refused(f"这张交接单{handoff_store.STATUS_WORDS.get(stored['status'], stored['status'])}")
+    if stored["version"] != version:
+        return refused(f"作者批准的是第 {version} 版，可这张交接单现在是第 {stored['version']} 版（批准之后又改过）")
+    if global_lock:
+        return refused(GLOBAL_LOCK_LINE)
+    try:
+        choice = writer_module.choose_writer(model, selection)
+    except ModelUnavailableError as exc:
+        return refused(f"{exc}，去「项目设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
+    except writer_module.WriterModelMissing:
+        return refused(writer_module.error_sentence(writer_module.MODEL_MISSING))
+    handoff = writer_module.handoff_from_dict(stored["handoff"])
+    problem = writer_module.check_fields(handoff) or writer_module.check_spot(package, thread_id, handoff)
+    if "error" in problem:
+        return refused(str(problem["message"]))
+    try:
+        started = handoff_store.start_writing(package, thread_id, handoff_id, version, round_id, user_message)
+    except (handoff_store.HandoffNotFound, handoff_store.HandoffConflict) as exc:
+        return refused(str(exc))
+    words = handoff_store.author_words(package, thread_id, handoff_id)
+    args = {"handoff_id": handoff_id, "version": version, **writer_module.handoff_dict(handoff)}
+    approval = _Approval(handoff_id=handoff_id, version=started["version"], handoff=handoff, words=words,
+                         call_id=f"approved-handoff-{handoff_id}-v{version}", args=args, choice=choice)
+    return approval, APPROVED_LINE.format(id=handoff_id, version=version)
 
 @_lists_actions("propose_plan_node")
 def propose_plan_node_tool(
@@ -2527,6 +2699,23 @@ def _rule_scopes(payload: dict[str, Any]) -> tuple[str, ...] | None:
         return tuple(normalize_scope(value if isinstance(value, list) else [repr(value)]))
     except RuleScopeError as exc:
         raise ValueError(f"forwardedProps.ruleScopes must be a list of rule scopes: {exc}") from exc
+
+
+def _approve_handoff(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """作者这一轮点的是「批准交接单」（`forwardedProps.approveHandoff`，作者 10-26 再改：交接分两段）：`{id, version}`。没带是 `None`。带了就得恰好是这两格：
+    `id` 非空字符串，`version` 是从 1 起的整数（布尔不算）；不是就抛 `ValueError`（整轮 422）——同 `auto`，带了一个坏的不当没带。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or "approveHandoff" not in forwarded:
+        return None
+    ask = forwarded["approveHandoff"]
+    if not isinstance(ask, dict) or set(ask) != {"id", "version"}:
+        raise ValueError("forwardedProps.approveHandoff must be {id, version}")
+    if not isinstance(ask["id"], str) or not ask["id"].strip():
+        raise ValueError("forwardedProps.approveHandoff.id must be a non-empty string")
+    version = ask["version"]
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise ValueError("forwardedProps.approveHandoff.version must be an integer starting at 1")
+    return {"id": ask["id"], "version": version}
 
 
 def _chosen_direction_id(payload: dict[str, Any]) -> str | None:
@@ -3099,10 +3288,8 @@ class _LiveRound:
         return self.sent_at is None or _live_clock() - self.sent_at >= LIVE_USAGE_EVERY
 
     def snapshot(self) -> dict[str, Any]:
-        from pydantic_ai.messages import ModelResponse
-
-        responses = [message for message in _this_round_messages(self.messages or [], self.round_id)
-                     if isinstance(message, ModelResponse)]
+        # 批准交接单那一轮本地发的那一步不算（`model_replies`）：它不是服务商回的。
+        responses = model_replies(_this_round_messages(self.messages or [], self.round_id))
         now = _live_clock()
         self.sent_at = now
         self.seq += 1
@@ -3129,9 +3316,7 @@ def log_round_usage(thread_id: str, round_id: str, messages: list[Any]) -> None:
 
     `cache_fields` 那一截是各家中转回报的原始名字和数（「命中是 0」时分得清是真没命中，还是命中记在了一个这里不认的名字下）。
     """
-    from pydantic_ai.messages import ModelResponse
-
-    responses = [message for message in messages if isinstance(message, ModelResponse)]
+    responses = model_replies(messages)
     _USAGE_LOG.info(
         "agent usage: thread=%s round=%s model=%s requests=%d input_tokens=%d cache_hit_tokens=%d output_tokens=%d cache_fields: %s",
         thread_id, round_id, next((response.model_name for response in reversed(responses) if response.model_name), "-"),
@@ -3220,7 +3405,8 @@ def _live_usage_event_class() -> Any:
 
 def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None,
                              live: _LiveRound | None = None,
-                             describe: Callable[[BaseException], str] = describe_run_error) -> Any:
+                             describe: Callable[[BaseException], str] = describe_run_error,
+                             local_call_id: str | None = None) -> Any:
     """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
 
     出错说人话（作者 10-21 转来的使用意见第 5 条，`run_errors`）：认得出的几类，RUN_ERROR 的 `message` 换成那一句中文、带上 `code`；认不出的
@@ -3322,6 +3508,12 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                     yield one
 
         async def handle_part_start(self, event: Any) -> Any:
+            # 批准交接单那一轮本地替对话模型发的那一次 `write_prose`（`local_call_id`）：不是模型吐的字，不算首字、不算进行中那一行的字。
+            if local_call_id is not None and getattr(event.part, "tool_call_id", None) == local_call_id:
+                self.local_part_index = event.index
+                async for one in super().handle_part_start(event):
+                    yield one
+                return
             on_output()
             if live is not None:
                 live.chars += _part_chars(event.part)
@@ -3332,7 +3524,7 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                     yield one
 
         async def handle_part_delta(self, event: Any) -> Any:
-            if live is not None:
+            if live is not None and event.index != getattr(self, "local_part_index", None):
                 live.chars += _delta_chars(event.delta)
             async for one in super().handle_part_delta(event):
                 yield one
@@ -3429,6 +3621,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     try:
         chosen_direction_id = _chosen_direction_id(payload)
         auto_mark = _auto_mark(payload)
+        approve_ask = _approve_handoff(payload)
         rule_scopes = _rule_scopes(payload)
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
@@ -3463,6 +3656,15 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         user_message=user_message, context_text=context_text, chat_model=model,
     )
     history = load_history(package, thread_id)
+    # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
+    selection = chat_selection(choice)
+    deps.chat_selection = selection
+    # 作者点了批准交接单（作者 10-26 再改）：对话模型开口之前先核，核过了这一轮先交给正文模型写（`_approve`）；不行就不写，开场那一段说为什么。
+    approval_line: str | None = None
+    if approve_ask is not None:
+        deps.approval, approval_line = _approve(package, thread_id, round_id, approve_ask, user_message, global_lock, model, selection)
+    # 这条对话里还待批准的交接单，原样给对话模型看（作者 10-26 再改：作者改过的字一个不差）。
+    pending_line = pending_text(list_handoffs(package, thread_id), work)
     focus_line = _focus_line(focus, work)
     outcome_text = _proposal_outcomes(work, package, thread_id)
     # 前情提要只跟着章走：钉在整本书上（`{"kind": "work"}`，没有 id）时这里传的是空串，`_chapter_recap` 在书里找不到它、
@@ -3505,6 +3707,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         # 两个都带时以「其他」为准：作者最后做的是自己写要求。
         CUSTOM_DIRECTION_INSTRUCTION if _custom_direction(payload)
         else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
+        # 交接单（作者 10-26 再改）：这一轮批准的那一张写了没有、为什么没写；还待批准的那几张。在这一段里、不碰固定段。
+        approval_line,
+        pending_line,
         outcome_text,
     ]))
     skills_text = skills_prompt_section()
@@ -3514,9 +3719,6 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     ]
     round_saved = False
 
-    # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
-    selection = chat_selection(choice)
-    deps.chat_selection = selection
     # 模型第一次吐出东西的那一刻（「首字」，`round_usage`）：事件流里每一块开头都报一声，只认第一声。
     first_output: list[float] = []
     # 这一轮请求里前端带的 AG-UI runId：和用量一起记下，本次会话里刚回完的那一轮前端按它来要用量（`collab.load_round_meta`）。
@@ -3563,7 +3765,13 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     adapter = _failure_logging_adapter(
         lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets), note_output, live,
         lambda error: describe_run_error(error, secrets),
+        local_call_id=deps.approval.call_id if deps.approval is not None else None,
     )
+
+    def settle_approval() -> None:
+        # 批准的那一张这一轮结束时还在「正在写」（还没轮到它就停了、这一轮出错了）：回到待批准，记下那句话。写成了的不动（`back_to_pending` 只认正在写的）。
+        if deps.approval is not None:
+            back_to_pending(package, deps.approval.handoff_id, ROUND_ENDED_WRITING)
     # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
     # 提议却已经一条条写进库了。
     mark_round_running(package, thread_id, round_id)
@@ -3572,18 +3780,24 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
             # 不传 `allowed_content_types`：pydantic-ai 2.44 起默认只收 `application/json`、别的回 415，挡的是跨站页面能发的「简单请求」
             # （对话 id 走查询参数就开得了一轮）。前端一律发 `application/json`（作者 10-16 升级依赖时留着它，见
             # `test_a_chat_request_that_is_not_json_is_refused_before_the_model_is_asked`）。
+            # 批准交接单那一轮：多挂一个 `write_prose`，第一步由本地替对话模型发出（`_approved_handoff_model`）；平常的一轮两样都没有。
             response = await adapter.dispatch_request(
-                filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
+                filtered_request, agent=_get_agent(),
+                model=model if deps.approval is None else _approved_handoff_model(model, deps.approval),
+                message_history=history, deps=deps,
                 instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
                 model_settings=model_settings, run_id=round_id,
+                toolsets=None if deps.approval is None else [_approval_toolset()],
             )
     except BaseException:
+        settle_approval()
         clear_round_running(package, thread_id, round_id)
         raise
     # Starlette's streaming response exposes the body iterator here; keep the
     # dependency-integration seam searchable for upgrades.
     original_body = getattr(response, "body_iterator", None)
     if original_body is None:
+        settle_approval()
         clear_round_running(package, thread_id, round_id)
         return response
 
@@ -3622,6 +3836,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                         elif calls or partial:
                             persist_round(partial, calls, ended="failed")
                 finally:
+                    settle_approval()
                     # 存完（或这一轮什么都没留下）才算跑完：先划掉的话，「存」之前那一拍删整条对话，存下来又把它建回去。
                     clear_round_running(package, thread_id, round_id)
 

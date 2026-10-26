@@ -85,8 +85,8 @@ def test_every_proposal_tool_runs_alone_and_no_other_tool_does() -> None:
     assert len(proposals) == 18
     # 另加 decide_proposals（照作者的话采纳 / 拒绝之前的提议，作者 10-11）：它不记清单，但要当栅栏——同一次回复里排在它后面的工具等它
     # 回来（采纳写进作品之后）才跑（`test_decide_proposals.py` 录过一次先后）。别的读工具照旧并排跑。
-    # 交接写正文（`write_prose`，作者 10-26）：照 propose_text_change 记进清单，同样 sequential。
-    assert {name for name, tool in tools.items() if tool.sequential} == proposals | {"decide_proposals", "write_prose"}
+    # 起草交接单（`draft_handoff`，作者 10-26 再改）：存交接单，同样 sequential。
+    assert {name for name, tool in tools.items() if tool.sequential} == proposals | {"decide_proposals", "draft_handoff"}
 
 
 def test_read_tools_in_one_reply_still_run_side_by_side(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:

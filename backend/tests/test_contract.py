@@ -209,7 +209,17 @@ def test_write_responses_describe_contract_shapes(
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
         ("post", "/agent/chat"): ("Response", set()),
-        ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds"}),
+        # 交接单（作者 10-26 再改，单子 order-be-writer-model）：整条对话顶层也带一份。
+        ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds", "handoffs"}),
+        ("get", "/agent/threads/{thread_id}/handoffs"): ("AgentHandoff", {
+            "id", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+        }),
+        ("patch", "/agent/threads/{thread_id}/handoffs/{handoff_id}"): ("AgentHandoff", {
+            "id", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+        }),
+        ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/discard"): ("AgentHandoff", {
+            "id", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+        }),
         ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage"}),
         # 删整条对话 / 删一轮（作者 10-07）：删了几轮、几条提议。
         ("delete", "/agent/threads/{thread_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
@@ -468,7 +478,8 @@ def test_write_responses_describe_contract_shapes(
         if method == "post" and path == "/agent/chat":
             assert response_schema == {}
             continue
-        if method == "get" and path in {"/history", "/chapters/{chapter_id}/history", "/change-sets", "/change-sets/{set_id}/items", "/change-items", "/agent/threads"}:
+        if method == "get" and path in {"/history", "/chapters/{chapter_id}/history", "/change-sets", "/change-sets/{set_id}/items", "/change-items", "/agent/threads",
+                                        "/agent/threads/{thread_id}/handoffs"}:
             assert response_schema["type"] == "array"
             assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"
         else:
