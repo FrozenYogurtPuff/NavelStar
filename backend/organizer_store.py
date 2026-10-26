@@ -16,9 +16,11 @@
 出现在哪章第几段）、`name_scanned_alias` / `name_scanned_chapter`（哪些叫法、哪一份正文已经扫过）。只加表、不改原来的，所以
 `format_version` 还是 1：1a 那一版的程序打开这个库照样能用（不认得的表不碰）。
 
-第 2b 步又加三张，同样只加表：`thread_ledger`（未回收事项账记到哪：第 `seq` 个有正文的章是哪一章、记的时候它的索引是哪一份）、`thread`
-（账上的每一件事：埋在哪、回收在哪）——见 `open_threads`；`map_segment`（卷 / 十章一段的摘要，出错同 `chapter_digest` 那一组）——见 `book_map`。
-账那一路的出错记在 `meta` 的 `ledger_*`。
+第 2b 步又加几张，同样只加表：未回收事项账三张（第 2b-2 步改成按章认）——`ledger_entry`（每章记过的那一行：记的时候它的整份输入是哪一份，
+`fingerprint`）、`ledger_thread`（账上的每一件事：哪一章、第几段埋下的，那一句话）、`ledger_resolution`（哪一章、第几段回收了哪一件），见
+`open_threads`；`map_segment`（卷 / 十章一段的摘要，出错同 `chapter_digest` 那一组）——见 `book_map`。账那一路的出错记在 `meta` 的 `ledger_*`。
+2b 那一版的账（按 `seq` 认的 `thread_ledger` / `thread` 两张）是旧格式：库里还有 `thread_ledger` 这张表就整个丢掉（两张表和 `ledger_*`），账从头重记
+（这一版发出去之前真书都还没指定索引模型，账是空的）。
 
 连接一次一开一关（`storage.closed_after`：Windows 上开着的文件不能改名、删除）。不开 WAL，旁边最多一个 `-journal`。
 """
@@ -74,22 +76,24 @@ CREATE TABLE IF NOT EXISTS name_hit (
 CREATE INDEX IF NOT EXISTS ix_name_hit_chapter ON name_hit(chapter_id);
 CREATE TABLE IF NOT EXISTS name_scanned_alias (alias TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS name_scanned_chapter (chapter_id TEXT PRIMARY KEY, text_hash TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS thread_ledger (
-  seq INTEGER PRIMARY KEY,
-  chapter_id TEXT NOT NULL,
-  input_key TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS ledger_entry (
+  chapter_id TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
   recorded_at TEXT,
   model TEXT
 );
-CREATE TABLE IF NOT EXISTS thread (
+CREATE TABLE IF NOT EXISTS ledger_thread (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   text TEXT NOT NULL,
-  opened_seq INTEGER NOT NULL,
-  opened_chapter_id TEXT NOT NULL,
-  opened_paragraph INTEGER NOT NULL,
-  resolved_seq INTEGER,
-  resolved_chapter_id TEXT,
-  resolved_paragraph INTEGER
+  chapter_id TEXT NOT NULL,
+  paragraph INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_ledger_thread_chapter ON ledger_thread(chapter_id);
+CREATE TABLE IF NOT EXISTS ledger_resolution (
+  chapter_id TEXT NOT NULL,
+  thread_id INTEGER NOT NULL,
+  paragraph INTEGER NOT NULL,
+  PRIMARY KEY (chapter_id, thread_id)
 );
 CREATE TABLE IF NOT EXISTS map_segment (
   segment_id TEXT PRIMARY KEY,
@@ -175,6 +179,12 @@ def _connect(path: Path) -> sqlite3.Connection:
             conn.commit()
         elif int(row[0]) > FORMAT_VERSION:
             raise NewerFormatError(f"organizer store format {row[0]} is newer than {FORMAT_VERSION}")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thread_ledger'").fetchone() is not None:
+            # 2b 那一版的账（模块说明）：整个丢掉重记。
+            conn.execute("DROP TABLE thread_ledger")
+            conn.execute("DROP TABLE IF EXISTS thread")
+            conn.execute(f"DELETE FROM meta WHERE key IN ({','.join('?' * len(_LEDGER_FAILURE_KEYS))})", _LEDGER_FAILURE_KEYS)
+            conn.commit()
     except BaseException:
         conn.close()
         raise
@@ -401,28 +411,42 @@ def _clear_group_failure(conn: sqlite3.Connection) -> None:
 # ---------------------------------------------------------------- 未回收事项账（第 2b 步，`open_threads.py`）
 
 @dataclass(frozen=True)
-class LedgerRow:
-    """账的第 `seq` 位（0 起，第 seq+1 个有正文的章）记的是哪一章、记的时候它的索引是哪一份（`input_key`）。"""
+class LedgerEntry:
+    """一章记过的那一行：记的时候它的整份输入是哪一份（`fingerprint`，`open_threads.fingerprint`）。"""
 
-    seq: int
     chapter_id: str
-    input_key: str
+    fingerprint: str
     recorded_at: str | None
     model: str | None
 
 
 @dataclass(frozen=True)
-class Thread:
-    """账上的一件事。`resolved_seq` 是 `None`：还开着。"""
+class StoredThread:
+    """账上的一件事：哪一章、第几段埋下的，那一句话。开着没有、回收在哪，要沿书序重放才知道（`open_threads.state`）。"""
 
     id: int
     text: str
-    opened_seq: int
-    opened_chapter_id: str
-    opened_paragraph: int
-    resolved_seq: int | None
-    resolved_chapter_id: str | None
-    resolved_paragraph: int | None
+    chapter_id: str
+    paragraph: int
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """`chapter_id` 那一章第 `paragraph` 段回收了 `thread_id` 那一件。"""
+
+    chapter_id: str
+    thread_id: int
+    paragraph: int
+
+
+@dataclass(frozen=True)
+class Ledger:
+    entries: dict[str, LedgerEntry]
+    threads: list[StoredThread]
+    resolutions: list[Resolution]
+
+
+EMPTY_LEDGER = Ledger(entries={}, threads=[], resolutions=[])
 
 
 @dataclass(frozen=True)
@@ -440,47 +464,57 @@ NO_FAILURE = Failure(key=None, attempts=0, code=None, detail=None, at=None)
 _LEDGER_FAILURE_KEYS = ("ledger_key", "ledger_attempts", "ledger_error", "ledger_error_detail", "ledger_error_at")
 
 
-def read_ledger(package: str | Path) -> tuple[list[LedgerRow], list[Thread]]:
-    """账记过的每一位（按 `seq`）和账上的每一件事（按 id）。库不在是两个空的。"""
+def read_ledger(package: str | Path) -> Ledger:
+    """账记过的每一章、账上的每一件事（按 id）、每一处回收。库不在是空的。"""
     try:
         with _opened(package, create=False) as conn:
             if conn is None:
-                return [], []
-            rows = conn.execute("SELECT seq, chapter_id, input_key, recorded_at, model FROM thread_ledger ORDER BY seq").fetchall()
-            threads = conn.execute(
-                "SELECT id, text, opened_seq, opened_chapter_id, opened_paragraph, resolved_seq, resolved_chapter_id,"
-                " resolved_paragraph FROM thread ORDER BY id"
-            ).fetchall()
+                return EMPTY_LEDGER
+            entries = conn.execute("SELECT chapter_id, fingerprint, recorded_at, model FROM ledger_entry").fetchall()
+            threads = conn.execute("SELECT id, text, chapter_id, paragraph FROM ledger_thread ORDER BY id").fetchall()
+            resolutions = conn.execute("SELECT chapter_id, thread_id, paragraph FROM ledger_resolution ORDER BY chapter_id, paragraph, thread_id"
+                                       ).fetchall()
     except (NewerFormatError, sqlite3.DatabaseError):
-        return [], []
-    return (
-        [LedgerRow(seq=int(row[0]), chapter_id=str(row[1]), input_key=str(row[2]), recorded_at=row[3], model=row[4]) for row in rows],
-        [Thread(id=int(row[0]), text=str(row[1]), opened_seq=int(row[2]), opened_chapter_id=str(row[3]), opened_paragraph=int(row[4]),
-                resolved_seq=row[5], resolved_chapter_id=row[6], resolved_paragraph=row[7]) for row in threads],
+        return EMPTY_LEDGER
+    return Ledger(
+        entries={str(row[0]): LedgerEntry(chapter_id=str(row[0]), fingerprint=str(row[1]), recorded_at=row[2], model=row[3]) for row in entries},
+        threads=[StoredThread(id=int(row[0]), text=str(row[1]), chapter_id=str(row[2]), paragraph=int(row[3])) for row in threads],
+        resolutions=[Resolution(chapter_id=str(row[0]), thread_id=int(row[1]), paragraph=int(row[2])) for row in resolutions],
     )
 
 
-def record_ledger(package: str | Path, *, seq: int, chapter_id: str, input_key: str, resolved: list[tuple[int, int]],
-                  opened: list[tuple[str, int]], model: str | None, at: str) -> list[int]:
-    """账的第 `seq` 位记成这一章，一个事务：先丢掉 `seq` 及以后的那几位（行、那几章埋下的事、那几章的回收），再回收 `resolved` 里的
-    (事的 id, 段号)（只认这一位之前埋下、还开着的），新记 `opened` 里的 (一句话, 段号)。账那一路的出错清掉。回新记的那几件的 id。"""
+def record_ledger(package: str | Path, *, chapter_id: str, fingerprint: str, resolved: list[tuple[int, int]],
+                  opened: list[tuple[str, int, int | None]], keep: set[str], model: str | None, at: str) -> list[int]:
+    """把这一章记成这一份，一个事务：这一章原来回收的全清掉，换成 `resolved` 里的 (事的 id, 段号)；这一章原来埋下的事，`opened` 里
+    (一句话, 段号, 沿用哪一件的 id) 沿用到的留着（id 和那一句话不变，段号换新的），没沿用到的删掉、别章对它们的回收一起删；没有沿用的新记一件。
+    不在 `keep` 里的章（书里已经没有了）记过的东西一起清掉。账那一路的出错清掉。回 `opened` 每一条落成的那一件的 id。"""
     with _opened(package, create=True) as conn:
         assert conn is not None
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute("DELETE FROM thread_ledger WHERE seq >= ?", (seq,))
-        conn.execute("DELETE FROM thread WHERE opened_seq >= ?", (seq,))
-        conn.execute("UPDATE thread SET resolved_seq=NULL, resolved_chapter_id=NULL, resolved_paragraph=NULL WHERE resolved_seq >= ?", (seq,))
-        conn.executemany(
-            "UPDATE thread SET resolved_seq=?, resolved_chapter_id=?, resolved_paragraph=? WHERE id=? AND opened_seq < ? AND resolved_seq IS NULL",
-            [(seq, chapter_id, paragraph, thread_id, seq) for thread_id, paragraph in resolved],
-        )
+        kept = {reuse for _text, _paragraph, reuse in opened if reuse is not None}
+        known = {int(row[0]) for row in conn.execute("SELECT id FROM ledger_thread WHERE chapter_id=?", (chapter_id,))}
+        gone = known - kept
+        for row in conn.execute("SELECT DISTINCT chapter_id FROM ledger_entry UNION SELECT DISTINCT chapter_id FROM ledger_thread").fetchall():
+            if str(row[0]) not in keep and str(row[0]) != chapter_id:
+                gone |= {int(one[0]) for one in conn.execute("SELECT id FROM ledger_thread WHERE chapter_id=?", (row[0],))}
+                conn.execute("DELETE FROM ledger_entry WHERE chapter_id=?", (row[0],))
+                conn.execute("DELETE FROM ledger_resolution WHERE chapter_id=?", (row[0],))
+        conn.executemany("DELETE FROM ledger_resolution WHERE thread_id=?", [(one,) for one in gone])
+        conn.executemany("DELETE FROM ledger_thread WHERE id=?", [(one,) for one in gone])
+        conn.execute("DELETE FROM ledger_resolution WHERE chapter_id=?", (chapter_id,))
+        conn.executemany("INSERT OR IGNORE INTO ledger_resolution(chapter_id, thread_id, paragraph) VALUES (?,?,?)",
+                         [(chapter_id, thread_id, paragraph) for thread_id, paragraph in resolved])
         ids: list[int] = []
-        for text, paragraph in opened:
-            cursor = conn.execute(
-                "INSERT INTO thread(text, opened_seq, opened_chapter_id, opened_paragraph) VALUES (?,?,?,?)", (text, seq, chapter_id, paragraph))
+        for text, paragraph, reuse in opened:
+            if reuse is not None and reuse in known:
+                conn.execute("UPDATE ledger_thread SET paragraph=? WHERE id=?", (paragraph, reuse))
+                ids.append(reuse)
+                continue
+            cursor = conn.execute("INSERT INTO ledger_thread(text, chapter_id, paragraph) VALUES (?,?,?)", (text, chapter_id, paragraph))
             ids.append(int(cursor.lastrowid or 0))
-        conn.execute("INSERT INTO thread_ledger(seq, chapter_id, input_key, recorded_at, model) VALUES (?,?,?,?,?)",
-                     (seq, chapter_id, input_key, at, model))
+        conn.execute("INSERT INTO ledger_entry(chapter_id, fingerprint, recorded_at, model) VALUES (?,?,?,?) ON CONFLICT(chapter_id) DO UPDATE"
+                     " SET fingerprint=excluded.fingerprint, recorded_at=excluded.recorded_at, model=excluded.model",
+                     (chapter_id, fingerprint, at, model))
         conn.execute(f"DELETE FROM meta WHERE key IN ({','.join('?' * len(_LEDGER_FAILURE_KEYS))})", _LEDGER_FAILURE_KEYS)
         return ids
 
@@ -577,16 +611,19 @@ def save_segment_failure(package: str | Path, segment_id: str, *, input_key: str
 
 
 __all__ = [
+    "EMPTY_LEDGER",
     "FILENAME",
     "FORMAT_VERSION",
     "KEPT_ON_RESTORE",
     "NO_FAILURE",
     "Digest",
     "Failure",
-    "LedgerRow",
+    "Ledger",
+    "LedgerEntry",
     "NewerFormatError",
+    "Resolution",
     "SegmentRow",
-    "Thread",
+    "StoredThread",
     "apply_name_scan",
     "clear_digests",
     "epoch",

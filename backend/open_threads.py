@@ -1,51 +1,63 @@
-"""未回收事项账（作者 10-26 定 0–3 都做；第 2b 步，单子 order-be-step2b-threads-map）：书里埋下了哪些事、在第几章第几段，到第几章回收了。
+"""未回收事项账（作者 10-26 定 0–3 都做；第 2b 步，单子 order-be-step2b-threads-map；第 2b-2 步改成按字面找候选、按章认行，单子
+order-be-step2b2-ledger-recall）：书里埋下了哪些事、在第几章第几段，到第几章回收了。
 
 1a 的每章索引带着这一章埋下的（`opened`）、回收的（`resolved`），都是各章各说各的散字。这里把它们串成一本**按书序的账**，派生的，存在
-`derived/organizer.sqlite3`（`organizer_store` 的 `thread_ledger` / `thread` 两张表），删了能重建；不碰书。作者自己的期待账（期待卡、计划节点）
-才是定稿，这一本只是 AI 读索引记的，可能漏记、错记。
+`derived/organizer.sqlite3`（`organizer_store` 的 `ledger_entry` / `ledger_thread` / `ledger_resolution`），删了能重建；不碰书。作者自己的期待账
+（期待卡、计划节点）才是定稿，这一本只是 AI 读索引记的，可能漏记、错记。
 
-**账链**：书序里有正文的章（空章没有索引，跳过），第 `seq` 位（0 起）是第 seq+1 个有正文的章。每一位记一行：哪一章、记的时候它的索引是哪一份
-（`input_key`：索引那一份正文的哈希 + 埋下 / 回收那两样）。
+**账链**：书序里有正文的章（空章没有索引，跳过），第 `seq` 位（0 起）是第 seq+1 个有正文的章。存的时候**按章认**，不按位：每章记过的那一行
+（`ledger_entry`）带着记的时候它的整份输入的指纹（`fingerprint`）；这一章埋下的事（`ledger_thread`）、回收了哪几件（`ledger_resolution`）跟着这一章。
+插一章、挪一章，别的章记过的那几行照样认得。
 
-**只能连着记**（`state`）：从第 0 位往后看，这一位的行在、是这一章、索引是同一份，而且这一章此刻的索引是好的（`done`），才算记好了；
-头一个不是的那一位就是账停下的地方，「账记到」它前一章。所以中间某章的索引还没做好、过期了、索引失败了，账就停在它前一章，不跳过。
-读的时候只认记好的那一段：那之后埋下的事不算，那之后的回收当没回收（行先留着，重记那一位时一个事务丢掉，`organizer_store.record_ledger`）。
+**候选**（`_OpenSet.candidates`）：记一章时给模型看的开着的事，只跟这一章自己说的有关、不跟「最近埋了什么」有关——这一章索引里的每一句
+（埋下的、回收的），在**全部**还开着的事里按字面找最像的 `CANDIDATES_PER_LINE` 件（字二元组的 Dice 系数，至少 `SIMILAR_MIN`），并在一起按 id
+排。不管埋在第几章，字面像就列得进去；和谁都不像的那一句，这一章就没有能回收的。
 
-**记一章**（问索引模型，`prompt` / `decide`）：输入只有到这一章之前还开着的事（id + 一句话 + 埋在哪，最近埋下的 `OPEN_LIMIT` 件）和这一章索引里的
-埋下 / 回收那两样，**不给正文**。说明在 `thread_ledger_instructions.md`。回这一章回收了开着的哪几件（id + 段号）、新埋下的事（规范成一句话 + 段号；
-和开着的某一件是同一件就填 `same_as`，不另记）。id 和 `same_as` 的枚举走 `json_schema_extra`（每次现做，只是提示，不当校验：校验失败会让整次
-调用作废）；认不出的 id、越界的段号扔掉，同一章里、和开着的字面一样的（去掉空白和句末标点）并成一件。这一章的索引里埋下、回收都没有，或者只有
-回收、却没有开着的事可回收：不问模型，直接记一行。
+**指纹**（`fingerprint`）：这一章的段数、索引里的埋下 / 回收（一句话 + 段号），加上这一次的候选（id + 那一句话）。章号、章名、候选埋在哪、
+正文的哈希不算：插一章、改章名、改一个错字（索引里的埋下 / 回收没变）都不用重记。
 
-**改了前面一章**：那一章的索引一变，账从那一章起往后重记（它后面的输入都跟着变）。只在空闲（没有要索引的章）时做；重记要丢掉的行超过
-`LEDGER_FREE_REDO` 行时，要等账上那几章的索引连着 `LEDGER_SETTLE_SECONDS` 没再变才动手（`Pacer`）——作者一下午在前面几章来回改，只重记一遍。
-只往后接新章、或者改的是最后几章，不等。
+**只能连着记、往后接着核**（`state`）：从第 0 位往后重放，每一位按到它为止的账算出它此刻的候选和指纹；这一章此刻的索引是好的（`done`）、
+记过的那一行指纹对得上，就沿用那一行（它埋下的事开着、它回收的那几件关上），接着核下一位；头一个对不上的那一位就是账停下的地方，「账记到」
+它前一章。中间某章的索引还没做好、过期了、索引失败了，账就停在它前一章，不跳过。读的时候只认记好的那一段。停下的那一位重记完，后面那几位
+照样往后核：输入没变的沿用、不问模型——改前面一章，只重记输入真变了的那几章。
+
+**记一章**（问索引模型，`prompt` / `decide`）：输入只有候选和这一章索引里的埋下 / 回收，**不给正文**。说明在 `thread_ledger_instructions.md`。
+回这一章回收了候选里的哪几件（id + 段号）、新埋下的事（规范成一句话 + 段号；和候选里的某一件是同一件就填 `same_as`，不另记）。id 和 `same_as`
+的枚举走 `json_schema_extra`（每次现做，只是提示，不当校验：校验失败会让整次调用作废）；认不出的 id、越界的段号扔掉，同一章里、和候选字面一样的
+（去掉空白和句末标点）并成一件。这一章的索引里埋下、回收都没有，或者只有回收、却没有候选：不问模型，直接记一行。
+
+**重记时 id 尽量不变**（`reuse`）：这一章新埋下的事，和这一章原来记下的某一件同一段、或者字面至少 `REUSE_MIN` 像，就沿用原来那件的 id 和
+那一句话（段号换新的）——这样后面各章的候选、指纹不跟着变。原来那件这一次没配上，才算真的没了：删掉，后面认它为回收的那一章下一次核到时
+候选变了，自然重记。
+
+没有另外的防抖：章索引自己等正文停 `organizer.DEBOUNCE_SECONDS` 才重做，账只在索引变了以后动，改一章重记的只是输入真变了的那几章。
 
 没指定索引模型时不记（后台那一个整个不跑）。出错同 1a 那一套（`organizer.Organizer._ledger_step`）：认 `code`、记进 `meta`、退避，密钥被拒这一类
-当场停；同一位、同一份索引连错 `organizer.MAX_ATTEMPTS` 次就停在那里，等那一章的索引再变（账不能跳过它）。
+当场停；同一章、同一份输入连错 `organizer.MAX_ATTEMPTS` 次就停在那里，等那一章的输入再变（账不能跳过它）。
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field, create_model
 
 from . import organizer_store
-from .organizer_store import Digest, Failure, LedgerRow, Thread
+from .organizer_store import Digest, Failure, Ledger, StoredThread
 
 INSTRUCTIONS_PATH = Path(__file__).with_name("thread_ledger_instructions.md")
 
-# 记一章时交给模型的开着的事最多几件（最近埋下的）。更早的那些这一次回收不了，留着。
-OPEN_LIMIT = 80
-# 重记要丢掉超过这么多行，就等账上那几章的索引连着这么久没再变（秒）。
-LEDGER_FREE_REDO = 3
-LEDGER_SETTLE_SECONDS = 1800.0
+# 候选：这一章索引里的每一句，在全部开着的事里最多找这么多件最像的（字二元组的 Dice 系数），至少这么像才算。
+CANDIDATES_PER_LINE = 5
+SIMILAR_MIN = 0.2
+# 重记一章时，新埋下的一件和这一章原来记下的某一件算同一件：同一段，或者字面至少这么像。
+REUSE_MIN = 0.5
 # `read_open_threads` 一次最多给几件开着的（最近埋下的）、最多给几件最近回收的。
 OPEN_THREADS_LIMIT = 100
 RECENT_RESOLVED_LIMIT = 30
@@ -58,8 +70,8 @@ FAILED = "failed"
 REASON_SENTENCES = {
     INDEX_NOT_READY: "这一章的索引还没做好或者过期了，等它索引完再往后记",
     NOT_RECORDED: "还没记到这一章",
-    CHANGED: "这一章的索引变了，账从这一章起重记",
-    FAILED: "记这一章连着出错，先停在这里，等这一章的索引再变",
+    CHANGED: "这一章的索引、或者前面和它相干的事变了，这一章要重记",
+    FAILED: "记这一章连着出错，先停在这里，等这一章的输入再变",
 }
 USAGE_NOTE = (
     "这本账是派生的：AI 读各章索引按书序记的，可能漏记、错记，回收认得也可能不准。要下定论、要引用，先用 read_chapter 读原文（paragraph_start 填 "
@@ -71,6 +83,24 @@ USAGE_NOTE = (
 def instructions() -> str:
     """记账那一次交给模型的说明，每一次现读。"""
     return INSTRUCTIONS_PATH.read_text(encoding="utf-8").strip()
+
+
+# ---------------------------------------------------------------- 字面像不像
+
+_PLAIN = re.compile(r"[\W_]+")
+
+
+def grams(text: str) -> frozenset[str]:
+    """一句话的字二元组（去掉空白和标点）；只剩一个字就是那一个字。"""
+    plain = _PLAIN.sub("", text)
+    if len(plain) < 2:
+        return frozenset({plain}) if plain else frozenset()
+    return frozenset(plain[index:index + 2] for index in range(len(plain) - 1))
+
+
+def similarity(left: frozenset[str], right: frozenset[str]) -> float:
+    """Dice 系数：两边共有的二元组占两边合起来的比例，0 到 1。"""
+    return 2 * len(left & right) / (len(left) + len(right)) if left and right else 0.0
 
 
 # ---------------------------------------------------------------- 账链和账记到哪
@@ -92,29 +122,98 @@ def chain(book: Sequence[Any]) -> list[Link]:
     return links
 
 
-def input_key(chapter: Any, digest: Digest | None) -> str | None:
-    """这一章此刻的索引是哪一份：索引那一份正文的哈希 + 埋下 / 回收那两样。索引没做好、过期了：`None`。"""
-    if digest is None or digest.text_hash is None or digest.text_hash != chapter.hash:
-        return None
-    raw = json.dumps([digest.text_hash, digest.opened, digest.resolved], ensure_ascii=False, sort_keys=True)
+@dataclass(frozen=True)
+class Thread:
+    """账上的一件事，按此刻的书序重放出来的：埋在账链第 `opened_seq` 位那一章第 `opened_paragraph` 段；`resolved_seq` 是 `None`：（到记好的那一段
+    为止）还开着。"""
+
+    id: int
+    text: str
+    opened_seq: int
+    opened_chapter_id: str
+    opened_paragraph: int
+    resolved_seq: int | None = None
+    resolved_chapter_id: str | None = None
+    resolved_paragraph: int | None = None
+
+
+def thread_id(thread: Thread | StoredThread) -> str:
+    return f"t{thread.id}"
+
+
+def _lines(items: Sequence[Mapping[str, Any]]) -> list[tuple[str, Any]]:
+    """索引里的埋下 / 回收那几条：(一句话, 段号)，照交给模型的那样。"""
+    return [(str(item.get("text") or "").strip(), item.get("paragraph")) for item in items]
+
+
+class _OpenSet:
+    """重放到某一位时还开着的事，带一份「二元组 → 哪几件」的倒排表，找候选不用逐件比。"""
+
+    def __init__(self) -> None:
+        self.threads: dict[int, Thread] = {}
+        self._grams: dict[int, frozenset[str]] = {}
+        self._postings: dict[str, set[int]] = {}
+
+    def add(self, thread: Thread) -> None:
+        self.threads[thread.id] = thread
+        self._grams[thread.id] = grams(thread.text)
+        for gram in self._grams[thread.id]:
+            self._postings.setdefault(gram, set()).add(thread.id)
+
+    def remove(self, ident: int) -> Thread:
+        for gram in self._grams.pop(ident):
+            self._postings[gram].discard(ident)
+        return self.threads.pop(ident)
+
+    def candidates(self, sentences: Sequence[str]) -> list[Thread]:
+        """每一句最像的 `CANDIDATES_PER_LINE` 件（至少 `SIMILAR_MIN`），并在一起按 id 排（模块说明「候选」）。"""
+        picked: set[int] = set()
+        for sentence in sentences:
+            mine = grams(sentence)
+            if not mine:
+                continue
+            shared: Counter[int] = Counter()
+            for gram in mine:
+                shared.update(self._postings.get(gram, ()))
+            scored = sorted(((2 * count / (len(mine) + len(self._grams[ident])), ident) for ident, count in shared.items()),
+                            key=lambda pair: (-pair[0], pair[1]))
+            picked.update(ident for score, ident in scored[:CANDIDATES_PER_LINE] if score >= SIMILAR_MIN)
+        return [self.threads[ident] for ident in sorted(picked)]
+
+
+def index_ready(chapter: Any, digest: Digest | None) -> bool:
+    """这一章此刻的索引是好的：做过、是照现在这一份正文做的。"""
+    return digest is not None and digest.text_hash is not None and digest.text_hash == chapter.hash
+
+
+def sentences(digest: Digest) -> list[str]:
+    return [text for text, _paragraph in _lines(digest.opened) + _lines(digest.resolved)]
+
+
+def fingerprint(chapter: Any, digest: Digest, candidates: Sequence[Thread]) -> str:
+    """这一章此刻的整份输入（模块说明「指纹」）。"""
+    raw = json.dumps([len(chapter.paragraphs), _lines(digest.opened), _lines(digest.resolved),
+                      [[thread_id(one), one.text] for one in candidates]], ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def failure_key(link: Link, key: str) -> str:
-    return f"{link.seq}:{link.chapter.id}:{key}"
+    return f"{link.chapter.id}:{key}"
 
 
 @dataclass
 class LedgerState:
-    """账此刻的样子：`valid` 是记好了的那一段的长度（`links[:valid]`），`reason` 是停在 `links[valid]` 的原因（全记完是 `None`）。"""
+    """账此刻的样子：`valid` 是记好了的那一段的长度（`links[:valid]`），`threads` 是重放那一段得出的事；`reason` 是停在 `links[valid]` 的原因
+    （全记完是 `None`）。停下的那一位能记的话，`candidates` / `key` 是它此刻的候选和指纹，`stored` 是每章原来记下的事（重记时沿用 id）。"""
 
     links: list[Link]
-    rows: list[LedgerRow]
     threads: list[Thread]
-    keys: list[str | None]
     valid: int
     reason: str | None
     failure: Failure = organizer_store.NO_FAILURE
+    candidates: list[Thread] = field(default_factory=list)
+    key: str | None = None
+    stored: dict[str, list[StoredThread]] = field(default_factory=dict)
 
     @property
     def through(self) -> Link | None:
@@ -123,11 +222,6 @@ class LedgerState:
     @property
     def stopped_at(self) -> Link | None:
         return self.links[self.valid] if self.valid < len(self.links) else None
-
-    @property
-    def redo(self) -> int:
-        """接着记的话要丢掉的行（记好的那一段之后还留着的）。"""
-        return sum(1 for row in self.rows if row.seq >= self.valid)
 
     def limit_for(self, number: int | None) -> int:
         """「到第 `number` 章为止（含）」对应账链的前几位；不超过记好的那一段。`None` 是记好的那一段全部。"""
@@ -147,87 +241,86 @@ class LedgerState:
         return sorted(found, key=lambda one: (one.resolved_seq or 0, one.resolved_paragraph or 0, one.id))
 
 
-def state(book: Sequence[Any], digests: Mapping[str, Digest], rows: Sequence[LedgerRow], threads: Sequence[Thread],
-          failure: Failure = organizer_store.NO_FAILURE, max_attempts: int = 3) -> LedgerState:
-    """账记到哪（模块说明「只能连着记」）。`failure` 是账那一路上一回出错：停下的那一位连错满 `max_attempts` 次，原因记成 `FAILED`。"""
+def state(book: Sequence[Any], digests: Mapping[str, Digest], ledger: Ledger, failure: Failure = organizer_store.NO_FAILURE,
+          max_attempts: int = 3) -> LedgerState:
+    """账记到哪（模块说明「只能连着记、往后接着核」）。`failure` 是账那一路上一回出错：停下的那一位、同一份输入连错满 `max_attempts` 次，
+    原因记成 `FAILED`。"""
     links = chain(book)
-    by_seq = {row.seq: row for row in rows}
-    keys = [input_key(link.chapter, digests.get(link.chapter.id)) for link in links]
+    stored: dict[str, list[StoredThread]] = {}
+    for one in ledger.threads:
+        stored.setdefault(one.chapter_id, []).append(one)
+    resolutions: dict[str, list[organizer_store.Resolution]] = {}
+    for done in ledger.resolutions:
+        resolutions.setdefault(done.chapter_id, []).append(done)
+    still_open = _OpenSet()
+    threads: dict[int, Thread] = {}
     valid = 0
     reason: str | None = None
-    for link, key in zip(links, keys, strict=True):
-        row = by_seq.get(link.seq)
-        if key is not None and row is not None and row.chapter_id == link.chapter.id and row.input_key == key:
-            valid += 1
-            continue
-        if key is None:
+    candidates: list[Thread] = []
+    key: str | None = None
+    for link in links:
+        chapter_id = link.chapter.id
+        digest = digests.get(chapter_id)
+        if digest is None or not index_ready(link.chapter, digest):
             reason = INDEX_NOT_READY
-        elif failure.key == failure_key(link, key) and failure.attempts >= max_attempts:
-            reason = FAILED
-        else:
-            reason = NOT_RECORDED if row is None else CHANGED
-        break
-    return LedgerState(links=links, rows=list(rows), threads=list(threads), keys=keys, valid=valid, reason=reason, failure=failure)
+            break
+        found = still_open.candidates(sentences(digest))
+        expected = fingerprint(link.chapter, digest, found)
+        entry = ledger.entries.get(chapter_id)
+        if entry is None or entry.fingerprint != expected:
+            candidates, key = found, expected
+            if failure.key == failure_key(link, expected) and failure.attempts >= max_attempts:
+                reason = FAILED
+            else:
+                reason = NOT_RECORDED if entry is None else CHANGED
+            break
+        allowed = {one.id for one in found}
+        for done in resolutions.get(chapter_id, []):
+            if done.thread_id in allowed and done.thread_id in still_open.threads:
+                closed = replace(still_open.remove(done.thread_id), resolved_seq=link.seq, resolved_chapter_id=chapter_id,
+                                 resolved_paragraph=done.paragraph)
+                threads[closed.id] = closed
+        for one in sorted(stored.get(chapter_id, []), key=lambda one: (one.paragraph, one.id)):
+            opened = Thread(id=one.id, text=one.text, opened_seq=link.seq, opened_chapter_id=chapter_id, opened_paragraph=one.paragraph)
+            threads[one.id] = opened
+            still_open.add(opened)
+        valid += 1
+    return LedgerState(links=links, threads=list(threads.values()), valid=valid, reason=reason, failure=failure, candidates=candidates,
+                       key=key, stored=stored)
 
 
 def read_state(package: str | Path, book: Sequence[Any], digests: Mapping[str, Digest], max_attempts: int = 3) -> LedgerState:
-    rows, threads = organizer_store.read_ledger(package)
-    return state(book, digests, rows, threads, organizer_store.ledger_failure(package), max_attempts)
-
-
-class Pacer:
-    """重记的防抖（后台那一个里一本书一个，只记在内存里）：重记要丢掉的行超过 `LEDGER_FREE_REDO`，就等账上那几章的输入连着
-    `LEDGER_SETTLE_SECONDS` 没再变。签名只看已经记过的那几位（往后新写的章不算「又变了」）。"""
-
-    def __init__(self) -> None:
-        self._signature: str | None = None
-        self._since = 0.0
-
-    def ready(self, ledger: LedgerState, now: float) -> bool:
-        if ledger.redo <= LEDGER_FREE_REDO:
-            return True
-        recorded = len(ledger.rows)
-        raw = json.dumps([[link.chapter.id, key] for link, key in zip(ledger.links[:recorded], ledger.keys[:recorded], strict=True)])
-        signature = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-        if signature != self._signature:
-            self._signature, self._since = signature, now
-        return now - self._since >= LEDGER_SETTLE_SECONDS
+    return state(book, digests, organizer_store.read_ledger(package), organizer_store.ledger_failure(package), max_attempts)
 
 
 # ---------------------------------------------------------------- 记一章（问索引模型）
 
-def thread_id(thread: Thread) -> str:
-    return f"t{thread.id}"
-
-
 def needs_model(ledger: LedgerState, digest: Digest) -> bool:
-    """这一章要不要问模型：索引里埋下、回收都没有，或者只有回收、却没有开着的事可回收，就不用问。"""
-    return bool(digest.opened) or (bool(digest.resolved) and bool(ledger.open_at(ledger.valid)))
+    """这一章要不要问模型：索引里埋下、回收都没有，或者只有回收、却没有候选，就不用问。"""
+    return bool(digest.opened) or (bool(digest.resolved) and bool(ledger.candidates))
 
 
 def prompt(ledger: LedgerState, digest: Digest) -> tuple[str, list[str]]:
-    """交给模型的那一份和这一次列出来的开着的事的 id（枚举用）：开着的事（最近 `OPEN_LIMIT` 件）、这一章索引的埋下 / 回收。不给正文。"""
+    """交给模型的那一份和这一次列出来的候选的 id（枚举用）：候选、这一章索引的埋下 / 回收。不给正文。"""
     link = ledger.links[ledger.valid]
     numbers = {one.chapter.id: one.number for one in ledger.links}
-    still_open = ledger.open_at(ledger.valid)
-    shown = still_open[-OPEN_LIMIT:]
+    shown = ledger.candidates
     lines = [f"这一章：第 {link.number} 章「{link.chapter.title}」（共 {len(link.chapter.paragraphs)} 段）", ""]
     if shown:
-        lines.append(f"到这一章之前还开着的事（共 {len(still_open)} 件"
-                     + (f"，这里列最近埋下的 {len(shown)} 件" if len(shown) < len(still_open) else "") + "）：")
+        lines.append(f"开着的事里，和这一章索引里说的字面像的几件（共 {len(shown)} 件；别的开着的事和这一章说的不像，没列）：")
         lines.extend(f"- [{thread_id(one)}] {one.text}（第 {numbers.get(one.opened_chapter_id, '?')} 章第 {one.opened_paragraph} 段埋下）"
                      for one in shown)
     else:
-        lines.append("到这一章之前还开着的事：（没有）")
+        lines.append("开着的事里，和这一章索引里说的字面像的：（没有）")
     lines += ["", "这一章的索引里记着的："]
     for title, items in (("埋下的", digest.opened), ("回收的", digest.resolved)):
         lines.append(f"{title}：" + ("" if items else "（没有）"))
-        lines.extend(f"- {str(item.get('text') or '').strip()}（第 {item.get('paragraph')} 段）" for item in items)
+        lines.extend(f"- {text}（第 {paragraph} 段）" for text, paragraph in _lines(items))
     return "\n".join(lines), [thread_id(one) for one in shown]
 
 
 def output_type(ids: Sequence[str]) -> type[BaseModel]:
-    """这一次的结构化输出。`id` / `same_as` 的枚举是这一次列出来的开着的事（每次现做，`json_schema_extra`，只是提示）。"""
+    """这一次的结构化输出。`id` / `same_as` 的枚举是这一次列出来的候选（每次现做，`json_schema_extra`，只是提示）。"""
     choices: dict[str, Any] | None = {"enum": list(ids)} if ids else None
     same_as: dict[str, Any] | None = {"enum": ["", *ids]} if ids else None
     resolved = create_model(
@@ -239,11 +332,11 @@ def output_type(ids: Sequence[str]) -> type[BaseModel]:
         "LedgerOpenedOutput",
         text=(str, Field(description="规范成一句话：谁、什么事还悬着，二十到四十字")),
         paragraph=(int, Field(description="这一章里埋下它的那一段的段号（从 1 起）")),
-        same_as=(str, Field(default="", description="和开着的某一件是同一件事时填那一件的 id，新的事留空", json_schema_extra=same_as)),
+        same_as=(str, Field(default="", description="和列出来的开着的某一件是同一件事时填那一件的 id，新的事留空", json_schema_extra=same_as)),
     )
     return create_model(
         "LedgerOutput",
-        resolved=(list[resolved], Field(default_factory=list, description="这一章回收了开着的哪几件")),  # type: ignore[valid-type]
+        resolved=(list[resolved], Field(default_factory=list, description="这一章回收了列出来的哪几件")),  # type: ignore[valid-type]
         opened=(list[opened], Field(default_factory=list, description="这一章新埋下的事")),  # type: ignore[valid-type]
     )
 
@@ -256,26 +349,45 @@ def _same_text(text: str) -> str:
 
 
 def decide(ledger: LedgerState, output: BaseModel) -> tuple[list[tuple[int, int]], list[tuple[str, int]]]:
-    """模型回来的那一份落成 `(回收的 [(事的 id, 段号)], 新埋下的 [(一句话, 段号)])`（模块说明「记一章」）。"""
+    """模型回来的那一份落成 `(回收的 [(事的 id, 段号)], 新埋下的 [(一句话, 段号)])`（模块说明「记一章」）：只认候选里的 id。"""
     link = ledger.links[ledger.valid]
     paragraphs = len(link.chapter.paragraphs)
-    still_open = {thread_id(one): one for one in ledger.open_at(ledger.valid)}
+    listed = {thread_id(one): one for one in ledger.candidates}
     resolved: list[tuple[int, int]] = []
     for item in getattr(output, "resolved", []):
-        one = still_open.get(str(item.id).strip())
+        one = listed.get(str(item.id).strip())
         if one is not None and 1 <= item.paragraph <= paragraphs and one.id not in {done for done, _ in resolved}:
             resolved.append((one.id, item.paragraph))
-    known = {_same_text(one.text) for one in still_open.values()}
+    known = {_same_text(one.text) for one in listed.values()}
     opened: list[tuple[str, int]] = []
     for item in getattr(output, "opened", []):
         text = str(item.text).strip()
-        if not text or not 1 <= item.paragraph <= paragraphs or str(item.same_as).strip() in still_open:
+        if not text or not 1 <= item.paragraph <= paragraphs or str(item.same_as).strip() in listed:
             continue
         if _same_text(text) in known:
             continue
         known.add(_same_text(text))
         opened.append((text, item.paragraph))
     return resolved, opened
+
+
+def reuse(ledger: LedgerState, opened: Sequence[tuple[str, int]]) -> list[tuple[str, int, int | None]]:
+    """重记停下的那一章：新埋下的每一件配这一章原来记下的哪一件（模块说明「重记时 id 尽量不变」）。同一段、或者字面至少 `REUSE_MIN` 像的算得上，
+    取最像的（一样像先取同一段的）；一件只配一次。回 (一句话, 段号, 沿用的 id 或 `None`)。"""
+    link = ledger.links[ledger.valid]
+    pool = list(ledger.stored.get(link.chapter.id, []))
+    result: list[tuple[str, int, int | None]] = []
+    for text, paragraph in opened:
+        mine = grams(text)
+        scored = [(similarity(mine, grams(one.text)), one.paragraph == paragraph, one) for one in pool]
+        fits = [entry for entry in scored if entry[1] or entry[0] >= REUSE_MIN]
+        if not fits:
+            result.append((text, paragraph, None))
+            continue
+        _score, _same, best = max(fits, key=lambda entry: (entry[0], entry[1], -entry[2].id))
+        pool.remove(best)
+        result.append((text, paragraph, best.id))
+    return result
 
 
 # ---------------------------------------------------------------- 工具和接口
@@ -344,17 +456,23 @@ def _api_chapter(link: Link | None) -> dict[str, Any] | None:
 
 
 def status_block(ledger: LedgerState) -> dict[str, Any]:
-    """`/organizer/status` 的 `threads` 那一格：账记到第几章、停在哪一章和为什么、开着 / 回收了几件、上一回记账出的错（成了一次就清掉）。"""
+    """`/organizer/status` 的 `threads` 那一格：账记到第几章、停在哪一章和为什么、开着 / 回收了几件、上一回记账出的错（成了一次就清掉；
+    `message` 是给界面摆的那一句人话，同章索引那一格的 `lastError`）。"""
+    from .organizer import error_sentence
+
     stopped = ledger.stopped_at
     failure = ledger.failure
+    last_error = None
+    if failure.key is not None and failure.code:
+        last_error = {"code": failure.code, "message": error_sentence(failure.code), "detail": failure.detail or "", "at": failure.at,
+                      "attempts": failure.attempts}
     return {
         "through": _api_chapter(ledger.through),
         "stoppedAt": {**(_api_chapter(stopped) or {}), "reason": ledger.reason} if stopped is not None else None,
         "open": len(ledger.open_at(ledger.valid)),
         "resolved": len(ledger.resolved_at(ledger.valid)),
         "progress": progress(ledger),
-        "lastError": {"code": failure.code, "detail": failure.detail or "", "at": failure.at, "attempts": failure.attempts}
-        if failure.key is not None and failure.code else None,
+        "lastError": last_error,
     }
 
 
@@ -389,7 +507,7 @@ def threads_page(ledger: LedgerState, status: str, before: int | None, offset: i
 
 
 __all__ = [
-    "LEDGER_FREE_REDO", "LEDGER_SETTLE_SECONDS", "OPEN_LIMIT", "OPEN_THREADS_LIMIT", "LedgerState", "Link", "Pacer", "chain", "decide",
-    "input_key", "instructions", "needs_model", "open_threads", "output_type", "progress", "prompt", "read_state", "state",
-    "status_block", "thread_id", "threads_page",
+    "CANDIDATES_PER_LINE", "OPEN_THREADS_LIMIT", "REUSE_MIN", "SIMILAR_MIN", "LedgerState", "Link", "Thread", "chain", "decide", "fingerprint",
+    "grams", "index_ready", "instructions", "needs_model", "open_threads", "output_type", "progress", "prompt", "read_state", "reuse",
+    "similarity", "state", "status_block", "thread_id", "threads_page",
 ]

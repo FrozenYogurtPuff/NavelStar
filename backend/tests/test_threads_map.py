@@ -277,15 +277,17 @@ def test_a_stale_index_also_stops_the_ledger_before_that_chapter(tmp_path: Path)
     book = organizer.read_book(package, migrate=False) or []
     digests = organizer_store.read_digests(package)
     # 第 1、2 章都记过（第 2 章记的是改之前那一份索引），第 2 章的正文后来改了。
-    rows = [organizer_store.LedgerRow(seq=0, chapter_id="c1", input_key=str(open_threads.input_key(book[0], digests["c1"])),
-                                      recorded_at=None, model=None),
-            organizer_store.LedgerRow(seq=1, chapter_id="c2", input_key="改之前那一份", recorded_at=None, model=None)]
-    ledger = open_threads.state(book, digests, rows, [])
+    entries = {"c1": organizer_store.LedgerEntry(chapter_id="c1", fingerprint=open_threads.fingerprint(book[0], digests["c1"], []),
+                                                 recorded_at=None, model=None),
+               "c2": organizer_store.LedgerEntry(chapter_id="c2", fingerprint="改之前那一份", recorded_at=None, model=None)}
+    ledger = open_threads.state(book, digests, organizer_store.Ledger(entries=entries, threads=[], resolutions=[]))
     assert (ledger.valid, ledger.reason, ledger.stopped_at.number if ledger.stopped_at else None) == (1, open_threads.INDEX_NOT_READY, 2)
     assert ledger.through is not None and ledger.through.number == 1
 
 
 def test_changing_chapter_five_rerecords_from_five_on_and_leaves_one_to_four_alone(tmp_path: Path, model: _Index) -> None:
+    """第 2b-2 步改了期待：不另等，只重记输入真变了的章。第 5 章那件换成了不相干的一件（不同段、字面不像，不沿用）：第 6–8 章的候选里
+    原来有它（「c<n>埋下的事」彼此字面像），候选变了，跟着重记；前 4 章一次不问。"""
     _settings()
     ids = [f"c{number}" for number in range(1, 9)]
     package = _book(tmp_path, ids)
@@ -297,21 +299,16 @@ def test_changing_chapter_five_rerecords_from_five_on_and_leaves_one_to_four_alo
     assert model.chapters() == list(range(1, 9))
     before = {one["text"]: one["id"] for one in _threads(package)["open"]}
 
-    _index(package, "c5", opened=[("c5改过以后埋下的事", 3)])
+    _index(package, "c5", opened=[("c5另起的一件事", 3)])
     model.ledger_prompts.clear()
-    # 要丢掉 4 行（第 5–8 章），超过 LEDGER_FREE_REDO：先等账上那几章连着 LEDGER_SETTLE_SECONDS 没再变。
     assert _threads(package)["recorded_through"]["number"] == 4
-    assert not _step(worker) and model.ledger_prompts == []
-    clock.advance(open_threads.LEDGER_SETTLE_SECONDS - 1)
-    assert not _step(worker)
-    clock.advance(1)
+    assert _step(worker) and model.chapters() == [5]  # 不等：下一步就重记
     _drain(worker, clock)
-    # 从第 5 章起重记：一共 4 次，前 4 章一次没问，它们的事 id 都没变。
     assert model.chapters() == [5, 6, 7, 8]
     after = {one["text"]: one["id"] for one in _threads(package)["open"]}
-    assert {text: after[text] for text in ("c1埋下的事", "c2埋下的事", "c3埋下的事", "c4埋下的事")} == {
-        text: before[text] for text in ("c1埋下的事", "c2埋下的事", "c3埋下的事", "c4埋下的事")}
-    assert "c5埋下的事" not in after and "c5改过以后埋下的事" in after
+    kept = [f"c{number}埋下的事" for number in (1, 2, 3, 4, 6, 7, 8)]
+    assert {text: after[text] for text in kept} == {text: before[text] for text in kept}
+    assert "c5埋下的事" not in after and after["c5另起的一件事"] not in before.values()
     assert _threads(package)["recorded_through"]["number"] == 8
 
 
@@ -330,6 +327,149 @@ def test_editing_the_last_chapters_rerecords_at_once_without_waiting(tmp_path: P
     assert model.chapters() == [6]
 
 
+# ---------------------------------------------------------------- 第 2b-2 步：候选按字面找、按章认行、往后接着核、id 沿用
+
+
+def _candidate_lines(prompt: str) -> list[str]:
+    return [line for line in prompt.splitlines() if _OPEN_LINE.match(line)]
+
+
+def _rewrite(package: Path, chapter_id: str, text: str, **index: Any) -> None:
+    """改一章的正文、照新正文重做它的索引（同作者改完、索引器重做了那一章）。"""
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(package), chapter_id, text)
+    _index(package, chapter_id, text=text, **index)
+
+
+def test_a_thread_opened_in_three_is_found_by_chapter_three_hundred_after_400_others(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 301)]
+    package = _book(tmp_path, ids)
+    _index(package, "c1")
+    _index(package, "c2")
+    _index(package, "c3", opened=[("玉佩是谁留下的", 2)])
+    # 第 4–299 章一共埋下 400 件别的事，都不回收（前 104 章各两件，后面各一件）。
+    others = iter(range(1, 401))
+    for number in range(4, 300):
+        _index(package, f"c{number}", opened=[(f"第{next(others)}号库房的账本少了一页", 1) for _ in range(2 if number < 108 else 1)])
+    assert next(others, None) is None
+    _index(package, "c300", resolved=[("玉佩是谁留下的", 4)])
+    _drain(Organizer(package, clock=_Clock()), limit=1000)
+
+    assert _threads(package, 299)["open_count"] == 401
+    done = _threads(package, 300, recent=5)["recently_resolved"]
+    assert [(one["id"], one["text"], one["opened"]["number"], one["resolved"]["number"], one["resolved"]["paragraph_no"]) for one in done] == [
+        ("t1", "玉佩是谁留下的", 3, 300, 4)]
+    # 第 300 章那一次的候选只有它：埋得最早，字面一样；那 400 件和这一句一个二元组都不共有，没列。
+    asked = model.ledger_prompts[model.chapters().index(300)]
+    assert _candidate_lines(asked) == ["- [t1] 玉佩是谁留下的（第 3 章第 2 段埋下）"]
+
+
+def test_rewording_chapter_ten_asks_only_chapter_ten_and_later_resolutions_keep_their_ids(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 31)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id)
+    _index(package, "c10", opened=[("林照的玉佩是谁给的", 2)])
+    _index(package, "c12", opened=[("南市的火是谁放的", 1)])
+    _index(package, "c20", resolved=[("林照的玉佩是谁给的", 3)])
+    _index(package, "c25", resolved=[("南市的火是谁放的", 2)], opened=[("火班里有人通风报信", 4)])
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    before = _threads(package, recent=10)
+    assert [(one["text"], one["resolved"]["number"]) for one in before["recently_resolved"]] == [("林照的玉佩是谁给的", 20), ("南市的火是谁放的", 25)]
+
+    # 第 10 章正文改了、索引重做：埋下的还是那件事，换了说法（同一段；字面只有 0.4 像，靠同一段认）。
+    _rewrite(package, "c10", _text("c10") + "\n改过以后多出来的一段。", opened=[("那块玉佩到底是谁送给林照的", 2)])
+    model.ledger_prompts.clear()
+    _drain(worker, clock)
+    assert model.chapters() == [10]
+    after = _threads(package, recent=10)
+    assert after["recently_resolved"] == before["recently_resolved"]
+    assert after["open"] == before["open"]
+    assert _threads(package, 10)["open"][0]["text"] == "林照的玉佩是谁给的"  # 沿用原来那一句
+
+
+def test_adding_a_thread_in_chapter_ten_asks_ten_and_only_the_chapters_that_list_it(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 51)]
+    package = _book(tmp_path, ids)
+    for number, chapter_id in enumerate(ids, start=1):
+        _index(package, chapter_id, opened=[(f"第{number}章的门房说了谎", 1)])
+    _index(package, "c10", opened=[("沈砚没拆的那封信", 2)])
+    _index(package, "c15", opened=[("青绫纸铺子的掌柜不见了", 1)])
+    _index(package, "c40", resolved=[("青绫纸原来是城南铺子买的", 3)])
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    before = {one["id"]: one["text"] for one in _threads(package)["open"]}
+
+    # 第 10 章新埋一件、从没回收：字面像它的只有第 15 章埋下的、第 40 章回收的那两句。
+    _index(package, "c10", opened=[("沈砚没拆的那封信", 2), ("青绫纸是从哪家铺子买的", 4)])
+    model.ledger_prompts.clear()
+    _drain(worker, clock)
+    assert model.chapters() == [10, 15, 40]
+    after = {one["id"]: one["text"] for one in _threads(package)["open"]}
+    (added,) = set(after) - set(before)
+    assert after[added] == "青绫纸是从哪家铺子买的" and {ident: after[ident] for ident in before} == before
+    assert f"[{added}] 青绫纸是从哪家铺子买的" in model.ledger_prompts[2]
+
+
+def test_removing_a_thread_that_chapter_two_hundred_resolves_rerecords_two_hundred(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    ids = [f"c{number}" for number in range(1, 201)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id)
+    _index(package, "c10", opened=[("那封信是谁写的", 2), ("门房知道些什么", 3)])
+    _index(package, "c200", resolved=[("那封信是谁写的", 4)], opened=[("新来的门房是谁派的", 1)])
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock, limit=400)
+    assert [one["text"] for one in _threads(package, recent=5)["recently_resolved"]] == ["那封信是谁写的"]
+
+    # 第 10 章拿掉那一件：第 200 章的候选少了它，重记；那一句不再算回收它。
+    _index(package, "c10", opened=[("门房知道些什么", 3)])
+    model.ledger_prompts.clear()
+    _drain(worker, clock, limit=400)
+    assert model.chapters() == [10, 200]
+    result = _threads(package, recent=5)
+    assert result["recently_resolved"] == [] and _open_texts(result) == ["门房知道些什么", "新来的门房是谁派的"]
+    # 「门房知道些什么」和第 200 章那两句都只共有一个二元组（不到 SIMILAR_MIN）：这一次一件候选都没有。
+    assert "开着的事里，和这一章索引里说的字面像的：（没有）" in model.ledger_prompts[1]
+
+
+def test_an_old_format_ledger_is_dropped_and_recorded_again(tmp_path: Path, model: _Index) -> None:
+    """2b 那一版的账（按 seq 认的 `thread_ledger` / `thread`）：库里有 `thread_ledger` 这张表就整个丢掉，连同账那一路的出错，从头重记。"""
+    import sqlite3
+
+    _settings()
+    package = _book(tmp_path, ["c1"])
+    _index(package, "c1", opened=[("那封信是谁写的", 2)])
+    path = organizer_store.path_of(package)
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE thread_ledger (seq INTEGER PRIMARY KEY, chapter_id TEXT NOT NULL, input_key TEXT NOT NULL, recorded_at TEXT,"
+                     " model TEXT)")
+        conn.execute("CREATE TABLE thread (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, opened_seq INTEGER NOT NULL,"
+                     " opened_chapter_id TEXT NOT NULL, opened_paragraph INTEGER NOT NULL, resolved_seq INTEGER, resolved_chapter_id TEXT,"
+                     " resolved_paragraph INTEGER)")
+        conn.execute("INSERT INTO thread_ledger VALUES (0, 'c1', 'old', 't', 'a:tidy')")
+        conn.execute("INSERT INTO thread(text, opened_seq, opened_chapter_id, opened_paragraph) VALUES ('旧账上的事', 0, 'c1', 1)")
+        conn.execute("INSERT INTO meta VALUES ('ledger_key', '0:c1:old'), ('ledger_error', 'bad_output')")
+    conn.close()
+    assert organizer_store.read_ledger(package) == organizer_store.EMPTY_LEDGER
+    assert organizer_store.ledger_failure(package) == organizer_store.NO_FAILURE
+    with sqlite3.connect(path) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    assert not {"thread_ledger", "thread"} & tables and {"ledger_entry", "ledger_thread", "ledger_resolution"} <= tables
+    _drain(Organizer(package, clock=_Clock()))
+    assert _open_texts(_threads(package)) == ["那封信是谁写的"] and model.chapters() == [1]
+
+
 def test_the_same_thread_said_twice_is_one_thread(tmp_path: Path, model: _Index) -> None:
     _settings()
     package = _book(tmp_path, ["c1", "c2", "c3"])
@@ -346,9 +486,9 @@ def test_the_same_thread_said_twice_is_one_thread(tmp_path: Path, model: _Index)
     result = _threads(package)
     assert _open_texts(result) == ["那封信是谁写的", "玉佩丢了"]
     assert [one["opened"]["number"] for one in result["open"]] == [1, 2]
-    # 交给模型的枚举：开着的那几件的 id（`json_schema_extra`，只是提示）。
+    # 交给模型的枚举：这一次的候选（`json_schema_extra`，只是提示）。第 3 章那一句只和 t1 字面像，「玉佩丢了」（t2）不在里面。
     schema = json.dumps(model.schemas[-1], ensure_ascii=False)
-    assert '"enum": ["t1", "t2"]' in schema and '"enum": ["", "t1", "t2"]' in schema
+    assert '"enum": ["t1"]' in schema and '"enum": ["", "t1"]' in schema
 
 
 def test_unknown_ids_and_out_of_range_paragraphs_are_dropped(tmp_path: Path, model: _Index) -> None:
@@ -369,7 +509,7 @@ def test_without_an_index_model_nothing_is_recorded_or_summarized(tmp_path: Path
     _index(package, "c2")
     assert not _step(Organizer(package, clock=_Clock()))
     assert model.ledger_prompts == [] and model.segment_prompts == []
-    assert organizer_store.read_ledger(package) == ([], []) and organizer_store.read_segments(package) == {}
+    assert organizer_store.read_ledger(package) == organizer_store.EMPTY_LEDGER and organizer_store.read_segments(package) == {}
     result = _threads(package)
     assert result["recorded_through"] is None and result["open"] == [] and "还没指定索引模型" in result["index_note"]
     assert "还没指定索引模型" in agent_module.read_book_map_tool(_ctx(package))["index_note"]
@@ -392,6 +532,8 @@ def test_ledger_failures_back_off_stop_after_three_and_go_on_when_that_index_cha
     status = TestClient(create_app(package)).get("/organizer/status").json()["threads"]
     assert status["stoppedAt"]["reason"] == "failed" and status["lastError"]["code"] == "provider_unavailable"
     assert status["lastError"]["attempts"] == organizer.MAX_ATTEMPTS
+    # 给界面摆的那一句人话，同章索引那一格（第 2b-2 步）。
+    assert status["lastError"]["message"] == organizer.error_sentence("provider_unavailable") != ""
     # 那一章的索引变了：接着来，成了就把错清掉。
     _index(package, "c1", opened=[("那封信是谁写的，改过", 2)])
     _drain(worker, clock, wait=organizer.BACKOFF_MAX_SECONDS + 1)

@@ -640,6 +640,8 @@ class LedgerStoppedAt(LedgerChapter):
 
 class LedgerError(ResponseModel):
     code: str
+    # 给界面摆的那一句人话（同章索引那一格 `lastError.message`）。
+    message: str
     detail: str
     at: str | None
     attempts: int

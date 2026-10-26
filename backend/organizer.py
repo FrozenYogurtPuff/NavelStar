@@ -35,7 +35,8 @@
 索引模型并叫法，不索引章。并叫法出错同索引一章的规矩（退避、密钥被拒当场停），同一整串连错三次不再问它，等有新名字。
 
 **段摘要、未回收事项账**（第 2b 步，`book_map.py`、`open_threads.py`）：没有要索引的章了（空闲），这一步先做一段卷 / 十章摘要，没有要做的段再记一章账；
-都只给索引、不给正文。出错同上（退避、密钥被拒当场停，同一份输入连错三次不再试）。账的重记有自己的防抖（`open_threads.Pacer`）。
+都只给索引、不给正文。出错同上（退避、密钥被拒当场停，同一份输入连错三次不再试）。账按章认、往后接着核：改前面一章只重记输入真变了的那几章，
+不另外防抖（`open_threads` 模块说明）。
 
 **生命周期**：`OrganizerSupervisor` 挂在 `app.state.organizer` 上，跟着 lifespan 起停：每 `SUPERVISE_SECONDS` 看一眼开着的是哪本书
 （`app.state.default_package`），开书起一个后台任务、换书 / 关书停掉旧的换新的、关程序全停。不在模块里存「开着的那本」（规范：开着的书是运行时状态）。
@@ -357,7 +358,6 @@ class Organizer:
         self._failed_chapters_in_a_row = 0
         self._model: Any = None
         self._model_key: tuple[str, ...] | None = None
-        self._pacer = open_threads.Pacer()
 
     def retry_in(self) -> int | None:
         """还要退避几秒（没在退避是 `None`）。"""
@@ -665,16 +665,15 @@ class Organizer:
         ledger = await asyncio.to_thread(open_threads.read_state, self.package, book, digests, MAX_ATTEMPTS)
         if ledger.reason not in (open_threads.NOT_RECORDED, open_threads.CHANGED):
             return False
-        if not self._pacer.ready(ledger, self._clock()):
-            return False
         link = ledger.links[ledger.valid]
         digest = digests[link.chapter.id]
-        input_key = ledger.keys[ledger.valid]
+        input_key = ledger.key
         assert input_key is not None
+        keep = {one.chapter.id for one in ledger.links}
         provider, model_name, effort = selection
         if not open_threads.needs_model(ledger, digest):
-            await asyncio.to_thread(organizer_store.record_ledger, self.package, seq=link.seq, chapter_id=link.chapter.id,
-                                    input_key=input_key, resolved=[], opened=[], model=None, at=_now_iso())
+            await asyncio.to_thread(organizer_store.record_ledger, self.package, chapter_id=link.chapter.id, fingerprint=input_key,
+                                    resolved=[], opened=[], keep=keep, model=None, at=_now_iso())
             return True
         prompt, ids = open_threads.prompt(ledger, digest)
         started = time.monotonic()
@@ -693,12 +692,13 @@ class Organizer:
         if not self._is_current():
             return True
         resolved, opened = open_threads.decide(ledger, output)
-        await asyncio.to_thread(organizer_store.record_ledger, self.package, seq=link.seq, chapter_id=link.chapter.id,
-                                input_key=input_key, resolved=resolved, opened=opened, model=f"{provider.get('id')}:{model_name}",
-                                at=_now_iso())
+        placed = open_threads.reuse(ledger, opened)
+        await asyncio.to_thread(organizer_store.record_ledger, self.package, chapter_id=link.chapter.id, fingerprint=input_key,
+                                resolved=resolved, opened=placed, keep=keep, model=f"{provider.get('id')}:{model_name}", at=_now_iso())
         self._succeeded()
-        _LOG.info("organizer: ledger chapter=%s recorded seq=%s resolved=%s opened=%s input_chars=%s seconds=%.1f",
-                  link.chapter.id, link.seq, len(resolved), len(opened), len(prompt), time.monotonic() - started)
+        _LOG.info("organizer: ledger chapter=%s recorded seq=%s resolved=%s opened=%s reused=%s input_chars=%s seconds=%.1f",
+                  link.chapter.id, link.seq, len(resolved), len(opened), sum(1 for one in placed if one[2] is not None), len(prompt),
+                  time.monotonic() - started)
         return True
 
 
