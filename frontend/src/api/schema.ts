@@ -380,6 +380,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/writer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Writer Settings */
+        put: operations["put_writer_settings_settings_writer_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/skills": {
         parameters: {
             query?: never;
@@ -634,6 +651,64 @@ export interface paths {
         post?: never;
         /** Delete Agent Thread */
         delete: operations["delete_agent_thread_agent_threads__thread_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/handoffs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Handoffs */
+        get: operations["get_agent_handoffs_agent_threads__thread_id__handoffs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/handoffs/{handoff_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Agent Handoff
+         * @description 作者改交接单：整份替换，查法同 `draft_handoff`（写在哪、锁、段号、交接笔记必填）。`version` 不是现在那一版、或者它已经不是待批准的了：409，
+         *     带上现在那一份（`current`）。成了版本加一、`editedBy: author`，回新的那一份。
+         */
+        patch: operations["patch_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__patch"];
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/handoffs/{handoff_id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard Agent Handoff
+         * @description 作者放弃这一张：待批准 → 放弃了。不是待批准的：409，带上现在那一份。
+         */
+        post: operations["discard_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__discard_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2228,6 +2303,35 @@ export interface components {
             name: string;
         };
         /**
+         * AgentHandoff
+         * @description 一张交接单（`handoff_store`，作者 10-26 再改：交接分两段）。`status`：pending 待批准 / writing 正在写 / written 写成（`proposalItemId` 是记成的那一条提议）/
+         *     discarded 作者放弃了；`editedBy`：最后是 ai 还是 author 改的；`version` 每改一次加一，作者改、批准都要带着它；`lastError` 是上一次没写成的那句话。
+         */
+        AgentHandoff: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: number;
+            /**
+             * Editedby
+             * @enum {string}
+             */
+            editedBy: "ai" | "author";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "writing" | "written" | "discarded";
+            /** Createdroundid */
+            createdRoundId: string;
+            /** Updatedroundid */
+            updatedRoundId: string | null;
+            handoff: components["schemas"]["HandoffShape"];
+            /** Proposalitemid */
+            proposalItemId: string | null;
+            lastError: components["schemas"]["HandoffLastError"] | null;
+        };
+        /**
          * AgentRespondedModel
          * @description 服务商回包里说的一个模型名，这一轮里用了几次。
          */
@@ -2266,6 +2370,7 @@ export interface components {
             ended: ("stopped" | "failed") | null;
             usage: components["schemas"]["AgentRoundUsage"] | null;
             model: components["schemas"]["AgentRoundModel"] | null;
+            writer: components["schemas"]["AgentRoundWriter"] | null;
             auto: components["schemas"]["AgentRoundAuto"] | null;
             /** Autosteps */
             autoSteps: components["schemas"]["AgentAutoStep"][];
@@ -2282,13 +2387,14 @@ export interface components {
         };
         /**
          * AgentRoundMeta
-         * @description 本次会话里刚回完的那一轮（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）：用了多少、用的哪个模型、怎么结束的。
+         * @description 本次会话里刚回完的那一轮（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）：用了多少、用的哪个模型、怎么结束的、交接写正文用了多少。
          */
         AgentRoundMeta: {
             usage: components["schemas"]["AgentRoundUsage"] | null;
             model: components["schemas"]["AgentRoundModel"] | null;
             /** Ended */
             ended: ("stopped" | "failed") | null;
+            writer: components["schemas"]["AgentRoundWriter"] | null;
         };
         /**
          * AgentRoundModel
@@ -2363,6 +2469,34 @@ export interface components {
             /** Tps */
             tps: number | null;
         };
+        /**
+         * AgentRoundWriter
+         * @description 这一轮交接写正文用了多少（`collab.round_writer`，作者 10-26，单子 order-be-writer-model）：交给谁写、交接了几次、正文模型那几次的四样
+         *     token（`null` = 不知道，同 `usage`）、交接花了多久（几次加总）。`usesChatModel`：`true` = 没选正文模型，用的是这一轮的对话模型。
+         *     `usage` 照旧只算对话模型自己的，两样分开画、作者看得出这一轮用了两个模型。
+         */
+        AgentRoundWriter: {
+            /** Profilename */
+            profileName: string | null;
+            /** Model */
+            model: string | null;
+            /** Reasoningeffort */
+            reasoningEffort: string | null;
+            /** Useschatmodel */
+            usesChatModel: boolean;
+            /** Calls */
+            calls: number;
+            /** Inputtokens */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+            /** Cachereadtokens */
+            cacheReadTokens: number | null;
+            /** Cachewritetokens */
+            cacheWriteTokens: number | null;
+            /** Elapsedms */
+            elapsedMs: number;
+        };
         /** AgentSegment */
         AgentSegment: {
             /**
@@ -2404,6 +2538,8 @@ export interface components {
             };
             /** Rounds */
             rounds: components["schemas"]["AgentRound"][];
+            /** Handoffs */
+            handoffs: components["schemas"]["AgentHandoff"][];
         };
         /** AgentThreadSummary */
         AgentThreadSummary: {
@@ -3503,6 +3639,137 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * HandoffBody
+         * @description 作者改交接单（`PATCH …/handoffs/{id}`）：整份替换，那几格同 `draft_handoff` 的参数。
+         */
+        HandoffBody: {
+            /** Action */
+            action: string;
+            /** Chapter Id */
+            chapter_id?: string | null;
+            /** After Paragraph */
+            after_paragraph?: number | null;
+            /** From Paragraph */
+            from_paragraph?: number | null;
+            /** To Paragraph */
+            to_paragraph?: number | null;
+            /** Head */
+            head?: string | null;
+            /** Volume Id */
+            volume_id?: string | null;
+            /** After Id */
+            after_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Goal */
+            goal: string;
+            /** Viewpoint */
+            viewpoint?: string | null;
+            /** Characters */
+            characters?: string[];
+            /** Length */
+            length?: number | null;
+            /** Avoid */
+            avoid?: string[];
+            /** Refs */
+            refs?: components["schemas"]["HandoffRefBody"][];
+            notes: components["schemas"]["HandoffNotesBody"];
+            /**
+             * Rationale
+             * @default
+             */
+            rationale: string;
+        };
+        /** HandoffLastError */
+        HandoffLastError: {
+            /** Message */
+            message: string;
+        };
+        /** HandoffNotesBody */
+        HandoffNotesBody: {
+            /** Approach */
+            approach: string;
+            /** Details */
+            details: string[];
+            /** Open Questions */
+            open_questions?: string[];
+        };
+        /** HandoffNotesShape */
+        HandoffNotesShape: {
+            /** Approach */
+            approach: string;
+            /** Details */
+            details: string[];
+            /** Open Questions */
+            open_questions: string[];
+        };
+        /** HandoffPatchBody */
+        HandoffPatchBody: {
+            /** Version */
+            version: number;
+            handoff: components["schemas"]["HandoffBody"];
+        };
+        /** HandoffRefBody */
+        HandoffRefBody: {
+            /** Chapter Id */
+            chapter_id: string;
+            /** Paragraph Start */
+            paragraph_start: number;
+            /** Paragraph End */
+            paragraph_end: number;
+        };
+        /**
+         * HandoffRefShape
+         * @description 交接单里要照应的一处前文（0 起、左闭右开，同 `read_chapter`）。名字照工具参数原样（snake_case），不改成驼峰。
+         */
+        HandoffRefShape: {
+            /** Chapter Id */
+            chapter_id: string;
+            /** Paragraph Start */
+            paragraph_start: number;
+            /** Paragraph End */
+            paragraph_end: number;
+        };
+        /**
+         * HandoffShape
+         * @description 交接单那几格（`draft_handoff` 的参数，snake_case 原样，作者 10-26 再改、单子第 5 条）。
+         */
+        HandoffShape: {
+            /** Action */
+            action: string;
+            /** Chapter Id */
+            chapter_id: string | null;
+            /** After Paragraph */
+            after_paragraph: number | null;
+            /** From Paragraph */
+            from_paragraph: number | null;
+            /** To Paragraph */
+            to_paragraph: number | null;
+            /** Head */
+            head: string | null;
+            /** Volume Id */
+            volume_id: string | null;
+            /** After Id */
+            after_id: string | null;
+            /** Title */
+            title: string | null;
+            /** Goal */
+            goal: string;
+            /** Viewpoint */
+            viewpoint: string | null;
+            /** Characters */
+            characters: string[];
+            /** Length */
+            length: number | null;
+            /** Avoid */
+            avoid: string[];
+            /** Refs */
+            refs: components["schemas"]["HandoffRefShape"][];
+            notes: components["schemas"]["HandoffNotesShape"];
+            /** Rationale */
+            rationale: string;
+        };
+        /**
          * HistoryChange
          * @description 清单里的一条。`fields` 是改了的那几格（`changed` 才有；`location` = 位置：换了卷 / 文件夹 / 父节点 / 章；
          *     `order` = 同一组里的先后被挪过）。`plus` / `minus` 只有正文（`chapter`）有：逐字对照里加的、删的字数，新增整章 = 全文字数。
@@ -4186,6 +4453,11 @@ export interface components {
             /** Organizerreasoningeffort */
             organizerReasoningEffort: string | null;
             organizerModelStatus: components["schemas"]["ModelStatus"];
+            /** Writermodel */
+            writerModel: string | null;
+            /** Writerreasoningeffort */
+            writerReasoningEffort: string | null;
+            writerModelStatus: components["schemas"]["ModelStatus"];
         };
         /** ModelStatus */
         ModelStatus: {
@@ -5518,6 +5790,18 @@ export interface components {
             /** Defaultpackagecount */
             defaultPackageCount: number;
         };
+        /**
+         * WriterSettingsBody
+         * @description 正文模型（`settings.write_writer`）。`model` 空着 = 不指定（交接写正文时用这一轮的对话模型）；思考深度 `null` = 不指定（那一格不发）。
+         */
+        WriterSettingsBody: {
+            /** Profileid */
+            profileId?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Reasoningeffort */
+            reasoningEffort?: ("low" | "medium" | "high" | "xhigh" | "max") | null;
+        };
         /** WritingRule */
         WritingRule: {
             /** Id */
@@ -6366,6 +6650,39 @@ export interface operations {
             };
         };
     };
+    put_writer_settings_settings_writer_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriterSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_skills_skills_get: {
         parameters: {
             query?: {
@@ -6873,6 +7190,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CollabDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_handoffs_agent_threads__thread_id__handoffs_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHandoff"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffPatchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHandoff"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__discard_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHandoff"];
                 };
             };
             /** @description Validation Error */
