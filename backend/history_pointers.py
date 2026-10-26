@@ -20,6 +20,10 @@
 
 `retry-prompt`、AI 自己说的话、思考、作者的话、开场盘点都不动；`tool_call_id` 不动，`_clean_tool_history` 那一套配对规矩照样成立（只换
 `content`，一个 part 不增不减）。换不了的（内容的形状认不出来、工具名不在读工具里）原样留着，不抛。
+
+**交接写正文的回包**（`write_prose`，单子 order-be-writer-model 第 5 节）：写回来的那一段正文（`prose`，和提议里 `item.payload.text` 同一份）换成位置
+（章、段号区间、字数、提议的 id，`_prose_pointer`），交接单（那一次调用的参数）原样留着。它不是读工具，不算读的预算；只要换出来比原来短就换，不看
+`POINTER_MIN_CHARS`。
 """
 from __future__ import annotations
 
@@ -143,6 +147,48 @@ def pointer_for(tool_name: str, content: Any, args: Mapping[str, Any], original_
     return {POINTER_KEY: POINTER_NOTE, "tool": tool_name, **fields, "original_chars": original_chars}
 
 
+# 交接写正文那一次的回包（作者 10-26，`agent.write_prose_tool`）：写回来的那一段只留位置。
+PROSE_TOOL = "write_prose"
+PROSE_POINTER_NOTE = (
+    "这是前几轮交给正文模型写的那一段，重发时正文只留位置：作者采纳了的照位置用 read_chapter 读（paragraph_start / paragraph_end），"
+    "还没采纳的在变更清单里（item_id）。别凭记忆引用原文。"
+)
+PROSE_SHRUNK = "（正文见 prose 那一格的位置）"
+
+
+def _prose_pointer(content: Any) -> dict[str, Any] | None:
+    """`write_prose` 回包换成指针的样子：`prose` 换成 `{pointer, chapter_id, paragraph_start, paragraph_end, chars, item_id}`（段号 0 起、左闭右开，
+    同 `read_chapter`：采纳以后这一段在书里的位置），`item.payload.text`（同一份正文）换成一句话。只看回包自己的内容；认不出来是 `None`。"""
+    from .agent_tools import _addressable_paragraphs
+
+    if not isinstance(content, Mapping) or "error" in content or not isinstance(content.get("prose"), str):
+        return None
+    item = content.get("item")
+    if not isinstance(item, Mapping):
+        return None
+    prose = content["prose"]
+    raw_target, raw_payload = item.get("target"), item.get("payload")
+    target: Mapping[str, Any] = raw_target if isinstance(raw_target, Mapping) else {}
+    payload: Mapping[str, Any] = raw_payload if isinstance(raw_payload, Mapping) else {}
+    kind = item.get("kind")
+    if kind == "text.insert" and isinstance(target.get("after_paragraph"), int):
+        chapter_id, start = target.get("chapter_id"), target["after_paragraph"]
+    elif kind == "text.replace" and isinstance(target.get("replace_from"), int):
+        chapter_id, start = target.get("chapter_id"), target["replace_from"] - 1
+    elif kind == "chapter.add":
+        chapter_id, start = payload.get("chapterId"), 0
+    else:
+        return None
+    if not isinstance(chapter_id, str):
+        return None
+    place = {POINTER_KEY: PROSE_POINTER_NOTE, "chapter_id": chapter_id, "paragraph_start": start,
+             "paragraph_end": start + len(_addressable_paragraphs(prose)), "chars": len(prose), "item_id": item.get("id")}
+    shrunk: dict[str, Any] = {**content, "prose": place}
+    if payload.get("text") == prose:
+        shrunk["item"] = {**item, "payload": {**payload, "text": PROSE_SHRUNK}}
+    return shrunk
+
+
 def _read_tools() -> frozenset[str]:
     # 名单在 `agent` 里（登记处那一份，读预算也用它）；`agent` 自己 import 了 `collab`，所以这里用到时才拿。
     from .agent import READ_BUDGET_TOOLS
@@ -180,6 +226,16 @@ def pointerize_round(messages: Sequence[Any], age: int, *, keep_recent: int | No
 
 
 def _pointer_part(part: Any, tools: frozenset[str], args_of: Mapping[str, Mapping[str, Any]]) -> Any:
+    if part.tool_name == PROSE_TOOL and getattr(part, "outcome", "success") == "success":
+        prose = _prose_pointer(part.content)
+        if prose is None:
+            return part
+        try:
+            sent = part.model_response_str()
+        except (TypeError, ValueError):
+            return part
+        shorter = replace(part, content=prose)
+        return shorter if len(shorter.model_response_str()) < len(sent) else part
     if part.tool_name not in tools or getattr(part, "outcome", "success") != "success" or part.tool_call_id not in args_of:
         return part
     try:
