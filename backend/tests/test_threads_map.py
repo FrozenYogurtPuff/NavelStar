@@ -437,6 +437,35 @@ def test_a_reworded_thread_keeps_its_id_when_the_model_says_same_as(tmp_path: Pa
     assert '"enum": ["", "t1"]' in schema and '"enum": ["t1"]' not in schema
 
 
+def test_two_new_lines_pointing_at_the_same_old_thread_keep_only_the_first(tmp_path: Path, model: _Index) -> None:
+    """重记一章，模型回两条不同说法、same_as 都填同一件原来的：只沿用头一条（id 不变、段号是头一条的），第二条当这一章自己说重复了，不另记
+    （`reuse` 一件只沿用一次；2b-3 报告七节第 3 条）。两条段号不一样，第二条要是也沿用了，那件的段号会被改成它的。"""
+    _settings()
+    ids = [f"c{number}" for number in range(1, 21)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id)
+    _index(package, "c10", opened=[("沈砚没拆的那封信是谁写的", 2)])
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    (before,) = _threads(package)["open"]
+    assert (before["id"], before["opened"]["paragraph_no"]) == ("t1", 2)
+
+    _index(package, "c10", opened=[("那封没拆开的信出自谁手", 3), ("那封信到底是谁写的", 4)])
+    model.script[10] = lambda ids: {"opened": [
+        {"text": "那封没拆开的信出自谁手", "paragraph": 3, "same_as": ids.get("沈砚没拆的那封信是谁写的", "")},
+        {"text": "那封信到底是谁写的", "paragraph": 4, "same_as": ids.get("沈砚没拆的那封信是谁写的", "")},
+    ], "resolved": []}
+    model.ledger_prompts.clear()
+    _drain(worker, clock)
+    assert model.chapters() == [10]
+    (after,) = _threads(package)["open"]
+    assert (after["id"], after["text"]) == ("t1", "沈砚没拆的那封信是谁写的")
+    assert after["opened"]["paragraph_no"] == 3  # 头一条的段号
+    assert [one.id for one in organizer_store.read_ledger(package).threads] == [1]  # 第二条没另记
+
+
 def test_an_unrelated_thread_in_the_same_paragraph_is_new_and_the_old_one_is_gone(tmp_path: Path, model: _Index) -> None:
     """原来那件删了、同一段新写了不相干的一件：模型不填 same_as，就是新的一件；原来那件不在了，回收它的那一章重问，不再算回收它。"""
     _settings()
