@@ -109,6 +109,7 @@ from .agent_tools import (
     resolve_at_alias,
     resolve_card_existence_payload,
     search_text,
+    thread_item_lock_message,
 )
 from .card_categories import templated_on_create
 from .change_set import (
@@ -150,7 +151,7 @@ from .index_reading import (
     open_threads_view,
     summary_reader,
 )
-from .locks import LockState, item_lock_message, lock_line
+from .locks import LockState, lock_line
 from .projection import point_ranks
 from .rule_scopes import (
     RULE_SCOPES,
@@ -671,7 +672,8 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
         return _decided(item_id, title, "skipped", f"这一条已经有结论了（{DECIDE_STATUS_WORDS.get(status, status)}），没再动")
     # 锁定（作者 10-21）：它动到的东西后来被作者锁了，采纳、拒绝都不动它（单子：已经存在的待处理提议，目标后来被锁了，后端不改它），
     # 照那一句说为什么。现读一遍作品：锁是作者这一轮跑着时也能点的。
-    locked = await asyncio.to_thread(lambda: item_lock_message(load_work(deps.package), item))
+    # 说段号的正文提议：段号换算回书里的段再量（同记提议那一刻，`thread_item_lock_message`）。
+    locked = await asyncio.to_thread(lambda: thread_item_lock_message(load_work(deps.package), deps.package, deps.thread_id, item))
     if locked is not None:
         return _decided(item_id, title, "skipped", locked)
     if one.decision == "reject":

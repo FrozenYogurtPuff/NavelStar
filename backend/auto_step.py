@@ -117,11 +117,12 @@ def last_directions(rounds: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]
 
 
 def pending_proposals(package: str, thread_id: str) -> list[dict[str, Any]]:
-    """这条对话里还待处理的提议：`[{id, kind, subject, rationale, locked}]`，`locked` 是锁着时那一句（`locks.item_lock_message`），没锁是 `None`。"""
+    """这条对话里还待处理的提议：`[{id, kind, subject, rationale, locked}]`，`locked` 是锁着时那一句（`agent_tools.thread_item_lock_message`：
+    说段号的正文提议换算回书里的段再量，别的同 `locks.item_lock_message`），没锁是 `None`。"""
+    from .agent_tools import thread_item_lock_message
     from .change_set import list_pending_thread_items
     from .history_compare import load_current_state
     from .history_labels import subject_of
-    from .locks import item_lock_message
     from .storage import load_work
 
     items = list_pending_thread_items(package, thread_id)
@@ -133,7 +134,7 @@ def pending_proposals(package: str, thread_id: str) -> list[dict[str, Any]]:
         "id": str(item["id"]), "kind": str(item["kind"]),
         "subject": subject_of(item, state),
         "rationale": _head(str(item.get("rationale") or ""), RATIONALE_LIMIT),
-        "locked": item_lock_message(work, item),
+        "locked": thread_item_lock_message(work, package, thread_id, item),
     } for item in items]
 
 

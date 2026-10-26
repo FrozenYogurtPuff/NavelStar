@@ -22,10 +22,22 @@
  * `time.point.add` 的 `after_id` 指到这条对话里待定的新时间点（payload `id`）时，同上：连同排在前面的那几条一起采纳，前一个拒绝了它跟着
  * 失效。**依赖只沿 `after_id` 一格**：时间轴上只有分组能挂下级，新时间点采纳后是时间点，后端不放行 `parent_id` 指到待定的新时间点
  * （CONTROL 10-10 更正，定 A），这里也不认——旧清单里真有那种形状，照旧走自己的判定（「目标已经找不到」）。
+ *
+ * ## 说段号的正文提议也走这一套
+ *
+ * 一章分几块写，后一块接在前一块后面：见文件末尾 `paragraphChains`。
  */
 
 import type { ChangeItemView } from "./api/writes";
-import { assess, type PlanNodeNow, type StoryLineNow, type TimePointNow, type WorkText } from "./changeList";
+import {
+  assess,
+  paragraphTarget,
+  paragraphTargetLabel,
+  type PlanNodeNow,
+  type StoryLineNow,
+  type TimePointNow,
+  type WorkText,
+} from "./changeList";
 
 /** 链上这一格是哪一种依赖：所在的线、上级、前一个兄弟。 */
 type Field = "line" | "parent" | "after";
@@ -341,5 +353,93 @@ export function planChains(items: readonly ChangeItemView[], work: WorkText): Re
     if (own.outcome !== "ready" || own.apply === null) continue;
     chains.set(item.id, { of: "needs", itemIds: result.itemIds, hint: hintOf(refsOf(item)), work: full, steps });
   }
+  for (const [id, chain] of paragraphChains(items, work)) chains.set(id, chain);
+  return chains;
+}
+
+/*
+ * ## 说段号的正文提议也走这一套（单子 order-be-chained-paragraph-ui 第 1 条）
+ *
+ * 一章分几块写：第二块的段号是对着「书 + 这条对话里排在它前面的待定提议」算的（AI 读正文时后端照先后叠上，`agent_tools._merged_work`）。
+ * 第一块还没采纳时，它对着作者的作品判「原文已变」（`head` 对不上或段数不够），可作者什么都没改——它在**等**前面那一块。
+ *
+ * 认法：排在它前面、同一章、说段号的那几条（待处理的）照先后一条一条判、判得成就落下（同前端采纳那一条路、同后端的叠法），叠完再判它：
+ * 照书判不成、叠上就判成 → `needs`（卡上「接在上一步后面」，「连同它依赖的那几条一起采纳」）。还叠不上，再把排在它前面、已经拒绝 / 被替代 /
+ * 过期的那几条也叠上试一次：这样才判成 → `blocked`（「接在已拒绝的「在第 6 段后插入」那一条后面」）。都不成的是真漂了，不进表，照旧
+ * 「原文已变」。只看同一条对话（传进来的就是一条对话的清单）、只看说段号的那几条：老写法（抄原文当锚点）不进链。
+ *
+ * 先后：同一轮按 `position`，几轮之间照传进来的先后（卡上的次序可能是 live 排的，`proposalsInCardOrder`；采纳次序要的是提议的先后）。
+ */
+
+/** 说段号的正文提议：两类正文、`target` 上恰好一种段号写法（同 `assess` 认的那一路）。 */
+function paragraphChapter(item: ChangeItemView): string | null {
+  if (item.kind !== "text.insert" && item.kind !== "text.replace") return null;
+  const target = record(item.target);
+  return paragraphTarget(target) === null ? null : text(target, "chapter_id");
+}
+
+/** 这一章换成 `next` 的作品：判定问 `chapters`，拆 / 合那几类问 `manuscript.chapterTexts`，两格一起换。 */
+function withChapter(work: WorkText, chapterId: string, next: string): WorkText {
+  return {
+    ...work,
+    chapters: { ...work.chapters, [chapterId]: next },
+    manuscript: { ...work.manuscript, chapterTexts: { ...work.manuscript.chapterTexts, [chapterId]: next } },
+  };
+}
+
+/** 照先后叠：判得成的落下（换成 `apply.text`），判不成的跳过（同作者照先后采纳、那一条不采纳）。交回叠完的作品和落下的那几步。 */
+function layered(
+  before: readonly ChangeItemView[],
+  chapterId: string,
+  work: WorkText,
+): { work: WorkText; steps: { itemId: string; work: WorkText }[]; landedIds: string[] } {
+  let now = work;
+  const steps: { itemId: string; work: WorkText }[] = [];
+  for (const one of before) {
+    const verdict = assess(one, now);
+    if (verdict.outcome !== "ready" || verdict.apply === null || verdict.apply.to !== "chapter") continue;
+    steps.push({ itemId: one.id, work: now });
+    now = withChapter(now, chapterId, verdict.apply.text);
+  }
+  return { work: now, steps, landedIds: steps.map((step) => step.itemId) };
+}
+
+function landsOn(item: ChangeItemView, work: WorkText): boolean {
+  const verdict = assess(item, work);
+  return verdict.outcome === "ready" && verdict.apply !== null;
+}
+
+function paragraphChains(items: readonly ChangeItemView[], work: WorkText): Map<string, PlanChain> {
+  const rounds = new Map<string, ChangeItemView[]>();
+  for (const item of items) rounds.set(item.setId, [...(rounds.get(item.setId) ?? []), item]);
+  const inOrder = [...rounds.values()].flatMap((round) => [...round].sort((left, right) => left.position - right.position));
+
+  const chains = new Map<string, PlanChain>();
+  inOrder.forEach((item, at) => {
+    const chapterId = paragraphChapter(item);
+    if (chapterId === null || item.status !== "pending" || assess(item, work).outcome !== "drifted") return;
+    const before = inOrder.slice(0, at).filter((one) => paragraphChapter(one) === chapterId);
+
+    const pending = layered(before.filter((one) => one.status === "pending"), chapterId, work);
+    if (pending.steps.length > 0 && landsOn(item, pending.work)) {
+      const hint = pending.steps.length === 1 ? "接在上一步后面" : `接在前 ${pending.steps.length} 步后面`;
+      chains.set(item.id, { of: "needs", itemIds: pending.landedIds, hint, work: pending.work, steps: pending.steps });
+      return;
+    }
+
+    // 落过一次又没了（`adopted`）的那一条书里已经有、或者被删了，不算它没落下。
+    const dead = before.filter((one) => one.status !== "pending" && one.status !== "adopted");
+    if (dead.length === 0) return;
+    const withDead = layered(before.filter((one) => one.status !== "adopted"), chapterId, work);
+    if (!landsOn(item, withDead.work)) return;
+    const missing = dead.find((one) => withDead.landedIds.includes(one.id));
+    if (missing === undefined || missing.status === "pending" || missing.status === "adopted") return;
+    const label = paragraphTargetLabel(missing) ?? "前面那一块";
+    chains.set(item.id, {
+      of: "blocked",
+      why: `接在${DEAD[missing.status]}的「${label}」那一条后面：那一条没有落下，这一条的段号对不上，采纳不了`,
+      work: withDead.work,
+    });
+  });
   return chains;
 }

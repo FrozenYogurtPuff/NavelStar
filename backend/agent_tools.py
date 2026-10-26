@@ -38,7 +38,13 @@ from .change_set import (
 )
 from .change_transform import TransformSkip, transform
 from .context_list import build_context_list
-from .locks import ORIGIN_VERSION, LockState
+from .locks import (
+    ORIGIN_VERSION,
+    LockState,
+    item_lock_message,
+    proposal_lock_message,
+    unmapped_text_lock_message,
+)
 from .manuscript import DuplicateIdError
 from .manuscript_structure import (
     StructureRuleError,
@@ -758,6 +764,24 @@ def book_lock_target(
     return {"chapter_id": chapter_id, "replace_from": first, "replace_to": last}, False
 
 
+def thread_item_lock_message(work: Mapping[str, Any], package: str, thread_id: str, item: Mapping[str, Any]) -> str | None:
+    """清单上已经记下的一条（AI 采纳 / 拒绝它时、自动模式列待处理那一张表）：它动到的东西现在锁着吗。`work` 是现读的书。
+
+    说段号的正文提议，段号是记下那一刻 AI 看到的那一份（叠着这条对话里排在它前面的待定提议）：换算回书里的段再量（`book_lock_target`），
+    换算不出来照 `locks.unmapped_text_lock_message`（单子 order-be-chained-paragraph-ui 第 3 条）。别的同 `locks.item_lock_message`。"""
+    raw_target, raw_payload = item.get("target"), item.get("payload")
+    target: Mapping[str, Any] = raw_target if isinstance(raw_target, Mapping) else {}
+    kind = str(item.get("kind"))
+    if not work.get("locks") or kind not in {"text.insert", "text.replace"} or len(_paragraph_forms(target)) != 1:
+        return item_lock_message(work, item)
+    _, _, origins = _merged_work_and_origins(work, package, thread_id, until_item_id=str(item.get("id")))
+    chapter = next((one for one in _items(work, "chapters") if one.get("id") == target.get("chapter_id")), None)
+    lock_target, unmapped = book_lock_target(str((chapter or {}).get("text", "")), origins, target)
+    if unmapped:
+        return unmapped_text_lock_message(work, str(target.get("chapter_id")))
+    return proposal_lock_message(work, kind, lock_target, raw_payload if isinstance(raw_payload, Mapping) else {})
+
+
 def _land_paragraph_item(current: str, form: tuple[str, int, int], target: Mapping[str, Any],
                          payload: Mapping[str, Any]) -> tuple[str | TransformSkip, str | None]:
     proposed = payload.get("text")
@@ -775,10 +799,12 @@ def _merged_work(
 
 
 def _merged_work_and_origins(
-    work: Mapping[str, Any], package: str | None, thread_id: str | None,
+    work: Mapping[str, Any], package: str | None, thread_id: str | None, *, until_item_id: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, ParagraphOrigins | None]]:
     """叠上这条对话里待定的提议（同一处有几个候选的不叠）。另交回叠过正文的那几章每一段在原书里的位置（`ParagraphOrigins`；没叠过的章不在表里，
-    叠过老写法的提议、换算不出来的是 `None`），给 `book_lock_target` 用。"""
+    叠过老写法的提议、换算不出来的是 `None`），给 `book_lock_target` 用。
+
+    `until_item_id`：只叠清单上排在这一条前面的（不含它自己）——这一条记下那一刻 AI 看到的样子，它的段号就是对着这一份给的。"""
     result = copy.deepcopy(dict(work))
     view: dict[str, Any] = {"merged": False, "applied": [], "skipped": []}
     origins: dict[str, ParagraphOrigins | None] = {}
@@ -789,6 +815,10 @@ def _merged_work_and_origins(
     for item in items:
         groups.setdefault(str(item["variantGroup"]), []).append(item)
     usable = [item for item in items if len(groups[str(item["variantGroup"])]) == 1]
+    if until_item_id is not None:
+        cut = next((at for at, item in enumerate(items) if item["id"] == until_item_id), len(items))
+        earlier = {item["id"] for item in items[:cut]}
+        usable = [item for item in usable if item["id"] in earlier]
     for item in items:
         group = groups[str(item["variantGroup"])]
         if len(group) > 1:
@@ -1086,10 +1116,10 @@ def _beat_owners(text: str, beats: Sequence[BeatSpan]) -> list[tuple[str, ...]]:
     ]
 
 
-def _beat_gaps(owners: list[tuple[str, ...]]) -> str | None:
-    """节拍之间还空着、或者重叠的段落，一句人话；从章首到章尾铺满、互不重叠时是 None。"""
+def _beat_gaps(owners: list[tuple[str, ...]], fresh: frozenset[int] = frozenset()) -> str | None:
+    """节拍之间还空着、或者重叠的段落，一句人话；从章首到章尾铺满、互不重叠时是 None。`fresh` 那几段（还没采纳的提议写的）不算空着。"""
     parts: list[str] = []
-    empty = [number for number, titles in enumerate(owners, start=1) if not titles]
+    empty = [number for number, titles in enumerate(owners, start=1) if not titles and number not in fresh]
     if empty:
         parts.append(f"{_paragraph_runs(empty)}还空着，没有归进任何节拍")
     shared: dict[tuple[str, ...], list[int]] = {}
@@ -1110,6 +1140,42 @@ def _beat_coverage(chapter: Mapping[str, Any]) -> str | None:
         return None
     gaps = _beat_gaps(owners)
     return f"已有节拍盖到{_paragraph_runs(covered)}；{gaps}" if gaps else f"已有节拍盖到{_paragraph_runs(covered)}，没有空着的段落。"
+
+
+BEATS_ON_BOOK_NOTE = "（beats 里的 range 是书里的位置，这条对话里还没采纳的提议没算进去。）"
+UNMAPPED_BEATS_NOTE = ("这一章叠着还没采纳、抄原文当锚点改的提议，段落怎么挪的说不清：下面按书里的段号说（和上面 paragraphs 的段号对不上，"
+                       "还没采纳的提议没算进去）。")
+
+
+def _overlaid_beat_coverage(book_chapter: Mapping[str, Any], origins: ParagraphOrigins | None) -> str | None:
+    """这一章叠着这条对话里还没采纳的正文提议时的 beat_coverage（单子 order-be-chained-paragraph-ui 第 3 条：不把错的段号当成对的给 AI 看）。
+
+    节拍是书里的（range 是书里的位置）：拿它去量叠完的正文，插入点以后的段号全错位。新插进来的段归哪一拍，要等作者采纳时前端重排节拍才定
+    （`manuscript.ts` 的 `remapBeatRangesAfterTextChange`），这里不猜。所以先按书量（`_beat_owners`），再换算：
+    - 换算得出（`origins`）：书里的每一段照它在叠完这一份里的段号说（同 paragraphs），还没采纳的提议写的那几段单说一句；
+    - 换算不出来（叠过老写法的提议）：照书里的段号说，写明对不上。"""
+    beats = [(str(beat.get("title", "")), beat.get("range")) for beat in book_chapter.get("beats", [])]
+    owners = _beat_owners(str(book_chapter.get("text", "")), beats)
+    if not any(owners):
+        return None
+    if origins is None:
+        covered = [number for number, titles in enumerate(owners, start=1) if titles]
+        gaps = _beat_gaps(owners)
+        body = f"已有节拍盖到{_paragraph_runs(covered)}；{gaps}" if gaps else f"已有节拍盖到{_paragraph_runs(covered)}，没有空着的段落。"
+        return f"{UNMAPPED_BEATS_NOTE}{body}{BEATS_ON_BOOK_NOTE}"
+    # 原书第 i 段是 `(2i, 2i)`；别的（插进来的、换进来的）是还没采纳的提议写的。
+    merged: list[tuple[str, ...] | None] = [
+        owners[low // 2 - 1] if low == high and low % 2 == 0 and 1 <= low // 2 <= len(owners) else None for low, high in origins
+    ]
+    covered = [number for number, titles in enumerate(merged, start=1) if titles]
+    fresh = [number for number, titles in enumerate(merged, start=1) if titles is None]
+    parts = [f"已有节拍盖到{_paragraph_runs(covered)}" if covered else "书里节拍盖到的那几段都被这条对话里还没采纳的提议换掉了"]
+    gaps = _beat_gaps([titles or () for titles in merged], frozenset(fresh))
+    if gaps:
+        parts.append(gaps.removesuffix("。"))
+    if fresh:
+        parts.append(f"{_paragraph_runs(fresh)}是这条对话里还没采纳的提议写的，归进哪一个节拍要等作者采纳时才定")
+    return "；".join(parts) + "。" + BEATS_ON_BOOK_NOTE
 
 
 def _round_beats(package: str, round_id: str, chapter: Mapping[str, Any]) -> list[BeatSpan]:
@@ -1176,7 +1242,8 @@ def read_chapter(
     paragraph_range: tuple[int, int] | None = None, package: str | None = None, thread_id: str | None = None,
 ) -> dict[str, Any]:
     """Read a chapter by id, or by exact title when no id is available."""
-    work, view = _merged_work(work, package, thread_id)
+    book = work
+    work, view, origins = _merged_work_and_origins(work, package, thread_id)
     chapters = _items(work, "chapters")
     chapter = next((item for item in chapters if item.get("id") == chapter_id), None)
     if chapter is None:
@@ -1226,6 +1293,11 @@ def read_chapter(
         range_value = {"start": start, "end": start + len(selected)}
     # 锁定（作者 10-21）：章、节拍锁着的带上「定版，只读」；没锁的一个字不加。
     locks = LockState(work)
+    coverage = _beat_coverage(chapter)
+    if resolved_chapter_id in origins:
+        # 这一章叠着还没采纳的正文提议：节拍按书量、换算到叠完那一份的段号（`_overlaid_beat_coverage`），不拿书里的 range 量叠完的正文。
+        book_chapter = next((item for item in _items(book, "chapters") if item.get("id") == resolved_chapter_id), None)
+        coverage = None if book_chapter is None else _overlaid_beat_coverage(book_chapter, origins[resolved_chapter_id])
     return {
         **_now(work, now_time_id), "found": True, "chapter_id": resolved_chapter_id,
         "chapter_title": chapter.get("title", ""),
@@ -1234,7 +1306,7 @@ def read_chapter(
         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
         "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
         "beats": [{**_beat_shape(beat), **locks.mark("beat", beat.get("id"))} for beat in chapter.get("beats", [])],
-        "beat_coverage": _beat_coverage(chapter), "truncated": truncated,
+        "beat_coverage": coverage, "truncated": truncated,
         "referenced_by_plan_nodes": referenced_list,
         "referenced_by_plan_nodes_total": referenced_total,
         "referenced_by_plan_nodes_note": _bounded_note(referenced_total, len(referenced_list)), "view": view,

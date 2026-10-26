@@ -117,6 +117,35 @@ def test_the_second_proposal_on_a_chapter_is_numbered_against_the_first_one_over
     assert by_book.get("error") == "invalid_target" and "第 3 段现在开头是『块一甲。』" in by_book["message"], by_book
 
 
+def test_beat_coverage_follows_the_overlaid_numbers_and_says_which_paragraphs_are_pending(seeded: Path) -> None:
+    """样例书第 3 章：书里节拍盖到第 1–5 段、第 6–7 段空着。这条对话里第一块插在第 2 段后面（两段）：叠完以后书里第 1、2 段还是第 1、2 段，
+    第 3–7 段成了第 5–9 段，第 3、4 段是还没采纳的提议写的。read_chapter 的 beat_coverage 照叠完那一份的段号说、新段单说一句
+    （单子 order-be-chained-paragraph-ui 第 3 条；刀：照旧拿书里的 range 量叠完的正文 → 这一条红）。别的对话里没叠，照旧。"""
+    work = load_work(seeded)
+    book_text = next(one for one in work["chapters"] if one["id"] == "c3")["text"]
+    recorded = agent_tools.propose_text_change(str(seeded), THREAD, "r1", "c3", rationale="测试", after_paragraph=2,
+                                               head=agent_tools._addressable_paragraphs(book_text)[1][:12], new_text="块一甲。\n块一乙。")
+    assert "error" not in recorded, recorded
+    result = agent_tools.read_chapter(load_work(seeded), "c3", None, package=str(seeded), thread_id=THREAD)
+    assert result["paragraphs"][2:4] == ["块一甲。", "块一乙。"]
+    assert result["beat_coverage"] == (
+        "已有节拍盖到第 1–2 段、第 5–7 段；第 8–9 段还空着，没有归进任何节拍；第 3–4 段是这条对话里还没采纳的提议写的，归进哪一个节拍要等作者"
+        "采纳时才定。" + agent_tools.BEATS_ON_BOOK_NOTE
+    )
+    other = agent_tools.read_chapter(load_work(seeded), "c3", None, package=str(seeded), thread_id="work~another-thread")
+    assert other["beat_coverage"] == "已有节拍盖到第 1–5 段；第 6–7 段还空着，没有归进任何节拍。"
+
+
+def test_beat_coverage_after_a_quoted_text_change_is_said_in_book_numbers(seeded: Path) -> None:
+    """这一章叠着一条老写法（抄原文当锚点）的待定提议：段落怎么挪说不清，beat_coverage 照书里的段号说、开头写明对不上。"""
+    recorded = agent_tools.propose_text_change(str(seeded), THREAD, "r1", "c3", "巡夜司不查文官私信", "巡夜司从不查文官私信", "测试")
+    assert "error" not in recorded, recorded
+    result = agent_tools.read_chapter(load_work(seeded), "c3", None, package=str(seeded), thread_id=THREAD)
+    assert result["beat_coverage"] == (
+        agent_tools.UNMAPPED_BEATS_NOTE + "已有节拍盖到第 1–5 段；第 6–7 段还空着，没有归进任何节拍。" + agent_tools.BEATS_ON_BOOK_NOTE
+    )
+
+
 def test_the_paragraph_cut_is_the_one_read_chapter_numbers_by() -> None:
     """叠法切段用的 `_paragraph_ranges` 和 read_chapter 编段号的 `_addressable_paragraphs` 是同一刀（后者建在前者上），也同
     `contracts/manuscript-paragraph-cases.json`（前端 `manuscriptParagraphRanges` 对拍的那一份）。"""

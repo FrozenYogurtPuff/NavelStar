@@ -25,6 +25,7 @@ from pydantic_ai.models.function import FunctionModel
 
 import backend.agent as agent_module
 from backend import agent_tools
+from backend.auto_step import pending_proposals
 from backend.card_categories import update_category
 from backend.handoff_store import list_handoffs
 from backend.locks import LOCKED_NOTE, OPENING_LOCKS_LINE, PROPOSAL_TOUCHES, toggle_lock
@@ -337,6 +338,32 @@ def test_a_handoff_numbered_after_a_pending_block_is_measured_against_the_book(b
         "notes": {"approach": "接着写", "details": ["沈砚在场"]}})
     assert result.get("error") == "invalid_target" and "『节拍「未拆的信」』" in str(result["message"]), result
     assert list_handoffs(beat_locked, THREAD) == [] and len(_items(beat_locked)) == 1
+
+
+def test_a_recorded_paragraph_proposal_after_a_pending_block_is_measured_against_the_book_when_decided(seeded: Path) -> None:
+    """记下来以后作者才锁（单子 order-be-chained-paragraph-ui 第 3 条）：没锁时先记三条——第一块插在第 3 章最前（三段），第二条换掉叠完的第 5 段
+    （= 书里第 2 段），第三条换掉叠完的第 2 段（第一块写的）。然后作者锁了节拍「未拆的信」（书里第 2 段）。AI 拍板（`decide_proposals`）、
+    自动模式列待处理那一张表，第二条说锁着、第三条说没锁（刀：拿叠完的段号直接量书 → 两条都说反）。"""
+    _first_block(seeded)
+    second = _call(seeded, "propose_text_change", {"chapter_id": "c3", "action": "replace_range", "from_paragraph": 5, "to_paragraph": 5,
+                                                   "head": _merged_head(seeded, "c3", 5), "new_text": "换掉书里第二段。"})["item"]
+    third = _call(seeded, "propose_text_change", {"chapter_id": "c3", "action": "replace_range", "from_paragraph": 2, "to_paragraph": 2,
+                                                  "head": _merged_head(seeded, "c3", 2), "new_text": "换掉第一块的第二段。"})["item"]
+    # 第四条又插在叠完的第 1 段后面：叠完整张清单以后，书里第 2 段往后挪了一段——第二条的段号只对着排在它前面的那几条（刀：量的时候把后面的
+    # 也叠上 → 第二条说没锁）。不插在最前：和第一块同一个落点（同一轮），两条会并成候选、谁都不叠。
+    fourth = _call(seeded, "propose_text_change", {"chapter_id": "c3", "action": "insert_after", "after_paragraph": 1,
+                                                   "head": _merged_head(seeded, "c3", 1), "new_text": "开头再补一段。"})
+    assert "error" not in fourth, fourth
+    toggle_lock(seeded, "beat", "b5")
+    work = load_work(seeded)
+    assert "『节拍「未拆的信」』" in str(agent_tools.thread_item_lock_message(work, str(seeded), THREAD, second))
+    assert agent_tools.thread_item_lock_message(work, str(seeded), THREAD, third) is None
+    listed = {one["id"]: one["locked"] for one in pending_proposals(str(seeded), THREAD)}
+    assert "『节拍「未拆的信」』" in str(listed[second["id"]]) and listed[third["id"]] is None
+    decided = asyncio.run(agent_module._decide_one(_deps(seeded), "call-1", agent_module.DecisionArg(item_id=second["id"], decision="reject"), set()))
+    assert decided["outcome"] == "skipped" and "『节拍「未拆的信」』" in decided["message"], decided
+    rejected = asyncio.run(agent_module._decide_one(_deps(seeded), "call-2", agent_module.DecisionArg(item_id=third["id"], decision="reject"), set()))
+    assert rejected["outcome"] == "rejected", rejected
 
 
 def test_after_a_pending_change_by_quoted_text_the_numbers_cannot_be_mapped_and_a_locked_beat_refuses(beat_locked: Path) -> None:

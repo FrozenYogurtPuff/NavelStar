@@ -490,13 +490,20 @@ function togetherOf(
 /**
  * 挂在待定的新故事线 / 新节点上的那一条（C1 1.2）：它自己对着作者的作品判「找不到」（上级、线还不在书里），链叠得起来，「应用」就是
  * 连同链上那几条一起采纳——次序是链给的拓扑序（线先、上级先、前一个兄弟先），最后是它自己。卡上那颗按钮和胶囊上的「应用」都读这一句。
+ *
+ * 说段号的正文提议接在同一章前面那一块后面（`planChain.ts` 的段号链，单子 order-be-chained-paragraph-ui）：它对着作者的作品判的是
+ * 「原文已变」（`drifted`，段号对着「书 + 前面那几块」算），同样认。
  */
 function chainTogetherOf(
   item: ChangeItemView,
   chain: PlanChain | undefined,
   verdict: ChangeVerdict,
 ): Extract<CardDecision, { kind: "adoptTogether" }> | null {
-  if (chain?.of !== "needs" || (verdict.outcome !== "missing" && verdict.outcome !== "unrecognised")) return null;
+  const waits =
+    verdict.outcome === "missing" ||
+    verdict.outcome === "unrecognised" ||
+    (verdict.outcome === "drifted" && (item.kind === "text.insert" || item.kind === "text.replace"));
+  if (chain?.of !== "needs" || !waits) return null;
   return { kind: "adoptTogether", itemIds: [...chain.itemIds, item.id] };
 }
 
@@ -1243,7 +1250,12 @@ function Item({
             {verdict.why}
           </span>
         )}
-        {verdict.outcome === "drifted" && verdict.why === undefined && (
+        {/*
+          接在前面那一块后面的段号提议（`together` 是段号链那一支）：它没漂，是在等前面那一块。不摆「原文已变」、「仍然应用」（没有 apply）、
+          「让 agent 按新原文重出」（作者什么都没改，那句「这一段我已经改过了」是错话）——只有下面「接在上一步后面」那一档（单子
+          order-be-chained-paragraph-ui）。前面那一块拒绝了的（`blocked`）同理：下面那一句红字说清为什么采纳不了，这里不再说「原文已变」。
+        */}
+        {verdict.outcome === "drifted" && verdict.why === undefined && together === null && blocked === null && (
           <>
             {/* 「原文已变」只留这么一句极短的（CONTROL 2026-09-23）：它还能用，只是要作者看一眼。 */}
             <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">

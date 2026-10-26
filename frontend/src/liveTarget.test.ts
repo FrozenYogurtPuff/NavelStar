@@ -2083,9 +2083,8 @@ describe("live target · 正文那两类按段号定位", () => {
       changed,
     );
     expect(isUnlocatable(located)).toBe(true);
-    expect(isUnlocatable(located) && located.unlocatable).toBe(
-      "第 2 段现在的开头和提议里记的对不上——这中间它被改过",
-    );
+    // ~~「——这中间它被改过」~~：对不上不一定是谁改过（单子 order-be-chained-paragraph-ui），只说开头对不上。
+    expect(isUnlocatable(located) && located.unlocatable).toBe("第 2 段现在的开头和提议里记的对不上");
   });
 
   it("段号越界：定位不住，话里说得出这一章有几段", () => {

@@ -384,14 +384,21 @@ const WHY = {
    * 段号那一路（T4）的两句。**和 `drifted` 那一句分开**：那一句说的是拆 / 合
    * （「拆 / 合落在哪儿说不准」），拿它去说一条改正文的提议，作者读到的是一件没发生
    * 过的事。
+   *
+   * ~~「——这中间它被改过」~~：对不上不一定是谁改过——它也可能接在一条已经不在清单上的提议后面（单子
+   * order-be-chained-paragraph-ui）。只说看得见的那一件：开头对不上。
    */
-  headMoved: (paragraph: number) =>
-    `第 ${paragraph} 段现在的开头和提议里记的对不上——这中间它被改过`,
+  headMoved: (paragraph: number) => `第 ${paragraph} 段现在的开头和提议里记的对不上`,
   outOfRange: (count: number) =>
     count === 0
       ? "这一章现在一段字都没有，提议指的那一段不存在"
       : `这一章只有 ${count} 段，提议指的那一段不在里面`,
   drifted: "书稿结构和提议那一刻对不上了，拆 / 合落在哪儿说不准",
+  /**
+   * 说段号的正文提议接在同一章前面那一块后面（`planChain.ts` 的段号链）：它的段号对着「书 + 前面那几块」算，前面那几块还没落进正文，
+   * 正文里没有它的位置。不画（画在书里的哪一处都是错的），照实说为什么。
+   */
+  afterPending: "接在清单上前面那一块后面：前面那一块采纳了才落得下",
   unknown: (kind: string) => `这一类提议主界面还不认识：${kind}`,
   /**
    * 判定层放行了，但它的从属关系这一层查不到——一条节拍查不到它在哪一章、一个节点查不到
@@ -426,6 +433,8 @@ export function liveChainTargetOf(
     work.storyLine(target.place.lineId) === undefined
       ? { ...target, place: { ...target.place, lineId: null } }
       : target;
+  // 正文那两类的链（段号接在前面那一块后面）：位置是叠出来的那一份里的，正文里没有它。
+  if (item.kind === "text.insert" || item.kind === "text.replace") return { unlocatable: WHY.afterPending };
   const own = liveTargetOf(item, chain.work);
   if (isUnlocatable(own)) return own;
   const steps = chain.steps.flatMap((step) => {
