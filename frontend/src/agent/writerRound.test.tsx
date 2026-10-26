@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CollabRound, type RoundLookups } from "./CollabRound";
 import type { Round, ToolTrace } from "./rounds";
@@ -213,7 +213,7 @@ describe("「过程」里「交给正文模型写」那一步", () => {
       "不许写的：不写名册的事；不让青绫开口说出身份",
       "要照应的前文：第一章 · 入司 · 第 3–5 段",
       "思路：先写雨后的巷子，再让两人错身，暗语放在错身那一下",
-      "要一致的细节：",
+      "要保持一致的细节：",
       "· 沈砚此刻左手有伤",
       "· 青绫叫他「沈大人」",
       "拿不准的：",
@@ -238,6 +238,33 @@ describe("「过程」里「交给正文模型写」那一步", () => {
     expect(lines).toContain("要完成什么：沈砚在门外撞见青绫，两人对一句暗语，收在他没回头");
     expect(lines).toContain("思路：先写雨后的巷子，再让两人错身，暗语放在错身那一下");
     expect(lines.some((line) => line.startsWith("正文模型：") || line.startsWith("交接包："))).toBe(false);
+  });
+
+  it("写交接单（`draft_handoff`，作者 10-26 再改）那一步：抬头「写交接单 · 写在哪 · 约多少字」，给了 `handoff_id` 是「改交接单」；底下一行第几版、等你批准，再是交接单那几格（编号不印）", () => {
+    const draft = (args: Record<string, unknown>): ToolTrace => ({
+      ...handoffTool({ handoff_id: "01JABCDEFGHJKMNPQRSTVWXYZ0", version: 2, status: "pending", message: "交接单已经给作者看，作者批准前不要写正文" }),
+      name: "draft_handoff",
+      args: JSON.stringify(args),
+    });
+    const openDraft = (trace: ToolTrace) => {
+      renderRound(round({ segments: [{ kind: "tool", tool: trace }, { kind: "text", text: "你看一眼" }], tools: [trace] }), LOOKUPS);
+      fireEvent.click(screen.getByRole("tab", { name: /^过程 · / }));
+      const step = document.querySelector('li[data-step-kind="tool"]') as HTMLElement;
+      return { step, head: step.querySelector("[data-step-head] span[title]") as HTMLElement, description: step.querySelector("[data-step-description]")?.textContent ?? null };
+    };
+    const first = openDraft(draft(ARGS));
+    expect(first.head.textContent).toBe("写交接单 · 第三章 · 雨夜 · 在第 5 段后插入 · 约 3000 字");
+    // 不是 `write_prose` 那一步：没有「没写成 / 写好了」那个记号。
+    expect(first.step.querySelector("[data-step-handoff]")).toBeNull();
+    const lines = first.description?.split("\n") ?? [];
+    expect(lines[0]).toBe("交接单第 2 版，等你批准");
+    expect(lines).toContain("要完成什么：沈砚在门外撞见青绫，两人对一句暗语，收在他没回头");
+    // 说给模型听的那一句不印。
+    expect(first.description).not.toContain("作者批准前不要写正文");
+    cleanup();
+    const again = openDraft(draft({ ...ARGS, handoff_id: "01JABCDEFGHJKMNPQRSTVWXYZ0" }));
+    expect(again.head.textContent).toBe("改交接单 · 第三章 · 雨夜 · 在第 5 段后插入 · 约 3000 字");
+    expect(again.description).not.toMatch(/01JABC/);
   });
 
   it("新起一章（`new_chapter`）：写在哪是「新一章「标题」 · 到哪一卷 · 排在哪一章后面」", () => {

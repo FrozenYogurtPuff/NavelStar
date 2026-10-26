@@ -30,11 +30,15 @@ import { Glyph } from "../ui";
 import { imeComposing } from "../ime";
 import {
   CollabRound,
+  revealProposedItem,
   roundSteps,
   type ProposalGrouping,
+  type RenderHandoff,
   type RenderProposedItem,
   type RoundLookups,
 } from "./CollabRound";
+import { approveHandoffText, discardHandoff, fetchHandoffs, saveHandoff, type HandoffsLoad } from "../api/handoffs";
+import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
 import { railResultLine, roundOutcome } from "./collabOutcome";
 import { continuationFor } from "./continuation";
 import { classifyRunFailure, type ChatFailure } from "./errors";
@@ -906,6 +910,8 @@ function PinnedThread({
         quote?: QuoteTarget | null;
         /** 自动模式替作者发的这一轮（`forwardedProps.auto`）。不给 = 作者自己发的。 */
         auto?: RoundAuto | null;
+        /** 批准交接单那一轮（`forwardedProps.approveHandoff`，作者 10-26 再改）。不给 = 不是批准。 */
+        approveHandoff?: { readonly id: string; readonly version: number } | null;
       } = {},
     ): boolean | Promise<boolean> => {
       if (waitingRef.current) return false;
@@ -925,6 +931,7 @@ function PinnedThread({
           forcedSkillIds: forced.map((skill) => skill.id),
           quote,
           auto,
+          approveHandoff: forwarded.approveHandoff ?? null,
         };
         forcedInFlight.current = forced.map((skill) => skill.id);
         // ~~`onRoundStart?.()`：一轮的边界就在这一下（L11）~~——10-15 拿掉了（见那个入参上的删除线）。
@@ -1228,6 +1235,36 @@ function PinnedThread({
       }
     })();
   }, [roundEnds, threadId]);
+
+  /*
+    交接单（作者 10-26 再改：先写交接单给作者看、能多轮改，批准了才写）：这条对话的全部交接单，**活的那一份**（`GET …/handoffs`）。卡上画的是它，不是写交接单
+    那一次调用的快照——作者改过、批准了、写好了，卡跟着变（同提议卡读活的清单，`ToolTrace.proposedItemId`）。
+
+    **只在这条对话里有写交接单的调用时才读**（`handoffSignature`）：没有交接单的对话一条请求都不多发。什么时候重读：冒出一次新的写交接单（AI 正说着，卡就该
+    出来）、一轮结束（批准那一轮写好了 / 没写成，AI 又改了一版）、正文模型开始写（批准那一轮里交接单变成「在写」）、作者在卡上存了 / 不要了。每一次拿一个号，
+    回来时不是最新的就扔掉。
+  */
+  const [handoffs, setHandoffs] = useState<HandoffsLoad | null>(null);
+  const handoffTicket = useRef(0);
+  const reloadHandoffs = useCallback(async () => {
+    const mine = ++handoffTicket.current;
+    const result = await fetchHandoffs(threadId);
+    if (!mounted.current || mine !== handoffTicket.current) return;
+    setHandoffs(result);
+  }, [threadId]);
+  /** 每一张交接单最新那一次写交接单的调用在哪一轮、哪一次（整张卡画在那里，前面几次只留一行「后来改过」）。 */
+  const latestDraft = new Map<string, { roundId: string; toolId: string; ordinal: number }>();
+  rounds.forEach((round, index) => {
+    for (const tool of round.tools) {
+      if (tool.handoffId != null) latestDraft.set(tool.handoffId, { roundId: round.id, toolId: tool.id, ordinal: index + 1 });
+    }
+  });
+  const handoffSignature = [...latestDraft.entries()].map(([id, at]) => `${id}@${at.roundId}/${at.toolId}`).join("|");
+  const writerWriting = lastRound?.live?.writer?.writing === true;
+  useEffect(() => {
+    if (handoffSignature === "") return;
+    void reloadHandoffs();
+  }, [handoffSignature, roundEnds, writerWriting, reloadHandoffs]);
 
   /**
    * 不停用这一格的那种失败（流断了、模型超时……）交给最后一轮画：「无响应」+ 那句话 + 「重试」（D15）。停用的那种
@@ -1724,6 +1761,56 @@ function PinnedThread({
         <FailureDetail detail={autoSnapshotFailure.detail} />
       </div>
     );
+  /*
+    写交接单那一次的位置上画什么（`CollabRound` 的 `renderHandoff`，作者 10-26 再改）：最新那一次画整张卡，前面几次一行「后来改过，现在第 N 版」。卡上的几样动作都在这一层：
+    存（`PATCH`，成了 / 409 都把回来的那一份换上，409 时框里作者改的由卡自己留着）、不要了（`discard`，再读一遍）、批准（**另发一轮**，走这一格自己的 `send`：
+    这张交接单是这条对话的，批准那一轮就得发在这条对话里，不走接续规则）。
+  */
+  const renderHandoff: RenderHandoff = (handoffId, roundId, toolId) => {
+    if (handoffs === null) return <p className="mt-2 text-[12px] leading-5 text-[#a0958a]">正在读交接单…</p>;
+    if (handoffs.kind === "failed") {
+      return (
+        <p role="status" data-handoff-unreadable="" className="mt-2 text-[12px] leading-5 text-[#9a5a00]">
+          {handoffs.message}
+        </p>
+      );
+    }
+    const handoff = handoffs.handoffs.find((one) => one.id === handoffId);
+    if (handoff === undefined) return <p className="mt-2 text-[12px] leading-5 text-[#a0958a]">这张交接单已经不在了。</p>;
+    const latest = latestDraft.get(handoffId);
+    if (latest !== undefined && (latest.roundId !== roundId || latest.toolId !== toolId)) {
+      return <HandoffSuperseded handoff={handoff} roundOrdinal={latest.ordinal} />;
+    }
+    const replace = (next: typeof handoff) =>
+      setHandoffs((was) => (was?.kind === "ok" ? { kind: "ok", handoffs: was.handoffs.map((one) => (one.id === next.id ? next : one)) } : was));
+    return (
+      <HandoffCard
+        handoff={handoff}
+        lookupChapterName={lookups.lookupChapterName}
+        globalLock={globalLock}
+        running={running || waiting}
+        onSave={async (version, sheet) => {
+          const result = await saveHandoff(threadId, handoff.id, version, sheet);
+          if (result.kind === "saved") replace(result.handoff);
+          else if (result.kind === "conflict" && result.current !== null) replace(result.current);
+          else if (result.kind === "conflict") void reloadHandoffs();
+          return result;
+        }}
+        onApprove={() => {
+          void send(approveHandoffText(handoff.version), { approveHandoff: { id: handoff.id, version: handoff.version } });
+        }}
+        onDiscard={async () => {
+          const result = await discardHandoff(threadId, handoff.id);
+          if (result.kind === "ok") await reloadHandoffs();
+          return result;
+        }}
+        onRevealProposal={(itemId) => {
+          const root = roundListRef.current;
+          if (root !== null) revealProposedItem(root, itemId);
+        }}
+      />
+    );
+  };
   const composerProps = {
     text: draft,
     onTextChange: setDraft,
@@ -1850,6 +1937,7 @@ function PinnedThread({
                     }
                     revealRequest={quoteReveal !== null && quoteReveal.roundId === round.id ? quoteReveal : null}
                     auto={round.auto == null ? null : { step: round.auto.step, line: autoLineOf(round.auto) }}
+                    renderHandoff={renderHandoff}
                     onRetry={
                       last && roundFailure !== null
                         ? () => {

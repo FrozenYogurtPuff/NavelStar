@@ -22,7 +22,7 @@ import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
-import { handoffDescription, handoffFailure, WRITE_PROSE } from "./handoff";
+import { DRAFT_HANDOFF, draftDescription, handoffDescription, handoffFailure, WRITE_PROSE } from "./handoff";
 import {
   CHAT_SHARE_LABEL,
   liveUsageAt,
@@ -160,7 +160,14 @@ export type CollabRoundProps = {
    * 一条都没拍是 `null`）。气泡换颜色、抬头「AI 自动 · 第 N 步」。不传 / `null` = 作者自己发的。
    */
   auto?: { readonly step: number; readonly line: string | null } | null;
+  /**
+   * 写交接单（`draft_handoff`，作者 10-26 再改）那一次的位置上画什么：那张交接单卡，或者「后来改过」那一行（由画轮次列表的那一层定，它手上有活的那一份交接单、
+   * 知道哪一次调用是最新的）。交出去的是交接单 id、这一轮的 id、这一次调用的 id（库里读回来的轮次调用 id 只在一轮里唯一）。不传 = 不画（历史那一处不传）。
+   */
+  renderHandoff?: RenderHandoff;
 };
+
+export type RenderHandoff = (handoffId: string, roundId: string, toolId: string) => ReactNode;
 
 /**
  * 「回复」里**同一轮、同一类**的几条提议合成一行（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些
@@ -429,6 +436,7 @@ export function CollabRound({
   revealRequest = null,
   directionMarks,
   auto = null,
+  renderHandoff,
 }: CollabRoundProps) {
   const [tab, setTab] = useState<RoundTab>("reply");
   /*
@@ -633,6 +641,7 @@ export function CollabRound({
             groups={groups}
             onPickDirection={onPickDirection}
             directionMarks={directionMarks}
+            renderHandoff={renderHandoff}
             failure={failure}
             onRetry={onRetry}
           />
@@ -982,6 +991,7 @@ function Reply({
   groups,
   onPickDirection,
   directionMarks,
+  renderHandoff,
   failure,
   onRetry,
 }: {
@@ -993,6 +1003,7 @@ function Reply({
   groups: ReturnType<typeof groupProposals>;
   onPickDirection: PickDirection | undefined;
   directionMarks: ReadonlyMap<string, DirectionMark> | undefined;
+  renderHandoff: RenderHandoff | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
@@ -1068,6 +1079,14 @@ function Reply({
             mark={segment.tool.callId == null ? undefined : directionMarks?.get(segment.tool.callId)}
             onPick={onPickDirection}
           />
+        ) : segment.kind === "tool" && segment.tool.name === DRAFT_HANDOFF && segment.tool.handoffId != null && renderHandoff !== undefined ? (
+          /*
+            交接单卡（作者 10-26 再改）：挂在 AI 写这张交接单的位置，同「方向」那一块——作者读到「交接单写好了，你看一眼」时卡就在下面。它不往清单里记东西
+            （`proposedItemId` 是 `null`），不和提议卡抢。
+          */
+          <div key={segment.tool.id} data-handoff-slot={segment.tool.handoffId}>
+            {renderHandoff(segment.tool.handoffId, round.id, segment.tool.id)}
+          </div>
         ) : segment.kind === "tool" &&
           segment.tool.proposedItemId !== null &&
           renderProposedItem !== undefined ? (
@@ -1726,10 +1745,13 @@ function ToolStep({
   );
   // 这一次读到了什么（D61，作者 2026-09-15 第 2 条）：摘要那一行底下再开一行。英文原名只留在提示里（`title`），不上屏。
   // 交给正文模型写那一步读的是参数加回包（交接单、笔记、谁写的、写了多少，`handoff.ts`），别的工具只看回包。
+  // 写交接单那一步同理：读的是参数（交接单那几格）加回包里的第几版。
   const handoff = tool.name === WRITE_PROSE;
   const description = handoff
     ? handoffDescription(tool.args, tool.result, lookups.lookupChapterName, lookups.lookupPendingName)
-    : stepDescription(tool.name, tool.result, lookups.lookupPendingName);
+    : tool.name === DRAFT_HANDOFF
+      ? draftDescription(tool.args, tool.result, lookups.lookupChapterName, lookups.lookupPendingName)
+      : stepDescription(tool.name, tool.result, lookups.lookupPendingName);
   const handoffFailed = handoff && handoffFailure(tool.result) !== null;
   const line = summary ?? toolDisplayName(tool.name);
   /*

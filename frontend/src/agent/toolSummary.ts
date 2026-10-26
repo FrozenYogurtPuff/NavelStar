@@ -588,6 +588,9 @@ function summaryOf(
     // 交给正文模型写（正文模型第 2 步，作者 10-26）：写在哪（同提议改正文 / 加一章那两套参数）、大约多少字。交接单其余几格、笔记、写回来的结果在底下那一段（`handoff.ts`）。
     case "write_prose":
       return writeProseSummary(args, lookupChapterName);
+    // 写交接单（作者 10-26 再改：先写交接单给作者看，批准了才交给正文模型写）：同上一句的写在哪、多少字；给了 `handoff_id` 是改那一张（「改交接单」）。
+    case "draft_handoff":
+      return draftHandoffSummary(args, lookupChapterName);
     /*
       时刻那一族（T7 R1，四个工具合成一个）。四支各说各的话，逐句照搬合并之前的原句；
       `rename` 那一支在新签名里叫 `edit`。
@@ -1863,6 +1866,10 @@ function proposeTextChangeSummary(
 /** 交给正文模型写（`write_prose`）那一步打头那几个字；工具中文名那张表（`toolNames.ts`）是同一个词。 */
 export const WRITE_PROSE_HEAD = "交给正文模型写";
 
+/** 写交接单（`draft_handoff`）那一步打头那几个字，同工具中文名；改已有的那一张是「改交接单」。 */
+export const DRAFT_HANDOFF_HEAD = "写交接单";
+export const REDRAFT_HANDOFF_HEAD = "改交接单";
+
 /**
  * 交接单「写在哪」那一格（正文模型第 2 步，be 单子第 2 节：参数同提议改正文 / 加一章那两套）：
  *
@@ -1899,11 +1906,17 @@ export function handoffRef(ref: unknown, lookupChapterName: LookupChapterName): 
 }
 
 /** 「交给正文模型写 · 第三章 · 在第 5 段后插入 · 约 3000 字」。写在哪认不出就退回工具名（`null`），字数没给就不写那一截。 */
-function writeProseSummary(args: Dict, lookupChapterName: LookupChapterName): string | null {
+function writeProseSummary(args: Dict, lookupChapterName: LookupChapterName, head = WRITE_PROSE_HEAD): string | null {
   const place = handoffPlace(args, lookupChapterName);
   if (place === null) return null;
   const length = typeof args.length === "number" && Number.isFinite(args.length) && args.length > 0 ? ` · 约 ${Math.round(args.length)} 字` : "";
-  return `${WRITE_PROSE_HEAD} · ${place}${length}`;
+  return `${head} · ${place}${length}`;
+}
+
+/** 「写交接单 · 第三章 · 在第 5 段后插入 · 约 3000 字」；改已有的那一张（给了 `handoff_id`）打头是「改交接单」。编号不印。 */
+function draftHandoffSummary(args: Dict, lookupChapterName: LookupChapterName): string | null {
+  const revising = typeof args.handoff_id === "string" && args.handoff_id !== "";
+  return writeProseSummary(args, lookupChapterName, revising ? REDRAFT_HANDOFF_HEAD : DRAFT_HANDOFF_HEAD);
 }
 
 /** 锚点最多印几个字。 */

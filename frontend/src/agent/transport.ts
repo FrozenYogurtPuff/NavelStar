@@ -95,6 +95,11 @@ export type SendOnce = {
    * 可以不写：没写的就是 `null`。
    */
   readonly auto?: RoundAuto | null;
+  /**
+   * 作者在交接单卡上点了「批准，开始写」（作者 10-26 再改，`HandoffCard`）：批准哪一张、照第几版。后端在这一轮里、对话模型开口之前核过版本再交给正文模型写
+   * （be 单子「10-26 再改」第 3 条）。`null` / 不写 = 这一轮不是批准。
+   */
+  readonly approveHandoff?: { readonly id: string; readonly version: number } | null;
 };
 
 export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null, auto: null };
@@ -133,6 +138,7 @@ export class NavelStarAgent extends HttpAgent {
     const { threadId, focus, nowTimeId, contextText, includeRecap, ruleScopes, once } = this.params;
     const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
     const auto = once.auto ?? null;
+    const approveHandoff = once.approveHandoff ?? null;
     // 在这里读，不存进 `params`：`requestInit` 每次请求现调一次，读到的就是发出去这一刻的（同上面「此刻」那一句）。
     const agentChoice = chosenAgent();
     const headers: Record<string, string> = {
@@ -193,6 +199,11 @@ export class NavelStarAgent extends HttpAgent {
             读它。作者自己发的整格不带（后端按「键在不在」判，形状不对整轮 422）。
           */
           ...(auto === null ? {} : { auto: { runId: auto.runId, step: auto.step } }),
+          /*
+            批准交接单那一轮（作者 10-26 再改）：恰好两格 `{id, version}`——**版本号必带**，后端拿它核作者批准的就是现在那一版（AI 刚改过就不写，交接单不动）。
+            不是批准的一轮整格不带。
+          */
+          ...(approveHandoff === null ? {} : { approveHandoff: { id: approveHandoff.id, version: approveHandoff.version } }),
           /*
             这一轮用哪个模型、想多久：**发出去这一刻**选择器上显示的那一个（`settings/store.ts` 的 `chosenAgent`，作者刚选、`PUT
             /settings/agent` 还没落地的也算）。后端照它用、不读设置（作者 10-15：「偶现切换模型不生效，或看似生效实则还在用之前模型」——

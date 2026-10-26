@@ -1,0 +1,354 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { CollabThread } from "./CollabThread";
+import { threadIdForFocus, type AgentFocus } from "./focus";
+import { organizerStatus } from "../settings/organizerStatus.fixture";
+import { APPROVE_BLOCKED_BY_GLOBAL_LOCK, approveHandoffText } from "../api/handoffs";
+
+/*
+  交接单卡（作者 10-26 再改：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。这个过程可以由用户审阅并批准。」；
+  单子 order-fe-writer-model「10-26 再改」）：挂在写交接单那一次调用的位置，画的是活的那一份（`GET …/handoffs`）；改了存（`PATCH` 带版本号）、409、批准（发一轮，
+  `forwardedProps.approveHandoff = {id, version}`）、不要了（`discard`）；不是待批准的没有按钮。形状照 be 单子「10-26 再改」第 5 条；真回包里有没有这几格由 e2e
+  走真后端问。
+*/
+
+const FOCUS: AgentFocus = { kind: "chapter", id: "c1" };
+const THREAD = threadIdForFocus(FOCUS);
+
+const MODEL_SETTINGS = {
+  models: [{ qualified: "p1:chat-big", profileId: "p1", providerName: "桩", model: "chat-big" }],
+  model: "p1:chat-big",
+  modelStatus: { usable: true, reason: null },
+  organizerModel: null,
+  organizerReasoningEffort: null,
+  organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
+  writerModel: null,
+  writerReasoningEffort: null,
+  writerModelStatus: { usable: true, reason: null },
+  reasoningEffort: "medium",
+  configPath: null,
+  profiles: [
+    {
+      id: "p1", name: "桩", baseUrl: "http://127.0.0.1:9/v1", apiKey: { configured: false, hint: null },
+      enabledModels: ["chat-big"], availableModels: ["chat-big"], keyless: true, enabled: true, protocol: "openai",
+    },
+  ],
+};
+
+const SHEET = {
+  action: "insert_after",
+  chapter_id: "c3",
+  after_paragraph: 2,
+  from_paragraph: null,
+  to_paragraph: null,
+  head: "信是用旧年的青绫纸封的。",
+  volume_id: null,
+  after_id: null,
+  title: null,
+  goal: "沈砚拆信之前先看封口，收在他没拆",
+  viewpoint: "沈砚",
+  characters: ["沈砚"],
+  length: 300,
+  avoid: ["不写信里写了什么"],
+  refs: [{ chapter_id: "c3", paragraph_start: 0, paragraph_end: 2 }],
+  notes: { approach: "先写手上的动作，再写他想起北衙内库", details: ["信封是青绫纸"], open_questions: [] },
+  rationale: "作者要接着写",
+};
+
+type HandoffFixture = {
+  id: string;
+  version: number;
+  editedBy: "ai" | "author";
+  status: "pending" | "writing" | "written" | "discarded";
+  createdRoundId: string | null;
+  updatedRoundId: string | null;
+  handoff: typeof SHEET;
+  proposalItemId: string | null;
+  lastError: { message: string } | null;
+};
+
+const HANDOFF: HandoffFixture = {
+  id: "h1",
+  version: 2,
+  editedBy: "author",
+  status: "pending",
+  createdRoundId: "r1",
+  updatedRoundId: "r1",
+  handoff: SHEET,
+  proposalItemId: null,
+  lastError: null,
+};
+
+/** 一轮：AI 写了一张交接单（`draft_handoff` 的回包 `{handoff_id, version, status, message}`），说一句话。 */
+function draftRound(id: string, version: number) {
+  return {
+    id,
+    userMessage: "接着写拆信之前那一下",
+    contextText: "",
+    segments: [
+      { kind: "tool", name: "draft_handoff", callId: `call-${id}`, args: SHEET, result: { handoff_id: "h1", version, status: "pending", message: "交接单已经给作者看" } },
+      { kind: "text", text: "交接单写好了，你看一眼。" },
+    ],
+    assistantText: "交接单写好了，你看一眼。",
+  };
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+function sse(events: Record<string, unknown>[]): Response {
+  return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+type Call = { url: string; method: string; body: unknown };
+
+type Options = {
+  rounds?: unknown[];
+  /** `GET …/handoffs` 按次序回的那几份（发完了一直回最后一份）。 */
+  lists?: HandoffFixture[][];
+  patch?: (body: unknown) => Response;
+};
+
+function stubBackend(options: Options = {}): Call[] {
+  const calls: Call[] = [];
+  const lists = options.lists ?? [[HANDOFF]];
+  let read = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" && init.body !== "" ? JSON.parse(init.body) : undefined;
+      calls.push({ url, method, body });
+      if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
+      if (url.includes("/settings/")) return json(200, MODEL_SETTINGS);
+      if (url.endsWith("/handoffs/h1/discard") && method === "POST") return json(200, { ...HANDOFF, status: "discarded" });
+      if (url.endsWith("/handoffs/h1") && method === "PATCH") return (options.patch ?? (() => json(200, { ...HANDOFF, version: 3 })))(body);
+      if (url.endsWith("/handoffs") && method === "GET") return json(200, { handoffs: lists[Math.min(read++, lists.length - 1)] });
+      if (url.includes("/agent/threads/")) return json(200, { threadId: THREAD, focus: FOCUS, rounds: options.rounds ?? [draftRound("r1", 1)] });
+      if (url.includes("/agent/chat")) {
+        if (body === undefined) return json(400, { detail: "request body must be non-empty JSON" });
+        return sse([
+          { type: "RUN_STARTED", threadId: THREAD, runId: "run-1" },
+          { type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "写好了。" },
+          { type: "TEXT_MESSAGE_END", messageId: "am1" },
+          { type: "RUN_FINISHED", threadId: THREAD, runId: "run-1" },
+        ]);
+      }
+      throw new Error(`没有预料到的请求：${method} ${url}`);
+    }),
+  );
+  return calls;
+}
+
+function renderThread(props: Partial<Parameters<typeof CollabThread>[0]> = {}) {
+  return render(
+    <CollabThread
+      focus={FOCUS}
+      threadId={THREAD}
+      contextText=""
+      includeRecap
+      nowTimeId={null}
+      lookupChapterName={(id) => (id === "c3" ? "青绫纸" : null)}
+      lookupTimePointTitle={() => null}
+      lookupCardLabel={() => null}
+      lookupBeatTitle={() => null}
+      lookupPlanNodeDescendantCount={() => null}
+      onFlushWrites={() => undefined}
+      {...props}
+    />,
+  );
+}
+
+const card = () => document.querySelector<HTMLElement>("[data-handoff-card]") as HTMLElement;
+const writes = (calls: Call[]) => calls.filter((call) => call.method !== "GET" && !call.url.includes("/agent/chat"));
+
+async function openCard(options: Options = {}, props: Partial<Parameters<typeof CollabThread>[0]> = {}) {
+  const calls = stubBackend(options);
+  const view = renderThread(props);
+  await waitFor(() => expect(document.querySelector("[data-handoff-card]")).not.toBeNull());
+  return { calls, view };
+}
+
+describe("卡上画的是活的那一份", () => {
+  it("挂在写交接单那一次的位置；几格照真形状画出来；写明第几版、最后是谁改的、待批准（回包里那一次是第 1 版，现在那一份是第 2 版、你改的）", async () => {
+    await openCard();
+    expect(card().getAttribute("data-handoff-status")).toBe("pending");
+    expect(within(card()).getByText("待批准")).toBeInTheDocument();
+    expect(card().querySelector("[data-handoff-version-line]")?.textContent).toBe("第 2 版 · 最后是你改的");
+    const rows = [...card().querySelectorAll("[data-handoff-row]")].map((row) => [row.getAttribute("data-handoff-row"), row.querySelector("dd")?.textContent]);
+    expect(rows).toEqual([
+      ["place", "青绫纸 · 在第 2 段后插入 · 「信是用旧年的青绫纸封的。」"],
+      ["goal", "沈砚拆信之前先看封口，收在他没拆"],
+      ["viewpoint", "沈砚"],
+      ["characters", "沈砚"],
+      ["length", "约 300 字"],
+      ["avoid", "不写信里写了什么"],
+      ["refs", "青绫纸 · 第 1–2 段"],
+      ["approach", "先写手上的动作，再写他想起北衙内库"],
+      ["details", "· 信封是青绫纸"],
+    ]);
+    // 卡挂在「回复」里写交接单那一次的位置，那一轮的话照旧在。
+    expect(screen.getByText("交接单写好了，你看一眼。")).toBeInTheDocument();
+    expect(within(card()).getByRole("button", { name: "批准，开始写" })).toBeEnabled();
+    expect(within(card()).getByRole("button", { name: "不要了" })).toBeInTheDocument();
+  });
+
+  it("AI 后来又改了一版（第二轮又写了一次）：整张卡在最新那一次的位置，前面那一次只留一行「后来改过，现在第 N 版」", async () => {
+    await openCard({ rounds: [draftRound("r1", 1), draftRound("r2", 2)], lists: [[{ ...HANDOFF, editedBy: "ai" }]] });
+    const slots = [...document.querySelectorAll("[data-handoff-slot]")];
+    expect(slots).toHaveLength(2);
+    expect(slots[0].querySelector("[data-handoff-card]")).toBeNull();
+    expect(slots[0].querySelector("[data-handoff-superseded]")?.textContent).toBe("这张交接单后来改过：现在是第 2 版（待批准），在第 2 轮下面。");
+    expect(slots[1].querySelector("[data-handoff-card]")).not.toBeNull();
+    expect(document.querySelectorAll("[data-handoff-card]")).toHaveLength(1);
+    expect(card().querySelector("[data-handoff-version-line]")?.textContent).toBe("第 2 版 · 最后是 AI 改的");
+  });
+
+  it("不是待批准的没有按钮：在写、写好了（点了到那条提议）、不要了；上一次没写成写明为什么", async () => {
+    for (const [status, label] of [["writing", "在写"], ["written", "写好了"], ["discarded", "不要了"]] as const) {
+      const { view } = await openCard({ lists: [[{ ...HANDOFF, status, proposalItemId: status === "written" ? "item-9" : null }]] });
+      expect(within(card()).getByText(label, { selector: "[data-handoff-status-label]" })).toBeInTheDocument();
+      expect(within(card()).queryByRole("button", { name: "批准，开始写" })).toBeNull();
+      expect(within(card()).queryByRole("button", { name: "改" })).toBeNull();
+      expect(within(card()).queryByRole("button", { name: "不要了" })).toBeNull();
+      expect(card().querySelector("[data-handoff-reveal]") !== null).toBe(status === "written");
+      view.unmount();
+    }
+    await openCard({ lists: [[{ ...HANDOFF, lastError: { message: "正文模型那一档停用了，这一段没写。" } }]] });
+    expect(card().querySelector("[data-handoff-last-error]")?.textContent).toBe("上一次没写成：正文模型那一档停用了，这一段没写。");
+  });
+
+  it("交接单读不到（形状认不出）：说一句，不画一张空卡", async () => {
+    stubBackend({ lists: [[{ ...HANDOFF, status: "maybe" as never }]] });
+    renderThread();
+    await waitFor(() => expect(document.querySelector("[data-handoff-unreadable]")).not.toBeNull());
+    expect(document.querySelector("[data-handoff-card]")).toBeNull();
+  });
+});
+
+describe("批准、不要了", () => {
+  it("「批准，开始写」发一轮：作者那句是「批准交接单（第 2 版），开始写」，`forwardedProps.approveHandoff` 恰好是 `{id, version}`（照现在那一版的版本号）", async () => {
+    const { calls } = await openCard();
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "批准，开始写" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(calls.some((call) => call.url.includes("/agent/chat") && call.body !== undefined)).toBe(true));
+    const chat = calls.filter((call) => call.url.includes("/agent/chat") && call.body !== undefined);
+    expect(chat).toHaveLength(1);
+    const forwarded = (chat[0].body as { forwardedProps: Record<string, unknown> }).forwardedProps;
+    expect(forwarded.approveHandoff).toEqual({ id: "h1", version: 2 });
+    expect(JSON.stringify(chat[0].body)).toContain(approveHandoffText(2));
+    expect(await screen.findByText("批准交接单（第 2 版），开始写")).toBeInTheDocument();
+  });
+
+  it("普通的一轮不带 `approveHandoff`", async () => {
+    const { calls } = await openCard();
+    fireEvent.change(screen.getByLabelText("对这一章说点什么"), { target: { value: "再想想" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(calls.some((call) => call.url.includes("/agent/chat") && call.body !== undefined)).toBe(true));
+    const chat = calls.find((call) => call.url.includes("/agent/chat") && call.body !== undefined);
+    expect("approveHandoff" in (chat?.body as { forwardedProps: Record<string, unknown> }).forwardedProps).toBe(false);
+  });
+
+  it("全局锁定开着：「批准」点不了，写明为什么；不发请求", async () => {
+    const { calls } = await openCard({}, { globalLock: true });
+    const approve = within(card()).getByRole("button", { name: "批准，开始写" });
+    expect(approve).toBeDisabled();
+    expect(card().querySelector("[data-handoff-approve-blocked]")?.textContent).toBe(APPROVE_BLOCKED_BY_GLOBAL_LOCK);
+    fireEvent.click(approve);
+    expect(calls.filter((call) => call.url.includes("/agent/chat") && call.body !== undefined)).toEqual([]);
+  });
+
+  it("「不要了」：`POST …/discard`，再读一遍，卡变成「不要了」、按钮收起", async () => {
+    const { calls } = await openCard({ lists: [[HANDOFF], [{ ...HANDOFF, status: "discarded" }]] });
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "不要了" }));
+    });
+    await waitFor(() => expect(card().getAttribute("data-handoff-status")).toBe("discarded"));
+    expect(writes(calls).map((call) => [call.method, call.url])).toEqual([["POST", `/api/agent/threads/${encodeURIComponent(THREAD)}/handoffs/h1/discard`]]);
+    expect(within(card()).queryByRole("button", { name: "批准，开始写" })).toBeNull();
+  });
+});
+
+describe("作者在卡上直接改", () => {
+  const edit = async (field: string, value: string) => {
+    fireEvent.click(within(card()).getByRole("button", { name: "改" }));
+    fireEvent.change(within(card()).getByLabelText(field), { target: { value } });
+  };
+
+  it("改一格、存：`PATCH` 带照着改的那一版的版本号、整份交接单（没改的格子原样）；成了换成回来的那一版", async () => {
+    const saved = { ...HANDOFF, version: 3, handoff: { ...SHEET, goal: "沈砚先闻到纸上的樟脑味" } };
+    const { calls } = await openCard({ patch: () => json(200, saved) });
+    await edit("要完成什么", "沈砚先闻到纸上的樟脑味");
+    // 改着的时候「批准」点不了：批准的会是没改的那一版。
+    expect(within(card()).getByRole("button", { name: "批准，开始写" })).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "存" }));
+    });
+    await waitFor(() => expect(card().getAttribute("data-handoff-version")).toBe("3"));
+    const patches = writes(calls);
+    expect(patches.map((call) => [call.method, call.url])).toEqual([["PATCH", `/api/agent/threads/${encodeURIComponent(THREAD)}/handoffs/h1`]]);
+    expect(patches[0].body).toEqual({ version: 2, handoff: { ...SHEET, goal: "沈砚先闻到纸上的樟脑味" } });
+    expect(card().querySelector('[data-handoff-row="goal"] dd')?.textContent).toBe("沈砚先闻到纸上的樟脑味");
+    expect(card().querySelector("[data-handoff-editor]")).toBeNull();
+  });
+
+  it("一行一条的格子、出场的人、字数：拆成数组 / 数字交回去", async () => {
+    const { calls } = await openCard();
+    fireEvent.click(within(card()).getByRole("button", { name: "改" }));
+    fireEvent.change(within(card()).getByLabelText("出场的人（用顿号隔开）"), { target: { value: "沈砚、伍长" } });
+    fireEvent.change(within(card()).getByLabelText("字数（大约多少字）"), { target: { value: "500" } });
+    fireEvent.change(within(card()).getByLabelText("要保持一致的细节（一行一条）"), { target: { value: "信封是青绫纸\n\n伍长提着灯笼" } });
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "存" }));
+    });
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    const sent = (writes(calls)[0].body as { handoff: typeof SHEET }).handoff;
+    expect(sent.characters).toEqual(["沈砚", "伍长"]);
+    expect(sent.length).toBe(500);
+    expect(sent.notes).toEqual({ ...SHEET.notes, details: ["信封是青绫纸", "伍长提着灯笼"] });
+  });
+
+  it("409（AI 刚改过）：写清楚是照第几版改的、现在是第几版，把现在那一版摆出来；作者改的留在框里没丢；「照我改的存」存到现在那一版上", async () => {
+    const current = { ...HANDOFF, version: 3, editedBy: "ai" as const, handoff: { ...SHEET, viewpoint: "伍长" } };
+    let patched = 0;
+    const { calls } = await openCard({
+      patch: () => (++patched === 1 ? json(409, { error: "version_conflict", message: "交接单刚被改过", handoff: current }) : json(200, { ...current, version: 4, editedBy: "author" })),
+    });
+    await edit("要完成什么", "作者自己的写法");
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "存" }));
+    });
+    await waitFor(() => expect(card().querySelector("[data-handoff-conflict]")).not.toBeNull());
+    expect(card().querySelector("[data-handoff-conflict]")?.textContent).toContain("你是照第 2 版改的，可它刚被改成了第 3 版");
+    // 现在那一版摆出来了（AI 把视点改成了伍长）；框里作者改的还在。
+    expect(card().querySelector('[data-handoff-row="viewpoint"] dd')?.textContent).toBe("伍长");
+    expect((within(card()).getByLabelText("要完成什么") as HTMLTextAreaElement).value).toBe("作者自己的写法");
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "照我改的存（存成第 4 版）" }));
+    });
+    await waitFor(() => expect(card().getAttribute("data-handoff-version")).toBe("4"));
+    expect(writes(calls).map((call) => (call.body as { version: number }).version)).toEqual([2, 3]);
+    expect((writes(calls)[1].body as { handoff: typeof SHEET }).handoff.goal).toBe("作者自己的写法");
+  });
+
+  it("后端不收（笔记空了）：那一句原样，框留着", async () => {
+    await openCard({ patch: () => json(422, { error: "missing_notes", message: "交接笔记的思路和细节都得写。" }) });
+    await edit("思路", "");
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "存" }));
+    });
+    expect(await within(card()).findByText("交接笔记的思路和细节都得写。")).toBeInTheDocument();
+    expect(card().querySelector("[data-handoff-editor]")).not.toBeNull();
+  });
+});

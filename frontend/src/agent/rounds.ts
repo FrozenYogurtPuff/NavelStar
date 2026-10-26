@@ -37,7 +37,7 @@ import {
   type RoundUsage,
   type RoundWriter,
 } from "./roundUsage";
-import { WRITE_PROSE } from "./handoff";
+import { draftedHandoffId, WRITE_PROSE } from "./handoff";
 
 export type RoundMessagePart = { readonly type: string };
 
@@ -120,6 +120,11 @@ export type ToolTrace = {
    * 是渲染过的一串字，回包那层结构在那一步就没了，所以**造段的时候**从原样的返回值上取一次（`skillNameOf`），三条造段的路都取。
    */
   readonly skillName?: string | null;
+  /**
+   * 写交接单（`draft_handoff`，作者 10-26 再改）那一次写的是哪一张交接单——回包里的 `handoff_id`。「回复」里在这一次调用的位置挂那张交接单卡（`CollabThread`
+   * 按它去活的那一份交接单上取，同 `proposedItemId`：快照里的版本、状态会过期）。别的工具、回包没有这一格都是 `null`；不传等于 `null`。三条造段的路都取。
+   */
+  readonly handoffId?: string | null;
 };
 
 /**
@@ -448,6 +453,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
           proposedItem: proposedItemOf(part.result),
           missed: missedLookup(part.result),
           skillName: skillNameOf(part.toolName, part.result),
+          handoffId: draftedHandoffId(part.toolName, part.result),
         },
       });
     } else if (isReasoningPart(part)) {
@@ -614,6 +620,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
     proposedItem: proposedItemOf(call.result),
     missed: missedLookup(call.result),
     skillName: skillNameOf(call.name, call.result),
+    handoffId: draftedHandoffId(call.name, call.result),
   };
 }
 
@@ -661,6 +668,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
         proposedItem: proposedItemOf(segment.result),
         missed: missedLookup(segment.result),
         skillName: skillNameOf(segment.name, segment.result),
+        handoffId: draftedHandoffId(segment.name, segment.result),
       },
     };
   }

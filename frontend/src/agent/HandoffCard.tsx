@@ -1,0 +1,337 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  APPROVE_BLOCKED_BY_GLOBAL_LOCK,
+  APPROVE_BLOCKED_BY_RUNNING,
+  HANDOFF_STATUS_LABELS,
+  handoffConflictLine,
+  handoffVersionLine,
+  type Handoff,
+  type HandoffDiscard,
+  type HandoffSave,
+} from "../api/handoffs";
+import { HANDOFF_LABELS, handoffRows, type HandoffRow } from "./handoff";
+import type { LookupChapterName } from "./toolSummary";
+
+/**
+ * 交接单卡（作者 10-26 再改：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。这个过程可以由用户审阅并批准。」；
+ * 单子 order-fe-writer-model「10-26 再改」第 1–3 条）。挂在 AI 写这张交接单的那一轮「回复」里、它调 `draft_handoff` 的那个位置，像「方向」那一块；AI 后来
+ * 又改过的，**最新那一次调用的位置画整张卡**，前面几次只留一行「后来改过，现在第 N 版，在第 M 轮」（`HandoffSuperseded`）——一眼看得出哪一张是现在的。
+ *
+ * 卡上画的是**这张交接单现在的样子**（`GET …/handoffs` 读回来的那一份），不是那一次工具调用的快照：作者改过、批准了、写好了，卡跟着变。
+ *
+ * - 几格都摆出来（`handoffRows`，「过程」里那一步是同一份）；写明第几版、最后是 AI 还是你改的；状态：待批准 / 在写 / 写好了（点了到那条提议）/ 不要了；
+ *   上一次没写成写明为什么。
+ * - **作者直接改**（只有待批准的）：能改的是写的内容那几格——要完成什么、视点、出场的人、字数、不许写的、交接笔记三格。「写在哪」「要照应的前文」是段号和
+ *   章，改错了正文模型就写到别处去，这两格不在卡上改，要换跟 AI 说（它重写一版）。存的时候 `PATCH` 带上照着改的那一版的版本号、整份替换；409（AI 刚改过）
+ *   写清楚、把现在那一版摆出来，作者改的留在框里不丢，可以照它再存一次。
+ * - 两颗按钮只在待批准时有：「批准，开始写」（发一轮，`forwardedProps.approveHandoff = {id, version}`）、「不要了」（`discard`）。全局锁定开着、这一轮还没
+ *   说完、作者改的还没存时「批准」点不了，写明为什么。
+ */
+
+type Draft = {
+  goal: string;
+  viewpoint: string;
+  characters: string;
+  length: string;
+  avoid: string;
+  approach: string;
+  details: string;
+  open_questions: string;
+};
+
+function draftOf(handoff: Handoff): Draft {
+  const sheet = handoff.handoff;
+  return {
+    goal: sheet.goal,
+    viewpoint: sheet.viewpoint ?? "",
+    characters: sheet.characters.join("、"),
+    length: sheet.length === null ? "" : String(sheet.length),
+    avoid: sheet.avoid.join("\n"),
+    approach: sheet.notes.approach,
+    details: sheet.notes.details.join("\n"),
+    open_questions: sheet.notes.open_questions.join("\n"),
+  };
+}
+
+/** 一行一条（不许写的、细节、拿不准的）：空行不算。 */
+const lines = (text: string): string[] =>
+  text
+    .split("\n")
+    .map((one) => one.trim())
+    .filter((one) => one !== "");
+
+/** 出场的人：顿号、逗号、空白都算分隔。 */
+const names = (text: string): string[] =>
+  text
+    .split(/[、，,\s]+/)
+    .map((one) => one.trim())
+    .filter((one) => one !== "");
+
+/** 作者改过的几格并回整份交接单（认不出的格子原样留着）。字数不是正整数就不给（`null`），后端照没写字数处理。 */
+function sheetFrom(handoff: Handoff, draft: Draft): Record<string, unknown> {
+  const length = Number.parseInt(draft.length, 10);
+  const raw = handoff.handoff.raw;
+  return {
+    ...raw,
+    goal: draft.goal.trim(),
+    viewpoint: draft.viewpoint.trim() === "" ? null : draft.viewpoint.trim(),
+    characters: names(draft.characters),
+    length: Number.isInteger(length) && length > 0 ? length : null,
+    avoid: lines(draft.avoid),
+    notes: {
+      ...(typeof raw.notes === "object" && raw.notes !== null ? (raw.notes as Record<string, unknown>) : {}),
+      approach: draft.approach.trim(),
+      details: lines(draft.details),
+      open_questions: lines(draft.open_questions),
+    },
+  };
+}
+
+const BUTTON =
+  "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]";
+const PRIMARY =
+  "rounded-lg bg-[#172c2a] px-2.5 py-1 text-[12px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]";
+const FIELD = "w-full rounded-md border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] leading-5 text-[#3f3934]";
+
+/** 状态那一颗的颜色：待批准是要作者动手的那一种，深一点；写好了 / 不要了淡下去。 */
+const STATUS_CLASS: Readonly<Record<Handoff["status"], string>> = {
+  pending: "bg-[#fbf0d9] text-[#8b5716]",
+  writing: "bg-[#e8eef0] text-[#3d5a63]",
+  written: "bg-[#e7efe4] text-[#4f6b45]",
+  discarded: "bg-[#f1ece6] text-[#a0958a]",
+};
+
+function Rows({ rows }: { rows: readonly HandoffRow[] }) {
+  return (
+    <dl className="mt-1.5 space-y-1 text-[12px] leading-5">
+      {rows.map((row) => (
+        <div key={row.key} data-handoff-row={row.key} className="flex gap-2">
+          <dt className="w-[5.5em] shrink-0 text-[#a0958a]">{row.label}</dt>
+          <dd className="min-w-0 flex-1 break-words text-[#3f3934]">
+            {"text" in row ? (
+              row.text
+            ) : (
+              <ul className="space-y-0.5">
+                {row.items.map((item, index) => (
+                  <li key={index}>· {item}</li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-0.5 block text-[11px] text-[#8d8277]">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export type HandoffCardProps = {
+  handoff: Handoff;
+  lookupChapterName: LookupChapterName;
+  /** 全局锁定开着：「批准」点不了。 */
+  globalLock: boolean;
+  /** 这条对话正有一轮在跑：「批准」点不了（批准是另发一轮）。 */
+  running: boolean;
+  onSave: (version: number, sheet: Record<string, unknown>) => Promise<HandoffSave>;
+  onApprove: () => void;
+  onDiscard: () => Promise<HandoffDiscard>;
+  /** 写好了：点了到那条提议（「回复」里那张卡）。不给就不画那颗按钮。 */
+  onRevealProposal?: (itemId: string) => void;
+};
+
+export function HandoffCard({ handoff, lookupChapterName, globalLock, running, onSave, onApprove, onDiscard, onRevealProposal }: HandoffCardProps) {
+  /** 改着的那一份：照着第几版改的、框里的字。`null` = 没在改。 */
+  const [editing, setEditing] = useState<{ base: number; draft: Draft } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [discarding, setDiscarding] = useState(false);
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const pending = handoff.status === "pending";
+  // 不是待批准了（批准了、写好了、不要了）：框收起来，改不了了。
+  useEffect(() => {
+    if (!pending) setEditing(null);
+  }, [pending]);
+
+  const rows = handoffRows(handoff.handoff.raw, lookupChapterName);
+  const conflict = editing !== null && editing.base !== handoff.version;
+  const approveBlocked = globalLock
+    ? APPROVE_BLOCKED_BY_GLOBAL_LOCK
+    : running
+      ? APPROVE_BLOCKED_BY_RUNNING
+      : editing !== null
+        ? "你改的还没存：先存，或者放弃改的，再批准。"
+        : null;
+
+  const save = async () => {
+    if (editing === null || saving) return;
+    setSaving(true);
+    setNote(null);
+    // 照现在那一版的版本号存：409 之后作者再点一次「照我改的存」，存到的就是刚摆出来的那一版上。
+    const result = await onSave(handoff.version, sheetFrom(handoff, editing.draft));
+    if (!alive.current) return;
+    setSaving(false);
+    if (result.kind === "saved") {
+      setEditing(null);
+      return;
+    }
+    if (result.kind === "refused") setNote(result.message);
+    // 409：上层已经把现在那一份换上来了（`handoff` 变了），框里的字原样留着，`conflict` 那一句照版本号说。
+  };
+
+  const discard = async () => {
+    if (discarding) return;
+    setDiscarding(true);
+    setNote(null);
+    const result = await onDiscard();
+    if (!alive.current) return;
+    setDiscarding(false);
+    if (result.kind === "failed") setNote(result.message);
+  };
+
+  const set = (key: keyof Draft) => (event: { target: { value: string } }) =>
+    setEditing((was) => (was === null ? was : { ...was, draft: { ...was.draft, [key]: event.target.value } }));
+
+  return (
+    <section
+      data-handoff-card={handoff.id}
+      data-handoff-status={handoff.status}
+      data-handoff-version={handoff.version}
+      aria-label={`交接单（${handoffVersionLine(handoff)}）`}
+      className="mt-2 rounded-lg border border-[#e2d6c3] bg-[#fdfaf4] px-3 py-2"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="text-[13px] font-medium text-[#3f3934]">交接单</span>
+        <span data-handoff-status-label="" className={`rounded px-1.5 text-[11px] leading-5 ${STATUS_CLASS[handoff.status]}`}>
+          {HANDOFF_STATUS_LABELS[handoff.status]}
+        </span>
+        <span data-handoff-version-line="" className="text-[11px] text-[#a0958a]">
+          {handoffVersionLine(handoff)}
+        </span>
+      </div>
+      {handoff.lastError !== null && (
+        <p data-handoff-last-error="" className="mt-1 text-[12px] leading-5 text-[#9a5a00]">
+          上一次没写成：{handoff.lastError.message}
+        </p>
+      )}
+      {editing !== null && conflict && (
+        <p role="status" data-handoff-conflict="" className="mt-1 rounded-md bg-[#fdf1e6] px-2 py-1 text-[12px] leading-5 text-[#9a5a00]">
+          {handoffConflictLine(editing.base, handoff.version)}
+        </p>
+      )}
+      <Rows rows={rows} />
+
+      {editing !== null && (
+        <div data-handoff-editor="" className="mt-2 space-y-1.5 border-t border-[#ece3d6] pt-2">
+          <p className="text-[11px] leading-4 text-[#a0958a]">
+            {HANDOFF_LABELS.place}、{HANDOFF_LABELS.refs}是段号和章，不在这里改：要换跟 AI 说，它重写一版。一行一条的格子，一行写一条。
+          </p>
+          <Field label={HANDOFF_LABELS.goal}>
+            <textarea rows={3} className={FIELD} value={editing.draft.goal} onChange={set("goal")} />
+          </Field>
+          <Field label={HANDOFF_LABELS.viewpoint}>
+            <input className={FIELD} value={editing.draft.viewpoint} onChange={set("viewpoint")} />
+          </Field>
+          <Field label={`${HANDOFF_LABELS.characters}（用顿号隔开）`}>
+            <input className={FIELD} value={editing.draft.characters} onChange={set("characters")} />
+          </Field>
+          <Field label={`${HANDOFF_LABELS.length}（大约多少字）`}>
+            <input inputMode="numeric" className={FIELD} value={editing.draft.length} onChange={set("length")} />
+          </Field>
+          <Field label={`${HANDOFF_LABELS.avoid}（一行一条）`}>
+            <textarea rows={2} className={FIELD} value={editing.draft.avoid} onChange={set("avoid")} />
+          </Field>
+          <Field label={HANDOFF_LABELS.approach}>
+            <textarea rows={3} className={FIELD} value={editing.draft.approach} onChange={set("approach")} />
+          </Field>
+          <Field label={`${HANDOFF_LABELS.details}（一行一条）`}>
+            <textarea rows={3} className={FIELD} value={editing.draft.details} onChange={set("details")} />
+          </Field>
+          <Field label={`${HANDOFF_LABELS.open_questions}（一行一条）`}>
+            <textarea rows={2} className={FIELD} value={editing.draft.open_questions} onChange={set("open_questions")} />
+          </Field>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button type="button" className={PRIMARY} disabled={saving} onClick={() => void save()}>
+              {saving ? "正在存…" : conflict ? `照我改的存（存成第 ${handoff.version + 1} 版）` : "存"}
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={saving}
+              onClick={() => {
+                setEditing(null);
+                setNote(null);
+              }}
+            >
+              {conflict ? "不存了，用现在这一版" : "放弃改的"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {note !== null && (
+        <p role="status" data-handoff-note="" className="mt-1 text-[12px] leading-5 text-[#9a5a00]">
+          {note}
+        </p>
+      )}
+
+      {pending && (
+        <div className="mt-2 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={PRIMARY} disabled={approveBlocked !== null} onClick={onApprove}>
+              批准，开始写
+            </button>
+            {editing === null && (
+              <button type="button" className={BUTTON} onClick={() => setEditing({ base: handoff.version, draft: draftOf(handoff) })}>
+                改
+              </button>
+            )}
+            <button type="button" className={BUTTON} disabled={discarding} onClick={() => void discard()}>
+              不要了
+            </button>
+          </div>
+          {approveBlocked !== null && (
+            <p data-handoff-approve-blocked="" className="text-[11px] leading-4 text-[#a0958a]">
+              {approveBlocked}
+            </p>
+          )}
+        </div>
+      )}
+      {handoff.status === "writing" && <p className="mt-1.5 text-[12px] leading-5 text-[#3d5a63]">正文模型在照这一版写，写好了会记进清单。</p>}
+      {handoff.status === "written" && handoff.proposalItemId !== null && onRevealProposal !== undefined && (
+        <button
+          type="button"
+          data-handoff-reveal=""
+          className="mt-1.5 text-[12px] text-[#8b5716] underline-offset-2 hover:underline"
+          onClick={() => onRevealProposal(handoff.proposalItemId as string)}
+        >
+          看写好的那一条
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** AI 后来又改过的那几次调用的位置上那一行：现在第几版、什么状态、在第几轮（整张卡在那一轮）。 */
+export function HandoffSuperseded({ handoff, roundOrdinal }: { handoff: Handoff; roundOrdinal: number | null }) {
+  return (
+    <p data-handoff-superseded={handoff.id} className="mt-2 rounded-md bg-[#f7f4ef] px-2 py-1 text-[12px] leading-5 text-[#8b8177]">
+      这张交接单后来改过：现在是第 {handoff.version} 版（{HANDOFF_STATUS_LABELS[handoff.status]}）
+      {roundOrdinal === null ? "" : `，在第 ${roundOrdinal} 轮下面`}。
+    </p>
+  );
+}

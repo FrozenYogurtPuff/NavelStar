@@ -1007,6 +1007,8 @@ describe("提议记下的那一条的 id", () => {
     expect(Object.keys(tool).sort()).toEqual([
       "args",
       "callId",
+      // 写交接单那一次写的是哪一张（作者 10-26 再改，交接单卡按它去活的那一份上取）；不是写交接单的那一步是 `null`。
+      "handoffId",
       "id",
       "missed",
       "name",
@@ -1018,6 +1020,7 @@ describe("提议记下的那一条的 id", () => {
       "skillName",
     ]);
     expect(tool.skillName).toBeNull();
+    expect(tool.handoffId).toBeNull();
     expect(tool.proposedKind).toBe("text.replace");
     expect(tool.proposedItem?.base).toEqual({ text: "雨停了" });
     expect(tool.proposedItem?.target).toEqual({ chapter_id: "ch1", anchor: "雨停了" });
