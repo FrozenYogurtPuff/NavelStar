@@ -55,7 +55,11 @@ function proposal(): ChangeItemView {
 
 type Call = { method: string; url: string; body: Record<string, unknown> | null };
 
-function stub(items: ChangeItemView[]): Call[] {
+/**
+ * `lockAnswer`：`POST /locks/toggle` 的回包等它放行才回（缺省当下就回）。那一下乐观的只有章树上那颗锁（`lockPending`），`planWork.locks` 要等
+ * 回包到了才整份换（`session.toggleLock`）；攥着回包，这两拍就分得开。
+ */
+function stub(items: ChangeItemView[], lockAnswer: Promise<void> = Promise.resolve()): Call[] {
   const sets: ChangeSetView[] = [{ id: "s1", threadId: THREAD, roundId: "r1", createdAt: "2026-10-01T00:00:00Z", status: "pending" }];
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -71,7 +75,10 @@ function stub(items: ChangeItemView[]): Call[] {
         return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
       }
       // 点一下锁：这一单只解那一章，解完书里一把锁都没有（真后端回的是这一下之后的全书显式锁）。
-      if (url.endsWith("/locks/toggle")) return json({ revision: 2, locks: [] });
+      if (url.endsWith("/locks/toggle")) {
+        await lockAnswer;
+        return json({ revision: 2, locks: [] });
+      }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
       if (url.includes("/agent/chat")) return json({ detail: "request body must be non-empty JSON" }, 400);
@@ -117,7 +124,8 @@ const chapterLockButton = () => document.querySelector<HTMLElement>('[data-lock-
 
 describe("两样锁都碰到同一条提议：「应用」上说哪一句", () => {
   it("锁着 + 只读锁定开着说「已锁定，解锁后才能应用」；只关只读锁定还是这一句；只解锁变成「只读锁定中，关掉才能应用」", async () => {
-    const calls = stub([proposal()]);
+    let answerLock: () => void = () => {};
+    const calls = stub([proposal()], new Promise<void>((resolve) => (answerLock = resolve)));
     const session = open();
     await waitFor(() => expect(apply()).toBeInTheDocument());
 
@@ -138,9 +146,14 @@ describe("两样锁都碰到同一条提议：「应用」上说哪一句", () =
     act(() => session().setGlobalLock(true));
     await waitFor(() => expect(globalSwitch()).toHaveAttribute("aria-pressed", "true"));
     expect(apply()).toHaveAttribute("title", LOCKED_PROPOSAL_TITLE);
+    // ~~等章树那颗锁变成 `none` 就同步读 `planWork.locks`~~（10-26 be 2b 的门槛偶发红在这一句）：那颗锁是乐观的、一点就变，`locks` 要等
+    // `POST /locks/toggle` 回来才换——机器一忙回包晚一拍（或者排在前面那一次 `PUT /global-lock` 后面），同步读到的还是那一把锁。攥着回包
+    // 20 次红 20 次（fe 10-26 〇乙）。现在回包攥着：先看乐观的那一拍（章树上已经没锁、书里那一把还在），放行之后等 `locks` 真换了再问卡上那一句。
     act(() => session().toggleLock(CHAPTER_LOCK, true));
     await waitFor(() => expect(chapterLockButton()).toHaveAttribute("data-lock", "none"));
-    expect(session().planWork.locks).toEqual([]);
+    expect(session().planWork.locks).toEqual([CHAPTER_LOCK]);
+    act(() => answerLock());
+    await waitFor(() => expect(session().planWork.locks).toEqual([]));
     expect(apply()).toBeDisabled();
     expect(apply()).toHaveAttribute("title", GLOBAL_LOCK_PROPOSAL_TITLE);
 
