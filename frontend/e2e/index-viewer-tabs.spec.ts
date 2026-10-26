@@ -1,3 +1,5 @@
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { organizerDigest, recordAsIndexed, startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startOrganizerWorld, type World } from "./lib/world";
@@ -11,8 +13,11 @@ import { startOrganizerWorld, type World } from "./lib/world";
  * 回收换成一件跨章的事（第 1 章埋下、第 3 章回收）和一件开着的事（第 2 章埋下）；记账照这一章索引里写的记（`recordAsIndexed`）；段摘要是一句固定的。
  * 样书：卷一 c1–c6、卷二 c7–c8，有正文的只有前三章。
  *
- * 截图（四块各一张）放在 `.tmp/index-viewer-tabs/`。
+ * 截图（四块各一张）放在仓库根的 `.tmp/index-viewer-tabs/`（同别的 spec：门槛的「干净」不管根上那个 `.tmp/`）。
  */
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/index-viewer-tabs");
 
 const MODELS = ["tidy-mini"];
 const LETTER = "沈砚没拆的那封信是谁写的";
@@ -108,7 +113,7 @@ test("四块都看到真数据：各章、名字（点开看叫法和出现处�
   await section.getByRole("button", { name: "翻看索引层" }).click();
   const viewer = page.getByRole("dialog", { name: "索引层（只读）" });
   const tab = (label: string) => viewer.getByRole("tab", { name: label, exact: true });
-  const shot = (name: string) => viewer.screenshot({ path: `.tmp/index-viewer-tabs/${name}.png`, animations: "disabled" });
+  const shot = (name: string) => viewer.screenshot({ path: resolve(SHOTS, `${name}.png`), animations: "disabled" });
 
   // 各章。
   await expect(tab("各章")).toHaveAttribute("aria-selected", "true");
