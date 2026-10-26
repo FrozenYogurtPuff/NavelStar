@@ -1861,6 +1861,11 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_text_change": (agent_module.propose_text_change_tool, {
             "chapter_id": "c1", "action": "replace_exact", "new_text": "改", "rationale": "r", "exact_text": "巡夜",
         }),
+        # 交接写正文（作者 10-26）：交接笔记空着，当场回「先写笔记」、一个请求都不发，照样落表一次。
+        "write_prose": (agent_module.write_prose_tool, {
+            "action": "insert_after", "chapter_id": "c1", "after_paragraph": 0, "head": "", "goal": "续写",
+            "notes": {"approach": "", "details": []}, "rationale": "r",
+        }),
         "propose_plan_node": (agent_module.propose_plan_node_tool, {
             "action": "edit_body", "id": "n1", "line_id": None, "parent_id": None, "after_id": None,
             "title": None, "body": "改", "rationale": "r",
@@ -2621,10 +2626,11 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
     # ~~31~~：10-12 加了 decide_proposals（照作者的话采纳 / 拒绝之前的提议）；~~32~~：10-15 加了 propose_note（G 单，笔记和笔记文件夹）；
     # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）；~~34~~：10-15 加了 propose_work_title（F 单，改书名）；
     # ~~35~~：10-26 加了 read_chapter_index（第 1b 步，按章读索引）；~~36~~：10-26 加了 lookup_name（第 2a 步，查名字）；
-    # ~~37~~：10-26 加了 read_book_map、read_open_threads（第 2b 步，全书地图、未回收事项账）。
-    assert len(recorded) == 39
+    # ~~37~~：10-26 加了 read_book_map、read_open_threads（第 2b 步，全书地图、未回收事项账）；~~39~~：10-26 加了 write_prose（交接写正文，
+    # 单子 order-be-writer-model）。
+    assert len(recorded) == 40
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十七个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这四十个名字写死了工具名和参数"
     )
 
 
@@ -3373,8 +3379,8 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories；~~31~~：10-12 加了 decide_proposals；
     # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）；~~34~~：10-15 加了 propose_work_title（F 单）；
     # ~~35~~：10-26 加了 read_chapter_index（第 1b 步）；~~36~~：10-26 加了 lookup_name（第 2a 步）；~~37~~：10-26 加了
-    # read_book_map、read_open_threads（第 2b 步）。
-    assert isinstance(tools, list) and len(tools) == 39
+    # read_book_map、read_open_threads（第 2b 步）；~~39~~：10-26 加了 write_prose（交接写正文，一直在清单里，全局锁定除外）。
+    assert isinstance(tools, list) and len(tools) == 40
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

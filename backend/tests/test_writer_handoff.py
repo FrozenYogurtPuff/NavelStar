@@ -1,0 +1,583 @@
+"""交接写正文（`write_prose`，单子 order-be-writer-model；作者 10-26 认了 `docs/调研-正文模型与交接-20261026.md` 第六节第 1 步，又改了第九节）。
+
+走产品入口（`POST /agent/chat`，停止那一条直接走 `agent.dispatch`），用产品的模型类（`EffortRetryModel`），只在最底层（httpx 的 transport）截：
+对话模型、正文模型各一个假的服务商，记下每一次请求的原样请求体。带 `tools` 的是对话那一轮的请求；不带 `tools` 的是交接——没选正文模型时它打到
+对话模型那一个服务商上（作者 10-26 改：「没有定义正文模型的时候，使用同一个模型」），选了就打到正文模型那一个上。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+
+import backend.agent as agent_module
+import backend.settings as settings_module
+import backend.writer as writer_module
+from backend.app import create_app
+from backend.change_set import list_thread_items
+from backend.collab import load_thread, set_global_lock
+from backend.settings import user_settings_path
+from backend.storage import create_package
+from backend.writing_rules import create_writing_rule
+
+THREAD = "work~01WRITERHANDOFF000000000001"
+FOCUS = {"kind": "chapter", "id": "c3"}
+CHAT = "gemini-3.8-flash-n"
+PEN = "pen-1"
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _paragraphs(number: int, count: int) -> list[str]:
+    lines = []
+    for p in range(1, count + 1):
+        if p % 3 == 0:
+            lines.append(f"「第{number}回第{p}段，灯先别吹。」沈砚把青绫纸压在名册底下，低声说。")
+        else:
+            lines.append(f"第{number}回第{p}段：雨声一阵紧一阵，巡夜司的灯笼在檐下晃，沈砚没有抬头。")
+    return lines
+
+
+CHAPTERS = {n: _paragraphs(n, 6) for n in (1, 2, 3)}
+SEED: dict[str, Any] = {
+    "title": "交接", "volumes": [],
+    "chapters": [{"id": f"c{n}", "position": n - 1, "title": f"第{n}回", "text": "\n".join(CHAPTERS[n]), "beats": []} for n in (1, 2, 3)],
+    "timeNodes": [], "lines": [], "nodes": [], "concepts": [], "relations": [], "materials": [],
+}
+RULES: list[tuple[str, str, list[str] | None, bool]] = [
+    ("wr-all", "人物对话不加引号以外的标点。", None, True),
+    ("wr-text", "正文里不写心理独白，用动作和对白带出来。", ["text"], True),
+    ("wr-outline", "章纲只写事件，不写心理。", ["outline"], True),
+    ("wr-off", "停用的这一条不该出现。", ["text"], False),
+]
+# 开场清单原样：当前章 c3 的全文在里面（前端 `renderEntry` 的 chapter 那一种：`c3 · 第3回（当前章）` 下一行是全文）。
+CONTEXT = "【写作守则】\nwr-all · 人物对话不加引号以外的标点。\n【前后文】\nc3 · 第3回（当前章）\n" + "\n".join(CHAPTERS[3])
+AUTHOR = "接着第3回往下写一段，沈砚出门去巡夜。"
+FIRST = "沈砚推门出去，雨还没停，檐下的水一串一串往下掉。\n他把灯笼提高了一点，照见巷口那块旧石碑。"
+SECOND = "石碑后面有人影一闪，他没出声，脚下慢了半步。\n「谁？」他问。"
+
+
+def _handoff(**changes: Any) -> dict[str, Any]:
+    args: dict[str, Any] = {
+        "action": "insert_after", "chapter_id": "c3", "after_paragraph": 6, "head": CHAPTERS[3][5][:12],
+        "goal": "沈砚出门巡夜，收在他看见石碑后的人影。", "viewpoint": "沈砚", "characters": ["沈砚"], "length": 1200,
+        "avoid": ["不写此刻之后才发生的旧案真相"],
+        "refs": [{"chapter_id": "c1", "paragraph_start": 0, "paragraph_end": 2}],
+        "notes": {"approach": "先写雨夜出门，再写巷口，收在人影上。", "details": ["沈砚此刻左手受了伤，提灯用右手", "巡夜司的灯笼是白纸的"],
+                  "open_questions": ["人影是不是旧识，先不点破"]},
+        "rationale": "接着上一段写巡夜。",
+    }
+    args.update(changes)
+    return args
+
+
+@pytest.fixture(autouse=True)
+def _fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings_module, "_EFFORT_CEILING", {})
+    monkeypatch.setattr(settings_module, "_CACHE_KEY_UNSUPPORTED", set())
+    monkeypatch.setattr(settings_module, "_CACHE_CONTROL_UNSUPPORTED", set())
+    monkeypatch.setattr(settings_module, "_CACHE_TTL_UNSUPPORTED", set())
+
+
+@pytest.fixture
+def book(tmp_path: Path) -> Path:
+    package = tmp_path / "交接.navelstar"
+    create_package(package, SEED)
+    for rule_id, text, scope, enabled in RULES:
+        create_writing_rule(str(package), text, rule_id, scope=scope, enabled=enabled)
+    # 「续写与改写」照真的那一份（测试的内置技能文件夹是空的临时目录，见 conftest）：交接包从它按标题取六节、读「文字层与 AI 味」。
+    builtin = Path(os.environ["NAVELSTAR_BUILTIN_SKILLS"])
+    builtin.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(ROOT / "backend" / "builtin_skills" / "续写与改写", builtin / "续写与改写")
+    return package
+
+
+def _settings(*, writer: dict[str, Any] | None = None, pen_enabled: bool = True) -> None:
+    """对话模型选着档案甲的 `CHAT`（思考深度 high）；`writer` 给了就是正文模型那一格（档案乙的 `PEN`）。"""
+    path = user_settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    value: dict[str, Any] = {
+        "version": 3,
+        "profiles": [
+            {"id": "a", "name": "档案甲", "baseUrl": "http://chat/v1", "apiKey": "sk-chat-000000", "enabled": True, "enabledModels": [CHAT]},
+            {"id": "b", "name": "档案乙", "baseUrl": "http://pen/v1", "apiKey": "sk-pen-0000000", "enabled": pen_enabled, "enabledModels": [PEN]},
+        ],
+        "agent": {"profileId": "a", "profileName": "档案甲", "model": CHAT, "reasoningEffort": "high"},
+    }
+    if writer is not None:
+        value["writer"] = writer
+    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+
+
+def _chunk(model: str, delta: dict[str, Any] | None, finish: str | None = None, usage: dict[str, Any] | None = None) -> str:
+    payload: dict[str, Any] = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": model,
+                               "choices": [] if delta is None else [{"index": 0, "delta": delta, "finish_reason": finish}]}
+    if usage is not None:
+        payload["usage"] = usage
+    return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+
+
+def _sse(text: str) -> httpx2.Response:
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=text.encode())
+
+
+WRITER_USAGE = {"prompt_tokens": 9000, "completion_tokens": 300, "prompt_tokens_details": {"cached_tokens": 6000}}
+
+
+def _prose_sse(model: str, prose: str) -> str:
+    """正文模型回的一次：先「好的，以下是……：」一行开场白和一个空行（`clean_prose` 要去掉的），正文十几个字一块地流，最后一块带用量。"""
+    text = "好的，以下是这一段：\n\n" + prose
+    pieces = [text[at:at + 12] for at in range(0, len(text), 12)]
+    out = _chunk(model, {"role": "assistant", "content": ""})
+    out += "".join(_chunk(model, {"content": piece}) for piece in pieces)
+    out += _chunk(model, {}, "stop") + _chunk(model, None, usage=WRITER_USAGE) + "data: [DONE]\n\n"
+    return out
+
+
+Reply = list[tuple[str, dict[str, Any]]] | str
+
+
+class Providers:
+    """两个假的服务商。`chat` 收对话那一轮（带 tools，照 `script` 回）和没选正文模型时的交接（不带 tools，照 `prose` 回）；`pen` 收选了正文模型时的交接。"""
+
+    def __init__(self, script: list[Reply], prose: list[str], *, before_reply: Callable[[int], None] | None = None) -> None:
+        self.script, self.prose = script, list(prose)
+        self.chat: list[dict[str, Any]] = []
+        self.chat_handoffs: list[dict[str, Any]] = []
+        self.pen: list[dict[str, Any]] = []
+        self.built: list[tuple[str, str]] = []
+        self.before_reply = before_reply
+        self.calls = 0
+
+    def _handoff(self, model: str, body: dict[str, Any]) -> httpx2.Response:
+        return _sse(_prose_sse(model, self.prose.pop(0)))
+
+    def chat_handler(self, request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if "tools" not in body:
+            self.chat_handoffs.append(body)
+            return self._handoff(CHAT, body)
+        self.chat.append(body)
+        if self.before_reply is not None:
+            self.before_reply(len(self.chat))
+        reply = self.script[min(len(self.chat) - 1, len(self.script) - 1)]
+        if isinstance(reply, str):
+            return _sse(_chunk(CHAT, {"role": "assistant", "content": reply}) + _chunk(CHAT, {}, "stop") + "data: [DONE]\n\n")
+        calls = []
+        for index, (name, args) in enumerate(reply):
+            self.calls += 1
+            calls.append({"index": index, "id": f"call-{self.calls:04d}", "type": "function",
+                          "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
+        return _sse(_chunk(CHAT, {"role": "assistant", "tool_calls": calls}) + _chunk(CHAT, {}, "tool_calls") + "data: [DONE]\n\n")
+
+    def pen_handler(self, request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        self.pen.append(body)
+        return self._handoff(PEN, body)
+
+    @staticmethod
+    def model(name: str, handler: Callable[[httpx2.Request], Any], base: str) -> Any:
+        from openai import AsyncOpenAI
+        from pydantic_ai.providers.openai import OpenAIProvider
+
+        client = AsyncOpenAI(base_url=base, api_key="sk-test", http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+        return settings_module.EffortRetryModel(name, provider=OpenAIProvider(openai_client=client))
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(agent_module, "configured_model", lambda *args: self.model(CHAT, self.chat_handler, "http://chat/v1"))
+
+        def build(provider: dict[str, Any], model_name: str) -> Any:
+            self.built.append((str(provider.get("id")), model_name))
+            return self.model(model_name, self.pen_handler, str(provider.get("baseUrl")))
+
+        monkeypatch.setattr(settings_module, "build_model", build)
+
+    @property
+    def handoffs(self) -> list[dict[str, Any]]:
+        return self.chat_handoffs + self.pen
+
+
+def _post(package: Path, words: str = AUTHOR, context: str = CONTEXT, run: str = "run-1") -> Any:
+    client = TestClient(create_app(package))
+    response = client.post("/agent/chat", headers={"x-agent-thread-id": THREAD, "x-agent-focus": json.dumps(FOCUS)}, json={
+        "threadId": THREAD, "runId": run, "messages": [{"id": f"m-{run}", "role": "user", "content": words}],
+        "tools": [], "context": [], "forwardedProps": {"contextText": context},
+    })
+    assert response.status_code == 200, response.text
+    assert "RUN_ERROR" not in response.text, response.text[-1500:]
+    return response
+
+
+def _results(package: Path, tool: str = "write_prose") -> list[dict[str, Any]]:
+    thread = load_thread(package, THREAD)
+    assert thread is not None
+    return [call["result"] for one in thread["rounds"] for call in one["toolCalls"] if call["name"] == tool]
+
+
+def _sent(body: dict[str, Any]) -> str:
+    """一次交接请求里发出去的字（system 和 user 连起来，同交接包里块与块之间的空一行）。"""
+    return "\n\n".join(str(message.get("content")) for message in body["messages"])
+
+
+def _block(sent: str, label: str) -> str:
+    """交接包里 `【label】` 那一块的正文。块与块之间空一行、下一块以「【名字】」起头；块里的段号是「【12】」、前面只有一个换行，不会被切开。"""
+    for part in f"\n\n{sent}".split("\n\n【"):
+        if part.startswith(f"{label}】\n"):
+            return part[len(label) + 2:]
+    raise AssertionError(f"交接包里没有「{label}」那一块")
+
+
+def _run(package: Path, monkeypatch: pytest.MonkeyPatch, script: list[Reply], prose: list[str], **kwargs: Any) -> Providers:
+    providers = Providers(script, prose, **kwargs)
+    providers.install(monkeypatch)
+    _post(package)
+    return providers
+
+
+# ---------------------------------------------------------------------------
+# 交给谁写
+# ---------------------------------------------------------------------------
+
+
+def test_without_a_writer_model_the_handoff_goes_to_this_rounds_chat_model_without_tools(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """没选正文模型（作者 10-26 改）：交接打到这一轮的对话模型（同一个服务商、同一个模型、同一档思考深度），不带工具；交接包里有说明、六节、
+    写正文的守则全文、开场清单原样、作者原话原样、交接单、交接笔记。"""
+    _settings()
+    providers = _run(book, monkeypatch, [[("write_prose", _handoff())], "写好了。"], [FIRST])
+    assert providers.pen == [] and providers.built == []
+    assert len(providers.chat_handoffs) == 1
+    handoff = providers.chat_handoffs[0]
+    assert "tools" not in handoff and "tool_choice" not in handoff
+    assert handoff["model"] == CHAT
+    assert handoff["reasoning_effort"] == providers.chat[0]["reasoning_effort"] == "high"
+    sent = _sent(handoff)
+    assert writer_module.INSTRUCTIONS in sent
+    for heading in ("## 态度", "## 写之前先定这一段的目的", "## 总原则", "## 别写出 AI 味", "## 三种活怎么做", "## 自检"):
+        assert heading in sent, heading
+    assert "## 动笔前" not in sent and "## 落到作品里" not in sent
+    rules = _block(sent, writer_module.RULES_LABEL)
+    assert "人物对话不加引号以外的标点。" in rules and "正文里不写心理独白，用动作和对白带出来。" in rules
+    assert "章纲只写事件" not in sent and "停用的这一条不该出现。" not in sent
+    assert _block(sent, writer_module.OPENING_LABEL) == CONTEXT
+    assert _block(sent, writer_module.AUTHOR_LABEL) == AUTHOR
+    assert "这一段要完成什么：沈砚出门巡夜，收在他看见石碑后的人影。" in sent
+    assert "思路：先写雨夜出门，再写巷口，收在人影上。" in sent and "- 沈砚此刻左手受了伤，提灯用右手" in sent
+    assert "- 人影是不是旧识，先不点破" in sent
+    # 回给对话模型：propose_text_change 那样的回包，加上全文、写的是谁、交接包各块多少字。
+    result = _results(book)[0]
+    assert result["prose"] == FIRST
+    assert result["item"]["payload"]["text"] == FIRST and result["item"]["kind"] == "text.insert"
+    assert result["writer"] == {"profileName": "档案甲", "model": CHAT, "usesChatModel": True}
+    labels = [one["label"] for one in result["package"]]
+    assert labels == [writer_module.INSTRUCTIONS_LABEL, writer_module.SKILL_LABEL, writer_module.TEXT_LAYER_LABEL,
+                      writer_module.RULES_LABEL, writer_module.OPENING_LABEL, writer_module.AROUND_LABEL, writer_module.REFS_LABEL,
+                      writer_module.STYLE_LABEL, writer_module.FORM_LABEL, writer_module.NOTES_LABEL, writer_module.AUTHOR_LABEL]
+    assert all(one["chars"] > 0 for one in result["package"])
+    # 记进清单的就是这一条；守则全文照旧附（写正文那一档，`_attach_rules`）——这一轮前端没说 ruleScopes，开场里本来就是全文，不再附。
+    items = list_thread_items(book, THREAD)
+    assert [(item["kind"], item["payload"]["text"]) for item in items] == [("text.insert", FIRST)]
+    # 这一轮记的对话模型发了几次、真发出去的哪一档：只有对话那两次，交接那一次不算进去。
+    thread = load_thread(book, THREAD)
+    assert thread is not None and thread["rounds"][0]["model"]["sentEfforts"] == ["high", "high"]
+
+
+def test_a_chosen_writer_model_gets_the_handoff_and_the_chat_model_gets_none(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(writer={"profileId": "b", "profileName": "档案乙", "model": PEN, "reasoningEffort": "xhigh"})
+    providers = _run(book, monkeypatch, [[("write_prose", _handoff())], "写好了。"], [FIRST])
+    assert providers.chat_handoffs == []
+    assert providers.built == [("b", PEN)]
+    assert len(providers.pen) == 1
+    assert "tools" not in providers.pen[0]
+    assert providers.pen[0]["model"] == PEN and providers.pen[0]["reasoning_effort"] == "xhigh"
+    assert _results(book)[0]["writer"] == {"profileName": "档案乙", "model": PEN, "usesChatModel": False}
+
+
+@pytest.mark.parametrize("change", [
+    lambda: _settings(writer={"profileId": "b", "profileName": "档案乙", "model": PEN, "reasoningEffort": None}, pen_enabled=False),
+    lambda: _settings(writer={"profileId": "gone", "profileName": "删掉的", "model": PEN, "reasoningEffort": None}),
+], ids=["profile-disabled", "profile-deleted"])
+def test_a_chosen_but_unusable_writer_model_sends_nothing_and_never_falls_back_to_the_chat_model(
+    book: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[[], None],
+) -> None:
+    """选了正文模型却用不了：一个请求都不发，回一句人话；**不悄悄换成对话模型**（作者 10-26 改）。"""
+    change()
+    providers = _run(book, monkeypatch, [[("write_prose", _handoff())], "没写成。"], [FIRST])
+    assert providers.handoffs == [] and providers.built == []
+    result = _results(book)[0]
+    assert result["error"] == "writer_unavailable"
+    assert result["message"].startswith("正文模型") and "没写" in result["message"]
+    assert list_thread_items(book, THREAD) == []
+
+
+# ---------------------------------------------------------------------------
+# 先查：一个请求都不发
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("notes", [
+    {"approach": "  ", "details": ["沈砚左手受了伤"], "open_questions": []},
+    {"approach": "先写出门。", "details": [], "open_questions": []},
+    {"approach": "先写出门。", "details": ["  "]},
+], ids=["no-approach", "no-details", "blank-details"])
+def test_handoff_notes_left_empty_send_nothing(book: Path, monkeypatch: pytest.MonkeyPatch, notes: dict[str, Any]) -> None:
+    _settings()
+    providers = _run(book, monkeypatch, [[("write_prose", _handoff(notes=notes))], "先写笔记。"], [FIRST])
+    assert providers.handoffs == []
+    result = _results(book)[0]
+    assert result["error"] == "missing_notes" and "交接笔记没写" in result["message"]
+
+
+def _lock_c3(book: Path) -> None:
+    response = TestClient(create_app(book)).post("/locks/toggle", json={"kind": "chapter", "id": "c3"})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("case", ["locked", "global-lock-mid-round", "wrong-head", "paragraph-out-of-range", "bad-ref", "missing-chapter"])
+def test_nothing_is_sent_when_the_spot_cannot_take_the_prose(book: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    """锁着 / 跑到一半作者打开了全局锁定 / 段号对不上 / 要照应的前文找不到：正文模型一个请求都没收到，对话模型拿到一句人话。"""
+    _settings()
+    args = _handoff()
+    before: Callable[[int], None] | None = None
+    if case == "locked":
+        _lock_c3(book)
+    elif case == "global-lock-mid-round":
+        # 这一轮开跑时没锁（工具清单里有 write_prose），模型调它之前作者打开了全局锁定。
+        def lock_before_the_first_reply(count: int) -> None:
+            if count == 1:
+                set_global_lock(book, True)
+
+        before = lock_before_the_first_reply
+    elif case == "wrong-head":
+        args = _handoff(head="对不上的开头")
+    elif case == "paragraph-out-of-range":
+        args = _handoff(after_paragraph=9, head=CHAPTERS[3][5][:12])
+    elif case == "bad-ref":
+        args = _handoff(refs=[{"chapter_id": "c1", "paragraph_start": 4, "paragraph_end": 9}])
+    else:
+        args = _handoff(chapter_id="c9")
+    providers = _run(book, monkeypatch, [[("write_prose", args)], "没写成。"], [FIRST], before_reply=before)
+    assert providers.handoffs == []
+    result = _results(book)[0]
+    assert result["error"] == "invalid_target", result
+    assert result["message"], result
+    assert list_thread_items(book, THREAD) == []
+
+
+def test_under_the_global_lock_the_tool_is_not_offered(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings()
+    set_global_lock(book, True)
+    providers = _run(book, monkeypatch, ["只读着呢。"], [])
+    names = [tool["function"]["name"] for tool in providers.chat[0]["tools"]]
+    assert "write_prose" not in names and "read_chapter" in names
+
+
+def test_without_the_global_lock_the_tool_is_always_offered_whether_or_not_a_writer_is_chosen(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """作者 10-26 改：没选正文模型也走交接，工具一直在（全局锁定除外）。"""
+    _settings()
+    providers = _run(book, monkeypatch, ["好。"], [])
+    names = [tool["function"]["name"] for tool in providers.chat[0]["tools"]]
+    assert "write_prose" in names
+    assert names.index("write_prose") == names.index("propose_text_change") + 1
+
+
+# ---------------------------------------------------------------------------
+# 交接包
+# ---------------------------------------------------------------------------
+
+
+def test_the_second_handoff_in_a_round_sees_what_the_first_one_wrote(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """一轮里接着写同一章：第二块动笔时第一块还只是提议。交接包的前文现读、叠上这条对话里还没采纳的提议，第二次的前文里有第一次写的字，
+    写明「以这一份为准」。段号照书（第一块还没进书），同 propose_text_change。"""
+    _settings()
+    providers = _run(book, monkeypatch, [[("write_prose", _handoff())], [("write_prose", _handoff(goal="接着写人影。"))], "两段都写好了。"],
+                     [FIRST, SECOND])
+    assert len(providers.chat_handoffs) == 2
+    first, second = (_sent(body) for body in providers.chat_handoffs)
+    around = _block(second, writer_module.AROUND_LABEL)
+    assert "以这一份为准" in around
+    # 叠的是 `_merged_work` 那一份：按段号插的待定提议叠在一章末尾、和前一段之间不加换行（`contracts/change-transform-cases.json` 的
+    # insert/appends-with-no-separator），所以这里只问字在不在、在不在插入点前面，不问段号。
+    assert "沈砚推门出去，雨还没停" in around and "他把灯笼提高了一点" in around
+    assert around.index("他把灯笼提高了一点") < around.index("（新写的这一段插在这里）")
+    # 第一次：写的那一章就是开场清单的当前章、书里也没变，不重复附。
+    first_around = _block(first, writer_module.AROUND_LABEL)
+    assert "就是开场清单里的当前章" in first_around and CHAPTERS[3][0] not in first_around
+    assert [item["payload"]["text"] for item in list_thread_items(book, THREAD)] == [FIRST, SECOND]
+
+
+def test_a_spot_outside_the_opening_chapter_is_attached_with_numbers(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """写在开场清单当前章以外的一章（c2 中间）：附前后几段原文、段号、要换掉的那几段；c2 开头不到 30 段，上一章结尾也带上。"""
+    _settings()
+    args = _handoff(action="replace_range", chapter_id="c2", after_paragraph=None, from_paragraph=3, to_paragraph=4,
+                    head=CHAPTERS[2][2][:12])
+    providers = _run(book, monkeypatch, [[("write_prose", args)], "换好了。"], [FIRST])
+    around = _block(_sent(providers.chat_handoffs[0]), writer_module.AROUND_LABEL)
+    assert around.startswith("以这一份为准：c2《第2回》")
+    assert f"【6】{CHAPTERS[1][5]}" in around  # 上一章 c1 的结尾
+    assert f"【2】{CHAPTERS[2][1]}" in around
+    replaced = around.split("（下面这几段要换掉，新写的这一段换进来）", 1)[1].split("（要换掉的到这里为止）", 1)[0]
+    assert f"【3】{CHAPTERS[2][2]}" in replaced and f"【4】{CHAPTERS[2][3]}" in replaced
+    assert f"【5】{CHAPTERS[2][4]}" in around.split("（要换掉的到这里为止）", 1)[1]
+    assert _results(book)[0]["item"]["kind"] == "text.replace"
+
+
+def test_refs_and_style_examples_are_read_from_the_book(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings()
+    providers = _run(book, monkeypatch, [[("write_prose", _handoff())], "写好了。"], [FIRST])
+    sent = _sent(providers.chat_handoffs[0])
+    refs = _block(sent, writer_module.REFS_LABEL)
+    assert f"【1】{CHAPTERS[1][0]}" in refs and f"【2】{CHAPTERS[1][1]}" in refs and CHAPTERS[1][2] not in refs
+    style = _block(sent, writer_module.STYLE_LABEL)
+    assert style.count("「沈砚」") == writer_module.STYLE_EXAMPLES_LIMIT
+    assert "灯先别吹" in style
+
+
+def test_a_new_chapter_is_recorded_like_propose_chapter_add(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings()
+    args = _handoff(action="new_chapter", chapter_id=None, after_paragraph=None, head=None, after_id="c3", title="夜巡")
+    providers = _run(book, monkeypatch, [[("write_prose", args)], "新的一章写好了。"], [FIRST])
+    around = _block(_sent(providers.chat_handoffs[0]), writer_module.AROUND_LABEL)
+    assert "接在 c3《第3回》后面" in around and f"【6】{CHAPTERS[3][5]}" in around
+    result = _results(book)[0]
+    assert result["item"]["kind"] == "chapter.add"
+    assert result["item"]["payload"]["text"] == FIRST and result["item"]["payload"]["title"] == "夜巡"
+
+
+# ---------------------------------------------------------------------------
+# 停止
+# ---------------------------------------------------------------------------
+
+
+class SlowPen:
+    """没选正文模型时的那一个服务商（对话、交接都打到它）：对话照 `script` 回；交接的回包一块一块慢慢流（每块 50ms、最多 200 块），记下流了几块、
+    有没有流完、对面是不是半路关了。"""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.sent = 0
+        self.finished = False
+        self.closed = False
+        self.chat = 0
+
+    async def _body(self) -> AsyncIterator[bytes]:
+        try:
+            yield _chunk(CHAT, {"role": "assistant", "content": ""}).encode()
+            for index in range(200):
+                yield _chunk(CHAT, {"content": f"第{index}块字。"}).encode()
+                self.sent += 1
+                if self.sent == 3:
+                    self.started.set()
+                await asyncio.sleep(0.05)
+            yield (_chunk(CHAT, {}, "stop") + "data: [DONE]\n\n").encode()
+            self.finished = True
+        finally:
+            if not self.finished:
+                self.closed = True
+
+    def handler(self, request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if "tools" not in body:
+            return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=self._body())
+        self.chat += 1
+        args = json.dumps(_handoff(), ensure_ascii=False)
+        calls = [{"index": 0, "id": "call-0001", "type": "function", "function": {"name": "write_prose", "arguments": args}}]
+        return _sse(_chunk(CHAT, {"role": "assistant", "tool_calls": calls}) + _chunk(CHAT, {}, "tool_calls") + "data: [DONE]\n\n")
+
+
+def test_stopping_mid_handoff_cancels_the_writer_request_and_records_nothing(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """作者点停止（前端掐断这一次 `POST /agent/chat`）时正文模型正流到一半：那一次请求跟着断（服务商那头的回包被关掉、没流完），清单里没有这一条。
+    同 `test_stop_reply.py` 的造法：直接走 `agent.dispatch`，读回包的任务一取消就是掐断；在同一个事件循环里等（出了 `asyncio.run` 再等，循环收尾
+    会替产品把请求关掉）。"""
+    from .test_partial_round import _response
+
+    _settings()
+    pen = SlowPen()
+    monkeypatch.setattr(agent_module, "configured_model", lambda *args: Providers.model(CHAT, pen.handler, "http://chat/v1"))
+    monkeypatch.setattr("backend.tests.test_partial_round.THREAD", THREAD)
+
+    async def run() -> None:
+        response = await _response(book, "run-stop", AUTHOR)
+
+        async def read() -> None:
+            async for _chunk_bytes in response.body_iterator:
+                pass
+
+        reader = asyncio.create_task(read())
+        await asyncio.wait_for(pen.started.wait(), 10)
+        reader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reader
+        deadline = asyncio.get_running_loop().time() + 5
+        while not (pen.closed or pen.finished) and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.05)
+
+    asyncio.run(run())
+    assert pen.closed and not pen.finished, (pen.sent, pen.closed, pen.finished)
+    assert pen.sent < 60
+    assert list_thread_items(book, THREAD) == []
+    thread = load_thread(book, THREAD)
+    assert thread is not None and [one["ended"] for one in thread["rounds"]] == ["stopped"]
+
+
+# ---------------------------------------------------------------------------
+# 800 字（作者 10-26 改：一律生效，不看选没选正文模型）
+# ---------------------------------------------------------------------------
+
+
+def _long(count: int) -> str:
+    unit = "雨声一阵紧一阵，巡夜司的灯笼在檐下晃。"
+    text = (unit * (count // len(unit) + 1))[:count]
+    assert agent_module.manuscript_character_count(text) == count
+    return text
+
+
+@pytest.mark.parametrize("writer", [None, {"profileId": "b", "profileName": "档案乙", "model": PEN, "reasoningEffort": None}],
+                         ids=["no-writer", "writer-chosen"])
+@pytest.mark.parametrize(("tool", "make"), [
+    ("propose_text_change", lambda text: {"chapter_id": "c3", "action": "insert_after", "after_paragraph": 6, "head": CHAPTERS[3][5][:12],
+                                          "new_text": text, "rationale": "续写"}),
+    ("propose_chapter", lambda text: {"action": "add", "title": "夜巡", "after_id": "c3", "text": text, "rationale": "新的一章"}),
+], ids=["text-change", "chapter-add"])
+def test_new_prose_over_800_characters_is_sent_back_to_write_prose(
+    book: Path, monkeypatch: pytest.MonkeyPatch, tool: str, make: Callable[[str], dict[str, Any]], writer: dict[str, Any] | None,
+) -> None:
+    _settings(writer=writer)
+    _run(book, monkeypatch, [[(tool, make(_long(801)))], [(tool, make(_long(800)))], "好。"], [])
+    refused, kept = _results(book, tool)
+    assert refused["error"] == "too_long" and refused["message"].startswith(agent_module.DIRECT_PROSE_TOO_LONG)
+    assert "error" not in kept, kept
+    assert [len(item["payload"]["text"]) for item in list_thread_items(book, THREAD)] == [800]
+
+
+# ---------------------------------------------------------------------------
+# 单元：开场白、六节
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("raw", "kept"), [
+    ("好的，以下是续写的正文：\n\n沈砚推门。\n\n雨没停。", "沈砚推门。\n雨没停。"),
+    ("以下是第三段\n沈砚推门。", "沈砚推门。"),
+    ("明白。\n沈砚推门。", "沈砚推门。"),
+    ("  沈砚推门。\n雨没停。  ", "沈砚推门。\n雨没停。"),
+    ("「好的，」他说，「以下是我要说的：」\n沈砚推门。", "「好的，」他说，「以下是我要说的：」\n沈砚推门。"),
+    ("好的这一夜雨下得很大，沈砚推门出去，站在檐下看了很久很久，一直到灯芯爆了第三下，他才回头。\n雨没停。",
+     "好的这一夜雨下得很大，沈砚推门出去，站在檐下看了很久很久，一直到灯芯爆了第三下，他才回头。\n雨没停。"),
+    ("好的，以下是正文：", ""),
+], ids=["lead-and-blank-lines", "lead-without-colon", "short-ack", "whitespace", "dialogue-kept", "long-line-kept", "only-lead"])
+def test_clean_prose_drops_one_leading_preamble_line(raw: str, kept: str) -> None:
+    assert writer_module.clean_prose(raw) == kept
+
+
+def test_the_six_sections_come_from_the_real_skill_file_by_heading() -> None:
+    body = (ROOT / "backend" / "builtin_skills" / "续写与改写" / "SKILL.md").read_text(encoding="utf-8")
+    picked = writer_module.skill_sections(body)
+    headings = [line for line in picked.split("\n") if line.startswith("## ")]
+    assert [line[3:] for line in headings] == ["态度", "写之前先定这一段的目的（宝剑）", "总原则", "别写出 AI 味", "三种活怎么做", "自检"]
+    assert "### 续写 / 写下一章" in picked and "## 动笔前" not in picked and "## 参考文件" not in picked

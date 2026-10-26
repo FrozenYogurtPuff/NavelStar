@@ -87,6 +87,25 @@
     "head",
     "exact_text"
   ],
+  "write_prose": [
+    "action",
+    "chapter_id",
+    "after_paragraph",
+    "from_paragraph",
+    "to_paragraph",
+    "head",
+    "volume_id",
+    "after_id",
+    "title",
+    "goal",
+    "viewpoint",
+    "characters",
+    "length",
+    "avoid",
+    "refs",
+    "notes",
+    "rationale"
+  ],
   "propose_plan_node": [
     "action",
     "id",

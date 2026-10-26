@@ -156,7 +156,7 @@ from .rule_scopes import (
     attached_rules_text,
     normalize_scope,
 )
-from .run_errors import RUN_ERROR_SENTENCES, run_error_code
+from .run_errors import EMPTY_REPLY, RUN_ERROR_SENTENCES, run_error_code
 from .settings import (
     REASONING_EFFORTS,
     chat_selection,
@@ -169,6 +169,9 @@ from .skills import forced_skills, forced_skills_section, read_skill, skills_pro
 from .storage import load_work
 from .style_examples import KINDS as STYLE_KINDS
 from .style_examples import find_style_examples
+from .text_metrics import manuscript_character_count
+from .writer import REFS_LIMIT as PROSE_REFS_LIMIT
+from .writer import Handoff, WriterTally
 
 # 一轮读太多先提醒（作者 10-21 转来的使用意见第 5 条：「它连读了 10 章正文、13 张卡、4 个节点（34 次工具调用，446 秒），最后 `RUN_ERROR: Streamed
 # response ended without content or tool calls`，一个字没出……建议：每轮给模型一个读取预算的提示」）。这一轮读工具交回给模型的字数（结果的 JSON，
@@ -223,7 +226,7 @@ def read_budget_note(chars: int) -> str:
 # 写哪一类内容的工具（作者 10-21 使用意见第 8 条，`rule_scopes` 四档）：调用成功时，这一档里开场只列了开头的守则附上全文
 # （`AgentDeps._attach_rules`）。写作守则、笔记、书名不在四档里。拆章并章、卷、章的增删改名、节拍都算大纲（章怎么分、叫什么、节拍怎么排）。
 RULE_SCOPE_TOOLS: dict[str, str] = {
-    "propose_text_change": "text",
+    "propose_text_change": "text", "write_prose": "text",
     "propose_outline": "outline", "propose_volume": "outline", "propose_chapter": "outline",
     "propose_chapter_structure": "outline", "propose_beat": "outline", "propose_beat_structure": "outline",
     "propose_story_line": "plan", "propose_plan_node": "plan", "propose_text_ref": "plan", "propose_time_point": "plan",
@@ -255,6 +258,15 @@ class AgentDeps:
     # 这一轮已经在工具返回里附过那一段的几档（同一档只附一次），和已经附过全文的那几条守则的 id（一条一轮全文最多一次，CONTROL 10-22）。
     rule_sections_attached: set[str] = field(default_factory=set, repr=False)
     rules_attached: set[str] = field(default_factory=set, repr=False)
+    # 交接写正文（`write_prose`，作者 10-26）要的：作者这一轮的原话、这一轮的开场清单原样（交接包里各一块），这一轮的对话模型和选的那一个
+    # （没选正文模型时交接就用它，`writer.choose_writer`），这一轮交接用了多少（`writer.WriterTally`，存进 `collab.round_writer`），进行中那一行
+    # （写的时候接着报，`_LiveRound`）。`dispatch` 填；直接调工具的测试不填，`write_prose` 照样能跑（只是不报进行中那一行）。
+    user_message: str = ""
+    context_text: str = ""
+    chat_model: Any = field(default=None, repr=False)
+    chat_selection: dict[str, Any] | None = None
+    writer: WriterTally = field(default_factory=lambda: WriterTally(), repr=False)
+    live: Any = field(default=None, repr=False)
     # 这一轮收尾那一下（`close`）之后才落定的工具调用怎么记（`record_late`），见 `close` 上那一段。
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _closed: bool = field(default=False, repr=False)
@@ -443,7 +455,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 - 通读或拆书：先 list_chapters 列目录（全书的卷和卷纲在回包的 volumes 里），再按需 read_chapter；要补章纲就读完一章、用 propose_outline 提这一章的章纲；大范围的事不要只看一章就下结论。
 - 搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。
 - 审稿、续写要读前文：先用 read_chapter_index 看摘要和关键事件定位，再按段号用 read_chapter 读原文。
-- 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，对照写作守则，再用 propose_text_change 提正文。
+- 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，对照写作守则；超过 800 字的新正文先写好交接笔记、用 write_prose 交给正文模型写，改一句、删几段用 propose_text_change。
 - 分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。
 - 给一章划节拍：先 read_chapter 读完整章，再从第一段开始按正文先后逐个用 propose_beat 提。相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。每个节拍的 range_text 从它第一段的段首抄到最后一段的段尾。章里已经有节拍时，按 read_chapter 回包里的 beat_coverage 只给还空着的段落补节拍，或用 set_range 调已有节拍的范围；提完看返回里的提醒，还有空着的就接着补。"""
 
@@ -521,6 +533,8 @@ def _register_tools(target: Any) -> None:
     # 清单序号是拿 append_item 写锁的先后，并发执行时就成了抢锁顺序。pydantic-ai 的 sequential 工具是
     # 一道栅栏：前面的跑完它才开始、它跑完后面的才开始；相邻的只读工具照样并行。
     target.tool(propose_text_change_tool, name="propose_text_change", sequential=True)
+    # 交接写正文（作者 10-26）：同 propose_*，sequential、不带 `GLOBAL_LOCK_OK`（全局锁定时不给）。一直在清单里：没选正文模型时交接给这一轮的对话模型。
+    target.tool(write_prose_tool, name="write_prose", sequential=True)
     target.tool(propose_plan_node_tool, name="propose_plan_node", sequential=True)
     target.tool(propose_text_ref_tool, name="propose_text_ref", sequential=True)
     target.tool(propose_card_tool, name="propose_card", sequential=True)
@@ -1068,6 +1082,21 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
 }
 
 
+# 长段新正文一律交接写（作者 10-26 认了调研报告第三节「小改动不交出去」那一条，又改成不管选没选正文模型都算，第九节）：`propose_text_change`
+# 一次写的新正文、`propose_chapter` add 的 `text` 超过这么多字（`manuscript_character_count`，不算空白，同界面上的字数）就不记，回那一句，叫它
+# 走 `write_prose`。改一句、删几段照旧在这里改：交一次的固定开销比改的字还多。
+DIRECT_PROSE_LIMIT = 800
+DIRECT_PROSE_TOO_LONG = "这么长的新正文交给正文模型写（write_prose）。"
+
+
+def _too_long_for_direct_writing(text: str) -> dict[str, Any] | None:
+    count = manuscript_character_count(text)
+    if count <= DIRECT_PROSE_LIMIT:
+        return None
+    return {"error": "too_long",
+            "message": f"{DIRECT_PROSE_TOO_LONG}这一次的新正文有 {count} 字，一次超过 {DIRECT_PROSE_LIMIT} 字的不在这里记；改一句、删几段照旧用这个工具。"}
+
+
 def _invalid_action(tool: str, action: str) -> InvalidTarget:
     family, actions = PROPOSE_ACTIONS[tool]
     listed = "；".join(f"{name}（{need}）" for name, need in actions.items())
@@ -1079,10 +1108,12 @@ def _invalid_action(tool: str, action: str) -> InvalidTarget:
 _Tool = TypeVar("_Tool", bound=Callable[..., Any])
 
 
-def _lists_actions(tool: str) -> Callable[[_Tool], _Tool]:
-    """Append the legal actions to the docstring pydantic-ai sends as the tool description."""
+def _lists_actions(tool: str, table: dict[str, str] | None = None) -> Callable[[_Tool], _Tool]:
+    """Append the legal actions to the docstring pydantic-ai sends as the tool description.
+
+    `table`：不在 `PROPOSE_ACTIONS` 里的工具（`write_prose`，`WRITE_PROSE_ACTIONS`）自己那一张。"""
     def decorate(function: _Tool) -> _Tool:
-        _family, actions = PROPOSE_ACTIONS[tool]
+        actions = PROPOSE_ACTIONS[tool][1] if table is None else table
         lines = "\n".join(f"- {name}：{need}" for name, need in actions.items())
         function.__doc__ = f"{function.__doc__}\n\naction 只能是下面几种，参数不确定先看这里：\n{lines}"
         return function
@@ -1107,6 +1138,9 @@ def propose_chapter_tool(
     id, volume_id, after_id, title, text, outline = (value or None for value in (id, volume_id, after_id, title, text, outline))
     text = _unescaped("propose_chapter", "text", text)
     outline = _unescaped("propose_chapter", "outline", outline)
+    too_long = _too_long_for_direct_writing(text or "") if action == "add" else None
+    if too_long is not None:
+        return ctx.deps.call("propose_chapter", args, too_long)
     # 改名、挪、删要一章做目标；新增不要——空书上建第一章走的正是 add。
     blocked = _no_chapters(ctx, "propose", id) if action in PROPOSE_ACTIONS["propose_chapter"][1] and action != "add" else None
     if blocked is not None:
@@ -1849,6 +1883,9 @@ def propose_text_change_tool(
     }
     new_text = _unescaped("propose_text_change", "new_text", new_text)
     exact_text = _unescaped("propose_text_change", "exact_text", exact_text)
+    too_long = _too_long_for_direct_writing(new_text)
+    if too_long is not None and action != "delete_range":
+        return ctx.deps.call("propose_text_change", args, too_long)
     try:
         if action not in PROPOSE_ACTIONS["propose_text_change"][1]:
             raise _invalid_action("propose_text_change", action)
@@ -1884,6 +1921,199 @@ def propose_text_change_tool(
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_text_change", args, result)
+
+
+# ---------------------------------------------------------------------------
+# 交接写正文（作者 10-26 认了 `docs/调研-正文模型与交接-20261026.md` 第六节第 1 步、第九节；单子 order-be-writer-model）。先查、拼包、调模型、
+# 收字都在 `writer.py`；这里是工具的那一层：核参数、先查（一个请求都不发）、调正文模型（`async`：作者点停止、连接断了跟着取消，同步工具做不到）、
+# 记成提议、回给对话模型。写的时候进行中那一行接着报（`ctx.emit` 发 `LIVE_USAGE_EVENT`，`_LiveRound.snapshot` 带 `writer` 那一格）。
+# ---------------------------------------------------------------------------
+
+WRITE_PROSE_ACTIONS: dict[str, str] = {
+    "insert_after": f"要填 chapter_id、after_paragraph、head；after_paragraph 为 0 表示插在最前，head 是第 after_paragraph 段开头 {_HEAD} 个字，为 0 时给空串",
+    "replace_range": f"要填 chapter_id、from_paragraph、to_paragraph、head；段号 1 起、含两端，head 是第 from_paragraph 段开头 {_HEAD} 个字",
+    "new_chapter": "要填 title；不填 chapter_id；volume_id、after_id 定落点，after_id 为空排在卷首",
+}
+WRITE_PROSE_NO_NOTES = (
+    "交接笔记没写：notes.approach 写这一段怎么写，notes.details 至少写一条要保持一致的细节（人物此刻的状态、彼此怎么叫对方、物件和位置、时间天气、"
+    "前文写过的事实、埋着的伏笔）。正文模型只看得到交接包，看不到对话和你读过的东西；先把笔记写好再交。这一次没发出去。"
+)
+
+
+class ProseRef(BaseModel):
+    """要照应的一处前文：哪一章、哪几段。只写位置，后端照位置取原文附进交接包。"""
+
+    chapter_id: Annotated[str, Field(description="章 id。")]
+    paragraph_start: Annotated[int, Field(description="从第几段起，0 起（0 是第 1 段），含这一段；同 read_chapter 的 paragraph_start。")]
+    paragraph_end: Annotated[int, Field(description="到第几段之前为止，0 起，不含这一段；同 read_chapter 的 paragraph_end。")]
+
+
+class HandoffNotes(BaseModel):
+    """交接笔记：动笔之前先写下的思路和要保持一致的细节。正文模型只看得到交接包，没写进交接单和笔记的，它不知道。"""
+
+    approach: Annotated[str, Field(description="这一段怎么写：从哪里起、怎么推进、情绪怎么起落、收在哪里。")]
+    details: Annotated[list[str], Field(description="要保持一致的细节，一条一件，至少一条：人物此刻的状态和情绪、彼此怎么叫对方、物件和它在哪、时间和天气、前文写过的事实、埋着的伏笔。")]
+    open_questions: Annotated[list[str], Field(default_factory=list, description="拿不准的地方，一条一件；正文模型会挑最稳妥的写法，不替作者拍板。没有就给 []。")]
+
+
+def _prose_where(deps: AgentDeps, handoff: Handoff) -> dict[str, Any]:
+    """先查（在线程里跑，碰书和清单）：写的位置对不对、锁没锁、要照应的前文在不在。都过了交回现读的书（`{"book": …}`），不过交回报错那一格。
+    同 `propose_text_change` / `propose_chapter` 的 add 那几道核对、同 `locks.check_proposal`——在调正文模型**之前**，不白花钱。"""
+    from . import writer as writer_module
+    from .agent_tools import _merged_work, chapter_add_title, text_address
+    from .locks import check_proposal
+
+    try:
+        if handoff.action == "new_chapter":
+            if handoff.chapter_id:
+                raise InvalidTarget("new_chapter 不填 chapter_id：新的一章用 volume_id、after_id 定落点、title 起名")
+            if not (handoff.title or "").strip():
+                raise InvalidTarget("new_chapter 要填 title")
+            title = chapter_add_title(deps.package, handoff.volume_id, handoff.after_id, str(handoff.title))
+            check_proposal(deps.package, "chapter.add", {"volumeId": handoff.volume_id, "afterId": handoff.after_id},
+                           {"title": title, "text": ""})
+        else:
+            if not handoff.chapter_id:
+                raise InvalidTarget(f"{handoff.action} 要填 chapter_id")
+            if handoff.action == "insert_after":
+                addressed = text_address(deps.package, handoff.chapter_id, after_paragraph=handoff.after_paragraph, head=handoff.head)
+            else:
+                addressed = text_address(deps.package, handoff.chapter_id, replace_from=handoff.from_paragraph,
+                                         replace_to=handoff.to_paragraph, head=handoff.head)
+            if isinstance(addressed, dict):
+                return addressed
+            kind, target = addressed
+            check_proposal(deps.package, kind, target, {"text": ""})
+    except InvalidTarget as exc:
+        return _proposal_error(exc)
+    book = load_work(deps.package)
+    merged, _ = _merged_work(book, deps.package, deps.thread_id)
+    problem = writer_module.check_refs(handoff, merged)
+    if problem is not None:
+        return {"error": "invalid_target", "message": problem}
+    return {"book": book}
+
+
+def _record_prose(deps: AgentDeps, handoff: Handoff, prose: str) -> dict[str, Any]:
+    """写回来的正文照 `propose_text_change`（新的一章照 `propose_chapter` 的 add 带 `text`）记进清单：锁、段号、此刻还没登场的人和物照旧查。"""
+    try:
+        if handoff.action == "new_chapter":
+            return propose_chapter_add(deps.package, deps.thread_id, deps.round_id, handoff.volume_id, handoff.after_id,
+                                       str(handoff.title), prose, "", handoff.rationale)
+        if handoff.action == "insert_after":
+            return propose_text_change(deps.package, deps.thread_id, deps.round_id, str(handoff.chapter_id), "", prose,
+                                       handoff.rationale, deps.now_time_id, after_paragraph=handoff.after_paragraph, head=handoff.head)
+        return propose_text_change(deps.package, deps.thread_id, deps.round_id, str(handoff.chapter_id), "", prose,
+                                   handoff.rationale, deps.now_time_id, replace_from=handoff.from_paragraph,
+                                   replace_to=handoff.to_paragraph, head=handoff.head)
+    except InvalidTarget as exc:
+        return _proposal_error(exc)
+
+
+async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff) -> dict[str, Any]:
+    from . import writer as writer_module
+    from .settings import ModelUnavailableError
+
+    deps = ctx.deps
+    if handoff.action not in WRITE_PROSE_ACTIONS:
+        listed = "；".join(f"{name}（{need}）" for name, need in WRITE_PROSE_ACTIONS.items())
+        return {"error": "invalid_target", "message": f"写在哪的 action 无效：「{handoff.action}」不认识。合法的只有这几种，括号里是各自要填的参数：{listed}"}
+    if not handoff.goal.strip():
+        return {"error": "invalid_target", "message": "goal 要写这一段要完成什么（几个信息团、几拍、情绪怎么起落、收在哪）。这一次没发出去。"}
+    if writer_module.missing_notes(handoff):
+        return {"error": "missing_notes", "message": WRITE_PROSE_NO_NOTES}
+    try:
+        choice = writer_module.choose_writer(deps.chat_model, deps.chat_selection)
+    except ModelUnavailableError as exc:
+        # 选了正文模型却用不了：不写，**不悄悄换成对话模型**（作者 10-26 改；作者 10-15「看似生效实则还在用之前模型」）。
+        return {"error": "writer_unavailable", "message": f"{exc}，{writer_module.NOT_WRITTEN}去「项目设置 · 模型」换一个正文模型，"
+                                                          "或者把正文模型清空（清空就用对话模型写）。"}
+    except writer_module.WriterModelMissing:
+        return {"error": writer_module.MODEL_MISSING, "message": writer_module.error_sentence(writer_module.MODEL_MISSING) + writer_module.NOT_WRITTEN}
+    where = await asyncio.to_thread(_prose_where, deps, handoff)
+    if "error" in where:
+        return where
+    package = await asyncio.to_thread(
+        writer_module.build_package, handoff, package=deps.package, thread_id=deps.thread_id, work=deps.work,
+        book=where["book"], context_text=deps.context_text, user_message=deps.user_message,
+    )
+    live_event = _live_usage_event_class()
+
+    async def report(force: bool) -> None:
+        live = deps.live
+        if live is not None and (force or live.due()):
+            await ctx.emit(live_event(snapshot=live.snapshot()))
+
+    started = time.monotonic()
+    secrets = tuple(one for one in (choice.api_key, deps.user_message, deps.context_text, package.system, package.prompt) if one)
+    try:
+        text = await writer_module.stream_prose(choice, package, deps.writer, report)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:  # noqa: BLE001 - 服务商报的错、回得不合格的，一律说人话回给对话模型，不往外抛（整轮照样往下走）
+        code = writer_module.error_code(error)
+        writer_module.log_handoff(deps.thread_id, deps.round_id, package, None, time.monotonic() - started, code,
+                                  describe_run_error(error, secrets))
+        await report(True)
+        return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}
+    await report(True)
+    prose = writer_module.clean_prose(text)
+    writer_module.log_handoff(deps.thread_id, deps.round_id, package, len(prose), time.monotonic() - started)
+    if not prose:
+        code = writer_module.EMPTY_PROSE if text.strip() else EMPTY_REPLY
+        return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}
+    recorded = await asyncio.to_thread(_record_prose, deps, handoff, prose)
+    if "error" in recorded:
+        return recorded
+    return {**recorded, "prose": prose,
+            "writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
+            "package": package.sizes()}
+
+
+@_lists_actions("write_prose", WRITE_PROSE_ACTIONS)
+async def write_prose_tool(
+    ctx: RunContext[AgentDeps],
+    action: Annotated[str, _choices("写在哪：insert_after 插在某一段后面（续写、补一段）；replace_range 换掉连续几段（重写一段）；new_chapter 写新的一章。", list(WRITE_PROSE_ACTIONS))],
+    *,
+    chapter_id: Annotated[str | None, Field(description="insert_after / replace_range 用：写进哪一章（章 id）；new_chapter 不填。")] = None,
+    after_paragraph: Annotated[int | None, Field(description="insert_after 用：插在第几段后面，1 起；0 表示插在最前。同 propose_text_change。")] = None,
+    from_paragraph: Annotated[int | None, Field(description="replace_range 用：从第几段起，1 起，含这一段。")] = None,
+    to_paragraph: Annotated[int | None, Field(description="replace_range 用：到第几段止，1 起，含这一段。")] = None,
+    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字，照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。")] = None,
+    volume_id: Annotated[str | None, Field(description="new_chapter 用：放进哪一卷（卷 id）；不填表示不分卷的那一组。")] = None,
+    after_id: Annotated[str | None, Field(description="new_chapter 用：排在同一卷里哪一章后面（章 id）；不填排在卷首。")] = None,
+    title: Annotated[str | None, Field(description="new_chapter 用：新一章的章名，不写「第X章」这种号。")] = None,
+    goal: Annotated[str, Field(description="这一段要完成什么：几个信息团、几拍、情绪怎么起落、收在哪。")],
+    viewpoint: Annotated[str | None, Field(description="视点人物（名字）。")] = None,
+    characters: Annotated[list[str] | None, Field(description="出场的人（名字或任一种叫法），后端按名字找他们以前怎么说话附上。")] = None,
+    length: Annotated[int | None, Field(description="大约写多少字。")] = None,
+    avoid: Annotated[list[str] | None, Field(description="不许写的，一条一件：比如此刻之后才发生的事、作者说过不要的。")] = None,
+    refs: Annotated[list[ProseRef] | None, Field(description=f"要照应的前文，最多 {PROSE_REFS_LIMIT} 处，每处 {{chapter_id, paragraph_start, paragraph_end}}（0 起、左闭右开，同 read_chapter）；只写位置，不抄原文。")] = None,
+    notes: Annotated[HandoffNotes, Field(description="交接笔记，必填：{approach 思路, details 要保持一致的细节（至少一条）, open_questions 拿不准的}。正文模型只看得到交接包，动笔前先把思路和细节写进这里。")],
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """把一段长的新正文交给正文模型写（续写、扩写、重写一段、写新的一章）：你填交接单和交接笔记，后端拼好交接包（写法要点、写正文的守则、这一轮的开场清单、写的位置前后的原文、你点名要照应的前文、出场的人以前怎么说话、交接单、交接笔记、作者这一轮的原话）交给正文模型写；写回来照 propose_text_change（新的一章照 propose_chapter 的 add）记进变更清单，作者采纳后才进书。作者没选正文模型时，交接给这一轮的对话模型写。
+- 写超过 800 字的新正文用它；改一句、删几段、小修小补照旧用 propose_text_change（那里一次最多收 800 字的新正文）。
+- 动笔前先把思路和要保持一致的细节写进交接笔记（notes）：正文模型看不到你和作者的对话、看不到你读过的东西，没写进交接单和笔记的它不知道。笔记空着不发。
+- 段号和 head 同 propose_text_change（1 起，head 是那一段开头的字）；refs 的区间同 read_chapter（0 起、左闭右开）。
+- 回包里 prose 是写回来的全文、package 是交接包各块多少字：先核一遍，再跟作者说这一段的目的、埋了什么、收了什么、哪里不确定。不满意就说清哪里不对，再交一次。"""
+    given_refs = [one if isinstance(one, ProseRef) else ProseRef.model_validate(one) for one in refs or []]
+    given_notes = notes if isinstance(notes, HandoffNotes) else HandoffNotes.model_validate(notes)
+    args = {
+        "action": action, "chapter_id": chapter_id, "after_paragraph": after_paragraph, "from_paragraph": from_paragraph,
+        "to_paragraph": to_paragraph, "head": head, "volume_id": volume_id, "after_id": after_id, "title": title, "goal": goal,
+        "viewpoint": viewpoint, "characters": characters, "length": length, "avoid": avoid,
+        "refs": [one.model_dump() for one in given_refs], "notes": given_notes.model_dump(), "rationale": rationale,
+    }
+    handoff = Handoff(
+        action=action, chapter_id=chapter_id or None, after_paragraph=after_paragraph, from_paragraph=from_paragraph,
+        to_paragraph=to_paragraph, head=head, volume_id=volume_id or None, after_id=after_id or None, title=title or None,
+        goal=goal, viewpoint=viewpoint, characters=tuple(characters or ()), length=length, avoid=tuple(avoid or ()),
+        refs=tuple((one.chapter_id, one.paragraph_start, one.paragraph_end) for one in given_refs),
+        approach=given_notes.approach, details=tuple(given_notes.details), open_questions=tuple(given_notes.open_questions),
+        rationale=rationale,
+    )
+    return ctx.deps.call("write_prose", args, await _write_prose(ctx, handoff))
 
 @_lists_actions("propose_plan_node")
 def propose_plan_node_tool(
@@ -3224,6 +3454,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
         can_decide=can_decide, global_lock=global_lock, rule_scopes=rule_scopes,
+        # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。
+        user_message=user_message, context_text=context_text, chat_model=model,
     )
     history = load_history(package, thread_id)
     focus_line = _focus_line(focus, work)
@@ -3279,6 +3511,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
 
     # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
     selection = chat_selection(choice)
+    deps.chat_selection = selection
     # 模型第一次吐出东西的那一刻（「首字」，`round_usage`）：事件流里每一块开头都报一声，只认第一声。
     first_output: list[float] = []
     # 这一轮请求里前端带的 AG-UI runId：和用量一起记下，本次会话里刚回完的那一轮前端按它来要用量（`collab.load_round_meta`）。

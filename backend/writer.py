@@ -1,0 +1,656 @@
+"""交接写正文（作者 10-26 认了 `docs/调研-正文模型与交接-20261026.md` 第六节第 1 步，又改了第九节；单子 order-be-writer-model）。
+
+对话模型要写一段长的新正文时调工具 `write_prose`（`agent.write_prose_tool`，屏幕上叫「交给正文模型写」），填交接单和交接笔记；这里接着做：
+
+1. **先查，一个请求都不发**（`agent.write_prose_tool` 调 `check`）：交接笔记写了没有、正文模型能不能用（选了却用不了就回那句话，**不悄悄换成对话模型**）、
+   写的位置对不对（段号 + `head`，同 `propose_text_change`；新的一章同 `propose_chapter` 的 add）、要照应的前文在不在、这一处锁没锁（同
+   `locks.check_proposal`）。不行就回一句人话，不花钱。
+2. **拼交接包**（`package`）：调研报告第三节那张表，**不变的在前、会变的在后**——说明、写法要点、「文字层与 AI 味」放进 system（三样换书都不变，
+   接连交好几次时进得了正文模型自己的缓存）；守则、开场清单、写的位置前后、要照应的前文、说话的样子、交接单、交接笔记、作者这一轮的话放进那一条
+   user。正文一律现读、叠上这条对话里还没采纳的提议（`agent_tools._merged_work`）：一轮里分几块写，后一块看得见前一块。
+3. **调正文模型**：选了就用它（`settings.writer_selection` + `settings.build_model`，思考深度那一格照 `organizer.model_settings` 发）；**没选就用这一轮的
+   对话模型**（作者 10-26：「没有定义正文模型的时候，使用同一个模型，也建议使用相同的handoff方法」），同一个模型对象、同一档思考深度。不带工具，
+   输出是文字，流式收（`stream_prose`）。工具是 `async` 的：作者点停止、连接断了，这一次请求跟着取消。
+4. **回来的文字**（`clean_prose`）：去掉首尾空白、段与段之间的空行，第一行像开场白的去掉；剩下是空的算出错。
+
+**用量另记**（`WriterTally`）：这一轮交接了几次、正文模型的四样 token、花了多久，存进 `collab.round_writer`；进行中那一行（`agent.LIVE_USAGE_EVENT`）
+带 `writer` 那一格。对话模型自己的 `usage` 不算它（TPS 混两个模型没意义）。
+
+**日志**：只记数（这一轮、这一次交接、交接包多少字、写回多少字、几秒）和打过码的错误类型；交接包里的正文、作者的话、密钥都不进日志。
+"""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import settings as _settings
+from .agent_tools import _addressable_paragraphs, _merged_work
+from .collab import round_token_usage
+from .rule_scopes import rule_line, rule_scope
+from .run_errors import (
+    CONTEXT_TOO_LONG,
+    EMPTY_REPLY,
+    PROVIDER_AUTH,
+    PROVIDER_NOT_FOUND,
+    PROVIDER_RATE_LIMIT,
+    PROVIDER_UNAVAILABLE,
+    run_error_code,
+)
+from .skills import read_skill
+from .style_examples import find_style_examples
+
+_LOG = logging.getLogger("uvicorn.error")
+
+# 写的位置前后取多少（单子：数由 be 定、写进报告）。调研报告第三节量的「上一章结尾、要照应的那几段原文」是 40 段约 1,100 字：前面最多 30 段、
+# 后面最多 10 段；段落长的书按字数截（前 3,000、后 1,000 字，离写的位置近的先留，至少留一段）。插在这一章开头几段（前面不到 30 段）时，
+# 再带上一章最后 10 段（最多 1,500 字）：动笔前要读上一章结尾（「续写与改写」的「动笔前」）。
+AROUND_BEFORE_PARAGRAPHS = 30
+AROUND_BEFORE_CHARS = 3_000
+AROUND_AFTER_PARAGRAPHS = 10
+AROUND_AFTER_CHARS = 1_000
+PREVIOUS_TAIL_PARAGRAPHS = 10
+PREVIOUS_TAIL_CHARS = 1_500
+# 要照应的前文：最多几处、每处最多多少字（多的截掉、写明）。
+REFS_LIMIT = 5
+REF_CHARS = 3_000
+# 说话的样子：`characters` 里的人一共最多几条（单子：be 定）。调研报告第三节估的是 3 条 1,000–2,000 字。每人先给一条，轮着来。
+STYLE_EXAMPLES_LIMIT = 3
+
+# 交接包各块，屏幕上的词（回给对话模型的 `package` 那一格、过程那一栏用的就是这几个名字）。
+INSTRUCTIONS_LABEL = "给正文模型的说明"
+SKILL_LABEL = "写法要点"
+TEXT_LAYER_LABEL = "文字层与 AI 味"
+RULES_LABEL = "写正文的守则"
+OPENING_LABEL = "这一轮的开场清单"
+AROUND_LABEL = "写的位置前后"
+REFS_LABEL = "要照应的前文"
+STYLE_LABEL = "说话的样子"
+FORM_LABEL = "交接单"
+NOTES_LABEL = "交接笔记"
+AUTHOR_LABEL = "作者这一轮的话"
+
+# 写法要点：「续写与改写」`SKILL.md` 里管写正文的那六节，按标题取（标题开头对上就算：「写之前先定这一段的目的（宝剑）」），从技能文件现读、
+# 不另抄一份——作者改了技能文件就跟着变。作者自己那份（`data/skills`）同名时读作者那份，同 `read_skill`。
+SKILL_NAME = "续写与改写"
+SKILL_SECTIONS = ("态度", "写之前先定这一段的目的", "总原则", "别写出 AI 味", "三种活怎么做", "自检")
+TEXT_LAYER_PATH = "refs/文字层与AI味.md"
+
+INSTRUCTIONS = """你是这本小说的正文写手。对话那一头的写作助手已经读过书、和作者商量过，把这一段要写什么写在了下面的交接单和交接笔记里；你只负责把这一段正文写出来。
+
+规矩：
+- 只写正文本身：不加开场白（「好的」「以下是」之类），不加标题、说明、总结、批注，不复述交接单。
+- 一个换行就是一段：段与段之间只用一个换行，不空行，不用 Markdown 符号。
+- 照交接单和交接笔记写：要完成的、视点、出场的人、大约多少字、不许写的，一样不落。交接单、交接笔记、设定和前文里没有的人、设定、走向，一律不加。
+- 拿不准的照交接单和交接笔记写，不自己定；笔记里「拿不准的」那几条，挑最稳妥、最不改动前文的写法，不替作者拍板。
+- 学作者的文风：句式、用词、段落长短、人称、叙述距离照前文和「说话的样子」来，不换成你的；样子只是参照，不照抄原句。
+- 此刻之后才发生的事，不写成已经发生。
+- 「写的位置前后」「要照应的前文」里【12】这样的是段号，只是给你认位置的，写的时候不带。
+- 写完就停，不写「未完待续」。"""
+
+# 回来的文字第一行像开场白的去掉（单子：规则由 be 定、写进报告）：只看第一行，而且只去这一行；带引号的不算（那是对白）。
+# - 冒号收尾、40 字以内的（「以下是续写的正文：」「好的，按交接单写如下：」）；
+# - 以下面这几个词开头、40 字以内的（「好的。」「明白，开始写。」「以下是第三段」）。
+PREAMBLE_MAX = 40
+PREAMBLE_STARTS = ("好的", "好，", "好。", "明白", "收到", "当然", "以下是", "下面是", "这是", "遵照", "按照交接", "根据交接")
+_QUOTES = "「」『』“”\"'‘’"
+_BLANK_LINES = re.compile(r"\n(?:[\t ]*\n)+")
+
+# 回给对话模型的话（单子：照 `run_errors` 的说法，主语写「正文模型」）。键同 `run_errors`，外加这里自己认的几样。
+EMPTY_PROSE = "empty_prose"
+MODEL_MISSING = "writer_model_missing"
+UNKNOWN = "unknown"
+ERROR_SENTENCES: dict[str, str] = {
+    EMPTY_REPLY: "正文模型没有交回内容。",
+    CONTEXT_TOO_LONG: "交给正文模型的超过了它能接受的长度：少附几处要照应的前文、把交接笔记写短一点，或者换一个长上下文的正文模型。",
+    PROVIDER_AUTH: "服务商拒绝了正文模型的请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼正文模型。",
+    PROVIDER_NOT_FOUND: "服务商找不到这个正文模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼正文模型。",
+    PROVIDER_RATE_LIMIT: "正文模型的请求太频繁或额度用完了，稍等再试。",
+    PROVIDER_UNAVAILABLE: "正文模型的服务商那边出错或超时了，稍后再试。",
+    EMPTY_PROSE: "正文模型交回来的只有开场白、没有正文。",
+    MODEL_MISSING: "正文模型所在的档案没填地址。",
+    UNKNOWN: "交给正文模型写的时候出错了。",
+}
+NOT_WRITTEN = "这一段没写，也没记进清单。"
+
+
+def error_sentence(code: str) -> str:
+    return ERROR_SENTENCES.get(code, ERROR_SENTENCES[UNKNOWN])
+
+
+def error_code(error: BaseException) -> str:
+    """这一次的错认成哪一类：先照「出错说人话」（`run_error_code`），认不出的是 `unknown`。"""
+    code = run_error_code(error)
+    if code is not None:
+        return code
+    if isinstance(error, WriterModelMissing):
+        return MODEL_MISSING
+    return UNKNOWN
+
+
+class WriterModelMissing(Exception):
+    """正文模型那一档没填地址（`settings.build_model` 回 `None`）。"""
+
+
+# ---------------------------------------------------------------------------
+# 交接给谁
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class WriterChoice:
+    """这一次交接给哪个模型写。`uses_chat_model`：没选正文模型，用的是这一轮的对话模型（作者 10-26 改）。"""
+
+    model: Any
+    effort: str | None
+    profile_name: str | None
+    model_name: str | None
+    uses_chat_model: bool
+    api_key: str = ""
+
+
+def choose_writer(chat_model: Any, chat_selection: Mapping[str, Any] | None) -> WriterChoice:
+    """选了正文模型就是它（档案删了 / 停用了 / 模型没勾抛 `settings.ModelUnavailableError`，**不退回对话模型**）；没选就是这一轮的对话模型：
+    同一个模型对象（同档案、同模型、同一份「这一家不认哪一档」的记忆），思考深度是这一轮要发的那一档（`chat_selection`，同 `round_model` 记的）。"""
+    selected = _settings.writer_selection()
+    if selected is None:
+        chosen = dict(chat_selection or {})
+        effort = chosen.get("reasoningEffort")
+        name = chosen.get("model") or getattr(chat_model, "model_name", None)
+        key = getattr(getattr(chat_model, "client", None), "api_key", None)
+        return WriterChoice(chat_model, effort if isinstance(effort, str) else None, chosen.get("profileName"),
+                            name if isinstance(name, str) else None, True, key if isinstance(key, str) else "")
+    provider, model_name, effort = selected
+    model = _settings.build_model(provider, model_name)
+    if model is None:
+        raise WriterModelMissing("writer profile has no base url")
+    key = provider.get("apiKey")
+    return WriterChoice(model, effort, str(provider.get("name", "")) or None, model_name, False, key if isinstance(key, str) else "")
+
+
+# ---------------------------------------------------------------------------
+# 用量（这一轮的 `writer` 那一格、进行中那一行）
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class WriterTally:
+    """这一轮交接写正文用了多少（几次交接加总）。没交接过（`calls == 0`、也没在写）的轮：回包、进行中那一行都是 `null`。
+
+    - `responses`：正文模型每一次的回复（`ModelResponse`），四样 token 照 `collab.round_token_usage` 算，口径同 `usage`（`None` = 不知道）。停掉、出错的
+      那一次照样算一次：流到一半就停的，记下那时服务商已经给了的用量。
+    - 进行中：`writing` 正在写；`chars` 是这一次已经收到的字；`streaming` 是这一次正在流的那一条（`settings.live_stream_sink` 交过来的，读服务商
+      中途给的输出数）。
+    """
+
+    calls: int = 0
+    profile_name: str | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
+    uses_chat_model: bool = False
+    elapsed_ms: int = 0
+    responses: list[Any] = field(default_factory=list)
+    # 写完了的那几次里服务商一个输出数都没报的：按收到的字估的输出 token（只给进行中那一行；进库的只有真数），有过一次就记 `estimated`。
+    estimated: bool = False
+    estimated_output: int = 0
+    writing: bool = False
+    chars: int = 0
+    streaming: Any | None = None
+
+    def start(self, choice: WriterChoice) -> None:
+        self.calls += 1
+        self.profile_name, self.model = choice.profile_name, choice.model_name
+        self.reasoning_effort, self.uses_chat_model = choice.effort, choice.uses_chat_model
+        self.writing, self.chars, self.streaming = True, 0, None
+
+    def finish(self, responses: Sequence[Any], elapsed_ms: int) -> None:
+        """这一次交接收尾（写完、出错、停掉都走这里）：回复并进来；没有回复（停在半路）就拿正在流的那一条那时的用量顶上。"""
+        from pydantic_ai.messages import ModelResponse
+
+        got = [one for one in responses if isinstance(one, ModelResponse)]
+        if not got and self.streaming is not None:
+            got = [ModelResponse(parts=[], usage=self.streaming.usage)]
+        reported = sum(int(one.usage.output_tokens or 0) for one in got)
+        if not reported and self.chars:
+            # 服务商一个输出数都没报：按字估的那一份记下（只给进行中那一行），记一笔「是估的」。
+            self.estimated = True
+            self.estimated_output += round(self.chars * _estimate_ratio())
+        self.responses.extend(got)
+        self.elapsed_ms += elapsed_ms
+        self.writing, self.streaming = False, None
+
+    def _done_output(self) -> int | None:
+        tokens = round_token_usage(self.responses)["outputTokens"]
+        if tokens is None and not self.estimated_output:
+            return None
+        return int(tokens or 0) + self.estimated_output
+
+    def live_view(self) -> dict[str, Any] | None:
+        """进行中那一行的 `writer`：`{profileName, model, usesChatModel, writing, chars, outputTokens, outputEstimated}`；没交接过是 `None`。
+
+        `outputTokens`：写完的那几次的真数（没报的按字估）加上正在写的这一次——服务商流里给了、追得上已经收到的字就用真数，追不上就按字估，
+        这时 `outputEstimated` 是 `True`（同 `agent.live_round_usage`）。"""
+        if not self.calls:
+            return None
+        output = self._done_output()
+        estimated = self.estimated
+        if self.writing:
+            reported = int(getattr(getattr(self.streaming, "usage", None), "output_tokens", 0) or 0)
+            guess = round(self.chars * _estimate_ratio())
+            current = max(reported, guess)
+            estimated = estimated or current > reported
+            output = (output or 0) + current
+        return {
+            "profileName": self.profile_name, "model": self.model, "usesChatModel": self.uses_chat_model,
+            "writing": self.writing, "chars": self.chars, "outputTokens": output, "outputEstimated": estimated,
+        }
+
+    def record(self) -> dict[str, Any] | None:
+        """这一轮存进 `collab.round_writer` 的那一行（形状同回包里的 `writer`）；没交接过是 `None`。"""
+        if not self.calls:
+            return None
+        # 进库的只有服务商报的真数（`None` = 不知道，同 `usage`）；按字估的那一份不进。
+        tokens = round_token_usage(self.responses)
+        return {
+            "profileName": self.profile_name, "model": self.model, "reasoningEffort": self.reasoning_effort,
+            "usesChatModel": self.uses_chat_model, "calls": self.calls,
+            "inputTokens": tokens["inputTokens"], "outputTokens": tokens["outputTokens"],
+            "cacheReadTokens": tokens["cacheReadTokens"], "cacheWriteTokens": tokens["cacheWriteTokens"],
+            "elapsedMs": self.elapsed_ms,
+        }
+
+
+def _estimate_ratio() -> float:
+    from .agent import ESTIMATE_TOKENS_PER_CHAR
+
+    return ESTIMATE_TOKENS_PER_CHAR
+
+
+# ---------------------------------------------------------------------------
+# 交接单
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Handoff:
+    """对话模型填的交接单（`write_prose` 的参数，已经核过形状）。段号同 `propose_text_change`（1 起）；`refs` 的区间同 `read_chapter`（0 起、左闭右开）。"""
+
+    action: str
+    chapter_id: str | None
+    after_paragraph: int | None
+    from_paragraph: int | None
+    to_paragraph: int | None
+    head: str | None
+    volume_id: str | None
+    after_id: str | None
+    title: str | None
+    goal: str
+    viewpoint: str | None
+    characters: tuple[str, ...]
+    length: int | None
+    avoid: tuple[str, ...]
+    refs: tuple[tuple[str, int, int], ...]
+    approach: str
+    details: tuple[str, ...]
+    open_questions: tuple[str, ...]
+    rationale: str
+
+
+def missing_notes(handoff: Handoff) -> bool:
+    """交接笔记写了没有（作者 10-26 改：必填）：思路空着、或者要保持一致的细节一条都没有，就是没写。"""
+    return not handoff.approach.strip() or not any(one.strip() for one in handoff.details)
+
+
+def _lines(items: Sequence[str]) -> str:
+    kept = [one.strip() for one in items if one.strip()]
+    return "\n".join(f"- {one}" for one in kept) if kept else "（没写）"
+
+
+def form_text(handoff: Handoff, where: str) -> str:
+    """交接单原样（一格一行，对话模型写的字一个不改）。"""
+    refs = "；".join(f"{chapter_id} 第 {start + 1}–{end} 段" for chapter_id, start, end in handoff.refs) or "（没写）"
+    return "\n".join([
+        f"写在哪：{where}",
+        f"这一段要完成什么：{handoff.goal.strip()}",
+        f"视点人物：{(handoff.viewpoint or '').strip() or '（没写）'}",
+        f"出场的人：{'、'.join(one.strip() for one in handoff.characters if one.strip()) or '（没写）'}",
+        f"大约多少字：{handoff.length if handoff.length else '（没写）'}",
+        f"不许写的：\n{_lines(handoff.avoid)}",
+        f"要照应的前文：{refs}",
+        f"为什么这样写（给作者看的理由）：{handoff.rationale.strip()}",
+    ])
+
+
+def notes_text(handoff: Handoff) -> str:
+    return "\n".join([
+        f"思路：{handoff.approach.strip()}",
+        f"要保持一致的细节：\n{_lines(handoff.details)}",
+        f"拿不准的：\n{_lines(handoff.open_questions)}",
+    ])
+
+
+# ---------------------------------------------------------------------------
+# 交接包
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Block:
+    label: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Package:
+    """拼好的交接包：`system`（不变的那几块）、`prompt`（会变的那几块），`blocks` 按先后，回给对话模型的 `package` 那一格从它数字数。"""
+
+    blocks: tuple[Block, ...]
+    system_labels: frozenset[str]
+
+    @property
+    def system(self) -> str:
+        return "\n\n".join(_framed(block) for block in self.blocks if block.label in self.system_labels)
+
+    @property
+    def prompt(self) -> str:
+        return "\n\n".join(_framed(block) for block in self.blocks if block.label not in self.system_labels)
+
+    def sizes(self) -> list[dict[str, Any]]:
+        return [{"label": block.label, "chars": len(block.text)} for block in self.blocks]
+
+
+def _framed(block: Block) -> str:
+    return f"【{block.label}】\n{block.text}"
+
+
+def skill_sections(body: str) -> str:
+    """「续写与改写」正文里那六节（`SKILL_SECTIONS`），按文件里的先后连起来。一节从它那一行 `## 标题` 起，到下一个 `#` / `##` 标题之前；
+    `###` 小标题算在节里。"""
+    picked: list[list[str]] = []
+    keep = False
+    for line in body.split("\n"):
+        heading = re.match(r"^#{1,2} (.*)$", line)
+        if heading is not None:
+            title = heading.group(1).strip()
+            keep = line.startswith("## ") and any(title.startswith(want) for want in SKILL_SECTIONS)
+            if keep:
+                picked.append([])
+        if keep:
+            picked[-1].append(line)
+    return "\n\n".join("\n".join(lines).strip() for lines in picked)
+
+
+def _skill_blocks() -> list[Block]:
+    """写法要点、「文字层与 AI 味」：从技能文件现读。作者关掉了这个技能、文件读不了的，那一块就不带（不报错：交接照样能写）。"""
+    blocks: list[Block] = []
+    read = read_skill(None, SKILL_NAME)
+    if read.get("found") is True:
+        sections = skill_sections(str(read.get("body", "")))
+        if sections:
+            blocks.append(Block(SKILL_LABEL, sections))
+        layer = read_skill(None, SKILL_NAME, TEXT_LAYER_PATH)
+        if layer.get("found") is True and str(layer.get("body", "")).strip():
+            blocks.append(Block(TEXT_LAYER_LABEL, str(layer["body"]).strip()))
+    return blocks
+
+
+def text_rules(rules: Sequence[Mapping[str, Any]] | None) -> str:
+    """写正文那一类守则的全文：启用的、范围是「全部」或者勾了正文的，按书里的先后，一条一行（同开场清单那一行，`rule_scopes.rule_line`）。"""
+    picked = [rule for rule in rules or [] if rule.get("enabled") and (not rule_scope(rule) or "text" in rule_scope(rule))]
+    return "\n".join(rule_line(rule, None) for rule in picked)
+
+
+def _numbered(paragraphs: Sequence[str], first: int) -> list[str]:
+    """`first` 是第一段的段号（1 起）。"""
+    return [f"【{first + index}】{text}" for index, text in enumerate(paragraphs)]
+
+
+def _tail(paragraphs: Sequence[str], count: int, chars: int) -> int:
+    """从后往前留几段（不超过 `count` 段、`chars` 字，至少一段）：交回起点下标。"""
+    start, used = len(paragraphs), 0
+    while start > 0 and len(paragraphs) - start < count:
+        size = len(paragraphs[start - 1])
+        if start < len(paragraphs) and used + size > chars:
+            break
+        used += size
+        start -= 1
+    return start
+
+
+def _head(paragraphs: Sequence[str], count: int, chars: int) -> int:
+    """从前往后留几段（不超过 `count` 段、`chars` 字，至少一段）：交回终点下标（不含）。"""
+    end, used = 0, 0
+    while end < len(paragraphs) and end < count:
+        size = len(paragraphs[end])
+        if end > 0 and used + size > chars:
+            break
+        used += size
+        end += 1
+    return end
+
+
+def _chapter_name(chapter: Mapping[str, Any]) -> str:
+    return f"{chapter.get('id')}《{chapter.get('title') or '未命名章节'}》"
+
+
+def where_text(handoff: Handoff, book: Mapping[str, Any]) -> str:
+    """交接单里「写在哪」那一格，照书里现在的样子说（章名、段号、那一段的开头）。"""
+    chapters = book.get("chapters") or []
+    if handoff.action == "new_chapter":
+        after = next((one for one in chapters if one.get("id") == handoff.after_id), None)
+        spot = f"排在 {_chapter_name(after)}后面" if after is not None else "排在这一卷最前面"
+        return f"新的一章《{(handoff.title or '').strip()}》，{spot}"
+    chapter = next((one for one in chapters if one.get("id") == handoff.chapter_id), None)
+    name = _chapter_name(chapter) if chapter is not None else str(handoff.chapter_id)
+    if handoff.action == "insert_after":
+        if not handoff.after_paragraph:
+            return f"{name}，插在这一章最前面"
+        return f"{name}，插在第 {handoff.after_paragraph} 段（开头「{handoff.head}」）后面"
+    return f"{name}，换掉第 {handoff.from_paragraph}–{handoff.to_paragraph} 段（第 {handoff.from_paragraph} 段开头「{handoff.head}」）"
+
+
+def _previous_chapter(merged: Mapping[str, Any], handoff: Handoff) -> Mapping[str, Any] | None:
+    """新的一章接在哪一章后面：给了 `after_id` 就是它；排在卷首就是书序里这一卷第一章前面那一章（没有就是 `None`）。"""
+    chapters = list(merged.get("chapters") or [])
+    if handoff.after_id is not None:
+        return next((one for one in chapters if one.get("id") == handoff.after_id), None)
+    first = next((index for index, one in enumerate(chapters) if one.get("volumeId", one.get("volume_id")) == handoff.volume_id), None)
+    if first is None:
+        return chapters[-1] if chapters else None
+    return chapters[first - 1] if first > 0 else None
+
+
+def around_text(handoff: Handoff, book: Mapping[str, Any], merged: Mapping[str, Any], context_text: str) -> str | None:
+    """写的位置前后（叠上这条对话里还没采纳的提议现读）。
+
+    写的那一章就是开场清单里的当前章、叠完和书里一样（这条对话没有对它待定的提议）、开场清单里正好带着它的全文时，不重复附：只说写在哪、
+    那一段开头是什么。另附时写明「以这一份为准」。插在一章末尾的，前面那一截就是叠完之后的末尾（还没采纳的续写叠在一章最后，`_merged_work`），
+    一轮里接着写的第二块看得见第一块。"""
+    if handoff.action == "new_chapter":
+        previous = _previous_chapter(merged, handoff)
+        if previous is None:
+            return None
+        paragraphs = _addressable_paragraphs(str(previous.get("text", "")))
+        if not paragraphs:
+            return None
+        start = _tail(paragraphs, AROUND_BEFORE_PARAGRAPHS, AROUND_BEFORE_CHARS)
+        return "\n".join([
+            f"以这一份为准：新的一章接在 {_chapter_name(previous)}后面，这是那一章现在的结尾（叠上了这条对话里还没采纳的提议）。",
+            *_numbered(paragraphs[start:], start + 1),
+            "（新的一章从这里开始）",
+        ])
+    book_chapter = next((one for one in book.get("chapters") or [] if one.get("id") == handoff.chapter_id), None)
+    chapter = next((one for one in merged.get("chapters") or [] if one.get("id") == handoff.chapter_id), None)
+    if chapter is None or book_chapter is None:
+        return None
+    text = str(chapter.get("text", ""))
+    paragraphs = _addressable_paragraphs(text)
+    book_paragraphs = _addressable_paragraphs(str(book_chapter.get("text", "")))
+    if handoff.action == "insert_after":
+        # 插在书里最后一段后面 = 插在叠完之后的末尾（待定的续写叠在那里）；别的照段号。
+        cut = len(paragraphs) if handoff.after_paragraph == len(book_paragraphs) else int(handoff.after_paragraph or 0)
+        replaced: list[str] = []
+        rest = cut
+    else:
+        cut = int(handoff.from_paragraph or 1) - 1
+        rest = int(handoff.to_paragraph or cut + 1)
+        replaced = paragraphs[cut:rest]
+    marker = f"{handoff.chapter_id} · " if handoff.chapter_id else ""
+    if text == str(book_chapter.get("text", "")) and text.strip() and text in context_text and marker and marker in context_text:
+        return f"写的这一章就是开场清单里的当前章 {_chapter_name(chapter)}，以开场清单那一份为准，这里不重复附。{where_text(handoff, book)}。"
+    start = _tail(paragraphs[:cut], AROUND_BEFORE_PARAGRAPHS, AROUND_BEFORE_CHARS)
+    end = rest + _head(paragraphs[rest:], AROUND_AFTER_PARAGRAPHS, AROUND_AFTER_CHARS)
+    lines = [f"以这一份为准：{_chapter_name(chapter)}现在的正文（叠上了这条对话里还没采纳的提议），【n】是段号。"]
+    if start == 0 and cut < AROUND_BEFORE_PARAGRAPHS:
+        previous = _chapter_before(merged, str(handoff.chapter_id))
+        tail = _addressable_paragraphs(str(previous.get("text", ""))) if previous is not None else []
+        if previous is not None and tail:
+            begin = _tail(tail, PREVIOUS_TAIL_PARAGRAPHS, PREVIOUS_TAIL_CHARS)
+            lines += [f"（上一章 {_chapter_name(previous)}的结尾）", *_numbered(tail[begin:], begin + 1), f"（{_chapter_name(chapter)}从这里开始）"]
+    lines += _numbered(paragraphs[start:cut], start + 1)
+    if handoff.action == "insert_after":
+        lines.append("（新写的这一段插在这里）")
+    else:
+        lines += ["（下面这几段要换掉，新写的这一段换进来）", *_numbered(replaced, cut + 1), "（要换掉的到这里为止）"]
+    lines += _numbered(paragraphs[rest:end], rest + 1)
+    if end == len(paragraphs) and paragraphs:
+        lines.append("（这一章到这里为止）")
+    return "\n".join(lines)
+
+
+def _chapter_before(merged: Mapping[str, Any], chapter_id: str) -> Mapping[str, Any] | None:
+    chapters = list(merged.get("chapters") or [])
+    index = next((at for at, one in enumerate(chapters) if one.get("id") == chapter_id), None)
+    return chapters[index - 1] if index else None
+
+
+def check_refs(handoff: Handoff, merged: Mapping[str, Any]) -> str | None:
+    """要照应的前文每一处都找得到（章在、区间在这一章里）；找不到的回那一句，这一次不发请求。"""
+    if len(handoff.refs) > REFS_LIMIT:
+        return f"refs 一次最多 {REFS_LIMIT} 处，这一次给了 {len(handoff.refs)} 处"
+    for number, (chapter_id, start, end) in enumerate(handoff.refs, start=1):
+        chapter = next((one for one in merged.get("chapters") or [] if one.get("id") == chapter_id), None)
+        if chapter is None:
+            return f"refs 第 {number} 处：找不到章节「{chapter_id}」"
+        total = len(_addressable_paragraphs(str(chapter.get("text", ""))))
+        if not 0 <= start < end <= total:
+            return f"refs 第 {number} 处：段落区间不对，{chapter_id} 有 {total} 段，合法的是 0 ≤ paragraph_start < paragraph_end ≤ {total}"
+    return None
+
+
+def refs_text(handoff: Handoff, merged: Mapping[str, Any]) -> str | None:
+    blocks: list[str] = []
+    for chapter_id, start, end in handoff.refs:
+        chapter = next(one for one in merged.get("chapters") or [] if one.get("id") == chapter_id)
+        paragraphs = _addressable_paragraphs(str(chapter.get("text", "")))[start:end]
+        stop = _head(paragraphs, len(paragraphs), REF_CHARS)
+        lines = [f"{_chapter_name(chapter)} 第 {start + 1}–{end} 段：", *_numbered(paragraphs[:stop], start + 1)]
+        if stop < len(paragraphs):
+            lines.append(f"（这一处太长，只附了前 {stop} 段）")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) or None
+
+
+def style_text(package: str, characters: Sequence[str]) -> str | None:
+    """说话的样子：`characters` 里的人各找他以前的对白（`find_style_examples`），轮着取，一共最多 `STYLE_EXAMPLES_LIMIT` 条。找不到的人不带。"""
+    found: list[tuple[str, list[Mapping[str, Any]]]] = []
+    for name in dict.fromkeys(one.strip() for one in characters if one.strip()):
+        result = find_style_examples(package, name=name, kind="dialogue", limit=STYLE_EXAMPLES_LIMIT)
+        hits = [hit for hit in result.get("hits") or [] if isinstance(hit, Mapping)] if "error" not in result else []
+        if hits:
+            found.append((name, hits))
+    picked: list[str] = []
+    for turn in range(STYLE_EXAMPLES_LIMIT):
+        for name, hits in found:
+            if len(picked) < STYLE_EXAMPLES_LIMIT and turn < len(hits):
+                hit = hits[turn]
+                picked.append(f"「{name}」第 {hit.get('chapter_number')} 章《{hit.get('chapter_title')}》第 {hit.get('paragraph_no')} 段一带：\n"
+                              f"{hit.get('excerpt', '')}")
+    return "\n\n".join(picked) or None
+
+
+def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mapping[str, Any], book: Mapping[str, Any],
+                  context_text: str, user_message: str) -> Package:
+    """拼交接包（调研报告第三节那张表的先后，外加作者 10-26 改的交接笔记，排在交接单后面）。`work` 是这一轮的作品（守则读它），`book` 是
+    现读的书（段号、「写在哪」照它说），前后文和要照应的前文叠上这条对话里还没采纳的提议现读（`_merged_work`）。空着的块不带。"""
+    merged, _ = _merged_work(book, package, thread_id)
+    blocks = [Block(INSTRUCTIONS_LABEL, INSTRUCTIONS), *_skill_blocks()]
+    optional: list[tuple[str, str | None]] = [
+        (RULES_LABEL, text_rules(work.get("writingRules") or [])),
+        (OPENING_LABEL, context_text.strip() or None),
+        (AROUND_LABEL, around_text(handoff, book, merged, context_text)),
+        (REFS_LABEL, refs_text(handoff, merged)),
+        (STYLE_LABEL, style_text(package, handoff.characters)),
+        (FORM_LABEL, form_text(handoff, where_text(handoff, book))),
+        (NOTES_LABEL, notes_text(handoff)),
+        (AUTHOR_LABEL, user_message or None),
+    ]
+    blocks += [Block(label, text) for label, text in optional if text]
+    return Package(tuple(blocks), frozenset({INSTRUCTIONS_LABEL, SKILL_LABEL, TEXT_LAYER_LABEL}))
+
+
+# ---------------------------------------------------------------------------
+# 调正文模型、收字
+# ---------------------------------------------------------------------------
+
+
+def clean_prose(text: str) -> str:
+    """回来的文字：去掉首尾空白，段与段之间的空行并成一个换行（一个换行一段），第一行像开场白的去掉（`PREAMBLE_*`），再去一次首尾空白。"""
+    body = _BLANK_LINES.sub("\n", text.strip().replace("\r\n", "\n").replace("\r", "\n"))
+    first, _, rest = body.partition("\n")
+    line = first.strip()
+    if len(line) <= PREAMBLE_MAX and not any(mark in line for mark in _QUOTES) and (
+        line.endswith(("：", ":")) or line.startswith(PREAMBLE_STARTS)
+    ):
+        body = rest
+    return body.strip()
+
+
+async def stream_prose(choice: WriterChoice, package: Package, tally: WriterTally,
+                       on_progress: Callable[[bool], Awaitable[None]]) -> str:
+    """调正文模型写这一段，流式收字。不带工具，输出是文字。开写那一下报一次进行中那一行（`on_progress(True)`，`writing` 是真的），之后每收一块
+    问一次 `on_progress(False)`（`tally.chars` 跟着涨，报不报、隔多久由它定）。
+
+    正文模型那一次流式请求交到 `tally.streaming`（`settings.live_stream_sink`，盖住对话那一轮挂的那一个：对话模型的 `usage` 不算它）。被取消（作者点停止、
+    连接断了）时 `CancelledError` 照样往外抛，请求跟着关掉；收尾（`tally.finish`）不管成没成都走。没选正文模型、用的是对话模型时，这一次真发出去的
+    思考深度不记进对话那一轮的 `round_model`（`settings.sent_efforts` 只记对话模型自己的请求）。"""
+    from pydantic_ai import Agent
+
+    from .organizer import model_settings
+
+    writer = Agent(choice.model, instructions=package.system, output_type=str, retries=0)
+    efforts = choice.model.__dict__.setdefault("sent_efforts", []) if choice.uses_chat_model else None
+    sent_before = len(efforts) if efforts is not None else 0
+    tally.start(choice)
+    started = time.monotonic()
+    pieces: list[str] = []
+    responses: list[Any] = []
+    try:
+        await on_progress(True)
+        with _settings.live_stream_sink(lambda streamed: setattr(tally, "streaming", streamed)):
+            async with writer.run_stream(package.prompt, model_settings=model_settings(choice.effort)) as result:
+                async for delta in result.stream_text(delta=True, debounce_by=None):
+                    pieces.append(delta)
+                    tally.chars += len(delta)
+                    await on_progress(False)
+                responses = list(result.new_messages())
+    finally:
+        if efforts is not None:
+            del efforts[sent_before:]
+        tally.finish(responses, round((time.monotonic() - started) * 1000))
+    return "".join(pieces)
+
+
+def log_handoff(thread_id: str, round_id: str, package: Package, prose_chars: int | None, seconds: float,
+                code: str | None = None, detail: str | None = None) -> None:
+    """记一行：只有数（交接包多少字、写回多少字、几秒）和出错时的类型（打过码、只到 `at=` 为止，同整理器）。"""
+    total = sum(len(block.text) for block in package.blocks)
+    if code is None:
+        _LOG.info("writer: thread=%s round=%s wrote chars=%s package_chars=%s seconds=%.1f",
+                  thread_id, round_id, prose_chars, total, seconds)
+    else:
+        _LOG.warning("writer: thread=%s round=%s failed code=%s package_chars=%s seconds=%.1f %s",
+                     thread_id, round_id, code, total, seconds, (detail or "").split(" detail=", 1)[0])

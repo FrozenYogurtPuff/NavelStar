@@ -1906,7 +1906,9 @@ def propose_chapter_rename(package: str, thread_id: str, round_id: str, chapter_
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.rename", target={"chapterId": chapter_id}, payload={"chapterId": chapter_id, "title": normalized}, rationale=rationale, base={"title": chapter.get("title", "")})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
-def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
+def chapter_add_title(package: str, volume_id: str | None, after_id: str | None, title: str) -> str:
+    """新增一章记进清单之前那几道核对（卷在不在、落点在不在那一卷、章名规范化之后还剩不剩字），过了交回规范化的章名，不过抛 `InvalidTarget`。
+    `propose_chapter_add` 和 `write_prose` 的新一章（调正文模型之前先核，不白花钱）共用这一份。"""
     work = load_work(package)
     if volume_id is not None and not any(v.get("id") == volume_id for v in work.get("volumes", [])):
         _raise_if_pending(package, "volume", volume_id)
@@ -1919,6 +1921,11 @@ def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: 
     if not normalized or normalize_chapter_title(normalized) != normalized:
         # 空书上建第一章，模型最常给的就是「第一章」——号剥掉之后是空的。光说「无效」它只会再试一个同样的（2026-10-01）。
         raise InvalidTarget("章标题无效：章名里不写「第X章」这种号（号按位置自动排），只写名字，如「夜巡」")
+    return normalized
+
+
+def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
+    normalized = chapter_add_title(package, volume_id, after_id, title)
     chapter_id = _new_ulid()
     payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id, "title": normalized, "text": text, "outline": outline}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.add", target={"volumeId": volume_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})
@@ -3025,6 +3032,35 @@ def _paragraph_address_target(
     return kind, target
 
 
+def _text_chapter(work: Mapping[str, Any], package: str, chapter_id: str) -> Mapping[str, Any]:
+    chapter = next((c for c in _items(work, "chapters") if c.get("id") == chapter_id), None)
+    if chapter is None:
+        _raise_if_pending(package, "chapter", chapter_id)
+        raise InvalidTarget(f"找不到章节「{chapter_id}」")
+    return chapter
+
+
+def text_address(
+    package: str, chapter_id: str, *, after_paragraph: int | None = None,
+    replace_from: int | None = None, replace_to: int | None = None, head: str | None = None,
+) -> tuple[str, dict[str, Any]] | dict[str, str]:
+    """按段号写正文（插在第几段后面 / 换掉第几到第几段）记进清单之前那一道核对：章在不在（不在抛 `InvalidTarget`）、段号和 `head` 对不对，
+    对得上交回 `(kind, target)`（同 `propose_text_change` 要记的那一条），对不上交回报错那一格（同 `propose_text_change` 回的那一句）。
+    `write_prose` 调正文模型之前先核这一道，不白花钱；真记的时候 `propose_text_change` 照样再核一遍。"""
+    chapter = _text_chapter(load_work(package), package, chapter_id)
+    addressed = _paragraph_address_target(
+        _addressable_paragraphs(str(chapter.get("text", ""))),
+        after_paragraph=after_paragraph, replace_from=replace_from, replace_to=replace_to,
+        delete_from=None, delete_to=None, head=head,
+    )
+    if addressed is None:
+        return {"error": "invalid_target", "message": "段落定位只能写一种动作，并且必须带 head"}
+    if isinstance(addressed, dict):
+        return addressed
+    kind, paragraph_target = addressed
+    return kind, {"chapter_id": chapter_id, "anchor": "", **paragraph_target}
+
+
 def propose_text_change(
     package: str, thread_id: str, round_id: str, chapter_id: str,
     anchored_text: str = "", new_text: str = "", rationale: str = "",
@@ -3035,10 +3071,7 @@ def propose_text_change(
 ) -> dict[str, Any]:
     """Validate and append a manuscript proposal with its draft-check result."""
     work = load_work(package)
-    chapter = next((c for c in _items(work, "chapters") if c.get("id") == chapter_id), None)
-    if chapter is None:
-        _raise_if_pending(package, "chapter", chapter_id)
-        raise InvalidTarget(f"找不到章节「{chapter_id}」")
+    chapter = _text_chapter(work, package, chapter_id)
     target = {"chapter_id": chapter_id, "anchor": anchored_text}
     addressed = _paragraph_address_target(
         _addressable_paragraphs(str(chapter.get("text", ""))),

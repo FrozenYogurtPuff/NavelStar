@@ -8,6 +8,8 @@ action-bearing propose tool now answers with.
 """
 from __future__ import annotations
 
+import asyncio
+import inspect
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -98,6 +100,12 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     "propose_writing_rule": {
         "add": {"text"}, "edit": {"id", "text"}, "set_enabled": {"id", "enabled"}, "set_scope": {"id", "scope"}, "remove": {"id"},
     },
+    # 交接写正文（作者 10-26，单子 order-be-writer-model）：写在哪那一格同 propose_text_change / propose_chapter 的 add。
+    "write_prose": {
+        "insert_after": {"chapter_id", "after_paragraph", "head"},
+        "replace_range": {"chapter_id", "from_paragraph", "to_paragraph", "head"},
+        "new_chapter": {"title"},
+    },
 }
 
 # Every parameter left empty: the action is the only thing wrong with the call.
@@ -118,6 +126,8 @@ EMPTY: dict[str, dict[str, Any]] = {
     "propose_text_ref": {"node_id": None, "ref_id": None, "from_chapter_id": None, "from_beat_id": None, "to_chapter_id": None, "to_beat_id": None, "time_point_id": None},
     "propose_note": {"id": None, "body": None, "folder_id": None, "title": None, "parent_id": None},
     "propose_writing_rule": {"id": None, "text": None, "enabled": None, "scope": None},
+    # 交接写正文（作者 10-26）：写在哪那一格认不出，先说这一句（交接笔记、goal 空着都还没轮到查）。
+    "write_prose": {"chapter_id": None, "goal": "", "notes": {"approach": "", "details": []}},
 }
 
 
@@ -145,6 +155,8 @@ def test_invalid_action_lists_every_legal_action_with_its_parameters(
 ) -> None:
     ctx = _ctx(seeded, f"bad-action-{tool}")
     result = getattr(agent_module, f"{tool}_tool")(ctx, action=action, rationale="r", **EMPTY[tool])
+    if inspect.iscoroutine(result):  # `write_prose` 是 async 的
+        result = asyncio.run(result)
 
     assert result["error"] == "invalid_target"
     message = result["message"]
