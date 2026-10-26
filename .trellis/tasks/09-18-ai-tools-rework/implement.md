@@ -2885,3 +2885,20 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - 叠待定提议不认段号写法（be 报告第八节第 1 条）→ 另一单 `order-be-merged-paragraph-proposals.md`，在做；
     - 写完了记提议失败、正文没留住 → 待办；
     - 卡上「写在哪」「要照应的前文」不能改（fe 定、CONTROL 认）。
+- 10-27 · **AI 读正文叠待定提议认得「说段号」的写法，合入**：be-merged-paragraphs 两笔（7392d2d、bc9f0e7，在 main 5a286d7 上），快进 = `bc9f0e7`。
+  - 来由：正文模型那单 be 报告第八节第 1 条。CONTROL 核了，不只是「插在第几段后面」贴到章末、不换段；「换掉 / 删掉第几到第几段」整个被跳过（锚点是空串）。分几块写一章、前一块没采纳时，后一块的段号就错。
+  - 改法：
+    - `_merged_work` 里说段号的那一路排在 `change_transform.transform` 前面，照前端采纳那一条路（`landParagraphs` 等）搬，落在作者照先后采纳以后的地方；叠不上（`head` 不对、越界）不叠，`view.skipped` 说为什么；
+    - 记提议、交接单核段号都核叠完那一份；量锁时把段号换算回书里的段（CONTROL 定 B），换算不出来按碰到这一章所有锁着的节拍算，话照实说；
+    - writer 里那个特判删了；工具说明写明段号是叠着待定提议的那一份、同一章改过一处先重读；
+    - 新合同 `contracts/paragraph-overlay-golden.json` 28 条，期望值由前端 `assess` 照先后采纳跑出来。
+    - 另带一条测试 7392d2d：写成、放弃了的交接单再 PATCH 照样 409（CONTROL 刀 C5b 查出的缺口）。
+  - 门槛 @ bc9f0e7：PASS——ruff / mypy 203 / pytest 3920 / verify 277 份 6887 / e2e 519。快进，树就是门槛那一份。
+  - 刀：
+    - be 12 把加 C5b 都红；
+    - CONTROL 打 P1（插在最前换行补错一边）红 7、P2（head 只比前 4 个字）红 2、P3（删段吃前面那个换行）红 1（只有「删最后一段」分得出，同预料）。
+  - 合前 01:12 后端日志 300 行没有写入；没加表，不停 8000；合后自动重载，/work 200。
+  - 留着的，派 be `order-be-chained-paragraph-ui.md`：
+    - 前端判第二块时不叠前面那几块，卡上是一句「原文已变」、正文标记说「被改过」（错话）；
+    - 前端也跑对拍合同（CONTROL 定：要）；
+    - read_chapter 的节拍覆盖、`item_lock_message` 在中间插入以后错位。
