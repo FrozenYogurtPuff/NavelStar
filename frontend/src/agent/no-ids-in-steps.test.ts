@@ -31,6 +31,8 @@ const contract = JSON.parse(agentToolsRaw) as Record<string, string[]>;
 
 /** 每个带 action 的提议工具有哪几个 action（`PROPOSE_ACTIONS` 那一份合同）。 */
 const ACTIONS = JSON.parse(agentActionsRaw) as Record<string, string[]>;
+/** 交接单那两个工具的写在哪（`action`）：不是提议工具，不在 `PROPOSE_ACTIONS` 那份合同里，照后端 `WRITE_PROSE_ACTIONS` 写在这里。 */
+const HANDOFF_ACTIONS = ["insert_after", "replace_range", "new_chapter"] as const;
 
 /** 一串真的 ULID 样子的 id，每次一个新的（后面几位换着），同一句里两格 id 不会碰巧一样。 */
 let serial = 0;
@@ -125,6 +127,16 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   kind: "special",
   // 整份别名（`propose_card` / `propose_relation` 的 `set_aliases`，E 单）：一串字，不是 id。
   aliases: "special",
+  // 交接单（正文模型，作者 10-26）：改哪一张、批准的第几版；要完成什么、视点是 AI 写的字；出场的人、不许写的是一串字，要照应的前文是几处位置，交接笔记是一份对象。
+  handoff_id: "id",
+  version: "number",
+  goal: "text",
+  viewpoint: "text",
+  length: "number",
+  characters: "special",
+  avoid: "special",
+  refs: "special",
+  notes: "special",
 };
 
 const TEXT: Record<string, string> = {
@@ -161,6 +173,14 @@ function special(param: string, action: string | undefined, scope: string | unde
       return "concept";
     case "aliases":
       return ["老沈", "沈大人"];
+    case "characters":
+      return ["沈砚", "青绫"];
+    case "avoid":
+      return ["不写信里写了什么"];
+    case "refs":
+      return [{ chapter_id: ulid(), paragraph_start: 0, paragraph_end: 2 }];
+    case "notes":
+      return { approach: "先写手上的动作", details: ["信封是青绫纸"], open_questions: [] };
     default:
       throw new Error(`special 没给 ${param}`);
   }
@@ -235,6 +255,9 @@ const SHAPED: Record<string, "auto" | (() => Record<string, unknown>[])> = {
   propose_time_point: "auto",
   propose_relation: "auto",
   decide_proposals: "auto",
+  // 正文模型那两个（作者 10-26）：`action` 不在 `PROPOSE_ACTIONS` 里（不是提议工具），三支各跑一份。
+  draft_handoff: () => HANDOFF_ACTIONS.map((action) => argsFor("draft_handoff", action)),
+  write_prose: () => HANDOFF_ACTIONS.map((action) => argsFor("write_prose", action)),
 };
 
 function casesOf(name: string): { label: string; args: Record<string, unknown> }[] {

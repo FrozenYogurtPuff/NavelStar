@@ -1,3 +1,4 @@
+import type { components } from "../api/schema";
 import { EFFORT_LABELS } from "../settings/panel";
 
 /**
@@ -35,19 +36,10 @@ export type RoundModelInfo = {
  * 这一轮没交出去写过是 `null`——**那时气泡底下一个字都不变**。
  *
  * `usage` 那一份照旧只算对话模型自己的（be 单子第 4 条：TPS 混两个模型没意义），所以底下分两份写，不加在一起。
+ *
+ * **生成的类型**（`schema.ts` 的 `AgentRoundWriter`，be 6551b39）：~~这一侧照单子手写的那一份~~后端落地后换成它。耗时那一格后端一定给（不像 `usage` 那样有从存档推的老轮次）。
  */
-export type RoundWriter = {
-  readonly profileName: string | null;
-  readonly model: string | null;
-  readonly reasoningEffort: string | null;
-  readonly usesChatModel: boolean;
-  readonly calls: number;
-  readonly inputTokens: number | null;
-  readonly outputTokens: number | null;
-  readonly cacheReadTokens: number | null;
-  readonly cacheWriteTokens: number | null;
-  readonly elapsedMs: number | null;
-};
+export type RoundWriter = Readonly<components["schemas"]["AgentRoundWriter"]>;
 
 /** 本次会话里刚回完的那一轮按 runId 要回来的那一份（`GET /agent/threads/{threadId}/runs/{runId}/meta`）。 */
 export type RoundMeta = { readonly usage: RoundUsage | null; readonly model: RoundModelInfo | null; readonly writer: RoundWriter | null };
@@ -70,7 +62,8 @@ export type RoundLive = {
 };
 
 /**
- * 进行中那一行里交出去写正文那一份（be 单子「接口形状」：`LIVE_USAGE_EVENT` 的 snapshot 加 `writer`）。`writing` = 这一刻正文那边在出字；`chars` 是这一次
+ * 进行中那一行里交出去写正文那一份（be 单子「接口形状」：`LIVE_USAGE_EVENT` 的 snapshot 加 `writer`）。**手写**：这一份走事件流（AG-UI 的 CUSTOM 事件），不在 OpenAPI 里，
+ * 没有生成的类型可换。`writing` = 这一刻正文那边在出字；`chars` 是这一次
  * 已经收到的字；`outputTokens` 服务商给了就是真数，没给按字估（`outputEstimated`）。**和对话模型那一份分开画**，不并进 ↑ ↓（单子第 3 条）。
  */
 export type LiveWriter = {
@@ -131,14 +124,15 @@ export function parseRoundModel(value: unknown): RoundModelInfo | null {
 const name = (one: unknown): string | null => (typeof one === "string" && one !== "" ? one : null);
 
 /**
- * 服务端那一份 `writer`（一轮的、meta 的）。`null`、形状不对（缺了 `calls`、`usesChatModel` 不是布尔）都当没有：底下照没交接那样画，不编一份。
+ * 服务端那一份 `writer`（一轮的、meta 的）。`null`、形状不对（缺了 `calls` / 耗时、`usesChatModel` 不是布尔）都当没有：底下照没交接那样画，不编一份。
  * 缺 `usesChatModel` 也当没有：猜成 `false` 就是替后端说「交给了选的那个正文模型」，而它可能是对话模型写的（作者 10-15：「看似生效实则还在用之前模型」）。
  */
 export function parseRoundWriter(value: unknown): RoundWriter | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   const calls = count(record.calls);
-  if (calls === null || typeof record.usesChatModel !== "boolean") return null;
+  const elapsedMs = count(record.elapsedMs);
+  if (calls === null || elapsedMs === null || typeof record.usesChatModel !== "boolean") return null;
   return {
     profileName: name(record.profileName),
     model: name(record.model),
@@ -149,7 +143,7 @@ export function parseRoundWriter(value: unknown): RoundWriter | null {
     outputTokens: count(record.outputTokens),
     cacheReadTokens: count(record.cacheReadTokens),
     cacheWriteTokens: count(record.cacheWriteTokens),
-    elapsedMs: count(record.elapsedMs),
+    elapsedMs,
   };
 }
 
@@ -314,7 +308,7 @@ function cacheCell(read: number | null, write: number | null): UsageCell | null 
 
 /**
  * 正文那一行（跑完、要回来 / 库里读回来的那一份 `RoundWriter`）：↑ · ↓ · 缓存 · 耗时，交了不止一次再写「交了 N 次」。没有 TPS：后端没给正文那一边的首字。
- * 不知道的格子不画，同 `usageCells`。
+ * 不知道的 token 格子不画，同 `usageCells`；耗时后端一定给。
  */
 export function writerCells(writer: RoundWriter): UsageCell[] {
   const cells: UsageCell[] = [];
@@ -322,9 +316,7 @@ export function writerCells(writer: RoundWriter): UsageCell[] {
   if (writer.outputTokens !== null) cells.push({ key: "output", text: `↓ ${formatTokens(writer.outputTokens)}`, title: `正文那边输出 ${writer.outputTokens} token` });
   const cache = cacheCell(writer.cacheReadTokens, writer.cacheWriteTokens);
   if (cache !== null) cells.push(cache);
-  if (writer.elapsedMs !== null) {
-    cells.push({ key: "elapsed", text: formatDuration(writer.elapsedMs), title: `交出去写正文${writer.calls > 1 ? "那几次一共" : ""}用了 ${formatDuration(writer.elapsedMs)}` });
-  }
+  cells.push({ key: "elapsed", text: formatDuration(writer.elapsedMs), title: `交出去写正文${writer.calls > 1 ? "那几次一共" : ""}用了 ${formatDuration(writer.elapsedMs)}` });
   if (writer.calls > 1) cells.push({ key: "calls", text: `交了 ${writer.calls} 次`, title: `这一轮交出去写了 ${writer.calls} 次，上面是加在一起的数` });
   return cells;
 }

@@ -128,7 +128,7 @@ function stubBackend(options: Options = {}): Call[] {
       if (url.includes("/settings/")) return json(200, MODEL_SETTINGS);
       if (url.endsWith("/handoffs/h1/discard") && method === "POST") return json(200, { ...HANDOFF, status: "discarded" });
       if (url.endsWith("/handoffs/h1") && method === "PATCH") return (options.patch ?? (() => json(200, { ...HANDOFF, version: 3 })))(body);
-      if (url.endsWith("/handoffs") && method === "GET") return json(200, { handoffs: lists[Math.min(read++, lists.length - 1)] });
+      if (url.endsWith("/handoffs") && method === "GET") return json(200, lists[Math.min(read++, lists.length - 1)]);
       if (url.includes("/agent/threads/")) return json(200, { threadId: THREAD, focus: FOCUS, rounds: options.rounds ?? [draftRound("r1", 1)] });
       if (url.includes("/agent/chat")) {
         if (body === undefined) return json(400, { detail: "request body must be non-empty JSON" });
@@ -323,7 +323,10 @@ describe("作者在卡上直接改", () => {
     const current = { ...HANDOFF, version: 3, editedBy: "ai" as const, handoff: { ...SHEET, viewpoint: "伍长" } };
     let patched = 0;
     const { calls } = await openCard({
-      patch: () => (++patched === 1 ? json(409, { error: "version_conflict", message: "交接单刚被改过", handoff: current }) : json(200, { ...current, version: 4, editedBy: "author" })),
+      patch: () =>
+        ++patched === 1
+          ? json(409, { error: "handoff_conflict", detail: "这张交接单现在是第 3 版，改的是第 2 版：先看一眼现在这一份", current })
+          : json(200, { ...current, version: 4, editedBy: "author" }),
     });
     await edit("要完成什么", "作者自己的写法");
     await act(async () => {
@@ -343,7 +346,7 @@ describe("作者在卡上直接改", () => {
   });
 
   it("后端不收（笔记空了）：那一句原样，框留着", async () => {
-    await openCard({ patch: () => json(422, { error: "missing_notes", message: "交接笔记的思路和细节都得写。" }) });
+    await openCard({ patch: () => json(422, { error: "invalid_handoff", detail: "交接笔记的思路和细节都得写。" }) });
     await edit("思路", "");
     await act(async () => {
       fireEvent.click(within(card()).getByRole("button", { name: "存" }));

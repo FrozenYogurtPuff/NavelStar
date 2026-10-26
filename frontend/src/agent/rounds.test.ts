@@ -425,7 +425,7 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
     inputTokens: 14_200, outputTokens: 3_100, cacheReadTokens: 9_000, cacheWriteTokens: null, elapsedMs: 22_000,
   };
 
-  it("交出去写正文那一份：库里读回来的照服务端那一轮的 `writer`；`null`、老后端没这一格、形状不对（缺 `calls` / `usesChatModel`）都是 `null`", () => {
+  it("交出去写正文那一份：库里读回来的照服务端那一轮的 `writer`；`null`、老后端没这一格、形状不对（缺 `calls` / `usesChatModel` / 耗时）都是 `null`", () => {
     const parsed = parseStoredThread({
       rounds: [
         { id: "r1", userMessage: "问", assistantText: "答", usage: USAGE, model: MODEL, writer: WRITER },
@@ -433,10 +433,11 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
         { id: "r3", userMessage: "问", assistantText: "答", usage: USAGE, model: MODEL },
         { id: "r4", userMessage: "问", assistantText: "答", writer: { ...WRITER, calls: undefined } },
         { id: "r5", userMessage: "问", assistantText: "答", writer: { ...WRITER, usesChatModel: undefined } },
+        { id: "r6", userMessage: "问", assistantText: "答", writer: { ...WRITER, elapsedMs: null } },
       ],
     });
     if (parsed.kind !== "ok") throw new Error("fixture broken");
-    expect(parsed.rounds.map((round) => round.writer)).toEqual([WRITER, null, null, null, null]);
+    expect(parsed.rounds.map((round) => round.writer)).toEqual([WRITER, null, null, null, null, null]);
   });
 
   it("交出去写正文那一份：本次会话里的照按 runId 要回来那一份（meta 也带 `writer`）；meta 缺这一格当 `null`", () => {

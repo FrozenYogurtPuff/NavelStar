@@ -1702,6 +1702,9 @@ export const GLYPH_BY_TOOL: Readonly<Record<string, string>> = {
   read_timeline: "clock",
   read_context_list: "filter",
   read_plan_node: "plan",
+  // 正文模型那两个（作者 10-26）：写交接单用笔（✎），交给正文模型写用「AI 写」那一枚（笔加星，协作框底栏「AI 辅助」同一枚）。
+  draft_handoff: "write",
+  write_prose: "aiWrite",
 };
 
 /** 一次调用在步骤清单里用哪个记号。只是认得快一点，摘要仍在旁边。 */

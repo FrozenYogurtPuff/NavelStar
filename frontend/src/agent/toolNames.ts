@@ -107,6 +107,13 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
     底下那一行逐条说采纳了「谁」、拒绝了「谁」（`stepDescription`）。
   */
   decide_proposals: "照你的话拍板",
+  /*
+    正文模型（作者 10-26，调研第 2 步；同日再改：交接分两段）。写交接单：AI 先把写在哪、要完成什么、交接笔记写成一张交接单给作者看（不写正文、不调正文模型）；
+    交给正文模型写：作者批准那一轮里才挂上（`contracts/agent-tools-approval-only.json`），照批准的那一版交出去写。两个都不带「提议」二字：交接单不进变更清单，
+    写回来的那一段记成提议是正文模型那一边的事，卡在「回复」里另有一张。
+  */
+  draft_handoff: "写交接单",
+  write_prose: "交给正文模型写",
 };
 
 /**

@@ -19,9 +19,9 @@ function json(status: number, body: unknown): Response {
 }
 
 describe("一张交接单的形状", () => {
-  it("照收：几格原样，`raw` 留着整份（改了几格以后整份替换回去）", () => {
+  it("照收：几格原样（改了几格以后整份替换回去）", () => {
     const parsed = parseHandoff(HANDOFF);
-    expect(parsed?.handoff.raw).toEqual(SHEET);
+    expect(parsed?.handoff).toEqual(SHEET);
     expect(parsed?.handoff.notes.details).toEqual(["信封是青绫纸"]);
     expect(parsed?.lastError).toBeNull();
     expect(parseHandoff({ ...HANDOFF, lastError: { message: "停了" } })?.lastError).toEqual({ message: "停了" });
@@ -37,30 +37,36 @@ describe("一张交接单的形状", () => {
     ["笔记缺了 details", { handoff: { ...SHEET, notes: { approach: "a", open_questions: [] } } }],
     ["goal 不是字符串", { handoff: { ...SHEET, goal: null } }],
     ["characters 不是一串字", { handoff: { ...SHEET, characters: "沈砚" } }],
+    ["缺了 rationale", { handoff: { ...SHEET, rationale: undefined } }],
+    ["refs 里一处缺段号", { handoff: { ...SHEET, refs: [{ chapter_id: "c3", paragraph_start: 0 }] } }],
+    ["length 不是数", { handoff: { ...SHEET, length: "300" } }],
+    ["createdRoundId 是 null", { createdRoundId: null }],
   ])("拒：%s", (_what, defect) => {
     expect(parseHandoff({ ...HANDOFF, ...defect })).toBeNull();
   });
 });
 
 describe("读、改、不要了", () => {
-  it("读：`{handoffs: [...]}`；404（这条对话还没存下）是一张都没有；有一张认不出整份不认", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json(200, { handoffs: [HANDOFF] })));
+  it("读：回的是一个数组；404（这条对话还没存下）是一张都没有；有一张认不出整份不认", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(200, [HANDOFF])));
     expect(await fetchHandoffs("t1")).toMatchObject({ kind: "ok", handoffs: [{ id: "h1", version: 2 }] });
     vi.stubGlobal("fetch", vi.fn(async () => json(404, { detail: "Not Found" })));
     expect(await fetchHandoffs("t1")).toEqual({ kind: "ok", handoffs: [] });
-    vi.stubGlobal("fetch", vi.fn(async () => json(200, { handoffs: [HANDOFF, { ...HANDOFF, status: "?" }] })));
+    vi.stubGlobal("fetch", vi.fn(async () => json(200, [HANDOFF, { ...HANDOFF, status: "?" }])));
     expect(await fetchHandoffs("t1")).toEqual({ kind: "failed", message: HANDOFFS_UNREADABLE });
   });
 
-  it("改：回的是新的那一份本身、或者包在 `{handoff: …}` 里，两种都认；409 带上现在那一份（顶层或 `detail` 里）", async () => {
+  it("改：回的是新的那一份；409 回 `{error, detail, current}`——那一句是 `detail`，现在那一份是 `current`", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json(200, { ...HANDOFF, version: 3, editedBy: "author" })));
     expect(await saveHandoff("t1", "h1", 2, SHEET)).toMatchObject({ kind: "saved", handoff: { version: 3, editedBy: "author" } });
-    vi.stubGlobal("fetch", vi.fn(async () => json(200, { handoff: { ...HANDOFF, version: 3 } })));
-    expect(await saveHandoff("t1", "h1", 2, SHEET)).toMatchObject({ kind: "saved", handoff: { version: 3 } });
-    vi.stubGlobal("fetch", vi.fn(async () => json(409, { error: "version_conflict", message: "刚被改过", handoff: { ...HANDOFF, version: 5 } })));
-    expect(await saveHandoff("t1", "h1", 2, SHEET)).toMatchObject({ kind: "conflict", message: "刚被改过", current: { version: 5 } });
-    vi.stubGlobal("fetch", vi.fn(async () => json(409, { detail: { message: "刚被改过", handoff: { ...HANDOFF, version: 6 } } })));
-    expect(await saveHandoff("t1", "h1", 2, SHEET)).toMatchObject({ kind: "conflict", current: { version: 6 } });
+    vi.stubGlobal("fetch", vi.fn(async () => json(409, { error: "handoff_conflict", detail: "这张交接单现在是第 5 版，改的是第 2 版：先看一眼现在这一份", current: { ...HANDOFF, version: 5 } })));
+    expect(await saveHandoff("t1", "h1", 2, SHEET)).toMatchObject({
+      kind: "conflict",
+      message: "这张交接单现在是第 5 版，改的是第 2 版：先看一眼现在这一份",
+      current: { version: 5 },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => json(409, { error: "handoff_conflict", detail: "这张交接单正在写，不能再改", current: { ...HANDOFF, status: "?" } })));
+    expect(await saveHandoff("t1", "h1", 2, SHEET)).toMatchObject({ kind: "conflict", current: null });
   });
 
   it("改：请求体恰好是 `{version, handoff}`；后端不收的那一句原样", async () => {
@@ -69,7 +75,7 @@ describe("读、改、不要了", () => {
       "fetch",
       vi.fn(async (_url: unknown, init?: RequestInit) => {
         seen.push(JSON.parse(String(init?.body)));
-        return json(422, { error: "missing_notes", message: "交接笔记的思路和细节都得写。" });
+        return json(422, { error: "invalid_handoff", detail: "交接笔记的思路和细节都得写。" });
       }),
     );
     expect(await saveHandoff("t1", "h1", 2, SHEET)).toEqual({ kind: "refused", message: "交接笔记的思路和细节都得写。" });
@@ -82,7 +88,7 @@ describe("读、改、不要了", () => {
       "fetch",
       vi.fn(async (url: unknown, init?: RequestInit) => {
         urls.push(`${init?.method} ${String(url)}`);
-        return json(409, { message: "只有待批准的能不要" });
+        return json(409, { error: "handoff_conflict", detail: "只有待批准的能不要", current: HANDOFF });
       }),
     );
     expect(await discardHandoff("t 1", "h1")).toEqual({ kind: "failed", message: "只有待批准的能不要" });

@@ -1,4 +1,5 @@
 import { API_BASE } from "./client";
+import type { components } from "./schema";
 
 /** 这条对话的交接单那几条接口的前缀（同 `agent/transport.ts` 的 `agentThreadUrl`，不为一个前缀把对话那一层整个拉进来）。 */
 const threadBase = (threadId: string) => `${API_BASE}/agent/threads/${encodeURIComponent(threadId)}`;
@@ -7,41 +8,21 @@ const threadBase = (threadId: string) => `${API_BASE}/agent/threads/${encodeURIC
  * 交接单（作者 10-26 再改：「交接过程可以分成两阶段：首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。这个过程
  * 可以由用户审阅并批准。」；调研 `docs/调研-正文模型与交接-20261026.md` 第十节）。形状照 be 单子「10-26 再改」第 5 条：
  *
- * - `GET /agent/threads/{threadId}/handoffs`：这条对话的全部交接单；
+ * - `GET /agent/threads/{threadId}/handoffs`：这条对话的全部交接单（一个数组；`GET /agent/threads/{threadId}` 顶层也带一份同样的，这一侧只读这一条）；
  * - `PATCH …/handoffs/{id}`：作者改，body `{version, handoff: {…全部几格…}}` 整份替换；版本对不上 409，带上现在那一份；
  * - `POST …/handoffs/{id}/discard`：「不要了」。
  *
  * **形状不对就具名拒绝**（同 `api/organizer.ts`）：一份认不出的交接单画成一张空卡，作者会以为 AI 什么都没写，照着空的去批准。
  */
 
-export type HandoffStatus = "pending" | "writing" | "written" | "discarded";
-export type HandoffEditor = "ai" | "author";
-
-/** 交接单那几格（`draft_handoff` / `write_prose` 的参数，原样）。`raw` 留着整份：作者改了几格以后整份替换回去，认不出的格子也原样带上。 */
-export type HandoffSheet = {
-  readonly raw: Readonly<Record<string, unknown>>;
-  readonly goal: string;
-  readonly viewpoint: string | null;
-  readonly characters: readonly string[];
-  readonly length: number | null;
-  readonly avoid: readonly string[];
-  readonly notes: { readonly approach: string; readonly details: readonly string[]; readonly open_questions: readonly string[] };
-};
-
-export type Handoff = {
-  readonly id: string;
-  readonly version: number;
-  /** 最后是谁改的：AI（写交接单那一次）还是作者（卡上改的）。 */
-  readonly editedBy: HandoffEditor;
-  readonly status: HandoffStatus;
-  readonly createdRoundId: string | null;
-  readonly updatedRoundId: string | null;
-  readonly handoff: HandoffSheet;
-  /** 写成以后那一条提议（变更清单里那一条的 id）；还没写成是 `null`。 */
-  readonly proposalItemId: string | null;
-  /** 上一次批准了却没写成（停了、正文模型用不了、位置变了……）那句人话；没有是 `null`。 */
-  readonly lastError: { readonly message: string } | null;
-};
+/**
+ * 一张交接单、交接单那几格：**生成的类型**（`schema.ts` 的 `AgentHandoff` / `HandoffShape`，be 6551b39 按 0d16a07 的后端生成）。~~这一侧照单子里的形状手写一份~~：
+ * 后端那一边落地以后换成生成的，键名对不对由编译器管。下面的解析器照它一格一格核过才交出去。
+ */
+export type Handoff = components["schemas"]["AgentHandoff"];
+export type HandoffShape = components["schemas"]["HandoffShape"];
+export type HandoffStatus = Handoff["status"];
+export type HandoffEditor = Handoff["editedBy"];
 
 type Json = Record<string, unknown>;
 
@@ -51,27 +32,21 @@ const EDITORS: readonly HandoffEditor[] = ["ai", "author"];
 const nullableString = (value: unknown): value is string | null => value === null || typeof value === "string";
 const stringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === "string");
 
-function parseSheet(value: unknown): HandoffSheet | null {
+const nullableNumber = (value: unknown): value is number | null => value === null || typeof value === "number";
+
+/** 交接单那几格（`HandoffShape`）：一格都不许缺，类型照生成的那一份。 */
+function parseSheet(value: unknown): HandoffShape | null {
   if (!isObject(value)) return null;
   const notes = value.notes;
   if (!isObject(notes) || typeof notes.approach !== "string" || !stringList(notes.details) || !stringList(notes.open_questions)) return null;
-  if (typeof value.goal !== "string" || typeof value.action !== "string") return null;
-  if (value.viewpoint !== undefined && !nullableString(value.viewpoint)) return null;
-  const characters = value.characters ?? null;
-  const avoid = value.avoid ?? null;
-  if (characters !== null && !stringList(characters)) return null;
-  if (avoid !== null && !stringList(avoid)) return null;
-  const length = value.length ?? null;
-  if (length !== null && typeof length !== "number") return null;
-  return {
-    raw: value,
-    goal: value.goal,
-    viewpoint: typeof value.viewpoint === "string" ? value.viewpoint : null,
-    characters: characters ?? [],
-    length,
-    avoid: avoid ?? [],
-    notes: { approach: notes.approach, details: notes.details, open_questions: notes.open_questions },
-  };
+  if (typeof value.action !== "string" || typeof value.goal !== "string" || typeof value.rationale !== "string") return null;
+  for (const key of ["chapter_id", "head", "volume_id", "after_id", "title", "viewpoint"] as const) if (!nullableString(value[key])) return null;
+  for (const key of ["after_paragraph", "from_paragraph", "to_paragraph", "length"] as const) if (!nullableNumber(value[key])) return null;
+  if (!stringList(value.characters) || !stringList(value.avoid) || !Array.isArray(value.refs)) return null;
+  const refsOk = value.refs.every(
+    (ref) => isObject(ref) && typeof ref.chapter_id === "string" && typeof ref.paragraph_start === "number" && typeof ref.paragraph_end === "number",
+  );
+  return refsOk ? (value as unknown as HandoffShape) : null;
 }
 
 /** 一张交接单。缺格、格子类型不对、状态 / 谁改的认不出：`null`。 */
@@ -80,29 +55,17 @@ export function parseHandoff(value: unknown): Handoff | null {
   if (typeof value.id !== "string" || value.id === "") return null;
   if (typeof value.version !== "number" || !Number.isInteger(value.version)) return null;
   if (!EDITORS.includes(value.editedBy as HandoffEditor) || !STATUSES.includes(value.status as HandoffStatus)) return null;
-  if (!nullableString(value.createdRoundId) || !nullableString(value.updatedRoundId) || !nullableString(value.proposalItemId)) return null;
+  if (typeof value.createdRoundId !== "string" || !nullableString(value.updatedRoundId) || !nullableString(value.proposalItemId)) return null;
   const lastError = value.lastError;
   if (lastError !== null && !(isObject(lastError) && typeof lastError.message === "string")) return null;
-  const handoff = parseSheet(value.handoff);
-  if (handoff === null) return null;
-  return {
-    id: value.id,
-    version: value.version,
-    editedBy: value.editedBy as HandoffEditor,
-    status: value.status as HandoffStatus,
-    createdRoundId: value.createdRoundId,
-    updatedRoundId: value.updatedRoundId,
-    handoff,
-    proposalItemId: value.proposalItemId,
-    lastError: lastError === null ? null : { message: (lastError as { message: string }).message },
-  };
+  if (parseSheet(value.handoff) === null) return null;
+  return value as unknown as Handoff;
 }
 
-/** 一串交接单（`{handoffs: [...]}`）：有一张认不出就整份不认（`null`），不画一份少了几张的。 */
+/** 一串交接单（`GET …/handoffs` 回的数组）：有一张认不出就整份不认（`null`），不画一份少了几张的。 */
 export function parseHandoffList(value: unknown): Handoff[] | null {
-  const list = isObject(value) ? value.handoffs : null;
-  if (!Array.isArray(list)) return null;
-  const parsed = list.map(parseHandoff);
+  if (!Array.isArray(value)) return null;
+  const parsed = value.map(parseHandoff);
   return parsed.every((one): one is Handoff => one !== null) ? parsed : null;
 }
 
@@ -142,20 +105,20 @@ export type HandoffSave =
   /** 后端不收（笔记空了、只许改待批准的……），那一句人话原样。 */
   | { readonly kind: "refused"; readonly message: string };
 
-/** 409 回包里现在那一份：`handoff`，或者 FastAPI 把它包在 `detail` 里。 */
+/** 409 回包里现在那一份（`current`）。 */
 function currentOf(body: unknown): Handoff | null {
-  if (!isObject(body)) return null;
-  return parseHandoff(body.handoff) ?? parseHandoff(body.current) ?? (isObject(body.detail) ? parseHandoff(body.detail.handoff) : null) ?? parseHandoff(body);
+  return isObject(body) ? parseHandoff(body.current) : null;
 }
 
 /**
- * 作者在卡上改了几格（`PATCH`）：照着改的那一版的版本号 + **整份**交接单（认不出的格子原样带回去）。成了回新的那一份（版本加一、`editedBy: "author"`）。
+ * 作者在卡上改了几格（`PATCH`）：照着改的那一版的版本号 + **整份**交接单（`HandoffShape`，没改的格子原样）。成了回新的那一份（版本加一、`editedBy: "author"`）。
+ * 409 回 `{error: "handoff_conflict", detail, current}`：`current` 是现在那一份；422（笔记空了、段号对不上……）回 `{error, detail}`，那一句原样。
  */
 export async function saveHandoff(
   threadId: string,
   handoffId: string,
   version: number,
-  handoff: Readonly<Record<string, unknown>>,
+  handoff: HandoffShape,
   baseFetch: typeof fetch = fetch,
 ): Promise<HandoffSave> {
   let response: Response;
@@ -171,8 +134,7 @@ export async function saveHandoff(
   const body: unknown = await response.json().catch(() => null);
   if (response.status === 409) return { kind: "conflict", current: currentOf(body), message: sentenceOf(body, "这张交接单刚被改过。") };
   if (!response.ok) return { kind: "refused", message: sentenceOf(body, "交接单没存上。") };
-  // 回的是新的那一份本身，或者包在 `{handoff: …}` 里：交接单本身也有一格 `handoff`（那几格），认法是里面那一层有没有 `id`。
-  const saved = parseHandoff(isObject(body) && isObject(body.handoff) && "id" in body.handoff ? body.handoff : body);
+  const saved = parseHandoff(body);
   return saved === null ? { kind: "refused", message: "存上了，可读回来的那一份认不出。" } : { kind: "saved", handoff: saved };
 }
 

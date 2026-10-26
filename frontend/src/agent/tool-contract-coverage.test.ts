@@ -50,7 +50,15 @@ const NAMES = Object.keys(contract);
  * 它不读书里的东西，「参考了」那一排没有它可写的；逐条结局写在「过程」那一步底下，`stepDescription` 的 `READERS` 里有它）的，就是读工具。
  */
 const isReadTool = (name: string): boolean =>
-  !name.startsWith("propose_") && name !== "offer_directions" && name !== "decide_proposals";
+  !name.startsWith("propose_") &&
+  name !== "offer_directions" &&
+  name !== "decide_proposals" &&
+  /*
+    正文模型那两个（作者 10-26 再改：交接分两段）都不是读工具，「参考了」那一排没有它们可写的：写交接单是把 AI 要交出去的东西写给作者看（交接单卡在「回复」里），交给正文
+    模型写是批准那一轮里照交接单写正文、记成提议。「过程」里那两步底下写什么在 `handoff.ts`（参数、回包一起读），不走 `READERS`。
+  */
+  name !== "draft_handoff" &&
+  name !== "write_prose";
 
 const READ_TOOLS = NAMES.filter(isReadTool);
 

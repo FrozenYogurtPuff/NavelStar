@@ -2436,6 +2436,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_volume: ["add", "rename", "move", "remove"],
     // 对应正文（2026-10-05）。
     propose_text_ref: ["add", "update", "remove"],
+    // 正文模型那两个（作者 10-26）：写在哪三种，同后端 `WRITE_PROSE_ACTIONS`（插在某一段后面、换掉连续几段、写新的一章）。
+    draft_handoff: ["insert_after", "replace_range", "new_chapter"],
+    write_prose: ["insert_after", "replace_range", "new_chapter"],
     /*
       ~~`search_manuscript: ["keyword", "semantic"]`（`mode` 不是 `action`，但作用一样：一格参数分出两句话）~~：第 2f 步删了 `semantic`
       那一档（作者 10-26），`mode` 只剩 `keyword`，分不出第二句了，这一行跟着拿掉；下面认 `mode` 那几处也一起拿掉。
@@ -2480,7 +2483,28 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    * 纪律和 `NO_SENTENCE_ON_PURPOSE` 一模一样：**一个参数配一条理由，加进来是一个
    * 决定，不是把「甲」的红消掉的手段。**
    */
+  /**
+   * 交接单那两个工具（正文模型，作者 10-26）不进句子的那几格，两个工具同一份：抬头只说写在哪、多长；交接单的内容和笔记写在「过程」那一步底下、交接单卡上（`handoff.ts`），
+   * 塞进一行摘要就是把一张交接单抄一遍。
+   */
+  const HANDOFF_NOT_IN_SENTENCE: Record<string, string> = {
+    head: "段号核对的那几个字：写在底下「写在哪」那一行（`handoffPlace` 带 `withHead`），抬头再印一遍是同一句说两遍。",
+    goal: "要完成什么是内容，在底下那一段和卡上。",
+    viewpoint: "同 goal：内容。",
+    characters: "同 goal：内容。",
+    avoid: "同 goal：内容。",
+    refs: "要照应的前文是好几处位置，在底下那一段和卡上一处一处列。",
+    notes: "交接笔记是内容，在底下那一段和卡上。",
+    rationale: "同 propose_text_change 的 rationale：理由是内容，不是定位。",
+    handoff_id: "改哪一张是编号，抬头不印编号（作者 10-15）；写交接单那一步给了它就说「改交接单」，改的是第几版写在底下。",
+  };
+
   const PARAM_NOT_IN_SENTENCE: Record<string, Record<string, string>> = {
+    draft_handoff: HANDOFF_NOT_IN_SENTENCE,
+    write_prose: {
+      ...HANDOFF_NOT_IN_SENTENCE,
+      version: "批准的是第几版：批准那一轮里后端核版本用的，抬头那一行只说写在哪；交接单卡上写着第几版。",
+    },
     propose_text_change: {
       new_text:
         "提议**改成什么**是内容。摘要行只说这一笔提在哪一章、哪个锚点上；新正文由变更清单那一层完整显示，" +
@@ -2808,6 +2832,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     lookup_name: {
       name: ["沈砚", "林照"],
     },
+    // 交接单那两个（正文模型）：字数是数（缺省样例是字串，句子里那一截出不来）。
+    draft_handoff: { length: [300, 500] },
+    write_prose: { length: [300, 500] },
     // 找文风样子（第 2e 步）：`kind` 要合法的两档（缺省两个字串都当 auto，换过去句子一个字不变）；拿掉 `narration` 回到 auto（有人物算对白），句子跟着变。
     find_style_examples: {
       name: ["沈砚", "林照"],

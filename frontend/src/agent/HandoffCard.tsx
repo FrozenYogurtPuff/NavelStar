@@ -8,6 +8,7 @@ import {
   type Handoff,
   type HandoffDiscard,
   type HandoffSave,
+  type HandoffShape,
 } from "../api/handoffs";
 import { HANDOFF_LABELS, handoffRows, type HandoffRow } from "./handoff";
 import type { LookupChapterName } from "./toolSummary";
@@ -67,23 +68,17 @@ const names = (text: string): string[] =>
     .map((one) => one.trim())
     .filter((one) => one !== "");
 
-/** 作者改过的几格并回整份交接单（认不出的格子原样留着）。字数不是正整数就不给（`null`），后端照没写字数处理。 */
-function sheetFrom(handoff: Handoff, draft: Draft): Record<string, unknown> {
+/** 作者改过的几格并回整份交接单（没改的格子原样，`PATCH` 是整份替换）。字数不是正整数就不给（`null`），后端照没写字数处理。 */
+function sheetFrom(handoff: Handoff, draft: Draft): HandoffShape {
   const length = Number.parseInt(draft.length, 10);
-  const raw = handoff.handoff.raw;
   return {
-    ...raw,
+    ...handoff.handoff,
     goal: draft.goal.trim(),
     viewpoint: draft.viewpoint.trim() === "" ? null : draft.viewpoint.trim(),
     characters: names(draft.characters),
     length: Number.isInteger(length) && length > 0 ? length : null,
     avoid: lines(draft.avoid),
-    notes: {
-      ...(typeof raw.notes === "object" && raw.notes !== null ? (raw.notes as Record<string, unknown>) : {}),
-      approach: draft.approach.trim(),
-      details: lines(draft.details),
-      open_questions: lines(draft.open_questions),
-    },
+    notes: { approach: draft.approach.trim(), details: lines(draft.details), open_questions: lines(draft.open_questions) },
   };
 }
 
@@ -140,7 +135,7 @@ export type HandoffCardProps = {
   globalLock: boolean;
   /** 这条对话正有一轮在跑：「批准」点不了（批准是另发一轮）。 */
   running: boolean;
-  onSave: (version: number, sheet: Record<string, unknown>) => Promise<HandoffSave>;
+  onSave: (version: number, sheet: HandoffShape) => Promise<HandoffSave>;
   onApprove: () => void;
   onDiscard: () => Promise<HandoffDiscard>;
   /** 写好了：点了到那条提议（「回复」里那张卡）。不给就不画那颗按钮。 */
@@ -167,7 +162,7 @@ export function HandoffCard({ handoff, lookupChapterName, globalLock, running, o
     if (!pending) setEditing(null);
   }, [pending]);
 
-  const rows = handoffRows(handoff.handoff.raw, lookupChapterName);
+  const rows = handoffRows(handoff.handoff, lookupChapterName);
   const conflict = editing !== null && editing.base !== handoff.version;
   const approveBlocked = globalLock
     ? APPROVE_BLOCKED_BY_GLOBAL_LOCK

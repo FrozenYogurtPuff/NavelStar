@@ -153,6 +153,32 @@ function organizerChapterOf(text: string): OrganizerChapterInput {
   return { title, paragraphs };
 }
 
+/**
+ * 交接写正文（正文模型第 2 步，`handoff`；作者 10-26 再改：交接分两段）：
+ *
+ * - 对话那一边（带工具、手上有 `draft_handoff` 的那一次）：这条对话里还没写过交接单（历史里没有那一次调用的结果）就调一次 `draft_handoff`（参数 `args`），
+ *   工具回来之后说一句 `drafted`；写过了（之后几轮、批准那一轮）就只说一句 `reply`。
+ * - 正文那一边（**不带工具**、请求里有 `marker` 那一次）：回 `prose`，分 `pieces` 块流式吐，收尾那一块带 `usage`。`marker` 挑交接单里作者不会改的那一句
+ *   （比如笔记里的一条细节）：作者在卡上改了「要完成什么」，交接包里就是改过的那一句，认 `goal` 认不出来。不认模型名：没选正文模型时交接打到的就是对话模型。
+ */
+export type HandoffPlan = {
+  args: Record<string, unknown>;
+  marker: string;
+  prose: string;
+  pieces?: number;
+  /** 停在闸上时吐完前几块才停（缺省 1）。块与块之间停 `pace` 的 `speaking` 毫秒：后端进行中那一行最多一秒报一次，要看「已写 N 字」动起来，得隔一秒多再吐第二块。 */
+  holdAfter?: number;
+  usage?: Record<string, unknown> | null;
+  drafted?: string;
+  reply?: string;
+};
+
+/** 正文那一边的一次请求：问的哪个模型、带没带工具、整份请求里的字（说明、交接包都在里面），断没断。 */
+export type WriterSeen = { at: number; model: string; effort: string | null; tools: string[]; text: string; closed: boolean };
+
+/** 写交接单那一次工具调用的 id（对话那一边认「这条对话里写过交接单没有」）。 */
+const HANDOFF_CALL_ID = "call-draft-handoff";
+
 /** `parallelTools` 的一个调用：id、工具名、参数（整份，切截之前）。 */
 export type ParallelCall = { id: string; name: string; args: Record<string, unknown> };
 
@@ -195,6 +221,14 @@ export type FakeChatProvider = {
   ledger(fn: ((prompt: LedgerPrompt) => LedgerAnswer) | null): void;
   /** 之后到的索引那一次先停在闸上（后端那一头就停在「正在索引这一章」）。 */
   holdOrganizer(): void;
+  /** 交给正文模型写那一套（`null`，缺省：不调 `write_prose`，照旧回话）。 */
+  handoff(plan: HandoffPlan | null): void;
+  /** 正文那一边的请求，按到达先后。 */
+  readonly writerSeen: WriterSeen[];
+  /** 之后到的正文那一次吐完第一块就停在闸上（后端那一头就停在「正文模型在写」）。 */
+  holdWriter(): void;
+  /** 放闸：停着的正文那几次吐完，之后的也不再停。 */
+  releaseWriter(): void;
   /** 放闸：停着的索引那几次回话，之后的也不再停。 */
   releaseOrganizer(): void;
   close(): Promise<void>;
@@ -295,6 +329,10 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let failing: ChatFailureMode | null = null;
   let saying: string | null = null;
   const waiting: (() => void)[] = [];
+  let handing: HandoffPlan | null = null;
+  const writerSeen: WriterSeen[] = [];
+  let holdingWriter = false;
+  const writerWaiting: (() => void)[] = [];
 
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
     const body = JSON.parse(raw) as {
@@ -378,6 +416,35 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       response.end(standInCompletion(served ?? body.model, { decisions: answer.decisions ?? [], next: answer.next }));
       return;
     }
+    /*
+      正文那一边（`handoff`）：不带工具、请求里有 `marker`。排在对话那一支前面——它不进 `seen`（那是对话那几次）。流式，一块一块吐，停在闸上时吐完
+      第一块就停（后端那一头就是「正文模型在写」那一刻）。
+    */
+    const everything = (body.messages ?? [])
+      .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "")))
+      .join("\n");
+    if (handing !== null && tools.length === 0 && everything.includes(handing.marker)) {
+      const plan = handing;
+      const asked: WriterSeen = { at: Date.now(), model: body.model, effort: body.reasoning_effort ?? null, tools, text: everything, closed: false };
+      writerSeen.push(asked);
+      request.on("close", () => {
+        if (!response.writableEnded) asked.closed = true;
+      });
+      const name = served ?? body.model;
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      const parts = slices(plan.prose, Math.max(1, plan.pieces ?? 4));
+      response.write(chunk(name, { role: "assistant", content: parts[0] }));
+      for (let at = 1; at < parts.length; at += 1) {
+        if (holdingWriter && at === (plan.holdAfter ?? 1)) await new Promise<void>((done) => writerWaiting.push(done));
+        await pause(rhythm.speaking);
+        if (response.destroyed) return;
+        response.write(chunk(name, { content: parts[at] }));
+      }
+      if (response.destroyed) return;
+      response.write(chunk(name, {}, "stop", plan.usage ?? null));
+      response.end("data: [DONE]\n\n");
+      return;
+    }
     const userText = (body.messages ?? [])
       .filter((message) => message.role === "user")
       .map((message) =>
@@ -414,6 +481,21 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     // 只换对话那一次（带着工具的）；读章顺手写摘要那种不带工具的照旧回话。
     if (parallel !== null && (body.tools ?? []).length > 0 && !(body.messages ?? []).some((message) => message.role === "tool")) {
       response.end(interleavedToolCalls(name, parallel.calls, parallel.pieces, usage) + "data: [DONE]\n\n");
+      return;
+    }
+    // 交接（`handoff`）：这条对话里头一次被问调 `draft_handoff`；那一次的结果回来了（这一轮接着问、之后几轮的历史里）就只说一句话。
+    if (handing !== null && tools.includes("draft_handoff")) {
+      const drafted = toolResults.some((one) => one.toolCallId === HANDOFF_CALL_ID);
+      if (!drafted) {
+        response.end(interleavedToolCalls(name, [{ id: HANDOFF_CALL_ID, name: "draft_handoff", args: handing.args }], 3, usage) + "data: [DONE]\n\n");
+        return;
+      }
+      // 刚写完交接单（最后一条是那一次调用的结果）说 `drafted`；批准那一轮（最后一条是后端替它调的交给正文模型写的结果）、之后几轮说 `reply`。
+      const last = (body.messages ?? []).at(-1);
+      const justDrafted = last?.role === "tool" && last.tool_call_id === HANDOFF_CALL_ID;
+      response.write(chunk(name, { role: "assistant", content: justDrafted ? (handing.drafted ?? "交接单写好了，你看一眼。") : (handing.reply ?? "写好了，在清单里。") }));
+      response.write(chunk(name, {}, "stop", usage));
+      response.end("data: [DONE]\n\n");
       return;
     }
     // 只换对话那一次（带工具的）；读章顺手写摘要那种照旧回话。
@@ -511,11 +593,23 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       holdingOrganizer = false;
       for (const done of organizerWaiting.splice(0)) done();
     },
+    handoff: (plan) => {
+      handing = plan;
+    },
+    writerSeen,
+    holdWriter: () => {
+      holdingWriter = true;
+    },
+    releaseWriter: () => {
+      holdingWriter = false;
+      for (const done of writerWaiting.splice(0)) done();
+    },
     close: () =>
       new Promise<void>((done) => {
         for (const go of waiting.splice(0)) go();
         for (const go of standInWaiting.splice(0)) go();
         for (const go of organizerWaiting.splice(0)) go();
+        for (const go of writerWaiting.splice(0)) go();
         server.closeAllConnections();
         server.close(() => done());
       }),

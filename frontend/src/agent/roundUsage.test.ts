@@ -201,10 +201,10 @@ describe("正文那一行", () => {
     expect(writerCells({ ...WRITER, calls: 2 }).map((cell) => cell.text)).toEqual(["↑ 14.2k", "↓ 3.1k", "缓存 读 9.0k / 写 1.2k", "22 s", "交了 2 次"]);
   });
 
-  it("不知道的格子不画、不写 0：四样 token 都不知道、耗时不知道，只剩「交了 N 次」（只交了一次就一格都没有）", () => {
-    const blind = { ...WRITER, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: null };
-    expect(writerCells(blind)).toEqual([]);
-    expect(writerCells({ ...blind, calls: 3 }).map((cell) => cell.text)).toEqual(["交了 3 次"]);
+  it("不知道的格子不画、不写 0：四样 token 都不知道，只剩耗时（交了不止一次再加「交了 N 次」）", () => {
+    const blind = { ...WRITER, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null };
+    expect(writerCells(blind).map((cell) => cell.text)).toEqual(["22 s"]);
+    expect(writerCells({ ...blind, calls: 3 }).map((cell) => cell.text)).toEqual(["22 s", "交了 3 次"]);
     expect(writerCells({ ...WRITER, cacheWriteTokens: null }).map((cell) => cell.text)).toContain("缓存 读 9.0k");
   });
 
