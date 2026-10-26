@@ -2916,3 +2916,23 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - CONTROL 打 FC1（链里混进别的章）红 1；FC2（把已采纳的又当成前面那一块再叠）**没红**——三块写、第一块已采纳、第二块待处理、第三块接着的情形没人测，代码是对的，叫 be 在下一单头一笔补测试。
   - 合前 02:12 后端 300 行没有写入，没加表，不停 8000；合后重载，8000 /work 200，5174 200。
   - 留着：卡上那颗小锁对段号链可能错灰「连同……」（只锁了节拍时；真采纳每一步按当时的书再核，写不坏），待办。
+- 10-27 · **本地更新包自动升级合入**：fe-auto-update 四笔（d99a408 / 3702b0a / dbfe981 / c45fd1e，fe 挪到 main 2b24ac5 上），快进 = `c45fd1e`。
+  - 来由：作者 10-27「以后的新版本中支持自动读取新包更新……一旦升级失败则回退到旧版本」→ 调研报告 `docs/调研-本地更新包自动升级-20261027.md`（e8415f0）。作者认了做法；签名 CONTROL 定签（第九节）。
+  - 做了什么：
+    - 拼包新布局：`versions/<版本>/`、`versions/current`、空的 `update/`、`MANIFEST.json` + ed25519 签名（纯 Python，RFC 8032 向量）；正式拼包 `--sign-key`、测试拼包 `--test-signing`；
+    - 小启动脚本整段读进再执行，75 重来；
+    - `backend/updater.py`：核包（十几种不用）→ 解到临时名字 → 试跑（空的临时 data）→ 备份 data → 换 `current` → 第一次真启动答话才算成功；
+    - 失败由旧版本那一侧退回（`current` 改回、data 换回、新版本那份 data 留在 `failed-data-*`）；`versions/.busy` 一次只许一个窗口；
+    - 页面左下角提示一次（`GET /update/status`、`POST /update/seen`）；使用说明「换新版本」改写；portable.yml 改测试签名。
+  - 门槛：
+    - fe @ 5aa5783 PASS；
+    - CONTROL 演练 a457b6b（main 2b24ac5 + 三笔）：ruff / mypy / pytest 4008 / verify 6931 都过，e2e 523 过、红 1 条（writer-model.spec.ts:167），GATE=FAIL；
+    - fe 证明是测试读早了：PUT /settings/writer 晚 2.5 秒放到后端，改前 3/3 红，改后绿。同一种写法五处一起改，c45fd1e 只动两份 spec；
+    - fe 挪过去以后树和 a457b6b 逐字一样，CONTROL 在 c45fd1e 上单跑那两份 `--repeat-each=3`，12/12 绿，不重跑整套。
+  - 拼包 + 冒烟：fe 在 Mac 上 `--test-signing` 拼 arm64 包，冒烟 14 步全过（断电重来、四种坏包不用、试跑起不来不换、第一次真启动起不来 / 断电由旧版本退回）。Windows 十样只按字守形状，要真机核（fe 报告第五节）。
+  - 刀：
+    - fe 23 把都红；
+    - CONTROL 打 U1（不核平台）红 1、U2（备份带上 logs/tmp）红 13、U3（多留一个旧版本）红 1（`knife/mut-up.py`）。
+  - CONTROL 工具：`local-release.zsh` 拼包传正式私钥（冒烟不给私钥）；`verify-release.py` 认新布局、用正式公钥 `inspect_zip` 整包核（测试签名的包拦下，已核）；正式私钥的格式 build.py 认得。
+  - 合前 04:14 后端 300 行没有写入；没改书的结构，不停 8000；合后 /work、/update/status 都 200。
+  - **作者手里的包都是老布局，第一个带这功能的版本要手动换一次**；那一版 CHANGELOG 写明。
