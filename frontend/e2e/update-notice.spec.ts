@@ -72,13 +72,11 @@ for (const { shot, record, text } of CASES) {
     await page.goto("/");
     await expect(notice(page)).toHaveText(`${text}知道了`);
     await expect(notice(page)).toHaveAttribute("data-update-notice", record.kind);
-    // 不抢眼：不压底下那条协作栏（输入框所在的那一整张浮着的卡）、不压正文。~~宽 380 时右半截压在输入框和「自动模式」上~~。
-    const bar = await page.getByRole("textbox", { name: "对这一章说点什么" }).evaluate((input) => {
-      let node: HTMLElement | null = input as HTMLElement;
-      while (node && getComputedStyle(node).position !== "fixed") node = node.parentElement;
-      const box = (node ?? (input as HTMLElement)).getBoundingClientRect();
-      return { x: box.x, y: box.y, width: box.width, height: box.height };
-    });
+    // 不抢眼：不压底下那条协作栏（`CollabDock` 的 `[data-collab-dock]`：跟着中间那一格、整条底栏那么宽）、不压正文。
+    // ~~宽 380 时右半截压在输入框和「自动模式」上~~。~~第一版顺着输入框往上找 position: fixed 的那一层、找不到就拿输入框自己凑数~~：
+    // 底栏不是 fixed，量到的一直是输入框那一条，兜底值冒充了量出来的数。
+    await expect(page.locator("[data-collab-dock]")).toBeVisible();
+    const bar = await page.locator("[data-collab-dock]").boundingBox();
     const card = await notice(page).boundingBox();
     const prose = await page.getByText("沈砚入司的那个晚上没有月亮。").filter({ visible: true }).first().boundingBox();
     expect(card).not.toBeNull();
