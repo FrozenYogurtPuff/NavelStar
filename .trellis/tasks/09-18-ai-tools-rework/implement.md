@@ -2859,3 +2859,29 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - be 全量 pytest 3805、ruff、mypy 都过，没跑 worker-gate（只动打包脚本和它的测试）；
     - 刀：be 6 把都红；CONTROL 打 F1（只试 1 次）红 4、F2（报错不写每次的 sha256）红 2。
   - 合前 14:25–14:27 两分钟没有写入。
+- 10-27 · **正文模型（交接写正文）第 1、2 步合入**：be-writer-model 八笔（3ee1f35 … 11d76e2，从 d14f2b3 起）+ fe-writer-model 四笔（0a2048f / 830b2de / 67141a0 / 9b1122c，挪到 11d76e2 上），CONTROL 在 main 2359972 上逐笔摘 = `4387d8b`，快进。
+  - 来由：作者问能不能专门定一个模型写正文 → 调研报告 `docs/调研-正文模型与交接-20261026.md`（d9eb902）。作者先后定：
+    - 「可以的」；
+    - 没选正文模型也走交接，用同一个模型，交接笔记必填（第九节）；
+    - 交接分两段：先给作者看交接单、可多轮改、作者能直接改，批准了才写（第十节）。
+  - 做了什么：
+    - 设置「模型」页加「正文模型」一格；
+    - 对话模型手里只有 `draft_handoff`（写 / 改交接单，不调正文模型），交接单存进 collab 新表 `handoff`，作者能 GET / PATCH（带版本号）/ 放弃；
+    - 批准那一轮后端先核版本、位置、锁、正文模型能不能用，再用存下的那一版原样拼交接包、交给正文模型写（async，停止能断），过程里记成一次 `write_prose`；
+    - 正文模型的用量另记一格（collab 新表 `round_writer`，一轮 / meta / 进行中都带 `writer`）；
+    - 写过的正文下一轮起缩成位置；超过 800 字的新正文一律退回去走交接；
+    - 前端：交接单卡（几格、第几版谁改的、四种状态、409 不丢作者改的字）、过程那一步、进行中那一行、气泡底下分两份。
+    - 合同多一份 `contracts/agent-tools-approval-only.json`（`write_prose` 只在批准那一轮挂上）。
+  - 门槛：
+    - be @ 11d76e2：verify 预计红 11 条，只在 4 份前端表里，CONTROL 核过原始输出；
+    - fe @ 9b1122c：PASS——ruff / mypy 202 / pytest 3869 / verify 277 份 6887 / e2e 519。
+    - 演练（摘到 2359972 上）和 9b1122c 只差两份调研文档，不重跑。
+  - 刀：
+    - be 14 把、fe 17 把都红在该红的那条；
+    - CONTROL 后端 7 把（`knife/mut-wm.py`）：C1–C4、C6、C7 红；C5 PATCH 不核待批准没红——接口那一道挡在前面，两道一起拿（`mut-wm2.py`）也绿，是测试缺口，be 在 be-merged-paragraphs 上补了 efa0a08，随那一单合；
+    - CONTROL 前端 3 把（`mut-wmf.py`）：批准带错版本号红 1、不看 usesChatModel 红 3、普通一轮也带 approveHandoff 红 1。
+  - 加了两张 collab 表：合前 00:33 停 8000，四本书备份 `NavelStar-backups/*-20261027-003346-before-writer-handoff-tables`（integrity 都 ok）。合后 8000 重起，/work、/settings/model 都 200。
+  - 留着的：
+    - 叠待定提议不认段号写法（be 报告第八节第 1 条）→ 另一单 `order-be-merged-paragraph-proposals.md`，在做；
+    - 写完了记提议失败、正文没留住 → 待办；
+    - 卡上「写在哪」「要照应的前文」不能改（fe 定、CONTROL 认）。
