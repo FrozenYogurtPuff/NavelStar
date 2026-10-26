@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from secrets import token_bytes
 from time import time
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from . import field_templates, fulltext_index
 from .card_categories import templated_on_create, templated_on_retype
@@ -639,13 +639,151 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
     return work
 
 
+# 说段号的正文提议（`propose_text_change` 的 insert_after / replace_range / delete_range）：target 上的那几格，同前端 `paragraphTargets`。
+PARAGRAPH_FORMS = (("after", "after_paragraph", "after_paragraph"), ("replace", "replace_from", "replace_to"),
+                   ("delete", "delete_from", "delete_to"))
+
+ParagraphOrigins = list[tuple[int, int]]
+"""叠完的这一章每一段在原书里的位置（锁按原书量，节拍的 range 是原书的位置）。按两倍记：原书第 i 段是 `(2i, 2i)`，插在原书第 g、g+1
+段之间的新段是 `(2g+1, 2g+1)`，换掉原书第 a–b 段换进来的是 `(2a, 2b)`；`[lo, hi]` 碰到的原书段是 `lo // 2` 到 `(hi + 1) // 2`
+（插在两段之间的前后两段都算碰到，同 `locks._text_spans`）。"""
+
+
+def _paragraph_forms(target: Mapping[str, Any]) -> list[tuple[str, int, int]]:
+    """target 上出现过的段号写法：`(after, n, n)` / `(replace, a, b)` / `(delete, a, b)`。同前端 `paragraphTargets`：两格都是整数才算
+    （`True` 不算）；只有一种才走段号那一路，两种以上同前端 `paragraphTarget` 回 `null`，照老路（锚点）。"""
+    def number(key: str) -> int | None:
+        value = target.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+    found: list[tuple[str, int, int]] = []
+    for form, low_key, high_key in PARAGRAPH_FORMS:
+        low, high = number(low_key), number(high_key)
+        if low is not None and high is not None:
+            found.append((form, low, high))
+    return found
+
+
+def _paragraph_words(low: int, high: int) -> str:
+    return f"第 {low} 段" if low == high else f"第 {low}–{high} 段"
+
+
+def _land_paragraphs(current: str, form: str, low: int, high: int, head: Any, proposed: str) -> tuple[str | None, str]:
+    """按段号把一条提议叠到 `current` 上：叠得上回 `(叠完的正文, "")`，叠不上回 `(None, 为什么)`。
+
+    同前端采纳那一条路（`changeList.ts` 的 `landParagraphs` + `paragraphReplacement`），作者按先后采纳以后章里是什么，AI 这里看到的就是
+    什么：插在第 N 段后面，落点是第 N 段末尾、换行补在前面（`after_paragraph: 0` 落在全章最前、换行补在后面）；换掉 / 删掉第 a–b 段按段号
+    切，删掉连着后面那个换行一起删。段号越界、`head` 对不上（按码点比那一段开头 `len(head)` 个字；`head` 缺了、空着都算对不上，插在最前那一支
+    除外）不截断、不猜，同前端那一档「原文已变」。"""
+    ranges = _paragraph_ranges(current)
+    count = len(ranges)
+    if form == "after":
+        if low == 0:
+            start = end = 0
+        else:
+            if not 1 <= low <= count:
+                return None, f"这一条要插在第 {low} 段后面，可叠到它的时候这一章只有 {count} 段，没叠上"
+            start = end = ranges[low - 1][1]
+            if not _head_fits(current[ranges[low - 1][0]:start], head):
+                return None, _head_words(current[ranges[low - 1][0]:start], low, head)
+    else:
+        if low > high or not 1 <= low <= count or not 1 <= high <= count:
+            return None, f"这一条要动{_paragraph_words(low, high)}，可叠到它的时候这一章只有 {count} 段，没叠上"
+        start, end = ranges[low - 1][0], ranges[high - 1][1]
+        if not _head_fits(current[start:ranges[low - 1][1]], head):
+            return None, _head_words(current[start:ranges[low - 1][1]], low, head)
+        if form == "delete" and current[end:end + 1] == "\n":
+            end += 1
+    if form == "delete":
+        replacement = ""
+    elif form == "replace":
+        replacement = proposed
+    else:
+        replacement = f"{proposed}\n" if low == 0 else f"\n{proposed}"
+    return current[:start] + replacement + current[end:], ""
+
+
+def _head_fits(paragraph: str, head: Any) -> bool:
+    return isinstance(head, str) and head != "" and paragraph[:len(head)] == head
+
+
+def _head_words(paragraph: str, number: int, head: Any) -> str:
+    if not isinstance(head, str) or head == "":
+        return f"这一条没带第 {number} 段的开头（head），核不了，没叠上"
+    return f"第 {number} 段现在开头是『{paragraph[:len(head)]}』，和这一条记下时的『{head}』对不上（原文改过了），没叠上"
+
+
+def _moved_origins(origins: ParagraphOrigins, before: str, after: str, form: str, low: int, high: int) -> ParagraphOrigins | None:
+    """按段号叠完一条以后，这一章每一段在原书里的位置（`ParagraphOrigins`）。前后没动的那几段对不上原样（不该出现）就回 `None`：换算不出来。"""
+    old, new = _addressable_paragraphs(before), _addressable_paragraphs(after)
+    begin, stop = (low, low) if form == "after" else (low - 1, high)
+    added = len(new) - (len(old) - (stop - begin))
+    if added < 0 or new[:begin] != old[:begin] or new[begin + added:] != old[stop:] or len(origins) != len(old):
+        return None
+    if stop > begin:
+        spot = (origins[begin][0], origins[stop - 1][1])
+    else:
+        left = origins[begin - 1][1] if begin >= 1 else 0
+        right = origins[begin][0] if begin < len(origins) else left - left % 2 + 2
+        spot = (left + 1 - left % 2, right - 1 + right % 2)
+    return [*origins[:begin], *([spot] * added), *origins[stop:]]
+
+
+def book_lock_target(
+    book_text: str, origins: Mapping[str, ParagraphOrigins | None], target: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], bool]:
+    """说段号的正文提议记进清单之前量锁用的那一份 target：段号是叠完那一份的（AI 在 read_chapter 里看到的），锁按原书量，所以换算回原书的段
+    （`origins` 是 `_merged_work_and_origins` 交回的那张表，`book_text` 是这一章在书里的正文）。交回 `(量锁的 target, 换算不出来)`：
+
+    - 这一章没叠过正文（不在表里）、或者 target 不是说段号的 → 原样交回；
+    - 换算得出 → `{chapter_id, replace_from, replace_to}`：碰到的原书那几段（插在两段之间的前后两段都算碰到，同 `locks._text_spans`）；
+    - 这一章叠过老写法的提议（抄原文当锚点），换算不出来 → `(target, True)`：`locks.check_proposal` 按碰到这一章每一拍锁着的节拍算。"""
+    chapter_id = target.get("chapter_id")
+    forms = _paragraph_forms(target)
+    if chapter_id not in origins or len(forms) != 1:
+        return target, False
+    chapter_origins = origins[str(chapter_id)]
+    if chapter_origins is None:
+        return target, True
+    form, low, high = forms[0]
+    if form == "after":
+        touched = [chapter_origins[number - 1] for number in (low, low + 1) if 1 <= number <= len(chapter_origins)]
+    else:
+        touched = chapter_origins[low - 1:high]
+    if not touched:
+        return {"chapter_id": chapter_id, "after_paragraph": 0}, False
+    count = len(_paragraph_ranges(book_text))
+    first, last = max(1, min(one[0] for one in touched) // 2), min(count, (max(one[1] for one in touched) + 1) // 2)
+    if first > last:
+        return {"chapter_id": chapter_id, "after_paragraph": 0}, False
+    return {"chapter_id": chapter_id, "replace_from": first, "replace_to": last}, False
+
+
+def _land_paragraph_item(current: str, form: tuple[str, int, int], target: Mapping[str, Any],
+                         payload: Mapping[str, Any]) -> tuple[str | TransformSkip, str | None]:
+    proposed = payload.get("text")
+    if not isinstance(proposed, str):
+        return TransformSkip("unrecognised"), "这一条的 text 不是文本，形状不认识"
+    landed, why = _land_paragraphs(current, *form, target.get("head"), proposed)
+    return (TransformSkip("drifted"), why) if landed is None else (landed, None)
+
+
 def _merged_work(
     work: Mapping[str, Any], package: str | None, thread_id: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    result, view, _ = _merged_work_and_origins(work, package, thread_id)
+    return result, view
+
+
+def _merged_work_and_origins(
+    work: Mapping[str, Any], package: str | None, thread_id: str | None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, ParagraphOrigins | None]]:
+    """叠上这条对话里待定的提议（同一处有几个候选的不叠）。另交回叠过正文的那几章每一段在原书里的位置（`ParagraphOrigins`；没叠过的章不在表里，
+    叠过老写法的提议、换算不出来的是 `None`），给 `book_lock_target` 用。"""
     result = copy.deepcopy(dict(work))
     view: dict[str, Any] = {"merged": False, "applied": [], "skipped": []}
+    origins: dict[str, ParagraphOrigins | None] = {}
     if package is None or thread_id is None:
-        return result, view
+        return result, view, origins
     items = list_pending_thread_items(package, thread_id)
     groups: dict[str, list[dict[str, Any]]] = {}
     for item in items:
@@ -712,10 +850,15 @@ def _merged_work(
             else:
                 result = structural
                 outcome = "__structural_applied__"
+        forms = _paragraph_forms(target) if kind in {"text.insert", "text.replace"} else []
         if kind in supported and outcome is None:
-            outcome = TransformSkip("missing") if current is None else transform(
-                kind, target, item["payload"], current,
-            )
+            if current is None:
+                outcome = TransformSkip("missing")
+            elif len(forms) == 1:
+                # 说段号的那一路排在前面（同前端 `assessText`）；认不得的（老写法、几种段号写法一起来）照旧交给 `transform`。
+                outcome, skip_detail = _land_paragraph_item(current, forms[0], target, item["payload"])
+            else:
+                outcome = transform(kind, target, item["payload"], current)
         if isinstance(outcome, TransformSkip):
             view["skipped"].append({"item_id": item["id"], "position": item["position"],
                                     "kind": kind, "reason": outcome.reason,
@@ -725,6 +868,10 @@ def _merged_work(
             view["applied"].append({"item_id": item["id"], "position": item["position"], "kind": kind, "summary": f"已叠加第 {item['position'] + 1} 条提议"})
             continue
         if kind.startswith("text.") and chapter is not None:
+            chapter_key = str(chapter.get("id"))
+            before = origins.get(chapter_key, [(2 * number, 2 * number) for number in range(1, len(_paragraph_ranges(str(current))) + 1)])
+            # 老写法（抄原文当锚点、追加在章末）改过的这一章，叠完的段号换算不回原书。
+            origins[chapter_key] = None if before is None or len(forms) != 1 else _moved_origins(before, str(current), str(outcome), *forms[0])
             chapter["text"] = outcome
         elif kind == "plan.node.body" and node is not None:
             node["body"] = outcome
@@ -733,7 +880,7 @@ def _merged_work(
         view["applied"].append({"item_id": item["id"], "position": item["position"],
                                 "kind": kind, "summary": f"已叠加第 {item['position'] + 1} 条提议"})
     view["merged"] = bool(items)
-    return result, view
+    return result, view, origins
 
 
 def _skip_detail(kind: str, reason: str, target: Mapping[str, Any],
@@ -881,10 +1028,25 @@ def _clip_head(text: str, room: int) -> str:
     return text if len(text) <= room else text[:max(0, room - 1)] + "…"
 
 
+_PARAGRAPH_BREAK = re.compile(r"\n(?:[\t ]*\n)*")
+
+
+def _paragraph_ranges(text: str) -> list[tuple[int, int]]:
+    """每一段在 `text` 里的 [起, 止)（按码点）：一个换行一段，空行（含只有空格、制表符的行）算进分隔。同前端 `manuscriptParagraphRanges`
+    （同一个正则、一样跳过空段），采纳正文提议按段号落点用的就是那一份；`_addressable_paragraphs`（read_chapter 的段号）建在这一份上。"""
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    for match in _PARAGRAPH_BREAK.finditer(text):
+        if match.start() > start:
+            ranges.append((start, match.start()))
+        start = match.end()
+    if start < len(text):
+        ranges.append((start, len(text)))
+    return ranges
+
+
 def _addressable_paragraphs(text: str) -> list[str]:
-    if not text:
-        return []
-    return [part for part in re.split(r"\n(?:[\t ]*\n)*", text) if part]
+    return [text[start:end] for start, end in _paragraph_ranges(text)]
 
 
 # ~~`_paragraph_blocks`（语义索引的正文块，第 0 步加的约 400 字一块）~~：第 2f 步删了，只有语义索引用它。
@@ -3040,16 +3202,36 @@ def _text_chapter(work: Mapping[str, Any], package: str, chapter_id: str) -> Map
     return chapter
 
 
+def _merged_chapter_text(
+    work: Mapping[str, Any], package: str, thread_id: str, chapter_id: str,
+) -> tuple[str, dict[str, ParagraphOrigins | None]]:
+    """这一章叠上这条对话里还没采纳的提议以后的正文（read_chapter 给 AI 的那一份），和 `book_lock_target` 要的那张表。"""
+    merged, _, origins = _merged_work_and_origins(work, package, thread_id)
+    chapter = next((one for one in _items(merged, "chapters") if one.get("id") == chapter_id), None)
+    return str((chapter or {}).get("text", "")), origins
+
+
+class TextAddress(NamedTuple):
+    """`text_address` 核过的一处：要记的那一条（`kind`、`target`），和量锁用的那一份（`book_lock_target`）。"""
+    kind: str
+    target: dict[str, Any]
+    lock_target: Mapping[str, Any]
+    lock_unmapped: bool
+
+
 def text_address(
-    package: str, chapter_id: str, *, after_paragraph: int | None = None,
+    package: str, thread_id: str, chapter_id: str, *, after_paragraph: int | None = None,
     replace_from: int | None = None, replace_to: int | None = None, head: str | None = None,
-) -> tuple[str, dict[str, Any]] | dict[str, str]:
+) -> TextAddress | dict[str, str]:
     """按段号写正文（插在第几段后面 / 换掉第几到第几段）记进清单之前那一道核对：章在不在（不在抛 `InvalidTarget`）、段号和 `head` 对不对，
-    对得上交回 `(kind, target)`（同 `propose_text_change` 要记的那一条），对不上交回报错那一格（同 `propose_text_change` 回的那一句）。
+    对得上交回 `TextAddress`（同 `propose_text_change` 要记的那一条），对不上交回报错那一格（同 `propose_text_change` 回的那一句）。
+    段号同 `propose_text_change`，核的是叠着这条对话里还没采纳的提议的那一份。
     `write_prose` 调正文模型之前先核这一道，不白花钱；真记的时候 `propose_text_change` 照样再核一遍。"""
-    chapter = _text_chapter(load_work(package), package, chapter_id)
+    work = load_work(package)
+    chapter = _text_chapter(work, package, chapter_id)
+    merged_text, origins = _merged_chapter_text(work, package, thread_id, chapter_id)
     addressed = _paragraph_address_target(
-        _addressable_paragraphs(str(chapter.get("text", ""))),
+        _addressable_paragraphs(merged_text),
         after_paragraph=after_paragraph, replace_from=replace_from, replace_to=replace_to,
         delete_from=None, delete_to=None, head=head,
     )
@@ -3058,7 +3240,9 @@ def text_address(
     if isinstance(addressed, dict):
         return addressed
     kind, paragraph_target = addressed
-    return kind, {"chapter_id": chapter_id, "anchor": "", **paragraph_target}
+    target = {"chapter_id": chapter_id, "anchor": "", **paragraph_target}
+    lock_target, unmapped = book_lock_target(str(chapter.get("text", "")), origins, target)
+    return TextAddress(kind, target, lock_target, unmapped)
 
 
 def propose_text_change(
@@ -3069,12 +3253,16 @@ def propose_text_change(
     delete_from: int | None = None, delete_to: int | None = None,
     head: str | None = None,
 ) -> dict[str, Any]:
-    """Validate and append a manuscript proposal with its draft-check result."""
+    """Validate and append a manuscript proposal with its draft-check result.
+
+    段号核的是 AI 在 read_chapter 里看到的那一份：叠着这条对话里还没采纳的提议（分几块写一章，后一块的段号对着前一块叠完的样子，作者按先后
+    采纳就落在同一个地方）；锁按原书量，段号换算回原书再量（`book_lock_target`）。老写法（抄原文当锚点）照旧数原书。"""
     work = load_work(package)
     chapter = _text_chapter(work, package, chapter_id)
     target = {"chapter_id": chapter_id, "anchor": anchored_text}
+    merged_text, origins = _merged_chapter_text(work, package, thread_id, chapter_id)
     addressed = _paragraph_address_target(
-        _addressable_paragraphs(str(chapter.get("text", ""))),
+        _addressable_paragraphs(merged_text),
         after_paragraph=after_paragraph, replace_from=replace_from, replace_to=replace_to,
         delete_from=delete_from, delete_to=delete_to, head=head,
     )
@@ -3096,10 +3284,12 @@ def propose_text_change(
     if checked.get("found") is False:
         raise InvalidTarget(str(checked.get("reason", "草稿检查失败")))
     issues = checked["issues"]
+    lock_target, unmapped = book_lock_target(str(chapter.get("text", "")), origins, target)
     item = append_item(
         package, thread_id=thread_id, round_id=round_id, kind=kind, target=target,
         payload={"text": new_text, "draftIssues": issues}, rationale=rationale,
         base=proposal_base(package, kind, {"chapter_id": chapter_id}),
+        lock_target=lock_target, lock_unmapped=unmapped,
     )
     return {
         "message": f"已记入清单第 {item['position'] + 1} 条",

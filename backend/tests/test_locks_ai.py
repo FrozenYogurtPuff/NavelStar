@@ -24,7 +24,9 @@ from pydantic_ai.messages import ModelRequest
 from pydantic_ai.models.function import FunctionModel
 
 import backend.agent as agent_module
+from backend import agent_tools
 from backend.card_categories import update_category
+from backend.handoff_store import list_handoffs
 from backend.locks import LOCKED_NOTE, OPENING_LOCKS_LINE, PROPOSAL_TOUCHES, toggle_lock
 from backend.materials import create_material
 from backend.storage import load_work, new_ulid
@@ -288,6 +290,72 @@ def test_a_text_change_is_refused_only_where_it_touches_a_locked_beat(beat_locke
     else:
         assert "error" not in result, result
         assert len(_items(beat_locked)) == 1
+
+
+# 段号是叠完那一份的（read_chapter 给 AI 的那一份，叠着这条对话里还没采纳的提议；单子 order-be-merged-paragraph-proposals）、锁按书量：
+# 记提议之前换算回书里的段再量（`agent_tools.book_lock_target`）。
+BLOCK = "块一甲。\n块一乙。\n块一丙。"
+
+
+def _merged_head(package: Path, chapter_id: str, number: int) -> str:
+    result = agent_tools.read_chapter(load_work(package), chapter_id, None, package=str(package), thread_id=THREAD)
+    return str(result["paragraphs"][number - 1])[:12]
+
+
+def _first_block(package: Path) -> None:
+    """第一块插在第 3 章最前（碰到书里第 1 段「雨停」，不在锁里，照记）：叠完以后书里第 n 段是第 n+3 段。"""
+    first = _call(package, "propose_text_change", {"chapter_id": "c3", "action": "insert_after", "after_paragraph": 0, "head": "", "new_text": BLOCK})
+    assert "error" not in first, first
+
+
+@pytest.mark.parametrize(("change", "blocked"), [
+    ({"action": "replace_range", "from_paragraph": 5, "to_paragraph": 5}, True),  # 叠完的第 5 段 = 书里第 2 段（锁着的那一拍）
+    ({"action": "insert_after", "after_paragraph": 4}, True),  # 叠完的第 4、5 段之间 = 书里第 1、2 段之间：挨着锁着的那一截
+    ({"action": "replace_range", "from_paragraph": 2, "to_paragraph": 2}, False),  # 第一块写的：在书里第 1 段前面，碰到的是第 1 段
+    ({"action": "replace_range", "from_paragraph": 6, "to_paragraph": 8}, False),  # 书里第 3–5 段
+], ids=lambda value: json.dumps(value, ensure_ascii=False) if isinstance(value, dict) else str(value))
+def test_a_paragraph_numbered_after_a_pending_block_is_measured_against_the_book(beat_locked: Path, change: dict[str, Any], blocked: bool) -> None:
+    """只锁了第 3 章的节拍「未拆的信」（书里第 2 段），整章没锁。第一块插在最前以后，第二块的段号照叠完那一份给：落在锁里挡、落在锁外照记
+    （刀：不换算、直接拿叠完的段号量书 → 前三条都红）。"""
+    _first_block(beat_locked)
+    number = int(change.get("from_paragraph") or change["after_paragraph"])
+    result = _call(beat_locked, "propose_text_change",
+                   {"chapter_id": "c3", "new_text": "改过的一段。", "head": _merged_head(beat_locked, "c3", number), **change})
+    if blocked:
+        assert result.get("error") == "invalid_target" and "『节拍「未拆的信」』" in str(result["message"]), result
+        assert len(_items(beat_locked)) == 1
+    else:
+        assert "error" not in result, result
+        assert len(_items(beat_locked)) == 2
+
+
+def test_a_handoff_numbered_after_a_pending_block_is_measured_against_the_book(beat_locked: Path) -> None:
+    """起草交接单（check_spot）那一道同一个量法：叠完的第 4、5 段之间挨着锁着的那一拍 → 挡，什么都不存。"""
+    _first_block(beat_locked)
+    result = _call(beat_locked, "draft_handoff", {
+        "chapter_id": "c3", "action": "insert_after", "after_paragraph": 4, "head": _merged_head(beat_locked, "c3", 4), "goal": "补一段",
+        "notes": {"approach": "接着写", "details": ["沈砚在场"]}})
+    assert result.get("error") == "invalid_target" and "『节拍「未拆的信」』" in str(result["message"]), result
+    assert list_handoffs(beat_locked, THREAD) == [] and len(_items(beat_locked)) == 1
+
+
+def test_after_a_pending_change_by_quoted_text_the_numbers_cannot_be_mapped_and_a_locked_beat_refuses(beat_locked: Path) -> None:
+    """这一章先有一条老写法（抄原文当锚点）的待定提议：叠完的段号换算不回书里的段。这一章有锁着的节拍 → 不管落在哪都挡，那一句说实话（是换算
+    不出来才挡的）；没有锁着节拍的那一章照记。刀：老写法也当换算得出（照原位量）→ 第一处红。"""
+    quoted = _call(beat_locked, "propose_text_change",
+                   {"chapter_id": "c3", "action": "replace_exact", "exact_text": "巡夜司不查文官私信", "new_text": "巡夜司从不查文官私信"})
+    assert "error" not in quoted, quoted
+    result = _call(beat_locked, "propose_text_change", {"chapter_id": "c3", "action": "replace_range", "from_paragraph": 7, "to_paragraph": 7,
+                                                        "head": _merged_head(beat_locked, "c3", 7), "new_text": "改过的一段。"})
+    assert result.get("error") == "invalid_target", result
+    message = str(result["message"])
+    assert "『节拍「未拆的信」』" in message and "抄原文当锚点" in message and "换算不回书里的位置" in message, message
+    assert len(_items(beat_locked)) == 1
+    other = _call(beat_locked, "propose_text_change", {"chapter_id": "c1", "action": "replace_exact", "exact_text": "没有月亮", "new_text": "月亮被云遮了"})
+    after = _call(beat_locked, "propose_text_change", {"chapter_id": "c1", "action": "insert_after", "after_paragraph": 1,
+                                                       "head": _merged_head(beat_locked, "c1", 1), "new_text": "接着一段。"})
+    assert "error" not in other and "error" not in after, (other, after)
+    assert len(_items(beat_locked)) == 3
 
 
 # ---------------------------------------------------------------------------

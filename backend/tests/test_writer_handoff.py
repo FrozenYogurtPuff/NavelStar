@@ -23,12 +23,13 @@ from fastapi.testclient import TestClient
 import backend.agent as agent_module
 import backend.settings as settings_module
 import backend.writer as writer_module
+from backend import agent_tools
 from backend.app import create_app
 from backend.change_set import list_thread_items
 from backend.collab import load_thread, set_global_lock
 from backend.manuscript import save_chapter_text
 from backend.settings import user_settings_path
-from backend.storage import create_package
+from backend.storage import create_package, load_work
 from backend.writing_rules import create_writing_rule
 
 THREAD = "work~01WRITERHANDOFF000000000001"
@@ -587,28 +588,47 @@ def test_a_malformed_approval_is_refused_before_anything_runs(book: Path, monkey
 
 def test_the_second_handoff_sees_what_the_first_one_wrote(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """接着写同一章：第二张批准时第一张写的还只是提议。交接包的前文现读、叠上这条对话里还没采纳的提议（刀：交接包不叠待定提议 → 这一条红），
-    写明「以这一份为准」。段号照书（第一块还没进书），同 propose_text_change。"""
+    写明「以这一份为准」。段号是叠完那一份的（同 read_chapter、propose_text_change）：第一张写的两段是第 7、8 段，第二张插在第 8 段后面
+    （单子 order-be-merged-paragraph-proposals；刀：叠法不补换行 → 第一张写的字和第 6 段粘在一起，段号红）。"""
     _settings()
+    first_lines = FIRST.split("\n")
     providers = Providers([[("draft_handoff", _handoff())], "起草好了。", "写好了。",
-                           [("draft_handoff", _handoff(goal="接着写人影。"))], "第二张起草好了。", "第二段写好了。"], [FIRST, SECOND])
+                           [("draft_handoff", _handoff(goal="接着写人影。", after_paragraph=8, head=first_lines[1][:12]))],
+                           "第二张起草好了。", "第二段写好了。"], [FIRST, SECOND])
     providers.install(monkeypatch)
     _post(book, run="run-1")
     first = _results(book, "draft_handoff")[0]
     _post(book, APPROVE, run="run-2", approve={"id": first["handoff_id"], "version": 1})
     _post(book, "再往下写人影", run="run-3")
     second = _results(book, "draft_handoff")[1]
+    assert second["status"] == "pending", second
     _post(book, APPROVE, run="run-4", approve={"id": second["handoff_id"], "version": 1})
     assert len(providers.chat_handoffs) == 2
     first_sent, second_sent = (_sent(body) for body in providers.chat_handoffs)
     around = _block(second_sent, writer_module.AROUND_LABEL)
     assert "以这一份为准" in around
-    # 叠的是 `_merged_work` 那一份：按段号插的待定提议叠在一章末尾、和前一段之间不加换行（`contracts/change-transform-cases.json` 的
-    # insert/appends-with-no-separator），所以这里只问字在不在、在不在插入点前面，不问段号。
-    assert "沈砚推门出去，雨还没停" in around and "他把灯笼提高了一点" in around
-    assert around.index("他把灯笼提高了一点") < around.index("（新写的这一段插在这里）")
+    # 第一张写的是单独的两段、段号接着第 6 段往下数；新写的这一段插在它们后面，这一章到这里为止。
+    order = [f"【6】{CHAPTERS[3][5]}", f"【7】{first_lines[0]}", f"【8】{first_lines[1]}", "（新写的这一段插在这里）", "（这一章到这里为止）"]
+    assert [line for line in around.split("\n") if line in order] == order, around
+    assert [result["item"]["target"]["after_paragraph"] for result in _results(book, "write_prose")] == [6, 8]
     first_around = _block(first_sent, writer_module.AROUND_LABEL)
     assert "就是开场清单里的当前章" in first_around and CHAPTERS[3][0] not in first_around
     assert [item["payload"]["text"] for item in list_thread_items(book, THREAD)] == [FIRST, SECOND]
+
+
+def test_a_block_numbered_before_a_pending_one_is_shown_before_it(book: Path) -> None:
+    """待定的第一块插在第 6 段后面（叠完是第 7、8 段）；一张插在第 6 段后面的交接单，前后文里新写的这一段就在第 6、7 段之间，不挪到章末
+    （刀：留着「插在书里最后一段后面 = 插在叠完之后的末尾」那个特判 → 这一条红）。"""
+    recorded = agent_tools.propose_text_change(str(book), THREAD, "r1", "c3", new_text=FIRST, rationale="测试", after_paragraph=6,
+                                               head=CHAPTERS[3][5][:12])
+    assert "error" not in recorded, recorded
+    current = load_work(book)
+    merged, _ = agent_tools._merged_work(current, str(book), THREAD)
+    around = writer_module.around_text(writer_module.handoff_from_dict(_handoff()), current, merged, "")
+    assert around is not None
+    first_lines = FIRST.split("\n")
+    order = [f"【6】{CHAPTERS[3][5]}", "（新写的这一段插在这里）", f"【7】{first_lines[0]}", f"【8】{first_lines[1]}", "（这一章到这里为止）"]
+    assert [line for line in around.split("\n") if line in order] == order, around
 
 
 def test_a_spot_outside_the_opening_chapter_is_attached_with_numbers(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:

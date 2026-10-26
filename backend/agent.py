@@ -1887,7 +1887,7 @@ def propose_text_change_tool(
     head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字，照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。对不上说明正文变了，先重读这一章。")] = None,
     exact_text: Annotated[str | None, Field(description="replace_exact 用：正文里恰好出现一次的一段原文，会整段换成 new_text。")] = None,
 ) -> dict[str, Any]:
-    """提议改一章的正文，只记进变更清单，作者采纳后才改作品。段号和 read_chapter 读到的一样（1 起）。"""
+    """提议改一章的正文，只记进变更清单，作者采纳后才改作品。段号和 read_chapter 读到的一样（1 起）：read_chapter 读到的那一份叠着这条对话里还没采纳的提议，段号照它算。同一章刚提议改过一处、还要再改，先重读这一章再定段号和 head。"""
     args = {
         "chapter_id": chapter_id, "action": action, "new_text": new_text,
         "rationale": rationale, "after_paragraph": after_paragraph,
@@ -2142,7 +2142,7 @@ def draft_handoff_tool(
     """起草或改一张交接单，给作者看（写一段长的新正文：续写、扩写、重写一段、写新的一章）。不写正文：作者在界面上看过、改过、点了批准，那一轮才把这一版原样交给正文模型写（作者没选正文模型时交给这一轮的对话模型），写回来照 propose_text_change（新的一章照 propose_chapter 的 add）记进变更清单。
 - 写超过 800 字的新正文用它；改一句、删几段、小修小补照旧用 propose_text_change（那里一次最多收 800 字的新正文）。
 - 动笔前先把思路和要保持一致的细节写进交接笔记（notes）：正文模型只看得到交接包（写法要点、写正文的守则、开场清单、写的位置前后的原文、你点名要照应的前文、出场的人以前怎么说话、交接单、交接笔记、作者的原话），看不到你和作者的对话、你读过的东西；没写进交接单和笔记的它不知道。笔记空着不收。
-- 段号和 head 同 propose_text_change（1 起，head 是那一段开头的字）；refs 的区间同 read_chapter（0 起、左闭右开）。
+- 段号和 head 同 propose_text_change：照 read_chapter 读到的那一份（叠着这条对话里还没采纳的提议，1 起，head 是那一段开头的字），同一章刚提议改过一处、还要再写，先重读这一章；refs 的区间同 read_chapter（0 起、左闭右开）。
 - 存下以后作者批准之前不要写这一段正文；作者说要改，带 handoff_id 改同一张（只能改还待批准的），每改一次版本加一。"""
     handoff, args = _handoff_from_args(action, chapter_id, after_paragraph, from_paragraph, to_paragraph, head, volume_id, after_id,
                                        title, goal, viewpoint, characters, length, avoid, refs, notes, rationale)

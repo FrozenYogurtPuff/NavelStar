@@ -449,13 +449,14 @@ def validate_derived_from_item(
 def append_item(
     package: str | Path, *, thread_id: str, round_id: str, kind: str,
     target: Mapping[str, Any], payload: Mapping[str, Any], rationale: str,
-    base: Mapping[str, Any],
+    base: Mapping[str, Any], lock_target: Mapping[str, Any] | None = None, lock_unmapped: bool = False,
 ) -> dict[str, Any]:
     # 锁定（作者 10-21）：AI 的每一条提议都从这里记进清单，记之前查一遍它动到的东西锁没锁（`locks.PROPOSAL_TOUCHES`）；锁着就抛
     # `LockedTarget`（一种 `InvalidTarget`），各个 propose 工具照普通的工具错误回给模型。作者从界面改不走这里，不查锁。
+    # `lock_target` / `lock_unmapped`：说段号的正文提议，段号是叠完那一份的，量锁用换算回原书的那一份（`agent_tools.book_lock_target`）。
     from .locks import check_proposal
 
-    check_proposal(package, kind, target, payload)
+    check_proposal(package, kind, target if lock_target is None else lock_target, payload, unmapped=lock_unmapped)
     conn = _open(package)
     try:
         # 一次模型回复里的多个 propose_* 会被并发执行（同步工具进线程池）。建清单、读两个 MAX、插入之间

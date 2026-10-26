@@ -393,14 +393,13 @@ def check_spot(package: str, thread_id: str, handoff: Handoff) -> dict[str, Any]
             if not handoff.chapter_id:
                 raise InvalidTarget(f"{handoff.action} 要填 chapter_id")
             if handoff.action == "insert_after":
-                addressed = text_address(package, handoff.chapter_id, after_paragraph=handoff.after_paragraph, head=handoff.head)
+                addressed = text_address(package, thread_id, handoff.chapter_id, after_paragraph=handoff.after_paragraph, head=handoff.head)
             else:
-                addressed = text_address(package, handoff.chapter_id, replace_from=handoff.from_paragraph,
+                addressed = text_address(package, thread_id, handoff.chapter_id, replace_from=handoff.from_paragraph,
                                          replace_to=handoff.to_paragraph, head=handoff.head)
             if isinstance(addressed, dict):
                 return addressed
-            kind, target = addressed
-            check_proposal(package, kind, target, {"text": ""})
+            check_proposal(package, addressed.kind, addressed.lock_target, {"text": ""}, unmapped=addressed.lock_unmapped)
     except InvalidTarget as exc:
         return {"error": "invalid_target", "message": str(exc)}
     book = load_work(package)
@@ -549,7 +548,7 @@ def _chapter_name(chapter: Mapping[str, Any]) -> str:
 
 
 def where_text(handoff: Handoff, book: Mapping[str, Any]) -> str:
-    """交接单里「写在哪」那一格，照书里现在的样子说（章名、段号、那一段的开头）。"""
+    """交接单里「写在哪」那一格，照书里现在的样子说（章名、段号、那一段的开头；段号是叠着这条对话里还没采纳的提议的那一份，同 read_chapter）。"""
     chapters = book.get("chapters") or []
     if handoff.action == "new_chapter":
         after = next((one for one in chapters if one.get("id") == handoff.after_id), None)
@@ -579,8 +578,8 @@ def around_text(handoff: Handoff, book: Mapping[str, Any], merged: Mapping[str, 
     """写的位置前后（叠上这条对话里还没采纳的提议现读）。
 
     写的那一章就是开场清单里的当前章、叠完和书里一样（这条对话没有对它待定的提议）、开场清单里正好带着它的全文时，不重复附：只说写在哪、
-    那一段开头是什么。另附时写明「以这一份为准」。插在一章末尾的，前面那一截就是叠完之后的末尾（还没采纳的续写叠在一章最后，`_merged_work`），
-    一轮里接着写的第二块看得见第一块。"""
+    那一段开头是什么。另附时写明「以这一份为准」。段号是叠完那一份的（同 read_chapter）：还没采纳的续写照段号叠在它落的地方（`_merged_work`），
+    接着第一块往下写的第二块（插在第一块最后一段后面）看得见第一块。"""
     if handoff.action == "new_chapter":
         previous = _previous_chapter(merged, handoff)
         if previous is None:
@@ -599,11 +598,11 @@ def around_text(handoff: Handoff, book: Mapping[str, Any], merged: Mapping[str, 
     if chapter is None or book_chapter is None:
         return None
     text = str(chapter.get("text", ""))
+    # 段号就是叠完这一份的（同 propose_text_change、read_chapter）。~~插在书里最后一段后面 = 插在叠完之后的末尾~~：从前叠法把按段号插的
+    # 待定提议贴在章末，段号只好照书、这里特判一下；叠法照段号落以后（单子 order-be-merged-paragraph-proposals）这一句反而会把插在中间的挪到章末。
     paragraphs = _addressable_paragraphs(text)
-    book_paragraphs = _addressable_paragraphs(str(book_chapter.get("text", "")))
     if handoff.action == "insert_after":
-        # 插在书里最后一段后面 = 插在叠完之后的末尾（待定的续写叠在那里）；别的照段号。
-        cut = len(paragraphs) if handoff.after_paragraph == len(book_paragraphs) else int(handoff.after_paragraph or 0)
+        cut = int(handoff.after_paragraph or 0)
         replaced: list[str] = []
         rest = cut
     else:
@@ -708,7 +707,7 @@ def pending_text(handoffs: Sequence[Mapping[str, Any]], book: Mapping[str, Any])
 def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mapping[str, Any], book: Mapping[str, Any],
                   context_text: str, author_words: Sequence[Mapping[str, Any]]) -> Package:
     """拼交接包（调研报告第三节那张表的先后，外加作者 10-26 改的交接笔记，排在交接单后面）。`work` 是这一轮的作品（守则读它），`book` 是
-    现读的书（段号、「写在哪」照它说），前后文和要照应的前文叠上这条对话里还没采纳的提议现读（`_merged_work`）。空着的块不带。"""
+    现读的书（「写在哪」的章名照它说），前后文和要照应的前文叠上这条对话里还没采纳的提议现读（`_merged_work`；段号是叠完那一份的）。空着的块不带。"""
     merged, _ = _merged_work(book, package, thread_id)
     blocks = [Block(INSTRUCTIONS_LABEL, INSTRUCTIONS), *_skill_blocks()]
     optional: list[tuple[str, str | None]] = [

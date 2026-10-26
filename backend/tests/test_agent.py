@@ -1920,8 +1920,6 @@ def test_t7_r2_registers_merged_tools_and_removes_old_names() -> None:
 
 
 def test_t7_text_change_action_preserves_legacy_target_fields(seeded: Path) -> None:
-    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="t7-text", round_id="t7-text")
-    context = cast(Any, SimpleNamespace(deps=deps))
     cases: list[tuple[str, dict[str, int | str], str | None]] = [
         ("insert_after", {"after_paragraph": 0, "head": ""}, None),
         ("replace_range", {"from_paragraph": 1, "to_paragraph": 1, "head": "沈砚入司的那个晚上没有月"}, None),
@@ -1929,6 +1927,10 @@ def test_t7_text_change_action_preserves_legacy_target_fields(seeded: Path) -> N
         ("replace_exact", {"head": "沈砚"}, "沈砚"),
     ]
     for action, params, exact_text in cases:
+        # 每一种各一条对话：同一条对话里段号核的是叠着前几条待定提议的那一份（单子 order-be-merged-paragraph-proposals），这里只问 target 的形状。
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+                                      thread_id=f"t7-text-{action}", round_id="t7-text")
+        context = cast(Any, SimpleNamespace(deps=deps))
         result = agent_module.propose_text_change_tool(
             context, "c1", action, "新文", "理由", exact_text=exact_text, **cast(dict[str, Any], params),
         )

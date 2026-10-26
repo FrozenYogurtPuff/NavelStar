@@ -735,11 +735,14 @@ def has_locks(package_path: str | Path) -> bool:
 GLOBAL_LOCK_MESSAGE = "只读锁定中：整本书已经由作者锁定，只能读，不能改；别再对它提议。"
 
 
-def check_proposal(package_path: str | Path, kind: str, target: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
+def check_proposal(package_path: str | Path, kind: str, target: Mapping[str, Any], payload: Mapping[str, Any], *,
+                   unmapped: bool = False) -> None:
     """记一条 AI 提议之前（`change_set.append_item`）：动到锁着的就抛 `LockedTarget`。书里一把锁都没有的，不读作品，直接放行。
 
     全局锁定开着（`collab.read_global_lock`）时，什么都不放行——那一轮本来就只给了读工具（`agent._global_lock_tools`），这一道是兜底：工具清单
     哪天漏了一个写入工具，提议照样记不进来。
+
+    `unmapped`：说段号的正文提议，段号换算不回原书（`agent_tools.book_lock_target`）——量不了碰到哪一截，按 `unmapped_text_lock_message` 量。
     """
     from .collab import read_global_lock
 
@@ -747,9 +750,32 @@ def check_proposal(package_path: str | Path, kind: str, target: Mapping[str, Any
         raise LockedTarget(GLOBAL_LOCK_MESSAGE)
     if not has_locks(package_path):
         return
-    message = proposal_lock_message(load_work(package_path), kind, target, payload)
+    work = load_work(package_path)
+    if unmapped:
+        message = unmapped_text_lock_message(work, str(target.get("chapter_id")))
+    else:
+        message = proposal_lock_message(work, kind, target, payload)
     if message is not None:
         raise LockedTarget(message)
+
+
+def unmapped_text_lock_message(work: Mapping[str, Any], chapter_id: str) -> str | None:
+    """说段号的正文提议，段号是叠完那一份的、换算不回原书的段时（这条对话里这一章叠过老写法、抄原文当锚点的待定提议）：整章锁着（或在锁着的
+    卷里）照常回那一句；只锁了节拍的，量不了碰没碰到，这一章有一拍锁着就挡（宁可错挡），那一句说实话：是换算不出来才挡的。只在后端记提议那一刻用，
+    前端 `lockTouches.ts` 没有这一支（采纳时段号对着当时的书，用不着换算）。"""
+    if not work.get("locks"):
+        return None
+    state = LockState(work)
+    chapter_ref = LockRef("chapter", chapter_id)
+    if state.locked(chapter_ref):
+        return state.message(chapter_ref, "edit")
+    chapter = next((item for item in _items(work, "chapters") if item.get("id") == chapter_id), None)
+    for beat in (chapter or {}).get("beats") or []:
+        ref = LockRef("beat", str(beat.get("id"))) if isinstance(beat, Mapping) else None
+        if ref is not None and state.locked(ref):
+            return (f"『{state.name(ref)}』已经由作者锁定（定版）。这条对话里这一章还有没采纳的提议是抄原文当锚点改的，你给的段号换算不回书里的"
+                    "位置，算不清这一条碰没碰到锁着的那一截，所以先不记；等作者处理了这一章前面那几条提议再写。")
+    return None
 
 
 def item_lock_message(work: Mapping[str, Any], item: Mapping[str, Any]) -> str | None:
