@@ -2715,3 +2715,24 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - fe 10 把都红，含 U1 红在新加那一条；
     - CONTROL 打 S1（不认「」）、S2（章从前往后），pytest 各红 9。
   - 合前等到 07:04–07:06 两分钟没有写入。
+- 10-26 · **第 2f 步：删掉嵌入模型（语义索引），合入**。fe-step2f-no-embeddings 两笔：b2fd22d（本体）和 469c792（schema.ts 在游离树按 sha 生成），从 332c00f 起。CONTROL 摘到 main 87ed7be 上 = `407fe95`，快进。
+  - 删了：
+    - `vector_index.py`、`semantic_search.py`、`_paragraph_blocks`；
+    - `GET /search/semantic`、`GET /search/index`、`POST /search/index/rebuild`、`PUT /settings/embedding`，四条都 404；
+    - 设置回包里嵌入那两格；
+    - 前端设置里嵌入模型 / 向量检索那一节，搜索层的「按意思找」。
+    - 「模型」页剩服务商档案、对话模型、索引层。
+  - fe 定的、CONTROL 认：
+    - `search_manuscript.mode` 留一格只认 keyword、缺省就是它。整格拿掉的话，老历史里带 mode 的调用会连错几次、整轮中断；传 semantic 回 invalid_target 说为什么。
+    - 还原历史照旧清掉旧的 `derived/index.sqlite3`：原来就这样，现在也没人读它。
+    - 过程栏老记录那一行改印后端当时写进记录的 reason。
+  - 老书：
+    - `settings.json` 的 embedding 不读、原样写回，`derived/index.sqlite3` 不碰（test_no_embeddings 前后逐字节比）；
+    - 合后 8000 用作者真数据核过：/work、/settings/model、/organizer/status 都 200，/search/index 404。
+  - 门槛：
+    - fe 在 469c792 PASS：ruff / mypy 191 / pytest 3752（删 66 加 10）/ verify 272 文件 6781 / e2e 516；
+    - 演练只差一份记录文档，不重跑，CONTROL 核了原始输出。
+  - 刀：
+    - fe 12 把都红；
+    - CONTROL 打 F1（设置回包又多出 embeddingModel）、F2（传 semantic 的那次不记账）：F1 红 20（合同、老书、设置金样），F2 红 1，正是「照样记账」那一条。
+  - 合前 09:30–09:32 两分钟没有写入。
