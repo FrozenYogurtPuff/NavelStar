@@ -119,6 +119,24 @@ describe("段号链 · 第二块接在第一块后面", () => {
     expect(paragraphs(adoptInOrder([...chain.itemIds, "c"], items, BOOK)).slice(6)).toEqual(["块一。", "块二。", "块三。"]);
   });
 
+  it("三块、第一块已经采纳：第三块只接在第二块后面，已采纳的那一块不再叠一遍", () => {
+    // 刀 FC2（CONTROL 10-27）：把已经采纳的也当成待处理的再叠——书里已经有第一块了，再叠一遍就是两份，链也会多出它来。
+    const adopted = `${BOOK}\n块一甲。\n块一乙。`;
+    const items = [
+      insert("a", 0, 6, para(6).slice(0, 12), "块一甲。\n块一乙。", { status: "adopted" }),
+      insert("b", 1, 8, "块一乙。", "块二甲。"),
+      insert("c", 2, 9, "块二甲。", "块三甲。"),
+    ];
+    const chains = planChains(items, workOf(adopted));
+    // 第二块对着书（已经有第一块）判得成，自己就能应用，不进链。
+    expect(assess(items[1], workOf(adopted)).outcome).toBe("ready");
+    expect(chains.has("b")).toBe(false);
+    const chain = needs(chains.get("c"));
+    expect(chain.itemIds).toEqual(["b"]);
+    expect(chain.hint).toBe("接在上一步后面");
+    expect(paragraphs(adoptInOrder([...chain.itemIds, "c"], items, adopted)).slice(6)).toEqual(["块一甲。", "块一乙。", "块二甲。", "块三甲。"]);
+  });
+
   it("只采纳第二块、不采纳第一块：第二块单独没有「应用」；第一块拒绝了，第二块说接在已拒绝的那一条后面、采纳不了", () => {
     const open = [insert("a", 0, 6, para(6).slice(0, 12), "块一甲。\n块一乙。"), insert("b", 1, 8, "块一乙。", "块二甲。")];
     // 单独对着作者的作品判：叠不上、没有 apply——只能连同第一块一起采纳。
