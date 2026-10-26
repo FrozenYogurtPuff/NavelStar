@@ -91,13 +91,15 @@ def _index(package: Path, chapter_id: str, *, opened: Sequence[tuple[str, int]] 
 
 
 _OPEN_LINE = re.compile(r"^- \[(t\d+)\] (.*)（第 \d+ 章第 \d+ 段埋下）$")
+_PREVIOUS_LINE = re.compile(r"^- \[(t\d+)\] (.*)（第 \d+ 段）$")
 _ITEM_LINE = re.compile(r"^- (.*)（第 (\d+) 段）$")
+_PREVIOUS_HEAD = "这一章原来记下的"
 
 
 class _Index:
     """假的索引模型。
-    - 记账那一次（输入头一行「这一章：」）：照抄——这一章索引里埋下的都记成新的事；回收的，开着的事里有一样的那一句就回收它。`script[第几章]`
-      给了就照它回（拿到「开着的事：一句话 → id」，回那一份）。
+    - 记账那一次（输入头一行「这一章：」）：照抄——这一章索引里埋下的都记成新的事（不填 `same_as`）；回收的，候选里有一样的那一句就回收它。
+      `script[第几章]` 给了就照它回（拿到「一句话 → id」：候选和「这一章原来记下的」那几件都在里面，回那一份）。
     - 做段摘要那一次（「这一段：」）：回「<标签>的摘要」，后面再接 `padding` 个字。
     `errors` 依次抛（`None` 是这一次不抛）。"""
 
@@ -138,7 +140,10 @@ class _Index:
         number = int(re.match(r"这一章：第 (\d+) 章", prompt).group(1))  # type: ignore[union-attr]
         ids = {match.group(2): match.group(1) for line in prompt.splitlines() if (match := _OPEN_LINE.match(line))}
         if number in self.script:
-            return self.script[number](ids)
+            _, _, rest = prompt.partition(_PREVIOUS_HEAD)
+            listed = rest.split("\n\n")[0] if rest else ""
+            previous = {match.group(2): match.group(1) for line in listed.splitlines() if (match := _PREVIOUS_LINE.match(line))}
+            return self.script[number]({**ids, **previous})
         section = None
         opened: list[dict[str, Any]] = []
         resolved: list[dict[str, Any]] = []
@@ -382,8 +387,11 @@ def test_rewording_chapter_ten_asks_only_chapter_ten_and_later_resolutions_keep_
     before = _threads(package, recent=10)
     assert [(one["text"], one["resolved"]["number"]) for one in before["recently_resolved"]] == [("林照的玉佩是谁给的", 20), ("南市的火是谁放的", 25)]
 
-    # 第 10 章正文改了、索引重做：埋下的还是那件事，换了说法（同一段；字面只有 0.4 像，靠同一段认）。
+    # 第 10 章正文改了、索引重做：埋下的还是那件事，换了说法（字面只有 0.4 像）。第 2b-3 步起是模型认：重记那一次列着「这一章原来记下的」，
+    # 模型填 same_as 指向原来那件，才沿用。
     _rewrite(package, "c10", _text("c10") + "\n改过以后多出来的一段。", opened=[("那块玉佩到底是谁送给林照的", 2)])
+    model.script[10] = lambda ids: {"opened": [{"text": "那块玉佩到底是谁送给林照的", "paragraph": 2, "same_as": ids.get("林照的玉佩是谁给的", "")}],
+                                    "resolved": []}
     model.ledger_prompts.clear()
     _drain(worker, clock)
     assert model.chapters() == [10]
@@ -391,6 +399,66 @@ def test_rewording_chapter_ten_asks_only_chapter_ten_and_later_resolutions_keep_
     assert after["recently_resolved"] == before["recently_resolved"]
     assert after["open"] == before["open"]
     assert _threads(package, 10)["open"][0]["text"] == "林照的玉佩是谁给的"  # 沿用原来那一句
+
+
+def test_a_reworded_thread_keeps_its_id_when_the_model_says_same_as(tmp_path: Path, model: _Index) -> None:
+    """换了说法、字面只有 0.19 像：重记那一次把这一章原来记下的那件列给模型，模型填 same_as 指它，就沿用 id 和原来那一句，只问这一章。
+    第一次记这一章时没有那一段。"""
+    _settings()
+    ids = [f"c{number}" for number in range(1, 31)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id)
+    _index(package, "c10", opened=[("沈砚没拆的那封信是谁写的", 2)])
+    _index(package, "c20", resolved=[("沈砚没拆的那封信是谁写的", 3)])
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    assert model.chapters() == [10, 20]
+    assert all(_PREVIOUS_HEAD not in prompt for prompt in model.ledger_prompts)  # 第一次记：没有「原来记下的」
+    before = _threads(package, recent=10)
+    (done,) = before["recently_resolved"]
+    assert (done["id"], done["resolved"]["number"]) == ("t1", 20)
+
+    _rewrite(package, "c10", _text("c10") + "\n改过以后多出来的一段。", opened=[("那封没拆开的信出自谁手", 2)])
+    model.script[10] = lambda ids: {"opened": [{"text": "那封没拆开的信出自谁手", "paragraph": 2, "same_as": ids.get("沈砚没拆的那封信是谁写的", "")}],
+                                    "resolved": []}
+    model.ledger_prompts.clear()
+    model.schemas.clear()
+    _drain(worker, clock)
+    assert model.chapters() == [10]
+    (asked,) = model.ledger_prompts
+    assert f"{_PREVIOUS_HEAD}" in asked and "- [t1] 沈砚没拆的那封信是谁写的（第 2 段）" in asked
+    # same_as 的枚举加上原来那几件；回收的枚举只有候选（这一章前面没有开着的，没有候选，也就没有枚举）。
+    schema = json.dumps(model.schemas[-1], ensure_ascii=False)
+    assert '"enum": ["", "t1"]' in schema and '"enum": ["t1"]' not in schema
+    assert _threads(package, recent=10) == before
+    assert _threads(package, 10)["open"][0]["text"] == "沈砚没拆的那封信是谁写的"
+
+
+def test_an_unrelated_thread_in_the_same_paragraph_is_new_and_the_old_one_is_gone(tmp_path: Path, model: _Index) -> None:
+    """原来那件删了、同一段新写了不相干的一件：模型不填 same_as，就是新的一件；原来那件不在了，回收它的那一章重问，不再算回收它。"""
+    _settings()
+    ids = [f"c{number}" for number in range(1, 31)]
+    package = _book(tmp_path, ids)
+    for chapter_id in ids:
+        _index(package, chapter_id)
+    _index(package, "c10", opened=[("那封信是谁写的", 2)])
+    _index(package, "c20", resolved=[("那封信是谁写的", 3)], opened=[("火班里有人通风报信", 1)])
+    clock = _Clock()
+    worker = Organizer(package, clock=clock)
+    _drain(worker, clock)
+    assert [one["text"] for one in _threads(package, recent=5)["recently_resolved"]] == ["那封信是谁写的"]
+
+    _index(package, "c10", opened=[("南市的火是谁放的", 2)])
+    model.ledger_prompts.clear()
+    _drain(worker, clock)
+    assert model.chapters() == [10, 20]
+    assert "- [t1] 那封信是谁写的（第 2 段）" in model.ledger_prompts[0]  # 原来那件列给了模型，模型没认
+    result = _threads(package, recent=5)
+    assert result["recently_resolved"] == [] and _open_texts(result) == ["南市的火是谁放的", "火班里有人通风报信"]
+    assert "t1" not in {one["id"] for one in result["open"]}
+    assert "开着的事里，和这一章索引里说的字面像的：（没有）" in model.ledger_prompts[1]
 
 
 def test_adding_a_thread_in_chapter_ten_asks_ten_and_only_the_chapters_that_list_it(tmp_path: Path, model: _Index) -> None:

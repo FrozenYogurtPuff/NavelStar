@@ -675,10 +675,10 @@ class Organizer:
             await asyncio.to_thread(organizer_store.record_ledger, self.package, chapter_id=link.chapter.id, fingerprint=input_key,
                                     resolved=[], opened=[], keep=keep, model=None, at=_now_iso())
             return True
-        prompt, ids = open_threads.prompt(ledger, digest)
+        prompt, ids, earlier = open_threads.prompt(ledger, digest)
         started = time.monotonic()
         try:
-            recorder = Agent(self._model_for(selection, key), output_type=open_threads.output_type(ids),
+            recorder = Agent(self._model_for(selection, key), output_type=open_threads.output_type(ids, earlier),
                              instructions=open_threads.instructions(), retries=0)
             output = (await recorder.run(prompt, model_settings=model_settings(effort))).output
         except asyncio.CancelledError:
