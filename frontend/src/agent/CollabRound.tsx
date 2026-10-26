@@ -22,7 +22,21 @@ import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
-import { liveUsageAt, modelLabel, usageCells, type RoundLive, type UsageCell } from "./roundUsage";
+import { handoffDescription, handoffFailure, WRITE_PROSE } from "./handoff";
+import {
+  CHAT_SHARE_LABEL,
+  liveUsageAt,
+  liveWriterCells,
+  modelLabel,
+  usageCells,
+  writerCells,
+  writerLabel,
+  writerTitle,
+  type LiveWriter,
+  type RoundLive,
+  type RoundWriter,
+  type UsageCell,
+} from "./roundUsage";
 import { stepDescription } from "./stepDescription";
 import { toolDisplayName } from "./toolNames";
 import {
@@ -627,8 +641,16 @@ export function CollabRound({
       {/*
         最下面那一行：跑完、要回来了的照那一份（库里读回来的也是）；还在跑、或者跑完了还没要回来的，画进行中那一份（作者 10-16：一直更新）。
       */}
+      {/*
+        这一轮交出去写过正文（`writer`，正文模型第 2 步）：分两份写，「对话」一行、「正文 · 模型名」一行（作者 10-26：要一眼看得出用了两个模型）。没交出去写过
+        （`null`）照旧一行，一个字都不变。
+      */}
       {round.usage != null && !round.running ? (
-        <UsageLine cells={usageCells(round.usage)} />
+        round.writer != null ? (
+          <SplitUsage chat={usageCells(round.usage)} writer={round.writer} />
+        ) : (
+          <UsageLine cells={usageCells(round.usage)} />
+        )
       ) : round.live != null ? (
         <LiveUsageLine live={round.live} running={round.running} />
       ) : null}
@@ -654,22 +676,51 @@ function ModelTag({ text }: { text: string }) {
  * TPS。不知道的格子不画（`usageCells`）；指上去看全数、首字。这一轮还在跑时不画（数还没定）；老轮次是后端从存档推的 token（作者 10-16），
  * 没有耗时、TPS 那两格；推不出来就没有这一行。
  */
-function UsageLine({ cells, live = false }: { cells: readonly UsageCell[]; live?: boolean }) {
+function UsageLine({
+  cells,
+  live = false,
+  who = null,
+}: {
+  cells: readonly UsageCell[];
+  live?: boolean;
+  /** 分两份写时打头那几个字（`SplitUsage`）：「对话」/「正文 · 模型名」。不给就没有（没交接的那一轮，和改之前一模一样）。 */
+  who?: { readonly key: "chat" | "writer"; readonly text: string; readonly title?: string } | null;
+}) {
   return (
     <p
-      data-round-usage=""
+      data-round-usage={who?.key === "writer" ? undefined : ""}
+      data-round-writer-usage={who?.key === "writer" ? "" : undefined}
       data-round-usage-live={live ? "" : undefined}
-      className="mt-2 flex flex-wrap gap-x-1.5 text-[11px] leading-4 text-[#b3a89c] tabular-nums"
+      className={`${who?.key === "writer" ? "mt-0.5" : "mt-2"} flex flex-wrap gap-x-1.5 text-[11px] leading-4 text-[#b3a89c] tabular-nums`}
     >
+      {who !== null && (
+        <span data-usage-who={who.key} title={who.title} className="text-[#8d8277]">
+          {who.text}
+        </span>
+      )}
       {cells.map((cell, index) => (
         <span key={cell.key} className="flex gap-x-1.5">
-          {index > 0 && <span aria-hidden>·</span>}
+          {(index > 0 || who !== null) && <span aria-hidden>·</span>}
           <span data-usage-cell={cell.key} title={cell.title}>
             {cell.text}
           </span>
         </span>
       ))}
     </p>
+  );
+}
+
+/**
+ * 这一轮交出去写过正文时最下面那两行（正文模型第 2 步，单子第 4 条：「写明这一轮用了两个模型、各用了多少（对话 ↑ ↓ 缓存 / 正文 ↑ ↓ 缓存）」）：上一行「对话 ·
+ * ↑ · ↓ · 缓存 · 耗时 · TPS」，下一行「正文 · 模型名 · ↑ · ↓ · 缓存 · 耗时」（交了不止一次再写「交了 N 次」）。**分开写，不加在一起**：对话那一份照旧只算
+ * 对话模型自己的（be 单子第 4 条）。没选正文模型时下一行写「正文（用对话模型）」，同一个模型用了两回也照样分两份（作者 10-26 改）。
+ */
+function SplitUsage({ chat, writer }: { chat: readonly UsageCell[]; writer: RoundWriter }) {
+  return (
+    <div data-round-usage-split="">
+      <UsageLine cells={chat} who={{ key: "chat", text: CHAT_SHARE_LABEL }} />
+      <UsageLine cells={writerCells(writer)} who={{ key: "writer", text: writerLabel(writer), title: writerTitle(writer) }} />
+    </div>
   );
 }
 
@@ -691,7 +742,27 @@ function LiveUsageLine({ live, running }: { live: RoundLive; running: boolean })
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [running]);
-  return <UsageLine cells={usageCells(liveUsageAt(live.usage, now - arrived.at), { estimated: live.usage.outputEstimated })} live />;
+  const chat = usageCells(liveUsageAt(live.usage, now - arrived.at), { estimated: live.usage.outputEstimated });
+  if (live.writer === null) return <UsageLine cells={chat} live />;
+  /*
+    交出去写正文那一份（正文模型第 2 步，单子第 3 条）：**和对话那一份分开**，不并进 ↑ ↓。在写时「正文 · 模型名 · 在写 · 已写 N 字 · ↓ 约 …」，写完了是「写完 · N 字」，
+    要回来那一份之后换成上面分两份那一支。
+  */
+  return (
+    <div data-round-usage-split="">
+      <UsageLine cells={chat} live who={{ key: "chat", text: CHAT_SHARE_LABEL }} />
+      <LiveWriterLine writer={live.writer} />
+    </div>
+  );
+}
+
+/** 进行中那一份里正文那一行。不带 `data-round-usage-live`：那个记号认的是对话那一行（`round-usage.spec.ts` 照它读 ↑ ↓），正文这一行另认 `data-round-writer-live`。 */
+function LiveWriterLine({ writer }: { writer: LiveWriter }) {
+  return (
+    <div data-round-writer-live={writer.writing ? "writing" : "done"}>
+      <UsageLine cells={liveWriterCells(writer)} who={{ key: "writer", text: writerLabel(writer), title: writerTitle(writer) }} />
+    </div>
+  );
 }
 
 /**
@@ -1654,7 +1725,12 @@ function ToolStep({
     nowTimeId,
   );
   // 这一次读到了什么（D61，作者 2026-09-15 第 2 条）：摘要那一行底下再开一行。英文原名只留在提示里（`title`），不上屏。
-  const description = stepDescription(tool.name, tool.result, lookups.lookupPendingName);
+  // 交给正文模型写那一步读的是参数加回包（交接单、笔记、谁写的、写了多少，`handoff.ts`），别的工具只看回包。
+  const handoff = tool.name === WRITE_PROSE;
+  const description = handoff
+    ? handoffDescription(tool.args, tool.result, lookups.lookupChapterName, lookups.lookupPendingName)
+    : stepDescription(tool.name, tool.result, lookups.lookupPendingName);
+  const handoffFailed = handoff && handoffFailure(tool.result) !== null;
   const line = summary ?? toolDisplayName(tool.name);
   /*
     记入了提议的那一步点一下，跳回「回复」里那张卡（作者 2026-09-18：「提议改的部分点击可以联动回复，跳转回到回复中的提议 card」）。
@@ -1667,12 +1743,14 @@ function ToolStep({
       <StepHead glyph={glyphFor(tool.name)} onActivate={reveal} label={`看回复里的这条提议：${line}`}>
         <span
           title={tool.name}
+          data-step-handoff={handoff ? (handoffFailed ? "failed" : "written") : undefined}
           className={`block break-words text-[#75695f] ${
             reveal === undefined ? "" : "underline-offset-2 transition group-hover:text-[#8b5716] group-hover:underline"
           }`}
         >
           {line}
           {tool.missed && <span className="text-[#b3a89c]"> · 没找到</span>}
+          {handoffFailed && <span className="text-[#9a5a00]"> · 没写成</span>}
           {tool.proposedItemId !== null && <span className="text-[#b3a89c]"> · 记入清单</span>}
         </span>
       </StepHead>

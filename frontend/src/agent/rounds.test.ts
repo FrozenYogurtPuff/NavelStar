@@ -8,6 +8,7 @@ import {
   type RoundMessage,
   type RoundSegment,
 } from "./rounds";
+import { parseRoundMeta } from "./roundUsage";
 
 /**
  * `RoundMessagePart` 只声明 `type` —— 别的字段是靠类型守卫读出来的，真形状由
@@ -409,10 +410,64 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
       [],
       [],
       [],
-      [{ usage: USAGE, model: MODEL }, null],
+      [{ usage: USAGE, model: MODEL, writer: null }, null],
     );
     expect(rounds.map((round) => round.usage)).toEqual([USAGE, null, null]);
     expect(rounds.map((round) => round.model)).toEqual([MODEL, null, null]);
+  });
+
+  /*
+    交出去写正文那一份（正文模型第 1 步，be 单子「接口形状」）：一轮的回包、`…/runs/{runId}/meta` 都带 `writer`——没交出去写过是 `null`，写过是那十格
+    （作者 10-26 改起多一格 `usesChatModel`）。
+  */
+  const WRITER = {
+    profileName: "写字那一家", model: "prose-pro", reasoningEffort: "high", usesChatModel: false, calls: 2,
+    inputTokens: 14_200, outputTokens: 3_100, cacheReadTokens: 9_000, cacheWriteTokens: null, elapsedMs: 22_000,
+  };
+
+  it("交出去写正文那一份：库里读回来的照服务端那一轮的 `writer`；`null`、老后端没这一格、形状不对（缺 `calls` / `usesChatModel`）都是 `null`", () => {
+    const parsed = parseStoredThread({
+      rounds: [
+        { id: "r1", userMessage: "问", assistantText: "答", usage: USAGE, model: MODEL, writer: WRITER },
+        { id: "r2", userMessage: "问", assistantText: "答", usage: USAGE, model: MODEL, writer: null },
+        { id: "r3", userMessage: "问", assistantText: "答", usage: USAGE, model: MODEL },
+        { id: "r4", userMessage: "问", assistantText: "答", writer: { ...WRITER, calls: undefined } },
+        { id: "r5", userMessage: "问", assistantText: "答", writer: { ...WRITER, usesChatModel: undefined } },
+      ],
+    });
+    if (parsed.kind !== "ok") throw new Error("fixture broken");
+    expect(parsed.rounds.map((round) => round.writer)).toEqual([WRITER, null, null, null, null]);
+  });
+
+  it("交出去写正文那一份：本次会话里的照按 runId 要回来那一份（meta 也带 `writer`）；meta 缺这一格当 `null`", () => {
+    const meta = parseRoundMeta({ usage: USAGE, model: MODEL, ended: null, writer: { ...WRITER, usesChatModel: true } });
+    expect(meta?.writer).toEqual({ ...WRITER, usesChatModel: true });
+    expect(parseRoundMeta({ usage: USAGE, model: MODEL, ended: null })?.writer).toBeNull();
+    const rounds = buildRounds([user("一"), assistant([text("甲")]), user("二"), assistant([text("乙")])], [], [], [], [], [], [], [
+      meta,
+      { usage: USAGE, model: MODEL, writer: null },
+    ]);
+    expect(rounds.map((round) => round.writer)).toEqual([{ ...WRITER, usesChatModel: true }, null]);
+  });
+
+  it("进行中那一份里的 `writer`：照收；形状不对（`writing` 不是布尔、`chars` 不是数）、缺这一格都当 `null`", () => {
+    const writer = { profileName: "写字那一家", model: "prose-pro", usesChatModel: false, writing: true, chars: 640, outputTokens: 512, outputEstimated: true };
+    const liveData = (seq: number, value: unknown) => part({
+      type: "data",
+      name: "navelstar.round_live",
+      data: {
+        seq,
+        usage: { requests: 1, inputTokens: 1000, outputTokens: 5, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 1000, firstTokenMs: 500, outputEstimated: false },
+        model: null,
+        writer: value,
+      },
+    });
+    const pick = (value: unknown) => buildRounds([user("一"), assistant([liveData(1, value)], { type: "running" })])[0].live?.writer;
+    expect(pick(writer)).toEqual(writer);
+    expect(pick(null)).toBeNull();
+    expect(pick(undefined)).toBeNull();
+    expect(pick({ ...writer, writing: "yes" })).toBeNull();
+    expect(pick({ ...writer, chars: "640" })).toBeNull();
   });
 });
 
@@ -761,6 +816,56 @@ describe("失败与还没回来的工具调用不给作者看", () => {
       "text",
     ]);
     expect(rounds[0].answer).toBe("我重提了一次。");
+  });
+
+  /*
+    交给正文模型写（`write_prose`，正文模型第 2 步）出错是**唯一照样进段流的一种**（单子第 2 条：「出错时显示那句人话（`message`）」）：说的是正文那一边的事
+    （选的正文模型用不了、锁着、笔记没写……），作者要看得见。形状照 be 单子「回给对话模型」：`{error, message}`。三条造段的路各一条。
+  */
+  const proseRefused = { error: "model_unavailable", message: "正文模型“prose-pro”所在的档案“写字那一家”已停用，这一段没写。" };
+
+  it("交给正文模型写出错：三条路上那一步都在（带着后端那句人话），别的工具同样形状的出错照旧不进", () => {
+    const live = buildRounds([
+      user("续写下一段"),
+      assistant([
+        toolCall("t1", "write_prose", '{"chapter_id":"c3"}', proseRefused),
+        toolCall("t2", "propose_description_change", "{}", rejected),
+      ]),
+    ]);
+    expect(live[0].tools.map((tool) => [tool.name, JSON.parse(tool.result ?? "null")])).toEqual([["write_prose", proseRefused]]);
+    expect(live[0].tools[0].proposedItemId).toBeNull();
+
+    const stored = parseStoredThread({
+      rounds: [
+        {
+          userMessage: "续写下一段",
+          segments: [
+            { kind: "tool", name: "write_prose", args: { chapter_id: "c3" }, result: proseRefused },
+            { kind: "tool", name: "propose_description_change", args: {}, result: rejected },
+          ],
+        },
+        {
+          userMessage: "再写一次",
+          toolCalls: [
+            { name: "write_prose", args: { chapter_id: "c3" }, result: proseRefused },
+            { name: "propose_description_change", args: {}, result: rejected },
+          ],
+        },
+      ],
+    });
+    if (stored.kind !== "ok") throw new Error("fixture broken");
+    expect(stored.rounds.map((round) => round.tools.map((tool) => tool.name))).toEqual([["write_prose"], ["write_prose"]]);
+  });
+
+  it("交给正文模型写出错却没有那句人话（`message` 缺了 / 空的）：照旧不进——没有话可给作者看", () => {
+    const rounds = buildRounds([
+      user("q"),
+      assistant([
+        toolCall("t1", "write_prose", "{}", { error: "model_unavailable" }),
+        toolCall("t2", "write_prose", "{}", { error: "model_unavailable", message: "  " }),
+      ]),
+    ]);
+    expect(rounds[0].tools).toEqual([]);
   });
 
   it("`error` 不是字符串、结果是数组或一串字 —— 都不算失败，照旧印", () => {

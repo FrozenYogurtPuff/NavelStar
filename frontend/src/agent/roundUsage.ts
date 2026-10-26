@@ -29,8 +29,28 @@ export type RoundModelInfo = {
   readonly responded: readonly { readonly name: string; readonly requests: number }[];
 };
 
+/**
+ * 这一轮交出去写正文那几次用了多少（正文模型第 1 步，be 单子「接口形状」：一轮的回包、`…/runs/{runId}/meta` 都带 `writer`；作者 10-26 起长段新正文一律
+ * 走交接）。几次交接加总；四样 token 的 `null` = 不知道，同 `usage` 的口径。`usesChatModel` = 没选正文模型，交给的是这一轮的对话模型（作者 10-26 改）。
+ * 这一轮没交出去写过是 `null`——**那时气泡底下一个字都不变**。
+ *
+ * `usage` 那一份照旧只算对话模型自己的（be 单子第 4 条：TPS 混两个模型没意义），所以底下分两份写，不加在一起。
+ */
+export type RoundWriter = {
+  readonly profileName: string | null;
+  readonly model: string | null;
+  readonly reasoningEffort: string | null;
+  readonly usesChatModel: boolean;
+  readonly calls: number;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly cacheReadTokens: number | null;
+  readonly cacheWriteTokens: number | null;
+  readonly elapsedMs: number | null;
+};
+
 /** 本次会话里刚回完的那一轮按 runId 要回来的那一份（`GET /agent/threads/{threadId}/runs/{runId}/meta`）。 */
-export type RoundMeta = { readonly usage: RoundUsage | null; readonly model: RoundModelInfo | null };
+export type RoundMeta = { readonly usage: RoundUsage | null; readonly model: RoundModelInfo | null; readonly writer: RoundWriter | null };
 
 /**
  * 一轮进行中，后端在事件流里插的那一份（作者 10-16：「加载的时候，「↑ 1.1M · ↓ 1.1k · 缓存 读 1.1M · 1 min 45 s · 25 tok/s」能不能一直更新呢」；
@@ -45,6 +65,22 @@ export type RoundLive = {
   readonly seq: number;
   readonly usage: RoundUsage & { readonly elapsedMs: number; readonly outputEstimated: boolean };
   readonly model: RoundModelInfo | null;
+  /** 交出去写正文那一份（见 `LiveWriter`）。没在写、这一轮也没写过是 `null`；缺这一格（老后端）同 `null`。 */
+  readonly writer: LiveWriter | null;
+};
+
+/**
+ * 进行中那一行里交出去写正文那一份（be 单子「接口形状」：`LIVE_USAGE_EVENT` 的 snapshot 加 `writer`）。`writing` = 这一刻正文那边在出字；`chars` 是这一次
+ * 已经收到的字；`outputTokens` 服务商给了就是真数，没给按字估（`outputEstimated`）。**和对话模型那一份分开画**，不并进 ↑ ↓（单子第 3 条）。
+ */
+export type LiveWriter = {
+  readonly profileName: string | null;
+  readonly model: string | null;
+  readonly usesChatModel: boolean;
+  readonly writing: boolean;
+  readonly chars: number;
+  readonly outputTokens: number | null;
+  readonly outputEstimated: boolean;
 };
 
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -92,11 +128,53 @@ export function parseRoundModel(value: unknown): RoundModelInfo | null {
   };
 }
 
-/** 回包那一份（按 runId 要的）。 */
+const name = (one: unknown): string | null => (typeof one === "string" && one !== "" ? one : null);
+
+/**
+ * 服务端那一份 `writer`（一轮的、meta 的）。`null`、形状不对（缺了 `calls`、`usesChatModel` 不是布尔）都当没有：底下照没交接那样画，不编一份。
+ * 缺 `usesChatModel` 也当没有：猜成 `false` 就是替后端说「交给了选的那个正文模型」，而它可能是对话模型写的（作者 10-15：「看似生效实则还在用之前模型」）。
+ */
+export function parseRoundWriter(value: unknown): RoundWriter | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const calls = count(record.calls);
+  if (calls === null || typeof record.usesChatModel !== "boolean") return null;
+  return {
+    profileName: name(record.profileName),
+    model: name(record.model),
+    reasoningEffort: name(record.reasoningEffort),
+    usesChatModel: record.usesChatModel,
+    calls,
+    inputTokens: count(record.inputTokens),
+    outputTokens: count(record.outputTokens),
+    cacheReadTokens: count(record.cacheReadTokens),
+    cacheWriteTokens: count(record.cacheWriteTokens),
+    elapsedMs: count(record.elapsedMs),
+  };
+}
+
+/** 进行中那一份里的 `writer`（`LiveWriter`）。形状不对（`writing` / `usesChatModel` 不是布尔、`chars` 不是数）当没有：那一行不画，不编数。 */
+export function parseLiveWriter(value: unknown): LiveWriter | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const chars = count(record.chars);
+  if (chars === null || typeof record.writing !== "boolean" || typeof record.usesChatModel !== "boolean") return null;
+  return {
+    profileName: name(record.profileName),
+    model: name(record.model),
+    usesChatModel: record.usesChatModel,
+    writing: record.writing,
+    chars,
+    outputTokens: count(record.outputTokens),
+    outputEstimated: record.outputEstimated === true,
+  };
+}
+
+/** 回包那一份（按 runId 要的）。`writer` 缺这一格（老后端）当 `null`。 */
 export function parseRoundMeta(value: unknown): RoundMeta | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
-  return { usage: parseRoundUsage(record.usage), model: parseRoundModel(record.model) };
+  return { usage: parseRoundUsage(record.usage), model: parseRoundModel(record.model), writer: parseRoundWriter(record.writer) };
 }
 
 /** 进行中那一份（`RoundLive`）。形状不对（缺了第几份、耗时）当没有：那一行不画，不编数。 */
@@ -121,6 +199,7 @@ export function parseRoundLive(value: unknown): RoundLive | null {
       outputEstimated: usage.outputEstimated === true,
     },
     model: parseRoundModel(record.model),
+    writer: parseLiveWriter(record.writer),
   };
 }
 
@@ -156,8 +235,12 @@ export function formatTps(value: number): string {
   return `${value < 9.95 ? value.toFixed(1) : String(Math.round(value))} tok/s`;
 }
 
-/** 底下那一行的一格。`title` 是指上去才看得见的那一句（全数、首字）。 */
-export type UsageCell = { readonly key: "input" | "output" | "cache" | "elapsed" | "tps"; readonly text: string; readonly title: string };
+/** 底下那一行的一格。`title` 是指上去才看得见的那一句（全数、首字）。`calls` / `chars` 只在正文那一行有（`writerCells` / `liveWriterCells`）。 */
+export type UsageCell = {
+  readonly key: "input" | "output" | "cache" | "elapsed" | "tps" | "calls" | "chars";
+  readonly text: string;
+  readonly title: string;
+};
 
 /**
  * 底下那一行：↑ 输入 · ↓ 输出 · 缓存（读 / 写）· 耗时 · TPS。不知道的格子不画（耗时也是：从存档推的老轮次没有）；缓存读写都不知道就整格不画。
@@ -176,17 +259,8 @@ export function usageCells(usage: RoundUsage, { estimated = false }: { readonly 
       title: estimated ? `输出约 ${usage.outputTokens} token（这一步还没结束，按收到的字估的）` : `输出 ${usage.outputTokens} token`,
     });
   }
-  const cache = [
-    usage.cacheReadTokens === null ? null : `读 ${formatTokens(usage.cacheReadTokens)}`,
-    usage.cacheWriteTokens === null ? null : `写 ${formatTokens(usage.cacheWriteTokens)}`,
-  ].filter((one): one is string => one !== null);
-  if (cache.length > 0) {
-    const titles = [
-      usage.cacheReadTokens === null ? null : `缓存读到 ${usage.cacheReadTokens} token`,
-      usage.cacheWriteTokens === null ? null : `缓存新写 ${usage.cacheWriteTokens} token`,
-    ].filter((one): one is string => one !== null);
-    cells.push({ key: "cache", text: `缓存 ${cache.join(" / ")}`, title: titles.join("，") });
-  }
+  const cache = cacheCell(usage.cacheReadTokens, usage.cacheWriteTokens);
+  if (cache !== null) cells.push(cache);
   if (usage.elapsedMs !== null) {
     cells.push({
       key: "elapsed",
@@ -202,6 +276,74 @@ export function usageCells(usage: RoundUsage, { estimated = false }: { readonly 
       key: "tps",
       text: `${about}${formatTps(usage.tps)}`,
       title: estimated ? "输出 token（约）÷ 从首字到现在的时间" : "输出 token ÷ 从首字到结束的时间",
+    });
+  }
+  return cells;
+}
+
+/**
+ * 分两份写时每一行打头那几个字（作者 10-26，单子第 4 条：「要一眼看得出用了两个模型」）：对话那一行「对话」，正文那一行「正文 · 模型名」；没选正文模型、交给的是
+ * 这一轮的对话模型，写「正文（用对话模型）」——同一个模型用了两回，也照样分两份（作者 10-26 改）。模型名回包里没有就退到档案名，都没有只写「正文」。
+ */
+export const CHAT_SHARE_LABEL = "对话";
+
+export function writerLabel(writer: Pick<RoundWriter, "model" | "profileName" | "usesChatModel">): string {
+  if (writer.usesChatModel) return "正文（用对话模型）";
+  const named = writer.model ?? writer.profileName;
+  return named === null ? "正文" : `正文 · ${named}`;
+}
+
+/** 指上去那一句：哪一档的哪个模型写的正文。 */
+export function writerTitle(writer: Pick<RoundWriter, "model" | "profileName" | "usesChatModel">): string {
+  const which = [writer.profileName, writer.model].filter((one): one is string => one !== null).join(" · ");
+  const who = writer.usesChatModel ? "没选正文模型，正文交给这一轮的对话模型写" : "正文交给正文模型写";
+  return which === "" ? who : `${who}（${which}）`;
+}
+
+/** 缓存那一格，对话那一行和正文那一行同一种写法（读 / 写，不知道的不写；两样都不知道整格不画）。 */
+function cacheCell(read: number | null, write: number | null): UsageCell | null {
+  const parts = [read === null ? null : `读 ${formatTokens(read)}`, write === null ? null : `写 ${formatTokens(write)}`].filter(
+    (one): one is string => one !== null,
+  );
+  if (parts.length === 0) return null;
+  const titles = [read === null ? null : `缓存读到 ${read} token`, write === null ? null : `缓存新写 ${write} token`].filter(
+    (one): one is string => one !== null,
+  );
+  return { key: "cache", text: `缓存 ${parts.join(" / ")}`, title: titles.join("，") };
+}
+
+/**
+ * 正文那一行（跑完、要回来 / 库里读回来的那一份 `RoundWriter`）：↑ · ↓ · 缓存 · 耗时，交了不止一次再写「交了 N 次」。没有 TPS：后端没给正文那一边的首字。
+ * 不知道的格子不画，同 `usageCells`。
+ */
+export function writerCells(writer: RoundWriter): UsageCell[] {
+  const cells: UsageCell[] = [];
+  if (writer.inputTokens !== null) cells.push({ key: "input", text: `↑ ${formatTokens(writer.inputTokens)}`, title: `正文那边输入 ${writer.inputTokens} token` });
+  if (writer.outputTokens !== null) cells.push({ key: "output", text: `↓ ${formatTokens(writer.outputTokens)}`, title: `正文那边输出 ${writer.outputTokens} token` });
+  const cache = cacheCell(writer.cacheReadTokens, writer.cacheWriteTokens);
+  if (cache !== null) cells.push(cache);
+  if (writer.elapsedMs !== null) {
+    cells.push({ key: "elapsed", text: formatDuration(writer.elapsedMs), title: `交出去写正文${writer.calls > 1 ? "那几次一共" : ""}用了 ${formatDuration(writer.elapsedMs)}` });
+  }
+  if (writer.calls > 1) cells.push({ key: "calls", text: `交了 ${writer.calls} 次`, title: `这一轮交出去写了 ${writer.calls} 次，上面是加在一起的数` });
+  return cells;
+}
+
+/**
+ * 进行中那一行里正文那一份（`LiveWriter`）：在写是「在写 · 已写 N 字 · ↓ 约 …」，写完了是「写完 · N 字 · ↓ …」。↓ 里有按字估的那一截写「约」，同对话那一行。
+ */
+export function liveWriterCells(writer: LiveWriter): UsageCell[] {
+  const cells: UsageCell[] = [
+    writer.writing
+      ? { key: "chars", text: `在写 · 已写 ${writer.chars} 字`, title: `正文那边这一次已经写回来 ${writer.chars} 字` }
+      : { key: "chars", text: `写完 · ${writer.chars} 字`, title: `正文那边这一次写回来 ${writer.chars} 字` },
+  ];
+  if (writer.outputTokens !== null) {
+    const about = writer.outputEstimated ? "约 " : "";
+    cells.push({
+      key: "output",
+      text: `↓ ${about}${formatTokens(writer.outputTokens)}`,
+      title: writer.outputEstimated ? `正文那边输出约 ${writer.outputTokens} token（还没写完，按收到的字估的）` : `正文那边输出 ${writer.outputTokens} token`,
     });
   }
   return cells;

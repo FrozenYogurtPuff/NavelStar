@@ -1531,6 +1531,7 @@ describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
         elapsedMs: 100_000, firstTokenMs: 60_000, tps: null, outputEstimated: true,
       },
       model: { model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [] },
+      writer: null,
     };
     const liveCells = (container: HTMLElement) =>
       [...container.querySelectorAll("[data-round-usage-live] [data-usage-cell]")].map((one) => one.textContent);

@@ -4,13 +4,19 @@ import {
   formatTokens,
   formatTps,
   liveUsageAt,
+  liveWriterCells,
   modelLabel,
   parseRoundLive,
   parseRoundMeta,
   parseRoundUsage,
   usageCells,
+  writerCells,
+  writerLabel,
+  writerTitle,
+  type LiveWriter,
   type RoundModelInfo,
   type RoundUsage,
+  type RoundWriter,
 } from "./roundUsage";
 
 /* 每一轮用了多少、用的哪个模型（作者 10-15）：数字写法、不知道的格子、右上角那一格的字。 */
@@ -141,8 +147,8 @@ describe("认回包", () => {
     expect(parseRoundLive({ ...value, usage: { ...value.usage, elapsedMs: null } })).toBeNull();
   });
 
-  it("按 runId 要回来的那一份：两样各认各的", () => {
-    expect(parseRoundMeta({ usage: USAGE, model: null, ended: null })).toEqual({ usage: USAGE, model: null });
+  it("按 runId 要回来的那一份：三样各认各的（正文那一份 `writer` 是第 2 步加的，老后端没这一格当 `null`）", () => {
+    expect(parseRoundMeta({ usage: USAGE, model: null, ended: null })).toEqual({ usage: USAGE, model: null, writer: null });
   });
 });
 
@@ -169,5 +175,43 @@ describe("进行中那一行（作者 10-16）", () => {
     const real = usageCells(liveUsageAt({ ...LIVE, outputEstimated: false }, 5_000));
     expect(real.map((cell) => cell.text)).toEqual(["↑ 1.1M", "↓ 1.1k", "缓存 读 1.1M", "1 min 45 s", "24 tok/s"]);
     expect(real.some((cell) => cell.text.includes("约"))).toBe(false);
+  });
+});
+
+/*
+  交出去写正文那一份（正文模型第 2 步，单子第 3、4 条）：气泡底下分两份写时正文那一行、进行中那一行里正文那一份。形状照 be 单子「接口形状」。
+*/
+describe("正文那一行", () => {
+  const WRITER: RoundWriter = {
+    profileName: "写字那一家", model: "prose-pro", reasoningEffort: null, usesChatModel: false, calls: 1,
+    inputTokens: 14_200, outputTokens: 3_100, cacheReadTokens: 9_000, cacheWriteTokens: 1_200, elapsedMs: 22_000,
+  };
+
+  it("打头那几个字：选了正文模型是「正文 · 模型名」；没选（交给这一轮的对话模型）是「正文（用对话模型）」；模型名没有退到档案名，都没有只写「正文」", () => {
+    expect(writerLabel(WRITER)).toBe("正文 · prose-pro");
+    expect(writerLabel({ ...WRITER, usesChatModel: true, model: "chat-big" })).toBe("正文（用对话模型）");
+    expect(writerLabel({ ...WRITER, model: null })).toBe("正文 · 写字那一家");
+    expect(writerLabel({ ...WRITER, model: null, profileName: null })).toBe("正文");
+    expect(writerTitle({ ...WRITER, usesChatModel: true, model: "chat-big" })).toBe("没选正文模型，正文交给这一轮的对话模型写（写字那一家 · chat-big）");
+    expect(writerTitle(WRITER)).toBe("正文交给正文模型写（写字那一家 · prose-pro）");
+  });
+
+  it("跑完的那一份：↑ · ↓ · 缓存 读 / 写 · 耗时，没有 TPS；交了不止一次再写「交了 N 次」", () => {
+    expect(writerCells(WRITER).map((cell) => cell.text)).toEqual(["↑ 14.2k", "↓ 3.1k", "缓存 读 9.0k / 写 1.2k", "22 s"]);
+    expect(writerCells({ ...WRITER, calls: 2 }).map((cell) => cell.text)).toEqual(["↑ 14.2k", "↓ 3.1k", "缓存 读 9.0k / 写 1.2k", "22 s", "交了 2 次"]);
+  });
+
+  it("不知道的格子不画、不写 0：四样 token 都不知道、耗时不知道，只剩「交了 N 次」（只交了一次就一格都没有）", () => {
+    const blind = { ...WRITER, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: null };
+    expect(writerCells(blind)).toEqual([]);
+    expect(writerCells({ ...blind, calls: 3 }).map((cell) => cell.text)).toEqual(["交了 3 次"]);
+    expect(writerCells({ ...WRITER, cacheWriteTokens: null }).map((cell) => cell.text)).toContain("缓存 读 9.0k");
+  });
+
+  it("进行中那一份：在写是「在写 · 已写 N 字」，写完是「写完 · N 字」；↓ 是估的写「约」", () => {
+    const live: LiveWriter = { profileName: "写字那一家", model: "prose-pro", usesChatModel: false, writing: true, chars: 640, outputTokens: 1_100, outputEstimated: true };
+    expect(liveWriterCells(live).map((cell) => cell.text)).toEqual(["在写 · 已写 640 字", "↓ 约 1.1k"]);
+    expect(liveWriterCells({ ...live, writing: false, chars: 3_050, outputEstimated: false }).map((cell) => cell.text)).toEqual(["写完 · 3050 字", "↓ 1.1k"]);
+    expect(liveWriterCells({ ...live, outputTokens: null }).map((cell) => cell.text)).toEqual(["在写 · 已写 640 字"]);
   });
 });

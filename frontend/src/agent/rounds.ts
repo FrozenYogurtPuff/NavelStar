@@ -30,11 +30,14 @@ import {
   parseRoundLive,
   parseRoundModel,
   parseRoundUsage,
+  parseRoundWriter,
   type RoundLive,
   type RoundMeta,
   type RoundModelInfo,
   type RoundUsage,
+  type RoundWriter,
 } from "./roundUsage";
+import { WRITE_PROSE } from "./handoff";
 
 export type RoundMessagePart = { readonly type: string };
 
@@ -214,6 +217,11 @@ export type Round = {
   readonly usage?: RoundUsage | null;
   readonly model?: RoundModelInfo | null;
   /**
+   * 这一轮交出去写正文那几次用了多少（正文模型第 1 步，`roundUsage.ts` 的 `RoundWriter`）：气泡底下分两份写。库里读回来的轮次从服务端那一轮的 `writer` 认；
+   * 本次会话里的轮次同 `usage`，是按 runId 要回来的那一份（`sentMeta`）。没交出去写过、还没要回来、老后端没这一格 = `null` / 没有：底下照旧一行。
+   */
+  readonly writer?: RoundWriter | null;
+  /**
    * 进行中那一行（作者 10-16，`roundUsage.ts` 的 `RoundLive`）：本次会话里的轮次，后端在流里插的最新那一份；跑完、按 runId 要回来那一份
    * （`usage` / `model`）之前也留着，画在那里的就是最后一份。库里读回来的轮次没有。
    */
@@ -305,11 +313,17 @@ function renderToolValue(value: unknown): string | null {
  *
  * 收的是**原样的**结果值，不是 `renderToolValue` 之后的那串字：`null` 渲染出来是
  * `"null"` 这个字符串，到那一步就分不出「没回来」和「返回了一个字面量 null」了。
+ *
+ * **只有一个例外：交给正文模型写（`write_prose`）出错照样进段流**（单子 order-fe-writer-model 第 2 条：「出错时显示那句人话」）。它出错说的多半不是
+ * 「模型漏填了一格」，而是正文那一边的事——选的正文模型用不了、额度用完、被停在半路、锁着、笔记没写——作者要看得见那一句（作者 10-15：「看似生效实则
+ * 还在用之前模型」）；它也不记提议，不会印出一条没提过的提议。认的是工具名加形状：`{error, message}`，`message` 是后端的人话；没有人话那一句的照旧不进。
  */
-function hiddenFromAuthor(result: unknown): boolean {
+function hiddenFromAuthor(name: string, result: unknown): boolean {
   if (result === undefined || result === null) return true;
   if (typeof result !== "object" || Array.isArray(result)) return false;
-  return typeof (result as { error?: unknown }).error === "string";
+  if (typeof (result as { error?: unknown }).error !== "string") return false;
+  const message = (result as { message?: unknown }).message;
+  return !(name === WRITE_PROSE && typeof message === "string" && message.trim() !== "");
 }
 
 /**
@@ -420,7 +434,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
     } else if (isToolCallPart(part)) {
       // 失败的、还没回来的，这一段整段不进段流（见 `hiddenFromAuthor`）。丢的只是
       // 这一段：同一轮里别的工具段、别的正文照旧。
-      if (hiddenFromAuthor(part.result)) continue;
+      if (hiddenFromAuthor(part.toolName, part.result)) continue;
       segments.push({
         kind: "tool",
         tool: {
@@ -522,6 +536,7 @@ export function buildRounds(
       stopped: sentStopped[index] === true,
       usage: sentMeta[index]?.usage ?? null,
       model: sentMeta[index]?.model ?? null,
+      writer: sentMeta[index]?.writer ?? null,
       auto: sentAuto[index] ?? null,
       live,
       segments,
@@ -588,7 +603,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
   if (typeof value !== "object" || value === null) return null;
   const call = value as StoredToolCall;
   if (typeof call.name !== "string") return null;
-  if (hiddenFromAuthor(call.result)) return null;
+  if (hiddenFromAuthor(call.name, call.result)) return null;
   return {
     id: `stored-tool-${index}`,
     name: call.name,
@@ -632,7 +647,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
   }
   if (segment.kind === "tool") {
     if (typeof segment.name !== "string") return null;
-    if (hiddenFromAuthor(segment.result)) return null;
+    if (hiddenFromAuthor(segment.name, segment.result)) return null;
     return {
       kind: "tool",
       tool: {
@@ -713,6 +728,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         ended?: unknown;
         usage?: unknown;
         model?: unknown;
+        writer?: unknown;
         auto?: unknown;
         autoSteps?: unknown;
       };
@@ -752,6 +768,8 @@ export function parseStoredThread(payload: unknown): StoredThread {
         // 老轮次（这两样记下来之前存的）是 `null`：气泡上不画。
         usage: parseRoundUsage(record.usage),
         model: parseRoundModel(record.model),
+        // 正文模型那一份（正文模型第 1 步）：旧后端、没交出去写过都是 `null`，底下照旧一行。
+        writer: parseRoundWriter(record.writer),
         // 自动模式那两格（be 那一单）：旧后端没有，就是作者自己发的、后面没挂替身那几步。
         auto: parseRoundAuto(record.auto),
         autoSteps: parseAutoSteps(record.autoSteps),

@@ -585,6 +585,9 @@ function summaryOf(
       return proposeNoteSummary(args, lookupCardLabel);
     case "propose_text_change":
       return proposeTextChangeSummary(args, lookupChapterName);
+    // 交给正文模型写（正文模型第 2 步，作者 10-26）：写在哪（同提议改正文 / 加一章那两套参数）、大约多少字。交接单其余几格、笔记、写回来的结果在底下那一段（`handoff.ts`）。
+    case "write_prose":
+      return writeProseSummary(args, lookupChapterName);
     /*
       时刻那一族（T7 R1，四个工具合成一个）。四支各说各的话，逐句照搬合并之前的原句；
       `rename` 那一支在新签名里叫 `edit`。
@@ -1855,6 +1858,52 @@ function proposeTextChangeSummary(
   const anchor = requiredString(args, "exact_text");
   if (anchor === null) return null;
   return `${named("text.replace")} · ${chapterName(chapterId, lookupChapterName)} · 「${clipAnchor(anchor)}」`;
+}
+
+/** 交给正文模型写（`write_prose`）那一步打头那几个字；工具中文名那张表（`toolNames.ts`）是同一个词。 */
+export const WRITE_PROSE_HEAD = "交给正文模型写";
+
+/**
+ * 交接单「写在哪」那一格（正文模型第 2 步，be 单子第 2 节：参数同提议改正文 / 加一章那两套）：
+ *
+ * - `insert_after` / `replace_range`：同 `proposeTextChangeSummary` 那一路（`textChangeSpans`、`paragraphSpanLabel`）——「第三章 · 在第 5 段后插入」，
+ *   `withHead` 时再跟上校验头「「雨停了」」（底下那一段要，抬头那一行不要：抬头只说在哪儿）；
+ * - `new_chapter`：同 `propose_chapter` 的 add——「新一章「拆信」 · 到第一卷 · 排在「名册」之后」，没给卷是「卷外」、没给前一章是「排在最前」。
+ *
+ * 认不出（缺章、段号不是整数、认不得的 `action`）回 `null`，不编半句。
+ */
+export function handoffPlace(args: Dict, lookupChapterName: LookupChapterName, withHead = false): string | null {
+  if (requiredString(args, "action") === "new_chapter") {
+    const title = requiredString(args, "title");
+    if (title === null) return null;
+    const volume =
+      args.volume_id === null || args.volume_id === undefined ? "卷外" : chapterName(String(args.volume_id), lookupChapterName, "一卷");
+    const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
+    return after === null ? null : `新一章「${title}」 · 到${volume} · ${after}`;
+  }
+  const chapterId = requiredString(args, "chapter_id");
+  if (chapterId === null) return null;
+  // 只认插入、替换两种：交接是写新正文，删几段照旧走提议改正文（be 单子：改一句、删几段照旧用 `propose_text_change`）。
+  const spans = textChangeSpans(args).filter((span) => span.of !== "delete");
+  if (spans.length === 0) return null;
+  const head = withHead && typeof args.head === "string" && args.head !== "" ? [`「${clipAnchor(args.head)}」`] : [];
+  return [chapterName(chapterId, lookupChapterName), ...spans.map(paragraphSpanLabel), ...head].join(" · ");
+}
+
+/**
+ * 交接单「要照应的前文」里的一处（`refs` 的一项，`{chapter_id, paragraph_start, paragraph_end}`，0 起半开，同 `read_chapter`）：「第一章 · 第 3–5 段」，
+ * 和「参考了」里读章那一格同一把尺（`chapterBasis`）。形状不对回 `null`。
+ */
+export function handoffRef(ref: unknown, lookupChapterName: LookupChapterName): string | null {
+  return isDict(ref) ? chapterBasis(ref, lookupChapterName) : null;
+}
+
+/** 「交给正文模型写 · 第三章 · 在第 5 段后插入 · 约 3000 字」。写在哪认不出就退回工具名（`null`），字数没给就不写那一截。 */
+function writeProseSummary(args: Dict, lookupChapterName: LookupChapterName): string | null {
+  const place = handoffPlace(args, lookupChapterName);
+  if (place === null) return null;
+  const length = typeof args.length === "number" && Number.isFinite(args.length) && args.length > 0 ? ` · 约 ${Math.round(args.length)} 字` : "";
+  return `${WRITE_PROSE_HEAD} · ${place}${length}`;
 }
 
 /** 锚点最多印几个字。 */
