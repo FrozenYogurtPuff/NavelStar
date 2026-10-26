@@ -8,6 +8,7 @@ import {
   PROFILE_ENABLE_MISSING,
   saveOrganizerModel,
   saveWorksRoot,
+  saveWriterModel,
   setProviderProfileEnabled,
 } from "./settings";
 
@@ -44,6 +45,9 @@ const WELL_FORMED = {
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
+  writerModel: null,
+  writerReasoningEffort: null,
+  writerModelStatus: { usable: true, reason: null },
   reasoningEffort: "medium",
   configPath: "/Users/an/.config/navelstar/settings.json",
 };
@@ -184,6 +188,13 @@ describe("畸形的模型设置响应被具名拒绝", () => {
     ["organizerReasoningEffort 不是字符串", { organizerReasoningEffort: 3 }],
     ["organizerModelStatus 缺席", { organizerModelStatus: undefined }],
     ["organizerModelStatus.usable 不是布尔", { organizerModelStatus: { usable: "no", reason: null } }],
+    // 正文模型那三格（正文模型第 1 步）同上：缺了猜成 `null` 就是替后端说「用对话模型写」，而作者选的那一个一直在磁盘上。
+    ["writerModel 缺席", { writerModel: undefined }],
+    ["writerModel 不是字符串", { writerModel: 7 }],
+    ["writerReasoningEffort 缺席", { writerReasoningEffort: undefined }],
+    ["writerReasoningEffort 不是字符串", { writerReasoningEffort: 3 }],
+    ["writerModelStatus 缺席", { writerModelStatus: undefined }],
+    ["writerModelStatus.reason 不是字符串", { writerModelStatus: { usable: false, reason: 7 } }],
   ];
 
   for (const [what, defect] of ONE_BAD_FIELD) {
@@ -288,6 +299,9 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
       organizerModel: null,
       organizerReasoningEffort: null,
       organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
+      writerModel: null,
+      writerReasoningEffort: null,
+      writerModelStatus: { usable: true, reason: null },
       reasoningEffort: null,
       configPath: null,
     });
@@ -303,6 +317,9 @@ describe("**可缺省的字段缺席不是畸形** —— 这一条防的是收�
       organizerModel: null,
       organizerReasoningEffort: null,
       organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
+      writerModel: null,
+      writerReasoningEffort: null,
+      writerModelStatus: { usable: true, reason: null },
       reasoningEffort: null,
       configPath: null,
       /*
@@ -499,6 +516,24 @@ describe("索引模型（`PUT /settings/organizer`，10-26）", () => {
     const result = await saveOrganizerModel({ model: null, reasoningEffort: "high" });
     expect(result.ok).toBe(false);
     expect(JSON.parse(seen[0].body ?? "null")).toEqual({ model: null, reasoningEffort: "high" });
+  });
+});
+
+describe("正文模型（`PUT /settings/writer`，正文模型第 1 步）", () => {
+  it("发的是限定名和思考深度两格，不带 `profileId`，同索引模型那一条路", async () => {
+    const seen = stubWrite("/settings/writer", "PUT", { saved: true });
+
+    expect(await saveWriterModel({ model: "p1:prose-pro", reasoningEffort: "high" })).toEqual({ ok: true });
+    expect(seen).toHaveLength(1);
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ model: "p1:prose-pro", reasoningEffort: "high" });
+  });
+
+  it("清掉（回到用对话模型写）发 `model: null`；没回 `saved: true` 不算存上", async () => {
+    const seen = stubWrite("/settings/writer", "PUT", { saved: false });
+
+    const result = await saveWriterModel({ model: null, reasoningEffort: null });
+    expect(result.ok).toBe(false);
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ model: null, reasoningEffort: null });
   });
 });
 

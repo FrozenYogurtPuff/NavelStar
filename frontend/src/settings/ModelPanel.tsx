@@ -32,6 +32,7 @@ import {
   type SettingsScope,
 } from "./panel";
 import { refreshModelSettings, reloadModelSettings, useModelSettings } from "./store";
+import { WriterSection } from "./WriterSection";
 
 /**
  * 「模型」面板 —— 服务商那一半，跟这台机器走。
@@ -1056,12 +1057,16 @@ export function ModelPanel({
       {/*
         ~~三样模型各管什么~~ 两样：对话模型（不在设置框里选，协作框底栏的 `AgentPicker`，这里只说一句）、索引层（下面那一节）。~~向量检索那一段（嵌入模型 +
         那本书的向量索引，`EmbeddingSection`）、主页上换成的那一句（`BOOK_BOUND_ON_HOME`）~~：作者 10-26 定删掉嵌入模型（第 2f 步），删完这一页只剩对话模型
-        和索引层两节。
+        和索引层两节。正文模型那一节（作者 10-26，调研第 2 步）加在两节中间，又是三样。
       */}
       <div className="border-t border-[#e1d8ce] pt-4">
         <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">对话模型</div>
         <p className="text-[12px] leading-5 text-[#a09585]">{CHAT_MODEL_PURPOSE}</p>
       </div>
+      {/*
+        正文模型（作者 10-26，调研第 2 步）：跟人走，主页上和书里一个样子（`WriterSection`）。挨着对话模型：写正文是对话那一轮里的一步，不选就是它写。
+      */}
+      <WriterSection />
       {/*
         索引层（作者 10-26，单子 1c）：索引模型跟人走（全局设置），主页上也能选；进度和翻看跟书走，主页上只说一句什么时候能看（`IndexSection`）。
       */}

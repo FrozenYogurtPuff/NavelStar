@@ -137,6 +137,19 @@ export type ModelSettings = {
   /** 索引模型现在能不能用，以及为什么不能（「还没指定索引模型」、档案停用 / 没勾 / 删了），同 `modelStatus`：那一句是后端的，原样显示。 */
   organizerModelStatus: ModelStatus;
   /**
+   * 正文模型（作者 10-26：调研 `docs/调研-正文模型与交接-20261026.md` 第 2 步；同日改：「没有定义正文模型的时候，使用同一个模型，也建议使用相同的
+   * handoff方法」），**限定名**，同 `organizerModel`；`null` = 没选：AI 写长段新正文时照样先写交接笔记、再交出去写，交给的是这一轮的对话模型。
+   * **跟人走，不跟书走**：存在全局设置的 `writer` 那一格，同索引模型。
+   */
+  writerModel: string | null;
+  /** 正文模型的思考深度。`null` = 不指定（那一格不发），同 `organizerReasoningEffort`。没选正文模型时用的是对话那一格，和这里无关。 */
+  writerReasoningEffort: string | null;
+  /**
+   * 正文模型现在能不能用、为什么不能，同 `modelStatus`：那一句是后端的，原样显示。**没选时是 `{usable: true, reason: null}`**（用对话模型写，不是「还没指定」）；
+   * 选了却用不了（档案删了 / 停用了 / 模型没勾）时后端不写、不悄悄换成对话模型，这一句就是作者看得到的那一处。
+   */
+  writerModelStatus: ModelStatus;
+  /**
    * 用户级配置文件的绝对路径，用来在面板上如实写明 key 存在哪儿（design 8.2）。
    *
    * **后端现在还不回这个字段**（`settings.py:72 model_view()` 的六个键里没有它，
@@ -402,6 +415,14 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
   if (held.organizerReasoningEffort === undefined || !isNullableString(held.organizerReasoningEffort)) return null;
   const organizerModelStatus = parseStatus(held.organizerModelStatus);
   if (organizerModelStatus === null) return null;
+  /*
+    正文模型那三格（正文模型第 1 步，be）同索引模型那三格：**键必须在**，`null` 照常收。缺了猜成 `null`，屏幕上就是「不选（用对话模型写）」，
+    作者磁盘上选好的那一个一直都在，正文却一直是对话模型在写——作者 10-15 说过的「看似生效实则还在用之前模型」。
+  */
+  if (held.writerModel === undefined || !isNullableString(held.writerModel)) return null;
+  if (held.writerReasoningEffort === undefined || !isNullableString(held.writerReasoningEffort)) return null;
+  const writerModelStatus = parseStatus(held.writerModelStatus);
+  if (writerModelStatus === null) return null;
   const profiles = parseProfiles(held.profiles);
   if (profiles === null) return null;
   return {
@@ -412,6 +433,9 @@ function parseModelSettings(payload: unknown): ModelSettings | null {
     organizerModel: nullable(held.organizerModel),
     organizerReasoningEffort: nullable(held.organizerReasoningEffort),
     organizerModelStatus,
+    writerModel: nullable(held.writerModel),
+    writerReasoningEffort: nullable(held.writerReasoningEffort),
+    writerModelStatus,
     // 后端还没有这个键时是 `undefined` → `null`，面板据此退到不写路径那句话。
     configPath: nullable(held.configPath),
     profiles,
@@ -575,6 +599,17 @@ export async function saveOrganizerModel(body: {
   reasoningEffort: ReasoningEffort | null;
 }): Promise<SettingsSave> {
   return saved(await request("/settings/organizer", "PUT", body));
+}
+
+/**
+ * 正文模型（`PUT /settings/writer`，正文模型第 1 步，be）。body 同 `saveOrganizerModel`：**限定名**、不带 `profileId`；`model: null` = 不选，后端整格拿掉，
+ * 写正文回到这一轮的对话模型（作者 10-26 改：不选也走交接）。思考深度 `null` = 不指定（那一格不发）。
+ */
+export async function saveWriterModel(body: {
+  model: string | null;
+  reasoningEffort: ReasoningEffort | null;
+}): Promise<SettingsSave> {
+  return saved(await request("/settings/writer", "PUT", body));
 }
 
 // ---------------------------------------------------------------------------

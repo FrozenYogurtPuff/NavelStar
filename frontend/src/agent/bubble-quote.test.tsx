@@ -28,6 +28,9 @@ const MODEL_SETTINGS = {
   organizerModel: null,
   organizerReasoningEffort: null,
   organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
+  writerModel: null,
+  writerReasoningEffort: null,
+  writerModelStatus: { usable: true, reason: null },
   reasoningEffort: "medium",
   configPath: "/tmp/settings.json",
   profiles: [

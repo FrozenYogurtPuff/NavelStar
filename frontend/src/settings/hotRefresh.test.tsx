@@ -110,6 +110,9 @@ function statefulBackend(initial?: Partial<Stored>) {
     organizerModel: null,
     organizerReasoningEffort: null,
     organizerModelStatus: { usable: false, reason: "还没指定索引模型" },
+    writerModel: null,
+    writerReasoningEffort: null,
+    writerModelStatus: { usable: true, reason: null },
     reasoningEffort: state.reasoningEffort,
     configPath: state.configPath,
     profiles: [
