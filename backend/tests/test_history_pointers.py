@@ -80,12 +80,17 @@ def book(tmp_path: Path) -> Path:
 Reply = list[tuple[str, dict[str, Any]]] | str
 
 
-def _script(rounds: int) -> list[list[Reply]]:
+Extra = Callable[[int], list[tuple[str, dict[str, Any]]]]
+
+
+def _script(rounds: int, extra: Extra | None = None) -> list[list[Reply]]:
+    """`extra(r)`：第 r 轮再并排调的几个工具（be 2b 加的那两个读工具用它）。"""
     script: list[list[Reply]] = []
     for r in range(1, rounds + 1):
         calls: list[tuple[str, dict[str, Any]]] = [("read_chapter", {"chapter_id": f"c{r}"}), ("read_timeline", {})]
         if r == 1:
             calls.append(("search_manuscript", {"query": "青绫纸 名册"}))
+        calls.extend(extra(r) if extra is not None else [])
         script.append([calls, f"第 {r} 轮看过了。"])
     return script
 
@@ -163,10 +168,11 @@ def _claude_model(script: list[list[Reply]], sent: list[list[bytes]]) -> Callabl
     return model
 
 
-def _run(package: Path, monkeypatch: pytest.MonkeyPatch, rounds: int, protocol: str = "openai") -> list[list[bytes]]:
+def _run(package: Path, monkeypatch: pytest.MonkeyPatch, rounds: int, protocol: str = "openai",
+         extra: Extra | None = None) -> list[list[bytes]]:
     """连发几轮，交回每一轮对话那几次请求（带着工具的）的原样字节。"""
     sent: list[list[bytes]] = []
-    script = _script(rounds)
+    script = _script(rounds, extra)
     factory = _openai_model(script, sent) if protocol == "openai" else _claude_model(script, sent)
     monkeypatch.setattr(agent_module, "configured_model", factory)
     client = TestClient(create_app(package))
@@ -235,16 +241,10 @@ def _positions(serialized: bytes, needle: bytes) -> list[int]:
     return found
 
 
-@pytest.mark.parametrize("keep", [0, 1, 2])
-@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
-def test_the_next_rounds_first_request_repeats_the_last_one_up_to_the_round_that_just_turned_into_pointers(
-    book: Path, monkeypatch: pytest.MonkeyPatch, protocol: str, keep: int,
-) -> None:
-    """判据：第 N+1 轮第一次请求和第 N 轮最后一次请求的公共前缀（字节）正好断在「第 N−K 轮第一个刚换成指针的回包」和「第 N 轮作者那句话」
-    两处里靠前的那一处；前面那一截（总说明、工具、技能、第 N 轮时已经是指针的那几轮、还原样的那几轮）逐字节一样。"""
-    monkeypatch.setattr(pointers_module, "KEEP_RECENT_ROUNDS", keep)
-    rounds = _run(book, monkeypatch, 5, protocol)
-    for n in range(1, 5):
+def _assert_breaks_at_the_fresh_pointer(rounds: list[list[bytes]], protocol: str, keep: int) -> None:
+    """第 N+1 轮第一次请求和第 N 轮最后一次请求的公共前缀（字节）正好断在「第 N−K 轮第一个刚换成指针的回包」和「第 N 轮作者那句话」两处里靠前的
+    那一处。"""
+    for n in range(1, len(rounds)):
         last, first = _as_cached(rounds[n - 1][-1], protocol), _as_cached(rounds[n][0], protocol)
         same = _common_prefix(last, first)
         author = _author_start(first, _words(n))
@@ -264,6 +264,44 @@ def test_the_next_rounds_first_request_repeats_the_last_one_up_to_the_round_that
         )
         # 刚满岁数的是第 N−K 轮（K = 0 时就是第 N 轮）；没轮到的时候（N ≤ K）一个都不多。
         assert (fresh is not None) == (n - keep >= 1), (n, keep, fresh)
+
+
+@pytest.mark.parametrize("keep", [0, 1, 2])
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+def test_the_next_rounds_first_request_repeats_the_last_one_up_to_the_round_that_just_turned_into_pointers(
+    book: Path, monkeypatch: pytest.MonkeyPatch, protocol: str, keep: int,
+) -> None:
+    """判据：第 N+1 轮第一次请求和第 N 轮最后一次请求的公共前缀（字节）正好断在「第 N−K 轮第一个刚换成指针的回包」和「第 N 轮作者那句话」
+    两处里靠前的那一处；前面那一截（总说明、工具、技能、第 N 轮时已经是指针的那几轮、还原样的那几轮）逐字节一样。"""
+    monkeypatch.setattr(pointers_module, "KEEP_RECENT_ROUNDS", keep)
+    _assert_breaks_at_the_fresh_pointer(_run(book, monkeypatch, 5, protocol), protocol, keep)
+
+
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+def test_the_read_tools_be_added_in_2b_fall_back_and_stay_byte_stable(book: Path, monkeypatch: pytest.MonkeyPatch, protocol: str) -> None:
+    """be 2b 加的 `read_book_map` / `read_open_threads` 没有专门那一支，走兜底；兜底的指针照样逐字节稳（CONTROL 10-26 挪到 aeb6ebe 时要的）。
+
+    没建过索引的书上这两个回来四百来字（`_book_map_and_threads_are_short_on_an_unindexed_book`），过不了 800 那道门槛；这里把门槛压到 200，
+    让它们换得成指针。兜底只看那一次调用的参数和原来多少字，都是存下来就不会再变的东西。"""
+    monkeypatch.setattr(pointers_module, "POINTER_MIN_CHARS", 200)
+    rounds = _run(book, monkeypatch, 4, protocol,
+                  extra=lambda r: [("read_book_map", {}), ("read_open_threads", {"up_to_chapter": r})])
+    _assert_breaks_at_the_fresh_pointer(rounds, protocol, 1)
+    # 四轮之后重放：第 1–3 轮那两个换成了兜底的指针，第 4 轮（最近一轮）原样。
+    returns = [part for part in _returns(load_history(book, THREAD)) if part.tool_name in ("read_book_map", "read_open_threads")]
+    pointers = [part.content for part in returns if _is_pointer(part)]
+    assert all(set(one) == {POINTER_KEY, "tool", "arguments", "original_chars"} for one in pointers), pointers
+    assert sorted(one["arguments"]["up_to_chapter"] for one in pointers if one["tool"] == "read_open_threads") == [1, 2, 3]
+    assert len(pointers) == 6 and len(returns) == 8
+
+
+def test_book_map_and_threads_are_short_on_an_unindexed_book(book: Path) -> None:
+    """上一条把门槛压低的理由：没建过索引时这两个回包都在 800 字以下，缺省门槛下原样留着。"""
+    from pydantic_ai.messages import ToolReturnPart
+
+    ctx = _deps(book)
+    for name, result in (("read_book_map", agent_module.read_book_map_tool(ctx)), ("read_open_threads", agent_module.read_open_threads_tool(ctx))):
+        assert len(ToolReturnPart(name, result, tool_call_id="x").model_response_str()) <= POINTER_MIN_CHARS, name
 
 
 def test_the_same_history_replays_byte_for_byte(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -399,7 +437,7 @@ def _exchange(tool_name: str, content: Any, args: dict[str, Any] | None = None, 
             ModelRequest(parts=[ToolReturnPart(tool_name, content, tool_call_id="call-x", **part)])]
 
 
-LONG = {"found": True, "entries": [{"id": f"t{n}", "title": "时间点" * 20} for n in range(20)]}
+LONG: dict[str, Any] = {"found": True, "entries": [{"id": f"t{n}", "title": "时间点" * 20} for n in range(20)]}
 
 
 def test_a_read_tool_without_its_own_shape_falls_back_and_names_that_are_not_read_tools_stay() -> None:
@@ -419,6 +457,16 @@ def test_a_read_tool_without_its_own_shape_falls_back_and_names_that_are_not_rea
     ]
     for messages in kept:
         assert pointerize_round(messages, age=3) == messages
+    # 门槛以下、可比它的指针长的那种（换了能省字）也原样：只换 800 字以上的。
+    medium = _exchange("read_timeline", {"found": True, "entries": LONG["entries"][:6]})
+    sent = len(medium[1].parts[0].model_response_str())
+    assert len(json.dumps(pointer_for("read_timeline", medium[1].parts[0].content, {}, sent), ensure_ascii=False)) < sent <= POINTER_MIN_CHARS
+    assert pointerize_round(medium, age=3) == medium
+    # 2b 加的两个读工具也走兜底（登记处那份名单里有它们，没有专门那一支）。
+    for name in ("read_book_map", "read_open_threads"):
+        [_, request] = pointerize_round(_exchange(name, LONG, {"up_to_chapter": 3}), age=1)
+        made = cast(dict[str, Any], request.parts[0].content)
+        assert made["tool"] == name and made["arguments"] == {"up_to_chapter": 3}
     # 最近那几轮（age < K）一个都不换。
     recent = _exchange("read_timeline", LONG)
     assert pointerize_round(recent, age=0) == recent
@@ -449,6 +497,11 @@ def test_every_named_tool_gets_its_own_pointer_shape(seeded: Path) -> None:
     assert made["read_card"] == {POINTER_KEY: POINTER_NOTE, "tool": "read_card", "id": "k4", "title": "北衙", "original_chars": 9999}
     assert made["read_plan_node"] == {POINTER_KEY: POINTER_NOTE, "tool": "read_plan_node", "id": "n1", "title": "沈砚入巡夜司",
                                       "original_chars": 9999}
+    # 不填参数列全部笔记的那种没有 id：走兜底（工具名、参数、原来多少字），不是原样留着。
+    listing = agent_module.read_note_tool(ctx, None)
+    assert listing["found"] is True and "id" not in listing
+    assert pointer_for("read_note", listing, {"title_or_id": None}, 9999) == {
+        POINTER_KEY: POINTER_NOTE, "tool": "read_note", "arguments": {"title_or_id": None}, "original_chars": 9999}
     index = made["read_chapter_index"]
     assert index is not None and index["chapter_ids"][:3] == ["c1", "c2", "c3"]
     # 不带原文：哪一个指针里都没有正文的句子。

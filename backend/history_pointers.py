@@ -93,10 +93,10 @@ def _lookup_name(result: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str
             "count": result.get("count"), "truncated": result.get("truncated"), "chapters": places}
 
 
-def _id_and_title(result: Mapping[str, Any], _: Mapping[str, Any]) -> dict[str, Any] | None:
+def _id_and_title(result: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str, Any] | None:
     """`read_card` / `read_plan_node` / `read_material` / `read_note`（读一条的那种）：id 和标题。不填参数列全部笔记的那种没有 id，走兜底。"""
     if not isinstance(result.get("id"), str):
-        return None
+        return _fallback(result, args)
     return {"id": result["id"], "title": result.get("title")}
 
 
