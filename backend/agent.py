@@ -470,6 +470,8 @@ def _get_agent() -> Any:
             "调整大纲：propose_plan_node 的 indent、outdent、relocate 缩进、提级、换上级或换线，set_title、set_time 改标题、时间，edit_body 改正文；节点对上正文用 propose_text_ref。"
             "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词找正文（空格隔开几个词表示同一段里都要有），回包 mode 照实说走的是全文索引还是逐段比字面；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
+            # 历史指针（第 3 步，作者 10-26）：前几轮长的读取结果重发时换成了指针（`history_pointers.py`，回包里那一句是 `POINTER_NOTE`）。
+            "前几轮读过的长内容，历史里只留了位置（回包带 pointer 那一格）：要用原文就照位置重读——read_chapter 填里面的 paragraph_start / paragraph_end，搜索、查名字、找样子按 read_from / read_to 读——别凭记忆引用原文。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"

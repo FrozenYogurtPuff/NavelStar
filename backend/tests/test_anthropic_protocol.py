@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 import backend.agent as agent_module
 import backend.settings as settings_module
 from backend.app import create_app
+from backend.history_pointers import POINTER_NOTE
 from backend.settings import (
     ANTHROPIC_MAX_TOKENS,
     ANTHROPIC_THINKING_BUDGETS,
@@ -409,14 +410,25 @@ def test_breakpoints_sit_on_the_fixed_system_end_and_the_last_block_before_this_
 
 def test_every_round_resends_the_marked_prefix_word_for_word(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """判据：下一次请求的工具、system、消息，从开头到上一次第 2 处断点那一块，去掉标记后和上一次逐字一样——上一次写下的缓存这一次
-    读得到；system 那一段连标记都每一次一模一样。"""
+    读得到；system 那一段连标记都每一次一模一样。
+
+    第 3 步（历史指针）起**有一处例外**，同 `test_cache_control.py` 那一条：这一轮刚满岁数的那一轮读回来的长结果（`tool_result` 那一块）换成了
+    指针，第 3 轮比第 2 轮只有第 1 轮读回来的那一章那一块不一样；从它起上一次第 2 处断点写下的那一份这一次读不到（K ≥ 1 的代价）。"""
     requests = _three_rounds(seeded, monkeypatch)
     for previous, current in pairwise(requests):
         assert current["tools"] == previous["tools"]
         assert current["system"] == previous["system"]
         _, m, i = _marks(previous)[1]
-        assert _bare(current["messages"][:m]) == _bare(previous["messages"][:m])
-        assert _bare(current["messages"][m]["content"][:i + 1]) == _bare(previous["messages"][m]["content"][:i + 1])
+        now = [*_bare(current["messages"][:m]), {**_bare(current["messages"][m]), "content": _bare(current["messages"][m]["content"][:i + 1])}]
+        before = [*_bare(previous["messages"][:m]), {**_bare(previous["messages"][m]), "content": _bare(previous["messages"][m]["content"][:i + 1])}]
+        changed = [(mm, ii) for mm, (one, other) in enumerate(zip(now, before, strict=True)) if one != other
+                   for ii, (a, b) in enumerate(zip(one["content"], other["content"], strict=True)) if a != b]
+        for mm, ii in changed:
+            block, was = now[mm]["content"][ii], before[mm]["content"][ii]
+            assert block["type"] == was["type"] == "tool_result" and block["tool_use_id"] == was["tool_use_id"]
+            assert POINTER_NOTE in json.dumps(block, ensure_ascii=False) and POINTER_NOTE not in json.dumps(was, ensure_ascii=False)
+        # 换成指针的只有第 3 轮（第 1 轮那一章）。
+        assert len(changed) == (1 if current is requests[-1] else 0), changed
 
 
 def test_the_opening_inventory_stays_before_the_first_rounds_words_in_every_round(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:

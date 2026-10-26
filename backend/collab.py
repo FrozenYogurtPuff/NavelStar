@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .history_pointers import pointerize_round
 from .storage import closed_after
 
 
@@ -733,6 +734,8 @@ def load_history(package: str | Path, thread_id: str) -> list[Any]:
         for index, row in enumerate(rows):
             round_messages = list(ModelMessagesTypeAdapter.validate_json(row["messages_json"]))
             round_messages = _clean_tool_history(round_messages)
+            # 旧轮次的长读取结果换成指针（第 3 步，`history_pointers.py`）：只改重发的这一份，存下的 `messages_json` 不动；`age` 0 是最近那一轮。
+            round_messages = pointerize_round(round_messages, age=len(rows) - 1 - index)
             # 开场盘点只放回第一轮：它当时就只在第一轮作者那句话前面。
             messages.extend(_restore_user_prompt(round_messages, str(row["user_message"]), opening if index == 0 else None))
     except ValueError as exc:

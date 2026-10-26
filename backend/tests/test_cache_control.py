@@ -18,6 +18,7 @@ import pytest
 
 import backend.agent as agent_module
 import backend.settings as settings_module
+from backend.history_pointers import POINTER_NOTE
 from backend.tests.test_prompt_cache import (
     CONTEXTS,
     ROUND_MARK,
@@ -183,13 +184,22 @@ def test_every_round_resends_the_marked_prefix_word_for_word(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """判据：下一轮发出去的，从开头一直到上一轮第 2 处断点那一条（去掉断点标记之后），和上一轮逐字一样——上一轮写下的缓存这一轮读得到；
-    第 1 处那一条连标记都每一轮一模一样。"""
+    第 1 处那一条连标记都每一轮一模一样。
+
+    第 3 步（历史指针）起**有一处例外**：这一轮刚满岁数的那一轮（离现在满 `KEEP_RECENT_ROUNDS` 轮）读回来的长结果换成了指针，那几条和上一轮
+    不一样（第 3 轮比第 2 轮：第 1 轮读回来的那一章）。从它起，上一轮第 2 处断点写下的那一份这一轮读不到，只读得到第 1 处（开头固定那一段）；
+    这是 K ≥ 1 的代价，K = 0 时没有（报告里给 CONTROL 定）。别的一条都不许变。"""
     requests = _three_claude_rounds(seeded, monkeypatch)
     fixed = [messages[2] for messages in requests]
     assert all(one == fixed[0] for one in fixed)
     for previous, current in pairwise(requests):
         end = _marked(previous)[-1]
-        assert [_plain(m) for m in current[:end + 1]] == [_plain(m) for m in previous[:end + 1]]
+        now, before = [_plain(m) for m in current[:end + 1]], [_plain(m) for m in previous[:end + 1]]
+        changed = [at for at, (one, other) in enumerate(zip(now, before, strict=True)) if one != other]
+        for at in changed:
+            assert now[at]["role"] == "tool" and POINTER_NOTE in now[at]["content"] and POINTER_NOTE not in before[at]["content"]
+        # 换成指针的只有第 3 轮（第 1 轮那一章）。
+        assert len(changed) == (1 if current is requests[-1] else 0), changed
 
 
 @pytest.mark.parametrize("name", ["anthropic/claude-opus-4.6", "Claude-Sonnet-4-5", "claude-opus-4-8"])

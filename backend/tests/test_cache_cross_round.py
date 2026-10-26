@@ -37,6 +37,7 @@ import backend.settings as settings_module
 from backend.app import create_app
 from backend.settings import AUTHOR_WORDS_LEAD, ROUND_TEXT_LEAD, app_data_dir
 from backend.skills import FORCED_SKILLS_LEAD
+from backend.tests.test_history_pointers import POINTER_NEEDLE
 
 MODEL = "gemini-3.8-flash-n"
 THREAD = "work~01CACHECROSSROUND00000001"
@@ -175,12 +176,20 @@ def test_the_next_rounds_first_request_repeats_the_last_one_up_to_where_that_rou
 
     第 N 轮那一段开场不存进历史（`save_round` 只存模型的回复起那几条），下一轮重放时不在了——公共前缀到它为止是设计如此；它前面那一截
     （总说明、工具、技能、开场盘点、第 N 轮之前那几轮的整段历史）要逐字一样，上一轮写下的缓存这一轮才读得到。
+
+    第 3 步（历史指针）起，这一截里**这一轮刚满岁数的那一轮**（离现在满 `KEEP_RECENT_ROUNDS` 轮）的长读取结果换成了指针：公共前缀到它第一个
+    换掉的回包为止（第 3 轮比第 2 轮：第 1 轮读回来的那一章）。断在哪里由 `test_history_pointers.py` 按字节钉死，这里照旧只问「至少到这儿」。
     """
     rounds = _three_rounds(seeded, monkeypatch)
     for number in (1, 2):
         last, first = view(rounds[number - 1][-1]), view(rounds[number][0])
         same = _common_prefix(last, first)
         need = _message_start(first, ROUNDS[number - 1]["text"])
+        # 上一次里已经有的指针这一次在同样的位置；多出来的第一个（这一轮刚满岁数的那一轮换的）之前要一样。
+        in_last, in_first = last.count(POINTER_NEEDLE), first.count(POINTER_NEEDLE)
+        if in_first > in_last:
+            fresh = [at for at in range(len(first)) if first.startswith(POINTER_NEEDLE, at)][in_last]
+            need = min(need, fresh)
         assert same >= need, (
             f"第 {number + 1} 轮第一次请求和第 {number} 轮最后一次只有前 {same} 字节一样，要到 {need}（第 {number} 轮作者那句话那一条）。"
             f"\n第 {number} 轮最后一次：…{_around(last, same)}\n第 {number + 1} 轮第一次：…{_around(first, same)}"
