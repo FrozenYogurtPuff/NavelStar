@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { resolvePython } from "./lib/python";
@@ -96,8 +97,13 @@ with TestClient(create_app(package)) as client:
                      ensure_ascii=False))
 `;
 
-function chat(world: World, message: string, steps: string): { items: Record<string, string>; returns: Record<string, Record<string, unknown>> } {
-  const out = execFileSync(resolvePython(), ["-c", CHAT, world.packagePath, THREAD, message, steps], {
+const execFileAsync = promisify(execFile);
+
+/** 异步跑 python（~~`execFileSync`~~）：同步跑会把 worker 的事件循环堵上几秒，下一句请求撞上被对面关掉的闲连接（`e2e/README.md`「worker 不许堵事件循环」）。 */
+async function chat(
+  world: World, message: string, steps: string,
+): Promise<{ items: Record<string, string>; returns: Record<string, Record<string, unknown>> }> {
+  const { stdout: out } = await execFileAsync(resolvePython(), ["-c", CHAT, world.packagePath, THREAD, message, steps], {
     cwd: resolve(HERE, "../.."),
     env: { ...process.env, NAVELSTAR_CONFIG_HOME: world.configHome, NAVELSTAR_HOME: world.runFolder, NAVELSTAR_BUILTIN_SKILLS: world.builtinSkills },
     encoding: "utf8",
@@ -183,7 +189,7 @@ async function choose(page: Page, field: string, label: string) {
 const valueIds = (line: Line) => Object.fromEntries(line.fields.flatMap((field) => field.options.map((option) => [`${field.name}:${option.label}`, option.id])));
 
 test("判据：一轮里提一条套「情绪折线」的新线 + 三个带方向 / 作用的节点 → 采纳 → 计划页看到标签 → 作者改一个方向 → 下一轮 AI 读回改后的值", async ({ page, world }) => {
-  const proposed = chat(world, "按情绪折线排第一卷", CRITERION_ROUND);
+  const proposed = await chat(world, "按情绪折线排第一卷", CRITERION_ROUND);
   const ids = proposed.items;
   expect(Object.keys(ids).sort()).toEqual(["情绪线", "超市里的九条怜", "天台对峙", "雨夜收尾"].sort());
 
@@ -238,7 +244,7 @@ test("判据：一轮里提一条套「情绪折线」的新线 + 三个带方�
   await shoot(page, "3-node-details-edit.png", details(page));
 
   // 下一轮：AI 读这个节点，工具真回给模型的那一份是改过之后的值（字段名 → 选项文字）。
-  const later = chat(world, "看看第一个节点", `[lambda: [("c-read", "read_plan_node", {"title_or_id": "${first.id}"})]]`);
+  const later = await chat(world, "看看第一个节点", `[lambda: [("c-read", "read_plan_node", {"title_or_id": "${first.id}"})]]`);
   expect(later.returns["c-read"].fields).toEqual({ 方向: "↗ 上行", 作用: "铺垫" });
   expect((later.returns["c-read"].story_line as { template: unknown[] }).template).toEqual([
     { name: "方向", type: "single", options: EMOTION.方向 },

@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { resolvePython } from "./lib/python";
@@ -100,8 +101,11 @@ with TestClient(create_app(package)) as client:
     print(json.dumps({item["payload"]["title"]: item["id"] for item in items}, ensure_ascii=False))
 `;
 
-function propose(world: World): Record<string, string> {
-  const out = execFileSync(resolvePython(), ["-c", PROPOSE, world.packagePath, THREAD], {
+const execFileAsync = promisify(execFile);
+
+/** 异步跑 python（~~`execFileSync`~~）：同步跑会把 worker 的事件循环堵上几秒，下一句请求撞上被对面关掉的闲连接（`e2e/README.md`「worker 不许堵事件循环」）。 */
+async function propose(world: World): Promise<Record<string, string>> {
+  const { stdout: out } = await execFileAsync(resolvePython(), ["-c", PROPOSE, world.packagePath, THREAD], {
     cwd: resolve(HERE, "../.."),
     env: { ...process.env, NAVELSTAR_CONFIG_HOME: world.configHome, NAVELSTAR_HOME: world.runFolder, NAVELSTAR_BUILTIN_SKILLS: world.builtinSkills },
     encoding: "utf8",
@@ -145,7 +149,7 @@ async function shoot(target: Locator, page: Page, name: string) {
 }
 
 test("在 a2 上点「连同……」：L、A、a1、a2 一起落，次序对；拒绝 B → C 失效、说清为什么", async ({ page, world }) => {
-  const ids = propose(world);
+  const ids = await propose(world);
   await openRound(page);
 
   const a2 = card(page, ids["借伞"]);
@@ -189,7 +193,7 @@ test("在 a2 上点「连同……」：L、A、a1、a2 一起落，次序对；
 });
 
 test("撤回是放回待定：单独采纳 L 再撤回 → A 照常给「连同……」，点它 L、A 一起落", async ({ page, world }) => {
-  const ids = propose(world);
+  const ids = await propose(world);
   await openRound(page);
 
   const l = card(page, ids["第一卷感情线"]);

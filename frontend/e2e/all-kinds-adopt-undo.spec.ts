@@ -1,12 +1,15 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { expect, test as base, type Page } from "@playwright/test";
 
 import { REPO_ROOT } from "./lib/paths";
 import { resolvePython } from "./lib/python";
 import { startSampleWorld, type World } from "./lib/world";
+
+const execFileAsync = promisify(execFile);
 
 /**
  * T11-b：~~30 类写作提议样例包；其中可应用的 16 类~~ 45 类写作提议样例包；其中可应用的 32 类在真浏览器里的落点（30 → 40、
@@ -161,7 +164,7 @@ const test = base.extend<{ world: World; fixture: FixtureResult }>({
     }
   },
   fixture: async ({ world }, use) => {
-    await use(createAllKindsFixture(world));
+    await use(await createAllKindsFixture(world));
   },
   baseURL: async ({ world }, use) => {
     await use(world.baseURL);
@@ -216,18 +219,21 @@ function proposalKindsFromContract(): string[] {
  * config 三条也全部钉在本用例的临时世界。`PYTHONUSERBASE` 只保留当前解释器已经在用的
  * 依赖目录，不让临时 HOME 把本地安装的 FastAPI / pydantic-ai 隐掉。
  */
-function createAllKindsFixture(world: World): FixtureResult {
+async function createAllKindsFixture(world: World): Promise<FixtureResult> {
   const python = resolvePython();
   const isolatedHome = path.join(world.dir, "fixture-home");
   const isolatedRunFolder = path.join(world.dir, "fixture-run-folder");
   fs.mkdirSync(isolatedHome, { recursive: true });
   fs.mkdirSync(isolatedRunFolder, { recursive: true });
-  const pythonUserBase = execFileSync(
+  // 两次 python 都异步跑（~~`execFileSync`~~）：同步跑会把 worker 的事件循环堵上几秒，后面的请求撞上被对面关掉的闲连接
+  // （`e2e/README.md`「worker 不许堵事件循环」）。
+  const { stdout: userBase } = await execFileAsync(
     python,
     ["-c", "import site; print(site.getuserbase())"],
     { encoding: "utf8" },
-  ).trim();
-  const output = execFileSync(
+  );
+  const pythonUserBase = userBase.trim();
+  const { stdout: output } = await execFileAsync(
     python,
     ["-m", "backend.e2e_fixture", "all-kinds", world.packagePath],
     {

@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { resolvePython } from "./lib/python";
@@ -100,8 +101,11 @@ with TestClient(create_app(package)) as client:
     print(json.dumps({"items": {item["payload"]["title"]: item["id"] for item in items if "title" in item["payload"]}, "node": minted("c-A")}, ensure_ascii=False))
 `;
 
-function propose(world: World): { items: Record<string, string>; node: string } {
-  const out = execFileSync(resolvePython(), ["-c", PROPOSE, world.packagePath, THREAD], {
+const execFileAsync = promisify(execFile);
+
+/** 异步跑 python（~~`execFileSync`~~）：同步跑会把 worker 的事件循环堵上几秒，下一句请求撞上被对面关掉的闲连接（`e2e/README.md`「worker 不许堵事件循环」）。 */
+async function propose(world: World): Promise<{ items: Record<string, string>; node: string }> {
+  const { stdout: out } = await execFileAsync(resolvePython(), ["-c", PROPOSE, world.packagePath, THREAD], {
     cwd: resolve(HERE, "../.."),
     env: { ...process.env, NAVELSTAR_CONFIG_HOME: world.configHome, NAVELSTAR_HOME: world.runFolder, NAVELSTAR_BUILTIN_SKILLS: world.builtinSkills },
     encoding: "utf8",
@@ -122,7 +126,7 @@ async function shoot(page: Page, name: string) {
 
 test("「过程」和提议卡指着同一轮刚提、还没应用的新节点：写它的标题（还没应用），没有编号；应用之后写书里的名字", async ({ page, world }) => {
   test.setTimeout(120_000);
-  const { items, node } = propose(world);
+  const { items, node } = await propose(world);
   page.on("dialog", (dialog) => void dialog.accept());
 
   await page.goto("/");

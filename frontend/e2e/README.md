@@ -191,6 +191,14 @@ vite」的问题——uvicorn 的 keep-alive 缺省也是空闲 5 秒，直连�
 里」，管不到「该 `await` 没写」，所以 `npm run e2e` 里多了 `scripts/e2e-floating-promises.mjs` 那一道（故意删掉第 147 行那个
 `await`，它报出那一行、退出码 1）。
 
+**10-27 又撞了一次，这回加了检查**：规矩写在这里拦不住用例自己写同步调用——`paragraph-chain.spec.ts` 造提议那一步用的是
+`execFileSync`，fe 模式下拉那一轮门槛满负载时红在它后面那一句 `fetch(/work)`（`read ECONNRESET`，单跑都绿）；同一种写法当时还有
+五份用例（`pending-names`、`line-fields`、`pending-time-chain`、`pending-plan-chain`、`all-kinds-adopt-undo`）。拉长量过：python 那一步
+多睡 6 秒，同步写法 5 / 5 红（全是那一句 `fetch failed` / `read ECONNRESET`），改成 `await` 以后 5 / 5 绿。六份都改成了
+`execFile` + `promisify` 再 `await`，`scripts/e2e-no-sync-exec.mjs` 查 e2e 里不许出现 `execFileSync` / `execSync` / `spawnSync`
+（按语法树认、注释里提到不算），`npm run e2e` 和 `npm run verify` 都跑它。`lib/` 里留着的两处（`python.ts` 的解释器自检、
+`guards.ts` 问设置路径）在它的 `ALLOWED` 里点名到函数、写了为什么不会堵到别人：都跑在任何连接打开之前。
+
 ## 收尾断言落在磁盘上
 
 `lib/db.ts` 用 node 自带的 `node:sqlite` 只读打开 `<包>/work.sqlite3`（库是 WAL，

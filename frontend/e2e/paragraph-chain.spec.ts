@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { resolvePython } from "./lib/python";
@@ -88,8 +89,11 @@ with TestClient(create_app(package)) as client:
     print(json.dumps([ids[first], ids[second]]))
 `;
 
-function propose(world: World): [string, string] {
-  const out = execFileSync(resolvePython(), ["-c", PROPOSE, world.packagePath, THREAD, FIRST.join("\n"), SECOND], {
+const execFileAsync = promisify(execFile);
+
+/** 异步跑 python（~~`execFileSync`~~）：同步跑会把 worker 的事件循环堵上几秒，下一句 `fetch` 撞上被对面关掉的闲连接（`e2e/README.md`「worker 不许堵事件循环」）。 */
+async function propose(world: World): Promise<[string, string]> {
+  const { stdout: out } = await execFileAsync(resolvePython(), ["-c", PROPOSE, world.packagePath, THREAD, FIRST.join("\n"), SECOND], {
     cwd: resolve(HERE, "../.."),
     env: { ...process.env, NAVELSTAR_CONFIG_HOME: world.configHome, NAVELSTAR_HOME: world.runFolder, NAVELSTAR_BUILTIN_SKILLS: world.builtinSkills },
     encoding: "utf8",
@@ -123,7 +127,7 @@ async function shoot(target: Locator, page: Page, name: string) {
 }
 
 test("第二块接在第一块后面：卡上不是「原文已变」，点「连同……」两块都落对", async ({ page, world }) => {
-  const [first, second] = propose(world);
+  const [first, second] = await propose(world);
   const before = await chapterParagraphs(world);
 
   await page.goto("/");
