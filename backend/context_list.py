@@ -185,6 +185,19 @@ def _card_entry(work: Work, c: Mapping[str, Any], kind: str, moments: list[str |
     label=c.get('title','') if kind=='concept' else _relation_title(work,c)
     send_label=label if kind=='concept' else _relation_send_title(work,c)
     return {'id':f'card:{c["id"]}','section':'setting','title':label,'sendTitle':send_label,'badge':'◷ '+'+'.join(_time_title(work,v['asOf']) for v in vs),'included':True,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'card','cardId':c['id'],'cardKind':kind,'standing':project(work,c,now).get('state'),'moments':ordered,'versions':vs}}
+def _tail_of(chapter: Mapping[str, Any], paragraphs: int) -> dict[str, Any]:
+    """一章的结尾几段（同前端 `contextList.ts` 的 `cutTail`）：正文、字数、带了几段，和第一段在这一章里的段号（`first`）。分段同 read_chapter。"""
+    from .agent_tools import _paragraph_ranges
+
+    text = str(chapter.get('text', ''))
+    ranges = _paragraph_ranges(text)
+    taken = ranges[max(0, len(ranges) - paragraphs):]
+    if not taken:
+        return {'text': text, 'words': chapter.get('wordCount', 0) or manuscript_character_count(text), 'count': 0, 'first': 1}
+    piece = text[taken[0][0]:taken[-1][1]]
+    return {'text': piece, 'words': manuscript_character_count(piece), 'count': len(taken), 'first': len(ranges) - len(taken) + 1}
+
+
 def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """按焦点和此刻算上下文清单。
 
@@ -228,14 +241,23 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
     selection_entries=[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}] if ch else []
     sections=[{'id':'rule','title':'写作守则','hint':f'{len(rule_entries)} 项','more':0,'entries':rule_entries},{'id':'selection','title':'当前选区','hint':'','more':0,'entries':selection_entries},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
     te=[]
-    def ce(c: Mapping[str, Any], inc: bool, current: bool, reason: str) -> Item:
-        words=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); label=_chapter_label(work,c['id'],chapter_order); return {'id':f'text:{c["id"]}','section':'text','title':f'{label}（当前章）' if current else label,'sendTitle':label,'badge':f'{words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text',''),'current':current,'beatTitle':beat.get('title') if current and beat else None}}
+    # 前面那几章各带结尾几段（`options.tailParagraphs`，同前端 `textSection` 的 T5）；不给照旧整章。`detail.firstParagraph` 是 `detail.text` 第一段在那一章
+    # 里的段号（整章是 1，结尾几段从真段号起）：开场材料、read_context_list 照它标段号（单子 order-be-paragraph-markers）。
+    tail=opt.get('tailParagraphs')
+    def ce(c: Mapping[str, Any], inc: bool, current: bool, reason: str, piece: Mapping[str, Any] | None = None) -> Item:
+        whole=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); words=whole if piece is None else piece['words']; label=_chapter_label(work,c['id'],chapter_order)
+        return {'id':f'text:{c["id"]}','section':'text','title':f'{label}（当前章）' if current else label,'sendTitle':label,'badge':f'{words} 字' if piece is None else f'结尾 {piece["count"]} 段 · {words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text','') if piece is None else piece['text'],'current':current,'beatTitle':beat.get('title') if current and beat else None,'firstParagraph':1 if piece is None else piece['first']}}
     if ch:
         te.append(ce(ch,True,True,'当前章')); spent=ch.get('wordCount',0) or manuscript_character_count(ch.get('text','')); here=_nindex(work,{'chapterId':ch['id'],'beatId':None}); earlier=sorted([( _nindex(work,{'chapterId':c['id'],'beatId':None}),c) for c in _items(work,'chapters') if 0<=_nindex(work,{'chapterId':c['id'],'beatId':None})<here and c.get('text','').strip()],reverse=True); listed=0
         for _,c in earlier:
-            listed+=1; w=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); ok=spent+w<=budget; te.append(ce(c,ok,False,'往前补足字数预算' if ok else '超出字数预算'))
-            if ok:spent+=w
-            else:break
+            piece=None if tail is None else _tail_of(c,int(tail))
+            listed+=1; w=(c.get('wordCount',0) or manuscript_character_count(c.get('text',''))) if piece is None else piece['words']
+            # 前一章的结尾是保底的：超了预算也带上（同前端）。
+            guaranteed=piece is not None and listed==1
+            if guaranteed or spent+w<=budget:
+                reason='前一章的结尾，超预算也带上' if guaranteed and spent+w>budget else ('往前补足字数预算' if piece is None else '往前补足字数预算（只带结尾几段）')
+                te.append(ce(c,True,False,reason,piece)); spent+=w; continue
+            te.append(ce(c,False,False,'超出字数预算',piece)); break
         inc=sum(x['detail']['words'] for x in te if x['included']); sections.append({'id':'text','title':'关联正文','hint':f'约 {inc} 字','more':max(0,len(earlier)-listed),'entries':te})
     else:sections.append({'id':'text','title':'关联正文','hint':'约 0 字','more':0,'entries':[]})
     beat_range = beat.get('range') if beat else None

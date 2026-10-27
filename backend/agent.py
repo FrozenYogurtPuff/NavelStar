@@ -30,6 +30,7 @@ from .agent_tools import (
     check_draft,
     list_card_categories,
     list_story_lines,
+    marked_prose_message,
     note_title,
     pending_add,
     pending_add_message,
@@ -843,7 +844,7 @@ async def read_chapter_tool(
     paragraph_start: Annotated[int | None, Field(description="从第几段读起，0 起（0 是第 1 段）。不填从头读。")] = None,
     paragraph_end: Annotated[int | None, Field(description="读到第几段之前为止（这一段不读），0 起。不填就从起点往后读 100 段。")] = None,
 ) -> dict[str, Any]:
-    """读一章的正文段落，附这一章的章纲和摘要（摘要来自索引、只给你看，作者看不到；不当证据，以正文为准）。一个换行就是一段（空行不算一段）；paragraphs[i] 是第 paragraph_start+i+1 段，total 是全章段数。propose_text_change 的 after_paragraph / from_paragraph / to_paragraph 用的就是这套段号（1 起）。"""
+    """读一章的正文段落，附这一章的章纲和摘要（摘要来自索引、只给你看，作者看不到；不当证据，以正文为准）。paragraphs 每一条行首的 [N] 是这一段在全章里的段号（1 起；一个换行就是一段，空行不算一段）：说第几段、填 propose_text_change 的 after_paragraph / from_paragraph / to_paragraph 都照它，不要自己数。[N] 不是正文：head 抄 [N] 后面那段的开头，new_text 里不带它。total 是全章段数。"""
     if paragraph_start is None and paragraph_end is None:
         paragraph_range = None
     else:
@@ -1886,15 +1887,15 @@ def propose_text_change_tool(
     ctx: RunContext[AgentDeps],
     chapter_id: Annotated[str, Field(description="要改的那一章的 id。")],
     action: Annotated[str, _choices("要做哪一种：insert_after 在某一段后面插入；replace_range 替换连续几段；delete_range 删掉连续几段；replace_exact 把正文里恰好出现一次的一段原文换掉。", list(PROPOSE_ACTIONS["propose_text_change"][1]))],
-    new_text: Annotated[str, Field(description="改完之后的文字：insert_after 是要插进去的段落，replace_range / replace_exact 是换进去的文字，delete_range 填空串。段落之间用换行分开。")],
+    new_text: Annotated[str, Field(description="改完之后的文字：insert_after 是要插进去的段落，replace_range / replace_exact 是换进去的文字，delete_range 填空串。段落之间用换行分开；不带 read_chapter 每段行首的 [N]（那是段号，不是正文）。")],
     rationale: Rationale,
     after_paragraph: Annotated[int | None, Field(description="insert_after 用：插在第几段后面，1 起；0 表示插在最前。")] = None,
     from_paragraph: Annotated[int | None, Field(description="replace_range / delete_range 用：从第几段起，1 起，含这一段。")] = None,
     to_paragraph: Annotated[int | None, Field(description="replace_range / delete_range 用：到第几段止，1 起，含这一段。")] = None,
-    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字，照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。对不上说明正文变了，先重读这一章。")] = None,
+    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字（行首 [N] 后面的正文，不带 [N]），照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。对不上说明正文变了，先重读这一章。")] = None,
     exact_text: Annotated[str | None, Field(description="replace_exact 用：正文里恰好出现一次的一段原文，会整段换成 new_text。")] = None,
 ) -> dict[str, Any]:
-    """提议改一章的正文，只记进变更清单，作者采纳后才改作品。段号和 read_chapter 读到的一样（1 起）：read_chapter 读到的那一份叠着这条对话里还没采纳的提议，段号照它算。同一章刚提议改过一处、还要再改，先重读这一章再定段号和 head。"""
+    """提议改一章的正文，只记进变更清单，作者采纳后才改作品。段号照 read_chapter 每段行首的 [N]（1 起）：read_chapter 读到的那一份叠着这条对话里还没采纳的提议，段号照它算。同一章刚提议改过一处、还要再改，先重读这一章再定段号和 head。"""
     args = {
         "chapter_id": chapter_id, "action": action, "new_text": new_text,
         "rationale": rationale, "after_paragraph": after_paragraph,
@@ -2117,6 +2118,10 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     if not prose:
         code = writer_module.EMPTY_PROSE if text.strip() else EMPTY_REPLY
         return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}
+    # 段号标记（`[N] `）照着前后文抄进了正文：不记（单子 order-be-paragraph-markers：标记不许漏进书里），回那一句。
+    marked = marked_prose_message(prose, "正文模型写回来的正文", writer_module.NOT_WRITTEN)
+    if marked is not None:
+        return {"error": "marked_prose", "message": marked}
     recorded = await asyncio.to_thread(_record_prose, deps, handoff, prose)
     if "error" in recorded:
         return recorded
@@ -2154,7 +2159,7 @@ def draft_handoff_tool(
     after_paragraph: Annotated[int | None, Field(description="insert_after 用：插在第几段后面，1 起；0 表示插在最前。同 propose_text_change。")] = None,
     from_paragraph: Annotated[int | None, Field(description="replace_range 用：从第几段起，1 起，含这一段。")] = None,
     to_paragraph: Annotated[int | None, Field(description="replace_range 用：到第几段止，1 起，含这一段。")] = None,
-    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字，照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。")] = None,
+    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字（行首 [N] 后面的正文，不带 [N]），照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。")] = None,
     volume_id: Annotated[str | None, Field(description="new_chapter 用：放进哪一卷（卷 id）；不填表示不分卷的那一组。")] = None,
     after_id: Annotated[str | None, Field(description="new_chapter 用：排在同一卷里哪一章后面（章 id）；不填排在卷首。")] = None,
     title: Annotated[str | None, Field(description="new_chapter 用：新一章的章名，不写「第X章」这种号。")] = None,
@@ -3778,7 +3783,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         # 在这一段里。
         WRITE_ON_DRAFT_LINE.format(mode=WRITE_ON_DRAFT_MODES[mode]) if mode in WRITE_ON_DRAFT_MODES else None,
         recap_text,
-        f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
+        # 段号那半句（单子 order-be-paragraph-markers）写在这一行、不写进 SYSTEM_OVERVIEW：总览有 1500 字的上限（`test_system_prompt_overview.py`）。
+        f"本轮开场上下文清单（作者已确认，原文如下；正文每段行首的 [N] 是那一段在那一章里的段号，说第几段照它、不要自己数，[N] 不是正文）：\n{context_text}" if context_text else None,
         # 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）：正文整段附上，**在这一段里、不在固定段里**——固定段（「可用技能」）
         # 和历史照旧逐字一样，缓存前缀不作废；下一轮不点名就没有。
         forced_skills_section(picked_skills),

@@ -1079,6 +1079,41 @@ def _addressable_paragraphs(text: str) -> list[str]:
     return [text[start:end] for start, end in _paragraph_ranges(text)]
 
 
+# 交给模型的正文每一段行首的段号标记（作者 10-27「现在文章标注的段落数和实际上高亮的对不上」；单子 order-be-paragraph-markers）：AI 不用自己数第几段
+# （真书上数错过 8–11 段）。写法是 `[N] `（方括号、阿拉伯数字、一个空格）；~~【N】~~ 不用：书里论坛帖那种写法满是【】。开场材料（前端
+# `contextList.ts` 的 `numberedText`）、read_chapter、read_context_list、交给正文模型的前后文都用这一份；前后端对拍 `contracts/context-list-golden.json`
+# 的 `markerCases`。标记不是正文：`head` 带着它先摘掉再比（`without_marker`），`new_text` / 正文模型写回来的哪一行以它开头就退回（`marked_lines`）。
+PARAGRAPH_MARKER = re.compile(r"^\[(\d+)\] ")
+
+
+def mark_paragraph(number: int, text: str) -> str:
+    """一段正文前面标上它的段号（1 起，那一章里的真段号）。"""
+    return f"[{number}] {text}"
+
+
+def numbered_text(text: str, first: int = 1) -> str:
+    """一截正文（一整章，或一章的结尾几段）每一段行首标上段号：`first` 是这一截第一段在那一章里的段号。分段同 `_paragraph_ranges`
+    （一个换行一段，空行不算一段）；段与段之间的换行、空行原样留着。"""
+    out: list[str] = []
+    at = 0
+    for index, (start, end) in enumerate(_paragraph_ranges(text)):
+        out.append(text[at:start])
+        out.append(mark_paragraph(first + index, text[start:end]))
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
+def without_marker(text: str) -> str:
+    """开头带着段号标记（`[N] `）的摘掉（`head` 照 read_chapter 那一条原样抄时会带上）。"""
+    return PARAGRAPH_MARKER.sub("", text, count=1)
+
+
+def marked_lines(text: str) -> list[int]:
+    """以段号标记开头的那几行（1 起的行号）：写回来的正文里不许有——那是给 AI 认位置的，不是正文。"""
+    return [number for number, line in enumerate(text.split("\n"), start=1) if PARAGRAPH_MARKER.match(line.strip())]
+
+
 # ~~`_paragraph_blocks`（语义索引的正文块，第 0 步加的约 400 字一块）~~：第 2f 步删了，只有语义索引用它。
 
 
@@ -1304,7 +1339,9 @@ def read_chapter(
         **locks.mark("chapter", resolved_chapter_id),
         "outline": str(chapter.get("outline", "")),
         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
-        "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
+        # 每一条行首带它的真段号（`mark_paragraph`，算上 `paragraph_range` 的起点；叠着待定提议时是叠完那一份的）：AI 照它说段号，不自己数。
+        "paragraph_range": range_value, "total": len(paragraphs),
+        "paragraphs": [mark_paragraph((range_value or {"start": 0})["start"] + index + 1, text) for index, text in enumerate(selected)],
         "beats": [{**_beat_shape(beat), **locks.mark("beat", beat.get("id"))} for beat in chapter.get("beats", [])],
         "beat_coverage": coverage, "truncated": truncated,
         "referenced_by_plan_nodes": referenced_list,
@@ -1350,6 +1387,9 @@ def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) ->
             if detail.get("kind") == "rule" and detail.get("brief"):
                 head = rule_head(str(detail.get("text", "")))
                 detail["text"] = entry["title"] = entry["sendTitle"] = head
+            # 章的正文每段行首标上它在那一章里的段号（同开场材料，`numbered_text`；单子 order-be-paragraph-markers）。
+            if detail.get("kind") == "chapter":
+                detail["text"] = numbered_text(str(detail.get("text", "")), int(detail.get("firstParagraph", 1)))
     chapter_titles = {str(item.get("id")): str(item.get("title", "")) for item in _items(work, "chapters")}
     card_titles = {
         str(card.get("id")): _card_title(work, kind, card)
@@ -2158,7 +2198,20 @@ def chapter_add_title(package: str, volume_id: str | None, after_id: str | None,
     return normalized
 
 
+def marked_prose_message(text: str, what: str, then: str = "去掉标记再提。") -> str | None:
+    """写回来的正文里有以段号标记（`[N] `）开头的行：回那一句（哪几行、为什么、`then` 怎么办）；没有是 `None`（单子 order-be-paragraph-markers：
+    标记不许漏进书里）。"""
+    lines = marked_lines(text)
+    if not lines:
+        return None
+    where = "、".join(f"第 {number} 行" for number in lines[:5]) + ("……" if len(lines) > 5 else "")
+    return f"{what}里{where}开头是段号标记（[N] ）：那是给 AI 认位置的，不是正文。{then}"
+
+
 def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
+    marked = marked_prose_message(text, "新一章的正文")
+    if marked is not None:
+        raise InvalidTarget(marked)
     normalized = chapter_add_title(package, volume_id, after_id, title)
     chapter_id = _new_ulid()
     payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id, "title": normalized, "text": text, "outline": outline}
@@ -3232,6 +3285,10 @@ def _paragraph_address_target(
         return None
     if sum(actions) != 1 or head is None:
         return {"error": "invalid_target", "message": "段落定位只能写一种动作，并且必须带 head"}
+    # 照 read_chapter 那一条原样抄的 head 会带着行首的段号标记（`[76] …`，单子 order-be-paragraph-markers）：摘掉再比、记下的也是摘掉以后的。
+    # 带着标记抄满 12 个字时，标记占了几个字、剩下的不到 12 个：那一段以它开头就算对上（采纳时前端也是按开头比，`headFits`）。
+    marked = PARAGRAPH_MARKER.match(head) is not None
+    head = without_marker(head)
 
     count = len(paragraphs)
     if after_paragraph is not None:
@@ -3255,7 +3312,7 @@ def _paragraph_address_target(
         kind = "text.replace"
 
     current_head = "" if paragraph_number == 0 else paragraphs[paragraph_number - 1][:TEXT_PROPOSAL_HEAD_LENGTH]
-    if head != current_head:
+    if head != current_head and not (marked and head != "" and current_head.startswith(head)):
         return {
             "error": "invalid_target",
             "message": (
@@ -3328,7 +3385,12 @@ def propose_text_change(
     """Validate and append a manuscript proposal with its draft-check result.
 
     段号核的是 AI 在 read_chapter 里看到的那一份：叠着这条对话里还没采纳的提议（分几块写一章，后一块的段号对着前一块叠完的样子，作者按先后
-    采纳就落在同一个地方）；锁按原书量，段号换算回原书再量（`book_lock_target`）。老写法（抄原文当锚点）照旧数原书。"""
+    采纳就落在同一个地方）；锁按原书量，段号换算回原书再量（`book_lock_target`）。老写法（抄原文当锚点）照旧数原书。
+
+    `new_text` 里有以段号标记（`[N] `）开头的行：退回（`marked_prose_message`），标记不许漏进书里。"""
+    marked = marked_prose_message(new_text, "new_text ")
+    if marked is not None:
+        return {"error": "invalid_target", "message": marked}
     work = load_work(package)
     chapter = _text_chapter(work, package, chapter_id)
     target = {"chapter_id": chapter_id, "anchor": anchored_text}

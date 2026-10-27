@@ -223,7 +223,7 @@ def test_the_model_still_reads_the_whole_round_text_right_before_the_authors_wor
             assert said["role"] == "user" and said["content"].startswith(ROUND_TEXT_LEAD + "\n"), said
             content = said["content"].split(f"\n\n{AUTHOR_WORDS_LEAD}\n", 1)[0]
             assert "当前焦点是整本书（work），没有落在哪一章上。" in content
-            assert f"{ROUND_MARK}（作者已确认，原文如下）：\n{spec['forwarded']['contextText']}" in content
+            assert f"{ROUND_MARK}（作者已确认，原文如下；正文每段行首的 [N] 是那一段在那一章里的段号，说第几段照它、不要自己数，[N] 不是正文）：\n{spec['forwarded']['contextText']}" in content
             if number == 2:
                 assert FORCED_SKILLS_LEAD in content and SKILL_BODY in content
                 assert "作者这一轮选定的方向 id：d1" in content

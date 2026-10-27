@@ -91,6 +91,57 @@ describe("上下文清单 · 屏幕上不画 id", () => {
 });
 
 /**
+ * **写作守则的 id、章正文每段行首的段号也不上屏**（作者 10-27「写作守则不要显示 id 乱码」；单子 order-be-paragraph-markers）。
+ *
+ * 守则的 id 不是 ULID：`backend/writing_rules.py` 用 `uuid4().hex`，32 位十六进制。章正文每段行首的 `[N] ` 是给 AI 认位置的段号，
+ * 不是正文。两样都只摘屏幕这一份，送出去的照旧带着（下面那一组问送出这一侧）。守则、正文都是编的。
+ */
+const RULE_ID = "3f9a1c0e7b2d4a6f8e1c5b9d0a7f3e21";
+
+describe("上下文清单 · 守则的 id 和段号标记不上屏", () => {
+  it("「带上了这一轮的材料」那一步：守则那一行不带 32 位 id，章那几段不带 [N]", () => {
+    const sent = [
+      "【写作守则】",
+      `${RULE_ID} · 对话里的称呼照人物卡写，不另起外号。`,
+      "",
+      "【关联正文】",
+      `${CHAPTER_ID} · 第1章 灯下（当前章）`,
+      "[1] 雨停了。",
+      "",
+      "[2] 更夫敲过三更。",
+    ].join("\n");
+
+    const shown = withoutIds(sent);
+
+    expect(shown).not.toMatch(/[0-9a-f]{32}/);
+    expect(shown).not.toMatch(/^\[\d+\] /m);
+    expect(shown).toContain("对话里的称呼照人物卡写，不另起外号。");
+    expect(shown).toContain("第1章 灯下（当前章）\n雨停了。\n\n更夫敲过三更。");
+  });
+
+  it("真走一遍 renderContextList：送出去的带守则 id 和 [N]，屏幕那一份两样都没有", () => {
+    const hexWork: Work = {
+      ...work,
+      writingRules: [{
+        id: RULE_ID, text: "对话里的称呼照人物卡写，不另起外号。", enabled: true, createdAt: "", updatedAt: "", sourceChangeItemId: null, scope: [],
+      }],
+    };
+    const sent = renderContextList(buildContextList(hexWork, { at: { chapterId: work.chapters[2].id, beatId: null } }, null));
+
+    expect(sent).toContain(`${RULE_ID} · 对话里的称呼`);
+    expect(sent).toMatch(/^\[1\] /m);
+    const shown = withoutIds(sent);
+    expect(shown).not.toContain(RULE_ID);
+    expect(shown).not.toMatch(/^\[\d+\] /m);
+    expect(shown).toContain("对话里的称呼照人物卡写，不另起外号。");
+  });
+
+  it("只摘行首加上去的那一个：正文里本来就以 [3] 开头的那一行留着它自己的 [3]，行中间的不动", () => {
+    expect(withoutIds("[1] [3] 帖子里的楼层号。\n[2] 帖子里写着 [5] 楼。")).toBe("[3] 帖子里的楼层号。\n帖子里写着 [5] 楼。");
+  });
+});
+
+/**
  * **送出去那一份必须带着 id。**
  *
  * 和上面那一组**分开写，不许混进同一条用例**：那一组说「屏幕上不许有」，这一组说

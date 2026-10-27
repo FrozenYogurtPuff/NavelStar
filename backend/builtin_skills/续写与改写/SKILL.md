@@ -87,10 +87,10 @@ description: 作者要你续写、写下一章、把章纲扩成正文、扩写�
 - 作者改了你写的、或说「以后别这样写」「每次都要……」：这是长期有效的偏好，当轮提议成一句写作守则（`propose_writing_rule`，一条一句、能判对错，先 `read_writing_rules` 查重；和已有的一条相近或冲突就 `edit` 改那一条），下次动笔前就能对照。
 
 ## 落到作品里（`propose_text_change`）
-- 先 `read_chapter`，段号照回包（1 起）；`head` 抄那一段开头 12 个字，原样照抄。
+- 先 `read_chapter`，段号看每段行首的 `[N]`（1 起，不要自己数）；`head` 抄 `[N]` 后面那段开头 12 个字，原样照抄，不带 `[N]`。
 - 接着往下写：`insert_after`（`after_paragraph` 填最后一段的段号，`head` 是那一段的开头）；书里还没有这一章就先 `propose_chapter add`（`text` 可以一起给）。
 - 改连续几段：`replace_range`（`from_paragraph`、`to_paragraph`、`head`）；改一句话：`replace_exact`（`exact_text` 在这一章里恰好出现一次）。
-- `new_text` 里一个换行就是一段。
+- `new_text` 里一个换行就是一段；不带 `[N]`（那是段号，不是正文，带了会退回）。
 - 回包的 `draftIssues` 会列出写到了此刻还没登场或已经退场的人和物，看到了就在回复里说明或改掉。
 - 写完要记账（埋了什么、回收了什么）就用 `propose_plan_node` 落到计划节点上。
 - 参数里用不上的格子填 null。

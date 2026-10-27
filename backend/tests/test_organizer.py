@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -252,11 +253,12 @@ def test_paragraph_numbers_start_at_one_and_match_read_chapter(book: Path, tidy)
     clock = _Clock()
     _drain(Organizer(book, clock=clock), clock)
     for prompt, chapter in zip(model.prompts, ("k1", "k2", "k3")):
-        numbered = [line for line in prompt.splitlines() if line.startswith("【")]
-        assert numbered == [f"【{n}】{text}" for n, text in enumerate(_addressable_paragraphs(TEXTS[chapter]), start=1)]
+        # 段号同 read_chapter 的写法：行首 `[N] `（~~【N】~~，单子 order-be-paragraph-markers）。
+        numbered = [line for line in prompt.splitlines() if re.match(r"\[\d+\] ", line)]
+        assert numbered == [f"[{n}] {text}" for n, text in enumerate(_addressable_paragraphs(TEXTS[chapter]), start=1)]
         assert _digests(book)[chapter].paragraph_count == len(numbered)
         assert f"正文（共 {len(numbered)} 段" in prompt
-    assert [line for line in model.prompts[0].splitlines() if line.startswith("【")] == ["【1】沈砚站在廊下。", "【2】信没拆。", "【3】雨停了。"]
+    assert [line for line in model.prompts[0].splitlines() if re.match(r"\[\d+\] ", line)] == ["[1] 沈砚站在廊下。", "[2] 信没拆。", "[3] 雨停了。"]
     # 衔接：上一章的摘要跟着来；第一章没有上一章。
     assert "上一章的摘要（衔接用）：（没有：这是全书第一章）" in model.prompts[0]
     assert "上一章的摘要（衔接用）：「雨夜」这一章的摘要" in model.prompts[1]
@@ -284,7 +286,7 @@ def test_an_edited_chapter_waits_for_the_debounce_then_only_it_is_redone(book: P
     assert _drain(worker, clock) == 1
 
     assert model.titles()[3:] == ["名册"]
-    assert "【2】沈砚把名册合上，又打开，又合上。" in model.prompts[3]
+    assert "[2] 沈砚把名册合上，又打开，又合上。" in model.prompts[3]
     after = _digests(book)
     assert after["k2"].text_hash == _sha("名册上第三十七行被墨点过。\n沈砚把名册合上，又打开，又合上。")
     assert after["k1"] == before["k1"] and after["k3"] == before["k3"]
@@ -674,7 +676,7 @@ def test_a_package_exported_and_imported_keeps_its_index(tmp_path: Path, tidy) -
     clock.advance(organizer.DEBOUNCE_SECONDS * 10)
     assert _drain(Organizer(target, clock=clock), clock) == 1
     assert model.titles() == ["雨夜", "名册", "南市", "名册"]
-    assert "【3】导出前改的。" in model.prompts[-1]
+    assert "[3] 导出前改的。" in model.prompts[-1]
 
 
 def test_a_package_without_the_index_still_imports_and_is_indexed_from_scratch(tmp_path: Path, tidy) -> None:

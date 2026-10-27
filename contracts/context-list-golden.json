@@ -1,5 +1,5 @@
 {
- "why": "上下文清单的黄金合同。前端 frontend/src/contextList.ts 的 buildContextList()与后端的同名移植各自读这一份，断言同一批期望值。world 就是仓库里的样本《巡夜录》（GET /work 的原样导出），不是手捏的：它本身已经带着这一份合同要钉的两处难点——c1/b2 是 range 为 null 的命名节拍，c6 只被另一条线的引用盖住。唯一一处对样本的改动是多加了一个计划节点 n9：样本原样每一处 conflicts 都是空的（逐点探过），跑不出 planNodeAtCaret 的 several 分支，而那一支恰恰是最该守住的。n9 只在 c3/b5 上和既有的 n5 争同一段的时刻，除此之外 world 一字未改；已逐点核过它不改动其它任何一条用例的落点（c1/b1、c1/b2、c2/b3、c3、c3/b4、c3/b6、c4…c8）。期望值由前端实现产出（本仓库的既有做法：实现方只负责让它通过，不许自行增删用例语义）。章名不再带「第X章」，清单里的章号由前后端各自按叙事序合成。",
+ "why": "上下文清单的黄金合同。前端 frontend/src/contextList.ts 的 buildContextList()与后端的同名移植各自读这一份，断言同一批期望值。world 就是仓库里的样本《巡夜录》（GET /work 的原样导出），不是手捏的：它本身已经带着这一份合同要钉的两处难点——c1/b2 是 range 为 null 的命名节拍，c6 只被另一条线的引用盖住。唯一一处对样本的改动是多加了一个计划节点 n9：样本原样每一处 conflicts 都是空的（逐点探过），跑不出 planNodeAtCaret 的 several 分支，而那一支恰恰是最该守住的。n9 只在 c3/b5 上和既有的 n5 争同一段的时刻，除此之外 world 一字未改；已逐点核过它不改动其它任何一条用例的落点（c1/b1、c1/b2、c2/b3、c3、c3/b4、c3/b6、c4…c8）。期望值由前端实现产出（本仓库的既有做法：实现方只负责让它通过，不许自行增删用例语义）。章名不再带「第X章」，清单里的章号由前后端各自按叙事序合成。10-27 起章条目的 detail 多一格 firstParagraph（detail.text 第一段在那一章里的段号，整章是 1），每一例跟着动了这一格；最后一例带 tailParagraphs，前一章只带结尾两段、从第 6 段起（单子 order-be-paragraph-markers）。",
  "work": {
   "packageName": "巡夜录.navelstar",
   "title": "巡夜录",
@@ -836,7 +836,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": true,
-         "beatTitle": "名册"
+         "beatTitle": "名册",
+         "firstParagraph": 1
         }
        }
       ]
@@ -1218,7 +1219,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": true,
-         "beatTitle": "名册"
+         "beatTitle": "名册",
+         "firstParagraph": 1
         }
        }
       ]
@@ -1651,7 +1653,8 @@
          "words": 291,
          "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
          "current": true,
-         "beatTitle": "未拆的信"
+         "beatTitle": "未拆的信",
+         "firstParagraph": 1
         }
        },
        {
@@ -1671,7 +1674,8 @@
          "words": 13,
          "text": "名册上第三十七行被墨点过。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -1691,7 +1695,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        }
       ]
@@ -2127,7 +2132,8 @@
          "words": 13,
          "text": "名册上第三十七行被墨点过。",
          "current": true,
-         "beatTitle": "旧档"
+         "beatTitle": "旧档",
+         "firstParagraph": 1
         }
        },
        {
@@ -2147,7 +2153,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        }
       ]
@@ -2529,7 +2536,8 @@
          "words": 0,
          "text": "",
          "current": true,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -2549,7 +2557,8 @@
          "words": 291,
          "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -2569,7 +2578,8 @@
          "words": 13,
          "text": "名册上第三十七行被墨点过。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -2589,7 +2599,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        }
       ]
@@ -2971,7 +2982,8 @@
          "words": 0,
          "text": "",
          "current": true,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -2991,7 +3003,8 @@
          "words": 291,
          "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -3011,7 +3024,8 @@
          "words": 13,
          "text": "名册上第三十七行被墨点过。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -3031,7 +3045,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        }
       ]
@@ -3385,7 +3400,8 @@
          "words": 291,
          "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
          "current": true,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -3405,7 +3421,8 @@
          "words": 13,
          "text": "名册上第三十七行被墨点过。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        }
       ]
@@ -3827,7 +3844,8 @@
          "words": 291,
          "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
          "current": true,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -3847,7 +3865,8 @@
          "words": 13,
          "text": "名册上第三十七行被墨点过。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -3867,7 +3886,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        }
       ]
@@ -4178,7 +4198,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": true,
-         "beatTitle": "夜试"
+         "beatTitle": "夜试",
+         "firstParagraph": 1
         }
        }
       ]
@@ -4513,7 +4534,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": true,
-         "beatTitle": "夜试"
+         "beatTitle": "夜试",
+         "firstParagraph": 1
         }
        }
       ]
@@ -4932,7 +4954,8 @@
          "words": 0,
          "text": "",
          "current": true,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -4952,7 +4975,8 @@
          "words": 291,
          "text": "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。沈砚没有立刻回值房。他在想那张纸——以及纸背后那个人为什么此刻才肯让他看见。\n\n巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -4972,7 +4996,8 @@
          "words": 13,
          "text": "名册上第三十七行被墨点过。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        },
        {
@@ -4992,7 +5017,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": false,
-         "beatTitle": null
+         "beatTitle": null,
+         "firstParagraph": 1
         }
        }
       ]
@@ -5377,7 +5403,8 @@
          "words": 14,
          "text": "沈砚入司的那个晚上没有月亮。",
          "current": true,
-         "beatTitle": "名册"
+         "beatTitle": "名册",
+         "firstParagraph": 1
         }
        }
       ]
@@ -5448,6 +5475,454 @@
      }
     ]
    }
+  },
+  {
+   "id": "tail-paragraphs-number-from-the-chapters-own-count",
+   "why": "「结尾几段」（tailParagraphs = 2）：前面几章各只带结尾两段。c3 有 7 段，带的是第 6、7 段，firstParagraph 是 6、不是 1——发出去的时候照它标 [6] [7]（见 numberedCase）；c2、c1 都只有一段，带的就是整章，从 1 起。",
+   "focus": {
+    "at": {
+     "chapterId": "c4",
+     "beatId": null
+    }
+   },
+   "now": "t4",
+   "options": {
+    "tailParagraphs": 2
+   },
+   "expect": {
+    "now": {
+     "id": "t4",
+     "title": "南市火后"
+    },
+    "focus": {
+     "chapterId": "c4",
+     "beatId": null
+    },
+    "sections": [
+     {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第4章 南市",
+        "sendTitle": "第4章 南市",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第4章 南市",
+         "text": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c4",
+        "section": "plan",
+        "title": "章纲 · 第4章 南市",
+        "sendTitle": "章纲 · 第4章 南市",
+        "badge": "还没写",
+        "included": false,
+        "available": false,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c4",
+         "body": ""
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 84 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c4",
+        "section": "text",
+        "title": "第4章 南市（当前章）",
+        "sendTitle": "第4章 南市",
+        "badge": "0 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c4",
+         "words": 0,
+         "text": "",
+         "current": true,
+         "beatTitle": null,
+         "firstParagraph": 1
+        }
+       },
+       {
+        "id": "text:c3",
+        "section": "text",
+        "title": "第3章 青绫纸",
+        "sendTitle": "第3章 青绫纸",
+        "badge": "结尾 2 段 · 57 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算（只带结尾几段）",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c3",
+         "words": 57,
+         "text": "巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n可火光已经亮了。",
+         "current": false,
+         "beatTitle": null,
+         "firstParagraph": 6
+        }
+       },
+       {
+        "id": "text:c2",
+        "section": "text",
+        "title": "第2章 名册",
+        "sendTitle": "第2章 名册",
+        "badge": "结尾 1 段 · 13 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算（只带结尾几段）",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c2",
+         "words": 13,
+         "text": "名册上第三十七行被墨点过。",
+         "current": false,
+         "beatTitle": null,
+         "firstParagraph": 1
+        }
+       },
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司",
+        "sendTitle": "第1章 入司",
+        "badge": "结尾 1 段 · 14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "往前补足字数预算（只带结尾几段）",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": false,
+         "beatTitle": null,
+         "firstParagraph": 1
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "5 项",
+      "more": 2,
+      "entries": [
+       {
+        "id": "card:k4",
+        "section": "setting",
+        "title": "北衙",
+        "sendTitle": "北衙",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k4",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "文官档案所在。与南衙、巡夜司有心照不宣的界限。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k2",
+        "section": "setting",
+        "title": "巡夜司",
+        "sendTitle": "巡夜司",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k2",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "南衙下属，掌夜巡与火盗，明文不查文官私信。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": "t3",
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k5",
+        "section": "setting",
+        "title": "程录事",
+        "sendTitle": "程录事",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k5",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "北衙录事。名册第三十七行的墨点出自他手。"
+          }
+         ]
+        }
+       },
+       {
+        "id": "card:k3",
+        "section": "setting",
+        "title": "青绫纸",
+        "sendTitle": "青绫纸",
+        "badge": "◷ 青绫抵司",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k3",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t4"
+         ],
+         "versions": [
+          {
+           "at": "t4",
+           "asOf": "t3",
+           "order": "",
+           "name": "",
+           "text": "一封未拆的信，角已湿。出现在沈砚值夜时。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联参考资料",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       },
+       {
+        "id": "material:m1",
+        "section": "material",
+        "title": "唐代巡夜职掌摘录",
+        "sendTitle": "唐代巡夜职掌摘录",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写值夜程序、报火旧例",
+        "detail": {
+         "kind": "material",
+         "materialId": "m1",
+         "useWhen": "写值夜程序、报火旧例",
+         "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
+        }
+       }
+      ]
+     }
+    ]
+   }
   }
  ],
   "fieldCase": {"why": "卡上的字段值（C2，作者 10-10）：卡的条目每个版本带一行 fields（那一刻每一格的值，模板次序，没填的不列，一格都没填就没有这个键）。cases 里的 world 一个分类字段都没有，所以那十二例一字不动；这一例把 world 补上「人物」的三个字段和沈砚（k1）的值，套在 caseId 那一例上，只比设定那一节里 k1、k5 两条。前后端各读这一份。", "caseId": "several-plan-chains-disagree-about-when", "cardCategories": [{"id": "cat-person", "kind": "concept", "name": "人物", "template": "", "position": 0, "description": "写人", "fields": [{"id": "fa", "name": "阵营", "type": "single", "options": [{"id": "o1", "label": "正派"}, {"id": "o2", "label": "反派"}]}, {"id": "fb", "name": "境界", "type": "text", "options": []}, {"id": "fc", "name": "标签", "type": "multi", "options": [{"id": "o3", "label": "甲"}, {"id": "o4", "label": "乙"}]}, {"id": "fd", "name": "门派", "type": "text", "options": []}]}], "fieldValues": {"k1": {"fa": {"": "o1"}, "fb": {"": "炼气", "t3": "金丹"}, "fc": {"": ["o3", "o4"]}}}, "expectVersions": {"card:k1": [{"at": null, "asOf": null, "order": "先前", "name": "初始", "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。", "fields": "阵营：正派；境界：炼气；标签：甲、乙"}, {"at": "t3", "asOf": "t3", "order": "此刻", "name": "青绫抵司", "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。", "fields": "阵营：正派；境界：金丹；标签：甲、乙"}], "card:k5": [{"at": "t3", "asOf": null, "order": "", "name": "", "text": "北衙录事。名册第三十七行的墨点出自他手。"}]}},
@@ -5458,5 +5933,17 @@
    {"id": "empty-book-nothing-in-full", "why": "空书（ruleScopes = []）：全部的照旧全文，有范围的都只列开头。", "rules": [{"id": "wr1", "text": "对话多一点，别大段描写心理。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": []}, {"id": "wr2", "text": "正文里不写心理独白，用动作和对白带出来。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": ["text"]}, {"id": "wr3", "text": "设定卡的描述只写可见的事实。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": ["setting"]}, {"id": "wr4", "text": "𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": ["text", "plan"]}, {"id": "wr5", "text": "停用的这一条不出现。", "enabled": false, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": ["text"]}], "ruleScopes": [], "expect": {"hint": "4 项", "entries": [{"id": "rule:wr1", "section": "rule", "title": "对话多一点，别大段描写心理。", "sendTitle": "对话多一点，别大段描写心理。", "badge": "", "included": true, "available": true, "pinned": false, "note": "", "reason": "全书写作守则", "detail": {"kind": "rule", "ruleId": "wr1", "text": "对话多一点，别大段描写心理。"}}, {"id": "rule:wr2", "section": "rule", "title": "正文里不写心理独白，用动作和对白带出来。", "sendTitle": "正文里不写心理独白，用动作和对白带出来。", "badge": "正文", "included": true, "available": true, "pinned": false, "note": "", "reason": "只对正文", "detail": {"kind": "rule", "ruleId": "wr2", "text": "正文里不写心理独白，用动作和对白带出来。", "scope": ["text"], "brief": true}}, {"id": "rule:wr3", "section": "rule", "title": "设定卡的描述只写可见的事实。", "sendTitle": "设定卡的描述只写可见的事实。", "badge": "设定", "included": true, "available": true, "pinned": false, "note": "", "reason": "只对设定", "detail": {"kind": "rule", "ruleId": "wr3", "text": "设定卡的描述只写可见的事实。", "scope": ["setting"], "brief": true}}, {"id": "rule:wr4", "section": "rule", "title": "𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。", "sendTitle": "𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。", "badge": "正文、故事计划", "included": true, "available": true, "pinned": false, "note": "", "reason": "只对正文、故事计划", "detail": {"kind": "rule", "ruleId": "wr4", "text": "𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。", "scope": ["text", "plan"], "brief": true}}], "text": "【写作守则 —— 全书通用，每一条都要照做】\nwr1 · 对话多一点，别大段描写心理。\nwr2 · （只对正文，写到这一类内容时会附上全文）正文里不写心理独白，用动作和对白带出来。\nwr3 · （只对设定，写到这一类内容时会附上全文）设定卡的描述只写可见的事实。\nwr4 · （只对正文、故事计划，写到这一类内容时会附上全文）𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时…"}},
    {"id": "no-rule-scopes-everything-in-full", "why": "前端没说（不带 ruleScopes，老前端 / 夹具）：每一条都带全文，有范围的标只对哪几类，没有一条只列开头。", "rules": [{"id": "wr1", "text": "对话多一点，别大段描写心理。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": []}, {"id": "wr2", "text": "正文里不写心理独白，用动作和对白带出来。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": ["text"]}, {"id": "wr3", "text": "设定卡的描述只写可见的事实。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": ["setting"]}, {"id": "wr4", "text": "𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": ["text", "plan"]}, {"id": "wr5", "text": "停用的这一条不出现。", "enabled": false, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": ["text"]}], "ruleScopes": null, "expect": {"hint": "4 项", "entries": [{"id": "rule:wr1", "section": "rule", "title": "对话多一点，别大段描写心理。", "sendTitle": "对话多一点，别大段描写心理。", "badge": "", "included": true, "available": true, "pinned": false, "note": "", "reason": "全书写作守则", "detail": {"kind": "rule", "ruleId": "wr1", "text": "对话多一点，别大段描写心理。"}}, {"id": "rule:wr2", "section": "rule", "title": "正文里不写心理独白，用动作和对白带出来。", "sendTitle": "正文里不写心理独白，用动作和对白带出来。", "badge": "正文", "included": true, "available": true, "pinned": false, "note": "", "reason": "只对正文", "detail": {"kind": "rule", "ruleId": "wr2", "text": "正文里不写心理独白，用动作和对白带出来。", "scope": ["text"]}}, {"id": "rule:wr3", "section": "rule", "title": "设定卡的描述只写可见的事实。", "sendTitle": "设定卡的描述只写可见的事实。", "badge": "设定", "included": true, "available": true, "pinned": false, "note": "", "reason": "只对设定", "detail": {"kind": "rule", "ruleId": "wr3", "text": "设定卡的描述只写可见的事实。", "scope": ["setting"]}}, {"id": "rule:wr4", "section": "rule", "title": "𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。", "sendTitle": "𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。", "badge": "正文、故事计划", "included": true, "available": true, "pinned": false, "note": "", "reason": "只对正文、故事计划", "detail": {"kind": "rule", "ruleId": "wr4", "text": "𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。", "scope": ["text", "plan"]}}], "text": "【写作守则 —— 全书通用，每一条都要照做】\nwr1 · 对话多一点，别大段描写心理。\nwr2 · （只对正文）正文里不写心理独白，用动作和对白带出来。\nwr3 · （只对设定）设定卡的描述只写可见的事实。\nwr4 · （只对正文、故事计划）𠮷野家、𠀋屋、𡈽井一律照原字写，不换成常用字，时间一律用十二时辰。"}},
    {"id": "old-book-all-rules-unchanged", "why": "旧书（每一条都是全部）：哪一页都和加这一格之前一字不差——detail 里没有 scope / brief，badge 空着，那一行是 `id · 正文`。", "rules": [{"id": "wr1", "text": "对话多一点，别大段描写心理。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": []}, {"id": "wr2", "text": "每章结尾留一个钩子。", "enabled": true, "createdAt": "2026-10-01T00:00:00Z", "updatedAt": "2026-10-01T00:00:00Z", "sourceChangeItemId": null, "scope": []}], "ruleScopes": ["setting"], "expect": {"hint": "2 项", "entries": [{"id": "rule:wr1", "section": "rule", "title": "对话多一点，别大段描写心理。", "sendTitle": "对话多一点，别大段描写心理。", "badge": "", "included": true, "available": true, "pinned": false, "note": "", "reason": "全书写作守则", "detail": {"kind": "rule", "ruleId": "wr1", "text": "对话多一点，别大段描写心理。"}}, {"id": "rule:wr2", "section": "rule", "title": "每章结尾留一个钩子。", "sendTitle": "每章结尾留一个钩子。", "badge": "", "included": true, "available": true, "pinned": false, "note": "", "reason": "全书写作守则", "detail": {"kind": "rule", "ruleId": "wr2", "text": "每章结尾留一个钩子。"}}], "text": "【写作守则 —— 全书通用，每一条都要照做】\nwr1 · 对话多一点，别大段描写心理。\nwr2 · 每章结尾留一个钩子。"}}
-  ]}
+  ]},
+  "markerCases": {"why": "段号标记（作者 10-27「现在文章标注的段落数和实际上高亮的对不上」，单子 order-be-paragraph-markers）：交给模型的整章正文每段行首标「[N] 」（方括号、阿拉伯数字、一个空格），first 是这一截第一段在那一章里的段号。切段同前端 manuscriptParagraphRanges / 后端 _paragraph_ranges（一个换行一段，空行和只有空格、制表符的行算进分隔），段与段之间的换行、空行原样留着。期望值由前端 numberedText 产出，后端 numbered_text 逐条核；两边还核「每一行摘掉开头那一个标记就回到原文」（前端 withoutIds，后端 without_marker）。", "cases": [
+   {"id": "three-paragraphs-from-one", "text": "雨停了。\n更夫敲过三更。\n巷口有人提灯。", "first": 1, "expect": "[1] 雨停了。\n[2] 更夫敲过三更。\n[3] 巷口有人提灯。"},
+   {"id": "blank-and-space-lines-are-separators-kept-as-is", "text": "第一段。\n\n第二段。\n \t\n第三段。", "first": 1, "expect": "[1] 第一段。\n\n[2] 第二段。\n \t\n[3] 第三段。"},
+   {"id": "a-tail-starts-at-its-real-number", "text": "倒数第二段。\n最后一段。", "first": 6, "expect": "[6] 倒数第二段。\n[7] 最后一段。"},
+   {"id": "leading-and-trailing-newlines-stay-outside", "text": "\n开头那段。\n结尾那段。\n", "first": 5, "expect": "\n[5] 开头那段。\n[6] 结尾那段。\n"},
+   {"id": "leading-spaces-belong-to-the-paragraph", "text": "  缩进的一段。\n顶格的一段。", "first": 3, "expect": "[3]   缩进的一段。\n[4] 顶格的一段。"},
+   {"id": "a-bracket-number-in-the-prose-is-still-prose", "text": "[3] 帖子里的楼层号。\n下一段。", "first": 1, "expect": "[1] [3] 帖子里的楼层号。\n[2] 下一段。"},
+   {"id": "astral-characters-do-not-shift-the-cut", "text": "😀灯笼。\n𠮷字。\n末段。", "first": 1, "expect": "[1] 😀灯笼。\n[2] 𠮷字。\n[3] 末段。"},
+   {"id": "empty-text-gets-no-marker", "text": "", "first": 1, "expect": ""},
+   {"id": "a-spaces-only-line-is-a-paragraph-like-read-chapter-says", "text": " \n\t\n", "first": 1, "expect": "[1]  \n\t\n"}
+  ]},
+  "numberedCase": {"why": "「结尾几段」那一例（caseId）发出去的每一章那一块，included 是那一块勾没勾上：前端 renderEntry 照 detail.firstParagraph 标（numberedText），后端 read_context_list 交给 AI 的那一份（_tool_context_list_shape）照同一格标。期望值由前端产出。", "caseId": "tail-paragraphs-number-from-the-chapters-own-count", "expect": {"text:c4": {"included": true, "text": ""}, "text:c3": {"included": true, "text": "[6] 巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。\n\n[7] 可火光已经亮了。"}, "text:c2": {"included": true, "text": "[1] 名册上第三十七行被墨点过。"}, "text:c1": {"included": true, "text": "[1] 沈砚入司的那个晚上没有月亮。"}}}
 }

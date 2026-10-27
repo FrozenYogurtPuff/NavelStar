@@ -23,7 +23,7 @@ import pytest
 
 from backend import agent as agent_module
 from backend import organizer_store, style_examples
-from backend.agent_tools import _addressable_paragraphs
+from backend.agent_tools import _addressable_paragraphs, without_marker
 from backend.organizer import text_hash
 from backend.storage import create_package, load_work
 
@@ -163,8 +163,8 @@ def test_hits_are_blocks_numbered_like_read_chapter(tmp_path: Path) -> None:
     for hit in result["hits"]:
         assert hit["read_from"] <= hit["paragraph_no"] - 1 < hit["read_to"]
         read = asyncio.run(agent_module.read_chapter_tool(context, hit["chapter_id"], paragraph_start=hit["read_from"], paragraph_end=hit["read_to"]))
-        assert "\n".join(read["paragraphs"]) == hit["excerpt"]
-        assert read["paragraphs"][hit["paragraph_no"] - 1 - hit["read_from"]] == _line(hit["chapter_id"], hit["paragraph_no"], chapters)
+        assert "\n".join(without_marker(line) for line in read["paragraphs"]) == hit["excerpt"]
+        assert read["paragraphs"][hit["paragraph_no"] - 1 - hit["read_from"]] == f"[{hit['paragraph_no']}] " + _line(hit["chapter_id"], hit["paragraph_no"], chapters)
         assert len(hit["excerpt"]) <= style_examples.BLOCK_CHARS
         assert hit["chapter_title"] == f"第{hit['chapter_number']}回"
     long_hit = result["hits"][0]

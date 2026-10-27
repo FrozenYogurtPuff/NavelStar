@@ -6,7 +6,9 @@
  * 「过程」那一行（`agent/toolSummary.ts`）、提议卡上在场区间那一支（`changeList.ts` 的 `existenceEnds`）共用这一份。守卫测试
  * （`agent/no-ids-in-steps.test.ts`）的判据另写一份，不借这里：借了的话这里漏一种样子，那边跟着一起漏。
  */
-const ID_LIKE = /\b[0-9A-HJKMNP-TV-Z]{26}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b0x[0-9a-f]+\b/i;
+// 32 位十六进制：写作守则的 id（`backend/writing_rules.py` 的 `uuid4().hex`，单子 order-be-paragraph-markers；作者 10-27「写作守则不要显示 id 乱码」）。
+const ID_LIKE =
+  /\b[0-9A-HJKMNP-TV-Z]{26}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{32}\b|\b0x[0-9a-f]+\b/i;
 
 export function looksLikeId(text: string): boolean {
   return ID_LIKE.test(text);

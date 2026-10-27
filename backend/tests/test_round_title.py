@@ -45,4 +45,4 @@ def test_every_round_opening_starts_with_the_current_book_title_and_follows_a_re
     assert "《》" not in "\n".join(third)
     # 只加了这一行：去掉它，三轮剩下的那几行一字不差（书名没进别的行）。
     assert first[1:] == second[1:] == third[1:]
-    assert "本轮开场上下文清单（作者已确认，原文如下）：" in first[1:]
+    assert "本轮开场上下文清单（作者已确认，原文如下；正文每段行首的 [N] 是那一段在那一章里的段号，说第几段照它、不要自己数，[N] 不是正文）：" in first[1:]

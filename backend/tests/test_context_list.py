@@ -6,12 +6,15 @@ from pathlib import Path
 from typing import Any
 
 from backend.agent_tools import (
+    _tool_context_list_shape,
+    numbered_text,
     read_card_versions,
     read_chapter,
     read_context_list,
     read_material,
     read_plan_node,
     read_setting_card,
+    without_marker,
 )
 from backend.context_list import build_context_list
 from backend.storage import create_package, load_work
@@ -31,6 +34,29 @@ def test_context_list_matches_every_golden_case() -> None:
         )
         assert actual == case["expect"], case["id"]
 
+
+
+def test_paragraph_markers_match_the_golden() -> None:
+    """段号标记（`[N] `）前后端同一个写法：合同 `markerCases` 的期望值是前端 `numberedText` 跑出来的（`contextList.golden.test.ts` 读同一份）。
+    每一行摘掉开头那一个标记就回到原文——正文里本来就以 `[3] ` 开头的那一行只摘掉加上去的那一个。"""
+    cases = GOLDEN["markerCases"]["cases"]
+    assert cases
+    for case in cases:
+        assert numbered_text(case["text"], case["first"]) == case["expect"], case["id"]
+        assert "\n".join(without_marker(line) for line in case["expect"].split("\n")) == case["text"], case["id"]
+
+
+def test_tail_paragraphs_reach_the_model_with_their_real_numbers() -> None:
+    """「结尾几段」只截前一章的最后几段：`firstParagraph` 是那一截第一段在那一章里的段号，read_context_list 交给 AI 的那一份照它标，不从 1 数。
+    期望值是前端 `renderEntry` 照同一格标出来的那几块（合同 `numberedCase`）。刀：「结尾几段」从 1 数 → 这一条和 `cases` 那一例一起红。"""
+    spec = GOLDEN["numberedCase"]
+    case = next(one for one in GOLDEN["cases"] if one["id"] == spec["caseId"])
+    shaped = _tool_context_list_shape(build_context_list(GOLDEN["work"], case["focus"], case["now"], case["options"]), GOLDEN["work"])
+    section = next(one for one in shaped["sections"] if one["id"] == "text")
+    numbered = {f"text:{entry['detail']['chapterId']}": {"included": entry["included"], "text": entry["detail"]["text"]}
+                for entry in section["entries"]}
+    assert numbered == spec["expect"]
+    assert any(entry["detail"]["firstParagraph"] > 1 for entry in section["entries"])
 
 def test_card_entries_carry_a_field_line_per_version() -> None:
     """卡上的字段值（C2）：合同 `fieldCase` 给 world 补上「人物」的字段和沈砚的值，每个版本带一行那一刻的值（前端读同一份）。"""
@@ -187,6 +213,14 @@ def test_context_list_tool_flattens_focus_arguments() -> None:
         case["now"],
     )
     expected = build_context_list(GOLDEN["work"], case["focus"], case["now"])
+    # 交给 AI 的那一份章正文每段行首带段号（`numbered_text`，同开场材料；单子 order-be-paragraph-markers），清单本身不带。
+    chapters = [entry["detail"] for section in expected["sections"] for entry in section["entries"] if entry["detail"]["kind"] == "chapter"]
+    assert chapters
+    for detail in chapters:
+        detail["text"] = numbered_text(detail["text"], detail["firstParagraph"])
+    current = next(entry["detail"]["text"] for section in actual["sections"] for entry in section["entries"]
+                   if entry["detail"]["kind"] == "chapter")
+    assert current.startswith("[1] ")
 
     def without_entry_ids(result: dict[str, Any]) -> dict[str, Any]:
         result = json.loads(json.dumps(result))
@@ -242,7 +276,10 @@ def test_context_list_tool_ids_are_consumable_by_read_tools() -> None:
                     assert "id" not in entry, (case["id"], entry)
                     continue
                 checked += 1
-    # 63 cards + 24 materials + 28 chapters + 12 plan nodes across the 12 golden cases.
+    # 68 cards + 26 materials + 32 chapters + 13 plan nodes across the 13 golden cases.
+    #
+    # ~~63 + 24 + 28 + 12 = 127（12 例）~~ —— 「结尾几段」那一例（单子 order-be-paragraph-markers，焦点 c4）带来
+    # 5 + 2 + 4 + 1 = 12：read_context_list 不带 tailParagraphs，那一例在这里照整章走，章还是四条。
     #
     # ~~58 + 22 + 27 + 11 = 118（11 例）~~ —— 写作守则那一例（`cap` 调到 1 的那条）带来
     # 5 + 2 + 1 + 1 = 9。**守则自己一条都不在这个数里**：它们走上面那个 `else`，而那一支断的
@@ -250,7 +287,7 @@ def test_context_list_tool_ids_are_consumable_by_read_tools() -> None:
     # 换句话说这个数涨了 9 是新增一例带来的，不是守则那一节混进了工具能吃的 id。
     #
     # If this changes, the golden contract changed and someone must notice.
-    assert checked == 127
+    assert checked == 139
 
 
 def test_outline_entries_are_available_and_carry_content() -> None:

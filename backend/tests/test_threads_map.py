@@ -807,7 +807,7 @@ def test_tool_paragraph_and_chapter_numbers_read_back_through_read_chapter(tmp_p
         read = asyncio.run(agent_module.read_chapter_tool(ctx, place["chapter_id"], paragraph_start=place["read_from"],
                                                           paragraph_end=place["read_to"]))
         (paragraph,) = read["paragraphs"]
-        assert paragraph.startswith(expected)
+        assert paragraph.startswith(f"[{place['read_to']}] {expected}")
     # 地图的章号就是 read_chapter_index 的章号（空章也算号）。
     (segment,) = agent_module.read_book_map_tool(ctx)["segments"]
     assert (segment["from_chapter"], segment["to_chapter"], segment["chapter_count"]) == (1, 4, 3)

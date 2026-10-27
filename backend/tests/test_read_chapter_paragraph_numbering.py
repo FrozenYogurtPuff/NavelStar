@@ -18,6 +18,7 @@ from typing import Any, cast
 import pytest
 
 from backend import agent as agent_module
+from backend.change_set import list_thread_items
 from backend.manuscript import save_chapter_text
 from backend.storage import load_work
 
@@ -41,19 +42,21 @@ def test_read_chapter_paragraph_k_is_the_one_replace_range_addresses(seeded: Pat
 
     read = asyncio.run(agent_module.read_chapter_tool(_ctx(seeded, "read"), "c1"))
 
-    assert read["paragraphs"] == lines
+    # 每一条行首是它的段号 `[k] `（单子 order-be-paragraph-markers）：AI 照它说第几段，不自己数。
+    assert read["paragraphs"] == [f"[{k}] {line}" for k, line in enumerate(lines, start=1)]
     assert read["total"] == len(lines)
     for k, paragraph in enumerate(read["paragraphs"], start=1):
+        body = paragraph.removeprefix(f"[{k}] ")
         result = agent_module.propose_text_change_tool(
             _ctx(seeded, f"edit-{k}"), "c1", "replace_range", f"改后的第 {k} 段", "r",
-            from_paragraph=k, to_paragraph=k, head=paragraph[:12],
+            from_paragraph=k, to_paragraph=k, head=body[:12],
         )
         assert "error" not in result, result
         assert result["item"]["target"]["replace_from"] == result["item"]["target"]["replace_to"] == k
     # The head check really discriminates: paragraph 1's head does not pass as paragraph 2.
     wrong = agent_module.propose_text_change_tool(
         _ctx(seeded, "wrong"), "c1", "replace_range", "x", "r",
-        from_paragraph=2, to_paragraph=2, head=read["paragraphs"][0][:12],
+        from_paragraph=2, to_paragraph=2, head=read["paragraphs"][0].removeprefix("[1] ")[:12],
     )
     assert wrong["error"] == "invalid_target"
 
@@ -65,7 +68,7 @@ def test_read_chapter_ranges_count_addressable_paragraphs(seeded: Path) -> None:
         _ctx(seeded, "range"), "c1", paragraph_start=1, paragraph_end=3,
     ))
 
-    assert read["paragraphs"] == ["乙：名册第三十七行。", "丙：青绫纸封的信。"]
+    assert read["paragraphs"] == ["[2] 乙：名册第三十七行。", "[3] 丙：青绫纸封的信。"]
     assert read["paragraph_range"] == {"start": 1, "end": 3}
     assert read["total"] == 4
 
@@ -74,3 +77,87 @@ def test_read_chapter_ranges_count_addressable_paragraphs(seeded: Path) -> None:
 # 第 2f 步删了嵌入模型（作者 10-26），语义索引的块切法和按意思找跟着删了。可寻址段落那几条照旧。
 
 
+
+
+# ---------------------------------------------------------------------------
+# 行首段号标记 `[N] `（作者 10-27「现在文章标注的段落数和实际上高亮的对不上」，单子 order-be-paragraph-markers）：AI 照它说第几段，不自己数；
+# 标记不是正文，抄进 `head` 的先摘掉，写进 `new_text` / 新章正文的退回。夹具是编的正文。
+# ---------------------------------------------------------------------------
+
+LONG = [f"第{number}段，巡夜的灯笼在檐下晃了一晃。" for number in range(1, 81)]
+
+
+def test_read_chapter_from_paragraph_start_11_begins_with_paragraph_12(seeded: Path) -> None:
+    """`paragraph_start` 是 0 起的下标，行首是那一章里的真段号：从下标 11 读起，第一条是 `[12] `。刀：不加 `paragraph_start` 的偏移 → 红。"""
+    save_chapter_text(str(seeded), "c1", "\n".join(LONG))
+
+    read = asyncio.run(agent_module.read_chapter_tool(_ctx(seeded, "offset"), "c1", paragraph_start=11, paragraph_end=14))
+
+    assert read["paragraphs"] == [f"[12] {LONG[11]}", f"[13] {LONG[12]}", f"[14] {LONG[13]}"]
+    assert read["paragraph_range"] == {"start": 11, "end": 14} and read["total"] == 80
+
+
+def test_numbers_follow_the_overlay_when_an_insert_is_pending(seeded: Path) -> None:
+    """这条对话里第 2 段后面插着两段还没采纳的：叠完那一份第 3、4 段是新写的，书里第 3 段成了第 5 段。从下标 3 读起，第一条是 `[4]` 新写的乙，
+    接着是 `[5]` 书里的第 3 段。别的对话没叠，照书的段号。"""
+    save_chapter_text(str(seeded), "c1", "\n".join(LONG[:6]))
+    recorded = agent_module.propose_text_change_tool(
+        _ctx(seeded, "overlay"), "c1", "insert_after", "新写的甲。\n新写的乙。", "r", after_paragraph=2, head=LONG[1][:12],
+    )
+    assert "error" not in recorded, recorded
+
+    read = asyncio.run(agent_module.read_chapter_tool(_ctx(seeded, "overlay"), "c1", paragraph_start=3, paragraph_end=6))
+    other = asyncio.run(agent_module.read_chapter_tool(_ctx(seeded, "other"), "c1", paragraph_start=3, paragraph_end=6))
+
+    assert read["paragraphs"] == ["[4] 新写的乙。", f"[5] {LONG[2]}", f"[6] {LONG[3]}"] and read["total"] == 8
+    assert other["paragraphs"] == [f"[4] {LONG[3]}", f"[5] {LONG[4]}", f"[6] {LONG[5]}"] and other["total"] == 6
+
+
+def test_a_head_copied_with_its_marker_still_matches(seeded: Path) -> None:
+    """AI 把 read_chapter 那一条连行首的 `[76] ` 一起抄进 `head`（抄 12 个字为止，或者标记后面再抄满 12 个字）：先摘掉再比，照样对上。
+    摘完是别的段的开头、或者摘完什么都不剩的，照旧退回。刀：`head` 不摘标记 → 前两次红。"""
+    save_chapter_text(str(seeded), "c1", "\n".join(LONG))
+    read = asyncio.run(agent_module.read_chapter_tool(_ctx(seeded, "head"), "c1", paragraph_start=75, paragraph_end=76))
+    (line,) = read["paragraphs"]
+    assert line.startswith("[76] ")
+
+    for k, head in enumerate((line[:12], "[76] " + LONG[75][:12])):
+        result = agent_module.propose_text_change_tool(
+            _ctx(seeded, f"head-{k}"), "c1", "replace_range", "改过的第七十六段。", "r", from_paragraph=76, to_paragraph=76, head=head,
+        )
+        assert "error" not in result, (head, result)
+        assert result["item"]["target"]["replace_from"] == 76
+    for head in ("[76] " + LONG[74][:12], "[76] "):
+        wrong = agent_module.propose_text_change_tool(
+            _ctx(seeded, "head-wrong"), "c1", "replace_range", "改过的第七十六段。", "r", from_paragraph=76, to_paragraph=76, head=head,
+        )
+        assert wrong["error"] == "invalid_target", (head, wrong)
+
+
+def test_new_text_with_a_marker_line_is_sent_back(seeded: Path) -> None:
+    """`new_text` 里哪一行以 `[数字] ` 开头（照着 read_chapter 连段号一起抄了）：不记，退回那一句，说清是第几行、是段号标记、去掉再提。
+    行中间的方括号、方括号里不是数字的照旧记。刀：拿掉 `new_text` 那一道 → 红。"""
+    save_chapter_text(str(seeded), "c1", "\n".join(LONG[:4]))
+
+    refused = agent_module.propose_text_change_tool(
+        _ctx(seeded, "marked"), "c1", "insert_after", "新写的一段。\n[3] 抄进来的第三段。", "r", after_paragraph=2, head=LONG[1][:12],
+    )
+    kept = agent_module.propose_text_change_tool(
+        _ctx(seeded, "plain"), "c1", "insert_after", "帖子里写着 [3] 楼。\n[注] 不是段号。", "r", after_paragraph=2, head=LONG[1][:12],
+    )
+
+    assert refused["error"] == "invalid_target", refused
+    assert "第 2 行" in refused["message"] and "段号标记" in refused["message"] and "去掉标记再提" in refused["message"]
+    assert list_thread_items(seeded, "marked") == []
+    assert "error" not in kept, kept
+
+
+def test_a_new_chapter_whose_text_carries_markers_is_sent_back(seeded: Path) -> None:
+    """新一章的正文也是进书的字：哪几行以段号标记开头就退回，不记。"""
+    refused = agent_module.propose_chapter_tool(
+        _ctx(seeded, "chapter"), "add", title="夜巡", text="[1] 第一段。\n[2] 第二段。", rationale="r",
+    )
+
+    assert refused["error"] == "invalid_target", refused
+    assert "第 1 行、第 2 行" in refused["message"] and "段号标记" in refused["message"]
+    assert list_thread_items(seeded, "chapter") == []

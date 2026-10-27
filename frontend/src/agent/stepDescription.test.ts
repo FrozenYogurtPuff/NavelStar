@@ -23,6 +23,19 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("read_chapter", result)).toBe("c1 · 第一章 入司\n沈砚入司的那个晚上没有月亮。\n老吏嗯了一声。");
   });
 
+  it("读章节：每段行首的段号标记 `[N] ` 不给作者看（单子 order-be-paragraph-markers）；正文里行中间的方括号照旧", () => {
+    // 后端从第 12 段读起：每一条行首是那一章里的真段号。屏幕上只剩正文。
+    const result = json({
+      found: true,
+      chapter_id: "c1",
+      chapter_title: "入司",
+      paragraph_range: { start: 11, end: 13 },
+      paragraphs: ["[12] 更夫敲过三更。", "[13] 帖子里写着 [3] 楼。"],
+      total: 40,
+    });
+    expect(stepDescription("read_chapter", result)).toBe("c1 · 入司\n更夫敲过三更。\n帖子里写着 [3] 楼。");
+  });
+
   it("读章节被截断：末尾说全章多少段", () => {
     const result = json({ found: true, chapter_id: "c1", chapter_title: "入司", paragraphs: ["一"], total: 40, truncated: true });
     expect(stepDescription("read_chapter", result)).toBe("c1 · 入司\n一\n……（全章共 40 段）");

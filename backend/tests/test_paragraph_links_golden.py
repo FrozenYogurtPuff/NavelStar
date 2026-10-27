@@ -33,7 +33,7 @@ def test_read_chapter_numbers_paragraphs_the_way_the_golden_says(seeded: Path, c
     """真走 `read_chapter`：模型看到的第 k 段就是用例里的第 k 段，一段不多一段不少。"""
     save_chapter_text(str(seeded), "c1", case["text"])
     read = _read(seeded)
-    assert read["paragraphs"] == [paragraph["text"] for paragraph in case["paragraphs"]]
+    assert read["paragraphs"] == [f"[{k}] {paragraph['text']}" for k, paragraph in enumerate(case["paragraphs"], start=1)]
     assert read["total"] == len(case["paragraphs"])
 
 

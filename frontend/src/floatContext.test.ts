@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardRef } from "./cardRef";
 import { cardsBook } from "./cardTemplates.testkit";
-import { assembleContextList, buildContextList, renderContextList, type ContextEntry, type ContextList } from "./contextList";
+import { assembleContextList, buildContextList, numberedText, renderContextList, type ContextEntry, type ContextList } from "./contextList";
 import { floatContextAdditions } from "./floatContext";
 import {
   activateTab,
@@ -291,7 +291,8 @@ describe("送什么：每张卡「最核心的正文」的全文", () => {
     expect(rowsWithId(listFor(later, []), "text:c4")).toEqual([]);
     const list = listFor(later, [text("c4")]);
     expect(row(list, "text:c4")).toMatchObject({ float: true, pinned: false, included: true });
-    expect(renderContextList(list)).toContain(`c4 · 第4章 南市\n${sixParagraphs("南市")}`);
+    // 每段行首带它的段号（单子 order-be-paragraph-markers）：整章从 [1] 起。
+    expect(renderContextList(list)).toContain(`c4 · 第4章 南市\n${numberedText(sixParagraphs("南市"), 1)}`);
   });
 
   it("节拍：所在章这一拍那一截的**全文**（不是开头一句），带章和拍两个 id", () => {

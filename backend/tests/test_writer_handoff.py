@@ -264,7 +264,7 @@ def _sent(body: dict[str, Any]) -> str:
 
 
 def _block(sent: str, label: str) -> str:
-    """交接包里 `【label】` 那一块的正文。块与块之间空一行、下一块以「【名字】」起头；块里的段号是「【12】」、前面只有一个换行，不会被切开。"""
+    """交接包里 `【label】` 那一块的正文。块与块之间空一行、下一块以「【名字】」起头；块里每段行首的段号是「[12] 」（~~【12】~~，单子 order-be-paragraph-markers）、前面只有一个换行，不会被切开。"""
     for part in f"\n\n{sent}".split("\n\n【"):
         if part.startswith(f"{label}】\n"):
             return part[len(label) + 2:]
@@ -608,7 +608,7 @@ def test_the_second_handoff_sees_what_the_first_one_wrote(book: Path, monkeypatc
     around = _block(second_sent, writer_module.AROUND_LABEL)
     assert "以这一份为准" in around
     # 第一张写的是单独的两段、段号接着第 6 段往下数；新写的这一段插在它们后面，这一章到这里为止。
-    order = [f"【6】{CHAPTERS[3][5]}", f"【7】{first_lines[0]}", f"【8】{first_lines[1]}", "（新写的这一段插在这里）", "（这一章到这里为止）"]
+    order = [f"[6] {CHAPTERS[3][5]}", f"[7] {first_lines[0]}", f"[8] {first_lines[1]}", "（新写的这一段插在这里）", "（这一章到这里为止）"]
     assert [line for line in around.split("\n") if line in order] == order, around
     assert [result["item"]["target"]["after_paragraph"] for result in _results(book, "write_prose")] == [6, 8]
     first_around = _block(first_sent, writer_module.AROUND_LABEL)
@@ -627,7 +627,7 @@ def test_a_block_numbered_before_a_pending_one_is_shown_before_it(book: Path) ->
     around = writer_module.around_text(writer_module.handoff_from_dict(_handoff()), current, merged, "")
     assert around is not None
     first_lines = FIRST.split("\n")
-    order = [f"【6】{CHAPTERS[3][5]}", "（新写的这一段插在这里）", f"【7】{first_lines[0]}", f"【8】{first_lines[1]}", "（这一章到这里为止）"]
+    order = [f"[6] {CHAPTERS[3][5]}", "（新写的这一段插在这里）", f"[7] {first_lines[0]}", f"[8] {first_lines[1]}", "（这一章到这里为止）"]
     assert [line for line in around.split("\n") if line in order] == order, around
 
 
@@ -639,11 +639,11 @@ def test_a_spot_outside_the_opening_chapter_is_attached_with_numbers(book: Path,
     providers = _draft_and_approve(book, monkeypatch, args, [FIRST])
     around = _block(_sent(providers.chat_handoffs[0]), writer_module.AROUND_LABEL)
     assert around.startswith("以这一份为准：c2《第2回》")
-    assert f"【6】{CHAPTERS[1][5]}" in around  # 上一章 c1 的结尾
-    assert f"【2】{CHAPTERS[2][1]}" in around
+    assert f"[6] {CHAPTERS[1][5]}" in around  # 上一章 c1 的结尾
+    assert f"[2] {CHAPTERS[2][1]}" in around
     replaced = around.split("（下面这几段要换掉，新写的这一段换进来）", 1)[1].split("（要换掉的到这里为止）", 1)[0]
-    assert f"【3】{CHAPTERS[2][2]}" in replaced and f"【4】{CHAPTERS[2][3]}" in replaced
-    assert f"【5】{CHAPTERS[2][4]}" in around.split("（要换掉的到这里为止）", 1)[1]
+    assert f"[3] {CHAPTERS[2][2]}" in replaced and f"[4] {CHAPTERS[2][3]}" in replaced
+    assert f"[5] {CHAPTERS[2][4]}" in around.split("（要换掉的到这里为止）", 1)[1]
     assert _results(book, "write_prose")[0]["item"]["kind"] == "text.replace"
 
 
@@ -652,7 +652,7 @@ def test_refs_and_style_examples_are_read_from_the_book(book: Path, monkeypatch:
     providers = _draft_and_approve(book, monkeypatch, _handoff(), [FIRST])
     sent = _sent(providers.chat_handoffs[0])
     refs = _block(sent, writer_module.REFS_LABEL)
-    assert f"【1】{CHAPTERS[1][0]}" in refs and f"【2】{CHAPTERS[1][1]}" in refs and CHAPTERS[1][2] not in refs
+    assert f"[1] {CHAPTERS[1][0]}" in refs and f"[2] {CHAPTERS[1][1]}" in refs and CHAPTERS[1][2] not in refs
     style = _block(sent, writer_module.STYLE_LABEL)
     assert style.count("「沈砚」") == writer_module.STYLE_EXAMPLES_LIMIT
     assert "灯先别吹" in style
@@ -663,10 +663,40 @@ def test_a_new_chapter_is_recorded_like_propose_chapter_add(book: Path, monkeypa
     args = _handoff(action="new_chapter", chapter_id=None, after_paragraph=None, head=None, after_id="c3", title="夜巡")
     providers = _draft_and_approve(book, monkeypatch, args, [FIRST])
     around = _block(_sent(providers.chat_handoffs[0]), writer_module.AROUND_LABEL)
-    assert "接在 c3《第3回》后面" in around and f"【6】{CHAPTERS[3][5]}" in around
+    assert "接在 c3《第3回》后面" in around and f"[6] {CHAPTERS[3][5]}" in around
     result = _results(book, "write_prose")[0]
     assert result["item"]["kind"] == "chapter.add"
     assert result["item"]["payload"]["text"] == FIRST and result["item"]["payload"]["title"] == "夜巡"
+
+
+def test_the_writer_numbers_paragraphs_with_the_same_function_as_read_chapter(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """正文模型拿到的段号和 read_chapter、开场材料同一个函数出（`agent_tools.mark_paragraph`，单子 order-be-paragraph-markers）：`writer` 里那个名字
+    就是它（不是照抄的一份），交接包里每一段是经它标出来的——换成探针，前后文里的段号跟着变。"""
+    assert writer_module.mark_paragraph is agent_tools.mark_paragraph
+    _settings()
+    calls: list[int] = []
+
+    def spy(number: int, text: str) -> str:
+        calls.append(number)
+        return f"<{number}>{text}"
+
+    monkeypatch.setattr(writer_module, "mark_paragraph", spy)
+    providers = _draft_and_approve(book, monkeypatch, _handoff(), [FIRST])
+    # 「要照应的前文」那一块（c1 第 1–2 段，`_numbered` 标的号）。
+    refs = _block(_sent(providers.handoffs[0]), writer_module.REFS_LABEL)
+    assert f"<1>{CHAPTERS[1][0]}" in refs and f"<2>{CHAPTERS[1][1]}" in refs and f"[1] {CHAPTERS[1][0]}" not in refs
+    assert calls[:2] == [1, 2]
+
+
+def test_prose_that_carries_a_paragraph_marker_is_sent_back(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """正文模型照着前后文把行首的 `[8] ` 一起写了回来：不记进清单，回那一句说清是段号标记（单子 order-be-paragraph-markers：标记不许漏进书里）。
+    刀：拿掉 `_write_prose` 那一道 → 这一条红。"""
+    _settings()
+    _draft_and_approve(book, monkeypatch, _handoff(), ["新写的一段，雨还没停。\n[8] 抄进来的一段。"])
+    result = _results(book, "write_prose")[0]
+    assert result["error"] == "marked_prose", result
+    assert "第 2 行" in result["message"] and "段号标记" in result["message"] and result["message"].endswith(writer_module.NOT_WRITTEN)
+    assert list_thread_items(book, THREAD) == []
 
 
 # ---------------------------------------------------------------------------

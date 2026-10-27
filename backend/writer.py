@@ -37,7 +37,9 @@ from .agent_tools import (
     _addressable_paragraphs,
     _merged_work,
     chapter_add_title,
+    mark_paragraph,
     text_address,
+    without_marker,
 )
 from .change_set import InvalidTarget
 from .collab import round_token_usage
@@ -112,7 +114,7 @@ INSTRUCTIONS = """你是这本小说的正文写手。对话那一头的写作�
 - 拿不准的照交接单和交接笔记写，不自己定；笔记里「拿不准的」那几条，挑最稳妥、最不改动前文的写法，不替作者拍板。
 - 学作者的文风：句式、用词、段落长短、人称、叙述距离照前文和「说话的样子」来，不换成你的；样子只是参照，不照抄原句。
 - 此刻之后才发生的事，不写成已经发生。
-- 「写的位置前后」「要照应的前文」里【12】这样的是段号，只是给你认位置的，写的时候不带。
+- 「写的位置前后」「要照应的前文」里每段行首的 [12] 这样的是段号，只是给你认位置的，不是正文，写的时候不带。
 - 写完就停，不写「未完待续」。"""
 
 # 回来的文字第一行像开场白的去掉（单子：规则由 be 定、写进报告）：只看第一行，而且只去这一行；带引号的不算（那是对白）。
@@ -515,8 +517,8 @@ def text_rules(rules: Sequence[Mapping[str, Any]] | None) -> str:
 
 
 def _numbered(paragraphs: Sequence[str], first: int) -> list[str]:
-    """`first` 是第一段的段号（1 起）。"""
-    return [f"【{first + index}】{text}" for index, text in enumerate(paragraphs)]
+    """`first` 是第一段的段号（1 起）。标记同 read_chapter、开场材料（`agent_tools.mark_paragraph`，单子 order-be-paragraph-markers）；~~【N】~~。"""
+    return [mark_paragraph(first + index, text) for index, text in enumerate(paragraphs)]
 
 
 def _tail(paragraphs: Sequence[str], count: int, chars: int) -> int:
@@ -556,11 +558,13 @@ def where_text(handoff: Handoff, book: Mapping[str, Any]) -> str:
         return f"新的一章《{(handoff.title or '').strip()}》，{spot}"
     chapter = next((one for one in chapters if one.get("id") == handoff.chapter_id), None)
     name = _chapter_name(chapter) if chapter is not None else str(handoff.chapter_id)
+    # `head` 照 read_chapter 那一条连行首的 `[N] ` 抄进来的（段号核对那一道摘掉再比，见 `_paragraph_address_target`）：这一句里也不带它。
+    head = without_marker(handoff.head or "")
     if handoff.action == "insert_after":
         if not handoff.after_paragraph:
             return f"{name}，插在这一章最前面"
-        return f"{name}，插在第 {handoff.after_paragraph} 段（开头「{handoff.head}」）后面"
-    return f"{name}，换掉第 {handoff.from_paragraph}–{handoff.to_paragraph} 段（第 {handoff.from_paragraph} 段开头「{handoff.head}」）"
+        return f"{name}，插在第 {handoff.after_paragraph} 段（开头「{head}」）后面"
+    return f"{name}，换掉第 {handoff.from_paragraph}–{handoff.to_paragraph} 段（第 {handoff.from_paragraph} 段开头「{head}」）"
 
 
 def _previous_chapter(merged: Mapping[str, Any], handoff: Handoff) -> Mapping[str, Any] | None:
@@ -614,7 +618,7 @@ def around_text(handoff: Handoff, book: Mapping[str, Any], merged: Mapping[str, 
         return f"写的这一章就是开场清单里的当前章 {_chapter_name(chapter)}，以开场清单那一份为准，这里不重复附。{where_text(handoff, book)}。"
     start = _tail(paragraphs[:cut], AROUND_BEFORE_PARAGRAPHS, AROUND_BEFORE_CHARS)
     end = rest + _head(paragraphs[rest:], AROUND_AFTER_PARAGRAPHS, AROUND_AFTER_CHARS)
-    lines = [f"以这一份为准：{_chapter_name(chapter)}现在的正文（叠上了这条对话里还没采纳的提议），【n】是段号。"]
+    lines = [f"以这一份为准：{_chapter_name(chapter)}现在的正文（叠上了这条对话里还没采纳的提议），每段行首的 [n] 是段号。"]
     if start == 0 and cut < AROUND_BEFORE_PARAGRAPHS:
         previous = _chapter_before(merged, str(handoff.chapter_id))
         tail = _addressable_paragraphs(str(previous.get("text", ""))) if previous is not None else []

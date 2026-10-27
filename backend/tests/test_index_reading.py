@@ -19,7 +19,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 import backend.agent as agent_module
 from backend import organizer_store
-from backend.agent_tools import _addressable_paragraphs
+from backend.agent_tools import _addressable_paragraphs, without_marker
 from backend.locks import toggle_lock
 from backend.manuscript import save_chapter_text
 from backend.organizer import text_hash
@@ -274,7 +274,8 @@ def test_chapter_index_paragraph_numbers_read_back_the_same_paragraphs(tmp_path:
     for one in [*first["key_events"], *first["opened"]]:
         read = asyncio.run(agent_module.read_chapter_tool(
             _ctx(deps), "c1", paragraph_start=one["read_from"], paragraph_end=one["read_to"]))
-        assert "｜".join(read["paragraphs"]) == one["text"]
+        assert read["paragraphs"][0].startswith(f"[{one['read_from'] + 1}] ")
+        assert "｜".join(without_marker(line) for line in read["paragraphs"]) == one["text"]
 
 
 def test_chapter_index_reads_at_most_thirty_chapters_and_says_where_to_go_on(tmp_path: Path) -> None:

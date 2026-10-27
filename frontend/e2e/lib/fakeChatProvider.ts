@@ -23,7 +23,7 @@ import type { AddressInfo } from "node:net";
  * 按先后一次回一份：`{decisions, next}` 照原样当 `final_result` 的参数回，`{ fail }` 照 `fail` 那两种回法。用完了回 `stop`「桩里没有了」。替身那几次
  * 不进 `seen`（那是对话那几次），记在 `standInSeen`。`holdStandIn()` 让之后到的替身那一次停在闸上，`releaseStandIn()` 放——拿来做「替身还在想」。
  * 索引那一次（作者 10-26 设置里的索引层，`backend/organizer.py`：pydantic-ai 结构化输出，手上也只有一个 `final_result` 工具，但它的参数里有
- * `summary`）：照交过来的那一章（「章标题：…」和一行一段的「【N】…」）回一份确定的摘要、关键事件、出场名字、埋下 / 回收（`organizerDigest`，
+ * `summary`）：照交过来的那一章（「章标题：…」和一行一段的「[N] …」）回一份确定的摘要、关键事件、出场名字、埋下 / 回收（`organizerDigest`，
  * `organize(fn)` 换成用例自己的）。不进 `seen` / `standInSeen`，记在 `organizerSeen`；`holdOrganizer()` 让之后到的那一次停在闸上、
  * `releaseOrganizer()` 放——拿来做「正在索引第几章」。
  * 索引闲下来以后那几次（第 2a / 2b 步，be）：并叫法（`name_index`，参数是 `groups`）回「一组都不并」，段摘要（`book_map`，参数只有 `summary`）
@@ -61,7 +61,7 @@ export type StandInAnswer =
 /** 替身那一次请求：几时到的、交给模型的简报（用户那一条的原文）、请求关掉没有（后端那一头被掐了）。 */
 export type StandInSeen = { at: number; brief: string; closed: boolean };
 
-/** 索引那一次交过来的那一章：章标题、一段一项的正文（「【N】」那几行，N 从 1 起，去掉了「【N】」）。 */
+/** 索引那一次交过来的那一章：章标题、一段一项的正文（行首「[N] 」那几行，N 从 1 起，去掉了「[N] 」）。 */
 export type OrganizerChapterInput = { title: string; paragraphs: string[] };
 
 /** 索引那一次交回去的那一份：`final_result` 的参数，键照 `backend/organizer.py` 的 `ChapterDigestOutput`（段号 1 起）。 */
@@ -146,10 +146,10 @@ export function organizerDigest(chapter: OrganizerChapterInput): OrganizerDigest
   };
 }
 
-/** 索引那一次的 user 消息（`organizer.chapter_prompt`）拆回那一章：「章标题：…」那一行、「【N】…」那几行。 */
+/** 索引那一次的 user 消息（`organizer.chapter_prompt`）拆回那一章：「章标题：…」那一行、行首「[N] …」那几行（~~【N】~~，单子 order-be-paragraph-markers）。 */
 function organizerChapterOf(text: string): OrganizerChapterInput {
   const title = /^章标题：(.*)$/m.exec(text)?.[1] ?? "";
-  const paragraphs = [...text.matchAll(/^【(\d+)】(.*)$/gm)].map((match) => match[2]);
+  const paragraphs = [...text.matchAll(/^\[(\d+)\] (.*)$/gm)].map((match) => match[2]);
   return { title, paragraphs };
 }
 

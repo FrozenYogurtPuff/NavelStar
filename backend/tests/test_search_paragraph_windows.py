@@ -19,6 +19,7 @@ from backend.agent_tools import (
     _addressable_paragraphs,
     _paragraph_spans,
     search_text,
+    without_marker,
 )
 from backend.storage import create_package, load_work
 
@@ -81,7 +82,8 @@ def test_keyword_hits_are_paragraph_windows_numbered_like_read_chapter(tmp_path:
         read = asyncio.run(agent_module.read_chapter_tool(
             ctx, hit["chapter_id"], paragraph_start=hit["read_from"], paragraph_end=hit["read_to"],
         ))
-        shown = read["paragraphs"]
+        assert all(line.startswith(f"[{hit['read_from'] + 1 + k}] ") for k, line in enumerate(read["paragraphs"])), read["paragraphs"]
+        shown = [without_marker(line) for line in read["paragraphs"]]
         assert read["paragraph_range"] == {"start": hit["read_from"], "end": hit["read_to"]}
         assert shown[hit["paragraph_no"] - 1 - hit["read_from"]] == hit["paragraph"]
         assert "青绫纸" in hit["paragraph"]

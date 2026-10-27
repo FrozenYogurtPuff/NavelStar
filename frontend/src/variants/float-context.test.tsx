@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import type { CardRef } from "../cardRef";
 import { cardsBook } from "../cardTemplates.testkit";
+import { numberedText } from "../contextList";
 import { work } from "../fixture";
 import {
   activateTab,
@@ -289,7 +290,8 @@ describe("右侧「上下文」里浮窗那几行", () => {
     });
     expect(floatChip("text:c1")).not.toBeNull();
     const sent = await ask("第一章还行吗？");
-    expect(sent).toContain(draft);
+    // 送出去的整章每段行首带段号（单子 order-be-paragraph-markers）。
+    expect(sent).toContain(numberedText(draft, 1));
   });
 });
 

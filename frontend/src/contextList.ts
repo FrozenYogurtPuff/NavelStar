@@ -157,6 +157,11 @@ export type EntryDetail =
       current: boolean;
       /** Which 节拍 the selection fell in, on the current chapter only. */
       beatTitle: string | null;
+      /**
+       * `text` 第一段在那一章里的段号（1 起）：整章是 1，「结尾几段」从真段号起。发出去的那一份照它给每一段标上 `[N] `（`numberedText`；作者 10-27
+       * 「现在文章标注的段落数和实际上高亮的对不上」，单子 order-be-paragraph-markers）。后端 `context_list.py` 同一格。
+       */
+      firstParagraph: number;
     }
   | {
       kind: "card";
@@ -260,7 +265,7 @@ export type ContextList = {
   sections: ContextSection[];
   /**
    * 这一轮开场带全文的那几档守则（`ContextListOptions.ruleScopes` 原样带出来）：发的时候照它填 `forwardedProps.ruleScopes`，开场里
-   * 带了什么和告诉后端的是同一份。没给这个选项就没有这一格（黄金合同那十二例）。
+   * 带了什么和告诉后端的是同一份。没给这个选项就没有这一格（黄金合同 `cases` 那十三例）。
    */
   ruleScopes?: RuleScope[];
 };
@@ -290,7 +295,7 @@ export type ContextListOptions = {
   tailParagraphs?: number;
   /**
    * 这一轮开场带全文的那几档守则（作者 10-21 使用意见第 8 条，CONTROL 10-22 定按作者在哪一页，`ruleScopes.ts` 的 `pageRuleScopes`）。
-   * 有范围、对不上的守则只列一行开头。**不给 = 每一条都带全文**（加这一格之前的样子；黄金合同那十二例都不带）。
+   * 有范围、对不上的守则只列一行开头。**不给 = 每一条都带全文**（加这一格之前的样子；黄金合同 `cases` 那十三例都不带）。
    */
   ruleScopes?: readonly RuleScope[];
 };
@@ -579,7 +584,7 @@ export function chapterWords(chapter: Chapter): number {
 const countedChapters = new Map<string, { text: string; words: number }>();
 const tailedChapters = new Map<
   string,
-  { text: string; paragraphs: number; piece: { text: string; words: number; count: number } }
+  { text: string; paragraphs: number; piece: TailPiece }
 >();
 
 /**
@@ -728,7 +733,7 @@ function ruleSection(work: Work, ruleScopes: readonly RuleScope[] | undefined): 
  * **找不到那一章（书里还没有章）就是空的一区**（2026-10-01）。~~写成一行「未知章节」~~：那是编出来的一章——发出去
  * 的字里多一段「【正在写的位置】章 （空）/ 未知章节」，模型拿着一个不存在的落点作答。空着的这一区 `renderContextList`
  * 自己会跳过，面板上照别的空区那一句说（`VariantAWrite` 的 `SelectionCard`）。后端 `context_list.py` 同一条规矩。
- * 黄金合同（`contracts/context-list-golden.json`）十二条都落在真有的章上，碰不到这一支。
+ * 黄金合同（`contracts/context-list-golden.json`）`cases` 十三条都落在真有的章上，碰不到这一支。
  */
 function selectionSection(
   work: Work,
@@ -977,7 +982,9 @@ function textSection(
  * 段的切法用 `manuscriptParagraphRanges`（正文编辑器排版那一刀）——和作者在屏幕上数的
  * 段是同一刀，也和写作简报那一块是同一刀。
  */
-function tailOf(chapter: Chapter, paragraphs: number): { text: string; words: number; count: number } {
+type TailPiece = { text: string; words: number; count: number; first: number };
+
+function tailOf(chapter: Chapter, paragraphs: number): TailPiece {
   // 切段和数字都跟着正文走，正文没变就是上一次那一份（缓存的理由见 `countedChapters`）。
   const held = tailedChapters.get(chapter.id);
   if (held !== undefined && held.text === chapter.text && held.paragraphs === paragraphs) {
@@ -988,17 +995,19 @@ function tailOf(chapter: Chapter, paragraphs: number): { text: string; words: nu
   return piece;
 }
 
-function cutTail(chapter: Chapter, paragraphs: number): { text: string; words: number; count: number } {
+function cutTail(chapter: Chapter, paragraphs: number): TailPiece {
   const ranges = manuscriptParagraphRanges(chapter.text);
   const taken = ranges.slice(Math.max(0, ranges.length - paragraphs));
   if (taken.length === 0) {
-    return { text: chapter.text, words: chapterWords(chapter), count: 0 };
+    return { text: chapter.text, words: chapterWords(chapter), count: 0, first: 1 };
   }
   const text = chapter.text.slice(taken[0].from, taken[taken.length - 1].to);
   return {
     text,
     words: manuscriptCharacterCount(text, 0, text.length),
     count: taken.length,
+    // 这一截第一段在那一章里的段号：发出去时照它标 `[N] `，不从 1 数。
+    first: ranges.length - taken.length + 1,
   };
 }
 
@@ -1009,7 +1018,7 @@ function chapterEntry(
   beatTitle: string | null,
   current: boolean,
   reason: string,
-  piece: { text: string; words: number; count: number } | null = null,
+  piece: TailPiece | null = null,
 ): ContextEntry {
   const words = piece === null ? chapterWords(chapter) : piece.words;
   const label = chapterLabel(work, chapter.id);
@@ -1031,6 +1040,7 @@ function chapterEntry(
       text: piece === null ? chapter.text : piece.text,
       current,
       beatTitle,
+      firstParagraph: piece === null ? 1 : piece.first,
     },
   };
 }
@@ -1481,22 +1491,60 @@ function focusIds(focus: NarrativePoint): string {
  * `joinBlocks` 对单行条目用一个 `\n`、多行的才用两个，所以「每一块的第一行」在一串扁平
  * 的字里认不准。
  *
- * **代价照实记**：这一刀认的是 ULID 的字形（`ids.ts` 那套 Crockford base32，26 位）。
+ * **代价照实记**：这一刀认的是 ULID 的字形（`ids.ts` 那套 Crockford base32，26 位），外加写作守则的 32 位十六进制（见 `HEX_ID`）。
  * 包里的 id 不是 ULID 的（今天只有仓库里那份开发夹具，`c1` / `m1` 那种）剥不掉，屏幕上
  * 照旧看得见。作者手上那本书里的 id 是真 ULID。
  */
 const ULID = "[0-9A-HJKMNP-TV-Z]{26}";
+/**
+ * 写作守则的 id 不是 ULID：`backend/writing_rules.py` 用的是 `uuid4().hex`（32 位十六进制）。~~只认 ULID~~ 那时守则那一行带着一串乱码上屏（作者
+ * 10-27「写作守则不要显示 id 乱码」，单子 order-be-paragraph-markers）。
+ */
+const HEX_ID = "[0-9a-f]{32}";
 /** 每一块第一行开头的「`<id> · `」。 */
-const LEADING_ID = new RegExp(`^${ULID} · `);
+const LEADING_ID = new RegExp(`^(?:${ULID}|${HEX_ID}) · `);
 /** 「当前选区」那一块头上单独一行的「章 …（· 节拍 …）」。整行摘掉。 */
 const FOCUS_IDS_LINE = new RegExp(`^章 ${ULID}(?: · 节拍 ${ULID})?$`);
 
+/**
+ * 给作者看的那一份：摘掉 id，也摘掉每段行首的段号标记（`[N] `，给 AI 认位置的，不是正文）。旧记录里没有标记，照旧。
+ */
 export function withoutIds(text: string): string {
   return text
     .split("\n")
     .filter((line) => !FOCUS_IDS_LINE.test(line))
-    .map((line) => line.replace(LEADING_ID, ""))
+    .map((line) => withoutMarker(line.replace(LEADING_ID, "")))
     .join("\n");
+}
+
+/**
+ * 交给模型的正文每段行首的段号标记（作者 10-27「现在文章标注的段落数和实际上高亮的对不上」；单子 order-be-paragraph-markers）：`[N] `，方括号、阿拉伯
+ * 数字、一个空格。~~【N】~~ 不用：书里论坛帖那种写法满是【】。后端 `agent_tools.mark_paragraph` / `numbered_text` 同一个写法（read_chapter、
+ * read_context_list、交给正文模型的前后文都用它），对拍 `contracts/context-list-golden.json` 的 `markerCases`。
+ */
+export function markParagraph(number: number, text: string): string {
+  return `[${number}] ${text}`;
+}
+
+/**
+ * 一截正文（一整章，或一章的结尾几段）每一段行首标上段号：`first` 是这一截第一段在那一章里的段号。分段同 `manuscriptParagraphRanges`（一个换行
+ * 一段，空行不算一段）；段与段之间的换行、空行原样留着。
+ */
+export function numberedText(text: string, first: number): string {
+  let out = "";
+  let at = 0;
+  manuscriptParagraphRanges(text).forEach((range, index) => {
+    out += text.slice(at, range.from) + markParagraph(first + index, text.slice(range.from, range.to));
+    at = range.to;
+  });
+  return out + text.slice(at);
+}
+
+const PARAGRAPH_MARKER = /^\[\d+\] /;
+
+/** 一行开头的段号标记（`[N] `）摘掉：给作者看的那几处（材料、「过程」里读章那一步）一律不出它。 */
+export function withoutMarker(line: string): string {
+  return line.replace(PARAGRAPH_MARKER, "");
 }
 
 /**
@@ -1541,7 +1589,8 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
     case "chapter": {
       // The beat id comes from `focus`, not from `detail`: `EntryDetail` is the
       // shape the golden contract captures whole, and a new field there moves
-      // all eleven cases.
+      // every case. (`firstParagraph` paid that price on purpose, 10-27: the
+      // paragraph number has to travel with the piece and match the backend.)
       const mark = detail.current
         ? detail.beatTitle
           ? focus.beatId
@@ -1550,7 +1599,8 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
           : "（当前章）"
         : "";
       lines.push(`${detail.chapterId} · ${entry.sendTitle}${mark}`);
-      if (detail.text.trim()) lines.push(detail.text);
+      // 每一段行首标上它在那一章里的段号（`[N] `）：AI 照它说「第几段」，不自己数（作者 10-27，真书上数错过 8–11 段）。
+      if (detail.text.trim()) lines.push(numberedText(detail.text, detail.firstParagraph));
       break;
     }
     case "brief":

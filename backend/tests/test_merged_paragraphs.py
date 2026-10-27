@@ -47,6 +47,11 @@ def _propose(book: Path, round_id: str = "r1", **change: Any) -> dict[str, Any]:
     return agent_tools.propose_text_change(str(book), THREAD, round_id, "c1", rationale="测试", **change)
 
 
+def _numbered(paragraphs: list[str]) -> list[str]:
+    """read_chapter 交回的那一份：每一条行首是叠完那一份里的段号 `[N] `（单子 order-be-paragraph-markers）。"""
+    return [f"[{number}] {text}" for number, text in enumerate(paragraphs, start=1)]
+
+
 def _read(book: Path) -> dict[str, Any]:
     return agent_tools.read_chapter(load_work(book), "c1", None, package=str(book), thread_id=THREAD)
 
@@ -71,12 +76,12 @@ def _append(book: Path, round_id: str, kind: str, target: dict[str, Any], text: 
     ({"delete_from": 3, "delete_to": 4, "head": P[2][:12], "new_text": ""}, [*P[:2], *P[4:]]),
 ], ids=["insert-after-5", "insert-at-the-end", "insert-at-the-start", "replace-3-4", "delete-3-4"])
 def test_read_chapter_shows_a_paragraph_proposal_where_adopting_it_puts_it(book: Path, change: dict[str, Any], expected: list[str]) -> None:
-    """五种写法各记一条，read_chapter 叠出来的段和段号（`paragraphs[i]` 是第 i+1 段）、叠完的整章正文都是作者采纳以后的样子。
+    """五种写法各记一条，read_chapter 叠出来的段和段号（每一条行首的 `[N]`，照叠完那一份数）、叠完的整章正文都是作者采纳以后的样子。
     刀：插入不看段号（回到 `current + text`）→ 插在中间那条红；不补换行 → 新字和前一段粘成一段，段号红。"""
     recorded = _propose(book, **change)
     assert "error" not in recorded, recorded
     result = _read(book)
-    assert result["paragraphs"] == expected and result["total"] == len(expected)
+    assert result["paragraphs"] == _numbered(expected) and result["total"] == len(expected)
     assert _merged_text(book) == "\n".join(expected)
     assert [one["item_id"] for one in result["view"]["applied"]] == [recorded["item"]["id"]]
     assert result["view"]["skipped"] == []
@@ -96,7 +101,7 @@ def test_a_paragraph_proposal_that_no_longer_fits_is_not_overlaid_and_says_why(b
     kind = "text.insert" if "after_paragraph" in target else "text.replace"
     item = _append(book, "r1", kind, target, "叠不上的字。")
     result = _read(book)
-    assert result["paragraphs"] == P
+    assert result["paragraphs"] == _numbered(P)
     [skipped] = result["view"]["skipped"]
     assert (skipped["item_id"], skipped["reason"]) == (item["id"], "drifted"), skipped
     assert words in skipped["detail"] and skipped["detail"].endswith("没叠上"), skipped["detail"]
@@ -111,7 +116,7 @@ def test_the_second_proposal_on_a_chapter_is_numbered_against_the_first_one_over
     second = _propose(book, "r2", after_paragraph=4, head="块一乙。", new_text="块二甲。")
     assert "error" not in first and "error" not in second, (first, second)
     result = _read(book)
-    assert result["paragraphs"] == [*P[:2], "块一甲。", "块一乙。", "块二甲。", *P[2:]]
+    assert result["paragraphs"] == _numbered([*P[:2], "块一甲。", "块一乙。", "块二甲。", *P[2:]])
     assert [one["item_id"] for one in result["view"]["applied"]] == [first["item"]["id"], second["item"]["id"]]
     by_book = _propose(book, "r3", replace_from=3, replace_to=3, head=P[2][:12], new_text="照书算的第三段。")
     assert by_book.get("error") == "invalid_target" and "第 3 段现在开头是『块一甲。』" in by_book["message"], by_book
@@ -127,7 +132,7 @@ def test_beat_coverage_follows_the_overlaid_numbers_and_says_which_paragraphs_ar
                                                head=agent_tools._addressable_paragraphs(book_text)[1][:12], new_text="块一甲。\n块一乙。")
     assert "error" not in recorded, recorded
     result = agent_tools.read_chapter(load_work(seeded), "c3", None, package=str(seeded), thread_id=THREAD)
-    assert result["paragraphs"][2:4] == ["块一甲。", "块一乙。"]
+    assert result["paragraphs"][2:4] == ["[3] 块一甲。", "[4] 块一乙。"]
     assert result["beat_coverage"] == (
         "已有节拍盖到第 1–2 段、第 5–7 段；第 8–9 段还空着，没有归进任何节拍；第 3–4 段是这条对话里还没采纳的提议写的，归进哪一个节拍要等作者"
         "采纳时才定。" + agent_tools.BEATS_ON_BOOK_NOTE

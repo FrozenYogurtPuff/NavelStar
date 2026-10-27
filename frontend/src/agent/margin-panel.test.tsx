@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import type { CardRef } from "../cardRef";
 import { cardsBook } from "../cardTemplates.testkit";
+import { withoutIds } from "../contextList";
 import { work } from "../fixture";
 import { bindFloatLayoutBook, createWindow, minimizeWindow, openCardInTab, updateFloatLayout } from "../floatLayout";
 import { relationLabel } from "../model";
@@ -308,7 +309,11 @@ describe("页边协作接进 MarginPanel", () => {
 
     const processTabs = screen.getAllByRole("tab", { name: /^过程 · / });
     fireEvent.click(processTabs[processTabs.length - 1]);
-    expect(shownContextList()).toBe(forwarded);
+    // 屏幕那一份摘掉 id 和每段行首的段号 `[N] `（`withoutIds`，单子 order-be-paragraph-markers），别的一字不差；送出去的那一份带着段号。
+    expect(forwarded).toMatch(/^\[1\] /m);
+    const shown = shownContextList();
+    expect(shown).not.toMatch(/^\[\d+\] /m);
+    expect(shown).toBe(withoutIds(forwarded));
 
     // 屏幕上那一段和请求体一致还不够：那两份都在「协作」那一格里，一起错了就一起绿。
     // 所以再把作者**确认的地方**——「正在参考」里勾着的那些行——钉进去一遍。

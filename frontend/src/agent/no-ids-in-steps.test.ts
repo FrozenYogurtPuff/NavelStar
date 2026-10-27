@@ -277,11 +277,16 @@ const say = (name: string, args: Record<string, unknown>) =>
 const basis = (name: string, args: Record<string, unknown>) =>
   basisLine(name, args, noName, noName, noCard, noName, noCount, null);
 
+/** 写作守则 id 的样子（32 位十六进制，`uuid4().hex`）。 */
+const RULE_HEX = "3f9a1c0e7b2d4a6f8e1c5b9d0a7f3e21";
+
 /** 出来的话里不许有的东西。 */
 const LEAKS: { what: string; pattern: RegExp }[] = [
   { what: "ULID", pattern: /[0-9A-HJKMNP-TV-Z]{26}/i },
   { what: "UUID", pattern: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i },
   { what: "0x…", pattern: /\b0x[0-9a-f]+/i },
+  // 写作守则的 id：32 位十六进制（`backend/writing_rules.py` 的 `uuid4().hex`），不是 ULID（单子 order-be-paragraph-markers）。
+  { what: "32 位十六进制", pattern: /[0-9a-f]{32}/i },
   { what: "JSON 数组", pattern: /\[[^\]]*\]/ },
   { what: "JSON 对象", pattern: /\{"/ },
 ];
@@ -355,6 +360,7 @@ describe("「过程」「参考了」里不印编号（作者 2026-10-15）", ()
     // 「没找到」喂给会这么回的那几个（`READERS` 认得的读工具）；认不出的工具原样印回包是另一条规矩（`stepDescription` 那一支「不藏」）。
     for (const name of Object.keys(contract).filter((one) => READERS[one] !== undefined)) {
       check(`${name} · 没找到`, name, { found: false, message: `查不到：章节「${ghost}」`, reason: `找不到章「${ghost}」` });
+      check(`${name} · 没找到守则`, name, { found: false, message: `查不到：写作守则「${RULE_HEX}」` });
     }
     check("read_chapter · 只有 id", "read_chapter", { found: true, chapter_id: ghost, paragraphs: ["雨落到第三更才停。"], total: 1 });
     check("list_chapters · 只有 id", "list_chapters", { items: [{ id: ghost, word_count: 120 }], total: 1 });

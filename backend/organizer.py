@@ -9,8 +9,8 @@
 
 **做什么**：开着的那本书，每章问一次「索引模型」（`settings.organizer_selection`；没指定就不整理，**不拿对话模型顶替**），交回摘要、关键事件
 （带段号区间）、出场名字、这一章埋下 / 回收的事，存进 `derived/organizer.sqlite3`（`organizer_store`）。只写 `derived/`、不碰书，所以锁定、
-只读锁定都不管它。说明在 `organizer_instructions.md`（每次现读）；输入是章标题、上一章的摘要（衔接用）、带段号的正文（`【12】……`，1 起，
-段号同 `read_chapter` 的 `_addressable_paragraphs`：一个换行一段，空行不算一段）。
+只读锁定都不管它。说明在 `organizer_instructions.md`（每次现读）；输入是章标题、上一章的摘要（衔接用）、带段号的正文（每段行首 `[12] `，1 起，
+~~`【12】`~~ 10-27 换成和 `read_chapter` 同一个写法 `agent_tools.mark_paragraph`；段号同 `read_chapter` 的 `_addressable_paragraphs`：一个换行一段，空行不算一段）。
 
 **哪一章要整理**：有正文，而且没有整理记录，或者记录的 `text_hash`（整理时那一份正文的 sha256）和现在的正文对不上。改回原文（哈希又对上）
 就不用再整理；还原历史以后对得上的照样算整理过（还原不删这个库，见 `history.restore_version`）。只看正文：改章名、挪位置不重整。
@@ -248,15 +248,18 @@ def _previous_summary(book: Sequence[ChapterText], index: int, digests: dict[str
 
 
 def chapter_prompt(chapter: ChapterText, previous: str) -> str:
-    """交给索引模型的那一份：章标题、上一章的摘要、带段号的正文（`【N】`，1 起）。"""
+    """交给索引模型的那一份：章标题、上一章的摘要、带段号的正文（每段行首 `[N] `，1 起；同 `read_chapter` 的 `mark_paragraph`，单子 order-be-paragraph-markers：
+    ~~`【N】`~~ 不用，书里论坛帖那种写法满是【】）。"""
+    from .agent_tools import mark_paragraph
+
     lines = [f"章标题：{chapter.title}", "", f"上一章的摘要（衔接用）：{previous}", "",
-             f"正文（共 {len(chapter.paragraphs)} 段，每段前面是段号，从 1 起）："]
-    lines.extend(f"【{number}】{paragraph}" for number, paragraph in enumerate(chapter.paragraphs, start=1))
+             f"正文（共 {len(chapter.paragraphs)} 段，每段行首的 [N] 是段号，从 1 起；[N] 不是正文）："]
+    lines.extend(mark_paragraph(number, paragraph) for number, paragraph in enumerate(chapter.paragraphs, start=1))
     return "\n".join(lines)
 
 
 class KeyEventOutput(BaseModel):
-    from_paragraph: int = Field(description="起始段号（正文里的【N】，从 1 起）")
+    from_paragraph: int = Field(description="起始段号（正文每段行首的 [N]，从 1 起）")
     to_paragraph: int = Field(description="结束段号（含）；只占一段就和 from_paragraph 写同一个数")
     text: str = Field(description="一句话说这件事")
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildContextList, renderContextList } from "./contextList";
+import { buildContextList, numberedText, renderContextList, withoutIds } from "./contextList";
 import type { ContextFocus, ContextListOptions } from "./contextList";
 // 合同正文，不是 fixture：仓库根 contracts/ 下那一份，后端的移植读的是同一个文件。
 // `?raw` 而非 JSON import —— tsconfig 没开 resolveJsonModule，照 model.test.ts
@@ -45,6 +45,8 @@ type PlanFieldCase = {
   expectPlan: Record<string, unknown>;
 };
 
+type MarkerCase = { id: string; text: string; first: number; expect: string };
+
 type RuleScopeCase = {
   id: string;
   why: string;
@@ -60,6 +62,8 @@ const golden = JSON.parse(goldenRaw) as {
   fieldCase: FieldCase;
   planFieldCase: PlanFieldCase;
   ruleScopeCases: { why: string; cases: RuleScopeCase[] };
+  markerCases: { why: string; cases: MarkerCase[] };
+  numberedCase: { why: string; caseId: string; expect: Record<string, { included: boolean; text: string }> };
 };
 
 describe("上下文清单黄金合同", () => {
@@ -143,5 +147,36 @@ describe("写作守则的适用范围（ruleScopeCases）", () => {
     expect(renderContextList({ ...list, sections: [section] })).toBe(one.expect.text);
     // 带了这个选项，清单把它原样带出来（发的时候照它填 `forwardedProps.ruleScopes`）；没带就没有这一格。
     expect(list.ruleScopes).toEqual(one.ruleScopes ?? undefined);
+  });
+});
+
+/**
+ * 段号标记（作者 10-27「现在文章标注的段落数和实际上高亮的对不上」，单子 order-be-paragraph-markers）：交给模型的整章正文每段行首标 `[N] `。
+ * 合同 `markerCases` 钉着标法（后端 `test_context_list.py::test_paragraph_markers_match_the_golden` 读同一份）；`numberedCase` 钉着
+ * 「结尾几段」那一例每一章那一块发出去的样子——段号是那一章里的真段号，不从 1 数（后端
+ * `test_tail_paragraphs_reach_the_model_with_their_real_numbers` 拿 read_context_list 交给 AI 的那一份比同一份）。
+ */
+describe("段号标记（markerCases）", () => {
+  it("用例表不是空的", () => {
+    expect(golden.markerCases.cases.length).toBeGreaterThan(0);
+  });
+
+  it.each(golden.markerCases.cases.map((one) => [one.id, one] as const))("%s", (_id, one) => {
+    expect(numberedText(one.text, one.first)).toBe(one.expect);
+    // 给作者看的那一份（`withoutIds`）摘掉加上去的那一个，回到原文。
+    expect(withoutIds(one.expect)).toBe(one.text);
+  });
+});
+
+describe("交给模型的章正文带真段号（numberedCase）", () => {
+  it("「结尾几段」那一例：发出去的每一章那一块照它在那一章里的段号标", () => {
+    const spec = golden.numberedCase;
+    const one = golden.cases.find((item) => item.id === spec.caseId)!;
+    const sent = renderContextList(buildContextList(golden.work, one.focus, one.now, one.options));
+    const blocks = Object.values(spec.expect).filter((block) => block.included && block.text.trim() !== "");
+    expect(blocks.length).toBeGreaterThan(1);
+    blocks.forEach((block) => expect(sent).toContain(block.text));
+    // 前一章只带了结尾两段：它那一块从第 6 段起，不是 [1]。
+    expect(blocks.some((block) => block.text.startsWith("[6] "))).toBe(true);
   });
 });

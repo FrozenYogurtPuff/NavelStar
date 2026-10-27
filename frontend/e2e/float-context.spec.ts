@@ -136,8 +136,15 @@ test("浮窗里开着的设定卡、最小化窗口里的一章：两行带「�
   await sidebar(page).screenshot({ path: resolve(SHOTS, "1b-float-row-setting.png") });
 
   // —— 发一句：两段全文都在请求体里。——
+  // 章正文送出去时每段行首带段号（`[N] `，单子 order-be-paragraph-markers）：逐段带号比，整章原文不再原样出现。切段照「一个换行一段、
+  // 空行和只有空格制表符的行算分隔」，这里另写一份、不借产品的 `numberedText`。
+  const numbered = chapter.text
+    .split(/\n(?:[\t ]*\n)*/)
+    .filter((one) => one !== "")
+    .map((one, index) => `[${index + 1}] ${one}`);
+  expect(numbered.length).toBeGreaterThan(1);
   const first = await send(page, "这两张参考卡你都看到了吗？");
-  expect(first).toContain(chapter.text);
+  for (const line of numbered) expect(first).toContain(line);
   expect(first).toContain(`k5 · ${cheng.title}`);
   expect(first).toContain(cheng.description);
 
@@ -152,7 +159,7 @@ test("浮窗里开着的设定卡、最小化窗口里的一章：两行带「�
   await expect(rowOf(page, "text:c3").getByRole("checkbox")).not.toBeChecked();
   await expect(rowOf(page, "text:c3").locator("[data-context-float]")).toBeVisible();
   const second = await send(page, "那就只看程录事。");
-  expect(second).not.toContain(chapter.text);
+  for (const line of numbered) expect(second).not.toContain(line);
   expect(second).not.toContain("c3 · 第3章 青绫纸");
   expect(second).toContain(cheng.description);
 });

@@ -9964,6 +9964,8 @@ function manualEntry(
           text: chapter.text,
           current: false,
           beatTitle: null,
+          // 手动加进来的是整章：发出去的段号从 1 起（`numberedText`，单子 order-be-paragraph-markers）。
+          firstParagraph: 1,
         },
       };
     }

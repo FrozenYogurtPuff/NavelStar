@@ -19,7 +19,7 @@ import pytest
 
 from backend import agent as agent_module
 from backend import fulltext_index
-from backend.agent_tools import read_chapter, search_text
+from backend.agent_tools import read_chapter, search_text, without_marker
 from backend.history import create_version, restore_version
 from backend.manuscript import save_chapter_text
 from backend.storage import create_package, load_work
@@ -58,12 +58,13 @@ def _book(tmp_path: Path, name: str = "fulltext.navelstar") -> Path:
 
 
 def _reference(work: dict[str, Any], terms: list[str]) -> list[tuple[str, int]]:
-    """逐段子串，独立写的：段落从 `read_chapter` 拿（整章读，段数不过 100），每个词都 `in` 那一段才算，书序。"""
+    """逐段子串，独立写的：段落从 `read_chapter` 拿（整章读，段数不过 100；行首的段号标记 `[N] ` 摘掉再比），每个词都 `in` 那一段才算，书序。"""
     found: list[tuple[str, int]] = []
     for chapter in work["chapters"]:
         read = read_chapter(work, chapter["id"], None, (0, 1000))
         for number, paragraph in enumerate(read["paragraphs"], start=1):
-            if all(term in paragraph for term in terms):
+            assert paragraph.startswith(f"[{number}] "), paragraph
+            if all(term in without_marker(paragraph) for term in terms):
                 found.append((chapter["id"], number))
     return found
 
@@ -260,8 +261,9 @@ def test_paragraph_numbers_and_windows_match_read_chapter_word_for_word(tmp_path
         assert result["found"] is True and result["hits"], query
         for hit in result["hits"]:
             read = asyncio.run(agent_module.read_chapter_tool(context, hit["chapter_id"], paragraph_start=hit["read_from"], paragraph_end=hit["read_to"]))
+            # 段号就是 read_chapter 每一条行首的那个 `[N]`（单子 order-be-paragraph-markers）。
             numbered = dict(enumerate(read["paragraphs"], start=hit["read_from"] + 1))
-            assert numbered[hit["paragraph_no"]] == hit["paragraph"]
+            assert numbered[hit["paragraph_no"]] == f"[{hit['paragraph_no']}] {hit['paragraph']}"
             assert all(term in hit["paragraph"] for term in query.split())
             if hit["paragraph_no"] == 1:
                 assert hit["before"] == ""

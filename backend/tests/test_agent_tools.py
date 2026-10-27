@@ -639,7 +639,8 @@ def test_chapter_tool_start_only_reads_to_chapter_end(seeded) -> None:
     work = {"chapters": [{"id": "short", "text": "\n\n".join(f"段落{i}" for i in range(5))}]}
     result = read_chapter(work, "short", "t1", (3, 103))
     assert result["found"] is True
-    assert result["paragraphs"] == ["段落3", "段落4"]
+    # 行首是那一章里的真段号：从第 4 段（下标 3）读起，第一条是 [4]（单子 order-be-paragraph-markers）。
+    assert result["paragraphs"] == ["[4] 段落3", "[5] 段落4"]
     assert result["paragraph_range"] == {"start": 3, "end": 5}
 
 
@@ -668,7 +669,7 @@ def test_search_text_explicitly_reports_missing() -> None:
 def test_read_chapter_supports_frontend_paragraph_ranges_and_missing() -> None:
     work = {"chapters": [{"id": "c", "title": "章", "text": "\n\n第一段\n\n第二段"}]}
     result = read_chapter(work, "c", "t2", (0, 1))
-    assert result["paragraphs"] == ["第一段"]
+    assert result["paragraphs"] == ["[1] 第一段"]
     assert result["now"] == {"id": "t2", "title": "⚠ 查不到这个时间点", "order": None}
     assert result["total"] == 2
     assert read_chapter(work, "c", "t2", (-1, 1))["found"] is False
@@ -685,7 +686,7 @@ def test_empty_chapter_has_no_fake_paragraph_but_whitespace_is_addressable() -> 
     assert newline["found"] is True
     assert newline["paragraphs"] == [] and newline["total"] == 0
     spaces = read_chapter({"chapters": [{"id": "c", "text": "  "}]}, "c", None, (0, 1))
-    assert spaces["paragraphs"] == ["  "] and spaces["total"] == 1
+    assert spaces["paragraphs"] == ["[1]   "] and spaces["total"] == 1
 
 
 def test_setting_card_projects_and_exposes_not_yet_context(seeded) -> None:

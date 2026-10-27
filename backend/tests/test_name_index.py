@@ -26,7 +26,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 import backend.agent as agent_module
 from backend import name_index, organizer, organizer_store
 from backend import settings as settings_module
-from backend.agent_tools import _addressable_paragraphs
+from backend.agent_tools import _addressable_paragraphs, without_marker
 from backend.app import create_app
 from backend.manuscript import save_chapter_text
 from backend.organizer import Organizer, text_hash
@@ -260,7 +260,9 @@ def test_lookup_paragraph_numbers_read_back_the_same_paragraph_through_read_chap
     for one in result["occurrences"]:
         read = asyncio.run(agent_module.read_chapter_tool(ctx, one["chapter_id"], paragraph_start=one["read_from"],
                                                           paragraph_end=one["read_to"]))
-        (paragraph,) = read["paragraphs"]
+        (marked,) = read["paragraphs"]
+        assert marked.startswith(f"[{one['read_to']}] ")
+        paragraph = without_marker(marked)
         assert paragraph[:name_index.EXCERPT_LENGTH] == one["excerpt"]
         assert any(alias in paragraph for alias in result["name"]["aliases"])
     assert len(result["occurrences"][2]["excerpt"]) == name_index.EXCERPT_LENGTH  # 长的那一段只给前 60 字

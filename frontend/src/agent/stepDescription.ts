@@ -17,6 +17,7 @@
  * 长度不在这里管：超过 5 行由「想了想」那个折叠件截住（`CollabRound`）。
  */
 
+import { withoutMarker } from "../contextList";
 import { looksLikeId, namingIds, withoutIds } from "../idLike";
 
 type Json = Record<string, unknown>;
@@ -240,7 +241,11 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
       出现的编号、主键等uuid系乱码」）——真书里这一格是一串 ULID，只剩章名。
     */
     const head = [idAsName(str(result.chapter_id)), str(result.chapter_title)].filter((part) => part !== null).join(" · ");
-    const paragraphs = list(result.paragraphs).map(str);
+    // 每一条行首的段号标记（`[N] `，给 AI 认位置的，单子 order-be-paragraph-markers）不给作者看；旧记录里没有，照旧。
+    const paragraphs = list(result.paragraphs).map((one) => {
+      const text = str(one);
+      return text === null ? null : withoutMarker(text);
+    });
     const total = typeof result.total === "number" ? result.total : null;
     return joined([
       head === "" ? null : head,
