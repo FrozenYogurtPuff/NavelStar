@@ -1512,7 +1512,8 @@ describe("每一轮顶上的号与时间", () => {
         }),
     });
     renderThread();
-    await waitFor(() => expect(screen.getByText("第 1 轮 · 5 分钟前")).toBeInTheDocument());
+    // 轮次、时间各占一格（单子 order-fe-round-head-narrow），认第一段整段的字。
+    await waitFor(() => expect(document.querySelector('[data-round-index="0"] [data-round-lead]')?.textContent).toBe("第 1 轮 · 5 分钟前"));
 
     await send("沈砚是谁？");
     await waitFor(() => expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument());

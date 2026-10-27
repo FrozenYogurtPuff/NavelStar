@@ -391,26 +391,26 @@ describe("气泡上那一档", () => {
   ] as const)("%s：抬头那一行后面跟一格「%s」，同那一行一样大、一样淡", (mode, text) => {
     render(<CollabRound round={storedRound(mode)} ordinal={2} nowTimeId={null} lookups={LOOKUPS} />);
     expect(head().querySelector(`[data-round-mode="${mode}"]`)).not.toBeNull();
-    expect(head().firstElementChild?.textContent).toBe(text);
+    expect(head().textContent).toBe(text);
   });
 
   it("auto：照旧「AI 自动 · 第 N 步」，抬头上不另标", () => {
     render(<CollabRound round={storedRound("auto")} ordinal={2} nowTimeId={null} lookups={LOOKUPS} auto={{ step: 3, line: null }} />);
     expect(head().querySelector("[data-round-mode]")).toBeNull();
-    expect(head().firstElementChild?.textContent).toBe("第 2 轮");
+    expect(head().textContent).toBe("第 2 轮");
     expect(document.querySelector("[data-auto-head]")?.textContent).toBe("AI 自动 · 第 3 步");
   });
 
   it("auto、那一轮没带步数（`round.auto` 认不出）：抬头上也不标「全自动模式」，同那一轮气泡上的一样不另起一种说法", () => {
     render(<CollabRound round={storedRound("auto")} ordinal={2} nowTimeId={null} lookups={LOOKUPS} />);
     expect(head().querySelector("[data-round-mode]")).toBeNull();
-    expect(head().firstElementChild?.textContent).toBe("第 2 轮");
+    expect(head().textContent).toBe("第 2 轮");
   });
 
   it("null（旧轮、老后端）：什么都不标", () => {
     render(<CollabRound round={storedRound(null)} ordinal={2} nowTimeId={null} lookups={LOOKUPS} />);
     expect(head().querySelector("[data-round-mode]")).toBeNull();
-    expect(head().firstElementChild?.textContent).toBe("第 2 轮");
+    expect(head().textContent).toBe("第 2 轮");
   });
 });
 

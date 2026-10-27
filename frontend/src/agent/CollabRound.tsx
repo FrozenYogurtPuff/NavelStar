@@ -578,38 +578,59 @@ export function CollabRound({
         右边是这一轮用的模型（作者 10-16：「模型信息移动到 第 7 轮 · 2 分钟前 右侧」；~~气泡右上角、和页签同一行~~，作者 2026-10-15 那一版）。
         右边留出删除 × 的位置（`pr-5`），指上去 × 冒出来时不压住模型名。
       */}
-      <div data-round-head="" className={`flex items-baseline justify-between gap-3 text-[11px] text-[#b3a89c]${onDelete !== undefined ? " pr-5" : ""}`}>
-        {/*
-          「第 N 轮 · 钉在哪 · 时间」一段不折（`whitespace-nowrap`，同原来的 `shrink-0`：这一格最窄也就缩到它那么宽，让模型名去折）。
-        */}
-        <span>
-          <span className="whitespace-nowrap">
+      {/*
+        排法（作者 10-27：「侧边栏较窄的时候，第 1 轮 · 第1章 第十四级台阶与公款报销 · 刚刚 会超过容器，模型名 gemini-4-argon 会挤压到极大的高度」；
+        单子 order-fe-round-head-narrow，CONTROL 定）：两段，一层 `flex-wrap`，最多两行。
+        - 第一段「第 N 轮 · 钉在哪 · 时间」（`data-round-lead`）：一段不折。轮次、时间不缩不截；**只有钉在哪（章名）能缩**，缩了截成省略号，`title` 看全名。
+          这一段比整行还宽时它独占第一行、缩章名。~~整段 `shrink-0` / `whitespace-nowrap`~~（10-01 起就是这样）：章名一长这一段就冲出气泡，右边的模型名
+          只剩一个字宽、一个字一行往下排（`overflow-wrap: anywhere`），把抬头撑得老高。
+        - 第二段「· 档位 · · · 模型名」（`data-round-tail`）：放得下就跟在第一段后面（宽的时候一行，和原来一样）；放不下**整段**折到第二行。档位不折不缩；
+          模型名永远一行（`whitespace-nowrap`），靠右，第二行也放不下就截、省略号、`title` 看全名。
+        - 两段之间没有间隔类：第二段打头那个「 · 」自己带着空格（`whitespace-pre`，flex 里的首尾空格不保留就会贴上）。没有档位只有模型名时，模型名左边
+          留 12px（`pl-3`），不贴着时间。
+        右边留出删除 × 的位置（`pr-5`），指上去 × 冒出来时不压住模型名。
+      */}
+      <div
+        data-round-head=""
+        className={`flex flex-wrap items-center gap-y-0.5 text-[11px] leading-4 text-[#b3a89c]${onDelete !== undefined ? " pr-5" : ""}`}
+      >
+        <span data-round-lead="" className="flex min-w-0 items-center">
+          <span data-round-ordinal="" className="shrink-0 whitespace-nowrap">
             第 {ordinal} 轮
-            {where !== null && (
-              <>
-                {" · "}
-                <span data-round-focus="">{where}</span>
-              </>
-            )}
-            {time !== null && ` · ${time}`}
           </span>
-          {/*
-            这一轮当时是哪一档（三个模式，作者 10-26；单子 order-fe-ai-modes 第 4 条）：同这一行一样大、一样淡，不上色。全自动模式那几轮照旧
-            「AI 自动 · 第 N 步」（气泡上那一行），不另标；旧轮（`null`）什么都不标。
-            窄的时候整段折到下一行（前面那个空格是能折的地方）：~~和上面那一段一起放在 `shrink-0` 里~~——侧栏拖到最窄 260px 时这一行撑出 30px 横向滚动条
-            （fe 10-27 门槛 collection-stack.spec.ts 两条红在这里）。
-          */}
-          {modeTag !== null && (
+          {where !== null && (
             <>
-              {" "}
-              <span className="whitespace-nowrap">
-                {"· "}
-                <span data-round-mode={modeTag.mode}>{modeTag.text}</span>
+              <span aria-hidden="true" className="shrink-0 whitespace-pre">
+                {" · "}
+              </span>
+              <span data-round-focus="" title={where} className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+                {where}
               </span>
             </>
           )}
+          {time !== null && (
+            <span data-round-time="" className="shrink-0 whitespace-pre">
+              {` · ${time}`}
+            </span>
+          )}
         </span>
-        {modelText !== null && <ModelTag text={modelText} />}
+        {(modeTag !== null || modelText !== null) && (
+          // `grow`（只放大，基础宽照内容算）：~~`flex-1`~~ 是 `flex: 1 1 0%`，基础宽 0，折不折行按 0 算、永远「放得下」，这一段就从不折到第二行，硬挤在
+          // 第一行冲出去（fe 10-27 e2e 316 / 520 宽量出来的）。
+          <span data-round-tail="" className="flex min-w-0 grow items-center">
+            {/*
+              这一轮当时是哪一档（三个模式，作者 10-26；单子 order-fe-ai-modes 第 4 条）：同这一行一样大、一样淡，不上色。全自动模式那几轮照旧
+              「AI 自动 · 第 N 步」（气泡上那一行），不另标；旧轮（`null`）什么都不标。
+            */}
+            {modeTag !== null && (
+              <span className="shrink-0 whitespace-pre">
+                {" · "}
+                <span data-round-mode={modeTag.mode}>{modeTag.text}</span>
+              </span>
+            )}
+            {modelText !== null && <ModelTag text={modelText} />}
+          </span>
+        )}
       </div>
       <UserBubble text={round.question} quote={round.quote ?? null} onQuote={onQuote} auto={auto} />
       <Sources
@@ -697,8 +718,17 @@ export function CollabRound({
  * （`function::scripted_response`、`claude-opus-4-8-20260101`），不断就把协作栏撑出横向滚动条（门槛 @ b94e8ac 侧栏 260 宽时红过）。
  */
 function ModelTag({ text }: { text: string }) {
+  /*
+    永远一行（作者 10-27：「模型名 gemini-4-argon 会挤压到极大的高度」）：~~`[overflow-wrap:anywhere]`，一个词也能断~~（10-15 `cb9e8ad`，那时怕一长串
+    不带空格的名字撑出气泡）——旁边那一段一不让，它就只剩一个字宽、一个字一行。现在不折：放不下由抬头整段挪到第二行，第二行也放不下就截、省略号，
+    指上去看全名。靠右（`ml-auto`），左边留 12px 不贴着前面那一段。
+  */
   return (
-    <span data-round-model="" className="min-w-0 text-right text-[11px] leading-4 text-[#b3a89c] [overflow-wrap:anywhere]">
+    <span
+      data-round-model=""
+      title={text}
+      className="ml-auto min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pl-3 text-right text-[11px] leading-4 text-[#b3a89c]"
+    >
       {text}
     </span>
   );

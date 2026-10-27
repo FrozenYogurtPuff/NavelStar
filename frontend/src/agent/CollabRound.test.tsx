@@ -90,7 +90,8 @@ describe("一轮 · 抬头与气泡", () => {
   it("抬头写第几轮和相对时间", () => {
     const createdAt = new Date(Date.now() - 5 * 60_000).toISOString();
     renderRound(makeRound([text("答")], { createdAt }));
-    expect(screen.getByText("第 2 轮 · 5 分钟前")).toBeInTheDocument();
+    // ~~`getByText("第 2 轮 · 5 分钟前")`~~：轮次和时间各占一格（时间单独不缩，单子 order-fe-round-head-narrow），字拆在两个元素里；认第一段整段的字。
+    expect(document.querySelector("[data-round-lead]")?.textContent).toBe("第 2 轮 · 5 分钟前");
   });
 
   it("时间不在手上就只写第几轮，不印一个猜的时间", () => {
@@ -1481,6 +1482,32 @@ describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
     // 26.7 在 10 以上取整（`formatTps`）。
     expect(cells).toEqual(["↑ 12.3k", "↓ 80", "缓存 读 10.0k", "4.2 s", "27 tok/s"]);
     expect(container.querySelector('[data-usage-cell="elapsed"]')?.getAttribute("title")).toBe("这一轮从发出到结束 4.2 s，首字 1.2 s");
+  });
+
+  /*
+    窄侧栏（作者 10-27：「第 1 轮 · 第1章 第十四级台阶与公款报销 · 刚刚 会超过容器，模型名 gemini-4-argon 会挤压到极大的高度」；单子
+    order-fe-round-head-narrow）：只有章名那一段能缩、缩了截，`title` 看全名；轮次、时间不缩；模型名不折、截了也看得到全名。jsdom 量不出宽，这里认的是
+    排法本身（类名、`title`），挤的时候长什么样由 e2e `round-head.spec.ts` 量。
+  */
+  it("抬头的排法：章名那一段能缩、截成省略号、title 是全名；轮次、时间不缩；模型名那一格不折行、title 是全名", () => {
+    const createdAt = new Date(Date.now() - 2 * 60_000).toISOString();
+    const { container } = renderRound(
+      makeRound([text("答")], { model: MODEL, createdAt, focus: { kind: "chapter", id: "c3" } }),
+      { showFocus: true },
+    );
+    const classes = (selector: string) => [...(container.querySelector(selector)?.classList ?? [])];
+    const focus = container.querySelector("[data-round-focus]") as HTMLElement;
+    expect(focus.textContent).not.toBe("");
+    expect(focus.getAttribute("title")).toBe(focus.textContent);
+    expect(classes("[data-round-focus]")).toEqual(expect.arrayContaining(["min-w-0", "overflow-hidden", "text-ellipsis", "whitespace-nowrap"]));
+    expect(classes("[data-round-focus]")).not.toContain("shrink-0");
+    for (const fixed of ["[data-round-ordinal]", "[data-round-time]"]) expect(classes(fixed)).toContain("shrink-0");
+    const model = container.querySelector("[data-round-model]") as HTMLElement;
+    expect(model.getAttribute("title")).toBe(model.textContent);
+    expect(classes("[data-round-model]")).toEqual(expect.arrayContaining(["whitespace-nowrap", "overflow-hidden", "text-ellipsis"]));
+    expect(classes("[data-round-model]").some((name) => name.includes("overflow-wrap"))).toBe(false);
+    // 字照旧连得起来：「第 2 轮 · 钉在哪 · 2 分钟前」。
+    expect(container.querySelector("[data-round-lead]")?.textContent).toBe(`第 2 轮 · ${focus.textContent} · 2 分钟前`);
   });
 
   it("模型名在「第 N 轮 · 时间」那一行右边（作者 10-16），有页签的那一轮页签那一行没有，整张卡只有这一处", () => {
