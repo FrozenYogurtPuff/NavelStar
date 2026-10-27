@@ -2984,3 +2984,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - fe 10 把都红；
     - CONTROL 打 MM1（只读锁定时按钮不铺琥珀底）红 1（`knife/mut-mm.py`）。
   - 作者看过截图回「可以的」。只动前端，不停 8000。
+- 10-27 · **发包 local-34（2a3546f）**：https://github.com/FrozenYogurtPuff/NavelStar/releases/tag/local-34 。作者「可以的，完成后出local-34」。
+  - 内容：正文模型和两段交接单、三个模式（左下角下拉，重做过样子）、一章分几块写的段号修好、本地更新包自动升级。
+  - **第一个新布局（`versions/<版本>/`）、带正式签名的版本**：从 local-33 及以前换过来要手动换一次；以后放进 update 文件夹自动升级。CHANGELOG 头一段写明，并请留意 Windows 上第一次自动升级。
+  - 本机拼三个包，用正式私钥签名；verify-release 认新布局，用正式公钥逐文件核过三个包都 OK；macos-arm64 冒烟 9 步全过（不给私钥，不跑升级那几步）。Windows 冒烟、macos-x64 冒烟本机跑不了，没跑。
+  - 出包过程一处波折：第一次 publish 秘密扫描过了（47 个提交，0 命中），推 main 时 SSH 连接被断（`Connection closed … port 22`），脚本在推那一步就停了，没建 Release、远端没动。查过 ls-remote 能连上以后重跑 publish，一次过：推 9102391..2a3546f，四个附件大小和本机逐个对上。
