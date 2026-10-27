@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { EDIT_LABEL, MODE_HINT, MODE_LABEL, SUB_LABEL, type EditMode, type ModeChoice } from "../api/aiMode";
 import { LAYER } from "../layers";
-import { Chevron } from "../ui";
+import { Chevron, Glyph } from "../ui";
 
 /**
  * 协作框左下角那个下拉：三个模式（作者 10-26，调研第十一节；单子 order-fe-ai-modes 第 1 条）。替掉~~左下角「自动模式」那颗开关~~和~~右边「只读锁定」
@@ -19,19 +19,103 @@ import { Chevron } from "../ui";
  *
  * 菜单默认从按钮左边往右展开、子菜单默认往右飞出；右边放不下（窄窗口里协作栏缩成右下角那个浮窗、协作栏换到右边那一格的时候）就往左（`menuAlign` /
  * `subSide`）。
+ *
+ * **样子**（作者 10-27：「没有质感，不要加边框，而且不同模式请使用不同 icon」「> 的弯曲程度和字体太小了，改变icon」；单子 order-fe-mode-menu-polish，
+ * 设计 CONTROL 定）：
+ * - 一个模式一个画的图标（`LOOK`；图标在 `ui.tsx` 的 `drawnGlyphs`）：只读锁定一把锁（琥珀）、允许修改一支墨色的笔、正文需复核同一支笔 + 右下角
+ *   黄点、连贯修改同一支笔 + 右下角绿点（作者 10-27 改：「正文需复核，是笔右下角一个黄点；连贯修改是笔右下角一个绿点」）、全自动模式四角星（`auto-*`
+ *   那一家，同「AI 自动 · 第 N 步」）。
+ * - 收起时：~~带边框的小胶囊 + 小圆点~~，不画边框、不铺底，同右边模型那两个下拉（`AgentPicker` 的 `inline`）；指上去、展开时铺一层淡暖灰。只读锁定
+ *   时一直铺淡琥珀底：作者 10-21 要过「不用点开就看得出这本书锁着」。
+ * - 菜单：~~描边的白框~~，只靠阴影和暖白底分出来；每一行左边图标装在模式色很淡的小圆底里，中间名字 14px、小字 12.5px（~~11px~~，作者嫌小），
+ *   右边现在这一档一个对勾（颜色跟这一档的记号走）；「允许修改」那一行右边是画的 `Chevron` 朝右（~~打出来的 `›` 装在小方框里~~：仓库的规矩是箭头一律画，见 `ui.tsx` 的
+ *   `Chevron` 上面那段）。
  */
 
 type Row = "readonly" | "edit" | "auto";
 const ROWS: readonly Row[] = ["readonly", "edit", "auto"];
 const SUBS: readonly EditMode[] = ["review", "continuous"];
-/** 菜单的宽（`w-[248px]`）、子菜单的宽（`w-[268px]`）：量右边放不放得下用。 */
-const MENU_WIDTH = 248;
-const SUB_WIDTH = 268;
+/**
+ * 菜单的宽（`w-[320px]`）、子菜单的宽（`w-[300px]`）：量右边放不放得下用。~~300 / 280~~（单子给的数）：小字不截以后，加 20px 让长的那两句少折一行。
+ */
+const MENU_WIDTH = 320;
+const SUB_WIDTH = 300;
 const SUB_GAP = 4;
 /** 离窗口右边至少留这么多。 */
 const EDGE = 8;
 
 const rowOf = (value: ModeChoice): Row => (value === "readonly" ? "readonly" : value === "auto" ? "auto" : "edit");
+
+/**
+ * 每一样的图标（`drawnGlyphs` 里的名字）、图标的颜色、小圆底那一层淡色（同时是点外面那一圈的底色，`--glyph-halo`）、选中时名字的样子、对勾的颜色。
+ * 收起的按钮按停在哪一档取（复核 / 连贯取子选项那一份），菜单第一层「允许修改」那一行取 `edit`。类名写全，Tailwind 才扫得到。
+ *
+ * 「允许修改」下面两档（作者 10-27 改）：同一支墨色笔，靠右下角的点分——复核暖黄、连贯绿（点的颜色在图标里）；小圆底中性暖灰；选中时名字墨色加粗，
+ * 对勾跟点的颜色走。~~墨绿笔加对勾 / 靛蓝笔拖波浪线、各铺一层同色的淡底~~（单子第一版）。第一层「允许修改」是不带点的那支笔，底子同这两档。
+ */
+type Look = {
+  readonly icon: string;
+  readonly ink: string;
+  readonly wash: string;
+  readonly picked: string;
+  readonly check: string;
+};
+const LOOK: Readonly<Record<ModeChoice | "edit", Look>> = {
+  readonly: { icon: "lock", ink: "text-[#9a6a16]", wash: "bg-[#fbf1df] [--glyph-halo:#fbf1df]", picked: "font-medium text-[#9a6a16]", check: "text-[#9a6a16]" },
+  edit: { icon: "pen", ink: "text-[#4a4540]", wash: "bg-[#f2ede5] [--glyph-halo:#f2ede5]", picked: "font-semibold text-[#4a4540]", check: "text-[#4a4540]" },
+  review: { icon: "penReview", ink: "text-[#4a4540]", wash: "bg-[#f2ede5] [--glyph-halo:#f2ede5]", picked: "font-semibold text-[#4a4540]", check: "text-[#e2a81f]" },
+  continuous: { icon: "penContinuous", ink: "text-[#4a4540]", wash: "bg-[#f2ede5] [--glyph-halo:#f2ede5]", picked: "font-semibold text-[#4a4540]", check: "text-[#3f9a6b]" },
+  auto: { icon: "sparkle", ink: "text-auto-mark", wash: "bg-auto-wash [--glyph-halo:var(--color-auto-wash)]", picked: "font-medium text-auto-mark", check: "text-auto-mark" },
+};
+
+/** 菜单、子菜单那一身：不画边框，暖白底 + 两层阴影；弹出时淡入、往上浮 4px（`index.css` 的 `mode-menu-in`，减少动态效果时不动）。 */
+const PANEL_CLASS =
+  "flex flex-col gap-0.5 rounded-xl bg-[#fffdf9] p-1.5 shadow-[0_12px_32px_-8px_rgba(23,44,42,0.18),0_2px_6px_rgba(23,44,42,0.06)] motion-safe:animate-[mode-menu-in_120ms_ease-out]";
+
+/** 一行：最矮 44px；指上去、键盘停在上面铺一层淡暖灰，键盘焦点另有一圈。 */
+const ROW_CLASS =
+  "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-[#f5f0e8] focus:bg-[#f5f0e8] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2f6b62]/35";
+
+/** 现在这一档右边那个对勾（14px；颜色同这一档的记号：锁的琥珀、点的黄 / 绿、四角星的灰绿）。 */
+function Check({ ink }: { ink: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      data-mode-check=""
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`h-3.5 w-3.5 shrink-0 ${ink}`}
+    >
+      <path d="M3.4 8.4l3 3 6.2-6.8" />
+    </svg>
+  );
+}
+
+/** 一行里左中两格：小圆底里的图标；名字（选中时换成 `picked` 那样）、下面那行小字。右边那一格由调用处给。 */
+function RowBody({ look, name, hint, checked }: { look: Look; name: string; hint: string; checked: boolean }) {
+  return (
+    <>
+      <span aria-hidden="true" className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${look.wash}`}>
+        <Glyph name={look.icon} className={`text-[16px] ${look.ink}`} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span data-mode-name="" className={`text-[14px] leading-5 ${checked ? look.picked : "font-medium text-[#3f4844]"}`}>
+          {name}
+        </span>
+        {/*
+          ~~最多两行（`line-clamp-2`）~~：全自动模式那一句、连贯修改那一句在这个宽度里要三行，截掉的正好是「随时可以停止」「经你「应用」才进书」——
+          说清这一档能做到哪一步是这一行小字的全部用处，宁可这两行高一点也不截（fe 10-27 截图里看出来的）。
+          `text-pretty`：末行别只剩一个字（「……也不起草交接 / 单」）；不认它的浏览器照常折，只是难看一点，不用兜底。
+        */}
+        <span className="text-pretty text-[12.5px] leading-[1.5] text-[#8d8277]">{hint}</span>
+      </span>
+    </>
+  );
+}
 
 export function ModeMenu({
   value,
@@ -196,24 +280,20 @@ export function ModeMenu({
     }
   };
 
+  /*
+    收起的按钮底色：~~带边框（`ring-1`）的小胶囊~~。平时不铺底，指上去、展开时一层淡暖灰（底栏里别的按钮悬停也是这一色）；只读锁定一直铺淡琥珀，
+    指上去、展开时深一点点。全自动模式跑着时按钮灰着，悬停不变色（`enabled:`）。
+  */
+  // `--glyph-halo`：复核 / 连贯那颗点外面垫的那一圈，跟着按钮此刻的底色（平时是输入框那个白盒子）。
   const tone =
-    value === "auto"
-      ? "bg-auto-wash font-medium text-auto-ink ring-1 ring-auto-edge hover:bg-auto-bubble"
-      : value === "readonly"
-        ? "bg-[#fbecd0] font-medium text-[#7a4f0e] ring-1 ring-[#e3c58c] hover:bg-[#f7e2bb]"
-        : "text-[#5c554e] ring-1 ring-[#e4ddd3] hover:bg-[#f2ede5]";
-  const dot =
-    value === "auto"
-      ? `bg-auto-mark${disabled ? " animate-pulse" : ""}`
-      : value === "readonly"
-        ? "bg-[#c99a3e]"
-        : value === "continuous"
-          ? "bg-[#6f9a83]"
-          : "bg-[#9db3a6]";
-  const itemClass = (checked: boolean) =>
-    `flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-1.5 text-left outline-none transition focus:bg-[#f2ede5] hover:bg-[#f6f2ec] ${
-      checked ? "bg-[#f6f2ec]" : ""
-    }`;
+    value === "readonly"
+      ? open
+        ? "bg-[#f7e7c9] text-[#7a4f0e]"
+        : "bg-[#fbf1df] text-[#7a4f0e] enabled:hover:bg-[#f7e7c9]"
+      : open
+        ? "bg-[#f2ede5] text-[#4a4540] [--glyph-halo:#f2ede5]"
+        : "text-[#4a4540] [--glyph-halo:#ffffff] enabled:hover:bg-[#f2ede5] enabled:hover:[--glyph-halo:#f2ede5]";
+  const look = LOOK[value];
   const editChecked = value === "review" || value === "continuous";
 
   return (
@@ -234,11 +314,17 @@ export function ModeMenu({
             setOpen(true);
           }
         }}
-        className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition disabled:cursor-not-allowed ${tone}`}
+        // 键盘焦点：~~浏览器那一圈蓝框~~（Esc 收起后焦点回到这里就冒出来），换成和菜单里那几行同一圈淡墨绿，只在键盘焦点时有。
+        // 全自动模式跑着：名字转淡、四角星闪（灰着，点不开）。
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#2f6b62]/35 disabled:cursor-not-allowed disabled:text-[#9c9289] ${tone}`}
       >
-        <span aria-hidden="true" className={`inline-block h-1.5 w-1.5 rounded-full ${dot}`} />
+        {/* 全自动模式跑着：四角星慢慢闪（~~那个小圆点闪~~），同原来。 */}
+        <Glyph
+          name={look.icon}
+          className={`text-[15px] ${look.ink}${value === "auto" && disabled ? " motion-safe:animate-pulse" : ""}`}
+        />
         <span data-mode-label="">{MODE_LABEL[value]}</span>
-        <Chevron open={open} className="text-[#a0958a]" />
+        <Chevron open={open} className="!h-3 !w-3 text-[#a39686] motion-reduce:transition-none" />
       </button>
       {open && (
         <div
@@ -246,7 +332,7 @@ export function ModeMenu({
           role="menu"
           aria-label="AI 模式"
           data-mode-popover={menuAlign}
-          className={`absolute bottom-[calc(100%+6px)] ${menuAlign === "start" ? "left-0" : "right-0"} ${LAYER.popup} w-[248px] rounded-xl border border-[#e3dbd2] bg-white p-1 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
+          className={`absolute bottom-[calc(100%+6px)] ${menuAlign === "start" ? "left-0" : "right-0"} ${LAYER.popup} w-[320px] ${PANEL_CLASS}`}
         >
           <div
             ref={(node) => {
@@ -259,14 +345,16 @@ export function ModeMenu({
             onClick={() => choose("readonly")}
             onKeyDown={(event) => onRowKey("readonly", event)}
             onPointerEnter={() => setSubOpen(false)}
-            className={itemClass(value === "readonly")}
+            className={ROW_CLASS}
           >
-            <span className="text-[13px] text-[#3f3934]">{MODE_LABEL.readonly}</span>
-            <span className="text-[11px] leading-4 text-[#8d8277]">{MODE_HINT.readonly}</span>
+            <RowBody look={LOOK.readonly} name={MODE_LABEL.readonly} hint={MODE_HINT.readonly} checked={value === "readonly"} />
+            {value === "readonly" && <Check ink={LOOK.readonly.check} />}
           </div>
           {/*
-            「允许修改」那一行：点字（这一整行，除了 ›）是直接换到上一次选的那一种；› 那一格点一下是展开子菜单。一行只有一个能拿焦点的，键盘在这一行上
-            按 → 展开（不在行里再放一颗按钮：菜单里的一项里面再嵌一颗按钮，读屏和方向键都说不清）。
+            「允许修改」那一行：点字（这一整行，除了右边那个朝右的箭头）是直接换到上一次选的那一种；箭头那一格点一下是展开子菜单，指到这一行上也展开。
+            一行只有一个能拿焦点的，键盘在这一行上按 → 展开（不在行里再放一颗按钮：菜单里的一项里面再嵌一颗按钮，读屏和方向键都说不清）。
+            ~~打出来的 `›` 装在一个小方框里~~（作者 10-27：「> 的弯曲程度和字体太小了，改变icon」）：换成画的 `Chevron` 转过来朝右，不装方框。
+            这一行右边是箭头、不打对勾：停在复核 / 连贯时名字用模式色，对勾打在子菜单里那一项上。
           */}
           <div className="relative">
             <div
@@ -290,29 +378,25 @@ export function ModeMenu({
               }}
               onKeyDown={(event) => onRowKey("edit", event)}
               onPointerEnter={() => openSub(false)}
-              className={`${itemClass(editChecked)} pr-1`}
+              className={`${ROW_CLASS}${subOpen ? " bg-[#f5f0e8]" : ""}`}
             >
-              <span className="flex items-center justify-between gap-2">
-                <span className="text-[13px] text-[#3f3934]">{EDIT_LABEL}</span>
-                <span
-                  data-mode-sub-toggle=""
-                  aria-hidden="true"
-                  title="选「正文需复核」还是「连贯修改」"
-                  className={`grid h-6 w-6 place-items-center rounded-md text-[14px] leading-none text-[#8d8277] transition hover:bg-[#ebe4da] hover:text-[#3f3934] ${
-                    subOpen ? "bg-[#ebe4da] text-[#3f3934]" : ""
-                  }`}
-                >
-                  ›
-                </span>
+              <RowBody look={LOOK.edit} name={EDIT_LABEL} hint={`直接点沿用「${SUB_LABEL[editMode]}」`} checked={editChecked} />
+              <span
+                data-mode-sub-toggle=""
+                aria-hidden="true"
+                title="选「正文需复核」还是「连贯修改」"
+                className="grid h-7 w-7 shrink-0 place-items-center text-[#8d8277]"
+              >
+                <Chevron className="-rotate-90" />
               </span>
-              <span className="text-[11px] leading-4 text-[#8d8277]">直接点沿用「{SUB_LABEL[editMode]}」</span>
             </div>
             {subOpen && (
               <div
                 role="menu"
                 aria-label={EDIT_LABEL}
                 data-mode-submenu={subSide}
-                className={`absolute top-0 ${subSide === "right" ? "left-[calc(100%+4px)]" : "right-[calc(100%+4px)]"} ${LAYER.popup} w-[268px] rounded-xl border border-[#e3dbd2] bg-white p-1 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
+                // 菜单有 6px 内边距：从这一行的边量出去 10px，就是离菜单的边 4px（`SUB_GAP`）。
+                className={`absolute top-0 ${subSide === "right" ? "left-[calc(100%+10px)]" : "right-[calc(100%+10px)]"} ${LAYER.popup} w-[300px] ${PANEL_CLASS}`}
               >
                 {SUBS.map((sub) => (
                   <div
@@ -326,10 +410,10 @@ export function ModeMenu({
                     data-mode-sub={sub}
                     onClick={() => choose(sub)}
                     onKeyDown={(event) => onSubKey(sub, event)}
-                    className={itemClass(value === sub)}
+                    className={ROW_CLASS}
                   >
-                    <span className="text-[13px] text-[#3f3934]">{SUB_LABEL[sub]}</span>
-                    <span className="text-[11px] leading-4 text-[#8d8277]">{MODE_HINT[sub]}</span>
+                    <RowBody look={LOOK[sub]} name={SUB_LABEL[sub]} hint={MODE_HINT[sub]} checked={value === sub} />
+                    {value === sub && <Check ink={LOOK[sub].check} />}
                   </div>
                 ))}
               </div>
@@ -346,10 +430,10 @@ export function ModeMenu({
             onClick={() => choose("auto")}
             onKeyDown={(event) => onRowKey("auto", event)}
             onPointerEnter={() => setSubOpen(false)}
-            className={itemClass(value === "auto")}
+            className={ROW_CLASS}
           >
-            <span className="text-[13px] text-[#3f3934]">{MODE_LABEL.auto}</span>
-            <span className="text-[11px] leading-4 text-[#8d8277]">{MODE_HINT.auto}</span>
+            <RowBody look={LOOK.auto} name={MODE_LABEL.auto} hint={MODE_HINT.auto} checked={value === "auto"} />
+            {value === "auto" && <Check ink={LOOK.auto.check} />}
           </div>
         </div>
       )}

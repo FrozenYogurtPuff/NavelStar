@@ -61,7 +61,7 @@ describe("左下角那个下拉", () => {
     const items = within(popover()).getAllByRole("menuitemradio");
     expect(items.map((item) => item.getAttribute("data-mode-item"))).toEqual(["readonly", "edit", "auto"]);
     expect(row("readonly").textContent).toBe("只读锁定AI 只能查阅、讨论，不提议，也不起草交接单");
-    expect(row("edit").textContent).toBe("允许修改›直接点沿用「正文需复核」");
+    expect(row("edit").textContent).toBe("允许修改直接点沿用「正文需复核」");
     expect(row("auto").textContent).toBe("全自动模式AI 替你回话、拍板，朝你写下的目标一步步推进；开跑前自动存一份历史版本，随时可以停止");
     expect(items.map((item) => item.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
     expect(submenu()).toBeNull();
@@ -205,6 +205,142 @@ describe("左下角那个下拉", () => {
     expect(trigger()).toHaveAttribute("title", "全自动模式进行中，点右下角的停止就停");
     fireEvent.click(trigger());
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+/*
+  样子（作者 10-27：「没有质感，不要加边框，而且不同模式请使用不同 icon」「> 的弯曲程度和字体太小了，改变icon」；单子 order-fe-mode-menu-polish）。
+  图标按 `data-icon` 认、写死名字；边框按类名认（`border*` / `ring*` / `outline*`，带不带 `hover:` 这类前缀都算）。只有键盘焦点那一圈
+  （`focus-visible:` 打头）不算：那是给键盘的人看焦点在哪，平时不画；`outline-none` 是把浏览器那一圈蓝框拿掉，也不算。
+*/
+const iconOf = (scope: Element) => scope.querySelector("svg[data-icon]")?.getAttribute("data-icon") ?? null;
+const borderClasses = (element: Element) =>
+  [...element.classList].filter((name) => {
+    const variants = name.split(":").slice(0, -1);
+    const base = name.split(":").at(-1)?.replace(/^!/, "") ?? "";
+    if (variants.includes("focus-visible") || base === "outline-none") return false;
+    return /^(?:border|ring|outline)(?:-|$)/.test(base);
+  });
+
+describe("下拉的样子", () => {
+  it.each([
+    ["readonly", "lock"],
+    ["review", "pen-review"],
+    ["continuous", "pen-continuous"],
+    ["auto", "sparkle"],
+  ] as const)("收起时 %s 的图标是 %s", (value, icon) => {
+    menu(value);
+    expect(iconOf(trigger())).toBe(icon);
+  });
+
+  it("四档收起时的图标两两不一样；菜单里五样（只读锁定、允许修改、正文需复核、连贯修改、全自动模式）也两两不一样", () => {
+    const collapsed = (["readonly", "review", "continuous", "auto"] as const).map((value) => {
+      const view = render(<ModeMenu value={value} editMode="review" onChoose={() => {}} />);
+      const found = iconOf(view.container.querySelector("[data-mode-trigger]") as Element);
+      view.unmount();
+      return found;
+    });
+    expect(new Set(collapsed).size).toBe(4);
+
+    menu("review");
+    fireEvent.click(trigger());
+    fireEvent.click(row("edit").querySelector("[data-mode-sub-toggle]") as HTMLElement);
+    const inMenu = [iconOf(row("readonly")), iconOf(row("edit")), iconOf(sub("review")), iconOf(sub("continuous")), iconOf(row("auto"))];
+    expect(inMenu).toEqual(["lock", "pen", "pen-review", "pen-continuous", "sparkle"]);
+    expect(new Set(inMenu).size).toBe(5);
+  });
+
+  it.each(["readonly", "review", "continuous", "auto"] as const)("%s：收起的按钮不画边框；展开的菜单、子菜单也不画边框", (value) => {
+    menu(value);
+    expect(borderClasses(trigger())).toEqual([]);
+    fireEvent.click(trigger());
+    expect(borderClasses(popover())).toEqual([]);
+    fireEvent.click(row("edit").querySelector("[data-mode-sub-toggle]") as HTMLElement);
+    expect(borderClasses(submenu() as HTMLElement)).toEqual([]);
+  });
+
+  it("「允许修改」那一行右边是画的箭头（svg），不是打出来的 `›`；整个菜单里没有那个字符", () => {
+    menu("review");
+    fireEvent.click(trigger());
+    const toggle = row("edit").querySelector("[data-mode-sub-toggle]") as HTMLElement;
+    expect(toggle.querySelector("svg")).not.toBeNull();
+    expect(toggle.textContent).toBe("");
+    expect(popover().textContent).not.toContain("›");
+  });
+
+  it.each([
+    ["readonly", "readonly"],
+    ["auto", "auto"],
+  ] as const)("现在这一档打对勾：停在 %s，只有那一行有", (value, item) => {
+    menu(value);
+    fireEvent.click(trigger());
+    const checks = [...popover().querySelectorAll("[data-mode-check]")];
+    expect(checks).toHaveLength(1);
+    expect(checks[0].closest("[data-mode-item]")?.getAttribute("data-mode-item")).toBe(item);
+  });
+
+  it("停在连贯修改：第一层「允许修改」那一行右边是箭头不打对勾，对勾打在子菜单里「连贯修改」那一项", () => {
+    menu("continuous", { editMode: "continuous" });
+    fireEvent.click(trigger());
+    expect(row("edit").querySelector("[data-mode-check]")).toBeNull();
+    fireEvent.click(row("edit").querySelector("[data-mode-sub-toggle]") as HTMLElement);
+    expect(sub("continuous").querySelector("[data-mode-check]")).not.toBeNull();
+    expect(sub("review").querySelector("[data-mode-check]")).toBeNull();
+  });
+
+  /*
+    作者 10-27 改：「正文需复核，是笔右下角一个黄点；连贯修改是笔右下角一个绿点」——同一支墨色笔，靠点分；第一层「允许修改」是不带点的笔。
+    点的颜色按 `fill` 认（真浏览器里算出来的那一份在 e2e `ai-modes.spec.ts`）。
+  */
+  const dotFill = (scope: Element) => scope.querySelector("[data-mode-dot]")?.getAttribute("fill") ?? null;
+
+  it("两档同一支笔、靠右下角的点分：复核暖黄、连贯绿；第一层「允许修改」那支笔没有点；收起的按钮上也是这两个点", () => {
+    menu("review");
+    expect(dotFill(trigger())).toBe("#e2a81f");
+    fireEvent.click(trigger());
+    expect(row("edit").querySelector("[data-mode-dot]")).toBeNull();
+    fireEvent.click(row("edit").querySelector("[data-mode-sub-toggle]") as HTMLElement);
+    expect(dotFill(sub("review"))).toBe("#e2a81f");
+    expect(dotFill(sub("continuous"))).toBe("#3f9a6b");
+    // 笔是同一支：去掉点以后两个图标的笔画一模一样，也和第一层那支一样。
+    const strokes = (scope: Element) => [...scope.querySelectorAll("svg[data-icon] path")].map((path) => path.getAttribute("d"));
+    expect(strokes(sub("review"))).toEqual(strokes(row("edit")));
+    expect(strokes(sub("continuous"))).toEqual(strokes(row("edit")));
+    const view = render(<ModeMenu value="continuous" editMode="continuous" onChoose={() => {}} />);
+    expect(dotFill(view.container.querySelector("[data-mode-trigger]") as Element)).toBe("#3f9a6b");
+  });
+
+  it.each([
+    ["review", "text-[#e2a81f]"],
+    ["continuous", "text-[#3f9a6b]"],
+  ] as const)("停在 %s：子菜单里那一项名字墨色加粗，对勾跟点的颜色（%s）", (value, check) => {
+    menu(value, { editMode: value });
+    fireEvent.click(trigger());
+    fireEvent.click(row("edit").querySelector("[data-mode-sub-toggle]") as HTMLElement);
+    const name = sub(value).querySelector("[data-mode-name]") as HTMLElement;
+    expect(name.classList).toContain("font-semibold");
+    expect(name.classList).toContain("text-[#4a4540]");
+    expect(sub(value).querySelector("[data-mode-check]")?.classList).toContain(check);
+  });
+
+  it("只读锁定时按钮一直铺淡琥珀底；别的几档平时不铺底", () => {
+    menu("readonly");
+    expect(trigger().classList).toContain("bg-[#fbf1df]");
+    for (const value of ["review", "continuous", "auto"] as const) {
+      const view = render(<ModeMenu value={value} editMode="review" onChoose={() => {}} />);
+      const button = view.container.querySelector("[data-mode-trigger]") as HTMLElement;
+      expect([...button.classList].filter((name) => name.startsWith("bg-"))).toEqual([]);
+      view.unmount();
+    }
+  });
+
+  it("全自动模式跑着：四角星慢慢闪；没跑时不闪", () => {
+    const view = render(<ModeMenu value="auto" editMode="review" onChoose={() => {}} />);
+    expect(view.container.querySelector("[data-mode-trigger] .motion-safe\\:animate-pulse")).toBeNull();
+    view.unmount();
+    menu("auto", { disabled: true, disabledTitle: "全自动模式进行中，点右下角的停止就停" });
+    const glyph = trigger().querySelector("svg[data-icon='sparkle']")?.parentElement as HTMLElement;
+    expect(glyph.classList).toContain("motion-safe:animate-pulse");
   });
 });
 

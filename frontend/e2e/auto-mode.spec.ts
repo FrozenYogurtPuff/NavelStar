@@ -56,7 +56,8 @@ const test = base.extend<{ world: World; provider: FakeChatProvider }>({
     await use(world.baseURL);
   },
 });
-test.use({ viewport: { width: 1440, height: 900 } });
+// 两倍像素：跑着时底栏那一行（四角星闪、下拉灰着）的截图要给作者看（单子 order-fe-mode-menu-polish）。只影响截图。
+test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const rounds = (page: Page): Locator => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
@@ -275,6 +276,7 @@ test("跑着时输入框、「应用」、下拉都点不了；跑到一半点�
   await expect(modeTrigger(page)).toHaveAttribute("title", RUNNING_TITLE);
   await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "auto");
   await shoot(page, "2-running.png");
+  await modeTrigger(page).locator("xpath=../../..").screenshot({ path: resolve(SHOTS, "2-running-bar.png") });
 
   await page.getByRole("button", { name: "停止回复" }).click();
   await expect(endLine(page)).toHaveText("你停下了全自动模式");

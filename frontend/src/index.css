@@ -43,6 +43,20 @@ body {
   }
 }
 
+/*
+  协作框左下角那个模式下拉（`agent/ModeMenu.tsx`）弹出来的样子：淡入、往上浮 4px，120ms。只挂在 `motion-safe:` 下，系统设了减少动态效果就直接出现。
+*/
+@keyframes mode-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes outline-drop-pulse {
   0%,
   100% {

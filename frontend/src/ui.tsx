@@ -392,6 +392,47 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <circle cx="8" cy="10.5" r="1.3" fill="currentColor" stroke="none" />
     </svg>
   ),
+  /*
+   * 三个模式那个下拉（`agent/ModeMenu.tsx`；作者 10-27：「不同模式请使用不同 icon」）。只读锁定用上面那把合上的锁；下面四个是这一处新画的，
+   * 一个模式一个、四个两两不一样（vitest `ai-modes.test.tsx` 按 `data-icon` 认）：
+   *
+   * - `pen`：一支斜着的笔，「允许修改」第一层那一行。笔身同 `aiWrite` 那支的画法（笔尖朝左下、圆头笔帽、一道箍），不带星——`aiWrite` 在「过程」里
+   *   是「交给正文模型写」那一步，借过来两处会读成同一件事。
+   * - `penReview` / `penContinuous`：**同一支笔**（就是 `pen` 那一支），右下角一个实心小点分两档——「正文需复核」暖黄、「连贯修改」绿（作者
+   *   10-27：「正文需复核，是笔右下角一个黄点；连贯修改是笔右下角一个绿点」）。点的颜色写死在图标里（`fill`），不跟 `currentColor`：笔是墨色，
+   *   点是这一档的记号。点外面垫一圈底色（`--glyph-halo`，调用处按它坐在什么底上设；没设是菜单的暖白），把点和笔画隔开，小尺寸下也看得清。
+   *   ~~笔加右下角一个对勾（`penCheck`）、笔尖拖一道波浪线（`penFlow`）~~：单子第一版的画法，作者看了改成靠点分，没上线。
+   * - `sparkle`：四角星，「全自动模式」。四条边往里凹的那种；~~字符 `✦`~~：大小随字体变，站在画的笔旁边粗细对不上。
+   *
+   * 描边、`currentColor`、`1em` 见方、1.4 粗、圆头圆角，同 `undo` / `lock` 那一套。
+   */
+  pen: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="pen" className="h-[1em] w-[1em]">
+      <path d="M2.4 13.6l.9-3.3 7.3-7.3a1.6 1.6 0 0 1 2.3 0l.1.1a1.6 1.6 0 0 1 0 2.3l-7.3 7.3z" />
+      <path d="M9.4 4.2l2.4 2.4" />
+    </svg>
+  ),
+  penReview: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="pen-review" className="h-[1em] w-[1em]">
+      <path d="M2.4 13.6l.9-3.3 7.3-7.3a1.6 1.6 0 0 1 2.3 0l.1.1a1.6 1.6 0 0 1 0 2.3l-7.3 7.3z" />
+      <path d="M9.4 4.2l2.4 2.4" />
+      <circle cx="12.6" cy="12.6" r="3.3" stroke="none" style={{ fill: "var(--glyph-halo, #fffdf9)" }} />
+      <circle data-mode-dot="review" cx="12.6" cy="12.6" r="2.4" fill="#e2a81f" stroke="none" />
+    </svg>
+  ),
+  penContinuous: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="pen-continuous" className="h-[1em] w-[1em]">
+      <path d="M2.4 13.6l.9-3.3 7.3-7.3a1.6 1.6 0 0 1 2.3 0l.1.1a1.6 1.6 0 0 1 0 2.3l-7.3 7.3z" />
+      <path d="M9.4 4.2l2.4 2.4" />
+      <circle cx="12.6" cy="12.6" r="3.3" stroke="none" style={{ fill: "var(--glyph-halo, #fffdf9)" }} />
+      <circle data-mode-dot="continuous" cx="12.6" cy="12.6" r="2.4" fill="#3f9a6b" stroke="none" />
+    </svg>
+  ),
+  sparkle: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="sparkle" className="h-[1em] w-[1em]">
+      <path d="M8 1.8c.45 3.15 1.75 4.45 6.2 6.2-4.45 1.75-5.75 3.05-6.2 6.2-.45-3.15-1.75-4.45-6.2-6.2 4.45-1.75 5.75-3.05 6.2-6.2z" />
+    </svg>
+  ),
 };
 
 /**

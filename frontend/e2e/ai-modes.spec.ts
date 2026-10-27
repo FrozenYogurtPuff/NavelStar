@@ -341,72 +341,120 @@ async function leaveUpdateResult(world: World): Promise<void> {
   );
 }
 
-test("下拉：收起时四种字、子菜单展开；左下角那张升级提示卡和下拉的按钮、菜单、子菜单都不压着（宽 1440、1024 各量一次）", async ({ page, world }) => {
-  test.setTimeout(150_000);
-  await leaveUpdateResult(world);
-  await mkdir(SHOTS, { recursive: true });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  const notice = page.locator("[data-update-notice]");
-  await expect(notice).toBeVisible();
-  const dock = page.locator("[data-collab-dock]");
-  await expect(dock).toBeVisible();
-  const trigger = dock.getByRole("button", { name: /^AI 模式：/ });
-  await expect(trigger).toHaveText("允许修改·复核");
+/** 截几样东西合起来那一块（外扩 `pad`），给作者看下拉本身；整页截图里它只占一小角。 */
+async function clipShot(page: Page, parts: readonly Locator[], name: string, pad = 20): Promise<void> {
+  const boxes = await Promise.all(parts.map(boxOf));
+  const left = Math.max(0, Math.min(...boxes.map((box) => box.x)) - pad);
+  const top = Math.max(0, Math.min(...boxes.map((box) => box.y)) - pad);
+  const right = Math.max(...boxes.map((box) => box.x + box.width)) + pad;
+  const bottom = Math.max(...boxes.map((box) => box.y + box.height)) + pad;
+  await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled", clip: { x: left, y: top, width: right - left, height: bottom - top } });
+}
 
-  for (const width of [1440, 1024]) {
-    await page.setViewportSize({ width, height: 900 });
+test.describe("下拉本身", () => {
+  // 两倍像素截图：作者要先看样子（单子 order-fe-mode-menu-polish）。量的是 CSS 像素，不受它影响。
+  test.use({ deviceScaleFactor: 2 });
+
+  test("下拉：收起时四种字、子菜单展开；左下角那张升级提示卡和下拉的按钮、菜单、子菜单都不压着（宽 1440、1024 各量一次）", async ({ page, world }) => {
+    test.setTimeout(150_000);
+    await leaveUpdateResult(world);
+    await mkdir(SHOTS, { recursive: true });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    const notice = page.locator("[data-update-notice]");
     await expect(notice).toBeVisible();
-    await trigger.click();
-    const menu = page.getByRole("menu", { name: "AI 模式" });
-    await menu.locator('[data-mode-item="edit"] [data-mode-sub-toggle]').click();
-    const submenu = page.getByRole("menu", { name: "允许修改" });
-    await expect(submenu).toBeVisible();
-    const card = await boxOf(notice);
-    for (const [name, part] of [["按钮", trigger], ["菜单", menu], ["子菜单", submenu]] as const) {
-      const box = await boxOf(part);
-      expect(apart(card, box), `宽 ${width}：提示卡 ${JSON.stringify(card)} 压着${name} ${JSON.stringify(box)}`).toBe(true);
-      // 菜单、子菜单整个在窗口里（往上弹、往右飞出都没出框）。
-      expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= 900, `宽 ${width}：${name}出了窗口 ${JSON.stringify(box)}`).toBe(true);
-    }
-    if (width === 1440) await page.screenshot({ path: resolve(SHOTS, "1-submenu.png"), animations: "disabled" });
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await expect(menu).toHaveCount(0);
-  }
+    const dock = page.locator("[data-collab-dock]");
+    await expect(dock).toBeVisible();
+    const trigger = dock.getByRole("button", { name: /^AI 模式：/ });
+    await expect(trigger).toHaveText("允许修改·复核");
 
-  // 收起时四种字（截按钮所在那一行）。
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const row = dock.locator("[data-auto-mode-group]");
-  const pick = async (item: "readonly" | "edit" | "auto", sub?: "review" | "continuous") => {
-    await trigger.click();
-    const menu = page.getByRole("menu", { name: "AI 模式" });
-    if (sub === undefined && item === "edit") await menu.locator('[data-mode-item="edit"]').getByText("允许修改", { exact: true }).click();
-    else if (sub === undefined) await menu.locator(`[data-mode-item="${item}"]`).click();
-    else {
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(notice).toBeVisible();
+      await trigger.click();
+      const menu = page.getByRole("menu", { name: "AI 模式" });
+      await expect(menu).toBeVisible();
+      if (width === 1440) {
+        // 鼠标挪开，截的是没有悬停的那一版（焦点在现在那一档上，那一行铺着淡底）。
+        await page.mouse.move(0, 0);
+        await clipShot(page, [trigger, menu], "1-menu.png");
+      }
       await menu.locator('[data-mode-item="edit"] [data-mode-sub-toggle]').click();
-      await page.getByRole("menu", { name: "允许修改" }).locator(`[data-mode-sub="${sub}"]`).click();
+      const submenu = page.getByRole("menu", { name: "允许修改" });
+      await expect(submenu).toBeVisible();
+      const card = await boxOf(notice);
+      for (const [name, part] of [["按钮", trigger], ["菜单", menu], ["子菜单", submenu]] as const) {
+        const box = await boxOf(part);
+        expect(apart(card, box), `宽 ${width}：提示卡 ${JSON.stringify(card)} 压着${name} ${JSON.stringify(box)}`).toBe(true);
+        // 菜单、子菜单整个在窗口里（往上弹、往右飞出都没出框）。
+        expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= 900, `宽 ${width}：${name}出了窗口 ${JSON.stringify(box)}`).toBe(true);
+      }
+      if (width === 1440) {
+        // 作者 10-27：复核是笔右下角一个黄点、连贯是绿点——按浏览器算出来的 `fill` 认，一黄一绿。
+        const fillOf = (sub: string) =>
+          submenu.locator(`[data-mode-sub="${sub}"] [data-mode-dot]`).evaluate((dot) => getComputedStyle(dot).fill);
+        expect(await fillOf("review")).toBe("rgb(226, 168, 31)");
+        expect(await fillOf("continuous")).toBe("rgb(63, 154, 107)");
+        await clipShot(page, [trigger, menu, submenu], "1-submenu.png");
+        // 整页那一张：和改之前（上一单的 `1-submenu.png`）同一个画面，拼对比图用。
+        await page.screenshot({ path: resolve(SHOTS, "1-submenu-page.png"), animations: "disabled" });
+      }
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
     }
-    await expect(menu).toHaveCount(0);
-  };
-  await row.screenshot({ path: resolve(SHOTS, "2-label-review.png"), animations: "disabled" });
-  await pick("readonly");
-  await expect(trigger).toHaveText("只读锁定");
-  await expect.poll(() => aiModeOf(world)).toBe("readonly");
-  await row.screenshot({ path: resolve(SHOTS, "2-label-readonly.png"), animations: "disabled" });
-  await pick("edit", "continuous");
-  await expect(trigger).toHaveText("允许修改·连贯");
-  await expect.poll(() => aiModeOf(world)).toBe("continuous");
-  await row.screenshot({ path: resolve(SHOTS, "2-label-continuous.png"), animations: "disabled" });
-  // 全自动模式不存进书里：选了它，书里还是连贯；旁边出「最大步数」。
-  await pick("auto");
-  await expect(trigger).toHaveText("全自动模式");
-  await expect(dock.getByRole("textbox", { name: "最大步数" })).toBeVisible();
-  await row.screenshot({ path: resolve(SHOTS, "2-label-auto.png"), animations: "disabled" });
-  expect(await aiModeOf(world)).toBe("continuous");
-  // 从全自动模式直接点「允许修改」：回到上一次那一种（连贯），「最大步数」收起。
-  await pick("edit");
-  await expect(trigger).toHaveText("允许修改·连贯");
-  await expect(dock.getByRole("textbox", { name: "最大步数" })).toHaveCount(0);
-  expect(await aiModeOf(world)).toBe("continuous");
+
+    // 收起时四种字（截输入框底栏那一整行：左边这个下拉、右边模型那两个下拉和发送键，看得出是不是一家）。
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const row = dock.locator("[data-auto-mode-group]").locator("xpath=..");
+    const pick = async (item: "readonly" | "edit" | "auto", sub?: "review" | "continuous") => {
+      await trigger.click();
+      const menu = page.getByRole("menu", { name: "AI 模式" });
+      if (sub === undefined && item === "edit") await menu.locator('[data-mode-item="edit"]').getByText("允许修改", { exact: true }).click();
+      else if (sub === undefined) await menu.locator(`[data-mode-item="${item}"]`).click();
+      else {
+        await menu.locator('[data-mode-item="edit"] [data-mode-sub-toggle]').click();
+        await page.getByRole("menu", { name: "允许修改" }).locator(`[data-mode-sub="${sub}"]`).click();
+      }
+      await expect(menu).toHaveCount(0);
+      await rest();
+    };
+    // 截「平时」的样子：鼠标挪开、焦点从按钮上拿走（选完、Esc 收起后焦点回到按钮上，键盘焦点那一圈会画出来）。
+    const rest = async () => {
+      await page.mouse.move(0, 0);
+      await trigger.evaluate((element) => (element as HTMLElement).blur());
+    };
+    await rest();
+    await row.screenshot({ path: resolve(SHOTS, "2-label-review.png"), animations: "disabled" });
+    await trigger.hover();
+    await row.screenshot({ path: resolve(SHOTS, "2-label-review-hover.png"), animations: "disabled" });
+    await rest();
+    await pick("readonly");
+    await expect(trigger).toHaveText("只读锁定");
+    await expect.poll(() => aiModeOf(world)).toBe("readonly");
+    await row.screenshot({ path: resolve(SHOTS, "2-label-readonly.png"), animations: "disabled" });
+    // 只读锁定时展开：按钮铺着琥珀底，菜单里只读锁定那一行打着对勾。
+    await trigger.click();
+    const readonlyMenu = page.getByRole("menu", { name: "AI 模式" });
+    await expect(readonlyMenu.locator('[data-mode-item="readonly"] [data-mode-check]')).toHaveCount(1);
+    await page.mouse.move(0, 0);
+    await clipShot(page, [trigger, readonlyMenu], "3-readonly-menu.png");
+    await page.keyboard.press("Escape");
+    await expect(readonlyMenu).toHaveCount(0);
+    await pick("edit", "continuous");
+    await expect(trigger).toHaveText("允许修改·连贯");
+    await expect.poll(() => aiModeOf(world)).toBe("continuous");
+    await row.screenshot({ path: resolve(SHOTS, "2-label-continuous.png"), animations: "disabled" });
+    // 全自动模式不存进书里：选了它，书里还是连贯；旁边出「最大步数」。
+    await pick("auto");
+    await expect(trigger).toHaveText("全自动模式");
+    await expect(dock.getByRole("textbox", { name: "最大步数" })).toBeVisible();
+    await row.screenshot({ path: resolve(SHOTS, "2-label-auto.png"), animations: "disabled" });
+    expect(await aiModeOf(world)).toBe("continuous");
+    // 从全自动模式直接点「允许修改」：回到上一次那一种（连贯），「最大步数」收起。
+    await pick("edit");
+    await expect(trigger).toHaveText("允许修改·连贯");
+    await expect(dock.getByRole("textbox", { name: "最大步数" })).toHaveCount(0);
+    expect(await aiModeOf(world)).toBe("continuous");
+  });
 });
