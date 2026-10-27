@@ -3022,3 +3022,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - history-panel.spec 零点那几分钟必红修了（自取「现在」+ `page.clock`）。
     - `replace_exact` 的 exact_text 先原样找、不是恰好一处再摘 [N] 找。
   - 门槛：演练 @56be12c GATE=PASS（pytest 4038 / vitest 7004 / e2e 532）。41a6adc 只多一份 spec，单跑 ×2 共 6 过。ededa23 worker-gate PASS（pytest 4040 / vitest 7004 / e2e 532），和 44a423e 只差那份 spec。合前 8000 安静 2 分钟，合后重载正常。
+- **10-28 合入 `872203f`（fe `2b9a8cf` 摘到 002b590 上，单子 order-fe-model-change-line）**：作者 10-27「切换模型，切换思维链强度的时候，也要加这种分隔符」。
+  - 按相邻两轮 `round_model` 里作者选的（档案、模型、强度）比，不一样就在后一轮上面画一行，画法同换档那一行（共用 `ChangeLine`）。
+  - 字：「模型从「A」换到「B」」「思维链强度从「mid」换到「high」」，两样都换合一行，模型名一样、档案换了带档案名。`null` 那一样不比，比的是选的、不是回话的。
+  - 不动后端；前端接上了一直丢掉的 `profileName`。
+  - fe 门槛 @2b9a8cf GATE=PASS（e2e 535），刀 L1–L4 全红。
+  - 演练 872203f：和 main 只在 `CollabThread.tsx` 有交集（be 那边只改了一行注释）。拿锁跑 verify（vitest 7015）+ model-change-line / auto-mode / history-panel 三份 e2e 共 10 条，全过。
