@@ -17,8 +17,12 @@ import { startSampleWorld, type World } from "./lib/world";
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/handoff-card");
 const MODELS = ["model-a"];
 
-/** 「要完成什么」写三行（真书两张交接单的这一格都写了好几行），「不许写的」三条、「要照应的前文」两处。 */
-const GOAL = "沈砚拆信之前先看封口，认出青绫纸。\n他想起北衙内库领纸要按手印，手停住。\n收在他没拆，把信收进袖里。";
+/**
+ * 「要完成什么」写三行（真书两张交接单的这一格都写了好几行），「不许写的」三条、「要照应的前文」两处。前两句比一行短：换行要是被并掉，后一句打头那个字
+ * 在 316 和 260 宽下都接在上一句后面、落在行中间。~~「沈砚拆信之前先看封口，认出青绫纸。」那三句~~：316 宽下每句刚好折在 AI 换行的地方，并掉了也看不出
+ * （刀 H1 时这一宽度照绿，只有 260 红）。
+ */
+const GOAL = "沈砚拆信之前先看封口。\n他想起北衙内库领纸要按手印。\n收在他没拆，把信收进袖里。";
 const MARKER = "封口的青绫纸边上起了一道毛";
 const PLAN: HandoffPlan = {
   args: {
