@@ -145,7 +145,7 @@ function stub(options: Backend = {}): Call[] {
       }
       if (url.includes("/agent/threads/")) return (options.stored ?? (() => json(404, { detail: "Not Found" })))();
       if (url.endsWith("/history") && method === "POST") {
-        return (options.history ?? (() => json(200, { id: "h1", createdAt: "2026-10-22T00:00:00Z", label: "自动模式开始前", packageTitle: "巡夜录", source: "before-auto" })))();
+        return (options.history ?? (() => json(200, { id: "h1", createdAt: "2026-10-22T00:00:00Z", label: "全自动模式开始前", packageTitle: "巡夜录", source: "before-auto" })))();
       }
       if (url.includes("/agent/chat")) {
         if (raw === null) return json(400, { detail: "request body must be non-empty JSON" });

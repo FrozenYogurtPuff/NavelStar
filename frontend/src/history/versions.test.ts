@@ -282,7 +282,7 @@ describe("来源小签", () => {
       "before-restore": "还原前",
       "before-revert": "撤回前",
       "before-delete": "删除前",
-      "before-auto": "自动模式前",
+      "before-auto": "全自动模式前",
     });
   });
 
@@ -298,6 +298,9 @@ describe("来源小签", () => {
     expect(versionTitle(version({ id: "r", source: "before-restore" }))).toBe("还原前");
     expect(sourceTag(version({ id: "r", source: "before-restore" }))).toBeNull();
     expect(sourceTag(version({ id: "i", source: "before-import" }))).toBeNull();
+    // 全自动模式开跑前那一份（10-28 跟着模式改名）：行名按来源印、不印存下的标签——改名之前存下的那几份标签还是旧字，屏幕上照样是新名。
+    expect(versionTitle(version({ id: "u", source: "before-auto", label: "自动模式开始前" }))).toBe("全自动模式开始前");
+    expect(sourceTag(version({ id: "u", source: "before-auto", label: "自动模式开始前" }))).toBe("全自动模式前");
   });
 });
 

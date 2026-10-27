@@ -375,6 +375,6 @@ def test_the_before_auto_snapshot_is_labelled_by_the_backend(seeded: Path) -> No
     client = TestClient(create_app(seeded))
     response = client.post("/history", json={"source": "before-auto"})
     assert response.status_code == 200, response.text
-    assert response.json()["label"] == BEFORE_AUTO_LABEL == "自动模式开始前"
+    assert response.json()["label"] == BEFORE_AUTO_LABEL == "全自动模式开始前"
     assert client.post("/history", json={"source": "before-auto", "label": "我自己起的名"}).status_code == 422
-    assert [row["label"] for row in client.get("/history").json()] == ["自动模式开始前"]
+    assert [row["label"] for row in client.get("/history").json()] == ["全自动模式开始前"]

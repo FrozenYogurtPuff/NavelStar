@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
-import { seedHistory } from "./lib/world";
+import { seedHistory, type World } from "./lib/world";
 
 /**
  * 「历史版本」面板重做（H2a，作者 2026-09-30）在真浏览器里的样子。
@@ -49,43 +49,69 @@ async function shoot(page: Page, target: Locator | Page, name: string) {
 }
 
 /**
- * 从本机此刻往回数的「几分钟前」，落在本机日历上的某一天的某个钟点。和浏览器、后端同一块表，所以「今天 / 昨天」
- * 这几段不管在一天里的哪个钟点跑都落在同一段上。`daysAgo = 0` 用 `fraction`：今天零点到此刻之间的那一段里取一个点。
+ * 这几条用的「现在」：默认是此刻；`E2E_HISTORY_CLOCK=HH:MM` 把它拨到今天的那个钟点（零点刚过、正午各跑一遍用，单子
+ * order-be-small-bundle-1028）。种子按它算出绝对时刻（`seedHistory` 的 `createdAt`），浏览器也钉在它上面（`openWithHistory`）：
+ * 「今天 / 昨天」那几段、行的先后只看这一块表，不看后端那块真表，也不怕跑到一半过了零点。
  */
-function minutesAgo(daysAgo: number, hour: number, minute: number): number {
+function historyNow(): Date {
   const now = new Date();
-  const sinceMidnight = now.getHours() * 60 + now.getMinutes();
-  return sinceMidnight + (daysAgo - 1) * 1440 + (1440 - (hour * 60 + minute));
+  const clock = process.env.E2E_HISTORY_CLOCK;
+  if (clock === undefined || clock === "") return now;
+  const [hour, minute] = clock.split(":").map(Number);
+  now.setHours(hour, minute, 0, 0);
+  return now;
 }
-function todayMinutesAgo(fraction: number): number {
-  const now = new Date();
-  const sinceMidnight = now.getHours() * 60 + now.getMinutes();
-  return Math.max(1, Math.floor(sinceMidnight * fraction));
+
+/** `now` 那一天往前数 `daysAgo` 天、那一天的某个钟点（本机日历）。 */
+function dayAt(now: Date, daysAgo: number, hour: number, minute: number): string {
+  const at = new Date(now);
+  at.setDate(at.getDate() - daysAgo);
+  at.setHours(hour, minute, 0, 0);
+  return at.toISOString();
+}
+
+/**
+ * 今天那几份：从 `now` 往回第 `step` 格，一格是今天已过那一段的四分之一、最多十分钟，按毫秒算。
+ * ~~`todayMinutesAgo`：今天已过的分钟数乘一个比例、取整、至少 1~~——零点刚过那几分钟几份都夹成「1 分钟前」，同一时刻、先后就乱了
+ * （10-27 门槛 00:02 撞上过）。现在 00:01 时一格 15 秒，三份照样分得开、照样落在今天。
+ */
+function todayBack(now: Date, step: number): string {
+  const midnight = new Date(now);
+  midnight.setHours(0, 0, 0, 0);
+  const gap = Math.min(10 * 60_000, (now.getTime() - midnight.getTime()) / 4);
+  return new Date(now.getTime() - step * gap).toISOString();
+}
+
+/** 种好历史再打开页面：浏览器的钟先钉在 `now` 上（`setFixedTime` 只钉 `Date`，定时器照常走），面板算「今天」用的就是种子那一刻。 */
+async function openWithHistory(page: Page, world: World, rows: Parameters<typeof seedHistory>[1], now: Date): Promise<void> {
+  await seedHistory(world, rows);
+  await page.clock.setFixedTime(now);
+  await page.goto("/");
 }
 
 /** 几天里各种来源都有的一份历史：手动的几份、每一种自动的都有，最早那一份在四十天前。 */
-function seedSeveralDays() {
+function seedSeveralDays(now: Date) {
   return [
-    { source: "before-apply", label: "", minutesAgo: todayMinutesAgo(0.2) },
-    { source: "manual", label: "开工那一版", minutesAgo: todayMinutesAgo(0.5) },
-    { source: "session", label: "当天第一次改动前", minutesAgo: todayMinutesAgo(0.9) },
-    { source: "before-restore", label: "", minutesAgo: minutesAgo(1, 22, 40) },
-    { source: "manual", label: "改结局之前", minutesAgo: minutesAgo(1, 21, 5) },
-    { source: "before-revert", label: "", minutesAgo: minutesAgo(1, 16, 30) },
-    { source: "before-import", label: "", minutesAgo: minutesAgo(1, 11, 20) },
-    { source: "session", label: "当天第一次改动前", minutesAgo: minutesAgo(1, 9, 2) },
-    { source: "before-delete", label: "删除文件夹「人物」前", minutesAgo: minutesAgo(2, 23, 10) },
-    { source: "manual", label: "第二卷写完", minutesAgo: minutesAgo(2, 20, 45) },
-    { source: "before-apply", label: "", minutesAgo: minutesAgo(2, 15, 12) },
-    { source: "session", label: "当天第一次改动前", minutesAgo: minutesAgo(2, 8, 30) },
-    { source: "manual", label: "大纲第二稿", minutesAgo: minutesAgo(4, 19, 0) },
-    { source: "before-apply", label: "", minutesAgo: minutesAgo(4, 14, 25) },
-    { source: "session", label: "当天第一次改动前", minutesAgo: minutesAgo(4, 9, 40) },
-    { source: "before-import", label: "", minutesAgo: minutesAgo(5, 21, 30) },
-    { source: "manual", label: "导入旧稿之前", minutesAgo: minutesAgo(5, 21, 0) },
-    { source: "session", label: "当天第一次改动前", minutesAgo: minutesAgo(5, 10, 15) },
-    { source: "manual", label: "第一卷定稿", minutesAgo: minutesAgo(12, 18, 0) },
-    { source: "manual", label: "开书", minutesAgo: minutesAgo(40, 10, 0) },
+    { source: "before-apply", label: "", createdAt: todayBack(now, 1) },
+    { source: "manual", label: "开工那一版", createdAt: todayBack(now, 2) },
+    { source: "session", label: "当天第一次改动前", createdAt: todayBack(now, 3) },
+    { source: "before-restore", label: "", createdAt: dayAt(now, 1, 22, 40) },
+    { source: "manual", label: "改结局之前", createdAt: dayAt(now, 1, 21, 5) },
+    { source: "before-revert", label: "", createdAt: dayAt(now, 1, 16, 30) },
+    { source: "before-import", label: "", createdAt: dayAt(now, 1, 11, 20) },
+    { source: "session", label: "当天第一次改动前", createdAt: dayAt(now, 1, 9, 2) },
+    { source: "before-delete", label: "删除文件夹「人物」前", createdAt: dayAt(now, 2, 23, 10) },
+    { source: "manual", label: "第二卷写完", createdAt: dayAt(now, 2, 20, 45) },
+    { source: "before-apply", label: "", createdAt: dayAt(now, 2, 15, 12) },
+    { source: "session", label: "当天第一次改动前", createdAt: dayAt(now, 2, 8, 30) },
+    { source: "manual", label: "大纲第二稿", createdAt: dayAt(now, 4, 19, 0) },
+    { source: "before-apply", label: "", createdAt: dayAt(now, 4, 14, 25) },
+    { source: "session", label: "当天第一次改动前", createdAt: dayAt(now, 4, 9, 40) },
+    { source: "before-import", label: "", createdAt: dayAt(now, 5, 21, 30) },
+    { source: "manual", label: "导入旧稿之前", createdAt: dayAt(now, 5, 21, 0) },
+    { source: "session", label: "当天第一次改动前", createdAt: dayAt(now, 5, 10, 15) },
+    { source: "manual", label: "第一卷定稿", createdAt: dayAt(now, 12, 18, 0) },
+    { source: "manual", label: "开书", createdAt: dayAt(now, 40, 10, 0) },
   ];
 }
 
@@ -174,8 +200,8 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
   page,
   world,
 }) => {
-  await seedHistory(world, seedSeveralDays());
-  await page.goto("/");
+  const now = historyNow();
+  await openWithHistory(page, world, seedSeveralDays(now), now);
   const history = await openFromMenu(page);
   await expect(history.getByRole("option", { name: /开书/ })).toBeAttached();
 
@@ -268,8 +294,8 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
 });
 
 test("700 宽单栏：点一行进详情、「←」回列表；键盘回车进详情、Esc 一层一层收", async ({ page, world }) => {
-  await seedHistory(world, seedSeveralDays().slice(0, 6));
-  await page.goto("/");
+  const now = historyNow();
+  await openWithHistory(page, world, seedSeveralDays(now).slice(0, 6), now);
   const history = await openFromMenu(page);
   await expect(history.getByRole("option", { name: /改结局之前/ })).toBeVisible();
 

@@ -3374,6 +3374,21 @@ def text_address(
     return TextAddress(kind, target, lock_target, unmapped)
 
 
+def _exact_anchor(text: str, exact: str) -> tuple[str, int]:
+    """replace_exact 的 `exact_text` 在书里认哪一段，交回（锚点，书里出现几次）。原样恰好一处就是它；不是的话，照 read_chapter 连行首的
+    段号标记（`[N] `）一起抄进来的（抄了好几段时一段一行、每行一个），每一行摘掉开头那一个再找（单子 order-be-small-bundle-1028，同
+    `head` 那一道 `without_marker`）。原样先找：书里本来就有以 `[3] ` 开头的行、AI 照原文抄的时候，先摘再找会只换掉后半截、把 `[3] `
+    留在书里。都不是恰好一处的，照摘过的那一份（有的话）说「没有 / 不止一次」。记下来的锚点就是找到的那一份。"""
+    lines = exact.split("\n")
+    candidates = [exact]
+    if any(PARAGRAPH_MARKER.match(line) for line in lines):
+        stripped = "\n".join(without_marker(line) for line in lines)
+        if stripped:
+            candidates.append(stripped)
+    counted = [(one, text.count(one)) for one in candidates]
+    return next((pair for pair in counted if pair[1] == 1), counted[-1])
+
+
 def propose_text_change(
     package: str, thread_id: str, round_id: str, chapter_id: str,
     anchored_text: str = "", new_text: str = "", rationale: str = "",
@@ -3387,7 +3402,8 @@ def propose_text_change(
     段号核的是 AI 在 read_chapter 里看到的那一份：叠着这条对话里还没采纳的提议（分几块写一章，后一块的段号对着前一块叠完的样子，作者按先后
     采纳就落在同一个地方）；锁按原书量，段号换算回原书再量（`book_lock_target`）。老写法（抄原文当锚点）照旧数原书。
 
-    `new_text` 里有以段号标记（`[N] `）开头的行：退回（`marked_prose_message`），标记不许漏进书里。"""
+    `new_text` 里有以段号标记（`[N] `）开头的行：退回（`marked_prose_message`），标记不许漏进书里。老写法的锚点（replace_exact 的
+    `exact_text`）连标记一起抄的，摘掉再找（`_exact_anchor`）。"""
     marked = marked_prose_message(new_text, "new_text ")
     if marked is not None:
         return {"error": "invalid_target", "message": marked}
@@ -3405,10 +3421,11 @@ def propose_text_change(
     if addressed is None:
         kind = "text.replace" if anchored_text else "text.insert"
         if anchored_text:
-            occurrences = str(chapter.get("text", "")).count(anchored_text)
+            anchored_text, occurrences = _exact_anchor(str(chapter.get("text", "")), anchored_text)
             if occurrences != 1:
                 message = "当前正文里没有这段原文" if occurrences == 0 else "当前正文里这段原文出现了不止一次"
                 return {"error": "invalid_target", "message": f"{message}，先重读这一章"}
+            target["anchor"] = anchored_text
     else:
         kind, paragraph_target = addressed
         target.update(paragraph_target)

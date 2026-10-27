@@ -404,7 +404,7 @@ def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
         "before-revert": (lambda: before_revert(path), "撤回变更前"),
         "before-delete": (lambda: before_delete_folder(path, "人物"), "删除文件夹「人物」前"),
         # 自动模式开跑之前那一份（作者 10-21）。
-        "before-auto": (lambda: before_auto(path), "自动模式开始前"),
+        "before-auto": (lambda: before_auto(path), "全自动模式开始前"),
     }
     assert set(expected) == set(AUTOMATIC_SOURCES)
     for source, (create, label) in expected.items():

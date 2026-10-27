@@ -152,6 +152,39 @@ def test_new_text_with_a_marker_line_is_sent_back(seeded: Path) -> None:
     assert "error" not in kept, kept
 
 
+
+def test_exact_text_copied_with_its_markers_is_found_after_stripping(seeded: Path) -> None:
+    """replace_exact 的 `exact_text` 照 read_chapter 连 `[76] ` 一起抄（单子 order-be-small-bundle-1028）：每一行摘掉开头那一个再找，提议照常记下，
+    锚点不带标记；抄了两段、两行都带标记的也一样。摘完还是找不到的照旧退回。刀：不摘 → 前两次红。"""
+    save_chapter_text(str(seeded), "c1", "\n".join(LONG))
+    one = "[76] " + LONG[75][:10]
+    two = f"[76] {LONG[75]}\n[77] {LONG[76][:6]}"
+
+    for k, exact in enumerate((one, two)):
+        result = agent_module.propose_text_change_tool(
+            _ctx(seeded, f"exact-{k}"), "c1", "replace_exact", "改过的一句。", "r", exact_text=exact,
+        )
+        assert "error" not in result, (exact, result)
+        assert result["item"]["target"]["anchor"] == "\n".join(line.split("] ", 1)[1] for line in exact.split("\n"))
+    missing = agent_module.propose_text_change_tool(
+        _ctx(seeded, "exact-missing"), "c1", "replace_exact", "改过的一句。", "r", exact_text="[76] 书里没有的一句。",
+    )
+    assert missing["error"] == "invalid_target" and "没有这段原文" in missing["message"], missing
+
+
+def test_exact_text_that_really_starts_with_a_bracket_number_is_taken_as_written(seeded: Path) -> None:
+    """书里本来就有以 `[3] ` 开头的一行（论坛帖的楼层号）：AI 照原文抄，原样恰好一处就是它，不摘——摘了只换后半截，`[3] ` 留在书里。
+    连 read_chapter 自己的标记一起抄的（`[2] [3] …`），只摘加上去的那一个。"""
+    line = "[3] 三楼说灯笼是白纸的。"
+    save_chapter_text(str(seeded), "c1", f"楼主发了帖。\n{line}\n帖子沉了。")
+
+    for k, exact in enumerate((line, f"[2] {line}")):
+        result = agent_module.propose_text_change_tool(
+            _ctx(seeded, f"forum-{k}"), "c1", "replace_exact", "三楼说灯笼是青绫纸糊的。", "r", exact_text=exact,
+        )
+        assert "error" not in result, (exact, result)
+        assert result["item"]["target"]["anchor"] == line
+
 def test_a_new_chapter_whose_text_carries_markers_is_sent_back(seeded: Path) -> None:
     """新一章的正文也是进书的字：哪几行以段号标记开头就退回，不记。"""
     refused = agent_module.propose_chapter_tool(

@@ -8,7 +8,7 @@ import { adoptForAi, rejectForAi, type AiAdoptHands } from "./aiDecisions";
  * 开跑前那一档（单子 order-fe-ai-modes 第 2 条）。跑的那几轮后端照「连贯修改」放行，书里存的档不改。
  *
  * 一次开跑这样走（圈子本身在 `CollabThread` 里，它手上有发送、停止和「这一轮结束了」）：
- * 1. 先存一份「自动模式开始前」的历史版本（`POST /history {source: "before-auto"}`），存不上不开跑。
+ * 1. 先存一份「全自动模式开始前」的历史版本（`POST /history {source: "before-auto"}`），存不上不开跑。
  * 2. 作者写的那句当作者自己的话发出去：第 0 步，作者的气泡，不带 `forwardedProps.auto`。
  * 3. 每一轮正常收尾后问一次替身（`POST /agent/threads/{id}/auto-step`，`step` 从 1 起）：先照它拍板（采纳走 `adoptForAi` 那只手、放弃走
  *    `rejectForAi`——同侧栏卡上那两颗一样的入口，锁、字还没存上那几道闸照样在），再照它说话（`say` 当一轮发出去，带
@@ -29,7 +29,7 @@ export const AUTO_PLACEHOLDER = "写下要做成的事，AI 会替你一步步�
 export const AUTO_RUNNING_TITLE = "全自动模式进行中，点右下角的停止就停";
 /** 开跑前那一份快照没存上（同卡上「打不成点」那一句的说法，`ChangeListPanel` 的 `NO_POINT`）。 */
 export const AUTO_SNAPSHOT_FAILED =
-  "开跑前要先存一份「自动模式开始前」的历史版本，这一步没成功，所以全自动模式没有开始。可以再按一次发送。";
+  "开跑前要先存一份「全自动模式开始前」的历史版本，这一步没成功，所以全自动模式没有开始。可以再按一次发送。";
 /** 替身那一次出错、后端认不出是哪一类（`code` / `message` 都是 `null`）：说这一句，原文进「详情」。 */
 export const AUTO_STEP_UNKNOWN = "替身这一步没走成";
 /** 自动发的那一句没发出去（写入没存上）：圈子停在这里。 */
@@ -257,7 +257,7 @@ export type AutoEnd =
 
 /**
  * 对话底下那一句。10-26 起叫「全自动模式」（下拉上那一项的名字，同一件事一个名字）：~~「你停下了自动模式」「自动模式完成：…」~~。气泡抬头「AI 自动 · 第 N 步」
- * 照旧（单子 order-fe-ai-modes 第 4 条点名留着）；快照的标签「自动模式开始前」是后端写的，不在这里改。
+ * 照旧（单子 order-fe-ai-modes 第 4 条点名留着）；快照的标签「全自动模式开始前」是后端写的，不在这里改。
  */
 export function autoEndLine(end: AutoEnd): string {
   switch (end.kind) {

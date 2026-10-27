@@ -135,7 +135,7 @@ async function lockChapter3(page: Page, world: World) {
   await expect.poll(async () => (await work(world)).locks.map((one) => `${one.kind}:${one.id}`), { timeout: 10_000 }).toContain("chapter:c3");
 }
 
-test("最大步数 2：快照多一份「自动模式开始前」→ 第 0 步作者气泡 → 两步「AI 自动」→ 停在「到了最大步数（2 步）」；替身采纳的那条书里是新字；刷新以后还是「AI 自动」", async ({
+test("最大步数 2：快照多一份「全自动模式开始前」→ 第 0 步作者气泡 → 两步「AI 自动」→ 停在「到了最大步数（2 步）」；替身采纳的那条书里是新字；刷新以后还是「AI 自动」", async ({
   page,
   world,
   provider,
@@ -165,10 +165,10 @@ test("最大步数 2：快照多一份「自动模式开始前」→ 第 0 步�
   await startAuto(page, "把第三章雨夜那一段收紧", "2");
   await expect(endLine(page)).toHaveText("到了最大步数（2 步）", { timeout: 90_000 });
 
-  // 快照：多一份，标签是后端出的「自动模式开始前」。
+  // 快照：多一份，标签是后端出的「全自动模式开始前」。
   const versions = await beforeAutoVersions(world);
   expect(versions.length - before).toBe(1);
-  expect(versions.map((one) => one.label)).toContain("自动模式开始前");
+  expect(versions.map((one) => one.label)).toContain("全自动模式开始前");
   // 种进来的那一轮（第 0 个）之后：第 0 步作者的气泡、两步「AI 自动」。
   await expect(rounds(page)).toHaveCount(4);
   await expect(rounds(page).nth(1)).toContainText("把第三章雨夜那一段收紧");

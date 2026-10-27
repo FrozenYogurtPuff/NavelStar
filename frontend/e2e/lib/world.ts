@@ -681,10 +681,8 @@ from backend.history import create_version
 package, rows = sys.argv[1], json.loads(sys.argv[2])
 now = datetime.now(UTC)
 for row in rows:
-    create_version(
-        package, label=row["label"], source=row["source"],
-        created_at=now - timedelta(minutes=row["minutesAgo"]),
-    )
+    at = datetime.fromisoformat(row["createdAt"]) if "createdAt" in row else now - timedelta(minutes=row["minutesAgo"])
+    create_version(package, label=row["label"], source=row["source"], created_at=at)
 `;
 
 /**
@@ -696,10 +694,16 @@ for row in rows:
  *
  * **在页面打开之前调**：后端这时候活着但闲着，它每次请求都重开历史索引，这里写进去的它下一次读就看得见。
  * 自动的那几种别给超过 7 天前的：清理规则（`_cleanup`）会把 7 天以前的自动存档按天、按周删掉；手动的一直留着。
+ *
+ * 时刻两种给法：`minutesAgo`（从后端此刻往回数），或者 `createdAt`（ISO 时刻，原样存）。后一种给要拨钟的用例：种子和浏览器
+ * （`page.clock`）钉在同一个「现在」上，不跟后端那块真表走（`history-panel.spec.ts`，单子 order-be-small-bundle-1028）。
  */
 export async function seedHistory(
   world: World,
-  rows: readonly { readonly label: string; readonly source: string; readonly minutesAgo: number }[],
+  rows: readonly ({ readonly label: string; readonly source: string } & (
+    | { readonly minutesAgo: number }
+    | { readonly createdAt: string }
+  ))[],
 ): Promise<void> {
   await runPython(
     ["-c", HISTORY_SCRIPT, world.packagePath, JSON.stringify(rows)],

@@ -1893,7 +1893,7 @@ def propose_text_change_tool(
     from_paragraph: Annotated[int | None, Field(description="replace_range / delete_range 用：从第几段起，1 起，含这一段。")] = None,
     to_paragraph: Annotated[int | None, Field(description="replace_range / delete_range 用：到第几段止，1 起，含这一段。")] = None,
     head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字（行首 [N] 后面的正文，不带 [N]），照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。对不上说明正文变了，先重读这一章。")] = None,
-    exact_text: Annotated[str | None, Field(description="replace_exact 用：正文里恰好出现一次的一段原文，会整段换成 new_text。")] = None,
+    exact_text: Annotated[str | None, Field(description="replace_exact 用：正文里恰好出现一次的一段原文（不带 read_chapter 每段行首的 [N]），会整段换成 new_text。")] = None,
 ) -> dict[str, Any]:
     """提议改一章的正文，只记进变更清单，作者采纳后才改作品。段号照 read_chapter 每段行首的 [N]（1 起）：read_chapter 读到的那一份叠着这条对话里还没采纳的提议，段号照它算。同一章刚提议改过一处、还要再改，先重读这一章再定段号和 head。"""
     args = {

@@ -151,7 +151,7 @@ function stub(
       }
       if (url.includes("/history")) {
         const source = (JSON.parse(raw ?? "{}") as { source?: string }).source ?? "before-apply";
-        return json({ id: `h-${source}`, createdAt: "2026-10-22T00:00:00Z", label: "自动模式开始前", packageTitle: "巡夜录", source });
+        return json({ id: `h-${source}`, createdAt: "2026-10-22T00:00:00Z", label: "全自动模式开始前", packageTitle: "巡夜录", source });
       }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));

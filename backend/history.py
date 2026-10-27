@@ -48,7 +48,9 @@ HISTORY_DIRNAME = "history"
 INDEX_FILENAME = "index.sqlite3"
 SOURCES = set(get_args(HistorySource))
 AUTOMATIC_SOURCES = SOURCES - {"manual"}
-# 「自动模式开始前」（作者 10-21 自动模式）：作者开自动模式、发出目标之前前端打的那一份，标签由这里出。
+# 「全自动模式开始前」（作者 10-21 自动模式；10-28 跟着模式改名，~~自动模式开始前~~）：作者开全自动模式、发出目标之前前端打的那一份，标签由这里出。
+# 标签是打快照那一刻存进去的：旧书里已经存下的那几份照旧是旧字，不迁移。历史面板这一种不印存下的标签、按 source 印前端 `history/versions.ts`
+# 的 `AUTOMATIC_REASON`，所以屏幕上新旧几份都是新名；旧字只在 `GET /history` 回包的 `label` 里。
 SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore", "before-revert", "before-auto"}
 # 带得了 `itemIds`（这一次动的是哪几条提议）的那两种：名字里接上那几条的说法（`history_labels`）。
 ITEM_SOURCES = {"before-apply", "before-revert"}
@@ -779,11 +781,11 @@ def before_restore(package: str | Path) -> dict[str, Any]:
     return create_version(package, source="before-restore", label="还原前")
 
 
-BEFORE_AUTO_LABEL = "自动模式开始前"
+BEFORE_AUTO_LABEL = "全自动模式开始前"
 
 
 def before_auto(package: str | Path) -> dict[str, Any]:
-    """自动模式开跑之前那一份（作者 10-21）：自动那几轮替作者采纳了什么，回到这一份就都没了。"""
+    """全自动模式开跑之前那一份（作者 10-21）：自动那几轮替作者采纳了什么，回到这一份就都没了。"""
     return create_version(package, source="before-auto", label=BEFORE_AUTO_LABEL)
 
 
