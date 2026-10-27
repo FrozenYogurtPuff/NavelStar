@@ -115,7 +115,7 @@ test("换到只读锁定发一轮：模型手上没有 propose_* 和 decide_prop
   await expect(modeTrigger(page)).toHaveText("允许修改·复核");
   await switchMode(page, world, "readonly");
   await expect(modeTrigger(page)).toHaveText("只读锁定");
-  await expect(modeTrigger(page)).toHaveAttribute("title", "AI 只能查阅、讨论，不提议，也不起草交接单");
+  await expect(modeTrigger(page)).toHaveAttribute("title", "AI 只能阅读、讨论，不能发起修改");
 
   const locked = await send(page, provider, "帮我看看这一章哪里写得不好");
   expect(locked.filter((name) => WRITERS.test(name))).toEqual([]);

@@ -60,11 +60,19 @@ describe("左下角那个下拉", () => {
     expect(trigger()).toHaveAttribute("aria-expanded", "true");
     const items = within(popover()).getAllByRole("menuitemradio");
     expect(items.map((item) => item.getAttribute("data-mode-item"))).toEqual(["readonly", "edit", "auto"]);
-    expect(row("readonly").textContent).toBe("只读锁定AI 只能查阅、讨论，不提议，也不起草交接单");
-    expect(row("edit").textContent).toBe("允许修改直接点沿用「正文需复核」");
-    expect(row("auto").textContent).toBe("全自动模式AI 替你回话、拍板，朝你写下的目标一步步推进；开跑前自动存一份历史版本，随时可以停止");
+    expect(row("readonly").textContent).toBe("只读锁定AI 只能阅读、讨论，不能发起修改");
+    expect(row("edit").textContent).toBe("允许修改AI 可以阅读、讨论并发起修改");
+    expect(row("auto").textContent).toBe("全自动模式设置目标，AI 自主决策撰写小说");
     expect(items.map((item) => item.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
     expect(submenu()).toBeNull();
+  });
+
+  it("「允许修改」那一行的小字固定一句，不跟上一次选的那一种变（作者 10-27）；直接点照旧换到上一次那一种", () => {
+    const onChoose = menu("readonly", { editMode: "continuous" });
+    fireEvent.click(trigger());
+    expect(row("edit").textContent).toBe("允许修改AI 可以阅读、讨论并发起修改");
+    fireEvent.click(within(row("edit")).getByText("允许修改"));
+    expect(onChoose.mock.calls).toEqual([["continuous"]]);
   });
 
   it("点 › 展开子菜单：两项「正文需复核」「连贯修改」各带一行小字，不选；再点一下还开着（只开不收）", () => {
@@ -76,8 +84,8 @@ describe("左下角那个下拉", () => {
     expect(opened).not.toBeNull();
     const subs = within(opened as HTMLElement).getAllByRole("menuitemradio");
     expect(subs.map((item) => item.textContent)).toEqual([
-      "正文需复核AI 可以提议、起草交接单；交接单经你批准后才撰写正文",
-      "连贯修改交接单起草后直接撰写正文，不等批准；写出的正文仍是提议，经你「应用」才进书",
+      "正文需复核AI 提供交接单，经你审核通过后修改正文",
+      "连贯修改AI 提供交接单，无需批准即可发起修改正文提议",
     ]);
     expect(subs.map((item) => item.getAttribute("aria-checked"))).toEqual(["true", "false"]);
     expect(row("edit")).toHaveAttribute("aria-expanded", "true");

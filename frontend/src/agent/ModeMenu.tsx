@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { EDIT_LABEL, MODE_HINT, MODE_LABEL, SUB_LABEL, type EditMode, type ModeChoice } from "../api/aiMode";
+import { EDIT_HINT, EDIT_LABEL, MODE_HINT, MODE_LABEL, SUB_LABEL, type EditMode, type ModeChoice } from "../api/aiMode";
 import { LAYER } from "../layers";
 import { Chevron, Glyph } from "../ui";
 
@@ -7,7 +7,7 @@ import { Chevron, Glyph } from "../ui";
  * 协作框左下角那个下拉：三个模式（作者 10-26，调研第十一节；单子 order-fe-ai-modes 第 1 条）。替掉~~左下角「自动模式」那颗开关~~和~~右边「只读锁定」
  * 那颗按钮~~。
  *
- * - 第一层三项：只读锁定 / 允许修改 › / 全自动模式，每项下面一行小字说这一档 AI 能做到哪一步（`MODE_HINT`）。
+ * - 第一层三项：只读锁定 / 允许修改 › / 全自动模式，每项下面一行小字说这一档 AI 能做到哪一步（`MODE_HINT`；「允许修改」那一行是固定的 `EDIT_HINT`）。
  * - 「允许修改」那一行：**点字是直接换到上一次选的那一种**（`editMode`，第一次是「正文需复核」）；点 › 是展开子菜单（正文需复核 / 连贯修改；只开不收）。
  *   子菜单点一下、键盘方向键都能展开（在这一行上按 →），指上去也展开——不只靠悬停（作者 10-26）。
  * - 收起时按钮上的字（作者 10-26 定）：「只读锁定」「允许修改·复核」「允许修改·连贯」「全自动模式」（`MODE_LABEL`）。
@@ -107,9 +107,9 @@ function RowBody({ look, name, hint, checked }: { look: Look; name: string; hint
           {name}
         </span>
         {/*
-          ~~最多两行（`line-clamp-2`）~~：全自动模式那一句、连贯修改那一句在这个宽度里要三行，截掉的正好是「随时可以停止」「经你「应用」才进书」——
-          说清这一档能做到哪一步是这一行小字的全部用处，宁可这两行高一点也不截（fe 10-27 截图里看出来的）。
-          `text-pretty`：末行别只剩一个字（「……也不起草交接 / 单」）；不认它的浏览器照常折，只是难看一点，不用兜底。
+          ~~最多两行（`line-clamp-2`）~~：作者 10-27 改字以前，全自动模式那一句、连贯修改那一句在这个宽度里要三行，截掉的正好是那两句的后半截——
+          说清这一档能做到哪一步是这一行小字的全部用处，不截（fe 10-27 截图里看出来的）。改字以后最长两行，照旧不截：以后改长了也不会被藏掉。
+          `text-pretty`：末行别只剩一个字；不认它的浏览器照常折，只是难看一点，不用兜底。
         */}
         <span className="text-pretty text-[12.5px] leading-[1.5] text-[#8d8277]">{hint}</span>
       </span>
@@ -380,7 +380,7 @@ export function ModeMenu({
               onPointerEnter={() => openSub(false)}
               className={`${ROW_CLASS}${subOpen ? " bg-[#f5f0e8]" : ""}`}
             >
-              <RowBody look={LOOK.edit} name={EDIT_LABEL} hint={`直接点沿用「${SUB_LABEL[editMode]}」`} checked={editChecked} />
+              <RowBody look={LOOK.edit} name={EDIT_LABEL} hint={EDIT_HINT} checked={editChecked} />
               <span
                 data-mode-sub-toggle=""
                 aria-hidden="true"

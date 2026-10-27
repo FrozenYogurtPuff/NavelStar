@@ -53,13 +53,22 @@ export const MODE_LABEL: Readonly<Record<ModeChoice, string>> = {
 export const EDIT_LABEL = "允许修改";
 export const SUB_LABEL: Readonly<Record<EditMode, string>> = { review: "正文需复核", continuous: "连贯修改" };
 
-/** 每一项下面那一行小字（单子原话；字句顺过，意思没变）。 */
+/**
+ * 每一项下面那一行小字，收起时按钮上悬停也是这一句。作者 10-27 给的说法，照抄（单子 order-fe-mode-menu-copy）；~~「AI 只能查阅、讨论，不提议，
+ * 也不起草交接单」那一套~~（order-fe-ai-modes 照单子写的那一版）。
+ */
 export const MODE_HINT: Readonly<Record<ModeChoice, string>> = {
-  readonly: "AI 只能查阅、讨论，不提议，也不起草交接单",
-  review: "AI 可以提议、起草交接单；交接单经你批准后才撰写正文",
-  continuous: "交接单起草后直接撰写正文，不等批准；写出的正文仍是提议，经你「应用」才进书",
-  auto: "AI 替你回话、拍板，朝你写下的目标一步步推进；开跑前自动存一份历史版本，随时可以停止",
+  readonly: "AI 只能阅读、讨论，不能发起修改",
+  review: "AI 提供交接单，经你审核通过后修改正文",
+  continuous: "AI 提供交接单，无需批准即可发起修改正文提议",
+  auto: "设置目标，AI 自主决策撰写小说",
 };
+
+/**
+ * 第一层「允许修改」那一行的小字：固定这一句（作者 10-27）。~~「直接点沿用「正文需复核」」，跟着 editMode 变~~。直接点「允许修改」照旧换到上一次
+ * 选的那一种，只是这一行字不再说。
+ */
+export const EDIT_HINT = "AI 可以阅读、讨论并发起修改";
 
 /** 认一份 `AiModeState`；形状不对是 `null`（不编一个档）。 */
 export function parseAiModeState(value: unknown): AiModeState | null {
