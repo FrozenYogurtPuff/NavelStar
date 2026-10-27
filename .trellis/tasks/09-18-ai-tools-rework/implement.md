@@ -2962,3 +2962,14 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - CONTROL 打 FM1（同一次换档画两遍）红 2、FM2（换档不按时刻排）红 1（`knife/mut-fm.py`）。
   - 合前 06:20 后端 300 行没有写入；没改书的结构，不停 8000。合后重载，/ai-mode 200、/global-lock 404（重载前问的那一次还是 200，重载后 404）、5174 200。
   - 待办（小）：历史版本快照的标签还是「自动模式开始前」（后端写的），改成「全自动模式开始前」。
+- 10-27 · **e2e 里同步跑 python 改异步，加检查，合入**：be-e2e-async 一笔 6ad2ab7（从 main 4bd999b 起），快进 = `6ad2ab7`。
+  - 来由：fe 模式下拉那一单门槛 @ 7eaef13 红在 `paragraph-chain.spec.ts:125` 开头 `fetch(/work)` ECONNRESET（单跑 3 次绿）。原因是 spec 里 `execFileSync` 同步跑 python，满负载把事件循环堵住、复用到死连接（`world.ts` 10-06 拆过的老坑）。
+  - 改法：
+    - 六份 spec（paragraph-chain、pending-names、line-fields、pending-time-chain、pending-plan-chain、all-kinds-adopt-undo）的同步调用改成 `execFile` + await；
+    - 新检查 `frontend/scripts/e2e-no-sync-exec.mjs` 按语法树查，接进 `npm run e2e` 和 `verify`；`lib/` 白名单点名到函数（解释器自检、问设置路径，都在连接打开之前）。
+  - 拉长证明：python 多睡 6 秒，同步 5/5 红（全是 ECONNRESET）、异步 5/5 绿。
+  - 门槛 @ 6ad2ab7：PASS——ruff / mypy 210 / pytest 4029 / verify 281 份 6967 / e2e 527。
+  - 刀：
+    - be 4 把都红；
+    - CONTROL 试了起别名（`import { execSync as run }`）、整模块导入（`cp.spawnSync`）两种写法，检查都认得、脚本退出 1。
+  - 只动前端测试和检查脚本，不停 8000。
