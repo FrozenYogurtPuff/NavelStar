@@ -346,7 +346,7 @@ describe("作者停掉的那一轮（「已停止」，作者 2026-10-15）", ()
 
 describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", () => {
   const USAGE = { requests: 1, inputTokens: 10, outputTokens: 2, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 900, firstTokenMs: 300, tps: 3.3 };
-  const MODEL = { model: "model-a", reasoningEffort: "high", sentEfforts: ["high"], responded: [{ name: "served-x", requests: 1 }] };
+  const MODEL = { profileName: null, model: "model-a", reasoningEffort: "high", sentEfforts: ["high"], responded: [{ name: "served-x", requests: 1 }] };
 
   it("库里读回来的：照服务端那一轮的 `usage` / `model`；老轮次（没有这两格、`null`）是 `null`，不画", () => {
     const parsed = parseStoredThread({
@@ -359,7 +359,8 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
     expect(parsed.kind).toBe("ok");
     if (parsed.kind !== "ok") return;
     expect(parsed.rounds.map((round) => round.usage)).toEqual([USAGE, null, null]);
-    expect(parsed.rounds.map((round) => round.model)).toEqual([MODEL, null, null]);
+    // 档案名照收（换模型那一行比「档案 · 模型」用，单子 order-fe-model-change-line）。
+    expect(parsed.rounds.map((round) => round.model)).toEqual([{ ...MODEL, profileName: "桩" }, null, null]);
   });
 
   it("库里读回来的老轮次（作者 10-16，后端从存档推的）：模型只有回包里说的、耗时 / TPS 是 `null`，照收", () => {
@@ -375,7 +376,7 @@ describe("每一轮用了多少、用的哪个模型（作者 2026-10-15）", ()
     if (parsed.kind !== "ok") return;
     const [round] = parsed.rounds;
     expect(round.usage).toEqual({ requests: 3, inputTokens: 2400, outputTokens: 55, cacheReadTokens: 1800, cacheWriteTokens: 500, elapsedMs: null, firstTokenMs: null, tps: null });
-    expect(round.model).toEqual({ model: null, reasoningEffort: null, sentEfforts: [],
+    expect(round.model).toEqual({ profileName: null, model: null, reasoningEffort: null, sentEfforts: [],
                                   responded: [{ name: "deepseek-flash", requests: 2 }, { name: "claude-opus-5-5", requests: 1 }] });
   });
 

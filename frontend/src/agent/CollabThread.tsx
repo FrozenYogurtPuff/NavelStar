@@ -17,6 +17,7 @@ import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
 import { DEFAULT_AI_MODE, modeChangeText, type AiMode, type AiModeState, type ModeChange, type ModeChoice } from "../api/aiMode";
 import { mergeModeChanges, modeChangesBeforeRounds } from "./modeChanges";
+import { modelChangesBeforeRounds } from "./modelChanges";
 import { ModeMenu } from "./ModeMenu";
 import {
   useComposerSlot,
@@ -1130,6 +1131,8 @@ function PinnedThread({
     [storedModeChanges, sessionModeChanges],
   );
   const modeLines = modeChangesBeforeRounds(rounds, shownModeChanges);
+  /** 换模型、换思维链强度那一行（作者 10-27）：按相邻两轮作者选的比，画在后一轮上面、换档那一行下面（`modelChanges.ts`）。 */
+  const modelLines = modelChangesBeforeRounds(rounds);
   /**
    * 气泡顶上那条引用块点中了哪一轮里的哪一处（作者 10-11）：那一轮切到「回复」、滚过去、闪一下。`token` 每点一次换一个，同一处连点两次
    * 也滚得动。只是跳过去看，不进 live、不改状态。
@@ -1946,6 +1949,8 @@ function PinnedThread({
                   {(modeLines.get(index) ?? []).map((change) => (
                     <ModeChangeLine key={`${change.at}|${change.from}|${change.to}`} change={change} />
                   ))}
+                  {/* 同一处两轮之间既换了档又换了模型：换档那一行在上，换模型那一行紧挨着这一轮（单子 order-fe-model-change-line）。 */}
+                  {modelLines.has(index) && <ModelChangeLine text={modelLines.get(index) as string} />}
                   <CollabRound
                     round={round}
                     ordinal={index + 1}
@@ -2667,14 +2672,27 @@ export function Notice({ title, children }: { title: string; children: ReactNode
  * 小一号、淡一点，左右两条细线，不占一张卡。
  */
 function ModeChangeLine({ change }: { change: ModeChange }) {
+  return <ChangeLine text={modeChangeText(change)} attrs={{ "data-mode-change": `${change.from}>${change.to}` }} />;
+}
+
+/**
+ * 换模型、换思维链强度那一行（作者 10-27：「切换模型，切换思维链强度的时候，也要加这种分隔符」；单子 order-fe-model-change-line）：「模型从「A」换到「B」」
+ * 「思维链强度从「mid」换到「high」」，两样都换一行。按相邻两轮作者选的比（`modelChanges.ts`）。画法同换档那一行（`ChangeLine`）。
+ */
+function ModelChangeLine({ text }: { text: string }) {
+  return <ChangeLine text={text} attrs={{ "data-model-change": "" }} />;
+}
+
+/**
+ * 两轮之间那一行的画法（换档、换模型共用这一份，别另写）：小一号、淡色、左右两条细线。窄侧栏里字能折行、不冲出去（模型名常是一长串不带空格的，
+ * `overflow-wrap: anywhere`）；两条细线至少留 12px，字再长也看得出是一行分隔。
+ */
+function ChangeLine({ text, attrs }: { text: string; attrs: Readonly<Record<`data-${string}`, string>> }) {
   return (
-    <p
-      data-mode-change={`${change.from}>${change.to}`}
-      className="flex items-center gap-2 text-[11px] leading-4 text-[#a99e93]"
-    >
-      <span aria-hidden="true" className="h-px flex-1 bg-[#ebe4da]" />
-      <span>{modeChangeText(change)}</span>
-      <span aria-hidden="true" className="h-px flex-1 bg-[#ebe4da]" />
+    <p {...attrs} className="flex items-center gap-2 text-[11px] leading-4 text-[#a99e93]">
+      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-[#ebe4da]" />
+      <span className="min-w-0 text-center [overflow-wrap:anywhere]">{text}</span>
+      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-[#ebe4da]" />
     </p>
   );
 }

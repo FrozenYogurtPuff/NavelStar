@@ -37,14 +37,14 @@ const NO_LOOKUPS: RoundLookups = {
 };
 
 const USAGE = { requests: 2, inputTokens: 12_345, outputTokens: 80, cacheReadTokens: 10_000, cacheWriteTokens: null, elapsedMs: 4_200, firstTokenMs: 1_200, tps: 26.7 };
-const MODEL = { model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [{ name: "served-x", requests: 2 }] };
+const MODEL = { profileName: null, model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [{ name: "served-x", requests: 2 }] };
 const LIVE: RoundLive = {
   seq: 1,
   usage: {
     requests: 1, inputTokens: 1_100_000, outputTokens: 1_100, cacheReadTokens: 1_100_000, cacheWriteTokens: null,
     elapsedMs: 100_000, firstTokenMs: 60_000, tps: null, outputEstimated: true,
   },
-  model: { model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [] },
+  model: { profileName: null, model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [] },
   writer: null,
 };
 

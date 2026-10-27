@@ -33,6 +33,7 @@ const USAGE: RoundUsage = {
 };
 
 const model = (overrides: Partial<RoundModelInfo>): RoundModelInfo => ({
+  profileName: null,
   model: "model-a",
   reasoningEffort: "medium",
   sentEfforts: ["medium"],
@@ -142,7 +143,7 @@ describe("认回包", () => {
     const live = parseRoundLive(value);
     expect(live?.seq).toBe(3);
     expect(live?.usage.outputEstimated).toBe(true);
-    expect(live?.model).toEqual({ model: "model-a", reasoningEffort: "high", sentEfforts: ["high"], responded: [] });
+    expect(live?.model).toEqual({ profileName: "botcf", model: "model-a", reasoningEffort: "high", sentEfforts: ["high"], responded: [] });
     expect(parseRoundLive({ ...value, seq: undefined })).toBeNull();
     expect(parseRoundLive({ ...value, usage: { ...value.usage, elapsedMs: null } })).toBeNull();
   });

@@ -1473,7 +1473,7 @@ describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
     firstTokenMs: 1_200,
     tps: 26.7,
   };
-  const MODEL = { model: "model-a", reasoningEffort: "xhigh", sentEfforts: ["high"], responded: [{ name: "served-x", requests: 2 }] };
+  const MODEL = { profileName: null, model: "model-a", reasoningEffort: "xhigh", sentEfforts: ["high"], responded: [{ name: "served-x", requests: 2 }] };
 
   it("右上角是用的模型（选的和实际的不一样两个都写，思考深度被退档也写）；最下面一行是 ↑ ↓ 缓存 耗时 TPS，不知道的那一格（写缓存）不画", () => {
     const { container } = renderRound(makeRound([text("答")], { usage: USAGE, model: MODEL }));
@@ -1528,7 +1528,7 @@ describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
 
   it("从存档推的老轮次（作者 10-16）：右上角是回包里说的模型名，最下面一行只有 ↑ ↓ 缓存，没有耗时、TPS，不写 0 / NaN", () => {
     const archivedUsage = { requests: 3, inputTokens: 2_400, outputTokens: 55, cacheReadTokens: 1_800, cacheWriteTokens: 500, elapsedMs: null, firstTokenMs: null, tps: null };
-    const archivedModel = { model: null, reasoningEffort: null, sentEfforts: [],
+    const archivedModel = { profileName: null, model: null, reasoningEffort: null, sentEfforts: [],
                             responded: [{ name: "deepseek-flash", requests: 2 }, { name: "claude-opus-5-5", requests: 1 }] };
     const { container } = renderRound(makeRound([text("答")], { usage: archivedUsage, model: archivedModel }));
     expect(container.querySelector("[data-round-model]")?.textContent).toBe("deepseek-flash、claude-opus-5-5");
@@ -1557,7 +1557,7 @@ describe("一轮 · 用的模型、用了多少（作者 10-15）", () => {
         requests: 1, inputTokens: 1_100_000, outputTokens: 1_100, cacheReadTokens: 1_100_000, cacheWriteTokens: null,
         elapsedMs: 100_000, firstTokenMs: 60_000, tps: null, outputEstimated: true,
       },
-      model: { model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [] },
+      model: { profileName: null, model: "model-a", reasoningEffort: null, sentEfforts: [], responded: [] },
       writer: null,
     };
     const liveCells = (container: HTMLElement) =>

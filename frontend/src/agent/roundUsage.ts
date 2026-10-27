@@ -25,6 +25,8 @@ export type RoundUsage = {
 
 /** 这一轮选的哪个模型、真用的哪个（`AgentRoundModel`）。`responded` 按用了几次排；`sentEfforts` 每一次请求真发出去的那一档，不发是 `null`。 */
 export type RoundModelInfo = {
+  /** 作者选的那个档案叫什么（后端 `round_model.profile_name`；老轮次推不出来是 `null`）。换模型那一行比「档案 · 模型」用（模型名一样、档案换了也看得出）。 */
+  readonly profileName: string | null;
   readonly model: string | null;
   readonly reasoningEffort: string | null;
   readonly sentEfforts: readonly (string | null)[];
@@ -123,6 +125,7 @@ export function parseRoundModel(value: unknown): RoundModelInfo | null {
       })
     : [];
   return {
+    profileName: text(record.profileName),
     model: text(record.model),
     reasoningEffort: text(record.reasoningEffort),
     sentEfforts: Array.isArray(record.sentEfforts) ? record.sentEfforts.map((one) => text(one)) : [],
