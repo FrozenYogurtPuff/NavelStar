@@ -178,11 +178,13 @@ async function openCard(options: Options = {}, props: Partial<Parameters<typeof 
 }
 
 describe("卡上画的是活的那一份", () => {
-  it("挂在写交接单那一次的位置；几格照真形状画出来；写明第几版、最后是谁改的、待批准（回包里那一次是第 1 版，现在那一份是第 2 版、你改的）", async () => {
+  it("挂在写交接单那一次的位置；几格照真形状画出来；写明第几版、待批准（回包里那一次是第 1 版，现在那一份是第 2 版）", async () => {
     await openCard();
     expect(card().getAttribute("data-handoff-status")).toBe("pending");
     expect(within(card()).getByText("待批准")).toBeInTheDocument();
-    expect(card().querySelector("[data-handoff-version-line]")?.textContent).toBe("第 2 版 · 最后是你改的");
+    // ~~「第 2 版 · 最后是你改的」~~：作者 10-27「「最后是 AI 改的」 有什么意义吗？」——只写第几版。
+    expect(card().querySelector("[data-handoff-version-line]")?.textContent).toBe("第 2 版");
+    expect(card().getAttribute("aria-label")).toBe("交接单（第 2 版）");
     const rows = [...card().querySelectorAll("[data-handoff-row]")].map((row) => [row.getAttribute("data-handoff-row"), row.querySelector("dd")?.textContent]);
     expect(rows).toEqual([
       ["place", "青绫纸 · 在第 2 段后插入 · 「信是用旧年的青绫纸封的。」"],
@@ -190,8 +192,8 @@ describe("卡上画的是活的那一份", () => {
       ["viewpoint", "沈砚"],
       ["characters", "沈砚"],
       ["length", "约 300 字"],
-      ["avoid", "不写信里写了什么"],
-      ["refs", "青绫纸 · 第 1–2 段"],
+      ["avoid", "· 不写信里写了什么"],
+      ["refs", "· 青绫纸 · 第 1–2 段"],
       ["approach", "先写手上的动作，再写他想起北衙内库"],
       ["details", "· 信封是青绫纸"],
     ]);
@@ -199,6 +201,42 @@ describe("卡上画的是活的那一份", () => {
     expect(screen.getByText("交接单写好了，你看一眼。")).toBeInTheDocument();
     expect(within(card()).getByRole("button", { name: "批准，开始写" })).toBeEnabled();
     expect(within(card()).getByRole("button", { name: "不要了" })).toBeInTheDocument();
+  });
+
+  /*
+    好读一些（作者 10-27：「现在交接单太难阅读，需要1. 稍微调大字号，2. 双栏改为标题-正文式；3. 为什么内容没有换行？应该有换行。」；单子
+    order-fe-handoff-card-copy）。换行按算出来的 `white-space` 断（行内样式，jsdom 算得出；类名它不认），一条一行按 `li` 数。量高度、标题在上、13px 在 e2e
+    `handoff-card.spec.ts`。
+  */
+  it("AI 写的换行照原样留着（「要完成什么」两行就是两行）；不许写的、要照应的前文一条一行；标题在上一格、正文在下一格", async () => {
+    const goal = "沈砚拆信之前先看封口\n写他认出青绫纸那一下，收在他没拆";
+    await openCard({
+      lists: [
+        [
+          {
+            ...HANDOFF,
+            handoff: {
+              ...SHEET,
+              goal,
+              avoid: ["不写信里写了什么", "不写伍长", "不提北衙的人名"],
+              refs: [
+                { chapter_id: "c3", paragraph_start: 0, paragraph_end: 2 },
+                { chapter_id: "c3", paragraph_start: 4, paragraph_end: 5 },
+              ],
+            },
+          },
+        ],
+      ],
+    });
+    const cell = (key: string) => card().querySelector(`[data-handoff-row="${key}"]`) as HTMLElement;
+    const goalBody = cell("goal").querySelector("dd") as HTMLElement;
+    expect(goalBody.textContent).toBe(goal);
+    expect(getComputedStyle(goalBody).whiteSpace).toBe("pre-wrap");
+    expect([...cell("avoid").querySelectorAll("li")].map((item) => item.textContent)).toEqual(["· 不写信里写了什么", "· 不写伍长", "· 不提北衙的人名"]);
+    expect([...cell("refs").querySelectorAll("li")].map((item) => item.textContent)).toEqual(["· 青绫纸 · 第 1–2 段", "· 青绫纸 · 第 5 段"]);
+    // 标题、正文各占一格，一上一下（不再是左右两栏）。
+    expect([...cell("goal").children].map((child) => child.tagName)).toEqual(["DT", "DD"]);
+    expect(cell("goal").querySelector("dt")?.textContent).toBe("要完成什么");
   });
 
   it("AI 后来又改了一版（第二轮又写了一次）：整张卡在最新那一次的位置，前面那一次只留一行「后来改过，现在第 N 版」", async () => {
@@ -209,7 +247,7 @@ describe("卡上画的是活的那一份", () => {
     expect(slots[0].querySelector("[data-handoff-superseded]")?.textContent).toBe("这张交接单后来改过：现在是第 2 版（待批准），在第 2 轮下面。");
     expect(slots[1].querySelector("[data-handoff-card]")).not.toBeNull();
     expect(document.querySelectorAll("[data-handoff-card]")).toHaveLength(1);
-    expect(card().querySelector("[data-handoff-version-line]")?.textContent).toBe("第 2 版 · 最后是 AI 改的");
+    expect(card().querySelector("[data-handoff-version-line]")?.textContent).toBe("第 2 版");
   });
 
   it("不是待批准的没有按钮：在写、写好了（点了到那条提议）、不要了；上一次没写成写明为什么", async () => {
@@ -226,11 +264,11 @@ describe("卡上画的是活的那一份", () => {
     expect(card().querySelector("[data-handoff-last-error]")?.textContent).toBe("上一次没写成：正文模型那一档停用了，这一段没写。");
   });
 
-  it("谁批的（三个模式，作者 10-26）：作者批的「你批准的」、连贯修改「没等你批，直接写了」、全自动模式「替你批了」；还没批的不写", async () => {
+  it("谁批的（三个模式，作者 10-26；10-27 改成只写模式名）：作者批的「你批准的」、连贯修改「连贯修改」、全自动模式「全自动模式」；还没批的不写", async () => {
     for (const [approvedBy, line] of [
       ["author", "你批准的"],
-      ["continuous", "连贯修改：没等你批，直接写了"],
-      ["auto", "全自动模式替你批了"],
+      ["continuous", "连贯修改"],
+      ["auto", "全自动模式"],
     ] as const) {
       const { view } = await openCard({ lists: [[{ ...HANDOFF, status: "written", proposalItemId: "item-9", approvedBy }]] });
       const said = card().querySelector(`[data-handoff-approved-by="${approvedBy}"]`);

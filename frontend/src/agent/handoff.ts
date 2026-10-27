@@ -91,8 +91,8 @@ function packageLine(blocks: unknown): string | null {
 }
 
 /**
- * 交接单的一格（作者看得懂的词）：一行字（`text`），或者一条一条（`items`，「要保持一致的细节」「拿不准的」）。「过程」那一步拼成几行字，交接单卡上摆成一格一格
- * （`HandoffCard`）——两处是同一份，不各写一套标签。`key` 是参数里那一格的名字（卡上改哪一格认它）。
+ * 交接单的一格（作者看得懂的词）：一段字（`text`，AI 写的换行照原样留着），或者一条一条（`items`：不许写的、要照应的前文、要保持一致的细节、拿不准的）。
+ * 「过程」那一步拼成几行字，交接单卡上摆成一格一格（`HandoffCard`）——两处是同一份，不各写一套标签。`key` 是参数里那一格的名字（卡上改哪一格认它）。
  */
 export type HandoffRow =
   | { readonly key: string; readonly label: string; readonly text: string }
@@ -137,18 +137,29 @@ export function handoffRows(sheet: unknown, lookupChapterName: LookupChapterName
     ...one("viewpoint", HANDOFF_LABELS.viewpoint, str(sheet.viewpoint)),
     ...one("characters", HANDOFF_LABELS.characters, characters.length === 0 ? null : characters.join("、")),
     ...one("length", HANDOFF_LABELS.length, lengthLabel(sheet.length)),
-    ...one("avoid", HANDOFF_LABELS.avoid, avoid.length === 0 ? null : avoid.join("；")),
-    ...one("refs", HANDOFF_LABELS.refs, refs.length === 0 ? null : refs.join("；")),
+    // 一条一条（作者 10-27：交接单「为什么内容没有换行？应该有换行」）：~~用「；」拼成一段~~，卡上一条一行。出场的人名字短，照旧拼一行。
+    ...many("avoid", HANDOFF_LABELS.avoid, avoid),
+    ...many("refs", HANDOFF_LABELS.refs, refs),
     ...one("approach", HANDOFF_LABELS.approach, str(notes.approach)),
     ...many("details", HANDOFF_LABELS.details, strings(notes.details)),
     ...many("open_questions", HANDOFF_LABELS.open_questions, strings(notes.open_questions)),
   ];
 }
 
+/**
+ * 「过程」里照旧拼成一行的那两格：不许写的、要照应的前文（「a；b」）。卡上 10-27 起一条一行（`handoffRows` 给的是一条一条），「过程」那一步不跟着改（单子
+ * order-fe-handoff-card-copy：那一步没有换行的毛病，不用动；收着时只露五行，这两格摊开会把后面几格挤到折下去）。
+ */
+const JOINED_IN_PROCESS: ReadonlySet<string> = new Set(["avoid", "refs"]);
+
 /** 摊成「过程」里那几行字：一格一行「视点：沈砚」，一条一条的那种先一行「要保持一致的细节：」，下面一条一行「· …」。 */
 function sheetLines(args: unknown, lookupChapterName: LookupChapterName): string[] {
   return handoffRows(args, lookupChapterName).flatMap((row) =>
-    "text" in row ? [`${row.label}：${row.text}`] : [`${row.label}：`, ...row.items.map((item) => `· ${item}`)],
+    "text" in row
+      ? [`${row.label}：${row.text}`]
+      : JOINED_IN_PROCESS.has(row.key)
+        ? [`${row.label}：${row.items.join("；")}`]
+        : [`${row.label}：`, ...row.items.map((item) => `· ${item}`)],
   );
 }
 

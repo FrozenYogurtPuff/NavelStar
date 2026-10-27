@@ -9,7 +9,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * 三个模式（作者 10-26，调研 `docs/调研-正文模型与交接-20261026.md` 第十一节；单子 order-fe-ai-modes）：只读锁定 / 允许修改 › 正文需复核、连贯修改 /
  * 全自动模式，协作框左下角一个下拉。这一份走两条：
  *
- * - 先说一句（复核）→ 换到「允许修改·连贯」发一句：AI 起草交接单，**同一轮里就交给正文模型写了**，卡上写明没等你批 → 换回「复核」再起草一张：不写、
+ * - 先说一句（复核）→ 换到「允许修改·连贯」发一句：AI 起草交接单，**同一轮里就交给正文模型写了**，卡上写明是连贯修改批的 → 换回「复核」再起草一张：不写、
  *   等你批准 → 两次换档在对话里各一行、各在它落进的那两轮之间，每一轮抬头上标着当时那一档；刷新以后从库里读回来的一样。
  * - 下拉本身：收起时四种字、子菜单展开；左下角那张升级提示卡（`UpdateNotice`）和下拉的按钮、菜单、子菜单不压着（单子「10-27 补」第 3 条，量出来）。
  *
@@ -192,7 +192,7 @@ async function shot(page: Page, target: Locator, name: string): Promise<void> {
   await sidebar(page).screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("换到「允许修改·连贯」：交接单起草了就写、卡上说没等你批；换回「复核」再起草一张：不写、等你批；两次换档各一行、各在那两轮之间，抬头上标着当时那一档；刷新以后读回来的一样", async ({
+test("换到「允许修改·连贯」：交接单起草了就写、卡上写「连贯修改」；换回「复核」再起草一张：不写、等你批；两次换档各一行、各在那两轮之间，抬头上标着当时那一档；刷新以后读回来的一样", async ({
   page,
   world,
   provider,
@@ -219,7 +219,8 @@ test("换到「允许修改·连贯」：交接单起草了就写、卡上说没
   await expect(second.getByText(PLAN_1.reply ?? "")).toBeVisible({ timeout: 30_000 });
   const card1 = second.locator("[data-handoff-card]");
   await expect(card1).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
-  await expect(card1.locator("[data-handoff-approved-by]")).toHaveText("连贯修改：没等你批，直接写了");
+  // ~~「连贯修改：没等你批，直接写了」~~：作者 10-27「不需要解释，直接写模式名即可」。
+  await expect(card1.locator("[data-handoff-approved-by]")).toHaveText("连贯修改");
   await expect(card1.locator('[data-handoff-approved-by="continuous"]')).toHaveCount(1);
   await expect(card1.getByRole("button", { name: "批准，开始写" })).toHaveCount(0);
   await expect(second.locator("[data-proposed-item-id]")).toHaveCount(1, { timeout: 15_000 });
@@ -270,7 +271,7 @@ test("换到「允许修改·连贯」：交接单起草了就写、卡上说没
   await sidebar(page).getByRole("button", { name: /先看看这一章/ }).first().click();
   await expect(rounds(page)).toHaveCount(3, { timeout: 30_000 });
   await expect(rounds(page).nth(1).locator('[data-handoff-card] [data-handoff-approved-by="continuous"]')).toHaveText(
-    "连贯修改：没等你批，直接写了",
+    "连贯修改",
     { timeout: 15_000 },
   );
   await expect(rounds(page).locator("[data-round-mode]")).toHaveText(["允许修改·复核", "允许修改·连贯", "允许修改·复核"]);

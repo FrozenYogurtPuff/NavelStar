@@ -75,11 +75,14 @@ export function approvedByOf(handoff: Handoff): HandoffApprover | null {
   return handoff.approvedBy;
 }
 
-/** 卡上那一句「谁批的」（单子 order-fe-ai-modes 第 6 条）。 */
+/**
+ * 卡上那一句「谁批的」（单子 order-fe-ai-modes 第 6 条）。连贯修改、全自动模式只写模式名（作者 10-27：「不需要解释，直接写模式名即可」）：
+ * ~~「连贯修改：没等你批，直接写了」「全自动模式替你批了」~~。作者自己批的照旧一句。
+ */
 export const APPROVED_BY_LINE: Readonly<Record<HandoffApprover, string>> = {
   author: "你批准的",
-  continuous: "连贯修改：没等你批，直接写了",
-  auto: "全自动模式替你批了",
+  continuous: "连贯修改",
+  auto: "全自动模式",
 };
 
 /** 一串交接单（`GET …/handoffs` 回的数组）：有一张认不出就整份不认（`null`），不画一份少了几张的。 */
@@ -182,9 +185,11 @@ export const HANDOFF_STATUS_LABELS: Readonly<Record<HandoffStatus, string>> = {
   discarded: "不要了",
 };
 
-/** 「第 3 版 · 最后是你改的」。 */
-export function handoffVersionLine(handoff: Pick<Handoff, "version" | "editedBy">): string {
-  return `第 ${handoff.version} 版 · 最后是${handoff.editedBy === "author" ? "你" : " AI "}改的`;
+/**
+ * 「第 3 版」。~~「第 3 版 · 最后是你改的」~~：作者 10-27「「最后是 AI 改的」 有什么意义吗？」——拿掉。`editedBy` 后端照旧给，卡上不画。
+ */
+export function handoffVersionLine(handoff: Pick<Handoff, "version">): string {
+  return `第 ${handoff.version} 版`;
 }
 
 /** 批准那一轮作者气泡里那一句（单子：比如「批准交接单（第 3 版），开始写」）。 */

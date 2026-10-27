@@ -189,17 +189,17 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
   await expect(drafting.getByText(PLAN.drafted ?? "")).toBeVisible({ timeout: 30_000 });
   const card = drafting.locator("[data-handoff-card]");
   await expect(card).toHaveAttribute("data-handoff-status", "pending", { timeout: 15_000 });
-  await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 1 版 · 最后是 AI 改的");
+  await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 1 版");
   await expect(card.locator('[data-handoff-row="goal"] dd')).toHaveText(AI_GOAL);
   await expect(card.locator('[data-handoff-row="place"] dd')).toHaveText(`第3章 青绫纸 · 在第 2 段后插入 · 「${HEAD}」`);
   await expect(card.locator('[data-handoff-row="details"] li').first()).toHaveText(`· ${MARKER}`);
   expect(provider.writerSeen).toHaveLength(0);
 
-  // 作者在卡上改一格（要完成什么），存：真 PATCH，读回来是第 2 版、最后是你改的；库里那一份也是。
+  // 作者在卡上改一格（要完成什么），存：真 PATCH，读回来是第 2 版（卡上只写第几版，作者 10-27）；库里那一份是第 2 版、最后是作者改的。
   await card.getByRole("button", { name: "改", exact: true }).click();
   await card.getByLabel("要完成什么").fill(AUTHOR_GOAL);
   await card.getByRole("button", { name: "存", exact: true }).click();
-  await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 2 版 · 最后是你改的");
+  await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 2 版");
   await expect(card.locator('[data-handoff-row="goal"] dd')).toHaveText(AUTHOR_GOAL);
   // 卡上「第 2 版」是 PATCH 回包画的，交接单那一行已经写了；可这条对话是第一轮收尾时才存下来的，作者改卡比它快时列表里还没有它。
   await expect

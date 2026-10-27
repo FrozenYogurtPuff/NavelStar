@@ -22,14 +22,15 @@ import type { LookupChapterName } from "./toolSummary";
  *
  * 卡上画的是**这张交接单现在的样子**（`GET …/handoffs` 读回来的那一份），不是那一次工具调用的快照：作者改过、批准了、写好了，卡跟着变。
  *
- * - 几格都摆出来（`handoffRows`，「过程」里那一步是同一份）；写明第几版、最后是 AI 还是你改的；状态：待批准 / 在写 / 写好了（点了到那条提议）/ 不要了；
+ * - 几格都摆出来（`handoffRows`，「过程」里那一步是同一份）；写明第几版（~~、最后是 AI 还是你改的~~，作者 10-27 拿掉）；状态：待批准 / 在写 / 写好了（点了到那条提议）/ 不要了；
  *   上一次没写成写明为什么。
  * - **作者直接改**（只有待批准的）：能改的是写的内容那几格——要完成什么、视点、出场的人、字数、不许写的、交接笔记三格。「写在哪」「要照应的前文」是段号和
  *   章，改错了正文模型就写到别处去，这两格不在卡上改，要换跟 AI 说（它重写一版）。存的时候 `PATCH` 带上照着改的那一版的版本号、整份替换；409（AI 刚改过）
  *   写清楚、把现在那一版摆出来，作者改的留在框里不丢，可以照它再存一次。
  * - 两颗按钮只在待批准时有：「批准，开始写」（发一轮，`forwardedProps.approveHandoff = {id, version}`）、「不要了」（`discard`）。只读锁定（三个模式里的那一档，
  *   ~~全局锁定开着~~）、这一轮还没说完、作者改的还没存时「批准」点不了，写明为什么。
- * - 谁批的（三个模式，作者 10-26）：抬头那一行写明——作者批的「你批准的」、连贯修改「没等你批，直接写了」、全自动模式「替你批了」（`APPROVED_BY_LINE`）。
+ * - 谁批的（三个模式，作者 10-26）：抬头那一行写明——作者批的「你批准的」、连贯修改「连贯修改」、全自动模式「全自动模式」（`APPROVED_BY_LINE`；作者 10-27：
+ *   只写模式名，~~「没等你批，直接写了」「替你批了」~~）。
  */
 
 type Draft = {
@@ -89,7 +90,10 @@ const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]";
 const PRIMARY =
   "rounded-lg bg-[#172c2a] px-2.5 py-1 text-[12px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]";
-const FIELD = "w-full rounded-md border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] leading-5 text-[#3f3934]";
+/** 卡上直接改时那几个框：字号同卡上正文（13px，作者 10-27「稍微调大字号」；~~12px~~）。 */
+const FIELD = "w-full rounded-md border border-[#d8cfc4] bg-white px-2 py-1 text-[13px] leading-6 text-[#3f3934]";
+/** 一格的标题：卡上那几格、改的时候那几个框上面，同一个样子（小一号、淡色）。 */
+const LABEL = "block text-[12px] leading-4 text-[#8d8277]";
 
 /** 状态那一颗的颜色：待批准是要作者动手的那一种，深一点；写好了 / 不要了淡下去。 */
 const STATUS_CLASS: Readonly<Record<Handoff["status"], string>> = {
@@ -99,19 +103,33 @@ const STATUS_CLASS: Readonly<Record<Handoff["status"], string>> = {
   discarded: "bg-[#f1ece6] text-[#a0958a]",
 };
 
+/**
+ * 交接单那几格（作者 10-27：「现在交接单太难阅读，需要1. 稍微调大字号，2. 双栏改为标题-正文式；3. 为什么内容没有换行？应该有换行。」）：
+ * - 标题单独一行（同改的时候框上面那个标题），正文在下面占满整行；~~左边 5.5em 一栏标题、右边正文~~。格与格之间隔开一点。
+ * - 正文 13px、行高同气泡正文（`leading-6`）；~~12px~~。
+ * - AI 写的换行照原样换（`white-space: pre-wrap`）：~~原来直接放进 `<dd>`，换行被并成一行~~，真书两张交接单的「要完成什么」都写了好几行。
+ *   写成行内样式不写类名：测试里没有 Tailwind 那份样式，只有行内的算得出来（vitest 按算出来的 `white-space` 断）。
+ * - 一条一条的那几格（不许写的、要照应的前文、要保持一致的细节、拿不准的）一条一行。
+ */
 function Rows({ rows }: { rows: readonly HandoffRow[] }) {
   return (
-    <dl className="mt-1.5 space-y-1 text-[12px] leading-5">
+    <dl className="mt-2 space-y-2.5">
       {rows.map((row) => (
-        <div key={row.key} data-handoff-row={row.key} className="flex gap-2">
-          <dt className="w-[5.5em] shrink-0 text-[#a0958a]">{row.label}</dt>
-          <dd className="min-w-0 flex-1 break-words text-[#3f3934]">
+        <div key={row.key} data-handoff-row={row.key}>
+          <dt className={LABEL}>{row.label}</dt>
+          <dd className="mt-0.5 break-words text-[13px] leading-6 text-[#3f3934]" style={{ whiteSpace: "pre-wrap" }}>
             {"text" in row ? (
               row.text
             ) : (
-              <ul className="space-y-0.5">
+              <ul>
+                {/* 圆点单占一格、字对齐在它后面：一条折成两行时第二行不顶到圆点下面（窄侧栏里分得清哪条是哪条）。 */}
                 {row.items.map((item, index) => (
-                  <li key={index}>· {item}</li>
+                  <li key={index} className="flex">
+                    <span aria-hidden="true" className="w-4 shrink-0 pl-0.5">
+                      ·{" "}
+                    </span>
+                    <span className="min-w-0 flex-1">{item}</span>
+                  </li>
                 ))}
               </ul>
             )}
@@ -125,7 +143,7 @@ function Rows({ rows }: { rows: readonly HandoffRow[] }) {
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-0.5 block text-[11px] text-[#8d8277]">{label}</span>
+      <span className={`mb-0.5 ${LABEL}`}>{label}</span>
       {children}
     </label>
   );
