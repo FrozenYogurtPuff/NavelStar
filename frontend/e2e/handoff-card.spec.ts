@@ -124,6 +124,21 @@ async function measureCard(card: Locator) {
   const goalBox = await boxOf(goal);
   // AI 写了三行：至少三行高（单子判据是「≥ 两行」，这一张写的是三行，按三行量）。
   expect(goalBox.height, `「要完成什么」高 ${goalBox.height}，一行 ${lineHeight}`).toBeGreaterThanOrEqual(3 * lineHeight - 0.5);
+  // 光量高度不够（刀 H1 照绿过）：这三句本身够长，换行被并掉也照样折成三行高。所以再量 AI 换行之后的那个字落在哪——换行照原样，它在一行的开头
+  // （和正文那一格左边对齐）；被并掉，它就接在上一句后面、落在行中间。
+  const lineStarts = await goal.evaluate((element) => {
+    const text = element.firstChild;
+    if (!(text instanceof Text)) return null;
+    const left = element.getBoundingClientRect().left;
+    const breaks = [...text.data.matchAll(/\n/g)].map((match) => (match.index ?? 0) + 1);
+    return breaks.map((offset) => {
+      const range = document.createRange();
+      range.setStart(text, offset);
+      range.setEnd(text, offset + 1);
+      return Math.round(range.getClientRects()[0].left - left);
+    });
+  });
+  expect(lineStarts, "「要完成什么」AI 换行之后那个字离这一格左边多远").toEqual([0, 0]);
   // 每一格：标题盒子的底 ≤ 正文盒子的顶（标题在上），标题和正文左边对齐（不再是左右两栏）。
   const rows = card.locator("[data-handoff-row]");
   const count = await rows.count();
