@@ -242,13 +242,15 @@ export const UNRECORDED_TITLE = "写好了，还没放进提议列表";
 
 /**
  * 标题、原因下面那一句小字：作者接下来怎么办（单子 order-be-keep-unrecorded-prose-fix1；返修 fix2 改字）。正文里有一行开头带着段号标记（`[N] `，同后端
- * `agent_tools.marked_lines` 那一条规矩）的，照原样再记也是同一道挡，只能复制下来删掉标记；别的跟 AI 说放在哪、或者自己贴。~~别的多半是位置对不上~~：
- * be 合了 order-be-writer-auto-resolve（5c53c80）以后，写在哪和书对不上的那一段后端对着现在的书放、照样记成提议，留在卡上的只剩锁着、章没了、只读这几种。
+ * `agent_tools.marked_lines` 那一条规矩）的，照原样再记也是同一道挡，只能复制下来删掉标记。~~别的多半是位置对不上~~：be 合了
+ * order-be-writer-auto-resolve（5c53c80）以后，写在哪和书对不上的那一段后端对着现在的书放、照样记成提议，留在卡上的只剩锁着、章没了、只读这几种——
+ * 多半是锁着，所以先说解锁（CONTROL 10-28 定的字；~~「可以跟 AI 说放在哪，它改好位置后点「加入提议列表」」~~）。只读时「加入提议列表」本来就灰、
+ * 悬停有说明（`RECORD_BLOCKED_BY_GLOBAL_LOCK`），这里不另写。
  */
 export function unrecordedHint(prose: string): string {
   return /^\s*\[\d+\] /m.test(prose)
     ? "复制下来删掉开头的标记再用。"
-    : "可以跟 AI 说放在哪，它改好位置后点「加入提议列表」；也可以复制下来自己贴。";
+    : "先解开锁，或者跟 AI 说换个地方，再点「加入提议列表」；也可以复制下来自己贴。";
 }
 
 /**

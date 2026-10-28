@@ -115,7 +115,7 @@ async function failedWrite(page: Page, world: World, provider: FakeChatProvider)
   // 标题一行、原因（后端给的那一句，锁着的带上锁的是哪一章）另起一行（返修 fix2，作者：「这个我没懂」），下面一句小字说接下来怎么办；再写一次退成浅色的「重新撰写」。
   await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("写好了，还没放进提议列表", { timeout: 30_000 });
   await expect(card.locator("[data-handoff-unrecorded-reason]")).toHaveText(/^那一处锁着（『[^』]+』）。$/);
-  await expect(card.locator("[data-handoff-unrecorded-hint]")).toHaveText("可以跟 AI 说放在哪，它改好位置后点「加入提议列表」；也可以复制下来自己贴。");
+  await expect(card.locator("[data-handoff-unrecorded-hint]")).toHaveText("先解开锁，或者跟 AI 说换个地方，再点「加入提议列表」；也可以复制下来自己贴。");
   await expect(card.getByRole("button", { name: "重新撰写" })).toHaveAttribute("title", "交给正文模型重写一遍");
   await expect(card).toHaveAttribute("data-handoff-status", "pending");
   return card;

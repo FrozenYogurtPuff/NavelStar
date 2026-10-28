@@ -92,7 +92,7 @@ describe("交接单卡 · 写好了、还没放进提议列表", () => {
     const blocks = (root: Element) => [...root.children].map((one) => [one.textContent, indentEm(one)]);
     expect(blocks(prose())).toEqual(PROSE.split("\n").map((text) => [text, 2]));
     // 原因下面一句小字：作者接下来怎么办（返修 fix1；fix2 改字）。
-    expect(screen.getByText("可以跟 AI 说放在哪，它改好位置后点「加入提议列表」；也可以复制下来自己贴。")).toBeInTheDocument();
+    expect(screen.getByText("先解开锁，或者跟 AI 说换个地方，再点「加入提议列表」；也可以复制下来自己贴。")).toBeInTheDocument();
 
     expect(screen.getByText("写好的内容")).toBeInTheDocument();
     // 展开全部（返修 fix1）：卡里全文，照样按段缩进。
@@ -182,7 +182,7 @@ describe("交接单卡 · 写好了、还没放进提议列表", () => {
   it("正文里有一行开头带着段号标记：小字换成「复制下来删掉开头的标记再用。」", () => {
     card({ ...UNRECORDED, unrecordedProse: "新写的一段。\n[8] 抄进来的一段。", lastError: { message: "正文里有几行开头带着段号标记，记不进去。" } });
     expect(screen.getByText("复制下来删掉开头的标记再用。")).toBeInTheDocument();
-    expect(screen.queryByText(/可以跟 AI 说放在哪/)).toBeNull();
+    expect(screen.queryByText(/先解开锁/)).toBeNull();
   });
 
   it("有没记进去的正文：「开始撰写」退成浅色、改叫「重新撰写」（~~批准，重新写~~），悬停说重写一遍；「加入提议列表」是绿的那一颗", () => {

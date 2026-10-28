@@ -460,7 +460,7 @@ describe("返修 fix2（作者 10-28 看截图：按钮名和颜色、表头只�
     const block = card().querySelector("[data-handoff-unrecorded]") as HTMLElement;
     expect(block.querySelector("[data-handoff-unrecorded-line]")?.textContent).toBe("写好了，还没放进提议列表");
     expect(block.querySelector("[data-handoff-unrecorded-reason]")?.textContent).toBe("那一处锁着（『青绫纸』）。");
-    expect(block.querySelector("[data-handoff-unrecorded-hint]")?.textContent).toBe("可以跟 AI 说放在哪，它改好位置后点「加入提议列表」；也可以复制下来自己贴。");
+    expect(block.querySelector("[data-handoff-unrecorded-hint]")?.textContent).toBe("先解开锁，或者跟 AI 说换个地方，再点「加入提议列表」；也可以复制下来自己贴。");
     expect(within(card()).queryByRole("button", { name: "开始撰写" })).toBeNull();
     const rewrite = within(card()).getByRole("button", { name: "重新撰写" });
     expect(rewrite.getAttribute("title")).toBe("交给正文模型重写一遍");
