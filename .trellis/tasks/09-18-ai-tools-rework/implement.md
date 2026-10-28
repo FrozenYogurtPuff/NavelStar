@@ -3059,3 +3059,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - collab `change_item` 加列 `rejected_by_item_id` + 索引 `ix_change_item_derived`，user_version 仍 2。
   - 门槛 @514bda6 PASS（pytest 4075 / vitest 7039 / e2e 539），be 刀 9 把全红。底子就是 main，没演练。
   - 合前 8000 安静 2 分钟，备份 `NavelStar-backups/*-20261028-141847-before-reroll-parallel-versions`（integrity ok）。合后起 8000，真书提议回包带两格。界面（版本卡组）fe 另做。
+- **10-28 合入 `702bc5d`（be，单子 order-handoff-undo-discard A 段）**：作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」+「「再记一次」和「复制正文」看不懂，不是人话，改」。
+  - `POST /agent/threads/{thread}/handoffs/{id}/restore`：放弃了 → 待批准，版本号不变；别的状态 409。
+  - 「不要了」不再清写好的内容。
+  - 回 AI、存给作者的句子从「再记一次 / 记进清单」换成「加入提议列表」那一套；继续抽卡那一句改名。
+  - 不动库。门槛 @702bc5d PASS（pytest 4080 / vitest 7040 / e2e 539），be 刀 3 把全红。底子就是 main。合前 8000 安静 2 分钟，合后自动重载正常。
+  - 界面的「撤回」按钮和接口层剩的两句旧字留给 fe（B 段）。
