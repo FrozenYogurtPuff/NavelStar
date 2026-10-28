@@ -129,7 +129,8 @@ def _recorded(book: Path, result: dict[str, Any], card: dict[str, Any]) -> dict[
 def test_the_paragraph_edited_while_writing_is_overwritten_by_number_with_the_current_head(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """改了：写的这一阵作者改了第 2 段几个字（开头跟着变了）→ 不退回，照段号插在现在的第 2 段后面；记下的 `head` 是现在的开头，理由末尾那一句是
     作者定的字；回给对话模型的那一句说放在了哪、是自动对的位置。叠加、采纳照常：书里第 2 段后面多了写的那两段，别的一段没动。
-    刀：不换 `head` → 采纳那一下叠不上、红；不加理由那一句 → 红。"""
+    刀：不换 `head` → 记成那一下就被 `propose_text_change` 的 head 核对退回、红在 `_recorded` 那一句（~~采纳那一下叠不上~~：采纳排在它后面，走不到）；
+    不加理由那一句 → 红。"""
     result, card = _write_while(book, monkeypatch, _args(), lambda: _set_c3(book, [DISTINCT[0], EDITED_TWO, *DISTINCT[2:]]))
 
     item = _recorded(book, result, card)
