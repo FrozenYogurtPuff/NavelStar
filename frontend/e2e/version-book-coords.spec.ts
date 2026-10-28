@@ -6,9 +6,10 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startReviseWorld, type World } from "./lib/world";
 
 /**
- * 同一家几版都对着书里的原文记（单子 order-be-version-book-coords，CONTROL 10-29 定）：按段号换掉一段、再在那张卡上「重新抽卡」，这一轮 AI
- * 在 read_chapter 里看到的那一段是叠上去的第 1 版，照它换（`head` 是第 1 版的开头）。后端记下那一刻把第 2 版对回书里原来那一段，所以挑
- * 第 2 版落得进书：前端采纳那一道（`landParagraphs` / `headFits`）按记下的段号、`head` 落到书里，书里那一段是第 2 版的字。
+ * 同一家几版都对着书里的原文记（单子 order-be-version-book-coords，CONTROL 10-29 定）：按段号换掉一段、再在那张卡上「继续抽卡」（~~重新抽卡~~，
+ * 10-28 改的名），这一轮 AI 在 read_chapter 里看到的那一段是叠上去的第 1 版，照它换（`head` 是第 1 版的开头）。后端记下那一刻把第 2 版对回书里
+ * 原来那一段，所以挑第 2 版落得进书：前端采纳那一道（`landParagraphs` / `headFits`）按记下的段号、`head` 落到书里，书里那一段是第 2 版的字。
+ * 一家几版收在第 1 版那张卡的位置、横着翻（卡组，单子 order-fe-reroll-version-deck）：挑第 2 版是卡组翻到版本 2、点「应用本版」。
  * ~~记下的照原样是第 1 版的开头~~：作者挑第 2 版时书里那一段还是原文，前端那一档「原文已变」、写不进去。
  *
  * 真浏览器、真后端，不拦网络（README 第 1 条）。模型是每一轮都提议的确定模型（`startReviseWorld`，`backend/e2e_fixture.py` 的
@@ -75,13 +76,13 @@ async function chapterParagraphs(world: World): Promise<string[]> {
   return found.text.split(/\n(?:[\t ]*\n)*/).filter((one) => one !== "");
 }
 
-/** 在那张卡上「重新抽卡」、写一句、按框里那颗「重新抽卡」发出去（同 `reroll-parallel-versions.spec.ts`）。 */
+/** 在那张卡上「继续抽卡」、写一句、按框里那颗「继续抽卡」发出去（同 `reroll-parallel-versions.spec.ts`）。 */
 async function rerollOnCard(page: Page, itemId: string, words: string) {
   const card = proposed(page, itemId);
-  await card.getByRole("button", { name: "重新抽卡", exact: true }).click();
-  await card.getByRole("textbox", { name: "重新抽卡" }).fill(words);
-  await card.getByRole("button", { name: "重新抽卡", exact: true }).click();
-  await expect(card.getByRole("textbox", { name: "重新抽卡" })).toHaveCount(0);
+  await card.getByRole("button", { name: "继续抽卡", exact: true }).click();
+  await card.getByRole("textbox", { name: "继续抽卡" }).fill(words);
+  await card.getByRole("button", { name: "继续抽卡", exact: true }).click();
+  await expect(card.getByRole("textbox", { name: "继续抽卡" })).toHaveCount(0);
 }
 
 async function shoot(page: Page, target: Locator, name: string) {
@@ -91,7 +92,7 @@ async function shoot(page: Page, target: Locator, name: string) {
   await target.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("按段号换掉的那一段重新抽卡：第 2 版对回书里原来那一段，挑第 2 版写进书、书里那一段是第 2 版的字，第 1 版自动拒", async ({ page, world }) => {
+test("按段号换掉的那一段继续抽卡：第 2 版对回书里原来那一段，挑第 2 版写进书、书里那一段是第 2 版的字，第 1 版自动拒", async ({ page, world }) => {
   test.setTimeout(120_000);
   const original = await chapterParagraphs(world);
   expect(original.length).toBeGreaterThanOrEqual(5);
@@ -109,18 +110,20 @@ test("按段号换掉的那一段重新抽卡：第 2 版对回书里原来那�
   expect([first.status, first.text, first.target.replace_from, first.target.replace_to]).toEqual(["pending", FIRST, 5, 5]);
   expect(first.target.head).toBe(original[4].slice(0, 12));
 
-  // 重新抽卡那一轮：read_chapter 里第 5 段是叠上去的第 1 版，模型照它换（head 是「第 5 段改写」的开头）。
+  // 继续抽卡那一轮：read_chapter 里第 5 段是叠上去的第 1 版，模型照它换（head 是「第 5 段改写」的开头）。
   await rerollOnCard(page, first.id, "再来一版：换第 5 段");
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
   await expect.poll(() => onDisk(world).length, { timeout: 15_000 }).toBe(2);
   const second = onDisk(world)[1];
   expect([second.status, second.from, second.text]).toEqual(["pending", first.id, SECOND]);
 
-  // 挑第 2 版：在第 2 版那张卡上点「应用」，前端照记下的段号、head 落到书里（变异点：拿掉换算，记下的 head 是「第 5 段改写」——书里那一段
-  // 还是原文，前端「原文已变」，写不进去，红在这一步）。胶囊画不画第 2 版、记下的位置对不对都不先断，不挡在前端这一道前面。
-  const card = proposed(page, second.id);
+  // 挑第 2 版：卡组翻到版本 2、点「应用本版」（~~在第 2 版那张卡上点「应用」~~：第 2 版不另画一张卡，收进第 1 版那张卡的位置），前端照记下的
+  // 段号、head 落到书里（变异点：拿掉换算，记下的 head 是「第 5 段改写」——书里那一段还是原文，前端「原文已变」，那一页上没有「应用本版」，
+  // 红在点它这一步）。胶囊画不画第 2 版、记下的位置对不对都不先断，不挡在前端这一道前面；卡组翻页只看版本几，不看能不能落进书。
+  const card = proposed(page, first.id);
+  await expect(card.locator("[data-version-pager-label]")).toHaveText("版本 2 / 2", { timeout: 15_000 });
   await shoot(page, card, "1-second-version-card.png");
-  await card.getByRole("button", { name: "应用", exact: true }).click({ timeout: 15_000 });
+  await card.getByRole("button", { name: "应用本版", exact: true }).click({ timeout: 15_000 });
   await expect.poll(() => onDisk(world).map((row) => [row.status, row.note]), { timeout: 15_000 }).toEqual([
     ["rejected", "选了版本 2，自动拒绝"],
     ["adopted", null],
