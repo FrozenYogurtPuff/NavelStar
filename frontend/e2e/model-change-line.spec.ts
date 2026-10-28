@@ -67,13 +67,19 @@ async function pick(world: World, provider: FakeChatProvider, model: string, eff
   await api(world, "PUT", "/settings/agent", { model: `p1:${model}`, reasoningEffort: effort });
 }
 
-/** 打开页面进第 3 章；给了第一句就从历史目录进那一条对话。 */
+/**
+ * 打开页面进第 3 章；给了第一句就从历史目录进那一条对话，等那段对话的气泡画出来再交回：点了就交回的话，紧接着 `send` 数气泡
+ * 会数到 0（满负载时读回、画出来都慢），`nth(0)` 指着第一轮去等新那一轮的回复，等不到（10-28 演练门槛红过一次）。
+ */
 async function open(page: Page, firstQuestion: string | null): Promise<void> {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "对这一章说点什么" })).toBeVisible();
-  if (firstQuestion !== null) await sidebar(page).getByRole("button", { name: new RegExp(firstQuestion) }).first().click();
+  if (firstQuestion !== null) {
+    await sidebar(page).getByRole("button", { name: new RegExp(firstQuestion) }).first().click();
+    await expect(rounds(page).first().getByText(firstQuestion, { exact: true })).toBeVisible({ timeout: 30_000 });
+  }
 }
 
 /** 发一句，等这一轮收尾（用量那一行定下来：这一轮的 `round_model` 是那时候读回来的）。交回这一轮。 */
