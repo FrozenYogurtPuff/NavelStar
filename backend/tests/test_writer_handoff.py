@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 import backend.agent as agent_module
 import backend.settings as settings_module
 import backend.writer as writer_module
-from backend import agent_tools
+from backend import agent_tools, handoff_store
 from backend.app import create_app
 from backend.change_set import list_thread_items
 from backend.collab import load_thread, set_global_lock
@@ -424,6 +424,57 @@ def test_discarding_and_then_approving_writes_nothing(book: Path, monkeypatch: p
     assert "这一次没有交给正文模型写" in json.dumps(providers.chat[-1]["messages"], ensure_ascii=False)
 
 
+def _restore(book: Path, handoff_id: str) -> Any:
+    return TestClient(create_app(book)).post(f"/agent/threads/{THREAD}/handoffs/{handoff_id}/restore")
+
+
+def test_a_discarded_handoff_restored_is_pending_again_and_can_be_approved_and_written(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """作者「不要了」又撤回（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：回到待批准，版本号、那几格、谁改的原样；照这一版批准，
+    正文模型照写、记成提议。"""
+    _settings()
+    providers, one = _drafted(book, monkeypatch, prose=[FIRST])
+    assert TestClient(create_app(book)).post(f"/agent/threads/{THREAD}/handoffs/{one['id']}/discard").status_code == 200
+
+    response = _restore(book, one["id"])
+
+    assert response.status_code == 200, response.text
+    restored = response.json()
+    assert (restored["status"], restored["version"], restored["handoff"], restored["editedBy"]) == ("pending", one["version"], one["handoff"], one["editedBy"])
+    assert _handoffs(book) == [restored]
+    _post(book, APPROVE, run="run-2", approve={"id": one["id"], "version": one["version"]})
+    [written] = _handoffs(book)
+    assert written["status"] == "written" and written["proposalItemId"] is not None
+    assert len(providers.handoffs) == 1
+    [item] = list_thread_items(book, THREAD)
+    assert item["payload"]["text"] == FIRST
+
+
+@pytest.mark.parametrize("status", ["pending", "writing", "written"])
+def test_restoring_a_handoff_that_was_not_discarded_is_a_conflict(book: Path, monkeypatch: pytest.MonkeyPatch, status: str) -> None:
+    """撤回只认放弃了的：待批准、正在写、写成了的点撤回 → 409 `handoff_conflict`，带上现在那一份，存着的一个字不动。刀：撤回不认状态 → 红。"""
+    _settings()
+    if status == "written":
+        _draft_and_approve(book, monkeypatch, _handoff(), [FIRST])
+    else:
+        _, one = _drafted(book, monkeypatch)
+        if status == "writing":
+            handoff_store.start_writing(str(book), THREAD, one["id"], one["version"], "run-x", "批准")
+    [before] = _handoffs(book)
+    assert before["status"] == status
+
+    response = _restore(book, before["id"])
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"] == "handoff_conflict" and response.json()["current"] == before
+    assert _handoffs(book) == [before]
+
+
+def test_restoring_a_handoff_that_does_not_exist_is_404(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings()
+    _drafted(book, monkeypatch)
+    assert _restore(book, "01JNOPE0000000000000000000").status_code == 404
+
+
 @pytest.mark.parametrize("status", ["written", "discarded"])
 def test_a_handoff_that_is_no_longer_pending_cannot_be_patched(book: Path, monkeypatch: pytest.MonkeyPatch, status: str) -> None:
     """写成了的、作者放弃了的交接单再 PATCH（版本对得上、内容合规）→ 409 `handoff_conflict`，带上现在那一份；存着的那一份一个字没变、版本没变
@@ -702,7 +753,7 @@ def test_prose_that_carries_a_paragraph_marker_is_sent_back(book: Path, monkeypa
     _draft_and_approve(book, monkeypatch, _handoff(), [prose])
     result = _results(book, "write_prose")[0]
     assert result["error"] == "marked_prose" and result["unrecorded"] is True, result
-    assert "第 2 行" in result["message"] and "段号标记" in result["message"] and "照原样再记一次也记不进去" in result["message"]
+    assert "第 2 行" in result["message"] and "段号标记" in result["message"] and "照原样再加一次也加不进去" in result["message"]
     assert "抄进来的一段" not in result["message"]
     assert list_thread_items(book, THREAD) == []
     [card] = _handoffs(book)

@@ -815,7 +815,7 @@ def _merged_work_and_origins(
     if until_item_id is not None:
         cut = next((at for at, item in enumerate(items) if item["id"] == until_item_id), len(items))
         scope = items[:cut]
-    # 同一家几版（重新抽卡出来的，作者 10-28 起几版并行、不再自动拒前一版）只叠最新那一版待处理的：全叠就是同一处插两遍、换两遍。
+    # 同一家几版（继续抽卡出来的，作者 10-28 起几版并行、不再自动拒前一版）只叠最新那一版待处理的：全叠就是同一处插两遍、换两遍。
     # 给了 `until_item_id` 时只在排在它前面的那几条里挑——那一刻 AI 看到的就是那一版。
     newest: dict[str, dict[str, Any]] = {}
     for item in scope:

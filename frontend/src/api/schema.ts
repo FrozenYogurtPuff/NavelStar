@@ -705,9 +705,30 @@ export interface paths {
         put?: never;
         /**
          * Discard Agent Handoff
-         * @description 作者放弃这一张：待批准 → 放弃了。不是待批准的：409，带上现在那一份。
+         * @description 作者放弃这一张：待批准 → 放弃了，能撤回（`…/restore`，作者 10-28）；写好了没加入提议列表的内容照留（~~跟着清空~~）。不是待批准的：409，带上现在那一份。
          */
         post: operations["discard_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/handoffs/{handoff_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Agent Handoff
+         * @description 作者撤回放弃（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：放弃了 → 待批准，版本号不变，写好了没加入提议列表的内容（有的话）还在。
+         *     不是放弃了的：409 `handoff_conflict`，带上现在那一份。只读锁定同放弃那一路：不拦（只是改这张交接单的状态，不碰作品、不调模型）。
+         */
+        post: operations["restore_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -725,11 +746,12 @@ export interface paths {
         put?: never;
         /**
          * Record Agent Handoff
-         * @description 作者点「再记一次」（单子 order-be-keep-unrecorded-prose）：正文模型写好了、没记进清单的那一份（`unrecordedProse`），照这张交接单**现在**的位置
-         *     再记一次（锁、段号、head 照查，`writer.record_prose`），不调正文模型、不花钱。记进最近一次起草 / 改这张交接单的那一轮（卡就画在那一轮）。
-         *     - 记成了：写好了、挂上那条提议、`unrecordedProse` 清空，回那一份；
-         *     - 记不进去：422 `{error, detail, current}`，原因记进 `lastError`，正文照留；
-         *     - 只读锁定：409 `{error: "readonly", detail, current}`；不是待批准、手上没有没记进去的正文：409 `handoff_conflict`。
+         * @description 作者点「加入提议列表」（~~「再记一次」~~，作者 10-28 改名；单子 order-be-keep-unrecorded-prose）：正文模型写好了、没加入提议列表的那一份
+         *     （`unrecordedProse`），照这张交接单**现在**的位置再加一次（锁、段号、head 照查，`writer.record_prose`），不调正文模型、不花钱。加进最近一次起草 / 改
+         *     这张交接单的那一轮（卡就画在那一轮）。
+         *     - 加成了：写好了、挂上那条提议、`unrecordedProse` 清空，回那一份；
+         *     - 加不进去：422 `{error, detail, current}`，原因记进 `lastError`，正文照留；
+         *     - 只读锁定：409 `{error: "readonly", detail, current}`；不是待批准（放弃了的先撤回）、手上没有没加进去的正文：409 `handoff_conflict`。
          */
         post: operations["record_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__record_post"];
         delete?: never;
@@ -2381,7 +2403,8 @@ export interface components {
         /**
          * AgentHandoff
          * @description 一张交接单（`handoff_store`，作者 10-26 再改：交接分两段）。`status`：pending 待批准 / writing 正在写 / written 写成（`proposalItemId` 是记成的那一条提议）/
-         *     discarded 作者放弃了；`editedBy`：最后是 ai 还是 author 改的；`version` 每改一次加一，作者改、批准都要带着它；`lastError` 是上一次没写成的那句话。
+         *     discarded 作者放弃了（能撤回到 pending，作者 10-28）；`editedBy`：最后是 ai 还是 author 改的；`version` 每改一次加一，作者改、批准都要带着它；`lastError`
+         *     是上一次没写成的那句话。
          */
         AgentHandoff: {
             /** Id */
@@ -7441,6 +7464,40 @@ export interface operations {
         };
     };
     discard_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__discard_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHandoff"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__restore_post: {
         parameters: {
             query?: {
                 package?: string | null;

@@ -1773,7 +1773,7 @@ def list_chapters_tool(
 
 
 def list_card_categories_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """列出设定卡的分类：概念卡、关系卡两类各有哪些分类，每个分类的描述（这一类卡记什么、怎么写）、正文模板全文、字段（名字、类型 text 任意值 / single 单选 / multi 多选、选项文字）、有几张卡用它，外加各有几张未分类。新建设定卡、换分类、填字段值之前先看一眼：沿用已有的分类名；那个分类有模板、你又没写正文，记进清单时会照模板填上；字段名和选项文字要一字不差。"""
+    """列出设定卡的分类：概念卡、关系卡两类各有哪些分类，每个分类的描述（这一类卡记什么、怎么写）、正文模板全文、字段（名字、类型 text 任意值 / single 单选 / multi 多选、选项文字）、有几张卡用它，外加各有几张未分类。新建设定卡、换分类、填字段值之前先看一眼：沿用已有的分类名；那个分类有模板、你又没写正文，记进变更清单时会照模板填上；字段名和选项文字要一字不差。"""
     return ctx.deps.call("list_card_categories", {}, list_card_categories(ctx.deps.work))
 
 
@@ -1968,16 +1968,18 @@ DRAFT_SAVED = (
 WRITE_PROSE_NOT_APPROVED = (
     "write_prose 只在作者批准一张交接单的那一轮由系统发出一次；要写这一段正文，先用 draft_handoff 起草交接单、等作者批准。"
 )
-WRITE_STOPPED = "停下了：作者点了停止或者连接断了，正文模型没写完，这一段没记进清单。"
-ROUND_ENDED_WRITING = "这一轮结束时正文模型还没写完，这一段没记进清单。"
-# 正文模型写好了、记进清单失败（单子 order-be-keep-unrecorded-prose）：正文留在交接单上（`unrecorded_prose`），回包里不带全文（省得每轮历史都背着它）。
+# 这几句作者看得到（交接单上的 `lastError`），也回给对话模型：说的是屏幕上的说法（作者 10-28：~~「再记一次」「复制正文」~~「看不懂，不是人话，改」，
+# 卡上按钮改成「加入提议列表」「复制」）。AI 会照着跟作者说，所以要和屏幕上一致。
+WRITE_STOPPED = "停下了：作者点了停止或者连接断了，正文模型没写完，这一段没加入提议列表。"
+ROUND_ENDED_WRITING = "这一轮结束时正文模型还没写完，这一段没加入提议列表。"
+# 正文模型写好了、加入提议列表失败（单子 order-be-keep-unrecorded-prose）：正文留在交接单上（`unrecorded_prose`），回包里不带全文（省得每轮历史都背着它）。
 UNRECORDED_LINE = (
-    "正文模型写好了这一段（{chars} 字），但没记进变更清单：{reason}正文没丢，留在交接单 {id} 的卡上：作者可以复制，或者点「再记一次」照交接单现在的"
-    "位置再记（不再调正文模型）。位置不对，就用 draft_handoff 带 handoff_id={id} 改「写在哪」，再请作者点「再记一次」；不用让正文模型重写。"
+    "正文模型写好了这一段（{chars} 字），但没加入提议列表：{reason}正文没丢，留在交接单 {id} 的卡上：作者可以点「复制」，或者点「加入提议列表」照交接单"
+    "现在的位置再加一次（不再调正文模型）。位置不对，就用 draft_handoff 带 handoff_id={id} 改「写在哪」，再请作者点「加入提议列表」；不用让正文模型重写。"
 )
-# 带着段号标记的那一种：照原样再记一次也是同一句（`new_text` 那一道照样挡），只能作者复制下来删掉标记，或者再批一次重写。
+# 带着段号标记的那一种：照原样再加一次也是同一句（`new_text` 那一道照样挡），只能作者复制下来删掉标记，或者再批一次重写。
 UNRECORDED_MARKED_LINE = (
-    "正文模型写好了这一段（{chars} 字），但没记进变更清单：{reason}照原样再记一次也记不进去。正文没丢，留在交接单 {id} 的卡上：请作者复制下来、删掉行首"
+    "正文模型写好了这一段（{chars} 字），但没加入提议列表：{reason}照原样再加一次也加不进去。正文没丢，留在交接单 {id} 的卡上：请作者点「复制」、删掉行首"
     "的段号标记再用，或者再批准一次让正文模型重写。"
 )
 APPROVED_LINE = (
@@ -2065,7 +2067,7 @@ def _handoff_from_args(action: str, chapter_id: str | None, after_paragraph: int
 
 
 def _record_prose(deps: AgentDeps, handoff: Handoff, prose: str) -> dict[str, Any]:
-    """写回来的正文记进这一轮的清单（`writer.record_prose`：锁、段号、此刻还没登场的人和物照旧查；作者点「再记一次」走同一份）。"""
+    """写回来的正文记进这一轮的清单（`writer.record_prose`：锁、段号、此刻还没登场的人和物照旧查；作者点「加入提议列表」（~~「再记一次」~~）走同一份）。"""
     from . import writer as writer_module
 
     return writer_module.record_prose(deps.package, deps.thread_id, deps.round_id, deps.now_time_id, handoff, prose)
@@ -2527,7 +2529,7 @@ def propose_card_tool(
 
 改名只改卡上的名字（正文里提到这张卡不靠名字），旧名不会自动进别名，要留着就另提 set_aliases。别名是整份替换（作者读正文时认这张卡用的另几个叫法）。删概念卡时它两端的关系卡会跟着删掉，正文不动；回包会说清连带删了哪几张、正文里还有几处出场，要照实告诉作者。改完和现在一模一样的提议会被拒，不用提。
 
-分类可以带正文模板（list_card_categories 里能看到）。新建卡时分类有模板、你没写 description，记进清单时正文照模板填上；换分类（set_type）时卡的初始描述是空的、或者还是旧分类的模板原样，正文跟着换成新分类的模板，同一条提议里一起给作者看；描述改过的不动。
+分类可以带正文模板（list_card_categories 里能看到）。新建卡时分类有模板、你没写 description，记进变更清单时正文照模板填上；换分类（set_type）时卡的初始描述是空的、或者还是旧分类的模板原样，正文跟着换成新分类的模板，同一条提议里一起给作者看；描述改过的不动。
 
 分类还可以带字段（如「阵营」单选、「境界」任意值），字段值和描述一样随故事时间变：add 时用 fields 填最初的值；之后某一刻起变了，用 set_fields 写明从哪一刻起改哪几格。字段名、选项文字照 list_card_categories 一字不差，不在里面的会被拒。分类本身（新建、改名、挪动、删除，改描述、正文模板、字段）用 propose_card_category 提。"""
     resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
@@ -2831,11 +2833,11 @@ CUSTOM_DIRECTION_INSTRUCTION = (
     "照它直接动手（该提议就提议），不要再调 offer_directions 给方向。"
 )
 
-# 作者在一条提议上点了「重新抽卡」（这一轮带着 forwardedProps.derivedFromItemId）。原来模型这一侧不知道是哪一条（界面上那条引用块只给作者看），
-# 收到的只有作者那句话（没写字时是「换一种写法，重新出一版。」）。作者 10-28 起几版并行（「新版本与旧版本是并行的，而不是替代关系」），
-# 所以说清是哪一条、新提的那一条和它是什么关系。
+# 作者在一条提议上点了「继续抽卡」（~~「重新抽卡」~~，作者 10-28 改名；这一轮带着 forwardedProps.derivedFromItemId）。原来模型这一侧不知道是哪一条
+# （界面上那条引用块只给作者看），收到的只有作者那句话（没写字时是「换一种写法，重新出一版。」）。作者 10-28 起几版并行（「新版本与旧版本是并行的，
+# 而不是替代关系」），所以说清是哪一条、新提的那一条和它是什么关系。按钮名照屏幕上的：AI 会照着跟作者说。
 REROLL_LINE = (
-    "作者这一轮是在 id 为 {item_id} 的那一条提议上点的「重新抽卡」：照作者这一轮的话对同一处再提一条。"
+    "作者这一轮是在 id 为 {item_id} 的那一条提议上点的「继续抽卡」：照作者这一轮的话对同一处再提一条。"
     "这一条会成为同一处的另一个版本，和前面几版并列，作者挑一版；前面那几版不用拒。"
 )
 
@@ -2862,7 +2864,7 @@ def _round_quote(
 ) -> dict[str, str | None] | None:
     """这一轮作者那句话引用的是上文哪一块（`forwardedProps.quote`，作者 10-11：气泡上「卡片：星见 巡」「方向：……」，点了跳回上文）。
 
-    `{kind, targetId, label}` 由前端交：`card` 指一条提议（重新抽卡那一路），`direction` 指一次 `offer_directions`（选方向那一路）。
+    `{kind, targetId, label}` 由前端交：`card` 指一条提议（继续抽卡那一路），`direction` 指一次 `offer_directions`（选方向那一路）。
     **只是给作者看的那一格**：模型那一侧不读它（照旧认 `derivedFromItemId` / `chosenDirectionId` / `customDirection`），`user_message` 也不拼它。
 
     核指向，口径同 `derivedFromItemId must name an item in this thread`：提议要是这条对话里的，方向块要是这条对话存下的某一轮里的那一次
@@ -3106,7 +3108,7 @@ def _pending_with_ids(work: dict[str, Any], package: str, thread_id: str) -> str
     pending = list_thread_items(package, thread_id, limit=PENDING_LISTED_LIMIT, status="pending")
     if not pending:
         return None
-    # 同一家几版（重新抽卡出来的，作者 10-28 起几版并行）：写明是同一处的第几版，别当成几处不同的改动。
+    # 同一家几版（继续抽卡出来的，作者 10-28 起几版并行）：写明是同一处的第几版，别当成几处不同的改动。
     totals = _version_totals(package, pending)
     lines = [
         "｜".join([f"id：{item['id']}", f"第 {item['position'] + 1} 条", str(item["kind"]), _proposal_target_name(work, item),
@@ -3840,7 +3842,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         # 两个都带时以「其他」为准：作者最后做的是自己写要求。
         CUSTOM_DIRECTION_INSTRUCTION if _custom_direction(payload)
         else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
-        # 重新抽卡那一轮（作者 10-28 起几版并行）：这一条是哪一条的另一个版本。在这一段里、不碰固定段。
+        # 继续抽卡那一轮（作者 10-28 起几版并行）：这一条是哪一条的另一个版本。在这一段里、不碰固定段。
         REROLL_LINE.format(item_id=derived_item_id) if derived_item_id is not None else None,
         # 交接单（作者 10-26 再改）：这一轮批准的那一张写了没有、为什么没写；还待批准的那几张。在这一段里、不碰固定段。
         approval_line,

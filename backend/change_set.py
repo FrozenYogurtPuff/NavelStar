@@ -1504,7 +1504,7 @@ def _lineage_of(conn: sqlite3.Connection, item_id: str) -> set[str]:
 
 
 def _versions_of(conn: sqlite3.Connection, item_ids: Sequence[str]) -> dict[str, tuple[str, int, int]]:
-    """每一条是同一家的第几版：`{id: (这一家最早那一版的 id, 第几版, 共几版)}`（作者 2026-10-28：重新抽卡出来的几版并行，「改名叫版本1、版本2」）。
+    """每一条是同一家的第几版：`{id: (这一家最早那一版的 id, 第几版, 共几版)}`（作者 2026-10-28：继续抽卡出来的几版并行，「改名叫版本1、版本2」）。
 
     「一家」就是 `_lineage_of` 那一片（`derived_from_item_id` 两头连着的），同采纳时自动拒绝、撤回时放回的那一片——前端认版本也只认这两格，
     不自己认亲。第几版照记下的先后（那一轮的清单先后、同一轮里的位置，同 `list_thread_items` 读出来的次序），从 1 数；已拒绝、已作废的

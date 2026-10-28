@@ -1174,17 +1174,19 @@ class HandoffLastError(ResponseModel):
     message: str
 
 
-# 「再记一次」（单子 order-be-keep-unrecorded-prose）：只读锁定时不记（同卡上那颗按钮悬停那一句）；记的那一下后端崩了时交接单上留的那一句。
-RECORD_READONLY = "只读锁定中，换到「允许修改」才能记。"
-RECORD_CRASHED = "再记一次的时候后端出错了，没记进去；正文还在，可以再点一次。"
+# 「加入提议列表」（~~「再记一次」~~，作者 10-28：「看不懂，不是人话，改」；单子 order-be-keep-unrecorded-prose）：只读锁定时不加（同卡上那颗按钮悬停
+# 那一句）；加的那一下后端崩了时交接单上留的那一句。作者看得到，说的是屏幕上那颗按钮的名字。
+RECORD_READONLY = "只读锁定中，换到「允许修改」才能加入提议列表。"
+RECORD_CRASHED = "加入提议列表的时候后端出错了，没加进去；写好的内容还在，可以再点一次。"
 
 
 class AgentHandoff(ResponseModel):
     """一张交接单（`handoff_store`，作者 10-26 再改：交接分两段）。`status`：pending 待批准 / writing 正在写 / written 写成（`proposalItemId` 是记成的那一条提议）/
-    discarded 作者放弃了；`editedBy`：最后是 ai 还是 author 改的；`version` 每改一次加一，作者改、批准都要带着它；`lastError` 是上一次没写成的那句话。"""
+    discarded 作者放弃了（能撤回到 pending，作者 10-28）；`editedBy`：最后是 ai 还是 author 改的；`version` 每改一次加一，作者改、批准都要带着它；`lastError`
+    是上一次没写成的那句话。"""
 
     id: str
-    # 这张交接单是哪条对话的（单子 order-be-keep-unrecorded-prose）：卡自己点「再记一次」时照它拼 `…/threads/{threadId}/handoffs/{id}/record`。
+    # 这张交接单是哪条对话的（单子 order-be-keep-unrecorded-prose）：卡自己点「加入提议列表」（~~「再记一次」~~）时照它拼 `…/threads/{threadId}/handoffs/{id}/record`。
     thread_id: str
     version: int
     edited_by: Literal["ai", "author"]
@@ -1196,7 +1198,8 @@ class AgentHandoff(ResponseModel):
     last_error: HandoffLastError | None
     # 谁让它开写的（单子 order-be-ai-modes）：author 作者批准 / continuous 允许修改·连贯起草了就写 / auto 全自动模式；还没写的是 `null`。
     approved_by: Literal["author", "continuous", "auto"] | None
-    # 正文模型写好了、没记进清单的那一份正文（单子 order-be-keep-unrecorded-prose）：卡上能看、能复制、能「再记一次」。记成了、不要了是 `null`；改交接单不清。
+    # 正文模型写好了、没加入提议列表的那一份正文（单子 order-be-keep-unrecorded-prose）：卡上能看、能「复制」、能「加入提议列表」。加成了是 `null`；改交接单不清；
+    # ~~不要了是 `null`~~——作者 10-28 要能撤回放弃，放弃了的照样带着（前端放弃了的不画那一块）。
     unrecorded_prose: str | None
 
 
@@ -2187,7 +2190,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         responses={200: {"model": AgentHandoff}},
     )
     def discard_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
-        """作者放弃这一张：待批准 → 放弃了。不是待批准的：409，带上现在那一份。"""
+        """作者放弃这一张：待批准 → 放弃了，能撤回（`…/restore`，作者 10-28）；写好了没加入提议列表的内容照留（~~跟着清空~~）。不是待批准的：409，带上现在那一份。"""
         from . import handoff_store
         selected = selected_package(package)
         package_db_path(selected)
@@ -2201,15 +2204,35 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return handoff_conflict(exc)
 
     @app.post(
+        "/agent/threads/{thread_id}/handoffs/{handoff_id}/restore", response_model=None,
+        responses={200: {"model": AgentHandoff}},
+    )
+    def restore_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
+        """作者撤回放弃（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：放弃了 → 待批准，版本号不变，写好了没加入提议列表的内容（有的话）还在。
+        不是放弃了的：409 `handoff_conflict`，带上现在那一份。只读锁定同放弃那一路：不拦（只是改这张交接单的状态，不碰作品、不调模型）。"""
+        from . import handoff_store
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="handoff not found")
+        try:
+            return handoff_store.restore(str(selected), thread_id, handoff_id)
+        except handoff_store.HandoffNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except handoff_store.HandoffConflict as exc:
+            return handoff_conflict(exc)
+
+    @app.post(
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/record", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
     def record_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
-        """作者点「再记一次」（单子 order-be-keep-unrecorded-prose）：正文模型写好了、没记进清单的那一份（`unrecordedProse`），照这张交接单**现在**的位置
-        再记一次（锁、段号、head 照查，`writer.record_prose`），不调正文模型、不花钱。记进最近一次起草 / 改这张交接单的那一轮（卡就画在那一轮）。
-        - 记成了：写好了、挂上那条提议、`unrecordedProse` 清空，回那一份；
-        - 记不进去：422 `{error, detail, current}`，原因记进 `lastError`，正文照留；
-        - 只读锁定：409 `{error: "readonly", detail, current}`；不是待批准、手上没有没记进去的正文：409 `handoff_conflict`。"""
+        """作者点「加入提议列表」（~~「再记一次」~~，作者 10-28 改名；单子 order-be-keep-unrecorded-prose）：正文模型写好了、没加入提议列表的那一份
+        （`unrecordedProse`），照这张交接单**现在**的位置再加一次（锁、段号、head 照查，`writer.record_prose`），不调正文模型、不花钱。加进最近一次起草 / 改
+        这张交接单的那一轮（卡就画在那一轮）。
+        - 加成了：写好了、挂上那条提议、`unrecordedProse` 清空，回那一份；
+        - 加不进去：422 `{error, detail, current}`，原因记进 `lastError`，正文照留；
+        - 只读锁定：409 `{error: "readonly", detail, current}`；不是待批准（放弃了的先撤回）、手上没有没加进去的正文：409 `handoff_conflict`。"""
         from . import handoff_store
         from . import writer as writer_module
         from .collab import read_global_lock
@@ -2234,7 +2257,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             recorded = writer_module.record_prose(str(selected), thread_id, round_id, None, handoff, str(claimed["unrecordedProse"]))
         finally:
             if recorded is None:
-                # 记的那一下崩了：别让它一直占着「正在写」，回到待批准、正文照留。
+                # 加的那一下崩了：别让它一直占着「正在写」，回到待批准、正文照留。
                 handoff_store.back_to_pending(str(selected), handoff_id, RECORD_CRASHED)
         if "error" in recorded:
             # 给作者看的那一句（`writer.author_reason`，单子 order-be-keep-unrecorded-prose-fix1）：记进交接单、也是回包里那一句。

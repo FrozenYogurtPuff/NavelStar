@@ -180,6 +180,33 @@ export async function discardHandoff(threadId: string, handoffId: string, baseFe
   }
 }
 
+export type HandoffRestore =
+  | { readonly kind: "restored"; readonly handoff: Handoff }
+  /** 撤不回：它已经不是放弃了的（别处撤回过、本来就是待批准……）那一句原样；`current` 是现在那一份（认不出、连不上是 `null`）。 */
+  | { readonly kind: "refused"; readonly message: string; readonly current: Handoff | null };
+
+/**
+ * 撤回放弃（`POST …/restore`，作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：不要了 → 待批准，版本号不变，写好了没加入提议列表的内容（有的话）
+ * 还在。成了回那一份；不是放弃了的 409 `{error: "handoff_conflict", detail, current}`。回包认不出也算没成（同 `recordHandoff`，不画一张认不出的卡）。
+ */
+export async function restoreHandoff(threadId: string, handoffId: string, baseFetch: typeof fetch = fetch): Promise<HandoffRestore> {
+  let response: Response;
+  try {
+    response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}/restore`, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    return { kind: "refused", message: "连不上后端，没撤回。", current: null };
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) return { kind: "refused", message: sentenceOf(body, "没撤回。"), current: currentOf(body) };
+  const restored = parseHandoff(body);
+  return restored === null
+    ? { kind: "refused", message: "撤回了，可读回来的那一份认不出。", current: null }
+    : { kind: "restored", handoff: restored };
+}
+
 export type HandoffRecord =
   | { readonly kind: "recorded"; readonly handoff: Handoff }
   /** 没记进去：位置还不对、只读锁定、它已经不是待批准的了……那一句原样；`current` 是现在那一份（认不出、连不上是 `null`）。 */

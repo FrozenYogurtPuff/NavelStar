@@ -1,9 +1,10 @@
-"""正文模型写好了、记进清单失败时，正文留在交接单上：能看、能复制、能「再记一次」（单子 order-be-keep-unrecorded-prose）。
+"""正文模型写好了、加入提议列表失败时，正文留在交接单上：能看、能「复制」、能「加入提议列表」（单子 order-be-keep-unrecorded-prose；~~「复制正文」
+「再记一次」~~，作者 10-28：「看不懂，不是人话，改」）。
 
-- 记不进去（写的这一阵书改了、head 对不上……）、带着段号标记：交接单上留着那一份（`unrecordedProse`），`lastError` 是原因，清单里没有新提议；
-  告诉对话模型的那一句说清写好了、没记进去、正文在卡上，不带全文。
-- 改交接单（版本加一）不清；作者点「再记一次」（`POST …/handoffs/{id}/record`）照这张交接单**现在**的位置记，不调正文模型；记成了清空、挂上提议。
-- 位置还不对：回原因、正文照留；作者不要了：清空；只读锁定：不记。
+- 加不进去（写的这一阵书改了、head 对不上……）、带着段号标记：交接单上留着那一份（`unrecordedProse`），`lastError` 是原因，清单里没有新提议；
+  告诉对话模型的那一句说清写好了、没加进去、正文在卡上，不带全文。
+- 改交接单（版本加一）不清；作者点「加入提议列表」（`POST …/handoffs/{id}/record`）照这张交接单**现在**的位置加，不调正文模型；加成了清空、挂上提议。
+- 位置还不对：回原因、正文照留；作者不要了：~~清空~~ 照留，撤回以后照样能加（作者 10-28 要能撤回放弃）；只读锁定：不加。
 - 旧版 collab（`handoff` 没有这一列）打开时补上，照样读写。
 夹具是编的正文（`test_writer_handoff` 那一本三章的书）。
 """
@@ -89,8 +90,10 @@ def test_prose_that_cannot_be_recorded_stays_on_the_handoff(book: Path, monkeypa
     # 交接单上是给作者看的那一句；回给对话模型的照旧是对 AI 说的原句（单子 order-be-keep-unrecorded-prose-fix1）。
     assert card["lastError"]["message"] == "写的这段时间，第 6 段改过了，位置对不上。"
     assert "第 6 段现在开头是『" in result["message"] and "和你给的『" in result["message"] and "先重读这一章" in result["message"]
-    for words in ("正文没丢", "再记一次", f"handoff_id={card['id']}", "不用让正文模型重写"):
+    # 按钮名照屏幕上的（作者 10-28：~~「再记一次」「复制正文」~~ → 「加入提议列表」「复制」）：AI 会照着跟作者说。
+    for words in ("正文没丢", "点「加入提议列表」", "点「复制」", f"handoff_id={card['id']}", "不用让正文模型重写"):
         assert words in result["message"], (words, result["message"])
+    assert "再记一次" not in result["message"] and "记进" not in result["message"]
     assert all(line not in result["message"] for line in FIRST.split("\n"))
     assert list_thread_items(book, THREAD) == []
     assert len(providers.handoffs) == 1
@@ -136,10 +139,10 @@ def test_the_reason_on_the_handoff_is_for_the_author_and_the_ai_keeps_its_own(
     ("这一章的段落范围倒置了，先重读这一章", True, "交接单上写的段落范围前后倒了，位置对不上。"),
     ("『夜试』在作者锁定（定版）的『第1回』里，只能读，不能改；别再对它提议。", True, "那一处锁着（在『第1回』里）。"),
     ("只读锁定中：整本书已经由作者锁定，只能读，不能改；别再对它提议。", False, "只读锁定中，没写。"),
-    ("找不到章节「01JCH000000000000000000001」", True, "要写进的那一章找不到了，记不进去。"),
+    ("找不到章节「01JCH000000000000000000001」", True, "要写进的那一章找不到了，加不进提议列表。"),
     ("refs 第 2 处：段落区间不对，c1 有 3 段，合法的是 0 ≤ paragraph_start < paragraph_end ≤ 3", False, "要照应的前文第 2 处对不上了（那一章改过了），没写。"),
     (writer_module.NO_NOTES, False, "交接单上有几格不全，没开写。"),
-    ("这条对话里你还有一条没处理，先重读一下。", True, "书里那一处和交接单对不上了，记不进去。"),
+    ("这条对话里你还有一条没处理，先重读一下。", True, "书里那一处和交接单对不上了，加不进提议列表。"),
 ], ids=["head-before-writing", "reversed", "locked-inside", "readonly", "chapter-gone", "ref", "notes", "anything-else"])
 def test_author_reason_turns_each_sentence_for_the_ai_into_one_for_the_author(to_ai: str, written: bool, author: str) -> None:
     assert author_reason(to_ai, written=written) == author
@@ -150,7 +153,7 @@ def test_sentences_already_for_people_pass_through_unchanged() -> None:
     sentences = [
         *(sentence + writer_module.NOT_WRITTEN for sentence in writer_module.ERROR_SENTENCES.values()),
         WRITE_STOPPED, ROUND_ENDED_WRITING,
-        "正文模型“pen-1”所在的档案“档案乙”已停用，这一段没写，也没记进清单。去「项目设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）。",
+        "正文模型“pen-1”所在的档案“档案乙”已停用，这一段没写，也没加入提议列表。去「项目设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）。",
     ]
     for sentence in sentences:
         assert "你" not in sentence and "重读" not in sentence, sentence
@@ -192,14 +195,34 @@ def test_record_again_at_a_place_that_still_does_not_fit_keeps_the_prose(book: P
     assert list_thread_items(book, THREAD) == []
 
 
-def test_discarding_the_handoff_clears_the_prose(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, card = _failed_write(book, monkeypatch)
+def test_discarding_keeps_the_prose_and_after_restoring_it_can_still_be_added(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """作者「不要了」（~~正文跟着清空~~，作者 10-28 要能撤回放弃）：正文照留，放弃了的时候加不了；撤回 → 待批准、版本号同前、原因和正文都还在；
+    改好「写在哪」再点「加入提议列表」照样加成，正文模型没再调。刀：放弃照旧清正文 → 这一条红。"""
+    providers, card = _failed_write(book, monkeypatch)
+    client = TestClient(create_app(book))
 
-    response = TestClient(create_app(book)).post(f"/agent/threads/{THREAD}/handoffs/{card['id']}/discard")
+    discarded = client.post(f"/agent/threads/{THREAD}/handoffs/{card['id']}/discard")
+
+    assert discarded.status_code == 200, discarded.text
+    assert (discarded.json()["status"], discarded.json()["unrecordedProse"]) == ("discarded", FIRST)
+    assert _record(book, card["id"]).status_code == 409  # 放弃了的先撤回才能加
+
+    restored = client.post(f"/agent/threads/{THREAD}/handoffs/{card['id']}/restore")
+
+    assert restored.status_code == 200, restored.text
+    back = restored.json()
+    assert (back["status"], back["version"], back["handoff"], back["lastError"], back["unrecordedProse"]) == (
+        "pending", card["version"], card["handoff"], card["lastError"], FIRST)
+    providers.script += [[("draft_handoff", {**_handoff(head=CHANGED_SIX[:12]), "handoff_id": card["id"]})], "改好了，请点「加入提议列表」。"]
+    _post(book, "第六段改过了，照现在的样子改一下写在哪。", run="run-3")
+    writer_calls = len(providers.handoffs)
+
+    response = _record(book, card["id"])
 
     assert response.status_code == 200, response.text
-    assert (response.json()["status"], response.json()["unrecordedProse"]) == ("discarded", None)
-    assert _record(book, card["id"]).status_code == 409
+    [item] = list_thread_items(book, THREAD)
+    assert item["payload"]["text"] == FIRST and response.json()["status"] == "written"
+    assert len(providers.handoffs) == writer_calls
 
 
 def test_record_again_is_refused_while_readonly(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:

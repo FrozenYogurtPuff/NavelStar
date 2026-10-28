@@ -108,7 +108,7 @@ def _connect(package: str | Path) -> sqlite3.Connection:
     # 交接单是谁批的（单子 order-be-ai-modes：作者 / 允许修改·连贯 / 全自动模式）：只加一列，旧的几张是空的（= 还没写）。
     if "handoff" in tables:
         _add_column(conn, "handoff", "approved_by", "TEXT")
-        # 正文模型写好了、记进清单失败时那一份正文（单子 order-be-keep-unrecorded-prose）：同 `approved_by`，只加一列、不升版本号，旧的几张是空的。
+        # 正文模型写好了、加入提议列表失败时那一份正文（单子 order-be-keep-unrecorded-prose）：同 `approved_by`，只加一列、不升版本号，旧的几张是空的。
         _add_column(conn, "handoff", "unrecorded_prose", "TEXT")
     conn.execute("PRAGMA user_version = 2")
     conn.executescript(
@@ -193,9 +193,10 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         -- 交接单（作者 10-26 再改，调研报告第十节：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。
         -- 这个过程可以由用户审阅并批准」）：对话模型用 `draft_handoff` 起草 / 改，作者在界面上看、改、放弃，点批准那一轮才交给正文模型写
         -- （`handoff_store`）。`version` 每改一次加一；`edited_by` 是 ai / author；`status` 是 pending（待批准）/ writing（正在写）/ written（写成、
-        -- 记成了提议，`proposal_item_id`）/ discarded（作者放弃）；`handoff_json` 是交接单那几格；`author_words_json` 是起草到批准那几轮作者的原话
-        -- （`[{roundId, kind, text}]`，kind 是 draft / approve）；`last_error` 是上一次没写成的那句话；`unrecorded_prose` 是正文模型写好了、没记进清单的那一份
-        -- 正文（记成、作者不要了才清空，改交接单不清）。不写外键：第一轮起草时这条对话还没存下来。
+        -- 记成了提议，`proposal_item_id`）/ discarded（作者放弃，能撤回到 pending，作者 10-28）；`handoff_json` 是交接单那几格；`author_words_json` 是起草到
+        -- 批准那几轮作者的原话（`[{roundId, kind, text}]`，kind 是 draft / approve）；`last_error` 是上一次没写成的那句话；`unrecorded_prose` 是正文模型写好了、
+        -- 没加入提议列表的那一份正文（只有加成了才清空；~~作者不要了也清~~——作者 10-28 要能撤回放弃，不要了不再清；改交接单不清）。不写外键：第一轮起草时这条
+        -- 对话还没存下来。
         -- 同 round_forced_skill：只加一张表、不升版本号。
         CREATE TABLE IF NOT EXISTS handoff (
           id TEXT PRIMARY KEY,

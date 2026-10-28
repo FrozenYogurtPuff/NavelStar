@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { discardHandoff, fetchHandoffs, HANDOFFS_UNREADABLE, parseHandoff, recordHandoff, saveHandoff } from "./handoffs";
+import { discardHandoff, fetchHandoffs, HANDOFFS_UNREADABLE, parseHandoff, recordHandoff, restoreHandoff, saveHandoff } from "./handoffs";
 
 /*
   交接单那几条接口的解析（作者 10-26 再改，形状照 be 单子「10-26 再改」第 5 条）：认不出的就具名拒绝，不画一张空卡；PATCH 回新的那一份、409 带上现在那一份。
@@ -124,10 +124,37 @@ describe("读、改、不要了", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json(422, { error: "invalid_target", detail: "第 6 段对不上。", current: kept })));
     expect(await recordHandoff("t1", "h1")).toEqual({ kind: "refused", message: "第 6 段对不上。", current: kept });
 
-    vi.stubGlobal("fetch", vi.fn(async () => json(409, { error: "readonly", detail: "只读锁定中，换到「允许修改」才能记。", current: kept })));
-    expect(await recordHandoff("t1", "h1")).toMatchObject({ kind: "refused", message: "只读锁定中，换到「允许修改」才能记。" });
+    // 后端那一句（`app.RECORD_READONLY`，作者 10-28 起说「加入提议列表」）。
+    vi.stubGlobal("fetch", vi.fn(async () => json(409, { error: "readonly", detail: "只读锁定中，换到「允许修改」才能加入提议列表。", current: kept })));
+    expect(await recordHandoff("t1", "h1")).toMatchObject({ kind: "refused", message: "只读锁定中，换到「允许修改」才能加入提议列表。" });
 
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
     expect(await recordHandoff("t1", "h1")).toEqual({ kind: "refused", message: "连不上后端，没记进去。", current: null });
+  });
+
+  it("撤回放弃：`POST …/restore`；成了回待批准的那一份（写好的正文还在）；不是放弃了的回那一句和现在那一份；认不出、连不上都算没撤回", async () => {
+    const urls: string[] = [];
+    const restored = { ...HANDOFF, unrecordedProse: "写好的正文" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown, init?: RequestInit) => {
+        urls.push(`${init?.method} ${String(url)}`);
+        return json(200, restored);
+      }),
+    );
+    expect(await restoreHandoff("t 1", "h1")).toEqual({ kind: "restored", handoff: restored });
+    expect(urls).toEqual(["POST /api/agent/threads/t%201/handoffs/h1/restore"]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json(409, { error: "handoff_conflict", detail: "这张交接单待批准，不是放弃了的，没有可撤回的", current: HANDOFF })),
+    );
+    expect(await restoreHandoff("t1", "h1")).toEqual({ kind: "refused", message: "这张交接单待批准，不是放弃了的，没有可撤回的", current: HANDOFF });
+
+    vi.stubGlobal("fetch", vi.fn(async () => json(200, { ...HANDOFF, status: "restored" })));
+    expect(await restoreHandoff("t1", "h1")).toEqual({ kind: "refused", message: "撤回了，可读回来的那一份认不出。", current: null });
+
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
+    expect(await restoreHandoff("t1", "h1")).toEqual({ kind: "refused", message: "连不上后端，没撤回。", current: null });
   });
 });

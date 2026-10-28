@@ -223,7 +223,12 @@ def test_write_responses_describe_contract_shapes(
             "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
             "unrecordedProse",
         }),
-        # 正文写好了、没记进清单时作者点「再记一次」（单子 order-be-keep-unrecorded-prose）：照交接单现在的位置记，回那一张。
+        # 撤回放弃（作者 10-28）：放弃了 → 待批准，回那一张。
+        ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/restore"): ("AgentHandoff", {
+            "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+            "unrecordedProse",
+        }),
+        # 正文写好了、没加入提议列表时作者点「加入提议列表」（~~「再记一次」~~；单子 order-be-keep-unrecorded-prose）：照交接单现在的位置加，回那一张。
         ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/record"): ("AgentHandoff", {
             "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
             "unrecordedProse",

@@ -117,7 +117,7 @@ def last_directions(rounds: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]
 
 def pending_proposals(package: str, thread_id: str) -> list[dict[str, Any]]:
     """这条对话里还待处理的提议：`[{id, kind, subject, rationale, locked, version}]`，`locked` 是锁着时那一句（`agent_tools.thread_item_lock_message`：
-    说段号的正文提议换算回书里的段再量，别的同 `locks.item_lock_message`），没锁是 `None`。`version`：同一家有几版时（重新抽卡出来的，
+    说段号的正文提议换算回书里的段再量，别的同 `locks.item_lock_message`），没锁是 `None`。`version`：同一家有几版时（继续抽卡出来的，
     作者 10-28 起几版并行）是「版本 N / 共 M 版」，只有一版是 `None`。"""
     from .agent_tools import thread_item_lock_message
     from .change_set import list_pending_thread_items, version_label, versions_of

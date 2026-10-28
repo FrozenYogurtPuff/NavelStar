@@ -1269,7 +1269,7 @@ def _revise_model() -> Any:
     各提一条。同一句第 n 次提，改成的字后面带「（第 n 版）」，好让两版分得开。所以作者在一张卡上「在此基础上修改」、话里带着那一句，
     这一轮就流过来那一处的新一版（「由哪一版改出」由前端随请求带、后端记，同真模型）。工具回来之后那一次只说一句收尾。
 
-    话里带「先别改」：这一轮只说一句「这一处先不改了。」、一条都不提（重新抽卡那一轮 AI 没给新版本，旧的要照旧待处理，
+    话里带「先别改」：这一轮只说一句「这一处先不改了。」、一条都不提（继续抽卡那一轮 AI 没给新版本，旧的要照旧待处理，
     ``e2e/reroll-parallel-versions.spec.ts``，~~``reroll-rejects-old.spec.ts``~~ 10-28 改名）。
     """
     from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
