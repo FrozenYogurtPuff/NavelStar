@@ -4,7 +4,7 @@ import { lines } from "./handoffEdit";
 
 /*
   交接单卡（对话里那张摘要卡，`HandoffCard`）和交接单对话框（`HandoffDialog`）共用的几样（作者 10-28「重新设计一下交接单卡」；单子
-  order-fe-handoff-redesign）：按钮、抬头那一行、按段缩进的字、跟着字长高的框、一条一行的圆点、没记进清单那几句。颜色、按钮全是应用里现有的，不另起一套。
+  order-fe-handoff-redesign）：按钮、抬头那一行、按段缩进的字、跟着字长高的框、一条一行的圆点、没能加入提议列表那几句。颜色、按钮全是应用里现有的，不另起一套。
 */
 
 export const BUTTON =
@@ -149,18 +149,21 @@ export function UnrecordedLines({ line, hint }: { line: string; hint: string }) 
   );
 }
 
-/** 「再记一次」「复制正文」。只读锁定时「再记一次」灰掉，悬停说为什么：灰掉的按钮自己收不到悬停，那一句挂在包着它的那一层上。 */
+/**
+ * 「加入提议列表」「复制」（作者 10-28：「「再记一次」和「复制正文」看不懂，不是人话，改」；~~再记一次、复制正文~~）。只读锁定时「加入提议列表」灰掉，悬停说
+ * 为什么：灰掉的按钮自己收不到悬停，那一句挂在包着它的那一层上。
+ */
 export function UnrecordedButtons(props: { blocked: string | null; recording: boolean; onRecord: () => void; onCopy: () => void }) {
   const { blocked, recording, onRecord, onCopy } = props;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span title={blocked ?? undefined} data-handoff-record-blocked={blocked === null ? undefined : ""}>
         <button type="button" className={PRIMARY} disabled={blocked !== null || recording} onClick={onRecord}>
-          {recording ? "正在记…" : "再记一次"}
+          {recording ? "正在加入…" : "加入提议列表"}
         </button>
       </span>
-      <button type="button" className={BUTTON} onClick={onCopy}>
-        复制正文
+      <button type="button" className={BUTTON} title="复制写好的这段文字" onClick={onCopy}>
+        复制
       </button>
     </div>
   );

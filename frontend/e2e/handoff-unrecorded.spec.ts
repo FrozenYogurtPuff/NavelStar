@@ -6,14 +6,15 @@ import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * 正文模型写好了、记进清单失败时，正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上一行「正文写好了，没记进清单：原因」、一格「写好的正文」
- * （露两行；10-28 起点开是交接单对话框，全文在最前那一组）、「再记一次」「复制正文」。
+ * 正文模型写好了、记进清单失败时，正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上一行「写好了，但没能加入提议列表：原因」、一格「写好的
+ * 内容」（收起露两行、展开全文；对话框里全文在最前那一组）、「加入提议列表」「复制」（作者 10-28 改字：~~正文写好了，没记进清单 / 写好的正文 / 再记一次 /
+ * 复制正文~~，「不是人话」）。
  *
  * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts` 的 `handoff`）。「写的这一阵那一章锁上了」：
  * 正文模型吐完第一块停在闸上（`holdWriter`）时，经后端的 `POST /locks/toggle` 锁上第 3 章，再放闸——写回来记不进去。~~经 `PUT /chapters/c3/text` 改掉
  * 第 2 段开头~~：书改了、位置对不上的，后端对着现在的书放、照样记成提议（单子 order-be-writer-auto-resolve），不再留在卡上。
  * 「写在哪」卡上不改（`HandoffCard` 抬头那一段：段号和章要换跟 AI 说）：作者解了锁，AI 用 `draft_handoff` 带 `handoff_id` 改一版，版本加一、正文照留，
- * 作者再点「再记一次」。截图在仓库根的 `.tmp/handoff-unrecorded/`。夹具是仓库里的样本书和编的正文。
+ * 作者再点「加入提议列表」。截图在仓库根的 `.tmp/handoff-unrecorded/`。夹具是仓库里的样本书和编的正文。
  */
 
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/handoff-unrecorded");
@@ -40,7 +41,7 @@ const PLAN: HandoffPlan = {
   prose: PROSE,
   pieces: 3,
   drafted: "交接单写好了，你看一眼。",
-  reply: "正文写好了，没记进清单，正文在交接单卡上。",
+  reply: "写好了，但没能加入提议列表，写好的内容在交接单卡上。",
 };
 
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
@@ -112,10 +113,10 @@ async function failedWrite(page: Page, world: World, provider: FakeChatProvider)
   provider.releaseWriter();
 
   // 给作者看的那一句（返修 fix1：不带「你给的」「重读」，锁着的带上锁的是哪一章），下面一句小字说接下来怎么办；再批一次退成浅色的「批准，重新写」。
-  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText(/^正文写好了，没记进清单：那一处锁着（『[^』]+』）。$/, {
+  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText(/^写好了，但没能加入提议列表：那一处锁着（『[^』]+』）。$/, {
     timeout: 30_000,
   });
-  await expect(card.locator("[data-handoff-unrecorded-hint]")).toHaveText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「再记一次」。");
+  await expect(card.locator("[data-handoff-unrecorded-hint]")).toHaveText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「加入提议列表」。");
   await expect(card.getByRole("button", { name: "批准，重新写" })).toHaveAttribute("title", "交给正文模型重写一遍");
   await expect(card).toHaveAttribute("data-handoff-status", "pending");
   return card;
@@ -129,7 +130,7 @@ async function shoot(card: Locator, name: string): Promise<void> {
 
 type Item = { id: string; kind: string; status: string; payload: { text?: string } };
 
-test("写好了没记进清单：卡上那一行和「写好的正文」（点开看全文、复制）；解了锁、AI 改了一版、点「再记一次」→ 清单里出那一条、卡变写好了", async ({
+test("写好了没能加入提议列表：卡上那一行和「写好的内容」（展开看全文、对话框里也有、复制）；解了锁、AI 改了一版、点「加入提议列表」→ 清单里出那一条、卡变写好了", async ({
   page,
   world,
   provider,
@@ -139,12 +140,18 @@ test("写好了没记进清单：卡上那一行和「写好的正文」（点�
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const card = await failedWrite(page, world, provider);
 
-  // 「写好的正文」：卡上露两行；点开是交接单对话框（10-28，单子 order-fe-handoff-redesign），全文在最前那一组（一段一块，换行照原样）。
+  // 「写好的内容」：卡上收起时露两行；展开全部时卡里全文（返修 fix1）；放大看是交接单对话框，全文在最前那一组（一段一块，换行照原样）。
   const prose = card.locator("[data-handoff-unrecorded-prose]");
   const [proseHeight, proseLine] = await prose.evaluate((element) => [element.getBoundingClientRect().height, Number.parseFloat(getComputedStyle(element).lineHeight)]);
-  expect(proseHeight, "卡上「写好的正文」露两行").toBeLessThanOrEqual(2 * proseLine + 0.5);
+  expect(proseHeight, "卡上「写好的内容」露两行").toBeLessThanOrEqual(2 * proseLine + 0.5);
   await shoot(card, "1-unrecorded.png");
-  await card.getByRole("button", { name: "点开看全文" }).click();
+  await card.getByRole("button", { name: "展开全部 ▾" }).click();
+  expect(await prose.evaluate((element) => (element as HTMLElement).innerText)).toBe(PROSE);
+  // 卡上扫不到旧字（作者 10-28：「「再记一次」和「复制正文」看不懂，不是人话，改」）。只扫卡：「过程」那一步照原样印后端回给 AI 的那一句，那几句 be 另改。
+  for (const old of ["再记一次", "复制正文", "没记进清单", "写好的正文"]) await expect(card).not.toContainText(old);
+  await shoot(card, "1b-unrecorded-expanded.png");
+  await card.getByRole("button", { name: "收起 ▴" }).click();
+  await card.getByRole("button", { name: "放大看交接单" }).click();
   const dialog = page.getByRole("dialog", { name: "交接单" });
   const full = dialog.locator('[data-handoff-group="unrecorded"] [data-handoff-unrecorded-full]');
   expect(await full.evaluate((element) => (element as HTMLElement).innerText)).toBe(PROSE);
@@ -154,8 +161,8 @@ test("写好了没记进清单：卡上那一行和「写好的正文」（点�
   await expect(dialog).toHaveCount(0);
 
   // 复制：剪贴板里是全文。
-  await card.getByRole("button", { name: "复制正文" }).click();
-  await expect(card.getByText("正文复制好了。")).toBeVisible();
+  await card.getByRole("button", { name: "复制", exact: true }).click();
+  await expect(card.getByText("复制好了。")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROSE);
 
   // 作者解了锁，AI 带 handoff_id 改一版（版本加一、正文照留）：写在哪照旧。
@@ -165,14 +172,14 @@ test("写好了没记进清单：卡上那一行和「写好的正文」（点�
     ...PLAN,
     callId: "call-fix-place",
     args: { ...PLAN.args, handoff_id: handoffId, goal: "沈砚拆信之前先看封口，收在他把信收进袖里。" },
-    drafted: "交接单改好了，请再记一次。",
+    drafted: "交接单改好了，请点「加入提议列表」。",
   });
   await say(page, "锁解开了，收在他把信收进袖里");
   await expect(card).toHaveAttribute("data-handoff-version", "2", { timeout: 30_000 });
-  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("正文写好了，没记进清单。");
+  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("写好了，但没能加入提议列表。");
 
-  // 再记一次：不调正文模型，清单里出那一条（正文一字不差），卡变写好了。
-  await card.getByRole("button", { name: "再记一次" }).click();
+  // 加入提议列表（~~再记一次~~）：不调正文模型，清单里出那一条（正文一字不差），卡变写好了。
+  await card.getByRole("button", { name: "加入提议列表" }).click();
   await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
   await expect(card.locator("[data-handoff-unrecorded]")).toHaveCount(0);
   await expect(card.locator("[data-handoff-reveal]")).toBeVisible();

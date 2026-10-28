@@ -7,7 +7,7 @@ import { startSampleWorld, type World } from "./lib/world";
 
 /**
  * 交接单对话框（作者 10-28：「发挥你的设计感，重新设计一下交接单卡，不局限于这几处。如果你觉得点击后打开modal显示更合适，那就改成modal」；单子
- * order-fe-handoff-redesign）：卡上「看全文 · 改」打开；四组（任务 / 人物 / 约束 / 交接笔记）、成段的格每段首字缩进；原位改（标题先后不动、框不出内部滚动、
+ * order-fe-handoff-redesign）：卡上抬头的放大图标打开（返修 fix1）；四组（任务 / 人物 / 约束 / 交接笔记）、成段的格每段首字缩进；原位改（标题先后不动、框不出内部滚动、
  * 存了版本加一）；有没存的改动 Esc 不关；点要照应的前文关框跳正文；在框里批准进入在写；窗口窄于 640px 铺满。
  *
  * 量的是真浏览器里算出来的。真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts` 的 `handoff`）。
@@ -93,7 +93,7 @@ async function boxOf(locator: Locator): Promise<Box> {
   return box as Box;
 }
 
-/** 这本书用假服务商、待批准那一档，打开第 3 章说一句，等卡出来、点「看全文 · 改」打开对话框。交回卡和框。 */
+/** 这本书用假服务商、待批准那一档，打开第 3 章说一句，等卡出来、点抬头的放大图标打开对话框（返修 fix1；~~「看全文 · 改」~~）。交回卡和框。 */
 async function openDialog(page: Page, world: World, provider: FakeChatProvider): Promise<{ card: Locator; dialog: Locator }> {
   await api(world, "PUT", "/settings/provider", {
     profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS,
@@ -108,7 +108,7 @@ async function openDialog(page: Page, world: World, provider: FakeChatProvider):
   await page.getByRole("button", { name: "发送", exact: true }).click();
   const card = rounds(page).first().locator("[data-handoff-card]");
   await expect(card).toHaveAttribute("data-handoff-status", "pending", { timeout: 30_000 });
-  await card.getByRole("button", { name: "看全文 · 改" }).click();
+  await card.getByRole("button", { name: "放大看交接单" }).click();
   const dialog = dialogOf(page);
   await expect(dialog).toBeVisible();
   return { card, dialog };

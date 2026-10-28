@@ -1,14 +1,14 @@
-import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { APPROVE_REWRITE_LABEL, APPROVE_REWRITE_TITLE, handoffConflictLine, unrecordedHint, unrecordedLine, type Handoff, type HandoffSave, type HandoffShape } from "../api/handoffs";
 import { LAYER } from "../layers";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
-import { HANDOFF_LABELS, handoffRows } from "./handoff";
-import { draftOf, EDIT_HINTS, editable, LOCKED_HINT, sameDraft, sheetFrom, type Draft } from "./handoffEdit";
-import { BUTTON, Bullets, FIELD, GrowingField, HandoffHead, Paragraphs, PRIMARY, UnrecordedButtons, UnrecordedLines, WEAK } from "./handoffParts";
+import { draftOf, LOCKED_HINT, sameDraft, sheetFrom, type Draft } from "./handoffEdit";
+import { BUTTON, HandoffHead, Paragraphs, PRIMARY, UnrecordedButtons, UnrecordedLines, WEAK } from "./handoffParts";
+import { HandoffSheet, SheetGroupTitle } from "./handoffSheet";
 import { ParagraphLink, ParagraphLinkContext, type ParagraphLinks } from "./paragraphLinks";
-import { handoffPlace, handoffPlaceJump, handoffRef, handoffRefJump, type LookupChapterName } from "./toolSummary";
+import { handoffPlace, handoffPlaceJump, type LookupChapterName } from "./toolSummary";
 
 /**
  * 交接单对话框（作者 10-28：「发挥你的设计感，重新设计一下交接单卡……如果你觉得点击后打开modal显示更合适，那就改成modal」；单子 order-fe-handoff-redesign）。
@@ -48,34 +48,25 @@ export type HandoffDialogProps = {
   onCopy: () => void;
   /** 写好了：「看写好的那一条」（先关框）。不给就不画。 */
   onRevealWritten: (() => void) | null;
-  /** 关了焦点还给哪儿：开框那一下焦点不在一个控件上（点的是卡身）时。 */
+  /** 卡上点「改」开的框：一打开就是改的样子（返修 fix1）；放大图标开的是看的样子。 */
+  startEditing?: boolean;
+  /** 关了焦点还给哪儿：开框那一处在框开着的时候没了（不要了之后卡收成一行）时。 */
   fallbackFocus: () => HTMLElement | null;
   onClose: () => void;
 };
-
-/** 四组和每组里那几格（`HANDOFF_LABELS` 的键）。「写在哪」在头部。 */
-const GROUPS: readonly { id: string; label: string; keys: readonly (keyof typeof HANDOFF_LABELS)[]; pair?: boolean }[] = [
-  { id: "task", label: "任务", keys: ["goal", "length"] },
-  { id: "people", label: "人物", keys: ["viewpoint", "characters"], pair: true },
-  { id: "rules", label: "约束", keys: ["avoid", "refs", "details"] },
-  { id: "notes", label: "交接笔记", keys: ["approach", "open_questions"] },
-];
-
-/** 「要完成什么」是整张单子的主文：大一号、行距松一点（同读书）；别的格同卡上正文。框里字号行高同显示时。 */
-const textClassOf = (key: string): string => (key === "goal" ? "text-[14px] leading-[1.85]" : "text-[13px] leading-6");
-
-/** 组里每一格的标题、组名：13px 粗一档；字号、粗细写成行内样式，vitest 按算出来的断。 */
-const TITLE_STYLE = { fontSize: "13px", fontWeight: 500 } as const;
-const GROUP_STYLE = { fontSize: "13px", fontWeight: 600 } as const;
 
 type Editing = { readonly base: number; readonly draft: Draft; readonly initial: Draft };
 
 export function HandoffDialog(props: HandoffDialogProps) {
   const { handoff, lookupChapterName, approveBlocked, recordBlocked, recording, discarding, note, onSave, onApprove, onDiscard, onRecord, onCopy } = props;
-  const { onRevealWritten, fallbackFocus, onClose } = props;
+  const { onRevealWritten, startEditing = false, fallbackFocus, onClose } = props;
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(() => {
+    if (!startEditing || handoff.status !== "pending") return null;
+    const initial = draftOf(handoff);
+    return { base: handoff.version, draft: initial, initial };
+  });
   const [saving, setSaving] = useState(false);
   const [saveNote, setSaveNote] = useState<string | null>(null);
   /** 有没存的改动时要关：底栏换成「有没保存的改动」那一行。 */
@@ -186,56 +177,9 @@ export function HandoffDialog(props: HandoffDialogProps) {
   const set = (key: keyof Draft) => (event: { target: { value: string } }) =>
     setEditing((was) => (was === null ? was : { ...was, draft: { ...was.draft, [key]: event.target.value } }));
 
-  const rows = handoffRows(handoff.handoff, lookupChapterName);
-  const byKey = new Map(rows.map((row) => [row.key, row]));
   const current = conflict ? draftOf(handoff) : null;
   const place = handoffPlace(handoff.handoff, lookupChapterName, true);
   const placeJump = handoffPlaceJump(handoff.handoff, lookupChapterName);
-  const refs = handoff.handoff.refs.flatMap((ref) => {
-    const label = handoffRef(ref, lookupChapterName);
-    if (label === null) return [];
-    const jump = handoffRefJump(ref);
-    return [jump === null ? label : <ParagraphLink chapterId={jump.chapterId} from={jump.from} to={jump.to} label={label} />];
-  });
-
-  const cell = (key: keyof typeof HANDOFF_LABELS): ReactNode => {
-    const row = byKey.get(key);
-    const edit = editing !== null && editable(key);
-    if (!edit && row === undefined) return null;
-    const hint = editing === null ? null : edit ? EDIT_HINTS[key as keyof Draft] : LOCKED_HINT;
-    return (
-      <div key={key} data-handoff-row={key}>
-        <dt className="flex flex-wrap items-baseline gap-x-2">
-          <span className="leading-5 text-[#5c554e]" style={TITLE_STYLE}>
-            {HANDOFF_LABELS[key]}
-          </span>
-          {hint !== null && (
-            <span data-handoff-row-hint="" className="text-[11px] leading-4 text-[#a0958a]">
-              {hint}
-            </span>
-          )}
-        </dt>
-        <dd className={`mt-0.5 break-words text-[#3f3934] ${textClassOf(key)}`} style={{ whiteSpace: "pre-wrap" }}>
-          {edit && editing !== null ? (
-            <EditBox
-              keyName={key as keyof Draft}
-              label={hint === null ? HANDOFF_LABELS[key] : `${HANDOFF_LABELS[key]}（${hint}）`}
-              value={editing.draft[key as keyof Draft]}
-              current={current?.[key as keyof Draft] ?? null}
-              onChange={set(key as keyof Draft)}
-            />
-          ) : key === "refs" ? (
-            <Bullets items={refs} />
-          ) : row === undefined ? null : "text" in row ? (
-            key === "goal" || key === "approach" ? <Paragraphs text={row.text} /> : row.text
-          ) : (
-            <Bullets items={row.items} />
-          )}
-        </dd>
-      </div>
-    );
-  };
-
   const written = handoff.status === "written" && onRevealWritten !== null;
   const footer = confirmClose ? (
     <>
@@ -270,7 +214,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
     <>
       {pending && (
         <>
-          {/* 有没记进去的正文时：「再记一次」不花钱是主的（在上面那一组里），再批一次是让正文模型重写，退成浅色（同卡上）。 */}
+          {/* 有没记进去的正文时：「加入提议列表」不花钱是主的（在上面那一组里），再批一次是让正文模型重写，退成浅色（同卡上）。 */}
           {handoff.unrecordedProse === null ? (
             <button
               type="button"
@@ -401,8 +345,8 @@ export function HandoffDialog(props: HandoffDialogProps) {
           <div data-handoff-dialog-body="" className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-[560px] space-y-7 px-6 py-5">
               {handoff.unrecordedProse !== null && (
-                <section data-handoff-group="unrecorded" aria-label="写好的正文（没记进清单）">
-                  <GroupTitle>写好的正文（没记进清单）</GroupTitle>
+                <section data-handoff-group="unrecorded" aria-label="写好的内容（没能加入提议列表）">
+                  <SheetGroupTitle density="dialog">写好的内容（没能加入提议列表）</SheetGroupTitle>
                   <div className="mt-3 space-y-2">
                     <div>
                       <UnrecordedLines line={unrecordedLine(handoff.lastError)} hint={unrecordedHint(handoff.unrecordedProse)} />
@@ -419,16 +363,12 @@ export function HandoffDialog(props: HandoffDialogProps) {
                   上一次没写成：{handoff.lastError.message}
                 </p>
               )}
-              {GROUPS.map((group) => {
-                const cells = group.keys.map(cell).filter((one) => one !== null);
-                if (cells.length === 0) return null;
-                return (
-                  <section key={group.id} data-handoff-group={group.id} aria-label={group.label}>
-                    <GroupTitle>{group.label}</GroupTitle>
-                    <dl className={`mt-3 ${group.pair === true ? "grid gap-x-6 gap-y-4 min-[560px]:grid-cols-2" : "space-y-4"}`}>{cells}</dl>
-                  </section>
-                );
-              })}
+              <HandoffSheet
+                handoff={handoff}
+                lookupChapterName={lookupChapterName}
+                density="dialog"
+                edit={editing === null ? null : { draft: editing.draft, current, onChange: set }}
+              />
             </div>
           </div>
 
@@ -460,50 +400,5 @@ export function HandoffDialog(props: HandoffDialogProps) {
       </div>
     </div>,
     document.body,
-  );
-}
-
-function GroupTitle({ children }: { children: ReactNode }) {
-  return (
-    <h3 data-handoff-group-title="" className="border-b border-[#ece3d6] pb-1 leading-5 text-[#8d8277]" style={GROUP_STYLE}>
-      {children}
-    </h3>
-  );
-}
-
-/** 原位的框：视点、字数一行的 `input`（同原来），别的跟着字长高（`GrowingField`）。409 之后现在那一版和框里不一样，框下面写一行。 */
-function EditBox({
-  keyName,
-  label,
-  value,
-  current,
-  onChange,
-}: {
-  keyName: keyof Draft;
-  label: string;
-  value: string;
-  current: string | null;
-  onChange: (event: { target: { value: string } }) => void;
-}) {
-  return (
-    <>
-      {keyName === "viewpoint" || keyName === "length" ? (
-        <input
-          aria-label={label}
-          inputMode={keyName === "length" ? "numeric" : undefined}
-          // 字数是短格：框也短，不铺满一行。
-          className={`${FIELD} ${textClassOf(keyName)} ${keyName === "length" ? "max-w-[10em]" : ""}`}
-          value={value}
-          onChange={onChange}
-        />
-      ) : (
-        <GrowingField label={label} value={value} textClass={textClassOf(keyName)} onChange={onChange} />
-      )}
-      {current !== null && current !== value && (
-        <p data-handoff-current="" className="mt-0.5 text-[12px] leading-5 text-[#9a5a00]">
-          现在那一版：{current === "" ? "（空着）" : current}
-        </p>
-      )}
-    </>
   );
 }

@@ -10,39 +10,14 @@ import {
 } from "react";
 
 import { CHARACTER_COUNT_RULE } from "../manuscript";
+import { FullscreenIcon } from "../ui";
 import { TOOLBAR_ACTION_CLASS } from "../ManuscriptToolbar";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { PlainTextManuscript } from "../PlainTextManuscript";
 import { TypographyPanel } from "../TypographyPanel";
 
-export function FullscreenIcon({ mode }: { mode: "expand" | "shrink" }) {
-  return (
-    <svg
-      aria-hidden="true"
-      data-testid={`fullscreen-${mode}-icon`}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="h-4 w-4"
-    >
-      {mode === "expand" ? (
-        <>
-          {/* 只留右上与左下两支向外箭头；四角框会读成「进入全屏」。 */}
-          <path d="M9.5 2.5h4v4M13.5 2.5 9 7" />
-          <path d="M6.5 13.5h-4v-4M2.5 13.5 7 9" />
-        </>
-      ) : (
-        <>
-          <path d="M13.5 2.5 9 7M9 3v4h4" />
-          <path d="M2.5 13.5 7 9M3 9h4v4" />
-        </>
-      )}
-    </svg>
-  );
-}
+// 放大 / 收起那一对图标挪到 `ui.tsx`（交接单卡抬头那一颗也用它，单子 order-fe-handoff-redesign-fix1）；这里照旧转出去，章纲那几处的引用不动。
+export { FullscreenIcon };
 
 export type DocumentEditorController = {
   documentId: string | null;

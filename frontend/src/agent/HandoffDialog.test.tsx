@@ -2,12 +2,20 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Handoff, HandoffSave } from "../api/handoffs";
 import { HandoffCard } from "./HandoffCard";
+import * as sheet from "./handoffSheet";
 import { ParagraphLinkContext, type ParagraphLinks } from "./paragraphLinks";
+
+// 「对话框里、卡上展开画的是同一份」（返修 fix1）：只比画出来的样子拦不住逐字副本，探针包住真的 `HandoffSheet`，问两处各调没调它。
+vi.mock("./handoffSheet", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./handoffSheet")>();
+  return { ...real, HandoffSheet: vi.fn(real.HandoffSheet) };
+});
 
 /*
   交接单对话框（作者 10-28：「发挥你的设计感，重新设计一下交接单卡……如果你觉得点击后打开modal显示更合适，那就改成modal」；单子 order-fe-handoff-redesign）：
-  卡上的按钮、卡身都能开；开了焦点在框里、关了还回去；Esc / × / 遮罩关；有没存的改动先不关；原位改；只读那三种底栏只有「关闭」；在框里批走的是卡上那一个回调；
-  点要照应的前文先关框再跳。存、409、在框里批发出去的那一轮走真 `CollabThread` 的在 `handoffThread.test.tsx`。
+  抬头的放大图标开（看的样子）、「改」开（改的样子）；开了焦点在框里、关了还回去；Esc / × / 遮罩关；有没存的改动先不关；原位改；只读那三种底栏只有「关闭」；
+  在框里批走的是卡上那一个回调；点要照应的前文先关框再跳。返修 fix1：卡上「展开全部」/ 点卡身在卡里摊开四组（和对话框同一个 `HandoffSheet`，模块探针守），
+  不开对话框。存、409、在框里批发出去的那一轮走真 `CollabThread` 的在 `handoffThread.test.tsx`。
 */
 
 const SHEET = {
@@ -51,7 +59,8 @@ const indentEm = (element: Element): number => {
 };
 const card = () => document.querySelector<HTMLElement>("[data-handoff-card]")!;
 const dialog = () => screen.getByRole("dialog", { name: "交接单" });
-const openButton = () => within(card()).getByRole("button", { name: "看全文 · 改" });
+/** 抬头右上角的放大图标（返修 fix1；~~「看全文 · 改」~~）。 */
+const openButton = () => within(card()).getByRole("button", { name: "放大看交接单" });
 const esc = () => fireEvent.keyDown(document, { key: "Escape" });
 
 describe("摘要卡", () => {
@@ -88,13 +97,29 @@ describe("打开、关上", () => {
     expect(document.activeElement).toBe(openButton());
   });
 
-  it("点卡身（按钮以外）也开；关了焦点还给卡上那一颗（开的时候焦点不在哪颗按钮上）", () => {
+  it("卡上「改」：开框，一打开就是改的样子（框在原来那几格里）；关了焦点回到「改」", () => {
     mount();
-    fireEvent.click(card().querySelector("[data-handoff-goal]") as HTMLElement);
-    expect(dialog()).toBeInTheDocument();
+    const edit = within(card()).getByRole("button", { name: "改" });
+    edit.focus();
+    fireEvent.click(edit);
+    expect(dialog().hasAttribute("data-editing")).toBe(true);
+    expect(within(dialog()).getByLabelText("要完成什么").closest("[data-handoff-row]")?.getAttribute("data-handoff-row")).toBe("goal");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "取消" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "关闭交接单" }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(openButton());
+    expect(document.activeElement).toBe(within(card()).getByRole("button", { name: "改" }));
+  });
+
+  it("放大图标在抬头那一行右上角；放大图标开的是看的样子", () => {
+    mount();
+    const zoom = openButton();
+    expect(zoom.getAttribute("title")).toBe("放大看交接单");
+    expect(zoom.querySelector('[data-testid="fullscreen-expand-icon"]')).not.toBeNull();
+    // 和「交接单」、状态、第几版同一行（抬头），不在按钮行。
+    expect(zoom.parentElement?.querySelector("[data-handoff-version-line]")).not.toBeNull();
+    fireEvent.click(zoom);
+    expect(dialog().hasAttribute("data-editing")).toBe(false);
+    expect(within(dialog()).getByRole("button", { name: "改" })).toBeInTheDocument();
   });
 
   it("点遮罩关；点框里不关，也不会关了又开", () => {
@@ -200,6 +225,8 @@ describe("对话框里", () => {
 
   it("在框里点「批准，开始写」：调的就是卡上那一颗调的那一个回调，框关上", () => {
     const { onApprove } = mount();
+    // 卡上没有「看全文」那种字按钮了（返修 fix1）。
+    expect(within(card()).queryByRole("button", { name: /看全文|^看交接单$/ })).toBeNull();
     fireEvent.click(within(card()).getByRole("button", { name: "批准，开始写" }));
     expect(onApprove).toHaveBeenCalledTimes(1);
     fireEvent.click(openButton());
@@ -215,7 +242,7 @@ describe("对话框里", () => {
       ["written", ["看写好的那一条", "关闭"]],
     ] as const) {
       const { view } = mount({ ...PENDING, status, proposalItemId: status === "written" ? "i-9" : null });
-      fireEvent.click(within(card()).getByRole("button", { name: "看交接单" }));
+      fireEvent.click(openButton());
       const actions = dialog().querySelector("[data-handoff-dialog-actions]") as HTMLElement;
       expect(within(actions).getAllByRole("button").map((button) => button.textContent), status).toEqual(buttons);
       expect(within(dialog()).queryByRole("button", { name: "改" })).toBeNull();
@@ -235,5 +262,61 @@ describe("对话框里", () => {
     fireEvent.click(within(dialog().querySelector("[data-handoff-place]") as HTMLElement).getByRole("button", { name: "青绫纸" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(open).toHaveBeenLastCalledWith({ chapterId: "c3", from: 2, to: 2 });
+  });
+});
+
+describe("卡上展开（返修 fix1：「类似章纲一样在小窗里也能看」）", () => {
+  it("「展开全部」：四组、每一格都在卡里，首字缩进同对话框；不开对话框；「收起」回到摘要", () => {
+    mount();
+    expect(card().querySelector("[data-handoff-group]")).toBeNull();
+    fireEvent.click(within(card()).getByRole("button", { name: "展开全部 ▾" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect([...card().querySelectorAll("[data-handoff-group]")].map((group) => group.getAttribute("aria-label"))).toEqual(["任务", "人物", "约束", "交接笔记"]);
+    expect([...card().querySelectorAll("[data-handoff-row]")].map((row) => row.getAttribute("data-handoff-row"))).toEqual([
+      "goal", "length", "viewpoint", "characters", "avoid", "refs", "details", "approach", "open_questions",
+    ]);
+    const goal = card().querySelector('[data-handoff-row="goal"] dd') as HTMLElement;
+    expect([...goal.children].map((one) => indentEm(one))).toEqual([2, 2]);
+    // 卡上那一档：标题 12px 粗一档。
+    const title = card().querySelector('[data-handoff-row="goal"] dt > span') as HTMLElement;
+    expect([getComputedStyle(title).fontSize, getComputedStyle(title).fontWeight]).toEqual(["12px", "500"]);
+    // 摘要那几行收掉（同一样东西不说两遍）。
+    expect(card().querySelector("[data-handoff-goal]")).toBeNull();
+    fireEvent.click(within(card()).getByRole("button", { name: "收起 ▴" }));
+    expect(card().querySelector("[data-handoff-group]")).toBeNull();
+    expect(card().querySelector("[data-handoff-goal]")).not.toBeNull();
+  });
+
+  it("点卡身（按钮以外）切展开、收起，不开对话框", () => {
+    mount();
+    fireEvent.click(card().querySelector("[data-handoff-goal]") as HTMLElement);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(card().hasAttribute("data-expanded")).toBe(true);
+    fireEvent.click(card().querySelector('[data-handoff-row="approach"] dd') as HTMLElement);
+    expect(card().hasAttribute("data-expanded")).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("展开了的这一次打开里记住：卡卸了再挂照旧展开", () => {
+    const { view } = mount({ ...PENDING, id: "h-remember" });
+    fireEvent.click(within(card()).getByRole("button", { name: "展开全部 ▾" }));
+    view.unmount();
+    mount({ ...PENDING, id: "h-remember" });
+    expect(card().hasAttribute("data-expanded")).toBe(true);
+    // 别的那一张不跟着展开。
+    fireEvent.click(within(card()).getByRole("button", { name: "收起 ▴" }));
+  });
+
+  it("卡上展开和对话框画的是同一个 `HandoffSheet`（卡上一档、对话框一档）", () => {
+    const spy = vi.mocked(sheet.HandoffSheet);
+    spy.mockClear();
+    mount();
+    fireEvent.click(within(card()).getByRole("button", { name: "展开全部 ▾" }));
+    expect(spy.mock.calls.some(([props]) => props.density === "card")).toBe(true);
+    expect(spy.mock.calls.some(([props]) => props.density === "dialog")).toBe(false);
+    fireEvent.click(openButton());
+    expect(spy.mock.calls.some(([props]) => props.density === "dialog")).toBe(true);
+    // 框里那四组也在框里（不是卡上那一份冒出来）。
+    expect(dialog().querySelectorAll('[data-handoff-group][data-density="dialog"]')).toHaveLength(4);
   });
 });

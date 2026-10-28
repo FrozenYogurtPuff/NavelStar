@@ -173,22 +173,96 @@ async function shoot(card: Locator, name: string): Promise<void> {
   await card.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("待批准的摘要卡（缺省 316 宽）：要完成什么三段每段首字缩进、最多三行；要点一行、条数一行；整张不超过 320px 高", async ({ page, world, provider }) => {
-  test.setTimeout(120_000);
+/**
+ * 抬头那颗放大图标（返修 fix1，作者：「看全文不要做成文本按钮，做成一个可以zoom的icon」）：至少 28×28，不悬停也看得见——没被藏起来、不透明、字色不是透明。
+ * `toBeVisible` 认 opacity 0 也算看得见，所以算出来的样子另量。
+ */
+async function expectZoomVisible(card: Locator): Promise<Locator> {
+  const zoom = card.getByRole("button", { name: "放大看交接单" });
+  await card.page().mouse.move(2, 2);
+  await expect(zoom).toBeVisible();
+  const box = await boxOf(zoom);
+  expect(Math.min(box.width, box.height), `放大图标 ${JSON.stringify(box)}`).toBeGreaterThanOrEqual(28);
+  const [opacity, visibility, color] = await zoom.evaluate((element) => {
+    let alpha = 1;
+    for (let node: Element | null = element; node !== null; node = node.parentElement) alpha *= Number.parseFloat(getComputedStyle(node).opacity);
+    const style = getComputedStyle(element);
+    return [alpha, style.visibility, style.color];
+  });
+  expect(opacity, "放大图标不悬停时透明").toBeGreaterThanOrEqual(0.9);
+  expect(visibility).toBe("visible");
+  expect(color).not.toMatch(/rgba\(.*,\s*0\)$|transparent/);
+  return zoom;
+}
+
+/** 卡里展开以后（返修 fix1）：四组都在卡里、要完成什么每段首字缩进两个字。 */
+async function measureExpanded(card: Locator): Promise<void> {
+  await expect(card).toHaveAttribute("data-expanded", "");
+  await expect(card.locator("[data-handoff-group]")).toHaveCount(4);
+  expect(await card.locator("[data-handoff-group]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual([
+    "任务",
+    "人物",
+    "约束",
+    "交接笔记",
+  ]);
+  const goal = card.locator('[data-handoff-row="goal"] dd');
+  const fontSize = await goal.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+  expect(fontSize).toBe(13);
+  const starts = await paragraphStarts(goal, GOAL.split("\n"));
+  for (const [index, start] of starts.entries()) expect(Math.abs(start - 2 * fontSize), `展开后第 ${index + 1} 段首字离左边 ${start}`).toBeLessThanOrEqual(2);
+}
+
+test("待批准的摘要卡（缺省 316 宽）：收起时三段每段首字缩进、最多三行、整张不超过 320px；放大图标看得见、点了开对话框；「展开全部」/ 点卡身在卡里摊开四组、不开对话框", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(150_000);
   const card = await draft(page, world, provider, "review", "pending");
   expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(316);
   await measureCard(card);
-  // 一张典型的（要完成什么三段、十来格）在缺省侧栏里不超过约 320px（整张摊开时一千多像素）。
+  // 一张典型的（要完成什么三段、十来格）收起时在缺省侧栏里不超过约 320px（整张摊开时一千多像素）。
   const height = (await boxOf(card)).height;
   expect(height, `卡高 ${height}`).toBeLessThanOrEqual(320);
   await expect(card.getByRole("button", { name: "批准，开始写" })).toBeEnabled();
-  await expect(card.getByRole("button", { name: "看全文 · 改" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "改", exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: "不要了" })).toBeVisible();
-  await page.mouse.move(2, 2);
+  await expect(card.getByRole("button", { name: /看全文|^看交接单$/ })).toHaveCount(0);
+  const zoom = await expectZoomVisible(card);
   await shoot(card, "1-pending-316.png");
+
+  // 放大图标特写：不悬停、悬停各一张。
+  await mkdir(SHOTS, { recursive: true });
+  const head = await boxOf(zoom);
+  const clip = { x: head.x - 120, y: head.y - 10, width: 160, height: head.height + 20 };
+  await page.screenshot({ path: resolve(SHOTS, "5-zoom-idle.png"), clip, animations: "disabled" });
+  await zoom.hover();
+  await page.screenshot({ path: resolve(SHOTS, "6-zoom-hover.png"), clip, animations: "disabled" });
+
+  // 点放大图标：开对话框（看的样子）。
+  await zoom.click();
+  const dialog = page.getByRole("dialog", { name: "交接单" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toHaveAttribute("data-editing", "");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // 点卡身：在卡里展开，不开对话框。
+  await card.locator("[data-handoff-goal]").click();
+  await expect(dialog).toHaveCount(0);
+  await measureExpanded(card);
+  await page.mouse.move(2, 2);
+  await shoot(card, "7-expanded-316.png");
+  // 再点卡身收起；「展开全部」那一条也能切。
+  await card.locator('[data-handoff-row="approach"] dd').click();
+  await expect(card).not.toHaveAttribute("data-expanded", "");
+  await card.getByRole("button", { name: "展开全部 ▾" }).click();
+  await measureExpanded(card);
+  await card.getByRole("button", { name: "收起 ▴" }).click();
+  await expect(card.locator("[data-handoff-group]")).toHaveCount(0);
 });
 
-test("侧栏最窄 260px：卡不比气泡宽、对话那一栏不横滚；照样每段首字缩进", async ({ page, world, provider }) => {
+test("侧栏最窄 260px：卡不比气泡宽、对话那一栏不横滚，展开了也不横滚；照样每段首字缩进", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => {
     window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 260 }));
@@ -196,16 +270,23 @@ test("侧栏最窄 260px：卡不比气泡宽、对话那一栏不横滚；照�
   const card = await draft(page, world, provider, "review", "pending");
   expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(260);
   await measureCard(card);
-  const [cardBox, roundBox] = await Promise.all([boxOf(card), boxOf(rounds(page).first())]);
-  expect(cardBox.x).toBeGreaterThanOrEqual(roundBox.x - 0.5);
-  expect(cardBox.x + cardBox.width, `卡 ${JSON.stringify(cardBox)} 比气泡 ${JSON.stringify(roundBox)} 宽`).toBeLessThanOrEqual(roundBox.x + roundBox.width + 0.5);
-  const [scrollWidth, clientWidth] = await sidebar(page).locator('[data-collab-scroll="live"]').evaluate((element) => [element.scrollWidth, element.clientWidth]);
-  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  await expectZoomVisible(card);
+  const noSideScroll = async () => {
+    const [cardBox, roundBox] = await Promise.all([boxOf(card), boxOf(rounds(page).first())]);
+    expect(cardBox.x).toBeGreaterThanOrEqual(roundBox.x - 0.5);
+    expect(cardBox.x + cardBox.width, `卡 ${JSON.stringify(cardBox)} 比气泡 ${JSON.stringify(roundBox)} 宽`).toBeLessThanOrEqual(roundBox.x + roundBox.width + 0.5);
+    const [scrollWidth, clientWidth] = await sidebar(page).locator('[data-collab-scroll="live"]').evaluate((element) => [element.scrollWidth, element.clientWidth]);
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  };
+  await noSideScroll();
   await page.mouse.move(2, 2);
   await shoot(card, "2-pending-260.png");
+  await card.getByRole("button", { name: "展开全部 ▾" }).click();
+  await measureExpanded(card);
+  await noSideScroll();
 });
 
-test("连贯修改批的卡（写好了）：抬头那一句只写「连贯修改」；「看写好的那一条」+「看交接单」", async ({ page, world, provider }) => {
+test("连贯修改批的卡（写好了）：抬头那一句只写「连贯修改」；「看写好的那一条」；放大图标照样在", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   const card = await draft(page, world, provider, "continuous", "written");
   await expect(card.locator('[data-handoff-approved-by="continuous"]')).toHaveText("连贯修改");
@@ -213,21 +294,20 @@ test("连贯修改批的卡（写好了）：抬头那一句只写「连贯修�
   await expect(card).toHaveAttribute("aria-label", "交接单（第 1 版）");
   await expect(card.locator("[data-handoff-goal]")).toHaveText(GOAL.replaceAll("\n", ""));
   await expect(card.getByRole("button", { name: "看写好的那一条" })).toBeVisible();
-  await expect(card.getByRole("button", { name: "看交接单" })).toBeVisible();
   await expect(card.getByRole("button", { name: "批准，开始写" })).toHaveCount(0);
-  await page.mouse.move(2, 2);
+  await expectZoomVisible(card);
   await shoot(card, "3-written.png");
 });
 
-test("不要了：整张收成一行「交接单 · 第 1 版 · 不要了」+「看交接单」，淡色", async ({ page, world, provider }) => {
+test("不要了：整张收成一行「交接单 · 第 1 版 · 不要了」，淡色；放大图标照样在", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   const card = await draft(page, world, provider, "review", "pending");
   await card.getByRole("button", { name: "不要了" }).click();
   await expect(card).toHaveAttribute("data-handoff-status", "discarded", { timeout: 15_000 });
-  await expect(card.locator("[data-handoff-collapsed]")).toHaveText("交接单 · 第 1 版 · 不要了看交接单");
+  await expect(card.locator("[data-handoff-collapsed]")).toHaveText("交接单 · 第 1 版 · 不要了");
   await expect(card.locator("[data-handoff-goal]")).toHaveCount(0);
-  // 收成一行：一行字高，加上下内边距。
-  expect((await boxOf(card)).height).toBeLessThanOrEqual(40);
-  await page.mouse.move(2, 2);
+  await expectZoomVisible(card);
+  // 收成一行：放大图标那么高，加上下内边距。
+  expect((await boxOf(card)).height).toBeLessThanOrEqual(48);
   await shoot(card, "4-discarded.png");
 });

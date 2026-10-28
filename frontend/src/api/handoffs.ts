@@ -234,9 +234,12 @@ export async function recordHandoff(threadId: string, handoffId: string, baseFet
     : { kind: "recorded", handoff: recorded };
 }
 
-/** 卡上那一行：正文模型写好了、没记进清单（`unrecordedProse` 有）。原因是 `lastError`；改过交接单以后那一句清掉了，就只说没记进去。 */
+/**
+ * 卡上那一行：正文模型写好了、没记进清单（`unrecordedProse` 有）。原因是 `lastError`；改过交接单以后那一句清掉了，就只说没加进去。字照作者 10-28
+ * （「「再记一次」和「复制正文」看不懂，不是人话，改」；单子 order-fe-handoff-redesign-fix1 那张表）：~~「正文写好了，没记进清单」~~。
+ */
 export function unrecordedLine(lastError: Handoff["lastError"]): string {
-  return lastError === null ? "正文写好了，没记进清单。" : `正文写好了，没记进清单：${lastError.message}`;
+  return lastError === null ? "写好了，但没能加入提议列表。" : `写好了，但没能加入提议列表：${lastError.message}`;
 }
 
 /**
@@ -246,15 +249,15 @@ export function unrecordedLine(lastError: Handoff["lastError"]): string {
 export function unrecordedHint(prose: string): string {
   return /^\s*\[\d+\] /m.test(prose)
     ? "复制下来删掉开头的标记再用。"
-    : "位置不对的话，跟 AI 说写在哪，它改好交接单后再点「再记一次」。";
+    : "位置不对的话，跟 AI 说写在哪，它改好交接单后再点「加入提议列表」。";
 }
 
 /** 有没记进去的正文时「批准」那一颗（单子 order-be-keep-unrecorded-prose-fix1）：再批一次是让正文模型重写、要花钱，退成浅色，字和悬停说清。 */
 export const APPROVE_REWRITE_LABEL = "批准，重新写";
 export const APPROVE_REWRITE_TITLE = "交给正文模型重写一遍";
 
-/** 只读锁定时「再记一次」点不了，悬停那一句（同后端 `RECORD_READONLY` 的意思）。 */
-export const RECORD_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，换到「允许修改」才能记";
+/** 只读锁定时「加入提议列表」（~~再记一次~~，返修 fix1 改字）点不了，悬停那一句（同后端 `RECORD_READONLY` 的意思）。 */
+export const RECORD_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，换到「允许修改」才能加入提议列表";
 
 /** 卡上的状态那几个字（单子：待批准 / 在写 / 写好了 / 不要了）。 */
 export const HANDOFF_STATUS_LABELS: Readonly<Record<HandoffStatus, string>> = {

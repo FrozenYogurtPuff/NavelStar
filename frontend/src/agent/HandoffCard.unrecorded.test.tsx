@@ -4,7 +4,8 @@ import { RECORD_BLOCKED_BY_GLOBAL_LOCK, type Handoff, type HandoffRecord } from 
 import { HandoffCard } from "./HandoffCard";
 
 /*
-  交接单卡上「正文写好了，没记进清单」那一块（单子 order-be-keep-unrecorded-prose）：那一行、「写好的正文」（露两行；10-28 起点开是对话框）、「再记一次」「复制正文」。
+  交接单卡上正文模型写好了、没能加入提议列表的那一块（单子 order-be-keep-unrecorded-prose）：那一行、「写好的内容」（收起露两行、展开全文；对话框里也有一组）、
+  「加入提议列表」「复制」（作者 10-28 改字：「「再记一次」和「复制正文」看不懂，不是人话，改」）。
   夹具是编的正文。清单重读那一下（`noteChangeDecision`）问的是会话那一层：换成探针，问「记成了才调、记不成不调」。
 */
 
@@ -75,35 +76,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("交接单卡 · 正文写好了、没记进清单", () => {
-  it("抬头下面一行说清原因（替掉「上一次没写成」）；「写好的正文」卡上露两行、按段首字缩进；点开是对话框，全文在最前那一组、按段缩进", () => {
+describe("交接单卡 · 写好了、但没能加入提议列表", () => {
+  it("抬头下面一行说清原因（替掉「上一次没写成」）；「写好的内容」收起时露两行、按段首字缩进，展开全部时在卡里全文；对话框里全文在最前那一组；屏幕上没有旧字", () => {
     card(UNRECORDED);
 
     expect(block()).not.toBeNull();
-    expect(screen.getByText(`正文写好了，没记进清单：${REASON}`)).toBeInTheDocument();
+    expect(screen.getByText(`写好了，但没能加入提议列表：${REASON}`)).toBeInTheDocument();
     expect(screen.queryByText(/上一次没写成/)).toBeNull();
     expect(prose().className).toContain("line-clamp-2");
     // 按段一块、每块首字缩进两个字（10-28，单子 order-fe-handoff-redesign）。
     const blocks = (root: Element) => [...root.children].map((one) => [one.textContent, indentEm(one)]);
     expect(blocks(prose())).toEqual(PROSE.split("\n").map((text) => [text, 2]));
     // 原因下面一句小字：作者接下来怎么办（返修 fix1）。
-    expect(screen.getByText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「再记一次」。")).toBeInTheDocument();
+    expect(screen.getByText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「加入提议列表」。")).toBeInTheDocument();
 
-    // ~~点开在卡上展开~~：全文到对话框里看。
-    fireEvent.click(screen.getByRole("button", { name: "点开看全文" }));
+    expect(screen.getByText("写好的内容")).toBeInTheDocument();
+    // 展开全部（返修 fix1）：卡里全文，照样按段缩进。
+    fireEvent.click(screen.getByRole("button", { name: "展开全部 ▾" }));
+    expect(prose().className).not.toContain("line-clamp-2");
+    expect(blocks(prose())).toEqual(PROSE.split("\n").map((text) => [text, 2]));
+    // 屏幕上扫不到旧字（作者：不是人话）。
+    for (const old of ["再记一次", "复制正文", "没记进清单", "写好的正文"]) expect(document.body.textContent, old).not.toContain(old);
 
+    // 对话框里：全文在最前那一组。
+    fireEvent.click(screen.getByRole("button", { name: "放大看交接单" }));
     const dialog = screen.getByRole("dialog", { name: "交接单" });
     const group = dialog.querySelector('[data-handoff-group="unrecorded"]') as HTMLElement;
     expect(dialog.querySelector("[data-handoff-group]")).toBe(group);
-    expect(within(group).getByText(`正文写好了，没记进清单：${REASON}`)).toBeInTheDocument();
+    expect(within(group).getByText(`写好了，但没能加入提议列表：${REASON}`)).toBeInTheDocument();
     expect(blocks(group.querySelector("[data-handoff-unrecorded-full]") as HTMLElement)).toEqual(PROSE.split("\n").map((text) => [text, 2]));
-    expect(within(group).getByRole("button", { name: "再记一次" })).toBeInTheDocument();
-    expect(within(group).getByRole("button", { name: "复制正文" })).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "加入提议列表" })).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "复制" })).toBeInTheDocument();
+    expect(group.querySelector("[data-handoff-group-title]")?.textContent).toBe("写好的内容（没能加入提议列表）");
+    for (const old of ["再记一次", "复制正文", "没记进清单", "写好的正文"]) expect(document.body.textContent, old).not.toContain(old);
   });
 
   it("改过交接单（原因清掉了、正文还在）：那一行只说没记进去", () => {
     card({ ...UNRECORDED, version: 3, lastError: null });
-    expect(screen.getByText("正文写好了，没记进清单。")).toBeInTheDocument();
+    expect(screen.getByText("写好了，但没能加入提议列表。")).toBeInTheDocument();
   });
 
   it("没有没记进去的正文：不画这一块，照旧「上一次没写成」", () => {
@@ -112,22 +122,24 @@ describe("交接单卡 · 正文写好了、没记进清单", () => {
     expect(screen.getByText("上一次没写成：服务商出错了。")).toBeInTheDocument();
   });
 
-  it("「复制正文」把全文写进剪贴板", async () => {
+  it("「复制」（~~复制正文~~）把全文写进剪贴板，悬停说复制的是什么", async () => {
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     card(UNRECORDED);
 
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "复制正文" })));
+    const copy = screen.getByRole("button", { name: "复制" });
+    expect(copy.getAttribute("title")).toBe("复制写好的这段文字");
+    await act(async () => fireEvent.click(copy));
 
     expect(writeText).toHaveBeenCalledWith(PROSE);
-    expect(screen.getByText("正文复制好了。")).toBeInTheDocument();
+    expect(screen.getByText("复制好了。")).toBeInTheDocument();
   });
 
-  it("「再记一次」记成了：卡照回来的那一份画成「写好了」、这一块收掉，请清单重读一遍", async () => {
+  it("「加入提议列表」（~~再记一次~~）记成了：卡照回来的那一份画成「写好了」、这一块收掉，请清单重读一遍", async () => {
     const onRecord = vi.fn(async (): Promise<HandoffRecord> => ({ kind: "recorded", handoff: WRITTEN }));
     card(UNRECORDED, { onRecord });
 
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "再记一次" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "加入提议列表" })));
 
     expect(onRecord).toHaveBeenCalledTimes(1);
     const section = document.querySelector<HTMLElement>("[data-handoff-card]")!;
@@ -137,28 +149,28 @@ describe("交接单卡 · 正文写好了、没记进清单", () => {
     expect(noteChangeDecision).toHaveBeenCalledTimes(1);
   });
 
-  it("「再记一次」位置还不对：照回来的那一份换上新原因，不重复说一遍；正文照留，不请清单重读", async () => {
+  it("「加入提议列表」位置还不对：照回来的那一份换上新原因，不重复说一遍；正文照留，不请清单重读", async () => {
     const again = "第 6 段现在开头是『别的字』，对不上。";
     const onRecord = vi.fn(async (): Promise<HandoffRecord> => ({
       kind: "refused", message: again, current: { ...UNRECORDED, lastError: { message: again } },
     }));
     card(UNRECORDED, { onRecord });
 
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "再记一次" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "加入提议列表" })));
 
-    expect(screen.getByText(`正文写好了，没记进清单：${again}`)).toBeInTheDocument();
+    expect(screen.getByText(`写好了，但没能加入提议列表：${again}`)).toBeInTheDocument();
     expect(screen.getAllByText(new RegExp(again.slice(0, 8)))).toHaveLength(1);
     expect(block()).not.toBeNull();
     expect(noteChangeDecision).not.toHaveBeenCalled();
   });
 
-  it("只读锁定：「再记一次」灰掉，悬停说为什么；「复制正文」照常", () => {
+  it("只读锁定：「加入提议列表」灰掉，悬停说为什么；「复制」照常", () => {
     card(UNRECORDED, { globalLock: true });
 
-    const button = screen.getByRole("button", { name: "再记一次" });
+    const button = screen.getByRole("button", { name: "加入提议列表" });
     expect(button).toBeDisabled();
     expect(button.closest("[title]")?.getAttribute("title")).toBe(RECORD_BLOCKED_BY_GLOBAL_LOCK);
-    expect(screen.getByRole("button", { name: "复制正文" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "复制" })).toBeEnabled();
   });
 
   it("正文里有一行开头带着段号标记：小字换成「复制下来删掉开头的标记再用。」", () => {
@@ -167,13 +179,13 @@ describe("交接单卡 · 正文写好了、没记进清单", () => {
     expect(screen.queryByText(/位置不对的话/)).toBeNull();
   });
 
-  it("有没记进去的正文：「批准，开始写」退成浅色、改叫「批准，重新写」，悬停说重写一遍；「再记一次」是深色那一颗", () => {
+  it("有没记进去的正文：「批准，开始写」退成浅色、改叫「批准，重新写」，悬停说重写一遍；「加入提议列表」是深色那一颗", () => {
     card(UNRECORDED);
     const rewrite = screen.getByRole("button", { name: "批准，重新写" });
     expect(rewrite.getAttribute("title")).toBe("交给正文模型重写一遍");
     expect(rewrite.className).toContain("bg-white");
     expect(rewrite.className).not.toContain("bg-[#172c2a]");
-    expect(screen.getByRole("button", { name: "再记一次" }).className).toContain("bg-[#172c2a]");
+    expect(screen.getByRole("button", { name: "加入提议列表" }).className).toContain("bg-[#172c2a]");
     expect(screen.queryByRole("button", { name: "批准，开始写" })).toBeNull();
   });
 
@@ -196,7 +208,7 @@ describe("交接单卡 · 看写好的那一条", () => {
     expect(toggleChangePreview).not.toHaveBeenCalled();
   });
 
-  it("回复里没有它的卡（「再记一次」记下的那一条）：照清单那一路，拿那一条去进预览", async () => {
+  it("回复里没有它的卡（「加入提议列表」记下的那一条）：照清单那一路，拿那一条去进预览", async () => {
     const onRevealProposal = vi.fn();
     listAllChangeItems.mockResolvedValue({ ok: true, value: [{ id: "i-8" }, { id: "i-9" }] });
     card(WRITTEN, { onRevealProposal });

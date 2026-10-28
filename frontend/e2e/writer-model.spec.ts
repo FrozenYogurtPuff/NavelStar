@@ -193,7 +193,7 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
   await expect(card.locator("[data-handoff-goal]")).toHaveText(AI_GOAL);
   await expect(card.locator("[data-handoff-place]")).toHaveText("第3章 青绫纸 · 在第 2 段后插入");
   // 几格在交接单对话框里（10-28 起卡上是摘要，单子 order-fe-handoff-redesign）。
-  await card.getByRole("button", { name: "看全文 · 改" }).click();
+  await card.getByRole("button", { name: "放大看交接单" }).click();
   const dialog = page.getByRole("dialog", { name: "交接单" });
   await expect(dialog.locator("[data-handoff-place]")).toHaveText(`写在哪 · 第3章 青绫纸 · 在第 2 段后插入 · 「${HEAD}」`);
   await expect(dialog.locator('[data-handoff-row="details"] li').first()).toHaveText(`· ${MARKER}`);
