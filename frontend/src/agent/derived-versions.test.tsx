@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { UndoWork, WorkText } from "../changeList";
@@ -304,7 +304,11 @@ type DeckSeen = Seen & { shown: [string, string][]; redrawn: string[]; dropped: 
 function mountDeck(items: ChangeItemView[], onlyItemIds: string[], options: { drawings?: Record<string, VersionDrawing> } = {}) {
   const seen: DeckSeen = { refined: [], revealed: [], shown: [], redrawn: [], dropped: [] };
   const sent = stub(items);
+  /** 面板重读一遍（同一轮回完时 `activity` 涨一下）：`items` 是同一个数组，先往里加再叫它，读回来的就是新的那一份。 */
+  const reread = { now: () => undefined as void };
   function Deck() {
+    const [activity, setActivity] = useState(0);
+    reread.now = () => setActivity((was) => was + 1);
     const [shown, setShown] = useState<Record<string, string>>({});
     const [drawings, setDrawings] = useState<Record<string, VersionDrawing>>(options.drawings ?? {});
     const versions: VersionDeckState = {
@@ -344,14 +348,14 @@ function mountDeck(items: ChangeItemView[], onlyItemIds: string[], options: { dr
               onRevealItem={(itemId) => seen.revealed.push(itemId)}
               versions={versions}
               preview={NO_PREVIEW}
-              activity={0}
+              activity={activity}
             />
           </div>
         ))}
       </VersionThreadContext.Provider>
     );
   }
-  return { ...render(<Deck />), seen, sent };
+  return { ...render(<Deck />), seen, sent, reread };
 }
 
 const deck = (): HTMLElement => document.querySelector<HTMLElement>("[data-version-deck]")!;
@@ -470,6 +474,26 @@ describe("版本卡组（作者 10-28 继续抽卡几版并行；单子 order-fe
     expect(seen.shown).toContainEqual(["v1", "v2"]);
     expect(pagerLabel()).toBe("版本 2 / 2");
     expect(deck().querySelector("[data-version-drawing]")).toBeNull();
+  });
+
+  it("抽出来的时候作者已经翻走了（在看版本 2）：那一页收掉，不把他拽到新那一版", async () => {
+    const items = twoVersions();
+    const drawing: VersionDrawing = {
+      requestId: 9, from: "v2", said: "再狠一点", state: "running", why: null, knownIds: ["v1", "v2"],
+      target: { threadId: "t1", text: "再狠一点", derivedFromItemId: "v2", direction: null, quote: null },
+    };
+    const { seen, reread } = mountDeck(items, ["v1", "v2"], { drawings: { v2: drawing } });
+    await waitFor(() => expect(document.querySelector("[data-version-drawing]")).not.toBeNull());
+    expect(pagerLabel()).toBe("版本 3 / 3");
+    fireEvent.click(within(deck().querySelector("[data-version-pager]") as HTMLElement).getByRole("button", { name: "看版本 2" }));
+    expect(pagerLabel()).toBe("版本 2 / 3");
+
+    items.push(item({ id: "v3", versionRootId: "v1", versionNumber: 3, setId: "s2", position: 1, variantIndex: 3, payload: { text: "第 3 版的改法" }, derivedFromItemId: "v2" }));
+    act(() => reread.now());
+    await waitFor(() => expect(seen.dropped).toEqual(["v2"]));
+    expect(pagerLabel()).toBe("版本 2 / 3");
+    expect(seen.shown).not.toContainEqual(["v1", "v3"]);
+    expect(within(deck()).getByText("第 2 版的改法")).toBeInTheDocument();
   });
 
   it("屏幕上没有「新版本」「旧版本」「改自」「新一版」「重新抽卡」这些说法", async () => {

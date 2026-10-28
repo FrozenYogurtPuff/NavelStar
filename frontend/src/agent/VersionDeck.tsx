@@ -67,7 +67,7 @@ const PAGER_BUTTON =
   "inline-grid h-7 w-7 place-items-center rounded-full text-[15px] leading-none transition hover:bg-[#f3e2bf] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
 /** 边沿那一窄条：后面那一张卡露出来的边，淡一点、带一点阴影。 */
 const EDGE =
-  "absolute top-3 bottom-3 w-2 border border-[#e2d6c3] bg-[#f3ece1] shadow-[0_1px_3px_rgba(80,60,30,0.12)] transition hover:bg-[#ebe0cf]";
+  "absolute top-3 bottom-3 w-2 border border-[#d8c9b0] bg-[#ece2d1] shadow-[0_1px_4px_rgba(80,60,30,0.18)] transition hover:bg-[#e3d5bf]";
 
 export function VersionDeck({
   family,
@@ -100,12 +100,15 @@ export function VersionDeck({
   const doneAt = useRef(new Map<number, { loads: number; time: number }>());
   const [, setTick] = useState(0);
   const fresh = (drawing: VersionDrawing) => family.find((one) => !drawing.knownIds.includes(one.id) && one.derivedFromItemId === drawing.from) ?? null;
-  // 抽出来了：翻过去，那一页收掉。
+  /*
+    抽出来了：那一页收掉。作者还停在那一页上（跟着它、或者自己翻回来的）就翻到新那一版；**翻走了就不拽回来**——作者正看着版本 2，新的那一版到了把他翻到
+    版本 3，是在他眼皮底下换页（负载下复现过：e2e 里翻到版本 2 之后被拽回版本 3）。所以抽出来那一刻那一页还留在页里（`pages` 不先滤掉），这里看此刻停的是不是它。
+  */
   useEffect(() => {
     for (const [from, drawing] of drawings) {
       const made = fresh(drawing);
       if (made === null) continue;
-      show(root, made.id);
+      if (current.of === "drawing" && current.from === from) show(root, made.id);
       dropDrawing(from);
     }
   });
@@ -124,7 +127,7 @@ export function VersionDeck({
   };
   const pages: Page[] = [
     ...family.map((item): Page => ({ of: "version", item })),
-    ...drawings.filter(([, drawing]) => fresh(drawing) === null).map(([from, drawing]): Page => ({ of: "drawing", from, drawing })),
+    ...drawings.map(([from, drawing]): Page => ({ of: "drawing", from, drawing })),
   ];
 
   const explicit = state.shown[root];

@@ -28,7 +28,8 @@ const test = base.extend<{ world: World }>({
 });
 
 // 两倍像素：截图给作者看，量的是 CSS 像素。
-test.use({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+// 高一点：卡组整张要在侧栏顶上钉着的那两块（提议列表、上下文）下面截得下。
+test.use({ viewport: { width: 1440, height: 1600 }, deviceScaleFactor: 2 });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/reroll-versions");
@@ -105,7 +106,8 @@ const drawingSeen = (page: Page) => page.evaluate(() => (window as unknown as { 
 
 async function shoot(page: Page, target: Locator, name: string) {
   mkdirSync(SHOTS, { recursive: true });
-  await target.scrollIntoViewIfNeeded();
+  // 底对齐再拍：顶上钉着的那两块不盖住它（窗口拉高了，整张截得下）。
+  await target.evaluate((element) => element.scrollIntoView({ block: "end" }));
   await page.mouse.move(2, 2);
   // 冻结过渡：翻页那 200ms 的滑动、转圈都定在终点。
   await target.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
@@ -114,13 +116,16 @@ async function shoot(page: Page, target: Locator, name: string) {
 /** 第 2 版（以及第 3 版）：在版本 1 上继续抽卡；`third` 时再在版本 2 上抽一次。回几版的 id，按版本排。 */
 async function versions(page: Page, world: World, third = false): Promise<string[]> {
   const root = await firstRound(page, world);
+  // 等的是「抽出来了」（正在抽那一页收掉了），不只是「版本 2 / 2」：正在抽那一页自己也写着「版本 2 / 2」。
   await drawAgain(page, root, "再收一点「浆色也对不上」");
   await expect.poll(() => onDisk(world).length, { timeout: 30_000 }).toBe(2);
-  await expect(label(page)).toHaveText("版本 2 / 2", { timeout: 30_000 });
+  await expect(deck(page).locator("[data-version-drawing]")).toHaveCount(0, { timeout: 30_000 });
+  await expect(label(page)).toHaveText("版本 2 / 2");
   if (third) {
     await drawAgain(page, root, "再狠一点「浆色也对不上」");
     await expect.poll(() => onDisk(world).length, { timeout: 30_000 }).toBe(3);
-    await expect(label(page)).toHaveText("版本 3 / 3", { timeout: 30_000 });
+    await expect(deck(page).locator("[data-version-drawing]")).toHaveCount(0, { timeout: 30_000 });
+    await expect(label(page)).toHaveText("版本 3 / 3");
   }
   return onDisk(world).map((row) => row.id);
 }
