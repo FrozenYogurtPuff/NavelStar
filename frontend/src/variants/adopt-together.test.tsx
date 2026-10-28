@@ -53,6 +53,8 @@ function pair(): ChangeItemView[] {
     {
       ...common,
       id: "a",
+      versionRootId: "a",
+      versionNumber: 1,
       position: 0,
       kind: "text.replace",
       target: { chapter_id: "c3", anchor: OPENING },
@@ -64,6 +66,8 @@ function pair(): ChangeItemView[] {
     {
       ...common,
       id: "b",
+      versionRootId: "b",
+      versionNumber: 1,
       position: 1,
       kind: "text.replace",
       target: { chapter_id: "c3", anchor: FIRST },

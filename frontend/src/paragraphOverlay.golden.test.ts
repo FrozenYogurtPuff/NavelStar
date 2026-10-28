@@ -42,6 +42,8 @@ function workOf(text: string): WorkText {
 function itemOf(entry: Case["items"][number], position: number, text: string): ChangeItemView {
   return {
     id: `i${position}`,
+    versionRootId: `i${position}`,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind: entry.kind,

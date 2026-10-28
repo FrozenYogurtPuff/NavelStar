@@ -39,6 +39,8 @@ function proposal(): ChangeItemView {
   if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
   return {
     id: "a",
+    versionRootId: "a",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "text.replace",

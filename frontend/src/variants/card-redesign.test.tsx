@@ -31,6 +31,8 @@ const chapter3 = (() => {
 function prose(id: string, position: number, anchor: string, text: string, rationale: string, base = chapter3): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind: "text.replace",
@@ -120,6 +122,8 @@ async function oneCard(item: ChangeItemView) {
 function beatAdd(id: string, position: number): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind: "beat.add",
@@ -138,6 +142,8 @@ function beatAdd(id: string, position: number): ChangeItemView {
 function chapterRename(id: string, position: number): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind: "chapter.rename",

@@ -104,6 +104,8 @@ function undoWork(notes: readonly Note[] = NOTES, folders: readonly NoteFolder[]
 function item(kind: string, target: Record<string, unknown>, payload: Record<string, unknown>, base: Record<string, unknown>): ChangeItemView {
   return {
     id: "i1",
+    versionRootId: "i1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind,

@@ -366,6 +366,8 @@ describe("浮窗正文不碰主界面那一份选区和撤销", () => {
 function renameItem(): ChangeItemView {
   return {
     id: "i1",
+    versionRootId: "i1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "chapter.rename",

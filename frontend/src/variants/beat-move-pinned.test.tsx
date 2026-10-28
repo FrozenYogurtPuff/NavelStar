@@ -26,6 +26,8 @@ const siblingsOf = (chapterId: string) =>
 function move(id: string, beatId: string, chapterId: string, afterId: string | null): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "beat.move",

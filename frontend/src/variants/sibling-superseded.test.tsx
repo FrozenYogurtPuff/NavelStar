@@ -31,6 +31,8 @@ const ANCHOR = "浆色也对不上";
 function version(id: string, position: number, text: string): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind: "text.replace",

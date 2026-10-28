@@ -50,6 +50,8 @@ function stub(items: ChangeItemView[]): Sent[] {
 function item(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
   return {
     id: "v1",
+    versionRootId: "v1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "text.replace",

@@ -382,7 +382,8 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
             "/change-items", params={"threadId": result["thread_id"]},
         ).json()
     adopted_by_id = {item["id"]: item for item in adopted_items}
-    assert adopted_by_id[first["id"]]["status"] == "superseded"
+    # ~~superseded~~：作者 10-28 起采纳同一家里的一版，别的待处理版本自动拒绝。
+    assert (adopted_by_id[first["id"]]["status"], adopted_by_id[first["id"]]["outcomeNote"]) == ("rejected", "选了版本 2，自动拒绝")
     assert adopted_by_id[second["id"]]["status"] == "adopted"
 
 

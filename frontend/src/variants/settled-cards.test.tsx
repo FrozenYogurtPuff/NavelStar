@@ -64,6 +64,8 @@ const common = { variantIndex: 1, editedByAuthor: false };
 const adoptedProse: ChangeItemView = {
   ...common,
   id: "a",
+  versionRootId: "a",
+  versionNumber: 1,
   setId: "s1",
   position: 0,
   kind: "text.replace",
@@ -87,6 +89,8 @@ const adoptedProse: ChangeItemView = {
 const adoptedRename: ChangeItemView = {
   ...common,
   id: "n",
+  versionRootId: "n",
+  versionNumber: 1,
   setId: "s2",
   position: 0,
   kind: "chapter.rename",
@@ -103,6 +107,8 @@ const adoptedRename: ChangeItemView = {
 const rejectedMaterial: ChangeItemView = {
   ...common,
   id: "m",
+  versionRootId: "m",
+  versionNumber: 1,
   setId: "s3",
   position: 0,
   kind: "material.add",
@@ -119,6 +125,8 @@ const rejectedMaterial: ChangeItemView = {
 const rejectedConcept: ChangeItemView = {
   ...common,
   id: "k",
+  versionRootId: "k",
+  versionNumber: 1,
   setId: "s4",
   position: 0,
   kind: "card.add",
@@ -134,6 +142,8 @@ const rejectedConcept: ChangeItemView = {
 const pendingMaterial: ChangeItemView = {
   ...common,
   id: "p",
+  versionRootId: "p",
+  versionNumber: 1,
   setId: "s5",
   position: 0,
   kind: "material.add",

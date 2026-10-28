@@ -205,6 +205,8 @@ describe("单编被提议预览占着时，「字」不画（照正文页那条�
   function outlineItem(chapterId: string, text: string): ChangeItemView {
     return {
       id: "o1",
+      versionRootId: "o1",
+      versionNumber: 1,
       setId: "s1",
       position: 0,
       rationale: "因为",

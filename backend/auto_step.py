@@ -116,10 +116,11 @@ def last_directions(rounds: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]
 
 
 def pending_proposals(package: str, thread_id: str) -> list[dict[str, Any]]:
-    """这条对话里还待处理的提议：`[{id, kind, subject, rationale, locked}]`，`locked` 是锁着时那一句（`agent_tools.thread_item_lock_message`：
-    说段号的正文提议换算回书里的段再量，别的同 `locks.item_lock_message`），没锁是 `None`。"""
+    """这条对话里还待处理的提议：`[{id, kind, subject, rationale, locked, version}]`，`locked` 是锁着时那一句（`agent_tools.thread_item_lock_message`：
+    说段号的正文提议换算回书里的段再量，别的同 `locks.item_lock_message`），没锁是 `None`。`version`：同一家有几版时（重新抽卡出来的，
+    作者 10-28 起几版并行）是「版本 N / 共 M 版」，只有一版是 `None`。"""
     from .agent_tools import thread_item_lock_message
-    from .change_set import list_pending_thread_items
+    from .change_set import list_pending_thread_items, version_label, versions_of
     from .history_compare import load_current_state
     from .history_labels import subject_of
     from .storage import load_work
@@ -129,11 +130,13 @@ def pending_proposals(package: str, thread_id: str) -> list[dict[str, Any]]:
         return []
     work = load_work(package)
     state = load_current_state(package)
+    versions = versions_of(package, [str(item["id"]) for item in items])
     return [{
         "id": str(item["id"]), "kind": str(item["kind"]),
         "subject": subject_of(item, state),
         "rationale": _head(str(item.get("rationale") or ""), RATIONALE_LIMIT),
         "locked": thread_item_lock_message(work, package, thread_id, item),
+        "version": version_label(versions[str(item["id"])][1], versions[str(item["id"])][2]) if versions[str(item["id"])][2] > 1 else None,
     } for item in items]
 
 
@@ -164,6 +167,8 @@ def brief(*, goal: str, step: int, max_steps: int | None, rounds: Sequence[Mappi
         for one in pending:
             lock = f"锁着（不能采纳、也不能放弃）：{one['locked']}" if one.get("locked") else "没锁"
             parts = [f"id={one['id']}", f"类：{one['kind']}", f"动的是：{one.get('subject') or '（说不出）'}"]
+            if one.get("version"):
+                parts.append(f"{one['version']}（同一处的几个版本，只采纳其中一版）")
             if one.get("rationale"):
                 parts.append(f"理由：{one['rationale']}")
             lines.append("- " + "；".join([*parts, lock]))

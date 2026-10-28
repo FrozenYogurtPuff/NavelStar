@@ -35,6 +35,8 @@ function item(
 ): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind,

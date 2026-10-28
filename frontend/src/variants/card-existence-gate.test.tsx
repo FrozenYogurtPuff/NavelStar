@@ -250,6 +250,8 @@ describe("登场区间预检 · 有没有代价决定拦不拦", () => {
 function existenceItem(): ChangeItemView {
   return {
     id: "i1",
+    versionRootId: "i1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "card.existence",

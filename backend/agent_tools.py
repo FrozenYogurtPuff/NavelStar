@@ -811,20 +811,35 @@ def _merged_work_and_origins(
     if package is None or thread_id is None:
         return result, view, origins
     items = list_pending_thread_items(package, thread_id)
-    groups: dict[str, list[dict[str, Any]]] = {}
-    for item in items:
-        groups.setdefault(str(item["variantGroup"]), []).append(item)
-    usable = [item for item in items if len(groups[str(item["variantGroup"])]) == 1]
+    scope = items
     if until_item_id is not None:
         cut = next((at for at, item in enumerate(items) if item["id"] == until_item_id), len(items))
-        earlier = {item["id"] for item in items[:cut]}
-        usable = [item for item in usable if item["id"] in earlier]
+        scope = items[:cut]
+    # 同一家几版（重新抽卡出来的，作者 10-28 起几版并行、不再自动拒前一版）只叠最新那一版待处理的：全叠就是同一处插两遍、换两遍。
+    # 给了 `until_item_id` 时只在排在它前面的那几条里挑——那一刻 AI 看到的就是那一版。
+    newest: dict[str, dict[str, Any]] = {}
+    for item in scope:
+        root = str(item["versionRootId"])
+        if root not in newest or int(item["versionNumber"]) > int(newest[root]["versionNumber"]):
+            newest[root] = item
+    # 同一处有几个候选的不叠（没法替作者选）。同一家几版算一个候选：组里按「几家」数，不按几条。
+    groups: dict[str, set[str]] = {}
+    for item in items:
+        groups.setdefault(str(item["variantGroup"]), set()).add(str(item["versionRootId"]))
+    scoped = {item["id"] for item in scope}
+    usable = [item for item in scope
+              if newest[str(item["versionRootId"])] is item and len(groups[str(item["variantGroup"])]) == 1]
     for item in items:
         group = groups[str(item["variantGroup"])]
         if len(group) > 1:
             view["skipped"].append({"item_id": item["id"], "position": item["position"],
                                     "kind": item["kind"], "reason": "variants",
                                     "detail": f"这一处有 {len(group)} 个候选，没法替作者选"})
+        elif item["id"] in scoped and newest[str(item["versionRootId"])]["id"] != item["id"]:
+            latest = newest[str(item["versionRootId"])]
+            view["skipped"].append({"item_id": item["id"], "position": item["position"],
+                                    "kind": item["kind"], "reason": "older_version",
+                                    "detail": f"这是同一处的版本 {item['versionNumber']}，叠的是最新那一版（版本 {latest['versionNumber']}），作者会挑一版"})
     for item in usable:
         target = item["target"]
         current: str | None = None

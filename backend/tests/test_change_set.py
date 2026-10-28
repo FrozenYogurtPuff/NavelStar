@@ -163,6 +163,8 @@ def test_old_change_item_table_adds_nullable_derived_from_item_id(seeded: Path) 
         rationale="why", base={"text": "x"},
     )
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        # 那时候的库也没有这一列上的索引（10-28 几版并行才加，`_ensure_schema` 补完列之后建）：先删索引才删得掉列。
+        conn.execute("DROP INDEX ix_change_item_derived")
         conn.execute("ALTER TABLE change_item DROP COLUMN derived_from_item_id")
         conn.commit()
 
@@ -170,10 +172,13 @@ def test_old_change_item_table_adds_nullable_derived_from_item_id(seeded: Path) 
 
     assert reopened is not None
     assert reopened["derivedFromItemId"] is None
+    assert (reopened["versionRootId"], reopened["versionNumber"]) == (item["id"], 1)
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
         assert "derived_from_item_id" in {
             row[1] for row in conn.execute("PRAGMA table_info(change_item)")
         }
+        # 补完列以后索引跟着建上（建在 `_create_tables` 里的话，开这种旧库在补列之前就报 no such column）。
+        assert "ix_change_item_derived" in {row[1] for row in conn.execute("PRAGMA index_list(change_item)")}
 
 
 def test_old_change_item_table_adds_nullable_outcome_note(seeded: Path) -> None:
@@ -1351,10 +1356,9 @@ def test_revert_returns_the_group_siblings_its_adoption_superseded(seeded: Path)
     assert after is not None and after["status"] == "superseded", "回到待处理的那一条照常会被同组新采纳的顶掉"
 
 
-def test_revert_leaves_a_sibling_superseded_while_another_adoption_still_holds_it(seeded: Path) -> None:
-    from backend.change_set import revert_status
+def test_revert_leaves_a_sibling_out_of_pending_while_another_adoption_still_holds_it(seeded: Path) -> None:
+    from backend.change_set import derived_from_item, revert_status
 
-    from .conftest import rerolled_from
     sibling = append_item(
         seeded, thread_id="t-held", round_id="r", kind="chapter",
         target={"chapterId": "c1"}, payload={"v": 0}, rationale="r", base={},
@@ -1363,7 +1367,7 @@ def test_revert_leaves_a_sibling_superseded_while_another_adoption_still_holds_i
         seeded, thread_id="t-held", round_id="r", kind="chapter",
         target={"chapterId": "c1"}, payload={"v": 1}, rationale="r", base={},
     )
-    with rerolled_from(seeded, sibling["id"]):
+    with derived_from_item(sibling["id"]):
         holder = append_item(
             seeded, thread_id="t-held", round_id="r", kind="chapter",
             target={"chapterId": "c2"}, payload={"v": 2}, rationale="r", base={},
@@ -1374,7 +1378,8 @@ def test_revert_leaves_a_sibling_superseded_while_another_adoption_still_holds_i
     revert_status(seeded, chosen["id"])
 
     held = get_item(seeded, sibling["id"])
-    assert held is not None and held["status"] == "superseded", "它的另一版还采纳着，不能回到待处理"
+    # ~~superseded~~：holder 是它重新抽卡出来的那一版，作者 10-28 起采纳 holder 时它是自动拒绝（holder 是这一家的第 2 版）；撤销的是 chosen，不是 holder。
+    assert held is not None and (held["status"], held["outcomeNote"]) == ("rejected", "选了版本 2，自动拒绝"), "它的另一版还采纳着，不能回到待处理"
 
 
 def test_legacy_reverted_rows_stay_terminal(seeded: Path) -> None:

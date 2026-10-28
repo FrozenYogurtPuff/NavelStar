@@ -93,6 +93,8 @@ const NEW_CHAPTER_ID = "01M3TNMY2N3FBYJEHS6M3J7G3G";
 function chapterAddItem(): ChangeItemView {
   return {
     id: "item-chapter",
+    versionRootId: "item-chapter",
+    versionNumber: 1,
     setId: "set-1",
     position: 0,
     kind: "chapter.add",

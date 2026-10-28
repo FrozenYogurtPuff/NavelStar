@@ -734,6 +734,8 @@ describe("页边协作接进 MarginPanel", () => {
   function cardItem(base: Record<string, unknown>): ChangeItemView {
     return {
       id: "i1",
+      versionRootId: "i1",
+      versionNumber: 1,
       setId: "s1",
       position: 0,
       kind: "card.description",

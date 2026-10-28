@@ -514,6 +514,8 @@ async function adoptOne(item: ChangeItemView, book: Work = work): Promise<Wire[]
 function structuralItem(overrides: Partial<ChangeItemView>): ChangeItemView {
   return {
     id: "i1",
+    versionRootId: "i1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "time.point.rename",
@@ -3156,6 +3158,8 @@ describe("采纳 · 稿子那一族：拆章", () => {
     });
     const text: ChangeItemView = {
       id: "t1",
+      versionRootId: "t1",
+      versionNumber: 1,
       setId: "s1",
       position: 1,
       kind: "text.replace",
@@ -3364,6 +3368,8 @@ describe("采纳 · 稿子那一族：拆章", () => {
     const afterFirst = withText(T1);
     const step = (id: string, position: number, anchor: string, text: string, baseText: string, why: string): ChangeItemView => ({
       id,
+      versionRootId: id,
+      versionNumber: 1,
       setId: "s1",
       position,
       kind: "text.replace",
@@ -4559,6 +4565,8 @@ describe("fe-frozen2 A2 · 五种冻结原因各说各的：拆 / 合 / 撤回�
   const OP_WHY = "第三章末尾这一处该动一下。";
   const textOnSA = (text: string): ChangeItemView => ({
     id: "f1",
+    versionRootId: "f1",
+    versionNumber: 1,
     setId: "s1",
     position: 1,
     kind: "text.replace",
@@ -4743,6 +4751,8 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
     const a = gated();
     const text: ChangeItemView = {
       id: "tt",
+      versionRootId: "tt",
+      versionNumber: 1,
       setId: "s1",
       position: 2,
       kind: "text.replace",
@@ -4935,6 +4945,8 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
   const c3Text = work.chapters.find((one) => one.id === "c3")?.text ?? "";
   const textItem = (): ChangeItemView => ({
     id: "i1",
+    versionRootId: "i1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "text.replace",
@@ -5275,6 +5287,8 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     const SECOND = "三更过后，雨才歇了，檐下还在滴水。";
     const step = (id: string, position: number, anchor: string, text: string, base: string, why: string): ChangeItemView => ({
       id,
+      versionRootId: id,
+      versionNumber: 1,
       setId: "s1",
       position,
       kind: "text.replace",
@@ -5388,6 +5402,8 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     const SECOND = "三更过后，雨才歇了，檐下还在滴水。";
     const step = (id: string, position: number, anchor: string, text: string, base: string, why: string): ChangeItemView => ({
       id,
+      versionRootId: id,
+      versionNumber: 1,
       setId: "s1",
       position,
       kind: "text.replace",

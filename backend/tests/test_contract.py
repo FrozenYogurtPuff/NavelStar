@@ -240,23 +240,23 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/agent/threads/{thread_id}/auto-step"): ("AutoStepResponse", {"runId", "step", "decisions", "dropped", "next"}),
         ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
         ("get", "/change-sets/{set_id}/items"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}
         ),
         ("get", "/change-items"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}
         ),
         ("get", "/change-items/{item_id}"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}
         ),
         ("patch", "/change-items/{item_id}/status"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}
         ),
         # 作者直接改提议 / 恢复 AI 原稿（作者 10-15 第 4 条）：回的这一条带 AI 原稿（`originalPayload`，没改过是 null）。
         ("patch", "/change-items/{item_id}/payload"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "originalPayload", "status", "outcomeNote", "derivedFromItemId"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "originalPayload", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}
         ),
         ("post", "/change-items/{item_id}/payload/reset"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "originalPayload", "status", "outcomeNote", "derivedFromItemId"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "originalPayload", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}
         ),
         ("get", "/history"):  ("HistoryListEntry", {"id", "createdAt", "label", "packageTitle", "source", "summary"}),
         ("get", "/history/current"): ("HistoryCurrent", {"latestId", "identical", "summary"}),
@@ -375,7 +375,9 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/tombstones/{tombstone_id}"): ("TombstoneView", {"id", "kind", "targetId", "createdAt", "payload"}),
         # 通用的墓碑复原口子（作者自己删的节点 ⌘Z，CONTROL 10-06）：先只开放 `planNodeRemove`。
         ("post", "/tombstones/{tombstone_id}/restore"): ("RevisionResponse", {"revision"}),
-        ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "application", "adoptedAt", "revertedAt"}),
+        ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber", "application", "adoptedAt", "revertedAt"}),
+        # 「舍弃全部」（作者 10-28 几版并行）：拒了几条、拒的是哪几条。
+        ("post", "/change-items/{item_id}/reject-versions"): ("RejectVersionsResponse", {"count", "items"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),
         ("post", "/change-items/{item_id}/restore-structure"): ("RestoreStructureResponse", {"revision", "restored"}),
         # 设定卡的分类清单（作者 10-06）：一条轻读（建卡 / 换分类 / 删卡之后前端只读它）和作者在「分类」里的四样写入。

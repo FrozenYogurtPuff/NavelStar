@@ -230,6 +230,7 @@ from .response_models import (
     PlanDeletionResponse,
     ProfileDeletedResponse,
     ProviderModelsResponse,
+    RejectVersionsResponse,
     RelationDeletionResponse,
     ResponseModel,
     RestoreRemovedResponse,
@@ -2484,6 +2485,16 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except RuntimeError as exc:
             return JSONResponse(status_code=409, content={"error": str(exc), "detail": str(exc)})
+
+    # 「舍弃全部」（作者 10-28 几版并行）：这一条那一家还待处理的几版一起拒，已采纳的不动；同 `PATCH …/status` 拒绝那一路，不看只读锁定。
+    @app.post("/change-items/{item_id}/reject-versions", response_model=None, responses={200: {"model": RejectVersionsResponse}})
+    def post_change_item_reject_versions(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from .change_set import reject_versions
+        try:
+            rejected = reject_versions(str(selected_package(package)), item_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="change item not found") from exc
+        return {"count": len(rejected), "items": rejected}
 
     @app.get("/tombstones/{tombstone_id}", response_model=None, responses={200: {"model": TombstoneView}})
     def get_tombstone(tombstone_id: str, package: str | None = None) -> dict[str, Any]:

@@ -1005,13 +1005,11 @@ def create_all_kinds_fixture(
                 raise RuntimeError("all-kinds fixture derived writing rule did not change logical target text")
             if second_rule["variantGroup"] == first_rule["variantGroup"]:
                 raise RuntimeError("all-kinds fixture derived writing rules unexpectedly share a variant group")
-            # 第二版记进清单的那一刻，第一版被自动拒了（重新抽卡拒旧版，作者 2026-10-15）。这份夹具要的是「每类一条待处理、同一处
-            # 两版并排」：照卡上「撤回」那条路（`POST /change-items/{id}/revert`）把第一版放回待处理——作者撤回自动拒绝之后就是这样。
+            # ~~第二版记进清单的那一刻，第一版被自动拒了（作者 2026-10-15），这里照卡上「撤回」把它放回待处理~~：作者 10-28 起几版并行、不再
+            # 自动拒，这份夹具要的「每类一条待处理、同一处两版并排」本来就是这样，这里只核一句。
             first_now = next(item for item in items if item["id"] == first_rule["id"])
-            if first_now["status"] == "rejected":
-                reverted = client.post(f"/change-items/{first_rule['id']}/revert")
-                if reverted.status_code != 200:
-                    raise RuntimeError(f"all-kinds fixture could not undo the reroll rejection: {reverted.status_code}")
+            if first_now["status"] != "pending":
+                raise RuntimeError(f"all-kinds fixture first writing rule is {first_now['status']}, expected pending beside its second version")
 
             # 第三轮：跨线挪一棵子树（`CROSS_LINE_MOVE_CALL` 上写了为什么另起一轮）。
             layout_run_id = f"e2e-layout-round-{_agent_tools._new_ulid()}"
@@ -1272,7 +1270,7 @@ def _revise_model() -> Any:
     这一轮就流过来那一处的新一版（「由哪一版改出」由前端随请求带、后端记，同真模型）。工具回来之后那一次只说一句收尾。
 
     话里带「先别改」：这一轮只说一句「这一处先不改了。」、一条都不提（重新抽卡那一轮 AI 没给新版本，旧的要照旧待处理，
-    ``e2e/reroll-rejects-old.spec.ts``）。
+    ``e2e/reroll-parallel-versions.spec.ts``，~~``reroll-rejects-old.spec.ts``~~ 10-28 改名）。
     """
     from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel

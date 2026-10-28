@@ -5,8 +5,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Generator, Iterator
-from contextlib import contextmanager
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -314,21 +313,8 @@ def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: 
     return asyncio.run(run())
 
 
-@contextmanager
-def rerolled_from(package: Path, parent_id: str) -> Iterator[None]:
-    """`derived_from_item` 加一步：派生版记进清单那一刻父版被自动拒了（重新抽卡拒旧版，作者 2026-10-15），出来时照卡上「撤回」
-    那条路（`revert_status`）把它放回待处理——作者撤回了那一次自动拒绝。
-
-    测「采纳一版时，同组 / 同血缘里还待处理的那几版作废」的几条用它造「父版还待处理」这个前提。只撤重新抽卡拒的那一下：父版本来就
-    有结论（采纳了、作者自己放弃的）照旧不动。
-    """
-    from backend.change_set import REROLL_REJECT_NOTE, derived_from_item, get_item, revert_status
-
-    with derived_from_item(parent_id):
-        yield
-    parent = get_item(package, parent_id)
-    if parent is not None and parent["status"] == "rejected" and parent["outcomeNote"] == REROLL_REJECT_NOTE:
-        revert_status(package, parent_id)
+# ~~`rerolled_from`：`derived_from_item` 加一步，把记派生版那一刻被自动拒掉的父版撤回待处理（作者 10-15 重新抽卡拒旧版）~~——作者 10-28
+# 起几版并行、不再自动拒，父版本来就还待处理，那几条测试直接用 `derived_from_item`。
 
 
 def work_keys_from_types_ts() -> set[str]:

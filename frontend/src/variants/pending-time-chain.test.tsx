@@ -56,6 +56,8 @@ function pointCall(
       ...common,
       status,
       id: itemId,
+      versionRootId: itemId,
+      versionNumber: 1,
       position,
       variantGroup: `g-${itemId}`,
       kind: "time.point.add",

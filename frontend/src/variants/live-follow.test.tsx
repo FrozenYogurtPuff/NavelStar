@@ -55,6 +55,8 @@ function rewrite(id: string, setId: string, position: number, anchor: string, te
   if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position,
     kind: "text.replace",
@@ -327,6 +329,8 @@ describe("会话：哪几路请协作历史跟过去（`liveFollow`）", () => {
   };
   const rename = (id: string, chapterId: string, title: string): ChangeItemView => ({
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "chapter.rename",

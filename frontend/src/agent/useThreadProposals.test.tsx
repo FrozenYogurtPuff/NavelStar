@@ -19,6 +19,8 @@ const SET: ChangeSetView = {
 function item(id: string, status: ChangeStatus): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "text.replace",

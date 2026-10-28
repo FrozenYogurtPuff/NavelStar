@@ -20,7 +20,6 @@ from backend.app import create_app
 from backend.change_set import (
     PAYLOAD_NORMALIZED_TEXT,
     PAYLOAD_REQUIRED_TEXT,
-    REROLL_REJECT_NOTE,
     TEXT_NORMALIZERS,
     append_item,
     derived_from_item,
@@ -396,7 +395,8 @@ def test_undo_after_adopting_an_edited_proposal_puts_it_back_with_the_edit(seede
 # ---------------------------------------------------------------------------
 
 
-def test_rerolling_an_edited_proposal_rejects_it_and_keeps_its_edit_and_original(seeded: Path, client: TestClient) -> None:
+def test_rerolling_an_edited_proposal_keeps_it_pending_with_its_edit_and_original(seeded: Path, client: TestClient) -> None:
+    # ~~重新抽卡把改过的那一版记成已拒绝（`REROLL_REJECT_NOTE`，作者 10-15）~~：作者 10-28 起几版并行，改过的那一版照旧待处理，是版本 1。
     item_id = _outline(seeded)
     _edit(client, item_id, OUTLINE_EDITED)
     with derived_from_item(item_id):
@@ -404,7 +404,8 @@ def test_rerolling_an_edited_proposal_rejects_it_and_keeps_its_edit_and_original
                             payload={"outline": "AI 重抽的一版"}, rationale="再来", base={"outline": "旧大纲"})
     old = get_item(seeded, item_id)
     assert old is not None
-    assert old["status"] == "rejected" and old["outcomeNote"] == REROLL_REJECT_NOTE
+    assert old["status"] == "pending" and old["outcomeNote"] is None
+    assert (old["versionRootId"], old["versionNumber"], fresh["versionRootId"], fresh["versionNumber"]) == (item_id, 1, item_id, 2)
     assert old["payload"] == OUTLINE_EDITED and old["originalPayload"] == OUTLINE_AI and old["editedByAuthor"] is True
     new = get_item(seeded, str(fresh["id"]))
     assert new is not None and new["originalPayload"] is None and new["editedByAuthor"] is False

@@ -487,6 +487,8 @@ function pendingCardItem(): ChangeItemView {
   if (card === undefined) throw new Error("fixture broken: 作品里没有概念卡 k1");
   return {
     id: "i1",
+    versionRootId: "i1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "card.description",
@@ -684,6 +686,8 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
     const text = chapter3();
     const one = (id: string, position: number, anchor: string, replacement: string) => ({
       id,
+      versionRootId: id,
+      versionNumber: 1,
       setId: "sa",
       position,
       kind: "text.replace",

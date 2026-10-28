@@ -44,6 +44,8 @@ for (const anchor of ANCHORS) {
 function ten(): ChangeItemView[] {
   return ANCHORS.map((anchor, index) => ({
     id: `p${index}`,
+    versionRootId: `p${index}`,
+    versionNumber: 1,
     setId: "s1",
     position: index,
     kind: "text.replace",

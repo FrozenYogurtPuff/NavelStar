@@ -37,6 +37,8 @@ afterEach(() => {
 function proposal(overrides: Partial<ChangeItemView>): ChangeItemView {
   return {
     id: "e1",
+    versionRootId: "e1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "card.fields",

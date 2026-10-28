@@ -1178,6 +1178,8 @@ const SIDE: FieldDef = { id: "f-side", name: "阵营", type: "text", options: []
 function categoryProposal(overrides: Partial<ChangeItemView>): ChangeItemView {
   return {
     id: "cc-live",
+    versionRootId: "cc-live",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "card_category.rename",

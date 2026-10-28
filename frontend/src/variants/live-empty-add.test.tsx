@@ -78,6 +78,8 @@ async function open(book: Work) {
 function item(id: string, one: Pick<ChangeItemView, "kind" | "target" | "payload" | "base">): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     rationale: "因为",

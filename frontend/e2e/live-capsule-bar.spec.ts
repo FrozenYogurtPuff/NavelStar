@@ -332,10 +332,9 @@ async function stepTo(page: Page, at: number, then?: () => Promise<void>) {
 }
 
 /**
- * 胶囊满编要「同一处两版」（「版 1 2」）。~~第 1 处重新抽一卡，新一版并进第 1 处~~——作者 10-15「点击重新抽卡后，默认拒绝旧版本」：新一版到的
- * 那一刻旧的自动拒绝、是更早一轮有了结论的，照 10-12 的规矩离开 live，新一版自己一处、按卡片次序排在最后。所以改成重新抽**第 3 处**（C）：
- * C2 自己那一处本来就在第 3 处，再在第 1 轮那张卡上「撤回」那次自动拒绝（第 1 轮里只有 C 是已拒绝的；拒绝没碰过作品、不问确认），C 回到
- * 待处理、并进 C2 那一处——第 3 处「版 1 2」，A、B 两处的位置不变。
+ * 胶囊满编要「同一处两版」（「版 1 2」）：重新抽**第 3 处**（C），新一版 C2 并进第 3 处——A、B 两处的位置不变。~~新一版到的那一刻旧的自动拒绝、
+ * 离开 live，C2 自己一处排在最后，再在第 1 轮那张卡上「撤回」那次自动拒绝，C 才并进 C2 那一处~~（作者 10-15「默认拒绝旧版本」那一版）：作者 10-28
+ * 起几版并行，C 照旧待处理。
  */
 async function twoVersionsAtThird(page: Page) {
   const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
@@ -345,10 +344,6 @@ async function twoVersionsAtThird(page: Page) {
   await box.getByLabel("重新抽卡").fill("再收一点「南市方向有火光」");
   await box.getByRole("button", { name: "重新抽卡", exact: true }).click();
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
-  const first = sidebar(page).locator('article[data-round-index="0"]');
-  await expect(first.locator("[data-outcome-note]")).toHaveText("放弃理由：重新抽卡后自动拒绝", { timeout: 15_000 });
-  await first.getByRole("button", { name: "撤回", exact: true }).click();
-  await expect(first.locator("[data-outcome-note]")).toHaveCount(0, { timeout: 15_000 });
   await stepTo(page, 3, () =>
     expect(capsule(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 }),
   );

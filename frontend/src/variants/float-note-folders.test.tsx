@@ -1162,6 +1162,8 @@ describe("挪失败：回滚", () => {
 function renameItem(): ChangeItemView {
   return {
     id: "i1",
+    versionRootId: "i1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "chapter.rename",

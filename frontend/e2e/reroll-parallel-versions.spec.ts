@@ -6,19 +6,21 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startReviseWorld, type World } from "./lib/world";
 
 /**
- * 点「重新抽卡」后，新版本一到就把旧版本记成已拒绝（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」）。
+ * 重新抽卡出来的几版并行（作者 2026-10-28：「新版本与旧版本是并行的，而不是替代关系」）：~~点「重新抽卡」后，新版本一到就把旧版本记成
+ * 已拒绝（作者 10-15「点击重新抽卡后，默认拒绝旧版本」）~~。只抽卡、没挑，前一版照旧待处理；应用其中一版，同一家别的待处理的自动拒绝
+ * （「选了版本 N，自动拒绝」，拒了还看得到）；撤销那一次应用，因它被拒的那几版回到待处理。界面怎么摆几版是 fe 那一单，这里只认现在的界面。
  *
  * 真浏览器、真后端，不拦网络（README 第 1 条）。模型是每一轮都提议的确定模型（`startReviseWorld`，`backend/e2e_fixture.py` 的
  * `_revise_model`）：作者话里用「」点到哪一句就改哪一句，同一句第 n 次改带「（第 n 版）」；话里带「先别改」这一轮只说一句、不提。
  *
  * - 第 1 轮点名「浆色也对不上」→ 一条提议 B；
- * - 在 B 那张卡上「重新抽卡」、写一句、发出去 → 这一轮流过来 B 的第 2 版 B2：**B2 记进清单的那一刻** B 记成已拒绝，卡上写「放弃理由：
- *   重新抽卡后自动拒绝」；live 里 B 离开（有了结论、是更早一轮的，作者 10-12「此前轮次接受 / 拒绝的移出队列」），只剩 B2 一处、计数还是
- *   一处、没有「版 1 2」（~~旧版本在版本里标「已拒绝」~~：单子里那半句没对上 10-12 规矩，CONTROL 10-15 作废）；
- * - B 卡上「撤回」→ 回到待处理，B 并进 B2 那一处，「版 1 2」出来；
- * - 另一场：重新抽卡那一轮 AI 没给新版本 → B 照旧待处理（不在点下去那一刻拒）。
+ * - 在 B 那张卡上「重新抽卡」、写一句、发出去 → 这一轮流过来 B 的第 2 版 B2：B 照旧待处理、能应用；live 里 B2 并进 B 那一处（还是一处、
+ *   「版 1 2」、画的是第 2 版）；
+ * - 胶囊上应用 B2 → B 已拒绝，卡上写「放弃理由：选了版本 2，自动拒绝」；那一处照旧「版 1 2」（拒绝的那一版还在花名册里，作者要看得到）；
+ * - 胶囊上撤销 → B2、B 都回到待处理；
+ * - 另一场：重新抽卡那一轮 AI 没给新版本 → B 照旧待处理。
  *
- * 截图在仓库根的 `.tmp/be-reroll-rejects-old/`。
+ * 截图在仓库根的 `.tmp/be-reroll-parallel-versions/`。
  */
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -37,15 +39,16 @@ const test = base.extend<{ world: World }>({
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SHOTS = resolve(HERE, "../../.tmp/be-reroll-rejects-old");
+const SHOTS = resolve(HERE, "../../.tmp/be-reroll-parallel-versions");
 
-const REROLL_NOTE = "重新抽卡后自动拒绝";
+const AUTO_NOTE = "选了版本 2，自动拒绝";
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const panel = (page: Page): Locator => page.getByRole("region", { name: "提议列表" });
 const head = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
 const count = (page: Page): Locator => head(page).locator("[data-live-count]");
 const proposed = (page: Page, itemId: string): Locator => sidebar(page).locator(`[data-proposed-item-id="${itemId}"]`);
+const versions = (page: Page): Locator => head(page).getByRole("group", { name: "这一处的各版" });
 
 type Row = { id: string; status: string; note: string | null; from: string | null; text: string };
 
@@ -110,7 +113,7 @@ async function queueRows(page: Page): Promise<(string | null)[]> {
 
 const PENDING_1 = "待处理 1 · 已采纳 0 · 已拒绝 0 · 失败 0";
 
-test("卡上重新抽卡、新版本到 → 旧那张卡已拒绝（放弃理由：重新抽卡后自动拒绝）、live 里只剩新版本、计数一处；撤回旧的 → 回到待处理、「版 1 2」出来", async ({
+test("卡上重新抽卡、新版本到 → 旧那张卡照旧待处理、live 里并进那一处（「版 1 2」）；应用第 2 版 → 旧的已拒绝（选了版本 2，自动拒绝）、还在那一处；撤销 → 两版都回到待处理", async ({
   page,
   world,
 }) => {
@@ -122,42 +125,52 @@ test("卡上重新抽卡、新版本到 → 旧那张卡已拒绝（放弃理由
   await rerollOnCard(page, old, "再收一点「浆色也对不上」");
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
 
-  // 库里：B2 改自 B、待处理；B 已拒绝、理由那一格写着是重新抽卡拒的（变异点：不拒，B 还是 pending）。
+  // 库里：B2 改自 B、待处理；B 照旧待处理（变异点：留着自动拒，B 是 rejected、理由「重新抽卡后自动拒绝」）。
   await expect.poll(() => onDisk(world).map((row) => [row.status, row.note, row.from === null ? null : "B", row.text])).toEqual([
-    ["rejected", REROLL_NOTE, null, "浆色怎么也仿不出来"],
+    ["pending", null, null, "浆色怎么也仿不出来"],
     ["pending", null, "B", "浆色怎么也仿不出来（第 2 版）"],
   ]);
   const fresh = onDisk(world)[1].id;
   expect(onDisk(world)[1].from).toBe(old);
 
-  // 卡上：B 那张是「已拒绝」，写着为什么；B2 那张待处理、能应用。
+  // 卡上：两张都待处理、都能应用。
   const oldCard = proposed(page, old);
-  await expect(oldCard.locator("[data-settled-tag]")).toHaveText("已拒绝", { timeout: 15_000 });
-  await expect(oldCard.locator("[data-outcome-note]")).toHaveText(`放弃理由：${REROLL_NOTE}`);
+  await expect(oldCard.locator("[data-settled-tag]")).toHaveCount(0);
+  await expect(oldCard.getByRole("button", { name: "应用", exact: true })).toBeVisible();
   await expect(proposed(page, fresh).getByRole("button", { name: "应用", exact: true })).toBeVisible();
-  await shoot(page, oldCard, "1-old-card-rejected.png");
 
-  // live：B 有了结论、是更早一轮的，照 10-12「此前轮次接受 / 拒绝的移出队列」离开 live；只剩 B2 一处、待处理，没有「版 1 2」。
+  // live：B2 并进 B 那一处——还是一处，「版 1 2」，画的是第 2 版。
   await expect.poll(() => queueRows(page), { timeout: 15_000 }).toEqual([fresh]);
   await expect(count(page)).toHaveText("1/1");
   await expect(panel(page).locator("[data-live-panel-counts]")).toHaveText(PENDING_1);
-  await expect(head(page).getByRole("group", { name: "这一处的各版" })).toHaveCount(0);
-  await shoot(page, head(page), "2-live-only-new-version.png");
+  await expect(versions(page).getByRole("button")).toHaveCount(2, { timeout: 15_000 });
+  await expect(head(page).getByRole("button", { name: "看第 2 版" })).toHaveAttribute("aria-pressed", "true");
+  await shoot(page, head(page), "1-live-two-versions.png");
 
-  // 撤回 B：回到待处理，理由那一格清掉；卡上又是「应用」那一排。拒绝没碰过作品，不问确认（问了就是没监听、被自动关掉，这里会红）。
-  await oldCard.getByRole("button", { name: "撤回", exact: true }).click();
+  // 胶囊上应用第 2 版：B 自动拒绝、理由写着是选了哪一版拒的（变异点：照旧作废，B 是 superseded）。
+  await head(page).getByRole("button", { name: "应用", exact: true }).click();
+  await expect.poll(() => onDisk(world).map((row) => [row.status, row.note])).toEqual([
+    ["rejected", AUTO_NOTE],
+    ["adopted", null],
+  ]);
+  await expect(oldCard.locator("[data-settled-tag]")).toHaveText("已拒绝", { timeout: 15_000 });
+  await expect(oldCard.locator("[data-outcome-note]")).toHaveText(`放弃理由：${AUTO_NOTE}`);
+  await shoot(page, oldCard, "2-old-card-auto-rejected.png");
+  // live：那一处「已采纳」，拒掉的那一版还在花名册里（作者 10-28「拒绝后点击，仍然能看diff」）。
+  await expect(count(page)).toHaveText("1/1");
+  await expect(versions(page).getByRole("button")).toHaveCount(2);
+
+  // 胶囊上撤销（撤回前会问一句，作者按「是」）：B2 回到待处理，因它被拒的 B 也回来，理由那一格清掉。
+  page.once("dialog", (dialog) => void dialog.accept());
+  await head(page).getByRole("button", { name: "撤销", exact: true }).click();
   await expect.poll(() => onDisk(world).map((row) => [row.status, row.note])).toEqual([
     ["pending", null],
     ["pending", null],
   ]);
   await expect(oldCard.locator("[data-settled-tag]")).toHaveCount(0, { timeout: 15_000 });
   await expect(oldCard.getByRole("button", { name: "应用", exact: true })).toBeVisible();
-  // live：B 回来、并进 B2 那一处——还是一处，「版 1 2」出来，画的还是第 2 版。
-  await expect(head(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 15_000 });
-  await expect(head(page).getByRole("button", { name: "看第 2 版" })).toHaveAttribute("aria-pressed", "true");
-  await expect(count(page)).toHaveText("1/1");
-  await expect(panel(page).locator("[data-live-panel-counts]")).toHaveText(PENDING_1);
-  await shoot(page, oldCard, "3-old-card-undone.png");
+  await expect(panel(page).locator("[data-live-panel-counts]")).toHaveText(PENDING_1, { timeout: 15_000 });
+  await shoot(page, oldCard, "3-old-card-back-to-pending.png");
 });
 
 test("重新抽卡那一轮 AI 没给新版本 → 旧的照旧待处理（不在点下去那一刻拒）", async ({ page, world }) => {
@@ -168,7 +181,6 @@ test("重新抽卡那一轮 AI 没给新版本 → 旧的照旧待处理（不�
   await expect(sidebar(page).getByText("这一处先不改了。")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeVisible({ timeout: 15_000 });
 
-  // 变异点：点下去（这一轮一开跑）就拒，B 在这里已经是 rejected。
   expect(onDisk(world).map((row) => [row.status, row.note])).toEqual([["pending", null]]);
   const card = proposed(page, old);
   await expect(card.locator("[data-settled-tag]")).toHaveCount(0);

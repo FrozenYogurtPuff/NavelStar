@@ -9,6 +9,8 @@ import { canEditProposal, textPaths } from "./proposalCellEdit";
 
 const item = (overrides: Partial<ChangeItemView>): ChangeItemView => ({
   id: "i1",
+  versionRootId: "i1",
+  versionNumber: 1,
   setId: "s1",
   position: 0,
   kind: "text.replace",

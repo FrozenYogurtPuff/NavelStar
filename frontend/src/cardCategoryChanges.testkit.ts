@@ -130,6 +130,8 @@ export function categoryUndoWork(overrides: { categories?: CardCategory[]; conce
 function item(overrides: Partial<ChangeItemView>): ChangeItemView {
   return {
     id: "cc1",
+    versionRootId: "cc1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "card_category.add",

@@ -81,8 +81,6 @@ from backend.plan import create_story_line
 from backend.storage import load_work
 from backend.writing_rules import create_writing_rule
 
-from .conftest import rerolled_from
-
 Proposal =Callable[[str, str, str, int], dict[str, Any]]
 
 EMPTY_LINE = "01M3T11000000000000000000A"
@@ -280,7 +278,7 @@ def test_derived_versions_have_accounted_group_and_superseding_behavior(
 ) -> None:
     thread = f"lineage-{kind}"
     first = propose(str(seeded), thread, f"{kind}-first", 1)["item"]
-    with rerolled_from(seeded, first["id"]):
+    with derived_from_item(first["id"]):
         second = propose(str(seeded), thread, f"{kind}-second", 2)["item"]
 
     assert second["kind"] == first["kind"] == kind
@@ -293,31 +291,30 @@ def test_derived_versions_have_accounted_group_and_superseding_behavior(
     winner = get_item(seeded, second["id"])
     assert original is not None
     assert winner is not None
-    # 不同组的（~~只有 writing.rule.add~~；10-15 起还有新建笔记、新建笔记文件夹，G 单）：派生版是从父版改出来的，采纳派生版照样靠血缘把父版作废。
-    expected_original_status = "superseded" if expected_same_group or kind in _lineage_contract()["differentGroup"] else "pending"
-    if kind == "card.add":
-        expected_original_status = "superseded"
-    assert original["status"] == expected_original_status
+    # 不同组的（~~只有 writing.rule.add~~；10-15 起还有新建笔记、新建笔记文件夹，G 单）：派生版是从父版改出来的，采纳派生版照样靠血缘把父版定下来。
+    # ~~靠血缘作废（superseded）~~：作者 10-28「选择一个版本应用后，其他几个版本确实会自动拒绝」——同一家还待处理的记成已拒绝，同组也一样
+    # （血缘那一路排在同组那一路前面，`update_status`）。
+    assert (original["status"], original["outcomeNote"]) == ("rejected", "选了版本 2，自动拒绝")
     assert winner["status"] == "adopted"
 
 
 def test_writing_rule_lineage_supersedes_parent_when_child_is_adopted(seeded: Path) -> None:
     first = propose_writing_rule(str(seeded), "rule-lineage", "a", "保持克制", "r")["item"]
-    with rerolled_from(seeded, first["id"]):
+    with derived_from_item(first["id"]):
         second = propose_writing_rule(str(seeded), "rule-lineage", "b", "保持克制但更简洁", "r")["item"]
 
     update_status(seeded, second["id"], "adopted")
 
     parent = get_item(seeded, first["id"])
     assert parent is not None
-    assert parent["status"] == "superseded", "采纳派生守则后，父版必须按血缘作废"
+    assert parent["status"] == "rejected", "采纳派生守则后，父版必须按血缘自动拒绝（作者 10-28；~~作废~~）"
 
 
 def test_lineage_adoption_walks_three_generations_both_directions(seeded: Path) -> None:
     first = propose_writing_rule(str(seeded), "three-generations", "a", "守则 A", "r")["item"]
-    with rerolled_from(seeded, first["id"]):
+    with derived_from_item(first["id"]):
         second = propose_writing_rule(str(seeded), "three-generations", "b", "守则 B", "r")["item"]
-    with rerolled_from(seeded, second["id"]):
+    with derived_from_item(second["id"]):
         third = propose_writing_rule(str(seeded), "three-generations", "c", "守则 C", "r")["item"]
 
     update_status(seeded, second["id"], "adopted")
@@ -325,7 +322,7 @@ def test_lineage_adoption_walks_three_generations_both_directions(seeded: Path) 
     for item_id in (first["id"], third["id"]):
         item = get_item(seeded, item_id)
         assert item is not None
-        assert item["status"] == "superseded", "三代链的父版和子版都必须被采纳中间版作废"
+        assert item["status"] == "rejected", "三代链的父版和子版都必须被采纳中间版自动拒绝（作者 10-28；~~作废~~）"
     adopted = get_item(seeded, second["id"])
     assert adopted is not None
     assert adopted["status"] == "adopted"
@@ -386,15 +383,16 @@ def test_revert_returns_the_lineage_it_superseded_to_pending(seeded: Path) -> No
     # ~~撤回不动被顶掉的上一版~~（撤回曾是终态）。作者 2026-09-23「撤销后可以再应用」：撤回 = 回到
     # 采纳之前，那一次采纳顶掉的上一版 / 下一版一并回到待处理。
     first = propose_writing_rule(str(seeded), "revert-observation", "a", "守则 A", "r")["item"]
-    with rerolled_from(seeded, first["id"]):
+    with derived_from_item(first["id"]):
         second = propose_writing_rule(str(seeded), "revert-observation", "b", "守则 B", "r")["item"]
-    with rerolled_from(seeded, second["id"]):
+    with derived_from_item(second["id"]):
         third = propose_writing_rule(str(seeded), "revert-observation", "c", "守则 C", "r")["item"]
     application = {"kind": "writingRuleAdd", "ruleId": second["payload"]["ruleId"], "text": second["payload"]["text"]}
     update_status(seeded, second["id"], "adopted", application)
-    for superseded in (first, third):
-        before = get_item(seeded, superseded["id"])
-        assert before is not None and before["status"] == "superseded"
+    # ~~被顶掉的上一版 / 下一版是作废（superseded）~~：作者 10-28 起是自动拒绝，撤销照「是谁拒的」那一格放回来。
+    for rejected in (first, third):
+        before = get_item(seeded, rejected["id"])
+        assert before is not None and (before["status"], before["outcomeNote"]) == ("rejected", "选了版本 2，自动拒绝")
     revert_status(seeded, second["id"])
 
     parent = get_item(seeded, first["id"])
@@ -409,13 +407,13 @@ def test_lineage_walk_is_bounded_and_deduplicates_self_reference(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     first = propose_writing_rule(str(seeded), "dirty-lineage", "a", "守则 A", "r")["item"]
-    with rerolled_from(seeded, first["id"]):
+    with derived_from_item(first["id"]):
         second = propose_writing_rule(str(seeded), "dirty-lineage", "b", "守则 B", "r")["item"]
-    with rerolled_from(seeded, second["id"]):
+    with derived_from_item(second["id"]):
         third = propose_writing_rule(str(seeded), "dirty-lineage", "c", "守则 C", "r")["item"]
-    with rerolled_from(seeded, third["id"]):
+    with derived_from_item(third["id"]):
         fourth = propose_writing_rule(str(seeded), "dirty-lineage", "d", "守则 D", "r")["item"]
-    with rerolled_from(seeded, fourth["id"]):
+    with derived_from_item(fourth["id"]):
         fifth = propose_writing_rule(str(seeded), "dirty-lineage", "e", "守则 E", "r")["item"]
 
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
@@ -438,8 +436,9 @@ def test_lineage_walk_is_bounded_and_deduplicates_self_reference(
     over_budget = get_item(seeded, fourth["id"])
     beyond_budget = get_item(seeded, fifth["id"])
     assert parent is not None and parent["status"] == "pending"
-    assert self_ref is not None and self_ref["status"] == "superseded"
-    assert over_budget is not None and over_budget["status"] == "superseded"
+    # ~~superseded~~：作者 10-28 起同一家待处理的是自动拒绝。走到的那几条照旧只是预算里的那几条。
+    assert self_ref is not None and self_ref["status"] == "rejected"
+    assert over_budget is not None and over_budget["status"] == "rejected"
     assert beyond_budget is not None and beyond_budget["status"] == "pending"
 
     class CountingCursor:
@@ -460,7 +459,7 @@ def test_lineage_walk_is_bounded_and_deduplicates_self_reference(
             return CountingCursor()
 
     counted = CountingConnection()
-    change_set_module._supersede_lineage(cast(Any, counted), second["id"])
+    change_set_module._settle_lineage(cast(Any, counted), second["id"], "选了版本 2，自动拒绝")
     assert counted.selects == 2, "同一自指节点不得重复展开"
 
 

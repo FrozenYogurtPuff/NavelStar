@@ -114,6 +114,8 @@ from .agent_tools import (
 )
 from .card_categories import templated_on_create
 from .change_set import (
+    AUTO_REJECT_NOTE_PATTERN,
+    REJECT_VERSIONS_NOTE,
     REROLL_REJECT_NOTE,
     InvalidDerivedFromItem,
     InvalidTarget,
@@ -125,6 +127,8 @@ from .change_set import (
     list_thread_items,
     reject_if_pending,
     validate_derived_from_item,
+    version_label,
+    versions_of,
 )
 from .collab import (
     APPROVED_HANDOFF_STEP,
@@ -2827,6 +2831,14 @@ CUSTOM_DIRECTION_INSTRUCTION = (
     "照它直接动手（该提议就提议），不要再调 offer_directions 给方向。"
 )
 
+# 作者在一条提议上点了「重新抽卡」（这一轮带着 forwardedProps.derivedFromItemId）。原来模型这一侧不知道是哪一条（界面上那条引用块只给作者看），
+# 收到的只有作者那句话（没写字时是「换一种写法，重新出一版。」）。作者 10-28 起几版并行（「新版本与旧版本是并行的，而不是替代关系」），
+# 所以说清是哪一条、新提的那一条和它是什么关系。
+REROLL_LINE = (
+    "作者这一轮是在 id 为 {item_id} 的那一条提议上点的「重新抽卡」：照作者这一轮的话对同一处再提一条。"
+    "这一条会成为同一处的另一个版本，和前面几版并列，作者挑一版；前面那几版不用拒。"
+)
+
 
 def _custom_direction(payload: dict[str, Any]) -> bool:
     """只认 JSON 的 true；false、缺省、字符串 "true" 等一律当没有，不报错。"""
@@ -3094,7 +3106,13 @@ def _pending_with_ids(work: dict[str, Any], package: str, thread_id: str) -> str
     pending = list_thread_items(package, thread_id, limit=PENDING_LISTED_LIMIT, status="pending")
     if not pending:
         return None
-    lines = [f"id：{item['id']}｜第 {item['position'] + 1} 条｜{item['kind']}｜{_proposal_target_name(work, item)}" for item in pending]
+    # 同一家几版（重新抽卡出来的，作者 10-28 起几版并行）：写明是同一处的第几版，别当成几处不同的改动。
+    totals = _version_totals(package, pending)
+    lines = [
+        "｜".join([f"id：{item['id']}", f"第 {item['position'] + 1} 条", str(item["kind"]), _proposal_target_name(work, item),
+                  *([f"{version_label(item['versionNumber'], totals[item['id']])}，作者会挑一版"] if totals[item["id"]] > 1 else [])])
+        for item in pending
+    ]
     more = count_thread_items(package, thread_id, "pending") - len(pending)
     if more > 0:
         lines.append(f"（另有 {more} 条更早的待定提议没列出来）")
@@ -3102,19 +3120,29 @@ def _pending_with_ids(work: dict[str, Any], package: str, thread_id: str) -> str
             "作者要采纳或拒绝其中哪几条时用 decide_proposals，认的是这里的 id）：\n" + "\n".join(lines))
 
 
+def _version_totals(package: str, items: list[dict[str, Any]]) -> dict[str, int]:
+    """这几条各是「共几版」（同一家几版，`change_set.versions_of`）。回包里只有第几版和根，共几版要另问一次。"""
+    return {item_id: total for item_id, (_, _, total) in versions_of(package, [str(item["id"]) for item in items]).items()}
+
+
 def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> str | None:
     items = list_thread_items(package, thread_id, limit=20)
     if not items:
         return None
+    totals = _version_totals(package, items)
     lines: list[str] = []
     for item in items:
         status = item["status"]
-        # 重新抽卡拒的（作者 2026-10-15）：不是作者放弃的，理由那一格那一句也不是作者写的——照实说是重新抽卡拒的，不挂「作者理由」。
-        rerolled = item.get("outcomeNote") == REROLL_REJECT_NOTE
+        # 理由那一格是程序写的那几句，不是作者写的，照实说是怎么拒的，不挂「作者理由」：
+        # - ~~重新抽卡拒的（作者 2026-10-15）~~：10-28 起不再自动拒，认的是旧书里那时候拒掉的那几条；
+        # - 采纳同一家里的一版时自动拒掉的别的版本（作者 10-28，「选了版本 N，自动拒绝」）；
+        # - 作者点「舍弃全部」拒的（作者 10-28）：是作者的意思，说成「放弃（舍弃全部）」。
+        note = item.get("outcomeNote")
+        machine = note == REROLL_REJECT_NOTE or (isinstance(note, str) and AUTO_REJECT_NOTE_PATTERN.fullmatch(note) is not None)
         if status == "adopted":
             outcome = "作者改过后采纳" if item["editedByAuthor"] else "已采纳"
         elif status == "rejected":
-            outcome = REROLL_REJECT_NOTE if rerolled else "放弃"
+            outcome = str(note) if machine else f"放弃（{REJECT_VERSIONS_NOTE}）" if note == REJECT_VERSIONS_NOTE else "放弃"
         elif status == "pending":
             outcome = "还在待定"
         elif status == "superseded":
@@ -3125,14 +3153,16 @@ def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> st
             outcome = "采纳后已撤回"
         else:
             outcome = "已失效"
+        # 同一家几版（作者 10-28 起几版并行）：结局前面写明是第几版，几条是同一处的几个版本、不是几处改动。
+        version = [version_label(item["versionNumber"], totals[item["id"]])] if totals[item["id"]] > 1 else []
         fields = [f"第 {item['position'] + 1} 条", str(item["kind"]),
-                  _proposal_target_name(work, item), outcome]
+                  _proposal_target_name(work, item), *version, outcome]
         if status == "adopted" and item["editedByAuthor"]:
             current = _current_payload_text(item["payload"])
             if current:
                 fields.append(f"当前内容：{current}")
-        if item.get("outcomeNote") and not rerolled:
-            fields.append(f"作者理由：{item['outcomeNote']}")
+        if note and not machine and note != REJECT_VERSIONS_NOTE:
+            fields.append(f"作者理由：{note}")
         lines.append("｜".join(fields))
     recent = "这条对话最近的提议结局（最多 20 条，按创建顺序）：\n" + "\n".join(lines)
     pending = _pending_with_ids(work, package, thread_id)
@@ -3810,6 +3840,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         # 两个都带时以「其他」为准：作者最后做的是自己写要求。
         CUSTOM_DIRECTION_INSTRUCTION if _custom_direction(payload)
         else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
+        # 重新抽卡那一轮（作者 10-28 起几版并行）：这一条是哪一条的另一个版本。在这一段里、不碰固定段。
+        REROLL_LINE.format(item_id=derived_item_id) if derived_item_id is not None else None,
         # 交接单（作者 10-26 再改）：这一轮批准的那一张写了没有、为什么没写；还待批准的那几张。在这一段里、不碰固定段。
         approval_line,
         pending_line,

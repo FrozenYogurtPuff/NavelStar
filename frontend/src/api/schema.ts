@@ -1063,6 +1063,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/change-items/{item_id}/reject-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Change Item Reject Versions */
+        post: operations["post_change_item_reject_versions_change_items__item_id__reject_versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tombstones/{tombstone_id}": {
         parameters: {
             query?: never;
@@ -3224,6 +3241,10 @@ export interface components {
             outcomeNote?: string | null;
             /** Derivedfromitemid */
             derivedFromItemId?: string | null;
+            /** Versionrootid */
+            versionRootId: string;
+            /** Versionnumber */
+            versionNumber: number;
         };
         /** ChangePayloadBody */
         ChangePayloadBody: {
@@ -5114,6 +5135,16 @@ export interface components {
             keyless: boolean;
             /** Protocol */
             protocol?: ("openai" | "anthropic") | null;
+        };
+        /**
+         * RejectVersionsResponse
+         * @description 「舍弃全部」（`POST /change-items/{id}/reject-versions`）：拒了几条、拒的是哪几条（按第几版排）。一条都没拒是 0 和空表。
+         */
+        RejectVersionsResponse: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["ChangeItemView"][];
         };
         /** Relation */
         Relation: {
@@ -8189,6 +8220,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeItemView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_change_item_reject_versions_change_items__item_id__reject_versions_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejectVersionsResponse"];
                 };
             };
             /** @description Validation Error */

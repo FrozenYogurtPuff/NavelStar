@@ -40,6 +40,8 @@ const chapterText = (() => {
 function rewrite(id: string, setId: string, anchor: string, text: string): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position: 0,
     kind: "text.replace",

@@ -27,6 +27,8 @@ const chapterText = single.chapters.find((chapter) => chapter.id === "c3")?.text
 
 const ITEM: ChangeItemView = {
   id: "a",
+  versionRootId: "a",
+  versionNumber: 1,
   setId: "s1",
   position: 0,
   kind: "text.replace",

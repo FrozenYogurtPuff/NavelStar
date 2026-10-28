@@ -32,6 +32,8 @@ const book: Work = {
 /** 新添「旧纸」压着第二段；**模型给的 `afterId` 是南市火光**——正文里它在最后，和第二段对不上。 */
 const addItem: ChangeItemView = {
   id: "add1",
+  versionRootId: "add1",
+  versionNumber: 1,
   setId: "s1",
   position: 0,
   kind: "beat.add",

@@ -38,7 +38,7 @@ function call(
   args: Record<string, unknown>,
   item: Pick<ChangeItemView, "kind" | "target" | "payload" | "base">,
 ): Call {
-  return { tool, args, item: { ...common, ...item, id, position, variantGroup: `g-${id}` } };
+  return { tool, args, item: { ...common, ...item, id, versionRootId: id, versionNumber: 1, position, variantGroup: `g-${id}` } };
 }
 
 const LINE = "01ARZ3NDEKTSV4RRFFQ69G5LNE";

@@ -152,6 +152,8 @@ function selectNode(id: string) {
 function pickLive() {
   const one: ChangeItemView = {
     id: "pm1",
+    versionRootId: "pm1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "plan.node.move",

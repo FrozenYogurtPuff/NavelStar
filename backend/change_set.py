@@ -27,8 +27,23 @@ _DERIVED_FROM_ITEM_ID: ContextVar[str | None] = ContextVar(
 )
 
 REROLL_REJECT_NOTE = "重新抽卡后自动拒绝"
-"""重新抽卡的新版本记进清单时，它改自的那一条被自动拒绝，`outcome_note` 写这一句（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」）。
-卡上读作「放弃理由：重新抽卡后自动拒绝」，看得出不是作者自己点的放弃。"""
+"""~~重新抽卡的新版本记进清单时，它改自的那一条被自动拒绝，`outcome_note` 写这一句（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」）~~。
+作者 2026-10-28 改成几版并行（「新版本与旧版本是并行的，而不是替代关系」），不再自动拒。这一句留着认旧数据：旧书里那时候被自动拒掉的那几条
+不迁移、照旧是已拒绝，卡上照旧读作「放弃理由：重新抽卡后自动拒绝」，看得出不是作者自己点的放弃（`agent._proposal_outcomes` 也照实告诉模型）。"""
+
+REJECT_VERSIONS_NOTE = "舍弃全部"
+"""作者在一条提议上点「舍弃全部」（作者 2026-10-28 几版并行，卡上三颗按钮「应用本版」「舍弃本版」「舍弃全部」）：同一家还待处理的那几版
+一起记成已拒绝，`outcome_note` 写这一句，跟按钮同字（`reject_versions`）。"""
+
+AUTO_REJECT_NOTE = "选了版本 {number}，自动拒绝"
+"""作者采纳了同一家里的一版（第 `number` 版）：别的还待处理的那几版记成已拒绝，`outcome_note` 写这一句（作者 2026-10-28：「选择一个版本应用后，
+其他几个版本确实会自动拒绝。但是拒绝后点击，仍然能看diff」；`_settle_lineage`）。撤销那一次采纳时放回待处理，认的是另一格
+`rejected_by_item_id`，不认这一句——版本号是现算的，删掉中间一轮以后会往前挪。"""
+AUTO_REJECT_NOTE_PATTERN = re.compile(r"选了版本 \d+，自动拒绝")
+
+
+def auto_reject_note(number: int) -> str:
+    return AUTO_REJECT_NOTE.format(number=number)
 
 # 作者不能直接改提议的那几类（`update_payload` 回 422 `payload_not_editable`）：章、节拍的增删挪拆合。~~改章名~~ 10-16 起能改，只许改新章名
 # 那一格（作者 10-16：「proposal 修改节拍标题或章名的情况下，它改了什么用户就也能在 diff 界面改什么」，见 `PAYLOAD_EDITABLE_ONLY`）。
@@ -241,6 +256,7 @@ def _create_tables(conn: sqlite3.Connection) -> None:
           reverted_at TEXT,
           outcome_note TEXT,
           derived_from_item_id TEXT,
+          rejected_by_item_id TEXT,
           UNIQUE(set_id, position)
         );
         CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
@@ -293,15 +309,17 @@ def _migrate_status_checks(conn: sqlite3.Connection) -> None:
     derived_from_item_id = (
         "derived_from_item_id" if "derived_from_item_id" in old_columns else "NULL"
     )
+    rejected_by_item_id = "rejected_by_item_id" if "rejected_by_item_id" in old_columns else "NULL"
     conn.execute(
         f"""INSERT INTO change_item(
              id, set_id, position, kind, target_json, payload_json, rationale,
              base_json, variant_group, variant_index, edited_by_author, status,
-             application_json, adopted_at, reverted_at, outcome_note, derived_from_item_id
+             application_json, adopted_at, reverted_at, outcome_note, derived_from_item_id,
+             rejected_by_item_id
            ) SELECT id, set_id, position, kind, target_json, payload_json, rationale,
                     base_json, variant_group, variant_index, edited_by_author, status,
                     {application}, {adopted_at}, {reverted_at}, {outcome_note},
-                    {derived_from_item_id}
+                    {derived_from_item_id}, {rejected_by_item_id}
            FROM change_item_before_status_migration"""
     )
     conn.execute("DROP TABLE change_item_before_status_migration")
@@ -317,9 +335,14 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         ("application_json", "TEXT"), ("adopted_at", "TEXT"),
         ("reverted_at", "TEXT"), ("outcome_note", "TEXT"),
         ("derived_from_item_id", "TEXT"),
+        # 采纳同一家里的一版时，被它自动拒掉的那几版记着是哪一条拒的（作者 10-28）；撤销那一次采纳时照这一格放回待处理。只在库里，不进回包。
+        ("rejected_by_item_id", "TEXT"),
     ):
         if column not in columns:
             conn.execute(f"ALTER TABLE change_item ADD COLUMN {column} {definition}")
+    # 每一条回包都要认它是同一家的第几版（`_versions_of` → `_lineage_of` 往下找「改自它的」）：没有这一条索引，读整份清单是逐条全表扫。
+    # 建在补完列之后：很早的库没有 `derived_from_item_id` 这一列，放进 `_create_tables` 会在补列之前就报错。只加索引、不升版本号。
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_change_item_derived ON change_item(derived_from_item_id)")
 
 
 def _open(package: str | Path) -> sqlite3.Connection:
@@ -357,7 +380,17 @@ def _original_column(alias: str) -> str:
 _ITEM_SELECT = f"SELECT change_item.*, {_original_column('change_item')} FROM change_item"
 
 
-def _row(row: sqlite3.Row) -> dict[str, Any]:
+def _views(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
+    """读出来的那几行换成回包：每一条带上它是同一家的第几版（`_versions_of`）。出口一律走这里（或 `_view`），连接要还开着。"""
+    versions = _versions_of(conn, [str(row["id"]) for row in rows])
+    return [_row(row, versions) for row in rows]
+
+
+def _view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    return _views(conn, [row])[0]
+
+
+def _row(row: sqlite3.Row, versions: Mapping[str, tuple[str, int, int]]) -> dict[str, Any]:
     result = dict(row)
     for key in ("target_json", "payload_json", "base_json"):
         result[key.removesuffix("_json")] = json.loads(result.pop(key))
@@ -370,6 +403,10 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     result["reverted_at"] = result.pop("reverted_at")
     result["outcome_note"] = result.pop("outcome_note")
     result["derived_from_item_id"] = result.pop("derived_from_item_id")
+    # 被同一家哪一版的采纳自动拒掉的（撤销时认它）：只在库里用，回包里不带——卡上说的是理由那一格那一句（`auto_reject_note`）。
+    result.pop("rejected_by_item_id")
+    # 同一家第几版（作者 10-28「改名叫版本1、版本2」）：这一家最早那一版的 id、按记下的先后从 1 数；没有别的版本的是自己、1。
+    result["version_root_id"], result["version_number"], _ = versions[str(result["id"])]
     return _camel_keys(result)
 
 
@@ -545,22 +582,14 @@ def append_item(
             (item_id, set_id, position, kind, _json(target), _json(payload), rationale,
              _json(base), group, index, 0, "pending", None, _DERIVED_FROM_ITEM_ID.get()),
         )
-        derived = _DERIVED_FROM_ITEM_ID.get()
-        if derived is not None:
-            # 重新抽卡的新版本一记进清单，它改自的那一条就记成已拒绝（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」）。**在这一刻，
-            # 不在点下去那一刻**（CONTROL 定）：这一轮出错、被停掉、AI 没给新版本，旧的照旧待处理，不会两头落空。同一个事务：新的在、
-            # 旧的拒，要么都成、要么都不成。写法同作者点「放弃」（只改状态，理由那一格写 `REROLL_REJECT_NOTE`），**只认还待处理的**
-            # （`WHERE status='pending'`，同 `reject_if_pending`）：已采纳 / 已拒绝 / 已作废的不动；同一轮第二条改自它的到了，它已经是
-            # 已拒绝，这一句什么都不改——只拒一次。卡上那颗「撤回」照旧能把它放回待处理（`revert_status`，理由那一格跟着清掉）。
-            # 三个入口（卡上「重新抽卡」、「让 agent 按新原文重出」、多选批量重新抽卡）都是这一轮带着 `derivedFromItemId` 发的，都走这里。
-            conn.execute(
-                "UPDATE change_item SET status='rejected', outcome_note=? WHERE id=? AND status='pending'",
-                (REROLL_REJECT_NOTE, derived),
-            )
+        # ~~重新抽卡的新版本一记进清单，它改自的那一条就记成已拒绝（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」；`REROLL_REJECT_NOTE`，
+        # 在记下的这一刻、同一个事务，只认还待处理的）~~：作者 2026-10-28 推翻了——「新版本与旧版本是并行的，而不是替代关系，改名叫版本1、
+        # 版本2」，要在一处里左右切着看几版。所以同一家几版都留在待处理（第几版见 `_versions_of`）：作者采纳一版，同一家别的待处理的才
+        # 自动拒绝（`update_status` → `_settle_lineage`），或者「舍弃全部」一起拒（`reject_versions`）。旧书里那时候被自动拒掉的不迁移。
         conn.commit()
         row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert row is not None
-        return _row(row)
+        return _view(conn, row)
     finally:
         conn.close()
 
@@ -595,7 +624,7 @@ def list_thread_items(
             f"WHERE {where} ORDER BY s.created_at DESC, s.rowid DESC, i.position DESC LIMIT ?",
             (*args, limit),
         ).fetchall()
-        return [_row(row) for row in reversed(rows)]
+        return _views(conn, list(reversed(rows)))
     finally:
         conn.close()
 
@@ -622,7 +651,7 @@ def list_items_of_kinds(package: str | Path, kinds: Sequence[str]) -> list[dict[
             f"WHERE i.kind IN ({','.join('?' for _ in kinds)}) ORDER BY s.created_at, s.rowid, i.position",
             tuple(kinds),
         ).fetchall()
-        return [_row(row) for row in rows]
+        return _views(conn, rows)
     finally:
         conn.close()
 
@@ -637,7 +666,7 @@ def list_pending_thread_items(package: str | Path, thread_id: str) -> list[dict[
             "ORDER BY s.created_at, s.rowid, i.position",
             (thread_id,),
         ).fetchall()
-        return [_row(row) for row in rows]
+        return _views(conn, rows)
     finally:
         conn.close()
 
@@ -661,7 +690,7 @@ def list_items(
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         rows = conn.execute(query + " ORDER BY set_id, position", tuple(args)).fetchall()
-        return [_row(row) for row in rows]
+        return _views(conn, rows)
     finally:
         conn.close()
 
@@ -670,7 +699,7 @@ def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
     conn = _open(package)
     try:
         row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
-        return _row(row) if row is not None else None
+        return _view(conn, row) if row is not None else None
     finally:
         conn.close()
 
@@ -683,7 +712,7 @@ def get_item_in_thread(package: str | Path, item_id: str) -> tuple[dict[str, Any
         if row is None:
             return None
         owner = conn.execute("SELECT thread_id FROM change_set WHERE id=?", (row["set_id"],)).fetchone()
-        return (_row(row), str(owner[0])) if owner is not None else None
+        return (_view(conn, row), str(owner[0])) if owner is not None else None
     finally:
         conn.close()
 
@@ -696,9 +725,9 @@ def get_items(package: str | Path, item_ids: list[str]) -> list[dict[str, Any]]:
     try:
         marks = ",".join("?" for _ in item_ids)
         rows = conn.execute(f"{_ITEM_SELECT} WHERE id IN ({marks})", tuple(item_ids)).fetchall()
+        found = {str(view["id"]): view for view in _views(conn, rows)}
     finally:
         conn.close()
-    found = {str(row["id"]): _row(row) for row in rows}
     return [found[item_id] for item_id in item_ids if item_id in found]
 
 
@@ -1474,12 +1503,89 @@ def _lineage_of(conn: sqlite3.Connection, item_id: str) -> set[str]:
     return seen
 
 
-def _supersede_lineage(conn: sqlite3.Connection, item_id: str) -> None:
-    """Supersede pending ancestors and descendants without trusting clean data."""
+def _versions_of(conn: sqlite3.Connection, item_ids: Sequence[str]) -> dict[str, tuple[str, int, int]]:
+    """每一条是同一家的第几版：`{id: (这一家最早那一版的 id, 第几版, 共几版)}`（作者 2026-10-28：重新抽卡出来的几版并行，「改名叫版本1、版本2」）。
+
+    「一家」就是 `_lineage_of` 那一片（`derived_from_item_id` 两头连着的），同采纳时自动拒绝、撤回时放回的那一片——前端认版本也只认这两格，
+    不自己认亲。第几版照记下的先后（那一轮的清单先后、同一轮里的位置，同 `list_thread_items` 读出来的次序），从 1 数；已拒绝、已作废的
+    也算一版（旧书里重新抽卡自动拒掉的那几版照样有号，状态照旧）。没有别的版本的是（自己，1，1）。同一家只走一遍。
+    """
+    versions: dict[str, tuple[str, int, int]] = {}
+    for item_id in item_ids:
+        if item_id in versions:
+            continue
+        family = tuple(_lineage_of(conn, item_id))
+        marks = ",".join("?" for _ in family)
+        ordered = [str(row[0]) for row in conn.execute(
+            f"SELECT i.id FROM change_item i LEFT JOIN change_set s ON s.id=i.set_id WHERE i.id IN ({marks}) "
+            "ORDER BY s.created_at, s.rowid, i.position",
+            family,
+        ).fetchall()]
+        for number, member in enumerate(ordered, start=1):
+            versions[member] = (ordered[0], number, len(ordered))
+    return versions
+
+
+def versions_of(package: str | Path, item_ids: Sequence[str]) -> dict[str, tuple[str, int, int]]:
+    """`_versions_of` 的对外那一份（交给模型的那几处要「共几版」：回包里只有第几版和根）。"""
+    conn = _open(package)
+    try:
+        return _versions_of(conn, item_ids)
+    finally:
+        conn.close()
+
+
+def version_label(number: int, total: int) -> str:
+    """交给模型的那几处说同一家第几版用这一句（作者 10-28：「改名叫版本1、版本2，取消新/旧的说法」）。"""
+    return f"版本 {number} / 共 {total} 版"
+
+
+def reject_versions(package: str | Path, item_id: str) -> list[dict[str, Any]]:
+    """「舍弃全部」（作者 2026-10-28 几版并行）：这一条那一家（`_lineage_of`）还待处理的几版一起记成已拒绝，一个事务。回改了的那几条，按第几版排。
+
+    写法同作者点「放弃」（只改状态，理由那一格写 `REJECT_VERSIONS_NOTE`），**只认还待处理的**（同 `reject_if_pending`）：已采纳、作者
+    自己拒过的、已作废的一个字不动。拒绝不碰作品，所以同现有的拒绝口一样不看只读锁定。每一条照旧能单独「撤回」（`revert_status`）。
+    找不到这一条：`KeyError`。
+    """
+    conn = _open(package)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM change_item WHERE id=?", (item_id,)).fetchone() is None:
+            raise KeyError("change item not found")
+        family = tuple(_lineage_of(conn, item_id))
+        marks = ",".join("?" for _ in family)
+        pending = [str(row[0]) for row in conn.execute(
+            f"SELECT id FROM change_item WHERE id IN ({marks}) AND status='pending'", family,
+        ).fetchall()]
+        if pending:
+            conn.execute(
+                f"UPDATE change_item SET status='rejected', outcome_note=? WHERE id IN ({','.join('?' for _ in pending)}) AND status='pending'",
+                (REJECT_VERSIONS_NOTE, *pending),
+            )
+        conn.commit()
+        rows = conn.execute(f"{_ITEM_SELECT} WHERE id IN ({','.join('?' for _ in pending)})", tuple(pending)).fetchall() if pending else []
+        return sorted(_views(conn, rows), key=lambda view: int(view["versionNumber"]))
+    finally:
+        conn.close()
+
+
+def _settle_lineage(conn: sqlite3.Connection, item_id: str, rejection_note: str) -> None:
+    """采纳 `item_id` 时，同一家（`_lineage_of`，上下几代、不信数据干净）别的版本定下来。
+
+    ~~还没结论的一律作废（`superseded`）~~：作者 2026-10-28「选择一个版本应用后，其他几个版本确实会自动拒绝」——**还待处理的记成已拒绝**，
+    理由那一格写 `rejection_note`（`auto_reject_note`），`rejected_by_item_id` 记下是这一条拒的，撤销这一次采纳时照它放回待处理
+    （`revert_status`）。已失效、已作废的照旧作废；已采纳、已拒绝（作者自己拒的、AI 替作者拒的）、老的已撤回不动。
+    同一轮的候选（`variant_group`）那一路不在这里，照旧作废（`update_status`）。
+    """
     lineage = tuple(_lineage_of(conn, item_id) - {item_id})
     if not lineage:
         return
     placeholders = ",".join("?" for _ in lineage)
+    conn.execute(
+        f"UPDATE change_item SET status='rejected', outcome_note=?, rejected_by_item_id=? "
+        f"WHERE id IN ({placeholders}) AND status='pending'",
+        (rejection_note, item_id, *lineage),
+    )
     conn.execute(
         f"UPDATE change_item SET status='superseded' "
         f"WHERE id IN ({placeholders}) AND status NOT IN ('adopted','rejected','reverted')",
@@ -1949,16 +2055,19 @@ def update_status(
                 tombstone = get(str(package), application["tombstoneId"])
                 if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:
                     raise ChangeApplicationError("bad_application")
-            conn.execute("UPDATE change_item SET status=?, application_json=?, adopted_at=?, outcome_note=? WHERE id=?", (status, _json(application) if application is not None else None, _now(), note_sql, item_id))
+            conn.execute("UPDATE change_item SET status=?, application_json=?, adopted_at=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?", (status, _json(application) if application is not None else None, _now(), note_sql, item_id))
         else:
-            conn.execute("UPDATE change_item SET status=?, outcome_note=? WHERE id=?", (status, note_sql, item_id))
+            # 作者照这一条（自动拒掉的那一版也一样）重新拿了主意：「是谁拒的」那一格跟着清掉，撤销那一次采纳时不再把它放回来。
+            conn.execute("UPDATE change_item SET status=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?", (status, note_sql, item_id))
         if status == "adopted":
+            # 同一家别的版本先定（作者 10-28：待处理的自动拒绝，`_settle_lineage`），同一轮的候选那一路照旧作废——先后不能倒：
+            # 几版落在同一组里时，先作废的话它们就成了 superseded，拒不到。
+            _settle_lineage(conn, item_id, auto_reject_note(_versions_of(conn, [item_id])[item_id][1]))
             conn.execute("UPDATE change_item SET status='superseded' WHERE variant_group=? AND id<>? AND status NOT IN ('adopted','rejected','reverted')", (row["variant_group"], item_id))
-            _supersede_lineage(conn, item_id)
         conn.commit()
         updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
-        return _row(updated)
+        return _view(conn, updated)
     finally:
         conn.close()
 
@@ -1981,7 +2090,7 @@ def reject_if_pending(package: str | Path, item_id: str) -> tuple[bool, dict[str
         row = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
-        return changed, _row(row)
+        return changed, _view(conn, row)
     finally:
         conn.close()
 
@@ -1989,9 +2098,11 @@ def reject_if_pending(package: str | Path, item_id: str) -> tuple[bool, dict[str
 def _restore_superseded(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
     """Return to pending what the undone adoption superseded.
 
-    Adoption supersedes the variant-group siblings and the whole lineage
-    (``update_status``).  There is no record of *which* adoption superseded an
-    item, so this recomputes it instead: a superseded candidate goes back to
+    Adoption supersedes the variant-group siblings and whatever in the lineage
+    was not pending (``update_status`` / ``_settle_lineage``; the pending versions
+    of the lineage are rejected since 2026-10-28 and come back through
+    ``rejected_by_item_id`` in ``revert_status``).  There is no record of *which*
+    adoption superseded an item, so this recomputes it instead: a superseded candidate goes back to
     pending only when nothing that would supersede it is still adopted -- no
     adopted item in its own variant group or its own lineage.  Author decisions
     (``rejected``) and legacy ``reverted`` rows are never touched.
@@ -2052,13 +2163,13 @@ def _revert_rejection(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, A
         tuple(holders),
     ).fetchone() is not None
     conn.execute(
-        "UPDATE change_item SET status=?, outcome_note=NULL, reverted_at=? WHERE id=?",
+        "UPDATE change_item SET status=?, outcome_note=NULL, reverted_at=?, rejected_by_item_id=NULL WHERE id=?",
         ("superseded" if held else "pending", _now(), item_id),
     )
     conn.commit()
     updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
     assert updated is not None
-    return _row(updated)
+    return _view(conn, updated)
 
 
 def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
@@ -2088,11 +2199,18 @@ def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
             "UPDATE change_item SET status='pending', application_json=NULL, reverted_at=? WHERE id=?",
             (_now(), item_id),
         )
+        # 这一次采纳自动拒掉的同一家那几版回到待处理（作者 10-28），理由那一格跟着清掉。认的是「是谁拒的」那一格，不是理由那一句：作者
+        # 自己点「舍弃本版」拒的、AI 替作者拒的、「舍弃全部」拒的，那一格是空的，不回来。
+        conn.execute(
+            "UPDATE change_item SET status='pending', outcome_note=NULL, rejected_by_item_id=NULL "
+            "WHERE rejected_by_item_id=? AND status='rejected'",
+            (item_id,),
+        )
         _restore_superseded(conn, row)
         conn.commit()
         updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
-        return _row(updated)
+        return _view(conn, updated)
     finally:
         conn.close()
 
@@ -2280,7 +2398,7 @@ def update_payload(package: str | Path, item_id: str, payload: Mapping[str, Any]
         conn.commit()
         updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
-        return _row(updated)
+        return _view(conn, updated)
     finally:
         conn.close()
 
@@ -2296,7 +2414,7 @@ def reset_payload(package: str | Path, item_id: str) -> dict[str, Any]:
         if row["status"] != "pending":
             raise _not_pending(row["status"], "恢复 AI 原稿")
         if row["original_payload_json"] is None:
-            return _row(row)
+            return _view(conn, row)
         conn.execute(
             "UPDATE change_item SET payload_json=?, edited_by_author=0 WHERE id=?",
             (row["original_payload_json"], item_id),
@@ -2305,7 +2423,7 @@ def reset_payload(package: str | Path, item_id: str) -> dict[str, Any]:
         conn.commit()
         updated = conn.execute(f"{_ITEM_SELECT} WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
-        return _row(updated)
+        return _view(conn, updated)
     finally:
         conn.close()
 

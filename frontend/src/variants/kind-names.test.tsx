@@ -47,6 +47,8 @@ function prose(
       ...common,
       rationale,
       id,
+      versionRootId: id,
+      versionNumber: 1,
       setId,
       position,
       kind: "text.replace",
@@ -65,6 +67,8 @@ function description(id: string, setId: string, position: number, kind: "concept
     item: {
       ...common,
       id,
+      versionRootId: id,
+      versionNumber: 1,
       setId,
       position,
       kind: "card.description",
@@ -82,6 +86,8 @@ const newConcept: Call = {
   item: {
     ...common,
     id: "k",
+    versionRootId: "k",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "card.add",

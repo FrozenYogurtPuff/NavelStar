@@ -9,6 +9,8 @@ function set(id: string, threadId: string): ChangeSetView {
 function item(id: string, setId: string, status: ChangeItemView["status"]): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position: 0,
     kind: "text.replace",

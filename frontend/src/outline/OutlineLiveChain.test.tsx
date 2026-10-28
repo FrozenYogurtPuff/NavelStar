@@ -45,6 +45,8 @@ const A2 = "01J9PENDINGNODE00000000A2A2";
 function item(id: string, position: number, kind: string, target: Record<string, unknown>, payload: Record<string, unknown>): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind,

@@ -70,6 +70,8 @@ function seedChapterText(chapterId: string): string {
 function proposal(id: string, setId: string, position: number, proposed: string): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position,
     kind: "text.replace",

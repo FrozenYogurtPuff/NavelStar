@@ -56,6 +56,8 @@ function item(overrides: Partial<ChangeItemView> & { id: string }): ChangeItemVi
     base: {},
     variantGroup: `g-${overrides.id}`,
     variantIndex: 1,
+    versionRootId: overrides.id,
+    versionNumber: 1,
     editedByAuthor: false,
     status: "pending",
     ...overrides,

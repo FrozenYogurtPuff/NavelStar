@@ -53,6 +53,8 @@ function rewrite(
   if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position,
     kind: "text.replace",

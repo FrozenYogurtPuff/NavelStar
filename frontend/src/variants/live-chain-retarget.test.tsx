@@ -44,6 +44,8 @@ function open() {
 function item(id: string, position: number, kind: string, target: Record<string, unknown>, payload: Record<string, unknown>): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind,

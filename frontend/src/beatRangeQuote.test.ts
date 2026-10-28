@@ -116,6 +116,8 @@ function book(text: string): WorkText {
 function proposal(kind: string, payload: Record<string, unknown>, base: Record<string, unknown>): ChangeItemView {
   return {
     id: "q1",
+    versionRootId: "q1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind,

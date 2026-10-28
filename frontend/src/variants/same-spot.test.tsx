@@ -37,6 +37,8 @@ function prose(id: string, position: number, anchor: string, text: string, ratio
       ...common,
       rationale,
       id,
+      versionRootId: id,
+      versionNumber: 1,
       setId: "s1",
       position,
       kind: "text.replace",

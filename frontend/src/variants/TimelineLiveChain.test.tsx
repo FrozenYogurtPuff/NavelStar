@@ -44,6 +44,8 @@ const U = "01J9PENDINGTIME00000000000U";
 function point(itemId: string, position: number, id: string, title: string, after: string): ChangeItemView {
   return {
     id: itemId,
+    versionRootId: itemId,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind: "time.point.add",

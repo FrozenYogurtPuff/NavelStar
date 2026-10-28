@@ -518,6 +518,8 @@ const REPLACEMENT = "青绫纸浆色偏了一线";
 function bookItem(id: string, setId: string, status: ChangeStatus, extra: Partial<ChangeItemView> = {}): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position: 0,
     kind: "text.replace",

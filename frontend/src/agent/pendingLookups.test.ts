@@ -22,6 +22,8 @@ const GONE = "01M4XG9MBKXHPRZTNFA493F799";
 function proposal(id: string, kind: string, payload: Record<string, unknown>): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind,

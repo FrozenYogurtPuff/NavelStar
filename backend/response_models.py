@@ -516,6 +516,17 @@ class ChangeItemView(ResponseModel):
     reverted_at: str | None = None
     outcome_note: str | None = None
     derived_from_item_id: str | None = None
+    # 同一家第几版（作者 10-28：重新抽卡出来的几版并行，「改名叫版本1、版本2」；`change_set._versions_of`）：这一家最早那一版的 id，
+    # 按记下的先后从 1 数。没有别的版本的是自己的 id、1。一家就是 `derivedFromItemId` 两头连着的那一片，前端不自己认亲。
+    version_root_id: str
+    version_number: int
+
+
+class RejectVersionsResponse(ResponseModel):
+    """「舍弃全部」（`POST /change-items/{id}/reject-versions`）：拒了几条、拒的是哪几条（按第几版排）。一条都没拒是 0 和空表。"""
+
+    count: int
+    items: list[ChangeItemView]
 
 
 class MaskedApiKey(ResponseModel):

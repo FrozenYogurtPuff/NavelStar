@@ -41,6 +41,8 @@ function rewrite(id: string, setId: string, anchor: string, text: string): Chang
   if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position: 0,
     kind: "text.replace",
@@ -206,6 +208,8 @@ async function enter(n: number) {
 function describeCard(id: string, setId: string): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position: 0,
     kind: "card.description",

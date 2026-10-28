@@ -48,6 +48,8 @@ function insert(
 ): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position,
     kind: "text.insert",

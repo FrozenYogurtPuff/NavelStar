@@ -29,6 +29,8 @@ function rewrite(id: string, anchor: string, text: string, status: ChangeItemVie
   if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId: "s1",
     position: id === "a" ? 0 : 1,
     kind: "text.replace",

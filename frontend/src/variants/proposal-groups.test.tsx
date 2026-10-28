@@ -61,6 +61,8 @@ function material(id: string, setId: string, position: number, title: string, wh
   return {
     ...base,
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position,
     kind: "material.add",
@@ -77,6 +79,8 @@ function prose(id: string, setId: string, position: number): ChangeItemView {
   return {
     ...base,
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position,
     kind: "text.replace",
@@ -93,6 +97,8 @@ function concept(id: string, setId: string, position: number): ChangeItemView {
   return {
     ...base,
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position,
     kind: "card.add",

@@ -32,6 +32,8 @@ function point(
 ): ChangeItemView {
   return {
     id: itemId,
+    versionRootId: itemId,
+    versionNumber: 1,
     setId: "s1",
     position,
     kind: "time.point.add",

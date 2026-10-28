@@ -3544,6 +3544,8 @@ function paragraphWith(chapterId: string, anchor: string): string {
 function changeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
   return {
     id: "i1",
+    versionRootId: "i1",
+    versionNumber: 1,
     setId: "s1",
     position: 0,
     kind: "text.replace",

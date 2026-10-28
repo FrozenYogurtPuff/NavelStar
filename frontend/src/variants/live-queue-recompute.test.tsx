@@ -50,6 +50,8 @@ function open() {
 function rename(id: string, chapterId: string, title: string, setId: string): ChangeItemView {
   return {
     id,
+    versionRootId: id,
+    versionNumber: 1,
     setId,
     position: 0,
     kind: "chapter.rename",
