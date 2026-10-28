@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   APPROVE_BLOCKED_BY_GLOBAL_LOCK,
-  APPROVE_REWRITE_LABEL,
-  APPROVE_REWRITE_TITLE,
   APPROVE_BLOCKED_BY_RUNNING,
   HANDOFF_STATUS_LABELS,
   handoffVersionLine,
   RECORD_BLOCKED_BY_GLOBAL_LOCK,
   recordHandoff,
   unrecordedHint,
-  unrecordedLine,
   type Handoff,
   type HandoffDiscard,
   type HandoffRecord,
@@ -23,9 +20,9 @@ import { useOptionalSession } from "../session";
 import { proposedItemShown } from "./CollabRound";
 import { handoffCounts, handoffPoints, handoffRows } from "./handoff";
 import { HandoffDialog } from "./HandoffDialog";
-import { BUTTON, Dotted, HandoffHead, Paragraphs, PRIMARY, UnrecordedButtons, UnrecordedLines, WEAK } from "./handoffParts";
+import { Dotted, EditButton, HandoffHead, Paragraphs, RewriteButton, StartWritingButton, UnrecordedButtons, UnrecordedLines, WEAK } from "./handoffParts";
 import { HandoffSheet } from "./handoffSheet";
-import { handoffPlace, type LookupChapterName } from "./toolSummary";
+import { handoffWhere, type LookupChapterName } from "./toolSummary";
 import { FullscreenIcon } from "../ui";
 
 /**
@@ -40,24 +37,27 @@ import { FullscreenIcon } from "../ui";
  * 看完、改完、批完。所以对话里是一张**摘要卡**（回答「要不要现在批」），另有一个**对话框**（`HandoffDialog`，回答「细节对不对、要改什么」）。
  * 返修 fix1（作者看截图：「看全文不要做成文本按钮，做成一个可以zoom的icon。尽可能降低用户看的门槛，类似章纲一样在小窗里也能看，但是也能打开modal」）：
  *
- * - 卡有两种样子。**收起**（默认）：抬头（「交接单」、状态、第几版、谁批的，右上角放大图标）；写在哪一行（放不下截，悬停看全）；要完成什么（按段首字缩进，
- *   最多露三行）；一行要点（视点 · 出场 · 字数）；一行条数（0 条的不出）；没记进清单那一块（写好的内容露两行）。**展开**：在卡里摊开四组、每一格（画的是
- *   对话框里那一份 `HandoffSheet`，卡上那一档密度）；写在哪不截；写好的内容全文。内容末尾一条整宽的「展开全部 ▾」/「收起 ▴」，点卡身（按钮、链接、
- *   没记进清单那一块以外）也切（~~点卡身开对话框~~）。展开了哪几张这一次打开里记住（`EXPANDED`），刷新回到收起。
- * - **放大图标**（同章纲那几颗的 `FullscreenIcon`）在抬头右上角，一直看得见（章纲那几颗悬停才出，这里不）：点了开对话框，看的样子。在写、写好了、不要了的
+ * - 卡有两种样子。**收起**（默认）：抬头（「交接单」、状态、第几版、谁批的，右上角放大图标——**抬头只有这些**，返修 fix2）；摘要第一行写在哪（12px
+ *   淡色「第3章 青绫纸 · 插在第 2 段之后」，放不下截，悬停看全；段落开头那几个字不画）；要完成什么（按段首字缩进，最多露三行）；一行要点（视点 · 出场 ·
+ *   字数）；一行条数（0 条的不出）；没记进清单那一块（写好的内容露两行）。**展开**：在卡里摊开四组、每一格（画的是对话框里那一份 `HandoffSheet`，卡上那一档
+ *   密度），写在哪是「任务」那一组的第一格；写好的内容全文。内容末尾一条整宽的「展开全部 ▾」/「收起 ▴」，点卡身（按钮、链接、没记进清单那一块以外）也切
+ *   （~~点卡身开对话框~~）。展开了哪几张这一次打开里记住（`EXPANDED`），刷新回到收起。~~写在哪一行挂在抬头下面、展开时带段落开头~~（作者 10-28 返修 fix2：
+ *   「显示内容太多了……这部分可以展示在交接单里，而不是表头」）。
+ * - **放大图标**（同章纲那几颗的 `FullscreenIcon`）在抬头右上角，一直看得见（章纲那几颗悬停才出，这里不）：点了开对话框，看的样子。在写、写好了、已舍弃的
  *   卡上也有。~~「看全文 · 改」「看交接单」那几颗字按钮~~。
- * - 按钮：待批准「批准，开始写」（发一轮，`forwardedProps.approveHandoff = {id, version}`）、「改」（直接开对话框、进改的样子）、「不要了」（`discard`，
- *   弱一档）；只读锁定（三个模式里的那一档，~~全局锁定开着~~）、这一轮还没说完时「批准」点不了，写明为什么。在写：那一句；写好了：「看写好的那一条」；
- *   不要了：整张收成一行。
+ * - 按钮（作者 10-28 返修 fix2 改字改色；~~批准，开始写 / 改 / 不要了 / 看写好的那一条~~）：待批准「✓ 开始撰写」（绿色实底；发一轮，
+ *   `forwardedProps.approveHandoff = {id, version}`）、「✎ 修改」（直接开对话框、进改的样子）、「舍弃」（`discard`，弱一档）；只读锁定（三个模式里的那一档，
+ *   ~~全局锁定开着~~）、这一轮还没说完时「开始撰写」点不了，写明为什么。在写：那一句；写好了：「查看正文」；已舍弃：整张收成一行。
  * - **作者直接改**（只有待批准的）在对话框里原位改；存（`PATCH` 带版本号、整份替换）、409 都在那里。卡上这一层管的是几样两处都有的动作（批准、不要了、
  *   加入提议列表、复制），框里点的走同一个回调。
  * - 谁批的（三个模式，作者 10-26）：抬头那一行写明（`APPROVED_BY_LINE`；作者 10-27：只写模式名，~~「没等你批，直接写了」「替你批了」~~）。
- * - 正文模型写好了、没记进清单（`unrecordedProse`，单子 order-be-keep-unrecorded-prose）：一块警示色——「写好了，但没能加入提议列表：原因」、下面一句小字说
- *   作者接下来怎么办（`unrecordedHint`，返修 fix1）、「写好的内容」、「加入提议列表」（照交接单现在的位置记，不调正文模型；只读锁定时灰掉）、「复制」。字照
- *   作者 10-28（「「再记一次」和「复制正文」看不懂，不是人话，改」）：~~正文写好了，没记进清单 / 写好的正文 / 再记一次 / 复制正文~~。「加入提议列表」卡自己发
- *   （`recordHandoff`，地址照 `threadId` 拼），记成了先照回来的那一份画、请清单重读一遍（`noteChangeDecision`）；上层下次读交接单时换回上层那一份。这时
- *   「批准，开始写」退成浅色、改叫「批准，重新写」（重写要花钱，加入提议列表不花）。
- * - 「看写好的那一条」在回复里找不到卡（加入提议列表记下的那一条不是哪一次工具调用记的）时，照清单里点它的那一路打开——预览、跳到那一章那一处
+ * - 正文模型写好了、没记进清单（`unrecordedProse`，单子 order-be-keep-unrecorded-prose）：一块警示色——标题「写好了，还没放进提议列表」、原因另起一行
+ *   （后端给的 `lastError`）、下面一句小字说作者接下来怎么办（`unrecordedHint`）、「写好的内容」、「加入提议列表」（绿，照交接单现在的位置记，不调正文模型；
+ *   只读锁定时灰掉）、「复制」。字照作者 10-28（「「再记一次」和「复制正文」看不懂，不是人话，改」；返修 fix2 又说这一块「没懂」）：~~写好了，但没能加入
+ *   提议列表：原因 / 正文写好了，没记进清单 / 写好的正文 / 再记一次 / 复制正文~~。「加入提议列表」卡自己发（`recordHandoff`，地址照 `threadId` 拼），记成了先照
+ *   回来的那一份画、请清单重读一遍（`noteChangeDecision`）；上层下次读交接单时换回上层那一份。这时「开始撰写」退成浅色、改叫「重新撰写」（重写要花钱，加入提议
+ *   列表不花）。
+ * - 「查看正文」在回复里找不到卡（加入提议列表记下的那一条不是哪一次工具调用记的）时，照清单里点它的那一路打开——预览、跳到那一章那一处
  *   （`session.toggleChangePreview`，返修 fix1）。
  */
 
@@ -80,7 +80,7 @@ export type HandoffCardProps = {
 /** 卡身上点了不切展开的地方：按钮、链接、框，和没记进清单那一块（那里的字要能选中复制）。 */
 const NOT_THE_BODY = "button, a, input, textarea, select, [data-handoff-unrecorded]";
 
-/** 「看写好的那一条」那种字按钮。 */
+/** 「查看正文」那种字按钮。 */
 const LINK = "text-[12px] text-[#8b5716] underline-offset-2 hover:underline";
 
 /** 展开着的那几张（交接单 id）：这一次打开里记住（卡卸了再挂、换了对话再回来照旧展开），刷新回到收起。 */
@@ -135,8 +135,8 @@ export function HandoffCard({
   const goal = rows.find((row) => row.key === "goal");
   const points = handoffPoints(rows);
   const counts = handoffCounts(rows);
-  // 收起时一行、截；展开时带校验头、折行（同对话框头部那一行）。
-  const place = handoffPlace(handoff.handoff, lookupChapterName, expanded);
+  // 收起时摘要第一行（不带段落开头那几个字）；展开时它是「任务」那一组的第一格（`HandoffSheet`）。
+  const where = handoffWhere(handoff.handoff, lookupChapterName);
   const approveBlocked = globalLock ? APPROVE_BLOCKED_BY_GLOBAL_LOCK : running ? APPROVE_BLOCKED_BY_RUNNING : null;
   const recordBlocked = globalLock ? RECORD_BLOCKED_BY_GLOBAL_LOCK : null;
 
@@ -180,7 +180,7 @@ export function HandoffCard({
   };
 
   /**
-   * 「看写好的那一条」：回复里看得到它（有卡、或折在合起来的那一行里）就照旧交给上层滚过去闪一下。看不到的——「再记一次」记下的那一条——照清单里
+   * 「查看正文」（~~看写好的那一条~~）：回复里看得到它（有卡、或折在合起来的那一行里）就照旧交给上层滚过去闪一下。看不到的——「再记一次」记下的那一条——照清单里
    * 点它的那一路打开：拿到那一条、问 L2 落在哪（`liveTargetOf`）、进预览（`toggleChangePreview`：不在那一章先跳过去，不在创作页先带过去）。已经在
    * 预览它就不再点一下（那一下是退出）。
    */
@@ -253,7 +253,7 @@ export function HandoffCard({
       onClick={toggleFromBody}
     >
       {discarded && !expanded ? (
-        // 不要了：整张收成一行，淡色（以后加「撤回」）；放大图标照样在。
+        // 已舍弃：整张收成一行，淡色（以后加「撤回」）；放大图标照样在。
         <div data-handoff-collapsed="" className="flex items-center gap-x-2 text-[12px] leading-5 text-[#a0958a]">
           <span className="min-w-0 flex-1">
             交接单 · <span data-handoff-version-line="">{handoffVersionLine(handoff)}</span> ·{" "}
@@ -263,19 +263,15 @@ export function HandoffCard({
         </div>
       ) : (
         <>
-          <div className="flex items-start gap-2">
+          <div data-handoff-head="" className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <HandoffHead handoff={handoff} />
             </div>
             {zoom}
           </div>
-          {place !== null && (
-            <p
-              data-handoff-place=""
-              title={expanded ? undefined : place}
-              className={`mt-0.5 text-[12px] leading-5 text-[#a0958a] ${expanded ? "break-words" : "truncate"}`}
-            >
-              {place}
+          {!expanded && where !== null && (
+            <p data-handoff-place="" title={where.place} className="mt-0.5 truncate text-[12px] leading-5 text-[#a0958a]">
+              {where.place}
             </p>
           )}
           {handoff.unrecordedProse === null && handoff.lastError !== null && (
@@ -306,7 +302,7 @@ export function HandoffCard({
           {handoff.unrecordedProse !== null && (
             <Unrecorded
               prose={handoff.unrecordedProse}
-              line={unrecordedLine(handoff.lastError)}
+              reason={handoff.lastError?.message ?? null}
               hint={unrecordedHint(handoff.unrecordedProse)}
               full={expanded}
               blocked={recordBlocked}
@@ -338,28 +334,15 @@ export function HandoffCard({
           {pending && (
             <div className="mt-1.5 space-y-1">
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2">
-                {/* 有没记进去的正文时（返修 fix1）：「加入提议列表」不花钱是主的，再批一次是让正文模型重写，退成浅色、字和悬停说清。 */}
+                {/* 有没记进去的正文时（返修 fix1）：「加入提议列表」不花钱是主的，再写一次是让正文模型重写，退成浅色、字和悬停说清。 */}
                 {handoff.unrecordedProse === null ? (
-                  <button type="button" className={PRIMARY} disabled={approveBlocked !== null} onClick={onApprove}>
-                    批准，开始写
-                  </button>
+                  <StartWritingButton disabled={approveBlocked !== null} onClick={onApprove} />
                 ) : (
-                  <button
-                    type="button"
-                    data-handoff-approve-rewrite=""
-                    className={BUTTON}
-                    title={APPROVE_REWRITE_TITLE}
-                    disabled={approveBlocked !== null}
-                    onClick={onApprove}
-                  >
-                    {APPROVE_REWRITE_LABEL}
-                  </button>
+                  <RewriteButton disabled={approveBlocked !== null} onClick={onApprove} />
                 )}
-                <button type="button" data-handoff-edit="" aria-haspopup="dialog" className={BUTTON} onClick={() => setDialog("edit")}>
-                  改
-                </button>
+                <EditButton opensDialog onClick={() => setDialog("edit")} />
                 <button type="button" className={`${WEAK} ml-auto`} disabled={discarding} onClick={() => void discard()}>
-                  不要了
+                  舍弃
                 </button>
               </div>
               {approveBlocked !== null && (
@@ -372,7 +355,7 @@ export function HandoffCard({
           {handoff.status === "writing" && <p className="mt-1.5 text-[12px] leading-5 text-[#3d5a63]">正文模型在照这一版写，写好了会加入提议列表。</p>}
           {handoff.status === "written" && reveal !== null && (
             <button type="button" data-handoff-reveal="" className={`mt-1.5 ${LINK}`} onClick={() => void revealWritten(reveal)}>
-              看写好的那一条
+              查看正文
             </button>
           )}
         </>
@@ -407,7 +390,7 @@ export function HandoffCard({
  */
 function Unrecorded(props: {
   prose: string;
-  line: string;
+  reason: string | null;
   hint: string;
   full: boolean;
   blocked: string | null;
@@ -415,10 +398,10 @@ function Unrecorded(props: {
   onRecord: () => void;
   onCopy: () => void;
 }) {
-  const { prose, line, hint, full, blocked, recording, onRecord, onCopy } = props;
+  const { prose, reason, hint, full, blocked, recording, onRecord, onCopy } = props;
   return (
     <div data-handoff-unrecorded="" className="mt-1.5 cursor-auto rounded-md border border-[#efdcbc] bg-[#fdf6ea] px-2 py-1.5">
-      <UnrecordedLines line={line} hint={hint} />
+      <UnrecordedLines reason={reason} hint={hint} />
       <div className="mt-1.5">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-[12px] leading-4 text-[#8d8277]">写好的内容</span>

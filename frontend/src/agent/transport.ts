@@ -96,7 +96,7 @@ export type SendOnce = {
    */
   readonly auto?: RoundAuto | null;
   /**
-   * 作者在交接单卡上点了「批准，开始写」（作者 10-26 再改，`HandoffCard`）：批准哪一张、照第几版。后端在这一轮里、对话模型开口之前核过版本再交给正文模型写
+   * 作者在交接单卡上点了「开始撰写」（~~批准，开始写~~，返修 fix2 改字；作者 10-26 再改，`HandoffCard`）：批准哪一张、照第几版。后端在这一轮里、对话模型开口之前核过版本再交给正文模型写
    * （be 单子「10-26 再改」第 3 条）。`null` / 不写 = 这一轮不是批准。
    */
   readonly approveHandoff?: { readonly id: string; readonly version: number } | null;

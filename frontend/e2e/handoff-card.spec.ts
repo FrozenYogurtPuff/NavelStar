@@ -161,7 +161,10 @@ async function measureCard(card: Locator) {
     expect(pieces.length, line).toBeGreaterThanOrEqual(3);
     for (const [text, rects] of pieces) expect(rects, `「${text}」折成了 ${rects} 行`).toBe(1);
   }
-  await expect(card.locator("[data-handoff-place]")).toHaveText("第3章 青绫纸 · 在第 2 段后插入");
+  // 表头只留抬头（返修 fix2）：章名、段号、「插」都不在表头；写在哪是摘要第一行，说人话、不带段落开头。
+  const head = (await card.locator("[data-handoff-head]").textContent()) ?? "";
+  for (const word of ["青绫纸", "段", "插"]) expect(head, word).not.toContain(word);
+  await expect(card.locator("[data-handoff-place]")).toHaveText("第3章 青绫纸 · 插在第 2 段之后");
   // 格子不摊在卡上。
   await expect(card.locator("[data-handoff-row]")).toHaveCount(0);
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 1 版");
@@ -210,6 +213,44 @@ async function measureExpanded(card: Locator): Promise<void> {
   expect(fontSize).toBe(13);
   const starts = await paragraphStarts(goal, GOAL.split("\n"));
   for (const [index, start] of starts.entries()) expect(Math.abs(start - 2 * fontSize), `展开后第 ${index + 1} 段首字离左边 ${start}`).toBeLessThanOrEqual(2);
+  // 写在哪是「任务」那一组第一格（返修 fix2）；表头那一行不再有它。
+  await expect(card.locator('[data-handoff-group="task"] [data-handoff-row]').first()).toHaveAttribute("data-handoff-row", "place");
+  await expect(card.locator('[data-handoff-row="place"] [data-handoff-where]')).toHaveText("第3章 青绫纸 · 插在第 2 段之后");
+  await expect(card.locator("[data-handoff-place]")).toHaveCount(0);
+}
+
+/** `rgb(…)` 那一串拆成三个数。 */
+const rgbOf = (value: string): number[] => (value.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(Number);
+const luminance = (rgb: readonly number[]): number => {
+  const [r, g, b] = rgb.map((value) => {
+    const c = value / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a: readonly number[], b: readonly number[]): number => {
+  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+};
+
+/**
+ * 「✓ 开始撰写」量出来的颜色（返修 fix2）：底色绿那一族（G 分量最大、比 R、B 都大一截）、字白、对比 ≥ 4.5；悬停再深一档。回不悬停、悬停的底色。
+ */
+async function measureStart(start: Locator): Promise<void> {
+  const look = () => start.evaluate((element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color]);
+  await start.page().mouse.move(2, 2);
+  const [idle, ink] = (await look()).map(rgbOf);
+  expect(idle[1] - Math.max(idle[0], idle[2]), `底色 ${idle}`).toBeGreaterThanOrEqual(30);
+  expect(ink).toEqual([255, 255, 255]);
+  expect(contrast(idle, ink)).toBeGreaterThanOrEqual(4.5);
+  await start.hover();
+  await expect.poll(async () => rgbOf((await look())[0]).join(",")).not.toBe(idle.join(","));
+  const [hover] = (await look()).map(rgbOf);
+  expect(hover[1] - Math.max(hover[0], hover[2]), `悬停 ${hover}`).toBeGreaterThanOrEqual(20);
+  expect(luminance(hover)).toBeLessThan(luminance(idle));
+  // 勾是画的，不是字符。
+  await expect(start.locator('svg[data-icon="status-adopted"]')).toHaveCount(1);
+  await expect(start).toHaveText("开始撰写");
 }
 
 test("待批准的摘要卡（缺省 316 宽）：收起时三段每段首字缩进、最多三行、整张不超过 320px；放大图标看得见、点了开对话框；「展开全部」/ 点卡身在卡里摊开四组、不开对话框", async ({
@@ -224,9 +265,11 @@ test("待批准的摘要卡（缺省 316 宽）：收起时三段每段首字缩
   // 一张典型的（要完成什么三段、十来格）收起时在缺省侧栏里不超过约 320px（整张摊开时一千多像素）。
   const height = (await boxOf(card)).height;
   expect(height, `卡高 ${height}`).toBeLessThanOrEqual(320);
-  await expect(card.getByRole("button", { name: "批准，开始写" })).toBeEnabled();
-  await expect(card.getByRole("button", { name: "改", exact: true })).toBeVisible();
-  await expect(card.getByRole("button", { name: "不要了" })).toBeVisible();
+  const start = card.getByRole("button", { name: "开始撰写" });
+  await expect(start).toBeEnabled();
+  await expect(card.getByRole("button", { name: "修改", exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "修改", exact: true }).locator('svg[data-icon="pen"]')).toHaveCount(1);
+  await expect(card.getByRole("button", { name: "舍弃", exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: /看全文|^看交接单$/ })).toHaveCount(0);
   const zoom = await expectZoomVisible(card);
   await shoot(card, "1-pending-316.png");
@@ -238,6 +281,16 @@ test("待批准的摘要卡（缺省 316 宽）：收起时三段每段首字缩
   await page.screenshot({ path: resolve(SHOTS, "5-zoom-idle.png"), clip, animations: "disabled" });
   await zoom.hover();
   await page.screenshot({ path: resolve(SHOTS, "6-zoom-hover.png"), clip, animations: "disabled" });
+
+  // 「✓ 开始撰写」特写：量颜色，不悬停、悬停各一张（返修 fix2）。
+  await measureStart(start);
+  const button = await boxOf(start);
+  const startClip = { x: button.x - 8, y: button.y - 8, width: button.width + 16, height: button.height + 16 };
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, "8-start-idle.png"), clip: startClip, animations: "disabled" });
+  await start.hover();
+  await page.screenshot({ path: resolve(SHOTS, "9-start-hover.png"), clip: startClip, animations: "disabled" });
+  await page.mouse.move(2, 2);
 
   // 点放大图标：开对话框（看的样子）。
   await zoom.click();
@@ -284,27 +337,29 @@ test("侧栏最窄 260px：卡不比气泡宽、对话那一栏不横滚，展�
   await card.getByRole("button", { name: "展开全部 ▾" }).click();
   await measureExpanded(card);
   await noSideScroll();
+  await page.mouse.move(2, 2);
+  await shoot(card, "7b-expanded-260.png");
 });
 
-test("连贯修改批的卡（写好了）：抬头那一句只写「连贯修改」；「看写好的那一条」；放大图标照样在", async ({ page, world, provider }) => {
+test("连贯修改批的卡（写好了）：抬头那一句只写「连贯修改」；「查看正文」；放大图标照样在", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   const card = await draft(page, world, provider, "continuous", "written");
   await expect(card.locator('[data-handoff-approved-by="continuous"]')).toHaveText("连贯修改");
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 1 版");
   await expect(card).toHaveAttribute("aria-label", "交接单（第 1 版）");
   await expect(card.locator("[data-handoff-goal]")).toHaveText(GOAL.replaceAll("\n", ""));
-  await expect(card.getByRole("button", { name: "看写好的那一条" })).toBeVisible();
-  await expect(card.getByRole("button", { name: "批准，开始写" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "查看正文" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "开始撰写" })).toHaveCount(0);
   await expectZoomVisible(card);
   await shoot(card, "3-written.png");
 });
 
-test("不要了：整张收成一行「交接单 · 第 1 版 · 不要了」，淡色；放大图标照样在", async ({ page, world, provider }) => {
+test("舍弃：整张收成一行「交接单 · 第 1 版 · 已舍弃」，淡色；放大图标照样在", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   const card = await draft(page, world, provider, "review", "pending");
-  await card.getByRole("button", { name: "不要了" }).click();
+  await card.getByRole("button", { name: "舍弃", exact: true }).click();
   await expect(card).toHaveAttribute("data-handoff-status", "discarded", { timeout: 15_000 });
-  await expect(card.locator("[data-handoff-collapsed]")).toHaveText("交接单 · 第 1 版 · 不要了");
+  await expect(card.locator("[data-handoff-collapsed]")).toHaveText("交接单 · 第 1 版 · 已舍弃");
   await expect(card.locator("[data-handoff-goal]")).toHaveCount(0);
   await expectZoomVisible(card);
   // 收成一行：放大图标那么高，加上下内边距。

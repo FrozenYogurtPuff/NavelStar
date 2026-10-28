@@ -1,20 +1,38 @@
 import { Fragment, type ReactNode } from "react";
-import { APPROVED_BY_LINE, approvedByOf, HANDOFF_STATUS_LABELS, handoffVersionLine, type Handoff } from "../api/handoffs";
+import {
+  APPROVE_REWRITE_LABEL,
+  APPROVE_REWRITE_TITLE,
+  APPROVED_BY_LINE,
+  approvedByOf,
+  HANDOFF_STATUS_LABELS,
+  handoffVersionLine,
+  UNRECORDED_TITLE,
+  type Handoff,
+} from "../api/handoffs";
+import { Glyph } from "../ui";
 import { lines } from "./handoffEdit";
 
 /*
   交接单卡（对话里那张摘要卡，`HandoffCard`）和交接单对话框（`HandoffDialog`）共用的几样（作者 10-28「重新设计一下交接单卡」；单子
-  order-fe-handoff-redesign）：按钮、抬头那一行、按段缩进的字、跟着字长高的框、一条一行的圆点、没能加入提议列表那几句。颜色、按钮全是应用里现有的，不另起一套。
+  order-fe-handoff-redesign）：按钮、抬头那一行、按段缩进的字、跟着字长高的框、一条一行的圆点、还没放进提议列表那几句。颜色、按钮全是应用里现有的，不另起一套。
 */
 
 export const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]";
+/** 深色的主按钮：改的时候那几颗「保存」「照我改的存」。 */
 export const PRIMARY =
   "rounded-lg bg-[#172c2a] px-2.5 py-1 text-[12px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]";
-/** 弱一档的字按钮（「不要了」：不抢「批准」）。 */
+/**
+ * 「开始撰写」「加入提议列表」那种该点的一步（作者 10-28 返修 fix2：「现在深色虽然能警示，但是不好看，能不能偏绿一点……在警示的同时也告诉用户这是正确时应采纳的
+ * 行为」）：绿色实底、白字。绿取应用里那一族（连贯修改那个点 `#3f9a6b`）深一档 `#2f7d55`——白字对比约 5.0:1（`#3f9a6b` 只有约 3.5，不够 4.5）；悬停再深
+ * 一档 `#276a48`（约 6.5:1）。~~深色 `PRIMARY`~~。
+ */
+export const GO =
+  "inline-flex items-center gap-1 rounded-lg bg-[#2f7d55] px-2.5 py-1 text-[12px] text-white transition hover:bg-[#276a48] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]";
+/** 弱一档的字按钮（「舍弃」：不抢「开始撰写」）。 */
 export const WEAK = "rounded px-0.5 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e] disabled:cursor-not-allowed disabled:text-[#c9c2b8]";
 
-/** 状态那一颗的颜色：待批准是要作者动手的那一种，深一点；写好了 / 不要了淡下去。 */
+/** 状态那一颗的颜色：待批准是要作者动手的那一种，深一点；写好了 / 已舍弃淡下去。 */
 const STATUS_CLASS: Readonly<Record<Handoff["status"], string>> = {
   pending: "bg-[#fbf0d9] text-[#8b5716]",
   writing: "bg-[#e8eef0] text-[#3d5a63]",
@@ -135,13 +153,58 @@ export function GrowingField({
   );
 }
 
-/** 没记进清单那两句：为什么没记进去（警示色）、作者接下来怎么办（小字，返修 fix1）。 */
-export function UnrecordedLines({ line, hint }: { line: string; hint: string }) {
+/**
+ * 卡上、对话框底栏同一颗「✓ 开始撰写」（~~批准，开始写~~，作者 10-28 返修 fix2）：绿色实底（`GO`），勾是画的（同「已采纳」那一个勾），不是字符。
+ */
+export function StartWritingButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  return (
+    <button type="button" data-handoff-start="" className={GO} disabled={disabled} onClick={onClick}>
+      <Glyph name="statusAdopted" />
+      开始撰写
+    </button>
+  );
+}
+
+/** 有没记进去的正文时那一颗「重新撰写」：浅色（同「修改」），悬停说重写一遍要交给正文模型。 */
+export function RewriteButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  return (
+    <button type="button" data-handoff-approve-rewrite="" className={BUTTON} title={APPROVE_REWRITE_TITLE} disabled={disabled} onClick={onClick}>
+      {APPROVE_REWRITE_LABEL}
+    </button>
+  );
+}
+
+/** 「✎ 修改」（~~改~~，作者 10-28 返修 fix2）：笔是画的（同模式菜单那一支）。卡上那一颗开对话框（`opensDialog`）。 */
+export function EditButton({ opensDialog = false, onClick }: { opensDialog?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      data-handoff-edit=""
+      aria-haspopup={opensDialog ? "dialog" : undefined}
+      className={`${BUTTON} inline-flex items-center gap-1`}
+      onClick={onClick}
+    >
+      <Glyph name="pen" />
+      修改
+    </button>
+  );
+}
+
+/**
+ * 没记进清单那几句（作者 10-28 返修 fix2：贴了这一块说「这个我没懂」）：标题「写好了，还没放进提议列表」（警示色）；为什么另起一行（后端给的那一句，改过交接单
+ * 以后清掉了就不写）；作者接下来怎么办（小字）。~~「写好了，但没能加入提议列表：原因」一行~~。
+ */
+export function UnrecordedLines({ reason, hint }: { reason: string | null; hint: string }) {
   return (
     <>
-      <p data-handoff-unrecorded-line="" className="text-[12px] leading-5 text-[#9a5a00]">
-        {line}
+      <p data-handoff-unrecorded-line="" className="text-[12px] font-medium leading-5 text-[#9a5a00]">
+        {UNRECORDED_TITLE}
       </p>
+      {reason !== null && (
+        <p data-handoff-unrecorded-reason="" className="text-[12px] leading-5 text-[#9a5a00]">
+          {reason}
+        </p>
+      )}
       <p data-handoff-unrecorded-hint="" className="text-[11px] leading-4 text-[#a0958a]">
         {hint}
       </p>
@@ -150,15 +213,15 @@ export function UnrecordedLines({ line, hint }: { line: string; hint: string }) 
 }
 
 /**
- * 「加入提议列表」「复制」（作者 10-28：「「再记一次」和「复制正文」看不懂，不是人话，改」；~~再记一次、复制正文~~）。只读锁定时「加入提议列表」灰掉，悬停说
- * 为什么：灰掉的按钮自己收不到悬停，那一句挂在包着它的那一层上。
+ * 「加入提议列表」「复制」（作者 10-28：「「再记一次」和「复制正文」看不懂，不是人话，改」；~~再记一次、复制正文~~）。「加入提议列表」同「开始撰写」那一种绿
+ * （返修 fix2）。只读锁定时「加入提议列表」灰掉，悬停说为什么：灰掉的按钮自己收不到悬停，那一句挂在包着它的那一层上。
  */
 export function UnrecordedButtons(props: { blocked: string | null; recording: boolean; onRecord: () => void; onCopy: () => void }) {
   const { blocked, recording, onRecord, onCopy } = props;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span title={blocked ?? undefined} data-handoff-record-blocked={blocked === null ? undefined : ""}>
-        <button type="button" className={PRIMARY} disabled={blocked !== null || recording} onClick={onRecord}>
+        <button type="button" data-handoff-record="" className={GO} disabled={blocked !== null || recording} onClick={onRecord}>
           {recording ? "正在加入…" : "加入提议列表"}
         </button>
       </span>

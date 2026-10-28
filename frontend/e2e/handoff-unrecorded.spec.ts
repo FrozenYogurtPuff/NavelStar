@@ -6,7 +6,7 @@ import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * 正文模型写好了、记进清单失败时，正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上一行「写好了，但没能加入提议列表：原因」、一格「写好的
+ * 正文模型写好了、记进清单失败时，正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上标题「写好了，还没放进提议列表」、原因另起一行（~~「写好了，但没能加入提议列表：原因」~~，返修 fix2）、一格「写好的
  * 内容」（收起露两行、展开全文；对话框里全文在最前那一组）、「加入提议列表」「复制」（作者 10-28 改字：~~正文写好了，没记进清单 / 写好的正文 / 再记一次 /
  * 复制正文~~，「不是人话」）。
  *
@@ -41,7 +41,7 @@ const PLAN: HandoffPlan = {
   prose: PROSE,
   pieces: 3,
   drafted: "交接单写好了，你看一眼。",
-  reply: "写好了，但没能加入提议列表，写好的内容在交接单卡上。",
+  reply: "写好了，还没放进提议列表，写好的内容在交接单卡上。",
 };
 
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
@@ -107,17 +107,16 @@ async function failedWrite(page: Page, world: World, provider: FakeChatProvider)
   await expect(card).toHaveAttribute("data-handoff-status", "pending", { timeout: 30_000 });
 
   provider.holdWriter();
-  await card.getByRole("button", { name: "批准，开始写" }).click();
+  await card.getByRole("button", { name: "开始撰写" }).click();
   await expect.poll(() => provider.writerSeen.length, { timeout: 30_000 }).toBe(1);
   await toggleChapterLock(world);
   provider.releaseWriter();
 
-  // 给作者看的那一句（返修 fix1：不带「你给的」「重读」，锁着的带上锁的是哪一章），下面一句小字说接下来怎么办；再批一次退成浅色的「批准，重新写」。
-  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText(/^写好了，但没能加入提议列表：那一处锁着（『[^』]+』）。$/, {
-    timeout: 30_000,
-  });
-  await expect(card.locator("[data-handoff-unrecorded-hint]")).toHaveText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「加入提议列表」。");
-  await expect(card.getByRole("button", { name: "批准，重新写" })).toHaveAttribute("title", "交给正文模型重写一遍");
+  // 标题一行、原因（后端给的那一句，锁着的带上锁的是哪一章）另起一行（返修 fix2，作者：「这个我没懂」），下面一句小字说接下来怎么办；再写一次退成浅色的「重新撰写」。
+  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("写好了，还没放进提议列表", { timeout: 30_000 });
+  await expect(card.locator("[data-handoff-unrecorded-reason]")).toHaveText(/^那一处锁着（『[^』]+』）。$/);
+  await expect(card.locator("[data-handoff-unrecorded-hint]")).toHaveText("可以跟 AI 说放在哪，它改好位置后点「加入提议列表」；也可以复制下来自己贴。");
+  await expect(card.getByRole("button", { name: "重新撰写" })).toHaveAttribute("title", "交给正文模型重写一遍");
   await expect(card).toHaveAttribute("data-handoff-status", "pending");
   return card;
 }
@@ -130,7 +129,7 @@ async function shoot(card: Locator, name: string): Promise<void> {
 
 type Item = { id: string; kind: string; status: string; payload: { text?: string } };
 
-test("写好了没能加入提议列表：卡上那一行和「写好的内容」（展开看全文、对话框里也有、复制）；解了锁、AI 改了一版、点「加入提议列表」→ 清单里出那一条、卡变写好了", async ({
+test("写好了还没放进提议列表：卡上那一块和「写好的内容」（展开看全文、对话框里也有、复制）；解了锁、AI 改了一版、点「加入提议列表」→ 清单里出那一条、卡变写好了", async ({
   page,
   world,
   provider,
@@ -148,7 +147,7 @@ test("写好了没能加入提议列表：卡上那一行和「写好的内容�
   await card.getByRole("button", { name: "展开全部 ▾" }).click();
   expect(await prose.evaluate((element) => (element as HTMLElement).innerText)).toBe(PROSE);
   // 卡上扫不到旧字（作者 10-28：「「再记一次」和「复制正文」看不懂，不是人话，改」）。只扫卡：「过程」那一步照原样印后端回给 AI 的那一句，那几句 be 另改。
-  for (const old of ["再记一次", "复制正文", "没记进清单", "写好的正文"]) await expect(card).not.toContainText(old);
+  for (const old of ["再记一次", "复制正文", "没记进清单", "写好的正文", "没能加入提议列表"]) await expect(card).not.toContainText(old);
   await shoot(card, "1b-unrecorded-expanded.png");
   await card.getByRole("button", { name: "收起 ▴" }).click();
   await card.getByRole("button", { name: "放大看交接单" }).click();
@@ -176,7 +175,8 @@ test("写好了没能加入提议列表：卡上那一行和「写好的内容�
   });
   await say(page, "锁解开了，收在他把信收进袖里");
   await expect(card).toHaveAttribute("data-handoff-version", "2", { timeout: 30_000 });
-  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("写好了，但没能加入提议列表。");
+  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("写好了，还没放进提议列表");
+  await expect(card.locator("[data-handoff-unrecorded-reason]")).toHaveCount(0);
 
   // 加入提议列表（~~再记一次~~）：不调正文模型，清单里出那一条（正文一字不差），卡变写好了。
   await card.getByRole("button", { name: "加入提议列表" }).click();
@@ -187,7 +187,7 @@ test("写好了没能加入提议列表：卡上那一行和「写好的内容�
   expect(items.filter((item) => item.payload.text === PROSE).map((item) => [item.kind, item.status])).toEqual([["text.insert", "pending"]]);
   expect(provider.writerSeen).toHaveLength(1);
 
-  // 「看写好的那一条」：回复里没有它的卡（不是哪一次工具调用记的），照清单里点它的那一路打开——进预览、正文跳到那一章那一处（返修 fix1）。
+  // 「查看正文」（~~看写好的那一条~~）：回复里没有它的卡（不是哪一次工具调用记的），照清单里点它的那一路打开——进预览、正文跳到那一章那一处（返修 fix1）。
   // 第 3 章的锁是绕过页面、直接经后端锁上又解开的（作者在页面上点的话，页面手上就是新的）：刷新一下，同作者在页面上点过的样子。不能早刷：正文模型
   // 那一轮还停着。
   await page.reload();

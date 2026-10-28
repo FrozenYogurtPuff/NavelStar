@@ -1,14 +1,14 @@
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { APPROVE_REWRITE_LABEL, APPROVE_REWRITE_TITLE, handoffConflictLine, unrecordedHint, unrecordedLine, type Handoff, type HandoffSave, type HandoffShape } from "../api/handoffs";
+import { handoffConflictLine, unrecordedHint, type Handoff, type HandoffSave, type HandoffShape } from "../api/handoffs";
 import { LAYER } from "../layers";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
-import { draftOf, LOCKED_HINT, sameDraft, sheetFrom, type Draft } from "./handoffEdit";
-import { BUTTON, HandoffHead, Paragraphs, PRIMARY, UnrecordedButtons, UnrecordedLines, WEAK } from "./handoffParts";
+import { draftOf, sameDraft, sheetFrom, type Draft } from "./handoffEdit";
+import { BUTTON, EditButton, HandoffHead, Paragraphs, PRIMARY, RewriteButton, StartWritingButton, UnrecordedButtons, UnrecordedLines, WEAK } from "./handoffParts";
 import { HandoffSheet, SheetGroupTitle } from "./handoffSheet";
-import { ParagraphLink, ParagraphLinkContext, type ParagraphLinks } from "./paragraphLinks";
-import { handoffPlace, handoffPlaceJump, type LookupChapterName } from "./toolSummary";
+import { ParagraphLinkContext, type ParagraphLinks } from "./paragraphLinks";
+import type { LookupChapterName } from "./toolSummary";
 
 /**
  * 交接单对话框（作者 10-28：「发挥你的设计感，重新设计一下交接单卡……如果你觉得点击后打开modal显示更合适，那就改成modal」；单子 order-fe-handoff-redesign）。
@@ -19,10 +19,11 @@ import { handoffPlace, handoffPlaceJump, type LookupChapterName } from "./toolSu
  *   `settings/focusTrap.ts` 那两个函数；Esc、右上「×」、点遮罩都关。遮罩、白底、圆角、阴影同它。
  * - **有没存的改动时先不关**：底栏换成一行「有没保存的改动」+「保存」「放弃改动」，不用浏览器的 confirm。
  * - 宽 `min(720px, 100vw - 32px)`、高最多 85vh，中间那段自己滚；窗口窄于 640px 铺满。
- * - 头部：抬头那一行、写在哪（章名可点：关框、跳到正文那一处，同回复里段号链接那一路）。中间一栏约 37 个字宽居中，分「任务 / 人物 / 约束 / 交接笔记」四组；
- *   没记进清单的正文单成一组摆在最前。要照应的前文每一处是段号链接。
- * - 底栏：待批准时「批准，开始写」（有没记进去的正文时退成浅色「批准，重新写」，同卡上的主次）、「改」、「不要了」（弱一档）、「关闭」；改的时候「保存」「取消」；
- *   在写 / 写好了 / 不要了只读，只有「关闭」（写好了另加「看写好的那一条」）。版本冲突那一句在底栏上面。
+ * - 头部只有抬头那一行和右上「×」（返修 fix2；~~写在哪那一行~~挪进「任务」那一组的第一格，章名照旧可点：关框、跳到正文那一处，同回复里段号链接那一路）。
+ *   中间一栏约 37 个字宽居中，分「任务 / 人物 / 约束 / 交接笔记」四组；没记进清单的正文单成一组摆在最前。要照应的前文每一处是段号链接。
+ * - 底栏只摆动作（作者 10-28 返修 fix2：「展开后右下角不需要关闭按钮，右上角已经有了」；~~「关闭」~~）：待批准时「✓ 开始撰写」（绿；有没记进去的正文时
+ *   退成浅色「重新撰写」，同卡上的主次）、「✎ 修改」、「舍弃」（弱一档）；改的时候「保存」「取消」；写好了「查看正文」；在写 / 已舍弃只读、没有动作，底栏整条
+ *   不画。版本冲突那一句在底栏上面。
  * - **改（原位）**：每一格就在它的位置变成框，组、标题、先后、间距不动；能改的空格子也摆出来，摆在它本来的先后上。框跟着字长高、字号行高同显示时。
  *   「写在哪」「要照应的前文」照旧显示，旁边一句「跟 AI 说才能改」。存的时候带照着改的那一版的版本号、整份替换（`sheetFrom`）；409 之后上层把现在那一份换上来，
  *   框里作者改的留着，和现在那一版不一样的那几格框下面写一行「现在那一版：…」。
@@ -40,13 +41,13 @@ export type HandoffDialogProps = {
   /** 卡上那几样动作（不要了、再记一次、复制）回来的那一句，框里也摆。 */
   note: string | null;
   onSave: (version: number, sheet: HandoffShape) => Promise<HandoffSave>;
-  /** 同卡上那一颗「批准，开始写」：同一个回调。 */
+  /** 同卡上那一颗「开始撰写」：同一个回调。 */
   onApprove: () => void;
-  /** 不要了：成了回 `true`（框跟着关）。 */
+  /** 舍弃：成了回 `true`（框跟着关）。 */
   onDiscard: () => Promise<boolean>;
   onRecord: () => void;
   onCopy: () => void;
-  /** 写好了：「看写好的那一条」（先关框）。不给就不画。 */
+  /** 写好了：「查看正文」（先关框）。不给就不画。 */
   onRevealWritten: (() => void) | null;
   /** 卡上点「改」开的框：一打开就是改的样子（返修 fix1）；放大图标开的是看的样子。 */
   startEditing?: boolean;
@@ -178,8 +179,6 @@ export function HandoffDialog(props: HandoffDialogProps) {
     setEditing((was) => (was === null ? was : { ...was, draft: { ...was.draft, [key]: event.target.value } }));
 
   const current = conflict ? draftOf(handoff) : null;
-  const place = handoffPlace(handoff.handoff, lookupChapterName, true);
-  const placeJump = handoffPlaceJump(handoff.handoff, lookupChapterName);
   const written = handoff.status === "written" && onRevealWritten !== null;
   const footer = confirmClose ? (
     <>
@@ -210,81 +209,59 @@ export function HandoffDialog(props: HandoffDialogProps) {
         {conflict ? "不存了，用现在这一版" : "取消"}
       </button>
     </>
-  ) : (
+  ) : pending ? (
     <>
-      {pending && (
-        <>
-          {/* 有没记进去的正文时：「加入提议列表」不花钱是主的（在上面那一组里），再批一次是让正文模型重写，退成浅色（同卡上）。 */}
-          {handoff.unrecordedProse === null ? (
-            <button
-              type="button"
-              className={PRIMARY}
-              disabled={approveBlocked !== null}
-              onClick={() => {
-                onApprove();
-                onClose();
-              }}
-            >
-              批准，开始写
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-handoff-approve-rewrite=""
-              className={BUTTON}
-              title={APPROVE_REWRITE_TITLE}
-              disabled={approveBlocked !== null}
-              onClick={() => {
-                onApprove();
-                onClose();
-              }}
-            >
-              {APPROVE_REWRITE_LABEL}
-            </button>
-          )}
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => {
-              const initial = draftOf(handoff);
-              setEditing({ base: handoff.version, draft: initial, initial });
-              setSaveNote(null);
-            }}
-          >
-            改
-          </button>
-          <button
-            type="button"
-            className={WEAK}
-            disabled={discarding}
-            onClick={() => {
-              void onDiscard().then((done) => {
-                if (done && alive.current) onClose();
-              });
-            }}
-          >
-            不要了
-          </button>
-        </>
-      )}
-      {written && (
-        <button
-          type="button"
-          data-handoff-reveal=""
-          className={BUTTON}
+      {/* 有没记进去的正文时：「加入提议列表」不花钱是主的（在上面那一组里），再写一次是让正文模型重写，退成浅色（同卡上）。 */}
+      {handoff.unrecordedProse === null ? (
+        <StartWritingButton
+          disabled={approveBlocked !== null}
           onClick={() => {
+            onApprove();
             onClose();
-            onRevealWritten?.();
           }}
-        >
-          看写好的那一条
-        </button>
+        />
+      ) : (
+        <RewriteButton
+          disabled={approveBlocked !== null}
+          onClick={() => {
+            onApprove();
+            onClose();
+          }}
+        />
       )}
-      <button type="button" className={`${BUTTON} ml-auto`} onClick={onClose}>
-        关闭
+      <EditButton
+        onClick={() => {
+          const initial = draftOf(handoff);
+          setEditing({ base: handoff.version, draft: initial, initial });
+          setSaveNote(null);
+        }}
+      />
+      <button
+        type="button"
+        className={`${WEAK} ml-auto`}
+        disabled={discarding}
+        onClick={() => {
+          void onDiscard().then((done) => {
+            if (done && alive.current) onClose();
+          });
+        }}
+      >
+        舍弃
       </button>
     </>
-  );
+  ) : written ? (
+    <button
+      type="button"
+      data-handoff-reveal=""
+      className={BUTTON}
+      onClick={() => {
+        onClose();
+        onRevealWritten?.();
+      }}
+    >
+      查看正文
+    </button>
+  ) : null;
 
   const notes = [saveNote, note].filter((one): one is string => one !== null);
 
@@ -320,36 +297,16 @@ export function HandoffDialog(props: HandoffDialogProps) {
                 <Glyph name="close" />
               </button>
             </div>
-            {place !== null && (
-              <p data-handoff-place="" className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-[12px] leading-5 text-[#8a7f75]">
-                <span>
-                  <span className="text-[#a0958a]">写在哪 · </span>
-                  {placeJump !== null && place.startsWith(placeJump.label) ? (
-                    <>
-                      <ParagraphLink chapterId={placeJump.chapterId} from={placeJump.from} to={placeJump.to} label={placeJump.label} />
-                      {place.slice(placeJump.label.length)}
-                    </>
-                  ) : (
-                    place
-                  )}
-                </span>
-                {editing !== null && (
-                  <span data-handoff-row-hint="" className="text-[11px] leading-4 text-[#a0958a]">
-                    {LOCKED_HINT}
-                  </span>
-                )}
-              </p>
-            )}
           </header>
 
           <div data-handoff-dialog-body="" className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-[560px] space-y-7 px-6 py-5">
               {handoff.unrecordedProse !== null && (
-                <section data-handoff-group="unrecorded" aria-label="写好的内容（没能加入提议列表）">
-                  <SheetGroupTitle density="dialog">写好的内容（没能加入提议列表）</SheetGroupTitle>
+                <section data-handoff-group="unrecorded" aria-label="写好的内容（还没放进提议列表）">
+                  <SheetGroupTitle density="dialog">写好的内容（还没放进提议列表）</SheetGroupTitle>
                   <div className="mt-3 space-y-2">
                     <div>
-                      <UnrecordedLines line={unrecordedLine(handoff.lastError)} hint={unrecordedHint(handoff.unrecordedProse)} />
+                      <UnrecordedLines reason={handoff.lastError?.message ?? null} hint={unrecordedHint(handoff.unrecordedProse)} />
                     </div>
                     <div data-handoff-unrecorded-full="" className="break-words text-[14px] leading-[1.85] text-[#3f3934]" style={{ whiteSpace: "pre-wrap" }}>
                       <Paragraphs text={handoff.unrecordedProse} />
@@ -386,16 +343,18 @@ export function HandoffDialog(props: HandoffDialogProps) {
               ))}
             </div>
           )}
-          <footer className="shrink-0 border-t border-[#e1d8ce] px-6 py-3">
-            <div data-handoff-dialog-actions="" className="flex flex-wrap items-center gap-2">
-              {footer}
-            </div>
-            {pending && editing === null && !confirmClose && approveBlocked !== null && (
-              <p data-handoff-approve-blocked="" className="mt-1 text-[11px] leading-4 text-[#a0958a]">
-                {approveBlocked}
-              </p>
-            )}
-          </footer>
+          {footer !== null && (
+            <footer className="shrink-0 border-t border-[#e1d8ce] px-6 py-3">
+              <div data-handoff-dialog-actions="" className="flex flex-wrap items-center gap-2">
+                {footer}
+              </div>
+              {pending && editing === null && !confirmClose && approveBlocked !== null && (
+                <p data-handoff-approve-blocked="" className="mt-1 text-[11px] leading-4 text-[#a0958a]">
+                  {approveBlocked}
+                </p>
+              )}
+            </footer>
+          )}
         </ParagraphLinkContext.Provider>
       </div>
     </div>,

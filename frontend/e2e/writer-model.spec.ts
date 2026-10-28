@@ -191,21 +191,24 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
   await expect(card).toHaveAttribute("data-handoff-status", "pending", { timeout: 15_000 });
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 1 版");
   await expect(card.locator("[data-handoff-goal]")).toHaveText(AI_GOAL);
-  await expect(card.locator("[data-handoff-place]")).toHaveText("第3章 青绫纸 · 在第 2 段后插入");
+  await expect(card.locator("[data-handoff-place]")).toHaveText("第3章 青绫纸 · 插在第 2 段之后");
   // 几格在交接单对话框里（10-28 起卡上是摘要，单子 order-fe-handoff-redesign）。
   await card.getByRole("button", { name: "放大看交接单" }).click();
   const dialog = page.getByRole("dialog", { name: "交接单" });
-  await expect(dialog.locator("[data-handoff-place]")).toHaveText(`写在哪 · 第3章 青绫纸 · 在第 2 段后插入 · 「${HEAD}」`);
+  // 写在哪是「任务」那一组第一格（返修 fix2；~~对话框头部那一行~~），段落开头那几个字退成下面一行小字。
+  await expect(dialog.locator('[data-handoff-row="place"] [data-handoff-where]')).toHaveText("第3章 青绫纸 · 插在第 2 段之后");
+  await expect(dialog.locator('[data-handoff-row="place"] [data-handoff-opening]')).toHaveText(`第 2 段开头：「${HEAD}」`);
   await expect(dialog.locator('[data-handoff-row="details"] li').first()).toHaveText(`· ${MARKER}`);
   expect(provider.writerSeen).toHaveLength(0);
 
   // 作者在框里改一格（要完成什么），存：真 PATCH，读回来是第 2 版（卡上只写第几版，作者 10-27）；库里那一份是第 2 版、最后是作者改的。
-  await dialog.getByRole("button", { name: "改", exact: true }).click();
+  await dialog.getByRole("button", { name: "修改", exact: true }).click();
   await dialog.getByLabel("要完成什么").fill(AUTHOR_GOAL);
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 2 版");
   await expect(dialog.locator('[data-handoff-row="goal"] dd')).toHaveText(AUTHOR_GOAL);
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  // 底栏没有「关闭」了（返修 fix2），右上 × 关。
+  await dialog.getByRole("button", { name: "关闭交接单", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(card.locator("[data-handoff-goal]")).toHaveText(AUTHOR_GOAL);
   // 卡上「第 2 版」是 PATCH 回包画的，交接单那一行已经写了；可这条对话是第一轮收尾时才存下来的，作者改卡比它快时列表里还没有它。
@@ -216,7 +219,7 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
 
   // 批准：发一轮（作者那句「批准交接单（第 2 版），开始写」）；正文那一边吐完两块就停住——进行中那一行另起一行写正文模型在写、已写多少字（不是 0），和对话那一行分开。
   provider.holdWriter();
-  await card.getByRole("button", { name: "批准，开始写" }).click();
+  await card.getByRole("button", { name: "开始撰写" }).click();
   const approving = rounds(page).nth(1);
   await expect(approving.getByText("批准交接单（第 2 版），开始写")).toBeVisible({ timeout: 15_000 });
   const writing = approving.locator('[data-round-writer-live="writing"]');
@@ -305,7 +308,7 @@ test("没选正文模型：照样起草、批准，交给这一轮的对话模�
   await send(page, "接着写拆信之前那一下");
   const card = rounds(page).first().locator("[data-handoff-card]");
   await expect(card).toHaveAttribute("data-handoff-status", "pending", { timeout: 30_000 });
-  await card.getByRole("button", { name: "批准，开始写" }).click();
+  await card.getByRole("button", { name: "开始撰写" }).click();
   const approving = rounds(page).nth(1);
   await expect(approving.getByText(PLAN.reply ?? "")).toBeVisible({ timeout: 30_000 });
   const prose = approving.locator("[data-round-writer-usage]");

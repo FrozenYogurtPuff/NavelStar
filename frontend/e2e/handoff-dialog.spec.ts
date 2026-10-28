@@ -148,7 +148,7 @@ async function shoot(target: Locator, name: string): Promise<void> {
   await target.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("打开对话框：宽 ≥ 600、四组先后、成段的格每段首字缩进两个字；点「改」标题先后不变、框不出内部滚动；改一格存 → 版本加一；有没存的改动 Esc 不关", async ({
+test("打开对话框：宽 ≥ 600、四组先后、写在哪在「任务」组第一格（表头只留抬头）、成段的格每段首字缩进两个字；底栏只有开始撰写 / 修改 / 舍弃（没有「关闭」）；点「修改」标题先后不变、框不出内部滚动；改一格存 → 版本加一；有没存的改动 Esc 不关；× / Esc 照旧关", async ({
   page,
   world,
   provider,
@@ -173,12 +173,21 @@ test("打开对话框：宽 ≥ 600、四组先后、成段的格每段首字缩
     const starts = await paragraphStarts(body, text.split("\n"));
     for (const [index, start] of starts.entries()) expect(Math.abs(start - 2 * fontSize), `${key} 第 ${index + 1} 段首字离左边 ${start}`).toBeLessThanOrEqual(2);
   }
+  // 表头只留抬头（返修 fix2）：写在哪挪进「任务」那一组第一格，段落开头那几个字退成下面一行小字。
+  const header = (await dialog.locator("header").textContent()) ?? "";
+  for (const word of ["青绫纸", "段", "插"]) expect(header, word).not.toContain(word);
+  await expect(dialog.locator('[data-handoff-group="task"] [data-handoff-row]').first()).toHaveAttribute("data-handoff-row", "place");
+  await expect(dialog.locator('[data-handoff-row="place"] [data-handoff-where]')).toHaveText("第3章 青绫纸 · 插在第 2 段之后");
+  await expect(dialog.locator('[data-handoff-row="place"] [data-handoff-opening]')).toHaveText(/^第 2 段开头：「.+」$/);
+  // 底栏只摆动作，没有「关闭」（右上 × 就够了）。
+  await expect(dialog.locator("[data-handoff-dialog-actions] button")).toHaveText(["开始撰写", "修改", "舍弃"]);
+  await expect(dialog.getByRole("button", { name: "关闭", exact: true })).toHaveCount(0);
   await page.mouse.move(2, 2);
   await shoot(dialog, "1-dialog.png");
 
-  // 点「改」：每一格就在原来的位置变成框，标题从上到下的先后不变；框跟着字长高，不出内部滚动。
+  // 点「修改」：每一格就在原来的位置变成框，标题从上到下的先后不变；框跟着字长高，不出内部滚动。
   const before = await titleOrder(dialog);
-  await dialog.getByRole("button", { name: "改", exact: true }).click();
+  await dialog.getByRole("button", { name: "修改", exact: true }).click();
   await expect(dialog).toHaveAttribute("data-editing", "");
   expect(await titleOrder(dialog)).toEqual(before);
   const boxes = dialog.locator("textarea");
@@ -199,7 +208,7 @@ test("打开对话框：宽 ≥ 600、四组先后、成段的格每段首字缩
   await expect(dialog.locator('[data-handoff-row="goal"] dd [data-handoff-paragraph]')).toHaveText(NEW_GOAL.split("\n"));
 
   // 有没存的改动：Esc 不关，底栏换成「有没保存的改动」；「放弃改动」才关，库里还是刚存的那一版。
-  await dialog.getByRole("button", { name: "改", exact: true }).click();
+  await dialog.getByRole("button", { name: "修改", exact: true }).click();
   await dialog.getByLabel("思路").fill("随手改了一句");
   await page.keyboard.press("Escape");
   await expect(dialog.locator("[data-handoff-unsaved]")).toHaveText("有没保存的改动");
@@ -208,6 +217,15 @@ test("打开对话框：宽 ≥ 600、四组先后、成段的格每段首字缩
   await expect(dialog).toHaveCount(0);
   await expect(card).toHaveAttribute("data-handoff-version", "2");
   await expect(card.locator("[data-handoff-goal] [data-handoff-paragraph]")).toHaveText(NEW_GOAL.split("\n"));
+
+  // 没有改动时 × 关、Esc 关（底栏没有「关闭」了，返修 fix2）。
+  for (const close of ["×", "Escape"] as const) {
+    await card.getByRole("button", { name: "放大看交接单" }).click();
+    await expect(dialog).toBeVisible();
+    if (close === "×") await dialog.getByRole("button", { name: "关闭交接单", exact: true }).click();
+    else await page.keyboard.press("Escape");
+    await expect(dialog, close).toHaveCount(0);
+  }
 });
 
 test("点要照应的前文那一处：框关了，正文跳到那几段（同回复里段号链接）", async ({ page, world, provider }) => {
@@ -228,11 +246,11 @@ test("点要照应的前文那一处：框关了，正文跳到那几段（同�
   await expect(page.locator("[data-paragraph-jump]")).toHaveAttribute("data-paragraph-jump", `${paragraphs[4].start}:${paragraphs[4].end}`, { timeout: 10_000 });
 });
 
-test("在框里点「批准，开始写」：框关上，交接单进入在写（假正文模型那一路），写完是写好了", async ({ page, world, provider }) => {
+test("在框里点「开始撰写」：框关上，交接单进入在写（假正文模型那一路），写完是写好了", async ({ page, world, provider }) => {
   test.setTimeout(150_000);
   const { card, dialog } = await openDialog(page, world, provider);
   provider.holdWriter();
-  await dialog.getByRole("button", { name: "批准，开始写", exact: true }).click();
+  await dialog.getByRole("button", { name: "开始撰写", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(rounds(page).nth(1).getByText("批准交接单（第 1 版），开始写")).toBeVisible({ timeout: 15_000 });
   await expect(card).toHaveAttribute("data-handoff-status", "writing", { timeout: 30_000 });

@@ -166,7 +166,7 @@ export async function saveHandoff(
 
 export type HandoffDiscard = { readonly kind: "ok" } | { readonly kind: "failed"; readonly message: string };
 
-/** 「不要了」（`POST …/discard`）：待批准 → 不要了。 */
+/** 「舍弃」（`POST …/discard`；~~不要了~~，作者 10-28 返修 fix2 改字）：待批准 → 已舍弃。 */
 export async function discardHandoff(threadId: string, handoffId: string, baseFetch: typeof fetch = fetch): Promise<HandoffDiscard> {
   try {
     const response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}/discard`, {
@@ -235,36 +235,37 @@ export async function recordHandoff(threadId: string, handoffId: string, baseFet
 }
 
 /**
- * 卡上那一行：正文模型写好了、没记进清单（`unrecordedProse` 有）。原因是 `lastError`；改过交接单以后那一句清掉了，就只说没加进去。字照作者 10-28
- * （「「再记一次」和「复制正文」看不懂，不是人话，改」；单子 order-fe-handoff-redesign-fix1 那张表）：~~「正文写好了，没记进清单」~~。
+ * 正文模型写好了、没记进清单（`unrecordedProse` 有）那一块的标题（作者 10-28 返修 fix2：贴了那一块说「这个我没懂」）。为什么没放进去另起一行，那一句是
+ * 后端给的（`lastError`，改过交接单以后清掉了就不写）。~~「写好了，但没能加入提议列表：原因」拼成一行~~（`unrecordedLine`）；更早 ~~「正文写好了，没记进清单」~~。
  */
-export function unrecordedLine(lastError: Handoff["lastError"]): string {
-  return lastError === null ? "写好了，但没能加入提议列表。" : `写好了，但没能加入提议列表：${lastError.message}`;
-}
+export const UNRECORDED_TITLE = "写好了，还没放进提议列表";
 
 /**
- * 那一行下面那一句小字：作者接下来怎么办（单子 order-be-keep-unrecorded-prose-fix1）。正文里有一行开头带着段号标记（`[N] `，同后端
- * `agent_tools.marked_lines` 那一条规矩）的，照原样再记也是同一道挡，只能复制下来删掉标记；别的多半是位置对不上，跟 AI 说写在哪。
+ * 标题、原因下面那一句小字：作者接下来怎么办（单子 order-be-keep-unrecorded-prose-fix1；返修 fix2 改字）。正文里有一行开头带着段号标记（`[N] `，同后端
+ * `agent_tools.marked_lines` 那一条规矩）的，照原样再记也是同一道挡，只能复制下来删掉标记；别的多半是位置对不上，跟 AI 说放在哪、或者自己贴。
  */
 export function unrecordedHint(prose: string): string {
   return /^\s*\[\d+\] /m.test(prose)
     ? "复制下来删掉开头的标记再用。"
-    : "位置不对的话，跟 AI 说写在哪，它改好交接单后再点「加入提议列表」。";
+    : "可以跟 AI 说放在哪，它改好位置后点「加入提议列表」；也可以复制下来自己贴。";
 }
 
-/** 有没记进去的正文时「批准」那一颗（单子 order-be-keep-unrecorded-prose-fix1）：再批一次是让正文模型重写、要花钱，退成浅色，字和悬停说清。 */
-export const APPROVE_REWRITE_LABEL = "批准，重新写";
+/**
+ * 有没记进去的正文时「开始撰写」那一颗（单子 order-be-keep-unrecorded-prose-fix1）：再写一次是让正文模型重写、要花钱，退成浅色（同「修改」），字和悬停说清。
+ * ~~批准，重新写~~（作者 10-28 返修 fix2：「批准，开始写 -> 开始撰写」，这一颗跟着改）。
+ */
+export const APPROVE_REWRITE_LABEL = "重新撰写";
 export const APPROVE_REWRITE_TITLE = "交给正文模型重写一遍";
 
 /** 只读锁定时「加入提议列表」（~~再记一次~~，返修 fix1 改字）点不了，悬停那一句（同后端 `RECORD_READONLY` 的意思）。 */
 export const RECORD_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，换到「允许修改」才能加入提议列表";
 
-/** 卡上的状态那几个字（单子：待批准 / 在写 / 写好了 / 不要了）。 */
+/** 卡上的状态那几个字（单子：待批准 / 在写 / 写好了 / 已舍弃；~~不要了~~，作者 10-28 返修 fix2：「·不要了 -> ·已舍弃」）。 */
 export const HANDOFF_STATUS_LABELS: Readonly<Record<HandoffStatus, string>> = {
   pending: "待批准",
   writing: "在写",
   written: "写好了",
-  discarded: "不要了",
+  discarded: "已舍弃",
 };
 
 /**
@@ -280,13 +281,13 @@ export function approveHandoffText(version: number): string {
 }
 
 /**
- * 只读锁定时「批准」点不了，写明为什么（单子 order-fe-ai-modes 第 3 条）。~~「全局锁定开着……关掉全局锁定再批准」~~：10-26 起是三个模式里的那一档，
- * 换档在协作栏左下角那个下拉里。
+ * 只读锁定时「开始撰写」点不了，写明为什么（单子 order-fe-ai-modes 第 3 条）。~~「全局锁定开着……关掉全局锁定再批准」~~：10-26 起是三个模式里的那一档，
+ * 换档在协作栏左下角那个下拉里。~~「……再批准」~~：按钮返修 fix2 改叫「开始撰写」，这一句跟着说按钮上的字。
  */
-export const APPROVE_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，AI 不能写正文。换到「允许修改」再批准。";
+export const APPROVE_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，AI 不能写正文。换到「允许修改」再开始撰写。";
 
-/** 这一轮还在跑时「批准」点不了：批准是另发一轮，等这一轮说完。 */
-export const APPROVE_BLOCKED_BY_RUNNING = "这一轮还没说完，等它说完再批准。";
+/** 这一轮还在跑时「开始撰写」点不了：那是另发一轮，等这一轮说完。 */
+export const APPROVE_BLOCKED_BY_RUNNING = "这一轮还没说完，等它说完再开始撰写。";
 
 /** 409 时那一句：作者照着改的那一版已经不是现在的了；作者改的没丢。 */
 export function handoffConflictLine(mine: number, current: number | null): string {

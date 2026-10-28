@@ -1943,6 +1943,43 @@ export function handoffPlaceJump(args: unknown, lookupChapterName: LookupChapter
   return { chapterId, label, from: span.from, to: span.to };
 }
 
+/** 交接单卡、对话框里「写在哪」那一格：说在哪的那一句，和段落开头那几个字（没有是 `null`）。 */
+export type HandoffWhere = { readonly place: string; readonly opening: string | null };
+
+/**
+ * 交接单卡、对话框里「写在哪」那一格（作者 10-28 返修 fix2：「第3章 青绫纸•在第2段后插入•「信是用旧年的青绫纸封的。」……显示内容太多了」；单子
+ * order-fe-handoff-redesign-fix2）：说人话、不拼接——「第3章 青绫纸 · 插在第 2 段之后」「第3章 青绫纸 · 插在这一章最前面」「第3章 青绫纸 · 换掉第 2–4 段」
+ * 「新的一章《拆信》 · 到第一卷 · 排在「名册」之后」。段落开头那几个字（`head`，段号核对用的）另交一句「第 2 段开头：「…」」（`opening`；插在最前、新的一章
+ * 没有），卡收起时不画。说法同后端交给正文模型那一句（`writer.py`：「插在第 N 段（开头「…」）后面」「换掉第 a–b 段」）。
+ *
+ * 回复里那一步的摘要（`writeProseSummary`）、「过程」里那一行照旧走 `handoffPlace`：同提议改正文那一套说法。认不出回 `null`。
+ */
+export function handoffWhere(args: Dict, lookupChapterName: LookupChapterName): HandoffWhere | null {
+  if (requiredString(args, "action") === "new_chapter") {
+    const title = requiredString(args, "title");
+    if (title === null) return null;
+    const volume =
+      args.volume_id === null || args.volume_id === undefined ? "卷外" : chapterName(String(args.volume_id), lookupChapterName, "一卷");
+    const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
+    return after === null ? null : { place: `新的一章《${title}》 · 到${volume} · ${after}`, opening: null };
+  }
+  const chapterId = requiredString(args, "chapter_id");
+  const span = textChangeSpans(args).find((one) => one.of !== "delete");
+  if (chapterId === null || span === undefined) return null;
+  const at =
+    span.of === "after"
+      ? span.index === 0
+        ? "插在这一章最前面"
+        : `插在第 ${span.index} 段之后`
+      : span.from === span.to
+        ? `换掉第 ${span.from} 段`
+        : `换掉第 ${span.from}–${span.to} 段`;
+  const first = span.of === "after" ? span.index : span.from;
+  // `head` 照 read_chapter 那一条连行首的 `[N] ` 抄进来的（同后端 `without_marker`）：给作者看的这一句不带它。
+  const head = typeof args.head === "string" ? args.head.replace(/^\[\d+\] /, "").trim() : "";
+  return { place: `${chapterName(chapterId, lookupChapterName)} · ${at}`, opening: first > 0 && head !== "" ? `第 ${first} 段开头：「${head}」` : null };
+}
+
 /** 「交给正文模型写 · 第三章 · 在第 5 段后插入 · 约 3000 字」。写在哪认不出就退回工具名（`null`），字数没给就不写那一截。 */
 function writeProseSummary(args: Dict, lookupChapterName: LookupChapterName, head = WRITE_PROSE_HEAD): string | null {
   const place = handoffPlace(args, lookupChapterName);

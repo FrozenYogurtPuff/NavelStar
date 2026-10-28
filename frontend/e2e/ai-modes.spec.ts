@@ -222,7 +222,7 @@ test("换到「允许修改·连贯」：交接单起草了就写、卡上写「
   // ~~「连贯修改：没等你批，直接写了」~~：作者 10-27「不需要解释，直接写模式名即可」。
   await expect(card1.locator("[data-handoff-approved-by]")).toHaveText("连贯修改");
   await expect(card1.locator('[data-handoff-approved-by="continuous"]')).toHaveCount(1);
-  await expect(card1.getByRole("button", { name: "批准，开始写" })).toHaveCount(0);
+  await expect(card1.getByRole("button", { name: "开始撰写" })).toHaveCount(0);
   await expect(second.locator("[data-proposed-item-id]")).toHaveCount(1, { timeout: 15_000 });
   expect(provider.writerSeen.map((one) => one.text.includes(MARKER_1))).toEqual([true]);
   await settled(second);
@@ -240,7 +240,7 @@ test("换到「允许修改·连贯」：交接单起草了就写、卡上写「
   await expect(third.getByText(PLAN_2.drafted ?? "")).toBeVisible({ timeout: 30_000 });
   const card2 = third.locator("[data-handoff-card]");
   await expect(card2).toHaveAttribute("data-handoff-status", "pending", { timeout: 15_000 });
-  await expect(card2.getByRole("button", { name: "批准，开始写" })).toBeEnabled();
+  await expect(card2.getByRole("button", { name: "开始撰写" })).toBeEnabled();
   await expect(card2.locator("[data-handoff-approved-by]")).toHaveCount(0);
   await settled(third);
   await expect(third.locator("[data-round-mode]")).toHaveText("允许修改·复核");

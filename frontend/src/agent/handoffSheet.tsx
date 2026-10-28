@@ -4,7 +4,7 @@ import { HANDOFF_LABELS, handoffRows } from "./handoff";
 import { EDIT_HINTS, editable, LOCKED_HINT, type Draft } from "./handoffEdit";
 import { Bullets, FIELD, GrowingField, Paragraphs } from "./handoffParts";
 import { ParagraphLink } from "./paragraphLinks";
-import { handoffRef, handoffRefJump, type LookupChapterName } from "./toolSummary";
+import { handoffPlaceJump, handoffRef, handoffRefJump, handoffWhere, type HandoffWhere, type LookupChapterName } from "./toolSummary";
 
 /**
  * 交接单那几格，分「任务 / 人物 / 约束 / 交接笔记」四组（作者 10-28「重新设计一下交接单卡」；单子 order-fe-handoff-redesign）。**对话框里、卡上展开都画这
@@ -14,7 +14,8 @@ import { handoffRef, handoffRefJump, type LookupChapterName } from "./toolSummar
  * - `card`：卡上小窗里，字号收一档——正文一律 13px，标题 12px 粗一档，组名同对话框的样子小一号；不并排；格与格 12px。
  *
  * 成段的两格（要完成什么、思路）每段首字缩进两个字；一条一条的圆点悬挂缩进；要照应的前文每一处是段号链接（`ParagraphLink`，挂在哪一层就照哪一层跳：对话框里
- * 先关框再跳，卡上直接跳）。「写在哪」不在这里：对话框在头部、卡上在抬头下面那一行。
+ * 先关框再跳，卡上直接跳）。「写在哪」是「任务」那一组的第一格（作者 10-28 返修 fix2：「第3章 青绫纸•在第2段后插入 这部分可以展示在交接单里，而不是表头」；
+ * ~~对话框在头部、卡上在抬头下面那一行~~）：说在哪的那一句（`handoffWhere`，章名可点、照上面那一路跳），段落开头那几个字退成下面一行淡色小字。
  *
  * 改（`edit`，只有对话框里给）：每一格就在它的位置变成框，组、标题、先后、间距不动；能改的空格子也摆出来，摆在它本来的先后上；「要照应的前文」照旧显示，
  * 旁边一句「跟 AI 说才能改」。409 之后现在那一版和框里不一样的那几格，框下面一行「现在那一版：…」。
@@ -33,7 +34,7 @@ export type SheetEdit = {
 
 /** 四组和每组里那几格（`HANDOFF_LABELS` 的键）。 */
 const GROUPS: readonly { id: string; label: string; keys: readonly (keyof typeof HANDOFF_LABELS)[]; pair?: boolean }[] = [
-  { id: "task", label: "任务", keys: ["goal", "length"] },
+  { id: "task", label: "任务", keys: ["place", "goal", "length"] },
   { id: "people", label: "人物", keys: ["viewpoint", "characters"], pair: true },
   { id: "rules", label: "约束", keys: ["avoid", "refs", "details"] },
   { id: "notes", label: "交接笔记", keys: ["approach", "open_questions"] },
@@ -64,6 +65,8 @@ export function HandoffSheet({
 }) {
   const look = LOOK[density];
   const rows = handoffRows(handoff.handoff, lookupChapterName);
+  const where = handoffWhere(handoff.handoff, lookupChapterName);
+  const whereJump = handoffPlaceJump(handoff.handoff, lookupChapterName);
   const byKey = new Map(rows.map((row) => [row.key, row]));
   const refs = handoff.handoff.refs.flatMap((ref) => {
     const label = handoffRef(ref, lookupChapterName);
@@ -99,6 +102,8 @@ export function HandoffSheet({
               textClass={sheetTextClass(key, density)}
               onChange={edit.onChange(key as keyof Draft)}
             />
+          ) : key === "place" && where !== null ? (
+            <WhereText where={where} jump={whereJump} />
           ) : key === "refs" ? (
             <Bullets items={refs} />
           ) : row === undefined ? null : "text" in row ? (
@@ -124,6 +129,31 @@ export function HandoffSheet({
           </section>
         );
       })}
+    </>
+  );
+}
+
+/**
+ * 「写在哪」那一格的字：「第3章 青绫纸 · 插在第 2 段之后」，章名是段号链接（落点那一段）；下面一行淡色小字「第 2 段开头：「…」」。
+ */
+function WhereText({ where, jump }: { where: HandoffWhere; jump: ReturnType<typeof handoffPlaceJump> }) {
+  return (
+    <>
+      <span data-handoff-where="">
+        {jump !== null && where.place.startsWith(jump.label) ? (
+          <>
+            <ParagraphLink chapterId={jump.chapterId} from={jump.from} to={jump.to} label={jump.label} />
+            {where.place.slice(jump.label.length)}
+          </>
+        ) : (
+          where.place
+        )}
+      </span>
+      {where.opening !== null && (
+        <span data-handoff-opening="" className="mt-0.5 block text-[11px] leading-4 text-[#a0958a]">
+          {where.opening}
+        </span>
+      )}
     </>
   );
 }
