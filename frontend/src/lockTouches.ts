@@ -445,7 +445,7 @@ function many(kind: LockKind, key: string): Toucher {
 }
 
 /** 后端 `_text_spans`：一条正文提议改到哪几截（UTF-16）。挨着的也算：插在两段之间的，前后两段都算碰到。 */
-function textSpans(chapterText: string, target: Row): [number, number][] {
+export function textSpans(chapterText: string, target: Row): [number, number][] {
   const spans = manuscriptParagraphRanges(chapterText).map((range): [number, number] => [range.from, range.to]);
   const count = spans.length;
   const after = int(target.after_paragraph);
@@ -477,10 +477,31 @@ function textSpans(chapterText: string, target: Row): [number, number][] {
 const textTouches: Toucher = (state, target) => {
   const chapterId = text(target.chapter_id);
   if (chapterId === null) return [];
+  const chapter = rows(state.work, "chapters").find((item) => item.id === chapterId);
+  return textTouchesAt(state, chapterId, chapter === undefined ? [] : textSpans(pyStr(chapter.text || ""), target));
+};
+
+/**
+ * 段号链上的一块（`planChain.ts` 的 `needs`）锁没锁：那几截已经换算回书里的位置（`chainLock.ts`）。回法同 `proposalLock`。
+ * ~~拿 `itemLock` 对着此刻的书量~~：前面几块还没采纳时，这一块的段号是叠着它们数的，对着书量会量到别的段上（单子 order-fe-chain-lock-grey）。
+ */
+export function textLockAt(
+  state: LockState,
+  chapterId: string,
+  spans: readonly (readonly [number, number])[],
+): { ref: LockTarget; how: LockHow; message: string } | null {
+  if (state.explicit.size === 0) return null;
+  for (const [ref, how] of textTouchesAt(state, chapterId, spans)) {
+    if (state.locked(ref)) return { ref, how, message: state.message(ref, how) };
+  }
+  return null;
+}
+
+/** `_text_touches` 的后半截：碰到的那几截（书里的 UTF-16 位置）已经量好时，动到哪几样——这一章，加上碰到的那几拍。 */
+function textTouchesAt(state: LockState, chapterId: string, spans: readonly (readonly [number, number])[]): Touch[] {
   const out: Touch[] = [[lockTarget("chapter", chapterId), "edit"]];
   const chapter = rows(state.work, "chapters").find((item) => item.id === chapterId);
   if (chapter === undefined) return out;
-  const spans = textSpans(pyStr(chapter.text || ""), target);
   for (const beat of listOf(chapter.beats)) {
     const range = isRow(beat) ? beat.range : undefined;
     if (!isRow(beat) || !isRow(range)) continue;
@@ -493,7 +514,7 @@ const textTouches: Toucher = (state, target) => {
     if (touched) out.push([lockTarget("beat", pyStr(beat.id)), "edit"]);
   }
   return out;
-};
+}
 
 /** 后端 `_plan_parent`：计划节点的上一级，给了上级节点就是它，没给就是那条线（payload 里连线都没给的老记法，从节点自己往上找它在的那条线）。 */
 function planParent(lineKey: string, parentKey: string, where: Where, how: LockHow): Toucher {

@@ -3220,6 +3220,27 @@ type ChangeListTabProps = {
  *   **不在这里把两者混成一份**。
  */
 /**
+ * 量锁那一份作品：章的正文换成屏幕上那一份（`drafts[id] ?? chapter.text`）。
+ *
+ * ~~`lockStateOf(planWork)`~~：`planWork` 的章正文是载入时那一份（`chapter.text`，本次会话里改过的字只在 `drafts`），节拍范围却已经跟着改过的字换算过了
+ * （`beatsByChapter`，`session.tsx` 的 `planWork`）——旧正文配新范围，量「这一条碰到哪几拍」就错位。这一章本次会话里改过字（采纳过一条提议、作者打过字）
+ * 以后，别的正文提议可能被错挡、也可能该挡的没挡。段号链「连同它依赖的那几条一起采纳」撞上的：第一块落下以后第二块被错挡在第 2 步（单子
+ * order-fe-chain-lock-grey，e2e `chain-lock.spec.ts`）。
+ *
+ * 一章都没改过就原样交回 `planWork`（`lockStateOf` 按对象认、只建一次）；改过的章换一份，没改过的章原样。
+ */
+export function lockWorkOf(planWork: Work, chapters: Readonly<Record<string, string>>): Work {
+  if (planWork.chapters.every((item) => (chapters[item.id] ?? item.text) === item.text)) return planWork;
+  return {
+    ...planWork,
+    chapters: planWork.chapters.map((item) => {
+      const text = chapters[item.id] ?? item.text;
+      return text === item.text ? item : { ...item, text };
+    }),
+  };
+}
+
+/**
  * 判定层要看的那一份「屏幕上现在是什么」（`WorkText`）。
  *
  * **提出来是为了别处也能拿到同一份。** 它本来长在 `ChangeListTab` 的 `useMemo` 里，
@@ -3479,7 +3500,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>, globa
         (kind === "concept" ? planWork.concepts : planWork.relations).filter((card) => card.type === name).length,
       conceptRelations,
       // 锁定（作者 10-21）：动到锁着的东西的那几条，「应用」灰掉、替 AI 按的那只手落空（`ChangeListPanel`）。
-      lockState: lockStateOf(planWork),
+      lockState: lockStateOf(lockWorkOf(planWork, chapters)),
       // 全局锁定（作者 10-21「全局锁定（只读模式）」）开着：每一条都那样（同一处判，`lockOfItem`）。
       globalLock,
     };

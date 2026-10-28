@@ -72,7 +72,7 @@ import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron, Glyph } from "../ui";
-import { itemLock } from "../lockTouches";
+import { chainedLock } from "../chainLock";
 import { GLOBAL_LOCK_PROPOSAL_TITLE, LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 
@@ -1053,7 +1053,7 @@ function Item({
    * 锁定（作者 10-21）：它动到的东西锁着（`lockOfItem`）——采纳那几颗（应用、仍然应用、就用这一处、连同它依赖的那几条一起采纳）灰掉、悬停说
    * 「已锁定，解锁后才能应用」，标题旁一颗小锁；「放弃」「重新抽卡」照常。作者解了锁，下一次渲染就按得下去。
    */
-  const lockTitle = lockOfItem(item, work);
+  const lockTitle = lockOfItem(item, work, chain);
   const locking = lockTitle !== null;
   const adoptTitle = autoTitle ?? lockTitle ?? (editing ? STILL_SAVING_TITLE : undefined);
   const gap = cardGapNote(cardSpotOf(item), timePoint);
@@ -1893,7 +1893,7 @@ function deckFacts(
     锁定（作者 10-21）：它动到的东西锁着——此刻没有可应用的（`adopt: null`，替 AI 按「应用」的那只手就落空、报 `CANNOT_ADOPT`），胶囊照 `targetLocked`
     摆一颗灰的、说为什么，同卡上那颗。排在「字还没存上」前面：存上了也应用不了，说锁那一句。
   */
-  const lockTitle = lockOfItem(item, work);
+  const lockTitle = lockOfItem(item, work, actions.chains.get(item.id));
   if (lockTitle !== null) return { adopt: null, undoable: false, unsaved: false, targetLocked: adopt !== null, lockedTitle: lockTitle };
   if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null, targetLocked: false, lockedTitle: null };
   return { adopt, undoable: false, unsaved: false, targetLocked: false, lockedTitle: null };
@@ -1906,10 +1906,14 @@ function deckFacts(
  *   正文改动碰到锁着节拍那一截才算，只锁了别的节拍不算。`work.lockState` 缺（夹具）或是 `null`（书里一把锁都没有）就是没锁。排在前面：全局锁定
  *   关掉它照样应用不了，说这一句。
  * - 只读锁定（三个模式里的那一档，作者 10-26；~~全局锁定（只读模式）开关~~，作者 10-21）时（「只读锁定中，换到「允许修改」才能应用」）：每一条都是。
+ *
+ * 给了 `chain`（段号链上等着前面几块的那一块，`planChain.ts` 的 `needs`）：在叠好的那一份上找它碰到的那几截、换算回书里再量，前面任一块锁着也算锁着
+ * （`chainLock.ts`；单子 order-fe-chain-lock-grey）。~~对着此刻的书直接量~~：段号是叠着前面几块数的，量错地方——不相交的节拍错灰、盖住的又不灰。
+ * 真去采纳那一道（面板的 `adopt` 里兜底那一句）不给：「连同……」逐条走到它时前面几块已经落下，段号对得上书。
  */
-function lockOfItem(item: ChangeItemView, work: WorkText): string | null {
+function lockOfItem(item: ChangeItemView, work: WorkText, chain?: PlanChain): string | null {
   const state = work.lockState ?? null;
-  if (state !== null && itemLock(state, { kind: item.kind, target: item.target, payload: item.payload }) !== null) return LOCKED_PROPOSAL_TITLE;
+  if (state !== null && chainedLock(state, item, chain) !== null) return LOCKED_PROPOSAL_TITLE;
   if (work.globalLock === true) return GLOBAL_LOCK_PROPOSAL_TITLE;
   return null;
 }

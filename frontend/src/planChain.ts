@@ -39,6 +39,11 @@ import {
   type WorkText,
 } from "./changeList";
 
+/**
+ * 链上的一步：要先落的那一条（`item`，量锁时要它的 `target`：段号是叠着它前面那几步数的，`chainLock.ts`）、它落下之前的那一份作品（`work`）。
+ */
+export type ChainStep = { readonly itemId: string; readonly item: ChangeItemView; readonly work: WorkText };
+
 /** 链上这一格是哪一种依赖：所在的线、上级、前一个兄弟。 */
 type Field = "line" | "parent" | "after";
 
@@ -50,7 +55,7 @@ export type PlanChain =
    * `work` 是这几条都当成落下之后的作品，卡上「改成什么」、live 的绿影拿它画（所属脉络写线名、不是一串 id）。
    * `steps` 是链上每一条落下之前的那一份作品（按 `itemIds` 的次序），live 给它们各画一行绿影要用。
    */
-  | { of: "needs"; itemIds: readonly string[]; hint: string; work: WorkText; steps: readonly { itemId: string; work: WorkText }[] }
+  | { of: "needs"; itemIds: readonly string[]; hint: string; work: WorkText; steps: readonly ChainStep[] }
   /**
    * 依赖的那一条拒绝了（或被替代了、过期了），链上再往下的跟着失效（口径第 5 条），只往下游传、不往上游传（作者 10-10「共进退」）。
    * 采纳不了，卡上说这一句；**状态不自动改**，作者自己拒绝它。
@@ -336,7 +341,7 @@ export function planChains(items: readonly ChangeItemView[], work: WorkText): Re
     }
     // 叠一遍：链上每一步、连同它自己，在前面几步都落下之后的作品上判得成「能照原样应用」，才给这条链。
     const extra = shadow();
-    const steps: { itemId: string; work: WorkText }[] = [];
+    const steps: ChainStep[] = [];
     let viable = true;
     for (const id of result.itemIds) {
       const step = byId.get(id);
@@ -345,7 +350,7 @@ export function planChains(items: readonly ChangeItemView[], work: WorkText): Re
         viable = false;
         break;
       }
-      steps.push({ itemId: id, work: before });
+      steps.push({ itemId: id, item: step, work: before });
     }
     if (!viable) continue;
     const full = overlay(work, extra);
@@ -392,13 +397,13 @@ function layered(
   before: readonly ChangeItemView[],
   chapterId: string,
   work: WorkText,
-): { work: WorkText; steps: { itemId: string; work: WorkText }[]; landedIds: string[] } {
+): { work: WorkText; steps: ChainStep[]; landedIds: string[] } {
   let now = work;
-  const steps: { itemId: string; work: WorkText }[] = [];
+  const steps: ChainStep[] = [];
   for (const one of before) {
     const verdict = assess(one, now);
     if (verdict.outcome !== "ready" || verdict.apply === null || verdict.apply.to !== "chapter") continue;
-    steps.push({ itemId: one.id, work: now });
+    steps.push({ itemId: one.id, item: one, work: now });
     now = withChapter(now, chapterId, verdict.apply.text);
   }
   return { work: now, steps, landedIds: steps.map((step) => step.itemId) };
