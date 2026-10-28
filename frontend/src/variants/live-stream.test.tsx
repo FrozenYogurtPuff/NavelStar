@@ -554,6 +554,9 @@ describe("提议自己流过来", () => {
     expect(document.body.textContent).toContain("夜巡");
     expect(versions.querySelector("[data-live-versions-at]")?.textContent).toBe("1/2");
     expect(within(versions).getByRole("button", { name: "看第 2 版" })).toBeEnabled();
+    // 箭头是画的、同卡组那一对（返修 fix2：「调整 <> 和 文本的高度，现在高度没有对齐」；~~字符「‹」「›」~~）。对没对齐量在 e2e。
+    expect([...versions.querySelectorAll("button svg")].map((icon) => icon.getAttribute("data-icon"))).toEqual(["arrow-left", "arrow-right"]);
+    expect(versions.textContent).not.toMatch(/[‹›]/);
   });
 
   it("胶囊不再为未看提示预留或渲染可缩小的格子", () => {

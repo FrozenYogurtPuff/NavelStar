@@ -126,7 +126,7 @@ async function watchGenerating(page: Page) {
 const generatingSeen = (page: Page) => page.evaluate(() => (window as unknown as { __generating: string[] }).__generating);
 
 /**
- * 胶囊上「版本 2 / 3」那几个字在胶囊里的位置（量字本身：那一格是撑满的，量它看不出居中还是靠左）、‹ 的右边、胶囊的左右边和宽。
+ * 胶囊上「版本 2 / 3」那几个字在胶囊里的位置（量字本身：那一格是撑满的，量它看不出居中没有）、胶囊的左右边和宽。
  */
 function labelPlace(page: Page) {
   return pager(page).evaluate((element) => {
@@ -135,24 +135,48 @@ function labelPlace(page: Page) {
     range.selectNodeContents(label);
     const text = range.getBoundingClientRect();
     const box = element.getBoundingClientRect();
-    const prev = (element.querySelector("button") as HTMLElement).getBoundingClientRect();
-    return { textLeft: text.left, textRight: text.right, boxLeft: box.left, boxRight: box.right, prevRight: prev.right, width: box.width };
+    return { textLeft: text.left, textRight: text.right, boxLeft: box.left, boxRight: box.right, width: box.width };
   });
 }
 
-/** 字在胶囊正中（左右各差不过 2px）。 */
-async function expectCentered(page: Page) {
+/** 字在胶囊正中（左右各差不过 1px；作者 10-28 返修 fix2：「胶囊上的版本文字改成始终居中吧」）。`wide` 问的是胶囊宽没宽过 420（~~宽过就靠左~~那一档拿掉了）。 */
+async function expectCentered(page: Page, wide: boolean) {
   const at = await labelPlace(page);
-  expect(at.width, "胶囊不宽").toBeLessThan(420);
-  expect(Math.abs((at.textLeft + at.textRight) / 2 - (at.boxLeft + at.boxRight) / 2)).toBeLessThanOrEqual(2);
+  expect(at.width > 420, `胶囊宽 ${at.width}`).toBe(wide);
+  expect(Math.abs((at.textLeft + at.textRight) / 2 - (at.boxLeft + at.boxRight) / 2)).toBeLessThanOrEqual(1);
 }
 
-/** 字靠左、紧跟着 ‹，中间留 12–16px。 */
-async function expectLeft(page: Page) {
-  const at = await labelPlace(page);
-  expect(at.width, "胶囊宽过 420px").toBeGreaterThan(420);
-  expect(at.textLeft - at.prevRight).toBeGreaterThanOrEqual(12);
-  expect(at.textLeft - at.prevRight).toBeLessThanOrEqual(16);
+/**
+ * 一组里左箭头、字、右箭头三样墨的竖直中心（作者 10-28 返修 fix2：「调整 <> 和 文本的高度，现在高度没有对齐」）。画的图标量 svg 的框（那两笔上下对称，框心就是
+ * 墨心）；字量字形真画出来的那一截——基线（字的框顶 + 字体的上伸）加上画布量出来的墨的上下伸，不量行框：字符「‹」的行框是正的，墨却落在 x 高那一截。
+ */
+function inkCenters(group: Locator, label: string) {
+  return group.evaluate((element, selector) => {
+    const ink = (node: Element): number => {
+      const svg = node.querySelector("svg");
+      if (svg !== null) {
+        const box = svg.getBoundingClientRect();
+        return box.top + box.height / 2;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const context = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
+      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const metrics = context.measureText((node.textContent ?? "").trim());
+      const baseline = box.top + metrics.fontBoundingBoxAscent;
+      return baseline - (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
+    };
+    const buttons = element.querySelectorAll("button");
+    return [ink(buttons[0]), ink(element.querySelector(selector) as Element), ink(buttons[buttons.length - 1])];
+  }, label);
+}
+
+/** 三样的竖直中心两两差不过 1px。 */
+async function expectAligned(group: Locator, label: string) {
+  const centers = await inkCenters(group, label);
+  expect(Math.max(...centers) - Math.min(...centers), `左箭头 / 字 / 右箭头的竖直中心 ${centers.map((one) => one.toFixed(2)).join(" / ")}`).toBeLessThanOrEqual(1);
 }
 
 async function shoot(page: Page, target: Locator, name: string) {
@@ -260,7 +284,10 @@ test("正文里的 live 跟着卡组翻到的那一版画；✓ 应用的是当�
   const [v1, v2] = await versions(page, world);
   // 胶囊上「版本 ‹ 2/2 ›」，同卡组那一份。
   await expect(capsuleVersions(page).locator("[data-live-versions-at]")).toHaveText("2/2");
+  // 胶囊上那一组的箭头同卡组那一对、和「2/2」上下对齐（返修 fix2）。
+  await expectAligned(capsuleVersions(page), "[data-live-versions-at]");
   await shoot(page, head(page), "5-capsule-versions.png");
+  await shoot(page, capsuleVersions(page), "5b-capsule-versions-closeup.png");
 
   // 卡上翻到版本 1：正文里的 live 换成画版本 1（胶囊上 1/2）。
   await pager(page).getByRole("button", { name: "看版本 1" }).click();
@@ -309,9 +336,10 @@ test("只继续抽卡不挑：前几版都待处理；「舍弃本版」只拒�
 
   await pager(page).getByRole("button", { name: "看版本 2" }).click();
   await expect(label(page)).toHaveText("版本 2 / 3");
-  // 缺省的侧栏宽（316）：胶囊不宽，字居中。
+  // 缺省的侧栏宽（316）：字居中；箭头和字上下对齐。
   expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(316);
-  await expectCentered(page);
+  await expectCentered(page, false);
+  await expectAligned(pager(page), "[data-version-pager-label]");
   await shoot(page, deck(page), "1-deck-version-2-of-3-316.png");
   await shoot(page, pager(page), "7-pager-316.png");
 
@@ -334,7 +362,7 @@ test("只继续抽卡不挑：前几版都待处理；「舍弃本版」只拒�
   await expect(deck(page).getByRole("button", { name: "舍弃全部" })).toHaveCount(0);
 });
 
-test("侧栏拖宽到 520px：胶囊宽过 420px，「版本 2 / 3」靠左、紧跟着 ‹；‹ › 照旧贴两端", async ({ page, world }) => {
+test("侧栏拖宽到 520px：胶囊宽过 420px，「版本 2 / 3」照旧居中（~~靠左~~，返修 fix2）、箭头和字上下对齐；‹ › 照旧贴两端", async ({ page, world }) => {
   test.setTimeout(180_000);
   await page.addInitScript(() => {
     window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 520 }));
@@ -343,7 +371,8 @@ test("侧栏拖宽到 520px：胶囊宽过 420px，「版本 2 / 3」靠左、�
   expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(520);
   await pager(page).getByRole("button", { name: "看版本 2" }).click();
   await expect(label(page)).toHaveText("版本 2 / 3");
-  await expectLeft(page);
+  await expectCentered(page, true);
+  await expectAligned(pager(page), "[data-version-pager-label]");
   // ‹ › 贴两端：两颗按钮各在胶囊的一头。
   const [box, buttons] = await Promise.all([pager(page).boundingBox(), pager(page).getByRole("button").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON() as DOMRect))]);
   expect(buttons[0].left - (box?.x ?? 0)).toBeLessThanOrEqual(1);
@@ -362,7 +391,8 @@ test("侧栏最窄 260px：卡组不横滚、没有边沿那几条、字居中�
   await pager(page).getByRole("button", { name: "看版本 2" }).click();
   await expect(label(page)).toHaveText("版本 2 / 3");
   await expect(deck(page).locator("[data-version-edge]")).toHaveCount(0);
-  await expectCentered(page);
+  await expectCentered(page, false);
+  await expectAligned(pager(page), "[data-version-pager-label]");
   for (const button of await pager(page).getByRole("button").all()) {
     const box = await button.boundingBox();
     expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(28);

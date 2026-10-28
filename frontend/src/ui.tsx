@@ -705,6 +705,29 @@ export function Chevron({
 }
 
 /**
+ * 左右翻页那一对箭头（版本卡组的胶囊、正文胶囊上的版本翻页；作者 10-28：「调整 <> 和 文本的高度，现在高度没有对齐」；单子
+ * order-fe-reroll-version-deck-fix2）。画的，同 `Chevron` 那一族线条（16 见方、1.75 粗、圆头圆角）。~~字符「‹」「›」~~：字符的墨落在 x 高那一截，比旁边
+ * 的字低，放进同一行看着不齐；画的这两笔上下对称，框的中心就是墨的中心，`items-center` 一摆就齐。
+ */
+export function SideArrow({ to, className = "" }: { to: "left" | "right"; className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      data-icon={`arrow-${to}`}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`shrink-0 ${className}`}
+    >
+      <path d={to === "left" ? "M10 3.5 5.5 8 10 12.5" : "M6 3.5 10.5 8 6 12.5"} />
+    </svg>
+  );
+}
+
+/**
  * 圆钮里的那个加号，画出来的。理由和 `Caret` 那一族同一条，只是这一次是量出来的。
  *
  * 作者 2026-09-09 报的原话：「添加按钮圆圈+的+不居中，轻微向下偏移，不美观。」

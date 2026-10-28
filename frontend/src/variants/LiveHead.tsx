@@ -18,7 +18,7 @@ import { LAYER } from "../layers";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
 import { inkShade, inkWash, type CardStatus } from "../statusWords";
-import { DrawerCaret, Glyph, Spinner } from "../ui";
+import { DrawerCaret, Glyph, SideArrow, Spinner } from "../ui";
 import { imeComposing } from "../ime";
 import { DiffViewPicker, useDiffViewOnPage } from "./DiffViewPicker";
 import { adoptInOrder, batchStopNote, lockedTitleAmong } from "./liveBatch";
@@ -1038,6 +1038,7 @@ function VersionPicker() {
   /*
     「版本 ‹ 2/3 ›」（作者 10-28：「新版本与旧版本是并行的……改名叫版本1、版本2」；单子 order-fe-reroll-version-deck 第 6 条）：和卡上那张卡组同一份
     状态——这里换一版，卡组跟着翻（`liveVersionPick` 写会话里那一份）。~~「版 1 2」一版一颗~~：卡上是左右翻，这里同一个样子、小一号，提示色那一档同卡上。
+    箭头同卡组那一对，画的（`SideArrow`，返修 fix2：「调整 <> 和 文本的高度，现在高度没有对齐」；~~字符「‹」「›」~~），和字在一条中线上。
   */
   const prev = versions.at >= 2 ? versions.ids[versions.at - 2] : null;
   const next = versions.at < versions.ids.length ? versions.ids[versions.at] : null;
@@ -1058,11 +1059,15 @@ function VersionPicker() {
         aria-label={prev === null ? "已经是第一版" : `看第 ${versions.at - 1} 版`}
         disabled={prev === null}
         onClick={() => prev !== null && session.liveVersionPick(prev)}
-        className="grid h-5 w-[18px] place-items-center rounded-full text-[13px] leading-none transition hover:bg-[#f3e2bf] disabled:opacity-30 disabled:hover:bg-transparent"
+        className="grid h-5 w-[18px] place-items-center rounded-full transition hover:bg-[#f3e2bf] disabled:opacity-30 disabled:hover:bg-transparent"
       >
-        ‹
+        <SideArrow to="left" className="h-3 w-3" />
       </button>
-      <span data-live-versions-at="" className="text-[11px] font-semibold leading-none tabular-nums">
+      {/*
+        只有数字和斜杠：墨落在基线到大写高那一截，比行框的中线低——e2e 量出来比两边箭头低 1.08px（卡组那一句带着「版本」两个汉字，墨撑满整个字身，不偏）。
+        往上提 1px，三样的竖直中心差到 0.1px 以内（返修 fix2 判据 ≤ 1px）。
+      */}
+      <span data-live-versions-at="" className="-translate-y-px text-[11px] font-semibold leading-none tabular-nums">
         {versions.at}/{versions.total}
       </span>
       <button
@@ -1070,9 +1075,9 @@ function VersionPicker() {
         aria-label={next === null ? "已经是最后一版" : `看第 ${versions.at + 1} 版`}
         disabled={next === null}
         onClick={() => next !== null && session.liveVersionPick(next)}
-        className="grid h-5 w-[18px] place-items-center rounded-full text-[13px] leading-none transition hover:bg-[#f3e2bf] disabled:opacity-30 disabled:hover:bg-transparent"
+        className="grid h-5 w-[18px] place-items-center rounded-full transition hover:bg-[#f3e2bf] disabled:opacity-30 disabled:hover:bg-transparent"
       >
-        ›
+        <SideArrow to="right" className="h-3 w-3" />
       </button>
     </span>
   );

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type WheelEvent } from "react";
 import type { ChangeItemView } from "../api/writes";
 import type { VersionDrawing } from "../types";
+import { SideArrow } from "../ui";
 import { ChangeLine } from "./ChangeLine";
 import type { Round } from "./rounds";
 import { isLaterVersion, rootOf, type VersionVoice } from "./versionFamilies";
@@ -12,9 +13,9 @@ import { isLaterVersion, rootOf, type VersionVoice } from "./versionFamilies";
  * （作者 10-28：~~应用这一版 / 重新抽卡 / 放弃这一版 / 都不要~~）。
  *
  * - 一家几版收进一张卡组，画在**版本 1 那张卡原来的位置**；后来几版在各自那一轮里只剩一行（`VersionStub`）。
- * - 抬头一颗醒目的翻页胶囊「‹ 版本 2 / 3 ›」，占满卡组的宽（作者 10-28 返修：「版本 a / b 的胶囊可以做成全宽，尺寸窄的时候居中，长的时候到了一定比例就
- *   固定左对齐」）：提示色那一档、13px 加粗，‹ › 两颗 28×28 贴两端、到头那一侧淡掉；字在胶囊宽过 420px 时靠左、紧跟着 ‹（按胶囊自己的宽，容器查询），
- *   不宽时居中。横向滑 200ms，`prefers-reduced-motion` 时直接换；焦点在卡组上时 ← → 也翻；触控板横着划也翻。~~有上一版 / 下一版时卡的左 / 右边沿露出
+ * - 抬头一颗醒目的翻页胶囊「‹ 版本 2 / 3 ›」，占满卡组的宽（作者 10-28 返修：「版本 a / b 的胶囊可以做成全宽」）：提示色那一档、13px 加粗，左右两颗
+ *   28×28 贴两端、到头那一侧淡掉，箭头是画的（`SideArrow`），和字上下对齐；字始终居中（返修 fix2：「胶囊上的版本文字改成始终居中吧」；~~胶囊宽过 420px
+ *   时靠左、紧跟着 ‹（容器查询）~~）。横向滑 200ms，`prefers-reduced-motion` 时直接换；焦点在卡组上时 ← → 也翻；触控板横着划也翻。~~有上一版 / 下一版时卡的左 / 右边沿露出
  *   一窄条，点那一窄条也翻~~（作者 10-28 返修：「版本上下的卡片阴影感不对，有割裂感……现在有胶囊切换版本也行了」，拿掉）。
  * - 每一页：后来那几版顶上靠右一个作者气泡，写作者在继续抽卡框里说的那一句（返修：「用户修改的建议，显示在版本开头的一行，使用类似用户回复的那种文本样式」）；
  *   这一版的卡（内容、diff、按钮，照提议卡的画法，`page` 交给面板画）；「AI 说」那一轮的回复（后来那几版才有，默认露三行）。~~一行「版本 N · 状态 ·
@@ -66,14 +67,15 @@ const DONE_GRACE_MS = 3000;
 const pageId = (page: Page): string => (page.of === "version" ? page.item.id : `drawing:${page.from}`);
 
 /**
- * 翻页胶囊：提示色那一档（`#fbf0d9` 底配 `#8b5716` 字，同交接单「待批准」那一颗），13px 加粗，左右两颗 28×28。占满卡组的宽，自己是容器（`@container`）：
- * 字按胶囊自己的宽排，不按窗口——侧栏拖宽拖窄、窗口不变时照样对。
+ * 翻页胶囊：提示色那一档（`#fbf0d9` 底配 `#8b5716` 字，同交接单「待批准」那一颗），13px 加粗，左右两颗 28×28、占满卡组的宽。一行 `items-center`：两颗按钮、
+ * 字那一格都是 28px 高，箭头在按钮正中（画的，上下对称），字的行高也是 28px——三样的中心在同一条线上。
+ * ~~自己是容器（`@container`），宽过 420px 字靠左~~：作者 10-28 返修 fix2 改成始终居中。
  */
-const PAGER = "@container flex w-full items-center rounded-full bg-[#fbf0d9] text-[#8b5716] shadow-[inset_0_0_0_1px_#efdcbc]";
+const PAGER = "flex w-full items-center rounded-full bg-[#fbf0d9] text-[#8b5716] shadow-[inset_0_0_0_1px_#efdcbc]";
 const PAGER_BUTTON =
-  "inline-grid h-7 w-7 shrink-0 place-items-center rounded-full text-[15px] leading-none transition hover:bg-[#f3e2bf] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
-/** 「版本 2 / 3」：胶囊不宽时居中；宽过 420px 靠左、紧跟着 ‹，左边留 14px（作者：「长的时候到了一定比例就固定左对齐（左侧要有一些空间）」）。 */
-const PAGER_LABEL = "min-w-0 flex-1 truncate px-1 text-center text-[13px] font-semibold leading-7 tabular-nums @min-[420px]:pl-3.5 @min-[420px]:text-left";
+  "inline-grid h-7 w-7 shrink-0 place-items-center rounded-full transition hover:bg-[#f3e2bf] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
+/** 「版本 2 / 3」：始终居中（~~宽过 420px 靠左、留 14px~~，返修 fix2）。 */
+const PAGER_LABEL = "min-w-0 flex-1 truncate px-1 text-center text-[13px] font-semibold leading-7 tabular-nums";
 /* ~~边沿那一窄条（`EDGE`）：后面那一张卡露出来的边~~——作者 10-28 返修嫌割裂，拿掉。 */
 
 export function VersionDeck({
@@ -238,13 +240,13 @@ export function VersionDeck({
       <div className="mb-1.5">
         <div role="group" aria-label="这一处的几个版本" data-version-pager="" className={PAGER}>
           <button type="button" aria-label={at > 0 ? `看${label(at - 1)}` : "已经是第一版"} title={at > 0 ? `看${label(at - 1)}` : undefined} disabled={at === 0} className={PAGER_BUTTON} onClick={() => go(at - 1)}>
-            ‹
+            <SideArrow to="left" className="h-3.5 w-3.5" />
           </button>
           <span data-version-pager-label="" className={PAGER_LABEL}>
             版本 {number(at)} / {total}
           </span>
           <button type="button" aria-label={at < total - 1 ? `看${label(at + 1)}` : "已经是最后一版"} title={at < total - 1 ? `看${label(at + 1)}` : undefined} disabled={at === total - 1} className={PAGER_BUTTON} onClick={() => go(at + 1)}>
-            ›
+            <SideArrow to="right" className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>

@@ -418,7 +418,7 @@ describe("版本卡组（作者 10-28 继续抽卡几版并行；单子 order-fe
     expect(deck().querySelector("[data-version-voice]")).toBeNull();
   });
 
-  it("没有边沿露出的前后几版（作者嫌割裂）；翻页只走胶囊、← →；胶囊占满卡组的宽、自己是容器，字缺省居中、宽过 420px 靠左留 14px（容器查询那一档的类）", async () => {
+  it("没有边沿露出的前后几版（作者嫌割裂）；翻页只走胶囊、← →；胶囊占满卡组的宽，字始终居中（没有按宽靠左那一档）；箭头是画的，不是字符", async () => {
     const { seen } = mountDeck(threeVersions(), ["v1", "v2", "v3"]);
     await screen.findByText("第 3 版的改法");
     const edgeless = () => expect(deck().querySelectorAll("[data-version-edge]")).toHaveLength(0);
@@ -434,11 +434,14 @@ describe("版本卡组（作者 10-28 继续抽卡几版并行；单子 order-fe
       ["v1", "v2"],
       ["v1", "v1"],
     ]);
-    // jsdom 不排版：量位置在 e2e（316 / 520 两种侧栏宽），这里钉住那两档的类。
-    const pager = (deck().querySelector("[data-version-pager]") as HTMLElement).className.split(/\s+/);
-    expect(pager).toEqual(expect.arrayContaining(["@container", "w-full"]));
+    // jsdom 不排版：量位置在 e2e（316 / 520 两种侧栏宽、三样的竖直中心），这里钉住类和图标。~~宽过 420px 靠左那一档~~：作者 10-28 返修 fix2 改成始终居中。
+    const pager = deck().querySelector("[data-version-pager]") as HTMLElement;
+    expect(pager.className.split(/\s+/)).toEqual(expect.arrayContaining(["w-full", "items-center"]));
     const label = (deck().querySelector("[data-version-pager-label]") as HTMLElement).className.split(/\s+/);
-    expect(label).toEqual(expect.arrayContaining(["flex-1", "text-center", "@min-[420px]:text-left", "@min-[420px]:pl-3.5"]));
+    expect(label).toEqual(expect.arrayContaining(["flex-1", "text-center"]));
+    expect(label.filter((one) => one.startsWith("@"))).toEqual([]);
+    expect([...pager.querySelectorAll("button svg")].map((icon) => icon.getAttribute("data-icon"))).toEqual(["arrow-left", "arrow-right"]);
+    expect(pager.textContent).not.toMatch(/[‹›]/);
   });
 
   it("「应用本版」「舍弃本版」「继续抽卡」照卡上原来那一路走；两版以上待处理时末尾一颗「舍弃全部」，调 `reject-versions`", async () => {
