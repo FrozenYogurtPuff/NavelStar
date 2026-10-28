@@ -962,11 +962,20 @@ def test_derived_proposal_contract_names_the_agui_channel() -> None:
         "field": "ChangeItemView.derivedFromItemId",
         "type": "string | null",
     }
+    # 提议工具的 version_of（单子 order-be-ai-sees-versions）：同一格的另一个来源，~~没带这一格的轮一律存 null~~。
+    assert contract["tool"] == {
+        "parameter": "version_of", "tools": "every propose_* tool that records a proposal", "type": "string | null", "required": False,
+    }
     assert contract["rules"] == {
         "scope": "The referenced item must belong to the same thread as the new round.",
         "fanout": "Every proposal created by that round stores the same referenced item id.",
-        "omitted": "Rounds without the request field store null.",
+        "omitted": "Rounds without the request field store null, unless the propose_* call names version_of.",
         "invalid": "A missing or cross-thread item is rejected with HTTP 400.",
+        "version_of": (
+            "A propose_* call naming version_of stores that item id; it must be in the same thread, the same kind and the same place "
+            "(manuscript: overlapping paragraphs of the same chapter in the book), else the call is refused as a tool error. When the round "
+            "also has the request field, the request field wins and version_of must name a version of the same family."
+        ),
     }
 
 
@@ -1769,6 +1778,7 @@ def test_split_proposal_uses_utf16_offsets_and_rejects_crossing_beat(seeded: Pat
         "name": "propose_chapter_structure",
         "arguments": {
             "action": "split", "ids": ["c3"], "split_at_text": "手里", "new_title": "不应写入", "keep_id": None, "rationale": "跨节拍",
+            "version_of": None,
         },
         "result": invalid,
     }]
@@ -1854,6 +1864,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "n1"}),
         "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"}),
         "read_note": (agent_module.read_note_tool, {"title_or_id": None}),
+        # 同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：不在这条对话里的，回查不到、照样落表一次。
+        "read_proposal_versions": (agent_module.read_proposal_versions_tool, {"item_id": "missing"}),
         "read_context_list": (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
         "read_writing_rules": (agent_module.read_writing_rules_tool, {"at": None}),
         "read_skill": (agent_module.read_skill_tool, {"skill": "写作守则", "path": None}),
@@ -2629,10 +2641,11 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
     # ~~33~~：10-15 加了 propose_card_category（D 单，设定卡的分类）；~~34~~：10-15 加了 propose_work_title（F 单，改书名）；
     # ~~35~~：10-26 加了 read_chapter_index（第 1b 步，按章读索引）；~~36~~：10-26 加了 lookup_name（第 2a 步，查名字）；
     # ~~37~~：10-26 加了 read_book_map、read_open_threads（第 2b 步，全书地图、未回收事项账）；~~39~~：10-26 加了 draft_handoff（起草交接单，
-    # 单子 order-be-writer-model；真写正文的 write_prose 只在作者批准那一轮挂上，不在登记处）。
-    assert len(recorded) == 40
+    # 单子 order-be-writer-model；真写正文的 write_prose 只在作者批准那一轮挂上，不在登记处）；~~40~~：10-28 加了 read_proposal_versions
+    # （同一处的每一版，单子 order-be-ai-sees-versions）。
+    assert len(recorded) == 41
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这四十个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这四十一个名字写死了工具名和参数"
     )
 
 
@@ -3388,8 +3401,9 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories；~~31~~：10-12 加了 decide_proposals；
     # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）；~~34~~：10-15 加了 propose_work_title（F 单）；
     # ~~35~~：10-26 加了 read_chapter_index（第 1b 步）；~~36~~：10-26 加了 lookup_name（第 2a 步）；~~37~~：10-26 加了
-    # read_book_map、read_open_threads（第 2b 步）；~~39~~：10-26 加了 draft_handoff（起草交接单，一直在清单里，全局锁定除外；write_prose 平常不在）。
-    assert isinstance(tools, list) and len(tools) == 40
+    # read_book_map、read_open_threads（第 2b 步）；~~39~~：10-26 加了 draft_handoff（起草交接单，一直在清单里，全局锁定除外；write_prose 平常不在）；
+    # ~~40~~：10-28 加了 read_proposal_versions（单子 order-be-ai-sees-versions）。
+    assert isinstance(tools, list) and len(tools) == 41
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

@@ -28,12 +28,15 @@ from .change_set import (
     card_field_value_ok,
     card_field_values_base,
     concept_remove_base,
+    family_items,
+    first_pending_after,
     list_items,
     list_items_of_kinds,
     list_pending_thread_items,
     plan_node_place,
     proposal_base,
     relation_add_fields,
+    requested_version_of,
     resolve_target,
 )
 from .change_transform import TransformSkip, transform
@@ -762,6 +765,174 @@ def book_lock_target(
     if first > last:
         return {"chapter_id": chapter_id, "after_paragraph": 0}, False
     return {"chapter_id": chapter_id, "replace_from": first, "replace_to": last}, False
+
+
+def _chapter_origins(origins: Mapping[str, ParagraphOrigins | None], chapter_id: str, book_text: str) -> ParagraphOrigins | None:
+    """这一章每一段在原书里的位置：叠过正文的照 `_merged_work_and_origins` 那张表（换算不出来是 `None`），没叠过的就是原书自己那几段。"""
+    if chapter_id in origins:
+        return origins[chapter_id]
+    return [(2 * number, 2 * number) for number in range(1, len(_paragraph_ranges(book_text)) + 1)]
+
+
+def _book_span(origins: ParagraphOrigins, target: Mapping[str, Any]) -> tuple[int, int] | None:
+    """说段号的正文提议碰到原书的哪里，按两倍记（同 `ParagraphOrigins`）：插进去的是那条缝（插在原书第 g、g+1 段之间是 `2g+1`，算法同
+    `_moved_origins` 叠完的那一格），换掉 / 删掉的是那几段在原书里的位置。`origins` 是这一条记下（或要记）那一刻 AI 看到的那一份的。
+    不是说段号的（老写法抄原文当锚点）、段号越界：`None`。"""
+    forms = _paragraph_forms(target)
+    if len(forms) != 1:
+        return None
+    form, low, high = forms[0]
+    if form == "after":
+        if not 0 <= low <= len(origins):
+            return None
+        left = origins[low - 1][1] if low >= 1 else 0
+        right = origins[low][0] if low < len(origins) else left - left % 2 + 2
+        return left + 1 - left % 2, right - 1 + right % 2
+    touched = origins[low - 1:high] if 1 <= low <= high <= len(origins) else []
+    return (min(one[0] for one in touched), max(one[1] for one in touched)) if touched else None
+
+
+class VersionView(NamedTuple):
+    """同一家的一版正文提议记下那一刻 AI 看到的那一章：正文，和每一段在原书里的位置（换算不出来是 `None`）。"""
+    text: str
+    origins: ParagraphOrigins | None
+
+
+def family_text_views(
+    work: Mapping[str, Any], package: str, thread_id: str, family: Sequence[Mapping[str, Any]],
+) -> dict[str, VersionView]:
+    """同一家（`change_set.family_items`，按第几版排）每一版说段号的正文提议记下那一刻 AI 看到的那一章，按 id；还原不出来的、已采纳的不在里面。
+
+    还待处理的那几版就是叠着排在它前面、还待处理的那几条（`until_item_id`，同 `thread_item_lock_message`）。可同一家后出的一版常常是对着叠上去的
+    前一版写的（叠加同一家只叠最新那一版），前一版后来被拒了，照现在的待处理清单还原就没有它了：所以按第几版一版一版还原，先试「排在它前面、还待
+    处理的那几条」那一份（定下来了的照记在它后面的第一条待处理的切，`change_set.first_pending_after`），段号、head 对不上，再从近到远试同一家前几版
+    落上去以后的样子，挑对得上的那一份。都对不上（原文后来改过了）就不在回包里。已采纳的已经在书里，再叠一遍会叠两次，不还原。"""
+    views: dict[str, VersionView] = {}
+    landed: list[tuple[str, VersionView]] = []
+    for item in family:
+        target = item["target"]
+        forms = _paragraph_forms(target)
+        if not str(item["kind"]).startswith("text.") or len(forms) != 1 or item["status"] == "adopted":
+            continue
+        chapter_id = str(target.get("chapter_id"))
+        book = next((one for one in _items(work, "chapters") if one.get("id") == chapter_id), None)
+        if book is None:
+            continue
+        until = str(item["id"]) if item["status"] == "pending" else first_pending_after(package, thread_id, str(item["id"]))
+        merged, _, origins = _merged_work_and_origins(work, package, thread_id, until_item_id=until)
+        seen = next((one for one in _items(merged, "chapters") if one.get("id") == chapter_id), None)
+        first = VersionView(str((seen or {}).get("text", "")), _chapter_origins(origins, chapter_id, str(book.get("text", ""))))
+        form, low, high = forms[0]
+        for view in [first, *(view for chapter, view in reversed(landed) if chapter == chapter_id)]:
+            after, _ = _land_paragraphs(view.text, form, low, high, target.get("head"), str(item["payload"].get("text", "")))
+            if after is not None:
+                views[str(item["id"])] = view
+                moved = None if view.origins is None else _moved_origins(view.origins, view.text, after, form, low, high)
+                landed.append((chapter_id, VersionView(after, moved)))
+                break
+    return views
+
+
+VERSION_OF_OTHER_SPOT = (
+    "version_of 指的那一家动的不是这一章的这几段，没记：同一处的新版本要动同一个位置。read_chapter 里叠着的是这一家最新的那一版，新版本和它并列——"
+    "那一版是插进去的，就插在同一个地方；那一版是换掉几段的，就换掉叠着的那几段。各版原来动的是哪几段，用 read_proposal_versions 看。"
+)
+
+
+def version_spot_refusal(
+    work: Mapping[str, Any], package: str, thread_id: str, version_of: str, kind: str, target: Mapping[str, Any],
+    origins: Mapping[str, ParagraphOrigins | None],
+) -> str | None:
+    """AI 给了 `version_of` 的正文提议（单子 order-be-ai-sees-versions）和那一家是不是同一处：不是回那一句（`VERSION_OF_OTHER_SPOT`），是 `None`。
+
+    段号是各自记下那一刻 AI 看到的那一份给的（叠着那时候还没采纳的提议，同一家只叠最新那一版），直接比段号，中间叠进来别的一段就对不上了：
+    换算回原书再比（`_book_span`；那几版记下那一刻的样子见 `family_text_views`），碰到的原书位置和这一家同一种改动的其中一版重叠就算同一处。
+    这一家一版都还原不出来、要记的这一条换算不出来（老写法抄原文、这一章叠过老写法的提议）的，这里不拦，只核同一章；不在这条对话里、kind
+    不一样、章不一样的也不在这里说——`change_set._derived_for` 记之前一样一样核、回那几句。`origins` 是要记的这一条看到的那一份的。"""
+    family = family_items(package, thread_id, version_of)
+    chapter_id = str(target.get("chapter_id"))
+    if family is None:
+        return None
+    chapter = next((one for one in _items(work, "chapters") if one.get("id") == chapter_id), None)
+    current = _chapter_origins(origins, chapter_id, str((chapter or {}).get("text", "")))
+    span = None if current is None else _book_span(current, target)
+    if span is None:
+        return None
+    views = family_text_views(work, package, thread_id, family)
+    spans = [
+        member_span for member in family
+        if member["kind"] == kind and member["target"].get("chapter_id") == chapter_id
+        and (view := views.get(str(member["id"]))) is not None and view.origins is not None
+        and (member_span := _book_span(view.origins, member["target"])) is not None
+    ]
+    if not spans or any(low <= span[1] and span[0] <= high for low, high in spans):
+        return None
+    return VERSION_OF_OTHER_SPOT
+
+
+VERSION_PARAGRAPH_CLIP = 160
+"""`read_proposal_versions` 里正文那几版「改动前后那几段」每一段最多给多少字（全文在 `new_text` 里，这里只要看得出改的是哪几段、改成什么样）。"""
+VERSION_PARAGRAPH_LIMIT = 8
+"""「改动前后那几段」一边最多列几段，多的说一句还有几段。"""
+
+
+def _version_lines(paragraphs: Sequence[str], first: int) -> list[str]:
+    lines = [mark_paragraph(first + at, _clip_head(one, VERSION_PARAGRAPH_CLIP)) for at, one in enumerate(paragraphs[:VERSION_PARAGRAPH_LIMIT])]
+    if len(paragraphs) > VERSION_PARAGRAPH_LIMIT:
+        lines.append(f"（后面还有 {len(paragraphs) - VERSION_PARAGRAPH_LIMIT} 段没列）")
+    return lines
+
+
+VERSION_STALE_NOTE = "这一版记下以后书里那一处改过了，对不上书里现在哪几段；内容见 new_text"
+VERSION_UNMAPPED_NOTE = "这一章叠过抄原文写法的提议，换算不出这一版动的是书里哪几段；内容见 new_text"
+
+
+def version_text_changes(work: Mapping[str, Any], item: Mapping[str, Any], view: VersionView | None) -> dict[str, Any]:
+    """一版正文提议和书里比改了什么（`read_proposal_versions`）：交回 `{where, before, after}`——书里那几段、这一版单独落到书里以后那几段，
+    行首标书里的段号（`[N] `，写法同 read_chapter）；插进去的连前后各一段一起给，看得出插在哪。
+
+    段号是这一版记下那一刻 AI 看到的那一份给的（`view`，`family_text_views` 还原的）——同一家后出的一版常常是对着叠上去的前一版写的（换掉的是
+    前一版换进去的字），照那一份比，「改动前」就成了前一版的字。所以换算回原书的段（`_book_span`）再比：碰到的只是别的待定提议插进来的段（书里
+    还没有）就当插在那条缝里。书里没了这一章、还原不出来（原文后来改过了）、换算不出来（这一章叠过老写法的提议）：`{note}` 说为什么。老写法
+    （抄原文当锚点，锚点本来就是书里的字）：`before` 是那段原文，`after` 是新写的。"""
+    target, payload = item["target"], item["payload"]
+    chapter_id = str(target.get("chapter_id"))
+    book = next((one for one in _items(work, "chapters") if one.get("id") == chapter_id), None)
+    if book is None:
+        return {"note": "这一章已经不在书里了"}
+    book_text, proposed = str(book.get("text", "")), str(payload.get("text", ""))
+    forms = _paragraph_forms(target)
+    if len(forms) != 1:
+        anchor = str(target.get("anchor") or "")
+        if not anchor:
+            return {"note": "这一条的位置写法认不出来"}
+        return {"where": f"换掉原文「{_clip_head(anchor, TEXT_PROPOSAL_HEAD_LENGTH)}」",
+                "before": [_clip_head(anchor, VERSION_PARAGRAPH_CLIP)], "after": [_clip_head(proposed, VERSION_PARAGRAPH_CLIP)]}
+    form = forms[0][0]
+    if view is None:
+        return {"note": VERSION_STALE_NOTE}
+    span = None if view.origins is None else _book_span(view.origins, target)
+    if span is None:
+        return {"note": VERSION_UNMAPPED_NOTE}
+    first, last = (span[0] + 1) // 2, span[1] // 2
+    old = _addressable_paragraphs(book_text)
+    if form == "delete" and first > last:
+        return {"note": "这一版删的是这条对话里别的待定提议插进来的段，书里还没有"}
+    if form == "after" or first > last:
+        # 插进去的、或者换掉的只是别的待定提议插进来的段（书里还没有）：书里就是插在那条缝里（原书第 gap 段后面）。
+        gap = span[0] // 2
+        landed_book, _ = _land_paragraphs(book_text, "after", gap, gap, old[gap - 1][:TEXT_PROPOSAL_HEAD_LENGTH] if gap else "", proposed)
+        new = _addressable_paragraphs(landed_book or book_text)
+        added, start = len(new) - len(old), max(gap, 1)
+        before, after = old[start - 1:gap + 1], new[start - 1:gap + 1 + added]
+        where = f"插在书里第 {gap} 段后面" if gap else "插在这一章最前面"
+    else:
+        landed_book, _ = _land_paragraphs(book_text, form, first, last, old[first - 1][:TEXT_PROPOSAL_HEAD_LENGTH], proposed)
+        new = _addressable_paragraphs(landed_book or book_text)
+        added, start = len(new) - (len(old) - (last - first + 1)), first
+        before, after = old[first - 1:last], new[first - 1:first - 1 + added]
+        where = f"{'删掉' if form == 'delete' else '换掉'}书里{_paragraph_words(first, last)}"
+    return {"where": where, "before": _version_lines(before, start), "after": _version_lines(after, start)}
 
 
 def thread_item_lock_message(work: Mapping[str, Any], package: str, thread_id: str, item: Mapping[str, Any]) -> str | None:
@@ -3460,6 +3631,11 @@ def propose_text_change(
         raise InvalidTarget(str(checked.get("reason", "草稿检查失败")))
     issues = checked["issues"]
     lock_target, unmapped = book_lock_target(str(chapter.get("text", "")), origins, target)
+    # 给了 `version_of`（单子 order-be-ai-sees-versions）：同一处按原书的段核（段号是叠着待定提议的那一份的）；别的几样记的时候 `append_item` 核。
+    wanted = requested_version_of()
+    refused = None if wanted is None else version_spot_refusal(work, package, thread_id, wanted, kind, target, origins)
+    if refused is not None:
+        return {"error": "invalid_target", "message": refused}
     item = append_item(
         package, thread_id=thread_id, round_id=round_id, kind=kind, target=target,
         payload={"text": new_text, "draftIssues": issues}, rationale=rationale,

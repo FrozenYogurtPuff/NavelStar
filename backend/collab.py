@@ -675,6 +675,19 @@ def last_round_id(package: str | Path, thread_id: str) -> str | None:
     return None if found is None else str(found["id"])
 
 
+def round_user_messages(package: str | Path, thread_id: str, round_ids: Sequence[str]) -> dict[str, str]:
+    """这条对话里这几轮作者那句话（`round.user_message`，点「继续抽卡」时框里写的那句也是它），按轮的 id。还没存下的（正在跑的这一轮）、
+    不在这条对话里的不在回包里。"""
+    if not round_ids or not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return {}
+    with closed_after(_connect(package)) as conn:
+        rows = conn.execute(
+            f"SELECT id, user_message FROM round WHERE thread_id=? AND id IN ({','.join('?' for _ in round_ids)})",
+            (thread_id, *round_ids),
+        ).fetchall()
+    return {str(row["id"]): str(row["user_message"]) for row in rows}
+
+
 def record_auto_step(package: str | Path, *, thread_id: str, after_round_id: str, run_id: str, step: int, goal: str,
                      decisions: Sequence[Mapping[str, Any]], dropped: Sequence[Mapping[str, Any]],
                      next_step: Mapping[str, Any] | None, error: Mapping[str, Any] | None = None) -> None:

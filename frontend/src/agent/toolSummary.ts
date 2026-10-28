@@ -331,6 +331,9 @@ function summaryOf(
       if (asked === null) return null;
       return `看了${asked.upTo === null ? "" : `到第 ${asked.upTo} 章为止`}还开着的事${asked.recent > 0 ? `，带最近回收的 ${asked.recent} 件` : ""}`;
     }
+    // 同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：参数只有一条提议的 id，印不出名字，一句话；看了哪几版在「过程」那一步底下。
+    case "read_proposal_versions":
+      return "看了同一处的几个版本";
     /*
       读卡那一族（T7 R3，`read_setting_card` + `read_card_versions` + `read_appearances`
       + `read_aliases_terms` 四合一）。**`include` 要进句子**：四合一之后它是唯一能分辨
@@ -921,6 +924,9 @@ function basisPartOf(
       if (asked === null) return null;
       return { main: asked.upTo === null ? "全书" : `第 ${asked.upTo} 章为止`, kind: OPEN_THREADS_KIND };
     }
+    // 同一处的几个版本（单子 order-be-ai-sees-versions）：读的是这条对话里的提议，不是书里哪一样；点了跳到「过程」里那一步。
+    case "read_proposal_versions":
+      return { main: "同一处的几个版本", kind: PROPOSAL_VERSIONS_KIND };
     /*
       读卡那一支（T7 R3 四合一）。「参考了」那一排列的是**这一轮读到手的东西**，而四种读法
       读的都是**同一张卡**——所以这里只报那张卡，类别照旧「设定卡」。
@@ -1216,6 +1222,8 @@ const LOOKUP_NAME_KIND = "名字";
 /** 「参考了」里全书地图、未回收的事那两格的类别字（第 2b 步）。 */
 const BOOK_MAP_KIND = "地图";
 const OPEN_THREADS_KIND = "未回收的事";
+/** 「参考了」里同一处几个版本那一格的类别字（「同一处的几个版本（提议）」）。 */
+const PROPOSAL_VERSIONS_KIND = "提议";
 
 /**
  * `read_open_threads` 问的是什么：到第几章为止（不给 → `null`，后端按账记到的那一章）、要不要最近回收的几件（不给、0 → 0）。

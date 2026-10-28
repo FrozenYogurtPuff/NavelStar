@@ -50,6 +50,9 @@
   "read_note": [
     "title_or_id"
   ],
+  "read_proposal_versions": [
+    "item_id"
+  ],
   "read_context_list": [
     "chapter_id",
     "beat_id",
@@ -85,7 +88,8 @@
     "from_paragraph",
     "to_paragraph",
     "head",
-    "exact_text"
+    "exact_text",
+    "version_of"
   ],
   "draft_handoff": [
     "action",
@@ -138,7 +142,8 @@
     "body",
     "rationale",
     "time_point_id",
-    "fields"
+    "fields",
+    "version_of"
   ],
   "propose_text_ref": [
     "action",
@@ -149,7 +154,8 @@
     "to_chapter_id",
     "to_beat_id",
     "time_point_id",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_card": [
     "action",
@@ -162,7 +168,8 @@
     "title",
     "card_type",
     "fields",
-    "aliases"
+    "aliases",
+    "version_of"
   ],
   "propose_writing_rule": [
     "action",
@@ -170,7 +177,8 @@
     "text",
     "enabled",
     "scope",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_material": [
     "action",
@@ -179,7 +187,8 @@
     "body",
     "use_when",
     "after_id",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_note": [
     "action",
@@ -188,7 +197,8 @@
     "folder_id",
     "title",
     "parent_id",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_chapter": [
     "action",
@@ -198,13 +208,15 @@
     "title",
     "text",
     "outline",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_outline": [
     "scope",
     "id",
     "outline",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_story_line": [
     "action",
@@ -214,7 +226,8 @@
     "after_id",
     "rationale",
     "description",
-    "template"
+    "template",
+    "version_of"
   ],
   "propose_volume": [
     "action",
@@ -222,7 +235,8 @@
     "title",
     "outline",
     "after_id",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_chapter_structure": [
     "action",
@@ -230,7 +244,8 @@
     "split_at_text",
     "new_title",
     "keep_id",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_beat": [
     "action",
@@ -241,7 +256,8 @@
     "range_text",
     "color",
     "tail_following",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_beat_structure": [
     "action",
@@ -249,7 +265,8 @@
     "split_at_text",
     "new_title",
     "keep_id",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_time_point": [
     "action",
@@ -258,7 +275,8 @@
     "after_id",
     "title",
     "description",
-    "rationale"
+    "rationale",
+    "version_of"
   ],
   "propose_relation": [
     "action",
@@ -271,7 +289,8 @@
     "directed",
     "rationale",
     "fields",
-    "aliases"
+    "aliases",
+    "version_of"
   ],
   "decide_proposals": [
     "decisions"
@@ -285,10 +304,12 @@
     "rationale",
     "description",
     "template",
-    "fields"
+    "fields",
+    "version_of"
   ],
   "propose_work_title": [
     "title",
-    "rationale"
+    "rationale",
+    "version_of"
   ]
 }

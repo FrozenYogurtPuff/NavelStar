@@ -25,6 +25,9 @@ ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale", 
 _DERIVED_FROM_ITEM_ID: ContextVar[str | None] = ContextVar(
     "derived_from_item_id", default=None,
 )
+# AI 在提议工具上给的 `version_of`（作者 10-28「AI工具应当能看到不同版本……取长补短」；单子 order-be-ai-sees-versions）：这一次记下的那一条
+# 记成那一家的下一版，同作者点「继续抽卡」那一路（`_DERIVED_FROM_ITEM_ID` 那一格），只是一次调用一个、记之前要核是同一处（`_derived_for`）。
+_VERSION_OF: ContextVar[str | None] = ContextVar("version_of", default=None)
 
 REROLL_REJECT_NOTE = "重新抽卡后自动拒绝"
 """~~重新抽卡的新版本记进清单时，它改自的那一条被自动拒绝，`outcome_note` 写这一句（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」）~~。
@@ -462,6 +465,99 @@ def derived_from_item(item_id: str | None):
         _DERIVED_FROM_ITEM_ID.reset(token)
 
 
+@contextmanager
+def version_of_item(item_id: str | None):
+    """这一次提议工具调用给了 `version_of`：在它里面记下的那一条记成 `item_id` 那一家的下一版（`append_item` → `_derived_for` 核同一处）。"""
+    token = _VERSION_OF.set(item_id)
+    try:
+        yield
+    finally:
+        _VERSION_OF.reset(token)
+
+
+def requested_version_of() -> str | None:
+    """这一次提议工具调用给的 `version_of`（没给是 `None`）：正文那一路记之前要按原书的段核同一处（`agent_tools.propose_text_change`）。"""
+    return _VERSION_OF.get()
+
+
+VERSION_OF_NOT_HERE = (
+    "version_of 给的 {item_id} 不是这条对话里的提议，没记。要标成哪一条的新版本，填开场「还在待定的提议」那一段里、或提议工具回给你的那个 id；"
+    "不是哪一条的新版本就不填。"
+)
+VERSION_OF_OTHER_FAMILY = (
+    "这一轮作者是在 id 为 {derived} 的那一条上点的「继续抽卡」，新的这一条本来就会记成那一家的下一版；version_of 给的 {item_id} 是另一处的，没记。"
+    "不填 version_of，或者填那一家里的一版。"
+)
+VERSION_OF_OTHER_KIND = (
+    "version_of 指的那一条是 {parent_kind}，这一条是 {kind}：不是同一种改动，不能当它的新版本，没记。同一处的新版本要用同一个工具、同一种 action。"
+)
+VERSION_OF_OTHER_TARGET = (
+    "version_of 指的那一条改的不是这一处，没记：同一处的新版本要改同一个东西（同一个 id、同一个位置，同那一版填的一样）。"
+)
+VERSION_OF_OTHER_CHAPTER = "version_of 指的那一版改的是另一章，没记：同一处的新版本要改同一章的同一处。"
+
+
+def _derived_for(conn: sqlite3.Connection, thread_id: str, kind: str, target: Mapping[str, Any]) -> str | None:
+    """记下的这一条改自哪一条（`derived_from_item_id`）：作者点「继续抽卡」的那一轮是那一条（`_DERIVED_FROM_ITEM_ID`）；AI 给了 `version_of`
+    （`_VERSION_OF`）就是它指的那一条，记之前核过——要是这条对话里的、同一种改动（kind 一样）、同一处：正文同一章（段落重不重叠按原书的段，
+    记之前 `agent_tools.propose_text_change` 已经核过），别的 target 一字不差。这一轮作者点了「继续抽卡」又给了 `version_of`：以作者点的为准，
+    `version_of` 是同一家的一版就照记（改自作者点的那一条），是别的一家就退回。对不上抛 `InvalidTarget`，各个 propose 工具照普通的工具错误回给模型。"""
+    derived, wanted = _DERIVED_FROM_ITEM_ID.get(), _VERSION_OF.get()
+    if wanted is None:
+        return derived
+    row = conn.execute(
+        "SELECT i.kind, i.target_json, s.thread_id FROM change_item i JOIN change_set s ON s.id=i.set_id WHERE i.id=?", (wanted,),
+    ).fetchone()
+    if row is None or row[2] != thread_id:
+        raise InvalidTarget(VERSION_OF_NOT_HERE.format(item_id=wanted))
+    if derived is not None and wanted not in _lineage_of(conn, derived):
+        raise InvalidTarget(VERSION_OF_OTHER_FAMILY.format(derived=derived, item_id=wanted))
+    if row[0] != kind:
+        raise InvalidTarget(VERSION_OF_OTHER_KIND.format(parent_kind=row[0], kind=kind))
+    parent_target = json.loads(row[1])
+    if kind.startswith("text."):
+        if parent_target.get("chapter_id") != target.get("chapter_id"):
+            raise InvalidTarget(VERSION_OF_OTHER_CHAPTER)
+    elif parent_target != json.loads(_json(target)):
+        raise InvalidTarget(VERSION_OF_OTHER_TARGET)
+    return derived if derived is not None else wanted
+
+
+def family_items(package: str | Path, thread_id: str, item_id: str) -> list[dict[str, Any]] | None:
+    """`item_id` 那一家（`_lineage_of`，同采纳时自动拒绝、`_versions_of` 数第几版的那一片）每一版，**什么状态都算**（已拒绝、已采纳的也在），
+    按第几版排（`read_proposal_versions`）。`item_id` 不是这条对话里的：`None`。"""
+    conn = _open(package)
+    try:
+        row = conn.execute(
+            "SELECT s.thread_id FROM change_item i JOIN change_set s ON s.id=i.set_id WHERE i.id=?", (item_id,),
+        ).fetchone()
+        if row is None or row[0] != thread_id:
+            return None
+        family = tuple(_lineage_of(conn, item_id))
+        rows = conn.execute(f"{_ITEM_SELECT} WHERE id IN ({','.join('?' for _ in family)})", family).fetchall()
+        return sorted(_views(conn, rows), key=lambda view: int(view["versionNumber"]))
+    finally:
+        conn.close()
+
+
+def first_pending_after(package: str | Path, thread_id: str, item_id: str) -> str | None:
+    """这条对话里记在 `item_id` 后面、还待处理的第一条（先后、待处理的口径同 `list_pending_thread_items`），没有是 `None`。已经定下来的一版
+    记下那一刻 AI 看到的样子，就是叠着「排在这一条前面」的那几条（`agent_tools._merged_work_and_origins` 的 `until_item_id`）。"""
+    conn = _open(package)
+    try:
+        rows = conn.execute(
+            "SELECT i.id, s.status='pending' AND i.status='pending' FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            "WHERE s.thread_id=? ORDER BY s.created_at, s.rowid, i.position",
+            (thread_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    ids = [str(row[0]) for row in rows]
+    if item_id not in ids:
+        return None
+    return next((str(row[0]) for row in rows[ids.index(item_id) + 1:] if row[1]), None)
+
+
 def validate_derived_from_item(
     package: str | Path, thread_id: str, item_id: str | None,
 ) -> str | None:
@@ -568,6 +664,7 @@ def append_item(
         # 挪 / 删参考资料、解散分组（H 单）也不另写：target 是 `{materialId}` / `{folderId}`，同一份资料的挪一组、删一组，同一个分组的解散一组。
         # 删守则、改书名（F 单）也不另写：删守则的 target 是 `{ruleId}`，同一条守则的删一组；改书名的 target 是 `{}`，全书一组（两个书名提议
         # 就是两个候选）。
+        derived = _derived_for(conn, thread_id, kind, target)
         group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
@@ -580,7 +677,7 @@ def append_item(
             "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status,application_json,derived_from_item_id) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (item_id, set_id, position, kind, _json(target), _json(payload), rationale,
-             _json(base), group, index, 0, "pending", None, _DERIVED_FROM_ITEM_ID.get()),
+             _json(base), group, index, 0, "pending", None, derived),
         )
         # ~~重新抽卡的新版本一记进清单，它改自的那一条就记成已拒绝（作者 2026-10-15：「点击重新抽卡后，默认拒绝旧版本」；`REROLL_REJECT_NOTE`，
         # 在记下的这一刻、同一个事务，只认还待处理的）~~：作者 2026-10-28 推翻了——「新版本与旧版本是并行的，而不是替代关系，改名叫版本1、

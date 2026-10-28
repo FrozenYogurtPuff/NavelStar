@@ -180,6 +180,24 @@ describe("每一步的描述 · 读到了什么", () => {
       .toBe("up_to_chapter 要填 1 起的章号（书序第几章），recent_resolved 要填 0 或更大的数");
   });
 
+  it("同一处的几个版本（单子 order-be-ai-sees-versions）：改的是谁、共几版、一版一行结局，作者拒的带理由；不印正文、不印提议的 id", () => {
+    const version = (number: number, outcome: string, extra: Record<string, unknown> = {}) => ({
+      item_id: `01JVER00000000000000000000${number}`, version: number, status: "pending", outcome, kind: "text.replace", target: "第1回",
+      rationale: "改第三段", content: { new_text: `第 ${number} 版的正文`, changes: { where: "换掉书里第 3 段", before: ["[3] 原文"], after: ["[3] 新的"] } },
+      author_said: "再狠一点", ...extra,
+    });
+    const result = json({
+      found: true, item_id: "01JVER000000000000000000002", total: 3, message: "这一处共 3 版……",
+      versions: [version(1, "放弃", { status: "rejected", author_reason: "太啰嗦" }), version(2, "还在待定", { based_on_version: 1 }),
+        version(3, "还在待定", { based_on_version: 2 })],
+    });
+    expect(stepDescription("read_proposal_versions", result)).toBe(
+      "第1回 · 共 3 版\n版本 1 · 放弃（太啰嗦）\n版本 2 · 还在待定\n版本 3 · 还在待定",
+    );
+    expect(stepDescription("read_proposal_versions", json({ found: false, message: "查不到：这条对话里 id 为 x 的提议" })))
+      .toBe("查不到：这条对话里 id 为 x 的提议");
+  });
+
   it("查名字查不到：印后端那句话（带着字面相近的几个）", () => {
     const missing = json({ found: false, query: "沈", message: "名字表里没有「沈」；字面相近的有：沈砚、沈青", similar: ["沈砚", "沈青"] });
     expect(stepDescription("lookup_name", missing)).toBe("名字表里没有「沈」；字面相近的有：沈砚、沈青");

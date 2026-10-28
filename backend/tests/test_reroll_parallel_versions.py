@@ -434,10 +434,11 @@ def test_the_pending_proposals_handed_to_the_model_say_which_version_of_how_many
     outcomes = agent_module._proposal_outcomes(load_work(seeded), str(seeded), THREAD)
     assert outcomes is not None
     recent, pending = outcomes.split("\n这条对话里还在待定的提议")
-    # 开场「还在待定的提议」那一段（带 id，decide_proposals 认它）：同一家的写清是第几版、作者会挑一版；只有一版的不写。
+    # 开场「还在待定的提议」那一段（带 id，decide_proposals 认它）：同一家的写清是第几版、作者会挑一版，行尾说各版内容用哪个工具看（单子
+    # order-be-ai-sees-versions）；只有一版的不写。
     lines = {line.split("｜")[0].removeprefix("id："): line for line in pending.splitlines()[1:]}
     for number, one in enumerate(ids, start=1):
-        assert lines[one].endswith(f"｜版本 {number} / 共 3 版，作者会挑一版"), lines[one]
+        assert lines[one].endswith(f"｜版本 {number} / 共 3 版，作者会挑一版{agent_module.VERSIONS_HINT}"), lines[one]
     assert "版本" not in lines[alone["id"]]
     # 「最近的提议结局」那一段：结局前面写第几版。
     assert [line.split("｜")[3:] for line in recent.splitlines()[1:]] == [

@@ -5,6 +5,12 @@
     "type": "string",
     "required": false
   },
+  "tool": {
+    "parameter": "version_of",
+    "tools": "every propose_* tool that records a proposal",
+    "type": "string | null",
+    "required": false
+  },
   "response": {
     "field": "ChangeItemView.derivedFromItemId",
     "type": "string | null"
@@ -12,7 +18,8 @@
   "rules": {
     "scope": "The referenced item must belong to the same thread as the new round.",
     "fanout": "Every proposal created by that round stores the same referenced item id.",
-    "omitted": "Rounds without the request field store null.",
-    "invalid": "A missing or cross-thread item is rejected with HTTP 400."
+    "omitted": "Rounds without the request field store null, unless the propose_* call names version_of.",
+    "invalid": "A missing or cross-thread item is rejected with HTTP 400.",
+    "version_of": "A propose_* call naming version_of stores that item id; it must be in the same thread, the same kind and the same place (manuscript: overlapping paragraphs of the same chapter in the book), else the call is refused as a tool error. When the round also has the request field, the request field wins and version_of must name a version of the same family."
   }
 }

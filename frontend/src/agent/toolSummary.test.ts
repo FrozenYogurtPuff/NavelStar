@@ -2633,8 +2633,22 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       new_title: "新节拍标题由变更清单完整显示。",
       rationale: "理由是内容，不放进短摘要。",
     },
+    // 同一处的每一版（单子 order-be-ai-sees-versions）。
+    read_proposal_versions: {
+      item_id: "一条提议的 id：抬头不印编号（作者 10-15），这一侧也没有提议 id 的查表；看了哪几版写在「过程」那一步底下。",
+    },
 
   };
+  /*
+    `version_of`（单子 order-be-ai-sees-versions）：记成提议的 propose_* 都带这一格——AI 把这一条标成哪一版的同一处新版本。它是一条提议的 id，
+    抬头不印编号，换一个 id 句子也不该变；作者看到的是卡组里那一家多一页（「版本 N」，卡那一侧照回包的 `versionNumber` 画）。所有带它的工具一条理由。
+  */
+  for (const name of Object.keys(contract).filter((one) => contract[one].includes("version_of"))) {
+    PARAM_NOT_IN_SENTENCE[name] = {
+      ...PARAM_NOT_IN_SENTENCE[name],
+      version_of: "指向哪一版的提议 id，抬头不印编号；作者看到的是卡组里那一家多一页（版本 N）。",
+    };
+  }
 
   /**
    * 按**参数名**给两个说得过去的值：`[本来的, 换一个]`。表里没有的名字一律喂
@@ -4281,6 +4295,20 @@ describe("read_book_map / read_open_threads —— 全书地图、未回收的�
     expect(summaryOf("read_open_threads", { up_to_chapter: "5" })).toBeNull();
     expect(summaryOf("read_open_threads", { recent_resolved: -1 })).toBeNull();
     expect(basisOf("read_open_threads", { up_to_chapter: 2.5 })).toBeNull();
+  });
+});
+
+/** 同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：「看了同一处的几个版本」；「参考了」里「同一处的几个版本（提议）」，不印提议的 id。 */
+describe("read_proposal_versions —— 同一处的几个版本", () => {
+  const summaryOf = (args: Record<string, unknown>) =>
+    toolSummary("read_proposal_versions", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  const basisOf = (args: Record<string, unknown>) =>
+    basisLine("read_proposal_versions", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("一句话、一格，id 不进句子", () => {
+    const id = "01J9ZQ4K8M2N3P4Q5R6S7T8V9W";
+    expect(summaryOf({ item_id: id })).toBe("看了同一处的几个版本");
+    expect(basisOf({ item_id: id })).toBe("同一处的几个版本（提议）");
   });
 });
 

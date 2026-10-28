@@ -458,6 +458,22 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     return joined([str(result.title), folder === null ? null : `在：${folder}`, str(result.body)]);
   },
   /*
+    同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：先一行「改的是谁 · 共 N 版」，再一版一行「版本 N · 结局」，作者拒的带上他的理由。
+    各版的正文不印：作者在卡上翻得到每一版，这一步只说 AI 看过了哪几版。提议的 id 不印。
+  */
+  read_proposal_versions(result) {
+    const versions = list(result.versions).filter(isObject);
+    const rows = versions.map((one) => {
+      if (typeof one.version !== "number") return null;
+      const outcome = str(one.outcome);
+      const reason = str(one.author_reason);
+      return `版本 ${one.version}${outcome === null ? "" : ` · ${outcome}`}${reason === null ? "" : `（${reason}）`}`;
+    });
+    const total = typeof result.total === "number" ? result.total : versions.length;
+    const target = versions.map((one) => str(one.target)).find((one) => one !== null) ?? null;
+    return joined([`${target === null ? "" : `${target} · `}共 ${total} 版`, ...rows]);
+  },
+  /*
     章节目录（2026-09-24）：先说一共几章，再一章一行（卷 · 章名 · 字数 · 有没有章纲），这一页之后还有的话说还有几章、下一页从第几章起
     ——作者问的正是「后面的章节还能看到、还能请求么」，这一行就是回答。参数坏了（后端回 `error`）照印它那句话。
   */

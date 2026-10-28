@@ -61,6 +61,9 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   a_id: "id",
   b_id: "id",
   viewpoint_card_id: "id",
+  // 一条提议的 id（单子 order-be-ai-sees-versions）：读同一处几个版本给的那一条，提议工具标「是哪一版的新版本」那一格。
+  item_id: "id",
+  version_of: "id",
   at: "id",
   exists_from: "id",
   exists_until: "id",
@@ -222,6 +225,7 @@ const SHAPED: Record<string, "auto" | (() => Record<string, unknown>[])> = {
   read_plan_node: "auto",
   read_material: "auto",
   read_note: "auto",
+  read_proposal_versions: "auto",
   read_context_list: "auto",
   read_writing_rules: "auto",
   read_skill: "auto",
