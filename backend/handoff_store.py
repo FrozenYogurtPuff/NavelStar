@@ -4,8 +4,13 @@
 （`PATCH …/handoffs/{id}`，`edited_by` author），每改一次 `version` 加一；作者点批准那一轮先核版本、位置，核过了 `pending` → `writing`，写成 `written`
 （记下提议的 item id），停掉 / 出错回 `pending`（记下那句话）；作者放弃是 `discarded`。只有 `pending` 的能改、能批、能放弃。
 
-接口给的那一份（`view`）：`{id, version, editedBy, status, createdRoundId, updatedRoundId, handoff, proposalItemId, lastError, approvedBy}`，`handoff` 是交接单那几格
-（`write_prose` / `draft_handoff` 的参数名，snake_case 原样），`lastError` 是 `{message}` 或 `None`。作者的原话不进接口：只给交接包用（`author_words`）。
+接口给的那一份（`view`）：`{id, threadId, version, editedBy, status, createdRoundId, updatedRoundId, handoff, proposalItemId, lastError, approvedBy,
+unrecordedProse}`，`handoff` 是交接单那几格（`write_prose` / `draft_handoff` 的参数名，snake_case 原样），`lastError` 是 `{message}` 或 `None`。作者的原话不进
+接口：只给交接包用（`author_words`）。
+
+正文模型写好了、记进清单失败时（单子 order-be-keep-unrecorded-prose）：正文留在 `unrecorded_prose`（`back_to_pending` 带上它），`lastError` 照旧是原因；
+作者点「再记一次」（`POST …/handoffs/{id}/record`）照这张交接单**现在**的位置再记一次——记的那一下先占住（`start_recording`：待批准 → 正在写），记成了同写成
+（`finish_writing`），记不成回到待批准、正文照留。记成、作者不要了（`discard`）才清空；改交接单（版本加一）不清，改了「写在哪」正好用来再记一次。
 """
 from __future__ import annotations
 
@@ -44,13 +49,15 @@ def _now() -> str:
 
 def _view(row: sqlite3.Row) -> dict[str, Any]:
     return {
-        "id": row["id"], "version": row["version"], "editedBy": row["edited_by"], "status": row["status"],
+        "id": row["id"], "threadId": row["thread_id"], "version": row["version"], "editedBy": row["edited_by"], "status": row["status"],
         "createdRoundId": row["created_round_id"], "updatedRoundId": row["updated_round_id"],
         "handoff": json.loads(row["handoff_json"]), "proposalItemId": row["proposal_item_id"],
         "lastError": None if row["last_error"] is None else {"message": row["last_error"]},
         # 谁让它开写的（单子 order-be-ai-modes）：author 作者批准 / continuous 允许修改·连贯起草了就写 / auto 全自动模式；还没写（待批准、放弃了、
         # 没写成回到待批准）是 `None`。
         "approvedBy": row["approved_by"],
+        # 正文模型写好了、没记进清单的那一份（单子 order-be-keep-unrecorded-prose）；没有是 `None`。
+        "unrecordedProse": row["unrecorded_prose"],
     }
 
 
@@ -144,7 +151,7 @@ def discard(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, A
         row = _row(conn, thread_id, handoff_id)
         if row["status"] != PENDING:
             raise _not_pending(row)
-        conn.execute("UPDATE handoff SET status=?, updated_at=? WHERE id=?", (DISCARDED, _now(), handoff_id))
+        conn.execute("UPDATE handoff SET status=?, unrecorded_prose=NULL, updated_at=? WHERE id=?", (DISCARDED, _now(), handoff_id))
         conn.commit()
         return _view(_row(conn, thread_id, handoff_id))
 
@@ -170,16 +177,34 @@ def start_writing(package: str | Path, thread_id: str, handoff_id: str, version:
 
 
 def finish_writing(package: str | Path, handoff_id: str, item_id: str) -> None:
-    """写成了：记成提议的那一条（`proposal_item_id`）。"""
+    """写成了：记成提议的那一条（`proposal_item_id`）。没记进去的那一份正文（有的话）跟着清空。"""
     with closed_after(_connect(package)) as conn:
-        conn.execute("UPDATE handoff SET status=?, proposal_item_id=?, last_error=NULL, updated_at=? WHERE id=? AND status=?",
-                     (WRITTEN, item_id, _now(), handoff_id, WRITING))
+        conn.execute("UPDATE handoff SET status=?, proposal_item_id=?, last_error=NULL, unrecorded_prose=NULL, updated_at=? "
+                     "WHERE id=? AND status=?", (WRITTEN, item_id, _now(), handoff_id, WRITING))
         conn.commit()
 
 
-def back_to_pending(package: str | Path, handoff_id: str, message: str) -> None:
-    """没写成（停掉、出错、这一轮收尾时还在写）：回到待批准，记下那句话。已经写成的不动。"""
+def back_to_pending(package: str | Path, handoff_id: str, message: str, prose: str | None = None) -> None:
+    """没写成（停掉、出错、这一轮收尾时还在写）：回到待批准，记下那句话。已经写成的不动。
+
+    `prose`：正文模型写好了、记进清单失败的那一份，留在交接单上（`unrecorded_prose`）。不给（服务商出错、停掉……这一次没写出来）就不动原来留着的那一份：
+    上一次写好没记进去的正文，这一次重写没写成，照旧留着。"""
     with closed_after(_connect(package)) as conn:
-        conn.execute("UPDATE handoff SET status=?, last_error=?, approved_by=NULL, updated_at=? WHERE id=? AND status=?",
-                     (PENDING, message, _now(), handoff_id, WRITING))
+        conn.execute("UPDATE handoff SET status=?, last_error=?, approved_by=NULL, unrecorded_prose=COALESCE(?, unrecorded_prose), "
+                     "updated_at=? WHERE id=? AND status=?", (PENDING, message, prose, _now(), handoff_id, WRITING))
         conn.commit()
+
+
+def start_recording(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, Any]:
+    """作者点「再记一次」：还是待批准、手上有没记进去的正文，就先占住（待批准 → 正在写，同一张同时点两下只记一条），交回那一份；不行抛
+    `HandoffNotFound` / `HandoffConflict`。记成了 `finish_writing`，记不成 `back_to_pending`（正文照留）。"""
+    with closed_after(_connect(package)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _row(conn, thread_id, handoff_id)
+        if row["status"] != PENDING:
+            raise HandoffConflict(f"这张交接单{STATUS_WORDS.get(row['status'], row['status'])}，不能再记", _view(row))
+        if row["unrecorded_prose"] is None:
+            raise HandoffConflict("这张交接单上没有写好了没记进去的正文", _view(row))
+        conn.execute("UPDATE handoff SET status=?, updated_at=? WHERE id=?", (WRITING, _now(), handoff_id))
+        conn.commit()
+        return _view(_row(conn, thread_id, handoff_id))

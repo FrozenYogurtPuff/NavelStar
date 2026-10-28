@@ -176,9 +176,13 @@ class Providers:
         self.pen: list[dict[str, Any]] = []
         self.built: list[tuple[str, str]] = []
         self.before_reply = before_reply
+        # 正文模型回正文之前做的事（「写的这一阵书改了」那几条用，单子 order-be-keep-unrecorded-prose）。
+        self.before_prose: Callable[[], None] | None = None
         self.calls = 0
 
     def _handoff(self, model: str, body: dict[str, Any]) -> httpx2.Response:
+        if self.before_prose is not None:
+            self.before_prose()
         return _sse(_prose_sse(model, self.prose.pop(0)))
 
     def chat_handler(self, request: httpx2.Request) -> httpx2.Response:
@@ -690,13 +694,17 @@ def test_the_writer_numbers_paragraphs_with_the_same_function_as_read_chapter(bo
 
 def test_prose_that_carries_a_paragraph_marker_is_sent_back(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """正文模型照着前后文把行首的 `[8] ` 一起写了回来：不记进清单，回那一句说清是段号标记（单子 order-be-paragraph-markers：标记不许漏进书里）。
-    刀：拿掉 `_write_prose` 那一道 → 这一条红。"""
+    ~~这一段没写~~：写好的正文留在交接单上（单子 order-be-keep-unrecorded-prose），回那一句里不带全文。刀：拿掉 `_write_prose` 那一道 → 这一条红。"""
     _settings()
-    _draft_and_approve(book, monkeypatch, _handoff(), ["新写的一段，雨还没停。\n[8] 抄进来的一段。"])
+    prose = "新写的一段，雨还没停。\n[8] 抄进来的一段。"
+    _draft_and_approve(book, monkeypatch, _handoff(), [prose])
     result = _results(book, "write_prose")[0]
-    assert result["error"] == "marked_prose", result
-    assert "第 2 行" in result["message"] and "段号标记" in result["message"] and result["message"].endswith(writer_module.NOT_WRITTEN)
+    assert result["error"] == "marked_prose" and result["unrecorded"] is True, result
+    assert "第 2 行" in result["message"] and "段号标记" in result["message"] and "照原样再记一次也记不进去" in result["message"]
+    assert "抄进来的一段" not in result["message"]
     assert list_thread_items(book, THREAD) == []
+    [card] = _handoffs(book)
+    assert card["unrecordedProse"] == prose and card["status"] == "pending" and "第 2 行" in card["lastError"]["message"]
 
 
 # ---------------------------------------------------------------------------

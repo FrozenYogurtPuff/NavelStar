@@ -1173,11 +1173,18 @@ class HandoffLastError(ResponseModel):
     message: str
 
 
+# 「再记一次」（单子 order-be-keep-unrecorded-prose）：只读锁定时不记（同卡上那颗按钮悬停那一句）；记的那一下后端崩了时交接单上留的那一句。
+RECORD_READONLY = "只读锁定中，换到「允许修改」才能记。"
+RECORD_CRASHED = "再记一次的时候后端出错了，没记进去；正文还在，可以再点一次。"
+
+
 class AgentHandoff(ResponseModel):
     """一张交接单（`handoff_store`，作者 10-26 再改：交接分两段）。`status`：pending 待批准 / writing 正在写 / written 写成（`proposalItemId` 是记成的那一条提议）/
     discarded 作者放弃了；`editedBy`：最后是 ai 还是 author 改的；`version` 每改一次加一，作者改、批准都要带着它；`lastError` 是上一次没写成的那句话。"""
 
     id: str
+    # 这张交接单是哪条对话的（单子 order-be-keep-unrecorded-prose）：卡自己点「再记一次」时照它拼 `…/threads/{threadId}/handoffs/{id}/record`。
+    thread_id: str
     version: int
     edited_by: Literal["ai", "author"]
     status: Literal["pending", "writing", "written", "discarded"]
@@ -1188,6 +1195,8 @@ class AgentHandoff(ResponseModel):
     last_error: HandoffLastError | None
     # 谁让它开写的（单子 order-be-ai-modes）：author 作者批准 / continuous 允许修改·连贯起草了就写 / auto 全自动模式；还没写的是 `null`。
     approved_by: Literal["author", "continuous", "auto"] | None
+    # 正文模型写好了、没记进清单的那一份正文（单子 order-be-keep-unrecorded-prose）：卡上能看、能复制、能「再记一次」。记成了、不要了是 `null`；改交接单不清。
+    unrecorded_prose: str | None
 
 
 class AgentModeChange(ResponseModel):
@@ -2189,6 +2198,53 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except handoff_store.HandoffConflict as exc:
             return handoff_conflict(exc)
+
+    @app.post(
+        "/agent/threads/{thread_id}/handoffs/{handoff_id}/record", response_model=None,
+        responses={200: {"model": AgentHandoff}},
+    )
+    def record_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
+        """作者点「再记一次」（单子 order-be-keep-unrecorded-prose）：正文模型写好了、没记进清单的那一份（`unrecordedProse`），照这张交接单**现在**的位置
+        再记一次（锁、段号、head 照查，`writer.record_prose`），不调正文模型、不花钱。记进最近一次起草 / 改这张交接单的那一轮（卡就画在那一轮）。
+        - 记成了：写好了、挂上那条提议、`unrecordedProse` 清空，回那一份；
+        - 记不进去：422 `{error, detail, current}`，原因记进 `lastError`，正文照留；
+        - 只读锁定：409 `{error: "readonly", detail, current}`；不是待批准、手上没有没记进去的正文：409 `handoff_conflict`。"""
+        from . import handoff_store
+        from . import writer as writer_module
+        from .collab import read_global_lock
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="handoff not found")
+        try:
+            current = handoff_store.get_handoff(str(selected), thread_id, handoff_id)
+        except handoff_store.HandoffNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if read_global_lock(selected):
+            return JSONResponse(status_code=409, content={"error": "readonly", "detail": RECORD_READONLY, "current": current})
+        try:
+            claimed = handoff_store.start_recording(str(selected), thread_id, handoff_id)
+        except handoff_store.HandoffConflict as exc:
+            return handoff_conflict(exc)
+        handoff = writer_module.handoff_from_dict(claimed["handoff"])
+        round_id = str(claimed["updatedRoundId"] or claimed["createdRoundId"])
+        recorded: dict[str, Any] | None = None
+        try:
+            recorded = writer_module.record_prose(str(selected), thread_id, round_id, None, handoff, str(claimed["unrecordedProse"]))
+        finally:
+            if recorded is None:
+                # 记的那一下崩了：别让它一直占着「正在写」，回到待批准、正文照留。
+                handoff_store.back_to_pending(str(selected), handoff_id, RECORD_CRASHED)
+        if "error" in recorded:
+            reason = str(recorded["message"])
+            reason = reason if reason.endswith("。") else f"{reason}。"
+            handoff_store.back_to_pending(str(selected), handoff_id, reason)
+            return JSONResponse(status_code=422, content={
+                "error": recorded["error"], "detail": reason,
+                "current": handoff_store.get_handoff(str(selected), thread_id, handoff_id),
+            })
+        handoff_store.finish_writing(str(selected), handoff_id, str(recorded["item"]["id"]))
+        return handoff_store.get_handoff(str(selected), thread_id, handoff_id)
 
     # 本次会话里刚回完的那一轮用了多少、用的哪个模型（作者 2026-10-15）：它的气泡是流过来的消息拼的，前端按自己发出去时带的 AG-UI runId 来要这一份，
     # 不重读整条对话（`collab.load_round_meta`）。还没存下（停掉的那一轮正在存）、不在这条对话里：404，前端过一会儿再要。

@@ -212,13 +212,21 @@ def test_write_responses_describe_contract_shapes(
         # 交接单（作者 10-26 再改，单子 order-be-writer-model）：整条对话顶层也带一份。
         ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds", "handoffs"}),
         ("get", "/agent/threads/{thread_id}/handoffs"): ("AgentHandoff", {
-            "id", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+            "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+            "unrecordedProse",
         }),
         ("patch", "/agent/threads/{thread_id}/handoffs/{handoff_id}"): ("AgentHandoff", {
-            "id", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+            "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+            "unrecordedProse",
         }),
         ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/discard"): ("AgentHandoff", {
-            "id", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+            "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+            "unrecordedProse",
+        }),
+        # 正文写好了、没记进清单时作者点「再记一次」（单子 order-be-keep-unrecorded-prose）：照交接单现在的位置记，回那一张。
+        ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/record"): ("AgentHandoff", {
+            "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
+            "unrecordedProse",
         }),
         ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage"}),
         # 删整条对话 / 删一轮（作者 10-07）：删了几轮、几条提议。

@@ -10,7 +10,8 @@ const threadBase = (threadId: string) => `${API_BASE}/agent/threads/${encodeURIC
  *
  * - `GET /agent/threads/{threadId}/handoffs`：这条对话的全部交接单（一个数组；`GET /agent/threads/{threadId}` 顶层也带一份同样的，这一侧只读这一条）；
  * - `PATCH …/handoffs/{id}`：作者改，body `{version, handoff: {…全部几格…}}` 整份替换；版本对不上 409，带上现在那一份；
- * - `POST …/handoffs/{id}/discard`：「不要了」。
+ * - `POST …/handoffs/{id}/discard`：「不要了」；
+ * - `POST …/handoffs/{id}/record`：正文模型写好了、没记进清单的那一份照交接单现在的位置「再记一次」（单子 order-be-keep-unrecorded-prose）。
  *
  * **形状不对就具名拒绝**（同 `api/organizer.ts`）：一份认不出的交接单画成一张空卡，作者会以为 AI 什么都没写，照着空的去批准。
  */
@@ -59,6 +60,8 @@ function parseSheet(value: unknown): HandoffShape | null {
 export function parseHandoff(value: unknown): Handoff | null {
   if (!isObject(value)) return null;
   if (typeof value.id !== "string" || value.id === "") return null;
+  // 哪条对话的（卡自己点「再记一次」时照它拼地址）、写好了没记进清单的那一份正文（没有是 `null`）：同别的几格，缺了、类型不对整张不认。
+  if (typeof value.threadId !== "string" || value.threadId === "" || !nullableString(value.unrecordedProse)) return null;
   if (typeof value.version !== "number" || !Number.isInteger(value.version)) return null;
   if (!EDITORS.includes(value.editedBy as HandoffEditor) || !STATUSES.includes(value.status as HandoffStatus)) return null;
   if (typeof value.createdRoundId !== "string" || !nullableString(value.updatedRoundId) || !nullableString(value.proposalItemId)) return null;
@@ -176,6 +179,41 @@ export async function discardHandoff(threadId: string, handoffId: string, baseFe
     return { kind: "failed", message: "连不上后端，没能把这张交接单收起来。" };
   }
 }
+
+export type HandoffRecord =
+  | { readonly kind: "recorded"; readonly handoff: Handoff }
+  /** 没记进去：位置还不对、只读锁定、它已经不是待批准的了……那一句原样；`current` 是现在那一份（认不出、连不上是 `null`）。 */
+  | { readonly kind: "refused"; readonly message: string; readonly current: Handoff | null };
+
+/**
+ * 「再记一次」（`POST …/record`，单子 order-be-keep-unrecorded-prose）：正文模型写好了、没记进清单的那一份照交接单**现在**的位置记，不调正文模型。成了回写好了的
+ * 那一份（挂上那条提议、`unrecordedProse` 清空）；记不进去 422、只读锁定 / 不是待批准 409，都回 `{error, detail, current}`。
+ */
+export async function recordHandoff(threadId: string, handoffId: string, baseFetch: typeof fetch = fetch): Promise<HandoffRecord> {
+  let response: Response;
+  try {
+    response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}/record`, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    return { kind: "refused", message: "连不上后端，没记进去。", current: null };
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) return { kind: "refused", message: sentenceOf(body, "没记进去。"), current: currentOf(body) };
+  const recorded = parseHandoff(body);
+  return recorded === null
+    ? { kind: "refused", message: "记上了，可读回来的那一份认不出。", current: null }
+    : { kind: "recorded", handoff: recorded };
+}
+
+/** 卡上那一行：正文模型写好了、没记进清单（`unrecordedProse` 有）。原因是 `lastError`；改过交接单以后那一句清掉了，就只说没记进去。 */
+export function unrecordedLine(lastError: Handoff["lastError"]): string {
+  return lastError === null ? "正文写好了，没记进清单。" : `正文写好了，没记进清单：${lastError.message}`;
+}
+
+/** 只读锁定时「再记一次」点不了，悬停那一句（同后端 `RECORD_READONLY` 的意思）。 */
+export const RECORD_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，换到「允许修改」才能记";
 
 /** 卡上的状态那几个字（单子：待批准 / 在写 / 写好了 / 不要了）。 */
 export const HANDOFF_STATUS_LABELS: Readonly<Record<HandoffStatus, string>> = {

@@ -57,6 +57,7 @@ const SHEET = {
 
 type HandoffFixture = {
   id: string;
+  threadId: string;
   version: number;
   editedBy: "ai" | "author";
   status: "pending" | "writing" | "written" | "discarded";
@@ -66,10 +67,12 @@ type HandoffFixture = {
   proposalItemId: string | null;
   lastError: { message: string } | null;
   approvedBy: "author" | "continuous" | "auto" | null;
+  unrecordedProse: string | null;
 };
 
 const HANDOFF: HandoffFixture = {
   id: "h1",
+  threadId: THREAD,
   version: 2,
   editedBy: "author",
   status: "pending",
@@ -79,6 +82,7 @@ const HANDOFF: HandoffFixture = {
   proposalItemId: null,
   lastError: null,
   approvedBy: null,
+  unrecordedProse: null,
 };
 
 /** 一轮：AI 写了一张交接单（`draft_handoff` 的回包 `{handoff_id, version, status, message}`），说一句话。 */

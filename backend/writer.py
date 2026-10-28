@@ -38,6 +38,8 @@ from .agent_tools import (
     _merged_work,
     chapter_add_title,
     mark_paragraph,
+    propose_chapter_add,
+    propose_text_change,
     text_address,
     without_marker,
 )
@@ -374,6 +376,23 @@ def check_fields(handoff: Handoff) -> dict[str, str] | None:
     if missing_notes(handoff):
         return {"error": "missing_notes", "message": NO_NOTES}
     return None
+
+
+def record_prose(package: str, thread_id: str, round_id: str, now_time_id: str | None, handoff: Handoff, prose: str) -> dict[str, Any]:
+    """写好的正文照 `propose_text_change`（新的一章照 `propose_chapter` 的 add 带 `text`）记进清单：锁、段号、此刻还没登场的人和物照旧查。记进 `round_id`
+    那一轮的变更集。正文模型写回来那一下（`agent._record_prose`）和作者点「再记一次」（`POST …/handoffs/{id}/record`，照交接单现在的位置，单子
+    order-be-keep-unrecorded-prose）走同一份。记不进去回 `{error, message}`（同 `propose_*` 工具接住 `InvalidTarget` 那样）。"""
+    try:
+        if handoff.action == "new_chapter":
+            return propose_chapter_add(package, thread_id, round_id, handoff.volume_id, handoff.after_id, str(handoff.title), prose, "",
+                                       handoff.rationale)
+        if handoff.action == "insert_after":
+            return propose_text_change(package, thread_id, round_id, str(handoff.chapter_id), "", prose, handoff.rationale, now_time_id,
+                                       after_paragraph=handoff.after_paragraph, head=handoff.head)
+        return propose_text_change(package, thread_id, round_id, str(handoff.chapter_id), "", prose, handoff.rationale, now_time_id,
+                                   replace_from=handoff.from_paragraph, replace_to=handoff.to_paragraph, head=handoff.head)
+    except InvalidTarget as exc:
+        return {"error": "invalid_target", "message": str(exc)}
 
 
 def check_spot(package: str, thread_id: str, handoff: Handoff) -> dict[str, Any]:

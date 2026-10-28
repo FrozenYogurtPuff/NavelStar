@@ -714,6 +714,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}/handoffs/{handoff_id}/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Agent Handoff
+         * @description 作者点「再记一次」（单子 order-be-keep-unrecorded-prose）：正文模型写好了、没记进清单的那一份（`unrecordedProse`），照这张交接单**现在**的位置
+         *     再记一次（锁、段号、head 照查，`writer.record_prose`），不调正文模型、不花钱。记进最近一次起草 / 改这张交接单的那一轮（卡就画在那一轮）。
+         *     - 记成了：写好了、挂上那条提议、`unrecordedProse` 清空，回那一份；
+         *     - 记不进去：422 `{error, detail, current}`，原因记进 `lastError`，正文照留；
+         *     - 只读锁定：409 `{error: "readonly", detail, current}`；不是待批准、手上没有没记进去的正文：409 `handoff_conflict`。
+         */
+        post: operations["record_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__record_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/threads/{thread_id}/runs/{run_id}/meta": {
         parameters: {
             query?: never;
@@ -2345,6 +2369,8 @@ export interface components {
         AgentHandoff: {
             /** Id */
             id: string;
+            /** Threadid */
+            threadId: string;
             /** Version */
             version: number;
             /**
@@ -2367,6 +2393,8 @@ export interface components {
             lastError: components["schemas"]["HandoffLastError"] | null;
             /** Approvedby */
             approvedBy: ("author" | "continuous" | "auto") | null;
+            /** Unrecordedprose */
+            unrecordedProse: string | null;
         };
         /**
          * AgentModeChange
@@ -7382,6 +7410,40 @@ export interface operations {
         };
     };
     discard_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__discard_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHandoff"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__record_post: {
         parameters: {
             query?: {
                 package?: string | null;

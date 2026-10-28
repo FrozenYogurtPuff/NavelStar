@@ -1966,6 +1966,16 @@ WRITE_PROSE_NOT_APPROVED = (
 )
 WRITE_STOPPED = "停下了：作者点了停止或者连接断了，正文模型没写完，这一段没记进清单。"
 ROUND_ENDED_WRITING = "这一轮结束时正文模型还没写完，这一段没记进清单。"
+# 正文模型写好了、记进清单失败（单子 order-be-keep-unrecorded-prose）：正文留在交接单上（`unrecorded_prose`），回包里不带全文（省得每轮历史都背着它）。
+UNRECORDED_LINE = (
+    "正文模型写好了这一段（{chars} 字），但没记进变更清单：{reason}正文没丢，留在交接单 {id} 的卡上：作者可以复制，或者点「再记一次」照交接单现在的"
+    "位置再记（不再调正文模型）。位置不对，就用 draft_handoff 带 handoff_id={id} 改「写在哪」，再请作者点「再记一次」；不用让正文模型重写。"
+)
+# 带着段号标记的那一种：照原样再记一次也是同一句（`new_text` 那一道照样挡），只能作者复制下来删掉标记，或者再批一次重写。
+UNRECORDED_MARKED_LINE = (
+    "正文模型写好了这一段（{chars} 字），但没记进变更清单：{reason}照原样再记一次也记不进去。正文没丢，留在交接单 {id} 的卡上：请作者复制下来、删掉行首"
+    "的段号标记再用，或者再批准一次让正文模型重写。"
+)
 APPROVED_LINE = (
     "作者批准了交接单 {id}（第 {version} 版）：这一轮先交给正文模型照这一版原样写了，写回来的在 write_prose 的回包里。核一遍，再跟作者说这一段写了"
     "什么、埋了什么、收了什么、哪里不确定。你没有工具能改这一版，也不能让正文模型再写一次；要重写，就用 draft_handoff 再起草或改交接单、等作者再批。"
@@ -2051,43 +2061,38 @@ def _handoff_from_args(action: str, chapter_id: str | None, after_paragraph: int
 
 
 def _record_prose(deps: AgentDeps, handoff: Handoff, prose: str) -> dict[str, Any]:
-    """写回来的正文照 `propose_text_change`（新的一章照 `propose_chapter` 的 add 带 `text`）记进清单：锁、段号、此刻还没登场的人和物照旧查。"""
-    try:
-        if handoff.action == "new_chapter":
-            return propose_chapter_add(deps.package, deps.thread_id, deps.round_id, handoff.volume_id, handoff.after_id,
-                                       str(handoff.title), prose, "", handoff.rationale)
-        if handoff.action == "insert_after":
-            return propose_text_change(deps.package, deps.thread_id, deps.round_id, str(handoff.chapter_id), "", prose,
-                                       handoff.rationale, deps.now_time_id, after_paragraph=handoff.after_paragraph, head=handoff.head)
-        return propose_text_change(deps.package, deps.thread_id, deps.round_id, str(handoff.chapter_id), "", prose,
-                                   handoff.rationale, deps.now_time_id, replace_from=handoff.from_paragraph,
-                                   replace_to=handoff.to_paragraph, head=handoff.head)
-    except InvalidTarget as exc:
-        return _proposal_error(exc)
+    """写回来的正文记进这一轮的清单（`writer.record_prose`：锁、段号、此刻还没登场的人和物照旧查；作者点「再记一次」走同一份）。"""
+    from . import writer as writer_module
+
+    return writer_module.record_prose(deps.package, deps.thread_id, deps.round_id, deps.now_time_id, handoff, prose)
 
 
 async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_words: list[dict[str, Any]],
-                       chosen: Any = None) -> dict[str, Any]:
+                       chosen: Any = None) -> tuple[dict[str, Any], str | None]:
     """调正文模型写这一张交接单，记成提议。调之前照样先查一遍（`dispatch` 核过，可这期间书、锁都可能变）：一个请求都不发就能回绝的当场回绝。
-    `chosen`：`dispatch` 核的时候已经选好的那一个（`writer.WriterChoice`），没给就现选。"""
+    `chosen`：`dispatch` 核的时候已经选好的那一个（`writer.WriterChoice`），没给就现选。
+
+    交回（回包，没记进去的正文）：正文写好了、记进清单失败（带段号标记、`_record_prose` 记不进去）时第二格是那一份正文，回包是 `{error, message}`、
+    `message` 只是原因（`write_prose_tool` 把正文留在交接单上、换成告诉对话模型的那一句）；别的时候是 `None`（单子 order-be-keep-unrecorded-prose）。"""
     from . import writer as writer_module
     from .settings import ModelUnavailableError
 
     deps = ctx.deps
     problem = writer_module.check_fields(handoff)
     if problem is not None:
-        return problem
+        return problem, None
     try:
         choice = chosen if chosen is not None else writer_module.choose_writer(deps.chat_model, deps.chat_selection)
     except ModelUnavailableError as exc:
         # 选了正文模型却用不了：不写，**不悄悄换成对话模型**（作者 10-26 改；作者 10-15「看似生效实则还在用之前模型」）。
         return {"error": "writer_unavailable", "message": f"{exc}，{writer_module.NOT_WRITTEN}去「项目设置 · 模型」换一个正文模型，"
-                                                          "或者把正文模型清空（清空就用对话模型写）。"}
+                                                          "或者把正文模型清空（清空就用对话模型写）。"}, None
     except writer_module.WriterModelMissing:
-        return {"error": writer_module.MODEL_MISSING, "message": writer_module.error_sentence(writer_module.MODEL_MISSING) + writer_module.NOT_WRITTEN}
+        return {"error": writer_module.MODEL_MISSING,
+                "message": writer_module.error_sentence(writer_module.MODEL_MISSING) + writer_module.NOT_WRITTEN}, None
     where = await asyncio.to_thread(writer_module.check_spot, deps.package, deps.thread_id, handoff)
     if "error" in where:
-        return where
+        return where, None
     package = await asyncio.to_thread(
         writer_module.build_package, handoff, package=deps.package, thread_id=deps.thread_id, work=deps.work,
         book=where["book"], context_text=deps.context_text, author_words=author_words,
@@ -2111,23 +2116,25 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
         writer_module.log_handoff(deps.thread_id, deps.round_id, package, None, time.monotonic() - started, code,
                                   describe_run_error(error, secrets))
         await report(True)
-        return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}
+        return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}, None
     await report(True)
     prose = writer_module.clean_prose(text)
     writer_module.log_handoff(deps.thread_id, deps.round_id, package, len(prose), time.monotonic() - started)
     if not prose:
         code = writer_module.EMPTY_PROSE if text.strip() else EMPTY_REPLY
-        return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}
-    # 段号标记（`[N] `）照着前后文抄进了正文：不记（单子 order-be-paragraph-markers：标记不许漏进书里），回那一句。
-    marked = marked_prose_message(prose, "正文模型写回来的正文", writer_module.NOT_WRITTEN)
+        return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}, None
+    # 段号标记（`[N] `）照着前后文抄进了正文：不记（单子 order-be-paragraph-markers：标记不许漏进书里）。正文留在交接单上（单子
+    # order-be-keep-unrecorded-prose），~~直接丢~~。
+    marked = marked_prose_message(prose, "正文模型写回来的正文", "")
     if marked is not None:
-        return {"error": "marked_prose", "message": marked}
+        return {"error": "marked_prose", "message": marked}, prose
     recorded = await asyncio.to_thread(_record_prose, deps, handoff, prose)
     if "error" in recorded:
-        return recorded
+        # 写的这一阵书改了、段落锁了、位置没了……：记不进去，正文照样留在交接单上，~~直接丢~~（单子 order-be-keep-unrecorded-prose）。
+        return recorded, prose
     return {**recorded, "prose": prose,
             "writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
-            "package": package.sizes()}
+            "package": package.sizes()}, None
 
 
 def _save_draft(deps: AgentDeps, handoff: Handoff, handoff_id: str | None) -> dict[str, Any]:
@@ -2265,11 +2272,19 @@ async def write_prose_tool(
     approval.used = True
     try:
         # 用存下的那一版原样（不是这一次调用的参数）：作者改过的字一个不差。
-        result = await _write_prose(ctx, approval.handoff, approval.words, approval.choice)
+        result, unrecorded = await _write_prose(ctx, approval.handoff, approval.words, approval.choice)
     except asyncio.CancelledError:
         handoff_store.back_to_pending(deps.package, handoff_id, WRITE_STOPPED)
         raise
-    if "error" in result:
+    if unrecorded is not None:
+        # 写好了、没记进去（单子 order-be-keep-unrecorded-prose）：正文留在交接单上，`lastError` 是原因；告诉对话模型的那一句不带正文全文。
+        reason = str(result["message"])
+        reason = reason if reason.endswith("。") else f"{reason}。"
+        await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id, reason, unrecorded)
+        line = UNRECORDED_MARKED_LINE if result["error"] == "marked_prose" else UNRECORDED_LINE
+        result = {"error": str(result["error"]), "message": line.format(chars=manuscript_character_count(unrecorded), reason=reason, id=handoff_id),
+                  "handoff_id": handoff_id, "unrecorded": True}
+    elif "error" in result:
         await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id, str(result["message"]))
     else:
         await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(result["item"]["id"]))

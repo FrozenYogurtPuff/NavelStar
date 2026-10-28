@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { discardHandoff, fetchHandoffs, HANDOFFS_UNREADABLE, parseHandoff, saveHandoff } from "./handoffs";
+import { discardHandoff, fetchHandoffs, HANDOFFS_UNREADABLE, parseHandoff, recordHandoff, saveHandoff } from "./handoffs";
 
 /*
   交接单那几条接口的解析（作者 10-26 再改，形状照 be 单子「10-26 再改」第 5 条）：认不出的就具名拒绝，不画一张空卡；PATCH 回新的那一份、409 带上现在那一份。
@@ -11,8 +11,8 @@ const SHEET = {
   refs: [], notes: { approach: "先写手", details: ["信封是青绫纸"], open_questions: [] }, rationale: "接着写",
 };
 const HANDOFF = {
-  id: "h1", version: 2, editedBy: "ai", status: "pending", createdRoundId: "r1", updatedRoundId: "r1", handoff: SHEET, proposalItemId: null, lastError: null,
-  approvedBy: null,
+  id: "h1", threadId: "t1", version: 2, editedBy: "ai", status: "pending", createdRoundId: "r1", updatedRoundId: "r1", handoff: SHEET, proposalItemId: null,
+  lastError: null, approvedBy: null, unrecordedProse: null,
 };
 
 function json(status: number, body: unknown): Response {
@@ -48,6 +48,11 @@ describe("一张交接单的形状", () => {
     ["createdRoundId 是 null", { createdRoundId: null }],
     ["approvedBy 认不出", { approvedBy: "someone" }],
     ["缺了 approvedBy", { approvedBy: undefined }],
+    // 哪条对话的、写好了没记进清单的正文（单子 order-be-keep-unrecorded-prose）：缺了、类型不对整张不认。
+    ["缺了 threadId", { threadId: undefined }],
+    ["threadId 空", { threadId: "" }],
+    ["缺了 unrecordedProse", { unrecordedProse: undefined }],
+    ["unrecordedProse 不是字符串", { unrecordedProse: 3 }],
   ])("拒：%s", (_what, defect) => {
     expect(parseHandoff({ ...HANDOFF, ...defect })).toBeNull();
   });
@@ -100,5 +105,29 @@ describe("读、改、不要了", () => {
     );
     expect(await discardHandoff("t 1", "h1")).toEqual({ kind: "failed", message: "只有待批准的能不要" });
     expect(urls).toEqual(["POST /api/agent/threads/t%201/handoffs/h1/discard"]);
+  });
+
+  it("再记一次：`POST …/record`；记成了回写好了的那一份；记不进去回那一句和现在那一份；连不上照说", async () => {
+    const urls: string[] = [];
+    const written = { ...HANDOFF, status: "written", proposalItemId: "i-1" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown, init?: RequestInit) => {
+        urls.push(`${init?.method} ${String(url)}`);
+        return json(200, written);
+      }),
+    );
+    expect(await recordHandoff("t 1", "h1")).toMatchObject({ kind: "recorded", handoff: { status: "written", proposalItemId: "i-1" } });
+    expect(urls).toEqual(["POST /api/agent/threads/t%201/handoffs/h1/record"]);
+
+    const kept = { ...HANDOFF, lastError: { message: "第 6 段对不上。" }, unrecordedProse: "写好的正文" };
+    vi.stubGlobal("fetch", vi.fn(async () => json(422, { error: "invalid_target", detail: "第 6 段对不上。", current: kept })));
+    expect(await recordHandoff("t1", "h1")).toEqual({ kind: "refused", message: "第 6 段对不上。", current: kept });
+
+    vi.stubGlobal("fetch", vi.fn(async () => json(409, { error: "readonly", detail: "只读锁定中，换到「允许修改」才能记。", current: kept })));
+    expect(await recordHandoff("t1", "h1")).toMatchObject({ kind: "refused", message: "只读锁定中，换到「允许修改」才能记。" });
+
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
+    expect(await recordHandoff("t1", "h1")).toEqual({ kind: "refused", message: "连不上后端，没记进去。", current: null });
   });
 });

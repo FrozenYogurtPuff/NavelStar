@@ -7,11 +7,17 @@ import {
   HANDOFF_STATUS_LABELS,
   handoffConflictLine,
   handoffVersionLine,
+  RECORD_BLOCKED_BY_GLOBAL_LOCK,
+  recordHandoff,
+  unrecordedLine,
   type Handoff,
   type HandoffDiscard,
+  type HandoffRecord,
   type HandoffSave,
   type HandoffShape,
 } from "../api/handoffs";
+import { manuscriptCharacterCount } from "../manuscript";
+import { useOptionalSession } from "../session";
 import { HANDOFF_LABELS, handoffRows, type HandoffRow } from "./handoff";
 import type { LookupChapterName } from "./toolSummary";
 
@@ -31,6 +37,10 @@ import type { LookupChapterName } from "./toolSummary";
  *   ~~全局锁定开着~~）、这一轮还没说完、作者改的还没存时「批准」点不了，写明为什么。
  * - 谁批的（三个模式，作者 10-26）：抬头那一行写明——作者批的「你批准的」、连贯修改「连贯修改」、全自动模式「全自动模式」（`APPROVED_BY_LINE`；作者 10-27：
  *   只写模式名，~~「没等你批，直接写了」「替你批了」~~）。
+ * - 正文模型写好了、没记进清单（`unrecordedProse`，单子 order-be-keep-unrecorded-prose）：抬头下面一行「正文写好了，没记进清单：原因」（替掉「上一次没写成」
+ *   那一行——写成了，只是没记进去），下面一格「写好的正文」（默认收着只露两行，点开看全文），两颗按钮「再记一次」（照交接单现在的位置记，不调正文模型；
+ *   只读锁定时灰掉）、「复制正文」。「再记一次」卡自己发（`recordHandoff`，地址照 `threadId` 拼），记成了先照回来的那一份画、请清单重读一遍
+ *   （`noteChangeDecision`）；上层下次读交接单时换回上层那一份。
  */
 
 type Draft = {
@@ -161,9 +171,28 @@ export type HandoffCardProps = {
   onDiscard: () => Promise<HandoffDiscard>;
   /** 写好了：点了到那条提议（「回复」里那张卡）。不给就不画那颗按钮。 */
   onRevealProposal?: (itemId: string) => void;
+  /** 「再记一次」。不给就卡自己发 `POST …/record`（`recordHandoff`）；测试里换成假的。 */
+  onRecord?: () => Promise<HandoffRecord>;
 };
 
-export function HandoffCard({ handoff, lookupChapterName, globalLock, running, onSave, onApprove, onDiscard, onRevealProposal }: HandoffCardProps) {
+export function HandoffCard({
+  handoff: given,
+  lookupChapterName,
+  globalLock,
+  running,
+  onSave,
+  onApprove,
+  onDiscard,
+  onRevealProposal,
+  onRecord,
+}: HandoffCardProps) {
+  /** 「再记一次」回来的那一份：上层的交接单还没重读之前先照它画（记成了就是「写好了」）。上层换了一份进来就作废。 */
+  const [override, setOverride] = useState<Handoff | null>(null);
+  useEffect(() => setOverride(null), [given]);
+  const handoff = override ?? given;
+  const session = useOptionalSession();
+  const [recording, setRecording] = useState(false);
+  const [proseOpen, setProseOpen] = useState(false);
   /** 改着的那一份：照着第几版改的、框里的字。`null` = 没在改。 */
   const [editing, setEditing] = useState<{ base: number; draft: Draft } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -220,6 +249,34 @@ export function HandoffCard({ handoff, lookupChapterName, globalLock, running, o
     if (result.kind === "failed") setNote(result.message);
   };
 
+  const record = async () => {
+    if (recording) return;
+    setRecording(true);
+    setNote(null);
+    const result = await (onRecord ?? (() => recordHandoff(handoff.threadId, handoff.id)))();
+    if (!alive.current) return;
+    setRecording(false);
+    if (result.kind === "recorded") {
+      setOverride(result.handoff);
+      // 清单里多了一条：请清单、活链重读一遍（同作者在别的卡上做了决定）。
+      session?.noteChangeDecision();
+      return;
+    }
+    if (result.current !== null) setOverride(result.current);
+    // 原因已经在「没记进清单」那一行里了（`lastError`）就不重复说一遍。
+    if (result.current?.lastError?.message !== result.message) setNote(result.message);
+  };
+
+  const copy = async () => {
+    setNote(null);
+    try {
+      await navigator.clipboard.writeText(handoff.unrecordedProse ?? "");
+      if (alive.current) setNote("正文复制好了。");
+    } catch {
+      if (alive.current) setNote("没能复制：浏览器不让写剪贴板。点开全文，选中了手动复制。");
+    }
+  };
+
   const set = (key: keyof Draft) => (event: { target: { value: string } }) =>
     setEditing((was) => (was === null ? was : { ...was, draft: { ...was.draft, [key]: event.target.value } }));
 
@@ -246,10 +303,23 @@ export function HandoffCard({ handoff, lookupChapterName, globalLock, running, o
           </span>
         )}
       </div>
-      {handoff.lastError !== null && (
-        <p data-handoff-last-error="" className="mt-1 text-[12px] leading-5 text-[#9a5a00]">
-          上一次没写成：{handoff.lastError.message}
-        </p>
+      {handoff.unrecordedProse !== null ? (
+        <Unrecorded
+          prose={handoff.unrecordedProse}
+          line={unrecordedLine(handoff.lastError)}
+          open={proseOpen}
+          onToggle={() => setProseOpen((was) => !was)}
+          blocked={globalLock ? RECORD_BLOCKED_BY_GLOBAL_LOCK : null}
+          recording={recording}
+          onRecord={() => void record()}
+          onCopy={() => void copy()}
+        />
+      ) : (
+        handoff.lastError !== null && (
+          <p data-handoff-last-error="" className="mt-1 text-[12px] leading-5 text-[#9a5a00]">
+            上一次没写成：{handoff.lastError.message}
+          </p>
+        )
       )}
       {editing !== null && conflict && (
         <p role="status" data-handoff-conflict="" className="mt-1 rounded-md bg-[#fdf1e6] px-2 py-1 text-[12px] leading-5 text-[#9a5a00]">
@@ -346,6 +416,63 @@ export function HandoffCard({ handoff, lookupChapterName, globalLock, running, o
         </button>
       )}
     </section>
+  );
+}
+
+/**
+ * 正文模型写好了、没记进清单的那一块：那一行、「写好的正文」（标题-正文式同上面几格，`pre-wrap`；收着时只露两行）、「再记一次」「复制正文」。
+ * 只读锁定时「再记一次」灰掉，悬停说为什么：灰掉的按钮自己收不到悬停，那一句挂在包着它的那一层上。
+ */
+function Unrecorded(props: {
+  prose: string;
+  line: string;
+  open: boolean;
+  onToggle: () => void;
+  blocked: string | null;
+  recording: boolean;
+  onRecord: () => void;
+  onCopy: () => void;
+}) {
+  const { prose, line, open, onToggle, blocked, recording, onRecord, onCopy } = props;
+  return (
+    <div data-handoff-unrecorded="" className="mt-1.5 rounded-md border border-[#efdcbc] bg-[#fdf6ea] px-2 py-1.5">
+      <p data-handoff-unrecorded-line="" className="text-[12px] leading-5 text-[#9a5a00]">
+        {line}
+      </p>
+      <div className="mt-1.5">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className={LABEL}>写好的正文</span>
+          <span className="text-[11px] text-[#a0958a]">{manuscriptCharacterCount(prose, 0, prose.length)} 字</span>
+          <button
+            type="button"
+            aria-expanded={open}
+            data-handoff-unrecorded-toggle=""
+            className="text-[11px] text-[#8b5716] underline-offset-2 hover:underline"
+            onClick={onToggle}
+          >
+            {open ? "收起" : "点开看全文"}
+          </button>
+        </div>
+        <div
+          data-handoff-unrecorded-prose=""
+          data-open={open ? "true" : "false"}
+          className={`mt-0.5 break-words text-[13px] leading-6 text-[#3f3934] ${open ? "" : "line-clamp-2"}`}
+          style={{ whiteSpace: "pre-wrap" }}
+        >
+          {prose}
+        </div>
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        <span title={blocked ?? undefined} data-handoff-record-blocked={blocked === null ? undefined : ""}>
+          <button type="button" className={PRIMARY} disabled={blocked !== null || recording} onClick={onRecord}>
+            {recording ? "正在记…" : "再记一次"}
+          </button>
+        </span>
+        <button type="button" className={BUTTON} onClick={onCopy}>
+          复制正文
+        </button>
+      </div>
+    </div>
   );
 }
 
