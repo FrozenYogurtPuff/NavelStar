@@ -3050,3 +3050,12 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
     - 拉长读回对话的 GET：改前 3/3 红，改后 3/3 绿。只改这一份 spec。
   - 门槛：演练 @8941266 整轮 FAIL，只红 `model-change-line.spec.ts:165`（上面那个时序洞）；pytest 4060 / vitest 7039 / e2e 538 过。c9daa25 只多那一份 spec，单跑 ×3 共 9 过。
   - 合前 8000 安静 2 分钟，停 8000 备份四本书（`NavelStar-backups/*-20261028-113227-before-handoff-unrecorded-prose`，integrity ok）。合后起 8000，真书交接单接口带上 `unrecordedProse`。
+- **10-28 合入 `514bda6`（be，单子 order-be-reroll-parallel-versions，含「补一条」）**：作者 10-28「新版本与旧版本是并行的，而不是替代关系，改名叫版本1、版本2」「选择一个版本应用后，其他几个版本确实会自动拒绝……只是重新抽卡的话，之前版本仍然是待处理状态。最后采纳的话确实只选择一个，或者都不要。」推翻 10-15「默认拒绝旧版本」。
+  - 记新版本时不再自动拒前一版。
+  - 回包带 `versionRootId` / `versionNumber`（`_lineage_of` 一家、按记下的先后）。
+  - 采纳一版 → 同家待处理的记成已拒绝，`outcome_note`「选了版本 N，自动拒绝」，`rejected_by_item_id` 记谁拒的；撤销 → 只放回它拒的那几版。
+  - `POST /change-items/{id}/reject-versions`（舍弃全部，note「舍弃全部」）。只读锁定下照现有拒绝口拒得掉。
+  - AI 侧：叠加正文同一家只叠最新一版；交给模型的待处理 / 结局 / 自动模式写「版本 N / 共 M 版」；继续抽卡那一轮补一句「这是同一处的另一个版本」。
+  - collab `change_item` 加列 `rejected_by_item_id` + 索引 `ix_change_item_derived`，user_version 仍 2。
+  - 门槛 @514bda6 PASS（pytest 4075 / vitest 7039 / e2e 539），be 刀 9 把全红。底子就是 main，没演练。
+  - 合前 8000 安静 2 分钟，备份 `NavelStar-backups/*-20261028-141847-before-reroll-parallel-versions`（integrity ok）。合后起 8000，真书提议回包带两格。界面（版本卡组）fe 另做。
