@@ -171,7 +171,14 @@ function renderThread(props: Partial<Parameters<typeof CollabThread>[0]> = {}) {
   );
 }
 
+/** 首字缩进几个字：算出来的 `text-indent` 除以这一块算出来的字号（jsdom 把 em 折成 px）。 */
+const indentEm = (element: Element): number => {
+  const style = getComputedStyle(element);
+  return Number.parseFloat(style.textIndent) / Number.parseFloat(style.fontSize);
+};
 const card = () => document.querySelector<HTMLElement>("[data-handoff-card]") as HTMLElement;
+/** 交接单对话框（10-28 起几格、改、在框里批都在这里；单子 order-fe-handoff-redesign）。 */
+const dialog = () => screen.getByRole("dialog", { name: "交接单" });
 const writes = (calls: Call[]) => calls.filter((call) => call.method !== "GET" && !call.url.includes("/agent/chat"));
 
 async function openCard(options: Options = {}, props: Partial<Parameters<typeof CollabThread>[0]> = {}) {
@@ -182,25 +189,34 @@ async function openCard(options: Options = {}, props: Partial<Parameters<typeof 
 }
 
 describe("卡上画的是活的那一份", () => {
-  it("挂在写交接单那一次的位置；几格照真形状画出来；写明第几版、待批准（回包里那一次是第 1 版，现在那一份是第 2 版）", async () => {
+  it("挂在写交接单那一次的位置；卡上是摘要（写在哪、要完成什么、要点、条数），几格照真形状在对话框里；写明第几版、待批准（回包里那一次是第 1 版，现在那一份是第 2 版）", async () => {
     await openCard();
     expect(card().getAttribute("data-handoff-status")).toBe("pending");
     expect(within(card()).getByText("待批准")).toBeInTheDocument();
     // ~~「第 2 版 · 最后是你改的」~~：作者 10-27「「最后是 AI 改的」 有什么意义吗？」——只写第几版。
     expect(card().querySelector("[data-handoff-version-line]")?.textContent).toBe("第 2 版");
     expect(card().getAttribute("aria-label")).toBe("交接单（第 2 版）");
-    const rows = [...card().querySelectorAll("[data-handoff-row]")].map((row) => [row.getAttribute("data-handoff-row"), row.querySelector("dd")?.textContent]);
+    // 卡上（10-28 起摘要，单子 order-fe-handoff-redesign）：写在哪一行不带校验头；要点一行、条数一行；格子不摊在卡上。
+    expect(card().querySelector("[data-handoff-place]")?.textContent).toBe("青绫纸 · 在第 2 段后插入");
+    expect(card().querySelector("[data-handoff-goal]")?.textContent).toBe("沈砚拆信之前先看封口，收在他没拆");
+    expect(card().querySelector("[data-handoff-points]")?.textContent).toBe("视点 沈砚 · 出场 沈砚 · 约 300 字");
+    expect(card().querySelector("[data-handoff-counts]")?.textContent).toBe("不许写的 1 条 · 照应前文 1 处 · 细节 1 条");
+    expect(card().querySelector("[data-handoff-row]")).toBeNull();
+    fireEvent.click(within(card()).getByRole("button", { name: "看全文 · 改" }));
+    expect(dialog().querySelector("[data-handoff-place]")?.textContent).toBe("写在哪 · 青绫纸 · 在第 2 段后插入 · 「信是用旧年的青绫纸封的。」");
+    const rows = [...dialog().querySelectorAll("[data-handoff-row]")].map((row) => [row.getAttribute("data-handoff-row"), row.querySelector("dd")?.textContent]);
+    // 四组的先后：任务（要完成什么、字数）、人物（视点、出场的人）、约束（不许写的、要照应的前文、细节）、交接笔记（思路；拿不准的空着不出）。
     expect(rows).toEqual([
-      ["place", "青绫纸 · 在第 2 段后插入 · 「信是用旧年的青绫纸封的。」"],
       ["goal", "沈砚拆信之前先看封口，收在他没拆"],
+      ["length", "约 300 字"],
       ["viewpoint", "沈砚"],
       ["characters", "沈砚"],
-      ["length", "约 300 字"],
       ["avoid", "· 不写信里写了什么"],
       ["refs", "· 青绫纸 · 第 1–2 段"],
-      ["approach", "先写手上的动作，再写他想起北衙内库"],
       ["details", "· 信封是青绫纸"],
+      ["approach", "先写手上的动作，再写他想起北衙内库"],
     ]);
+    expect([...dialog().querySelectorAll("[data-handoff-group]")].map((group) => group.getAttribute("aria-label"))).toEqual(["任务", "人物", "约束", "交接笔记"]);
     // 卡挂在「回复」里写交接单那一次的位置，那一轮的话照旧在。
     expect(screen.getByText("交接单写好了，你看一眼。")).toBeInTheDocument();
     expect(within(card()).getByRole("button", { name: "批准，开始写" })).toBeEnabled();
@@ -209,10 +225,10 @@ describe("卡上画的是活的那一份", () => {
 
   /*
     好读一些（作者 10-27：「现在交接单太难阅读，需要1. 稍微调大字号，2. 双栏改为标题-正文式；3. 为什么内容没有换行？应该有换行。」；单子
-    order-fe-handoff-card-copy）。换行按算出来的 `white-space` 断（行内样式，jsdom 算得出；类名它不认），一条一行按 `li` 数。量高度、标题在上、13px 在 e2e
-    `handoff-card.spec.ts`。
+    order-fe-handoff-card-copy）。一条一行按 `li` 数。10-28（单子 order-fe-handoff-redesign）：成段的格按 AI 的换行拆成一段一块、每块首字缩进两个字，缩进按
+    算出来的 `text-indent` 断（行内样式，jsdom 算得出；类名它不认）；卡上只露「要完成什么」（最多三行），几格在对话框里。量高度、标题在上在 e2e。
   */
-  it("AI 写的换行照原样留着（「要完成什么」两行就是两行）；不许写的、要照应的前文一条一行；标题在上一格、正文在下一格", async () => {
+  it("「要完成什么」两段：卡上、对话框里都是两块、每块首字缩进两个字（卡上最多露三行）；不许写的、要照应的前文一条一行；标题在上一格、正文在下一格", async () => {
     const goal = "沈砚拆信之前先看封口\n写他认出青绫纸那一下，收在他没拆";
     await openCard({
       lists: [
@@ -232,10 +248,15 @@ describe("卡上画的是活的那一份", () => {
         ],
       ],
     });
-    const cell = (key: string) => card().querySelector(`[data-handoff-row="${key}"]`) as HTMLElement;
-    const goalBody = cell("goal").querySelector("dd") as HTMLElement;
-    expect(goalBody.textContent).toBe(goal);
-    expect(getComputedStyle(goalBody).whiteSpace).toBe("pre-wrap");
+    const blocks = (root: Element) => [...root.children].map((block) => [block.textContent, indentEm(block)]);
+    const summary = card().querySelector("[data-handoff-goal]") as HTMLElement;
+    expect(blocks(summary)).toEqual(goal.split("\n").map((text) => [text, 2]));
+    expect(summary.className).toContain("line-clamp-3");
+    fireEvent.click(within(card()).getByRole("button", { name: "看全文 · 改" }));
+    const cell = (key: string) => dialog().querySelector(`[data-handoff-row="${key}"]`) as HTMLElement;
+    expect(blocks(cell("goal").querySelector("dd") as HTMLElement)).toEqual(goal.split("\n").map((text) => [text, 2]));
+    // 一两个词的格不缩：视点那一格里就是字。
+    expect(cell("viewpoint").querySelector("dd")?.children).toHaveLength(0);
     expect([...cell("avoid").querySelectorAll("li")].map((item) => item.textContent)).toEqual(["· 不写信里写了什么", "· 不写伍长", "· 不提北衙的人名"]);
     expect([...cell("refs").querySelectorAll("li")].map((item) => item.textContent)).toEqual(["· 青绫纸 · 第 1–2 段", "· 青绫纸 · 第 5 段"]);
     // 标题、正文各占一格，一上一下（不再是左右两栏）。
@@ -262,6 +283,9 @@ describe("卡上画的是活的那一份", () => {
       expect(within(card()).queryByRole("button", { name: "改" })).toBeNull();
       expect(within(card()).queryByRole("button", { name: "不要了" })).toBeNull();
       expect(card().querySelector("[data-handoff-reveal]") !== null).toBe(status === "written");
+      // 10-28：都有「看交接单」（对话框只读）；不要了的整张收成一行。
+      expect(within(card()).getByRole("button", { name: "看交接单" })).toBeInTheDocument();
+      expect(card().querySelector("[data-handoff-collapsed]") !== null).toBe(status === "discarded");
       view.unmount();
     }
     await openCard({ lists: [[{ ...HANDOFF, lastError: { message: "正文模型那一档停用了，这一段没写。" } }]] });
@@ -342,37 +366,39 @@ describe("批准、不要了", () => {
   });
 });
 
-describe("作者在卡上直接改", () => {
+describe("作者在对话框里直接改（10-28 起原位改，单子 order-fe-handoff-redesign）", () => {
   const edit = async (field: string, value: string) => {
-    fireEvent.click(within(card()).getByRole("button", { name: "改" }));
-    fireEvent.change(within(card()).getByLabelText(field), { target: { value } });
+    fireEvent.click(within(card()).getByRole("button", { name: "看全文 · 改" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "改" }));
+    fireEvent.change(within(dialog()).getByLabelText(field), { target: { value } });
   };
 
   it("改一格、存：`PATCH` 带照着改的那一版的版本号、整份交接单（没改的格子原样）；成了换成回来的那一版", async () => {
     const saved = { ...HANDOFF, version: 3, handoff: { ...SHEET, goal: "沈砚先闻到纸上的樟脑味" } };
     const { calls } = await openCard({ patch: () => json(200, saved) });
     await edit("要完成什么", "沈砚先闻到纸上的樟脑味");
-    // 改着的时候「批准」点不了：批准的会是没改的那一版。
-    expect(within(card()).getByRole("button", { name: "批准，开始写" })).toBeDisabled();
+    // 改着的时候底栏是「保存」「取消」：「批准」不在（批准的会是没改的那一版）。
+    expect(within(dialog()).queryByRole("button", { name: "批准，开始写" })).toBeNull();
     await act(async () => {
-      fireEvent.click(within(card()).getByRole("button", { name: "存" }));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "保存" }));
     });
     await waitFor(() => expect(card().getAttribute("data-handoff-version")).toBe("3"));
     const patches = writes(calls);
     expect(patches.map((call) => [call.method, call.url])).toEqual([["PATCH", `/api/agent/threads/${encodeURIComponent(THREAD)}/handoffs/h1`]]);
     expect(patches[0].body).toEqual({ version: 2, handoff: { ...SHEET, goal: "沈砚先闻到纸上的樟脑味" } });
-    expect(card().querySelector('[data-handoff-row="goal"] dd')?.textContent).toBe("沈砚先闻到纸上的樟脑味");
-    expect(card().querySelector("[data-handoff-editor]")).toBeNull();
+    // 框收起来、回到显示；卡上的摘要跟着变。
+    expect(dialog().querySelector("textarea, input")).toBeNull();
+    expect(dialog().querySelector('[data-handoff-row="goal"] dd')?.textContent).toBe("沈砚先闻到纸上的樟脑味");
+    expect(card().querySelector("[data-handoff-goal]")?.textContent).toBe("沈砚先闻到纸上的樟脑味");
   });
 
   it("一行一条的格子、出场的人、字数：拆成数组 / 数字交回去", async () => {
     const { calls } = await openCard();
-    fireEvent.click(within(card()).getByRole("button", { name: "改" }));
-    fireEvent.change(within(card()).getByLabelText("出场的人（用顿号隔开）"), { target: { value: "沈砚、伍长" } });
-    fireEvent.change(within(card()).getByLabelText("字数（大约多少字）"), { target: { value: "500" } });
-    fireEvent.change(within(card()).getByLabelText("要保持一致的细节（一行一条）"), { target: { value: "信封是青绫纸\n\n伍长提着灯笼" } });
+    await edit("出场的人（用顿号隔开）", "沈砚、伍长");
+    fireEvent.change(within(dialog()).getByLabelText("字数（大约多少字）"), { target: { value: "500" } });
+    fireEvent.change(within(dialog()).getByLabelText("要保持一致的细节（一行一条）"), { target: { value: "信封是青绫纸\n\n伍长提着灯笼" } });
     await act(async () => {
-      fireEvent.click(within(card()).getByRole("button", { name: "存" }));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "保存" }));
     });
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
     const sent = (writes(calls)[0].body as { handoff: typeof SHEET }).handoff;
@@ -381,7 +407,7 @@ describe("作者在卡上直接改", () => {
     expect(sent.notes).toEqual({ ...SHEET.notes, details: ["信封是青绫纸", "伍长提着灯笼"] });
   });
 
-  it("409（AI 刚改过）：写清楚是照第几版改的、现在是第几版，把现在那一版摆出来；作者改的留在框里没丢；「照我改的存」存到现在那一版上", async () => {
+  it("409（AI 刚改过）：写清楚是照第几版改的、现在是第几版；现在那一版和框里不一样的那几格框下面写出来；作者改的留在框里没丢；「照我改的存」存到现在那一版上", async () => {
     const current = { ...HANDOFF, version: 3, editedBy: "ai" as const, handoff: { ...SHEET, viewpoint: "伍长" } };
     let patched = 0;
     const { calls } = await openCard({
@@ -392,15 +418,16 @@ describe("作者在卡上直接改", () => {
     });
     await edit("要完成什么", "作者自己的写法");
     await act(async () => {
-      fireEvent.click(within(card()).getByRole("button", { name: "存" }));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "保存" }));
     });
-    await waitFor(() => expect(card().querySelector("[data-handoff-conflict]")).not.toBeNull());
-    expect(card().querySelector("[data-handoff-conflict]")?.textContent).toContain("你是照第 2 版改的，可它刚被改成了第 3 版");
-    // 现在那一版摆出来了（AI 把视点改成了伍长）；框里作者改的还在。
-    expect(card().querySelector('[data-handoff-row="viewpoint"] dd')?.textContent).toBe("伍长");
-    expect((within(card()).getByLabelText("要完成什么") as HTMLTextAreaElement).value).toBe("作者自己的写法");
+    await waitFor(() => expect(dialog().querySelector("[data-handoff-conflict]")).not.toBeNull());
+    expect(dialog().querySelector("[data-handoff-conflict]")?.textContent).toContain("你是照第 2 版改的，可它刚被改成了第 3 版");
+    // 现在那一版摆出来了（AI 把视点改成了伍长）：框占着原来那一格，框下面一行；框里作者改的还在。
+    expect(dialog().querySelector('[data-handoff-row="viewpoint"] [data-handoff-current]')?.textContent).toBe("现在那一版：伍长");
+    expect((within(dialog()).getByLabelText("视点") as HTMLInputElement).value).toBe("沈砚");
+    expect((within(dialog()).getByLabelText("要完成什么") as HTMLTextAreaElement).value).toBe("作者自己的写法");
     await act(async () => {
-      fireEvent.click(within(card()).getByRole("button", { name: "照我改的存（存成第 4 版）" }));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "照我改的存（存成第 4 版）" }));
     });
     await waitFor(() => expect(card().getAttribute("data-handoff-version")).toBe("4"));
     expect(writes(calls).map((call) => (call.body as { version: number }).version)).toEqual([2, 3]);
@@ -411,9 +438,24 @@ describe("作者在卡上直接改", () => {
     await openCard({ patch: () => json(422, { error: "invalid_handoff", detail: "交接笔记的思路和细节都得写。" }) });
     await edit("思路", "");
     await act(async () => {
-      fireEvent.click(within(card()).getByRole("button", { name: "存" }));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "保存" }));
     });
-    expect(await within(card()).findByText("交接笔记的思路和细节都得写。")).toBeInTheDocument();
-    expect(card().querySelector("[data-handoff-editor]")).not.toBeNull();
+    expect(await within(dialog()).findByText("交接笔记的思路和细节都得写。")).toBeInTheDocument();
+    expect(within(dialog()).getByLabelText("思路")).toBeInTheDocument();
+  });
+
+  it("在框里点「批准，开始写」：发的就是卡上那一颗发的那一轮（`approveHandoff` 恰好是 `{id, version}`），框关上", async () => {
+    const { calls } = await openCard();
+    fireEvent.click(within(card()).getByRole("button", { name: "看全文 · 改" }));
+    await act(async () => {
+      fireEvent.click(within(dialog()).getByRole("button", { name: "批准，开始写" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(calls.some((call) => call.url.includes("/agent/chat") && call.body !== undefined)).toBe(true));
+    const chat = calls.filter((call) => call.url.includes("/agent/chat") && call.body !== undefined);
+    expect(chat).toHaveLength(1);
+    expect((chat[0].body as { forwardedProps: Record<string, unknown> }).forwardedProps.approveHandoff).toEqual({ id: "h1", version: 2 });
+    expect(JSON.stringify(chat[0].body)).toContain(approveHandoffText(2));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

@@ -1,0 +1,167 @@
+import { Fragment, type ReactNode } from "react";
+import { APPROVED_BY_LINE, approvedByOf, HANDOFF_STATUS_LABELS, handoffVersionLine, type Handoff } from "../api/handoffs";
+import { lines } from "./handoffEdit";
+
+/*
+  交接单卡（对话里那张摘要卡，`HandoffCard`）和交接单对话框（`HandoffDialog`）共用的几样（作者 10-28「重新设计一下交接单卡」；单子
+  order-fe-handoff-redesign）：按钮、抬头那一行、按段缩进的字、跟着字长高的框、一条一行的圆点、没记进清单那几句。颜色、按钮全是应用里现有的，不另起一套。
+*/
+
+export const BUTTON =
+  "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]";
+export const PRIMARY =
+  "rounded-lg bg-[#172c2a] px-2.5 py-1 text-[12px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]";
+/** 弱一档的字按钮（「不要了」：不抢「批准」）。 */
+export const WEAK = "rounded px-0.5 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e] disabled:cursor-not-allowed disabled:text-[#c9c2b8]";
+
+/** 状态那一颗的颜色：待批准是要作者动手的那一种，深一点；写好了 / 不要了淡下去。 */
+const STATUS_CLASS: Readonly<Record<Handoff["status"], string>> = {
+  pending: "bg-[#fbf0d9] text-[#8b5716]",
+  writing: "bg-[#e8eef0] text-[#3d5a63]",
+  written: "bg-[#e7efe4] text-[#4f6b45]",
+  discarded: "bg-[#f1ece6] text-[#a0958a]",
+};
+
+/**
+ * 抬头那一行：「交接单」、状态、第几版（~~最后是 AI 还是你改的~~，作者 10-27 拿掉）、谁批的（三个模式，作者 10-26：作者批的「你批准的」、连贯修改、
+ * 全自动模式；作者 10-27 只写模式名）。卡上、对话框头部同一行；对话框里「交接单」那几个字是框的标题（`titleId`）。
+ */
+export function HandoffHead({ handoff, titleId, large = false }: { handoff: Handoff; titleId?: string; large?: boolean }) {
+  const approvedBy = approvedByOf(handoff);
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span id={titleId} className={large ? "font-serif text-[17px] font-semibold text-[#273331]" : "text-[13px] font-medium text-[#3f3934]"}>
+        交接单
+      </span>
+      <span data-handoff-status-label="" className={`rounded px-1.5 text-[11px] leading-5 ${STATUS_CLASS[handoff.status]}`}>
+        {HANDOFF_STATUS_LABELS[handoff.status]}
+      </span>
+      <span data-handoff-version-line="" className="text-[11px] text-[#a0958a]">
+        {handoffVersionLine(handoff)}
+      </span>
+      {approvedBy !== null && (
+        <span data-handoff-approved-by={approvedBy} className="text-[11px] text-[#8a7f75]">
+          {APPROVED_BY_LINE[approvedBy]}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 成段的字按 AI 写的换行拆开，一段一块，每一块开头空两个字（作者 10-28「首字缩进」）：整格只给一个 `text-indent` 只缩第一行，~~`each-line`~~ 不到 95%
+ * （同 `PlainTextManuscript`）。空行不算一段；AI 自己在段首打的空格去掉，不然缩两回。缩进写成行内样式：vitest 里没有 Tailwind 那份样式，按算出来的断。
+ */
+export function Paragraphs({ text }: { text: string }) {
+  return (
+    <>
+      {lines(text).map((paragraph, index) => (
+        <div key={index} data-handoff-paragraph="" style={{ textIndent: "2em" }}>
+          {paragraph}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** 一条一行：圆点单占一格、字对齐在它后面，一条折成两行时第二行不顶到圆点下面（窄处分得清哪条是哪条）。 */
+export function Bullets({ items }: { items: readonly ReactNode[] }) {
+  return (
+    <ul>
+      {items.map((item, index) => (
+        <li key={index} className="flex">
+          <span aria-hidden="true" className="w-4 shrink-0 pl-0.5">
+            ·{" "}
+          </span>
+          <span className="min-w-0 flex-1">{item}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * 「a · b · c」一行（卡上的要点、条数）：每一样不从中间折开（~~「约 300」「字」分在两行~~），点跟在前一样后面——折行时点留在上一行末尾，不落到下一行开头。
+ */
+export function Dotted({ parts }: { parts: readonly string[] }) {
+  return (
+    <>
+      {parts.map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && " "}
+          <span className="whitespace-nowrap">{index < parts.length - 1 ? `${part} ·` : part}</span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** 改的时候那几个框的样子；字号、行高由调用方给（同显示时那一格）。 */
+export const FIELD = "w-full rounded-md border border-[#d8cfc4] bg-white px-2 py-1 text-[#3f3934]";
+
+/**
+ * 跟着字长高的框，不出内部滚动条（单子判据；~~固定 `rows`~~：字一多框里就滚）。同一个格子里叠一块看不见、字一样的块把它撑高（grid 两层叠在一格），
+ * 框变窄了跟着重新折行，不用量。末尾补一个空格：最后打了回车时那一行也撑出来。
+ */
+export function GrowingField({
+  label,
+  value,
+  textClass,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  textClass: string;
+  onChange: (event: { target: { value: string } }) => void;
+}) {
+  return (
+    <div className="grid">
+      <textarea
+        aria-label={label}
+        rows={1}
+        className={`${FIELD} ${textClass} col-start-1 row-start-1 resize-none overflow-hidden`}
+        value={value}
+        onChange={onChange}
+      />
+      <div
+        aria-hidden="true"
+        data-handoff-grow=""
+        className={`${FIELD} ${textClass} invisible col-start-1 row-start-1 break-words`}
+        style={{ whiteSpace: "pre-wrap" }}
+      >
+        {`${value} `}
+      </div>
+    </div>
+  );
+}
+
+/** 没记进清单那两句：为什么没记进去（警示色）、作者接下来怎么办（小字，返修 fix1）。 */
+export function UnrecordedLines({ line, hint }: { line: string; hint: string }) {
+  return (
+    <>
+      <p data-handoff-unrecorded-line="" className="text-[12px] leading-5 text-[#9a5a00]">
+        {line}
+      </p>
+      <p data-handoff-unrecorded-hint="" className="text-[11px] leading-4 text-[#a0958a]">
+        {hint}
+      </p>
+    </>
+  );
+}
+
+/** 「再记一次」「复制正文」。只读锁定时「再记一次」灰掉，悬停说为什么：灰掉的按钮自己收不到悬停，那一句挂在包着它的那一层上。 */
+export function UnrecordedButtons(props: { blocked: string | null; recording: boolean; onRecord: () => void; onCopy: () => void }) {
+  const { blocked, recording, onRecord, onCopy } = props;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span title={blocked ?? undefined} data-handoff-record-blocked={blocked === null ? undefined : ""}>
+        <button type="button" className={PRIMARY} disabled={blocked !== null || recording} onClick={onRecord}>
+          {recording ? "正在记…" : "再记一次"}
+        </button>
+      </span>
+      <button type="button" className={BUTTON} onClick={onCopy}>
+        复制正文
+      </button>
+    </div>
+  );
+}

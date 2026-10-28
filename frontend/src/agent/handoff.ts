@@ -147,6 +147,33 @@ export function handoffRows(sheet: unknown, lookupChapterName: LookupChapterName
 }
 
 /**
+ * 摘要卡上那一行要点（作者 10-28「重新设计一下交接单卡」；单子 order-fe-handoff-redesign）：「视点 沈砚 · 出场 沈砚、伍长 · 约 300 字」，没填的那样
+ * 不出（一样一项，卡上用「 · 」连起来、每一样不从中间折开）。从 `handoffRows` 摊出来的那几格里取，同对话框里那几格是同一份。
+ */
+export function handoffPoints(rows: readonly HandoffRow[]): string[] {
+  return rows.flatMap((row) => {
+    if (!("text" in row)) return [];
+    if (row.key === "viewpoint") return [`视点 ${row.text}`];
+    if (row.key === "characters") return [`出场 ${row.text}`];
+    return row.key === "length" ? [row.text] : [];
+  });
+}
+
+/** 摘要卡上那一行条数：「不许写的 3 条 · 照应前文 2 处 · 细节 2 条 · 拿不准 1 条」，0 条的不出（`handoffRows` 本来就不摊空的那几格）。 */
+const COUNTED: Readonly<Record<string, readonly [string, string]>> = {
+  avoid: ["不许写的", "条"],
+  refs: ["照应前文", "处"],
+  details: ["细节", "条"],
+  open_questions: ["拿不准", "条"],
+};
+export function handoffCounts(rows: readonly HandoffRow[]): string[] {
+  return rows.flatMap((row) => {
+    const counted = COUNTED[row.key];
+    return counted === undefined || !("items" in row) ? [] : [`${counted[0]} ${row.items.length} ${counted[1]}`];
+  });
+}
+
+/**
  * 「过程」里照旧拼成一行的那两格：不许写的、要照应的前文（「a；b」）。卡上 10-27 起一条一行（`handoffRows` 给的是一条一条），「过程」那一步不跟着改（单子
  * order-fe-handoff-card-copy：那一步没有换行的毛病，不用动；收着时只露五行，这两格摊开会把后面几格挤到折下去）。
  */

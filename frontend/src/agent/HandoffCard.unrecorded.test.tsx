@@ -4,7 +4,7 @@ import { RECORD_BLOCKED_BY_GLOBAL_LOCK, type Handoff, type HandoffRecord } from 
 import { HandoffCard } from "./HandoffCard";
 
 /*
-  交接单卡上「正文写好了，没记进清单」那一块（单子 order-be-keep-unrecorded-prose）：那一行、「写好的正文」（默认收着、点开看全文）、「再记一次」「复制正文」。
+  交接单卡上「正文写好了，没记进清单」那一块（单子 order-be-keep-unrecorded-prose）：那一行、「写好的正文」（露两行；10-28 起点开是对话框）、「再记一次」「复制正文」。
   夹具是编的正文。清单重读那一下（`noteChangeDecision`）问的是会话那一层：换成探针，问「记成了才调、记不成不调」。
 */
 
@@ -59,6 +59,11 @@ function card(
   );
 }
 
+/** 首字缩进几个字：算出来的 `text-indent` 除以这一块算出来的字号（jsdom 把 em 折成 px）。 */
+const indentEm = (element: Element): number => {
+  const style = getComputedStyle(element);
+  return Number.parseFloat(style.textIndent) / Number.parseFloat(style.fontSize);
+};
 const block = () => document.querySelector<HTMLElement>("[data-handoff-unrecorded]");
 const prose = () => document.querySelector<HTMLElement>("[data-handoff-unrecorded-prose]")!;
 
@@ -71,23 +76,29 @@ afterEach(() => {
 });
 
 describe("交接单卡 · 正文写好了、没记进清单", () => {
-  it("抬头下面一行说清原因（替掉「上一次没写成」）；「写好的正文」默认收着，点开是全文、换行照原样", () => {
+  it("抬头下面一行说清原因（替掉「上一次没写成」）；「写好的正文」卡上露两行、按段首字缩进；点开是对话框，全文在最前那一组、按段缩进", () => {
     card(UNRECORDED);
 
     expect(block()).not.toBeNull();
     expect(screen.getByText(`正文写好了，没记进清单：${REASON}`)).toBeInTheDocument();
     expect(screen.queryByText(/上一次没写成/)).toBeNull();
-    expect(prose().dataset.open).toBe("false");
     expect(prose().className).toContain("line-clamp-2");
-    expect(prose().style.whiteSpace).toBe("pre-wrap");
+    // 按段一块、每块首字缩进两个字（10-28，单子 order-fe-handoff-redesign）。
+    const blocks = (root: Element) => [...root.children].map((one) => [one.textContent, indentEm(one)]);
+    expect(blocks(prose())).toEqual(PROSE.split("\n").map((text) => [text, 2]));
     // 原因下面一句小字：作者接下来怎么办（返修 fix1）。
     expect(screen.getByText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「再记一次」。")).toBeInTheDocument();
 
+    // ~~点开在卡上展开~~：全文到对话框里看。
     fireEvent.click(screen.getByRole("button", { name: "点开看全文" }));
 
-    expect(prose().dataset.open).toBe("true");
-    expect(prose().className).not.toContain("line-clamp-2");
-    expect(prose().textContent).toBe(PROSE);
+    const dialog = screen.getByRole("dialog", { name: "交接单" });
+    const group = dialog.querySelector('[data-handoff-group="unrecorded"]') as HTMLElement;
+    expect(dialog.querySelector("[data-handoff-group]")).toBe(group);
+    expect(within(group).getByText(`正文写好了，没记进清单：${REASON}`)).toBeInTheDocument();
+    expect(blocks(group.querySelector("[data-handoff-unrecorded-full]") as HTMLElement)).toEqual(PROSE.split("\n").map((text) => [text, 2]));
+    expect(within(group).getByRole("button", { name: "再记一次" })).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "复制正文" })).toBeInTheDocument();
   });
 
   it("改过交接单（原因清掉了、正文还在）：那一行只说没记进去", () => {

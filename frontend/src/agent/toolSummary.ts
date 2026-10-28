@@ -1913,6 +1913,36 @@ export function handoffRef(ref: unknown, lookupChapterName: LookupChapterName): 
   return isDict(ref) ? chapterBasis(ref, lookupChapterName) : null;
 }
 
+/** 点了跳到正文哪几段（`ParagraphLink` 那一路：章 id、1 起闭区间）。 */
+export type HandoffJump = { readonly chapterId: string; readonly from: number; readonly to: number };
+
+/**
+ * 交接单对话框里「要照应的前文」那一处点了跳到哪（作者 10-28「重新设计一下交接单卡」；单子 order-fe-handoff-redesign：每一处是段号链接）。换算走
+ * `paragraphRange`（0 起半开 → 1 起闭区间全仓就那一行）；只给了起段的跳到起段，整章（没有段号）和形状不对回 `null`（照旧是字）。
+ */
+export function handoffRefJump(ref: unknown): HandoffJump | null {
+  if (!isDict(ref)) return null;
+  const chapterId = requiredString(ref, "chapter_id");
+  const range = paragraphRange(ref);
+  if (chapterId === null || range === MALFORMED || range.kind === "whole") return null;
+  if (range.kind === "head") return { chapterId, from: 1, to: range.last };
+  return range.kind === "tail" ? { chapterId, from: range.first, to: range.first } : { chapterId, from: range.first, to: range.last };
+}
+
+/**
+ * 交接单对话框抬头那一行「写在哪」里的章名（点了跳到正文那一处，同上）：`label` 是 `handoffPlace` 打头那一截（章名），落点是插在哪一段后面就跳到那一段
+ * （插在最前跳到第 1 段）、替换哪几段就跳到那几段。新一章（还没有这一章）、认不出回 `null`。
+ */
+export function handoffPlaceJump(args: unknown, lookupChapterName: LookupChapterName): (HandoffJump & { readonly label: string }) | null {
+  if (!isDict(args) || requiredString(args, "action") === "new_chapter") return null;
+  const chapterId = requiredString(args, "chapter_id");
+  const span = textChangeSpans(args).find((one) => one.of !== "delete");
+  if (chapterId === null || span === undefined) return null;
+  const label = chapterName(chapterId, lookupChapterName);
+  if (span.of === "after") return { chapterId, label, from: Math.max(span.index, 1), to: Math.max(span.index, 1) };
+  return { chapterId, label, from: span.from, to: span.to };
+}
+
 /** 「交给正文模型写 · 第三章 · 在第 5 段后插入 · 约 3000 字」。写在哪认不出就退回工具名（`null`），字数没给就不写那一截。 */
 function writeProseSummary(args: Dict, lookupChapterName: LookupChapterName, head = WRITE_PROSE_HEAD): string | null {
   const place = handoffPlace(args, lookupChapterName);

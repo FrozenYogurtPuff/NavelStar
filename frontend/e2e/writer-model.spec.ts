@@ -190,17 +190,24 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
   const card = drafting.locator("[data-handoff-card]");
   await expect(card).toHaveAttribute("data-handoff-status", "pending", { timeout: 15_000 });
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 1 版");
-  await expect(card.locator('[data-handoff-row="goal"] dd')).toHaveText(AI_GOAL);
-  await expect(card.locator('[data-handoff-row="place"] dd')).toHaveText(`第3章 青绫纸 · 在第 2 段后插入 · 「${HEAD}」`);
-  await expect(card.locator('[data-handoff-row="details"] li').first()).toHaveText(`· ${MARKER}`);
+  await expect(card.locator("[data-handoff-goal]")).toHaveText(AI_GOAL);
+  await expect(card.locator("[data-handoff-place]")).toHaveText("第3章 青绫纸 · 在第 2 段后插入");
+  // 几格在交接单对话框里（10-28 起卡上是摘要，单子 order-fe-handoff-redesign）。
+  await card.getByRole("button", { name: "看全文 · 改" }).click();
+  const dialog = page.getByRole("dialog", { name: "交接单" });
+  await expect(dialog.locator("[data-handoff-place]")).toHaveText(`写在哪 · 第3章 青绫纸 · 在第 2 段后插入 · 「${HEAD}」`);
+  await expect(dialog.locator('[data-handoff-row="details"] li').first()).toHaveText(`· ${MARKER}`);
   expect(provider.writerSeen).toHaveLength(0);
 
-  // 作者在卡上改一格（要完成什么），存：真 PATCH，读回来是第 2 版（卡上只写第几版，作者 10-27）；库里那一份是第 2 版、最后是作者改的。
-  await card.getByRole("button", { name: "改", exact: true }).click();
-  await card.getByLabel("要完成什么").fill(AUTHOR_GOAL);
-  await card.getByRole("button", { name: "存", exact: true }).click();
+  // 作者在框里改一格（要完成什么），存：真 PATCH，读回来是第 2 版（卡上只写第几版，作者 10-27）；库里那一份是第 2 版、最后是作者改的。
+  await dialog.getByRole("button", { name: "改", exact: true }).click();
+  await dialog.getByLabel("要完成什么").fill(AUTHOR_GOAL);
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 2 版");
-  await expect(card.locator('[data-handoff-row="goal"] dd')).toHaveText(AUTHOR_GOAL);
+  await expect(dialog.locator('[data-handoff-row="goal"] dd')).toHaveText(AUTHOR_GOAL);
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card.locator("[data-handoff-goal]")).toHaveText(AUTHOR_GOAL);
   // 卡上「第 2 版」是 PATCH 回包画的，交接单那一行已经写了；可这条对话是第一轮收尾时才存下来的，作者改卡比它快时列表里还没有它。
   await expect
     .poll(async () => (await storedThread(world)).handoffs.map((one) => [one.version, one.editedBy, one.status, one.handoff.goal]), { timeout: 15_000 })

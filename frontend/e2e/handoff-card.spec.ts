@@ -7,8 +7,9 @@ import { startSampleWorld, type World } from "./lib/world";
 
 /**
  * 交接单卡好读一些（作者 10-27：「现在交接单太难阅读，需要1. 稍微调大字号，2. 双栏改为标题-正文式；3. 为什么内容没有换行？应该有换行。」；单子
- * order-fe-handoff-card-copy）：每一格标题在上、正文在下占满整行；正文 13px；AI 写的换行照原样换；不许写的、要照应的前文一条一行。抬头只写第几版，批的那一句
- * 只写模式名。
+ * order-fe-handoff-card-copy）。10-28 起对话里是一张摘要卡（作者：「发挥你的设计感，重新设计一下交接单卡……如果你觉得点击后打开modal显示更合适，那就改成
+ * modal」；单子 order-fe-handoff-redesign）：抬头、写在哪一行、要完成什么（按段首字缩进，最多三行）、一行要点、一行条数、按钮；几格在对话框里
+ * （`handoff-dialog.spec.ts`）。
  *
  * 量的是真浏览器里算出来的（盒子、字号），不看类名。真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts`
  * 的 `handoff`：对话那一边调一次 `draft_handoff`，参数就是下面这一份；连贯修改时正文那一边认交接笔记里那一条细节、吐一段字）。截图在仓库根的 `.tmp/handoff-card/`。
@@ -116,48 +117,53 @@ async function draft(page: Page, world: World, provider: FakeChatProvider, mode:
   return card;
 }
 
-/** 单子判据那几样：「要完成什么」三行就是三行高、标题在正文上面、正文 13px。 */
+/**
+ * 卡上要完成什么那几段：每一段第一个字离这一块左边多远（CSS 像素）。按字找、不按结构找：拆成一段一块也好、一整块里带换行也好，量的都是 AI 换行之后那个字。
+ */
+async function paragraphStarts(block: Locator, paragraphs: readonly string[]): Promise<number[]> {
+  return block.evaluate((element, wanted) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) texts.push(node as Text);
+    const left = element.getBoundingClientRect().left;
+    return wanted.map((paragraph) => {
+      for (const text of texts) {
+        const at = text.data.indexOf(paragraph);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + 1);
+        return Math.round(range.getClientRects()[0].left - left);
+      }
+      return Number.NaN;
+    });
+  }, paragraphs);
+}
+
+/** 单子判据那几样：要完成什么每段首字缩进两个字、最多露三行；要点、条数那两行；正文 13px。 */
 async function measureCard(card: Locator) {
-  const goal = card.locator('[data-handoff-row="goal"] dd');
-  await expect(goal).toHaveText(GOAL);
+  const goal = card.locator("[data-handoff-goal]");
   const [fontSize, lineHeight] = await goal.evaluate((element) => {
     const style = getComputedStyle(element);
-    return [style.fontSize, Number.parseFloat(style.lineHeight)];
+    return [Number.parseFloat(style.fontSize), Number.parseFloat(style.lineHeight)];
   });
-  expect(fontSize).toBe("13px");
-  const goalBox = await boxOf(goal);
-  // AI 写了三行：至少三行高（单子判据是「≥ 两行」，这一张写的是三行，按三行量）。
-  expect(goalBox.height, `「要完成什么」高 ${goalBox.height}，一行 ${lineHeight}`).toBeGreaterThanOrEqual(3 * lineHeight - 0.5);
-  // 光量高度不够（刀 H1 照绿过）：这三句本身够长，换行被并掉也照样折成三行高。所以再量 AI 换行之后的那个字落在哪——换行照原样，它在一行的开头
-  // （和正文那一格左边对齐）；被并掉，它就接在上一句后面、落在行中间。
-  const lineStarts = await goal.evaluate((element) => {
-    const text = element.firstChild;
-    if (!(text instanceof Text)) return null;
-    const left = element.getBoundingClientRect().left;
-    const breaks = [...text.data.matchAll(/\n/g)].map((match) => (match.index ?? 0) + 1);
-    return breaks.map((offset) => {
-      const range = document.createRange();
-      range.setStart(text, offset);
-      range.setEnd(text, offset + 1);
-      return Math.round(range.getClientRects()[0].left - left);
-    });
-  });
-  expect(lineStarts, "「要完成什么」AI 换行之后那个字离这一格左边多远").toEqual([0, 0]);
-  // 每一格：标题盒子的底 ≤ 正文盒子的顶（标题在上），标题和正文左边对齐（不再是左右两栏）。
-  const rows = card.locator("[data-handoff-row]");
-  const count = await rows.count();
-  expect(count).toBeGreaterThanOrEqual(8);
-  for (let index = 0; index < count; index += 1) {
-    const row = rows.nth(index);
-    const key = await row.getAttribute("data-handoff-row");
-    const [title, body] = await Promise.all([boxOf(row.locator("dt")), boxOf(row.locator("dd"))]);
-    expect(title.y + title.height, `${key}：标题 ${JSON.stringify(title)} 不在正文 ${JSON.stringify(body)} 上面`).toBeLessThanOrEqual(body.y + 0.5);
-    expect(Math.abs(title.x - body.x), `${key}：标题和正文没左对齐`).toBeLessThanOrEqual(0.5);
+  expect(fontSize).toBe(13);
+  // 三段每一段都缩两个字（只缩第一段 = 后两段贴着左边，红）。
+  const starts = await paragraphStarts(goal, GOAL.split("\n"));
+  for (const [index, start] of starts.entries()) expect(Math.abs(start - 2 * fontSize), `第 ${index + 1} 段首字离左边 ${start}`).toBeLessThanOrEqual(2);
+  // 最多露三行。
+  expect((await boxOf(goal)).height).toBeLessThanOrEqual(3 * lineHeight + 0.5);
+  await expect(card.locator("[data-handoff-points]")).toHaveText("视点 沈砚 · 出场 沈砚、伍长 · 约 300 字");
+  await expect(card.locator("[data-handoff-counts]")).toHaveText("不许写的 3 条 · 照应前文 2 处 · 细节 2 条 · 拿不准 1 条");
+  // 折行只折在两样之间：每一样（连着跟在后面的点）都在一行里，「约 300」「字」不分两行，点不落到下一行开头。
+  for (const line of ["[data-handoff-points]", "[data-handoff-counts]"]) {
+    const pieces = await card.locator(`${line} > span`).evaluateAll((nodes) => nodes.map((node) => [node.textContent, node.getClientRects().length] as const));
+    expect(pieces.length, line).toBeGreaterThanOrEqual(3);
+    for (const [text, rects] of pieces) expect(rects, `「${text}」折成了 ${rects} 行`).toBe(1);
   }
-  // 不许写的、要照应的前文一条一行。
-  await expect(card.locator('[data-handoff-row="avoid"] li')).toHaveText(["· 不写信里写了什么", "· 不让伍长看见信", "· 不提北衙那几个人的名字"]);
-  await expect(card.locator('[data-handoff-row="refs"] li')).toHaveCount(2);
-  // 抬头只写第几版。
+  await expect(card.locator("[data-handoff-place]")).toHaveText("第3章 青绫纸 · 在第 2 段后插入");
+  // 格子不摊在卡上。
+  await expect(card.locator("[data-handoff-row]")).toHaveCount(0);
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 1 版");
 }
 
@@ -167,14 +173,22 @@ async function shoot(card: Locator, name: string): Promise<void> {
   await card.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("待批准的卡：标题在上、正文在下；「要完成什么」AI 写的换行照原样（三行就是三行高）；正文 13px；不许写的一条一行；抬头只写第几版", async ({ page, world, provider }) => {
+test("待批准的摘要卡（缺省 316 宽）：要完成什么三段每段首字缩进、最多三行；要点一行、条数一行；整张不超过 320px 高", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   const card = await draft(page, world, provider, "review", "pending");
+  expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(316);
   await measureCard(card);
-  await shoot(card, "1-pending.png");
+  // 一张典型的（要完成什么三段、十来格）在缺省侧栏里不超过约 320px（整张摊开时一千多像素）。
+  const height = (await boxOf(card)).height;
+  expect(height, `卡高 ${height}`).toBeLessThanOrEqual(320);
+  await expect(card.getByRole("button", { name: "批准，开始写" })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "看全文 · 改" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "不要了" })).toBeVisible();
+  await page.mouse.move(2, 2);
+  await shoot(card, "1-pending-316.png");
 });
 
-test("侧栏最窄 260px：卡不比气泡宽、对话那一栏不横滚；照样标题在上、换行照原样", async ({ page, world, provider }) => {
+test("侧栏最窄 260px：卡不比气泡宽、对话那一栏不横滚；照样每段首字缩进", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => {
     window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 260 }));
@@ -187,15 +201,33 @@ test("侧栏最窄 260px：卡不比气泡宽、对话那一栏不横滚；照�
   expect(cardBox.x + cardBox.width, `卡 ${JSON.stringify(cardBox)} 比气泡 ${JSON.stringify(roundBox)} 宽`).toBeLessThanOrEqual(roundBox.x + roundBox.width + 0.5);
   const [scrollWidth, clientWidth] = await sidebar(page).locator('[data-collab-scroll="live"]').evaluate((element) => [element.scrollWidth, element.clientWidth]);
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  await page.mouse.move(2, 2);
   await shoot(card, "2-pending-260.png");
 });
 
-test("连贯修改批的卡：抬头那一句只写「连贯修改」（不再解释）", async ({ page, world, provider }) => {
+test("连贯修改批的卡（写好了）：抬头那一句只写「连贯修改」；「看写好的那一条」+「看交接单」", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   const card = await draft(page, world, provider, "continuous", "written");
   await expect(card.locator('[data-handoff-approved-by="continuous"]')).toHaveText("连贯修改");
   await expect(card.locator("[data-handoff-version-line]")).toHaveText("第 1 版");
   await expect(card).toHaveAttribute("aria-label", "交接单（第 1 版）");
-  await expect(card.locator('[data-handoff-row="goal"] dd')).toHaveText(GOAL);
-  await shoot(card, "3-continuous.png");
+  await expect(card.locator("[data-handoff-goal]")).toHaveText(GOAL.replaceAll("\n", ""));
+  await expect(card.getByRole("button", { name: "看写好的那一条" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "看交接单" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "批准，开始写" })).toHaveCount(0);
+  await page.mouse.move(2, 2);
+  await shoot(card, "3-written.png");
+});
+
+test("不要了：整张收成一行「交接单 · 第 1 版 · 不要了」+「看交接单」，淡色", async ({ page, world, provider }) => {
+  test.setTimeout(120_000);
+  const card = await draft(page, world, provider, "review", "pending");
+  await card.getByRole("button", { name: "不要了" }).click();
+  await expect(card).toHaveAttribute("data-handoff-status", "discarded", { timeout: 15_000 });
+  await expect(card.locator("[data-handoff-collapsed]")).toHaveText("交接单 · 第 1 版 · 不要了看交接单");
+  await expect(card.locator("[data-handoff-goal]")).toHaveCount(0);
+  // 收成一行：一行字高，加上下内边距。
+  expect((await boxOf(card)).height).toBeLessThanOrEqual(40);
+  await page.mouse.move(2, 2);
+  await shoot(card, "4-discarded.png");
 });

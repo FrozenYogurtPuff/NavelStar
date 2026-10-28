@@ -7,7 +7,7 @@ import { startSampleWorld, type World } from "./lib/world";
 
 /**
  * 正文模型写好了、记进清单失败时，正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上一行「正文写好了，没记进清单：原因」、一格「写好的正文」
- * （默认收着，点开看全文）、「再记一次」「复制正文」。
+ * （露两行；10-28 起点开是交接单对话框，全文在最前那一组）、「再记一次」「复制正文」。
  *
  * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts` 的 `handoff`）。「写的这一阵那一章锁上了」：
  * 正文模型吐完第一块停在闸上（`holdWriter`）时，经后端的 `POST /locks/toggle` 锁上第 3 章，再放闸——写回来记不进去。~~经 `PUT /chapters/c3/text` 改掉
@@ -139,14 +139,19 @@ test("写好了没记进清单：卡上那一行和「写好的正文」（点�
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const card = await failedWrite(page, world, provider);
 
-  // 「写好的正文」：默认收着，点开是全文（换行照原样）。
+  // 「写好的正文」：卡上露两行；点开是交接单对话框（10-28，单子 order-fe-handoff-redesign），全文在最前那一组（一段一块，换行照原样）。
   const prose = card.locator("[data-handoff-unrecorded-prose]");
-  await expect(prose).toHaveAttribute("data-open", "false");
+  const [proseHeight, proseLine] = await prose.evaluate((element) => [element.getBoundingClientRect().height, Number.parseFloat(getComputedStyle(element).lineHeight)]);
+  expect(proseHeight, "卡上「写好的正文」露两行").toBeLessThanOrEqual(2 * proseLine + 0.5);
   await shoot(card, "1-unrecorded.png");
   await card.getByRole("button", { name: "点开看全文" }).click();
-  await expect(prose).toHaveAttribute("data-open", "true");
-  expect(await prose.evaluate((element) => (element as HTMLElement).innerText)).toBe(PROSE);
-  await shoot(card, "2-unrecorded-open.png");
+  const dialog = page.getByRole("dialog", { name: "交接单" });
+  const full = dialog.locator('[data-handoff-group="unrecorded"] [data-handoff-unrecorded-full]');
+  expect(await full.evaluate((element) => (element as HTMLElement).innerText)).toBe(PROSE);
+  await mkdir(SHOTS, { recursive: true });
+  await dialog.screenshot({ path: resolve(SHOTS, "2-unrecorded-dialog.png"), animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 
   // 复制：剪贴板里是全文。
   await card.getByRole("button", { name: "复制正文" }).click();
