@@ -480,6 +480,13 @@ def requested_version_of() -> str | None:
     return _VERSION_OF.get()
 
 
+def joining_family() -> str | None:
+    """这一次记下的那一条要进哪一家（改自哪一条）：这一次调用给了 `version_of` 就是它，不然是这一轮作者点「继续抽卡」的那一条；都没有是 `None`。
+    正文那一路记之前要把段号换算到「不叠这一家」的那一份上（`agent_tools.family_free_target`，单子 order-be-version-book-coords）。两样都给了
+    而不是同一家的，`_derived_for` 记的时候退回，换算对着哪一家都不要紧。"""
+    return _VERSION_OF.get() or _DERIVED_FROM_ITEM_ID.get()
+
+
 VERSION_OF_NOT_HERE = (
     "version_of 给的 {item_id} 不是这条对话里的提议，没记。要标成哪一条的新版本，填开场「还在待定的提议」那一段里、或提议工具回给你的那个 id；"
     "不是哪一条的新版本就不填。"

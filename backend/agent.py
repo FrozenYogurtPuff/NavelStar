@@ -2036,7 +2036,7 @@ def propose_text_change_tool(
     exact_text: Annotated[str | None, Field(description="replace_exact 用：正文里恰好出现一次的一段原文（不带 read_chapter 每段行首的 [N]），会整段换成 new_text。")] = None,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议改一章的正文，只记进变更清单，作者采纳后才改作品。段号照 read_chapter 每段行首的 [N]（1 起）：read_chapter 读到的那一份叠着这条对话里还没采纳的提议，段号照它算。同一章刚提议改过一处、还要再改，先重读这一章再定段号和 head。"""
+    """提议改一章的正文，只记进变更清单，作者采纳后才改作品。段号照 read_chapter 每段行首的 [N]（1 起）：read_chapter 读到的那一份叠着这条对话里还没采纳的提议，段号照它算。同一章刚提议改过一处、还要再改，先重读这一章再定段号和 head。同一处的新版本（作者点「继续抽卡」的那一轮、或者带了 version_of）记下时会自动对回书里原来那几段，你照 read_chapter 看到的段号给就行。"""
     args = {
         "chapter_id": chapter_id, "action": action, "new_text": new_text,
         "rationale": rationale, "after_paragraph": after_paragraph,

@@ -1150,6 +1150,9 @@ CAROUSEL_EDITS: tuple[tuple[str, str], ...] = (
 )
 """The live carousel browser e2e's three proposals: exact-text rewrites in chapter ``c3`` of the sample book."""
 
+PARAGRAPH_ASK = re.compile(r"换第 (\d+) 段")
+"""作者话里点名按段号换哪一段（``_revise_model`` 按段号那一路，单子 order-be-version-book-coords）。"""
+
 CAROUSEL_FOURTH: tuple[str, str] = ("远处隐约的铜铃声", "远处一阵紧过一阵的铜铃声")
 """A fourth exact-text rewrite in ``c3``, streamed only with ``--four``.
 
@@ -1271,6 +1274,10 @@ def _revise_model() -> Any:
 
     话里带「先别改」：这一轮只说一句「这一处先不改了。」、一条都不提（继续抽卡那一轮 AI 没给新版本，旧的要照旧待处理，
     ``e2e/reroll-parallel-versions.spec.ts``，~~``reroll-rejects-old.spec.ts``~~ 10-28 改名）。
+
+    话里带「换第 N 段」（按段号那一路，单子 order-be-version-book-coords）：先 ``read_chapter`` 读第 3 章，再照读到的那一份（叠着这条对话里
+    还待定的提议）换掉第 N 段——段号、``head`` 都照回包里那一段抄，同真模型。继续抽卡那一轮读到的第 N 段是叠上去的前一版，换掉的就是它。
+    改成的字是「第 N 段改写」，第 n 次带「（第 n 版）」（``e2e/version-book-coords.spec.ts``）。
     """
     from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -1281,10 +1288,30 @@ def _revise_model() -> Any:
     async def scripted_response(messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
         latest = next((message for message in reversed(messages) if isinstance(message, ModelRequest)), None)
         parts = latest.parts if latest is not None else []
+        read = next((part for part in parts if isinstance(part, ToolReturnPart) and part.tool_name == "read_chapter"), None)
+        if read is not None:
+            asked = next((str(part.content) for message in reversed(messages) if isinstance(message, ModelRequest)
+                          for part in reversed(message.parts) if isinstance(part, UserPromptPart)), "")
+            found = PARAGRAPH_ASK.search(asked)
+            number = int(found.group(1)) if found is not None else 1
+            content = read.content if isinstance(read.content, dict) else {}
+            line = str(list(content.get("paragraphs") or [])[number - 1])
+            key = f"第{number}段"
+            proposed[key] = proposed.get(key, 0) + 1
+            text = f"第 {number} 段改写" if proposed[key] == 1 else f"第 {number} 段改写（第 {proposed[key]} 版）"
+            yield {0: DeltaToolCall(name="propose_text_change", json_args=json.dumps({
+                "chapter_id": "c3", "action": "replace_range", "from_paragraph": number, "to_paragraph": number,
+                "head": re.sub(r"^\[\d+\] ", "", line)[:12], "new_text": text, "rationale": f"按段号改写第 {number} 段",
+            }, ensure_ascii=False))}
+            return
         if any(isinstance(part, ToolReturnPart) for part in parts):
             yield "这几处都提好了。"
             return
         said = next((str(part.content) for part in reversed(parts) if isinstance(part, UserPromptPart)), "")
+        if PARAGRAPH_ASK.search(said) is not None:
+            yield "我先读一下这一章。"
+            yield {0: DeltaToolCall(name="read_chapter", json_args=json.dumps({"chapter_id": "c3"}, ensure_ascii=False))}
+            return
         if "先别改" in said:
             yield "这一处先不改了。"
             return

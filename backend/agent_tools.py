@@ -10,7 +10,7 @@ import copy
 import random
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from secrets import token_bytes
 from time import time
@@ -30,6 +30,7 @@ from .change_set import (
     concept_remove_base,
     family_items,
     first_pending_after,
+    joining_family,
     list_items,
     list_items_of_kinds,
     list_pending_thread_items,
@@ -803,12 +804,14 @@ def family_text_views(
 ) -> dict[str, VersionView]:
     """同一家（`change_set.family_items`，按第几版排）每一版说段号的正文提议记下那一刻 AI 看到的那一章，按 id；还原不出来的、已采纳的不在里面。
 
-    还待处理的那几版就是叠着排在它前面、还待处理的那几条（`until_item_id`，同 `thread_item_lock_message`）。可同一家后出的一版常常是对着叠上去的
-    前一版写的（叠加同一家只叠最新那一版），前一版后来被拒了，照现在的待处理清单还原就没有它了：所以按第几版一版一版还原，先试「排在它前面、还待
-    处理的那几条」那一份（定下来了的照记在它后面的第一条待处理的切，`change_set.first_pending_after`），段号、head 对不上，再从近到远试同一家前几版
-    落上去以后的样子，挑对得上的那一份。都对不上（原文后来改过了）就不在回包里。已采纳的已经在书里，再叠一遍会叠两次，不还原。"""
+    10-29 起（单子 order-be-version-book-coords）同一家的新一版记下时就对回了「不叠这一家」的那一份（`family_free_target`）：先试它——
+    叠着排在它前面、还待处理的那几条，同一家的不叠（`until_item_id` + `without`，定下来了的照记在它后面的第一条待处理的切，
+    `change_set.first_pending_after`）。对不上的是那以前记下的旧数据：后出的一版常常是对着叠上去的前一版写的（叠加同一家只叠最新那一版），
+    再试叠着同一家的那一份，还对不上就从近到远试同一家前几版落上去以后的样子（前一版后来被拒了，照现在的待处理清单还原就没有它了），挑对得上的
+    那一份。都对不上（原文后来改过了）就不在回包里。已采纳的已经在书里，再叠一遍会叠两次，不还原。"""
     views: dict[str, VersionView] = {}
     landed: list[tuple[str, VersionView]] = []
+    members = {str(one["id"]) for one in family}
     for item in family:
         target = item["target"]
         forms = _paragraph_forms(target)
@@ -819,11 +822,13 @@ def family_text_views(
         if book is None:
             continue
         until = str(item["id"]) if item["status"] == "pending" else first_pending_after(package, thread_id, str(item["id"]))
-        merged, _, origins = _merged_work_and_origins(work, package, thread_id, until_item_id=until)
-        seen = next((one for one in _items(merged, "chapters") if one.get("id") == chapter_id), None)
-        first = VersionView(str((seen or {}).get("text", "")), _chapter_origins(origins, chapter_id, str(book.get("text", ""))))
+        tried: list[VersionView] = []
+        for without in (members, ()):
+            merged, _, origins = _merged_work_and_origins(work, package, thread_id, until_item_id=until, without=without)
+            seen = next((one for one in _items(merged, "chapters") if one.get("id") == chapter_id), None)
+            tried.append(VersionView(str((seen or {}).get("text", "")), _chapter_origins(origins, chapter_id, str(book.get("text", "")))))
         form, low, high = forms[0]
-        for view in [first, *(view for chapter, view in reversed(landed) if chapter == chapter_id)]:
+        for view in [*tried, *(view for chapter, view in reversed(landed) if chapter == chapter_id)]:
             after, _ = _land_paragraphs(view.text, form, low, high, target.get("head"), str(item["payload"].get("text", "")))
             if after is not None:
                 views[str(item["id"])] = view
@@ -831,6 +836,66 @@ def family_text_views(
                 landed.append((chapter_id, VersionView(after, moved)))
                 break
     return views
+
+
+FAMILY_FREE_NOTE = "；这是同一处的新版本，记下时位置对回了书里原来那几段（read_chapter 里照旧叠着最新那一版）"
+"""同一家的新一版换算过位置时，记成了那一句后面接的这一句（单子 order-be-version-book-coords）。"""
+
+
+def family_free_target(
+    work: Mapping[str, Any], package: str, thread_id: str, current_text: str, kind: str, target: Mapping[str, Any],
+) -> tuple[str, dict[str, Any], dict[str, ParagraphOrigins | None]] | None:
+    """同一家的新一版（作者点「继续抽卡」的那一轮、或者 AI 给了 `version_of`，`change_set.joining_family`）记下之前，把 AI 给的段号、`head`
+    换算到「不叠这一家」的那一份上（书 + 别家待定提议；单子 order-be-version-book-coords，CONTROL 10-29 定）。
+
+    为什么：read_chapter 叠着这一家最新的那一版，AI 照它给段号——换段那一类换掉的是前一版换进去的那一段、`head` 是前一版的开头。照原样记，
+    作者挑这一版时书里那一处还是原文，落不进去（叠加那一侧当 drifted 跳过，前端采纳那一道是「原文已变」）。换算以后同一家每一版都是「把书里
+    原来那几段换成 X」，互相并列，挑哪一版都落得进；read_chapter 照旧叠最新那一版（这里只改记下的那一份）。
+
+    怎么算：`current_text` 是 AI 看到的那一章（叠着这一家），和不叠这一家的那一份逐段比，掐掉头尾一样的段，中间那一块就是这一家叠进去的
+    （一家只叠最新那一版，就这一块）。那一块外面的段号照挪；落在那一块里面的，换掉 / 删掉的对回原来那一块的头和尾，插进去的插在原来那一块
+    后面。这一家原来是插进去的（不叠它时那一块是空的）、新一版换掉的又只是它插进去的那几段：书里就是插在那里，记成插入（kind 跟着换成
+    `text.insert`）；删的只是它插进去的那几段，书里没有可删的，不换算。`head` 取那一份上那一段的开头。
+
+    交回（kind，换算过的 target，那一份的 `ParagraphOrigins` 表——量锁、核同一处用它），不用换算（不是哪一家的新一版、这一章不叠这一家时
+    一样、不是说段号的老写法）是 `None`，照原样记。"""
+    parent = joining_family()
+    forms = _paragraph_forms(target)
+    if parent is None or len(forms) != 1:
+        return None
+    family = family_items(package, thread_id, parent)
+    if not family:
+        return None
+    chapter_id = str(target.get("chapter_id"))
+    merged, _, origins = _merged_work_and_origins(work, package, thread_id, without={str(one["id"]) for one in family})
+    free_chapter = next((one for one in _items(merged, "chapters") if one.get("id") == chapter_id), None)
+    cur, free = _addressable_paragraphs(current_text), _addressable_paragraphs(str((free_chapter or {}).get("text", "")))
+    if cur == free:
+        return None
+    same = min(len(cur), len(free))
+    prefix = next((at for at in range(same) if cur[at] != free[at]), same)
+    suffix = next((at for at in range(same - prefix) if cur[-1 - at] != free[-1 - at]), same - prefix)
+    cur_end, free_end = len(cur) - suffix, len(free) - suffix
+    form, low, high = forms[0]
+
+    def opening(number: int) -> str:
+        return free[number - 1][:TEXT_PROPOSAL_HEAD_LENGTH] if number else ""
+
+    if form == "after":
+        after = low if low <= prefix else max(low - cur_end, 0) + free_end
+        moved: dict[str, Any] = {"after_paragraph": after, "head": opening(after)}
+        kind = "text.insert"
+    else:
+        start = low if low <= prefix else (low - cur_end + free_end if low > cur_end else prefix + 1)
+        end = high if high <= prefix else (high - cur_end + free_end if high > cur_end else free_end)
+        if start > end and form == "delete":
+            return None
+        if start > end:
+            moved, kind = {"after_paragraph": prefix, "head": opening(prefix)}, "text.insert"
+        else:
+            keys = ("replace_from", "replace_to") if form == "replace" else ("delete_from", "delete_to")
+            moved = {keys[0]: start, keys[1]: end, "head": opening(start)}
+    return kind, {"chapter_id": target.get("chapter_id"), "anchor": target.get("anchor", ""), **moved}, origins
 
 
 VERSION_OF_OTHER_SPOT = (
@@ -971,11 +1036,13 @@ def _merged_work(
 
 def _merged_work_and_origins(
     work: Mapping[str, Any], package: str | None, thread_id: str | None, *, until_item_id: str | None = None,
+    without: Collection[str] = (),
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, ParagraphOrigins | None]]:
     """叠上这条对话里待定的提议（同一处有几个候选的不叠）。另交回叠过正文的那几章每一段在原书里的位置（`ParagraphOrigins`；没叠过的章不在表里，
     叠过老写法的提议、换算不出来的是 `None`），给 `book_lock_target` 用。
 
-    `until_item_id`：只叠清单上排在这一条前面的（不含它自己）——这一条记下那一刻 AI 看到的样子，它的段号就是对着这一份给的。"""
+    `until_item_id`：只叠清单上排在这一条前面的（不含它自己）——这一条记下那一刻 AI 看到的样子，它的段号就是对着这一份给的。
+    `without`：这几条不叠（先按 `until_item_id` 切，再拿掉）——同一家的新一版记下时要对着「不叠这一家」的那一份（`family_free_target`）。"""
     result = copy.deepcopy(dict(work))
     view: dict[str, Any] = {"merged": False, "applied": [], "skipped": []}
     origins: dict[str, ParagraphOrigins | None] = {}
@@ -986,6 +1053,9 @@ def _merged_work_and_origins(
     if until_item_id is not None:
         cut = next((at for at, item in enumerate(items) if item["id"] == until_item_id), len(items))
         scope = items[:cut]
+    if without:
+        items = [item for item in items if item["id"] not in without]
+        scope = [item for item in scope if item["id"] not in without]
     # 同一家几版（继续抽卡出来的，作者 10-28 起几版并行、不再自动拒前一版）只叠最新那一版待处理的：全叠就是同一处插两遍、换两遍。
     # 给了 `until_item_id` 时只在排在它前面的那几条里挑——那一刻 AI 看到的就是那一版。
     newest: dict[str, dict[str, Any]] = {}
@@ -3624,6 +3694,12 @@ def propose_text_change(
     else:
         kind, paragraph_target = addressed
         target.update(paragraph_target)
+    # 同一家的新一版（单子 order-be-version-book-coords）：段号、head 是对着叠着这一家最新那一版的那一份给的，记下的换算到不叠这一家的那一份上，
+    # 挑哪一版都落得进书；量锁、核同一处跟着用那一份。
+    moved = None if addressed is None else family_free_target(work, package, thread_id, merged_text, kind, target)
+    shifted = moved is not None and (moved[0], moved[1]) != (kind, target)
+    if moved is not None:
+        kind, target, origins = moved
 
     checked = check_draft(work, chapter_id, new_text, now_time_id=now_time_id)
     # Defensive only: the chapter lookup above already rejected this case.
@@ -3643,7 +3719,7 @@ def propose_text_change(
         lock_target=lock_target, lock_unmapped=unmapped,
     )
     return {
-        "message": f"已记入清单第 {item['position'] + 1} 条",
+        "message": f"已记入清单第 {item['position'] + 1} 条{FAMILY_FREE_NOTE if shifted else ''}",
         "draftIssues": issues,
         "item": item,
     }
