@@ -28,7 +28,9 @@ const SHEET = {
   refs: [], notes: { approach: "先写雨夜出门", details: ["提灯用右手"], open_questions: [] }, rationale: "接着写",
 } as Handoff["handoff"];
 const PROSE = "沈砚推门出去，雨还没停，檐下的水一串一串往下掉。\n他把灯笼提高了一点，照见巷口那块旧石碑。\n石碑后面有人影一闪。";
-const REASON = "第 6 段现在开头是『第3回第6段改过了：灯早』，和你给的『第3回第6段：雨声一阵』对不上。";
+// 后端留给作者看的那一句（`writer.author_reason`）。~~「第 6 段现在开头是…对不上」~~：be 5c53c80 起写在哪对不上的那一段对着现在的书放、照样记成提议，
+// 留在卡上的只剩锁着、章没了、只读这几种。
+const REASON = "那一处锁着（『第3章 青绫纸』）。";
 const UNRECORDED: Handoff = {
   id: "h1", threadId: "work~t1", version: 2, editedBy: "ai", status: "pending", createdRoundId: "r1", updatedRoundId: "r1", handoff: SHEET,
   proposalItemId: null, lastError: { message: REASON }, approvedBy: null, unrecordedProse: PROSE,
@@ -153,8 +155,8 @@ describe("交接单卡 · 写好了、还没放进提议列表", () => {
     expect(noteChangeDecision).toHaveBeenCalledTimes(1);
   });
 
-  it("「加入提议列表」位置还不对：照回来的那一份换上新原因，不重复说一遍；正文照留，不请清单重读", async () => {
-    const again = "第 6 段现在开头是『别的字』，对不上。";
+  it("「加入提议列表」又没加进去（这回是要写进的那一章找不到了）：照回来的那一份换上新原因，不重复说一遍；正文照留，不请清单重读", async () => {
+    const again = "要写进的那一章找不到了，加不进提议列表。";
     const onRecord = vi.fn(async (): Promise<HandoffRecord> => ({
       kind: "refused", message: again, current: { ...UNRECORDED, lastError: { message: again } },
     }));

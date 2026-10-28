@@ -381,7 +381,7 @@ describe("返修 fix2（作者 10-28 看截图：按钮名和颜色、表头只�
     expect(within(dialog()).getByRole("button", { name: "开始撰写" }).className).toBe(startClass);
     first.view.unmount();
 
-    mount({ ...PENDING, id: "h-unrecorded", unrecordedProse: "写好的一段。", lastError: { message: "第 2 段改过了，位置对不上。" } });
+    mount({ ...PENDING, id: "h-unrecorded", unrecordedProse: "写好的一段。", lastError: { message: "那一处锁着（『青绫纸』）。" } });
     const record = within(card()).getByRole("button", { name: "加入提议列表" });
     expect(record.className).toBe(startClass);
   });
@@ -456,10 +456,10 @@ describe("返修 fix2（作者 10-28 看截图：按钮名和颜色、表头只�
   });
 
   it("没放进提议列表那一块：标题「写好了，还没放进提议列表」，原因另起一行（后端给的那一句），小字说怎么办；对话框里组名「写好的内容（还没放进提议列表）」；有它时「开始撰写」退成浅色「重新撰写」", () => {
-    mount({ ...PENDING, unrecordedProse: "写好的一段。", lastError: { message: "第 2 段改过了，位置对不上。" } });
+    mount({ ...PENDING, unrecordedProse: "写好的一段。", lastError: { message: "那一处锁着（『青绫纸』）。" } });
     const block = card().querySelector("[data-handoff-unrecorded]") as HTMLElement;
     expect(block.querySelector("[data-handoff-unrecorded-line]")?.textContent).toBe("写好了，还没放进提议列表");
-    expect(block.querySelector("[data-handoff-unrecorded-reason]")?.textContent).toBe("第 2 段改过了，位置对不上。");
+    expect(block.querySelector("[data-handoff-unrecorded-reason]")?.textContent).toBe("那一处锁着（『青绫纸』）。");
     expect(block.querySelector("[data-handoff-unrecorded-hint]")?.textContent).toBe("可以跟 AI 说放在哪，它改好位置后点「加入提议列表」；也可以复制下来自己贴。");
     expect(within(card()).queryByRole("button", { name: "开始撰写" })).toBeNull();
     const rewrite = within(card()).getByRole("button", { name: "重新撰写" });
@@ -472,7 +472,7 @@ describe("返修 fix2（作者 10-28 看截图：按钮名和颜色、表头只�
   it("屏幕上扫不到「批准，开始写」「不要了」「看写好的那一条」「在第 2 段后插入」「没能加入提议列表」「改」那颗按钮（几种状态、收起展开、对话框都扫）", () => {
     const shapes: Handoff[] = [
       { ...PENDING, id: "h-p" },
-      { ...PENDING, id: "h-u", unrecordedProse: "写好的一段。", lastError: { message: "位置对不上。" } },
+      { ...PENDING, id: "h-u", unrecordedProse: "写好的一段。", lastError: { message: "只读锁定中，加不进提议列表。" } },
       { ...PENDING, id: "h-w", status: "written", proposalItemId: "i-9" },
       { ...PENDING, id: "h-d", status: "discarded" },
       { ...PENDING, id: "h-r", status: "writing" },
