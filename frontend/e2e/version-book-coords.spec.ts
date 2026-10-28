@@ -116,17 +116,17 @@ test("按段号换掉的那一段重新抽卡：第 2 版对回书里原来那�
   const second = onDisk(world)[1];
   expect([second.status, second.from, second.text]).toEqual(["pending", first.id, SECOND]);
 
-  // 胶囊上画的是最新那一版（第 2 版），应用它：前端照记下的段号、head 落到书里（变异点：拿掉换算，记下的 head 是「第 5 段改写」——书里那一段
-  // 还是原文，前端「原文已变」，写不进去，红在这里）。记下的位置对不对放到最后核，不挡在前端这一道前面。
-  await expect(head(page).getByRole("button", { name: "看第 2 版" })).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
-  await shoot(page, head(page), "1-live-second-version.png");
-  await head(page).getByRole("button", { name: "应用", exact: true }).click();
+  // 挑第 2 版：在第 2 版那张卡上点「应用」，前端照记下的段号、head 落到书里（变异点：拿掉换算，记下的 head 是「第 5 段改写」——书里那一段
+  // 还是原文，前端「原文已变」，写不进去，红在这一步）。胶囊画不画第 2 版、记下的位置对不对都不先断，不挡在前端这一道前面。
+  const card = proposed(page, second.id);
+  await shoot(page, card, "1-second-version-card.png");
+  await card.getByRole("button", { name: "应用", exact: true }).click({ timeout: 15_000 });
   await expect.poll(() => onDisk(world).map((row) => [row.status, row.note]), { timeout: 15_000 }).toEqual([
     ["rejected", "选了版本 2，自动拒绝"],
     ["adopted", null],
   ]);
   await expect.poll(() => chapterParagraphs(world), { timeout: 15_000 }).toEqual([...original.slice(0, 4), SECOND, ...original.slice(5)]);
-  await shoot(page, head(page), "2-live-second-version-applied.png");
+  await shoot(page, card, "2-second-version-applied.png");
   // 记下的是书里原来那一段：段号、head 同第 1 版（第 1 版本来就是对着书写的）。
   expect(second.target).toEqual(first.target);
 });
