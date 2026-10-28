@@ -17,11 +17,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import handoff_store
+from backend import writer as writer_module
+from backend.agent import ROUND_ENDED_WRITING, WRITE_STOPPED
 from backend.app import RECORD_READONLY, create_app
 from backend.change_set import list_thread_items
 from backend.collab import set_ai_mode
+from backend.locks import toggle_lock
 from backend.manuscript import save_chapter_text
 from backend.storage import create_package
+from backend.writer import MARKED_REASON, author_reason
 
 from .test_writer_handoff import (
     APPROVE,
@@ -82,14 +86,75 @@ def test_prose_that_cannot_be_recorded_stays_on_the_handoff(book: Path, monkeypa
     result = _results(book, "write_prose")[0]
     assert result["error"] == "invalid_target" and result["unrecorded"] is True, result
     assert card["status"] == "pending" and card["unrecordedProse"] == FIRST
-    assert "第 6 段现在开头是" in card["lastError"]["message"]
-    assert card["lastError"]["message"] in result["message"]
+    # 交接单上是给作者看的那一句；回给对话模型的照旧是对 AI 说的原句（单子 order-be-keep-unrecorded-prose-fix1）。
+    assert card["lastError"]["message"] == "写的这段时间，第 6 段改过了，位置对不上。"
+    assert "第 6 段现在开头是『" in result["message"] and "和你给的『" in result["message"] and "先重读这一章" in result["message"]
     for words in ("正文没丢", "再记一次", f"handoff_id={card['id']}", "不用让正文模型重写"):
         assert words in result["message"], (words, result["message"])
     assert all(line not in result["message"] for line in FIRST.split("\n"))
     assert list_thread_items(book, THREAD) == []
     assert len(providers.handoffs) == 1
 
+
+
+def _failed_write_with(book: Path, monkeypatch: pytest.MonkeyPatch, change: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """同 `_failed_write`，写的这一阵做的是 `change`。交回（write_prose 回给对话模型的那一份，那张交接单）。"""
+    _settings()
+    providers = Providers([[("draft_handoff", _handoff())], "起草好了。", "写好了。"], [FIRST])
+    providers.before_prose = change
+    providers.install(monkeypatch)
+    _post(book, run="run-1")
+    drafted = _results(book, "draft_handoff")[0]
+    _post(book, APPROVE, run="run-2", approve={"id": drafted["handoff_id"], "version": drafted["version"]})
+    return _results(book, "write_prose")[0], _handoffs(book)[0]
+
+
+@pytest.mark.parametrize(("change", "author", "to_ai"), [
+    (_change_paragraph_six, "写的这段时间，第 6 段改过了，位置对不上。", "和你给的『"),
+    (lambda book: save_chapter_text(str(book), "c3", "\n".join(CHAPTERS[3][:3])), "那一章现在只有 3 段，位置对不上。", "这一章只有 3 段，先重读这一章"),
+    (lambda book: toggle_lock(str(book), "chapter", "c3"), None, "已经由作者锁定（定版）"),
+], ids=["head-changed", "too-few-paragraphs", "locked"])
+def test_the_reason_on_the_handoff_is_for_the_author_and_the_ai_keeps_its_own(
+    book: Path, monkeypatch: pytest.MonkeyPatch, change: Any, author: str | None, to_ai: str,
+) -> None:
+    """写的这一阵书改了 / 段数少了 / 锁上了：交接单上的 `lastError` 是作者口吻（不带「你」、不叫谁重读；锁着的带上锁的是哪个），回给对话模型的那一句
+    照旧是对 AI 说的原句（单子 order-be-keep-unrecorded-prose-fix1）。刀：`lastError` 存回给 AI 的那句 → 红。"""
+    result, card = _failed_write_with(book, monkeypatch, lambda: change(book))
+
+    reason = card["lastError"]["message"]
+    if author is None:
+        assert reason.startswith("那一处锁着（『") and reason.endswith("』）。"), reason
+    else:
+        assert reason == author
+    assert "你" not in reason and "重读" not in reason
+    assert to_ai in result["message"]
+    assert card["unrecordedProse"] == FIRST
+
+
+@pytest.mark.parametrize(("to_ai", "written", "author"), [
+    ("第 3 段现在开头是『改过的字』，和你给的『原来的字』不一样，先重读这一章", False, "第 3 段改过了，位置对不上，没写。"),
+    ("这一章的段落范围倒置了，先重读这一章", True, "交接单上写的段落范围前后倒了，位置对不上。"),
+    ("『夜试』在作者锁定（定版）的『第1回』里，只能读，不能改；别再对它提议。", True, "那一处锁着（在『第1回』里）。"),
+    ("只读锁定中：整本书已经由作者锁定，只能读，不能改；别再对它提议。", False, "只读锁定中，没写。"),
+    ("找不到章节「01JCH000000000000000000001」", True, "要写进的那一章找不到了，记不进去。"),
+    ("refs 第 2 处：段落区间不对，c1 有 3 段，合法的是 0 ≤ paragraph_start < paragraph_end ≤ 3", False, "要照应的前文第 2 处对不上了（那一章改过了），没写。"),
+    (writer_module.NO_NOTES, False, "交接单上有几格不全，没开写。"),
+    ("这条对话里你还有一条没处理，先重读一下。", True, "书里那一处和交接单对不上了，记不进去。"),
+], ids=["head-before-writing", "reversed", "locked-inside", "readonly", "chapter-gone", "ref", "notes", "anything-else"])
+def test_author_reason_turns_each_sentence_for_the_ai_into_one_for_the_author(to_ai: str, written: bool, author: str) -> None:
+    assert author_reason(to_ai, written=written) == author
+
+
+def test_sentences_already_for_people_pass_through_unchanged() -> None:
+    """「上一次没写成」那几种（服务商出错、停掉、这一轮结束时还在写、正文模型用不了）：逐句核过不带「你」、不叫谁重读，原样存。"""
+    sentences = [
+        *(sentence + writer_module.NOT_WRITTEN for sentence in writer_module.ERROR_SENTENCES.values()),
+        WRITE_STOPPED, ROUND_ENDED_WRITING,
+        "正文模型“pen-1”所在的档案“档案乙”已停用，这一段没写，也没记进清单。去「项目设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）。",
+    ]
+    for sentence in sentences:
+        assert "你" not in sentence and "重读" not in sentence, sentence
+        assert author_reason(sentence, written=False) == sentence
 
 def test_after_the_place_is_fixed_record_again_lands_the_same_prose_without_calling_the_writer(
     book: Path, monkeypatch: pytest.MonkeyPatch,
@@ -121,7 +186,7 @@ def test_record_again_at_a_place_that_still_does_not_fit_keeps_the_prose(book: P
 
     assert response.status_code == 422, response.text
     body = response.json()
-    assert "第 6 段现在开头是" in body["detail"]
+    assert body["detail"] == "写的这段时间，第 6 段改过了，位置对不上。"
     current = body["current"]
     assert (current["status"], current["unrecordedProse"], current["lastError"]) == ("pending", FIRST, {"message": body["detail"]})
     assert list_thread_items(book, THREAD) == []
@@ -159,11 +224,11 @@ def test_prose_with_paragraph_markers_stays_and_record_again_says_why(book: Path
     drafted = _results(book, "draft_handoff")[0]
     _post(book, APPROVE, run="run-2", approve={"id": drafted["handoff_id"], "version": drafted["version"]})
     [card] = _handoffs(book)
-    assert card["unrecordedProse"] == marked
+    assert card["unrecordedProse"] == marked and card["lastError"]["message"] == MARKED_REASON
 
     response = _record(book, card["id"])
 
-    assert response.status_code == 422 and "段号标记" in response.json()["detail"]
+    assert response.status_code == 422 and response.json()["detail"] == MARKED_REASON
     assert _handoffs(book)[0]["unrecordedProse"] == marked
 
 

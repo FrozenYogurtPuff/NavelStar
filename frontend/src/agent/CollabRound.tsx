@@ -2040,6 +2040,26 @@ export function revealDirections(root: ParentNode, callId: string): (() => void)
   return release;
 }
 
+/** `root` 里这一条的提议卡（同一个 id 出现两次取文档序第一张）。按属性值比、不拼选择器：id 里带引号之类的字符，拼出来的选择器当场抛错。 */
+function proposedCardOf(root: ParentNode, itemId: string): HTMLElement | undefined {
+  return [...root.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].find((element) => element.dataset.proposedItemId === itemId);
+}
+
+/** 这一条折在里面的那一行（`groupProposals` 合起来的同类 / 同一处那一行）。 */
+function proposalGroupRowOf(root: ParentNode, itemId: string): HTMLElement | undefined {
+  return [...root.querySelectorAll<HTMLElement>("[data-proposal-group-members]")].find((element) =>
+    (element.dataset.proposalGroupMembers ?? "").split(" ").includes(itemId),
+  );
+}
+
+/**
+ * 回复里看得到这一条吗：有它的卡，或者它折在合起来的那一行里——`revealProposedItem` 认的就是这两样。交接单卡上「看写好的那一条」先问这一句：看得到
+ * 就照旧滚过去闪一下，看不到（「再记一次」记下的那一条）就照清单里点它的那一路打开（单子 order-be-keep-unrecorded-prose-fix1）。
+ */
+export function proposedItemShown(root: ParentNode, itemId: string): boolean {
+  return proposedCardOf(root, itemId) !== undefined || proposalGroupRowOf(root, itemId) !== undefined;
+}
+
 /**
  * 按提议 id 找到那张提议卡（`Reply` 里带 `data-proposed-item-id` 的那一层）、滚过去、闪一圈光晕。
  *
@@ -2052,21 +2072,20 @@ export function revealDirections(root: ParentNode, callId: string): (() => void)
  *   卡上面的东西、卡自己不一定下一帧就定——理由写在 `holdInPane` 上。
  *
  * 返回：找不到 → `null`（什么都不动）；找到 → 放手的函数（撤掉还在盯的那一条），挂到 effect 的清理上。
+ *
+ * 卡也找不到、合起来的那一行也找不到（`proposedItemShown` 是 `false`）的那一种——作者在交接单卡上点「再记一次」记下的那一条，不是哪一次工具调用
+ * 记的，回复里没有它的卡——交接单卡上「看写好的那一条」不调这里，照清单里点它的那一路打开（单子 order-be-keep-unrecorded-prose-fix1）。这里照旧什么都
+ * 不动：主界面点 diff 回侧栏那几处也走这里，那时多半已经在预览那一条，再「打开」一次就是把它关掉。
  */
 export function revealProposedItem(root: ParentNode, itemId: string): (() => void) | null {
-  const card = [...root.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].find(
-    (element) => element.dataset.proposedItemId === itemId,
-  );
+  const card = proposedCardOf(root, itemId);
   if (card === undefined) {
     /*
       **那张卡折在合起来的某一行里**（`FoldedRow`：同类那一行、同一处那一行）：卡还没画出来，这里找不到。叫那一行自己展开，
       它画出卡之后自己滚过去、闪一下（它才知道卡什么时候画出来）。~~找不到就什么都不动~~——那样作者在
       主界面上点了一处 diff，侧栏一动不动，那张卡藏在一行折着的里面。
     */
-    const row = [...root.querySelectorAll<HTMLElement>("[data-proposal-group-members]")].find(
-      (element) => (element.dataset.proposalGroupMembers ?? "").split(" ").includes(itemId),
-    );
-    row?.dispatchEvent(new CustomEvent(PROPOSAL_GROUP_REVEAL, { detail: itemId }));
+    proposalGroupRowOf(root, itemId)?.dispatchEvent(new CustomEvent(PROPOSAL_GROUP_REVEAL, { detail: itemId }));
     return null;
   }
   const release = holdInPane(card);

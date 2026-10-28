@@ -575,7 +575,9 @@ def test_a_lock_set_after_the_approval_check_still_stops_the_write(book: Path, m
     result = _results(book, "write_prose")[0]
     assert result["error"] == "invalid_target" and "定版" in result["message"]
     after = _handoffs(book)[0]
-    assert after["status"] == "pending" and after["lastError"] == {"message": result["message"]}
+    # 交接单上存的是给作者看的那一句（单子 order-be-keep-unrecorded-prose-fix1）：回给对话模型的照旧是那一句「定版」。
+    assert after["status"] == "pending" and after["lastError"]["message"].startswith("那一处锁着（『")
+    assert after["lastError"] == {"message": writer_module.author_reason(result["message"], written=False)}
     assert list_thread_items(book, THREAD) == []
 
 
@@ -704,7 +706,7 @@ def test_prose_that_carries_a_paragraph_marker_is_sent_back(book: Path, monkeypa
     assert "抄进来的一段" not in result["message"]
     assert list_thread_items(book, THREAD) == []
     [card] = _handoffs(book)
-    assert card["unrecordedProse"] == prose and card["status"] == "pending" and "第 2 行" in card["lastError"]["message"]
+    assert card["unrecordedProse"] == prose and card["status"] == "pending" and card["lastError"]["message"] == writer_module.MARKED_REASON
 
 
 # ---------------------------------------------------------------------------

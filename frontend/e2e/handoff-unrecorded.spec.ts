@@ -109,7 +109,12 @@ async function failedWrite(page: Page, world: World, provider: FakeChatProvider)
   await api(world, "PUT", "/chapters/c3/text", { text: c3!.text.replace(OLD_HEAD, NEW_LINE) });
   provider.releaseWriter();
 
-  await expect(card.locator("[data-handoff-unrecorded-line]")).toContainText("正文写好了，没记进清单：第 2 段现在开头是", { timeout: 30_000 });
+  // 给作者看的那一句（返修 fix1：不带「你给的」「重读」），下面一句小字说接下来怎么办；再批一次退成浅色的「批准，重新写」。
+  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("正文写好了，没记进清单：写的这段时间，第 2 段改过了，位置对不上。", {
+    timeout: 30_000,
+  });
+  await expect(card.locator("[data-handoff-unrecorded-hint]")).toHaveText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「再记一次」。");
+  await expect(card.getByRole("button", { name: "批准，重新写" })).toHaveAttribute("title", "交给正文模型重写一遍");
   await expect(card).toHaveAttribute("data-handoff-status", "pending");
   return card;
 }
@@ -166,6 +171,28 @@ test("写好了没记进清单：卡上那一行和「写好的正文」（点�
   const items = (await api(world, "GET", "/change-items")) as Item[];
   expect(items.filter((item) => item.payload.text === PROSE).map((item) => [item.kind, item.status])).toEqual([["text.insert", "pending"]]);
   expect(provider.writerSeen).toHaveLength(1);
+
+  // 「看写好的那一条」：回复里没有它的卡（不是哪一次工具调用记的），照清单里点它的那一路打开——进预览、正文跳到那一章那一处（返修 fix1）。
+  // 页面上第 3 章还是改之前那一份：上面那一下是绕过页面、直接经后端改的书（作者在页面上改的话，页面手上就是新的）。清单那一路照页面上的正文认落点，
+  // 不刷新就会说「第 2 段现在的开头和提议里记的对不上」——清单里点它也是这一句。刷新一下，同作者在页面上改过的样子。不能早刷：正文模型那一轮还停着。
+  await page.reload();
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  // 刷新以后侧栏停在「历史」那一列：点回这条对话（那一行写着「1 条提议没处理」——再记一次记下的那一条）。
+  await sidebar(page).getByRole("button", { name: /接着写拆信之前那一下.*1 条提议没处理/ }).click();
+  await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
+  // 横条分三档（`LiveHead.tsx`）：没在 live 里时是 none / invite，进了预览才是 live。
+  await expect(page.locator('[data-live-bar="live"]')).toHaveCount(0);
+  await card.locator("[data-handoff-reveal]").click();
+  await expect(page.locator('[data-live-bar="live"]')).toBeVisible({ timeout: 30_000 });
+  // 正文那一格换成「正文预览」（`PreviewManuscript`），新写的那一段标着 `data-diff`、滚进了视口（同 `diff-landing.spec.ts` 认落点的那一句）。
+  const mark = page.getByRole("article", { name: "正文预览" }).locator("[data-diff]").first();
+  await expect(mark).toContainText(PROSE.split("\n")[0]);
+  await expect(mark).toBeInViewport();
+  await expect(page.getByText("正在应用变更清单预览")).toBeVisible();
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, "4-reveal-written.png"), clip: { x: 0, y: 0, width: 1440, height: 1100 }, animations: "disabled" });
 });
 
 test("侧栏最窄 260px：「没记进清单」那一块不比气泡宽、对话那一栏不横滚", async ({ page, world, provider }) => {

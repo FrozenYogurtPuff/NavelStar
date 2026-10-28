@@ -378,6 +378,50 @@ def check_fields(handoff: Handoff) -> dict[str, str] | None:
     return None
 
 
+# 交接单上存给作者看的那一句（`lastError`，卡上「正文写好了，没记进清单：…」「上一次没写成：…」；单子 order-be-keep-unrecorded-prose-fix1）。回给
+# 对话模型的那几句照旧（「和你给的『…』不一样，先重读这一章」那种是对 AI 说的），这里换成作者口吻：不带「你」、不叫谁重读。认得出的几种照情形说；
+# 别的本来就是说给人听的（服务商出错、停掉、正文模型用不了……）原样；剩下带「你」「重读」的换成一句通用的。认的是这几处的原句：
+# `agent_tools._paragraph_address_target`（段号核对）、`locks.LockState.message` / `GLOBAL_LOCK_MESSAGE` / `unmapped_text_lock_message`（锁）、
+# `agent_tools.marked_prose_message`（段号标记）、`agent_tools._text_chapter`（章没了）、`check_refs`、`check_fields`。改了那几句，这里跟着改
+# （`test_unrecorded_prose.py` 那几条照真走一遍，认不出就落到通用那一句、测试红）。
+MARKED_REASON = "正文里有几行开头带着段号标记，记不进去。"
+_HEAD_CHANGED = re.compile(r"第 (\d+) 段现在开头是『")
+_TOO_FEW = re.compile(r"这一章只有 (\d+) 段")
+_LOCKED_INSIDE = re.compile(r"『(.+?)』在作者锁定（定版）的『(.+?)』里")
+_LOCKED = re.compile(r"『(.+?)』已经由作者锁定")
+_REF_WRONG = re.compile(r"refs 第 (\d+) 处")
+_FIELDS = ("写在哪的 action 无效", "goal 要写", NO_NOTES)
+
+
+def author_reason(message: str, *, written: bool) -> str:
+    """回给对话模型的那一句 → 交接单上给作者看的那一句。`written`：正文写好了、是记进清单那一步没成（「写的这段时间」「记不进去」）；不是的话是
+    开写之前那一道核对没过（「没写」）。"""
+    tail = "记不进去。" if written else "没写。"
+    if (found := _HEAD_CHANGED.match(message)) is not None:
+        return f"写的这段时间，第 {found[1]} 段改过了，位置对不上。" if written else f"第 {found[1]} 段改过了，位置对不上，没写。"
+    if (found := _TOO_FEW.match(message)) is not None:
+        return f"那一章现在只有 {found[1]} 段，位置对不上。"
+    if message.startswith("这一章的段落范围倒置了"):
+        return "交接单上写的段落范围前后倒了，位置对不上。"
+    if (found := _LOCKED_INSIDE.match(message)) is not None:
+        return f"那一处锁着（在『{found[2]}』里）。"
+    if (found := _LOCKED.match(message)) is not None:
+        return f"那一处锁着（『{found[1]}』）。"
+    if message.startswith("只读锁定中"):
+        return f"只读锁定中，{tail}"
+    if "开头是段号标记" in message:
+        return MARKED_REASON
+    if message.startswith("找不到章节"):
+        return f"要写进的那一章找不到了，{tail}"
+    if (found := _REF_WRONG.match(message)) is not None:
+        return f"要照应的前文第 {found[1]} 处对不上了（那一章改过了），没写。"
+    if message.startswith(_FIELDS):
+        return "交接单上有几格不全，没开写。"
+    if "你" in message or "重读" in message:
+        return f"书里那一处和交接单对不上了，{tail}"
+    return message
+
+
 def record_prose(package: str, thread_id: str, round_id: str, now_time_id: str | None, handoff: Handoff, prose: str) -> dict[str, Any]:
     """写好的正文照 `propose_text_change`（新的一章照 `propose_chapter` 的 add 带 `text`）记进清单：锁、段号、此刻还没登场的人和物照旧查。记进 `round_id`
     那一轮的变更集。正文模型写回来那一下（`agent._record_prose`）和作者点「再记一次」（`POST …/handoffs/{id}/record`，照交接单现在的位置，单子

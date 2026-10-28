@@ -212,6 +212,20 @@ export function unrecordedLine(lastError: Handoff["lastError"]): string {
   return lastError === null ? "正文写好了，没记进清单。" : `正文写好了，没记进清单：${lastError.message}`;
 }
 
+/**
+ * 那一行下面那一句小字：作者接下来怎么办（单子 order-be-keep-unrecorded-prose-fix1）。正文里有一行开头带着段号标记（`[N] `，同后端
+ * `agent_tools.marked_lines` 那一条规矩）的，照原样再记也是同一道挡，只能复制下来删掉标记；别的多半是位置对不上，跟 AI 说写在哪。
+ */
+export function unrecordedHint(prose: string): string {
+  return /^\s*\[\d+\] /m.test(prose)
+    ? "复制下来删掉开头的标记再用。"
+    : "位置不对的话，跟 AI 说写在哪，它改好交接单后再点「再记一次」。";
+}
+
+/** 有没记进去的正文时「批准」那一颗（单子 order-be-keep-unrecorded-prose-fix1）：再批一次是让正文模型重写、要花钱，退成浅色，字和悬停说清。 */
+export const APPROVE_REWRITE_LABEL = "批准，重新写";
+export const APPROVE_REWRITE_TITLE = "交给正文模型重写一遍";
+
 /** 只读锁定时「再记一次」点不了，悬停那一句（同后端 `RECORD_READONLY` 的意思）。 */
 export const RECORD_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，换到「允许修改」才能记";
 

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   APPROVE_BLOCKED_BY_GLOBAL_LOCK,
+  APPROVE_REWRITE_LABEL,
+  APPROVE_REWRITE_TITLE,
   APPROVED_BY_LINE,
   approvedByOf,
   APPROVE_BLOCKED_BY_RUNNING,
@@ -9,6 +11,7 @@ import {
   handoffVersionLine,
   RECORD_BLOCKED_BY_GLOBAL_LOCK,
   recordHandoff,
+  unrecordedHint,
   unrecordedLine,
   type Handoff,
   type HandoffDiscard,
@@ -16,8 +19,11 @@ import {
   type HandoffSave,
   type HandoffShape,
 } from "../api/handoffs";
+import { listAllChangeItems } from "../api/writes";
+import { isUnlocatable, liveTargetOf } from "../liveTarget";
 import { manuscriptCharacterCount } from "../manuscript";
 import { useOptionalSession } from "../session";
+import { proposedItemShown } from "./CollabRound";
 import { HANDOFF_LABELS, handoffRows, type HandoffRow } from "./handoff";
 import type { LookupChapterName } from "./toolSummary";
 
@@ -41,6 +47,9 @@ import type { LookupChapterName } from "./toolSummary";
  *   那一行——写成了，只是没记进去），下面一格「写好的正文」（默认收着只露两行，点开看全文），两颗按钮「再记一次」（照交接单现在的位置记，不调正文模型；
  *   只读锁定时灰掉）、「复制正文」。「再记一次」卡自己发（`recordHandoff`，地址照 `threadId` 拼），记成了先照回来的那一份画、请清单重读一遍
  *   （`noteChangeDecision`）；上层下次读交接单时换回上层那一份。
+ * - 返修（单子 order-be-keep-unrecorded-prose-fix1）：原因下面一句小字说作者接下来怎么办（`unrecordedHint`）；这时「批准，开始写」退成浅色、改叫
+ *   「批准，重新写」（重写要花钱，「再记一次」不花）；「看写好的那一条」在回复里找不到卡（「再记一次」记下的那一条不是哪一次工具调用记的）时，照清单里点它
+ *   的那一路打开——预览、跳到那一章那一处（`session.toggleChangePreview`）。
  */
 
 type Draft = {
@@ -193,6 +202,7 @@ export function HandoffCard({
   const session = useOptionalSession();
   const [recording, setRecording] = useState(false);
   const [proseOpen, setProseOpen] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
   /** 改着的那一份：照着第几版改的、框里的字。`null` = 没在改。 */
   const [editing, setEditing] = useState<{ base: number; draft: Draft } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -277,11 +287,44 @@ export function HandoffCard({
     }
   };
 
+  /**
+   * 「看写好的那一条」：回复里看得到它（有卡、或折在合起来的那一行里）就照旧交给上层滚过去闪一下。看不到的——「再记一次」记下的那一条——照清单里
+   * 点它的那一路打开：拿到那一条、问 L2 落在哪（`liveTargetOf`）、进预览（`toggleChangePreview`：不在那一章先跳过去，不在创作页先带过去）。已经在
+   * 预览它就不再点一下（那一下是退出）。
+   */
+  const revealWritten = async (itemId: string) => {
+    const scope = sectionRef.current?.closest("[data-collab-view]") ?? document;
+    if (proposedItemShown(scope, itemId) || session === null) {
+      onRevealProposal?.(itemId);
+      return;
+    }
+    if (session.liveTarget?.itemId === itemId) return;
+    setNote(null);
+    const listed = await listAllChangeItems();
+    if (!alive.current) return;
+    const item = listed.ok ? listed.value.find((one) => one.id === itemId) : undefined;
+    if (item === undefined) {
+      setNote(listed.ok ? "清单里找不到那一条了。" : "没读到清单，过一会儿再点。");
+      return;
+    }
+    // 判定层要的那一份作品同清单那一处（`VariantAWrite` 的 `workTextOf`：章正文含还没存下去的草稿）。动态取：`VariantAWrite` 在挂这张卡的那几层
+    // 上面，静态 import 会绕成环；点到这一下时它早就载好了。
+    const { workTextOf } = await import("../variants/VariantAWrite");
+    if (!alive.current) return;
+    const target = liveTargetOf(item, workTextOf(session.planWork, session.drafts, session.globalLock));
+    if (isUnlocatable(target)) {
+      setNote(`那一条在清单里，正文里画不出来：${target.unlocatable}`);
+      return;
+    }
+    session.toggleChangePreview(target);
+  };
+
   const set = (key: keyof Draft) => (event: { target: { value: string } }) =>
     setEditing((was) => (was === null ? was : { ...was, draft: { ...was.draft, [key]: event.target.value } }));
 
   return (
     <section
+      ref={sectionRef}
       data-handoff-card={handoff.id}
       data-handoff-status={handoff.status}
       data-handoff-version={handoff.version}
@@ -307,6 +350,7 @@ export function HandoffCard({
         <Unrecorded
           prose={handoff.unrecordedProse}
           line={unrecordedLine(handoff.lastError)}
+          hint={unrecordedHint(handoff.unrecordedProse)}
           open={proseOpen}
           onToggle={() => setProseOpen((was) => !was)}
           blocked={globalLock ? RECORD_BLOCKED_BY_GLOBAL_LOCK : null}
@@ -385,9 +429,23 @@ export function HandoffCard({
       {pending && (
         <div className="mt-2 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={PRIMARY} disabled={approveBlocked !== null} onClick={onApprove}>
-              批准，开始写
-            </button>
+            {/* 有没记进去的正文时（返修 fix1）：「再记一次」不花钱是主的，再批一次是让正文模型重写，退成浅色、字和悬停说清。 */}
+            {handoff.unrecordedProse === null ? (
+              <button type="button" className={PRIMARY} disabled={approveBlocked !== null} onClick={onApprove}>
+                批准，开始写
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-handoff-approve-rewrite=""
+                className={BUTTON}
+                title={APPROVE_REWRITE_TITLE}
+                disabled={approveBlocked !== null}
+                onClick={onApprove}
+              >
+                {APPROVE_REWRITE_LABEL}
+              </button>
+            )}
             {editing === null && (
               <button type="button" className={BUTTON} onClick={() => setEditing({ base: handoff.version, draft: draftOf(handoff) })}>
                 改
@@ -410,7 +468,7 @@ export function HandoffCard({
           type="button"
           data-handoff-reveal=""
           className="mt-1.5 text-[12px] text-[#8b5716] underline-offset-2 hover:underline"
-          onClick={() => onRevealProposal(handoff.proposalItemId as string)}
+          onClick={() => void revealWritten(handoff.proposalItemId as string)}
         >
           看写好的那一条
         </button>
@@ -426,6 +484,7 @@ export function HandoffCard({
 function Unrecorded(props: {
   prose: string;
   line: string;
+  hint: string;
   open: boolean;
   onToggle: () => void;
   blocked: string | null;
@@ -433,11 +492,14 @@ function Unrecorded(props: {
   onRecord: () => void;
   onCopy: () => void;
 }) {
-  const { prose, line, open, onToggle, blocked, recording, onRecord, onCopy } = props;
+  const { prose, line, hint, open, onToggle, blocked, recording, onRecord, onCopy } = props;
   return (
     <div data-handoff-unrecorded="" className="mt-1.5 rounded-md border border-[#efdcbc] bg-[#fdf6ea] px-2 py-1.5">
       <p data-handoff-unrecorded-line="" className="text-[12px] leading-5 text-[#9a5a00]">
         {line}
+      </p>
+      <p data-handoff-unrecorded-hint="" className="text-[11px] leading-4 text-[#a0958a]">
+        {hint}
       </p>
       <div className="mt-1.5">
         <div className="flex flex-wrap items-baseline gap-x-2">

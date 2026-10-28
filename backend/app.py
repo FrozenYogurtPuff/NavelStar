@@ -2236,8 +2236,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
                 # 记的那一下崩了：别让它一直占着「正在写」，回到待批准、正文照留。
                 handoff_store.back_to_pending(str(selected), handoff_id, RECORD_CRASHED)
         if "error" in recorded:
+            # 给作者看的那一句（`writer.author_reason`，单子 order-be-keep-unrecorded-prose-fix1）：记进交接单、也是回包里那一句。
             reason = str(recorded["message"])
-            reason = reason if reason.endswith("。") else f"{reason}。"
+            reason = writer_module.author_reason(reason if reason.endswith("。") else f"{reason}。", written=True)
             handoff_store.back_to_pending(str(selected), handoff_id, reason)
             return JSONResponse(status_code=422, content={
                 "error": recorded["error"], "detail": reason,

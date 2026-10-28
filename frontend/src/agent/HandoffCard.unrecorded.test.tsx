@@ -9,7 +9,17 @@ import { HandoffCard } from "./HandoffCard";
 */
 
 const noteChangeDecision = vi.fn();
-vi.mock("../session", () => ({ useOptionalSession: () => ({ noteChangeDecision }) }));
+const toggleChangePreview = vi.fn();
+const session = {
+  noteChangeDecision, toggleChangePreview, liveTarget: null as { itemId: string } | null, planWork: { chapters: [] }, drafts: {}, globalLock: false,
+};
+vi.mock("../session", () => ({ useOptionalSession: () => session }));
+// 「看写好的那一条」那一路：清单里那一条、L2 的落点换成探针——问的是「回复里找不到卡时走清单那一路、拿那一条去进预览」，不是落点怎么算。
+const listAllChangeItems = vi.fn();
+vi.mock("../api/writes", () => ({ listAllChangeItems: () => listAllChangeItems() }));
+const TARGET = { itemId: "i-9", kind: "text" };
+vi.mock("../liveTarget", () => ({ liveTargetOf: () => TARGET, isUnlocatable: () => false }));
+vi.mock("../variants/VariantAWrite", () => ({ workTextOf: () => ({ chapters: {} }) }));
 
 const SHEET = {
   action: "insert_after", chapter_id: "c3", after_paragraph: 6, from_paragraph: null, to_paragraph: null, head: "第3回第6段：雨声一阵",
@@ -24,18 +34,28 @@ const UNRECORDED: Handoff = {
 };
 const WRITTEN: Handoff = { ...UNRECORDED, status: "written", proposalItemId: "i-9", lastError: null, unrecordedProse: null };
 
-function card(handoff: Handoff, options: { globalLock?: boolean; onRecord?: () => Promise<HandoffRecord> } = {}) {
+function card(
+  handoff: Handoff,
+  options: { globalLock?: boolean; onRecord?: () => Promise<HandoffRecord>; onRevealProposal?: (itemId: string) => void; replies?: string[] } = {},
+) {
   return render(
-    <HandoffCard
-      handoff={handoff}
-      lookupChapterName={() => "第3回"}
-      globalLock={options.globalLock ?? false}
-      running={false}
-      onSave={vi.fn()}
-      onApprove={vi.fn()}
-      onDiscard={vi.fn()}
-      onRecord={options.onRecord ?? vi.fn()}
-    />,
+    <div data-collab-view="live">
+      {/* 回复里已经画着的提议卡（`revealProposedItem` 认的那一层）。 */}
+      {(options.replies ?? []).map((itemId) => (
+        <div key={itemId} data-proposed-item-id={itemId} />
+      ))}
+      <HandoffCard
+        handoff={handoff}
+        lookupChapterName={() => "第3回"}
+        globalLock={options.globalLock ?? false}
+        running={false}
+        onSave={vi.fn()}
+        onApprove={vi.fn()}
+        onDiscard={vi.fn()}
+        onRevealProposal={options.onRevealProposal ?? vi.fn()}
+        onRecord={options.onRecord ?? vi.fn()}
+      />
+    </div>,
   );
 }
 
@@ -44,6 +64,9 @@ const prose = () => document.querySelector<HTMLElement>("[data-handoff-unrecorde
 
 afterEach(() => {
   noteChangeDecision.mockReset();
+  toggleChangePreview.mockReset();
+  listAllChangeItems.mockReset();
+  session.liveTarget = null;
   vi.unstubAllGlobals();
 });
 
@@ -57,6 +80,8 @@ describe("交接单卡 · 正文写好了、没记进清单", () => {
     expect(prose().dataset.open).toBe("false");
     expect(prose().className).toContain("line-clamp-2");
     expect(prose().style.whiteSpace).toBe("pre-wrap");
+    // 原因下面一句小字：作者接下来怎么办（返修 fix1）。
+    expect(screen.getByText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「再记一次」。")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "点开看全文" }));
 
@@ -123,5 +148,63 @@ describe("交接单卡 · 正文写好了、没记进清单", () => {
     expect(button).toBeDisabled();
     expect(button.closest("[title]")?.getAttribute("title")).toBe(RECORD_BLOCKED_BY_GLOBAL_LOCK);
     expect(screen.getByRole("button", { name: "复制正文" })).toBeEnabled();
+  });
+
+  it("正文里有一行开头带着段号标记：小字换成「复制下来删掉开头的标记再用。」", () => {
+    card({ ...UNRECORDED, unrecordedProse: "新写的一段。\n[8] 抄进来的一段。", lastError: { message: "正文里有几行开头带着段号标记，记不进去。" } });
+    expect(screen.getByText("复制下来删掉开头的标记再用。")).toBeInTheDocument();
+    expect(screen.queryByText(/位置不对的话/)).toBeNull();
+  });
+
+  it("有没记进去的正文：「批准，开始写」退成浅色、改叫「批准，重新写」，悬停说重写一遍；「再记一次」是深色那一颗", () => {
+    card(UNRECORDED);
+    const rewrite = screen.getByRole("button", { name: "批准，重新写" });
+    expect(rewrite.getAttribute("title")).toBe("交给正文模型重写一遍");
+    expect(rewrite.className).toContain("bg-white");
+    expect(rewrite.className).not.toContain("bg-[#172c2a]");
+    expect(screen.getByRole("button", { name: "再记一次" }).className).toContain("bg-[#172c2a]");
+    expect(screen.queryByRole("button", { name: "批准，开始写" })).toBeNull();
+  });
+
+  it("没有没记进去的正文：照旧深色的「批准，开始写」", () => {
+    card({ ...UNRECORDED, unrecordedProse: null, lastError: null });
+    expect(screen.getByRole("button", { name: "批准，开始写" }).className).toContain("bg-[#172c2a]");
+    expect(screen.queryByRole("button", { name: "批准，重新写" })).toBeNull();
+  });
+});
+
+describe("交接单卡 · 看写好的那一条", () => {
+  it("回复里有它的卡：照旧交给上层滚过去闪一下，不进预览", async () => {
+    const onRevealProposal = vi.fn();
+    card(WRITTEN, { onRevealProposal, replies: ["i-9"] });
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "看写好的那一条" })));
+
+    expect(onRevealProposal).toHaveBeenCalledWith("i-9");
+    expect(listAllChangeItems).not.toHaveBeenCalled();
+    expect(toggleChangePreview).not.toHaveBeenCalled();
+  });
+
+  it("回复里没有它的卡（「再记一次」记下的那一条）：照清单那一路，拿那一条去进预览", async () => {
+    const onRevealProposal = vi.fn();
+    listAllChangeItems.mockResolvedValue({ ok: true, value: [{ id: "i-8" }, { id: "i-9" }] });
+    card(WRITTEN, { onRevealProposal });
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "看写好的那一条" })));
+
+    expect(toggleChangePreview).toHaveBeenCalledWith(TARGET);
+    expect(onRevealProposal).not.toHaveBeenCalled();
+  });
+
+  it("已经在预览它：不再点一下（那一下是退出）", async () => {
+    // 清单读得到那一条：拿掉「已经在预览」那一道的话，这一下照样会走到 `toggleChangePreview`、把预览关掉（刀要红在下面那一句上，不是崩在读清单上）。
+    listAllChangeItems.mockResolvedValue({ ok: true, value: [{ id: "i-9" }] });
+    session.liveTarget = { itemId: "i-9" };
+    card(WRITTEN);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "看写好的那一条" })));
+
+    expect(listAllChangeItems).not.toHaveBeenCalled();
+    expect(toggleChangePreview).not.toHaveBeenCalled();
   });
 });

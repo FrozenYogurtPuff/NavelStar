@@ -2264,6 +2264,7 @@ async def write_prose_tool(
                                  title, goal, viewpoint, characters, length, avoid, refs, notes, rationale)
     args = {"handoff_id": handoff_id, "version": version, **args}
     from . import handoff_store
+    from . import writer as writer_module
 
     deps = ctx.deps
     approval = deps.approval
@@ -2278,14 +2279,17 @@ async def write_prose_tool(
         raise
     if unrecorded is not None:
         # 写好了、没记进去（单子 order-be-keep-unrecorded-prose）：正文留在交接单上，`lastError` 是原因；告诉对话模型的那一句不带正文全文。
+        # 交接单上存的是给作者看的那一句（`writer.author_reason`，单子 order-be-keep-unrecorded-prose-fix1），回给对话模型的原因照旧。
         reason = str(result["message"])
         reason = reason if reason.endswith("。") else f"{reason}。"
-        await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id, reason, unrecorded)
+        await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id,
+                                writer_module.author_reason(reason, written=True), unrecorded)
         line = UNRECORDED_MARKED_LINE if result["error"] == "marked_prose" else UNRECORDED_LINE
         result = {"error": str(result["error"]), "message": line.format(chars=manuscript_character_count(unrecorded), reason=reason, id=handoff_id),
                   "handoff_id": handoff_id, "unrecorded": True}
     elif "error" in result:
-        await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id, str(result["message"]))
+        await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id,
+                                writer_module.author_reason(str(result["message"]), written=False))
     else:
         await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(result["item"]["id"]))
     return deps.call("write_prose", args, result)
