@@ -3028,3 +3028,11 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 不动后端；前端接上了一直丢掉的 `profileName`。
   - fe 门槛 @2b9a8cf GATE=PASS（e2e 535），刀 L1–L4 全红。
   - 演练 872203f：和 main 只在 `CollabThread.tsx` 有交集（be 那边只改了一行注释）。拿锁跑 verify（vitest 7015）+ model-change-line / auto-mode / history-panel 三份 e2e 共 10 条，全过。
+- **10-28 合入 `68ac412`（fe `fe34ab7` 摘到 6790843 上，单子 order-fe-chain-lock-grey）**：CONTROL 10-27 记下的疑点，复现了，而且两个方向都错。
+  - 「只锁了和落点不相交的节拍」时错挂小锁、灰掉「连同……」；「锁的节拍盖住落点」时反而能按，会连带采纳锁着的那一块。
+  - 前端两处修：
+    - 卡上 / 胶囊上量锁时，把链上叠着数的段号一步步换算回书里再量，前面任一块锁着也算锁着（新 `chainLock.ts`）。真去采纳那一道不带链。
+    - 量锁那一份作品的章正文换成屏幕上那一份（`lockWorkOf`）：原来是载入时的正文配上已经跟着改字换算过的节拍范围。这一处不只影响链：同一次打开里改过字的章，正文提议量节拍锁都会量错。整章锁不受影响。
+  - 后端 `book_lock_target` 本来就是换算回原书量的，没错。
+  - fe 门槛 @fe34ab7 GATE=PASS（e2e 534），刀 K1–K4 全红。
+  - 演练 68ac412：拿锁跑 verify（vitest 7021）+ chain-lock / model-change-line 两份 e2e 共 5 条，全过。第一次跑到 verify 时 Claude Code 进程被杀，重跑的。
