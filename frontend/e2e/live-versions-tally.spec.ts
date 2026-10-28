@@ -12,8 +12,8 @@ import { startReviseWorld, type World } from "./lib/world";
  *
  * 真后端、真浏览器，不拦网络。后端是每一轮都提议的确定模型（`startReviseWorld`，`backend/e2e_fixture.py` 的 `_revise_model`）：
  * - 作者发一句 → 第 3 章那三处各流过来一条（A「被潮气浸透一角」、B「浆色也对不上」、C「南市方向有火光」），live 自己进预览；
- * - live 面板上走到 B，「重新抽卡」（~~「在此基础上修改」~~，作者 10-11 改名）写一句带着「浆色也对不上」→ 这一轮流过来 B 的第 2 版 B2，并进 B 那一处
- *   （第 2 处，「版 1 2」）。~~作者 10-15「点击重新抽卡后，默认拒绝旧版本」：B 自动拒绝、离开 live，B2 自己一处排在最后；「版 1 2」要在 B 那张卡上撤回
+ * - live 面板上走到 B，「继续抽卡」（~~「在此基础上修改」~~，作者 10-11 改名）写一句带着「浆色也对不上」→ 这一轮流过来 B 的第 2 版 B2，并进 B 那一处
+ *   （第 2 处，「版 1 2」）。~~作者 10-15「点击继续抽卡后，默认拒绝旧版本」：B 自动拒绝、离开 live，B2 自己一处排在最后；「版 1 2」要在 B 那张卡上撤回
  *   那次自动拒绝才出来~~——作者 10-28 起几版并行，B 照旧待处理，单列一条断这件事。
  * - 下面三条问版本机制：采纳 B2（B 自动拒绝，作者 10-28；~~作废~~）/ 反过来切回第 1 版采纳 B（B2 自动拒绝；10-12 起 B 是更早一轮处理过的，这一处
  *   整格拿掉）/ 两处的队列里第 2 处有两版。
@@ -131,29 +131,29 @@ async function open(page: Page, words: string, total: number) {
 }
 
 /**
- * 在第 `at` 处「重新抽卡」（~~「在此基础上修改」~~），话里带着那一句：这一轮流过来那一处的新一版，等这一轮回完。新一版并进那一处（「版 1 2」
+ * 在第 `at` 处「继续抽卡」（~~「在此基础上修改」~~），话里带着那一句：这一轮流过来那一处的新一版，等这一轮回完。新一版并进那一处（「版 1 2」
  * 出来，画的是新一版）——~~10-15 起旧的那一版这时被自动拒绝、离开 live，新一版自己一处、排在最后（`rerollAndUndo` 把旧的撤回来）~~，作者 10-28
  * 起几版并行，旧的照旧待处理。
  */
 async function reroll(page: Page, at: number, total: number, words: string) {
-  await goTo(page, at, total, () => expect(deckButton(page, "重新抽卡")).toBeEnabled({ timeout: 2_000 }));
-  await deckButton(page, "重新抽卡").click();
+  await goTo(page, at, total, () => expect(deckButton(page, "继续抽卡")).toBeEnabled({ timeout: 2_000 }));
+  await deckButton(page, "继续抽卡").click();
   // ~~在卡里（`panel(page)`）~~：作者 10-14 胶囊挪到顶上，框贴着胶囊条底下浮着。
   const dialog = page.locator("[data-live-below] [data-live-deck-dialog]");
-  await dialog.getByLabel("重新抽卡").fill(words);
-  // ~~「送出去」~~：框里那一颗跟着叫「重新抽卡」（`LiveHead.tsx` 的 `ReviseBox`）。
-  await dialog.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  await dialog.getByLabel("继续抽卡").fill(words);
+  // ~~「送出去」~~：框里那一颗跟着叫「继续抽卡」（`LiveHead.tsx` 的 `ReviseBox`）。
+  await dialog.getByRole("button", { name: "继续抽卡", exact: true }).click();
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
 }
 
 /**
- * 重新抽卡，等第 `at` 处摆出「版 1 2」。~~再在旧那一版的卡上「撤回」那次自动拒绝、旧的并进新一版那一处（在最后一处）~~（`rerollAndUndo`，10-15
+ * 继续抽卡，等第 `at` 处摆出「版 1 2」。~~再在旧那一版的卡上「撤回」那次自动拒绝、旧的并进新一版那一处（在最后一处）~~（`rerollAndUndo`，10-15
  * 那一版）：作者 10-28 起旧的照旧待处理，新一版并进旧的那一处，位置不动。
  */
 async function rerollTwoVersions(page: Page, at: number, total: number, words: string) {
   await reroll(page, at, total, words);
   await goTo(page, at, total, () =>
-    expect(head(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 }),
+    expect(head(page).getByRole("group", { name: "这一处的几个版本" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 }),
   );
 }
 
@@ -215,7 +215,7 @@ function onDisk(world: World): { id: string; status: string; from: string | null
   }
 }
 
-test("重新抽卡之后：B 照旧待处理，B2 并进 B 那一处（第 2 处、「版 1 2」、画 B2）；总数 3 不变、各档的数「待处理 3」、拖动条不多出一段", async ({
+test("继续抽卡之后：B 照旧待处理，B2 并进 B 那一处（第 2 处、「版 1 2」、画 B2）；总数 3 不变、各档的数「待处理 3」、拖动条不多出一段", async ({
   page,
   world,
 }) => {
@@ -241,8 +241,9 @@ test("重新抽卡之后：B 照旧待处理，B2 并进 B 那一处（第 2 处
   expect(new Set(after.segments).size).toBe(1);
   // B 那一处两版：「版 1 2」，画的是第 2 版。
   await goTo(page, 2, 3);
-  await expect(head(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2);
-  await expect(head(page).getByRole("button", { name: "看第 2 版" })).toHaveAttribute("aria-pressed", "true");
+  await expect(head(page).getByRole("group", { name: "这一处的几个版本" }).getByRole("button")).toHaveCount(2);
+  // 「版本 ‹ 2/2 ›」（10-28 起左右翻，~~「版 1 2」按着的那一颗~~）：画的是第 2 版。
+  await expect(head(page).getByRole("group", { name: "这一处的几个版本" }).locator("[data-live-versions-at]")).toHaveText("2/2");
 });
 
 test("三处、B 那一处有两版：采纳 B2（B 自动拒绝）→ 那一处「已采纳」、总数 3 不变、各档的数对、拖动条不多出一段；重读之后照旧；撤回 → 回到待处理", async ({
@@ -262,7 +263,8 @@ test("三处、B 那一处有两版：采纳 B2（B 自动拒绝）→ 那一处
   // 胶囊停在 B 那一处、画的是 B2（新一版）：在胶囊上采纳。这时第 1 轮（B 那一张卡）切在「过程」上，B 的卡没挂着。
   await hideRound(page, 0);
   await goTo(page, 2, 3);
-  await expect(head(page).getByRole("button", { name: "看第 2 版" })).toHaveAttribute("aria-pressed", "true");
+  // 「版本 ‹ 2/2 ›」（10-28 起左右翻，~~「版 1 2」按着的那一颗~~）：画的是第 2 版。
+  await expect(head(page).getByRole("group", { name: "这一处的几个版本" }).locator("[data-live-versions-at]")).toHaveText("2/2");
   await deckButton(page, "应用").click();
   await expect.poll(async () => (await rowsOf(page))[1], { timeout: 15_000 }).not.toBe("pending");
   const adopted = await seen(page);
@@ -304,15 +306,16 @@ test("反过来：切回第 1 版采纳 B（B2 自动拒绝）→ B 是第 1 轮
   // ~~先撤回那次自动拒绝（B 回到待处理）~~：10-28 起 B 本来就待处理，「看第 1 版」在、B 能采纳。
   await rerollTwoVersions(page, 2, 3, "再收一点「浆色也对不上」");
   await head(page).getByRole("button", { name: "看第 1 版" }).click();
-  await expect(head(page).getByRole("button", { name: "看第 1 版" })).toHaveAttribute("aria-pressed", "true");
+  await expect(head(page).getByRole("group", { name: "这一处的几个版本" }).locator("[data-live-versions-at]")).toHaveText("1/2");
   await deckButton(page, "应用").click();
   await expect.poll(() => countsOf(page), { timeout: 15_000 }).toBe(PENDING_2);
   note("3r-1-B-adopted", await seen(page));
   await shoot(page, "after-B-adopted.png");
   await expectRemoved(page);
-  // 面板重读之后：B2 那一张卡（第 2 轮）重挂、再报一遍「B2 已拒绝」——它那一处已经不在队里，照旧拿掉。
-  await hideRound(page, 1);
-  await showRound(page, 1);
+  // 面板重读之后：B2 那一页（10-28 起收进第 1 轮那张卡组，单子 order-fe-reroll-version-deck；~~第 2 轮那一张卡~~）重挂、再报一遍「B2 已拒绝」
+  // ——它那一处已经不在队里，照旧拿掉。
+  await hideRound(page, 0);
+  await showRound(page, 0);
   note("3r-2-B-adopted-after-reread", await seen(page));
   await expectRemoved(page);
 });

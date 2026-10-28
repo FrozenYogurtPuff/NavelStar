@@ -249,7 +249,7 @@ type Harness = {
   /** `settleWork` 被调了几次（推出去并等落定）。 */
   flushes: number;
   /**
-   * 「让 agent 按新原文重出」/「重新抽卡」（~~「在此基础上继续修改」~~）交出去的那几句话，连**基于哪一条**
+   * 「让 agent 按新原文重出」/「继续抽卡」（~~「在此基础上继续修改」~~）交出去的那几句话，连**基于哪一条**
    * 一起记（两处并成同一条路之后，`itemId` 是这条路上新多出来的那一格）。
    */
   asked: { itemId: string; text: string }[];
@@ -974,14 +974,14 @@ describe("面板 · 已变的那一档留着三条出路", () => {
       走完，网络上不该多出任何一次写。
 
       **2026-09-18 起这颗按钮先开框**（P2，作者：「基于上一条提议修改，可以添加理由」），
-      和「重新抽卡」（~~「在此基础上继续修改」~~，作者 10-11 改名）共用同一个框；不补话也能直接发出去，那一句自带原文的话
-      自己就是一个完整的请求——不补的话发的就是它，不另补「重新抽卡」那一句默认话。
+      和「继续抽卡」（~~「在此基础上继续修改」~~，作者 10-11 改名）共用同一个框；不补话也能直接发出去，那一句自带原文的话
+      自己就是一个完整的请求——不补的话发的就是它，不另补「继续抽卡」那一句默认话。
     */
     const sent = drifted();
     const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
 
     fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
-    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(screen.getByRole("button", { name: "继续抽卡" }));
 
     expect(seen.asked).toHaveLength(1);
     // 带上现在的那一段：不给新原文，agent 多半会照旧原文再提一遍一模一样的东西。
@@ -1000,10 +1000,10 @@ describe("面板 · 已变的那一档留着三条出路", () => {
     const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
 
     fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
-    fireEvent.change(screen.getByLabelText("重新抽卡"), {
+    fireEvent.change(screen.getByLabelText("继续抽卡"), {
       target: { value: "太直白了" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(screen.getByRole("button", { name: "继续抽卡" }));
 
     expect(seen.asked).toHaveLength(1);
     expect(seen.asked[0].text).toContain("开头改过甲乙丙结尾。");
@@ -1681,7 +1681,7 @@ describe("面板 · 落点和落差都得说出来", () => {
 
 /*
   ~~面板 · 改一改不产生新版本~~ / ~~面板 · 什么都没改就不要发那一条 PATCH~~：「改一改」作者 2026-10-11 从卡上撤了（和「在此基础上修改」合并成
-  「重新抽卡」，只留让 AI 再出一版那一条）。后端 `PATCH …/payload` 留着，没有入口调它；撤的代码和这几条判据在 git 历史里。
+  「继续抽卡」，只留让 AI 再出一版那一条）。后端 `PATCH …/payload` 留着，没有入口调它；撤的代码和这几条判据在 git 历史里。
   剩下要守的是**已经改过的那几条**：照旧带「作者已改」、照旧显示、应用时写进去的是改过的那一句（CONTROL 定）。
 */
 describe("面板 · 作者改过的那几条（「改一改」撤了之后）", () => {
@@ -1973,8 +1973,8 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
     expect(within(rows[0]).getByRole("button", { name: "应用" })).toBeTruthy();
-    // ~~「改一改」~~：作者 2026-10-11 和「在此基础上修改」合并成「重新抽卡」。
-    expect(within(rows[0]).getByRole("button", { name: "重新抽卡" })).toBeTruthy();
+    // ~~「改一改」~~：作者 2026-10-11 和「在此基础上修改」合并成「继续抽卡」。
+    expect(within(rows[0]).getByRole("button", { name: "继续抽卡" })).toBeTruthy();
     expect(within(rows[0]).getByRole("button", { name: "放弃" })).toBeTruthy();
     expect(within(rows[1]).getByRole("button", { name: "放弃" })).toBeTruthy();
     // 两条都还在，各自的理由也都还在。
@@ -2819,8 +2819,8 @@ describe("面板 · 结构族摆出来的样子", () => {
     // ~~「已经变过 · 标题」~~ → 按钮旁一句极短的「原文已变」（CONTROL 2026-09-23），三条出路照旧。
     expect(await screen.findByText("原文已变")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "让 agent 按新原文重出" }));
-    // 框里那颗发送按钮作者 10-11 起叫「重新抽卡」（~~「送出去」~~）。
-    fireEvent.click(screen.getByRole("button", { name: "重新抽卡" }));
+    // 框里那颗发送按钮作者 10-11 起叫「继续抽卡」（~~「送出去」~~）。
+    fireEvent.click(screen.getByRole("button", { name: "继续抽卡" }));
 
     expect(seen.asked).toEqual([
       {
@@ -2873,7 +2873,7 @@ describe("面板 · 只画一条（页边协作里那张卡）", () => {
    * 还没收口的那一条照旧是整套动作——这一支不是「只读」，是「只这一条」。
    *
    * 作者原话里的另半句：「清单条目点击预览时要加载到正文和相关页面上，侧栏只显示
-   * 修改的基本摘要」。页边这张卡走的是**同一个 `Item`**，所以预览、应用、重新抽卡（~~改一改~~）、
+   * 修改的基本摘要」。页边这张卡走的是**同一个 `Item`**，所以预览、应用、继续抽卡（~~改一改~~）、
    * 放弃全在——把它退化成一张只能看的卡，等于让同一条提议在两个地方能做的事不一样。
    */
   it("还没收口的那一条，应用 / 放弃照旧在", async () => {

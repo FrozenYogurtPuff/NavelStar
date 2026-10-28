@@ -2605,7 +2605,11 @@ export function isChangeItemView(value: unknown): value is ChangeItemView {
     typeof field(value, "variantGroup") === "string" &&
     typeof field(value, "variantIndex") === "number" &&
     typeof field(value, "editedByAuthor") === "boolean" &&
-    CHANGE_STATUSES.includes(field(value, "status") as ChangeStatus)
+    CHANGE_STATUSES.includes(field(value, "status") as ChangeStatus) &&
+    // 第几版（作者 10-28「新版本与旧版本是并行的……改名叫版本1、版本2」；be 514bda6 起每一条都带）：这一家最早那一版的 id、1 起的号。
+    // 前端认「哪几条是同一家的几个版本」只认这两格（`versionFamilies.ts`），~~顺着 `derivedFromItemId` 自己认亲~~。
+    typeof field(value, "versionRootId") === "string" &&
+    typeof field(value, "versionNumber") === "number"
   );
 }
 
@@ -2778,6 +2782,21 @@ export async function getTombstone(tombstoneId: string): Promise<Fetched<Tombsto
 export async function revertChangeItem(itemId: string): Promise<Fetched<ChangeItemView>> {
   const answered = await request(`/change-items/${id(itemId)}/revert`, "POST");
   return checked(answered, isChangeItemView, "撤回记账");
+}
+
+/** 「舍弃全部」回来的那一份：拒了几条、拒的是哪几条（按第几版排）。一条都没拒是 0 和空表。 */
+export type RejectVersionsResponse = { readonly count: number; readonly items: readonly ChangeItemView[] };
+
+const isRejectVersionsResponse = (value: unknown): value is RejectVersionsResponse =>
+  typeof field(value, "count") === "number" && Array.isArray(field(value, "items")) && (field(value, "items") as unknown[]).every(isChangeItemView);
+
+/**
+ * 「舍弃全部」（作者 10-28：「都不要 -> 舍弃全部」；单子 order-fe-reroll-version-deck）：这一家还待处理的几版一起记成已拒绝（be 514bda6，
+ * `POST /change-items/{id}/reject-versions`，理由「舍弃全部」）。已采纳的、作者自己拒过的、已作废的不动。`itemId` 是这一家里任何一版。
+ */
+export async function rejectVersions(itemId: string): Promise<Fetched<RejectVersionsResponse>> {
+  const answered = await request(`/change-items/${id(itemId)}/reject-versions`, "POST");
+  return checked(answered, isRejectVersionsResponse, "舍弃全部");
 }
 
 /** 后端收没收下那一句（`AiDecisionReport`）：`false` = 那一次 `decide_proposals` 已经回了（成了、超时了），这一句不记。 */

@@ -15,7 +15,7 @@ import { VariantA } from "./VariantA";
  * 「过程」（只有进入之后才挂上的兜底登记）。两种的登记都晚于进入那一拍到——胶囊得在登记到了之后跟上。
  * 卡早就摊着的（点卡进入、从面板进入）是对照：进入那一拍卡已经登记过了。
  *
- * 判据：进入后 500ms 内三颗（应用 / 放弃 / 重新抽卡；~~在此基础上修改~~，作者 2026-10-11 改名）都在。挂的是真组合：`VariantA` + 真的协作栏、清单面板、胶囊、live 面板。
+ * 判据：进入后 500ms 内三颗（应用 / 放弃 / 继续抽卡；~~在此基础上修改~~，作者 2026-10-11 改名）都在。挂的是真组合：`VariantA` + 真的协作栏、清单面板、胶囊、live 面板。
  */
 
 afterEach(() => {
@@ -122,7 +122,7 @@ async function deckWithin500ms() {
   await waitFor(
     () => {
       const deck = within(capsule()).getByRole("group", { name: "批阅这一条" });
-      for (const name of ["应用", "放弃", "重新抽卡"]) {
+      for (const name of ["应用", "放弃", "继续抽卡"]) {
         expect(within(deck).getByRole("button", { name })).toBeInTheDocument();
       }
     },

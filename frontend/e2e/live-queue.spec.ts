@@ -162,7 +162,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   /*
     第 3 条是第 2 轮（最近一轮）的：应用之后**留在原位**，跳到下一条待处理的（绕回第 1 条：「1/2」）。走回去看它：已应用的那一份淡一档；
     停在已采纳的条目上胶囊整枚变绿、不摆「已应用」小签（作者 2026-09-27，`data-live-adopted`）。胶囊上撤销（撤回前会问一句）：留在原位、
-    回到待处理，胶囊上又是应用 / 放弃 / 重新抽卡（~~在此基础上修改~~，作者 10-11），正文上的 diff 恢复正常画法（不淡）。
+    回到待处理，胶囊上又是应用 / 放弃 / 继续抽卡（~~在此基础上修改~~，作者 10-11），正文上的 diff 恢复正常画法（不淡）。
   */
   await expect(deck.getByRole("button", { name: "应用" })).toBeEnabled({ timeout: 15_000 });
   await deck.getByRole("button", { name: "应用" }).click();
@@ -179,7 +179,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await capsule.getByRole("button", { name: "撤销" }).click();
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
   await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
-  await expect(deck.getByRole("button", { name: "重新抽卡" })).toBeVisible();
+  await expect(deck.getByRole("button", { name: "继续抽卡" })).toBeVisible();
   await expect(position).toHaveText("2/2");
   await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
   await expect(page.locator("[aria-label='正文预览'] [data-faint]")).toHaveCount(0);
@@ -197,7 +197,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await shot(page, "live-queue-5-reentered-1of2.png");
 });
 
-test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 张上照样有应用 / 放弃 / 重新抽卡；应用真的落盘，切回「回复」那张卡已采纳", async ({
+test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 张上照样有应用 / 放弃 / 继续抽卡；应用真的落盘，切回「回复」那张卡已采纳", async ({
   page,
   world,
 }) => {
@@ -222,7 +222,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   const deck = capsule.getByRole("group", { name: "批阅这一条" });
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible();
   await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
-  await expect(deck.getByRole("button", { name: "重新抽卡" })).toBeVisible();
+  await expect(deck.getByRole("button", { name: "继续抽卡" })).toBeVisible();
   await expect(position).toHaveText("2/3");
   await shot(page, "live-r1-card-not-rendered-capsule-three-buttons.png");
 
@@ -323,7 +323,7 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；第 1 轮
   await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
 
-  // —— 胶囊上撤销：回到待处理，留在原位，胶囊又给应用 / 放弃 / 重新抽卡（不问确认：拒绝没碰过作品）。——
+  // —— 胶囊上撤销：回到待处理，留在原位，胶囊又给应用 / 放弃 / 继续抽卡（不问确认：拒绝没碰过作品）。——
   const deck = capsule.getByRole("group", { name: "批阅这一条" });
   await deck.getByRole("button", { name: "撤销" }).click();
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });

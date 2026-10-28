@@ -376,8 +376,13 @@ function proposedItemIdOf(result: unknown): string | null {
  * 什么要归堆的。为什么这一格可以信快照，见 `ToolTrace.proposedKind`。
  */
 function proposedItemOf(result: unknown): Readonly<ChangeItemView> | null {
-  if (proposedItemIdOf(result) === null) return null;
-  const item = (result as { item: unknown }).item;
+  const itemId = proposedItemIdOf(result);
+  if (itemId === null) return null;
+  /*
+    第几版那两格（be 514bda6）之前记下的快照没有它们：补成「自己是这一家第一版」再认，不然旧书里每一轮的快照都认不出、整轮的卡都不归堆。
+    清单那一路（`isChangeItemView`）照旧要求带着。
+  */
+  const item = { versionRootId: itemId, versionNumber: 1, ...((result as { item: object }).item) };
   return isChangeItemView(item) ? item : null;
 }
 

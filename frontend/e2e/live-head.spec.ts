@@ -11,8 +11,8 @@ import { disposeAllWorlds, proposeTextRounds, startSampleWorld, type World } fro
  * + 进入钮也挪到顶上那一条（胶囊条，`LiveBar`）。这一份照新的分法走一遍胶囊条和卡怎么配合，真后端、真浏览器：
  *
  * - 不在预览：卡的抬头「提议列表」+ 收起箭头；「待处理 3 条」+「进入」在胶囊条上；
- * - 预览中：胶囊条上 ‹ n/N › · ✓ ✓✓ ✕ 重新抽卡 · 退出 一行放得下（协作栏正常宽 316），每一颗点了都生效（下一处真跳、✓ 真采纳落盘、✓✓ 真的一次
- *   写进去、「重新抽卡」的框在胶囊条底下展开、退出真的退）；卡里一颗批阅按钮都没有；
+ * - 预览中：胶囊条上 ‹ n/N › · ✓ ✓✓ ✕ 继续抽卡 · 退出 一行放得下（协作栏正常宽 316），每一颗点了都生效（下一处真跳、✓ 真采纳落盘、✓✓ 真的一次
+ *   写进去、「继续抽卡」的框在胶囊条底下展开、退出真的退）；卡里一颗批阅按钮都没有；
  * - 卡收起只收下面的计数和队列，胶囊条上的按钮照样能按；
  * - ~~拖到最窄（260）、换位置后在中间（288）：批阅那一组折到第二行~~：那是卡抬头里的排法，胶囊挪到顶上以后窄了按 `useFold` 收，在
  *   `live-capsule-bar.spec.ts`（「右边那一格拖到最窄」「宽度表」）。
@@ -135,7 +135,7 @@ function expectNoSideways(seen: Awaited<ReturnType<typeof measureHead>>) {
 test.describe("协作栏正常宽（316）", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("不在预览 → 进入；胶囊条上 n/N、前后、✓ ✓✓ ✕ 重新抽卡、退出各自生效；卡里一颗批阅钮都没有；收起卡后胶囊条照样能按；全部处理完；退出", async ({
+  test("不在预览 → 进入；胶囊条上 n/N、前后、✓ ✓✓ ✕ 继续抽卡、退出各自生效；卡里一颗批阅钮都没有；收起卡后胶囊条照样能按；全部处理完；退出", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -158,7 +158,7 @@ test.describe("协作栏正常宽（316）", () => {
       await enter(page);
       expect(await card(page).getByRole("group", { name: "live mode 导航" }).count()).toBe(0);
       expect(await page.locator("[data-subtitle-row]").getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
-      for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "重新抽卡", "退出 live mode"]) {
+      for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "继续抽卡", "退出 live mode"]) {
         await expect(head(page).getByRole("button", { name, exact: true }), name).toBeVisible();
       }
       await expect(card(page).locator("[data-live-head]").getByRole("button", { name: "收起队列", exact: true })).toBeVisible();
@@ -167,7 +167,7 @@ test.describe("协作栏正常宽（316）", () => {
       expect(wide.deckTop, JSON.stringify(wide)).toBe(wide.countTop);
       expect(wide.exitTop, JSON.stringify(wide)).toBe(wide.countTop);
       // 卡里一颗批阅按钮都没有（~~只有这一组~~：胶囊挪到顶上了），也不再单写一行「第 i / N 处」。
-      for (const name of ["应用", "放弃", "重新抽卡"]) {
+      for (const name of ["应用", "放弃", "继续抽卡"]) {
         await expect(card(page).getByRole("button", { name, exact: true }), name).toHaveCount(0);
       }
       await expect(card(page).getByText(/第 \d+ \/ \d+ 处/)).toHaveCount(0);
@@ -189,10 +189,10 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(current).toHaveAttribute("data-live-queue-row", rows[0] ?? "");
       await expect.poll(drawnAt).toBe(first);
 
-      // —— 重新抽卡（~~✎~~）：框贴着胶囊条底下浮着（~~在卡里、抬头下面展开~~，作者 10-14），Esc 收掉、什么都没发。~~✕ 也开一个理由框~~（作者 10-11 撤了）。——
-      await head(page).getByRole("button", { name: "重新抽卡", exact: true }).click();
-      await expect(card(page).getByRole("textbox", { name: "重新抽卡" })).toHaveCount(0);
-      const revise = page.locator("[data-live-below]").getByRole("textbox", { name: "重新抽卡" });
+      // —— 继续抽卡（~~✎~~）：框贴着胶囊条底下浮着（~~在卡里、抬头下面展开~~，作者 10-14），Esc 收掉、什么都没发。~~✕ 也开一个理由框~~（作者 10-11 撤了）。——
+      await head(page).getByRole("button", { name: "继续抽卡", exact: true }).click();
+      await expect(card(page).getByRole("textbox", { name: "继续抽卡" })).toHaveCount(0);
+      const revise = page.locator("[data-live-below]").getByRole("textbox", { name: "继续抽卡" });
       await expect(revise).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(revise).toHaveCount(0);

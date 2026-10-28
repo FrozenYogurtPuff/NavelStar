@@ -38,12 +38,12 @@ describe("起名的小窗（NameDialog）· 输入法选字时回车不确认", 
  * ⌘/Ctrl+Enter 送出、Esc 收起的那两个框。普通回车本来就不提交（是换行），守卫在这里管的是 **Esc**：选字时按 Esc 是撤掉拼了一半的
  * 字，不守的话整个框跟着收起、写好的话没了；⌘+Enter 一并守住。
  */
-describe("「重新抽卡」（ReviseBox；~~「在此基础上修改」~~，作者 10-11）· 输入法选字时不送出、不收起", () => {
+describe("「继续抽卡」（ReviseBox；~~「在此基础上修改」~~，作者 10-11）· 输入法选字时不送出、不收起", () => {
   it.each(COMPOSING)("选字时（%s）⌘+Enter 不送、Esc 不收；不带选字标记的照常", (_name, composing) => {
     const onSend = vi.fn();
     const onCancel = vi.fn();
     render(<ReviseBox onSend={onSend} onCancel={onCancel} />);
-    const field = screen.getByRole("textbox", { name: "重新抽卡" });
+    const field = screen.getByRole("textbox", { name: "继续抽卡" });
     fireEvent.change(field, { target: { value: "这段再收一点" } });
 
     fireEvent.keyDown(field, { key: "Enter", metaKey: true, ...composing });

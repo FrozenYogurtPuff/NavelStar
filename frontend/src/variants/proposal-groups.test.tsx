@@ -509,7 +509,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     const deck = within(capsule()).getByRole("group", { name: "批阅这一条" });
     expect(within(deck).getByRole("button", { name: "应用" })).toBeInTheDocument();
     expect(within(deck).getByRole("button", { name: "放弃" })).toBeInTheDocument();
-    expect(within(deck).getByRole("button", { name: "重新抽卡" })).toBeInTheDocument();
+    expect(within(deck).getByRole("button", { name: "继续抽卡" })).toBeInTheDocument();
   });
 
   it("在主界面点 diff 回侧栏：那张卡折在一行里 → 那一行展开、滚到那张卡、闪一下", async () => {

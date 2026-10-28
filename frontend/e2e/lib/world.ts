@@ -242,7 +242,7 @@ export async function startEchoWorld(): Promise<World> {
 
 /**
  * 样例书（同 `startSampleWorld()`）+ 回声模型（同 `startEchoWorld()`）：库里先用 `proposeToolRounds` 造好提议和方向，再在浏览器里
- * 真发几轮、真回答出来（气泡引用块，作者 10-11：重新抽卡、选方向发出去的那一轮要真落库，刷新之后读回来）。
+ * 真发几轮、真回答出来（气泡引用块，作者 10-11：继续抽卡、选方向发出去的那一轮要真落库，刷新之后读回来）。
  */
 export async function startSampleEchoWorld(): Promise<World> {
   return startSeededWorld(true, "echo");

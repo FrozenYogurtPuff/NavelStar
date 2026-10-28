@@ -22,7 +22,7 @@ import { useLiveDeckUi } from "./liveDeckUi";
  *   「待处理 N 条」·「进入」（「进入」留在这里，CONTROL 10-14 定：胶囊只在预览中才有，进入之前没有地方放它）~~——10-15 补充单把「待处理 N 条」
  *   + 进入挪到顶上那一条（胶囊条的第 2 种样子）。~~预览中是 `live mode` · ‹ n/N › · ✓ ✓✓ ✕ 重新抽卡 · 退出 · 收起
  *   箭头~~（2026-10-05 原来浮在页面上的胶囊并进这一行，10-14 挪到页面顶上，`LiveHead.tsx` 的 `LiveCapsule`）。**收起只收下面那块。**
- * - ~~**抬头下面那一格**（收起也在）：「轮播中」、「重新抽卡」那个框、「正在应用 3 / 7」、停下那一句、多选批量走完那一句~~——都是胶囊上的
+ * - ~~**抬头下面那一格**（收起也在）：「轮播中」、「继续抽卡」那个框、「正在应用 3 / 7」、停下那一句、多选批量走完那一句~~——都是胶囊上的
  *   按钮引出来的，跟着胶囊挪到顶上（贴着胶囊底下浮着；~~「轮播中」进了胶囊~~——作者 10-15 轮播拿掉了，这一句不再有）。
  * - **不在 live 里、展开时**：一句话说这里什么时候有东西（`data-live-panel-idle`）。~~「待处理 N 条」~~ 不在这里说：顶上那一条（第 2 种样子）
  *   说着，两处说同一个数迟早说岔。收起箭头两种状态都在（作者 10-14「仅保留该标题、右上角的收缩按钮」）。
@@ -190,7 +190,7 @@ function Progress({
                   状态说在名字里，不写成一段字：侧栏里「已采纳」「待处理」这些词卡上本来就有（状态 badge），这里再摆一份字，按字找的
                   地方（读屏跳读、测试、e2e）就会找到两处。
                 */
-                aria-label={`${row.face?.title ?? ""} · ${STATUS_WORD[row.status]}`}
+                aria-label={`${row.face?.title ?? ""}${row.versions > 1 ? ` · ${row.versions} 版` : ""} · ${STATUS_WORD[row.status]}`}
                 onClick={() => onJump(index)}
                 className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] leading-5 transition ${
                   row.current ? "bg-[#f3e6cf] text-[#3f3934]" : "text-[#5a5149] hover:bg-[#f1ebe2]"
@@ -199,7 +199,11 @@ function Progress({
                 <span className="flex w-4 shrink-0 justify-center text-[#8b7355]">
                   {badges !== null && <Glyph name={FAMILY_GLYPH[badges.family]} className="text-[11px]" />}
                 </span>
-                <span className="min-w-0 flex-1 truncate">{row.face?.title ?? ""}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {row.face?.title ?? ""}
+                  {/* 一家几版算一行（单子 order-fe-reroll-version-deck 第 6 条）：「第3章 青绫纸 · 3 版」。 */}
+                  {row.versions > 1 && <span data-live-queue-versions="" className="text-[#a0958a]"> · {row.versions} 版</span>}
+                </span>
                 {/*
                   ~~一颗墨点（`h-1.5 w-1.5 rounded-full`，底色是那一档的墨点色）~~——作者 2026-10-15：「待处理列表中，最右侧点不够醒目，可以已经
                   通过的显示✓ icon。拒绝的显示 错误 icon等。」（截图里已采纳那一颗灰绿、待处理那一颗亮绿，读起来正好反了。）换成图标，形状自己

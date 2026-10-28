@@ -43,6 +43,8 @@ import {
 } from "./CollabRound";
 import { approveHandoffText, discardHandoff, fetchHandoffs, saveHandoff, type HandoffsLoad } from "../api/handoffs";
 import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
+import { foldedVersions, rootOf, versionVoices } from "./versionFamilies";
+import { RerollLine, VersionThreadContext, type VersionThread } from "./VersionDeck";
 import { railResultLine, roundOutcome } from "./collabOutcome";
 import { continuationFor } from "./continuation";
 import { classifyRunFailure, type ChatFailure } from "./errors";
@@ -339,6 +341,11 @@ export type CollabThreadProps = {
    */
   onPendingAskDone?: (id: number, outcome: AskOutcome) => void;
   /**
+   * 「看这一版」（继续抽卡折成的那一行、后来那几版留下的那一行）：卡组翻到 `itemId` 那一版（会话里那一份，`session.showVersion`）。滚到卡组这一格自己做。
+   * 不给就只滚不翻。
+   */
+  onShowVersion?: (rootId: string, itemId: string) => void;
+  /**
    * 「刚才这一轮里发生了一件可能生出新东西的事」。不传表示没人在听。
    *
    * 时机有两个，都是**真的可能刚有新条目落库**的那一刻：某次工具调用有了返回
@@ -552,6 +559,7 @@ function PinnedThread({
   pendingAsk = null,
   onPendingAskSent,
   onPendingAskDone,
+  onShowVersion,
   onCollabActivity,
   onAiDecision,
   onAutoDecisions,
@@ -1307,6 +1315,28 @@ function PinnedThread({
    * 折着的时候对话那一片是卸掉的，历史开着的时候是藏着的——那时它量的是一片看不见的东西。
    */
   const railShown = transcriptMounted && !transcriptHidden && rounds.length >= 2;
+  /*
+    版本卡组那一层（作者 10-28 继续抽卡几版并行；单子 order-fe-reroll-version-deck）：后来那几版各是哪一轮出的、那一轮作者说了什么 / AI 说了什么
+    （`versionVoices`）；每一条是第几轮提的；正在跑的那一句拟好的话是哪一号、AI 正说到哪儿（卡组上「正在抽」那一页）；「看这一版」翻过去、滚到卡组。
+  */
+  const voices = useMemo(() => versionVoices(rounds), [rounds]);
+  const ordinals = new Map(
+    rounds.flatMap((round, index) => round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [[tool.proposedItemId, index + 1] as const]))),
+  );
+  const inFlight = askInFlight.current;
+  const newest = rounds.length === 0 ? null : rounds[rounds.length - 1];
+  const versionThread: VersionThread = {
+    voices,
+    ordinalOf: (itemId) => ordinals.get(itemId) ?? null,
+    running: inFlight !== null && newest !== null && newest.running ? { requestId: inFlight.id, answer: newest.answer } : null,
+    showVersion: (rootId, itemId) => {
+      onShowVersion?.(rootId, itemId);
+      const list = roundListRef.current;
+      if (list !== null) revealProposedItem(list, rootId);
+    },
+  };
+  /** 继续抽卡折成一行的那几轮里，作者点开看原样的那几轮（这一次打开里记着）。 */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const proposedIds = rounds.map((round) =>
     round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [tool.proposedItemId])),
   );
@@ -1932,6 +1962,7 @@ function PinnedThread({
               />
             )}
             <div className="flex items-start gap-1">
+              <VersionThreadContext.Provider value={versionThread}>
               <div ref={roundListRef} className="min-w-0 flex-1 space-y-3">
               {rounds.map((round, index) => {
                 const last = index === rounds.length - 1;
@@ -1944,8 +1975,46 @@ function PinnedThread({
                   quote !== null &&
                   (quote.kind === "card" ? renderProposedItem !== undefined : onPickDirection !== undefined);
                 const home = quote === null || !quoteDrawn ? null : quoteHome(rounds, quote);
+                /*
+                  继续抽卡那一轮（单子第 5 条）：这一轮只出了某一家后来的几版，整轮收进卡组，对话里折成一行「第 3 轮 · 继续抽卡：「…」→ 版本 2」+「看这一版」，
+                  点这一行看那一轮原样。~~新那一轮里另画一整张卡、旧卡「已有新一版 · 看新一版」~~（作者：「要把多版本重新抽卡归并成一个thread内的感觉」）。
+                */
+                const folded = renderProposedItem === undefined ? null : foldedVersions(round);
+                if (folded !== null && !unfolded.has(round.id)) {
+                  return (
+                    <Fragment key={round.id}>
+                      {(modeLines.get(index) ?? []).map((change) => (
+                        <ModeChangeLine key={`${change.at}|${change.from}|${change.to}`} change={change} />
+                      ))}
+                      {modelLines.has(index) && <ModelChangeLine text={modelLines.get(index) as string} />}
+                      <RerollLine
+                        round={round}
+                        ordinal={index + 1}
+                        versions={folded}
+                        onOpen={() => setUnfolded((was) => new Set(was).add(round.id))}
+                        onShow={(item) => versionThread.showVersion(rootOf(item), item.id)}
+                      />
+                    </Fragment>
+                  );
+                }
                 return (
                   <Fragment key={round.id}>
+                  {folded !== null && (
+                    <button
+                      type="button"
+                      data-reroll-refold={round.id}
+                      className="text-[12px] text-[#8b5716] underline-offset-2 hover:underline"
+                      onClick={() =>
+                        setUnfolded((was) => {
+                          const next = new Set(was);
+                          next.delete(round.id);
+                          return next;
+                        })
+                      }
+                    >
+                      收起第 {index + 1} 轮
+                    </button>
+                  )}
                   {(modeLines.get(index) ?? []).map((change) => (
                     <ModeChangeLine key={`${change.at}|${change.from}|${change.to}`} change={change} />
                   ))}
@@ -1986,6 +2055,7 @@ function PinnedThread({
                 );
               })}
               </div>
+              </VersionThreadContext.Provider>
               {railShown && (
                 /*
                   轨道单独一栏，不盖在正文和卡片的按钮上；sticky 在侧栏那一个滚动容器里（D17），高度是侧栏可视高度与

@@ -8,7 +8,7 @@ import { disposeAllWorlds, proposeTextRounds, startSampleEchoWorld, startSampleW
 /**
  * 作者 2026-10-11 那一单（fe-reroll-reject）里要真浏览器才答得出的两件事：
  *
- * - **卡上「重新抽卡」不写字直接发**（「改一改」「在此基础上修改」合并成它，「点击时输入可选文本框」）：发出去的是 CONTROL 定的那一句
+ * - **卡上「继续抽卡」不写字直接发**（「改一改」「在此基础上修改」合并成它，「点击时输入可选文本框」）：发出去的是 CONTROL 定的那一句
  *   `换一种写法，重新出一版。`，对话里新那一轮出现这一句、气泡顶上照样是「卡片：<标题>」（真后端、回声模型）。
  * - **胶囊 ✓ 之后协作历史跟着滚到下一张卡**（「livemode胶囊上点击采纳，跳转到下一条的时候，下方协作历史也应该移动到下一条所在的位置」）：
  *   把协作历史滚到最上面、下一张卡不在视野里，按 ✓，**量**那张卡落在滚动容器的可视范围里（不只断「调过定位」）。
@@ -82,7 +82,7 @@ async function inPane(page: Page, card: Locator) {
   return { inside, paneBox, cardBox };
 }
 
-test("卡上「重新抽卡」不写字直接发：对话里新那一轮是那一句（换一种写法，重新出一版。），气泡顶上「卡片：第3章 青绫纸」", async ({ page }) => {
+test("卡上「继续抽卡」不写字直接发：对话里新那一轮是那一句（换一种写法，重新出一版。），气泡顶上「卡片：第3章 青绫纸」", async ({ page }) => {
   test.setTimeout(120_000);
   const world = await startSampleEchoWorld();
   try {
@@ -97,19 +97,19 @@ test("卡上「重新抽卡」不写字直接发：对话里新那一轮是那�
     const card = proposed(page, itemId);
     await expect(card.locator("[data-card-title]")).toHaveText("第3章 青绫纸", { timeout: 30_000 });
 
-    // 卡上那一排：应用 / 放弃 / 重新抽卡，~~改一改、在此基础上修改~~。
+    // 卡上那一排：应用 / 放弃 / 继续抽卡，~~改一改、在此基础上修改~~。
     const row = card.getByRole("button", { name: "应用", exact: true }).locator("xpath=..");
-    await expect(row.getByRole("button")).toHaveText(["应用", "放弃", "重新抽卡"]);
+    await expect(row.getByRole("button")).toHaveText(["应用", "放弃", "继续抽卡"]);
     await shoot(page, card, "1-card-buttons.png");
 
-    await card.getByRole("button", { name: "重新抽卡", exact: true }).click();
-    const box = card.getByRole("textbox", { name: "重新抽卡" });
+    await card.getByRole("button", { name: "继续抽卡", exact: true }).click();
+    const box = card.getByRole("textbox", { name: "继续抽卡" });
     await expect(box).toBeVisible();
-    await expect(box).toHaveAttribute("placeholder", "想让它怎么改？可以不写，直接重抽");
+    await expect(box).toHaveAttribute("placeholder", "想让它怎么改？可以不写，直接再抽一版");
     await shoot(page, card, "2-card-reroll-box.png");
 
-    // 不写字，直接按框里那颗「重新抽卡」。
-    await card.getByRole("button", { name: "重新抽卡", exact: true }).click();
+    // 不写字，直接按框里那颗「继续抽卡」。
+    await card.getByRole("button", { name: "继续抽卡", exact: true }).click();
     await expect(box).toHaveCount(0);
     const sent = rounds(page).nth(1);
     await expect(sent.getByText("收到：换一种写法，重新出一版。", { exact: false })).toBeVisible({ timeout: 30_000 });
@@ -147,8 +147,8 @@ test("胶囊 ✓ 之后跳到下一条：协作历史从最上面滚到那张卡
     await liveCard(page).page().getByRole("button", { name: "进入 live mode" }).click();
     await expect(count(page)).toHaveText("1/2");
     await expect(head(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
-    // 胶囊上那一排：✓ ✓✓ ✕ 重新抽卡（重试那个环，~~✎~~）。
-    const reroll = head(page).getByRole("button", { name: "重新抽卡", exact: true });
+    // 胶囊上那一排：✓ ✓✓ ✕ 继续抽卡（重试那个环，~~✎~~）。
+    const reroll = head(page).getByRole("button", { name: "继续抽卡", exact: true });
     await expect(reroll.locator('svg[data-icon="reroll"]')).toHaveCount(1);
     await expect(head(page)).not.toContainText("✎");
     await shoot(page, head(page), "4a-head-reroll.png", { pad: 6 });
@@ -168,7 +168,7 @@ test("胶囊 ✓ 之后跳到下一条：协作历史从最上面滚到那张卡
     await shoot(page, sidebar(page), "5-after-check-history-on-next-card-flash.png", { pad: 0, keepAnimations: true });
 
     /*
-      已应用的那一处，胶囊上是「撤销」那一颗（往左的钩），和上面「重新抽卡」那一颗（整个环）不是一个样子。~~第 1 处已应用：退回去看~~——
+      已应用的那一处，胶囊上是「撤销」那一颗（往左的钩），和上面「继续抽卡」那一颗（整个环）不是一个样子。~~第 1 处已应用：退回去看~~——
       它已经拿掉了（作者 2026-10-12）；第 10 轮那一处是最近一轮的，应用之后留在原位、光标停在它身上（没有下一条了）。
     */
     await page.evaluate(() => {

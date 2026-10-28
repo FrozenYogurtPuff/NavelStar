@@ -465,7 +465,11 @@ test("69 类样例闭集：55 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);
-  await expect(sidebar.getByRole("button", { name: "应用", exact: true })).toHaveCount(fixture.items.length);
+  // 守则那一家两版收进一张卡组（作者 10-28 继续抽卡几版并行，单子 order-fe-reroll-version-deck）：卡组一次翻一版，按钮叫「应用本版」，另一版在翻页后面。
+  const versionDeck = sidebar.locator("[data-version-deck]");
+  await expect(versionDeck).toHaveCount(1);
+  await expect(versionDeck.locator("[data-version-pager-label]")).toHaveText("版本 2 / 2");
+  await expect(sidebar.getByRole("button", { name: /^应用(本版)?$/ })).toHaveCount(fixture.items.length - 1);
 });
 
 for (const proposal of PROPOSALS) {
@@ -489,6 +493,10 @@ for (const proposal of PROPOSALS) {
     const rawBefore = await readWork(world);
     const before = comparableWork(rawBefore, proposal.kind);
     const title = await visibleTitle(world, fixture, proposal, rawBefore);
+    // 守则那一家有两版、收在一张卡组里：先翻到版本 1（这一条问的是第一版）。
+    if (proposal.kind === "writing.rule.add") {
+      await sidebar.locator("[data-version-deck]").getByRole("group", { name: "这一处的几个版本" }).getByRole("button", { name: "看版本 1" }).click();
+    }
     const card = cardByTitle(
       page,
       proposal.kind,
@@ -498,10 +506,12 @@ for (const proposal of PROPOSALS) {
     );
     await expect(card, `${proposal.kind} 的卡片没有按可见标题出现`).toBeVisible();
 
-    const apply = card.getByRole("button", { name: "应用", exact: true });
+    // 卡组里那一页叫「应用本版」（作者 10-28：~~应用这一版~~）。
+    const apply = card.getByRole("button", { name: /^应用(本版)?$/ });
     await expect(apply, `${proposal.kind} 没有「应用」`).toBeVisible();
     await apply.click();
-    const adopted = sidebar.getByText("已采纳", { exact: true });
+    // 卡头上那一颗（卡组那一页的抬头上另有一句「已采纳 · 最初那一版」，单子 order-fe-reroll-version-deck）。
+    const adopted = sidebar.locator("[data-settled-tag]").getByText("已采纳", { exact: true });
     await expect(adopted, `${proposal.kind} 没有采纳成功`).toBeVisible();
 
     // 收口后的卡按产品设计只留结论、不再留类别抬头；每个测试只操作一类，撤回按钮唯一。

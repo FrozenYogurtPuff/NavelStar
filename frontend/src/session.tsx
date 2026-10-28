@@ -266,7 +266,9 @@ import type {
   WritingRule,
   WritingTarget,
   Volume,
+  VersionDrawing,
 } from "./types";
+import { saidOf } from "./agent/versionFamilies";
 
 export type CardKind = "concept" | "relation";
 
@@ -392,6 +394,8 @@ export type LiveProgressRow = {
   face: LiveFace | null;
   /** 胶囊正停在这一格。 */
   current: boolean;
+  /** 这一处有几个版本（继续抽卡出来的几版并在一处）：≥ 2 时那一行写「· N 版」（单子 order-fe-reroll-version-deck 第 6 条：一家几版算一行）。 */
+  versions: number;
 };
 
 export type Session = {
@@ -919,16 +923,31 @@ export type Session = {
    * 而换页是真的换：`Workbench` 那个三元卸掉一页挂上另一页，话存在任何一页自己的组件
    * 里都活不过这一下，只能先落在这里。
    */
-  askAgainAt: (target: Omit<PendingAskTarget, "requestId">) => void;
+  askAgainAt: (target: Omit<PendingAskTarget, "requestId">, opts?: { readonly knownVersionIds?: readonly string[] }) => void;
+  /**
+   * 版本卡组（作者 10-28 继续抽卡几版并行；单子 order-fe-reroll-version-deck）：每一家此刻翻到哪一版（版本 1 的 id → 那一版的 id）。没翻过的不在
+   * 里面，卡组看最新那一版。卡上翻、胶囊上换版本，写的都是这一份；正在 live 里的那一处跟着它画（`showVersion`）。只在这一次打开里记着。
+   */
+  versionShown: Readonly<Record<string, string>>;
+  /** 卡组翻到 `itemId` 那一版。live 开着、那一处正画着这一家、那一版还待处理，就换成画它（同胶囊上换版本，`picked`，侧栏不跟着滚）。 */
+  showVersion: (rootId: string, itemId: string) => void;
+  /** 卡组报：这一家有哪几版（胶囊上换版本时，要知道换的是哪一家）。 */
+  noteVersionFamily: (rootId: string, memberIds: readonly string[]) => void;
+  /** 卡组上正在抽的那几页（`VersionDrawing`），按在哪一版上点的继续抽卡认。 */
+  versionDrawings: Readonly<Record<string, VersionDrawing>>;
+  /** 那一页收掉（抽出来了，或者作者「放弃这一页」）。 */
+  dropVersionDrawing: (derivedFromItemId: string) => void;
+  /** 「再抽一次」：照那一页记着的那一句再发一次。 */
+  redrawVersion: (derivedFromItemId: string) => void;
   /** 发出去了。收话那一头发完同步调它，跟 `clearWritingTarget` 同一个意思。 */
   clearPendingAsk: () => void;
   /**
-   * 一条提议卡头上显示的那个标题（`ChangeListPanel` 的 `cardSubject`，面板报落点 / 结论时一起报上来的 `LiveFace.title`）。重新抽卡那一路的
+   * 一条提议卡头上显示的那个标题（`ChangeListPanel` 的 `cardSubject`，面板报落点 / 结论时一起报上来的 `LiveFace.title`）。继续抽卡那一路的
    * 气泡引用块「卡片：<标题>」用它（作者 10-11）。面板还没报过这一条是 `null`。
    */
   proposalTitle: (itemId: string) => string | null;
   /**
-   * 等一句「重新抽卡」（~~「在此基础上修改」~~；`derivedFromItemId` 是这一条）那一轮的结局（`AskOutcome`）。live 面板多选「重新抽卡」逐条发、前一轮回完
+   * 等一句「继续抽卡」（~~「在此基础上修改」~~；`derivedFromItemId` 是这一条）那一轮的结局（`AskOutcome`）。live 面板多选「继续抽卡」逐条发、前一轮回完
    * 再发下一轮（作者 09-26）。**要在拟话之前挂上**：拟话那一拍之后的下一拍就可能发出去。
    */
   waitForAsk: (derivedFromItemId: string) => Promise<AskOutcome>;
@@ -2842,7 +2861,8 @@ function SessionState({
    */
   const [livePending, setLivePending] = useState(0);
   const recountLivePending = () => {
-    const count = previewSeeds().length;
+    // 按家数（单子 order-fe-reroll-version-deck 第 6 条：一家几版算一行）：同一家的几版只算一条。卡组没报过的那一条自己算一家。
+    const count = new Set(previewSeeds().map((seed) => versionRootOfRef.current.get(seed.itemId) ?? seed.itemId)).size;
     setLivePending((seen) => (seen === count ? seen : count));
   };
 
@@ -2858,6 +2878,16 @@ function SessionState({
    */
   const enterPreview = () => {
     runLive({ kind: "entered", items: previewSeeds(), now: Date.now() });
+    /*
+      卡组上翻过的那几家（单子 order-fe-reroll-version-deck 第 6 条：正文里画的是卡组当前翻到的那一版）：进来时那一处照作者翻到的那一版画，不是最新那一版。
+      那一版已经有了结论的不画（live 只画待处理的）。
+    */
+    for (const itemId of Object.values(versionShownRef.current)) {
+      const slot = liveRef.current.queue.find((one) => one.versions.includes(itemId));
+      const located = liveCardsRef.current.get(itemId);
+      if (slot === undefined || slot.itemId === itemId || located === undefined || located.shot === null || located.outcome !== null) continue;
+      runLive({ kind: "picked", itemId, target: located.shot, rank: located.rank, now: Date.now() });
+    }
   };
 
   /*
@@ -2982,6 +3012,7 @@ function SessionState({
       status: liveSlotStatus(slot),
       face: liveCardsRef.current.get(slot.itemId)?.face ?? null,
       current: index === live.showing,
+      versions: slot.versions.length,
       // 落在哪一章在下面 `liveProgressShown` 里补（要查 `planWork`）。
       section: null,
     }));
@@ -3189,8 +3220,15 @@ function SessionState({
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   /** 每一句拟好的话是替哪一条提议拟的（`requestId` → `derivedFromItemId`）。`notePendingAskDone` 拿它找是谁在等。 */
   const askForRef = useRef(new Map<number, string | null>());
-  /** 等着某一条「重新抽卡」那一轮结局的人（`waitForAsk`），按条目 id，先来先兑现。 */
+  /** 等着某一条「继续抽卡」（~~重新抽卡~~）那一轮结局的人（`waitForAsk`），按条目 id，先来先兑现。 */
   const askWaitersRef = useRef(new Map<string, ((outcome: AskOutcome) => void)[]>());
+  /** 版本卡组：每一家翻到哪一版（`versionShown`）、哪一版是哪一家的（卡组报上来，`noteVersionFamily`）、正在抽的那几页（`versionDrawings`）。 */
+  const [versionShown, setVersionShown] = useState<Readonly<Record<string, string>>>({});
+  /** 同一份的同步那一份：进入预览那一下（`enterPreview`）读它，不等下一次渲染。 */
+  const versionShownRef = useRef(versionShown);
+  versionShownRef.current = versionShown;
+  const versionRootOfRef = useRef(new Map<string, string>());
+  const [versionDrawings, setVersionDrawings] = useState<Readonly<Record<string, VersionDrawing>>>({});
   const [sentContext, setSentContext] = useState<
     Record<string, { chapterId: string | null; entries: Record<string, string> }>
   >({});
@@ -8707,6 +8745,9 @@ function SessionState({
         `unlocatable`，而它只是还没读回来。
       */
       liveVersionPick: (itemId) => {
+        // 胶囊上换版本，卡组跟着翻（单子第 6 条：和卡上同一份状态）。
+        const root = versionRootOfRef.current.get(itemId);
+        if (root !== undefined) setVersionShown((was) => (was[root] === itemId ? was : { ...was, [root]: itemId }));
         const located = liveCardsRef.current.get(itemId);
         if (located === undefined || located.shot === null || located.outcome !== null) return;
         // 同「点侧栏那张卡」那一步（`picked`），但这一下协作历史要跟过去（作者 2026-10-11「在胶囊上切换版本时」）——点卡那一路不跟。
@@ -8758,16 +8799,63 @@ function SessionState({
        * 比 `pendingAsk.threadId` 和自己的 `threadId`），对不上就留着不发，等作者切回
        * 那一章。这里只负责把话和它是对着哪根脉络拟的一起交过去。
        */
-      askAgainAt: (target) => {
+      askAgainAt: (target, opts) => {
         const requestId = ++pendingAskSequenceRef.current;
         askForRef.current.set(requestId, target.derivedFromItemId);
         setPendingAsk({ ...target, requestId });
+        // 继续抽卡：卡组马上多一页「正在抽」（单子第 4 条）。别的路拟的话（按新原文重出、方向）没有这一页。
+        const from = target.derivedFromItemId;
+        if (from !== null) {
+          setVersionDrawings((was) => ({
+            ...was,
+            [from]: {
+              requestId,
+              from,
+              said: saidOf(target.text),
+              state: "running",
+              why: null,
+              knownIds: opts?.knownVersionIds ?? was[from]?.knownIds ?? [from],
+              target,
+            },
+          }));
+        }
         // 拟好的话要送进对话，「协作」折着就摊开（从前这一下由 `useCollabReveal` 从
         // `pendingAsk.requestId` 派生；2026-09-12 底栏发送也要摊开，两条路并成一个计数）。
         setCollabRevealToken((seen) => seen + 1);
         setSurface("write");
       },
       clearPendingAsk: () => setPendingAsk(null),
+      versionShown,
+      showVersion: (rootId, itemId) => {
+        setVersionShown((was) => (was[rootId] === itemId ? was : { ...was, [rootId]: itemId }));
+        // live 正画着这一家（那一处的几版里有它）、它还待处理：换成画它。同胶囊上换版本那一下（`picked`），只是侧栏不跟着滚——作者就在卡上。
+        const slot = liveRef.current.queue.find((one) => one.versions.includes(itemId));
+        const located = liveCardsRef.current.get(itemId);
+        if (slot === undefined || slot.itemId === itemId || located === undefined || located.shot === null || located.outcome !== null) return;
+        runLive({ kind: "picked", itemId, target: located.shot, rank: located.rank, now: Date.now() });
+      },
+      noteVersionFamily: (rootId, memberIds) => {
+        let changed = false;
+        for (const memberId of memberIds) {
+          if (versionRootOfRef.current.get(memberId) === rootId) continue;
+          versionRootOfRef.current.set(memberId, rootId);
+          changed = true;
+        }
+        // 「待处理 N 条」按家数（单子第 6 条）：认得出新的一家，重数一遍。
+        if (changed) recountLivePending();
+      },
+      versionDrawings,
+      dropVersionDrawing: (derivedFromItemId) =>
+        setVersionDrawings((was) => {
+          if (!(derivedFromItemId in was)) return was;
+          const { [derivedFromItemId]: _gone, ...rest } = was;
+          return rest;
+        }),
+      redrawVersion: (derivedFromItemId) => {
+        const drawing = versionDrawings[derivedFromItemId];
+        if (drawing === undefined) return;
+        value.askAgainAt(drawing.target, { knownVersionIds: drawing.knownIds });
+      },
       // 读的是 ref 当下那一份（面板每次重读都会报一遍），不进 memo 的依赖。
       proposalTitle: (itemId) => liveCardsRef.current.get(itemId)?.face?.title ?? null,
       waitForAsk: (derivedFromItemId) =>
@@ -8778,6 +8866,11 @@ function SessionState({
           ]);
         }),
       notePendingAskDone: (requestId, outcome) => {
+        setVersionDrawings((was) => {
+          const hit = Object.values(was).find((drawing) => drawing.requestId === requestId);
+          if (hit === undefined) return was;
+          return { ...was, [hit.from]: { ...hit, state: outcome.ok ? "done" : "failed", why: outcome.ok ? null : outcome.why } };
+        });
         const itemId = askForRef.current.get(requestId) ?? null;
         askForRef.current.delete(requestId);
         if (itemId === null) return;
@@ -9491,6 +9584,9 @@ function SessionState({
       liveOutlineOverview,
       liveNav,
       liveVersionNav,
+      // 版本卡组（单子 order-fe-reroll-version-deck）：漏掉哪个，卡组就停在上一帧——翻不过去、「正在抽」那一页不出来。
+      versionShown,
+      versionDrawings,
       // 协作历史跟着 live 光标走（作者 2026-10-11）：漏掉它，协作格那一层看不见这一次请求。
       liveFollow,
       // 主界面落到改动上（作者 10-12）：漏掉它，各页看不见这一次「换到这一条」。

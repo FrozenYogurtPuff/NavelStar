@@ -35,6 +35,8 @@ import {
   splitBeat,
   splitChapter,
   revertChangeItem,
+  rejectVersions,
+  isChangeItemView,
   patchBeat,
   patchCardExistence,
   patchChapter,
@@ -729,6 +731,9 @@ describe("变更清单 · 发出去的是哪一个请求", () => {
       editedByAuthor: false,
       status: "pending",
       ...overrides,
+      // 第几版（be 514bda6 起每一条都带，必填）：没给就是自己一家的版本 1，根跟着最后那个 id。
+      versionRootId: overrides.versionRootId ?? overrides.id ?? "i1",
+      versionNumber: overrides.versionNumber ?? 1,
     };
   }
 
@@ -835,8 +840,32 @@ describe("撤回 · 发出去的是哪一个请求", () => {
       editedByAuthor: false,
       status: "adopted",
       ...overrides,
+      versionRootId: overrides.versionRootId ?? overrides.id ?? "i1",
+      versionNumber: overrides.versionNumber ?? 1,
     };
   }
+
+  it("「舍弃全部」：POST /change-items/{id}/reject-versions，回拒了几条、哪几条；形状不对照说", async () => {
+    const spy = capture(200, { count: 2, items: [changeItem({ status: "rejected" }), changeItem({ id: "i2", versionRootId: "i1", versionNumber: 2, status: "rejected" })] });
+    const answered = await rejectVersions("i2");
+    expect(answered).toMatchObject({ ok: true, value: { count: 2 } });
+    expect(answered.ok && answered.value.items.map((one) => [one.id, one.versionNumber])).toEqual([
+      ["i1", 1],
+      ["i2", 2],
+    ]);
+    expect(sent(spy)).toEqual({ url: "/api/change-items/i2/reject-versions", method: "POST", body: undefined, contentType: undefined });
+    capture(200, { count: 1, items: [{ id: "i1" }] });
+    expect((await rejectVersions("i1")).ok).toBe(false);
+  });
+
+  it("清单里的一条不带第几版那两格（`versionRootId` / `versionNumber`）就认不出（be 514bda6 起必填）", () => {
+    const { versionRootId: _root, ...noRoot } = changeItem();
+    const { versionNumber: _number, ...noNumber } = changeItem();
+    expect(isChangeItemView(changeItem())).toBe(true);
+    expect(isChangeItemView(noRoot)).toBe(false);
+    expect(isChangeItemView(noNumber)).toBe(false);
+    expect(isChangeItemView({ ...changeItem(), versionNumber: "2" })).toBe(false);
+  });
 
   it("采纳带上采纳记录：body 是 status + application 两个键", async () => {
     const application = { kind: "node", nodeId: "n1", before: "旧", after: "新" };

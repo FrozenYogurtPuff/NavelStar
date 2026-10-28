@@ -143,6 +143,7 @@ import {
   type ChangeListPanelProps,
   type ChangePreview,
 } from "../agent/ChangeListPanel";
+import type { VersionDeckState } from "../agent/VersionDeck";
 import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
@@ -3001,8 +3002,10 @@ function CollabTab({
         saveFailing={session.saveStatus === "error"}
         pendingAsk={pendingAsk}
         onPendingAskSent={onPendingAskSent}
-        // 那一句那一轮的结局交回会话：live 面板多选「重新抽卡」（~~✎~~）逐条发、等前一轮回完（`session.waitForAsk`）。
+        // 那一句那一轮的结局交回会话：live 面板多选「继续抽卡」（~~✎~~）逐条发、等前一轮回完（`session.waitForAsk`）。
         onPendingAskDone={session.notePendingAskDone}
+        // 「看这一版」（继续抽卡折成的那一行、后来那几版留下的那一行）：卡组翻过去（会话里那一份，正文里的 live 跟着画它）。
+        onShowVersion={session.showVersion}
         /*
          * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
          * 会话上记一笔，读清单的那一头看着那个数自己重读。
@@ -3551,11 +3554,25 @@ function ChangeListTab({
 }: ChangeListTabProps) {
   const session = useSession();
   /*
-    「看上一版 / 看新一版」点下去滚到另一版那张卡（L7）。走协作栏那一份
-    （最终是 `revealProposedItem`：找卡 + 滚过去 + 闪一下），和主界面上点一处 diff
-    回侧栏是同一条路——两版互指要是另写一份滚动，同一件事迟早一份滚得准一份滚不准。
+    滚到另一张卡（「看那一版」、点已处理的卡）。走协作栏那一份（最终是 `revealProposedItem`：找卡 + 滚过去 + 闪一下），和主界面上点一处 diff
+    回侧栏是同一条路——另写一份滚动，同一件事迟早一份滚得准一份滚不准。~~「看上一版 / 看新一版」（L7）~~：作者 10-28 起一家几版收进一张卡组。
   */
   const revealItem = useRevealItem();
+  /**
+   * 版本卡组那一层（单子 order-fe-reroll-version-deck）：会话里那一份（翻到哪一版、正在抽的那几页），和正文里的 live、胶囊同一份。只换得出新的一份
+   * 时才换（卡组靠它的那几个回调做 effect 依赖）。
+   */
+  const versionDeckState = useMemo<VersionDeckState>(
+    () => ({
+      shown: session.versionShown,
+      show: session.showVersion,
+      noteFamily: session.noteVersionFamily,
+      drawings: session.versionDrawings,
+      dropDrawing: session.dropVersionDrawing,
+      redraw: session.redrawVersion,
+    }),
+    [session.versionShown, session.showVersion, session.noteVersionFamily, session.versionDrawings, session.dropVersionDrawing, session.redrawVersion],
+  );
   const existenceGate = useExistenceGate();
   // ~~`const { chapter } = useChapter(); const focus = chapterFocus(chapter?.id ?? null);`~~——两样这一格都没读（2026-10-01 撤，
   // 焦点多了整本书那一种，留着一个没人读的旧写法只会让下一个人以为卡跟着章走）。
@@ -3945,7 +3962,7 @@ function ChangeListTab({
       onCardTogether={session.liveCardTogether}
       // ~~已处理的卡上「在主界面看」（`session.openLiveAt`）~~：作者 2026-09-23 不再让已处理的卡进 live，点它只在侧栏里滚到它。
       /*
-        「重新抽卡」（~~「在此基础上继续修改」~~，作者 2026-10-11；L7）：卡上写的那句话（没写就是替作者说的那一句）进对话，并且带上「基于哪一条」。
+        「继续抽卡」（~~「在此基础上继续修改」~~，作者 2026-10-11；L7）：卡上写的那句话（没写就是替作者说的那一句）进对话，并且带上「基于哪一条」。
 
         和隔壁 `onAskAgain` 差的就是那一格 `derivedFromItemId`——「重出」是让 AI 照新
         原文再提一次，没有上下版关系；这一个是作者按着这一版说「再收一点」，出来的那
@@ -3955,16 +3972,21 @@ function ChangeListTab({
         气泡顶上「卡片：<标题>」那一条引用块（作者 10-11）：卡上、胶囊上、多选逐条、「让 agent 按新原文重出」都经这一条发，在这里一处带上。
         标题是那张提议卡头上显示的那个（面板报上来的 `LiveFace.title`）；面板还没报过这一条（读不到）就不带引用，这一轮照发。
       */
-      onRefine={(itemId, text) => {
+      onRefine={(itemId, text, knownVersionIds) => {
         const title = session.proposalTitle(itemId);
-        session.askAgainAt({
-          threadId,
-          text,
-          derivedFromItemId: itemId,
-          direction: null,
-          quote: title === null ? null : cardQuote(itemId, title),
-        });
+        // 点的那一刻这一家已经有哪几版：卡组那一页「正在抽」认得出抽出来的新那一版（单子 order-fe-reroll-version-deck 第 4 条）。
+        session.askAgainAt(
+          {
+            threadId,
+            text,
+            derivedFromItemId: itemId,
+            direction: null,
+            quote: title === null ? null : cardQuote(itemId, title),
+          },
+          { knownVersionIds },
+        );
       }}
+      versions={versionDeckState}
       onRevealItem={revealItem}
       timePoint={timePoint}
       applyToWork={async (apply: UndoApply, echo: ApplyEcho) => {

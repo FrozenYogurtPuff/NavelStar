@@ -269,6 +269,25 @@ export type FormalLanding = { chapterId: string; start: number; end: number; req
  */
 export type AskOutcome = { ok: true } | { ok: false; why: string };
 
+/**
+ * 卡组上正在抽的那一页（作者 10-28 继续抽卡：「新版本直接显示在提议卡片的右侧」；单子 order-fe-reroll-version-deck 第 4 条）：在哪一版上点的继续抽卡、
+ * 那一句话（`askAgainAt` 那一份，「再抽一次」照它再发）、抽到哪一步了。`done` 是那一轮回完了——出没出新的一版要看清单（卡组认：清单里多了一条
+ * `derivedFromItemId` 是它、点的那一刻还没有的）。会话里记着，刷新就没了。
+ */
+export type VersionDrawing = {
+  readonly requestId: number;
+  /** 在哪一版上点的（`derivedFromItemId`）。 */
+  readonly from: string;
+  /** 作者在框里写的那一句（没写是替作者说的那一句），「你说」那一行照它。 */
+  readonly said: string;
+  readonly state: "running" | "done" | "failed";
+  /** 没抽出来的那一句人话（那一轮失败、被停）。 */
+  readonly why: string | null;
+  /** 点的那一刻这一家已经有哪几版。 */
+  readonly knownIds: readonly string[];
+  readonly target: Omit<PendingAskTarget, "requestId">;
+};
+
 export type PendingAskTarget = {
   threadId: string;
   text: string;

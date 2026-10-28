@@ -204,7 +204,7 @@ const batchNote = () => document.querySelector("[data-live-below] [data-live-bat
  * 两处在同一张卡上，同一句话会说两遍（2026-10-05）。
  */
 const stopNote = () => document.querySelector("[data-live-below] [data-live-check-all-note] p")?.textContent ?? null;
-/** 卡上开着的那个框（「重新抽卡」；~~放弃的理由~~ / ~~在此基础上修改~~，作者 2026-10-11），在抬头下面。~~`data-live-panel-dialog`~~：胶囊那一个和卡上那一个合成了这一个。 */
+/** 卡上开着的那个框（「继续抽卡」；~~放弃的理由~~ / ~~在此基础上修改~~，作者 2026-10-11），在抬头下面。~~`data-live-panel-dialog`~~：胶囊那一个和卡上那一个合成了这一个。 */
 // ~~在卡里找（`panel().querySelector`）~~：作者 2026-10-14 胶囊挪到页面顶上，框跟着胶囊走，贴着胶囊条底下浮着（`[data-live-below]`）。
 const dialog = () => {
   const found = document.querySelector<HTMLElement>("[data-live-below] [data-live-deck-dialog]");
@@ -236,22 +236,22 @@ async function enter(n: number) {
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
 
-describe("live 面板 · ✓ ✕ 重新抽卡（~~✎~~）平时作用于当前那一条", () => {
+describe("live 面板 · ✓ ✕ 继续抽卡（~~✎~~）平时作用于当前那一条", () => {
   /*
     ~~面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）~~——~~2026-10-05 胶囊并进卡的抬头，全卡只剩一组~~，10-14 起胶囊挪到页面
     顶上的胶囊条，**全页只剩一组、卡里一颗都没有**：`deck()`（在「live mode 导航」里按「批阅」找）和 `capsule()`（「live mode 导航」那一段）找到的是
     同一组按钮。两处各按一次的走法留着：两种找法哪一种找到的不是那一组，
     这一条就红。
   */
-  it("全页只有一组 ✓ ✕ 重新抽卡（胶囊条上那一组），卡里一颗都没有：按 → 第 1 处采纳、跳到第 2 处；再按 → 第 2 处采纳（decideCard 都调到）", async () => {
+  it("全页只有一组 ✓ ✕ 继续抽卡（胶囊条上那一组），卡里一颗都没有：按 → 第 1 处采纳、跳到第 2 处；再按 → 第 2 处采纳（decideCard 都调到）", async () => {
     const items = three();
     stub(items);
     const session = open();
     await enter(3);
-    // 一组，在胶囊条上（~~抬头那一行里~~，作者 10-14 挪到页面顶上）；「提议列表」那张卡里一颗「应用」「放弃」「重新抽卡」都没有。
+    // 一组，在胶囊条上（~~抬头那一行里~~，作者 10-14 挪到页面顶上）；「提议列表」那张卡里一颗「应用」「放弃」「继续抽卡」都没有。
     expect(screen.getAllByRole("group", { name: /^批阅/ })).toHaveLength(1);
     expect(capsule().contains(deck())).toBe(true);
-    for (const name of ["应用", "放弃", "重新抽卡"]) {
+    for (const name of ["应用", "放弃", "继续抽卡"]) {
       expect(within(capsule()).getAllByRole("button", { name })).toHaveLength(1);
       expect(within(panel()).queryAllByRole("button", { name })).toHaveLength(0);
     }
@@ -298,14 +298,14 @@ describe("live 面板 · ✓ ✕ 重新抽卡（~~✎~~）平时作用于当前�
     ]);
   });
 
-  it("面板上的「重新抽卡」（~~✎~~）：弹框，发出去的那一轮引用的是当前那一条（同胶囊，走 decideCard）", async () => {
+  it("面板上的「继续抽卡」（~~✎~~）：弹框，发出去的那一轮引用的是当前那一条（同胶囊，走 decideCard）", async () => {
     const calls = stub(three());
     open();
     await enter(3);
 
-    fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡" }));
-    fireEvent.change(dialog().getByLabelText("重新抽卡"), { target: { value: "这段再收一点" } });
-    fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(deck()).getByRole("button", { name: "继续抽卡" }));
+    fireEvent.change(dialog().getByLabelText("继续抽卡"), { target: { value: "这段再收一点" } });
+    fireEvent.click(dialog().getByRole("button", { name: "继续抽卡" }));
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: "a" }),
@@ -317,7 +317,7 @@ describe("live 面板 · ✓ ✕ 重新抽卡（~~✎~~）平时作用于当前�
 });
 
 describe("live 面板 · 多选、全选", () => {
-  it("点「多选」每一行左边出选择框，✓ ✕ 重新抽卡没选中时按不下去；再点一次收起、选择清空", async () => {
+  it("点「多选」每一行左边出选择框，✓ ✕ 继续抽卡没选中时按不下去；再点一次收起、选择清空", async () => {
     stub(three());
     open();
     await enter(3);
@@ -331,7 +331,7 @@ describe("live 面板 · 多选、全选", () => {
     expect(within(deck()).getByRole("button", { name: "应用选中的 1 条" })).toBeEnabled();
     expect(within(deck()).getByRole("button", { name: "放弃选中的 1 条" })).toBeEnabled();
     // 多选那一颗同样换名换图标（作者 2026-10-11）：断渲染出来的那个图标，不只是名字。
-    const reroll = within(deck()).getByRole("button", { name: "重新抽卡选中的 1 条" });
+    const reroll = within(deck()).getByRole("button", { name: "继续抽卡选中的 1 条" });
     expect(reroll).toBeEnabled();
     expect(reroll.querySelector("svg")?.getAttribute("data-icon")).toBe("reroll");
     expect(deck().textContent).not.toContain("✎");
@@ -456,47 +456,47 @@ describe("live 面板 · 多选之后批阅", () => {
     ]);
   });
 
-  it("「重新抽卡」多选（~~✎~~）：作者写一次，按次序逐条各发一轮（引用各自那一条、正文同一句），前一轮回完才发下一轮", async () => {
+  it("「继续抽卡」多选（~~✎~~）：作者写一次，按次序逐条各发一轮（引用各自那一条、正文同一句），前一轮回完才发下一轮", async () => {
     const calls = stub(three());
     open();
     await enter(3);
     fireEvent.click(pill("多选"));
     fireEvent.click(pill("全选"));
-    fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡选中的 3 条" }));
-    fireEvent.change(dialog().getByLabelText("重新抽卡"), { target: { value: "再收一点" } });
-    fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(deck()).getByRole("button", { name: "继续抽卡选中的 3 条" }));
+    fireEvent.change(dialog().getByLabelText("继续抽卡"), { target: { value: "再收一点" } });
+    fireEvent.click(dialog().getByRole("button", { name: "继续抽卡" }));
 
     // 第一轮还没回完：只发了一次。
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
     expect(chats(calls)).toHaveLength(1);
-    // ~~「批量修改」~~：多选那一颗作者 10-11 改叫「重新抽卡」，这几句跟着叫。
-    await waitFor(() => expect(batchNote()).toBe("批量重新抽卡：选中的 3 条都发出去了，各自回完了。"));
+    // ~~「批量修改」~~：多选那一颗作者 10-11 改叫「继续抽卡」，这几句跟着叫。
+    await waitFor(() => expect(batchNote()).toBe("批量继续抽卡：选中的 3 条都发出去了，各自回完了。"));
     expect(chats(calls)).toEqual([
-      { derivedFromItemId: "a", text: "（批量重新抽卡 1/3）再收一点" },
-      { derivedFromItemId: "b", text: "（批量重新抽卡 2/3）再收一点" },
-      { derivedFromItemId: "c", text: "（批量重新抽卡 3/3）再收一点" },
+      { derivedFromItemId: "a", text: "（批量继续抽卡 1/3）再收一点" },
+      { derivedFromItemId: "b", text: "（批量继续抽卡 2/3）再收一点" },
+      { derivedFromItemId: "c", text: "（批量继续抽卡 3/3）再收一点" },
     ]);
   });
 
-  it("「重新抽卡」多选不写字：每一条都发替作者说的那一句", async () => {
+  it("「继续抽卡」多选不写字：每一条都发替作者说的那一句", async () => {
     // CONTROL 2026-10-11：「不写字时每一条都发那一句」。前缀拼上去之后那句话就不空了，补那一句得在拼前缀之前（`reviseChosen`）。
     const calls = stub(three());
     open();
     await enter(3);
     fireEvent.click(pill("多选"));
     fireEvent.click(pill("全选"));
-    fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡选中的 3 条" }));
-    fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(deck()).getByRole("button", { name: "继续抽卡选中的 3 条" }));
+    fireEvent.click(dialog().getByRole("button", { name: "继续抽卡" }));
 
-    await waitFor(() => expect(batchNote()).toBe("批量重新抽卡：选中的 3 条都发出去了，各自回完了。"));
+    await waitFor(() => expect(batchNote()).toBe("批量继续抽卡：选中的 3 条都发出去了，各自回完了。"));
     expect(chats(calls)).toEqual([
-      { derivedFromItemId: "a", text: "（批量重新抽卡 1/3）换一种写法，重新出一版。" },
-      { derivedFromItemId: "b", text: "（批量重新抽卡 2/3）换一种写法，重新出一版。" },
-      { derivedFromItemId: "c", text: "（批量重新抽卡 3/3）换一种写法，重新出一版。" },
+      { derivedFromItemId: "a", text: "（批量继续抽卡 1/3）换一种写法，重新出一版。" },
+      { derivedFromItemId: "b", text: "（批量继续抽卡 2/3）换一种写法，重新出一版。" },
+      { derivedFromItemId: "c", text: "（批量继续抽卡 3/3）换一种写法，重新出一版。" },
     ]);
   });
 
-  it("「重新抽卡」多选：第 2 轮失败 → 第 3 轮不发，面板上说清停在第几条、后面几条没发", async () => {
+  it("「继续抽卡」多选：第 2 轮失败 → 第 3 轮不发，面板上说清停在第几条、后面几条没发", async () => {
     const leak = absorbRunRejection();
     try {
       const calls = stub(three(), 2);
@@ -504,16 +504,16 @@ describe("live 面板 · 多选之后批阅", () => {
       await enter(3);
       fireEvent.click(pill("多选"));
       fireEvent.click(pill("全选"));
-      fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡选中的 3 条" }));
-      fireEvent.change(dialog().getByLabelText("重新抽卡"), { target: { value: "再收一点" } });
-      fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
+      fireEvent.click(within(deck()).getByRole("button", { name: "继续抽卡选中的 3 条" }));
+      fireEvent.change(dialog().getByLabelText("继续抽卡"), { target: { value: "再收一点" } });
+      fireEvent.click(dialog().getByRole("button", { name: "继续抽卡" }));
 
       await waitFor(() => expect(batchNote()).not.toBeNull());
       // 放空一会儿：第 3 轮要是会发，这段时间里就发出去了。
       await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
       expect(chats(calls).map((chat) => chat.derivedFromItemId)).toEqual(["a", "b"]);
       expect(batchNote()).toBe(
-        "批量重新抽卡停在选中的第 2 / 3 条（第 2 处）：模型那一头出错了。后面 1 条没有发。已经发出的 1 条照旧。",
+        "批量继续抽卡停在选中的第 2 / 3 条（第 2 处）：模型那一头出错了。后面 1 条没有发。已经发出的 1 条照旧。",
       );
       await waitFor(() => expect(leak.absorbed).toHaveLength(1));
     } finally {

@@ -209,14 +209,15 @@ describe("胶囊换条，协作历史跟着滚到那张卡", () => {
     open();
     // 两版并成一处（作者眼里是同一处）：面板上待处理 3 条，进去之后两处。
     await enter(3, 2);
-    const versions = within(capsule()).getByRole("group", { name: "这一处的各版" });
+    // 「版本 ‹ 2/2 ›」（10-28 起左右翻，~~「版 1 2」一版一颗~~）。
+    const versions = within(capsule()).getByRole("group", { name: "这一处的几个版本" });
     const seen = since();
 
-    // 进来时画的是哪一版不在这里问：点那一颗此刻没按着的，协作历史就该去那一版的卡。
+    // 进来时画的是哪一版不在这里问：翻向此刻没在画的那一版，协作历史就该去那一版的卡。
     const other = within(versions)
       .getAllByRole("button")
-      .find((button) => button.getAttribute("aria-pressed") === "false");
-    if (other === undefined) throw new Error("「版」那一格里没有没按着的那一颗");
+      .find((button) => !(button as HTMLButtonElement).disabled);
+    if (other === undefined) throw new Error("「版本」那一格里两颗都按不下去");
     const want = other.getAttribute("aria-label") === "看第 1 版" ? "a" : "a2";
     fireEvent.click(other);
 

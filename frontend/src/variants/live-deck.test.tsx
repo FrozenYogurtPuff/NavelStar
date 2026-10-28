@@ -129,7 +129,7 @@ function stub(items: ChangeItemView[]): Call[] {
       if (url.includes("/agent/chat")) {
         // 空体那一趟是探测模型配没配：回 400 = 配了（同 `VariantAWrite.test` 那份桩）。
         if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
-        // 真发了一句话（「重新抽卡」发出去的那一句）：回一轮什么都没提的回答。
+        // 真发了一句话（「继续抽卡」发出去的那一句）：回一轮什么都没提的回答。
         const threadId = (init?.headers as Record<string, string> | undefined)?.["x-agent-thread-id"];
         return new Response(
           [
@@ -347,13 +347,13 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     「摆成贴着胶囊、浮在页面上的一块，不推下面的布局、不被裁」）：portal 到 `<body>`、`fixed`、`popup` 那一档（`LiveHead.tsx` 的
     `data-live-below`），不在「提议列表」那张卡里。
   */
-  it("批阅框（「重新抽卡」那一个，~~放弃的理由~~）贴着胶囊条底下浮着：portal 到 body、fixed、popup 那一档，不在卡里；Esc 关了收掉", async () => {
+  it("批阅框（「继续抽卡」那一个，~~放弃的理由~~）贴着胶囊条底下浮着：portal 到 body、fixed、popup 那一档，不在卡里；Esc 关了收掉", async () => {
     stub(threeInTwoRounds());
     open();
     await threeCards();
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
-    fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "继续抽卡" }));
     const box = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
     expect(box).not.toBeNull();
     // ~~在卡里（`closest("[data-live-panel]")`）~~：不在卡里，在胶囊条下面那一格里，那一格是 `<body>` 的直接孩子、`fixed`、`popup`。
@@ -364,26 +364,26 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(below!.classList.contains(LAYER.popup)).toBe(true);
     // jsdom 不加载样式表（`css: false`），量不出算出来的 `position`：断类名。
     expect(below!.classList.contains("fixed")).toBe(true);
-    fireEvent.keyDown(within(box!).getByLabelText("重新抽卡"), { key: "Escape" });
+    fireEvent.keyDown(within(box!).getByLabelText("继续抽卡"), { key: "Escape" });
     expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
   });
 
-  it("胶囊上的「重新抽卡」框：Esc 取消什么都不发；空着按 ⌘Enter 也发得出去，发的是替作者说的那一句", async () => {
+  it("胶囊上的「继续抽卡」框：Esc 取消什么都不发；空着按 ⌘Enter 也发得出去，发的是替作者说的那一句", async () => {
     stub(threeInTwoRounds());
     const session = open();
     await threeCards();
 
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
-    fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
-    fireEvent.keyDown(screen.getByLabelText("重新抽卡"), { key: "Escape" });
+    fireEvent.click(within(capsule()).getByRole("button", { name: "继续抽卡" }));
+    fireEvent.keyDown(screen.getByLabelText("继续抽卡"), { key: "Escape" });
     expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
     // Esc 什么都没发。
     expect(vi.mocked(decideCard).mock.calls.filter(([, , decision]) => decision.kind === "revise")).toEqual([]);
 
     // ~~没写字发不出去~~（作者 2026-10-11：「点击时输入可选文本框」）。
-    fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
-    fireEvent.keyDown(screen.getByLabelText("重新抽卡"), { key: "Enter", metaKey: true });
+    fireEvent.click(within(capsule()).getByRole("button", { name: "继续抽卡" }));
+    fireEvent.keyDown(screen.getByLabelText("继续抽卡"), { key: "Enter", metaKey: true });
     let asked: Session["pendingAsk"] = null;
     await waitFor(() => {
       asked = session().pendingAsk;
@@ -461,7 +461,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     await waitFor(() => expect(adopts().map(([, item]) => item.id)).toEqual(["a", "b"]));
   });
 
-  it("胶囊上「重新抽卡」画的是重试那个环（`reroll`），不是 ✎；和「撤销」那颗的图标不是同一个", async () => {
+  it("胶囊上「继续抽卡」画的是重试那个环（`reroll`），不是 ✎；和「撤销」那颗的图标不是同一个", async () => {
     stub(threeInTwoRounds());
     open();
     await threeCards();
@@ -472,7 +472,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
       作者 2026-10-11：「笔的icon改为重试的icon」。断的是**渲染出来的那个图标**（`data-icon`），不只是名字：变异「名字换了、图标还是 ✎」
       这里红。
     */
-    const reroll = within(capsule()).getByRole("button", { name: "重新抽卡" });
+    const reroll = within(capsule()).getByRole("button", { name: "继续抽卡" });
     expect(reroll.querySelector("svg")?.getAttribute("data-icon")).toBe("reroll");
     expect(reroll.textContent).not.toContain("✎");
     expect(capsule().textContent).not.toContain("✎");
@@ -488,28 +488,28 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(undoIcon?.innerHTML).not.toBe(reroll.querySelector("svg")?.innerHTML);
   });
 
-  it("胶囊上「重新抽卡」（~~「在此基础上修改」~~）：发出去的和在卡上发的是同一句、同一条路", async () => {
+  it("胶囊上「继续抽卡」（~~「在此基础上修改」~~）：发出去的和在卡上发的是同一句、同一条路", async () => {
     stub(threeInTwoRounds());
     const session = open();
     await threeCards();
 
     fireEvent.click(pendingHeads()[2]);
     await waitFor(() => expect(position()).toBe("3/3"));
-    fireEvent.click(within(capsule()).getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "继续抽卡" }));
     const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
     expect(dialog).not.toBeNull();
-    const box = within(dialog!).getByLabelText("重新抽卡");
+    const box = within(dialog!).getByLabelText("继续抽卡");
     // 空着也按得下去（作者 2026-10-11：可选文本框）。~~`toBeDisabled()`~~。
-    expect(within(dialog!).getByRole("button", { name: "重新抽卡" })).toBeEnabled();
+    expect(within(dialog!).getByRole("button", { name: "继续抽卡" })).toBeEnabled();
     fireEvent.change(box, { target: { value: "这段再收一点" } });
-    fireEvent.click(within(dialog!).getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(dialog!).getByRole("button", { name: "继续抽卡" }));
 
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: "c" }),
       { kind: "revise", text: "这段再收一点", lead: "" },
     );
-    // 和卡上那个框发出去的一样：那句话挂到「重新抽卡」（~~「在此基础上继续修改」~~）那一条路上，带着是哪一条。
+    // 和卡上那个框发出去的一样：那句话挂到「继续抽卡」（~~「在此基础上继续修改」~~）那一条路上，带着是哪一条。
     // 那句话交到对话那一侧就会被取走、发出去（`pendingAsk` 随即清空），所以在见到它的那一刻记下来。
     let asked: Session["pendingAsk"] = null;
     await waitFor(() => {
@@ -523,7 +523,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     /*
       ~~撤完那一条留在原位、标「已撤回」~~（撤回曾是终态）。作者 2026-09-23：「撤销后可以再应用，
       这个没关系的。」撤销 = 回到采纳之前：胶囊和侧栏都照待处理的样子画，按钮是应用 / 放弃 /
-      重新抽卡（~~在此基础上修改~~），diff 恢复成正常画法（不淡、不说「已撤回」）。
+      继续抽卡（~~在此基础上修改~~），diff 恢复成正常画法（不淡、不说「已撤回」）。
     */
     // 撤回前先问一句（`UNDO_CONFIRM`，侧栏那一颗也问）：作者按「是」。
     const asked = vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -558,7 +558,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
     await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
     expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
-    expect(within(deck()).getByRole("button", { name: "重新抽卡" })).toBeInTheDocument();
+    expect(within(deck()).getByRole("button", { name: "继续抽卡" })).toBeInTheDocument();
     expect(within(deck()).queryByRole("button", { name: "撤销" })).toBeNull();
     // 留在原位，总数不变；不说「已撤回」「已应用」，也不画淡的那一份。
     expect(position()).toBe("1/3");
@@ -622,7 +622,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     asked.mockRestore();
   });
 
-  it("胶囊停着的那一条卡没画出来（它那一轮切到了「过程」）：应用 / 放弃 / 重新抽卡照样在；点「应用」真的写进正文、记上，切回「回复」那张卡已采纳", async () => {
+  it("胶囊停着的那一条卡没画出来（它那一轮切到了「过程」）：应用 / 放弃 / 继续抽卡照样在；点「应用」真的写进正文、记上，切回「回复」那张卡已采纳", async () => {
     /*
       CONTROL 2026-09-23 返修 R1。~~登记挂在卡上，卡画出来才有~~：一轮切到「过程」页签，回复连同
       卡一起卸掉，胶囊停在它那一条上就一颗按钮都没有。预览开着时 `LiveDeckHost` 把这条对话每一条都
@@ -643,7 +643,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
     await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
     expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
-    expect(within(deck()).getByRole("button", { name: "重新抽卡" })).toBeInTheDocument();
+    expect(within(deck()).getByRole("button", { name: "继续抽卡" })).toBeInTheDocument();
 
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
     // 真的落盘：写正文那一笔带着改过的字出了门，之后才记「已采纳」。
@@ -773,7 +773,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(session().liveTarget).toBeNull();
     expect(session().liveLocked).toBe(false);
     // 卡上一颗按钮都没有，胶囊上也不摆。
-    for (const name of ["应用", "放弃", "重新抽卡"]) {
+    for (const name of ["应用", "放弃", "继续抽卡"]) {
       expect(within(capsule()).queryByRole("button", { name })).toBeNull();
     }
   });

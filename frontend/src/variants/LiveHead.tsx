@@ -26,11 +26,11 @@ import { useLiveDeckUi } from "./liveDeckUi";
 
 /**
  * live mode 的胶囊条：`TopBar` 底下副标题那一行里、右边那一格正上方的那一整段（`LiveBar`）。在 live 里时是 `live mode` · ‹ n/N › ·
- * 版 · ✓ ✓✓ ✕ 重新抽卡 / 撤销 · 退出，整段按状态上色；不在 live 里、有待处理的时候是「待处理 N 条」+ 进入钮；都没有（或者没进对话）是一行淡字
+ * 版 · ✓ ✓✓ ✕ 继续抽卡 / 撤销 · 退出，整段按状态上色；不在 live 里、有待处理的时候是「待处理 N 条」+ 进入钮；都没有（或者没进对话）是一行淡字
  * 「目前无待处理」（作者 2026-10-16，~~都没有就空着~~）。
  *
  * 那枚胶囊最早的来历（prd「作者补答」）：「上面有个navigation的胶囊toast，在livemode的时候会显示，可以在这里点击前进后退，或者退出
- * livemode。」~~✎~~（作者 2026-10-11：「笔的icon改为重试的icon」，名字跟着卡上换成「重新抽卡」）。
+ * livemode。」~~✎~~（作者 2026-10-11：「笔的icon改为重试的icon」，名字跟着卡上换成「继续抽卡」）。
  *
  * ## 数一个都不在这里算
  *
@@ -78,7 +78,7 @@ import { useLiveDeckUi } from "./liveDeckUi";
  * 够上一档量过的宽就放回一档）：
  *
  * 1. 收 `live mode` 那几个字（~~「轮播中」只剩那个跳动的点~~：作者 10-15 轮播整个拿掉了，见下面「胶囊下面那一格」）；
- * 2. 「版」和批阅那一组（✓ ✓✓ ✕ 重新抽卡 / 撤销）折进一颗「···」，点开在胶囊条下面摊开同一组按钮；
+ * 2. 「版」和批阅那一组（✓ ✓✓ ✕ 继续抽卡 / 撤销）折进一颗「···」，点开在胶囊条下面摊开同一组按钮；
  * 3. ‹ › 也折进去，胶囊条上只剩计数（悬停照样出拖动条）、「···」和退出。
  *
  * 不靠写死的断点：计数几位、有没有「版」、批阅钮有几颗，能放下多少都不一样，浏览器排出来的才算数。jsdom 不排版（宽都是 0），永远是第 0 档。
@@ -86,7 +86,7 @@ import { useLiveDeckUi } from "./liveDeckUi";
  *
  * ## 胶囊下面那一格
  *
- * 胶囊上的按钮引出来的那几样——「重新抽卡」那个框、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选批量走完那一句，以及第 2 档
+ * 胶囊上的按钮引出来的那几样——「继续抽卡」那个框、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选批量走完那一句，以及第 2 档
  * 以后「···」摊开的那一组——**贴着胶囊条底下、浮在页面上**（portal 到 `<body>`、`fixed`、`popup` 那一档），左边和胶囊条对齐：不推下面的布局，
  * 也不被哪一层的 `overflow` 裁掉。~~画在卡的抬头下面那一格（`LiveProgressCard` 的 `data-live-strip`）~~，跟着胶囊挪上来。~~「轮播中」放得下，
  * 直接进了胶囊~~——作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」轮播整个拿掉，这一句不再有（补充单一说它跟着胶囊条
@@ -185,13 +185,13 @@ export function exitButtonInkStyle(): Record<"--exit-ink" | "--exit-ink-hover", 
 }
 
 /**
- * 开着的那个框：「重新抽卡」那一句话（可以不写）。框画在胶囊下面那一格（~~卡的抬头下面~~），开关在胶囊的「重新抽卡」上。
+ * 开着的那个框：「继续抽卡」那一句话（可以不写）。框画在胶囊下面那一格（~~卡的抬头下面~~），开关在胶囊的「继续抽卡」上。
  * ~~`"reject"`：放弃的理由框，开关在 ✕ 上~~——作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃」，✕ 点一下就放弃。
  */
 export type DeckDialog = "revise" | null;
 
 /**
- * 多选开着时（「提议列表」那张卡下面那颗「多选」）：✓ ✕ 重新抽卡作用于选中的那几条，不是光标那一条。✓✓（「到这一条为止」）和撤销
+ * 多选开着时（「提议列表」那张卡下面那颗「多选」）：✓ ✕ 继续抽卡作用于选中的那几条，不是光标那一条。✓✓（「到这一条为止」）和撤销
  * （这一条）说的都是光标那一条，多选时不摆。
  */
 export type DeckBatch = {
@@ -201,7 +201,7 @@ export type DeckBatch = {
   busy: boolean;
   /**
    * 选中的里面有一条应用不了（`lockedTitleAmong`，同 ✓✓ 那一句）：「应用选中的 N 条」灰掉、悬停那一句（「已锁定，解锁后才能应用」「只读锁定中，换到
-   * 「允许修改」才能应用」）；放弃、重新抽卡照常。都能应用是 `null`。
+   * 「允许修改」才能应用」）；放弃、继续抽卡照常。都能应用是 `null`。
    */
   lockedTitle: string | null;
   onAdopt: () => void;
@@ -680,7 +680,7 @@ export function LiveBar() {
 }
 
 /**
- * 胶囊下面那一格（~~`LiveProgressCard` 里抬头下面那一格~~，作者 2026-10-14 胶囊挪到顶上，这一格跟着走）：「重新抽卡」那个框、一趟「一起
+ * 胶囊下面那一格（~~`LiveProgressCard` 里抬头下面那一格~~，作者 2026-10-14 胶囊挪到顶上，这一格跟着走）：「继续抽卡」那个框、一趟「一起
  * 采纳」的进度、停下那一句、多选批量走完那一句。都是胶囊上的按钮引出来的。
  */
 function CapsuleStrip({
@@ -1024,41 +1024,56 @@ function Scrubber({
 }
 
 /**
- * 「版 1 2」——同一处有好几种改法时，切主界面上画的是哪一版（prd 第 42 行）。
+ * 「版本 ‹ 2/3 ›」（~~「版 1 2」~~，作者 10-28 起叫版本）——同一处有好几个版本时，切主界面上画的是哪一版（prd 第 42 行）。
  *
- * 它和「上一处 / 下一处」不是一件事：那两颗换的是**处**，这几颗换的是**同一处的另一种改法**，所以摆在计数旁边、不混进那两颗里。
- * 侧栏那两张卡上「看上一版 / 看新一版」管的是**读**；这里管的是**画**——主界面同一处一次只画一版（作者 09-17 选的）。
+ * 它和「上一处 / 下一处」不是一件事：那两颗换的是**处**，这两颗换的是**同一处的另一个版本**，所以摆在计数旁边、不混进那两颗里。
+ * 侧栏那张卡组翻的是同一份（会话里 `versionShown`）；主界面同一处一次只画一版（作者 09-17 选的）。
  *
- * 只有一版时整格不画（`liveVersions` 回 `null`）：说「第 1 / 1 版」是句废话。写「版 1 2」而不是「第 1 版 第 2 版」是为了窄（胶囊那时
- * 量过：写全要多吃 110 来个像素）；读屏不受影响，每颗按钮的名字仍是「看第 N 版」。
+ * 只有一版时整格不画（`liveVersions` 回 `null`）：说「第 1 / 1 版」是句废话。读屏念的是每颗按钮的名字「看第 N 版」。
  */
 function VersionPicker() {
   const session = useSession();
   const versions = session.liveVersions;
   if (versions === null) return null;
+  /*
+    「版本 ‹ 2/3 ›」（作者 10-28：「新版本与旧版本是并行的……改名叫版本1、版本2」；单子 order-fe-reroll-version-deck 第 6 条）：和卡上那张卡组同一份
+    状态——这里换一版，卡组跟着翻（`liveVersionPick` 写会话里那一份）。~~「版 1 2」一版一颗~~：卡上是左右翻，这里同一个样子、小一号，提示色那一档同卡上。
+  */
+  const prev = versions.at >= 2 ? versions.ids[versions.at - 2] : null;
+  const next = versions.at < versions.ids.length ? versions.ids[versions.at] : null;
   return (
-    <span data-live-versions="" role="group" aria-label="这一处的各版" className="flex shrink-0 items-center gap-0.5">
-      <span aria-hidden className="px-0.5 text-[12px] text-[#a0958a]">
-        版
+    <span
+      data-live-versions=""
+      role="group"
+      aria-label="这一处的几个版本"
+      // 胶囊条上一格一格的宽是量过的（放不下按 `useFold` 收）：这一格和从前「版 1 2」差不多宽，字小一号、两颗 18px，不把批阅那一组挤进「···」。
+      className="flex h-5 shrink-0 items-center rounded-full bg-[#fbf0d9] pl-1.5 text-[#8b5716] shadow-[inset_0_0_0_1px_#efdcbc]"
+    >
+      <span aria-hidden className="text-[11px] leading-none">
+        版本
       </span>
-      {versions.ids.map((itemId, index) => {
-        const on = index + 1 === versions.at;
-        return (
-          <button
-            key={itemId}
-            type="button"
-            aria-pressed={on}
-            // 名字里带「第几版」而不只是一个数字：它和左边那句「3/7」挨着，光一个「2」读屏念出来分不出说的是处还是版。
-            aria-label={`看第 ${index + 1} 版`}
-            onClick={() => session.liveVersionPick(itemId)}
-            className={`h-5 min-w-5 rounded-full px-1.5 text-[12px] tabular-nums transition-colors ${
-              on ? "bg-[#f2eee8] text-[#4d4540]" : "text-[#a0958a] hover:bg-[#f7f4ef] hover:text-[#5a5149]"
-            }`}
-          >
-            {index + 1}
-          </button>
-        );
-      })}
+      <button
+        type="button"
+        // 名字里带「第几版」：它和左边那句「3/7」挨着，光一个「‹」读屏念出来分不出说的是处还是版。
+        aria-label={prev === null ? "已经是第一版" : `看第 ${versions.at - 1} 版`}
+        disabled={prev === null}
+        onClick={() => prev !== null && session.liveVersionPick(prev)}
+        className="grid h-5 w-[18px] place-items-center rounded-full text-[13px] leading-none transition hover:bg-[#f3e2bf] disabled:opacity-30 disabled:hover:bg-transparent"
+      >
+        ‹
+      </button>
+      <span data-live-versions-at="" className="text-[11px] font-semibold leading-none tabular-nums">
+        {versions.at}/{versions.total}
+      </span>
+      <button
+        type="button"
+        aria-label={next === null ? "已经是最后一版" : `看第 ${versions.at + 1} 版`}
+        disabled={next === null}
+        onClick={() => next !== null && session.liveVersionPick(next)}
+        className="grid h-5 w-[18px] place-items-center rounded-full text-[13px] leading-none transition hover:bg-[#f3e2bf] disabled:opacity-30 disabled:hover:bg-transparent"
+      >
+        ›
+      </button>
     </span>
   );
 }
@@ -1086,7 +1101,7 @@ function StepButton({ label, glyph, onClick }: { label: string; glyph: string; o
  * ✓ ✕ ✎ 和多选）。**全书只有这一组**：~~胶囊上一组、卡上「第 i / N 处」那一行又一组~~（2026-10-05 胶囊并进卡里，两份合成这一份）。
  *
  * **每一颗都只是调卡登记上来的入口**（`session.liveDeck`，最终是 `decideCard`），这里不知道怎么应用、怎么放弃。待处理的那一条给「应用」
- * 「放弃」「重新抽卡」（~~「在此基础上修改」~~，作者 2026-10-11）；已应用、撤得回的给「撤销」，已拒绝的也给（作者 2026-10-11，
+ * 「放弃」「继续抽卡」（~~「在此基础上修改」~~，作者 2026-10-11）；已应用、撤得回的给「撤销」，已拒绝的也给（作者 2026-10-11，
  * `rejectionUndoable`）。没人登记这一条（`deck` 是 `null`）就只剩 ✓✓（前面还有待处理的时候）。
  *
  * 多选开着时（`batch`）作用于选中的那几条：名字跟着换成「应用选中的 3 条」，一条没选时按不下去；✓✓ 和撤销不摆（见 `DeckBatch`）。
@@ -1101,7 +1116,7 @@ function DeckButtons({
 }: {
   deck: LiveDeckHandle | null;
   /**
-   * 别处一趟批量正在走：会话上一趟「一起采纳」（✓✓ 或多选 ✓，`session.liveApplying`），或卡上多选「重新抽卡」那一趟。那条链跑在头一条
+   * 别处一趟批量正在走：会话上一趟「一起采纳」（✓✓ 或多选 ✓，`session.liveApplying`），或卡上多选「继续抽卡」那一趟。那条链跑在头一条
    * 那张卡的面板里，光标这一条的入口常常是另一张卡登记的，`deck.busy` 不知道那边在跑——不拦的话走着的时候几颗还亮着、按得下去。
    */
   locked: boolean;
@@ -1126,7 +1141,7 @@ function DeckButtons({
         {/* 点一下就逐条放弃（作者 2026-10-11）。~~开理由框，理由套到选中的每一条~~。 */}
         <DeckButton label={`放弃${suffix}`} glyph="✕" disabled={off} onClick={batch.onReject} />
         {dialog !== "revise" && (
-          <DeckButton label={`重新抽卡${suffix}`} glyph={<Glyph name="reroll" />} disabled={off} onClick={() => onDialog("revise")} />
+          <DeckButton label={`继续抽卡${suffix}`} glyph={<Glyph name="reroll" />} disabled={off} onClick={() => onDialog("revise")} />
         )}
       </span>
     );
@@ -1191,11 +1206,11 @@ function DeckButtons({
         />
       )}
       {/*
-        「重新抽卡」（作者 2026-10-11：「这个功能也同步到live mode上栏中，笔的icon改为重试的icon」）。~~✎「在此基础上修改」~~。图标是
+        「继续抽卡」（作者 2026-10-11：「这个功能也同步到live mode上栏中，笔的icon改为重试的icon」）。~~✎「在此基础上修改」~~。图标是
         一整个顺时针的环（`ui.tsx` 的 `reroll`），和后面那颗「撤销」（往左的钩）一眼分得开——两颗可能同时在这一排上。
       */}
       {deck !== null && deck.revise !== null && dialog !== "revise" && (
-        <DeckButton label="重新抽卡" glyph={<Glyph name="reroll" />} disabled={locked} onClick={() => onDialog("revise")} />
+        <DeckButton label="继续抽卡" glyph={<Glyph name="reroll" />} disabled={locked} onClick={() => onDialog("revise")} />
       )}
       {deck !== null && deck.undo !== null && (
         // 图标同正文按钮条、大纲工具栏那两颗（`ui.tsx` 的 `undo`）。~~字符 `↶`~~：作者 10-07「换个比例正常一点的」。
@@ -1223,7 +1238,7 @@ function DeckButton({
   onClick: () => void;
 }) {
   /*
-    自动模式在跑（作者 10-21「运行期间用户不能干预」）：胶囊上这一排（应用、一次同意、放弃、重新抽卡、撤销，多选那一组同样）都灰掉，悬停说怎么停。
+    自动模式在跑（作者 10-21「运行期间用户不能干预」）：胶囊上这一排（应用、一次同意、放弃、继续抽卡、撤销，多选那一组同样）都灰掉，悬停说怎么停。
     替身拍板走的是登记表里那只手，不经过这几颗。转圈的那一颗照转（替身正在按的那一条）。
   */
   const autoRunning = useAutoRunning();
@@ -1244,7 +1259,7 @@ function DeckButton({
 }
 
 /**
- * 「重新抽卡」那一句话（作者 2026-10-11；~~「在此基础上修改」~~）。框里写的是**给 AI 的一句话**（「这段再收一点」），和侧栏卡上那个框
+ * 「继续抽卡」那一句话（作者 2026-10-11；~~「在此基础上修改」~~）。框里写的是**给 AI 的一句话**（「这段再收一点」），和侧栏卡上那个框
  * 同一种话、同一条发送路（`decideCard` 的 `revise`）。**可以不写**：不写也按得下去，替作者发的那一句在发送路那一头补（`REROLL_DEFAULT`）。
  * ~~没写字发不出去~~。键盘：⌘/Ctrl+Enter 发出去（空着也发），Esc 取消。
  */
@@ -1267,10 +1282,10 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
   return (
     <div className="mt-2">
       {/* 抬头同侧栏卡上那个框（CONTROL 2026-10-11 定）。 */}
-      <p className="mb-1 text-[12px] font-medium leading-5 text-[#5a5149]">重新抽卡</p>
+      <p className="mb-1 text-[12px] font-medium leading-5 text-[#5a5149]">继续抽卡</p>
       <textarea
-        aria-label="重新抽卡"
-        placeholder="想让它怎么改？可以不写，直接重抽"
+        aria-label="继续抽卡"
+        placeholder="想让它怎么改？可以不写，直接再抽一版"
         className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
         rows={2}
         autoFocus
@@ -1284,7 +1299,7 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
           className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
           onClick={() => onSend(text)}
         >
-          重新抽卡
+          继续抽卡
         </button>
         <button
           type="button"

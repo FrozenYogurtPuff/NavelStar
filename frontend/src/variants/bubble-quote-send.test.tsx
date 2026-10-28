@@ -11,7 +11,7 @@ import { VariantA } from "./VariantA";
  * 气泡引用块的发送那一半，走真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩（同 `live-panel-deck.test.tsx`），
  * 判据落在**真的出到线上的那一份** `forwardedProps.quote` 上（作者 10-11）：
  *
- * - 卡那一路——卡上「重新抽卡」写一句 / 不写字、「让 agent 按新原文重出」不写字直接发出去、live 面板上的「重新抽卡」、多选「重新抽卡」逐条
+ * - 卡那一路——卡上「继续抽卡」写一句 / 不写字、「让 agent 按新原文重出」不写字直接发出去、live 面板上的「继续抽卡」、多选「继续抽卡」逐条
  *   （~~「在此基础上修改」、✎~~，作者 10-11 改名）：都带这一张卡，
  *   字是那张卡头上显示的那个标题（`data-card-title`）；
  * - 方向那一路——点 AI 给的方向、「其他：我自己说」：都带那一块方向（工具调用 id、几个标题连起来）；
@@ -122,7 +122,7 @@ function stub(items: ChangeItemView[]): Call[] {
         if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
         chats += 1;
         const threadId = (init?.headers as Record<string, string> | undefined)?.["x-agent-thread-id"];
-        // 晚一点回完：多选「重新抽卡」要等前一轮回完才发下一轮。
+        // 晚一点回完：多选「继续抽卡」要等前一轮回完才发下一轮。
         await new Promise((resolve) => setTimeout(resolve, 30));
         return new Response(
           [
@@ -206,7 +206,7 @@ async function enter(n: number) {
 }
 
 describe("气泡引用块 · 卡那一路（都经 onRefine）", () => {
-  it("卡上「重新抽卡」（~~「在此基础上修改」~~）写一句发出去：带这张卡（id、卡头上那个标题）；这一轮气泡顶上「卡片：<标题>」，下面是那句话", async () => {
+  it("卡上「继续抽卡」（~~「在此基础上修改」~~）写一句发出去：带这张卡（id、卡头上那个标题）；这一轮气泡顶上「卡片：<标题>」，下面是那句话", async () => {
     const calls = stub(three());
     open();
     await cardsShown();
@@ -214,9 +214,9 @@ describe("气泡引用块 · 卡那一路（都经 onRefine）", () => {
     // 卡头上显示的那个（正文改写那一类，名字是它改的那一章）。
     expect(title).toBe("第3章 青绫纸");
 
-    fireEvent.click(within(card("a")).getByRole("button", { name: "重新抽卡" }));
-    fireEvent.change(within(card("a")).getByLabelText("重新抽卡"), { target: { value: "还是个二次元社恐笨蛋宅女" } });
-    fireEvent.click(within(card("a")).getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(card("a")).getByRole("button", { name: "继续抽卡" }));
+    fireEvent.change(within(card("a")).getByLabelText("继续抽卡"), { target: { value: "还是个二次元社恐笨蛋宅女" } });
+    fireEvent.click(within(card("a")).getByRole("button", { name: "继续抽卡" }));
 
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
     expect(chats(calls)[0]).toEqual({ text: "还是个二次元社恐笨蛋宅女", quote: { kind: "card", targetId: "a", label: title } });
@@ -225,15 +225,15 @@ describe("气泡引用块 · 卡那一路（都经 onRefine）", () => {
     expect(bubble.textContent).toBe(`卡片：${title}还是个二次元社恐笨蛋宅女`);
   });
 
-  it("卡上「重新抽卡」不写字直接发：发的是替作者说的那一句，照样带这张卡、气泡顶上照样「卡片：<标题>」", async () => {
+  it("卡上「继续抽卡」不写字直接发：发的是替作者说的那一句，照样带这张卡、气泡顶上照样「卡片：<标题>」", async () => {
     // CONTROL 10-11：引用那一格只在接 `onRefine` 的那个回调里加，默认那句也经它发——这里守的就是「没写字那一下也走同一个口子」。
     const calls = stub(three());
     open();
     await cardsShown();
     const title = titleOf("a");
 
-    fireEvent.click(within(card("a")).getByRole("button", { name: "重新抽卡" }));
-    fireEvent.click(within(card("a")).getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(card("a")).getByRole("button", { name: "继续抽卡" }));
+    fireEvent.click(within(card("a")).getByRole("button", { name: "继续抽卡" }));
 
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
     expect(chats(calls)[0]).toEqual({ text: "换一种写法，重新出一版。", quote: { kind: "card", targetId: "a", label: title } });
@@ -247,41 +247,45 @@ describe("气泡引用块 · 卡那一路（都经 onRefine）", () => {
 
     fireEvent.click(await within(card("b")).findByRole("button", { name: "让 agent 按新原文重出" }));
     await act(async () => undefined);
-    fireEvent.click(within(card("b")).getByRole("button", { name: "重新抽卡" }));
+    // 卡头上那个标题先记下：发出去以后卡组翻到「正在抽」那一页（单子 order-fe-reroll-version-deck 第 4 条），那张卡的标题就不在屏幕上了。
+    const quoted = cardQuote("b");
+    fireEvent.click(within(card("b")).getByRole("button", { name: "继续抽卡" }));
 
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
-    expect(chats(calls)[0]?.quote).toEqual(cardQuote("b"));
+    expect(chats(calls)[0]?.quote).toEqual(quoted);
     expect(String(chats(calls)[0]?.text)).toContain("外面仿得再像");
-    await waitFor(() => expect(liveQuotes()).toEqual([`卡片：${titleOf("b")}`]));
+    await waitFor(() => expect(liveQuotes()).toEqual([`卡片：${quoted.label}`]));
   });
 
-  it("live 面板上的「重新抽卡」（~~✎~~，胶囊那一颗，同走 decideCard）：带当前那一条", async () => {
+  it("live 面板上的「继续抽卡」（~~✎~~，胶囊那一颗，同走 decideCard）：带当前那一条", async () => {
     const calls = stub(three());
     open();
     await cardsShown();
     await enter(3);
+    const quoted = cardQuote("a");
 
-    fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡" }));
-    fireEvent.change(dialog().getByLabelText("重新抽卡"), { target: { value: "这段再收一点" } });
-    fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
+    fireEvent.click(within(deck()).getByRole("button", { name: "继续抽卡" }));
+    fireEvent.change(dialog().getByLabelText("继续抽卡"), { target: { value: "这段再收一点" } });
+    fireEvent.click(dialog().getByRole("button", { name: "继续抽卡" }));
 
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
-    expect(chats(calls)[0]).toEqual({ text: expect.stringContaining("这段再收一点"), quote: cardQuote("a") });
+    expect(chats(calls)[0]).toEqual({ text: expect.stringContaining("这段再收一点"), quote: quoted });
   });
 
-  it("多选「重新抽卡」（~~✎~~）逐条各发一轮：每一轮带各自那一条", async () => {
+  it("多选「继续抽卡」（~~✎~~）逐条各发一轮：每一轮带各自那一条", async () => {
     const calls = stub(three());
     open();
     await cardsShown();
     await enter(3);
     fireEvent.click(within(panel()).getByRole("button", { name: "多选" }));
     fireEvent.click(within(panel()).getByRole("button", { name: "全选" }));
-    fireEvent.click(within(deck()).getByRole("button", { name: "重新抽卡选中的 3 条" }));
-    fireEvent.change(dialog().getByLabelText("重新抽卡"), { target: { value: "再收一点" } });
-    fireEvent.click(dialog().getByRole("button", { name: "重新抽卡" }));
+    const quoted = ["a", "b", "c"].map(cardQuote);
+    fireEvent.click(within(deck()).getByRole("button", { name: "继续抽卡选中的 3 条" }));
+    fireEvent.change(dialog().getByLabelText("继续抽卡"), { target: { value: "再收一点" } });
+    fireEvent.click(dialog().getByRole("button", { name: "继续抽卡" }));
 
     await waitFor(() => expect(chats(calls)).toHaveLength(3));
-    expect(chats(calls).map((chat) => chat.quote)).toEqual([cardQuote("a"), cardQuote("b"), cardQuote("c")]);
+    expect(chats(calls).map((chat) => chat.quote)).toEqual(quoted);
   });
 });
 

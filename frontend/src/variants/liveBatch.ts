@@ -27,8 +27,8 @@ export function batchStopNote({
 }: {
   /** 开头那半句，接「第 k / n 条」：「批量采纳停在选中的」「一次同意停在」。 */
   lead: string;
-  /** ~~`"修改"`~~：多选那一颗作者 2026-10-11 改叫「重新抽卡」。 */
-  verb: "采纳" | "重新抽卡";
+  /** ~~`"修改"`~~：多选那一颗作者 2026-10-11 改叫「继续抽卡」。 */
+  verb: "采纳" | "继续抽卡";
   index: number;
   total: number;
   place: number;

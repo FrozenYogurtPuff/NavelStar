@@ -3,6 +3,7 @@ import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
   getTombstone,
+  rejectVersions,
   resetChangeItemPayload,
   revertChangeItem,
   setChangeItemStatus,
@@ -75,6 +76,8 @@ import { Chevron, Glyph } from "../ui";
 import { chainedLock } from "../chainLock";
 import { GLOBAL_LOCK_PROPOSAL_TITLE, LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
+import { familyOf, outcomeNoteShown, rootOf } from "./versionFamilies";
+import { VersionDeck, VersionStub, type DeckPageInfo, type VersionDeckState } from "./VersionDeck";
 
 /**
  * 变更清单 —— agent 提议改什么，作者逐条决定。
@@ -398,7 +401,7 @@ export type ChangeListPanelProps = {
    */
   summaryHeaderOnly?: boolean;
   /**
-   * 「重新抽卡」（~~「在此基础上继续修改」~~，作者 2026-10-11）：作者在这一条卡上写的那句话（没写就是 `REROLL_DEFAULT`），送进对话（L7）。
+   * 「继续抽卡」（~~「在此基础上继续修改」~~，作者 2026-10-11）：作者在这一条卡上写的那句话（没写就是 `REROLL_DEFAULT`），送进对话（L7）。
    *
    * **这一层不发消息**：发送口是 `runtime.thread.append`，per-thread，
    * 只在 `CollabThread` 里边（裁决 Q3）。这里只交出「基于哪一条」和「作者写了什么」。
@@ -412,7 +415,12 @@ export type ChangeListPanelProps = {
    *
    * 不传 = 这一格不摆那两个入口（历史那一处、测试里只看卡片长相的那几处）。
    */
-  onRefine?: (itemId: string, text: string) => void;
+  onRefine?: (itemId: string, text: string, knownVersionIds: readonly string[]) => void;
+  /**
+   * 版本卡组那一层（作者 10-28 继续抽卡几版并行；单子 order-fe-reroll-version-deck）：翻到哪一版、正在抽的那几页，会话里那一份（`VersionDeckState`）。
+   * 只画一条的面板（`onlyItemId`）拿它把一家几版画成一张卡组；不给就照旧一条一张卡。
+   */
+  versions?: VersionDeckState;
   /**
    * 「看上一版 / 看新一版」：滚到侧栏里另一版那张卡并闪一下。
    *
@@ -574,9 +582,12 @@ const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
 /**
- * 卡上那一行按钮：比 `BUTTON` 收一档（作者 2026-09-23：「侧边卡片的预览面积进一步缩小」），应用 / 放弃 / 重新抽卡
- * 在一张侧栏卡的宽度里排得成一行。~~应用 / 放弃 / 改一改 / 在此基础上修改~~（作者 2026-10-11 后两颗合成「重新抽卡」）。
+ * 卡上那一行按钮：比 `BUTTON` 收一档（作者 2026-09-23：「侧边卡片的预览面积进一步缩小」），应用 / 放弃 / 继续抽卡
+ * 在一张侧栏卡的宽度里排得成一行。~~应用 / 放弃 / 改一改 / 在此基础上修改~~（作者 2026-10-11 后两颗合成「继续抽卡」）。
  */
+/** 弱一档的字按钮（卡组里的「舍弃全部」：不抢「应用本版」）。 */
+const WEAK_CARD_BUTTON = "rounded px-1 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e] disabled:cursor-not-allowed disabled:text-[#c9c2b8]";
+
 const CARD_BUTTON =
   "rounded-md border border-[#d8cfc4] bg-white px-2 py-0.5 text-[12px] leading-5 text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
@@ -663,7 +674,7 @@ type UndoNote = "modified" | "unwritten" | "unrecorded" | { refused: string };
 */
 
 /**
- * 「重新抽卡」那个框（作者 2026-10-11；原来是「在此基础上继续修改」，L7，作者 09-17）：把一句话交给 AI 再出一版，**一定产生新的一条**，
+ * 「继续抽卡」那个框（作者 2026-10-11；原来是「在此基础上继续修改」，L7，作者 09-17）：把一句话交给 AI 再出一版，**一定产生新的一条**，
  * 新旧两版并排摆着，采纳一版另一版自动作废。那句话**可以不写**：不写就发 `REROLL_DEFAULT`。
  *
  * ~~和 `ItemEdit`（「改一改」）长得像，做的是相反的两件事，别合成一个：合成一个的话，作者按下去之前不知道自己会得到哪一种结果~~
@@ -676,7 +687,7 @@ type ItemRefine = {
   /** 框里写着什么。受控值，父层持有——同 `ItemEdit`，`Item` 挂不住 hook。 */
   text: string;
   /**
-   * 这一次开框的由头：`""` = 作者自己点的「重新抽卡」；非空 = 「让 agent 按
+   * 这一次开框的由头：`""` = 作者自己点的「继续抽卡」；非空 = 「让 agent 按
    * 新原文重出」那一句（自带现在的原文），发的时候接在作者写的话前面。
    *
    * 两处共用一个框，不做成两套——作者 09-18 说的是同一件事（「基于上一条提议修改，可以
@@ -687,7 +698,7 @@ type ItemRefine = {
   change: (text: string) => void;
   cancel: () => void;
   /**
-   * 把一句话（和由头）当成「重新抽卡」发出去。**卡上框里那颗「重新抽卡」和胶囊上的「重新抽卡」都走它**（经 `decideCard`），
+   * 把一句话（和由头）当成「继续抽卡」发出去。**卡上框里那颗「继续抽卡」和胶囊上的「继续抽卡」都走它**（经 `decideCard`），
    * 不各拼一份——没写字时替作者补那一句（`REROLL_DEFAULT`）也只在这里补。
    */
   submit: (item: ChangeItemView, text: string, lead: string) => void;
@@ -743,25 +754,18 @@ type ItemActions = {
   /** 恢复 AI 原稿（`POST …/payload/reset`，作者 10-15 第 4 条）。卡上那颗「恢复 AI 原稿」。 */
   resetToAi: (item: ChangeItemView) => void;
   /**
-   * 「重新抽卡」（作者 2026-10-11；原「在此基础上继续修改」，L7）。`null` = 上层没接这条路，卡上不摆这个入口。
+   * 「继续抽卡」（作者 2026-10-11；原「在此基础上继续修改」，L7）。`null` = 上层没接这条路，卡上不摆这个入口。
    */
   refine: ItemRefine | null;
-  /**
-   * 这一条的上一版 / 新一版是哪一条（L7）。两头都可能没有。
-   *
-   * **只认后端记的 `derivedFromItemId`**，不在这一层按「同一类、同一目标」自己认亲：
-   * 那样认出来的是「碰巧改同一处的两条候选」，而两版并排说的是「作者点了继续修改，
-   * AI 照他那句话又出了一版」。前者天天有，后者才是这一行要说的事。
-   *
-   * 认不出来的那一头回 `null`——**指回来的那一条必须此刻真在这份清单里**：卡上摆一行
-   * 「看上一版」，点下去屏幕上什么都不动，比不摆这一行更糟。
-   */
-  lineage: (item: ChangeItemView) => { previous: string | null; next: string | null };
+  /*
+    ~~`lineage`：这一条的上一版 / 新一版是哪一条（L7），只认 `derivedFromItemId`~~——作者 10-28 起一家几版收进一张卡组（`VersionDeck`），认哪一家
+    只认后端那两格（`versionRootId` / `versionNumber`）。
+  */
   /** 滚到侧栏里另一版那张卡并闪一下。`null` = 上层没给这条路，互指那一行就不画。 */
   reveal: ((itemId: string) => void) | null;
   /**
    * 一条「已作废」的，是被哪一条顶掉的：同组、或者同一条血缘上**此刻采纳着**的那一条（后端采纳时就是按这两样顶的，
-   * `change_set.update_status`）。**只认此刻真在这份清单里的**，同 `lineage`；找不到是 `null`，卡上就不摆「看那一版」。
+   * `change_set.update_status`）。**只认此刻真在这份清单里的**；找不到是 `null`，卡上就不摆「看那一版」。
    */
   supersededBy: (item: ChangeItemView) => string | null;
   /*
@@ -998,22 +1002,28 @@ function Item({
   timePoint,
   actions,
   place,
+  deck,
 }: {
   item: ChangeItemView;
   work: WorkText;
   timePoint: ChangeListPanelProps["timePoint"];
   actions: ItemActions;
   place?: ItemPlace;
+  /**
+   * 这张卡是版本卡组里的一页（`VersionDeck`）：按钮说「应用本版」「舍弃本版」（作者 10-28：~~应用这一版 / 放弃这一版~~），这一家还有两版以上待处理时
+   * 末尾一颗弱一档的「舍弃全部」。不在卡组里的卡照旧「应用」「放弃」。
+   */
+  deck?: DeckPageInfo;
 }) {
   /**
-   * 自动模式在跑（作者 10-21「运行期间用户不能干预」）：这张卡上作者点得到的几颗——应用那几颗、放弃、重新抽卡、按新原文重出——都灰掉，悬停
+   * 自动模式在跑（作者 10-21「运行期间用户不能干预」）：这张卡上作者点得到的几颗——应用那几颗、放弃、继续抽卡、按新原文重出——都灰掉，悬停
    * `AUTO_RUNNING_TITLE`（~~「自动模式进行中，关掉「自动模式」就停」~~，10-26 起没有那颗开关）。替身拍板走的是登记表里那只手（`LiveDeckSlot`），不经过这几颗，不受影响。排在下面那个分支前面：
    * hook 不能跟着状态换路。
    */
   const autoRunning = useAutoRunning();
   // 「还等着拿主意」读的是 `awaitsDecision`；已处理的走另一个组件（同一个卡框）。
   if (!awaitsDecision(item.status)) {
-    return <SettledItem item={item} work={work} actions={actions} />;
+    return <SettledItem item={item} work={work} actions={actions} deck={deck} />;
   }
 
   // **判定永远对着作者当前的作品算**，展开里那几条也一样（§二 命门）。`place` 从头到尾
@@ -1051,7 +1061,7 @@ function Item({
   const editing = actions.unsavedEdits.has(item.id);
   /**
    * 锁定（作者 10-21）：它动到的东西锁着（`lockOfItem`）——采纳那几颗（应用、仍然应用、就用这一处、连同它依赖的那几条一起采纳）灰掉、悬停说
-   * 「已锁定，解锁后才能应用」，标题旁一颗小锁；「放弃」「重新抽卡」照常。作者解了锁，下一次渲染就按得下去。
+   * 「已锁定，解锁后才能应用」，标题旁一颗小锁；「放弃」「继续抽卡」照常。作者解了锁，下一次渲染就按得下去。
    */
   const lockTitle = lockOfItem(item, work, chain);
   const locking = lockTitle !== null;
@@ -1149,7 +1159,6 @@ function Item({
             {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
               <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
             )}
-            <LineageLinks item={item} actions={actions} />
           </>
         }
       />
@@ -1193,7 +1202,6 @@ function Item({
       {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
         <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
       )}
-      <LineageLinks item={item} actions={actions} />
       {verdict.outcome === "ambiguous" && (
         // 目标不止一处：列出各处让作者指（**不猜**）。这是一次决定，不收进「展开」里。
         <ul className="mt-2 space-y-1.5">
@@ -1233,10 +1241,10 @@ function Item({
               title={adoptTitle}
               onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply }))}
             >
-              应用
+              {deck === undefined ? "应用" : "应用本版"}
             </button>
             {/*
-              ~~「改一改」：从 agent 的原话开始就地改（拿不到原话的结构族不摆）~~——作者 2026-10-11 并进「重新抽卡」，见 `ItemRefine` 上头。
+              ~~「改一改」：从 agent 的原话开始就地改（拿不到原话的结构族不摆）~~——作者 2026-10-11 并进「继续抽卡」，见 `ItemRefine` 上头。
             */}
           </>
         )}
@@ -1280,7 +1288,7 @@ function Item({
               </button>
             )}
             {/*
-              和「重新抽卡」共用同一个框（作者 09-18；~~「在此基础上继续修改」~~，作者 10-11 改名）；那句自带原文的话当**由头**传进去，
+              和「继续抽卡」共用同一个框（作者 09-18；~~「在此基础上继续修改」~~，作者 10-11 改名）；那句自带原文的话当**由头**传进去，
               不塞进框里让作者看。这一颗作者 10-11 没提，不动。
             */}
             <button
@@ -1352,7 +1360,7 @@ function Item({
           title={autoTitle}
           onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "reject" }))}
         >
-          放弃
+          {deck === undefined ? "放弃" : "舍弃本版"}
         </button>
         {/*
           「重新抽卡」（作者 2026-10-11：「卡片上的『改一改』和『在此基础上修改』合并为『重新抽卡』，点击时输入可选文本框」）。框没开的时候
@@ -1367,7 +1375,13 @@ function Item({
             title={autoTitle}
             onClick={stopRow(() => actions.refine?.begin(item))}
           >
-            重新抽卡
+            继续抽卡
+          </button>
+        )}
+        {/* 这一家还有两版以上待处理：末尾一颗弱一档的「舍弃全部」（作者 10-28：~~都不要~~），后端 `reject-versions`。 */}
+        {deck !== undefined && deck.pendingCount >= 2 && (
+          <button type="button" data-reject-versions="" className={`${WEAK_CARD_BUTTON} ml-auto`} disabled={busy} title={autoTitle} onClick={stopRow(deck.rejectAll)}>
+            舍弃全部
           </button>
         )}
       </div>
@@ -1690,10 +1704,13 @@ function SettledItem({
   item,
   work,
   actions,
+  deck,
 }: {
   item: ChangeItemView;
   work: WorkText;
   actions: ItemActions;
+  /** 版本卡组里的一页：已拒绝的那一版撤回叫「放回待处理」（单子 order-fe-reroll-version-deck 第 3 条）。 */
+  deck?: DeckPageInfo;
 }) {
   // 走到这里的都不是 `pending`（`Item` 按 `awaitsDecision` 分的岔）。
   const status = item.status as Exclude<ChangeStatus, "pending">;
@@ -1724,7 +1741,8 @@ function SettledItem({
           : { of: "missing", detail: show.detail };
   /** 段号那一路的落点话（T4），同待处理那张卡（展开之后才摆）。 */
   const paragraphLabel = paragraphTargetLabel(item);
-  const outcomeNote = typeof item.outcomeNote === "string" && item.outcomeNote !== "" ? item.outcomeNote : null;
+  // 旧书里存着的「重新抽卡后自动拒绝」照现在的叫法说（`outcomeNoteShown`），库里不改。
+  const outcomeNote = typeof item.outcomeNote === "string" && item.outcomeNote !== "" ? outcomeNoteShown(item.outcomeNote) : null;
   return (
     <CardFrame
       item={item}
@@ -1763,7 +1781,6 @@ function SettledItem({
               {outcomeNote}
             </p>
           )}
-          <LineageLinks item={item} actions={actions} />
         </>
       }
       footer={
@@ -1777,7 +1794,7 @@ function SettledItem({
                   disabled={actions.busyId !== null}
                   onClick={stopRow(() => decideCard(actions.hands, item, { kind: "undo" }))}
                 >
-                  撤回
+                  {deck !== undefined && item.status === "rejected" ? "放回待处理" : "撤回"}
                 </button>
               )}
               {/*
@@ -2005,7 +2022,7 @@ function LiveDeckSlot({
   const register = actions.liveDeck;
   /*
     失败的那一条（找不到 / 认不出）卡上一颗按钮都没有（作者 2026-09-23 P1），胶囊停在它身上也一样：预览中途变得用不上的那一条胶囊上
-    写「失败」（P6），旁边再摆「放弃」「重新抽卡」就是两处说法不一。
+    写「失败」（P6），旁边再摆「放弃」「继续抽卡」就是两处说法不一。
   */
   const pending = item.status === "pending" && !actions.failed.has(item.id);
   const handle: LiveDeckHandle = {
@@ -2052,61 +2069,16 @@ function LiveDeckSlot({
   return null;
 }
 
-/**
- * 两版互指那一行（L7，作者 2026-09-17 选定的那个样子）。
- *
- * 作者原话：新一版挂在他发「继续修改」之后 AI 的那一轮回答里，**旧卡留在原处**，不把
- * 两张卡挪到一起；两张卡各加一行互指，点了滚过去（prd 第 42 行）。理由是他自己给的：
- * 对话顺序不乱。
- *
- * 所以这里画的只有「那一行」——**两张卡在哪儿，这一层一个字都不管**。卡本来就长在提
- * 它的那一次工具调用底下（`CollabRound` 的 `Reply`），新一版长在新那一轮里是自然的结果，
- * 不是这里搬过去的。
- *
- * 跳过去走上层给的 `reveal`（最终是 `revealProposedItem`：找卡 + 滚过去 + 闪一下），
- * **不另写第二份**：主界面上点一处 diff 回侧栏走的也是它，同一件事两份实现迟早一份滚
- * 得准一份滚不准。
- */
-function LineageLinks({ item, actions }: { item: ChangeItemView; actions: ItemActions }) {
-  const reveal = actions.reveal;
-  if (reveal === null) return null;
-  const { previous, next } = actions.lineage(item);
-  if (previous === null && next === null) return null;
-  return (
-    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] leading-5">
-      {/*
-        两头各画各的，**不是二选一**：一条链上中间那一版两头都有（作者对着新一版又说了
-        一次），它上下都得跳得过去。
-      */}
-      {previous !== null && (
-        <button
-          type="button"
-          data-lineage="previous"
-          className="text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
-          onClick={stopRow(() => reveal(previous))}
-        >
-          由上一版改出 · 看上一版
-        </button>
-      )}
-      {next !== null && (
-        <button
-          type="button"
-          data-lineage="next"
-          className="text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
-          onClick={stopRow(() => reveal(next))}
-        >
-          已有新一版 · 看新一版
-        </button>
-      )}
-    </div>
-  );
-}
+/*
+  ~~`LineageLinks`：两版互指那一行（L7，作者 2026-09-17）——「由上一版改出 · 看上一版」「已有新一版 · 看新一版」~~。作者 10-28：「新版本与旧版本是并行的，
+  而不是替代关系，改名叫版本1、版本2，取消新/旧的说法」「新版本直接显示在提议卡片的右侧，呈横向<>切换风格」——一家几版收进一张卡组（`VersionDeck`）。
+*/
 
 /**
- * 「重新抽卡」那个框（作者 2026-10-11；原「在此基础上继续修改」，L7）。
+ * 「继续抽卡」那个框（作者 2026-10-11；原「在此基础上继续修改」，L7；作者 10-28：~~重新抽卡~~ → 继续抽卡，抽出来的是同一处的下一个版本，和前几版并列）。
  *
- * 框里写的是**给 AI 的一句话**（作者举的例子：「这段再收一点」），不是改这一条的内容。**可以不写**：不写直接按「重新抽卡」，
- * 替作者发 `REROLL_DEFAULT`（补那一句在 `submit` 里，胶囊上那一路也经它）。~~「送出去」~~ → 「重新抽卡」：同一个词说同一件事，
+ * 框里写的是**给 AI 的一句话**（作者举的例子：「这段再收一点」），不是改这一条的内容。**可以不写**：不写直接按「继续抽卡」，
+ * 替作者发 `REROLL_DEFAULT`（补那一句在 `submit` 里，胶囊上那一路也经它）。~~「送出去」~~ → 「继续抽卡」：同一个词说同一件事，
  * 按钮名和打开它的那一颗一样。
  */
 function Refine({
@@ -2122,17 +2094,17 @@ function Refine({
   return (
     <div className="mt-2">
       {/* 抬头（CONTROL 2026-10-11 定）：框是干什么的，一眼看得出；读屏名同一个词（下面那个输入框）。 */}
-      <p className="mb-1 text-[12px] font-medium leading-5 text-[#5a5149]">重新抽卡</p>
+      <p className="mb-1 text-[12px] font-medium leading-5 text-[#5a5149]">继续抽卡</p>
       {redo && (
-        // 作者得知道这一下会替他说什么，否则「重新抽卡」是一颗黑箱按钮。那一整段原文不摆，
+        // 作者得知道这一下会替他说什么，否则「继续抽卡」是一颗黑箱按钮。那一整段原文不摆，
         // 摆的是它要干的事。
         <p className="mb-1 text-[12px] leading-5 text-[#81766d]">
           会让 agent 按现在的原文重出一版。想补一句为什么，写在下面（可以不写）。
         </p>
       )}
       <textarea
-        aria-label="重新抽卡"
-        placeholder="想让它怎么改？可以不写，直接重抽"
+        aria-label="继续抽卡"
+        placeholder="想让它怎么改？可以不写，直接再抽一版"
         className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
         rows={2}
         value={refine.text}
@@ -2152,7 +2124,7 @@ function Refine({
             decideCard(hands, item, { kind: "revise", text: refine.text, lead: refine.lead }),
           )}
         >
-          重新抽卡
+          继续抽卡
         </button>
         <button type="button" className={BUTTON} onClick={stopRow(refine.cancel)}>
           取消
@@ -2529,6 +2501,7 @@ export function ChangeListPanel({
   workGeneration = 0,
   saveStatus,
   onRefine,
+  versions,
   onRevealItem,
   preview,
   cardOrder = NO_CARD_ORDER,
@@ -2556,6 +2529,14 @@ export function ChangeListPanel({
   }
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
+  /** 读回来过几次（换一份清单算一次）：卡组拿它认「抽完了、读回来了，还没有新的一版」（`VersionDeck` 的 `loads`）。 */
+  const loadCount = useRef(0);
+  const loads = useMemo(() => {
+    loadCount.current += 1;
+    return loadCount.current;
+    // 只跟着清单那一份变。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemsBySet]);
   /**
    * 卡上写名字用的那一份作品：书（`bookWork`）外加「这条对话里还待处理的提议新铸的那几样叫什么」（单子 fe-pending-names）——一条提议指着
    * 同一轮刚提、还没应用的新节点 / 新章……时，卡上写它的标题（还没应用），不说「书里没有的…」。判定一概不看那一格，整个面板都用这一份。
@@ -2580,9 +2561,9 @@ export function ChangeListPanel({
   const [refused, setRefused] = useState<Record<string, string>>({});
   // ~~`editing`：「改一改」那个框开在哪一条上~~（作者 2026-10-11 撤了）。
   /**
-   * 「重新抽卡」那个框开在哪一条上、里面写着什么。`null` = 没开。
+   * 「继续抽卡」那个框开在哪一条上、里面写着什么。`null` = 没开。
    *
-   * `lead` 是这一次开框的**由头**：`""` 是作者自己点「重新抽卡」；非空是
+   * `lead` 是这一次开框的**由头**：`""` 是作者自己点「继续抽卡」；非空是
    * 「让 agent 按新原文重出」那一处——那句话（带着现在的原文）要接在作者写的话前面
    * 一起发出去。**两处共用这一个框**，不做成两套（作者 09-18 的话是同一件事：基于上一条
    * 提议改，可以添加理由）。
@@ -3197,6 +3178,25 @@ export function ChangeListPanel({
    * ~~顺带记下作者写的那句为什么（P2）：空串就不发那一格~~——理由框撤了，这里一句话都不收。不发而不是发空串：后端「不带那一格时原来
    * 那句不会被清掉」，空串是一次真的写入（撤回一次拒绝时后端会把那句清掉，见 `revert_status`）。
    */
+  /**
+   * 「舍弃全部」（作者 10-28：~~都不要~~；单子 order-fe-reroll-version-deck 第 3 条）：这一家还待处理的几版一起拒（后端 `reject-versions`，一个事务，
+   * 理由「舍弃全部」）。同「舍弃本版」那一路：转圈、记下、重读、叫一声。
+   */
+  const rejectAll = (item: ChangeItemView) => {
+    setDiscarding(item.id);
+    void (async () => {
+      try {
+        const answered = await rejectVersions(item.id);
+        if (!answered.ok) setFailure(answered.failure.detail);
+        const reading = reload(afterWrite(answered.ok));
+        if (answered.ok) onDecision?.();
+        await reading;
+      } finally {
+        setDiscarding((held) => (held === item.id ? null : held));
+      }
+    })();
+  };
+
   const discard = (item: ChangeItemView, onEnd?: (end: AdoptEnd) => void) => {
     // 按下去到落定（记下、重读回来）之间，胶囊 / live 面板上那一颗「放弃」转圈（`settling`）。
     setDiscarding(item.id);
@@ -3219,7 +3219,7 @@ export function ChangeListPanel({
 
   /*
     ~~`edit`：就地改写（「改一改」）。一条 `PATCH …/payload`，回来的那一条就地换掉本地这一条、不重读~~——作者 2026-10-11 把「改一改」
-    从卡上撤了（并进「重新抽卡」，见 `ItemRefine` 上头）。10-15 第 4 条起改字回到主界面上、直接在 diff 上改（`proposalEdits.ts`），存的还是
+    从卡上撤了（并进「继续抽卡」，见 `ItemRefine` 上头）。10-15 第 4 条起改字回到主界面上、直接在 diff 上改（`proposalEdits.ts`），存的还是
     那一条 PATCH；卡上只留「作者改过」、看 AI 原稿、恢复 AI 原稿。
   */
 
@@ -3594,14 +3594,14 @@ export function ChangeListPanel({
   };
 
   /**
-   * 「重新抽卡」（作者 2026-10-11；原「在此基础上继续修改」，L7）。
+   * 「继续抽卡」（作者 2026-10-11；原「在此基础上继续修改」，L7）。
    *
    * **送完就把框关掉、字清掉**：这句话已经出去了，留在框里作者会以为还没发——要等 AI 那一轮回来才有东西看，框不关的话屏幕上没有
    * 任何一处说它发出去了。
    *
    * **没写字就替作者说那一句**（`REROLL_DEFAULT`，CONTROL 2026-10-11 定）：作者 10-11 要「输入可选文本框」，一个字不写直接重抽。
    * ~~**空话不发**：`trim()` 之后没字就什么都不做（「继续修改」没带话等于让 AI 猜他要什么），连同按钮上的 `disabled={empty}` 两道~~
-   * ——两道都撤了。补那一句只在这里：卡上框里那一颗、胶囊上那一颗都经这里发（胶囊多选批量自己拼「（批量重新抽卡 i/n）」前缀，前缀
+   * ——两道都撤了。补那一句只在这里：卡上框里那一颗、胶囊上那一颗都经这里发（胶囊多选批量自己拼「（批量继续抽卡 i/n）」前缀，前缀
    * 后面的那一句它自己补，见 `LiveProgressCard`）。
    */
   const refine: ItemRefine | null =
@@ -3629,7 +3629,9 @@ export function ChangeListPanel({
             const said = text === "" && lead === "" ? REROLL_DEFAULT : text;
             // 框开在这一条上就关掉（胶囊那一侧发的时候，侧栏这一格可能根本没开）。
             setRefining((held) => (held !== null && held.itemId === item.id ? null : held));
-            onRefine(item.id, [lead, said].filter((part) => part !== "").join("\n"));
+            // 点的那一刻这一家已经有哪几版：卡组拿它认「抽出来的新那一版」是哪一条（`VersionDrawing.knownIds`）。
+            const known = familyOf(Object.values(itemsBySet).flat(), item).map((one) => one.id);
+            onRefine(item.id, [lead, said].filter((part) => part !== "").join("\n"), known.length === 0 ? [item.id] : known);
             /*
               裁决 Q3 把「再要一版之后」列进了要重读的时机（从前挂在 `askAgain` 上，那条路
               现在并进了这里）。
@@ -3642,47 +3644,24 @@ export function ChangeListPanel({
           },
         };
 
-  /**
-   * 这一条的上一版 / 新一版（L7）。
-   *
-   * 两头都要求**那一条此刻真在这份清单里**（见 `ItemActions.lineage`）。新一版取最后
-   * 一条：作者可以对着同一版连着说两次，那时最近的那一条才是他要看的；取第一条会把他
-   * 领回一版更早的改法。
-   */
-  const lineage = (item: ChangeItemView): { previous: string | null; next: string | null } => {
-    const all = Object.values(itemsBySet).flat();
-    const from = item.derivedFromItemId ?? null;
-    const derived = all.filter((entry) => (entry.derivedFromItemId ?? null) === item.id);
-    return {
-      previous: from !== null && all.some((entry) => entry.id === from) ? from : null,
-      next: derived.length === 0 ? null : derived[derived.length - 1].id,
-    };
-  };
+  /*
+    ~~`lineage`：这一条的上一版 / 新一版（L7），卡上「看上一版 / 看新一版」~~——作者 10-28：「新版本与旧版本是并行的……取消新/旧的说法」，一家几版
+    收进一张卡组（`VersionDeck`），翻页就是在几版之间走。
+  */
 
-  /** 见 `ItemActions.supersededBy`：同组、或同一片血缘（`derivedFromItemId` 两头连着的那一片）里此刻采纳着的那一条。 */
+  /**
+   * 见 `ItemActions.supersededBy`：同组、或同一家（`versionRootId` 一样；~~`derivedFromItemId` 两头连着的那一片~~，be 514bda6 起后端给了哪一家）
+   * 里此刻采纳着的那一条。
+   */
   const supersededBy = (item: ChangeItemView): string | null => {
-    const all = Object.values(itemsBySet).flat();
-    const family = new Set([item.id]);
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const entry of all) {
-        if (family.has(entry.id)) continue;
-        const from = entry.derivedFromItemId ?? null;
-        const joined =
-          (from !== null && family.has(from)) ||
-          all.some((one) => family.has(one.id) && (one.derivedFromItemId ?? null) === entry.id);
-        if (joined) {
-          family.add(entry.id);
-          grew = true;
-        }
-      }
-    }
-    const holder = all.find(
-      (entry) =>
-        entry.id !== item.id &&
-        entry.status === "adopted" &&
-        (entry.variantGroup === item.variantGroup || family.has(entry.id)),
-    );
+    const holder = Object.values(itemsBySet)
+      .flat()
+      .find(
+        (entry) =>
+          entry.id !== item.id &&
+          entry.status === "adopted" &&
+          (entry.variantGroup === item.variantGroup || rootOf(entry) === rootOf(item)),
+      );
     return holder?.id ?? null;
   };
 
@@ -3722,7 +3701,6 @@ export function ChangeListPanel({
       adoptTogether: (itemIds, onEnd, onStep) => adoptTogether(itemIds, onEnd, onStep, onCardTogether?.(itemIds) ?? null),
     },
     liveDeck: liveDeck ?? null,
-    lineage,
     reveal: onRevealItem ?? null,
     supersededBy,
     preview,
@@ -3833,6 +3811,30 @@ export function ChangeListPanel({
             one.id,
             work,
           );
+    /*
+      一家几版（单子 order-fe-reroll-version-deck）：版本 1 那张卡原来的位置画整张卡组，后来几版在各自那一轮里只剩一行（`VersionStub`）。版本 1 不在清单
+      上了（删了那一轮）就是在场的最早那一版当头。胶囊那一头的登记由卡组这一份报全家（每一版都可能是正文里正画着的那一版）。
+    */
+    const family = versions === undefined ? [one] : familyOf(listed, one);
+    const head = family[0] ?? one;
+    if (versions !== undefined && head.id !== one.id) return <VersionStub item={one} head={head} />;
+    const drawing = versions !== undefined && family.some((member) => member.id in versions.drawings);
+    if (versions !== undefined && (family.length > 1 || drawing)) {
+      return (
+        <>
+          <DeckSlots items={family} work={work} actions={actions} placeOf={(itemId) => (itemId === one.id ? place : undefined)} />
+          <VersionDeck
+            family={family}
+            state={versions}
+            loads={loads}
+            onRejectAll={rejectAll}
+            renderPage={(page, info) => (
+              <Item item={page} work={work} timePoint={timePoint} actions={actions} place={page.id === one.id ? place : undefined} deck={info} />
+            )}
+          />
+        </>
+      );
+    }
     return (
       <ul className="space-y-2">
         <DeckSlots items={[one]} work={work} actions={actions} placeOf={() => place} />

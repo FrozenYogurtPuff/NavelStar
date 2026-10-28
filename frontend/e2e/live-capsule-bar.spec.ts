@@ -171,7 +171,7 @@ async function shoot(page: Page, name: string, full = false) {
 
 /** 「提议列表」那张卡里一颗胶囊的按钮都没有；抬头只有标题和收起箭头。 */
 async function expectCardHasNoCapsule(page: Page) {
-  for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "重新抽卡", "撤销", "退出 live mode", "进入 live mode"]) {
+  for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "继续抽卡", "撤销", "退出 live mode", "进入 live mode"]) {
     await expect(card(page).getByRole("button", { name, exact: true })).toHaveCount(0);
   }
   await expect(card(page).getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
@@ -182,7 +182,7 @@ async function expectCardHasNoCapsule(page: Page) {
 }
 
 for (const surface of ["创作", "故事计划", "世界观"] as const) {
-  test(`${surface}：四种样子（没有 / 待处理 N 条 + 进入 / 在 live 里整段上色 / 退出回去）；在 live 里 ‹ › 走得动、✓ 采纳得了、换页胶囊条还在、重新抽卡的框整块看得见`, async ({
+  test(`${surface}：四种样子（没有 / 待处理 N 条 + 进入 / 在 live 里整段上色 / 退出回去）；在 live 里 ‹ › 走得动、✓ 采纳得了、换页胶囊条还在、继续抽卡的框整块看得见`, async ({
     page,
     world,
   }) => {
@@ -229,11 +229,11 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     await capsule(page).getByRole("button", { name: "上一处", exact: true }).click();
     await expect(count(page)).toHaveText("1/3");
 
-    // 重新抽卡的框：贴着胶囊条底下，整块看得见（不被裁、落在窗口里）。
+    // 继续抽卡的框：贴着胶囊条底下，整块看得见（不被裁、落在窗口里）。
     await goTo(page, surface);
-    await capsule(page).getByRole("button", { name: "重新抽卡", exact: true }).click();
+    await capsule(page).getByRole("button", { name: "继续抽卡", exact: true }).click();
     const dialog = page.locator("[data-live-deck-dialog]");
-    await expect(dialog.getByRole("textbox", { name: "重新抽卡" })).toBeFocused();
+    await expect(dialog.getByRole("textbox", { name: "继续抽卡" })).toBeFocused();
     const placed = await dialog.evaluate((node) => {
       const r = node.closest("[data-live-strip]")!.getBoundingClientRect();
       const b = document.querySelector("[data-live-bar]")!.getBoundingClientRect();
@@ -338,14 +338,14 @@ async function stepTo(page: Page, at: number, then?: () => Promise<void>) {
  */
 async function twoVersionsAtThird(page: Page) {
   const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
-  await stepTo(page, 3, () => expect(deck.getByRole("button", { name: "重新抽卡", exact: true })).toBeEnabled({ timeout: 2_000 }));
-  await deck.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  await stepTo(page, 3, () => expect(deck.getByRole("button", { name: "继续抽卡", exact: true })).toBeEnabled({ timeout: 2_000 }));
+  await deck.getByRole("button", { name: "继续抽卡", exact: true }).click();
   const box = page.locator("[data-live-below] [data-live-deck-dialog]");
-  await box.getByLabel("重新抽卡").fill("再收一点「南市方向有火光」");
-  await box.getByRole("button", { name: "重新抽卡", exact: true }).click();
+  await box.getByLabel("继续抽卡").fill("再收一点「南市方向有火光」");
+  await box.getByRole("button", { name: "继续抽卡", exact: true }).click();
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(2, { timeout: 30_000 });
   await stepTo(page, 3, () =>
-    expect(capsule(page).getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 }),
+    expect(capsule(page).getByRole("group", { name: "这一处的几个版本" }).getByRole("button")).toHaveCount(2, { timeout: 2_000 }),
   );
 }
 
@@ -412,14 +412,14 @@ revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组�
     return m;
   };
 
-  // 第 2 档（200）：‹ 3/3 › 还在胶囊条上；「版」和 ✓ ✓✓ ✕ 重新抽卡进了「···」，摊开那一组在胶囊条底下、整块在窗口里，里面没有 ‹ ›。
+  // 第 2 档（200）：‹ 3/3 › 还在胶囊条上；「版」和 ✓ ✓✓ ✕ 继续抽卡进了「···」，摊开那一组在胶囊条底下、整块在窗口里，里面没有 ‹ ›。
   await squeeze(200);
   await settled(200, 2);
   await expect(capsule(page).getByRole("button", { name: "上一处", exact: true })).toBeVisible();
   await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toHaveCount(0);
-  await expect(capsule(page).getByRole("group", { name: "这一处的各版" })).toHaveCount(0);
+  await expect(capsule(page).getByRole("group", { name: "这一处的几个版本" })).toHaveCount(0);
   await toggle.click();
-  await expect(more.getByRole("group", { name: "这一处的各版" }).getByRole("button")).toHaveCount(2);
+  await expect(more.getByRole("group", { name: "这一处的几个版本" }).getByRole("button")).toHaveCount(2);
   await expect(more.getByRole("button", { name: "应用", exact: true })).toBeVisible();
   await expect(more.getByRole("button", { name: "下一处", exact: true })).toHaveCount(0);
   const placed = (await more.boundingBox())!;

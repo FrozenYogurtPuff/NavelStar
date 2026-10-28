@@ -1630,6 +1630,8 @@ describe("快速跳转导航条接进来", () => {
           return json(200, [
             {
               id: "item-9",
+              versionRootId: "item-9",
+              versionNumber: 1,
               setId: "s1",
               position: 0,
               kind: "text.replace",

@@ -541,23 +541,19 @@ describe("提议自己流过来", () => {
     arriveAndLocate(derived("v2", "v1", "c1", "青绫"));
 
     const capsule = screen.getByRole("group", { name: "live mode 导航" });
-    // 只有一版的时候整格不画，所以这两颗的存在本身也是判据。
-    expect(screen.getByRole("button", { name: "看第 2 版" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    // 只有一版的时候整格不画，所以这一格的存在本身也是判据。「版本 ‹ 2/2 ›」（10-28 起，~~「版 1 2」~~）。
+    const versions = within(capsule).getByRole("group", { name: "这一处的几个版本" });
+    expect(versions.querySelector("[data-live-versions-at]")?.textContent).toBe("2/2");
 
     act(() => {
-      screen.getByRole("button", { name: "看第 1 版" }).click();
+      within(versions).getByRole("button", { name: "看第 1 版" }).click();
     });
 
     // 变异点：切版本之后画的还是原来那一版——这三条一起红。
     expect(showingId()).toBe("v1");
     expect(document.body.textContent).toContain("夜巡");
-    expect(within(capsule).getByRole("button", { name: "看第 1 版" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(versions.querySelector("[data-live-versions-at]")?.textContent).toBe("1/2");
+    expect(within(versions).getByRole("button", { name: "看第 2 版" })).toBeEnabled();
   });
 
   it("胶囊不再为未看提示预留或渲染可缩小的格子", () => {
