@@ -3036,3 +3036,17 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 后端 `book_lock_target` 本来就是换算回原书量的，没错。
   - fe 门槛 @fe34ab7 GATE=PASS（e2e 534），刀 K1–K4 全红。
   - 演练 68ac412：拿锁跑 verify（vitest 7021）+ chain-lock / model-change-line 两份 e2e 共 5 条，全过。第一次跑到 verify 时 Claude Code 进程被杀，重跑的。
+- **10-28 合入 `c9daa25`（演练：main 47a866c 上摘 be `21284c9` / `f50b846` + fe `0f5c64e`）**：
+  - `9cbaf3d` / `8941266`（be，单子 order-be-keep-unrecorded-prose + fix1）：正文模型写好了、记进清单失败时，正文留在交接单上。
+    - collab `handoff` 加一列 `unrecorded_prose`，`_add_column`，user_version 仍是 2；作品库不动。
+    - 卡上：「正文写好了，没记进清单：<给作者的原因>」+ 小字怎么办 + 「写好的正文」（收着、点开看全文）+「再记一次」「复制正文」。
+    - 新接口 `POST /agent/threads/{thread}/handoffs/{id}/record`：照交接单现在的位置记，不调正文模型；只读锁定拒。
+    - 交接单上存给作者看的原因（`writer.author_reason`），回给对话模型的那句照旧。
+    - 「看写好的那一条」找不到卡时照清单那一路进预览（只在交接单卡这一路，不放进 `revealProposedItem`）。
+    - 有没记进去的正文时「批准，开始写」退成浅色「批准，重新写」。
+    - be 门槛 @f50b846 PASS（pytest 4060 / vitest 7022 / e2e 534），刀 11 + 7 把全红。
+  - `c9daa25`（fe，单子 order-fe-model-line-spec-race）：`model-change-line.spec` 的 `open()` 点开历史那一条后等气泡画出来再交回。
+    - 原来 `send` 先数 `before` 满负载时数到 0，`nth(0)` 指着第一轮等新那一轮的回复。
+    - 拉长读回对话的 GET：改前 3/3 红，改后 3/3 绿。只改这一份 spec。
+  - 门槛：演练 @8941266 整轮 FAIL，只红 `model-change-line.spec.ts:165`（上面那个时序洞）；pytest 4060 / vitest 7039 / e2e 538 过。c9daa25 只多那一份 spec，单跑 ×3 共 9 过。
+  - 合前 8000 安静 2 分钟，停 8000 备份四本书（`NavelStar-backups/*-20261028-113227-before-handoff-unrecorded-prose`，integrity ok）。合后起 8000，真书交接单接口带上 `unrecordedProse`。
