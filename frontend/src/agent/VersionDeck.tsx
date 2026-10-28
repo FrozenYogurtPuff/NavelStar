@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type WheelEvent } from "react";
 import type { ChangeItemView } from "../api/writes";
-import { STATUS_WORD, type CardStatus } from "../statusWords";
 import type { VersionDrawing } from "../types";
+import { ChangeLine } from "./ChangeLine";
 import type { Round } from "./rounds";
-import { isLaterVersion, rootOf, saidOf, type VersionVoice } from "./versionFamilies";
+import { isLaterVersion, rootOf, type VersionVoice } from "./versionFamilies";
 
 /**
  * 版本卡组（作者 10-28：「点击「继续抽卡」后……新版本直接显示在提议卡片的右侧，呈横向<>切换风格。如果有下一版本或上一版本，可以在边沿看到若隐若现的
@@ -12,22 +12,26 @@ import { isLaterVersion, rootOf, saidOf, type VersionVoice } from "./versionFami
  * （作者 10-28：~~应用这一版 / 重新抽卡 / 放弃这一版 / 都不要~~）。
  *
  * - 一家几版收进一张卡组，画在**版本 1 那张卡原来的位置**；后来几版在各自那一轮里只剩一行（`VersionStub`）。
- * - 抬头一颗醒目的翻页胶囊「‹ 版本 2 / 3 ›」（提示色那一档、13px 加粗、两颗按钮 28×28、到头那一侧淡掉）；有上一版 / 下一版时卡的左 / 右边沿露出一窄条
- *   （像一叠错开放的卡），点那一窄条也翻。横向滑 200ms，`prefers-reduced-motion` 时直接换；焦点在卡组上时 ← → 也翻；触控板横着划也翻。
- * - 每一页：一行「版本 N · 状态 · 这一版怎么来的」（版本 1「最初那一版」，后来的「你说：「…」」）；这一版的卡（内容、diff、按钮，照提议卡的画法，`page`
- *   交给面板画）；「AI 说」那一轮的回复（后来那几版才有，默认露三行）。
- * - 点「继续抽卡」：马上多一页「版本 N+1 · 正在抽……」并翻过去；出来了换成那一版；没抽出来写原因、「再抽一次」「放弃这一页」。
+ * - 抬头一颗醒目的翻页胶囊「‹ 版本 2 / 3 ›」，占满卡组的宽（作者 10-28 返修：「版本 a / b 的胶囊可以做成全宽，尺寸窄的时候居中，长的时候到了一定比例就
+ *   固定左对齐」）：提示色那一档、13px 加粗，‹ › 两颗 28×28 贴两端、到头那一侧淡掉；字在胶囊宽过 420px 时靠左、紧跟着 ‹（按胶囊自己的宽，容器查询），
+ *   不宽时居中。横向滑 200ms，`prefers-reduced-motion` 时直接换；焦点在卡组上时 ← → 也翻；触控板横着划也翻。~~有上一版 / 下一版时卡的左 / 右边沿露出
+ *   一窄条，点那一窄条也翻~~（作者 10-28 返修：「版本上下的卡片阴影感不对，有割裂感……现在有胶囊切换版本也行了」，拿掉）。
+ * - 每一页：后来那几版顶上靠右一个作者气泡，写作者在继续抽卡框里说的那一句（返修：「用户修改的建议，显示在版本开头的一行，使用类似用户回复的那种文本样式」）；
+ *   这一版的卡（内容、diff、按钮，照提议卡的画法，`page` 交给面板画）；「AI 说」那一轮的回复（后来那几版才有，默认露三行）。~~一行「版本 N · 状态 ·
+ *   这一版怎么来的」（版本 1「最初那一版」，后来的「你说：「…」」）~~：状态卡上有，作者的话进了气泡。
+ * - 点「继续抽卡」：马上多一页「版本 N+1 · 正在生成……」并翻过去——只到这一轮的第一个字为止（返修：「这个应该显示时长很短，因为也是流式实施加载输出文本
+ *   的」）：一有输出 AI 的话就流进「AI 说」、转圈缩成标题旁一个小点，提的改动出来了换成那一版，这一轮跑完小点消失；没抽出来写原因、「再抽一次」「放弃这一页」。
  * - 翻到哪一版是会话里那一份（`VersionDeckState.shown`，和正文里的 live、胶囊同一份），刷新回到最新那一版，不往后端写。
  */
 
-/** 会话那一层交过来的那几样（`ChangeListPanel` 的 `versions`）：翻到哪一版、翻、报这一家有哪几版、正在抽的那几页。 */
+/** 会话那一层交过来的那几样（`ChangeListPanel` 的 `versions`）：翻到哪一版、翻、报这一家有哪几版、正在生成的那几页。 */
 export type VersionDeckState = {
   /** 每一家翻到哪一版（版本 1 的 id → 那一版的 id）；没翻过的不在里面，看最新那一版。 */
   readonly shown: Readonly<Record<string, string>>;
   readonly show: (rootId: string, itemId: string) => void;
   /** 这一家有哪几版（胶囊那边换版本时会话要知道换的是哪一家）。 */
   readonly noteFamily: (rootId: string, memberIds: readonly string[]) => void;
-  /** 正在抽的那几页，按「在哪一版上点的继续抽卡」认（`derivedFromItemId`）。 */
+  /** 正在生成的那几页，按「在哪一版上点的继续抽卡」认（`derivedFromItemId`）。 */
   readonly drawings: Readonly<Record<string, VersionDrawing>>;
   readonly dropDrawing: (derivedFromItemId: string) => void;
   readonly redraw: (derivedFromItemId: string) => void;
@@ -53,7 +57,7 @@ export const useVersionThread = (): VersionThread => useContext(VersionThreadCon
 /** 一页上的按钮要知道的：这一家还有几版待处理（≥ 2 才给「舍弃全部」）、「舍弃全部」那一下。 */
 export type DeckPageInfo = { readonly pendingCount: number; readonly rejectAll: () => void };
 
-/** 卡组里的一页：一版，或者正在抽的那一页。 */
+/** 卡组里的一页：一版，或者正在生成的那一页。 */
 type Page = { readonly of: "version"; readonly item: ChangeItemView } | { readonly of: "drawing"; readonly from: string; readonly drawing: VersionDrawing };
 
 /** 抽完了、读回来之后等多久还没有新的一版就说「没抽出来」。 */
@@ -61,13 +65,16 @@ const DONE_GRACE_MS = 3000;
 
 const pageId = (page: Page): string => (page.of === "version" ? page.item.id : `drawing:${page.from}`);
 
-/** 翻页胶囊：提示色那一档（`#fbf0d9` 底配 `#8b5716` 字，同交接单「待批准」那一颗），13px 加粗，左右两颗 28×28。 */
-const PAGER = "inline-flex items-center rounded-full bg-[#fbf0d9] text-[#8b5716] shadow-[inset_0_0_0_1px_#efdcbc]";
+/**
+ * 翻页胶囊：提示色那一档（`#fbf0d9` 底配 `#8b5716` 字，同交接单「待批准」那一颗），13px 加粗，左右两颗 28×28。占满卡组的宽，自己是容器（`@container`）：
+ * 字按胶囊自己的宽排，不按窗口——侧栏拖宽拖窄、窗口不变时照样对。
+ */
+const PAGER = "@container flex w-full items-center rounded-full bg-[#fbf0d9] text-[#8b5716] shadow-[inset_0_0_0_1px_#efdcbc]";
 const PAGER_BUTTON =
-  "inline-grid h-7 w-7 place-items-center rounded-full text-[15px] leading-none transition hover:bg-[#f3e2bf] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
-/** 边沿那一窄条：后面那一张卡露出来的边，淡一点、带一点阴影。 */
-const EDGE =
-  "absolute top-3 bottom-3 w-2 border border-[#d8c9b0] bg-[#ece2d1] shadow-[0_1px_4px_rgba(80,60,30,0.18)] transition hover:bg-[#e3d5bf]";
+  "inline-grid h-7 w-7 shrink-0 place-items-center rounded-full text-[15px] leading-none transition hover:bg-[#f3e2bf] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
+/** 「版本 2 / 3」：胶囊不宽时居中；宽过 420px 靠左、紧跟着 ‹，左边留 14px（作者：「长的时候到了一定比例就固定左对齐（左侧要有一些空间）」）。 */
+const PAGER_LABEL = "min-w-0 flex-1 truncate px-1 text-center text-[13px] font-semibold leading-7 tabular-nums @min-[420px]:pl-3.5 @min-[420px]:text-left";
+/* ~~边沿那一窄条（`EDGE`）：后面那一张卡露出来的边~~——作者 10-28 返修嫌割裂，拿掉。 */
 
 export function VersionDeck({
   family,
@@ -93,9 +100,15 @@ export function VersionDeck({
 
   // 在这一家某一版上点的继续抽卡（几页可以同时在抽：批量继续抽卡）。
   const drawings = Object.entries(state.drawings).filter(([from]) => memberIds.includes(from));
+  /*
+    正在生成那几页 AI 已经说了的话，按那一句拟好的话是哪一号记：这一轮跑完、新那一版还没读回来那一会儿 `thread.running` 已经空了——不记着，那一页就从「AI 说」
+    缩回「正在生成」，像又从头来了一遍；没抽出来那一页也留着它。
+  */
+  const heard = useRef(new Map<number, string>());
+  if (thread.running !== null && thread.running.answer.trim() !== "") heard.current.set(thread.running.requestId, thread.running.answer.trim());
   /**
    * 抽完了的那一刻面板读回来过几次、是什么时候：之后又读回来了还没有新的一版，就是没抽出来。那一轮停下的那一声和重读谁先到不一定——重读先到、之后
-   * 再没读的话，等 3 秒也算（不让「正在抽」那一页一直转）。
+   * 再没读的话，等 3 秒也算（不让「正在生成」那一页一直转）。
    */
   const doneAt = useRef(new Map<number, { loads: number; time: number }>());
   const [, setTick] = useState(0);
@@ -138,13 +151,13 @@ export function VersionDeck({
     if (page.of === "drawing") newestDrawing = index;
   });
   const chosen = pages.findIndex((page) => page.of === "version" && page.item.id === explicit);
-  // 正在抽的那一页一出来就翻过去（单子第 4 条）；作者之后自己翻走了就照他翻的。翻过的版本不在了（删了那一轮）就看最新那一版。
+  // 正在生成的那一页一出来就翻过去（单子第 4 条）；作者之后自己翻走了就照他翻的。翻过的版本不在了（删了那一轮）就看最新那一版。
   const [drawingSeen, setDrawingSeen] = useState<string | null>(null);
   const drawingKey = newestDrawing < 0 ? null : pageId(pages[newestDrawing]);
   const followDrawing = drawingKey !== null && drawingSeen !== drawingKey;
   /*
     翻到哪一版**只认会话里那一份**（`state.shown`）：胶囊上换了版本、「看这一版」，卡组都得跟着翻——这一层自己再记一份「作者翻到了哪一版」，那一份就会盖住
-    别处换的（~~本地记着翻到的那一页~~）。只有正在抽的那几页不在会话里，作者翻到它们时这里记一下（`drawingPick`）。
+    别处换的（~~本地记着翻到的那一页~~）。只有正在生成的那几页不在会话里，作者翻到它们时这里记一下（`drawingPick`）。
   */
   const [drawingPick, setDrawingPick] = useState<string | null>(null);
   const pickedDrawing = drawingPick === null ? -1 : pages.findIndex((page) => pageId(page) === drawingPick);
@@ -222,38 +235,34 @@ export function VersionDeck({
       onKeyDown={onKeyDown}
       onWheel={onWheel}
     >
-      <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="mb-1.5">
         <div role="group" aria-label="这一处的几个版本" data-version-pager="" className={PAGER}>
           <button type="button" aria-label={at > 0 ? `看${label(at - 1)}` : "已经是第一版"} title={at > 0 ? `看${label(at - 1)}` : undefined} disabled={at === 0} className={PAGER_BUTTON} onClick={() => go(at - 1)}>
             ‹
           </button>
-          <span data-version-pager-label="" className="px-1 text-[13px] font-semibold leading-7 tabular-nums">
+          <span data-version-pager-label="" className={PAGER_LABEL}>
             版本 {number(at)} / {total}
           </span>
           <button type="button" aria-label={at < total - 1 ? `看${label(at + 1)}` : "已经是最后一版"} title={at < total - 1 ? `看${label(at + 1)}` : undefined} disabled={at === total - 1} className={PAGER_BUTTON} onClick={() => go(at + 1)}>
             ›
           </button>
         </div>
-        <PageMeta page={current} number={number(at)} voice={current.of === "version" ? thread.voices.get(current.item.id) ?? null : null} />
       </div>
-      <div className="relative px-2.5">
-        {at > 0 && (
-          <button type="button" tabIndex={-1} data-version-edge="prev" aria-label={`看${label(at - 1)}`} className={`${EDGE} left-0 rounded-l-lg border-r-0`} onClick={() => go(at - 1)} />
-        )}
-        {at < total - 1 && (
-          <button type="button" tabIndex={-1} data-version-edge="next" aria-label={`看${label(at + 1)}`} className={`${EDGE} right-0 rounded-r-lg border-l-0`} onClick={() => go(at + 1)} />
-        )}
-        <div ref={pageRef} key={pageId(current)} data-version-page={pageId(current)}>
-          {current.of === "version" ? (
-            <>
-              <ul className="space-y-2">{renderPage(current.item, info)}</ul>
-              <Voice voice={thread.voices.get(current.item.id) ?? null} />
-            </>
-          ) : (
+      <div ref={pageRef} key={pageId(current)} data-version-page={pageId(current)}>
+        {current.of === "version" ? (
+          <>
+            {isLaterVersion(current.item) && <AuthorSaid text={thread.voices.get(current.item.id)?.said ?? ""} />}
+            <ul className="space-y-2">{renderPage(current.item, info)}</ul>
+            <Voice voice={thread.voices.get(current.item.id) ?? null} />
+          </>
+        ) : (
+          <>
+            <AuthorSaid text={current.drawing.said} />
             <DrawingPage
               drawing={current.drawing}
               number={number(at)}
-              answer={thread.running !== null && thread.running.requestId === current.drawing.requestId ? thread.running.answer : ""}
+              answer={heard.current.get(current.drawing.requestId) ?? ""}
+              live={thread.running !== null && thread.running.requestId === current.drawing.requestId}
               timedOut={outOfTime(current.drawing)}
               onRedraw={() => redraw(current.from)}
               onDrop={() => {
@@ -261,71 +270,79 @@ export function VersionDeck({
                 setDrawingPick(null);
               }}
             />
-          )}
-        </div>
+          </>
+        )}
       </div>
     </div>
   );
 }
 
-/** 「版本 N · 状态 · 这一版怎么来的」那一行（版本几在胶囊上，这里说状态和来历）。 */
-function PageMeta({ page, number, voice }: { page: Page; number: number; voice: VersionVoice | null }) {
-  if (page.of === "drawing") {
-    return (
-      <span data-version-meta="" className="text-[12px] leading-5 text-[#8a7f75]">
-        {page.drawing.state === "failed" ? "没抽出来" : "正在抽……"}
-        {page.drawing.said !== "" && <> · 你说：「{page.drawing.said}」</>}
-      </span>
-    );
-  }
-  const item = page.item;
-  const status = STATUS_WORD[item.status as CardStatus] ?? "";
-  const origin = number === 1 || !isLaterVersion(item) ? "最初那一版" : voice !== null && voice.said !== "" ? `你说：「${voice.said}」` : null;
+/*
+  ~~「版本 N · 状态 · 这一版怎么来的」那一行（`PageMeta`：版本 1「最初那一版」，后来的「你说：「…」」）~~——作者 10-28 返修：状态卡上已经有，作者的话进了
+  页面顶上的气泡（`AuthorSaid`），拿掉。
+*/
+
+/**
+ * 后来那几版页面顶上，作者在继续抽卡框里说的那一句（没写就是替作者说的那一句），靠右一个小气泡（作者 10-28 返修：「用户修改的建议，显示在版本开头的一行，
+ * 使用类似用户回复的那种文本样式区别开来」）。样子照对话里作者那句话的气泡（`CollabRound` 的 `UserBubble`：同底色、同圆角），字小一号；前面不加「你说：」。
+ */
+function AuthorSaid({ text }: { text: string }) {
+  if (text === "") return null;
   return (
-    <span data-version-meta="" className="min-w-0 text-[12px] leading-5 text-[#8a7f75]">
-      <span data-version-status={item.status} className="font-medium text-[#5c554e]">
-        {status}
-      </span>
-      {origin !== null && <> · {origin}</>}
-    </span>
+    <div className="mb-1.5 flex justify-end">
+      <p data-version-said="" className="min-w-0 max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-[#ebe2d4] px-2.5 py-1.5 text-[12px] leading-5 text-[#3a332d]">
+        {text}
+      </p>
+    </div>
   );
 }
 
-/** 「AI 说」：这一版那一轮 AI 说的话（后来那几版才有；那一轮只提了改动没说话就不画）。默认露三行，「展开」看全文。 */
+/**
+ * 「AI 说」：这一版那一轮 AI 说的话（后来那几版才有；那一轮跑完了也没说话就不画）。默认露三行，「展开」看全文。那一轮还在跑时标题旁一个小点
+ * （「正在生成」那一圈转缩成的），跑完消失；这时候还没说话（先提了改动）也画出标题和那一点。
+ */
 function Voice({ voice }: { voice: VersionVoice | null }) {
   const [open, setOpen] = useState(false);
-  if (voice === null || voice.reply === "") return null;
-  return <Said text={voice.reply} open={open} onToggle={() => setOpen((was) => !was)} />;
+  if (voice === null || (voice.reply === "" && !voice.running)) return null;
+  return <Said text={voice.reply} live={voice.running} open={open} onToggle={() => setOpen((was) => !was)} />;
 }
 
-function Said({ text, open, onToggle }: { text: string; open: boolean; onToggle: (() => void) | null }) {
+function Said({ text, live, open, onToggle }: { text: string; live: boolean; open: boolean; onToggle: (() => void) | null }) {
   return (
     <div data-version-voice="" className="mt-2 rounded-lg bg-[#f7f3ec] px-2.5 py-1.5">
-      <div className="flex items-baseline gap-2">
+      <div className="flex items-center gap-2">
         <span className="text-[11px] font-medium leading-5 text-[#8d8277]">AI 说</span>
+        {live && <span role="status" aria-label="还在生成" data-version-voice-live="" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8b5716] motion-reduce:animate-none" />}
         {onToggle !== null && text.length > 60 && (
           <button type="button" data-version-voice-toggle="" className="text-[11px] text-[#8b5716] underline-offset-2 hover:underline" onClick={onToggle}>
             {open ? "收起" : "展开"}
           </button>
         )}
       </div>
-      <p className={`whitespace-pre-wrap break-words text-[13px] leading-6 text-[#4a433c] ${open ? "" : "line-clamp-3"}`}>{text}</p>
+      {text !== "" && <p className={`whitespace-pre-wrap break-words text-[13px] leading-6 text-[#4a433c] ${open ? "" : "line-clamp-3"}`}>{text}</p>}
     </div>
   );
 }
 
-/** 正在抽的那一页：进行中（AI 在说的话流进「AI 说」）；没抽出来写原因、「再抽一次」「放弃这一页」。 */
+/**
+ * 正在生成的那一页（~~正在抽~~，作者 10-28 返修改叫）：这一轮还一个字都没有时是「版本 N · 正在生成……」带转圈；一有输出就换掉——AI 的话流进「AI 说」、
+ * 转圈缩成标题旁一个小点（`live`），这一轮跑完小点消失。没抽出来写原因、「再抽一次」「放弃这一页」，AI 说过的话照样留着（它多半说了为什么没给）。
+ */
 function DrawingPage({
   drawing,
   number,
   answer,
+  live,
   timedOut,
   onRedraw,
   onDrop,
 }: {
   drawing: VersionDrawing;
   number: number;
+  /** 这一轮 AI 已经说了的话（跑完了也留着，见 `heard`）。 */
   answer: string;
+  /** 这一轮还在跑。 */
+  live: boolean;
   /** 那一轮回完了、读回来过了，还没有新的一版。 */
   timedOut: boolean;
   onRedraw: () => void;
@@ -333,29 +350,38 @@ function DrawingPage({
 }) {
   const failed = drawing.state === "failed" || timedOut;
   const why = drawing.state === "failed" ? (drawing.why ?? "这一轮没有回完") : "这一轮没有给出新的一版";
+  if (!failed && answer !== "") {
+    return (
+      <div data-version-drawing="running">
+        <Said text={answer} live={live} open={false} onToggle={null} />
+      </div>
+    );
+  }
   return (
-    <div data-version-drawing={failed ? "failed" : "running"} className="rounded-xl border border-dashed border-[#d8cfc4] bg-[#fdfaf4] px-3 py-3">
-      {failed ? (
-        <>
-          <p className="text-[13px] leading-6 text-[#9a5a00]">
-            没抽出来：{why}
+    <div data-version-drawing={failed ? "failed" : "running"}>
+      <div className="rounded-xl border border-dashed border-[#d8cfc4] bg-[#fdfaf4] px-3 py-3">
+        {failed ? (
+          <>
+            <p className="text-[13px] leading-6 text-[#9a5a00]">
+              没抽出来：{why}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <button type="button" className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]" onClick={onRedraw}>
+                再抽一次
+              </button>
+              <button type="button" className="rounded px-1 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e]" onClick={onDrop}>
+                放弃这一页
+              </button>
+            </div>
+          </>
+        ) : (
+          <p data-version-generating="" className="flex items-center gap-2 text-[13px] leading-6 text-[#5c554e]">
+            <span aria-hidden="true" className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-[#d8cfc4] border-t-[#8b5716]" />
+            版本 {number} · 正在生成……
           </p>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <button type="button" className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]" onClick={onRedraw}>
-              再抽一次
-            </button>
-            <button type="button" className="rounded px-1 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e]" onClick={onDrop}>
-              放弃这一页
-            </button>
-          </div>
-        </>
-      ) : (
-        <p className="flex items-center gap-2 text-[13px] leading-6 text-[#5c554e]">
-          <span aria-hidden="true" className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-[#d8cfc4] border-t-[#8b5716]" />
-          版本 {number} 正在抽……
-        </p>
-      )}
-      {answer.trim() !== "" && <Said text={answer.trim()} open={false} onToggle={null} />}
+        )}
+      </div>
+      {failed && answer !== "" && <Said text={answer} live={false} open={false} onToggle={null} />}
     </div>
   );
 }
@@ -378,12 +404,10 @@ export function VersionStub({ item, head }: { item: ChangeItemView; head: Change
   );
 }
 
-/** 「你说」那一句在一行里最多露几个字。 */
-const SAID_LIMIT = 24;
-
 /**
- * 继续抽卡那一轮在对话里折成的那一行（单子第 5 条）：「第 3 轮 · 继续抽卡：「再收一点」→ 版本 2」+「看这一版」（翻到它、滚到卡组）。点这一行看那一轮原样
- * （作者的话、过程、用量都在）。占的还是那一轮的位置（`data-round-index`）：快速跳转那一条、数轮次的照旧认得它。
+ * 继续抽卡那一轮在对话里折成的那一行：「第 2 轮 · 版本 2」（作者 10-28 返修：「显示内容太多了。直接显示第2轮·版本2就行」；~~「第 3 轮 · 继续抽卡：
+ * 「再收一点」→ 版本 2」+「看这一版」~~）。样子同换档、换模型那一行（`ChangeLine`，共用那一份），整行点得动：翻到那一版、滚到卡组。行尾一个小「▾」看
+ * 那一轮原样（作者的话、过程、用量都在）。占的还是那一轮的位置（`data-round-index`）：快速跳转那一条、数轮次的照旧认得它。
  */
 export function RerollLine({
   round,
@@ -398,26 +422,28 @@ export function RerollLine({
   onOpen: () => void;
   onShow: (item: ChangeItemView) => void;
 }) {
-  const said = saidOf(round.question);
-  const clipped = Array.from(said).length > SAID_LIMIT ? `${Array.from(said).slice(0, SAID_LIMIT).join("")}…` : said;
   const last = versions[versions.length - 1];
+  const open = `看第 ${ordinal} 轮原样`;
   return (
-    <article data-round-index={ordinal - 1} data-reroll-line={round.id} className="rounded-xl bg-[#f7f3ec] px-3 py-2 text-[12px] leading-5 text-[#6f655b]">
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <button
-          type="button"
-          aria-expanded={false}
-          data-reroll-open=""
-          title={said === "" ? undefined : said}
-          className="min-w-0 text-left transition hover:text-[#3f3934]"
-          onClick={onOpen}
-        >
-          第 {ordinal} 轮 · 继续抽卡{clipped !== "" && <>：「{clipped}」</>} → {versions.map((one) => `版本 ${one.versionNumber}`).join("、")}
-        </button>
-        <button type="button" data-version-show={last.id} className="text-[#8b5716] underline-offset-2 hover:underline" onClick={() => onShow(last)}>
-          看这一版
-        </button>
-      </div>
+    <article data-round-index={ordinal - 1} data-reroll-line={round.id}>
+      <ChangeLine
+        text={`第 ${ordinal} 轮 · ${versions.map((one) => `版本 ${one.versionNumber}`).join("、")}`}
+        attrs={{ "data-version-show": last.id }}
+        onClick={() => onShow(last)}
+        after={
+          <button
+            type="button"
+            aria-expanded={false}
+            aria-label={open}
+            title={open}
+            data-reroll-open=""
+            className="inline-grid h-5 w-5 shrink-0 place-items-center rounded text-[11px] leading-none text-[#a99e93] transition hover:bg-[#f1ebe2] hover:text-[#5c554e]"
+            onClick={onOpen}
+          >
+            ▾
+          </button>
+        }
+      />
     </article>
   );
 }

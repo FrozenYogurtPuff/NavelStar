@@ -247,7 +247,7 @@ describe("气泡引用块 · 卡那一路（都经 onRefine）", () => {
 
     fireEvent.click(await within(card("b")).findByRole("button", { name: "让 agent 按新原文重出" }));
     await act(async () => undefined);
-    // 卡头上那个标题先记下：发出去以后卡组翻到「正在抽」那一页（单子 order-fe-reroll-version-deck 第 4 条），那张卡的标题就不在屏幕上了。
+    // 卡头上那个标题先记下：发出去以后卡组翻到「正在生成」那一页（单子 order-fe-reroll-version-deck 第 4 条），那张卡的标题就不在屏幕上了。
     const quoted = cardQuote("b");
     fireEvent.click(within(card("b")).getByRole("button", { name: "继续抽卡" }));
 

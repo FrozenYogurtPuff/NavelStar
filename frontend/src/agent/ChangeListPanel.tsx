@@ -417,7 +417,7 @@ export type ChangeListPanelProps = {
    */
   onRefine?: (itemId: string, text: string, knownVersionIds: readonly string[]) => void;
   /**
-   * 版本卡组那一层（作者 10-28 继续抽卡几版并行；单子 order-fe-reroll-version-deck）：翻到哪一版、正在抽的那几页，会话里那一份（`VersionDeckState`）。
+   * 版本卡组那一层（作者 10-28 继续抽卡几版并行；单子 order-fe-reroll-version-deck）：翻到哪一版、正在生成的那几页，会话里那一份（`VersionDeckState`）。
    * 只画一条的面板（`onlyItemId`）拿它把一家几版画成一张卡组；不给就照旧一条一张卡。
    */
   versions?: VersionDeckState;

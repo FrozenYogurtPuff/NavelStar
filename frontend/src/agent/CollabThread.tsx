@@ -44,6 +44,7 @@ import {
 import { approveHandoffText, discardHandoff, fetchHandoffs, saveHandoff, type HandoffsLoad } from "../api/handoffs";
 import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
 import { foldedVersions, rootOf, versionVoices } from "./versionFamilies";
+import { ChangeLine } from "./ChangeLine";
 import { RerollLine, VersionThreadContext, type VersionThread } from "./VersionDeck";
 import { railResultLine, roundOutcome } from "./collabOutcome";
 import { continuationFor } from "./continuation";
@@ -341,7 +342,7 @@ export type CollabThreadProps = {
    */
   onPendingAskDone?: (id: number, outcome: AskOutcome) => void;
   /**
-   * 「看这一版」（继续抽卡折成的那一行、后来那几版留下的那一行）：卡组翻到 `itemId` 那一版（会话里那一份，`session.showVersion`）。滚到卡组这一格自己做。
+   * 「看这一版」（继续抽卡折成的那一行整行点、后来那几版留下的那一行）：卡组翻到 `itemId` 那一版（会话里那一份，`session.showVersion`）。滚到卡组这一格自己做。
    * 不给就只滚不翻。
    */
   onShowVersion?: (rootId: string, itemId: string) => void;
@@ -1317,7 +1318,7 @@ function PinnedThread({
   const railShown = transcriptMounted && !transcriptHidden && rounds.length >= 2;
   /*
     版本卡组那一层（作者 10-28 继续抽卡几版并行；单子 order-fe-reroll-version-deck）：后来那几版各是哪一轮出的、那一轮作者说了什么 / AI 说了什么
-    （`versionVoices`）；每一条是第几轮提的；正在跑的那一句拟好的话是哪一号、AI 正说到哪儿（卡组上「正在抽」那一页）；「看这一版」翻过去、滚到卡组。
+    （`versionVoices`）；每一条是第几轮提的；正在跑的那一句拟好的话是哪一号、AI 正说到哪儿（卡组上「正在生成」那一页）；「看这一版」翻过去、滚到卡组。
   */
   const voices = useMemo(() => versionVoices(rounds), [rounds]);
   const ordinals = new Map(
@@ -1976,8 +1977,8 @@ function PinnedThread({
                   (quote.kind === "card" ? renderProposedItem !== undefined : onPickDirection !== undefined);
                 const home = quote === null || !quoteDrawn ? null : quoteHome(rounds, quote);
                 /*
-                  继续抽卡那一轮（单子第 5 条）：这一轮只出了某一家后来的几版，整轮收进卡组，对话里折成一行「第 3 轮 · 继续抽卡：「…」→ 版本 2」+「看这一版」，
-                  点这一行看那一轮原样。~~新那一轮里另画一整张卡、旧卡「已有新一版 · 看新一版」~~（作者：「要把多版本重新抽卡归并成一个thread内的感觉」）。
+                  继续抽卡那一轮（单子第 5 条）：这一轮只出了某一家后来的几版，整轮收进卡组，对话里折成一行「第 2 轮 · 版本 2」（返修 fix1；~~「第 3 轮 · 继续
+                  抽卡：「…」→ 版本 2」+「看这一版」~~），点这一行翻到那一版，行尾「▾」看那一轮原样。~~新那一轮里另画一整张卡、旧卡「已有新一版 · 看新一版」~~（作者：「要把多版本重新抽卡归并成一个thread内的感觉」）。
                 */
                 const folded = renderProposedItem === undefined ? null : foldedVersions(round);
                 if (folded !== null && !unfolded.has(round.id)) {
@@ -2751,18 +2752,4 @@ function ModeChangeLine({ change }: { change: ModeChange }) {
  */
 function ModelChangeLine({ text }: { text: string }) {
   return <ChangeLine text={text} attrs={{ "data-model-change": "" }} />;
-}
-
-/**
- * 两轮之间那一行的画法（换档、换模型共用这一份，别另写）：小一号、淡色、左右两条细线。窄侧栏里字能折行、不冲出去（模型名常是一长串不带空格的，
- * `overflow-wrap: anywhere`）；两条细线至少留 12px，字再长也看得出是一行分隔。
- */
-function ChangeLine({ text, attrs }: { text: string; attrs: Readonly<Record<`data-${string}`, string>> }) {
-  return (
-    <p {...attrs} className="flex items-center gap-2 text-[11px] leading-4 text-[#a99e93]">
-      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-[#ebe4da]" />
-      <span className="min-w-0 text-center [overflow-wrap:anywhere]">{text}</span>
-      <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-[#ebe4da]" />
-    </p>
-  );
 }

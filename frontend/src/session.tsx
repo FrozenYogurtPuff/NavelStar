@@ -933,7 +933,7 @@ export type Session = {
   showVersion: (rootId: string, itemId: string) => void;
   /** 卡组报：这一家有哪几版（胶囊上换版本时，要知道换的是哪一家）。 */
   noteVersionFamily: (rootId: string, memberIds: readonly string[]) => void;
-  /** 卡组上正在抽的那几页（`VersionDrawing`），按在哪一版上点的继续抽卡认。 */
+  /** 卡组上正在生成的那几页（`VersionDrawing`），按在哪一版上点的继续抽卡认。 */
   versionDrawings: Readonly<Record<string, VersionDrawing>>;
   /** 那一页收掉（抽出来了，或者作者「放弃这一页」）。 */
   dropVersionDrawing: (derivedFromItemId: string) => void;
@@ -3222,7 +3222,7 @@ function SessionState({
   const askForRef = useRef(new Map<number, string | null>());
   /** 等着某一条「继续抽卡」（~~重新抽卡~~）那一轮结局的人（`waitForAsk`），按条目 id，先来先兑现。 */
   const askWaitersRef = useRef(new Map<string, ((outcome: AskOutcome) => void)[]>());
-  /** 版本卡组：每一家翻到哪一版（`versionShown`）、哪一版是哪一家的（卡组报上来，`noteVersionFamily`）、正在抽的那几页（`versionDrawings`）。 */
+  /** 版本卡组：每一家翻到哪一版（`versionShown`）、哪一版是哪一家的（卡组报上来，`noteVersionFamily`）、正在生成的那几页（`versionDrawings`）。 */
   const [versionShown, setVersionShown] = useState<Readonly<Record<string, string>>>({});
   /** 同一份的同步那一份：进入预览那一下（`enterPreview`）读它，不等下一次渲染。 */
   const versionShownRef = useRef(versionShown);
@@ -8803,7 +8803,7 @@ function SessionState({
         const requestId = ++pendingAskSequenceRef.current;
         askForRef.current.set(requestId, target.derivedFromItemId);
         setPendingAsk({ ...target, requestId });
-        // 继续抽卡：卡组马上多一页「正在抽」（单子第 4 条）。别的路拟的话（按新原文重出、方向）没有这一页。
+        // 继续抽卡：卡组马上多一页「正在生成」（单子第 4 条）。别的路拟的话（按新原文重出、方向）没有这一页。
         const from = target.derivedFromItemId;
         if (from !== null) {
           setVersionDrawings((was) => ({
@@ -9584,7 +9584,7 @@ function SessionState({
       liveOutlineOverview,
       liveNav,
       liveVersionNav,
-      // 版本卡组（单子 order-fe-reroll-version-deck）：漏掉哪个，卡组就停在上一帧——翻不过去、「正在抽」那一页不出来。
+      // 版本卡组（单子 order-fe-reroll-version-deck）：漏掉哪个，卡组就停在上一帧——翻不过去、「正在生成」那一页不出来。
       versionShown,
       versionDrawings,
       // 协作历史跟着 live 光标走（作者 2026-10-11）：漏掉它，协作格那一层看不见这一次请求。

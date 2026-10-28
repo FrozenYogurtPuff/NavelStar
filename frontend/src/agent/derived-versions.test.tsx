@@ -5,13 +5,21 @@ import type { UndoWork, WorkText } from "../changeList";
 import { useState } from "react";
 import type { VersionDrawing } from "../types";
 import { ChangeListPanel, type ChangeListPanelProps, type ChangePreview } from "./ChangeListPanel";
-import { VersionThreadContext, type VersionDeckState, type VersionThread } from "./VersionDeck";
+import { RerollLine, VersionThreadContext, type VersionDeckState, type VersionThread } from "./VersionDeck";
+import type { Round } from "./rounds";
+import type { VersionVoice } from "./versionFamilies";
 import * as cards from "./cardDecisions";
+import * as lines from "./ChangeLine";
 
 // 「应用本版」走的就是卡上原来那一路（单子判据：模块探针）：包住真的 `decideCard`，问卡组那一页按下去调没调它、带的是不是这一版。
 vi.mock("./cardDecisions", async (importOriginal) => {
   const real = await importOriginal<typeof import("./cardDecisions")>();
   return { ...real, decideCard: vi.fn(real.decideCard) };
+});
+// 继续抽卡折成的那一行和换档、换模型那一行是同一份画法（单子 fix1 第 4 条「共用那一份」）：包住真的 `ChangeLine`，问那一行是不是它画的。
+vi.mock("./ChangeLine", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./ChangeLine")>();
+  return { ...real, ChangeLine: vi.fn(real.ChangeLine) };
 });
 
 /**
@@ -301,14 +309,22 @@ type DeckSeen = Seen & { shown: [string, string][]; redrawn: string[]; dropped: 
  * 卡组那一路：同 `mount`，多给会话那一层（翻到哪一版、正在抽的那几页，`versions`）和对话那一层（`VersionThreadContext`）。翻到哪一版在这里用 state
  * 记着（同会话里那一份）。
  */
-function mountDeck(items: ChangeItemView[], onlyItemIds: string[], options: { drawings?: Record<string, VersionDrawing> } = {}) {
+function mountDeck(
+  items: ChangeItemView[],
+  onlyItemIds: string[],
+  options: { drawings?: Record<string, VersionDrawing>; voices?: ReadonlyMap<string, VersionVoice> } = {},
+) {
   const seen: DeckSeen = { refined: [], revealed: [], shown: [], redrawn: [], dropped: [] };
   const sent = stub(items);
   /** 面板重读一遍（同一轮回完时 `activity` 涨一下）：`items` 是同一个数组，先往里加再叫它，读回来的就是新的那一份。 */
   const reread = { now: () => undefined as void };
+  /** 正在跑的那一句拟好的话是哪一号、AI 正说到哪儿（对话那一层交下来的 `running`）；`null` = 这一轮跑完了。 */
+  const talk = { now: (_running: VersionThread["running"]) => undefined as void };
   function Deck() {
     const [activity, setActivity] = useState(0);
     reread.now = () => setActivity((was) => was + 1);
+    const [running, setRunning] = useState<VersionThread["running"]>(null);
+    talk.now = setRunning;
     const [shown, setShown] = useState<Record<string, string>>({});
     const [drawings, setDrawings] = useState<Record<string, VersionDrawing>>(options.drawings ?? {});
     const versions: VersionDeckState = {
@@ -326,9 +342,9 @@ function mountDeck(items: ChangeItemView[], onlyItemIds: string[], options: { dr
       redraw: (from) => seen.redrawn.push(from),
     };
     const thread: VersionThread = {
-      voices: VOICES,
+      voices: options.voices ?? VOICES,
       ordinalOf: (itemId) => ({ v1: 1, v2: 2, v3: 3 })[itemId] ?? null,
-      running: null,
+      running,
       showVersion: (rootId, itemId) => versions.show(rootId, itemId),
     };
     return (
@@ -355,7 +371,7 @@ function mountDeck(items: ChangeItemView[], onlyItemIds: string[], options: { dr
       </VersionThreadContext.Provider>
     );
   }
-  return { ...render(<Deck />), seen, sent, reread };
+  return { ...render(<Deck />), seen, sent, reread, talk };
 }
 
 const deck = (): HTMLElement => document.querySelector<HTMLElement>("[data-version-deck]")!;
@@ -375,42 +391,54 @@ describe("版本卡组（作者 10-28 继续抽卡几版并行；单子 order-fe
     }
   });
 
-  it("← 翻到版本 2：内容、「你说」那一句、「AI 说」换成版本 2 的；再翻到版本 1 是「最初那一版」、没有「AI 说」", async () => {
+  /** 此刻这一页顶上的作者气泡（没有是 `null`）。 */
+  const bubble = (): string | null => deck().querySelector("[data-version-said]")?.textContent ?? null;
+
+  it("← 翻到版本 2：内容、顶上作者那句话的气泡、「AI 说」换成版本 2 的；版本 1 没有气泡、没有「AI 说」", async () => {
     mountDeck(threeVersions(), ["v1", "v2", "v3"]);
     await screen.findByText("第 3 版的改法");
-    // 版本 3 那一轮 AI 没说话：不画「AI 说」。
+    // 版本 3 那一轮 AI 没说话：不画「AI 说」。作者那句话在页面顶上的气泡里，前面不加「你说：」。
     expect(deck().querySelector("[data-version-voice]")).toBeNull();
-    expect(deck().querySelector("[data-version-meta]")?.textContent).toContain("你说：「更狠一点」");
+    expect(bubble()).toBe("更狠一点");
 
     fireEvent.keyDown(deck(), { key: "ArrowLeft" });
     expect(pagerLabel()).toBe("版本 2 / 3");
     expect(within(deck()).getByText("第 2 版的改法")).toBeInTheDocument();
     expect(within(deck()).queryByText("第 3 版的改法")).not.toBeInTheDocument();
-    expect(deck().querySelector("[data-version-meta]")?.textContent).toContain("你说：「再收一点」");
+    expect(bubble()).toBe("再收一点");
+    // 气泡在这一页最上面（卡的前头）。
+    const page = deck().querySelector("[data-version-page]") as HTMLElement;
+    expect(page.firstElementChild?.querySelector("[data-version-said]")).not.toBeNull();
     expect(deck().querySelector("[data-version-voice]")?.textContent).toContain("这一版把那一句收短了，只留动作。");
 
     fireEvent.click(within(deck().querySelector("[data-version-pager]") as HTMLElement).getByRole("button", { name: "看版本 1" }));
     expect(pagerLabel()).toBe("版本 1 / 3");
     expect(within(deck()).getByText("第 1 版的改法")).toBeInTheDocument();
-    expect(deck().querySelector("[data-version-meta]")?.textContent).toContain("最初那一版");
+    expect(bubble()).toBeNull();
     expect(deck().querySelector("[data-version-voice]")).toBeNull();
   });
 
-  it("边沿那一窄条：在版本 2 时左右都有，在版本 1 时只有右边，在版本 3 时只有左边；点那一窄条也翻", async () => {
+  it("没有边沿露出的前后几版（作者嫌割裂）；翻页只走胶囊、← →；胶囊占满卡组的宽、自己是容器，字缺省居中、宽过 420px 靠左留 14px（容器查询那一档的类）", async () => {
     const { seen } = mountDeck(threeVersions(), ["v1", "v2", "v3"]);
     await screen.findByText("第 3 版的改法");
-    const edges = () => [...deck().querySelectorAll("[data-version-edge]")].map((edge) => edge.getAttribute("data-version-edge"));
-    expect(edges()).toEqual(["prev"]);
-    fireEvent.click(deck().querySelector('[data-version-edge="prev"]') as HTMLElement);
+    const edgeless = () => expect(deck().querySelectorAll("[data-version-edge]")).toHaveLength(0);
+    edgeless();
+    fireEvent.click(within(deck().querySelector("[data-version-pager]") as HTMLElement).getByRole("button", { name: "看版本 2" }));
     expect(pagerLabel()).toBe("版本 2 / 3");
-    expect(edges()).toEqual(["prev", "next"]);
+    edgeless();
     fireEvent.keyDown(deck(), { key: "ArrowLeft" });
-    expect(edges()).toEqual(["next"]);
+    expect(pagerLabel()).toBe("版本 1 / 3");
+    edgeless();
     // 翻到哪一版报给会话那一份（正文里的 live、胶囊跟着它）。
     expect(seen.shown).toEqual([
       ["v1", "v2"],
       ["v1", "v1"],
     ]);
+    // jsdom 不排版：量位置在 e2e（316 / 520 两种侧栏宽），这里钉住那两档的类。
+    const pager = (deck().querySelector("[data-version-pager]") as HTMLElement).className.split(/\s+/);
+    expect(pager).toEqual(expect.arrayContaining(["@container", "w-full"]));
+    const label = (deck().querySelector("[data-version-pager-label]") as HTMLElement).className.split(/\s+/);
+    expect(label).toEqual(expect.arrayContaining(["flex-1", "text-center", "@min-[420px]:text-left", "@min-[420px]:pl-3.5"]));
   });
 
   it("「应用本版」「舍弃本版」「继续抽卡」照卡上原来那一路走；两版以上待处理时末尾一颗「舍弃全部」，调 `reject-versions`", async () => {
@@ -439,21 +467,44 @@ describe("版本卡组（作者 10-28 继续抽卡几版并行；单子 order-fe
     expect(within(deck()).queryByRole("button", { name: "舍弃全部" })).toBeNull();
     fireEvent.keyDown(deck(), { key: "ArrowLeft" });
     expect(within(deck()).getByText("第 2 版的改法")).toBeInTheDocument();
-    expect(deck().querySelector("[data-version-status]")?.textContent).toBe("已拒绝");
+    expect(deck().querySelector("[data-settled-tag]")?.textContent).toBe("已拒绝");
     expect(within(deck()).getByRole("button", { name: "放回待处理" })).toBeInTheDocument();
   });
 
-  it("正在抽的那一页：卡组马上多一页「版本 4 · 正在抽」并翻过去；没抽出来写原因、「再抽一次」「放弃这一页」", async () => {
+  it("正在生成的那一页：卡组马上多一页「版本 4 · 正在生成……」并翻过去；第一段字到了它就不在了、字在「AI 说」里、标题旁一个小点；跑完小点消失、字留着", async () => {
     const running: VersionDrawing = {
       requestId: 7, from: "v3", said: "再狠一点", state: "running", why: null, knownIds: ["v1", "v2", "v3"],
       target: { threadId: "t1", text: "再狠一点", derivedFromItemId: "v3", direction: null, quote: null },
     };
-    const { unmount } = mountDeck(threeVersions(), ["v1", "v2", "v3"], { drawings: { v3: running } });
+    const { talk } = mountDeck(threeVersions(), ["v1", "v2", "v3"], { drawings: { v3: running } });
     await waitFor(() => expect(document.querySelector("[data-version-drawing]")).not.toBeNull());
     expect(pagerLabel()).toBe("版本 4 / 4");
-    expect(deck().querySelector("[data-version-drawing]")?.getAttribute("data-version-drawing")).toBe("running");
-    unmount();
+    expect(deck().querySelector("[data-version-generating]")?.textContent).toBe("版本 4 · 正在生成……");
+    expect(deck().querySelector("[data-version-voice]")).toBeNull();
+    // 作者那句话照样在页面顶上。
+    expect(bubble()).toBe("再狠一点");
+    // 别的那一句在说话（不是这一页的那一号）：这一页照旧在等。
+    act(() => talk.now({ requestId: 6, answer: "别处的话" }));
+    expect(deck().querySelector("[data-version-generating]")).not.toBeNull();
 
+    act(() => talk.now({ requestId: 7, answer: "我再" }));
+    expect(deck().querySelector("[data-version-generating]")).toBeNull();
+    expect(deck().querySelector("[data-version-voice] p")?.textContent).toBe("我再");
+    expect(deck().querySelector("[data-version-voice-live]")).not.toBeNull();
+    act(() => talk.now({ requestId: 7, answer: "我再狠一点。" }));
+    expect(deck().querySelector("[data-version-voice] p")?.textContent).toBe("我再狠一点。");
+    // 这一轮跑完了、新那一版还没读回来：小点消失，字留着，不缩回「正在生成」。
+    act(() => talk.now(null));
+    expect(deck().querySelector("[data-version-voice-live]")).toBeNull();
+    expect(deck().querySelector("[data-version-generating]")).toBeNull();
+    expect(deck().querySelector("[data-version-voice] p")?.textContent).toBe("我再狠一点。");
+  });
+
+  it("没抽出来：写原因、「再抽一次」「放弃这一页」", async () => {
+    const running: VersionDrawing = {
+      requestId: 7, from: "v3", said: "再狠一点", state: "running", why: null, knownIds: ["v1", "v2", "v3"],
+      target: { threadId: "t1", text: "再狠一点", derivedFromItemId: "v3", direction: null, quote: null },
+    };
     const { seen } = mountDeck(threeVersions(), ["v1", "v2", "v3"], { drawings: { v3: { ...running, state: "failed", why: "服务商没回" } } });
     await screen.findByText("没抽出来：服务商没回");
     fireEvent.click(within(deck()).getByRole("button", { name: "再抽一次" }));
@@ -496,10 +547,55 @@ describe("版本卡组（作者 10-28 继续抽卡几版并行；单子 order-fe
     expect(within(deck()).getByText("第 2 版的改法")).toBeInTheDocument();
   });
 
-  it("屏幕上没有「新版本」「旧版本」「改自」「新一版」「重新抽卡」这些说法", async () => {
+  it("提的改动先到、还没说话：那一页换成新那一版，「AI 说」先画标题和小点；那一轮跑完、也没说话就不画", async () => {
+    const quiet = new Map(VOICES).set("v3", { ordinal: 3, said: "更狠一点", reply: "", running: true });
+    const { unmount } = mountDeck(threeVersions(), ["v1", "v2", "v3"], { voices: quiet });
+    await screen.findByText("第 3 版的改法");
+    expect(deck().querySelector("[data-version-voice-live]")).not.toBeNull();
+    expect(deck().querySelector("[data-version-voice] p")).toBeNull();
+    unmount();
     mountDeck(threeVersions(), ["v1", "v2", "v3"]);
     await screen.findByText("第 3 版的改法");
-    for (const old of ["新版本", "旧版本", "改自", "新一版", "上一版", "重新抽卡"]) expect(document.body.textContent, old).not.toContain(old);
+    expect(deck().querySelector("[data-version-voice]")).toBeNull();
+  });
+
+  it("对话里那一轮折成的那一行：字恰好是「第 2 轮 · 版本 2」（不带作者那句话、不带「继续抽卡」），整行一颗按钮、点了翻到版本 2；行尾「▾」看那一轮原样；画法就是换档那一行的 `ChangeLine`", () => {
+    const [, v2] = twoVersions();
+    const round = { id: "r2", question: "再收一点「浆色也对不上」", answer: "这一版收短了。", running: false, tools: [] } as unknown as Round;
+    const shown: string[] = [];
+    let opened = 0;
+    const spy = vi.mocked(lines.ChangeLine);
+    spy.mockClear();
+    render(<RerollLine round={round} ordinal={2} versions={[v2]} onOpen={() => (opened += 1)} onShow={(one) => shown.push(one.id)} />);
+    const line = document.querySelector("[data-reroll-line]") as HTMLElement;
+    const row = within(line).getByRole("button", { name: "第 2 轮 · 版本 2" });
+    expect(row.textContent).toBe("第 2 轮 · 版本 2");
+    for (const gone of ["再收一点", "继续抽卡", "看这一版"]) expect(line.textContent, gone).not.toContain(gone);
+    fireEvent.click(row);
+    expect(shown).toEqual(["v2"]);
+    expect(opened).toBe(0);
+    fireEvent.click(within(line).getByRole("button", { name: "看第 2 轮原样" }));
+    expect(opened).toBe(1);
+    expect(spy).toHaveBeenCalled();
+    expect(spy.mock.calls.every(([props]) => props.text === "第 2 轮 · 版本 2" && props.onClick !== undefined)).toBe(true);
+  });
+
+  it("屏幕上没有「新版本」「旧版本」「改自」「新一版」「重新抽卡」「正在抽」「你说：」「最初那一版」这些说法（几页都翻一遍，连正在生成那一页）", async () => {
+    const running: VersionDrawing = {
+      requestId: 7, from: "v3", said: "再狠一点", state: "running", why: null, knownIds: ["v1", "v2", "v3"],
+      target: { threadId: "t1", text: "再狠一点", derivedFromItemId: "v3", direction: null, quote: null },
+    };
+    mountDeck(threeVersions(), ["v1", "v2", "v3"], { drawings: { v3: running } });
+    await waitFor(() => expect(document.querySelector("[data-version-drawing]")).not.toBeNull());
+    const seenText: string[] = [document.body.textContent ?? ""];
+    for (let step = 0; step < 3; step += 1) {
+      fireEvent.keyDown(deck(), { key: "ArrowLeft" });
+      seenText.push(document.body.textContent ?? "");
+    }
+    expect(pagerLabel()).toBe("版本 1 / 4");
+    for (const old of ["新版本", "旧版本", "改自", "新一版", "上一版", "重新抽卡", "正在抽", "你说：", "最初那一版"]) {
+      for (const text of seenText) expect(text, old).not.toContain(old);
+    }
   });
 
   it("没给会话那一层（`versions`）的面板照旧一条一张卡：后来那一版自己一张，没有卡组", async () => {

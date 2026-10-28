@@ -3004,7 +3004,7 @@ function CollabTab({
         onPendingAskSent={onPendingAskSent}
         // 那一句那一轮的结局交回会话：live 面板多选「继续抽卡」（~~✎~~）逐条发、等前一轮回完（`session.waitForAsk`）。
         onPendingAskDone={session.notePendingAskDone}
-        // 「看这一版」（继续抽卡折成的那一行、后来那几版留下的那一行）：卡组翻过去（会话里那一份，正文里的 live 跟着画它）。
+        // 「看这一版」（继续抽卡折成的那一行整行点、后来那几版留下的那一行）：卡组翻过去（会话里那一份，正文里的 live 跟着画它）。
         onShowVersion={session.showVersion}
         /*
          * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
@@ -3559,7 +3559,7 @@ function ChangeListTab({
   */
   const revealItem = useRevealItem();
   /**
-   * 版本卡组那一层（单子 order-fe-reroll-version-deck）：会话里那一份（翻到哪一版、正在抽的那几页），和正文里的 live、胶囊同一份。只换得出新的一份
+   * 版本卡组那一层（单子 order-fe-reroll-version-deck）：会话里那一份（翻到哪一版、正在生成的那几页），和正文里的 live、胶囊同一份。只换得出新的一份
    * 时才换（卡组靠它的那几个回调做 effect 依赖）。
    */
   const versionDeckState = useMemo<VersionDeckState>(
@@ -3974,7 +3974,7 @@ function ChangeListTab({
       */
       onRefine={(itemId, text, knownVersionIds) => {
         const title = session.proposalTitle(itemId);
-        // 点的那一刻这一家已经有哪几版：卡组那一页「正在抽」认得出抽出来的新那一版（单子 order-fe-reroll-version-deck 第 4 条）。
+        // 点的那一刻这一家已经有哪几版：卡组那一页「正在生成」认得出抽出来的新那一版（单子 order-fe-reroll-version-deck 第 4 条）。
         session.askAgainAt(
           {
             threadId,

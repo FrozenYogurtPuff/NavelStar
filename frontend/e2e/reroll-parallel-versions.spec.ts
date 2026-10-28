@@ -193,7 +193,7 @@ test("继续抽卡那一轮 AI 没给新版本 → 旧的照旧待处理（不�
 
   expect(onDisk(world).map((row) => [row.status, row.note])).toEqual([["pending", null]]);
   const card = proposed(page, old);
-  // 卡组上那一页「正在抽」回完了、读回来还没有新的一版：写「没抽出来」（单子 order-fe-reroll-version-deck 第 4 条），别的版本不动；「放弃这一页」回到那张卡。
+  // 卡组上那一页「正在生成」回完了、读回来还没有新的一版：写「没抽出来」（单子 order-fe-reroll-version-deck 第 4 条），别的版本不动；「放弃这一页」回到那张卡。
   await expect(card.locator('[data-version-drawing="failed"]')).toHaveText(/没抽出来：这一轮没有给出新的一版/, { timeout: 15_000 });
   await card.getByRole("button", { name: "放弃这一页" }).click();
   await expect(card.locator("[data-version-deck]")).toHaveCount(0);

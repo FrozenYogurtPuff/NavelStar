@@ -510,7 +510,7 @@ for (const proposal of PROPOSALS) {
     const apply = card.getByRole("button", { name: /^应用(本版)?$/ });
     await expect(apply, `${proposal.kind} 没有「应用」`).toBeVisible();
     await apply.click();
-    // 卡头上那一颗（卡组那一页的抬头上另有一句「已采纳 · 最初那一版」，单子 order-fe-reroll-version-deck）。
+    // 卡头上那一颗（~~卡组那一页的抬头上另有一句「已采纳 · 最初那一版」~~，单子 order-fe-reroll-version-deck；fix1 拿掉了那一句，照旧认卡头那一颗）。
     const adopted = sidebar.locator("[data-settled-tag]").getByText("已采纳", { exact: true });
     await expect(adopted, `${proposal.kind} 没有采纳成功`).toBeVisible();
 

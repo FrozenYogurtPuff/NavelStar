@@ -16,6 +16,9 @@ import type { AddressInfo } from "node:net";
  * `parallelTools(calls, pieces)`（作者 10-21 转来的另一位用户的包：`gemini-4-argon` 走中转，一次并行调 5 个工具、参数片段交错着回）：照 Gemini
  * 中转那样回——每一轮头一次被问（请求里还没有工具结果）先一块一个把这几个调用都开起来（`tool_calls[i]` 带 id、名字、空参数），再把每一个的参数
  * 切成 `pieces` 截、倒着轮着发（最后一个、倒数第二个……第一个，再下一截）；工具结果回来之后那一次、不带工具的那种（读章顺手写摘要）照旧回话。
+ * `leadTools(lead, calls)`（作者 10-28 版本卡组返修：「正在生成」只在第一个字到之前）：这一轮头一次被问（最后一条作者的话之后还没有工具结果——前几轮的
+ * 工具结果在历史里也照样认得出是新的一轮，和 `parallelTools` 只看「有没有工具结果」不同）先吐 `lead` 这一句（空串就不吐），`hold` 开着就停在这一句
+ * 之后，再一块调这几个工具；工具结果回来之后那一次照旧回话。拿来问「先出字、再出卡」那一路。`null` 还原。
  * `say(text)`（作者 10-21 转来的使用意见第 7 条：回复里的段号能点）：对话那一次（带工具的）回这一段话、不回「收到（…）。」；`null` 还原。
  * `fail(how)`（作者 10-21「出错说人话」）：对话那一次照服务商出错的样子回——`"empty"` 是 200 的流里一块都没有（模型那一层报「Streamed response
  * ended without content or tool calls」），`{ status, body }` 是那个状态码加一份 JSON 错误（401、429、带 context length 的 400……）。`null` 还原。
@@ -204,6 +207,8 @@ export type FakeChatProvider = {
   trickle(count: number, every: number): void;
   /** 每一轮头一次被问时并行调这几个工具、参数切成 `pieces` 截交错着发（`null` 还原成只回话）。 */
   parallelTools(calls: readonly ParallelCall[] | null, pieces?: number): void;
+  /** 每一轮头一次被问时先吐 `lead`（`hold` 开着就停在它后面），再调这几个工具（`null` 还原）。 */
+  leadTools(plan: { lead: string; calls: readonly ParallelCall[] } | null): void;
   /** 对话那一次照出错的样子回（`null` 还原）。 */
   fail(how: ChatFailureMode | null): void;
   /** 对话那一次（带工具的）回这一段话（`null` 还原成「收到（模型名）。」）。 */
@@ -331,6 +336,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let rhythm = { first: 0, speaking: 0 };
   let drip = { count: 0, every: 0 };
   let parallel: { calls: readonly ParallelCall[]; pieces: number } | null = null;
+  let leading: { lead: string; calls: readonly ParallelCall[] } | null = null;
   let failing: ChatFailureMode | null = null;
   let saying: string | null = null;
   const waiting: (() => void)[] = [];
@@ -483,6 +489,19 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     await pause(first);
     if (response.destroyed) return;
+    // 先出字、再出卡（`leadTools`）：最后一条作者的话之后还没有工具结果，就是这一轮头一次被问。
+    const messages = body.messages ?? [];
+    let lastUser = -1;
+    messages.forEach((message, index) => {
+      if (message.role === "user") lastUser = index;
+    });
+    if (leading !== null && (body.tools ?? []).length > 0 && !messages.slice(lastUser + 1).some((message) => message.role === "tool")) {
+      if (leading.lead !== "") response.write(chunk(name, { role: "assistant", content: leading.lead }));
+      if (holding) await new Promise<void>((done) => waiting.push(done));
+      if (response.destroyed) return;
+      response.end(interleavedToolCalls(name, leading.calls, 1, usage) + "data: [DONE]\n\n");
+      return;
+    }
     // 只换对话那一次（带着工具的）；读章顺手写摘要那种不带工具的照旧回话。
     if (parallel !== null && (body.tools ?? []).length > 0 && !(body.messages ?? []).some((message) => message.role === "tool")) {
       response.end(interleavedToolCalls(name, parallel.calls, parallel.pieces, usage) + "data: [DONE]\n\n");
@@ -566,6 +585,9 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     },
     parallelTools: (calls, pieces = 3) => {
       parallel = calls === null ? null : { calls, pieces };
+    },
+    leadTools: (plan) => {
+      leading = plan;
     },
     fail: (how) => {
       failing = how;
