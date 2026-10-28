@@ -27,7 +27,7 @@ from backend import agent_tools, handoff_store
 from backend.app import create_app
 from backend.change_set import list_thread_items
 from backend.collab import load_thread, set_global_lock
-from backend.manuscript import save_chapter_text
+from backend.manuscript import delete_chapter
 from backend.settings import user_settings_path
 from backend.storage import create_package, load_work
 from backend.writing_rules import create_writing_rule
@@ -580,17 +580,20 @@ def test_a_chosen_writer_model_writes_the_approved_handoff(book: Path, monkeypat
     assert _results(book, "write_prose")[0]["writer"] == {"profileName": "档案乙", "model": PEN, "usesChatModel": False}
 
 
-@pytest.mark.parametrize("case", ["wrong-version", "spot-changed", "global-lock", "writer-unusable", "writer-deleted"])
+@pytest.mark.parametrize("case", ["wrong-version", "chapter-locked", "chapter-deleted", "global-lock", "writer-unusable", "writer-deleted"])
 def test_an_approval_that_does_not_hold_sends_nothing_and_leaves_the_handoff(book: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
-    """版本对不上（刀：批准不核版本 → 这一条红）、写的位置变了、全局锁定、选了正文模型却用不了（不许换成对话模型）：一个正文模型请求都不发，交接单
-    不动，这一轮的开场告诉对话模型为什么。"""
+    """版本对不上（刀：批准不核版本 → 这一条红）、那一章锁了 / 删了、全局锁定、选了正文模型却用不了（不许换成对话模型）：一个正文模型请求都不发，
+    交接单不动，这一轮的开场告诉对话模型为什么。~~写的位置变了~~：照样开写、对着现在的书放（单子 order-be-writer-auto-resolve，见
+    `test_writer_auto_resolve`）。"""
     _settings()
     providers, one = _drafted(book, monkeypatch, [FIRST])
     version = 1
     if case == "wrong-version":
         version = 2
-    elif case == "spot-changed":
-        save_chapter_text(str(book), "c3", "\n".join(["作者改过的开头。", *CHAPTERS[3][1:5], "作者改过的最后一段。"]))
+    elif case == "chapter-locked":
+        _lock_c3(book)
+    elif case == "chapter-deleted":
+        delete_chapter(str(book), "c3")
     elif case == "global-lock":
         set_global_lock(book, True)
     elif case == "writer-unusable":
@@ -745,19 +748,8 @@ def test_the_writer_numbers_paragraphs_with_the_same_function_as_read_chapter(bo
     assert calls[:2] == [1, 2]
 
 
-def test_prose_that_carries_a_paragraph_marker_is_sent_back(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """正文模型照着前后文把行首的 `[8] ` 一起写了回来：不记进清单，回那一句说清是段号标记（单子 order-be-paragraph-markers：标记不许漏进书里）。
-    ~~这一段没写~~：写好的正文留在交接单上（单子 order-be-keep-unrecorded-prose），回那一句里不带全文。刀：拿掉 `_write_prose` 那一道 → 这一条红。"""
-    _settings()
-    prose = "新写的一段，雨还没停。\n[8] 抄进来的一段。"
-    _draft_and_approve(book, monkeypatch, _handoff(), [prose])
-    result = _results(book, "write_prose")[0]
-    assert result["error"] == "marked_prose" and result["unrecorded"] is True, result
-    assert "第 2 行" in result["message"] and "段号标记" in result["message"] and "照原样再加一次也加不进去" in result["message"]
-    assert "抄进来的一段" not in result["message"]
-    assert list_thread_items(book, THREAD) == []
-    [card] = _handoffs(book)
-    assert card["unrecordedProse"] == prose and card["status"] == "pending" and card["lastError"]["message"] == writer_module.MARKED_REASON
+# ~~`test_prose_that_carries_a_paragraph_marker_is_sent_back`（行首带 `[8] ` 的不记、留在交接单上）~~：摘掉标记再记（单子 order-be-writer-auto-resolve），
+# 见 `test_writer_auto_resolve.py::test_paragraph_markers_in_the_written_prose_are_stripped_and_recorded`。标记照旧漏不进书里。
 
 
 # ---------------------------------------------------------------------------
@@ -899,7 +891,8 @@ def test_new_prose_over_800_characters_is_sent_back_to_draft_handoff(
     ("好的这一夜雨下得很大，沈砚推门出去，站在檐下看了很久很久，一直到灯芯爆了第三下，他才回头。\n雨没停。",
      "好的这一夜雨下得很大，沈砚推门出去，站在檐下看了很久很久，一直到灯芯爆了第三下，他才回头。\n雨没停。"),
     ("好的，以下是正文：", ""),
-], ids=["lead-and-blank-lines", "lead-without-colon", "short-ack", "whitespace", "dialogue-kept", "long-line-kept", "only-lead"])
+    ("好的，以下是正文：\n[7] 沈砚推门。\n  [8] 雨没停。\n他说[9] 没事。", "沈砚推门。\n  雨没停。\n他说[9] 没事。"),
+], ids=["lead-and-blank-lines", "lead-without-colon", "short-ack", "whitespace", "dialogue-kept", "long-line-kept", "only-lead", "markers-stripped"])
 def test_clean_prose_drops_one_leading_preamble_line(raw: str, kept: str) -> None:
     assert writer_module.clean_prose(raw) == kept
 

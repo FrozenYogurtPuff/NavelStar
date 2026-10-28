@@ -9,16 +9,16 @@ import { startSampleWorld, type World } from "./lib/world";
  * 正文模型写好了、记进清单失败时，正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上一行「正文写好了，没记进清单：原因」、一格「写好的正文」
  * （默认收着，点开看全文）、「再记一次」「复制正文」。
  *
- * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts` 的 `handoff`）。「写的这一阵书改了」：正文模型
- * 吐完第一块停在闸上（`holdWriter`）时，经后端的 `PUT /chapters/c3/text` 改掉第 2 段开头（交接单 `head` 核的那一段），再放闸——写回来记不进去。
- * 「写在哪」卡上不改（`HandoffCard` 抬头那一段：段号和章要换跟 AI 说），照 `write_prose` 回包那一句走：AI 用 `draft_handoff` 带 `handoff_id` 改，版本加一、
- * 正文照留，作者再点「再记一次」。截图在仓库根的 `.tmp/handoff-unrecorded/`。夹具是仓库里的样本书和编的正文。
+ * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts` 的 `handoff`）。「写的这一阵那一章锁上了」：
+ * 正文模型吐完第一块停在闸上（`holdWriter`）时，经后端的 `POST /locks/toggle` 锁上第 3 章，再放闸——写回来记不进去。~~经 `PUT /chapters/c3/text` 改掉
+ * 第 2 段开头~~：书改了、位置对不上的，后端对着现在的书放、照样记成提议（单子 order-be-writer-auto-resolve），不再留在卡上。
+ * 「写在哪」卡上不改（`HandoffCard` 抬头那一段：段号和章要换跟 AI 说）：作者解了锁，AI 用 `draft_handoff` 带 `handoff_id` 改一版，版本加一、正文照留，
+ * 作者再点「再记一次」。截图在仓库根的 `.tmp/handoff-unrecorded/`。夹具是仓库里的样本书和编的正文。
  */
 
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/handoff-unrecorded");
 const MODELS = ["model-a"];
 const OLD_HEAD = "信是用旧年的青绫纸封的。";
-const NEW_LINE = "那封信用的是旧年的青绫纸。";
 const MARKER = "封口的青绫纸边上起了一道毛";
 const PROSE = "沈砚把信翻过来，封口的青绫纸边上起了一道毛。\n他认得这种纸，北衙内库领纸要按手印。\n伍长的灯笼晃了一下，他把信收进袖里。";
 const PLAN: HandoffPlan = {
@@ -85,7 +85,12 @@ async function say(page: Page, words: string): Promise<void> {
   await page.getByRole("button", { name: "发送", exact: true }).click();
 }
 
-/** 起草 → 作者批准 → 正文模型写到一半时第 2 段开头改了 → 记不进去。交回那张卡（「没记进清单」那一行已经出来）。 */
+/** 第 3 章锁上、解开（同作者点锁：`POST /locks/toggle` 点一下换一次）。 */
+async function toggleChapterLock(world: World): Promise<void> {
+  await api(world, "POST", "/locks/toggle", { kind: "chapter", id: "c3" });
+}
+
+/** 起草 → 作者批准 → 正文模型写到一半时第 3 章锁上了 → 记不进去。交回那张卡（「没记进清单」那一行已经出来）。 */
 async function failedWrite(page: Page, world: World, provider: FakeChatProvider): Promise<Locator> {
   await api(world, "PUT", "/settings/provider", {
     profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS,
@@ -103,14 +108,11 @@ async function failedWrite(page: Page, world: World, provider: FakeChatProvider)
   provider.holdWriter();
   await card.getByRole("button", { name: "批准，开始写" }).click();
   await expect.poll(() => provider.writerSeen.length, { timeout: 30_000 }).toBe(1);
-  const work = (await api(world, "GET", "/work")) as { chapters: { id: string; text: string }[] };
-  const c3 = work.chapters.find((one) => one.id === "c3");
-  expect(c3?.text, "样本书第 3 章第 2 段开头变了，这一条的前提不成立").toContain(`\n${OLD_HEAD}`);
-  await api(world, "PUT", "/chapters/c3/text", { text: c3!.text.replace(OLD_HEAD, NEW_LINE) });
+  await toggleChapterLock(world);
   provider.releaseWriter();
 
-  // 给作者看的那一句（返修 fix1：不带「你给的」「重读」），下面一句小字说接下来怎么办；再批一次退成浅色的「批准，重新写」。
-  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("正文写好了，没记进清单：写的这段时间，第 2 段改过了，位置对不上。", {
+  // 给作者看的那一句（返修 fix1：不带「你给的」「重读」，锁着的带上锁的是哪一章），下面一句小字说接下来怎么办；再批一次退成浅色的「批准，重新写」。
+  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText(/^正文写好了，没记进清单：那一处锁着（『[^』]+』）。$/, {
     timeout: 30_000,
   });
   await expect(card.locator("[data-handoff-unrecorded-hint]")).toHaveText("位置不对的话，跟 AI 说写在哪，它改好交接单后再点「再记一次」。");
@@ -127,7 +129,7 @@ async function shoot(card: Locator, name: string): Promise<void> {
 
 type Item = { id: string; kind: string; status: string; payload: { text?: string } };
 
-test("写好了没记进清单：卡上那一行和「写好的正文」（点开看全文、复制）；AI 改了「写在哪」、点「再记一次」→ 清单里出那一条、卡变写好了", async ({
+test("写好了没记进清单：卡上那一行和「写好的正文」（点开看全文、复制）；解了锁、AI 改了一版、点「再记一次」→ 清单里出那一条、卡变写好了", async ({
   page,
   world,
   provider,
@@ -151,15 +153,16 @@ test("写好了没记进清单：卡上那一行和「写好的正文」（点�
   await expect(card.getByText("正文复制好了。")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROSE);
 
-  // AI 照那一句改「写在哪」（版本加一、正文照留）：head 抄现在的第 2 段。
+  // 作者解了锁，AI 带 handoff_id 改一版（版本加一、正文照留）：写在哪照旧。
+  await toggleChapterLock(world);
   const handoffId = (await card.getAttribute("data-handoff-card"))!;
   provider.handoff({
     ...PLAN,
     callId: "call-fix-place",
-    args: { ...PLAN.args, handoff_id: handoffId, head: NEW_LINE.slice(0, 12) },
-    drafted: "写在哪改好了，请再记一次。",
+    args: { ...PLAN.args, handoff_id: handoffId, goal: "沈砚拆信之前先看封口，收在他把信收进袖里。" },
+    drafted: "交接单改好了，请再记一次。",
   });
-  await say(page, "第 2 段改过了，照现在的样子改一下写在哪");
+  await say(page, "锁解开了，收在他把信收进袖里");
   await expect(card).toHaveAttribute("data-handoff-version", "2", { timeout: 30_000 });
   await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("正文写好了，没记进清单。");
 
@@ -173,8 +176,8 @@ test("写好了没记进清单：卡上那一行和「写好的正文」（点�
   expect(provider.writerSeen).toHaveLength(1);
 
   // 「看写好的那一条」：回复里没有它的卡（不是哪一次工具调用记的），照清单里点它的那一路打开——进预览、正文跳到那一章那一处（返修 fix1）。
-  // 页面上第 3 章还是改之前那一份：上面那一下是绕过页面、直接经后端改的书（作者在页面上改的话，页面手上就是新的）。清单那一路照页面上的正文认落点，
-  // 不刷新就会说「第 2 段现在的开头和提议里记的对不上」——清单里点它也是这一句。刷新一下，同作者在页面上改过的样子。不能早刷：正文模型那一轮还停着。
+  // 第 3 章的锁是绕过页面、直接经后端锁上又解开的（作者在页面上点的话，页面手上就是新的）：刷新一下，同作者在页面上点过的样子。不能早刷：正文模型
+  // 那一轮还停着。
   await page.reload();
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();

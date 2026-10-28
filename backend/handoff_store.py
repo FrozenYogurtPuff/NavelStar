@@ -7,7 +7,8 @@
 
 接口给的那一份（`view`）：`{id, threadId, version, editedBy, status, createdRoundId, updatedRoundId, handoff, proposalItemId, lastError, approvedBy,
 unrecordedProse}`，`handoff` 是交接单那几格（`write_prose` / `draft_handoff` 的参数名，snake_case 原样），`lastError` 是 `{message}` 或 `None`。作者的原话不进
-接口：只给交接包用（`author_words`）。
+接口：只给交接包用（`author_words`）。存着的那一份还多一格后端自己加的留底（`TARGET_TEXT`：起草、改「写在哪」那一刻目标那几段的原文，单子
+order-be-writer-auto-resolve），也不进接口（前端 PATCH 是整份照回，带着它回来会被当成多填的一格）；批准、开写、加入提议列表照 `sheet` 那一份放。
 
 正文模型写好了、加入提议列表失败时（单子 order-be-keep-unrecorded-prose）：正文留在 `unrecorded_prose`（`back_to_pending` 带上它），`lastError` 照旧是原因；
 作者点「加入提议列表」（~~「再记一次」~~，作者 10-28：「看不懂，不是人话，改」；`POST …/handoffs/{id}/record`）照这张交接单**现在**的位置再加一次——
@@ -31,6 +32,8 @@ WRITING = "writing"
 WRITTEN = "written"
 DISCARDED = "discarded"
 STATUS_WORDS = {PENDING: "待批准", WRITING: "正在写", WRITTEN: "已经写成", DISCARDED: "作者放弃了"}
+# 交接单里后端自己加的那一格（`writer.target_text`）：不是模型给的参数，`view` 不给接口。
+TARGET_TEXT = "target_text"
 
 
 class HandoffNotFound(LookupError):
@@ -50,10 +53,12 @@ def _now() -> str:
 
 
 def _view(row: sqlite3.Row) -> dict[str, Any]:
+    sheet = json.loads(row["handoff_json"])
+    sheet.pop(TARGET_TEXT, None)
     return {
         "id": row["id"], "threadId": row["thread_id"], "version": row["version"], "editedBy": row["edited_by"], "status": row["status"],
         "createdRoundId": row["created_round_id"], "updatedRoundId": row["updated_round_id"],
-        "handoff": json.loads(row["handoff_json"]), "proposalItemId": row["proposal_item_id"],
+        "handoff": sheet, "proposalItemId": row["proposal_item_id"],
         "lastError": None if row["last_error"] is None else {"message": row["last_error"]},
         # 谁让它开写的（单子 order-be-ai-modes）：author 作者批准 / continuous 允许修改·连贯起草了就写 / auto 全自动模式；还没写（待批准、放弃了、
         # 没写成回到待批准）是 `None`。
@@ -92,6 +97,12 @@ def list_handoffs(package: str | Path, thread_id: str) -> list[dict[str, Any]]:
 def get_handoff(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, Any]:
     with closed_after(_connect(package)) as conn:
         return _view(_row(conn, thread_id, handoff_id))
+
+
+def sheet(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, Any]:
+    """存着的那一份交接单原样，连留底（`TARGET_TEXT`）一起。"""
+    with closed_after(_connect(package)) as conn:
+        return dict(json.loads(_row(conn, thread_id, handoff_id)["handoff_json"]))
 
 
 def author_words(package: str | Path, thread_id: str, handoff_id: str) -> list[dict[str, Any]]:

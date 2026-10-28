@@ -6,14 +6,15 @@
 
 1. **先查，一个请求都不发**（`check_fields` + `check_spot`，起草、作者改、批准之后调正文模型之前各查一遍）：交接笔记写了没有、写的位置对不对（段号 +
    `head`，同 `propose_text_change`；新的一章同 `propose_chapter` 的 add）、要照应的前文在不在、这一处锁没锁（同 `locks.check_proposal`）。正文模型能不能用
-   （`choose_writer`：选了却用不了就回那句话，**不悄悄换成对话模型**）批准那一轮查。不行就回一句人话，不花钱。
+   （`choose_writer`：选了却用不了就回那句话，**不悄悄换成对话模型**）批准那一轮查。不行就回一句人话，不花钱。段号、`head` 只在起草（对话模型自己数的段号）
+   和改「写在哪」那一下核死；之后书改了对不上的不拦，对着现在的书放（`placed_on_book`，单子 order-be-writer-auto-resolve）。
 2. **拼交接包**（`build_package`）：调研报告第三节那张表，**不变的在前、会变的在后**——说明、写法要点、「文字层与 AI 味」放进 system（三样换书都不变，
    接连交好几次时进得了正文模型自己的缓存）；守则、开场清单（批准那一轮的）、写的位置前后、要照应的前文、说话的样子、交接单、交接笔记、作者起草到批准
    那几轮的原话放进那一条 user。正文一律现读、叠上这条对话里还没采纳的提议（`agent_tools._merged_work`）：分几块写，后一块看得见前一块。
 3. **调正文模型**：选了就用它（`settings.writer_selection` + `settings.build_model`，思考深度那一格照 `organizer.model_settings` 发）；**没选就用这一轮的
    对话模型**（作者 10-26：「没有定义正文模型的时候，使用同一个模型，也建议使用相同的handoff方法」），同一个模型对象、同一档思考深度。不带工具，
    输出是文字，流式收（`stream_prose`）。`write_prose` 是 `async` 的：作者点停止、连接断了，这一次请求跟着取消。
-4. **回来的文字**（`clean_prose`）：去掉首尾空白、段与段之间的空行，第一行像开场白的去掉；剩下是空的算出错。
+4. **回来的文字**（`clean_prose`）：去掉首尾空白、段与段之间的空行，第一行像开场白的去掉，行首照抄进来的段号标记摘掉；剩下是空的算出错。
 
 每一轮开场那一段里这条对话还待批准的交接单原样（`pending_text`）：对话模型看得到作者改过的字。
 
@@ -28,15 +29,19 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from typing import Any
 
 from . import settings as _settings
 from .agent_tools import (
+    PARAGRAPH_MARKER,
     TEXT_PROPOSAL_HEAD_LENGTH,
+    TextAddress,
     _addressable_paragraphs,
     _merged_work,
     chapter_add_title,
+    head_matches,
     mark_paragraph,
     propose_chapter_add,
     propose_text_change,
@@ -45,6 +50,7 @@ from .agent_tools import (
 )
 from .change_set import InvalidTarget
 from .collab import round_token_usage
+from .handoff_store import TARGET_TEXT
 from .rule_scopes import rule_line, rule_scope
 from .run_errors import (
     CONTEXT_TOO_LONG,
@@ -305,7 +311,8 @@ def _estimate_ratio() -> float:
 
 @dataclass(frozen=True)
 class Handoff:
-    """对话模型填的交接单（`write_prose` 的参数，已经核过形状）。段号同 `propose_text_change`（1 起）；`refs` 的区间同 `read_chapter`（0 起、左闭右开）。"""
+    """对话模型填的交接单（`write_prose` 的参数，已经核过形状）。段号同 `propose_text_change`（1 起）；`refs` 的区间同 `read_chapter`（0 起、左闭右开）。
+    `target_text` 是后端自己留的底（`target_text()`，不是模型给的参数）：没留过（新的一章、这一格加上之前起草的）是 `None`。"""
 
     action: str
     chapter_id: str | None
@@ -326,6 +333,7 @@ class Handoff:
     details: tuple[str, ...]
     open_questions: tuple[str, ...]
     rationale: str
+    target_text: tuple[str, ...] | None = None
 
 
 # 交接单在库里、接口里的样子（`handoff_store`，单子第 5 条的 `handoff` 那一格）：参数名原样，snake_case。
@@ -354,6 +362,7 @@ def handoff_from_dict(value: Mapping[str, Any]) -> Handoff:
     raw_notes = value.get("notes")
     notes: Mapping[str, Any] = raw_notes if isinstance(raw_notes, Mapping) else {}
     refs = value.get("refs") or []
+    target = value.get(TARGET_TEXT)
     return Handoff(
         action=str(value.get("action") or ""), chapter_id=text("chapter_id"), after_paragraph=value.get("after_paragraph"),
         from_paragraph=value.get("from_paragraph"), to_paragraph=value.get("to_paragraph"),
@@ -364,7 +373,46 @@ def handoff_from_dict(value: Mapping[str, Any]) -> Handoff:
         refs=tuple((str(one["chapter_id"]), int(one["paragraph_start"]), int(one["paragraph_end"])) for one in refs),
         approach=str(notes.get("approach") or ""), details=tuple(str(one) for one in notes.get("details") or ()),
         open_questions=tuple(str(one) for one in notes.get("open_questions") or ()), rationale=str(value.get("rationale") or ""),
+        target_text=tuple(str(one) for one in target) if isinstance(target, list) else None,
     )
+
+
+def stored_sheet(handoff: Handoff, target: Sequence[str] | None) -> dict[str, Any]:
+    """存进交接单的那一份：那几格（`handoff_dict`，同模型给的参数）加上留底（`handoff_store.TARGET_TEXT`，没有就不带这一格）。"""
+    body = handoff_dict(handoff)
+    if target is not None:
+        body[TARGET_TEXT] = list(target)
+    return body
+
+
+def _merged_paragraphs(package: str, thread_id: str, chapter_id: str) -> list[str] | None:
+    """这一章叠上这条对话里还没采纳的提议以后的段（read_chapter 给的那一份，段号核对也核它）；章找不到是 `None`。"""
+    from .storage import load_work
+
+    merged, _ = _merged_work(load_work(package), package, thread_id)
+    chapter = next((one for one in merged.get("chapters") or [] if one.get("id") == chapter_id), None)
+    return None if chapter is None else _addressable_paragraphs(str(chapter.get("text", "")))
+
+
+def target_text(package: str, thread_id: str, handoff: Handoff) -> list[str] | None:
+    """留底（单子 order-be-writer-auto-resolve）：写在哪那几段此刻的原文，叠着这条对话里还没采纳的提议（同 read_chapter）。insert_after N 是第 N 段
+    （插在最前是空的），replace_range a–b 是第 a 到 b 段；新的一章、章找不到是 `None`。起草、改「写在哪」那一下核过位置以后记，之后书改了靠它分清
+    那一段是挪了、改了还是删了（`placed_on_book`）。"""
+    if handoff.action not in ("insert_after", "replace_range") or not handoff.chapter_id:
+        return None
+    paragraphs = _merged_paragraphs(package, thread_id, handoff.chapter_id)
+    if paragraphs is None:
+        return None
+    if handoff.action == "insert_after":
+        after = int(handoff.after_paragraph or 0)
+        return paragraphs[after - 1:after] if after > 0 else []
+    return paragraphs[int(handoff.from_paragraph or 1) - 1:int(handoff.to_paragraph or 0)]
+
+
+def same_spot(one: Handoff, other: Handoff) -> bool:
+    """写在哪那几格（章、段号、head）一样不一样：作者 PATCH 时没动它们，就照旧不核死段号、留底照旧（改了才重核、重记）。"""
+    keys = ("action", "chapter_id", "after_paragraph", "from_paragraph", "to_paragraph", "head")
+    return all(getattr(one, key) == getattr(other, key) for key in keys)
 
 
 def check_fields(handoff: Handoff) -> dict[str, str] | None:
@@ -385,7 +433,8 @@ def check_fields(handoff: Handoff) -> dict[str, str] | None:
 # 别的本来就是说给人听的（服务商出错、停掉、正文模型用不了……）原样；剩下带「你」「重读」的换成一句通用的。认的是这几处的原句：
 # `agent_tools._paragraph_address_target`（段号核对）、`locks.LockState.message` / `GLOBAL_LOCK_MESSAGE` / `unmapped_text_lock_message`（锁）、
 # `agent_tools.marked_prose_message`（段号标记）、`agent_tools._text_chapter`（章没了）、`check_refs`、`check_fields`。改了那几句，这里跟着改
-# （`test_unrecorded_prose.py` 那几条照真走一遍，认不出就落到通用那一句、测试红）。
+# （`test_unrecorded_prose.py` 那几条照真走一遍，认不出就落到通用那一句、测试红）。段号对不上、段数不够、段号标记那几句以后正文模型那一路基本不会出了
+# （对着现在的书放、标记摘掉再记，单子 order-be-writer-auto-resolve），留着：旧交接单上存着的、开写之前形状不对的，照旧认得。
 MARKED_REASON = "正文里有几行开头带着段号标记，加不进提议列表。"
 _HEAD_CHANGED = re.compile(r"第 (\d+) 段现在开头是『")
 _TOO_FEW = re.compile(r"这一章只有 (\d+) 段")
@@ -424,30 +473,158 @@ def author_reason(message: str, *, written: bool) -> str:
     return message
 
 
+# 正文模型写好的那一段，写在哪和书对不上时（单子 order-be-writer-auto-resolve；作者 10-28：「冲突自动解决，有问题的话，提议的时候直接忽视掉，直接覆盖
+# 原文如何呢。用户可以在diff界面自己发现有差异的。」又说：「段落已经被删掉当然不是放到章末，而是插入到该段，让其它段落整体后移」）：~~退回、正文留在
+# 交接单上~~ 不退回，对着现在的书放（`placed_on_book`），提议的理由末尾加一句给作者看（字是作者定的）。锁着、章没了、只读照旧挡。对话模型自己调
+# `propose_text_change`、起草交接单（`draft_handoff`）那一下照旧核死 head：那是防它数错段号。
+#
+# 只看第 N 段（insert_after N）/ 第 a 段（replace_range a–b），按先后判：
+# - **挪了**：起草时留的底（`target_text`；没留过的旧交接单用 head 找）在这一章里恰好另一段 k 有一处 → 跟着它走（插在第 k 段后 / 从第 k 段起换同样段数）；
+# - **改了**：没找到，第 N 段还在、和留底的还像（`SIMILAR_RATIO`；没留底的不比，当它改了）→ 按段号覆盖；
+# - **删了**：没找到也不像，或者这一章已经不到 N 段 → 插回原来的位置（第 N−1 段后面，段数不够就是章末），replace 也不删任何一段，后面的整体后移。
+# 第 a 段没动、是这一章不到 b 段了：换到最后一段为止（`SHORTENED_NOTE`，这一句是 be 照作者那几句的口气补的）。
+SIMILAR_RATIO = 0.5
+MOVED_NOTE = "原第 {old} 段现为第 {new} 段，请注意核对。"
+CHANGED_NOTE = "第 {old} 段此前已改动，请注意核对。"
+DELETED_NOTE = "第 {old} 段已删除，已插入原位置，请注意核对。"
+SHORTENED_NOTE = "第 {old} 段已不在，已换到本章最后一段为止，请注意核对。"
+# 记成了，回给对话模型的那一句接在「已记入清单第 N 条」后面（单子第 6 条：照实说放在了哪、是不是自动对的位置，好跟作者交代）。
+AUTO_PLACED_LINE = "交接单上写的位置和书里现在的对不上，是自动对的位置：{note}这一句已经加在提议的理由末尾；跟作者说一声，请他在 diff 里看一眼。"
+_SENTENCE_ENDS = ("。", "！", "？", "!", "?", "…")
+
+
+def _text_address(package: str, thread_id: str, handoff: Handoff) -> TextAddress | dict[str, str]:
+    """按交接单上的段号、`head` 核死的那一道（同 `propose_text_change`）。章找不到抛 `InvalidTarget`。"""
+    if handoff.action == "insert_after":
+        return text_address(package, thread_id, str(handoff.chapter_id), after_paragraph=handoff.after_paragraph, head=handoff.head)
+    return text_address(package, thread_id, str(handoff.chapter_id), replace_from=handoff.from_paragraph, replace_to=handoff.to_paragraph,
+                        head=handoff.head)
+
+
+def _placeable(handoff: Handoff) -> bool:
+    """段号、`head` 的形状本身对（对不上的只是书）：有 head；insert_after 的段号不是负的，replace_range 从第 1 段起、不倒置。形状不对的照旧退回。"""
+    if handoff.head is None:
+        return False
+    if handoff.action == "insert_after":
+        return handoff.after_paragraph is not None and handoff.after_paragraph >= 0
+    start, end = handoff.from_paragraph, handoff.to_paragraph
+    return start is not None and end is not None and 1 <= start <= end
+
+
+def _alike(current: str, original: str) -> bool:
+    return SequenceMatcher(None, current, original, autojunk=False).ratio() >= SIMILAR_RATIO
+
+
+def _placed(handoff: Handoff, paragraphs: Sequence[str]) -> tuple[Handoff, str]:
+    """对着这一章现在的段（`paragraphs`）放好的那一份交接单和理由末尾那一句（见上面那一段）。只在段号核对没过、形状本身对的时候用。"""
+    count = len(paragraphs)
+    replacing = handoff.action == "replace_range"
+    old = int((handoff.from_paragraph if replacing else handoff.after_paragraph) or 0)
+    span = int(handoff.to_paragraph or old) - old if replacing else 0
+    head = str(handoff.head)
+
+    def head_of(number: int) -> str:
+        return "" if number == 0 else paragraphs[number - 1][:TEXT_PROPOSAL_HEAD_LENGTH]
+
+    def at(start: int) -> Handoff:
+        """插在第 `start` 段后面 / 从第 `start` 段起换同样段数（换不满就到最后一段为止）。`head` 换成那一段现在的开头：前端 live 预览、采纳那一道
+        （`headFits`）照它认。"""
+        if not replacing:
+            return replace(handoff, after_paragraph=start, head=head_of(start))
+        return replace(handoff, from_paragraph=start, to_paragraph=min(start + span, count), head=head_of(start))
+
+    shortened = SHORTENED_NOTE.format(old=old + span) if replacing and old + span > count else ""
+    if old <= count and head_matches(head, head_of(old)):
+        # 第 a 段没动，是这一章不到 b 段了（插在第 N 段后面、head 对得上的，段号核对那一道就过了，走不到这里）。
+        return at(old), shortened
+    original = handoff.target_text[0] if handoff.target_text else None
+    found = [number for number, text in enumerate(paragraphs, start=1)
+             if (text == original if original is not None else head_matches(head, text[:TEXT_PROPOSAL_HEAD_LENGTH]))]
+    if len(found) == 1:
+        return at(found[0]), MOVED_NOTE.format(old=old, new=found[0])
+    if old <= count and (original is None or _alike(paragraphs[old - 1], original)):
+        return at(old), CHANGED_NOTE.format(old=old) + shortened
+    spot = min(old - 1, count)
+    return (replace(handoff, action="insert_after", after_paragraph=spot, from_paragraph=None, to_paragraph=None, head=head_of(spot)),
+            DELETED_NOTE.format(old=old))
+
+
+def placed_on_book(package: str, thread_id: str, handoff: Handoff) -> tuple[Handoff, str] | dict[str, str]:
+    """正文模型那一路的写在哪（作者批准、开写之前、记成提议、作者点「加入提议列表」）：对着现在的书（叠着这条对话里还没采纳的提议）放好的那一份交接单
+    （段号、`head` 都是现在的；判成删了的 replace 换成 insert_after）和理由末尾那一句（对得上是原样、空串）。只管 insert_after / replace_range。章找不到抛
+    `InvalidTarget`（同 `text_address`）；形状不对（没给 head、范围倒了……）回报错那一格。"""
+    addressed = _text_address(package, thread_id, handoff)
+    if not isinstance(addressed, dict):
+        return handoff, ""
+    if not _placeable(handoff):
+        return addressed
+    return _placed(handoff, _merged_paragraphs(package, thread_id, str(handoff.chapter_id)) or [])
+
+
+def with_note(rationale: str, note: str) -> str:
+    """提议的理由末尾加上那一句。理由没收尾的先补一个句号，免得两句粘在一起。"""
+    if not note:
+        return rationale
+    text = rationale.rstrip()
+    return f"{text}{'' if not text or text.endswith(_SENTENCE_ENDS) else '。'}{note}"
+
+
+def unmarked(text: str) -> str:
+    """每一行开头的段号标记（`[N] `，认法同 `agent_tools.marked_lines`：去掉首尾空白再看）摘掉，行首的空白和别的字一个不动（单子
+    order-be-writer-auto-resolve：那是我们给模型认位置加的，~~带着就退回、正文留在交接单上~~）。"""
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        while PARAGRAPH_MARKER.match(line.strip()):
+            body = line.lstrip()
+            line = line[:len(line) - len(body)] + without_marker(body)
+        lines[index] = line
+    return "\n".join(lines)
+
+
 def record_prose(package: str, thread_id: str, round_id: str, now_time_id: str | None, handoff: Handoff, prose: str) -> dict[str, Any]:
-    """写好的正文照 `propose_text_change`（新的一章照 `propose_chapter` 的 add 带 `text`）记进清单：锁、段号、此刻还没登场的人和物照旧查。记进 `round_id`
+    """写好的正文照 `propose_text_change`（新的一章照 `propose_chapter` 的 add 带 `text`）记进清单：锁、此刻还没登场的人和物照旧查。记进 `round_id`
     那一轮的变更集。正文模型写回来那一下（`agent._record_prose`）和作者点「加入提议列表」（~~「再记一次」~~；`POST …/handoffs/{id}/record`，照交接单现在的位置，单子
-    order-be-keep-unrecorded-prose）走同一份。记不进去回 `{error, message}`（同 `propose_*` 工具接住 `InvalidTarget` 那样）。"""
+    order-be-keep-unrecorded-prose）走同一份。写在哪和书对不上不退回，对着现在的书放、理由末尾加一句（`placed_on_book`）；行首的段号标记摘掉再记
+    （`unmarked`）。记成了，`message` 照实说放在了哪、是不是自动对的位置；记不进去回 `{error, message}`（同 `propose_*` 工具接住 `InvalidTarget` 那样）。"""
+    from .storage import load_work
+
+    prose = unmarked(prose)
+    spot, note = handoff, ""
     try:
         if handoff.action == "new_chapter":
-            return propose_chapter_add(package, thread_id, round_id, handoff.volume_id, handoff.after_id, str(handoff.title), prose, "",
-                                       handoff.rationale)
-        if handoff.action == "insert_after":
-            return propose_text_change(package, thread_id, round_id, str(handoff.chapter_id), "", prose, handoff.rationale, now_time_id,
-                                       after_paragraph=handoff.after_paragraph, head=handoff.head)
-        return propose_text_change(package, thread_id, round_id, str(handoff.chapter_id), "", prose, handoff.rationale, now_time_id,
-                                   replace_from=handoff.from_paragraph, replace_to=handoff.to_paragraph, head=handoff.head)
+            recorded = propose_chapter_add(package, thread_id, round_id, handoff.volume_id, handoff.after_id, str(handoff.title), prose, "",
+                                           handoff.rationale)
+        else:
+            placed = placed_on_book(package, thread_id, handoff)
+            if isinstance(placed, dict):
+                return placed
+            spot, note = placed
+            rationale = with_note(handoff.rationale, note)
+            if spot.action == "insert_after":
+                recorded = propose_text_change(package, thread_id, round_id, str(spot.chapter_id), "", prose, rationale, now_time_id,
+                                               after_paragraph=spot.after_paragraph, head=spot.head)
+            else:
+                recorded = propose_text_change(package, thread_id, round_id, str(spot.chapter_id), "", prose, rationale, now_time_id,
+                                               replace_from=spot.from_paragraph, replace_to=spot.to_paragraph, head=spot.head)
     except InvalidTarget as exc:
         return {"error": "invalid_target", "message": str(exc)}
+    if "error" in recorded:
+        return recorded
+    line = f"{recorded['message']}：{where_text(spot, load_work(package))}。"
+    return {**recorded, "message": line + (AUTO_PLACED_LINE.format(note=note) if note else "")}
 
 
-def check_spot(package: str, thread_id: str, handoff: Handoff) -> dict[str, Any]:
-    """写的位置对不对、锁没锁、要照应的前文在不在（碰书和清单，在线程里跑）。都过了交回现读的书（`{"book": …}`），不过交回报错那一格。
-    同 `propose_text_change` / `propose_chapter` 的 add 那几道核对、同 `locks.check_proposal`（全局锁定开着也挡）——起草、作者改、批准之后调正文模型之前
-    各查一遍，不白花钱。"""
+def check_spot(package: str, thread_id: str, handoff: Handoff, *, follow_book: bool = False) -> dict[str, Any]:
+    """写的位置对不对、锁没锁、要照应的前文在不在（碰书和清单，在线程里跑）。都过了交回现读的书和照着放的那一份交接单（`{"book": …, "handoff": …}`），
+    不过交回报错那一格。同 `propose_text_change` / `propose_chapter` 的 add 那几道核对、同 `locks.check_proposal`（全局锁定开着也挡）——起草、作者改、
+    批准之后调正文模型之前各查一遍，不白花钱。
+
+    `follow_book`：正文模型那一路（作者批准、开写之前、作者改交接单时没动「写在哪」）——段号、`head` 和书对不上不拦，对着现在的书放（`placed_on_book`），
+    交回的 `handoff` 是放好的那一份（交接包照它拼，锁照它量）。锁着、章没了、只读照旧拦。起草、改「写在哪」那一下核死（对话模型自己数的段号）。"""
     from .locks import check_proposal
     from .storage import load_work
 
+    spot = handoff
     try:
         if handoff.action == "new_chapter":
             if handoff.chapter_id:
@@ -459,11 +636,12 @@ def check_spot(package: str, thread_id: str, handoff: Handoff) -> dict[str, Any]
         else:
             if not handoff.chapter_id:
                 raise InvalidTarget(f"{handoff.action} 要填 chapter_id")
-            if handoff.action == "insert_after":
-                addressed = text_address(package, thread_id, handoff.chapter_id, after_paragraph=handoff.after_paragraph, head=handoff.head)
-            else:
-                addressed = text_address(package, thread_id, handoff.chapter_id, replace_from=handoff.from_paragraph,
-                                         replace_to=handoff.to_paragraph, head=handoff.head)
+            if follow_book:
+                placed = placed_on_book(package, thread_id, handoff)
+                if isinstance(placed, dict):
+                    return placed
+                spot = placed[0]
+            addressed = _text_address(package, thread_id, spot)
             if isinstance(addressed, dict):
                 return addressed
             check_proposal(package, addressed.kind, addressed.lock_target, {"text": ""}, unmapped=addressed.lock_unmapped)
@@ -474,7 +652,7 @@ def check_spot(package: str, thread_id: str, handoff: Handoff) -> dict[str, Any]
     problem = check_refs(handoff, merged)
     if problem is not None:
         return {"error": "invalid_target", "message": problem}
-    return {"book": book}
+    return {"book": book, "handoff": spot}
 
 
 def missing_notes(handoff: Handoff) -> bool:
@@ -799,7 +977,8 @@ def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mappi
 
 
 def clean_prose(text: str) -> str:
-    """回来的文字：去掉首尾空白，段与段之间的空行并成一个换行（一个换行一段），第一行像开场白的去掉（`PREAMBLE_*`），再去一次首尾空白。"""
+    """回来的文字：去掉首尾空白，段与段之间的空行并成一个换行（一个换行一段），第一行像开场白的去掉（`PREAMBLE_*`），再去一次首尾空白；照着前后文抄进来的
+    行首段号标记摘掉（`unmarked`，单子 order-be-writer-auto-resolve；~~带着就不记~~）。"""
     body = _BLANK_LINES.sub("\n", text.strip().replace("\r\n", "\n").replace("\r", "\n"))
     first, _, rest = body.partition("\n")
     line = first.strip()
@@ -807,7 +986,7 @@ def clean_prose(text: str) -> str:
         line.endswith(("：", ":")) or line.startswith(PREAMBLE_STARTS)
     ):
         body = rest
-    return body.strip()
+    return unmarked(body).strip()
 
 
 async def stream_prose(choice: WriterChoice, package: Package, tally: WriterTally,

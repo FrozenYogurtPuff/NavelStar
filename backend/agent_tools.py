@@ -3286,6 +3286,15 @@ def propose_work_title(package: str, thread_id: str, round_id: str, title: str, 
 TEXT_PROPOSAL_HEAD_LENGTH = 12
 
 
+def head_matches(head: str, current: str) -> bool:
+    """`head` 和那一段现在开头的 `TEXT_PROPOSAL_HEAD_LENGTH` 个字（`current`）对不对得上。照 read_chapter 那一条原样抄的 head 会带着行首的段号标记
+    （`[76] …`，单子 order-be-paragraph-markers）：摘掉再比。带着标记抄满 12 个字时，标记占了几个字、剩下的不到 12 个：那一段以它开头就算对上（采纳时
+    前端也是按开头比，`headFits`）。段号核对（`_paragraph_address_target`）和正文模型那一路找段（`writer.placed_on_book`）用的是这一份。"""
+    marked = PARAGRAPH_MARKER.match(head) is not None
+    head = without_marker(head)
+    return head == current or (marked and head != "" and current.startswith(head))
+
+
 def _paragraph_address_target(
     paragraphs: list[str], *, after_paragraph: int | None,
     replace_from: int | None, replace_to: int | None,
@@ -3300,9 +3309,8 @@ def _paragraph_address_target(
         return None
     if sum(actions) != 1 or head is None:
         return {"error": "invalid_target", "message": "段落定位只能写一种动作，并且必须带 head"}
-    # 照 read_chapter 那一条原样抄的 head 会带着行首的段号标记（`[76] …`，单子 order-be-paragraph-markers）：摘掉再比、记下的也是摘掉以后的。
-    # 带着标记抄满 12 个字时，标记占了几个字、剩下的不到 12 个：那一段以它开头就算对上（采纳时前端也是按开头比，`headFits`）。
-    marked = PARAGRAPH_MARKER.match(head) is not None
+    # 照 read_chapter 那一条原样抄的 head 会带着行首的段号标记：摘掉再比（`head_matches`）、记下的也是摘掉以后的。
+    given = head
     head = without_marker(head)
 
     count = len(paragraphs)
@@ -3327,7 +3335,7 @@ def _paragraph_address_target(
         kind = "text.replace"
 
     current_head = "" if paragraph_number == 0 else paragraphs[paragraph_number - 1][:TEXT_PROPOSAL_HEAD_LENGTH]
-    if head != current_head and not (marked and head != "" and current_head.startswith(head)):
+    if not head_matches(given, current_head):
         return {
             "error": "invalid_target",
             "message": (
@@ -3370,7 +3378,8 @@ def text_address(
     """按段号写正文（插在第几段后面 / 换掉第几到第几段）记进清单之前那一道核对：章在不在（不在抛 `InvalidTarget`）、段号和 `head` 对不对，
     对得上交回 `TextAddress`（同 `propose_text_change` 要记的那一条），对不上交回报错那一格（同 `propose_text_change` 回的那一句）。
     段号同 `propose_text_change`，核的是叠着这条对话里还没采纳的提议的那一份。
-    `write_prose` 调正文模型之前先核这一道，不白花钱；真记的时候 `propose_text_change` 照样再核一遍。"""
+    `write_prose` 调正文模型之前先核这一道，不白花钱；真记的时候 `propose_text_change` 照样再核一遍。正文模型那一路对不上的不退回：
+    `writer.placed_on_book` 先对着现在的书放好（单子 order-be-writer-auto-resolve），放好的那一份再过这一道。"""
     work = load_work(package)
     chapter = _text_chapter(work, package, chapter_id)
     merged_text, origins = _merged_chapter_text(work, package, thread_id, chapter_id)

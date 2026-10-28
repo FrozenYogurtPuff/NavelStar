@@ -688,7 +688,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Agent Handoff
-         * @description 作者改交接单：整份替换，查法同 `draft_handoff`（写在哪、锁、段号、交接笔记必填）。`version` 不是现在那一版、或者它已经不是待批准的了：409，
+         * @description 作者改交接单：整份替换，查法同 `draft_handoff`（写在哪、锁、段号、交接笔记必填；「写在哪」没动的不核死段号）。`version` 不是现在那一版、或者它已经不是待批准的了：409，
          *     带上现在那一份（`current`）。成了版本加一、`editedBy: author`，回新的那一份。
          */
         patch: operations["patch_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__patch"];
@@ -747,7 +747,7 @@ export interface paths {
         /**
          * Record Agent Handoff
          * @description 作者点「加入提议列表」（~~「再记一次」~~，作者 10-28 改名；单子 order-be-keep-unrecorded-prose）：正文模型写好了、没加入提议列表的那一份
-         *     （`unrecordedProse`），照这张交接单**现在**的位置再加一次（锁、段号、head 照查，`writer.record_prose`），不调正文模型、不花钱。加进最近一次起草 / 改
+         *     （`unrecordedProse`），照这张交接单**现在**的位置再加一次（锁照查，写在哪和书对不上的对着现在的书放，`writer.record_prose`），不调正文模型、不花钱。加进最近一次起草 / 改
          *     这张交接单的那一轮（卡就画在那一轮）。
          *     - 加成了：写好了、挂上那条提议、`unrecordedProse` 清空，回那一份；
          *     - 加不进去：422 `{error, detail, current}`，原因记进 `lastError`，正文照留；

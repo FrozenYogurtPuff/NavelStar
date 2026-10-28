@@ -30,7 +30,6 @@ from .agent_tools import (
     check_draft,
     list_card_categories,
     list_story_lines,
-    marked_prose_message,
     note_title,
     pending_add,
     pending_add_message,
@@ -1977,11 +1976,8 @@ UNRECORDED_LINE = (
     "正文模型写好了这一段（{chars} 字），但没加入提议列表：{reason}正文没丢，留在交接单 {id} 的卡上：作者可以点「复制」，或者点「加入提议列表」照交接单"
     "现在的位置再加一次（不再调正文模型）。位置不对，就用 draft_handoff 带 handoff_id={id} 改「写在哪」，再请作者点「加入提议列表」；不用让正文模型重写。"
 )
-# 带着段号标记的那一种：照原样再加一次也是同一句（`new_text` 那一道照样挡），只能作者复制下来删掉标记，或者再批一次重写。
-UNRECORDED_MARKED_LINE = (
-    "正文模型写好了这一段（{chars} 字），但没加入提议列表：{reason}照原样再加一次也加不进去。正文没丢，留在交接单 {id} 的卡上：请作者点「复制」、删掉行首"
-    "的段号标记再用，或者再批准一次让正文模型重写。"
-)
+# ~~带着段号标记的那一种（`UNRECORDED_MARKED_LINE`：照原样再加一次也加不进去，请作者复制下来删掉标记）~~：标记是我们给模型认位置加的，写回来摘掉
+# 再记（`writer.unmarked`，单子 order-be-writer-auto-resolve），不再有这一种。
 APPROVED_LINE = (
     "作者批准了交接单 {id}（第 {version} 版）：这一轮先交给正文模型照这一版原样写了，写回来的在 write_prose 的回包里。核一遍，再跟作者说这一段写了"
     "什么、埋了什么、收了什么、哪里不确定。你没有工具能改这一版，也不能让正文模型再写一次；要重写，就用 draft_handoff 再起草或改交接单、等作者再批。"
@@ -2067,7 +2063,8 @@ def _handoff_from_args(action: str, chapter_id: str | None, after_paragraph: int
 
 
 def _record_prose(deps: AgentDeps, handoff: Handoff, prose: str) -> dict[str, Any]:
-    """写回来的正文记进这一轮的清单（`writer.record_prose`：锁、段号、此刻还没登场的人和物照旧查；作者点「加入提议列表」（~~「再记一次」~~）走同一份）。"""
+    """写回来的正文记进这一轮的清单（`writer.record_prose`：锁、此刻还没登场的人和物照旧查，写在哪对着现在的书放；作者点「加入提议列表」（~~「再记一次」~~）
+    走同一份）。"""
     from . import writer as writer_module
 
     return writer_module.record_prose(deps.package, deps.thread_id, deps.round_id, deps.now_time_id, handoff, prose)
@@ -2078,8 +2075,9 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     """调正文模型写这一张交接单，记成提议。调之前照样先查一遍（`dispatch` 核过，可这期间书、锁都可能变）：一个请求都不发就能回绝的当场回绝。
     `chosen`：`dispatch` 核的时候已经选好的那一个（`writer.WriterChoice`），没给就现选。
 
-    交回（回包，没记进去的正文）：正文写好了、记进清单失败（带段号标记、`_record_prose` 记不进去）时第二格是那一份正文，回包是 `{error, message}`、
-    `message` 只是原因（`write_prose_tool` 把正文留在交接单上、换成告诉对话模型的那一句）；别的时候是 `None`（单子 order-be-keep-unrecorded-prose）。"""
+    交回（回包，没记进去的正文）：正文写好了、记进清单失败（`_record_prose` 记不进去：锁着、章没了、只读）时第二格是那一份正文，回包是 `{error, message}`、
+    `message` 只是原因（`write_prose_tool` 把正文留在交接单上、换成告诉对话模型的那一句）；别的时候是 `None`（单子 order-be-keep-unrecorded-prose）。
+    写在哪和书对不上不拦：开写之前对着现在的书放（`check_spot` 的 `follow_book`），交接包照放好的那一份拼；记的时候再放一次（`writer.record_prose`）。"""
     from . import writer as writer_module
     from .settings import ModelUnavailableError
 
@@ -2096,11 +2094,11 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     except writer_module.WriterModelMissing:
         return {"error": writer_module.MODEL_MISSING,
                 "message": writer_module.error_sentence(writer_module.MODEL_MISSING) + writer_module.NOT_WRITTEN}, None
-    where = await asyncio.to_thread(writer_module.check_spot, deps.package, deps.thread_id, handoff)
+    where = await asyncio.to_thread(functools.partial(writer_module.check_spot, follow_book=True), deps.package, deps.thread_id, handoff)
     if "error" in where:
         return where, None
     package = await asyncio.to_thread(
-        writer_module.build_package, handoff, package=deps.package, thread_id=deps.thread_id, work=deps.work,
+        writer_module.build_package, where["handoff"], package=deps.package, thread_id=deps.thread_id, work=deps.work,
         book=where["book"], context_text=deps.context_text, author_words=author_words,
     )
     live_event = _live_usage_event_class()
@@ -2129,14 +2127,12 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     if not prose:
         code = writer_module.EMPTY_PROSE if text.strip() else EMPTY_REPLY
         return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}, None
-    # 段号标记（`[N] `）照着前后文抄进了正文：不记（单子 order-be-paragraph-markers：标记不许漏进书里）。正文留在交接单上（单子
-    # order-be-keep-unrecorded-prose），~~直接丢~~。
-    marked = marked_prose_message(prose, "正文模型写回来的正文", "")
-    if marked is not None:
-        return {"error": "marked_prose", "message": marked}, prose
+    # 段号标记（`[N] `）照着前后文抄进了正文：~~不记、正文留在交接单上~~ 摘掉再记（`clean_prose` 摘的，单子 order-be-writer-auto-resolve；标记照旧
+    # 漏不进书里，单子 order-be-paragraph-markers）。
     recorded = await asyncio.to_thread(_record_prose, deps, handoff, prose)
     if "error" in recorded:
-        # 写的这一阵书改了、段落锁了、位置没了……：记不进去，正文照样留在交接单上，~~直接丢~~（单子 order-be-keep-unrecorded-prose）。
+        # 写的这一阵段落锁了、那一章没了、换成了只读……：记不进去，正文照样留在交接单上，~~直接丢~~（单子 order-be-keep-unrecorded-prose）。~~书改了、
+        # 位置对不上~~：对着现在的书放（`writer.record_prose`），不再走这里。
         return recorded, prose
     return {**recorded, "prose": prose,
             "writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
@@ -2151,9 +2147,11 @@ def _save_draft(deps: AgentDeps, handoff: Handoff, handoff_id: str | None) -> di
     spot = writer_module.check_spot(deps.package, deps.thread_id, handoff)
     if "error" in spot:
         return spot
+    # 核死了段号、head 才存（对话模型自己数的段号，防它数错），连带留底：写在哪那几段此刻的原文（单子 order-be-writer-auto-resolve），之后书改了靠它分清
+    # 那一段是挪了、改了还是删了。
+    sheet = writer_module.stored_sheet(handoff, writer_module.target_text(deps.package, deps.thread_id, handoff))
     try:
-        saved = handoff_store.draft(deps.package, deps.thread_id, deps.round_id, writer_module.handoff_dict(handoff),
-                                    deps.user_message, handoff_id)
+        saved = handoff_store.draft(deps.package, deps.thread_id, deps.round_id, sheet, deps.user_message, handoff_id)
     except handoff_store.HandoffNotFound:
         return {"error": "invalid_target", "message": "这条对话里没有这一张交接单：handoff_id 抄错了？不填就是新起一张。"}
     except handoff_store.HandoffConflict as exc:
@@ -2231,7 +2229,8 @@ def _write_on_draft(deps: AgentDeps, saved: dict[str, Any]) -> dict[str, Any]:
         started = handoff_store.start_writing(deps.package, deps.thread_id, handoff_id, version, deps.round_id, "", approved_by=deps.mode)
     except (handoff_store.HandoffNotFound, handoff_store.HandoffConflict) as exc:
         return not_written(str(exc))
-    handoff = writer_module.handoff_from_dict(started["handoff"])
+    # 存着的那一份（连留底一起，`handoff_store.sheet`；接口那一份不带留底）。
+    handoff = writer_module.handoff_from_dict(handoff_store.sheet(deps.package, deps.thread_id, handoff_id))
     deps.approval = _Approval(
         handoff_id=handoff_id, version=int(started["version"]), handoff=handoff,
         words=handoff_store.author_words(deps.package, deps.thread_id, handoff_id),
@@ -2290,8 +2289,7 @@ async def write_prose_tool(
         reason = reason if reason.endswith("。") else f"{reason}。"
         await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id,
                                 writer_module.author_reason(reason, written=True), unrecorded)
-        line = UNRECORDED_MARKED_LINE if result["error"] == "marked_prose" else UNRECORDED_LINE
-        result = {"error": str(result["error"]), "message": line.format(chars=manuscript_character_count(unrecorded), reason=reason, id=handoff_id),
+        result = {"error": str(result["error"]), "message": UNRECORDED_LINE.format(chars=manuscript_character_count(unrecorded), reason=reason, id=handoff_id),
                   "handoff_id": handoff_id, "unrecorded": True}
     elif "error" in result:
         await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id,
@@ -2372,8 +2370,9 @@ def _approve(package: str, thread_id: str, round_id: str, ask: dict[str, Any], u
         return refused(f"{exc}，去「项目设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
     except writer_module.WriterModelMissing:
         return refused(writer_module.error_sentence(writer_module.MODEL_MISSING))
-    handoff = writer_module.handoff_from_dict(stored["handoff"])
-    problem = writer_module.check_fields(handoff) or writer_module.check_spot(package, thread_id, handoff)
+    # 存着的那一份（连留底一起）。写在哪和书对不上不拦（单子 order-be-writer-auto-resolve：开写、记的时候对着现在的书放），锁、章没了照旧拦。
+    handoff = writer_module.handoff_from_dict(handoff_store.sheet(package, thread_id, handoff_id))
+    problem = writer_module.check_fields(handoff) or writer_module.check_spot(package, thread_id, handoff, follow_book=True)
     if "error" in problem:
         return refused(str(problem["message"]))
     try:

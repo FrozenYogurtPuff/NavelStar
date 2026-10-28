@@ -2157,7 +2157,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         responses={200: {"model": AgentHandoff}},
     )
     def patch_agent_handoff(thread_id: str, handoff_id: str, body: HandoffPatchBody, package: str | None = None) -> Any:
-        """作者改交接单：整份替换，查法同 `draft_handoff`（写在哪、锁、段号、交接笔记必填）。`version` 不是现在那一版、或者它已经不是待批准的了：409，
+        """作者改交接单：整份替换，查法同 `draft_handoff`（写在哪、锁、段号、交接笔记必填；「写在哪」没动的不核死段号）。`version` 不是现在那一版、或者它已经不是待批准的了：409，
         带上现在那一份（`current`）。成了版本加一、`editedBy: author`，回新的那一份。"""
         from . import handoff_store
         from . import writer as writer_module
@@ -2177,11 +2177,16 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return handoff_conflict(handoff_store.HandoffConflict(
                 f"这张交接单现在是第 {current['version']} 版，改的是第 {body.version} 版：先看一眼现在这一份", current))
         handoff = writer_module.handoff_from_dict(body.handoff.model_dump())
-        problem = writer_module.check_fields(handoff) or writer_module.check_spot(str(selected), thread_id, handoff)
+        # 「写在哪」没动（卡上只改得了要写什么、笔记那几格）：起草之后书改了也不拦、留底照旧（单子 order-be-writer-auto-resolve：开写、记的时候对着现在的书放）；
+        # 动了才照起草那样核死段号、head，重记留底。
+        before = writer_module.handoff_from_dict(handoff_store.sheet(str(selected), thread_id, handoff_id))
+        kept = writer_module.same_spot(handoff, before)
+        problem = writer_module.check_fields(handoff) or writer_module.check_spot(str(selected), thread_id, handoff, follow_book=kept)
         if "error" in problem:
             return JSONResponse(status_code=422, content={"error": "invalid_handoff", "detail": problem["message"]})
+        target = before.target_text if kept else writer_module.target_text(str(selected), thread_id, handoff)
         try:
-            return handoff_store.author_edit(str(selected), thread_id, handoff_id, body.version, writer_module.handoff_dict(handoff))
+            return handoff_store.author_edit(str(selected), thread_id, handoff_id, body.version, writer_module.stored_sheet(handoff, target))
         except handoff_store.HandoffConflict as exc:
             return handoff_conflict(exc)
 
@@ -2228,7 +2233,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     )
     def record_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
         """作者点「加入提议列表」（~~「再记一次」~~，作者 10-28 改名；单子 order-be-keep-unrecorded-prose）：正文模型写好了、没加入提议列表的那一份
-        （`unrecordedProse`），照这张交接单**现在**的位置再加一次（锁、段号、head 照查，`writer.record_prose`），不调正文模型、不花钱。加进最近一次起草 / 改
+        （`unrecordedProse`），照这张交接单**现在**的位置再加一次（锁照查，写在哪和书对不上的对着现在的书放，`writer.record_prose`），不调正文模型、不花钱。加进最近一次起草 / 改
         这张交接单的那一轮（卡就画在那一轮）。
         - 加成了：写好了、挂上那条提议、`unrecordedProse` 清空，回那一份；
         - 加不进去：422 `{error, detail, current}`，原因记进 `lastError`，正文照留；
@@ -2250,7 +2255,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             claimed = handoff_store.start_recording(str(selected), thread_id, handoff_id)
         except handoff_store.HandoffConflict as exc:
             return handoff_conflict(exc)
-        handoff = writer_module.handoff_from_dict(claimed["handoff"])
+        # 存着的那一份（连留底一起，`handoff_store.sheet`）：写在哪和书对不上的对着现在的书放（`writer.record_prose`）。
+        handoff = writer_module.handoff_from_dict(handoff_store.sheet(str(selected), thread_id, handoff_id))
         round_id = str(claimed["updatedRoundId"] or claimed["createdRoundId"])
         recorded: dict[str, Any] | None = None
         try:
