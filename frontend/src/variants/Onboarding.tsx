@@ -161,6 +161,8 @@ export function NewStoryLineField({
     const next = title.trim();
     if (next === "") return;
     if (onCreate !== undefined) onCreate(next);
+    // 画着影子的时候不建（同上面 `WorkTitleField`，判据 `session.liveLocked`）：看历史修改时这一页照内存里撤完那一份书画，撤成一本空书时这一格就会露出来。
+    else if (session.liveLocked) return;
     else session.createStoryLine(next);
     setTitle("");
   };

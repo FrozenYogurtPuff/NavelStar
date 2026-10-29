@@ -95,7 +95,8 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
     const held = latest.current.session;
     // 见抬头：先把压在链上的那一版推出去，否则后端数的是一份少了它的包。
     held.flushCardWrites();
-    const range = resolveExistenceRange(held.planWork, kind, cardId, patch);
+    // 照真的那一份书算（`bookWork`）：看历史修改时 `planWork` 是内存里撤完那一份（fix1），拿它算出来的区间问后端，问的是另一本书。
+    const range = resolveExistenceRange(held.bookWork, kind, cardId, patch);
     // `range === null` 是「盘上找不到这张卡」。不拿一对瞎猜的边界去问——
     // `existenceGateVerdict(null)` 会走「这次没能算出来」那一支。
     const load = range === null ? null : await fetchCardExistenceImpact(kind, cardId, range);

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
@@ -238,6 +238,87 @@ describe("已采纳的卡 ↗：看历史修改时各页照内存里撤完那一
     expect(session().liveRecalled).toBeNull();
     expect(session().planWork).toBe(real);
     expect(session().planWork.concepts.map((card) => card.id)).not.toContain("k5");
+  });
+});
+
+/*
+  看历史修改时主界面照内存里撤完那一份书画（`Session.planWork`），凡是能动的写入口写回去的就是撤完那一份（CONTROL 10-29 22:1x）。这几处原来没读锁：正文（只在
+  拆 / 合冻结时只读）、正文工具条和查找条、卷与章那一页的章纲 / 卷纲框、锁定那一颗。看的时候只能看，退出就照旧能写。
+*/
+describe("看历史修改时撤完那一份不许写回书：那几处只能看", () => {
+  const recallCase = (kind: string) => {
+    const one = ADOPTED_CASES[kind];
+    const then = liveRevertTargetOf(one.item, session().bookWork, one.tombstones ?? {}, (book: Work) => workTextOf(book, {}), false);
+    if (then === null) throw new Error("夹具坏了：撤不出来");
+    act(() => session().recallChange({ itemId: one.item.id, outcome: "adopted", then }));
+  };
+  const mount = (kind: string) => {
+    current = null;
+    render(
+      <SessionProvider work={ADOPTED_CASES[kind].book} initialSurface="write">
+        <Probe />
+        <VariantA />
+      </SessionProvider>,
+    );
+  };
+  const editor = () => screen.getByRole("textbox", { name: "章节正文" });
+  const TOOLS = ["撤销", "重做", "章内查找", "粘贴"];
+  /** 锁定那几颗（章树上每一章、每一卷各一颗）。 */
+  const locks = () => [...document.querySelectorAll<HTMLButtonElement>("button[data-lock]")];
+
+  it("已采纳的拆章：正文是拆之前那一整章、只读，撤销 / 重做 / 查找 / 粘贴那一条不画，章树上锁定那几颗按不下去；退出换回今天那一章、能写", () => {
+    mount("chapter.split");
+    act(() => session().setChapterId("sA"));
+    expect(editor()).toHaveAttribute("contenteditable", "true");
+    expect(editor().textContent).not.toContain("火起。");
+    for (const name of TOOLS) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    expect(locks().length).toBeGreaterThan(0);
+    for (const lock of locks()) expect(lock).not.toBeDisabled();
+
+    recallCase("chapter.split");
+    expect(session().chapterId).toBe("sA");
+    // 撤完那一份：拆之前那一整章（「火起。」那一段还在这一章里）。
+    expect(editor().textContent).toContain("火起。");
+    expect(editor()).toHaveAttribute("contenteditable", "false");
+    expect(editor()).toHaveAttribute("aria-readonly", "true");
+    for (const name of TOOLS) expect(screen.queryByRole("button", { name })).toBeNull();
+    // 锁定那一颗：这一页上画的是撤完那一份（拆出来的那一章还不在），锁它写给的是另一本书。
+    expect(locks().length).toBeGreaterThan(0);
+    for (const lock of locks()) {
+      expect(lock).toBeDisabled();
+      expect(lock).toHaveAttribute("title", "正在查看历史修改，先不能改锁定。退出 live mode 再做。");
+    }
+
+    act(() => session().liveExit());
+    expect(editor().textContent).not.toContain("火起。");
+    expect(editor()).toHaveAttribute("contenteditable", "true");
+    for (const name of TOOLS) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    for (const lock of locks()) expect(lock).not.toBeDisabled();
+  });
+
+  it("已采纳的删卷：卷与章那一页上删掉的那一卷画回来了，章纲 / 卷纲框只读；退出照旧能写", () => {
+    mount("volume.remove");
+    // 卷与章那一页：故事计划顶上那一排里的「大纲」（同 `volumes.test.tsx` 的 `openOutlinePane`）。
+    const openVolumes = () => {
+      act(() => session().setSurface("plan"));
+      fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: "大纲" }));
+    };
+    openVolumes();
+    const boxes = () => screen.getAllByRole("textbox").filter((one) => /^(章纲|卷纲) · /.test(one.getAttribute("aria-label") ?? ""));
+    expect(boxes().length).toBeGreaterThan(0);
+    for (const box of boxes()) expect(box).not.toHaveAttribute("readonly");
+
+    recallCase("volume.remove");
+    expect(session().surface).toBe("plan");
+    // 撤完那一份里那一卷还在：它的卷纲框也在——今天的书里没有这一卷，往这一格写就是写给书里没有的东西。
+    expect(screen.getByRole("textbox", { name: "卷纲 · 卷三 · 空" })).toBeInTheDocument();
+    expect(boxes().length).toBeGreaterThan(1);
+    for (const box of boxes()) expect(box).toHaveAttribute("readonly");
+
+    act(() => session().liveExit());
+    openVolumes();
+    expect(screen.queryByRole("textbox", { name: "卷纲 · 卷三 · 空" })).toBeNull();
+    for (const box of boxes()) expect(box).not.toHaveAttribute("readonly");
   });
 });
 

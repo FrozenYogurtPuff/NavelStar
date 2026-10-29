@@ -5546,14 +5546,18 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
   const selected = quotedText(selection);
   const drafts = session.drafts;
 
+  /*
+    照真的那一份书拼（`session.bookWork`）：看历史修改时 `planWork` 是内存里撤完那一份（fix1），这一轮发出去的开场要是照它拼，AI 读到的是一本「那一条还没采纳」
+    的书，照着它提的改动对不上作者真的稿子（CONTROL 10-29：凡是从撤完那一份拼请求体的地方都要查）。
+  */
   const work = useMemo<Work>(
     () => ({
-      ...session.planWork,
-      chapters: session.planWork.chapters.map((item) =>
+      ...session.bookWork,
+      chapters: session.bookWork.chapters.map((item) =>
         item.id in drafts ? { ...item, text: drafts[item.id] } : item,
       ),
     }),
-    [session.planWork, drafts],
+    [session.bookWork, drafts],
   );
 
   // No chapter is no caret, and a list built from nowhere is empty rather than
@@ -6933,6 +6937,12 @@ export function WriteSurface() {
       : { key: `${session.liveTarget.itemId}:${liveBeatAnchorAt}`, at: liveBeatAnchorAt };
   const previewing = preview !== null && preview.chapterId === chapter.id;
   /**
+   * 正在查看历史修改（已处理的卡 ↗，`session.liveRecalled`）：这一章画的是内存里撤完那一份书（`session.planWork`，fix1）上的样子，不是作者的稿子
+   * ——拆章那一条看的时候，这里是拆之前那一整章。在上面打一个字，自动保存存回去的就是撤完那一整章（CONTROL 10-29：撤完那一份不许写回书）。
+   * 同预览一样只能看：正文只读，撤销 / 重做 / 粘贴 / 查找那一条不画。⌘Z / ⌘F 那条键盘路本来就读 `liveLocked`（下面 `onKeyDown`）。
+   */
+  const viewingHistory = session.liveRecalled !== null;
+  /**
    * live 画着东西的时候节拍模式让位。
    *
    * 节拍模式把抬头和侧边栏一起挂上 `pointer-events-none`，而「退出预览」那颗按钮
@@ -7354,7 +7364,7 @@ export function WriteSurface() {
 
           节拍模式下跟着抬头一起让位：那时候屏幕上唯一该点的是正文和「完成」。
         */}
-        {!previewing && (
+        {!previewing && !viewingHistory && (
           <div
             className={`shrink-0 transition ${
               beatModeActive ? "pointer-events-none opacity-35" : ""
@@ -7384,7 +7394,7 @@ export function WriteSurface() {
             />
           </div>
         )}
-        {finding && !previewing && (
+        {finding && !previewing && !viewingHistory && (
           // 抬头底下、正文上头，占一条自己的横格——**不浮在正文上**。预览的时候不
           // 画：那一屏的正文是提议改完的样子，不是作者的稿子，在上面替换没有意义。
           <FindReplaceBar
@@ -7420,8 +7430,8 @@ export function WriteSurface() {
         ) : (
           <PlainTextManuscript
             chapterKey={chapter.id}
-            // 拆 / 合在路上：正文只读（会话那一层同样不收这一章的字，这里是让作者一眼看出来、光标也落不进去）。
-            readOnly={session.frozenChapters[chapter.id] !== undefined}
+            // 拆 / 合在路上：正文只读（会话那一层同样不收这一章的字，这里是让作者一眼看出来、光标也落不进去）。看历史修改时也只读（`viewingHistory`）。
+            readOnly={session.frozenChapters[chapter.id] !== undefined || viewingHistory}
             // 这不是正文抬头（抬头在上面，号和名分两行画）——它一路传到
             // `PlainTextManuscript` 里那颗节拍范围浮标：「章名 · 节拍名 · N 段 · M
             // 字」，一句话，旁边没有号。所以用抬头那一行小字的同一份拼装。

@@ -346,6 +346,11 @@ export function VolumesSurface({
   const outlineTarget = session.outlineTarget;
   /** 正画着的那一条（L2 的落点）。大纲页**不自动跳**，只就地画（prd「范围细则」）。 */
   const liveTarget = session.liveTarget;
+  /**
+   * 正在查看历史修改（已处理的卡 ↗）：这一页画的是内存里撤完那一份书（`session.planWork`，fix1），章纲、卷纲那几格只读——正看着的那一篇换成了 diff，
+   * 别的那几格照旧是框，在上面打字存回去的是撤完那一份上的章纲（删掉的那一卷还在这一页上，写给一卷书里没有的卷）。CONTROL 10-29：撤完那一份不许写回书。
+   */
+  const viewingHistory = session.liveRecalled !== null;
   /** 影子那一族收的是分层，不是单独一条。见 `session.liveLayers`。 */
   const liveLayers = session.liveLayers;
   /** 这一行现在叫什么。挪动那几类的绿影画的是同一条记录，名字跟着真实那一份走。 */
@@ -680,7 +685,9 @@ export function VolumesSurface({
         text={chapter.outline}
         editorLabel={`第${chapterNumber}章章纲`}
         placeholder="这一章要发生什么……"
+        readOnly={viewingHistory}
         onTextChange={(text) => {
+          if (viewingHistory) return;
           session.setOutlineText("chapter", chapter.id, text);
           documentMode.markDocumentChanged();
         }}
@@ -747,7 +754,9 @@ export function VolumesSurface({
         text={volume.outline}
         editorLabel={`${volume.title}卷纲`}
         placeholder="这一卷从哪里起、收在哪里……"
+        readOnly={viewingHistory}
         onTextChange={(text) => {
+          if (viewingHistory) return;
           session.setOutlineText("volume", volume.id, text);
           documentMode.markDocumentChanged();
         }}
@@ -1058,9 +1067,11 @@ export function VolumesSurface({
                 ref={holdBox(`volume:${volume.id}`)}
                 aria-label={`卷纲 · ${volume.title}`}
                 value={volume.outline}
-                onChange={(event) =>
-                  session.setOutlineText("volume", volume.id, event.target.value)
-                }
+                readOnly={viewingHistory}
+                onChange={(event) => {
+                  if (viewingHistory) return;
+                  session.setOutlineText("volume", volume.id, event.target.value);
+                }}
                 onBlur={session.flushOutlineWrites}
                 placeholder="这一卷从哪里起、收在哪里……"
                 className="mt-3 h-24 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
@@ -1164,7 +1175,9 @@ export function VolumesSurface({
                       ref={holdBox(`chapter:${chapter.id}`)}
                       aria-label={`章纲 · ${chapterLabel(work, chapter.id)}`}
                       value={chapter.outline}
+                      readOnly={viewingHistory}
                       onChange={(event) =>
+                        !viewingHistory &&
                         session.setOutlineText(
                           "chapter",
                           chapter.id,

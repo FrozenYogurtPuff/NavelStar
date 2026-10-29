@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page, type Request } from "@playwright/test";
+import { WRITE_DELAY } from "../src/api/writeQueue";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 
@@ -13,7 +14,17 @@ import { startSampleWorld, type World } from "./lib/world";
  * 作者书里已采纳最多的几类各一条：新增设定卡、新增节点、改参考资料、改写作守则，外加删设定卡（画回划掉的那一张）、一个改名（卷名）。真浏览器、
  * 产品原样的后端（`startSampleWorld`），提议是本机的假服务商给的、作者在卡上点「应用」采纳的（采纳记录是产品自己记下的那一份）。截图在仓库根的
  * `.tmp/card-jump-history/`。
+ *
+ * 看的时候主界面照内存里撤完那一份书画（会话的 `planWork`）：凡是能动的写入口，写回去的就是撤完那一份（CONTROL 10-29 22:1x）。所以「没写」要等够了再数：
+ * 退出以后等满自动保存的防抖（`SETTLE_MS`）再摘监听、再比书；最后一条看的时候真去拖一章、在正文里打一个字。
  */
+
+/**
+ * 退出以后等多久再数写、再比书。书上的自动保存都过写入链：正文、章纲卷纲、设定卡、参考资料、写作守则共用一个防抖（`api/writeQueue.ts` 的
+ * `WRITE_DELAY`，300 毫秒），停手这么久才发；再留一截给请求真的出门（写入链是异步发的，防抖一满同步数到的 0 只是还没来得及）。提议卡上改提议那一份
+ * （`agent/proposalEdits.ts` 的 `EDIT_SAVE_DELAY_MS`，600 毫秒，不进书）只在待处理的卡上能改，看历史修改时改不了；等的这一截也盖得住它。
+ */
+const SETTLE_MS = WRITE_DELAY + 700;
 
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/card-jump-history");
 const MODELS = ["model-a"];
@@ -105,9 +116,18 @@ async function adopt(page: Page, world: World, provider: FakeChatProvider, tool:
 }
 
 /**
- * 点 ↗ 看历史修改、`check` 那一页上画的对不对、退出回到第 3 章；这一段时间里书一个字没变、没发一个写请求（`GET` 以外的都算写）。
+ * 点 ↗ 看历史修改、`check` 那一页上画的对不对、退出回到第 3 章；这一段时间里书一个字没变、没发一个写请求（`GET` 以外的都算写）。退出以后等满
+ * `SETTLE_MS` 再摘监听、再比书：防抖里压着的那一笔晚一拍才出门，退出那一刻就摘，它出门的时候已经没人听了。
+ *
+ * `overlay`：落点是盖在原来那一页上的框（写作守则），正文不换走。`onWrite`：落点就在创作页这一章（拆章……），正文照旧在、画的是撤完那一份。
  */
-async function lookBack(page: Page, world: World, shot: string | null, check: () => Promise<void>, options: { overlay?: boolean } = {}): Promise<void> {
+async function lookBack(
+  page: Page,
+  world: World,
+  shot: string | null,
+  check: () => Promise<void>,
+  options: { overlay?: boolean; onWrite?: boolean } = {},
+): Promise<void> {
   const before = await bookText(world);
   const writes: string[] = [];
   const onRequest = (request: Request) => {
@@ -122,7 +142,7 @@ async function lookBack(page: Page, world: World, shot: string | null, check: ()
     await expect(capsule(page)).toContainText("历史修改 · 已采纳");
     for (const name of ["应用", "放弃", "撤回", "上一处", "下一处"]) await expect(capsule(page).getByRole("button", { name, exact: true })).toHaveCount(0);
     // 主界面换到了那一处（不是只有侧栏滚了一下）。写作守则在「项目设置」框里，框盖在原来那一页上面（不换页）：那一条看框。
-    if (options.overlay !== true) await expect(page.getByRole("textbox", { name: "章节正文" })).toHaveCount(0);
+    if (options.overlay !== true && options.onWrite !== true) await expect(page.getByRole("textbox", { name: "章节正文" })).toHaveCount(0);
     await expect(mainMarks(page).first()).toBeVisible();
     await check();
     if (shot !== null) await shoot(page, shot);
@@ -130,6 +150,7 @@ async function lookBack(page: Page, world: World, shot: string | null, check: ()
     await expect(capsule(page)).toHaveCount(0);
     await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "青绫纸" })).toBeVisible();
+    await page.waitForTimeout(SETTLE_MS);
   } finally {
     page.off("request", onRequest);
   }
@@ -223,4 +244,57 @@ test("已采纳的卷改名：↗ 到卷与章那一页，旧名划掉换新名�
     const marks = page.locator(MARKS).filter({ hasText: /旧档|未名/ });
     await expect(marks.first()).toBeVisible();
   });
+});
+
+/** 拆章那一条：第 3 章从这一段起拆出去（同 `diff-landing-rails.spec.ts` 的 `CHAPTER_SPLIT`）。 */
+const SPLIT_AT = "巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。";
+/** 创作页左栏章树里那一章的主按钮、最左边那个「·」抓手（同 `chapter-drag.spec.ts`）。 */
+const chapterButton = (page: Page, title: string): Locator =>
+  page.locator("aside[data-float-rail]").getByRole("button", { name: new RegExp(`^[·▼►] \\d+ ${title}(?: |$)`) });
+async function center(locator: Locator): Promise<{ x: number; y: number; box: { x: number; y: number; width: number; height: number } }> {
+  const box = (await locator.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
+}
+
+/*
+  CONTROL 10-29 22:1x：看历史修改时主界面照撤完那一份画，最可能漏锁的两处真去动一下。拆章那一条最能看出来：撤完那一份里第 3 章是拆之前那一整章——在上面打一个字，
+  自动保存存回去的就是那一整章，拆出去的那一段在书里就有了两份。
+*/
+test("看历史修改（已采纳的拆章）时真去拖一章、在正文里打一个字：没发写请求、书没变；退出后第 3 章还是今天拆完的样子", async ({ page, world, provider }) => {
+  test.setTimeout(150_000);
+  await adopt(page, world, provider, {
+    name: "propose_chapter_structure",
+    args: { action: "split", ids: ["c3"], split_at_text: SPLIT_AT, new_title: "拆出来的一章", keep_id: null, rationale: "拆章" },
+  });
+  const editor = page.getByRole("textbox", { name: "章节正文" });
+  // 今天的第 3 章是拆完的样子：那一段已经去了新的一章。
+  await expect(editor).not.toContainText(SPLIT_AT);
+  await lookBack(
+    page,
+    world,
+    null,
+    async () => {
+      // 撤完那一份：第 3 章是拆之前那一整章。
+      await expect(editor).toContainText(SPLIT_AT);
+      // ① 正文里打一个字（落在末尾）。
+      await editor.click();
+      await page.keyboard.press("End");
+      await page.keyboard.type("字");
+      // ② 章树里按住「名册」的抓手拖到「对质」上面、松手。
+      const grip = chapterButton(page, "名册").getByText("·", { exact: true });
+      const from = await center(grip);
+      const target = await center(chapterButton(page, "对质"));
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(target.x, target.box.y + target.box.height * 0.25, { steps: 12 });
+      await page.mouse.up();
+      await expect(page.locator("[data-drag-ghost]")).toHaveCount(0);
+    },
+    { onWrite: true },
+  );
+  // 退出以后作者那一章还是今天的样子（拆完的那一份，没有多出那一段、也没有那个字）。
+  await expect(editor).not.toContainText(SPLIT_AT);
+  expect(await editor.innerText()).not.toMatch(/字\s*$/);
+  const c3 = ((await api(world, "GET", "/work")) as { chapters: { id: string; text: string }[] }).chapters.find((one) => one.id === "c3");
+  expect(c3?.text.includes(SPLIT_AT)).toBe(false);
 });

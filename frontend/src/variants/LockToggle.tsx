@@ -2,7 +2,7 @@ import type { MouseEvent, PointerEvent } from "react";
 import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockLook, type LockView } from "../lockView";
-import { useSession } from "../session";
+import { useLiveLock, useSession } from "../session";
 import type { Work } from "../types";
 import { Glyph } from "../ui";
 
@@ -38,6 +38,7 @@ const GLYPH: Record<LockLook, string> = {
 export function LockButton({
   view,
   onToggle,
+  blocked = null,
   targetKey,
   reveal = "group-hover:opacity-60",
   openClass = "",
@@ -51,6 +52,8 @@ export function LockButton({
   /** 锁的是哪一样（`lockKey`），挂在 `data-lock-target` 上：同一屏上「锁定这张卡」可能有两颗（列表那一行、单编页抬头），按它分。 */
   targetKey?: string;
   onToggle: () => void;
+  /** 按不下去，悬停说这一句（看历史修改时，`LockToggle`）。不给 = 按得动。 */
+  blocked?: string | null;
   /** 没锁时，指到那一行才显出来的那个类（随那一行的 `group` 名字）。 */
   reveal?: string;
   className?: string;
@@ -65,7 +68,8 @@ export function LockButton({
       aria-pressed={view.locked}
       aria-label={view.action}
       aria-busy={view.pending || undefined}
-      title={view.title}
+      title={blocked ?? view.title}
+      disabled={blocked !== null}
       onPointerDown={hold}
       onMouseDown={hold}
       onDoubleClick={hold}
@@ -108,6 +112,12 @@ export function LockToggle({
   className?: string;
 }) {
   const session = useSession();
+  /*
+    看历史修改时（已处理的卡 ↗）这一页画的是内存里撤完那一份书（fix1）：上面可能摆着一张今天已经删掉的卡，锁它就是写给书里没有的东西。只能看，这一颗按不下去
+    （CONTROL 10-29：撤完那一份不许写回书）。
+  */
+  const lock = useLiveLock();
+  const blocked = session.liveRecalled !== null ? lock.step("改锁定") : null;
   const state = lockStateOf(session.planWork);
   const key = lockKey(target);
   const pending = session.lockPending[key];
@@ -120,7 +130,11 @@ export function LockToggle({
       reveal={reveal}
       openClass={openClass}
       className={className}
-      onToggle={() => session.toggleLock(ref, view.locked)}
+      blocked={blocked}
+      onToggle={() => {
+        if (blocked !== null) return;
+        session.toggleLock(ref, view.locked);
+      }}
     />
   );
 }
