@@ -55,6 +55,7 @@ function card(
         onSave={vi.fn()}
         onApprove={vi.fn()}
         onDiscard={vi.fn()}
+        onRestore={vi.fn()}
         onRevealProposal={options.onRevealProposal ?? vi.fn()}
         onRecord={options.onRecord ?? vi.fn()}
       />
@@ -122,7 +123,7 @@ describe("交接单卡 · 写好了、还没放进提议列表", () => {
     expect(block()?.querySelector("[data-handoff-unrecorded-reason]")).toBeNull();
   });
 
-  it("没有没记进去的正文：不画这一块，照旧「上一次没写成」", () => {
+  it("没有还没放进提议列表的正文（~~没记进去的~~）：不画这一块，照旧「上一次没写成」", () => {
     card({ ...UNRECORDED, unrecordedProse: null, lastError: { message: "服务商出错了。" } });
     expect(block()).toBeNull();
     expect(screen.getByText("上一次没写成：服务商出错了。")).toBeInTheDocument();
@@ -180,12 +181,12 @@ describe("交接单卡 · 写好了、还没放进提议列表", () => {
   });
 
   it("正文里有一行开头带着段号标记：小字换成「复制下来删掉开头的标记再用。」", () => {
-    card({ ...UNRECORDED, unrecordedProse: "新写的一段。\n[8] 抄进来的一段。", lastError: { message: "正文里有几行开头带着段号标记，记不进去。" } });
+    card({ ...UNRECORDED, unrecordedProse: "新写的一段。\n[8] 抄进来的一段。", lastError: { message: "正文里有几行开头带着段号标记，加不进提议列表。" } });
     expect(screen.getByText("复制下来删掉开头的标记再用。")).toBeInTheDocument();
     expect(screen.queryByText(/先解开锁/)).toBeNull();
   });
 
-  it("有没记进去的正文：「开始撰写」退成浅色、改叫「重新撰写」（~~批准，重新写~~），悬停说重写一遍；「加入提议列表」是绿的那一颗", () => {
+  it("有还没放进提议列表的正文：「开始撰写」退成浅色、改叫「重新撰写」（~~批准，重新写~~），悬停说重写一遍；「加入提议列表」是绿的那一颗", () => {
     card(UNRECORDED);
     const rewrite = screen.getByRole("button", { name: "重新撰写" });
     expect(rewrite.getAttribute("title")).toBe("交给正文模型重写一遍");
@@ -195,7 +196,7 @@ describe("交接单卡 · 写好了、还没放进提议列表", () => {
     expect(screen.queryByRole("button", { name: "开始撰写" })).toBeNull();
   });
 
-  it("没有没记进去的正文：绿的「开始撰写」", () => {
+  it("没有还没放进提议列表的正文：绿的「开始撰写」", () => {
     card({ ...UNRECORDED, unrecordedProse: null, lastError: null });
     expect(screen.getByRole("button", { name: "开始撰写" }).className).toContain("bg-[#2f7d55]");
     expect(screen.queryByRole("button", { name: "重新撰写" })).toBeNull();

@@ -13,6 +13,9 @@ import { startSampleWorld, type World } from "./lib/world";
  *
  * 量的是真浏览器里算出来的（盒子、字号），不看类名。真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts`
  * 的 `handoff`：对话那一边调一次 `draft_handoff`，参数就是下面这一份；连贯修改时正文那一边认交接笔记里那一条细节、吐一段字）。截图在仓库根的 `.tmp/handoff-card/`。
+ *
+ * 舍弃以后能撤回（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」；单子 order-handoff-undo-discard B 段）：收成一行的那一行行尾「撤回」，点了卡回到待批准、
+ * 照常能「✓ 开始撰写」。框里那一颗在 `handoff-dialog.spec.ts`，还没放进提议列表的正文跟着回来在 `handoff-unrecorded.spec.ts`。
  */
 
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/handoff-card");
@@ -354,15 +357,77 @@ test("连贯修改批的卡（写好了）：抬头那一句只写「连贯修�
   await shoot(card, "3-written.png");
 });
 
-test("舍弃：整张收成一行「交接单 · 第 1 版 · 已舍弃」，淡色；放大图标照样在", async ({ page, world, provider }) => {
+test("舍弃：整张收成一行「交接单 · 第 1 版 · 已舍弃」，淡色；行尾「撤回」，放大图标照样在", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   const card = await draft(page, world, provider, "review", "pending");
   await card.getByRole("button", { name: "舍弃", exact: true }).click();
   await expect(card).toHaveAttribute("data-handoff-status", "discarded", { timeout: 15_000 });
-  await expect(card.locator("[data-handoff-collapsed]")).toHaveText("交接单 · 第 1 版 · 已舍弃");
+  await expect(card.locator("[data-handoff-collapsed-line]")).toHaveText("交接单 · 第 1 版 · 已舍弃");
+  await expect(card.locator("[data-handoff-collapsed]").getByRole("button", { name: "撤回", exact: true })).toBeVisible();
   await expect(card.locator("[data-handoff-goal]")).toHaveCount(0);
   await expectZoomVisible(card);
   // 收成一行：放大图标那么高，加上下内边距。
   expect((await boxOf(card)).height).toBeLessThanOrEqual(48);
   await shoot(card, "4-discarded.png");
+});
+
+/** 这条对话的交接单（后端那一份，不经过页面）。对话那一行第一轮收尾存进库时才有（同 `writer-model.spec.ts` 的 `storedThread`）。 */
+async function storedHandoffs(world: World): Promise<{ id: string; version: number; status: string }[]> {
+  const list = (await api(world, "GET", "/agent/threads")) as { threadId: string }[];
+  if (list.length === 0) return [];
+  return (await api(world, "GET", `/agent/threads/${encodeURIComponent(list[0].threadId)}/handoffs`)) as { id: string; version: number; status: string }[];
+}
+
+test("舍弃以后「撤回」：那一行行尾一颗字按钮（12px、同「查看正文」那一种棕，悬停「撤回放弃，回到待批准」），和那一行的字、放大图标在一条线上；点了卡回到待批准（第 1 版，开始撰写 / 修改 / 舍弃），后端也是待批准；再点「✓ 开始撰写」照常写好", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(150_000);
+  const card = await draft(page, world, provider, "review", "pending");
+  const id = (await card.getAttribute("data-handoff-card"))!;
+  await card.getByRole("button", { name: "舍弃", exact: true }).click();
+  await expect(card).toHaveAttribute("data-handoff-status", "discarded", { timeout: 15_000 });
+  await expect.poll(async () => (await storedHandoffs(world)).map((one) => [one.id, one.status]), { timeout: 15_000 }).toEqual([[id, "discarded"]]);
+
+  const row = card.locator("[data-handoff-collapsed]");
+  const restore = row.getByRole("button", { name: "撤回", exact: true });
+  await expect(restore).toBeVisible();
+  await expect(restore).toHaveAttribute("title", "撤回放弃，回到待批准");
+  const [fontSize, color] = await restore.evaluate((element) => [getComputedStyle(element).fontSize, getComputedStyle(element).color]);
+  expect([fontSize, color]).toEqual(["12px", "rgb(139, 87, 22)"]);
+  // 一条线上：那一行的字、「撤回」、放大图标，竖直中心差不过 2px；从左到右是这个先后。
+  const [line, button, zoom] = await Promise.all([
+    boxOf(card.locator("[data-handoff-collapsed-line]")),
+    boxOf(restore),
+    boxOf(card.getByRole("button", { name: "放大看交接单" })),
+  ]);
+  for (const [name, box] of [["撤回", button], ["放大图标", zoom]] as const) {
+    expect(Math.abs(box.y + box.height / 2 - (line.y + line.height / 2)), name).toBeLessThanOrEqual(2);
+  }
+  expect(line.x + line.width).toBeLessThanOrEqual(button.x + 0.5);
+  expect(button.x + button.width).toBeLessThanOrEqual(zoom.x + 0.5);
+  // 收成一行照旧一行高。
+  expect((await boxOf(card)).height).toBeLessThanOrEqual(48);
+  await page.mouse.move(2, 2);
+  await shoot(card, "10-discarded-restore.png");
+
+  await restore.click();
+  await expect(card).toHaveAttribute("data-handoff-status", "pending", { timeout: 15_000 });
+  await expect(card).toHaveAttribute("data-handoff-version", "1");
+  await expect(row).toHaveCount(0);
+  await expect(card.locator("[data-handoff-status-label]")).toHaveText("待批准");
+  await expect(card.locator("[data-handoff-place]")).toHaveText("第3章 青绫纸 · 插在第 2 段之后");
+  await expect(card.getByRole("button", { name: "撤回", exact: true })).toHaveCount(0);
+  for (const name of ["修改", "舍弃"]) await expect(card.getByRole("button", { name, exact: true }), name).toBeVisible();
+  const start = card.getByRole("button", { name: "开始撰写" });
+  await expect(start).toBeEnabled();
+  expect(await storedHandoffs(world)).toEqual([expect.objectContaining({ id, version: 1, status: "pending" })]);
+  await page.mouse.move(2, 2);
+  await shoot(card, "11-restored.png");
+
+  await start.click();
+  await expect(rounds(page).nth(1).getByText("批准交接单（第 1 版），开始写")).toBeVisible({ timeout: 15_000 });
+  await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
+  expect(provider.writerSeen).toHaveLength(1);
 });

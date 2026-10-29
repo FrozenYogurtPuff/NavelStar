@@ -10,6 +10,7 @@ import {
   type Handoff,
   type HandoffDiscard,
   type HandoffRecord,
+  type HandoffRestore,
   type HandoffSave,
   type HandoffShape,
 } from "../api/handoffs";
@@ -20,7 +21,18 @@ import { useOptionalSession } from "../session";
 import { proposedItemShown } from "./CollabRound";
 import { handoffCounts, handoffPoints, handoffRows } from "./handoff";
 import { HandoffDialog } from "./HandoffDialog";
-import { Dotted, EditButton, HandoffHead, Paragraphs, RewriteButton, StartWritingButton, UnrecordedButtons, UnrecordedLines, WEAK } from "./handoffParts";
+import {
+  Dotted,
+  EditButton,
+  HandoffHead,
+  Paragraphs,
+  RestoreButton,
+  RewriteButton,
+  StartWritingButton,
+  UnrecordedButtons,
+  UnrecordedLines,
+  WEAK,
+} from "./handoffParts";
 import { HandoffSheet } from "./handoffSheet";
 import { handoffWhere, type LookupChapterName } from "./toolSummary";
 import { FullscreenIcon } from "../ui";
@@ -39,19 +51,23 @@ import { FullscreenIcon } from "../ui";
  *
  * - 卡有两种样子。**收起**（默认）：抬头（「交接单」、状态、第几版、谁批的，右上角放大图标——**抬头只有这些**，返修 fix2）；摘要第一行写在哪（12px
  *   淡色「第3章 青绫纸 · 插在第 2 段之后」，放不下截，悬停看全；段落开头那几个字不画）；要完成什么（按段首字缩进，最多露三行）；一行要点（视点 · 出场 ·
- *   字数）；一行条数（0 条的不出）；没记进清单那一块（写好的内容露两行）。**展开**：在卡里摊开四组、每一格（画的是对话框里那一份 `HandoffSheet`，卡上那一档
- *   密度），写在哪是「任务」那一组的第一格；写好的内容全文。内容末尾一条整宽的「展开全部 ▾」/「收起 ▴」，点卡身（按钮、链接、没记进清单那一块以外）也切
+ *   字数）；一行条数（0 条的不出）；还没放进提议列表那一块（~~没记进清单~~；写好的内容露两行）。**展开**：在卡里摊开四组、每一格（画的是对话框里那一份 `HandoffSheet`，卡上那一档
+ *   密度），写在哪是「任务」那一组的第一格；写好的内容全文。内容末尾一条整宽的「展开全部 ▾」/「收起 ▴」，点卡身（按钮、链接、还没放进提议列表那一块以外）也切
  *   （~~点卡身开对话框~~）。展开了哪几张这一次打开里记住（`EXPANDED`），刷新回到收起。~~写在哪一行挂在抬头下面、展开时带段落开头~~（作者 10-28 返修 fix2：
  *   「显示内容太多了……这部分可以展示在交接单里，而不是表头」）。
  * - **放大图标**（同章纲那几颗的 `FullscreenIcon`）在抬头右上角，一直看得见（章纲那几颗悬停才出，这里不）：点了开对话框，看的样子。在写、写好了、已舍弃的
  *   卡上也有。~~「看全文 · 改」「看交接单」那几颗字按钮~~。
  * - 按钮（作者 10-28 返修 fix2 改字改色；~~批准，开始写 / 改 / 不要了 / 看写好的那一条~~）：待批准「✓ 开始撰写」（绿色实底；发一轮，
  *   `forwardedProps.approveHandoff = {id, version}`）、「✎ 修改」（直接开对话框、进改的样子）、「舍弃」（`discard`，弱一档）；只读锁定（三个模式里的那一档，
- *   ~~全局锁定开着~~）、这一轮还没说完时「开始撰写」点不了，写明为什么。在写：那一句；写好了：「查看正文」；已舍弃：整张收成一行。
- * - **作者直接改**（只有待批准的）在对话框里原位改；存（`PATCH` 带版本号、整份替换）、409 都在那里。卡上这一层管的是几样两处都有的动作（批准、不要了、
- *   加入提议列表、复制），框里点的走同一个回调。
+ *   ~~全局锁定开着~~）、这一轮还没说完时「开始撰写」点不了，写明为什么。在写：那一句；写好了：「查看正文」；已舍弃：整张收成一行，行尾「撤回」（见下）。
+ * - **撤回**（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」；单子 order-handoff-undo-discard B 段）：已舍弃的那一行上、展开以后、对话框底栏各一颗「撤回」，
+ *   字按钮，同「查看正文」那一档，悬停「撤回放弃，回到待批准」；只读锁定时照样点得了（后端不拦，同舍弃）。点了交给上层（`onRestore`：`POST …/restore`，成了
+ *   上层把回来的那一份换上），卡回到待批准的样子——版本号同前，还没放进提议列表的正文（舍弃时照留，be 702bc5d）那一块跟着回来。已舍弃时那一块不画（展开、
+ *   对话框里都不画：舍弃了的点「加入提议列表」后端也不收）。撤不回（别处已经撤回了、连不上……）那一句写在卡上。
+ * - **作者直接改**（只有待批准的）在对话框里原位改；存（`PATCH` 带版本号、整份替换）、409 都在那里。卡上这一层管的是几样两处都有的动作（批准、舍弃
+ *   （~~不要了~~）、撤回、加入提议列表、复制），框里点的走同一个回调。
  * - 谁批的（三个模式，作者 10-26）：抬头那一行写明（`APPROVED_BY_LINE`；作者 10-27：只写模式名，~~「没等你批，直接写了」「替你批了」~~）。
- * - 正文模型写好了、没记进清单（`unrecordedProse`，单子 order-be-keep-unrecorded-prose）：一块警示色——标题「写好了，还没放进提议列表」、原因另起一行
+ * - 正文模型写好了、还没放进提议列表（`unrecordedProse`，单子 order-be-keep-unrecorded-prose）：一块警示色——标题「写好了，还没放进提议列表」、原因另起一行
  *   （后端给的 `lastError`）、下面一句小字说作者接下来怎么办（`unrecordedHint`）、「写好的内容」、「加入提议列表」（绿，照交接单现在的位置记，不调正文模型；
  *   只读锁定时灰掉）、「复制」。字照作者 10-28（「「再记一次」和「复制正文」看不懂，不是人话，改」；返修 fix2 又说这一块「没懂」）：~~写好了，但没能加入
  *   提议列表：原因 / 正文写好了，没记进清单 / 写好的正文 / 再记一次 / 复制正文~~。「加入提议列表」卡自己发（`recordHandoff`，地址照 `threadId` 拼），记成了先照
@@ -71,13 +87,15 @@ export type HandoffCardProps = {
   onSave: (version: number, sheet: HandoffShape) => Promise<HandoffSave>;
   onApprove: () => void;
   onDiscard: () => Promise<HandoffDiscard>;
+  /** 已舍弃的那一张「撤回」（`POST …/restore`）：成了由上层把回来的那一份换上（卡跟着回到待批准）；撤不回的那一句卡上写。 */
+  onRestore: () => Promise<HandoffRestore>;
   /** 写好了：点了到那条提议（「回复」里那张卡）。不给就不画那颗按钮。 */
   onRevealProposal?: (itemId: string) => void;
-  /** 「再记一次」。不给就卡自己发 `POST …/record`（`recordHandoff`）；测试里换成假的。 */
+  /** 「加入提议列表」（~~再记一次~~）。不给就卡自己发 `POST …/record`（`recordHandoff`）；测试里换成假的。 */
   onRecord?: () => Promise<HandoffRecord>;
 };
 
-/** 卡身上点了不切展开的地方：按钮、链接、框，和没记进清单那一块（那里的字要能选中复制）。 */
+/** 卡身上点了不切展开的地方：按钮、链接、框，和还没放进提议列表那一块（那里的字要能选中复制）。 */
 const NOT_THE_BODY = "button, a, input, textarea, select, [data-handoff-unrecorded]";
 
 /** 「查看正文」那种字按钮。 */
@@ -100,10 +118,11 @@ export function HandoffCard({
   onSave,
   onApprove,
   onDiscard,
+  onRestore,
   onRevealProposal,
   onRecord,
 }: HandoffCardProps) {
-  /** 「再记一次」回来的那一份：上层的交接单还没重读之前先照它画（记成了就是「写好了」）。上层换了一份进来就作废。 */
+  /** 「加入提议列表」回来的那一份：上层的交接单还没重读之前先照它画（记成了就是「写好了」）。上层换了一份进来就作废。 */
   const [override, setOverride] = useState<Handoff | null>(null);
   useEffect(() => setOverride(null), [given]);
   const handoff = override ?? given;
@@ -119,8 +138,9 @@ export function HandoffCard({
   const [recording, setRecording] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
-  /** 抬头那颗放大图标：开框的那一颗在框开着的时候没了（不要了之后按钮行收掉），关了焦点还给它。 */
+  /** 抬头那颗放大图标：开框的那一颗在框开着的时候没了（舍弃之后按钮行收掉），关了焦点还给它。 */
   const zoomRef = useRef<HTMLButtonElement>(null);
   const alive = useRef(false);
   useEffect(() => {
@@ -131,6 +151,7 @@ export function HandoffCard({
   }, []);
 
   const pending = handoff.status === "pending";
+  const discarded = handoff.status === "discarded";
   const rows = handoffRows(handoff.handoff, lookupChapterName);
   const goal = rows.find((row) => row.key === "goal");
   const points = handoffPoints(rows);
@@ -151,6 +172,33 @@ export function HandoffCard({
     return result.kind === "ok";
   };
 
+  const restore = async (): Promise<boolean> => {
+    if (restoring) return false;
+    setRestoring(true);
+    setNote(null);
+    const result = await onRestore();
+    if (!alive.current) return false;
+    setRestoring(false);
+    if (result.kind === "refused") setNote(result.message);
+    return result.kind === "restored";
+  };
+  /**
+   * 卡上点的「撤回」（那一行、展开以后那一处）：撤回了卡换成待批准的样子，那一颗跟着没了，焦点掉到 `<body>` 上——交给抬头那颗放大图标（新画的那一颗），只有键盘的
+   * 作者接着 Tab 不用从整页第一个控件重来。框里点的那一颗由框自己管。
+   */
+  const refocusZoom = useRef(false);
+  useEffect(() => {
+    if (!refocusZoom.current || handoff.status === "discarded") return;
+    refocusZoom.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) zoomRef.current?.focus();
+  }, [handoff.status]);
+  const restoreFromCard = () => {
+    refocusZoom.current = true;
+    void restore().then((done) => {
+      if (!done) refocusZoom.current = false;
+    });
+  };
+
   const record = async () => {
     if (recording) return;
     setRecording(true);
@@ -165,7 +213,7 @@ export function HandoffCard({
       return;
     }
     if (result.current !== null) setOverride(result.current);
-    // 原因已经在「没记进清单」那一行里了（`lastError`）就不重复说一遍。
+    // 原因已经在「写好了，还没放进提议列表」那一块里了（`lastError`）就不重复说一遍。
     if (result.current?.lastError?.message !== result.message) setNote(result.message);
   };
 
@@ -180,7 +228,7 @@ export function HandoffCard({
   };
 
   /**
-   * 「查看正文」（~~看写好的那一条~~）：回复里看得到它（有卡、或折在合起来的那一行里）就照旧交给上层滚过去闪一下。看不到的——「再记一次」记下的那一条——照清单里
+   * 「查看正文」（~~看写好的那一条~~）：回复里看得到它（有卡、或折在合起来的那一行里）就照旧交给上层滚过去闪一下。看不到的——「加入提议列表」（~~再记一次~~）记下的那一条——照清单里
    * 点它的那一路打开：拿到那一条、问 L2 落在哪（`liveTargetOf`）、进预览（`toggleChangePreview`：不在那一章先跳过去，不在创作页先带过去）。已经在
    * 预览它就不再点一下（那一下是退出）。
    */
@@ -213,7 +261,7 @@ export function HandoffCard({
   const reveal = handoff.status === "written" && handoff.proposalItemId !== null && onRevealProposal !== undefined ? handoff.proposalItemId : null;
 
   /**
-   * 点卡身（按钮、链接、没记进清单那一块以外）：展开 / 收起（返修 fix1；~~打开对话框~~）。拖着选了字的那一下不算。对话框 portal 在 `<body>` 下，可 React 的
+   * 点卡身（按钮、链接、还没放进提议列表那一块以外）：展开 / 收起（返修 fix1；~~打开对话框~~）。拖着选了字的那一下不算。对话框 portal 在 `<body>` 下，可 React 的
    * 事件照组件树往上冒：框里、遮罩上的点击会冒到这里，不在卡这一块 DOM 里的一律不认。
    */
   const toggleFromBody = (event: MouseEvent<HTMLElement>) => {
@@ -223,7 +271,6 @@ export function HandoffCard({
     setExpanded(!expanded);
   };
 
-  const discarded = handoff.status === "discarded";
   const zoom = (
     <button
       ref={zoomRef}
@@ -253,14 +300,22 @@ export function HandoffCard({
       onClick={toggleFromBody}
     >
       {discarded && !expanded ? (
-        // 已舍弃：整张收成一行，淡色（以后加「撤回」）；放大图标照样在。
-        <div data-handoff-collapsed="" className="flex items-center gap-x-2 text-[12px] leading-5 text-[#a0958a]">
-          <span className="min-w-0 flex-1">
-            交接单 · <span data-handoff-version-line="">{handoffVersionLine(handoff)}</span> ·{" "}
-            <span data-handoff-status-label="">{HANDOFF_STATUS_LABELS.discarded}</span>
-          </span>
-          {zoom}
-        </div>
+        // 已舍弃：整张收成一行，淡色；行尾「撤回」（~~以后加~~，单子 order-handoff-undo-discard B 段），放大图标照样在。撤不回的那一句在这一行下面。
+        <>
+          <div data-handoff-collapsed="" className="flex items-center gap-x-2 text-[12px] leading-5 text-[#a0958a]">
+            <span data-handoff-collapsed-line="" className="min-w-0 flex-1">
+              交接单 · <span data-handoff-version-line="">{handoffVersionLine(handoff)}</span> ·{" "}
+              <span data-handoff-status-label="">{HANDOFF_STATUS_LABELS.discarded}</span>
+            </span>
+            <RestoreButton className={`shrink-0 ${LINK}`} disabled={restoring} onClick={restoreFromCard} />
+            {zoom}
+          </div>
+          {note !== null && (
+            <p role="status" data-handoff-note="" className="text-[12px] leading-5 text-[#9a5a00]">
+              {note}
+            </p>
+          )}
+        </>
       ) : (
         <>
           <div data-handoff-head="" className="flex items-start gap-2">
@@ -299,7 +354,7 @@ export function HandoffCard({
               <Dotted parts={counts} />
             </p>
           )}
-          {handoff.unrecordedProse !== null && (
+          {handoff.unrecordedProse !== null && !discarded && (
             <Unrecorded
               prose={handoff.unrecordedProse}
               reason={handoff.lastError?.message ?? null}
@@ -334,7 +389,7 @@ export function HandoffCard({
           {pending && (
             <div className="mt-1.5 space-y-1">
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2">
-                {/* 有没记进去的正文时（返修 fix1）：「加入提议列表」不花钱是主的，再写一次是让正文模型重写，退成浅色、字和悬停说清。 */}
+                {/* 有还没放进提议列表的正文时（返修 fix1）：「加入提议列表」不花钱是主的，再写一次是让正文模型重写，退成浅色、字和悬停说清。 */}
                 {handoff.unrecordedProse === null ? (
                   <StartWritingButton disabled={approveBlocked !== null} onClick={onApprove} />
                 ) : (
@@ -358,6 +413,7 @@ export function HandoffCard({
               查看正文
             </button>
           )}
+          {discarded && <RestoreButton className={`mt-1.5 ${LINK}`} disabled={restoring} onClick={restoreFromCard} />}
         </>
       )}
       {dialog !== "closed" && (
@@ -368,10 +424,12 @@ export function HandoffCard({
           recordBlocked={recordBlocked}
           recording={recording}
           discarding={discarding}
+          restoring={restoring}
           note={note}
           onSave={onSave}
           onApprove={onApprove}
           onDiscard={discard}
+          onRestore={restore}
           onRecord={() => void record()}
           onCopy={() => void copy()}
           onRevealWritten={reveal === null ? null : () => void revealWritten(reveal)}
@@ -385,7 +443,7 @@ export function HandoffCard({
 }
 
 /**
- * 正文模型写好了、没记进清单的那一块（卡上照旧）：那一行和小字、「写好的内容」（收起时露两行、展开时全文，按段首字缩进；~~点开看全文~~ 返修 fix1 跟着整张卡
+ * 正文模型写好了、还没放进提议列表的那一块（~~没记进清单~~；卡上照旧）：那一行和小字、「写好的内容」（收起时露两行、展开时全文，按段首字缩进；~~点开看全文~~ 返修 fix1 跟着整张卡
  * 展开）、「加入提议列表」「复制」。
  */
 function Unrecorded(props: {

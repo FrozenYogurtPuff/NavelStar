@@ -48,7 +48,7 @@ describe("一张交接单的形状", () => {
     ["createdRoundId 是 null", { createdRoundId: null }],
     ["approvedBy 认不出", { approvedBy: "someone" }],
     ["缺了 approvedBy", { approvedBy: undefined }],
-    // 哪条对话的、写好了没记进清单的正文（单子 order-be-keep-unrecorded-prose）：缺了、类型不对整张不认。
+    // 哪条对话的、写好了还没放进提议列表的正文（单子 order-be-keep-unrecorded-prose）：缺了、类型不对整张不认。
     ["缺了 threadId", { threadId: undefined }],
     ["threadId 空", { threadId: "" }],
     ["缺了 unrecordedProse", { unrecordedProse: undefined }],
@@ -107,7 +107,7 @@ describe("读、改、不要了", () => {
     expect(urls).toEqual(["POST /api/agent/threads/t%201/handoffs/h1/discard"]);
   });
 
-  it("再记一次：`POST …/record`；记成了回写好了的那一份；记不进去回那一句和现在那一份；连不上照说", async () => {
+  it("加入提议列表（~~再记一次~~）：`POST …/record`；加成了回写好了的那一份；加不进去回那一句和现在那一份；后端没给那一句、认不出、连不上都照按钮名说（~~没记进去~~）", async () => {
     const urls: string[] = [];
     const written = { ...HANDOFF, status: "written", proposalItemId: "i-1" };
     vi.stubGlobal(
@@ -129,7 +129,13 @@ describe("读、改、不要了", () => {
     expect(await recordHandoff("t1", "h1")).toMatchObject({ kind: "refused", message: "只读锁定中，换到「允许修改」才能加入提议列表。" });
 
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
-    expect(await recordHandoff("t1", "h1")).toEqual({ kind: "refused", message: "连不上后端，没记进去。", current: null });
+    expect(await recordHandoff("t1", "h1")).toEqual({ kind: "refused", message: "连不上后端，没加进提议列表。", current: null });
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
+    expect(await recordHandoff("t1", "h1")).toEqual({ kind: "refused", message: "没加进提议列表。", current: null });
+
+    vi.stubGlobal("fetch", vi.fn(async () => json(200, { ...HANDOFF, status: "recorded" })));
+    expect(await recordHandoff("t1", "h1")).toEqual({ kind: "refused", message: "加进提议列表了，可读回来的那一份认不出。", current: null });
   });
 
   it("撤回放弃：`POST …/restore`；成了回待批准的那一份（写好的正文还在）；不是放弃了的回那一句和现在那一份；认不出、连不上都算没撤回", async () => {

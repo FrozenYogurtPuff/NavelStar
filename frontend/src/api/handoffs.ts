@@ -10,8 +10,10 @@ const threadBase = (threadId: string) => `${API_BASE}/agent/threads/${encodeURIC
  *
  * - `GET /agent/threads/{threadId}/handoffs`：这条对话的全部交接单（一个数组；`GET /agent/threads/{threadId}` 顶层也带一份同样的，这一侧只读这一条）；
  * - `PATCH …/handoffs/{id}`：作者改，body `{version, handoff: {…全部几格…}}` 整份替换；版本对不上 409，带上现在那一份；
- * - `POST …/handoffs/{id}/discard`：「不要了」；
- * - `POST …/handoffs/{id}/record`：正文模型写好了、没记进清单的那一份照交接单现在的位置「再记一次」（单子 order-be-keep-unrecorded-prose）。
+ * - `POST …/handoffs/{id}/discard`：「舍弃」（~~不要了~~）；
+ * - `POST …/handoffs/{id}/restore`：「撤回」，已舍弃 → 待批准（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）；
+ * - `POST …/handoffs/{id}/record`：正文模型写好了、还没放进提议列表的那一份照交接单现在的位置「加入提议列表」（~~再记一次~~，作者 10-28 改名；单子
+ *   order-be-keep-unrecorded-prose）。
  *
  * **形状不对就具名拒绝**（同 `api/organizer.ts`）：一份认不出的交接单画成一张空卡，作者会以为 AI 什么都没写，照着空的去批准。
  */
@@ -60,7 +62,7 @@ function parseSheet(value: unknown): HandoffShape | null {
 export function parseHandoff(value: unknown): Handoff | null {
   if (!isObject(value)) return null;
   if (typeof value.id !== "string" || value.id === "") return null;
-  // 哪条对话的（卡自己点「再记一次」时照它拼地址）、写好了没记进清单的那一份正文（没有是 `null`）：同别的几格，缺了、类型不对整张不认。
+  // 哪条对话的（卡自己点「加入提议列表」时照它拼地址）、写好了还没放进提议列表的那一份正文（没有是 `null`）：同别的几格，缺了、类型不对整张不认。
   if (typeof value.threadId !== "string" || value.threadId === "" || !nullableString(value.unrecordedProse)) return null;
   if (typeof value.version !== "number" || !Number.isInteger(value.version)) return null;
   if (!EDITORS.includes(value.editedBy as HandoffEditor) || !STATUSES.includes(value.status as HandoffStatus)) return null;
@@ -186,7 +188,7 @@ export type HandoffRestore =
   | { readonly kind: "refused"; readonly message: string; readonly current: Handoff | null };
 
 /**
- * 撤回放弃（`POST …/restore`，作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：不要了 → 待批准，版本号不变，写好了没加入提议列表的内容（有的话）
+ * 撤回放弃（`POST …/restore`，作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：已舍弃 → 待批准，版本号不变，写好了没加入提议列表的内容（有的话）
  * 还在。成了回那一份；不是放弃了的 409 `{error: "handoff_conflict", detail, current}`。回包认不出也算没成（同 `recordHandoff`，不画一张认不出的卡）。
  */
 export async function restoreHandoff(threadId: string, handoffId: string, baseFetch: typeof fetch = fetch): Promise<HandoffRestore> {
@@ -209,12 +211,13 @@ export async function restoreHandoff(threadId: string, handoffId: string, baseFe
 
 export type HandoffRecord =
   | { readonly kind: "recorded"; readonly handoff: Handoff }
-  /** 没记进去：位置还不对、只读锁定、它已经不是待批准的了……那一句原样；`current` 是现在那一份（认不出、连不上是 `null`）。 */
+  /** 没加进提议列表：位置还不对、只读锁定、它已经不是待批准的了……那一句原样；`current` 是现在那一份（认不出、连不上是 `null`）。 */
   | { readonly kind: "refused"; readonly message: string; readonly current: Handoff | null };
 
 /**
- * 「再记一次」（`POST …/record`，单子 order-be-keep-unrecorded-prose）：正文模型写好了、没记进清单的那一份照交接单**现在**的位置记，不调正文模型。成了回写好了的
- * 那一份（挂上那条提议、`unrecordedProse` 清空）；记不进去 422、只读锁定 / 不是待批准 409，都回 `{error, detail, current}`。
+ * 「加入提议列表」（~~再记一次~~，作者 10-28 改名；`POST …/record`，单子 order-be-keep-unrecorded-prose）：正文模型写好了、还没放进提议列表的那一份照交接单
+ * **现在**的位置记，不调正文模型。成了回写好了的那一份（挂上那条提议、`unrecordedProse` 清空）；加不进去 422、只读锁定 / 不是待批准 409，都回
+ * `{error, detail, current}`。没成时那几句照屏幕上的按钮说（~~没记进去~~，单子 order-handoff-undo-discard B 段第 5 条）。
  */
 export async function recordHandoff(threadId: string, handoffId: string, baseFetch: typeof fetch = fetch): Promise<HandoffRecord> {
   let response: Response;
@@ -224,18 +227,18 @@ export async function recordHandoff(threadId: string, handoffId: string, baseFet
       headers: { Accept: "application/json" },
     });
   } catch {
-    return { kind: "refused", message: "连不上后端，没记进去。", current: null };
+    return { kind: "refused", message: "连不上后端，没加进提议列表。", current: null };
   }
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) return { kind: "refused", message: sentenceOf(body, "没记进去。"), current: currentOf(body) };
+  if (!response.ok) return { kind: "refused", message: sentenceOf(body, "没加进提议列表。"), current: currentOf(body) };
   const recorded = parseHandoff(body);
   return recorded === null
-    ? { kind: "refused", message: "记上了，可读回来的那一份认不出。", current: null }
+    ? { kind: "refused", message: "加进提议列表了，可读回来的那一份认不出。", current: null }
     : { kind: "recorded", handoff: recorded };
 }
 
 /**
- * 正文模型写好了、没记进清单（`unrecordedProse` 有）那一块的标题（作者 10-28 返修 fix2：贴了那一块说「这个我没懂」）。为什么没放进去另起一行，那一句是
+ * 正文模型写好了、还没放进提议列表（`unrecordedProse` 有）那一块的标题（作者 10-28 返修 fix2：贴了那一块说「这个我没懂」）。为什么没放进去另起一行，那一句是
  * 后端给的（`lastError`，改过交接单以后清掉了就不写）。~~「写好了，但没能加入提议列表：原因」拼成一行~~（`unrecordedLine`）；更早 ~~「正文写好了，没记进清单」~~。
  */
 export const UNRECORDED_TITLE = "写好了，还没放进提议列表";
@@ -254,7 +257,7 @@ export function unrecordedHint(prose: string): string {
 }
 
 /**
- * 有没记进去的正文时「开始撰写」那一颗（单子 order-be-keep-unrecorded-prose-fix1）：再写一次是让正文模型重写、要花钱，退成浅色（同「修改」），字和悬停说清。
+ * 有还没放进提议列表的正文时「开始撰写」那一颗（单子 order-be-keep-unrecorded-prose-fix1）：再写一次是让正文模型重写、要花钱，退成浅色（同「修改」），字和悬停说清。
  * ~~批准，重新写~~（作者 10-28 返修 fix2：「批准，开始写 -> 开始撰写」，这一颗跟着改）。
  */
 export const APPROVE_REWRITE_LABEL = "重新撰写";
@@ -262,6 +265,12 @@ export const APPROVE_REWRITE_TITLE = "交给正文模型重写一遍";
 
 /** 只读锁定时「加入提议列表」（~~再记一次~~，返修 fix1 改字）点不了，悬停那一句（同后端 `RECORD_READONLY` 的意思）。 */
 export const RECORD_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，换到「允许修改」才能加入提议列表";
+
+/**
+ * 已舍弃的那一张上「撤回」的悬停（单子 order-handoff-undo-discard B 段）。只读锁定时照样点得了：后端撤回不拦只读（只改这张交接单的状态，不碰作品、不调模型，
+ * 同舍弃）。
+ */
+export const RESTORE_TITLE = "撤回放弃，回到待批准";
 
 /** 卡上的状态那几个字（单子：待批准 / 在写 / 写好了 / 已舍弃；~~不要了~~，作者 10-28 返修 fix2：「·不要了 -> ·已舍弃」）。 */
 export const HANDOFF_STATUS_LABELS: Readonly<Record<HandoffStatus, string>> = {

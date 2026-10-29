@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { Handoff, HandoffSave } from "../api/handoffs";
+import type { Handoff, HandoffRestore, HandoffSave } from "../api/handoffs";
 import { HandoffCard } from "./HandoffCard";
 import * as sheet from "./handoffSheet";
 import { ParagraphLinkContext, type ParagraphLinks } from "./paragraphLinks";
@@ -15,8 +16,9 @@ vi.mock("./handoffSheet", async (importOriginal) => {
   交接单对话框（作者 10-28：「发挥你的设计感，重新设计一下交接单卡……如果你觉得点击后打开modal显示更合适，那就改成modal」；单子 order-fe-handoff-redesign）：
   抬头的放大图标开（看的样子）、「修改」开（改的样子）；开了焦点在框里、关了还回去；Esc / × / 遮罩关；有没存的改动先不关；原位改；在框里开始撰写走的是卡上
   那一个回调；点要照应的前文先关框再跳。返修 fix1：卡上「展开全部」/ 点卡身在卡里摊开四组（和对话框同一个 `HandoffSheet`，模块探针守），不开对话框。返修 fix2：
-  按钮改字改色（「✓ 开始撰写」绿实底、「✎ 修改」、「舍弃」、「查看正文」、状态「已舍弃」）、表头只留抬头（写在哪进「任务」组第一格）、底栏不要「关闭」。存、409、
-  在框里开始撰写发出去的那一轮走真 `CollabThread` 的在 `handoffThread.test.tsx`。
+  按钮改字改色（「✓ 开始撰写」绿实底、「✎ 修改」、「舍弃」、「查看正文」、状态「已舍弃」）、表头只留抬头（写在哪进「任务」组第一格）、底栏不要「关闭」。撤回（单子
+  order-handoff-undo-discard B 段）：已舍弃那一行、展开以后、对话框底栏的「撤回」。存、409、在框里开始撰写发出去的那一轮、撤回发出去的那一下走真 `CollabThread`
+  的在 `handoffThread.test.tsx`。
 */
 
 const SHEET = {
@@ -32,25 +34,61 @@ const PENDING: Handoff = {
   proposalItemId: null, lastError: null, approvedBy: null, unrecordedProse: null,
 };
 
-function mount(handoff: Handoff = PENDING, links: ParagraphLinks | null = null) {
+type MountOptions = { globalLock?: boolean; onRestore?: () => Promise<HandoffRestore> };
+
+function mount(handoff: Handoff = PENDING, links: ParagraphLinks | null = null, options: MountOptions = {}) {
   const onApprove = vi.fn();
+  const onRestore = vi.fn(options.onRestore ?? (async (): Promise<HandoffRestore> => ({ kind: "restored", handoff: { ...handoff, status: "pending" } })));
   const onSave = vi.fn(async (version: number): Promise<HandoffSave> => ({ kind: "saved", handoff: { ...handoff, version: version + 1 } }));
   const view = render(
     <ParagraphLinkContext.Provider value={links}>
       <HandoffCard
         handoff={handoff}
         lookupChapterName={(id) => (id === "c3" ? "青绫纸" : null)}
-        globalLock={false}
+        globalLock={options.globalLock ?? false}
         running={false}
         onSave={onSave}
         onApprove={onApprove}
         onDiscard={vi.fn(async () => ({ kind: "ok" as const }))}
+        onRestore={onRestore}
         onRevealProposal={vi.fn()}
         onRecord={vi.fn()}
       />
     </ParagraphLinkContext.Provider>,
   );
-  return { onApprove, onSave, view };
+  return { onApprove, onSave, onRestore, view };
+}
+
+/**
+ * 带上层的样子：撤回成了上层把回来的那一份换上（同 `CollabThread` 的 `onRestore`），卡、框跟着变。真上层（发 `POST …/restore`、换上回包那一份）在
+ * `handoffThread.test.tsx`。
+ */
+function mountWithParent(initial: Handoff, back: Handoff) {
+  const onApprove = vi.fn();
+  const onRestore = vi.fn();
+  function Parent() {
+    const [handoff, setHandoff] = useState(initial);
+    return (
+      <HandoffCard
+        handoff={handoff}
+        lookupChapterName={(id) => (id === "c3" ? "青绫纸" : null)}
+        globalLock={false}
+        running={false}
+        onSave={vi.fn()}
+        onApprove={onApprove}
+        onDiscard={vi.fn(async () => ({ kind: "ok" as const }))}
+        onRestore={async () => {
+          onRestore();
+          setHandoff(back);
+          return { kind: "restored", handoff: back };
+        }}
+        onRevealProposal={vi.fn()}
+        onRecord={vi.fn()}
+      />
+    );
+  }
+  render(<Parent />);
+  return { onApprove, onRestore };
 }
 
 /** 首字缩进几个字：算出来的 `text-indent` 除以这一块算出来的字号（jsdom 把 em 折成 px）。 */
@@ -237,11 +275,11 @@ describe("对话框里", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("底栏只摆动作、没有「关闭」（右上 × 就够了）：待批准是开始撰写 / 修改 / 舍弃；写好了是查看正文；在写、已舍弃没有动作，底栏整条不画", () => {
+  it("底栏只摆动作、没有「关闭」（右上 × 就够了）：待批准是开始撰写 / 修改 / 舍弃；写好了是查看正文；已舍弃是撤回（~~没有动作~~）；在写没有动作，底栏整条不画", () => {
     for (const [status, buttons] of [
       ["pending", ["开始撰写", "修改", "舍弃"]],
       ["writing", null],
-      ["discarded", null],
+      ["discarded", ["撤回"]],
       ["written", ["查看正文"]],
     ] as const) {
       const { view } = mount({ ...PENDING, status, proposalItemId: status === "written" ? "i-9" : null });
@@ -394,7 +432,7 @@ describe("返修 fix2（作者 10-28 看截图：按钮名和颜色、表头只�
     first.view.unmount();
     // 另起一个 id：前面几条展开过 `h1`，展开了哪几张这一次打开里记着（`EXPANDED`）。
     const { view } = mount({ ...PENDING, id: "h-discarded", status: "discarded" });
-    expect(card().querySelector("[data-handoff-collapsed]")?.textContent).toBe("交接单 · 第 2 版 · 已舍弃");
+    expect(card().querySelector("[data-handoff-collapsed-line]")?.textContent).toBe("交接单 · 第 2 版 · 已舍弃");
     fireEvent.click(openButton());
     expect(dialog().querySelector("[data-handoff-status-label]")?.textContent).toBe("已舍弃");
     view.unmount();
@@ -493,5 +531,106 @@ describe("返修 fix2（作者 10-28 看截图：按钮名和颜色、表头只�
     for (const old of ["批准，开始写", "不要了", "看写好的那一条", "在第 2 段后插入", "没能加入提议列表", "批准，重新写"]) {
       for (const text of seen) expect(text, old).not.toContain(old);
     }
+  });
+});
+
+const DISCARDED: Handoff = { ...PENDING, status: "discarded" };
+/** 收成一行的那一行、行上那一颗「撤回」。 */
+const row = () => card().querySelector("[data-handoff-collapsed]") as HTMLElement;
+const tokens = (element: Element, drop: string) => element.className.split(/\s+/).filter((one) => one !== drop).sort();
+
+describe("撤回（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」；单子 order-handoff-undo-discard B 段）", () => {
+  it("已舍弃那一行行尾「撤回」：字按钮，同「查看正文」那一档；悬停「撤回放弃，回到待批准」；后面照旧是放大图标；只读锁定时照样点得了", () => {
+    const written = mount({ ...PENDING, id: "h-r-written", status: "written", proposalItemId: "i-9" });
+    const reveal = within(card()).getByRole("button", { name: "查看正文" });
+    const revealTokens = tokens(reveal, "mt-1.5");
+    written.view.unmount();
+
+    mount({ ...DISCARDED, id: "h-r-row" }, null, { globalLock: true });
+    const restore = within(row()).getByRole("button", { name: "撤回" });
+    expect(restore.getAttribute("title")).toBe("撤回放弃，回到待批准");
+    expect(tokens(restore, "shrink-0")).toEqual(revealTokens);
+    expect(restore).toBeEnabled();
+    expect(row().children).toHaveLength(3);
+    expect(restore.previousElementSibling?.hasAttribute("data-handoff-collapsed-line")).toBe(true);
+    expect(restore.nextElementSibling?.hasAttribute("data-handoff-zoom")).toBe(true);
+    // 点它不切展开（是按钮）。
+    expect(card().hasAttribute("data-expanded")).toBe(false);
+  });
+
+  it("点「撤回」调的是上层给的那一个；上层换上待批准的那一份：卡回到待批准的样子（抬头、写在哪、要完成什么、开始撰写 / 修改 / 舍弃），焦点交给抬头的放大图标", async () => {
+    const { onRestore } = mountWithParent({ ...DISCARDED, id: "h-r-back" }, { ...PENDING, id: "h-r-back" });
+    const restore = within(row()).getByRole("button", { name: "撤回" });
+    restore.focus();
+    await act(async () => fireEvent.click(restore));
+    expect(onRestore).toHaveBeenCalledTimes(1);
+    expect(card().getAttribute("data-handoff-status")).toBe("pending");
+    expect(card().getAttribute("data-handoff-version")).toBe("2");
+    expect(card().querySelector("[data-handoff-collapsed]")).toBeNull();
+    expect(card().querySelector("[data-handoff-status-label]")?.textContent).toBe("待批准");
+    expect(card().querySelector("[data-handoff-place]")?.textContent).toBe("青绫纸 · 插在第 2 段之后");
+    expect(card().querySelector("[data-handoff-goal]")).not.toBeNull();
+    for (const name of ["开始撰写", "修改", "舍弃"]) expect(within(card()).getByRole("button", { name }), name).toBeEnabled();
+    expect(within(card()).queryByRole("button", { name: "撤回" })).toBeNull();
+    expect(document.activeElement).toBe(openButton());
+  });
+
+  it("撤回中那一颗点不了；撤不回：那一句写在那一行下面，卡照旧是已舍弃那一行", async () => {
+    let answer: (result: HandoffRestore) => void = () => undefined;
+    const { onRestore } = mount({ ...DISCARDED, id: "h-r-refused" }, null, {
+      onRestore: () => new Promise<HandoffRestore>((resolve) => (answer = resolve)),
+    });
+    const restore = within(row()).getByRole("button", { name: "撤回" });
+    fireEvent.click(restore);
+    expect(restore).toBeDisabled();
+    fireEvent.click(restore);
+    expect(onRestore).toHaveBeenCalledTimes(1);
+    await act(async () => answer({ kind: "refused", message: "连不上后端，没撤回。", current: null }));
+    expect(card().getAttribute("data-handoff-status")).toBe("discarded");
+    expect(row()).not.toBeNull();
+    expect(within(card()).getByRole("status").textContent).toBe("连不上后端，没撤回。");
+    expect(restore).toBeEnabled();
+  });
+
+  it("展开以后也有「撤回」（同「查看正文」那一处）；已舍弃的不画还没放进提议列表那一块（展开、对话框里都不画），撤回以后那一块跟着回来", async () => {
+    const prose = { unrecordedProse: "写好的一段。", lastError: { message: "那一处锁着（『青绫纸』）。" } };
+    mountWithParent({ ...DISCARDED, id: "h-r-prose", ...prose }, { ...PENDING, id: "h-r-prose", ...prose });
+    fireEvent.click(card());
+    expect(card().hasAttribute("data-expanded")).toBe(true);
+    expect(card().querySelector("[data-handoff-unrecorded]")).toBeNull();
+    expect(within(card()).queryByRole("button", { name: "加入提议列表" })).toBeNull();
+    const restore = within(card()).getByRole("button", { name: "撤回" });
+    expect(restore.getAttribute("title")).toBe("撤回放弃，回到待批准");
+    expect(restore.className.split(/\s+/)).toContain("mt-1.5");
+    fireEvent.click(openButton());
+    expect(dialog().querySelector('[data-handoff-group="unrecorded"]')).toBeNull();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "关闭交接单" }));
+
+    await act(async () => fireEvent.click(within(card()).getByRole("button", { name: "撤回" })));
+    expect(card().getAttribute("data-handoff-status")).toBe("pending");
+    expect(card().querySelector("[data-handoff-unrecorded-reason]")?.textContent).toBe("那一处锁着（『青绫纸』）。");
+    expect(within(card()).getByRole("button", { name: "加入提议列表" })).toBeEnabled();
+    expect(within(card()).getByRole("button", { name: "重新撰写" })).toBeEnabled();
+    // 展开着撤回的：照旧展开（写好的内容全文）。
+    expect(card().querySelector("[data-handoff-unrecorded-prose]")?.getAttribute("data-open")).toBe("true");
+  });
+
+  it("对话框里已舍弃那一张：底栏只有「撤回」（悬停同卡上）；点了框不关、焦点在框上，底栏换成开始撰写 / 修改 / 舍弃，能开始撰写", async () => {
+    const { onApprove, onRestore } = mountWithParent({ ...DISCARDED, id: "h-r-dialog" }, { ...PENDING, id: "h-r-dialog" });
+    fireEvent.click(openButton());
+    const actions = () => [...dialog().querySelectorAll("[data-handoff-dialog-actions] button")].map((button) => button.textContent);
+    expect(actions()).toEqual(["撤回"]);
+    const restore = within(dialog()).getByRole("button", { name: "撤回" });
+    expect(restore.getAttribute("title")).toBe("撤回放弃，回到待批准");
+    restore.focus();
+    await act(async () => fireEvent.click(restore));
+    expect(onRestore).toHaveBeenCalledTimes(1);
+    expect(dialog().getAttribute("data-handoff-status")).toBe("pending");
+    expect(document.activeElement).toBe(dialog());
+    expect(actions()).toEqual(["开始撰写", "修改", "舍弃"]);
+    expect(card().getAttribute("data-handoff-status")).toBe("pending");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "开始撰写" }));
+    expect(onApprove).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

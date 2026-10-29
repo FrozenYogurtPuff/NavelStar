@@ -8,7 +8,8 @@ import { startSampleWorld, type World } from "./lib/world";
 /**
  * 交接单对话框（作者 10-28：「发挥你的设计感，重新设计一下交接单卡，不局限于这几处。如果你觉得点击后打开modal显示更合适，那就改成modal」；单子
  * order-fe-handoff-redesign）：卡上抬头的放大图标打开（返修 fix1）；四组（任务 / 人物 / 约束 / 交接笔记）、成段的格每段首字缩进；原位改（标题先后不动、框不出内部滚动、
- * 存了版本加一）；有没存的改动 Esc 不关；点要照应的前文关框跳正文；在框里批准进入在写；窗口窄于 640px 铺满。
+ * 存了版本加一）；有没存的改动 Esc 不关；点要照应的前文关框跳正文；在框里批准进入在写；窗口窄于 640px 铺满；已舍弃的那一张底栏「撤回」（单子
+ * order-handoff-undo-discard B 段），撤回了框不关、底栏换成待批准那一套。
  *
  * 量的是真浏览器里算出来的。真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts` 的 `handoff`）。
  * 截图在仓库根的 `.tmp/handoff-dialog/`。
@@ -257,6 +258,42 @@ test("在框里点「开始撰写」：框关上，交接单进入在写（假�
   provider.releaseWriter();
   await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
   expect(provider.writerSeen).toHaveLength(1);
+});
+
+test("框里舍弃、再撤回：已舍弃那一张底栏只有「撤回」（悬停「撤回放弃，回到待批准」）；点了框不关，抬头回到待批准、底栏换成开始撰写 / 修改 / 舍弃，卡也回到待批准", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(120_000);
+  const { card, dialog } = await openDialog(page, world, provider);
+  await dialog.getByRole("button", { name: "舍弃", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toHaveAttribute("data-handoff-status", "discarded", { timeout: 15_000 });
+
+  await card.getByRole("button", { name: "放大看交接单" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("[data-handoff-status-label]")).toHaveText("已舍弃");
+  const actions = dialog.locator("[data-handoff-dialog-actions] button");
+  await expect(actions).toHaveText(["撤回"]);
+  const restore = dialog.getByRole("button", { name: "撤回", exact: true });
+  await expect(restore).toHaveAttribute("title", "撤回放弃，回到待批准");
+  await page.mouse.move(2, 2);
+  await shoot(dialog, "4-dialog-discarded-restore.png");
+
+  await restore.click();
+  await expect(dialog).toHaveAttribute("data-handoff-status", "pending", { timeout: 15_000 });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("[data-handoff-status-label]")).toHaveText("待批准");
+  await expect(actions).toHaveText(["开始撰写", "修改", "舍弃"]);
+  await expect(dialog.getByRole("button", { name: "开始撰写", exact: true })).toBeEnabled();
+  await expect(dialog).toBeFocused();
+  await page.mouse.move(2, 2);
+  await shoot(dialog, "5-dialog-restored.png");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toHaveAttribute("data-handoff-status", "pending");
+  await expect(card.getByRole("button", { name: "开始撰写" })).toBeEnabled();
 });
 
 test("窗口 600 宽：对话框铺满整个窗口", async ({ page, world, provider }) => {

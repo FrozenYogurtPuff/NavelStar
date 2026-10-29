@@ -41,7 +41,7 @@ import {
   type RenderProposedItem,
   type RoundLookups,
 } from "./CollabRound";
-import { approveHandoffText, discardHandoff, fetchHandoffs, saveHandoff, type HandoffsLoad } from "../api/handoffs";
+import { approveHandoffText, discardHandoff, fetchHandoffs, restoreHandoff, saveHandoff, type HandoffsLoad } from "../api/handoffs";
 import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
 import { foldedVersions, rootOf, versionVoices } from "./versionFamilies";
 import { ChangeLine } from "./ChangeLine";
@@ -1277,8 +1277,8 @@ function PinnedThread({
     那一次调用的快照——作者改过、批准了、写好了，卡跟着变（同提议卡读活的清单，`ToolTrace.proposedItemId`）。
 
     **只在这条对话里有写交接单的调用时才读**（`handoffSignature`）：没有交接单的对话一条请求都不多发。什么时候重读：冒出一次新的写交接单（AI 正说着，卡就该
-    出来）、一轮结束（批准那一轮写好了 / 没写成，AI 又改了一版）、正文模型开始写（批准那一轮里交接单变成「在写」）、作者在卡上存了 / 不要了。每一次拿一个号，
-    回来时不是最新的就扔掉。
+    出来）、一轮结束（批准那一轮写好了 / 没写成，AI 又改了一版）、正文模型开始写（批准那一轮里交接单变成「在写」）、作者在卡上舍弃了（~~不要了~~）、存的
+    时候 409 没带现在那一份（存成了、撤回了不重读，换上回包里那一份）。每一次拿一个号，回来时不是最新的就扔掉。
   */
   const [handoffs, setHandoffs] = useState<HandoffsLoad | null>(null);
   const handoffTicket = useRef(0);
@@ -1827,7 +1827,8 @@ function PinnedThread({
     );
   /*
     写交接单那一次的位置上画什么（`CollabRound` 的 `renderHandoff`，作者 10-26 再改）：最新那一次画整张卡，前面几次一行「后来改过，现在第 N 版」。卡上的几样动作都在这一层：
-    存（`PATCH`，成了 / 409 都把回来的那一份换上，409 时框里作者改的由卡自己留着）、不要了（`discard`，再读一遍）、批准（**另发一轮**，走这一格自己的 `send`：
+    存（`PATCH`，成了 / 409 都把回来的那一份换上，409 时框里作者改的由卡自己留着）、舍弃（~~不要了~~；`discard`，再读一遍）、撤回（`restore`，单子
+    order-handoff-undo-discard B 段：成了把回来的那一份换上，卡回到待批准；撤不回时 409 带的现在那一份也换上）、批准（**另发一轮**，走这一格自己的 `send`：
     这张交接单是这条对话的，批准那一轮就得发在这条对话里，不走接续规则）。
   */
   const renderHandoff: RenderHandoff = (handoffId, roundId, toolId) => {
@@ -1866,6 +1867,12 @@ function PinnedThread({
         onDiscard={async () => {
           const result = await discardHandoff(threadId, handoff.id);
           if (result.kind === "ok") await reloadHandoffs();
+          return result;
+        }}
+        onRestore={async () => {
+          const result = await restoreHandoff(threadId, handoff.id);
+          if (result.kind === "restored") replace(result.handoff);
+          else if (result.current !== null) replace(result.current);
           return result;
         }}
         onRevealProposal={(itemId) => {

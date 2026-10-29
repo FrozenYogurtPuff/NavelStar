@@ -8,7 +8,8 @@ import { APPROVE_BLOCKED_BY_GLOBAL_LOCK, approveHandoffText } from "../api/hando
 /*
   交接单卡（作者 10-26 再改：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。这个过程可以由用户审阅并批准。」；
   单子 order-fe-writer-model「10-26 再改」）：挂在写交接单那一次调用的位置，画的是活的那一份（`GET …/handoffs`）；改了存（`PATCH` 带版本号）、409、批准（发一轮，
-  `forwardedProps.approveHandoff = {id, version}`）、不要了（`discard`）；不是待批准的没有按钮。形状照 be 单子「10-26 再改」第 5 条；真回包里有没有这几格由 e2e
+  `forwardedProps.approveHandoff = {id, version}`）、舍弃（~~不要了~~；`discard`）、撤回（`restore`，单子 order-handoff-undo-discard B 段）；不是待批准的没有开始撰写 /
+  修改 / 舍弃，已舍弃的有「撤回」。形状照 be 单子「10-26 再改」第 5 条；真回包里有没有这几格由 e2e
   走真后端问。
 */
 
@@ -117,6 +118,8 @@ type Options = {
   /** `GET …/handoffs` 按次序回的那几份（发完了一直回最后一份）。 */
   lists?: HandoffFixture[][];
   patch?: (body: unknown) => Response;
+  /** `POST …/restore` 回什么（缺省：待批准的那一份）。 */
+  restore?: () => Response;
 };
 
 function stubBackend(options: Options = {}): Call[] {
@@ -133,6 +136,7 @@ function stubBackend(options: Options = {}): Call[] {
       if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
       if (url.includes("/settings/")) return json(200, MODEL_SETTINGS);
       if (url.endsWith("/handoffs/h1/discard") && method === "POST") return json(200, { ...HANDOFF, status: "discarded" });
+      if (url.endsWith("/handoffs/h1/restore") && method === "POST") return (options.restore ?? (() => json(200, HANDOFF)))();
       if (url.endsWith("/handoffs/h1") && method === "PATCH") return (options.patch ?? (() => json(200, { ...HANDOFF, version: 3 })))(body);
       if (url.endsWith("/handoffs") && method === "GET") return json(200, lists[Math.min(read++, lists.length - 1)]);
       if (url.includes("/agent/threads/")) return json(200, { threadId: THREAD, focus: FOCUS, rounds: options.rounds ?? [draftRound("r1", 1)] });
@@ -277,7 +281,7 @@ describe("卡上画的是活的那一份", () => {
     expect(card().querySelector("[data-handoff-version-line]")?.textContent).toBe("第 2 版");
   });
 
-  it("不是待批准的没有按钮：在写、写好了（点了到那条提议）、已舍弃；上一次没写成写明为什么", async () => {
+  it("不是待批准的没有开始撰写 / 修改 / 舍弃（~~没有按钮~~）：在写、写好了（点了到那条提议）、已舍弃（只有「撤回」）；上一次没写成写明为什么", async () => {
     for (const [status, label] of [["writing", "在写"], ["written", "写好了"], ["discarded", "已舍弃"]] as const) {
       const { view } = await openCard({ lists: [[{ ...HANDOFF, status, proposalItemId: status === "written" ? "item-9" : null }]] });
       expect(within(card()).getByText(label, { selector: "[data-handoff-status-label]" })).toBeInTheDocument();
@@ -285,6 +289,7 @@ describe("卡上画的是活的那一份", () => {
       expect(within(card()).queryByRole("button", { name: "修改" })).toBeNull();
       expect(within(card()).queryByRole("button", { name: "舍弃" })).toBeNull();
       expect(card().querySelector("[data-handoff-reveal]") !== null).toBe(status === "written");
+      expect(within(card()).queryByRole("button", { name: "撤回" }) !== null, status).toBe(status === "discarded");
       // 10-28：都有放大图标（对话框只读，返修 fix1 ~~「看交接单」~~）；已舍弃的整张收成一行。
       expect(within(card()).getByRole("button", { name: "放大看交接单" })).toBeInTheDocument();
       expect(card().querySelector("[data-handoff-collapsed]") !== null).toBe(status === "discarded");
@@ -365,6 +370,81 @@ describe("开始撰写、舍弃（~~批准、不要了~~，返修 fix2 改字）
     await waitFor(() => expect(card().getAttribute("data-handoff-status")).toBe("discarded"));
     expect(writes(calls).map((call) => [call.method, call.url])).toEqual([["POST", `/api/agent/threads/${encodeURIComponent(THREAD)}/handoffs/h1/discard`]]);
     expect(within(card()).queryByRole("button", { name: "开始撰写" })).toBeNull();
+  });
+});
+
+describe("撤回（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」；单子 order-handoff-undo-discard B 段）", () => {
+  const restoreUrl = `/api/agent/threads/${encodeURIComponent(THREAD)}/handoffs/h1/restore`;
+
+  it("已舍弃那一行点「撤回」：`POST …/restore`（只发这一下），卡换成回来的那一份——待批准、版本号同前、开始撰写 / 修改 / 舍弃；只读锁定时照样能撤回", async () => {
+    const { calls } = await openCard({ lists: [[{ ...HANDOFF, status: "discarded" }]] }, { globalLock: true });
+    expect(card().getAttribute("data-handoff-status")).toBe("discarded");
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "撤回" }));
+    });
+    await waitFor(() => expect(card().getAttribute("data-handoff-status")).toBe("pending"));
+    expect(writes(calls).map((call) => [call.method, call.url])).toEqual([["POST", restoreUrl]]);
+    expect(card().getAttribute("data-handoff-version")).toBe("2");
+    expect(card().querySelector("[data-handoff-collapsed]")).toBeNull();
+    expect(within(card()).getByText("待批准", { selector: "[data-handoff-status-label]" })).toBeInTheDocument();
+    for (const name of ["开始撰写", "修改", "舍弃"]) expect(within(card()).getByRole("button", { name }), name).toBeInTheDocument();
+    expect(within(card()).queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("舍弃时写好了还没放进提议列表的正文（后端照留）：已舍弃时不画那一块，撤回以后跟着回来、「加入提议列表」能点", async () => {
+    const kept = { ...HANDOFF, unrecordedProse: "写好的一段。", lastError: { message: "那一处锁着（『青绫纸』）。" } };
+    await openCard({ lists: [[{ ...kept, status: "discarded" }]], restore: () => json(200, kept) });
+    fireEvent.click(card());
+    expect(card().hasAttribute("data-expanded")).toBe(true);
+    expect(card().querySelector("[data-handoff-unrecorded]")).toBeNull();
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "撤回" }));
+    });
+    await waitFor(() => expect(card().getAttribute("data-handoff-status")).toBe("pending"));
+    expect(card().querySelector("[data-handoff-unrecorded-reason]")?.textContent).toBe("那一处锁着（『青绫纸』）。");
+    expect(within(card()).getByRole("button", { name: "加入提议列表" })).toBeEnabled();
+    // 展开了哪几张这一次打开里记着（`EXPANDED`，模块级）：收回去，后面几条的 h1 从收起开始。
+    fireEvent.click(within(card()).getByRole("button", { name: "收起 ▴" }));
+  });
+
+  it("在框里点「撤回」：框不关，底栏换成开始撰写 / 修改 / 舍弃；接着在框里「开始撰写」发的是这一张、这一版", async () => {
+    const { calls } = await openCard({ lists: [[{ ...HANDOFF, status: "discarded" }]] });
+    fireEvent.click(within(card()).getByRole("button", { name: "放大看交接单" }));
+    await act(async () => {
+      fireEvent.click(within(dialog()).getByRole("button", { name: "撤回" }));
+    });
+    await waitFor(() => expect(dialog().getAttribute("data-handoff-status")).toBe("pending"));
+    expect([...dialog().querySelectorAll("[data-handoff-dialog-actions] button")].map((button) => button.textContent)).toEqual(["开始撰写", "修改", "舍弃"]);
+    await act(async () => {
+      fireEvent.click(within(dialog()).getByRole("button", { name: "开始撰写" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(calls.some((call) => call.url.includes("/agent/chat") && call.body !== undefined)).toBe(true));
+    const chat = calls.filter((call) => call.url.includes("/agent/chat") && call.body !== undefined);
+    expect((chat[0].body as { forwardedProps: Record<string, unknown> }).forwardedProps.approveHandoff).toEqual({ id: "h1", version: 2 });
+  });
+
+  it("撤不回（409：别处已经撤回了）：卡换成 409 带的现在那一份（待批准），那一句写在卡上", async () => {
+    const detail = "这张交接单待批准，不是放弃了的，没有可撤回的";
+    await openCard({
+      lists: [[{ ...HANDOFF, status: "discarded" }]],
+      restore: () => json(409, { error: "handoff_conflict", detail, current: HANDOFF }),
+    });
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "撤回" }));
+    });
+    await waitFor(() => expect(card().getAttribute("data-handoff-status")).toBe("pending"));
+    expect(card().querySelector("[data-handoff-note]")?.textContent).toBe(detail);
+  });
+
+  it("撤不回（连不上）：卡照旧是已舍弃那一行，那一句写在那一行下面", async () => {
+    await openCard({ lists: [[{ ...HANDOFF, status: "discarded" }]], restore: () => Promise.reject(new TypeError("fetch failed")) as never });
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "撤回" }));
+    });
+    await waitFor(() => expect(card().querySelector("[data-handoff-note]")?.textContent).toBe("连不上后端，没撤回。"));
+    expect(card().getAttribute("data-handoff-status")).toBe("discarded");
+    expect(card().querySelector("[data-handoff-collapsed]")).not.toBeNull();
   });
 });
 

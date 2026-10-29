@@ -6,15 +6,16 @@ import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * 正文模型写好了、记进清单失败时，正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上标题「写好了，还没放进提议列表」、原因另起一行（~~「写好了，但没能加入提议列表：原因」~~，返修 fix2）、一格「写好的
+ * 正文模型写好了、加入提议列表失败时（~~记进清单失败时~~），正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上标题「写好了，还没放进提议列表」、原因另起一行（~~「写好了，但没能加入提议列表：原因」~~，返修 fix2）、一格「写好的
  * 内容」（收起露两行、展开全文；对话框里全文在最前那一组）、「加入提议列表」「复制」（作者 10-28 改字：~~正文写好了，没记进清单 / 写好的正文 / 再记一次 /
  * 复制正文~~，「不是人话」）。
  *
  * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络；服务商是本机的假服务商（`lib/fakeChatProvider.ts` 的 `handoff`）。「写的这一阵那一章锁上了」：
- * 正文模型吐完第一块停在闸上（`holdWriter`）时，经后端的 `POST /locks/toggle` 锁上第 3 章，再放闸——写回来记不进去。~~经 `PUT /chapters/c3/text` 改掉
+ * 正文模型吐完第一块停在闸上（`holdWriter`）时，经后端的 `POST /locks/toggle` 锁上第 3 章，再放闸——写回来加不进提议列表。~~经 `PUT /chapters/c3/text` 改掉
  * 第 2 段开头~~：书改了、位置对不上的，后端对着现在的书放、照样记成提议（单子 order-be-writer-auto-resolve），不再留在卡上。
  * 「写在哪」卡上不改（`HandoffCard` 抬头那一段：段号和章要换跟 AI 说）：作者解了锁，AI 用 `draft_handoff` 带 `handoff_id` 改一版，版本加一、正文照留，
- * 作者再点「加入提议列表」。截图在仓库根的 `.tmp/handoff-unrecorded/`。夹具是仓库里的样本书和编的正文。
+ * 作者再点「加入提议列表」。舍弃了再撤回（单子 order-handoff-undo-discard B 段）：舍弃时后端照留写好的内容（be 702bc5d），已舍弃时卡上、框里不画那一块，撤回以后
+ * 跟着回来、「加入提议列表」照样能用。截图在仓库根的 `.tmp/handoff-unrecorded/`。夹具是仓库里的样本书和编的正文。
  */
 
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/handoff-unrecorded");
@@ -91,7 +92,7 @@ async function toggleChapterLock(world: World): Promise<void> {
   await api(world, "POST", "/locks/toggle", { kind: "chapter", id: "c3" });
 }
 
-/** 起草 → 作者批准 → 正文模型写到一半时第 3 章锁上了 → 记不进去。交回那张卡（「没记进清单」那一行已经出来）。 */
+/** 起草 → 作者批准 → 正文模型写到一半时第 3 章锁上了 → 加不进提议列表。交回那张卡（「写好了，还没放进提议列表」那一块已经出来；~~没记进清单~~）。 */
 async function failedWrite(page: Page, world: World, provider: FakeChatProvider): Promise<Locator> {
   await api(world, "PUT", "/settings/provider", {
     profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS,
@@ -193,7 +194,7 @@ test("写好了还没放进提议列表：卡上那一块和「写好的内容�
   await page.reload();
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
-  // 刷新以后侧栏停在「历史」那一列：点回这条对话（那一行写着「1 条提议没处理」——再记一次记下的那一条）。
+  // 刷新以后侧栏停在「历史」那一列：点回这条对话（那一行写着「1 条提议没处理」——「加入提议列表」记下的那一条；~~再记一次~~）。
   await sidebar(page).getByRole("button", { name: /接着写拆信之前那一下.*1 条提议没处理/ }).click();
   await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
   // 横条分三档（`LiveHead.tsx`）：没在 live 里时是 none / invite，进了预览才是 live。
@@ -210,7 +211,7 @@ test("写好了还没放进提议列表：卡上那一块和「写好的内容�
   await page.screenshot({ path: resolve(SHOTS, "4-reveal-written.png"), clip: { x: 0, y: 0, width: 1440, height: 1100 }, animations: "disabled" });
 });
 
-test("侧栏最窄 260px：「没记进清单」那一块不比气泡宽、对话那一栏不横滚", async ({ page, world, provider }) => {
+test("侧栏最窄 260px：「写好了，还没放进提议列表」那一块（~~没记进清单~~）不比气泡宽、对话那一栏不横滚", async ({ page, world, provider }) => {
   test.setTimeout(180_000);
   await page.addInitScript(() => {
     window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 260 }));
@@ -225,4 +226,47 @@ test("侧栏最窄 260px：「没记进清单」那一块不比气泡宽、对�
   const [scrollWidth, clientWidth] = await sidebar(page).locator('[data-collab-scroll="live"]').evaluate((element) => [element.scrollWidth, element.clientWidth]);
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
   await shoot(card, "3-unrecorded-260.png");
+});
+
+test("舍弃了再撤回：已舍弃时卡上（展开也是）、框里都不画写好的内容那一块，后端照留；「撤回」以后那一块跟着回来（原因、写好的内容），解了锁点「加入提议列表」→ 清单里出那一条、卡变写好了", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(180_000);
+  const card = await failedWrite(page, world, provider);
+  await card.getByRole("button", { name: "舍弃", exact: true }).click();
+  await expect(card).toHaveAttribute("data-handoff-status", "discarded", { timeout: 15_000 });
+  await expect(card.locator("[data-handoff-unrecorded]")).toHaveCount(0);
+  // 展开以后也不画（舍弃了的点「加入提议列表」后端不收）；撤回那一颗展开以后照样在。
+  await card.locator("[data-handoff-collapsed-line]").click();
+  await expect(card).toHaveAttribute("data-expanded", "");
+  await expect(card.locator("[data-handoff-unrecorded]")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "加入提议列表" })).toHaveCount(0);
+  await card.getByRole("button", { name: "放大看交接单" }).click();
+  const dialog = page.getByRole("dialog", { name: "交接单" });
+  await expect(dialog.locator('[data-handoff-group="unrecorded"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // 后端照留（舍弃不再清，be 702bc5d）。
+  const list = (await api(world, "GET", "/agent/threads")) as { threadId: string }[];
+  const stored = (await api(world, "GET", `/agent/threads/${encodeURIComponent(list[0].threadId)}/handoffs`)) as { status: string; unrecordedProse: string | null }[];
+  expect(stored.map((one) => [one.status, one.unrecordedProse])).toEqual([["discarded", PROSE]]);
+
+  await card.getByRole("button", { name: "撤回", exact: true }).click();
+  await expect(card).toHaveAttribute("data-handoff-status", "pending", { timeout: 15_000 });
+  await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("写好了，还没放进提议列表");
+  await expect(card.locator("[data-handoff-unrecorded-reason]")).toHaveText(/^那一处锁着（『[^』]+』）。$/);
+  // 展开着撤回的，照旧展开：写好的内容全文。
+  expect(await card.locator("[data-handoff-unrecorded-prose]").evaluate((element) => (element as HTMLElement).innerText)).toBe(PROSE);
+  await card.getByRole("button", { name: "收起 ▴" }).click();
+  await shoot(card, "5-restored-unrecorded.png");
+
+  await toggleChapterLock(world);
+  await card.getByRole("button", { name: "加入提议列表" }).click();
+  await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
+  await expect(card.locator("[data-handoff-unrecorded]")).toHaveCount(0);
+  const items = (await api(world, "GET", "/change-items")) as Item[];
+  expect(items.filter((item) => item.payload.text === PROSE).map((item) => [item.kind, item.status])).toEqual([["text.insert", "pending"]]);
+  expect(provider.writerSeen).toHaveLength(1);
 });

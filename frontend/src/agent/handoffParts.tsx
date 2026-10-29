@@ -6,6 +6,7 @@ import {
   approvedByOf,
   HANDOFF_STATUS_LABELS,
   handoffVersionLine,
+  RESTORE_TITLE,
   UNRECORDED_TITLE,
   type Handoff,
 } from "../api/handoffs";
@@ -165,7 +166,7 @@ export function StartWritingButton({ disabled, onClick }: { disabled: boolean; o
   );
 }
 
-/** 有没记进去的正文时那一颗「重新撰写」：浅色（同「修改」），悬停说重写一遍要交给正文模型。 */
+/** 有还没放进提议列表的正文时那一颗「重新撰写」：浅色（同「修改」），悬停说重写一遍要交给正文模型。 */
 export function RewriteButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
   return (
     <button type="button" data-handoff-approve-rewrite="" className={BUTTON} title={APPROVE_REWRITE_TITLE} disabled={disabled} onClick={onClick}>
@@ -191,7 +192,19 @@ export function EditButton({ opensDialog = false, onClick }: { opensDialog?: boo
 }
 
 /**
- * 没记进清单那几句（作者 10-28 返修 fix2：贴了这一块说「这个我没懂」）：标题「写好了，还没放进提议列表」（警示色）；为什么另起一行（后端给的那一句，改过交接单
+ * 已舍弃的那一张上「撤回」（单子 order-handoff-undo-discard B 段；作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：字按钮，样子由调用方给——卡上同
+ * 「查看正文」那一档（收成一行那一处、展开以后按钮那一处），对话框底栏同那里的「查看正文」；悬停说撤回以后是什么样（`RESTORE_TITLE`）。
+ */
+export function RestoreButton({ className, disabled, onClick }: { className: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <button type="button" data-handoff-restore="" className={className} title={RESTORE_TITLE} disabled={disabled} onClick={onClick}>
+      撤回
+    </button>
+  );
+}
+
+/**
+ * 还没放进提议列表那几句（~~没记进清单~~；作者 10-28 返修 fix2：贴了这一块说「这个我没懂」）：标题「写好了，还没放进提议列表」（警示色）；为什么另起一行（后端给的那一句，改过交接单
  * 以后清掉了就不写）；作者接下来怎么办（小字）。~~「写好了，但没能加入提议列表：原因」一行~~。
  */
 export function UnrecordedLines({ reason, hint }: { reason: string | null; hint: string }) {

@@ -5,7 +5,19 @@ import { LAYER } from "../layers";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
 import { draftOf, sameDraft, sheetFrom, type Draft } from "./handoffEdit";
-import { BUTTON, EditButton, HandoffHead, Paragraphs, PRIMARY, RewriteButton, StartWritingButton, UnrecordedButtons, UnrecordedLines, WEAK } from "./handoffParts";
+import {
+  BUTTON,
+  EditButton,
+  HandoffHead,
+  Paragraphs,
+  PRIMARY,
+  RestoreButton,
+  RewriteButton,
+  StartWritingButton,
+  UnrecordedButtons,
+  UnrecordedLines,
+  WEAK,
+} from "./handoffParts";
 import { HandoffSheet, SheetGroupTitle } from "./handoffSheet";
 import { ParagraphLinkContext, type ParagraphLinks } from "./paragraphLinks";
 import type { LookupChapterName } from "./toolSummary";
@@ -20,10 +32,11 @@ import type { LookupChapterName } from "./toolSummary";
  * - **有没存的改动时先不关**：底栏换成一行「有没保存的改动」+「保存」「放弃改动」，不用浏览器的 confirm。
  * - 宽 `min(720px, 100vw - 32px)`、高最多 85vh，中间那段自己滚；窗口窄于 640px 铺满。
  * - 头部只有抬头那一行和右上「×」（返修 fix2；~~写在哪那一行~~挪进「任务」那一组的第一格，章名照旧可点：关框、跳到正文那一处，同回复里段号链接那一路）。
- *   中间一栏约 37 个字宽居中，分「任务 / 人物 / 约束 / 交接笔记」四组；没记进清单的正文单成一组摆在最前。要照应的前文每一处是段号链接。
- * - 底栏只摆动作（作者 10-28 返修 fix2：「展开后右下角不需要关闭按钮，右上角已经有了」；~~「关闭」~~）：待批准时「✓ 开始撰写」（绿；有没记进去的正文时
- *   退成浅色「重新撰写」，同卡上的主次）、「✎ 修改」、「舍弃」（弱一档）；改的时候「保存」「取消」；写好了「查看正文」；在写 / 已舍弃只读、没有动作，底栏整条
- *   不画。版本冲突那一句在底栏上面。
+ *   中间一栏约 37 个字宽居中，分「任务 / 人物 / 约束 / 交接笔记」四组；还没放进提议列表的正文（~~没记进清单~~）单成一组摆在最前（已舍弃的不画）。要照应的前文每一处是段号链接。
+ * - 底栏只摆动作（作者 10-28 返修 fix2：「展开后右下角不需要关闭按钮，右上角已经有了」；~~「关闭」~~）：待批准时「✓ 开始撰写」（绿；有还没放进提议列表的
+ *   正文时退成浅色「重新撰写」，同卡上的主次）、「✎ 修改」、「舍弃」（弱一档）；改的时候「保存」「取消」；写好了「查看正文」；已舍弃「撤回」（单子
+ *   order-handoff-undo-discard B 段；~~「关闭」旁边~~：fix2 起底栏没有「关闭」），撤回了框不关、底栏换成待批准那一套；在写只读、没有动作，底栏整条不画
+ *   （~~在写 / 已舍弃~~）。版本冲突那一句在底栏上面。
  * - **改（原位）**：每一格就在它的位置变成框，组、标题、先后、间距不动；能改的空格子也摆出来，摆在它本来的先后上。框跟着字长高、字号行高同显示时。
  *   「写在哪」「要照应的前文」照旧显示，旁边一句「跟 AI 说才能改」。存的时候带照着改的那一版的版本号、整份替换（`sheetFrom`）；409 之后上层把现在那一份换上来，
  *   框里作者改的留着，和现在那一版不一样的那几格框下面写一行「现在那一版：…」。
@@ -34,24 +47,27 @@ export type HandoffDialogProps = {
   lookupChapterName: LookupChapterName;
   /** 「批准」为什么点不了（只读锁定、这一轮还没说完）；点得了是 `null`。 */
   approveBlocked: string | null;
-  /** 「再记一次」为什么点不了（只读锁定）。 */
+  /** 「加入提议列表」（~~再记一次~~）为什么点不了（只读锁定）。 */
   recordBlocked: string | null;
   recording: boolean;
   discarding: boolean;
-  /** 卡上那几样动作（不要了、再记一次、复制）回来的那一句，框里也摆。 */
+  restoring: boolean;
+  /** 卡上那几样动作（舍弃、撤回、加入提议列表、复制；~~不要了、再记一次~~）回来的那一句，框里也摆。 */
   note: string | null;
   onSave: (version: number, sheet: HandoffShape) => Promise<HandoffSave>;
   /** 同卡上那一颗「开始撰写」：同一个回调。 */
   onApprove: () => void;
   /** 舍弃：成了回 `true`（框跟着关）。 */
   onDiscard: () => Promise<boolean>;
+  /** 撤回（已舍弃的那一张）：成了回 `true`（框不关，焦点放回框上：那一颗没了）。 */
+  onRestore: () => Promise<boolean>;
   onRecord: () => void;
   onCopy: () => void;
   /** 写好了：「查看正文」（先关框）。不给就不画。 */
   onRevealWritten: (() => void) | null;
   /** 卡上点「改」开的框：一打开就是改的样子（返修 fix1）；放大图标开的是看的样子。 */
   startEditing?: boolean;
-  /** 关了焦点还给哪儿：开框那一处在框开着的时候没了（不要了之后卡收成一行）时。 */
+  /** 关了焦点还给哪儿：开框那一处在框开着的时候没了（舍弃之后卡收成一行）时。 */
   fallbackFocus: () => HTMLElement | null;
   onClose: () => void;
 };
@@ -59,7 +75,8 @@ export type HandoffDialogProps = {
 type Editing = { readonly base: number; readonly draft: Draft; readonly initial: Draft };
 
 export function HandoffDialog(props: HandoffDialogProps) {
-  const { handoff, lookupChapterName, approveBlocked, recordBlocked, recording, discarding, note, onSave, onApprove, onDiscard, onRecord, onCopy } = props;
+  const { handoff, lookupChapterName, approveBlocked, recordBlocked, recording, discarding, restoring, note, onSave, onApprove, onDiscard, onRestore } = props;
+  const { onRecord, onCopy } = props;
   const { onRevealWritten, startEditing = false, fallbackFocus, onClose } = props;
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -81,7 +98,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
   }, []);
 
   const pending = handoff.status === "pending";
-  // 不是待批准了（批准了、写好了、不要了）：框收起来，改不了了。
+  // 不是待批准了（批准了、写好了、舍弃了）：框收起来，改不了了。
   useEffect(() => {
     if (!pending) {
       setEditing(null);
@@ -100,7 +117,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
 
   /*
     打开时焦点搬进来，关了**原样**还给开框的那一处（理由同 `SettingsModal`：不还，只有键盘的作者下一次 Tab 从整页第一个控件重新开始）。开框那一下焦点在
-    `<body>` 上（点的是卡身，不是哪一颗按钮）就还给卡上那一颗（`fallbackFocus`）；开框那一处在框开着的时候没了（不要了之后卡收成一行）同样退到它。
+    `<body>` 上（点的是卡身，不是哪一颗按钮）就还给卡上那一颗（`fallbackFocus`）；开框那一处在框开着的时候没了（舍弃之后卡收成一行）同样退到它。
   */
   const fallbackRef = useRef(fallbackFocus);
   fallbackRef.current = fallbackFocus;
@@ -211,7 +228,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
     </>
   ) : pending ? (
     <>
-      {/* 有没记进去的正文时：「加入提议列表」不花钱是主的（在上面那一组里），再写一次是让正文模型重写，退成浅色（同卡上）。 */}
+      {/* 有还没放进提议列表的正文时：「加入提议列表」不花钱是主的（在上面那一组里），再写一次是让正文模型重写，退成浅色（同卡上）。 */}
       {handoff.unrecordedProse === null ? (
         <StartWritingButton
           disabled={approveBlocked !== null}
@@ -261,6 +278,16 @@ export function HandoffDialog(props: HandoffDialogProps) {
     >
       查看正文
     </button>
+  ) : handoff.status === "discarded" ? (
+    <RestoreButton
+      className={BUTTON}
+      disabled={restoring}
+      onClick={() => {
+        void onRestore().then((done) => {
+          if (done && alive.current) dialogRef.current?.focus();
+        });
+      }}
+    />
   ) : null;
 
   const notes = [saveNote, note].filter((one): one is string => one !== null);
@@ -301,7 +328,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
 
           <div data-handoff-dialog-body="" className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-[560px] space-y-7 px-6 py-5">
-              {handoff.unrecordedProse !== null && (
+              {handoff.unrecordedProse !== null && handoff.status !== "discarded" && (
                 <section data-handoff-group="unrecorded" aria-label="写好的内容（还没放进提议列表）">
                   <SheetGroupTitle density="dialog">写好的内容（还没放进提议列表）</SheetGroupTitle>
                   <div className="mt-3 space-y-2">

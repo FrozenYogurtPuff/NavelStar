@@ -2054,7 +2054,7 @@ function proposalGroupRowOf(root: ParentNode, itemId: string): HTMLElement | und
 
 /**
  * 回复里看得到这一条吗：有它的卡，或者它折在合起来的那一行里——`revealProposedItem` 认的就是这两样。交接单卡上「查看正文」（~~看写好的那一条~~）先问这一句：看得到
- * 就照旧滚过去闪一下，看不到（「再记一次」记下的那一条）就照清单里点它的那一路打开（单子 order-be-keep-unrecorded-prose-fix1）。
+ * 就照旧滚过去闪一下，看不到（「加入提议列表」记下的那一条；~~再记一次~~）就照清单里点它的那一路打开（单子 order-be-keep-unrecorded-prose-fix1）。
  */
 export function proposedItemShown(root: ParentNode, itemId: string): boolean {
   return proposedCardOf(root, itemId) !== undefined || proposalGroupRowOf(root, itemId) !== undefined;
@@ -2073,7 +2073,7 @@ export function proposedItemShown(root: ParentNode, itemId: string): boolean {
  *
  * 返回：找不到 → `null`（什么都不动）；找到 → 放手的函数（撤掉还在盯的那一条），挂到 effect 的清理上。
  *
- * 卡也找不到、合起来的那一行也找不到（`proposedItemShown` 是 `false`）的那一种——作者在交接单卡上点「再记一次」记下的那一条，不是哪一次工具调用
+ * 卡也找不到、合起来的那一行也找不到（`proposedItemShown` 是 `false`）的那一种——作者在交接单卡上点「加入提议列表」（~~再记一次~~）记下的那一条，不是哪一次工具调用
  * 记的，回复里没有它的卡——交接单卡上「查看正文」不调这里，照清单里点它的那一路打开（单子 order-be-keep-unrecorded-prose-fix1）。这里照旧什么都
  * 不动：主界面点 diff 回侧栏那几处也走这里，那时多半已经在预览那一条，再「打开」一次就是把它关掉。
  */

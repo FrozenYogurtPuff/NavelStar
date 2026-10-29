@@ -158,7 +158,7 @@ function WhereText({ where, jump }: { where: HandoffWhere; jump: ReturnType<type
   );
 }
 
-/** 组名：淡一档、下面一条细线（对话框里没记进清单那一组也用它）。 */
+/** 组名：淡一档、下面一条细线（对话框里还没放进提议列表那一组也用它；~~没记进清单~~）。 */
 export function SheetGroupTitle({ density, children }: { density: SheetDensity; children: ReactNode }) {
   return (
     <h3 data-handoff-group-title="" className="border-b border-[#ece3d6] pb-1 leading-5 text-[#8d8277]" style={LOOK[density].group}>
