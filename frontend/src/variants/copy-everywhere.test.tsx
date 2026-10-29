@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { copyText } from "../copy";
 import { CopyButton } from "../CopyButton";
+import { revealProposedItem } from "../agent/CollabRound";
+import { liveThenTargetOf } from "../liveThen";
 import { work as fixtureWork } from "../fixture";
 import { manuscriptParagraphRanges } from "../manuscript";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -24,6 +26,18 @@ vi.mock("../copy", () => ({ copyText: vi.fn(async () => true) }));
 vi.mock("../CopyButton", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../CopyButton")>();
   return { ...actual, CopyButton: vi.fn(actual.CopyButton) };
+});
+/*
+  已处理的卡 ↗（作者 10-29，单子 order-fe-card-jump-diff）两个模块探针：走的是「看当时的改动」那一路（`liveThenTargetOf`，真实现照跑），不是在侧栏里滚到它
+  （`revealProposedItem`，同样包真实现）。
+*/
+vi.mock("../liveThen", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../liveThen")>();
+  return { ...actual, liveThenTargetOf: vi.fn(actual.liveThenTargetOf) };
+});
+vi.mock("../agent/CollabRound", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/CollabRound")>();
+  return { ...actual, revealProposedItem: vi.fn(actual.revealProposedItem) };
 });
 
 afterEach(() => {
@@ -297,8 +311,9 @@ describe("复制的字对", () => {
 
 /*
   点卡身改成展开 / 收起，原来点卡身做的那件事挪到卡头 ↗（作者 10-28：「点击卡片的逻辑改为展开/收起。卡片原来点击会定位的行为，改为卡片右上角添加一个
-  跳转按钮，类似 ↗」）：待处理的 ↗ 进预览（`actions.preview.toggle`，正文换成「正文预览」），已处理的 ↗ 在侧栏里滚到它、闪一下（`reveal` →
-  `flashRing`）。jsdom 没有 Web Animations：闪那一圈记下闪在谁身上（同 `proposal-groups.test.tsx`）。
+  跳转按钮，类似 ↗」）：待处理的 ↗ 进预览（`actions.preview.toggle`，正文换成「正文预览」），已处理的 ↗ 进 live 看它当时的改动（`actions.preview.recall`，
+  作者 10-29；~~在侧栏里滚到它、闪一下（`reveal` → `flashRing`）~~）。jsdom 没有 Web Animations：闪那一圈记下闪在谁身上（同 `proposal-groups.test.tsx`），
+  问的是「不闪」。
 */
 describe("点卡身展开 / 收起；卡头 ↗ 做原来点卡身那一件", () => {
   let animated: Element[] = [];
@@ -315,7 +330,7 @@ describe("点卡身展开 / 收起；卡头 ↗ 做原来点卡身那一件", ()
   const shell = (itemId: string) => sidebar().querySelector(`[data-proposed-item-id="${itemId}"]`);
   const expandButton = (itemId: string) => card(itemId).querySelector("[data-card-expand]") as HTMLElement;
 
-  it("卡头右侧从左到右「复制」「↗」；待处理的 ↗ 悬停「在正文里看这一处」，已处理的「滚到这条」", async () => {
+  it("卡头右侧从左到右「复制」「↗」；待处理的 ↗ 悬停「在正文里看这一处」，已处理的「看当时的改动」（~~「滚到这条」~~）", async () => {
     await ready();
     const tools = (itemId: string) =>
       [...(card(itemId).querySelector("[data-card-tools]") as HTMLElement).querySelectorAll("button")].map((button) => [
@@ -328,7 +343,7 @@ describe("点卡身展开 / 收起；卡头 ↗ 做原来点卡身那一件", ()
     ]);
     expect(tools("a")).toEqual([
       ["复制这条提议", "复制这条提议"],
-      ["滚到这条", "滚到这条"],
+      ["看当时的改动", "看当时的改动"],
     ]);
     // ↗ 是章树上「去故事计划」那一颗的记号（`Glyph` 的 `arrow`）；28px、不靠悬停显形。
     const jump = card("d").querySelector("[data-card-jump]") as HTMLElement;
@@ -380,12 +395,42 @@ describe("点卡身展开 / 收起；卡头 ↗ 做原来点卡身那一件", ()
     await waitFor(() => expect(screen.queryByLabelText("正文预览")).toBeNull());
   });
 
-  it("已处理的 ↗：在侧栏里滚到它、闪一下，不进预览、卡不展开", async () => {
+  /*
+    ~~已处理的 ↗：在侧栏里滚到它、闪一下，不进预览~~——作者 10-29：「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？」「所以点击↗ 的时候
+    应该跳转到当时的diff」「同时应该进live mode」。A 改成 B 采纳了、书后来又改成 C：画的是 A → B，不是 C；胶囊只能看（不摆批阅那几颗）；再点一下退出。
+  */
+  it("已处理的 ↗：进 live、正文画当时的改动（A → B，不是现在的 C），只能看；不在侧栏里滚、卡不展开；再点一下退出", async () => {
     await ready();
     probeFlash();
-    await act(async () => fireEvent.click(within(card("a")).getByRole("button", { name: "滚到这条" })));
-    await waitFor(() => expect(animated).toContain(shell("a")));
-    expect(screen.queryByLabelText("正文预览")).toBeNull();
+    vi.mocked(liveThenTargetOf).mockClear();
+    vi.mocked(revealProposedItem).mockClear();
+    const jump = within(card("a")).getByRole("button", { name: "看当时的改动" });
+    expect(jump).toHaveAttribute("aria-pressed", "false");
+    await act(async () => fireEvent.click(jump));
+
+    expect(vi.mocked(liveThenTargetOf).mock.calls.some(([item]) => item.id === "a")).toBe(true);
+    expect(vi.mocked(revealProposedItem).mock.calls.some(([, itemId]) => itemId === "a")).toBe(false);
+    expect(animated).not.toContain(shell("a"));
+
+    const preview = await screen.findByLabelText("正文预览");
+    const marks = (kind: "removed" | "added") => [...preview.querySelectorAll(`[data-diff="${kind}"]`)].map((one) => one.textContent).join("");
+    expect(marks("removed")).toContain(A);
+    expect(marks("added")).toContain(B);
+    expect(preview.textContent).not.toContain(C);
+
+    const capsule = document.querySelector("[data-live-recalled]") as HTMLElement;
+    expect(capsule).toHaveAttribute("data-live-recalled", "adopted");
+    expect(capsule.textContent).toContain("已采纳 · 当时的改动");
+    // 位置是当时的那一句：正文抬头下面那一行说（胶囊那一段窄，摆不下，悬停那一句看得到）。
+    expect(screen.getByText(/这一处后来改过，位置是当时的/)).toBeInTheDocument();
+    expect(capsule.querySelector("[data-live-recalled-label]")?.getAttribute("title")).toContain("这一处后来改过，位置是当时的");
+    expect(capsule.querySelector("[data-live-deck]")).toBeNull();
+    for (const name of ["应用", "放弃", "撤回", "上一处", "下一处"]) expect(within(capsule).queryByRole("button", { name })).toBeNull();
+    await waitFor(() => expect(within(card("a")).getByRole("button", { name: "看当时的改动" })).toHaveAttribute("aria-pressed", "true"));
     expect(card("a")).not.toHaveAttribute("data-expanded");
+
+    fireEvent.click(within(card("a")).getByRole("button", { name: "看当时的改动" }));
+    await waitFor(() => expect(screen.queryByLabelText("正文预览")).toBeNull());
+    expect(document.querySelector("[data-live-recalled]")).toBeNull();
   });
 });

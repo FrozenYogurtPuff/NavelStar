@@ -554,8 +554,9 @@ describe("大纲 · live 停在新添的节点上：节点详情画它", () => {
     expect(details().querySelector("[data-live-node-parent]")?.textContent).toBe("上级顶层");
   });
 
-  it("翻走（下一条落在同一页、不选中节点）：绿影还浅浅地画着，详情不再画它、绿影不再标成选中；退出 live 也一样", async () => {
+  it("翻走（下一条落在同一页、不选中节点）：绿影还浅浅地画着，详情不再画它、绿影不再标成选中；退出 live 回到点卡之前选中的那一个", async () => {
     openBook();
+    const before = session().nodeId;
     pick(add({}));
     expect(details().dataset.liveNodeAdd).toBe(MINTED);
     // 下一条：新添一条故事线——同一页、不选中节点（会话的 `nodeId` 还指着那个新节点）。
@@ -569,6 +570,9 @@ describe("大纲 · live 停在新添的节点上：节点详情画它", () => {
 
     act(() => session().liveExit());
     await waitFor(() => expect(ghostOf("火班先到")).toBeNull());
-    expect(screen.queryByRole("complementary", { name: "节点详情" })).toBeNull();
+    // ~~退出 live 也一样：详情不画~~——作者 10-29 起退出 live 回到点 ↗ 之前那一处（「这样退出之后又回到正常正文或者之前的界面」）：选中回到点卡之前那一个，详情画的是它，不是那个新节点。
+    expect(session().nodeId).toBe(before);
+    expect(before).not.toBe(MINTED);
+    expect(details().dataset.liveNodeAdd).toBeUndefined();
   });
 });

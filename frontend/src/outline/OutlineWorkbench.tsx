@@ -1147,11 +1147,23 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   */
   // 挂上那一拍也算「换了」：从浮窗点过来时会话先指好节点、故事计划页后挂上，这时也要滚过去。
   const followed = useRef<string | null>(null);
+  /**
+   * live 把选中带走之前作者选中的那一个（`undefined` = live 没带走过）。live 一收、选中回到它——退出 live 回到点 ↗ 之前那一处（作者 10-29：「这样退出之后
+   * 又回到正常正文或者之前的界面」，会话的 `goBack`）——不算从别处换过来：作者的过滤、折叠原样，不切线、不摊开。
+   */
+  const beforeLive = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (selectedId === followed.current) return;
+    const previous = followed.current;
     followed.current = selectedId;
     // live 把选中带过来的（落点选中提议说的那个节点）：摊开、切线、滚动都归镜头（临时的），这里不动作者的折叠。
-    if (session.liveTarget !== null) return;
+    if (session.liveTarget !== null) {
+      if (beforeLive.current === undefined) beforeLive.current = previous;
+      return;
+    }
+    const returning = beforeLive.current !== undefined && beforeLive.current === selectedId;
+    beforeLive.current = undefined;
+    if (returning) return;
     const node = selectedId === null ? undefined : model.findNode(present, selectedId);
     if (node === undefined) return;
     const above = new Set<string>();
@@ -1170,6 +1182,10 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       treeRef.current?.querySelector<HTMLElement>(`[data-outline-row="${node.id}"]`)?.scrollIntoView?.({ block: "nearest" }),
     );
   }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // live 收了、选中没回去（作者自己换走了，不回 ↗ 之前那一处）：那一个不再是「live 之前的」，之后作者从别处选回它照常跟过去。排在上面那个 effect 后面：同一拍里先认「回去了」。
+  useEffect(() => {
+    if (session.liveTarget === null) beforeLive.current = undefined;
+  }, [session.liveTarget]);
 
   /**
    * 镜头滚到那一行：live 跳到一条提议、或那一条的影子刚画出来时。落点选中的那个节点那一行；新添的那一个不在书里，滚到正看着的那一行绿影。

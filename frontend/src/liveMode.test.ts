@@ -1545,3 +1545,65 @@ describe("live mode · 队列重算（作者 2026-10-12）", () => {
     expect(drive([recount(twoRoundFacts(), "r2", t0 + 2)], exited).state.queue).toEqual([]);
   });
 });
+
+/*
+  已处理的卡 ↗（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」「之前不是说，已经放弃的卡片也应该能显示当时的diff么」；
+  单子 order-fe-card-jump-diff）：画它当时的改动，压在光标上面（`historic`），不进队列。
+*/
+describe("live mode · 已处理的卡 ↗：看当时的改动（`historic`）", () => {
+  const recalled = (itemId: string, now: number, outcome: "adopted" | "rejected" = "rejected"): LiveEvent<Spot> => ({
+    kind: "recalled",
+    itemId,
+    target: { where: `then:${itemId}` },
+    outcome,
+    now,
+  });
+  const queued = () => drive([proposed("a", t0, "a", 0), proposed("b", t0 + 10, "b", 1), { kind: "dismiss" }]).state;
+
+  it("开着 live、画它（跳过去），队列和光标一格不动；画着就锁", () => {
+    const before = drive([{ kind: "exit", now: t0 - 1 }], queued()).state;
+    expect(before.active).toBe(false);
+    const { state, effects } = drive([recalled("old", t0 + 20)], before);
+    expect(state.active).toBe(true);
+    expect(revealed(effects)).toEqual(["old"]);
+    expect(liveShowing(state)?.target).toEqual({ where: "then:old" });
+    expect(liveShowing(state)?.outcome).toBe("rejected");
+    expect(state.queue).toEqual(before.queue);
+    expect(state.showing).toBe(before.showing);
+    expect(liveIsLocked(state)).toBe(true);
+    expect(livePosition(state)).toEqual(livePosition(before));
+  });
+
+  it("已采纳的画淡一档（同队里那一份）", () => {
+    expect(liveFaint(drive([recalled("old", t0, "adopted")], queued()).state)).toBe(true);
+    expect(liveFaint(drive([recalled("old", t0, "rejected")], queued()).state)).toBe(false);
+  });
+
+  it("重算把它当更早一轮的处理过的也拿不掉——它不在队里；AI 新提的只排队、不抢屏", () => {
+    const shown = drive([recalled("old", t0 + 20)], queued()).state;
+    const facts = [
+      { itemId: "a", target: { where: "a" }, derivedFrom: null, rank: 0, outcome: null, round: "r2" },
+      { itemId: "b", target: { where: "b" }, derivedFrom: null, rank: 1, outcome: null, round: "r2" },
+      { itemId: "old", target: null, derivedFrom: null, rank: 9, outcome: "rejected" as const, round: "r1" },
+    ];
+    const { state, effects } = drive([{ kind: "recount", items: facts, latestRound: "r2", now: t0 + 30 }, proposed("c", t0 + 40, "c", 2)], shown);
+    expect(liveShowing(state)?.itemId).toBe("old");
+    expect(state.queue.map((one) => one.itemId)).toEqual(["a", "b", "c"]);
+    expect(revealed(effects)).toEqual([]);
+  });
+
+  it("熄掉、退出、光标一动（‹ ›、点一张待处理的卡）就收掉；它的结论变了也收掉", () => {
+    const shown = () => drive([recalled("old", t0 + 20)], queued()).state;
+    expect(drive([{ kind: "dismiss" }], shown()).state.historic).toBeNull();
+    expect(drive([{ kind: "exit", now: t0 + 30 }], shown()).state.historic).toBeNull();
+    const stepped = drive([{ kind: "stepped", delta: 1, now: t0 + 30 }], shown());
+    expect(stepped.state.historic).toBeNull();
+    expect(liveShowing(stepped.state)?.itemId).toBe("a");
+    const picked = drive([{ kind: "picked", itemId: "b", target: { where: "b" }, rank: 1, now: t0 + 30 }], shown());
+    expect(picked.state.historic).toBeNull();
+    expect(liveShowing(picked.state)?.itemId).toBe("b");
+    expect(drive([decided("old", t0 + 30, null)], shown()).state.historic).toBeNull();
+    // 结论没变（面板重报一遍同一个结论）：照旧画着。
+    expect(drive([decided("old", t0 + 30, "rejected")], shown()).state.historic?.itemId).toBe("old");
+  });
+});

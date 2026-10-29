@@ -9123,8 +9123,12 @@ function recordedDetail(application: Application, work: WorkText, base: Record<s
   }
 }
 
-/** 文本那四类：把那一格换回提议那一刻的快照。别的类、或者快照 / 那一格都不在了，原样返回。 */
-function atProposal(item: ChangeItemView, work: WorkText): WorkText {
+/**
+ * 文本那四类：把那一格换回提议那一刻的快照。别的类、或者快照 / 那一格都不在了，原样返回。
+ *
+ * 导出给已处理的卡 ↗「看当时的改动」（`liveThen.ts`，作者 10-29）：主界面上画的「当时」和卡上 `settledShow` 第 2 条是同一份底。
+ */
+export function atProposal(item: ChangeItemView, work: WorkText): WorkText {
   const spec = CHANGE_KINDS.get(item.kind);
   if (spec === undefined || spec.shape !== "text") return work;
   const base = item.base as Record<string, unknown>;

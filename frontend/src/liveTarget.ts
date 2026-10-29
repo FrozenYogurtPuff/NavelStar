@@ -592,6 +592,64 @@ export function liveAppliedTargetOf(item: ChangeItemView, work: WorkText): LiveA
   }
 }
 
+/**
+ * 已处理的卡 ↗「看当时的改动」（作者 10-29：「已经放弃的卡片也应该能显示当时的diff」「点击↗ 的时候应该跳转到当时的diff」）里**整格字换一份**
+ * 那几种记录（节点正文、卡面描述、章纲、卷纲）：照记录画当时的前 → 后，**不问那一格现在是不是还等于 `after`**——后来又改过也照当时的画（`liveAppliedTargetOf`
+ * 那一问是「淡影对不对得上现在」，这里要的是「当时」）。那个节点 / 那张卡 / 那一章 / 那一卷整个没了是 `null`（↗ 不画）。别的记录不在这里：正文那一族另有落点
+ * 那一套（`liveThen.ts`），结构那几族画不出当时的样子。
+ */
+export function liveRecordedValueOf(item: ChangeItemView, work: WorkText): LiveTarget | null {
+  if (item.status !== "adopted") return null;
+  const application = parseApplication(item.application);
+  if (application === null) return null;
+  const drawn = (place: LivePlace, subject: string, before: string, after: string): LiveTarget => ({
+    itemId: item.id,
+    kind: item.kind,
+    place,
+    paint: { of: "value", subject, before, after },
+    drifted: false,
+  });
+  switch (application.kind) {
+    case "node": {
+      const node = work.planNode(application.nodeId);
+      if (node === undefined) return null;
+      return drawn(
+        { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: application.nodeId },
+        application.nodeId,
+        application.before,
+        application.after,
+      );
+    }
+    case "card":
+      if (work.cardExistence(application.cardKind, application.cardId) === undefined) return null;
+      return drawn(
+        settingCard(application.cardKind, application.cardId, application.at),
+        application.cardId,
+        application.before ?? "",
+        application.after,
+      );
+    // 章纲、卷纲（提议卡 fe-newkinds）：同一种「整格字换一份」，落点同待处理那一条（大纲那一格、开那一篇）。
+    case "chapterOutline":
+      if (work.chapter(application.chapterId) === undefined) return null;
+      return drawn(
+        { page: "plan", planPane: "volumes", outline: { scope: "chapter", id: application.chapterId } },
+        application.chapterId,
+        application.before,
+        application.after,
+      );
+    case "volumeOutline":
+      if (work.volume(application.volumeId) === undefined) return null;
+      return drawn(
+        { page: "plan", planPane: "volumes", outline: { scope: "volume", id: application.volumeId } },
+        application.volumeId,
+        application.before,
+        application.after,
+      );
+    default:
+      return null;
+  }
+}
+
 /* ==========================================================================
  * 落点：一个 `apply.to` 一支
  * ========================================================================== */

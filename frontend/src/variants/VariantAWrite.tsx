@@ -62,6 +62,8 @@ import {
 } from "../session";
 // 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
 import type { VolumeDissolvePlan } from "../session";
+import { STATUS_WORD } from "../statusWords";
+import { RECALLED_MOVED_NOTE } from "./LiveHead";
 import type { Volume } from "../types";
 import { chapterOrderAfterDrop, planNodesAnchoredAtBeat } from "../model";
 import { noteFolderTitle } from "../noteFolders";
@@ -3617,6 +3619,9 @@ function ChangeListTab({
   const preview: ChangePreview = {
     itemId: session.liveTarget?.itemId ?? null,
     toggle: session.toggleChangePreview,
+    // 已处理的卡 ↗：进 live 看它当时的改动（作者 10-29）。
+    recall: session.recallChange,
+    recalled: session.liveRecalled !== null,
     /*
       面板自己收摊（采纳走到终点、亮着的那一条不再待处理）走 `releasePreview`，**不是**横幅上
       那颗「退出预览」：live 预览开着时处理过的那一条留在原位（作者 2026-09-23），普通模式下
@@ -5497,7 +5502,8 @@ export function ChangePreviewBanner() {
   return (
     <div className="mb-2">
       <SidebarBanner
-        message={<>⚠ 正在应用变更清单预览</>}
+        // 已处理的卡 ↗ 进来看当时的改动（作者 10-29）：不是「应用」，是看。
+        message={session.liveRecalled !== null ? <>⚠ 正在看这一条当时的改动</> : <>⚠ 正在应用变更清单预览</>}
         actionLabel="退出预览"
         actionAriaLabel="退出预览"
         onAction={session.clearChangePreview}
@@ -7250,7 +7256,24 @@ export function WriteSurface() {
                 **已应用的那一处换一句**（作者 2026-09-23：已应用的画淡一档）：「还没有采纳，你的
                 稿子一个字都没动」这时候是反话——这一条已经写进稿子了，淡的那几个字是它改掉的地方。
               */}
-              {preview.faint ? (
+              {/*
+                **已处理的卡 ↗ 进来看当时的改动**（作者 10-29）：说它是哪一档、画的是当时的、只能看；位置是当时的再说一句。「可以直接在上面改」那句在这里是反话：
+                改提议只认待处理的（`canEditProposal`），这一份落不了光标。
+              */}
+              {session.liveRecalled !== null ? (
+                <>
+                  <strong className="font-medium text-[#69543a]">
+                    {session.liveRecalled.outcome === "adopted" ? "这是这一条当时的改动" : "这是这一条当时提的"}
+                  </strong>
+                  <span>
+                    {STATUS_WORD[session.liveRecalled.outcome]}
+                    {session.liveRecalled.outcome === "adopted"
+                      ? "；淡色的是它当时增删的地方，只能看。"
+                      : "，没有写进你的稿子；带颜色的是它当时要增删的地方，只能看。"}
+                    {session.liveRecalled.moved && `${RECALLED_MOVED_NOTE}。`}
+                  </span>
+                </>
+              ) : preview.faint ? (
                 <>
                   <strong className="font-medium text-[#69543a]">这一条已经采纳了</strong>
                   <span>它已经写进你的稿子；淡色的是它当时增删的地方。</span>
@@ -7423,6 +7446,11 @@ export function WriteSurface() {
             landing={session.formalLanding?.chapterId === chapter.id ? session.formalLanding : null}
             // 回复里的段落链接点过来（作者 10-21 转来的使用意见第 7 条，`agent/paragraphLinks.tsx`）：只给跳到的那一章。
             jump={session.manuscriptJump?.chapterId === chapter.id ? session.manuscriptJump : null}
+            // 卡上 ↗ 进 live、退出以后滚回 ↗ 之前那一处（作者 10-29）：登记「此刻滚到哪」，回来时吃会话上那一号（只认这一章的）。
+            scrollMemory={{
+              register: session.registerManuscriptScroll,
+              restore: session.manuscriptRestore?.chapterId === chapter.id ? session.manuscriptRestore : null,
+            }}
             onTextChange={(next) => session.setDraftText(chapter.id, next)}
             onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
             onBeatRangesCommit={(updates, reason, activeBeatId) => {

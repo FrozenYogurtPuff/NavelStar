@@ -1252,7 +1252,7 @@ describe("设定卡分类 · live（分类提议）", () => {
     expect(worldMain().querySelector("[data-live-category-remove]")?.textContent).toContain("提议删掉这个分类");
   });
 
-  it("新建：左栏绿影插在「人物」后面；中间照提议画一份绿的（名字、描述、正文模板、字段），真实那几行不标选中", () => {
+  it("新建：左栏绿影插在「人物」后面；中间照提议画一份绿的（名字、描述、正文模板、字段），真实那几行不标选中；退出回到点卡之前那一格", () => {
     open(liveBook());
     preview(
       categoryProposal({
@@ -1273,8 +1273,14 @@ describe("设定卡分类 · live（分类提议）", () => {
     expect(proposed?.getAttribute("data-category-proposed")).toBe("cat-new");
     expect(marked(proposed, "added")).toBe("法器拿在手里用的来历：品阶（任意值）");
     expect(categoryRow("概念", "人物").className).not.toContain("ring-[#ded4c9]");
-    // 影子一收，中间退回作者原来那一个（书里没有这个 id）。
+    // ~~影子一收，中间退回作者原来那一个（书里没有这个 id）~~——作者 10-29 起退出预览回到点卡之前那一处（「这样退出之后又回到正常正文或者之前的界面」）：
+    // 点之前看的是概念卡那一格，回到那一格；再走到分类那一格，中间是作者原来那一个分类、不画提议那一份（书里没有这个 id）。
+    const during = session().settingView;
     act(() => session().clearChangePreview());
+    expect(session().settingView).toBe("concept");
+    expect(during).toBe("category");
+    expect(worldMain().querySelector("[data-category-proposed]")).toBeNull();
+    act(() => session().setSettingView("category"));
     expect(worldMain().querySelector("[data-category-proposed]")).toBeNull();
     expect(worldMain().querySelector("[data-category-editor]")).not.toBeNull();
   });

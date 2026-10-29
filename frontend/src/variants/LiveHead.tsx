@@ -17,7 +17,7 @@ import { LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { LAYER } from "../layers";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
-import { inkShade, inkWash, type CardStatus } from "../statusWords";
+import { inkShade, inkWash, STATUS_WORD, type CardStatus } from "../statusWords";
 import { DrawerCaret, Glyph, SideArrow, Spinner } from "../ui";
 import { imeComposing } from "../ime";
 import { DiffViewPicker, useDiffViewOnPage } from "./DiffViewPicker";
@@ -339,7 +339,9 @@ export function LiveBar() {
   // diff 三种看法：在 live 里时把作者选的那一档挂到 `<html>` 上（`diffView.css` 按它藏 / 压淡）。三页都挂着这一行，只挂这一份。
   useDiffViewOnPage();
   const nav = session.liveNav;
-  const previewing = session.liveActive && nav !== null;
+  /** 正看着一张已处理的卡当时的改动（卡上 ↗，作者 10-29）：胶囊换成「只能看」那一档（`RecalledBar`）。 */
+  const recalled = session.liveActive ? session.liveRecalled : null;
+  const previewing = session.liveActive && (nav !== null || recalled !== null);
   const scrub = useScrubberHover(previewing);
   const barRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -347,8 +349,10 @@ export function LiveBar() {
   const belowRef = useRef<HTMLDivElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const key =
-    nav === null || !previewing
-      ? "off"
+    nav === null || !previewing || recalled !== null
+      ? recalled !== null
+        ? `recalled|${recalled.itemId}|${recalled.moved ? 1 : 0}`
+        : "off"
       : [nav.at, nav.total, nav.done ? 1 : 0, session.liveVersions?.ids.length ?? 0, deckShape(session.liveDeck), ui.batch === null ? "" : "batch"].join("|");
   const fold = useFold(boxRef, rowRef, key, FOLD_STEPS, previewing);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -394,6 +398,9 @@ export function LiveBar() {
       document.removeEventListener("keydown", onKey);
     };
   }, [more]);
+
+  // 正看着一张已处理的卡当时的改动：只能看那一档（不摆批阅、不摆 ‹ ›，队列里没有它）。
+  if (recalled !== null) return <RecalledBar barRef={barRef} recalled={recalled} onExit={session.liveExit} raised={session.settingsCategory !== null} />;
 
   if (!previewing || nav === null) {
     const pending = session.livePending;
@@ -1111,6 +1118,69 @@ function StepButton({ label, glyph, onClick }: { label: string; glyph: string; o
  *
  * 多选开着时（`batch`）作用于选中的那几条：名字跟着换成「应用选中的 3 条」，一条没选时按不下去；✓✓ 和撤销不摆（见 `DeckBatch`）。
  */
+/** 已处理的卡 ↗ 进来、看它当时的改动时胶囊上那一句（作者 10-29）。状态词同卡上那颗 badge（`STATUS_WORD`）：已采纳的是当时写进去的那一笔，别的是当时提的。 */
+export function recalledLabel(outcome: Exclude<CardStatus, "pending" | "failed">): string {
+  return `${STATUS_WORD[outcome]} · ${outcome === "adopted" ? "当时的改动" : "当时提的"}`;
+}
+
+/** 今天的章里那一处后来改过、找不到了，照当时的画、位置是当时的（`LiveThen.moved`）。 */
+export const RECALLED_MOVED_NOTE = "这一处后来改过，位置是当时的";
+
+/**
+ * 正看着一张**已处理**的卡当时的改动（卡上 ↗，作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」）：胶囊条还是 live 那一段
+ * （同一个形、按它的结论换底色，同光标停在已处理那一条上），**只能看**——不摆 ✓ ✕、撤回、继续抽卡，也不摆 ‹ › 和「第几处」（它不在这一次要批阅的
+ * 那一队里）。左边说它是哪一档、画的是什么（`recalledLabel`；位置是当时的那一句在正文抬头下面那一行，悬停这一句也看得到）；diff 怎么看照旧能换；
+ * 退出在最右，同平常那一颗（退出以后回到点 ↗ 之前那一处）。
+ */
+function RecalledBar({
+  barRef,
+  recalled,
+  onExit,
+  raised,
+}: {
+  barRef: RefObject<HTMLDivElement | null>;
+  recalled: { outcome: Exclude<CardStatus, "pending" | "failed">; moved: boolean };
+  onExit: () => void;
+  /** live 要求开着「项目设置」框（写作守则那几类）：叠在遮罩上面，同平常那一段。 */
+  raised: boolean;
+}) {
+  const tone = headTone(false, recalled.outcome);
+  return (
+    <div
+      ref={barRef}
+      data-live-bar="live"
+      data-live-capsule=""
+      data-live-recalled={recalled.outcome}
+      data-live-tone={tone}
+      role="group"
+      aria-label="live mode 导航"
+      className={raised ? `relative ${LAYER.liveBar} ${LIVE_BAR_LIVE_CLASS}` : LIVE_BAR_LIVE_CLASS}
+      style={{ backgroundColor: liveBarColor(tone) }}
+    >
+      <div data-live-capsule-slot="" className="flex min-w-0 flex-1 items-center overflow-x-clip [contain:inline-size]">
+        <div className="flex w-max shrink-0 items-center gap-1.5">
+          <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-[#5b5047]">live mode</span>
+          {/*
+            位置是当时的那一句（`RECALLED_MOVED_NOTE`）不摆在这一段：这一段窄（协作栏那么宽），摆上去被裁成半句（10-29 e2e 截图量到的）。它说在正文抬头下面那一行
+            （`VariantAWrite` 的预览说明，主界面上「旁边一句」），悬停这一句也看得到。
+          */}
+          <span
+            data-live-recalled-label=""
+            title={recalled.moved ? `${recalledLabel(recalled.outcome)}。${RECALLED_MOVED_NOTE}` : undefined}
+            className="shrink-0 whitespace-nowrap text-[12px] font-medium leading-5 text-[#4d4540]"
+          >
+            {recalledLabel(recalled.outcome)}
+          </span>
+          <DiffViewPicker />
+        </div>
+      </div>
+      <button type="button" aria-label="退出 live mode" title="退出 live mode" onClick={onExit} className={EXIT_BUTTON_CLASS}>
+        <Glyph name="exit" />
+      </button>
+    </div>
+  );
+}
+
 function DeckButtons({
   deck,
   locked: elsewhere,

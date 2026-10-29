@@ -1,0 +1,201 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ChangeItemView } from "../api/writes";
+import { work } from "../fixture";
+import { isUnlocatable, liveTargetOf } from "../liveTarget";
+import { liveThenTargetOf } from "../liveThen";
+import { SessionProvider, useSession, type Session } from "../session";
+import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+import { workTextOf } from "./VariantAWrite";
+
+/**
+ * 卡上 ↗ 进 live、退出以后**回到 ↗ 之前那一处**（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」；单子
+ * order-fe-card-jump-diff 末尾「10-29 作者追加」）：原来在别的页（设定卡……）就回到那一页、那一张；原来在正文就回到那一章、滚回原来的位置。待处理的卡
+ * （`toggleChangePreview`）和已处理的卡（`recallChange`，只能看）一样。熄掉（再点一下 ↗）同退出；作者自己换走了，之后退出不再把他拽回去。
+ *
+ * 从真会话、真 `VariantA` 进去，落点是真的 `liveTargetOf` / `liveThenTargetOf`（同 `OutlineLive.test.tsx`）。jsdom 不排版：滚动位置拿 `scrollProbe`
+ * 记（写进去多少、读出来就是多少），问的是「写回去的是不是 ↗ 之前那个数、写在正文那一格上」。
+ */
+
+let current: Session | null = null;
+function Probe() {
+  current = useSession();
+  return null;
+}
+const session = (): Session => {
+  if (current === null) throw new Error("还没挂上");
+  return current;
+};
+
+afterEach(restoreScrollProbe);
+
+function open(surface: "write" | "world") {
+  current = null;
+  render(
+    <SessionProvider work={work} initialSurface={surface}>
+      <Probe />
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+const C2 = "名册上第三十七行被墨点过。";
+/** 改第 2 章那一句。 */
+function change(status: ChangeItemView["status"], id = status): ChangeItemView {
+  return {
+    id,
+    versionRootId: id,
+    versionNumber: 1,
+    setId: "s1",
+    position: 0,
+    kind: "text.replace",
+    target: { chapter_id: "c2", anchor: "第三十七行" },
+    payload: { text: "第三十八行" },
+    rationale: "因为",
+    base: { exists: true, chapter_id: "c2", text: C2 },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status,
+  };
+}
+
+const textWork = () => workTextOf(session().planWork, session().drafts);
+
+/** 待处理的卡上点 ↗。 */
+function press(one: ChangeItemView) {
+  const target = liveTargetOf(one, textWork());
+  if (isUnlocatable(target)) throw new Error(`夹具坏了：定位不住（${target.unlocatable}）`);
+  act(() => session().toggleChangePreview(target));
+}
+
+/** 已处理的卡上点 ↗。 */
+function recall(one: ChangeItemView) {
+  const then = liveThenTargetOf(one, textWork());
+  if (then === null) throw new Error("夹具坏了：画不出当时的改动");
+  act(() => session().recallChange({ itemId: one.id, outcome: one.status as "rejected", then }));
+}
+
+/** 正文那一格的滚动区（`PlainTextManuscript` 最外那一层）。 */
+function manuscriptScroll(): HTMLElement {
+  const editor = screen.getByRole("textbox", { name: "章节正文" });
+  for (let at: HTMLElement | null = editor.parentElement; at !== null; at = at.parentElement) {
+    if (at.className.includes("overflow-y-auto")) return at;
+  }
+  throw new Error("找不到正文那一格的滚动区");
+}
+
+/** 在世界观页、设定卡那一格，选着「巡夜司」。 */
+function onSettingCard() {
+  open("world");
+  act(() => {
+    session().setWorldPane("setting");
+    session().setSettingView("concept");
+    session().setConceptId("k2");
+  });
+}
+
+const backOnSettingCard = () => {
+  expect(session().surface).toBe("world");
+  expect(session().worldPane).toBe("setting");
+  expect(session().settingView).toBe("concept");
+  expect(session().conceptId).toBe("k2");
+};
+
+describe("卡上 ↗ 进 live，退出回到 ↗ 之前那一处", () => {
+  it("设定卡那一页点待处理正文卡的 ↗：到第 2 章看 diff；退出 live 回到那张设定卡", async () => {
+    onSettingCard();
+    press(change("pending"));
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe("c2");
+    expect(await screen.findByLabelText("正文预览")).toBeInTheDocument();
+
+    act(() => session().liveExit());
+    backOnSettingCard();
+    expect(session().changePreview).toBeNull();
+  });
+
+  it("设定卡那一页点已放弃正文卡的 ↗：进 live、到第 2 章画它当时提的那一版、只能看；退出回到那张设定卡", async () => {
+    onSettingCard();
+    recall(change("rejected"));
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe("c2");
+    expect(session().liveActive).toBe(true);
+    expect(session().liveRecalled).toEqual({ itemId: "rejected", outcome: "rejected", moved: false });
+    expect(session().liveLocked).toBe(true);
+    const preview = await screen.findByLabelText("正文预览");
+    expect(preview.querySelector('[data-diff="removed"]')?.textContent).toContain("七");
+    expect(preview.querySelector('[data-diff="added"]')?.textContent).toContain("八");
+    expect(document.querySelector('[data-live-recalled="rejected"]')?.textContent).toContain("已拒绝 · 当时提的");
+
+    act(() => session().liveExit());
+    backOnSettingCard();
+    expect(session().liveRecalled).toBeNull();
+    expect(session().liveLocked).toBe(false);
+  });
+
+  it("正文第 1 章中间点 ↗ 到第 2 章：退出回到第 1 章、滚回原来那一处（写在正文那一格上）", async () => {
+    const probe = recordScrolls();
+    open("write");
+    act(() => session().setChapterId("c1"));
+    manuscriptScroll().scrollTop = 480;
+
+    press(change("pending"));
+    expect(session().chapterId).toBe("c2");
+    await screen.findByLabelText("正文预览");
+
+    probe.written.length = 0;
+    act(() => session().liveExit());
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe("c1");
+    expect(session().manuscriptRestore).toMatchObject({ chapterId: "c1", top: 480 });
+    await waitFor(() => expect(manuscriptScroll().scrollTop).toBe(480));
+    expect(probe.written).toContain(manuscriptScroll());
+  });
+
+  it("同一章里点 ↗（预览把正文整块换掉）：退出照样滚回原处", async () => {
+    recordScrolls();
+    open("write");
+    act(() => session().setChapterId("c2"));
+    manuscriptScroll().scrollTop = 120;
+    recall(change("rejected"));
+    await screen.findByLabelText("正文预览");
+    act(() => session().liveExit());
+    await waitFor(() => expect(manuscriptScroll().scrollTop).toBe(120));
+  });
+
+  it("再点一下 ↗ 熄掉，也回到 ↗ 之前那一处（待处理、已处理都是）", async () => {
+    onSettingCard();
+    press(change("pending"));
+    expect(session().surface).toBe("write");
+    press(change("pending"));
+    backOnSettingCard();
+
+    recall(change("rejected"));
+    expect(session().surface).toBe("write");
+    recall(change("rejected"));
+    backOnSettingCard();
+    expect(session().liveRecalled).toBeNull();
+  });
+
+  it("连着点两张卡的 ↗：退出回到头一次之前那一处，不是第一张卡那一处", async () => {
+    onSettingCard();
+    recall(change("rejected"));
+    press(change("pending"));
+    expect(session().liveRecalled).toBeNull();
+    act(() => session().liveExit());
+    backOnSettingCard();
+  });
+
+  it("看着的时候作者自己换了一章：之后退出 live 不再把他拽回 ↗ 之前那一处", async () => {
+    onSettingCard();
+    press(change("pending"));
+    await screen.findByLabelText("正文预览");
+    act(() => session().setChapterId("c3"));
+    await waitFor(() => expect(session().changePreview).toBeNull());
+    act(() => session().liveExit());
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe("c3");
+  });
+});

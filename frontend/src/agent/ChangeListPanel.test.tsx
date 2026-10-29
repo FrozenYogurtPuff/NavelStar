@@ -16,6 +16,7 @@ import {
   type ChangePreview,
 } from "./ChangeListPanel";
 import { liveTargetOf, type LiveTarget } from "../liveTarget";
+import { liveThenTargetOf } from "../liveThen";
 import { discardWithoutNote, findCardJump, findCardJumps, getCardJump } from "../test-setup";
 import type { LiveDeckHandle } from "./cardDecisions";
 
@@ -31,6 +32,11 @@ import type { LiveDeckHandle } from "./cardDecisions";
 vi.mock("../liveTarget", async (importOriginal) => {
   const real = await importOriginal<typeof import("../liveTarget")>();
   return { ...real, liveTargetOf: vi.fn(real.liveTargetOf) };
+});
+/** 已处理的卡 ↗ 交上去的那一份是不是 `liveThenTargetOf` 算的（作者 10-29，单子 order-fe-card-jump-diff）：同上，包真实现。 */
+vi.mock("../liveThen", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../liveThen")>();
+  return { ...real, liveThenTargetOf: vi.fn(real.liveThenTargetOf) };
 });
 
 /**
@@ -255,6 +261,10 @@ type Harness = {
   asked: { itemId: string; text: string }[];
   /** 面板每递上来一次「点了这一条」就记一笔，含它交出去的那份整章文本。 */
   previewed: { itemId: string; target: LiveTarget }[];
+  /** 已处理的卡 ↗ 每递上来一次（`ChangePreview.recall`）记一笔。 */
+  recalled: Parameters<NonNullable<ChangePreview["recall"]>>[0][];
+  /** 「在侧栏里滚到它」那条路（`onRevealItem`）被叫过的那几条。 */
+  revealed: string[];
   /**
    * 此刻亮着的是哪一条。
    *
@@ -271,15 +281,24 @@ type Harness = {
  */
 function usePreviewStub(seen: Harness): ChangePreview {
   const [itemId, setItemId] = useState<string | null>(null);
+  /** 亮着的那一条是不是已处理的卡 ↗ 点亮的（同会话的 `liveRecalled`）。 */
+  const [recalled, setRecalled] = useState(false);
   // 渲染时抄一份。`seen` 不是 React 状态，重复渲染抄的是同一个值。
   seen.lit = itemId;
   return {
     itemId,
     toggle: (target) => {
       seen.previewed.push({ itemId: target.itemId, target });
+      setRecalled(false);
       setItemId((was) => (was === target.itemId ? null : target.itemId));
     },
     clear: () => setItemId(null),
+    recall: (recall) => {
+      seen.recalled.push(recall);
+      setRecalled(itemId !== recall.itemId);
+      setItemId((was) => (was === recall.itemId ? null : recall.itemId));
+    },
+    recalled: itemId !== null && recalled,
   };
 }
 
@@ -326,6 +345,8 @@ function mount(
     onLocated?: ChangeListPanelProps["onLocated"];
     /** 胶囊的批阅入口登记到哪（返修 R1 那一组要它）。 */
     liveDeck?: ChangeListPanelProps["liveDeck"];
+    /** 接上「在侧栏里滚到它」那条路（`onRevealItem`，记进 `seen.revealed`）。不给 = 没接。 */
+    reveal?: boolean;
   } = {},
 ) {
   const seen: Harness = {
@@ -335,6 +356,8 @@ function mount(
     flushes: 0,
     asked: [],
     previewed: [],
+    recalled: [],
+    revealed: [],
     lit: null,
   };
   /*
@@ -416,6 +439,7 @@ function mount(
         }}
         onLocated={options.onLocated}
         liveDeck={options.liveDeck}
+        onRevealItem={options.reveal === true ? (itemId) => seen.revealed.push(itemId) : undefined}
       />
         ))}
       </>
@@ -670,7 +694,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     expect(seen.previewed[0].target.place.page).toBe("world");
   });
 
-  it("用不上的那一条（改的那一章已经不在了）：卡上写「失败」、点不动", async () => {
+  it("用不上的那一条（改的那一章已经不在了）：卡上写「失败」、点不动，卡头没有 ↗", async () => {
     /*
       ~~「主界面上画不出来 · 这一条要改的东西已经不在书里了」摆在卡上~~——作者 2026-09-23：「这些描述太啰嗦抽象，直接删除。这种无法被
       利用的情况，应该直接让卡片变色……然后状态改为失败」。
@@ -683,15 +707,69 @@ describe("面板 · 点这一条就在正文上看", () => {
         base: { title: "入司" },
       }),
     ]);
-    const { seen } = mount({});
+    const { seen } = mount({}, "idle", { reveal: true });
 
     const status = await screen.findByText("失败");
     expect(status).toHaveAttribute("data-status-badge", "failed");
+    // 卡头没有 ↗（~~在侧栏里滚到它~~，作者 10-29 起 ↗ 一律跳到主界面看 diff，失败的那一条主界面上没地方落）。「在侧栏里滚到它」那条路是接着的。
+    expect(document.querySelector("[data-card-jump]")).toBeNull();
     expect(screen.queryByText(/主界面上画不出来/)).toBeNull();
     // 标题不是一颗按钮（点不动），整张卡点下去也不往上递。
     expect(screen.queryByRole("button", { name: "入司 → 夜巡" })).toBeNull();
     fireEvent.click(screen.getByText("入司 → 夜巡"));
     expect(seen.previewed).toEqual([]);
+  });
+
+  /*
+    已处理的卡 ↗（作者 10-29：「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？」「所以点击↗ 的时候应该跳转到当时的diff」）：
+    ~~在侧栏里滚到它（`onRevealItem`）~~，交上去的是「看当时的改动」那一份（`liveThenTargetOf` 算的，模块探针问是不是它），会话那一头进 live。
+  */
+  it("已放弃的那一条：卡头 ↗「看当时的改动」交上去的是 `liveThenTargetOf` 那一份（它当初提的那一版），不走「在侧栏里滚到它」；再点一下熄掉", async () => {
+    stub([
+      item({
+        status: "rejected",
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+      }),
+    ]);
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" }, "idle", { reveal: true });
+    const jump = await screen.findByRole("button", { name: "看当时的改动" });
+    expect(jump).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(jump);
+
+    expect(seen.recalled).toHaveLength(1);
+    const [recall] = seen.recalled;
+    expect(recall.itemId).toBe("i1");
+    expect(recall.outcome).toBe("rejected");
+    expect(vi.mocked(liveThenTargetOf).mock.results.some((one) => one.value === recall.then)).toBe(true);
+    const paint = recall.then.target.paint;
+    if (paint.of !== "manuscript" || recall.then.chapterText === null) throw new Error("正文那一类该给 manuscript");
+    const base = recall.then.chapterText;
+    expect(base).toBe("开头甲乙丙结尾。");
+    expect(base.slice(0, paint.span.start) + paint.text + base.slice(paint.span.end)).toBe("开头丁戊己结尾。");
+    expect(seen.revealed).toEqual([]);
+    expect(seen.previewed).toEqual([]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "看当时的改动" })).toHaveAttribute("aria-pressed", "true"));
+
+    fireEvent.click(screen.getByRole("button", { name: "看当时的改动" }));
+    expect(seen.recalled).toHaveLength(2);
+    await waitFor(() => expect(screen.getByRole("button", { name: "看当时的改动" })).toHaveAttribute("aria-pressed", "false"));
+  });
+
+  it("已采纳、那一章整个没了：画不出当时的改动，卡头不画 ↗（卡上展开就是全部）", async () => {
+    stub([
+      item({
+        status: "adopted",
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+        application: { kind: "chapter", chapterId: "c1", before: "甲乙丙", after: "丁戊己", contextBefore: "开头", contextAfter: "结尾。" },
+      }),
+    ]);
+    mount({}, "idle", { reveal: true });
+    expect(await screen.findByText("已采纳")).toBeInTheDocument();
+    expect(document.querySelector("[data-card-jump]")).toBeNull();
   });
 
   it("does not light the row up when a button inside it is clicked", async () => {
@@ -2117,6 +2195,8 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
       flushes: 0,
       asked: [],
       previewed: [],
+      recalled: [],
+      revealed: [],
       lit: null,
     };
     let waiting: ((wrote: boolean) => void)[] = [];

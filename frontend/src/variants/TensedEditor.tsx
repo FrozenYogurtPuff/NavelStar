@@ -727,7 +727,9 @@ export function TensedEditor({
                 {/* 换行照原样排（`markNewlines` 头上）：描述常常是好几段。 */}
                 <div data-live-card-text="" className="whitespace-pre-wrap break-words">
                 <div className="mb-1 font-sans text-[12px] text-[#a0958a]">
-                  提议改成（{viewingId === null ? "初始" : timeTitle(currentWork, viewingId)} 这一版）
+                  {/* 已处理的卡 ↗ 进来看当时的改动（作者 10-29，`session.liveRecalled`）：不是「提议改成」，是当时改成 / 当时提的。 */}
+                  {session.liveRecalled === null ? "提议改成" : session.liveRecalled.outcome === "adopted" ? "当时改成" : "当时提议改成"}（
+                  {viewingId === null ? "初始" : timeTitle(currentWork, viewingId)} 这一版）
                 </div>
                   <LiveCharDiff before={liveText.before} after={liveText.after} editable />
                 </div>

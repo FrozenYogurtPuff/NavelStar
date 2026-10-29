@@ -192,7 +192,19 @@ export type LiveState<T> = {
    */
   /** 定位不住的提议，按 itemId 记一次。 */
   unlocatable: readonly string[];
+  /**
+   * 作者在一张**已处理**的卡上点了 ↗，正看着它**当时的改动**（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」；
+   * ~~已处理的点了不进 live~~，作者 09-23 那半句 10-29 推翻了）。`null` = 没在看。
+   *
+   * **不进队列**：队列是这一次要批阅的那几条，处理过的按轮次留 / 拿（`recount`）——更早几轮的一条进了队，下一次重算就把作者正看着的那一条
+   * 拿掉了；也不该让胶囊上「第几处 / 共几处」多出一条不用批阅的。它压在光标上面：有它时正画着的就是它（`liveShowing`），只能看——胶囊不摆
+   * 批阅那几颗，作品照样锁着。光标一动（‹ ›、点一张待处理的卡）、熄掉、退出就收掉；别的事件（重算、补进队列、AI 新提的）不动它，也不把它顶掉。
+   */
+  historic: LiveRecalled<T> | null;
 };
+
+/** 正看着的那一条已处理的卡（`LiveState.historic`）：队列那一格的形状，画的那几处照读；`target` 是当时那一份，`outcome` 是它的结论。 */
+export type LiveRecalled<T> = LiveQueued<T> & { target: T; outcome: LiveOutcome };
 
 export type LiveEvent<T> =
   /** 当前预览从空队列重新开起来（换对话之后）。偏好开着才送。 */
@@ -302,7 +314,11 @@ export type LiveEvent<T> =
    * 这一条要改画另一份，别的一概不动（不记「这一处变了」、不闪）：作品在它底下变了（同一章
    * 前面一条刚被应用），判定层给它重新定了位。见会话里 `noteProposalLocated` 那一段。
    */
-  | { kind: "retarget"; itemId: string; target: T | null };
+  | { kind: "retarget"; itemId: string; target: T | null }
+  /**
+   * 作者在一张**已处理**的卡上点了 ↗：live 开着（没开就开起来，队列由会话先算好，同点待处理的卡），画它当时的改动（`LiveState.historic`），跳过去。
+   */
+  | { kind: "recalled"; itemId: string; target: T; outcome: LiveOutcome; now: number };
   /*
    * ~~`round`：新一轮 AI 回答开始，恢复自动跳、记下这一轮在生成~~；~~`roundEnd`：这一轮整个结束了，「轮播中」收掉、跳回第一条待处理的（作者
    * 2026-10-11：「全部都生成结束，生成完成后，自动跳转回第一条等待用户审批」）~~——作者 2026-10-15 推翻：「live mode不自动跳转，只要用户不点击，
@@ -336,6 +352,7 @@ export function liveInit<T>(): LiveState<T> {
     queue: [],
     showing: -1,
     unlocatable: [],
+    historic: null,
   };
 }
 
@@ -459,6 +476,8 @@ export function liveReduce<T>(
     }
 
     case "picked": {
+      // 点了一张待处理的卡（或者胶囊上切版本）：正看着的那一条已处理的收掉（`historic`）。
+      if (state.historic !== null) return liveReduce({ ...state, historic: null }, event);
       // 普通模式下这就是「单条预览」：队列里只留作者点的这一条。
       if (!state.active) {
         if (event.target === null) {
@@ -537,6 +556,8 @@ export function liveReduce<T>(
     }
 
     case "stepped": {
+      // 光标一动，正看着的那一条已处理的收掉（`historic`），从光标原来那一格走。
+      if (state.historic !== null) return liveReduce({ ...state, historic: null }, event);
       // ~~按下去就算作者接管了本轮（置 `manual`）~~——10-15 起没有自动跳可接管。到头了（已经在头 / 尾）原样返回。
       const to = state.showing + event.delta;
       if (to < 0 || to >= state.queue.length) return { state, effects };
@@ -546,6 +567,10 @@ export function liveReduce<T>(
     // ~~case "navigated"~~：作者自己换了页就置 `manual`（作者 10-13「算」接手）——10-15 起 live 不拽人，拿掉了。
 
     case "decided": {
+      // 正看着它当时的改动、它的结论又变了（撤回了……）：那一份不再是它的样子，收掉（`historic`）。
+      if (state.historic !== null && state.historic.itemId === event.itemId && state.historic.outcome !== event.outcome) {
+        return liveReduce({ ...state, historic: null }, event);
+      }
       const at = indexOfItem(state.queue, event.itemId);
       if (at < 0) return { state, effects };
       const held = state.queue[at];
@@ -603,8 +628,25 @@ export function liveReduce<T>(
     }
 
     case "dismiss":
-      // 只收光标。不亮下一条，也不动 `active` / `queue`（~~`enabled`~~ 10-15 拿掉了；~~作者再点那张亮着的卡熄掉它，生成中算他接手~~，同上）。
-      return { state: state.showing < 0 ? state : { ...state, showing: -1 }, effects };
+      // 只收光标（正看着的那一条已处理的也收掉，`historic`）。不亮下一条，也不动 `active` / `queue`（~~`enabled`~~ 10-15 拿掉了；~~作者再点那张亮着的卡熄掉它，生成中算他接手~~，同上）。
+      return { state: state.showing < 0 && state.historic === null ? state : { ...state, showing: -1, historic: null }, effects };
+
+    case "recalled": {
+      // 已处理的卡 ↗（作者 10-29）：开着 live、压在光标上面画它当时的改动，跳过去。队列、光标一格不动（`LiveState.historic` 抬头）。
+      const historic: LiveRecalled<T> = {
+        itemId: event.itemId,
+        target: event.target,
+        versions: [event.itemId],
+        rank: Number.MAX_SAFE_INTEGER,
+        arrivedAt: event.now,
+        changedAt: null,
+        revealedAt: event.now,
+        outcome: event.outcome,
+        streamed: false,
+      };
+      effects.push({ kind: "reveal", itemId: event.itemId, target: event.target });
+      return { state: { ...state, active: true, historic }, effects };
+    }
 
     // ~~case "touched"~~：生成中对某一张卡动了手就停轮播（作者 10-14）——10-15 起没有轮播，拿掉了。
   }
@@ -665,6 +707,8 @@ export function liveCursor<T>(state: LiveState<T>): LiveQueued<T> | null {
 export function liveShowing<T>(
   state: LiveState<T>,
 ): (LiveQueued<T> & { target: T }) | null {
+  // 正看着一条已处理的卡当时的改动：画的是它（压在光标上面，`LiveState.historic`）。
+  if (state.historic !== null) return state.historic;
   const item = liveCursor(state);
   if (item === null || item.target === null) return null;
   return item as LiveQueued<T> & { target: T };
@@ -877,6 +921,8 @@ function lightFirst<T>(
   effects: LiveEffect<T>[],
 ): LiveState<T> {
   if (!state.active) return state;
+  // 作者正看着一条已处理的卡当时的改动（`historic`）：新到的只排队，不抢屏。
+  if (state.historic !== null) return state;
   const at = state.queue[state.showing];
   if (at !== undefined && liveSlotStatus(at) === "pending") return state;
   const first = firstUnseen(state.queue);

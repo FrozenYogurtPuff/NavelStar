@@ -591,6 +591,15 @@ export type ManuscriptReveal = {
  */
 export type ManuscriptJump = { from: number; to: number; requestId: number };
 
+/**
+ * 卡上 ↗ 进 live、退出以后回到原来那一处（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」）：正文这一格登记「此刻
+ * 滚到哪」的读法（`register`，卸掉时交 `null`），回去时滚回那一处（`restore`，每一号一次）。只有创作页正文那一格接它；浮窗里那几份不接。
+ */
+export type ManuscriptScrollMemory = {
+  register: (read: (() => number) | null) => void;
+  restore: { top: number; requestId: number } | null;
+};
+
 /** 跳过去之后第 `from` 段的头一行离滚动区顶上多远（同 `liveAnchor`、`landing.ts` 的 `LANDING_TOP`）。 */
 const JUMP_TOP = 72;
 /** 那几段底色闪多久（毫秒）：先停一小会儿再淡掉，同协作栏跳到一轮落地那一下（`JumpRail` 的 `flash`、`CollabRound` 的 `flashRing`）。 */
@@ -740,6 +749,8 @@ type PlainTextManuscriptProps = {
    * 这一章里：滚到这一章开头、不闪。**不碰选区、不抢焦点**：作者在底栏框里打着的字照旧在那儿。
    */
   jump?: ManuscriptJump | null;
+  /** 见 `ManuscriptScrollMemory`。不给 = 不登记、不滚回去。 */
+  scrollMemory?: ManuscriptScrollMemory | null;
   /*
    * ~~`openPanelToken`：「在当前位置打开协作卡」的一次性请求。形状照 `resetSelectionToken`：
    * **变一次就做一次**，不是一份「卡该开着」的状态——卡开着没开着仍然是这一层自己的事（作者
@@ -1225,6 +1236,7 @@ export function PlainTextManuscript({
   reveal = null,
   landing = null,
   jump = null,
+  scrollMemory = null,
   onWritingTargetHandled,
   readOnly = false,
   embedded = false,
@@ -1799,6 +1811,37 @@ export function PlainTextManuscript({
     scroll.dataset.paragraphJump = `${span.start}:${span.end}`;
     setJumpFlash({ requestId: jump.requestId, rects: selectionLineRects(editor, scroll, span.start, span.end) });
   }, [jump, text]);
+
+  /*
+    卡上 ↗ 那一路（`scrollMemory`）：挂着就登记「此刻滚到哪」；退出 live 以后滚回 ↗ 之前那一处，每一号一次。正文是这一下才换上来的（预览刚收、刚换回这一章），
+    排版还没撑到那么高时写下去会被夹小：每一帧再写一次，到了（差不过 1px）或者试满 30 帧才记这一号。
+  */
+  const registerScroll = scrollMemory?.register ?? null;
+  useEffect(() => {
+    if (registerScroll === null) return;
+    registerScroll(() => scrollRef.current?.scrollTop ?? 0);
+    return () => registerScroll(null);
+  }, [registerScroll]);
+  const restoreScroll = scrollMemory?.restore ?? null;
+  const handledRestoreRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (restoreScroll === null || handledRestoreRef.current === restoreScroll.requestId) return;
+    const scroll = scrollRef.current;
+    if (scroll === null) return;
+    let frame = 0;
+    let tries = 0;
+    const settle = () => {
+      scroll.scrollTop = restoreScroll.top;
+      if (Math.abs(scroll.scrollTop - restoreScroll.top) <= 1 || tries >= 30) {
+        handledRestoreRef.current = restoreScroll.requestId;
+        return;
+      }
+      tries += 1;
+      frame = requestAnimationFrame(settle);
+    };
+    settle();
+    return () => cancelAnimationFrame(frame);
+  }, [restoreScroll, text]);
 
   const handledLandingRef = useRef<number | null>(null);
   useEffect(() => {

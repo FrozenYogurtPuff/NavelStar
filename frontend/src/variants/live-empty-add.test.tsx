@@ -123,6 +123,19 @@ const chapterAdd = (volumeId: string | null) =>
   });
 
 const lane = () => screen.queryByRole("complementary", { name: "卷与章" });
+
+/**
+ * 退出 live：回到点 ↗ 之前那一处（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」）——这几条都是在创作页点的卡，回到创作页；
+ * 再走到故事计划那一格（`pane`），看画过的那一块收干净了没有（~~退出以后停在 live 落的那一页上~~）。
+ */
+async function exitThenVisit(pane: "volumes" | "tree") {
+  act(() => session().liveExit());
+  await waitFor(() => expect(session().surface).toBe("write"));
+  act(() => {
+    session().setPlanPane(pane);
+    session().setSurface("plan");
+  });
+}
 const newBlock = (key: string) => document.querySelector<HTMLElement>(`[data-live-new="${key}"]`);
 
 /** 一块纲的 diff：全是绿字（没有一处删）、字一个不差、换行照留（每一处换行一枚绿「↵」，那一格 pre-wrap）。 */
@@ -138,7 +151,7 @@ function expectAllGreen(block: HTMLElement | null, text: string) {
 }
 
 describe("live · 空书上新添一卷（带卷纲）", () => {
-  it("快速道照样出来、画那颗绿影胶囊；总览一块绿色新卷：卷名 + 卷纲全文绿字、换行照留；退出 live 回到空书原样", async () => {
+  it("快速道照样出来、画那颗绿影胶囊；总览一块绿色新卷：卷名 + 卷纲全文绿字、换行照留；退出 live 回到点卡之前的创作页，大纲那一格回到空书原样", async () => {
     /*
       证伪：
       - 把 `buckets.length > 0 &&` 那道放回去（快速道只看真卷）——红在 `lane()` 那一句；
@@ -161,14 +174,14 @@ describe("live · 空书上新添一卷（带卷纲）", () => {
     // 停在总览：live 不替作者开单编（新添要看的是落在哪儿）。
     expect(document.querySelector("[data-document-editor-mode]")).toBeNull();
 
-    act(() => session().liveExit());
+    await exitThenVisit("volumes");
     await waitFor(() => expect(newBlock(`volume:${VOLUME_ID}`)).toBeNull());
     expect(lane()).toBeNull();
     expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
     expect(session().planWork.volumes).toEqual([]);
   });
 
-  it("点那一块的全屏：单编里卷纲全是绿字、没有框可打字；退出 live，单编自己收起、回到空书", async () => {
+  it("点那一块的全屏：单编里卷纲全是绿字、没有框可打字；退出 live 回到创作页，单编收起、大纲那一格回到空书", async () => {
     await open(emptyWork);
     queue([volumeAdd(null, [])]);
     await waitFor(() => expect(newBlock(`volume:${VOLUME_ID}`)).not.toBeNull());
@@ -182,7 +195,7 @@ describe("live · 空书上新添一卷（带卷纲）", () => {
     expect(within(pane).queryByRole("textbox")).toBeNull();
     expect(within(pane).getByText("卷纲 · 提议新增")).toBeInTheDocument();
 
-    act(() => session().liveExit());
+    await exitThenVisit("volumes");
     await waitFor(() => expect(screen.queryByRole("region", { name: `${VOLUME_TITLE}卷纲文档` })).toBeNull());
     expect(lane()).toBeNull();
     expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
@@ -225,7 +238,7 @@ describe("live · 新添一章（带章纲）落在空书 / 空卷里", () => {
     expectAllGreen(block, CHAPTER_OUTLINE);
     expect(block?.closest("section")?.querySelector("[data-volume-heading]")?.textContent).toContain("未分卷");
 
-    act(() => session().liveExit());
+    await exitThenVisit("volumes");
     await waitFor(() => expect(newBlock(`chapter:${CHAPTER_ID}`)).toBeNull());
     expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
   });
@@ -268,7 +281,7 @@ describe("live · 空线上新添第一个节点（故事线大纲）", () => {
   const outline = () => document.querySelector<HTMLElement>('[role="tree"]');
   const emptyLine = () => within(outline() as HTMLElement).queryByRole("button", { name: /这条线还没有节点/ });
 
-  it("空线那一块画那一行绿影，不是「从这里写第一个」那一行；退出 live 回到那一行", async () => {
+  it("空线那一块画那一行绿影，不是「从这里写第一个」那一行；退出 live 回到创作页，那一格回到那一行", async () => {
     /*
       证伪：把 `lineBody` 里「有影子就画影子」那一支拿掉（空线一律那一行）——红在第一句 `querySelector`。
     */
@@ -285,7 +298,7 @@ describe("live · 空线上新添第一个节点（故事线大纲）", () => {
     expect(outline()?.querySelector('[data-live-ghost="第一个节点"]')?.closest('section[aria-label="空线"]')).not.toBeNull();
     expect(emptyLine()).toBeNull();
 
-    act(() => session().liveExit());
+    await exitThenVisit("tree");
     await waitFor(() => expect(outline()?.querySelector('[data-live-ghost="第一个节点"]')).toBeNull());
     expect(emptyLine()).toBeInTheDocument();
   });
@@ -337,7 +350,7 @@ describe("live · 快速道上新添的那一卷：上面一颗胶囊，树里�
     expect(await screen.findByRole("region", { name: `${VOLUME_TITLE}卷纲文档` })).toBeInTheDocument();
   });
 
-  it("有卷的书、新卷排在第二卷后面：树里那个分组标题紧跟在第二卷那一组后面；退出 live 两处都没了", async () => {
+  it("有卷的书、新卷排在第二卷后面：树里那个分组标题紧跟在第二卷那一组后面；退出 live 回到创作页，两处都没了", async () => {
     await open(sample);
     queue([volumeAdd("v2", sample.volumes.map((one) => one.id))]);
     await waitFor(() => expect(railMarks(VOLUME_TITLE)).toHaveLength(2));
@@ -348,7 +361,7 @@ describe("live · 快速道上新添的那一卷：上面一颗胶囊，树里�
     const previous = group?.previousElementSibling as HTMLElement | null;
     expect(previous?.textContent).toContain(sample.volumes[1].title);
 
-    act(() => session().liveExit());
+    await exitThenVisit("volumes");
     await waitFor(() => expect(railMarks(VOLUME_TITLE)).toHaveLength(0));
     expect(lane()?.querySelector("[data-live-ghost-group]")).toBeNull();
   });

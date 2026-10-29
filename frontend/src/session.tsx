@@ -174,6 +174,7 @@ import {
   type StoryTime,
 } from "./model";
 import type { LiveApplied, LiveFace, LivePlace, LiveTarget } from "./liveTarget";
+import type { LiveThen } from "./liveThen";
 import { sectionOf, type LiveSection } from "./liveScrubber";
 import type { CardStatus } from "./statusWords";
 import type { LiveLayer } from "./liveShadow";
@@ -860,6 +861,26 @@ export type Session = {
    * 「整章改完的样子」，硬凑就是在这条路上再造一份「这一类落在哪儿」的说法。
    */
   toggleChangePreview: (target: LiveTarget) => void;
+  /**
+   * 点一张**已处理**的卡的 ↗：进 live、跳到它那一处，画它**当时的改动**（`liveThen.ts` 算好的那一份），只能看（作者 10-29：「之前不是说，已经放弃的
+   * 卡片也应该能显示当时的diff么」「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」）。正看着的就是这一条时再点一下是熄掉。
+   * ~~已处理的点了不进 live、只在侧栏里滚到它~~（作者 09-23 那半句，10-29 推翻）。
+   *
+   * 和 `toggleChangePreview` 一样，**点下去那一刻记下作者原来在哪**（哪一页、哪一章、正文滚到哪），熄掉、退出 live 以后回到那里。
+   */
+  recallChange: (recall: { itemId: string; outcome: LiveOutcome; then: LiveThen }) => void;
+  /**
+   * 正看着的那一条已处理的卡（`recallChange`）：它的结论、位置是不是当时的（`LiveThen.moved`）。胶囊照它换成「只能看」那一档。没在看是 `null`。
+   */
+  liveRecalled: { itemId: string; outcome: LiveOutcome; moved: boolean } | null;
+  /**
+   * 创作页正文那一格登记「此刻滚到哪」的读法（卸掉时交 `null`）：卡上 ↗ 记下作者原来在哪时要读一次（`toggleChangePreview` / `recallChange`）。
+   */
+  registerManuscriptScroll: (read: (() => number) | null) => void;
+  /**
+   * 退出 live、熄掉之后，正文那一格要滚回去的那一处（↗ 之前在这一章滚到的位置）。`requestId` 每回一次加一，正文那一格吃一次。没有是 `null`。
+   */
+  manuscriptRestore: { chapterId: string; top: number; requestId: number } | null;
   /**
    * 正画着的那一条 L2 目标：章树、节拍行、大纲页拿它算自己那一组该画的影子
    * （`liveShadow.ts`）。`null` = 没在看任何一条。
@@ -2055,6 +2076,31 @@ function sameManuscript(
   );
 }
 
+/**
+ * 作者点卡上 ↗ 那一刻在哪（`returnRef`）：live 落一处会动的那几格（`landAt`）原样记下来，回去时原样摆回去。时刻那两格记的是原值（`undefined` =
+ * 跟着「此刻」走），不是算出来的那一刻。正文滚到哪只在创作页、正文那一格挂着时有（`manuscript`）。
+ */
+type ReturnPoint = {
+  surface: Surface;
+  chapterId: string | null;
+  paragraph: number | null;
+  beatId: string | null;
+  planPane: PlanPane;
+  lineId: string | null;
+  nodeId: string | null;
+  planFocusId: string | null;
+  timelineNodeOverride: string | null | undefined;
+  worldPane: WorldPane;
+  settingView: SettingView;
+  conceptId: string | null;
+  relationId: string | null;
+  cardCategoryId: string | null;
+  worldTimeOverride: string | null | undefined;
+  materialId: string | null;
+  settingsCategory: SettingsCategoryId | null;
+  manuscript: { chapterId: string; top: number } | null;
+};
+
 type SessionProviderProps = {
   children: ReactNode;
   initialSurface?: Surface;
@@ -2336,6 +2382,17 @@ function SessionState({
   const liveRef = useRef(live);
   /** live 自己选中的那一拍（见 `runLive` 里收摊那一段）。作者自己选的不记在这里。 */
   const liveBeatRef = useRef<string | null>(null);
+  /**
+   * 作者点卡上 ↗ 那一刻**原来在哪**（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」）：熄掉（再点一下 ↗）、退出 live
+   * 以后回到这里（`goBack`）。一次 live 里连着点几张卡的 ↗，记的是头一次之前那一处；回去了、或者作者自己从那一章换走了（`dismiss` 那个 effect），
+   * 就清掉。别的退出（换对话……）也清，不回去。
+   */
+  const returnRef = useRef<ReturnPoint | null>(null);
+  /** 创作页正文那一格「此刻滚到哪」的读法（`registerManuscriptScroll`）。正文那一格没挂着（别的页、正画着预览）是 `null`。 */
+  const manuscriptScrollRef = useRef<(() => number) | null>(null);
+  const [manuscriptRestore, setManuscriptRestore] = useState<{ chapterId: string; top: number; requestId: number } | null>(null);
+  /** 正看着的那一条已处理的卡，位置是不是当时的（`LiveThen.moved`）。按 itemId 认，`live.historic` 换了就不算。 */
+  const [recalledMoved, setRecalledMoved] = useState<{ itemId: string; moved: boolean } | null>(null);
   /*
     ~~`liveWakeRef`：「到点叫我一次」那个效果（`wake`）挂的计时器，把最短停留算出来的那一刻送回状态机~~——作者 2026-10-11 撤了最短停留
     （「只要下一条出来了就可以切换」），`wake` 跟着没了，这里不再挂计时器。
@@ -2721,6 +2778,8 @@ function SessionState({
     if (event.kind === "exit") {
       liveArrivedRef.current = new Set();
       liveFiredRef.current = new Set();
+      // 退出 live：↗ 之前那一处要回去的，退出那几条路（`liveExit` / `clearChangePreview`）先取走了；走到这里还在的（换对话……）不回去。
+      returnRef.current = null;
     }
     /*
       **live 自己选中的那一拍，收摊的时候收回去。**
@@ -2872,7 +2931,8 @@ function SessionState({
    *
    * 队列 = 这条对话里面板报上来的全部**待处理**（所有轮次，按卡片次序；`liveCardsRef` 换对话
    * 整份清空，所以不会混进别的对话）。~~外加 `also` 那一张——作者点的是一张已经处理过的卡时，它按本来的次序插进去~~：
-   * 作者 2026-09-23「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」，那条路（`openLiveAt`）撤了。
+   * 作者 2026-09-23「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」，那条路（`openLiveAt`）撤了。（作者 10-29 推翻了那半句：
+   * 已处理的卡 ↗ 进 live 看当时的改动——走 `recallChange`，压在光标上面画，**不进队列**，见 `liveMode.ts` 的 `historic`。）
    *
    * ~~`manual`：作者点卡进来的是 `true`（本轮不自动跳，他在自己翻）；AI 提了新的、顺势进来的是 `false`~~——10-15 起没有自动跳，参数拿掉了。
    */
@@ -2914,6 +2974,8 @@ function SessionState({
   const formalNow =
     liveFormal !== null &&
     live.active &&
+    // 正看着一条已处理的卡当时的改动（`historic`）：画的是它，不是正式页面。
+    live.historic === null &&
     (liveCursor(live) === null
       ? !live.queue.some((slot) => slot.versions.includes(liveFormal.itemId))
       : liveCursor(live)?.itemId === liveFormal.itemId && liveCursor(live)?.outcome === "adopted");
@@ -2981,6 +3043,8 @@ function SessionState({
    * 渲染那一头知道（章树一卷一组、节拍行一章一组、大纲页又是另一棵）。
    */
   const liveLayers = useMemo<readonly LiveLayer[]>(() => {
+    // 正看着一条已处理的卡当时的改动（`historic`，作者 10-29）：只画它这一层，本轮走过的浅影不画——它不在这一次要批阅的那一队里。已采纳的画淡一档，同队里那一份。
+    if (live.historic !== null) return [{ target: live.historic.target.target, faint: live.historic.outcome === "adopted" }];
     // 正式页面：不带预览 diff 的样子，前面几处的浅影也不画（作者要看的是「改完之后真的那一处」）。
     if (formalNow) return [];
     const shown = liveShowing(live);
@@ -6724,6 +6788,71 @@ function SessionState({
   };
 
   /**
+   * 卡上 ↗ 按下去那一刻记下作者原来在哪（`returnRef`）。这一次 live 里已经记着一处（连着点了几张卡的 ↗）就不再记：回去回的是头一次之前那一处。
+   */
+  const noteReturn = () => {
+    if (returnRef.current !== null) return;
+    const read = manuscriptScrollRef.current;
+    returnRef.current = {
+      surface,
+      chapterId,
+      paragraph,
+      beatId,
+      planPane,
+      lineId: pickedLineId,
+      nodeId,
+      planFocusId,
+      timelineNodeOverride,
+      worldPane,
+      settingView,
+      conceptId,
+      relationId,
+      cardCategoryId,
+      worldTimeOverride,
+      materialId,
+      settingsCategory,
+      manuscript: surface === "write" && chapterId !== null && read !== null ? { chapterId, top: read() } : null,
+    };
+  };
+
+  /** 取走记着的那一处（取了就清）。 */
+  const takeReturn = () => {
+    const back = returnRef.current;
+    returnRef.current = null;
+    return back;
+  };
+
+  /**
+   * 回到 ↗ 之前那一处：live 落点动过的那几格原样摆回去（次序同 `landAt`：先把压着的字发出去，再落格子、换章，最后换页），正文那一格滚回原来的位置
+   * （`manuscriptRestore`，正文挂上来那一刻吃）。`null` 什么都不做。
+   */
+  const goBack = (back: ReturnPoint | null) => {
+    if (back === null) return;
+    queue.flush();
+    setSettingsCategory(back.settingsCategory);
+    setPlanPane(back.planPane);
+    setLineId(back.lineId);
+    setNodeId(back.nodeId);
+    setPlanFocusId(back.planFocusId);
+    setTimelineNodeOverride(back.timelineNodeOverride);
+    setWorldPane(back.worldPane);
+    setSettingView(back.settingView);
+    setConceptId(back.conceptId);
+    setRelationId(back.relationId);
+    setCardCategoryId(back.cardCategoryId);
+    setWorldTimeOverride(back.worldTimeOverride);
+    setMaterialId(back.materialId);
+    if (back.chapterId !== null && back.chapterId !== chapterId) goToChapter(back.chapterId);
+    setParagraph(back.paragraph);
+    setBeatId(back.beatId);
+    if (back.manuscript !== null) {
+      const { chapterId: at, top } = back.manuscript;
+      setManuscriptRestore((held) => ({ chapterId: at, top, requestId: (held?.requestId ?? 0) + 1 }));
+    }
+    setSurface(back.surface);
+  };
+
+  /**
    * 回复里的「第N章第a—b段」点一下（作者 10-21 转来的使用意见第 7 条）：不在创作页就切过去，切到那一章，正文滚到第 a 段、第 a 到 b 段闪一下
    * （`manuscriptJump`）。**只读**：不改书、不碰选区和焦点（切章照章树点一下那一条路 `goToChapter`）。
    */
@@ -6760,6 +6889,8 @@ function SessionState({
       还没看过的那几条照旧排着（`liveMode.ts` 的 `dismiss` 抬头）。
     */
     runLive({ kind: "dismiss" });
+    // 作者自己换走了：现在这一处是他选的，之后退出 live 不再把他拽回 ↗ 之前那一处（`returnRef`）。
+    returnRef.current = null;
   }, [changePreview, chapterId, work.chapters]);
 
   /**
@@ -8650,8 +8781,11 @@ function SessionState({
         if (liveShowing(liveRef.current)?.itemId === target.itemId) {
           // ~~作者自己熄的：生成中算他接手本轮（`card: true`，作者 2026-10-14）~~——10-15 起没有轮播可停。
           runLive({ kind: "dismiss" });
+          // 熄掉 = 回到 ↗ 之前那一处（作者 10-29：「这样退出之后又回到正常正文或者之前的界面」）。
+          goBack(takeReturn());
           return;
         }
+        noteReturn();
         /*
           第 2、3、5 步（冲刷、跳章、切到创作页）现在由 `reveal` 那个效果做——同一条路
           L10 那边 AI 自己推过来的提议也要走，两处各做一遍就是两份「跳到哪」。次序在
@@ -8688,7 +8822,44 @@ function SessionState({
         横幅上那颗「退出预览」= **离开**：和胶囊上的「退出」同一件事，下一次进来重新算队列。
         ~~它只收光标（`dismiss`）~~——那时离开和「这一处不看了」不分。
       */
-      clearChangePreview: () => runLive({ kind: "exit", now: Date.now() }),
+      clearChangePreview: () => {
+        // 退出 live 回到 ↗ 之前那一处（作者 10-29）。先取走：`exit` 那一下会把没取走的清掉。
+        const back = takeReturn();
+        runLive({ kind: "exit", now: Date.now() });
+        goBack(back);
+      },
+      recallChange: ({ itemId, outcome, then }) => {
+        // 正看着的就是它：再点一下熄掉，回到 ↗ 之前那一处（同 `toggleChangePreview` 头一支）。
+        if (liveRef.current.historic?.itemId === itemId) {
+          runLive({ kind: "dismiss" });
+          goBack(takeReturn());
+          return;
+        }
+        noteReturn();
+        // 同点一张待处理的卡：live 没开（退出过、或者还没算过这一次的队列）就先开起来、算好队列，熄掉以后胶囊照常是这条对话的待处理。
+        const state = liveRef.current;
+        if (!state.active || !state.open) enterPreview();
+        setRecalledMoved({ itemId, moved: then.moved });
+        runLive({
+          kind: "recalled",
+          itemId,
+          target: { target: then.target, chapterText: then.chapterText },
+          outcome,
+          now: Date.now(),
+        });
+      },
+      liveRecalled:
+        live.historic === null
+          ? null
+          : {
+              itemId: live.historic.itemId,
+              outcome: live.historic.outcome,
+              moved: recalledMoved?.itemId === live.historic.itemId && recalledMoved.moved,
+            },
+      registerManuscriptScroll: (read) => {
+        manuscriptScrollRef.current = read;
+      },
+      manuscriptRestore,
       releasePreview: () => {
         // live 预览开着：处理过的怎么画、留不留由 `noteProposalSettled` 和紧跟着的重算交代（作者 2026-10-12）；这里不动。
         if (liveRef.current.open) return;
@@ -8771,7 +8942,10 @@ function SessionState({
         setLiveApplying(null);
         // 退出 live：live 打开的「项目设置」框跟着收掉（框是为那一处开的；CONTROL 10-15 交 fe 定，报告写了）。作者自己开的那一份不动。
         setSettingsCategory(null);
+        // 回到 ↗ 之前那一处（作者 10-29：「这样退出之后又回到正常正文或者之前的界面」；那一处要是开着设置框，照原样开回来）。先取走：`exit` 会把没取走的清掉。
+        const back = takeReturn();
         runLive({ kind: "exit", now: Date.now() });
+        goBack(back);
       },
       liveApplying,
       liveBatchNote,
@@ -9597,6 +9771,12 @@ function SessionState({
       livePending,
       liveProgressShown,
       liveFormal,
+      // 卡上 ↗ 记下「原来在哪」读的那几格原值、正看着的那条已处理的卡、正文要滚回去的那一处（作者 10-29）：漏掉哪个，记下的、画的就停在上一帧。
+      pickedLineId,
+      timelineNodeOverride,
+      worldTimeOverride,
+      recalledMoved,
+      manuscriptRestore,
       formalNow,
       formalLanding,
       pendingAsk,

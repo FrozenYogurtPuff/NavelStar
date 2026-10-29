@@ -56,6 +56,7 @@ import {
   type LiveFace,
   type LiveTarget,
 } from "../liveTarget";
+import { liveThenTargetOf, type LiveThen } from "../liveThen";
 import {
   decideCard,
   REROLL_DEFAULT,
@@ -116,6 +117,13 @@ export type ChangePreview = {
   toggle: (target: LiveTarget) => void;
   /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
   clear: () => void;
+  /**
+   * 点一张**已处理**的卡的 ↗：进 live、跳过去看它当时的改动（`liveThenTargetOf` 算好的那一份），只能看；正看着的就是它时再点一下熄掉（作者 10-29，
+   * `session.recallChange`）。不给 = 已处理的卡不画 ↗。
+   */
+  recall?: (recall: { itemId: string; outcome: Exclude<ChangeStatus, "pending">; then: LiveThen }) => void;
+  /** 亮着的那一条是已处理的卡 ↗ 进来看当时的改动的（`session.liveRecalled`）：它本来就不是待处理的，「收了口就熄」那道 effect 不熄它。 */
+  recalled?: boolean;
 };
 
 /**
@@ -1141,7 +1149,7 @@ function Item({
         subject={titleText}
         view={view}
         layoutKey={item.id}
-        jump={reveal === null ? undefined : { run: () => reveal(item.id), title: REVEAL_TITLE }}
+        // ~~卡头 ↗ 在侧栏里滚到它（`reveal`）~~：作者 10-29 起 ↗ 一律跳到主界面看 diff，失败的那一条主界面上没地方落，不画（单子 order-fe-card-jump-diff）。
         notes={
           <>
             {/*
@@ -1582,13 +1590,17 @@ const DIM_TITLE = "text-[#8c8680]";
  * - **点卡身 = 展开 / 收起这张卡**（作者 10-28：「点击卡片的逻辑改为展开/收起。卡片原来点击会定位的行为，改为卡片右上角添加一个跳转按钮，类似 ↗」；
  *   单子 order-fe-copy-everywhere）：同右下那颗「展开」一件事，同交接单卡那一套——按钮、链接、框里点的、拖着选了字的那一下不切。~~待处理的点卡身进预览、
  *   已处理的点卡身在侧栏里滚到它~~：那两件挪到卡头右上角的 ↗（`jump`），样子同章树上「去故事计划」那一颗（`Glyph` 的 `arrow`），一直看得见、淡色、悬停加深，
- *   悬停「在正文里看这一处」/「滚到这条」。待处理的那一颗是个开关（`aria-pressed`，在预览里再点一下退出），同原来。
+ *   悬停「在正文里看这一处」/「看当时的改动」（~~「滚到这条」~~，作者 10-29 起已处理的 ↗ 也进 live 看 diff，失败的不画）。两种都是开关（`aria-pressed`，
+ *   再点一下退出、回到点之前那一处）。
  * - **卡头右上角从左到右「复制」「↗」**：「复制」复制这张卡改完以后的内容（`proposalCopyText`，作者 10-28：「A改为B……目前版本为C……复制得到的是B」）。
  *   对话里、版本卡组里每一页、待处理已处理失败的卡都是这一个框，所以都有。
  */
-/** 卡头 ↗ 悬停那一句：待处理的进预览、跳过去；已处理、失败的在侧栏里滚到它。 */
+/**
+ * 卡头 ↗ 悬停那一句：待处理的进预览、跳过去；已处理的进 live 看它当时的改动（作者 10-29）。~~已处理、失败的在侧栏里滚到它（`REVEAL_TITLE`「滚到这条」）~~
+ * ——作者 10-29：「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？其它卡片同理」。失败的不画 ↗。
+ */
 const PREVIEW_TITLE = "在正文里看这一处";
-const REVEAL_TITLE = "滚到这条";
+const RECALL_TITLE = "看当时的改动";
 
 /** 卡身上点了不切展开的地方：按钮、链接、框、能打字的那几处（同交接单卡的 `NOT_THE_BODY`）。 */
 const NOT_THE_CARD_BODY = 'button, a, input, textarea, select, label, [contenteditable="true"], [contenteditable=""]';
@@ -1741,9 +1753,11 @@ function CardFrame({
  * - 首行三个 badge；被同组另一版顶掉的，badge 后面一颗「看那一版」。
  * - **按钮**：撤得回的「撤回」（撤回之后它回到待处理，这张卡换回待处理的样子）。别的批阅按钮不摆。~~只有已采纳的撤得回~~——已拒绝的
  *   也撤得回（CONTROL 2026-10-11 定，作者问「那撤销按钮是干什么的」；见 `rejectionUndoable`）。
- * - **点它不进 live**（作者 2026-09-23：「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」）：卡头 ↗（~~点卡身~~，作者 10-28 起
+ * - ~~**点它不进 live**（作者 2026-09-23：「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」）：卡头 ↗（~~点卡身~~，作者 10-28 起
  *   点卡身是展开 / 收起，见 `CardFrame`）只在侧栏里滚到它、闪一下（`reveal`，同两版互指、主界面点 diff 回侧栏那一条路）。~~live 开着时「在主界面看」，
- *   点卡身也是这一下~~。
+ *   点卡身也是这一下~~。~~——作者 10-29 推翻（「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？」「同时应该进live mode，
+ *   这样退出之后又回到正常正文或者之前的界面」）：卡头 ↗ 进 live、跳到它那一处看**当时的改动**（`liveThenTargetOf`），只能看，再点一下 / 退出 live 回到点之前
+ *   那一处。「看那一版」照旧在侧栏里滚到那一版（`reveal`）。
  */
 function SettledItem({
   item,
@@ -1767,6 +1781,13 @@ function SettledItem({
   const reveal = actions.reveal;
   const replacedBy = item.status === "superseded" ? actions.supersededBy(item) : null;
   const show = settledShow(item, work);
+  /**
+   * 卡头 ↗：主界面上看它**当时的改动**（作者 10-29：「之前不是说，已经放弃的卡片也应该能显示当时的diff么」「所以点击↗ 的时候应该跳转到当时的diff」）
+   * ——卡上画的这一份，不拿今天的书重算（`liveThenTargetOf`）。画不出来的（那一章 / 那张卡整个没了，已采纳的结构那几族）不画 ↗：卡上展开就是全部。
+   */
+  const recall = actions.preview.recall;
+  const then = recall === undefined ? null : liveThenTargetOf(item, work);
+  const recalling = then !== null && actions.preview.itemId === item.id;
   /**
    * 改在场区间那一类：画它当初提的那一笔（「前」是提议那一刻记下的 `base`，`existenceEnds`）。~~走 `settledShow`~~：已采纳那一条拿现在的
    * 书重判，现在的书已经就是改后那样，一格都不剩（作者 10-15：「预览卡片中无显示」，真书里那一条就是已采纳的）。
@@ -1809,8 +1830,16 @@ function SettledItem({
       }
       view={view}
       layoutKey={item.id}
-      // 卡头 ↗（~~点卡身~~，作者 10-28）：在侧栏里滚到它、闪一下，**不进 live**（作者 2026-09-23）。~~进入预览、落在它身上（`openLiveAt`）~~。
-      jump={reveal === null ? undefined : { run: () => reveal(item.id), title: REVEAL_TITLE }}
+      highlighted={recalling}
+      /*
+        卡头 ↗（~~点卡身~~，作者 10-28）：进 live、跳到它那一处看当时的改动，只能看；再点一下熄掉，回到点之前那一处（作者 10-29：「同时应该进live mode，
+        这样退出之后又回到正常正文或者之前的界面」）。~~在侧栏里滚到它、闪一下，**不进 live**（作者 2026-09-23）~~——作者 10-29 推翻。
+      */
+      jump={
+        then === null || recall === undefined
+          ? undefined
+          : { run: () => recall({ itemId: item.id, outcome: status, then }), title: RECALL_TITLE, pressed: recalling }
+      }
       details={
         paragraphLabel !== null ? (
           <p className="mt-2 text-[12px] leading-5 text-[#8f867d]">{paragraphLabel}</p>
@@ -1845,7 +1874,8 @@ function SettledItem({
               )}
               {/*
                 ~~「在主界面看」：不在预览里时点它，进入预览，队列是待处理加上这一张，落在它身上~~——作者 2026-09-23：「点击已采纳/已放弃
-                的卡片时可以跳转到该卡片，但是不再进入 live mode」。已处理的卡看全文就在卡上「展开」。
+                的卡片时可以跳转到该卡片，但是不再进入 live mode」。已处理的卡看全文就在卡上「展开」。（作者 10-29 起卡头 ↗ 进 live 看它当时的改动，
+                只能看，见上面 `jump`；这里照旧不摆按钮。）
               */}
               {look === "revertible" && UNDO_SCOPE[item.kind] !== undefined && (
                 <p className="text-[12px] text-[#8f867d]">{UNDO_SCOPE[item.kind]}</p>
@@ -2349,8 +2379,9 @@ function CollectionHead({ name, count }: { name: string | null; count: number })
  *
  * **点一行 = 展开这一叠、滚到那一条的卡、闪一下**（作者：「点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置」）。走 `reveal`
  * （`onRevealItem` → `revealProposedItem`：卡折着就朝那一行发 `PROPOSAL_GROUP_REVEAL`，那一行自己展开、画出卡、再滚过去）——和主界面上
- * 点 diff 回侧栏、两版互指是同一条路，不另写。**只跳，不进 live**：已处理的那几条是作者 09-23 说的「不再进入 live mode」；待处理的也只跳，
- * 进预览是卡头 ↗ 那一下的事（~~点卡身那一下~~，作者 10-28）。
+ * 点 diff 回侧栏、两版互指是同一条路，不另写。**只跳，不进 live**（CONTROL 10-29 定：合成那一行点开跳到那条卡照旧，单子 order-fe-card-jump-diff
+ * 第 3 条；~~已处理的那几条是作者 09-23 说的「不再进入 live mode」~~，那半句 10-29 推翻了，理由换成这一条）：进 live 看 diff 是卡头 ↗ 那一下的事
+ * （待处理的进预览，已处理的看当时的改动；~~点卡身那一下~~，作者 10-28）。
  *
  * ~~最多摆 5 行、多出来的写「还有 N 条」~~：点一行才跳得到那张卡，没摆出来的那几条就跳不过去了——一条一行，全摆。
  * ~~整行一个名字时每行只写依据~~（CONTROL 2026-09-23）：那时名字在抬头里（「第3章 青绫纸 ×3」）；抬头只剩类名之后，名字只在这一行里。
@@ -3546,8 +3577,10 @@ export function ChangeListPanel({
     const lit = Object.values(itemsBySet)
       .flat()
       .find((one) => one.id === itemId);
+    // 已处理的卡 ↗ 亮的那一条（看当时的改动，作者 10-29）本来就收了口：不熄。它的结论再变（撤回了），live 那一层自己收（`liveMode.ts` 的 `decided`）。
+    if (preview.recalled === true && lit !== undefined) return;
     if (lit === undefined || lit.status !== "pending") preview.clear();
-  }, [sets, itemsBySet, preview.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sets, itemsBySet, preview.itemId, preview.recalled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 兜底登记（`deckOnly`）时每一条在「同一处」里是第几步：按变更集（一轮一个）各叠一遍，和「回复」里那一行认的是同一件事。
