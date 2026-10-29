@@ -25,7 +25,7 @@ import {
   type HistoryRestoreImpact,
   type HistoryRestoreResponse,
 } from "../api/writes";
-import { liveLockedStep } from "../liveMode";
+import { useLiveLock } from "../session";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
 import {
@@ -444,9 +444,10 @@ function RestoreDialog({
  * 改名、删一份都照常：它们不换掉作品。
  */
 function LiveLockedReason({ what, className = "" }: { what: string; className?: string }) {
+  const lock = useLiveLock();
   return (
     <p data-live-locked-reason="" className={`text-[12px] leading-5 text-[#a1968b] ${className}`}>
-      {liveLockedStep(what)}
+      {lock.step(what)}
     </p>
   );
 }

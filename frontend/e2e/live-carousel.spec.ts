@@ -207,7 +207,7 @@ test("第 1 条在胶囊上 ✓ 以后跳到第 2 条（作者动作带出的，
   await expect(page.getByText("四处都提好了。")).toBeVisible({ timeout: SETTLE_MS });
   await page.waitForLoadState("networkidle");
   await expect(count).toHaveText("1/4");
-  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+  const deck = capsule(page).getByRole("group", { name: "批阅" });
   await expect(deck.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: SETTLE_MS });
   await deck.getByRole("button", { name: "应用", exact: true }).click();
   // 写成之后跳到下一条待处理的：画的是第 2 处。

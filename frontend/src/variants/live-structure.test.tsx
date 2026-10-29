@@ -16,7 +16,7 @@ import {
 import type { Tensed } from "../types";
 import { PickerHost, usePicker } from "./PickerHost";
 import { restoreScrollProbe } from "./scrollProbe";
-import { OUTLINE_LOCKED } from "../outline/OutlineWorkbench";
+import { outlineLocked } from "../outline/OutlineWorkbench";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
 
@@ -1344,7 +1344,7 @@ describe("故事计划页 · 画着影子的时候写不出去", () => {
     fireEvent.keyDown(title, { key: "Enter" });
     await settleWrites();
     expect(session().planWork.nodes.length).toBe(before);
-    expect(screen.getByRole("status")).toHaveTextContent(OUTLINE_LOCKED);
+    expect(screen.getByRole("status")).toHaveTextContent(outlineLocked(false));
   });
 
   it("删节点：工具栏、详情栏那两颗「删除」都一笔没写出去，连确认框都不弹", async () => {
@@ -2905,7 +2905,7 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
       target: { files: [new File(["PK"], "别的.zip", { type: "application/zip" })] },
     });
     const overwrite = within(box).getByRole("button", { name: "导入并覆盖" });
-    const because = "live mode 正在看提议，先不能导入：在胶囊上退出 live mode，或者把待处理的提议都处理完。";
+    const because = "正在预览提议，先不能导入。退出 live mode，或者把待处理的提议处理完。";
     expect(overwrite).toBeEnabled();
     expect(within(box).queryByText(because)).toBeNull();
 
@@ -3099,7 +3099,7 @@ describe("故事计划页 · 补上没造判据的那几处", () => {
     for (const name of ["缩进", "提级", "上移", "下移"]) fireEvent.click(within(toolbar).getByRole("button", { name }));
     await settleWrites();
     expect(nodesNow()).toEqual(before);
-    expect(screen.getByRole("status")).toHaveTextContent(OUTLINE_LOCKED);
+    expect(screen.getByRole("status")).toHaveTextContent(outlineLocked(false));
   });
 
   it("对应时间：点了连选择器都开不出来", () => {
@@ -3223,7 +3223,7 @@ describe("拖放那几处", () => {
     fireEvent.pointerMove(window, { clientX: 40, clientY: 320 });
     expect(document.querySelector('[data-node-id="n6"]')).not.toHaveClass("opacity-35");
     expect(document.querySelector("[data-drop-line]")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent(OUTLINE_LOCKED);
+    expect(screen.getByRole("status")).toHaveTextContent(outlineLocked(false));
     fireEvent.pointerUp(window, { clientX: 40, clientY: 320 });
     await settleWrites();
 
@@ -3367,7 +3367,7 @@ describe("点主界面那一处 diff，回侧栏看那张卡", () => {
     await settleWrites();
     const flash = watchFlash(plantCard("i-hit"));
 
-    fireEvent.click(screen.getAllByLabelText("在协作栏里看这一条提议")[0]);
+    fireEvent.click(screen.getAllByLabelText("在协作栏里看提议")[0]);
     expect(flash.count).toBeGreaterThan(0);
   });
 
@@ -3421,7 +3421,7 @@ describe("点主界面那一处 diff，回侧栏看那张卡", () => {
     await waitFor(() => expect(screen.getByLabelText("展开协作栏")).toBeInTheDocument());
 
     const flash = watchFlash(plantCard("i-hit"));
-    fireEvent.click(screen.getAllByLabelText("在协作栏里看这一条提议")[0]);
+    fireEvent.click(screen.getAllByLabelText("在协作栏里看提议")[0]);
 
     // 先展开：那颗 FAB 没了，底栏回来了。
     await waitFor(() => expect(screen.queryByLabelText("展开协作栏")).toBeNull());

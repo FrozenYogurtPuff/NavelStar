@@ -171,7 +171,7 @@ async function shoot(page: Page, name: string, full = false) {
 
 /** 「提议列表」那张卡里一颗胶囊的按钮都没有；抬头只有标题和收起箭头。 */
 async function expectCardHasNoCapsule(page: Page) {
-  for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "继续抽卡", "撤销", "退出 live mode", "进入 live mode"]) {
+  for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "撤销", "退出 live mode", "进入 live mode"]) {
     await expect(card(page).getByRole("button", { name, exact: true })).toHaveCount(0);
   }
   await expect(card(page).getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
@@ -256,7 +256,7 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     await expect(dialog).toHaveCount(0);
 
     // ✓：从新位置采纳光标那一条，落盘（侧栏那张卡写着已采纳）。
-    const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+    const deck = capsule(page).getByRole("group", { name: "批阅" });
     await expect(deck.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
     await deck.getByRole("button", { name: "应用", exact: true }).click();
     await expect(sidebar(page).locator("[data-settled-tag]", { hasText: "已采纳" })).toHaveCount(1, { timeout: 15_000 });
@@ -337,7 +337,7 @@ async function stepTo(page: Page, at: number, then?: () => Promise<void>) {
  * 起几版并行，C 照旧待处理。
  */
 async function twoVersionsAtThird(page: Page) {
-  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+  const deck = capsule(page).getByRole("group", { name: "批阅" });
   await stepTo(page, 3, () => expect(deck.getByRole("button", { name: "继续抽卡", exact: true })).toBeEnabled({ timeout: 2_000 }));
   await deck.getByRole("button", { name: "继续抽卡", exact: true }).click();
   const box = page.locator("[data-live-below] [data-live-deck-dialog]");
@@ -517,7 +517,7 @@ test("提议列表每一行最右边：待处理一个空心圈、已采纳 ✓�
   await openConversation(page);
   await bar(page).getByRole("button", { name: "进入 live mode" }).click();
   await expect(count(page)).toHaveText("1/3");
-  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+  const deck = capsule(page).getByRole("group", { name: "批阅" });
   // 第 1 处采纳、第 2 处放弃，第 3 处留着待处理。
   await expect(deck.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
   await deck.getByRole("button", { name: "应用", exact: true }).click();

@@ -271,7 +271,7 @@ describe("live mode · 批阅完跳下一条待处理的；一条都不剩才停
     expect(session().chapterId).toBe("c3");
     // 不带预览 diff：没有「正文预览」那一块、没有那一句横幅，是真的编辑器、字是改完之后的。
     expect(screen.queryByLabelText("正文预览")).toBeNull();
-    expect(screen.queryByText("这一条已经采纳了")).toBeNull();
+    expect(screen.queryByText("已写进稿子。淡色的是当时改动的地方。")).toBeNull();
     expect(editor()).toHaveTextContent("南边坊里有火光");
     expect(session().liveTarget).toBeNull();
     expect(session().liveLayers).toEqual([]);

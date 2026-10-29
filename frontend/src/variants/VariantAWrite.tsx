@@ -62,7 +62,7 @@ import {
 } from "../session";
 // 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
 import type { VolumeDissolvePlan } from "../session";
-import { STATUS_WORD } from "../statusWords";
+import { HISTORY_WORD, STATUS_WORD } from "../statusWords";
 import { RECALLED_MOVED_NOTE } from "./LiveHead";
 import type { Volume } from "../types";
 import { chapterOrderAfterDrop, planNodesAnchoredAtBeat } from "../model";
@@ -5463,7 +5463,7 @@ export function sentSize(list: ContextList): number {
 */
 
 /**
- * 「正在应用变更清单预览」——右侧栏抬头上那条横幅。
+ * 「正在预览提议」（~~「正在应用变更清单预览」~~，10-29 改字）——右侧栏抬头上那条横幅。
  *
  * 作者 2026-09-07：「现在应用变更清单预览，进入状态与退出提示都不醒目」。原来
  * 进入预览这件事只在正文里说：逐字上色，外加抬头右端一颗小小的「退出预览」。上
@@ -5503,7 +5503,8 @@ export function ChangePreviewBanner() {
     <div className="mb-2">
       <SidebarBanner
         // 已处理的卡 ↗ 进来看当时的改动（作者 10-29）：不是「应用」，是看。
-        message={session.liveRecalled !== null ? <>⚠ 正在看这一条当时的改动</> : <>⚠ 正在应用变更清单预览</>}
+        // ~~「⚠ 正在应用变更清单预览」~~——作者 10-29 文案自查（「能短就短」，不用「变更清单」这类行话），CONTROL 定。
+        message={session.liveRecalled !== null ? <>正在查看{HISTORY_WORD}</> : <>正在预览提议</>}
         actionLabel="退出预览"
         actionAriaLabel="退出预览"
         onAction={session.clearChangePreview}
@@ -7262,27 +7263,29 @@ export function WriteSurface() {
               */}
               {session.liveRecalled !== null ? (
                 <>
-                  <strong className="font-medium text-[#69543a]">
-                    {session.liveRecalled.outcome === "adopted" ? "这是这一条当时的改动" : "这是这一条当时提的"}
-                  </strong>
+                  <strong className="font-medium text-[#69543a]">{HISTORY_WORD}</strong>
                   <span>
                     {STATUS_WORD[session.liveRecalled.outcome]}
                     {session.liveRecalled.outcome === "adopted"
-                      ? "；淡色的是它当时增删的地方，只能看。"
-                      : "，没有写进你的稿子；带颜色的是它当时要增删的地方，只能看。"}
+                      ? "，只能看。淡色的是当时改动的地方。"
+                      : "，没有写进稿子，只能看。带颜色的是当时要改的地方。"}
                     {session.liveRecalled.moved && `${RECALLED_MOVED_NOTE}。`}
                   </span>
                 </>
               ) : preview.faint ? (
                 <>
-                  <strong className="font-medium text-[#69543a]">这一条已经采纳了</strong>
-                  <span>它已经写进你的稿子；淡色的是它当时增删的地方。</span>
+                  {/* ~~「这一条已经采纳了」~~（作者 10-29 文案自查，CONTROL 定） */}
+                  <strong className="font-medium text-[#69543a]">已采纳</strong>
+                  <span>已写进稿子。淡色的是当时改动的地方。</span>
                 </>
               ) : (
                 <>
-                  <strong className="font-medium text-[#69543a]">这是提议改完之后的样子</strong>
-                  {/* 作者 10-15 第 4 条起能直接在上面改这一条提议（`PreviewManuscript`）：说一句，不然没人知道那一块能落光标。 */}
-                  <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方，可以直接在上面改这一条提议。</span>
+                  {/*
+                    作者 10-15 第 4 条起能直接在上面改这一条提议（`PreviewManuscript`）：说一句，不然没人知道那一块能落光标。~~「这是提议改完之后的样子 还没有采纳，
+                    你的稿子一个字都没动；带颜色的是它要增删的地方，可以直接在上面改这一条提议。」~~——作者 10-29 文案自查，CONTROL 定。
+                  */}
+                  <strong className="font-medium text-[#69543a]">预览提议</strong>
+                  <span>还没采纳，稿子没动。带颜色的是要改的地方，可以直接在上面改。</span>
                 </>
               )}
             </div>

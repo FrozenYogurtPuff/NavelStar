@@ -10,6 +10,12 @@
  */
 export type CardStatus = "pending" | "failed" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
 
+/**
+ * 已处理的卡 ↗ 进 live、看它采纳 / 提出那时候的改动（作者 10-29）：屏幕上叫「历史修改」（作者 10-29：「正在看这一条当时的改动太拗口了：正在查看历史修改 即可」）。
+ * 协作栏顶上那一条、胶囊、卡头 ↗ 的悬停、正文抬头下面那一行、设定卡描述那一块的小标题都读它。
+ */
+export const HISTORY_WORD = "历史修改";
+
 export const STATUS_WORD: Readonly<Record<CardStatus, string>> = {
   pending: "待处理",
   failed: "失败",

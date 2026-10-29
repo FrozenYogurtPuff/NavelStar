@@ -158,7 +158,7 @@ test.describe("协作栏正常宽（316）", () => {
       await enter(page);
       expect(await card(page).getByRole("group", { name: "live mode 导航" }).count()).toBe(0);
       expect(await page.locator("[data-subtitle-row]").getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
-      for (const name of ["上一处", "下一处", "应用", "一次同意到这一条", "放弃", "继续抽卡", "退出 live mode"]) {
+      for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "退出 live mode"]) {
         await expect(head(page).getByRole("button", { name, exact: true }), name).toBeVisible();
       }
       await expect(card(page).locator("[data-live-head]").getByRole("button", { name: "收起队列", exact: true })).toBeVisible();
@@ -222,8 +222,8 @@ test.describe("协作栏正常宽（316）", () => {
         —— ✓✓：第 1–2 处里还待处理的两条一次写进去；全部处理完：抬头换成完成那一档、退出钮写着「退出」。——
         ~~「已采纳 3」~~：第 1 轮那两条采纳之后拿掉，队列里只剩第 2 轮（最近一轮）那一条、留着（作者 2026-10-12）。侧栏三张卡照旧都是「已采纳」。
       */
-      await expect(head(page).getByRole("button", { name: "一次同意到这一条", exact: true })).toBeEnabled({ timeout: 15_000 });
-      await head(page).getByRole("button", { name: "一次同意到这一条", exact: true }).click();
+      await expect(head(page).getByRole("button", { name: "连同前面的一起同意", exact: true })).toBeEnabled({ timeout: 15_000 });
+      await head(page).getByRole("button", { name: "连同前面的一起同意", exact: true }).click();
       await expect(head(page)).toHaveAttribute("data-live-done", "", { timeout: 30_000 });
       await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(3);
       await expect(head(page).getByRole("button", { name: "退出 live mode", exact: true })).toHaveText("退出");

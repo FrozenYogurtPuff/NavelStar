@@ -113,7 +113,7 @@ async function goTo(page: Page, at: number, total: number, then?: () => Promise<
       await head(page).getByRole("button", { name: now < at ? "下一处" : "上一处" }).click();
     }
     await expect(count(page)).toHaveText(`${at}/${total}`, { timeout: 1_000 });
-    await expect(head(page).getByRole("group", { name: "批阅这一条" })).toBeVisible({ timeout: 2_000 });
+    await expect(head(page).getByRole("group", { name: "批阅" })).toBeVisible({ timeout: 2_000 });
     await then?.();
   }).toPass({ timeout: 20_000 });
 }

@@ -69,7 +69,7 @@ import {
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
 import { AUTO_RUNNING_TITLE, useAutoRunning } from "./autoMode";
 import { STILL_SAVING_TITLE, aiPayloadOf, dropProposalEdit, holdUntilListed, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
-import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
+import { HISTORY_WORD, inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
@@ -1596,11 +1596,11 @@ const DIM_TITLE = "text-[#8c8680]";
  *   对话里、版本卡组里每一页、待处理已处理失败的卡都是这一个框，所以都有。
  */
 /**
- * 卡头 ↗ 悬停那一句：待处理的进预览、跳过去；已处理的进 live 看它当时的改动（作者 10-29）。~~已处理、失败的在侧栏里滚到它（`REVEAL_TITLE`「滚到这条」）~~
+ * 卡头 ↗ 悬停那一句：待处理的进预览、跳过去；已处理的进 live 看历史修改（作者 10-29；~~「看当时的改动」~~，作者 10-29：「太拗口了：正在查看历史修改 即可」）。~~已处理、失败的在侧栏里滚到它（`REVEAL_TITLE`「滚到这条」）~~
  * ——作者 10-29：「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？其它卡片同理」。失败的不画 ↗。
  */
 const PREVIEW_TITLE = "在正文里看这一处";
-const RECALL_TITLE = "看当时的改动";
+const RECALL_TITLE = `查看${HISTORY_WORD}`;
 
 /** 卡身上点了不切展开的地方：按钮、链接、框、能打字的那几处（同交接单卡的 `NOT_THE_BODY`）。 */
 const NOT_THE_CARD_BODY = 'button, a, input, textarea, select, label, [contenteditable="true"], [contenteditable=""]';

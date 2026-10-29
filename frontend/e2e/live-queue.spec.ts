@@ -128,7 +128,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
     ~~总数不变~~——第 2 张是第 1 轮的：采纳之后从队列里拿掉，3 处变 2 处，光标停在第 3 条上（「2/2」）。侧栏协作历史里那张卡照旧在
     （那是对话记录，作者 2026-10-12 那一单只管 live 的队列）。
   */
-  const deck = capsule.getByRole("group", { name: "批阅这一条" });
+  const deck = capsule.getByRole("group", { name: "批阅" });
   await capsule.getByRole("button", { name: "应用" }).click();
   await expect(sidebar.locator(`[data-proposed-item-id="${secondId}"] [data-settled-tag]`)).toHaveText("已采纳", { timeout: 15_000 });
   await expect(position).toHaveText("2/2", { timeout: 15_000 });
@@ -174,7 +174,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await expect(page.locator("[aria-label='正文预览'] [data-faint]").first()).toBeVisible();
   await expect(capsule).toHaveAttribute("data-live-adopted", "");
   await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
-  await expect(page.getByText("这一条已经采纳了")).toBeVisible();
+  await expect(page.getByText("已写进稿子。淡色的是当时改动的地方。")).toBeVisible();
   await shot(page, "live-queue-3c-latest-round-applied-faint-2of2.png");
   page.once("dialog", (dialog) => void dialog.accept());
   await capsule.getByRole("button", { name: "撤销" }).click();
@@ -220,7 +220,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   // 第 1 轮（第 2 张卡在这一轮里）切到「过程」：这一轮的两张卡都卸掉了，侧栏只剩第 2 轮那一张。
   await sidebar.getByRole("tab", { name: /^过程 · / }).first().click();
   await expect(heads()).toHaveCount(1);
-  const deck = capsule.getByRole("group", { name: "批阅这一条" });
+  const deck = capsule.getByRole("group", { name: "批阅" });
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible();
   await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
   await expect(deck.getByRole("button", { name: "继续抽卡" })).toBeVisible();
@@ -325,7 +325,7 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；第 1 轮
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
 
   // —— 胶囊上撤销：回到待处理，留在原位，胶囊又给应用 / 放弃 / 继续抽卡（不问确认：拒绝没碰过作品）。——
-  const deck = capsule.getByRole("group", { name: "批阅这一条" });
+  const deck = capsule.getByRole("group", { name: "批阅" });
   await deck.getByRole("button", { name: "撤销" }).click();
   await expect(deck.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
   await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();

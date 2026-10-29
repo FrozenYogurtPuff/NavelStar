@@ -4905,7 +4905,7 @@ describe("协作与正在参考 · 三个页面都挂", () => {
 /**
  * 作者的原话：「现在应用变更清单预览，进入状态与退出提示都不醒目，建议在 页边协作
  * 顶栏 参考世界观页的 `⚠ 世界观页正在查看「名册被点」 ⟳ 回到当前时刻` 的样式显示：
- * **正在应用变更清单预览　退出预览** 进行显示」
+ * **正在预览提议　退出预览** 进行显示」
  *
  * 两句一组，缺一不可：一句问「横幅在不在抬头上」，一句问「按下去预览是不是真的
  * 熄了」。只有前一句的话，画一条不接 `session.clearChangePreview()` 的横幅照样绿，
@@ -4971,14 +4971,14 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
     // 之后它取的 `:scope > div` 会落到下面的段落容器上，拿那个断言「没有横幅」是恒真
     // 的假绿。对着整条侧边栏问，和故事计划页那一条同一个理由。
     const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
-    expect(sidebar()).toHaveTextContent("正在应用变更清单预览");
+    expect(sidebar()).toHaveTextContent("正在预览提议");
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: "退出预览" }));
     await waitFor(() =>
       expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
     );
     expect(within(sidebar()).queryByRole("button", { name: "退出预览" })).toBeNull();
-    expect(sidebar()).not.toHaveTextContent("正在应用变更清单预览");
+    expect(sidebar()).not.toHaveTextContent("正在预览提议");
     expect(screen.queryByLabelText("正文预览")).toBeNull();
   });
 

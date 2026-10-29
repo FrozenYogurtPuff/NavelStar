@@ -350,7 +350,7 @@ test("改的字还没存上时「应用」「一次同意」都按不下去：�
   await enterLive(page, 1);
   const cardApply = card(page, itemId).getByRole("button", { name: "应用", exact: true });
   const deckApply = capsule(page).getByRole("button", { name: "应用", exact: true });
-  const checkAll = capsule(page).getByRole("button", { name: "一次同意到这一条", exact: true });
+  const checkAll = capsule(page).getByRole("button", { name: "连同前面的一起同意", exact: true });
   // 三颗本来都按得下去：不然下面「按不下去」问不到那几道闸门。
   await expect(cardApply).toBeEnabled({ timeout: 15_000 });
   await expect(deckApply).toBeEnabled();
@@ -408,7 +408,7 @@ test("一次同意（✓✓）：字没存上时点下去，书里一个字不�
   test.setTimeout(180_000);
   const [[itemId]] = await proposeChapterThree(world, "e2e-inline-edit-unsaved-check-all");
   await enterLive(page, 1);
-  const checkAll = capsule(page).getByRole("button", { name: "一次同意到这一条", exact: true });
+  const checkAll = capsule(page).getByRole("button", { name: "连同前面的一起同意", exact: true });
   await expect(checkAll).toBeEnabled({ timeout: 15_000 });
 
   const { saved } = await typeWhileBackendPaused(page, world, itemId);
@@ -476,7 +476,7 @@ async function holdListReadsAfterSave(page: Page, itemId: string, ms = 2_000) {
 */
 for (const [via, button] of [
   ["胶囊上的「应用」", "应用"],
-  ["胶囊上的 ✓✓「一次同意到这一条」", "一次同意到这一条"],
+  ["胶囊上的 ✓✓「连同前面的一起同意」", "连同前面的一起同意"],
 ] as const) {
   test(`存上了、清单重读还没回来时${via}一能按就点：写进书的是改过的那一份、记成已采纳，撤回回到原文`, async ({ page, world }) => {
     test.setTimeout(180_000);

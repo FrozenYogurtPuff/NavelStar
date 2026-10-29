@@ -340,7 +340,7 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
   await shoot(page, page.locator("body"), "05-live-add.png");
   await titleField(page, "3").click();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("status")).toContainText("live mode 正在看提议，大纲先不能改");
+  await expect(page.getByRole("status")).toContainText("正在预览提议，大纲先不能改");
   await capsule.getByRole("button", { name: "应用", exact: true }).click();
   await expect.poll(() => nodesOnDisk().find((node) => node.title === "夜审")).toMatchObject({ lineId: "l1", parentId: null, position: 1 });
 

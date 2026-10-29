@@ -722,9 +722,9 @@ describe("面板 · 点这一条就在正文上看", () => {
 
   /*
     已处理的卡 ↗（作者 10-29：「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？」「所以点击↗ 的时候应该跳转到当时的diff」）：
-    ~~在侧栏里滚到它（`onRevealItem`）~~，交上去的是「看当时的改动」那一份（`liveThenTargetOf` 算的，模块探针问是不是它），会话那一头进 live。
+    ~~在侧栏里滚到它（`onRevealItem`）~~，交上去的是「查看历史修改」那一份（`liveThenTargetOf` 算的，模块探针问是不是它），会话那一头进 live。
   */
-  it("已放弃的那一条：卡头 ↗「看当时的改动」交上去的是 `liveThenTargetOf` 那一份（它当初提的那一版），不走「在侧栏里滚到它」；再点一下熄掉", async () => {
+  it("已放弃的那一条：卡头 ↗「查看历史修改」交上去的是 `liveThenTargetOf` 那一份（它当初提的那一版），不走「在侧栏里滚到它」；再点一下熄掉", async () => {
     stub([
       item({
         status: "rejected",
@@ -734,7 +734,7 @@ describe("面板 · 点这一条就在正文上看", () => {
       }),
     ]);
     const { seen } = mount({ c1: "开头甲乙丙结尾。" }, "idle", { reveal: true });
-    const jump = await screen.findByRole("button", { name: "看当时的改动" });
+    const jump = await screen.findByRole("button", { name: "查看历史修改" });
     expect(jump).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(jump);
 
@@ -750,11 +750,11 @@ describe("面板 · 点这一条就在正文上看", () => {
     expect(base.slice(0, paint.span.start) + paint.text + base.slice(paint.span.end)).toBe("开头丁戊己结尾。");
     expect(seen.revealed).toEqual([]);
     expect(seen.previewed).toEqual([]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "看当时的改动" })).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "查看历史修改" })).toHaveAttribute("aria-pressed", "true"));
 
-    fireEvent.click(screen.getByRole("button", { name: "看当时的改动" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看历史修改" }));
     expect(seen.recalled).toHaveLength(2);
-    await waitFor(() => expect(screen.getByRole("button", { name: "看当时的改动" })).toHaveAttribute("aria-pressed", "false"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "查看历史修改" })).toHaveAttribute("aria-pressed", "false"));
   });
 
   it("已采纳、那一章整个没了：画不出当时的改动，卡头不画 ↗（卡上展开就是全部）", async () => {

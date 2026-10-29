@@ -106,7 +106,8 @@ export function LiveHit({
       tabIndex={0}
       data-live-ghost={ghost}
       data-live-faint={faint ? "" : undefined}
-      aria-label="在协作栏里看这一条提议"
+      // ~~「在协作栏里看这一条提议」~~（作者 10-29 文案自查，CONTROL 定）
+      aria-label="在协作栏里看提议"
       onClick={(event) => {
         event.stopPropagation();
         reveal();

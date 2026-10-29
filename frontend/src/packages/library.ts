@@ -303,6 +303,8 @@ export type SwitchGateInput = {
   // 这颗按钮不看保存状态，见下面 `canSwitchTo` 头上的新裁决。
   /** 已经有一次切换在飞。 */
   busy: boolean;
+  /** 锁着是因为在看历史修改（已处理的卡 ↗，`Session.liveRecalled`）：那一句照那一种说（`liveLockedStep`）。不给 = 预览提议。 */
+  recalled?: boolean;
   /**
    * live mode 正画着 diff（`session.liveLocked`）。切过去换掉的是屏幕上整部作品，live 手上那一条指向何处说不准（L8 那条理由）。
    * 不给当 `false`。
@@ -362,10 +364,11 @@ export function canSwitchTo({
   current,
   busy,
   liveLocked = false,
+  recalled = false,
 }: SwitchGateInput): SwitchGate {
   if (busy) return { can: false, because: "正在切换，等这一次切完。" };
   // 排在「先点一部」前面：锁着的时候点哪一部都切不了，先说这一句，作者不用点完一部才发现还是灰的。
-  if (liveLocked) return { can: false, because: liveLockedStep("切换") };
+  if (liveLocked) return { can: false, because: liveLockedStep("切换", recalled) };
   if (selected === null) return { can: false, because: "先在上面点一部作品。" };
   if (samePackage(selected, current)) {
     return {

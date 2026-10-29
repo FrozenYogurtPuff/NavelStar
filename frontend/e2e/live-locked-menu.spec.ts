@@ -47,7 +47,7 @@ const B = { exact: "浆色也对不上", text: "浆色怎么也仿不出来" };
 const HEAD = "第3章 青绫纸";
 
 /** 按钮旁边那一句，逐字（`liveLockedStep`）。 */
-const reason = (what: string) => `live mode 正在看提议，先不能${what}：在胶囊上退出 live mode，或者把待处理的提议都处理完。`;
+const reason = (what: string) => `正在预览提议，先不能${what}。退出 live mode，或者把待处理的提议处理完。`;
 
 const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
 
@@ -168,7 +168,7 @@ test("作品包：框照开、导出拿到下载；导入并覆盖、切换、�
   await expect(box).toBeHidden();
   await exitLive(page);
   box = await openFromMenu(page, "导出 / 导入作品包…", "导出 / 导入作品包");
-  await expect(box.getByText(/live mode 正在看提议/)).toHaveCount(0);
+  await expect(box.getByText(/正在预览提议/)).toHaveCount(0);
 
   await box.getByRole("radiogroup", { name: "这台机器上的作品" }).getByRole("radio", { name: /第二本/ }).check();
   await box.getByRole("button", { name: "切换", exact: true }).click();
@@ -223,7 +223,7 @@ test("历史版本：框照开、列表和对照看得到；还原到这一份�
   await exitLive(page);
   box = await openFromMenu(page, "历史版本…", "历史版本");
   await look(box);
-  await expect(box.getByText(/live mode 正在看提议/)).toHaveCount(0);
+  await expect(box.getByText(/正在预览提议/)).toHaveCount(0);
   await box.getByRole("button", { name: "只拿回这一章" }).click();
   const takeBack = page.getByRole("dialog", { name: "拿回这一章确认" });
   await expect(takeBack.getByRole("button", { name: "拿回这一章" })).toBeEnabled();
@@ -257,7 +257,7 @@ test("导入 TXT：框照开、选文件切得出预览；最后那一颗灰着�
   await box.getByLabel("要导入的 TXT 或 Word 文件").setInputFiles(txt);
   const again = box.getByRole("button", { name: /^把这 1 章/ });
   await expect(again).toBeEnabled();
-  await expect(box.getByText(/live mode 正在看提议/)).toHaveCount(0);
+  await expect(box.getByText(/正在预览提议/)).toHaveCount(0);
   await again.click();
   // 导完框收了，章树里多出那一章。
   await expect(box).toBeHidden({ timeout: 30_000 });
@@ -274,7 +274,7 @@ test("两条提议：处理掉眼前这一条还锁着（跳到下一条）；�
   await propose(world, [[A], [B]]);
   await page.goto("/");
   await stopOnProposal(page, 2);
-  const deck = capsule(page).getByRole("group", { name: "批阅这一条" });
+  const deck = capsule(page).getByRole("group", { name: "批阅" });
   const count = capsule(page).locator("[data-live-count]");
   const switchState = async () => {
     const box = await openFromMenu(page, "导出 / 导入作品包…", "导出 / 导入作品包");
@@ -295,7 +295,7 @@ test("两条提议：处理掉眼前这一条还锁着（跳到下一条）；�
   await deck.getByRole("button", { name: "放弃", exact: true }).click();
   await expect(page.getByLabel("正文预览")).toHaveCount(0, { timeout: 15_000 });
   box = await switchState();
-  await expect(box.getByText(/live mode 正在看提议/)).toHaveCount(0);
+  await expect(box.getByText(/正在预览提议/)).toHaveCount(0);
   await box.getByRole("button", { name: "切换", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "切换确认" })).toBeVisible();
 });

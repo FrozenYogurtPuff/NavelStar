@@ -35,6 +35,8 @@ import { manuscriptParagraphRanges } from "../manuscript";
 import { fieldValuesAt, standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
 import type { Tensed, Work } from "../types";
+import { liveLockLead } from "../liveMode";
+import { useLiveLock } from "../session";
 import { Glyph } from "../ui";
 import { CardFieldValues, fieldLiveDiffs } from "./CardFieldValues";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
@@ -96,7 +98,8 @@ export type CardEditing = {
  * - `otherFloat`：章正文——另一个浮窗后点进了这一章，它在写，这里是只读镜像（点一下正文就换回这里写）。
  */
 export type CardLock =
-  | { readonly kind: "live" }
+  /** live 画着改动；`recalled` = 在查看历史修改（已处理的卡 ↗），那一句开头照它换（`liveLockLead`）。 */
+  | { readonly kind: "live"; readonly recalled: boolean }
   | { readonly kind: "frozen"; readonly why: string }
   | { readonly kind: "main" }
   | { readonly kind: "otherFloat" };
@@ -104,7 +107,8 @@ export type CardLock =
 function lockWords(lock: CardLock): string {
   switch (lock.kind) {
     case "live":
-      return "live mode 正在正文上画改动，浮窗里先只看。";
+      // ~~「live mode 正在正文上画改动，浮窗里先只看。」~~（作者 10-29 文案自查，CONTROL 定）：开头分预览提议 / 查看历史修改。
+      return `${liveLockLead(lock.recalled)}，浮窗里先只能看。`;
     case "frozen":
       return `${lock.why}好了之前这一章先不能改。`;
     case "main":
@@ -201,6 +205,8 @@ export function FloatPanel({
   focusBody?: boolean;
   onBodyFocused?: () => void;
 }) {
+  /** 锁着时那几句的开头：预览提议，还是查看历史修改（`useLiveLock`）。 */
+  const lockLead = useLiveLock().lead;
   const depth = useFloatBackDepth(tab.id);
   const resolved = tab.card === null ? null : resolveCard(source, tab.card);
   /**
@@ -241,7 +247,7 @@ export function FloatPanel({
           <button
             type="button"
             aria-label={`删除这张${resolved.typeLabel}`}
-            title={edit.liveLocked ? "live mode 正在正文上画改动，先不能删" : `删除这张${resolved.typeLabel}`}
+            title={edit.liveLocked ? `${lockLead}，先不能删` : `删除这张${resolved.typeLabel}`}
             data-float-remove=""
             disabled={edit.liveLocked}
             onClick={() => {
@@ -462,6 +468,7 @@ export function FloatCard({
   focusBody?: boolean;
   onBodyFocused?: () => void;
 }) {
+  const liveLock = useLiveLock();
   const work = source.work;
   const headed = card.sections.some((section) => section.fields.some((field) => field.value.type === "title"));
   const fields = card.sections.flatMap((section) => section.fields);
@@ -480,7 +487,7 @@ export function FloatCard({
 
   const lock = ((): CardLock | null => {
     if (edit === undefined || writable === undefined) return null;
-    if (edit.liveLocked) return { kind: "live" };
+    if (edit.liveLocked) return { kind: "live", recalled: liveLock.recalled };
     const frozen = card.frozenWith === null ? undefined : edit.frozenChapters[card.frozenWith];
     if (frozen !== undefined) return { kind: "frozen", why: frozen };
     if (chapterId !== null && chapterId === edit.mainChapterId) return { kind: "main" };

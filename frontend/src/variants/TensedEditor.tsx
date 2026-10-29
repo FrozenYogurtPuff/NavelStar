@@ -5,6 +5,7 @@ import { fieldsOfCategory, isEmptyValue } from "../fieldTemplates";
 import { fieldValueAt, fieldValuesAt, project, timeTitle, versionAt } from "../model";
 import { liveCardOf, liveFieldsOf, liveValueOf, type LiveFaint, type LiveFieldDiff } from "../liveShadow";
 import { useSession, type CardKind } from "../session";
+import { HISTORY_WORD } from "../statusWords";
 import { LiveCharDiff, LiveHit } from "./liveShadowUi";
 import type { Concept, FieldDef, FieldValue, Relation, Work } from "../types";
 import { FIELD_LIVE_KEY_PREFIX, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
@@ -727,8 +728,8 @@ export function TensedEditor({
                 {/* 换行照原样排（`markNewlines` 头上）：描述常常是好几段。 */}
                 <div data-live-card-text="" className="whitespace-pre-wrap break-words">
                 <div className="mb-1 font-sans text-[12px] text-[#a0958a]">
-                  {/* 已处理的卡 ↗ 进来看当时的改动（作者 10-29，`session.liveRecalled`）：不是「提议改成」，是当时改成 / 当时提的。 */}
-                  {session.liveRecalled === null ? "提议改成" : session.liveRecalled.outcome === "adopted" ? "当时改成" : "当时提议改成"}（
+                  {/* 已处理的卡 ↗ 进来看历史修改（作者 10-29，`session.liveRecalled`）：不是「提议改成」，是「历史修改 · 改成」/「历史修改 · 提议改成」（~~当时改成 / 当时提议改成~~，作者 10-29 嫌绕口）。 */}
+                  {session.liveRecalled === null ? "提议改成" : `${HISTORY_WORD} · ${session.liveRecalled.outcome === "adopted" ? "改成" : "提议改成"}`}（
                   {viewingId === null ? "初始" : timeTitle(currentWork, viewingId)} 这一版）
                 </div>
                   <LiveCharDiff before={liveText.before} after={liveText.after} editable />

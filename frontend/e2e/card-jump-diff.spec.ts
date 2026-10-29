@@ -163,7 +163,7 @@ test("已放弃的正文卡：在设定卡那一页点 ↗ → 进 live、到第
   await leaveLive(page);
 
   await onSettingCard(page);
-  const jump = card(page).getByRole("button", { name: "看当时的改动" });
+  const jump = card(page).getByRole("button", { name: "查看历史修改" });
   await expect(jump).toHaveAttribute("aria-pressed", "false");
   await jump.click();
 
@@ -172,12 +172,12 @@ test("已放弃的正文卡：在设定卡那一页点 ↗ → 进 live、到第
   await expect(page.getByRole("textbox", { name: "章节正文" })).toHaveCount(0);
   await expect(preview(page).locator('[data-diff="removed"]').first()).toBeInViewport();
   expect((await preview(page).locator('[data-diff="removed"]').allTextContents()).join("")).toContain(A);
-  await expect(page.getByText("这是这一条当时提的")).toBeVisible();
+  await expect(page.getByText("已拒绝，没有写进稿子，只能看。", { exact: false })).toBeVisible();
   expect((await preview(page).locator('[data-diff="added"]').allTextContents()).join("")).toContain(B);
   await expect(page.locator('[data-world-main]')).toHaveCount(0);
   // 胶囊：只能看那一档。
   await expect(capsule(page)).toHaveAttribute("data-live-recalled", "rejected");
-  await expect(capsule(page)).toContainText("已拒绝 · 当时提的");
+  await expect(capsule(page)).toContainText("历史修改 · 已拒绝");
   for (const name of ["应用", "放弃", "撤回", "上一处", "下一处"]) await expect(capsule(page).getByRole("button", { name, exact: true })).toHaveCount(0);
   await expect(jump).toHaveAttribute("aria-pressed", "true");
   await shoot(page, "1-rejected-text.png");
@@ -187,7 +187,7 @@ test("已放弃的正文卡：在设定卡那一页点 ↗ → 进 live、到第
   await expect(capsule(page)).toHaveCount(0);
 });
 
-test("采纳 A → B、书后来改成 C：在正文第 1 章中间点 ↗ → 到第 3 章画的是 A → B、不是 C（「这一处后来改过，位置是当时的」）；退出回到第 1 章、滚回原处", async ({ page, world, provider }) => {
+test("采纳 A → B、书后来改成 C：在正文第 1 章中间点 ↗ → 到第 3 章画的是 A → B、不是 C（「这里后来又改过，显示的是当时的位置」）；退出回到第 1 章、滚回原处", async ({ page, world, provider }) => {
   test.setTimeout(180_000);
   await api(world, "PUT", "/chapters/c1/text", { text: LONG });
   await propose(page, world, provider, TEXT_CHANGE);
@@ -201,7 +201,7 @@ test("采纳 A → B、书后来改成 C：在正文第 1 章中间点 ↗ → �
   await leaveLive(page);
 
   const top = await midChapterOne(page);
-  await card(page).getByRole("button", { name: "看当时的改动" }).click();
+  await card(page).getByRole("button", { name: "查看历史修改" }).click();
 
   await expect(preview(page)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "青绫纸" })).toBeVisible();
@@ -210,10 +210,10 @@ test("采纳 A → B、书后来改成 C：在正文第 1 章中间点 ↗ → �
   expect((await preview(page).locator('[data-diff="added"]').allTextContents()).join("")).toContain(B);
   await expect(preview(page)).not.toContainText(C);
   await expect(capsule(page)).toHaveAttribute("data-live-recalled", "adopted");
-  await expect(capsule(page)).toContainText("已采纳 · 当时的改动");
+  await expect(capsule(page)).toContainText("历史修改 · 已采纳");
   // 位置是当时的那一句在正文抬头下面那一行（「旁边一句」）；胶囊那一段窄，悬停那一句看得到。
-  await expect(page.getByText(/这一处后来改过，位置是当时的/)).toBeVisible();
-  await expect(capsule(page).locator("[data-live-recalled-label]")).toHaveAttribute("title", /这一处后来改过，位置是当时的/);
+  await expect(page.getByText(/这里后来又改过，显示的是当时的位置/)).toBeVisible();
+  await expect(capsule(page).locator("[data-live-recalled-label]")).toHaveAttribute("title", /这里后来又改过，显示的是当时的位置/);
   for (const name of ["应用", "放弃", "撤回"]) await expect(capsule(page).getByRole("button", { name, exact: true })).toHaveCount(0);
   await shoot(page, "2-adopted-text-then-C.png");
 
@@ -243,17 +243,17 @@ test("一张已采纳的设定卡描述：在正文里点 ↗ → 到那张设�
   await leaveLive(page);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
-  await card(page).getByRole("button", { name: "看当时的改动" }).click();
+  await card(page).getByRole("button", { name: "查看历史修改" }).click();
   const main = page.locator("[data-world-main]");
   await expect(main.locator('[aria-label="设定标题"]')).toHaveValue("巡夜司", { timeout: 15_000 });
   await expect(main.locator('[data-diff="added"]').first()).toBeVisible();
   expect((await main.locator('[data-diff="added"]').allTextContents()).join("")).toContain("专管夜巡");
-  await expect(main.getByText(/当时改成（初始 这一版）/)).toBeVisible();
+  await expect(main.getByText(/历史修改 · 改成（初始 这一版）/)).toBeVisible();
   expect((await main.locator('[data-diff="removed"]').allTextContents()).join("").length).toBeGreaterThan(0);
   expect(was).not.toBe("");
   await expect(main).not.toContainText("后来又改过的描述。");
   await expect(capsule(page)).toHaveAttribute("data-live-recalled", "adopted");
-  await expect(capsule(page)).toContainText("已采纳 · 当时的改动");
+  await expect(capsule(page)).toContainText("历史修改 · 已采纳");
   await shoot(page, "3-adopted-card-description.png");
 
   await capsule(page).getByRole("button", { name: "退出 live mode" }).click();

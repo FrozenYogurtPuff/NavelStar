@@ -186,7 +186,7 @@ test("已有提议：换到只读锁定「应用」灰、悬停那句、放弃�
   await expect.poll(() => chapterText(world, "c3"), { timeout: 15_000 }).toContain("雨下到三更才歇");
 });
 
-test("live 胶囊上：换到只读锁定「应用」「一次同意到这一条」都灰、悬停那句；书没动", async ({ page, world }) => {
+test("live 胶囊上：换到只读锁定「应用」「连同前面的一起同意」都灰、悬停那句；书没动", async ({ page, world }) => {
   test.setTimeout(150_000);
   await withProposals(page, world);
   const before = await chapterText(world, "c3");
@@ -196,7 +196,7 @@ test("live 胶囊上：换到只读锁定「应用」「一次同意到这一条
   const apply = capsule(page).getByRole("button", { name: "应用", exact: true });
   await expect(apply).toBeDisabled({ timeout: 15_000 });
   await expect(apply).toHaveAttribute("title", READONLY_TITLE);
-  const checkAll = capsule(page).getByRole("button", { name: "一次同意到这一条", exact: true });
+  const checkAll = capsule(page).getByRole("button", { name: "连同前面的一起同意", exact: true });
   await expect(checkAll).toBeDisabled();
   await expect(checkAll).toHaveAttribute("title", READONLY_TITLE);
   await expect(capsule(page).getByRole("button", { name: "放弃", exact: true })).toBeEnabled();

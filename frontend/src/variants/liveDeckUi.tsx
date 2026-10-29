@@ -160,7 +160,8 @@ export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
       const revise = session.liveDeckFor(itemId)?.revise ?? null;
       if (revise === null) {
         setRunning(false);
-        setBatchNote(stopped("继续抽卡", index, "这一条此刻改不了", index));
+        // ~~「这一条此刻改不了」~~（作者 10-29 文案自查，CONTROL 定）
+        setBatchNote(stopped("继续抽卡", index, "此刻改不了", index));
         return;
       }
       // 先挂上等，再拟话：拟好的下一拍就可能发出去。

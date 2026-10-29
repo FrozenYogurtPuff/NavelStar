@@ -399,7 +399,7 @@ describe("锁：live 正画着 diff、这一章冻着——能改的那一格也
     expect(session().liveLocked).toBe(true);
 
     for (const frame of [chapter, node]) {
-      expect(cardOf(frame).querySelector("[data-card-lock]")!.textContent).toBe("live mode 正在正文上画改动，浮窗里先只看。");
+      expect(cardOf(frame).querySelector("[data-card-lock]")!.textContent).toBe("正在预览提议，浮窗里先只能看。");
     }
     expect(floatManuscript(chapter).getAttribute("contenteditable")).toBe("false");
     const box = cardOf(node).querySelector<HTMLTextAreaElement>('[data-field="body"] textarea')!;

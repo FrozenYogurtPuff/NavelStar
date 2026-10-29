@@ -372,7 +372,7 @@ decideTest("锁一章 → AI 用 decide_proposals 采纳一条先前就在的、
 
 
 // ---------------------------------------------------------------------------
-// live 模式：胶囊上「应用」「一次同意到这一条」、多选「应用选中的 N 条」（返修单 order-fe-locks-ui-followup）
+// live 模式：胶囊上「应用」「连同前面的一起同意」、多选「应用选中的 N 条」（返修单 order-fe-locks-ui-followup）
 // ---------------------------------------------------------------------------
 
 /**
@@ -423,10 +423,10 @@ sampleTest("胶囊上的「应用」：停在锁着的那一处灰掉、悬停�
   expect(await chapterText(world, "c3")).toBe(before);
 });
 
-sampleTest("「一次同意到这一条」：范围里没有锁着的能点；范围里有一条锁着就灰掉、悬停那句话；书没动", async ({ page, world }) => {
+sampleTest("「连同前面的一起同意」：范围里没有锁着的能点；范围里有一条锁着就灰掉、悬停那句话；书没动", async ({ page, world }) => {
   sampleTest.setTimeout(120_000);
   const before = await liveWithLockedBeat(page, world, "b5");
-  const checkAll = capsule(page).getByRole("button", { name: "一次同意到这一条", exact: true });
+  const checkAll = capsule(page).getByRole("button", { name: "连同前面的一起同意", exact: true });
   // 停在第 1 处：范围只有第 1 处（b4，没锁）。
   await expect(checkAll).toBeEnabled({ timeout: 15_000 });
   await expect(checkAll).not.toHaveAttribute("title", "已锁定，解锁后才能应用");

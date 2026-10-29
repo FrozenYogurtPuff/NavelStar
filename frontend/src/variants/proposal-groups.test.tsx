@@ -506,7 +506,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     expect(toggle(groupRows()[0])).toHaveAccessibleName("收起");
     expect(groupRows()[0].querySelectorAll("[data-collection-stack]")).toHaveLength(0);
     expect(within(card("m2") as HTMLElement).getByRole("button", { pressed: true })).toBeInTheDocument();
-    const deck = within(capsule()).getByRole("group", { name: "批阅这一条" });
+    const deck = within(capsule()).getByRole("group", { name: "批阅" });
     expect(within(deck).getByRole("button", { name: "应用" })).toBeInTheDocument();
     expect(within(deck).getByRole("button", { name: "放弃" })).toBeInTheDocument();
     expect(within(deck).getByRole("button", { name: "继续抽卡" })).toBeInTheDocument();
@@ -532,7 +532,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     animated = [];
 
     // 主界面上那一处绿影就是这一条：点它回侧栏。
-    const hits = screen.getAllByRole("button", { name: "在协作栏里看这一条提议" });
+    const hits = screen.getAllByRole("button", { name: "在协作栏里看提议" });
     await act(async () => {
       fireEvent.click(hits[0]);
     });

@@ -1192,7 +1192,8 @@ describe("live mode · 排队规则这一层是纯的", () => {
     // 扫空了下面那一句就恒真：先确认真的读到了那份源码。
     expect(source).toContain("export function liveReduce");
 
-    expect(source.match(/^\s*import\s.*$/gm)).toEqual(['import { STATUS_WORD, type CardStatus } from "./statusWords";']);
+    // 同一张表里多取一个「历史修改」（`HISTORY_WORD`，锁着时那一句的开头，作者 10-29）：还是只 import 那一张表。
+    expect(source.match(/^\s*import\s.*$/gm)).toEqual(['import { HISTORY_WORD, STATUS_WORD, type CardStatus } from "./statusWords";']);
     const words = readFileSync(join(__dirname, "statusWords.ts"), "utf8");
     expect(words).toContain("STATUS_WORD");
     expect(words.match(/^\s*import\s/gm)).toBeNull();
@@ -1550,7 +1551,7 @@ describe("live mode · 队列重算（作者 2026-10-12）", () => {
   已处理的卡 ↗（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」「之前不是说，已经放弃的卡片也应该能显示当时的diff么」；
   单子 order-fe-card-jump-diff）：画它当时的改动，压在光标上面（`historic`），不进队列。
 */
-describe("live mode · 已处理的卡 ↗：看当时的改动（`historic`）", () => {
+describe("live mode · 已处理的卡 ↗：查看历史修改（`historic`）", () => {
   const recalled = (itemId: string, now: number, outcome: "adopted" | "rejected" = "rejected"): LiveEvent<Spot> => ({
     kind: "recalled",
     itemId,
@@ -1558,7 +1559,12 @@ describe("live mode · 已处理的卡 ↗：看当时的改动（`historic`）"
     outcome,
     now,
   });
-  const queued = () => drive([proposed("a", t0, "a", 0), proposed("b", t0 + 10, "b", 1), { kind: "dismiss" }]).state;
+  /**
+   * 这一次的队列开着（`entered`，同会话点卡进来那一下）：重算只在开着时才算（`recount` 头一句），没开着的话「重算拿不掉它」那一条恒绿
+   * （刀 K8「重算把它收掉」在这一层没红过，c693b10 那一轮量出来的）。
+   */
+  const queued = () =>
+    drive([{ kind: "entered", items: [], now: t0 - 1 }, proposed("a", t0, "a", 0), proposed("b", t0 + 10, "b", 1), { kind: "dismiss" }]).state;
 
   it("开着 live、画它（跳过去），队列和光标一格不动；画着就锁", () => {
     const before = drive([{ kind: "exit", now: t0 - 1 }], queued()).state;
@@ -1581,6 +1587,7 @@ describe("live mode · 已处理的卡 ↗：看当时的改动（`historic`）"
 
   it("重算把它当更早一轮的处理过的也拿不掉——它不在队里；AI 新提的只排队、不抢屏", () => {
     const shown = drive([recalled("old", t0 + 20)], queued()).state;
+    expect(shown.open).toBe(true);
     const facts = [
       { itemId: "a", target: { where: "a" }, derivedFrom: null, rank: 0, outcome: null, round: "r2" },
       { itemId: "b", target: { where: "b" }, derivedFrom: null, rank: 1, outcome: null, round: "r2" },

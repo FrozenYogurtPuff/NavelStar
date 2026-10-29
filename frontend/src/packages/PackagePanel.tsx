@@ -26,7 +26,7 @@ import {
   switchReplacedNotice,
 } from "./library";
 import { LAYER } from "../layers";
-import { liveLockedStep } from "../liveMode";
+import { LiveLockedStep, useLiveLock } from "../session";
 import { LeaveBlockedNotice, LeaveSavingOverlay } from "./LeaveNotice";
 import { CreatePackageField, RosterList, useRoster } from "./PackageRoster";
 import {
@@ -102,7 +102,7 @@ function ConfirmDialog({
         <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{IMPORT_SAFETY_NET}</p>
         {liveLocked && (
           <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-[#a1968b]">
-            {liveLockedStep("导入")}
+            <LiveLockedStep what="导入" />
           </p>
         )}
         <div className="mt-5 flex justify-end gap-2">
@@ -262,6 +262,8 @@ export function PackagePanel({
    */
   liveLocked?: boolean;
 }) {
+  /** 锁着时那几句怎么说：预览提议，还是查看历史修改（`useLiveLock`）。 */
+  const lock = useLiveLock();
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -464,6 +466,7 @@ export function PackagePanel({
     current: currentPackage,
     busy: switchBusy,
     liveLocked,
+    recalled: lock.recalled,
   });
   /** 正在问要不要切到哪一部。没在问、或者这一刻本来就不能切，都不问。 */
   const askingSwitchTo = askingSwitch && gate.can && selected !== null ? selected : null;
@@ -552,7 +555,7 @@ export function PackagePanel({
             value={newName}
             onChange={setNewName}
             busy={switchBusy}
-            blocked={liveLocked ? liveLockedStep("新建") : null}
+            blocked={liveLocked ? lock.step("新建") : null}
             creating={creating}
             onCreate={() => void runCreate()}
           />
@@ -603,7 +606,7 @@ export function PackagePanel({
           </div>
           {liveLocked && (
             <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-[#a1968b]">
-              {liveLockedStep("导入")}
+              <LiveLockedStep what="导入" />
             </p>
           )}
         </div>

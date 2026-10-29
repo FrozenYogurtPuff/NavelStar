@@ -4,7 +4,7 @@ import type { StoryLineFieldsImpact } from "../api/writes";
 import { FIELD_TEMPLATE_PRESETS, normalizeTemplate, templateProblem } from "../fieldTemplates";
 import { ulid } from "../ids";
 import { LAYER } from "../layers";
-import { useSession } from "../session";
+import { useLiveLock, useSession } from "../session";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import type { FieldDef } from "../types";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
@@ -29,6 +29,8 @@ import { FieldTemplateEditor } from "../variants/FieldTemplateEditor";
  */
 export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose: () => void }) {
   const session = useSession();
+  /** 锁着时那一句的开头：预览提议，还是查看历史修改（`useLiveLock`）。 */
+  const lock = useLiveLock();
   const locked = session.liveLocked;
   const line = session.planWork.lines.find((one) => one.id === lineId);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -171,7 +173,8 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
             </h2>
           </div>
           {locked && (
-            <p className="mt-2 text-[12.5px] text-[#a0958a]">live mode 正在看提议，这里先只能看；退出 live mode 再改。</p>
+            // ~~「live mode 正在看提议，这里先只能看；退出 live mode 再改。」~~（作者 10-29 文案自查，CONTROL 定）：开头分预览提议 / 查看历史修改。
+            <p className="mt-2 text-[12.5px] text-[#a0958a]">{lock.lead}，这里先只能看。退出 live mode 再改。</p>
           )}
 
           <div className="mt-6">

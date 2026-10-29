@@ -243,7 +243,7 @@ test("live 正画着 diff：浮窗卡上的正文一律只读，顶上一行说�
     await page.getByRole("button", { name: "创作", exact: true }).click();
     await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible();
 
-    await expect(win.locator('[data-card-lock="live"]')).toHaveText("live mode 正在正文上画改动，浮窗里先只看。");
+    await expect(win.locator('[data-card-lock="live"]')).toHaveText("正在预览提议，浮窗里先只能看。");
     await expect(body).toHaveAttribute("readonly", "");
     await body.click();
     await page.keyboard.type("不该写进去");

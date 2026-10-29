@@ -188,6 +188,8 @@ import {
   liveFaint,
   liveInit,
   liveIsLocked,
+  liveLockedStep,
+  liveLockLead,
   liveNote,
   livePosition,
   liveReduce,
@@ -9871,6 +9873,20 @@ export function useLiveActive(): boolean {
 /** 外面有会话就是它，没有是 `null`（单独挂的组件：提议卡、正文预览在测试里常常不带会话）。在 diff 上直接改提议那几处用它：没有会话就当不能改。 */
 export function useOptionalSession(): Session | null {
   return useContext(SessionContext);
+}
+
+/**
+ * 作品锁着时那一句怎么说：在看历史修改（已处理的卡 ↗，`liveRecalled`），还是在预览提议（`liveMode.ts` 的 `liveLockLead` / `liveLockedStep`）。**不强求外面有会话**：
+ * 数据迁移、作品包、历史版本那几个框在测试里常常单独挂，没有会话就照预览提议说。
+ */
+export function useLiveLock(): { recalled: boolean; lead: string; step: (what: string) => string } {
+  const recalled = (useContext(SessionContext)?.liveRecalled ?? null) !== null;
+  return { recalled, lead: liveLockLead(recalled), step: (what: string) => liveLockedStep(what, recalled) };
+}
+
+/** 锁着时那一步旁边那一句（`useLiveLock` 的 `step`），摆在 JSX 里用。 */
+export function LiveLockedStep({ what }: { what: string }) {
+  return <>{useLiveLock().step(what)}</>;
 }
 
 /**

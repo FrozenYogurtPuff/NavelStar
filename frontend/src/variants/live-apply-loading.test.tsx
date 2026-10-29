@@ -150,7 +150,7 @@ function open(): () => Session {
 const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const capsuleDeck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
+const capsuleDeck = () => within(capsule()).getByRole("group", { name: "批阅" });
 const panelDeck = () => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ });
 /** 胶囊下面「正在应用」那一行的字（转圈 / 减少动态效果时那个「…」不算）；没有那一行是 `null`。 */
 const applying = () =>
@@ -267,8 +267,8 @@ describe("✓✓ / 批量的进度", () => {
     await enter(8);
     for (const to of ["2/8", "3/8", "4/8", "5/8", "6/8", "7/8"]) await step(to);
     gate.hold = true;
-    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "一次同意到这一条" })).toBeEnabled());
-    fireEvent.click(within(capsule()).getByRole("button", { name: "一次同意到这一条" }));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "连同前面的一起同意" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "连同前面的一起同意" }));
 
     await waitFor(() => expect(applying()).toBe("正在应用 0 / 7"));
     expect(document.querySelector("[data-live-applying]")?.getAttribute("role")).toBe("status");
@@ -345,8 +345,8 @@ describe("✓✓ / 批量的进度", () => {
     await enter(4);
     for (const to of ["2/4", "3/4", "4/4"]) await step(to);
     gate.hold = true;
-    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "一次同意到这一条" })).toBeEnabled());
-    fireEvent.click(within(capsule()).getByRole("button", { name: "一次同意到这一条" }));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "连同前面的一起同意" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "连同前面的一起同意" }));
     await waitFor(() => expect(applying()).toBe("正在应用 0 / 4"));
     await releaseOne(gate);
     await waitFor(() => expect(applying()).toBe("正在应用 1 / 4"));

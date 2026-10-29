@@ -274,8 +274,8 @@ describe("审批完自动跳下一条待审批的", () => {
     await step("2/4");
     await step("3/4");
     await step("4/4");
-    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "一次同意到这一条" })).toBeEnabled());
-    fireEvent.click(within(capsule()).getByRole("button", { name: "一次同意到这一条" }));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "连同前面的一起同意" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "连同前面的一起同意" }));
     await waitFor(() => expect(document.querySelector("[data-live-check-all-note]")).not.toBeNull());
     expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "x:pending", "d:pending"]);
     /*

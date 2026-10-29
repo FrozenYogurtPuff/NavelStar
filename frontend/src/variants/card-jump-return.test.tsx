@@ -4,7 +4,7 @@ import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { isUnlocatable, liveTargetOf } from "../liveTarget";
 import { liveThenTargetOf } from "../liveThen";
-import { SessionProvider, useSession, type Session } from "../session";
+import { LiveLockedStep, SessionProvider, useSession, type Session } from "../session";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -35,6 +35,10 @@ function open(surface: "write" | "world") {
   render(
     <SessionProvider work={work} initialSurface={surface}>
       <Probe />
+      {/* 锁着时那一步旁边那一句（导入、切换、还原……都是这一句），摆一份在旁边看它怎么说。 */}
+      <p data-testid="lock-step">
+        <LiveLockedStep what="导入" />
+      </p>
       <VariantA />
     </SessionProvider>,
   );
@@ -127,7 +131,7 @@ describe("卡上 ↗ 进 live，退出回到 ↗ 之前那一处", () => {
     const preview = await screen.findByLabelText("正文预览");
     expect(preview.querySelector('[data-diff="removed"]')?.textContent).toContain("七");
     expect(preview.querySelector('[data-diff="added"]')?.textContent).toContain("八");
-    expect(document.querySelector('[data-live-recalled="rejected"]')?.textContent).toContain("已拒绝 · 当时提的");
+    expect(document.querySelector('[data-live-recalled="rejected"]')?.textContent).toContain("历史修改 · 已拒绝");
 
     act(() => session().liveExit());
     backOnSettingCard();
@@ -197,5 +201,25 @@ describe("卡上 ↗ 进 live，退出回到 ↗ 之前那一处", () => {
     act(() => session().liveExit());
     expect(session().surface).toBe("write");
     expect(session().chapterId).toBe("c3");
+  });
+});
+
+/*
+  锁着时那几句分开说（CONTROL 10-29 定自查表）：看历史修改（已处理的卡 ↗）时说「正在查看历史修改，先不能…。退出 live mode 再做。」——那时没有「把待处理的提议处理完」
+  可言；预览提议时照旧。
+*/
+describe("锁着时那一句：预览提议 / 查看历史修改分开说", () => {
+  it("看历史修改时不提「预览提议」「待处理」；预览待处理的卡时照旧", async () => {
+    open("write");
+    recall(change("rejected"));
+    const step = () => screen.getByTestId("lock-step").textContent ?? "";
+    expect(session().liveLocked).toBe(true);
+    expect(step()).toBe("正在查看历史修改，先不能导入。退出 live mode 再做。");
+    expect(step()).not.toMatch(/预览提议|待处理/);
+
+    act(() => session().liveExit());
+    press(change("pending"));
+    expect(session().liveLocked).toBe(true);
+    expect(step()).toBe("正在预览提议，先不能导入。退出 live mode，或者把待处理的提议处理完。");
   });
 });

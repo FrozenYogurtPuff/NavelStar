@@ -8,7 +8,7 @@ import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
 /**
- * 胶囊上的 ✓✓「一次同意到这一条」（作者 2026-09-27：「胶囊上 ✓ 后面再加一个 重叠的 ✓ icon按钮（也就是 icon上有多个 ✓），表示
+ * 胶囊上的 ✓✓「连同前面的一起同意」（作者 2026-09-27：「胶囊上 ✓ 后面再加一个 重叠的 ✓ icon按钮（也就是 icon上有多个 ✓），表示
  * 从开始到现在的都一次性同意」）：队列第 1 处到光标停着的这一处（含）之间还待处理的，按队列先后逐条采纳；已决策的跳过。
  *
  * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩（同 `live-panel-deck.test.tsx`）：状态、采纳记录真
@@ -135,7 +135,7 @@ function open(): () => Session {
 const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const checkAll = () => within(capsule()).getByRole("button", { name: "一次同意到这一条" });
+const checkAll = () => within(capsule()).getByRole("button", { name: "连同前面的一起同意" });
 const note = () => document.querySelector("[data-live-check-all-note]")?.querySelector("p")?.textContent ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
 /** 采纳 / 放弃落到后端的那几趟 PATCH，按先后：条目 id。 */
@@ -157,7 +157,7 @@ async function step(to: string) {
   await waitFor(() => expect(position()).toBe(to));
 }
 
-describe("胶囊 ✓✓ · 一次同意到这一条", () => {
+describe("胶囊 ✓✓ · 连同前面的一起同意", () => {
   it("停在第 4 处、第 2 处已拒绝：按下去第 1、3、4 处按队列先后采纳；第 2 处不动，第 5 处以后不动", async () => {
     const items = five();
     const calls = stub(items);
@@ -182,8 +182,8 @@ describe("胶囊 ✓✓ · 一次同意到这一条", () => {
     await step("3/5");
     await step("4/5");
     // 紧跟在 ✓ 后面；悬停提示说范围和条数。
-    const buttons = within(within(capsule()).getByRole("group", { name: "批阅这一条" })).getAllByRole("button");
-    expect(buttons.map((one) => one.getAttribute("aria-label")).slice(0, 2)).toEqual(["应用", "一次同意到这一条"]);
+    const buttons = within(within(capsule()).getByRole("group", { name: "批阅" })).getAllByRole("button");
+    expect(buttons.map((one) => one.getAttribute("aria-label")).slice(0, 2)).toEqual(["应用", "连同前面的一起同意"]);
     await waitFor(() => expect(checkAll()).toBeEnabled());
     expect(checkAll()).toHaveAttribute("title", "同意第 1–4 处里还待处理的 3 条");
 

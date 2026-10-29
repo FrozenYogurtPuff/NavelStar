@@ -269,8 +269,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(within(capsule()).queryByRole("button", { name: "应用" })).toBeNull();
     expect(within(capsule()).queryByRole("button", { name: "放弃" })).toBeNull();
     // 正文上方那一句也跟着换：「还没有采纳」这时候是反话。
-    expect(screen.getByText("这一条已经采纳了")).toBeInTheDocument();
-    expect(screen.queryByText("这是提议改完之后的样子")).toBeNull();
+    expect(screen.getByText("已写进稿子。淡色的是当时改动的地方。")).toBeInTheDocument();
+    expect(screen.queryByText("预览提议")).toBeNull();
     // 画的是它自己记下的前后两版，淡一档；照样锁着（画的是预览，不是编辑器）。
     expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).not.toBeNull();
     /*
@@ -555,7 +555,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     );
     expect(asked).toHaveBeenCalledTimes(1);
     // 胶囊上：按待处理的样子给三颗（变异「撤回仍是终态」/「会话不认回到待处理」时这里一颗 `应用` 都没有）。
-    const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
+    const deck = () => within(capsule()).getByRole("group", { name: "批阅" });
     await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
     expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
     expect(within(deck()).getByRole("button", { name: "继续抽卡" })).toBeInTheDocument();
@@ -599,7 +599,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     await waitFor(() => expect(position()).toBe("2/3"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(capsule()).toHaveAttribute("data-live-tone", "rejected"));
-    const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
+    const deck = () => within(capsule()).getByRole("group", { name: "批阅" });
     // 变异「已拒绝的不给撤销」：这里等不到。
     fireEvent.click(await within(deck()).findByRole("button", { name: "撤销" }));
 
@@ -640,7 +640,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     await act(async () => undefined);
     expect(position()).toBe("2/3");
 
-    const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
+    const deck = () => within(capsule()).getByRole("group", { name: "批阅" });
     await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
     expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
     expect(within(deck()).getByRole("button", { name: "继续抽卡" })).toBeInTheDocument();
@@ -699,7 +699,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(cardReject).not.toBeDisabled();
 
     fireEvent.click(
-      within(within(capsule()).getByRole("group", { name: "批阅这一条" })).getByRole("button", {
+      within(within(capsule()).getByRole("group", { name: "批阅" })).getByRole("button", {
         name: "应用",
       }),
     );

@@ -18,6 +18,7 @@ import { startAutoScroll } from "../dragAutoScroll";
 import { ulid } from "../ids";
 import { imeComposing } from "../ime";
 import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
+import { liveLockLead } from "../liveMode";
 import { useSession, type WriteRefusal } from "../session";
 import type { FieldDef, FieldValue, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { emptyValue } from "../fieldTemplates";
@@ -950,7 +951,11 @@ type DragView = {
 };
 
 /** live mode 正画着影子时，大纲上按下去的那一下说这一句（作者 10-06：画着影子时大纲只读）。 */
-export const OUTLINE_LOCKED = "live mode 正在看提议，大纲先不能改；退出 live mode 再改。";
+/**
+ * 大纲锁着时那一句（~~「live mode 正在看提议，大纲先不能改；退出 live mode 再改。」~~，作者 10-29 文案自查，CONTROL 定）：开头分预览提议 / 查看历史修改
+ * （`liveLockLead`）。
+ */
+export const outlineLocked = (recalled: boolean): string => `${liveLockLead(recalled)}，大纲先不能改。退出 live mode 再改。`;
 
 /**
  * 删一条故事线之前，先把代价摆到作者眼前。从原来那一页（`VariantA` 的故事线页，10-06 换成大纲）原样搬来。
@@ -1103,7 +1108,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   /** 画着影子时一个字都写不出去（`session.liveLocked`，全仓一个判据）。闸在每个处理器开头，不靠罩一层 `pointer-events-none`。 */
   const blocked = (): boolean => {
     if (!locked) return false;
-    say(OUTLINE_LOCKED);
+    say(outlineLocked(session.liveRecalled !== null));
     return true;
   };
 
@@ -1820,7 +1825,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     // 不让按下去这一下抢走焦点、选中字。
     event.preventDefault();
     if (locked) {
-      say(OUTLINE_LOCKED);
+      say(outlineLocked(session.liveRecalled !== null));
       return;
     }
     const rowLeft = event.currentTarget.closest<HTMLElement>("[data-outline-row]")?.getBoundingClientRect().left ?? event.clientX;

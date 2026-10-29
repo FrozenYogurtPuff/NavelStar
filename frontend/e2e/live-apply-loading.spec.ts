@@ -83,7 +83,7 @@ async function watch(page: Page) {
         if (last(seen.progress) !== JSON.stringify(text)) seen.progress.push(text);
       }
       const capsule = document.querySelector('[role="group"][aria-label="live mode 导航"]');
-      const deck = capsule === null ? null : capsule.querySelector('[role="group"][aria-label="批阅这一条"]');
+      const deck = capsule === null ? null : capsule.querySelector('[role="group"][aria-label="批阅"]');
       const buttons = deck === null ? [] : Array.from(deck.querySelectorAll("button"));
       const busy = buttons.filter((one) => one.getAttribute("aria-busy") === "true").map((one) => one.getAttribute("aria-label") ?? "");
       if (line !== null) {
@@ -156,9 +156,9 @@ test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写�
   await expect(count).toHaveText("2/4");
   await capsule.getByRole("button", { name: "下一处" }).click();
   await expect(count).toHaveText("3/4");
-  await expect(capsule.getByRole("button", { name: "一次同意到这一条" })).toBeEnabled();
+  await expect(capsule.getByRole("button", { name: "连同前面的一起同意" })).toBeEnabled();
   await watch(page);
-  await capsule.getByRole("button", { name: "一次同意到这一条" }).click();
+  await capsule.getByRole("button", { name: "连同前面的一起同意" }).click();
 
   /*
     全部写成：跳到当前（原来的第 4 处）之后第一条待处理的——原来的第 5 处，显示它的预览；那一行没了、不留话。~~「5/5」~~：写成的那三条
@@ -186,9 +186,9 @@ test("减少动态效果（prefers-reduced-motion）：转圈不转、藏掉，�
   const { capsule, count } = await enterLive(page, 3);
   await capsule.getByRole("button", { name: "下一处" }).click();
   await expect(count).toHaveText("2/3");
-  await expect(capsule.getByRole("button", { name: "一次同意到这一条" })).toBeEnabled();
+  await expect(capsule.getByRole("button", { name: "连同前面的一起同意" })).toBeEnabled();
   await watch(page);
-  await capsule.getByRole("button", { name: "一次同意到这一条" }).click();
+  await capsule.getByRole("button", { name: "连同前面的一起同意" }).click();
 
   // ~~「3/3」~~：写成的那两条是第 1、2 轮的（最近一轮是第 3 轮），拿掉，只剩第 3 条（作者 2026-10-12）。
   await expect(count).toHaveText("1/1", { timeout: 30_000 });

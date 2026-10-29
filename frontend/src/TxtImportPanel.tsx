@@ -8,7 +8,7 @@ import type {
   RejectedLine,
 } from "./api/writes";
 import { LAYER } from "./layers";
-import { liveLockedStep } from "./liveMode";
+import { LiveLockedStep } from "./session";
 import { Glyph, Rule } from "./ui";
 import {
   chapterGloss,
@@ -457,7 +457,7 @@ export function TxtImportPanel({
               <div className="mt-3 flex items-center justify-end gap-2">
                 {liveLocked && (
                   <span data-live-locked-reason="" className="mr-auto min-w-0 text-[12px] leading-5 text-[#a1968b]">
-                    {liveLockedStep("导入")}
+                    <LiveLockedStep what="导入" />
                   </span>
                 )}
                 <button

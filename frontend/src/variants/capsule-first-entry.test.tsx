@@ -121,7 +121,7 @@ const heads = () => queryCardJumps(sidebar(), "第3章 青绫纸");
 async function deckWithin500ms() {
   await waitFor(
     () => {
-      const deck = within(capsule()).getByRole("group", { name: "批阅这一条" });
+      const deck = within(capsule()).getByRole("group", { name: "批阅" });
       for (const name of ["应用", "放弃", "继续抽卡"]) {
         expect(within(deck).getByRole("button", { name })).toBeInTheDocument();
       }

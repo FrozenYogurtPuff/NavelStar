@@ -28,7 +28,7 @@ vi.mock("../CopyButton", async (importOriginal) => {
   return { ...actual, CopyButton: vi.fn(actual.CopyButton) };
 });
 /*
-  已处理的卡 ↗（作者 10-29，单子 order-fe-card-jump-diff）两个模块探针：走的是「看当时的改动」那一路（`liveThenTargetOf`，真实现照跑），不是在侧栏里滚到它
+  已处理的卡 ↗（作者 10-29，单子 order-fe-card-jump-diff）两个模块探针：走的是「查看历史修改」那一路（`liveThenTargetOf`，真实现照跑），不是在侧栏里滚到它
   （`revealProposedItem`，同样包真实现）。
 */
 vi.mock("../liveThen", async (importOriginal) => {
@@ -330,7 +330,7 @@ describe("点卡身展开 / 收起；卡头 ↗ 做原来点卡身那一件", ()
   const shell = (itemId: string) => sidebar().querySelector(`[data-proposed-item-id="${itemId}"]`);
   const expandButton = (itemId: string) => card(itemId).querySelector("[data-card-expand]") as HTMLElement;
 
-  it("卡头右侧从左到右「复制」「↗」；待处理的 ↗ 悬停「在正文里看这一处」，已处理的「看当时的改动」（~~「滚到这条」~~）", async () => {
+  it("卡头右侧从左到右「复制」「↗」；待处理的 ↗ 悬停「在正文里看这一处」，已处理的「查看历史修改」（~~「滚到这条」~~）", async () => {
     await ready();
     const tools = (itemId: string) =>
       [...(card(itemId).querySelector("[data-card-tools]") as HTMLElement).querySelectorAll("button")].map((button) => [
@@ -343,7 +343,7 @@ describe("点卡身展开 / 收起；卡头 ↗ 做原来点卡身那一件", ()
     ]);
     expect(tools("a")).toEqual([
       ["复制这条提议", "复制这条提议"],
-      ["看当时的改动", "看当时的改动"],
+      ["查看历史修改", "查看历史修改"],
     ]);
     // ↗ 是章树上「去故事计划」那一颗的记号（`Glyph` 的 `arrow`）；28px、不靠悬停显形。
     const jump = card("d").querySelector("[data-card-jump]") as HTMLElement;
@@ -404,7 +404,7 @@ describe("点卡身展开 / 收起；卡头 ↗ 做原来点卡身那一件", ()
     probeFlash();
     vi.mocked(liveThenTargetOf).mockClear();
     vi.mocked(revealProposedItem).mockClear();
-    const jump = within(card("a")).getByRole("button", { name: "看当时的改动" });
+    const jump = within(card("a")).getByRole("button", { name: "查看历史修改" });
     expect(jump).toHaveAttribute("aria-pressed", "false");
     await act(async () => fireEvent.click(jump));
 
@@ -420,16 +420,16 @@ describe("点卡身展开 / 收起；卡头 ↗ 做原来点卡身那一件", ()
 
     const capsule = document.querySelector("[data-live-recalled]") as HTMLElement;
     expect(capsule).toHaveAttribute("data-live-recalled", "adopted");
-    expect(capsule.textContent).toContain("已采纳 · 当时的改动");
+    expect(capsule.textContent).toContain("历史修改 · 已采纳");
     // 位置是当时的那一句：正文抬头下面那一行说（胶囊那一段窄，摆不下，悬停那一句看得到）。
-    expect(screen.getByText(/这一处后来改过，位置是当时的/)).toBeInTheDocument();
-    expect(capsule.querySelector("[data-live-recalled-label]")?.getAttribute("title")).toContain("这一处后来改过，位置是当时的");
+    expect(screen.getByText(/这里后来又改过，显示的是当时的位置/)).toBeInTheDocument();
+    expect(capsule.querySelector("[data-live-recalled-label]")?.getAttribute("title")).toContain("这里后来又改过，显示的是当时的位置");
     expect(capsule.querySelector("[data-live-deck]")).toBeNull();
     for (const name of ["应用", "放弃", "撤回", "上一处", "下一处"]) expect(within(capsule).queryByRole("button", { name })).toBeNull();
-    await waitFor(() => expect(within(card("a")).getByRole("button", { name: "看当时的改动" })).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(within(card("a")).getByRole("button", { name: "查看历史修改" })).toHaveAttribute("aria-pressed", "true"));
     expect(card("a")).not.toHaveAttribute("data-expanded");
 
-    fireEvent.click(within(card("a")).getByRole("button", { name: "看当时的改动" }));
+    fireEvent.click(within(card("a")).getByRole("button", { name: "查看历史修改" }));
     await waitFor(() => expect(screen.queryByLabelText("正文预览")).toBeNull());
     expect(document.querySelector("[data-live-recalled]")).toBeNull();
   });

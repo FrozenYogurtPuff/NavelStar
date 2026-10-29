@@ -68,7 +68,8 @@ export function LiveProgressCard() {
         <p data-live-panel-idle="" className="border-t border-[#ece3d8] px-3 py-2 text-[12px] leading-5 text-[#81766d]">
           {session.livePending === 0
             ? "这段对话里没有待处理的提议。"
-            : "还没进入 live mode：点右边栏正上方那一条里的「进入」，这里就列出要看的每一处。"}
+            : // ~~「还没进入 live mode：点右边栏正上方那一条里的「进入」，这里就列出要看的每一处。」~~（作者 10-29 文案自查，CONTROL 定）
+              "还没进入 live mode。点协作栏顶上的「进入」，这里列出要看的每一处。"}
         </p>
       )}
       {previewing && open && (

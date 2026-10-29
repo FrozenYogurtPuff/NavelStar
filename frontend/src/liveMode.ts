@@ -1,4 +1,4 @@
-import { STATUS_WORD, type CardStatus } from "./statusWords";
+import { HISTORY_WORD, STATUS_WORD, type CardStatus } from "./statusWords";
 
 /**
  * Live mode 的排队规则：哪一条提议什么时候亮、光标什么时候自己动。
@@ -690,8 +690,19 @@ export function liveIsLocked<T>(state: LiveState<T>): boolean {
  * 应用 / 放弃它，预览收了、这一步当场解开；有两条时处理掉眼前这一条，live 自己跳到下一条待处理的（作者 2026-09-27），照样画着、照样锁。
  * 「这一条」只在它是最后一条时说得对。`live-locked-menu.spec.ts` 两半各钉一条。
  */
-export function liveLockedStep(what: string): string {
-  return `live mode 正在看提议，先不能${what}：在胶囊上退出 live mode，或者把待处理的提议都处理完。`;
+export function liveLockedStep(what: string, recalled = false): string {
+  // 看历史修改时（已处理的卡 ↗，`recalled`）锁着的理由同一个，解法只剩退出：那时没有「把待处理的处理完」可言（CONTROL 10-29 定，分开说）。
+  if (recalled) return `${liveLockLead(true)}，先不能${what}。退出 live mode 再做。`;
+  // ~~「live mode 正在看提议，先不能…：在胶囊上退出 live mode，或者把待处理的提议都处理完。」~~——作者 10-29：文案自查（「能短就短」），CONTROL 定。
+  return `${liveLockLead(false)}，先不能${what}。退出 live mode，或者把待处理的提议处理完。`;
+}
+
+/**
+ * live 画着改动、作品锁着时，各处那一句的开头：在预览提议，还是在查看历史修改（已处理的卡 ↗，`Session.liveRecalled`）。大纲、故事线设置、笔记、浮窗、
+ * 上面那一句都从这里取，两种说法只写这一处（CONTROL 10-29：「看历史修改时那几句……分开说」）。~~「live mode 正在看提议」「live mode 正在正文上画改动」~~。
+ */
+export function liveLockLead(recalled: boolean): string {
+  return recalled ? `正在查看${HISTORY_WORD}` : "正在预览提议";
 }
 
 /** 光标停着的那一处，画不画得出来都算。没有光标是 `null`。 */

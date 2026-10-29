@@ -349,7 +349,7 @@ describe("跑着的时候", () => {
       expect(button).toBeDisabled();
       expect(button).toHaveAttribute("title", AUTO_RUNNING_TITLE);
     }
-    for (const name of ["应用", "放弃", "一次同意到这一条"]) {
+    for (const name of ["应用", "放弃", "连同前面的一起同意"]) {
       const button = within(capsule()).getByRole("button", { name });
       expect(button, name).toBeDisabled();
       expect(button).toHaveAttribute("title", AUTO_RUNNING_TITLE);

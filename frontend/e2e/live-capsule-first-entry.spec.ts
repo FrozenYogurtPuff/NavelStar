@@ -58,7 +58,7 @@ async function freshConversation(page: Page, ready: (sidebar: ReturnType<Page["g
 async function deckWithin500ms(page: Page, at: string) {
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   await expect(capsule.locator("span.tabular-nums")).toHaveText(at, { timeout: 500 });
-  const deck = capsule.getByRole("group", { name: "批阅这一条" });
+  const deck = capsule.getByRole("group", { name: "批阅" });
   for (const name of ["应用", "放弃", "继续抽卡"]) {
     await expect(deck.getByRole("button", { name, exact: true })).toBeVisible({ timeout: 500 });
   }

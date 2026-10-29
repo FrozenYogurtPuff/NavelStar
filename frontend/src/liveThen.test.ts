@@ -4,7 +4,7 @@ import type { WorkText } from "./changeList";
 import { liveThenTargetOf, type LiveThen } from "./liveThen";
 
 /**
- * 已处理的卡 ↗「看当时的改动」（作者 10-29：「之前不是说，已经放弃的卡片也应该能显示当时的diff么」「所以点击↗ 的时候应该跳转到当时的diff」；单子
+ * 已处理的卡 ↗「查看历史修改」（作者 10-29：「之前不是说，已经放弃的卡片也应该能显示当时的diff么」「所以点击↗ 的时候应该跳转到当时的diff」；单子
  * order-fe-card-jump-diff）在主界面上画哪一份、落在哪儿。判据都落在**画出来的那两份**上：底（`chapterText`）和底里那一截换成 `paint.text` 之后的
  * 「后」——正文预览就是拿这两份比出红绿的（`session.tsx` 的 `changePreview`）。
  */

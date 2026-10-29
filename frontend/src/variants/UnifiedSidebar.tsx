@@ -219,7 +219,7 @@ export function SidebarBanner({
  * 只在真浏览器（5174，作者的真书，没有预览的常态）上量过：抬头外层 div 的
  * `getBoundingClientRect().height` **改前 53.5px → 改后 45.5px**，少掉的正好是
  * `mt-2` 的 8px；有预览的时候这一格照旧出来，`display` 是 `block`、高 74px，里头就是
- * 「⚠ 正在应用变更清单预览 / 退出预览」，抬头 135.5px。
+ * 「正在预览提议 / 退出预览」（~~「⚠ 正在应用变更清单预览」~~，10-29 改字），抬头 135.5px。
  * **没有为了凑一条守卫，写一条在 jsdom 里「看起来在守」实则永远绿的测试。**
  */
 export function SidebarHeader({

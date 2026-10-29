@@ -175,8 +175,8 @@ test("提议卡：卡头「复制」「↗」；点卡身只展开 / 收起、�
   // 卡上画的是它记下的 A → B（已采纳的照采纳记录画），书里是 C。
   await expect(card(page)).toContainText(B);
   await expect(card(page)).not.toContainText(C);
-  // 已处理的 ↗ 是「看当时的改动」（~~「滚到这条」~~，作者 10-29：进 live 看当时的 diff，`card-jump-diff.spec.ts`）。
-  await expect(card(page).locator("[data-card-jump]")).toHaveAccessibleName("看当时的改动");
+  // 已处理的 ↗ 是「查看历史修改」（~~「滚到这条」~~，作者 10-29：进 live 看当时的 diff，`card-jump-diff.spec.ts`）。
+  await expect(card(page).locator("[data-card-jump]")).toHaveAccessibleName("查看历史修改");
 
   const copy = card(page).getByRole("button", { name: "复制这条提议" });
   expect(await copyBy(page, copy)).toBe(B);

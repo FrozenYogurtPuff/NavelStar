@@ -39,6 +39,8 @@ import {
   type DropSpot,
   type MenuChoice,
 } from "./NoteFolderControls";
+import { liveLockLead } from "../liveMode";
+import { useLiveLock } from "../session";
 import { usePicker } from "./PickerHost";
 import { LiveCharDiff, liveAddedClass, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { TreeList, useTreeListState, type TreeLiveLook } from "./TreeList";
@@ -77,8 +79,11 @@ import { TreeList, useTreeListState, type TreeLiveLook } from "./TreeList";
 /** 拖着一样东西停在一个折着的文件夹上这么久，它自己摊开（同 Finder / Apple Notes 的「弹簧文件夹」）。 */
 export const HOVER_EXPAND_MS = 600;
 
-/** live 锁着时那几颗按钮的提示。 */
-const LOCKED_TIP = "live mode 正在正文上画改动，先不能整理笔记";
+/**
+ * live 锁着时那几颗按钮的提示。~~「live mode 正在正文上画改动，先不能整理笔记」~~（作者 10-29 文案自查，CONTROL 定）：开头分预览提议 / 查看历史修改
+ * （`liveLockLead`）。
+ */
+const lockedTip = (recalled: boolean) => `${liveLockLead(recalled)}，先不能整理笔记`;
 
 /**
  * 「笔记」那一组能做的几样（`FloatWindows` 给，接的是 session 上的写入函数；新建笔记还要在当前标签页打开、光标落进正文）。不给就只能看、
@@ -246,6 +251,8 @@ export function FloatSidebar({
   /** live 正画着的那几层（`session.liveLayers`）：笔记那一组照它画绿影、红影、改动（G 单，`noteLiveOf`）。不给就不画。 */
   liveLayers?: readonly LiveLayer[];
 }) {
+  /** 锁着时那几颗的提示开头：预览提议，还是查看历史修改（`useLiveLock`）。 */
+  const liveLock = useLiveLock();
   const [families, setFamilies] = useState<ReadonlySet<string>>(new Set());
   const [fulltext, setFulltext] = useState(false);
   const kinds = useMemo(() => kindsOfFamilies(families), [families]);
@@ -517,7 +524,7 @@ export function FloatSidebar({
     <MenuButton
       reveal
       label={`「${name}」的更多操作`}
-      title={locked ? LOCKED_TIP : tip}
+      title={locked ? lockedTip(liveLock.recalled) : tip}
       disabled={locked}
       choices={choices}
       boundary={scrollRef}
@@ -550,7 +557,7 @@ export function FloatSidebar({
       return (
         <MenuButton
           label="新建"
-          title={locked ? LOCKED_TIP : "新建笔记或文件夹"}
+          title={locked ? lockedTip(liveLock.recalled) : "新建笔记或文件夹"}
           disabled={locked}
           choices={newChoices(notes, null)}
           boundary={scrollRef}
@@ -569,7 +576,7 @@ export function FloatSidebar({
         <MenuButton
           reveal
           label={`在「${name}」里新建`}
-          title={locked ? LOCKED_TIP : `在「${name}」里新建笔记或文件夹`}
+          title={locked ? lockedTip(liveLock.recalled) : `在「${name}」里新建笔记或文件夹`}
           disabled={locked}
           choices={newChoices(notes, folder.id)}
           boundary={scrollRef}

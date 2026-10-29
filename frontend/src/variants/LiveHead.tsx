@@ -17,7 +17,7 @@ import { LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { LAYER } from "../layers";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
-import { inkShade, inkWash, STATUS_WORD, type CardStatus } from "../statusWords";
+import { HISTORY_WORD, inkShade, inkWash, STATUS_WORD, type CardStatus } from "../statusWords";
 import { DrawerCaret, Glyph, SideArrow, Spinner } from "../ui";
 import { imeComposing } from "../ime";
 import { DiffViewPicker, useDiffViewOnPage } from "./DiffViewPicker";
@@ -454,7 +454,7 @@ export function LiveBar() {
   const locked = applying !== null || ui.running;
 
   /*
-    ✓✓「一次同意到这一条」（作者 2026-09-27：「✓ 后面再加一个 重叠的 ✓ icon按钮……表示从开始到现在的都一次性同意」）：队列里第 1 处
+    ✓✓「连同前面的一起同意」（~~「一次同意到这一条」~~，10-29 改名）（作者 2026-09-27：「✓ 后面再加一个 重叠的 ✓ icon按钮……表示从开始到现在的都一次性同意」）：队列里第 1 处
     到光标停着的这一处（含）之间**还待处理**的那几条，按队列先后逐条采纳；已决策的跳过。「待处理」照队列那一格的状态
     （`liveProgress` 的 `status`，和卡上「待处理 X」同一个口径）。光标没停在哪一处（`at` 是 0）就是一条都没有。
   */
@@ -1118,13 +1118,16 @@ function StepButton({ label, glyph, onClick }: { label: string; glyph: string; o
  *
  * 多选开着时（`batch`）作用于选中的那几条：名字跟着换成「应用选中的 3 条」，一条没选时按不下去；✓✓ 和撤销不摆（见 `DeckBatch`）。
  */
-/** 已处理的卡 ↗ 进来、看它当时的改动时胶囊上那一句（作者 10-29）。状态词同卡上那颗 badge（`STATUS_WORD`）：已采纳的是当时写进去的那一笔，别的是当时提的。 */
+/**
+ * 已处理的卡 ↗ 进来时胶囊上那一句（作者 10-29）：「历史修改 · 已采纳」。状态词同卡上那颗 badge（`STATUS_WORD`）。~~「已采纳 · 当时的改动」/「已拒绝 · 当时提的」~~
+ * ——作者 10-29：「正在看这一条当时的改动太拗口了：正在查看历史修改 即可」，CONTROL 照这一句定。
+ */
 export function recalledLabel(outcome: Exclude<CardStatus, "pending" | "failed">): string {
-  return `${STATUS_WORD[outcome]} · ${outcome === "adopted" ? "当时的改动" : "当时提的"}`;
+  return `${HISTORY_WORD} · ${STATUS_WORD[outcome]}`;
 }
 
 /** 今天的章里那一处后来改过、找不到了，照当时的画、位置是当时的（`LiveThen.moved`）。 */
-export const RECALLED_MOVED_NOTE = "这一处后来改过，位置是当时的";
+export const RECALLED_MOVED_NOTE = "这里后来又改过，显示的是当时的位置";
 
 /**
  * 正看着一张**已处理**的卡当时的改动（卡上 ↗，作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」）：胶囊条还是 live 那一段
@@ -1198,7 +1201,7 @@ function DeckButtons({
   dialog: DeckDialog;
   onDialog: (next: DeckDialog) => void;
   batch: DeckBatch | null;
-  /** ✓✓「一次同意到这一条」：范围、条数、提示都在抬头那一层算好，这里只摆。 */
+  /** ✓✓「连同前面的一起同意」（~~「一次同意到这一条」~~，10-29 改名）：范围、条数、提示都在抬头那一层算好，这里只摆。 */
   checkAll: { count: number; title: string; disabled: boolean; onClick: () => void };
 }) {
   if (batch !== null) {
@@ -1241,7 +1244,8 @@ function DeckButtons({
   */
   const locked = elsewhere || (deck !== null && (deck.busy || deck.working !== null));
   return (
-    <span data-live-deck="" role="group" aria-label="批阅这一条" className="flex shrink-0 items-center">
+    // ~~「批阅这一条」~~（作者 10-29 文案自查，CONTROL 定）
+    <span data-live-deck="" role="group" aria-label="批阅" className="flex shrink-0 items-center">
       {/*
         正在采纳的那一条（`working`）：「应用」照样摆着、转圈——写进作品那一拍它判不成「可应用」，入口是空的，按钮却不该跟着消失。
         作者改的字还没存上（`unsaved`）：同样摆着，灰掉、悬停说为什么，和卡上那颗一样（CONTROL 10-16；~~不摆~~：一边打字一边忽隐忽现）。
@@ -1257,11 +1261,12 @@ function DeckButtons({
         />
       )}
       {/*
-        紧跟在 ✓ 后面（光标这一条已经有结论、没有 ✓ 时，它就排头一颗）。名字固定（「一次同意到这一条」），悬停提示说范围和条数；一条都
+        紧跟在 ✓ 后面（光标这一条已经有结论、没有 ✓ 时，它就排头一颗）。名字固定（「连同前面的一起同意」（~~「一次同意到这一条」~~，10-29 改名）），悬停提示说范围和条数；一条都
         没有时灰掉，提示「这之前没有待处理的了」。**不弹确认框**（CONTROL 09-27 定：每一条事后都能撤回）。
       */}
       <DeckButton
-        label="一次同意到这一条"
+        // ~~「一次同意到这一条」~~（作者 10-29 文案自查，CONTROL 定：「连同前面的一起同意」）
+        label="连同前面的一起同意"
         title={checkAll.title}
         glyph={<Glyph name="checkAll" />}
         disabled={checkAll.disabled}
