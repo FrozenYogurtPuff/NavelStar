@@ -283,7 +283,7 @@ def _write_export(target: Path) -> None:
 
 
 def export_all() -> tuple[Path, str]:
-    """导出全部：一份临时的 zip（调用方用完删掉）和下载时的文件名。"""
+    """导出全部：一份临时的 zip 和下载时的文件名。zip 归调用方删：``prepare_export`` 记下它，到点 / 下一次导出 / 程序退出时删。"""
     with one_at_a_time():
         stamp = datetime.now().astimezone()
         descriptor, name = tempfile.mkstemp(prefix="navelstar-migration-", suffix=".zip")
