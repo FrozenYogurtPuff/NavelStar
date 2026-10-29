@@ -7344,7 +7344,7 @@ export function WriteSurface() {
               }
               hasCaret={selection !== null}
               onPaste={pasteAtCaret}
-              // 「复制本章全文」：屏幕上这一章此刻的那一份（`useChapter` 的 `text`，草稿优先），点的那一刻取。
+              // 没选的时候那颗复制复制的全文（~~「复制本章全文」那一颗~~，10-29 两颗合成一颗）：屏幕上这一章此刻的那一份（`useChapter` 的 `text`，草稿优先），点的那一刻取。
               chapterText={() => text}
               onOpenVersions={() => {
                 // ~~画着影子的时候不开（L8）：还原换掉的是整部作品，理由同顶栏那三颗。~~ 同顶栏作品菜单那几颗（作者 10-14「毫无

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLIPBOARD_EMPTY,
   CLIPBOARD_READ_DENIED,
-  CLIPBOARD_WRITE_DENIED,
+  COPY_CHAPTER_LABEL,
+  COPY_SELECTION_LABEL,
 } from "./ManuscriptToolbar";
 import { work } from "./fixture";
 import { SessionProvider } from "./session";
@@ -13,13 +14,13 @@ import { selectManuscriptRange } from "./test-setup";
 /**
  * 正文上头那条编辑按钮条，接到真正的创作页上。
  *
- * 这个文件问的是**接线**：八颗按钮（~~七颗~~，10-28 加了「复制本章全文」）各自作用在什么上、什么时候按不动、按不动的那几颗
+ * 这个文件问的是**接线**：七颗按钮（~~八颗~~：10-28 加了「复制本章全文」，10-29 两颗复制合成一颗）各自作用在什么上、什么时候按不动、按不动的那几颗
  * 为什么按不动。撤销那摞快照自己的算术在 `draftHistory.test.ts`，查找那一条的行为在
  * `findReplace.test.tsx`，这里不重复。
  *
  * 剪贴板那两颗是这条按钮条上唯一**真的会失败**的：`navigator.clipboard` 在 jsdom 里
  * 根本不存在，在浏览器里也可能被拒。所以这里几种情况各钉一条——**失败必须在屏幕上
- * 说出来**。静默失败最贵：作者以为粘上了，接着往下写。
+ * 说出来**（粘贴在这一条下面说一句；复制在按钮上换成 ✕「复制失败」，同各处那一颗）。静默失败最贵：作者以为粘上了，接着往下写。
  */
 
 const json = (status: number, body: unknown) =>
@@ -154,8 +155,8 @@ describe("正文按钮条 · 摆在哪、有哪几颗", () => {
     /*
      * 读 `aria-label` 不读 `textContent`：图标化之后 `textContent` 是一串记号，
      * 断言那几个记号等于把这道闸门变成「图标别改」——那不是要钉的东西。要钉的是
-     * **八颗、就这八件事、按这个顺序**（~~七颗~~，10-28 加了「复制本章全文」）。名字一个不改：少一颗、多一颗、换个次序，
-     * 这一条都要红。
+     * **七颗、就这七件事、按这个顺序**（~~八颗~~：10-28 加了「复制本章全文」，10-29 两颗复制合成一颗、和粘贴一起挪到「字」后面）。名字一个不改：
+     * 少一颗、多一颗、换个次序，这一条都要红。刚打开一章没选区，复制那一颗叫「复制本章全文」。
      */
     const names = within(toolbar())
       .getAllByRole("button")
@@ -164,15 +165,14 @@ describe("正文按钮条 · 摆在哪、有哪几颗", () => {
       "撤销",
       "重做",
       "章内查找",
-      "复制",
-      // 作者 10-28（「所有正文工具栏，都要添加一个复制全部的icon」；单子 order-fe-copy-everywhere 第 5 条）：复制这一章此刻的全文，排在复制选区那一颗旁边。
-      "复制本章全文",
-      "粘贴",
       // 2026-09-20 加的（作者：「可以在一些工具栏添加一些排版设置」）。它**改的是怎么
       // 画，不是正文里的字**——和上面那句「一颗改字样子的都没有」不冲突：加粗斜体会往
       // 正文里写样式，排版只改这块屏幕怎么显示，取出来的字一个不变（判据在
       // `appearance.test.tsx`）。
       "排版设置",
+      // 作者 10-29：「合并成一个吧，但是复制和粘贴位置改到最后，icon也用新的。没有选中的时候，默认复制全部。」（~~「复制」「复制本章全文」两颗挨着查找~~）
+      COPY_CHAPTER_LABEL,
+      "粘贴",
       "查看历史版本",
     ]);
 
@@ -263,32 +263,102 @@ describe("正文按钮条 · 撤销 / 重做", () => {
   });
 });
 
-describe("正文按钮条 · 复制", () => {
-  it("没选区就按不动，选中一段之后活过来", () => {
+/*
+ * ~~「没选区就按不动，选中一段之后活过来」「浏览器不让写的时候，当场说一句人话」（`CLIPBOARD_WRITE_DENIED`）~~：作者 10-29 两颗复制合成一颗——一直点得动，
+ * 没选复制全文；写不进去按钮上换成 ✕「复制失败」，同各处那一颗（单子 order-fe-copy-everywhere-fix2）。
+ */
+describe("正文按钮条 · 复制（一颗：选着一段复制那一段，没选复制全文）", () => {
+  /** 名字「复制」开头的那几颗：只该有一颗。 */
+  const copyKeys = () =>
+    within(toolbar())
+      .getAllByRole("button")
+      .filter((node) => (node.getAttribute("aria-label") ?? "").startsWith("复制"));
+
+  /** 那一颗，按记号认（点过以后名字换成「已复制」，按名字认不出它）。 */
+  const copyKey = () => toolbar().querySelector("[data-copy-button]");
+
+  /** 装一个记下写进去什么的剪贴板。 */
+  const writable = () => {
+    const writeText = vi.fn(async () => undefined);
+    setClipboard({ writeText });
+    return writeText;
+  };
+
+  it("只有一颗，是各处那一颗（`CopyButton`，两个叠着的方块）；没选区也按得动、叫「复制本章全文」，选中一段换成「复制选中的字（⌘C）」", () => {
     openWriteSurface();
-    expect(key("复制")).toBeDisabled();
+    expect(copyKeys()).toHaveLength(1);
+    const [copy] = copyKeys();
+    expect(copy).toBe(copyKey());
+    expect(copy.querySelector('svg[data-icon="copy"]')).not.toBeNull();
+    expect(copy).not.toBeDisabled();
+    expect(copy).toHaveAccessibleName(COPY_CHAPTER_LABEL);
+    expect(copy).toHaveAttribute("title", COPY_CHAPTER_LABEL);
 
     selectRange(editorBox(), 0, 4);
-    expect(key("复制")).not.toBeDisabled();
+    expect(copyKeys()).toHaveLength(1);
+    expect(copyKeys()[0]).toHaveAccessibleName(COPY_SELECTION_LABEL);
+    expect(copyKeys()[0]).toHaveAttribute("title", COPY_SELECTION_LABEL);
+    expect(copyKeys()[0]).not.toBeDisabled();
   });
 
-  it("按下去写进剪贴板的就是选中的那几个字", async () => {
+  it("选中一段：写进剪贴板的就是选中的那几个字，按钮换成 ✓「已复制」", async () => {
     openWriteSurface();
     const editor = editorBox();
     const wanted = (editor.textContent ?? "").slice(0, 4);
     selectRange(editor, 0, 4);
+    const writeText = writable();
 
-    const writeText = vi.fn(async () => undefined);
-    setClipboard({ writeText });
-
-    fireEvent.click(key("复制"));
+    fireEvent.click(key(COPY_SELECTION_LABEL));
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     expect(writeText).toHaveBeenCalledWith(wanted);
+    await waitFor(() => expect(copyKey()).toHaveAttribute("data-copy-state", "copied"));
+    expect(copyKey()).toHaveAccessibleName("已复制");
     // 顺手的：没出错就不该冒出那句提示。
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("浏览器不让写的时候，当场说一句人话", async () => {
+  it("没选：写进剪贴板的是这一章此刻编辑器里的全文，含刚打的还没存下去的字", async () => {
+    openWriteSurface();
+    const editor = editorBox();
+    const typed = `${editor.textContent ?? ""}\n\n他把灯吹了。`;
+    editor.textContent = typed;
+    fireEvent.input(editor);
+    const writeText = writable();
+
+    fireEvent.click(key(COPY_CHAPTER_LABEL));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText).toHaveBeenCalledWith(typed);
+  });
+
+  /*
+   * 点按钮那一下正文失焦，原生选区可能已经不在正文里了（先点过协作栏的框：浏览器把选区搬进那个框）。这时正文那层浮层还画着选中的那一段、名字还是「复制选中
+   * 的字」，复制的就得是那一段——用会话上记着的那一份，不在点的那一刻去读原生选区（读到的是空，就成了复制全文）。
+   */
+  it("选中一段以后焦点、原生选区搬到了别处的框里，再点：复制的照旧是选着的那一段", async () => {
+    openWriteSurface();
+    const editor = editorBox();
+    const wanted = (editor.textContent ?? "").slice(2, 7);
+    selectRange(editor, 2, 7);
+    const elsewhere = document.createElement("textarea");
+    elsewhere.value = "协作栏里打的字";
+    document.body.appendChild(elsewhere);
+    try {
+      elsewhere.focus();
+      fireEvent.blur(editor);
+      window.getSelection()?.removeAllRanges();
+      elsewhere.select();
+      expect(window.getSelection()?.toString() ?? "").not.toContain(wanted);
+      const writeText = writable();
+
+      fireEvent.click(key(COPY_SELECTION_LABEL));
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect(writeText).toHaveBeenCalledWith(wanted);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
+  it("浏览器不让写（`writeText` 被拒、也没有 `execCommand`）：按钮上换成 ✕「复制失败」，同各处那一颗；这一条下面不冒那句提示", async () => {
     openWriteSurface();
     selectRange(editorBox(), 0, 4);
     setClipboard({
@@ -297,18 +367,26 @@ describe("正文按钮条 · 复制", () => {
       }),
     });
 
-    fireEvent.click(key("复制"));
-    await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        CLIPBOARD_WRITE_DENIED,
-      ),
-    );
-    // 那句话里得有作者能照做的一步，不是「操作失败」。
-    expect(CLIPBOARD_WRITE_DENIED).toContain("⌘C");
+    fireEvent.click(key(COPY_SELECTION_LABEL));
+    await waitFor(() => expect(copyKey()).toHaveAttribute("data-copy-state", "failed"));
+    expect(copyKey()).toHaveAccessibleName("复制失败");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });
 
 describe("正文按钮条 · 粘贴", () => {
+  it("图标是画的剪贴板（`data-icon=\"paste\"`），不是字符 ⧈；和复制那一颗同一套（同一个 16×16 框、线宽 1.5）；悬停「粘贴（⌘V）」照旧", () => {
+    openWriteSurface();
+    const icon = key("粘贴").querySelector('svg[data-icon="paste"]');
+    expect(icon, "粘贴那一颗不是画的").not.toBeNull();
+    expect(key("粘贴").textContent).not.toMatch(/[⧈⧉]/);
+    expect(key("粘贴")).toHaveAttribute("title", "粘贴（⌘V）");
+    const copyIcon = key(COPY_CHAPTER_LABEL).querySelector("svg");
+    for (const attribute of ["viewBox", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill", "class"]) {
+      expect(icon?.getAttribute(attribute), attribute).toBe(copyIcon?.getAttribute(attribute));
+    }
+  });
+
   it("没有光标就按不动", () => {
     openWriteSurface();
     expect(key("粘贴")).toBeDisabled();

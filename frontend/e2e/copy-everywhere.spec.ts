@@ -77,13 +77,14 @@ async function shoot(page: Page, target: Locator, name: string, hover = false): 
 
 /**
  * 点那一颗「复制」，等它换成 ✓，读剪贴板。点之前先给那一颗钉一个记号再认它：点完它的名字换成「已复制」，按名字找的那个定位器就认不出它了（1.5 秒后
- * 换回来才又认得，读到的是换回来以后的样子）。
+ * 换回来才又认得，读到的是换回来以后的样子）。同一颗接着再点：先等它从上一次的 ✓ 回到平时，不然「换成 ✓」那一步一上来就过、读到的是还没写进去的剪贴板。
  */
 async function copyBy(page: Page, button: Locator): Promise<string> {
   await page.evaluate(() => navigator.clipboard.writeText(""));
   await button.evaluate((node) => node.setAttribute("data-copy-probe", ""));
   const pinned = page.locator("[data-copy-probe]");
   try {
+    await expect(pinned).toHaveAttribute("data-copy-state", "idle");
     await pinned.click();
     await expect(pinned).toHaveAttribute("data-copy-state", "copied");
     await expect(pinned).toHaveAccessibleName("已复制");
@@ -214,7 +215,29 @@ test("作者气泡右下角复制原话；AI 回答右下角（和用量那一�
   await shoot(page, foot, "6-reply-copied.png");
 });
 
-test("正文工具栏「复制本章全文」：编辑器里此刻的全文，含刚打的还没存下去的字；历史版本里那一处「复制」复制改完以后的样子", async ({
+/**
+ * 正文工具栏那一颗复制（作者 10-29：「合并成一个吧，但是复制和粘贴位置改到最后，icon也用新的。没有选中的时候，默认复制全部。」；单子
+ * order-fe-copy-everywhere-fix2）：在正文里选一段（照浏览器里拖出来的那样落一个原生选区，正文那一层照常报上来）。
+ */
+async function selectInEditor(page: Page, words: string): Promise<void> {
+  await page.getByRole("textbox", { name: "章节正文" }).evaluate((editor, wanted) => {
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const at = node.textContent?.indexOf(wanted) ?? -1;
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + wanted.length);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      return;
+    }
+    throw new Error(`正文里没有「${wanted}」`);
+  }, words);
+}
+
+test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）：选着一段复制那一段（点之前焦点去了协作栏的框也一样），没选复制编辑器里此刻的全文、含刚打的还没存下去的字；历史版本里那一处「复制」复制改完以后的样子", async ({
   page,
   world,
   context,
@@ -229,20 +252,58 @@ test("正文工具栏「复制本章全文」：编辑器里此刻的全文，�
   await expect(editor).toContainText(CHAPTER.split("\n")[2]);
 
   const toolbar = page.getByRole("toolbar", { name: "正文编辑" });
-  const copy = toolbar.getByRole("button", { name: "复制本章全文" });
-  // 同一排一样大（36px），排在复制选区那一颗后面。
-  const names = await toolbar.getByRole("button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
-  expect(names.indexOf("复制本章全文")).toBe(names.indexOf("复制") + 1);
-  const [copyBox, undoBox] = [await copy.boundingBox(), await toolbar.getByRole("button", { name: "撤销" }).boundingBox()];
-  expect([copyBox!.width, copyBox!.height]).toEqual([undoBox!.width, undoBox!.height]);
+  const copy = toolbar.locator("[data-copy-button]");
+  const paste = toolbar.getByRole("button", { name: "粘贴", exact: true });
+  // 名字「复制」开头的只一颗，是各处那一颗；先后：…「字」、复制、粘贴，历史版本最后。
+  const names = await toolbar.getByRole("button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label") ?? ""));
+  expect(names.filter((name) => name.startsWith("复制"))).toEqual(["复制本章全文"]);
+  await expect(copy).toHaveCount(1);
+  await expect(copy).toHaveAccessibleName("复制本章全文");
+  await expect(copy).toBeEnabled();
+  const at = names.indexOf("排版设置");
+  expect(names.slice(at)).toEqual(["排版设置", "复制本章全文", "粘贴", "查看历史版本"]);
+  // 两颗一样大、同一排（竖直中心差不过 1px），都在「字」右边；同一排别的按钮也是这么大（36px）。
+  const [copyBox, pasteBox, typeBox, undoBox] = await Promise.all(
+    [copy, paste, toolbar.getByRole("button", { name: "排版设置" }), toolbar.getByRole("button", { name: "撤销" })].map(async (one) => (await one.boundingBox())!),
+  );
+  expect([copyBox.width, copyBox.height]).toEqual([pasteBox.width, pasteBox.height]);
+  expect([copyBox.width, copyBox.height]).toEqual([undoBox.width, undoBox.height]);
+  expect(Math.abs(copyBox.y + copyBox.height / 2 - (pasteBox.y + pasteBox.height / 2))).toBeLessThanOrEqual(1);
+  expect(copyBox.x).toBeGreaterThanOrEqual(typeBox.x + typeBox.width);
+  expect(pasteBox.x).toBeGreaterThanOrEqual(copyBox.x + copyBox.width);
+  await expect(paste.locator('svg[data-icon="paste"]')).toHaveCount(1);
+  await shoot(page, toolbar, "7-toolbar.png");
 
-  // 末尾打几个字，立刻复制：那一下还没存下去（存是防抖的），复制到的是编辑器里那一份。
+  // 末尾打几个字，立刻复制（没选）：那一下还没存下去（存是防抖的），复制到的是编辑器里那一份。
   await editor.click();
   await page.keyboard.press("End");
   await editor.pressSequentially("他推开门。");
+  await expect(copy).toHaveAccessibleName("复制本章全文");
+  expect(await copyBy(page, copy)).toBe(`${CHAPTER}他推开门。`);
+
+  // 选一段：名字换成「复制选中的字（⌘C）」，复制得那一段。
+  const words = "沈砚还在门洞下";
+  await selectInEditor(page, words);
+  await expect(copy).toHaveAccessibleName("复制选中的字（⌘C）");
+  await expect(copy).toHaveAttribute("title", "复制选中的字（⌘C）");
+  await copy.hover();
+  const strip = (await toolbar.boundingBox())!;
+  const shot = { x: strip.x, y: strip.y, width: strip.width, height: strip.height + 120 };
+  await page.screenshot({ path: resolve(SHOTS, "7a-toolbar-selected-hover.png"), clip: shot, animations: "disabled" });
+  expect(await copyBy(page, copy)).toBe(words);
+  await page.screenshot({ path: resolve(SHOTS, "7b-toolbar-copied.png"), clip: shot, animations: "disabled" });
+
+  // 点之前焦点去了协作栏的框（浏览器把原生选区搬进那个框）：正文那层浮层还画着那一段，名字照旧，复制的照旧是那一段——不是全文。
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).click();
+  await expect(copy).toHaveAccessibleName("复制选中的字（⌘C）");
+  expect(await copyBy(page, copy)).toBe(words);
+
+  // 取消选区（在正文里点一下，落一个光标）：名字回到「复制本章全文」，复制得全文、含刚打的字。
+  await editor.click();
+  await page.keyboard.press("End");
+  await expect(copy).toHaveAccessibleName("复制本章全文");
   const copied = await copyBy(page, copy);
   expect(copied).toBe(`${CHAPTER}他推开门。`);
-  await shoot(page, toolbar, "7-toolbar-copied.png");
   await expect.poll(() => readChapterTextFromDisk(world.packagePath, "青绫纸"), { timeout: 15_000 }).toBe(copied);
 
   // 历史版本：「当前」自最近一份以来改了什么，展开这一章，正文那一格右上角那一颗复制的是改完以后（现在）的那一份。

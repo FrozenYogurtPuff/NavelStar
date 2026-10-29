@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { copyText } from "./copy";
 
 /**
@@ -85,17 +85,7 @@ export function CopyButton({
 /** 两个叠着的圆角方块（后面那一块只露左上那一截）；成了是 ✓，不成是 ✕。16×16，线宽 1.5（同 `FullscreenIcon`）。 */
 function CopyIcon({ state }: { state: CopyState }) {
   return (
-    <svg
-      aria-hidden="true"
-      data-icon={state === "copied" ? "copied" : state === "failed" ? "copy-failed" : "copy"}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="h-4 w-4"
-    >
+    <LineIcon name={state === "copied" ? "copied" : state === "failed" ? "copy-failed" : "copy"}>
       {state === "copied" ? (
         <path d="M3.2 8.6l3.1 3.1 6.5-7.4" />
       ) : state === "failed" ? (
@@ -106,6 +96,38 @@ function CopyIcon({ state }: { state: CopyState }) {
           <path d="M3.1 10.5A1.6 1.6 0 0 1 1.5 8.9V3.1A1.6 1.6 0 0 1 3.1 1.5h5.8a1.6 1.6 0 0 1 1.6 1.6" />
         </>
       )}
+    </LineIcon>
+  );
+}
+
+/**
+ * 粘贴：一块剪贴板（板子 + 顶上夹子），照复制那一颗的画法画——同一个 16×16、线宽 1.5、圆角 1.6，两颗在正文工具栏里挨着摆，是一套（作者 10-29：「复制和粘贴
+ * 位置改到最后，icon也用新的」；~~字符 ⧈~~）。板子顶边在夹子中腰断开，夹子压在上面。
+ */
+export function PasteIcon() {
+  return (
+    <LineIcon name="paste">
+      <path d="M10.5 2.75h1.4a1.6 1.6 0 0 1 1.6 1.6v8.55a1.6 1.6 0 0 1-1.6 1.6H4.1a1.6 1.6 0 0 1-1.6-1.6V4.35a1.6 1.6 0 0 1 1.6-1.6h1.4" />
+      <rect x="5.5" y="1.5" width="5" height="2.5" rx="0.8" />
+    </LineIcon>
+  );
+}
+
+/** 这一套线条图标的那一层框：16×16、线条、线宽 1.5、圆头圆角，`data-icon` 记是哪一个。 */
+function LineIcon({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <svg
+      aria-hidden="true"
+      data-icon={name}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="h-4 w-4"
+    >
+      {children}
     </svg>
   );
 }

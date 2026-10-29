@@ -260,12 +260,38 @@ describe("复制的字对", () => {
     expect(text).not.toContain(B);
   });
 
-  it("正文工具栏：这一章此刻编辑器里的全文，含没存下去的字", async () => {
+  /*
+   * 作者 10-29：「合并成一个吧……没有选中的时候，默认复制全部。」（单子 order-fe-copy-everywhere-fix2；~~「复制本章全文」另一颗、复制选区那一颗自己写~~）
+   * 工具栏里名字「复制」开头的只一颗，是那一个组件；选着一段复制那一段，没选复制全文。
+   */
+  it("正文工具栏：只一颗复制（`CopyButton`）；没选复制这一章此刻编辑器里的全文（含没存下去的字），选着一段复制那一段", async () => {
     const session = await ready();
     const typed = `${nowChapter3}\n他把灯芯又挑了一次。`;
     act(() => session().setDraftText("c3", typed));
     const toolbar = screen.getByRole("toolbar", { name: "正文编辑" });
-    expect(await copied(within(toolbar).getByRole("button", { name: "复制本章全文" }))).toBe(typed);
+    const copies = () =>
+      within(toolbar)
+        .getAllByRole("button")
+        .filter((node) => (node.getAttribute("aria-label") ?? "").startsWith("复制"));
+    /** 工具栏里那一颗（点过以后名字是「已复制」，按名字认不出它，按记号认）。 */
+    const copyKey = () => {
+      const found = toolbar.querySelectorAll("[data-copy-button]");
+      expect(found).toHaveLength(1);
+      return found[0];
+    };
+    expect(copies()).toHaveLength(1);
+    expect(copies()[0]).toBe(copyKey());
+    expect(copyKey()).toHaveAccessibleName("复制本章全文");
+    expect(await copied(copyKey())).toBe(typed);
+
+    vi.mocked(CopyButton).mockClear();
+    const from = typed.indexOf(C);
+    act(() => session().setSelection({ from, to: from + C.length, text: C, paragraphIndex: 1 }));
+    // 刚点过还停在 ✓「已复制」：名字看那一个组件这一拍拿到的 `label`。
+    const labels = vi.mocked(CopyButton).mock.calls.map(([props]) => props.label);
+    expect(labels).toContain("复制选中的字（⌘C）");
+    expect(labels).not.toContain("复制本章全文");
+    expect(await copied(copyKey())).toBe(C);
   });
 });
 
