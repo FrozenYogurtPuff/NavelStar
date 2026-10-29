@@ -803,7 +803,13 @@ export type Session = {
    * 说（fe-frozen2 C）——那一刻失败横条已经跟着旧世界收掉了，卡上不说就没有一处说。
    */
   workGeneration: number;
+  /**
+   * 各页画的那一份书。**看历史修改时**（已采纳的卡 ↗，`recallChange` 带着 `then.work`，fix1）是在内存里把那一条撤掉之后那一份（`liveRevert.ts`）：主界面照
+   * 「它采纳之前」的样子摆，那一条当作待处理画在上面（作者 10-29「其它卡片同理」）。别的时候就是 `bookWork`。改书那几条路不读它（看的时候锁着）。
+   */
   planWork: Work;
+  /** 真的那一份书，看历史修改时也不换：协作栏的提议卡、判定那几处读它（卡上说的是现在的书，不是撤掉之后的样子）。 */
+  bookWork: Work;
   /**
    * 此刻 — which story time applies where the author is writing. Derived from
    * the caret, not stored: the world page reads it so that opening a card
@@ -870,7 +876,7 @@ export type Session = {
    *
    * 和 `toggleChangePreview` 一样，**点下去那一刻记下作者原来在哪**（哪一页、哪一章、正文滚到哪），熄掉、退出 live 以后回到那里。
    */
-  recallChange: (recall: { itemId: string; outcome: LiveOutcome; then: LiveThen }) => void;
+  recallChange: (recall: { itemId: string; outcome: LiveOutcome; then: LiveThen & { work?: Work } }) => void;
   /**
    * 正看着的那一条已处理的卡（`recallChange`）：它的结论、位置是不是当时的（`LiveThen.moved`）。胶囊照它换成「只能看」那一档。没在看是 `null`。
    */
@@ -2395,6 +2401,8 @@ function SessionState({
   const [manuscriptRestore, setManuscriptRestore] = useState<{ chapterId: string; top: number; requestId: number } | null>(null);
   /** 正看着的那一条已处理的卡，位置是不是当时的（`LiveThen.moved`）。按 itemId 认，`live.historic` 换了就不算。 */
   const [recalledMoved, setRecalledMoved] = useState<{ itemId: string; moved: boolean } | null>(null);
+  /** 正看着的那一条已采纳的卡在内存里撤掉之后那一份书（`then.work`，fix1）。按 itemId 认，`live.historic` 换了就不算（`shownWork`）。 */
+  const [recalledWork, setRecalledWork] = useState<{ itemId: string; work: Work } | null>(null);
   /*
     ~~`liveWakeRef`：「到点叫我一次」那个效果（`wake`）挂的计时器，把最短停留算出来的那一刻送回状态机~~——作者 2026-10-11 撤了最短停留
     （「只要下一条出来了就可以切换」），`wake` 跟着没了，这里不再挂计时器。
@@ -3773,6 +3781,12 @@ function SessionState({
       outlines,
     ],
   );
+  /**
+   * 各页画的那一份（`Session.planWork`）：看历史修改、看的是一条已采纳的、它在内存里撤掉之后那一份在手上（`recalledWork`，fix1），就是那一份；别的时候就是真的这一份。
+   * 认的是 live 那一格正看着的那一条（`historic`）：熄掉、退出、光标走开就不再换。
+   */
+  const shownWork =
+    live.historic !== null && recalledWork !== null && recalledWork.itemId === live.historic.itemId ? recalledWork.work : planWork;
   /**
    * `liveProgress` 每一格补上它落在哪一章（拖动条分段用）。另起一格而不写进上面那一份：章名要查 `planWork`，而它声明在那一份
    * 后面。
@@ -8711,7 +8725,9 @@ function SessionState({
       frozenChapters,
       workGeneration,
       outlineTarget,
-      planWork,
+      // 看历史修改时（已采纳的卡 ↗，fix1）各页照内存里撤掉之后那一份画；真的那一份是 `bookWork`。
+      planWork: shownWork,
+      bookWork: planWork,
       nowTimeId,
       planFocusId,
       beatsByChapter,
@@ -8842,6 +8858,7 @@ function SessionState({
         const state = liveRef.current;
         if (!state.active || !state.open) enterPreview();
         setRecalledMoved({ itemId, moved: then.moved });
+        setRecalledWork(then.work === undefined ? null : { itemId, work: then.work });
         runLive({
           kind: "recalled",
           itemId,
@@ -9832,6 +9849,7 @@ function SessionState({
       frozenChapters,
       workGeneration,
       planWork,
+      shownWork,
       nowTimeId,
       planFocusId,
       timeNodeId,

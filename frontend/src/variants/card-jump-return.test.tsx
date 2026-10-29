@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { isUnlocatable, liveTargetOf } from "../liveTarget";
-import { liveThenTargetOf } from "../liveThen";
+import { ADOPTED_CASES } from "../liveRevert.testkit";
+import { liveRevertTargetOf, liveThenTargetOf } from "../liveThen";
 import { LiveLockedStep, SessionProvider, useSession, type Session } from "../session";
+import type { Work } from "../types";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -201,6 +203,41 @@ describe("卡上 ↗ 进 live，退出回到 ↗ 之前那一处", () => {
     act(() => session().liveExit());
     expect(session().surface).toBe("write");
     expect(session().chapterId).toBe("c3");
+  });
+});
+
+/*
+  已采纳、照记录画不出来的那几类（fix1，作者 10-29「其它卡片同理」）：看历史修改的那一会儿，各页照**内存里撤掉那一条之后**那一份书画（`Session.planWork`），
+  那一条当作待处理画在上面；真的那一份（`bookWork`）一个字不动。熄掉、退出就换回真的那一份。
+*/
+describe("已采纳的卡 ↗：看历史修改时各页照内存里撤完那一份画", () => {
+  it("删掉的那张设定卡（程录事）：进 live 到那张卡、卡回来了；真的书里没有它；退出就换回真的那一份", async () => {
+    const one = ADOPTED_CASES["card.remove"];
+    current = null;
+    render(
+      <SessionProvider work={one.book} initialSurface="write">
+        <Probe />
+        <VariantA />
+      </SessionProvider>,
+    );
+    const real = session().bookWork;
+    const then = liveRevertTargetOf(one.item, real, one.tombstones ?? {}, (book: Work) => workTextOf(book, {}), false);
+    if (then === null) throw new Error("夹具坏了：撤不出来");
+    act(() => session().recallChange({ itemId: one.item.id, outcome: "adopted", then }));
+
+    expect(session().liveRecalled).toEqual({ itemId: one.item.id, outcome: "adopted", moved: false });
+    expect(session().surface).toBe("world");
+    expect(session().conceptId).toBe("k5");
+    expect(session().planWork).toBe(then.work);
+    expect(session().planWork.concepts.map((card) => card.id)).toContain("k5");
+    expect(session().bookWork).toBe(real);
+    expect(session().bookWork.concepts.map((card) => card.id)).not.toContain("k5");
+    expect((await screen.findAllByText("程录事")).length).toBeGreaterThan(0);
+
+    act(() => session().liveExit());
+    expect(session().liveRecalled).toBeNull();
+    expect(session().planWork).toBe(real);
+    expect(session().planWork.concepts.map((card) => card.id)).not.toContain("k5");
   });
 });
 

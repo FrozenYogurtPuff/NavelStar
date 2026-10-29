@@ -1,4 +1,5 @@
 import { DIFF_SIDE } from "../diff";
+import { HISTORY_WORD, STATUS_WORD, type CardStatus } from "../statusWords";
 import type { Fields } from "../changeList";
 import type { FieldDef } from "../types";
 import { CardFieldValues, FIELD_LIVE_KEY_PREFIX } from "./CardFieldValues";
@@ -40,11 +41,17 @@ export function ProposedCard({
   family,
   before,
   after,
+  recalled = null,
 }: {
   family: "material" | "concept";
   /** 整条新建时是空的（`{}`）——那一侧一行都不摆，见抬头。 */
   before: Fields;
   after: Fields;
+  /**
+   * 看历史修改时（已处理的卡 ↗，fix1）那一条的结论（会话的 `liveRecalled.outcome`，调用方给）：这一张是当时新增的，不是「还没采纳」。**收的是一个字，
+   * 不是会话**——这个模块不 import session（见 `proposed-card.test.tsx`「甲」）。`null` = 在预览待处理的提议。
+   */
+  recalled?: Exclude<CardStatus, "pending"> | null;
 }) {
   const cell = (key: string) => (
     <ProposedCell
@@ -62,10 +69,11 @@ export function ProposedCard({
     >
       <div className="mb-5 flex items-center gap-2">
         <span className="rounded bg-[#dff0e2] px-1.5 py-0.5 text-[11px] text-[#2f6b41]">
-          提议新增
+          {recalled === null ? "提议新增" : HISTORY_WORD}
         </span>
         <span className="text-[12px] text-[#6d8a77]">
-          还没采纳——这一份来自 AI 的提议，不在书里
+          {/* 看历史修改时「还没采纳」是反话（作者 10-29 那几句同一套口径：「历史修改 已采纳，只能看。」）。 */}
+          {recalled === null ? "还没采纳——这一份来自 AI 的提议，不在书里" : `${STATUS_WORD[recalled]}，只能看。当时新增的。`}
         </span>
       </div>
       {family === "material" ? (

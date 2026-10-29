@@ -253,7 +253,7 @@ export function HandoffCard({
     // 上面，静态 import 会绕成环；点到这一下时它早就载好了。
     const { workTextOf } = await import("../variants/VariantAWrite");
     if (!alive.current) return;
-    const target = liveTargetOf(item, workTextOf(session.planWork, session.drafts, session.globalLock));
+    const target = liveTargetOf(item, workTextOf(session.bookWork, session.drafts, session.globalLock));
     if (isUnlocatable(target)) {
       setNote(`那一条在清单里，正文里画不出来：${target.unlocatable}`);
       return;

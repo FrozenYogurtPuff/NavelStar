@@ -1,7 +1,9 @@
 import type { ChangeItemView } from "./api/writes";
 import { atProposal, parseApplication, shapeOf, UNDO_CONTEXT, type WorkText } from "./changeList";
 import { isUnlocatable, liveRecordedValueOf, liveTargetOf, type LiveTarget } from "./liveTarget";
+import { revertInMemory, type TombstoneBook } from "./liveRevert";
 import { manuscriptParagraphRanges } from "./manuscript";
+import type { Work } from "./types";
 
 /**
  * 已处理的卡 ↗：主界面上看**当时的改动**（作者 10-29：「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？」「之前不是说，
@@ -15,9 +17,9 @@ import { manuscriptParagraphRanges } from "./manuscript";
  *   「这一处后来改过，位置是当时的」。那一章整个没了是 `null`（↗ 不画）。
  * - **节点正文、卡面描述**：已采纳的照记录（`liveRecordedValueOf`），没采纳的照提议那一刻的快照（`atProposal`）判。那个节点 / 那张卡没了是 `null`。
  *   章纲、卷纲已采纳的同样照记录画（同一种「整格字换一份」）。
- * - **别的类**：没采纳的作品没被它动过，照今天的书判就是它当初那一版（同 `settledShow` 第 4 条），落点同待处理。**已采纳的画不出当时的样子**
- *   （采纳之后真实那一行已经是改后的样子，主界面那一层只会画「还没采纳」的影子，照画会在真实那一行旁边再画一行、或者红影落空，同
- *   `liveAppliedTargetOf` 抬头那一段），是 `null`。笔记正文（`noteEdit`）记录里有前后，但落点要的笔记所在的文件夹这一层查不到，也照 `null`。
+ * - **别的类**：没采纳的作品没被它动过，照今天的书判就是它当初那一版（同 `settledShow` 第 4 条），落点同待处理。已采纳的这里是 `null`：
+ *   ~~画不出当时的样子~~（采纳之后真实那一行已经是改后的样子，主界面那一层只会画「还没采纳」的影子）——fix1 起走 `liveRevertTargetOf`：在内存里
+ *   把它撤掉、照撤掉之后那一份当待处理画（作者 10-29「其它卡片同理」）。笔记正文（`noteEdit`）记录里有前后，但落点要的笔记所在的文件夹这一层查不到，也照 `null`。
  * - 待处理的不走这里（`liveTargetOf`）。
  */
 export type LiveThen = {
@@ -67,6 +69,30 @@ export function liveThenTargetOf(item: ChangeItemView, work: WorkText): LiveThen
   if (item.status === "adopted") return null;
   const located = liveTargetOf(item, work);
   return isUnlocatable(located) ? null : { target: located, chapterText: null, moved: false };
+}
+
+/**
+ * 已采纳、`liveThenTargetOf` 画不出来的那几类（结构那几族、参考资料、写作守则、笔记……，作者 10-29：「其它卡片同理」；单子 order-fe-card-jump-diff-fix1）：
+ * **在内存里**把这一条撤掉（`liveRevert.ts`，一个字不写），得到它采纳之前那一处的样子（`work`），再把它当作待处理、照那一份交给待处理预览那一套
+ * （`liveTargetOf`）。看历史修改的那一会儿主界面照 `work` 画（会话的 `planWork`）。
+ *
+ * `moved`：撤回判定说「已经修改，无法撤回」（后来又改过），照样照记下的「前」画，旁边说一句（同正文那一套）。`textOf` 是接线层那一份 `workTextOf`
+ * （这一层不碰草稿和锁）。撤不出来、或者撤出来的那一份上它定位不住，是 `null`（↗ 不画）。
+ */
+export function liveRevertTargetOf(
+  item: ChangeItemView,
+  book: Work,
+  tombstones: TombstoneBook,
+  textOf: (work: Work) => WorkText,
+  moved: boolean,
+): (LiveThen & { work: Work }) | null {
+  const before = revertInMemory(book, item, tombstones);
+  if (before === null) return null;
+  const text = textOf(before);
+  const located = liveTargetOf({ ...item, status: "pending" }, text);
+  if (isUnlocatable(located)) return null;
+  const chapterText = located.paint.of === "manuscript" ? (text.chapters[located.paint.span.chapterId] ?? null) : null;
+  return { target: located, chapterText, moved, work: before };
 }
 
 /** `needle` 在 `text` 里恰好一处：那一处；没有、不止一处、空串是 -1。 */

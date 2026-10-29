@@ -56,7 +56,8 @@ import {
   type LiveFace,
   type LiveTarget,
 } from "../liveTarget";
-import { liveThenTargetOf, type LiveThen } from "../liveThen";
+import { liveRevertTargetOf, liveThenTargetOf, type LiveThen } from "../liveThen";
+import type { Work } from "../types";
 import {
   decideCard,
   REROLL_DEFAULT,
@@ -121,7 +122,12 @@ export type ChangePreview = {
    * 点一张**已处理**的卡的 ↗：进 live、跳过去看它当时的改动（`liveThenTargetOf` 算好的那一份），只能看；正看着的就是它时再点一下熄掉（作者 10-29，
    * `session.recallChange`）。不给 = 已处理的卡不画 ↗。
    */
-  recall?: (recall: { itemId: string; outcome: Exclude<ChangeStatus, "pending">; then: LiveThen }) => void;
+  recall?: (recall: { itemId: string; outcome: Exclude<ChangeStatus, "pending">; then: LiveThen & { work?: Work } }) => void;
+  /**
+   * 已采纳、照记录画不出来的那几类（fix1，作者 10-29「其它卡片同理」）要在内存里撤一次（`liveRevertTargetOf`）：撤的是这一份书（`book`，会话上真的那一份，
+   * 不是看历史修改时换上的那一份），撤完照 `textOf`（接线层那一份 `workTextOf`）判。不给 = 这几类不画 ↗。
+   */
+  revert?: { book: Work; textOf: (work: Work) => WorkText };
   /** 亮着的那一条是已处理的卡 ↗ 进来看当时的改动的（`session.liveRecalled`）：它本来就不是待处理的，「收了口就熄」那道 effect 不熄它。 */
   recalled?: boolean;
 };
@@ -798,6 +804,11 @@ type ItemActions = {
   // ~~`revealSettled`：已处理的卡上「在主界面看」，进入 live 预览~~——作者 2026-09-23 不再让已处理的卡进 live，点它走 `reveal`。
   /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
   preview: ChangePreview;
+  /**
+   * 已采纳那一条在内存里撤掉、照撤掉之后那一份画（`liveRevertTargetOf`，fix1）：面板这一层拿着墓碑（删除类撤回时要的那几份）和撤回判定（后来又改过 →
+   * `moved`），交给卡。上层没给 `preview.revert`，或者撤不出来，是 `null`。
+   */
+  recallRevert: (item: ChangeItemView) => (LiveThen & { work: Work }) | null;
   /** 已采纳那一档的撤回（BU-F）；`run` 也收已拒绝的那一条（作者 2026-10-11，`rejectionUndoable`）。 */
   undo: {
     /**
@@ -1786,7 +1797,11 @@ function SettledItem({
    * ——卡上画的这一份，不拿今天的书重算（`liveThenTargetOf`）。画不出来的（那一章 / 那张卡整个没了，已采纳的结构那几族）不画 ↗：卡上展开就是全部。
    */
   const recall = actions.preview.recall;
-  const then = recall === undefined ? null : liveThenTargetOf(item, work);
+  /*
+    照记录 / 快照画得出来的先照那一份画（`liveThenTargetOf`）；已采纳、那一份画不出来的（结构那几族、参考资料、写作守则、笔记……），在内存里撤掉、照撤掉之后
+    那一份当待处理画（`recallRevert`，作者 10-29「其它卡片同理」，fix1）。
+  */
+  const then = recall === undefined ? null : (liveThenTargetOf(item, work) ?? actions.recallRevert(item));
   const recalling = then !== null && actions.preview.itemId === item.id;
   /**
    * 改在场区间那一类：画它当初提的那一笔（「前」是提议那一刻记下的 `base`，`existenceEnds`）。~~走 `settledShow`~~：已采纳那一条拿现在的
@@ -3781,6 +3796,11 @@ export function ChangeListPanel({
     },
     liveDeck: liveDeck ?? null,
     reveal: onRevealItem ?? null,
+    recallRevert: (item) => {
+      const source = preview.revert;
+      if (source === undefined || item.status !== "adopted") return null;
+      return liveRevertTargetOf(item, source.book, tombstones, source.textOf, undoLook(item) === "modified");
+    },
     supersededBy,
     preview,
     undo: {

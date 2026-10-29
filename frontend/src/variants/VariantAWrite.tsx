@@ -2596,7 +2596,8 @@ function CollabTab({
   // 这一支从此真的查得到，而另外三支拿到一份参考资料的 id 会认出这是别族、退回原样
   // 显示（族过滤在 `toolSummary.ts` 的 `SETTING_CARD_KINDS` 那一段）。少了这一支，
   // 那四条族过滤全都只剩「查不到」一种走法，等于四段没人守的死码。
-  const planWork = session.planWork;
+  // 真的那一份书（看历史修改时各页换成撤掉之后那一份，卡和判定照旧对着真的，fix1）。
+  const planWork = session.bookWork;
   const lookupCardLabel = useCallback<LookupCardLabel>(
     (id) => {
       const concept = planWork.concepts.find((item) => item.id === id);
@@ -2798,8 +2799,8 @@ function CollabTab({
     一遍。作品是 `workTextOf`，和卡上判定用的是同一份。
   */
   const sameSpotWork = useMemo<WorkText>(
-    () => workTextOf(session.planWork, session.drafts, session.globalLock),
-    [session.planWork, session.drafts],
+    () => workTextOf(session.bookWork, session.drafts, session.globalLock),
+    [session.bookWork, session.drafts],
   );
   /** 全书待处理里哪几条判成「失败」（历史红点不替它们亮）。跟着作品变才重算。 */
   const failedOf = useCallback(
@@ -3581,7 +3582,8 @@ function ChangeListTab({
   // 页边提议卡读的是**正在说的那一条**的清单：由画它的那一格（`CollabTab`）递下来，不各自从焦点
   // 算、~~也不各自去会话上读那枚钉子~~（⑤-3d，理由写在那个 prop 上）。旧对话里没处理的提议不在
   // 这里——作者接受了这笔代价，由历史那一行上的小红点补。
-  const planWork = session.planWork;
+  // 真的那一份书（看历史修改时各页换成撤掉之后那一份，卡和判定照旧对着真的，fix1）。
+  const planWork = session.bookWork;
   const drafts = session.drafts;
   const registerLiveDeck = session.registerLiveDeck;
   const registerFallbackDeck = useCallback(
@@ -3622,6 +3624,8 @@ function ChangeListTab({
     // 已处理的卡 ↗：进 live 看它当时的改动（作者 10-29）。
     recall: session.recallChange,
     recalled: session.liveRecalled !== null,
+    // 已采纳、照记录画不出来的那几类在内存里撤掉再画（fix1）：撤的是真的那一份书，撤完照同一份 `workTextOf` 判（草稿不带：撤掉的那几章拿草稿一盖就不是撤掉之后的样子）。
+    revert: { book: session.bookWork, textOf: (book: Work) => workTextOf(book, {}, session.globalLock) },
     /*
       面板自己收摊（采纳走到终点、亮着的那一条不再待处理）走 `releasePreview`，**不是**横幅上
       那颗「退出预览」：live 预览开着时处理过的那一条留在原位（作者 2026-09-23），普通模式下
