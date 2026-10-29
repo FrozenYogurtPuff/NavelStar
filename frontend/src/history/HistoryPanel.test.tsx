@@ -9,6 +9,7 @@ import type {
   HistorySummary,
   HistoryVersion,
 } from "../api/writes";
+import { copyText } from "../copy";
 import { HistoryPanel, type ChapterRef } from "./HistoryPanel";
 import type { HistoryRow } from "./versions";
 
@@ -19,6 +20,9 @@ import type { HistoryRow } from "./versions";
  * 2026-09-30（H2a）面板重做之后，旧判据一条没删，改写成新样子：「手动的画出来、自动的默认折叠」→「不分组不折叠」；
  * 「存一份」→「手动保存」就地起名；「还原成功交给调用点」→ 另加「面板不关、多出还原前、那句话」。
  */
+
+// 每一格右上角那颗「复制」（单子 order-fe-copy-everywhere 第 6 条）调的是全应用那一个复制函数：换成 `vi.fn`，问交进去的是什么字。
+vi.mock("../copy", () => ({ copyText: vi.fn(async () => true) }));
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
 
@@ -2098,5 +2102,88 @@ describe("防混第 4 条 · 组件层文案", () => {
     expect(Object.values(seen).every((text) => text.includes("历史版本"))).toBe(true);
 
     expect(Object.entries(seen).filter(([, text]) => bareVersionIn(text))).toEqual([]);
+  });
+});
+
+describe("每一处改动右上角一颗「复制」（作者 10-28：「历史版本的卡片点击复制时，行为也要正常」；单子 order-fe-copy-everywhere 第 6 条）", () => {
+  /**
+   * 复制的是那一版改完以后的样子（`to` 那一侧）：长文字格把删掉的那几截拿掉、剩下的接起来；短格子是箭头右边那个；那一侧是空的（整条删掉的）给另一侧。
+   * 点它不收起那一条。
+   */
+  it("长文字格复制改完以后那一份、短格子复制箭头右边那个；删掉的那一条复制删掉的是什么", async () => {
+    service(() => null, [manual, auto], {
+      compare: (from, to) =>
+        comparisonOf(from, to, {
+          changes:
+            from === "m1"
+              ? [
+                  changeOf({ kind: "chapter", id: "c3", name: "青绫纸", number: 3, fields: ["text", "title"], plus: 3, minus: 2 }),
+                  changeOf({ kind: "note", id: "o1", name: "没了的笔记", change: "deleted" }),
+                ]
+              : [],
+        }),
+      entry: (from, to, kind, id) =>
+        kind === "chapter"
+          ? {
+              from,
+              to,
+              kind: kind as HistoryChangeDetail["kind"],
+              id,
+              name: "青绫纸",
+              number: 3,
+              change: "changed",
+              fields: [
+                fieldOf({
+                  field: "text",
+                  long: true,
+                  before: valueOf({ text: "信是旧的。\n浆色也对不上。" }),
+                  after: valueOf({ text: "信是旧的。\n浆色怎么也仿不出来。" }),
+                  diff: [
+                    { text: "信是旧的。\n浆色", kind: "same" },
+                    { text: "也对不上", kind: "removed" },
+                    { text: "怎么也仿不出来", kind: "added" },
+                    { text: "。", kind: "same" },
+                  ],
+                  plus: 7,
+                  minus: 4,
+                }),
+                fieldOf({ field: "title", before: valueOf({ text: "青绫" }), after: valueOf({ text: "青绫纸" }) }),
+              ],
+            }
+          : {
+              from,
+              to,
+              kind: kind as HistoryChangeDetail["kind"],
+              id,
+              name: "没了的笔记",
+              number: null,
+              change: "deleted",
+              fields: [fieldOf({ field: "body", before: valueOf({ text: "灯芯要挑两次。" }), after: null })],
+            },
+    });
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: /第3章 青绫纸/ }));
+    await waitFor(() => expect(panel().querySelectorAll("[data-field-view]")).toHaveLength(2));
+    const copies = () => [...panel().querySelectorAll<HTMLElement>("[data-field-view] [data-copy-button]")];
+    // 名字是那一格的抬头（章的标题那一格叫「名字」，同对照里那一行）。
+    expect(copies().map((button) => button.getAttribute("aria-label"))).toEqual(["复制正文", "复制名字"]);
+    const copied: string[] = [];
+    for (const button of copies()) {
+      vi.mocked(copyText).mockClear();
+      fireEvent.click(button);
+      await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+      copied.push(vi.mocked(copyText).mock.calls[0][0]);
+    }
+    expect(copied).toEqual(["信是旧的。\n浆色怎么也仿不出来。", "青绫纸"]);
+    // 点它不收起那一条。
+    expect(panel().querySelectorAll("[data-field-view]")).toHaveLength(2);
+
+    fireEvent.click(detailPane().getByRole("button", { name: /没了的笔记/ }));
+    await waitFor(() => expect(panel().querySelector('[data-entry-detail="note:o1"] [data-copy-button]')).not.toBeNull());
+    vi.mocked(copyText).mockClear();
+    fireEvent.click(panel().querySelector('[data-entry-detail="note:o1"] [data-copy-button]') as HTMLElement);
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("灯芯要挑两次。"));
   });
 });

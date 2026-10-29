@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { enterLiveThread } from "../test-setup";
+import { enterLiveThread, queryCardJumps } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -115,7 +115,7 @@ const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏
 const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const heads = () => within(sidebar()).queryAllByRole("button", { name: "第3章 青绫纸" });
+const heads = () => queryCardJumps(sidebar(), "第3章 青绫纸");
 
 /** 进入后 500ms 内，胶囊上批阅那一组三颗都在。 */
 async function deckWithin500ms() {

@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Markdown } from "./markdown";
+import { Markdown, markdownPlainText } from "./markdown";
 
 /** 屏幕上读得到的字，**去掉一切空白**。比的是「字还在不在」，不是排版。 */
 function visible(container: HTMLElement): string {
@@ -489,5 +489,31 @@ describe("markdown · 表格", () => {
 
     // 真宽度只有浏览器量得出来（`e2e/collab-markdown.spec.ts`）；这里只钉住那一层在。
     expect(screen.getByRole("table").parentElement?.className).toContain("overflow-x-auto");
+  });
+});
+
+/*
+  画出来以后的纯文字（AI 回答底下那颗「复制」，单子 order-fe-copy-everywhere 第 4 条）：同一份解析、同一套行内规矩——画出来吃掉的标记这里也吃掉，
+  画出来照原样显示的这里也照原样留着。
+*/
+describe("markdownPlainText", () => {
+  it("块与块之间空一行；标题、引用、段落只留字；代码块照原样；水平线没有字", () => {
+    expect(markdownPlainText("# 标题\n正文一行\n续一行\n\n> 引一句\n\n---\n\n```py\nprint(1)\n```")).toBe(
+      "标题\n\n正文一行\n续一行\n\n引一句\n\nprint(1)",
+    );
+  });
+
+  it("行内：粗体、斜体、删除线、行内代码、链接（文字 + 网址）、<br>、转义；挨着空白的星号、半截的照原样", () => {
+    expect(markdownPlainText("**粗**、*斜*、~~删~~、`code`、[看这里](https://a.b)、甲<br>乙、\\*不是斜体\\*、3 * 4 * 5、**半截")).toBe(
+      "粗、斜、删、code、看这里 https://a.b、甲\n乙、*不是斜体*、3 * 4 * 5、**半截",
+    );
+  });
+
+  it("列表：有序照原文起的号、无序「• 」、任务「☐ / ☑ 」、套一层缩进两格", () => {
+    expect(markdownPlainText("3. 三\n4. 四\n  - 套着的\n- [x] 做完了\n- [ ] 没做")).toBe("3. 三\n4. 四\n  • 套着的\n\n☑ 做完了\n☐ 没做");
+  });
+
+  it("表格：一行一行，格与格之间一个制表符，格子里的标记吃掉", () => {
+    expect(markdownPlainText("| 名 | 值 |\n| --- | :-: |\n| **沈砚** | 7 |\n| a\\|b | 8 |")).toBe("名\t值\n沈砚\t7\na|b\t8");
   });
 });

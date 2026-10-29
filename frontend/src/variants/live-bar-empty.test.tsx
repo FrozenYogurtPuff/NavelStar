@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, getCardJumps, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -99,7 +99,7 @@ function openConversation() {
 /** 等清单读回来、卡都画出来，并且面板已经把它们报给会话（同 `live-panel.test.tsx` 的 `cards`）。 */
 async function cards(n: number) {
   const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
-  await waitFor(() => expect(within(sidebar).getAllByRole("button", { name: "第3章 青绫纸" })).toHaveLength(n));
+  await waitFor(() => expect(getCardJumps(sidebar, "第3章 青绫纸")).toHaveLength(n));
   await act(async () => undefined);
 }
 

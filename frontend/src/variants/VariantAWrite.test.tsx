@@ -21,12 +21,7 @@ import type { ContextEntry } from "../contextList";
 // 判据要的就是「送出去的那一块」本身，自己在测试里另拼一份就不是同一件事了。
 import { entrySignatures } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
-import {
-  discardWithoutNote,
-  enterLiveThread,
-  selectManuscriptRange,
-  storedThreadWithProposals,
-} from "../test-setup";
+import { discardWithoutNote, enterLiveThread, findCardJump, findCardJumps, getCardJump, getCardJumps, queryCardJump, selectManuscriptRange, storedThreadWithProposals } from "../test-setup";
 import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
 // 那一栏的说明只有一份：判据照它取，不在测试里另抄一句。
 import { RULES_EXPLANATION } from "../settings/panel";
@@ -4210,7 +4205,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     await act(async () => { await reloadCollabSettings(); });
     const getSession = openWriteWithSession();
 
-    const rows = await screen.findAllByRole("button", { name: PROSE_HEAD });
+    const rows = await findCardJumps(document.body, PROSE_HEAD);
     expect(rows).toHaveLength(3);
     // 面板读回来之后再放空一拍：它报「定位」走的是 effect。
     await act(async () => undefined);
@@ -4229,7 +4224,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     await waitFor(() => expect(capsulePosition()).toBe("2/3"));
     expect(getSession().liveTarget?.itemId).toBe("initial-2");
     // 再点第三张：还是那三条，不是每点一张加一个总数。
-    fireEvent.click(screen.getAllByRole("button", { name: PROSE_HEAD })[2]);
+    fireEvent.click(getCardJumps(document.body, PROSE_HEAD)[2]);
     await waitFor(() => expect(capsulePosition()).toBe("3/3"));
   });
 
@@ -4276,7 +4271,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
 
     // 这是从 CollabHistory 进入的真实 thread 切换；没有直接调用定位回调。
     await waitFor(() => expect(session().threadPin?.threadId).toBe("history-thread"));
-    const rows = await screen.findAllByRole("button", { name: PROSE_HEAD });
+    const rows = await findCardJumps(document.body, PROSE_HEAD);
     expect(rows).toHaveLength(3);
     await act(async () => undefined);
     // 换到另一条对话也不自动跳（第 5 条）：它的三条待处理是历史，不是刚到的。
@@ -4303,7 +4298,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     const calls = stubChangeList(items, undefined, { liveSettings: true });
     await act(async () => { await reloadCollabSettings(); });
     const session = openWriteWithSession();
-    const rows = await screen.findAllByRole("button", { name: PROSE_HEAD });
+    const rows = await findCardJumps(document.body, PROSE_HEAD);
     expect(rows).toHaveLength(3);
     // 不调用 noteProposalLocated：三个落点全部来自真实 ChangeListPanel 的 ordered effect。
     fireEvent.click(rows[0]);
@@ -4321,7 +4316,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15）。
 
     // 退出之后点第三张：整批待处理回到导航，当前位置是 3/3，不是只剩它一条的 1/1。
-    fireEvent.click(screen.getAllByRole("button", { name: PROSE_HEAD })[2]);
+    fireEvent.click(getCardJumps(document.body, PROSE_HEAD)[2]);
     await waitFor(() => expect(capsulePosition()).toBe("3/3"));
     expect(session().liveTarget?.itemId).toBe("reopen-3");
   });
@@ -4330,7 +4325,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
   const anchor = "浆色也对不上";
 
   /** 屏幕上那一条的抬头，也就是能按下去的那个点击目标。 */
-  const row = () => screen.getByRole("button", { name: PROSE_HEAD });
+  const row = () => getCardJump(document.body, PROSE_HEAD);
 
   /** 这一章的正文真的发出去过几趟、发的是什么。 */
   const textPuts = (calls: ChangeCall[]) =>
@@ -4350,7 +4345,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     const calls = stubChangeList([changeItem()]);
     openWrite();
 
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
     expect(screen.getByLabelText("章节正文").textContent).toContain(anchor);
 
     fireEvent.click(row());
@@ -4395,7 +4390,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     stubChangeList([changeItem()]);
     openWrite();
 
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
 
     fireEvent.click(row());
     await screen.findByLabelText("正文预览");
@@ -4428,7 +4423,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
     const calls = stubChangeList([changeItem()]);
     const session = openWriteWithSession();
 
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
 
     const typed = `${seedChapterText("c3")}\n他把灯芯又挑了一次。`;
     act(() => session().setDraftText("c3", typed));
@@ -4476,7 +4471,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
  */
 describe("变更清单 · 这一条选择比创作页活得久", () => {
   /** 屏幕上那一条的抬头，也就是能按下去、也能读出「亮没亮」的那个目标。 */
-  const row = () => screen.getByRole("button", { name: PROSE_HEAD });
+  const row = () => getCardJump(document.body, PROSE_HEAD);
 
   /**
    * 去拉清单**列表**的那几趟。`/change-sets/{id}/items` 这条也带同一个子串，所以按
@@ -4498,7 +4493,7 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     stubChangeList([changeItem()]);
     openWrite();
 
-    fireEvent.click(await screen.findByRole("button", { name: PROSE_HEAD }));
+    fireEvent.click(await findCardJump(document.body, PROSE_HEAD));
     await screen.findByLabelText("正文预览");
 
     // 走开的时候正文那一整块是**卸掉**的，不是藏起来——预览跟着不在。这一句同时
@@ -4534,11 +4529,11 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     stubChangeList([changeItem()]);
     openWrite();
 
-    fireEvent.click(await screen.findByRole("button", { name: PROSE_HEAD }));
+    fireEvent.click(await findCardJump(document.body, PROSE_HEAD));
     await screen.findByLabelText("正文预览");
 
     enterDirectory();
-    expect(screen.queryByRole("button", { name: PROSE_HEAD })).toBeNull();
+    expect(queryCardJump(document.body, PROSE_HEAD)).toBeNull();
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
     /*
       回到正在说的那一条。~~这一份桩不回目录，所以点目录里补上的那一行「当前」~~ —— ⑤-3d 起走到
@@ -4572,7 +4567,7 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     stubChangeList([changeItem()]);
     openWrite();
 
-    fireEvent.click(await screen.findByRole("button", { name: PROSE_HEAD }));
+    fireEvent.click(await findCardJump(document.body, PROSE_HEAD));
     await screen.findByLabelText("正文预览");
 
     goToChapter("入司");
@@ -4594,14 +4589,14 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
      */
     stubChangeList([changeItem()]);
     const session = openWriteWithSession();
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
 
     goToSurface("故事计划");
     expect(screen.queryByLabelText("章节正文")).toBeNull();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
 
     // 计划页上那一份清单是自己重挂重读出来的，等它读回来再按。
-    fireEvent.click(await screen.findByRole("button", { name: PROSE_HEAD }));
+    fireEvent.click(await findCardJump(document.body, PROSE_HEAD));
 
     await waitFor(() =>
       expect(screen.getByLabelText("正文预览")).toBeInTheDocument(),
@@ -4653,7 +4648,7 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
      */
     const calls = stubChangeList([changeItem()]);
     openWrite();
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
     expect(listGets(calls)).toHaveLength(1);
 
     goToSurface("世界观");
@@ -4732,7 +4727,7 @@ describe("协作与正在参考 · 三个页面都挂", () => {
   it("三个页面的侧边栏上都是协作那一格、里面都有「下一轮」卡，摆的是同一条提议", async () => {
     stubChangeList([changeItem()]);
     openWrite();
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
     // B8-3（D63）：协作那一格没有标题条；B8-4（D64）：「正在参考」收进了「下一轮」卡。
     expect(sectionTitles(/^(协作|正在参考)$/)).toEqual([]);
     expect(nextRoundInLivePane()).toBe(true);
@@ -4751,7 +4746,7 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     expect(nextRoundInLivePane()).toBe(true);
     expect(listSectionHeader()).toEqual([]);
     expect(
-      await screen.findByRole("button", { name: PROSE_HEAD }),
+      await findCardJump(document.body, PROSE_HEAD),
     ).toBeInTheDocument();
 
     goToSurface("世界观");
@@ -4765,7 +4760,7 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     expect(nextRoundInLivePane()).toBe(true);
     expect(listSectionHeader()).toEqual([]);
     expect(
-      await screen.findByRole("button", { name: PROSE_HEAD }),
+      await findCardJump(document.body, PROSE_HEAD),
     ).toBeInTheDocument();
   });
 
@@ -4963,7 +4958,7 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
     stubChangeList([changeItem()]);
     openWrite();
     fireEvent.click(
-      await screen.findByRole("button", { name: PROSE_HEAD }),
+      await findCardJump(document.body, PROSE_HEAD),
     );
     await screen.findByLabelText("正文预览");
   }
@@ -5014,7 +5009,7 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
     // 头上「每张卡是一个自己读一遍清单的 `ChangeListPanel`」那一段）。上面那条
     // 「退出预览」判空是同步的，因为预览开关是会话级的、换页不用重取。
     fireEvent.click(
-      await screen.findByRole("button", { name: PROSE_HEAD }),
+      await findCardJump(document.body, PROSE_HEAD),
     );
 
     // 「真的熄了」只有回到创作页才看得见：那一页的正文是卸掉的，不是藏起来的。
@@ -5053,7 +5048,7 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
  */
 describe("live mode · 正文上那一条", () => {
   const row = (name = PROSE_HEAD) =>
-    screen.getByRole("button", { name });
+    getCardJump(document.body, name);
 
   /** 这一章的正文 / 章名真的发出去过几趟。**「一笔都没写出去」判的就是它。** */
   const chapterWrites = (calls: ChangeCall[]) =>
@@ -5078,7 +5073,7 @@ describe("live mode · 正文上那一条", () => {
 
   /** 开一条：点亮清单上那一条，正文换成带颜色的那一份。 */
   async function showOne(name?: string) {
-    fireEvent.click(await screen.findByRole("button", { name: name ?? PROSE_HEAD }));
+    fireEvent.click(await findCardJump(document.body, name ?? PROSE_HEAD));
     await screen.findByLabelText("正文预览");
   }
 
@@ -5095,7 +5090,7 @@ describe("live mode · 正文上那一条", () => {
   it("画着的时候，正文那六个写入口一笔都写不出去", async () => {
     const calls = stubChangeList([changeItem()]);
     const session = openWriteWithSession();
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
 
     /*
      * **先让作者真敲一句。** 撤销走的是这一章那摞快照（`useDraftHistory`），一格都
@@ -5166,7 +5161,7 @@ describe("live mode · 正文上那一条", () => {
      */
     stubChangeList([changeItem()]);
     const session = openWriteWithSession();
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
 
     const typed = `${seedChapterText("c3")}\n\n作者自己后加的一句。`;
     act(() => session().setDraftText("c3", typed));
@@ -5188,7 +5183,7 @@ describe("live mode · 正文上那一条", () => {
      */
     const calls = stubChangeList([changeItem()]);
     openWriteWithSession();
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
 
     fireEvent.click(titleButton());
     fireEvent.change(screen.getByLabelText("章标题"), {
@@ -5254,7 +5249,7 @@ describe("live mode · 正文上那一条", () => {
     ]);
     const session = openWriteWithSession();
 
-    fireEvent.click(await screen.findByRole("button", { name: "青绫纸 → 改过的章名" }));
+    fireEvent.click(await findCardJump(document.body, "青绫纸 → 改过的章名"));
     await waitFor(() => expect(session().liveLocked).toBe(true));
 
     // 侧栏那张卡上的「放弃」（live 卡抬头上也有一颗同名的，见 `LiveHead` 的批阅按钮，不算它；~~胶囊上那一颗~~ 2026-10-05 并进 live 卡）。
@@ -5304,7 +5299,7 @@ describe("live mode · 正文上那一条", () => {
       ——光标要停在**待会儿被放弃的那一条**上，才走得到那条会打转的路。
     */
     await showOne();
-    fireEvent.click(screen.getByRole("button", { name: "青绫纸 → 改过的章名" }));
+    fireEvent.click(getCardJump(document.body, "青绫纸 → 改过的章名"));
     await waitFor(() => expect(session().liveNav?.total).toBe(2));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(session().liveNav?.at).toBe(1));
@@ -5402,14 +5397,12 @@ describe("live mode · 正文上那一条", () => {
     ]);
     openWrite();
 
-    const rows = await screen.findAllByRole("button", {
-      name: PROSE_HEAD,
-    });
+    const rows = await findCardJumps(document.body, PROSE_HEAD);
     fireEvent.click(rows[0]);
     await screen.findByLabelText("正文预览");
     expect(capsule()).toHaveTextContent("1/2");
 
-    fireEvent.click(screen.getAllByRole("button", { name: PROSE_HEAD })[1]);
+    fireEvent.click(getCardJumps(document.body, PROSE_HEAD)[1]);
     await waitFor(() => expect(capsule()).toHaveTextContent("2/2"));
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
@@ -5447,7 +5440,7 @@ describe("live mode · 正文上那一条", () => {
      */
     const calls = stubChangeList([changeItem()]);
     const session = openWriteWithSession();
-    await screen.findByRole("button", { name: PROSE_HEAD });
+    await findCardJump(document.body, PROSE_HEAD);
 
     // 作者把锚点那一句改掉：这一条就地变成「失败」（~~「目标已经找不到」~~，作者 2026-09-23）。
     const drafted = seedChapterText("c3").replace("浆色也对不上", "颜色也对不上");
@@ -5455,7 +5448,7 @@ describe("live mode · 正文上那一条", () => {
     await waitFor(() => expect(screen.getByText("失败")).toBeInTheDocument());
 
     expect(
-      screen.queryByRole("button", { name: PROSE_HEAD }),
+      queryCardJump(document.body, PROSE_HEAD),
     ).toBeNull();
 
     /*

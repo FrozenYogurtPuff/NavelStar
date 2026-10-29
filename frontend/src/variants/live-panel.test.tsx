@@ -4,7 +4,7 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { STATUS_INK } from "../statusWords";
-import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, getCardJumps, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -146,7 +146,7 @@ const currentRow = () => panel().querySelector<HTMLElement>('[data-live-queue-ro
 /** 等清单读回来、卡都画出来，并且面板已经把它们报给会话。 */
 async function cards(n: number) {
   await waitFor(() =>
-    expect(within(sidebar()).getAllByRole("button", { name: "第3章 青绫纸" })).toHaveLength(n),
+    expect(getCardJumps(sidebar(), "第3章 青绫纸")).toHaveLength(n),
   );
   await act(async () => undefined);
 }

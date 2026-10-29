@@ -4,7 +4,7 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { SessionProvider, useSession, type Session } from "../session";
-import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, getCardJumps, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -160,7 +160,7 @@ const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const panel = () => screen.getByRole("region", { name: "提议列表" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const pendingHeads = () => within(sidebar()).getAllByRole("button", { name: "第3章 青绫纸" });
+const pendingHeads = () => getCardJumps(sidebar(), "第3章 青绫纸");
 const card = (itemId: string) => sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"]`);
 
 /** 放一帧过去：定位那一步下一帧还要再校一次（`CollabDock` 的 `locateItem`），那一次要算在它自己那一下里。 */

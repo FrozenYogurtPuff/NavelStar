@@ -118,7 +118,7 @@ test("一轮三张新资料卡合成一行：折着看得到名字、依据、�
   // 折着：那三张卡不在；改写、新设定卡、另一轮那一张资料卡照旧单独画着。
   await expect(row.locator("[data-proposed-item-id]")).toHaveCount(0);
   // 卡上标题单独一行、不带「类名：」（作者 2026-09-23：类名挪到首行的 badge 上）。
-  await expect(sidebar.getByRole("button", { name: "第3章 青绫纸", exact: true })).toBeVisible();
+  await expect(sidebar.locator("[data-card-title]", { hasText: /^第3章 青绫纸$/ })).toBeVisible();
   await expect(sidebar.locator("[data-card-title]", { hasText: /^巡夜司主簿$/ })).toBeVisible();
   await expect(sidebar.locator("[data-card-title]", { hasText: /^北衙旧档$/ })).toBeVisible();
   await row.scrollIntoViewIfNeeded();

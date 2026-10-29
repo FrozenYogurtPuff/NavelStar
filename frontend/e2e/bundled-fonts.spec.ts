@@ -126,7 +126,8 @@ test("live 预览的 diff：和正文一样，是自带的思源宋体画的", a
   await openChapter(page);
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await sidebar.getByRole("button", { name: "第3章 青绫纸", exact: true }).first().click();
+  // 进预览是卡头 ↗（作者 10-28；~~点标题那一颗~~）。
+  await sidebar.locator("li[data-fold-block]", { has: page.locator("[data-card-title]", { hasText: /^第3章 青绫纸$/ }) }).first().getByRole("button", { name: "在正文里看这一处" }).click();
   const preview = page.getByLabel("正文预览");
   // diff 把新旧字穿插着画（「潮雨气浸透一角了半边」），断插进来的那一截。
   await expect(preview).toContainText("了半边");

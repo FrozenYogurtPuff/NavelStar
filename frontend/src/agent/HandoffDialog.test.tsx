@@ -2,11 +2,15 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Handoff, HandoffRestore, HandoffSave } from "../api/handoffs";
+import { copyText } from "../copy";
 import { HandoffCard } from "./HandoffCard";
 import * as sheet from "./handoffSheet";
 import { ParagraphLinkContext, type ParagraphLinks } from "./paragraphLinks";
 
 // 「对话框里、卡上展开画的是同一份」（返修 fix1）：只比画出来的样子拦不住逐字副本，探针包住真的 `HandoffSheet`，问两处各调没调它。
+// 「复制」那一颗（单子 order-fe-copy-everywhere 第 2 条）调的是全应用那一个复制函数：换成 `vi.fn`，问交进去的是什么字。
+vi.mock("../copy", () => ({ copyText: vi.fn(async () => true) }));
+
 vi.mock("./handoffSheet", async (importOriginal) => {
   const real = await importOriginal<typeof import("./handoffSheet")>();
   return { ...real, HandoffSheet: vi.fn(real.HandoffSheet) };
@@ -155,7 +159,9 @@ describe("打开、关上", () => {
     expect(zoom.getAttribute("title")).toBe("放大看交接单");
     expect(zoom.querySelector('[data-testid="fullscreen-expand-icon"]')).not.toBeNull();
     // 和「交接单」、状态、第几版同一行（抬头），不在按钮行。
-    expect(zoom.parentElement?.querySelector("[data-handoff-version-line]")).not.toBeNull();
+    expect(zoom.closest("[data-handoff-head]")?.querySelector("[data-handoff-version-line]")).not.toBeNull();
+    // 左边紧挨着那颗「复制」（单子 order-fe-copy-everywhere 第 2 条：表头右侧、放大图标旁边）。
+    expect(zoom.previousElementSibling?.getAttribute("aria-label")).toBe("复制这张交接单");
     fireEvent.click(zoom);
     expect(dialog().hasAttribute("data-editing")).toBe(false);
     expect(within(dialog()).getByRole("button", { name: "修改" })).toBeInTheDocument();
@@ -551,9 +557,11 @@ describe("撤回（作者 10-28「交接单放弃后，应该支持撤回（撤�
     expect(restore.getAttribute("title")).toBe("撤回放弃，回到待批准");
     expect(tokens(restore, "shrink-0")).toEqual(revealTokens);
     expect(restore).toBeEnabled();
+    // 从左到右「撤回」「复制」「放大」（CONTROL 10-29，单子 order-fe-copy-everywhere 开工那一段）：后两颗装在一摞里（`data-handoff-tools`）。
     expect(row().children).toHaveLength(3);
     expect(restore.previousElementSibling?.hasAttribute("data-handoff-collapsed-line")).toBe(true);
-    expect(restore.nextElementSibling?.hasAttribute("data-handoff-zoom")).toBe(true);
+    const tools = restore.nextElementSibling as HTMLElement;
+    expect([...tools.children].map((one) => one.getAttribute("aria-label"))).toEqual(["复制这张交接单", "放大看交接单"]);
     // 点它不切展开（是按钮）。
     expect(card().hasAttribute("data-expanded")).toBe(false);
   });
@@ -632,5 +640,68 @@ describe("撤回（作者 10-28「交接单放弃后，应该支持撤回（撤�
     fireEvent.click(within(dialog()).getByRole("button", { name: "开始撰写" }));
     expect(onApprove).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("复制整张交接单（作者 10-28「所有交接单……都要添加一个复制全部的icon」；单子 order-fe-copy-everywhere 第 2 条）", () => {
+  const WHOLE = [
+    "交接单（第 2 版）",
+    "写在哪：青绫纸 · 插在第 2 段之后",
+    "要完成什么：沈砚拆信之前先看封口\n收在他没拆",
+    "字数：约 300 字",
+    "视点：沈砚",
+    "出场的人：沈砚、伍长",
+    "不许写的：",
+    "· 不写信里写了什么",
+    "· 不让伍长看见信",
+    "· 不提北衙的人名",
+    "要照应的前文：",
+    "· 青绫纸 · 第 1–2 段",
+    "· 青绫纸 · 第 5 段",
+    "要保持一致的细节：",
+    "· 信封是青绫纸",
+    "· 灯笼在伍长手上",
+    "思路：先写手上的动作\n再写他想起北衙内库",
+    "拿不准的：",
+    "· 领纸的簿子前文没写过",
+  ].join("\n");
+
+  const copiedBy = async (button: HTMLElement): Promise<string> => {
+    vi.mocked(copyText).mockClear();
+    await act(async () => fireEvent.click(button));
+    expect(copyText).toHaveBeenCalledTimes(1);
+    return vi.mocked(copyText).mock.calls[0][0];
+  };
+
+  it("卡上表头右侧、放大图标旁边：第一行「交接单（第 N 版）」，下面照四组的先后一格一行，一条一条的前面「· 」；点它不展开卡", async () => {
+    mount({ ...PENDING, id: "h-copy-card" });
+    const copy = within(card()).getByRole("button", { name: "复制这张交接单" });
+    expect(copy.closest("[data-handoff-head]")).not.toBeNull();
+    expect(copy.nextElementSibling).toBe(openButton());
+    expect(await copiedBy(copy)).toBe(WHOLE);
+    expect(card().hasAttribute("data-expanded")).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("对话框表头右侧（「×」左边）也有，复制的是同一份", async () => {
+    mount({ ...PENDING, id: "h-copy-dialog" });
+    fireEvent.click(openButton());
+    const tools = dialog().querySelector("[data-handoff-dialog-tools]") as HTMLElement;
+    expect([...tools.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["复制这张交接单", "关闭交接单"]);
+    expect(await copiedBy(within(tools).getByRole("button", { name: "复制这张交接单" }))).toBe(WHOLE);
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+  });
+
+  it("空格子不出：没填视点、出场的人、不许写的、拿不准的，那几行一行都没有", async () => {
+    mount({
+      ...PENDING,
+      id: "h-copy-empty",
+      version: 5,
+      handoff: { ...SHEET, viewpoint: null, characters: [], avoid: [], notes: { ...SHEET.notes, open_questions: [] } },
+    });
+    const text = await copiedBy(within(card()).getByRole("button", { name: "复制这张交接单" }));
+    expect(text.split("\n")[0]).toBe("交接单（第 5 版）");
+    for (const gone of ["视点：", "出场的人：", "不许写的：", "拿不准的："]) expect(text, gone).not.toContain(gone);
+    expect(text).toContain("要照应的前文：\n· 青绫纸 · 第 1–2 段");
   });
 });

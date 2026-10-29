@@ -312,6 +312,17 @@ export type FieldView =
       after: string | null;
     };
 
+/**
+ * 一格右上角那颗「复制」复制什么（单子 order-fe-copy-everywhere 第 6 条：「复制那一版改完以后的内容」）：对照里 `to` 那一侧——这一份相比上一份、「当前」自最近
+ * 一份以来是改完以后那一份，「和当前比」是这一份（`from` 是现在的书）。长文字格把逐字对照里删掉的那几截拿掉、剩下的接起来；短格子是箭头右边那一个。
+ * 那一侧是空的（整条删掉的、一格清空了的）给另一侧，同提议卡「删的给要删掉的那一段」。
+ */
+export function fieldCopyText(view: FieldView): string {
+  if (view.shape === "pair") return view.after ?? view.before ?? "";
+  const after = view.parts.filter((part) => part.kind !== "removed").map((part) => part.text).join("");
+  return after !== "" ? after : view.parts.filter((part) => part.kind !== "added").map((part) => part.text).join("");
+}
+
 /** 这一条两边一样（`unchanged`）。 */
 export const ENTRY_UNCHANGED = "这一条两边一样。";
 

@@ -5,7 +5,7 @@ import { decideCard, REROLL_DEFAULT } from "../agent/cardDecisions";
 import { work } from "../fixture";
 import { LAYER } from "../layers";
 import { SessionProvider, useSession, type Session } from "../session";
-import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, getCardJumps, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -206,11 +206,11 @@ const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 /** 胶囊上那一格「i/N」。 */
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 /**
- * 侧栏里还能点开预览的那几张（待处理的卡的抬头）。抬头是「类名：标题名」（`cardTitle`），标题名是章的 `label`；
- * 已处理的卡抬头是 `<p>`，不是按钮，数不进来。~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。
+ * 侧栏里还能点开预览的那几张：卡头 ↗（作者 10-28；~~待处理的卡的抬头~~，标题现在只是字），认标题名（章的 `label`）。
+ * 已处理的卡的 ↗ 是「滚到这条」，数不进来（同原来它们的抬头不是按钮）。~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。
  */
 const pendingHeads = () =>
-  within(sidebar()).getAllByRole("button", { name: "第3章 青绫纸" });
+  getCardJumps(sidebar(), "第3章 青绫纸");
 /**
  * 第 2 条改的那一截的原文（「浆色也对不上」那半句；~~那一整段~~——作者 10-07 起只有改得碎的那一句先红后绿，同一段前后两句没动；~~那一句
  * 「这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。」~~——作者 10-14 起按半句切，同一句前面那两个半句没动，也不进那一块）。

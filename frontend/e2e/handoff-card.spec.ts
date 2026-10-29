@@ -275,7 +275,17 @@ test("待批准的摘要卡（缺省 316 宽）：收起时三段每段首字缩
   await expect(card.getByRole("button", { name: "舍弃", exact: true })).toBeVisible();
   await expect(card.getByRole("button", { name: /看全文|^看交接单$/ })).toHaveCount(0);
   const zoom = await expectZoomVisible(card);
+  // 「复制」整张交接单（单子 order-fe-copy-everywhere 第 2 条）：表头右侧、放大图标左边，一样大、同一条线、一直看得见。
+  const copy = card.getByRole("button", { name: "复制这张交接单" });
+  await expect(copy).toBeVisible();
+  const [copyBox, zoomBox] = [await boxOf(copy), await boxOf(zoom)];
+  expect(copyBox.x + copyBox.width).toBeLessThanOrEqual(zoomBox.x + 0.5);
+  expect(Math.abs(copyBox.y - zoomBox.y)).toBeLessThanOrEqual(1);
+  expect([copyBox.width, copyBox.height]).toEqual([zoomBox.width, zoomBox.height]);
   await shoot(card, "1-pending-316.png");
+  await mkdir(SHOTS, { recursive: true });
+  const headRow = await boxOf(card.locator("[data-handoff-head]"));
+  await page.screenshot({ path: resolve(SHOTS, "12-head-copy.png"), clip: { x: headRow.x - 12, y: headRow.y - 8, width: headRow.width + 24, height: headRow.height + 16 }, animations: "disabled" });
 
   // 放大图标特写：不悬停、悬停各一张。
   await mkdir(SHOTS, { recursive: true });
@@ -335,6 +345,11 @@ test("侧栏最窄 260px：卡不比气泡宽、对话那一栏不横滚，展�
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
   };
   await noSideScroll();
+  // 表头那一摞（「复制」「放大」）在卡里，不压着抬头那几个字。
+  const [toolsBox, cardBox] = [await boxOf(card.locator("[data-handoff-tools]")), await boxOf(card)];
+  expect(toolsBox.x + toolsBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 0.5);
+  const headText = await boxOf(card.locator("[data-handoff-head] > div").first());
+  expect(headText.x + headText.width).toBeLessThanOrEqual(toolsBox.x + 0.5);
   await page.mouse.move(2, 2);
   await shoot(card, "2-pending-260.png");
   await card.getByRole("button", { name: "展开全部 ▾" }).click();

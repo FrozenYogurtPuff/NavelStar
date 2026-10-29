@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { enterLiveThread } from "../test-setup";
+import { enterLiveThread, getCardJump } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { kindName } from "../changeList";
@@ -176,12 +176,14 @@ describe("单张卡：首行三个 badge，第二行是标题名", () => {
     expect(within(one).queryByText(/概念新增：/)).toBeNull();
   });
 
-  it("正文修改：标题行「第3章 青绫纸」是那颗能点开预览的按钮，判定句没了", async () => {
+  it("正文修改：标题行是「第3章 青绫纸」（~~那颗能点开预览的按钮~~：作者 10-28 起进预览是卡头 ↗），判定句没了", async () => {
     stub([[prose("t", "s1", 0, "雨落到第三更才停", "雨一直下到天亮")]]);
     open();
     await waitFor(() => expect(card("t")).not.toBeNull());
     const one = card("t") as HTMLElement;
-    expect(within(one).getByRole("button", { name: "第3章 青绫纸" })).toBeInTheDocument();
+    expect(one.querySelector("[data-card-title]")?.textContent).toBe("第3章 青绫纸");
+    expect(within(one).queryByRole("button", { name: "第3章 青绫纸" })).toBeNull();
+    expect(getCardJump(one, "第3章 青绫纸")).toBeInTheDocument();
     // ~~「这一段可以照原样替换」~~：作者 2026-09-23「这些描述太啰嗦抽象，直接删除」。
     expect(within(one).queryByText("这一段可以照原样替换")).toBeNull();
   });

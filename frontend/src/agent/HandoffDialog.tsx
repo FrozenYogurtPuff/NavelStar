@@ -18,7 +18,8 @@ import {
   UnrecordedLines,
   WEAK,
 } from "./handoffParts";
-import { HandoffSheet, SheetGroupTitle } from "./handoffSheet";
+import { handoffCopyText, HandoffSheet, SheetGroupTitle } from "./handoffSheet";
+import { CopyButton } from "../CopyButton";
 import { ParagraphLinkContext, type ParagraphLinks } from "./paragraphLinks";
 import type { LookupChapterName } from "./toolSummary";
 
@@ -31,7 +32,7 @@ import type { LookupChapterName } from "./toolSummary";
  *   `settings/focusTrap.ts` 那两个函数；Esc、右上「×」、点遮罩都关。遮罩、白底、圆角、阴影同它。
  * - **有没存的改动时先不关**：底栏换成一行「有没保存的改动」+「保存」「放弃改动」，不用浏览器的 confirm。
  * - 宽 `min(720px, 100vw - 32px)`、高最多 85vh，中间那段自己滚；窗口窄于 640px 铺满。
- * - 头部只有抬头那一行和右上「×」（返修 fix2；~~写在哪那一行~~挪进「任务」那一组的第一格，章名照旧可点：关框、跳到正文那一处，同回复里段号链接那一路）。
+ * - 头部只有抬头那一行和右上「复制」「×」（「复制」整张交接单，单子 order-fe-copy-everywhere 第 2 条，同卡上那一颗；返修 fix2；~~写在哪那一行~~挪进「任务」那一组的第一格，章名照旧可点：关框、跳到正文那一处，同回复里段号链接那一路）。
  *   中间一栏约 37 个字宽居中，分「任务 / 人物 / 约束 / 交接笔记」四组；还没放进提议列表的正文（~~没记进清单~~）单成一组摆在最前（已舍弃的不画）。要照应的前文每一处是段号链接。
  * - 底栏只摆动作（作者 10-28 返修 fix2：「展开后右下角不需要关闭按钮，右上角已经有了」；~~「关闭」~~）：待批准时「✓ 开始撰写」（绿；有还没放进提议列表的
  *   正文时退成浅色「重新撰写」，同卡上的主次）、「✎ 修改」、「舍弃」（弱一档）；改的时候「保存」「取消」；写好了「查看正文」；已舍弃「撤回」（单子
@@ -315,14 +316,17 @@ export function HandoffDialog(props: HandoffDialogProps) {
           <header className="shrink-0 border-b border-[#e1d8ce] px-6 py-4">
             <div className="flex items-start justify-between gap-3">
               <HandoffHead handoff={handoff} titleId={titleId} large />
-              <button
-                type="button"
-                aria-label="关闭交接单"
-                onClick={requestClose}
-                className="-mr-2 -mt-1 shrink-0 rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
-              >
-                <Glyph name="close" />
-              </button>
+              <div data-handoff-dialog-tools="" className="-mr-2 -mt-1 flex shrink-0 items-center gap-0.5">
+                <CopyButton text={() => handoffCopyText(handoff, lookupChapterName)} label="复制这张交接单" />
+                <button
+                  type="button"
+                  aria-label="关闭交接单"
+                  onClick={requestClose}
+                  className="shrink-0 rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="close" />
+                </button>
+              </div>
             </div>
           </header>
 

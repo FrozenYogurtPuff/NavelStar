@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { copyText } from "./copy";
+
+/**
+ * 「复制全部」那一颗（作者 10-28：「所有的卡片，所有交接单，所有的用户气泡右下角，所有的AI回答右下角，所有正文工具栏，都要添加一个复制全部的icon 类似这样，
+ * 允许用户快速复制内容」；单子 order-fe-copy-everywhere）。**各处都是这一颗**：提议卡卡头、交接单表头、作者气泡、AI 回答底下、正文工具栏、历史版本里每一处改动。
+ *
+ * - 图标照作者那张截图：两个叠着的圆角方块，线条，粗细同交接单抬头那颗放大图标（`FullscreenIcon`，1.5）——两颗挨着摆。
+ * - 28×28 可点区（`QUIET_ICON_BUTTON`）：平时淡色、一直看得见（不靠悬停），悬停 / 焦点加深、带浅底。
+ * - 名字（`aria-label` / `title`）是「复制」加复制的是什么（「复制这条提议」「复制本章全文」）。
+ * - 点了复制成纯文本（`copyText`）：成了图标换成 ✓、名字换成「已复制」，约 1.5 秒回去；不成换成 ✕、「复制失败」，同样回去。不弹框。
+ * - 要复制的字点的那一刻才取（`text`）：正文工具栏那一颗要的是此刻屏幕上的全文（含没存下去的字），不是挂上那一刻的。
+ * - 点它不冒泡：它多半长在一块点了会展开 / 收起的东西上（提议卡、交接单卡），复制不是展开。
+ */
+
+/** 这一类淡色图标按钮的样子（交接单抬头那颗放大图标、提议卡卡头的 ↗ 同一档）。不含外边距：各处按自己那一行对齐。 */
+export const QUIET_ICON_BUTTON =
+  "inline-grid h-7 w-7 shrink-0 place-items-center rounded-md text-[#a0958a] transition hover:bg-[#f1e7d6] hover:text-[#3f3934] focus-visible:bg-[#f1e7d6] focus-visible:text-[#3f3934] focus-visible:outline-none";
+
+/** ✓ / ✕ 停多久再换回复制图标。 */
+export const COPY_FEEDBACK_MS = 1500;
+
+export const COPIED_LABEL = "已复制";
+export const COPY_FAILED_LABEL = "复制失败";
+
+type CopyState = "idle" | "copied" | "failed";
+
+export function CopyButton({
+  text,
+  label,
+  className = "",
+  look = QUIET_ICON_BUTTON,
+}: {
+  text: () => string;
+  label: string;
+  className?: string;
+  /** 按钮那一档的样子：缺省 28×28 淡色那一档；正文工具栏里换成那一排的 36×36（`TOOLBAR_ACTION_CLASS`），同一排一样宽。 */
+  look?: string;
+}) {
+  const [state, setState] = useState<CopyState>("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const copy = async (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    const copied = await copyText(text());
+    if (!alive.current) return;
+    setState(copied ? "copied" : "failed");
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setState("idle");
+    }, COPY_FEEDBACK_MS);
+  };
+
+  const name = state === "copied" ? COPIED_LABEL : state === "failed" ? COPY_FAILED_LABEL : label;
+  const ink = state === "copied" ? "!text-[#2f7d55]" : state === "failed" ? "!text-[#a66060]" : "";
+  return (
+    <button
+      type="button"
+      data-copy-button=""
+      data-copy-state={state}
+      aria-label={name}
+      title={name}
+      className={`${look} ${ink} ${className}`}
+      onClick={(event) => void copy(event)}
+    >
+      <CopyIcon state={state} />
+    </button>
+  );
+}
+
+/** 两个叠着的圆角方块（后面那一块只露左上那一截）；成了是 ✓，不成是 ✕。16×16，线宽 1.5（同 `FullscreenIcon`）。 */
+function CopyIcon({ state }: { state: CopyState }) {
+  return (
+    <svg
+      aria-hidden="true"
+      data-icon={state === "copied" ? "copied" : state === "failed" ? "copy-failed" : "copy"}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="h-4 w-4"
+    >
+      {state === "copied" ? (
+        <path d="M3.2 8.6l3.1 3.1 6.5-7.4" />
+      ) : state === "failed" ? (
+        <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+      ) : (
+        <>
+          <rect x="5.5" y="5.5" width="9" height="9" rx="1.6" />
+          <path d="M3.1 10.5A1.6 1.6 0 0 1 1.5 8.9V3.1A1.6 1.6 0 0 1 3.1 1.5h5.8a1.6 1.6 0 0 1 1.6 1.6" />
+        </>
+      )}
+    </svg>
+  );
+}

@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeTextRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
+import { previewJumps } from "./lib/cardJump";
 
 /*
   第一次进入 live mode，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
@@ -66,19 +67,19 @@ async function deckWithin500ms(page: Page, at: string) {
 const enterFromPanel = (sidebar: ReturnType<Page["getByRole"]>) =>
   sidebar.page().getByRole("button", { name: "进入 live mode" }).click();
 
-test("a · 卡摊着：刷新后点侧栏第一张待处理的卡", async ({ page, world }) => {
+test("a · 卡摊着：刷新后点侧栏第一张待处理的卡卡头 ↗（~~点那张卡~~，作者 10-28 起点卡身是展开 / 收起）", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-a", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
-    await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
+    await expect(previewJumps(s, HEAD)).toHaveCount(3, { timeout: 30_000 });
   });
-  await sidebar.getByRole("button", { name: HEAD, exact: true }).first().click();
+  await previewJumps(sidebar, HEAD).first().click();
   await deckWithin500ms(page, "1/3");
 });
 
 test("b · 卡摊着：刷新后点胶囊条上的「进入 live mode」", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-b", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
-    await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
+    await expect(previewJumps(s, HEAD)).toHaveCount(3, { timeout: 30_000 });
   });
   await enterFromPanel(sidebar);
   await deckWithin500ms(page, "1/3");
@@ -88,7 +89,7 @@ test("c · 第一条折在合成卡里（卡没画出来，只有兜底登记）
   await proposeTextRounds(world, { threadId: "e2e-first-c", chapterId: "c3", rounds: [[A, B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(s.locator('[data-proposal-group="正文修改"] [data-collection-count]')).toHaveText("2", { timeout: 30_000 });
-    await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(1, { timeout: 30_000 });
+    await expect(previewJumps(s, HEAD)).toHaveCount(1, { timeout: 30_000 });
   });
   await enterFromPanel(sidebar);
   await deckWithin500ms(page, "1/3");
@@ -97,10 +98,10 @@ test("c · 第一条折在合成卡里（卡没画出来，只有兜底登记）
 test("e · 第一条那一轮切到「过程」（卡卸掉了）：从胶囊条上进入", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-e", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
-    await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
+    await expect(previewJumps(s, HEAD)).toHaveCount(3, { timeout: 30_000 });
   });
   await sidebar.getByRole("tab", { name: /^过程 · / }).first().click();
-  await expect(sidebar.getByRole("button", { name: HEAD, exact: true })).toHaveCount(2);
+  await expect(previewJumps(sidebar, HEAD)).toHaveCount(2);
   await enterFromPanel(sidebar);
   await deckWithin500ms(page, "1/3");
 });

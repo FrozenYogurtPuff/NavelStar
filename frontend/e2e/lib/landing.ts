@@ -83,7 +83,10 @@ export async function openRound(page: Page) {
   return sidebar;
 }
 
-/** 协作历史里那一轮上某一类提议的卡（点它的标题）。 */
+/**
+ * 协作历史里那一轮上某一类提议的卡上进预览的那一颗：卡头 ↗（作者 10-28：「卡片原来点击会定位的行为，改为卡片右上角添加一个跳转按钮，类似 ↗」；单子
+ * order-fe-copy-everywhere）。~~点它的标题~~：点卡身现在是展开 / 收起。
+ */
 export function card(sidebar: Locator, kind: string): Locator {
-  return sidebar.locator(`li[data-card-kind="${kind}"] [data-card-title]`).first();
+  return sidebar.locator(`li[data-card-kind="${kind}"] [data-card-jump]`).first();
 }

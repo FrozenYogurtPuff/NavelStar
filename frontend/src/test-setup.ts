@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, configure, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
@@ -510,3 +510,43 @@ export function discardWithoutNote(button: HTMLElement): void {
   fireEvent.click(button);
   if (card.querySelector("textarea") !== null) throw new Error("点「放弃」开出了一个框：放弃应该点一下就生效");
 }
+
+/**
+ * 提议卡卡头那颗「进预览」的 ↗（作者 10-28：「点击卡片的逻辑改为展开/收起。卡片原来点击会定位的行为，改为卡片右上角添加一个跳转按钮，类似 ↗」；单子
+ * order-fe-copy-everywhere）。~~标题那一行是那颗进预览的按钮（`getByRole("button", { name: 标题 })`）~~：标题现在只是字，进预览、跳过去是这一颗。
+ * 认法同原来：标题是 `title` 的那几张卡里**能进预览**的那几颗（悬停「在正文里看这一处」；已处理、失败那几张的 ↗ 是「滚到这条」，不算，原来它们的标题
+ * 也不是按钮）。`root` 同原来 `within(…)` 那一层。
+ */
+export const PREVIEW_JUMP_NAME = "在正文里看这一处";
+
+export function queryCardJumps(root: ParentNode, title: string): HTMLElement[] {
+  // `root` 自己就是那张卡（`within(card)` 那种写法）也算。
+  const self = root instanceof HTMLElement && root.matches("li[data-fold-block]") ? [root] : [];
+  return [...self, ...root.querySelectorAll<HTMLElement>("li[data-fold-block]")]
+    .filter((card) => card.querySelector("[data-card-title]")?.textContent === title)
+    .map((card) => card.querySelector<HTMLElement>("[data-card-jump]"))
+    .filter((jump): jump is HTMLElement => jump !== null && jump.getAttribute("aria-label") === PREVIEW_JUMP_NAME)
+    // 藏着的不算（同 `getByRole` 缺省不认藏起来的）：看目录时正在说的那一条整片 `hidden`，那里面的卡点不到。
+    .filter((jump) => jump.closest('[hidden], [aria-hidden="true"]') === null);
+}
+
+export function getCardJumps(root: ParentNode, title: string): HTMLElement[] {
+  const found = queryCardJumps(root, title);
+  if (found.length === 0) throw new Error(`没有标题是「${title}」、能进预览的卡（卡头 ↗）`);
+  return found;
+}
+
+export function queryCardJump(root: ParentNode, title: string): HTMLElement | null {
+  const found = queryCardJumps(root, title);
+  if (found.length > 1) throw new Error(`标题是「${title}」、能进预览的卡不止一张（${found.length} 张）`);
+  return found[0] ?? null;
+}
+
+export function getCardJump(root: ParentNode, title: string): HTMLElement {
+  const found = queryCardJump(root, title);
+  if (found === null) throw new Error(`没有标题是「${title}」、能进预览的卡（卡头 ↗）`);
+  return found;
+}
+
+export const findCardJumps = (root: ParentNode, title: string): Promise<HTMLElement[]> => waitFor(() => getCardJumps(root, title));
+export const findCardJump = (root: ParentNode, title: string): Promise<HTMLElement> => waitFor(() => getCardJump(root, title));

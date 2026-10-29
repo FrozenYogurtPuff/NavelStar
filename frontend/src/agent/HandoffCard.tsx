@@ -33,9 +33,11 @@ import {
   UnrecordedLines,
   WEAK,
 } from "./handoffParts";
-import { HandoffSheet } from "./handoffSheet";
+import { handoffCopyText, HandoffSheet } from "./handoffSheet";
 import { handoffWhere, type LookupChapterName } from "./toolSummary";
 import { FullscreenIcon } from "../ui";
+import { copyText } from "../copy";
+import { CopyButton, QUIET_ICON_BUTTON } from "../CopyButton";
 
 /**
  * 交接单卡（作者 10-26 再改：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。这个过程可以由用户审阅并批准。」；
@@ -57,6 +59,9 @@ import { FullscreenIcon } from "../ui";
  *   「显示内容太多了……这部分可以展示在交接单里，而不是表头」）。
  * - **放大图标**（同章纲那几颗的 `FullscreenIcon`）在抬头右上角，一直看得见（章纲那几颗悬停才出，这里不）：点了开对话框，看的样子。在写、写好了、已舍弃的
  *   卡上也有。~~「看全文 · 改」「看交接单」那几颗字按钮~~。
+ * - **复制**（作者 10-28：「所有交接单……都要添加一个复制全部的icon」；单子 order-fe-copy-everywhere 第 2 条）：放大图标左边一颗（各处同一颗 `CopyButton`），
+ *   复制整张交接单（`handoffCopyText`：第一行「交接单（第 N 版）」，下面一格一行）。已舍弃收成一行那一行也有，从左到右「撤回」「复制」「放大」（CONTROL 10-29）。
+ *   对话框表头「×」左边同一颗。
  * - 按钮（作者 10-28 返修 fix2 改字改色；~~批准，开始写 / 改 / 不要了 / 看写好的那一条~~）：待批准「✓ 开始撰写」（绿色实底；发一轮，
  *   `forwardedProps.approveHandoff = {id, version}`）、「✎ 修改」（直接开对话框、进改的样子）、「舍弃」（`discard`，弱一档）；只读锁定（三个模式里的那一档，
  *   ~~全局锁定开着~~）、这一轮还没说完时「开始撰写」点不了，写明为什么。在写：那一句；写好了：「查看正文」；已舍弃：整张收成一行，行尾「撤回」（见下）。
@@ -106,9 +111,9 @@ const EXPANDED = new Set<string>();
 
 /**
  * 抬头右上角那颗放大图标：一直看得见（平时淡色，悬停 / 焦点加深、带底色），28×28。~~章纲那几颗悬停才出~~：这里是「看全文」的入口，作者要的是看的门槛低。
+ * 样子同旁边那颗「复制」（`QUIET_ICON_BUTTON`）；往右上角贴的那一点外边距挪到装着两颗的那一摞上（`tools`）。
  */
-const ZOOM =
-  "-mr-1.5 -mt-1 inline-grid h-7 w-7 shrink-0 place-items-center rounded-md text-[#a0958a] transition hover:bg-[#f1e7d6] hover:text-[#3f3934] focus-visible:bg-[#f1e7d6] focus-visible:text-[#3f3934] focus-visible:outline-none";
+const ZOOM = QUIET_ICON_BUTTON;
 
 export function HandoffCard({
   handoff: given,
@@ -217,14 +222,11 @@ export function HandoffCard({
     if (result.current?.lastError?.message !== result.message) setNote(result.message);
   };
 
+  // 写好的内容那一颗「复制」：同各处那颗复制图标一个函数（`copyText`，单子 order-fe-copy-everywhere：全应用只有这一个写剪贴板的），说法照旧。
   const copy = async () => {
     setNote(null);
-    try {
-      await navigator.clipboard.writeText(handoff.unrecordedProse ?? "");
-      if (alive.current) setNote("复制好了。");
-    } catch {
-      if (alive.current) setNote("没能复制：浏览器不让写剪贴板。展开全部，选中了手动复制。");
-    }
+    const copied = await copyText(handoff.unrecordedProse ?? "");
+    if (alive.current) setNote(copied ? "复制好了。" : "没能复制：浏览器不让写剪贴板。展开全部，选中了手动复制。");
   };
 
   /**
@@ -285,6 +287,16 @@ export function HandoffCard({
       <FullscreenIcon mode="expand" />
     </button>
   );
+  /**
+   * 抬头右上角那一摞：「复制」（整张交接单，单子 order-fe-copy-everywhere 第 2 条）、放大图标。收成一行那一行同一摞，排在「撤回」后面（CONTROL 10-29：
+   * 从左到右「撤回」「复制」「放大」）。
+   */
+  const tools = (
+    <div data-handoff-tools="" className="-mr-1.5 -mt-1 flex shrink-0 items-center">
+      <CopyButton text={() => handoffCopyText(handoff, lookupChapterName)} label="复制这张交接单" />
+      {zoom}
+    </div>
+  );
 
   return (
     <section
@@ -308,7 +320,7 @@ export function HandoffCard({
               <span data-handoff-status-label="">{HANDOFF_STATUS_LABELS.discarded}</span>
             </span>
             <RestoreButton className={`shrink-0 ${LINK}`} disabled={restoring} onClick={restoreFromCard} />
-            {zoom}
+            {tools}
           </div>
           {note !== null && (
             <p role="status" data-handoff-note="" className="text-[12px] leading-5 text-[#9a5a00]">
@@ -322,7 +334,7 @@ export function HandoffCard({
             <div className="min-w-0 flex-1">
               <HandoffHead handoff={handoff} />
             </div>
-            {zoom}
+            {tools}
           </div>
           {!expanded && where !== null && (
             <p data-handoff-place="" title={where.place} className="mt-0.5 truncate text-[12px] leading-5 text-[#a0958a]">

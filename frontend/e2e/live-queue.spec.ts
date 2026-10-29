@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { previewJumps } from "./lib/cardJump";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp");
@@ -44,7 +45,7 @@ function twoRoundsOfThree(world: World) {
 }
 
 /**
- * 待处理那几张卡的抬头，也就是能点开预览的那颗按钮：标题名（第 3 章的 `label`）。~~「类名：标题名」~~——作者 2026-09-23 把类名挪到了
+ * 待处理那几张卡的标题名（第 3 章的 `label`），认能点开预览的那几颗 ↗（`previewJumps`；~~抬头就是那颗按钮~~，作者 10-28）。~~「类名：标题名」~~——作者 2026-09-23 把类名挪到了
  * 首行的 badge 上，标题单独一行。
  * ~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。已处理的卡抬头不是按钮，数不进来。
  */
@@ -91,7 +92,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
 
   await page.goto("/");
   let sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
+  const heads = () => previewJumps(sidebar, HEAD);
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   // 作者说的「刷新之后」：live 开着，页面重新加载，再回到这段对话。
@@ -208,7 +209,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   await twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
+  const heads = () => previewJumps(sidebar, HEAD);
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   await heads().nth(1).click();
@@ -272,7 +273,7 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；第 1 轮
   if (firstId === undefined || thirdId === undefined) throw new Error("夹具没造出第 1、3 条");
   await page.goto("/");
   const sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
+  const heads = () => previewJumps(sidebar, HEAD);
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   await heads().first().click();
@@ -364,7 +365,7 @@ test("最后一条待处理的 ✓：没有下一条了，停在它的正式页�
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const head = sidebar.getByRole("button", { name: HEAD, exact: true });
+  const head = previewJumps(sidebar, HEAD);
   await expect(head).toHaveCount(1, { timeout: 30_000 });
   await head.click();
   const capsule = page.getByRole("group", { name: "live mode 导航" });
@@ -391,7 +392,7 @@ test("live 面板：待处理 3 条 → 进入 live mode 落在 1/3 → 面板�
   await twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
-  await expect(sidebar.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
+  await expect(previewJumps(sidebar, HEAD)).toHaveCount(3, { timeout: 30_000 });
 
   const panel = sidebar.getByRole("region", { name: "提议列表" });
   const capsule = page.getByRole("group", { name: "live mode 导航" });

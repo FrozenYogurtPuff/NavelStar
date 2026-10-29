@@ -5,7 +5,7 @@ import { ChangeListPanel } from "../agent/ChangeListPanel";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, type CardStatus } from "../statusWords";
-import { enterLiveThread } from "../test-setup";
+import { enterLiveThread, getCardJump } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -493,7 +493,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
       的顺序显示？」），三张资料卡合成一行挂在第一张的位置上，改写排在那一行后面。~~第 3 / 5 处~~ 是照 `position` 数的。往回两处
       就是第二张资料卡（往回一处是第三张）。
     */
-    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "第3章 青绫纸" }));
+    fireEvent.click(getCardJump(card("t1") as HTMLElement, "第3章 青绫纸"));
     await waitFor(() => expect(position()).toBe("4/5"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("3/5"));
@@ -518,7 +518,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     await waitFor(() => expect(groupRows()).toHaveLength(1));
     await waitFor(() => expect(card("t1")).not.toBeNull());
     // 改写是第 4 / 5 处（卡片先后：资料卡那一行、改写、设定卡，见上一条）；往回两处是第二张资料卡。
-    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "第3章 青绫纸" }));
+    fireEvent.click(getCardJump(card("t1") as HTMLElement, "第3章 青绫纸"));
     await waitFor(() => expect(position()).toBe("4/5"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("3/5"));
@@ -575,7 +575,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
 
-    // 待处理的那一行同样只跳到卡上，进预览是点卡身那一下的事。展开着没有那几行（只留表头），先收起来再点。
+    // 待处理的那一行同样只跳到卡上，进预览是卡头 ↗ 那一下的事（~~点卡身那一下~~，作者 10-28）。展开着没有那几行（只留表头），先收起来再点。
     // 先让「下一帧再定位一次」那一下过去（`CollabDock` 的 `revealItem`）：它要是落在收起之后，会找不到卡、把这一行又展开。
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));

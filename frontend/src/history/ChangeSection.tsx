@@ -11,10 +11,12 @@ import {
 import { markClass } from "../diff";
 import { markNewlines } from "../diffMarks";
 import { Caret } from "../ui";
+import { CopyButton } from "../CopyButton";
 import {
   changeBlocks,
   ENTRY_UNCHANGED,
   entryName,
+  fieldCopyText,
   fieldViews,
   foldDiff,
   gapText,
@@ -85,7 +87,7 @@ function DiffText({ parts }: { parts: HistoryDiffPart[] }) {
   );
 }
 
-/** 点开的那一条：每一格的前后。 */
+/** 点开的那一条：每一格的前后。每一格抬头那一行右边一颗「复制」，复制这一格改完以后的样子（`fieldCopyText`，单子 order-fe-copy-everywhere 第 6 条）。 */
 function EntryDetail({ from, to, change }: { from: string; to: string; change: HistoryChange }) {
   const [load, setLoad] = useState<Fetched<HistoryChangeDetail> | null>(null);
   useEffect(() => {
@@ -117,11 +119,14 @@ function EntryDetail({ from, to, change }: { from: string; to: string; change: H
         load.value.change !== "unchanged" &&
         fieldViews(load.value).map((view) => (
           <div key={view.key} data-field-view className="py-1.5">
-            <div className="text-[11px] text-[#a1968b]">
-              {view.label}
-              {view.shape === "diff" && view.delta !== null && (
-                <span className="tabular-nums"> · {view.delta}</span>
-              )}
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1 text-[11px] text-[#a1968b]">
+                {view.label}
+                {view.shape === "diff" && view.delta !== null && (
+                  <span className="tabular-nums"> · {view.delta}</span>
+                )}
+              </div>
+              <CopyButton text={() => fieldCopyText(view)} label={`复制${view.label}`} className="-my-1.5 -mr-1.5" />
             </div>
             {view.shape === "diff" ? (
               <DiffText parts={view.parts} />

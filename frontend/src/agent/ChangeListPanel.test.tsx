@@ -16,7 +16,7 @@ import {
   type ChangePreview,
 } from "./ChangeListPanel";
 import { liveTargetOf, type LiveTarget } from "../liveTarget";
-import { discardWithoutNote } from "../test-setup";
+import { discardWithoutNote, findCardJump, findCardJumps, getCardJump } from "../test-setup";
 import type { LiveDeckHandle } from "./cardDecisions";
 
 /**
@@ -585,9 +585,9 @@ describe("面板 · 点这一条就在正文上看", () => {
    * ~~「类名：标题名」~~——作者 2026-09-23：类名由首行两个 badge 说，标题行只写名字。
    */
   const HEAD = "c1";
-  const head = () => screen.getByRole("button", { name: HEAD });
+  const head = () => getCardJump(document.body, HEAD);
 
-  it("hands the whole chapter up when the row is clicked — twice to turn it back off", async () => {
+  it("hands the whole chapter up when the card's ↗ is clicked (~~the row~~: since 10-28 the card body only expands) — twice to turn it back off", async () => {
     // 作者的原话：「点击预览时，可以**加载到**正文和相关页面上，不仅仅停留在
     // 侧边栏」。面板这一侧要做的只有一件事：把「点了哪一条、拿哪一份去铺」递上去。
     // 正文归 `WriteSurface` 换——面板一条都不许绕过 `session.*` 自己去写作品。
@@ -623,7 +623,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     expect(head()).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("点卡这条路走的是 L2，不是照着 `apply` 自己凑一份落点", async () => {
+  it("点卡头 ↗ 这条路（~~点卡~~，作者 10-28）走的是 L2，不是照着 `apply` 自己凑一份落点", async () => {
     // 「落点、画什么、定位不住」只该有一份说法。凑第二份的下场是：卡上说改这一处、
     // 主界面画到另一处，而两边都不报错。
     onChapter();
@@ -663,7 +663,7 @@ describe("面板 · 点这一条就在正文上看", () => {
       },
     });
 
-    const row = await screen.findByRole("button", { name: "唐代巡夜职掌摘录" });
+    const row = await findCardJump(document.body, "唐代巡夜职掌摘录");
     expect(row).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(row);
     expect(seen.previewed).toHaveLength(1);
@@ -695,7 +695,7 @@ describe("面板 · 点这一条就在正文上看", () => {
   });
 
   it("does not light the row up when a button inside it is clicked", async () => {
-    // 整行是点击目标，行里那几个按钮是另一码事。行里的按钮不 `stopPropagation`，
+    // ~~整行是点击目标~~（作者 10-28 起整行点下去是展开 / 收起，进预览是卡头 ↗），行里那几个按钮是另一码事。行里的按钮不 `stopPropagation`，
     // 作者按「放弃」的同一下会把这一条铺到正文上——铺的还是他刚扔掉的那一条。
     const sent = onChapter();
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
@@ -845,7 +845,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     twoVariants();
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
-    const heads = await screen.findAllByRole("button", { name: HEAD });
+    const heads = await findCardJumps(document.body, HEAD);
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
@@ -862,7 +862,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     twoVariants();
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
-    const heads = await screen.findAllByRole("button", { name: HEAD });
+    const heads = await findCardJumps(document.body, HEAD);
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
@@ -887,7 +887,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     const items = twoVariants();
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
-    const heads = await screen.findAllByRole("button", { name: HEAD });
+    const heads = await findCardJumps(document.body, HEAD);
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
@@ -910,7 +910,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     twoVariants();
     const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
 
-    const heads = await screen.findAllByRole("button", { name: HEAD });
+    const heads = await findCardJumps(document.body, HEAD);
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 

@@ -837,3 +837,93 @@ function renderBlock(block: Block, key: number): ReactNode {
 export function Markdown({ text }: { text: string }) {
   return <>{parse(text).map((block, index) => renderBlock(block, index))}</>;
 }
+
+/**
+ * 一段 markdown **画出来以后**的纯文字（AI 回答底下那颗「复制」，单子 order-fe-copy-everywhere 第 4 条：「显示出来的文字，Markdown 渲染后的纯文本，段落之间
+ * 空一行」）。走的是**同一份**解析（`parse`）和同一套行内规矩（`inlinePlain` 照 `inline` 的次序）：画出来吃掉的标记这里也吃掉，画出来照原样显示的
+ * （半截 `**`、`_`、认不出的写法）这里也照原样留着——两边说的是同一件事，不会一边吞了字另一边没吞。
+ *
+ * - 块与块之间空一行；标题、段落、引用块只留字（`#`、`>` 吃掉）；代码块照原样一行一行；水平线没有字，不出。
+ * - 列表一项一行：有序的照画出来的序号（「3. 」起），无序的「• 」，任务列表「☐ 」/「☑ 」；套一层缩进两格。
+ * - 表格一行一行，格与格之间一个制表符（贴进表格软件里还是一格一格）。
+ * - 链接同画出来的样子：文字、空格、网址。`<br>` 是换行。
+ */
+export function markdownPlainText(text: string): string {
+  return parse(text)
+    .map(blockPlain)
+    .filter((block) => block !== "")
+    .join("\n\n");
+}
+
+function blockPlain(block: Block): string {
+  switch (block.kind) {
+    case "heading":
+      return inlinePlain(block.text);
+    case "code":
+      return block.lines.join("\n");
+    case "quote":
+      return inlinePlain(block.lines.join("\n"));
+    case "list":
+      return listPlain(block, 0).join("\n");
+    case "table":
+      return [block.head, ...block.rows].map((row) => row.map((cell) => inlinePlain(cell.replace(/\\\|/g, "|"))).join("\t")).join("\n");
+    case "rule":
+      return "";
+    case "para":
+      return inlinePlain(block.lines.join("\n"));
+  }
+}
+
+function listPlain(list: ListBlock, depth: number): string[] {
+  const pad = "  ".repeat(depth);
+  return list.items.flatMap((item, index) => {
+    const mark = item.task !== null ? (item.task ? "☑ " : "☐ ") : list.ordered ? `${list.start + index}. ` : "• ";
+    return item.parts.flatMap((part, at) =>
+      part.kind === "list" ? listPlain(part.list, depth + 1) : [`${pad}${at === 0 ? mark : "  "}${inlinePlain(part.text)}`],
+    );
+  });
+}
+
+/** 一段字里的行内标记吃掉以后剩下的字。次序、配对规矩同 `inline`（那里写了为什么是这个次序）。 */
+function inlinePlain(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const rest = text.slice(i);
+    if (text[i] === "\\" && i + 1 < text.length && ESCAPABLE.includes(text[i + 1])) {
+      out += text[i + 1];
+      i += 2;
+      continue;
+    }
+    const code = CODE_INLINE.exec(rest);
+    if (code !== null) {
+      out += code[1];
+      i += code[0].length;
+      continue;
+    }
+    const lineBreak = BREAK.exec(rest);
+    if (lineBreak !== null) {
+      out += "\n";
+      i += lineBreak[0].length;
+      continue;
+    }
+    const link = LINK.exec(rest);
+    if (link !== null) {
+      out += `${link[1]}${link[1] === "" ? "" : " "}${link[2]}`;
+      i += link[0].length;
+      continue;
+    }
+    const span =
+      (rest.startsWith("~~") ? delSpan(text, i) : null) ??
+      (rest.startsWith("**") ? strongSpan(text, i) : null) ??
+      (text[i] === "*" ? emSpan(text, i) : null);
+    if (span !== null) {
+      out += inlinePlain(text.slice(...span.inner));
+      i = span.end;
+      continue;
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}

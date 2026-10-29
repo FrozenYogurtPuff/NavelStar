@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { makeTitledPackage, proposeTextRounds, seedHistory, startSampleWorld, type World } from "./lib/world";
+import { previewJumps } from "./lib/cardJump";
 
 /*
   live mode 画着 diff 时，作品菜单那四项（作者 10-14：「为什么现在点数据迁移毫无反应」）。~~闸放在开框之前，框都不该出来~~（L8，09-18）：
@@ -55,13 +56,13 @@ async function propose(world: World, rounds: { exact: string; text: string }[][]
   await proposeTextRounds(world, { threadId: "e2e-live-locked-menu", chapterId: "c3", rounds });
 }
 
-/** 在创作页点开第 3 章、点侧栏第一张卡：live 停在它上面（共 `total` 条），正文预览里画着增删。 */
+/** 在创作页点开第 3 章、点侧栏第一张卡卡头的 ↗（~~点那张卡~~，作者 10-28）：live 停在它上面（共 `total` 条），正文预览里画着增删。 */
 async function stopOnProposal(page: Page, total = 1) {
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const card = sidebar.getByRole("button", { name: HEAD, exact: true });
+  const card = previewJumps(sidebar, HEAD);
   await expect(card).toHaveCount(total, { timeout: 30_000 });
   await card.first().click();
   await expect(capsule(page).locator("[data-live-count]")).toHaveText(`1/${total}`);

@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { usePanesSwapped } from "./appearance";
+import { copyText } from "./copy";
+import { CopyButton } from "./CopyButton";
 import { Glyph } from "./ui";
 import { TypographyPanel } from "./TypographyPanel";
 
@@ -11,7 +13,7 @@ import { TypographyPanel } from "./TypographyPanel";
  * 撤销、重做、查找、复制、粘贴、AI辅助 ✦ 、查看历史版本等。」
  *
  * **仿的是那一条的位置，不是它的内容。** 这里没有加粗、斜体、字号、对齐——正文不是
- * 富文本，摆一颗加粗上去就是承诺一件这块正文做不到的事。七颗按钮全是「对这一章做
+ * 富文本，摆一颗加粗上去就是承诺一件这块正文做不到的事。八颗按钮（~~七颗~~，10-28 加了「复制本章全文」）全是「对这一章做
  * 一件事」，没有一颗改字的样子。
  *
  * ## 七颗全是图标（2026-09-09 改的）
@@ -40,6 +42,14 @@ import { TypographyPanel } from "./TypographyPanel";
  * `navigator.clipboard.readText()` 是要权限的，被拒、没有这个 API、不在安全上下文，
  * 三种情况都会当场失败——**这是常态，不是意外**。所以这一层不假装成功：失败就在
  * 原地说一句人话，告诉作者改用 ⌘V。静默失败最贵：作者会以为粘上了，然后接着往下写。
+ *
+ * 写剪贴板（复制选区那一颗）走全应用那一个函数（`copyText`：`writeText` 不行退回 `execCommand("copy")`，单子 order-fe-copy-everywhere），两样都不行才说
+ * 那一句。
+ *
+ * ## 复制本章全文（作者 10-28：「所有正文工具栏，都要添加一个复制全部的icon」）
+ *
+ * 复制选区那一颗旁边一颗「复制本章全文」（各处同一颗 `CopyButton`，两个叠着的圆角方块），复制这一章此刻在编辑器里的那一份（`chapterText`，含还没存
+ * 下去的字）。不看选区，一直点得动；成了图标换成 ✓，不成换成 ✕，不弹框、不占这一条下面那一行（那一行留给选区复制、粘贴的那几句）。
  */
 
 /** 复制写不进剪贴板时说的话。 */
@@ -53,8 +63,8 @@ export const CLIPBOARD_READ_DENIED =
 /** 读到了，但里面没有字。 */
 export const CLIPBOARD_EMPTY = "剪贴板里现在没有文字。";
 
+/** 读剪贴板（粘贴那一颗）要的那一样。~~`writeText`~~：写剪贴板走 `copyText`。 */
 type ClipboardLike = {
-  writeText?: (text: string) => Promise<void>;
   readText?: () => Promise<string>;
 };
 
@@ -92,6 +102,7 @@ export function ManuscriptToolbar({
   hasCaret,
   onPaste,
   onOpenVersions,
+  chapterText,
 }: {
   canUndo: boolean;
   canRedo: boolean;
@@ -110,6 +121,8 @@ export function ManuscriptToolbar({
   /** 剪贴板里读到的字，交给上层往光标处插。这一层不碰正文。 */
   onPaste: (text: string) => void;
   onOpenVersions: () => void;
+  /** 这一章此刻在编辑器里的全文（含没存下去的字）：「复制本章全文」点的那一刻取。 */
+  chapterText: () => string;
 }) {
   /**
    * 剪贴板那两颗失败时的那句话。**在这一条上原地说**，不是浮层也不是控制台：作者
@@ -123,17 +136,7 @@ export function ManuscriptToolbar({
 
   const copy = async () => {
     if (!canCopy) return;
-    const board = clipboard();
-    if (board?.writeText === undefined) {
-      setNotice(CLIPBOARD_WRITE_DENIED);
-      return;
-    }
-    try {
-      await board.writeText(selectedText);
-      setNotice(null);
-    } catch {
-      setNotice(CLIPBOARD_WRITE_DENIED);
-    }
+    setNotice((await copyText(selectedText)) ? null : CLIPBOARD_WRITE_DENIED);
   };
 
   const paste = async () => {
@@ -214,6 +217,7 @@ export function ManuscriptToolbar({
         >
           <Glyph name="copy" />
         </button>
+        <CopyButton text={chapterText} label="复制本章全文" look={action} />
         {/* 粘贴要有落点：没有光标就不知道往哪儿插。整段追加到章末不是作者按这颗
             按钮时想的那件事。 */}
         <button

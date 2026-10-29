@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
@@ -73,6 +73,8 @@ import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron, Glyph } from "../ui";
+import { CopyButton, QUIET_ICON_BUTTON } from "../CopyButton";
+import { proposalCopyText } from "./proposalCopy";
 import { chainedLock } from "../chainLock";
 import { GLOBAL_LOCK_PROPOSAL_TITLE, LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
@@ -991,7 +993,7 @@ type ItemPlace = {
  * ~~判定句（「这一段可以照原样替换」「目标已经找不到」「主界面上画不出来 · ……」）~~——作者：「这些描述太啰嗦抽象，直接删除」。
  *
  * - **失败**（`failedProposals`：找不到 / 认不出，又不是「同一处」里在等前一步的那一步）：和已处理的卡同一套灰暗配色，状态写「失败」，
- *   不摆应用 / 放弃；点卡身只在侧栏里滚到它（同已处理的卡），不进 live。
+ *   不摆应用 / 放弃；卡头 ↗ 只在侧栏里滚到它（同已处理的卡；~~点卡身~~，见 `CardFrame`），不进 live。
  * - 「已变」那一档摆**三条**出路（父设计 §4.3）：仍然应用 / 放弃 / 让 agent 按新原文重出，按钮旁一句极短的「原文已变」。
  * - 合并那一处展开之后，里面每一条走的还是这一个组件、这一套按钮（§4.6：**决定的粒度一条都不变**）。`place` 只多给它两样东西：
  *   这一步自己的「前→后」，和「它接在谁后面」。
@@ -1118,22 +1120,16 @@ function Item({
 
   const titleText = cardSubject(item, work);
   /**
-   * 标题那一行。能预览的时候它就是那个可聚焦的点击目标（外面那个 `<li>` 上挂着点击；这里再挂一个，一次点击会触发两遍）。
-   * 也不给 `<li>` 加 `role="button"`：那一条里本来就装着好几个真按钮，嵌在按钮里的按钮是无效结构。
+   * 标题那一行：只是字。~~能预览的时候它就是那个可聚焦的点击目标（一颗按钮，`aria-pressed` 说在不在预览）~~——作者 10-28 起点卡身是展开 / 收起，
+   * 进预览挪到卡头的 ↗（`CardFrame` 的 `jump`），键盘走到的是那一颗。
    */
   const lockMark = lockTitle !== null ? <LockedMark title={lockTitle} /> : null;
-  const title =
-    onScreen === null ? (
-      <p data-card-title="">
-        {titleText}
-        {lockMark}
-      </p>
-    ) : (
-      <button type="button" data-card-title="" aria-pressed={previewing} className="text-left">
-        {titleText}
-        {lockMark}
-      </button>
-    );
+  const title = (
+    <p data-card-title="">
+      {titleText}
+      {lockMark}
+    </p>
+  );
 
   if (failed) {
     return (
@@ -1142,9 +1138,10 @@ function Item({
         status="failed"
         quiet
         title={<p data-card-title="">{titleText}</p>}
+        subject={titleText}
         view={view}
         layoutKey={item.id}
-        onCardClick={reveal === null ? undefined : () => reveal(item.id)}
+        jump={reveal === null ? undefined : { run: () => reveal(item.id), title: REVEAL_TITLE }}
         notes={
           <>
             {/*
@@ -1398,11 +1395,13 @@ function Item({
       item={item}
       status="pending"
       title={title}
+      subject={titleText}
       badgesExtra={<AuthorEdited item={item} />}
       view={view}
       layoutKey={item.id}
       highlighted={previewing}
-      onCardClick={onScreen === null ? undefined : () => actions.preview.toggle(onScreen)}
+      // 进预览、跳过去（~~点卡身~~，作者 10-28：「卡片原来点击会定位的行为，改为卡片右上角添加一个跳转按钮，类似 ↗」）。再点一下退出预览，同原来。
+      jump={onScreen === null ? undefined : { run: () => actions.preview.toggle(onScreen), title: PREVIEW_TITLE, pressed: previewing }}
       details={details}
       notes={notes}
       footer={footer}
@@ -1580,32 +1579,49 @@ const DIM_TITLE = "text-[#8c8680]";
  *   唯一地方。`details` 也只在展开之后摆。
  * - `quiet`：已处理、失败那两种，卡底中性灰、字灰、红绿淡一档；**鼠标悬停或键盘焦点落进卡里时恢复正常对比度**，方便细读（同 09-23
  *   已处理卡那一版的规矩）。
+ * - **点卡身 = 展开 / 收起这张卡**（作者 10-28：「点击卡片的逻辑改为展开/收起。卡片原来点击会定位的行为，改为卡片右上角添加一个跳转按钮，类似 ↗」；
+ *   单子 order-fe-copy-everywhere）：同右下那颗「展开」一件事，同交接单卡那一套——按钮、链接、框里点的、拖着选了字的那一下不切。~~待处理的点卡身进预览、
+ *   已处理的点卡身在侧栏里滚到它~~：那两件挪到卡头右上角的 ↗（`jump`），样子同章树上「去故事计划」那一颗（`Glyph` 的 `arrow`），一直看得见、淡色、悬停加深，
+ *   悬停「在正文里看这一处」/「滚到这条」。待处理的那一颗是个开关（`aria-pressed`，在预览里再点一下退出），同原来。
+ * - **卡头右上角从左到右「复制」「↗」**：「复制」复制这张卡改完以后的内容（`proposalCopyText`，作者 10-28：「A改为B……目前版本为C……复制得到的是B」）。
+ *   对话里、版本卡组里每一页、待处理已处理失败的卡都是这一个框，所以都有。
  */
+/** 卡头 ↗ 悬停那一句：待处理的进预览、跳过去；已处理、失败的在侧栏里滚到它。 */
+const PREVIEW_TITLE = "在正文里看这一处";
+const REVEAL_TITLE = "滚到这条";
+
+/** 卡身上点了不切展开的地方：按钮、链接、框、能打字的那几处（同交接单卡的 `NOT_THE_BODY`）。 */
+const NOT_THE_CARD_BODY = 'button, a, input, textarea, select, label, [contenteditable="true"], [contenteditable=""]';
+
 function CardFrame({
   item,
   status,
   quiet = false,
   title,
+  subject,
   badgesExtra,
   view,
   layoutKey,
   details,
   notes,
   footer,
-  onCardClick,
+  jump,
   highlighted = false,
 }: {
   item: ChangeItemView;
   status: CardStatus;
   quiet?: boolean;
   title: ReactNode;
+  /** 标题那几个字（`cardSubject`）：「复制」那几行的第一行。 */
+  subject: string;
   badgesExtra?: ReactNode;
   view: CardView | null;
   layoutKey: string;
   details?: ReactNode;
   notes?: ReactNode;
   footer?: ReactNode;
-  onCardClick?: () => void;
+  /** 卡头 ↗ 做的那一件（`run`）、悬停那一句、是不是开着（只有进预览那一种是开关）。不给就不画那一颗。 */
+  jump?: { readonly run: () => void; readonly title: string; readonly pressed?: boolean };
   highlighted?: boolean;
 }) {
   const [lit, setLit] = useState(false);
@@ -1613,6 +1629,12 @@ function CardFrame({
   const faint = quiet && !lit;
   const why = item.rationale.trim();
   const expandable = view !== null || (details !== undefined && details !== null);
+  /** 点卡身：展开 / 收起。按钮、链接、框里点的不算；拖着选了字的那一下不算（作者要选字复制）。 */
+  const toggleFromBody = (event: MouseEvent<HTMLLIElement>) => {
+    if (!(event.target instanceof Element) || event.target.closest(NOT_THE_CARD_BODY) !== null) return;
+    if ((window.getSelection()?.toString() ?? "") !== "") return;
+    setOpen(!open);
+  };
   return (
     <li
       data-fold-block=""
@@ -1621,8 +1643,9 @@ function CardFrame({
       data-card-status={status}
       data-settled={awaitsDecision(item.status) ? undefined : item.status}
       data-dim={faint ? "" : undefined}
-      className={onCardClick === undefined ? undefined : "cursor-pointer"}
-      onClick={onCardClick}
+      data-expanded={expandable && open ? "" : undefined}
+      className={expandable ? "cursor-pointer" : undefined}
+      onClick={expandable ? toggleFromBody : undefined}
       onMouseEnter={quiet ? () => setLit(true) : undefined}
       onMouseLeave={quiet ? () => setLit(false) : undefined}
       onFocus={quiet ? () => setLit(true) : undefined}
@@ -1650,9 +1673,30 @@ function CardFrame({
               : "border-[#e8e1d9] bg-[#faf7f1]"
         }`}
       >
-        <CardBadges status={status} kind={item.kind} faint={faint}>
-          {badgesExtra}
-        </CardBadges>
+        <div className="flex items-start gap-1">
+          <div className="min-w-0 flex-1">
+            <CardBadges status={status} kind={item.kind} faint={faint}>
+              {badgesExtra}
+            </CardBadges>
+          </div>
+          {/* 卡头右上角：「复制」「↗」。往外、往上各贴一点，28px 的可点区不把首行撑高。 */}
+          <div data-card-tools="" className="-my-1.5 -mr-2 flex shrink-0 items-center">
+            <CopyButton text={() => proposalCopyText(item, view, subject)} label="复制这条提议" />
+            {jump !== undefined && (
+              <button
+                type="button"
+                data-card-jump=""
+                aria-label={jump.title}
+                title={jump.title}
+                aria-pressed={jump.pressed}
+                className={QUIET_ICON_BUTTON}
+                onClick={stopRow(jump.run)}
+              >
+                <Glyph name="arrow" className="text-[14px]" />
+              </button>
+            )}
+          </div>
+        </div>
         <div className={`mt-1.5 text-[13px] font-medium leading-5 ${faint ? DIM_TITLE : "text-[#3f4844]"}`}>{title}</div>
         {view !== null &&
           (open ? (
@@ -1697,8 +1741,9 @@ function CardFrame({
  * - 首行三个 badge；被同组另一版顶掉的，badge 后面一颗「看那一版」。
  * - **按钮**：撤得回的「撤回」（撤回之后它回到待处理，这张卡换回待处理的样子）。别的批阅按钮不摆。~~只有已采纳的撤得回~~——已拒绝的
  *   也撤得回（CONTROL 2026-10-11 定，作者问「那撤销按钮是干什么的」；见 `rejectionUndoable`）。
- * - **点它不进 live**（作者 2026-09-23：「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」）：点卡身只在侧栏里滚到它、
- *   闪一下（`reveal`，同两版互指、主界面点 diff 回侧栏那一条路）。~~live 开着时「在主界面看」，点卡身也是这一下~~。
+ * - **点它不进 live**（作者 2026-09-23：「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」）：卡头 ↗（~~点卡身~~，作者 10-28 起
+ *   点卡身是展开 / 收起，见 `CardFrame`）只在侧栏里滚到它、闪一下（`reveal`，同两版互指、主界面点 diff 回侧栏那一条路）。~~live 开着时「在主界面看」，
+ *   点卡身也是这一下~~。
  */
 function SettledItem({
   item,
@@ -1749,6 +1794,7 @@ function SettledItem({
       status={status}
       quiet
       title={<p data-card-title="">{cardSubject(item, work)}</p>}
+      subject={cardSubject(item, work)}
       badgesExtra={
         replacedBy !== null && reveal !== null ? (
           <button
@@ -1763,8 +1809,8 @@ function SettledItem({
       }
       view={view}
       layoutKey={item.id}
-      // 点卡身：在侧栏里滚到它、闪一下，**不进 live**（作者 2026-09-23）。~~进入预览、落在它身上（`openLiveAt`）~~。
-      onCardClick={reveal === null ? undefined : () => reveal(item.id)}
+      // 卡头 ↗（~~点卡身~~，作者 10-28）：在侧栏里滚到它、闪一下，**不进 live**（作者 2026-09-23）。~~进入预览、落在它身上（`openLiveAt`）~~。
+      jump={reveal === null ? undefined : { run: () => reveal(item.id), title: REVEAL_TITLE }}
       details={
         paragraphLabel !== null ? (
           <p className="mt-2 text-[12px] leading-5 text-[#8f867d]">{paragraphLabel}</p>
@@ -2304,7 +2350,7 @@ function CollectionHead({ name, count }: { name: string | null; count: number })
  * **点一行 = 展开这一叠、滚到那一条的卡、闪一下**（作者：「点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置」）。走 `reveal`
  * （`onRevealItem` → `revealProposedItem`：卡折着就朝那一行发 `PROPOSAL_GROUP_REVEAL`，那一行自己展开、画出卡、再滚过去）——和主界面上
  * 点 diff 回侧栏、两版互指是同一条路，不另写。**只跳，不进 live**：已处理的那几条是作者 09-23 说的「不再进入 live mode」；待处理的也只跳，
- * 进预览是点卡身那一下的事。
+ * 进预览是卡头 ↗ 那一下的事（~~点卡身那一下~~，作者 10-28）。
  *
  * ~~最多摆 5 行、多出来的写「还有 N 条」~~：点一行才跳得到那张卡，没摆出来的那几条就跳不过去了——一条一行，全摆。
  * ~~整行一个名字时每行只写依据~~（CONTROL 2026-09-23）：那时名字在抬头里（「第3章 青绫纸 ×3」）；抬头只剩类名之后，名字只在这一行里。

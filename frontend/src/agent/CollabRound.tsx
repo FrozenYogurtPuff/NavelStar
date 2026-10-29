@@ -20,7 +20,8 @@ import { FailureDetail } from "./FailureDetail";
 import { focusLabel } from "./focus";
 import { forcedSkillsLine, type ForcedSkill } from "./forcedSkills";
 import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
-import { Markdown } from "./markdown";
+import { Markdown, markdownPlainText } from "./markdown";
+import { CopyButton } from "../CopyButton";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
 import { DRAFT_HANDOFF, draftDescription, handoffDescription, handoffFailure, WRITE_PROSE } from "./handoff";
@@ -545,6 +546,8 @@ export function CollabRound({
   const modeTag =
     roundMode === null || roundMode === "auto" || auto !== null ? null : { mode: roundMode, text: MODE_LABEL[roundMode] };
 
+  const replyText = round.running ? null : replyCopyText(round);
+
   return (
     <article
       ref={shellRef}
@@ -699,17 +702,40 @@ export function CollabRound({
         这一轮交出去写过正文（`writer`，正文模型第 2 步）：分两份写，「对话」一行、「正文 · 模型名」一行（作者 10-26：要一眼看得出用了两个模型）。没交出去写过
         （`null`）照旧一行，一个字都不变。
       */}
-      {round.usage != null && !round.running ? (
-        round.writer != null ? (
-          <SplitUsage chat={usageCells(round.usage)} writer={round.writer} />
-        ) : (
-          <UsageLine cells={usageCells(round.usage)} />
-        )
-      ) : round.live != null ? (
-        <LiveUsageLine live={round.live} running={round.running} />
-      ) : null}
+      {/*
+        右边是 AI 这一轮说的话那颗「复制」（作者 10-28：「所有的AI回答右下角……都要添加一个复制全部的icon」；单子 order-fe-copy-everywhere 第 4 条）：和用量那一行
+        同一排、靠右。复制的是画出来的字（`replyCopyText`），不含提议卡、交接单、方向、过程。这一轮一句话都没说（只提了改动）、还在说、读不出来的不画。
+      */}
+      <div data-round-foot="" className="flex items-end gap-x-1">
+        <div className="min-w-0 flex-1">
+          {round.usage != null && !round.running ? (
+            round.writer != null ? (
+              <SplitUsage chat={usageCells(round.usage)} writer={round.writer} />
+            ) : (
+              <UsageLine cells={usageCells(round.usage)} />
+            )
+          ) : round.live != null ? (
+            <LiveUsageLine live={round.live} running={round.running} />
+          ) : null}
+        </div>
+        {replyText !== null && (
+          <CopyButton text={() => replyText} label="复制 AI 的回答" className="-mb-1.5 -mr-1.5 mt-1" />
+        )}
+      </div>
     </article>
   );
+}
+
+/**
+ * AI 回答底下那颗「复制」复制的字（单子 order-fe-copy-everywhere 第 4 条）：「回复」里 AI 说的那几段话，画出来的样子（`markdownPlainText`：标记吃掉、
+ * 段落之间空一行），段与段之间也空一行；提议卡、交接单、方向那一块、「过程」都不算。一句话都没说（只提了改动）、读不出来：`null`，不画那一颗。
+ */
+export function replyCopyText(round: Pick<Round, "segments" | "answerUnavailable">): string | null {
+  if (round.answerUnavailable) return null;
+  const said = round.segments
+    .flatMap((segment) => (segment.kind === "text" ? [markdownPlainText(segment.text).trim()] : []))
+    .filter((text) => text !== "");
+  return said.length === 0 ? null : said.join("\n\n");
 }
 
 /**
@@ -864,7 +890,7 @@ function UserBubble({
       「AI 自动 · 第 N 步」，底下一行那一步替身拍了什么。位置、圆角同作者的气泡：它说的仍是「作者这一侧」的话，只是替作者说的。
     */
     return (
-      <div className="mt-1.5 flex justify-end">
+      <div className="mt-1.5 flex flex-col items-end">
         <div
           data-auto-bubble={auto.step}
           className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md border border-auto-edge bg-auto-bubble px-3 py-2 text-[13px] leading-5 text-auto-ink"
@@ -880,17 +906,27 @@ function UserBubble({
             </div>
           )}
         </div>
+        <BubbleCopy text={text} />
       </div>
     );
   }
   return (
-    <div className="mt-1.5 flex justify-end">
-      <div className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md bg-[#ebe2d4] px-3 py-2 text-[13px] leading-5 text-[#3a332d]">
+    <div className="mt-1.5 flex flex-col items-end">
+      <div data-user-bubble="" className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md bg-[#ebe2d4] px-3 py-2 text-[13px] leading-5 text-[#3a332d]">
         {quote !== null && <QuoteLine quote={quote} onQuote={onQuote} />}
         <div className="whitespace-pre-wrap break-words">{text}</div>
       </div>
+      <BubbleCopy text={text} />
     </div>
   );
+}
+
+/**
+ * 气泡右下角那颗「复制」（作者 10-28：「所有的用户气泡右下角……都要添加一个复制全部的icon」；单子 order-fe-copy-everywhere 第 3 条）：气泡外侧、下方靠右。
+ * 复制作者那句话（`round.question` 原样），不含上面那条引用块。往上、往右各收一点，不把这一轮撑高太多。
+ */
+function BubbleCopy({ text }: { text: string }) {
+  return <CopyButton text={() => text} label="复制这句话" className="-mb-1 -mr-1 mt-0.5" />;
 }
 
 const QUOTE_LINE_CLASS =

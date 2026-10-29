@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { enterLiveThread } from "../test-setup";
+import { enterLiveThread, getCardJump } from "../test-setup";
 import { CardPeek } from "../agent/proposalFaces";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -263,7 +263,7 @@ describe("用不上的那一条：失败", () => {
     fireEvent.click(within(row).getByRole("button", { name: /^展开这 2 条$/ }));
     await waitFor(() => expect(card("gone")).not.toBeNull());
     await act(async () => undefined);
-    fireEvent.click(within(card("ok") as HTMLElement).getByRole("button", { name: "第3章 青绫纸" }));
+    fireEvent.click(getCardJump(card("ok") as HTMLElement, "第3章 青绫纸"));
     await waitFor(() => expect(position()).toBe("1/1"));
     // 点失败的那一张：不进预览、光标不动（它不在队列里）。
     fireEvent.click(card("gone") as HTMLElement);

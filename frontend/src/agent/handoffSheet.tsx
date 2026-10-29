@@ -40,6 +40,23 @@ const GROUPS: readonly { id: string; label: string; keys: readonly (keyof typeof
   { id: "notes", label: "交接笔记", keys: ["approach", "open_questions"] },
 ];
 
+/**
+ * 交接单那颗「复制」复制的字（单子 order-fe-copy-everywhere 第 2 条）：第一行「交接单（第 N 版）」，下面照四组的先后一格一行「写在哪：…」「要完成什么：…」，
+ * 一条一条的那几格先一行「不许写的：」、下面一条一行「· …」；空格子不出（同 `handoffRows`）。「写在哪」是卡上、框里那一句（`handoffWhere`），段落开头那几个字
+ * 不带。成段的格子（要完成什么、思路）里 AI 的换行照留。
+ */
+export function handoffCopyText(handoff: Handoff, lookupChapterName: LookupChapterName): string {
+  const rows = handoffRows(handoff.handoff, lookupChapterName);
+  const where = handoffWhere(handoff.handoff, lookupChapterName);
+  const lines = GROUPS.flatMap((group) => group.keys).flatMap((key) => {
+    const row = rows.find((one) => one.key === key);
+    if (row === undefined) return [];
+    if ("items" in row) return [`${row.label}：`, ...row.items.map((item) => `· ${item}`)];
+    return [`${row.label}：${key === "place" && where !== null ? where.place : row.text}`];
+  });
+  return [`交接单（第 ${handoff.version} 版）`, ...lines].join("\n");
+}
+
 /** 两种密度各自的样子。字号、粗细写成行内样式：vitest 按算出来的断。 */
 const LOOK: Readonly<
   Record<SheetDensity, { title: { fontSize: string; fontWeight: number }; group: { fontSize: string; fontWeight: number }; cells: string; groupGap: string }>
