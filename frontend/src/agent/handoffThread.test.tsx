@@ -395,16 +395,21 @@ describe("撤回（作者 10-28「交接单放弃后，应该支持撤回（撤�
     const kept = { ...HANDOFF, unrecordedProse: "写好的一段。", lastError: { message: "那一处锁着（『青绫纸』）。" } };
     await openCard({ lists: [[{ ...kept, status: "discarded" }]], restore: () => json(200, kept) });
     fireEvent.click(card());
-    expect(card().hasAttribute("data-expanded")).toBe(true);
-    expect(card().querySelector("[data-handoff-unrecorded]")).toBeNull();
-    await act(async () => {
-      fireEvent.click(within(card()).getByRole("button", { name: "撤回" }));
-    });
-    await waitFor(() => expect(card().getAttribute("data-handoff-status")).toBe("pending"));
-    expect(card().querySelector("[data-handoff-unrecorded-reason]")?.textContent).toBe("那一处锁着（『青绫纸』）。");
-    expect(within(card()).getByRole("button", { name: "加入提议列表" })).toBeEnabled();
-    // 展开了哪几张这一次打开里记着（`EXPANDED`，模块级）：收回去，后面几条的 h1 从收起开始。
-    fireEvent.click(within(card()).getByRole("button", { name: "收起 ▴" }));
+    try {
+      expect(card().hasAttribute("data-expanded")).toBe(true);
+      expect(card().querySelector("[data-handoff-unrecorded]")).toBeNull();
+      await act(async () => {
+        fireEvent.click(within(card()).getByRole("button", { name: "撤回" }));
+      });
+      await waitFor(() => expect(card().getAttribute("data-handoff-status")).toBe("pending"));
+      expect(card().querySelector("[data-handoff-unrecorded-reason]")?.textContent).toBe("那一处锁着（『青绫纸』）。");
+      expect(within(card()).getByRole("button", { name: "加入提议列表" })).toBeEnabled();
+    } finally {
+      // 展开了哪几张这一次打开里记着（`EXPANDED`，模块级）：过没过都收回去，后面几条的 h1 从收起开始——这一条中途红了不连累后面几条（刀 K1 / K2 时
+      // 「撤不回（连不上）」「改一格、存」跟着红过，4a77380）。
+      const fold = within(card()).queryByRole("button", { name: "收起 ▴" });
+      if (fold !== null) fireEvent.click(fold);
+    }
   });
 
   it("在框里点「撤回」：框不关，底栏换成开始撰写 / 修改 / 舍弃；接着在框里「开始撰写」发的是这一张、这一版", async () => {
