@@ -81,6 +81,8 @@ export function HandoffDialog(props: HandoffDialogProps) {
   const { onRevealWritten, startEditing = false, fallbackFocus, onClose } = props;
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  /** 右上「×」：一打开焦点落在它上面。 */
+  const closeRef = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState<Editing | null>(() => {
     if (!startEditing || handoff.status !== "pending") return null;
     const initial = draftOf(handoff);
@@ -117,7 +119,8 @@ export function HandoffDialog(props: HandoffDialogProps) {
   requestCloseRef.current = requestClose;
 
   /*
-    打开时焦点搬进来，关了**原样**还给开框的那一处（理由同 `SettingsModal`：不还，只有键盘的作者下一次 Tab 从整页第一个控件重新开始）。开框那一下焦点在
+    打开时焦点搬进来、落在右上「×」上（CONTROL 10-29，单子 order-fe-copy-everywhere-fix1 第 2 条：~~框里第一个能按的~~——表头多了「复制」以后它排在「×」前面，
+    一打开回车就是复制；Tab 的先后照旧）。关了**原样**还给开框的那一处（理由同 `SettingsModal`：不还，只有键盘的作者下一次 Tab 从整页第一个控件重新开始）。开框那一下焦点在
     `<body>` 上（点的是卡身，不是哪一颗按钮）就还给卡上那一颗（`fallbackFocus`）；开框那一处在框开着的时候没了（舍弃之后卡收成一行）同样退到它。
   */
   const fallbackRef = useRef(fallbackFocus);
@@ -125,7 +128,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
   useEffect(() => {
     const opener = document.activeElement;
     const dialog = dialogRef.current;
-    if (dialog !== null) (focusables(dialog)[0] ?? dialog).focus();
+    if (dialog !== null) (closeRef.current ?? focusables(dialog)[0] ?? dialog).focus();
     return () => {
       const back = opener instanceof HTMLElement && opener !== document.body && opener.isConnected ? opener : fallbackRef.current();
       back?.focus();
@@ -319,6 +322,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
               <div data-handoff-dialog-tools="" className="-mr-2 -mt-1 flex shrink-0 items-center gap-0.5">
                 <CopyButton text={() => handoffCopyText(handoff, lookupChapterName)} label="复制这张交接单" />
                 <button
+                  ref={closeRef}
                   type="button"
                   aria-label="关闭交接单"
                   onClick={requestClose}

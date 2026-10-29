@@ -129,12 +129,13 @@ describe("摘要卡", () => {
 });
 
 describe("打开、关上", () => {
-  it("点「看全文 · 改」：开了焦点在框里；Esc 关；关了焦点回到那颗按钮", () => {
+  it("点「看全文 · 改」：开了焦点在框里（右上「×」上）；Esc 关；关了焦点回到那颗按钮", () => {
     mount();
     openButton().focus();
     fireEvent.click(openButton());
     expect(dialog().getAttribute("aria-modal")).toBe("true");
     expect(dialog().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(within(dialog()).getByRole("button", { name: "关闭交接单" }));
     esc();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(openButton());
@@ -703,5 +704,24 @@ describe("复制整张交接单（作者 10-28「所有交接单……都要添�
     expect(text.split("\n")[0]).toBe("交接单（第 5 版）");
     for (const gone of ["视点：", "出场的人：", "不许写的：", "拿不准的："]) expect(text, gone).not.toContain(gone);
     expect(text).toContain("要照应的前文：\n· 青绫纸 · 第 1–2 段");
+  });
+});
+
+describe("一打开焦点在「×」上（CONTROL 10-29，单子 order-fe-copy-everywhere-fix1 第 2 条）", () => {
+  /** 表头多了「复制」、排在「×」前面：焦点给框里第一个能按的，一打开回车就是复制。Tab 的先后照旧（「复制」在「×」前面）。 */
+  it("放大图标开、卡上「修改」开、已舍弃那一张开：焦点都在「×」上，不在「复制」上；Tab 先后照旧", () => {
+    for (const [handoff, open] of [
+      [{ ...PENDING, id: "h-focus-view" }, () => fireEvent.click(openButton())],
+      [{ ...PENDING, id: "h-focus-edit" }, () => fireEvent.click(within(card()).getByRole("button", { name: "修改" }))],
+      [{ ...PENDING, id: "h-focus-discarded", status: "discarded" as const }, () => fireEvent.click(openButton())],
+    ] as const) {
+      const { view } = mount(handoff);
+      open();
+      const close = within(dialog()).getByRole("button", { name: "关闭交接单" });
+      expect(document.activeElement, handoff.id).toBe(close);
+      const header = [...(dialog().querySelector("header") as HTMLElement).querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
+      expect(header, handoff.id).toEqual(["复制这张交接单", "关闭交接单"]);
+      view.unmount();
+    }
   });
 });

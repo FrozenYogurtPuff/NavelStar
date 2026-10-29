@@ -11,7 +11,8 @@ import { NO_VALUE, type CardView } from "./proposalFaces";
  *   - **删的**（提的那段是空的）：给要删掉的那一段——已采纳的照采纳记录里删掉的那一截（书里已经没有了），别的照卡上「前」那一侧（段号那一路切出来的
  *     那几段），老写法按锚点删的就是锚点。
  * - **别的类**：第一行标题（卡上第二行那个名字），下面「格子：值」一格一行，照卡上那几格（只摆变了的那几格），值是改完以后那一侧。删掉一整条的那一格
- *   （「整条：删除」）给删掉的是什么。拆 / 合给「改完之后」那一栏一行一个；改在场区间给两头改完以后的样子；删概念卡给删的是哪一张、连带删掉的那几张。
+ *   （「整条：删除」）给删掉的是什么。**空的格子不出**（新建一条时没填的「登场时间：（无）」那几行，CONTROL 10-29），「改成了空」的照出（见 `fieldLines`）。
+ *   拆 / 合给「改完之后」那一栏一行一个；改在场区间给两头改完以后的样子；删概念卡给删的是哪一张、连带删掉的那几张。
  * - 卡上什么都画不出来（认不出）：只有标题。
  */
 const TEXT_PAYLOAD_KEY: Readonly<Record<string, string>> = {
@@ -79,13 +80,24 @@ function rowLines(view: CardView | null): string[] {
   }
 }
 
+/**
+ * 一格一行「格子：值」。**空的格子不出**（CONTROL 10-29，单子 order-fe-copy-everywhere-fix1 第 1 条，同交接单「空格子不出」）：卡上画成「（无）」、空字、
+ * 空的那几格——新建一条记录时没填的那几格（「登场时间：（无）」），原来就没有、现在也没有的。**「改成了空」的照出**：卡上画成「旧值 → （无）」（旧的划掉）的那
+ * 一格是一次改动，复制里说「格子：（无）」；删掉一整条（「整条：删除」）照旧给删掉的是什么。分法看这一格原来有没有值（卡上「→」左边那一侧），不看画出来的字。
+ * 卡上照旧画「（无）」，只改复制。
+ */
 function fieldLines(before: Fields | null, after: Fields): string[] {
-  return Object.entries(after).map(([key, field]) => {
+  return Object.entries(after).flatMap(([key, field]) => {
     // 删掉一整条（「整条：删除」那一格）：给删掉的是什么，同正文那一族「删的给要删掉的那一段」。
     const removed = field.value === REMOVED ? before?.[key]?.value ?? null : null;
-    return `${field.label}：${removed ?? field.value ?? NO_VALUE}`;
+    if (removed !== null) return [`${field.label}：${removed}`];
+    if (!isEmpty(field.value)) return [`${field.label}：${field.value}`];
+    return isEmpty(before?.[key]?.value ?? null) ? [] : [`${field.label}：${NO_VALUE}`];
   });
 }
+
+/** 卡上画成「（无）」或什么都不画的那种值。 */
+const isEmpty = (value: string | null): boolean => value === null || value.trim() === "" || value === NO_VALUE;
 
 function structureLine(line: { name: string; note: string }): string {
   return line.note === "" ? line.name : `${line.name} · ${line.note}`;

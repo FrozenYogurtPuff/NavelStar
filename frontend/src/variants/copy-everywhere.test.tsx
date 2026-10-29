@@ -235,15 +235,14 @@ describe("复制的字对", () => {
     expect(await copied(within(card("d")).getByRole("button", { name: "复制这条提议" }))).toBe(paragraph2.replace(/\n+$/, ""));
   });
 
-  it("新设定卡：第一行标题，下面一格一行「格子：值」，同卡上那几格", async () => {
+  it("新设定卡：第一行标题，下面一格一行「格子：值」，同卡上那几格；空的格子不出（卡上画「（无）」的登场、退场时间）", async () => {
     await ready();
+    // 卡上照旧画那两格「（无）」，只是复制里不出（CONTROL 10-29，单子 order-fe-copy-everywhere-fix1 第 1 条）。
+    fireEvent.click(card("k").querySelector("[data-card-expand]") as HTMLElement);
+    expect(card("k").textContent).toContain("登场时间（无）");
     const text = await copied(within(card("k")).getByRole("button", { name: "复制这条提议" }));
-    const lines = text.split("\n");
-    expect(lines[0]).toBe("巡夜司主簿");
-    expect(lines).toContain("分类：人物");
-    expect(text).toContain("描述：管名册的人。\n夜里也在。");
-    // 格子名照卡上那几格（不是库里的键名）。
-    expect(text).not.toMatch(/\b(type|description|title)\b/);
+    expect(text).toBe("巡夜司主簿\n分类：人物\n标题：巡夜司主簿\n描述：管名册的人。\n夜里也在。");
+    expect(text).not.toContain("（无）");
   });
 
   it("作者气泡：原样那句话（换行照留），不含引用块", async () => {
