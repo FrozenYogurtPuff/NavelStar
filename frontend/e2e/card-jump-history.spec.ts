@@ -2,7 +2,8 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page, type Request } from "@playwright/test";
-import { WRITE_DELAY } from "../src/api/writeQueue";
+// ~~`../src/api/writeQueue`~~：它往下连着 `client.ts` 的 `import.meta.env`，`tsc -p e2e/tsconfig.json` 不认（61683a9 门槛红在这一步）。
+import { WRITE_DELAY } from "../src/api/writeDelay";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 
@@ -20,8 +21,8 @@ import { startSampleWorld, type World } from "./lib/world";
  */
 
 /**
- * 退出以后等多久再数写、再比书。书上的自动保存都过写入链：正文、章纲卷纲、设定卡、参考资料、写作守则共用一个防抖（`api/writeQueue.ts` 的
- * `WRITE_DELAY`，300 毫秒），停手这么久才发；再留一截给请求真的出门（写入链是异步发的，防抖一满同步数到的 0 只是还没来得及）。提议卡上改提议那一份
+ * 退出以后等多久再数写、再比书。书上的自动保存都过写入链：正文、章纲卷纲、设定卡、参考资料、写作守则共用一个防抖（`api/writeDelay.ts` 的
+ * `WRITE_DELAY`，300 毫秒，写入链 `writeQueue.ts` 读它），停手这么久才发；再留一截给请求真的出门（写入链是异步发的，防抖一满同步数到的 0 只是还没来得及）。提议卡上改提议那一份
  * （`agent/proposalEdits.ts` 的 `EDIT_SAVE_DELAY_MS`，600 毫秒，不进书）只在待处理的卡上能改，看历史修改时改不了；等的这一截也盖得住它。
  */
 const SETTLE_MS = WRITE_DELAY + 700;

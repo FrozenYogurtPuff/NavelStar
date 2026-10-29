@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { WRITE_DELAY } from "./writeDelay";
 import type { WriteFailure, WriteResult } from "./writes";
 
 /**
@@ -242,17 +243,8 @@ export type WriteQueue = {
   resetConfirmed: () => void;
 };
 
-/**
- * 打字停多久才发。
- *
- * 取的是资料那一片既有的节奏（原 `session.tsx` 的 `MATERIAL_WRITE_DELAY`，随
- * 那一片搬上链时并到这里），不是新定的一个数——规格没点名这个值，沿用现成的比
- * 另起一个少一份说法。它当初为什么是这个量级，原话值得留着：
- *
- * > 短到一次刷新只会丢掉一个词，长到一整句是一次写入而不是三十次。**离开字段
- * > 立刻就发**，所以这个数只框住停顿，从来框不住提交。
- */
-export const WRITE_DELAY = 300;
+/** 打字停多久才发：数和来历在 `writeDelay.ts`（挪过去是为了 e2e 也读得到，见那里），这里原样转出去，别处照旧从这里取。 */
+export { WRITE_DELAY };
 
 // ---------------------------------------------------------------------------
 // 失败措辞：只在这里组装一次
