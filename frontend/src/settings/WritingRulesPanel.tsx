@@ -114,7 +114,7 @@ export function WritingRulesPanel() {
           const enabledDiff = changed.find((one) => one.key === "enabled");
           // 适用范围（作者 10-21 使用意见第 8 条）：AI 提的改范围（`set_scope`）同启用那一格，整格「正文 → 正文、大纲」，小签不画。
           const scopeDiff = changed.find((one) => one.key === "scope");
-          const markLabel = liveMarkLabel(mark);
+          const markLabel = liveMarkLabel(mark, session.liveRecalled !== null);
           return (
           <li
             key={rule.id}

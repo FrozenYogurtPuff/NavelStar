@@ -9,6 +9,7 @@ import {
   liveChangedLabel,
   liveMarkClass,
   liveMarkLabel,
+  useLiveRecalled,
 } from "./liveShadowUi";
 
 /**
@@ -42,6 +43,7 @@ export function OutlineBeats({
   onPick: (beatId: string) => void;
 }) {
   const beats = beatsInTextOrder(chapter.beats);
+  const recalled = useLiveRecalled();
   // 「还没有节拍」只在什么都不画的时候说：live 正画着新添的一拍，这里画的是它。
   if (beats.length === 0 && shadow.ghosts.length === 0) {
     return (
@@ -62,7 +64,7 @@ export function OutlineBeats({
   const label = (title: string) => title || "未命名节拍";
   const badgeOf = (beatId: string) => {
     const mark = shadow.rows[beatId];
-    return liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title"]);
+    return liveMarkLabel(mark, recalled) ?? liveChangedLabel(mark, ["title"]);
   };
   if (variant === "strip") {
     const ghostChips = (afterId: string | null) =>

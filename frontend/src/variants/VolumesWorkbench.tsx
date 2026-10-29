@@ -26,7 +26,7 @@ import {
   type DocumentEditorController,
 } from "./DocumentEditorMode";
 import { DIFF_SIDE } from "../diff";
-import { LiveGhostCapsule, liveGhostTone, LiveGhostRow, LiveName, liveAddedClass, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { liveAddedClass, liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel, useLiveRecalled } from "./liveShadowUi";
 import { NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { OutlineBeats } from "./OutlineBeats";
@@ -116,6 +116,7 @@ function LiveNewOutlineBlock({
   onExpand: () => void;
 }) {
   const tone = liveGhostTone(ghost.faint);
+  const recalled = useLiveRecalled();
   const noun = scope === "volume" ? "卷纲" : "章纲";
   /*
     新卷那一块和真卷一样是 `<section>`，新章那一张和真章卡一样是 `<div>`：认「这一张章卡在哪一卷里」的（`closest("section")`）问到的
@@ -140,7 +141,7 @@ function LiveNewOutlineBlock({
         >
           {ghost.title}
         </span>
-        <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#2f6b41]">提议新增</span>
+        <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#2f6b41]">{liveAddedWord(recalled)}</span>
         <button
           type="button"
           aria-label={`展开${ghost.title}${noun}全屏预览`}
@@ -200,6 +201,7 @@ function RailGhostGroup({
   chapters: readonly (LiveGhost & LiveFaint)[];
   onOpen: (() => void) | null;
 }) {
+  const recalled = useLiveRecalled();
   return (
     // 新添 / 挪来的一卷整组是新版那一侧（`DIFF_SIDE.after`）：显示旧版时连同「还没有章。」那一句一起不画。标题那一行自己带绿底（`liveAddedClass`）。
     <section className={`${DIFF_SIDE.after} mb-7`} data-live-ghost-group={ghost.title}>
@@ -222,7 +224,7 @@ function RailGhostGroup({
           </button>
         )}
         <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] font-normal text-[#2f6b41]">
-          {ghost.moved ? "挪到这里" : "提议新增"}
+          {ghost.moved ? "挪到这里" : liveAddedWord(recalled)}
         </span>
         {!ghost.moved && <span className="shrink-0 text-[11px] font-normal text-[#6f9a7c]">{chapters.length}</span>}
       </div>
@@ -719,7 +721,7 @@ export function VolumesSurface({
     documentPane = (
       <DocumentEditorMode
         regionLabel={`${fresh.title}${noun}文档`}
-        eyebrow={`${noun} · 提议新增`}
+        eyebrow={`${noun} · ${liveAddedWord(session.liveRecalled !== null)}`}
         title={fresh.title || (fresh.scope === "volume-new" ? "未命名卷" : "未命名章")}
         countLabel={`${noun} ${outlineCount} 字`}
         closeLabel={`退出${fresh.title}${noun}全屏预览`}
@@ -851,8 +853,8 @@ export function VolumesSurface({
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
                     <LiveName mark={mark} title={bucket.title} />
-                    {liveMarkLabel(mark) !== undefined && (
-                      <span className="rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{liveMarkLabel(mark)}</span>
+                    {liveMarkLabel(mark, session.liveRecalled !== null) !== undefined && (
+                      <span className="rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{liveMarkLabel(mark, session.liveRecalled !== null)}</span>
                     )}
                   </button>
                   {bucket.volume !== null &&
@@ -905,9 +907,9 @@ export function VolumesSurface({
                 >
                   <LiveName mark={mark} title={bucket.title} />
                 </button>
-                {liveMarkLabel(mark) !== undefined && (
+                {liveMarkLabel(mark, session.liveRecalled !== null) !== undefined && (
                   <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] font-normal text-[#7d7268]">
-                    {liveMarkLabel(mark)}
+                    {liveMarkLabel(mark, session.liveRecalled !== null)}
                   </span>
                 )}
                 <span className="shrink-0 text-[11px] font-normal text-[#aaa095]">
@@ -1108,9 +1110,9 @@ export function VolumesSurface({
                       </div>
                       {writingNow(chapter.id)}
                       <span className="flex-1" />
-                      {liveMarkLabel(mark) !== undefined && (
+                      {liveMarkLabel(mark, session.liveRecalled !== null) !== undefined && (
                         <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
-                          {liveMarkLabel(mark)}
+                          {liveMarkLabel(mark, session.liveRecalled !== null)}
                         </span>
                       )}
                       {/*

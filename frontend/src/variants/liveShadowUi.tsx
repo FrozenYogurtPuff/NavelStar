@@ -24,11 +24,29 @@ import {
 } from "../diff";
 import { markNewlines, ParagraphDiff } from "../diffMarks";
 import { liveValueOf, type LiveFaint, type LiveGhost, type LiveRowMark } from "../liveShadow";
-import { useSession } from "../session";
+import { useOptionalSession, useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
 import { useShownDiffView } from "./DiffViewPicker";
 import { EditableLiveDiff } from "./EditableLiveDiff";
 import { useTextCellEdit } from "./proposalCellEdit";
+
+/**
+ * 正在查看历史修改（已处理的卡 ↗，`Session.liveRecalled`）：各页影子上那几个小标签换一种说法（CONTROL 10-30）——这时画的是已经采纳 / 没采纳的那一笔，
+ * 「提议新增」「要删掉」「将挪到 …」是反话。只换小标签；颜色、划线、位置照旧。预览待处理照旧说原来那几句。
+ *
+ * **不强求外面有会话**（同 `useLiveLock`）：节拍那一排（`OutlineBeats`）这类原来不碰会话的件也读它，没有会话就当没在看历史修改。
+ */
+export function useLiveRecalled(): boolean {
+  return (useOptionalSession()?.liveRecalled ?? null) !== null;
+}
+
+/**
+ * 新添的那一块（绿影）上那枚小标签。看历史修改时「新增」（~~「当时新增」~~：CONTROL 10-30 不用「提议」「要」「将」，也不加「当时」——作者嫌
+ * 「当时的改动」拗口）；预览待处理照旧「提议新增」。各页的绿影都从这里取，两种说法只写这一处。
+ */
+export function liveAddedWord(recalled: boolean): string {
+  return recalled ? "新增" : "提议新增";
+}
 
 /**
  * 「点这一处 diff，回侧栏看那张卡」（L7x）。
@@ -200,14 +218,18 @@ export function liveGhostTone(faint: boolean): string {
  *
  * **改名那一档回 `undefined`**：名字上那串红绿自己就是那句话，再写一句「提议改这一行」
  * 是同一件事说两遍。
+ *
+ * `recalled`：正在查看历史修改（`useLiveRecalled`）。那时删掉的那一行早就删了，「要删掉」是反话，说「删掉」（CONTROL 10-30）。**必填**：每一处
+ * 调用都得说清自己在不在看历史修改，漏一处编译就过不去。
  */
-export function liveMarkLabel(mark: (LiveRowMark & LiveFaint) | undefined): string | undefined {
+export function liveMarkLabel(mark: (LiveRowMark & LiveFaint) | undefined, recalled: boolean): string | undefined {
   if (mark === undefined) return undefined;
   switch (mark.of) {
     case "removed":
       if (mark.moved) return "挪走";
       if (mark.dissolved === true) return "解散";
-      return mark.into === null ? "要删掉" : `并进「${mark.into}」`;
+      if (mark.into !== null) return `并进「${mark.into}」`;
+      return recalled ? "删掉" : "要删掉";
     case "focus":
       return "动这一行";
     case "changed":
@@ -415,6 +437,7 @@ export function LiveGhostRow({
     叠到十几层时整页都是浅底，字要是也跟着淡，作者就读不了稿子了。
   */
   const tone = liveGhostTone(ghost.faint);
+  const recalled = useLiveRecalled();
   return (
     <LiveHit
       ghost={ghost.title}
@@ -431,7 +454,7 @@ export function LiveGhostRow({
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate">{ghost.title}</span>
         <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px]">
-          {ghost.moved ? "挪到这里" : "提议新增"}
+          {ghost.moved ? "挪到这里" : liveAddedWord(recalled)}
         </span>
       </div>
         {ghost.note !== "" && <div className="truncate text-[12px] opacity-70">{ghost.note}</div>}
@@ -454,6 +477,7 @@ export function LiveGhostRow({
  */
 export function LiveGhostCapsule({ ghost, onOpen }: { ghost: LiveGhost & LiveFaint; onOpen?: () => void }) {
   const tone = liveGhostTone(ghost.faint);
+  const recalled = useLiveRecalled();
   const className = `inline-flex items-center gap-1.5 rounded-full border border-dashed ${tone} px-3 py-1.5 text-[12px] text-[#2f6b41]`;
   const body = (
     <>
@@ -461,7 +485,7 @@ export function LiveGhostCapsule({ ghost, onOpen }: { ghost: LiveGhost & LiveFai
         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: ghost.color }} />
       )}
       {ghost.title}
-      <span className="rounded bg-white/70 px-1 text-[11px]">{ghost.moved ? "挪到这里" : "提议新增"}</span>
+      <span className="rounded bg-white/70 px-1 text-[11px]">{ghost.moved ? "挪到这里" : liveAddedWord(recalled)}</span>
     </>
   );
   /*

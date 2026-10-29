@@ -42,7 +42,7 @@ import {
 import { liveLockLead } from "../liveMode";
 import { useLiveLock } from "../session";
 import { usePicker } from "./PickerHost";
-import { LiveCharDiff, liveAddedClass, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { liveAddedClass, liveAddedWord, LiveCharDiff, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { TreeList, useTreeListState, type TreeLiveLook } from "./TreeList";
 
 /**
@@ -145,7 +145,8 @@ type NoteLive = {
   readonly reveal: readonly (string | null)[];
 };
 
-function noteLiveOf(work: Work, layers: readonly LiveLayer[]): NoteLive | null {
+/** `recalled`：正在查看历史修改，小标签照 `liveMarkLabel` / `liveAddedWord` 换说法（CONTROL 10-30）。 */
+function noteLiveOf(work: Work, layers: readonly LiveLayer[], recalled: boolean): NoteLive | null {
   if (layers.length === 0) return null;
   const nameOf = (id: string): string | undefined => {
     const note = work.notes.find((one) => one.id === id);
@@ -161,13 +162,13 @@ function noteLiveOf(work: Work, layers: readonly LiveLayer[]): NoteLive | null {
     of: "removed",
     className: liveMarkClass(mark),
     label: <span className="line-through decoration-[#b98686]">{label}</span>,
-    tag: liveMarkLabel(mark),
+    tag: liveMarkLabel(mark, recalled),
     faint: mark.faint,
   });
   const added = (moved: boolean, faint: boolean): TreeLiveLook => ({
     of: "added",
     className: `${liveAddedClass(faint)} text-[#2f6b41]`,
-    tag: moved ? "挪到这里" : "提议新增",
+    tag: moved ? "挪到这里" : liveAddedWord(recalled),
     faint,
   });
   const levels: (string | null)[] = [null, ...work.noteFolders.map((folder) => folder.id)];
@@ -256,7 +257,10 @@ export function FloatSidebar({
   const [families, setFamilies] = useState<ReadonlySet<string>>(new Set());
   const [fulltext, setFulltext] = useState(false);
   const kinds = useMemo(() => kindsOfFamilies(families), [families]);
-  const live = useMemo(() => (liveLayers === undefined ? null : noteLiveOf(work, liveLayers)), [work, liveLayers]);
+  const live = useMemo(
+    () => (liveLayers === undefined ? null : noteLiveOf(work, liveLayers, liveLock.recalled)),
+    [work, liveLayers, liveLock.recalled],
+  );
   // 绿影那几行当成书里的笔记 / 文件夹排进目录（排法、缩进同真的那几行），只是行 id 带着 `LIVE_GHOST`，别的地方一律认得出它不是真的。
   const rows = useMemo(() => {
     if (live === null) return directoryRows(work, kinds);

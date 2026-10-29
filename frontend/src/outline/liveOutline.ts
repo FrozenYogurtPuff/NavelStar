@@ -196,15 +196,19 @@ export function liveMoveOf(layers: readonly LiveLayer[], nodeId: string): LiveMo
  *
  * 同一条线、同一个上级底下（只换先后）spec 没写：说「将挪到 ‹前一个› 后面」，排第一个说「将挪到这一层最前」——说「将挪到 ‹它现在的
  * 上级› 下」等于什么都没说。名字查不到（不该发生：判定层放行时它们都在）退回「未命名节点」，不摆 id。
+ *
+ * `recalled`：正在查看历史修改（已处理的卡 ↗）。那时这一挪早就挪过了，「将挪到」是反话，说「挪到 …」（CONTROL 10-30：不用「将」，也不加「当时」）。
+ * 必填，同 `liveMarkLabel`。这个模块不碰 session，由画它的那一层给。
  */
-export function moveTagText(work: Work, node: PlanNode, to: LiveMove["to"]): string {
+export function moveTagText(work: Work, node: PlanNode, to: LiveMove["to"], recalled: boolean): string {
   const name = (id: string) => work.nodes.find((one) => one.id === id)?.title.trim() || "未命名节点";
+  const verb = recalled ? "挪到" : "将挪到";
   if (to.lineId !== node.lineId) {
     const line = work.lines.find((one) => one.id === to.lineId)?.title ?? "另一条线";
-    return `将挪到 ${line} · ${to.parentId === null ? "顶层" : `${name(to.parentId)} 下`}`;
+    return `${verb} ${line} · ${to.parentId === null ? "顶层" : `${name(to.parentId)} 下`}`;
   }
-  if (to.parentId !== node.parentId) return to.parentId === null ? "将挪到顶层" : `将挪到 ${name(to.parentId)} 下`;
-  return to.afterId === null ? "将挪到这一层最前" : `将挪到 ${name(to.afterId)} 后面`;
+  if (to.parentId !== node.parentId) return to.parentId === null ? `${verb}顶层` : `${verb} ${name(to.parentId)} 下`;
+  return to.afterId === null ? `${verb}这一层最前` : `${verb} ${name(to.afterId)} 后面`;
 }
 
 /**

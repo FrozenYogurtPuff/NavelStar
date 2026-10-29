@@ -1316,7 +1316,7 @@ function ConceptCard({
               )}
               {removing !== undefined && (
                 <span className="mt-2 inline-block rounded bg-white/70 px-1.5 text-[12px] font-normal text-[#7c6f63]">
-                  {liveMarkLabel(removing)}
+                  {liveMarkLabel(removing, session.liveRecalled !== null)}
                 </span>
               )}
             </div>
@@ -1358,7 +1358,7 @@ function RelationCard({
     { in: "relations", cardId: relation.aId },
     (id) => currentWork.concepts.find((one) => one.id === id)?.title,
   ).rows[relation.id];
-  const markLabel = liveMarkLabel(mark);
+  const markLabel = liveMarkLabel(mark, session.liveRecalled !== null);
   /** 画着影子的时候这一栏写不出去。判据同别处——`session.liveLocked`。 */
   const locked = session.liveLocked;
   /*
@@ -1961,7 +1961,7 @@ function WorldWorkbench() {
                   ＋ 新建
                 </TinyButton>}
                 <TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton>
-              </div>{session.worldPane === "setting" && <div role="tablist" aria-label="设定" className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_SEGMENTS.map((segment) => <button key={segment.id} type="button" role="tab" aria-selected={settingSegment === segment.id} onClick={() => openSegment(segment.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${settingSegment === segment.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{segment.label}</button>)}</div>}<div data-world-list="" className="mt-5 space-y-1">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
+              </div>{session.worldPane === "setting" && <div role="tablist" aria-label="设定" className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_SEGMENTS.map((segment) => <button key={segment.id} type="button" role="tab" aria-selected={settingSegment === segment.id} onClick={() => openSegment(segment.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${settingSegment === segment.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{segment.label}</button>)}</div>}<div data-world-list="" className="mt-5 space-y-1">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
                     删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
                     已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
                     （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟

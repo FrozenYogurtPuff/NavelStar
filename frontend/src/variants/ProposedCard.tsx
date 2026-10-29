@@ -72,8 +72,11 @@ export function ProposedCard({
           {recalled === null ? "提议新增" : HISTORY_WORD}
         </span>
         <span className="text-[12px] text-[#6d8a77]">
-          {/* 看历史修改时「还没采纳」是反话（作者 10-29 那几句同一套口径：「历史修改 已采纳，只能看。」）。 */}
-          {recalled === null ? "还没采纳——这一份来自 AI 的提议，不在书里" : `${STATUS_WORD[recalled]}，只能看。当时新增的。`}
+          {/*
+            看历史修改时「还没采纳」是反话（作者 10-29 那几句同一套口径：「历史修改 已采纳，只能看。」）。~~「已采纳，只能看。当时新增的。」~~、
+            ~~「还没采纳——这一份来自 AI 的提议，不在书里」~~——CONTROL 10-30 定：不用「当时」，待处理那一句改短。
+          */}
+          {recalled === null ? "还没采纳，不在书里。" : `${STATUS_WORD[recalled]}，只能看。`}
         </span>
       </div>
       {family === "material" ? (

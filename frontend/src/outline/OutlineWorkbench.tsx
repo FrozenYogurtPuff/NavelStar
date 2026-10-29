@@ -30,7 +30,7 @@ import { Caret, Glyph, Kicker } from "../ui";
 import { LockToggle } from "../variants/LockToggle";
 import { collabDockCover } from "../variants/collabDockCover";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
-import { LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "../variants/liveShadowUi";
+import { liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview, useLiveRecalled } from "../variants/liveShadowUi";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
 import { cameraOf, liveMoveOf, liveNodeAddOf, liveNodeFieldsChange, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
 import { CUSTOM_TEMPLATE, templateFieldsWords, templateTitle } from "../changeList";
@@ -248,6 +248,7 @@ function OutlineGhost({
   fields?: readonly FieldDef[];
   selected?: boolean;
 }) {
+  const recalled = useLiveRecalled();
   const tone = selected
     ? `${DIFF_SIDE.added} border-solid border-[#5f9d72] bg-[#dff0e2] shadow-[inset_0_0_0_1px_rgba(63,138,88,0.35)]`
     : `border-dashed ${liveGhostTone(ghost.faint)}`;
@@ -277,7 +278,7 @@ function OutlineGhost({
           {ghost.values !== undefined && <NodeFieldTags fields={fields} values={ghost.values} spread tagClassName={TAG_SLOT} />}
           {/* 挪来的那一个带着整棵子树一起来（`movePlanNode` 连子树挪）：说一句带了几个，不在这一处一行一行摆出来。 */}
           {ghost.moved && below > 0 && <span className={`${TAG_SLOT} shrink-0 text-[12px] leading-[18px] opacity-80`}>连同 {below} 个子节点</span>}
-          <span className={`${TAG_SLOT} shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]`}>{ghost.moved ? "挪到这里" : "提议新增"}</span>
+          <span className={`${TAG_SLOT} shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]`}>{ghost.moved ? "挪到这里" : liveAddedWord(recalled)}</span>
         </span>
       </span>
     </LiveHit>
@@ -339,6 +340,7 @@ function GhostBranch({
  */
 function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: string } }) {
   const ctx = useRowCtx();
+  const recalled = useLiveRecalled();
   const tone = liveGhostTone(ghost.faint);
   const nodes = ghostsAfter(ctx.shadowOf(ghost.newId, null), null);
   /*
@@ -364,7 +366,7 @@ function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: s
               {templateName === CUSTOM_TEMPLATE ? `${CUSTOM_TEMPLATE}：${template.map((field) => field.name).join("、")}` : templateName}
             </span>
           )}
-          <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]">提议新增</span>
+          <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]">{liveAddedWord(recalled)}</span>
         </span>
         {description !== "" && (
           <span data-ghost-line-description="" title={description} className="w-full truncate pl-[13px] text-[12.5px] leading-5 opacity-85">
@@ -444,6 +446,7 @@ function LiveRefsTag({ change, className }: { change: { before: string; after: s
 
 function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; cascade?: boolean }) {
   const ctx = useRowCtx();
+  const recalled = useLiveRecalled();
   const { node, depth, number, hasChildren, collapsed, matched, children } = row;
   const selected = ctx.selectedId === node.id;
   // 画着影子时不开摘要框（打不进字，开着反倒把预览那一行的 diff 盖掉）。
@@ -495,7 +498,7 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
     fieldsLive ||
     (valueMark !== undefined && ctx.show.summary) ||
     (refsChange !== null && ctx.show.refs);
-  const label = move !== null ? undefined : liveMarkLabel(mark) ?? (mark?.of === "changed" && !shownDiff ? "改动" : undefined);
+  const label = move !== null ? undefined : liveMarkLabel(mark, recalled) ?? (mark?.of === "changed" && !shownDiff ? "改动" : undefined);
   const refsLive = refsChange !== null && ctx.show.refs;
   const refs = ctx.show.refs && !refsLive ? refsTag(ctx.work, node) : null;
   const headGhosts = collapsed ? [] : ghostsAfter(below, null);
@@ -629,7 +632,7 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
               */}
               <NodeFieldTags fields={ctx.lineFields(node.lineId)} values={node.fieldValues} change={fieldsChange} spread tagClassName={`${TAG_SLOT} ${fade}`} />
               {label !== undefined && <LiveLabel text={label} />}
-              {move !== null && <MoveTag text={moveTagText(ctx.work, node, move.to)} faint={move.faint} />}
+              {move !== null && <MoveTag text={moveTagText(ctx.work, node, move.to, recalled)} faint={move.faint} />}
               {timeLive && timeDiff !== undefined && <LiveTimeTag change={timeDiff} className={`${TAG_SLOT} ${fade}`} />}
               {time !== null && (
                 <span
@@ -1884,7 +1887,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         ))}
         {lines.map((line) => {
           const mark = lineShadow.rows[line.id];
-          const label = liveMarkLabel(mark);
+          const label = liveMarkLabel(mark, session.liveRecalled !== null);
           return (
             <Fragment key={line.id}>
               <button

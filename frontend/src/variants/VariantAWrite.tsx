@@ -1517,9 +1517,9 @@ function StructureTree({
                     {/* 那几个色块说的是什么，用一句短话摆出来——只有颜色的话，作者看不出
                         「红」是要删掉还是被并走了。改名那一档不摆：名字上那串红绿自己就是
                         那句话。 */}
-                    {liveMarkLabel(mark) !== undefined && (
+                    {liveMarkLabel(mark, session.liveRecalled !== null) !== undefined && (
                       <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
-                        {liveMarkLabel(mark)}
+                        {liveMarkLabel(mark, session.liveRecalled !== null)}
                       </span>
                     )}
                     {/*
@@ -1761,9 +1761,9 @@ function StructureTree({
                               - 指着这一行时锁（淡）和删除那颗 × 都显出来：字数让到 × 左边（`mr-11`），不叠在一起（见 × 那一段）。
                               - 改名那一阵 ✓ 同样让开锁（`mr-6`）：改名时多半正指着这一行，锁是显着的。
                             */}
-                            {(liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title", "color"])) !== undefined && (
+                            {(liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])) !== undefined && (
                               <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
-                                {liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title", "color"])}
+                                {liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])}
                               </span>
                             )}
                             <span className="ml-auto flex shrink-0 items-center pr-0.5">

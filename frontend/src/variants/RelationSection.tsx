@@ -115,7 +115,7 @@ export function RelationSection({
         <div className="space-y-2">
           {related.map((relation) => {
             const mark = shadow.rows[relation.id];
-            const markLabel = liveMarkLabel(mark);
+            const markLabel = liveMarkLabel(mark, session.liveRecalled !== null);
             const facing = relationFacing(currentWork, relation, concept.id);
             const state = project(currentWork, relation, viewingId).state;
             return (

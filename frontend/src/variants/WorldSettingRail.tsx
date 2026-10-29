@@ -27,7 +27,7 @@ import { CardFieldValues, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { FieldTemplateEditor } from "./FieldTemplateEditor";
-import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel, useLiveRecalled } from "./liveShadowUi";
 import { DropLine, gripClass, GripDots, reorderedIds, useRowDrag, type RowDrag } from "./rowDrag";
 
 /**
@@ -199,7 +199,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     */
     const cells = row.kind === "relation" ? liveCardOf(session.liveLayers, card.id) : null;
     const note =
-      liveMarkLabel(mark) ??
+      liveMarkLabel(mark, session.liveRecalled !== null) ??
       liveChangedLabel(mark, ["title", "cardType", "value", "ends", "direction", ...rowLive.map((diff) => diff.key)]);
     return (
       <div key={`${row.kind}-${card.id}`} className="group relative">
@@ -633,7 +633,7 @@ function CategoryGroup({
         const count = cardsUsing(currentWork, kind, category.name);
         const selected = category.id === selectedId;
         const mark = markOf(category);
-        const note = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["name"]);
+        const note = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["name"]);
         return (
           <Fragment key={category.id}>
             <div
@@ -1245,6 +1245,7 @@ function LiveCategoryFields({ change }: { change: Extract<LiveCategoryChange, { 
  */
 function ProposedCategory({ proposed }: { proposed: LiveCategoryAdd }) {
   const faint = proposed.faint;
+  const recalled = useLiveRecalled();
   const cell = (key: string, title: string, value: string, className: string) => (
     <div className="mt-7" data-proposed-category-cell={key}>
       <div className="mb-2 text-[14px] font-medium text-[#4f4842]">{title}</div>
@@ -1269,7 +1270,8 @@ function ProposedCategory({ proposed }: { proposed: LiveCategoryAdd }) {
           {proposed.name}
         </span>
       </LiveHit>
-      <div className="mt-2 text-[13px] text-[#2f6b41]">提议新增的分类，应用之后才建出来</div>
+      {/* 看历史修改时这一句是反话（早就建出来了，或者没采纳）：说「新增的分类」（CONTROL 10-30，不用「提议」「当时」）。预览待处理照旧。 */}
+      <div className="mt-2 text-[13px] text-[#2f6b41]">{recalled ? "新增的分类" : "提议新增的分类，应用之后才建出来"}</div>
       {cell("description", "描述", proposed.description, "text-[14px] leading-7")}
       {cell("template", "正文模板", proposed.template, "font-serif text-[19px] leading-9")}
       {cell("fields", "字段", proposed.fields, "text-[14px] leading-7")}

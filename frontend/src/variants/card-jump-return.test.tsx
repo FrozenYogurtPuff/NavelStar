@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { isUnlocatable, liveTargetOf } from "../liveTarget";
+import { revertInMemory } from "../liveRevert";
 import { ADOPTED_CASES } from "../liveRevert.testkit";
 import { liveRevertTargetOf, liveThenTargetOf } from "../liveThen";
 import { LiveLockedStep, SessionProvider, useSession, type Session } from "../session";
@@ -319,6 +320,80 @@ describe("看历史修改时撤完那一份不许写回书：那几处只能看"
     openVolumes();
     expect(screen.queryByRole("textbox", { name: "卷纲 · 卷三 · 空" })).toBeNull();
     for (const box of boxes()) expect(box).not.toHaveAttribute("readonly");
+  });
+});
+
+/*
+  看历史修改时各页影子上的小标签（CONTROL 10-30 定 fix1 报告里那一处）：那时画的是已经采纳了的那一笔，「提议新增」「要删掉」「将挪到 …」是反话——换成「新增」「删掉」
+  「挪到 …」，分类那一句「新增的分类」，ProposedCard 那一句「已采纳，只能看。」（不用「提议」「要」「将」「当时」）。预览待处理照旧说原来那几句，待处理那一句改短成
+  「还没采纳，不在书里。」。
+
+  同一类两样各走一遍：看历史修改是今天的书（采纳以后）+ 已采纳的那一条 ↗；预览待处理是采纳之前那一份书（`revertInMemory`）+ 同一条当待处理按 ↗。画法（颜色、划线、
+  位置）两边一样，只差小标签那几个字。
+*/
+describe("看历史修改时影子上的小标签换说法；预览待处理照旧", () => {
+  const mountBook = (book: Work) => {
+    current = null;
+    render(
+      <SessionProvider work={book} initialSurface="write">
+        <Probe />
+        <VariantA />
+      </SessionProvider>,
+    );
+  };
+  const viewHistory = (kind: string) => {
+    const one = ADOPTED_CASES[kind];
+    mountBook(one.book);
+    const then = liveRevertTargetOf(one.item, session().bookWork, one.tombstones ?? {}, (book: Work) => workTextOf(book, {}), false);
+    if (then === null) throw new Error(`夹具坏了：${kind} 撤不出来`);
+    act(() => session().recallChange({ itemId: one.item.id, outcome: "adopted", then }));
+    expect(session().liveRecalled).not.toBeNull();
+  };
+  const previewPending = (kind: string) => {
+    const one = ADOPTED_CASES[kind];
+    const before = revertInMemory(one.book, one.item, one.tombstones);
+    if (before === null) throw new Error(`夹具坏了：${kind} 撤不出采纳之前那一份`);
+    mountBook(before);
+    const target = liveTargetOf({ ...one.item, status: "pending" }, workTextOf(before, {}));
+    if (isUnlocatable(target)) throw new Error(`夹具坏了：${kind} 当待处理定位不住（${target.unlocatable}）`);
+    act(() => session().toggleChangePreview(target));
+    expect(session().liveRecalled).toBeNull();
+    expect(session().liveActive).toBe(true);
+  };
+  const shown = (text: string) => screen.queryAllByText(text, { exact: true }).length;
+
+  const CASES: { kind: string; what: string; history: string; pending: string }[] = [
+    { kind: "card.add", what: "新增设定卡（世界观左栏那一张）", history: "新增", pending: "提议新增" },
+    { kind: "plan.node.add", what: "新增节点（大纲那一行）", history: "新增", pending: "提议新增" },
+    { kind: "chapter.add", what: "新增一章（章树那一行）", history: "新增", pending: "提议新增" },
+    { kind: "card.remove", what: "删设定卡（左栏那一张、主区那一张）", history: "删掉", pending: "要删掉" },
+    { kind: "plan.node.move", what: "挪节点（原位那一行挂的小签）", history: "挪到 沈砚入巡夜司 后面", pending: "将挪到 沈砚入巡夜司 后面" },
+    { kind: "card_category.add", what: "新增分类（主区那一块）", history: "新增的分类", pending: "提议新增的分类，应用之后才建出来" },
+  ];
+  for (const { kind, what, history, pending } of CASES) {
+    it(`${kind} · ${what}：看历史修改时「${history}」，预览待处理时「${pending}」`, () => {
+      viewHistory(kind);
+      expect(shown(history), `看历史修改时没画「${history}」`).toBeGreaterThan(0);
+      expect(shown(pending), `看历史修改时还画着「${pending}」`).toBe(0);
+      cleanup();
+
+      previewPending(kind);
+      expect(shown(pending), `预览待处理时没画「${pending}」`).toBeGreaterThan(0);
+      expect(shown(history), `预览待处理时画成了「${history}」`).toBe(0);
+    });
+  }
+
+  it("card.add · 主区那一块（ProposedCard）：看历史修改时「历史修改」「已采纳，只能看。」；预览待处理时「提议新增」「还没采纳，不在书里。」", () => {
+    viewHistory("card.add");
+    const block = () => document.querySelector<HTMLElement>("[data-world-main]")!;
+    expect(within(block()).getByText("历史修改", { exact: true })).toBeInTheDocument();
+    expect(within(block()).getByText("已采纳，只能看。", { exact: true })).toBeInTheDocument();
+    expect(block().textContent).not.toMatch(/提议|还没采纳|当时/);
+    cleanup();
+
+    previewPending("card.add");
+    expect(within(block()).getByText("提议新增", { exact: true })).toBeInTheDocument();
+    expect(within(block()).getByText("还没采纳，不在书里。", { exact: true })).toBeInTheDocument();
   });
 });
 

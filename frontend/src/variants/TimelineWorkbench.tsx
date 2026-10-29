@@ -540,7 +540,7 @@ function TimelineList({
           const selected = session.timeNodeId === node.id;
           const mark = shadowAt(node.parentId).rows[node.id];
           // 只改了描述（不在这一行上）：底色之外补一句「改动」（`liveChangedLabel`）。
-          const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title"]);
+          const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title"]);
           /** 排在这一行后面的绿影（同一层的下一个位置）。 */
           const after = ghostsAfter(shadowAt(node.parentId), node.id);
           if (node.kind === "folder") {

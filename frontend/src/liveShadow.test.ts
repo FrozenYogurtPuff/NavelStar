@@ -1140,7 +1140,9 @@ describe("时刻四类", () => {
     const shadow = liveShadowOf(shown(target), underPoint(null), treeNameOf);
     expect(shadow.rows).toEqual({ t2: { of: "removed", into: null, moved: false, faint: false } });
     expect(shadow.ghosts).toEqual([]);
-    expect(liveMarkLabel(shadow.rows["t2"])).toBe("要删掉");
+    expect(liveMarkLabel(shadow.rows["t2"], false)).toBe("要删掉");
+    // 看历史修改时（已处理的卡 ↗）那一行早就删了：「删掉」（CONTROL 10-30）。
+    expect(liveMarkLabel(shadow.rows["t2"], true)).toBe("删掉");
   });
 
   it("解散分组（H 单）：那一行红影、行尾说「解散」不说「要删掉」——里面的不删，接到它原来的位置", () => {
@@ -1164,7 +1166,8 @@ describe("时刻四类", () => {
     const shadow = liveShadowOf(shown(target), underPoint(null), treeNameOf);
     expect(shadow.rows).toEqual({ p1: { of: "removed", into: null, moved: false, dissolved: true, faint: false } });
     expect(shadow.ghosts).toEqual([]);
-    expect(liveMarkLabel(shadow.rows["p1"])).toBe("解散");
+    expect(liveMarkLabel(shadow.rows["p1"], false)).toBe("解散");
+    expect(liveMarkLabel(shadow.rows["p1"], true)).toBe("解散");
   });
 
   it("改名：那一行上逐字 diff，不动位置", () => {

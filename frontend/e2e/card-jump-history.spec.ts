@@ -169,6 +169,11 @@ test("已采纳的新增设定卡：↗ 到世界观那一页，列表里那张�
   await lookBack(page, world, "1-card-add.png", async () => {
     const list = page.locator("[data-world-list]");
     await expect(list.locator('[data-live-ghost="南市火班"]')).toBeVisible();
+    // 看历史修改时小标签说「新增」，主区那一块说「已采纳，只能看。」（CONTROL 10-30：不用「提议」「当时」）。
+    await expect(list.locator('[data-live-ghost="南市火班"]')).toContainText("新增");
+    await expect(list.locator('[data-live-ghost="南市火班"]')).not.toContainText("提议新增");
+    await expect(page.locator("[data-world-main]")).toContainText("已采纳，只能看。");
+    await expect(page.locator("[data-world-main]")).not.toContainText("当时");
     // 撤掉之后那一份里没有它：列表上只有那一块绿的，没有真那一行。
     await expect(list.getByRole("button", { name: "南市火班", exact: true })).toHaveCount(0);
   });
@@ -183,6 +188,8 @@ test("已采纳的新增节点：↗ 到故事计划那一页，大纲里那个�
   });
   await lookBack(page, world, "2-node-add.png", async () => {
     await expect(page.locator('[data-live-ghost="火班先到"]').first()).toBeVisible();
+    await expect(page.locator('[data-live-ghost="火班先到"]').first()).toContainText("新增");
+    await expect(page.locator('[data-live-ghost="火班先到"]').first()).not.toContainText("提议新增");
     // 撤掉之后那一份里没有它：大纲里「火班先到」这几个字只有那一行绿的（2.1 的摘要里也有这四个字，按整段认）。
     await expect(page.locator('[role="tree"]').getByText("火班先到", { exact: true })).toHaveCount(1);
   });
@@ -225,7 +232,7 @@ test("已采纳的改写作守则：↗ 开项目设置的写作守则，画当�
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("已采纳的删设定卡：↗ 到世界观那一页，画回那一张、罩红「要删掉」；退出回到第 3 章，书没变、没写", async ({ page, world, provider }) => {
+test("已采纳的删设定卡：↗ 到世界观那一页，画回那一张、罩红「删掉」（~~「要删掉」~~，CONTROL 10-30）；退出回到第 3 章，书没变、没写", async ({ page, world, provider }) => {
   test.setTimeout(150_000);
   const gone = (await book(world)).concepts.find((one) => one.title === "程录事");
   if (gone === undefined) throw new Error("样例书里没有「程录事」");
@@ -234,6 +241,8 @@ test("已采纳的删设定卡：↗ 到世界观那一页，画回那一张、�
   await lookBack(page, world, "4-card-remove.png", async () => {
     const row = page.locator("[data-world-list]").locator('[data-live-mark="removed"]').filter({ hasText: "程录事" });
     await expect(row.first()).toBeVisible();
+    await expect(row.first()).toContainText("删掉");
+    await expect(row.first()).not.toContainText("要删掉");
   });
 });
 

@@ -17,7 +17,7 @@ import {
 import { useSession } from "../session";
 import type { FieldDef, FieldValue, NarrativePoint, PlanNode, Work } from "../types";
 import { Chevron, Glyph } from "../ui";
-import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
+import { liveAddedWord, LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveHit, liveMarkClass, liveMarkLabel, useLiveRecalled } from "../variants/liveShadowUi";
 import { OptionPicker, usesOptionPicker } from "../variants/OptionPicker";
 import { usePicker } from "../variants/PickerHost";
 import { refShadowOf, type LiveNodeAdd } from "./liveOutline";
@@ -294,7 +294,7 @@ export function OutlineDetails({
             {refs.spans.map((span, index) => {
               const own = refs.derived ? undefined : node.textRefs[index];
               const mark = own === undefined ? undefined : refShadow.rows[own.id];
-              const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, node.textRefs.length >= 2 ? ["span", "timePointId"] : ["span"]);
+              const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, node.textRefs.length >= 2 ? ["span", "timePointId"] : ["span"]);
               const changed = mark?.of === "changed";
               const where = spanLabel(work, span);
               const jump = (
@@ -471,6 +471,7 @@ export function OutlineDetails({
  */
 export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
   const label = "text-[12px] tracking-[0.04em] text-[#a0958a]";
+  const recalled = useLiveRecalled();
   return (
     // 整份是新版那一侧（这个节点还不在书里，`DIFF_SIDE.after`）：显示旧版时不画——旧版里没有这个节点。
     <aside aria-label="节点详情" data-live-node-add={add.id} className={`${DIFF_SIDE.after} flex flex-col`}>
@@ -478,7 +479,7 @@ export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: add.line.color ?? "#9a8f84" }} />
         <span className="min-w-0 truncate">{add.line.title}</span>
         <span aria-hidden="true">·</span>
-        <span className="shrink-0 rounded bg-[#dff0e2] px-1.5 text-[11px] leading-[18px] text-[#2f6b41]">提议新增</span>
+        <span className="shrink-0 rounded bg-[#dff0e2] px-1.5 text-[11px] leading-[18px] text-[#2f6b41]">{liveAddedWord(recalled)}</span>
       </header>
 
       <LiveHit className="mt-1.5 block w-full">
@@ -719,14 +720,16 @@ function FieldValueControl({
 }
 
 /**
- * 对应正文那一枚的绿影（加的那一段，采纳了才算数）：同一枚小签的形状，绿色虚线框、「提议新增」。不可点、没有写入口（同 `LiveGhostRow`）。
+ * 对应正文那一枚的绿影（加的那一段，采纳了才算数）：同一枚小签的形状，绿色虚线框、「提议新增」（看历史修改时「新增」，`liveAddedWord`）。不可点、
+ * 没有写入口（同 `LiveGhostRow`）。
  */
 function RefGhost({ title, faint }: { title: string; faint: boolean }) {
   const tone = liveGhostTone(faint);
+  const recalled = useLiveRecalled();
   return (
     <LiveHit ghost={title} className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border border-dashed ${tone} px-2 py-0.5 text-[13px] text-[#2f6b41]`}>
       <span className="min-w-0">{title}</span>
-      <span className="shrink-0 rounded bg-white/70 px-1 text-[11px]">提议新增</span>
+      <span className="shrink-0 rounded bg-white/70 px-1 text-[11px]">{liveAddedWord(recalled)}</span>
     </LiveHit>
   );
 }
