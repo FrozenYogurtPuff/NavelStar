@@ -86,8 +86,13 @@ describe("看历史修改时拿书去问别人，问的是真的那一份（book
       fireEvent.click(screen.getByRole("button", { name: "发送" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await waitFor(() => expect(sent.length).toBeGreaterThan(0));
-    const context = JSON.parse(sent.at(-1)!).forwardedProps.contextText as string;
+    /*
+      认**带着这一句的那一发**，不认「最后一发」：开页时还有一发探模型的 `/agent/chat`（`no-outbound.spec.ts` 里「一定会发」的那条），它早就在 `sent` 里了。
+      头一版等的是 `sent.length > 0`、读最后一发，读到的就是那一发探模型的——那时还没进看历史修改，两份书一样，改回读 `planWork` 的刀照样绿（a3ec534 的刀查出来的）。
+    */
+    const mine = () => sent.filter((body) => body.includes("这一章接着写。"));
+    await waitFor(() => expect(mine()).toHaveLength(1));
+    const context = JSON.parse(mine()[0]).forwardedProps.contextText as string;
     // 「正在写的位置」和【正文】那一章的抬头都是「第2章 ‹章名›」：真的那一份是「花名册」；照撤完那一份拼就是「名册」。
     expect(context).toContain("第2章 花名册");
     expect(context).not.toContain("第2章 名册");
