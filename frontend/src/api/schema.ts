@@ -67,8 +67,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export All Data */
-        get: operations["export_all_data_data_migration_export_get"];
+        get?: never;
+        put?: never;
+        /**
+         * Prepare Data Export
+         * @description 导出第一步：打包（这一阵拿着「同时只做一件」那把锁），回取文件用的编号。
+         */
+        post: operations["prepare_data_export_data_migration_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/data-migration/export/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Data Export
+         * @description 导出第二步：发那份做好的 zip。两分钟里同一个编号重复取都是这一份、发完不删（到点、下一次导出、程序退出时删）；不拿锁、不再打包。
+         *     `no-store`：里面有服务商的 Key 和全部的书，别进浏览器的缓存。
+         */
+        get: operations["download_data_export_data_migration_export__token__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3624,6 +3648,14 @@ export interface components {
             included: boolean;
         };
         /**
+         * DataExportPrepared
+         * @description 数据迁移导出第一步（打包）回的编号：拿它去 `GET /data-migration/export/{token}` 取那份做好的 zip（保留两分钟，重复取都是同一份）。
+         */
+        DataExportPrepared: {
+            /** Token */
+            token: string;
+        };
+        /**
          * DataImportBook
          * @description 数据迁移导入摘要里的一本书。``replaces``：这边作品文件夹里有同名的，导入会换掉它。
          */
@@ -6149,7 +6181,7 @@ export interface operations {
             };
         };
     };
-    export_all_data_data_migration_export_get: {
+    prepare_data_export_data_migration_export_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -6164,7 +6196,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["DataExportPrepared"];
+                };
+            };
+        };
+    };
+    download_data_export_data_migration_export__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

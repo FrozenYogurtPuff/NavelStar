@@ -1733,14 +1733,26 @@ export async function exportManuscriptText(): Promise<Fetched<ManuscriptArtifact
  */
 export type DataImportSummary = components["schemas"]["DataImportSummary"];
 export type DataImported = components["schemas"]["DataImported"];
+export type DataExportPrepared = components["schemas"]["DataExportPrepared"];
 export type DataArtifact = { blob: Blob; filename: string };
 
 /** 后端没说名字时用它：和 `app.py` 那条路由 `Content-Disposition` 里 ASCII 的那半是同一个字符串。 */
 const DATA_EXPORT_FALLBACK_FILENAME = "NavelStar-data.zip";
 
-/** 导出全部。回来的是 zip（同 `exportManuscriptText`：名字从 `filename*` 那半取，中文名）。打包要一会儿，调用方先说「正在打包」。 */
+function isDataExportPrepared(value: unknown): value is DataExportPrepared {
+  return typeof field(value, "token") === "string";
+}
+
+/**
+ * 导出全部，两步（10-30）：先让后端打包（`POST`，回一个编号），再按编号取那份做好的 zip（同 `exportManuscriptText`：名字从
+ * `filename*` 那半取，中文名）。取的那一下后端不再打包、不拿锁，两分钟里同一个编号重复取都是同一份：~~一条 GET 当场打包~~ 同一个
+ * 地址被再 GET 一遍（浏览器重新验证、DevTools 补取响应体）就整份再打一遍、占着「同时只做一件」，作者紧跟着选文件被说「正在进行」。
+ * 打包要一会儿，调用方先说「正在打包」。
+ */
 export async function exportAllData(): Promise<Fetched<DataArtifact>> {
-  const sent = await attempt("/data-migration/export", { method: "GET" });
+  const prepared = checked(await request("/data-migration/export", "POST"), isDataExportPrepared, "数据迁移导出");
+  if (!prepared.ok) return prepared;
+  const sent = await attempt(`/data-migration/export/${encodeURIComponent(prepared.value.token)}`, { method: "GET" });
   if (!sent.ok) return sent;
   if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
   return {

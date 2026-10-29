@@ -444,7 +444,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
-        # 数据迁移（作者 10-11）：选文件回摘要、导入、取消。导出回的是 zip，在下面那一组。
+        # 数据迁移（作者 10-11）：打包回编号、选文件回摘要、导入、取消。按编号取导出的那一下回的是 zip，在下面那一组。
+        ("post", "/data-migration/export"): ("DataExportPrepared", {"token"}),
         ("post", "/data-migration/import"): (
             "DataImportSummary",
             {"token", "source", "appVersion", "books", "hasSettings", "profileCount", "skills", "warnings"},
@@ -480,7 +481,7 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/history/{version_id}/restore-impact"),
         ("get", "/settings/model"),
         ("get", "/packages/export"),
-        ("get", "/data-migration/export"),
+        ("get", "/data-migration/export/{token}"),
         ("get", "/export/manuscript"),
         ("post", "/packages/import"),
         ("put", "/settings/provider"),

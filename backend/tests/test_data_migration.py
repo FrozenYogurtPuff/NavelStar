@@ -8,8 +8,15 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
+import site
 import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
 import threading
+import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -101,8 +108,15 @@ def _tree_digest(*roots: Path) -> str:
     return digest.hexdigest()
 
 
+def _download(client: TestClient) -> Any:
+    """导出两步走：打包、按回来的编号取那份 zip。回取文件那一下的回包。"""
+    prepared = client.post("/data-migration/export")
+    assert prepared.status_code == 200, prepared.text
+    return client.get(f"/data-migration/export/{prepared.json()['token']}")
+
+
 def _export(client: TestClient) -> bytes:
-    response = client.get("/data-migration/export")
+    response = _download(client)
     assert response.status_code == 200, response.text
     return response.content
 
@@ -154,7 +168,7 @@ def home_a(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str
 
 def test_export_snapshots_every_book_strips_local_settings_and_leaves_runtime_files_out(home_a: dict[str, Any]) -> None:
     """判据 1。刀：快照改成直接拷文件 → 红在 WAL 那一行；`worksRoot` 不去掉 → 红在设置那几句。"""
-    response = home_a["client"].get("/data-migration/export")
+    response = _download(home_a["client"])
     assert response.status_code == 200
     assert "filename*=UTF-8''" in response.headers["content-disposition"]
     assert "NavelStar-%E6%95%B0%E6%8D%AE%E8%BF%81%E7%A7%BB-" in response.headers["content-disposition"]
@@ -626,7 +640,7 @@ def test_a_specified_works_root_that_is_gone_refuses_export_and_import_before_to
     save_works_root(str(gone))
     before = _tree_digest(tmp_path / "A")
     client = TestClient(create_app())
-    for response in (client.get("/data-migration/export"), client.post("/data-migration/import", content=b"x")):
+    for response in (client.post("/data-migration/export"), client.post("/data-migration/import", content=b"x")):
         assert response.status_code == 409
         assert response.json()["error"] == "works_root_missing"
         assert str(gone) in response.json()["detail"]
@@ -649,13 +663,191 @@ def test_only_one_export_or_import_runs_at_a_time(home_a: dict[str, Any]) -> Non
     worker.start()
     try:
         assert held.wait(10)
-        for response in (client.get("/data-migration/export"), client.post("/data-migration/import", content=b"x")):
+        for response in (client.post("/data-migration/export"), client.post("/data-migration/import", content=b"x")):
             assert response.status_code == 409
             assert response.json() == {"error": "migration_busy", "detail": migration.BUSY}
     finally:
         release.set()
         worker.join()
-    assert client.get("/data-migration/export").status_code == 200
+    assert _download(client).status_code == 200
+
+
+# ---- 锁跟着打包走（10-30，单子 order-be-migration-busy-409）---------------------------------------------------------
+# e2e `live-locked-menu:96` 约 10 次红 1 次：导出拿到文件、紧跟着选文件，回 409「正在进行」。拿着锁的是后端又打的一份包——同一个
+# 导出地址被再 GET 了一遍（Playwright 录 trace 补取响应体，浏览器拿缓存重新验证也是这样），~~那条 GET 当场打包~~。现在导出两步：
+# 打包（拿锁）回编号；按编号取文件（不拿锁、不再打包，两分钟里重复取都是同一份，CONTROL 10-30）。
+
+
+def _stalled_packing(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, threading.Event, list[Path]]:
+    """之后每一次打包都停在锁里：``packing`` 亮了就是停住了，``release`` 放它走；``packed`` 记打了几次包。"""
+    real = migration._write_export
+    packing, release = threading.Event(), threading.Event()
+    packed: list[Path] = []
+
+    def stalled(target: Path) -> None:
+        packed.append(target)
+        packing.set()
+        release.wait(10)
+        real(target)
+
+    monkeypatch.setattr(migration, "_write_export", stalled)
+    return packing, release, packed
+
+
+def _recording_exports(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """之后每一次打包做出来的那个 zip 的路径。"""
+    made: list[Path] = []
+    real = migration.export_all
+
+    def recording() -> tuple[Path, str]:
+        artifact, filename = real()
+        made.append(artifact)
+        return artifact, filename
+
+    monkeypatch.setattr(migration, "export_all", recording)
+    return made
+
+
+def test_an_import_while_the_export_is_still_being_packed_is_refused(
+    home_a: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据：打包还没打完，选文件照旧 409；打完、取走以后再选，照常。刀：导出一开始就放锁 → 红在 409 那一句。"""
+    client = home_a["client"]
+    payload = _export(client)
+    packing, release, _ = _stalled_packing(monkeypatch)
+    answers: list[Any] = []
+    worker = threading.Thread(target=lambda: answers.append(client.post("/data-migration/export")))
+    worker.start()
+    try:
+        assert packing.wait(10)
+        refused = client.post("/data-migration/import", content=payload)
+        assert refused.status_code == 409
+        assert refused.json() == {"error": "migration_busy", "detail": migration.BUSY}
+    finally:
+        release.set()
+        worker.join()
+    (prepared,) = answers
+    assert prepared.status_code == 200, prepared.text
+    assert zipfile.is_zipfile(io.BytesIO(client.get(f"/data-migration/export/{prepared.json()['token']}").content))
+    staged = client.post("/data-migration/import", content=payload)
+    assert staged.status_code == 200, staged.text
+    client.delete(f"/data-migration/import/{staged.json()['token']}")
+
+
+def test_fetching_the_export_link_again_packs_nothing_and_does_not_hold_up_an_import(
+    home_a: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据：导出（文件发完）后立刻选文件，不回 409——中间夹着同一个地址再取一遍（10-30 那一次 409 就是它）也一样：那一下一次包
+    都不打、不碰锁，回的还是那一份。刀：取文件改回当场打包 → 红在选文件那一句（409）。"""
+    client = home_a["client"]
+    link = f"/data-migration/export/{client.post('/data-migration/export').json()['token']}"
+    payload = client.get(link).content
+    _, release, packed = _stalled_packing(monkeypatch)
+    again: list[Any] = []
+    worker = threading.Thread(target=lambda: again.append(client.get(link)))
+    worker.start()
+    try:
+        worker.join(5)
+        staged = client.post("/data-migration/import", content=payload)
+        assert staged.status_code == 200, staged.text
+    finally:
+        release.set()
+        worker.join()
+    client.delete(f"/data-migration/import/{staged.json()['token']}")
+    (repeat,) = again
+    assert repeat.status_code == 200
+    assert repeat.content == payload
+    assert packed == []
+
+
+def test_the_same_export_link_fetched_twice_gives_the_same_file_both_times(home_a: dict[str, Any]) -> None:
+    """判据（CONTROL 10-30）：同一个编号连取两次都 200、内容一样——浏览器 / 下载器重取、补取响应体都是真会有的第二次 GET。
+    刀：只认一次（取了就删）→ 红在第二次。"""
+    client = home_a["client"]
+    link = f"/data-migration/export/{client.post('/data-migration/export').json()['token']}"
+    first, second = client.get(link), client.get(link)
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert zipfile.is_zipfile(io.BytesIO(first.content))
+    assert second.content == first.content
+    assert second.headers["content-disposition"] == first.headers["content-disposition"]
+
+
+def test_an_import_in_progress_does_not_stop_fetching_an_export_that_is_already_packed(
+    home_a: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据（CONTROL 10-30）：取文件不拿锁——选文件那一步正做着（锁在它手里），已经打好的包照样取得到。刀：取文件也拿锁 → 红在 200。"""
+    client = home_a["client"]
+    payload = _export(client)
+    token = client.post("/data-migration/export").json()["token"]
+    real = migration._unpack_and_check
+    checking, release = threading.Event(), threading.Event()
+
+    def stalled(upload: Path, contents: Path) -> Any:
+        checking.set()
+        release.wait(10)
+        return real(upload, contents)
+
+    monkeypatch.setattr(migration, "_unpack_and_check", stalled)
+    staged: list[Any] = []
+    worker = threading.Thread(target=lambda: staged.append(client.post("/data-migration/import", content=payload)))
+    worker.start()
+    try:
+        assert checking.wait(10)
+        assert client.post("/data-migration/export").status_code == 409
+        response = client.get(f"/data-migration/export/{token}")
+        assert response.status_code == 200, response.text
+        assert zipfile.is_zipfile(io.BytesIO(response.content))
+    finally:
+        release.set()
+        worker.join()
+    (summary,) = staged
+    assert summary.status_code == 200, summary.text
+    client.delete(f"/data-migration/import/{summary.json()['token']}")
+
+
+def test_an_unknown_or_replaced_export_link_is_404_and_the_old_file_is_gone(
+    home_a: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据：不存在的编号 404；同一时刻只留一份——又导出一次，上一份的编号 404、文件删掉。刀：下一次导出不删上一份 → 红。"""
+    client = home_a["client"]
+    gone = client.get("/data-migration/export/0000000000000000")
+    assert gone.status_code == 404
+    assert gone.json() == {"error": "export_not_found", "detail": migration.NOT_PREPARED}
+    made = _recording_exports(monkeypatch)
+    first = client.post("/data-migration/export").json()["token"]
+    second = client.post("/data-migration/export").json()["token"]
+    assert [path.exists() for path in made] == [False, True]
+    assert client.get(f"/data-migration/export/{first}").json() == {"error": "export_not_found", "detail": migration.NOT_PREPARED}
+    assert client.get(f"/data-migration/export/{second}").status_code == 200
+
+
+def test_an_export_is_removed_once_its_two_minutes_are_up(home_a: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """判据：到点删（CONTROL 10-30 定两分钟，这里换成零点二秒）：文件没了，再取 404。刀：到点不删 → 红在文件那一句。"""
+    assert migration.EXPORT_TTL_SECONDS == 120
+    client = home_a["client"]
+    made = _recording_exports(monkeypatch)
+    monkeypatch.setattr(migration, "EXPORT_TTL_SECONDS", 0.2)
+    token = client.post("/data-migration/export").json()["token"]
+    deadline = time.monotonic() + 10
+    while made[0].exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not made[0].exists()
+    expired = client.get(f"/data-migration/export/{token}")
+    assert expired.status_code == 404
+    assert expired.json()["error"] == "export_not_found"
+
+
+def test_a_packed_export_is_removed_when_the_program_exits(home_a: dict[str, Any]) -> None:
+    """判据：程序正常退出时删（`atexit`）。真起一个子进程打一份包、记下路径就退出。刀：不登记退出时删 → 红。"""
+    script = "from backend import data_migration as m\nprint(m.fetch_export(m.prepare_export())[0])\n"
+    env = {**os.environ, "PYTHONUSERBASE": site.USER_BASE or ""}
+    done = subprocess.run(
+        [sys.executable, "-c", script], cwd=Path(__file__).resolve().parents[2], env=env, capture_output=True, text=True,
+        timeout=120, check=True,
+    )
+    left = Path(done.stdout.strip().splitlines()[-1])
+    assert left.name.startswith("navelstar-migration-") and left.suffix == ".zip"
+    assert not left.exists()
 
 
 def test_a_backup_that_cannot_be_written_stops_the_import_before_anything_moves(
@@ -719,18 +911,19 @@ def test_the_staging_step_writes_nothing_into_the_open_book(home_a: dict[str, An
     client_b.delete(f"/data-migration/import/{token}")
 
 
-def test_the_export_is_a_temporary_file_that_is_gone_once_it_has_been_sent(home_a: dict[str, Any]) -> None:
-    """导出那一份是系统临时目录里的文件（便携版里就是 data 的 tmp/），交给浏览器之后删掉。"""
-    made: list[Path] = []
-    real = migration.export_all
-
-    def recording() -> tuple[Path, str]:
-        artifact, filename = real()
-        made.append(artifact)
-        return artifact, filename
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("backend.app.export_all", recording)
-        assert zipfile.is_zipfile(io.BytesIO(home_a["client"].get("/data-migration/export").content))
-    assert len(made) == 1
-    assert not made[0].exists()
+def test_the_export_is_a_private_temporary_file_that_stays_out_of_the_browser_cache(
+    home_a: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """导出那一份在系统临时目录里（便携版是 data/tmp：启动器把临时目录指过去、每次启动清空），只有本人读写得了（0600）；发完不删，
+    重复取用得上，下一次导出 / 到点 / 退出时删。回包 `no-store`：里面有 Key 和全部的书，不进浏览器的缓存。"""
+    made = _recording_exports(monkeypatch)
+    response = _download(home_a["client"])
+    assert zipfile.is_zipfile(io.BytesIO(response.content))
+    assert response.headers["cache-control"] == "no-store"
+    (artifact,) = made
+    assert artifact.parent == Path(tempfile.gettempdir())
+    if os.name == "posix":
+        assert stat.S_IMODE(artifact.stat().st_mode) == 0o600
+    assert artifact.exists()
+    home_a["client"].post("/data-migration/export")
+    assert not artifact.exists()

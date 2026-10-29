@@ -459,6 +459,12 @@ class DataImportCancelled(ResponseModel):
     cancelled: bool
 
 
+class DataExportPrepared(ResponseModel):
+    """数据迁移导出第一步（打包）回的编号：拿它去 `GET /data-migration/export/{token}` 取那份做好的 zip（保留两分钟，重复取都是同一份）。"""
+
+    token: str
+
+
 class SkillSummary(ResponseModel):
     """技能清单上的一项（`docs/skills-design.md` §5）。"""
 

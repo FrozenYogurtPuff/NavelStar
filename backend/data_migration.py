@@ -14,6 +14,9 @@
 不带 ``tmp/``、``logs/``、``.running.json``、``迁移备份/`` 和系统垃圾文件。sqlite 一律 ``VACUUM INTO`` 取一致的快照（开着的书、WAL 里刚写进去
 还没合的都在），旁边的 ``-wal`` / ``-shm`` / ``-journal`` 不带。全局设置去掉本机那两格（``LOCAL_SETTINGS_KEYS``），服务商档案和 Key 照带。
 
+**导出也分两步**（10-30）：先打包、回一个编号（``prepare_export``），再按编号取那份做好的文件（``fetch_export``，保留两分钟、重复取
+都是同一份）。为什么在那两个函数上面。
+
 **导入分两步**：先看（``stage_import``：整个解开、校验，回一份摘要，什么都不动），作者点「导入」再导（``commit_import``）。也认旧版本的 data
 文件夹（或者整个旧版本文件夹）压成的 zip（已经发出去的版本里没有导出这颗按钮）。合进去的口径：文件里的赢，这边另有的留着，什么都不删；同名换掉的旧东西在导入前
 先存下的那一份全量备份里（``data/迁移备份/导入前-<时间>.zip``）。
@@ -21,6 +24,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import os
@@ -294,6 +298,82 @@ def export_all() -> tuple[Path, str]:
             artifact.unlink(missing_ok=True)
             raise MigrationRefused(500, "export_failed", f"打包时出错：{_reason(exc)}") from exc
         return artifact, f"NavelStar-数据迁移-{stamp:%Y%m%d-%H%M}.zip"
+
+
+# 导出也分两步（10-30）：先打包（`prepare_export`，打包这一阵拿着上面那把锁），再按编号取那份做好的文件（`fetch_export`，只是把文件
+# 发过去）。~~一条 GET 当场打包、打完就发~~：同一个地址再 GET 一遍（浏览器拿缓存去重新验证、DevTools / Playwright 补取响应体）
+# 后端就整份再打一遍、打的那一阵锁攥着，作者拿到文件紧跟着选文件，撞上的是这一份没人要的，被说「正在进行」（e2e 10 次红 1 次）。
+# 取文件不拿锁、不再打包：做好的文件在系统临时目录里（便携版是 data/tmp），导入碰不到它，发的时候不用挡导入。
+# 同一个编号在保留的这一阵里重复取，回的都是同一份（CONTROL 10-30：重取、补取响应体都是真会有的第二次 GET；~~只认一次~~ 第二次就失败）。
+# 里面有服务商的 Key 和全部的书，留得尽量短（CONTROL 10-30 定 2 分钟，重复取都在几秒内）：到点删、下一次导出删、程序正常退出删。
+EXPORT_TTL_SECONDS = 2 * 60
+NOT_PREPARED = "这份导出已经不在了（过了两分钟、又导出过一次，或者程序重启过），请重新导出。"
+
+
+@dataclass
+class _Prepared:
+    token: str
+    artifact: Path
+    filename: str
+    timer: threading.Timer
+
+
+# 同一时刻只留一份（新导出一份，上一份就删掉）。
+_PREPARED: dict[str, _Prepared] = {}
+_PREPARED_LOCK = threading.Lock()
+
+
+def _remove(prepared: _Prepared) -> None:
+    """删掉一份做好的导出。删不掉的（Windows 上正在发的那一份开着）记一笔、不拦：便携版下次启动时 data/tmp 整个清空。"""
+    prepared.timer.cancel()
+    try:
+        prepared.artifact.unlink(missing_ok=True)
+    except OSError as exc:
+        _LOG.warning("data migration: could not remove a prepared export reason=%s", type(exc).__name__)
+
+
+def _expire(token: str) -> None:
+    """到点：还是这一份就删（删在锁里：取文件那边要么取到、要么回 404，不会取到一个删了一半的）。"""
+    with _PREPARED_LOCK:
+        prepared = _PREPARED.get(token)
+        if prepared is not None:
+            del _PREPARED[token]
+            _remove(prepared)
+
+
+def _discard_prepared() -> None:
+    """程序正常退出时把手上那一份删掉。"""
+    with _PREPARED_LOCK:
+        for prepared in list(_PREPARED.values()):
+            _remove(prepared)
+        _PREPARED.clear()
+
+
+atexit.register(_discard_prepared)
+
+
+def prepare_export() -> str:
+    """导出第一步：打包（``export_all``），回取文件用的编号。上一份这时删掉；这一份 ``EXPORT_TTL_SECONDS`` 到点删。"""
+    artifact, filename = export_all()
+    token = secrets.token_hex(8)
+    timer = threading.Timer(EXPORT_TTL_SECONDS, _expire, (token,))
+    timer.daemon = True
+    with _PREPARED_LOCK:
+        for stale in list(_PREPARED.values()):
+            _remove(stale)
+        _PREPARED.clear()
+        _PREPARED[token] = _Prepared(token, artifact, filename, timer)
+        timer.start()
+    return token
+
+
+def fetch_export(token: str) -> tuple[Path, str]:
+    """导出第二步：那份做好的 zip 和下载时的文件名。保留的这一阵里同一个编号取几次都是这一份，发完不删；不拿锁，也不再打包。"""
+    with _PREPARED_LOCK:
+        prepared = _PREPARED.get(token)
+    if prepared is None:
+        raise MigrationRefused(404, "export_not_found", NOT_PREPARED)
+    return prepared.artifact, prepared.filename
 
 
 # ---------------------------------------------------------------------------
@@ -819,6 +899,8 @@ __all__ = [
     "commit_import",
     "discard_upload",
     "export_all",
+    "fetch_export",
     "one_at_a_time",
+    "prepare_export",
     "stage_import",
 ]

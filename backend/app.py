@@ -84,8 +84,9 @@ from .data_migration import (
     checked_works_root,
     commit_import,
     discard_upload,
-    export_all,
+    fetch_export,
     one_at_a_time,
+    prepare_export,
     stage_import,
 )
 from .field_templates import FieldTemplateError
@@ -211,6 +212,7 @@ from .response_models import (
     CollaborationSettingsResponse,
     ConceptDeleteImpact,
     ConceptDeletionResponse,
+    DataExportPrepared,
     DataImportCancelled,
     DataImported,
     DataImportSummary,
@@ -1655,18 +1657,25 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return JSONResponse(status_code=exc.status, content={"error": exc.error, "detail": exc.detail})
 
     # 数据迁移（作者 10-11）：一次导出 / 导入全部数据，换新版本用。做法和口径在 `backend/data_migration.py` 头上。
-    @app.get("/data-migration/export", response_model=None)
-    def export_all_data() -> FileResponse:
-        artifact, filename = export_all()
+    @app.post("/data-migration/export", response_model=None, responses={200: {"model": DataExportPrepared}})
+    def prepare_data_export() -> dict[str, str]:
+        """导出第一步：打包（这一阵拿着「同时只做一件」那把锁），回取文件用的编号。"""
+        return {"token": prepare_export()}
+
+    @app.get("/data-migration/export/{token}", response_model=None)
+    def download_data_export(token: str) -> FileResponse:
+        """导出第二步：发那份做好的 zip。两分钟里同一个编号重复取都是这一份、发完不删（到点、下一次导出、程序退出时删）；不拿锁、不再打包。
+        `no-store`：里面有服务商的 Key 和全部的书，别进浏览器的缓存。"""
+        artifact, filename = fetch_export(token)
         return FileResponse(
             artifact,
             media_type="application/zip",
             headers={
                 "Content-Disposition": (
                     f'attachment; filename="NavelStar-data.zip"; filename*=UTF-8\'\'{quote(filename)}'
-                )
+                ),
+                "Cache-Control": "no-store",
             },
-            background=BackgroundTask(artifact.unlink, missing_ok=True),
         )
 
     @app.post("/data-migration/import", response_model=None, responses={200: {"model": DataImportSummary}})

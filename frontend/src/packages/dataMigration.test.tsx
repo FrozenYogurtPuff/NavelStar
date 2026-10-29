@@ -42,6 +42,7 @@ type Call = { method: string; path: string; body: unknown };
 const OTHER = "第二部.navelstar";
 const GENERATION = "7";
 const TOKEN = "abc123";
+const EXPORT_TOKEN = "ex456";
 const BACKUP = "/Users/x/NavelStar/data/迁移备份/导入前-20261011-120000.zip";
 
 const SUMMARY = {
@@ -89,7 +90,8 @@ function stubBackend(start: {
           defaultPackageCount: state.packages.length,
         });
       }
-      if (method === "GET" && path === "/api/data-migration/export") {
+      if (method === "POST" && path === "/api/data-migration/export") return json(200, { token: EXPORT_TOKEN });
+      if (method === "GET" && path === `/api/data-migration/export/${EXPORT_TOKEN}`) {
         return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
           status: 200,
           headers: {
@@ -213,14 +215,17 @@ describe("入口", () => {
 });
 
 describe("导出", () => {
-  it("按下打到导出接口，取回来的按服务器给的中文名存下去", async () => {
+  it("按下先让后端打包、再按回来的编号取那份 zip，按服务器给的中文名存下去", async () => {
     const { calls } = stubBackend({ current: null });
     const click = stubDownloads();
     openApp();
     const panel = await openFromHome();
     fireEvent.click(within(panel).getByRole("button", { name: EXPORT_ALL_TITLE }));
     await waitFor(() => expect(click).toHaveBeenCalled());
-    expect(migrationCalls(calls)).toEqual([expect.objectContaining({ method: "GET", path: "/api/data-migration/export" })]);
+    expect(migrationCalls(calls)).toEqual([
+      expect.objectContaining({ method: "POST", path: "/api/data-migration/export" }),
+      expect.objectContaining({ method: "GET", path: `/api/data-migration/export/${EXPORT_TOKEN}` }),
+    ]);
     expect(saved).toEqual(["NavelStar-数据迁移-20261011-1200.zip"]);
     expect(within(panel).getByRole("status")).toHaveTextContent("NavelStar-数据迁移-20261011-1200.zip");
   });
