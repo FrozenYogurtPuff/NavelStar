@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import http.client
 import http.server
 import json
 import os
@@ -440,16 +441,24 @@ def _listening(host: str) -> socket.socket:
 
 
 def test_the_second_start_comes_back_on_the_port_of_the_first(tmp_path: Path) -> None:
-    """关掉马上再开：还是那个端口（浏览器里存的排版就还在）。上一次的连接这时还在 TIME_WAIT（服务这一头先关的），照样绑得回去。"""
+    """关掉马上再开：还是那个端口（浏览器里存的排版就还在）。像浏览器那样留一条 keep-alive 连接到关的时候：服务这一头先关，
+    这条连接在服务的端口上进 TIME_WAIT，照样要绑得回去。（urllib 发 ``Connection: close``、多半是它自己先关，TIME_WAIT 落在它那头，
+    测不到这一下。）"""
     home = tmp_path / "NavelStar"
     first, result = _start(home, open_page=False)
+    browser: http.client.HTTPConnection | None = None
     try:
         record = _running(home)
         assert record is not None
-        with urllib.request.urlopen(record["url"] + "packages", timeout=5) as answer:
-            assert answer.status == 200
+        browser = http.client.HTTPConnection("127.0.0.1", record["port"], timeout=5)
+        browser.request("GET", "/packages")
+        answer = browser.getresponse()
+        answer.read()
+        assert answer.status == 200 and not answer.will_close
     finally:
         _stop(first)
+        if browser is not None:
+            browser.close()
     assert result == {"code": 0}
     assert launcher.port_path(home).read_text(encoding="ascii") == f"{record['port']}\n"
     second, again = _start(home, open_page=False)
