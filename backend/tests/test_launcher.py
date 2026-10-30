@@ -12,6 +12,7 @@ import os
 import signal
 import site
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -375,6 +376,43 @@ def test_everything_stays_in_the_run_folders_data(tmp_path: Path) -> None:
     assert "test-key" in (data / "settings.json").read_text(encoding="utf-8")
     assert (data / "logs" / "navelstar.log").is_file()
     assert (sorted(user_home.rglob("*")) if user_home.exists() else []) == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows 不看这几位：权限跟着上一层文件夹的 ACL 走")
+@pytest.mark.parametrize("before", ["还没有", "老版本建的 0755"], ids=["absent", "old-0755"])
+@pytest.mark.usefixtures("usual_umask")
+def test_the_temporary_folder_is_only_for_the_owner(tmp_path: Path, before: str) -> None:
+    """data/tmp 里会有带服务商 Key 的数据迁移导出、整本书的作品包：目录只给本人进（0700），同一台机器上别的用户连文件名都看不见。
+    老版本建的是 0755、里面还有上一次的：启动时照旧清空，重建出来是 0700。"""
+    home = tmp_path / "NavelStar"
+    if before == "老版本建的 0755":
+        old = home / "data" / "tmp"
+        old.mkdir(parents=True)
+        old.chmod(0o755)
+        (old / "上一次的.zip").write_bytes(b"x")
+    tmp = launcher.prepare_environment(home)
+    assert tmp == home / "data" / "tmp"
+    assert list(tmp.iterdir()) == []
+    assert stat.S_IMODE(tmp.stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows 不看这几位：权限跟着上一层文件夹的 ACL 走")
+def test_an_old_temporary_folder_that_cannot_be_emptied_is_still_closed_to_others(tmp_path: Path) -> None:
+    """启动时清空 data/tmp 没清干净（里面有删不掉的）：目录还是老的那个，照样收到 0700，照样往下起。"""
+    home = tmp_path / "NavelStar"
+    old = home / "data" / "tmp"
+    stuck = old / "删不掉"
+    stuck.mkdir(parents=True)
+    (stuck / "上一次的.zip").write_bytes(b"x")
+    old.chmod(0o755)
+    stuck.chmod(0o500)
+    try:
+        tmp = launcher.prepare_environment(home)
+        assert (stuck / "上一次的.zip").exists()  # 真没清掉：走的是「已经在」那一支，不是重建
+        assert stat.S_IMODE(tmp.stat().st_mode) == 0o700
+        assert os.environ["TMPDIR"] == str(tmp)
+    finally:
+        stuck.chmod(0o700)
 
 
 def test_a_taken_port_is_not_handed_out_again() -> None:

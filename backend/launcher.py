@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from . import updater
+from .data_tmp import private_tmp
 
 LOG = logging.getLogger("navelstar.launcher")
 
@@ -66,13 +67,12 @@ def data_dir(home: Path) -> Path:
 
 
 def prepare_environment(home: Path) -> Path:
-    """设 NAVELSTAR_HOME；去掉会把设置、书引到别处的变量；临时目录指到 data/tmp 并清空。"""
+    """设 NAVELSTAR_HOME；去掉会把设置、书引到别处的变量；临时目录指到 data/tmp 并清空（只给本人进，``backend/data_tmp.py``）。"""
     os.environ["NAVELSTAR_HOME"] = str(home)
     for name in ("NAVELSTAR_CONFIG_HOME", "NAVELSTAR_WORKS_HOME"):
         os.environ.pop(name, None)
-    tmp = data_dir(home) / "tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(data_dir(home) / "tmp", ignore_errors=True)
+    tmp = private_tmp(data_dir(home))
     for name in ("TMP", "TEMP", "TMPDIR"):
         os.environ[name] = str(tmp)
     tempfile.tempdir = str(tmp)

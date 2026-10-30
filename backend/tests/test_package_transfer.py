@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import re
 import sqlite3
+import tempfile
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -86,6 +87,28 @@ def test_export_uses_sqlite_snapshot_and_preserves_package_assets(tmp_path: Path
 
     with closed_after(sqlite3.connect(work_path)) as connection:
         assert connection.execute("SELECT value FROM export_probe").fetchone() == ("wal-only",)
+
+
+def test_the_package_export_stays_out_of_the_browser_cache_and_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """整本书连历史版本：回包 `no-store`，不进浏览器的缓存（同数据迁移导出，CONTROL 10-30）。每取一次当场打一份、发完就删：
+    连取两次（Playwright 录 trace 补取响应体就是这样）两次都是整份，临时目录里什么也不留。"""
+    scratch = tmp_path / "临时"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    package = tmp_path / "sample.navelstar"
+    seed_package(package)
+    with TestClient(create_app(package)) as client:
+        first = client.get("/packages/export")
+        second = client.get("/packages/export")
+    for response in (first, second):
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+    with zipfile.ZipFile(io.BytesIO(first.content)) as one, zipfile.ZipFile(io.BytesIO(second.content)) as other:
+        assert "work.sqlite3" in one.namelist()
+        assert sorted(other.namelist()) == sorted(one.namelist())
+    assert list(scratch.iterdir()) == []
 
 
 def test_export_rejects_missing_work_database(tmp_path: Path) -> None:

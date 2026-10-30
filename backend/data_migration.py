@@ -46,6 +46,7 @@ from shutil import copyfileobj
 from typing import Any
 
 from . import collab
+from .data_tmp import private_tmp
 from .settings import (
     LOCAL_SETTINGS_KEYS,
     USER_SETTINGS_VERSION,
@@ -397,8 +398,8 @@ _STAGED: dict[str, _Staged] = {}
 
 
 def _staging_root() -> Path:
-    """暂存放在 data 的 ``tmp/`` 底下：和 data 同一个盘，换进去是改名；导出也不带它。"""
-    return app_data_dir().expanduser().resolve() / "tmp"
+    """暂存放在 data 的 ``tmp/`` 底下：和 data 同一个盘，换进去是改名；导出也不带它。没有就建，只给本人进（``backend/data_tmp.py``）。"""
+    return private_tmp(app_data_dir().expanduser().resolve())
 
 
 def _discard(staged: _Staged) -> None:
@@ -410,10 +411,8 @@ def _sweep() -> None:
     """一次只留一份暂存：新选一个文件，上一份（连同过期的、上次程序退出时留下的）清掉。"""
     for staged in list(_STAGED.values()):
         _discard(staged)
-    root = _staging_root()
-    if root.is_dir():
-        for leftover in root.glob("migration-*"):
-            shutil.rmtree(leftover, ignore_errors=True)
+    for leftover in _staging_root().glob("migration-*"):
+        shutil.rmtree(leftover, ignore_errors=True)
 
 
 def begin_upload() -> tuple[str, Path]:

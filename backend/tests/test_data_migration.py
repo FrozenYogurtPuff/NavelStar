@@ -605,6 +605,30 @@ def test_a_staging_left_too_long_is_gone(home_a: dict[str, Any], monkeypatch: py
     assert not (home_a["data"] / "tmp" / f"migration-{token}").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows 不看这几位：权限跟着上一层文件夹的 ACL 走")
+@pytest.mark.parametrize("before", ["还没有", "老版本建的 0755"], ids=["absent", "old-0755"])
+@pytest.mark.usefixtures("usual_umask")
+def test_the_staging_folder_is_only_for_the_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: str) -> None:
+    """导入的暂存在 data/tmp，解开的是整份数据（书、带 Key 的设置）：目录只给本人进（0700）。不经启动器起的（开发时）没人先清空它：
+    没有就建成 0700，老版本建成 0755 的选文件时收到 0700。"""
+    data = _home(monkeypatch, tmp_path / "A")
+    _book(data / "书.navelstar", "书")
+    client = TestClient(create_app())
+    payload = _export(client)
+    tmp = data / "tmp"
+    if before == "老版本建的 0755":
+        tmp.mkdir()
+        tmp.chmod(0o755)
+    else:
+        assert not tmp.exists()
+    staged = client.post("/data-migration/import", content=payload)
+    assert staged.status_code == 200, staged.text
+    token = staged.json()["token"]
+    assert (tmp / f"migration-{token}").is_dir()
+    assert stat.S_IMODE(tmp.stat().st_mode) == 0o700
+    client.delete(f"/data-migration/import/{token}")
+
+
 # ---- 别的口径 -------------------------------------------------------------------------------------------------------
 
 

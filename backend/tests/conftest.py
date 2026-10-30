@@ -267,6 +267,17 @@ def seed() -> dict[str, Any]:
     return sample_seed()
 
 
+@pytest.fixture
+def usual_umask() -> Generator[None, None, None]:
+    """umask 022（Mac / Linux 的缺省）：不给权限建的目录就是 0755。测「建成 0700」用它：umask 077 的机器上不给权限也是 0700，
+    改回不给权限那一刀就打不红。"""
+    previous = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
 def run_agui_dispatch(package: Path, thread_id: str, run_id: str, user_message: str,
                       context_text: str = "", focus: dict[str, Any] | None = None,
                       derived_from_item_id: str | None = None, now_time_id: str | None = "t1",

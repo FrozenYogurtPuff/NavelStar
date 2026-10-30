@@ -1629,6 +1629,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     # ~~`GET /search/semantic`（按意思找）~~：作者 10-26 定删掉嵌入模型（第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md` 第八节）。
 
+    # 两处导出都回 `no-store`（同数据迁移导出，CONTROL 10-30）：整书 TXT 是整本书的正文、作品包连历史版本，别进浏览器的缓存。
+    # 写成注释不写 docstring：docstring 会进 OpenAPI 的说明、schema.ts 跟着变。
     @app.get("/export/manuscript", response_model=None)
     def export_current_manuscript(package: str | None = None) -> Response:
         selected = selected_package(package)
@@ -1640,7 +1642,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             f'attachment; filename="{ascii_filename}"; '
             f"filename*=UTF-8''{quote(filename)}"
         )
-        return Response(content=content, media_type="text/plain", headers={"Content-Disposition": disposition})
+        return Response(
+            content=content,
+            media_type="text/plain",
+            headers={"Content-Disposition": disposition, "Cache-Control": "no-store"},
+        )
 
     @app.get("/packages/export", response_model=None)
     def export_current_package(package: str | None = None) -> FileResponse:
@@ -1649,6 +1655,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             artifact,
             media_type="application/zip",
             filename="package.navelstar.zip",
+            headers={"Cache-Control": "no-store"},
             background=BackgroundTask(artifact.unlink, missing_ok=True),
         )
 

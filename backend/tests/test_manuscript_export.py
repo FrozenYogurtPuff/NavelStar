@@ -231,3 +231,11 @@ def test_export_manuscript_route_is_plain_text_with_book_filename(tmp_path: Path
     assert response.headers["content-disposition"] == (
         'attachment; filename="manuscript.txt"; filename*=UTF-8\'\'%E5%B9%B2%E5%87%80%E4%B9%8B%E4%B9%A6.txt'
     )
+
+
+def test_the_manuscript_export_stays_out_of_the_browser_cache(tmp_path: Path) -> None:
+    """整本书的正文：回包 `no-store`，不进浏览器的缓存（同数据迁移导出，CONTROL 10-30）。"""
+    with TestClient(create_app(_package(tmp_path))) as client:
+        response = client.get("/export/manuscript")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
