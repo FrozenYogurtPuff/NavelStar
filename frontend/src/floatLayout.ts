@@ -678,6 +678,29 @@ export function parseStoredLayout(raw: unknown, viewport: Viewport): FloatLayout
   return windows.length === 0 ? EMPTY_FLOAT_LAYOUT : { windows };
 }
 
+/**
+ * 别的窗口写下的那一份（`incoming`，`parseStoredLayout` 读出来的：过了筛、夹进这一刻的可视区域、一律最小化）落到这一页上：有哪些窗口、
+ * 在哪、多大、多透明、开着哪几页、上下层，照那边的；两样留这一页自己的——
+ *
+ * - **开没开**（`minimized`）：这一页认得的窗口照这一页的，那边新开的窗口在这边是最小化的（同刷新：正文上不冒出窗口）。照那边的话，
+ *   那边一动，这边开着的窗口全收起来。
+ * - **标签页记下的名字**（同一个标签页、同一张卡）：照这一页的。名字是每一页按自己手里那本书现取、画完同步回来的（`syncTabTitles`），
+ *   两页手里的书可能不一样（那边改了卡名，这边没刷新还是旧的）：照那边的名字，这边一画又同步回自己的、写下去，那边收到再同步回去——
+ *   两页来回写个没完。
+ */
+export function adoptStoredLayout(local: FloatLayout, incoming: FloatLayout): FloatLayout {
+  const mine = new Map(local.windows.map((win) => [win.id, win]));
+  const myTabs = new Map(local.windows.flatMap((win) => win.tabs.map((tab) => [tab.id, tab] as const)));
+  const windows = incoming.windows.map((win) => {
+    const tabs = win.tabs.map((tab) => {
+      const known = myTabs.get(tab.id);
+      return known !== undefined && sameRef(known.card, tab.card) && known.title !== tab.title ? { ...tab, title: known.title } : tab;
+    });
+    return { ...win, tabs, minimized: mine.get(win.id)?.minimized ?? win.minimized };
+  });
+  return windows.length === 0 ? EMPTY_FLOAT_LAYOUT : { windows };
+}
+
 function currentViewport(): Viewport {
   return { width: window.innerWidth, height: window.innerHeight };
 }
@@ -778,6 +801,28 @@ export function updateFloatLayout(change: (layout: FloatLayout) => FloatLayout):
   if (book !== null) writeStored(book, current);
   listeners.forEach((listener) => listener());
 }
+
+/**
+ * 别的窗口改了这本书的布局（同 `appearance.ts` 的 `onStorage`，理由也同：不听的话这一页手里一直是开页时那一份，这边一动窗口就把那边
+ * 改的整份盖掉）。重读、过筛，开没开和标签页的名字留这一页的（`adoptStoredLayout`），通知重画，**不写回去**。
+ *
+ * 只认这本书那一格（`key === null` 是那边 `localStorage.clear()`，也算）；键被清掉回空的。还没报过是哪本书、还没读过：不用管，头一次读的
+ * 就是那边写下的那一份。
+ */
+function onStorage(event: StorageEvent): void {
+  if (book === null || !loaded) return;
+  if (event.key !== null && event.key !== floatLayoutKey(book)) return;
+  let incoming = EMPTY_FLOAT_LAYOUT;
+  try {
+    if (event.newValue !== null) incoming = parseStoredLayout(JSON.parse(event.newValue), currentViewport());
+  } catch {
+    // 不是 JSON：同开页时读到坏的，当什么都没记。
+  }
+  current = adoptStoredLayout(current, incoming);
+  listeners.forEach((listener) => listener());
+}
+
+if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);

@@ -391,18 +391,48 @@ function sanitize(raw: unknown): Appearance {
   };
 }
 
+/** 存下的那串字落成一份：没存过（`null`）、不是 JSON 都是默认。开页时读（`load`）和别的窗口写了之后重读（`onStorage`）都走它。 */
+function parseStored(raw: string | null): Appearance {
+  if (raw === null) return DEFAULT_APPEARANCE;
+  try {
+    return sanitize(JSON.parse(raw));
+  } catch {
+    return DEFAULT_APPEARANCE;
+  }
+}
+
 function load(): void {
   if (loaded) return;
   loaded = true;
   try {
-    const raw = window.localStorage.getItem(KEY);
-    if (raw !== null) current = sanitize(JSON.parse(raw));
+    current = parseStored(window.localStorage.getItem(KEY));
   } catch {
     // 读不到（隐私模式、配额、坏掉的 JSON）就用默认值。**不报错**：作者没做错什么，
     // 屏幕上照旧是一份能用的默认排版。
     current = DEFAULT_APPEARANCE;
   }
 }
+
+/**
+ * 别的窗口改了这一份：同一个地址开着两页（NavelStar 开着时包再双击一次，会在浏览器里再开一页，`backend/launcher.py` 头上「单实例」那一条）。浏览器只在
+ * **别的**窗口里发 `storage`，写的那一页自己收不到。这边重读、过筛、通知重画，**不写回去**——写回去那边又收到一次，两页来回回声。
+ *
+ * ~~开页时读一次，之后只认自己这一页改的~~（作者 10-30 转来的用户反馈：「字体设置不同步，有时候切换了一些页面之类的情况，字体设置就又
+ * 改回去了」）：甲页换了字体，乙页手里还是开页时那一整份，屏幕上照旧是旧字体；乙页随便改一格（拖栏宽、勾「仅显示此刻」），`save`
+ * 把乙页那一整份写回去，甲页换的字体就被盖掉，下次打开又是旧的。
+ *
+ * - 只认这一把钥匙。`key === null` 是那边 `localStorage.clear()`，这一把也在里面。
+ * - 键被清掉（`newValue === null`）：回默认，同从没存过。
+ * - 这一页还没读过：不用管，头一次读的就是那边写下的那一份。
+ */
+function onStorage(event: StorageEvent): void {
+  if (event.key !== null && event.key !== KEY) return;
+  if (!loaded) return;
+  current = parseStored(event.newValue);
+  listeners.forEach((listener) => listener());
+}
+
+if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
 
 function save(): void {
   try {

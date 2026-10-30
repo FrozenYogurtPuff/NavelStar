@@ -14,8 +14,10 @@ import {
   getAppearance,
   reloadAppearanceStore,
   setAppearance,
+  useAppearance,
 } from "./appearance";
 import { PlainTextManuscript } from "./PlainTextManuscript";
+import { storageWrittenElsewhere } from "./test-setup";
 import { TypographyPanel } from "./TypographyPanel";
 import { ResizeHandle } from "./variants/ResizeHandle";
 
@@ -450,6 +452,79 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     // 下一次存的时候老键也不往回写。
     setAppearance({ outlineAllBeats: true });
     expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string)).not.toHaveProperty("outlineBeats");
+  });
+});
+
+describe("开着两个窗口 · 别的窗口改了，这一页跟上，不拿开页时那一份盖回去", () => {
+  /*
+   * order-fe-appearance-cross-tab（作者 10-30 转来的用户反馈：「字体设置不同步……字体设置就又改回去了」）：同一个地址开着两页，甲页换了
+   * 字体，乙页手里还是开页时那一整份——屏幕上照旧是旧字体；乙页随便改一格，整份写回去，甲页换的字体被盖掉。
+   *
+   * 每一条都先让这一页**读过一次**（开页时那一份）再让别的窗口写：没读过的话，头一次读就读到那边写的，不听 `storage` 也照样绿。
+   */
+  const KEY = "navelstar.appearance.v1";
+  const KAI = (FONTS.find((one) => one.id === "kai") as { stack: string }).stack.replace(/["']/g, "");
+
+  it("别的窗口换了字体、字号：这一页不刷新就读到新的，正文跟着重画；收到了不往回写", () => {
+    const editor = renderManuscript();
+    expect(getAppearance().font).toBe("serif");
+
+    const writes = storageWrittenElsewhere(KEY, JSON.stringify({ ...DEFAULT_APPEARANCE, font: "kai", fontSize: 24 }));
+
+    expect(getAppearance()).toMatchObject({ font: "kai", fontSize: 24 });
+    expect(editor.style.fontFamily.replace(/["']/g, "")).toBe(KAI);
+    expect(editor.style.fontSize).toBe("24px");
+    expect(writes).toBe(0);
+  });
+
+  it("收到之后这一页拖一下左栏：存下去的那一份字体是那边换的那个，不是这一页开页时的宋体", () => {
+    renderManuscript();
+    expect(getAppearance().font).toBe("serif");
+    storageWrittenElsewhere(KEY, JSON.stringify({ ...DEFAULT_APPEARANCE, font: "kai", fontSize: 24 }));
+
+    act(() => setAppearance({ leftWidth: 300 }));
+
+    expect(JSON.parse(window.localStorage.getItem(KEY) as string)).toMatchObject({ font: "kai", fontSize: 24, leftWidth: 300 });
+  });
+
+  it("别的钥匙的 storage 不重读、不重画", () => {
+    let renders = 0;
+    function Probe() {
+      useAppearance();
+      renders += 1;
+      return null;
+    }
+    render(<Probe />);
+    const before = renders;
+    // 这一把底下已经是楷体（这一页只是没收到它的事件）：拿别的钥匙的事件来重读的话，读到的就是它。
+    window.localStorage.setItem(KEY, JSON.stringify({ ...DEFAULT_APPEARANCE, font: "kai" }));
+
+    storageWrittenElsewhere("navelstar.floatWindows.v2:巡夜录.navelstar", JSON.stringify({ ...DEFAULT_APPEARANCE, font: "kai" }));
+
+    expect(getAppearance().font).toBe("serif");
+    expect(renders).toBe(before);
+  });
+
+  it("别的窗口删了这一把（newValue 为 null）：回默认；整个 clear()（key 为 null）也是", () => {
+    const editor = renderManuscript();
+    act(() => setAppearance({ font: "kai", fontSize: 24, leftWidth: 300 }));
+
+    storageWrittenElsewhere(KEY, null);
+    expect(getAppearance()).toEqual(DEFAULT_APPEARANCE);
+    expect(editor.style.fontSize).toBe(`${DEFAULT_APPEARANCE.fontSize}px`);
+
+    act(() => setAppearance({ font: "kai" }));
+    storageWrittenElsewhere(null, null);
+    expect(getAppearance()).toEqual(DEFAULT_APPEARANCE);
+  });
+
+  it("别的窗口写下的也要过筛：越界的宽度夹回去、不认识的字体掉回默认；不是 JSON 当没存", () => {
+    getAppearance();
+    storageWrittenElsewhere(KEY, JSON.stringify({ leftWidth: 5000, font: "comic", fontSize: 24 }));
+    expect(getAppearance()).toMatchObject({ leftWidth: LEFT_RANGE.max, font: DEFAULT_APPEARANCE.font, fontSize: 24 });
+
+    storageWrittenElsewhere(KEY, "{坏了");
+    expect(getAppearance()).toEqual(DEFAULT_APPEARANCE);
   });
 });
 

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
@@ -550,3 +550,26 @@ export function getCardJump(root: ParentNode, title: string): HTMLElement {
 
 export const findCardJumps = (root: ParentNode, title: string): Promise<HTMLElement[]> => waitFor(() => getCardJumps(root, title));
 export const findCardJump = (root: ParentNode, title: string): Promise<HTMLElement> => waitFor(() => getCardJump(root, title));
+
+/**
+ * 别的窗口写了 localStorage 里的 `key`（同一个地址开着两页，order-fe-appearance-cross-tab）：两页共用一份 localStorage，那边先写进去，
+ * 浏览器再在**这一页**上发 `storage`（写的那一页自己收不到）。不经这一页的 `setAppearance` / `updateFloatLayout`——那是这一页自己改。
+ * `value` 为 `null` 是那边删了这一把；`key` 为 `null` 是那边 `localStorage.clear()`。
+ *
+ * 交回发事件那一下这一页往 localStorage 写了几次：收到别的窗口写的不该往回写（写回去那边又收到一次，两页来回回声），该是 0。
+ */
+export function storageWrittenElsewhere(key: string | null, value: string | null): number {
+  const oldValue = key === null ? null : window.localStorage.getItem(key);
+  if (key === null) window.localStorage.clear();
+  else if (value === null) window.localStorage.removeItem(key);
+  else window.localStorage.setItem(key, value);
+  const writes = [vi.spyOn(Storage.prototype, "setItem"), vi.spyOn(Storage.prototype, "removeItem"), vi.spyOn(Storage.prototype, "clear")];
+  try {
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue: key === null ? null : value, storageArea: window.localStorage }));
+    });
+    return writes.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+  } finally {
+    writes.forEach((spy) => spy.mockRestore());
+  }
+}

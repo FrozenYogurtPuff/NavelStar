@@ -1,3 +1,4 @@
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   EMPTY_FLOAT_LAYOUT,
@@ -37,8 +38,10 @@ import {
   setWindowRect,
   syncTabTitles,
   updateFloatLayout,
+  useFloatLayout,
   type FloatLayout,
 } from "./floatLayout";
+import { storageWrittenElsewhere } from "./test-setup";
 
 /**
  * 浮窗那一半不碰 DOM 的规则（`floatLayout.ts`）：几何、改法、localStorage。界面那一半在 `variants/float-windows.test.tsx`，
@@ -501,6 +504,107 @@ describe("布局 v2：按书分开记、标签页里记着哪张卡、v1 迁给�
     pushFloatBack("tab-a", { kind: "chapter", id: "c1" });
     reloadFloatLayoutStore();
     expect(popFloatBack("tab-a")).toBeUndefined();
+  });
+});
+
+describe("开着两个窗口：别的窗口改了这本书的布局，这一页跟上，不拿开页时那一份盖回去", () => {
+  /*
+   * 同 `appearance.test.tsx`「开着两个窗口」（order-fe-appearance-cross-tab）：这一份也是开页时读一次、之后每改一处整份写回。每一条都先让
+   * 这一页读过、开过窗口，再让别的窗口写。
+   */
+  const KEY = floatLayoutKey(BOOK);
+
+  /** 这一页开一个窗口（开着、不是最小化），摆在 (100, 200)，第一个标签页开着一张卡。交回窗口和标签页的 id。 */
+  function openHere(title = "巡夜司"): { windowId: string; tabId: string } {
+    bindFloatLayoutBook(BOOK);
+    let windowId = "";
+    let tabId = "";
+    updateFloatLayout((layout) => {
+      const next = createWindow(layout, WIDE);
+      windowId = next.windowId;
+      tabId = next.layout.windows.find((win) => win.id === windowId)!.tabs[0].id;
+      const placed = setWindowRect(next.layout, windowId, { left: 100, top: 200, width: 400, height: 300 });
+      return openCardInTab(placed, windowId, tabId, { kind: "concept", id: "k2" }, title);
+    });
+    return { windowId, tabId };
+  }
+
+  /** 那边手里的那一份：这一页刚存下的那一串，照 `change` 改过。 */
+  function there(change: (stored: { windows: Record<string, unknown>[] }) => void): string {
+    const stored = JSON.parse(window.localStorage.getItem(KEY) as string);
+    change(stored);
+    return JSON.stringify(stored);
+  }
+
+  it("别的窗口挪了窗口、调了透明度：这一页不刷新就读到新的，订阅的跟着重画；收到了不往回写", () => {
+    openHere();
+    const { result } = renderHook(() => useFloatLayout(BOOK));
+    expect(result.current.windows[0].left).toBe(100);
+
+    const writes = storageWrittenElsewhere(
+      KEY,
+      there((stored) => Object.assign(stored.windows[0], { left: 300, opacity: 0.4 })),
+    );
+
+    expect(result.current.windows[0]).toMatchObject({ left: 300, opacity: 0.4 });
+    expect(getFloatLayout().windows[0]).toMatchObject({ left: 300, opacity: 0.4 });
+    expect(writes).toBe(0);
+  });
+
+  it("收到之后这一页再开一个窗口：存下去的那一份里那边挪过的位置还在，不是这一页开页时那一份", () => {
+    openHere();
+    storageWrittenElsewhere(KEY, there((stored) => Object.assign(stored.windows[0], { left: 300 })));
+
+    updateFloatLayout((layout) => createWindow(layout, WIDE).layout);
+
+    const saved = JSON.parse(window.localStorage.getItem(KEY) as string);
+    expect(saved.windows).toHaveLength(2);
+    expect(saved.windows[0].left).toBe(300);
+  });
+
+  it("开没开、标签页记下的名字留这一页的：那边一动，这一页开着的窗口不收起来；那边新开的窗口在这一页是最小化的；两页卡名不一样也不来回写", () => {
+    const { windowId, tabId } = openHere("巡夜司");
+    const created = createWindow(EMPTY_FLOAT_LAYOUT, WIDE, counter("那边"));
+    const theirs = created.layout.windows[0];
+    const incoming = there((stored) => {
+      // 那边把这个窗口最小化了、那张卡在那边已经改了名；另开了一个窗口（开着）。
+      Object.assign(stored.windows[0], { minimized: true });
+      (stored.windows[0].tabs as { title: string }[])[0].title = "巡夜司（改名）";
+      stored.windows.push({ ...theirs, minimized: false });
+    });
+
+    storageWrittenElsewhere(KEY, incoming);
+
+    const [mine, other] = getFloatLayout().windows;
+    expect(mine).toMatchObject({ id: windowId, minimized: false });
+    expect(mine.tabs[0]).toMatchObject({ id: tabId, title: "巡夜司" });
+    expect(other).toMatchObject({ id: theirs.id, minimized: true });
+    // 这一页按自己手里的书同步名字（`FloatWindows` 画完那一下）：都对得上，原样返回、不写——不然那边收到又同步回「改名」，两页来回写个没完。
+    const layout = getFloatLayout();
+    expect(syncTabTitles(layout, () => "巡夜司")).toBe(layout);
+  });
+
+  it("同一个标签页在那边换了一张卡：名字照那边的（那是另一张卡的名字，不是这一页同一张卡的旧名）", () => {
+    const { tabId } = openHere("巡夜司");
+    const incoming = there((stored) => {
+      Object.assign((stored.windows[0].tabs as Record<string, unknown>[])[0], { card: { kind: "material", id: "m1" }, title: "北衙旧档" });
+    });
+
+    storageWrittenElsewhere(KEY, incoming);
+
+    expect(getFloatLayout().windows[0].tabs[0]).toEqual({ id: tabId, card: { kind: "material", id: "m1" }, title: "北衙旧档" });
+  });
+
+  it("别的书那一格、别的钥匙不重读；这本书那一格被删了（newValue 为 null）回空的", () => {
+    openHere();
+    const before = getFloatLayout();
+
+    storageWrittenElsewhere(floatLayoutKey("另一本.navelstar"), JSON.stringify({ v: 2, windows: [] }));
+    storageWrittenElsewhere("navelstar.appearance.v1", JSON.stringify({ font: "kai" }));
+    expect(getFloatLayout()).toBe(before);
+
+    storageWrittenElsewhere(KEY, null);
+    expect(getFloatLayout()).toEqual(EMPTY_FLOAT_LAYOUT);
   });
 });
 
