@@ -95,6 +95,9 @@ def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     # 内置技能（`backend/builtin_skills`）缺省一个都没有：仓库里那几个加了、改了字，别的用例看到的技能清单和系统提示
     # 都不跟着变。要内置技能的用例自己往这里放，或者 delenv 读仓库里那一份（`test_skills.py`）。
     monkeypatch.setenv("NAVELSTAR_BUILTIN_SKILLS", str(tmp_path / "builtin-skills"))
+    # 启动器第一次启动先试的那个端口：测试里一律不碰（设成 0 = 直接让系统给）。这台机器上可能正开着便携版、CONTROL 在跑升级演练，
+    # 测试抢了它，那边就换了端口、浏览器里的排版跟着丢。要测缺省端口的用例自己设成一个空的。子进程起的启动器也继承它。
+    monkeypatch.setenv("NAVELSTAR_DEFAULT_PORT", "0")
     yield
 
 

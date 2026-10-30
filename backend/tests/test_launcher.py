@@ -172,9 +172,9 @@ def test_a_second_launch_only_opens_the_page_again(tmp_path: Path, monkeypatch: 
         started: list[str] = []
         real_start = launcher.start_service
 
-        def counting_start(app: Any) -> Any:
+        def counting_start(*args: Any) -> Any:
             started.append("service")
-            return real_start(app)
+            return real_start(*args)
 
         monkeypatch.setattr(launcher, "start_service", counting_start)
         # 第二次也放进线程：要是它又起了一个服务，就会常驻不返回——等 10 秒判红，别把测试挂死。
@@ -304,7 +304,7 @@ def test_a_record_of_this_same_folder_spelled_another_way_still_gets_the_page(
         record = {"pid": os.getpid(), "port": running.server_address[1], "url": url, "home": str(home / "data" / "..")}
         (home / "data" / ".running.json").write_text(json.dumps(record), encoding="utf-8")
         started: list[str] = []
-        monkeypatch.setattr(launcher, "start_service", lambda app: started.append("service"))
+        monkeypatch.setattr(launcher, "start_service", lambda *args: started.append("service"))
         assert launcher.run(home) == 0
         assert started == []
         assert opened == [url]
@@ -415,19 +415,172 @@ def test_an_old_temporary_folder_that_cannot_be_emptied_is_still_closed_to_other
         stuck.chmod(0o700)
 
 
-def test_a_taken_port_is_not_handed_out_again() -> None:
-    taken = socket.socket()
-    taken.bind(("127.0.0.1", 0))
-    taken.listen()
+# ---- 端口跟着运行文件夹走（单子 order-be-stable-port）：浏览器里的排版存在 localStorage，按「协议 + 主机 + 端口」分家。
+# conftest 把 NAVELSTAR_DEFAULT_PORT 设成了 0（不碰真的缺省端口）；要测缺省端口的用例自己指一个空的。
+
+
+def _free_port() -> int:
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = int(probe.getsockname()[1])
+    probe.close()
+    return port
+
+
+def _listening(host: str) -> socket.socket:
+    """别的程序：在 ``host`` 上听一个系统给的端口（``::`` 是双栈，IPv4 也收）。"""
+    if ":" in host:
+        holder = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        holder.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    else:
+        holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    holder.bind((host, 0))
+    holder.listen()
+    return holder
+
+
+def test_the_second_start_comes_back_on_the_port_of_the_first(tmp_path: Path) -> None:
+    """关掉马上再开：还是那个端口（浏览器里存的排版就还在）。上一次的连接这时还在 TIME_WAIT（服务这一头先关的），照样绑得回去。"""
+    home = tmp_path / "NavelStar"
+    first, result = _start(home, open_page=False)
     try:
-        fresh = launcher.bind_free_port()
-        try:
-            assert fresh.getsockname()[1] != taken.getsockname()[1]
-            fresh.listen()
-        finally:
-            fresh.close()
+        record = _running(home)
+        assert record is not None
+        with urllib.request.urlopen(record["url"] + "packages", timeout=5) as answer:
+            assert answer.status == 200
     finally:
-        taken.close()
+        _stop(first)
+    assert result == {"code": 0}
+    assert launcher.port_path(home).read_text(encoding="ascii") == f"{record['port']}\n"
+    second, again = _start(home, open_page=False)
+    try:
+        assert "code" not in again
+        assert (_running(home) or {}).get("port") == record["port"]
+    finally:
+        _stop(second)
+    assert again == {"code": 0}
+
+
+def test_the_first_start_tries_the_default_port_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    default = _free_port()
+    monkeypatch.setenv("NAVELSTAR_DEFAULT_PORT", str(default))
+    home = tmp_path / "NavelStar"
+    thread, result = _start(home, open_page=False)
+    try:
+        assert (_running(home) or {}).get("port") == default
+    finally:
+        _stop(thread)
+    assert result == {"code": 0}
+    assert launcher.recorded_port(home) == default
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0", "::"])
+def test_a_recorded_port_another_program_listens_on_is_left_to_it(tmp_path: Path, host: str) -> None:
+    """记下的那个端口别的程序在听：照旧起来、换一个、记下新的。别的程序听的是 ``0.0.0.0`` / ``[::]`` 时，Mac 上带 SO_REUSEADDR
+    绑 127.0.0.1 是绑得上的（两个服务占着同一个端口，浏览器的请求到这边）——也得换。"""
+    holder = _listening(host)
+    taken = int(holder.getsockname()[1])
+    home = tmp_path / "NavelStar"
+    (home / "data").mkdir(parents=True)
+    launcher.port_path(home).write_text(f"{taken}\n", encoding="ascii")
+    try:
+        thread, result = _start(home, open_page=False)
+        try:
+            record = _running(home)
+            assert record is not None and "code" not in result
+            assert record["port"] != taken
+            assert launcher.answers(record["url"])
+        finally:
+            _stop(thread)
+    finally:
+        holder.close()
+    assert result == {"code": 0}
+    assert launcher.recorded_port(home) == record["port"]
+
+
+@pytest.mark.parametrize(
+    "content", [b"", b"   \n", b"abc", b"12a", b"-1", b"0", b"70000", b"123456", b"\xff\xfe1\x00"],
+    ids=["empty", "blank", "letters", "digits-then-letters", "negative", "zero", "too-big", "too-long", "binary"],
+)
+def test_a_broken_port_file_counts_as_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes) -> None:
+    default = _free_port()
+    monkeypatch.setenv("NAVELSTAR_DEFAULT_PORT", str(default))
+    home = tmp_path / "NavelStar"
+    (home / "data").mkdir(parents=True)
+    launcher.port_path(home).write_bytes(content)
+    thread, result = _start(home, open_page=False)
+    try:
+        assert (_running(home) or {}).get("port") == default
+    finally:
+        _stop(thread)
+    assert result == {"code": 0}
+    assert launcher.port_path(home).read_text(encoding="ascii") == f"{default}\n"
+
+
+def test_a_port_file_that_cannot_be_read_or_written_does_not_stop_the_start(tmp_path: Path) -> None:
+    home = tmp_path / "NavelStar"
+    launcher.port_path(home).mkdir(parents=True)  # port.txt 是个文件夹：读不了、也换不上
+    thread, result = _start(home, open_page=False)
+    try:
+        record = _running(home)
+        assert record is not None and launcher.answers(record["url"])
+    finally:
+        _stop(thread)
+    assert result == {"code": 0}
+    assert launcher.port_path(home).is_dir() and not list((home / "data").glob(".port.txt.*"))
+
+
+def test_two_run_folders_open_at_once_each_come_up_on_their_own_port(tmp_path: Path) -> None:
+    """旧版、新版各一份同时开（data 是从旧版整个复制过去的，记着同一个端口）：后开的那个照旧起来、换一个，不抢前一个的。"""
+    old_home, new_home = tmp_path / "旧版 NavelStar", tmp_path / "新版 NavelStar"
+    port = _free_port()
+    for home in (old_home, new_home):
+        (home / "data").mkdir(parents=True)
+        launcher.port_path(home).write_text(f"{port}\n", encoding="ascii")
+    old, old_result = _start(old_home, open_page=False)
+    process: subprocess.Popen[bytes] | None = None
+    try:
+        old_record = _running(old_home)
+        assert old_record is not None and old_record["port"] == port
+        env = {**os.environ, "PYTHONUSERBASE": site.USER_BASE or ""}
+        process = subprocess.Popen(
+            [sys.executable, "-m", "backend.launcher", "--home", str(new_home), "--no-browser"],
+            cwd=Path(__file__).resolve().parents[2], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+        )
+        _wait(lambda: _running(new_home) is not None or process.poll() is not None, timeout=60)
+        new_record = _running(new_home)
+        assert new_record is not None, f"后开的那个退出了：{process.returncode}"
+        assert new_record["pid"] == process.pid and new_record["port"] != port
+        assert launcher.answers(new_record["url"])
+        assert launcher.answers(old_record["url"]) and _running(old_home) == old_record
+        assert launcher.recorded_port(new_home) == new_record["port"]
+    finally:
+        if process is not None:
+            process.terminate()
+            process.wait(30)
+        _stop(old)
+    assert old_result == {"code": 0}
+    assert launcher.recorded_port(old_home) == port
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows 不看这几位：权限跟着上一层文件夹的 ACL 走")
+@pytest.mark.parametrize("before", ["还没有", "老版本建的 0755"], ids=["absent", "old-0755"])
+@pytest.mark.usefixtures("usual_umask")
+def test_the_data_folder_is_only_for_the_owner(tmp_path: Path, before: str) -> None:
+    """书、设置、日志都在 data/：启动以后只给本人进（0700），书文件不用一个个改（上一层进不来就读不到）。"""
+    home = tmp_path / "NavelStar"
+    data = home / "data"
+    if before == "老版本建的 0755":
+        data.mkdir(parents=True)
+        data.chmod(0o755)
+    thread, result = _start(home, open_page=False)
+    try:
+        assert _running(home) is not None
+        assert stat.S_IMODE(data.stat().st_mode) == 0o700
+    finally:
+        _stop(thread)
+    assert result == {"code": 0}
 
 
 def test_the_last_book_opens_by_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

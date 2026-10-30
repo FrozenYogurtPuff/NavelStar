@@ -13,11 +13,11 @@
   5 存模型配置      存一个假密钥的模型配置 → data/settings.json 里有；用户目录下什么都没多
   6 单实例          服务开着再起一次 → 很快退出、端口不变、还是原来那一个服务
   7 停              Windows 发 CTRL_BREAK_EVENT、Mac 发 SIGTERM → 退出码 0、.running.json 删掉、端口不再监听
-  8 Windows 额外    NavelStar.bat 在新控制台里起 → 关掉那个窗口（WM_CLOSE，等于点右上角的叉）→ 5 秒内退出、收尾
-  8 Mac 额外        整个文件夹打上隔离标记 → 跑真的 NavelStar.command → 标记被去掉、python 是它起的 → SIGTERM 停
+  8 Windows 额外    NavelStar.bat 在新控制台里起（端口还是第 2 步那个）→ 关掉那个窗口（WM_CLOSE，等于点右上角的叉）→ 5 秒内退出、收尾
+  8 Mac 额外        整个文件夹打上隔离标记 → 跑真的 NavelStar.command（端口还是第 2 步那个）→ 标记被去掉、python 是它起的 → SIGTERM 停
   升级那几步        给了 ``--signing-key``（拼包时 ``--test-signing <钥匙文件>`` 存下的那一把）才跑：从拼好的包改出「新包」——版本文件夹改名、
                     current / VERSION / 清单跟着改、用同一把测试钥匙重签——放进 update/，每一次都跑真的启动脚本（.command / .bat）：
-                    试跑到一半断电（Mac：整组 SIGKILL）下次从头再来；合格的换过去（data 备份、书还在、页面提示一次）；
+                    试跑到一半断电（Mac：整组 SIGKILL）下次从头再来；合格的换过去（端口不变、data 备份、书还在、页面提示一次）；
                     改过的、旧的、别的平台的、别的钥匙签的都不用（挪进「没用上」、写为什么）；
                     试跑起不来的不换；第一次真启动起不来的由旧版本退回；第一次真启动时断电（整组 SIGKILL）的下一次启动退回
   最后 用户目录     全程结束再核一次：用户目录下什么都没多
@@ -399,6 +399,11 @@ class Smoke:
         check("正在运行" in output and "正在退出" in output, f"窗口里的字不对：\n{output}")
         say(f"  {'CTRL_BREAK_EVENT' if WINDOWS else 'SIGTERM'} → 退出码 0、.running.json 删掉、端口不再监听")
 
+    def same_port(self, record: dict[str, Any], when: str) -> None:
+        """端口跟着运行文件夹走（``data/port.txt``）：浏览器里存的排版按端口分家，换了端口就回到默认（单子 order-be-stable-port）。"""
+        check(record.get("port") == self.record.get("port"),
+              f"{when}换了端口：{self.record.get('port')} → {record.get('port')}（浏览器里存的排版会跟着丢）")
+
     def step_windows_console(self) -> None:
         self.browser_log.unlink(missing_ok=True)
         bat = self.home / "NavelStar.bat"
@@ -408,6 +413,7 @@ class Smoke:
         )
         self.processes.append(console)
         record = self.wait_running(console, "(新控制台，输出在那个窗口里)")
+        self.same_port(record, "第 7 步停了再用 NavelStar.bat 起")
         pid = int(record["pid"])
         kernel32 = win32()
         handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
@@ -435,6 +441,7 @@ class Smoke:
         command = self.home / "NavelStar.command"
         process = self.start_script("command.log")
         record = self.wait_running(process, "command.log")
+        self.same_port(record, "第 7 步停了再用 NavelStar.command 起")
         # 小启动脚本不再 exec（要看启动器的退出码：75 = 换了版本再起一次）：python 是它的子进程。
         check(parent_pid(int(record["pid"])) == process.pid,
               f"python 不是 NavelStar.command 起的：.running.json 的 pid {record.get('pid')} 的父进程不是 {process.pid}")
@@ -630,6 +637,7 @@ class Smoke:
             check(not self.trial_pids(), "试跑的那个新版本 5 秒后还在（没杀掉）")
         process, record = self.run_until_serving("upgrade-good.log")
         check(self.current() == self.up1, f"versions/current 是 {self.current()}，没换到 {self.up1}")
+        self.same_port(record, f"升级到 {self.up1} 以后")
         # 收尾（confirm）紧跟在写 .running.json 后面：等它一下。
         deadline = time.monotonic() + 30
         while (self.versions / "trying").exists() and time.monotonic() < deadline:

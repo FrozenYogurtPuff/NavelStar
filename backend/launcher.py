@@ -7,7 +7,10 @@
 
 书、设置（含 AI 密钥）、日志、临时文件都在 ``<运行文件夹>/data`` 下，不写用户目录。
 
-- 端口：绑 127.0.0.1:0 让系统给一个空闲的，同一个套接字直接交给 uvicorn（没有「挑完端口又被人占了」的空档）。
+- 端口：跟着运行文件夹走（``data/port.txt``）。浏览器里的排版、栏宽、浮窗位置存在 localStorage，它按「协议 + 主机 + 端口」分家，
+  端口一换就回到默认（作者 10-30 转来的反馈：字体设置「又改回去了」；单子 order-be-stable-port）。先试上一次用上的那个，没有就试
+  ``DEFAULT_PORT``，都不行再让系统给一个；用上的记下来。~~绑 127.0.0.1:0 让系统给一个空闲的~~：每次启动换一个端口。
+  绑上就开始听、同一个套接字直接交给 uvicorn（没有「挑完端口又被人占了」的空档）。做法和为什么见 ``try_bind``。
 - 浏览器：服务答话之后用默认浏览器开一个普通标签页，之后不管浏览器。
 - 退出：关掉启动器的窗口、Ctrl+C、或收到终止信号；退出时删 ``data/.running.json``。
 - 单实例：``data/.running.json`` 记 pid、端口和运行文件夹；再双击时那个还活着、也答话，就只在浏览器里再开一次页面。
@@ -44,12 +47,17 @@ from pathlib import Path
 from typing import Any
 
 from . import updater
-from .data_tmp import private_tmp
+from .data_tmp import private_dir, private_tmp
 
 LOG = logging.getLogger("navelstar.launcher")
 
 RUNNING_FILE = ".running.json"
 READY_TIMEOUT = 60.0
+PORT_FILE = "port.txt"
+# 第一次启动先试它：在三家系统让系统给的那一段之下（Mac / Windows 49152 起、Linux 32768 起），也不是常见的开发端口
+# （5173 / 5174 / 8000 / 8080 这些）。``NAVELSTAR_DEFAULT_PORT`` 只给测试用：设成 0 就不碰它（这台机器上可能正开着便携版）。
+DEFAULT_PORT = 23571
+PROBE_TIMEOUT = 0.5
 
 stop_requested = threading.Event()
 stopped = threading.Event()
@@ -217,10 +225,90 @@ def live_instance(home: Path) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------- 服务
 
 
-def bind_free_port() -> socket.socket:
+def port_path(home: Path) -> Path:
+    return data_dir(home) / PORT_FILE
+
+
+def _port_number(text: str) -> int | None:
+    text = text.strip()
+    if text.isascii() and text.isdigit() and len(text) <= 5 and int(text) <= 65535:
+        return int(text)
+    return None
+
+
+def default_port() -> int:
+    override = _port_number(os.environ.get("NAVELSTAR_DEFAULT_PORT", ""))
+    return DEFAULT_PORT if override is None else override
+
+
+def recorded_port(home: Path) -> int | None:
+    """上一次用上的端口。没有、读不了、不是 1–65535 的数字，都当没有。
+
+    跟着 data 走：整个 data 复制到新版本的文件夹、数据迁移导入，都带着它——旧版关着时新版用同一个端口，浏览器里的排版照旧；
+    旧版开着就绑不上，换一个。
+    """
+    try:
+        port = _port_number(port_path(home).read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return None
+    return port or None
+
+
+def remember_port(home: Path, port: int) -> None:
+    """记下这一次用上的端口（先写临时文件再改名）。写不成只记一笔：下一次照第一次那样挑。"""
+    path = port_path(home)
+    temporary = path.with_name(f".{PORT_FILE}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(f"{port}\n", encoding="ascii")
+        os.replace(temporary, path)
+    except OSError as exc:
+        LOG.warning("could not remember port %s: %s", port, exc)
+        temporary.unlink(missing_ok=True)
+
+
+def someone_listening(port: int) -> bool:
+    """``127.0.0.1:port`` 上已经有服务在听（连得上）。连不上、超时都当没有：Windows 上连一个没人听的回环端口，
+    要等将近两秒才回「拒绝」。"""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=PROBE_TIMEOUT):
+            return True
+    except OSError:
+        return False
+
+
+def try_bind(port: int) -> socket.socket | None:
+    """绑 ``127.0.0.1:port``（0 = 让系统给一个）并开始听；绑不上，或者那里已经有服务在听，回 ``None``。
+
+    - 先看那里有没有服务在听：别的程序听着 ``0.0.0.0`` / ``[::]`` 的同一个端口时，Mac 上带 ``SO_REUSEADDR``、Windows 上什么都不带，
+      绑 127.0.0.1 都**绑得上**（10-30 在 Mac 上实测；Windows 见微软「Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE」那张表，
+      同一个用户、两边都不带选项是 Success），浏览器的请求就到了这边——两个服务占着同一个端口。
+    - Mac / Linux 带 ``SO_REUSEADDR``：刚关掉马上再开，上一次的连接还在 TIME_WAIT，不带它绑不回去（10-30 Mac 实测 errno 48）。
+    - Windows 不带：在那边它是「硬抢别人正用着的端口」；不带也绑得回去，只有带 ``SO_EXCLUSIVEADDRUSE`` 的才要等连接走完（同一篇）。
+    - 绑上马上 ``listen``：Linux 上两个都带 ``SO_REUSEADDR``、都还没听的套接字能绑到同一个端口，先听的那个才占住。
+    """
+    if port and someone_listening(port):
+        return None
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.bind(("127.0.0.1", 0))
+    if os.name != "nt":
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("127.0.0.1", port))
+        sock.listen()
+    except OSError:
+        sock.close()
+        return None
     return sock
+
+
+def bind_port(home: Path) -> socket.socket:
+    """依次试：上一次用上的、``DEFAULT_PORT``、让系统给一个。"""
+    recorded = recorded_port(home)
+    for port in dict.fromkeys(candidate for candidate in (recorded, default_port(), 0) if candidate is not None):
+        sock = try_bind(port)
+        if sock is not None:
+            return sock
+        LOG.info("port %s is taken, trying the next one", port)
+    raise LaunchError("没有能用的端口")
 
 
 class Service:
@@ -245,8 +333,8 @@ class Service:
         self.sock.close()
 
 
-def start_service(app: Any) -> tuple[Service, int, str]:
-    sock = bind_free_port()
+def start_service(app: Any, home: Path) -> tuple[Service, int, str]:
+    sock = bind_port(home)
     port = int(sock.getsockname()[1])
     service = Service(app, sock)
     service.start()
@@ -345,7 +433,7 @@ def rollback_once(home: Path) -> int:
 
 def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None, rollback: bool = False) -> int:
     home = home.resolve()
-    data_dir(home).mkdir(parents=True, exist_ok=True)
+    private_dir(data_dir(home))  # 书、设置、日志：只给本人进（``backend/data_tmp.py``）。~~mkdir(parents=True, exist_ok=True)~~：0755
     if rollback:
         return rollback_once(home)
     handler = start_logging(home)
@@ -374,10 +462,12 @@ def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None, roll
         chosen_web = web_dir if web_dir is not None else default_web_dir(home)
         app = create_app(web_dir=chosen_web if chosen_web is not None and chosen_web.is_dir() else None)
         install_stop_handlers()
-        service, port, url = start_service(app)
+        service, port, url = start_service(app, home)
         try:
             wait_ready(url, service)
             write_running(home, port, url)
+            if recorded_port(home) != port:
+                remember_port(home, port)
             LOG.info("serving %s for %s", url, home)
             updater.confirm(home, say=say)
             updater.release(home)
