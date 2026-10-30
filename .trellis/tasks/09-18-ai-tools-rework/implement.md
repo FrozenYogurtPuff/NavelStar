@@ -3110,3 +3110,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 文案：「正在查看历史修改」「历史修改 · 已采纳 / 已拒绝」「查看历史修改」；看历史修改时影子小标签「新增 / 删掉 / 挪到 …」，预览待处理照旧；「还没采纳，不在书里。」。
   - be：导出拆两步（POST 打包拿锁回编号、GET 取包不拿锁，两分钟 TTL、可重复取、no-store、0600），根因是 Playwright trace 补取响应体又 GET 一遍、后端整份再打攥着锁；拉长改前 10/10 红、改后 10/10 绿。
   - 门槛：fe @a3ec534 PASS（e2e 569）；be @81a2c34 PASS（pytest 4129 / vitest 7126 / e2e 558）、10 刀红；CONTROL 演练 61ffe21 PASS（ruff 0 / mypy 0 / pytest 4129 / vitest 295 份 7383 / e2e 569）。CONTROL 补打四刀（正文不锁、开场上下文读撤完那一份连依赖、登场预检读撤完那一份、标签照旧「提议新增」）全红。8000 两分钟无写请求后快进；合后 8000 重载带上新接口、5174 发的是新代码。
+- **10-30 合入 `762de1a`（be 三笔 75366aa / 6236bc2 / 20ad55f + 说明一笔 762de1a，单子 order-be-export-nostore + order-be-stable-port；fe 一笔 5ea6cc5，单子 order-fe-appearance-cross-tab）**：作者 10-30 转来用户反馈「旧版的字体设置不同步，有时候切换了一些页面之类的情况，字体设置就又改回去了」；听过说明后「合吧，然后打新包」。
+  - 根子两处：包的启动器每次绑 `127.0.0.1:0` 换端口，localStorage 按端口分家，重开就回默认；`appearance.ts` / `floatLayout.ts` 开页读一次、不听 `storage`，同地址两页互相整份盖掉。
+  - be：端口跟着运行文件夹走（`data/port.txt` → 缺省 23571 → 系统给；先探有没有人在听，mac/linux `SO_REUSEADDR`、Windows 不设，bind 后马上 listen；port.txt 跟着 data 走，备份 / 退回 / 数据迁移都带）；便携版 `data/`、`data/tmp` 0700（只在启动器，开发版 ./data 不碰）；作品包导出、整书 TXT 导出回包 no-store（只加头、不拆两步，量过再做一遍没坏处）；两份使用说明「二」加一句设置记在浏览器里。
+  - fe：两处 store 听 `storage`（只认自己那把钥匙、重读过筛、不写回）；浮窗开没开 / 同卡标签名留本页（不然两页来回写）。
+  - 门槛：be @cfaa2f1 PASS（pytest 4136 / vitest 7383 / e2e 569）七刀；be @8ba26a1 PASS（pytest 4153 / e2e 569）八刀、mac 冒烟 14 步端口始终 23571；fe @ecdc4cb e2e 1 红（all-kinds-adopt-undo:476，同 b78a89d 那次，repeat×20 两边绿）十二刀；CONTROL 演练 5ea6cc5 PASS（ruff 0 / mypy 0 / pytest 4153 / vitest 295·7393 / e2e 570），762de1a 只多说明 6 行。CONTROL 真书量内存撤回（最多卡那条对话 10 秒 20 次 <1ms），那 20 秒冻住不是它。8000 两分钟无写请求后快进；合后 8000 重载、TXT 导出回 no-store、5174 发新代码。
