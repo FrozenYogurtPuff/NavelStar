@@ -3049,12 +3049,14 @@ function SessionState({
    * 那件事只有渲染那一头知道（章树一卷一组、节拍行一章一组、大纲页又是另一棵）。
    */
   const liveTarget = liveShown === null ? null : liveShown.target.target;
-  /** 见 `Session.typingLock`。正式页面上什么都不画，也不锁（那时光标那一条已经采纳了）。 */
+  /**
+   * 见 `Session.typingLock`。正式页面上也不锁，不用另问 `formalNow`：那时要么光标那一条已经采纳了、要么没有光标（`formalNow` 那两支），
+   * `liveTypingLock` 本来就回 `null`（~~`if (formalNow) return null`~~，刀打下去不红，删了）。
+   */
   const typingLock = useMemo<TypingLock | null>(() => {
-    if (formalNow) return null;
     const lock = liveTypingLock(live, (shot) => shot.target.typingVoids);
     return lock === null ? null : { kind: lock.target.target.kind, chapterIds: lock.chapterIds };
-  }, [live, formalNow]);
+  }, [live]);
   /**
    * **屏幕上同时画着的那几层**：本轮已经走过的那几处（浅）+ 正看着的这一处（正常）。
    *

@@ -121,10 +121,6 @@ for (const one of LOCKED) {
     await preview(page, sidebar, one.kind);
     const note = page.getByText(lockNote(one.what), { exact: true });
     await expect(note).toBeVisible();
-    await expect(note.locator("..")).toContainText("预览提议");
-    await expect(editor).toHaveAttribute("contenteditable", "false");
-    // 按钮条（撤销 / 粘贴 / 查找……）同文字预览时一样不画。
-    await expect(page.getByRole("toolbar", { name: "正文编辑" })).toHaveCount(0);
     const before = await textOf(editor);
 
     if (one.kind === "chapter.split") {
@@ -141,12 +137,19 @@ for (const one of LOCKED) {
     expect(readBeatsFromDisk(world.packagePath, CHAPTER), "包里那一章的节拍挪了").toEqual(beats);
     await expect(adoptOn(sidebar, one.kind), "卡上「应用」没了").toBeVisible();
     await expect(note).toBeVisible();
+    /*
+      上面几道是行为（字进没进去、卡上还剩什么），下面几道是它靠什么成立——只读、按钮条（撤销 / 粘贴 / 查找……）同文字预览时一样不画、
+      状态行粗字那一半。**放在后面**：放在打字之前，拿掉只读那一刀红在属性这一句上，看不出打字到底进没进去（一道闸挡在另一道前面）。
+    */
+    await expect(note.locator("..")).toContainText("预览提议");
+    await expect(editor).toHaveAttribute("contenteditable", "false");
+    await expect(page.getByRole("toolbar", { name: "正文编辑" })).toHaveCount(0);
 
     await page.getByRole("button", { name: "退出 live mode" }).click();
     await expect(note).toHaveCount(0);
-    await expect(editor).toHaveAttribute("contenteditable", "true");
     await typeAtStart(page, editor);
     await expect.poll(() => readChapterTextFromDisk(world.packagePath, CHAPTER), { message: "退出之后打的字没存进去" }).toBe(`字字${disk}`);
+    await expect(editor).toHaveAttribute("contenteditable", "true");
   });
 }
 
@@ -158,10 +161,10 @@ test("反面 · 改章名预览亮着时在这一章正文里打字：存进去�
   const disk = readChapterTextFromDisk(world.packagePath, CHAPTER);
 
   await preview(page, sidebar, "chapter.rename");
-  await expect(editor).toHaveAttribute("contenteditable", "true");
-  await expect(page.getByText(/打字会让它作废/)).toHaveCount(0);
-
   await typeAtStart(page, editor);
   await expect.poll(() => readChapterTextFromDisk(world.packagePath, CHAPTER), { message: "改章名预览时打的字没存进去" }).toBe(`字字${disk}`);
   await expect(adoptOn(sidebar, "chapter.rename")).toBeVisible();
+  // 同上：属性、那一句放在行为后面。
+  await expect(page.getByText(/打字会让它作废/)).toHaveCount(0);
+  await expect(editor).toHaveAttribute("contenteditable", "true");
 });
