@@ -663,6 +663,9 @@ type PlainTextManuscriptProps = {
   /**
    * 正文只读：这一章正在被拆 / 合（`session.frozenChapters`）。**真的闸在会话那一层**（`setDraftText` 不收冻结那一章
    * 的字），这里是让作者一眼看出来、光标也落不进去。
+   *
+   * 预览打字会让它作废的那几类时也只读（`session.typingLock`，作者 11-01）。**这一种没有会话那一层的闸**：要挡的是作者在这里打字，闸就是
+   * 这一格；正文别的写入口那时候要么本来挂着 `liveLocked`（⌘Z、节拍把手、浮窗里的正文……），要么是作者拿主意（在别的卡上按「应用」）。
    */
   readOnly?: boolean;
   chapterKey: string;

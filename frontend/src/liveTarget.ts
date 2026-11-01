@@ -360,6 +360,12 @@ export type LiveTarget = {
    * 下游（`liveShadowOf`）把它们和这一条一起画——不画，挂在待定上级底下的这一行绿影就没有地方挂。别的提议没有这一格。
    */
   chain?: readonly LiveTarget[];
+  /**
+   * 在这几章正文里打字会让它作废（作者 11-01：预览拆章 / 合章 / 节拍范围这几类时锁正文，单子 order-fe-preview-lock）：拆章那一章、合章那几章、
+   * 节拍那几类那一拍所在的那一章。只有打字会作废的那几类有这一格（`typingVoidsOf`），锁不锁、锁哪一章由会话和正文那一屏照它算
+   * （`liveMode.ts` 的 `liveTypingLock`）。
+   */
+  typingVoids?: readonly string[];
 };
 
 /** 定位不住：一句给作者看的理由，**不给目标**。 */
@@ -486,7 +492,7 @@ export function liveTargetOf(item: ChangeItemView, work: WorkText): LiveTarget |
   const paint = paintOf(apply, verdict.detail, placement, work);
   if (paint === null) return { unlocatable: WHY.nowhere };
 
-  return { itemId: item.id, kind: item.kind, place, paint, drifted: verdict.outcome === "drifted" };
+  return { itemId: item.id, kind: item.kind, place, paint, drifted: verdict.outcome === "drifted", ...typingVoidsOf(apply, place) };
 }
 
 /**
@@ -913,6 +919,50 @@ function beatPlace(beatId: string, work: WorkText): LivePlace | null {
   const beat = work.beat(beatId);
   if (beat === undefined) return null;
   return write(beat.chapterId, beatId);
+}
+
+/* ==========================================================================
+ * 打字会不会让它作废（作者 11-01）
+ * ========================================================================== */
+
+/**
+ * 预览时在它动到的那一章正文里打字，卡上的「应用」就没了的那几类（作者 11-01 三选一里的第 1 个：「只锁打字会让提议作废的那几类」；
+ * 单子 order-fe-preview-lock 第 3 条那张表）：
+ *
+ * - 拆章 / 合章：判定比的是整份 `ChapterStructure`，里面有整章正文（`manuscriptStructure.ts` 的 `CHAPTER_ROW_KEYS`）——敲一个字就
+ *   `drifted`，连「仍然应用」都不给（`changeList.ts` 的 `structureVerdict`）。
+ * - 拆节拍 / 合节拍：比的是那一章的 `BeatStructure`，里面是这一章每一拍的范围，而范围跟着打字挪（`session.tsx` 的 `setDraftText`）。同上。
+ * - 改节拍范围：那一拍自己的范围跟着打字挪、提议里那两个数不挪，在那一拍前面 / 里面打字就「已经变过 · 范围」，只剩「仍然应用」，按下去
+ *   写的是对着打字之前的正文算的两个数（`assessBeatRange`）。
+ * - 新添带范围的节拍：同一个毛病，提议里那两个数不跟着挪。挪过来的相邻那一拍压上去就「原文已变」（`assessBeatAdd`）；没压上更糟：「应用」
+ *   还在，落下去的那一段已经不是提议那一段字。没定范围的不看正文，不锁。
+ *
+ * 别的类判定不读正文、也不读节拍范围（改章名 / 挪章 / 删章、挪节拍 / 删节拍 / 改节拍那一格、对应正文那三类的两端记的是章和节拍，不是字的
+ * 位置……），打字动不了它们，不锁：作者同一句话的后半句，「改章名、挪章、删章预览时照样能写」。
+ */
+function voidedByTyping(apply: ChangeApply): boolean {
+  switch (apply.to) {
+    case "chapterSplit":
+    case "chapterMerge":
+    case "beatSplit":
+    case "beatMerge":
+    case "beatRange":
+      return true;
+    case "beatAdd":
+      return apply.rangeStart !== null;
+    default:
+      return false;
+  }
+}
+
+/** 它动到哪几章的正文：落在创作页的那一章（节拍那几类是那一拍所在那一章，`beatPlace`）；合章是参与的那几章，任一章上打字都作废。 */
+function chaptersTouched(apply: ChangeApply, place: LivePlace): readonly string[] {
+  if (apply.to === "chapterMerge") return apply.chapterIds;
+  return place.page === "write" && place.chapterId !== null ? [place.chapterId] : [];
+}
+
+function typingVoidsOf(apply: ChangeApply, place: LivePlace): { typingVoids?: readonly string[] } {
+  return voidedByTyping(apply) ? { typingVoids: chaptersTouched(apply, place) } : {};
 }
 
 /* ==========================================================================

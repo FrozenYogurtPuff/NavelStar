@@ -196,6 +196,7 @@ import {
   liveShowing,
   liveSlotStatus,
   liveTrail,
+  liveTypingLock,
   liveVersions,
   liveUnseenCount,
   type LiveEvent,
@@ -401,6 +402,9 @@ export type LiveProgressRow = {
   versions: number;
 };
 
+/** 正文先不能打字的那一条（`Session.typingLock`）：哪一类（正文上方那一句按类说它要动什么）、动到哪几章。 */
+export type TypingLock = { kind: string; chapterIds: readonly string[] };
+
 export type Session = {
   surface: Surface;
   /**
@@ -459,6 +463,16 @@ export type Session = {
    * 唯一的例外跟着「什么都没画」走：✓ 写成之后光标停在那一条的正式页面上（`liveFormalPlace`）时一笔 diff 都不画，也就不锁。
    */
   liveLocked: boolean;
+  /**
+   * 正在预览的这一条在哪几章正文上打字会作废、正文先不能打字（作者 11-01：预览拆章 / 合章 / 节拍范围这几类时锁正文；`liveMode.ts` 的
+   * `liveTypingLock`）。`null` = 不锁：没在预览、光标那一条不是那几类、已经有了结论、或者是 ↗ 进来看的已处理的卡（那时另有
+   * `liveRecalled` 只读）。
+   *
+   * **和 `liveLocked` 不是一回事**：那一格锁的是作品别处（章树、大纲、浮窗……），正文那一块的只读不看它——改章名、挪章、删章预览时照样能写
+   * （作者同一句话）。这一格只管正文：屏幕上这一章在 `chapterIds` 里，正文只读（`VariantAWrite.tsx` 的 `WriteSurface`）。它亮着时
+   * `liveLocked` 一定也亮着（都要光标停在一条画得出来的上面），所以 ⌘Z / ⌘F 那条键盘路、节拍把手照旧由 `liveLocked` 挡。
+   */
+  typingLock: TypingLock | null;
   /**
    * ✓ 写成之后正显示的那一条的**正式页面**在哪（作者 2026-09-26：「live mode中点击✓后，应该将当前页切换到最近审批确认的这个
    * 条目的正式页面」）；没在显示是 `null`。这时候光标停在它身上，但 `liveTarget` / `changePreview` / `liveLayers` 都是空的——主界面
@@ -3006,8 +3020,8 @@ function SessionState({
    * 横幅、页边那张卡）问的还是同一个问题。
    *
    * **只有正文那一族有这一份**：章、节拍那十二类画在树上、不画在正文上，`paint` 不是
-   * `manuscript` 这里就是 `null`，正文那一块照旧可编辑（该锁它的是 `liveLocked`，不是
-   * 这一格）。
+   * `manuscript` 这里就是 `null`，正文那一块照旧可编辑（~~该锁它的是 `liveLocked`，不是
+   * 这一格~~——打字会让它作废的那几类由 `typingLock` 锁正文，作者 11-01；别的类照旧能写）。
    *
    * 整章改完的样子在这里**现算**：快照里那一章的正文，把 `paint.span` 那一截换成
    * `paint.text`。不另存一份的理由写在 `LiveShot` 上——两份文本就是两份会各自漂的真相。
@@ -3035,6 +3049,12 @@ function SessionState({
    * 那件事只有渲染那一头知道（章树一卷一组、节拍行一章一组、大纲页又是另一棵）。
    */
   const liveTarget = liveShown === null ? null : liveShown.target.target;
+  /** 见 `Session.typingLock`。正式页面上什么都不画，也不锁（那时光标那一条已经采纳了）。 */
+  const typingLock = useMemo<TypingLock | null>(() => {
+    if (formalNow) return null;
+    const lock = liveTypingLock(live, (shot) => shot.target.typingVoids);
+    return lock === null ? null : { kind: lock.target.target.kind, chapterIds: lock.chapterIds };
+  }, [live, formalNow]);
   /**
    * **屏幕上同时画着的那几层**：本轮已经走过的那几处（浅）+ 正看着的这一处（正常）。
    *
@@ -8897,6 +8917,7 @@ function SessionState({
       liveOutlineOverview,
       noteLiveOutlineOverview: () => setLiveOutlineOverview(true),
       liveLocked: liveIsLocked(live) && !formalNow,
+      typingLock,
       liveFormalPlace: formalNow && liveFormal !== null ? liveFormal.place : null,
       formalLanding,
       liveNav,
@@ -9774,6 +9795,8 @@ function SessionState({
       changePreview,
       live,
       liveLayers,
+      // 预览拆章 / 合章 / 节拍范围这几类时锁正文（作者 11-01）：漏掉它，正文那一屏锁不上 / 解不开要等下一次别的变动。
+      typingLock,
       liveOutlineOverview,
       liveNav,
       liveVersionNav,

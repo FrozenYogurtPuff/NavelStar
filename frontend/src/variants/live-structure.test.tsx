@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import type { ChangeItemView } from "../api/writes";
+import { assess } from "../changeList";
 import { beatStructureNow, chapterStructureNow } from "../manuscriptStructure";
 import {
   chapterStructureOf,
@@ -18,7 +19,7 @@ import { PickerHost, usePicker } from "./PickerHost";
 import { restoreScrollProbe } from "./scrollProbe";
 import { outlineLocked } from "../outline/OutlineWorkbench";
 import { VariantA } from "./VariantA";
-import { workTextOf } from "./VariantAWrite";
+import { typingLockNote, workTextOf } from "./VariantAWrite";
 
 /**
  * Live mode · L4：章那六类在**章树和大纲页上**画出来，期间那一片写不动。
@@ -1110,6 +1111,283 @@ describe("锁", () => {
     await settleWrites();
 
     expect(session().planWork.chapters).toHaveLength(before + 1);
+  });
+});
+
+/* ==========================================================================
+ * 预览打字会让它作废的那几类时正文先不能打字（作者 11-01，单子 order-fe-preview-lock）
+ * ========================================================================== */
+
+/**
+ * 拆 / 合节拍、改节拍范围、新添节拍那几条。第 3 章 303 个字，会话里三拍按段对齐、铺满整章：雨停 b4 [0, 37)、未拆的信 b5 [39, 103)、
+ * 南市火光 b6 [105, 303)（跟着正文长）。改范围挑落得下的（不压别的拍），打字之前是能直接应用的那一档；新添的那几条先把 b6 的范围清掉
+ * （`clearB6`，同作者在正文里拿掉一拍的范围）腾出后半章。
+ */
+function beatSplitItem(): ChangeItemView {
+  const before = beatStructureNow(manuscriptOf(work), "c3", ["b4"]);
+  if (before === null) throw new Error("夹具坏了：现算不出 c3 的节拍结构");
+  const after = plannedBeatSplit(before, "b4", 12, "b4b", "后半拍");
+  return item({
+    id: "bs1",
+    kind: "beat.split",
+    target: { beatId: "b4" },
+    payload: { beatId: "b4", newBeatId: "b4b", offset: 12, newTitle: "后半拍", preview: { before, after } },
+    base: before,
+  });
+}
+
+function beatMergeItem(): ChangeItemView {
+  const before = beatStructureNow(manuscriptOf(work), "c3", ["b4", "b5"]);
+  if (before === null) throw new Error("夹具坏了：现算不出 c3 的节拍结构");
+  const after = plannedBeatMerge(before, ["b4", "b5"], "b4");
+  return item({
+    id: "bmg1",
+    kind: "beat.merge",
+    target: { beatIds: ["b4", "b5"] },
+    payload: { beatIds: ["b4", "b5"], keepBeatId: "b4", preview: { before, after } },
+    base: before,
+  });
+}
+
+const beatRangeItem = item({
+  id: "brg1",
+  kind: "beat.range",
+  target: { beatId: "b5" },
+  payload: { beatId: "b5", rangeStart: 39, rangeEnd: 80 },
+  base: { chapterId: "c3", rangeStart: 39, rangeEnd: 103 },
+});
+
+/** 新添一拍：缺省紧挨着未拆的信（b5 止于 103）；`range` 给 `null` 是没定范围的那一种。要先 `clearB6`，不然压在 b6 上。 */
+function beatAddItem(range: readonly [number, number] | null = [103, 140]): ChangeItemView {
+  return item({
+    id: range === null ? "ba0" : `ba${range[0]}`,
+    kind: "beat.add",
+    target: { chapterId: "c3", afterId: "b5" },
+    payload: {
+      beatId: "b9",
+      chapterId: "c3",
+      afterId: "b5",
+      title: "纸背",
+      rangeStart: range?.[0] ?? null,
+      rangeEnd: range?.[1] ?? null,
+      color: "#64748b",
+      tailFollowing: false,
+    },
+    base: {},
+  });
+}
+
+/** 把南市火光（b6）的范围清掉，后半章空出来给新添的那一拍。 */
+function clearB6() {
+  act(() => session().setBeatRanges([{ beatId: "b6", range: null }]));
+}
+
+describe("预览拆章 / 合章 / 节拍范围这几类时正文先不能打字（作者 11-01）", () => {
+  const editor = () => screen.getByLabelText("章节正文");
+  const writable = () => editor().getAttribute("contenteditable") === "true";
+  const toolbar = () => screen.queryByRole("toolbar", { name: "正文编辑" });
+  const findBar = () => screen.queryByRole("search", { name: "章内查找" });
+  /** 正文上方那一行状态里说为什么的那一句（粗字「预览提议」后面那一句）。 */
+  const note = (kind: string) => screen.queryByText(typingLockNote(kind));
+
+  async function at(chapterId: string) {
+    act(() => session().setChapterId(chapterId));
+    await settleWrites();
+  }
+
+  it("拆章：这一章正文只读，按钮条、开着的查找条都不画，状态行说为什么；退出 live 就回来", async () => {
+    open();
+    await at("c3");
+    fireEvent.click(within(toolbar()!).getByRole("button", { name: "章内查找" }));
+    expect(findBar()).not.toBeNull();
+    expect(writable()).toBe(true);
+
+    pick(splitChapterItem());
+    await settleWrites();
+
+    expect(session().typingLock).toEqual({ kind: "chapter.split", chapterIds: ["c3"] });
+    expect(writable()).toBe(false);
+    expect(editor()).toHaveAttribute("aria-readonly", "true");
+    expect(toolbar()).toBeNull();
+    expect(findBar()).toBeNull();
+    const row = note("chapter.split");
+    expect(row).not.toBeNull();
+    expect(row?.parentElement).toHaveTextContent("预览提议这一条要拆这一章，打字会让它作废，预览时先不能打字。点「退出 live mode」就能接着写。");
+
+    act(() => session().liveExit());
+    await settleWrites();
+    expect(session().typingLock).toBeNull();
+    expect(writable()).toBe(true);
+    expect(toolbar()).not.toBeNull();
+    expect(findBar()).not.toBeNull();
+    expect(note("chapter.split")).toBeNull();
+  });
+
+  it("合章：参与的两章都锁，别的章照常能写", async () => {
+    open();
+    await at("c4");
+    pick(mergeChapterItem());
+    await settleWrites();
+    expect(session().typingLock).toEqual({ kind: "chapter.merge", chapterIds: ["c4", "c5"] });
+    expect(writable()).toBe(false);
+    expect(note("chapter.merge")).not.toBeNull();
+
+    await at("c5");
+    expect(writable()).toBe(false);
+
+    await at("c3");
+    // 还在预览这一条（不是换章把它熄了才能写）。
+    expect(session().typingLock).not.toBeNull();
+    expect(writable()).toBe(true);
+    expect(toolbar()).not.toBeNull();
+    expect(note("chapter.merge")).toBeNull();
+  });
+
+  it("节拍那几类：锁那一拍所在的那一章；没定范围的新添节拍不锁", async () => {
+    for (const [one, kind] of [
+      [beatRangeItem, "beat.range"],
+      [beatSplitItem(), "beat.split"],
+      [beatMergeItem(), "beat.merge"],
+      [beatAddItem(), "beat.add"],
+    ] as const) {
+      open();
+      await at("c3");
+      if (kind === "beat.add") clearB6();
+      pick(one);
+      await settleWrites();
+      expect(session().typingLock, kind).toEqual({ kind, chapterIds: ["c3"] });
+      expect(writable(), kind).toBe(false);
+      expect(note(kind), kind).not.toBeNull();
+      cleanup();
+    }
+
+    open();
+    await at("c3");
+    clearB6();
+    pick(beatAddItem(null));
+    await settleWrites();
+    expect(session().liveLocked).toBe(true);
+    expect(session().typingLock).toBeNull();
+    expect(writable()).toBe(true);
+  });
+
+  it("反面 · 改章名、挪章、删章预览时照样能写：作品别处锁着，正文不锁", async () => {
+    for (const one of [renameItem, moveItem]) {
+      open();
+      await at("c3");
+      pick(one);
+      await settleWrites();
+      expect(session().liveLocked, one.kind).toBe(true);
+      expect(session().typingLock, one.kind).toBeNull();
+      expect(writable(), one.kind).toBe(true);
+      expect(toolbar(), one.kind).not.toBeNull();
+      cleanup();
+    }
+    open();
+    await at("c4");
+    pick(removeItem);
+    await settleWrites();
+    expect(session().liveLocked).toBe(true);
+    expect(writable()).toBe(true);
+  });
+
+  it("翻到别的提议就解：从拆章翻到改章名，同一章能写了", async () => {
+    open();
+    await at("c3");
+    pick(splitChapterItem());
+    await settleWrites();
+    expect(writable()).toBe(false);
+
+    pick(renameItem);
+    await settleWrites();
+    expect(session().typingLock).toBeNull();
+    expect(writable()).toBe(true);
+  });
+});
+
+/**
+ * 第 3 条那张表左边那一格（「预览时在这一章正文打字，卡上还有没有『应用』」）**是量出来的，不是读出来的**：从会话那一头打一个字
+ * （`setDraftText`，正文 `onTextChange` 调的就是它，节拍范围跟着挪也在它里面），再拿屏幕上那一份去判。打在这一章的最前面：后面每一拍都跟着挪。
+ *
+ * 「应用」= `ready`；「仍然应用」= `drifted` 还给采纳；「没有」= 一颗采纳的钮都没有（`ChangeListPanel` 那几支）。
+ */
+describe("第 3 条那张表：预览时在它动到的那一章最前面打一个字，卡上还剩什么", () => {
+  const button = (one: ChangeItemView): "应用" | "仍然应用" | "没有" => {
+    const verdict = assess(one, workTextOf(session().planWork, session().drafts));
+    if (verdict.outcome === "ready") return "应用";
+    if (verdict.outcome === "drifted" && verdict.apply !== null) return "仍然应用";
+    return "没有";
+  };
+
+  const rows: readonly [string, () => ChangeItemView, string, "应用" | "仍然应用" | "没有", (() => void)?][] = [
+    ["拆章", splitChapterItem, "c3", "没有"],
+    ["合章（打在第一章）", mergeChapterItem, "c4", "没有"],
+    ["合章（打在第二章）", mergeChapterItem, "c5", "没有"],
+    ["拆节拍", beatSplitItem, "c3", "没有"],
+    ["合节拍", beatMergeItem, "c3", "没有"],
+    ["改节拍范围", () => beatRangeItem, "c3", "仍然应用"],
+    ["新添带范围的节拍（紧挨着前一拍：挪过来的那一拍压上去）", () => beatAddItem(), "c3", "仍然应用", clearB6],
+    ["新添没定范围的节拍", () => beatAddItem(null), "c3", "应用", clearB6],
+    ["改章名", () => renameItem, "c3", "应用"],
+    ["挪章", () => moveItem, "c3", "应用"],
+    ["删章", () => removeItem, "c4", "应用"],
+    ["新添一章", () => addItem, "c7", "应用"],
+    [
+      "挪节拍",
+      () => item({ id: "bm2", kind: "beat.move", target: { beatId: "b4" }, payload: { beatId: "b4", chapterId: "c3", afterId: "b5" }, base: { chapterId: "c3", siblings: ["b4", "b5"] } }),
+      "c3",
+      "应用",
+    ],
+    [
+      "删节拍",
+      () => item({ id: "br1", kind: "beat.remove", target: { beatId: "b5" }, payload: { beatId: "b5" }, base: { chapterId: "c3", title: "未拆的信" } }),
+      "c3",
+      "应用",
+    ],
+    [
+      "改节拍那一格（名字）",
+      () => item({ id: "bf1", kind: "beat.fields", target: { beatId: "b4" }, payload: { beatId: "b4", after: { title: "雨歇" } }, base: { before: { title: "雨停" } } }),
+      "c3",
+      "应用",
+    ],
+  ];
+
+  for (const [name, make, chapterId, left, prep] of rows) {
+    it(`${name}：${left}`, async () => {
+      open();
+      prep?.();
+      await settleWrites();
+      const one = make();
+      expect(button(one), "打字之前该是能直接应用的").toBe("应用");
+
+      const text = session().drafts[chapterId] ?? session().planWork.chapters.find((chapter) => chapter.id === chapterId)?.text;
+      if (text === undefined) throw new Error(`夹具里没有 ${chapterId}`);
+      act(() => {
+        session().setDraftText(chapterId, `字${text}`);
+      });
+      await settleWrites();
+
+      expect(button(one)).toBe(left);
+    });
+  }
+
+  it("新添带范围的节拍（不挨着别的拍）：「应用」还在，可那两个数对着的已经不是提议那一段字——更糟，所以照锁", async () => {
+    open();
+    clearB6();
+    await settleWrites();
+    const one = beatAddItem([150, 180]);
+    const text = session().planWork.chapters.find((chapter) => chapter.id === "c3")?.text ?? "";
+    expect(button(one)).toBe("应用");
+
+    act(() => {
+      session().setDraftText("c3", `字${text}`);
+    });
+    await settleWrites();
+
+    expect(button(one)).toBe("应用");
+    const now = session().drafts["c3"] ?? "";
+    expect(now.slice(150, 180)).not.toBe(text.slice(150, 180));
+    expect(now.slice(151, 181)).toBe(text.slice(150, 180));
   });
 });
 

@@ -16,6 +16,7 @@ import {
   liveShowing,
   liveSlotStatus,
   liveTrail,
+  liveTypingLock,
   liveUnlocatableCount,
   liveUnseenCount,
   liveVersions,
@@ -1612,5 +1613,62 @@ describe("live mode · 已处理的卡 ↗：查看历史修改（`historic`）"
     expect(drive([decided("old", t0 + 30, null)], shown()).state.historic).toBeNull();
     // 结论没变（面板重报一遍同一个结论）：照旧画着。
     expect(drive([decided("old", t0 + 30, "rejected")], shown()).state.historic?.itemId).toBe("old");
+  });
+});
+
+describe("live mode · 正文先不能打字的那一条（`liveTypingLock`，作者 11-01）", () => {
+  /**
+   * 「打字会让它作废」那一格在这一层是不透明的（`liveTarget.ts` 的 `typingVoids` 说了算）：这里拿 `where` 认——`拆` 开头的会作废、动到
+   * `c3`，别的不会。问的是另外三格：光标停在它上面、画得出来、还待处理，而且不是 ↗ 进来看的已处理的卡。
+   */
+  const voids = (spot: Spot): readonly string[] | undefined => (spot.where.startsWith("拆") ? ["c3"] : undefined);
+  const lockOf = (state: LiveState<Spot>) => liveTypingLock(state, voids);
+
+  it("光标停在一条待处理的、打字会作废的上面：锁它动到的那几章", () => {
+    const { state } = drive([proposed("a", t0, "拆章")]);
+
+    expect(lockOf(state)).toEqual({ target: { where: "拆章" }, chapterIds: ["c3"] });
+  });
+
+  it("打字不会作废的那几类不锁（作品别处照样锁着）", () => {
+    const { state } = drive([proposed("a", t0, "改章名")]);
+
+    expect(liveIsLocked(state)).toBe(true);
+    expect(lockOf(state)).toBeNull();
+    // 交出空表同不锁。
+    expect(liveTypingLock(state, () => [])).toBeNull();
+  });
+
+  it("已采纳、画淡一档的那一份不锁：没有东西要保护了（画着、作品照样锁着，只差「还待处理」这一格）", () => {
+    const { state } = drive([proposed("a", t0, "拆章"), decided("a", t0 + 500, "adopted", { where: "拆章 · 已应用" })]);
+
+    expect(liveShowing(state)?.target).toEqual({ where: "拆章 · 已应用" });
+    expect(liveIsLocked(state)).toBe(true);
+    expect(lockOf(state)).toBeNull();
+  });
+
+  it("已拒绝、预览中途定位不住的（画不出来）不锁", () => {
+    expect(lockOf(drive([proposed("a", t0, "拆章"), decided("a", t0 + 500, "rejected")]).state)).toBeNull();
+    expect(lockOf(drive([proposed("a", t0, "拆章"), { kind: "retarget", itemId: "a", target: null }]).state)).toBeNull();
+  });
+
+  it("↗ 进来看已处理的卡（`historic`）不锁：那时正文本来就只读，说的是另一句", () => {
+    const { state } = drive([
+      proposed("a", t0, "改章名"),
+      { kind: "recalled", itemId: "old", target: { where: "拆章 · 当时" }, outcome: "adopted", now: t0 + 20 },
+    ]);
+
+    expect(liveShowing(state)?.itemId).toBe("old");
+    expect(lockOf(state)).toBeNull();
+  });
+
+  it("翻到别的提议、退出、熄掉：跟着光标走，不另记一份", () => {
+    const shown = drive([proposed("a", t0, "拆章"), proposed("b", t0 + 100, "改章名")]).state;
+    expect(lockOf(shown)).not.toBeNull();
+
+    expect(lockOf(drive([{ kind: "stepped", delta: 1, now: t0 + 200 }], shown).state)).toBeNull();
+    expect(lockOf(drive([{ kind: "stepped", delta: 1, now: t0 + 200 }, { kind: "stepped", delta: -1, now: t0 + 300 }], shown).state)).not.toBeNull();
+    expect(lockOf(drive([{ kind: "exit", now: t0 + 200 }], shown).state)).toBeNull();
+    expect(lockOf(drive([{ kind: "dismiss" }], shown).state)).toBeNull();
   });
 });

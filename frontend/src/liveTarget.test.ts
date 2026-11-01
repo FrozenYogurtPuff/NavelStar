@@ -1793,6 +1793,106 @@ describe("live target · 69 类一类不少", () => {
 });
 
 /* ==========================================================================
+ * 一之二、预览时打字会不会让它作废（作者 11-01，单子 order-fe-preview-lock 第 3 条那张表）
+ * ========================================================================== */
+
+describe("live target · 预览时在它动到的那一章正文里打字会不会让它作废（`typingVoids`）", () => {
+  /**
+   * 第 3 条那张表的「锁不锁」那一格，**一类一行写死**，69 类一类不少（下面那条先对名单）。锁的那几类写它动到的那几章（夹具里的章 id），
+   * 不锁的写 `undefined`：拆章那一章、合章那两章、节拍那几类那一拍所在那一章；没定范围的新添节拍另有一条。
+   */
+  const EXPECTED: Readonly<Record<string, readonly string[] | undefined>> = {
+    "text.replace": undefined,
+    "text.insert": undefined,
+    "plan.node.body": undefined,
+    "card.description": undefined,
+    "time.point.rename": undefined,
+    "time.point.move": undefined,
+    "time.point.remove": undefined,
+    "card.existence": undefined,
+    "time.point.add": undefined,
+    "plan.node.add": undefined,
+    "plan.node.remove": undefined,
+    "plan.node.move": undefined,
+    "relation.add": undefined,
+    "relation.remove": undefined,
+    "chapter.rename": undefined,
+    "material.edit": undefined,
+    "card.fields": undefined,
+    "card.remove": undefined,
+    "card.field_values": undefined,
+    "writing.rule.add": undefined,
+    "writing.rule.edit": undefined,
+    "writing.rule.remove": undefined,
+    "work.title": undefined,
+    "chapter.add": undefined,
+    "material.add": undefined,
+    "material.move": undefined,
+    "material.remove": undefined,
+    "note.add": undefined,
+    "note.edit": undefined,
+    "note.move": undefined,
+    "note.remove": undefined,
+    "note.folder.add": undefined,
+    "note.folder.rename": undefined,
+    "note.folder.move": undefined,
+    "note.folder.remove": undefined,
+    "card.add": undefined,
+    "beat.add": ["c3"],
+    "beat.range": ["c3"],
+    "time.folder.add": undefined,
+    "time.folder.dissolve": undefined,
+    "beat.fields": undefined,
+    "chapter.move": undefined,
+    "beat.move": undefined,
+    "chapter.remove": undefined,
+    "beat.remove": undefined,
+    "chapter.split": ["sA"],
+    "beat.split": ["sB"],
+    "chapter.merge": ["sA", "sB"],
+    "beat.merge": ["sA"],
+    "chapter.outline": undefined,
+    "volume.outline": undefined,
+    "story_line.add": undefined,
+    "story_line.rename": undefined,
+    "story_line.move": undefined,
+    "story_line.remove": undefined,
+    "story_line.settings": undefined,
+    "card_category.add": undefined,
+    "card_category.rename": undefined,
+    "card_category.move": undefined,
+    "card_category.remove": undefined,
+    "card_category.settings": undefined,
+    "volume.add": undefined,
+    "volume.rename": undefined,
+    "volume.move": undefined,
+    "volume.remove": undefined,
+    "plan.node.ref.add": undefined,
+    "plan.node.ref.update": undefined,
+    "plan.node.ref.remove": undefined,
+    "plan.node.fields": undefined,
+  };
+
+  it("表里的名单就是注册表那 69 类", () => {
+    expect(new Set(Object.keys(EXPECTED))).toEqual(new Set(changeKinds().map((one) => one.kind)));
+  });
+
+  for (const [kind, one] of Object.entries(CASES)) {
+    const want = EXPECTED[kind];
+    it(`${kind} · ${want === undefined ? "不锁" : `锁 ${want.join("、")}`}`, () => {
+      expect(located(one).typingVoids).toEqual(want);
+    });
+  }
+
+  it("新添节拍没定范围：不看正文，不锁", () => {
+    const one = CASES["beat.add"];
+    const unset = { ...one, item: { ...one.item, payload: { ...one.item.payload, rangeStart: null, rangeEnd: null } } };
+
+    expect(located(unset).typingVoids).toBeUndefined();
+  });
+});
+
+/* ==========================================================================
  * 二、画什么是从判定层带出来的，不是这一层另算的
  * ========================================================================== */
 

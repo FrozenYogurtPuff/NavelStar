@@ -731,6 +731,27 @@ export function liveFaint<T>(state: LiveState<T>): boolean {
 }
 
 /**
+ * 正文先不能打字的那一条和那几章（作者 11-01：预览拆章 / 合章 / 节拍范围这几类时锁正文，单子 order-fe-preview-lock 第 1 条）。三格同时成立
+ * 才锁，第四格（屏幕上这一章是不是其中一章）归正文那一屏问：
+ *
+ * 1. 光标正停在一条画得出来的提议上——**不是 ↗ 进来看的已处理的卡**（`historic`）：那时正文本来就只读（`Session.liveRecalled`），说的也是另一句；
+ * 2. 它**还待处理**：已采纳那一份画淡一档时没有东西要保护了（`outcome` 有了结论就不锁）；
+ * 3. 它是打字会让它作废的那几类：`voids` 交出它动到的那几章（`liveTarget.ts` 的 `typingVoids`），别的类交 `undefined`。
+ *
+ * 什么时候解（第 4 条）：应用 / 放弃（结论有了）、翻到别的提议（光标换了一条）、退出（没有光标）——都是从状态算出来的，不另记一份。
+ */
+export function liveTypingLock<T>(
+  state: LiveState<T>,
+  voids: (target: T) => readonly string[] | undefined,
+): { target: T; chapterIds: readonly string[] } | null {
+  if (state.historic !== null) return null;
+  const shown = liveShowing(state);
+  if (shown === null || shown.outcome !== null) return null;
+  const chapterIds = voids(shown.target) ?? [];
+  return chapterIds.length === 0 ? null : { target: shown.target, chapterIds };
+}
+
+/**
  * 队列里这一格现在算哪一档——胶囊上那一句（`liveNote`）、live 面板那一行的状态点、「待处理 X · 已采纳 Y · 已拒绝 Z · 失败 W」那几个数
  * 都读它（作者 2026-09-23 P4：「数字和胶囊读同一份状态」）。有结论的就是那个结论；没结论而落点是 `null` 的（预览中途变得定位不住）
  * 是「失败」；其余是待处理。

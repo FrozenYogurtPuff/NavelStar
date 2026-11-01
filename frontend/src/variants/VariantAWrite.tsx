@@ -5661,6 +5661,26 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
 const STATUS_ROW =
   "mt-4 flex items-center gap-2 rounded-lg bg-[#faf7f1] px-3 py-2 text-[12px] text-[#9a8c7e]";
 
+/** 正文先不能打字时那一句里「这一条要动什么」，按类说（单子 order-fe-preview-lock 第 2 条：「字可以按类微调，结构不变」）。 */
+const TYPING_LOCK_WHAT: ReadonlyMap<string, string> = new Map([
+  ["chapter.split", "要拆这一章"],
+  ["chapter.merge", "要合并这几章"],
+  ["beat.split", "要拆节拍"],
+  ["beat.merge", "要合并节拍"],
+  ["beat.range", "要改节拍的范围"],
+  ["beat.add", "要在这一章新添节拍"],
+]);
+
+/**
+ * 预览打字会让它作废的那几类时正文上方那一句（作者 11-01，`Session.typingLock`）。表里没有的类说「对着这一章的正文」。
+ *
+ * 出口说「退出 live mode」，~~单子原句的「退出预览」~~：那一颗只在正文那一族预览时有（右栏抬头那条横幅，`ChangePreviewBanner`），拆章 / 合章 /
+ * 节拍这几类预览时屏幕上没有它；这时的出口是 live 卡抬头那一颗「退出 live mode」，别处锁着时那几句也这么说（`liveMode.ts` 的 `liveLockedStep`）。
+ */
+export function typingLockNote(kind: string): string {
+  return `这一条${TYPING_LOCK_WHAT.get(kind) ?? "对着这一章的正文"}，打字会让它作废，预览时先不能打字。点「退出 live mode」就能接着写。`;
+}
+
 const TURNING_NOTE = "这一刻正在转变……";
 
 /**
@@ -6943,6 +6963,11 @@ export function WriteSurface() {
    */
   const viewingHistory = session.liveRecalled !== null;
   /**
+   * 正在预览的那一条在这一章正文上打字会作废（作者 11-01：预览拆章 / 合章 / 节拍范围这几类时锁正文；`session.typingLock`）：正文只读、
+   * 撤销 / 粘贴 / 查找那一条不画，同拆章进行中、同文字预览。别的章不锁；改章名、挪章、删章那几类预览时照样能写（`typingLock` 是 `null`）。
+   */
+  const typingLocked = session.typingLock?.chapterIds.includes(chapter.id) === true;
+  /**
    * live 画着东西的时候节拍模式让位。
    *
    * 节拍模式把抬头和侧边栏一起挂上 `pointer-events-none`，而「退出预览」那颗按钮
@@ -7303,6 +7328,16 @@ export function WriteSurface() {
                 </>
               )}
             </div>
+          ) : typingLocked && session.typingLock !== null ? (
+            /*
+              预览打字会让它作废的那几类（作者 11-01）：正文是作者的稿子，可是先打不了字——不说出来，作者只看见光标落不进去。同上面那一支一个
+              样子：粗字「预览提议」，后面一句为什么、怎么解。
+            */
+            <div className={STATUS_ROW}>
+              <Glyph name="write" className="text-[#b87819]" />
+              <strong className="font-medium text-[#69543a]">预览提议</strong>
+              <span>{typingLockNote(session.typingLock.kind)}</span>
+            </div>
           ) : beatModeActive && selectedBeat !== null ? (
             <div className={STATUS_ROW}>
               <span
@@ -7364,7 +7399,7 @@ export function WriteSurface() {
 
           节拍模式下跟着抬头一起让位：那时候屏幕上唯一该点的是正文和「完成」。
         */}
-        {!previewing && !viewingHistory && (
+        {!previewing && !viewingHistory && !typingLocked && (
           <div
             className={`shrink-0 transition ${
               beatModeActive ? "pointer-events-none opacity-35" : ""
@@ -7394,7 +7429,7 @@ export function WriteSurface() {
             />
           </div>
         )}
-        {finding && !previewing && !viewingHistory && (
+        {finding && !previewing && !viewingHistory && !typingLocked && (
           // 抬头底下、正文上头，占一条自己的横格——**不浮在正文上**。预览的时候不
           // 画：那一屏的正文是提议改完的样子，不是作者的稿子，在上面替换没有意义。
           <FindReplaceBar
@@ -7431,7 +7466,8 @@ export function WriteSurface() {
           <PlainTextManuscript
             chapterKey={chapter.id}
             // 拆 / 合在路上：正文只读（会话那一层同样不收这一章的字，这里是让作者一眼看出来、光标也落不进去）。看历史修改时也只读（`viewingHistory`）。
-            readOnly={session.frozenChapters[chapter.id] !== undefined || viewingHistory}
+            // 预览打字会让它作废的那几类、这一章是它动到的那一章：也只读（`typingLocked`，作者 11-01）。
+            readOnly={session.frozenChapters[chapter.id] !== undefined || viewingHistory || typingLocked}
             // 这不是正文抬头（抬头在上面，号和名分两行画）——它一路传到
             // `PlainTextManuscript` 里那颗节拍范围浮标：「章名 · 节拍名 · N 段 · M
             // 字」，一句话，旁边没有号。所以用抬头那一行小字的同一份拼装。
