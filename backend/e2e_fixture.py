@@ -1369,6 +1369,14 @@ def _decide_model() -> Any:
                 json_args=json.dumps({"decisions": [{"item_id": ids[0], "decision": decision}]}, ensure_ascii=False),
             )}
             return
+        # 「把「青绫纸」这一章删掉」「把「入司」改名叫「入夜」」「把节拍「未拆的信」删掉」：照样书的名字认 id，提一条删章 / 改章名 / 删节拍
+        # （采纳搬到后端第 1 批的 e2e：AI 删章 / 删节拍、名单内外混着一起采纳，单子 order-fe-adopt-b1）。一句里可以有几处，按先后各提一条。
+        sample_calls = _sample_calls(said)
+        if sample_calls:
+            yield "好，照你的话提。"
+            yield {index: DeltaToolCall(name=tool, json_args=json.dumps(args, ensure_ascii=False))
+                   for index, (tool, args) in enumerate(sample_calls)}
+            return
         yield "我改一处。"
         yield {0: DeltaToolCall(
             name="propose_text_change",
@@ -1378,6 +1386,34 @@ def _decide_model() -> Any:
         )}
 
     return FunctionModel(stream_function=scripted_response)
+
+
+def _sample_calls(said: str) -> list[tuple[str, dict[str, Any]]]:
+    """作者那句话里的「把「X」这一章删掉」「把「X」改名叫「Y」」「把节拍「X」删掉」→ 照样书（``seed/sample_work.json``）的名字认 id，各拼一条
+    ``propose_chapter`` / ``propose_beat``，按在句子里的先后。
+
+    只给 AI-decide 那一份确定模型用（``_decide_model``）：e2e 里打的是作者读得懂的话，不打 id。认不出的名字不提。
+    """
+    sample = json.loads((Path(__file__).parent / "seed" / "sample_work.json").read_text(encoding="utf-8"))
+    chapters = {str(chapter.get("title", "")): str(chapter["id"]) for chapter in sample.get("chapters", [])}
+    beats = {str(beat.get("title", "")): str(beat["id"]) for chapter in sample.get("chapters", []) for beat in chapter.get("beats", [])}
+    blank = {"volume_id": None, "after_id": None, "title": None, "text": None, "outline": None}
+    found: list[tuple[int, str, dict[str, Any]]] = []
+    for match in re.finditer(r"把「([^」]+)」这一章删掉", said):
+        if match.group(1) in chapters:
+            found.append((match.start(), "propose_chapter",
+                          {"action": "remove", "id": chapters[match.group(1)], **blank, "rationale": "照作者的话删掉这一章"}))
+    for match in re.finditer(r"把「([^」]+)」改名叫「([^」]+)」", said):
+        if match.group(1) in chapters:
+            found.append((match.start(), "propose_chapter",
+                          {"action": "rename", "id": chapters[match.group(1)], **blank, "title": match.group(2), "rationale": "照作者的话改章名"}))
+    for match in re.finditer(r"把节拍「([^」]+)」删掉", said):
+        if match.group(1) in beats:
+            found.append((match.start(), "propose_beat", {
+                "action": "remove", "id": beats[match.group(1)], "chapter_id": None, "after_id": None, "title": None, "range_text": None,
+                "color": None, "tail_following": None, "rationale": "照作者的话删掉这个节拍",
+            }))
+    return [(tool, args) for _, tool, args in sorted(found, key=lambda one: one[0])]
 
 
 def _echo_model() -> Any:
