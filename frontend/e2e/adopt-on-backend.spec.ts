@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page, type Request, type Route } from "@playwright/test";
+import { failedShapes, watchStatusTrail } from "./lib/statusTrail";
 import { startDecideWorld, type World } from "./lib/world";
 
 /**
@@ -16,6 +17,8 @@ import { startDecideWorld, type World } from "./lib/world";
  * 几条：
  * 1. AI 删章（11-01 那一种）：卡「已采纳」、章树里没了、能撤回；**这一条不挂 acceptDialogs**——监听 `dialog`，AI 那一路出现一个就红（撤回那一步的
  *    「撤回这一条？」是作者自己点的，只认那一句）。
+ *    同一条路另一条：从「可以，就这个」发出去起记下卡上状态和提议列表那一行（MutationObserver），一次「失败」都不许出现——接书和清单重读之间那张卡
+ *    还读成待处理、对着新书找不到「南市」，不先记成已采纳（会话的 `adoptedAhead`）就闪一下（11-02 量过，main 上没有）。
  * 2. 作者自己点删章的「应用」：弹删章影响框；按取消之后等 networkidle 再数，没有 adopt、没有 `POST /history`；按确定能删成——走的是
  *    `POST /change-items/adopt`，前端一笔 `DELETE` 都不发。
  * 3. 10.2：拦住那一笔 `PUT /chapters/c3/text` 让它停在路上，AI 删 c3，再放行——打的字在屏幕上、能选中复制，抬头那一句在，没有失败横条；那一笔回 404
@@ -136,6 +139,27 @@ test("AI 删章：「可以，就这个」→ 卡「已采纳」、章树里没�
   expect(dialogs).toEqual([UNDO_CONFIRM]);
   expect(sent.some((one) => one.method === "POST" && /^\/change-items\/[^/]+\/undo$/.test(one.path))).toBe(true);
   expect(sent.filter((one) => one.path.endsWith("/restore-removed") || one.path.endsWith("/revert"))).toEqual([]);
+});
+
+test("AI 删章：从「可以，就这个」发出去到卡上「已采纳」，卡和提议列表那一行一次「失败」都没出现过", async ({ page }) => {
+  test.setTimeout(180_000);
+  await openChapter(page, "对质");
+  await say(page, "把「南市」这一章删掉", "提好了。");
+  const card = cards(page, 0).first();
+  await expect(card.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
+  // live 开着、那一行在：记的是两样。
+  await expect(page.locator("[data-live-panel-counts]")).toHaveText(/^待处理 1 · /);
+
+  const trail = await watchStatusTrail(page);
+  await say(page, "可以，就这个", /已采纳：删掉了章节「[^」]*南市」/);
+  await expect(card).toContainText("已采纳", { timeout: 15_000 });
+  await expect(tree(page).getByText("南市", { exact: true })).toHaveCount(0, { timeout: 15_000 });
+  await page.waitForLoadState("networkidle");
+  const seen = await trail();
+  // 记的那只手接上了：头一种卡是待处理、最后一种是已采纳（没接上的话下面那一句什么都没记，空着也是绿的）。
+  expect(seen[0]?.cards).toEqual(["pending"]);
+  expect(seen[seen.length - 1]?.cards).toEqual(["adopted"]);
+  expect(failedShapes(seen)).toEqual([]);
 });
 
 test("作者自己点删章的「应用」：弹删章影响框；按取消什么都不发（没有 adopt、没有 POST /history）；按确定能删成，走后端那一份", async ({ page, world }) => {

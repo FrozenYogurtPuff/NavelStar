@@ -1790,6 +1790,13 @@ export type Session = {
    */
   landAiAdoptions: (itemIds: readonly string[]) => void;
   /**
+   * 后端已经说了「采纳成了」、清单还没读到的那几条（AI 的 `decide_proposals` 结果、全自动替身回包里的 `result`）：接书**之前**先记进来，提议卡和 live 那一格
+   * 当场照已采纳画（面板的 `adoptedAhead`）。~~接完书等清单重读~~：接书和重读之间那张卡还读成待处理、对着新书找不到它删掉的东西，闪一下「失败」（11-02 量过：
+   * AI 20–135 ms、替身 31–169 ms；main 上没有——那时这两路是替它按卡上「应用」，有 `busyItem` 挡着）。只叠在还读成待处理的那几条上，读回来是别的就照读回来的；
+   * 撤回（`undoRemote`）时拿掉。
+   */
+  adoptedAhead: ReadonlySet<string>;
+  /**
    * 「退出作品」：合上这一部，回到作品选择主页（作者 2026-09-12：「可以选择退出回到主页的作品
    * 选择界面。若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
    *
@@ -3376,9 +3383,11 @@ function SessionState({
   const decideForAuto = useCallback((decisions: readonly AutoDecision[], cancelled: () => boolean): Promise<AutoTally> => {
     if (decisions.length === 0) return Promise.resolve(NO_TALLY);
     setAiAdoptingCount((count) => count + 1);
-    // 替身拍的里头有后端已经采纳了的（名单里的类）：先把新的书接进来，再照剩下的那几条去按（按的那几条判的是后端写过之后那一份）。
-    // 接完书叫一声「做了决定」：挂着的几张卡跟着重读清单（替身那一步不经过工具结果，`activity` 不涨——不叫，卡还说待处理、照新的书判成失败）。
-    const landed = decisions.some((one) => one.result?.adopted === true)
+    // 替身拍的里头有后端已经采纳了的（名单里的类）：先记成已采纳（`adoptedAhead`），再把新的书接进来，再照剩下的那几条去按（按的那几条判的是后端写过之后那一份）。
+    // 接完书叫一声「做了决定」：挂着的几张卡跟着重读清单（替身那一步不经过工具结果，`activity` 不涨——不叫，卡一直是叠出来的那一份，没有采纳记录、撤不回）。
+    const ahead = decisions.flatMap((one) => (one.result?.adopted === true ? [one.itemId] : []));
+    noteAdoptedAhead(ahead);
+    const landed = ahead.length > 0
       ? landRemoteWorkRef.current("ai", settledMarksRef.current).then(() => setChangeDecisionCount((seen) => seen + 1))
       : Promise.resolve();
     const settled = aiQueueRef.current.then(() => landed).then(() =>
@@ -3772,6 +3781,13 @@ function SessionState({
   const [heldDrafts, setHeldDrafts] = useState<Record<string, true>>({});
   /** 见 `Session.heldRemoved`。 */
   const [heldRemoved, setHeldRemoved] = useState<readonly HeldRemoved[]>([]);
+  /** 见 `Session.adoptedAhead`。 */
+  const [adoptedAhead, setAdoptedAhead] = useState<ReadonlySet<string>>(() => new Set());
+  /** 记进 `adoptedAhead`。只碰 setter，`decideForAuto`（依赖表是空的）拿到哪一次渲染的这一份都一样。 */
+  const noteAdoptedAhead = (itemIds: readonly string[]) => {
+    if (itemIds.length === 0) return;
+    setAdoptedAhead((held) => (itemIds.every((itemId) => held.has(itemId)) ? held : new Set([...held, ...itemIds])));
+  };
   /**
    * 后端这一场里删掉的章、节拍（`landRemoteWork` 认出来的，采纳搬到后端 10.2）。指着它们的那几笔保存不再发出去、在路上的那一笔回 404 照成功收场
    * （`unlessRemoved`）。只增不减：删掉的 id 不会回来——撤回删章复原回来的那一章，复原那一趟落地时从这里拿掉（`landRemote` 见到它又在了）。
@@ -8927,6 +8943,13 @@ function SessionState({
    * 打「撤回变更前」的点、写回、回到待处理，一趟在后端做完）→ 撤回成了就接书 → 解冻。确认框（`UNDO_CONFIRM`）在调用方先问。
    */
   const undoRemote = async (itemId: string, chapters: readonly string[]): Promise<RemoteUndoEnd> => {
+    // 撤回成了它就读成待处理：不再叠成已采纳（`adoptedAhead`）。撤不成，读回来本来就是已采纳。
+    setAdoptedAhead((held) => {
+      if (!held.has(itemId)) return held;
+      const next = new Set(held);
+      next.delete(itemId);
+      return next;
+    });
     const frozen = firstFrozenRefusal(chapters);
     if (frozen !== undefined) return { sent: false, refusal: frozen };
     const settling = queue.settle();
@@ -8967,8 +8990,13 @@ function SessionState({
    * 合并是空跑，最大那本书一次好几兆。认不出是哪一类的（这条对话的清单还没读到它）照读。
    */
   const landAiAdoptions = (itemIds: readonly string[]) => {
-    const kinds = itemIds.map((itemId) => proposalOf(itemId)?.kind);
-    if (kinds.every((kind) => kind !== undefined && !adoptsOnBackend(kind))) return;
+    const ahead = itemIds.filter((itemId) => {
+      const kind = proposalOf(itemId)?.kind;
+      return kind === undefined || adoptsOnBackend(kind);
+    });
+    if (ahead.length === 0) return;
+    // 先记成已采纳、再接书（`adoptedAhead`）：接书和清单重读之间那张卡不再读成待处理、对着新书判成「失败」。
+    noteAdoptedAhead(ahead);
     void landRemoteWork("ai", settledMarksRef.current);
   };
 
@@ -9798,6 +9826,7 @@ function SessionState({
       closeRemoteRun,
       undoRemote,
       landAiAdoptions,
+      adoptedAhead,
       exitWork: onExitWork ?? null,
       clearCardVersion,
       setCardExistence,
@@ -10349,6 +10378,8 @@ function SessionState({
       // 后端删掉的那几样上没存的字（10.2）：漏掉它，抬头那一句要等下一次别的变动才出来。
       heldRemoved,
       frozenChapters,
+      // 后端说采纳成了、清单还没读到的那几条：漏掉它，卡要等下一次别的变动才照已采纳画，中间照旧闪「失败」。
+      adoptedAhead,
       workGeneration,
       planWork,
       shownWork,

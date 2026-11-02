@@ -4891,6 +4891,8 @@ function ChangeListTab({
           return confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact.ok ? impact.value : null);
         },
       }}
+      // AI、全自动替身让后端采纳成了的那几条：接书之前就照已采纳画，不等清单重读（见 `Session.adoptedAhead`）。
+      adoptedAhead={session.adoptedAhead}
       workGeneration={session.workGeneration}
       saveStatus={session.saveStatus}
       /*

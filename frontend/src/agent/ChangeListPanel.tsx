@@ -242,6 +242,11 @@ export type ChangeListPanelProps = {
    */
   remote?: RemoteHands;
   /**
+   * 后端已经说采纳成了、清单还没读到的那几条（`session.adoptedAhead`：AI 的 `decide_proposals`、全自动替身）。读回来还是待处理的照已采纳画（`aheadOver`），
+   * 卡、live 那一格、合成那一行读的都是叠好的这一份——不然接书和重读之间它对着新书判成「失败」。读回来不是待处理就照读回来的。不给就是一条都没有。
+   */
+  adoptedAhead?: ReadonlySet<string>;
+  /**
    * 作品被整个换过几次（`session.workGeneration`，fe-frozen2 C）。`settleWork` 交回 `false` 时拿它分：按下那一刻记的数和此刻
    * 不一样，就是等的途中世界换了（还原、换回、导入之后重读）——在途的作废、排着的不发，失败横条跟着旧世界收掉了，卡上说
    * 「作品刚被整个换过一次」。不给就当它从没换过。
@@ -2666,6 +2671,28 @@ const NO_ECHO: Echoed = { created: null, restored: null, structure: null };
 export const NO_MODE = "ChangeListPanel 要一种画法：onlyItemId / deckOnly / summaryOf / sameSpotOf";
 
 const NO_CARD_ORDER: ReadonlyMap<string, number> = new Map();
+const NONE_AHEAD: ReadonlySet<string> = new Set();
+
+/**
+ * 读回来的清单叠上 `adoptedAhead`：还读成待处理、后端已经说采纳成了的那几条换成已采纳（只换状态：采纳记录要等重读，撤回判定那两处见 `ahead`）。
+ * 一条都没叠就原样交回同一份，不让依赖它的那几段白跑。`ahead` 是这一次叠了哪几条。
+ */
+function aheadOver(
+  read: Record<string, ChangeItemView[]>,
+  adoptedAhead: ReadonlySet<string> | undefined,
+): { itemsBySet: Record<string, ChangeItemView[]>; ahead: ReadonlySet<string> } {
+  if (adoptedAhead === undefined || adoptedAhead.size === 0) return { itemsBySet: read, ahead: NONE_AHEAD };
+  const ahead = new Set<string>();
+  const itemsBySet: Record<string, ChangeItemView[]> = {};
+  for (const [setId, items] of Object.entries(read)) {
+    itemsBySet[setId] = items.map((one) => {
+      if (one.status !== "pending" || !adoptedAhead.has(one.id)) return one;
+      ahead.add(one.id);
+      return { ...one, status: "adopted" };
+    });
+  }
+  return ahead.size === 0 ? { itemsBySet: read, ahead: NONE_AHEAD } : { itemsBySet, ahead };
+}
 
 export function ChangeListPanel({
   threadId,
@@ -2675,6 +2702,7 @@ export function ChangeListPanel({
   applyToWork,
   settleWork,
   remote,
+  adoptedAhead,
   workGeneration = 0,
   saveStatus,
   onRefine,
@@ -2705,15 +2733,17 @@ export function ChangeListPanel({
     throw new Error(NO_MODE);
   }
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
-  const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
+  /** 读回来的那一份。下面各处读的是叠上 `adoptedAhead` 的那一份（`itemsBySet`）。 */
+  const [readItemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
+  const { itemsBySet, ahead } = useMemo(() => aheadOver(readItemsBySet, adoptedAhead), [readItemsBySet, adoptedAhead]);
   /** 读回来过几次（换一份清单算一次）：卡组拿它认「抽完了、读回来了，还没有新的一版」（`VersionDeck` 的 `loads`）。 */
   const loadCount = useRef(0);
   const loads = useMemo(() => {
     loadCount.current += 1;
     return loadCount.current;
-    // 只跟着清单那一份变。
+    // 只跟着读回来的那一份变（叠上 `adoptedAhead` 不是读回来了一次）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itemsBySet]);
+  }, [readItemsBySet]);
   /**
    * 卡上写名字用的那一份作品：书（`bookWork`）外加「这条对话里还待处理的提议新铸的那几样叫什么」（单子 fe-pending-names）——一条提议指着
    * 同一轮刚提、还没应用的新节点 / 新章……时，卡上写它的标题（还没应用），不说「书里没有的…」。判定一概不看那一格，整个面板都用这一份。
@@ -3718,6 +3748,8 @@ export function ChangeListPanel({
 
   const undoLook = (item: ChangeItemView): "revertible" | "modified" | null => {
     if (undoNotes[item.id] === "modified") return "modified";
+    // 叠出来的已采纳（`adoptedAhead`）还没有采纳记录：照「还不知道」交（同墓碑还没读回来），不判成「已经修改，无法撤回」。重读回来就有了。
+    if (ahead.has(item.id)) return null;
     const application = parseApplication(item.application);
     let tombstone: TombstoneRead | null = null;
     if (application !== null && "tombstoneId" in application) {
@@ -3730,6 +3762,7 @@ export function ChangeListPanel({
 
   /** 撤不回时那一句专门的理由（`assessUndo` 给的 `why`）。和 `undoLook` 问的是同一个判定，只是要那一句话。 */
   const undoWhy = (item: ChangeItemView): string | null => {
+    if (ahead.has(item.id)) return null;
     const application = parseApplication(item.application);
     const tombstone =
       application !== null && "tombstoneId" in application ? (tombstones[application.tombstoneId] ?? null) : null;

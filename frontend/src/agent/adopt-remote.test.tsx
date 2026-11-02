@@ -450,3 +450,74 @@ describe("按下去那一刻它已经有了结论（409 not_pending）", () => {
     expect(screen.queryByText("清单没读出来")).toBeNull();
   });
 });
+
+/*
+  AI 的 `decide_proposals`、全自动替身让后端采纳成了的那一条（会话的 `adoptedAhead`，接书之前就记进来）：接书和清单重读之间那一刻，读回来的还是待处理、
+  书里已经没有它删掉的东西——不叠就判成「失败」闪一下（11-02 量过，main 上没有：那时这两路是替它按卡上「应用」，`busyItem` 挡着）。
+*/
+describe("后端说采纳成了、清单还没读到（adoptedAhead）", () => {
+  const stone = {
+    id: "stone-1",
+    kind: "beatRemove",
+    targetId: "b9",
+    createdAt: "2026-11-02T00:00:00Z",
+    payload: {
+      beat: { id: "b9", chapterId: "c1", position: 1, title: "敲门", rangeStart: null, rangeEnd: null, color: "", tailFollowing: false },
+      siblingsAfter: ["b1"],
+    },
+  };
+  // 书里已经没有 b9（后端删了、书接进来了），清单那一份还没重读。
+  const pendingBeat = () =>
+    item({ id: "i1", kind: "beat.remove", target: { beatId: "b9" }, payload: { beatId: "b9" }, base: { chapterId: "c1", title: "敲门" } });
+  const status = () => document.querySelector("[data-card-status]")?.getAttribute("data-card-status");
+
+  function panel(remote: RemoteHands, extra: Partial<ChangeListPanelProps>) {
+    return (
+      <ChangeListPanel
+        threadId="t1"
+        onlyItemId="i1"
+        work={work()}
+        undoWork={UNDO_WORK}
+        timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
+        applyToWork={async () => true}
+        settleWork={() => Promise.resolve(true)}
+        remote={remote}
+        saveStatus="idle"
+        preview={{ itemId: null, toggle: () => undefined, clear: () => undefined }}
+        activity={0}
+        {...extra}
+      />
+    );
+  }
+
+  it("读回来还是待处理：叠上就是已采纳——不是「失败」、不说「已经修改，无法撤回」、不摆「应用」也还不摆「撤回」；重读回来带着采纳记录，照读回来的摆「撤回」", async () => {
+    const items = [pendingBeat()];
+    backend(items, { "stone-1": stone });
+    const { remote } = hands(items);
+    const view = render(panel(remote, {}));
+    // 不叠：对着书判、找不到——就是那一闪。
+    await waitFor(() => expect(status()).toBe("failed"));
+
+    view.rerender(panel(remote, { adoptedAhead: new Set(["i1"]) }));
+    expect(status()).toBe("adopted");
+    expect(screen.getByText("已采纳")).toBeTruthy();
+    expect(screen.queryByText("失败")).toBeNull();
+    expect(screen.queryByText("已经修改，无法撤回")).toBeNull();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+
+    // 清单重读回来：后端那一份是已采纳、带着采纳记录和墓碑。
+    items[0] = { ...items[0], status: "adopted", application: { kind: "beatRemove", targetId: "b9", tombstoneId: "stone-1" } };
+    view.rerender(panel(remote, { adoptedAhead: new Set(["i1"]), activity: 1 }));
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeTruthy();
+    expect(status()).toBe("adopted");
+  });
+
+  it("读回来已经不是待处理：照读回来的，不叠", async () => {
+    const items = [{ ...pendingBeat(), status: "superseded" as const }];
+    backend(items);
+    const { remote } = hands(items);
+    render(panel(remote, { adoptedAhead: new Set(["i1"]) }));
+    await waitFor(() => expect(status()).toBe("superseded"));
+  });
+});

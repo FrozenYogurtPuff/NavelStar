@@ -502,3 +502,72 @@ describe("整组那几笔：接书之后的下一笔是新的那一组；在路�
     expect(orderCalls(spy)).toHaveLength(1);
   });
 });
+
+describe("AI / 替身让后端采纳成了的那几条：接书之前先记成已采纳（adoptedAhead）", () => {
+  /*
+    接书和清单重读之间那一刻，卡还读成待处理、对着新书找不到它删掉的东西，闪一下「失败」（11-02 量过，main 上没有）。所以先记、再接：接书那一笔
+    （`GET /work`）还按在路上时它就得已经在 `adoptedAhead` 里。面板怎么叠在 `adopt-remote.test.tsx`。
+  */
+  function heldWork(remote: Work) {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = backend(async (url, method) => {
+      if (method !== "GET" || url !== "/api/work") return undefined;
+      await gate;
+      return { status: 200, body: remote };
+    });
+    return { spy, release: () => release() };
+  }
+  const reading = (spy: ReturnType<typeof backend>) => traffic(spy).some((call) => call.method === "GET" && call.url === "/api/work");
+  const hasC3 = (session: () => Session) => session().planWork.chapters.some((one) => one.id === "c3");
+
+  it("AI（landAiAdoptions）：接书那一笔还在路上时已经记成已采纳；接完照旧在；撤回（undoRemote）就拿掉", async () => {
+    const { spy, release } = heldWork(withoutC3);
+    const session = live(work);
+    expect([...session().adoptedAhead]).toEqual([]);
+
+    act(() => session().landAiAdoptions(["i1"]));
+    await waitFor(() => expect(reading(spy)).toBe(true));
+    expect([...session().adoptedAhead]).toEqual(["i1"]);
+    expect(hasC3(session)).toBe(true);
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(hasC3(session)).toBe(false));
+    expect([...session().adoptedAhead]).toEqual(["i1"]);
+
+    await act(async () => {
+      await session().undoRemote("i1", []);
+    });
+    expect([...session().adoptedAhead]).toEqual([]);
+  });
+
+  it("替身（decideForAuto）：回包里 result.adopted 的那几条接书之前记进来，没成的不记", async () => {
+    const { spy, release } = heldWork(withoutC3);
+    const session = live(work);
+
+    let tally: Promise<unknown> = Promise.resolve();
+    act(() => {
+      tally = session().decideForAuto(
+        [
+          { itemId: "i1", decision: "adopt", result: { adopted: true, why: null } },
+          { itemId: "i2", decision: "adopt", result: { adopted: false, why: "这一章已经不在了。" } },
+        ],
+        () => false,
+      );
+    });
+    await waitFor(() => expect(reading(spy)).toBe(true));
+    expect([...session().adoptedAhead]).toEqual(["i1"]);
+    expect(hasC3(session)).toBe(true);
+
+    await act(async () => {
+      release();
+      await tally;
+    });
+    expect(hasC3(session)).toBe(false);
+    expect([...session().adoptedAhead]).toEqual(["i1"]);
+  });
+});
