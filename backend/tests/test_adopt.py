@@ -509,10 +509,12 @@ def test_ai_and_the_button_adopting_the_same_item_at_once_adopt_it_once(seeded: 
     assert len(_points(seeded)) == 1
 
 
-def test_an_author_decision_landing_between_the_write_and_the_record_is_not_overwritten(
+def test_a_write_that_skips_the_lock_and_lands_between_the_write_and_the_record_is_not_overwritten(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """作者那边点「放弃」不经过采纳锁（`PATCH …/status`）：它恰好落在后端写完书、还没记账的那一下。记账只认 pending，作者那一个不被盖掉。"""
+    """不经过采纳锁的一笔改结论（11-02 起产品里改待处理条目的写都拿锁，见下一条；还剩的是另一个进程开着同一本书——锁是进程内的——或者以后
+    哪一条路忘了拿锁）恰好落在后端写完书、还没记账的那一下：记账只认 pending，那一个不被盖掉，照实回 `record_failed`。这里直接调
+    `update_status` 扮那一笔。"""
     item_id = _propose(seeded, "chapter.remove")
     real = adopt.ADOPT_KINDS["chapter.remove"]
 
@@ -528,6 +530,98 @@ def test_an_author_decision_landing_between_the_write_and_the_record_is_not_over
     assert one.why == "作品已经改了，可没记成已采纳：作者那边刚好先有了结论（已拒绝）"
     item = get_item(seeded, item_id)
     assert item is not None and item["status"] == "rejected" and item["application"] is None
+
+
+def test_a_write_from_outside_the_lock_inside_the_record_step_is_caught_by_the_conditional_update(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """「只认 pending」的两道：`update_status` 开头先看现状，再是 `UPDATE … AND status='pending'`。后一道管的是开头那一下读完、真改之前那一点
+    空当——一笔不经锁的写（另一个进程开着同一本书）恰好落在这里。删除类在这两步之间要读一次墓碑（核记录里的墓碑对不对），就在那一下插进
+    那一笔：带条件写一个字不动，照实回 `record_failed`，那一个不被盖掉。"""
+    from backend import tombstone as tombstone_module
+
+    item_id = _propose(seeded, "chapter.remove")
+    real_get = tombstone_module.get
+
+    def get_and_someone_rejects(package: str, tombstone_id: str) -> Any:
+        found = real_get(package, tombstone_id)
+        update_status(package, item_id, "rejected")
+        return found
+
+    monkeypatch.setattr(tombstone_module, "get", get_and_someone_rejects)
+    one = adopt.adopt_items(seeded, None, [item_id], by="author").results[0]
+    assert (one.outcome, one.code) == ("refused", "record_failed"), one
+    item = get_item(seeded, item_id)
+    assert item is not None and item["status"] == "rejected" and item["application"] is None
+
+
+def _while_adopting(seeded: Path, monkeypatch: pytest.MonkeyPatch, act: Callable[[str], Any]) -> tuple[str, adopt.AdoptOutcome, dict[str, Any]]:
+    """后端采纳一条删章；写书那一下，另一个线程做 `act(条目 id)`（作者那边的一笔），给它 1 秒。拿采纳锁的写这 1 秒里进不来，要等这一趟走完。
+    回（条目 id，采纳的结局，{"early": act 是不是在采纳走完之前就做完了, "answer": act 的回包}）。"""
+    item_id = _propose(seeded, "chapter.remove")
+    real = adopt.ADOPT_KINDS["chapter.remove"]
+    box: dict[str, Any] = {}
+
+    def write(package: str, apply: Any) -> Any:
+        worker = threading.Thread(target=lambda: box.__setitem__("answer", act(item_id)))
+        worker.start()
+        worker.join(1.0)
+        box["early"], box["worker"] = not worker.is_alive(), worker
+        return real.write(package, apply)
+
+    monkeypatch.setitem(adopt.ADOPT_KINDS, "chapter.remove", adopt.AdoptKind(write, real.impact))
+    outcome = adopt.adopt_items(seeded, None, [item_id], by="author")
+    box["worker"].join(10)
+    assert not box["worker"].is_alive()
+    return item_id, outcome, box
+
+
+def test_the_author_rejecting_while_the_ai_adopts_waits_and_hears_it_was_adopted(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONTROL 11-02：作者点「放弃」（`PATCH …/status`）落在采纳写书和记账之间——排在这一趟后面，拿到「已经有结论了（已采纳）」，条目已采纳、
+    书里那一章删了，两边对得上。"""
+    client = TestClient(create_app(seeded))
+    item_id, outcome, box = _while_adopting(seeded, monkeypatch, lambda one: client.patch(f"/change-items/{one}/status", json={"status": "rejected"}))
+    assert not box["early"], "放弃没等那一趟采纳走完就做完了"
+    assert outcome.results[0].outcome == "adopted"
+    answer = box["answer"]
+    assert answer.status_code == 409 and answer.json() == {"error": "not_pending", "detail": "已经有结论了（已采纳）"}
+    _assert_adopted(seeded, item_id, "chapter.remove")
+
+
+def _decide_reject(seeded: Path, item_id: str) -> Any:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id=THREAD, round_id=_round())
+    import asyncio
+    return asyncio.run(agent_module._decide_one(deps, "call-reject", agent_module.DecisionArg(item_id=item_id, decision="reject"), set()))
+
+
+# 别的拿采纳锁的写：一样排在那一趟后面（`adopt.book_lock` 上那张单子）。每一条：（怎么做那一笔，做完之后这一条该是什么样）。
+LOCKED_WRITERS: dict[str, Callable[[TestClient, Path, str], Any]] = {
+    "patch-adopted": lambda client, seeded, one: client.patch(f"/change-items/{one}/status", json={"status": "adopted"}),
+    "reject-versions": lambda client, seeded, one: client.post(f"/change-items/{one}/reject-versions"),
+    "revert": lambda client, seeded, one: client.post(f"/change-items/{one}/revert"),
+    "payload": lambda client, seeded, one: client.patch(f"/change-items/{one}/payload", json={"payload": {"chapterId": "c2"}}),
+    "payload-reset": lambda client, seeded, one: client.post(f"/change-items/{one}/payload/reset"),
+    "delete-thread": lambda client, seeded, one: client.delete(f"/agent/threads/{THREAD}"),
+    "decide-reject": lambda client, seeded, one: _decide_reject(seeded, one),
+}
+
+
+@pytest.mark.parametrize("name", sorted(LOCKED_WRITERS))
+def test_every_other_writer_of_pending_items_waits_for_the_adoption(name: str, seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(create_app(seeded))
+    item_id, outcome, box = _while_adopting(seeded, monkeypatch, lambda one: LOCKED_WRITERS[name](client, seeded, one))
+    assert not box["early"], f"{name} 没等那一趟采纳走完就做完了"
+    assert outcome.results[0].outcome == "adopted", outcome.results[0]
+    item = get_item(seeded, item_id)
+    if name == "revert":
+        # 撤回那一笔排在后面，见到的已经是已采纳：照老路把条目放回待处理（书由前端那一步写回，这里不管）。
+        assert item is not None and item["status"] == "pending"
+    elif name == "delete-thread":
+        assert box["answer"].status_code in {200, 404}
+    else:
+        assert item is not None and item["status"] == "adopted", (name, item)
+    if name == "decide-reject":
+        assert box["answer"]["outcome"] == "skipped" and "已采纳" in box["answer"]["message"], box["answer"]
 
 
 # —— 一份实现（模块探针） ——

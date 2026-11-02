@@ -3893,11 +3893,14 @@ def test_material_add_refuses_invalid_target_without_proposal(seeded: Path, titl
 
 
 def test_revert_rejects_item_changed_from_adopted_to_rejected(seeded: Path) -> None:
-    from backend.change_set import append_item, get_item
+    from backend.change_set import append_item, get_item, update_status
     item = append_item(seeded, thread_id="wr", round_id="r", kind="writing.rule.add", target={"ruleId": "r", "text": "守则"}, payload={"ruleId": "r", "text": "守则"}, rationale="r", base={})
     with TestClient(create_app(seeded)) as client:
         assert client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r", "text": "守则"}}).status_code == 200
-        assert client.patch(f"/change-items/{item['id']}/status", json={"status": "rejected"}).status_code == 200
+        # 11-02 起 `PATCH …/status` 只认待处理的（CONTROL：改结论拿采纳锁、只认 pending），采纳过的再 PATCH 成拒绝是 409；没有产品路这样走，
+        # 这一种「采纳过又被改成拒绝」的老状态直接调函数造出来，看撤回那一道还认不认它。
+        assert client.patch(f"/change-items/{item['id']}/status", json={"status": "rejected"}).json() == {"error": "not_pending", "detail": "已经有结论了（已采纳）"}
+        update_status(seeded, item["id"], "rejected")
         response = client.post(f"/change-items/{item['id']}/revert")
     assert response.status_code == 409
     assert response.json()["error"] == "not_adopted"

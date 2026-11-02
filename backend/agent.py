@@ -131,7 +131,6 @@ from .change_set import (
     get_item,
     get_item_in_thread,
     list_thread_items,
-    reject_if_pending,
     validate_derived_from_item,
     version_label,
     version_of_item,
@@ -750,7 +749,8 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
     if locked is not None:
         return _decided(item_id, title, "skipped", locked)
     if one.decision == "reject":
-        changed, now = await asyncio.to_thread(reject_if_pending, deps.package, item_id)
+        # 拿采纳锁（CONTROL 11-02），在线程里等：排在正在走的那一趟采纳后面。经模块属性调，同采纳那一支。
+        changed, now = await asyncio.to_thread(adopt_module.reject_pending, deps.package, item_id)
         if changed:
             return _decided(item_id, title, "rejected", f"已拒绝「{title}」")
         word = DECIDE_STATUS_WORDS.get(str(now["status"]), str(now["status"]))

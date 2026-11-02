@@ -2394,10 +2394,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         responses={200: {"model": CollabDeleteResponse}},
     )
     def delete_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        from .adopt import book_lock
         selected = selected_package(package)
         package_db_path(selected)
         try:
-            return delete_thread(str(selected), thread_id)
+            # 连这条对话里待处理的提议一起删：拿采纳锁，排在正在走的那一趟采纳后面（CONTROL 11-02，见 `adopt.book_lock`）。
+            with book_lock(selected):
+                return delete_thread(str(selected), thread_id)
         except CollaborationNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RoundStillRunning as exc:
@@ -2408,10 +2411,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         responses={200: {"model": CollabDeleteResponse}},
     )
     def delete_agent_round(thread_id: str, round_id: str, package: str | None = None) -> dict[str, Any]:
+        from .adopt import book_lock
         selected = selected_package(package)
         package_db_path(selected)
         try:
-            return delete_round(str(selected), thread_id, round_id)
+            with book_lock(selected):
+                return delete_round(str(selected), thread_id, round_id)
         except CollaborationNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RoundStillRunning as exc:
@@ -2533,12 +2538,21 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def patch_change_item_status(
         item_id: str, body: ChangeStatusBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
-        from .change_set import _UNSET, update_status
+        from .adopt import STATUS_WORDS, book_lock
+        from .change_set import _UNSET, ProposalNotPending, get_item, update_status
+        selected = str(selected_package(package))
         try:
             outcome_note = body.outcomeNote if "outcomeNote" in body.model_fields_set else _UNSET
-            return update_status(
-                str(selected_package(package)), item_id, body.status, body.application, outcome_note,
-            )
+            # 改待处理条目的结论（CONTROL 11-02）：拿按书的采纳锁、只认 pending。作者点「放弃」落在 AI 采纳中途，就排在那一趟后面，
+            # 拿到「已经有结论了（已采纳）」（409 `not_pending`），书和条目对得上；不再后写的赢。
+            with book_lock(selected):
+                return update_status(selected, item_id, body.status, body.application, outcome_note, require_pending=True)
+        except ProposalNotPending:
+            now = get_item(selected, item_id)
+            status = "missing" if now is None else str(now["status"])
+            return JSONResponse(status_code=409, content={
+                "error": "not_pending", "detail": f"已经有结论了（{STATUS_WORDS.get(status, status)}）",
+            })
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except ChangeApplicationError as exc:
@@ -2555,8 +2569,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.post("/change-items/{item_id}/revert", response_model=None, responses={200: {"model": ChangeItemView}})
     def post_change_item_revert(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        from .adopt import book_lock
+        selected = str(selected_package(package))
         try:
-            return revert_status(str(selected_package(package)), item_id)
+            # 把一条放回待处理（连同它顶掉、自动拒掉的那几版）：同上拿采纳锁。
+            with book_lock(selected):
+                return revert_status(selected, item_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except RuntimeError as exc:
@@ -2565,9 +2583,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     # 「舍弃全部」（作者 10-28 几版并行）：这一条那一家还待处理的几版一起拒，已采纳的不动；同 `PATCH …/status` 拒绝那一路，不看只读锁定。
     @app.post("/change-items/{item_id}/reject-versions", response_model=None, responses={200: {"model": RejectVersionsResponse}})
     def post_change_item_reject_versions(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from .adopt import book_lock
         from .change_set import reject_versions
+        selected = str(selected_package(package))
         try:
-            rejected = reject_versions(str(selected_package(package)), item_id)
+            with book_lock(selected):
+                rejected = reject_versions(selected, item_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         return {"count": len(rejected), "items": rejected}
@@ -2698,9 +2719,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def patch_change_item_payload(
         item_id: str, body: ChangePayloadBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
+        from .adopt import book_lock
         from .change_set import update_payload
+        selected = str(selected_package(package))
         try:
-            return update_payload(str(selected_package(package)), item_id, body.payload)
+            # 改的是待处理那一条要写进书的那一份：采纳正在判 / 写它的时候改，写进去的就不是判过的那一份。同上拿采纳锁。
+            with book_lock(selected):
+                return update_payload(selected, item_id, body.payload)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except PayloadNotEditable as exc:
@@ -2716,9 +2741,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     # 恢复 AI 原稿：payload 换回原稿、`editedByAuthor` 回 false、`originalPayload` 回 null；没改过照样 200、什么都不动。
     @app.post("/change-items/{item_id}/payload/reset", response_model=None, responses={200: {"model": ChangeItemView}})
     def post_change_item_payload_reset(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        from .adopt import book_lock
         from .change_set import reset_payload
+        selected = str(selected_package(package))
         try:
-            return reset_payload(str(selected_package(package)), item_id)
+            with book_lock(selected):
+                return reset_payload(selected, item_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except ProposalNotPending as exc:
