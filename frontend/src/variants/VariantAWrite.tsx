@@ -3513,6 +3513,40 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>, globa
 }
 
 /**
+ * 撤回判定（与采纳记录）要看的整张表（BU-F，`changeList.ts` 的 `UndoWork`）。章正文是屏幕上那一份（`chapterTexts`，含还没存下去的草稿，
+ * 同 `workTextOf` 的 `chapters`）；其余几张表直接是 `planWork` 上的（章钉的时刻已经合并了作者重新钉过的那一份）。
+ *
+ * 提出来是为了合同（采纳搬到后端第 1 批，`contracts/adopt-cases.json`）：用例里的作品是 `GET /work` 那一份，撤回、记录那两段拿它转成
+ * `UndoWork` 再判，同 `cases` 那一段拿 `workTextOf(work, {})`。~~`ChangeListTab` 里内联的 `useMemo`~~：测试照着再拼一份，和屏幕上这一份
+ * 迟早不一样（同 `workTextOf` 抬头那一段）。`chapterTexts` 不给就是各章已存的正文。
+ */
+export function undoWorkOf(
+  planWork: Work,
+  chapterTexts: Record<string, string> = Object.fromEntries(planWork.chapters.map((item) => [item.id, item.text])),
+): UndoWork {
+  return {
+    chapterTexts,
+    chapters: planWork.chapters,
+    timeNodes: planWork.timeNodes,
+    lines: planWork.lines,
+    nodes: planWork.nodes,
+    concepts: planWork.concepts,
+    relations: planWork.relations,
+    // 稿子那一族要看的另外三张（§3.2）。同样直接是 `planWork` 上的那几份，不新取数据。
+    volumes: planWork.volumes,
+    materials: planWork.materials,
+    writingRules: planWork.writingRules,
+    // 撤回「书名修改」要比现在的书名（F 单）。
+    title: planWork.title,
+    // 撤回「改字段值」要问那几格还在不在卡现在的分类里、叫什么、是什么类型（C2）。
+    cardCategories: planWork.cardCategories,
+    // 笔记那 8 类（G 单）：撤回要比正文、所在文件夹，删文件夹要问里面空不空。
+    notes: planWork.notes,
+    noteFolders: planWork.noteFolders,
+  };
+}
+
+/**
  * live 预览开着时，把这条对话**每一条**提议的批阅入口登记给 live 卡抬头（~~胶囊~~）——一张卡都不画（CONTROL 2026-09-23
  * 返修 R1）。
  *
@@ -3637,31 +3671,8 @@ function ChangeListTab({
   const globalLock = session.globalLock;
   const work = useMemo<WorkText>(() => workTextOf(planWork, drafts, globalLock), [planWork, drafts, globalLock]);
 
-  // 撤回判定（与采纳记录）要看的整张表（BU-F，`changeList.ts` 的 `UndoWork`）。章正文就是上面那一份——屏幕上的字，
-  // 含还没存下去的草稿；其余几张表直接是 `planWork` 上的（章钉的时刻已经合并了作者重新钉过的那一份）。
-  const undoWork = useMemo<UndoWork>(
-    () => ({
-      chapterTexts: work.chapters,
-      chapters: planWork.chapters,
-      timeNodes: planWork.timeNodes,
-      lines: planWork.lines,
-      nodes: planWork.nodes,
-      concepts: planWork.concepts,
-      relations: planWork.relations,
-      // 稿子那一族要看的另外三张（§3.2）。同样直接是 `planWork` 上的那几份，不新取数据。
-      volumes: planWork.volumes,
-      materials: planWork.materials,
-      writingRules: planWork.writingRules,
-      // 撤回「书名修改」要比现在的书名（F 单）。
-      title: planWork.title,
-      // 撤回「改字段值」要问那几格还在不在卡现在的分类里、叫什么、是什么类型（C2）。
-      cardCategories: planWork.cardCategories,
-      // 笔记那 8 类（G 单）：撤回要比正文、所在文件夹，删文件夹要问里面空不空。
-      notes: planWork.notes,
-      noteFolders: planWork.noteFolders,
-    }),
-    [work, planWork],
-  );
+  // 撤回判定（与采纳记录）要看的整张表（`undoWorkOf`）。章正文就是上面那一份——屏幕上的字，含还没存下去的草稿。
+  const undoWork = useMemo<UndoWork>(() => undoWorkOf(planWork, work.chapters), [work, planWork]);
 
   // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
   // 让下面那句落差提醒指着一个不存在的时刻。
