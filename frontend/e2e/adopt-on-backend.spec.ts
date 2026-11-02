@@ -155,14 +155,16 @@ test("作者自己点删章的「应用」：弹删章影响框；按取消什�
   });
   await apply.click();
   await expect.poll(() => asked.length, { timeout: 10_000 }).toBe(1);
-  expect(asked[0]).toContain("删除「");
-  expect(asked[0]).toContain("个节拍会跟着删掉");
   await page.waitForLoadState("networkidle");
+  // 先断「什么都没发」，框里那几个字放后面：框挪回调后端之后再问，章已经删了、框里没有「个节拍会跟着删掉」，~~框里的字那一句排在前面~~就先红在
+  // 那一句上，看不出 adopt 到底发没发（一道闸挡在另一道前面）。
   expect(sent.filter((one) => one.path === "/change-items/adopt")).toEqual([]);
   expect(sent.filter((one) => one.method === "POST" && one.path === "/history")).toEqual([]);
   expect(await historyCount(world, "before-apply")).toBe(pointsBefore);
   expect(await chapterIds(world)).toContain("c4");
   await expect(apply).toBeVisible();
+  expect(asked[0]).toContain("删除「");
+  expect(asked[0]).toContain("个节拍会跟着删掉");
 
   page.once("dialog", (dialog) => void dialog.accept());
   await apply.click();
