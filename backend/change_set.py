@@ -273,6 +273,15 @@ def _create_tables(conn: sqlite3.Connection) -> None:
           payload_json TEXT NOT NULL,
           saved_at TEXT NOT NULL
         );
+        -- 采纳搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 5.1，CONTROL 11-01 定：认 revision）：给这个变更集打过的「应用变更前」
+        -- 那个点，和打点那一刻作品的 revision。点打了、写没成、作者再点一次时，revision 没变就沿用这一个（`adopt._point_for`）。
+        -- 同上一张：只加一张表、不升版本号、不写外键（理由同上）；老书打开时这一句把它建上。
+        CREATE TABLE IF NOT EXISTS adopt_point (
+          set_id TEXT PRIMARY KEY,
+          version_id TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
         """
     )
 
@@ -1982,8 +1991,10 @@ def _check_rule_title_application(
 
 def update_status(
     package: str | Path, item_id: str, status: str, application: Any = None,
-    outcome_note: str | None | object = _UNSET,
+    outcome_note: str | None | object = _UNSET, *, require_pending: bool = False,
 ) -> dict[str, Any]:
+    """记一条的结论。`require_pending`（采纳搬到后端那一路，`adopt.adopt_items`）：只认还待处理的——同 `reject_if_pending`，`UPDATE … WHERE
+    status='pending'`；作者那边刚好先拿了主意，一个字不动、抛 `ProposalNotPending`。不带它是作者 `PATCH …/status` 那一路，照旧后写的赢。"""
     if status not in STATUSES or status == "reverted":
         raise ValueError("invalid change item status")
     if application is not None:
@@ -2159,7 +2170,15 @@ def update_status(
                 tombstone = get(str(package), application["tombstoneId"])
                 if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:
                     raise ChangeApplicationError("bad_application")
-            conn.execute("UPDATE change_item SET status=?, application_json=?, adopted_at=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?", (status, _json(application) if application is not None else None, _now(), note_sql, item_id))
+            written = conn.execute(
+                "UPDATE change_item SET status=?, application_json=?, adopted_at=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?"
+                + (" AND status='pending'" if require_pending else ""),
+                (status, _json(application) if application is not None else None, _now(), note_sql, item_id),
+            ).rowcount
+            if written != 1:
+                conn.rollback()
+                now = conn.execute("SELECT status FROM change_item WHERE id=?", (item_id,)).fetchone()
+                raise _not_pending("missing" if now is None else str(now[0]), "记成已采纳")
         else:
             # 作者照这一条（自动拒掉的那一版也一样）重新拿了主意：「是谁拒的」那一格跟着清掉，撤销那一次采纳时不再把它放回来。
             conn.execute("UPDATE change_item SET status=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?", (status, note_sql, item_id))

@@ -1338,7 +1338,8 @@ def _decide_model() -> Any:
     """Deterministic model for the AI-decide browser e2e (author 2026-10-11: AI 照作者的话采纳 / 拒绝之前的提议).
 
     - 作者那句话里有「不要」「太差」：从开场「还在待定的提议」那一段（``agent._pending_with_ids``）取第一条的 id，调 ``decide_proposals`` 拒绝；
-    - 有「可以」「就这个」：同样取 id，调 ``decide_proposals`` 采纳（前端照点「应用」那条路写进作品，后端等到 ``adopted`` 才回）；
+    - 有「可以」「就这个」：同样取 id，调 ``decide_proposals`` 采纳。类在 ``contracts/adopt-on-backend.json`` 里的（删章……）后端在工具里自己
+      写进作品（``adopt.adopt_items``，单子 order-be-adopt-b1）；别的类照旧由前端照点「应用」那条路写进作品，后端等到 ``adopted`` 才回；
     - 别的：在第 3 章提一处正文改写（``CAROUSEL_EDITS`` 第一处）。
 
     工具回来之后那一次：``decide_proposals`` 回的那几句话原样说出来（浏览器里看得见后端真等到的是哪一句），别的工具说一句收尾。

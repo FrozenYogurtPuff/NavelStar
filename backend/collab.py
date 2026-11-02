@@ -1149,6 +1149,9 @@ def _delete_proposals(conn: sqlite3.Connection, tables: set[str], where: str, pa
             "DELETE FROM change_item_original WHERE item_id IN "
             f"(SELECT id FROM change_item WHERE set_id IN ({_marks(len(set_ids))}))", set_ids,
         )
+    if "adopt_point" in tables:
+        # 采纳那一路给这几组打过的「应用变更前」那个点记在哪（`change_set.adopt_point`，同上不写外键）。历史点本身留着，同删一轮不动书。
+        conn.execute(f"DELETE FROM adopt_point WHERE set_id IN ({_marks(len(set_ids))})", set_ids)
     conn.execute(f"DELETE FROM change_item WHERE set_id IN ({_marks(len(set_ids))})", set_ids)
     conn.execute(f"DELETE FROM change_set WHERE id IN ({_marks(len(set_ids))})", set_ids)
     return len(items)
