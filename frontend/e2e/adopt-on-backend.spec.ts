@@ -53,6 +53,7 @@ const round = (page: Page, index: number): Locator => sidebar(page).locator(`art
 const cards = (page: Page, index: number): Locator => round(page, index).locator("[data-proposed-item-id] li[data-fold-block]");
 const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对这一章说点什么" });
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
+const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
 
 type BookRow = { chapters: { id: string; title: string; text: string; beats: { id: string; title: string }[] }[] };
 async function book(world: World): Promise<BookRow> {
@@ -214,6 +215,25 @@ async function holdSave(page: Page, pattern: string, method: string) {
   return { release, held, calls };
 }
 
+/**
+ * 从这一刻起页面上出现过的每一条失败横条（`role="alert"`）的字，收掉了也记着。~~到最后数 `getByRole("alert")` 是 0~~：那一笔 404 照通用失败
+ * 收场时横条会挂上，可排在它后面的那一笔被「不再发出去」那一道短路当成功收了、横条跟着收掉，数的时候已经没了（刀：拿掉认 404 那一句，最后那一数照绿）。
+ */
+async function watchAlerts(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __alerts: string[] }).__alerts = seen;
+    const note = () =>
+      document.querySelectorAll('[role="alert"]').forEach((one) => {
+        const text = one.textContent ?? "";
+        if (!seen.includes(text)) seen.push(text);
+      });
+    note();
+    new MutationObserver(note).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { __alerts: string[] }).__alerts);
+}
+
 test("10.2 章：AI 删掉的那一章上作者刚打、还没存的字留在屏幕上，能选中复制；抬头那一句在；那一笔回 404 不出横条、不重试", async ({ page, world }) => {
   test.setTimeout(180_000);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -237,6 +257,7 @@ test("10.2 章：AI 删掉的那一章上作者刚打、还没存的字留在屏
   await page.keyboard.type(first);
   await save.held;
   await page.keyboard.type(second);
+  const alerts = await watchAlerts(page);
   round.release();
 
   // AI 在后端删了 c3，页面接书：章树里没了，屏幕上留着作者那一份。
@@ -252,6 +273,11 @@ test("10.2 章：AI 删掉的那一章上作者刚打、还没存的字留在屏
   const kept = notice.locator("[data-held-text]");
   await expect(kept).toContainText(typed);
   await expect(notice.locator("[data-unsaved]")).toContainText(typed);
+  // 截图在选中之前拍：这本书的选区和「没存进去」那一截是同一种黄，选中之后整框都是黄的，看不出标的是哪一截。也等顶栏那颗点落回「已保存」再拍
+  // （排在后面的那一笔短路收场之前是「保存中」，截下来像是还在存）。
+  await expect(saveStatus(page)).toHaveText("已保存");
+  await shoot(page, "held-chapter.png");
+  await shoot(notice, "held-chapter-notice.png");
   // 能选中：选那一框里的字，选区里就是它。
   await kept.selectText();
   expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toContain(typed);
@@ -261,12 +287,12 @@ test("10.2 章：AI 删掉的那一章上作者刚打、还没存的字留在屏
   expect(copied).toBe(await kept.textContent());
   expect(copied).toContain(typed);
   expect(copied.replace(typed, "")).toBe(saved);
-  // 没有失败横条；那一笔回 404 之后不再发（不重试，也没有后来那几个字的那一笔）。
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  // 没有失败横条（一闪就收的也算）；那一笔回 404 之后不再发（不重试，也没有后来那几个字的那一笔）。
   await page.waitForTimeout(1500);
+  expect(await alerts()).toEqual([]);
   expect(save.calls.count).toBe(1);
-  await shoot(page, "held-chapter.png");
-  await shoot(notice, "held-chapter-notice.png");
+  // 顶栏那颗点回到「已保存」：吞掉的那一笔、短路掉的那一笔都算收场了，不卡在「保存中」。
+  await expect(saveStatus(page)).toHaveText("已保存");
 
   await notice.getByRole("button", { name: "知道了" }).click();
   await expect(notice).toHaveCount(0);
@@ -293,6 +319,7 @@ test("10.2 节拍：AI 删掉的那个节拍上作者改了还没存的名字留
   await field.fill("拆开的信");
   await field.press("Enter");
   await save.held;
+  const alerts = await watchAlerts(page);
   round.release();
 
   const notice = page.locator('[data-held-beat="b5"]');
@@ -302,8 +329,10 @@ test("10.2 节拍：AI 删掉的那个节拍上作者改了还没存的名字留
   await expect.poll(() => save.calls.statuses, { timeout: 15_000 }).toEqual([404]);
   await expect(notice).toContainText("你改的名字还没存进去");
   await expect(notice.locator("[data-held-text]")).toHaveText("拆开的信");
-  await expect(page.getByRole("alert")).toHaveCount(0);
   await shoot(page, "held-beat.png");
+  await page.waitForTimeout(1500);
+  expect(await alerts()).toEqual([]);
+  await expect(saveStatus(page)).toHaveText("已保存");
 });
 
 test("混着一起采纳：一条删章（后端）+ 一条改章名（前端老路），「连同前面的一起同意」→ 两条都成、「应用变更前」的点只多一个", async ({ page, world }) => {
