@@ -3115,3 +3115,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - be：端口跟着运行文件夹走（`data/port.txt` → 缺省 23571 → 系统给；先探有没有人在听，mac/linux `SO_REUSEADDR`、Windows 不设，bind 后马上 listen；port.txt 跟着 data 走，备份 / 退回 / 数据迁移都带）；便携版 `data/`、`data/tmp` 0700（只在启动器，开发版 ./data 不碰）；作品包导出、整书 TXT 导出回包 no-store（只加头、不拆两步，量过再做一遍没坏处）；两份使用说明「二」加一句设置记在浏览器里。
   - fe：两处 store 听 `storage`（只认自己那把钥匙、重读过筛、不写回）；浮窗开没开 / 同卡标签名留本页（不然两页来回写）。
   - 门槛：be @cfaa2f1 PASS（pytest 4136 / vitest 7383 / e2e 569）七刀；be @8ba26a1 PASS（pytest 4153 / e2e 569）八刀、mac 冒烟 14 步端口始终 23571；fe @ecdc4cb e2e 1 红（all-kinds-adopt-undo:476，同 b78a89d 那次，repeat×20 两边绿）十二刀；CONTROL 演练 5ea6cc5 PASS（ruff 0 / mypy 0 / pytest 4153 / vitest 295·7393 / e2e 570），762de1a 只多说明 6 行。CONTROL 真书量内存撤回（最多卡那条对话 10 秒 20 次 <1ms），那 20 秒冻住不是它。8000 两分钟无写请求后快进；合后 8000 重载、TXT 导出回 no-store、5174 发新代码。
+- **11-02 合入 `4740aa3`（fe 两笔 6871a1e / 4740aa3，单子 order-fe-preview-lock）**：作者 11-01 问「预览改章节结构的提议时，下面的正文还能打字，要不要锁」，三选一选了「只锁打字会让提议作废的那几类」；看过两张截图后 11-02「全部同意」。只动前端。
+  - 锁的条件四条同时成立：live 正停在一条提议上（↗ 看历史修改那种本来就只读，不算）、它还待处理、它是「打字会作废」的那几类、屏幕上这一章是它动到的那一章。都从状态算，不另记（`liveTarget.ts` `typingVoids`、`liveMode.ts` `liveTypingLock`、`session.tsx` `typingLock`）。
+  - 锁的 6 类：拆章、合章、拆节拍、合节拍、改节拍范围、带范围的新添节拍（拆 / 合比的 `ChapterStructure` 含整章正文，节拍范围跟着打字挪，敲一个字就「原文已变」、没有「应用」）。改章名、挪章、删章等照样能写；67 类非文字族逐类有依据，表在 fe 报告里。
+  - 锁着：正文走现成 `readOnly`，正文上方按钮条和查找条不画，状态行粗字「预览提议」+ 按类一句（「要拆这一章 / 要合并这几章 / 要改节拍的范围……」+ 点「退出 live mode」接着写——这几类预览时屏幕上没有「退出预览」那颗，是 live 条最右的门图标）。
+  - 门槛 @4740aa3 PASS（ruff 过 / mypy 0 / pytest 4153 / verify 295·7491 / e2e 574，含 preview-lock 4 条）。刀三把：去掉「会作废」那一格 → 65 条 + e2e 改章名反面红；去掉 readOnly → 4 条 + e2e 拆 / 合 / 范围三条红在「正文里打进了字」；去掉「还待处理」→ 2 条红。只动前端，没等 8000 静。
