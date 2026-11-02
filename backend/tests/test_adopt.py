@@ -532,6 +532,29 @@ def test_a_write_that_skips_the_lock_and_lands_between_the_write_and_the_record_
     assert item is not None and item["status"] == "rejected" and item["application"] is None
 
 
+def test_a_write_from_outside_the_lock_inside_the_record_step_is_caught_by_the_conditional_update(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """「只认 pending」的两道：`update_status` 开头先看现状，再是 `UPDATE … AND status='pending'`。后一道管的是开头那一下读完、真改之前那一点
+    空当——一笔不经锁的写（另一个进程开着同一本书）恰好落在这里。删除类在这两步之间要读一次墓碑（核记录里的墓碑对不对），就在那一下插进
+    那一笔：带条件写一个字不动，照实回 `record_failed`，那一个不被盖掉。"""
+    from backend import tombstone as tombstone_module
+
+    item_id = _propose(seeded, "chapter.remove")
+    real_get = tombstone_module.get
+
+    def get_and_someone_rejects(package: str, tombstone_id: str) -> Any:
+        found = real_get(package, tombstone_id)
+        update_status(package, item_id, "rejected")
+        return found
+
+    monkeypatch.setattr(tombstone_module, "get", get_and_someone_rejects)
+    one = adopt.adopt_items(seeded, None, [item_id], by="author").results[0]
+    assert (one.outcome, one.code) == ("refused", "record_failed"), one
+    item = get_item(seeded, item_id)
+    assert item is not None and item["status"] == "rejected" and item["application"] is None
+
+
 def _while_adopting(seeded: Path, monkeypatch: pytest.MonkeyPatch, act: Callable[[str], Any]) -> tuple[str, adopt.AdoptOutcome, dict[str, Any]]:
     """后端采纳一条删章；写书那一下，另一个线程做 `act(条目 id)`（作者那边的一笔），给它 1 秒。拿采纳锁的写这 1 秒里进不来，要等这一趟走完。
     回（条目 id，采纳的结局，{"early": act 是不是在采纳走完之前就做完了, "answer": act 的回包}）。"""
