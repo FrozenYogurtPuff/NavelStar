@@ -3377,8 +3377,9 @@ function SessionState({
     if (decisions.length === 0) return Promise.resolve(NO_TALLY);
     setAiAdoptingCount((count) => count + 1);
     // 替身拍的里头有后端已经采纳了的（名单里的类）：先把新的书接进来，再照剩下的那几条去按（按的那几条判的是后端写过之后那一份）。
+    // 接完书叫一声「做了决定」：挂着的几张卡跟着重读清单（替身那一步不经过工具结果，`activity` 不涨——不叫，卡还说待处理、照新的书判成失败）。
     const landed = decisions.some((one) => one.result?.adopted === true)
-      ? landRemoteWorkRef.current("ai", settledMarksRef.current).then(() => undefined)
+      ? landRemoteWorkRef.current("ai", settledMarksRef.current).then(() => setChangeDecisionCount((seen) => seen + 1))
       : Promise.resolve();
     const settled = aiQueueRef.current.then(() => landed).then(() =>
       settleAutoDecisions(

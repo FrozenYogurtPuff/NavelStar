@@ -1953,6 +1953,8 @@ function SettledItem({
               {outcomeNote}
             </p>
           )}
+          {/* 作者按下去那一刻它已经有了结论（`noteDecided`）：重读之后这张卡是那个结论，那一下没记上的话还在这里。 */}
+          {actions.refused[item.id] !== undefined && <p className={WARN_NOTE}>{actions.refused[item.id]}</p>}
         </>
       }
       footer={
@@ -2791,6 +2793,12 @@ export function ChangeListPanel({
     if (resolve !== null) resolve(ok, why);
   };
   /**
+   * 这一条已经有结论了（后端 409 `not_pending`：「已经有结论了（已采纳）」，CONTROL 11-02 转 be 那一笔起凡是改待处理条目的写都拿采纳锁、只认待处理）：
+   * 卡上照后端那一句、接着说这一次怎么了；清单照常重读，卡跟着换成那个结论。不挂「清单没读出来」那一档。
+   */
+  const noteDecided = (itemId: string, detail: string, what: string) =>
+    setRefused((prev) => ({ ...prev, [itemId]: `${bareWhy(detail, "已经有结论了")}，${what}。` }));
+  /**
    * 渲染时抄一份最新的。链是一条跨了好几次往返的异步流程，闭包里那份 `work` 在它
    * 走到第二条的时候早就旧了——而**第二条的判定必须对着第一条写完之后的作品算**，
    * 那正是这一整条链存在的理由。
@@ -3395,7 +3403,10 @@ export function ChangeListPanel({
     });
     void (async () => {
       const patched = await setChangeItemStatus(awaiting.itemId, "adopted", { application: application ?? undefined });
-      if (!patched.ok) setFailure(patched.failure.detail);
+      // 写进作品之后、记账之前这一条已经有了结论（AI 那一路先拍了板，后端回 409 `not_pending`）：作品是这一头改的，清单上记的是别的结论——照实说，同 `STRANDED`。
+      if (!patched.ok && patched.failure.kind === "not_pending") {
+        noteDecided(awaiting.itemId, patched.failure.detail, "作品已经照这一条改了，清单上没记成已采纳");
+      } else if (!patched.ok) setFailure(patched.failure.detail);
       // 先把自己这一趟发出去、再报「做了决定」：其余几张卡听到那一下重读时，这一趟正在路上，它们搭它（`afterWrite`）。
       const reading = reload(afterWrite(patched.ok));
       if (patched.ok) onDecision?.();
@@ -3438,7 +3449,9 @@ export function ChangeListPanel({
       let end: AdoptEnd = { ok: false, why: "放弃没有落定" };
       try {
         const patched = await setChangeItemStatus(item.id, "rejected");
-        if (!patched.ok) setFailure(patched.failure.detail);
+        // 已经有结论了（AI / 替身 / 另一张卡先拍了板，后端回 409 `not_pending`）：照卡上说一句、重读，不当清单读不出来（~~`setFailure`~~ 整格换成「清单没读出来」）。
+        if (!patched.ok && patched.failure.kind === "not_pending") noteDecided(item.id, patched.failure.detail, "这一次「放弃」没有记上");
+        else if (!patched.ok) setFailure(patched.failure.detail);
         end = patched.ok ? { ok: true } : { ok: false, why: patched.failure.detail };
         const reading = reload(afterWrite(patched.ok));
         if (patched.ok) onDecision?.();

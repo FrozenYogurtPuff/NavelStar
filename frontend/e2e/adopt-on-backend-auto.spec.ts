@@ -62,7 +62,7 @@ test("替身采纳一条删章：后端在回包之前就删了，页面接上�
   await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
   const [[itemId]] = await proposeToolRounds(world, {
     threadId: THREAD,
-    chapterId: "c2",
+    chapterId: "c6",
     rounds: [[{ tool: "propose_chapter", args: { action: "remove", id: "c4", rationale: "替身那一路的删章" } }]],
   });
   const dialogs: string[] = [];
@@ -75,7 +75,8 @@ test("替身采纳一条删章：后端在回包之前就删了，页面接上�
 
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
-  await tree(page).getByText("名册", { exact: true }).click();
+  // 「名册」既是章名又是第 1 章里一个节拍的名字：钉在「对质」上。
+  await tree(page).getByText("对质", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(seededCard(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 30_000 });

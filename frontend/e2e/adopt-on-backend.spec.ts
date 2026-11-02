@@ -52,7 +52,7 @@ const tree = (page: Page): Locator => page.getByRole("complementary").first();
 const round = (page: Page, index: number): Locator => sidebar(page).locator(`article[data-round-index="${index}"]`);
 const cards = (page: Page, index: number): Locator => round(page, index).locator("[data-proposed-item-id] li[data-fold-block]");
 const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对这一章说点什么" });
-const editor = (page: Page): Locator => page.locator('[data-plain-manuscript] [contenteditable]').first();
+const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
 
 type BookRow = { chapters: { id: string; title: string; text: string; beats: { id: string; title: string }[] }[] };
 async function book(world: World): Promise<BookRow> {
@@ -84,6 +84,7 @@ async function say(page: Page, words: string, answer: string | RegExp) {
   await expect(sidebar(page).getByText(answer).first()).toBeVisible({ timeout: 45_000 });
 }
 
+/** 站到这一章（对话钉在它上面）。删章那几条钉在「对质」上：「名册」既是章名又是第 1 章里一个节拍的名字，章树里认出两处。 */
 async function openChapter(page: Page, title: string) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
@@ -109,14 +110,14 @@ test("AI 删章：「可以，就这个」→ 卡「已采纳」、章树里没�
     else void dialog.dismiss();
   });
   const sent = watchRequests(page);
-  await openChapter(page, "名册");
+  await openChapter(page, "对质");
   await say(page, "把「南市」这一章删掉", "提好了。");
   const card = cards(page, 0).first();
   await expect(card.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
   expect(await chapterIds(world)).toContain("c4");
   await expect(tree(page).getByText("南市", { exact: true })).toHaveCount(1);
 
-  await say(page, "可以，就这个", /删掉了「.*南市」/);
+  await say(page, "可以，就这个", /已采纳：删掉了章节「[^」]*南市」/);
   await expect(card).toContainText("已采纳", { timeout: 15_000 });
   await expect(tree(page).getByText("南市", { exact: true })).toHaveCount(0, { timeout: 15_000 });
   expect(await chapterIds(world)).not.toContain("c4");
@@ -138,7 +139,7 @@ test("AI 删章：「可以，就这个」→ 卡「已采纳」、章树里没�
 
 test("作者自己点删章的「应用」：弹删章影响框；按取消什么都不发（没有 adopt、没有 POST /history）；按确定能删成，走后端那一份", async ({ page, world }) => {
   test.setTimeout(180_000);
-  await openChapter(page, "名册");
+  await openChapter(page, "对质");
   await say(page, "把「南市」这一章删掉", "提好了。");
   const card = cards(page, 0).first();
   const apply = card.getByRole("button", { name: "应用" });
@@ -254,9 +255,12 @@ test("10.2 章：AI 删掉的那一章上作者刚打、还没存的字留在屏
   // 能选中：选那一框里的字，选区里就是它。
   await kept.selectText();
   expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toContain(typed);
-  // 能复制：那颗复制钮把屏幕上那一份整章放进剪贴板。
+  // 能复制：那颗复制钮把屏幕上那一份整章放进剪贴板（就是框里那一份，打的字在里面，原来存着的那几段一段不少）。
   await notice.getByRole("button", { name: "复制这一章屏幕上的全文" }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${saved}${typed}`);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toBe(await kept.textContent());
+  expect(copied).toContain(typed);
+  expect(copied.replace(typed, "")).toBe(saved);
   // 没有失败横条；那一笔回 404 之后不再发（不重试，也没有后来那几个字的那一笔）。
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.waitForTimeout(1500);
@@ -273,17 +277,19 @@ test("10.2 节拍：AI 删掉的那个节拍上作者改了还没存的名字留
   await openChapter(page, "青绫纸");
   await say(page, "把节拍「未拆的信」删掉", "提好了。");
   await expect(cards(page, 0).first().getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
+  // 那一轮提完就进了 live mode：画着影子的时候章树上改不动节拍名（`confirmRename` 那一道），先退出来。
+  const exitLive = page.getByRole("button", { name: "退出 live mode" });
+  if (await exitLive.isVisible()) await exitLive.click();
 
   const round = await holdRound(page);
   await composer(page).fill("可以，就这个");
   await page.getByRole("button", { name: "发送" }).click();
   await round.held;
   const save = await holdSave(page, "**/api/beats/b5", "PATCH");
-  // 左栏那一拍双击改名，回车落定（改名走合并器，停手之后发）。
-  const beat = tree(page).getByText("未拆的信", { exact: true });
-  await beat.click();
-  await beat.dblclick();
-  const field = tree(page).getByRole("textbox").first();
+  // 左栏那一拍点字数那一格就是选中并改名（拍名那一格这时是「在协作栏里看提议」），回车落定（改名走合并器，停手之后发）。
+  // 悬停时那颗锁压在字数那一格上（抢点击），直接派一次点击给字数那一格。
+  await tree(page).getByRole("button", { name: /^节拍「未拆的信」字数/ }).dispatchEvent("click");
+  const field = tree(page).getByRole("textbox", { name: "节拍「未拆的信」名称" });
   await field.fill("拆开的信");
   await field.press("Enter");
   await save.held;
@@ -303,14 +309,14 @@ test("10.2 节拍：AI 删掉的那个节拍上作者改了还没存的名字留
 test("混着一起采纳：一条删章（后端）+ 一条改章名（前端老路），「连同前面的一起同意」→ 两条都成、「应用变更前」的点只多一个", async ({ page, world }) => {
   test.setTimeout(180_000);
   const sent = watchRequests(page);
-  await openChapter(page, "名册");
+  await openChapter(page, "对质");
   await say(page, "把「南市」这一章删掉，再把「入司」改名叫「入夜」", "提好了。");
   await expect(cards(page, 0)).toHaveCount(2, { timeout: 15_000 });
   const pointsBefore = await historyCount(world, "before-apply");
 
-  await expect(page.getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "进入 live mode" }).click();
-  const capsule = page.locator("[data-live-capsule]");
+  // 那一轮提完就进了 live mode（胶囊停在第 1 处）。
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await expect(capsule.locator("[data-live-count]")).toHaveText("1/2", { timeout: 30_000 });
   await capsule.getByRole("button", { name: "下一处", exact: true }).click();
   await expect(capsule.locator("[data-live-count]")).toHaveText("2/2");
   page.once("dialog", (dialog) => void dialog.accept());

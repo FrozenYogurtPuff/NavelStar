@@ -42,7 +42,12 @@ function item(overrides: Partial<ChangeItemView>): ChangeItemView {
 }
 
 /** 清单那几条读、写的后端：条目是服务端的事实，后端（假的那几只手、老路的 PATCH）改了它，重读回来看得见。 */
-function backend(items: ChangeItemView[], tombstones: Record<string, unknown> = {}): Sent[] {
+function backend(
+  items: ChangeItemView[],
+  tombstones: Record<string, unknown> = {},
+  /** 给了：`PATCH …/status` 回 409 `not_pending`，那一条照它记成这个结论（作者按下去之前 AI 已经拍了板）。 */
+  decidedFirst?: ChangeItemView["status"],
+): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
@@ -57,6 +62,11 @@ function backend(items: ChangeItemView[], tombstones: Record<string, unknown> = 
       if (url.includes("/tombstones/")) {
         const found = Object.entries(tombstones).find(([key]) => url.endsWith(`/tombstones/${key}`));
         return found === undefined ? json({ error: "not_found", detail: "没有" }, 404) : json(found[1]);
+      }
+      if (method === "PATCH" && url.endsWith("/status") && decidedFirst !== undefined) {
+        const target = items.find((one) => url.includes(`/change-items/${one.id}/`));
+        if (target !== undefined) target.status = decidedFirst;
+        return json({ error: "not_pending", detail: "已经有结论了（已采纳）" }, 409);
       }
       if (method === "PATCH" && url.endsWith("/status")) {
         const target = items.find((one) => url.includes(`/change-items/${one.id}/`));
@@ -420,5 +430,23 @@ describe("撤回名单里的那一条：后端一趟做完（第七节）", () =
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
     expect(items[0].status).toBe("adopted");
+  });
+});
+
+/*
+  be 7362b16 起改待处理条目的写一律拿按书的采纳锁、只认待处理：对已经有结论的条目 `PATCH …/status` 回 409 `not_pending`（「已经有结论了（已采纳）」），
+  不再后写的赢。作者点「放弃」正好落在 AI 采纳之后就撞上这一下：卡上照那一句说、清单重读，不当成清单读不出来。
+*/
+describe("按下去那一刻它已经有了结论（409 not_pending）", () => {
+  it("点「放弃」时 AI 已经采纳了：卡上说「已经有结论了（已采纳），这一次「放弃」没有记上」，重读之后卡是已采纳；不挂「清单没读出来」", async () => {
+    const items = [item({ id: "i1", kind: "beat.remove", target: { beatId: "b1" }, payload: { beatId: "b1" }, base: { chapterId: "c1", title: "等信" } })];
+    backend(items, {}, "adopted");
+    const { remote, calls } = hands(items);
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    expect(await screen.findByText("已经有结论了（已采纳），这一次「放弃」没有记上。")).toBeTruthy();
+    await waitFor(() => expect(document.querySelector("[data-card-status]")?.getAttribute("data-card-status")).toBe("adopted"));
+    expect(screen.queryByText("清单没读出来")).toBeNull();
   });
 });
