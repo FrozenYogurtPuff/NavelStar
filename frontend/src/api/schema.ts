@@ -1200,6 +1200,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/change-items/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Change Items Adopt */
+        post: operations["post_change_items_adopt_change_items_adopt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-items/{item_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Change Item Undo */
+        post: operations["post_change_item_undo_change_items__item_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/change-items/{item_id}/payload": {
         parameters: {
             query?: never;
@@ -2394,6 +2428,104 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AdoptBody
+         * @description 卡上「应用」那一路（`POST /change-items/adopt`）。前端逐条调，`batch` 给这一趟剩下的那几条（只拿来给「应用变更前」那个点起名字）。
+         */
+        AdoptBody: {
+            /**
+             * Itemids
+             * @description 按先后逐条采纳；一条不成就停，前面写成的不回滚。
+             */
+            itemIds: string[];
+            /**
+             * Seen
+             * @description 按条目 id：按下那一刻卡上是哪一种。没给的那一条当 ready 看（最严的那一档）。
+             */
+            seen?: {
+                [key: string]: components["schemas"]["AdoptSeen"];
+            } | null;
+            /**
+             * Batch
+             * @description 这一趟要应用的那几条（从这一条起还没走的）；不给就是 itemIds。
+             */
+            batch?: string[] | null;
+        };
+        /**
+         * AdoptResponse
+         * @description `POST /change-items/adopt`：按 `itemIds` 的先后逐条做，一条不成就停，前面写成的不回滚（同「一起采纳」）。
+         */
+        AdoptResponse: {
+            /**
+             * Results
+             * @description 走到的那几条，先后同 itemIds；停下那一条是最后一条，后面没走的不在里面。
+             */
+            results: components["schemas"]["AdoptResult"][];
+            /**
+             * Stoppedat
+             * @description 停在 itemIds 的第几条（从 0 数，就是 results 最后那一条）；全成了是 null。
+             */
+            stoppedAt: number | null;
+            /**
+             * Revision
+             * @description 这一趟走完以后作品的 revision。
+             */
+            revision: number;
+            /**
+             * Historyversionid
+             * @description 这一趟打的、或沿用的「应用变更前」那个历史点；一条都没走到写书那一步是 null。
+             */
+            historyVersionId: string | null;
+        };
+        /**
+         * AdoptResult
+         * @description 一趟采纳里的一条。
+         */
+        AdoptResult: {
+            /** Itemid */
+            itemId: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "adopted" | "refused";
+            /**
+             * Code
+             * @description 没采纳成时是哪一种；采纳成了是 null。
+             */
+            code: ("missing" | "other_thread" | "not_pending" | "not_on_backend" | "locked" | "readonly" | "migration_busy" | "package_switched" | "target_missing" | "ambiguous" | "unrecognised" | "stale" | "no_point" | "write_failed" | "record_failed") | null;
+            /**
+             * Why
+             * @description 没采纳成时给作者看的那一句；采纳成了是 null。
+             */
+            why: string | null;
+            /** @description 这一条现在的样子（采纳成了就是已采纳那一份）；提议不见了是 null。 */
+            item: components["schemas"]["ChangeItemView"] | null;
+        };
+        /**
+         * AdoptSeen
+         * @description 作者按下「应用」那一刻卡上是哪一种（设计 2.2）：后端照它重判，取代前端的 `applyNow`。
+         *
+         *     后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「仍然应用」），这里是 `ready` 就不写、回 `stale`；
+         *     `ambiguous` 只在这里也是 `ambiguous`、带着作者指的第几处、而且那一章正文的指纹没变时，照那一处写。
+         */
+        AdoptSeen: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "ready" | "drifted" | "ambiguous";
+            /**
+             * Occurrence
+             * @description ambiguous：作者指的是同一章里第几处（从 0 数，按在正文里的先后）。
+             */
+            occurrence?: number | null;
+            /**
+             * Texthash
+             * @description ambiguous：按下那一刻那一章正文的 sha256（UTF-8，十六进制小写）。
+             */
+            textHash?: string | null;
+        };
+        /**
          * AgentAutoStep
          * @description 读对话时挂在一轮后面的替身那一步（`collab.auto_step`）：成了的 `next` 有值、`error` 是 `null`；出错的反过来。
          */
@@ -2811,6 +2943,9 @@ export interface components {
         /**
          * AutoStepDecision
          * @description 替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。
+         *
+         *     采纳搬到后端（设计 4.3）：类在 `contracts/adopt-on-backend.json` 里的采纳，后端回包之前就做了（`adopt.adopt_items(by="auto")`），结局在
+         *     `result`；前端不再替它按，照 `result` 把书接进来。`result` 是 `null` 的（放弃、名单外的类）照旧由前端去做。记进对话的那一份不带 `result`。
          */
         AutoStepDecision: {
             /** Itemid */
@@ -2820,6 +2955,8 @@ export interface components {
              * @enum {string}
              */
             decision: "adopt" | "reject";
+            /** @description 后端已经做了的那一条采纳的结局（同 POST /change-items/adopt 的一条）；null = 前端照旧去做。 */
+            result?: components["schemas"]["AdoptResult"] | null;
         };
         /**
          * AutoStepDropped
@@ -5829,6 +5966,39 @@ export interface components {
             }[];
         };
         /**
+         * UndoResponse
+         * @description `POST /change-items/{id}/undo`：判 → 打「撤回变更前」的点 → 写回 → 条目回到待处理，一趟做完。
+         */
+        UndoResponse: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "reverted" | "refused";
+            /**
+             * Code
+             * @description 没撤回成时是哪一种；撤回成了是 null。
+             */
+            code: ("missing" | "not_adopted" | "no_application" | "not_on_backend" | "modified" | "locked" | "readonly" | "migration_busy" | "package_switched" | "no_point" | "write_failed" | "record_failed") | null;
+            /**
+             * Why
+             * @description 没撤回成时给作者看的那一句；撤回成了是 null。
+             */
+            why: string | null;
+            /** @description 这一条现在的样子（撤回成了就是回到待处理那一份）；提议不见了是 null。 */
+            item: components["schemas"]["ChangeItemView"] | null;
+            /**
+             * Revision
+             * @description 走完以后作品的 revision。
+             */
+            revision: number;
+            /**
+             * Historyversionid
+             * @description 打的「撤回变更前」那个历史点；没走到写回那一步是 null。
+             */
+            historyVersionId: string | null;
+        };
+        /**
          * UpdateResult
          * @description 最近一次升级的结果（本地更新包自动升级，`backend/updater.py` 写在 `data/update-result.json`）：``upgraded`` 升级成功 / ``rolled_back``
          *     没成功、已回到旧版本 / ``unused`` update 文件夹里的包没用上；从哪个版本（``fromVersion``）到哪个版本（``toVersion``）、为什么、什么时候、作者看过没有。
@@ -8505,6 +8675,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreStructureResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_change_items_adopt_change_items_adopt_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdoptBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_change_item_undo_change_items__item_id__undo_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoResponse"];
                 };
             };
             /** @description Validation Error */

@@ -385,6 +385,11 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/change-items/{item_id}/reject-versions"): ("RejectVersionsResponse", {"count", "items"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),
         ("post", "/change-items/{item_id}/restore-structure"): ("RestoreStructureResponse", {"revision", "restored"}),
+        # 采纳 / 撤回搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 3.1、第七节）：卡上「应用」那一路。
+        ("post", "/change-items/adopt"): ("AdoptResponse", {"results", "stoppedAt", "revision", "historyVersionId"}),
+        ("post", "/change-items/{item_id}/undo"): (
+            "UndoResponse", {"outcome", "code", "why", "item", "revision", "historyVersionId"}
+        ),
         # 设定卡的分类清单（作者 10-06）：一条轻读（建卡 / 换分类 / 删卡之后前端只读它）和作者在「分类」里的四样写入。
         ("get", "/card-categories"): ("CardCategories", {"cardCategories"}),
         ("post", "/card-categories"): ("CardCategoryCreated", {"revision", "id"}),

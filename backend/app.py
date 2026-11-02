@@ -191,6 +191,8 @@ from .plan_request_models import (
     TextRefPatch,
 )
 from .response_models import (
+    AdoptResponse,
+    AdoptResult,
     AiDecisionReport,
     AiModeState,
     BeatDeletionResponse,
@@ -249,6 +251,7 @@ from .response_models import (
     TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
+    UndoResponse,
     UpdateSeenResponse,
     UpdateStatus,
     WordExtractResponse,
@@ -1038,10 +1041,16 @@ class AgentRoundAuto(ResponseModel):
 
 
 class AutoStepDecision(ResponseModel):
-    """替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。"""
+    """替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。
+
+    采纳搬到后端（设计 4.3）：类在 `contracts/adopt-on-backend.json` 里的采纳，后端回包之前就做了（`adopt.adopt_items(by="auto")`），结局在
+    `result`；前端不再替它按，照 `result` 把书接进来。`result` 是 `null` 的（放弃、名单外的类）照旧由前端去做。记进对话的那一份不带 `result`。"""
 
     item_id: str
     decision: Literal["adopt", "reject"]
+    result: AdoptResult | None = Field(
+        default=None, description="后端已经做了的那一条采纳的结局（同 POST /change-items/adopt 的一条）；null = 前端照旧去做。",
+    )
 
 
 class AutoStepDropped(ResponseModel):
@@ -1279,6 +1288,23 @@ class ChangeStatusBody(StrictRequest):
 
 class ChangePayloadBody(StrictRequest):
     payload: dict[str, Any]
+
+
+class AdoptSeen(StrictRequest):
+    """作者按下「应用」那一刻卡上是哪一种（设计 2.2）：后端照它重判，取代前端的 `applyNow`。
+
+    后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「仍然应用」），这里是 `ready` 就不写、回 `stale`；
+    `ambiguous` 只在这里也是 `ambiguous`、带着作者指的第几处、而且那一章正文的指纹没变时，照那一处写。"""
+    outcome: Literal["ready", "drifted", "ambiguous"]
+    occurrence: int | None = Field(default=None, ge=0, strict=True, description="ambiguous：作者指的是同一章里第几处（从 0 数，按在正文里的先后）。")
+    textHash: str | None = Field(default=None, max_length=128, description="ambiguous：按下那一刻那一章正文的 sha256（UTF-8，十六进制小写）。")
+
+
+class AdoptBody(StrictRequest):
+    """卡上「应用」那一路（`POST /change-items/adopt`）。前端逐条调，`batch` 给这一趟剩下的那几条（只拿来给「应用变更前」那个点起名字）。"""
+    itemIds: list[str] = Field(min_length=1, max_length=50, description="按先后逐条采纳；一条不成就停，前面写成的不回滚。")
+    seen: dict[str, AdoptSeen] | None = Field(default=None, description="按条目 id：按下那一刻卡上是哪一种。没给的那一条当 ready 看（最严的那一档）。")
+    batch: list[str] | None = Field(default=None, max_length=200, description="这一趟要应用的那几条（从这一条起还没走的）；不给就是 itemIds。")
 
 
 class AiDecisionMissBody(StrictRequest):
@@ -2644,6 +2670,18 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return JSONResponse(status_code=500, content={"error": "internal_server_error", "detail": str(exc)})
         except StructureModified as exc:
             return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
+
+    # 采纳 / 撤回搬到后端（作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」，设计 `docs/ai-decide/design-adopt-on-backend.md` 3.1、
+    # 第七节）：卡上「应用」那一路。`decide_proposals`、全自动替身在进程里直接调同一个 `adopt.adopt_items`，不走这两条路由。
+    # 只收 `contracts/adopt-on-backend.json` 里的类，别的类一条一条回 `not_on_backend`、一个字不写（前端照旧走自己那条路）。
+    # 判过了的结局（采纳成、没采纳成、为什么）一律 200，各条写在 `results` 里；请求体不对 422，别的标签页切了书 409（中间件）。
+    @app.post("/change-items/adopt", response_model=None, responses={200: {"model": AdoptResponse}})
+    def post_change_items_adopt(body: AdoptBody, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        return JSONResponse(status_code=501, content={"error": "not_implemented", "detail": "采纳搬到后端：接口那一笔，实现还没接上"})
+
+    @app.post("/change-items/{item_id}/undo", response_model=None, responses={200: {"model": UndoResponse}})
+    def post_change_item_undo(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        return JSONResponse(status_code=501, content={"error": "not_implemented", "detail": "采纳搬到后端：接口那一笔，实现还没接上"})
 
     # 作者直接改提议（作者 10-15 第 4 条）：存改过的那一份、留 AI 原稿（`originalPayload`），采纳用改过的。只对待处理的。
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
