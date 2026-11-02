@@ -15,6 +15,9 @@
 6. 记：在同一处拼采纳记录（`adopt_record`），用 `update_status(…, "adopted", application, require_pending=True)` 记——它那一大段逐类
    核对照旧跑一遍，当作自检；状态只认 `pending` 的带条件写，作者那边刚好先有了结论（放弃了……）就不盖掉。
 
+别的改待处理条目的写（作者「放弃」、「舍弃全部」、AI 拒绝、撤回放回待处理、改提议正文、删对话 / 删一轮）也拿同一把锁（`book_lock`），排在正在
+走的那一趟后面；「只认 pending」的带条件写照留，挡的是不经过这把锁的写（另一个进程开着同一本书——锁是进程内的）。
+
 写之前还要过 HTTP 写入那几道闸（设计 3.3）：正在导出 / 导入数据（`data_migration.busy`）不写；进程里那两路另外问一声开着的还是不是这本书
 （`still_open`，HTTP 那一路由中间件 `package_generation_guard` 管）。
 
@@ -229,12 +232,26 @@ _LOCKS_GUARD = threading.Lock()
 
 @contextmanager
 def book_lock(package: str | Path) -> Iterator[None]:
-    """同一本书的采纳 / 撤回一条一条来（进程内，同 `collab.running_rounds` 那一套；便携版、开发版都是单进程，设计第九节风险第 4 条）。"""
+    """同一本书上改待处理条目的写一条一条来（进程内，同 `collab.running_rounds` 那一套；便携版、开发版都是单进程，设计第九节风险第 4 条）。
+
+    拿它的（CONTROL 11-02：凡是改待处理条目状态的写都拿同一把，作者点「放弃」落在 AI 采纳中途就排在后面，拿到「已经有结论了（已采纳）」，
+    书和条目对得上）：`adopt_items`、`undo_item`、`reject_pending`（`decide_proposals` 拒绝那一支），以及路由 `PATCH /change-items/{id}/status`、
+    `POST …/revert`、`POST …/reject-versions`、`PATCH …/payload`、`POST …/payload/reset`、删对话 / 删一轮。
+
+    **不可重入**：拿着它的时候别再调 `adopt_items` / `undo_item` / `reject_pending`（它们自己拿）；里面调的 `change_set` 那几个函数不拿锁。
+    **别在事件循环线程上等它**：进程里那两路一律 `asyncio.to_thread`，路由是同步的（在线程池里跑）。"""
     key = str(Path(package).expanduser().resolve())
     with _LOCKS_GUARD:
         lock = _LOCKS.setdefault(key, threading.Lock())
     with lock:
         yield
+
+
+def reject_pending(package: str | Path, item_id: str) -> tuple[bool, dict[str, Any]]:
+    """AI 照作者的话拒绝一条（`decide_proposals`）：拿采纳锁再 `change_set.reject_if_pending`（只认还待处理的）。"""
+    from .change_set import reject_if_pending
+    with book_lock(package):
+        return reject_if_pending(package, item_id)
 
 
 # ---------------------------------------------------------------------------
