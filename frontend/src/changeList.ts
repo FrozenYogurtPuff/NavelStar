@@ -582,9 +582,10 @@ export type ChangeApply =
     }
   | { to: "relationRemove"; id: string }
   /**
-   * 删一张概念卡（`card.remove`，E 单，作者 10-15「建议做的全做」）：采纳带墓碑（`?tombstone=1`），外键连带删掉的那几张关系卡一起记进墓碑，
-   * 撤回照它整套放回（`restoreRemoved`）。**和 `UndoApply.cardRemove` 不是一条路**：那一条是撤回「概念新增」，不要墓碑。不另弹确认框，同
-   * 「关系删除」的采纳——卡面上已经写清连带删几张、正文里还有几处出场。
+   * 删一张概念卡（`card.remove`，E 单，作者 10-15「建议做的全做」）：外键连带删掉的那几张关系卡一起记进墓碑，撤回照它整套放回。~~采纳带墓碑
+   * （`?tombstone=1`）、走接线层~~：这一类搬到了后端（采纳搬到后端第 1 批，`adoptRemote.ts`），判定照旧交出这一种写法，写在后端。**和
+   * `UndoApply.cardRemove` 不是一条路**：那一条是撤回「概念新增」，不要墓碑。不另弹确认框，同「关系删除」的采纳——卡面上已经写清连带删几张、
+   * 正文里还有几处出场。
    */
   | { to: "conceptRemove"; id: string }
   /**
@@ -684,8 +685,8 @@ export type ChangeApply =
    * （§5.2：撤回一条新增就是删掉它）。
    *
    * 摆在 `ChangeApply` 上而不是 `UndoApply` 上，和 `writingRuleRemove` 正好相反：删章
-   * **是**十六类里的一类。两条路的分别由接线层看 `echo.tombstone` 决定，同 `timePointRemove`
-   * 那三支：采纳要墓碑、弹删章影响确认框；撤回一条新增两样都不要。删守则不是任何一类提议，
+   * **是**十六类里的一类。~~两条路的分别由接线层看 `echo.tombstone` 决定~~：采纳那一条搬到了后端（采纳搬到后端第 1 批：
+   * 删章影响框在调后端之前问，墓碑后端要），接线层只剩撤回一条新增这一条，不要墓碑、不弹框。删守则不是任何一类提议，
    * 所以它只能待在 `UndoApply` 上。
    */
   | { to: "chapterRemove"; id: string }
@@ -11382,12 +11383,12 @@ function isMergeIds(list: unknown, keepId: unknown): keepId is string {
 }
 
 /**
- * 采纳写进作品之后，接线层交回来的两样东西：新增类实际建出来的 id（提议里没铸、由接线层铸的那一个），删除类后端记下的
- * 墓碑 id（带 `?tombstone=1` 的删除落定后才有，D54）。拿不到就是 `null`。
+ * 采纳写进作品之后，接线层交回来的东西：新增类实际建出来的 id（提议里没铸、由接线层铸的那一个），拿不到就是 `null`；拆 / 合的回包。
+ * ~~删除类后端记下的墓碑 id（带 `?tombstone=1` 的删除落定后才有，D54）~~：那几类搬到了后端，见 `tombstoneId` 那一行。
  */
 export type ApplyReceipt = {
   createdId: string | null;
-  tombstoneId: string | null;
+  // ~~`tombstoneId`：删除类后端记下的墓碑 id~~——七类带墓碑的删除搬到了后端（采纳搬到后端第 1 批），记录在后端拼。
   /**
    * 拆 / 合那几类的回包（`{before, after}`，后端从库里回读的两份结构）。**采纳记录原样抄它**，不自己拼
    * （`design.md §6.1.4`）。可缺：别的类从来没有它。
@@ -11473,7 +11474,7 @@ function pick<T extends object>(source: T, keys: readonly string[]): Record<stri
  * 采纳这一条的记录（§4.4.2），在**写入落定、记 `adopted` 的那一刻**算：`before` 是按下采纳时的作品，`after` 是写完之后的
  * 作品（挪动那两类要写完之后那一组兄弟的先后）。
  *
- * 记不下来就回 `null`：目标在按下采纳时就不在了、新增类拿不到建出来的 id、删除类没拿到墓碑 id。那一条照样记
+ * 记不下来就回 `null`：目标在按下采纳时就不在了、新增类拿不到建出来的 id（~~、删除类没拿到墓碑 id~~：搬到了后端）。那一条照样记
  * `adopted`，只是没有记录——撤回时和旧条目一样写「已经修改，无法撤回」，不编一份记录出来。
  */
 export function applicationOf(
@@ -11895,23 +11896,22 @@ export function applicationOf(
       };
     }
     /*
-     * 删除那五类同一段。章与节拍两支在撤回「新添一章 / 新添节拍」里也产生得出来，但
-     * `applicationOf` 只在**采纳**那一步调——撤回不记采纳记录，所以这里只会见到采纳「删章 / 删节拍」。
-     * 墓碑 id 没拿到（没带 `?tombstone=1`、或回包里没有）就记不下来，同另外三类。
+     * ~~删除那几类同一段（`{kind, targetId, tombstoneId}`，墓碑 id 没拿到就记不下来）~~：七类带墓碑的删除搬到了后端（采纳搬到后端第 1 批，
+     * `adoptRemote.ts`），记录由后端在删的那一刻拼，前端不再拼。拼法冻在 `contracts/adopt-cases.json` 的 `records` 里（拿删之前这几支跑出来的），
+     * 后端照它逐字对拍。`applicationOf` 只在采纳那一步调（撤回不记采纳记录），所以这几支删得干净；撤回「新增」时复用的删除那一半在
+     * `applyToWork`（`VariantAWrite.tsx`），不在这里。还走到这里就是接线错了：记不下来。
      */
     case "chapterRemove":
     case "beatRemove":
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
-    // 删概念卡（E 单）同这一组：墓碑 id 没拿到（没带 `?tombstone=1`、或回包里没有）就记不下来。
     case "conceptRemove":
-      return receipt.tombstoneId === null
-        ? null
-        : { kind: apply.to, targetId: apply.id, tombstoneId: receipt.tombstoneId };
+    case "planNodeRefRemove":
+      return null;
     /*
-     * 对应正文那三类。加：五格抄 apply（就是 payload 那五格），id 是提议铸好的那一个。改：`before` 是按下采纳那一刻这一段的
-     * 样子，那一段那时就不在了就记不下来。删：同上面五类，墓碑 id 没拿到就记不下来。
+     * 对应正文那两类。加：五格抄 apply（就是 payload 那五格），id 是提议铸好的那一个。改：`before` 是按下采纳那一刻这一段的
+     * 样子，那一段那时就不在了就记不下来。~~删：同上面五类，墓碑 id 没拿到就记不下来~~（搬到了后端，见上）。
      */
     case "planNodeRefAdd":
       return { kind: "planNodeRefAdd", nodeId: apply.nodeId, refId: apply.refId, ...refCells(apply.span, apply.timePointId) };
@@ -11926,10 +11926,6 @@ export function applicationOf(
         after: refCells(apply.span, apply.timePointId),
       };
     }
-    case "planNodeRefRemove":
-      return receipt.tombstoneId === null
-        ? null
-        : { kind: "planNodeRefRemove", targetId: apply.refId, tombstoneId: receipt.tombstoneId };
     /*
      * 拆分两类：意图四格抄 apply（就是 payload 那四格），`before` / `after` 原样抄回包。回包没拿到、或者不是这一类的
      * 那种结构，就记不下来——同删除类没拿到墓碑 id：编一份记录出来，撤回时比的就是一份不存在的结构。

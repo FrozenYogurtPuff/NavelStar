@@ -44,7 +44,9 @@ import {
   withPendingNames,
   type WorkText,
 } from "../changeList";
-import type { WriteRefusal } from "../session";
+import type { RemoteAdoptEnd, RemoteRun, RemoteUndoEnd, WriteRefusal } from "../session";
+import type { AdoptSeen } from "../api/writes";
+import { adoptsOnBackend, chaptersTouchedBy, seenOf } from "../adoptRemote";
 import { draftIssueLine, draftIssuesOf } from "../draftIssues";
 import type { Structure } from "../manuscriptStructure";
 import {
@@ -137,19 +139,37 @@ export type ChangePreview = {
  * 接线层不去要。
  *
  * - `created`：新增类实际建出来的 id（提议里没铸、由接线层铸的那一个）。写之前就知道，同步交。
- * - `tombstone`：删除类要墓碑（`?tombstone=1`，D54）；写落定、对账过了之后交回墓碑 id，拿不到是 `null`。**只有采纳
- *   给这一格**——撤回一条「新增」也是删，但那一笔以后没有人会去复原，不必留墓碑。
+ * - ~~`tombstone`：删除类要墓碑（`?tombstone=1`，D54）；写落定、对账过了之后交回墓碑 id。只有采纳给这一格~~：要墓碑的只有那七类带墓碑的
+ *   删除，采纳搬到了后端（第 1 批），后端删的时候自己要墓碑、自己拼记录（设计 5.2）。
  * - `restored`：复原删除（`restoreRemoved`）落定之后是放回去了，还是后端判「已经修改」（409 `already_modified`）。
  */
 export type ApplyEcho = {
   created?: (id: string) => void;
-  tombstone?: (tombstoneId: string | null) => void;
   restored?: (outcome: "restored" | "modified") => void;
   /**
    * 拆 / 合那几类落地之后的回包（`{before, after}`，后端从库里回读的两份结构）。采纳记录原样抄它（`applicationOf` 的
    * `receipt.structure`），不自己拼。
    */
   structure?: (change: { before: Structure; after: Structure }) => void;
+};
+
+/**
+ * 名单里的类卡上「应用」「撤回」走后端那一趟（设计 `docs/ai-decide/design-adopt-on-backend.md` 4.1、5.3–5.5、第七节）：会话的 `openRemoteRun` /
+ * `adoptRemote` / `closeRemoteRun` / `undoRemote`（落定、冻结、调后端、接书都在那里），外加调后端之前要问作者的那一道（`gate`：删章影响框，5.4——
+ * 按取消就什么都不发，不发 adopt、不打点）。
+ */
+export type RemoteHands = {
+  open: () => RemoteRun;
+  adopt: (
+    run: RemoteRun,
+    itemId: string,
+    seen: AdoptSeen,
+    chapters: readonly string[],
+    batch: readonly string[] | null,
+  ) => Promise<RemoteAdoptEnd>;
+  close: (run: RemoteRun) => Promise<boolean>;
+  undo: (itemId: string, chapters: readonly string[]) => Promise<RemoteUndoEnd>;
+  gate: (apply: ChangeApply) => Promise<boolean>;
 };
 
 export type ChangeListPanelProps = {
@@ -216,6 +236,11 @@ export type ChangeListPanelProps = {
    * CONTROL 2026-09-24；`change-apply.test.tsx`「写入回包早于下一帧渲染」那一组）。
    */
   settleWork: () => Promise<boolean> | null;
+  /**
+   * 名单里的类（采纳搬到后端，`adoptRemote.ts` 的 `ADOPT_ON_BACKEND`）走后端那一趟的几只手，见 `RemoteHands`。不给就一律照旧走前端那条路
+   * （早先写下的夹具；不在名单里的类给了也照旧）。
+   */
+  remote?: RemoteHands;
   /**
    * 作品被整个换过几次（`session.workGeneration`，fe-frozen2 C）。`settleWork` 交回 `false` 时拿它分：按下那一刻记的数和此刻
    * 不一样，就是等的途中世界换了（还原、换回、导入之后重读）——在途的作废、排着的不发，失败横条跟着旧世界收掉了，卡上说
@@ -923,6 +948,63 @@ const WORLD_REPLACED: WriteRefusal = { why: "作品刚被整个换过一次（�
 export function refusedSentence(refusal: WriteRefusal, verb: "应用" | "撤回"): string {
   if (refusal.wait) return `${refusal.why}，等它存好再${verb}。`;
   return verb === "应用" ? `${refusal.why}，这一条没有写进作品、也没有记成已采纳。` : `${refusal.why}，撤回没有写进去。`;
+}
+
+/**
+ * 撤回名单里那一条时要冻住的那几章：撤回删节拍——节拍放回它原来那一章（墓碑里记着；读不到退回提议那一刻的 `base.chapterId`），往返途中那一章打不进字；
+ * 别的几类放回来的不在哪一章的正文、章纲、节拍上（删章放回来的那一章此刻本来不在屏幕上），一章都不冻。
+ */
+function undoChapters(item: ChangeItemView, tombstone: TombstoneRead | null): string[] {
+  if (item.kind !== "beat.remove") return [];
+  const beat = tombstone?.payload.beat;
+  const fromTomb = typeof beat === "object" && beat !== null ? (beat as Record<string, unknown>).chapterId : undefined;
+  const chapterId = typeof fromTomb === "string" ? fromTomb : (item.base as Record<string, unknown>).chapterId;
+  return typeof chapterId === "string" ? [chapterId] : [];
+}
+
+/** 撤回名单里那一条、后端回锁着 / 只读锁定中时卡上那一句：同 `LOCKED_PROPOSAL_TITLE` / `GLOBAL_LOCK_PROPOSAL_TITLE`，说的是撤回。 */
+const UNDO_LOCKED = {
+  locked: "已锁定，解锁后才能撤回",
+  readonly: "只读锁定中，换到「允许修改」才能撤回",
+} as const;
+
+/** 名单里的那一条走完后端那一趟：成了；没成是卡上那一句（`card`）和「一起采纳」停下那半句（`why`）。 */
+type RemoteEnd = { ok: true } | { ok: false; card: string; why: string };
+
+/** 后端的那一句去掉句末的句号：接在后面的那半句（「，这一条没有写进作品……」）自己带标点。 */
+const bareWhy = (why: string | null | undefined, fallback: string): string => (why ?? fallback).replace(/[。.]$/, "");
+
+/**
+ * 后端那一趟（或没发出去）落成哪一句（采纳搬到后端）。后端回的 `why` 是给作者看的那一句（`AdoptRefusal` 那几种各一句），照它说：
+ * - `record_failed`：书已经写了、记「已采纳」那一步没成（设计 3.4，照实说、不补偿）——不接「没有写进作品」那半句，那是假话；
+ * - 别的没成：后端一个字没写，接「这一条没有写进作品、也没有记成已采纳」（同老路 `refusedSentence`）；
+ * - 没发出去：会话那一层看见有改动没存上 / 那一章正冻着（`WriteRefusal`），或者请求没回话（那一句原样带上）。
+ */
+function remoteAdoptEnd(itemId: string, sent: RemoteAdoptEnd): RemoteEnd {
+  if (!sent.sent) {
+    if ("refusal" in sent) {
+      const { refusal } = sent;
+      return { ok: false, card: refusedSentence(refusal, "应用"), why: refusal.wait ? `${refusal.why}，等它存好再应用` : refusal.why };
+    }
+    const why = bareWhy(sent.failure, "后端没有回话");
+    return { ok: false, card: refusedSentence({ why, wait: false }, "应用"), why };
+  }
+  const result = sent.response.results.find((one) => one.itemId === itemId);
+  if (result === undefined) {
+    const why = "后端没有回这一条的结局";
+    return { ok: false, card: refusedSentence({ why, wait: false }, "应用"), why };
+  }
+  if (result.outcome === "adopted") return { ok: true };
+  /*
+    锁着 / 只读锁定中：后端那一句是写给模型的（带「别再对它提议」），卡上照前端自己那两句说（同老路 `lockOfItem` 那一道，CONTROL 11-02 转 be 交活第八节）。
+  */
+  if (result.code === "locked" || result.code === "readonly") {
+    const title = result.code === "locked" ? LOCKED_PROPOSAL_TITLE : GLOBAL_LOCK_PROPOSAL_TITLE;
+    return { ok: false, card: `${title}。`, why: title };
+  }
+  const why = bareWhy(result.why, "后端没有写这一条");
+  if (result.code === "record_failed") return { ok: false, card: `${why}。`, why };
+  return { ok: false, card: refusedSentence({ why, wait: false }, "应用"), why };
 }
 
 /**
@@ -2118,6 +2200,7 @@ function LiveDeckSlot({
   const pending = item.status === "pending" && !actions.failed.has(item.id);
   const handle: LiveDeckHandle = {
     itemId: item.id,
+    kind: item.kind,
     working: actions.settling?.itemId === item.id ? actions.settling.kind : null,
     adoptTogether: (itemIds, onEnd, onStep) =>
       decideCard(actions.hands, item, { kind: "adoptTogether", itemIds, onEnd, onStep }),
@@ -2561,12 +2644,11 @@ type Awaiting =
 /** 接线层经 `ApplyEcho` 交回来的那几样。每一笔开头清空。 */
 type Echoed = {
   created: string | null;
-  tombstone: string | null;
   restored: "restored" | "modified" | null;
   structure: { before: Structure; after: Structure } | null;
 };
 
-const NO_ECHO: Echoed = { created: null, tombstone: null, restored: null, structure: null };
+const NO_ECHO: Echoed = { created: null, restored: null, structure: null };
 
 /*
   ~~读清单的全局序号（`readSequence` / `nextRead`）住在这里~~：搬到了 `changeListReads.ts`——清单改成同一条对话共用一趟读，
@@ -2590,6 +2672,7 @@ export function ChangeListPanel({
   timePoint,
   applyToWork,
   settleWork,
+  remote,
   workGeneration = 0,
   saveStatus,
   onRefine,
@@ -2726,7 +2809,7 @@ export function ChangeListPanel({
     workGeneration,
     applyToWork,
     settleWork,
-    adopt: (_i: ChangeItemView, _a: ChangeApply, _b?: readonly string[]) => {},
+    adopt: (_i: ChangeItemView, _a: ChangeApply, _b?: readonly string[], _r?: RemoteRun) => {},
   });
 
   /**
@@ -3097,6 +3180,64 @@ export function ChangeListPanel({
   };
 
   /**
+   * 名单里的类按「应用」（设计 4.1、5.3、5.4）：
+   *
+   * 1. **问作者**（`remote.gate`：删章影响框，四个数现算）——挪到调后端之前，按取消就什么都不发：不发 adopt、不打点、条目留待处理。
+   * 2. `remote.adopt`：会话那一层先落定（有改动没存上就不发），冻住这一条碰到的那几章（`chaptersTouchedBy`），再 `POST /change-items/adopt`，带
+   *    按下那一刻卡上是哪一种（`seen`，后端照它重判，~~`applyNow`~~）、这一趟剩下的那几条（`batch`，给「应用变更前」那个点起名）。判、打点、写书、
+   *    记账都在后端一趟做完：~~`ensurePoint`、`applyToWork`、`applicationOf`、`PATCH …/status`~~ 这一路一样都不走。
+   * 3. 书接进来（`remote.close` → `landRemoteWork`）：单点「应用」当场接；「一起采纳」、多选 ✓、✓✓ 带着同一趟（`run`），整本只在这一趟走完以后读一次
+   *    （`adoptTogether` 收）。
+   * 4. 重读清单、叫一声，同老路。
+   *
+   * 后端这一趟打的（或沿用的）点记进 `pointed`：同一个变更集里接着走前端老路的那一条（名单外的类）不再另打一个。
+   */
+  const adoptRemotely = (
+    hands: RemoteHands,
+    item: ChangeItemView,
+    apply: ChangeApply,
+    batch: readonly string[],
+    run: RemoteRun | undefined,
+  ) => {
+    setAdopting(item.id);
+    setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
+    setRefused((prev) => {
+      if (prev[item.id] === undefined) return prev;
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+    // 按下去那一刻卡上那一种：渲染这一次的判定（同老路 `applyNow` 拿的 `work`）。
+    const seen = seenOf(assess(item, work)) ?? { outcome: "ready" as const };
+    void (async () => {
+      if (!(await hands.gate(apply))) {
+        finish(false);
+        return;
+      }
+      const own = run === undefined;
+      const active = run ?? hands.open();
+      let end: RemoteEnd;
+      try {
+        const sent = await hands.adopt(active, item.id, seen, chaptersTouchedBy(apply, latest.current.work), batch);
+        end = remoteAdoptEnd(item.id, sent);
+      } finally {
+        if (own) await hands.close(active);
+      }
+      if (!end.ok) {
+        const { card } = end;
+        setRefused((prev) => ({ ...prev, [item.id]: card }));
+        finish(false, end.why);
+        return;
+      }
+      pointed.current.add(item.setId);
+      const reading = reload(afterWrite(true));
+      onDecision?.();
+      await reading;
+      finish(true);
+    })();
+  };
+
+  /**
    * 采纳。**先写作品，落盘了才记 `adopted`**——清单不许撒谎。
    *
    * 写入链是乐观的，`applyToWork` 回来不等于落了盘；等的是 `settleWork` 交回来的那一下（写入链自己的落定信号），
@@ -3108,7 +3249,7 @@ export function ChangeListPanel({
    * 把 `failed` 清掉，这一刻之后的落定就会报「全成了」，骑着它记 `adopted` 等于拿别人的成功给
    * 这一笔担保。见 `STRANDED`。
    */
-  const adopt = (item: ChangeItemView, apply: ChangeApply, batch: readonly string[] = [item.id]) => {
+  const adopt = (item: ChangeItemView, apply: ChangeApply, batch: readonly string[] = [item.id], run?: RemoteRun) => {
     /*
       作者在 diff 上改的字还没存上（`proposalEdits.ts`）：不采纳。卡上、胶囊上那颗「应用」这时本来就按不下去（`unsavedEdits`），这一道是兜底——
       照条目现在那一份写进书，写的就不是作者看到的那一份。
@@ -3129,6 +3270,11 @@ export function ChangeListPanel({
       setRefused((prev) => ({ ...prev, [item.id]: `${lockTitle}。` }));
       landed.current?.(false, lockTitle);
       landed.current = null;
+      return;
+    }
+    // 名单里的类：一趟在后端做完（判、打点、写书、记账），这里只问作者、落定、冻结、接书（`adoptRemotely`）。下面那一套是前端那条老路。
+    if (remote !== undefined && adoptsOnBackend(item.kind)) {
+      adoptRemotely(remote, item, apply, batch, run);
       return;
     }
     setAdopting(item.id);
@@ -3158,9 +3304,6 @@ export function ChangeListPanel({
       const echo: ApplyEcho = {
         created: (id) => {
           echoed.current.created = id;
-        },
-        tombstone: (tombstoneId) => {
-          echoed.current.tombstone = tombstoneId;
         },
         structure: (change) => {
           echoed.current.structure = change;
@@ -3248,7 +3391,6 @@ export function ChangeListPanel({
     // 「已经修改，无法撤回」，不编一份记录出来。
     const application = applicationOf(awaiting.apply, awaiting.before, undoWork, {
       createdId: echoed.current.created,
-      tombstoneId: echoed.current.tombstone,
       structure: echoed.current.structure,
     });
     void (async () => {
@@ -3428,6 +3570,32 @@ export function ChangeListPanel({
 
       if (!window.confirm(UNDO_CONFIRM)) {
         stop(null);
+        return;
+      }
+
+      /*
+        名单里的类（采纳搬到后端，第七节）：判、打「撤回变更前」的点、写回、回到待处理，后端一趟做完（`POST …/undo`）；上面那一判只管卡上摆不摆「撤回」、
+        先挡一道。~~`pointOnce`、写回之前重判、`applyToWork`、`…/revert`~~ 这一路都不走。撤不回照后端那一种说：采纳之后那一处被改过（`modified`）是
+        「已经修改，无法撤回」，书写回去了、记账没成（`record_failed`）同老路「作品已经改回去了，但清单上还记着已采纳」。
+      */
+      if (remote !== undefined && adoptsOnBackend(now.kind)) {
+        const sent = await remote.undo(item.id, undoChapters(now, tombstone));
+        if (!sent.sent) {
+          const refusal = "refusal" in sent ? sent.refusal : { why: bareWhy(sent.failure, "后端没有回话"), wait: false };
+          stop({ refused: refusedSentence(refusal, "撤回") });
+          return;
+        }
+        const { response } = sent;
+        const reverted = response.outcome === "reverted";
+        const reading = reload(afterWrite(reverted));
+        if (reverted) onDecision?.();
+        await reading;
+        if (reverted) stop(null);
+        else if (response.code === "modified") stop("modified");
+        else if (response.code === "record_failed") stop("unrecorded");
+        // 锁着 / 只读锁定中：照前端自己那两句的说法（后端那一句是写给模型的），同采纳那一侧。
+        else if (response.code === "locked" || response.code === "readonly") stop({ refused: `${UNDO_LOCKED[response.code]}。` });
+        else stop({ refused: refusedSentence({ why: bareWhy(response.why, "后端没有撤回这一条"), wait: false }, "撤回") });
         return;
       }
 
@@ -3658,30 +3826,51 @@ export function ChangeListPanel({
       watch?.({ written, stop: { index, why } });
     };
     void (async () => {
+      /*
+        名单里的类（采纳搬到后端）带着同一趟走：前端仍一条一条调（「正在应用 3 / 7」要逐条报），整本书只在这一趟走完、停下、或者轮到一条走前端老路的
+        那一刻读一次（设计 5.3：后端判下一条不要页面上的新书；最大那本书读一次要好几兆）。名单内外混着走时各走各的路：轮到老路那一条之前先把书接上，
+        它判、写的是后端写过之后那一份。
+      */
+      let run: RemoteRun | null = null;
+      const land = async () => {
+        if (run === null || remote === undefined) return;
+        const held = run;
+        run = null;
+        await remote.close(held);
+      };
+      const halt = async (index: number, why: string) => {
+        await land();
+        stop(index, why);
+      };
       for (const [index, itemId] of itemIds.entries()) {
         const one = Object.values(latest.current.itemsBySet)
           .flat()
           .find((entry) => entry.id === itemId);
         // 认不出、或者已经不是 pending（作者自己刚点过、或者被顶掉了）：停。
-        if (one === undefined) return stop(index, "这一条已经不在变更清单上了");
-        if (one.status !== "pending") return stop(index, "这一条已经处理过了");
+        if (one === undefined) return halt(index, "这一条已经不在变更清单上了");
+        if (one.status !== "pending") return halt(index, "这一条已经处理过了");
+        const onBackend = remote !== undefined && adoptsOnBackend(one.kind);
+        if (!onBackend) await land();
         const verdict = assess(one, latest.current.work);
         if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") {
-          return stop(index, headline(verdict));
+          return halt(index, headline(verdict));
         }
         // 不给采纳的那种 `drifted`（拆分两类）：停，同认不出。
         const apply = verdict.apply;
-        if (apply === null) return stop(index, headline(verdict));
+        if (apply === null) return halt(index, headline(verdict));
+        if (onBackend && run === null && remote !== undefined) run = remote.open();
+        const carried = onBackend ? (run ?? undefined) : undefined;
         const outcome = await new Promise<{ ok: boolean; why?: string }>((resolve) => {
           landed.current = (ok, why) => resolve({ ok, why });
           // 这一步起还没走的那几条：这一步要是打了「应用变更前」那个点（这个变更集头一回），名字说的是这一趟接下来要写的全部。
-          latest.current.adopt(one, apply, itemIds.slice(index));
+          latest.current.adopt(one, apply, itemIds.slice(index), carried);
         });
-        if (!outcome.ok) return stop(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳");
+        if (!outcome.ok) return halt(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳");
         written.push(itemId);
         // 写成一条报一次：胶囊下面「正在应用 3 / 7」照它走（作者 2026-09-28）。
         onStep?.(written.length);
       }
+      await land();
       onEnd?.({ written, stop: null });
       watch?.({ written, stop: null });
     })();

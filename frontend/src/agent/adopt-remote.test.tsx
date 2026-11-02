@@ -1,0 +1,424 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import type { BeatNow, ChapterNow, UndoApply, UndoWork, WorkText } from "../changeList";
+import type { RemoteAdoptEnd, RemoteRun, RemoteUndoEnd } from "../session";
+import type { LiveDeckHandle } from "./cardDecisions";
+import { ChangeListPanel, type ApplyEcho, type ChangeListPanelProps, type RemoteHands } from "./ChangeListPanel";
+
+/*
+ * 卡上「应用」「撤回」名单里的那几类走后端那一趟（采纳搬到后端第 1 批，`ChangeListPanel` 的 `adoptRemotely`、`undo` 里那一支、`adoptTogether`）：
+ * 先问作者（删章影响框挪到调后端之前）→ 会话那一层落定、冻结、调后端、接书（这里是假的那几只手，记下每一次怎么调的）→ 重读清单。前端那条老路
+ * （`applyToWork`、`PATCH …/status`、打点 `POST /history`）一样都不走；名单外的类照旧走老路。会话那一层的落定、冻结、接书在 `session.landRemote.test.tsx`。
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+type Sent = { url: string; method: string; body: unknown };
+
+const SET: ChangeSetView = { id: "s1", threadId: "t1", roundId: "r1", createdAt: "2026-11-02T00:00:00Z", status: "pending" };
+
+function item(overrides: Partial<ChangeItemView>): ChangeItemView {
+  return {
+    id: "i1",
+    versionRootId: overrides.id ?? "i1",
+    versionNumber: 1,
+    setId: "s1",
+    position: 0,
+    kind: "chapter.remove",
+    target: { chapterId: "c2" },
+    payload: { chapterId: "c2" },
+    rationale: "",
+    base: { title: "渡口", volumeId: "v1" },
+    variantGroup: overrides.id ?? "i1",
+    variantIndex: 0,
+    editedByAuthor: false,
+    status: "pending",
+    ...overrides,
+  };
+}
+
+/** 清单那几条读、写的后端：条目是服务端的事实，后端（假的那几只手、老路的 PATCH）改了它，重读回来看得见。 */
+function backend(items: ChangeItemView[], tombstones: Record<string, unknown> = {}): Sent[] {
+  const sent: Sent[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      sent.push({ url, method, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/change-sets?")) return json([SET]);
+      if (url.endsWith("/items")) return json(items);
+      if (url.includes("/tombstones/")) {
+        const found = Object.entries(tombstones).find(([key]) => url.endsWith(`/tombstones/${key}`));
+        return found === undefined ? json({ error: "not_found", detail: "没有" }, 404) : json(found[1]);
+      }
+      if (method === "PATCH" && url.endsWith("/status")) {
+        const target = items.find((one) => url.includes(`/change-items/${one.id}/`));
+        const body = JSON.parse(String(init?.body ?? "{}")) as { status: ChangeItemView["status"] };
+        if (target !== undefined) target.status = body.status;
+        return json(target);
+      }
+      if (url.endsWith("/history")) return json({ id: "h1", createdAt: "", label: "应用变更前", packageTitle: "", source: "before-apply" });
+      return json({ revision: 1 });
+    }),
+  );
+  return sent;
+}
+
+const CHAPTERS: Record<string, string> = { c1: "雨夜", c2: "渡口", c3: "回城" };
+const BEATS: Record<string, string> = { b1: "c1", b9: "c1" };
+
+function work(): WorkText {
+  return {
+    chapters: { c1: "雨下了一夜。", c2: "船到渡口。", c3: "进城。" },
+    nodeBodies: {},
+    cardTextAt: () => undefined,
+    timePoint: () => undefined,
+    cardExistence: () => undefined,
+    planNode: () => undefined,
+    relation: () => undefined,
+    storyLine: () => undefined,
+    concept: () => undefined,
+    chapter: (id) => (id in CHAPTERS ? ({ id, title: CHAPTERS[id], label: `第1章 ${CHAPTERS[id]}`, volumeId: "v1" } as ChapterNow) : undefined),
+    beat: (id) => (id === "b1" ? ({ id, chapterId: BEATS[id], title: "等信" } as BeatNow) : undefined),
+    material: () => undefined,
+    writingRule: () => undefined,
+    volume: () => undefined,
+    manuscript: { chapters: [], chapterTexts: {}, nodes: [] },
+  };
+}
+
+const UNDO_WORK: UndoWork = {
+  chapterTexts: { c1: "雨下了一夜。" },
+  chapters: [
+    {
+      id: "c1",
+      title: "雨夜",
+      volumeId: "v1",
+      position: 0,
+      timePointId: null,
+      outline: "",
+      beats: [{ id: "b1", position: 0, title: "等信", range: null, color: "", tailFollowing: false }],
+    },
+  ],
+  timeNodes: [],
+  lines: [],
+  nodes: [],
+  concepts: [],
+  relations: [],
+  volumes: [{ id: "v1", position: 0, title: "第一卷", outline: "" }],
+  materials: [],
+  writingRules: [],
+};
+
+type Calls = {
+  gate: UndoApply[];
+  adopt: { itemId: string; seen: unknown; chapters: readonly string[]; batch: readonly string[] | null }[];
+  opened: number;
+  closed: number;
+  undo: { itemId: string; chapters: readonly string[] }[];
+  applied: UndoApply[];
+  order: string[];
+};
+
+/**
+ * 假的那几只手：`adopt` 照后端那样把那一条记成已采纳（清单重读回来看得见），交回 `answer` 给的那一种；`undo` 同理记回待处理。
+ */
+function hands(
+  items: ChangeItemView[],
+  options: { gate?: boolean; answer?: (itemId: string) => RemoteAdoptEnd; undo?: (itemId: string) => RemoteUndoEnd } = {},
+): { remote: RemoteHands; calls: Calls } {
+  const calls: Calls = { gate: [], adopt: [], opened: 0, closed: 0, undo: [], applied: [], order: [] };
+  const adopted = (itemId: string): RemoteAdoptEnd => ({
+    sent: true,
+    response: { results: [{ itemId, outcome: "adopted", code: null, why: null, item: null }], stoppedAt: null, revision: 2, historyVersionId: "h1" },
+  });
+  const remote: RemoteHands = {
+    open: () => {
+      calls.opened += 1;
+      calls.order.push("open");
+      return { since: { text: {}, outline: {} }, frozen: new Set(), adopted: 0 } satisfies RemoteRun;
+    },
+    adopt: async (run, itemId, seen, chapters, batch) => {
+      calls.adopt.push({ itemId, seen, chapters, batch });
+      calls.order.push(`adopt:${itemId}`);
+      const end = (options.answer ?? adopted)(itemId);
+      if (end.sent && end.response.results.some((one) => one.outcome === "adopted")) {
+        run.adopted += 1;
+        const target = items.find((one) => one.id === itemId);
+        if (target !== undefined) target.status = "adopted";
+      }
+      return end;
+    },
+    close: async () => {
+      calls.closed += 1;
+      calls.order.push("close");
+      return true;
+    },
+    undo: async (itemId, chapters) => {
+      calls.undo.push({ itemId, chapters });
+      const end: RemoteUndoEnd = options.undo?.(itemId) ?? {
+        sent: true,
+        response: { outcome: "reverted", code: null, why: null, item: null, revision: 3, historyVersionId: "h2" },
+      };
+      if (end.sent && end.response.outcome === "reverted") {
+        const target = items.find((one) => one.id === itemId);
+        if (target !== undefined) target.status = "pending";
+      }
+      return end;
+    },
+    gate: async (apply) => {
+      calls.gate.push(apply);
+      calls.order.push(`gate:${apply.to}`);
+      return options.gate ?? true;
+    },
+  };
+  return { remote, calls };
+}
+
+function mount(onlyItemId: string, remote: RemoteHands, calls: Calls, extra: Partial<ChangeListPanelProps> = {}) {
+  render(
+    <ChangeListPanel
+      threadId="t1"
+      onlyItemId={onlyItemId}
+      work={work()}
+      undoWork={UNDO_WORK}
+      timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
+      applyToWork={async (apply: UndoApply, _echo: ApplyEcho) => {
+        calls.applied.push(apply);
+        calls.order.push(`old:${apply.to}`);
+        return true;
+      }}
+      settleWork={() => Promise.resolve(true)}
+      remote={remote}
+      saveStatus="idle"
+      preview={{ itemId: null, toggle: () => undefined, clear: () => undefined }}
+      activity={0}
+      {...extra}
+    />,
+  );
+}
+
+const oldPath = (sent: Sent[]) =>
+  sent.filter((one) => (one.method === "PATCH" && one.url.endsWith("/status")) || one.url.endsWith("/history") || one.url.endsWith("/restore-removed") || one.url.endsWith("/revert"));
+
+describe("卡上「应用」名单里的类：走后端那一趟", () => {
+  it("删章：先问删章影响框，再调后端（带 seen、冻住那一章、这一趟剩下的几条）；不经 applyToWork、不发 PATCH、不打点", async () => {
+    const items = [item({ id: "i1" })];
+    const sent = backend(items);
+    const { remote, calls } = hands(items);
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+    expect(calls.order).toEqual(["gate:chapterRemove", "open", "adopt:i1", "close"]);
+    expect(calls.adopt).toEqual([{ itemId: "i1", seen: { outcome: "ready" }, chapters: ["c2"], batch: ["i1"] }]);
+    expect(calls.applied).toEqual([]);
+    expect(oldPath(sent)).toEqual([]);
+  });
+
+  it("删章：框上按取消——什么都不发（不调后端、不打点），条目照旧待处理", async () => {
+    const items = [item({ id: "i1" })];
+    const sent = backend(items);
+    const { remote, calls } = hands(items, { gate: false });
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(calls.gate).toHaveLength(1));
+    await act(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(calls.adopt).toEqual([]);
+    expect(calls.opened).toBe(0);
+    expect(oldPath(sent)).toEqual([]);
+    expect(items[0].status).toBe("pending");
+    expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
+  });
+
+  it("后端说没成（判不过：找不到了）：卡上照它那一句说（书没动），条目照旧待处理", async () => {
+    const items = [item({ id: "i1", kind: "beat.remove", target: { beatId: "b1" }, payload: { beatId: "b1" }, base: { chapterId: "c1", title: "等信" } })];
+    backend(items);
+    const { remote, calls } = hands(items, {
+      answer: (itemId) => ({
+        sent: true,
+        response: { results: [{ itemId, outcome: "refused", code: "target_missing", why: "这个节拍已经不在了。", item: null }], stoppedAt: 0, revision: 1, historyVersionId: null },
+      }),
+    });
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText("这个节拍已经不在了，这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
+    // 删节拍不弹框：卡上本来就把后果写清了。冻的是那一拍所在的那一章。
+    expect(calls.adopt).toEqual([{ itemId: "i1", seen: { outcome: "ready" }, chapters: ["c1"], batch: ["i1"] }]);
+    expect(items[0].status).toBe("pending");
+  });
+
+  it.each([
+    ["locked", "已锁定，解锁后才能应用。"],
+    ["readonly", "只读锁定中，换到「允许修改」才能应用。"],
+  ] as const)("后端回 %s：卡上照前端自己那一句说（后端那一句是写给模型的）", async (code, sentence) => {
+    const items = [item({ id: "i1" })];
+    backend(items);
+    const { remote, calls } = hands(items, {
+      answer: (itemId) => ({
+        sent: true,
+        response: {
+          results: [{ itemId, outcome: "refused", code, why: "这一条动到的东西锁着，别再对它提议。", item: null }],
+          stoppedAt: 0,
+          revision: 1,
+          historyVersionId: null,
+        },
+      }),
+    });
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(screen.queryByText(/别再对它提议/)).toBeNull();
+  });
+
+  it("书已经写了、记「已采纳」那一步没成（record_failed）：照实说，不接「没有写进作品」那半句", async () => {
+    const items = [item({ id: "i1" })];
+    backend(items);
+    const { remote, calls } = hands(items, {
+      answer: (itemId) => ({
+        sent: true,
+        response: {
+          results: [{ itemId, outcome: "refused", code: "record_failed", why: "书已经改了，记「已采纳」那一步没成。", item: null }],
+          stoppedAt: 0,
+          revision: 2,
+          historyVersionId: "h1",
+        },
+      }),
+    });
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText("书已经改了，记「已采纳」那一步没成。")).toBeTruthy();
+    expect(calls.closed).toBe(1);
+  });
+
+  it("有改动没存上（会话那一层没发出去）：卡上说等它存好再应用", async () => {
+    const items = [item({ id: "i1" })];
+    backend(items);
+    const { remote, calls } = hands(items, { answer: () => ({ sent: false, refusal: { why: "刚才的改动还没存进包里", wait: true } }) });
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText("刚才的改动还没存进包里，等它存好再应用。")).toBeTruthy();
+  });
+});
+
+describe("一起采纳：名单内外混着走（设计 5.3）", () => {
+  it("名单内的走后端、整本只在轮到老路那一条之前接一次；老路那一条照旧写、记账，不再另打一个「应用变更前」的点", async () => {
+    const items = [
+      item({ id: "i1", position: 0 }),
+      item({ id: "i2", position: 1, kind: "chapter.remove", target: { chapterId: "c3" }, payload: { chapterId: "c3" }, base: { title: "回城", volumeId: "v1" } }),
+      item({
+        id: "i3",
+        position: 2,
+        kind: "chapter.rename",
+        target: { chapterId: "c1" },
+        payload: { chapterId: "c1", title: "新名字" },
+        base: { title: "雨夜" },
+      }),
+    ];
+    const sent = backend(items);
+    const { remote, calls } = hands(items);
+    const registered = new Map<string, LiveDeckHandle>();
+    mount("i3", remote, calls, {
+      liveDeck: (handle) => {
+        registered.set(handle.itemId, handle);
+        return () => undefined;
+      },
+    });
+    await waitFor(() => expect(registered.get("i3")?.adoptTogether ?? null).not.toBeNull());
+
+    let ended: unknown = null;
+    act(() => registered.get("i3")?.adoptTogether?.(["i1", "i2", "i3"], (end) => (ended = end)));
+    // 走不完时红在这一句上、带着走到了哪（`calls.order`），不是挂满测试的时限。
+    await waitFor(() => expect({ ended, order: calls.order }).toMatchObject({ ended: { written: ["i1", "i2", "i3"], stop: null } }),);
+    // 两条删章带着同一趟、一次接书；轮到改章名（名单外）之前接上，它走老路。
+    // 这一趟在头一条之前开（只是记下这一刻各章动过几次，没有副作用），框照旧在每一条调后端之前问。
+    expect(calls.order).toEqual(["open", "gate:chapterRemove", "adopt:i1", "gate:chapterRemove", "adopt:i2", "close", "old:chapterRename"]);
+    expect(calls.adopt.map((one) => one.batch)).toEqual([["i1", "i2", "i3"], ["i2", "i3"]]);
+    // 老路那一条：写进作品、记成已采纳；「应用变更前」的点后端打过了（同一个变更集），这一头不另打。
+    expect(sent.filter((one) => one.method === "PATCH" && one.url.endsWith("/change-items/i3/status"))).toHaveLength(1);
+    expect(sent.filter((one) => one.url.endsWith("/history"))).toEqual([]);
+  });
+});
+
+describe("撤回名单里的那一条：后端一趟做完（第七节）", () => {
+  const stone = {
+    id: "stone-1",
+    kind: "beatRemove",
+    targetId: "b9",
+    createdAt: "2026-11-02T00:00:00Z",
+    payload: {
+      beat: { id: "b9", chapterId: "c1", position: 1, title: "敲门", rangeStart: null, rangeEnd: null, color: "", tailFollowing: false },
+      siblingsAfter: ["b1"],
+    },
+  };
+  const adoptedBeat = () =>
+    item({
+      id: "i1",
+      kind: "beat.remove",
+      status: "adopted",
+      target: { beatId: "b9" },
+      payload: { beatId: "b9" },
+      base: { chapterId: "c1", title: "敲门" },
+      application: { kind: "beatRemove", targetId: "b9", tombstoneId: "stone-1" },
+    });
+
+  it("先问「撤回这一条？」，再调后端（冻住节拍放回的那一章）；不打点、不 restore-removed、不 revert", async () => {
+    const items = [adoptedBeat()];
+    const sent = backend(items, { "stone-1": stone });
+    const { remote, calls } = hands(items);
+    const asked = vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(calls.undo).toEqual([{ itemId: "i1", chapters: ["c1"] }]));
+    expect(asked).toHaveBeenCalledTimes(1);
+    // 回到待处理：清单重读回来，卡上不再是「已采纳」（这份夹具里那个节拍没放回书里，卡判它找不到——这里只问走的是哪一条路）。
+    await waitFor(() => expect(document.querySelector("[data-card-status]")?.getAttribute("data-card-status")).not.toBe("adopted"));
+    expect(oldPath(sent)).toEqual([]);
+  });
+
+  it("确认框上按取消：不调后端", async () => {
+    const items = [adoptedBeat()];
+    backend(items, { "stone-1": stone });
+    const { remote, calls } = hands(items);
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await act(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(calls.undo).toEqual([]);
+  });
+
+  it("后端说采纳之后那一处被改过了：卡上「已经修改，无法撤回」，仍是已采纳", async () => {
+    const items = [adoptedBeat()];
+    backend(items, { "stone-1": stone });
+    const { remote, calls } = hands(items, {
+      undo: () => ({
+        sent: true,
+        response: { outcome: "refused", code: "modified", why: "采纳之后那一处被改过了", item: null, revision: 1, historyVersionId: null },
+      }),
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
+    expect(items[0].status).toBe("adopted");
+  });
+});

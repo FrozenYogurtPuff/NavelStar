@@ -87,7 +87,7 @@ import {
 import type { RuleScope } from "../ruleScopes";
 import type { ForcedSkill } from "./forcedSkills";
 import type { RoundMeta } from "./roundUsage";
-import { waitingAdoptions } from "./aiDecisions";
+import { adoptedByAi, waitingAdoptions } from "./aiDecisions";
 import { createHistoryVersion } from "../api/writes";
 import {
   AUTO_PLACEHOLDER,
@@ -369,6 +369,11 @@ export type CollabThreadProps = {
    */
   onAiDecision?: (threadId: string, callId: string, itemIds: readonly string[]) => void;
   /**
+   * AI 那一次 `decide_proposals` 回来了、结果里有采纳成了的（采纳搬到后端，设计 4.2 第 3 步）：名单里的类后端在工具里就把书写了，听的那一头把新的
+   * 那一份接进来（`session.landAiAdoptions`）。**同一次调用只报一次**；挂上来那一刻对话里已经有的那几次是历史，不报（那时的书早就是现在这一份）。
+   */
+  onAiAdopted?: (threadId: string, callId: string, itemIds: readonly string[]) => void;
+  /**
    * 自动模式的替身这一步怎么拍板（作者 10-21，`autoMode.ts`）：交给会话照那只没包的手去做（`session.decideForAuto`），交回结局。不传 = 没人做，
    * 替身拍的那几条都算没动（只单独挂这一格的那些测试）。
    */
@@ -563,6 +568,7 @@ function PinnedThread({
   onShowVersion,
   onCollabActivity,
   onAiDecision,
+  onAiAdopted,
   onAutoDecisions,
   onRoundEnd,
   onLatestRound,
@@ -610,6 +616,10 @@ function PinnedThread({
   const aiDecided = useRef(new Set<string>());
   const onAiDecisionRef = useRef(onAiDecision);
   onAiDecisionRef.current = onAiDecision;
+  /** 已经报过的 AI 采纳结果（`onAiAdopted`）；`null` = 还没读过一次——头一次读到的那几次是历史，记下不报。 */
+  const aiLanded = useRef<Set<string> | null>(null);
+  const onAiAdoptedRef = useRef(onAiAdopted);
+  onAiAdoptedRef.current = onAiAdopted;
   /** 这一格是哪条对话（`PinnedThread` 按它做 key，一个实例只有一条）；订阅回调里读它，不进那个 effect 的依赖。 */
   const threadIdRef = useRef(threadId);
   threadIdRef.current = threadId;
@@ -855,6 +865,17 @@ function PinnedThread({
         if (aiDecided.current.has(waiting.callId)) continue;
         aiDecided.current.add(waiting.callId);
         onAiDecisionRef.current?.(threadIdRef.current, waiting.callId, waiting.itemIds);
+      }
+      // AI 采纳成了的那几次（结果里 `outcome: "adopted"`）：书在后端写了，交上去接书。头一次读到的是历史，只记下。
+      const adopted = adoptedByAi(state.messages);
+      if (aiLanded.current === null) {
+        aiLanded.current = new Set(adopted.map((one) => one.callId));
+      } else {
+        for (const done of adopted) {
+          if (aiLanded.current.has(done.callId)) continue;
+          aiLanded.current.add(done.callId);
+          onAiAdoptedRef.current?.(threadIdRef.current, done.callId, done.itemIds);
+        }
       }
       /*
         这一轮：报过「在跑」又报「停了」就是结束——流完、停掉都是这一下（见 `onRoundEnd`）。**停着、而这一轮的回答已经落在发出去那一句

@@ -3794,40 +3794,10 @@ describe("面板 · 撤回", () => {
     expect(patched).toEqual([{ status: "adopted", application: RECORD }]);
   });
 
-  it("删除类采纳：要墓碑，接线层交回的墓碑 id 记进采纳记录", async () => {
-    const sent = stub([
-      item({
-        kind: "relation.remove",
-        target: { id: "r1" },
-        payload: {},
-        base: { exists: true, id: "r1", a_id: "k1", b_id: "k2", type: "怀疑", description: "旧怨" },
-      }),
-    ]);
-    const { seen, setSaveStatus } = mount({}, "idle", {
-      work: {
-        relation: (id) =>
-          id === "r1"
-            ? // base 是迁移之前的老形状（`type` 就是线上的字）；卡是迁移之后的样子：分类空着、值是那个字。
-              { id: "r1", aId: "k1", bId: "k2", type: "", value: "怀疑", directed: false, description: "旧怨" }
-            : undefined,
-      },
-      onApply: (apply, echo) => {
-        if (apply.to === "relationRemove") echo.tombstone?.("stone-9");
-      },
-    });
-
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toEqual([{ to: "relationRemove", id: "r1" }]));
-    expect(seen.echoes[0].tombstone).toBeDefined();
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-    expect(await screen.findByText("已采纳")).toBeTruthy();
-
-    const patched = sent.filter((one) => one.method === "PATCH").map((one) => JSON.parse(String(one.body)));
-    expect(patched).toEqual([
-      { status: "adopted", application: { kind: "relationRemove", targetId: "r1", tombstoneId: "stone-9" } },
-    ]);
-  });
+  /*
+    ~~「删除类采纳：要墓碑，接线层交回的墓碑 id 记进采纳记录」~~：七类带墓碑的删除搬到了后端（采纳搬到后端第 1 批）——卡上「应用」调
+    `POST /change-items/adopt`，不经 `applyToWork`、不要 `echo.tombstone`、不发 `PATCH …/status`，记录由后端拼。新的那几条在 `adopt-remote.test.tsx`。
+  */
 });
 
 /**

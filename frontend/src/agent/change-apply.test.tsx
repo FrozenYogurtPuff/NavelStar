@@ -171,9 +171,16 @@ function stubChangeList(
     writeGate?: (method: string, url: string) => Promise<void> | undefined;
     /** 写（GET 以外）按方法 + 网址 + 请求体自定回包——照真后端的校验回 422 那种（fe-stale）。交回 `undefined` 就照常回。 */
     replyWrite?: (method: string, url: string, body: unknown) => { status: number; body: unknown } | undefined;
+    /**
+     * 采纳搬到后端（第 1 批）：名单里的类卡上「应用」「撤回」调 `POST /change-items/adopt` / `…/undo`，判、打点、写书、记账在后端一趟做完。桩照后端
+     * 那样把那一条记成已采纳（带 `application`）/ 回到待处理，之后 `GET /api/work` 回后端写过之后的那一份（`book`，页面拿它接书）。
+     */
+    remote?: { book?: Work; application?: Record<string, unknown> };
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
+  /** 后端写过之后的那一本（`remote.book`）：采纳 / 撤回落地以后 `GET /api/work` 回它。 */
+  let remoteBook: Work | undefined;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -192,6 +199,9 @@ function stubChangeList(
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
+      if (method === "GET" && new URL(url, "http://x").pathname === "/api/work" && remoteBook !== undefined) {
+        return json(remoteBook);
+      }
       if (method === "GET" && new URL(url, "http://x").pathname === "/api/work" && extra.reloaded !== undefined) {
         return json(extra.reloaded);
       }
@@ -246,6 +256,32 @@ function stubChangeList(
           });
         }
         return json(found[1]);
+      }
+      // 采纳搬到后端：后端那一趟做完以后的样子（见 `remote`）。
+      const pathOnly = new URL(url, "http://x").pathname;
+      if (method === "POST" && pathOnly === "/api/change-items/adopt") {
+        const [itemId] = (JSON.parse(body ?? "{}") as { itemIds?: string[] }).itemIds ?? [];
+        const target = items.find((entry) => entry.id === itemId);
+        if (target !== undefined) {
+          target.status = "adopted";
+          target.application = extra.remote?.application ?? null;
+        }
+        remoteBook = extra.remote?.book;
+        return json({
+          results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }],
+          stoppedAt: null,
+          revision: 2,
+          historyVersionId: "h1",
+        });
+      }
+      if (method === "POST" && /^\/api\/change-items\/[^/]+\/undo$/.test(pathOnly)) {
+        const target = items.find((entry) => pathOnly.includes(`/change-items/${entry.id}/`));
+        if (target !== undefined) {
+          target.status = "pending";
+          target.application = null;
+        }
+        remoteBook = extra.remote?.book;
+        return json({ outcome: "reverted", code: null, why: null, item: target ?? null, revision: 3, historyVersionId: "h2" });
       }
       if (url.includes("/change-items/")) {
         if (
@@ -495,8 +531,12 @@ function session(): Session {
 }
 
 /** 挂起来、点「应用」、让写入链跑起来。回的是这一路上真的发出去的每一条请求。 */
-async function adoptOne(item: ChangeItemView, book: Work = work): Promise<Wire[]> {
-  const wire = openChangeList([item], {}, book);
+async function adoptOne(
+  item: ChangeItemView,
+  book: Work = work,
+  extra: Parameters<typeof stubChangeList>[1] = {},
+): Promise<Wire[]> {
+  const wire = openChangeList([item], extra, book);
   // 这一步等的是 `openChangeList` 里那份 stub 的变更清单渲染到屏幕上。满负载跑全量的
   // 时候它会超过 testing-library 缺省的 1000 毫秒，于是这个文件里走这条路的那 11 条
   // 会零星地红。上面 `adopted` 等 PATCH 收口给的就是 3000——同一个文件里同一类等待，
@@ -532,6 +572,31 @@ function structuralItem(overrides: Partial<ChangeItemView>): ChangeItemView {
 }
 
 /** 那一条请求的 body，解析好。发都没发出去就抛——「没发」和「发了但不对」要分得开。 */
+/**
+ * 名单里的类（采纳搬到后端第 1 批，`adoptRemote.ts`）卡上「应用」走的那一路：发了一趟 `POST /change-items/adopt`（带按下那一刻卡上那一种、这一趟剩下
+ * 的几条），页面自己一笔删除、一笔记账、一笔「应用变更前」的点都没发——判、打点、写书、记账都在后端。等的是那一趟出门。
+ */
+async function adoptedOnBackend(wire: Wire[], itemId = "i1"): Promise<void> {
+  const isAdopt = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/adopt");
+  await waitFor(() => expect(wire.some(isAdopt), "POST /change-items/adopt 没有发出去").toBe(true));
+  expect(wire.filter(isAdopt).map((one) => JSON.parse(String(one.body)))).toEqual([
+    { itemIds: [itemId], seen: { [itemId]: { outcome: "ready" } }, batch: [itemId] },
+  ]);
+  expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([]);
+  expect(wire.filter((one) => one.method === "PATCH" && one.url.includes("/change-items/")).map((one) => one.url)).toEqual([]);
+  expect(wire.filter((one) => one.method === "POST" && one.url.includes("/history")).map((one) => one.url)).toEqual([]);
+}
+
+/** 撤回名单里的那一条：后端一趟做完（`POST …/undo`），页面不调复原接口、不记账、不打「撤回变更前」的点。 */
+async function undoneOnBackend(wire: Wire[], itemId = "i1"): Promise<void> {
+  const isUndo = (one: Wire) => one.method === "POST" && one.url.endsWith(`/change-items/${itemId}/undo`);
+  await waitFor(() => expect(wire.some(isUndo), "POST …/undo 没有发出去").toBe(true));
+  expect(wire.filter(isUndo)).toHaveLength(1);
+  expect(
+    wire.filter((one) => one.url.endsWith("/restore-removed") || one.url.endsWith("/revert") || one.url.includes("/history")).map((one) => one.url),
+  ).toEqual([]);
+}
+
 async function sentBody(
   wire: Wire[],
   method: string,
@@ -593,7 +658,12 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
     expect(sent["orderedSiblingIds"]).toEqual(["t1", "t2", "t3", "sf3"]);
   });
 
-  it("hands a removal to session.deleteTimeNode —— DELETE 到那一条自己身上", async () => {
+  /*
+    ~~「hands a removal to session.deleteTimeNode —— DELETE 到那一条自己身上」（带 `?tombstone=1`）~~：删时刻搬到了后端（采纳搬到后端第 1 批），
+    卡上「应用」调 `POST /change-items/adopt`，书写完以后页面接回来。
+  */
+  it("删时刻（名单里的类）：卡上「应用」交给后端（POST /change-items/adopt），页面一笔 DELETE 都不发；接书之后本地没了它", async () => {
+    const after: Work = { ...work, timeNodes: work.timeNodes.filter((one) => one.id !== "t4") };
     const wire = await adoptOne(
       structuralItem({
         kind: "time.point.remove",
@@ -601,22 +671,12 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
         payload: {},
         base: { exists: true, id: "t4", title: "南市火后" },
       }),
+      work,
+      { remote: { book: after } },
     );
-
-    await waitFor(() =>
-      expect(
-        wire.some((one) => one.method === "DELETE" && one.url.includes("/time-nodes/t4")),
-        "DELETE /time-nodes/t4 没有发出去",
-      ).toBe(true),
-    );
-    // 采纳的删除要墓碑（BU-F，D54）：撤回这一条时靠它复原。
-    expect(wire.find((one) => one.method === "DELETE")?.url).toMatch(/\/time-nodes\/t4\?tombstone=1$/);
-    // 删一条时刻不是「把它的标题清空」：那会在树上留下一条没有名字的时刻。
-    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/time-nodes/t4"))).toBe(
-      false,
-    );
-    // 级联那一份账对上了，所以没有回滚横条——这一条真的落下去了。
-    expect(screen.queryByText(/服务端清空的是|服务端是/)).toBeNull();
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(session().planWork.timeNodes.some((one) => one.id === "t4")).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("hands a card's 在场区间 to session.setCardExistence —— PATCH 到 existence 那条路上", async () => {
@@ -745,7 +805,12 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     expect(JSON.parse(String(point?.body))).toEqual({ source: "before-revert", itemIds: ["i1"] });
   });
 
-  it("删除类交给复原接口：POST …/restore-removed，落定之后才记账；前端不自己去建那条关系", async () => {
+  /*
+    ~~「删除类交给复原接口：POST …/restore-removed，落定之后才记账；前端不自己去建那条关系」~~：删关系搬到了后端，撤回调 `POST …/undo`
+    （判、打点、复原、回到待处理一趟做完），页面接书。
+  */
+  it("删关系 · 撤回（名单里的类）：先问、再交给后端（POST …/undo）；不调复原接口、不记账；接书之后那条关系回到本地", async () => {
+    const back = { ...work.relations[1], id: "rX", aId: "k1", bId: "k2", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} };
     const wire = await undoOne(
       structuralItem({
         kind: "relation.remove",
@@ -765,19 +830,17 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
             },
           },
         },
+        remote: { book: { ...work, relations: [...work.relations, back] } },
       },
     );
 
-    await reverted(wire);
-    const restoredAt = wire.findIndex(
-      (one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-removed"),
-    );
-    expect(restoredAt, "复原接口没有调").toBeGreaterThan(-1);
-    expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
+    await undoneOnBackend(wire);
     expect(wire.some((one) => one.method === "POST" && one.url.includes("/relations"))).toBe(false);
+    await waitFor(() => expect(session().planWork.relations.find((one) => one.id === "rX")).toMatchObject({ aId: "k1", bId: "k2" }));
   });
 
-  it("删概念卡 · 撤回（E 单）：走复原接口整套放回——卡和连带的关系卡回到本地作品里；前端不自己建卡、不自己建关系", async () => {
+  // ~~「删概念卡 · 撤回（E 单）：走复原接口整套放回」~~：搬到了后端（同上一条），整套放回是后端的事，页面接书。
+  it("删概念卡 · 撤回（名单里的类）：交给后端（POST …/undo）；卡和连带的关系卡随接书回到本地作品里；前端不自己建卡、不自己建关系", async () => {
     // 书里没有 kX（删掉了），也没有连到它的 rX；另一端 k2 还在。
     const card = { ...work.concepts[1], id: "kX", title: "旧署", aliases: ["旧衙"], snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} };
     const tie = { ...work.relations[1], id: "rX", aId: "kX", bId: "k2", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} };
@@ -810,15 +873,13 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
             },
           },
         },
-        restored: { concepts: [card], relations: [tie] },
+        remote: { book: { ...work, concepts: [...work.concepts, card], relations: [...work.relations, tie] } },
       },
     );
 
-    await reverted(wire);
-    expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-removed"))).toBe(true);
+    await undoneOnBackend(wire);
     expect(wire.some((one) => one.method === "POST" && (one.url.includes("/concepts") || one.url.includes("/relations")))).toBe(false);
-    // 变异点：`applyRestored` 不放回 `restored.concepts`——卡不在本地作品里（关系卡倒是回来了，两端指着一张不存在的卡），红。
-    expect(session().planWork.concepts.find((one) => one.id === "kX")).toMatchObject({ title: "旧署", aliases: ["旧衙"] });
+    await waitFor(() => expect(session().planWork.concepts.find((one) => one.id === "kX")).toMatchObject({ title: "旧署", aliases: ["旧衙"] }));
     expect(session().planWork.relations.find((one) => one.id === "rX")).toMatchObject({ aId: "kX", bId: "k2" });
   });
 
@@ -1862,16 +1923,22 @@ describe("采纳 · 稿子那一族：删章", () => {
       ...overrides,
     });
 
-  it("删章 · 采纳：走 DELETE /chapters/{id}?tombstone=1，并弹了删章影响确认框；按取消一个 DELETE 都不发", async () => {
+  /** 后端删掉 c5 之后那一本：同卷后面那一章往前挪一个号（`_set_order`）。 */
+  const withoutC5: Work = {
+    ...work,
+    chapters: work.chapters.filter((one) => one.id !== "c5").map((one) => (one.id === "c6" ? { ...one, position: 4 } : one)),
+  };
+
+  it("删章 · 采纳：先弹删章影响框（挪到调后端之前）；按取消什么都不发（不调后端、不打点）；按确定才交给后端，页面一笔 DELETE 都不发", async () => {
     /*
      * 5174 上：卡上「章节删除：火班」（提议那一刻的章名，采纳前后不跳），点「应用」先弹那个「删除「第5章 火班」？会受影响：……」的框——和在侧栏那一章上
      * 点删除是同一个框、同一句话。按取消：卡上照旧是「应用」，作品一个字没动；再点「应用」、按确定，这一章才删掉。
      *
-     * 按取消之前已经出门的只有两条读 / 存档：「应用变更前」那个历史点（`ensurePoint` 抬头写明的那个洞，同登场区间
-     * 那道门）和删章预检。**写作品的那一条（DELETE）、记账的那一条（PATCH 状态）一条都没有。**
+     * 采纳搬到后端（第 1 批）以后框在调后端之前问（`remote.gate`）：按取消之前出门的只有删章预检那一趟读——~~「应用变更前」那个历史点（`ensurePoint`
+     * 抬头写明的那个洞）~~ 也不打了，点由后端判过了才打。
      */
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
-    const wire = openChangeList([removeItem()]);
+    const wire = openChangeList([removeItem()], { remote: { book: withoutC5 } });
     // 标题行只写名字（~~「章节删除：火班」~~，类名由首行 badge 说）：提议那一刻的章名，采纳前后不跳。
     expect(await screen.findByText("火班", { selector: "[data-card-title]" })).toBeInTheDocument();
 
@@ -1891,53 +1958,46 @@ describe("采纳 · 稿子那一族：删章", () => {
       "这一章的正文会一起删掉。协作脉络本身不删，还能读。",
     ]);
 
-    // 取消：面板放开，条目仍是待处理。
+    // 取消：面板放开，条目仍是待处理；一趟写都没出门。
     await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled());
-    expect(wire.some((one) => one.method === "DELETE")).toBe(false);
-    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/i1"))).toBe(false);
+    // 对话那一格自己那几趟（`/agent/…`，开场清单、摘要）不算：问的是采纳这一路。
+    expect(wire.filter((one) => one.method !== "GET" && !one.url.includes("/agent/")).map((one) => `${one.method} ${one.url}`)).toEqual([]);
     expect(session().planWork.chapters.some((one) => one.id === "c5")).toBe(true);
 
-    // 再点一次、按确定：这一次才发，而且带墓碑。
+    // 再点一次、按确定：这一次才交给后端。
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
-    await waitFor(
-      () => expect(wire.some((one) => one.method === "DELETE"), "DELETE /chapters/c5 没有发出去").toBe(true),
-    );
+    await adoptedOnBackend(wire);
     expect(confirm).toHaveBeenCalledTimes(2);
-    expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([
-      expect.stringMatching(/\/chapters\/c5\?tombstone=1$/),
-    ]);
+    await waitFor(() => expect(session().planWork.chapters.some((one) => one.id === "c5")).toBe(false));
   });
 
-  it("删章 · 采纳后拿得到墓碑 id（记录逐字段对）", async () => {
+  // ~~「删章 · 采纳后拿得到墓碑 id（记录逐字段对）」~~：记录由后端拼（拼法冻在 `contracts/adopt-cases.json` 的 `records`，后端照它对拍），这一头不发记账。
+  it("删章 · 采纳后：书照后端那一份接进来（同卷后面那一章往前挪一个号），卡上有「撤回」", async () => {
     // 5174 上：按确定之后侧栏里「火班」没了，卡上「已采纳」旁边有「撤回」。
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const wire = openChangeList([removeItem()], { tombstones: { "stone-c5": C5_STONE } });
+    const wire = openChangeList([removeItem()], {
+      tombstones: { "stone-c5": C5_STONE },
+      remote: { book: withoutC5, application: { kind: "chapterRemove", targetId: "c5", tombstoneId: "stone-c5" } },
+    });
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await adopted(wire, "i1");
+    await adoptedOnBackend(wire);
 
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    // 合同第 4 类 ④：和协作栏删除三类同形；`tombstoneId` 是 DELETE 回包里那一个。
-    expect(status["application"]).toEqual({ kind: "chapterRemove", targetId: "c5", tombstoneId: "stone-c5" });
-    expect(chaptersInVolume("v1")).toEqual([
-      ["c1", 0],
-      ["c2", 1],
-      ["c3", 2],
-      ["c4", 3],
-      ["c6", 4],
-    ]);
+    await waitFor(() =>
+      expect(chaptersInVolume("v1")).toEqual([
+        ["c1", 0],
+        ["c2", 1],
+        ["c3", 2],
+        ["c4", 3],
+        ["c6", 4],
+      ]),
+    );
     // 墓碑读得回、卷一那一组正是墓碑里记的那一组：撤得回。
     expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
-  it("删章 · 撤回：走 POST …/restore-removed，整章回到原卷原来那个位置", async () => {
+  // ~~「删章 · 撤回：走 POST …/restore-removed」~~：撤回搬到了后端（`POST …/undo`），页面接书。
+  it("删章 · 撤回：交给后端（POST …/undo）；整章随接书回到原卷原来那个位置；前端不自己建那一章", async () => {
     // 5174 上：「撤回」一按，「火班」回到卷一「南市」和「对质」中间。
-    const book: Work = {
-      ...work,
-      chapters: work.chapters
-        .filter((one) => one.id !== "c5")
-        .map((one) => (one.id === "c6" ? { ...one, position: 4 } : one)),
-    };
-    const c5 = work.chapters.find((one) => one.id === "c5");
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList(
       [
@@ -1946,28 +2006,24 @@ describe("采纳 · 稿子那一族：删章", () => {
           application: { kind: "chapterRemove", targetId: "c5", tombstoneId: "stone-c5" },
         }),
       ],
-      { tombstones: { "stone-c5": C5_STONE }, restored: { chapters: [c5] } },
-      book,
+      { tombstones: { "stone-c5": C5_STONE }, remote: { book: work } },
+      withoutC5,
     );
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
-    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
-    const restoredAt = wire.findIndex(
-      (one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-removed"),
-    );
-    expect(restoredAt, "复原接口没有调").toBeGreaterThan(-1);
-    expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
+    await undoneOnBackend(wire);
     // 前端不自己去建那一章：复原是后端在一个事务里做的。
     expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/chapters"))).toBe(false);
-    expect(chaptersInVolume("v1")).toEqual([
-      ["c1", 0],
-      ["c2", 1],
-      ["c3", 2],
-      ["c4", 3],
-      ["c5", 4],
-      ["c6", 5],
-    ]);
+    await waitFor(() =>
+      expect(chaptersInVolume("v1")).toEqual([
+        ["c1", 0],
+        ["c2", 1],
+        ["c3", 2],
+        ["c4", 3],
+        ["c5", 4],
+        ["c6", 5],
+      ]),
+    );
   });
 });
 
@@ -1991,44 +2047,41 @@ describe("采纳 · 稿子那一族：删节拍", () => {
       .planWork.chapters.find((one) => one.id === "c3")
       ?.beats.map((beat) => [beat.id, beat.position, beat.range]);
 
-  it("删节拍 · 采纳：走 DELETE /beats/{id}?tombstone=1，没有确认框；记录逐字段对", async () => {
+  /** 后端删掉 b5 之后那一本：同一章后面那一拍往前挪一个号。 */
+  const withoutB5: Work = {
+    ...work,
+    chapters: work.chapters.map((one) =>
+      one.id !== "c3" ? one : { ...one, beats: one.beats.filter((beat) => beat.id !== "b5").map((beat, position) => ({ ...beat, position })) },
+    ),
+  };
+
+  // ~~「删节拍 · 采纳：走 DELETE /beats/{id}?tombstone=1，没有确认框；记录逐字段对」~~：搬到了后端（记录由后端拼）。
+  it("删节拍 · 采纳：没有确认框，交给后端（POST /change-items/adopt）；接书之后节拍栏里没了它，卡上有「撤回」", async () => {
     // 5174 上：点「应用」不弹框，「青绫纸」节拍栏里「未拆的信」没了，卡上「已采纳」旁边有「撤回」。
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    const wire = openChangeList([removeItem()], { tombstones: { "stone-b5": b5Stone() } });
+    const wire = openChangeList([removeItem()], {
+      tombstones: { "stone-b5": b5Stone() },
+      remote: { book: withoutB5, application: { kind: "beatRemove", targetId: "b5", tombstoneId: "stone-b5" } },
+    });
     expect(await screen.findByText("未拆的信", { selector: "[data-card-title]" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await adopted(wire, "i1");
+    await adoptedOnBackend(wire);
 
-    expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([
-      expect.stringMatching(/\/beats\/b5\?tombstone=1$/),
-    ]);
     // 删节拍不连带删任何东西（引用照旧不动），没有那道框。
     expect(confirm).not.toHaveBeenCalled();
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({ kind: "beatRemove", targetId: "b5", tombstoneId: "stone-b5" });
-    expect(beatsOfC3()?.map(([id, position]) => [id, position])).toEqual([
-      ["b4", 0],
-      ["b6", 1],
-    ]);
+    await waitFor(() =>
+      expect(beatsOfC3()?.map(([id, position]) => [id, position])).toEqual([
+        ["b4", 0],
+        ["b6", 1],
+      ]),
+    );
     expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
-  it("删节拍 · 撤回：放回原位置与范围", async () => {
+  // ~~「删节拍 · 撤回：放回原位置与范围」（复原接口）~~：搬到了后端（`POST …/undo`），页面接书。
+  it("删节拍 · 撤回：交给后端（POST …/undo）；随接书放回原位置与范围", async () => {
     // 5174 上：「撤回」一按，节拍栏回到「雨停 / 未拆的信 / 南市火光」，「未拆的信」照旧压着第二段。
     const before = work.chapters.find((one) => one.id === "c3")?.beats.map((beat) => [beat.id, beat.position, beat.range]);
-    const book: Work = {
-      ...work,
-      chapters: work.chapters.map((one) =>
-        one.id !== "c3"
-          ? one
-          : {
-              ...one,
-              beats: one.beats
-                .filter((beat) => beat.id !== "b5")
-                .map((beat, position) => ({ ...beat, position })),
-            },
-      ),
-    };
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList(
       [
@@ -2037,23 +2090,13 @@ describe("采纳 · 稿子那一族：删节拍", () => {
           application: { kind: "beatRemove", targetId: "b5", tombstoneId: "stone-b5" },
         }),
       ],
-      {
-        tombstones: { "stone-b5": b5Stone() },
-        restored: { beats: [{ chapterId: "c3", ...fixtureBeat("c3", "b5") }] },
-      },
-      book,
+      { tombstones: { "stone-b5": b5Stone() }, remote: { book: work } },
+      withoutB5,
     );
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
-    await waitFor(
-      () =>
-        expect(
-          wire.some((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert")),
-          "撤回没有记账",
-        ).toBe(true),
-    );
-    expect(wire.some((one) => one.url.endsWith("/change-items/i1/restore-removed"))).toBe(true);
-    expect(beatsOfC3()).toEqual(before);
+    await undoneOnBackend(wire);
+    await waitFor(() => expect(beatsOfC3()).toEqual(before));
   });
 });
 
@@ -2223,7 +2266,10 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     expect(patched).toEqual({ title: "北衙抄档旧事", body: "从名册第三十七行起头。" });
   });
 
-  it("hands a plan-node removal to session.deletePlanNode —— DELETE 到那一条自己身上", async () => {
+  // ~~「hands a plan-node removal to session.deletePlanNode —— DELETE 到那一条自己身上」~~：删计划节点搬到了后端。
+  it("删计划节点（名单里的类）：交给后端（POST /change-items/adopt），页面一笔 DELETE 都不发；接书之后本地没了它", async () => {
+    const doomed = new Set(planCascadeFor("n6"));
+    const after: Work = { ...work, nodes: work.nodes.filter((one) => !doomed.has(one.id)) };
     const wire = await adoptOne(
       structuralItem({
         kind: "plan.node.remove",
@@ -2231,22 +2277,12 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         payload: {},
         base: { exists: true, id: "n6", title: "当众揭穿" },
       }),
+      work,
+      { remote: { book: after } },
     );
-
-    await waitFor(() =>
-      expect(
-        wire.some((one) => one.method === "DELETE" && one.url.includes("/plan-nodes/n6")),
-        "DELETE /plan-nodes/n6 没有发出去",
-      ).toBe(true),
-    );
-    // 采纳的删除要墓碑（BU-F，D54）。
-    expect(wire.find((one) => one.method === "DELETE")?.url).toMatch(/\/plan-nodes\/n6\?tombstone=1$/);
-    // 删一条节点不是「把它的标题和正文清空」：那会在树上留下一条没有名字的节点。
-    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/plan-nodes/n6"))).toBe(
-      false,
-    );
-    // 对账那一份对上了，所以没有回滚横条——这一条真的落下去了。
-    expect(screen.queryByText(/服务端删掉的是/)).toBeNull();
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(session().planWork.nodes.some((one) => one.id === "n6")).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("老提议（只有 after_id，同一层里换先后）：走 movePlanNode —— POST /plan-nodes/{id}/move 带它现在那条线、那个上级", async () => {
@@ -2519,8 +2555,14 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     expect(session().planWork.relations.find((card) => card.id === "rel2")).toMatchObject({ aId: "k2", bId: "k1", directed: true });
   });
 
-  it("删概念卡（E 单）：DELETE /concepts/{id}?tombstone=1，不弹确认框；连带的关系卡本地一起没了；记录 `conceptRemove` + 墓碑 id", async () => {
+  // ~~「删概念卡（E 单）：DELETE /concepts/{id}?tombstone=1……记录 `conceptRemove` + 墓碑 id」~~：搬到了后端（记录由后端拼）。
+  it("删概念卡（名单里的类）：不弹确认框，交给后端（POST /change-items/adopt）；接书之后卡和连带的关系卡本地一起没了", async () => {
     const confirm = vi.spyOn(window, "confirm");
+    const after: Work = {
+      ...work,
+      concepts: work.concepts.filter((card) => card.id !== "k1"),
+      relations: work.relations.filter((card) => card.aId !== "k1" && card.bId !== "k1"),
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "card.remove",
@@ -2538,24 +2580,20 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
           mentions: 2,
         },
       }),
+      work,
+      { remote: { book: after } },
     );
-    await adopted(wire, "i1");
-    const removed = wire.find((one) => one.method === "DELETE");
-    expect(removed?.url).toMatch(/\/concepts\/k1\?tombstone=1$/);
+    await adoptedOnBackend(wire);
     // 不另弹确认框：卡面上已经写清连带删几张、正文里还有几处出场（同「关系删除」的采纳）。
     expect(confirm).not.toHaveBeenCalled();
-    expect((await sentBody(wire, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
-      kind: "conceptRemove",
-      targetId: "k1",
-      tombstoneId: "stone-k1",
-    });
-    expect(session().planWork.concepts.some((card) => card.id === "k1")).toBe(false);
+    await waitFor(() => expect(session().planWork.concepts.some((card) => card.id === "k1")).toBe(false));
     expect(session().planWork.relations.filter((card) => card.aId === "k1" || card.bId === "k1")).toEqual([]);
-    expect(screen.queryByText(/服务端删掉的是/)).toBeNull();
     confirm.mockRestore();
   });
 
-  it("hands a relation removal to session.deleteRelation —— DELETE 到那张卡自己身上", async () => {
+  // ~~「hands a relation removal to session.deleteRelation —— DELETE 到那张卡自己身上」~~：删关系搬到了后端。
+  it("删关系（名单里的类）：交给后端（POST /change-items/adopt），页面一笔 DELETE 都不发；接书之后本地没了它", async () => {
+    const after: Work = { ...work, relations: work.relations.filter((card) => card.id !== "rel1") };
     const wire = await adoptOne(
       structuralItem({
         kind: "relation.remove",
@@ -2564,17 +2602,11 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         // 样例书里 rel1 未分类、线上的字是「怀疑」（作者 10-06 把两样分开）。~~`type: "怀疑"`~~。
         base: { exists: true, id: "rel1", type: "", value: "怀疑" },
       }),
+      work,
+      { remote: { book: after } },
     );
-
-    await waitFor(() =>
-      expect(
-        wire.some((one) => one.method === "DELETE" && one.url.includes("/relations/rel1")),
-        "DELETE /relations/rel1 没有发出去",
-      ).toBe(true),
-    );
-    // 采纳的删除要墓碑（BU-F，D54）。
-    expect(wire.find((one) => one.method === "DELETE")?.url).toMatch(/\/relations\/rel1\?tombstone=1$/);
-    expect(screen.queryByText(/服务端删掉的是/)).toBeNull();
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(session().planWork.relations.some((card) => card.id === "rel1")).toBe(false));
   });
 });
 
@@ -4247,6 +4279,11 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
     那几道会话层的「没写」对采纳这条路成了第二道闸，另有一条直接问会话的测试逐行咬住它们（下面「会话那一层的每一道」）。
     `judgeSees: false` 的那一行（挪进自己的子树）判定层看不出来，照旧落到会话那一道。
   */
+  /*
+    ~~删时间点（deleteTimeNode）、删计划节点（deletePlanNode）、删节拍（deleteBeat：节拍不在了）那三行~~：那三类搬到了后端（采纳搬到后端第 1 批）——
+    卡上「应用」不再先打「应用变更前」的点、不再在这一头写，「判定之后、写之前目标没了」这一段竞态在后端那一把采纳锁里判（判不过回 `target_missing`，
+    卡上照它说，`adopt-remote.test.tsx`）。会话那一层那几道「没写」照旧由下面「会话那一层的每一道」逐行咬住（撤回「新增」那一路还走它们）。
+  */
   const rows: { name: string; item: ChangeItemView; vanish: () => unknown; why: string; judgeSees?: false }[] = [
     {
       name: "正文（setDraftText：章不在了）",
@@ -4258,17 +4295,6 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
       }),
       vanish: () => session().deleteChapter("c5", () => true),
       why: "这一章已经不在了",
-    },
-    {
-      name: "删时间点（deleteTimeNode）",
-      item: structuralItem({
-        kind: "time.point.remove",
-        target: { id: "t4" },
-        payload: {},
-        base: { exists: true, id: "t4", title: "南市火后" },
-      }),
-      vanish: () => session().deleteTimeNode("t4"),
-      why: "这个时间点已经不在了",
     },
     {
       name: "挪时间点（relocateTimeNode：它不在了）",
@@ -4293,17 +4319,6 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
       vanish: () => undefined,
       why: "要挪进的那个文件夹现在在它自己底下，挪不进去",
       judgeSees: false,
-    },
-    {
-      name: "删计划节点（deletePlanNode）",
-      item: structuralItem({
-        kind: "plan.node.remove",
-        target: { id: "n6" },
-        payload: {},
-        base: { exists: true, id: "n6", title: "当众揭穿" },
-      }),
-      vanish: () => session().deletePlanNode("n6"),
-      why: "这条计划节点已经不在了",
     },
     {
       name: "挪计划节点（reorderPlanNode）",
@@ -4402,17 +4417,6 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
         base: { chapterId: "c3", rangeStart: 105, rangeEnd: 303 },
       }),
       vanish: () => session().deleteBeat("b6"),
-      why: "这个节拍已经不在了",
-    },
-    {
-      name: "删节拍（deleteBeat：节拍不在了）",
-      item: structuralItem({
-        kind: "beat.remove",
-        target: { beatId: "b5" },
-        payload: { beatId: "b5" },
-        base: { chapterId: "c3", title: "未拆的信" },
-      }),
-      vanish: () => session().deleteBeat("b5"),
       why: "这个节拍已经不在了",
     },
   ];

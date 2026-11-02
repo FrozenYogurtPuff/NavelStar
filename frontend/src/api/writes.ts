@@ -3312,3 +3312,80 @@ export async function extractManuscript(
   );
   return checked(answered, isManuscriptExtracted, "Word 读取");
 }
+
+/*
+ * 采纳搬到后端（作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」，设计 `docs/ai-decide/design-adopt-on-backend.md` 3.1、第七节）：
+ * 名单里的类（`adoptRemote.ts` 的 `ADOPT_ON_BACKEND`）卡上「应用」、「撤回」都调这两条，一趟在后端做完（判、打点、写书、记账）。页面只管按之前
+ * 落定、写完以后把新的书接进来（会话的 `landRemoteWork`）。
+ */
+export type AdoptSeen = components["schemas"]["AdoptSeen"];
+export type AdoptResult = components["schemas"]["AdoptResult"];
+export type AdoptResponse = components["schemas"]["AdoptResponse"];
+export type AdoptBody = components["schemas"]["AdoptBody"];
+export type UndoResponse = components["schemas"]["UndoResponse"];
+
+const ADOPT_OUTCOMES: readonly unknown[] = ["adopted", "refused"];
+const UNDO_OUTCOMES: readonly unknown[] = ["reverted", "refused"];
+const isStringOrNullField = (value: unknown, key: string): boolean => {
+  const held = field(value, key);
+  return held === null || typeof held === "string";
+};
+
+/** 一条的结局：`code` / `why` 只在没成时有；`item` 是这一条现在的样子（提议不见了是 `null`）。 */
+function isAdoptResult(value: unknown): value is AdoptResult {
+  const item = field(value, "item");
+  return (
+    typeof field(value, "itemId") === "string" &&
+    ADOPT_OUTCOMES.includes(field(value, "outcome")) &&
+    isStringOrNullField(value, "code") &&
+    isStringOrNullField(value, "why") &&
+    (item === null || isChangeItemView(item))
+  );
+}
+
+/** 只认这一份形状（逐格验）：后端回的是「判过了的结局」，一律 200，没成的那一条在 `results` 里说。 */
+function isAdoptResponse(value: unknown): value is AdoptResponse {
+  const results = field(value, "results");
+  const stoppedAt = field(value, "stoppedAt");
+  return (
+    Array.isArray(results) &&
+    results.every(isAdoptResult) &&
+    (stoppedAt === null || typeof stoppedAt === "number") &&
+    typeof field(value, "revision") === "number" &&
+    isStringOrNullField(value, "historyVersionId")
+  );
+}
+
+function isUndoResponse(value: unknown): value is UndoResponse {
+  const item = field(value, "item");
+  return (
+    UNDO_OUTCOMES.includes(field(value, "outcome")) &&
+    isStringOrNullField(value, "code") &&
+    isStringOrNullField(value, "why") &&
+    (item === null || isChangeItemView(item)) &&
+    typeof field(value, "revision") === "number" &&
+    isStringOrNullField(value, "historyVersionId")
+  );
+}
+
+/**
+ * `POST /change-items/adopt`：按 `itemIds` 的先后逐条采纳，一条不成就停（前面写成的不回滚）。`seen` 是按下那一刻卡上是哪一种（后端照它重判，
+ * 取代前端的 `applyNow`）；`batch` 只给「应用变更前」那个点起名。没给的格子不往 body 里放。
+ */
+export async function adoptOnBackend(
+  itemIds: readonly string[],
+  seen: Readonly<Record<string, AdoptSeen>>,
+  batch: readonly string[] | null = null,
+): Promise<Fetched<AdoptResponse>> {
+  const body: AdoptBody = { itemIds: [...itemIds] };
+  if (Object.keys(seen).length > 0) body.seen = { ...seen };
+  if (batch !== null) body.batch = [...batch];
+  const answered = await request("/change-items/adopt", "POST", body);
+  return checked(answered, isAdoptResponse, "采纳");
+}
+
+/** `POST /change-items/{id}/undo`：判 → 打「撤回变更前」的点 → 写回 → 回到待处理，一趟做完。没成照 `code` / `why` 说。 */
+export async function undoOnBackend(itemId: string): Promise<Fetched<UndoResponse>> {
+  const answered = await request(`/change-items/${id(itemId)}/undo`, "POST");
+  return checked(answered, isUndoResponse, "撤回");
+}

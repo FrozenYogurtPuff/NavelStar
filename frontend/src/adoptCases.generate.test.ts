@@ -1,18 +1,8 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
-import {
-  applicationOf,
-  assess,
-  assessUndo,
-  changeKinds,
-  type Application,
-  type ApplyReceipt,
-  type ChangeApply,
-  type TombstoneRead,
-  type UndoApply,
-} from "./changeList";
+import { assess, assessUndo, changeKinds, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
 import type { Beat, Chapter, Concept, PlanNode, Relation, TextRef, Work } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
@@ -35,8 +25,8 @@ import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
  *   / `beat_row` / `text_ref_row`），时刻 / 计划节点 / 关系 / 概念那四类是库里那几列的蛇形原样。
  * - **只比 `outcome` + `apply`**（设计 2.1）：卡面上摆的字（`detail`、`why`、`changedField`）不进合同。
  *
- * 第三步删掉这 7 类的前端采纳写法（`applicationOf` 那几支）以后，`records` 那一段前端再也跑不出来：到那时这里改成原样带上已经冻住的那几条
- * （后端照它对拍），不再现算。
+ * `records` 那一段是 5fb5022 那一次拿当时的 `applicationOf` 跑出来冻住的。第三步删掉了这 7 类的前端采纳写法（`applicationOf` 那几支，记录改由
+ * 后端拼），前端再也跑不出来：从那以后重生成原样带上已经冻住的那几条（后端照它逐字对拍），~~现算~~。
  */
 
 // jsdom 底下 `import.meta.url` 不是 file: 那一种，按这份文件所在的目录找。
@@ -510,11 +500,12 @@ function item(
 
 type Expect<T> = { outcome: string; apply: T | null };
 type Case = { name: string; work: Work; item: ChangeItemView; expect: Expect<ChangeApply> };
-type RecordCase = { name: string; apply: ChangeApply; before: Work; after: Work; receipt: ApplyReceipt; expect: Application | null };
+/** 冻住的那一段（见抬头）：形状照原样，这一份不再读里面的格子。 */
+type RecordCase = Record<string, unknown>;
 type UndoCase = { name: string; item: ChangeItemView; now: Work; tombstone: TombstoneRead | null; expect: Expect<UndoApply> };
 
 const cases: Case[] = [];
-const records: RecordCase[] = [];
+const records: RecordCase[] = (JSON.parse(readFileSync(OUT, "utf8")) as { records: RecordCase[] }).records;
 const undo: UndoCase[] = [];
 
 function judge(name: string, work: Work, one: ChangeItemView): void {
@@ -523,13 +514,10 @@ function judge(name: string, work: Work, one: ChangeItemView): void {
   cases.push({ name, work, item: one, expect: { outcome: verdict.outcome, apply } });
 }
 
-/** 写成了（拿到墓碑 id）记一条；没拿到墓碑 id 记不下来（`null`）。两条都由 `applicationOf` 现算。 */
-function record(name: string, apply: ChangeApply, before: Work, after: Work): void {
-  for (const [suffix, tombstoneId] of [["拿到墓碑", "tomb-1"], ["没拿到墓碑", null]] as const) {
-    const receipt: ApplyReceipt = { createdId: null, tombstoneId };
-    records.push({ name: `${name} · ${suffix}`, apply, before, after, receipt, expect: applicationOf(apply, undoWorkOf(before), undoWorkOf(after), receipt) });
-  }
-}
+/*
+  ~~`record(name, apply, before, after)`：拿到墓碑 / 没拿到墓碑各记一条，由 `applicationOf` 现算~~——前端不再拼这 7 类的记录，`records` 原样带上冻住的那一份
+  （见抬头）。各类那一段里原来那一行 `record(...)` 也跟着删了：拿的是删之前那一份书和删之后那一份（`after`），就是下面撤回那几条用的同一份。
+*/
 
 function adopted(kind: string, applicationKind: string, targetId: string, target: Record<string, unknown>, base: Record<string, unknown>): ChangeItemView {
   return item(kind, target, {}, base, {
@@ -555,7 +543,6 @@ function revert(name: string, one: ChangeItemView, now: Work, tombstone: Tombsto
   judge(`${kind} · chapterId 是空串`, book(), item(kind, { chapterId: "" }, { chapterId: "" }, {}));
 
   const after = book((work) => dropChapter(work, "c2"));
-  record(kind, { to: "chapterRemove", id: "c2" }, book(), after);
 
   const one = () => adopted(kind, "chapterRemove", "c2", { chapterId: "c2" }, chapterRemoveBase(BOOK, "c2"));
   const stone = chapterTomb(BOOK, "c2");
@@ -607,7 +594,6 @@ function revert(name: string, one: ChangeItemView, now: Work, tombstone: Tombsto
   judge(`${kind} · payload 没有 beatId`, book(), item(kind, { beatId: "b2" }, {}, beatRemoveBase(BOOK, "b2")));
 
   const after = book((work) => dropBeat(work, "b2"));
-  record(kind, { to: "beatRemove", id: "b2" }, book(), after);
 
   const one = () => adopted(kind, "beatRemove", "b2", { beatId: "b2" }, beatRemoveBase(BOOK, "b2"));
   const stone = beatTomb(BOOK, "b2");
@@ -644,7 +630,6 @@ function revert(name: string, one: ChangeItemView, now: Work, tombstone: Tombsto
   judge(`${kind} · target 没有 id`, book(), item(kind, {}, {}, timeRemoveBase(BOOK, "t3")));
 
   const after = book((work) => dropTime(work, "t1"));
-  record(kind, { to: "timePointRemove", id: "t1" }, book(), after);
 
   const one = () => adopted(kind, "timePointRemove", "t1", { id: "t1" }, timeRemoveBase(BOOK, "t1"));
   const stone = timeTomb(BOOK, "t1");
@@ -692,7 +677,6 @@ function revert(name: string, one: ChangeItemView, now: Work, tombstone: Tombsto
   judge(`${kind} · target 没有 id`, book(), item(kind, {}, {}, planRemoveBase(BOOK, "n3")));
 
   const after = book((work) => dropNode(work, "n1"));
-  record(kind, { to: "planNodeRemove", id: "n1" }, book(), after);
 
   const one = () => adopted(kind, "planNodeRemove", "n1", { id: "n1" }, planRemoveBase(BOOK, "n1"));
   const stone = planTomb(BOOK, "n1");
@@ -732,7 +716,6 @@ function revert(name: string, one: ChangeItemView, now: Work, tombstone: Tombsto
   judge(`${kind} · target 没有 id`, book(), item(kind, {}, {}, relationRemoveBase(BOOK, "rel1")));
 
   const after = book((work) => dropRelation(work, "rel1"));
-  record(kind, { to: "relationRemove", id: "rel1" }, book(), after);
 
   const one = () => adopted(kind, "relationRemove", "rel1", { id: "rel1" }, relationRemoveBase(BOOK, "rel1"));
   const stone = relationTomb(BOOK, "rel1");
@@ -764,7 +747,6 @@ function revert(name: string, one: ChangeItemView, now: Work, tombstone: Tombsto
   judge(`${kind} · target 是关系卡`, book(), item(kind, { kind: "relation", id: "rel1" }, {}, {}));
 
   const after = book((work) => dropConcept(work, "k1"));
-  record(kind, { to: "conceptRemove", id: "k1" }, book(), after);
 
   const one = () => adopted(kind, "conceptRemove", "k1", { kind: "concept", id: "k1" }, conceptRemoveBase(BOOK, "k1"));
   const stone = conceptTomb(BOOK, "k1");
@@ -802,7 +784,6 @@ function revert(name: string, one: ChangeItemView, now: Work, tombstone: Tombsto
   judge(`${kind} · target 没有 ref_id`, book(), item(kind, { node_id: "n1" }, {}, refRemoveBase(BOOK, "n1", "r1")));
 
   const after = book((work) => dropRef(work, "n1", "r1"));
-  record(kind, { to: "planNodeRefRemove", nodeId: "n1", refId: "r1" }, book(), after);
 
   const one = () => adopted(kind, "planNodeRefRemove", "r1", { node_id: "n1", ref_id: "r1" }, refRemoveBase(BOOK, "n1", "r1"));
   const stone = refTomb(BOOK, "n1", "r1");

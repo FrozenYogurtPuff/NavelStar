@@ -2,24 +2,16 @@ import { describe, expect, it } from "vitest";
 // 合同正文，不是 fixture：仓库根 contracts/ 下那一份，后端采纳那几个模块的测试读的是同一个文件。
 // `?raw` 而非 JSON import —— tsconfig 没开 resolveJsonModule（同 lockTouches.golden.test.ts）。
 import casesRaw from "../../contracts/adopt-cases.json?raw";
+import movedRaw from "../../contracts/adopt-on-backend.json?raw";
 import type { ChangeItemView } from "./api/writes";
-import {
-  applicationOf,
-  assess,
-  assessUndo,
-  changeKinds,
-  type Application,
-  type ApplyReceipt,
-  type ChangeApply,
-  type TombstoneRead,
-  type UndoApply,
-} from "./changeList";
+import { assess, assessUndo, changeKinds, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
 import type { Work } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
 /**
- * 采纳搬到后端（设计 `docs/ai-decide/design-adopt-on-backend.md` 2.1）——前端这一侧的对拍：判定（`assess`）、采纳记录（`applicationOf`）、
- * 撤回判定（`assessUndo`）各拿 `contracts/adopt-cases.json` 逐条比。期望值是生成脚本（`adoptCases.generate.test.ts`）拿前端的判定跑出来冻住的，
+ * 采纳搬到后端（设计 `docs/ai-decide/design-adopt-on-backend.md` 2.1）——前端这一侧的对拍：判定（`assess`）、撤回判定（`assessUndo`）各拿
+ * `contracts/adopt-cases.json` 逐条比。~~采纳记录（`applicationOf`）~~：这几类的记录改由后端拼（第三步删掉了前端那几支），`records` 那一段是冻住的
+ * 真相，只有后端照它比；这里只核它在、每一类都有。期望值是生成脚本（`adoptCases.generate.test.ts`）拿前端的判定跑出来冻住的，
  * 后端那一份照它移植、照它对拍；这里红了就是前端这一侧的判定动过了——两边一起改、重生成合同，不改这份测试。
  *
  * 只比 `outcome` + `apply`（卡面上摆的字不进合同）。每条用例单独一个 it，一次改动踩中几条时看得出是哪几条。
@@ -27,22 +19,14 @@ import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
 type Expect<T> = { outcome: string; apply: T | null };
 type Case = { name: string; work: Work; item: ChangeItemView; expect: Expect<ChangeApply> };
-type RecordCase = { name: string; apply: ChangeApply; before: Work; after: Work; receipt: ApplyReceipt; expect: Application | null };
+type RecordCase = { name: string; apply: ChangeApply; before: Work; after: Work; receipt: Record<string, unknown>; expect: unknown };
 type UndoCase = { name: string; item: ChangeItemView; now: Work; tombstone: TombstoneRead | null; expect: Expect<UndoApply> };
 type Contract = { kinds: string[]; cases: Case[]; records: RecordCase[]; undo: UndoCase[] };
 
 const contract = JSON.parse(casesRaw) as Contract;
 
-/** 已经搬到后端的类（第 1 批：七类带墓碑的删除）。后端那份名单（`contracts/adopt-on-backend.json`）接进来以后改成读它。 */
-const MOVED = [
-  "chapter.remove",
-  "beat.remove",
-  "plan.node.remove",
-  "card.remove",
-  "relation.remove",
-  "time.point.remove",
-  "plan.node.ref.remove",
-];
+/** 已经搬到后端的类：两边共读的那份名单（`contracts/adopt-on-backend.json`，后端登记表的键等于它）。 */
+const MOVED = (JSON.parse(movedRaw) as { kinds: string[] }).kinds;
 
 /** 采纳不了的那几种（`ChangeVerdict` 里不给「应用」、也不给「仍然应用」的）。 */
 const REFUSED = new Set(["missing", "ambiguous", "unrecognised"]);
@@ -80,13 +64,10 @@ describe("判定（contracts/adopt-cases.json 的 cases）", () => {
   }
 });
 
-describe("采纳记录（contracts/adopt-cases.json 的 records）", () => {
-  for (const one of contract.records) {
-    it(one.name, () => {
-      expect(applicationOf(one.apply, undoWorkOf(one.before), undoWorkOf(one.after), one.receipt)).toEqual(one.expect);
-    });
-  }
-});
+/*
+  ~~「采纳记录（records）」逐条比 `applicationOf`~~：名单里的类前端不再拼记录（`applicationOf` 那几支删了，采纳搬到后端第 1 批）。`records` 是 5fb5022 那一次
+  拿前端当时那几支跑出来冻住的，后端照它逐字对拍。
+*/
 
 describe("撤回判定（contracts/adopt-cases.json 的 undo）", () => {
   for (const one of contract.undo) {

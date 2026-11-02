@@ -66,7 +66,15 @@ export function newAutoRunId(): string {
 /** 自动发的那一轮带的那一格（`forwardedProps.auto`），读对话时每一轮的 `auto`。作者自己发的是 `null`。 */
 export type RoundAuto = { readonly runId: string; readonly step: number };
 
-export type AutoDecision = { readonly itemId: string; readonly decision: "adopt" | "reject" };
+/**
+ * 替身拍的一条。`result`：名单里的类（采纳搬到后端）后端在回包之前就采纳了，这是那一条的结局（`AutoStepDecision.result`，同 `POST /change-items/adopt`
+ * 的一条）——这一头不再替它按，照它记账、接书；`null` / 不在 = 这一头照旧去做（放弃、名单外的类）。
+ */
+export type AutoDecision = {
+  readonly itemId: string;
+  readonly decision: "adopt" | "reject";
+  readonly result?: { readonly adopted: boolean; readonly why: string | null } | null;
+};
 /** 后端滤掉的那几条（不在清单里、锁着、全局锁定中、重复……），各带一句为什么。 */
 export type AutoDropped = { readonly itemId: string; readonly why: string };
 export type AutoNext =
@@ -121,7 +129,13 @@ function parseDecisions(value: unknown): AutoDecision[] {
     if (!isRecord(one)) continue;
     const itemId = stringOrNull(one.itemId);
     if (itemId === null || (one.decision !== "adopt" && one.decision !== "reject")) continue;
-    out.push({ itemId, decision: one.decision });
+    const done = isRecord(one.result) && (one.result.outcome === "adopted" || one.result.outcome === "refused") ? one.result : null;
+    // 没有这一格（后端照旧要这一头去做）就不带它：早先那几份回包解出来的样子一格不变。
+    out.push({
+      itemId,
+      decision: one.decision,
+      ...(done === null ? {} : { result: { adopted: done.outcome === "adopted", why: stringOrNull(done.why) } }),
+    });
   }
   return out;
 }
@@ -289,6 +303,11 @@ export async function settleAutoDecisions(
   let tally = NO_TALLY;
   for (const one of decisions) {
     if (cancelled()) break;
+    // 后端已经做了的那一条（名单里的类）：不替它按，照它的结局记（书由会话那一头接，`decideForAuto`）。
+    if (one.result !== undefined && one.result !== null) {
+      tally = add(tally, one.result.adopted ? "adopted" : "other");
+      continue;
+    }
     /*
       这一条的结局：`missed` 是手交回来「没做成」时那一条为什么（锁着 / 全局锁定 / 别的），`landed` 是按下去之后落定那一下成没成。没登记、
       等到时、作者正对它落定，手都不按、也不报——`landed` 一直是 `null`，那几种也算没动。

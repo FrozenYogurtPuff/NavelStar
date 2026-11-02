@@ -472,11 +472,23 @@ test("69 类样例闭集：55 类可应用", async ({ page, fixture }) => {
   await expect(sidebar.getByRole("button", { name: /^应用(本版)?$/ })).toHaveCount(fixture.items.length - 1);
 });
 
+/**
+ * 已经搬到后端采纳的那几类（采纳搬到后端第 1 批，`contracts/adopt-on-backend.json`，前后端共读的那份名单）：卡上「应用」「撤回」都调后端那一份
+ * （`POST /change-items/adopt`、`POST /change-items/{id}/undo`），页面一笔 `DELETE`、一笔记账 `PATCH …/status`、`restore-removed`、`…/revert` 都不发。
+ */
+const ON_BACKEND = new Set(
+  (JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "contracts", "adopt-on-backend.json"), "utf8")) as { kinds: string[] }).kinds,
+);
+
 for (const proposal of PROPOSALS) {
   test(`${"name" in proposal ? proposal.name : proposal.kind}：应用后撤回，作品逐字段回到应用前；撤回后能再应用`, async ({ page, world, fixture }) => {
     test.setTimeout(90_000);
     assertClosedKindSets(fixture);
     const sidebar = await openFixtureThread(page);
+    const requests: { method: string; path: string }[] = [];
+    page.on("request", (request) => {
+      requests.push({ method: request.method(), path: new URL(request.url()).pathname.replace(/^\/api/, "") });
+    });
 
     const confirmations: string[] = [];
     const unexpectedConfirmations: string[] = [];
@@ -545,5 +557,18 @@ for (const proposal of PROPOSALS) {
       `${proposal.kind} 撤回后再应用，作品和第一次应用之后不一样`,
     ).toEqual(withoutWriteTimes(applied));
     expect(unexpectedConfirmations, `${proposal.kind} 弹出了不该有的确认框`).toEqual([]);
+
+    if (ON_BACKEND.has(proposal.kind)) {
+      // 两次应用、一次撤回都走后端那一份；页面自己一笔删除、一笔记账、一笔复原都没发。
+      const sent = (method: string, test: (path: string) => boolean) => requests.filter((one) => one.method === method && test(one.path));
+      expect(sent("POST", (one) => one === "/change-items/adopt"), `${proposal.kind} 应用没有走后端`).toHaveLength(2);
+      expect(sent("POST", (one) => /^\/change-items\/[^/]+\/undo$/.test(one)), `${proposal.kind} 撤回没有走后端`).toHaveLength(1);
+      expect(sent("DELETE", () => true), `${proposal.kind} 页面自己发了删除`).toEqual([]);
+      expect(sent("PATCH", (one) => one.endsWith("/status")), `${proposal.kind} 页面自己记了账`).toEqual([]);
+      expect(
+        requests.filter((one) => one.path.endsWith("/restore-removed") || one.path.endsWith("/revert")),
+        `${proposal.kind} 页面自己复原 / 记撤回`,
+      ).toEqual([]);
+    }
   });
 }
