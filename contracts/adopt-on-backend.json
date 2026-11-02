@@ -1,0 +1,12 @@
+{
+  "why": "已经搬到后端采纳的提议类（设计 docs/ai-decide/design-adopt-on-backend.md 第八节）：卡上「应用」、decide_proposals、全自动替身三条路，类在这里的都调后端 adopt.adopt_items（POST /change-items/adopt），撤回调 POST /change-items/{id}/undo；不在这里的照旧走前端那条路。后端登记表 adopt.ADOPT_KINDS 的键必须等于 kinds（test_adopt.py 钉住）。每一批合并时往里加这一批的类，最后一批合完连同老路一起删。",
+  "kinds": [
+    "beat.remove",
+    "card.remove",
+    "chapter.remove",
+    "plan.node.ref.remove",
+    "plan.node.remove",
+    "relation.remove",
+    "time.point.remove"
+  ]
+}

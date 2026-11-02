@@ -535,6 +535,62 @@ class RejectVersionsResponse(ResponseModel):
     items: list[ChangeItemView]
 
 
+# 采纳搬到后端（作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」，设计 `docs/ai-decide/design-adopt-on-backend.md` 3.1、第七节）：
+# 卡上「应用」、AI 的 `decide_proposals`、全自动替身三条路都调 `adopt.adopt_items`；撤回同理 `adopt.undo_item`。下面是 HTTP 那一路的回包。
+AdoptRefusal = Literal[
+    "missing", "other_thread", "not_pending", "not_on_backend", "locked", "readonly", "migration_busy", "package_switched",
+    "target_missing", "ambiguous", "unrecognised", "stale", "no_point", "write_failed", "record_failed",
+]
+"""一条没采纳成，是哪一种（给页面认的；给人看的是 `why`）。
+
+- `missing` 提议不见了；`other_thread` 不在这条对话里（只有带对话的那两路会有）；`not_pending` 已经有结论了；`not_on_backend` 这一类还没搬到后端
+  （`contracts/adopt-on-backend.json` 里没有），照旧走前端那条路；
+- `locked` 动到的东西锁着；`readonly` 只读锁定中；`migration_busy` 正在导出 / 导入数据；`package_switched` 开着的已经不是这本书；
+- `target_missing` / `ambiguous` / `unrecognised` 后端此刻判成「找不到」「有好几处一样的」「认不出」；`stale` 按下「应用」那一刻是能应用的、
+  这一刻原文又变了（设计 2.2 那张表）；
+- `no_point` 「应用变更前」那个历史点没打成，一个字没写；`write_failed` 写书那一步没成（书没动）；`record_failed` 书已经写了、记「已采纳」那一步没成
+  （设计 3.4：照实说、不补偿）。"""
+
+UndoRefusal = Literal[
+    "missing", "not_adopted", "no_application", "not_on_backend", "modified", "locked", "readonly", "migration_busy",
+    "package_switched", "no_point", "write_failed", "record_failed",
+]
+"""一条没撤回成，是哪一种。`not_adopted` 不是已采纳（含老库里的「已撤回」）；`no_application` 没有采纳记录（老条目）；`modified` 采纳之后那一处
+被改过了（「已经修改，无法撤回」）。别的同 `AdoptRefusal`。"""
+
+
+class AdoptResult(ResponseModel):
+    """一趟采纳里的一条。"""
+
+    item_id: str
+    outcome: Literal["adopted", "refused"]
+    code: AdoptRefusal | None = Field(description="没采纳成时是哪一种；采纳成了是 null。")
+    why: str | None = Field(description="没采纳成时给作者看的那一句；采纳成了是 null。")
+    item: ChangeItemView | None = Field(description="这一条现在的样子（采纳成了就是已采纳那一份）；提议不见了是 null。")
+
+
+class AdoptResponse(ResponseModel):
+    """`POST /change-items/adopt`：按 `itemIds` 的先后逐条做，一条不成就停，前面写成的不回滚（同「一起采纳」）。"""
+
+    results: list[AdoptResult] = Field(description="走到的那几条，先后同 itemIds；停下那一条是最后一条，后面没走的不在里面。")
+    stopped_at: int | None = Field(description="停在 itemIds 的第几条（从 0 数，就是 results 最后那一条）；全成了是 null。")
+    revision: int = Field(description="这一趟走完以后作品的 revision。")
+    history_version_id: str | None = Field(
+        description="这一趟打的、或沿用的「应用变更前」那个历史点；一条都没走到写书那一步是 null。",
+    )
+
+
+class UndoResponse(ResponseModel):
+    """`POST /change-items/{id}/undo`：判 → 打「撤回变更前」的点 → 写回 → 条目回到待处理，一趟做完。"""
+
+    outcome: Literal["reverted", "refused"]
+    code: UndoRefusal | None = Field(description="没撤回成时是哪一种；撤回成了是 null。")
+    why: str | None = Field(description="没撤回成时给作者看的那一句；撤回成了是 null。")
+    item: ChangeItemView | None = Field(description="这一条现在的样子（撤回成了就是回到待处理那一份）；提议不见了是 null。")
+    revision: int = Field(description="走完以后作品的 revision。")
+    history_version_id: str | None = Field(description="打的「撤回变更前」那个历史点；没走到写回那一步是 null。")
+
+
 class MaskedApiKey(ResponseModel):
     configured: bool
     hint: str | None = None
