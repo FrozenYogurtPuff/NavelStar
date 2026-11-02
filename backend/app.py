@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -1378,13 +1379,17 @@ async def package_generation_guard(request: Request) -> None:
         )
 
 
+_CHANGE_ITEM_UNDO = re.compile(r"/change-items/[^/]+/undo/?")
+
+
 async def history_write_guard(request: Request) -> None:
     """Take the once-per-local-day session point before the first content write.
 
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or request.url.path.startswith(("/data-migration", "/organizer/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
+        # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
@@ -2355,7 +2360,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         "/agent/threads/{thread_id}/auto-step", response_model=None,
         responses={200: {"model": AutoStepResponse}, 502: {"model": AutoStepFailure}},
     )
-    async def post_auto_step(thread_id: str, body: AutoStepBody, package: str | None = None) -> Any:
+    async def post_auto_step(thread_id: str, body: AutoStepBody, request: Request, package: str | None = None) -> Any:
         from fastapi.responses import JSONResponse
 
         from .auto_step import (
@@ -2374,7 +2379,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
                 raise HTTPException(status_code=422, detail=str(exc).replace("forwardedProps.", "")) from exc
         try:
             return await run_auto_step(str(selected), thread_id, goal=body.goal.strip(), run_id=body.runId, step=body.step,
-                                       max_steps=body.maxSteps, choice=choice)
+                                       max_steps=body.maxSteps, choice=choice, still_open=_agent.package_still_open(request))
         except AutoStepThreadMissing as exc:
             raise HTTPException(status_code=404, detail="thread not found") from exc
         except AutoStepModelMissing as exc:
@@ -2676,12 +2681,17 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     # 只收 `contracts/adopt-on-backend.json` 里的类，别的类一条一条回 `not_on_backend`、一个字不写（前端照旧走自己那条路）。
     # 判过了的结局（采纳成、没采纳成、为什么）一律 200，各条写在 `results` 里；请求体不对 422，别的标签页切了书 409（中间件）。
     @app.post("/change-items/adopt", response_model=None, responses={200: {"model": AdoptResponse}})
-    def post_change_items_adopt(body: AdoptBody, package: str | None = None) -> dict[str, Any] | JSONResponse:
-        return JSONResponse(status_code=501, content={"error": "not_implemented", "detail": "采纳搬到后端：接口那一笔，实现还没接上"})
+    def post_change_items_adopt(body: AdoptBody, package: str | None = None) -> dict[str, Any]:
+        from . import adopt as adopt_module
+        seen = None if body.seen is None else {item_id: one.model_dump() for item_id, one in body.seen.items()}
+        return adopt_module.adopt_items(
+            str(selected_package(package)), None, body.itemIds, by="author", seen=seen, batch=body.batch,
+        ).public()
 
     @app.post("/change-items/{item_id}/undo", response_model=None, responses={200: {"model": UndoResponse}})
-    def post_change_item_undo(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
-        return JSONResponse(status_code=501, content={"error": "not_implemented", "detail": "采纳搬到后端：接口那一笔，实现还没接上"})
+    def post_change_item_undo(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from . import adopt as adopt_module
+        return adopt_module.undo_item(str(selected_package(package)), item_id).public()
 
     # 作者直接改提议（作者 10-15 第 4 条）：存改过的那一份、留 AI 原稿（`originalPayload`），采纳用改过的。只对待处理的。
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})

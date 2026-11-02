@@ -17,8 +17,9 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -209,8 +210,10 @@ def settle(output: AutoStepOutput, pending: Sequence[Mapping[str, Any]], directi
 
 
 async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str, step: int, max_steps: int | None,
-                        choice: dict[str, Any] | None) -> dict[str, Any]:
-    """替作者走下一步：问一次模型，回 `{runId, step, decisions, dropped, next}`，同一份记进 `collab.auto_step`。"""
+                        choice: dict[str, Any] | None, still_open: Callable[[], bool] | None = None) -> dict[str, Any]:
+    """替作者走下一步：问一次模型，回 `{runId, step, decisions, dropped, next}`，同一份记进 `collab.auto_step`（记进去的那一份不带 `result`）。
+
+    名单内的采纳回包之前就做了（`adopt_on_backend`），`still_open` 是端点给的「开着的还是不是这本书」（同 `decide_proposals`）。"""
     from pydantic_ai import Agent, ModelRetry
 
     from . import agent as agent_module
@@ -270,5 +273,23 @@ async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str,
         record([], [], None, failure)
         raise AutoStepFailed(failure) from error
     decisions, dropped, next_step = settle(result.output, pending, directions)
+    done = await asyncio.to_thread(adopt_on_backend, package, thread_id, decisions, pending, still_open)
     record(decisions, dropped, next_step)
-    return {"runId": run_id, "step": step, "decisions": decisions, "dropped": dropped, "next": next_step}
+    answered = [{**one, "result": done[one["itemId"]]} if one["itemId"] in done else one for one in decisions]
+    return {"runId": run_id, "step": step, "decisions": answered, "dropped": dropped, "next": next_step}
+
+
+def adopt_on_backend(package: str, thread_id: str, decisions: Sequence[Mapping[str, Any]], pending: Sequence[Mapping[str, Any]],
+                     still_open: Callable[[], bool] | None) -> dict[str, dict[str, Any]]:
+    """替身拍了「采纳」、类在 `contracts/adopt-on-backend.json` 里的那几条，回包之前就在后端做了（设计 4.3）：`adopt.adopt_items(by="auto")`，
+    一条一条调（同 `decide_proposals`：一条没成不挡后面那几条）。回 `{条目 id: 那一条的结局（AdoptResult 的形状）}`；不在里面的照旧由前端去做。"""
+    from . import adopt as adopt_module
+
+    kinds = {str(one["id"]): str(one["kind"]) for one in pending}
+    mine = [str(one["itemId"]) for one in decisions
+            if one["decision"] == "adopt" and kinds.get(str(one["itemId"])) in adopt_module.ADOPT_KINDS]
+    done: dict[str, dict[str, Any]] = {}
+    for index, item_id in enumerate(mine):
+        outcome = adopt_module.adopt_items(package, thread_id, [item_id], by="auto", batch=mine[index:], still_open=still_open)
+        done[item_id] = outcome.results[0].public()
+    return done
