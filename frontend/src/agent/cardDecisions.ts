@@ -123,6 +123,11 @@ export function decideCard(
  */
 export type LiveDeckHandle = {
   itemId: string;
+  /**
+   * 这一条是哪一类（`ChangeItemView.kind`）。替 AI 按「应用」的那只手拿它认名单里的类（`adoptRemote.ts`）：那几条后端在工具里自己做了，不再替它按
+   * （采纳搬到后端）。早先写下的夹具不带它，就当不在名单里。
+   */
+  kind?: string;
   /** 面板正等着某一条的结果：这时不许再点第二下。 */
   busy: boolean;
   /**

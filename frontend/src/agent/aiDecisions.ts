@@ -1,3 +1,4 @@
+import { adoptsOnBackend } from "../adoptRemote";
 import type { AdoptEnd, LiveDeckHandle } from "./cardDecisions";
 
 /**
@@ -63,6 +64,34 @@ export function waitingAdoptions(messages: readonly { role?: unknown; content?: 
   return found;
 }
 
+/** 一次 `decide_proposals` 的结果里采纳成了的那几条（`{results: [{item_id, outcome, …}]}`，后端 `_decided`）。 */
+export type AdoptedByAi = { callId: string; itemIds: readonly string[] };
+
+/**
+ * 对话里**有了结果**、结果里有 `outcome: "adopted"` 的那几次 `decide_proposals`（采纳搬到后端，设计 4.2 第 3 步）：名单里的类后端在工具里就把书写了，
+ * 页面拿它认「书变了」，把新的那一份接进来（会话的 `landAiAdoptions`）。不用新的事件类型：结果里本来就有每一条的 `item_id` 和 `outcome`。
+ *
+ * 前端老路替 AI 按下的那几条（名单外的类）也在这里——那几条书是这一头写的、已经在屏幕上，接一次书是空跑（三方合并认得出后端没动过）。哪几次
+ * 已经接过由调用的那一头记。
+ */
+export function adoptedByAi(messages: readonly { role?: unknown; content?: unknown }[]): AdoptedByAi[] {
+  const found: AdoptedByAi[] = [];
+  for (const message of messages) {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const part of message.content as Part[]) {
+      if (part.type !== "tool-call" || part.toolName !== DECIDE_TOOL || part.result === undefined) continue;
+      if (typeof part.toolCallId !== "string" || part.toolCallId === "") continue;
+      const results = isRecord(part.result) ? part.result.results : undefined;
+      if (!Array.isArray(results)) continue;
+      const itemIds = results.flatMap((one) =>
+        isRecord(one) && one.outcome === "adopted" && typeof one.item_id === "string" ? [one.item_id] : [],
+      );
+      if (itemIds.length > 0) found.push({ callId: part.toolCallId, itemIds });
+    }
+  }
+  return found;
+}
+
 /** `adoptForAi` 要的几样，从外面给（会话里是登记表、报失败那一趟请求、真时钟；测试里是桩）。 */
 export type AiAdoptHands = {
   /** 这一条此刻登记着的入口——**没包的那只手**（`liveDeckOf(id).handle`）。没人登记是 `null`。 */
@@ -114,6 +143,11 @@ async function decideOne(itemId: string, hands: AiAdoptHands, decision: "adopt" 
   const deadline = hands.now() + AI_ADOPT_WAIT_MS;
   for (;;) {
     const handle = hands.deckOf(itemId);
+    /*
+      名单里的类（采纳搬到后端）：`decide_proposals` / 替身那一步在后端就采纳了（工具里直接调 `adopt_items`，不再等这一头），这里不替它按、也不报
+      ——按下去就是同一条再采纳一次，后端回「已经有结论了」挂在卡上。书由工具结果那一头接（`landAiAdoptions`）。放弃不在名单里，照旧。
+    */
+    if (decision === "adopt" && handle !== null && adoptsOnBackend(handle.kind)) return;
     if (handle !== null && handle.working !== null) return;
     if (handle !== null && !handle.busy) {
       const act = decision === "adopt" ? handle.adopt : handle.reject;

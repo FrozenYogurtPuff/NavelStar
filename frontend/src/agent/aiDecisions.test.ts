@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { adoptForAi, AI_ADOPT_WAIT_MS, CANNOT_ADOPT, waitingAdoptions, type AiAdoptHands } from "./aiDecisions";
+import { adoptedByAi, adoptForAi, AI_ADOPT_WAIT_MS, CANNOT_ADOPT, rejectForAi, waitingAdoptions, type AiAdoptHands } from "./aiDecisions";
 import type { AdoptEnd, LiveDeckHandle } from "./cardDecisions";
 
 /**
@@ -163,5 +163,50 @@ describe("adoptForAi：替 AI 按下「应用」", () => {
     finishA({ ok: true });
     await done;
     expect(order).toEqual(["a-pressed", "b-pressed"]);
+  });
+});
+
+/*
+  采纳搬到后端（第 1 批）：名单里的类 `decide_proposals` 在后端工具里就采纳了，不再等这一头；这一头不替它按、也不报，书由工具结果那一头接
+  （`adoptedByAi` → 会话的 `landAiAdoptions`）。
+*/
+describe("名单里的类：AI 的采纳后端在工具里做了", () => {
+  it("adoptForAi 不替它按、也不报（按下去就是同一条再采纳一次）", async () => {
+    const removed = handle("a", { kind: "chapter.remove" });
+    const renamed = handle("b", { kind: "chapter.rename" });
+    const h = hands((itemId) => (itemId === "a" ? removed : itemId === "b" ? renamed : null));
+    await adoptForAi(["a", "b"], h);
+    expect(removed.pressed).toBe(0);
+    expect(renamed.pressed).toBe(1);
+    expect(h.reports).toEqual([]);
+  });
+
+  it("放弃照旧：名单只管采纳那一侧", async () => {
+    let rejected = 0;
+    const removed = handle("a", { kind: "chapter.remove", reject: (onEnd) => (rejected += 1, onEnd?.({ ok: true })) });
+    await rejectForAi(["a"], hands(() => removed));
+    expect(rejected).toBe(1);
+  });
+
+  it("adoptedByAi：有了结果、结果里 outcome 是 adopted 的那几条；没结果的、没采纳成的、别的工具都不算", () => {
+    const messages = [
+      { role: "user", content: [{ type: "text", text: "可以，删掉吧" }] },
+      {
+        role: "assistant",
+        content: [
+          call("c1", { decisions: [{ item_id: "i1", decision: "adopt" }, { item_id: "i2", decision: "adopt" }] }, {
+            results: [
+              { item_id: "i1", title: "删章", outcome: "adopted", message: "删掉了" },
+              { item_id: "i2", title: "删章", outcome: "not_adopted", message: "已经有结论了" },
+            ],
+          }),
+          call("c2", { decisions: [{ item_id: "i3", decision: "adopt" }] }),
+          call("c3", { decisions: [{ item_id: "i4", decision: "reject" }] }, { results: [{ item_id: "i4", outcome: "rejected" }] }),
+          { ...call("c4", {}, { results: [{ item_id: "i5", outcome: "adopted" }] }), toolName: "propose_chapter" },
+          call("c5", { decisions: [] }, { error: "no_decisions", message: "decisions 是空的" }),
+        ],
+      },
+    ];
+    expect(adoptedByAi(messages)).toEqual([{ callId: "c1", itemIds: ["i1"] }]);
   });
 });

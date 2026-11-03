@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -192,6 +193,8 @@ from .plan_request_models import (
 )
 from .request_source import LoopbackOnly
 from .response_models import (
+    AdoptResponse,
+    AdoptResult,
     AiDecisionReport,
     AiModeState,
     BeatDeletionResponse,
@@ -250,6 +253,7 @@ from .response_models import (
     TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
+    UndoResponse,
     UpdateSeenResponse,
     UpdateStatus,
     WordExtractResponse,
@@ -1039,10 +1043,16 @@ class AgentRoundAuto(ResponseModel):
 
 
 class AutoStepDecision(ResponseModel):
-    """替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。"""
+    """替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。
+
+    采纳搬到后端（设计 4.3）：类在 `contracts/adopt-on-backend.json` 里的采纳，后端回包之前就做了（`adopt.adopt_items(by="auto")`），结局在
+    `result`；前端不再替它按，照 `result` 把书接进来。`result` 是 `null` 的（放弃、名单外的类）照旧由前端去做。记进对话的那一份不带 `result`。"""
 
     item_id: str
     decision: Literal["adopt", "reject"]
+    result: AdoptResult | None = Field(
+        default=None, description="后端已经做了的那一条采纳的结局（同 POST /change-items/adopt 的一条）；null = 前端照旧去做。",
+    )
 
 
 class AutoStepDropped(ResponseModel):
@@ -1282,6 +1292,23 @@ class ChangePayloadBody(StrictRequest):
     payload: dict[str, Any]
 
 
+class AdoptSeen(StrictRequest):
+    """作者按下「应用」那一刻卡上是哪一种（设计 2.2）：后端照它重判，取代前端的 `applyNow`。
+
+    后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「仍然应用」），这里是 `ready` 就不写、回 `stale`；
+    `ambiguous` 只在这里也是 `ambiguous`、带着作者指的第几处、而且那一章正文的指纹没变时，照那一处写。"""
+    outcome: Literal["ready", "drifted", "ambiguous"]
+    occurrence: int | None = Field(default=None, ge=0, strict=True, description="ambiguous：作者指的是同一章里第几处（从 0 数，按在正文里的先后）。")
+    textHash: str | None = Field(default=None, max_length=128, description="ambiguous：按下那一刻那一章正文的 sha256（UTF-8，十六进制小写）。")
+
+
+class AdoptBody(StrictRequest):
+    """卡上「应用」那一路（`POST /change-items/adopt`）。前端逐条调，`batch` 给这一趟剩下的那几条（只拿来给「应用变更前」那个点起名字）。"""
+    itemIds: list[str] = Field(min_length=1, max_length=50, description="按先后逐条采纳；一条不成就停，前面写成的不回滚。")
+    seen: dict[str, AdoptSeen] | None = Field(default=None, description="按条目 id：按下那一刻卡上是哪一种。没给的那一条当 ready 看（最严的那一档）。")
+    batch: list[str] | None = Field(default=None, max_length=200, description="这一趟要应用的那几条（从这一条起还没走的）；不给就是 itemIds。")
+
+
 class AiDecisionMissBody(StrictRequest):
     """AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。"""
     itemId: str = Field(min_length=1)
@@ -1353,13 +1380,17 @@ async def package_generation_guard(request: Request) -> None:
         )
 
 
+_CHANGE_ITEM_UNDO = re.compile(r"/change-items/[^/]+/undo/?")
+
+
 async def history_write_guard(request: Request) -> None:
     """Take the once-per-local-day session point before the first content write.
 
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or request.url.path.startswith(("/data-migration", "/organizer/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
+        # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
@@ -2330,7 +2361,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         "/agent/threads/{thread_id}/auto-step", response_model=None,
         responses={200: {"model": AutoStepResponse}, 502: {"model": AutoStepFailure}},
     )
-    async def post_auto_step(thread_id: str, body: AutoStepBody, package: str | None = None) -> Any:
+    async def post_auto_step(thread_id: str, body: AutoStepBody, request: Request, package: str | None = None) -> Any:
         from fastapi.responses import JSONResponse
 
         from .auto_step import (
@@ -2349,7 +2380,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
                 raise HTTPException(status_code=422, detail=str(exc).replace("forwardedProps.", "")) from exc
         try:
             return await run_auto_step(str(selected), thread_id, goal=body.goal.strip(), run_id=body.runId, step=body.step,
-                                       max_steps=body.maxSteps, choice=choice)
+                                       max_steps=body.maxSteps, choice=choice, still_open=_agent.package_still_open(request))
         except AutoStepThreadMissing as exc:
             raise HTTPException(status_code=404, detail="thread not found") from exc
         except AutoStepModelMissing as exc:
@@ -2364,10 +2395,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         responses={200: {"model": CollabDeleteResponse}},
     )
     def delete_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        from .adopt import book_lock
         selected = selected_package(package)
         package_db_path(selected)
         try:
-            return delete_thread(str(selected), thread_id)
+            # 连这条对话里待处理的提议一起删：拿采纳锁，排在正在走的那一趟采纳后面（CONTROL 11-02，见 `adopt.book_lock`）。
+            with book_lock(selected):
+                return delete_thread(str(selected), thread_id)
         except CollaborationNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RoundStillRunning as exc:
@@ -2378,10 +2412,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         responses={200: {"model": CollabDeleteResponse}},
     )
     def delete_agent_round(thread_id: str, round_id: str, package: str | None = None) -> dict[str, Any]:
+        from .adopt import book_lock
         selected = selected_package(package)
         package_db_path(selected)
         try:
-            return delete_round(str(selected), thread_id, round_id)
+            with book_lock(selected):
+                return delete_round(str(selected), thread_id, round_id)
         except CollaborationNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RoundStillRunning as exc:
@@ -2503,12 +2539,21 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def patch_change_item_status(
         item_id: str, body: ChangeStatusBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
-        from .change_set import _UNSET, update_status
+        from .adopt import STATUS_WORDS, book_lock
+        from .change_set import _UNSET, ProposalNotPending, get_item, update_status
+        selected = str(selected_package(package))
         try:
             outcome_note = body.outcomeNote if "outcomeNote" in body.model_fields_set else _UNSET
-            return update_status(
-                str(selected_package(package)), item_id, body.status, body.application, outcome_note,
-            )
+            # 改待处理条目的结论（CONTROL 11-02）：拿按书的采纳锁、只认 pending。作者点「放弃」落在 AI 采纳中途，就排在那一趟后面，
+            # 拿到「已经有结论了（已采纳）」（409 `not_pending`），书和条目对得上；不再后写的赢。
+            with book_lock(selected):
+                return update_status(selected, item_id, body.status, body.application, outcome_note, require_pending=True)
+        except ProposalNotPending:
+            now = get_item(selected, item_id)
+            status = "missing" if now is None else str(now["status"])
+            return JSONResponse(status_code=409, content={
+                "error": "not_pending", "detail": f"已经有结论了（{STATUS_WORDS.get(status, status)}）",
+            })
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except ChangeApplicationError as exc:
@@ -2525,8 +2570,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.post("/change-items/{item_id}/revert", response_model=None, responses={200: {"model": ChangeItemView}})
     def post_change_item_revert(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        from .adopt import book_lock
+        selected = str(selected_package(package))
         try:
-            return revert_status(str(selected_package(package)), item_id)
+            # 把一条放回待处理（连同它顶掉、自动拒掉的那几版）：同上拿采纳锁。
+            with book_lock(selected):
+                return revert_status(selected, item_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except RuntimeError as exc:
@@ -2535,9 +2584,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     # 「舍弃全部」（作者 10-28 几版并行）：这一条那一家还待处理的几版一起拒，已采纳的不动；同 `PATCH …/status` 拒绝那一路，不看只读锁定。
     @app.post("/change-items/{item_id}/reject-versions", response_model=None, responses={200: {"model": RejectVersionsResponse}})
     def post_change_item_reject_versions(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from .adopt import book_lock
         from .change_set import reject_versions
+        selected = str(selected_package(package))
         try:
-            rejected = reject_versions(str(selected_package(package)), item_id)
+            with book_lock(selected):
+                rejected = reject_versions(selected, item_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         return {"count": len(rejected), "items": rejected}
@@ -2646,14 +2698,35 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         except StructureModified as exc:
             return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
 
+    # 采纳 / 撤回搬到后端（作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」，设计 `docs/ai-decide/design-adopt-on-backend.md` 3.1、
+    # 第七节）：卡上「应用」那一路。`decide_proposals`、全自动替身在进程里直接调同一个 `adopt.adopt_items`，不走这两条路由。
+    # 只收 `contracts/adopt-on-backend.json` 里的类，别的类一条一条回 `not_on_backend`、一个字不写（前端照旧走自己那条路）。
+    # 判过了的结局（采纳成、没采纳成、为什么）一律 200，各条写在 `results` 里；请求体不对 422，别的标签页切了书 409（中间件）。
+    @app.post("/change-items/adopt", response_model=None, responses={200: {"model": AdoptResponse}})
+    def post_change_items_adopt(body: AdoptBody, package: str | None = None) -> dict[str, Any]:
+        from . import adopt as adopt_module
+        seen = None if body.seen is None else {item_id: one.model_dump() for item_id, one in body.seen.items()}
+        return adopt_module.adopt_items(
+            str(selected_package(package)), None, body.itemIds, by="author", seen=seen, batch=body.batch,
+        ).public()
+
+    @app.post("/change-items/{item_id}/undo", response_model=None, responses={200: {"model": UndoResponse}})
+    def post_change_item_undo(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from . import adopt as adopt_module
+        return adopt_module.undo_item(str(selected_package(package)), item_id).public()
+
     # 作者直接改提议（作者 10-15 第 4 条）：存改过的那一份、留 AI 原稿（`originalPayload`），采纳用改过的。只对待处理的。
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(
         item_id: str, body: ChangePayloadBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
+        from .adopt import book_lock
         from .change_set import update_payload
+        selected = str(selected_package(package))
         try:
-            return update_payload(str(selected_package(package)), item_id, body.payload)
+            # 改的是待处理那一条要写进书的那一份：采纳正在判 / 写它的时候改，写进去的就不是判过的那一份。同上拿采纳锁。
+            with book_lock(selected):
+                return update_payload(selected, item_id, body.payload)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except PayloadNotEditable as exc:
@@ -2669,9 +2742,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     # 恢复 AI 原稿：payload 换回原稿、`editedByAuthor` 回 false、`originalPayload` 回 null；没改过照样 200、什么都不动。
     @app.post("/change-items/{item_id}/payload/reset", response_model=None, responses={200: {"model": ChangeItemView}})
     def post_change_item_payload_reset(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        from .adopt import book_lock
         from .change_set import reset_payload
+        selected = str(selected_package(package))
         try:
-            return reset_payload(str(selected_package(package)), item_id)
+            with book_lock(selected):
+                return reset_payload(selected, item_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except ProposalNotPending as exc:

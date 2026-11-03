@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { test } from "@playwright/test";
 import { assertConfigHome } from "./guards";
 import { FRONTEND_DIR, REPO_ROOT } from "./paths";
 import { freePort } from "./ports";
@@ -104,7 +105,10 @@ export type World = {
 /** 还活着的世界。`globalTeardown` 会再扫一遍，免得某次崩溃留下孤儿进程。 */
 const live = new Set<World>();
 
-type Child = { process: ChildProcess; readonly log: () => string };
+type Child = { process: ChildProcess; readonly log: () => string; readonly tail: () => string };
+
+/** 用例没过时附进 test-results 的那一截后端输出有多长（`TAIL_BYTES`，按字节截末尾）。 */
+const TAIL_BYTES = 512 * 1024;
 
 function trace(child: ChildProcess): Child {
   const chunks: string[] = [];
@@ -113,9 +117,46 @@ function trace(child: ChildProcess): Child {
     // 只留末尾，够说清「它为什么没起来」就行；vite 起步会打不少行。
     if (chunks.length > 200) chunks.splice(0, chunks.length - 200);
   };
+  /*
+    另一份按字节留末尾，给「用例没过」那一下附进 test-results（`attachBackendOutput`）。~~只有上面那 200 段~~：uvicorn 一笔请求一行，一条用例跑几十秒
+    几百行，红之前那一下的 traceback 早被挤出去了；而那 200 段又只在起不来时才打出来——门槛 b1c2b82 那两个 500 的 traceback 就这么没了。
+  */
+  const tailBytes: Buffer[] = [];
+  let tailSize = 0;
+  const keepTail = (data: Buffer) => {
+    tailBytes.push(data);
+    tailSize += data.length;
+    while (tailSize - tailBytes[0].length >= TAIL_BYTES) tailSize -= tailBytes.shift()!.length;
+  };
   child.stdout?.on("data", keep);
   child.stderr?.on("data", keep);
-  return { process: child, log: () => chunks.join("") };
+  child.stdout?.on("data", keepTail);
+  child.stderr?.on("data", keepTail);
+  return { process: child, log: () => chunks.join(""), tail: () => Buffer.concat(tailBytes).toString() };
+}
+
+/**
+ * 用例没按预期过（红了、超时了）：把这个世界每一次起的后端（`startBackend()` 重起的也算）的输出末尾写进它的 test-results
+ * （`<那条用例的输出目录>/backend-output.txt`）并附上，名字 `backend-output`。后端那一侧的 traceback 只在它自己的 stdout / stderr 里，页面上只看得到
+ * 一个 500。~~`attach(…, { body })`~~：那样不落成文件，line 报告里打出来的又是截短的，拷不出整份。
+ *
+ * 在 `dispose()` 里、后端停下之后调（停下那几行也在）。`test.info()` 只在一条用例跑着时有：`globalTeardown` 扫孤儿时调到这里就什么都不附。
+ */
+async function attachBackendOutput(runs: readonly Child[]): Promise<void> {
+  let info: ReturnType<typeof test.info>;
+  try {
+    info = test.info();
+  } catch {
+    return;
+  }
+  if (info.status === info.expectedStatus) return;
+  const body = runs
+    .map((run, index) => `===== 后端第 ${index + 1} 次（pid ${run.process.pid ?? "?"}）输出末尾，至多 ${TAIL_BYTES} 字节 =====\n${run.tail()}`)
+    .join("\n");
+  const file = info.outputPath("backend-output.txt");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+  await info.attach("backend-output", { path: file, contentType: "text/plain" });
 }
 
 /**
@@ -368,8 +409,10 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
               : mode === "organizer"
                 ? ["-m", "backend.e2e_fixture", "organizer-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
                 : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
-  const spawnBackend = () =>
-    trace(
+  // 每起一次后端记一份（`attachBackendOutput`）：用例停了又起回来，红在前一个后端上的那一下也要在。
+  const backendRuns: Child[] = [];
+  const spawnBackend = () => {
+    const run = trace(
       spawn(python, backendArgs, {
         cwd: REPO_ROOT,
         env,
@@ -377,6 +420,9 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
         stdio: ["ignore", "pipe", "pipe"],
       }),
     );
+    backendRuns.push(run);
+    return run;
+  };
   let backend = spawnBackend();
 
   let paused = false;
@@ -425,6 +471,7 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     // 可留。要是用例停完又起回来了，这里杀的就是新那一个，`backend` 指的一直是当
     // 下活着的那个。走 `stopBackend()` 是为了先续上：用例红在 `pauseBackend()` 之后时，后端还停着。
     await stopBackend();
+    await attachBackendOutput(backendRuns);
     fs.rmSync(dir, { recursive: true, force: true });
   };
   const world: World = {

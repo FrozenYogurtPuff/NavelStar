@@ -63,7 +63,7 @@ const payloads = JSON.parse(payloadsRaw) as {
   kinds: Record<string, { always: string[]; nullable: string[]; omittable: string[] }>;
 };
 
-const NO_RECEIPT: ApplyReceipt = { createdId: null, tombstoneId: null };
+const NO_RECEIPT: ApplyReceipt = { createdId: null };
 
 function ready(verdict: ChangeVerdict) {
   if (verdict.outcome !== "ready") throw new Error(`本该 ready，却是 ${verdict.outcome}`);

@@ -151,9 +151,13 @@ def test_status_outcome_note_is_nullable_and_overwrites_without_silent_clear(see
     client = TestClient(create_app(seeded))
     path = f"/change-items/{item['id']}/status"
     assert client.patch(path, json={"status": "rejected", "outcomeNote": "第一次"}).json()["outcomeNote"] == "第一次"
-    assert client.patch(path, json={"status": "rejected", "outcomeNote": "第二次"}).json()["outcomeNote"] == "第二次"
-    assert client.patch(path, json={"status": "pending"}).json()["outcomeNote"] == "第二次"
-    assert client.patch(path, json={"status": "pending", "outcomeNote": None}).json()["outcomeNote"] is None
+    # 11-02 起 `PATCH …/status` 只认待处理的（CONTROL：改结论拿采纳锁、只认 pending）：已经拒了再 PATCH 是 409，什么都不动。
+    assert client.patch(path, json={"status": "rejected", "outcomeNote": "第二次"}).json() == {"error": "not_pending", "detail": "已经有结论了（已拒绝）"}
+    assert client.get(f"/change-items/{item['id']}").json()["outcomeNote"] == "第一次"
+    # 理由那一格的规矩（给了才写、`null` 是清掉、不给不动）在函数那一层照旧，接着直接调它。
+    assert update_status(seeded, item["id"], "rejected", outcome_note="第二次")["outcomeNote"] == "第二次"
+    assert update_status(seeded, item["id"], "pending")["outcomeNote"] == "第二次"
+    assert update_status(seeded, item["id"], "pending", outcome_note=None)["outcomeNote"] is None
 
 
 def test_old_change_item_table_adds_nullable_derived_from_item_id(seeded: Path) -> None:

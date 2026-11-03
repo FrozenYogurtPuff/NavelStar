@@ -146,7 +146,8 @@ import {
   type ChangePreview,
 } from "../agent/ChangeListPanel";
 import type { VersionDeckState } from "../agent/VersionDeck";
-import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
+import { fetchChapterDeleteImpact, type ChangeItemView, type ChapterDeleteImpact } from "../api/writes";
+import { HeldRemovedNotices } from "./HeldRemoved";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
 import { imeComposing } from "../ime";
@@ -2906,6 +2907,8 @@ function CollabTab({
         onAskContinuation={askContinuation}
         // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
         onAiDecision={session.noteAiDecision}
+        // 名单里的类 AI 在后端采纳成了：把新的书接进来（采纳搬到后端，4.2 第 3 步）。
+        onAiAdopted={(_threadId, _callId, itemIds) => session.landAiAdoptions(itemIds)}
         // 自动模式的替身这一步怎么拍板（作者 10-21）：同 AI 采纳那只没包的手、同一条队（`session.decideForAuto`）。
         onAutoDecisions={session.decideForAuto}
         /*
@@ -3513,6 +3516,40 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>, globa
 }
 
 /**
+ * 撤回判定（与采纳记录）要看的整张表（BU-F，`changeList.ts` 的 `UndoWork`）。章正文是屏幕上那一份（`chapterTexts`，含还没存下去的草稿，
+ * 同 `workTextOf` 的 `chapters`）；其余几张表直接是 `planWork` 上的（章钉的时刻已经合并了作者重新钉过的那一份）。
+ *
+ * 提出来是为了合同（采纳搬到后端第 1 批，`contracts/adopt-cases.json`）：用例里的作品是 `GET /work` 那一份，撤回、记录那两段拿它转成
+ * `UndoWork` 再判，同 `cases` 那一段拿 `workTextOf(work, {})`。~~`ChangeListTab` 里内联的 `useMemo`~~：测试照着再拼一份，和屏幕上这一份
+ * 迟早不一样（同 `workTextOf` 抬头那一段）。`chapterTexts` 不给就是各章已存的正文。
+ */
+export function undoWorkOf(
+  planWork: Work,
+  chapterTexts: Record<string, string> = Object.fromEntries(planWork.chapters.map((item) => [item.id, item.text])),
+): UndoWork {
+  return {
+    chapterTexts,
+    chapters: planWork.chapters,
+    timeNodes: planWork.timeNodes,
+    lines: planWork.lines,
+    nodes: planWork.nodes,
+    concepts: planWork.concepts,
+    relations: planWork.relations,
+    // 稿子那一族要看的另外三张（§3.2）。同样直接是 `planWork` 上的那几份，不新取数据。
+    volumes: planWork.volumes,
+    materials: planWork.materials,
+    writingRules: planWork.writingRules,
+    // 撤回「书名修改」要比现在的书名（F 单）。
+    title: planWork.title,
+    // 撤回「改字段值」要问那几格还在不在卡现在的分类里、叫什么、是什么类型（C2）。
+    cardCategories: planWork.cardCategories,
+    // 笔记那 8 类（G 单）：撤回要比正文、所在文件夹，删文件夹要问里面空不空。
+    notes: planWork.notes,
+    noteFolders: planWork.noteFolders,
+  };
+}
+
+/**
  * live 预览开着时，把这条对话**每一条**提议的批阅入口登记给 live 卡抬头（~~胶囊~~）——一张卡都不画（CONTROL 2026-09-23
  * 返修 R1）。
  *
@@ -3637,31 +3674,8 @@ function ChangeListTab({
   const globalLock = session.globalLock;
   const work = useMemo<WorkText>(() => workTextOf(planWork, drafts, globalLock), [planWork, drafts, globalLock]);
 
-  // 撤回判定（与采纳记录）要看的整张表（BU-F，`changeList.ts` 的 `UndoWork`）。章正文就是上面那一份——屏幕上的字，
-  // 含还没存下去的草稿；其余几张表直接是 `planWork` 上的（章钉的时刻已经合并了作者重新钉过的那一份）。
-  const undoWork = useMemo<UndoWork>(
-    () => ({
-      chapterTexts: work.chapters,
-      chapters: planWork.chapters,
-      timeNodes: planWork.timeNodes,
-      lines: planWork.lines,
-      nodes: planWork.nodes,
-      concepts: planWork.concepts,
-      relations: planWork.relations,
-      // 稿子那一族要看的另外三张（§3.2）。同样直接是 `planWork` 上的那几份，不新取数据。
-      volumes: planWork.volumes,
-      materials: planWork.materials,
-      writingRules: planWork.writingRules,
-      // 撤回「书名修改」要比现在的书名（F 单）。
-      title: planWork.title,
-      // 撤回「改字段值」要问那几格还在不在卡现在的分类里、叫什么、是什么类型（C2）。
-      cardCategories: planWork.cardCategories,
-      // 笔记那 8 类（G 单）：撤回要比正文、所在文件夹，删文件夹要问里面空不空。
-      notes: planWork.notes,
-      noteFolders: planWork.noteFolders,
-    }),
-    [work, planWork],
-  );
+  // 撤回判定（与采纳记录）要看的整张表（`undoWorkOf`）。章正文就是上面那一份——屏幕上的字，含还没存下去的草稿。
+  const undoWork = useMemo<UndoWork>(() => undoWorkOf(planWork, work.chapters), [work, planWork]);
 
   // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
   // 让下面那句落差提醒指着一个不存在的时刻。
@@ -4010,10 +4024,10 @@ function ChangeListTab({
         // 各支把它原样交回去（`session.x(...) ?? true`），**不许吞掉再回 `true`**——链上挂着别的一笔时，面板会拿那一笔的落定当
         // 这一条写成了。
         //
-        // BU-F：写进去之后才知道的东西经 `echo` 交回面板（新增类建出来的 id、删除类的墓碑 id、复原的结局）。面板
-        // 给了 `echo.tombstone` 才要墓碑——采纳的删除要，撤回一条「新增」时的删除不要（`ApplyEcho` 的注释）。
-        const tombstoneWrite = () =>
-          echo.tombstone === undefined ? {} : { tombstone: true, onTombstone: echo.tombstone };
+        // BU-F：写进去之后才知道的东西经 `echo` 交回面板（新增类建出来的 id、复原的结局）。
+        // ~~删除类的墓碑 id：面板给了 `echo.tombstone` 才要墓碑（`tombstoneWrite()`）——采纳的删除要，撤回一条「新增」时的删除不要~~：
+        // 要墓碑的只有采纳那七类带墓碑的删除，那七类搬到了后端（采纳搬到后端第 1 批，`adoptRemote.ts`），后端删的时候自己要墓碑。
+        // 这一层剩下的删除只有撤回「新增」那一路，一律不要墓碑。
         if (apply.to === "chapter") {
           return session.setDraftText(apply.chapterId, apply.text) ?? true;
         }
@@ -4057,8 +4071,9 @@ function ChangeListTab({
           session.updateTimeNode(apply.id, apply.patch);
           return true;
         }
+        // 撤回「新增时刻」（~~采纳「删时刻」带墓碑~~：搬到后端了，见上）。
         if (apply.to === "timePointRemove") {
-          return session.deleteTimeNode(apply.id, tombstoneWrite()) ?? true;
+          return session.deleteTimeNode(apply.id) ?? true;
         }
         // 落点二：从变更清单采纳 agent 提的那一笔。**和作者自己去点卡片上那颗
         // 「登场时间」是同一道门**（`ExistenceHost`）——两条路的后果一模一样，
@@ -4128,8 +4143,8 @@ function ChangeListTab({
         if (apply.to === "planNodeRemove") {
           // **走 `deletePlanNode`，不自己发 DELETE。** 它先 `queue.flush()`：这棵子树上
           // 可能还压着没发出去的标题 / 正文编辑，不先发就成了「先删后写」，那一笔回来
-          // 是 404——顺序不对，不是内容不对。
-          return session.deletePlanNode(apply.id, tombstoneWrite()) ?? true;
+          // 是 404——顺序不对，不是内容不对。撤回「新增节点」走它（~~采纳「删节点」带墓碑~~：搬到后端了）。
+          return session.deletePlanNode(apply.id) ?? true;
         }
         if (apply.to === "planNodeMove") {
           /*
@@ -4218,15 +4233,12 @@ function ChangeListTab({
           return true;
         }
         /*
-          删概念卡（`card.remove`，E 单）：**带墓碑**（`?tombstone=1`），外键连带删掉的那几张关系卡一起记进墓碑，撤回照它整套放回（`restoreRemoved`）。
-          走作者在卡片那一列点 × 走的那一条（`session.deleteConcept`：先冲掉压在这张卡上的写、本地连带删关系卡、拿回包的 `deleted` 对账）。
-          **不弹确认框**，同「关系删除」的采纳：卡面上已经写清连带删几张、正文里还有几处出场，作者点「应用」就是确认。~~`confirmDeleteConcept`~~
-          那个框只在作者自己点 × 的那条路上。卡已经不在了：一笔不写，交回为什么（同上）。
+          ~~`session.deleteConcept(apply.id, tombstoneWrite())`~~：「删概念卡」只有采纳这一条路走它（撤回「新建设定卡」走的是 `cardRemove`），这一类
+          搬到了后端（采纳搬到后端第 1 批）——卡上「应用」、AI、替身都调 `POST /change-items/adopt`，一笔都不经这里。还走到这里就是接线错了：
+          一笔不写，交回为什么。
         */
         if (apply.to === "conceptRemove") {
-          if (!planWork.concepts.some((card) => card.id === apply.id)) return { why: "这张概念卡已经不在了", wait: false };
-          session.deleteConcept(apply.id, tombstoneWrite());
-          return true;
+          return { why: "删概念卡由后端采纳，这一层不写", wait: false };
         }
         /*
           改字段值（`card.field_values`，C2）：那几格从 `apply.at` 那一刻起写（`null` = 最初那一份），**跟着提议说的那一刻走**，理由同上面
@@ -4380,14 +4392,9 @@ function ChangeListTab({
           return true;
         }
         /*
-         * 删章，两条路（`ChangeApply.chapterRemove` 头上）。**要不要墓碑就是分岔**：面板只在采纳时给
-         * `echo.tombstone`（`ApplyEcho` 的注释）。
-         *
-         * **采纳一条「删章」**（§2 表第 4 行，提议卡 S6）：带墓碑，并且**弹删章影响确认框**——和作者
-         * 自己在章上点删除是同一个框、同一句话（`confirmDeleteChapter`，那四个数照旧现算）。同一件事
-         * 两条路后果一样，不该只有一条路上有话说（§9，CONTROL 按推荐定）。作者按取消 →
-         * `deleteChapter` 回 `false`、一个 `DELETE` 都不发 → 这里回 `false`，采纳当场停下、条目留待
-         * 处理，同登场区间那道门。
+         * 删章（`ChangeApply.chapterRemove` 头上）。~~两条路，要不要墓碑就是分岔：面板只在采纳时给 `echo.tombstone`。**采纳一条「删章」**
+         * 带墓碑，并且弹删章影响确认框（`confirmDeleteChapter`）……作者按取消 → `deleteChapter` 回 `false`、一个 `DELETE` 都不发~~——
+         * 采纳那一条搬到了后端（采纳搬到后端第 1 批）：框照旧是那一个、那四个数照旧现算，挪到调后端之前问（`remote.gate`）。
          *
          * **撤回一条「新添一章」**（§5.2）：不带墓碑，**`ask` 写成恒 `true`**：撤回那条路已经问过作者
          * 一次了（`ChangeListPanel` 的 `UNDO_CONFIRM`），那个框在这里只是第二次打扰——而且它要报的那几个数
@@ -4395,17 +4402,13 @@ function ChangeListTab({
          *
          * 两条都复用 `deleteChapter` 而不另写一条：级联对账那一套（`chapterCascadeMismatch`）只该有一份。
          */
+        /*
+          ~~采纳一条「删章」那一支（带墓碑、弹删章影响框 `confirmDeleteChapter`）~~：搬到了后端（采纳搬到后端第 1 批）——框挪到调后端之前问
+          （`ChangeListPanel` 的 `remote.gate`，见下面 `remote` 那一格），删在后端做。剩下撤回「新添一章」这一支，不要墓碑，`ask` 恒 `true`（理由见上）。
+        */
         if (apply.to === "chapterRemove") {
-          if (echo.tombstone === undefined) {
-            // ~~`await …; return true;`~~：章已经不在时它回的「没写」被扔掉了（fe-frozen 清点表）。
-            return await session.deleteChapter(apply.id, () => true);
-          }
-          return await session.deleteChapter(
-            apply.id,
-            (impact) =>
-              confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact),
-            tombstoneWrite(),
-          );
+          // ~~`await …; return true;`~~：章已经不在时它回的「没写」被扔掉了（fe-frozen 清点表）。
+          return await session.deleteChapter(apply.id, () => true);
         }
         if (apply.to === "materialRemove") {
           session.deleteMaterial(apply.materialId);
@@ -4540,10 +4543,9 @@ function ChangeListTab({
         if (apply.to === "beatRange") {
           return session.setBeatRange(apply.beatId, beatRangeOf(apply.rangeStart, apply.rangeEnd)) ?? true;
         }
-        // 删节拍，两条路：采纳一条「删节拍」带墓碑（S6）；撤回「新添节拍」= 删掉它，不带（同
-        // `chapterRemove`）。`tombstoneWrite()` 在撤回那条路上本来就是空的。没有确认框：删节拍不连带删别的。
+        // 删节拍：撤回「新添节拍」= 删掉它，不带墓碑（~~采纳一条「删节拍」带墓碑（S6）~~：搬到了后端）。没有确认框：删节拍不连带删别的。
         if (apply.to === "beatRemove") {
-          return session.deleteBeat(apply.id, tombstoneWrite()) ?? true;
+          return session.deleteBeat(apply.id) ?? true;
         }
         /*
          * 挪动那两类（S5），采纳与撤回同一条路。**整组的新顺序在这一层从当前作品现拼**
@@ -4832,8 +4834,9 @@ function ChangeListTab({
           echo.created?.(created);
           return true;
         }
+        // 撤回「新建关系」（~~采纳「删关系」带墓碑~~：搬到了后端）。
         if (apply.to === "relationRemove") {
-          session.deleteRelation(apply.id, tombstoneWrite());
+          session.deleteRelation(apply.id);
           return true;
         }
 
@@ -4865,13 +4868,31 @@ function ChangeListTab({
           });
           return true;
         }
-        // 删：采纳「删对应正文」那一笔面板给了 `echo.tombstone`，要墓碑；撤回一条「加对应正文」不给，不要。
-        return session.removeTextRef(apply.nodeId, apply.refId, tombstoneWrite()) ?? true;
+        // 删：撤回一条「加对应正文」，不要墓碑（~~采纳「删对应正文」那一笔面板给了 `echo.tombstone`，要墓碑~~：搬到了后端）。
+        return session.removeTextRef(apply.nodeId, apply.refId) ?? true;
       }}
       // 推出去并且等落定（`writeQueue.settle`）。写入链只有一条，上面那几条路分别压在章正文、计划树、卡片几个槽里，
       // 一次全发、一起等。~~`flushWork={() => session.flushCardWrites()}` 只发不等~~：面板从前靠看 `saveStatus` 的
       // 中间帧推断写完了，回包抢在渲染前面时永远等不到（fe-writeq）。
       settleWork={() => session.settleWrites()}
+      /*
+        名单里的类（采纳搬到后端）卡上「应用」「撤回」走后端那一趟：落定、冻结、调后端、接书都在会话那一层。`gate` 是调后端之前问作者的那一道
+        （5.4）：删章影响框，四个数照旧现算——同作者自己在章上点删除那一个框；~~`applyToWork` 的 `chapterRemove` 那一支里问~~（点先打、框后问，
+        按取消也多一个空打的点）。按取消就什么都不发。名单里别的几类卡上就把后果写清了（删概念卡连带几张关系卡、正文里几处出场），不另弹框，同老路。
+      */
+      remote={{
+        open: session.openRemoteRun,
+        adopt: session.adoptRemote,
+        close: session.closeRemoteRun,
+        undo: session.undoRemote,
+        gate: async (apply) => {
+          if (apply.to !== "chapterRemove") return true;
+          const impact = await fetchChapterDeleteImpact(apply.id);
+          return confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact.ok ? impact.value : null);
+        },
+      }}
+      // AI、全自动替身让后端采纳成了的那几条：接书之前就照已采纳画，不等清单重读（见 `Session.adoptedAhead`）。
+      adoptedAhead={session.adoptedAhead}
       workGeneration={session.workGeneration}
       saveStatus={session.saveStatus}
       /*
@@ -6877,15 +6898,19 @@ export function WriteSurface() {
           ref={guardRef}
           style={centerStyle}
           {...squeezeProps(centerGuard.squeezed)}
-          className={`grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8 ${SQUEEZE_CLASS}`}
+          className={`flex min-h-0 flex-1 flex-col bg-[#fbfaf7] ${SQUEEZE_CLASS}`}
         >
-          <div className="max-w-[420px] text-center">
-            <div className="text-[15px] font-medium text-[#6b6058]">
-              这个作品还没有任何卷章
+          {/* AI 删掉的正是最后那一章、上面还有没存的字（10.2）：同下面那一支，摆在这一栏最上面。 */}
+          <HeldRemovedNotices held={session.heldRemoved} onDismiss={session.dismissHeldRemoved} />
+          <div className="grid min-h-0 flex-1 place-items-center px-8">
+            <div className="max-w-[420px] text-center">
+              <div className="text-[15px] font-medium text-[#6b6058]">
+                这个作品还没有任何卷章
+              </div>
+              <p className="mt-2 text-[13px] leading-6 text-[#a1968b]">
+                正文写在章里，所以这一页暂时空着。故事计划与世界两页不依赖卷章，现在就可以用。
+              </p>
             </div>
-            <p className="mt-2 text-[13px] leading-6 text-[#a1968b]">
-              正文写在章里，所以这一页暂时空着。故事计划与世界两页不依赖卷章，现在就可以用。
-            </p>
           </div>
         </main>
         {/* 没有章就没有节拍模式可言，不淡。 */}
@@ -7106,6 +7131,11 @@ export function WriteSurface() {
         {...squeezeProps(centerGuard.squeezed)}
         className={`relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9] ${SQUEEZE_CLASS}`}
       >
+        {/*
+          后端写书时删掉的章 / 节拍上作者没存进去的字（采纳搬到后端 10.2，`HeldRemoved.tsx`）。摆在这一栏最上面、不挂在这一章的抬头里：删掉的那一章
+          已经不在章树里了，光标落到了接在它后面那一章上；换到哪一章都在，点「知道了」才收。
+        */}
+        <HeldRemovedNotices held={session.heldRemoved} onDismiss={session.dismissHeldRemoved} />
         <header
           className={`shrink-0 border-b border-[#e4ddd5] px-10 pb-4 pt-6 transition ${
             beatModeActive ? "pointer-events-none opacity-35" : ""

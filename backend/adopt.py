@@ -1,0 +1,527 @@
+"""采纳 / 撤回只留一份实现，放在后端（作者 11-01：「按理说AI调用工具不需要走前端，你这样太耦合了」；设计
+`docs/ai-decide/design-adopt-on-backend.md`，CONTROL 11-01 定、作者 11-02「全部同意」）。
+
+三条路调同一个 `adopt_items`：卡上「应用」（`POST /change-items/adopt`）、AI 的 `decide_proposals`（`agent.py`，进程里直接调）、全自动替身
+（`auto_step.py`，同上）。撤回同理 `undo_item`（`POST /change-items/{id}/undo`）。页面只管按之前把没存的写入落定、写完以后把书接进来。
+
+**一条采纳做哪几步**（设计 3.2，整段拿一把按书的采纳锁，三条路同时到也一条一条来）：
+
+1. 读条目：不见了、不在这条对话里、已经有结论了，都不写；
+2. 锁定：它动到的东西锁着（`thread_item_lock_message`）、整本只读锁定（`collab.read_global_lock`），不写；
+3. 判：`adopt_judge.judge(item, load_work(package))`，加上作者按下那一刻看到的（`seen`，设计 2.2 那张表）；
+4. 打点：当天第一次改动前那个点（`history.ensure_session_snapshot`，HTTP 那一路的中间件不管这两条路由，这里自己打），再是「应用变更前」
+   那个点（设计 5.1，一个变更集一个，认 revision）。判过了才打，判不过的一个点都不多打；
+5. 写：照判出来的写法调领域函数（`ADOPT_KINDS`），带墓碑的拿回墓碑 id；
+6. 记：在同一处拼采纳记录（`adopt_record`），用 `update_status(…, "adopted", application, require_pending=True)` 记——它那一大段逐类
+   核对照旧跑一遍，当作自检；状态只认 `pending` 的带条件写，作者那边刚好先有了结论（放弃了……）就不盖掉。
+
+别的改待处理条目的写（作者「放弃」、「舍弃全部」、AI 拒绝、撤回放回待处理、改提议正文、删对话 / 删一轮）也拿同一把锁（`book_lock`），排在正在
+走的那一趟后面；「只认 pending」的带条件写照留，挡的是不经过这把锁的写（另一个进程开着同一本书——锁是进程内的）。
+
+写之前还要过 HTTP 写入那几道闸（设计 3.3）：正在导出 / 导入数据（`data_migration.busy`）不写；进程里那两路另外问一声开着的还是不是这本书
+（`still_open`，HTTP 那一路由中间件 `package_generation_guard` 管）。
+
+两个库不在一个事务里（设计 3.4）：作品在 `work.sqlite3`，清单和墓碑在 `collab.sqlite3`。先写作品、再记账；中间失败就是「作品改了、清单上还是
+待处理」，照实回 `record_failed`，不补偿。
+
+只收 `ADOPT_KINDS` 里的类，键必须等于 `contracts/adopt-on-backend.json` 的 `kinds`（`test_adopt.py`）。别的类回 `not_on_backend`、一个字不写，
+调的人照旧走前端那条路。
+"""
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from . import adopt_judge, adopt_record, adopt_undo
+from . import tombstone as tombstone_module
+from .storage import NotFoundError, PackageError, closed_after, load_work, open_package
+
+_LOG = logging.getLogger(__name__)
+
+By = Literal["author", "ai", "auto"]
+
+STATUS_WORDS: dict[str, str] = {
+    "adopted": "已采纳", "rejected": "已拒绝", "superseded": "已被同组选择取代", "reverted": "采纳后已撤回", "stale": "已失效",
+}
+"""一条已经有结论的提议，结论怎么说（同「提议结局」那一段的说法）。"""
+
+MISSING = "这一条提议不见了"
+OTHER_THREAD = "这一条不在这条对话里"
+NOT_ON_BACKEND = "这一类还不归后端采纳，照旧在卡上点「应用」"
+READONLY = "只读锁定中，换到「允许修改」才能应用"
+MIGRATION_BUSY = "正在导出或导入数据，这一条没有写进作品，等它做完再应用"
+PACKAGE_SWITCHED = "别的地方已经切换了作品，这一笔没有写下去"
+STALE = "按下「应用」之后这一处又被改过了，这一条没有写进作品、也没有记成已采纳。看一眼再应用。"
+AMBIGUOUS = "同一处有几处一样的字，要作者在卡上选是哪一处"
+UNRECOGNISED = "这一条提议的内容认不出来，没法采纳"
+NO_POINT = "「应用变更前」那个历史点没存上，这一条没有写进作品"
+WRITE_FAILED = "写进作品那一步没成，书没动"
+"""给作者 / 模型看的那几句。`STALE` 同前端 `ChangeListPanel.tsx` 的 `STALE_SENTENCE`、`READONLY` 同 `lockView.ts` 的
+`GLOBAL_LOCK_PROPOSAL_TITLE`，卡上照旧说的就是这一句。"""
+
+TARGET_NOUNS: dict[str, str] = {
+    "chapter.remove": "这一章", "beat.remove": "这个节拍", "time.point.remove": "这个时间点", "plan.node.remove": "这个计划节点",
+    "relation.remove": "这条关系", "card.remove": "这张概念卡", "plan.node.ref.remove": "这一段对应正文",
+}
+"""判成「找不到」时那一句说的是什么（照卡上的叫法）。"""
+
+
+# ---------------------------------------------------------------------------
+# 登记表：已经搬到后端的类，各自怎么写、写之前数什么。
+# ---------------------------------------------------------------------------
+
+Receipt = dict[str, Any]
+"""写那一步交回的：`{"createdId", "tombstoneId"}`（同前端 `ApplyEcho`），拼记录用。"""
+
+
+@dataclass(frozen=True)
+class AdoptKind:
+    """一类怎么写（`write(package, apply) -> Receipt`）、写之前数一数连带动到什么（`impact`，回给模型那一句用，同 `delete-impact`）。"""
+
+    write: Callable[[str, Mapping[str, Any]], Receipt]
+    impact: Callable[[str, Mapping[str, Any], Mapping[str, Any]], dict[str, int]] = lambda package, work, apply: {}
+
+
+def _tombstoned(delete: Callable[[str, str], Mapping[str, Any]], key: str = "id") -> Callable[[str, Mapping[str, Any]], Receipt]:
+    def write(package: str, apply: Mapping[str, Any]) -> Receipt:
+        result = delete(package, str(apply[key]))
+        return {"createdId": None, "tombstoneId": result.get("tombstoneId")}
+    return write
+
+
+def _delete_chapter(package: str, chapter_id: str) -> Mapping[str, Any]:
+    from .manuscript import delete_chapter
+    return delete_chapter(package, chapter_id, tombstone=True)
+
+
+def _delete_beat(package: str, beat_id: str) -> Mapping[str, Any]:
+    from .manuscript import delete_beat
+    return delete_beat(package, beat_id, tombstone=True)
+
+
+def _delete_time_node(package: str, node_id: str) -> Mapping[str, Any]:
+    from .timeline import delete_time_node
+    return delete_time_node(package, node_id, tombstone=True)
+
+
+def _delete_plan_node(package: str, node_id: str) -> Mapping[str, Any]:
+    from .plan import delete_plan_node
+    return delete_plan_node(package, node_id, tombstone=True)
+
+
+def _delete_relation(package: str, relation_id: str) -> Mapping[str, Any]:
+    from .cards import delete_card
+    return delete_card(package, "relation", relation_id, tombstone=True)
+
+
+def _delete_concept(package: str, concept_id: str) -> Mapping[str, Any]:
+    from .cards import delete_card
+    return delete_card(package, "concept", concept_id, tombstone=True)
+
+
+def _delete_text_ref(package: str, ref_id: str) -> Mapping[str, Any]:
+    from .plan import delete_text_ref
+    return delete_text_ref(package, ref_id, tombstone=True)
+
+
+def _chapter_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, Any]) -> dict[str, int]:
+    """删章连带删掉几个节拍、几段对应正文：同删章影响框（`GET /chapters/{id}/delete-impact`）那两个数。"""
+    from .manuscript import chapter_delete_impact
+    counted = chapter_delete_impact(package, str(apply["id"]))
+    return {"beats": counted["beats"], "textRefs": counted["textRefs"]}
+
+
+def _plan_node_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, Any]) -> dict[str, int]:
+    """删计划节点连带删掉几个下级节点、几段对应正文（`delete_plan_node` 删的是整棵子树，连同挂在上面的对应正文）。"""
+    nodes = [row for row in work.get("nodes", []) if isinstance(row, Mapping)]
+    doomed = {str(apply["id"])}
+    grew = True
+    while grew:
+        grew = False
+        for row in nodes:
+            if row.get("parentId") in doomed and row.get("id") not in doomed:
+                doomed.add(str(row.get("id")))
+                grew = True
+    refs = sum(len(row.get("textRefs") or []) for row in nodes if row.get("id") in doomed)
+    return {"children": len(doomed) - 1, "textRefs": refs}
+
+
+def _concept_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, Any]) -> dict[str, int]:
+    """删概念卡连带删掉几张关系卡（两端有它的那几张，外键连带删）。"""
+    card_id = apply["id"]
+    return {"relations": sum(1 for row in work.get("relations", []) if card_id in (row.get("aId"), row.get("bId")))}
+
+
+ADOPT_KINDS: dict[str, AdoptKind] = {
+    "chapter.remove": AdoptKind(_tombstoned(_delete_chapter), _chapter_impact),
+    "beat.remove": AdoptKind(_tombstoned(_delete_beat)),
+    "time.point.remove": AdoptKind(_tombstoned(_delete_time_node)),
+    "plan.node.remove": AdoptKind(_tombstoned(_delete_plan_node), _plan_node_impact),
+    "relation.remove": AdoptKind(_tombstoned(_delete_relation)),
+    "card.remove": AdoptKind(_tombstoned(_delete_concept), _concept_impact),
+    "plan.node.ref.remove": AdoptKind(_tombstoned(_delete_text_ref, "refId")),
+}
+"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
+
+
+# ---------------------------------------------------------------------------
+# 结局
+# ---------------------------------------------------------------------------
+
+@dataclass
+class AdoptOne:
+    """一条的结局。`public()` 是 HTTP 回包里那一条（`AdoptResult`）；`drifted`、`impact` 只给进程里那两路（回给模型的那一句）。"""
+
+    item_id: str
+    outcome: Literal["adopted", "refused"]
+    code: str | None = None
+    why: str | None = None
+    item: dict[str, Any] | None = None
+    drifted: bool = False
+    impact: dict[str, int] = field(default_factory=dict)
+
+    def public(self) -> dict[str, Any]:
+        return {"itemId": self.item_id, "outcome": self.outcome, "code": self.code, "why": self.why, "item": self.item}
+
+
+@dataclass
+class AdoptOutcome:
+    results: list[AdoptOne]
+    stopped_at: int | None
+    revision: int
+    history_version_id: str | None
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "results": [one.public() for one in self.results], "stoppedAt": self.stopped_at,
+            "revision": self.revision, "historyVersionId": self.history_version_id,
+        }
+
+
+@dataclass
+class UndoOutcome:
+    outcome: Literal["reverted", "refused"]
+    code: str | None
+    why: str | None
+    item: dict[str, Any] | None
+    revision: int
+    history_version_id: str | None
+    reasons: list[str] = field(default_factory=list)
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "outcome": self.outcome, "code": self.code, "why": self.why, "item": self.item,
+            "revision": self.revision, "historyVersionId": self.history_version_id,
+        }
+
+
+# ---------------------------------------------------------------------------
+# 按书的采纳锁
+# ---------------------------------------------------------------------------
+
+_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def book_lock(package: str | Path) -> Iterator[None]:
+    """同一本书上改待处理条目的写一条一条来（进程内，同 `collab.running_rounds` 那一套；便携版、开发版都是单进程，设计第九节风险第 4 条）。
+
+    拿它的（CONTROL 11-02：凡是改待处理条目状态的写都拿同一把，作者点「放弃」落在 AI 采纳中途就排在后面，拿到「已经有结论了（已采纳）」，
+    书和条目对得上）：`adopt_items`、`undo_item`、`reject_pending`（`decide_proposals` 拒绝那一支），以及路由 `PATCH /change-items/{id}/status`、
+    `POST …/revert`、`POST …/reject-versions`、`PATCH …/payload`、`POST …/payload/reset`、删对话 / 删一轮。
+
+    **不可重入**：拿着它的时候别再调 `adopt_items` / `undo_item` / `reject_pending`（它们自己拿）；里面调的 `change_set` 那几个函数不拿锁。
+    **别在事件循环线程上等它**：进程里那两路一律 `asyncio.to_thread`，路由是同步的（在线程池里跑）。"""
+    key = str(Path(package).expanduser().resolve())
+    with _LOCKS_GUARD:
+        lock = _LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        yield
+
+
+def reject_pending(package: str | Path, item_id: str) -> tuple[bool, dict[str, Any]]:
+    """AI 照作者的话拒绝一条（`decide_proposals`）：拿采纳锁再 `change_set.reject_if_pending`（只认还待处理的）。"""
+    from .change_set import reject_if_pending
+    with book_lock(package):
+        return reject_if_pending(package, item_id)
+
+
+# ---------------------------------------------------------------------------
+# 「应用变更前」那个历史点（设计 5.1，CONTROL 11-01 定：认 revision）
+# ---------------------------------------------------------------------------
+
+def _revision(package: str) -> int:
+    with open_package(package) as conn:
+        return int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
+
+
+def _collab(package: str) -> sqlite3.Connection:
+    from .change_set import _open
+    return _open(package)
+
+
+def _point_for(package: str, set_id: str, batch: Sequence[str], revision: int) -> str | None:
+    """这一条要的「应用变更前」那个点：沿用的、新打的，交回它的 id；沿用的是前端那条路打的（`adopt_point` 里没有）交回 `None`。打不成抛。
+
+    认「打过了」两道：① 这个变更集里已经有 `adopted`（`superseded` 不算）——一个集里第二条起都沿用；② `adopt_point` 里记着给这个集打过点，
+    **而且作品的 revision 从那以后没变过**——只管「点打了、写没成、作者再点一次」那一种（后端是先判、判过了才打点）。都不是就打一个新的，
+    名字照这一趟要应用的那几条拼（`batch`），记进 `adopt_point`。
+    """
+    from .history import before_apply
+
+    with closed_after(_collab(package)) as conn:
+        adopted = conn.execute(
+            "SELECT 1 FROM change_item WHERE set_id=? AND status='adopted' LIMIT 1", (set_id,),
+        ).fetchone() is not None
+        row = conn.execute("SELECT version_id, revision FROM adopt_point WHERE set_id=?", (set_id,)).fetchone()
+    if adopted:
+        return None if row is None else str(row[0])
+    if row is not None and int(row[1]) == revision:
+        return str(row[0])
+    version = before_apply(package, batch)
+    with closed_after(_collab(package)) as conn:
+        conn.execute(
+            "INSERT INTO adopt_point(set_id, version_id, revision, created_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(set_id) DO UPDATE SET version_id=excluded.version_id, revision=excluded.revision, created_at=excluded.created_at",
+            (set_id, str(version["id"]), revision, datetime.now(UTC).isoformat()),
+        )
+        conn.commit()
+    return str(version["id"])
+
+
+def _session_point(package: str) -> None:
+    """当天第一次改动前那个点（同中间件 `history_write_guard`：打不成记一行日志、照样往下写）。"""
+    from .history import ensure_session_snapshot
+    try:
+        ensure_session_snapshot(package)
+    except (OSError, sqlite3.DatabaseError, ValueError) as exc:
+        _LOG.warning("session history snapshot skipped for package=%s reason=%s", Path(package).name, type(exc).__name__)
+
+
+# ---------------------------------------------------------------------------
+# 几道闸
+# ---------------------------------------------------------------------------
+
+def _gate(still_open: Callable[[], bool] | None) -> tuple[str, str] | None:
+    """整趟都不写的那两种：正在导出 / 导入数据；开着的已经不是这本书（进程里那两路才有 `still_open`）。"""
+    from .data_migration import busy
+    if busy():
+        return "migration_busy", MIGRATION_BUSY
+    if still_open is not None and not still_open():
+        return "package_switched", PACKAGE_SWITCHED
+    return None
+
+
+def _locked(package: str, owner: str, item: Mapping[str, Any], work: Mapping[str, Any]) -> tuple[str, str] | None:
+    """它动到的东西锁着、整本只读锁定：先说锁（同前端 `lockOfItem`：只读锁定关掉它照样应用不了）。"""
+    from .agent_tools import thread_item_lock_message
+    from .collab import read_global_lock
+    message = thread_item_lock_message(work, package, owner, item)
+    if message is not None:
+        return "locked", message
+    if read_global_lock(package):
+        return "readonly", READONLY
+    return None
+
+
+def _writes(verdict: Mapping[str, Any], seen: Mapping[str, Any] | None, by: By, kind: str) -> tuple[bool, str | None, str | None]:
+    """判定 + 按下那一刻看到的 → 写不写（设计 2.2 那张表）。回（写不写，没写时的 code，那一句）。
+
+    - 后端此刻判成 `ready`：写。
+    - `drifted`：AI 和替身照写（同现在替 AI 按的那只手，CONTROL 11-01 定第 5 条）；作者按的那一路只在按下那一刻也是 `drifted` 时写（对着「原文
+      已变」按的「仍然应用」），按下那一刻是 `ready` 就回 `stale`。
+    - `ambiguous`：不写。作者在卡上选了第几处（`seen.occurrence` + `textHash`）照那一处写的那一支，跟正文两类一起在第 4 批接上——第 1 批的类
+      判不出 `ambiguous`。
+    - 别的：不写，说为什么。
+    """
+    outcome = verdict["outcome"]
+    if outcome == "ready":
+        return True, None, None
+    if outcome == "drifted":
+        if by != "author":
+            return True, None, None
+        seen_outcome = "ready" if seen is None else seen.get("outcome", "ready")
+        return (True, None, None) if seen_outcome == "drifted" else (False, "stale", STALE)
+    if outcome == "ambiguous":
+        return False, "ambiguous", AMBIGUOUS
+    if outcome == "missing":
+        return False, "target_missing", f"{TARGET_NOUNS.get(kind, '要动的那一处')}已经不在了"
+    return False, "unrecognised", UNRECOGNISED
+
+
+# ---------------------------------------------------------------------------
+# 采纳
+# ---------------------------------------------------------------------------
+
+def adopt_items(
+    package: str | Path, thread_id: str | None, item_ids: Sequence[str], *, by: By,
+    seen: Mapping[str, Mapping[str, Any]] | None = None, batch: Sequence[str] | None = None,
+    still_open: Callable[[], bool] | None = None,
+) -> AdoptOutcome:
+    """按 `item_ids` 的先后逐条采纳；一条不成就停，前面写成的不回滚（同「一起采纳」）。
+
+    `thread_id`：AI、替身那两路给，条目得在这条对话里；卡上按钮那一路是 `None`。`seen`：作者那一路按条目 id 给按下那一刻卡上是哪一种
+    （设计 2.2），没给的当 `ready` 看；AI、替身那两路不给。`batch`：这一趟要应用的那几条，只拿来给「应用变更前」那个点起名，不给就是 `item_ids`。
+    `still_open`：进程里那两路问「开着的还是不是这本书」。
+    """
+    from .change_set import (
+        ChangeApplicationError,
+        ProposalNotPending,
+        get_item_in_thread,
+        update_status,
+    )
+
+    package = str(package)
+    names = list(batch) if batch is not None else list(item_ids)
+    results: list[AdoptOne] = []
+    point: str | None = None
+    session_done = False
+    with book_lock(package):
+        for index, item_id in enumerate(item_ids):
+            one = AdoptOne(item_id=item_id, outcome="refused")
+            results.append(one)
+            gated = _gate(still_open)
+            if gated is not None:
+                one.code, one.why = gated
+                break
+            found = get_item_in_thread(package, item_id)
+            if found is None:
+                one.code, one.why = "missing", MISSING
+                break
+            item, owner = found
+            one.item = item
+            if thread_id is not None and owner != thread_id:
+                one.code, one.why = "other_thread", OTHER_THREAD
+                break
+            status = str(item["status"])
+            if status != "pending":
+                one.code, one.why = "not_pending", f"已经有结论了（{STATUS_WORDS.get(status, status)}）"
+                break
+            kind = str(item["kind"])
+            spec = ADOPT_KINDS.get(kind)
+            if spec is None:
+                one.code, one.why = "not_on_backend", NOT_ON_BACKEND
+                break
+            work = load_work(package)
+            locked = _locked(package, owner, item, work)
+            if locked is not None:
+                one.code, one.why = locked
+                break
+            verdict = adopt_judge.judge(item, work)
+            writes, code, why = _writes(verdict, None if seen is None else seen.get(item_id), by, kind)
+            if not writes:
+                one.code, one.why = code, why
+                break
+            apply = verdict["apply"]
+            one.drifted = verdict["outcome"] == "drifted"
+            if not session_done:
+                _session_point(package)
+                session_done = True
+            try:
+                point = _point_for(package, str(item["setId"]), names[index:] if batch is None else names, int(work["revision"])) or point
+            except (OSError, sqlite3.DatabaseError, PackageError, ValueError) as exc:
+                _LOG.warning("before-apply point failed: item=%s reason=%s", item_id, type(exc).__name__)
+                one.code, one.why = "no_point", NO_POINT
+                break
+            one.impact = spec.impact(package, work, apply)
+            try:
+                receipt = spec.write(package, apply)
+            except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError) as exc:
+                _LOG.warning("adopt write failed: item=%s kind=%s reason=%s", item_id, kind, type(exc).__name__)
+                one.code, one.why = "write_failed", WRITE_FAILED
+                break
+            # 第 1 批的类都带墓碑、`before` / `after` 用不上；后面几批要「写之后那一份」时在这里读。
+            application = adopt_record.application_of(apply, work, {}, receipt)
+            try:
+                one.item = update_status(package, item_id, "adopted", application, require_pending=True)
+            except ProposalNotPending:
+                # 写书和记账之间作者那边刚好先拿了主意（放弃了、被同组另一版顶掉了……）：不盖掉作者那一个，照实说（设计 3.4，不补偿）。
+                now = get_item_in_thread(package, item_id)
+                one.item = None if now is None else now[0]
+                status = "missing" if one.item is None else str(one.item["status"])
+                one.code = "record_failed"
+                one.why = f"作品已经改了，可没记成已采纳：作者那边刚好先有了结论（{STATUS_WORDS.get(status, status)}）"
+                break
+            except (ChangeApplicationError, ValueError, KeyError, RuntimeError) as exc:
+                # 记录是后端自己拼的，`update_status` 那一段核对不过就是这里拼错了：按 bug 记日志。
+                _LOG.error("adopt record rejected: item=%s kind=%s reason=%s", item_id, kind, exc)
+                one.code, one.why = "record_failed", "作品已经改了，可没记成已采纳（采纳记录没核过，是程序的问题）"
+                break
+            one.outcome = "adopted"
+        stopped = next((index for index, one in enumerate(results) if one.outcome == "refused"), None)
+        return AdoptOutcome(results=results, stopped_at=stopped, revision=_revision(package), history_version_id=point)
+
+
+# ---------------------------------------------------------------------------
+# 撤回（设计第七节）
+# ---------------------------------------------------------------------------
+
+UNDO_NOT_ON_BACKEND = "这一类还不归后端撤回，照旧在卡上点「撤回」"
+UNDO_NOT_ADOPTED = "这一条不是已采纳的，没有可撤回的"
+UNDO_NO_APPLICATION = "这一条没有采纳记录，已经修改，无法撤回"
+UNDO_MODIFIED = "已经修改，无法撤回"
+UNDO_NO_POINT = "「撤回变更前」那个历史点没存上，撤回没有写进去"
+UNDO_WRITE_FAILED = "写回作品那一步没成，书没动"
+
+
+def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], bool] | None = None) -> UndoOutcome:
+    """撤回一条已采纳的提议，一趟做完：读条目和记录、判（`adopt_undo.assess`）、打「撤回变更前」的点、写回、条目回到待处理（`revert_status`）。"""
+    from .change_set import get_item_in_thread, revert_status
+
+    package = str(package)
+
+    def refused(code: str, why: str, item: dict[str, Any] | None, reasons: list[str] | None = None,
+                point: str | None = None) -> UndoOutcome:
+        return UndoOutcome("refused", code, why, item, _revision(package), point, reasons or [])
+
+    with book_lock(package):
+        gated = _gate(still_open)
+        if gated is not None:
+            return refused(*gated, None)
+        found = get_item_in_thread(package, item_id)
+        if found is None:
+            return refused("missing", MISSING, None)
+        item, owner = found
+        if str(item["kind"]) not in ADOPT_KINDS:
+            return refused("not_on_backend", UNDO_NOT_ON_BACKEND, item)
+        if item["status"] != "adopted":
+            return refused("not_adopted", UNDO_NOT_ADOPTED, item)
+        application = adopt_undo.parse_application(item)
+        if application is None:
+            return refused("no_application", UNDO_NO_APPLICATION, item)
+        work = load_work(package)
+        locked = _locked(package, owner, item, work)
+        if locked is not None:
+            return refused(*locked, item)
+        tombstone = tombstone_module.get(package, str(application.get("tombstoneId")))
+        with open_package(package) as conn:
+            verdict = adopt_undo.assess(item, conn, tombstone)
+        if verdict["outcome"] != "revertible" or tombstone is None:
+            return refused("modified", UNDO_MODIFIED, item, verdict["reasons"])
+        _session_point(package)
+        try:
+            from .history import before_revert
+            point = str(before_revert(package, [item_id])["id"])
+        except (OSError, sqlite3.DatabaseError, PackageError, ValueError) as exc:
+            _LOG.warning("before-revert point failed: item=%s reason=%s", item_id, type(exc).__name__)
+            return refused("no_point", UNDO_NO_POINT, item)
+        try:
+            tombstone_module.restore_tombstone(package, tombstone)
+        except tombstone_module.RestoreConflict as exc:
+            return refused("modified", UNDO_MODIFIED, item, exc.reasons, point)
+        except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError) as exc:
+            _LOG.warning("undo write failed: item=%s reason=%s", item_id, type(exc).__name__)
+            return refused("write_failed", UNDO_WRITE_FAILED, item, None, point)
+        try:
+            reverted = revert_status(package, item_id)
+        except (KeyError, RuntimeError, sqlite3.DatabaseError) as exc:
+            return refused("record_failed", f"作品已经写回了，可这一条没回到待处理（{exc}）", item, None, point)
+        return UndoOutcome("reverted", None, None, reverted, _revision(package), point)

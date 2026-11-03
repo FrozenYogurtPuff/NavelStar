@@ -178,6 +178,9 @@ test("删概念卡：卡上写清连带删掉哪张关系卡 → 应用 → 卡�
   const rel1 = before.relations.find((one) => one.id === "rel1")!;
 
   await propose(world, "e2e-card-remove", "propose_card", { action: "remove", id: "k5" });
+  // 采纳搬到后端第 1 批：删概念卡在名单里，应用、撤回都调后端那一份，页面一笔删除、记账、复原都不发。
+  const requests: { method: string; path: string }[] = [];
+  page.on("request", (request) => requests.push({ method: request.method(), path: new URL(request.url()).pathname.replace(/^\/api/, "") }));
   const card = await openCard(page, "card.remove");
   await expect(card).toContainText("程录事");
   await expect(card.locator("[data-cascade-relations]")).toContainText("沈砚");
@@ -197,6 +200,10 @@ test("删概念卡：卡上写清连带删掉哪张关系卡 → 应用 → 卡�
   await undo(card);
   await expect.poll(() => conceptOf(page, world, "k5")).toEqual(k5);
   await expect.poll(() => relationOf(page, world, "rel1")).toEqual(rel1);
+  expect(requests.filter((one) => one.method === "POST" && one.path === "/change-items/adopt")).toHaveLength(1);
+  expect(requests.filter((one) => one.method === "POST" && /^\/change-items\/[^/]+\/undo$/.test(one.path))).toHaveLength(1);
+  expect(requests.filter((one) => one.method === "DELETE" || (one.method === "PATCH" && one.path.endsWith("/status")))).toEqual([]);
+  expect(requests.filter((one) => one.path.endsWith("/restore-removed") || one.path.endsWith("/revert"))).toEqual([]);
 });
 
 test("改关系卡两端：应用 → 那一行 a 端换成新卡 → 撤回 → 回到原来那一端", async ({ page, world }) => {

@@ -109,8 +109,16 @@ import {
   putCardCategoryOrder,
   reportAiDecisionMiss,
   postLockToggle,
+  adoptOnBackend,
+  undoOnBackend,
+  type AdoptResponse,
+  type AdoptSeen,
+  type UndoResponse,
 } from "./api/writes";
 import { lockKey } from "./locks";
+import { rebase, rebaseRecord, rebaseRows, removedKeys } from "./remoteLanding";
+import { adoptsOnBackend } from "./adoptRemote";
+import { proposalOf } from "./agent/proposalEdits";
 import {
   chaptersDropped,
   isChapterShaped,
@@ -806,6 +814,12 @@ export type Session = {
    */
   heldDrafts: Record<string, true>;
   /**
+   * 后端写书时删掉的章 / 节拍上作者还没存进包里的字（采纳搬到后端 10.2，见 `HeldRemoved`）：创作页抬头说一句、字摆在下面能选中复制走，作者点「知道了」
+   * 才收（`dismissHeldRemoved`）。重新载入这本书之前一直在。
+   */
+  heldRemoved: readonly HeldRemoved[];
+  dismissHeldRemoved: (id: string) => void;
+  /**
    * 正在被拆 / 合（或撤回拆 / 合）的那几章，章 id → 抬头那一行提示（「正在拆这一章…」）。请求从冲刷完到落地（或失败）
    * 这段时间这几章**冻结**：正文、章纲、节拍的改动一律不响应（CONTROL 2026-09-17 裁决）。创作页据此把正文设成只读、
    * 在抬头说一句。
@@ -1469,8 +1483,8 @@ export type Session = {
   ) => string;
   updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;
   /**
-   * `option`（E 单）：采纳一条「概念删除」带墓碑删（`?tombstone=1`），对账过了交回墓碑 id（同 `deleteRelation`）。作者自己在卡片那一列点 ×、
-   * 撤回「概念新增」都不给，照旧不要墓碑。
+   * `option`（E 单）：要墓碑就带墓碑删（`?tombstone=1`），对账过了交回墓碑 id（同 `deleteRelation`）。~~采纳一条「概念删除」给它~~——那一类搬到了
+   * 后端（采纳搬到后端第 1 批），后端删的时候自己要墓碑；作者自己在卡片那一列点 ×、撤回「概念新增」都不给，照旧不要墓碑。
    */
   deleteConcept: (id: string, option?: TombstoneWrite) => void;
   /**
@@ -1756,6 +1770,33 @@ export type Session = {
    */
   settleWrites: () => Promise<boolean> | null;
   /**
+   * 卡上「应用」名单里的那几类（采纳搬到后端，`adoptRemote.ts`）：`openRemoteRun` 开一趟，逐条 `adoptRemote`（落定 → 冻住碰到的那几章 →
+   * `POST /change-items/adopt`），`closeRemoteRun` 收（后端写成过就接一次书，再放开冻住的章）。见 `RemoteRun`。
+   */
+  openRemoteRun: () => RemoteRun;
+  adoptRemote: (
+    run: RemoteRun,
+    itemId: string,
+    seen: AdoptSeen,
+    chapters: readonly string[],
+    batch: readonly string[] | null,
+  ) => Promise<RemoteAdoptEnd>;
+  closeRemoteRun: (run: RemoteRun) => Promise<boolean>;
+  /** 撤回名单里的一条（`POST /change-items/{id}/undo`，后端一趟做完），成了就接书。`chapters` 是要冻住的那几章。确认框调用方先问。 */
+  undoRemote: (itemId: string, chapters: readonly string[]) => Promise<RemoteUndoEnd>;
+  /**
+   * AI 那一路（`decide_proposals` 的结果里有 `outcome: "adopted"`，全自动替身的回包里有后端已经做了的那几条）：后端已经把书写了，把新的那一份接进来
+   * （`landRemoteWork`，4.2 第 3 步）。往返途中作者又打过字的那几格按上一次「全落定」那一刻算（发这一句话之前那一道 `settleWrites`）。
+   */
+  landAiAdoptions: (itemIds: readonly string[]) => void;
+  /**
+   * 后端已经说了「采纳成了」、清单还没读到的那几条（AI 的 `decide_proposals` 结果、全自动替身回包里的 `result`）：接书**之前**先记进来，提议卡和 live 那一格
+   * 当场照已采纳画（面板的 `adoptedAhead`）。~~接完书等清单重读~~：接书和重读之间那张卡还读成待处理、对着新书找不到它删掉的东西，闪一下「失败」（11-02 量过：
+   * AI 20–135 ms、替身 31–169 ms；main 上没有——那时这两路是替它按卡上「应用」，有 `busyItem` 挡着）。只叠在还读成待处理的那几条上，读回来是别的就照读回来的；
+   * 撤回（`undoRemote`）时拿掉。
+   */
+  adoptedAhead: ReadonlySet<string>;
+  /**
    * 「退出作品」：合上这一部，回到作品选择主页（作者 2026-09-12：「可以选择退出回到主页的作品
    * 选择界面。若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
    *
@@ -1818,6 +1859,58 @@ export type TombstoneWrite = { tombstone?: boolean; onTombstone?: (tombstoneId: 
  */
 export type WriteRefusal = { readonly why: string; readonly wait: boolean };
 const refuse = (why: string, wait = false): WriteRefusal => ({ why, wait });
+
+/** 谁让后端写的这一趟（`landRemoteWork`）：作者在卡上按的，还是 AI 照作者的话做的（`decide_proposals`、全自动替身）。 */
+export type RemoteBy = "author" | "ai";
+
+/**
+ * 后端写书时删掉了一样东西，而作者在它上面还有没存进包里的字（采纳搬到后端 10.2）：那几个字留在屏幕上，作者能选中、复制走（`Session.heldRemoved`）。
+ *
+ * - 章：`text` 是删的那一刻屏幕上那一份正文（草稿盖在已存的上面），`saved` 是包里存着的那一份（撤回删章找回来的就是它），屏幕上标出两份不一样的那一截；
+ *   章纲也没存上的，`outline` 是屏幕上那一份，存上了是 `null`。
+ * - 节拍：删掉的节拍上作者改了还没存的名字。节拍删了正文不跟着删（`delete_beat` 不动正文），留的只有它自己这一格。
+ */
+export type HeldRemoved =
+  | {
+      of: "chapter";
+      id: string;
+      /** 删之前那一章的号和名（「第3章 青绫纸」），屏幕上那一句说它。 */
+      label: string;
+      text: string;
+      saved: string;
+      outline: string | null;
+      by: RemoteBy;
+    }
+  | { of: "beat"; id: string; chapterLabel: string; title: string; saved: string; by: RemoteBy };
+
+/**
+ * 卡上「应用」名单里的那几类走的一趟（`openRemoteRun` → 逐条 `adoptRemote` → `closeRemoteRun`）：一起采纳 / 多选 ✓ / ✓✓ 逐条调后端，整本只在
+ * 这一趟走完以后读一次（设计 5.3）；冻住的那几章到接完书才放开。
+ */
+export type RemoteRun = {
+  /** 这一趟开始那一刻各章被动过几次：接书时比，往返途中作者又打过字的那几格不清（同 `landChapterRows`）。 */
+  readonly since: { text: Record<string, number>; outline: Record<string, number> };
+  readonly frozen: Set<string>;
+  /** 这一趟里后端写成了几条：一条都没有就不读书。 */
+  adopted: number;
+};
+
+/** `adoptRemote` 交回的：后端那一趟的回包；没发出去是 `WriteRefusal`（有改动没存上、那一章正冻着）；发了没回话是失败那一句。 */
+export type RemoteAdoptEnd =
+  | { sent: true; response: AdoptResponse }
+  | { sent: false; refusal: WriteRefusal }
+  | { sent: false; failure: string };
+
+/** `undoRemote` 交回的：同 `RemoteAdoptEnd`，回包是撤回那一份。 */
+export type RemoteUndoEnd =
+  | { sent: true; response: UndoResponse }
+  | { sent: false; refusal: WriteRefusal }
+  | { sent: false; failure: string };
+
+/** 按下「应用」之前没存上的改动：同发一句话之前那一道（`onFlushWrites`）。 */
+export const UNSETTLED_BEFORE_REMOTE = "刚才的改动还没存进包里，存好再应用";
+/** 在路上的那一笔回 404 时，等「刚被采纳删掉」那一次接书最多等多久（工具结果和那一笔的回包几乎同时到，先到的不一定是哪一个）。 */
+export const LANDING_GRACE_MS = 3000;
 
 const copyTensed = <T extends Tensed>(card: T): T => {
   const copy: T = { ...card, snapshots: { ...card.snapshots } };
@@ -3290,7 +3383,14 @@ function SessionState({
   const decideForAuto = useCallback((decisions: readonly AutoDecision[], cancelled: () => boolean): Promise<AutoTally> => {
     if (decisions.length === 0) return Promise.resolve(NO_TALLY);
     setAiAdoptingCount((count) => count + 1);
-    const settled = aiQueueRef.current.then(() =>
+    // 替身拍的里头有后端已经采纳了的（名单里的类）：先记成已采纳（`adoptedAhead`），再把新的书接进来，再照剩下的那几条去按（按的那几条判的是后端写过之后那一份）。
+    // 接完书叫一声「做了决定」：挂着的几张卡跟着重读清单（替身那一步不经过工具结果，`activity` 不涨——不叫，卡一直是叠出来的那一份，没有采纳记录、撤不回）。
+    const ahead = decisions.flatMap((one) => (one.result?.adopted === true ? [one.itemId] : []));
+    noteAdoptedAhead(ahead);
+    const landed = ahead.length > 0
+      ? landRemoteWorkRef.current("ai", settledMarksRef.current).then(() => setChangeDecisionCount((seen) => seen + 1))
+      : Promise.resolve();
+    const settled = aiQueueRef.current.then(() => landed).then(() =>
       settleAutoDecisions(
         decisions,
         {
@@ -3679,6 +3779,25 @@ function SessionState({
   const textEditsRef = useRef<Record<string, number>>({});
   const outlineEditsRef = useRef<Record<string, number>>({});
   const [heldDrafts, setHeldDrafts] = useState<Record<string, true>>({});
+  /** 见 `Session.heldRemoved`。 */
+  const [heldRemoved, setHeldRemoved] = useState<readonly HeldRemoved[]>([]);
+  /** 见 `Session.adoptedAhead`。 */
+  const [adoptedAhead, setAdoptedAhead] = useState<ReadonlySet<string>>(() => new Set());
+  /** 记进 `adoptedAhead`。只碰 setter，`decideForAuto`（依赖表是空的）拿到哪一次渲染的这一份都一样。 */
+  const noteAdoptedAhead = (itemIds: readonly string[]) => {
+    if (itemIds.length === 0) return;
+    setAdoptedAhead((held) => (itemIds.every((itemId) => held.has(itemId)) ? held : new Set([...held, ...itemIds])));
+  };
+  /**
+   * 后端这一场里删掉的章、节拍（`landRemoteWork` 认出来的，采纳搬到后端 10.2）。指着它们的那几笔保存不再发出去、在路上的那一笔回 404 照成功收场
+   * （`unlessRemoved`）。只增不减：删掉的 id 不会回来——撤回删章复原回来的那一章，复原那一趟落地时从这里拿掉（`landRemote` 见到它又在了）。
+   */
+  const removedRemotelyRef = useRef<ReadonlySet<string>>(new Set());
+  /** 正在接的那一次（`landRemoteWork`），一次接完再接下一次；`unlessRemoved` 碰上 404 时等它。没有在接的是 `null`。 */
+  const landingRef = useRef<Promise<void> | null>(null);
+  const landingChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  /** 上一次「全落定」那一刻各章被动过几次（`settleWrites`）。 */
+  const settledMarksRef = useRef<{ text: Record<string, number>; outline: Record<string, number> }>({ text: {}, outline: {} });
   /** 见 `Session.frozenChapters`。读它的判断走 ref（同一 tick 里可能刚冻上）。 */
   const [frozenChapters, setFrozenChapters] = useState<Record<string, string>>({});
   /** 见 `Session.workGeneration`。 */
@@ -6525,11 +6644,14 @@ function SessionState({
       send: (merged) =>
         scope === "volume"
           ? saveVolumeOutline(targetId, { text: merged })
-          : saveChapterOutline(targetId, { text: merged }),
-      confirm: (held, merged) => ({
-        ...held,
-        [slotKey]: { ...held[slotKey], [targetId]: merged },
-      }),
+          : unlessRemoved(targetId, () => saveChapterOutline(targetId, { text: merged })),
+      confirm: (held, merged) =>
+        scope === "chapter" && removedNow(targetId)
+          ? held
+          : {
+              ...held,
+              [slotKey]: { ...held[slotKey], [targetId]: merged },
+            },
       describe: {
         scope: "卷章纲目",
         subject: outlineLabel(scope, targetId),
@@ -6738,19 +6860,21 @@ function SessionState({
         // （比如新建成功了）。重照一遍，下一次编辑就把那份过期的整组换掉。
         ...manuscriptOnScreen(chapter),
       }),
-      send: async (merged) => {
-        const ranges = rangesBody(merged.ranges);
-        if (ranges.ranges.length === 0)
-          return saveChapterText(targetChapterId, { text: merged.text });
-        if (!merged.textChanged)
+      // 这一章刚被后端删掉（采纳搬到后端 10.2）：不再发，在路上的那一笔回 404 照成功收场（`unlessRemoved`）。
+      send: (merged) =>
+        unlessRemoved(targetChapterId, async () => {
+          const ranges = rangesBody(merged.ranges);
+          if (ranges.ranges.length === 0)
+            return saveChapterText(targetChapterId, { text: merged.text });
+          if (!merged.textChanged)
+            return putBeatRanges(targetChapterId, ranges);
+          const stored = await saveChapterText(targetChapterId, {
+            text: merged.text,
+          });
+          // 正文没存住就不动范围：范围是拿已存的正文长度校验的，先发范围会被判越界。
+          if (!stored.ok) return stored;
           return putBeatRanges(targetChapterId, ranges);
-        const stored = await saveChapterText(targetChapterId, {
-          text: merged.text,
-        });
-        // 正文没存住就不动范围：范围是拿已存的正文长度校验的，先发范围会被判越界。
-        if (!stored.ok) return stored;
-        return putBeatRanges(targetChapterId, ranges);
-      },
+        }),
       /**
        * 推进的是这一章「正文 + 整组范围」那一份，而且**只推进真发出去的那半**：
        * 纯拖范围时正文没发，已确认的正文就不该跟着动。
@@ -6769,6 +6893,7 @@ function SessionState({
          * 发不出去，顶栏却停在「保存中」。守卫见 `manuscript.test.tsx`
          * 「新建的章连打两轮字」。
          */
+        if (removedNow(targetChapterId)) return held;
         const previous = held[targetChapterId];
         return {
           ...held,
@@ -8509,6 +8634,373 @@ function SessionState({
   };
 
   /**
+   * **后端写了书以后，把新的那一份接进来**（采纳搬到后端，设计 `docs/ai-decide/design-adopt-on-backend.md` 4.1 第 4 步、4.2 第 3 步）。卡上「应用」
+   * 名单里的那几类（`closeRemoteRun`）、AI 的 `decide_proposals`、全自动替身三条路写完都走这里。
+   *
+   * 拿 `GET /work` 读整本，每一片（写入槽）都做三件事：已确认值换成读回来的那一份；屏幕上那一份按「包里原来 / 包里现在 / 屏幕上」三方合并
+   * （`remoteLanding.ts`）——后端动过、作者没动过的格换成后端那一份，作者没碰过的格一格不动，作者还排着的改动留着；盖在章上的那三层覆盖（正文草稿、
+   * 章纲、钉的时刻）只在后端动过那一章那一格时清，**往返途中作者又打过字的那几格除外**（`since`，同 `landChapterRows`），这几章记进 `heldDrafts`。
+   * ~~`reloadWork`~~：那是还原、导入用的，整份丢草稿，这里一格都不许丢。
+   *
+   * **10.2：后端删掉的章 / 节拍上作者还有没存的字**（正文、章纲在防抖里、那一笔在路上，节拍名还没发出去）：那几个字记进 `heldRemoved`，屏幕上留着、
+   * 能选中复制走；指着它们的保存不再发出去，在路上的那一笔回 404 照成功收场（`unlessRemoved`）。
+   *
+   * 读不回来就什么都不动，交回 `false`（书在后端已经写了：清单那一侧照旧重读，屏幕上要等下一次接书或刷新）。一次接完再接下一次：两次读回来的先后
+   * 要是反了，后接的那一份比先接的旧，三方合并会把新写的那几格翻回去。
+   */
+  const landRemoteWork = (by: RemoteBy, since: EditMarks = editMarks()): Promise<boolean> => {
+    const run = landingChainRef.current.then(async () => {
+      const result = await fetchWork();
+      if (!result.ok) return false;
+      landRemote(result.work, by, since);
+      return true;
+    });
+    landingChainRef.current = run.catch(() => false);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    landingRef.current = settled;
+    void settled.then(() => {
+      if (landingRef.current === settled) landingRef.current = null;
+    });
+    return run;
+  };
+
+  /** 给只挂载时取一次的那几只手（`decideForAuto`，`useCallback` 的依赖是空的）：叫到的那一刻取最新那一次渲染的。 */
+  const landRemoteWorkRef = useRef(landRemoteWork);
+  landRemoteWorkRef.current = landRemoteWork;
+
+  /** 一片的已确认值换成读回来的那一份，交回换之前那一份（三方合并的「包里原来」）。 */
+  const swapConfirmed = <T,>(slot: Slot<T>, remote: T): T => {
+    let base = remote;
+    slot.amend((held) => {
+      base = held;
+      return remote;
+    });
+    return base;
+  };
+
+  const landRemote = (next: Work, by: RemoteBy, since: EditMarks) => {
+    // 一、已确认值换成读回来的那一份。槽里一份、屏幕那一侧合并用另一份（各拷各的，本地改一格不许改到「包里那份」）。
+    const remoteBeats = (): Record<string, Beat[]> =>
+      Object.fromEntries(next.chapters.map((chapter) => [chapter.id, chapter.beats.map((beat) => ({ ...beat }))]));
+    const baseChapters = swapConfirmed(chapterSlot, next.chapters.map(copyChapter));
+    const baseBeats = swapConfirmed(beatSlot, remoteBeats());
+    const remoteTexts = Object.fromEntries(
+      next.chapters.map((chapter) => [chapter.id, { text: chapter.text, ranges: rangesOf(chapter.beats) }]),
+    );
+    const baseTexts = swapConfirmed(chapterTextSlot, remoteTexts);
+    const remotePins = Object.fromEntries(next.chapters.map((chapter) => [chapter.id, chapter.timePointId]));
+    const basePins = swapConfirmed(chapterTimePointSlot, { ...remotePins });
+    // 纲目那一槽是「存进去了、盖在章 / 卷那一行上的」那一层：读回来的章、卷那几行带着包里现在的纲目，这一层空着就是它们。
+    const baseOutlines = swapConfirmed(outlineSlot, { volumes: {}, chapters: {} });
+    const baseNodes = swapConfirmed(planSlot, next.nodes.map(copyPlanNode));
+    const baseTime = swapConfirmed(timeSlot, next.timeNodes.map((node) => ({ ...node })));
+    const baseCards = swapConfirmed(cards, {
+      concepts: next.concepts.map(copyTensed),
+      relations: next.relations.map(copyTensed),
+    });
+    const baseVolumes = swapConfirmed(volumeSlot, next.volumes.map(copyVolume));
+    const baseLines = swapConfirmed(storyLineSlot, next.lines.map((line) => ({ ...line })));
+    const baseTitle = swapConfirmed(workTitleSlot, next.title);
+    const baseMaterials = swapConfirmed(materialSlot, next.materials.map((item) => ({ ...item })));
+    const baseNotes = swapConfirmed(noteSlot, next.notes.map((item) => ({ ...item })));
+    const baseFolders = swapConfirmed(noteFolderSlot, orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
+    const baseRules = swapConfirmed(writingRuleSlot, next.writingRules.map((rule) => ({ ...rule })));
+    const baseLocks = swapConfirmed(lockSlot, next.locks.map((ref) => ({ ...ref })));
+
+    // 二、后端删掉的章 / 节拍上作者没存的字（10.2）：先从屏幕上那一份取走，下面合并就把它们删了。
+    const removedChapters = new Set(removedKeys(baseChapters, next.chapters, (chapter) => chapter.id));
+    const flatBeats = (byChapter: Record<string, Beat[]>) =>
+      Object.entries(byChapter).flatMap(([holder, beats]) => beats.map((beat) => ({ holder, beat })));
+    const remoteBeatIds = new Set(next.chapters.flatMap((chapter) => chapter.beats.map((beat) => beat.id)));
+    const removedBeats = flatBeats(baseBeats).filter(({ beat }) => !remoteBeatIds.has(beat.id));
+    const labelWork = { ...workRef.current, chapters: chaptersRef.current };
+    const held: HeldRemoved[] = [];
+    for (const id of removedChapters) {
+      const was = baseChapters.find((chapter) => chapter.id === id);
+      const onScreen = chaptersRef.current.find((chapter) => chapter.id === id);
+      if (was === undefined) continue;
+      const saved = baseTexts[id]?.text ?? was.text;
+      const text = draftsRef.current[id] ?? onScreen?.text ?? saved;
+      const savedOutline = id in baseOutlines.chapters ? baseOutlines.chapters[id] : was.outline;
+      const outline = id in outlinesRef.current.chapters ? outlinesRef.current.chapters[id] : savedOutline;
+      if (text === saved && outline === savedOutline) continue;
+      held.push({
+        of: "chapter",
+        id,
+        label: chapterLabel(labelWork, id),
+        text,
+        saved,
+        outline: outline === savedOutline ? null : outline,
+        by,
+      });
+    }
+    for (const { holder, beat } of removedBeats) {
+      const onScreen = (beatsByChapterRef.current[holder] ?? []).find((one) => one.id === beat.id);
+      if (onScreen === undefined || onScreen.title === beat.title) continue;
+      held.push({ of: "beat", id: beat.id, chapterLabel: chapterLabel(labelWork, holder), title: onScreen.title, saved: beat.title, by });
+    }
+    const removedIds = [...removedChapters, ...removedBeats.map(({ beat }) => beat.id)];
+    // 撤回删章 / 删节拍复原回来的：从「刚被删掉」里拿掉，指着它的保存照常发。
+    const back = new Set([...next.chapters.map((chapter) => chapter.id), ...remoteBeatIds]);
+    removedRemotelyRef.current = new Set([...[...removedRemotelyRef.current].filter((id) => !back.has(id)), ...removedIds]);
+
+    // 三、屏幕上那一份三方合并。
+    const chaptersBefore = chaptersRef.current;
+    const nextChapters = rebaseRows(chaptersRef.current, baseChapters, next.chapters.map(copyChapter));
+    setChapters(nextChapters);
+    beatsByChapterRef.current = rebaseRecord(beatsByChapterRef.current, baseBeats, remoteBeats());
+    setBeatsByChapter(beatsByChapterRef.current);
+    setPlanNodes(rebaseRows(nodesRef.current, baseNodes, next.nodes.map(copyPlanNode)));
+    setTimeNodes(rebaseRows(timeNodesRef.current, baseTime, next.timeNodes.map((node) => ({ ...node }))));
+    setConcepts(rebaseRows(conceptsRef.current, baseCards.concepts, next.concepts.map(copyTensed)));
+    setRelations(rebaseRows(relationsRef.current, baseCards.relations, next.relations.map(copyTensed)));
+    setVolumes(rebaseRows(volumesRef.current, baseVolumes, next.volumes.map(copyVolume)));
+    setStoryLines(rebaseRows(storyLinesRef.current, baseLines, next.lines.map((line) => ({ ...line }))));
+    setTitle(rebase(workTitleRef.current, baseTitle, next.title));
+    setMaterials(rebaseRows(materialsRef.current, baseMaterials, next.materials.map((item) => ({ ...item }))));
+    setNotes(rebaseRows(notesRef.current, baseNotes, next.notes.map((item) => ({ ...item }))));
+    setNoteFolders(
+      orderNoteFolders(rebaseRows(noteFoldersRef.current, baseFolders, next.noteFolders.map((folder) => ({ ...folder })))),
+    );
+    setWritingRules(rebaseRows(writingRulesRef.current, baseRules, next.writingRules.map((rule) => ({ ...rule }))));
+    setLocks(rebaseRows(locksRef.current, baseLocks, next.locks.map((ref) => ({ ...ref })), lockKey));
+    // 分类清单后端在删卡、建卡的同一个事务里自动加 / 删：还有分类那几样写入没落定时不认（同 `refreshCardCategories`），落定那一笔自己会再读。
+    if (categoryUnsettledRef.current === 0) {
+      categoryReadRef.current += 1;
+      setCardCategories(next.cardCategories.map((one) => ({ ...one })));
+    }
+    setRevision(next.revision);
+
+    // 四、盖在章上的三层：后端动过的那一格才清；往返途中又打过字的留着、记进 `heldDrafts`（同 `landChapterRows`）。删掉的章整格去掉（字在 `heldRemoved`）。
+    const editedText = (id: string) => (textEditsRef.current[id] ?? 0) !== (since.text[id] ?? 0);
+    const editedOutline = (id: string) => (outlineEditsRef.current[id] ?? 0) !== (since.outline[id] ?? 0);
+    const nextDrafts = { ...draftsRef.current };
+    const keptDrafts: string[] = [];
+    for (const id of Object.keys(nextDrafts)) {
+      if (removedChapters.has(id)) {
+        delete nextDrafts[id];
+        continue;
+      }
+      const now = remoteTexts[id]?.text;
+      if (now === undefined || baseTexts[id]?.text === now) continue;
+      if (editedText(id)) keptDrafts.push(id);
+      else delete nextDrafts[id];
+    }
+    draftsRef.current = nextDrafts;
+    setDrafts(nextDrafts);
+    if (keptDrafts.length > 0) {
+      setHeldDrafts((current) => ({ ...current, ...Object.fromEntries(keptDrafts.map((id) => [id, true as const])) }));
+    }
+    const remoteChapterOf = new Map(next.chapters.map((chapter) => [chapter.id, chapter]));
+    const remoteVolumeOf = new Map(next.volumes.map((volume) => [volume.id, volume]));
+    const nextOutlineChapters = { ...outlinesRef.current.chapters };
+    for (const id of Object.keys(nextOutlineChapters)) {
+      const now = remoteChapterOf.get(id);
+      if (now === undefined) {
+        delete nextOutlineChapters[id];
+        continue;
+      }
+      const was = id in baseOutlines.chapters ? baseOutlines.chapters[id] : baseChapters.find((chapter) => chapter.id === id)?.outline;
+      if (was !== now.outline && !editedOutline(id)) delete nextOutlineChapters[id];
+    }
+    const nextOutlineVolumes = { ...outlinesRef.current.volumes };
+    for (const id of Object.keys(nextOutlineVolumes)) {
+      const now = remoteVolumeOf.get(id);
+      if (now === undefined) {
+        delete nextOutlineVolumes[id];
+        continue;
+      }
+      // 卷纲没有「往返途中改过几次」那本账：屏幕上那一份就是包里原来那一份（没存的改动一格都没有）才换。
+      const was = id in baseOutlines.volumes ? baseOutlines.volumes[id] : baseVolumes.find((volume) => volume.id === id)?.outline;
+      if (was !== now.outline && nextOutlineVolumes[id] === was) delete nextOutlineVolumes[id];
+    }
+    outlinesRef.current = { volumes: nextOutlineVolumes, chapters: nextOutlineChapters };
+    setOutlines(outlinesRef.current);
+    // 钉的时刻：没有「作者往返途中改钉」这条路（`landChapterRows` 头上），后端动过的、删掉的一律清。
+    const nextPins = { ...chapterTimePointsRef.current };
+    for (const id of Object.keys(nextPins)) {
+      if (!(id in remotePins) || basePins[id] !== remotePins[id]) delete nextPins[id];
+    }
+    chapterTimePointsRef.current = nextPins;
+    setChapterTimePoints(nextPins);
+
+    /*
+      整章那一组范围（`PUT /chapters/{id}/beat-ranges`，正文那一笔的后半）要的是这一章**此刻的全部节拍**，后端拿过时的一组一律 422、书不动（be 探针表）。
+      后端删了 / 放回了这一章的节拍，合并器里压着的那一笔、在路上回 422 之后放回合并器的那一笔，手上都还是旧的那一组：作者再敲一个字之前，「重试保存」
+      照旧发旧的那一组、一直 422。所以这几章屏幕上还有没存进去的（正文或范围和读回来的不一样、或者往返途中又动过）就替它重照一遍：合并器里有那一项就换成
+      新的那一组；在路上的那一笔回 422 时合并器里已经是这一版（`keepPending` 不拿旧的盖更新的），跟着发的就是新的。屏幕和包里一样、途中也没动过的不发。
+    */
+    const beatIdsOf = (byChapter: Record<string, Beat[]>, id: string) => (byChapter[id] ?? []).map((beat) => beat.id).sort().join(",");
+    const remoteBeatMap = remoteBeats();
+    for (const chapter of chaptersRef.current) {
+      const id = chapter.id;
+      if (!(id in remoteTexts) || beatIdsOf(baseBeats, id) === beatIdsOf(remoteBeatMap, id)) continue;
+      const onScreen = manuscriptOnScreen(chapter);
+      if (sameManuscript(onScreen, remoteTexts[id]) && !editedText(id)) continue;
+      writeManuscript(id, onScreen.text !== remoteTexts[id].text);
+    }
+
+    // 五、选中停在一样已经不在的东西上就放开（同各处自己删的时候）：章落到接在它后面的那一章，同 `deleteChapter`。
+    // 走函数式那一种：这一下是异步落下来的，闭包里的选中可能已经旧了（作者途中换过章）。
+    setChapterId((current) => {
+      if (current === null || !removedChapters.has(current)) return current;
+      const at = chaptersBefore.findIndex((chapter) => chapter.id === current);
+      const alive = (chapter: Chapter) => !removedChapters.has(chapter.id);
+      const landing = chaptersBefore.slice(at + 1).find(alive) ?? [...chaptersBefore.slice(0, Math.max(0, at))].reverse().find(alive);
+      return landing?.id ?? null;
+    });
+    const liveBeatIds = new Set(Object.values(beatsByChapterRef.current).flatMap((beats) => beats.map((beat) => beat.id)));
+    setBeatId((current) => (current !== null && !liveBeatIds.has(current) ? null : current));
+    const liveNodes = new Set(nodesRef.current.map((node) => node.id));
+    setNodeId((current) => (current !== null && !liveNodes.has(current) ? null : current));
+    setPlanFocusId((current) => (current !== null && !liveNodes.has(current) ? null : current));
+    const liveConcepts = new Set(conceptsRef.current.map((card) => card.id));
+    setConceptId((current) => (current !== null && !liveConcepts.has(current) ? null : current));
+    const liveRelations = new Set(relationsRef.current.map((card) => card.id));
+    setRelationId((current) => (current !== null && !liveRelations.has(current) ? null : current));
+    // 读的那一刻删掉了（同 `deleteTimeNode`）：回到跟着此刻。
+    const liveTimes = new Set(timeNodesRef.current.map((node) => node.id));
+    const gone = (at: string | null | undefined) => typeof at === "string" && !liveTimes.has(at);
+    setTimeOverride((current) => (gone(current) ? null : current));
+    setWorldTimeOverride((current) => (gone(current) ? undefined : current));
+    setTimelineNodeOverride((current) => (gone(current) ? undefined : current));
+
+    if (held.length > 0) {
+      const ids = new Set(held.map((one) => one.id));
+      setHeldRemoved((current) => [...current.filter((one) => !ids.has(one.id)), ...held]);
+    }
+  };
+
+  /**
+   * 指着一样刚被后端删掉的东西（章、节拍，`removedRemotelyRef`）的那一笔保存（10.2）：还没发的不发，交回「什么都没写」的成功；在路上的那一笔回 404，
+   * 认得出是这件事就照成功收场——不挂通用的失败横条，也不当成一次没存上的写入去重试（正文那一笔是 `keep`，回 404 会一直留在合并器里等重发）。作者
+   * 的字在 `heldRemoved` 里。
+   *
+   * 那一笔的 404 可能先于「删掉了」那一次接书到（工具结果和它的回包几乎同时到）：回 404 时先等正在接的那一次、或者 `LANDING_GRACE_MS` 里开始的那一次，
+   * 接完再认；到时还认不出来就照原样交回去（真的是别处删掉的，照旧那一条失败横条）。
+   */
+  const unlessRemoved = async (id: string, send: () => Promise<WriteResult>): Promise<WriteResult> => {
+    if (removedRemotelyRef.current.has(id)) return { ok: true, revision: revisionRef.current };
+    const answered = await send();
+    if (answered.ok || answered.failure.kind !== "not_found") return answered;
+    const deadline = Date.now() + LANDING_GRACE_MS;
+    while (!removedRemotelyRef.current.has(id) && Date.now() < deadline) {
+      await (landingRef.current ?? new Promise<void>((resolve) => setTimeout(resolve, 100)));
+    }
+    return removedRemotelyRef.current.has(id) ? { ok: true, revision: revisionRef.current } : answered;
+  };
+  /** 同上，给 `confirm`：这一笔指着的那一样刚被删掉，已确认值一格不动（不给一章已经不在的章记一份「存进去了」的正文）。 */
+  const removedNow = (id: string): boolean => removedRemotelyRef.current.has(id);
+
+  /** 见 `RemoteRun`。 */
+  const openRemoteRun = (): RemoteRun => ({ since: editMarks(), frozen: new Set(), adopted: 0 });
+
+  /**
+   * 卡上「应用」名单里的一条（设计 4.1 第 1–3 步）：**先落定**（有改动没存上就不发，同发一句话之前那一道）→ **冻住这一条碰到的那几章**（`chapters`，
+   * 由 `adoptRemote.ts` 的 `chaptersTouchedBy` 那张小表给）→ `POST /change-items/adopt`（带 `seen`、`batch`）。书不在这里接：`closeRemoteRun`
+   * 在这一趟走完以后接一次（5.3）。交回后端的回包，调用方照每一条的 `outcome` / `why` 说。
+   */
+  const adoptRemote = async (
+    run: RemoteRun,
+    itemId: string,
+    seen: AdoptSeen,
+    chapters: readonly string[],
+    batch: readonly string[] | null,
+  ): Promise<RemoteAdoptEnd> => {
+    const frozen = firstFrozenRefusal(chapters.filter((id) => !run.frozen.has(id)));
+    if (frozen !== undefined) return { sent: false, refusal: frozen };
+    const settling = queue.settle();
+    if (settling !== null && !(await settling)) return { sent: false, refusal: refuse(UNSETTLED_BEFORE_REMOTE, true) };
+    const fresh = chapters.filter((id) => !run.frozen.has(id));
+    // 落定之后、发之前那一拍作者在别处起了拆 / 合：照样不发。
+    const late = firstFrozenRefusal(fresh);
+    if (late !== undefined) return { sent: false, refusal: late };
+    if (fresh.length > 0) {
+      freezeChapters(fresh, "正在应用…", "这一章正在应用一条提议", true);
+      fresh.forEach((id) => run.frozen.add(id));
+    }
+    const answered = await adoptOnBackend([itemId], { [itemId]: seen }, batch);
+    if (!answered.ok) return { sent: false, failure: answered.failure.detail };
+    if (answered.value.results.some((one) => one.outcome === "adopted")) run.adopted += 1;
+    return { sent: true, response: answered.value };
+  };
+
+  /** 这一趟走完（`RemoteRun`）：后端写成过就接一次书（`landRemoteWork`），然后放开冻住的那几章。交回书接上了没有（没写成过算接上了）。 */
+  const closeRemoteRun = async (run: RemoteRun): Promise<boolean> => {
+    try {
+      return run.adopted === 0 ? true : await landRemoteWork("author", run.since);
+    } finally {
+      thawChapters([...run.frozen]);
+      run.frozen.clear();
+    }
+  };
+
+  /**
+   * 撤回名单里的一条（第七节）：落定 → 冻住 `chapters`（撤回删节拍：节拍放回那一章；删章放回来的那一章本来不在屏幕上，不冻）→ `POST …/undo`（判、
+   * 打「撤回变更前」的点、写回、回到待处理，一趟在后端做完）→ 撤回成了就接书 → 解冻。确认框（`UNDO_CONFIRM`）在调用方先问。
+   */
+  const undoRemote = async (itemId: string, chapters: readonly string[]): Promise<RemoteUndoEnd> => {
+    // 撤回成了它就读成待处理：不再叠成已采纳（`adoptedAhead`）。撤不成，读回来本来就是已采纳。
+    setAdoptedAhead((held) => {
+      if (!held.has(itemId)) return held;
+      const next = new Set(held);
+      next.delete(itemId);
+      return next;
+    });
+    const frozen = firstFrozenRefusal(chapters);
+    if (frozen !== undefined) return { sent: false, refusal: frozen };
+    const settling = queue.settle();
+    if (settling !== null && !(await settling)) return { sent: false, refusal: refuse(UNSETTLED_BEFORE_REMOTE, true) };
+    const since = editMarks();
+    freezeChapters(chapters, "正在撤回…", "这一章正在撤回一条提议", true);
+    try {
+      const answered = await undoOnBackend(itemId);
+      if (!answered.ok) return { sent: false, failure: answered.failure.detail };
+      if (answered.value.outcome === "reverted") await landRemoteWork("author", since);
+      return { sent: true, response: answered.value };
+    } finally {
+      thawChapters([...chapters]);
+    }
+  };
+
+  /** 见 `Session.dismissHeldRemoved`。 */
+  const dismissHeldRemoved = (id: string) => setHeldRemoved((current) => current.filter((one) => one.id !== id));
+
+  /**
+   * 见 `Session.settleWrites`。顺手记下这一刻各章被动过几次：落定成了，这一刻之前的字就都在包里了——AI 那一路接书时拿它当「往返途中」的起点
+   * （`landAiAdoptions`：发这一句话之前就是这一道）。
+   */
+  const settleWrites = (): Promise<boolean> | null => {
+    const marks = editMarks();
+    const settling = queue.settle();
+    if (settling === null) {
+      settledMarksRef.current = marks;
+      return null;
+    }
+    return settling.then((ok) => {
+      if (ok) settledMarksRef.current = marks;
+      return ok;
+    });
+  };
+  /**
+   * 见 `Session.landAiAdoptions`。采纳成了的那几条都是认得出的名单外的类（前端老路替 AI 按下去的，书是这一头写的、已经在屏幕上）：不读——那一趟三方
+   * 合并是空跑，最大那本书一次好几兆。认不出是哪一类的（这条对话的清单还没读到它）照读。
+   */
+  const landAiAdoptions = (itemIds: readonly string[]) => {
+    const ahead = itemIds.filter((itemId) => {
+      const kind = proposalOf(itemId)?.kind;
+      return kind === undefined || adoptsOnBackend(kind);
+    });
+    if (ahead.length === 0) return;
+    // 先记成已采纳、再接书（`adoptedAhead`）：接书和清单重读之间那张卡不再读成待处理、对着新书判成「失败」。
+    noteAdoptedAhead(ahead);
+    void landRemoteWork("ai", settledMarksRef.current);
+  };
+
+  /**
    * 一条目标上挂着的那条链（`LiveTarget.chain`，C1 1.2 / fe-tp-chain：挂在待定的新线 / 新节点上、排在待定的新时间点后面的那一条，链上
    * 前面那几条各一份目标）长什么样：哪几条、各自画什么。`noteLocated` 拿它比「链变没变」。
    *
@@ -8744,6 +9236,8 @@ function SessionState({
       searchOpen,
       drafts,
       heldDrafts,
+      heldRemoved,
+      dismissHeldRemoved,
       frozenChapters,
       workGeneration,
       outlineTarget,
@@ -9326,7 +9820,13 @@ function SessionState({
       clearCardFieldValues,
       flushCardWrites,
       flushAllWrites: queue.flush,
-      settleWrites: queue.settle,
+      settleWrites,
+      openRemoteRun,
+      adoptRemote,
+      closeRemoteRun,
+      undoRemote,
+      landAiAdoptions,
+      adoptedAhead,
       exitWork: onExitWork ?? null,
       clearCardVersion,
       setCardExistence,
@@ -9595,13 +10095,17 @@ function SessionState({
         beatSlot.patch<{ title: string }>({
           key: targetBeatId,
           merge: () => ({ title }),
-          send: (merged) => patchBeatWrite(targetBeatId, merged),
-          confirm: (held, merged) => ({
-            ...held,
-            [targetChapterId]: (held[targetChapterId] ?? []).map((beat) =>
-              beat.id === targetBeatId ? { ...beat, ...merged } : beat,
-            ),
-          }),
+          // 这个节拍刚被后端删掉（10.2）：改的名字不再发，留在 `heldRemoved` 里。
+          send: (merged) => unlessRemoved(targetBeatId, () => patchBeatWrite(targetBeatId, merged)),
+          confirm: (held, merged) =>
+            removedNow(targetBeatId)
+              ? held
+              : {
+                  ...held,
+                  [targetChapterId]: (held[targetChapterId] ?? []).map((beat) =>
+                    beat.id === targetBeatId ? { ...beat, ...merged } : beat,
+                  ),
+                },
           describe: { scope: "节拍", subject: title, action: "update" },
         });
       },
@@ -9871,7 +10375,11 @@ function SessionState({
       searchOpen,
       drafts,
       heldDrafts,
+      // 后端删掉的那几样上没存的字（10.2）：漏掉它，抬头那一句要等下一次别的变动才出来。
+      heldRemoved,
       frozenChapters,
+      // 后端说采纳成了、清单还没读到的那几条：漏掉它，卡要等下一次别的变动才照已采纳画，中间照旧闪「失败」。
+      adoptedAhead,
       workGeneration,
       planWork,
       shownWork,

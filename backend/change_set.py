@@ -273,6 +273,15 @@ def _create_tables(conn: sqlite3.Connection) -> None:
           payload_json TEXT NOT NULL,
           saved_at TEXT NOT NULL
         );
+        -- 采纳搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 5.1，CONTROL 11-01 定：认 revision）：给这个变更集打过的「应用变更前」
+        -- 那个点，和打点那一刻作品的 revision。点打了、写没成、作者再点一次时，revision 没变就沿用这一个（`adopt._point_for`）。
+        -- 同上一张：只加一张表、不升版本号、不写外键（理由同上）；老书打开时这一句把它建上。
+        CREATE TABLE IF NOT EXISTS adopt_point (
+          set_id TEXT PRIMARY KEY,
+          version_id TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
         """
     )
 
@@ -1982,8 +1991,12 @@ def _check_rule_title_application(
 
 def update_status(
     package: str | Path, item_id: str, status: str, application: Any = None,
-    outcome_note: str | None | object = _UNSET,
+    outcome_note: str | None | object = _UNSET, *, require_pending: bool = False,
 ) -> dict[str, Any]:
+    """记一条的结论。`require_pending`：只认还待处理的——同 `reject_if_pending`，`UPDATE … WHERE status='pending'`；已经有了结论（或者别处刚好
+    先拿了主意），一个字不动、抛 `ProposalNotPending`。采纳那一路（`adopt.adopt_items`）和作者 `PATCH …/status` 那一路都带它（CONTROL 11-02：
+    改待处理条目状态的写一律拿按书的采纳锁、只认 pending，作者的「放弃」落在 AI 采纳中途就排在后面，拿到「已经有结论了（已采纳）」，不再后写的
+    赢）。不带它的只剩直接调的测试。"""
     if status not in STATUSES or status == "reverted":
         raise ValueError("invalid change item status")
     if application is not None:
@@ -2002,6 +2015,8 @@ def update_status(
         # so only legacy rows still carry `reverted`; they keep this guard.
         if row["status"] == "reverted":
             raise RuntimeError("already_reverted")
+        if require_pending and row["status"] != "pending":
+            raise _not_pending(str(row["status"]), "记成已采纳" if status == "adopted" else "改结论")
         if status == "adopted" and application is not None:
             payload = json.loads(row["payload_json"])
             expected_kind = APPLICATION_TO_PROPOSAL_KIND.get(application["kind"])
@@ -2159,10 +2174,26 @@ def update_status(
                 tombstone = get(str(package), application["tombstoneId"])
                 if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:
                     raise ChangeApplicationError("bad_application")
-            conn.execute("UPDATE change_item SET status=?, application_json=?, adopted_at=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?", (status, _json(application) if application is not None else None, _now(), note_sql, item_id))
+            written = conn.execute(
+                "UPDATE change_item SET status=?, application_json=?, adopted_at=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?"
+                + (" AND status='pending'" if require_pending else ""),
+                (status, _json(application) if application is not None else None, _now(), note_sql, item_id),
+            ).rowcount
+            if written != 1:
+                conn.rollback()
+                now = conn.execute("SELECT status FROM change_item WHERE id=?", (item_id,)).fetchone()
+                raise _not_pending("missing" if now is None else str(now[0]), "记成已采纳")
         else:
             # 作者照这一条（自动拒掉的那一版也一样）重新拿了主意：「是谁拒的」那一格跟着清掉，撤销那一次采纳时不再把它放回来。
-            conn.execute("UPDATE change_item SET status=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?", (status, note_sql, item_id))
+            written = conn.execute(
+                "UPDATE change_item SET status=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?"
+                + (" AND status='pending'" if require_pending else ""),
+                (status, note_sql, item_id),
+            ).rowcount
+            if written != 1:
+                conn.rollback()
+                now = conn.execute("SELECT status FROM change_item WHERE id=?", (item_id,)).fetchone()
+                raise _not_pending("missing" if now is None else str(now[0]), "改结论")
         if status == "adopted":
             # 同一家别的版本先定（作者 10-28：待处理的自动拒绝，`_settle_lineage`），同一轮的候选那一路照旧作废——先后不能倒：
             # 几版落在同一组里时，先作废的话它们就成了 superseded，拒不到。

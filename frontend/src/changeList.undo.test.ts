@@ -216,7 +216,7 @@ function work(overrides: Partial<UndoWork> = {}): UndoWork {
   };
 }
 
-const NO_RECEIPT: ApplyReceipt = { createdId: null, tombstoneId: null };
+const NO_RECEIPT: ApplyReceipt = { createdId: null };
 
 /** 采纳：对着 `before` 记下记录，再把 `after` 当成写完之后的作品。 */
 function adopt(
@@ -638,16 +638,18 @@ describe("采纳记录 · 键集合（删章 / 删节拍）", () => {
     { name: "删节拍", apply: { to: "beatRemove", id: "b5" }, kind: "beatRemove" },
   ] as const;
 
+  /*
+    ~~`applicationOf` 拼出 `{kind, targetId, tombstoneId}`、没拿到墓碑 id 就记不下来~~：这两类搬到了后端（采纳搬到后端第 1 批），记录在后端删的那一刻拼，
+    拼法冻在 `contracts/adopt-cases.json` 的 `records` 里、后端照它对拍。这一端还要读得懂它（撤回、已采纳的卡照记录画）。
+  */
   for (const one of cases) {
-    it(`${one.name} · 采纳记录的键集合逐字等于后端合同；没拿到墓碑 id 就记不下来`, () => {
-      const recorded = applicationOf(one.apply, work(), work(), { createdId: null, tombstoneId: "stone" });
-      expect(recorded).toEqual({ kind: one.kind, targetId: one.apply.id, tombstoneId: "stone" });
+    it(`${one.name} · 记录由后端拼：键集合逐字等于后端合同、这一端读得懂；前端不再拼`, () => {
+      const recorded = { kind: one.kind, targetId: one.apply.id, tombstoneId: "stone" };
       // 键集合从合同 JSON 读，这一端不抄一份名单。
-      expect(Object.keys(recorded ?? {}).sort()).toEqual([...applicationContract.kinds[one.kind].fields].sort());
+      expect(Object.keys(recorded).sort()).toEqual([...applicationContract.kinds[one.kind].fields].sort());
       expect(parseApplication(recorded)).toEqual(recorded);
       expect(parseApplication({ ...recorded, tombstoneId: undefined })).toBeNull();
       expect(parseApplication({ ...recorded, targetId: 1 })).toBeNull();
-      // 没带 `?tombstone=1`、或回包里没有：撤回靠的那张墓碑不存在，记一份就是一条撤不回的假记录。
       expect(applicationOf(one.apply, work(), work(), NO_RECEIPT)).toBeNull();
     });
   }
@@ -1088,10 +1090,10 @@ describe("E 单 · 删概念卡（conceptRemove）· 采纳记录与撤回", () 
   /** 删掉之后：k1、rel1 都不在，k2 在，t1 在。 */
   const after = () => work({ concepts: [concept("k2")], relations: [], timeNodes: [time("t1", null, 0)] });
 
-  it("记录同删除那一组：删的是谁 + 墓碑 id；没拿到墓碑 id 就记不下来；键集合逐字等于合同", () => {
-    const recorded = applicationOf({ to: "conceptRemove", id: "k1" }, work(), work(), { createdId: null, tombstoneId: "stone" });
-    expect(recorded).toEqual({ kind: "conceptRemove", targetId: "k1", tombstoneId: "stone" });
-    expect(Object.keys(recorded ?? {}).sort()).toEqual([...applicationContract.kinds["conceptRemove"].fields].sort());
+  // ~~记录由 `applicationOf` 拼、没拿到墓碑 id 就记不下来~~：搬到了后端（同上面删章 / 删节拍那一组）。
+  it("记录同删除那一组（删的是谁 + 墓碑 id），由后端拼：键集合逐字等于合同、这一端读得懂；前端不再拼", () => {
+    const recorded = { kind: "conceptRemove", targetId: "k1", tombstoneId: "stone" };
+    expect(Object.keys(recorded).sort()).toEqual([...applicationContract.kinds["conceptRemove"].fields].sort());
     expect(applicationContract.kinds["conceptRemove"].proposalKind).toBeNull();
     expect(parseApplication(recorded)).toEqual(recorded);
     expect(applicationOf({ to: "conceptRemove", id: "k1" }, work(), work(), NO_RECEIPT)).toBeNull();
@@ -2237,7 +2239,7 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
     description: "描述",
   };
   const base = { timeNodes: [folder, time("t1", "f1", 0), added] };
-  const adoptedTime = adopt(addApply, work(), work(), { createdId: "t9", tombstoneId: null });
+  const adoptedTime = adopt(addApply, work(), work(), { createdId: "t9" });
 
   it("新增时刻：没被动过、没挂东西 → 删掉它", () => {
     expect(assessUndo(adoptedTime, work(base))).toEqual({
@@ -2647,11 +2649,10 @@ describe("撤回 · 删除那三类（读墓碑；后端复原接口再判一遍
     expect(assessUndo(relationItem, work({ ...now, relations: [relation("rel1")] }), stone).outcome).toBe("modified");
   });
 
-  it("删除类的记录要有墓碑 id：没拿到就记不下来（撤回时和旧条目一样撤不回）", () => {
+  // ~~删除类的记录要有墓碑 id：没拿到就记不下来~~——搬到了后端，记录在后端拼（`contracts/adopt-cases.json` 的 `records`）。
+  it("删除类的记录前端不再拼（搬到了后端）", () => {
     expect(applicationOf({ to: "timePointRemove", id: "t2" }, work(), work(), NO_RECEIPT)).toBeNull();
-    expect(
-      applicationOf({ to: "relationRemove", id: "rel1" }, work(), work(), { createdId: null, tombstoneId: "stone" }),
-    ).toEqual({ kind: "relationRemove", targetId: "rel1", tombstoneId: "stone" });
+    expect(applicationOf({ to: "relationRemove", id: "rel1" }, work(), work(), NO_RECEIPT)).toBeNull();
   });
 });
 
@@ -2692,7 +2693,7 @@ describe("采纳记录 · 键集合（拆章 / 拆节拍）", () => {
       { kind: "beatSplit", apply: beatApply, structure: { before: beatBefore, after: beatAfter } },
     ] as const;
     for (const one of cases) {
-      const recorded = applicationOf(one.apply, now, now, { createdId: null, tombstoneId: null, structure: one.structure });
+      const recorded = applicationOf(one.apply, now, now, { createdId: null, structure: one.structure });
       // 键集合从合同 JSON 读，这一端不抄一份名单。
       expect([one.kind, Object.keys(recorded ?? {}).sort()]).toEqual([
         one.kind,
@@ -2704,7 +2705,7 @@ describe("采纳记录 · 键集合（拆章 / 拆节拍）", () => {
       // 回包没拿到、或者拿到的是另一种结构：记不下来——编一份，撤回时比的就是一份不存在的结构。
       expect(applicationOf(one.apply, now, now, NO_RECEIPT)).toBeNull();
       const swapped = one.kind === "chapterSplit" ? { before: beatBefore, after: beatAfter } : { before: chapterBefore, after: chapterAfter };
-      expect(applicationOf(one.apply, now, now, { createdId: null, tombstoneId: null, structure: swapped })).toBeNull();
+      expect(applicationOf(one.apply, now, now, { createdId: null, structure: swapped })).toBeNull();
       // 读回来照后端那一道：offset ≥ 1 的整数、两侧逐键是结构。
       expect(parseApplication({ ...recorded, offset: 0 })).toBeNull();
       expect(parseApplication({ ...recorded, before: { ...one.structure.before, extra: 1 } })).toBeNull();
@@ -2712,7 +2713,6 @@ describe("采纳记录 · 键集合（拆章 / 拆节拍）", () => {
     // 拆章那一支多两道：参与的章 before 恰好 [chapterId]、after 恰好 [chapterId, newChapterId]。
     const recorded = applicationOf(chapterApply, now, now, {
       createdId: null,
-      tombstoneId: null,
       structure: { before: chapterBefore, after: chapterAfter },
     });
     expect(parseApplication({ ...recorded, newChapterId: "sX" })).toBeNull();
@@ -2872,7 +2872,7 @@ describe("撤回 · 合并章 / 合并节拍（照后端 restore_chapter_merge /
       { kind: "beatMerge", apply: beatApply, structure: { before: beatBefore, after: beatAfter } },
     ] as const;
     for (const one of cases) {
-      const recorded = applicationOf(one.apply, now, now, { createdId: null, tombstoneId: null, structure: one.structure });
+      const recorded = applicationOf(one.apply, now, now, { createdId: null, structure: one.structure });
       // 键集合从合同 JSON 读，这一端不抄一份名单。
       expect([one.kind, Object.keys(recorded ?? {}).sort()]).toEqual([
         one.kind,
@@ -2884,17 +2884,15 @@ describe("撤回 · 合并章 / 合并节拍（照后端 restore_chapter_merge /
       expect(applicationOf(one.apply, now, now, NO_RECEIPT)).toBeNull();
       const swapped =
         one.kind === "chapterMerge" ? { before: beatBefore, after: beatAfter } : { before: chapterBefore, after: chapterAfter };
-      expect(applicationOf(one.apply, now, now, { createdId: null, tombstoneId: null, structure: swapped })).toBeNull();
+      expect(applicationOf(one.apply, now, now, { createdId: null, structure: swapped })).toBeNull();
       expect(parseApplication({ ...recorded, before: { ...one.structure.before, extra: 1 } })).toBeNull();
     }
     const chapterRecorded = applicationOf(chapterApply, now, now, {
       createdId: null,
-      tombstoneId: null,
       structure: { before: chapterBefore, after: chapterAfter },
     });
     const beatRecorded = applicationOf(beatApply, now, now, {
       createdId: null,
-      tombstoneId: null,
       structure: { before: beatBefore, after: beatAfter },
     });
     // 照后端 `_validate_application`：≥ 2 个、不重复、留下的在里面；参与的章 before 恰好 == chapterIds（有序）、after 恰好
@@ -3274,12 +3272,9 @@ describe("对应正文那三类 · 采纳记录与撤回", () => {
       refBook(),
       NO_RECEIPT,
     );
-    const removed = applicationOf(
-      { to: "planNodeRefRemove", nodeId: "n1", refId: "ref-b" },
-      refBook(),
-      refBook([REF_A]),
-      { createdId: null, tombstoneId: "stone" },
-    );
+    // 删的那一类记录由后端拼（采纳搬到后端第 1 批）：这里只核它的键集合、这一端读得懂；`applicationOf` 不再拼它。
+    const removed = { kind: "planNodeRefRemove", targetId: "ref-b", tombstoneId: "stone" };
+    expect(applicationOf({ to: "planNodeRefRemove", nodeId: "n1", refId: "ref-b" }, refBook(), refBook([REF_A]), NO_RECEIPT)).toBeNull();
     for (const [recorded, kind] of [
       [added, "planNodeRefAdd"],
       [updated, "planNodeRefUpdate"],

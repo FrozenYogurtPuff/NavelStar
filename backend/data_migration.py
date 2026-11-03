@@ -134,6 +134,11 @@ def one_at_a_time() -> Iterator[None]:
         _RUN_LOCK.release()
 
 
+def busy() -> bool:
+    """这一刻有没有一次导出 / 导入在做（不拿锁、只看）。采纳那一路（`adopt.py`）在写书之前问它：在做就不写，同作者那边看到的那一句。"""
+    return _RUN_LOCK.locked()
+
+
 def checked_works_root(then: str) -> Path:
     """这个版本当前的作品文件夹。设置 / 环境变量指定的、而它不在：不做，口径同 ``POST /packages`` 的 ``works_root_missing``。"""
     root = works_root().expanduser().resolve()
@@ -893,6 +898,7 @@ def commit_import(token: str, close_current: Callable[[], int]) -> dict[str, Any
 __all__ = [
     "MigrationRefused",
     "begin_upload",
+    "busy",
     "cancel_import",
     "checked_works_root",
     "commit_import",

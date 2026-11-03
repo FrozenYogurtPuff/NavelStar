@@ -1,0 +1,573 @@
+import { act, render, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { work } from "./fixture";
+import { SessionProvider, UNSETTLED_BEFORE_REMOTE, useSession, type Session } from "./session";
+import type { Work } from "./types";
+
+/*
+ * 后端写了书以后把新的那一份接进来（会话的 `landRemoteWork`，采纳搬到后端第 1 批，设计 4.1 第 4 步）：已确认值换成读回来的那一份；屏幕上那一份
+ * 三方合并——后端动过的那几格清覆盖层、往返途中作者又改过的那几格留着、别的格一格不碰；后端删掉的章 / 节拍上作者没存的字留在屏幕上（10.2）、指着
+ * 它们的保存不再发出去。走的是产品那一条：`openRemoteRun` → `closeRemoteRun`（卡上「应用」名单里的类、一起采纳都从这里收）。
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+type Answer = { status: number; body: unknown };
+type Sent = { url: string; method: string; body: unknown };
+
+/** 记下每一次请求；`answer` 给出就照它答（可以是要等的），没给的一律 200 `{revision: 1}`。 */
+function backend(answer: (url: string, method: string) => Answer | undefined | Promise<Answer | undefined>) {
+  const spy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const given = (await answer(url, method)) ?? { status: 200, body: { revision: 1 } };
+    return new Response(JSON.stringify(given.body), { status: given.status, headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+
+const traffic = (spy: ReturnType<typeof backend>): Sent[] =>
+  spy.mock.calls.map(([input, init]) => ({
+    url: String(input),
+    method: (init?.method ?? "GET").toUpperCase(),
+    body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+  }));
+
+function live(source: Work) {
+  const seen: { current: Session | null } = { current: null };
+  function Capture() {
+    seen.current = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={source}>
+      <Capture />
+    </SessionProvider>,
+  );
+  return () => {
+    if (seen.current === null) throw new Error("session missing");
+    return seen.current;
+  };
+}
+
+const C3 = work.chapters.find((chapter) => chapter.id === "c3");
+if (C3 === undefined) throw new Error("fixture broken: 没有 c3");
+const doomed = C3;
+
+/** 后端删掉 c3 之后的那一份书（同 `delete_chapter`：节拍跟着删，两端碰到它的对应正文删掉，同一卷后面的章往前挪一个号）。 */
+const withoutC3: Work = {
+  ...work,
+  revision: work.revision + 1,
+  chapters: work.chapters
+    .filter((chapter) => chapter.id !== "c3")
+    .map((chapter) =>
+      chapter.volumeId === doomed.volumeId && chapter.position > doomed.position ? { ...chapter, position: chapter.position - 1 } : chapter,
+    ),
+  nodes: work.nodes.map((node) => ({
+    ...node,
+    textRefs: node.textRefs.filter((ref) => ref.from.chapterId !== "c3" && ref.to.chapterId !== "c3"),
+  })),
+};
+
+const workAnswer = (remote: Work) => (url: string, method: string): Answer | undefined =>
+  method === "GET" && url === "/api/work" ? { status: 200, body: remote } : undefined;
+
+/** 当作后端写成了一条，收这一趟（接书、放开冻住的章）。 */
+async function land(session: () => Session) {
+  const run = session().openRemoteRun();
+  run.adopted = 1;
+  let landed = false;
+  await act(async () => {
+    landed = await session().closeRemoteRun(run);
+  });
+  return landed;
+}
+
+describe("接书（landRemoteWork）：已确认值换成读回来的那一份，屏幕上三方合并", () => {
+  it("后端删掉的章：章树里没了，节拍、两端碰到它的对应正文一起没了；之后一次不相干的写失败回滚，那一章不回来", async () => {
+    const spy = backend((url, method) => {
+      if (method === "PATCH" && url === "/api/chapters/c1") return { status: 500, body: { error: "http_500", detail: "boom" } };
+      return workAnswer(withoutC3)(url, method);
+    });
+    const session = live(work);
+    expect(session().planWork.chapters.some((one) => one.id === "c3")).toBe(true);
+
+    expect(await land(session)).toBe(true);
+    const ids = () => session().planWork.chapters.map((one) => one.id);
+    expect(ids()).not.toContain("c3");
+    expect(session().planWork.chapters.flatMap((one) => one.beats.map((beat) => beat.id))).not.toContain("b5");
+    expect(session().planWork.nodes.flatMap((node) => node.textRefs).some((ref) => ref.from.chapterId === "c3" || ref.to.chapterId === "c3")).toBe(false);
+    expect(session().planWork.revision).toBe(withoutC3.revision);
+
+    // 已确认值也是读回来那一份：不相干的那一笔失败、整片回滚，放回的是删掉之后那一份。
+    act(() => session().renameChapter("c1", "改个名字"));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(ids()).not.toContain("c3");
+    expect(traffic(spy).filter((call) => call.url.startsWith("/api/chapters/c3"))).toEqual([]);
+  });
+
+  it("别的格不碰：作者在别的章里还没存的字留在屏幕上，接完照样发出去", async () => {
+    const spy = backend(workAnswer(withoutC3));
+    const session = live(work);
+    const typed = "沈砚入司的那个晚上没有月亮。作者在第一章刚补的一句。";
+    act(() => {
+      session().setDraftText("c1", typed);
+    });
+
+    await land(session);
+    expect(session().drafts["c1"]).toBe(typed);
+    expect(session().heldDrafts).toEqual({});
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(traffic(spy).find((call) => call.method === "PUT" && call.url === "/api/chapters/c1/text")?.body).toEqual({ text: typed });
+  });
+
+  it("后端动过、作者往返途中没动过的那一章：正文换成后端那一份，草稿那一层清掉", async () => {
+    const c2 = work.chapters.find((one) => one.id === "c2");
+    if (c2 === undefined) throw new Error("fixture broken");
+    const remote: Work = { ...work, chapters: work.chapters.map((one) => (one.id === "c2" ? { ...one, text: "后端写进去的第二章。" } : one)) };
+    const spy = backend(workAnswer(remote));
+    const session = live(work);
+    // 这一趟之前打的字已经存进去了（落定），这一趟里没再动它。
+    act(() => {
+      session().setDraftText("c2", `${c2.text}作者早先补的一句。`);
+    });
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+
+    await land(session);
+    expect(session().drafts["c2"]).toBeUndefined();
+    expect(session().planWork.chapters.find((one) => one.id === "c2")?.text).toBe("后端写进去的第二章。");
+    expect(session().heldDrafts).toEqual({});
+    expect(traffic(spy).filter((call) => call.method === "GET" && call.url === "/api/work")).toHaveLength(1);
+  });
+
+  it("往返途中作者又在那一章上打过字：草稿留着、记进「屏幕上是你打的那一份」，不被接书清掉", async () => {
+    const remote: Work = { ...work, chapters: work.chapters.map((one) => (one.id === "c2" ? { ...one, text: "后端写进去的第二章。" } : one)) };
+    backend(workAnswer(remote));
+    const session = live(work);
+    const run = session().openRemoteRun();
+    run.adopted = 1;
+    const typed = "这一趟发出去以后作者在第二章打的字。";
+    act(() => {
+      session().setDraftText("c2", typed);
+    });
+    await act(async () => {
+      await session().closeRemoteRun(run);
+    });
+    expect(session().drafts["c2"]).toBe(typed);
+    expect(session().heldDrafts).toEqual({ c2: true });
+  });
+});
+
+describe("10.2：后端删掉的章 / 节拍上作者没存的字，不许丢", () => {
+  it("章：删的那一刻屏幕上那一份留在 heldRemoved（连同包里那一份）；指着它的那一笔保存不再发出去", async () => {
+    const spy = backend(workAnswer(withoutC3));
+    const session = live(work);
+    const typed = `${doomed.text}作者在第三章刚打、还没存的一句。`;
+    act(() => {
+      session().setDraftText("c3", typed);
+    });
+
+    await land(session);
+    expect(session().heldRemoved).toEqual([
+      expect.objectContaining({ of: "chapter", id: "c3", text: typed, saved: doomed.text, outline: null, by: "author" }),
+    ]);
+    expect(session().drafts["c3"]).toBeUndefined();
+
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).not.toBe("saving"));
+    expect(traffic(spy).filter((call) => call.url.startsWith("/api/chapters/c3"))).toEqual([]);
+    expect(session().saveStatus).not.toBe("error");
+    expect(session().writeError).toBeNull();
+
+    act(() => session().dismissHeldRemoved("c3"));
+    expect(session().heldRemoved).toEqual([]);
+  });
+
+  it("章：在路上的那一笔回 404——认得出是刚被删掉的，不出失败横条、不重试", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = backend(async (url, method) => {
+      if (method === "PUT" && url === "/api/chapters/c3/text") {
+        await gate;
+        return { status: 404, body: { error: "not_found", detail: "no such chapter" } };
+      }
+      return workAnswer(withoutC3)(url, method);
+    });
+    const session = live(work);
+    const typed = `${doomed.text}那一笔还在路上。`;
+    act(() => {
+      session().setDraftText("c3", typed);
+    });
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(traffic(spy).some((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text")).toBe(true));
+
+    await land(session);
+    expect(session().heldRemoved).toEqual([expect.objectContaining({ of: "chapter", id: "c3", text: typed })]);
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(session().writeError).toBeNull();
+    expect(traffic(spy).filter((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text")).toHaveLength(1);
+  });
+
+  it("章：那一笔的 404 先于接书回来——等那一次接书认出来，同样不出横条、不重试", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let answered404 = false;
+    const spy = backend(async (url, method) => {
+      if (method === "PUT" && url === "/api/chapters/c3/text") {
+        await gate;
+        answered404 = true;
+        return { status: 404, body: { error: "not_found", detail: "no such chapter" } };
+      }
+      return workAnswer(withoutC3)(url, method);
+    });
+    const session = live(work);
+    act(() => {
+      session().setDraftText("c3", `${doomed.text}先回来的那一笔。`);
+    });
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(traffic(spy).some((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text")).toBe(true));
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(answered404).toBe(true));
+    await land(session);
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(session().writeError).toBeNull();
+    expect(traffic(spy).filter((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text")).toHaveLength(1);
+  });
+
+  it("节拍：删掉的节拍上改了没存的名字留在 heldRemoved；那一笔改名不再发出去", async () => {
+    const remote: Work = {
+      ...work,
+      chapters: work.chapters.map((one) => (one.id === "c3" ? { ...one, beats: one.beats.filter((beat) => beat.id !== "b5") } : one)),
+    };
+    const spy = backend(workAnswer(remote));
+    const session = live(work);
+    act(() => session().renameBeat("c3", "b5", "改了还没存的拍名"));
+
+    await land(session);
+    expect(session().heldRemoved).toEqual([
+      expect.objectContaining({ of: "beat", id: "b5", title: "改了还没存的拍名", saved: "未拆的信" }),
+    ]);
+    expect(session().planWork.chapters.find((one) => one.id === "c3")?.beats.map((beat) => beat.id)).not.toContain("b5");
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).not.toBe("saving"));
+    expect(traffic(spy).filter((call) => call.url === "/api/beats/b5")).toEqual([]);
+    expect(session().writeError).toBeNull();
+  });
+
+  it("没改过的那一章 / 那一拍被删掉：什么都不留（没有要拿走的字）", async () => {
+    backend(workAnswer(withoutC3));
+    const session = live(work);
+    await land(session);
+    expect(session().heldRemoved).toEqual([]);
+  });
+});
+
+describe("卡上「应用」名单里的那几类（adoptRemote）", () => {
+  const adopted = (itemId: string) => ({
+    results: [{ itemId, outcome: "adopted", code: null, why: null, item: null }],
+    stoppedAt: null,
+    revision: withoutC3.revision,
+    historyVersionId: "h1",
+  });
+
+  it("有改动没存上：不发，交回「刚才的改动还没存进包里」", async () => {
+    const spy = backend((url, method) => {
+      if (method === "PUT" && url === "/api/chapters/c1/text") return { status: 500, body: { error: "http_500", detail: "boom" } };
+      if (url === "/api/change-items/adopt") return { status: 200, body: adopted("i1") };
+      return workAnswer(withoutC3)(url, method);
+    });
+    const session = live(work);
+    act(() => {
+      session().setDraftText("c1", "没存上的一句。");
+    });
+    const run = session().openRemoteRun();
+    let end: Awaited<ReturnType<Session["adoptRemote"]>> | null = null;
+    await act(async () => {
+      end = await session().adoptRemote(run, "i1", { outcome: "ready" }, ["c3"], ["i1"]);
+    });
+    expect(end).toEqual({ sent: false, refusal: { why: UNSETTLED_BEFORE_REMOTE, wait: true } });
+    expect(traffic(spy).some((call) => call.url === "/api/change-items/adopt")).toBe(false);
+    await act(async () => {
+      await session().closeRemoteRun(run);
+    });
+  });
+
+  it("先落定、冻住碰到的那几章再发（带 seen、batch）；往返途中那一章打不进字；收的时候接书、放开", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = backend(async (url, method) => {
+      if (url === "/api/change-items/adopt") {
+        await gate;
+        return { status: 200, body: adopted("i1") };
+      }
+      return workAnswer(withoutC3)(url, method);
+    });
+    const session = live(work);
+    const run = session().openRemoteRun();
+    let sending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      sending = session().adoptRemote(run, "i1", { outcome: "drifted" }, ["c3"], ["i1", "i2"]);
+    });
+    await waitFor(() => expect(traffic(spy).some((call) => call.url === "/api/change-items/adopt")).toBe(true));
+    expect(traffic(spy).find((call) => call.url === "/api/change-items/adopt")?.body).toEqual({
+      itemIds: ["i1"],
+      seen: { i1: { outcome: "drifted" } },
+      batch: ["i1", "i2"],
+    });
+    expect(session().frozenChapters["c3"]).toBeDefined();
+    let refused: unknown = null;
+    act(() => {
+      refused = session().setDraftText("c3", "往返途中打的字。");
+    });
+    expect(refused).toEqual(expect.objectContaining({ wait: true }));
+    expect(session().drafts["c3"]).toBeUndefined();
+
+    await act(async () => {
+      release();
+      await sending;
+    });
+    expect(run.adopted).toBe(1);
+    await act(async () => {
+      await session().closeRemoteRun(run);
+    });
+    expect(session().frozenChapters).toEqual({});
+    expect(session().planWork.chapters.some((one) => one.id === "c3")).toBe(false);
+  });
+
+  it("后端一条都没写成：不读书，照样放开冻住的章", async () => {
+    const spy = backend((url, method) =>
+      url === "/api/change-items/adopt"
+        ? {
+            status: 200,
+            body: { results: [{ itemId: "i1", outcome: "refused", code: "not_pending", why: "已经有结论了", item: null }], stoppedAt: 0, revision: 1, historyVersionId: null },
+          }
+        : workAnswer(withoutC3)(url, method),
+    );
+    const session = live(work);
+    const run = session().openRemoteRun();
+    await act(async () => {
+      await session().adoptRemote(run, "i1", { outcome: "ready" }, ["c3"], null);
+    });
+    expect(traffic(spy).find((call) => call.url === "/api/change-items/adopt")?.body).toEqual({ itemIds: ["i1"], seen: { i1: { outcome: "ready" } } });
+    await act(async () => {
+      await session().closeRemoteRun(run);
+    });
+    expect(traffic(spy).some((call) => call.url === "/api/work")).toBe(false);
+    expect(session().frozenChapters).toEqual({});
+    expect(session().planWork.chapters.some((one) => one.id === "c3")).toBe(true);
+  });
+});
+
+/*
+ * 收整组 id 的那几笔写（be 探针表：拿着过时的整组发过去——多了后端刚删掉的那一行——一律 422、书不动）。第 1 批 AI 删掉一行时撞得上的两种：
+ * - 正文那一笔的后半「整章范围」（`PUT /chapters/{id}/beat-ranges`，要这一章的全部节拍）：失败照 `keep` 留在合并器里重发；
+ * - 挪动那几种（这里是计划节点的先后，`PUT /story-lines/{id}/node-order`）：失败照写入链的规矩整片回滚。
+ * 接书之后的下一笔已经是新的那一组；在路上那一笔各是什么样子，钉在下面（报告里写了为什么）。
+ */
+describe("整组那几笔：接书之后的下一笔是新的那一组；在路上那一笔回 422 时什么样", () => {
+  const withoutB5: Work = {
+    ...work,
+    chapters: work.chapters.map((one) =>
+      one.id === "c3" ? { ...one, beats: one.beats.filter((beat) => beat.id !== "b5").map((beat, position) => ({ ...beat, position })) } : one,
+    ),
+  };
+  const rangeIds = (call: Sent) => ((call.body as { ranges: { beatId: string }[] }).ranges ?? []).map((one) => one.beatId);
+  const rangeCalls = (spy: ReturnType<typeof backend>) =>
+    traffic(spy).filter((call) => call.method === "PUT" && call.url === "/api/chapters/c3/beat-ranges");
+
+  it("整章范围：后端删了 b5、接完书，作者在这一章再打字——那一组里已经没有 b5", async () => {
+    const spy = backend(workAnswer(withoutB5));
+    const session = live(work);
+    await land(session);
+    act(() => {
+      session().setDraftText("c3", `${doomed.text}接书之后打的一句。`);
+    });
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(rangeCalls(spy).map(rangeIds)).toEqual([["b4", "b6"]]);
+  });
+
+  it("整章范围在路上（还带着 b5）时后端删了 b5：那一笔回 422，跟着发的已经是新的那一组、存上了，横条收掉；作者打的字在包里", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held = true;
+    const spy = backend(async (url, method) => {
+      if (method === "PUT" && url === "/api/chapters/c3/beat-ranges") {
+        if (held) {
+          held = false;
+          await gate;
+        }
+        const last = traffic(spy).filter((call) => call.method === "PUT" && call.url === url).at(-1);
+        return last !== undefined && rangeIds(last).includes("b5")
+          ? { status: 422, body: { error: "invalid_request", detail: "ranges must contain exactly the chapter beats" } }
+          : { status: 200, body: { revision: 3 } };
+      }
+      return workAnswer(withoutB5)(url, method);
+    });
+    const session = live(work);
+    const typed = `${doomed.text}那一笔还在路上。`;
+    act(() => {
+      session().setDraftText("c3", typed);
+    });
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(rangeCalls(spy)).toHaveLength(1));
+
+    await land(session);
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(session().writeError).toBeNull();
+    expect(rangeCalls(spy).map(rangeIds)).toEqual([
+      ["b4", "b5", "b6"],
+      ["b4", "b6"],
+    ]);
+    // 作者打的字两趟都带着，后一趟存上了。
+    const texts = traffic(spy).filter((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text");
+    expect(texts.at(-1)?.body).toEqual({ text: typed });
+    expect(session().drafts["c3"]).toBe(typed);
+  });
+
+  /** 第一条线根上那一组（n1、n3、n6）；后端删掉 n6 之后那一本。 */
+  const withoutN6: Work = { ...work, nodes: work.nodes.filter((one) => one.id !== "n6") };
+  const orderCalls = (spy: ReturnType<typeof backend>) =>
+    traffic(spy).filter((call) => call.method === "PUT" && call.url === "/api/story-lines/l1/node-order");
+
+  it("整组挪动：后端删了 n6、接完书，作者再挪——那一组里已经没有 n6", async () => {
+    const spy = backend(workAnswer(withoutN6));
+    const session = live(work);
+    await land(session);
+    act(() => {
+      session().reorderPlanNode("n3", 0);
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(orderCalls(spy).map((call) => call.body)).toEqual([{ parentId: null, nodeIds: ["n3", "n1"] }]);
+  });
+
+  it("整组挪动在路上（还带着 n6）时后端删了 n6：那一笔回 422，照写入链的规矩整片回滚、挂横条、不重试——作者那一次挪动没了，屏幕上是包里那一份", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = backend(async (url, method) => {
+      if (method === "PUT" && url === "/api/story-lines/l1/node-order") {
+        await gate;
+        return { status: 422, body: { error: "invalid_request", detail: "node order must list every sibling exactly once" } };
+      }
+      return workAnswer(withoutN6)(url, method);
+    });
+    const session = live(work);
+    act(() => {
+      session().reorderPlanNode("n3", 0);
+    });
+    await waitFor(() => expect(orderCalls(spy)).toHaveLength(1));
+    await land(session);
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(session().writeError).toContain("服务拒绝了这次写入");
+    const roots = () =>
+      session()
+        .planWork.nodes.filter((one) => one.lineId === "l1" && one.parentId === null)
+        .sort((a, b) => a.position - b.position)
+        .map((one) => one.id);
+    expect(roots()).toEqual(["n1", "n3"]);
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 400));
+    });
+    expect(orderCalls(spy)).toHaveLength(1);
+  });
+});
+
+describe("AI / 替身让后端采纳成了的那几条：接书之前先记成已采纳（adoptedAhead）", () => {
+  /*
+    接书和清单重读之间那一刻，卡还读成待处理、对着新书找不到它删掉的东西，闪一下「失败」（11-02 量过，main 上没有）。所以先记、再接：接书那一笔
+    （`GET /work`）还按在路上时它就得已经在 `adoptedAhead` 里。面板怎么叠在 `adopt-remote.test.tsx`。
+  */
+  function heldWork(remote: Work) {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = backend(async (url, method) => {
+      if (method !== "GET" || url !== "/api/work") return undefined;
+      await gate;
+      return { status: 200, body: remote };
+    });
+    return { spy, release: () => release() };
+  }
+  const reading = (spy: ReturnType<typeof backend>) => traffic(spy).some((call) => call.method === "GET" && call.url === "/api/work");
+  const hasC3 = (session: () => Session) => session().planWork.chapters.some((one) => one.id === "c3");
+
+  it("AI（landAiAdoptions）：接书那一笔还在路上时已经记成已采纳；接完照旧在；撤回（undoRemote）就拿掉", async () => {
+    const { spy, release } = heldWork(withoutC3);
+    const session = live(work);
+    expect([...session().adoptedAhead]).toEqual([]);
+
+    act(() => session().landAiAdoptions(["i1"]));
+    await waitFor(() => expect(reading(spy)).toBe(true));
+    expect([...session().adoptedAhead]).toEqual(["i1"]);
+    expect(hasC3(session)).toBe(true);
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(hasC3(session)).toBe(false));
+    expect([...session().adoptedAhead]).toEqual(["i1"]);
+
+    await act(async () => {
+      await session().undoRemote("i1", []);
+    });
+    expect([...session().adoptedAhead]).toEqual([]);
+  });
+
+  it("替身（decideForAuto）：回包里 result.adopted 的那几条接书之前记进来，没成的不记", async () => {
+    const { spy, release } = heldWork(withoutC3);
+    const session = live(work);
+
+    let tally: Promise<unknown> = Promise.resolve();
+    act(() => {
+      tally = session().decideForAuto(
+        [
+          { itemId: "i1", decision: "adopt", result: { adopted: true, why: null } },
+          { itemId: "i2", decision: "adopt", result: { adopted: false, why: "这一章已经不在了。" } },
+        ],
+        () => false,
+      );
+    });
+    await waitFor(() => expect(reading(spy)).toBe(true));
+    expect([...session().adoptedAhead]).toEqual(["i1"]);
+    expect(hasC3(session)).toBe(true);
+
+    await act(async () => {
+      release();
+      await tally;
+    });
+    expect(hasC3(session)).toBe(false);
+    expect([...session().adoptedAhead]).toEqual(["i1"]);
+  });
+});
