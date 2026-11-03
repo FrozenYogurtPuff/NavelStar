@@ -9,8 +9,9 @@ from __future__ import annotations
 import copy
 import random
 import re
+import threading
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from secrets import token_bytes
 from time import time
@@ -894,7 +895,8 @@ def family_free_target(
             moved, kind = {"after_paragraph": prefix, "head": opening(prefix)}, "text.insert"
         else:
             keys = ("replace_from", "replace_to") if form == "replace" else ("delete_from", "delete_to")
-            moved = {keys[0]: start, keys[1]: end, "head": opening(start)}
+            # 原文那一格跟着 `head` 换到同一份上（`PARAGRAPH_TEXTS`）：记的是书里原来那几段，挑哪一版都拿它比。
+            moved = {keys[0]: start, keys[1]: end, "head": opening(start), PARAGRAPH_TEXTS: free[start - 1:end]}
     return kind, {"chapter_id": target.get("chapter_id"), "anchor": target.get("anchor", ""), **moved}, origins
 
 
@@ -998,6 +1000,35 @@ def version_text_changes(work: Mapping[str, Any], item: Mapping[str, Any], view:
         before, after = old[first - 1:last], new[first - 1:first - 1 + added]
         where = f"{'删掉' if form == 'delete' else '换掉'}书里{_paragraph_words(first, last)}"
     return {"where": where, "before": _version_lines(before, start), "after": _version_lines(after, start)}
+
+
+def paragraph_drift(work: Mapping[str, Any], package: str, thread_id: str, item: Mapping[str, Any]) -> bool | None:
+    """记了原文那一格（`PARAGRAPH_TEXTS`）的「替换 / 删除第 N–M 段」，此刻采纳的话那几段还是不是记下时那几段：变了 `True`（作者在提议之后改过），
+    一字不差 `False`，判不了 `None`（没那一格的老条目、插入、锚点、这一章没了、换算不出来、排在它前面同一章还有叠不上的待定提议）。
+
+    坐标同它记下那一刻：叠着这条对话里排在它前面的待定提议（`until_item_id`；同一处几个候选的不叠，同一家新一版本来就记在不叠这一家的那一份上）
+    ——按先后采纳时它落在那一份上。全自动替身的待处理清单用它（`auto_step.pending_proposals`，作者 11-03 定 D-1）。"""
+    raw = item.get("target")
+    target: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+    texts = target.get(PARAGRAPH_TEXTS)
+    forms = _paragraph_forms(target)
+    if item.get("kind") != "text.replace" or not isinstance(texts, list) or len(forms) != 1 or forms[0][0] == "after":
+        return None
+    chapter_id = target.get("chapter_id")
+    merged, view, origins = _merged_work_and_origins(work, package, thread_id, until_item_id=str(item.get("id")))
+    if chapter_id in origins and origins[chapter_id] is None:
+        return None
+    pending = list_pending_thread_items(package, thread_id)
+    cut = next((at for at, one in enumerate(pending) if one["id"] == item.get("id")), len(pending))
+    earlier = {str(one["id"]) for one in pending[:cut]
+               if str(one["kind"]).startswith("text.") and one["target"].get("chapter_id") == chapter_id}
+    if any(str(one["item_id"]) in earlier for one in view["skipped"]):
+        return None
+    chapter = next((one for one in _items(merged, "chapters") if one.get("id") == chapter_id), None)
+    if chapter is None:
+        return None
+    _, first, last = forms[0]
+    return _addressable_paragraphs(str(chapter.get("text", "")))[first - 1:last] != list(texts)
 
 
 def thread_item_lock_message(work: Mapping[str, Any], package: str, thread_id: str, item: Mapping[str, Any]) -> str | None:
@@ -1531,8 +1562,11 @@ def _bounded_note(total: int, selected: int) -> str:
 def read_chapter(
     work: Mapping[str, Any], chapter_id: str, now_time_id: str | None,
     paragraph_range: tuple[int, int] | None = None, package: str | None = None, thread_id: str | None = None,
+    seen: SeenParagraphs | None = None,
 ) -> dict[str, Any]:
-    """Read a chapter by id, or by exact title when no id is available."""
+    """Read a chapter by id, or by exact title when no id is available.
+
+    `seen`：这一轮 AI 读到的那一份（`AgentDeps.seen`）：交回去的那几段记进去，记提议时拿它比现在的（作者 11-03 定 D-1）。"""
     book = work
     work, view, origins = _merged_work_and_origins(work, package, thread_id)
     chapters = _items(work, "chapters")
@@ -1582,6 +1616,9 @@ def read_chapter(
         truncated = len(selected) > MAX_CHAPTER_PARAGRAPHS
         selected = selected[:MAX_CHAPTER_PARAGRAPHS]
         range_value = {"start": start, "end": start + len(selected)}
+    if seen is not None:
+        first = (range_value or {"start": 0})["start"]
+        seen.read(resolved_chapter_id, paragraphs, first, first + len(selected))
     # 锁定（作者 10-21）：章、节拍锁着的带上「定版，只读」；没锁的一个字不加。
     locks = LockState(work)
     coverage = _beat_coverage(chapter)
@@ -3539,10 +3576,99 @@ def head_matches(head: str, current: str) -> bool:
     return head == current or (marked and head != "" and current.startswith(head))
 
 
+class SeenParagraphs:
+    """这一轮 AI 读到的每一章（`AgentDeps.seen`，作者 11-03 定 D-1，H1 第 (b) 条）：按 read_chapter 给它的段号（叠着这条对话里还没采纳的提议），
+    每一段它看到的是什么字，没看到的那一段是 `None`。
+
+    记「替换 / 删除第 N–M 段」之前拿它比现在的那几段（`propose_text_change`）：~~只核第 N 段开头~~——一轮跑着时作者接着写同一章，AI 照它读到的
+    旧稿改写，开头没动就记进去了，采纳时盖掉作者刚写的。对不上就退回、给这几段现在的全文（`stale_span_refusal`）。
+
+    - 只记这一轮；这一轮没读过这一章的不比（照旧只核 `head`）。
+    - 按段号比，不按「看过这几个字」比：AI 的改写是对着它看到的第 N 段写的，作者在前面插了一段，现在的第 N 段就是另一段字。
+    - AI 自己记下一条（`wrote`），它知道叠完是什么样，照样挪；说不清叠完是什么样的（抄原文的老写法、正文模型写的那一段）这一章一段都不算看过
+      （`forget`），下一次照它提的就先退回、给全文。
+    - read_chapter 在事件循环上调、提议工具在线程里调：拿锁。"""
+
+    def __init__(self) -> None:
+        self._chapters: dict[str, list[str | None]] = {}
+        self._lock = threading.Lock()
+
+    def read(self, chapter_id: str, paragraphs: Sequence[str], start: int, end: int) -> None:
+        """AI 读到了 `paragraphs`（这一章此刻的全部段落）里下标 [start, end) 那几段。之前读到的、到现在同一个段号上一个字没变的照旧算看过。"""
+        with self._lock:
+            old = self._chapters.get(chapter_id)
+            self._chapters[chapter_id] = [
+                text if start <= at < end or (old is not None and at < len(old) and old[at] == text) else None
+                for at, text in enumerate(paragraphs)
+            ]
+
+    def shown(self, chapter_id: str, paragraphs: Sequence[str], first: int, last: int) -> None:
+        """退回那一句把第 first–last 段（1 起）现在的全文给了 AI：这几段算看过。这一轮没读过这一章的不记（同 `stale`，不比）。"""
+        if chapter_id in self._chapters:
+            self.read(chapter_id, paragraphs, first - 1, last)
+
+    def stale(self, chapter_id: str, paragraphs: Sequence[str], first: int, last: int) -> bool:
+        """第 first–last 段（1 起）AI 读到的和现在的不一样（或者它没读到那一段）。这一轮没读过这一章：`False`，不比。"""
+        with self._lock:
+            view = self._chapters.get(chapter_id)
+            if view is None:
+                return False
+            return any(at >= len(view) or at >= len(paragraphs) or view[at] != paragraphs[at] for at in range(first - 1, last))
+
+    def wrote(self, chapter_id: str, form: str, low: int, high: int, new_paragraphs: Sequence[str]) -> None:
+        """AI 自己记下了一条按段号的（`form` 同 `_paragraph_forms`，段号是它给的那一套）：叠完以后它看到的就是挪过的那一份。"""
+        with self._lock:
+            view = self._chapters.get(chapter_id)
+            if view is None:
+                return
+            added: list[str | None] = list(new_paragraphs)
+            if form == "after":
+                self._chapters[chapter_id] = [*view[:low], *added, *view[low:]]
+            elif form == "replace":
+                self._chapters[chapter_id] = [*view[:low - 1], *added, *view[high:]]
+            else:
+                self._chapters[chapter_id] = [*view[:low - 1], *view[high:]]
+
+    def forget(self, chapter_id: str) -> None:
+        """这一章叠完是什么样说不清了：一段都不算看过（这一轮没读过的照旧不比）。"""
+        with self._lock:
+            if chapter_id in self._chapters:
+                self._chapters[chapter_id] = []
+
+
+def _span_lines(paragraphs: Sequence[str], first: int, last: int) -> str:
+    """第 first–last 段（1 起）现在的全文，一段一行、行首标段号（同 read_chapter）。"""
+    return "\n".join(mark_paragraph(number, paragraphs[number - 1]) for number in range(first, min(last, len(paragraphs)) + 1))
+
+
+STALE_SPAN = (
+    "{span}在你读过之后改过了（作者这一轮里接着写了），没记。这几段现在是：\n{text}\n"
+    "照现在的这几段重写再提一次（段号、head 照上面的）；删的话先看一眼还删不删。"
+)
+"""记「替换 / 删除第 N–M 段」时，AI 读到的那几段和现在的不一样（`SeenParagraphs.stale`）：给现在的全文，不只给开头让它照抄（作者 11-03 定 D-1）。"""
+
+
+def stale_span_refusal(
+    seen: SeenParagraphs, chapter_id: str, paragraphs: Sequence[str], target: Mapping[str, Any],
+) -> dict[str, str] | None:
+    """`target`（段号是 AI 给的那一套）要换掉 / 删掉的那几段，AI 读到的和现在的（`paragraphs`）不一样：回退回那一格，这几段算看过了（照退回重提就
+    记得进去）。一样、插入那一种、这一轮没读过这一章：`None`。"""
+    forms = _paragraph_forms(target)
+    if len(forms) != 1 or forms[0][0] == "after":
+        return None
+    _, first, last = forms[0]
+    if not seen.stale(chapter_id, paragraphs, first, last):
+        return None
+    seen.shown(chapter_id, paragraphs, first, last)
+    return {"error": "invalid_target",
+            "message": STALE_SPAN.format(span=_paragraph_words(first, last), text=_span_lines(paragraphs, first, last))}
+
+
 def _paragraph_address_target(
     paragraphs: list[str], *, after_paragraph: int | None,
     replace_from: int | None, replace_to: int | None,
     delete_from: int | None, delete_to: int | None, head: str | None,
+    shown: Callable[[int, int], None] | None = None,
 ) -> tuple[str, dict[str, Any]] | dict[str, str] | None:
     actions = (
         after_paragraph is not None,
@@ -3561,7 +3687,7 @@ def _paragraph_address_target(
     if after_paragraph is not None:
         if not 0 <= after_paragraph <= count:
             return {"error": "invalid_target", "message": f"这一章只有 {count} 段，先重读这一章"}
-        paragraph_number = after_paragraph
+        paragraph_number = last = after_paragraph
         target = {"after_paragraph": after_paragraph, "head": head}
         kind = "text.insert"
     else:
@@ -3571,22 +3697,28 @@ def _paragraph_address_target(
             return {"error": "invalid_target", "message": "这一章的段落范围倒置了，先重读这一章"}
         if start is None or end is None or start < 1 or end > count:
             return {"error": "invalid_target", "message": f"这一章只有 {count} 段，先重读这一章"}
-        paragraph_number = start
+        paragraph_number, last = start, end
+        # 第 N–M 段每一段的原文（`PARAGRAPH_TEXTS`，作者 11-03 定 D-1）：~~只记 `head`~~——作者事后改了 N–M 里的字、在中间插了一段，采纳照样
+        # 「能应用」，作者的字没了。这几段就是 AI 读到、要换掉 / 删掉的那几段，坐标同 `head`。
         if replace_from is not None:
-            target = {"replace_from": start, "replace_to": end, "head": head}
+            target = {"replace_from": start, "replace_to": end, "head": head, PARAGRAPH_TEXTS: paragraphs[start - 1:end]}
         else:
-            target = {"delete_from": start, "delete_to": end, "head": head}
+            target = {"delete_from": start, "delete_to": end, "head": head, PARAGRAPH_TEXTS: paragraphs[start - 1:end]}
         kind = "text.replace"
 
     current_head = "" if paragraph_number == 0 else paragraphs[paragraph_number - 1][:TEXT_PROPOSAL_HEAD_LENGTH]
     if not head_matches(given, current_head):
-        return {
-            "error": "invalid_target",
-            "message": (
-                f"第 {paragraph_number} 段现在开头是『{current_head}』，"
-                f"和你给的『{head}』不一样，先重读这一章"
-            ),
-        }
+        message = f"第 {paragraph_number} 段现在开头是『{current_head}』，和你给的『{head}』不一样"
+        if paragraph_number == 0:
+            return {"error": "invalid_target", "message": f"{message}，先重读这一章"}
+        # 段号挪了（作者在前面插了一段……）也给这几段现在的全文（作者 11-03 定 D-1）：~~只说现在的开头~~——AI 照抄那个开头再提一次，旧稿的改写就
+        # 记到另一段字上了。开头那半句不动：`writer.author_reason` 照它认。
+        if shown is not None:
+            shown(paragraph_number, last)
+        return {"error": "invalid_target", "message": (
+            f"{message}，没记。{_paragraph_words(paragraph_number, last)}现在是：\n{_span_lines(paragraphs, paragraph_number, last)}\n"
+            "照现在的这几段重写再提一次（段号、head 照上面的），或者先重读这一章"
+        )}
     return kind, target
 
 
@@ -3663,7 +3795,7 @@ def propose_text_change(
     now_time_id: str | None = None, *, after_paragraph: int | None = None,
     replace_from: int | None = None, replace_to: int | None = None,
     delete_from: int | None = None, delete_to: int | None = None,
-    head: str | None = None,
+    head: str | None = None, seen: SeenParagraphs | None = None,
 ) -> dict[str, Any]:
     """Validate and append a manuscript proposal with its draft-check result.
 
@@ -3671,7 +3803,10 @@ def propose_text_change(
     采纳就落在同一个地方）；锁按原书量，段号换算回原书再量（`book_lock_target`）。老写法（抄原文当锚点）照旧数原书。
 
     `new_text` 里有以段号标记（`[N] `）开头的行：退回（`marked_prose_message`），标记不许漏进书里。老写法的锚点（replace_exact 的
-    `exact_text`）连标记一起抄的，摘掉再找（`_exact_anchor`）。"""
+    `exact_text`）连标记一起抄的，摘掉再找（`_exact_anchor`）。
+
+    `seen`：这一轮 AI 读到的那一份（对话模型那一路给，`AgentDeps.seen`；正文模型那一路、直接调的不给，不比）。替换 / 删除第 N–M 段时 AI 读到的那几段
+    和现在的不一样，退回、给现在的全文（`stale_span_refusal`，作者 11-03 定 D-1）；记成了照它记下的那一条挪（`SeenParagraphs.wrote`）。"""
     marked = marked_prose_message(new_text, "new_text ")
     if marked is not None:
         return {"error": "invalid_target", "message": marked}
@@ -3679,10 +3814,12 @@ def propose_text_change(
     chapter = _text_chapter(work, package, chapter_id)
     target = {"chapter_id": chapter_id, "anchor": anchored_text}
     merged_text, origins = _merged_chapter_text(work, package, thread_id, chapter_id)
+    paragraphs = _addressable_paragraphs(merged_text)
     addressed = _paragraph_address_target(
-        _addressable_paragraphs(merged_text),
+        paragraphs,
         after_paragraph=after_paragraph, replace_from=replace_from, replace_to=replace_to,
         delete_from=delete_from, delete_to=delete_to, head=head,
+        shown=None if seen is None else (lambda first, last: seen.shown(chapter_id, paragraphs, first, last)),
     )
     if isinstance(addressed, dict):
         return addressed
@@ -3696,6 +3833,9 @@ def propose_text_change(
             target["anchor"] = anchored_text
     else:
         kind, paragraph_target = addressed
+        stale = None if seen is None else stale_span_refusal(seen, chapter_id, paragraphs, paragraph_target)
+        if stale is not None:
+            return stale
         target.update(paragraph_target)
     # 同一家的新一版（单子 order-be-version-book-coords）：段号、head 是对着叠着这一家最新那一版的那一份给的，记下的换算到不叠这一家的那一份上，
     # 挑哪一版都落得进书；量锁、核同一处跟着用那一份。
@@ -3721,6 +3861,13 @@ def propose_text_change(
         base=proposal_base(package, kind, {"chapter_id": chapter_id}),
         lock_target=lock_target, lock_unmapped=unmapped,
     )
+    if seen is not None:
+        # AI 看到的那一章跟着它自己这一条挪（段号是它给的那一套，`addressed` 换算之前的）；抄原文的老写法说不清挪到哪，这一章算没看过。
+        forms = [] if addressed is None else _paragraph_forms(addressed[1])
+        if len(forms) == 1:
+            seen.wrote(chapter_id, *forms[0], _addressable_paragraphs(new_text))
+        else:
+            seen.forget(chapter_id)
     return {
         "message": f"已记入清单第 {item['position'] + 1} 条{FAMILY_FREE_NOTE if shifted else ''}",
         "draftIssues": issues,
