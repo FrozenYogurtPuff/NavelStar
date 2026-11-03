@@ -396,13 +396,15 @@ def test_import_carries_the_book_settings_over_with_the_atomic_writer(tmp_path: 
     assert (target / "settings.json").read_bytes() == settings.encode()
 
 
+# 第三格：书里多出几份导入前的点。路径不合法的包一份都不打（单子 EXP-SEC1：条目名那一遍在打点之前，~~三种都先打一份~~）。
 @pytest.mark.parametrize(
-    ("artifact_name", "artifact_builder"),
+    ("artifact_name", "artifact_builder", "before_import_points"),
     [
-        ("not-a-zip", lambda package, path: path.write_bytes(b"not-a-zip")),
+        ("not-a-zip", lambda package, path: path.write_bytes(b"not-a-zip"), 1),
         (
             "missing-work.zip",
             lambda package, path: _write_zip(path, {"history/manual.sqlite3": b"history"}),
+            1,
         ),
         (
             "traversal.zip",
@@ -410,12 +412,13 @@ def test_import_carries_the_book_settings_over_with_the_atomic_writer(tmp_path: 
                 path,
                 {"../escaped.txt": b"must not escape", "work.sqlite3": (package / "work.sqlite3").read_bytes()},
             ),
+            0,
         ),
     ],
 )
 
 def test_invalid_import_does_not_move_package_or_create_backup(
-    tmp_path: Path, artifact_name: str, artifact_builder,
+    tmp_path: Path, artifact_name: str, artifact_builder, before_import_points: int,
 ) -> None:
     package = tmp_path / "target.navelstar"
     seed_package(package)
@@ -439,7 +442,7 @@ def test_invalid_import_does_not_move_package_or_create_backup(
     assert len(_backup_dirs(tmp_path, package.name)) == 0
     rows = list_versions(package)
     assert _history_ids(package) == original_history | {row["id"] for row in rows if row["source"] == "before-import"}
-    assert sum(row["source"] == "before-import" for row in rows) == 1
+    assert sum(row["source"] == "before-import" for row in rows) == before_import_points
 
 
 def _write_zip(path: Path, entries: dict[str, bytes]) -> None:

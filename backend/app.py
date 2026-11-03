@@ -191,6 +191,7 @@ from .plan_request_models import (
     TextRefOrder,
     TextRefPatch,
 )
+from .request_source import LoopbackOnly
 from .response_models import (
     AdoptResponse,
     AdoptResult,
@@ -3233,6 +3234,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     web_root = _portable_web_dir(web_dir)
     if web_root is not None:
         _serve_web(app, web_root)
+    # 最后一个 add（Starlette 后 add 的在外层）：排在 `_StripApiPrefix` 外面，接口、静态页面、404 都先过它（`request_source.py`）。
+    app.add_middleware(LoopbackOnly)
     return app
 
 
