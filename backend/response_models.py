@@ -539,7 +539,7 @@ class RejectVersionsResponse(ResponseModel):
 # 卡上「应用」、AI 的 `decide_proposals`、全自动替身三条路都调 `adopt.adopt_items`；撤回同理 `adopt.undo_item`。下面是 HTTP 那一路的回包。
 AdoptRefusal = Literal[
     "missing", "other_thread", "not_pending", "not_on_backend", "locked", "readonly", "migration_busy", "package_switched",
-    "target_missing", "ambiguous", "unrecognised", "stale", "no_point", "write_failed", "record_failed",
+    "target_missing", "ambiguous", "unrecognised", "stale", "needs_author", "no_point", "write_failed", "record_failed",
 ]
 """一条没采纳成，是哪一种（给页面认的；给人看的是 `why`）。
 
@@ -547,7 +547,8 @@ AdoptRefusal = Literal[
   （`contracts/adopt-on-backend.json` 里没有），照旧走前端那条路；
 - `locked` 动到的东西锁着；`readonly` 只读锁定中；`migration_busy` 正在导出 / 导入数据；`package_switched` 开着的已经不是这本书；
 - `target_missing` / `ambiguous` / `unrecognised` 后端此刻判成「找不到」「有好几处一样的」「认不出」；`stale` 按下「应用」那一刻是能应用的、
-  这一刻原文又变了（设计 2.2 那张表）；
+  这一刻原文又变了（设计 2.2 那张表）；`needs_author` AI、替身替作者采纳时后端判成「原文已变」：作者在提议之后改过这一处，不写，要作者自己看过
+  点「仍然应用」（作者 11-03 定 D-1，`contracts/no-overwrite.json`）；
 - `no_point` 「应用变更前」那个历史点没打成，一个字没写；`write_failed` 写书那一步没成（书没动）；`record_failed` 书已经写了、记「已采纳」那一步没成
   （设计 3.4：照实说、不补偿）。"""
 
