@@ -35,12 +35,14 @@ from backend.change_set import (
     update_status,
 )
 from backend.response_models import ChangeItemView
-from backend.storage import load_work
+from backend.storage import closed_after, load_work
 
 
 def _work_revision(package: Path) -> tuple[int, dict[str, object]]:
     work = load_work(package)
-    with sqlite3.connect(package / "work.sqlite3") as conn:
+    # 读完就关（`closed_after`）：~~`with sqlite3.connect(...)`~~ 只提交不关，连接活到循环 GC；GC 落在「拍书目录字节」和「比字节」之间，最后一条连接
+    # 一关、SQLite 删掉 -wal / -shm，前后字节就对不上（be-sec1 全量 pytest 偶发红过一次，CONTROL 11-03 定改）。
+    with closed_after(sqlite3.connect(package / "work.sqlite3")) as conn:
         revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
     return revision, work
 
