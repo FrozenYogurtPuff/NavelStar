@@ -12,8 +12,8 @@ import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
  * 后端记下那两段原文（`paragraph_texts`）。之后作者在正文里动第 2–3 段、存下：
  *
  * 1. 改了第 3 段 → 卡上「原文已变」+ 那一句（第 3 段在提议之后改过、按「仍然应用」会换掉哪几段）+「仍然应用」。作者说「可以，采纳吧」，照作者的话拍板的确定模型
- *    （`startDecideWorld`）调 `decide_proposals` 采纳它 → 替 AI 按的那只手不按，报回去带 `needs_author`（只听不拦，`page.waitForRequest`）→ 模型说的是合同里那一句，
- *    正文没变、卡还在。
+ *    （`startDecideWorld`）调 `decide_proposals` 采纳它 → 替 AI 按的那只手不按 → 正文没变、卡还在；报回去那一笔带 `needs_author`（只听不拦，记下来最后断）、
+ *    模型说的是合同里那一句。
  * 2. 在第 2、3 段之间加了一段 → 卡上点出多了一段、会换掉现在的第 2–4 段 → 作者自己按「仍然应用」：换掉的正好是卡上说的那几段（多出来的那一段也换掉，原来的第 3 段
  *    不会留在改写后面）。
  *
@@ -142,20 +142,27 @@ test("改了第 3 段：卡上原文已变 + 那一句 +「仍然应用」；作
   await shoot(card(page), "edited-paragraph-card.png");
 
   const before = disk(world);
-  const miss = page.waitForRequest((request) => request.method() === "POST" && request.url().includes("/decisions/"));
+  // 报没成那一笔只记下来、最后再断（只听不拦）：等它的话，替 AI 按下去了（不报）就卡在这里，红不到「正文没变」那一句上。
+  const misses: { code?: unknown }[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/decisions/")) misses.push(JSON.parse(request.postData() ?? "{}") as { code?: unknown });
+  });
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("可以，采纳吧");
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  const body = JSON.parse((await miss).postData() ?? "{}") as { code?: unknown; why?: unknown };
-  expect(body.code).toBe(CONTRACT.needsAuthor.code);
-  // 模型拿到的是合同里那一句（后端认 code、不看 why），原样说出来。
-  await expect(sidebar(page).getByText(CONTRACT.needsAuthor.why).first()).toBeVisible({ timeout: 45_000 });
+  // 这一轮说完：确定模型把 decide_proposals 回的那一句原样说出来（`e2e_fixture._decide_model`）——采纳了是「已采纳「…」」，前端那只手报没成是
+  // 「没采纳成：…」（`agent._await_adoption`），后端名单里的类没成是「没采纳：…」。
+  const reply = sidebar(page).locator('article[data-round-index="1"]');
+  await expect(reply).toContainText(/已采纳「|没采纳/, { timeout: 45_000 });
 
-  // 正文没变（作者添的那一句还在、AI 的改写没进来），卡还在、还是「仍然应用」。
+  // 正文没变（作者添的那一句还在、AI 的改写没进来），卡还在、还是「仍然应用」。先放空一拍：写入链是异步出门的。
   await page.waitForTimeout(1_000);
   expect(disk(world)).toBe(before);
   expect(disk(world)).not.toContain(REWRITE);
   await expect(card(page).getByRole("button", { name: "仍然应用", exact: true })).toBeVisible();
   await expect(card(page)).not.toContainText("已采纳");
+  // 记账放最后：报回去那一笔带合同里的 code；模型拿到的是合同里那一句（后端认 code、不看 why），原样说出来。
+  expect(misses.map((one) => one.code)).toEqual([CONTRACT.needsAuthor.code]);
+  await expect(reply).toContainText(CONTRACT.needsAuthor.why);
 });
 
 test("在第 2、3 段之间加了一段：卡上点出多了一段、会换掉现在的第 2–4 段；作者按「仍然应用」→ 换掉的正好是那几段，原来的第 3 段不留在改写后面", async ({
