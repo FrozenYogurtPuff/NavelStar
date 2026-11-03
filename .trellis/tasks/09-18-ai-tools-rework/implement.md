@@ -3134,3 +3134,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛 @7c4d474 PASS（ruff 0 / mypy 0·227 / pytest 4418 / verify 301·7728 / e2e 582 0 红）；13 刀 12 红，S7a（挪到 `_StripApiPrefix` 里面）等价变异不加结构断言。CONTROL 本机拼三个包签名逐文件核过、Mac 冒烟 9 步过（默认解压处有别人留的目录，换 `--dest`）。
   - 合后：8000 的 WatchFiles 没察觉合并（worker 进程 16:01 起一直没换），照原命令重起；经 5174 实测：本机 Origin 的 POST 过中间件（404）、外来 Origin 403、cross-site 403、外来 Host 400、localhost / [::1] 200。5174 只听 127.0.0.1。
   - 延后（原样）：收原始字节的口要自定义头；`?package=` 限到作品文件夹（老浏览器不带 Sec-Fetch-Site 时 `?package=` 任意路径能被建目录 / 协作库，就靠它堵）；Content-Type 校验。
+- **11-03 合入 `e4f1b66`（fe 两笔 995b799 / e5da18f + merge main 697d685，单子 order-fe-editor-b2，EXP-BATCH2 单 1）**：exp 审 b0f3444 的 W1 / W2 / W3 / W7，作者批「都按照你的修改」，11-03 看过结论「合」。只动前端，不改界面布局。
+  - ⌘Z / ⇧⌘Z 和外面改字（全自动采纳进这一章、落定、历史还原）以后编辑区有焦点就放光标：撤销 / 重做落在那一处末尾（`restoredText`），别的照原光标换算（`textChange.ts` `mapThroughChange`），不再 `removeAllRanges()` 让 Chrome 落到 0。
+  - 拼字中外面改字不重铺，`compositionend` 后合到外面那一版上（`mergeTyping`）；`composingRef` 在换章重铺 / 外面改字重铺 / 失焦 / 非组字 input 四处放下；拼字中 ⌘Z / ⌘F 不接（`isComposing || keyCode 229`）。
+  - 偏移选 (b)：`editorOffsets.ts` 按 `innerText` 规矩数块边界，`rangeOffset` / `domPointAtOffset` 同一套（真 Chromium 29 步编辑 0 处对不上）；:1054 那句注释改成实话。
+  - `onPaste` / `onDrop` 一律纯文本（`plainText` 规整 `\r\n` / `\r`，`execCommand("insertText")`）；工具栏「粘贴」也过 `plainText`（e5da18f，刀「不规整 \r\n」在 995b799 不红才查出来）。
+  - 门槛：e5da18f gate3 PASS（gate2 红 1 条认换网：trace 78 处 ERR_NETWORK_CHANGED + 19:51:46 Tailscale LinkChange）；合 main 后 e4f1b66 gate4 PASS（ruff 0 / mypy 0·227 / pytest 4418 / verify 302·7738 / e2e 595）。刀 9/9，另 k4a/k4b 两把单拿一道复位不红（换章重铺和非组字 input 互为冗余，两道都留）。
