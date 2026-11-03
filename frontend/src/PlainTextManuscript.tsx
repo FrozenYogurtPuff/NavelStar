@@ -26,6 +26,8 @@ import {
 } from "./liveShadow";
 import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
+import { editorOffsetOf, editorPointAt, editorTextLength } from "./editorOffsets";
+import { mapThroughChange, mergeTyping, plainText, textChangeSpan } from "./textChange";
 import {
   BACKGROUNDS,
   FONTS,
@@ -353,7 +355,7 @@ function nodeBefore(node: Node, offset: number): Node | null {
 
 /**
  * 光标停在缩进占位**前面**（或里面）时挪到它后面：Firefox 109 回到行首（Home、⌘←）会停在那里，接着打的字落到缩进外面。两处在
- * `Range#toString()` 里是同一个偏移（占位不含字），挪了不改任何偏移，只改字落在哪。只挪折叠的光标；挪过返回 `true`。
+ * 偏移里（`editorOffsets.ts`）是同一个数（占位不含字），挪了不改任何偏移，只改字落在哪。只挪折叠的光标；挪过返回 `true`。
  */
 function nudgeCaretPastIndent(editor: HTMLElement, selection: Selection): boolean {
   if (!selection.isCollapsed || selection.anchorNode === null || !editor.contains(selection.anchorNode)) return false;
@@ -671,6 +673,12 @@ type PlainTextManuscriptProps = {
   chapterKey: string;
   chapterTitle: string;
   text: string;
+  /**
+   * 撤销 / 重做交回来的那一份字（`useDraftHistory` 的 `onRestore`，⌘Z / ⇧⌘Z / Ctrl+Y、按钮条那两颗都走它），每一次一个号。`text` 换成它的那一下
+   * 编辑区有焦点的话，光标落在被撤回 / 重做的那一处的末尾（常见编辑器都这样，单子 order-fe-editor-b2 第一条）；别的外面改字照原来的光标换算过去
+   * （`applyOutsideText`）。不给就都按换算走。
+   */
+  restoredText?: { text: string; requestId: number } | null;
   resetSelectionToken: number;
   /**
    * 「把存着的那段选区放回正文」的一次性请求，形状照 `resetSelectionToken`（变一次做一次）。关章内查找时用：查找开着的时候命中只画在
@@ -1050,43 +1058,39 @@ function normalizeEditorText(root: HTMLElement): string {
   return (root.innerText ?? root.textContent ?? "").replaceAll("\u00a0", " ");
 }
 
+/*
+ * DOM 里的一个点 ⇄ 正文第几个字：**和存下去的字（`normalizeEditorText` 的 `innerText`）同一个口径**，块和块之间、`<br>` 那里的换行都数进去，
+ * 两个方向走同一份（`editorOffsets.ts`）。~~`Range#toString()`：「和回车包的 div / br 无关」~~——它只数文本节点，Chromium 回车包的那个 `<div>`
+ * 在 `innerText` 里多一个换行，它一个不数；这一次打开里按过几次回车，后面的偏移就少算几格（单子 order-fe-editor-b2 第三条：引用栏、工具栏
+ * 「粘贴」、查找高亮、节拍范围都偏）。
+ */
 function rangeOffset(root: HTMLElement, node: Node, offset: number): number {
-  // Range#toString keeps this implementation independent of paragraph wrappers. The editor may
-  // acquire div/br nodes after Enter, while the exposed authority remains plain text.
-  const probe = document.createRange();
-  probe.selectNodeContents(root);
-  try {
-    probe.setEnd(node, offset);
-  } catch {
-    return normalizeEditorText(root).length;
-  }
-  return probe.toString().length;
+  return editorOffsetOf(root, node, offset) ?? normalizeEditorText(root).length;
 }
 
 function domPointAtOffset(
   root: HTMLElement,
   targetOffset: number,
 ): { node: Node; offset: number } {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let remaining = Math.max(0, targetOffset);
-  let lastTextNode: Node | null = null;
-  let node = walker.nextNode();
-  while (node !== null) {
-    lastTextNode = node;
-    const length = node.textContent?.length ?? 0;
-    if (remaining <= length) {
-      return { node, offset: remaining };
-    }
-    remaining -= length;
-    node = walker.nextNode();
-  }
-  if (lastTextNode !== null) {
-    return {
-      node: lastTextNode,
-      offset: lastTextNode.textContent?.length ?? 0,
-    };
-  }
-  return { node: root, offset: 0 };
+  return editorPointAt(root, targetOffset);
+}
+
+/** 把原生选区放到正文第 `anchor` 到第 `focus` 个字（两个一样就是一个光标）。 */
+function placeSelection(editor: HTMLElement, selection: Selection, anchor: number, focus: number): void {
+  const length = editorTextLength(editor);
+  const start = domPointAtOffset(editor, clamp(anchor, 0, length));
+  const end = domPointAtOffset(editor, clamp(focus, 0, length));
+  selection.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
+}
+
+/**
+ * 这一个 `input` 说明正在组的那个字已经没了：不是组字的 `input`（`isComposing` 是假、`inputType` 不是组字那几种）却在「正在组字」的时候来了。
+ * 浏览器丢掉一次组字（组字所在的节点被删掉、切了章……）是不发 `compositionend` 的（exp 11-03 在真 Chromium 里看到的），`composingRef` 就卡在真上。
+ * 说不出 `inputType` 的（jsdom 里的 `fireEvent.input`）不算：认不出来就照旧当它是组字里的那一下。
+ */
+function composingLost(event: Event): boolean {
+  const input = event as InputEvent;
+  return input.isComposing === false && typeof input.inputType === "string" && input.inputType !== "" && !input.inputType.includes("Composition");
 }
 
 function caretOffsetFromPoint(
@@ -1214,6 +1218,7 @@ export function PlainTextManuscript({
   chapterKey,
   chapterTitle,
   text,
+  restoredText = null,
   resetSelectionToken,
   restoreSelectionToken = 0,
   beatBands = NO_BEAT_BANDS,
@@ -1263,8 +1268,19 @@ export function PlainTextManuscript({
    *     前两条照旧。）
    *
    * 所以组合期间这三件一件都不做，等 `compositionend` 一次性做完。
+   *
+   * **组合期间外面改了这一章，也不重铺**（单子 order-fe-editor-b2 第二条）：重铺把组字所在的节点删掉，Chromium 丢掉这次组字、不发
+   * `compositionend`，这一格就卡在真上——之后打的标点、数字不存，顶栏照样「已保存」（exp 11-03 真 Chromium 复现）。外面那一版等组完了合
+   * （`finishComposition`）。**它也不许卡死**：换章重铺、失焦、来了一个不是组字的 `input`（`composingLost`）都把它放下。
    */
   const composingRef = useRef(false);
+  /** 最新交进来的那一份字。组合期间外面改了字时 `text` 先不铺，组完了 `finishComposition` 拿它合。 */
+  const textRef = useRef(text);
+  textRef.current = text;
+  /** 撤销 / 重做交回来的那一份（`restoredText`）用过哪一号：同一号只让光标落一次。 */
+  const handledRestoredRef = useRef<number | null>(null);
+  /** 作者在正文里拖着一段字挪地方：拖起那一刻那一段的范围。放下时先删它、再插（`onDrop`）。 */
+  const dragFromHereRef = useRef<{ from: number; to: number } | null>(null);
   const previousResetTokenRef = useRef(resetSelectionToken);
   const previousRestoreTokenRef = useRef(restoreSelectionToken);
   const onTextChangeRef = useRef(onTextChange);
@@ -1593,22 +1609,119 @@ export function PlainTextManuscript({
     [syncSelection],
   );
 
+  /**
+   * 外面把这一章的字换成了 `next`（撤销 / 重做、全自动模式往这一章采纳、拆合落定、历史还原……）：重铺，**编辑区有焦点的话光标跟过去**
+   * （单子 order-fe-editor-b2 第一条）。~~一律 `resetFocus()`~~：选区清掉、焦点还在，Chrome 把光标放到 0，接着打的字存在章首（exp 11-03：30k 字
+   * 长章末尾 ⌘Z 之后打的字，存下的正文以它开头）。
+   *
+   * - `"map"`：原来的光标（选区两头）按这一次改动换算过去（`mapThroughChange`：改动在前面跟着挪长度差、在后面不动、落在被改的那一段里放到新字
+   *   末尾）；一头落进被改的那一段就收成一个光标。原来没有光标（焦点在、选区不在这里）就放在改动那一处的末尾。
+   * - `"changeEnd"`：撤销 / 重做——放在被改的那一段新字的末尾。
+   * - 一个数：就放在那儿（组完字合过以后，`finishComposition`）。
+   *
+   * 编辑区没焦点（作者的手在别处：按钮条、协作栏）：照旧清选区，不把焦点抢回来。光标落到看不见的地方时滚过去（同 `reveal`，上头留 72px）。
+   */
+  const applyOutsideText = useCallback(
+    (editor: HTMLElement, next: string, caretTo: "map" | "changeEnd" | number) => {
+      const before = lastEditorTextRef.current;
+      const selection = window.getSelection();
+      const focused = document.activeElement === editor;
+      let held: { anchor: number; focus: number } | null = null;
+      if (focused && selection !== null && selection.rangeCount > 0 && selection.anchorNode !== null && selection.focusNode !== null) {
+        const anchor = editorOffsetOf(editor, selection.anchorNode, selection.anchorOffset);
+        const focus = editorOffsetOf(editor, selection.focusNode, selection.focusOffset);
+        if (anchor !== null && focus !== null) held = { anchor, focus };
+      }
+      const look = breakLookRef.current;
+      renderEditorText(editor, next, look.fontSize, look.spacing, look.indent);
+      lastEditorTextRef.current = next;
+      // 重铺了：组字所在的节点没了，浏览器不会再为它发 `compositionend`。
+      composingRef.current = false;
+      if (!focused || selection === null) {
+        resetFocus();
+        return;
+      }
+      const span = textChangeSpan(before, next);
+      let anchor: number;
+      let focus: number;
+      if (typeof caretTo === "number") {
+        anchor = focus = caretTo;
+      } else if (span === null) {
+        anchor = held?.anchor ?? 0;
+        focus = held?.focus ?? 0;
+      } else if (caretTo === "changeEnd" || held === null) {
+        anchor = focus = span.afterEnd;
+      } else {
+        const start = mapThroughChange(held.anchor, span);
+        const end = mapThroughChange(held.focus, span);
+        if (start.inside || end.inside) {
+          anchor = focus = end.at;
+        } else {
+          anchor = start.at;
+          focus = end.at;
+        }
+      }
+      savedSelectionRef.current = null;
+      setSelectionVisuals([]);
+      placeSelection(editor, selection, anchor, focus);
+      syncSelection();
+      const scroll = scrollRef.current;
+      if (embedded || scroll === null) return;
+      const rect = startRect(editor, scroll, focus, next.length);
+      if (rect !== null && (rect.top < scroll.scrollTop || rect.top + rect.height > scroll.scrollTop + scroll.clientHeight)) {
+        scroll.scrollTop = Math.max(0, rect.top - 72);
+      }
+    },
+    [embedded, resetFocus, syncSelection],
+  );
+
+  /**
+   * 这一次组字完了：`compositionend`，或者浏览器把它丢了没发（`onInput` 里的 `composingLost`、失焦，见那两处）。组合期间外面没改字：照常交出去。
+   * 改了（那时没铺，见下面那个 layout effect）：作者组进来的字合到外面那一版上（`mergeTyping`），铺一遍、光标放在组进来那几个字后面，交出去。
+   */
+  const finishComposition = useCallback(
+    (editor: HTMLElement) => {
+      composingRef.current = false;
+      const base = lastEditorTextRef.current;
+      const outside = textRef.current;
+      if (outside === base) {
+        commitEditorText(editor);
+        return;
+      }
+      const merged = mergeTyping(base, normalizeEditorText(editor), outside);
+      if (merged.caret < 0) {
+        applyOutsideText(editor, outside, "map");
+        return;
+      }
+      applyOutsideText(editor, merged.text, merged.caret);
+      if (merged.text !== outside) onTextChangeRef.current(merged.text);
+    },
+    [applyOutsideText, commitEditorText],
+  );
+
   useLayoutEffect(() => {
     const editor = editorRef.current;
     if (editor === null) return;
 
-    const chapterChanged = previousChapterRef.current !== chapterKey;
-    const changedOutsideEditor = text !== lastEditorTextRef.current;
-    if (chapterChanged || changedOutsideEditor) {
+    if (previousChapterRef.current !== chapterKey) {
       renderEditorText(editor, text, appearance.fontSize, appearance.paragraphSpacing, indentFallback ? appearance.indent : null);
       lastEditorTextRef.current = text;
       previousChapterRef.current = chapterKey;
+      // 组字中换了章：组字所在的节点跟着整章换掉，浏览器不发 `compositionend`。
+      composingRef.current = false;
       resetFocus();
+      return;
     }
+    if (text === lastEditorTextRef.current) return;
+    // 组字中：先不铺（见 `composingRef`）。组完了 `finishComposition` 拿最新那一份合。
+    if (composingRef.current) return;
+    const restored = restoredText !== null && restoredText.text === text && handledRestoredRef.current !== restoredText.requestId;
+    if (restored) handledRestoredRef.current = restoredText.requestId;
+    applyOutsideText(editor, text, restored ? "changeEnd" : "map");
     // 依赖里**故意不带 `appearance.fontSize` / `paragraphSpacing` / `indent`**：字号、段距、缩进变了不重铺（会把光标丢掉），
     // 只由下面那个 effect 把已有占位的高度（宽度）调一遍。这里读它们只是为了新铺的那一份。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapterKey, resetFocus, text]);
+  }, [applyOutsideText, chapterKey, resetFocus, restoredText, text]);
 
   useLayoutEffect(() => {
     if (autoFocus) editorRef.current?.focus({ preventScroll: true });
@@ -1698,6 +1811,8 @@ export function PlainTextManuscript({
     const nativeSelection = window.getSelection();
     if (editor === null || scroll === null || nativeSelection === null) return;
     handledRevealRef.current = reveal.requestId;
+    // 正在组字：选区挪走会把这次组字弄丢（同重铺），这一号不做——外面那一版组完才铺，到那时它说的偏移也对不上了。
+    if (composingRef.current) return;
 
     const rawText = normalizeEditorText(editor);
     const from = clamp(Math.min(reveal.start, reveal.end), 0, rawText.length);
@@ -2861,6 +2976,9 @@ export function PlainTextManuscript({
               beginInitialBeatSelection(event);
             }}
             onBlur={(event) => {
+              // 失焦时还挂着「正在组字」：浏览器失焦会先把组字结掉、发 `compositionend`，这时候还挂着就是那一次被丢了（见 `composingRef`）。放下、
+              // 把屏幕上的字交出去，再让外面落盘（`onBlur`）。
+              if (composingRef.current) finishComposition(event.currentTarget);
               onBlur?.();
               /*
                 焦点离开正文（点进协作栏的框……）：原生选区跟着搬走，选区浮层要接上。只等 `selectionchange` 会空几帧——那个事件异步派，
@@ -2885,15 +3003,69 @@ export function PlainTextManuscript({
               composingRef.current = true;
             }}
             onCompositionEnd={(event) => {
-              composingRef.current = false;
               // 上屏的那一下由这里交出去，不等下一个 `input`：浏览器之间
               // `compositionend` 与最后一个 `input` 谁先谁后并不一致，等它就有可能
               // 等不到。两个都到了也无妨——文本一样，第二次是空操作。
-              commitEditorText(event.currentTarget);
+              // 组合期间外面改过这一章的话，这里合（`finishComposition`）。
+              finishComposition(event.currentTarget);
             }}
             onInput={(event) => {
-              if (composingRef.current) return;
+              if (composingRef.current) {
+                // 组字里的那几下不交（见 `composingRef`）；可来的要是一个不是组字的 `input`，那次组字已经被浏览器丢了：放下，照常交。
+                if (composingLost(event.nativeEvent)) finishComposition(event.currentTarget);
+                return;
+              }
               commitEditorText(event.currentTarget);
+            }}
+            /*
+              粘贴、拖放一律按纯文本插（单子 order-fe-editor-b2 第四条）。~~交给浏览器~~：从 Word、网页、微信粘进来，Chromium 把剪贴板里的 HTML 原样插进
+              来——屏幕上有粗体、颜色、图片，存下的是 `innerText`（`<p>` 还多出一行空行），刷新以后格式、图都没了，刷新之前偏移也跟着歪。取 `text/plain`、
+              换行规整成 `\n`，用 `execCommand("insertText")` 插：走正常的 `input` → 交出去那条路，浏览器自己的撤销栈里也是这一笔（单编里 ⌘Z 照样撤得掉）。
+              ~~`contenteditable="plaintext-only"`~~：MDN 版本表 × caniuse 全球用量算是 96%（Firefox 136 起才认，11-03 算的），过了 95% 那条线，
+              可不认的浏览器把这个值当无效、整块变成不能编辑（真 Firefox 109 那一档就是）；它还改 Chromium 回车的样子（不再包 `<div>`，
+              `enter-paragraphs.spec.ts` 守的就是那个）。不用。只读时 `contentEditable` 是假，浏览器根本不派 `paste` / `drop` 进来；这里再守一句。
+            */
+            onPaste={(event) => {
+              if (readOnly) return;
+              event.preventDefault();
+              const value = plainText(event.clipboardData.getData("text/plain"));
+              if (value !== "") document.execCommand("insertText", false, value);
+            }}
+            onDragStart={(event) => {
+              const selection = window.getSelection();
+              const editor = event.currentTarget;
+              if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return;
+              const range = selection.getRangeAt(0);
+              const from = editorOffsetOf(editor, range.startContainer, range.startOffset);
+              const to = editorOffsetOf(editor, range.endContainer, range.endOffset);
+              dragFromHereRef.current = from === null || to === null ? null : { from, to };
+            }}
+            onDragEnd={() => {
+              dragFromHereRef.current = null;
+            }}
+            onDrop={(event) => {
+              if (readOnly) return;
+              event.preventDefault();
+              const source = dragFromHereRef.current;
+              dragFromHereRef.current = null;
+              // 只拖进来图片、文件（没有字）：什么都不插。
+              const value = plainText(event.dataTransfer.getData("text/plain"));
+              const editor = event.currentTarget;
+              const selection = window.getSelection();
+              let at = caretOffsetFromPoint(editor, event.clientX, event.clientY);
+              if (value === "" || selection === null || at === null) return;
+              // 自己删、自己插，不让浏览器在拖完以后再删一次源头（`move` 时它会删）。
+              event.dataTransfer.dropEffect = "copy";
+              editor.focus({ preventScroll: true });
+              if (source !== null) {
+                // 在正文里拖一段挪地方：放回它自己身上是什么都不做；不然先删掉原来那一段，落点在它后面的跟着往前挪。
+                if (at >= source.from && at <= source.to) return;
+                placeSelection(editor, selection, source.from, source.to);
+                document.execCommand("delete");
+                if (at > source.to) at -= source.to - source.from;
+              }
+              placeSelection(editor, selection, at, at);
+              document.execCommand("insertText", false, value);
             }}
             onKeyDown={(event) => {
               // 不认 `each-line` 时段首退格、段尾 Delete 先拿掉缩进的占位（`clearIndentBeforeDelete`）。组字中的按键归输入法。

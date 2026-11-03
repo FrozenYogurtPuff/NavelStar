@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useDraftHistory } from "../draftHistory";
+import { plainText } from "../textChange";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
@@ -6707,6 +6708,8 @@ export function WriteSurface() {
    * 命中时按两下「下一处」），第二次因为对象值相同而不会重新执行。
    */
   const [reveal, setReveal] = useState<ManuscriptReveal | null>(null);
+  /** 撤销 / 重做交回去的那一份（`PlainTextManuscript` 的 `restoredText`），每一次一个号。 */
+  const [restoredText, setRestoredText] = useState<{ text: string; requestId: number } | null>(null);
   const revealCountRef = useRef(0);
   const writeColumnRef = useRef<HTMLElement>(null);
   const guardRef = centerGuard.ref;
@@ -6739,6 +6742,8 @@ export function WriteSurface() {
     onRestore: (restored) => {
       if (chapter === null) return;
       session.setDraftText(chapter.id, restored);
+      // 正文那一层据此把光标放在撤回 / 重做的那一处末尾（`PlainTextManuscript` 的 `restoredText`），不按原来的光标换算。
+      setRestoredText((previous) => ({ text: restored, requestId: (previous?.requestId ?? 0) + 1 }));
     },
   });
   // 这两个是稳的（`useCallback` 空依赖），所以下面那个键盘 effect 依赖它们不会
@@ -6838,6 +6843,16 @@ export function WriteSurface() {
       */
       if (session.liveLocked) return;
       const accel = (event.metaKey || event.ctrlKey) && !event.altKey;
+      /*
+        输入法正在拼字（同 `ime.ts` 那两种说法）：这一下键是给输入法的，⌘Z / ⌘F 都不接（单子 order-fe-editor-b2 第二条）。~~照接~~：拼到一半按
+        ⌘Z，撤销把这一章的字从外面换掉，组字被打断（exp 11-03：CDP 在真 Chromium 里按出来的）。撤销 / 重做那几下照旧 `preventDefault`：
+        浏览器自己那一份撤销是错的（下面那一段），拼到一半也不许它走。
+      */
+      if (event.isComposing || event.keyCode === 229) {
+        const undoKey = event.key === "z" || event.key === "Z" || (!event.shiftKey && (event.key === "y" || event.key === "Y"));
+        if (accel && undoKey) event.preventDefault();
+        return;
+      }
       if (accel && (event.key === "f" || event.key === "F")) {
         event.preventDefault();
         setFinding(true);
@@ -7025,8 +7040,10 @@ export function WriteSurface() {
    * 走的是同一条路）。不这么做的话，正文那一层因为文本从外面变了会把焦点整个清掉，
    * 作者粘完一段还得自己再点一下才能接着写。
    */
-  const pasteAtCaret = (value: string) => {
+  const pasteAtCaret = (raw: string) => {
     if (selection === null) return;
+    // 剪贴板里的 `\r\n`、`\r` 换成 `\n`（`plainText`）：这一路不经浏览器插字，`\r` 不换就原样存进书里（单子 order-fe-editor-b2 第四条）。
+    const value = plainText(raw);
     const nextText =
       text.slice(0, selection.from) + value + text.slice(selection.to);
     session.setDraftText(chapter.id, nextText);
@@ -7503,6 +7520,7 @@ export function WriteSurface() {
             // 字」，一句话，旁边没有号。所以用抬头那一行小字的同一份拼装。
             chapterTitle={chapterLabel}
             text={text}
+            restoredText={restoredText}
             resetSelectionToken={resetSelectionToken}
             restoreSelectionToken={restoreSelectionToken}
             beatBands={beatBands}
