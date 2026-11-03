@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useDraftHistory } from "../draftHistory";
+import { plainText } from "../textChange";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
@@ -7039,8 +7040,10 @@ export function WriteSurface() {
    * 走的是同一条路）。不这么做的话，正文那一层因为文本从外面变了会把焦点整个清掉，
    * 作者粘完一段还得自己再点一下才能接着写。
    */
-  const pasteAtCaret = (value: string) => {
+  const pasteAtCaret = (raw: string) => {
     if (selection === null) return;
+    // 剪贴板里的 `\r\n`、`\r` 换成 `\n`（`plainText`）：这一路不经浏览器插字，`\r` 不换就原样存进书里（单子 order-fe-editor-b2 第四条）。
+    const value = plainText(raw);
     const nextText =
       text.slice(0, selection.from) + value + text.slice(selection.to);
     session.setDraftText(chapter.id, nextText);

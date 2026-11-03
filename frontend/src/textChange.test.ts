@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { mapThroughChange, mergeTyping, textChangeSpan } from "./textChange";
+import { mapThroughChange, mergeTyping, plainText, textChangeSpan } from "./textChange";
 
 /**
  * 外面改了字以后光标、组到一半的字怎么跟过去（单子 order-fe-editor-b2 第一、二条）的纯文本那一层。DOM 那一层（重铺、放光标）只有真浏览器量得准，
  * 在 `e2e/editor-outside-caret.spec.ts`、`e2e/editor-ime-outside.spec.ts`。
  */
+describe("plainText：粘贴、拖放进来的字换行规整", () => {
+  it("\\r\\n、\\r 都换成 \\n，别的不动", () => {
+    expect(plainText("一行\r\n二行\r三行\n四行")).toBe("一行\n二行\n三行\n四行");
+    expect(plainText("\r\r\n\n")).toBe("\n\n\n");
+    expect(plainText("没有换行")).toBe("没有换行");
+  });
+});
+
 describe("textChangeSpan：两版字之间改了哪一段", () => {
   it("一样是 null；插入、删除、替换各认出那一段", () => {
     expect(textChangeSpan("甲乙丙", "甲乙丙")).toBeNull();

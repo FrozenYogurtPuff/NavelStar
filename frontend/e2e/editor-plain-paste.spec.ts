@@ -8,9 +8,10 @@ import { startSampleWorld, type World } from "./lib/world";
  * ~~交给浏览器~~：从 Word、网页、微信粘进来，Chromium 把剪贴板里的 HTML 原样插进正文——屏幕上有粗体、颜色、图片，存下的是 `innerText`（`<p>` 还
  * 多出一行空行），刷新以后格式、图都没了。现在取 `text/plain`、`\r\n` / `\r` 规整成 `\n`，`execCommand("insertText")` 插。
  *
- * 粘贴走真的 ⌘V（Playwright 在 mac 上把它发成编辑命令 `paste:`，同作者按的那一下），剪贴板用 `navigator.clipboard.write` 放一份带 HTML 的；`\r\n`
- * 那一条剪贴板里留不住原样的 `\r`（系统剪贴板会改写换行），派一次带着 `DataTransfer` 的 `paste` 事件。拖放走 CDP 的
- * `Input.dispatchDragEvent`（浏览器自己派 `dragenter` / `dragover` / `drop`，同从别的程序拖进来）。真浏览器、产品原样的后端，不拦网络（README 第 1 条）。
+ * 粘贴走真的 ⌘V（Playwright 在 mac 上把它发成编辑命令 `paste:`，同作者按的那一下），剪贴板用 `navigator.clipboard.write` / `writeText` 放进去；`\r\n`
+ * 那一条另走工具栏「粘贴」：⌘V 那一路 Chromium 的 `insertText` 自己也把 `\r` 当换行插（不规整也存成 `\n`），工具栏那一路把剪贴板里的字直接拼进这一章，
+ * 不规整就原样存下 `\r`。拖放走 CDP 的 `Input.dispatchDragEvent`（浏览器自己派 `dragenter` / `dragover` / `drop`，同从别的程序拖进来）。真浏览器、产品
+ * 原样的后端，不拦网络（README 第 1 条）。
  */
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -116,21 +117,18 @@ test("⌘V 一段带粗体、颜色、图片、两个 <p> 的 HTML：正文里�
   expect(await screenText(page)).toBe("开头一句。");
 });
 
-test("粘贴的 text/plain 带 \\r\\n、\\r：存下的是 \\n", async ({ page, world }) => {
+test("粘贴的 text/plain 带 \\r\\n、\\r（⌘V、工具栏「粘贴」两路）：存下的是 \\n", async ({ page, world }) => {
   test.setTimeout(90_000);
   await openEmpty(page, "火班");
   await page.keyboard.insertText("前面。");
   await savedIs(page, world, "火班", "前面。");
-  // 系统剪贴板会改写换行，`\r` 留不到页面里：直接派一次带着这份 `DataTransfer` 的 `paste`（编辑区的处理一样接它）。
-  const prevented = await editor(page).evaluate((root) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", "一行\r\n二行\r三行");
-    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
-    root.dispatchEvent(event);
-    return event.defaultPrevented;
-  });
-  expect(prevented).toBe(true);
+  // 剪贴板里的 `\r` 原样留得住（11-03 无头 Chromium 量过：writeText 进去、readText / paste 事件里读出来都还是 `\r\n`、`\r`）。
+  await page.evaluate(() => navigator.clipboard.writeText("一行\r\n二行\r三行"));
+  await page.keyboard.press(PASTE);
   await savedIs(page, world, "火班", "前面。一行\n二行\n三行");
+  // 工具栏「粘贴」：读剪贴板、把字直接拼进这一章（不经浏览器插字），光标在末尾。
+  await page.getByRole("toolbar", { name: "正文编辑" }).getByRole("button", { name: "粘贴", exact: true }).click();
+  await savedIs(page, world, "火班", "前面。一行\n二行\n三行一行\n二行\n三行");
   expect(readChapterTextFromDisk(world.packagePath, "火班")).not.toContain("\r");
 });
 

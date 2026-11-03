@@ -27,7 +27,7 @@ import {
 import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
 import { editorOffsetOf, editorPointAt, editorTextLength } from "./editorOffsets";
-import { mapThroughChange, mergeTyping, textChangeSpan } from "./textChange";
+import { mapThroughChange, mergeTyping, plainText, textChangeSpan } from "./textChange";
 import {
   BACKGROUNDS,
   FONTS,
@@ -1081,11 +1081,6 @@ function placeSelection(editor: HTMLElement, selection: Selection, anchor: numbe
   const start = domPointAtOffset(editor, clamp(anchor, 0, length));
   const end = domPointAtOffset(editor, clamp(focus, 0, length));
   selection.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
-}
-
-/** 粘贴、拖放进来的那一串（`text/plain`）：`\r\n`、`\r` 一律换成 `\n`（单子第四条）。 */
-function plainInsert(raw: string): string {
-  return raw.replace(/\r\n?/g, "\n");
 }
 
 /**
@@ -3033,7 +3028,7 @@ export function PlainTextManuscript({
             onPaste={(event) => {
               if (readOnly) return;
               event.preventDefault();
-              const value = plainInsert(event.clipboardData.getData("text/plain"));
+              const value = plainText(event.clipboardData.getData("text/plain"));
               if (value !== "") document.execCommand("insertText", false, value);
             }}
             onDragStart={(event) => {
@@ -3054,7 +3049,7 @@ export function PlainTextManuscript({
               const source = dragFromHereRef.current;
               dragFromHereRef.current = null;
               // 只拖进来图片、文件（没有字）：什么都不插。
-              const value = plainInsert(event.dataTransfer.getData("text/plain"));
+              const value = plainText(event.dataTransfer.getData("text/plain"));
               const editor = event.currentTarget;
               const selection = window.getSelection();
               let at = caretOffsetFromPoint(editor, event.clientX, event.clientY);

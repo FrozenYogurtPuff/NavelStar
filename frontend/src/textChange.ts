@@ -4,6 +4,15 @@
  */
 
 /**
+ * 粘贴、拖放进来的那一串（`text/plain`）：`\r\n`、`\r` 一律换成 `\n`（单子 order-fe-editor-b2 第四条）。编辑区的 ⌘V / 拖放走
+ * `execCommand("insertText")`，Chromium 自己也会把 `\r` 当换行插；工具栏「粘贴」（`VariantAWrite` 的 `pasteAtCaret`）是把剪贴板里的字直接拼进这一章，
+ * 不经浏览器——剪贴板里的 `\r` 原样留得住（11-03 无头 Chromium 量的），不换就原样存进书里。
+ */
+export function plainText(raw: string): string {
+  return raw.replace(/\r\n?/g, "\n");
+}
+
+/**
  * 两版字之间改了哪一段：前后相同的部分剥掉以后，旧版里 `[start, beforeEnd)` 换成了新版里 `[start, afterEnd)`。一模一样是 `null`。
  *
  * 剥的是最长的公共头、公共尾（尾不和头重叠）。同一串字连着出现几次时（「第一句。第一句。」里再插一个「第一句。」），认到的那一处可能不是真改的那一处，
