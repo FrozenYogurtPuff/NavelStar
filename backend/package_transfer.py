@@ -12,8 +12,10 @@ files remain with the backup or are rebuilt respectively.
 
 from __future__ import annotations
 
+import io
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -32,6 +34,7 @@ from .storage import DERIVED_DIRNAME, PackageError, closed_after, make_wal, pack
 _SQLITE_ASSETS = ("work.sqlite3", "collab.sqlite3", "history/index.sqlite3")
 # 跟着作品包走的那一份派生物（见模块说明）。不进 `_SQLITE_ASSETS`：它坏了要跳过，不能让整次导出 / 导入失败。
 _ORGANIZER_ASSET = f"{DERIVED_DIRNAME}/{ORGANIZER_FILENAME}"
+_UNSAFE_PATH = "导入产物包含非法路径"
 _LOG = logging.getLogger(__name__)
 
 
@@ -112,15 +115,43 @@ def _validate_import_staging(staging: Path) -> None:
                 raise PackageError(f"导入产物中的 {relative} 校验失败")
 
 
+def _member_parts(name: str) -> list[str]:
+    """一个条目名拆成几段（单子 EXP-SEC1，照 `data_migration._safe_parts`）。`/` 和 `\\` 都算分隔符；`/` 或 `\\` 开头、盘符开头、
+    哪一段是 `..` 都拒；空段和 `.` 段丢掉。~~`Path(name).is_absolute()` + `".." in parts`~~：跟着平台走，Mac 上放过去的
+    `\\x`、`C:x`、`a\\..\\b` 到了 Windows 是 `D:\\x`、`C:x`、`..` 生效，逃出解包的目录。"""
+    unified = name.replace("\\", "/")
+    if unified.startswith("/") or re.match(r"^[A-Za-z]:", unified):
+        raise PackageError(_UNSAFE_PATH)
+    parts = [part for part in unified.split("/") if part not in ("", ".")]
+    if ".." in parts:
+        raise PackageError(_UNSAFE_PATH)
+    return parts
+
+
+def _checked_members(archive: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, list[str]]]:
+    """全部条目名先过一遍，写任何东西之前：有一条不过整包拒。`orig_filename`：Windows 上 `zipfile` 会把 `\\` 换成 `/`，Mac 上不换。"""
+    return [(member, _member_parts(member.orig_filename)) for member in archive.infolist()]
+
+
 def _extract_zip_safely(artifact: Path, destination: Path) -> None:
     try:
         with zipfile.ZipFile(artifact) as archive:
-            for member in archive.infolist():
-                relative = Path(member.filename)
-                if relative.is_absolute() or ".." in relative.parts:
-                    raise PackageError("导入产物包含非法路径")
-                target = destination / relative
-                if member.is_dir():
+            members = _checked_members(archive)
+            # 写之前每一条再核一次落点：拼出来、resolve 以后还在解包的目录里面。上面那一遍拦在前面，这一道是兜底。
+            inside = destination.resolve()
+            planned: list[tuple[zipfile.ZipInfo, Path, bool]] = []
+            for member, parts in members:
+                is_dir = member.orig_filename.endswith(("/", "\\"))
+                if not parts:
+                    if is_dir:
+                        continue
+                    raise PackageError(_UNSAFE_PATH)
+                target = destination.joinpath(*parts)
+                if not target.resolve().is_relative_to(inside):
+                    raise PackageError(_UNSAFE_PATH)
+                planned.append((member, target, is_dir))
+            for member, target, is_dir in planned:
+                if is_dir:
                     target.mkdir(parents=True, exist_ok=True)
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -213,6 +244,13 @@ def import_package(
     forward, while derived data remains solely in the backup.
     """
     root = package_db_path(package).parent
+    # 条目名那一遍放在打导入前的点之前（单子 EXP-SEC1）：路径不合法的包，书里什么都不留。不是 zip 的照旧先打点、解包时再拒
+    # （`test_import_calls_before_import_even_for_invalid_zip`）。
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            _checked_members(archive)
+    except (zipfile.BadZipFile, OSError):
+        pass
     before_import_hook(package)
     backup: Path | None = None
     try:
