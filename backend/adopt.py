@@ -63,7 +63,8 @@ AMBIGUOUS = "同一处有几处一样的字，要作者在卡上选是哪一处"
 UNRECOGNISED = "这一条提议的内容认不出来，没法采纳"
 NO_POINT = "「应用变更前」那个历史点没存上，这一条没有写进作品"
 WRITE_FAILED = "写进作品那一步没成，书没动"
-"""给作者 / 模型看的那几句。`STALE` 同前端 `ChangeListPanel.tsx` 的 `STALE_SENTENCE`、`READONLY` 同 `lockView.ts` 的
+NEEDS_AUTHOR = "作者在提议之后改过这一处，要作者自己看过点「仍然应用」"
+"""给作者 / 模型看的那几句。`NEEDS_AUTHOR` 同 `contracts/no-overwrite.json` 的 `needsAuthor.why`（AI、替身替作者采纳时「原文已变」的那一句，作者 11-03 定 D-1）。`STALE` 同前端 `ChangeListPanel.tsx` 的 `STALE_SENTENCE`、`READONLY` 同 `lockView.ts` 的
 `GLOBAL_LOCK_PROPOSAL_TITLE`，卡上照旧说的就是这一句。"""
 
 TARGET_NOUNS: dict[str, str] = {

@@ -3525,6 +3525,9 @@ def propose_work_title(package: str, thread_id: str, round_id: str, title: str, 
     return {"message": f"已记入清单第 {item['position'] + 1} 条：书名「{current}」改成「{cleaned}」", "item": item}
 
 TEXT_PROPOSAL_HEAD_LENGTH = 12
+PARAGRAPH_TEXTS = "paragraph_texts"
+"""替换 / 删除第 N–M 段的提议，`target` 里那一格：第 N 到 M 段每一段的整段原文（不带段号标记），和 `head`、段号同一套坐标（作者 11-03 定 D-1，
+形状见 `contracts/no-overwrite.json` 的 `paragraphTexts`）。`head` 留着：老前端、老条目还认它。"""
 
 
 def head_matches(head: str, current: str) -> bool:

@@ -2492,7 +2492,7 @@ export interface components {
              * Code
              * @description 没采纳成时是哪一种；采纳成了是 null。
              */
-            code: ("missing" | "other_thread" | "not_pending" | "not_on_backend" | "locked" | "readonly" | "migration_busy" | "package_switched" | "target_missing" | "ambiguous" | "unrecognised" | "stale" | "no_point" | "write_failed" | "record_failed") | null;
+            code: ("missing" | "other_thread" | "not_pending" | "not_on_backend" | "locked" | "readonly" | "migration_busy" | "package_switched" | "target_missing" | "ambiguous" | "unrecognised" | "stale" | "needs_author" | "no_point" | "write_failed" | "record_failed") | null;
             /**
              * Why
              * @description 没采纳成时给作者看的那一句；采纳成了是 null。
@@ -2863,6 +2863,11 @@ export interface components {
             itemId: string;
             /** Why */
             why: string;
+            /**
+             * Code
+             * @description needs_author：卡上是「原文已变」，替 AI 按的那只手没按「仍然应用」（作者 11-03 定 D-1）；回给模型的是后端那一句（`adopt.NEEDS_AUTHOR`），不看 why。
+             */
+            code?: "needs_author" | null;
         };
         /**
          * AiDecisionReport
