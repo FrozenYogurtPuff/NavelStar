@@ -88,9 +88,12 @@ def test_keyword_hits_are_paragraph_windows_numbered_like_read_chapter(tmp_path:
         assert shown[hit["paragraph_no"] - 1 - hit["read_from"]] == hit["paragraph"]
         assert "青绫纸" in hit["paragraph"]
         assert [part for part in (hit["before"], hit["paragraph"], hit["after"]) if part] == shown
-        # 改正文那一套段号（1 起）也认它：照这一段开头核对得上。各开一条对话，提议不叠进下一条命中读到的正文。
+        # 改正文那一套段号（1 起）也认它：照这一段开头核对得上。各开一条对话，提议不叠进下一条命中读到的正文。同真模型，提之前按命中给的
+        # read_from / read_to 读过那一截（这一轮没读过的那几段退回，CONTROL 11-03 堵 H1 口子 1）。
+        edit = _ctx(package, f"edit-{hit['chapter_id']}-{hit['paragraph_no']}")
+        asyncio.run(agent_module.read_chapter_tool(edit, hit["chapter_id"], paragraph_start=hit["read_from"], paragraph_end=hit["read_to"]))
         proposed = agent_module.propose_text_change_tool(
-            _ctx(package, f"edit-{hit['chapter_id']}-{hit['paragraph_no']}"), hit["chapter_id"], "replace_range", "改后的一段", "r",
+            edit, hit["chapter_id"], "replace_range", "改后的一段", "r",
             from_paragraph=hit["paragraph_no"], to_paragraph=hit["paragraph_no"], head=hit["paragraph"][:12],
         )
         assert "error" not in proposed, proposed

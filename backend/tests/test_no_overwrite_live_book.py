@@ -4,7 +4,8 @@
 重读还是旧的，白绕到请求上限；段号没挪的照旧稿改写，采纳时盖掉作者刚写的。现在：
 
 - 每次调工具前书改过就重读（`agent._fresh_book` → `AgentDeps.refresh_work`），read_chapter 读到的是现在的；
-- 记「替换 / 删除第 N–M 段」时拿 AI 读到的那几段比现在的（`agent_tools.SeenParagraphs`），不一样退回、给这几段现在的全文；段号挪了（开头对不上）
+- 记「替换 / 删除第 N–M 段」时拿 AI 读到的那几段比现在的（`agent_tools.SeenParagraphs`），不一样退回、给这几段现在的全文；这一轮没读到那几段的
+  （上一轮读的）也退回、给全文（CONTROL 11-03，~~这一轮没读过这一章的不比~~）；段号挪了（开头对不上）
   的退回也给全文。照退回重提就记得进去，记下的原文那一格是现在的全文。
 
 走真 `POST /agent/chat`，模型是照稿子调工具的 `FunctionModel`；作者改字在两步之间直接调 `manuscript.save_chapter_text`（同编辑器那一笔
@@ -65,9 +66,9 @@ def _last_return(messages: list[ModelMessage]) -> Any:
 Step = Callable[[list[ModelMessage]], Any]
 
 
-def _chat(book: Path, monkeypatch: pytest.MonkeyPatch, steps: list[Step]) -> list[Any]:
+def _chat(book: Path, monkeypatch: pytest.MonkeyPatch, steps: list[Step], run_id: str = "run-1", said: str = "改一下第三段") -> list[Any]:
     """跑一轮：第 i 次请求调 `steps[i]`（拿到这一次之前的消息，回这一次要吐的东西；可以在里面替作者改字），吐完了说一句收尾。
-    回每一次请求看到的上一个工具回包。"""
+    回每一次请求看到的上一个工具回包。同一条对话再跑一轮换个 `run_id`。"""
     seen: list[Any] = []
 
     async def stream(messages: list[ModelMessage], _info: AgentInfo) -> AsyncIterator[Any]:
@@ -79,7 +80,7 @@ def _chat(book: Path, monkeypatch: pytest.MonkeyPatch, steps: list[Step]) -> lis
     monkeypatch.setattr(agent_module, "configured_model", lambda *_: model)
     response = TestClient(create_app(book)).post(
         "/agent/chat", headers={"x-agent-thread-id": THREAD, "x-agent-focus": json.dumps(FOCUS)},
-        json={"threadId": THREAD, "runId": "run-1", "messages": [{"id": "m1", "role": "user", "content": "改一下第三段"}],
+        json={"threadId": THREAD, "runId": run_id, "messages": [{"id": f"m-{run_id}", "role": "user", "content": said}],
               "tools": [], "context": [], "forwardedProps": {"contextText": ""}},
     )
     assert response.status_code == 200, response.text
@@ -118,6 +119,24 @@ def test_a_rewrite_of_what_the_ai_read_is_sent_back_with_the_paragraph_as_it_is_
     seen = _chat(book, monkeypatch, [lambda _m: _call("read-1", "read_chapter", chapter_id="c1"), propose,
                                      lambda _m: _replace_3("p-2", P[2])])
     refusal, recorded = seen[2], seen[3]
+    assert refusal["error"] == "invalid_target", refusal
+    assert f"[3] {P[2]}{AUTHOR}" in refusal["message"], refusal
+    assert "error" not in recorded, recorded
+    [item] = list_pending_thread_items(str(book), THREAD)
+    assert item["target"][PARAGRAPH_TEXTS] == [P[2] + AUTHOR]
+    assert item["payload"]["text"] == REWRITE
+
+
+def test_a_rewrite_from_what_the_ai_read_last_round_is_sent_back_with_the_paragraph_as_it_is_now_and_lands_when_resent(
+    book: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """上一轮读过、这一轮没读，两轮之间作者改了第 3 段（段尾补一句，开头不动）：AI 照上一轮读到的旧稿提「替换第 3 段」→ 退回，退回里有第 3 段
+    现在的全文；照退回重提 → 记进去，原文那一格是现在的全文（CONTROL 11-03 堵 H1 报告「留下的口子」第 1 条）。~~这一轮没读过这一章的不比~~：
+    照旧只核开头，旧稿的改写记进去，原文那一格记的是作者的新字，采纳时前端比不出。"""
+    _chat(book, monkeypatch, [lambda _m: _call("read-1", "read_chapter", chapter_id="c1")], run_id="run-1", said="先看看这一章")
+    _author_writes(book, [*P[:2], P[2] + AUTHOR, *P[3:]])
+    seen = _chat(book, monkeypatch, [lambda _m: _replace_3("p-1", P[2]), lambda _m: _replace_3("p-2", P[2])], run_id="run-2")
+    refusal, recorded = seen[1], seen[2]
     assert refusal["error"] == "invalid_target", refusal
     assert f"[3] {P[2]}{AUTHOR}" in refusal["message"], refusal
     assert "error" not in recorded, recorded

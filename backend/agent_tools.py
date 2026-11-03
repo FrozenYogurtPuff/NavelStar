@@ -3583,7 +3583,9 @@ class SeenParagraphs:
     记「替换 / 删除第 N–M 段」之前拿它比现在的那几段（`propose_text_change`）：~~只核第 N 段开头~~——一轮跑着时作者接着写同一章，AI 照它读到的
     旧稿改写，开头没动就记进去了，采纳时盖掉作者刚写的。对不上就退回、给这几段现在的全文（`stale_span_refusal`）。
 
-    - 只记这一轮；这一轮没读过这一章的不比（照旧只核 `head`）。
+    - 只记这一轮。~~这一轮没读过这一章的不比（照旧只核 `head`）~~：AI 凭上一轮读到的稿子提，两轮之间作者改了段尾，照样记进去，原文那一格记的是
+      作者的新字，采纳时比不出（H1 报告「留下的口子」第 1 条）。现在这一轮没读到那几段的也退回、给现在的全文（CONTROL 11-03 定：不跨轮存，最多多
+      一来回）。
     - 按段号比，不按「看过这几个字」比：AI 的改写是对着它看到的第 N 段写的，作者在前面插了一段，现在的第 N 段就是另一段字。
     - AI 自己记下一条（`wrote`），它知道叠完是什么样，照样挪；说不清叠完是什么样的（抄原文的老写法、正文模型写的那一段）这一章一段都不算看过
       （`forget`），下一次照它提的就先退回、给全文。
@@ -3603,17 +3605,19 @@ class SeenParagraphs:
             ]
 
     def shown(self, chapter_id: str, paragraphs: Sequence[str], first: int, last: int) -> None:
-        """退回那一句把第 first–last 段（1 起）现在的全文给了 AI：这几段算看过。这一轮没读过这一章的不记（同 `stale`，不比）。"""
-        if chapter_id in self._chapters:
-            self.read(chapter_id, paragraphs, first - 1, last)
+        """退回那一句把第 first–last 段（1 起）现在的全文给了 AI：这几段算看过（这一轮没读过这一章的，从这几段记起）。
+        ~~这一轮没读过这一章的不记（同 `stale`，不比）~~。"""
+        self.read(chapter_id, paragraphs, first - 1, last)
 
-    def stale(self, chapter_id: str, paragraphs: Sequence[str], first: int, last: int) -> bool:
-        """第 first–last 段（1 起）AI 读到的和现在的不一样（或者它没读到那一段）。这一轮没读过这一章：`False`，不比。"""
+    def stale(self, chapter_id: str, paragraphs: Sequence[str], first: int, last: int) -> str | None:
+        """第 first–last 段（1 起）AI 这一轮读到的和现在的比：都一样 `None`；有一段读到的和现在的不一样 `"changed"`；有一段没读到（这一轮没读过
+        这一章、读的那一截没盖到、出了它读到的那一份）`"unread"`。~~这一轮没读过这一章：`False`，不比~~。"""
         with self._lock:
-            view = self._chapters.get(chapter_id)
-            if view is None:
-                return False
-            return any(at >= len(view) or at >= len(paragraphs) or view[at] != paragraphs[at] for at in range(first - 1, last))
+            view = self._chapters.get(chapter_id, [])
+            pairs = [(view[at] if at < len(view) else None, paragraphs[at] if at < len(paragraphs) else None) for at in range(first - 1, last)]
+        if any(old is not None and old != now for old, now in pairs):
+            return "changed"
+        return "unread" if any(old is None for old, _ in pairs) else None
 
     def wrote(self, chapter_id: str, form: str, low: int, high: int, new_paragraphs: Sequence[str]) -> None:
         """AI 自己记下了一条按段号的（`form` 同 `_paragraph_forms`，段号是它给的那一套）：叠完以后它看到的就是挪过的那一份。"""
@@ -3630,10 +3634,9 @@ class SeenParagraphs:
                 self._chapters[chapter_id] = [*view[:low - 1], *view[high:]]
 
     def forget(self, chapter_id: str) -> None:
-        """这一章叠完是什么样说不清了：一段都不算看过（这一轮没读过的照旧不比）。"""
+        """这一章叠完是什么样说不清了：一段都不算看过，同这一轮没读过（~~这一轮没读过的照旧不比~~）。"""
         with self._lock:
-            if chapter_id in self._chapters:
-                self._chapters[chapter_id] = []
+            self._chapters.pop(chapter_id, None)
 
 
 def _span_lines(paragraphs: Sequence[str], first: int, last: int) -> str:
@@ -3647,21 +3650,29 @@ STALE_SPAN = (
 )
 """记「替换 / 删除第 N–M 段」时，AI 读到的那几段和现在的不一样（`SeenParagraphs.stale`）：给现在的全文，不只给开头让它照抄（作者 11-03 定 D-1）。"""
 
+UNREAD_SPAN = (
+    "{span}这一轮你还没读过（上一轮之后作者可能改过），没记。这几段现在是：\n{text}\n"
+    "照现在的这几段重写再提一次（段号、head 照上面的）；删的话先看一眼还删不删。"
+)
+"""同 `STALE_SPAN`，那几段这一轮 AI 没读到（`SeenParagraphs.stale` 回 `"unread"`，CONTROL 11-03 堵 H1 口子 1）：不说「改过了」，它可能没改。"""
+
 
 def stale_span_refusal(
     seen: SeenParagraphs, chapter_id: str, paragraphs: Sequence[str], target: Mapping[str, Any],
 ) -> dict[str, str] | None:
-    """`target`（段号是 AI 给的那一套）要换掉 / 删掉的那几段，AI 读到的和现在的（`paragraphs`）不一样：回退回那一格，这几段算看过了（照退回重提就
-    记得进去）。一样、插入那一种、这一轮没读过这一章：`None`。"""
+    """`target`（段号是 AI 给的那一套）要换掉 / 删掉的那几段，AI 读到的和现在的（`paragraphs`）不一样、或者这一轮没读到：回退回那一格，这几段
+    算看过了（照退回重提就记得进去）。一样、插入那一种：`None`。~~这一轮没读过这一章：`None`~~。"""
     forms = _paragraph_forms(target)
     if len(forms) != 1 or forms[0][0] == "after":
         return None
     _, first, last = forms[0]
-    if not seen.stale(chapter_id, paragraphs, first, last):
+    why = seen.stale(chapter_id, paragraphs, first, last)
+    if why is None:
         return None
     seen.shown(chapter_id, paragraphs, first, last)
+    refusal = STALE_SPAN if why == "changed" else UNREAD_SPAN
     return {"error": "invalid_target",
-            "message": STALE_SPAN.format(span=_paragraph_words(first, last), text=_span_lines(paragraphs, first, last))}
+            "message": refusal.format(span=_paragraph_words(first, last), text=_span_lines(paragraphs, first, last))}
 
 
 def _paragraph_address_target(
@@ -3806,7 +3817,8 @@ def propose_text_change(
     `exact_text`）连标记一起抄的，摘掉再找（`_exact_anchor`）。
 
     `seen`：这一轮 AI 读到的那一份（对话模型那一路给，`AgentDeps.seen`；正文模型那一路、直接调的不给，不比）。替换 / 删除第 N–M 段时 AI 读到的那几段
-    和现在的不一样，退回、给现在的全文（`stale_span_refusal`，作者 11-03 定 D-1）；记成了照它记下的那一条挪（`SeenParagraphs.wrote`）。"""
+    和现在的不一样、或者这一轮没读到（CONTROL 11-03 堵 H1 口子 1），退回、给现在的全文（`stale_span_refusal`，作者 11-03 定 D-1）；记成了照它记下的
+    那一条挪（`SeenParagraphs.wrote`）。"""
     marked = marked_prose_message(new_text, "new_text ")
     if marked is not None:
         return {"error": "invalid_target", "message": marked}
