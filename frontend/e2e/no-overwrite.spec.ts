@@ -8,7 +8,7 @@ import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
 /**
  * AI 改稿不盖作者后来写的字（EXP-BATCH2 单 2 · H1，单子 order-fe-h1-no-overwrite；合同 `contracts/no-overwrite.json`）。
  *
- * 真后端、真浏览器，不拦网络（README 第 1 条）。AI 那一条走产品的 `propose_text_change`（`replace_range` 第 2–3 段，`proposeToolRounds` 真跑 `/agent/chat`），
+ * 真后端、真浏览器，不拦网络（README 第 1 条）。AI 那一条走产品的 `propose_text_change`（先 `read_chapter`，再 `replace_range` 第 2–3 段，`proposeToolRounds` 真跑 `/agent/chat`），
  * 后端记下那两段原文（`paragraph_texts`）。之后作者在正文里动第 2–3 段、存下：
  *
  * 1. 改了第 3 段 → 卡上「原文已变」+ 那一句（第 3 段在提议之后改过、按「仍然应用」会换掉哪几段）+「仍然应用」。作者说「可以，采纳吧」，照作者的话拍板的确定模型
@@ -55,12 +55,15 @@ const card = (page: Page): Locator => sidebar(page).locator('article[data-round-
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
 const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
 
-/** AI 那一条：「替换第 2–3 段」（走产品的 `propose_text_change`，后端记下那两段原文）。 */
+/**
+ * AI 那一条：「替换第 2–3 段」（走产品的 `propose_text_change`，后端记下那两段原文）。同真模型先 `read_chapter` 读这一章：这一轮没读到第 2–3 段就提，
+ * 后端退回、给全文（be-h1 c696834），清单上记不下。
+ */
 async function seed(world: World): Promise<string> {
   const [[itemId]] = await proposeToolRounds(world, {
     threadId: THREAD,
     chapterId: "c3",
-    rounds: [[{
+    rounds: [[{ tool: "read_chapter", args: { chapter_id: "c3" } }, {
       tool: "propose_text_change",
       args: {
         chapter_id: "c3",
@@ -73,6 +76,7 @@ async function seed(world: World): Promise<string> {
       },
     }]],
   });
+  if (itemId === undefined) throw new Error("「替换第 2–3 段」没记进清单（后端退回了？）");
   return itemId;
 }
 
