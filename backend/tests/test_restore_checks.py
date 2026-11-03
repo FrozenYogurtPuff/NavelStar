@@ -117,13 +117,13 @@ def _tombstone_of(package: Path, item_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _author_inserts(client: TestClient, at: int) -> None:
-    """作者在第 3 章 UTF-16 偏移 `at` 处补写一段（`PUT /chapters/c3/text`），编辑器照常把落在后面的节拍往后挪（`PUT /chapters/c3/beat-ranges`）。"""
+def _author_inserts(client: TestClient, at: int, added: str = ADDED) -> None:
+    """作者在第 3 章 UTF-16 偏移 `at` 处补写 `added`（`PUT /chapters/c3/text`），编辑器照常把落在后面的节拍往后挪（`PUT /chapters/c3/beat-ranges`）。"""
     chapter = _chapter(client, "c3")
     text = chapter["text"]
     assert utf16_len(text) == len(text)  # 样书第 3 章没有两个单元的字：偏移就是下标
-    assert client.put("/chapters/c3/text", json={"text": text[:at] + ADDED + text[at:]}).status_code == 200
-    shift = utf16_len(ADDED)
+    assert client.put("/chapters/c3/text", json={"text": text[:at] + added + text[at:]}).status_code == 200
+    shift = utf16_len(added)
     ranges = [{"beatId": beat["id"], "range": {"start": beat["range"]["start"] + (shift if beat["range"]["start"] >= at else 0),
                                                 "end": beat["range"]["end"] + (shift if beat["range"]["end"] > at else 0)}}
               for beat in chapter["beats"] if beat["range"] is not None]
@@ -131,12 +131,17 @@ def _author_inserts(client: TestClient, at: int) -> None:
 
 
 @pytest.mark.parametrize("route", ROUTES)
-@pytest.mark.parametrize("at", [39, 0], ids=["at-b5", "before-b4"])
-def test_undoing_a_beat_removal_is_refused_once_the_author_wrote_there(seeded: Path, client: TestClient, route: str, at: int) -> None:
-    """AI 删 b5 → 采纳 → 作者在 b5 开头那一带补写一段（at-b5，exp 复现的那一种），或者在这一章最前面补写一段、整段往后挪（before-b4，单子说
-    挪到别处的拒就行）→ 撤回：拒（`modified`），书一个字不动、节拍表不变，b5 照旧不在。刀：`validate_beat` 不核那一段字 → 这四条红。"""
+@pytest.mark.parametrize(("at", "added"), [(39, ADDED), (0, "又，")], ids=["at-b5", "before-b4"])
+def test_undoing_a_beat_removal_is_refused_once_the_author_wrote_there(
+    seeded: Path, client: TestClient, route: str, at: int, added: str,
+) -> None:
+    """AI 删 b5 → 采纳 → 作者在 b5 开头那一带补写一段（at-b5，exp 复现的那一种），或者在这一章最前面补两个字、b5 那段字整段往后挪两格（before-b4，
+    单子说挪到别处的拒就行）→ 撤回：拒（`modified`），书一个字不动、节拍表不变，b5 照旧不在。刀：`validate_beat` 不核那一段字 → 这四条红。
+
+    before-b4 只补两个字：b4 挪到 [2,39)，和放回的 b5 [39,103) 不重叠，只剩那一段字这一道拦它。~~补一整段~~：b4 挪过来压在 b5 上，「重叠」那一道
+    先拒，刀砍掉这一道照样拒、查不出来（70fb622 上 K1 的 before-b4 两条没红）。"""
     item_id = _adopt(client, agent_tools.propose_beat_remove(str(seeded), THREAD, _round(), "b5", "删掉这一拍"))
-    _author_inserts(client, at)
+    _author_inserts(client, at, added)
     before = _dump(seeded)
 
     assert _undo(client, item_id, route) is False
