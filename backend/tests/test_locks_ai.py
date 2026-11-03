@@ -218,7 +218,11 @@ def _resolved(package: Path, kwargs: dict[str, Any]) -> dict[str, Any]:
 
 def _call(package: Path, tool: str, kwargs: dict[str, Any]) -> dict[str, Any]:
     function, _ = _registered()[tool]
-    result = function(cast(Any, SimpleNamespace(deps=_deps(package))), **{"rationale": "测试", **_resolved(package, kwargs)})
+    context = cast(Any, SimpleNamespace(deps=_deps(package)))
+    if tool == "propose_text_change" and "chapter_id" in kwargs:
+        # 同真模型：按段号换 / 删之前这一轮先读过那一章（这一轮没读过的那几段退回，CONTROL 11-03 堵 H1 口子 1）。
+        asyncio.run(_registered()["read_chapter"][0](context, kwargs["chapter_id"]))
+    result = function(context, **{"rationale": "测试", **_resolved(package, kwargs)})
     # 万一登记的是 async 的工具（`decide_proposals` 那种）。
     if inspect.iscoroutine(result):
         result = asyncio.run(result)
