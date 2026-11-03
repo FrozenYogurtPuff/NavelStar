@@ -29,6 +29,7 @@ import {
 import { useDraftHistory } from "../draftHistory";
 import { fieldsOfCategory } from "../fieldTemplates";
 import { useFloatBackDepth, type FloatTab } from "../floatLayout";
+import { imeComposing } from "../ime";
 import { liveFieldsOf, liveValueOf, type LiveLayer } from "../liveShadow";
 import { LiveCharDiff, LiveHit } from "./liveShadowUi";
 import { manuscriptParagraphRanges } from "../manuscript";
@@ -829,10 +830,15 @@ function ManuscriptEditor({
   onWrite: (text: string) => void;
   onClaim: (() => void) | undefined;
 }) {
+  /** 撤销 / 重做交回去的那一份（`PlainTextManuscript` 的 `restoredText`）：光标落在撤回 / 重做的那一处末尾，同主界面。 */
+  const [restoredText, setRestoredText] = useState<{ text: string; requestId: number } | null>(null);
   const history = useDraftHistory({
     chapterId: readOnly ? null : chapterId,
     text: readOnly ? "" : text,
-    onRestore: (restored) => onWrite(restored),
+    onRestore: (restored) => {
+      onWrite(restored);
+      setRestoredText((previous) => ({ text: restored, requestId: (previous?.requestId ?? 0) + 1 }));
+    },
   });
   const { undo, redo } = history;
   const bands = useMemo<readonly ManuscriptBeatBand[]>(
@@ -848,7 +854,8 @@ function ManuscriptEditor({
     [beats],
   );
   const onKeyDown = (event: ReactKeyboardEvent) => {
-    if (readOnly) return;
+    // 输入法拼字中的键是给输入法的（`ime.ts`）：拼到一半按 ⌘Z 不撤（同主界面那一份，单子 order-fe-editor-b2 第二条）。
+    if (readOnly || imeComposing(event)) return;
     const accel = (event.metaKey || event.ctrlKey) && !event.altKey;
     if (!accel) return;
     if (event.key === "z" || event.key === "Z") {
@@ -875,6 +882,7 @@ function ManuscriptEditor({
         chapterKey={chapterId}
         chapterTitle={title}
         text={text}
+        restoredText={restoredText}
         resetSelectionToken={0}
         beatBands={bands}
         readOnly={readOnly}
