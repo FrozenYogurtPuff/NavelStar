@@ -72,18 +72,19 @@ describe("替换第 2–3 段（记着原文）", () => {
   it("作者在提议之后改了第 3 段：原文已变，照旧给「仍然应用」；卡上那一句点出第 3 段；按下去换掉现在的第 2–3 段（卡上说改过的字也会一起换掉）", () => {
     const verdict = assess(item("replace"), work([P[0], P[1], P3_EDITED, P[3], P[4]].join("\n")));
     expect(verdict.outcome).toBe("drifted");
-    expect(note(verdict)).toBe("第 3 段在提议之后改过。按「仍然应用」会换掉现在的第 2–3 段，改过的字也会一起换掉。");
+    // 落点在卡上那一句前面断：落点错了要红在落点这一句（卡上那一句的段号也跟着落点走，放前面会先红、把这一句挡住）。
     expect(landed(verdict)).toBe([P[0], REWRITE, P[3], P[4]].join("\n"));
+    expect(note(verdict)).toBe("第 3 段在提议之后改过。按「仍然应用」会换掉现在的第 2–3 段，改过的字也会一起换掉。");
   });
 
   it("作者在第 2、3 段之间加了一段：原文已变，照旧给「仍然应用」；卡上点出多了一段；按下去换掉现在的第 2–4 段，原来的第 3 段不会留在改写后面", () => {
     const verdict = assess(item("replace"), work([P[0], P[1], INSERTED, P[2], P[3], P[4]].join("\n")));
     expect(verdict.outcome).toBe("drifted");
-    expect(note(verdict)).toBe("第 2、3 段之间多了一段。按「仍然应用」会换掉现在的第 2–4 段，多出来的那一段也会一起换掉。");
     const after = landed(verdict);
-    expect(after).toBe([P[0], REWRITE, P[3], P[4]].join("\n"));
     // exp 复现的那一种：原来的第 3 段留在 AI 改写的后面、同一段字出现两次。
     expect(after).not.toContain(P[2]);
+    expect(after).toBe([P[0], REWRITE, P[3], P[4]].join("\n"));
+    expect(note(verdict)).toBe("第 2、3 段之间多了一段。按「仍然应用」会换掉现在的第 2–4 段，多出来的那一段也会一起换掉。");
   });
 
   it("只改了第 5 段（不在第 2–3 段里）：照旧 ready、「应用」", () => {
@@ -95,8 +96,8 @@ describe("替换第 2–3 段（记着原文）", () => {
   it("原文一个字没动、前面多了一段（挪了位置）：原文已变，卡上说现在在第 3–4 段；按下去换的就是那两段", () => {
     const verdict = assess(item("replace"), work([P[0], INSERTED, P[1], P[2], P[3], P[4]].join("\n")));
     expect(verdict.outcome).toBe("drifted");
-    expect(note(verdict)).toBe("这几段没改过，现在在第 3–4 段。按「仍然应用」会换掉现在的第 3–4 段。");
     expect(landed(verdict)).toBe([P[0], INSERTED, REWRITE, P[3], P[4]].join("\n"));
+    expect(note(verdict)).toBe("这几段没改过，现在在第 3–4 段。按「仍然应用」会换掉现在的第 3–4 段。");
   });
 
   it("没有 paragraph_texts 的老条目：照旧只认 head——第 3 段改过照样 ready（这一格出现之前记下的，不许崩）", () => {
@@ -124,15 +125,15 @@ describe("删除第 2–3 段（记着原文）", () => {
   it("作者在提议之后改了第 3 段：原文已变，照旧给「仍然应用」；按下去删掉现在的第 2–3 段", () => {
     const verdict = assess(item("delete"), work([P[0], P[1], P3_EDITED, P[3], P[4]].join("\n")));
     expect(verdict.outcome).toBe("drifted");
-    expect(note(verdict)).toBe("第 3 段在提议之后改过。按「仍然应用」会删掉现在的第 2–3 段，改过的字也会一起删掉。");
     expect(landed(verdict)).toBe([P[0], P[3], P[4]].join("\n"));
+    expect(note(verdict)).toBe("第 3 段在提议之后改过。按「仍然应用」会删掉现在的第 2–3 段，改过的字也会一起删掉。");
   });
 
   it("作者在第 2、3 段之间加了一段：原文已变；按下去删掉现在的第 2–4 段（卡上点出多出来的那一段也会一起删掉）", () => {
     const verdict = assess(item("delete"), work([P[0], P[1], INSERTED, P[2], P[3], P[4]].join("\n")));
     expect(verdict.outcome).toBe("drifted");
-    expect(note(verdict)).toBe("第 2、3 段之间多了一段。按「仍然应用」会删掉现在的第 2–4 段，多出来的那一段也会一起删掉。");
     expect(landed(verdict)).toBe([P[0], P[3], P[4]].join("\n"));
+    expect(note(verdict)).toBe("第 2、3 段之间多了一段。按「仍然应用」会删掉现在的第 2–4 段，多出来的那一段也会一起删掉。");
   });
 
   it("只改了第 5 段：照旧 ready", () => {
