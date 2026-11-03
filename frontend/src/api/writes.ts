@@ -2825,8 +2825,14 @@ export async function reportAiDecisionMiss(
   callId: string,
   itemId: string,
   why: string,
+  /**
+   * 只认 `needs_author`（合同 `contracts/no-overwrite.json` 的 `miss`，EXP-BATCH2 单 2 · H1）：卡上判成原文已变、替 AI 按的那只手没按「仍然应用」。带了它
+   * 后端不看 `why`，回给模型合同里那一句。不带就不发这一格，同从前。
+   */
+  code?: "needs_author",
 ): Promise<Fetched<AiDecisionReport>> {
-  const answered = await request(`/agent/threads/${id(threadId)}/decisions/${id(callId)}`, "POST", { itemId, why });
+  const body = code === undefined ? { itemId, why } : { itemId, why, code };
+  const answered = await request(`/agent/threads/${id(threadId)}/decisions/${id(callId)}`, "POST", body);
   return checked(answered, isAiDecisionReport, "报没采纳成");
 }
 

@@ -1373,6 +1373,15 @@ function Item({
               原文已变
             </span>
             {/*
+              记着原文的段号提议（EXP-BATCH2 单 2 · H1，`ChangeVerdict` 的 `note`）：哪几段在提议之后变了、按「仍然应用」会换掉现在的哪几段。整行占满，
+              句子长；颜色同「原文已变」那几个字。
+            */}
+            {verdict.note !== undefined && (
+              <span data-card-drift-note="" className="basis-full text-[12px] leading-5 text-[#9c7a4c]">
+                {verdict.note}
+              </span>
+            )}
+            {/*
               `apply` 为 `null` 就不摆「仍然应用」：拆章 / 拆节拍判出原文已变不给采纳（`design.md §6.1.8` 第 2 条）。
             */}
             {verdict.apply !== null && (
@@ -2071,17 +2080,39 @@ function deckFacts(
   work: WorkText,
   actions: ItemActions,
   place: ItemPlace | undefined,
-): { adopt: CardDecision | null; undoable: boolean; unsaved: boolean; targetLocked: boolean; lockedTitle: string | null } {
+): {
+  adopt: CardDecision | null;
+  undoable: boolean;
+  unsaved: boolean;
+  targetLocked: boolean;
+  lockedTitle: string | null;
+  needsAuthor: string | null;
+} {
   if (!awaitsDecision(item.status)) {
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
-    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions), unsaved: false, targetLocked: false, lockedTitle: null };
+    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions), unsaved: false, targetLocked: false, lockedTitle: null, needsAuthor: null };
   }
   const verdict = assess(item, work);
+  const chain = actions.chains.get(item.id);
+  /*
+    接在前面那一块后面的（`together`，同卡上那一句）**排在 `apply` 前面**：记着原文的段号提议（`paragraph_texts`，EXP-BATCH2 单 2 · H1）对着书判出
+    「原文已变」时也带 `apply`（落在找回的那几段上），可它其实是在等前面那一块——~~先看 `apply`~~ 就成了单独把它按到书上。前面那一块拒绝了的
+    （`blocked`）同理不给：卡上那一句红字说清为什么采纳不了，没有「仍然应用」。
+  */
+  const together = togetherOf(item, place, verdict) ?? chainTogetherOf(item, chain, verdict);
+  const blockedText = chain?.of === "blocked" && (item.kind === "text.insert" || item.kind === "text.replace");
   const adopt: CardDecision | null =
-    (verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null
+    together ??
+    ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null && !blockedText
       ? { kind: "adopt", apply: verdict.apply }
-      : (togetherOf(item, place, verdict) ?? chainTogetherOf(item, actions.chains.get(item.id), verdict));
+      : null);
+  /*
+    这一下「应用」就是卡上那颗「仍然应用」（判成原文已变、还给了 `apply`）：替 AI 按的那只手不按它（`aiDecisions.ts`，EXP-BATCH2 单 2 · H1 (c)），
+    报回去 `needs_author`。值是卡上那一句（合同 `miss.body`：why 照旧必填，填卡上那一句）。作者自己在卡上、胶囊上按，照旧。
+  */
+  const needsAuthor =
+    adopt?.kind === "adopt" && verdict.outcome === "drifted" ? (verdict.note ?? headline(verdict)) : null;
   /*
     作者改的字还没存上：胶囊上的「应用」同卡上那颗一起按不下去（见 `ItemActions.unsavedEdits`）——此刻没有可应用的（`adopt: null`），存上了就有的
     那一种记一笔 `unsaved`，胶囊照它摆一颗灰的、说为什么。~~直接 `adopt: null`、胶囊上不摆~~（CONTROL 10-16：一边打字一边忽隐忽现）。
@@ -2090,10 +2121,10 @@ function deckFacts(
     锁定（作者 10-21）：它动到的东西锁着——此刻没有可应用的（`adopt: null`，替 AI 按「应用」的那只手就落空、报 `CANNOT_ADOPT`），胶囊照 `targetLocked`
     摆一颗灰的、说为什么，同卡上那颗。排在「字还没存上」前面：存上了也应用不了，说锁那一句。
   */
-  const lockTitle = lockOfItem(item, work, actions.chains.get(item.id));
-  if (lockTitle !== null) return { adopt: null, undoable: false, unsaved: false, targetLocked: adopt !== null, lockedTitle: lockTitle };
-  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null, targetLocked: false, lockedTitle: null };
-  return { adopt, undoable: false, unsaved: false, targetLocked: false, lockedTitle: null };
+  const lockTitle = lockOfItem(item, work, chain);
+  if (lockTitle !== null) return { adopt: null, undoable: false, unsaved: false, targetLocked: adopt !== null, lockedTitle: lockTitle, needsAuthor: null };
+  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null, targetLocked: false, lockedTitle: null, needsAuthor: null };
+  return { adopt, undoable: false, unsaved: false, targetLocked: false, lockedTitle: null, needsAuthor };
 }
 
 /**
@@ -2186,6 +2217,7 @@ function LiveDeckSlot({
   unsaved,
   targetLocked,
   lockedTitle,
+  needsAuthor,
 }: {
   item: ChangeItemView;
   actions: ItemActions;
@@ -2198,6 +2230,8 @@ function LiveDeckSlot({
   targetLocked: boolean;
   /** 见 `LiveDeckHandle.lockedTitle`。 */
   lockedTitle: string | null;
+  /** 见 `LiveDeckHandle.needsAuthor`。 */
+  needsAuthor: string | null;
 }) {
   const register = actions.liveDeck;
   /*
@@ -2232,6 +2266,7 @@ function LiveDeckSlot({
     unsaved,
     targetLocked,
     lockedTitle,
+    needsAuthor,
     reject: pending ? (onEnd) => decideCard(actions.hands, item, { kind: "reject", onEnd }) : null,
     revise:
       pending && actions.hands.revise !== null

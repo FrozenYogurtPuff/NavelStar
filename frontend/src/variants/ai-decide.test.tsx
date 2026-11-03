@@ -4,6 +4,7 @@ import { CANNOT_ADOPT } from "../agent/aiDecisions";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { liveNextPending } from "../liveMode";
+import { manuscriptParagraphRanges } from "../manuscript";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -282,5 +283,57 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
     await waitFor(() => expect(reports(calls)).toHaveLength(1));
     expect(reports(calls)[0]?.body).toEqual({ itemId: "e", why: CANNOT_ADOPT });
     expect(calls.some((call) => call.method === "PATCH" && call.url.endsWith("/change-items/e/status"))).toBe(false);
+  });
+});
+
+/**
+ * 卡上判成「原文已变」、那一颗是「仍然应用」的（EXP-BATCH2 单 2 · H1 (c)，合同 `contracts/no-overwrite.json` 的 `needsAuthor` / `miss`）：AI 说「可以」也不替作者按，
+ * 报回去那一笔带 `code: "needs_author"`、why 是卡上那一句（后端认 code，回给模型合同里那一句，be 那一半测）。所有类都一样，不只正文：这里一条记着原文的段号
+ * 正文提议、一条计划节点正文，都不在采纳搬到后端的名单里（前端那只手）。~~照样按「仍然应用」~~：作者后来改的字一句「可以」就没了。
+ */
+describe("原文已变（卡上「仍然应用」）：AI 说「可以」也不替作者按，报回去带 needs_author", () => {
+  const first = chapterText.slice(0, manuscriptParagraphRanges(chapterText)[0].to);
+
+  /** 「替换第 1 段」，记下的原文是作者改之前那一版（现在的第 1 段已经和它不一样了）。 */
+  function paragraphDrift(): ChangeItemView {
+    return {
+      ...rewrite("p", "s1", "", "改写过的第一段。"),
+      target: {
+        chapter_id: "c3",
+        replace_from: 1,
+        replace_to: 1,
+        head: [...first].slice(0, 12).join(""),
+        // 提议那一刻第 1 段末尾是另一句（作者后来改掉了）。
+        paragraph_texts: [`${first.slice(0, -1)}，提议那一刻还在的半句。`],
+      },
+    };
+  }
+
+  /** 计划节点 n1 的正文：提议那一刻是另一版（base），作者后来改成了现在这样。 */
+  function nodeBodyDrift(): ChangeItemView {
+    return {
+      ...rewrite("n", "s2", "", ""),
+      kind: "plan.node.body",
+      target: { id: "n1" },
+      payload: { description: "AI 给的新正文。" },
+      base: { exists: true, body: "提议那一刻的正文。" },
+    };
+  }
+
+  it("一条段号正文、一条计划节点正文，作者都在提议之后改过：卡没被应用、还是待处理，作品没写；报回去两笔，都带 needs_author、why 是卡上那一句", async () => {
+    const items = [paragraphDrift(), nodeBodyDrift()];
+    const calls = stub(items);
+    const session = open();
+    await listed(2);
+    act(() => session().noteAiDecision(THREAD, "call-1", ["p", "n"]));
+    await waitFor(() => expect(reports(calls)).toHaveLength(2));
+    await tick();
+    expect(statusOf(items)).toEqual(["p:pending", "n:pending"]);
+    expect(calls.filter((call) => call.method === "PUT" || (call.method === "PATCH" && call.url.includes("/change-items/")))).toEqual([]);
+    expect(reports(calls).map((one) => one.body)).toEqual([
+      { itemId: "p", why: "第 1 段在提议之后改过。按「仍然应用」会换掉现在的第 1 段，改过的字也会一起换掉。", code: "needs_author" },
+      { itemId: "n", why: "已经变过 · 正文", code: "needs_author" },
+    ]);
+    expect(reports(calls).every((one) => one.url.includes("/decisions/call-1"))).toBe(true);
   });
 });

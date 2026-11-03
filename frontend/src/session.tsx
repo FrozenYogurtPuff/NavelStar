@@ -3369,7 +3369,7 @@ function SessionState({
         adoptForAi(itemIds, {
           // 没包的那只手（同侧栏卡上那两颗）：按下去那一刻再去登记表里取，理由同 `wrapLiveDeck` 头上那一段。
           deckOf: (itemId) => liveDeckOf(itemId)?.handle ?? null,
-          report: (itemId, why) => void reportAiDecisionMiss(threadId, callId, itemId, why),
+          report: (itemId, why, code) => void reportAiDecisionMiss(threadId, callId, itemId, why, code),
           sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
           now: () => Date.now(),
         }),

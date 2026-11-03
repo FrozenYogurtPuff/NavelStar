@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { adoptedByAi, adoptForAi, AI_ADOPT_WAIT_MS, CANNOT_ADOPT, rejectForAi, waitingAdoptions, type AiAdoptHands } from "./aiDecisions";
+import { adoptedByAi, adoptForAi, AI_ADOPT_WAIT_MS, CANNOT_ADOPT, NEEDS_AUTHOR, rejectForAi, waitingAdoptions, type AiAdoptHands } from "./aiDecisions";
+import { NO_TALLY, settleAutoDecisions } from "./autoMode";
 import type { AdoptEnd, LiveDeckHandle } from "./cardDecisions";
 
 /**
@@ -72,12 +73,13 @@ function handle(itemId: string, over: Partial<LiveDeckHandle> = {}, end: AdoptEn
 }
 
 /** 假时钟：`sleep` 当场把钟拨过去，再让出一拍。 */
-function hands(deckOf: AiAdoptHands["deckOf"]): AiAdoptHands & { reports: [string, string][]; clock: { now: number } } {
+function hands(deckOf: AiAdoptHands["deckOf"]): AiAdoptHands & { reports: string[][]; clock: { now: number } } {
   const clock = { now: 0 };
-  const reports: [string, string][] = [];
+  const reports: string[][] = [];
   return {
     deckOf,
-    report: (itemId, why) => reports.push([itemId, why]),
+    // 带 code 的（`NEEDS_AUTHOR`）记三格，不带的照旧两格。
+    report: (itemId, why, code) => reports.push(code === undefined ? [itemId, why] : [itemId, why, code]),
     sleep: async (ms) => {
       clock.now += ms;
       await Promise.resolve();
@@ -208,5 +210,55 @@ describe("名单里的类：AI 的采纳后端在工具里做了", () => {
       },
     ];
     expect(adoptedByAi(messages)).toEqual([{ callId: "c1", itemIds: ["i1"] }]);
+  });
+});
+
+/**
+ * 卡上判成「原文已变」、那一颗是「仍然应用」的（`needsAuthor`，EXP-BATCH2 单 2 · H1 (c)）：替 AI 按的那只手不按，报回去带 `needs_author`——作者在提议之后改过
+ * 这一处，要他自己看过点「仍然应用」。所有类都一样（判成原文已变的计划节点正文、笔记、设定描述……卡上都是「仍然应用」）；名单里的类交后端（上面那一段）。
+ * ~~照样按「仍然应用」~~：作者一句「可以」，他后来改的字就被换掉了，谁都没看见（exp 11-03 审 b0f3444 第 6 节）。
+ */
+describe("原文已变（卡上「仍然应用」）：替 AI 按的那只手不按，报 needs_author", () => {
+  const NOTE = "第 3 段在提议之后改过。按「仍然应用」会换掉现在的第 2–3 段，改过的字也会一起换掉。";
+
+  it("decide_proposals 那一路：不按，报卡上那一句、带 needs_author", async () => {
+    const b = handle("b", { kind: "plan.node.body", needsAuthor: NOTE });
+    const h = hands(() => b);
+    await adoptForAi(["b"], h);
+    expect(b.pressed).toBe(0);
+    expect(h.reports).toEqual([["b", NOTE, NEEDS_AUTHOR]]);
+    expect(NEEDS_AUTHOR).toBe("needs_author");
+  });
+
+  it("没判成原文已变（needsAuthor 是 null / 没这一格）：照旧按「应用」、成了不报", async () => {
+    const b = handle("b", { needsAuthor: null });
+    const c = handle("c");
+    const h = hands((itemId) => (itemId === "b" ? b : c));
+    await adoptForAi(["b", "c"], h);
+    expect([b.pressed, c.pressed]).toEqual([1, 1]);
+    expect(h.reports).toEqual([]);
+  });
+
+  it("放弃照旧（替身放弃一条原文已变的：照按「放弃」）", async () => {
+    let rejected = 0;
+    const b = handle("b", {
+      needsAuthor: NOTE,
+      reject: (onEnd) => {
+        rejected += 1;
+        queueMicrotask(() => onEnd?.({ ok: true }));
+      },
+    });
+    const h = hands(() => b);
+    await rejectForAi(["b"], h);
+    expect(rejected).toBe(1);
+    expect(h.reports).toEqual([]);
+  });
+
+  it("全自动替身那一路（settleAutoDecisions，同一只手）：不按，卡还待处理，记成没动", async () => {
+    const b = handle("b", { needsAuthor: NOTE });
+    const h = hands(() => b);
+    const tally = await settleAutoDecisions([{ itemId: "b", decision: "adopt" }], h, () => false);
+    expect(b.pressed).toBe(0);
+    expect(tally).toEqual({ ...NO_TALLY, other: 1 });
   });
 });

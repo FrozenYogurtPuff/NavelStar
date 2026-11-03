@@ -4,7 +4,7 @@ import { looksLikeId } from "./idLike";
 import { isScopeList, scopeLabel, type RuleScope } from "./ruleScopes";
 import { NOT_APPLIED, pendingNamesOf } from "./pendingNames";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
-import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
+import { manuscriptCharacterCount, manuscriptParagraphRanges, type ManuscriptParagraphRange } from "./manuscript";
 import {
   beatStructureNow,
   chapterStructureNow,
@@ -1103,6 +1103,11 @@ export type ChangeVerdict =
        * 也说它（`liveTarget.ts`）。没有它的 `apply: null` 仍是拆 / 合那四类，照旧说「原文已变」。
        */
       why?: string;
+      /**
+       * 「原文已变」后面跟的那一句（记着原文的段号提议，`paragraphDriftNote`，EXP-BATCH2 单 2 · H1）：哪几段在提议之后变了、按「仍然应用」会换掉
+       * 现在的哪几段。和 `apply` 一起出现（卡上照旧摆「仍然应用」）。别的类没有这一格。
+       */
+      note?: string;
     }
   | { outcome: "unrecognised"; kind: string };
 
@@ -1227,9 +1232,14 @@ export function paragraphTargets(target: Record<string, unknown>): ParagraphSpan
   return found;
 }
 
-/** 段号落到某一份正文上的结果。`[start, end)` 是要被顶掉的那一截。 */
+/**
+ * 段号落到某一份正文上的结果。`[start, end)` 是要被顶掉的那一截。
+ *
+ * `drift`：记着那几段原文（`paragraph_texts`）、而现在第 N–M 段和它对不上时那一句——哪几段在提议之后变了、按「仍然应用」会换掉现在的哪几段
+ * （`paragraphDriftNote`）。这时 `[start, end)` 是「仍然应用」落的那几段（`relocateParagraphs`），live 画的也是它。对得上、或者没记原文的老条目没有这一格。
+ */
 export type ParagraphLanding =
-  | { at: "found"; start: number; end: number }
+  | { at: "found"; start: number; end: number; drift?: string }
   /** 段号超出这一章现有的段数（或倒着写）。**不截断到最后一段**，见下。 */
   | { at: "out-of-range" }
   /** 那几段的开头和提议里带的校验头对不上——作者在这中间改过正文。 */
@@ -1259,8 +1269,14 @@ export function landParagraphs(
   current: string,
   span: ParagraphSpan,
   head: string | null,
+  /** 「替换 / 删除第 N–M 段」记下的那几段原文（`paragraphTexts`）；有就逐段比，不再只看 `head`。插入、锚点、老条目是 `null`。 */
+  texts: readonly string[] | null = null,
 ): ParagraphLanding {
   const ranges = manuscriptParagraphRanges(current);
+  if (span.of !== "after" && texts !== null) {
+    if (span.from > span.to) return { at: "out-of-range" };
+    return landByTexts(current, ranges, span, texts);
+  }
   const at = (oneBased: number) =>
     oneBased >= 1 && oneBased <= ranges.length ? ranges[oneBased - 1] : null;
 
@@ -1315,6 +1331,172 @@ function headFits(paragraph: string, head: string | null): boolean {
   if (head === null || head === "") return false;
   const wanted = [...head];
   return [...paragraph].slice(0, wanted.length).join("") === head;
+}
+
+/**
+ * 「替换 / 删除第 N–M 段」的 `target` 上记着的那几段原文的键（合同 `contracts/no-overwrite.json` 的 `paragraphTexts.key`，EXP-BATCH2 单 2 · H1）。
+ * ~~只拿 `head`（第 N 段开头十二个字）认~~：作者在提议之后改了第 N+1 段、或者在 N–M 中间加了一段，`head` 照样对得上，采纳就把他后来写的字换掉
+ * （exp 11-03 用真 `assess` 复现）。
+ */
+export const PARAGRAPH_TEXTS_KEY = "paragraph_texts";
+
+/**
+ * `target` 上那几段原文：第 from 到第 to 段每一段一个（合同 `paragraphTexts.shape`）。没有这一格（插入、锚点、这一格出现之前记下的老条目）、
+ * 形状不对（不是字符串数组、段数和 to−from+1 对不上）都回 `null`——照旧只拿 `head` 认，不崩。
+ */
+export function paragraphTexts(target: Record<string, unknown>, span: ParagraphSpan): string[] | null {
+  if (span.of === "after") return null;
+  const value = target[PARAGRAPH_TEXTS_KEY];
+  if (!Array.isArray(value) || value.length !== span.to - span.from + 1) return null;
+  return value.every((one) => typeof one === "string") ? (value as string[]) : null;
+}
+
+/**
+ * 记着原文的那一路（合同 `paragraphTexts.judge`，作者 11-03 定 D-1）：现在的第 N–M 段和原文逐段比，**一段不差**才是照原样落；有一段不一样就是
+ * 「原文已变」，照旧给落点（卡上「仍然应用」）——落在 `relocateParagraphs` 找回的那几段上，找不回照段号，段号也越界就没有落点。
+ */
+function landByTexts(
+  current: string,
+  ranges: readonly ManuscriptParagraphRange[],
+  span: Extract<ParagraphSpan, { of: "replace" | "delete" }>,
+  texts: readonly string[],
+): ParagraphLanding {
+  const said = ranges.map((row) => current.slice(row.from, row.to));
+  const inRange = span.from >= 1 && span.to <= said.length;
+  const landing = (from: number, to: number, drift?: string): ParagraphLanding => {
+    const first = ranges[from - 1];
+    const last = ranges[to - 1];
+    // 删除那一档连着末段后面那个换行一起算进区间（理由同 `landParagraphs` 末尾那一段）。
+    const end = span.of === "delete" && current[last.to] === "\n" ? last.to + 1 : last.to;
+    return drift === undefined ? { at: "found", start: first.from, end } : { at: "found", start: first.from, end, drift };
+  };
+  if (inRange && texts.every((text, offset) => said[span.from - 1 + offset] === text)) return landing(span.from, span.to);
+  const moved = relocateParagraphs(said, texts);
+  const at = moved ?? (inRange ? { from: span.from, to: span.to } : null);
+  if (at === null) return { at: "out-of-range" };
+  return landing(at.from, at.to, paragraphDriftNote(span, texts, said.slice(at.from - 1, at.to), at));
+}
+
+/**
+ * 原来那几段现在在哪（从 1 数，两头都含）：找不回是 `null`，照段号落。
+ *
+ * 1. 那几段原样连着出现、只此一处：前面多了 / 少了段，这几段没动——就是那里。出现不止一处不猜，照段号。
+ * 2. 首段、末段都只出现一处，末段不在首段前面：从首段到末段（中间改过的、多出来的段都在里面，卡上那一句点出来）。
+ * 3. 只找得回首段：从它起数同样多段；只找得回末段：往前数同样多段。数出了这一章就算找不回。
+ */
+export function relocateParagraphs(said: readonly string[], texts: readonly string[]): { from: number; to: number } | null {
+  const count = texts.length;
+  const whole: number[] = [];
+  for (let at = 0; at + count <= said.length; at += 1) {
+    if (texts.every((text, offset) => said[at + offset] === text)) whole.push(at);
+  }
+  if (whole.length === 1) return { from: whole[0] + 1, to: whole[0] + count };
+  if (whole.length > 1) return null;
+  const only = (text: string): number | null => {
+    const hits = said.flatMap((one, at) => (one === text ? [at] : []));
+    return hits.length === 1 ? hits[0] : null;
+  };
+  const first = only(texts[0]);
+  const last = only(texts[count - 1]);
+  if (first !== null && last !== null) return last >= first ? { from: first + 1, to: last + 1 } : null;
+  if (first !== null) return first + count <= said.length ? { from: first + 1, to: first + count } : null;
+  if (last !== null) return last - count + 1 >= 0 ? { from: last - count + 2, to: last + 1 } : null;
+  return null;
+}
+
+/** 两串段落逐段对齐（最长公共子序列）：每一步是两边相同的一段、只在原文里的一段、只在现在里的一段。 */
+type ParagraphStep = { of: "same"; was: number; now: number } | { of: "gone"; was: number } | { of: "new"; now: number };
+
+function alignParagraphs(was: readonly string[], now: readonly string[]): ParagraphStep[] {
+  const table = Array.from({ length: was.length + 1 }, () => new Array<number>(now.length + 1).fill(0));
+  for (let i = was.length - 1; i >= 0; i -= 1) {
+    for (let j = now.length - 1; j >= 0; j -= 1) {
+      table[i][j] = was[i] === now[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+    }
+  }
+  const steps: ParagraphStep[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < was.length || j < now.length) {
+    if (i < was.length && j < now.length && was[i] === now[j]) {
+      steps.push({ of: "same", was: i, now: j });
+      i += 1;
+      j += 1;
+    } else if (j < now.length && (i === was.length || table[i][j + 1] >= table[i + 1][j])) {
+      steps.push({ of: "new", now: j });
+      j += 1;
+    } else {
+      steps.push({ of: "gone", was: i });
+      i += 1;
+    }
+  }
+  return steps;
+}
+
+/**
+ * 「原文已变」那一档卡上那一句（作者 11-03 定 D-1：卡上写明第几段在提议之后改过）。前半句说变了什么，段号是**提议里的段号**（同卡上「替换第
+ * 2–3 段」）：「第 3 段在提议之后改过」「第 2、3 段之间多了一段」「第 3 段在提议之后删掉了」；原文一个字没动、只是挪了位置的说「这几段没改过，
+ * 现在在第 4–5 段」。后半句说按「仍然应用」会换掉（删掉）**现在的**哪几段，作者后来改的字、多出来的段落在里面的要点出来。
+ *
+ * 一段对一段地比：同一个空当里原文少了几段、现在多了几段，按先后配成「改过」，配不上的算多了 / 删掉了。
+ */
+export function paragraphDriftNote(
+  span: Extract<ParagraphSpan, { of: "replace" | "delete" }>,
+  texts: readonly string[],
+  now: readonly string[],
+  at: { from: number; to: number },
+): string {
+  const steps = alignParagraphs(texts, now);
+  const changed: number[] = [];
+  const gone: number[] = [];
+  const added: { after: number | null; before: number | null; count: number }[] = [];
+  let lastSame: number | null = null;
+  let run: ParagraphStep[] = [];
+  const flush = (next: number | null) => {
+    const was = run.flatMap((step) => (step.of === "gone" ? [step.was] : []));
+    const fresh = run.filter((step) => step.of === "new").length;
+    const paired = Math.min(was.length, fresh);
+    changed.push(...was.slice(0, paired));
+    gone.push(...was.slice(paired));
+    if (fresh > paired) {
+      // 多出来的那几段夹在哪两段原文之间：前一段是这一段里最后一个配上的原文（没有就是上一处相同的那一段），后一段是下一处相同的那一段。
+      const after = paired > 0 ? was[paired - 1] : lastSame;
+      added.push({ after, before: next, count: fresh - paired });
+    }
+    run = [];
+  };
+  for (const step of steps) {
+    if (step.of === "same") {
+      flush(step.was);
+      lastSame = step.was;
+    } else {
+      run.push(step);
+    }
+  }
+  flush(null);
+
+  const number = (index: number) => span.from + index;
+  const list = (indexes: readonly number[]) => indexes.map(number).join("、");
+  const paragraphs = (count: number) => (count === 1 ? "一段" : `${count} 段`);
+  const what: string[] = [];
+  if (changed.length > 0) what.push(`第 ${list(changed)} 段在提议之后改过`);
+  for (const one of added) {
+    if (one.after !== null && one.before !== null) what.push(`第 ${number(one.after)}、${number(one.before)} 段之间多了${paragraphs(one.count)}`);
+    else if (one.before !== null) what.push(`第 ${number(one.before)} 段前面多了${paragraphs(one.count)}`);
+    else if (one.after !== null) what.push(`第 ${number(one.after)} 段后面多了${paragraphs(one.count)}`);
+    else what.push(`多了${paragraphs(one.count)}`);
+  }
+  if (gone.length > 0) what.push(`第 ${list(gone)} 段在提议之后删掉了`);
+  const where = at.from === at.to ? `第 ${at.from} 段` : `第 ${at.from}–${at.to} 段`;
+  if (what.length === 0) what.push(`这几段没改过，现在在${where}`);
+
+  const verb = span.of === "delete" ? "删掉" : "换掉";
+  const along: string[] = [];
+  if (changed.length > 0) along.push("改过的字");
+  const extra = added.reduce((sum, one) => sum + one.count, 0);
+  if (extra > 0) along.push(`多出来的那${extra === 1 ? "一段" : ` ${extra} 段`}`);
+  const tail = along.length === 0 ? "" : `，${along.join("和")}也会一起${verb}`;
+  return `${what.join("；")}。按「仍然应用」会${verb}现在的${where}${tail}。`;
 }
 
 /**
@@ -1445,7 +1627,7 @@ export function textPlacement(item: ChangeItemView, work: WorkText): TextPlaceme
   */
   const span = paragraphTarget(target);
   if (span !== null) {
-    const landed = landParagraphs(current, span, str(target, "head"));
+    const landed = landParagraphs(current, span, str(target, "head"), paragraphTexts(target, span));
     if (landed.at === "out-of-range") {
       return {
         at: "out-of-range",
@@ -1601,6 +1783,8 @@ function assessText(
  *
  * - 切得出来、校验头也对上 → `ready`，`apply` 是换完之后的整章；
  * - 校验头对不上、或者段号越界 → **`drifted`**（卡上那句「原文已变」），作者手动处理。
+ * - 记着那几段原文（`paragraph_texts`，EXP-BATCH2 单 2 · H1）的：第 N–M 段逐段对上才是 `ready`（不再只看校验头）；对不上是 `drifted`、**带
+ *   `apply`**（作者 11-03 定 D-1：卡上照旧「仍然应用」），落点和卡上那一句见 `landByTexts`。找不回、段号也越界的照旧没有 `apply`。
  *
  * **不许有第四种**：尤其不许在越界时截断到最后一段、或者在校验头对不上时照旧应用。
  * 那两种都会改掉另一段字，而屏幕上看着像成功了——这一路最要紧的就是这一句。
@@ -1615,7 +1799,7 @@ function assessParagraphSpan(
   proposed: string,
   current: string,
 ): ChangeVerdict {
-  const landed = landParagraphs(current, span, str(target, "head"));
+  const landed = landParagraphs(current, span, str(target, "head"), paragraphTexts(target, span));
   if (landed.at !== "found") {
     // 这一档没有 `apply`——切不出落点就没有「改完之后的样子」可给。卡上照旧是
     // 「原文已变」，而那一档本来就允许 `apply` 为 `null`（拆 / 合两类一直是这样）。
@@ -1633,11 +1817,21 @@ function assessParagraphSpan(
   // `paragraphReplacement` 上：各算一份会差一个换行，而那个差别在屏幕上看不见）。
   const text = paragraphReplacement(span, proposed);
   const replaced = current.slice(0, start) + text + current.slice(end);
-  return {
-    outcome: "ready",
-    detail: textDetail(current.slice(start, end), text),
-    apply: { to: "chapter", chapterId, text: replaced },
-  };
+  const apply: ChangeApply = { to: "chapter", chapterId, text: replaced };
+  /*
+    记着原文、现在对不上（`landed.drift`）：「原文已变」，照旧给 `apply`（卡上「仍然应用」，作者 11-03 定 D-1：~~对不上不给应用~~），落在
+    `relocateParagraphs` 找回的那几段上；卡上那一句（`note`）说哪几段变了、按下去换掉哪几段。替 AI 按的那只手不按它（`aiDecisions.ts`）。
+  */
+  if (landed.drift !== undefined) {
+    return {
+      outcome: "drifted",
+      detail: textDetail(current.slice(start, end), text),
+      changedField: null,
+      apply,
+      note: landed.drift,
+    };
+  }
+  return { outcome: "ready", detail: textDetail(current.slice(start, end), text), apply };
 }
 
 /** 那一条指着的那几段现在长什么样（切不出来就是空串）。给「原文已变」那一档说话用。 */
