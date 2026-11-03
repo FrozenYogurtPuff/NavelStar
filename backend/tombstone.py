@@ -10,8 +10,8 @@ from typing import Any
 from uuid import uuid4
 
 from .card_categories import ensure as ensure_category
-from .manuscript_structure import beat_row, chapter_row, text_ref_row, utf16_len
-from .storage import NotFoundError, closed_after
+from .manuscript_structure import beat_row, chapter_row, text_ref_row, utf16_len, utf16_slice
+from .storage import LOCK_TABLE, NotFoundError, closed_after
 
 
 class RestoreConflict(Exception):
@@ -93,6 +93,12 @@ _PLAIN_REASONS = {
     "plan parent is missing": "它原来的上级节点已经没了",
     "sibling order changed": "它原来那一组兄弟的次序变过了",
     "text reference chapter is missing": "它挂的对应正文指着的章已经没了",
+    # 单子 order-be-restore-checks 第二条（exp T5）：节拍、时间点同 `validate_text_ref` / `validate_chapter` 那样核。
+    "text reference beat is missing": "它挂的对应正文指着的节拍已经没了，或者挪到了别的章",
+    "text reference time point is missing": "它挂的对应正文定在的时间点已经没了",
+    "plan node time point is missing": "它定在的时间点已经没了",
+    # 第一条（exp T3）：删节拍的撤回。
+    "beat text changed": "这一拍原来盖着的那段正文改过了",
 }
 
 
@@ -164,6 +170,17 @@ def _ids(conn: sqlite3.Connection, table: str, where: str, args: tuple[Any, ...]
     return [str(row[0]) for row in conn.execute(f"SELECT id FROM {table} WHERE {where} ORDER BY position,id", args)]
 
 
+def _explicit_locks(conn: sqlite3.Connection, where: str, args: list[Any] | tuple[Any, ...]) -> list[dict[str, Any]]:
+    """要删的那几行身上的显式锁（单子 order-be-restore-checks 第三条，exp T12）。~~墓碑不记锁~~：删行时触发器把锁一起删掉（本意，见
+    `storage._LOCK_TRIGGERS`），复原回来的东西就没了锁，AI 又改得动了。记进墓碑的 `locks`，复原时照原样建回（`_restore_locks`）。只记显式的，
+    继承来的现算（`locks.effective_locks`）；没有锁表的残书是空的。"""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (LOCK_TABLE,)).fetchone() is None:
+        return []
+    return [_row(row) for row in conn.execute(
+        f"SELECT kind,target_id,version_key,created_at FROM {LOCK_TABLE} WHERE {where} ORDER BY kind,target_id,version_key", tuple(args),
+    )]
+
+
 def capture_time(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
     root = conn.execute("SELECT * FROM time_node WHERE id=?", (target_id,)).fetchone()
     if root is None:
@@ -200,7 +217,11 @@ def capture_time(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
             if data["exists_from"] in doomed: fields.append(("exists_from", data["exists_from"]))
             if data["exists_until"] in doomed: fields.append(("exists_until", data["exists_until"]))
             references["existence"].append({"cardKind": card_kind, "id": data["id"], "fields": fields})
-    return {"rootId": target_id, "rootParentId": parent_id, "siblingsAfter": siblings_after, "nodes": [_row(row) for row in rows], "references": references}
+    # 这几个时间点自己的锁，加上卡在这几刻的那一版的锁（那一刻的快照、字段值随时间点一起清掉，那一版就没了）。老墓碑没有这一格。
+    locks = _explicit_locks(conn, f"(kind='time_point' AND target_id IN ({marks})) OR (kind='card_version' AND version_key IN ({marks}))",
+                            [*doomed, *doomed])
+    return {"rootId": target_id, "rootParentId": parent_id, "siblingsAfter": siblings_after, "nodes": [_row(row) for row in rows], "references": references,
+            "locks": locks}
 
 
 def capture_plan(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
@@ -216,7 +237,8 @@ def capture_plan(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
     ids = [str(row["id"]) for row in rows]
     marks = ",".join("?" for _ in ids)
     refs = [_row(row) for row in conn.execute(f"SELECT * FROM text_ref WHERE node_id IN ({marks}) ORDER BY node_id,position,id", ids)]
-    return {"rootId": target_id, "rootParentId": parent_id, "siblingsAfter": siblings_after, "nodes": [_row(row) for row in rows], "textRefs": refs}
+    return {"rootId": target_id, "rootParentId": parent_id, "siblingsAfter": siblings_after, "nodes": [_row(row) for row in rows], "textRefs": refs,
+            "locks": _explicit_locks(conn, f"kind='plan_node' AND target_id IN ({marks})", ids)}
 
 
 def capture_relation(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
@@ -231,7 +253,8 @@ def capture_relation(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]
             "ORDER BY field_id,time_point_id", (target_id,),
         )
     ]
-    return {"relation": _row(row), "snapshots": snapshots, "fieldValues": field_values}
+    return {"relation": _row(row), "snapshots": snapshots, "fieldValues": field_values,
+            "locks": _explicit_locks(conn, "kind IN ('card','card_version') AND target_id=?", (target_id,))}
 
 
 def capture_concept(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
@@ -251,6 +274,7 @@ def capture_concept(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
     return {
         "concept": _row(row), "snapshots": snapshots, "fieldValues": field_values,
         "relations": [capture_relation(conn, relation_id) for relation_id in related],
+        "locks": _explicit_locks(conn, "kind IN ('card','card_version') AND target_id=?", (target_id,)),
     }
 
 
@@ -282,14 +306,22 @@ def capture_chapter(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
             "volume_id IS ? AND id != ?",
             (row["volume_id"], target_id),
         ),
+        "locks": _explicit_locks(
+            conn,
+            "(kind='chapter' AND target_id=?) OR (kind='beat' AND target_id IN (SELECT id FROM beat WHERE chapter_id=?))",
+            (target_id, target_id),
+        ),
     }
 
 
 def capture_beat(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
+    """那一拍、它之后那几拍的先后、它身上的锁，加上它当时盖着的那段正文（`coveredText`，单子 order-be-restore-checks 第一条，exp T3）：
+    ~~只存那一行~~，作者在那一带打过字以后撤回照旧按老的偏移放回，盖着新写的一段加旧的大半段、断在半句。存原文、不存哈希：一拍的字不多，
+    对不上时看得出差在哪。没有范围的那一拍没有这一格。"""
     row = conn.execute("SELECT * FROM beat WHERE id=?", (target_id,)).fetchone()
     if row is None:
         raise NotFoundError("no such beat")
-    return {
+    payload: dict[str, Any] = {
         "beat": beat_row(row),
         "siblingsAfter": _ids(
             conn,
@@ -297,7 +329,12 @@ def capture_beat(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
             "chapter_id=? AND id != ?",
             (row["chapter_id"], target_id),
         ),
+        "locks": _explicit_locks(conn, "kind='beat' AND target_id=?", (target_id,)),
     }
+    chapter = conn.execute("SELECT text FROM chapter WHERE id=?", (row["chapter_id"],)).fetchone()
+    if chapter is not None and row["range_start"] is not None and row["range_end"] is not None:
+        payload["coveredText"] = utf16_slice(str(chapter["text"]), int(row["range_start"]), int(row["range_end"]))
+    return payload
 
 
 def capture_text_ref(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
@@ -395,7 +432,23 @@ def validate_plan(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
     for row in payload["textRefs"]:
         if conn.execute("SELECT 1 FROM chapter WHERE id=?", (row["from_chapter_id"],)).fetchone() is None or conn.execute("SELECT 1 FROM chapter WHERE id=?", (row["to_chapter_id"],)).fetchone() is None:
             reasons.append("text reference chapter is missing")
+        # ~~只核章在不在~~（单子 order-be-restore-checks 第二条，exp T5）：两端的节拍还得在、还是那一章的（拆章把它挪走了，放回来什么都没盖住），
+        # 对应时间、节点自己定的时间点还得在、是「点」（删掉了放回来，PATCH 同一个值回 404）。同 `validate_text_ref` / `validate_chapter`。
+        for chapter_key, beat_key in (("from_chapter_id", "from_beat_id"), ("to_chapter_id", "to_beat_id")):
+            if row.get(beat_key) is None or conn.execute("SELECT 1 FROM chapter WHERE id=?", (row[chapter_key],)).fetchone() is None:
+                continue
+            if conn.execute("SELECT 1 FROM beat WHERE id=? AND chapter_id=?", (row[beat_key], row[chapter_key])).fetchone() is None:
+                reasons.append("text reference beat is missing")
+        if row.get("time_point_id") is not None and not _is_point(conn, row["time_point_id"]):
+            reasons.append("text reference time point is missing")
+    for row in nodes:
+        if row.get("time_point_id") is not None and not _is_point(conn, row["time_point_id"]):
+            reasons.append("plan node time point is missing")
     return reasons
+
+
+def _is_point(conn: sqlite3.Connection, time_id: str) -> bool:
+    return conn.execute("SELECT 1 FROM time_node WHERE id=? AND kind='point'", (time_id,)).fetchone() is not None
 
 
 def validate_relation(conn: sqlite3.Connection, payload: dict[str, Any], *, returning_concept: str | None = None) -> list[str]:
@@ -531,6 +584,11 @@ def validate_beat(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
     ):
         reasons.append("beat range is outside chapter text")
     elif start is not None and end is not None:
+        # 同样的偏移上还是删的时候那一段字才放回（单子 order-be-restore-checks 第一条，exp T3）：作者在那一带打过字、或者前面多了字整段往后挪，
+        # 都不是原样，`modified`（同 `adopt_undo`「采纳之后那一处动过一点就是 modified」）。挪到别处的不另找（单子：拒就行）。老墓碑没存那段字，照旧。
+        covered = payload.get("coveredText")
+        if covered is not None and utf16_slice(str(chapter["text"]), start, end) != covered:
+            reasons.append("beat text changed")
         overlap = conn.execute(
             "SELECT 1 FROM beat WHERE chapter_id=? "
             "AND range_start IS NOT NULL AND range_end IS NOT NULL "
@@ -622,6 +680,16 @@ def _root_node(payload: dict[str, Any]) -> dict[str, Any]:
         return next(row for row in nodes if str(row["id"]) == str(root_id))
     node_ids = {str(row["id"]) for row in nodes}
     return next(row for row in nodes if row.get("parent_id") is None or str(row.get("parent_id")) not in node_ids)
+
+
+def _restore_locks(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> None:
+    """墓碑里记的显式锁照原样建回（`_explicit_locks`，单子 order-be-restore-checks 第三条）：种类、id、版本键、落锁的时间都照旧。老墓碑没有
+    `locks`，一把不建。东西都放回来之后才建（锁表没有外键，先后只是为了读着顺）。"""
+    for row in rows:
+        conn.execute(
+            f"INSERT OR IGNORE INTO {LOCK_TABLE}(kind,target_id,version_key,created_at) VALUES(?,?,?,?)",
+            (row["kind"], row["target_id"], row["version_key"], row["created_at"]),
+        )
 
 
 def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -846,6 +914,10 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
                 "value": json.loads(row["value_json"]),
             }
         )
+    locks = list(payload.get("locks", []))
+    if kind == "conceptRemove":
+        locks += [row for relation in payload["relations"] for row in relation.get("locks", [])]
+    _restore_locks(conn, locks)
     # 与 GET /work 共用转换，并在写入的同一连接上读取，避免另开连接造成快照漂移。
     restored["timeNodes"] = [
         row for row in _load_time_nodes(conn)["timeNodes"] if row["id"] in time_ids
