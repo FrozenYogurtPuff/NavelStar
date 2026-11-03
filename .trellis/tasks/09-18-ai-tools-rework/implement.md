@@ -3128,3 +3128,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：be d306598 PASS 11 刀、4379a44 PASS 22 刀（拿掉锁 / PATCH 不拿锁都红）、2e2e222 PASS K1 红；fe 7 + 8 刀 + adoptedAhead 5 刀全红在该红处；总门槛 fe @7949a71 PASS（ruff 0 / mypy 0·224 / pytest 4365 / verify 7728 / e2e 582，0 红；前一轮 reroll-versions:470 红判非本批，复跑绿）。
   - 合前：8000 两分钟无写请求 → `backup-books-stop-8000.zsh before-adopt-b1-adopt-point`（四本 integrity ok，ts 20261103-160033）→ 快进 → 照原命令起 8000（/work、5174 /api/work 200）。
   - 延后（只记）：reroll-versions 两处竞态（:470 第 1 轮的收尾记在第 2 轮页上；:458 e2e 帮手在表建出来前读 collab）；一笔读失败后替 AI 按「应用」的手不再按（main 上本来就有，名单外几类搬完自然消失）；collab 改 WAL（B）；第 2 批（15 类新添）整组写在途时 AI 删行 → 回滚 + 提示条。
+- **11-03 合入 `7c4d474`（be 两笔 04dda04 / 5b8a208 + merge main，单子 order-be-sec1，EXP-SEC1）**：exp（作者 11-03 新开的只读审查）审 main b0f3444 的 F1 / F2，作者批「好，现在就派」，11-03 看过结论「合」。只动后端，不动 schema。
+  - 一（F1）：`backend/request_source.py` `LoopbackOnly` 纯 ASGI 中间件，`create_app` 最后一个 add（最外层，静态页 / 404 都过它）。三道：Host 只认 127.0.0.1 / localhost / ::1 / testserver（整名相等，IPv6 按方括号拆；没用 `TrustedHostMiddleware`，它把 `[::1]:8000` 切成 `[`）→ 400 `untrusted_host`；带了 Origin 必须是 http(s) + 三个回环名（所有方法；`null` 拒）→ 403 `untrusted_origin`；`Sec-Fetch-Site: cross-site` 一律 403（42 个 GET 里 36 个会动东西，`<img>` 那种不带 Origin）。不带 Origin 的照常（启动器、e2e、curl）。
+  - 二（F2）：`_extract_zip_safely` 先把全部条目名（`orig_filename`，`/` `\` 都认，拒开头分隔符 / 盘符 / `..`）过一遍再写、写前再核落点；名单那一遍挪到 `before_import_hook` 之前（路径不合法的包书里连导入前的点都不打）。
+  - 门槛 @7c4d474 PASS（ruff 0 / mypy 0·227 / pytest 4418 / verify 301·7728 / e2e 582 0 红）；13 刀 12 红，S7a（挪到 `_StripApiPrefix` 里面）等价变异不加结构断言。CONTROL 本机拼三个包签名逐文件核过、Mac 冒烟 9 步过（默认解压处有别人留的目录，换 `--dest`）。
+  - 合后：8000 的 WatchFiles 没察觉合并（worker 进程 16:01 起一直没换），照原命令重起；经 5174 实测：本机 Origin 的 POST 过中间件（404）、外来 Origin 403、cross-site 403、外来 Host 400、localhost / [::1] 200。5174 只听 127.0.0.1。
+  - 延后（原样）：收原始字节的口要自定义头；`?package=` 限到作品文件夹（老浏览器不带 Sec-Fetch-Site 时 `?package=` 任意路径能被建目录 / 协作库，就靠它堵）；Content-Type 校验。
