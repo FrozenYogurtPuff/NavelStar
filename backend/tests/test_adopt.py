@@ -238,14 +238,33 @@ def test_decide_proposals_adopts_each_kind_on_the_backend_without_the_page(
     assert len(_points(seeded)) == 1
 
 
-def test_ai_adopts_a_drifted_one_and_says_so_while_the_button_needs_the_author_to_have_seen_it(
-    seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # 提议之后作者给这条关系改了分类：后端判成 drifted。
-    first = _propose(seeded, "relation.remove")
-    assert client.patch("/relations/rel2", json={"type": "旧交"}).status_code == 200
-    before = _dump(seeded)
+def _stand_in_adopts(client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id: str) -> dict[str, Any]:
+    """全自动替身走一步（真 `POST …/auto-step`，替身是照稿子回的 `FunctionModel`），拍板「采纳 `item_id`」；回那一条的结局（`AdoptResult` 的形状）。"""
+    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+    output = {"decisions": [{"itemId": item_id, "decision": "adopt"}], "next": {"kind": "stop", "reason": "做完了"}}
+
+    def stand_in(_messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args=output)])
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda *_: FunctionModel(function=stand_in))
+    response = client.post(f"/agent/threads/{THREAD}/auto-step",
+                           json={"goal": "删掉旧交那条关系", "runId": f"auto-{time.monotonic_ns()}", "step": 1, "maxSteps": None, "agentChoice": None})
+    assert response.status_code == 200, response.text
+    [decision] = response.json()["decisions"]
+    return cast(dict[str, Any], decision["result"])
+
+
+def _drift_relation(client: TestClient, seeded: Path) -> tuple[str, list[str]]:
+    """提议删掉关系 rel2，之后作者给它改了分类：后端判成 drifted。回（那一条，改完那一刻的作品库）。"""
+    item_id = _propose(seeded, "relation.remove")
+    assert client.patch("/relations/rel2", json={"type": "旧交"}).status_code == 200
+    return item_id, _dump(seeded)
+
+
+def test_the_button_needs_the_author_to_have_seen_a_drifted_one(seeded: Path, client: TestClient) -> None:
+    first, before = _drift_relation(client, seeded)
     # 按钮那一路，按下那一刻卡上是「能应用」：不写，回 stale（同前端 STALE_SENTENCE）。
     stale = _adopt(client, first, seen={first: {"outcome": "ready"}})
     assert (stale["results"][0]["code"], stale["results"][0]["why"]) == ("stale", adopt.STALE)
@@ -253,11 +272,61 @@ def test_ai_adopts_a_drifted_one_and_says_so_while_the_button_needs_the_author_t
     assert _adopt(client, first)["results"][0]["code"] == "stale"
     assert _dump(seeded) == before and _points(seeded) == []
 
-    # AI 那一路照写，回给模型那一句说清（CONTROL 11-01 定第 5 条）。
+
+def test_ai_does_not_adopt_a_drifted_one_and_says_the_author_has_to_look(
+    seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """作者 11-03 定 D-1：AI 替作者采纳时「原文已变」的不写，回 `needs_author` 那一句，模型原样收到；书一个字不动、条目照旧待处理。之后作者自己对着
+    「原文已变」按「仍然应用」照写。~~AI 那一路照写，回给模型那一句说「原文已变，照现在的原文写了」（CONTROL 11-01 定第 5 条）~~。"""
+    first, before = _drift_relation(client, seeded)
     _say(client, monkeypatch, [_decide((first, "adopt"))])
     [one] = _decided(seeded)
-    assert one["outcome"] == "adopted" and str(one["message"]).endswith("。原文已变，照现在的原文写了"), one
+    assert (one["outcome"], one["message"]) == ("not_adopted", f"没采纳：{adopt.NEEDS_AUTHOR}"), one
+    assert _dump(seeded) == before and _points(seeded) == []
+    item = get_item(seeded, first)
+    assert item is not None and item["status"] == "pending"
+
+    pressed = _adopt(client, first, seen={first: {"outcome": "drifted"}})
+    assert pressed["results"][0]["outcome"] == "adopted", pressed
     _assert_adopted(seeded, first, "relation.remove")
+
+
+def test_the_stand_in_does_not_adopt_a_drifted_one_either(
+    seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """替身（`by="auto"`）同 AI：「原文已变」的不写、回 `needs_author`；之后作者按「仍然应用」照写。没改过的照旧采纳（`test_auto_step_calls_adopt_items…`）。"""
+    _say(client, monkeypatch, ["先说一句。"])  # 这条对话得先有一轮
+    first, before = _drift_relation(client, seeded)
+    result = _stand_in_adopts(client, monkeypatch, first)
+    assert (result["outcome"], result["code"], result["why"]) == ("refused", "needs_author", adopt.NEEDS_AUTHOR), result
+    assert _dump(seeded) == before and _points(seeded) == []
+    item = get_item(seeded, first)
+    assert item is not None and item["status"] == "pending"
+
+    pressed = _adopt(client, first, seen={first: {"outcome": "drifted"}})
+    assert pressed["results"][0]["outcome"] == "adopted", pressed
+    _assert_adopted(seeded, first, "relation.remove")
+
+
+def test_the_stand_in_list_says_which_ones_drifted_and_null_where_the_backend_cannot_tell(seeded: Path, client: TestClient) -> None:
+    """替身的待处理清单那一格 `drifted`：名单里的类照后端判的给真值（改过的 True、没改的 False），名单外又不是段号类的（改章名）给 `None`；
+    简报里改过的那一条带「原文已变」那一句（`auto_step.DRIFTED_LINE`）。"""
+    from backend import auto_step
+
+    drifted, _ = _drift_relation(client, seeded)
+    untouched = _propose(seeded, "chapter.remove")
+    renamed = str(agent_tools.propose_chapter_rename(str(seeded), THREAD, _round(), "c1", "入司之夜", "r")["item"]["id"])
+    pending = {one["id"]: one for one in auto_step.pending_proposals(str(seeded), THREAD)}
+    assert (pending[drifted]["drifted"], pending[untouched]["drifted"], pending[renamed]["drifted"]) == (True, False, None)
+    lines = auto_step.brief(goal="g", step=1, max_steps=None, rounds=[], directions=[], pending=list(pending.values())).splitlines()
+    assert [line for line in lines if auto_step.DRIFTED_LINE in line] == [line for line in lines if f"id={drifted}" in line]
+
+
+def test_the_stand_in_still_adopts_one_that_did_not_change(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    _say(client, monkeypatch, ["先说一句。"])
+    item_id = _propose(seeded, "relation.remove")
+    assert _stand_in_adopts(client, monkeypatch, item_id)["outcome"] == "adopted"
+    _assert_adopted(seeded, item_id, "relation.remove")
 
 
 def test_the_button_writes_a_drifted_one_when_the_author_pressed_it_on_the_drifted_card(seeded: Path, client: TestClient) -> None:
@@ -653,6 +722,31 @@ def test_decide_proposals_calls_adopt_items(
     _say(client, monkeypatch, [_decide((item_id, "adopt"))])
     assert _decided(seeded)[0]["outcome"] == "adopted"
     assert adopt_spy == [("ai", item_id)]
+
+
+@pytest.fixture
+def writes_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """把真的 `adopt._writes` 包一层：谁问的（by），判成什么。AI、替身两条路挡「原文已变」的要是这一道，不是各写一份（作者 11-03 定 D-1）。"""
+    calls: list[tuple[str, str]] = []
+    real = adopt._writes
+
+    def spy(verdict: Any, seen: Any, by: Any, kind: str) -> tuple[bool, str | None, str | None]:
+        answer = real(verdict, seen, by, kind)
+        calls.append((str(by), str(answer[1])))
+        return answer
+
+    monkeypatch.setattr(adopt, "_writes", spy)
+    return calls
+
+
+def test_ai_and_the_stand_in_are_both_stopped_by_the_one_writes_gate(
+    seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, writes_spy: list[tuple[str, str]],
+) -> None:
+    _say(client, monkeypatch, ["先说一句。"])
+    first, _ = _drift_relation(client, seeded)
+    _say(client, monkeypatch, [_decide((first, "adopt"))])
+    assert _stand_in_adopts(client, monkeypatch, first)["code"] == "needs_author"
+    assert writes_spy == [("ai", "needs_author"), ("auto", "needs_author")]
 
 
 def test_auto_step_calls_adopt_items_and_hands_the_result_back(

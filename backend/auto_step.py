@@ -38,6 +38,7 @@ GOAL_LIMIT = 4000
 DECISIONS = ("adopt", "reject")
 NEXT_KINDS = ("say", "stop")
 SILENT_REASON = "替身没说话"
+DRIFTED_LINE = "原文已变（作者在提议之后改过这一处，采纳了也不会写，留给作者）"
 NO_REASON = "替身没说为什么停"
 # ~~全局锁定开着：简报里多一句「只读锁定中：……也不要采纳」、采纳的一律滤掉（why「只读锁定中」）~~：10-27 起全自动模式是三个模式里的一档（作者 10-26，
 # 调研报告第十一节；单子 order-be-ai-modes），它跑的那几轮不管书里存的是哪一档都照允许修改·连贯放行（`agent.dispatch` 的 `mode == "auto"`），不再
@@ -116,10 +117,23 @@ def last_directions(rounds: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]
     return offered
 
 
+def _drifted(package: str, thread_id: str, item: Mapping[str, Any], work: Mapping[str, Any]) -> bool | None:
+    """这一条此刻是不是「原文已变」（作者在提议之后改过它动的那一处）：名单里的类照后端判的（`adopt_judge.judge`，同采纳那一道）；记了原文那一格的
+    段号类照逐段比（`agent_tools.paragraph_drift`）；别的后端判不了，`None`。"""
+    from . import adopt as adopt_module
+    from .adopt_judge import judge
+    from .agent_tools import paragraph_drift
+
+    if str(item["kind"]) in adopt_module.ADOPT_KINDS:
+        return judge(item, work)["outcome"] == "drifted"
+    return paragraph_drift(work, package, thread_id, item)
+
+
 def pending_proposals(package: str, thread_id: str) -> list[dict[str, Any]]:
-    """这条对话里还待处理的提议：`[{id, kind, subject, rationale, locked, version}]`，`locked` 是锁着时那一句（`agent_tools.thread_item_lock_message`：
+    """这条对话里还待处理的提议：`[{id, kind, subject, rationale, locked, version, drifted}]`，`locked` 是锁着时那一句（`agent_tools.thread_item_lock_message`：
     说段号的正文提议换算回书里的段再量，别的同 `locks.item_lock_message`），没锁是 `None`。`version`：同一家有几版时（继续抽卡出来的，
-    作者 10-28 起几版并行）是「版本 N / 共 M 版」，只有一版是 `None`。"""
+    作者 10-28 起几版并行）是「版本 N / 共 M 版」，只有一版是 `None`。`drifted`：「原文已变」（`_drifted`；判不了是 `None`）——这种替身按了采纳
+    也不会写（`adopt._writes`，作者 11-03 定 D-1），留给作者。"""
     from .agent_tools import thread_item_lock_message
     from .change_set import list_pending_thread_items, version_label, versions_of
     from .history_compare import load_current_state
@@ -138,6 +152,7 @@ def pending_proposals(package: str, thread_id: str) -> list[dict[str, Any]]:
         "rationale": _head(str(item.get("rationale") or ""), RATIONALE_LIMIT),
         "locked": thread_item_lock_message(work, package, thread_id, item),
         "version": version_label(versions[str(item["id"])][1], versions[str(item["id"])][2]) if versions[str(item["id"])][2] > 1 else None,
+        "drifted": _drifted(package, thread_id, item, work),
     } for item in items]
 
 
@@ -172,6 +187,8 @@ def brief(*, goal: str, step: int, max_steps: int | None, rounds: Sequence[Mappi
                 parts.append(f"{one['version']}（同一处的几个版本，只采纳其中一版）")
             if one.get("rationale"):
                 parts.append(f"理由：{one['rationale']}")
+            if one.get("drifted"):
+                parts.append(DRIFTED_LINE)
             lines.append("- " + "；".join([*parts, lock]))
     else:
         lines.append("这条对话里没有待处理的提议。")
