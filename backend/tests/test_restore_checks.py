@@ -295,12 +295,16 @@ def test_a_node_that_was_not_locked_comes_back_unlocked(seeded: Path, client: Te
 LOCK_CASES: dict[str, tuple[list[Lock], str, str, str, str]] = {
     # 时间点自己的锁，加上 k1 在 t3 那一版的锁（删 t3 时那一版的描述快照跟着清掉，锁跟着没）。
     "time-point": ([("time_point", "t3", None), ("card_version", "k1", "t3")], "/time-nodes/t3", "timePointRemove", "t3", "time.point.remove"),
+    # 删一个分组：底下那几个时间点的锁、卡在那几刻的那一版的锁（sf3 底下是 t3、t4、t5）。
+    "time-folder": ([("time_point", "t4", None), ("card_version", "k1", "t3")], "/time-nodes/sf3", "timePointRemove", "sf3", "time.point.remove"),
     "chapter": ([("chapter", "c2", None)], "/chapters/c2", "chapterRemove", "c2", "chapter.remove"),
     # 删章连带删掉的节拍上的锁。
     "chapter-beats": ([("beat", "b4", None), ("beat", "b6", None)], "/chapters/c3", "chapterRemove", "c3", "chapter.remove"),
     "beat": ([("beat", "b5", None)], "/beats/b5", "beatRemove", "b5", "beat.remove"),
     # 删概念卡连带删掉的关系卡上的锁也在。
     "card": ([("card", "k1", None), ("card", "rel1", None)], "/concepts/k1", "conceptRemove", "k1", "card.remove"),
+    # 只锁了卡的某一版（整张没锁）：删卡把它的每一版一起删掉。
+    "card-version": ([("card_version", "k1", "t3")], "/concepts/k1", "conceptRemove", "k1", "card.remove"),
     "relation": ([("card", "rel2", None)], "/relations/rel2", "relationRemove", "rel2", "relation.remove"),
 }
 
