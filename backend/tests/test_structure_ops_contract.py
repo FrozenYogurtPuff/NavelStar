@@ -12,7 +12,7 @@ from typing import Any, get_args
 
 from fastapi.testclient import TestClient
 
-from backend import agent_tools, timeline
+from backend import agent_tools, change_set, timeline
 from backend.app import TimeNodeLocation, create_app
 from backend.change_set import get_item
 from backend.response_models import CardExistenceInvertedRefusal
@@ -71,6 +71,22 @@ def test_what_happens_after_the_confirm_is_the_one_in_the_contract() -> None:
     after = TIME["afterConfirm"]
     assert timeline.INVERTED_AFTER_CONFIRM == after["value"]
     assert after["value"] in after["options"]
+
+
+def test_a_move_application_takes_the_swapped_cell_in_the_contract(seeded: Path) -> None:
+    """照合同 `timeMove.application` 那一格的名字、每张卡的格子造一条采纳记录，真记一次（PATCH …/status）：收下、原样存着。"""
+    application = TIME["application"]
+    assert change_set.OPTIONAL_APPLICATION_FIELDS[application["kind"]] == {application["field"]}
+    assert change_set.SWAPPED_CARD_FIELDS == set(application["card"])
+    client = TestClient(create_app(seeded))
+    item = agent_tools.propose_time_point_move(str(seeded), "structure-contract", "round-move", "t5", "sf3", "t3", "r")
+    card = dict(zip(application["card"], ("concept", "k3"), strict=True))
+    record = {"kind": application["kind"], "timeNodeId": "t5", "before": {"parentId": "sf3", "siblings": ["t3", "t4", "t5"]},
+              "after": {"parentId": "sf3", "siblings": ["t3", "t5", "t4"]}, application["field"]: [card]}
+    adopted = client.patch(f"/change-items/{item['item']['id']}/status", json={"status": "adopted", "application": record})
+    assert adopted.status_code == 200, adopted.text
+    stored = get_item(seeded, str(item["item"]["id"]))
+    assert stored is not None and stored["application"] == record
 
 
 def test_a_real_merge_joins_text_and_outlines_with_the_joiners_in_the_contract(seeded: Path) -> None:
