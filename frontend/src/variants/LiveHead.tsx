@@ -1385,9 +1385,11 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
         </button>
         <button
           type="button"
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
           onClick={onCancel}
         >
+          {/* 画的 ✕，同卡上那个框里的「取消」（作者 11-05）。 */}
+          <Glyph name="statusRejected" />
           取消
         </button>
       </div>

@@ -686,7 +686,8 @@ const WARN_NOTE = "mt-2 text-[12px] leading-5 text-[#9c4c4c]";
 function RetryRow({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="mt-2">
-      <button type="button" className={BUTTON} onClick={onRetry}>
+      <button type="button" className={`inline-flex items-center gap-1 ${BUTTON}`} onClick={onRetry}>
+        <Glyph name="reroll" />
         再读一次
       </button>
     </div>
@@ -1332,7 +1333,7 @@ function Item({
               <Occurrence before={occurrence.before} hit={anchor} after={occurrence.after} />
               <button
                 type="button"
-                className={`${BUTTON} mt-1`}
+                className={`inline-flex items-center gap-1 ${BUTTON} mt-1`}
                 disabled={busy || locking}
                 title={autoTitle ?? lockTitle ?? undefined}
                 onClick={stopRow(() => {
@@ -1341,6 +1342,8 @@ function Item({
                   if (picked !== null) decideCard(actions.cardHands, item, { kind: "adopt", apply: picked });
                 })}
               >
+                {/* 采纳那一类同一颗对勾（作者 11-05：「检查这个类似的按钮，没有加icon的，比如应用，也添加对应的icon」）。 */}
+                <Glyph name="statusAdopted" />
                 就用这一处
               </button>
             </li>
@@ -1358,11 +1361,14 @@ function Item({
           <>
             <button
               type="button"
-              className={CARD_BUTTON}
+              data-card-button="adopt"
+              className={CARD_ICON_BUTTON}
               disabled={busy || editing || locking}
               title={adoptTitle}
               onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply }))}
             >
+              {/* 对勾同「覆盖应用」那一颗，底色照旧是白的（作者 11-05：只给「覆盖应用」「使用新版重做」定了颜色）。 */}
+              <Glyph name="statusAdopted" />
               {deck === undefined ? "应用" : "应用本版"}
             </button>
             {/*
@@ -1387,8 +1393,11 @@ function Item({
         */}
         {verdict.outcome === "drifted" && verdict.why === undefined && together === null && blocked === null && (
           <>
-            {/* 「原文已变」只留这么一句极短的（CONTROL 2026-09-23）：它还能用，只是要作者看一眼。 */}
-            <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+            {/*
+              「原文已变」只留这么一句极短的（CONTROL 2026-09-23）：它还能用，只是要作者看一眼。**单占一行**（`basis-full`），按钮另起一行
+              （作者 11-05：「按钮单起一行，不要和原文已变共行」；~~同一行里排在按钮前面~~：短的卡上「覆盖应用」挤在它后面）。
+            */}
+            <span data-card-hint="" data-card-drift-hint="" className="basis-full text-[11px] text-[#9c7a4c]">
               原文已变
             </span>
             {/*
@@ -1456,11 +1465,13 @@ function Item({
             </span>
             <button
               type="button"
-              className={CARD_BUTTON}
+              className={CARD_ICON_BUTTON}
               disabled={busy || locking}
               title={autoTitle ?? lockTitle ?? undefined}
               onClick={stopRow(() => decideCard(actions.cardHands, item, together))}
             >
+              {/* ✓✓ 同 live 胶囊上「连同前面的一起同意」那一颗（`checkAll`）：一下采纳好几条。 */}
+              <Glyph name="checkAll" />
               连同它依赖的那几条一起采纳
             </button>
           </>
@@ -1520,7 +1531,9 @@ function Item({
         )}
         {/* 这一家还有两版以上待处理：末尾一颗弱一档的「舍弃全部」（作者 10-28：~~都不要~~），后端 `reject-versions`。 */}
         {deck !== undefined && deck.pendingCount >= 2 && (
-          <button type="button" data-reject-versions="" className={`${WEAK_CARD_BUTTON} ml-auto`} disabled={busy} title={autoTitle} onClick={stopRow(deck.rejectAll)}>
+          <button type="button" data-reject-versions="" className={`inline-flex items-center gap-1 ${WEAK_CARD_BUTTON} ml-auto`} disabled={busy} title={autoTitle} onClick={stopRow(deck.rejectAll)}>
+            {/* 垃圾箱同「放弃」「舍弃本版」（作者 11-05）。 */}
+            <Glyph name="trash" />
             舍弃全部
           </button>
         )}
@@ -1584,16 +1597,18 @@ function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: Wo
           type="button"
           aria-expanded={open}
           onClick={stopRow(() => setOpen(!open))}
-          className="text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+          className="inline-flex items-center gap-1 text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
         >
+          <Chevron open={open} className="!h-[1em] !w-[1em]" />
           {open ? "收起 AI 原稿" : "看 AI 原稿"}
         </button>
         <button
           type="button"
           disabled={actions.busyId !== null}
           onClick={stopRow(() => actions.resetToAi(item))}
-          className="text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149] disabled:opacity-40"
+          className="inline-flex items-center gap-1 text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149] disabled:opacity-40"
         >
+          <Glyph name="undo" />
           恢复 AI 原稿
         </button>
       </div>
@@ -1863,10 +1878,11 @@ function CardFrame({
               data-card-expand=""
               aria-expanded={open}
               onClick={stopRow(() => setOpen(!open))}
-              className={`text-[11px] underline decoration-[#d8cfc4] underline-offset-2 ${
+              className={`inline-flex items-center gap-0.5 text-[11px] underline decoration-[#d8cfc4] underline-offset-2 ${
                 faint ? "text-[#b3aba3]" : "text-[#9a8f84] hover:text-[#5a5149]"
               }`}
             >
+              <Chevron open={open} className="!h-[1em] !w-[1em]" />
               {open ? "收起" : "展开"}
             </button>
           </div>
@@ -1960,9 +1976,10 @@ function SettledItem({
           <button
             type="button"
             data-lineage="replaced-by"
-            className="text-[12px] text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+            className="inline-flex items-center gap-1 text-[12px] text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
             onClick={stopRow(() => reveal(replacedBy))}
           >
+            <Glyph name="jump" />
             看那一版
           </button>
         ) : undefined
@@ -2006,10 +2023,13 @@ function SettledItem({
               {(look === "revertible" || unreject) && (
                 <button
                   type="button"
-                  className={CARD_BUTTON}
+                  data-card-button="undo"
+                  className={CARD_ICON_BUTTON}
                   disabled={actions.busyId !== null}
                   onClick={stopRow(() => decideCard(actions.hands, item, { kind: "undo" }))}
                 >
+                  {/* 撤回同 live 胶囊上「撤销」那一颗（`undo`，作者 11-05）。 */}
+                  <Glyph name="undo" />
                   {deck !== undefined && item.status === "rejected" ? "放回待处理" : "撤回"}
                 </button>
               )}
@@ -2371,7 +2391,9 @@ function Refine({
           <Glyph name="reroll" />
           继续抽卡
         </button>
-        <button type="button" className={BUTTON} onClick={stopRow(refine.cancel)}>
+        <button type="button" className={`inline-flex items-center gap-1 ${BUTTON}`} onClick={stopRow(refine.cancel)}>
+          {/* 画的 ✕（同状态小标「已拒绝」那一笔）。~~字符 `close`（×）~~：字符会进按钮的字里。 */}
+          <Glyph name="statusRejected" />
           取消
         </button>
       </div>
@@ -2480,8 +2502,9 @@ function SameSpotSummary({
               data-card-expand=""
               aria-expanded={full}
               onClick={() => setFull(!full)}
-              className="text-[11px] text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+              className="inline-flex items-center gap-0.5 text-[11px] text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
             >
+              <Chevron open={full} className="!h-[1em] !w-[1em]" />
               {full ? "收起" : "展开"}
             </button>
           </div>
