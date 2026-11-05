@@ -1790,6 +1790,12 @@ export type Session = {
    */
   landAiAdoptions: (itemIds: readonly string[]) => void;
   /**
+   * **停下以后接一次书**（EXP-BATCH5 单 23 · R3，单子 order-fe-auto-stop）：作者点了停止，后端那一步 / 那一轮可能已经写了书、回包却没到这一头
+   * （全自动替身那一次被掐断、聊天停在 `decide_proposals` 写书那一下、重新挂上的对话里停下的那一轮）。`adopted` 是后端说已经写进书的那几条。
+   * 见 `StoppedLanding`。交回书接上了没有（没接是没读回来，或者 `always` 是假、这几条用不着接）。
+   */
+  landAfterStop: (adopted: readonly string[], how: StoppedLanding) => Promise<boolean>;
+  /**
    * 后端已经说了「采纳成了」、清单还没读到的那几条（AI 的 `decide_proposals` 结果、全自动替身回包里的 `result`）：接书**之前**先记进来，提议卡和 live 那一格
    * 当场照已采纳画（面板的 `adoptedAhead`）。~~接完书等清单重读~~：接书和重读之间那张卡还读成待处理、对着新书找不到它删掉的东西，闪一下「失败」（11-02 量过：
    * AI 20–135 ms、替身 31–169 ms；main 上没有——那时这两路是替它按卡上「应用」，有 `busyItem` 挡着）。只叠在还读成待处理的那几条上，读回来是别的就照读回来的；
@@ -1884,6 +1890,15 @@ export type HeldRemoved =
   | { of: "beat"; id: string; chapterLabel: string; title: string; saved: string; by: RemoteBy };
 
 /**
+ * `landAfterStop` 怎么接（单子 order-fe-auto-stop）：
+ * - `always`：一律接。全自动停下（stop 回了没回都接：回包已经发出去、前端掐断时还没收到的那一步不在 `adopted` 里，合同 `stop.adopted`）、
+ *   等不到后端答话的兜底那一下。假：同 `landAiAdoptions`，`adopted` 里有名单里的类（或者认不出是哪一类）才接——名单外的类书是这一头写的、已经在屏幕上。
+ * - `ahead`：`adopted` 先记成已采纳（`adoptedAhead`）再接。重新挂上时读回来的那几条是假：那几条可能早就撤回、又是待处理了，叠成已采纳就是撒谎。
+ * 接完叫一声「做了决定」（`changeDecisionCount`）：挂着的卡跟着重读清单——停下的那一步不经过工具结果，不叫的话卡一直是叠出来的那一份。
+ */
+export type StoppedLanding = { readonly always: boolean; readonly ahead: boolean };
+
+/**
  * 卡上「应用」名单里的那几类走的一趟（`openRemoteRun` → 逐条 `adoptRemote` → `closeRemoteRun`）：一起采纳 / 多选 ✓ / ✓✓ 逐条调后端，整本只在
  * 这一趟走完以后读一次（设计 5.3）；冻住的那几章到接完书才放开。
  */
@@ -1891,8 +1906,13 @@ export type RemoteRun = {
   /** 这一趟开始那一刻各章被动过几次：接书时比，往返途中作者又打过字的那几格不清（同 `landChapterRows`）。 */
   readonly since: { text: Record<string, number>; outline: Record<string, number> };
   readonly frozen: Set<string>;
-  /** 这一趟里后端写成了几条：一条都没有就不读书。 */
+  /** 这一趟里后端写成了几条：一条都没有、也没有回包丢了的（`lost`）就不读书。 */
   adopted: number;
+  /**
+   * 发出去了、回包没回来（连不上、换网、不是 2xx）的有没有（单子 order-fe-auto-stop 第 3 条）：后端可能已经写了书。收的时候照样接一次书——~~只看
+   * `adopted`~~：那一章删了、屏幕上还在，接着写保存回 404，等满宽限期挂失败横条。
+   */
+  lost: boolean;
 };
 
 /** `adoptRemote` 交回的：后端那一趟的回包；没发出去是 `WriteRefusal`（有改动没存上、那一章正冻着）；发了没回话是失败那一句。 */
@@ -8896,7 +8916,7 @@ function SessionState({
   const removedNow = (id: string): boolean => removedRemotelyRef.current.has(id);
 
   /** 见 `RemoteRun`。 */
-  const openRemoteRun = (): RemoteRun => ({ since: editMarks(), frozen: new Set(), adopted: 0 });
+  const openRemoteRun = (): RemoteRun => ({ since: editMarks(), frozen: new Set(), adopted: 0, lost: false });
 
   /**
    * 卡上「应用」名单里的一条（设计 4.1 第 1–3 步）：**先落定**（有改动没存上就不发，同发一句话之前那一道）→ **冻住这一条碰到的那几章**（`chapters`，
@@ -8923,15 +8943,22 @@ function SessionState({
       fresh.forEach((id) => run.frozen.add(id));
     }
     const answered = await adoptOnBackend([itemId], { [itemId]: seen }, batch);
-    if (!answered.ok) return { sent: false, failure: answered.failure.detail };
+    if (!answered.ok) {
+      // 发出去了、没回话（`sent: false` 而且不是被拒）：后端可能已经写了，`closeRemoteRun` 照样接一次书（`RemoteRun.lost`）。
+      run.lost = true;
+      return { sent: false, failure: answered.failure.detail };
+    }
     if (answered.value.results.some((one) => one.outcome === "adopted")) run.adopted += 1;
     return { sent: true, response: answered.value };
   };
 
-  /** 这一趟走完（`RemoteRun`）：后端写成过就接一次书（`landRemoteWork`），然后放开冻住的那几章。交回书接上了没有（没写成过算接上了）。 */
+  /**
+   * 这一趟走完（`RemoteRun`）：后端写成过、或者有一条回包丢了（`lost`），就接一次书（`landRemoteWork`），然后放开冻住的那几章。交回书接上了没有（没写成过、
+   * 也没丢过回包算接上了）。
+   */
   const closeRemoteRun = async (run: RemoteRun): Promise<boolean> => {
     try {
-      return run.adopted === 0 ? true : await landRemoteWork("author", run.since);
+      return run.adopted === 0 && !run.lost ? true : await landRemoteWork("author", run.since);
     } finally {
       thawChapters([...run.frozen]);
       run.frozen.clear();
@@ -8998,6 +9025,20 @@ function SessionState({
     // 先记成已采纳、再接书（`adoptedAhead`）：接书和清单重读之间那张卡不再读成待处理、对着新书判成「失败」。
     noteAdoptedAhead(ahead);
     void landRemoteWork("ai", settledMarksRef.current);
+  };
+
+  /** 见 `Session.landAfterStop` / `StoppedLanding`。叫到的那一刻取最新那一次渲染的接书那只手（停下以后的那一下可能隔着几十秒才到）。 */
+  const landAfterStop = (adopted: readonly string[], how: StoppedLanding): Promise<boolean> => {
+    const needed = how.always || adopted.some((itemId) => {
+      const kind = proposalOf(itemId)?.kind;
+      return kind === undefined || adoptsOnBackend(kind);
+    });
+    if (!needed) return Promise.resolve(false);
+    if (how.ahead) noteAdoptedAhead(adopted);
+    return landRemoteWorkRef.current("ai", settledMarksRef.current).then((landed) => {
+      setChangeDecisionCount((seen) => seen + 1);
+      return landed;
+    });
   };
 
   /**
@@ -9826,6 +9867,7 @@ function SessionState({
       closeRemoteRun,
       undoRemote,
       landAiAdoptions,
+      landAfterStop,
       adoptedAhead,
       exitWork: onExitWork ?? null,
       clearCardVersion,

@@ -81,12 +81,43 @@ export function adoptedByAi(messages: readonly { role?: unknown; content?: unkno
     for (const part of message.content as Part[]) {
       if (part.type !== "tool-call" || part.toolName !== DECIDE_TOOL || part.result === undefined) continue;
       if (typeof part.toolCallId !== "string" || part.toolCallId === "") continue;
-      const results = isRecord(part.result) ? part.result.results : undefined;
-      if (!Array.isArray(results)) continue;
-      const itemIds = results.flatMap((one) =>
-        isRecord(one) && one.outcome === "adopted" && typeof one.item_id === "string" ? [one.item_id] : [],
-      );
+      const itemIds = adoptedOfDecideResult(part.result);
       if (itemIds.length > 0) found.push({ callId: part.toolCallId, itemIds });
+    }
+  }
+  return found;
+}
+
+/** 一次 `decide_proposals` 的结果（`{results: [{item_id, outcome, …}]}`，后端 `_decided`）里采纳成了的那几条，按先后。认不出是 `[]`。 */
+export function adoptedOfDecideResult(result: unknown): string[] {
+  const results = isRecord(result) ? result.results : undefined;
+  if (!Array.isArray(results)) return [];
+  return results.flatMap((one) => (isRecord(one) && one.outcome === "adopted" && typeof one.item_id === "string" ? [one.item_id] : []));
+}
+
+/**
+ * 读回来的那几轮里，**停下了的那几轮**（`ended: "stopped"`）AI 采纳成了的条目（单子 order-fe-auto-stop 第 2 条「重新挂上」）。
+ *
+ * 作者点「停止回复」恰好落在 `decide_proposals` 写书那一下：书照样写完，那一次的结果是这一轮停下以后才补记进来的（后端 `record_late`），流里没到前端。
+ * 这一格要是那时候已经卸了（换了一条对话），等这一轮收完的那一下（`settled`）在这一格里没人接；重新挂上时读回来的那几轮里有它，**不能当历史**。
+ * 后端说这一轮是停下的、结果里有采纳成了的，就交出去再接一次书——接过的再接一次是空跑（三方合并认得出后端没动过），漏接的那一章这一下就没了。
+ * 没停下的那几轮照旧是历史：结果当时就流到了前端，那时候接过了。
+ */
+export function adoptedInStoppedRounds(
+  rounds: readonly { readonly stopped?: boolean; readonly tools: readonly { readonly name: string; readonly result: string | null }[] }[],
+): string[] {
+  const found: string[] = [];
+  for (const round of rounds) {
+    if (round.stopped !== true) continue;
+    for (const tool of round.tools) {
+      if (tool.name !== DECIDE_TOOL || tool.result === null) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(tool.result);
+      } catch {
+        continue;
+      }
+      for (const itemId of adoptedOfDecideResult(parsed)) if (!found.includes(itemId)) found.push(itemId);
     }
   }
   return found;
