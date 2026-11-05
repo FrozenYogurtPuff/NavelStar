@@ -5,6 +5,10 @@
 （记下提议的 item id），停掉 / 出错回 `pending`（记下那句话）；作者放弃是 `discarded`。只有 `pending` 的能改、能批、能放弃。放弃了的能撤回
 （`restore`：`discarded` → `pending`，版本号不变；作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）。
 
+「正在写」只在这个进程里有一轮真在写它的时候才算数（EXP-BATCH2 单 6 · M6）：~~只有这一轮自己改得回去~~——程序在正文模型写的时候退出，重开后它永远
+「正在写」，改、放弃、批准、加入提议列表全 409。现在开写那一下在进程里占住（`_claim`），读、改这条对话的交接单之前先看一眼（`_heal`）：没人在写
+的回到待批准，带一句 `EXITED_WHILE_WRITING`。
+
 接口给的那一份（`view`）：`{id, threadId, version, editedBy, status, createdRoundId, updatedRoundId, handoff, proposalItemId, lastError, approvedBy,
 unrecordedProse}`，`handoff` 是交接单那几格（`write_prose` / `draft_handoff` 的参数名，snake_case 原样），`lastError` 是 `{message}` 或 `None`。作者的原话不进
 接口：只给交接包用（`author_words`）。存着的那一份还多一格后端自己加的留底（`TARGET_TEXT`：起草、改「写在哪」那一刻目标那几段的原文，单子
@@ -19,6 +23,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +37,16 @@ WRITING = "writing"
 WRITTEN = "written"
 DISCARDED = "discarded"
 STATUS_WORDS = {PENDING: "待批准", WRITING: "正在写", WRITTEN: "已经写成", DISCARDED: "作者放弃了"}
+# 「正在写」可写它的那一轮已经不在了（程序在正文模型写的时候退出：关便携版、自动升级重启、开发时 8000 重载）：回到待批准时记的那一句
+# （EXP-BATCH2 单 6 · M6，`lastError.message`，卡上「没写成」那一行照它）。同 agent 的 `ROUND_ENDED_WRITING` 那一句的说法。
+EXITED_WHILE_WRITING = "上次写的时候程序退出了，这一段没加入提议列表。"
+
+# 这个进程里真在写的那几张（「正在写」的主人）：开写、加入提议列表那一下占住（`_claim`，提交之前就占），写成、回到待批准时放开（`_release`）。
+# 库里「正在写」、这里没有的那一张就是写它的那一轮已经不在了——进程重启过（这里是空的），或者那一轮收完却没把它放回去——读、改的时候
+# 回到待批准（`_heal`）。只记在内存里，同 `collab.running_rounds`：便携版、开发版都是单进程；同一本书被两个进程同时开着时，另一个进程
+# 那一张会被这一个当成没人在写（单人用的程序，不防）。
+_claims_lock = threading.Lock()
+_claims: set[tuple[str, str]] = set()
 # 交接单里后端自己加的那一格（`writer.target_text`）：不是模型给的参数，`view` 不给接口。
 TARGET_TEXT = "target_text"
 
@@ -50,6 +65,40 @@ class HandoffConflict(Exception):
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _claim_key(package: str | Path, handoff_id: str) -> tuple[str, str]:
+    return (str(Path(package).expanduser().resolve()), handoff_id)
+
+
+def _claim(package: str | Path, handoff_id: str) -> None:
+    with _claims_lock:
+        _claims.add(_claim_key(package, handoff_id))
+
+
+def _release(package: str | Path, handoff_id: str) -> None:
+    with _claims_lock:
+        _claims.discard(_claim_key(package, handoff_id))
+
+
+def being_written(package: str | Path, handoff_id: str) -> bool:
+    """这个进程里有一轮（或一次「加入提议列表」）正在写这一张。"""
+    with _claims_lock:
+        return _claim_key(package, handoff_id) in _claims
+
+
+def _heal(conn: sqlite3.Connection, package: str | Path, thread_id: str) -> None:
+    """这条对话里「正在写」、可这个进程里没人在写的交接单（写它的那一轮已经不在了）：回到待批准，记下 `EXITED_WHILE_WRITING`，`approved_by`
+    清掉（同 `back_to_pending`）；没加入提议列表的正文照留。自己一个小事务、当场提交。真在写的那一张（另一个标签页那一轮还在跑）不动。"""
+    stale = [row["id"] for row in conn.execute("SELECT id FROM handoff WHERE thread_id=? AND status=?", (thread_id, WRITING))
+             if not being_written(package, row["id"])]
+    if not stale:
+        return
+    conn.execute(
+        f"UPDATE handoff SET status=?, last_error=?, approved_by=NULL, updated_at=? WHERE status=? AND id IN ({','.join('?' for _ in stale)})",
+        (PENDING, EXITED_WHILE_WRITING, _now(), WRITING, *stale),
+    )
+    conn.commit()
 
 
 def _view(row: sqlite3.Row) -> dict[str, Any]:
@@ -90,12 +139,14 @@ def _with_words(row: sqlite3.Row | None, round_id: str, kind: str, text: str) ->
 def list_handoffs(package: str | Path, thread_id: str) -> list[dict[str, Any]]:
     """这条对话的全部交接单，按起草的先后。"""
     with closed_after(_connect(package)) as conn:
+        _heal(conn, package, thread_id)
         rows = conn.execute("SELECT * FROM handoff WHERE thread_id=? ORDER BY created_at, rowid", (thread_id,)).fetchall()
     return [_view(row) for row in rows]
 
 
 def get_handoff(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, Any]:
     with closed_after(_connect(package)) as conn:
+        _heal(conn, package, thread_id)
         return _view(_row(conn, thread_id, handoff_id))
 
 
@@ -117,6 +168,7 @@ def draft(package: str | Path, thread_id: str, round_id: str, handoff: Mapping[s
     body = json.dumps(dict(handoff), ensure_ascii=False)
     now = _now()
     with closed_after(_connect(package)) as conn:
+        _heal(conn, package, thread_id)
         conn.execute("BEGIN IMMEDIATE")
         if handoff_id is None:
             new_id = new_ulid()
@@ -143,6 +195,7 @@ def draft(package: str | Path, thread_id: str, round_id: str, handoff: Mapping[s
 def author_edit(package: str | Path, thread_id: str, handoff_id: str, version: int, handoff: Mapping[str, Any]) -> dict[str, Any]:
     """作者改（`PATCH`）：整份替换。`version` 不是现在那一版、或者它已经不是待批准的了 → `HandoffConflict`（409，带上现在那一份）。"""
     with closed_after(_connect(package)) as conn:
+        _heal(conn, package, thread_id)
         conn.execute("BEGIN IMMEDIATE")
         row = _row(conn, thread_id, handoff_id)
         if row["status"] != PENDING:
@@ -163,6 +216,7 @@ def discard(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, A
     ~~写好了、没加入提议列表的那一份正文跟着清空~~（10-28 那一单定的「不要了就清空」）：作者 10-28「交接单放弃后，应该支持撤回」，清了就撤不回来，
     所以照留——撤回（`restore`）以后正文还在，「加入提议列表」照样能用。"""
     with closed_after(_connect(package)) as conn:
+        _heal(conn, package, thread_id)
         conn.execute("BEGIN IMMEDIATE")
         row = _row(conn, thread_id, handoff_id)
         if row["status"] != PENDING:
@@ -176,6 +230,7 @@ def restore(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, A
     """作者撤回放弃（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：放弃了 → 待批准，版本号不变，交接单那几格、上一次没写成的那句话、
     写好了没加入提议列表的正文都照原样（放弃本来就不动它们）。不是放弃了的 → `HandoffConflict`（409，带上现在那一份）。"""
     with closed_after(_connect(package)) as conn:
+        _heal(conn, package, thread_id)
         conn.execute("BEGIN IMMEDIATE")
         row = _row(conn, thread_id, handoff_id)
         if row["status"] != DISCARDED:
@@ -191,6 +246,7 @@ def start_writing(package: str | Path, thread_id: str, handoff_id: str, version:
     `HandoffConflict`（那句话就是这一轮开场里告诉对话模型的为什么）。`approved_by`：谁让它开写的（author / continuous / auto），没写成回到
     待批准时清掉（`back_to_pending`）。"""
     with closed_after(_connect(package)) as conn:
+        _heal(conn, package, thread_id)
         conn.execute("BEGIN IMMEDIATE")
         row = _row(conn, thread_id, handoff_id)
         if row["status"] != PENDING:
@@ -201,16 +257,25 @@ def start_writing(package: str | Path, thread_id: str, handoff_id: str, version:
             "UPDATE handoff SET status=?, author_words_json=?, last_error=NULL, approved_by=?, updated_at=? WHERE id=?",
             (WRITING, _with_words(row, round_id, "approve", words), approved_by, _now(), handoff_id),
         )
-        conn.commit()
+        # 提交之前就占住：提交和占住之间那一下别人来读，看到的「正在写」不能被当成没人在写（`_heal`）。
+        _claim(package, handoff_id)
+        try:
+            conn.commit()
+        except BaseException:
+            _release(package, handoff_id)
+            raise
         return _view(_row(conn, thread_id, handoff_id))
 
 
 def finish_writing(package: str | Path, handoff_id: str, item_id: str) -> None:
     """写成了：记成提议的那一条（`proposal_item_id`）。没加入提议列表的那一份正文（有的话）跟着清空——清空只剩这一处（作者 10-28 起放弃不清）。"""
-    with closed_after(_connect(package)) as conn:
-        conn.execute("UPDATE handoff SET status=?, proposal_item_id=?, last_error=NULL, unrecorded_prose=NULL, updated_at=? "
-                     "WHERE id=? AND status=?", (WRITTEN, item_id, _now(), handoff_id, WRITING))
-        conn.commit()
+    try:
+        with closed_after(_connect(package)) as conn:
+            conn.execute("UPDATE handoff SET status=?, proposal_item_id=?, last_error=NULL, unrecorded_prose=NULL, updated_at=? "
+                         "WHERE id=? AND status=?", (WRITTEN, item_id, _now(), handoff_id, WRITING))
+            conn.commit()
+    finally:
+        _release(package, handoff_id)
 
 
 def back_to_pending(package: str | Path, handoff_id: str, message: str, prose: str | None = None) -> None:
@@ -218,10 +283,13 @@ def back_to_pending(package: str | Path, handoff_id: str, message: str, prose: s
 
     `prose`：正文模型写好了、加入提议列表失败的那一份，留在交接单上（`unrecorded_prose`）。不给（服务商出错、停掉……这一次没写出来）就不动原来留着的那一份：
     上一次写好没加进去的正文，这一次重写没写成，照旧留着。"""
-    with closed_after(_connect(package)) as conn:
-        conn.execute("UPDATE handoff SET status=?, last_error=?, approved_by=NULL, unrecorded_prose=COALESCE(?, unrecorded_prose), "
-                     "updated_at=? WHERE id=? AND status=?", (PENDING, message, prose, _now(), handoff_id, WRITING))
-        conn.commit()
+    try:
+        with closed_after(_connect(package)) as conn:
+            conn.execute("UPDATE handoff SET status=?, last_error=?, approved_by=NULL, unrecorded_prose=COALESCE(?, unrecorded_prose), "
+                         "updated_at=? WHERE id=? AND status=?", (PENDING, message, prose, _now(), handoff_id, WRITING))
+            conn.commit()
+    finally:
+        _release(package, handoff_id)
 
 
 def start_recording(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, Any]:
@@ -229,6 +297,7 @@ def start_recording(package: str | Path, thread_id: str, handoff_id: str) -> dic
     只加一条），交回那一份；不行抛 `HandoffNotFound` / `HandoffConflict`（那一句前端原样印给作者）。加成了 `finish_writing`，加不进去
     `back_to_pending`（正文照留）。放弃了的先撤回（`restore`）才能加。"""
     with closed_after(_connect(package)) as conn:
+        _heal(conn, package, thread_id)
         conn.execute("BEGIN IMMEDIATE")
         row = _row(conn, thread_id, handoff_id)
         if row["status"] != PENDING:
@@ -236,5 +305,10 @@ def start_recording(package: str | Path, thread_id: str, handoff_id: str) -> dic
         if row["unrecorded_prose"] is None:
             raise HandoffConflict("这张交接单上没有写好了、没加入提议列表的内容", _view(row))
         conn.execute("UPDATE handoff SET status=?, updated_at=? WHERE id=?", (WRITING, _now(), handoff_id))
-        conn.commit()
+        _claim(package, handoff_id)
+        try:
+            conn.commit()
+        except BaseException:
+            _release(package, handoff_id)
+            raise
         return _view(_row(conn, thread_id, handoff_id))

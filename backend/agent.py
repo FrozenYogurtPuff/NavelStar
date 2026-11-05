@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
+from starlette.responses import StreamingResponse
 
 if TYPE_CHECKING:
     from pydantic_ai import RunContext
@@ -3885,7 +3886,20 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
 
 
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
-                  focus: dict[str, Any]) -> Any:
+                   focus: dict[str, Any]) -> Any:
+    """`POST /agent/chat` 的一轮（`_dispatch`）。作者批准的那一张在开场里已经改成正在写（`_approve`）、还没交到管它的那一段（`mark_round_running`
+    之后的 `settle_approval`）之前出了错：回到待批准（EXP-BATCH2 单 6 · M6），不留一张这个进程里没人在写、却占着「正在写」的交接单。"""
+    unsettled: list[str] = []
+    try:
+        return await _dispatch(request, package, thread_id=thread_id, now_time_id=now_time_id, focus=focus, unsettled=unsettled)
+    except BaseException:
+        for handoff_id in unsettled:
+            back_to_pending(package, handoff_id, ROUND_ENDED_WRITING)
+        raise
+
+
+async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
+                    focus: dict[str, Any], unsettled: list[str]) -> Any:
     from fastapi import HTTPException
     from starlette.requests import Request
 
@@ -4014,6 +4028,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     approval_line: str | None = None
     if approve_ask is not None:
         deps.approval, approval_line = _approve(package, thread_id, round_id, approve_ask, user_message, global_lock, model, selection)
+        if deps.approval is not None:
+            # 从这里到下面管 `settle_approval` 的那一段之间出了错，由 `dispatch` 放回待批准。
+            unsettled.append(deps.approval.handoff_id)
     # 这条对话里还待批准的交接单，原样给对话模型看（作者 10-26 再改：作者改过的字一个不差）。
     pending_line = pending_text(list_handoffs(package, thread_id), work)
     focus_line = _focus_line(focus, work)
@@ -4136,6 +4153,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
     # 提议却已经一条条写进库了。
     mark_round_running(package, thread_id, round_id)
+    # 从这里起批准的那一张归 `settle_approval` 管（下面的 except、`finish`），`dispatch` 不再替它放回。
+    unsettled.clear()
     try:
         with derived_from_item(derived_item_id), round_mode(mode):
             # 不传 `allowed_content_types`：pydantic-ai 2.44 起默认只收 `application/json`、别的回 415，挡的是跨站页面能发的「简单请求」
@@ -4161,6 +4180,17 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         settle_approval()
         clear_round_running(package, thread_id, round_id)
         return response
+    finished = False
+
+    def finish() -> None:
+        # 这一轮收尾（一轮只收一次）：批准的那一张还在「正在写」就放回待批准、这一轮划掉。生成器自己的 finally 存完调它；生成器没开始跑、或者停在
+        # `yield` 上没人关的，由回包那一层（`_ClosingStreamingResponse`）调。
+        nonlocal finished
+        if finished:
+            return
+        finished = True
+        settle_approval()
+        clear_round_running(package, thread_id, round_id)
 
     async def scoped_body():
         # 一轮中途断掉（工具抛异常、模型报错、连接断）时 on_complete 不来。~~原来这里存 `[]`~~：清单里
@@ -4198,9 +4228,84 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                         elif calls or partial:
                             persist_round(partial, calls, ended="failed")
                 finally:
-                    settle_approval()
                     # 存完（或这一轮什么都没留下）才算跑完：先划掉的话，「存」之前那一拍删整条对话，存下来又把它建回去。
-                    clear_round_running(package, thread_id, round_id)
+                    finish()
 
+    if isinstance(response, StreamingResponse):
+        return _ClosingStreamingResponse(response, scoped_body(), finish)
     response.body_iterator = scoped_body()  # type: ignore[attr-defined]
     return response
+
+
+class _ClosingStreamingResponse(StreamingResponse):
+    """一轮的回包（EXP-BATCH2 单 6 · M6）：发完、或者发到一半被掐断，这一轮都当场收尾（`finish`，一轮只收一次）。
+
+    ~~只靠生成器自己的 finally~~：作者点了批准马上停止 / 刷新，Starlette 发现客户端走了，取消发回包的那一下（uvicorn h11 报 2.3，`listen_for_disconnect`）。
+    取消落在生成器停在 `yield` 上的时候，没人关它，要等约 110 秒垃圾回收才收尾——这一阵这一轮一直「在跑」（删对话 409、下一轮多等 10 秒、导入数据
+    被拒）、批准的那一张一直「正在写」；还没开始跑就被取消的，它的 finally 根本不会跑。
+
+    ~~在这一层直接 `aclose()` 那个生成器~~：它在 Starlette 发回包的那个子任务里跑，里面几个 `with`（`capture_run_messages`、`round_mode`……）
+    在那个任务的 Context 里 set 了 contextvar，换个任务去关，reset 时 ValueError（11-05 头一遍就红在这里）；pydantic-ai 一轮底下还有 anyio 的
+    TaskGroup 跨着 yield，也认任务。所以生成器从头到尾在一个专门的任务里跑（`_pump`）：Starlette 要一块，它才往下拉一块（`_asks` → `_answers`，
+    不多拉）；停下的时候取消这个任务，生成器在它自己的任务里关掉、存这一轮，那个任务最后收尾（`finish`）。这一层只负责取消它（`_stop_pump`）；
+    生成器还没开始跑（Starlette 一块都没要）的，这一层直接收尾。状态码、头照 pydantic-ai 那一份原样。"""
+
+    def __init__(self, inner: StreamingResponse, body: Any, finish: Callable[[], None]) -> None:
+        super().__init__(self._relay(), status_code=inner.status_code, background=inner.background)
+        self.raw_headers = list(inner.raw_headers)
+        self._body = body
+        self._finish = finish
+        self._pump: asyncio.Task[None] | None = None
+        self._asks: asyncio.Queue[None] = asyncio.Queue()
+        self._answers: asyncio.Queue[tuple[bool, Any]] = asyncio.Queue()
+
+    async def _drain(self) -> None:
+        """专门的那个任务：照 Starlette 要的一块一块往下拉；拉完、出错、被取消，都在这个任务里把生成器关掉、收尾。"""
+        try:
+            while True:
+                await self._asks.get()
+                try:
+                    chunk = await self._body.__anext__()
+                except StopAsyncIteration:
+                    self._answers.put_nowait((False, None))
+                    return
+                except Exception as exc:  # noqa: BLE001 —— 生成器抛什么都原样交回给读回包的那一边（`_relay` 在那边抛），同它直接读的时候
+                    self._answers.put_nowait((False, exc))
+                    return
+                self._answers.put_nowait((True, chunk))
+        finally:
+            await self._body.aclose()
+            self._finish()
+
+    async def _relay(self) -> Any:
+        """Starlette 读的那一个：每要一块就让专门的那个任务拉一块。被取消、被关掉，先让那个任务收完。"""
+        self._pump = asyncio.ensure_future(self._drain())
+        try:
+            while True:
+                self._asks.put_nowait(None)
+                more, value = await self._answers.get()
+                if not more:
+                    if value is not None:
+                        raise value
+                    return
+                yield value
+        finally:
+            await self._stop_pump()
+
+    async def _stop_pump(self) -> None:
+        pump = self._pump
+        if pump is None:
+            # 生成器没开始跑：没有要存的，直接收尾。
+            self._finish()
+            return
+        if not pump.done():
+            pump.cancel()
+            # 能等就等它收完（测试里直接读 `body_iterator` 那一路：停下那一刻这一轮就已经存好）。中间件的任务组取消这一层时，这一下会被再取消一次、
+            # 不等就走——不要紧：那个任务不在这个任务组里，自己照样关生成器、存这一轮、收尾。
+            await asyncio.wait({pump})
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._stop_pump()
