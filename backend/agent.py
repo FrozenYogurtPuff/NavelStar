@@ -4328,6 +4328,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         finished = True
         settle_approval()
         # 作者停下时还有一笔在线程里写书（`decide_proposals`，`AgentDeps.hold`）：那一笔写完、补记进这一轮才划掉（单子 order-be-auto-stop）。
+        # 交接单不等它：批准的那一张当场放回待批准（上面那一句）。
         deps.after_writes(lambda: clear_round_running(package, thread_id, round_id))
 
     async def scoped_body():
