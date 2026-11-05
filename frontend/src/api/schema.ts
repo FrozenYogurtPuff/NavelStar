@@ -2372,6 +2372,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/time-nodes/{node_id}/location-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Time Node Location Impact */
+        get: operations["get_time_node_location_impact_time_nodes__node_id__location_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/time-nodes/{node_id}/dissolve": {
         parameters: {
             query?: never;
@@ -3340,6 +3357,21 @@ export interface components {
              * @description Number of card snapshots that would become inactive outside the proposed existence range.
              */
             snapshotsOutsideRange: number;
+        };
+        /**
+         * CardExistenceInvertedRefusal
+         * @description `PUT /time-nodes/{node_id}/location` 的 409：会颠倒的卡没被 `confirmInverted` 全盖住，书不动。`detail` 是给作者看的那一句。
+         */
+        CardExistenceInvertedRefusal: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "card_existence_inverts";
+            /** Detail */
+            detail: string;
+            /** Cards */
+            cards: components["schemas"]["InvertedCard"][];
         };
         /** CardExistencePatch */
         CardExistencePatch: {
@@ -4466,6 +4498,21 @@ export interface components {
             title: string;
             /** Paragraphno */
             paragraphNo: number;
+        };
+        /**
+         * InvertedCard
+         * @description 挪了以后在场区间会颠倒的一张卡（EXP-BATCH3 单 10 · T6）：`title` 是屏幕上的名字（关系卡是「A → B」/「A — B」）。
+         */
+        InvertedCard: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "concept" | "relation";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /**
          * LedgerChapter
@@ -5904,6 +5951,16 @@ export interface components {
             parentId: string | null;
             /** Orderedsiblingids */
             orderedSiblingIds: string[];
+            /** Confirminverted */
+            confirmInverted?: string[] | null;
+        };
+        /**
+         * TimeNodeLocationImpact
+         * @description `GET /time-nodes/{node_id}/location-impact`：照这一份最终先后挪以后在场区间会颠倒的卡，不会颠倒是空的。
+         */
+        TimeNodeLocationImpact: {
+            /** Invertedcards */
+            invertedCards: components["schemas"]["InvertedCard"][];
         };
         /** TimeNodePatch */
         TimeNodePatch: {
@@ -11625,6 +11682,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardExistenceInvertedRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_time_node_location_impact_time_nodes__node_id__location_impact_get: {
+        parameters: {
+            query: {
+                orderedSiblingIds: string[];
+                parentId?: string | null;
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimeNodeLocationImpact"];
                 };
             };
             /** @description Validation Error */

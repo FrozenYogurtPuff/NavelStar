@@ -206,6 +206,7 @@ from .response_models import (
     CardCategoryDeleted,
     CardCategoryFieldsImpact,
     CardExistenceImpact,
+    CardExistenceInvertedRefusal,
     CascadeDeletionResponse,
     ChangeItemView,
     ChangeSetView,
@@ -250,6 +251,7 @@ from .response_models import (
     StoryLineDeleteImpact,
     StoryLineFieldsImpact,
     TextRefDeletionResponse,
+    TimeNodeLocationImpact,
     TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
@@ -296,6 +298,7 @@ from .storage import (
     package_schema_version,
 )
 from .timeline import (
+    CardExistenceInverted,
     DuplicateTimeNodeError,
     TimeNodeConstraintError,
     TimeNodeNotFoundError,
@@ -303,6 +306,7 @@ from .timeline import (
     create_time_node,
     delete_time_node,
     dissolve_folder,
+    location_impact,
     regroup_folder,
     relocate_time_node,
     time_node_impact,
@@ -428,6 +432,9 @@ class ChapterLocation(StrictRequest):
 class TimeNodeLocation(StrictRequest):
     parentId: str | None
     orderedSiblingIds: list[str]
+    # 作者确认过、挪了以后在场区间会颠倒的那几张卡的 id（EXP-BATCH3 单 10 · T6，`GET …/location-impact` / 409 点名的那几张）：会颠倒的没被它
+    # 全盖住就 409、书不动。不带 = 一张都没确认（老前端、AI / 替身替作者按的那只手一律不带）。
+    confirmInverted: list[str] | None = None
 
 
 class TimeNodeRegroup(StrictRequest):
@@ -3198,15 +3205,37 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             selected_package(package), node_id, title=body.title, description=body.description
         )
 
-    @app.put("/time-nodes/{node_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
+    # 挪时间点会让设定卡的在场区间颠倒（EXP-BATCH3 单 10 · T6）：会颠倒、作者没确认（`confirmInverted` 没盖住）的，409 `card_existence_inverts`
+    # 带那几张卡，书不动；挪之前前端先问 `GET …/location-impact`。
+    @app.put(
+        "/time-nodes/{node_id}/location", response_model=None,
+        responses={200: {"model": RevisionResponse}, 409: {"model": CardExistenceInvertedRefusal}},
+    )
     def put_time_node_location(
         node_id: str, body: TimeNodeLocation, package: str | None = None
-    ) -> dict[str, int]:
-        return relocate_time_node(
-            selected_package(package),
-            node_id,
-            parent_id=body.parentId,
-            ordered_sibling_ids=body.orderedSiblingIds,
+    ) -> Any:
+        try:
+            return relocate_time_node(
+                selected_package(package),
+                node_id,
+                parent_id=body.parentId,
+                ordered_sibling_ids=body.orderedSiblingIds,
+                confirm_inverted=body.confirmInverted,
+            )
+        except CardExistenceInverted as exc:
+            return JSONResponse(status_code=409, content={"error": "card_existence_inverts", "detail": str(exc), "cards": exc.cards})
+
+    # 照这一份最终先后（同 `PUT …/location` 的两格）挪以后，在场区间会颠倒的那几张卡（EXP-BATCH3 单 10 · T6，照 `…/existence-impact` 那一种只问
+    # 不写）：前端挪之前问，有就弹确认，作者确认了才带 `confirmInverted` 去挪。`parentId` 不带 = 最上层。
+    @app.get(
+        "/time-nodes/{node_id}/location-impact", response_model=None,
+        responses={200: {"model": TimeNodeLocationImpact}},
+    )
+    def get_time_node_location_impact(
+        node_id: str, orderedSiblingIds: Annotated[list[str], Query()], parentId: str | None = None, package: str | None = None,
+    ) -> dict[str, Any]:
+        return location_impact(
+            selected_package(package), node_id, parent_id=parentId, ordered_sibling_ids=orderedSiblingIds,
         )
 
     @app.post("/time-nodes/{node_id}/dissolve", response_model=None, responses={200: {"model": RevisionResponse}})

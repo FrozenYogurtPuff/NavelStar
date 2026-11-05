@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -49,6 +49,22 @@ class TimeNodeNotFoundError(PackageError):
 
 class TimeNodeConstraintError(PackageError):
     """The request violates a time-node domain invariant."""
+
+
+# 挪时间点会让设定卡的在场区间颠倒（EXP-BATCH3 单 10 · T6）：409 `card_existence_inverts` 的那一句（{names} 是那几张卡，屏幕上的名字）。
+INVERTED_DETAIL = "挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：{names}。要挪先确认。"
+# 作者确认以后那几张卡的在场区间怎么办：作者还没定（CONTROL 11-05 去问，选项见合同 `timeMove.afterConfirm.options`），定了改这一格、合同跟着改。
+# ~~照 `card_existence_impact` 那一套确认了就照写~~：那一套不动区间，照做以后仍然颠倒（卡任何时刻都不出场、原样再存被拒），单子要停下来问。
+INVERTED_AFTER_CONFIRM = "undecided"
+
+
+class CardExistenceInverted(PackageError):
+    """挪这个时间点会让几张卡的在场区间颠倒（登场时间排到退场时间后面），作者没确认它们（`confirm_inverted` 没盖住）：书不动，接口回 409
+    `card_existence_inverts`，带那几张卡（`cards`：`[{kind, id, title}]`）。"""
+
+    def __init__(self, cards: list[dict[str, str]]) -> None:
+        super().__init__(INVERTED_DETAIL.format(names="、".join(f"「{card['title']}」" for card in cards)))
+        self.cards = cards
 
 
 class TimeNodeRegroupMismatch(PackageError):
@@ -179,14 +195,32 @@ def update_time_node(
     return {"revision": revision}
 
 
+def location_impact(
+    package_path: str | Path,
+    node_id: str,
+    *,
+    parent_id: str | None,
+    ordered_sibling_ids: list[str],
+) -> dict[str, list[dict[str, str]]]:
+    """照这一份最终先后挪这个时间点以后，在场区间会颠倒的那几张卡（`GET /time-nodes/{id}/location-impact`，EXP-BATCH3 单 10 · T6）：
+    `{invertedCards: [{kind, id, title}]}`，不会颠倒的是空的。只问、不写。
+
+    接口那一笔（STRUCT IFACE）：形状定死，还不算（恒为空）；整活接上。"""
+    return {"invertedCards": []}
+
+
 def relocate_time_node(
     package_path: str | Path,
     node_id: str,
     *,
     parent_id: str | None,
     ordered_sibling_ids: list[str],
+    confirm_inverted: Sequence[str] | None = None,
 ) -> dict[str, int]:
-    """Move a node using the target sibling group's complete final order."""
+    """Move a node using the target sibling group's complete final order.
+
+    `confirm_inverted`：作者确认过、挪了以后在场区间会颠倒的那几张卡的 id（EXP-BATCH3 单 10 · T6）。会颠倒的卡没被它全盖住就不挪、抛
+    `CardExistenceInverted`（接口那一笔：还不查，整活接上）。"""
     if len(ordered_sibling_ids) != len(set(ordered_sibling_ids)):
         raise TimeNodeConstraintError("ordered sibling ids must be unique")
     with _write_package(package_path) as conn:

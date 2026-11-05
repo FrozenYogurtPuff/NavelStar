@@ -690,6 +690,18 @@ def merge_chapters(package_path: str, chapter_ids: list[str], keep_id: str) -> d
         return {"revision": revision, "before": before, "after": after}
 
 
+def chapter_merge_plan(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
+    """合章的计划和给预览的那几格，同一份（EXP-BATCH4 P3）：`{after, droppedTimePoints}`。`after` 是合完的结构（`merge_chapters` 照它写、写完
+    拿它比，所以只有结构那几格）；`droppedTimePoints` 是会去掉的钉的时间点——不保留的那几章钉着、和保留那一章不一样的那几个（保留那一章没钉的，
+    别的章钉的也算去掉），`[{chapterId, timePointId}]`，按章的先后。提议的预览（`propose_chapter_merge` 的 `preview`）照它放。"""
+    after = plan_chapter_merge(structure, chapter_ids, keep_id)
+    kept_time = after["chapters"][0]["timePointId"]
+    dropped = [{"chapterId": row["id"], "timePointId": row["timePointId"]}
+               for row in _selected(structure["chapters"], chapter_ids, "chapter")
+               if row["id"] != keep_id and row["timePointId"] is not None and row["timePointId"] != kept_time]
+    return {"after": after, "droppedTimePoints": dropped}
+
+
 def plan_chapter_merge(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
     if len(chapter_ids) < 2:
         raise StructureRuleError("too_few")

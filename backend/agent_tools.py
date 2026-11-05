@@ -55,9 +55,9 @@ from .manuscript_structure import (
     StructureRuleError,
     capture_beat_structure,
     capture_chapter_structure,
+    chapter_merge_plan,
     plan_beat_merge,
     plan_beat_split,
-    plan_chapter_merge,
     plan_chapter_split,
     utf16_len,
 )
@@ -2588,12 +2588,14 @@ def propose_chapter_merge(package: str, thread_id: str, round_id: str, chapter_i
     conn = connect(package)
     try:
         before = capture_chapter_structure(conn, chapter_ids)
-        after = plan_chapter_merge(before, chapter_ids, keep_chapter_id)
+        planned = chapter_merge_plan(before, chapter_ids, keep_chapter_id)
     except (StructureRuleError, NotFoundError) as exc:
         raise _merge_error(exc) from None
     finally:
         conn.close()
-    payload = {"chapterIds": chapter_ids, "keepChapterId": keep_chapter_id, "preview": {"before": before, "after": after}}
+    # 预览多一格会去掉的钉的时间点（EXP-BATCH4 P3，卡上写明去掉哪一个；合同 contracts/structure-ops.json）。这一格出现之前记下的老提议没有它。
+    payload = {"chapterIds": chapter_ids, "keepChapterId": keep_chapter_id,
+               "preview": {"before": before, "after": planned["after"], "droppedTimePoints": planned["droppedTimePoints"]}}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.merge", target={"chapterIds": chapter_ids}, payload=payload, rationale=rationale, base=before)
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 

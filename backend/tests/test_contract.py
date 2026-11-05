@@ -328,6 +328,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/time-nodes"): ("RevisionResponse", {"revision"}),
         ("patch", "/time-nodes/{node_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/time-nodes/{node_id}/location"): ("RevisionResponse", {"revision"}),
+        # 挪以后在场区间会颠倒的卡（单子 order-be-structure-ops，T6）：挪之前前端问这一条。
+        ("get", "/time-nodes/{node_id}/location-impact"): ("TimeNodeLocationImpact", {"invertedCards"}),
         ("post", "/time-nodes/{node_id}/dissolve"): ("RevisionResponse", {"revision"}),
         # 解散的反过来（H 单，10-15）：撤回 AI 提议的「解散分组」，一个事务把分组照原样放回去。
         ("post", "/time-nodes/{node_id}/regroup"): ("RevisionResponse", {"revision"}),
