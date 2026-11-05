@@ -98,12 +98,16 @@ def rule_entry(rule: Mapping[str, Any], rule_scopes: Sequence[str] | None) -> di
     }
 
 
-def attached_rules(rules: Iterable[Mapping[str, Any]], scope: str, rule_scopes: Sequence[str] | None) -> list[Mapping[str, Any]]:
-    """写 `scope` 那一类内容时要附上全文的守则：启用的、范围里有这一档的、这一轮开场里只列了一行的。按书里的先后。"""
+def attached_rules(rules: Iterable[Mapping[str, Any]], scope: str, rule_scopes: Sequence[str] | None,
+                   included_rule_ids: Collection[str] | None = None) -> list[Mapping[str, Any]]:
+    """写 `scope` 那一类内容时要附上全文的守则：启用的、范围里有这一档的、这一轮开场里只列了一行的、作者这一轮在上下文里勾着的
+    （`rule_is_ticked`，单子 order-be-unticked-rules：~~取消勾选的照样附、还说「开场清单里只列了开头」~~——它在开场里根本没列）。按书里的先后。
+    附上的每一条都是开场里列了开头的那种，`attached_rules_text` 抬头那一句照实。"""
     if rule_scopes is None:
         return []
     return [rule for rule in rules
-            if rule.get("enabled") and scope in rule_scope(rule) and not rule_in_full(rule_scope(rule), rule_scopes)]
+            if rule.get("enabled") and scope in rule_scope(rule) and not rule_in_full(rule_scope(rule), rule_scopes)
+            and rule_is_ticked(rule, included_rule_ids)]
 
 
 def attached_rules_text(scope: str, rules: Sequence[Mapping[str, Any]], given: Iterable[str] = ()) -> str:

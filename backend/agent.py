@@ -366,10 +366,11 @@ class AgentDeps:
         return result
 
     def _attach_rules(self, scope: str, result: dict[str, Any]) -> None:
-        """写 `scope` 那一类内容的工具成功了：开场里只列了开头的那几条守则，全文附进返回（`writing_rules` 那一格）。同一轮同一档只附一次，
+        """写 `scope` 那一类内容的工具成功了：开场里只列了开头的那几条守则，全文附进返回（`writing_rules` 那一格）；作者这一轮在上下文里取消勾选的
+        不附（`included_rule_ids`，单子 order-be-unticked-rules）。同一轮同一档只附一次，
         没有要附的什么都不加（没有范围守则的书，返回一个字不变）。一条守则一轮里全文最多一次：前面别的档那一段已经附过全文的，这一段只列
         开头、标「前面已附」（CONTROL 10-22）。并行的几个写入工具在不同线程里，同一把锁。"""
-        rules = attached_rules(self.work.get("writingRules") or [], scope, self.rule_scopes)
+        rules = attached_rules(self.work.get("writingRules") or [], scope, self.rule_scopes, self.included_rule_ids)
         if not rules:
             return
         with self._lock:
@@ -1055,7 +1056,9 @@ def read_context_list_tool(
     at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
     return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at, ctx.deps.now_time_id,
-                                                                      package=ctx.deps.package, rule_scopes=ctx.deps.rule_scopes))
+                                                                      package=ctx.deps.package, rule_scopes=ctx.deps.rule_scopes,
+                                                                      included_rule_ids=ctx.deps.included_rule_ids,
+                                                                      context_included=ctx.deps.context_included))
 
 
 def read_plan_node_tool(
@@ -2352,6 +2355,8 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     package = await asyncio.to_thread(
         writer_module.build_package, where["handoff"], package=deps.package, thread_id=deps.thread_id, work=deps.work,
         book=where["book"], context_text=deps.context_text, author_words=author_words,
+        # 守则照批准这一轮作者勾着的放（同 `context_text` 也是这一轮发的），单子 order-be-unticked-rules。
+        included_rule_ids=deps.included_rule_ids,
     )
     live_event = _live_usage_event_class()
 
