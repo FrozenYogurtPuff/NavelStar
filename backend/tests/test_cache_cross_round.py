@@ -35,7 +35,7 @@ from fastapi.testclient import TestClient
 import backend.agent as agent_module
 import backend.settings as settings_module
 from backend.app import create_app
-from backend.settings import AUTHOR_WORDS_LEAD, ROUND_TEXT_LEAD, app_data_dir
+from backend.settings import AUTHOR_WORDS_LEAD, OPENING_LEAD, ROUND_TEXT_LEAD, app_data_dir
 from backend.skills import FORCED_SKILLS_LEAD
 from backend.tests.test_history_pointers import POINTER_NEEDLE
 
@@ -154,10 +154,16 @@ def _as_relay_sends(raw: bytes) -> bytes:
 
 
 def _message_start(serialized: bytes, words: str) -> int:
-    """作者那句话（`words`）那一条消息开头的字节位置：`{"role":"user","content":"…"}` 的那个 `{`。"""
+    """作者那句话（`words`）那一条消息开头的字节位置：`{"role":"user","content":"…"}` 的那个 `{`。
+
+    第一轮那句话重放时和开场盘点合成了一条（单子 order-be-request-shape I5，`settings.opening_with_first_words`）：盘点逐字不变在前、空一行，
+    「作者这一轮的话：」那一行起才是第一轮作者那一段——它的开头就是那一行的第一个字（第一轮发出去时那里是「本轮开场」，两轮从这里分开）。"""
     needle = json.dumps({"role": "user", "content": words}, ensure_ascii=False, separators=(",", ":")).encode()
-    assert serialized.count(needle) == 1, (words, serialized.count(needle))
-    return serialized.index(needle)
+    if serialized.count(needle) == 1:
+        return serialized.index(needle)
+    merged = json.dumps(f"{AUTHOR_WORDS_LEAD}\n{words}", ensure_ascii=False)[1:-1].encode()
+    assert serialized.count(merged) == 1, (words, serialized.count(needle), serialized.count(merged))
+    return serialized.index(merged)
 
 
 def _common_prefix(left: bytes, right: bytes) -> int:
@@ -220,8 +226,11 @@ def test_the_model_still_reads_the_whole_round_text_right_before_the_authors_wor
             assert len(marked) == 1, (number, marked)
             [at] = marked
             said = messages[at]
-            assert said["role"] == "user" and said["content"].startswith(ROUND_TEXT_LEAD + "\n"), said
-            content = said["content"].split(f"\n\n{AUTHOR_WORDS_LEAD}\n", 1)[0]
+            assert said["role"] == "user", said
+            # 第 1 轮那一条前面是开场盘点（合成了一条，单子 order-be-request-shape I5）；本轮那一段从「本轮开场」起。
+            start = said["content"].index(ROUND_TEXT_LEAD + "\n")
+            assert start == 0 or (number == 1 and said["content"].startswith(OPENING_LEAD) and said["content"][:start].endswith("\n\n")), said
+            content = said["content"][start:].split(f"\n\n{AUTHOR_WORDS_LEAD}\n", 1)[0]
             assert "当前焦点是整本书（work），没有落在哪一章上。" in content
             assert f"{ROUND_MARK}（作者已确认，原文如下；正文每段行首的 [N] 是那一段在那一章里的段号，说第几段照它、不要自己数，[N] 不是正文）：\n{spec['forwarded']['contextText']}" in content
             if number == 2:
@@ -250,7 +259,10 @@ def test_this_rounds_words_ride_in_the_same_user_message_on_their_own_line_after
             content = said["content"]
             label = f"\n\n{AUTHOR_WORDS_LEAD}\n"
             assert content.count(label) == 1, content
-            assert content.index(ROUND_TEXT_LEAD) == 0 < content.index(label)
+            # 第 1 轮那一条以开场盘点开头（I5），本轮那一段紧跟在它后面；别的轮「本轮开场」就是开头。
+            start = content.index(ROUND_TEXT_LEAD)
+            assert start == 0 or (number == 1 and content.startswith(OPENING_LEAD) and content[:start].endswith("\n\n")), content
+            assert start < content.index(label)
             assert content.index(ROUND_MARK) < content.index(label)
             assert content.split(label, 1)[1] == words
             # 这一轮的话只在这一条里：没有另一条 user 是它，这一条后面也不紧跟 user。
@@ -271,7 +283,14 @@ def test_the_stored_round_keeps_only_the_authors_words_and_the_next_round_replay
     assert stored == [spec["text"] for spec in ROUNDS]
     for number in (1, 2):
         replayed = json.loads(rounds[number][0])["messages"]
-        assert {"role": "user", "content": ROUNDS[number - 1]["text"]} in replayed
+        words = ROUNDS[number - 1]["text"]
+        if number == 1:
+            # 第 1 轮那句话重放时和开场盘点合成一条（I5）：盘点、空一行、「作者这一轮的话：」那一行、原话——不带本轮那一段。
+            [first] = [one for one in replayed if one["role"] == "user" and words in str(one["content"])]
+            assert str(first["content"]).startswith(OPENING_LEAD) and str(first["content"]).endswith(f"\n\n{AUTHOR_WORDS_LEAD}\n{words}")
+            assert ROUND_TEXT_LEAD not in str(first["content"])
+            continue
+        assert {"role": "user", "content": words} in replayed
         for one in replayed:
-            if one["role"] == "user" and ROUNDS[number - 1]["text"] in str(one["content"]):
-                assert one == {"role": "user", "content": ROUNDS[number - 1]["text"]}, one
+            if one["role"] == "user" and words in str(one["content"]):
+                assert one == {"role": "user", "content": words}, one

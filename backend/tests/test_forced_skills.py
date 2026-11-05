@@ -20,7 +20,13 @@ from fastapi import HTTPException
 import backend.agent as agent_module
 import backend.skills as skills_module
 from backend.collab import delete_round, load_thread
-from backend.settings import AUTHOR_WORDS_LEAD, ROUND_TEXT_LEAD, app_data_dir, set_skill_disabled
+from backend.settings import (
+    AUTHOR_WORDS_LEAD,
+    OPENING_LEAD,
+    ROUND_TEXT_LEAD,
+    app_data_dir,
+    set_skill_disabled,
+)
 from backend.skills import FORCED_SKILLS_LEAD, READ_LIMIT
 from backend.tests.test_prompt_cache import _main, _model
 
@@ -76,14 +82,17 @@ def _round(package: Path, run_id: str, forced: list[str] | None, user: str | Non
 
 def _is_round_text(message: dict[str, Any]) -> bool:
     """这一轮那一段：和作者这一轮的话合成的那一条 user，开头写明 `ROUND_TEXT_LEAD`（~~一条 system~~，作者 10-11；~~单独一条 user~~，
-    CONTROL 10-12；`test_cache_cross_round.py`）。"""
+    CONTROL 10-12；`test_cache_cross_round.py`）。第 1 轮那一条前面是开场盘点（合成了一条，单子 order-be-request-shape I5）。"""
     content = str(message.get("content"))
-    return message["role"] == "user" and content.startswith(ROUND_TEXT_LEAD) and ROUND_MARK in content
+    opens = content.startswith(ROUND_TEXT_LEAD) or (content.startswith(OPENING_LEAD) and f"\n\n{ROUND_TEXT_LEAD}" in content)
+    return message["role"] == "user" and opens and ROUND_MARK in content
 
 
 def _round_text(messages: list[dict[str, Any]]) -> tuple[int, str]:
+    """那一条、和它从「本轮开场」起的那一截（第 1 轮那一条前面的开场盘点不算）。"""
     [where] = [index for index, one in enumerate(messages) if _is_round_text(one)]
-    return where, str(messages[where]["content"])
+    content = str(messages[where]["content"])
+    return where, content[content.index(ROUND_TEXT_LEAD):]
 
 
 def _block(name: str, body: str) -> str:
@@ -119,8 +128,16 @@ def test_forced_skill_bodies_sit_right_before_this_rounds_words_and_the_fixed_pa
         assert "先定这一卷的主线冲突" not in str(one.get("content")), one
         assert FORCED_SKILLS_LEAD not in str(one.get("content")), one
     # 历史照旧：第 2 轮开头那一串就是第 1 轮发出去的（第 1 轮自己那一段不在，合成的那一条换回作者原话）。
-    kept = [{"role": "user", "content": str(one["content"]).split(f"\n\n{AUTHOR_WORDS_LEAD}\n", 1)[1]} if _is_round_text(one) else one
-            for one in first]
+    def replayed(one: dict[str, Any]) -> dict[str, Any]:
+        content = str(one["content"])
+        words = content.split(f"\n\n{AUTHOR_WORDS_LEAD}\n", 1)[1]
+        if content.startswith(OPENING_LEAD):
+            # 第 1 轮那一条和开场盘点合成了一条（单子 order-be-request-shape I5）：重放时盘点还在，后面是「作者这一轮的话：」那一行和原话。
+            opening = content.split("\n\n" + ROUND_TEXT_LEAD, 1)[0]
+            return {"role": "user", "content": f"{opening}\n\n{AUTHOR_WORDS_LEAD}\n{words}"}
+        return {"role": "user", "content": words}
+
+    kept = [replayed(one) if _is_round_text(one) else one for one in first]
     assert second[:len(kept)] == kept
 
     # —— 第 3 轮不点名（空的也算没点名）：哪儿都没有 ——

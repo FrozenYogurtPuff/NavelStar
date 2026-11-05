@@ -141,15 +141,15 @@ def test_claude_gets_one_breakpoint_on_the_fixed_opening_and_one_on_the_end_of_t
     """排法：总说明（两条）→ 技能 → 整段历史 → 这一轮的开场 → 作者这一轮的话。
 
     第 1 处在技能那一条（开头固定那一段的最后一条）；第 2 处在上一轮的最后一条（第 2 轮是第 1 轮的回答、第 3 轮是第 2 轮的回答）。第 1 轮
-    ~~没有历史，第 2 处落回第 1 处，只有一个~~——2026-10-05 起新对话第一轮作者那句前面有一条开场盘点（`test_opening_inventory.py`），它
-    不属于这一轮那一段、以后每一轮逐字在原处，第 2 处落在它上面（第 2 轮的开头一直对到它）；同一轮读章回来那一次，断点和读章前那一次在
-    同一处（前缀整份复用）。
+    没有历史，第 2 处落回第 1 处，只有一个：开场盘点和第 1 轮作者那一条合成了一条（单子 order-be-request-shape I5，`settings.opening_with_first_words`；
+    ~~两条挨着的 user~~），那一条带着这一轮那一段，不打断点。~~第 2 处落在开场盘点那一条上（2026-10-05）~~——代价：第 2 轮读不到盘点那一截
+    的缓存（几百字，一条对话一次），第 3 轮起照旧整段历史读缓存。同一轮读章回来那一次，断点和读章前那一次在同一处（前缀整份复用）。
     """
     first_before_read, first_after_read, second, third = _three_claude_rounds(seeded, monkeypatch)
     assert first_before_read[2]["content"][0]["text"].startswith("可用技能")
     assert _plain(first_before_read[3])["content"].startswith(agent_module.OPENING_LEAD)
-    assert _marked(first_before_read) == [2, 3]
-    assert _marked(first_after_read) == [2, 3]
+    assert _marked(first_before_read) == [2]
+    assert _marked(first_after_read) == [2]
     # 回答按服务商收到的第几次请求编号（`_model`）。~~第 3 次 / 第 4 次~~：第 1 轮读章时原来还用这一轮的模型现写一次摘要，多一次请求；
     # 第 1b 步（作者 10-26）起读章不现写摘要，第 1 轮的回答是第 2 次请求。
     assert _marked(second) == [2, second.index(next(m for m in second if _plain(m).get("content") == "第 2 次回答"))]

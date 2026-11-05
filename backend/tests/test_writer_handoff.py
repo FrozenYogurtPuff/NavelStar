@@ -62,7 +62,9 @@ RULES: list[tuple[str, str, list[str] | None, bool]] = [
     ("wr-off", "停用的这一条不该出现。", ["text"], False),
 ]
 # 开场清单原样：当前章 c3 的全文在里面（前端 `renderEntry` 的 chapter 那一种：`c3 · 第3回（当前章）` 下一行是全文）。
-CONTEXT = "【写作守则】\nwr-all · 人物对话不加引号以外的标点。\n【前后文】\nc3 · 第3回（当前章）\n" + "\n".join(CHAPTERS[3])
+# 正文每段行首带段号（`[N] `，前端 `numberedText`，10-27 起真发的就是这样；~~原文不带段号~~：比真发的少一样，「别重复」那一道按段号找就认不出，
+# 单子 order-be-request-shape I8）。
+CONTEXT = "【写作守则】\nwr-all · 人物对话不加引号以外的标点。\n【前后文】\nc3 · 第3回（当前章）\n" + agent_tools.numbered_text("\n".join(CHAPTERS[3]), 1)
 AUTHOR = "接着第3回往下写一段，沈砚出门去巡夜。"
 APPROVE = "就照这一版写。"
 FIRST = "沈砚推门出去，雨还没停，檐下的水一串一串往下掉。\n他把灯笼提高了一点，照见巷口那块旧石碑。"
@@ -273,6 +275,16 @@ def _block(sent: str, label: str) -> str:
         if part.startswith(f"{label}】\n"):
             return part[len(label) + 2:]
     raise AssertionError(f"交接包里没有「{label}」那一块")
+
+
+def _opening_block(sent: str) -> str:
+    """交接包里【这一轮的开场清单】那一块：一直到交接包里排在它后面的那一块为止。清单自己里面就有「空一行、【正文】」这种小标题（前端真发的
+    就是这样，照写的那一处现算的那一份也是，`writer.target_opening`），`_block` 按「空一行、【」切会只切到第一个小标题前面。"""
+    start = sent.index(f"【{writer_module.OPENING_LABEL}】\n") + len(writer_module.OPENING_LABEL) + 3
+    later = (writer_module.AROUND_LABEL, writer_module.REFS_LABEL, writer_module.STYLE_LABEL, writer_module.FORM_LABEL,
+             writer_module.NOTES_LABEL, writer_module.AUTHOR_LABEL)
+    ends = [at for at in (sent.find(f"\n\n【{label}】\n", start) for label in later) if at != -1]
+    return sent[start:min(ends)] if ends else sent[start:]
 
 
 def _draft_and_approve(package: Path, monkeypatch: pytest.MonkeyPatch, args: dict[str, Any], prose: list[str], *,
@@ -692,18 +704,21 @@ def test_a_block_numbered_before_a_pending_one_is_shown_before_it(book: Path) ->
 
 
 def test_a_spot_outside_the_opening_chapter_is_attached_with_numbers(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """写在开场清单当前章以外的一章（c2 中间）：附前后几段原文、段号、要换掉的那几段；c2 开头不到 30 段，上一章结尾也带上。"""
+    """写在作者所在那一章（c3）以外的一章（c2 中间）：开场清单照 c2 现算（单子 order-be-request-shape I6，`writer.target_opening`），c2 全文带段号、
+    上一章 c1 的结尾都在里面；所以「写的位置前后」不再重复附，只说写在哪、换掉哪几段。~~附前后几段原文、段号、要换掉的那几段~~：那是开场清单
+    还是作者所在那一章（c3）的时候。写的那一章不在开场清单里照旧附，见 `test_request_shape.py` 的 I8 那一条。"""
     _settings()
     args = _handoff(action="replace_range", chapter_id="c2", after_paragraph=None, from_paragraph=3, to_paragraph=4,
                     head=CHAPTERS[2][2][:12])
     providers = _draft_and_approve(book, monkeypatch, args, [FIRST])
-    around = _block(_sent(providers.chat_handoffs[0]), writer_module.AROUND_LABEL)
-    assert around.startswith("以这一份为准：c2《第2回》")
-    assert f"[6] {CHAPTERS[1][5]}" in around  # 上一章 c1 的结尾
-    assert f"[2] {CHAPTERS[2][1]}" in around
-    replaced = around.split("（下面这几段要换掉，新写的这一段换进来）", 1)[1].split("（要换掉的到这里为止）", 1)[0]
-    assert f"[3] {CHAPTERS[2][2]}" in replaced and f"[4] {CHAPTERS[2][3]}" in replaced
-    assert f"[5] {CHAPTERS[2][4]}" in around.split("（要换掉的到这里为止）", 1)[1]
+    sent = _sent(providers.chat_handoffs[0])
+    opening = _opening_block(sent)
+    assert opening.startswith("这一份是照交接单写的那一处（c2《第2回》）现算的上下文清单")
+    assert "c2 · 第2章 第2回（当前章）" in opening and f"[3] {CHAPTERS[2][2]}" in opening and f"[4] {CHAPTERS[2][3]}" in opening
+    assert CHAPTERS[1][5] in opening  # 上一章 c1 的结尾
+    around = _block(sent, writer_module.AROUND_LABEL)
+    assert around.startswith("写的这一章就是开场清单里的当前章 c2《第2回》，以开场清单那一份为准，这里不重复附。")
+    assert "换掉第 3–4 段" in around
     assert _results(book, "write_prose")[0]["item"]["kind"] == "text.replace"
 
 
