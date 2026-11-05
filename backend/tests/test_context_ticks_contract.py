@@ -15,7 +15,10 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 import backend.agent as agent_module
+from backend import agent_tools, skills
 from backend.app import create_app
+from backend.storage import load_work
+from backend.writing_rules import create_writing_rule
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT: dict[str, Any] = json.loads((ROOT / "contracts" / "context-ticks.json").read_text(encoding="utf-8"))
@@ -66,3 +69,27 @@ def test_a_malformed_cell_refuses_the_round_with_the_field_named(seeded: Path, m
     )
     assert response.status_code == 422, response.text
     assert f"forwardedProps.{field}" in response.json()["detail"]
+
+
+READ = CONTRACT["readRules"]
+
+
+def test_the_rule_readers_use_the_cell_the_mark_and_the_sentence_in_the_contract(seeded: Path) -> None:
+    """管守则用的那两条读工具（CONTROL 11-06 定）：照合同里的格名读 read_writing_rules 每条勾没勾、照合同里那一句认 read_skill 里没勾的那一行；
+    read_writing_rules 的说明和系统提示里说的就是合同里那一句。"""
+    create_writing_rule(str(seeded), "勾着的这一条。", "wr-on")
+    create_writing_rule(str(seeded), "没勾的这一条。", "wr-off")
+    create_writing_rule(str(seeded), "停用的这一条。", "wr-dis", enabled=False)
+    work = load_work(seeded)
+    ticked = frozenset({"wr-on"})
+    field = READ["readWritingRules"]["field"]
+    listed = agent_tools.read_writing_rules(work, None, ticked)
+    assert {rule["id"]: rule[field] for rule in listed["rules"]} == {"wr-on": True, "wr-off": False}
+    assert [(rule["id"], rule[field]) for rule in listed["disabled"]] == [("wr-dis", False)]
+    body = str(skills.read_skill(work["writingRules"], "写作守则", None, ticked)["body"]).splitlines()
+    mark = READ["readSkill"]["mark"]
+    assert f"wr-off · {mark}没勾的这一条。" in body and "wr-on · 勾着的这一条。" in body
+    agent_module._agent = None
+    agent = agent_module._get_agent()
+    described = agent._function_toolset.tools["read_writing_rules"].function_schema.description
+    assert READ["sentence"] in described and READ["sentence"] in "\n".join(agent._system_prompts)

@@ -530,7 +530,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 设定和参考：
 - 设定卡：概念卡（人物、地点、物件、势力……）和关系卡（两张概念卡之间的关系，线上写着值，如怀疑）；卡上可标一个分类（可带正文模板）。设定卡随故事时间变化：某一刻的描述、出场和退场的时刻都可能不同，所以读卡、改卡都要写明是哪一刻。
 - 参考资料：不随故事时间变化的写作参考，如风俗、职官制度、地图说明，每份写明什么时候该拿出来用。
-- 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：每一轮都整段带在开场清单的【写作守则】那一段里，每一条都要照做。
+- 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：作者这一轮勾着的那几条带在开场清单的【写作守则】那一段里，每一条都要照做。
 - 笔记：作者的草稿本，正文第一行是标题，可分文件夹；不是设定也不是正文，要找时用 read_note。
 
 常见的几种做法：
@@ -562,7 +562,7 @@ def _get_agent() -> Any:
             # 调整大纲那一句（作者 10-07）原在总说明「常见的几种做法」里；10-26 第 1b 步那里加了「审稿、续写读前文先看章索引」一条，总说明
             # 要守 1500 字（`test_system_prompt_overview`），这一句原样挪到这里，字一个没改。
             "调整大纲：propose_plan_node 的 indent、outdent、relocate 缩进、提级、换上级或换线，set_title、set_time 改标题、时间，edit_body 改正文；节点对上正文用 propose_text_ref。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词找正文（空格隔开几个词表示同一段里都要有），回包 mode 照实说走的是全文索引还是逐段比字面；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词找正文（空格隔开几个词表示同一段里都要有），回包 mode 照实说走的是全文索引还是逐段比字面；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：作者这一轮在上下文里勾着的那几条带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份，每条的 included 是作者这一轮在上下文里勾没勾，没勾的这一轮不用照做；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             # 历史指针（第 3 步，作者 10-26）：前几轮长的读取结果重发时换成了指针（`history_pointers.py`，回包里那一句是 `POINTER_NOTE`）。
             "前几轮读过的长内容，历史里只留了位置（回包带 pointer 那一格）：要用原文就照位置重读——read_chapter 填里面的 paragraph_start / paragraph_end，搜索、查名字、找样子按 read_from / read_to 读——别凭记忆引用原文。"
@@ -883,8 +883,8 @@ def read_writing_rules_tool(
     ctx: RunContext[AgentDeps],
     at: Annotated[str | None, Field(description="不影响结果：写作守则对全书生效，不分时刻。可以不填。")] = None,
 ) -> dict[str, Any]:
-    """读取全书的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，每一轮已整段带在开场清单里；要核对全书启用了哪几条、看停用了哪几条时再读。启用的在 rules 里，和 read_skill 读「写作守则」是同一份；停用的在 disabled 里，是作者先停掉的，不用照做；要启用一条停用的，用 propose_writing_rule 的 set_enabled。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
-    result = read_writing_rules(ctx.deps.work, at)
+    """读取全书的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，作者这一轮在上下文里勾着的那几条带在开场清单里；要核对全书启用了哪几条、看停用了哪几条时再读。启用的在 rules 里，和 read_skill 读「写作守则」是同一份，每条的 included 是作者这一轮在上下文里勾没勾，没勾的这一轮不用照做；停用的在 disabled 里，是作者先停掉的，不用照做；要启用一条停用的，用 propose_writing_rule 的 set_enabled。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
+    result = read_writing_rules(ctx.deps.work, at, ctx.deps.included_rule_ids)
     return ctx.deps.call("read_writing_rules", {"at": at}, result)
 
 
@@ -894,7 +894,7 @@ def read_skill_tool(
     path: Annotated[str | None, Field(description="不填：读这个技能的说明全文。要读这个技能文件夹里别的文件（说明里点过名的参考资料、例子）时填它在文件夹里的相对路径，如 refs/招式.md；只能是这个文件夹里面的文件。也可以读别的技能文件夹里的文件：skill 填那个技能的名字，path 填它的相对路径。")] = None,
 ) -> dict[str, Any]:
     """读一项技能的全文：作者放进技能文件夹的某一类事的做法说明（如怎么写打斗场面、怎么规划一条感情线）。这一轮要做的事和「可用技能」里哪几项的说明对得上，先读它们再照着做；对不上就别读。只读，不改作品。"""
-    result = read_skill(ctx.deps.work.get("writingRules", []), skill, path)
+    result = read_skill(ctx.deps.work.get("writingRules", []), skill, path, ctx.deps.included_rule_ids)
     return ctx.deps.call("read_skill", {"skill": skill, "path": path}, result)
 
 

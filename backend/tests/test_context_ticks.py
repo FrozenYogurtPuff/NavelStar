@@ -9,6 +9,7 @@
   起草时取消、批准时又勾上的，照样有。
 - (c) `read_context_list` 照实报 `included`：没勾的守则、作者取消的那一条设定 `false`，别的照旧。
 - 不带这两格的老请求照旧：守则都当勾着、照旧附，`read_context_list` 照旧。
+- 管守则用的 `read_writing_rules` / `read_skill`（写作守则）照旧回全部启用的，每条说清这一轮勾没勾（CONTROL 11-06 定）；老请求一律勾着。
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from fastapi.testclient import TestClient
 import backend.writer as writer_module
 from backend.app import create_app
 from backend.context_list import build_context_list
+from backend.skills import writing_rules_body
 from backend.storage import load_work
 from backend.writing_rules import create_writing_rule
 
@@ -193,3 +195,44 @@ def test_the_writer_gets_only_the_rules_ticked_in_the_approval_round(
     # 同一份里的开场清单是批准那一轮发的：两块对得上（取消了的那一条两块里都没有）。
     assert _block(sent, writer_module.OPENING_LABEL) == opening.strip()
     assert (ALL_RULE in _block(sent, writer_module.OPENING_LABEL)) is has_all
+
+
+# —— 管守则用的两条读工具（CONTROL 11-06 定）：照旧回全部启用的，每条说清这一轮勾没勾 ——
+
+DISABLED = ("wr-set-dis", "停用的这一条从来不进开场清单。")
+
+
+def _rules_round(package: Path, monkeypatch: pytest.MonkeyPatch, forwarded: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """一轮：对话模型同时调 read_writing_rules 和 read_skill（写作守则），交回两条工具回给模型的原样。"""
+    _setting_rules(package)
+    create_writing_rule(str(package), DISABLED[1], DISABLED[0], scope=["setting"], enabled=False)
+    providers = Providers([[("read_writing_rules", {}), ("read_skill", {"skill": "写作守则"})], "好了。"], [])
+    providers.install(monkeypatch)
+    _round(package, thread=CARD_THREAD, focus=CARD_FOCUS, words="看看全书的守则", run="run-1", context="【正在写的位置】\n章 c3",
+           forwarded=forwarded)
+    returns = _tool_returns(providers)
+    assert set(returns) == {"read_writing_rules", "read_skill"}, returns
+    return returns
+
+
+def test_the_rule_readers_still_show_every_rule_and_say_which_ones_the_author_left_out(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    returns = _rules_round(seeded, monkeypatch, {"ruleScopes": WRITING_PAGE, "includedRuleIds": [SET_ON[0]]})
+    listed = returns["read_writing_rules"]
+    # 变异点：照旧不带 included、或者一律 true——没勾的那一条看着和勾着的一样。
+    assert {rule["id"]: rule["included"] for rule in listed["rules"]} == {SET_ON[0]: True, SET_OFF[0]: False}
+    assert [(rule["id"], rule["included"]) for rule in listed["disabled"]] == [(DISABLED[0], False)]
+    lines = str(returns["read_skill"]["body"]).splitlines()
+    # 变异点：read_skill 不标，没勾的那一行和勾着的一样。
+    assert f"{SET_OFF[0]} · （作者这一轮在上下文里没勾，这一轮不用照做）（只对设定）{SET_OFF[1]}" in lines, lines
+    assert f"{SET_ON[0]} · （只对设定）{SET_ON[1]}" in lines
+
+
+def test_an_old_request_reads_every_enabled_rule_as_ticked(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """不带 includedRuleIds：启用的一律 included: true（停用的照旧 false），read_skill 那一段和这一笔之前一字不差。"""
+    returns = _rules_round(seeded, monkeypatch, {"ruleScopes": WRITING_PAGE})
+    listed = returns["read_writing_rules"]
+    # 变异点：不带那一格当一条都没勾，这里是 false。
+    assert {rule["id"]: rule["included"] for rule in listed["rules"]} == {SET_ON[0]: True, SET_OFF[0]: True}
+    assert [(rule["id"], rule["included"]) for rule in listed["disabled"]] == [(DISABLED[0], False)]
+    assert returns["read_skill"]["body"] == writing_rules_body(load_work(seeded)["writingRules"])
+    assert "没勾" not in str(returns["read_skill"]["body"])

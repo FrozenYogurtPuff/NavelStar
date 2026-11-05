@@ -71,7 +71,14 @@ from .projection import (
     standing_at,
     version_at,
 )
-from .rule_scopes import RuleScopeError, normalize_scope, rule_head, rule_scope, scope_label
+from .rule_scopes import (
+    RuleScopeError,
+    normalize_scope,
+    rule_head,
+    rule_is_ticked,
+    rule_scope,
+    scope_label,
+)
 from .skills import writing_rules_skill
 from .storage import (
     NotFoundError,
@@ -1913,7 +1920,12 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
             issues.append({"kind": kind, "target": {"id": cid, "name": title}, "message": "此刻尚未登场" if kind == "not_yet_present" else "此刻已经退场", "evidence": {"text": term, "start": pos, "end": pos + len(term)}})
     return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
 
-def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
+# 作者这一轮在上下文里勾没勾这一条（单子 order-be-unticked-rules，`contracts/context-ticks.json` 的 `readRules`）：read_writing_rules 每条多的那一格。
+WRITING_RULE_INCLUDED = "included"
+
+
+def read_writing_rules(work: Mapping[str, Any], at: str | None = None,
+                       included_rule_ids: Collection[str] | None = None) -> dict[str, Any]:
     """读取全书的写作守则：启用的在 ``rules``，停用的在 ``disabled``；at 只为工具合同保留，不参与筛选。
 
     ``rules`` 从技能注册表的写作守则那一项取（``skills.writing_rules_skill``），和 ``read_skill`` 读「写作守则」、上下文清单里
@@ -1923,12 +1935,16 @@ def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[s
     ``enabled`` 是假，按 ``created_at, id``（同书里的先后）。``version`` 照旧只看启用的那几条。
 
     ``scope`` / ``scope_label``（作者 10-21 使用意见第 8 条，``rule_scopes``）：每条的适用范围，四档的键（空 = 全部）和对作者说的那几个字。
+
+    ``included``（单子 order-be-unticked-rules，CONTROL 11-06 定）：照旧回全部启用的（管守则用的，要看得见全部），每条带作者这一轮在上下文里勾没勾
+    （``includedRuleIds``，``rule_is_ticked``；不带那一格的老请求一律真）；停用的不进开场清单，一律假。
     """
     def shaped(rule: Mapping[str, Any], enabled: bool) -> dict[str, Any]:
         scope = rule_scope(rule)
         return {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": enabled,
                 "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt"),
-                "scope": scope, "scope_label": scope_label(scope)}
+                "scope": scope, "scope_label": scope_label(scope),
+                WRITING_RULE_INCLUDED: enabled and rule_is_ticked(rule, included_rule_ids)}
 
     every = list(work.get("writingRules", []) or [])
     rules = [shaped(rule, True) for rule in writing_rules_skill(every).rules]
