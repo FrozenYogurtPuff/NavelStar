@@ -48,7 +48,16 @@
       "line": "「{title}」的在场区间改成从「{start}」到「{end}」",
       "lineNote": "作者确认框上每一张会颠倒的卡说一句对调以后的样子（fe 用）：{title} 是卡的名字（同 cards[].title），{start} 是这张卡现在的退场时间那一个时间点的名字、{end} 是现在的登场时间那一个的名字——对调以后就是从 {start} 到 {end}。几张就几句，用「；」连（同 409 的 detail）。"
     },
-    "aiHand": "AI（decide_proposals）和全自动替身替作者按 time.point.move 的「应用」：一律不带 confirmInverted；收到 409 card_existence_inverts 就照 H1 报没成，code 是 needs_author（contracts/no-overwrite.json 的 needsAuthor / miss）。作者自己在卡上按「应用」时弹同一个确认。"
+    "aiHand": "AI（decide_proposals）和全自动替身替作者按 time.point.move 的「应用」：一律不带 confirmInverted；收到 409 card_existence_inverts 就照 H1 报没成，code 是 needs_author（contracts/no-overwrite.json 的 needsAuthor / miss）。作者自己在卡上按「应用」时弹同一个确认。",
+    "application": {
+      "kind": "timePointMove",
+      "field": "swapped",
+      "card": [
+        "kind",
+        "id"
+      ],
+      "note": "采纳一条 time.point.move 时，作者确认过会颠倒的卡（PUT 带了 confirmInverted、当场对调了登场 / 退场）：采纳记录（PATCH /change-items/{id}/status 的 application）多带这一格，记当场对调了哪几张，每张恰好 {kind, id}（同 impact.card 去掉 title：撤回只要 id，名字前端照手上的书翻）；kind 是 concept / relation，同一张不重复。没对调的可以不带，也可以带 []。这一格出现之前记下的老记录没有它，照旧收、照旧能撤；别的多余键照旧 422 bad_application（contracts/change-applications.json 的 optionalFields）。撤回那一次挪时前端照它带 confirmInverted、不再弹框（CONTROL 11-05 定），挪回去再对调一次，区间回到原样。"
+    }
   },
   "chapterMerge": {
     "preview": {

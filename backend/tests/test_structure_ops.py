@@ -6,7 +6,7 @@
 - 一（T4）：拆 c3（b6 挪走）后，整章引用盖住两半、「从 b6 到章尾」不反、只盖它原来盖的那些字；合 c2 + c3（保留 c3）后，原来整个 c2、整个 c3 的
   两条引用只盖原来那一章那一截。
 - 二（T6）：k3、rel1 在场 t1 → t3，把 t1 挪到 sf3 最后（t5 后面）：问出来是这两张；不确认 409（那一句说清确认后对调成什么样）、书逐行不变；只确认
-  一张也 409；全确认才挪，那两张登场 / 退场对调、不再颠倒、原样再存一次区间能存（作者 11-05 定 ③ 起止对调）。不会颠倒的直接挪。AI 那只手（扮前端：不带确认去挪，拿 409 报 needs_author）——不挪，回给模型的是 needs_author 那一句。
+  一张也 409；全确认才挪，那两张登场 / 退场对调、不再颠倒、原样再存一次区间能存（作者 11-05 定 ③ 起止对调）。不会颠倒的直接挪。采纳记录（timePointMove）可以多带一格 `swapped`（当场对调了哪几张卡，撤回那一次挪时前端照它带确认），不带的老记录照旧收，别的多余键照旧 422。AI 那只手（扮前端：不带确认去挪，拿 409 报 needs_author）——不挪，回给模型的是 needs_author 那一句。
 - 三（P3）：合 c1 + c2（保留 c1）：交界是两段、c2 的章纲接在 c1 后面、提议的预览说出会去掉 t2、写进书的那一份和预览一样；左边本来以换行结尾的不多补。
 """
 from __future__ import annotations
@@ -179,6 +179,64 @@ def test_a_move_that_inverts_nothing_goes_straight_through(seeded: Path, client:
     moved = client.put("/time-nodes/t5/location", json=move)
     assert moved.status_code == 200, moved.text
     assert next(one for one in _work(client)["timeNodes"] if one["id"] == "t5")["position"] == 1
+
+
+# 采纳记录（CONTROL 11-05 插的一小笔）：挪的时候当场对调了哪几张卡，撤回那一次挪时前端照它带 confirmInverted、不再弹框。
+MOVE_APPLICATION: dict[str, Any] = {
+    "kind": "timePointMove", "timeNodeId": "t1",
+    "before": {"parentId": "sf2", "siblings": ["t1", "t2", "sf3"]},
+    "after": {"parentId": "sf3", "siblings": ["t3", "t4", "t5", "t1"]},
+}
+SWAPPED = [{"kind": "concept", "id": "k3"}, {"kind": "relation", "id": "rel1"}]
+
+
+def _confirmed_move_item(seeded: Path, client: TestClient) -> str:
+    """一条 time.point.move 提议（t1 挪到 sf3 最后），作者在卡上确认、挪了（两张卡当场对调）：交回提议 id，等着记采纳。"""
+    _bounded(client)
+    item = agent_tools.propose_time_point_move(str(seeded), "structure-move", "round-move", "t1", "sf3", "t5", "挪到结案前夜后面")
+    moved = client.put("/time-nodes/t1/location", json={**INVERTING, "confirmInverted": ["k3", "rel1"]})
+    assert moved.status_code == 200, moved.text
+    return str(item["item"]["id"])
+
+
+def _adopt(client: TestClient, item_id: str, application: dict[str, Any]) -> Any:
+    return client.patch(f"/change-items/{item_id}/status", json={"status": "adopted", "application": application})
+
+
+def test_a_move_application_records_the_swapped_cards_and_an_old_one_without_them_still_adopts(seeded: Path, client: TestClient) -> None:
+    item_id = _confirmed_move_item(seeded, client)
+    # 变异点：采纳记录照旧卡死四格，这里 422 bad_application。
+    adopted = _adopt(client, item_id, {**MOVE_APPLICATION, "swapped": SWAPPED})
+    assert adopted.status_code == 200, adopted.text
+    assert adopted.json()["application"]["swapped"] == SWAPPED
+    stored = get_item(seeded, item_id)
+    assert stored is not None and stored["status"] == "adopted" and stored["application"]["swapped"] == SWAPPED
+    # 老记录（这一格出现之前记的）、没对调的（[]）照旧收。
+    for application in (MOVE_APPLICATION, {**MOVE_APPLICATION, "swapped": []}):
+        other = agent_tools.propose_time_point_move(str(seeded), "structure-move", "round-old", "t2", "sf3", "t5", "老记录")
+        old = _adopt(client, str(other["item"]["id"]), application)
+        assert old.status_code == 200, old.text
+        assert old.json()["application"] == application
+
+
+# 多余的那一格给字符串：给真假的话「字符串格」那一道也会拦（`string_fields`），挡不住「多余键一律放行」那一刀。
+@pytest.mark.parametrize("bad", [
+    {"unexpected": "x"},
+    {"swapped": SWAPPED, "unexpected": "x"},
+    {"swapped": [{"kind": "concept", "id": "k3", "title": "带名字"}]},
+    {"swapped": [{"kind": "plan.node", "id": "n1"}]},
+    {"swapped": [{"kind": "concept", "id": ""}]},
+    {"swapped": [{"kind": "concept", "id": "k3"}, {"kind": "concept", "id": "k3"}]},
+    {"swapped": {"kind": "concept", "id": "k3"}},
+    {"swapped": None},
+], ids=["extra", "extra-with-swapped", "title", "kind", "empty-id", "duplicate", "not-a-list", "null"])
+def test_any_other_extra_key_or_a_bad_swapped_cell_is_still_refused(seeded: Path, client: TestClient, bad: dict[str, Any]) -> None:
+    item_id = _confirmed_move_item(seeded, client)
+    # 变异点：多余键一律放行（不只放 swapped），「extra」那两种这里 200。
+    refused = _adopt(client, item_id, {**MOVE_APPLICATION, **bad})
+    assert refused.status_code == 422, refused.text
+    stored = get_item(seeded, item_id)
+    assert stored is not None and stored["status"] == "pending"
 
 
 THREAD = "work~01STRUCTUREOPS000000000001"
