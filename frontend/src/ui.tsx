@@ -356,6 +356,19 @@ const drawnGlyphs: Record<string, ReactNode> = {
     </svg>
   ),
   /*
+   * 「放弃」（提议卡上那一颗、live 胶囊上那一颗和多选那一颗；作者 11-05：「放弃加上垃圾箱icon」）。~~胶囊上是字符 `✕`~~。画的是各家
+   * 「删除」那只垃圾桶：一道桶盖、盖上一个提手、往下略收的桶身、桶身里两道竖纹。和同一排的「继续抽卡」（`reroll`，一整个环）、「撤销」
+   * （`undo`，往左的钩）一眼分得开。描边、`currentColor`、`1em` 见方，粗细同 `reroll`（1.4）。
+   */
+  trash: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="trash" className="h-[1em] w-[1em]">
+      <path d="M2.8 4.4h10.4" />
+      <path d="M6.2 4.4V3.1a.9.9 0 0 1 .9-.9h1.8a.9.9 0 0 1 .9.9v1.3" />
+      <path d="M4.3 4.4l.7 8.5a1.1 1.1 0 0 0 1.1 1h3.8a1.1 1.1 0 0 0 1.1-1l.7-8.5" />
+      <path d="M6.7 6.9v4.4M9.3 6.9v4.4" />
+    </svg>
+  ),
+  /*
    * 协作栏和中间那一块之间那条线上的「交换」（`variants/ResizeHandle.tsx` 的 `CollabBoundary`；作者 2026-10-01：「中部再添加一个交换icon
    * 按钮」）。上一道往右、下一道往左，⇄。字符 ⇄ 在不同字体里箭头大小、两道的间距差得远，有的字体里两道挤成一团；画：描边、
    * `currentColor`、`1em` 见方，粗细同 `floatWindow`（1.4）。

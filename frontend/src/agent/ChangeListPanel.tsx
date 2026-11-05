@@ -637,6 +637,25 @@ const WEAK_CARD_BUTTON = "rounded px-1 py-1 text-[12px] text-[#a0958a] transitio
 const CARD_BUTTON =
   "rounded-md border border-[#d8cfc4] bg-white px-2 py-0.5 text-[12px] leading-5 text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
+/**
+ * 带图标的那几颗（作者 11-05：「覆盖应用是红色背景对勾icon，使用新版重做是绿色背景对勾icon，所有的继续抽卡都加上重试icon，放弃加上垃圾箱icon」）。
+ * 图标在字前面（`Glyph`，`aria-hidden`），按钮的名字还是那几个字。排法同「✓ 开始撰写」（`handoffParts.tsx` 的 `GO`）：`inline-flex`、间距 4px。
+ * 「应用」那一颗作者没提，照旧是 `CARD_BUTTON`。
+ */
+const CARD_ICON_BUTTON = `inline-flex items-center gap-1 ${CARD_BUTTON}`;
+
+/**
+ * 「覆盖应用」「使用新版重做」的底色：卡上逐字对比那一对（删除红、新增绿：`diff.ts` 的 `diffTint`；底、边、悬停同 live 影子和 diff 开关那几处，
+ * `liveShadowUi.tsx`、`DiffViewPicker.tsx`），不另造颜色。字和图标在底上：红那一颗用同一族深一档的 `#8a4b4b`（`WorldSettingRail` 删设定那一块用的
+ * 就是这一组）——删除红原来那个字色 `#9c4c4c` 在悬停底上只有 4.17:1；现在 `#8a4b4b` 在底上 5.22:1、悬停底上 4.65:1。绿那一颗 `#2f6b41` 在底上
+ * 5.36:1、悬停底上 4.82:1。键盘焦点一圈同色描边；灰掉（自动模式在跑、正在落定、锁着）同别的几颗淡到 40%，再去掉颜色，一眼是灰的。
+ * 界面外框只有一套亮色（`index.css` 抬头；「夜间」只换正文那一列），没有深色那一套要配。
+ */
+const CARD_TONED_BUTTON =
+  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] leading-5 transition focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-40 disabled:grayscale";
+const OVERWRITE_BUTTON = `${CARD_TONED_BUTTON} border-[#e3bcbc] bg-[#f6e0e0] text-[#8a4b4b] hover:bg-[#efd2d2] focus-visible:outline-[#8a4b4b] disabled:hover:bg-[#f6e0e0]`;
+const REDO_NEW_BUTTON = `${CARD_TONED_BUTTON} border-[#a8cdb4] bg-[#dff0e2] text-[#2f6b41] hover:bg-[#cfe6d4] focus-visible:outline-[#2f6b41] disabled:hover:bg-[#dff0e2]`;
+
 
 /**
  * 一条卡底下那句「这里有事要交代」的长相。落差、`STRANDED`、`NO_POINT`、`UNSAVED` 都用它。
@@ -1387,7 +1406,8 @@ function Item({
             {verdict.apply !== null && (
               <button
                 type="button"
-                className={CARD_BUTTON}
+                data-card-button="overwrite"
+                className={OVERWRITE_BUTTON}
                 disabled={busy || editing || locking}
                 title={adoptTitle}
                 onClick={stopRow(() => {
@@ -1396,6 +1416,7 @@ function Item({
                   }
                 })}
               >
+                <Glyph name="statusAdopted" />
                 覆盖应用
               </button>
             )}
@@ -1405,7 +1426,8 @@ function Item({
             */}
             <button
               type="button"
-              className={CARD_BUTTON}
+              data-card-button="redo-new"
+              className={REDO_NEW_BUTTON}
               disabled={busy || actions.refine === null}
               title={autoTitle}
               onClick={stopRow(() =>
@@ -1419,6 +1441,7 @@ function Item({
                 ),
               )}
             >
+              <Glyph name="statusAdopted" />
               使用新版重做
             </button>
           </>
@@ -1463,15 +1486,18 @@ function Item({
         )}
         {/*
           **点「放弃」就放弃**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。~~点「放弃」先开理由框
-          （作者 2026-09-23 P2）~~。之后跳不跳下一条照胶囊 ✕ 那一路（`cardHands` → `onCardDecided`）。
+          （作者 2026-09-23 P2）~~。之后跳不跳下一条照胶囊上那颗「放弃」那一路（`cardHands` → `onCardDecided`）。图标是垃圾箱（作者 11-05），同胶囊上那一颗。
         */}
         <button
           type="button"
-          className={CARD_BUTTON}
+          data-card-button="reject"
+          className={CARD_ICON_BUTTON}
           disabled={busy}
           title={autoTitle}
           onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "reject" }))}
         >
+          {/* 卡组里这一颗叫「舍弃本版」，同一颗、同一个动作，图标同「放弃」（作者 11-05）。 */}
+          <Glyph name="trash" />
           {deck === undefined ? "放弃" : "舍弃本版"}
         </button>
         {/*
@@ -1482,11 +1508,13 @@ function Item({
         {actions.refine !== null && actions.refine.itemId !== item.id && (
           <button
             type="button"
-            className={CARD_BUTTON}
+            data-card-button="reroll"
+            className={CARD_ICON_BUTTON}
             disabled={busy}
             title={autoTitle}
             onClick={stopRow(() => actions.refine?.begin(item))}
           >
+            <Glyph name="reroll" />
             继续抽卡
           </button>
         )}
@@ -2335,11 +2363,12 @@ function Refine({
         */}
         <button
           type="button"
-          className={BUTTON}
+          className={`inline-flex items-center gap-1 ${BUTTON}`}
           onClick={stopRow(() =>
             decideCard(hands, item, { kind: "revise", text: refine.text, lead: refine.lead }),
           )}
         >
+          <Glyph name="reroll" />
           继续抽卡
         </button>
         <button type="button" className={BUTTON} onClick={stopRow(refine.cancel)}>
