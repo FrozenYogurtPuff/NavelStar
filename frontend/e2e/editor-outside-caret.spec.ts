@@ -11,7 +11,7 @@ import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
  *
  * 每一条都**不点任何地方**接着打（`enter-paragraphs.spec.ts` 里 ⌘Z 之后先点一下再打的那几条照留）。真浏览器、产品原样的后端，不拦网络
  * （README 第 1 条）。外面改字那一条用一条真的外面改字：全自动模式里替身采纳第 3 章开头那一句的改写（同 `auto-mode.spec.ts`），作者那时光标停在
- * 最后一段中间。
+ * 最后一段中间。第三条是外面一次改了两处（单子 order-fe-editor-r 第二条）：光标停在两处之间没动的那一段里，照原样留在那里。
  */
 const MODELS = ["model-a"];
 const THREAD = "e2e-editor-outside-caret";
@@ -182,5 +182,56 @@ test("光标停在最后一段中间，全自动模式里替身采纳了第一�
   expect(saved.startsWith(`${PROPOSED}。`)).toBe(true);
   expect(saved).not.toContain(ORIGINAL);
   expect(saved.match(/★/g)).toHaveLength(1);
+  await expect(saveStatus(page)).toHaveText("已保存");
+});
+
+/**
+ * 外面一次改了两处（单子 order-fe-editor-r 第二条；exp 11-04 R2）：替身采纳的那一条改写从第一段一直写到第三段，只动了第一段（「雨落到第三更才停」→
+ * 「雨下到三更才歇」，短一个字）和第三段（「南市方向有火光」→「南市那边起了火光」，长一个字）里的字，第二段原样。~~整章剥公共头尾当一处~~：作者停在第二段
+ * 中间的光标落进「被改的那一段」，被挪到第三段新字后面，接着打的字存进了第三段。
+ */
+const SPAN_BEFORE =
+  "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光";
+const SPAN_AFTER = SPAN_BEFORE.replace("雨落到第三更才停", "雨下到三更才歇").replace("南市方向有火光", "南市那边起了火光");
+
+test("光标停在第二段中间，全自动模式里替身采纳了一条改了第一段和第三段的改写：不点任何地方接着打，字落在第二段原来那一处", async ({ page, world, provider }) => {
+  test.setTimeout(150_000);
+  await page.request.put(`${world.backendBase}/settings/provider`, {
+    data: { profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS },
+  });
+  await page.request.put(`${world.backendBase}/settings/agent`, { data: { model: "p1:model-a", reasoningEffort: "medium" } });
+  const [[itemId]] = await proposeTextRounds(world, {
+    threadId: `${THREAD}-two-places`,
+    chapterId: "c3",
+    rounds: [[{ exact: SPAN_BEFORE, text: SPAN_AFTER }]],
+  });
+  provider.standIn([{ decisions: [{ itemId, decision: "adopt" }], next: { kind: "say", text: "第一步：照这条改", chosenDirectionId: null } }]);
+  provider.holdStandIn();
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await openChapter(page, "青绫纸");
+  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  await expect(seededCard(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 30_000 });
+  await modeTrigger(page).click();
+  await page.getByRole("menu", { name: "AI 模式" }).locator('[data-mode-item="auto"]').click();
+  await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "auto");
+  await page.getByRole("textbox", { name: "最大步数" }).filter({ visible: true }).first().fill("1");
+  await composer(page).fill("把第三章开头几段收紧");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  // 替身那一次到了、按在闸上：作者这时点进正文，光标停在第二段「外面仿得再像，| 浆色也对不上。」。
+  await expect.poll(() => provider.standInSeen.length, { timeout: 60_000 }).toBe(1);
+  await clickBefore(page, "浆色");
+  provider.releaseStandIn();
+
+  // 采纳落进正在写的这一章：第一段、第三段都改了。
+  await expect(editor(page)).toContainText("南市那边起了火光", { timeout: 30_000 });
+  await expect(editor(page)).toContainText("雨下到三更才歇");
+  await page.keyboard.insertText("★");
+  await savedText(world, "青绫纸", (text) => text.includes("★"), "「★」存下了");
+  const saved = readChapterTextFromDisk(world.packagePath, "青绫纸");
+  expect(saved).toContain("外面仿得再像，★浆色也对不上。");
+  expect(saved.match(/★/g)).toHaveLength(1);
+  expect(saved.startsWith(SPAN_AFTER.replace("外面仿得再像，", "外面仿得再像，★"))).toBe(true);
   await expect(saveStatus(page)).toHaveText("已保存");
 });

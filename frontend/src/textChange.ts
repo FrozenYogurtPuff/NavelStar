@@ -1,5 +1,7 @@
+import { diffText } from "./diff";
+
 /**
- * 正文从外面被改了一处（撤销 / 重做、全自动模式采纳、拆合落定、历史还原……）时，编辑区里的光标、组到一半的字怎么跟过去。纯文本那一层的换算，
+ * 正文从外面被改了（撤销 / 重做、全自动模式采纳、拆合落定、历史还原……）时，编辑区里的光标、组到一半的字怎么跟过去。纯文本那一层的换算，
  * DOM 那一层在 `PlainTextManuscript`。
  */
 
@@ -36,39 +38,106 @@ export function textChangeSpan(before: string, after: string): TextChangeSpan | 
 }
 
 /**
- * 旧版里的一个偏移换到新版里（单子 order-fe-editor-b2 第一条）：
+ * 外面那一次改字**改了哪几处**（单子 order-fe-editor-r 第二条）：旧版里 `[beforeStart, beforeEnd)` 换成新版里 `[afterStart, afterEnd)`，按先后排、互不
+ * 重叠，两处之间的字两版一样。一模一样是空的。
  *
- * - 改动在它后面（含正好从它这里开始的插入）：不动；
- * - 改动在它前面：跟着挪改动的长度差；
- * - 它落在被改的那一段里面：放到那一段新字的末尾。
+ * ~~整章前后两版剥公共头尾，当成一处~~（`textChangeSpan`）：一次改了两处（全自动替身一步采纳的那一条改写只动了第一段和第三段里的名字），中间那一截
+ * 没动的字也算进「被改的那一段」，光标、组到一半的字停在那一截里的，一律被挪到后一处新字的末尾（exp 11-04 R2：「第二段：天色|已晚」→「第三段：
+ * 李四|出门」）。
  *
- * `inside` 说的是第三种（选区换算时用：一头落进被改的那一段就收成单个光标）。
+ * 几处是逐字 diff 切出来的：`diff.ts` 的 `diffText`（先按段对齐、只在改过的那几段里逐字比，整章几千字也不慢；改得太碎、太长的那一块它自己整块给，
+ * 这里就是一处），不另写一份。
  */
-export function mapThroughChange(offset: number, span: TextChangeSpan): { at: number; inside: boolean } {
-  if (offset <= span.start) return { at: offset, inside: false };
-  if (offset >= span.beforeEnd) return { at: offset + (span.afterEnd - span.beforeEnd), inside: false };
-  return { at: span.afterEnd, inside: true };
+export type TextChangePlace = { beforeStart: number; beforeEnd: number; afterStart: number; afterEnd: number };
+
+export function textChangePlaces(before: string, after: string): TextChangePlace[] {
+  const places: TextChangePlace[] = [];
+  if (before === after) return places;
+  let inBefore = 0;
+  let inAfter = 0;
+  let open: TextChangePlace | null = null;
+  for (const part of diffText(before, after)) {
+    if (part.kind === "same") {
+      if (open !== null) places.push(open);
+      open = null;
+      inBefore += part.text.length;
+      inAfter += part.text.length;
+      continue;
+    }
+    open ??= { beforeStart: inBefore, beforeEnd: inBefore, afterStart: inAfter, afterEnd: inAfter };
+    if (part.kind === "removed") {
+      inBefore += part.text.length;
+      open.beforeEnd = inBefore;
+    } else {
+      inAfter += part.text.length;
+      open.afterEnd = inAfter;
+    }
+  }
+  if (open !== null) places.push(open);
+  return places;
+}
+
+/** 剥公共头尾出来的那一段（`textChangeSpan`）当成一处。 */
+export function placeOfSpan(span: TextChangeSpan): TextChangePlace {
+  return { beforeStart: span.start, beforeEnd: span.beforeEnd, afterStart: span.start, afterEnd: span.afterEnd };
+}
+
+/**
+ * 旧版里的一个偏移换到新版里（单子 order-fe-editor-b2 第一条），**按每一处分别跟过去**（order-fe-editor-r 第二条）：
+ *
+ * - 改动在它后面（含正好从它这里开始的插入）：那一处不管它；
+ * - 改动在它前面：跟着挪那一处的长度差（前面几处的差都在 `afterEnd − beforeEnd` 里）；
+ * - 它落在某一处被改的字里面：放到那一处新字的末尾。
+ *
+ * `inside` 说的是第三种（选区换算时用：一头落进被改的那一处就收成单个光标）。光标（`PlainTextManuscript` 的 `applyOutsideText`）和组字合并
+ * （`mergeTyping`）走这同一个。
+ */
+export function mapThroughChanges(offset: number, places: readonly TextChangePlace[]): { at: number; inside: boolean } {
+  let shift = 0;
+  for (const place of places) {
+    if (offset <= place.beforeStart) break;
+    if (offset < place.beforeEnd) return { at: place.afterEnd, inside: true };
+    shift = place.afterEnd - place.beforeEnd;
+  }
+  return { at: offset + shift, inside: false };
+}
+
+/**
+ * 外面改了字（`before` → `after`）以后，编辑区里原来的选区换到新版里（`PlainTextManuscript` 的 `applyOutsideText`，`"map"` 那一种）：两头各自按每一处
+ * 跟过去（`textChangePlaces` + `mapThroughChanges`）；一头落进被改的字就收成一个光标，放在后一头换到的地方。
+ */
+export function mapSelection(
+  before: string,
+  after: string,
+  selection: { anchor: number; focus: number },
+): { anchor: number; focus: number } {
+  const places = textChangePlaces(before, after);
+  const start = mapThroughChanges(selection.anchor, places);
+  const end = mapThroughChanges(selection.focus, places);
+  if (start.inside || end.inside) return { anchor: end.at, focus: end.at };
+  return { anchor: start.at, focus: end.at };
 }
 
 /**
  * 组字（输入法）那一阵里外面改了这一章（单子第二条）：组字期间编辑区不重铺（重铺会把组字所在的节点删掉，Chromium 丢掉这次组字、不发
  * `compositionend`），等组完了在这里合：作者这一次组进来的字（`base` → `typed`）照样落在外面改完的那一版（`outside`）上。
  *
- * 作者那一笔换算过去的规矩同 `mapThroughChange`；他换掉的那一截（组字前选着一段）要是碰到了外面改的那一段，那一截不再删（它已经不是作者
- * 选中时的样子了），组进来的字插在外面那一段新字的末尾。交回合完的字，和组进来那几个字后面那一处（光标放那儿）。
+ * 作者那一笔是一处（组字只在一个地方）；外面那一次按每一处分别算（`textChangePlaces`），换算同光标那一路（`mapThroughChanges`）。作者换掉的那一截
+ * （组字前选着一段）要是碰到了外面改的某一处，那一截不再删（它已经不是作者选中时的样子了），组进来的字插在碰到的最后那一处新字的末尾。交回合完的
+ * 字，和组进来那几个字后面那一处（光标放那儿）。
  */
 export function mergeTyping(base: string, typed: string, outside: string): { text: string; caret: number } {
   const mine = textChangeSpan(base, typed);
   if (mine === null) return { text: outside, caret: -1 };
   const inserted = typed.slice(mine.start, mine.afterEnd);
-  const theirs = textChangeSpan(base, outside);
-  if (theirs === null) return { text: typed, caret: mine.afterEnd };
-  const from = mapThroughChange(mine.start, theirs);
-  const to = mapThroughChange(mine.beforeEnd, theirs);
-  const overlaps = from.inside || to.inside || (mine.start < theirs.beforeEnd && mine.beforeEnd > theirs.start);
-  if (overlaps) {
-    const at = theirs.afterEnd;
+  const theirs = textChangePlaces(base, outside);
+  if (theirs.length === 0) return { text: typed, caret: mine.afterEnd };
+  const touched = theirs.filter((place) => mine.start < place.beforeEnd && mine.beforeEnd > place.beforeStart);
+  if (touched.length > 0) {
+    const at = touched[touched.length - 1].afterEnd;
     return { text: outside.slice(0, at) + inserted + outside.slice(at), caret: at + inserted.length };
   }
+  const from = mapThroughChanges(mine.start, theirs);
+  const to = mapThroughChanges(mine.beforeEnd, theirs);
   return { text: outside.slice(0, from.at) + inserted + outside.slice(to.at), caret: from.at + inserted.length };
 }

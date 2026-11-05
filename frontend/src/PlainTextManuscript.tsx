@@ -26,8 +26,8 @@ import {
 } from "./liveShadow";
 import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
-import { editorOffsetOf, editorPointAt, editorTextLength } from "./editorOffsets";
-import { mapThroughChange, mergeTyping, plainText, textChangeSpan } from "./textChange";
+import { editorOffsetOf, editorPointAt, editorText, editorTextLength } from "./editorOffsets";
+import { mapSelection, mergeTyping, plainText, textChangeSpan } from "./textChange";
 import {
   BACKGROUNDS,
   FONTS,
@@ -1052,16 +1052,40 @@ function caretRect(
   };
 }
 
+/**
+ * 存下去的正文：屏幕上空几行，书里就是几行（单子 order-fe-editor-r 第一条）。和偏移换算是**同一份**数出来的（`editorOffsets.ts` 的 `editorText`，
+ * 规矩见那个文件的抬头）。~~`innerText`~~：Chromium 回车造出来的空行（`<div><br></div>`）它数三个换行、屏幕上只空一行，回车两次、粘贴带空行的字
+ * 都多存一个 `\n`，刷新以后屏幕上空两行（exp 11-04 R1）。
+ *
+ * 不收拢作者自己打的连续空行、不裁头尾：屏幕上空两行，书里就是两行。
+ */
 function normalizeEditorText(root: HTMLElement): string {
-  // Keep this a normal text surface. Do not trim, collapse blank lines, or otherwise
-  // reinterpret the author's input in the prototype.
-  return (root.innerText ?? root.textContent ?? "").replaceAll("\u00a0", " ");
+  return editorText(root).replaceAll("\u00a0", " ");
+}
+
+/**
+ * 浏览器回车包出来的 `<div>`（Chromium）上面那道段距（编辑区的 `[&>div:not([data-tight])]:mt-[var(--paragraph-gap)]`）：**只在重铺以后那里也有段距的
+ * 分段上给**——`renderEditorText` 只在「正好一个 `\n`」的分段处补占位（`paragraphGapOffsets`），这一段字头前面正好是那样一个 `\n` 才给，别的标
+ * `data-tight` 不给。~~每个 `<div>` 都给~~：回车两次造出来的空行 `<div><br></div>` 和它后面那一段各顶一道，屏幕上空一行比刷新以后宽两道段距
+ * （单子 order-fe-editor-r 第一条：刷新前后两段的间距要一样）。
+ *
+ * 跟着存下去的那串字判（同一把尺），每交一次字（`commitEditorText`）对一遍；和上一次一样就不碰，DOM 不动。
+ */
+function markBlockGaps(editor: HTMLElement, text: string): void {
+  let gapAt: Set<number> | null = null;
+  for (const child of editor.children) {
+    if (child.tagName !== "DIV") continue;
+    gapAt ??= new Set(paragraphGapOffsets(text));
+    const start = editorOffsetOf(editor, child, 0);
+    const tight = start === null || !gapAt.has(start - 1);
+    if (tight !== child.hasAttribute("data-tight")) child.toggleAttribute("data-tight", tight);
+  }
 }
 
 /*
- * DOM 里的一个点 ⇄ 正文第几个字：**和存下去的字（`normalizeEditorText` 的 `innerText`）同一个口径**，块和块之间、`<br>` 那里的换行都数进去，
+ * DOM 里的一个点 ⇄ 正文第几个字：**和存下去的字（`normalizeEditorText`）同一份数出来的**，块和块之间、`<br>` 那里的换行都数进去，
  * 两个方向走同一份（`editorOffsets.ts`）。~~`Range#toString()`：「和回车包的 div / br 无关」~~——它只数文本节点，Chromium 回车包的那个 `<div>`
- * 在 `innerText` 里多一个换行，它一个不数；这一次打开里按过几次回车，后面的偏移就少算几格（单子 order-fe-editor-b2 第三条：引用栏、工具栏
+ * 在存下的字里多一个换行，它一个不数；这一次打开里按过几次回车，后面的偏移就少算几格（单子 order-fe-editor-b2 第三条：引用栏、工具栏
  * 「粘贴」、查找高亮、节拍范围都偏）。
  */
 function rangeOffset(root: HTMLElement, node: Node, offset: number): number {
@@ -1602,6 +1626,7 @@ export function PlainTextManuscript({
     (editor: HTMLElement) => {
       if (!supportsEachLineIndent()) dropStrayIndents(editor);
       const next = normalizeEditorText(editor);
+      markBlockGaps(editor, next);
       lastEditorTextRef.current = next;
       onTextChangeRef.current(next);
       syncSelection();
@@ -1614,8 +1639,8 @@ export function PlainTextManuscript({
    * （单子 order-fe-editor-b2 第一条）。~~一律 `resetFocus()`~~：选区清掉、焦点还在，Chrome 把光标放到 0，接着打的字存在章首（exp 11-03：30k 字
    * 长章末尾 ⌘Z 之后打的字，存下的正文以它开头）。
    *
-   * - `"map"`：原来的光标（选区两头）按这一次改动换算过去（`mapThroughChange`：改动在前面跟着挪长度差、在后面不动、落在被改的那一段里放到新字
-   *   末尾）；一头落进被改的那一段就收成一个光标。原来没有光标（焦点在、选区不在这里）就放在改动那一处的末尾。
+   * - `"map"`：原来的光标（选区两头）按这一次改动**的每一处**分别换算过去（`textChange.ts` 的 `mapSelection`：那一处在前面跟着挪长度差、在后面不动、
+   *   落在被改的字里放到那一处新字末尾；order-fe-editor-r 第二条）；一头落进被改的字就收成一个光标。原来没有光标（焦点在、选区不在这里）就放在改动末尾。
    * - `"changeEnd"`：撤销 / 重做——放在被改的那一段新字的末尾。
    * - 一个数：就放在那儿（组完字合过以后，`finishComposition`）。
    *
@@ -1652,14 +1677,8 @@ export function PlainTextManuscript({
       } else if (caretTo === "changeEnd" || held === null) {
         anchor = focus = span.afterEnd;
       } else {
-        const start = mapThroughChange(held.anchor, span);
-        const end = mapThroughChange(held.focus, span);
-        if (start.inside || end.inside) {
-          anchor = focus = end.at;
-        } else {
-          anchor = start.at;
-          focus = end.at;
-        }
+        // 按每一处分别换算（`mapSelection`）：外面一次改了两处、光标停在两处之间没动的字里，照原样跟着那几个字走。
+        ({ anchor, focus } = mapSelection(before, next, held));
       }
       savedSelectionRef.current = null;
       setSelectionVisuals([]);
@@ -2929,7 +2948,7 @@ export function PlainTextManuscript({
             data-placeholder={placeholder}
             spellCheck={false}
             /*
-             * `[&>div]:mt-[var(--paragraph-gap)]` 是给**作者当场敲出来的那一段**的。
+             * `[&>div:not([data-tight])]:mt-[var(--paragraph-gap)]` 是给**作者当场敲出来的那一段**的。
              *
              * 实测：在这个 `pre-wrap` 的可编辑区里按一次回车，Chrome 不是往文本里插一个
              * `\n`，而是把后面整段裹进一个 `<div>`（这一条是 2026-09-20 在真浏览器里量
@@ -2963,8 +2982,8 @@ export function PlainTextManuscript({
             style={look.text}
             className={
               embedded
-                ? "relative z-[2] min-h-[4em] whitespace-pre-wrap break-words px-1 py-3 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
-                : "relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
+                ? "relative z-[2] min-h-[4em] whitespace-pre-wrap break-words px-1 py-3 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div:not([data-tight])]:mt-[var(--paragraph-gap)]"
+                : "relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div:not([data-tight])]:mt-[var(--paragraph-gap)]"
             }
             onPointerDown={(event) => {
               /*

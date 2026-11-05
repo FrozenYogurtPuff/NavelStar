@@ -3153,3 +3153,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - M8 单本导入：挪走旧书之前照 `_check_books` 查 schema 比程序新 / 没有 work 行，422 带屏幕上的话，旧书逐字节不动。
   - 门槛 @907e8c7 PASS（ruff 0 / mypy 0·232 / pytest 4475 / verify 304·7756 / e2e 597）；刀 7/7（K2 一律复位多红 20 条，同一后果）。
   - 合后：8000 WatchFiles 认到 handoff_store / history / package_transfer 等改动，worker 20:28:38 重起；/work、5174/api/work 200。和 be-auto-stop f36202f 在 agent.py 冲突，be 并 main 解（STOP REMERGE）。
+- **11-05 合入 `3b8ffd0`（fe bda5787 + merge main 1ac183c / 3b91ffa，单子 order-fe-editor-r，EXP-BATCH5 单 22 · R1 / R2）**：exp 审 355586f 第四轮，作者 11-05 批，看过结论「合」。只动前端。
+  - R1 空行：存字不再取 `innerText`，改取 `editorOffsets` 那一次数出来的 `text`（偏移和存字同一把尺）；紧跟强制换行（`<br>`、pre-wrap 里的 `\n`）的块边界少算一个，Chromium 回车造的 `<div><br></div>` 空行存 `\n\n`，同刷新后的样子。段距 `markBlockGaps` 只在重铺以后也有段距的地方给（`data-tight`）。不选 (b) 自己插 `\n`：Chromium 包块的路不止回车粘贴、enter-paragraphs 要那个 div、Firefox 那一支的光标绕法搬不过来。真 Firefox 158 / 109 八样存字 == innerText（Firefox 那一支没动，空行处段距刷新前后差一道是原样）。
+  - R2 外面改两处：`textChangePlaces`（现成 `diffText` 切成几处）+ `mapThroughChanges`，光标（`mapSelection`）和组字（`mergeTyping`）同一个换算。
+  - 门槛：ea92a96 gate-1 PASS；合 main 后 3b8ffd0 gate-2 PASS（ruff 0 / mypy 0·232 / pytest 4475 / verify 305·7766 / e2e 603）。刀 4/4（k4 只红 vitest：e2e 组字那几条外面只改一处）。
+  - 合后：5174 200，发的 PlainTextManuscript 里有 `markBlockGaps`。只动前端，8000 不用动。

@@ -5,9 +5,10 @@ import { startSampleEchoWorld, type World } from "./lib/world";
 /**
  * 按过回车以后的偏移（单子 order-fe-editor-b2 第三条；exp 11-03 审 main b0f3444 的 W3 / H3）。
  *
- * Chromium 按回车把新的一段包进一个 `<div>`，存的字是 `innerText`（块和块之间算一个换行）。~~偏移用 `Range#toString` 数~~：块边界一个不算，这一次打开里
- * 每按一次回车，后面的偏移就少算一格——exp 复跑：打三段，选「丑寅」，引用栏是「段子」；工具栏「粘贴」存到了光标前两格。现在偏移按 `innerText` 的规矩数
- * （`src/editorOffsets.ts`）。
+ * Chromium 按回车把新的一段包进一个 `<div>`，存的字里块和块之间算一个换行（照屏幕的样子数，`src/editorOffsets.ts` 的 `editorText`）。~~偏移用 `Range#toString` 数~~：块边界一个不算，这一次打开里
+ * 每按一次回车，后面的偏移就少算一格——exp 复跑：打三段，选「丑寅」，引用栏是「段子」；工具栏「粘贴」存到了光标前两格。现在偏移和存的字是同一份数出来的
+ * （`src/editorOffsets.ts`）。末尾两条在回车两次造出来的空行（`<div><br></div>`）前后各做一处（单子 order-fe-editor-r 第一条：空行存成 `\n\n`，偏移跟着
+ * 同一个规矩）。
  *
  * 每一条都是在空章里真按回车打出三段（DOM 里真有那两个 `<div>`），再在最后一段上做：选字 → 引用栏和发出去的请求体；工具栏「粘贴」→ 存下的位置；
  * 章内查找 → 高亮落在哪；中间夹一次多段的纯文字粘贴（第四条之后粘贴都是纯文字）以后再选。真浏览器、产品原样的后端，不拦网络（README 第 1 条）；
@@ -133,4 +134,54 @@ test("中间夹一次多段的纯文字粘贴（⌘V）以后，选中最后一�
   await expect(quote(page)).toHaveText("“辰巳”");
   await select(page, "插进来第二");
   await expect(quote(page)).toHaveText("“插进来第二”");
+});
+
+/**
+ * 空章「南市」里真按回车打两段、中间空一行（回车两次：DOM 里是浏览器自己造的空行 `<div><br></div>`，单子 order-fe-editor-r 第一条）。存的字照屏幕的
+ * 样子数（空一行就是 `\n\n`），偏移跟着同一个规矩——两套各数各的，空行后面的偏移就差一格。
+ */
+async function typeAroundBlankLine(page: Page, world: World) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await openChapter(page, "南市");
+  await editor(page).click();
+  await editor(page).pressSequentially(P1);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await editor(page).pressSequentially(P3);
+  await savedIs(page, world, `${P1}\n\n${P3}`);
+  expect(await editor(page).evaluate((root) => root.querySelectorAll("div > br:only-child").length)).toBe(1);
+}
+
+test("回车两次空一行，空行前后各选一处：引用栏是选中的那几个字；空行后面那一处，发出去的请求体里也是它", async ({ page, world }) => {
+  test.setTimeout(90_000);
+  await typeAroundBlankLine(page, world);
+  await select(page, "二三");
+  await expect(quote(page)).toHaveText("“二三”");
+  await select(page, "丑寅");
+  await expect(quote(page)).toHaveText("“丑寅”");
+
+  const request = page.waitForRequest((item) => item.url().includes("/api/agent/chat") && item.method() === "POST");
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("这两个字换个说法");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const body = JSON.parse((await request).postData() ?? "{}") as { forwardedProps?: { contextText?: string } };
+  expect(body.forwardedProps?.contextText ?? "").toContain("选区：丑寅");
+});
+
+test("回车两次空一行，章内查找空行前后的字：高亮各落在那几个字上", async ({ page, world }) => {
+  test.setTimeout(90_000);
+  await typeAroundBlankLine(page, world);
+  await page.getByRole("button", { name: "章内查找", exact: true }).click();
+  const find = page.getByRole("textbox", { name: "查找", exact: true });
+  await expect(find).toBeFocused();
+  const highlighted = () =>
+    page.evaluate(() => {
+      const highlight = CSS.highlights.get("manuscript-kept-selection");
+      return highlight === undefined ? [] : [...highlight].map((range) => (range as Range).toString());
+    });
+  await find.fill("二三");
+  await expect.poll(highlighted).toEqual(["二三"]);
+  await find.fill("寅卯");
+  await expect.poll(highlighted).toEqual(["寅卯"]);
+  await expect(quote(page)).toHaveText("“寅卯”");
 });
