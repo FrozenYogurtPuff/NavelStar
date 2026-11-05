@@ -75,6 +75,8 @@ import {
   relocateNoteFolder,
   relocateChapter as relocateChapterWrite,
   relocateTimeNode as relocateTimeNodeWrite,
+  TIME_MOVE_INVERTS,
+  type InvertedCard,
   reorderBeats as reorderBeatsWrite,
   reorderPlanNodes,
   saveChapterText,
@@ -116,6 +118,8 @@ import {
   type UndoResponse,
 } from "./api/writes";
 import { lockKey } from "./locks";
+import { invertsAfterMove, pointRanksOf, swapRange } from "./timeMove";
+import type { SwappedCard } from "./changeList";
 import { rebase, rebaseRecord, rebaseRows, removedKeys } from "./remoteLanding";
 import { adoptsOnBackend } from "./adoptRemote";
 import { proposalOf } from "./agent/proposalEdits";
@@ -1448,7 +1452,29 @@ export type Session = {
     id?: string | null,
   ) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
-  relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => WriteRefusal | undefined;
+  /**
+   * 挪一个时间点 / 分组。`how`（EXP-BATCH3 单 10 · T6）：
+   * - `confirmInverted`：作者在确认框上确认过的那几张卡（`GET …/location-impact` 问出来会颠倒的那几张），带进 `PUT` 的 `confirmInverted`；
+   *   本地照后端的做法把它们的起止对调（合同 `timeMove.afterConfirm`，作者 11-05 定 ③），和挪的那一笔同进同退。不给 = 一张都没确认。
+   * - `askAgain`：`PUT` 回 409 `card_existence_inverts`（问完到挪之间别处改了）时再问作者一次，点名的是回包里那几张；确认了就带上它们再发一次，
+   *   取消就不挪。不给（替 AI 按的那只手）= 不再问：照样回滚、不挂横条，`settleWrites` 交回 `false`。
+   * 要不要先问、问完怎么摆框不在这里（`TimeMoveHost`）。
+   */
+  relocateTimeNode: (
+    id: string,
+    targetParentId: string | null,
+    targetPosition: number,
+    how?: TimeMoveHow,
+  ) => WriteRefusal | undefined;
+  /**
+   * 挪到这里时 `PUT …/location` 要发的那一份（目标那一层 + 那一层挪完以后的完整先后），**和 `relocateTimeNode` 是同一段算的**：确认框之前问
+   * `location-impact` 用它，问的和挪的就是同一份先后。挪不过去回为什么（同 `relocateTimeNode` 那几句）。
+   */
+  timeMovePlace: (
+    id: string,
+    targetParentId: string | null,
+    targetPosition: number,
+  ) => { parentId: string | null; orderedSiblingIds: readonly string[] } | WriteRefusal;
   dissolveFolder: (id: string) => void;
   /**
    * 解散的反操作（H 单：撤回「时间分组解散」）：在原处把分组建回来、里面那几个按原先后放回去（`regroupTimeFolder`，后端 regroup 一个事务）。
@@ -1857,7 +1883,27 @@ export type TombstoneWrite = { tombstone?: boolean; onTombstone?: (tombstoneId: 
  *
  * 作者自己在界面上操作时调用方照旧不看这个返回值（签名从 `void` 放宽成它，没有调用点要改）。
  */
-export type WriteRefusal = { readonly why: string; readonly wait: boolean };
+export type WriteRefusal = {
+  readonly why: string;
+  readonly wait: boolean;
+  /**
+   * 替 AI 按「应用」的那只手没按下去、要作者自己来的那一种（合同 `contracts/no-overwrite.json` 的 `miss.code`）：挪时间点会让卡的在场区间颠倒，
+   * 那只手不替作者确认（合同 `contracts/structure-ops.json` 的 `timeMove.aiHand`）。报给后端那一次工具调用时带上它。别的拒绝不带。
+   */
+  readonly code?: "needs_author";
+};
+
+/** 见 `Session.relocateTimeNode` 的 `how`。 */
+export type TimeMoveHow = {
+  readonly confirmInverted: readonly string[];
+  readonly askAgain?: (cards: readonly InvertedCard[]) => Promise<boolean>;
+  /**
+   * 挪成以后当场对调了哪几张卡（`{kind, id}`，按书里的先后，概念卡在前）：采纳一条「挪时间点」时记进采纳记录（合同 `timeMove.application`），撤回时
+   * 照它认。只在挪成的那一下叫一次；一张都没对调就交回 `[]`。
+   */
+  readonly onSwapped?: (cards: readonly SwappedCard[]) => void;
+};
+const NO_CONFIRM: TimeMoveHow = { confirmInverted: [] };
 const refuse = (why: string, wait = false): WriteRefusal => ({ why, wait });
 
 /** 谁让后端写的这一趟（`landRemoteWork`）：作者在卡上按的，还是 AI 照作者的话做的（`decide_proposals`、全自动替身）。 */
@@ -2955,7 +3001,13 @@ function SessionState({
    */
   const shotOf = (target: LiveTarget): LiveShot => {
     const paint = target.paint;
-    const chapterId = paint.of === "manuscript" ? paint.span.chapterId : null;
+    // 合章（EXP-BATCH4 P3）也画在正文上：留下那一章，底是它现在的正文，「后」是合出来那一份（`paint.merged`）。
+    const chapterId =
+      paint.of === "manuscript"
+        ? paint.span.chapterId
+        : paint.of === "structure" && paint.merged !== undefined
+          ? paint.merged.chapterId
+          : null;
     const chapter =
       chapterId === null ? undefined : chaptersRef.current.find((item) => item.id === chapterId);
     return {
@@ -3123,6 +3175,20 @@ function SessionState({
     if (liveShown === null) return null;
     const { target, chapterText } = liveShown.target;
     const paint = target.paint;
+    /*
+      合章（EXP-BATCH4 P3）：留下那一章的正文换成合出来那一份（`preview.after.chapters[0].text`，同 `merge_chapters` 写进书里的那一份），底是它现在的正文
+      ——别的几章的字连同补的那个换行画成新加的，交界看得出来是两段。~~章与章之间没有「正文里的一个偏移」、正文上什么都不画~~（作者 11-03「按建议派」）。
+    */
+    if (paint.of === "structure" && paint.merged !== undefined && chapterText !== null) {
+      return {
+        itemId: target.itemId,
+        chapterId: paint.merged.chapterId,
+        text: paint.merged.text,
+        base: chapterText,
+        faint: liveShown.outcome === "adopted",
+        requestId: changePreviewSequenceRef.current,
+      };
+    }
     if (paint.of !== "manuscript" || chapterText === null) return null;
     return {
       itemId: target.itemId,
@@ -4099,11 +4165,22 @@ function SessionState({
     });
   };
 
-  const relocateTimeNode = (
+  /**
+   * 挪到这里会是什么样（`relocateTimeNode` 和 `timeMovePlace` 共用这一段）：挪完的整份时间轴、`PUT` 要的那一组先后、原来那一组补齐以后的先后。
+   */
+  const planTimeMove = (
     id: string,
     targetParentId: string | null,
     targetPosition: number,
-  ) => {
+  ):
+    | {
+        node: TimeNode;
+        moved: TimeNode[];
+        orderedSiblingIds: string[];
+        oldParentId: string | null;
+        vacatedIds: string[];
+      }
+    | WriteRefusal => {
     const held = timeNodesRef.current;
     const node = held.find((item) => item.id === id);
     if (node === undefined) return refuse("这个时间点已经不在了");
@@ -4124,7 +4201,6 @@ function SessionState({
       if (parent.kind !== "folder") return refuse("要挪进的那一格不是文件夹");
       return refuse("要挪进的那个文件夹现在在它自己底下，挪不进去");
     }
-    setTimeNodes(moved);
     /**
      * **目标父级 + 该父级下的完整新顺序**一起给。移动跨 parent，所以它不是纯重排：
      * 服务端 `relocate_time_node`（`backend/timeline.py:198`）要求这一组恰好是目标
@@ -4137,15 +4213,75 @@ function SessionState({
     const oldParentId = node.parentId;
     const vacatedIds =
       oldParentId === targetParentId ? [] : timeSiblingOrder(moved, oldParentId);
-    timeSlot.write({
-      send: () =>
-        relocateTimeNodeWrite(id, {
-          parentId: targetParentId,
-          orderedSiblingIds,
-        }),
+    return { node, moved, orderedSiblingIds, oldParentId, vacatedIds };
+  };
+
+  const timeMovePlace: Session["timeMovePlace"] = (id, targetParentId, targetPosition) => {
+    const plan = planTimeMove(id, targetParentId, targetPosition);
+    if ("why" in plan) return plan;
+    return { parentId: targetParentId, orderedSiblingIds: plan.orderedSiblingIds };
+  };
+
+  const relocateTimeNode = (
+    id: string,
+    targetParentId: string | null,
+    targetPosition: number,
+    how: TimeMoveHow = NO_CONFIRM,
+  ) => {
+    const plan = planTimeMove(id, targetParentId, targetPosition);
+    if ("why" in plan) return plan;
+    const { node, moved, orderedSiblingIds, oldParentId, vacatedIds } = plan;
+    /*
+      确认过的那几张卡起止对调（作者 11-05 定 ③，后端 `_settle_inverted` 在同一个写事务里做）：本地照同一个判据挑——确认过的、而且这一挪真让它颠倒了的
+      （`invertsAfterMove`，挪之前那一份先后对挪完那一份）。挑的口径和后端一样，后端回包只有 `{revision}`，不对调这一边就和书分家了。
+    */
+    const ranksBefore = pointRanksOf(timeNodesRef.current);
+    const ranksAfter = pointRanksOf(moved);
+    const swapping = (confirmed: ReadonlySet<string>) => (card: Concept | Relation): boolean =>
+      confirmed.has(card.id) && invertsAfterMove(card, ranksBefore, ranksAfter);
+    let confirming = new Set(how.confirmInverted);
+    /** 本地那几张卡对调过了的（再问一次加进来的另算，不重复对调）。 */
+    const swappedHere = new Set<string>();
+    const swapLocally = (confirmed: ReadonlySet<string>) => {
+      const picks = swapping(confirmed);
+      const fresh = (card: Concept | Relation) => picks(card) && !swappedHere.has(card.id);
+      const concepts = conceptsRef.current.filter(fresh).map((card) => card.id);
+      const relations = relationsRef.current.filter(fresh).map((card) => card.id);
+      for (const cardId of concepts) patchCard("concept", cardId, swapRange);
+      for (const cardId of relations) patchCard("relation", cardId, swapRange);
+      for (const cardId of [...concepts, ...relations]) swappedHere.add(cardId);
+    };
+    setTimeNodes(moved);
+    if (confirming.size > 0) swapLocally(confirming);
+    const put = () =>
+      relocateTimeNodeWrite(id, {
+        parentId: targetParentId,
+        orderedSiblingIds,
+        ...(confirming.size > 0 ? { confirmInverted: [...confirming] } : {}),
+      });
+    /**
+     * **一次写入动到两个槽**（时间轴、设定卡：确认过的那几张对调），所以走 `queue.write`，失败时两槽一起回滚——挪没成、卡还对调着，
+     * 那几张卡就真的颠倒了。没确认任何一张时卡那一槽什么都不动，和原来那一笔 `timeSlot.write` 一样。
+     */
+    queue.write({
+      send: async () => {
+        let result = await put();
+        /*
+          问完到挪之间别处改了（另一个标签页、AI 在后端写了书）：后端点名的那几张卡和问出来的不一样。再问作者一次（同一个框），确认了就带上它们再发一次；
+          这一趟写挂在链上等作者回话——框是整屏的，作者这时候打不了别的字。取消 / 没有人可问（替 AI 按的那只手）：照样回滚，不挂横条（`answered`）。
+        */
+        while (!result.ok && "inverted" in result && how.askAgain !== undefined) {
+          const named = result.inverted;
+          if (!(await how.askAgain(named))) return result;
+          confirming = new Set([...confirming, ...named.map((card) => card.id)]);
+          swapLocally(confirming);
+          result = await put();
+        }
+        return result;
+      },
       // 已确认值照着**发出去的那一份**重编号，不再自己算一次「挪到哪」——两份算法
       // 迟早会分叉，而分叉是看不见的（同 `reorderPlanNode`）。
-      confirm: (confirmed) => {
+      confirm: () => {
         const at = new Map<string, { parentId: string | null; position: number }>();
         orderedSiblingIds.forEach((nodeId, position) =>
           at.set(nodeId, { parentId: targetParentId, position }),
@@ -4153,13 +4289,34 @@ function SessionState({
         vacatedIds.forEach((nodeId, position) =>
           at.set(nodeId, { parentId: oldParentId, position }),
         );
-        return confirmed.map((item) => {
-          const place = at.get(item.id);
-          return place === undefined ? item : { ...item, ...place };
+        timeSlot.amend((confirmed) =>
+          confirmed.map((item) => {
+            const place = at.get(item.id);
+            return place === undefined ? item : { ...item, ...place };
+          }),
+        );
+        if (confirming.size === 0) {
+          how.onSwapped?.([]);
+          return;
+        }
+        const picks = swapping(confirming);
+        let swapped: SwappedCard[] = [];
+        cards.amend((held) => {
+          swapped = [
+            ...held.concepts.filter(picks).map((card) => ({ kind: "concept" as const, id: card.id })),
+            ...held.relations.filter(picks).map((card) => ({ kind: "relation" as const, id: card.id })),
+          ];
+          return {
+            concepts: held.concepts.map((card) => (picks(card) ? swapRange(card) : card)),
+            relations: held.relations.map((card) => (picks(card) ? swapRange(card) : card)),
+          };
         });
+        how.onSwapped?.(swapped);
       },
+      answered: (failure) => failure.kind === TIME_MOVE_INVERTS,
       describe: { scope: "时间轴", subject: node.title, action: "move" },
     });
+    return undefined;
   };
 
   const regroupTimeFolder: Session["regroupTimeFolder"] = (spec) => {
@@ -9756,6 +9913,7 @@ function SessionState({
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,
+      timeMovePlace,
       dissolveFolder,
       regroupTimeFolder,
       deleteTimeNode,

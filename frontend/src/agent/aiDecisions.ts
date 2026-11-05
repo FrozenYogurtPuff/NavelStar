@@ -177,7 +177,8 @@ async function decideOne(itemId: string, hands: AiAdoptHands, decision: "adopt" 
         new Promise<AdoptEnd>((resolve) => act(resolve)),
         hands.sleep(Math.max(0, deadline - hands.now())).then(() => null),
       ]);
-      if (end !== null && !end.ok) hands.report(itemId, end.why);
+      // 停在要作者自己来的那一种上（挪时间点会颠倒、那只手不替作者确认，合同 `structure-ops.json` 的 `timeMove.aiHand`）：照 H1 带 `needs_author` 报。
+      if (end !== null && !end.ok) hands.report(itemId, end.why, end.code);
       return;
     }
     if (hands.now() >= deadline) return;

@@ -25,7 +25,7 @@ import { DIFF_SIDE } from "../diff";
 import { buildWritingBrief } from "../writingBrief";
 import { useFloatLayout } from "../floatLayout";
 import { floatContextAdditions } from "../floatContext";
-import type { LiveDeckHandle } from "../agent/cardDecisions";
+import type { AdoptBy, LiveDeckHandle } from "../agent/cardDecisions";
 import {
   afterIdOf,
   chapterHeading,
@@ -72,6 +72,7 @@ import { LAYER } from "../layers";
 import { useChapterDrag } from "./chapterDrag";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
+import { useTimeMoveGate } from "./TimeMoveHost";
 import { usePicker } from "./PickerHost";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { SettingsModal } from "../settings/SettingsModal";
@@ -3615,6 +3616,8 @@ function ChangeListTab({
     [session.versionShown, session.showVersion, session.noteVersionFamily, session.versionDrawings, session.dropVersionDrawing, session.redrawVersion],
   );
   const existenceGate = useExistenceGate();
+  // 挪时间点那道门（EXP-BATCH3 单 10 · T6）：AI「挪时间点」卡上按「应用」同作者自己拖那一下，会颠倒的先问。
+  const timeMoveGate = useTimeMoveGate();
   // ~~`const { chapter } = useChapter(); const focus = chapterFocus(chapter?.id ?? null);`~~——两样这一格都没读（2026-10-01 撤，
   // 焦点多了整本书那一种，留着一个没人读的旧写法只会让下一个人以为卡跟着章走）。
   // 页边提议卡读的是**正在说的那一条**的清单：由画它的那一格（`CollabTab`）递下来，不各自从焦点
@@ -4013,7 +4016,7 @@ function ChangeListTab({
       versions={versionDeckState}
       onRevealItem={revealItem}
       timePoint={timePoint}
-      applyToWork={async (apply: UndoApply, echo: ApplyEcho) => {
+      applyToWork={async (apply: UndoApply, echo: ApplyEcho, by: AdoptBy = "author") => {
         // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：
         // 绕过去写的那一笔不进乐观链，屏幕上的字和链手上的已确认值就分了叉。
         //
@@ -4092,12 +4095,19 @@ function ChangeListTab({
         if (apply.to === "timePointMove") {
           // 「落点还在不在」不在这一层判——见 `slotFor` 的注释：那道门在判定那一层，
           // 这一层要么算得出槽号，要么不变量已经断了。
-          return (
-            session.relocateTimeNode(
-              apply.id,
-              apply.parentId,
-              slotFor(apply.parentId, apply.afterId),
-            ) ?? true
+          //
+          // 挪之前先过问颠倒那道门（`TimeMoveHost`，同作者自己在时间轴上拖）：会让卡的在场区间颠倒的，作者在按就弹框，取消回 `false`（采纳链当场
+          // 停下、条目留待处理）；替 AI 按的那只手（`by === "ai"`）不替作者确认，回带 `needs_author` 的拒绝，一笔不发（合同 `timeMove.aiHand`）。
+          //
+          // 撤回那一次挪（`apply.swapped` 是采纳记录里记下的当场对调了的那几张）：问出来会颠倒的正好是这几张就不弹框、照它带确认（CONTROL 11-05）。
+          // 采纳那一下挪成以后对调了哪几张，交回面板记进采纳记录（`echo.swapped`）。
+          return await timeMoveGate(
+            { id: apply.id, parentId: apply.parentId, position: slotFor(apply.parentId, apply.afterId) },
+            by,
+            {
+              ...(apply.swapped === undefined ? {} : { swapped: apply.swapped }),
+              ...(echo.swapped === undefined ? {} : { onSwapped: echo.swapped }),
+            },
           );
         }
         // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
