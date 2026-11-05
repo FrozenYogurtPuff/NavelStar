@@ -25,6 +25,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from . import auto_stop
+
 INSTRUCTIONS_PATH = Path(__file__).with_name("auto_step_instructions.md")
 
 # 简报里放几轮、每一样截多少（报告里写清）：最近 4 轮；作者的话留前 300 字，AI 的回复留最后 1200 字（结尾通常是它问作者的、给的下一步）；
@@ -213,7 +215,30 @@ async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str,
                         choice: dict[str, Any] | None, still_open: Callable[[], bool] | None = None) -> dict[str, Any]:
     """替作者走下一步：问一次模型，回 `{runId, step, decisions, dropped, next}`，同一份记进 `collab.auto_step`（记进去的那一份不带 `result`）。
 
-    名单内的采纳回包之前就做了（`adopt_on_backend`），`still_open` 是端点给的「开着的还是不是这本书」（同 `decide_proposals`）。"""
+    名单内的采纳回包之前就做了（`adopt_on_backend`），`still_open` 是端点给的「开着的还是不是这本书」（同 `decide_proposals`）。
+
+    作者点了停止（`auto_stop`，单子 order-be-auto-stop）：这一步从一进来到收尾都登记着（`auto_stop.begin` / `end`），`stop` 等它收完。三处看停没停：
+    一进来（不问模型）、模型回来以后写书之前（一条不写，连采纳那一趟都不进）、每写一条之前（接在 `adopt_items` 的 `still_open` 上）。停下的那一步
+    记成 `author_stopped`（`_halted`）。"""
+    flight = auto_stop.begin(package, thread_id, run_id)
+    try:
+        return await _run_step(package, thread_id, goal=goal, run_id=run_id, step=step, max_steps=max_steps, choice=choice,
+                               still_open=still_open, flight=flight)
+    finally:
+        auto_stop.end(package, thread_id, run_id, flight)
+
+
+def _halted_why(done: Mapping[str, Any] | None) -> str:
+    """停下的那一步里没写进书的一条为什么：自己先被拒了的（锁着、要动的那一处不在了……）照它自己那一句；没轮到、被停下挡住的说停了。"""
+    from .adopt import PACKAGE_SWITCHED
+
+    if done is None or (done.get("code") == "package_switched" and done.get("why") == PACKAGE_SWITCHED):
+        return auto_stop.STOPPED_WHY
+    return str(done.get("why") or auto_stop.STOPPED_WHY)
+
+
+async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, step: int, max_steps: int | None,
+                    choice: dict[str, Any] | None, still_open: Callable[[], bool] | None, flight: auto_stop.Flight) -> dict[str, Any]:
     from pydantic_ai import Agent, ModelRetry
 
     from . import agent as agent_module
@@ -232,6 +257,24 @@ async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str,
         record_auto_step(package, thread_id=thread_id, after_round_id=after, run_id=run_id, step=step, goal=goal,
                          decisions=decisions, dropped=dropped, next_step=next_step, error=error)
 
+    def stopped() -> bool:
+        return auto_stop.is_stopped(package, thread_id, run_id)
+
+    def _halted(decisions: Sequence[Mapping[str, Any]], dropped: Sequence[Mapping[str, Any]],
+                done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+        """作者点了停止：这一步记成 `author_stopped`。`decisions` 只留停下生效之前已经写进书的那几条（回包带 `result`，记进去的不带），替身拍了
+        没做的挪进 `dropped`；条目照旧待处理（没写的本来就没动）。"""
+        written = [one for one in decisions if done.get(str(one["itemId"]), {}).get("outcome") == "adopted"]
+        left = [{"itemId": one["itemId"], "why": _halted_why(done.get(str(one["itemId"])))}
+                for one in decisions if one not in written]
+        halted = {"kind": auto_stop.STOPPED_KIND, "reason": auto_stop.STOPPED_REASON}
+        record(written, [*dropped, *left], halted)
+        answered = [{**one, "result": done[str(one["itemId"])]} for one in written]
+        return {"runId": run_id, "step": step, "decisions": answered, "dropped": [*dropped, *left], "next": halted}
+
+    # 一进来：作者已经点了停止（停下以后同一个 runId 又来问，或者停止比这一步先到）：不问模型，照停下了记一行。
+    if stopped():
+        return _halted([], [], {})
     if max_steps is not None and step > max_steps:
         # 前端到了最大步数本来就不会再来问；来了也不问模型，照停下回。
         full = {"kind": "stop", "reason": f"已经走满 {max_steps} 步"}
@@ -259,10 +302,20 @@ async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str,
             raise ModelRetry(f"next.kind 只能是 say 或 stop，回的是「{output.next.kind}」")
         return output
 
+    # 模型那一次另起一个任务跑：作者点了停止时 `stop` 当场取消它（省一次调用，`Flight.model_call`）。这一段到建好任务之间没有 await：一进来那一道
+    # 看过以后来的停止，一定看得见这个任务。
+    call = asyncio.ensure_future(stand_in.run(
+        text, model_settings=agent_module.chat_model_settings(package, cache_key=f"{thread_id}:auto", choice=choice),
+    ))
+    flight.model_call = call
     try:
-        result = await stand_in.run(
-            text, model_settings=agent_module.chat_model_settings(package, cache_key=f"{thread_id}:auto", choice=choice),
-        )
+        result = await call
+    except asyncio.CancelledError:
+        # 是 `stop` 取消的那一次：照停下了记一行、回包。这一个请求自己被取消（别的原因）照旧往外抛。
+        task = asyncio.current_task()
+        if not (call.cancelled() and stopped()) or (task is not None and task.cancelling()):
+            raise
+        return _halted([], [], {})
     except Exception as error:
         # 服务商报的错、回得不合格的，一律照「出错说人话」那一套说给作者（记一行、回 502），不往外抛。
         secrets = tuple(one for one in (getattr(getattr(model, "client", None), "api_key", None), goal, text) if isinstance(one, str))
@@ -272,17 +325,31 @@ async def run_auto_step(package: str, thread_id: str, *, goal: str, run_id: str,
         _LOG.warning("auto step failed: thread=%s run=%s step=%s %s", thread_id, run_id, step, failure["detail"])
         record([], [], None, failure)
         raise AutoStepFailed(failure) from error
+    finally:
+        flight.model_call = None
     decisions, dropped, next_step = settle(result.output, pending, directions)
-    done = await asyncio.to_thread(adopt_on_backend, package, thread_id, decisions, pending, still_open)
+    # 模型回来以后、写书之前：作者点了停止（模型那一次取消不了、照样回来了），一条不写。
+    if stopped():
+        return _halted(decisions, dropped, {})
+
+    def going() -> bool:
+        # 每写一条之前（`adopt_items` 的 `_gate` 每一条都过一次）：停了后面的就不写；开着的还是不是这本书照旧。
+        return not stopped() and (still_open is None or still_open())
+
+    done = await asyncio.to_thread(adopt_on_backend, package, thread_id, decisions, pending, going, flight.adopted)
+    if stopped():
+        return _halted(decisions, dropped, done)
     record(decisions, dropped, next_step)
     answered = [{**one, "result": done[one["itemId"]]} if one["itemId"] in done else one for one in decisions]
     return {"runId": run_id, "step": step, "decisions": answered, "dropped": dropped, "next": next_step}
 
 
 def adopt_on_backend(package: str, thread_id: str, decisions: Sequence[Mapping[str, Any]], pending: Sequence[Mapping[str, Any]],
-                     still_open: Callable[[], bool] | None) -> dict[str, dict[str, Any]]:
+                     still_open: Callable[[], bool] | None, adopted: list[str] | None = None) -> dict[str, dict[str, Any]]:
     """替身拍了「采纳」、类在 `contracts/adopt-on-backend.json` 里的那几条，回包之前就在后端做了（设计 4.3）：`adopt.adopt_items(by="auto")`，
-    一条一条调（同 `decide_proposals`：一条没成不挡后面那几条）。回 `{条目 id: 那一条的结局（AdoptResult 的形状）}`；不在里面的照旧由前端去做。"""
+    一条一条调（同 `decide_proposals`：一条没成不挡后面那几条）。回 `{条目 id: 那一条的结局（AdoptResult 的形状）}`；不在里面的照旧由前端去做。
+
+    `adopted`：每写成一条就把它的 id 加进去（作者点了停止时 `auto_stop.stop` 回的就是这一份，`Flight.adopted`）。"""
     from . import adopt as adopt_module
 
     kinds = {str(one["id"]): str(one["kind"]) for one in pending}
@@ -292,4 +359,6 @@ def adopt_on_backend(package: str, thread_id: str, decisions: Sequence[Mapping[s
     for index, item_id in enumerate(mine):
         outcome = adopt_module.adopt_items(package, thread_id, [item_id], by="auto", batch=mine[index:], still_open=still_open)
         done[item_id] = outcome.results[0].public()
+        if adopted is not None and outcome.results[0].outcome == "adopted":
+            adopted.append(item_id)
     return done

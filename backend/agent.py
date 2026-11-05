@@ -147,9 +147,11 @@ from .collab import (
     read_ai_mode,
     responded_models,
     responded_view,
+    round_ai_adopted,
     round_mode,
     round_token_usage,
     round_user_messages,
+    run_running,
     running_rounds,
     save_round,
     thread_has_tool_call,
@@ -307,6 +309,31 @@ class AgentDeps:
     _closed: bool = field(default=False, repr=False)
     _late: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
     _late_pending: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    # 这一轮还在线程里写书的那几笔（`hold`）和等它们写完才做的事（`after_writes`）。只在事件循环那一个线程上碰。
+    _holds: set[asyncio.Future[Any]] = field(default_factory=set, repr=False)
+    _after_holds: list[Callable[[], None]] = field(default_factory=list, repr=False)
+
+    def hold(self, future: asyncio.Future[Any]) -> None:
+        """这一轮有一笔在线程里写书（`decide_proposals`，单子 order-be-auto-stop 第二条）：它没写完，这一轮不算收完（`after_writes`）。
+
+        作者点了停止回复，这一次工具调用跟着取消，线程取消不了，那一笔照样写完、补记进这一轮；这一轮在 `collab.running_rounds` 里一直挂到那一笔
+        写完：`GET …/runs/{run_id}/settled`、下一轮开跑前那一下（`_settle_previous_rounds`）、删这一轮都等得到它。"""
+        self._holds.add(future)
+        future.add_done_callback(self._release)
+
+    def _release(self, future: asyncio.Future[Any]) -> None:
+        self._holds.discard(future)
+        if not self._holds:
+            waiting, self._after_holds = self._after_holds, []
+            for then in waiting:
+                then()
+
+    def after_writes(self, then: Callable[[], None]) -> None:
+        """这一轮在线程里写书的那几笔都写完了再做 `then`（没有在写的当场做）。"""
+        if self._holds:
+            self._after_holds.append(then)
+        else:
+            then()
 
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         if name in READ_BUDGET_TOOLS:
@@ -646,6 +673,10 @@ ADOPT_POLL_SECONDS = 0.2
 
 DECIDE_STATUS_WORDS: dict[str, str] = ADOPT_STATUS_WORDS
 """一条已经有结论的提议，结论怎么说（同「提议结局」那一段的说法）。同 `adopt.STATUS_WORDS` 一份。"""
+# 作者点了停止回复时 `decide_proposals` 还没做完（单子 order-be-auto-stop 第二条）：等前端执行的那一条不再等；还没轮到的那几条不做。
+# 这两句只进这一轮补记的那一次结果（界面「过程」那一步），模型看不到（停掉的那一轮里没拿到结果的调用不放回历史）。
+DECIDE_HALTED = "没采纳：这一轮停了，没等作者那边执行"
+DECIDE_HALTED_SKIPPED = "这一轮停了，这一条没做"
 
 REMOVED_NOUNS: dict[str, str] = {
     "chapter.remove": "章节", "beat.remove": "节拍", "time.point.remove": "时间点", "plan.node.remove": "计划节点",
@@ -698,7 +729,7 @@ def _decided(item_id: str, title: str | None, outcome: str, message: str) -> dic
     return {"item_id": item_id, "title": title, "outcome": outcome, "message": message}
 
 
-async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str) -> tuple[bool, str]:
+async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str, halted: asyncio.Event | None = None) -> tuple[bool, str]:
     """等前端把这一条采纳下来：库里变成 `adopted` 就成；前端报了没成、作者那边先有了别的结论、到了 `ADOPT_WAIT_SECONDS` 就不成。
 
     在协程里等、每一拍去线程里读一次库（`asyncio.to_thread`，不在事件循环上碰 sqlite）：同一轮别的东西（前端那一趟写入、记账、别的请求）照常被服务；连接断了
@@ -717,12 +748,16 @@ async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str) -> tuple[
         why = ai_decisions.take_miss(deps.package, deps.thread_id, call_id, item_id)
         if why is not None:
             return False, f"没采纳成：{why}"
+        if halted is not None and halted.is_set():
+            # 作者点了停止回复（`decide_proposals_tool`）：不再等前端，库里还不是已采纳就算没采纳。
+            return False, DECIDE_HALTED
         if time.monotonic() >= deadline:
             return False, f"作者那边 {ADOPT_WAIT_SECONDS:g} 秒内没有执行，现在算没采纳"
         await asyncio.sleep(ADOPT_POLL_SECONDS)
 
 
-async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set[str], batch: list[str] | None = None) -> dict[str, Any]:
+async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set[str], batch: list[str] | None = None,
+                      halted: asyncio.Event | None = None) -> dict[str, Any]:
     """一条：找不到、不在这条对话里、认不出的 decision、已经有结论的，这一条不动、说为什么；别的照做。
 
     `batch`：这一次要采纳的那几条里从这一条起还没走的，只拿来给「应用变更前」那个点起名字（同卡上「一起采纳」）。"""
@@ -768,7 +803,7 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
         return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact, done.drifted))
     if not deps.can_decide:
         return _decided(item_id, title, "not_adopted", "没采纳：这一轮不是从界面上发的，作者那边没法执行")
-    adopted, why = await _await_adoption(deps, call_id, item_id)
+    adopted, why = await _await_adoption(deps, call_id, item_id, halted)
     if not adopted:
         return _decided(item_id, title, "not_adopted", why)
     # 这一轮后面那几次读、提议对着的要是采纳之后的作品（「可以，接着这个写」）：开场那一刻读的那一份换掉。
@@ -799,18 +834,51 @@ item_id 是提议的 id：提议工具回给你的 item.id，或者开场「还�
                   "message": f"一次最多 {DECIDE_LIMIT} 条，这一次给了 {len(given)} 条，一条都没动；分几次调"}
     else:
         call_id = str(getattr(ctx, "tool_call_id", None) or "")
-        # 前端可能在后端轮到某一条之前就报上来「没采纳成」：这一次调用从头到尾都收它的报告。
-        ai_decisions.open_wait(deps.package, deps.thread_id, call_id)
+        # 那几条另起一个任务做、`shield` 着等（单子 order-be-auto-stop 第二条）：作者点了停止回复，这一次调用跟着取消，可正在线程里写书的
+        # 那一条取消不了、照样写完——不能让书改了、这一轮却不知道。`halted` 一置上，`_decide_all` 写完手上那一条就收手，把拍了的那几条补记进
+        # 这一轮；这一轮等它收完才算收完（`deps.hold`）。
+        halted = asyncio.Event()
+        deciding = asyncio.ensure_future(_decide_all(deps, call_id, given, args, halted))
+        deciding.add_done_callback(_retrieve_exception)
+        deps.hold(deciding)
         try:
-            seen: set[str] = set()
-            adopting = [one.item_id.strip() for one in given if one.decision == "adopt"]
-            result = {"results": [
-                await _decide_one(deps, call_id, one, seen, adopting[adopting.index(one.item_id.strip()):] if one.decision == "adopt" else None)
-                for one in given
-            ]}
-        finally:
-            ai_decisions.close_wait(deps.package, deps.thread_id, call_id)
+            result = await asyncio.shield(deciding)
+        except asyncio.CancelledError:
+            halted.set()
+            if deciding.done() and not deciding.cancelled() and deciding.exception() is None:
+                # 刚做完、还没交回来就停了：`_decide_all` 收尾时没看见停，这里补记。
+                deps.call("decide_proposals", args, deciding.result())
+            raise
     return deps.call("decide_proposals", args, result)
+
+
+def _retrieve_exception(task: asyncio.Future[Any]) -> None:
+    """另起的那个任务出了错、等它的那一次调用又已经取消了：取一下，不留「从没取过的异常」那一句。"""
+    if not task.cancelled():
+        task.exception()
+
+
+async def _decide_all(deps: AgentDeps, call_id: str, given: list[DecisionArg], args: dict[str, Any], halted: asyncio.Event) -> dict[str, Any]:
+    """`decide_proposals` 那几条按给的先后一条一条做（`decide_proposals_tool` 另起任务跑它）。`halted`（作者点了停止回复）置上以后，手上那一条
+    做完为止，后面的不做（`DECIDE_HALTED_SKIPPED`）；收尾时看见停了，把这一次的结果补记进这一轮（`deps.call` 在这一轮存下以后走 `record_late`）。"""
+    # 前端可能在后端轮到某一条之前就报上来「没采纳成」：这一次调用从头到尾都收它的报告。
+    ai_decisions.open_wait(deps.package, deps.thread_id, call_id)
+    try:
+        seen: set[str] = set()
+        adopting = [one.item_id.strip() for one in given if one.decision == "adopt"]
+        results: list[dict[str, Any]] = []
+        for one in given:
+            if halted.is_set():
+                results.append(_decided(one.item_id.strip(), None, "skipped", DECIDE_HALTED_SKIPPED))
+                continue
+            batch = adopting[adopting.index(one.item_id.strip()):] if one.decision == "adopt" else None
+            results.append(await _decide_one(deps, call_id, one, seen, batch, halted))
+        result: dict[str, Any] = {"results": results}
+    finally:
+        ai_decisions.close_wait(deps.package, deps.thread_id, call_id)
+    if halted.is_set():
+        deps.call("decide_proposals", args, result)
+    return result
 
 
 # ~~`_block_paragraphs` / `_chapter_block_hits` / `_semantic_search_result`（语义命中换成给 AI 的形状、按意思找）~~：作者 10-26 定删掉嵌入模型
@@ -3421,8 +3489,17 @@ RUN_SETTLE_SECONDS = 30.0
 async def wait_run_settled(package: str, thread_id: str, run_id: str) -> dict[str, Any]:
     """这一轮（前端发出去时带的 AG-UI runId）在后端收完了再回：`{runId, settled, adopted}`（`AgentRunSettled`）。
 
-    接口那一笔（STOP IFACE）：形状定死，还不等、`adopted` 恒为空；整活接上。"""
-    return {"runId": run_id, "settled": True, "adopted": []}
+    「收完」= 这一轮从 `collab.running_rounds` 里划掉了：存下去了，作者停下时还在线程里写书的那一笔（`AgentDeps.hold`）也写完、补记进这一轮了。
+    `adopted` 从存下的这一轮里读（`collab.round_ai_adopted`）。等满 `RUN_SETTLE_SECONDS` 还在跑：`settled` 是 `false`，`adopted` 照此刻存下的。"""
+    deadline = time.monotonic() + RUN_SETTLE_SECONDS
+    settled = True
+    while run_running(package, thread_id, run_id):
+        if time.monotonic() >= deadline:
+            settled = False
+            break
+        await asyncio.sleep(0.05)
+    adopted = await asyncio.to_thread(round_ai_adopted, package, thread_id, run_id)
+    return {"runId": run_id, "settled": settled, "adopted": adopted}
 
 
 def _without_unanswered_calls(messages: list[Any]) -> tuple[list[Any], bool]:
@@ -4147,7 +4224,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
             back_to_pending(package, deps.approval.handoff_id, ROUND_ENDED_WRITING)
     # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
     # 提议却已经一条条写进库了。
-    mark_round_running(package, thread_id, round_id)
+    mark_round_running(package, thread_id, round_id, request_run_id)
     try:
         with derived_from_item(derived_item_id), round_mode(mode):
             # 不传 `allowed_content_types`：pydantic-ai 2.44 起默认只收 `application/json`、别的回 415，挡的是跨站页面能发的「简单请求」
@@ -4212,7 +4289,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                 finally:
                     settle_approval()
                     # 存完（或这一轮什么都没留下）才算跑完：先划掉的话，「存」之前那一拍删整条对话，存下来又把它建回去。
-                    clear_round_running(package, thread_id, round_id)
+                    # 作者停下时还有一笔在线程里写书（`decide_proposals`，`AgentDeps.hold`）：那一笔写完、补记进这一轮才划掉（单子 order-be-auto-stop）。
+                    deps.after_writes(lambda: clear_round_running(package, thread_id, round_id))
 
     response.body_iterator = scoped_body()  # type: ignore[attr-defined]
     return response

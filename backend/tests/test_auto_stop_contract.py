@@ -77,6 +77,33 @@ def test_the_stopped_step_kind_and_sentences_are_the_ones_in_the_contract() -> N
     assert isinstance(reply.next, AutoStepAuthorStopped) and isinstance(record.next, AutoStepAuthorStopped)
 
 
+def test_a_step_asked_after_the_stop_is_answered_and_recorded_the_way_the_contract_says(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """真停一次、真来问一次：回包的 `next` 和读对话时带回去的那一步，都是合同里那一种（`sameRunAgain`：不问模型，decisions、dropped 都是空的）。"""
+    step = CONTRACT["stoppedStep"]
+    client = TestClient(create_app(seeded))
+    _chat_once(client, monkeypatch, "run-contract")
+    asked: list[int] = []
+
+    def stand_in(_messages: Any, _info: Any) -> Any:
+        asked.append(1)
+        raise AssertionError("停了以后不该再问模型")
+
+    from pydantic_ai.models.function import FunctionModel
+    monkeypatch.setattr(agent_module, "configured_model", lambda *_: FunctionModel(function=stand_in))
+    stop = CONTRACT["stop"]
+    assert client.request(stop["method"], stop["path"].format(thread_id=THREAD), json={"runId": "auto-contract-2"}).status_code == 200
+    answer = client.post(f"/agent/threads/{THREAD}/auto-step",
+                         json={"goal": "g", "runId": "auto-contract-2", "step": 1, "maxSteps": None, "agentChoice": None})
+    assert answer.status_code == 200, answer.text
+    stopped = {"kind": step["nextKind"], "reason": step["reason"]}
+    assert (answer.json()["next"], answer.json()["decisions"], answer.json()["dropped"]) == (stopped, [], [])
+    [recorded] = [one for round_ in client.get(f"/agent/threads/{THREAD}").json()["rounds"] for one in round_["autoSteps"]]
+    assert (recorded["next"], recorded["decisions"], recorded["dropped"]) == (stopped, [], [])
+    assert asked == []
+
+
 def test_the_settled_route_answers_the_shape_in_the_contract(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settled = CONTRACT["settled"]
     client = TestClient(create_app(seeded))
