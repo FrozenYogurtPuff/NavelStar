@@ -26,6 +26,7 @@ from pathlib import Path
 from shutil import copyfileobj
 from typing import Any
 
+from .data_migration import BookRefused, book_record
 from .history import before_import
 from .organizer_store import FILENAME as ORGANIZER_FILENAME
 from .settings import write_file_atomically
@@ -113,6 +114,40 @@ def _validate_import_staging(staging: Path) -> None:
                 raise PackageError(f"导入产物中的 {relative} 无法打开") from exc
             if valid != ("ok",):
                 raise PackageError(f"导入产物中的 {relative} 校验失败")
+
+
+# 单本导入时包里那本书这个程序打不开（EXP-BATCH2 单 6 · M8，`_refuse_a_book_this_program_cannot_open`）：回 422 `invalid_package`，`detail` 是这一句。
+NOT_A_WHOLE_BOOK = "这份文件里的书不完整（work.sqlite3 里没有作品记录），没有导入。"
+FROM_A_NEWER_VERSION = "这份文件来自更新的版本{title}，这个版本打不开，没有导入；请用新版本导入。"
+
+
+def _refuse_a_book_this_program_cannot_open(archive: zipfile.ZipFile) -> None:
+    """单本导入（EXP-BATCH2 单 6 · M8）：包里那本书这个程序打不开——没有作品记录、表结构比这个程序新（`data_migration.book_record`，同整份迁移
+    那一道、同一个函数）——就在打「导入前」那个点、挪走旧书之前拒，旧书一个字节不动、不留 `_backup-…`。~~只跑 integrity_check~~：新版本导出的书
+    拿到旧版本导入，回 imported、旧书挪成 `_backup-…`，然后 `GET /work` 409 unsupported_schema，书打不开。
+
+    包里没有 work.sqlite3、那一份库是坏的（`integrity_check` 不过、打不开）：这里不管，照旧交给后面那一道（`_validate_import_staging`，打过点之后拒）。"""
+    try:
+        member = archive.getinfo("work.sqlite3")
+    except KeyError:
+        return
+    with tempfile.TemporaryDirectory(prefix="navelstar-import-check-") as folder:
+        work = Path(folder) / "work.sqlite3"
+        with archive.open(member) as source, work.open("wb") as target:
+            copyfileobj(source, target)
+        try:
+            with closed_after(sqlite3.connect(work)) as connection:
+                intact = connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        except sqlite3.Error:
+            intact = False
+        if not intact:
+            return
+        try:
+            book_record(work)
+        except BookRefused as exc:
+            if exc.code == "too_new":
+                raise PackageError(FROM_A_NEWER_VERSION.format(title=f"（书「{exc.title}」）" if exc.title else "")) from exc
+            raise PackageError(NOT_A_WHOLE_BOOK) from exc
 
 
 def _member_parts(name: str) -> list[str]:
@@ -246,9 +281,11 @@ def import_package(
     root = package_db_path(package).parent
     # 条目名那一遍放在打导入前的点之前（单子 EXP-SEC1）：路径不合法的包，书里什么都不留。不是 zip 的照旧先打点、解包时再拒
     # （`test_import_calls_before_import_even_for_invalid_zip`）。
+    # 这本书这个程序打不打得开也在这一遍里看（EXP-BATCH2 单 6 · M8）：打不开的，书里同样什么都不留。
     try:
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             _checked_members(archive)
+            _refuse_a_book_this_program_cannot_open(archive)
     except (zipfile.BadZipFile, OSError):
         pass
     before_import_hook(package)
