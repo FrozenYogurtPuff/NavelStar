@@ -1445,8 +1445,8 @@ export type Session = {
    */
   reloadWork: () => Promise<boolean>;
   /**
-   * 这本书在另一个页面里开着，这一页只能看（EXP-BATCH2 单 4 · H5，`bookLease.ts`）：写入链一笔不发、正文只读、顶上说为什么。另一页关了就变回 `false`
-   * （先重读一遍书）。
+   * 这本书在另一个页面里开着，这一页只能看（EXP-BATCH2 单 4 · H5，`bookLease.ts`）：写入链一笔不发、正文只读、顶上说为什么。另一页关了、重读一遍书
+   * 回来以后才变回 `false`（~~另一页关了就变回、重读在后面跟着~~：重读回来会把那期间打的字整份换掉）。
    */
   bookElsewhere: boolean;
   /**
@@ -4558,6 +4558,12 @@ function SessionState({
   const lease = useBookLease(work.packageName);
   const leaseRef = useRef(lease);
   leaseRef.current = lease;
+  /**
+   * 另一页关了、这一页刚拿到这本书、那一遍重读还没回来（见下面「另一个页面关了」那一段）：照旧只能看、一笔不发。ref 在拿到的那一下当场置上（同一拍里后面那几个
+   * effect 读得到），state 给屏幕。
+   */
+  const [catchingUp, setCatchingUp] = useState(false);
+  const catchingUpRef = useRef(false);
   const queue = useWriteQueue({
     onRevision: setRevision,
     onStatus: setSaveStatus,
@@ -4565,7 +4571,7 @@ function SessionState({
       setWriteError(message);
       setWriteRetryable(retryable);
     },
-    canSend: () => leaseRef.current !== "elsewhere",
+    canSend: () => leaseRef.current !== "elsewhere" && !catchingUpRef.current,
   });
 
   /**
@@ -8745,13 +8751,20 @@ function SessionState({
 
   /*
     另一个页面关了、这一页拿到了这本书（H5）：先把书重读一遍再放开写——这一页手上那一份是打开时读的，另一页那期间写的字它没有；不重读就接着写，会拿旧的
-    那一份把另一页写的盖掉。
+    那一份把另一页写的盖掉。重读回来之前照旧只能看（`catchingUp`）：~~拿到就放开写、重读在后面跟着~~——那一遍重读回来会把这期间打的字、建的章整份换掉
+    （章已经建进了包，屏幕上却没有）。读不回来也放开（同从前：手上那一份是唯一说得清的）。
   */
   const leaseBeforeRef = useRef(lease);
   useEffect(() => {
     const before = leaseBeforeRef.current;
     leaseBeforeRef.current = lease;
-    if (before === "elsewhere" && lease === "mine") void reloadWork();
+    if (before !== "elsewhere" || lease !== "mine") return;
+    catchingUpRef.current = true;
+    setCatchingUp(true);
+    void reloadWork().finally(() => {
+      catchingUpRef.current = false;
+      setCatchingUp(false);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只看锁换没换手；`reloadWork` 每次渲染都是新的
   }, [lease]);
 
@@ -8775,7 +8788,8 @@ function SessionState({
       clearTimeout(backupTimerRef.current);
       backupTimerRef.current = null;
     }
-    if (leaseRef.current === "elsewhere") return;
+    // 刚接过来、重读还没回来：这一页还没读过留着的底（`heldBackupsRef` 是空的），这时写会拿空的那一份把另一页留下的底盖掉。
+    if (leaseRef.current === "elsewhere" || catchingUpRef.current) return;
     const at = new Date().toISOString();
     const current: Record<string, { text: string; base: string; at: string }> = {};
     for (const [chapterId, text] of Object.entries(draftsRef.current)) {
@@ -8811,11 +8825,15 @@ function SessionState({
     setBackupOfferList(offers);
   };
   useEffect(() => {
-    if (lease !== "mine" || offeredRef.current) return;
+    /*
+      刚从另一页接过来（`catchingUp`）：不在这里算，等重读回来由 `resetBackups` 照新读到的那一本算。~~拿到就照手上的章算~~：手上那几章是这一页打开时读的，
+      另一页后来建的章不在里面，那几章的底被当成「章不在了」当场清掉。读不回来的话，`catchingUp` 放开那一下这里照手上的算。
+    */
+    if (lease !== "mine" || catchingUpRef.current || offeredRef.current) return;
     offeredRef.current = true;
     offerBackups(chaptersRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在拿到这本书的那一下算一次
-  }, [lease]);
+  }, [lease, catchingUp]);
   /**
    * 换了一整本（还原、导入、换书之后的 `reloadWork`）：存好的那一份照新的那一本重铺，留底记到新那一本名下，找回提示照新那一本重算（这一页拿着它就当场算，
    * 还没拿到就等拿到那一下）。~~整页只算一次~~：换到另一本书，那一本留着的字就再没人提。
@@ -8852,7 +8870,7 @@ function SessionState({
   */
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => {
-      if (leaseRef.current === "elsewhere" || !queue.unsaved()) return;
+      if (leaseRef.current === "elsewhere" || catchingUpRef.current || !queue.unsaved()) return;
       backupNowRef.current();
       event.preventDefault();
       event.returnValue = "";
@@ -9989,7 +10007,7 @@ function SessionState({
       updateTextRef,
       removeTextRef,
       reloadWork,
-      bookElsewhere: lease === "elsewhere",
+      bookElsewhere: lease === "elsewhere" || catchingUp,
       draftRecovery: { offers: backupOfferList, recover: recoverBackups, dismiss: dismissBackups },
       insertTimeNode,
       updateTimeNode,
@@ -10645,6 +10663,7 @@ function SessionState({
       settingsCategory,
       // 同一本书开两页（H5）、找回没存上的字（M1）：换了要重算。
       lease,
+      catchingUp,
       backupOfferList,
     ],
   );

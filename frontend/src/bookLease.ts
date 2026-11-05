@@ -30,8 +30,77 @@ function lockManager(): LockManagerLike | null {
   return locks !== undefined && typeof locks.request === "function" ? locks : null;
 }
 
+/** 这一页对某一本书的占用：问到了什么、谁在看它、放手的那一下。 */
+type Claim = {
+  state: BookLease;
+  users: number;
+  readonly listeners: Set<(state: BookLease) => void>;
+  readonly letGo: () => void;
+  releaseTimer: ReturnType<typeof setTimeout> | null;
+};
+
 /**
- * 占着这本书（`bookKey` 是书的包名；`null` = 还没开书，什么都不占）。换了书、这一页卸了：放掉。
+ * 这一页手上的占用，按书记（再按 LockManager 分开：换一个就是另一套锁，测试的桩互不串）。
+ *
+ * ~~每挂一次 effect 问一次锁、卸的时候当场放~~：同一页卸了马上又挂上同一本（React StrictMode 开发时每次挂载都先卸一次再挂；`5174` 和 e2e 跑的都是开发版），
+ * 当场放的那一下要过一拍浏览器才真放掉，紧跟着那一问 `ifAvailable` 拿不到——这一页把自己挡成「别处开着」，闪一下那一句，等排队拿到以后再重读一遍书。那一遍
+ * 重读正撞上作者头一下操作（11-06 门槛：点「建第一章」，章建进了包、屏幕上被重读回来的旧那一份盖掉）。现在卸的时候放手推到下一拍，下一拍之前同一页又挂上
+ * 同一本就接着拿着。
+ */
+const claimsByManager = new WeakMap<LockManagerLike, Map<string, Claim>>();
+
+function claimBook(locks: LockManagerLike, name: string): Claim {
+  const claims = claimsByManager.get(locks) ?? new Map<string, Claim>();
+  claimsByManager.set(locks, claims);
+  const existing = claims.get(name);
+  if (existing !== undefined) {
+    if (existing.releaseTimer !== null) clearTimeout(existing.releaseTimer);
+    existing.releaseTimer = null;
+    return existing;
+  }
+  const stop = new AbortController();
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const claim: Claim = {
+    state: "checking",
+    users: 0,
+    listeners: new Set(),
+    letGo: () => {
+      stop.abort();
+      release();
+    },
+    releaseTimer: null,
+  };
+  const set = (state: BookLease) => {
+    if (claims.get(name) !== claim) return;
+    claim.state = state;
+    for (const listener of claim.listeners) listener(state);
+  };
+  const hold = () => {
+    set("mine");
+    return held;
+  };
+  // 先登记再问：回调可能当场就回来（`set` 只认登记着的这一份）。
+  claims.set(name, claim);
+  void locks
+    .request(name, { ifAvailable: true }, (lock) => {
+      if (lock !== null) return hold();
+      set("elsewhere");
+      // 拿不到：排队等先开的那一页放手（关掉、换书、崩了）。这一页放手时撤掉排队。
+      void locks.request(name, { signal: stop.signal }, () => hold()).catch(() => undefined);
+      return undefined;
+    })
+    .catch(() => {
+      // 问锁本身出错（隐私模式之类）：当能写，同不认 Web Locks。
+      set("mine");
+    });
+  return claim;
+}
+
+/**
+ * 占着这本书（`bookKey` 是书的包名；`null` = 还没开书，什么都不占）。换了书、这一页卸了：放掉（推到下一拍，见 `claimsByManager`）。
  */
 export function useBookLease(bookKey: string | null): BookLease {
   const [lease, setLease] = useState<BookLease>("checking");
@@ -43,33 +112,21 @@ export function useBookLease(bookKey: string | null): BookLease {
       return;
     }
     const name = bookLockName(bookKey);
-    const stop = new AbortController();
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let alive = true;
-    const hold = () => {
-      if (alive) setLease("mine");
-      return held;
-    };
-    void locks
-      .request(name, { ifAvailable: true }, (lock) => {
-        if (lock !== null) return hold();
-        if (alive) setLease("elsewhere");
-        // 拿不到：排队等先开的那一页放手（关掉、换书、崩了）。卸掉这一页时撤掉排队。
-        void locks.request(name, { signal: stop.signal }, () => hold()).catch(() => undefined);
-        return undefined;
-      })
-      .catch(() => {
-        // 问锁本身出错（隐私模式之类）：当能写，同不认 Web Locks。
-        if (alive) setLease("mine");
-      });
+    const claim = claimBook(locks, name);
+    claim.users += 1;
+    claim.listeners.add(setLease);
+    setLease(claim.state);
     return () => {
-      alive = false;
-      stop.abort();
-      release();
+      claim.listeners.delete(setLease);
+      claim.users -= 1;
       setLease("checking");
+      if (claim.users > 0) return;
+      claim.releaseTimer = setTimeout(() => {
+        claim.releaseTimer = null;
+        if (claim.users > 0) return;
+        claimsByManager.get(locks)?.delete(name);
+        claim.letGo();
+      }, 0);
     };
   }, [bookKey]);
   return lease;
