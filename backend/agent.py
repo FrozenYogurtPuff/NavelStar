@@ -307,6 +307,11 @@ class AgentDeps:
     work_marks: Any = field(default=None, repr=False)
     # 这一轮开场带全文的那几档守则（`forwardedProps.ruleScopes`，作者在哪一页，`rule_scopes`）；`None` = 前端没说，每一条都带了全文。
     rule_scopes: tuple[str, ...] | None = None
+    # 这一轮作者在上下文清单里勾着的守则（`forwardedProps.includedRuleIds`，单子 order-be-unticked-rules，`contracts/context-ticks.json`）；
+    # `None` = 前端没说，每一条启用的都当勾着。工具返回里附的、正文模型那一份放的守则都只认它（`rule_is_ticked`）。
+    included_rule_ids: frozenset[str] | None = None
+    # 守则以外每一条带没带进开场（`forwardedProps.contextIncluded`，条目 id → 布尔）；`None` = 前端没说。`read_context_list` 照它报 `included`。
+    context_included: dict[str, bool] | None = None
     # 这一轮已经在工具返回里附过那一段的几档（同一档只附一次），和已经附过全文的那几条守则的 id（一条一轮全文最多一次，CONTROL 10-22）。
     rule_sections_attached: set[str] = field(default_factory=set, repr=False)
     rules_attached: set[str] = field(default_factory=set, repr=False)
@@ -361,10 +366,11 @@ class AgentDeps:
         return result
 
     def _attach_rules(self, scope: str, result: dict[str, Any]) -> None:
-        """写 `scope` 那一类内容的工具成功了：开场里只列了开头的那几条守则，全文附进返回（`writing_rules` 那一格）。同一轮同一档只附一次，
+        """写 `scope` 那一类内容的工具成功了：开场里只列了开头的那几条守则，全文附进返回（`writing_rules` 那一格）；作者这一轮在上下文里取消勾选的
+        不附（`included_rule_ids`，单子 order-be-unticked-rules）。同一轮同一档只附一次，
         没有要附的什么都不加（没有范围守则的书，返回一个字不变）。一条守则一轮里全文最多一次：前面别的档那一段已经附过全文的，这一段只列
         开头、标「前面已附」（CONTROL 10-22）。并行的几个写入工具在不同线程里，同一把锁。"""
-        rules = attached_rules(self.work.get("writingRules") or [], scope, self.rule_scopes)
+        rules = attached_rules(self.work.get("writingRules") or [], scope, self.rule_scopes, self.included_rule_ids)
         if not rules:
             return
         with self._lock:
@@ -524,7 +530,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 设定和参考：
 - 设定卡：概念卡（人物、地点、物件、势力……）和关系卡（两张概念卡之间的关系，线上写着值，如怀疑）；卡上可标一个分类（可带正文模板）。设定卡随故事时间变化：某一刻的描述、出场和退场的时刻都可能不同，所以读卡、改卡都要写明是哪一刻。
 - 参考资料：不随故事时间变化的写作参考，如风俗、职官制度、地图说明，每份写明什么时候该拿出来用。
-- 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：每一轮都整段带在开场清单的【写作守则】那一段里，每一条都要照做。
+- 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：作者这一轮勾着的那几条带在开场清单的【写作守则】那一段里，每一条都要照做。
 - 笔记：作者的草稿本，正文第一行是标题，可分文件夹；不是设定也不是正文，要找时用 read_note。
 
 常见的几种做法：
@@ -556,7 +562,7 @@ def _get_agent() -> Any:
             # 调整大纲那一句（作者 10-07）原在总说明「常见的几种做法」里；10-26 第 1b 步那里加了「审稿、续写读前文先看章索引」一条，总说明
             # 要守 1500 字（`test_system_prompt_overview`），这一句原样挪到这里，字一个没改。
             "调整大纲：propose_plan_node 的 indent、outdent、relocate 缩进、提级、换上级或换线，set_title、set_time 改标题、时间，edit_body 改正文；节点对上正文用 propose_text_ref。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词找正文（空格隔开几个词表示同一段里都要有），回包 mode 照实说走的是全文索引还是逐段比字面；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词找正文（空格隔开几个词表示同一段里都要有），回包 mode 照实说走的是全文索引还是逐段比字面；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：作者这一轮在上下文里勾着的那几条带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份，每条的 included 是作者这一轮在上下文里勾没勾，没勾的这一轮不用照做；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             # 历史指针（第 3 步，作者 10-26）：前几轮长的读取结果重发时换成了指针（`history_pointers.py`，回包里那一句是 `POINTER_NOTE`）。
             "前几轮读过的长内容，历史里只留了位置（回包带 pointer 那一格）：要用原文就照位置重读——read_chapter 填里面的 paragraph_start / paragraph_end，搜索、查名字、找样子按 read_from / read_to 读——别凭记忆引用原文。"
@@ -877,8 +883,8 @@ def read_writing_rules_tool(
     ctx: RunContext[AgentDeps],
     at: Annotated[str | None, Field(description="不影响结果：写作守则对全书生效，不分时刻。可以不填。")] = None,
 ) -> dict[str, Any]:
-    """读取全书的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，每一轮已整段带在开场清单里；要核对全书启用了哪几条、看停用了哪几条时再读。启用的在 rules 里，和 read_skill 读「写作守则」是同一份；停用的在 disabled 里，是作者先停掉的，不用照做；要启用一条停用的，用 propose_writing_rule 的 set_enabled。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
-    result = read_writing_rules(ctx.deps.work, at)
+    """读取全书的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，作者这一轮在上下文里勾着的那几条带在开场清单里；要核对全书启用了哪几条、看停用了哪几条时再读。启用的在 rules 里，和 read_skill 读「写作守则」是同一份，每条的 included 是作者这一轮在上下文里勾没勾，没勾的这一轮不用照做；停用的在 disabled 里，是作者先停掉的，不用照做；要启用一条停用的，用 propose_writing_rule 的 set_enabled。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
+    result = read_writing_rules(ctx.deps.work, at, ctx.deps.included_rule_ids)
     return ctx.deps.call("read_writing_rules", {"at": at}, result)
 
 
@@ -888,7 +894,7 @@ def read_skill_tool(
     path: Annotated[str | None, Field(description="不填：读这个技能的说明全文。要读这个技能文件夹里别的文件（说明里点过名的参考资料、例子）时填它在文件夹里的相对路径，如 refs/招式.md；只能是这个文件夹里面的文件。也可以读别的技能文件夹里的文件：skill 填那个技能的名字，path 填它的相对路径。")] = None,
 ) -> dict[str, Any]:
     """读一项技能的全文：作者放进技能文件夹的某一类事的做法说明（如怎么写打斗场面、怎么规划一条感情线）。这一轮要做的事和「可用技能」里哪几项的说明对得上，先读它们再照着做；对不上就别读。只读，不改作品。"""
-    result = read_skill(ctx.deps.work.get("writingRules", []), skill, path)
+    result = read_skill(ctx.deps.work.get("writingRules", []), skill, path, ctx.deps.included_rule_ids)
     return ctx.deps.call("read_skill", {"skill": skill, "path": path}, result)
 
 
@@ -1050,7 +1056,9 @@ def read_context_list_tool(
     at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
     return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at, ctx.deps.now_time_id,
-                                                                      package=ctx.deps.package, rule_scopes=ctx.deps.rule_scopes))
+                                                                      package=ctx.deps.package, rule_scopes=ctx.deps.rule_scopes,
+                                                                      included_rule_ids=ctx.deps.included_rule_ids,
+                                                                      context_included=ctx.deps.context_included))
 
 
 def read_plan_node_tool(
@@ -2347,6 +2355,8 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     package = await asyncio.to_thread(
         writer_module.build_package, where["handoff"], package=deps.package, thread_id=deps.thread_id, work=deps.work,
         book=where["book"], context_text=deps.context_text, author_words=author_words,
+        # 守则照批准这一轮作者勾着的放（同 `context_text` 也是这一轮发的），单子 order-be-unticked-rules。
+        included_rule_ids=deps.included_rule_ids,
     )
     live_event = _live_usage_event_class()
 
@@ -3054,6 +3064,35 @@ def _rule_scopes(payload: dict[str, Any]) -> tuple[str, ...] | None:
         return tuple(normalize_scope(value if isinstance(value, list) else [repr(value)]))
     except RuleScopeError as exc:
         raise ValueError(f"forwardedProps.ruleScopes must be a list of rule scopes: {exc}") from exc
+
+
+# 作者在上下文里取消勾选的不给 AI（单子 order-be-unticked-rules，`contracts/context-ticks.json`）：前端每一轮带的那两格的名字。
+INCLUDED_RULE_IDS_KEY = "includedRuleIds"
+CONTEXT_INCLUDED_KEY = "contextIncluded"
+
+
+def _included_rule_ids(payload: dict[str, Any]) -> frozenset[str] | None:
+    """这一轮作者在上下文清单里勾着的守则 id（`forwardedProps.includedRuleIds`）。没带是 `None`（老前端、curl、夹具直接打：每一条启用的都当勾着）；
+    `[]` 是一条都没勾。带了就得是字符串数组，不是就抛 `ValueError`（整轮 422）。书里没有的 id 不管。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or INCLUDED_RULE_IDS_KEY not in forwarded:
+        return None
+    value = forwarded[INCLUDED_RULE_IDS_KEY]
+    if not isinstance(value, list) or not all(isinstance(one, str) for one in value):
+        raise ValueError(f"forwardedProps.{INCLUDED_RULE_IDS_KEY} must be a list of writing rule ids")
+    return frozenset(value)
+
+
+def _context_included(payload: dict[str, Any]) -> dict[str, bool] | None:
+    """守则以外每一条带没带进这一轮的开场（`forwardedProps.contextIncluded`，条目 id → 布尔）。没带是 `None`（照后端自己算的）。带了就得是「字符串 →
+    布尔」的对象，不是就抛 `ValueError`（整轮 422）。`rule:…` 的键不看（守则只认 `includedRuleIds`）。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or CONTEXT_INCLUDED_KEY not in forwarded:
+        return None
+    value = forwarded[CONTEXT_INCLUDED_KEY]
+    if not isinstance(value, dict) or not all(isinstance(key, str) and isinstance(one, bool) for key, one in value.items()):
+        raise ValueError(f"forwardedProps.{CONTEXT_INCLUDED_KEY} must be an object of context entry id to boolean")
+    return {key: one for key, one in value.items() if not key.startswith("rule:")}
 
 
 def _approve_handoff(payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -4031,6 +4070,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         auto_mark = _auto_mark(payload)
         approve_ask = _approve_handoff(payload)
         rule_scopes = _rule_scopes(payload)
+        included_rule_ids = _included_rule_ids(payload)
+        context_included = _context_included(payload)
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
         )
@@ -4065,6 +4106,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         package=package, thread_id=thread_id, round_id=round_id,
         can_decide=can_decide, still_open=package_still_open(request),
         global_lock=global_lock, mode=mode, rule_scopes=rule_scopes, work_marks=work_marks,
+        included_rule_ids=included_rule_ids, context_included=context_included,
         # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。
         user_message=user_message, context_text=context_text, chat_model=model,
     )

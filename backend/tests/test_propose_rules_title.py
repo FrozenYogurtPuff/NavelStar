@@ -284,7 +284,7 @@ def test_read_writing_rules_lists_the_disabled_ones_apart(book: Path) -> None:
     assert [(rule["id"], rule["enabled"]) for rule in read["rules"]] == [(RULE_A, True), (RULE_C, True)]
     assert read["disabled"] == [
         {"id": RULE_B, "text": "不写心理独白。", "enabled": False, "source": "item-earlier", "updated_at": "2026-01-04T00:00:00.000001Z",
-         "scope": [], "scope_label": "全部"},
+         "scope": [], "scope_label": "全部", "included": False},  # 停用的不进开场清单（单子 order-be-unticked-rules）
     ]
     assert "disabled" in tool.function_schema.description and "set_enabled" in tool.function_schema.description
 
