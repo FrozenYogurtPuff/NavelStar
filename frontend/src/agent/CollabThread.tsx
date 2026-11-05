@@ -81,6 +81,7 @@ import {
   NO_SEND_ONCE,
   probeModel,
   requestAutoStep,
+  type ContextTicks,
   type ModelProbe,
   type RunParams,
 } from "./transport";
@@ -238,6 +239,11 @@ export type CollabThreadProps = {
    * `forwardedProps.ruleScopes`。不传 = 整格不带（后端当每一条都带了全文）。
    */
   ruleScopes?: readonly RuleScope[];
+  /**
+   * 本轮清单里勾没勾（EXP-BATCH4 单 16 · I2）：勾着的守则 id、守则以外每一条带没带。**和 `contextText` 出自同一次算**（`renderContextSend`），照它填
+   * `forwardedProps.includedRuleIds` / `contextIncluded`。不传 = 两格都不带。
+   */
+  contextTicks?: ContextTicks;
   /**
    * 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10，`forcedSkills.ts`）。按下发送那一下随这一轮走（`SendOnce.forcedSkillIds`），
    * 「过程」第一步写出来。不传 = 没点名。
@@ -551,6 +557,7 @@ function PinnedThread({
   contextText,
   includeRecap,
   ruleScopes,
+  contextTicks,
   forcedSkills = NO_FORCED_SKILLS,
   onForcedSkillsAccepted,
   nowTimeId,
@@ -717,6 +724,7 @@ function PinnedThread({
     contextText,
     includeRecap,
     ruleScopes,
+    ticks: contextTicks,
     once: NO_SEND_ONCE,
   });
   params.current.threadId = threadId;
@@ -725,6 +733,7 @@ function PinnedThread({
   params.current.contextText = contextText;
   params.current.includeRecap = includeRecap;
   params.current.ruleScopes = ruleScopes;
+  params.current.ticks = contextTicks;
   /*
     **`once` 故意不在这里赋值**（基于哪一条改、照哪个方向、点名带上的技能）。上面几格每次渲染都从当下的 props 抄一遍；这一格是
     「按下发送的那一下才定」的东西，写在 `deliver()` 里（下面 `send` 那一段）。要是也在这里抄一遍，送出去到 `requestInit` 拼请求体之间

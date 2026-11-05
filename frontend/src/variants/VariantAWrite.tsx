@@ -81,6 +81,7 @@ import {
   contextSections,
   entrySignatures,
   renderContextList,
+  renderContextSend,
   selectionQuote,
 } from "../contextList";
 import { pageRuleScopes } from "../ruleScopes";
@@ -2809,6 +2810,11 @@ function CollabTab({
     (items: readonly ChangeItemView[]) => failedProposals(items, sameSpotWork),
     [sameSpotWork],
   );
+  /*
+    这一轮发出去的那一份（EXP-BATCH4 单 16 · I2）：送出去的字、勾着的守则 id、守则以外每一条带没带，**同一次算**（`renderContextSend`）。三样都从这一个
+    值往下交，作者勾掉一条之后三样一起变；~~`contextText={renderContextList(list)}` 之外另算两格~~——两处各算一遍，迟早一处跟上了、一处还是旧的。
+  */
+  const send = renderContextSend(list);
 
   return (
     <>
@@ -2949,7 +2955,8 @@ function CollabTab({
         onQuoteDismiss={() => session.requestSelection("dismiss")}
         onQuoteReveal={() => session.requestSelection("reveal")}
         focus={focus}
-        contextText={renderContextList(list)}
+        contextText={send.text}
+        contextTicks={send}
         ruleScopes={list.ruleScopes}
         forcedSkills={forcedSkills}
         onForcedSkillsAccepted={(sent) => setForcedSkills((current) => current.filter((skill) => !sent.includes(skill.id)))}
