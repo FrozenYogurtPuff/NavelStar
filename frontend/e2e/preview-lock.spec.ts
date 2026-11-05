@@ -121,7 +121,14 @@ for (const one of LOCKED) {
     await preview(page, sidebar, one.kind);
     const note = page.getByText(lockNote(one.what), { exact: true });
     await expect(note).toBeVisible();
-    const before = await textOf(editor);
+    /*
+      合章（EXP-BATCH4 P3，单子 order-fe-structure-ops）预览时正文那一格整块换成合出来那一份（只读的「正文预览」，`changePreview`），~~锁着的编辑框~~：
+      在它上面点、打字，同样一个字进不去；状态行照旧是这一句（不说「可以直接在上面改」）。别的两类照旧是锁着的编辑框。
+    */
+    const merging = one.kind === "chapter.merge";
+    const body = merging ? page.getByLabel("正文预览") : editor;
+    if (merging) await expect(editor).toHaveCount(0);
+    const before = await textOf(body);
 
     if (one.kind === "chapter.split") {
       await page.mouse.move(700, 300);
@@ -129,10 +136,10 @@ for (const one of LOCKED) {
       await note.locator("..").screenshot({ path: resolve(SHOTS, "2-status-row.png"), animations: "disabled" });
     }
 
-    await typeAtStart(page, editor);
+    await typeAtStart(page, body);
     await page.waitForTimeout(SETTLE_MS);
 
-    expect(await textOf(editor), "正文里打进了字").toBe(before);
+    expect(await textOf(body), "正文里打进了字").toBe(before);
     expect(readChapterTextFromDisk(world.packagePath, CHAPTER), "包里那一章变了").toBe(disk);
     expect(readBeatsFromDisk(world.packagePath, CHAPTER), "包里那一章的节拍挪了").toEqual(beats);
     await expect(adoptOn(sidebar, one.kind), "卡上「应用」没了").toBeVisible();
@@ -142,7 +149,8 @@ for (const one of LOCKED) {
       状态行粗字那一半。**放在后面**：放在打字之前，拿掉只读那一刀红在属性这一句上，看不出打字到底进没进去（一道闸挡在另一道前面）。
     */
     await expect(note.locator("..")).toContainText("预览提议");
-    await expect(editor).toHaveAttribute("contenteditable", "false");
+    if (merging) await expect(body).not.toHaveAttribute("contenteditable", "true");
+    else await expect(editor).toHaveAttribute("contenteditable", "false");
     await expect(page.getByRole("toolbar", { name: "正文编辑" })).toHaveCount(0);
 
     await page.getByRole("button", { name: "退出 live mode" }).click();

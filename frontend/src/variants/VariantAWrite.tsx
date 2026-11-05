@@ -7374,6 +7374,15 @@ export function WriteSurface() {
                   <strong className="font-medium text-[#69543a]">已采纳</strong>
                   <span>已写进稿子。淡色的是当时改动的地方。</span>
                 </>
+              ) : typingLocked && session.typingLock !== null ? (
+                /*
+                  合章（EXP-BATCH4 P3）也画在正文上了（合出来那一份，`changePreview`），可它不是一条能在上面改字的提议（`useManuscriptEdit` 只认正文那两类），
+                  而且打字会让它作废：说下面那一支同一句（为什么先不能打字、怎么接着写），~~「可以直接在上面改」~~——那一句在这里是反话。
+                */
+                <>
+                  <strong className="font-medium text-[#69543a]">预览提议</strong>
+                  <span>{typingLockNote(session.typingLock.kind)}</span>
+                </>
               ) : (
                 <>
                   {/*
