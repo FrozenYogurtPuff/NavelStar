@@ -904,9 +904,15 @@ def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, 
     # 没钉的章一律当最早，此刻 t3 时挂在 t4 的对质那一章被标 before_now、还成了「第一次出场」。推不出来的章当最早（排在所有标了时间的章前面）。
     clock = StoryClock(ctx.deps.work)
     selected_rank = clock.rank(selected_time)
+    # 读的就是此刻、作者又在某一章：同说话范例那一套截（`StoryCut.allows`）——同一个时间点上排在作者那一章后面的章也算之后，此刻空着就按章的先后
+    # （CONTROL 11-06 定 SPOIL「留下的」②；~~只看故事时间~~）。读的是别的时刻、或者作者不在哪一章：只看故事时间。
+    author_chapter = focus_chapter(ctx.deps.focus)
+    cut = clock.cut(ctx.deps.now_time_id, author_chapter) if author_chapter is not None and selected_time == ctx.deps.now_time_id else None
     hits: list[dict[str, Any]] = []
     for chapter in ctx.deps.work.get("chapters", []):
-        status = "after_now" if clock.rank(clock.time_of(str(chapter.get("id")))) > selected_rank else "before_now"
+        chapter_id = str(chapter.get("id"))
+        later = not cut.allows(chapter_id) if cut is not None else clock.rank(clock.time_of(chapter_id)) > selected_rank
+        status = "after_now" if later else "before_now"
         text = str(chapter.get("text", ""))
         for term in terms:
             if not term:
@@ -941,7 +947,7 @@ def find_style_examples_tool(
     kind: Annotated[str, _choices("dialogue 对白（带引号的段）；narration 叙述（不带引号的段）；any 都要；auto（缺省）给了人物算 dialogue，没给算 any。", list(STYLE_KINDS))] = "auto",
     limit: Annotated[int, Field(description="最多回几条，默认 3，最多 10。同一章最多一条，从此刻往前、近的章在前。")] = 3,
 ) -> dict[str, Any]:
-    """找作者自己写过的样子当文风参照：某个人以前怎么说话（给 name：只回他的对白段——带引号、他的叫法在同一段或上一段），某种场面作者以前怎么写（给 keywords），或者两样一起（他那几段附近有这些词的）。人物走名字表（名字表里没有就按字面找这个名字），关键词走全文检索；回包 mode 照实说走了哪几路（name_index / card / literal，fulltext / substring），找不到时 reason 说为什么。只从此刻之前的章里取（按故事时间；同一个时间点上按书里的先后，此刻所在那一章算），近的章在前，同一章最多一条——此刻之后的章不取。每条是命中那一段连同上下文的一块（excerpt，不超过约 400 字，不切开一段）：paragraph_no 是命中那一段，1 起，同 propose_text_change；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一块。样例只是参照，学句式、用词、段落长短和对白怎么起头，别照抄原句。"""
+    """找作者自己写过的样子当文风参照：某个人以前怎么说话（给 name：只回他的对白段——带引号、他的叫法在同一段或上一段），某种场面作者以前怎么写（给 keywords），或者两样一起（他那几段附近有这些词的）。人物走名字表（名字表里没有就按字面找这个名字），关键词走全文检索；回包 mode 照实说走了哪几路（name_index / card / literal，fulltext / substring），找不到时 reason 说为什么。只从此刻之前的章里取（按故事时间；同一个时间点上按书里的先后，此刻所在那一章算），近的章在前，同一章最多一条——此刻之后的章不取；此刻空着时按章的先后截到作者所在那一章（不在哪一章就全书都取、书里靠后的在前）。每条是命中那一段连同上下文的一块（excerpt，不超过约 400 字，不切开一段）：paragraph_no 是命中那一段，1 起，同 propose_text_change；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一块。样例只是参照，学句式、用词、段落长短和对白怎么起头，别照抄原句。"""
     args = {"name": name, "viewpoint_card_id": viewpoint_card_id, "keywords": keywords, "kind": kind, "limit": limit}
     # 照此刻截（单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I4）：此刻、作者所在那一章（焦点不在章上就只比时间）之前的章里取，近的在前。
     # ~~章按书序从后往前~~：作者在第 3 章，拿到第 8 章「人也是你杀的」当「他怎么说话」。
@@ -999,7 +1005,7 @@ def lookup_name_tool(
     ctx: RunContext[AgentDeps],
     name: Annotated[str, Field(description="要查的名字或叫法（人名、地名、物件名……），照书里的写法；设定卡的卡名、别名都认。")],
 ) -> dict[str, Any]:
-    """查一个名字（第 2a 步的名字索引）：它归在哪个「谁」下面（规范名、全部叫法、人物 / 地点 / 物品 / 其他、有没有设定卡），到此刻为止（按故事时间；同一个时间点上按书里的先后，此刻所在那一章算）首次和最近一次出现在哪章第几段、一共出现在几段（count 是全书的），最多给 30 处到此刻为止的出现（每处带章、paragraph_no（1 起，同 propose_text_change）、read_from / read_to 和那一段的开头；此刻之后的章里的不列，later_count 说有几处）。查不到会给几个字面相近的名字。名字表是派生的：设定卡的名字和别名照卡，别的叫法是索引模型猜着并的，可能并错；出现位置按字面找，一个字的叫法不算、两个字的可能误命中。要下定论、要引用，按 read_from / read_to 用 read_chapter 读原文。回包里说这个名字出现了很多次还没有设定卡时，可以提议作者建卡（propose_card），作者采纳才进书。"""
+    """查一个名字（第 2a 步的名字索引）：它归在哪个「谁」下面（规范名、全部叫法、人物 / 地点 / 物品 / 其他、有没有设定卡），到此刻为止（按故事时间；同一个时间点上按书里的先后，此刻所在那一章算；此刻空着时按章的先后算到作者所在那一章，不在哪一章就是全书）首次和最近一次出现在哪章第几段、一共出现在几段（count 是全书的），最多给 30 处到此刻为止的出现（每处带章、paragraph_no（1 起，同 propose_text_change）、read_from / read_to 和那一段的开头；此刻之后的章里的不列，later_count 说有几处）。查不到会给几个字面相近的名字。名字表是派生的：设定卡的名字和别名照卡，别的叫法是索引模型猜着并的，可能并错；出现位置按字面找，一个字的叫法不算、两个字的可能误命中。要下定论、要引用，按 read_from / read_to 用 read_chapter 读原文。回包里说这个名字出现了很多次还没有设定卡时，可以提议作者建卡（propose_card），作者采纳才进书。"""
     from .name_index import lookup, view
 
     args = {"name": name}
@@ -1030,7 +1036,7 @@ def read_book_map_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
 
 def read_open_threads_tool(
     ctx: RunContext[AgentDeps],
-    up_to_chapter: Annotated[int | None, Field(description="到书序第几章为止（含这一章，1 起，同 read_chapter_index）还开着的事；不填按此刻：到此刻所在那一章为止（从第一章起、一路都不在此刻之后的那几章），此刻之后才埋的不算。")] = None,
+    up_to_chapter: Annotated[int | None, Field(description="到书序第几章为止（含这一章，1 起，同 read_chapter_index）还开着的事；不填按此刻：到此刻所在那一章为止（从第一章起、一路都不在此刻之后的那几章），此刻之后才埋的不算；此刻空着时按章的先后到作者所在那一章，不在哪一章就是到账记到的那一章。")] = None,
     recent_resolved: Annotated[int | None, Field(description="再带上到那一章为止最近回收的几件（最多 30）；不填或 0 就不带。")] = None,
 ) -> dict[str, Any]:
     """读未回收事项账（第 2b 步）：到第几章为止还开着（埋下了、还没回收）的事（不填章号按此刻截，此刻之后才埋的不算；填了更后面的章号，此刻之后埋下的那几件标 status: after_now），每件一句话，带埋下的章、paragraph_no（1 起，同 propose_text_change）和 read_from / read_to；可选再带最近回收的几件（带回收在哪）。回包写清账记到第几章：账按书序一章一章记，中间有一章的索引没好就停在它前一章，后面的章还没算进去。审稿、续写前看一眼，免得前面埋下的事被忘掉、写岔。这本账是派生的：AI 读各章索引记的，可能漏记、错记，要下定论、要引用，按 read_from / read_to 用 read_chapter 读原文。作者的期待账（期待卡、计划节点）才是定稿：作者那边没记、你觉得该记的，用现有的提议提给作者，作者采纳才进书。"""

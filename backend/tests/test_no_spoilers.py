@@ -218,3 +218,58 @@ def test_read_open_threads_without_a_chapter_does_not_report_threads_planted_aft
     explicit = agent_module.read_open_threads_tool(ctx, 5, None)
     marks = {one["text"]: one.get("status") for one in explicit["open"]}
     assert marks == {"玉佩是谁留下的": None, "门外那个人是谁": "after_now"}
+
+
+# —— CONTROL 11-06 定 SPOIL「留下的」① ②（b621e82 之后补的一笔） ——
+
+WHOLE_BOOK = {"kind": "work"}
+
+
+def test_with_now_empty_style_examples_cut_by_chapter_order_or_take_the_whole_book(seeded: Path) -> None:
+    """①：此刻空着时不按故事时间截——作者在 c3：按章的先后截到 c3（含），c3 在前；不在哪一章：全书都取，书里靠后的（c8）在前。"""
+    work = _spoiler_in_c8(seeded)
+    in_c3 = agent_module.find_style_examples_tool(_ctx(seeded, work, None, {"kind": "chapter", "id": "c3"}), name="沈砚", limit=5)
+    # 变异点：此刻空着照旧当故事开始之前，一条都不给。
+    assert in_c3["found"] is True and [hit["chapter_id"] for hit in in_c3["hits"]][0] == "c3"
+    assert {hit["chapter_id"] for hit in in_c3["hits"]} <= {"c1", "c2", "c3"}
+    assert in_c3["cut_note"].startswith("此刻空着：按章的先后，只从作者所在那一章和它前面的章里取，近的在前")
+    anywhere = agent_module.find_style_examples_tool(_ctx(seeded, work, None, WHOLE_BOOK), name="沈砚", limit=5)
+    assert [hit["chapter_id"] for hit in anywhere["hits"]][0] == "c8"
+    assert anywhere["cut_note"] == "此刻空着、作者也不在哪一章：全书都取，书里靠后的在前"
+
+
+def test_with_now_empty_lookup_name_counts_up_to_the_authors_chapter_or_the_whole_book(seeded: Path) -> None:
+    work = _spoiler_in_c8(seeded)
+    in_c3 = agent_module.lookup_name_tool(_ctx(seeded, work, None, {"kind": "chapter", "id": "c3"}), name="沈砚")
+    # 变异点：此刻空着照旧一条都不给，first / last 是空的。
+    assert in_c3["first"]["chapter_id"] == "c1" and in_c3["last"]["chapter_id"] == "c3"
+    anywhere = agent_module.lookup_name_tool(_ctx(seeded, work, None, WHOLE_BOOK), name="沈砚")
+    assert anywhere["last"]["chapter_id"] == "c8" and "later_count" not in anywhere
+
+
+def test_with_now_empty_read_open_threads_reads_up_to_the_authors_chapter_or_the_whole_ledger(tmp_path: Path, model: _Index) -> None:
+    _settings()
+    package = _ledger_book(tmp_path)
+    assert _drain(Organizer(package, clock=_Clock())) > 0
+    in_c3 = agent_module.read_open_threads_tool(_ctx(package, load_work(package), None, {"kind": "chapter", "id": "c3"}), None, None)
+    # 变异点：此刻空着照旧当故事开始之前，一件都不算。
+    assert [one["text"] for one in in_c3["open"]] == ["玉佩是谁留下的"] and in_c3["as_of"]["number"] == 3
+    anywhere = agent_module.read_open_threads_tool(_ctx(package, load_work(package), None, WHOLE_BOOK), None, None)
+    assert [one["text"] for one in anywhere["open"]] == ["玉佩是谁留下的", "门外那个人是谁"]
+
+
+def test_an_appearance_at_the_same_time_but_after_the_authors_chapter_is_after_now(seeded: Path) -> None:
+    """②：此刻 t3、作者在 c3——c4 也挂在 t3、排在 c3 后面，出场标 after_now，latest 还是 c3；作者不在哪一章时只看故事时间，c4 是 before_now、latest。"""
+    work = _with_texts(seeded)
+    for chapter in work["chapters"]:
+        if chapter["id"] == "c4":
+            chapter["text"] = "南市那场火，沈砚到得最晚。"
+    in_c3 = agent_module.read_card_tool(_ctx(seeded, work, "t3", {"kind": "chapter", "id": "c3"}), id="k1", at="now", include=["appearances"])
+    hits = in_c3["appearances"]["hits"]
+    status = {hit["chapter_id"]: hit["status"] for hit in hits}
+    # 变异点：同一个时间点上排在作者那一章后面的章照旧 before_now（出场只看故事时间）。
+    assert status["c4"] == "after_now" and status["c3"] == "before_now"
+    assert next(hit for hit in hits if hit.get("latest"))["chapter_id"] == "c3"
+    anywhere = agent_module.read_card_tool(_ctx(seeded, work, "t3", WHOLE_BOOK), id="k1", at="now", include=["appearances"])["appearances"]["hits"]
+    assert {hit["chapter_id"]: hit["status"] for hit in anywhere}["c4"] == "before_now"
+    assert next(hit for hit in anywhere if hit.get("latest"))["chapter_id"] == "c4"

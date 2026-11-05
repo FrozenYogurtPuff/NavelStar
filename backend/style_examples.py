@@ -39,7 +39,6 @@ BLOCK_CHARS = 400
 KEYWORD_RADIUS = 1
 LIMIT_MAX = 10
 QUOTE_MARKS = frozenset("「」『』“”")
-CUT_NOTE = "只从此刻之前（含此刻所在那一章）的章里取，近的在前"
 USAGE_NOTE = "样例只是参照作者的写法（句式、用词、段落长短、对白怎么起头），别照抄原句；要看全文用 read_chapter（paragraph_start 填 read_from、paragraph_end 填 read_to）。"
 
 Place = tuple[str, int]  # (章 id, 段号 1 起)
@@ -203,7 +202,7 @@ def find_style_examples(package: str | Path, *, name: str | None = None, card_id
         "max_per_chapter": MAX_PER_CHAPTER, "usage_note": USAGE_NOTE,
     }
     if cut is not None:
-        result["cut_note"] = CUT_NOTE + (f"（此刻之后的章里还有 {later} 段对得上，没取）" if later else "")
+        result["cut_note"] = cut.note + (f"（此刻之后的章里还有 {later} 段对得上，没取）" if later else "")
     if not hits:
         result["reason"] = (f"对得上的 {later} 段都在此刻之后的章里，没取" if later else
                             _why_not(person, appearances, chosen, terms, bool(book)))

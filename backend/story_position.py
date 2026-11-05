@@ -5,9 +5,12 @@
   说「未标注」（`UNTIMED_TITLE`），~~不说「初始」~~。
 - **一章的位置**：（故事时间的先后，书里的先后）。推不出来的章故事时间当最早：顺延从书的开头往后推，推不出来的只会是排在所有标了时间的章
   前面的那几章，或者整本书都没标。
-- **在某个位置之前（含就在那儿）**：先比故事时间；一样的再比书里的先后——同一个时间点上排在后面的章（c3 之后、也挂在 t3 上的 c4）算之后。
-  位置给了时间、没给章（焦点不在章上）：只比故事时间。说话范例、`lookup_name` 的首次 / 最近一次、`read_open_threads` 不填章号时都照它；
-  `read_card` 出场的 before_now / after_now 只看故事时间（「此刻」就是一个时间点，同一个时间点上的出场不算以后的事）。
+- **在某个位置之前（含就在那儿）**：先比故事时间；一样的再比书里的先后——同一个时间点上排在作者所在那一章后面的章（c3 之后、也挂在 t3 上的 c4）
+  算之后。位置给了时间、没给章（焦点不在章上）：只比故事时间。
+- **此刻空着**（前端没发此刻，或者认不出那个时间点；CONTROL 11-06 定 SPOIL「留下的」①）：不按故事时间截——作者在某一章里，按章的先后截到这一章
+  （含）；不在任何一章（世界观页、计划页没选时间点），全书都算、近的（书里靠后的）优先。~~此刻空着当故事开始之前、一章都不算~~。
+- 说话范例、`lookup_name` 的首次 / 最近一次、`read_open_threads` 不填章号、`read_card` 出场（读的就是此刻、作者在某一章时；CONTROL 11-06 定
+  「留下的」②：同一个时间点上排在作者那一章后面的章也标 after_now，~~出场只看故事时间~~）都照 `StoryCut.allows`。
 """
 from __future__ import annotations
 
@@ -24,20 +27,25 @@ UNTIMED_TITLE = "未标注"
 
 @dataclass(frozen=True)
 class StoryCut:
-    """一个位置：故事时间的先后（`rank`，-1 是最早 / 推不出来）、书里的先后（`order`，焦点不在章上是无穷大：只比时间）。"""
+    """一个位置：故事时间的先后（`rank`，-1 是最早 / 推不出来；`None` 是此刻空着，只按书里的先后比）、书里的先后（`order`，焦点不在章上是无穷大）。"""
 
-    rank: int
+    rank: int | None
     order: float
     keys: Mapping[str, tuple[int, int]]
 
     def allows(self, chapter_id: str) -> bool:
         """这一章在这个位置之前（含就在那儿）。书里没有的章不算。"""
         key = self.keys.get(str(chapter_id))
-        return key is not None and (key[0], float(key[1])) <= (self.rank, self.order)
+        if key is None:
+            return False
+        if self.rank is None:
+            return float(key[1]) <= self.order
+        return (key[0], float(key[1])) <= (self.rank, self.order)
 
     def nearness(self, chapter_id: str) -> tuple[int, int]:
-        """排「近的优先」用：越大越近（越晚）。"""
-        return self.keys.get(str(chapter_id), (-2, -1))
+        """排「近的优先」用：越大越近（越晚）。此刻空着时只看书里的先后。"""
+        key = self.keys.get(str(chapter_id), (-2, -1))
+        return (0, key[1]) if self.rank is None else key
 
     def prefix(self, chapter_ids: Iterable[str]) -> int:
         """按给的先后（书序）从头数，连着都在这个位置之前的有几章：账本那种按书序一章一章累起来的，记到这一章为止不会带进以后的事。"""
@@ -47,6 +55,15 @@ class StoryCut:
                 break
             count += 1
         return count
+
+    @property
+    def note(self) -> str:
+        """对模型说这一回是怎么截的（说话范例的 `cut_note`）。"""
+        if self.rank is None:
+            if math.isinf(self.order):
+                return "此刻空着、作者也不在哪一章：全书都取，书里靠后的在前"
+            return "此刻空着：按章的先后，只从作者所在那一章和它前面的章里取，近的在前"
+        return "只从此刻之前（含此刻所在那一章）的章里取，近的在前"
 
 
 class StoryClock:
@@ -62,6 +79,10 @@ class StoryClock:
     def rank(self, time_id: str | None) -> int:
         return -1 if time_id is None else self.ranks.get(str(time_id), -1)
 
+    def _known_rank(self, time_id: str | None) -> int | None:
+        """此刻那一格的先后：空着、或者认不出那个时间点是 `None`（只按书里的先后截）。"""
+        return None if time_id is None or str(time_id) not in self.ranks else self.ranks[str(time_id)]
+
     def time_of(self, chapter_id: str) -> str | None:
         return self.times.get(str(chapter_id))
 
@@ -72,14 +93,15 @@ class StoryClock:
     def cut(self, time_id: str | None, chapter_id: str | None = None) -> StoryCut:
         """此刻 `time_id`、作者在 `chapter_id` 那一章（不在章上就不给）。"""
         order = math.inf if chapter_id is None or str(chapter_id) not in self.order else float(self.order[str(chapter_id)])
-        return StoryCut(self.rank(time_id), order, self.keys)
+        return StoryCut(self._known_rank(time_id), order, self.keys)
 
     def cut_at_chapter(self, chapter_id: str | None, *, after: bool = False) -> StoryCut:
-        """写在 `chapter_id` 那一章（`after`：新的一章接在它后面）：那一章的故事时间、它在书里的位置。`None`（排在全书最前面）：前面一章都没有。"""
+        """写在 `chapter_id` 那一章（`after`：新的一章接在它后面）：那一章的故事时间（推不出来就只按书里的先后）、它在书里的位置。`None`（排在全书
+        最前面）：前面一章都没有。"""
         if chapter_id is None or str(chapter_id) not in self.order:
-            return StoryCut(-1, -0.5, self.keys)
+            return StoryCut(None, -0.5, self.keys)
         order = float(self.order[str(chapter_id)]) + (0.5 if after else 0.0)
-        return StoryCut(self.rank(self.time_of(chapter_id)), order, self.keys)
+        return StoryCut(self._known_rank(self.time_of(chapter_id)), order, self.keys)
 
 
 def focus_chapter(focus: Mapping[str, Any] | None) -> str | None:
