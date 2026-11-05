@@ -835,6 +835,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}/auto-step/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Auto Step Stop */
+        post: operations["post_auto_step_stop_agent_threads__thread_id__auto_step_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/runs/{run_id}/settled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Run Settled */
+        get: operations["get_agent_run_settled_agent_threads__thread_id__runs__run_id__settled_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/threads/{thread_id}/rounds/{round_id}": {
         parameters: {
             query?: never;
@@ -2541,7 +2575,7 @@ export interface components {
             /** Dropped */
             dropped: components["schemas"]["AutoStepDropped"][];
             /** Next */
-            next: (components["schemas"]["AutoStepSay"] | components["schemas"]["AutoStepStop"]) | null;
+            next: (components["schemas"]["AutoStepSay"] | components["schemas"]["AutoStepStop"] | components["schemas"]["AutoStepAuthorStopped"]) | null;
             error: components["schemas"]["AutoStepError"] | null;
             /** Createdat */
             createdAt: string;
@@ -2780,6 +2814,21 @@ export interface components {
             /** Elapsedms */
             elapsedMs: number;
         };
+        /**
+         * AgentRunSettled
+         * @description `GET /agent/threads/{thread_id}/runs/{run_id}/settled` 的回包：等这一轮（前端发出去时带的 AG-UI runId）在后端收完——连同作者停下时
+         *     还在线程里写书的那一笔（`decide_proposals`）——再回。`settled` 是 `false`：等满 `agent.RUN_SETTLE_SECONDS` 秒它还在跑（另一个标签页那一轮
+         *     真的还在跑）。`adopted`：这一轮 AI 照作者的话采纳成了的条目 id（`decide_proposals` 结果里 `outcome` 是 `adopted` 的，按先后）；这一轮没存下
+         *     （什么都没跑出来就停了）、不在这条对话里是 `[]`。
+         */
+        AgentRunSettled: {
+            /** Runid */
+            runId: string;
+            /** Settled */
+            settled: boolean;
+            /** Adopted */
+            adopted: string[];
+        };
         /** AgentSegment */
         AgentSegment: {
             /**
@@ -2927,6 +2976,22 @@ export interface components {
             evidence: string;
         };
         /**
+         * AutoStepAuthorStopped
+         * @description 作者点了停止（`POST …/auto-step/stop`，单子 order-be-auto-stop）：这一步停在半路。`reason` 是给人看的一句（`auto_stop.STOPPED_REASON`）。
+         *
+         *     这一步的 `decisions` 只留停下生效之前已经写进书的那几条；拍了没做的挪进 `dropped`（`why` 是 `auto_stop.STOPPED_WHY`），条目照旧待处理。
+         *     替身自己说停是 `stop`，不是这一种。
+         */
+        AutoStepAuthorStopped: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "author_stopped";
+            /** Reason */
+            reason: string;
+        };
+        /**
          * AutoStepBody
          * @description 替作者走下一步（自动模式，作者 10-21）：目标、这一次自动跑的 id、这一步是第几步（从 1 起）、最多几步（`null` 不限）、开跑那一刻选择器上的
          *     模型（同 `forwardedProps.agentChoice`，`null` / 不带读设置）。后端只收这几样，对话里说过什么、还待处理什么，自己从协作记录里读。
@@ -3016,7 +3081,7 @@ export interface components {
             /** Dropped */
             dropped: components["schemas"]["AutoStepDropped"][];
             /** Next */
-            next: components["schemas"]["AutoStepSay"] | components["schemas"]["AutoStepStop"];
+            next: components["schemas"]["AutoStepSay"] | components["schemas"]["AutoStepStop"] | components["schemas"]["AutoStepAuthorStopped"];
         };
         /**
          * AutoStepSay
@@ -3045,6 +3110,28 @@ export interface components {
             kind: "stop";
             /** Reason */
             reason: string;
+        };
+        /**
+         * AutoStepStopBody
+         * @description 作者点了停止（单子 order-be-auto-stop）：停的是哪一次全自动（同 `auto-step` 体里的 `runId`）。
+         */
+        AutoStepStopBody: {
+            /** Runid */
+            runId: string;
+        };
+        /**
+         * AutoStepStopResponse
+         * @description `POST /agent/threads/{thread_id}/auto-step/stop` 的回包：`stopped` 恒为 `true`；`adopted` 是停下那一刻在后端跑着的那一步停下生效之前
+         *     已经写进书的条目 id（按写的先后），没有在跑的是 `[]`。
+         */
+        AutoStepStopResponse: {
+            /**
+             * Stopped
+             * @constant
+             */
+            stopped: true;
+            /** Adopted */
+            adopted: string[];
         };
         /** Beat */
         Beat: {
@@ -7917,6 +8004,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutoStepFailure"];
+                };
+            };
+        };
+    };
+    post_auto_step_stop_agent_threads__thread_id__auto_step_stop_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoStepStopBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoStepStopResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_run_settled_agent_threads__thread_id__runs__run_id__settled_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunSettled"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

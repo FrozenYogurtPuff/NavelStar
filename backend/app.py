@@ -1077,6 +1077,35 @@ class AutoStepStop(ResponseModel):
     reason: str
 
 
+class AutoStepAuthorStopped(ResponseModel):
+    """作者点了停止（`POST …/auto-step/stop`，单子 order-be-auto-stop）：这一步停在半路。`reason` 是给人看的一句（`auto_stop.STOPPED_REASON`）。
+
+    这一步的 `decisions` 只留停下生效之前已经写进书的那几条；拍了没做的挪进 `dropped`（`why` 是 `auto_stop.STOPPED_WHY`），条目照旧待处理。
+    替身自己说停是 `stop`，不是这一种。"""
+
+    kind: Literal["author_stopped"]
+    reason: str
+
+
+class AutoStepStopResponse(ResponseModel):
+    """`POST /agent/threads/{thread_id}/auto-step/stop` 的回包：`stopped` 恒为 `true`；`adopted` 是停下那一刻在后端跑着的那一步停下生效之前
+    已经写进书的条目 id（按写的先后），没有在跑的是 `[]`。"""
+
+    stopped: Literal[True]
+    adopted: list[str]
+
+
+class AgentRunSettled(ResponseModel):
+    """`GET /agent/threads/{thread_id}/runs/{run_id}/settled` 的回包：等这一轮（前端发出去时带的 AG-UI runId）在后端收完——连同作者停下时
+    还在线程里写书的那一笔（`decide_proposals`）——再回。`settled` 是 `false`：等满 `agent.RUN_SETTLE_SECONDS` 秒它还在跑（另一个标签页那一轮
+    真的还在跑）。`adopted`：这一轮 AI 照作者的话采纳成了的条目 id（`decide_proposals` 结果里 `outcome` 是 `adopted` 的，按先后）；这一轮没存下
+    （什么都没跑出来就停了）、不在这条对话里是 `[]`。"""
+
+    run_id: str
+    settled: bool
+    adopted: list[str]
+
+
 class AutoStepError(ResponseModel):
     """替身那一次调用出错：`code` / `message` 同「出错说人话」那几类（`run_errors`，认不出的两格都是 `null`），`detail` 是打过码的原文。"""
 
@@ -1092,7 +1121,7 @@ class AutoStepResponse(ResponseModel):
     step: int
     decisions: list[AutoStepDecision]
     dropped: list[AutoStepDropped]
-    next: Annotated[AutoStepSay | AutoStepStop, Field(discriminator="kind")]
+    next: Annotated[AutoStepSay | AutoStepStop | AutoStepAuthorStopped, Field(discriminator="kind")]
 
 
 class AutoStepFailure(ResponseModel):
@@ -1112,7 +1141,7 @@ class AgentAutoStep(ResponseModel):
     goal: str
     decisions: list[AutoStepDecision]
     dropped: list[AutoStepDropped]
-    next: Annotated[AutoStepSay | AutoStepStop, Field(discriminator="kind")] | None
+    next: Annotated[AutoStepSay | AutoStepStop | AutoStepAuthorStopped, Field(discriminator="kind")] | None
     error: AutoStepError | None
     created_at: str
 
@@ -1332,6 +1361,11 @@ class AutoStepBody(StrictRequest):
         return self
 
 
+class AutoStepStopBody(StrictRequest):
+    """作者点了停止（单子 order-be-auto-stop）：停的是哪一次全自动（同 `auto-step` 体里的 `runId`）。"""
+    runId: str = Field(min_length=1, max_length=_agent.AUTO_RUN_ID_LIMIT)
+
+
 class PackageGenerationConflict(Exception):
     def __init__(self, status_code: int, error: str, detail: str) -> None:
         self.status_code = status_code
@@ -1390,7 +1424,8 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
+        # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
@@ -2390,6 +2425,35 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return JSONResponse(status_code=503, content={"error": exc.error, "detail": exc.detail})
         except AutoStepFailed as exc:
             return JSONResponse(status_code=502, content={"error": "auto_step_failed", **exc.failure})
+
+    # 全自动模式里作者点了停止（单子 order-be-auto-stop，EXP-BATCH5 单 23 · R3）：前端掐断 `auto-step` 那一次请求，后端不会因为断开停下
+    # （uvicorn h11 只置 disconnected、BaseHTTPMiddleware 不听断开），所以前端另发这一条明说。记下这一次全自动（`thread_id` + `runId`）停了；
+    # 这一次有一步正在后端跑的，等它收完再回（`auto_stop.stop`），`adopted` 是那一步停下生效之前已经写进书的条目 id；没有在跑的马上回 `[]`。
+    # 之后同一个 `runId` 再来问 `auto-step`：不问模型、照停下了记一行回包（`next.kind` 是 `author_stopped`）。只记在进程里：进程重启了就忘了，
+    # 在路上的那一步跟着进程一起没了。
+    @app.post(
+        "/agent/threads/{thread_id}/auto-step/stop", response_model=None,
+        responses={200: {"model": AutoStepStopResponse}},
+    )
+    async def post_auto_step_stop(thread_id: str, body: AutoStepStopBody, package: str | None = None) -> dict[str, Any]:
+        from .auto_stop import stop
+        selected = selected_package(package)
+        package_db_path(selected)
+        return {"stopped": True, "adopted": await stop(str(selected), thread_id, body.runId)}
+
+    # 等这一轮在后端收完（单子 order-be-auto-stop 第二条）：聊天里点「停止回复」恰好落在 `decide_proposals` 正在线程里写书那一下，书改了、流里
+    # 那次工具结果没到前端。前端停下以后按这一轮发出去时带的 AG-UI runId 来问这一条：这一轮还在跑（连同那一笔还在线程里写）就等它收完，最多
+    # `agent.RUN_SETTLE_SECONDS` 秒；回 `adopted`（这一轮 AI 采纳成了的条目 id），前端照它接一次书。没有这条对话的协作库 404（同 `…/meta`）。
+    @app.get(
+        "/agent/threads/{thread_id}/runs/{run_id}/settled", response_model=None,
+        responses={200: {"model": AgentRunSettled}},
+    )
+    async def get_agent_run_settled(thread_id: str, run_id: str, package: str | None = None) -> dict[str, Any]:
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="thread not found")
+        return await _agent.wait_run_settled(str(selected), thread_id, run_id)
 
     # 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）。只动协作库：已采纳进书里的改动留在书里；规矩写在
     # `collab.delete_round` 上头。不在 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是给作者看的那句话。
