@@ -151,7 +151,8 @@ def test_read_context_list_omitted_at_uses_current_projection_and_entries(seeded
             for entry in section["entries"]
         }
 
-    assert omitted["now"] == {"id": "t5", "title": "结案前夜"}
+    # 回包的 now 是真的此刻、at 是读的那一刻（单子 order-be-no-spoilers；同 read_timeline / read_card 的 `_time_shape`，带 order）；不填 at 就是此刻。
+    assert omitted["now"] == omitted["at"] == {"id": "t5", "title": "结案前夜", "order": 6}
     assert entries(omitted) == entries(explicit)
     assert ("关联设定与关系", "程录事") in entries(omitted)
     assert ("关联设定与关系", "沈砚 →怀疑→ 程录事") in entries(omitted)

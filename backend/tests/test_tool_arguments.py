@@ -197,9 +197,11 @@ def test_read_card_at_now_reads_the_version_written_for_this_moment(seeded: Path
     assert now["written_at"]["id"] == "t3"
     assert {key: now[key] for key in ("text", "written_at", "now", "state")} == {key: explicit[key] for key in ("text", "written_at", "now", "state")}
     assert now["now"]["id"] == "t4"
-    # "origin" 读初始那一版，回包说的是「初始」，不是「⚠ 查不到这个时间点」。
+    # "origin" 读初始那一版，回包说的是「初始」，不是「⚠ 查不到这个时间点」。读的那一刻在 at，now 照旧是真的此刻（单子 order-be-no-spoilers；
+    # ~~now 报成读的那一刻~~）。
     assert origin["text"] == k1["description"]
-    assert origin["now"] == {"id": "origin", "title": "初始", "order": 0}
+    assert origin["at"] == {"id": "origin", "title": "初始", "order": 0}
+    assert origin["now"] == {"id": "t4", "title": "南市火后", "order": 5}
 
 
 def test_read_card_at_now_without_a_moment_reads_the_initial_version(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:

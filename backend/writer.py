@@ -63,6 +63,7 @@ from .run_errors import (
     run_error_code,
 )
 from .skills import read_skill
+from .story_position import StoryClock, StoryCut
 from .style_examples import find_style_examples
 
 _LOG = logging.getLogger("uvicorn.error")
@@ -931,11 +932,12 @@ def refs_text(handoff: Handoff, merged: Mapping[str, Any]) -> str | None:
     return "\n\n".join(blocks) or None
 
 
-def style_text(package: str, characters: Sequence[str]) -> str | None:
-    """说话的样子：`characters` 里的人各找他以前的对白（`find_style_examples`），轮着取，一共最多 `STYLE_EXAMPLES_LIMIT` 条。找不到的人不带。"""
+def style_text(package: str, characters: Sequence[str], cut: StoryCut | None = None) -> str | None:
+    """说话的样子：`characters` 里的人各找他以前的对白（`find_style_examples`），轮着取，一共最多 `STYLE_EXAMPLES_LIMIT` 条。找不到的人不带。
+    `cut`：交接单写的那个位置（`style_cut`），只从它之前的章里取、近的在前（单子 order-be-no-spoilers）。"""
     found: list[tuple[str, list[Mapping[str, Any]]]] = []
     for name in dict.fromkeys(one.strip() for one in characters if one.strip()):
-        result = find_style_examples(package, name=name, kind="dialogue", limit=STYLE_EXAMPLES_LIMIT)
+        result = find_style_examples(package, name=name, kind="dialogue", limit=STYLE_EXAMPLES_LIMIT, cut=cut)
         hits = [hit for hit in result.get("hits") or [] if isinstance(hit, Mapping)] if "error" not in result else []
         if hits:
             found.append((name, hits))
@@ -947,6 +949,17 @@ def style_text(package: str, characters: Sequence[str]) -> str | None:
                 picked.append(f"「{name}」第 {hit.get('chapter_number')} 章《{hit.get('chapter_title')}》第 {hit.get('paragraph_no')} 段一带：\n"
                               f"{hit.get('excerpt', '')}")
     return "\n\n".join(picked) or None
+
+
+def style_cut(handoff: Handoff, merged: Mapping[str, Any]) -> StoryCut:
+    """交接单写的那个位置（单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I4，作者 11-03 定「正文模型那一路按交接单写的位置算」）：改写、插段是写的那一章
+    （它的故事时间同此刻那一套推法、它在书里的位置）；新的一章是接在它后面的那一章再往后半格（`_previous_chapter`；排在全书最前面就一章都不取）。
+    `merged` 是书叠上这条对话里还没采纳的提议（同「写的位置前后」那一块），接在一章待定的新章后面也认得。"""
+    clock = StoryClock(merged)
+    if handoff.action == "new_chapter":
+        previous = _previous_chapter(merged, handoff)
+        return clock.cut_at_chapter(None if previous is None else str(previous.get("id")), after=True)
+    return clock.cut_at_chapter(handoff.chapter_id)
 
 
 def author_words_text(words: Sequence[Mapping[str, Any]]) -> str | None:
@@ -981,7 +994,7 @@ def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mappi
         (OPENING_LABEL, context_text.strip() or None),
         (AROUND_LABEL, around_text(handoff, book, merged, context_text)),
         (REFS_LABEL, refs_text(handoff, merged)),
-        (STYLE_LABEL, style_text(package, handoff.characters)),
+        (STYLE_LABEL, style_text(package, handoff.characters, style_cut(handoff, merged))),
         (FORM_LABEL, form_text(handoff, where_text(handoff, book))),
         (NOTES_LABEL, notes_text(handoff)),
         (AUTHOR_LABEL, author_words_text(author_words)),

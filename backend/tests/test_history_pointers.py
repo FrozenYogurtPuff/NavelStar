@@ -359,7 +359,10 @@ def test_every_round_in_the_history_turns_into_pointers_and_this_rounds_own_read
 
 
 def _deps(package: Path) -> Any:
-    deps = agent_module.AgentDeps(work=load_work(package), now_time_id=None, focus={}, package=str(package), thread_id="t", round_id="r")
+    # 此刻 t3、作者在 c3（同样例书的开场）：说话范例只从此刻之前的章里取（单子 order-be-no-spoilers），~~没有此刻~~（= 故事开始之前）时一条都没有、
+    # 回包 found: false，就没有指针可看了。
+    deps = agent_module.AgentDeps(work=load_work(package), now_time_id="t3", focus={"kind": "chapter", "id": "c3"}, package=str(package),
+                                  thread_id="t", round_id="r")
     return cast(Any, SimpleNamespace(deps=deps))
 
 

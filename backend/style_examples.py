@@ -10,8 +10,10 @@
 - **场面关键词**（`keywords`，空格隔开、同一段里都要有，同 `search_manuscript` 的 keyword）：走全文检索（`fulltext_index`，第 2c 步）。
   和人物一起给：人物那几段里，同一段或前后一段之内有关键词命中的；只给关键词：就是全文检索的命中（再按 `kind` 筛引号）。
 
-**分散、从后往前**：同一章最多 `MAX_PER_CHAPTER` 条，章按书序从后往前排——近的章更像作者现在的写法。一章里先挑人物的叫法就在那一段里的，
-再挑靠后的（`_spread`）。
+**分散、从此刻往前**：同一章最多 `MAX_PER_CHAPTER` 条。给了 `cut`（此刻 / 写的位置，`story_position.StoryCut`）只从它之前（含它所在那一章）
+的章里取，按故事时间从近往远排，同一个时间点上按书里的先后（单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I4，作者 11-03 定）。~~章按书序从后往前~~：
+作者在第 3 章，拿到第 8 章「人也是你杀的」当「他怎么说话」。不给 `cut` 照旧按书序从后往前。一章里先挑人物的叫法就在那一段里的，再挑靠后的
+（`_spread`）。
 每条回一块：命中那一段加上下文（前后各一段地往外加，合起来不超过 `BLOCK_CHARS` 字，不切开一段；命中那一段本身更长就只有它），带
 `paragraph_no`（命中那一段，1 起，同 `propose_text_change`）、`read_from` / `read_to`（这一块，`read_chapter` 的 0 起左闭右开）、全书第几章、章名。
 
@@ -19,13 +21,14 @@
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from . import fulltext_index, name_index
 from .organizer import ChapterText
+from .story_position import StoryCut
 
 KINDS = ("auto", "dialogue", "narration", "any")
 # 同一章最多回几条：样例要分散到不同的章，一章里挑一段就够看出那时的写法。
@@ -36,6 +39,7 @@ BLOCK_CHARS = 400
 KEYWORD_RADIUS = 1
 LIMIT_MAX = 10
 QUOTE_MARKS = frozenset("「」『』“”")
+CUT_NOTE = "只从此刻之前（含此刻所在那一章）的章里取，近的在前"
 USAGE_NOTE = "样例只是参照作者的写法（句式、用词、段落长短、对白怎么起头），别照抄原句；要看全文用 read_chapter（paragraph_start 填 read_from、paragraph_end 填 read_to）。"
 
 Place = tuple[str, int]  # (章 id, 段号 1 起)
@@ -129,9 +133,9 @@ def _block(lines: Sequence[str], index: int) -> tuple[int, int]:
             return start, end
 
 
-def _spread(places: set[Place], order: dict[str, int], limit: int, preferred: set[Place]) -> list[Place]:
-    """同一章最多 MAX_PER_CHAPTER 条，章按书序从后往前。一章里先挑 `preferred` 的（人物的叫法就在这一段里：「沈砚说」比「上一段提到他、
-    这一段是对白」更像他在说话），再挑靠后的。"""
+def _spread(places: set[Place], order: Mapping[str, Any], limit: int, preferred: set[Place]) -> list[Place]:
+    """同一章最多 MAX_PER_CHAPTER 条，章按 `order` 从大往小（书序，或者给了 `cut` 时的故事位置）。一章里先挑 `preferred` 的（人物的叫法就在这一段里：
+    「沈砚说」比「上一段提到他、这一段是对白」更像他在说话），再挑靠后的。"""
     by_chapter: dict[str, list[int]] = {}
     for chapter_id, number in places:
         by_chapter.setdefault(chapter_id, []).append(number)
@@ -143,7 +147,7 @@ def _spread(places: set[Place], order: dict[str, int], limit: int, preferred: se
 
 
 def find_style_examples(package: str | Path, *, name: str | None = None, card_id: str | None = None, keywords: str | None = None,
-                        kind: str = "auto", limit: int = 3) -> dict[str, Any]:
+                        kind: str = "auto", limit: int = 3, cut: StoryCut | None = None) -> dict[str, Any]:
     if kind not in KINDS:
         return {"error": "invalid_target", "message": "kind 只能是 dialogue（对白）、narration（叙述）、any（都要），不填按人物定"}
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= LIMIT_MAX:
@@ -174,7 +178,14 @@ def find_style_examples(package: str | Path, *, name: str | None = None, card_id
         modes.append(keyword_mode)
         candidates = ({place for place in candidates if _near(place, keyword_hits)} if person is not None
                       else _by_kind(keyword_hits, chosen, paragraphs, person=False))
-    picked = _spread(candidates, order, limit, appearances if person is not None else candidates)
+    later = 0
+    nearness: Mapping[str, Any] = order
+    if cut is not None:
+        kept = {place for place in candidates if cut.allows(place[0])}
+        later = len(candidates) - len(kept)
+        candidates = kept
+        nearness = {chapter.id: cut.nearness(chapter.id) for chapter in book}
+    picked = _spread(candidates, nearness, limit, appearances if person is not None else candidates)
     hits = []
     for chapter_id, number in picked:
         lines = paragraphs[chapter_id]
@@ -191,8 +202,11 @@ def find_style_examples(package: str | Path, *, name: str | None = None, card_id
         "hits": hits, "matched_paragraphs": len(candidates), "matched_chapters": len({place[0] for place in candidates}),
         "max_per_chapter": MAX_PER_CHAPTER, "usage_note": USAGE_NOTE,
     }
+    if cut is not None:
+        result["cut_note"] = CUT_NOTE + (f"（此刻之后的章里还有 {later} 段对得上，没取）" if later else "")
     if not hits:
-        result["reason"] = _why_not(person, appearances, chosen, terms, bool(book))
+        result["reason"] = (f"对得上的 {later} 段都在此刻之后的章里，没取" if later else
+                            _why_not(person, appearances, chosen, terms, bool(book)))
     return result
 
 

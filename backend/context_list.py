@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -93,54 +94,135 @@ def _ancestors(work: Work, node: Mapping[str, Any]) -> list[Item]:
         if not n:break
         out.append(n); seen.add(parent); parent=n.get('parentId')
     return out
-def _story_direct(work: Work, p: Mapping[str, Any]) -> str | None:
-    refs=[(n,r,'beat' if r['from'].get('beatId') or r['to'].get('beatId') else 'chapter') for n in _items(work,'nodes') for r in n.get('textRefs',[]) if _span_covers(work,r,p)]
-    for precision in ('beat','chapter'):
-        ids={r.get('timePointId') for n,r,q in refs if q==precision and r.get('timePointId')}
-        if len(ids)==1:
-            value = next(iter(ids))
+def _ref_precision(r: Mapping[str, Any]) -> str:
+    return 'beat' if r['from'].get('beatId') or r['to'].get('beatId') else 'chapter'
+
+
+class StoryTimes:
+    """「此刻」那一套故事时间的推法（计划引用 → 章标注 → 继承 → 顺延；前端 `model.ts` 的 `currentStoryTime` 同一套），一本书只量一遍：叙事先后、
+    每条引用盖住的那一段、每一处直接推出来的时间、顺延到每一处的时间各算一次。`_current_story_time` / `_story_direct` 就是它的 `at` / `direct`，
+    判法一条没改；读工具要每一章的故事时间（单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I1）也照它（`chapter_story_times`），不另写一份。
+    ~~每推一处都把叙事先后、全书的引用重算一遍~~：50 章、100 条引用的书逐章推一遍要二十多秒。"""
+
+    def __init__(self, work: Work) -> None:
+        self.work = work
+        self.index, self.spans, _ = _narrative(work)
+        self.chapters: dict[Any, Item] = {}
+        for chapter in _items(work, 'chapters'):
+            self.chapters.setdefault(chapter['id'], chapter)
+        self.nodes: dict[Any, Item] = {}
+        for node in _items(work, 'nodes'):
+            self.nodes.setdefault(node.get('id'), node)
+        # 每条引用和它盖住的那一段（叙事先后里的两头）；两头有一头对不上的哪儿都不盖（同 `_span_covers`）。两头不是 `from` / `to` 的（老形状、手搭的
+        # 夹具）也哪儿都不盖：~~按 `r['from']` 取~~，读计划节点、读章现在也推时间，一条认不出的引用不该让整次读崩掉。
+        self.refs: list[tuple[Item, Item, str, int, int]] = []
+        for n in _items(work, 'nodes'):
+            for r in n.get('textRefs', []):
+                if not isinstance(r.get('from'), Mapping) or not isinstance(r.get('to'), Mapping):
+                    continue
+                a, b = self._endpoint(r['from']), self._endpoint(r['to'])
+                if a is not None and b is not None:
+                    self.refs.append((n, r, _ref_precision(r), min(a[0], b[0]), max(a[1], b[1])))
+        self._carried: tuple[list[int], list[str | None]] | None = None
+
+    def _endpoint(self, x: Mapping[str, Any]) -> tuple[int, int] | None:
+        if x.get('beatId'):
+            z = self.index.get(f"{x['chapterId']}:{x['beatId']}")
+            return None if z is None else (z, z)
+        chapter_id = x.get('chapterId')
+        return self.spans.get(chapter_id) if isinstance(chapter_id, str) else None
+
+    def slot(self, p: Mapping[str, Any]) -> int:
+        return self.index.get(f"{p['chapterId']}:{p['beatId']}" if p.get('beatId') else p['chapterId'], -1)
+
+    def _covering(self, p: Mapping[str, Any]) -> list[tuple[Item, Item, str]]:
+        at = self.slot(p)
+        return [(n, r, q) for n, r, q, lo, hi in self.refs if lo <= at <= hi]
+
+    def _ancestors(self, node: Mapping[str, Any]) -> list[Item]:
+        out = []; seen = {node.get('id')}; parent = node.get('parentId')
+        while parent and parent not in seen:
+            n = self.nodes.get(parent)
+            if not n: break
+            out.append(n); seen.add(parent); parent = n.get('parentId')
+        return out
+
+    def direct(self, p: Mapping[str, Any]) -> str | None:
+        refs = self._covering(p)
+        for precision in ('beat', 'chapter'):
+            ids = {r.get('timePointId') for n, r, q in refs if q == precision and r.get('timePointId')}
+            if len(ids) == 1:
+                value = next(iter(ids))
+                return value if isinstance(value, str) else None
+            if len(ids) > 1: return None
+        c = self.chapters.get(p['chapterId'])
+        if c and isinstance(c.get('timePointId'), str): return str(c['timePointId'])
+        owners = {a.get('timePointId') for n, r, q in refs for a in ([n] if n.get('timePointId') else self._ancestors(n)) if a.get('timePointId')}
+        if len(owners) == 1:
+            value = next(iter(owners))
             return value if isinstance(value, str) else None
-        if len(ids)>1:return None
-    c=next((c for c in _items(work,'chapters') if c['id']==p['chapterId']),None)
-    if c and isinstance(c.get('timePointId'), str):return str(c['timePointId'])
-    owners={a.get('timePointId') for n,r,q in refs for a in ([n] if n.get('timePointId') else _ancestors(work,n) ) if a.get('timePointId')}
-    if len(owners) == 1:
-        value = next(iter(owners))
-        return value if isinstance(value, str) else None
-    return None
+        return None
+
+    def carried(self, slot: int) -> str | None:
+        """顺延：叙事先后里到 `slot`（含）为止，最后一处直接推得出来的时间。整本书顺一遍、记下每一处顺延到的，之后只查。"""
+        if self._carried is None:
+            chapters = _items(self.work, 'chapters')
+            points = [{'chapterId': c['id'], 'beatId': None} for c in chapters] + [
+                {'chapterId': c['id'], 'beatId': b['id']} for c in chapters for b in c.get('beats', [])]
+            slots: list[int] = []; values: list[str | None] = []; carried = None
+            for point in sorted(points, key=self.slot):
+                t = self.direct(point)
+                if t is not None: carried = t
+                slots.append(self.slot(point)); values.append(carried)
+            self._carried = (slots, values)
+        slots, values = self._carried
+        last = bisect_right(slots, slot)
+        return values[last - 1] if last else None
+
+    def at(self, p: Mapping[str, Any]) -> dict[str, Any]:
+        refs = self._covering(p)
+        conflicts: list[dict[str, Any]] = []
+        beat_marked = [(n, r) for n, r, q in refs if q == 'beat' and r.get('timePointId')]
+        beat_ids = {r['timePointId'] for n, r in beat_marked}
+        if len(beat_ids) == 1 and not conflicts:
+            return {'id': next(iter(beat_ids)), 'sourceNodeId': beat_marked[0][0]['id'], 'conflicts': []}
+        if len(beat_ids) > 1:
+            conflicts += [{'timePointId': r['timePointId'], 'nodeId': n['id'], 'refId': r['id']} for n, r in beat_marked]
+        c = self.chapters.get(p['chapterId'])
+        chapter_marked = [(n, r) for n, r, q in refs if q == 'chapter' and r.get('timePointId')]
+        chapter_ids = {r['timePointId'] for n, r in chapter_marked}
+        if not conflicts and len(chapter_ids) == 1:
+            return {'id': next(iter(chapter_ids)), 'sourceNodeId': chapter_marked[0][0]['id'], 'conflicts': []}
+        if len(chapter_ids) > 1:
+            conflicts += [{'timePointId': r['timePointId'], 'nodeId': n['id'], 'refId': r['id']} for n, r in chapter_marked]
+        if not conflicts and c and c.get('timePointId'):
+            return {'id': c['timePointId'], 'conflicts': []}
+        owners = []
+        for n, r, q in refs:
+            o = n if n.get('timePointId') else next((a for a in self._ancestors(n) if a.get('timePointId')), None)
+            if o: owners.append((o, r))
+        owner_ids = {o['timePointId'] for o, r in owners}
+        if not conflicts and len(owner_ids) == 1: return {'id': next(iter(owner_ids)), 'sourceNodeId': owners[0][0]['id'], 'conflicts': []}
+        if len(owner_ids) > 1:
+            existing = {(x['nodeId'], x['timePointId']) for x in conflicts}
+            conflicts += [{'timePointId': o['timePointId'], 'nodeId': o['id'], 'refId': r['id']} for o, r in owners if (o['id'], o['timePointId']) not in existing]
+        return {'id': self.carried(self.slot(p)), 'conflicts': conflicts}
+
+
+def _story_direct(work: Work, p: Mapping[str, Any]) -> str | None:
+    return StoryTimes(work).direct(p)
+
+
 def _current_story_time(work: Work, p: Mapping[str, Any]) -> dict[str, Any]:
-    refs=[(n,r,'beat' if r['from'].get('beatId') or r['to'].get('beatId') else 'chapter') for n in _items(work,'nodes') for r in n.get('textRefs',[]) if _span_covers(work,r,p)]
-    conflicts: list[dict[str, Any]] = []
-    beat_marked=[(n,r) for n,r,q in refs if q=='beat' and r.get('timePointId')]
-    beat_ids={r['timePointId'] for n,r in beat_marked}
-    if len(beat_ids)==1 and not conflicts:
-        return {'id':next(iter(beat_ids)),'sourceNodeId':beat_marked[0][0]['id'],'conflicts':[]}
-    if len(beat_ids)>1:
-        conflicts += [{'timePointId':r['timePointId'],'nodeId':n['id'],'refId':r['id']} for n,r in beat_marked]
-    c=next((c for c in _items(work,'chapters') if c['id']==p['chapterId']),None)
-    chapter_marked=[(n,r) for n,r,q in refs if q=='chapter' and r.get('timePointId')]
-    chapter_ids={r['timePointId'] for n,r in chapter_marked}
-    if not conflicts and len(chapter_ids)==1:
-        return {'id':next(iter(chapter_ids)),'sourceNodeId':chapter_marked[0][0]['id'],'conflicts':[]}
-    if len(chapter_ids)>1:
-        conflicts += [{'timePointId':r['timePointId'],'nodeId':n['id'],'refId':r['id']} for n,r in chapter_marked]
-    if not conflicts and c and c.get('timePointId'):
-        return {'id':c['timePointId'],'conflicts':[]}
-    owners=[]
-    for n,r,q in refs:
-        o=n if n.get('timePointId') else next((a for a in _ancestors(work,n) if a.get('timePointId')),None)
-        if o: owners.append((o,r))
-    owner_ids={o['timePointId'] for o,r in owners}
-    if not conflicts and len(owner_ids)==1:return {'id':next(iter(owner_ids)),'sourceNodeId':owners[0][0]['id'],'conflicts':[]}
-    if len(owner_ids)>1:
-        existing={(x['nodeId'],x['timePointId']) for x in conflicts}
-        conflicts += [{'timePointId':o['timePointId'],'nodeId':o['id'],'refId':r['id']} for o,r in owners if (o['id'],o['timePointId']) not in existing]
-    index,_,_=_narrative(work); slot=index.get(p['chapterId']+(':'+p['beatId'] if p.get('beatId') else ''),-1); carried=None
-    points=[{'chapterId':c['id'],'beatId':None} for c in _items(work,'chapters')]+[{'chapterId':c['id'],'beatId':b['id']} for c in _items(work,'chapters') for b in c.get('beats',[])]
-    for point in sorted((x for x in points if _nindex(work,x)<=slot),key=lambda x:_nindex(work,x)):
-        t=_story_direct(work,point)
-        if t is not None: carried=t
-    return {'id':carried,'conflicts':conflicts}
+    return StoryTimes(work).at(p)
+
+
+def chapter_story_times(work: Work) -> dict[str, str | None]:
+    """每一章（章那一级，不到节拍）的故事时间：同此刻那一套推法（`StoryTimes.at`），推不出来是 `None`。整本书量一遍。"""
+    times = StoryTimes(work)
+    return {str(chapter_id): times.at({'chapterId': chapter_id, 'beatId': None})['id'] for chapter_id in times.chapters}
+
+
 def _node_label(work: Work, n: Mapping[str, Any]) -> str:
     parts: list[str] = []
     cur: Mapping[str, Any] | None = n
