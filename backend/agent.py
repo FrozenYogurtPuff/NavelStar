@@ -6,6 +6,7 @@ import functools
 import json
 import logging
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from .agent_tools import (
     NO_STORY_LINES,
     TEXT_PROPOSAL_HEAD_LENGTH,
     PlanLandings,
+    SeenParagraphs,
     VersionView,
     _new_ulid,
     _not_found,
@@ -262,6 +264,18 @@ RULE_SCOPE_TOOLS: dict[str, str] = {
 WRITING_RULES_KEY = "writing_rules"
 
 
+def book_marks(package: str) -> Any:
+    """书此刻的文件记号（`organizer._file_marks`：库文件和 `-wal` 的 inode、修改时刻、大小；书里写了任何一笔至少一样会变，还原历史换了文件
+    inode 变）。书找不到、读不了是 `None`（`refresh_work` 照重读算）。"""
+    from .organizer import _file_marks
+    from .storage import PackageError, package_db_path
+
+    try:
+        return _file_marks(package_db_path(package))
+    except (PackageError, OSError):
+        return None
+
+
 @dataclass
 class AgentDeps:
     work: dict[str, Any]
@@ -286,6 +300,10 @@ class AgentDeps:
     mode: str = "review"
     # 这一轮读工具交回给模型的字数（`_count_read`，`READ_BUDGET_CHARS`）。
     read_chars: int = 0
+    # 这一轮 AI 读到的每一章（`agent_tools.SeenParagraphs`，作者 11-03 定 D-1）：read_chapter 记、propose_text_change 比。
+    seen: SeenParagraphs = field(default_factory=SeenParagraphs, repr=False)
+    # `work` 是照书的哪一刻读的（`book_marks`）：每次调工具前看一眼（`refresh_work`），变了才重读。`dispatch` 照开场那一下给；直接调工具的测试不给。
+    work_marks: Any = field(default=None, repr=False)
     # 这一轮开场带全文的那几档守则（`forwardedProps.ruleScopes`，作者在哪一页，`rule_scopes`）；`None` = 前端没说，每一条都带了全文。
     rule_scopes: tuple[str, ...] | None = None
     # 这一轮已经在工具返回里附过那一段的几档（同一档只附一次），和已经附过全文的那几条守则的 id（一条一轮全文最多一次，CONTROL 10-22）。
@@ -307,6 +325,22 @@ class AgentDeps:
     _closed: bool = field(default=False, repr=False)
     _late: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
     _late_pending: list[dict[str, Any]] = field(default_factory=list, repr=False)
+
+    def refresh_work(self) -> None:
+        """书在这一轮里改过（作者接着写、AI 采纳了……）：`work` 换成现在的（作者 11-03 定 D-1）。~~一轮开始读一份、只在 AI 采纳后刷新~~：作者在 AI 回答
+        的那几十秒里接着写同一章，读工具交回的还是旧稿，记提议却对着新书核。看文件记号（`book_marks`）变没变，变了才重读整本。会碰盘：在线程里调。"""
+        from .storage import PackageError
+
+        marks = book_marks(self.package)
+        if marks is not None and marks == self.work_marks:
+            return
+        try:
+            self.work = load_work(self.package)
+        except (PackageError, OSError, sqlite3.Error) as exc:
+            # 读不了（书被切走、挪走……）就照旧用手上那一份，同改这一处之前；下一次调工具再试。工具自己碰书时照常报错。
+            _ARGS_LOG.warning("refresh work skipped: thread=%s reason=%s", self.thread_id, type(exc).__name__)
+            return
+        self.work_marks = marks
 
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         if name in READ_BUDGET_TOOLS:
@@ -507,12 +541,12 @@ def _get_agent() -> Any:
     global _agent
     if _agent is None:
         from pydantic_ai import Agent, RunContext
-        from pydantic_ai.capabilities import PrepareTools
+        from pydantic_ai.capabilities import Hooks, PrepareTools
         globals()["RunContext"] = RunContext
         # 只设工具那一类（`TOOL_RETRIES`）；输出校验那一类照旧（这里输出是纯文字，没有校验器）。
         # 全局锁定开着时的工具清单在这里筛（`_global_lock_tools`，每一步交给模型之前），登记那一处一个不少。
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, retries={"tools": TOOL_RETRIES},
-                       capabilities=[PrepareTools(_global_lock_tools)], system_prompt=(SYSTEM_OVERVIEW, (
+                       capabilities=[PrepareTools(_global_lock_tools), Hooks(before_tool_execute=_fresh_book)], system_prompt=(SYSTEM_OVERVIEW, (
             "你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
@@ -539,6 +573,14 @@ def _get_agent() -> Any:
         )))
         _register_tools(_agent)
     return _agent
+
+
+async def _fresh_book(ctx: Any, /, *, call: Any, tool_def: Any, args: Any) -> Any:
+    """每次调工具之前（pydantic-ai 的 `before_tool_execute`，登记在 `_get_agent`）：书改过就把 `deps.work` 换成现在的（`AgentDeps.refresh_work`，在线程里读，
+    不在事件循环上读整本书）。读正文的工具（read_chapter、search_manuscript……）都读 `deps.work`，这一下以后读到的就是现在的书（作者 11-03 定 D-1，
+    H1 第 (b) 条）。"""
+    await asyncio.to_thread(ctx.deps.refresh_work)
+    return args
 
 
 def _register_tools(target: Any) -> None:
@@ -626,8 +668,8 @@ def offer_directions_tool(
 # - **拒绝**：工具里当场记 `rejected`，同作者点「放弃」那一路（不写理由），只认还待处理的（`change_set.reject_if_pending`）。
 # - **采纳，类在 `contracts/adopt-on-backend.json` 里的**（采纳搬到后端，作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」；设计
 #   `docs/ai-decide/design-adopt-on-backend.md` 4.2 / 5.6）：工具里直接 `adopt.adopt_items(by="ai")`——判、打点、写书、记账一趟做完，不等前端、
-#   不要 `canDecide`。回给模型那一句带上后果（删章连带几个节拍、几段对应正文，删之前现算）；`drifted` 照写并说「原文已变，照现在的原文写了」
-#   （CONTROL 11-01 定第 5 条）。
+#   不要 `canDecide`。回给模型那一句带上后果（删章连带几个节拍、几段对应正文，删之前现算）；`drifted` 不写，回「没采纳：作者在提议之后改过这一处，
+#   要作者自己看过点「覆盖应用」」（`adopt.NEEDS_AUTHOR`，作者 11-03 定 D-1；~~照写并说「原文已变，照现在的原文写了」，CONTROL 11-01 定第 5 条~~）。
 # - **采纳，别的类**（过渡期，第 2 批起逐批搬走）：后端不落作品。前端在这一次调用还没返回时就看得到它和参数（AG-UI 先流完 `TOOL_CALL_END`
 #   才执行工具），照作者点「应用」那条路写进作品、记成 `adopted`；这里等库里那一条变成 `adopted`（成了），或前端报上来没成（`ai_decisions`），
 #   或 30 秒到了。**库里不是 `adopted` 就不回「已采纳」。**
@@ -654,9 +696,9 @@ REMOVED_NOUNS: dict[str, str] = {
 """删的是什么，照卡上的叫法（「章节删除」「节拍删除」……）。删对应正文另说（`_adopted_line`）。"""
 
 
-def _adopted_line(kind: str, title: str, impact: dict[str, int], drifted: bool) -> str:
+def _adopted_line(kind: str, title: str, impact: dict[str, int]) -> str:
     """后端采纳成了，回给模型的那一句（单子 order-be-adopt-b1 第 5 条）：删了什么、连带删掉什么（删之前现算，同删除影响框）、能撤回；
-    `drifted` 的再说一句「原文已变，照现在的原文写了」。连带的数是 0 的不说。"""
+    连带的数是 0 的不说。~~`drifted` 的再说一句「原文已变，照现在的原文写了」~~：作者 11-03 定 D-1 起 AI 不写「原文已变」的（`adopt._writes`）。"""
     if kind == "plan.node.ref.remove":
         what = f"删掉了计划节点「{title}」的一段对应正文"
     else:
@@ -669,7 +711,7 @@ def _adopted_line(kind: str, title: str, impact: dict[str, int], drifted: bool) 
     parts = [f"{count} {unit}" for count, unit in tied if count]
     notes = (["连带 " + "、".join(parts)] if parts else []) + (["正文不动"] if kind == "beat.remove" else [])
     line = f"已采纳：{what}（{'；'.join([*notes, '能撤回'])}）"
-    return f"{line}。原文已变，照现在的原文写了" if drifted else line
+    return line
 
 
 class DecisionArg(BaseModel):
@@ -764,15 +806,15 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
         done = outcome.results[0]
         if done.outcome != "adopted":
             return _decided(item_id, title, "not_adopted", f"没采纳：{done.why}")
-        deps.work = await asyncio.to_thread(load_work, deps.package)
-        return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact, done.drifted))
+        await asyncio.to_thread(deps.refresh_work)
+        return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact))
     if not deps.can_decide:
         return _decided(item_id, title, "not_adopted", "没采纳：这一轮不是从界面上发的，作者那边没法执行")
     adopted, why = await _await_adoption(deps, call_id, item_id)
     if not adopted:
         return _decided(item_id, title, "not_adopted", why)
-    # 这一轮后面那几次读、提议对着的要是采纳之后的作品（「可以，接着这个写」）：开场那一刻读的那一份换掉。
-    deps.work = await asyncio.to_thread(load_work, deps.package)
+    # 这一轮后面那几次读、提议对着的要是采纳之后的作品（「可以，接着这个写」）：开场那一刻读的那一份换掉（同每次调工具前那一下，`refresh_work`）。
+    await asyncio.to_thread(deps.refresh_work)
     return _decided(item_id, title, "adopted", f"已采纳「{title}」")
 
 
@@ -939,7 +981,7 @@ async def read_chapter_tool(
         return ctx.deps.call("read_chapter", args, blocked)
     result = read_chapter(
         ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range,
-        package=ctx.deps.package, thread_id=ctx.deps.thread_id,
+        package=ctx.deps.package, thread_id=ctx.deps.thread_id, seen=ctx.deps.seen,
     )
     if result.get("found"):
         # 摘要读索引层（`index_reading.summary_reader`）。~~没有或过期就用这一轮的对话模型当场现写一份、写进作品库的 `chapter_summary`~~
@@ -2121,26 +2163,26 @@ def propose_text_change_tool(
             result = propose_text_change(
                 ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
                 chapter_id, anchored_text, new_text, rationale,
-                ctx.deps.now_time_id, after_paragraph=after_paragraph, head=head,
+                ctx.deps.now_time_id, after_paragraph=after_paragraph, head=head, seen=ctx.deps.seen,
             )
         elif action == "replace_range":
             result = propose_text_change(
                 ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
                 chapter_id, "", new_text, rationale,
-                ctx.deps.now_time_id, replace_from=from_paragraph, replace_to=to_paragraph, head=head,
+                ctx.deps.now_time_id, replace_from=from_paragraph, replace_to=to_paragraph, head=head, seen=ctx.deps.seen,
             )
         elif action == "delete_range":
             result = propose_text_change(
                 ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
                 chapter_id, "", "", rationale,
-                ctx.deps.now_time_id, delete_from=from_paragraph, delete_to=to_paragraph, head=head,
+                ctx.deps.now_time_id, delete_from=from_paragraph, delete_to=to_paragraph, head=head, seen=ctx.deps.seen,
             )
         else:
             if not exact_text:
                 raise InvalidTarget("replace_exact 必须提供 exact_text")
             result = propose_text_change(
                 ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
-                chapter_id, exact_text, new_text, rationale, ctx.deps.now_time_id,
+                chapter_id, exact_text, new_text, rationale, ctx.deps.now_time_id, seen=ctx.deps.seen,
             )
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
@@ -2267,7 +2309,11 @@ def _record_prose(deps: AgentDeps, handoff: Handoff, prose: str) -> dict[str, An
     走同一份）。"""
     from . import writer as writer_module
 
-    return writer_module.record_prose(deps.package, deps.thread_id, deps.round_id, deps.now_time_id, handoff, prose)
+    recorded = writer_module.record_prose(deps.package, deps.thread_id, deps.round_id, deps.now_time_id, handoff, prose)
+    if "error" not in recorded and handoff.chapter_id:
+        # 正文模型写的那一段叠进了这一章，落在哪由 `placed_on_book` 定：AI 看到的那一章说不清挪成什么样，算没看过（`SeenParagraphs.forget`）。
+        deps.seen.forget(str(handoff.chapter_id))
+    return recorded
 
 
 async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_words: list[dict[str, Any]],
@@ -3939,6 +3985,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     # the adapter; prior messages come exclusively from collab.sqlite3.
     filtered = dict(payload)
     filtered["messages"] = [latest_user]
+    # 先记文件记号再读：读的时候作者刚好写了一笔，记号对不上，第一次调工具前就重读（`refresh_work`）。
+    work_marks = book_marks(package)
     work = load_work(package)
     # 开场盘点（`opening_inventory`）：**这条对话还没有存下过任何一轮**，这一轮就是它的第一轮——在作者那句话前面放一份盘点，跟着
     # 这条对话存下来（`save_round` 的 `opening_text`，只在建这条对话那一次写），以后每一轮由 `load_history` 原样放回第一轮作者那句
@@ -4002,7 +4050,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
         can_decide=can_decide, still_open=package_still_open(request),
-        global_lock=global_lock, mode=mode, rule_scopes=rule_scopes,
+        global_lock=global_lock, mode=mode, rule_scopes=rule_scopes, work_marks=work_marks,
         # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。
         user_message=user_message, context_text=context_text, chat_model=model,
     )

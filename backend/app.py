@@ -1295,7 +1295,7 @@ class ChangePayloadBody(StrictRequest):
 class AdoptSeen(StrictRequest):
     """作者按下「应用」那一刻卡上是哪一种（设计 2.2）：后端照它重判，取代前端的 `applyNow`。
 
-    后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「仍然应用」），这里是 `ready` 就不写、回 `stale`；
+    后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「覆盖应用」），这里是 `ready` 就不写、回 `stale`；
     `ambiguous` 只在这里也是 `ambiguous`、带着作者指的第几处、而且那一章正文的指纹没变时，照那一处写。"""
     outcome: Literal["ready", "drifted", "ambiguous"]
     occurrence: int | None = Field(default=None, ge=0, strict=True, description="ambiguous：作者指的是同一章里第几处（从 0 数，按在正文里的先后）。")
@@ -1313,6 +1313,7 @@ class AiDecisionMissBody(StrictRequest):
     """AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。"""
     itemId: str = Field(min_length=1)
     why: str = Field(min_length=1)
+    code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；回给模型的是后端那一句（`adopt.NEEDS_AUTHOR`），不看 why。")
 
 
 class AutoStepBody(StrictRequest):
@@ -2351,9 +2352,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     async def post_ai_decision_miss(
         thread_id: str, call_id: str, body: AiDecisionMissBody, package: str | None = None,
     ) -> dict[str, Any]:
+        from .adopt import NEEDS_AUTHOR
         from .ai_decisions import report_miss
         selected = selected_package(package)
-        return {"accepted": report_miss(str(selected), thread_id, call_id, body.itemId, body.why)}
+        why = NEEDS_AUTHOR if body.code == "needs_author" else body.why
+        return {"accepted": report_miss(str(selected), thread_id, call_id, body.itemId, why)}
 
     # 自动模式（作者 10-21）：每一轮正常收尾，前端来问「替作者走下一步」——还待处理的那几条怎么拍板、接下来作者说什么或停下（`auto_step`）。
     # 只问一次模型、不循环、不重试。没有这条对话 404；模型没配好 503（同 `/agent/chat`）；替身那一次出错 502 `auto_step_failed`。

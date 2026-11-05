@@ -1660,7 +1660,7 @@ describe("采纳 · 稿子那一族：新添节拍", () => {
   });
 
   it("新添节拍 · 范围和现有节拍重叠 → 原文已变，按下去之前一个 POST 都没发", async () => {
-    // 夹具原样：`b5` 压着第二段。卡上是「原文已变」，按钮是「仍然应用」而不是「应用」。
+    // 夹具原样：`b5` 压着第二段。卡上是「原文已变」，按钮是「覆盖应用」而不是「应用」。
     const wire = openChangeList([addItem()]);
 
     expect(await screen.findByText("原文已变")).toBeInTheDocument();
@@ -2194,7 +2194,7 @@ describe("采纳 · 落点已经不在了的那一支", () => {
     // ~~「目标已经找不到」~~ → 卡上写「失败」（作者 2026-09-23）。
     expect(await screen.findByText("失败")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "仍然应用" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "覆盖应用" })).toBeNull();
     /*
       ~~「放弃」还在——这一条仍然是作者处理得掉的~~：用不上的那几条卡上写「失败」、不摆应用 / 放弃（CONTROL 2026-09-23 读作者那句「这种
       无法被利用的情况，应该直接让卡片变色……状态改为失败」）；它也不算待处理，不进红点和 live 队列，放着不碍事。
@@ -3496,7 +3496,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
   });
 
   it("拆章 · 原文已变的卡上没有采纳按钮", async () => {
-    // 5174 上：AI 提议之后作者在「雨夜」里补过一个字，卡上「原文已变」，只有「让 agent 按新原文重出」和「放弃」。
+    // 5174 上：AI 提议之后作者在「雨夜」里补过一个字，卡上「原文已变」，只有「使用新版重做」和「放弃」。
     const book = splitBook();
     const item = splitItem(book);
     const edited: Work = {
@@ -3507,8 +3507,8 @@ describe("采纳 · 稿子那一族：拆章", () => {
     expect(await screen.findByText("原文已变")).toBeInTheDocument();
     const row = rowOf(item.rationale);
     expect(within(row).queryByRole("button", { name: "应用" })).toBeNull();
-    expect(within(row).queryByRole("button", { name: "仍然应用" })).toBeNull();
-    expect(within(row).getByRole("button", { name: "让 agent 按新原文重出" })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "覆盖应用" })).toBeNull();
+    expect(within(row).getByRole("button", { name: "使用新版重做" })).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "放弃" })).toBeInTheDocument();
   });
 
@@ -5393,9 +5393,9 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     await says(STALE);
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(false);
     expect(statusBody(wire)).toBeNull();
-    // 按钮回来：卡此刻摆的是「原文已变」，「仍然应用」按得下——作者看过这一变，自己决定。
+    // 按钮回来：卡此刻摆的是「原文已变」，「覆盖应用」按得下——作者看过这一变，自己决定。
     expect(
-      await waitFor(() => within(rowOf("第三章末尾这一处该动一下。")).getByRole("button", { name: "仍然应用" })),
+      await waitFor(() => within(rowOf("第三章末尾这一处该动一下。")).getByRole("button", { name: "覆盖应用" })),
     ).toBeEnabled();
   });
 

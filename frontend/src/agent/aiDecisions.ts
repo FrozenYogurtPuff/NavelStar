@@ -96,11 +96,20 @@ export function adoptedByAi(messages: readonly { role?: unknown; content?: unkno
 export type AiAdoptHands = {
   /** 这一条此刻登记着的入口——**没包的那只手**（`liveDeckOf(id).handle`）。没人登记是 `null`。 */
   deckOf: (itemId: string) => LiveDeckHandle | null;
-  /** 这一条没采纳成：把为什么报给后端那一次工具调用。 */
-  report: (itemId: string, why: string) => void;
+  /**
+   * 这一条没采纳成：把为什么报给后端那一次工具调用。`code` 只有一种（`NEEDS_AUTHOR`）：卡上判成原文已变、要作者自己点「覆盖应用」的那一种，
+   * 后端认它回给模型合同里那一句（`contracts/no-overwrite.json` 的 `miss`）。
+   */
+  report: (itemId: string, why: string, code?: typeof NEEDS_AUTHOR) => void;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
 };
+
+/**
+ * 替 AI 按的那只手不按「覆盖应用」时报回去的那个 code（合同 `contracts/no-overwrite.json` 的 `needsAuthor.code` / `miss.code`，EXP-BATCH2 单 2 · H1）。
+ * ~~判成原文已变照样按「仍然应用」~~：作者在提议之后改过的字，AI 一句「可以」就换掉了，谁都没看见（exp 11-03 审 b0f3444 第 6 节）。
+ */
+export const NEEDS_AUTHOR = "needs_author";
 
 /** 卡上没有「应用」那一颗时报回去的那一句（找不到原文、同一处有好几版之类，卡上自己写着为什么）。 */
 export const CANNOT_ADOPT = "这一条现在应用不了（卡上没有「应用」，卡上写着为什么）";
@@ -113,6 +122,7 @@ export const CANNOT_ADOPT = "这一条现在应用不了（卡上没有「应用
  * 2. 作者正对这一条落定（`working`）：不按第二下——作者那一下的结局就是答案，后端看库。
  * 3. 那个面板正忙着别的一条（`busy`）：等它空出来。
  * 4. 卡上没有「应用」（`adopt === null`）：报回去 `CANNOT_ADOPT`。已经有结论的也是这样——后端先看库，库里有结论就照库说，这一句不用。
+ *    卡上那一颗是「覆盖应用」（`needsAuthor`，判成原文已变）：不按，报回去带 `NEEDS_AUTHOR`。
  * 5. 按下去，带 `onEnd`：没成把停下那一句报回去，成了不用报。
  *
  * 1、3 都算在 `AI_ADOPT_WAIT_MS` 里：到时了就不按了，后端那一头同一刻回「作者那边没有执行」。按下去之后面板卸掉、`onEnd` 永远不来的，
@@ -150,6 +160,14 @@ async function decideOne(itemId: string, hands: AiAdoptHands, decision: "adopt" 
     if (decision === "adopt" && handle !== null && adoptsOnBackend(handle.kind)) return;
     if (handle !== null && handle.working !== null) return;
     if (handle !== null && !handle.busy) {
+      /*
+        卡上那一颗是「覆盖应用」（判成原文已变，`needsAuthor`）：不替 AI 按，所有类都一样（名单里的类上面已经交给后端，那一道 be 做了）。报回去带
+        `needs_author`，模型拿到的是合同里那一句「作者在提议之后改过这一处，要作者自己看过点「覆盖应用」」；作者自己按那一路照旧。
+      */
+      if (decision === "adopt" && typeof handle.needsAuthor === "string") {
+        hands.report(itemId, handle.needsAuthor, NEEDS_AUTHOR);
+        return;
+      }
       const act = decision === "adopt" ? handle.adopt : handle.reject;
       if (act === null) {
         hands.report(itemId, decision === "adopt" ? CANNOT_ADOPT : CANNOT_REJECT);

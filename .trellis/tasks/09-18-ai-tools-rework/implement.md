@@ -3140,3 +3140,10 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 偏移选 (b)：`editorOffsets.ts` 按 `innerText` 规矩数块边界，`rangeOffset` / `domPointAtOffset` 同一套（真 Chromium 29 步编辑 0 处对不上）；:1054 那句注释改成实话。
   - `onPaste` / `onDrop` 一律纯文本（`plainText` 规整 `\r\n` / `\r`，`execCommand("insertText")`）；工具栏「粘贴」也过 `plainText`（e5da18f，刀「不规整 \r\n」在 995b799 不红才查出来）。
   - 门槛：e5da18f gate3 PASS（gate2 红 1 条认换网：trace 78 处 ERR_NETWORK_CHANGED + 19:51:46 Tailscale LinkChange）；合 main 后 e4f1b66 gate4 PASS（ruff 0 / mypy 0·227 / pytest 4418 / verify 302·7738 / e2e 595）。刀 9/9，另 k4a/k4b 两把单拿一道复位不红（换章重铺和非组字 input 互为冗余，两道都留）。
+- **11-05 合入 `f6a2c2a`（两单一起：H1 AI 改稿不盖作者后来写的字 + RESTORE 撤回 / 恢复要核现在的书；作者 11-05「3、4改完一起合」）**：
+  - H1（EXP-BATCH2 单 2，作者 11-03 定 D-1）：be-h1（dd2b398 接口 `contracts/no-overwrite.json`、f84519a / 0a7bee2 后端、c696834 这一轮没读到第 N–M 段也退回）+ fe-h1（77e8a59 前端、6504691 / b077261 / 03d9981 测试）。记 `paragraph_texts` 逐段比，原文已变照旧给应用、卡上写明哪几段变了、按下去换掉哪几段（落点按原文找新位置、找不回照段号）；AI（decide_proposals）和全自动替身碰到原文已变一律不写，回 `needs_author`。CONTROL 11-01 定第 5 条删线。
+  - 作者看截图后三轮（11-05）：cf8f7ac 改名「仍然应用」→「覆盖应用」、「让 agent 按新原文重出」→「使用新版重做」（连 `adopt.NEEDS_AUTHOR`、合同、schema 说明一起；「使用新版重做」框里那句说明作者说不改）；afbba11 覆盖应用红底对勾、使用新版重做绿底对勾（取逐字对比那一对红绿，5.22 / 5.36:1）、继续抽卡重试、放弃垃圾箱；610b5f5「原文已变」单占一行、提议卡 / 卡组 / live / 成批那一条带字按钮全配图标（舍弃全部垃圾箱、再抽一次重试，作者「是的」）；f6a2c2a 跳到卡时整张放得下就整张进视野（按钮折行卡变高后 reroll-follow:124 真红）。
+  - RESTORE（EXP-BATCH3 单 9，be-restore e300a72，merge 进 fe-h1 28aa71d）：删节拍撤回核那一段字（挪了位置也拒，「照新位置放回」没做）；恢复计划节点核节拍在不在那一章、时间点在不在；撤回删除把显式锁一起建回（九种锁逐种测）。只动 tombstone.py / manuscript_structure.py，不改表。
+  - 门槛：f6a2c2a gate-7 PASS（ruff 0 / mypy 0·231 / pytest 4468 / verify 304·7756 / e2e 597）。刀：H1 前端 7/7（11-05 同 sha 重打）、后端 6/6；RESTORE 5/5。
+  - 合后：8000 WatchFiles 自己重载了（worker 18:25:55 起），OpenAPI 里有 `needs_author`；5174 发的 ChangeListPanel 里有「覆盖应用」；/work、5174/、5174/api/work 200。
+  - 没做（交下一轮）：别的提示（「接在前几步后面」「有 N 处一样，指一处」「等同一处的前一步」）还和按钮同行；全自动替身判不了名单外的原文已变、不会告诉作者（fe 建议 auto-step 体加 needsAuthor）；删节拍撤回照新位置放回；卡上提前说撤不了（前端读墓碑 coveredText）。

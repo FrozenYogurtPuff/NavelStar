@@ -613,7 +613,9 @@ def append_item(
         # （作者 09-27）。BEGIN IMMEDIATE 一开头就拿写锁，别的线程在这里排队（sqlite3 默认忙等 5 秒）。
         conn.execute("BEGIN IMMEDIATE")
         set_id = _ensure_change_set_in_connection(conn, thread_id=thread_id, round_id=round_id)
-        group_target = target
+        from .agent_tools import PARAGRAPH_TEXTS
+        # 段号类的原文那一格（作者 11-03 定 D-1）不算进组：同一处的几个候选照旧按段号、`head` 认，记的时候作者改没改过那几段不另分一组。
+        group_target = {key: value for key, value in target.items() if key != PARAGRAPH_TEXTS} if kind.startswith("text.") else target
         if kind == "writing.rule.add":
             group_target = {"text": " ".join(str(payload.get("text", "")).split())}
         elif kind == "material.add":

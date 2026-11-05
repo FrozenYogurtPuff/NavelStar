@@ -345,7 +345,7 @@ export type ChangeListPanelProps = {
    */
   liveDeck?: (handle: LiveDeckHandle) => () => void;
   /**
-   * 作者在**卡上**按了「应用」（「仍然应用」「就用这一处」同）或「放弃」（~~理由框里那一颗~~，作者 10-11 起点一下就放弃）——按下去那一下、动手之前报一次（作者 2026-10-11：
+   * 作者在**卡上**按了「应用」（「覆盖应用」「就用这一处」同）或「放弃」（~~理由框里那一颗~~，作者 10-11 起点一下就放弃）——按下去那一下、动手之前报一次（作者 2026-10-11：
    * 「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」）。live 拿它照胶囊 ✓ ✕ 那样记下之后跳下一条待处理的（`session.tsx`
    * 的 `liveCardDecided`）。**只有卡上那几颗报**：胶囊 / live 面板走登记上去的入口（`liveDeck`），会话在那一头自己记。不给 = 没人在听。
    */
@@ -454,7 +454,7 @@ export type ChangeListPanelProps = {
    * `itemId` 一路带到请求体的 `forwardedProps.derivedFromItemId`，后端据此把这一轮出的
    * 每一条提议都记上「由哪一版改出」。
    *
-   * **「让 agent 按新原文重出」走的也是这一条**（作者 09-18：「基于上一条提议修改，可以
+   * **「使用新版重做」走的也是这一条**（作者 09-18：「基于上一条提议修改，可以
    * 添加理由」——两处是同一件事，不做成两套）：那一句自带原文的话当由头接在作者写的话
    * 前面，一起发出去，同样带上 `itemId`。所以重出的那一版和被重出的那一条是同一处的两版，
    * 卡上互相跳得过去。
@@ -569,7 +569,7 @@ function togetherStopped(at: number, total: number, why: string): string {
 }
 
 /**
- * 「让 agent 按新原文重出」发出去的那句话。
+ * 「使用新版重做」发出去的那句话。
  *
  * 带上现在的那一段：agent 手上那份 `base` 已经旧了，只说一句「重提」，它多半会
  * 照着旧原文再提一遍一模一样的东西，作者就得在同一处再拒一次。
@@ -588,13 +588,13 @@ function askAgainMessage(current: string): string {
 
 
 /**
- * 结构族「让 agent 按新原文重出」发出去的那句话。
+ * 结构族「使用新版重做」发出去的那句话。
  *
  * 和 `askAgainMessage` 同一个道理——只说一句「重提」，agent 会照它手上那份旧 `base`
  * 再提一模一样的东西。只是这一族要带的不是一段正文，是那几个字段现在的值。
  */
 /**
- * 拆 / 合那几类「让 agent 按新原文重出」那句话：不带字段值——变的可能是正文、节拍、引用、同卷的章里任何一处，挑一格
+ * 拆 / 合那几类「使用新版重做」那句话：不带字段值——变的可能是正文、节拍、引用、同卷的章里任何一处，挑一格
  * 摆出来反而误导 agent 只看那一格；它自己去读现在的结构。
  */
 const ASK_AGAIN_STRUCTURE =
@@ -637,6 +637,25 @@ const WEAK_CARD_BUTTON = "rounded px-1 py-1 text-[12px] text-[#a0958a] transitio
 const CARD_BUTTON =
   "rounded-md border border-[#d8cfc4] bg-white px-2 py-0.5 text-[12px] leading-5 text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
+/**
+ * 带图标的那几颗（作者 11-05：「覆盖应用是红色背景对勾icon，使用新版重做是绿色背景对勾icon，所有的继续抽卡都加上重试icon，放弃加上垃圾箱icon」）。
+ * 图标在字前面（`Glyph`，`aria-hidden`），按钮的名字还是那几个字。排法同「✓ 开始撰写」（`handoffParts.tsx` 的 `GO`）：`inline-flex`、间距 4px。
+ * 「应用」那一颗作者没提，照旧是 `CARD_BUTTON`。
+ */
+const CARD_ICON_BUTTON = `inline-flex items-center gap-1 ${CARD_BUTTON}`;
+
+/**
+ * 「覆盖应用」「使用新版重做」的底色：卡上逐字对比那一对（删除红、新增绿：`diff.ts` 的 `diffTint`；底、边、悬停同 live 影子和 diff 开关那几处，
+ * `liveShadowUi.tsx`、`DiffViewPicker.tsx`），不另造颜色。字和图标在底上：红那一颗用同一族深一档的 `#8a4b4b`（`WorldSettingRail` 删设定那一块用的
+ * 就是这一组）——删除红原来那个字色 `#9c4c4c` 在悬停底上只有 4.17:1；现在 `#8a4b4b` 在底上 5.22:1、悬停底上 4.65:1。绿那一颗 `#2f6b41` 在底上
+ * 5.36:1、悬停底上 4.82:1。键盘焦点一圈同色描边；灰掉（自动模式在跑、正在落定、锁着）同别的几颗淡到 40%，再去掉颜色，一眼是灰的。
+ * 界面外框只有一套亮色（`index.css` 抬头；「夜间」只换正文那一列），没有深色那一套要配。
+ */
+const CARD_TONED_BUTTON =
+  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] leading-5 transition focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-40 disabled:grayscale";
+const OVERWRITE_BUTTON = `${CARD_TONED_BUTTON} border-[#e3bcbc] bg-[#f6e0e0] text-[#8a4b4b] hover:bg-[#efd2d2] focus-visible:outline-[#8a4b4b] disabled:hover:bg-[#f6e0e0]`;
+const REDO_NEW_BUTTON = `${CARD_TONED_BUTTON} border-[#a8cdb4] bg-[#dff0e2] text-[#2f6b41] hover:bg-[#cfe6d4] focus-visible:outline-[#2f6b41] disabled:hover:bg-[#dff0e2]`;
+
 
 /**
  * 一条卡底下那句「这里有事要交代」的长相。落差、`STRANDED`、`NO_POINT`、`UNSAVED` 都用它。
@@ -667,7 +686,8 @@ const WARN_NOTE = "mt-2 text-[12px] leading-5 text-[#9c4c4c]";
 function RetryRow({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="mt-2">
-      <button type="button" className={BUTTON} onClick={onRetry}>
+      <button type="button" className={`inline-flex items-center gap-1 ${BUTTON}`} onClick={onRetry}>
+        <Glyph name="reroll" />
         再读一次
       </button>
     </div>
@@ -733,8 +753,8 @@ type ItemRefine = {
   /** 框里写着什么。受控值，父层持有——同 `ItemEdit`，`Item` 挂不住 hook。 */
   text: string;
   /**
-   * 这一次开框的由头：`""` = 作者自己点的「继续抽卡」；非空 = 「让 agent 按
-   * 新原文重出」那一句（自带现在的原文），发的时候接在作者写的话前面。
+   * 这一次开框的由头：`""` = 作者自己点的「继续抽卡」；非空 = 「使用新版重做」那一句（自带现在的原文），发的时候接在作者写的话
+   * 前面。
    *
    * 两处共用一个框，不做成两套——作者 09-18 说的是同一件事（「基于上一条提议修改，可以
    * 添加理由」）。框上的话跟着由头变，见 `Refine`。
@@ -929,8 +949,8 @@ const UNDO_STALE_SENTENCE = "按下「撤回」之后这一处又被改过了，
  * 交回这一刻该写的 `apply`；`null` = 不能照原样写了，停下说一句（`STALE_SENTENCE`），卡回到它此刻的样子：
  *
  * - 此刻判成 `ready`：用此刻判出来的那一份（整章正文按此刻的正文重算）。
- * - 此刻判成能采纳的 `drifted`：**只在按下那一刻也是 `drifted` 时照写**——作者对着「原文已变」按的是「仍然应用」，此刻还是原文已变，
- *   他知道。按下那一刻是 `ready`、空档里才变的，他没看见这一变，停下让他看一眼（卡上此刻摆的就是「原文已变」和「仍然应用」）。
+ * - 此刻判成能采纳的 `drifted`：**只在按下那一刻也是 `drifted` 时照写**——作者对着「原文已变」按的是「覆盖应用」，此刻还是原文已变，
+ *   他知道。按下那一刻是 `ready`、空档里才变的，他没看见这一变，停下让他看一眼（卡上此刻摆的就是「原文已变」和「覆盖应用」）。
  * - 此刻判成 `ambiguous`：按下那一刻也是、而且那一章正文从那一刻到现在一个字没变，照作者指的那一处写（`applyAtOccurrence`
  *   按下时算好的那一份，就是传进来的 `apply`）；变过就停——作者指的是那时候的第几处。
  * - 其余（目标没了、认不出、拆 / 合那种不给采纳的 `drifted`）：停。
@@ -1100,7 +1120,7 @@ type ItemPlace = {
  *
  * - **失败**（`failedProposals`：找不到 / 认不出，又不是「同一处」里在等前一步的那一步）：和已处理的卡同一套灰暗配色，状态写「失败」，
  *   不摆应用 / 放弃；卡头 ↗ 只在侧栏里滚到它（同已处理的卡；~~点卡身~~，见 `CardFrame`），不进 live。
- * - 「已变」那一档摆**三条**出路（父设计 §4.3）：仍然应用 / 放弃 / 让 agent 按新原文重出，按钮旁一句极短的「原文已变」。
+ * - 「已变」那一档摆**三条**出路（父设计 §4.3）：覆盖应用 / 放弃 / 使用新版重做，按钮旁一句极短的「原文已变」。
  * - 合并那一处展开之后，里面每一条走的还是这一个组件、这一套按钮（§4.6：**决定的粒度一条都不变**）。`place` 只多给它两样东西：
  *   这一步自己的「前→后」，和「它接在谁后面」。
  */
@@ -1124,7 +1144,7 @@ function Item({
   deck?: DeckPageInfo;
 }) {
   /**
-   * 自动模式在跑（作者 10-21「运行期间用户不能干预」）：这张卡上作者点得到的几颗——应用那几颗、放弃、继续抽卡、按新原文重出——都灰掉，悬停
+   * 自动模式在跑（作者 10-21「运行期间用户不能干预」）：这张卡上作者点得到的几颗——应用那几颗、放弃、继续抽卡、使用新版重做——都灰掉，悬停
    * `AUTO_RUNNING_TITLE`（~~「自动模式进行中，关掉「自动模式」就停」~~，10-26 起没有那颗开关）。替身拍板走的是登记表里那只手（`LiveDeckSlot`），不经过这几颗，不受影响。排在下面那个分支前面：
    * hook 不能跟着状态换路。
    */
@@ -1168,7 +1188,7 @@ function Item({
   /** 作者在 diff 上改的字还没存上：「应用」先按不下去（`ItemActions.unsavedEdits`）。 */
   const editing = actions.unsavedEdits.has(item.id);
   /**
-   * 锁定（作者 10-21）：它动到的东西锁着（`lockOfItem`）——采纳那几颗（应用、仍然应用、就用这一处、连同它依赖的那几条一起采纳）灰掉、悬停说
+   * 锁定（作者 10-21）：它动到的东西锁着（`lockOfItem`）——采纳那几颗（应用、覆盖应用、就用这一处、连同它依赖的那几条一起采纳）灰掉、悬停说
    * 「已锁定，解锁后才能应用」，标题旁一颗小锁；「放弃」「继续抽卡」照常。作者解了锁，下一次渲染就按得下去。
    */
   const lockTitle = lockOfItem(item, work, chain);
@@ -1313,7 +1333,7 @@ function Item({
               <Occurrence before={occurrence.before} hit={anchor} after={occurrence.after} />
               <button
                 type="button"
-                className={`${BUTTON} mt-1`}
+                className={`inline-flex items-center gap-1 ${BUTTON} mt-1`}
                 disabled={busy || locking}
                 title={autoTitle ?? lockTitle ?? undefined}
                 onClick={stopRow(() => {
@@ -1322,6 +1342,8 @@ function Item({
                   if (picked !== null) decideCard(actions.cardHands, item, { kind: "adopt", apply: picked });
                 })}
               >
+                {/* 采纳那一类同一颗对勾（作者 11-05：「检查这个类似的按钮，没有加icon的，比如应用，也添加对应的icon」）。 */}
+                <Glyph name="statusAdopted" />
                 就用这一处
               </button>
             </li>
@@ -1339,11 +1361,14 @@ function Item({
           <>
             <button
               type="button"
-              className={CARD_BUTTON}
+              data-card-button="adopt"
+              className={CARD_ICON_BUTTON}
               disabled={busy || editing || locking}
               title={adoptTitle}
               onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "adopt", apply: verdict.apply }))}
             >
+              {/* 对勾同「覆盖应用」那一颗，底色照旧是白的（作者 11-05：只给「覆盖应用」「使用新版重做」定了颜色）。 */}
+              <Glyph name="statusAdopted" />
               {deck === undefined ? "应用" : "应用本版"}
             </button>
             {/*
@@ -1354,31 +1379,44 @@ function Item({
         {verdict.outcome === "drifted" && verdict.why !== undefined && (
           /*
             不给采纳、带着一句理由的那一种（删线时线下有节点、删卷时卷里有章，提议卡 fe-newkinds）：**说那一句人话**，不说「原文已变」
-            ——作者要知道的是「为什么不能用、先做什么」，不是后端 422 的原文。也不摆「仍然应用」（没有可应用的）和「让 agent 按新
-            原文重出」（线下的节点、卷里的章还在，重出还是这一句）；「放弃」照旧在。整行占满（`basis-full`），句子长。
+            ——作者要知道的是「为什么不能用、先做什么」，不是后端 422 的原文。也不摆「覆盖应用」（没有可应用的）和「使用新版重做」
+            （线下的节点、卷里的章还在，重做还是这一句）；「放弃」照旧在。整行占满（`basis-full`），句子长。
           */
           <span data-card-hint="" className="basis-full text-[12px] leading-5 text-[#9c4c4c]">
             {verdict.why}
           </span>
         )}
         {/*
-          接在前面那一块后面的段号提议（`together` 是段号链那一支）：它没漂，是在等前面那一块。不摆「原文已变」、「仍然应用」（没有 apply）、
-          「让 agent 按新原文重出」（作者什么都没改，那句「这一段我已经改过了」是错话）——只有下面「接在上一步后面」那一档（单子
+          接在前面那一块后面的段号提议（`together` 是段号链那一支）：它没漂，是在等前面那一块。不摆「原文已变」、「覆盖应用」（没有 apply）、
+          「使用新版重做」（作者什么都没改，那句「这一段我已经改过了」是错话）——只有下面「接在上一步后面」那一档（单子
           order-be-chained-paragraph-ui）。前面那一块拒绝了的（`blocked`）同理：下面那一句红字说清为什么采纳不了，这里不再说「原文已变」。
         */}
         {verdict.outcome === "drifted" && verdict.why === undefined && together === null && blocked === null && (
           <>
-            {/* 「原文已变」只留这么一句极短的（CONTROL 2026-09-23）：它还能用，只是要作者看一眼。 */}
-            <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+            {/*
+              「原文已变」只留这么一句极短的（CONTROL 2026-09-23）：它还能用，只是要作者看一眼。**单占一行**（`basis-full`），按钮另起一行
+              （作者 11-05：「按钮单起一行，不要和原文已变共行」；~~同一行里排在按钮前面~~：短的卡上「覆盖应用」挤在它后面）。
+            */}
+            <span data-card-hint="" data-card-drift-hint="" className="basis-full text-[11px] text-[#9c7a4c]">
               原文已变
             </span>
             {/*
-              `apply` 为 `null` 就不摆「仍然应用」：拆章 / 拆节拍判出原文已变不给采纳（`design.md §6.1.8` 第 2 条）。
+              记着原文的段号提议（EXP-BATCH2 单 2 · H1，`ChangeVerdict` 的 `note`）：哪几段在提议之后变了、按「覆盖应用」会换掉现在的哪几段。整行占满，
+              句子长；颜色同「原文已变」那几个字。
+            */}
+            {verdict.note !== undefined && (
+              <span data-card-drift-note="" className="basis-full text-[12px] leading-5 text-[#9c7a4c]">
+                {verdict.note}
+              </span>
+            )}
+            {/*
+              `apply` 为 `null` 就不摆「覆盖应用」：拆章 / 拆节拍判出原文已变不给采纳（`design.md §6.1.8` 第 2 条）。
             */}
             {verdict.apply !== null && (
               <button
                 type="button"
-                className={CARD_BUTTON}
+                data-card-button="overwrite"
+                className={OVERWRITE_BUTTON}
                 disabled={busy || editing || locking}
                 title={adoptTitle}
                 onClick={stopRow(() => {
@@ -1387,16 +1425,18 @@ function Item({
                   }
                 })}
               >
-                仍然应用
+                <Glyph name="statusAdopted" />
+                覆盖应用
               </button>
             )}
             {/*
               和「继续抽卡」共用同一个框（作者 09-18；~~「在此基础上继续修改」~~，作者 10-11 改名）；那句自带原文的话当**由头**传进去，
-              不塞进框里让作者看。这一颗作者 10-11 没提，不动。
+              不塞进框里让作者看。名字是作者 11-05 定的（看了 H1 那两张卡）；上面那颗「覆盖应用」同。
             */}
             <button
               type="button"
-              className={CARD_BUTTON}
+              data-card-button="redo-new"
+              className={REDO_NEW_BUTTON}
               disabled={busy || actions.refine === null}
               title={autoTitle}
               onClick={stopRow(() =>
@@ -1410,7 +1450,8 @@ function Item({
                 ),
               )}
             >
-              让 agent 按新原文重出
+              <Glyph name="statusAdopted" />
+              使用新版重做
             </button>
           </>
         )}
@@ -1424,11 +1465,13 @@ function Item({
             </span>
             <button
               type="button"
-              className={CARD_BUTTON}
+              className={CARD_ICON_BUTTON}
               disabled={busy || locking}
               title={autoTitle ?? lockTitle ?? undefined}
               onClick={stopRow(() => decideCard(actions.cardHands, item, together))}
             >
+              {/* ✓✓ 同 live 胶囊上「连同前面的一起同意」那一颗（`checkAll`）：一下采纳好几条。 */}
+              <Glyph name="checkAll" />
               连同它依赖的那几条一起采纳
             </button>
           </>
@@ -1454,15 +1497,18 @@ function Item({
         )}
         {/*
           **点「放弃」就放弃**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。~~点「放弃」先开理由框
-          （作者 2026-09-23 P2）~~。之后跳不跳下一条照胶囊 ✕ 那一路（`cardHands` → `onCardDecided`）。
+          （作者 2026-09-23 P2）~~。之后跳不跳下一条照胶囊上那颗「放弃」那一路（`cardHands` → `onCardDecided`）。图标是垃圾箱（作者 11-05），同胶囊上那一颗。
         */}
         <button
           type="button"
-          className={CARD_BUTTON}
+          data-card-button="reject"
+          className={CARD_ICON_BUTTON}
           disabled={busy}
           title={autoTitle}
           onClick={stopRow(() => decideCard(actions.cardHands, item, { kind: "reject" }))}
         >
+          {/* 卡组里这一颗叫「舍弃本版」，同一颗、同一个动作，图标同「放弃」（作者 11-05）。 */}
+          <Glyph name="trash" />
           {deck === undefined ? "放弃" : "舍弃本版"}
         </button>
         {/*
@@ -1473,17 +1519,21 @@ function Item({
         {actions.refine !== null && actions.refine.itemId !== item.id && (
           <button
             type="button"
-            className={CARD_BUTTON}
+            data-card-button="reroll"
+            className={CARD_ICON_BUTTON}
             disabled={busy}
             title={autoTitle}
             onClick={stopRow(() => actions.refine?.begin(item))}
           >
+            <Glyph name="reroll" />
             继续抽卡
           </button>
         )}
         {/* 这一家还有两版以上待处理：末尾一颗弱一档的「舍弃全部」（作者 10-28：~~都不要~~），后端 `reject-versions`。 */}
         {deck !== undefined && deck.pendingCount >= 2 && (
-          <button type="button" data-reject-versions="" className={`${WEAK_CARD_BUTTON} ml-auto`} disabled={busy} title={autoTitle} onClick={stopRow(deck.rejectAll)}>
+          <button type="button" data-reject-versions="" className={`inline-flex items-center gap-1 ${WEAK_CARD_BUTTON} ml-auto`} disabled={busy} title={autoTitle} onClick={stopRow(deck.rejectAll)}>
+            {/* 垃圾箱同「放弃」「舍弃本版」（作者 11-05）。 */}
+            <Glyph name="trash" />
             舍弃全部
           </button>
         )}
@@ -1547,16 +1597,18 @@ function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: Wo
           type="button"
           aria-expanded={open}
           onClick={stopRow(() => setOpen(!open))}
-          className="text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+          className="inline-flex items-center gap-1 text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
         >
+          <Chevron open={open} className="!h-[1em] !w-[1em]" />
           {open ? "收起 AI 原稿" : "看 AI 原稿"}
         </button>
         <button
           type="button"
           disabled={actions.busyId !== null}
           onClick={stopRow(() => actions.resetToAi(item))}
-          className="text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149] disabled:opacity-40"
+          className="inline-flex items-center gap-1 text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149] disabled:opacity-40"
         >
+          <Glyph name="undo" />
           恢复 AI 原稿
         </button>
       </div>
@@ -1826,10 +1878,11 @@ function CardFrame({
               data-card-expand=""
               aria-expanded={open}
               onClick={stopRow(() => setOpen(!open))}
-              className={`text-[11px] underline decoration-[#d8cfc4] underline-offset-2 ${
+              className={`inline-flex items-center gap-0.5 text-[11px] underline decoration-[#d8cfc4] underline-offset-2 ${
                 faint ? "text-[#b3aba3]" : "text-[#9a8f84] hover:text-[#5a5149]"
               }`}
             >
+              <Chevron open={open} className="!h-[1em] !w-[1em]" />
               {open ? "收起" : "展开"}
             </button>
           </div>
@@ -1923,9 +1976,10 @@ function SettledItem({
           <button
             type="button"
             data-lineage="replaced-by"
-            className="text-[12px] text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+            className="inline-flex items-center gap-1 text-[12px] text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
             onClick={stopRow(() => reveal(replacedBy))}
           >
+            <Glyph name="jump" />
             看那一版
           </button>
         ) : undefined
@@ -1969,10 +2023,13 @@ function SettledItem({
               {(look === "revertible" || unreject) && (
                 <button
                   type="button"
-                  className={CARD_BUTTON}
+                  data-card-button="undo"
+                  className={CARD_ICON_BUTTON}
                   disabled={actions.busyId !== null}
                   onClick={stopRow(() => decideCard(actions.hands, item, { kind: "undo" }))}
                 >
+                  {/* 撤回同 live 胶囊上「撤销」那一颗（`undo`，作者 11-05）。 */}
+                  <Glyph name="undo" />
                   {deck !== undefined && item.status === "rejected" ? "放回待处理" : "撤回"}
                 </button>
               )}
@@ -2053,7 +2110,7 @@ function DraftIssues({ item }: { item: ChangeItemView }) {
 /**
  * 胶囊上这一条能「应用」成什么、能不能「撤销」——**和卡上那几颗按钮同一份判定**。
  *
- * - 待处理：判定是 `ready` / `drifted`（且给了 `apply`）就能应用，同卡上「应用」「仍然应用」。
+ * - 待处理：判定是 `ready` / `drifted`（且给了 `apply`）就能应用，同卡上「应用」「覆盖应用」。
  *   ~~合成那一行展开里的每一步（`place !== undefined`）一律不给~~（返修 R1 查到的）：那一格照抄的是
  *   主界面预览的规矩——展开里摆的是**这一步自己**的中间态，拿整章改完的 `apply.text` 去画会对不上
  *   卡上那句「前→后」，所以那几步不给「在正文里看」。**采纳不是这个规矩**：判定永远对着作者当前的作品
@@ -2071,17 +2128,39 @@ function deckFacts(
   work: WorkText,
   actions: ItemActions,
   place: ItemPlace | undefined,
-): { adopt: CardDecision | null; undoable: boolean; unsaved: boolean; targetLocked: boolean; lockedTitle: string | null } {
+): {
+  adopt: CardDecision | null;
+  undoable: boolean;
+  unsaved: boolean;
+  targetLocked: boolean;
+  lockedTitle: string | null;
+  needsAuthor: string | null;
+} {
   if (!awaitsDecision(item.status)) {
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
-    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions), unsaved: false, targetLocked: false, lockedTitle: null };
+    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions), unsaved: false, targetLocked: false, lockedTitle: null, needsAuthor: null };
   }
   const verdict = assess(item, work);
+  const chain = actions.chains.get(item.id);
+  /*
+    接在前面那一块后面的（`together`，同卡上那一句）**排在 `apply` 前面**：记着原文的段号提议（`paragraph_texts`，EXP-BATCH2 单 2 · H1）对着书判出
+    「原文已变」时也带 `apply`（落在找回的那几段上），可它其实是在等前面那一块——~~先看 `apply`~~ 就成了单独把它按到书上。前面那一块拒绝了的
+    （`blocked`）同理不给：卡上那一句红字说清为什么采纳不了，没有「覆盖应用」。
+  */
+  const together = togetherOf(item, place, verdict) ?? chainTogetherOf(item, chain, verdict);
+  const blockedText = chain?.of === "blocked" && (item.kind === "text.insert" || item.kind === "text.replace");
   const adopt: CardDecision | null =
-    (verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null
+    together ??
+    ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null && !blockedText
       ? { kind: "adopt", apply: verdict.apply }
-      : (togetherOf(item, place, verdict) ?? chainTogetherOf(item, actions.chains.get(item.id), verdict));
+      : null);
+  /*
+    这一下「应用」就是卡上那颗「覆盖应用」（判成原文已变、还给了 `apply`）：替 AI 按的那只手不按它（`aiDecisions.ts`，EXP-BATCH2 单 2 · H1 (c)），
+    报回去 `needs_author`。值是卡上那一句（合同 `miss.body`：why 照旧必填，填卡上那一句）。作者自己在卡上、胶囊上按，照旧。
+  */
+  const needsAuthor =
+    adopt?.kind === "adopt" && verdict.outcome === "drifted" ? (verdict.note ?? headline(verdict)) : null;
   /*
     作者改的字还没存上：胶囊上的「应用」同卡上那颗一起按不下去（见 `ItemActions.unsavedEdits`）——此刻没有可应用的（`adopt: null`），存上了就有的
     那一种记一笔 `unsaved`，胶囊照它摆一颗灰的、说为什么。~~直接 `adopt: null`、胶囊上不摆~~（CONTROL 10-16：一边打字一边忽隐忽现）。
@@ -2090,10 +2169,10 @@ function deckFacts(
     锁定（作者 10-21）：它动到的东西锁着——此刻没有可应用的（`adopt: null`，替 AI 按「应用」的那只手就落空、报 `CANNOT_ADOPT`），胶囊照 `targetLocked`
     摆一颗灰的、说为什么，同卡上那颗。排在「字还没存上」前面：存上了也应用不了，说锁那一句。
   */
-  const lockTitle = lockOfItem(item, work, actions.chains.get(item.id));
-  if (lockTitle !== null) return { adopt: null, undoable: false, unsaved: false, targetLocked: adopt !== null, lockedTitle: lockTitle };
-  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null, targetLocked: false, lockedTitle: null };
-  return { adopt, undoable: false, unsaved: false, targetLocked: false, lockedTitle: null };
+  const lockTitle = lockOfItem(item, work, chain);
+  if (lockTitle !== null) return { adopt: null, undoable: false, unsaved: false, targetLocked: adopt !== null, lockedTitle: lockTitle, needsAuthor: null };
+  if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null, targetLocked: false, lockedTitle: null, needsAuthor: null };
+  return { adopt, undoable: false, unsaved: false, targetLocked: false, lockedTitle: null, needsAuthor };
 }
 
 /**
@@ -2186,6 +2265,7 @@ function LiveDeckSlot({
   unsaved,
   targetLocked,
   lockedTitle,
+  needsAuthor,
 }: {
   item: ChangeItemView;
   actions: ItemActions;
@@ -2198,6 +2278,8 @@ function LiveDeckSlot({
   targetLocked: boolean;
   /** 见 `LiveDeckHandle.lockedTitle`。 */
   lockedTitle: string | null;
+  /** 见 `LiveDeckHandle.needsAuthor`。 */
+  needsAuthor: string | null;
 }) {
   const register = actions.liveDeck;
   /*
@@ -2232,6 +2314,7 @@ function LiveDeckSlot({
     unsaved,
     targetLocked,
     lockedTitle,
+    needsAuthor,
     reject: pending ? (onEnd) => decideCard(actions.hands, item, { kind: "reject", onEnd }) : null,
     revise:
       pending && actions.hands.revise !== null
@@ -2300,14 +2383,17 @@ function Refine({
         */}
         <button
           type="button"
-          className={BUTTON}
+          className={`inline-flex items-center gap-1 ${BUTTON}`}
           onClick={stopRow(() =>
             decideCard(hands, item, { kind: "revise", text: refine.text, lead: refine.lead }),
           )}
         >
+          <Glyph name="reroll" />
           继续抽卡
         </button>
-        <button type="button" className={BUTTON} onClick={stopRow(refine.cancel)}>
+        <button type="button" className={`inline-flex items-center gap-1 ${BUTTON}`} onClick={stopRow(refine.cancel)}>
+          {/* 画的 ✕（同状态小标「已拒绝」那一笔）。~~字符 `close`（×）~~：字符会进按钮的字里。 */}
+          <Glyph name="statusRejected" />
           取消
         </button>
       </div>
@@ -2416,8 +2502,9 @@ function SameSpotSummary({
               data-card-expand=""
               aria-expanded={full}
               onClick={() => setFull(!full)}
-              className="text-[11px] text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+              className="inline-flex items-center gap-0.5 text-[11px] text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
             >
+              <Chevron open={full} className="!h-[1em] !w-[1em]" />
               {full ? "收起" : "展开"}
             </button>
           </div>
@@ -2771,7 +2858,7 @@ export function ChangeListPanel({
    * 「继续抽卡」那个框开在哪一条上、里面写着什么。`null` = 没开。
    *
    * `lead` 是这一次开框的**由头**：`""` 是作者自己点「继续抽卡」；非空是
-   * 「让 agent 按新原文重出」那一处——那句话（带着现在的原文）要接在作者写的话前面
+   * 「使用新版重做」那一处——那句话（带着现在的原文）要接在作者写的话前面
    * 一起发出去。**两处共用这一个框**，不做成两套（作者 09-18 的话是同一件事：基于上一条
    * 提议改，可以添加理由）。
    */
@@ -3115,7 +3202,7 @@ export function ChangeListPanel({
    * **只认 `adopted`，不认 `superseded`。** 原先两个都认，那是错的：
    * `change_set.py` 的 `_group` 按 `{thread_id, kind, target}` 算 group，**不含
    * set_id / round_id**（docstring 自己写着 cross-change-set），而变更集是按轮建的。
-   * 「让 agent 按新原文重出」再提一版，必然落进同一个 group、另一个 set；采纳其中
+   * 「使用新版重做」再提一版，必然落进同一个 group、另一个 set；采纳其中
    * 一轮那条，`update_status` 会把另一轮 set 里的同组条目连带置成 `superseded`
    * ——**而那个 set 从来没有打过点**。认它就是：作者的正文被改了，他要回去的那一刻
    * 不存在。
@@ -3947,7 +4034,7 @@ export function ChangeListPanel({
           submit: (item, raw, lead) => {
             const text = raw.trim();
             /*
-              **由头和作者写的话合成一句发出去。** 「让 agent 按新原文重出」那一句自带
+              **由头和作者写的话合成一句发出去。** 「使用新版重做」那一句自带
               现在的原文（`askAgainMessage`），作者再补一句「太直白了」——两句要在同一轮里
               一起到 agent 手上，分两轮发就是两次提问，第二次它已经照第一次改完了。
 

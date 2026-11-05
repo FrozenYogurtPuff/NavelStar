@@ -97,6 +97,11 @@ def utf16_len(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
+def utf16_slice(text: str, start: int, end: int) -> str:
+    """UTF-16 偏移 [start, end) 那一段（节拍范围存的是前端的偏移）。切在代理对中间的那半个字换成替换符：两边同样切、同样换，照样比得上。"""
+    return text.encode("utf-16-le")[start * 2:end * 2].decode("utf-16-le", errors="replace")
+
+
 def _selected(rows: list[dict[str, Any]], ids: list[str], label: str) -> list[dict[str, Any]]:
     by_id = {row["id"]: row for row in rows}
     if any(entity_id not in by_id for entity_id in ids):

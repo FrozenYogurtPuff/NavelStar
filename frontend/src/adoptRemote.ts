@@ -71,7 +71,7 @@ export function chaptersTouchedBy(apply: ChangeApply, work: Pick<WorkText, "beat
 
 /**
  * 交给后端的「按下那一刻卡上是哪一种」（设计 2.2，`AdoptSeen`）：后端照它重判，取代前端的 `applyNow`——此刻判成 `drifted` 只在这里也是 `drifted`
- * 时写（作者对着「原文已变」按的「仍然应用」）。卡上能按「应用」的只有 `ready` / `drifted` 两种（`ambiguous` 要先指一处，是正文那一批的事，名单里的类
+ * 时写（作者对着「原文已变」按的「覆盖应用」）。卡上能按「应用」的只有 `ready` / `drifted` 两种（`ambiguous` 要先指一处，是正文那一批的事，名单里的类
  * 判不出它）；别的回 `null`，调用方不该走到这里。
  */
 export function seenOf(verdict: ChangeVerdict): AdoptSeen | null {

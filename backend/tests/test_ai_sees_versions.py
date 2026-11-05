@@ -8,10 +8,12 @@
   重不重叠，别的 target 一字不差），对不上退回；这一轮作者点了「继续抽卡」，`version_of` 只能是同一家的一版（以作者点的为准）。
 
 三版那一家走产品入口 `agent.dispatch`（`conftest.run_agui_dispatch`，后两版那一轮带 `forwardedProps.derivedFromItemId`），模型是脚本化的 `FunctionModel`。
-每一条提议的段号、`head` 照那一刻 read_chapter 给 AI 的那一份（`_seen`，叠着这条对话里还待定的提议），同真模型看到的一样。
+每一条提议的段号、`head` 照那一刻 read_chapter 给 AI 的那一份（`_seen`，叠着这条对话里还待定的提议），同真模型看到的一样；按段号换之前同一轮先
+read_chapter 读过那一章（这一轮没读过的那几段退回，CONTROL 11-03 堵 H1 口子 1）。
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from pathlib import Path
@@ -64,6 +66,10 @@ def _replace_3(call_id: str, head: str, text: str, **more: Any) -> DeltaToolCall
                  head=head[:12], new_text=text, rationale="改第三段", **more)
 
 
+def _read_c1(call_id: str) -> DeltaToolCall:
+    return _call(call_id, "read_chapter", chapter_id="c1")
+
+
 def _script(*turns: list[Any]) -> FunctionModel:
     """一次请求一段：每一段是这一次要吐的东西（一批工具调用）。吐完了就说一句收尾。"""
     calls = 0
@@ -95,9 +101,9 @@ def _seen(book: Path, number: int = 3) -> str:
 def _three_versions(book: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """第 1 轮换掉第 3 段（第 1 版）；在第 1 版上点「继续抽卡」出第 2 版、在第 2 版上出第 3 版：每一版换掉的是那一轮 read_chapter 里的第 3 段
     （第 2 版那一轮叠着第 1 版，换掉的是第 1 版换进去的那一段）。作者再把第 1 版拒掉、写了理由。回三版的 id。"""
-    [first] = _round(book, monkeypatch, "run-1", ASKED[0], [{0: _replace_3("c-1", _seen(book), V1)}])
-    [second] = _round(book, monkeypatch, "run-2", ASKED[1], [{0: _replace_3("c-2", _seen(book), V2)}], derived=first)
-    [third] = _round(book, monkeypatch, "run-3", ASKED[2], [{0: _replace_3("c-3", _seen(book), V3)}], derived=second)
+    [first] = _round(book, monkeypatch, "run-1", ASKED[0], [{0: _read_c1("r-1")}], [{0: _replace_3("c-1", _seen(book), V1)}])
+    [second] = _round(book, monkeypatch, "run-2", ASKED[1], [{0: _read_c1("r-2")}], [{0: _replace_3("c-2", _seen(book), V2)}], derived=first)
+    [third] = _round(book, monkeypatch, "run-3", ASKED[2], [{0: _read_c1("r-3")}], [{0: _replace_3("c-3", _seen(book), V3)}], derived=second)
     update_status(book, first, "rejected", outcome_note="太啰嗦")
     return [first, second, third]
 
@@ -111,7 +117,11 @@ def _read(book: Path, item_id: str) -> dict[str, Any]:
 
 
 def _propose(book: Path, tool: Any, run: str = "tool-run", **args: Any) -> dict[str, Any]:
-    return cast(dict[str, Any], tool(cast(Any, SimpleNamespace(deps=_deps(book, run))), **{"rationale": "试", **args}))
+    """正文改动之前同一份 deps 先读那一章（同真模型）。"""
+    context = cast(Any, SimpleNamespace(deps=_deps(book, run)))
+    if tool is agent_module.propose_text_change_tool:
+        asyncio.run(agent_module.read_chapter_tool(context, args["chapter_id"]))
+    return cast(dict[str, Any], tool(context, **{"rationale": "试", **args}))
 
 
 # ---------------------------------------------------------------------------
@@ -209,6 +219,7 @@ def test_version_of_records_the_next_version_of_that_family_and_leaves_the_other
     还是已拒绝）；回包带 `versionRootId` / `versionNumber`；落表的参数里有 `version_of`。"""
     ids = _three_versions(book, monkeypatch)
     deps = _deps(book)
+    asyncio.run(agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1"))
 
     result = agent_module.propose_text_change_tool(cast(Any, SimpleNamespace(deps=deps)), chapter_id="c1", action="replace_range",
                                                    from_paragraph=3, to_paragraph=3, head=_seen(book)[:12], new_text="融合的一版。",
@@ -288,7 +299,7 @@ def test_in_a_reroll_round_the_authors_click_wins_and_version_of_must_be_the_sam
 
     recorded = _round(book, monkeypatch, "run-4", "两版融合一下", [
         {0: _call("c-4", "propose_chapter", action="rename", id="c1", title="巷口", rationale="另一家", version_of=other)},
-    ], [{0: _replace_3("c-5", _seen(book), "融合的一版。", version_of=ids[1])}], derived=ids[2])
+    ], [{0: _read_c1("r-5")}], [{0: _replace_3("c-5", _seen(book), "融合的一版。", version_of=ids[1])}], derived=ids[2])
 
     [item] = [get_item(book, one) for one in recorded]
     assert item is not None and (item["kind"], item["derivedFromItemId"], item["versionNumber"]) == ("text.replace", ids[2], 4)
@@ -310,7 +321,7 @@ def test_a_real_round_reads_the_versions_then_proposes_a_merged_one_as_the_next_
     ids = _three_versions(book, monkeypatch)
 
     recorded = _round(book, monkeypatch, "run-5", "第2版和第3版融合一下", [
-        {0: _call("c-6", "read_proposal_versions", item_id=ids[2])},
+        {0: _call("c-6", "read_proposal_versions", item_id=ids[2]), 1: _read_c1("r-6")},
     ], [{0: _replace_3("c-7", _seen(book), "沈砚站定，听见木屐声，回头时巷口空无一人。", version_of=ids[2])}])
 
     assert len(recorded) == 1

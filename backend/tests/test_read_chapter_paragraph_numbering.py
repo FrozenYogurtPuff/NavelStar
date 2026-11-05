@@ -35,6 +35,13 @@ def _ctx(package: Path, thread: str) -> Any:
     return cast(Any, SimpleNamespace(deps=deps))
 
 
+def _read_ctx(package: Path, thread: str) -> Any:
+    """这一轮读过第 1 回的那一份（同真模型：按段号换之前先读过那一章；这一轮没读过的那几段退回，CONTROL 11-03 堵 H1 口子 1）。"""
+    context = _ctx(package, thread)
+    asyncio.run(agent_module.read_chapter_tool(context, "c1"))
+    return context
+
+
 @pytest.mark.parametrize("text", [SINGLE, BLANK, MIXED], ids=["single-newline", "blank-line", "mixed"])
 def test_read_chapter_paragraph_k_is_the_one_replace_range_addresses(seeded: Path, text: str) -> None:
     save_chapter_text(str(seeded), "c1", text)
@@ -48,7 +55,7 @@ def test_read_chapter_paragraph_k_is_the_one_replace_range_addresses(seeded: Pat
     for k, paragraph in enumerate(read["paragraphs"], start=1):
         body = paragraph.removeprefix(f"[{k}] ")
         result = agent_module.propose_text_change_tool(
-            _ctx(seeded, f"edit-{k}"), "c1", "replace_range", f"改后的第 {k} 段", "r",
+            _read_ctx(seeded, f"edit-{k}"), "c1", "replace_range", f"改后的第 {k} 段", "r",
             from_paragraph=k, to_paragraph=k, head=body[:12],
         )
         assert "error" not in result, result
@@ -123,7 +130,7 @@ def test_a_head_copied_with_its_marker_still_matches(seeded: Path) -> None:
 
     for k, head in enumerate((line[:12], "[76] " + LONG[75][:12])):
         result = agent_module.propose_text_change_tool(
-            _ctx(seeded, f"head-{k}"), "c1", "replace_range", "改过的第七十六段。", "r", from_paragraph=76, to_paragraph=76, head=head,
+            _read_ctx(seeded, f"head-{k}"), "c1", "replace_range", "改过的第七十六段。", "r", from_paragraph=76, to_paragraph=76, head=head,
         )
         assert "error" not in result, (head, result)
         assert result["item"]["target"]["replace_from"] == 76

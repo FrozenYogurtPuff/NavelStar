@@ -1943,6 +1943,8 @@ def test_t7_text_change_action_preserves_legacy_target_fields(seeded: Path) -> N
         deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
                                       thread_id=f"t7-text-{action}", round_id="t7-text")
         context = cast(Any, SimpleNamespace(deps=deps))
+        # 同真模型，按段号换 / 删之前这一轮先读过那一章（这一轮没读过的那几段退回，CONTROL 11-03 堵 H1 口子 1）。
+        asyncio.run(agent_module.read_chapter_tool(context, "c1"))
         result = agent_module.propose_text_change_tool(
             context, "c1", action, "新文", "理由", exact_text=exact_text, **cast(dict[str, Any], params),
         )

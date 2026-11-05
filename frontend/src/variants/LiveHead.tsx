@@ -1216,8 +1216,8 @@ function DeckButtons({
           disabled={off || batch.lockedTitle !== null}
           onClick={batch.onAdopt}
         />
-        {/* 点一下就逐条放弃（作者 2026-10-11）。~~开理由框，理由套到选中的每一条~~。 */}
-        <DeckButton label={`放弃${suffix}`} glyph="✕" disabled={off} onClick={batch.onReject} />
+        {/* 点一下就逐条放弃（作者 2026-10-11）。~~开理由框，理由套到选中的每一条~~。图标是垃圾箱（作者 11-05；~~字符 ✕~~），同下面那一颗。 */}
+        <DeckButton label={`放弃${suffix}`} glyph={<Glyph name="trash" />} disabled={off} onClick={batch.onReject} />
         {dialog !== "revise" && (
           <DeckButton label={`继续抽卡${suffix}`} glyph={<Glyph name="reroll" />} disabled={off} onClick={() => onDialog("revise")} />
         )}
@@ -1274,12 +1274,12 @@ function DeckButtons({
       />
       {/*
         **点一下就放弃**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。~~点了开理由框，框开着时这一颗
-        不画，框里那一颗「放弃」才是确认~~（作者 09-23 P2）。
+        不画，框里那一颗「放弃」才是确认~~（作者 09-23 P2）。图标是垃圾箱（作者 11-05：「放弃加上垃圾箱icon」；~~字符 ✕~~），同卡上那一颗。
       */}
       {deck !== null && (deck.reject !== null || deck.working === "reject") && (
         <DeckButton
           label="放弃"
-          glyph="✕"
+          glyph={<Glyph name="trash" />}
           disabled={locked}
           loading={deck.working === "reject"}
           onClick={() => deck.reject?.()}
@@ -1376,16 +1376,20 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
       <div className="mt-1.5 flex gap-2">
         <button
           type="button"
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
           onClick={() => onSend(text)}
         >
+          {/* 重试图标（作者 11-05：「所有的继续抽卡都加上重试icon」），同胶囊上、卡上那几颗。 */}
+          <Glyph name="reroll" />
           继续抽卡
         </button>
         <button
           type="button"
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
           onClick={onCancel}
         >
+          {/* 画的 ✕，同卡上那个框里的「取消」（作者 11-05）。 */}
+          <Glyph name="statusRejected" />
           取消
         </button>
       </div>

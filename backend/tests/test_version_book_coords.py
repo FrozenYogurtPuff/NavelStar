@@ -6,12 +6,14 @@
 
 - 继续抽卡那一轮走产品入口 `agent.dispatch`（`conftest.run_agui_dispatch`，带 `forwardedProps.derivedFromItemId`），模型是脚本化的 `FunctionModel`；
   别的几条直接在 `change_set.derived_from_item` / `version_of` 里调提议（`derived_from_item` 就是那一轮设的那一格）。
-- 每一条提议的段号、`head` 照那一刻 read_chapter 给 AI 的那一份（`_seen`），同真模型看到的一样。
+- 每一条提议的段号、`head` 照那一刻 read_chapter 给 AI 的那一份（`_seen`），同真模型看到的一样；走工具的那几条按段号换之前同一轮先 read_chapter
+  读过那一章（这一轮没读过的那几段退回，CONTROL 11-03 堵 H1 口子 1）。
 - 采纳照前端点「应用」那一路（`_adopt`）：按记下的段号、`head` 叠到书里现在那一章上（`agent_tools._land_paragraphs`，前端 `landParagraphs` 的
   后端双胞胎），写进书、记成已采纳；撤销照前端那一路：原文写回去、`POST …/revert`。前端那一侧真走一遍在 `e2e/version-book-coords.spec.ts`。
 """
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -122,13 +124,15 @@ def test_a_new_version_written_on_the_stacked_one_is_recorded_against_the_paragr
     """第 1 版换第 5 段 → 继续抽卡那一轮 read_chapter 叠着第 1 版，AI 照看到的给 replace 5–5、head 是第 1 版的开头 → 记下的第 2 版 head 是书里
     第 5 段原文的开头、范围是书里的 5–5，回给 AI 的那一句说清；read_chapter 照旧叠最新那一版（第 2 版叠得上，不再 drifted）。
     读各版：两版都是换掉书里第 5 段。刀：拿掉换算 → 红；换算对着叠着这一家的那一份（等于没换）→ 红；head 不跟着换 → 红。"""
-    monkeypatch.setattr(agent_module, "configured_model", lambda: _script([{0: _call("c-1", "propose_text_change", chapter_id="c1",
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _script([{0: _call("r-1", "read_chapter", chapter_id="c1")}], [{0: _call(
+                        "c-1", "propose_text_change", chapter_id="c1",
                         action="replace_range", from_paragraph=5, to_paragraph=5, head=P[4][:12], new_text=V1, rationale="改第五段")}]))
     assert run_agui_dispatch(book, THREAD, "run-1", "把第五段写紧一点", now_time_id=None)[0] == 200
     [first] = agent_tools.list_pending_thread_items(str(book), THREAD)
     assert _seen(book)[4] == V1
 
-    monkeypatch.setattr(agent_module, "configured_model", lambda: _script([{0: _call("c-2", "propose_text_change", chapter_id="c1",
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _script([{0: _call("r-2", "read_chapter", chapter_id="c1")}], [{0: _call(
+                        "c-2", "propose_text_change", chapter_id="c1",
                         action="replace_range", from_paragraph=5, to_paragraph=5, head=V1[:12], new_text=V2, rationale="再狠一点")}]))
     assert run_agui_dispatch(book, THREAD, "run-2", "再狠一点", derived_from_item_id=first["id"], now_time_id=None)[0] == 200
 
@@ -184,6 +188,7 @@ def test_version_of_is_recorded_against_the_book_the_same_way(book: Path) -> Non
     """`version_of` 那一路同样：AI 自己标成第 1 版的新版本，照 read_chapter 看到的（叠着第 1 版）换掉第 5 段 → 记下的是书里的 5–5，挑它落得进。"""
     first = _recorded(_replace(book, "r1", 5, V1))
     deps = agent_module.AgentDeps(work=load_work(book), now_time_id=None, focus={}, package=str(book), thread_id=THREAD, round_id="r2")
+    asyncio.run(agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1"))
     result = agent_module.propose_text_change_tool(cast(Any, SimpleNamespace(deps=deps)), chapter_id="c1", action="replace_range",
                                                    from_paragraph=5, to_paragraph=5, head=_seen(book)[4][:12], new_text=V2,
                                                    rationale="融合", version_of=first["id"])
