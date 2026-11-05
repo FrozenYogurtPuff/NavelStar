@@ -226,6 +226,31 @@ def _work_record(database: Path) -> tuple[str | None, int] | None:
     return title, int(row[1])
 
 
+class BookRefused(Exception):
+    """这一本书这个程序打不开：`code` 是 ``no_work_record``（``work.sqlite3`` 里没有作品记录，或者那张表读不出来）/ ``too_new``（表结构比这个
+    程序新）；`title` 是它的书名（读得出来的话）。两个调用方各说各的那一句。"""
+
+    def __init__(self, code: str, title: str | None) -> None:
+        super().__init__(code)
+        self.code = code
+        self.title = title
+
+
+def book_record(work: Path) -> tuple[str | None, int]:
+    """一本书的 ``work.sqlite3`` 这个程序打不打得开：打得开交回（书名, 表结构版本），打不开抛 `BookRefused`。整份迁移（`_check_books`）和单本导入
+    （`package_transfer.import_package`，EXP-BATCH2 单 6 · M8）都过这一道，同一个函数。库是好的（`integrity_check` 过了）由调用方先核。"""
+    try:
+        record = _work_record(work)
+    except sqlite3.Error:
+        record = None
+    if record is None:
+        raise BookRefused("no_work_record", None)
+    title, version = record
+    if version > CURRENT_SCHEMA_VERSION:
+        raise BookRefused("too_new", title)
+    return title, version
+
+
 def _left_out(name: str) -> bool:
     return name in _LEFT_OUT or name.startswith(_HOLDING_PREFIX) or _is_junk(name)
 
@@ -600,14 +625,11 @@ def _check_books(contents: Path) -> list[dict[str, Any]]:
             if path.is_file() and _is_sqlite(path) and not _sqlite_ok(path, check):
                 raise _invalid(f"书「{stem}」的数据坏了（{path.relative_to(book).as_posix()} 校验不过），没有导入。")
         try:
-            record = _work_record(work)
-        except sqlite3.Error:
-            record = None
-        if record is None:
-            raise _invalid(f"书「{stem}」不完整（{DB_FILENAME} 里没有作品记录），没有导入。")
-        title, version = record
-        if version > CURRENT_SCHEMA_VERSION:
-            raise _invalid(f"这份数据来自更新的版本（书「{title or stem}」），这个版本打不开，请用新版本导入。")
+            title, version = book_record(work)
+        except BookRefused as exc:
+            if exc.code == "too_new":
+                raise _invalid(f"这份数据来自更新的版本（书「{exc.title or stem}」），这个版本打不开，请用新版本导入。") from exc
+            raise _invalid(f"书「{stem}」不完整（{DB_FILENAME} 里没有作品记录），没有导入。") from exc
         make_wal(work)
         books.append({"name": name, "title": title or stem, "schemaVersion": version})
     return books
