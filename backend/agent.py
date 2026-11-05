@@ -3413,6 +3413,18 @@ async def _settle_previous_rounds(package: str, thread_id: str, timeout: float =
         await asyncio.sleep(0.05)
 
 
+# 等这一轮在后端收完最多等几秒（`GET …/runs/{run_id}/settled`，单子 order-be-auto-stop 第二条）：作者停下时还在线程里写书的那一笔平常几十毫秒；
+# 等满了还在跑的是另一个标签页那一轮真的还在跑，回 `settled: false`。
+RUN_SETTLE_SECONDS = 30.0
+
+
+async def wait_run_settled(package: str, thread_id: str, run_id: str) -> dict[str, Any]:
+    """这一轮（前端发出去时带的 AG-UI runId）在后端收完了再回：`{runId, settled, adopted}`（`AgentRunSettled`）。
+
+    接口那一笔（STOP IFACE）：形状定死，还不等、`adopted` 恒为空；整活接上。"""
+    return {"runId": run_id, "settled": True, "adopted": []}
+
+
 def _without_unanswered_calls(messages: list[Any]) -> tuple[list[Any], bool]:
     """停掉的那一轮存下去之前：没拿到结果的工具调用拿掉（作者 2026-10-15 停止回复：「停在一条提议正写到一半的时候：要么那一条完整记下，
     要么完全没有，不许留半截」）。
