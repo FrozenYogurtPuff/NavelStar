@@ -116,6 +116,8 @@ import {
   type UndoResponse,
 } from "./api/writes";
 import { lockKey } from "./locks";
+import { useBookLease } from "./bookLease";
+import { backupOffers, dropBackups, readBackups, writeBackups, type BackupOffer, type BookBackups } from "./draftBackup";
 import { rebase, rebaseRecord, rebaseRows, removedKeys } from "./remoteLanding";
 import { adoptsOnBackend } from "./adoptRemote";
 import { proposalOf } from "./agent/proposalEdits";
@@ -129,6 +131,7 @@ import {
 } from "./manuscriptStructure";
 import {
   useWriteQueue,
+  type FailureMode,
   type Slot,
   type WriteAction,
   type WriteStatus,
@@ -880,7 +883,8 @@ export type Session = {
   /** 跳到了、滚过了。消费者吃掉这一号之后调它，跟 `clearWritingTarget` 同一个意思。 */
   clearOutlineTarget: () => void;
   /** 改一段卷纲 / 章纲。空串就是「还没写」。 */
-  setOutlineText: (scope: "volume" | "chapter", id: string, text: string) => WriteRefusal | undefined;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  setOutlineText: (scope: "volume" | "chapter", id: string, text: string, failure?: FailureMode) => WriteRefusal | undefined;
   /**
    * 纲目那一栏失焦即提交，理由同 `flushMaterialWrites` / `flushCardWrites`：离开
    * 一个框是一次落库，不是一句「等定时器」的许诺。第三个名字，同一条链。
@@ -1277,7 +1281,8 @@ export type Session = {
    * 故事线的作用描述（C2 B 步）：这条线管什么。作者在线的设置里打字走合并器（同分类描述）；采纳「改作用描述」也走这一条。线不在了交回
    * 为什么、不发。
    */
-  setStoryLineDescription: (lineId: string, description: string) => WriteRefusal | undefined;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  setStoryLineDescription: (lineId: string, description: string, failure?: FailureMode) => WriteRefusal | undefined;
   /**
    * 故事线的节点模板（C2 B 步）：整份换（共用编辑组件存的就是整份），同分类的字段表那一套（`setCardCategoryFields`）。同一个字段改名、
    * 改选项文字，节点上的值不动（按 id 存）。
@@ -1306,7 +1311,8 @@ export type Session = {
    * 名字也不动。后端 `update_chapter` 里有同一道，两道都要——服务端那道是底线，这
    * 一道是不让作者眼睁睁看着抬头先变成空白、再被一次失败弹回来。
    */
-  renameChapter: (chapterId: string, title: string) => WriteRefusal | undefined;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  renameChapter: (chapterId: string, title: string, failure?: FailureMode) => WriteRefusal | undefined;
   /**
    * 挪一章（采纳 / 撤回「挪章」提议）：落进 `volumeId` 那一组，那一组的完整新顺序是
    * `orderedSiblingIds`（含它自己），原样走 `PUT /chapters/{id}/location`。顺序由调用方从
@@ -1375,7 +1381,8 @@ export type Session = {
     onOutcome?: (outcome: "restored" | "modified", detail?: string) => void,
   ) => void;
   deletePlanNode: (nodeId: string, option?: TombstoneWrite) => WriteRefusal | undefined;
-  updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
+  /** `failure`：不传 = 标题 / 摘要当打字（D-3），换时间点回滚；采纳那一路传 `"rollback"`。 */
+  updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>, failure?: FailureMode) => void;
   /**
    * 改一个节点的几格字段值（C2 B 步，不随时间）：只改给了的那几格，空值 = 清掉那一格，别的格子原样（`mergeNodeValues`，同后端）。按节点
    * 所在那条线的节点模板校验：字段不在模板里、选项外的值，在这一侧就挡下、交回为什么，不发。多选按选项表次序排好再发。作者在节点详情里
@@ -1405,7 +1412,8 @@ export type Session = {
   ) => WriteRefusal | undefined;
   setBeatRanges: (updates: readonly BeatRangeUpdate[]) => void;
   addBeat: (chapterId: string, title: string) => string | null;
-  renameBeat: (chapterId: string, beatId: string, title: string) => void;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  renameBeat: (chapterId: string, beatId: string, title: string, failure?: FailureMode) => void;
   setBeatColor: (beatId: string, color: string) => void;
   setBeatTailFollowing: (beatId: string, following: boolean) => void;
   /**
@@ -1437,6 +1445,16 @@ export type Session = {
    */
   reloadWork: () => Promise<boolean>;
   /**
+   * 这本书在另一个页面里开着，这一页只能看（EXP-BATCH2 单 4 · H5，`bookLease.ts`）：写入链一笔不发、正文只读、顶上说为什么。另一页关了就变回 `false`
+   * （先重读一遍书）。
+   */
+  bookElsewhere: boolean;
+  /**
+   * 再打开这本书时，上次没存上、在浏览器里留了底的那几章（EXP-BATCH2 单 4 · M1，`draftBackup.ts`）。`recover` 把能贴的那几章贴回去（照打字那条路存）、
+   * `dismiss` 不要了；两样都清掉留底。没有就是空的。
+   */
+  draftRecovery: { offers: readonly BackupOffer[]; recover: () => void; dismiss: () => void };
+  /**
    * 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。这一个多收一个 `null`：时刻
    * 那条提议的 id 是可空的（`ChangeApply.timePointAdd`），`null` 就是「没铸，你自己
    * 铸」——让接线层直接写 `apply.id`，不必在半路拐一个 `?? undefined`。
@@ -1447,7 +1465,8 @@ export type Session = {
     position: number,
     id?: string | null,
   ) => string;
-  updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>, failure?: FailureMode) => void;
   relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => WriteRefusal | undefined;
   dissolveFolder: (id: string) => void;
   /**
@@ -1539,9 +1558,11 @@ export type Session = {
   createCardCategory: (kind: CardKind, name: string, template?: string, seed?: CardCategorySeed) => WriteRefusal | undefined;
   renameCardCategory: (id: string, name: string) => WriteRefusal | undefined;
   /** 交回 `WriteRefusal`（D）：那个分类已经不在了，一笔不写——采纳「改正文模板」要知道这一条没写（~~回 `void`~~，同 `setStoryLineDescription`）。 */
-  setCardCategoryTemplate: (id: string, template: string) => WriteRefusal | undefined;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  setCardCategoryTemplate: (id: string, template: string, failure?: FailureMode) => WriteRefusal | undefined;
   /** 分类描述（C2）：这一类卡记什么、怎么写。打字走合并器（同模板）。交回 `WriteRefusal` 的理由同上。 */
-  setCardCategoryDescription: (id: string, description: string) => WriteRefusal | undefined;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  setCardCategoryDescription: (id: string, description: string, failure?: FailureMode) => WriteRefusal | undefined;
   /**
    * 分类的字段表（C2）：整份换（共用编辑组件存的就是整份）。同一个字段改名、改选项文字，卡上的值不动（按 id 存）。
    *
@@ -1577,7 +1598,8 @@ export type Session = {
    *   去空白后为空的滤掉——后端收到空别名是 `CardConstraintError`（`cards.py` 实测）。
    * - ~~称谓：任何一行 `form` 为空就**整笔不发**（后端同样拒），那一行由界面标红说明。~~（10-06 删了）
    */
-  writeCardAliases: (kind: CardKind, id: string, aliases: string[]) => void;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  writeCardAliases: (kind: CardKind, id: string, aliases: string[], failure?: FailureMode) => void;
   // ~~`writeCardAddressForms`（称谓）~~：作者 10-06「彻底删除称谓字段」。
   /**
    * 删除三类的撤回：经写入链发复原接口（D55），落定后把复原回来的东西放回作品。`onOutcome("restored")` 在放回之后说；
@@ -1632,7 +1654,8 @@ export type Session = {
    * 另写一条要把 `queue.flush()`、乐观改、`materialSlot.write`、回滚对账整套照抄一遍。
    */
   insertMaterial: (spec?: MaterialSeed) => string;
-  updateMaterial: (id: string, patch: MaterialPatch) => void;
+  /** `failure`：不传 = 只改标题 / 用途 / 正文时当打字（D-3），别的字段回滚；采纳那一路传 `"rollback"`。 */
+  updateMaterial: (id: string, patch: MaterialPatch, failure?: FailureMode) => void;
   deleteMaterial: (id: string) => void;
   /** 全书参考资料排成这个先后（H 单：采纳 / 撤回「参考资料移动」）。同 `reorderVolumes`：乐观改本地、走资料那一槽。 */
   reorderMaterials: (orderedIds: readonly string[]) => void;
@@ -1659,7 +1682,8 @@ export type Session = {
    */
   insertNote: (folderId?: string | null, seed?: NoteSeed) => string;
   /** `updatedAt`（G 单）：只有撤回 AI 提议的「改正文」给——连最后修改时间一起写回去，按它落回列表里原来那一格（不挪到最前）。 */
-  updateNote: (id: string, body: string, updatedAt?: string) => void;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  updateNote: (id: string, body: string, updatedAt?: string, failure?: FailureMode) => void;
   deleteNote: (id: string) => void;
   /**
    * 笔记文件夹（作者 09-29：「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）。照笔记那一片：乐观改本地、走写入队列、失败回滚；
@@ -1692,7 +1716,8 @@ export type Session = {
    * 回滚对账整套照抄一遍，两份从此各自漂。
    */
   insertWritingRule: (text: string, origin?: WritingRuleOrigin) => string;
-  updateWritingRule: (id: string, patch: WritingRulePatch) => void;
+  /** `failure`：不传 = 只改正文时当打字（D-3），启用勾、适用范围这些回滚；采纳 / 撤回那一路传 `"rollback"`。 */
+  updateWritingRule: (id: string, patch: WritingRulePatch, failure?: FailureMode) => void;
   deleteWritingRule: (id: string) => void;
   /** 守则那一栏失焦即提交，理由同 `flushMaterialWrites`：离开一格是一次提交。 */
   flushWritingRuleWrites: () => void;
@@ -1731,7 +1756,8 @@ export type Session = {
    */
   saveStatus: WriteStatus;
   /** Writes 初始 when `timeId` is null, otherwise that moment's own version. */
-  writeCardText: (kind: CardKind, id: string, timeId: string | null, text: string) => void;
+  /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
+  writeCardText: (kind: CardKind, id: string, timeId: string | null, text: string, failure?: FailureMode) => void;
   /**
    * 卡上的字段值（C2）：从 `timeId` 那一刻起改这几格（`null` = 最初那一份，同 `writeCardText`）。值按卡**现在的分类**的字段表存 id；
    * 任意值是打字，所以走合并器——同一张卡同一刻反复改，合成一次 `PUT /cards/{kind}/{id}/field-values`。某一刻写空值 = 从这一刻起
@@ -2443,6 +2469,14 @@ function SessionState({
    * 的第一版。
    */
   const [work, setWorkState] = useState(loadedWork);
+  /** 留底那几只手（EXP-BATCH2 单 4 · M1）：定义在下面 `reloadWork` 之后，写入链 `send`、`setDraftText` 这些更早写的地方经 ref 调到。 */
+  const noteChapterSavedRef = useRef<(chapterId: string, text: string) => void>(() => undefined);
+  const scheduleBackupRef = useRef<() => void>(() => undefined);
+  const setDraftTextRef = useRef<((chapterId: string, text: string) => unknown) | null>(null);
+  /** 换了一整本之后（`reloadWork`）留底那一套照新的那一本重来（定义在留底那一段，`resetBackups`）。 */
+  const resetBackupsRef = useRef<(next: { readonly packageName: string; readonly chapters: readonly { readonly id: string; readonly text: string }[] }) => void>(
+    () => undefined,
+  );
   /**
    * 当下这个包，给**登记时那一次就定死了的闭包**读。
    *
@@ -4074,6 +4108,7 @@ function SessionState({
   const updateTimeNode = (
     id: string,
     patch: Partial<Pick<TimeNode, "title" | "description">>,
+    failure?: FailureMode,
   ) => {
     // 横条上要说的是作者认得的那个名字，所以在改名落到本地状态**之前**取。
     const name = timeNodeLabel(id);
@@ -4082,10 +4117,14 @@ function SessionState({
         node.id === id ? { ...node, ...patch } : node,
       ),
     );
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）、改属性的那几样传 / 算成 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     timeSlot.patch<Partial<Pick<TimeNode, "title" | "description">>>({
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
       // 标题短、描述是长文本，两者都是打字，所以走合并器：同一个时刻上的连续
       // 编辑合成一次 PATCH，静止 300ms 或失焦时发出去。
-      key: id,
+      key: mode === "keep" ? id : `${id}:once`,
       merge: (previous) => ({ ...previous, ...patch }),
       /**
        * **body 里只有 title 与 description。** 移动只走 `location`
@@ -4354,13 +4393,17 @@ function SessionState({
     return undefined;
   };
 
-  const setCardCategoryTemplate = (id: string, template: string): WriteRefusal | undefined => {
+  const setCardCategoryTemplate = (id: string, template: string, failure?: FailureMode): WriteRefusal | undefined => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
     if (category === undefined) return refuse("这个分类已经不在了");
     setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, template } : one)));
     // 模板是打字：同卡片正文走合并器，静止 300ms 或失焦时发一次。
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）传 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     cards.patch<{ template: string }>({
-      key: `card-category:${id}:template`,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? `card-category:${id}:template` : `${`card-category:${id}:template`}:once`,
       merge: () => ({ template }),
       send: async (merged) => {
         const result = await patchCardCategory(id, merged);
@@ -4373,12 +4416,16 @@ function SessionState({
     return undefined;
   };
 
-  const setCardCategoryDescription = (id: string, description: string): WriteRefusal | undefined => {
+  const setCardCategoryDescription = (id: string, description: string, failure?: FailureMode): WriteRefusal | undefined => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
     if (category === undefined) return refuse("这个分类已经不在了");
     setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, description } : one)));
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）传 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     cards.patch<{ description: string }>({
-      key: `card-category:${id}:description`,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? `card-category:${id}:description` : `${`card-category:${id}:description`}:once`,
       merge: () => ({ description }),
       send: async (merged) => {
         const result = await patchCardCategory(id, merged);
@@ -4504,6 +4551,13 @@ function SessionState({
    * **这个文件里不该再有第二套写入机制。** 想给自己那一片另建一条链、一套防抖
    * 或一份已确认快照的时候，先看规格第 6 节第 6 条：扩这条链，不要 fork 它。
    */
+  /*
+    同一本书开两页（EXP-BATCH2 单 4 · H5，作者 11-03 定 D-2）：先开的那一页拿着这本书；后开的那一页只能看（`bookLease.ts`）。只能看的那一页，写入链一笔不发
+    （`canSend`），正文只读，顶上说为什么（`BookElsewhereNotice`）。
+  */
+  const lease = useBookLease(work.packageName);
+  const leaseRef = useRef(lease);
+  leaseRef.current = lease;
   const queue = useWriteQueue({
     onRevision: setRevision,
     onStatus: setSaveStatus,
@@ -4511,6 +4565,7 @@ function SessionState({
       setWriteError(message);
       setWriteRetryable(retryable);
     },
+    canSend: () => leaseRef.current !== "elsewhere",
   });
 
   /**
@@ -5139,6 +5194,12 @@ function SessionState({
             const onScreen = manuscriptOnScreen(chapter);
             const heldChapter = held[chapter.id];
             if (sameManuscript(onScreen, heldChapter)) return;
+            /*
+              包里从没有过这一章的正文、屏幕上也是空的：没有要重发的（EXP-BATCH2 单 4 · M2 的 e2e 撞出来的）。~~照样排一笔~~——建章失败那一次回滚，
+              这一槽放回时章那一槽还没放回，刚被退掉的那一章还在 `chaptersRef` 里；给它排的那一笔正文发出去是 404，横条一直挂着「正文「第N章 未命名」
+              还没存进包里」，而那一章已经不在了。
+            */
+            if (heldChapter === undefined && onScreen.text === "" && Object.keys(onScreen.ranges).length === 0) return;
             // 只有正文真的对不上才把正文也重发一遍：纯拖范围的那次回滚，重排出来
             // 的 job 就该只有一个整组范围。
             writeManuscript(chapter.id, onScreen.text !== heldChapter?.text);
@@ -5877,12 +5938,16 @@ function SessionState({
    * 合成一次 PATCH。**原样发**，不去首尾空白：采纳「改作用描述」的记录比的是 `after.description == payload.description`（提议那一侧已经
    * 去过了）。
    */
-  const setStoryLineDescription = (targetLineId: string, description: string): WriteRefusal | undefined => {
+  const setStoryLineDescription = (targetLineId: string, description: string, failure?: FailureMode): WriteRefusal | undefined => {
     const line = storyLinesRef.current.find((one) => one.id === targetLineId);
     if (line === undefined) return refuse("这条故事线已经不在了");
     setStoryLines(storyLinesRef.current.map((one) => (one.id === targetLineId ? { ...one, description } : one)));
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）传 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     storyLineSlot.patch<{ description: string }>({
-      key: `story-line:${targetLineId}:description`,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? `story-line:${targetLineId}:description` : `${`story-line:${targetLineId}:description`}:once`,
       merge: () => ({ description }),
       send: (merged) => updateStoryLineWrite(targetLineId, merged),
       confirm: (held, merged) => held.map((one) => (one.id === targetLineId ? { ...one, ...merged } : one)),
@@ -6120,7 +6185,7 @@ function SessionState({
    * 到 `chapter.version`（`manuscript.py` 的 `update_chapter`）。本地跟着推一格，
    * 下一次存正文就会拿着一个服务端没见过的号去撞乐观锁。
    */
-  const renameChapter = (targetChapterId: string, rawTitle: string): WriteRefusal | undefined => {
+  const renameChapter = (targetChapterId: string, rawTitle: string, failure?: FailureMode): WriteRefusal | undefined => {
     const title = normalizeChapterTitle(rawTitle);
     if (title === "") return refuse("章名改不回「没有名字」");
     const current = chaptersRef.current;
@@ -6135,8 +6200,12 @@ function SessionState({
     );
     // 改名是打字，所以走合并器：一个字一次 `PATCH` 是三十次写入，不是一次（同
     // `renameBeat`）。
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）、改属性的那几样传 / 算成 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     chapterSlot.patch<{ title: string }>({
-      key: targetChapterId,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? targetChapterId : `${targetChapterId}:once`,
       merge: () => ({ title }),
       send: (merged) => patchChapterWrite(targetChapterId, merged),
       confirm: (held, merged) =>
@@ -6575,16 +6644,21 @@ function SessionState({
   const updateNode = (
     targetNodeId: string,
     patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>,
+    failure?: FailureMode,
   ) => {
     setPlanNodes(
       nodesRef.current.map((node) =>
         node.id === targetNodeId ? { ...node, ...patch } : node,
       ),
     );
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）、改属性的那几样传 / 算成 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? ("timePointId" in patch ? "rollback" : "keep");
     planSlot.patch<Partial<Pick<PlanNode, "title" | "body" | "timePointId">>>({
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
       // 标题与正文是打字，所以走合并器：同一个节点上的连续编辑合成一次 PATCH，
       // 静止 300ms 或失焦时发出去。
-      key: targetNodeId,
+      key: mode === "keep" ? targetNodeId : `${targetNodeId}:once`,
       merge: (previous) => ({ ...previous, ...patch }),
       send: (merged) => patchPlanNode(targetNodeId, merged),
       confirm: (held, merged) =>
@@ -6597,7 +6671,7 @@ function SessionState({
         action: "update",
       },
       /**
-       * **不传 `failureMode`。** 标题与正文确实是作者打进去的字，但它们是一个结构
+       * ~~**不传 `failureMode`。**~~（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3：打字的格子存不上一律留在屏幕上、等重试，传 `"keep"`；下面这一段是当时的理由，留着看为什么改） 标题与正文确实是作者打进去的字，但它们是一个结构
        * 对象的属性，不是那份「本地状态本身就是劳动」的东西——规格 5.1 的名单上只
        * 有 `setDraftText` 与 `setBeatRanges` 两处，计划树一处都没有。
        */
@@ -6614,13 +6688,14 @@ function SessionState({
    * （`writes.ts` 的 `saveChapterOutline` 写着为什么），本地跟着推就成了本地和包里
    * 各说各话。这里根本不去动 `chapters` 那份表，所以推不着——这是设计，不是巧合。
    *
-   * **不传 `failureMode`。** 理由同 `updateNode`：规格 5.1 的名单上只有
+   * ~~**不传 `failureMode`。**~~（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3：打字的格子存不上一律留在屏幕上、等重试，传 `"keep"`；下面这一段是当时的理由，留着看为什么改） 理由同 `updateNode`：规格 5.1 的名单上只有
    * `setDraftText` 与 `setBeatRanges` 两处。
    */
   const setOutlineText = (
     scope: "volume" | "chapter",
     targetId: string,
     text: string,
+    failure?: FailureMode,
   ) => {
     const slotKey = scope === "volume" ? "volumes" : "chapters";
     if (scope === "chapter") {
@@ -6638,8 +6713,12 @@ function SessionState({
       [slotKey]: { ...outlinesRef.current[slotKey], [targetId]: text },
     };
     setOutlines(outlinesRef.current);
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）、改属性的那几样传 / 算成 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     outlineSlot.patch<string>({
-      key: `${scope}:${targetId}`,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? `${scope}:${targetId}` : `${`${scope}:${targetId}`}:once`,
       merge: () => text,
       send: (merged) =>
         scope === "volume"
@@ -6864,8 +6943,12 @@ function SessionState({
       send: (merged) =>
         unlessRemoved(targetChapterId, async () => {
           const ranges = rangesBody(merged.ranges);
-          if (ranges.ranges.length === 0)
-            return saveChapterText(targetChapterId, { text: merged.text });
+          if (ranges.ranges.length === 0) {
+            const saved = await saveChapterText(targetChapterId, { text: merged.text });
+            // 存成了：这一章存好的那一份换成它，留底跟着重算（M1）。
+            if (saved.ok) noteChapterSavedRef.current(targetChapterId, merged.text);
+            return saved;
+          }
           if (!merged.textChanged)
             return putBeatRanges(targetChapterId, ranges);
           const stored = await saveChapterText(targetChapterId, {
@@ -6873,6 +6956,7 @@ function SessionState({
           });
           // 正文没存住就不动范围：范围是拿已存的正文长度校验的，先发范围会被判越界。
           if (!stored.ok) return stored;
+          noteChapterSavedRef.current(targetChapterId, merged.text);
           return putBeatRanges(targetChapterId, ranges);
         }),
       /**
@@ -7158,14 +7242,20 @@ function SessionState({
     return id;
   };
 
-  const updateMaterial = (id: string, patch: MaterialPatch) => {
+  /** 资料里作者打字的那几格（D-3）：只改这几格的一笔存不上留在屏幕上；别的字段（改属性）照旧回滚。 */
+  const MATERIAL_TYPING_FIELDS = new Set(["title", "body", "useWhen"]);
+  const updateMaterial = (id: string, patch: MaterialPatch, failure?: FailureMode) => {
     setMaterials(
       materialsRef.current.map((item) =>
         item.id === id ? { ...item, ...patch } : item,
       ),
     );
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）、改属性的那几样传 / 算成 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? (Object.keys(patch).every((field) => MATERIAL_TYPING_FIELDS.has(field)) ? "keep" : "rollback");
     materialSlot.patch<MaterialPatch>({
-      key: id,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? id : `${id}:once`,
       merge: (previous) => ({ ...previous, ...patch }),
       send: (merged) => patchMaterial(id, merged),
       confirm: (held, merged) =>
@@ -7245,15 +7335,19 @@ function SessionState({
     return note.id;
   };
 
-  const updateNote = (id: string, body: string, updatedAt?: string) => {
+  const updateNote = (id: string, body: string, updatedAt?: string, failure?: FailureMode) => {
     if (updatedAt !== undefined) {
       restoreNoteBody(id, body, updatedAt);
       return;
     }
     const at = new Date().toISOString();
     setNotes(noteToFront(notesRef.current, id, body, at));
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）传 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     noteSlot.patch<{ body: string }>({
-      key: id,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? id : `${id}:once`,
       merge: () => ({ body }),
       send: (merged) => patchNote(id, merged),
       confirm: (held, merged) => noteToFront(held, id, merged.body, at),
@@ -7276,6 +7370,7 @@ function SessionState({
     };
     setNotes(place(notesRef.current));
     noteSlot.patch<{ body: string; updatedAt: string }>({
+      // 撤回 AI 提议那一路，不是打字：照旧回滚（~~D-3 那一批也传 keep~~：采纳 / 撤回存不上要退回去，卡上才说得了「没有写进作品」）。
       key: id,
       merge: () => ({ body, updatedAt }),
       send: (merged) => patchNote(id, merged),
@@ -7456,14 +7551,18 @@ function SessionState({
   };
 
   /** 改正文、启停都走这一条：同 `updateMaterial`，打字走合并器（一个字一次 PATCH 是三十次写入）。 */
-  const updateWritingRule = (id: string, patch: WritingRulePatch) => {
+  const updateWritingRule = (id: string, patch: WritingRulePatch, failure?: FailureMode) => {
     setWritingRules(
       writingRulesRef.current.map((rule) =>
         rule.id === id ? { ...rule, ...patch } : rule,
       ),
     );
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）、改属性的那几样传 / 算成 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? (Object.keys(patch).every((field) => field === "text") ? "keep" : "rollback");
     writingRuleSlot.patch<WritingRulePatch>({
-      key: id,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? id : `${id}:once`,
       merge: (previous) => ({ ...previous, ...patch }),
       send: (merged) => patchWritingRule(id, merged),
       confirm: (held, merged) =>
@@ -7522,14 +7621,19 @@ function SessionState({
     id: string,
     timeId: string | null,
     text: string,
+    failure?: FailureMode,
   ) => {
     patchCard(kind, id, (card) =>
       timeId === null
         ? { ...card, description: text }
         : { ...card, snapshots: { ...card.snapshots, [timeId]: text } },
     );
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）、改属性的那几样传 / 算成 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     cards.patch<{ timePointId: string | null; text: string }>({
-      key: `${kind}:${id}:${timeId ?? ""}`,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? `${kind}:${id}:${timeId ?? ""}` : `${`${kind}:${id}:${timeId ?? ""}`}:once`,
       // 整段文本是一次全量 PUT，后一次直接盖掉前一次——没有要累加的东西。
       merge: () => ({ timePointId: timeId, text }),
       send: (merged) => putCardText(kind, id, merged),
@@ -7630,10 +7734,14 @@ function SessionState({
    * 顺带记一笔实测：后端还会**静默去重**（`dict.fromkeys` + strip），重复的别名不会报错，
    * 只是存进去少一条。前端不另挡，屏幕上那份下次载入会跟着变。
    */
-  const writeCardAliases = (kind: CardKind, id: string, aliases: string[]) => {
+  const writeCardAliases = (kind: CardKind, id: string, aliases: string[], failure?: FailureMode) => {
     patchCard(kind, id, (card) => ({ ...card, aliases }));
+    // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）传 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+    const mode: FailureMode = failure ?? "keep";
     cards.patch<{ aliases: string[] }>({
-      key: `${kind}:${id}:aliases`,
+      // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+      failureMode: mode,
+      key: mode === "keep" ? `${kind}:${id}:aliases` : `${`${kind}:${id}:aliases`}:once`,
       merge: () => ({ aliases: aliases.filter((alias) => alias.trim() !== "") }),
       send: (merged) =>
         kind === "concept" ? patchConcept(id, merged) : patchRelation(id, merged),
@@ -8572,6 +8680,8 @@ function SessionState({
     setAiModeLocal(nextAiMode);
     draftsRef.current = {};
     setDrafts({});
+    // 留底那一套照新的那一本重来（存好的那一份、留底的键、找回提示；M1）。
+    resetBackupsRef.current(next);
     // 「屏幕上留着作者那一份」那几章：草稿刚整份丢掉了，屏幕上就是新包那一份，那句话不再成立。
     setHeldDrafts({});
     beatsByChapterRef.current = Object.fromEntries(
@@ -8632,6 +8742,132 @@ function SessionState({
     aiModeSlot.commit(nextAiMode);
     return true;
   };
+
+  /*
+    另一个页面关了、这一页拿到了这本书（H5）：先把书重读一遍再放开写——这一页手上那一份是打开时读的，另一页那期间写的字它没有；不重读就接着写，会拿旧的
+    那一份把另一页写的盖掉。
+  */
+  const leaseBeforeRef = useRef(lease);
+  useEffect(() => {
+    const before = leaseBeforeRef.current;
+    leaseBeforeRef.current = lease;
+    if (before === "elsewhere" && lease === "mine") void reloadWork();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只看锁换没换手；`reloadWork` 每次渲染都是新的
+  }, [lease]);
+
+  /*
+    没存上的正文在浏览器里留底（EXP-BATCH2 单 4 · M1，`draftBackup.ts`）。`savedTextRef` 是每一章此刻存好了的那一份（载入时的、之后每一次存成了的）；屏幕上那一份
+    和它不一样的那几章就是没存上的，留底 `{text, base: 存好的那一份}`。打字以后隔一小会儿（`BACKUP_DELAY`）写一次，关页那一下（`pagehide`）再写一次；存成了就清掉。
+    只能看的那一页不写（它打不了字），也不提示找回。
+  */
+  const BACKUP_DELAY = 400;
+  const savedTextRef = useRef<Record<string, string>>(Object.fromEntries(work.chapters.map((chapter) => [chapter.id, chapter.text])));
+  /**
+   * 留底记在哪一本书名下。~~直接读 `work.packageName`~~：关页那一问挂一次（下面那个 effect），闭包里的是挂上时那一本——同一页里换过书，留底会
+   * 写到原来那本书名下、写进去的却是新那本的字（书 + 章对不上）。换了一整本由 `resetBackups` 改它。
+   */
+  const bookKeyRef = useRef(work.packageName);
+  const backupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 打开这本书时读到的、作者还没说找回还是不要的那几章（写留底时原样带着，不让这一页的写把它们冲掉）。 */
+  const heldBackupsRef = useRef<BookBackups>({});
+  const backupNow = () => {
+    if (backupTimerRef.current !== null) {
+      clearTimeout(backupTimerRef.current);
+      backupTimerRef.current = null;
+    }
+    if (leaseRef.current === "elsewhere") return;
+    const at = new Date().toISOString();
+    const current: Record<string, { text: string; base: string; at: string }> = {};
+    for (const [chapterId, text] of Object.entries(draftsRef.current)) {
+      const saved = savedTextRef.current[chapterId] ?? chaptersRef.current.find((one) => one.id === chapterId)?.text;
+      if (saved === undefined || text === saved) continue;
+      current[chapterId] = { text, base: saved, at };
+    }
+    writeBackups(bookKeyRef.current, { ...heldBackupsRef.current, ...current });
+  };
+  const backupNowRef = useRef(backupNow);
+  backupNowRef.current = backupNow;
+  const scheduleBackup = () => {
+    if (backupTimerRef.current !== null) return;
+    backupTimerRef.current = setTimeout(backupNow, BACKUP_DELAY);
+  };
+  /** 这一章刚存成了这一份（写入链 `send` 回 ok 那一下）：记下来，留底跟着重算。 */
+  const noteChapterSaved = (chapterId: string, text: string) => {
+    savedTextRef.current = { ...savedTextRef.current, [chapterId]: text };
+    scheduleBackup();
+  };
+  noteChapterSavedRef.current = noteChapterSaved;
+  scheduleBackupRef.current = scheduleBackup;
+
+  /** 再打开这本书时「找回没存上的字」那一处（`DraftRecoveryNotice`）：拿到这本书以后算一次。 */
+  const [backupOfferList, setBackupOfferList] = useState<readonly BackupOffer[]>([]);
+  const offeredRef = useRef(false);
+  const offerBackups = (chapters: readonly { readonly id: string; readonly text: string }[]) => {
+    const held = readBackups(bookKeyRef.current);
+    const offers = backupOffers(held, (chapterId) => chapters.find((one) => one.id === chapterId)?.text);
+    // 章不在了、其实存上了的：顺手清掉，不提。
+    heldBackupsRef.current = Object.fromEntries(offers.map((offer) => [offer.chapterId, offer.backup]));
+    writeBackups(bookKeyRef.current, heldBackupsRef.current);
+    setBackupOfferList(offers);
+  };
+  useEffect(() => {
+    if (lease !== "mine" || offeredRef.current) return;
+    offeredRef.current = true;
+    offerBackups(chaptersRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在拿到这本书的那一下算一次
+  }, [lease]);
+  /**
+   * 换了一整本（还原、导入、换书之后的 `reloadWork`）：存好的那一份照新的那一本重铺，留底记到新那一本名下，找回提示照新那一本重算（这一页拿着它就当场算，
+   * 还没拿到就等拿到那一下）。~~整页只算一次~~：换到另一本书，那一本留着的字就再没人提。
+   */
+  resetBackupsRef.current = (next) => {
+    if (backupTimerRef.current !== null) {
+      clearTimeout(backupTimerRef.current);
+      backupTimerRef.current = null;
+    }
+    savedTextRef.current = Object.fromEntries(next.chapters.map((chapter) => [chapter.id, chapter.text]));
+    bookKeyRef.current = next.packageName;
+    heldBackupsRef.current = {};
+    setBackupOfferList([]);
+    offeredRef.current = leaseRef.current === "mine";
+    if (offeredRef.current) offerBackups(next.chapters);
+  };
+  const settleOffers = (chapterIds: readonly string[]) => {
+    heldBackupsRef.current = Object.fromEntries(Object.entries(heldBackupsRef.current).filter(([id]) => !chapterIds.includes(id)));
+    dropBackups(bookKeyRef.current, chapterIds);
+    setBackupOfferList((list) => list.filter((offer) => !chapterIds.includes(offer.chapterId)));
+  };
+  /** 找回：存好的那一份还是留底时那一份的几章，把留底的字贴回去（照作者打字那条路存）；后来在别处改过的不贴。 */
+  const recoverBackups = () => {
+    const recoverable = backupOfferList.filter((offer) => offer.kind === "recoverable");
+    settleOffers(recoverable.map((offer) => offer.chapterId));
+    for (const offer of recoverable) setDraftTextRef.current?.(offer.chapterId, offer.backup.text);
+  };
+  const dismissBackups = () => settleOffers(backupOfferList.map((offer) => offer.chapterId));
+
+  /*
+    关页 / 刷新之前（M1）：还有没进包的（写入链 `unsaved`）就让浏览器问一声；关页那一下把留底写一次（`pagehide`，留底是同步的 localStorage）。
+    ~~只靠 pagehide 补发~~：30k 字那一笔超过 keepalive 的 64 KB，补发不出去——留底才兜得住。只能看的那一页不问。iOS Safari 不认 `beforeunload`（MDN 83.67%）：
+    那里没有这一问，留底照样在，下次打开照样能找回。
+  */
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      if (leaseRef.current === "elsewhere" || !queue.unsaved()) return;
+      backupNowRef.current();
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    // 关页那一下不管存没存完都重算一次（~~只在还有没存上的时候写~~）：存成了以后要隔一小会儿才把留底清掉，那一会儿里关页，留着的是一份过时的底，
+    // 下次打开会冒一句假的「后来在别处改过了」。
+    const leaving = () => backupNowRef.current();
+    window.addEventListener("beforeunload", ask);
+    window.addEventListener("pagehide", leaving);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+      window.removeEventListener("pagehide", leaving);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 挂一次；读的都是 ref
+  }, []);
 
   /**
    * **后端写了书以后，把新的那一份接进来**（采纳搬到后端，设计 `docs/ai-decide/design-adopt-on-backend.md` 4.1 第 4 步、4.2 第 3 步）。卡上「应用」
@@ -9753,6 +9989,8 @@ function SessionState({
       updateTextRef,
       removeTextRef,
       reloadWork,
+      bookElsewhere: lease === "elsewhere",
+      draftRecovery: { offers: backupOfferList, recover: recoverBackups, dismiss: dismissBackups },
       insertTimeNode,
       updateTimeNode,
       relocateTimeNode,
@@ -9850,6 +10088,8 @@ function SessionState({
           [targetChapterId]: text,
         };
         setDrafts(draftsRef.current);
+        // 没存上的字在浏览器里留底（M1）：隔一小会儿写一次。
+        scheduleBackupRef.current();
         const beats = beatsByChapterRef.current[targetChapterId] ?? [];
         if (chapter !== undefined && beats.length > 0) {
           const current = rangesOf(beats);
@@ -10079,7 +10319,7 @@ function SessionState({
           }));
         return id;
       },
-      renameBeat: (targetChapterId, targetBeatId, rawTitle) => {
+      renameBeat: (targetChapterId, targetBeatId, rawTitle, failure) => {
         if (isFrozen(targetChapterId)) return;
         const title = rawTitle.trim();
         if (title === "") return;
@@ -10092,8 +10332,12 @@ function SessionState({
           ),
         );
         // 改名是打字，所以走合并器：一个字一次 `PATCH` 是三十次写入，不是一次。
+        // 作者打字：存不上留在屏幕上、等重试（D-3）。采纳 / 撤回那一路（`ChangeApply`）传 `"rollback"`，同从前；另占一个 key，不和这一格还压着的字并成一笔。
+        const mode: FailureMode = failure ?? "keep";
         beatSlot.patch<{ title: string }>({
-          key: targetBeatId,
+          // 打字的格子：存不上字留在屏幕上、等重试（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3；~~整格回滚~~）。
+          failureMode: mode,
+          key: mode === "keep" ? targetBeatId : `${targetBeatId}:once`,
           merge: () => ({ title }),
           // 这个节拍刚被后端删掉（10.2）：改的名字不再发，留在 `heldRemoved` 里。
           send: (merged) => unlessRemoved(targetBeatId, () => patchBeatWrite(targetBeatId, merged)),
@@ -10399,8 +10643,13 @@ function SessionState({
       */
       outlineTarget,
       settingsCategory,
+      // 同一本书开两页（H5）、找回没存上的字（M1）：换了要重算。
+      lease,
+      backupOfferList,
     ],
   );
+  // 找回那一下照作者打字那条路存（`setDraftText`）；它在 value 里，留底那一段定义在前面，经 ref 调到。
+  setDraftTextRef.current = value.setDraftText;
 
   return (
     <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

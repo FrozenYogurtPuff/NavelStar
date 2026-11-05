@@ -4014,6 +4014,8 @@ function ChangeListTab({
       onRevealItem={revealItem}
       timePoint={timePoint}
       applyToWork={async (apply: UndoApply, echo: ApplyEcho) => {
+        // 这里调到的打字那几格一律传 `"rollback"`（EXP-BATCH2 单 4 · M2）：D-3 的「存不上留在屏幕上、等重试」只给作者亲手打的字。采纳 / 撤回
+        // 存不上要退回去——卡上说的是「这一条没有写进作品」，留在屏幕上、过一会儿又自己重试存进去，作品里有了、清单上还是待处理。
         // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：
         // 绕过去写的那一笔不进乐观链，屏幕上的字和链手上的已确认值就分了叉。
         //
@@ -4033,7 +4035,7 @@ function ChangeListTab({
           return session.setDraftText(apply.chapterId, apply.text) ?? true;
         }
         if (apply.to === "node") {
-          session.updateNode(apply.nodeId, { body: apply.body });
+          session.updateNode(apply.nodeId, { body: apply.body }, "rollback");
           return true;
         }
         // 落点跟着 **agent 说的那一刻**走：`apply.at` 是 `null` 就写初始那一份，
@@ -4045,7 +4047,7 @@ function ChangeListTab({
         // 决定它没说过的事，而且会**悄悄**写到另一份描述上。两者对不上时的落差已经在
         // 面板上说出来了，作者看得见，由他决定采不采纳。
         if (apply.to === "card") {
-          session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description);
+          session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description, "rollback");
           return true;
         }
         // 撤回才有的两支。卡片描述写的那一刻原来没有自己的版本：撤回就删掉那一份快照（D44），走作者自己在卡上删
@@ -4069,7 +4071,7 @@ function ChangeListTab({
         // `session.insertTimeNode` / `relocateTimeNode` 收的是位置数字，判定层与面板
         // 全程只认「排在谁后面」，换算在这一层做一次。
         if (apply.to === "timePointEdit") {
-          session.updateTimeNode(apply.id, apply.patch);
+          session.updateTimeNode(apply.id, apply.patch, "rollback");
           return true;
         }
         // 撤回「新增时刻」（~~采纳「删时刻」带墓碑~~：搬到后端了，见上）。
@@ -4116,7 +4118,7 @@ function ChangeListTab({
           session.updateTimeNode(created, {
             title: apply.title,
             description: apply.description,
-          });
+          }, "rollback");
           echo.created?.(created);
           return true;
         }
@@ -4137,7 +4139,7 @@ function ChangeListTab({
             undefined,
             apply.values,
           );
-          session.updateNode(created, { title: apply.title, body: apply.body });
+          session.updateNode(created, { title: apply.title, body: apply.body }, "rollback");
           echo.created?.(created);
           return true;
         }
@@ -4178,7 +4180,7 @@ function ChangeListTab({
             const refused = session.setNodeFieldValues(apply.id, values);
             if (refused !== undefined) return refused;
           }
-          if (Object.keys(cells).length > 0) session.updateNode(apply.id, cells);
+          if (Object.keys(cells).length > 0) session.updateNode(apply.id, cells, "rollback");
           return true;
         }
 
@@ -4187,13 +4189,13 @@ function ChangeListTab({
         // 是三十次写入），还会再规整一次标题——payload 里那个已经是规整过的，所以那一次
         // 是空操作，写进去的字和 payload 一字不差。
         if (apply.to === "chapterRename") {
-          return session.renameChapter(apply.chapterId, apply.title) ?? true;
+          return session.renameChapter(apply.chapterId, apply.title, "rollback") ?? true;
         }
         // 改参考资料。**`apply.patch` 原样递下去，不补全另一个键**：它就是 `payload.after`，
         // 而后端采纳绑定比的是 `application["after"] == payload["after"]`，补全那一笔当场
         // 422。`updateMaterial` 收的正是一份补丁（没给的键不写），两处的语义本来就对得上。
         if (apply.to === "materialEdit") {
-          session.updateMaterial(apply.materialId, apply.patch);
+          session.updateMaterial(apply.materialId, apply.patch, "rollback");
           return true;
         }
         /*
@@ -4229,8 +4231,8 @@ function ChangeListTab({
               ...(directed === undefined ? {} : { directed }),
             });
           }
-          if (aliases !== undefined) session.writeCardAliases(apply.cardKind, apply.id, [...aliases]);
-          if (description !== undefined) session.writeCardText(apply.cardKind, apply.id, null, description);
+          if (aliases !== undefined) session.writeCardAliases(apply.cardKind, apply.id, [...aliases], "rollback");
+          if (description !== undefined) session.writeCardText(apply.cardKind, apply.id, null, description, "rollback");
           return true;
         }
         /*
@@ -4286,7 +4288,7 @@ function ChangeListTab({
         */
         if (apply.to === "writingRuleEdit") {
           // 撤回那一路带着采纳之前的「改的时刻」，一起写回（见 `ChangeApply` 那一支）。
-          session.updateWritingRule(apply.ruleId, apply.updatedAt === undefined ? apply.patch : { ...apply.patch, updatedAt: apply.updatedAt });
+          session.updateWritingRule(apply.ruleId, apply.updatedAt === undefined ? apply.patch : { ...apply.patch, updatedAt: apply.updatedAt }, "rollback");
           session.flushWritingRuleWrites();
           return true;
         }
@@ -4442,7 +4444,7 @@ function ChangeListTab({
           const holder = planWork.chapters.find((chapter) => chapter.beats.some((beat) => beat.id === apply.beatId));
           if (holder === undefined) return false;
           const { title, color, tailFollowing } = apply.patch;
-          if (title !== undefined) session.renameBeat(holder.id, apply.beatId, title);
+          if (title !== undefined) session.renameBeat(holder.id, apply.beatId, title, "rollback");
           if (color !== undefined) session.setBeatColor(apply.beatId, color);
           if (tailFollowing !== undefined) session.setBeatTailFollowing(apply.beatId, tailFollowing);
           return true;
@@ -4453,7 +4455,7 @@ function ChangeListTab({
         */
         if (apply.to === "timeFolderAdd") {
           const created = session.insertTimeNode("folder", apply.parentId, slotFor(apply.parentId, apply.afterId), apply.folderId);
-          session.updateTimeNode(created, { title: apply.title, description: apply.description });
+          session.updateTimeNode(created, { title: apply.title, description: apply.description }, "rollback");
           return true;
         }
         if (apply.to === "timeFolderDissolve") {
@@ -4493,7 +4495,7 @@ function ChangeListTab({
         }
         if (apply.to === "noteEdit") {
           // 撤回那一支带着原来的最后修改时间（`updatedAt`），照它写回去；采纳那一支不带，时间是现在。
-          session.updateNote(apply.noteId, apply.body, apply.updatedAt);
+          session.updateNote(apply.noteId, apply.body, apply.updatedAt, "rollback");
           return true;
         }
         if (apply.to === "noteMove") {
@@ -4616,10 +4618,10 @@ function ChangeListTab({
          * 问作者那一下恒 `true`：判定那一层只在线下**没有**节点时才给这一支，没有东西要连带删，框里说不出一件后果。
          */
         if (apply.to === "chapterOutline") {
-          return session.setOutlineText("chapter", apply.chapterId, apply.outline) ?? true;
+          return session.setOutlineText("chapter", apply.chapterId, apply.outline, "rollback") ?? true;
         }
         if (apply.to === "volumeOutline") {
-          return session.setOutlineText("volume", apply.volumeId, apply.outline) ?? true;
+          return session.setOutlineText("volume", apply.volumeId, apply.outline, "rollback") ?? true;
         }
         if (apply.to === "storyLineAdd") {
           const position = positionAfterByPosition(planWork.lines, apply.afterId);
@@ -4660,7 +4662,7 @@ function ChangeListTab({
             const refused = session.setStoryLineFields(apply.id, apply.fields, drops ? { dropValues: true } : undefined);
             if (refused !== undefined) return refused;
           }
-          if (apply.description !== undefined) return session.setStoryLineDescription(apply.id, apply.description) ?? true;
+          if (apply.description !== undefined) return session.setStoryLineDescription(apply.id, apply.description, "rollback") ?? true;
           return true;
         }
         /*
@@ -4673,7 +4675,7 @@ function ChangeListTab({
             if (refused !== undefined) return refused;
           }
           if (apply.description !== undefined) {
-            const refused = session.setStoryLineDescription(apply.id, apply.description);
+            const refused = session.setStoryLineDescription(apply.id, apply.description, "rollback");
             if (refused !== undefined) return refused;
           }
           for (const [nodeId, cells] of Object.entries(apply.restore)) {
@@ -4776,8 +4778,8 @@ function ChangeListTab({
             const refused = session.setCardCategoryFields(apply.id, apply.fields, drops ? { dropValues: true } : undefined);
             if (refused !== undefined) return refused;
           }
-          if (apply.description !== undefined) return session.setCardCategoryDescription(apply.id, apply.description) ?? true;
-          if (apply.template !== undefined) return session.setCardCategoryTemplate(apply.id, apply.template) ?? true;
+          if (apply.description !== undefined) return session.setCardCategoryDescription(apply.id, apply.description, "rollback") ?? true;
+          if (apply.template !== undefined) return session.setCardCategoryTemplate(apply.id, apply.template, "rollback") ?? true;
           return true;
         }
         /*
@@ -4790,11 +4792,11 @@ function ChangeListTab({
             if (refused !== undefined) return refused;
           }
           if (apply.description !== undefined) {
-            const refused = session.setCardCategoryDescription(apply.id, apply.description);
+            const refused = session.setCardCategoryDescription(apply.id, apply.description, "rollback");
             if (refused !== undefined) return refused;
           }
           if (apply.template !== undefined) {
-            const refused = session.setCardCategoryTemplate(apply.id, apply.template);
+            const refused = session.setCardCategoryTemplate(apply.id, apply.template, "rollback");
             if (refused !== undefined) return refused;
           }
           for (const one of apply.restore) {
@@ -4820,7 +4822,7 @@ function ChangeListTab({
               directed: apply.directed,
               fieldValues: apply.values,
             });
-            session.writeCardText("relation", created, null, apply.description);
+            session.writeCardText("relation", created, null, apply.description, "rollback");
             echo.created?.(created);
             return true;
           }
@@ -4831,7 +4833,7 @@ function ChangeListTab({
             value: apply.value,
             directed: apply.directed,
           });
-          session.writeCardText("relation", created, null, apply.description);
+          session.writeCardText("relation", created, null, apply.description, "rollback");
           echo.created?.(created);
           return true;
         }
@@ -7514,7 +7516,8 @@ export function WriteSurface() {
             chapterKey={chapter.id}
             // 拆 / 合在路上：正文只读（会话那一层同样不收这一章的字，这里是让作者一眼看出来、光标也落不进去）。看历史修改时也只读（`viewingHistory`）。
             // 预览打字会让它作废的那几类、这一章是它动到的那一章：也只读（`typingLocked`，作者 11-01）。
-            readOnly={session.frozenChapters[chapter.id] !== undefined || viewingHistory || typingLocked}
+            // 同一本书在另一个页面里开着（H5）：这一页只能看。
+            readOnly={session.frozenChapters[chapter.id] !== undefined || viewingHistory || typingLocked || session.bookElsewhere}
             // 这不是正文抬头（抬头在上面，号和名分两行画）——它一路传到
             // `PlainTextManuscript` 里那颗节拍范围浮标：「章名 · 节拍名 · N 段 · M
             // 字」，一句话，旁边没有号。所以用抬头那一行小字的同一份拼装。

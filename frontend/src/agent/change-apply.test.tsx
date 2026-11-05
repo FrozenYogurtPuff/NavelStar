@@ -3858,6 +3858,9 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
     ).toBeInTheDocument();
     expect(statusPatched(wire)).toBe(false);
     expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
+    // 屏幕上的章名也退回去（EXP-BATCH2 单 4 · M2）：D-3 的「存不上留在屏幕上、等重试」只给作者亲手打的字，采纳那一路照旧回滚——
+    // 留着「夜巡」、过一会儿自动重试存进去，作品里改了名、清单上还是待处理，上面那句话也成了假的。
+    await waitFor(() => expect(session().planWork.chapters.find((one) => one.id === "c3")?.title).toBe("青绫纸"));
   });
 
   it("撤回那一笔写失败：卡上说「撤回没写进去，可以再点一次」，不记账，「撤回」还能点", async () => {

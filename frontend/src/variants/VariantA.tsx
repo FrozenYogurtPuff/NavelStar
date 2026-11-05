@@ -15,7 +15,7 @@ import {
   manuscriptExportMessage,
 } from "../manuscriptExport";
 import { saveBlob } from "../packages/download";
-import { EXIT_BLOCKED, EXIT_SAVING, leaveGate, RETRY_SAVE_ACTION } from "../packages/library";
+import { blockedBefore, EXIT_BLOCKED, EXIT_SAVING, leaveGate, RETRY_SAVE_ACTION, settleBeforeLeaving } from "../packages/library";
 import { LeaveBlockedNotice, LeaveSavingOverlay } from "../packages/LeaveNotice";
 import { PackagePanel } from "../packages/PackagePanel";
 import { DataMigrationPanel } from "../packages/DataMigrationPanel";
@@ -468,6 +468,16 @@ function TopBar() {
    * 了，没有地方能把「正在导」这件事说给他听。
    */
   const runManuscriptExport = async () => {
+    // 有改动没保存成功就不导出（EXP-BATCH4 B8，同切换书那一道、那一句）：~~照样导出、报成功~~——导出的文字里少了那一笔。
+    const leave = await settleBeforeLeaving({
+      flushAllWrites: session.flushAllWrites,
+      settleWrites: session.settleWrites,
+      retryable: () => session.retryWrite !== null,
+    });
+    if (leave === "stop") {
+      setManuscriptNotice(blockedBefore("导出"));
+      return;
+    }
     const result = await exportManuscriptText();
     // 取回来了才交给浏览器；失败那一路什么都不存，只说话。同 `PackagePanel`。
     if (result.ok) saveBlob(result.value.blob, result.value.filename);
@@ -1595,6 +1605,80 @@ function WriteErrorNotice() {
   );
 }
 
+/** 同一本书在另一个页面里开着时顶上那一句（EXP-BATCH2 单 4 · H5，作者 11-03 定 D-2）。 */
+export const BOOK_ELSEWHERE = "这本书在另一个页面里开着，这一页只能看。关掉那一页，这里就能接着写。";
+
+/**
+ * 后开的那一页顶上那一句（H5）：这一页只能看——正文只读、写入链一笔不发（`session.bookElsewhere`）。那一页关了这一句自己收起来（先重读一遍书）。
+ */
+function BookElsewhereNotice() {
+  const session = useSession();
+  if (!session.bookElsewhere) return null;
+  return (
+    <div
+      role="status"
+      data-book-elsewhere=""
+      className="mx-6 mt-4 flex shrink-0 items-start gap-3 rounded-xl border border-[#e6d3a8] bg-[#fdf6e6] px-4 py-3"
+    >
+      <span className="flex-1 text-[13px] leading-6 text-[#7a5a17]">{BOOK_ELSEWHERE}</span>
+    </div>
+  );
+}
+
+/**
+ * 再打开这本书时「找回没存上的字」那一处（EXP-BATCH2 单 4 · M1）：上次关页 / 刷新时还有字没存上、在浏览器里留了底的那几章（`session.draftRecovery`）。
+ * 能贴回去的（那一章存好的那一份还是留底时那一份）点「找回」贴回去、照打字那条路存；后来在别处改过的不往上贴，给一颗「复制那段字」让作者自己挑着用。
+ */
+function DraftRecoveryNotice() {
+  const session = useSession();
+  const { offers, recover, dismiss } = session.draftRecovery;
+  if (offers.length === 0 || session.bookElsewhere) return null;
+  const nameOf = (chapterId: string) => `「${chapterLabel(session.planWork, chapterId)}」`;
+  const recoverable = offers.filter((offer) => offer.kind === "recoverable");
+  const changed = offers.filter((offer) => offer.kind === "changed");
+  return (
+    <div
+      role="status"
+      data-draft-recovery=""
+      className="mx-6 mt-4 flex shrink-0 flex-col gap-2 rounded-xl border border-[#d9cfb9] bg-[#fbf7ee] px-4 py-3 text-[13px] leading-6 text-[#5e5240]"
+    >
+      {recoverable.length > 0 && (
+        <p>上次关掉的时候，{recoverable.map((offer) => nameOf(offer.chapterId)).join("、")}还有字没存上。</p>
+      )}
+      {changed.map((offer) => (
+        <p key={offer.chapterId} className="flex flex-wrap items-baseline gap-x-2">
+          <span>{nameOf(offer.chapterId)}上次有字没存上，后来在别处改过了，没有贴回去。</span>
+          <button
+            type="button"
+            onClick={() => void navigator.clipboard?.writeText(offer.backup.text).catch(() => undefined)}
+            className="rounded-lg px-2 py-0.5 text-[12px] text-[#8a6d3b] underline underline-offset-2 transition hover:bg-[#f3ead6]"
+          >
+            复制那段字
+          </button>
+        </p>
+      ))}
+      <div className="flex justify-end gap-2">
+        {recoverable.length > 0 && (
+          <button
+            type="button"
+            onClick={recover}
+            className="rounded-lg bg-[#172c2a] px-3 py-1 text-[12px] text-[#f6e7b0] transition hover:bg-[#22403c]"
+          >
+            找回
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={dismiss}
+          className="rounded-lg px-3 py-1 text-[12px] text-[#8a6d3b] transition hover:bg-[#f3ead6]"
+        >
+          不要了
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * 资料 · the detail pane. Every field is controlled and every change is sent:
  * before this, the body was a `defaultValue` with no `onChange`, so the
@@ -2187,6 +2271,8 @@ function Workbench() {
   return (
     <div data-workbench="" className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]">
       <TopBar />
+      <BookElsewhereNotice />
+      <DraftRecoveryNotice />
       <WriteErrorNotice />
       {/*
         ~~live mode 那枚导航胶囊**挂在这里，三页外面只挂一份**——和底栏同一个道理（`CollabDock.tsx`）；摆在 `TopBar` 底下、各页自己那一屏

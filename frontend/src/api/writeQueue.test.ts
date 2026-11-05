@@ -616,7 +616,9 @@ describe("写入链 · keep 只给打字用", () => {
       key: "chapter",
       merge: () => ({ text: "作者刚敲的" }),
       send: async () => fail(),
-      confirm: (held) => held,
+      // 同产品里每一笔 keep：confirm 把打的字放进已确认值（~~`(held) => held`~~）。回滚靠它把还压着的字叠回去（EXP-BATCH2 单 4 · M2），
+      // 照搬一个不放字的 confirm，等于测一个产品里没有的槽。
+      confirm: (_held, merged) => [merged.text],
       describe: { scope: "正文", action: "update" },
       failureMode: "keep",
     });
@@ -1058,7 +1060,8 @@ describe("写入链 · 失败那句话在一处组装", () => {
     expect(reason("not_found")).toContain("包里已经没有这个对象了");
     expect(reason("invalid_request")).toBe("服务拒绝了这次写入：boom");
     expect(reason("duplicate_id")).toContain("这是程序的 bug");
-    expect(reason("write_busy")).toContain("包正被别的写入占着");
+    // 忙要说忙、用屏幕上的词，不缀后端那句英文（EXP-BATCH2 单 4 · L4；~~「包正被别的写入占着」~~）。
+    expect(reason("write_busy")).toBe("这本书这会儿正忙着存别的东西，过一会儿再试就好，不用刷新。");
     expect(reason("http_500")).toBe("服务返回了 500：boom");
     expect(reason("cascade_mismatch")).toBe("服务返回了错误：boom");
   });

@@ -824,20 +824,33 @@ describe("计划树 · 改标题与正文", () => {
     expect(of(calls, "PATCH")[0].body).toEqual({ title: "青绫私信改" });
   });
 
-  it("同一个节点的标题与对应时间合成一次请求", async () => {
+  // ~~同一个节点的标题与对应时间合成一次请求~~（EXP-BATCH2 单 4 · M2）：标题是作者打的字（D-3：存不上留在屏幕上），换时间点是改属性（存不上退回去），
+  // 两种存不上的处置不一样，并成一笔的话失败那一下要么把打的字一起退掉、要么把换的时间点留在屏幕上。各发一笔，各管各的字段。
+  it("同一个节点的标题与对应时间各发一笔：标题那一笔只带标题、时间那一笔只带时间", async () => {
     const calls = stubPackage();
     const session = open();
     act(() => session().updateNode("n6", { title: "揭穿" }));
     act(() => session().updateNode("n6", { timePointId: null }));
-    await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
+    await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(2));
 
-    expect(of(calls, "PATCH")[0].body).toEqual({
-      title: "揭穿",
-      timePointId: null,
-    });
+    expect(of(calls, "PATCH").map((call) => call.body)).toEqual([{ title: "揭穿" }, { timePointId: null }]);
   });
 
-  it("改名没存住就把名字放回去——标题是结构对象的属性，不是那份留在屏幕上的字", async () => {
+  it("换时间点没存住就退回去——改属性不是打的字", async () => {
+    const calls = stubPackage({
+      fail: (call) => (call.method === "PATCH" ? refused("nope") : null),
+    });
+    const session = open();
+    const before = nodeOf(session, "n3")?.timePointId;
+    act(() => session().updateNode("n3", { timePointId: null }));
+    expect(nodeOf(session, "n3")?.timePointId).toBeNull();
+    await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
+    await waitFor(() => expect(nodeOf(session, "n3")?.timePointId).toBe(before));
+    expect(session().writeError).toContain("刚才的改动已经还原");
+  });
+
+  // EXP-BATCH2 单 4 · M2（作者 11-03 定 D-3）：节点标题是作者打的字，存不上留在屏幕上、等重试（~~改名没存住就把名字放回去——标题是结构对象的属性~~）。
+  it("改名没存住：名字留在屏幕上，横条说字还在", async () => {
     const calls = stubPackage({
       fail: (call) => (call.method === "PATCH" ? refused("nope") : null),
     });
@@ -846,8 +859,9 @@ describe("计划树 · 改标题与正文", () => {
     await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
     await waitFor(() => expect(session().writeError).not.toBeNull());
 
-    expect(nodeOf(session, "n3")?.title).toBe("青绫私信");
-    expect(session().writeError).toContain("刚才的改动已经还原");
+    expect(nodeOf(session, "n3")?.title).toBe("改坏了");
+    expect(session().writeError).toContain("你写的字还在");
+    expect(session().writeError).not.toContain("已经还原");
   });
 });
 

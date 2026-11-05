@@ -14,6 +14,9 @@ import {
   createFailureMessage,
   currentPackageSentence,
   leaveGate,
+  blockedBefore,
+  settleBeforeLeaving,
+  type LeaveVerb,
   LIBRARY_TITLE,
   packageNameProblem,
   SWITCH_ACTION,
@@ -281,6 +284,15 @@ export function PackagePanel({
   const [askingSwitch, setAskingSwitch] = useState(false);
   /** 上一次切换被拦下了（存失败）。只在保存状态还是 `error` 时画那一句——重试存好了它自己消失。 */
   const [switchBlocked, setSwitchBlocked] = useState(false);
+  /** 导入 / 导出被拦下了（有改动没保存成功，EXP-BATCH4 B8）：拦的是哪一样。同切换那一句，只在保存状态还是 `error` 时画。 */
+  const [blockedVerb, setBlockedVerb] = useState<LeaveVerb | null>(null);
+  /** 导入、导出之前先等存完（同切换那一道，`settleBeforeLeaving`）。`true` = 被拦下了。 */
+  const blockedFor = async (verb: LeaveVerb): Promise<boolean> => {
+    const leave = await settleBeforeLeaving({ flushAllWrites, settleWrites, retryable: () => retryWrite !== null });
+    if (leave !== "stop") return false;
+    setBlockedVerb(verb);
+    return true;
+  };
   /** 这一次切换已经等过一次 `saving` 没有（见 `leaveGate`：途中失败的一律停）。每次按下清零。 */
   const waitedRef = useRef(false);
   /** 新建之后那一次正在等的落定是第几次切换的（`beginSwitch`）。换了一次、或者面板关了，等回来的那一下作废。 */
@@ -437,6 +449,11 @@ export function PackagePanel({
   const runExport = async () => {
     if (busy) return;
     setBusy(true);
+    // 有改动没保存成功就不导出（EXP-BATCH4 B8）：~~照样导出、报成功~~——导出的文件里少了那一笔。
+    if (await blockedFor("导出")) {
+      setBusy(false);
+      return;
+    }
     const result = await exportPackage();
     // 取回来了才交给浏览器；失败那一路什么都不存，只说话。
     if (result.ok) saveBlob(result.value.blob, result.value.filename);
@@ -447,6 +464,12 @@ export function PackagePanel({
   const runImport = async (chosen: File) => {
     if (busy || liveLocked) return;
     setBusy(true);
+    // 有改动没保存成功就不导入（EXP-BATCH4 B8）：~~照样导入~~——导入以后屏幕和写入链换成新的那一份，那一笔没了，「导入前」那一份里也没有它。
+    if (await blockedFor("导入")) {
+      setConfirming(false);
+      setBusy(false);
+      return;
+    }
     const result = await importPackage(chosen);
     const message = importOutcomeMessage(result);
     setNotice(message);
@@ -537,6 +560,14 @@ export function PackagePanel({
               message={switchReplacedNotice(switchReplaced)}
               retryWrite={null}
               onDismiss={() => setCreatedUnsettled(null)}
+            />
+          )}
+          {blockedVerb !== null && saveStatus === "error" && (
+            <LeaveBlockedNotice
+              className="mt-3"
+              message={blockedBefore(blockedVerb)}
+              retryWrite={retryWrite}
+              onDismiss={() => setBlockedVerb(null)}
             />
           )}
           {(switchBlocked || (createdUnsettled !== null && switchReplaced === null)) && saveStatus === "error" && (

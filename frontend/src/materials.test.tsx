@@ -590,7 +590,8 @@ describe("资料 · editing reaches the package", () => {
 });
 
 describe("资料 · when the write does not land", () => {
-  it("puts the text back and says so, instead of letting it look saved", async () => {
+  // EXP-BATCH2 单 4 · M2（作者 11-03 定 D-3）：资料正文是作者打的字，存不上留在屏幕上、等重试（~~puts the text back and says so~~）。
+  it("keeps the typed text on screen and says it is not saved, instead of letting it look saved", async () => {
     const calls = stubService((call) =>
       call.method === "PATCH"
         ? json(404, { error: "not_found", detail: "no such material" })
@@ -602,9 +603,11 @@ describe("资料 · when the write does not land", () => {
     fireEvent.blur(body());
 
     await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
-    await waitFor(() => expect(body()).toHaveValue(original));
-    expect(screen.getByRole("alert").textContent).toContain("no such material");
-    expect(screen.getByRole("alert").textContent).toContain("已经还原");
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no such material"));
+    expect(body()).toHaveValue("存不下去的改动");
+    expect(body()).not.toHaveValue(original);
+    expect(screen.getByRole("alert").textContent).toContain("你写的字还在");
+    expect(screen.getByRole("alert").textContent).not.toContain("已经还原");
   });
 
   it("takes a new card back off the list when the package refused it", async () => {
@@ -676,6 +679,7 @@ describe("资料 · when the write does not land", () => {
     expect(screen.getByRole("alert").textContent).not.toContain("ECONNREFUSED");
   });
 
+  // 不当成存上了：横条挂着；字留在屏幕上等重试（D-3，~~放回去~~）。
   it("refuses a 200 that carries no revision — the write may not have landed", async () => {
     stubService(() => json(200, { ok: true }));
     openMaterials();
@@ -683,8 +687,9 @@ describe("资料 · when the write does not land", () => {
     fireEvent.change(body(), { target: { value: "服务答了但没说 revision" } });
     fireEvent.blur(body());
 
-    await waitFor(() => expect(body()).toHaveValue(original));
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(body()).toHaveValue("服务答了但没说 revision");
+    expect(body()).not.toHaveValue(original);
   });
 
   it("lets the author put the notice away", async () => {

@@ -9,6 +9,7 @@ import { resetFloatLayoutStore } from "./floatLayout";
 import { resetModelSettingsStore } from "./settings/store";
 import { forgetChangeListReads } from "./agent/changeListReads";
 import { forgetProposalEdits } from "./agent/proposalEdits";
+import { backupKey } from "./draftBackup";
 import type { Tensed } from "./types";
 
 /**
@@ -323,6 +324,8 @@ beforeEach(() => {
   resetAppearanceStore();
   // 浮窗布局（`floatLayout.ts`）同一个道理：模块级、落在 localStorage 上。不抹的话上一条开过的窗口会以「最小化」出现在下一条的列表里。
   resetFloatLayoutStore();
+  // 没存上的正文留底（`draftBackup.ts`，EXP-BATCH2 单 4 · M1）也落在 localStorage 上：上一条打过字、还没存好就收场的那一份留着，下一条一开书就冒「找回」那一句。
+  for (const key of Object.keys(window.localStorage)) if (key.startsWith(backupKey(""))) window.localStorage.removeItem(key);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
