@@ -15,7 +15,7 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -242,13 +242,10 @@ def test_any_other_extra_key_or_a_bad_swapped_cell_is_still_refused(seeded: Path
 THREAD = "work~01STRUCTUREOPS000000000001"
 
 
-def test_the_ai_hand_does_not_confirm_and_reports_needs_author(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """AI 照作者的话采纳一条会颠倒的 `time.point.move`（名单外的类，前端那只手替它按「应用」）：那只手不替作者确认——不带 `confirmInverted` 去挪，
-    拿到 409 `card_existence_inverts`，照 H1 报没成、code `needs_author`。书不动，回给模型的是 needs_author 那一句。这里扮前端那只手。"""
-    _bounded(client)
-    proposed = agent_tools.propose_time_point_move(str(seeded), THREAD, "round-0", "t1", "sf3", "t5", "挪到案发之后")
-    item_id = str(proposed["item"]["id"])
-    book = _dump(seeded)
+def _ai_hand_round(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id: str,
+                   act: Callable[[], None] | None = None) -> tuple[str, int]:
+    """AI 照作者的话采纳 `item_id`（名单外的类，前端那只手替它按「应用」）：这里扮那只手——先做 `act`（替它按「应用」那一下），再照 H1 报没成、
+    code `needs_author`。交回 decide_proposals 回给模型的那一句和报没成那一次的状态码。"""
     seen: dict[str, Any] = {}
 
     def frontend() -> None:
@@ -256,8 +253,8 @@ def test_the_ai_hand_does_not_confirm_and_reports_needs_author(seeded: Path, cli
         while time.monotonic() < deadline:
             calls = [call for (_, thread, call) in ai_decisions.waiting_calls() if thread == THREAD]
             if calls:
-                moved = client.put("/time-nodes/t1/location", json=INVERTING)
-                seen["move"] = (moved.status_code, moved.json().get("error"))
+                if act is not None:
+                    act()
                 reported = client.post(f"/agent/threads/{THREAD}/decisions/{calls[0]}",
                                        json={"itemId": item_id, "why": "卡上那一句", "code": "needs_author"})
                 seen["report"] = reported.status_code
@@ -279,14 +276,10 @@ def test_the_ai_hand_does_not_confirm_and_reports_needs_author(seeded: Path, cli
 
     monkeypatch.setattr(agent_module, "configured_model", lambda *_: FunctionModel(stream_function=stream))
     response = client.post("/agent/chat", headers={"x-agent-thread-id": THREAD, "x-agent-focus": "{}", "content-type": "application/json"},
-                           json={"threadId": THREAD, "runId": "run-ai-move", "messages": [{"id": "m1", "role": "user", "content": "可以，挪吧"}],
+                           json={"threadId": THREAD, "runId": f"run-ai-{item_id}", "messages": [{"id": "m1", "role": "user", "content": "可以，就这样"}],
                                  "tools": [], "context": [], "forwardedProps": {"contextText": "", "canDecide": True}})
     worker.join(15)
     assert response.status_code == 200 and "RUN_ERROR" not in response.text, response.text[-800:]
-    assert seen == {"move": (409, "card_existence_inverts"), "report": 200}
-    assert _dump(seeded) == book
-    item = get_item(seeded, item_id)
-    assert item is not None and item["status"] == "pending"
     conn = sqlite3.connect(seeded / "collab.sqlite3")
     try:
         [result_json] = [row[0] for row in conn.execute(
@@ -294,7 +287,42 @@ def test_the_ai_hand_does_not_confirm_and_reports_needs_author(seeded: Path, cli
             (THREAD,))]
     finally:
         conn.close()
-    assert json.loads(result_json)["results"][0]["message"] == f"没采纳成：{NEEDS_AUTHOR}"
+    return str(json.loads(result_json)["results"][0]["message"]), int(seen.get("report", 0))
+
+
+# 挪时间点被挡下时回给模型的那一句（CONTROL 11-06；同合同 timeMove.aiHandWhy，这里写死、不读合同）。
+TIME_MOVE_WHY = "挪这个时间点会让几张卡的在场区间颠倒（登场时间排到退场时间后面），要作者自己确认；这一条没有写进作品，留给作者"
+
+
+def test_the_ai_hand_does_not_confirm_and_reports_needs_author(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AI 照作者的话采纳一条会颠倒的 `time.point.move`：那只手不替作者确认——不带 `confirmInverted` 去挪，拿到 409 `card_existence_inverts`，
+    照 H1 报没成、code `needs_author`。书不动；回给模型的是挪时间点那一句（会让在场区间颠倒、要作者确认），~~H1 那一句（「覆盖应用」）~~。"""
+    _bounded(client)
+    proposed = agent_tools.propose_time_point_move(str(seeded), THREAD, "round-0", "t1", "sf3", "t5", "挪到案发之后")
+    item_id = str(proposed["item"]["id"])
+    book = _dump(seeded)
+    moved: dict[str, Any] = {}
+
+    def press() -> None:
+        response = client.put("/time-nodes/t1/location", json=INVERTING)
+        moved["move"] = (response.status_code, response.json().get("error"))
+
+    message, reported = _ai_hand_round(seeded, client, monkeypatch, item_id, press)
+    assert moved == {"move": (409, "card_existence_inverts")} and reported == 200
+    assert _dump(seeded) == book
+    item = get_item(seeded, item_id)
+    assert item is not None and item["status"] == "pending"
+    # 变异点：time.point.move 照旧回 H1 那一句，这里是「作者在提议之后改过这一处……「覆盖应用」」。
+    assert message == f"没采纳成：{TIME_MOVE_WHY}"
+    assert "覆盖应用" not in message
+
+
+def test_another_kind_reported_needs_author_still_gets_the_h1_sentence(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """别的类（这里是改时间点的名字，也是前端那只手替它按的）报 needs_author：照旧回 H1 那一句。"""
+    proposed = agent_tools.propose_time_point_rename(str(seeded), THREAD, "round-0", "t1", "入司那夜", None, "改个名")
+    message, reported = _ai_hand_round(seeded, client, monkeypatch, str(proposed["item"]["id"]))
+    assert reported == 200
+    assert message == f"没采纳成：{NEEDS_AUTHOR}"
 
 
 # —— 三、合章丢章纲、两章粘成一段（P3） ——

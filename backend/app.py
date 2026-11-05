@@ -1320,7 +1320,7 @@ class AiDecisionMissBody(StrictRequest):
     """AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。"""
     itemId: str = Field(min_length=1)
     why: str = Field(min_length=1)
-    code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；回给模型的是后端那一句（`adopt.NEEDS_AUTHOR`），不看 why。")
+    code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；挪时间点那一类是会让在场区间颠倒、要作者确认。回给模型的是后端那一句（按条目的类挑，`adopt.needs_author_why`），不看 why。")
 
 
 class AutoStepBody(StrictRequest):
@@ -2359,10 +2359,16 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     async def post_ai_decision_miss(
         thread_id: str, call_id: str, body: AiDecisionMissBody, package: str | None = None,
     ) -> dict[str, Any]:
-        from .adopt import NEEDS_AUTHOR
+        from .adopt import needs_author_why
         from .ai_decisions import report_miss
+        from .change_set import get_item
         selected = selected_package(package)
-        why = NEEDS_AUTHOR if body.code == "needs_author" else body.why
+        if body.code == "needs_author":
+            # 回给模型的那一句按条目的类挑（CONTROL 11-06）：挪时间点那一类说清是在场区间颠倒、要作者确认，~~一律 H1 那一句~~。
+            item = get_item(selected, body.itemId)
+            why = needs_author_why(None if item is None else str(item.get("kind")))
+        else:
+            why = body.why
         return {"accepted": report_miss(str(selected), thread_id, call_id, body.itemId, why)}
 
     # 自动模式（作者 10-21）：每一轮正常收尾，前端来问「替作者走下一步」——还待处理的那几条怎么拍板、接下来作者说什么或停下（`auto_step`）。

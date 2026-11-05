@@ -2882,7 +2882,7 @@ export interface components {
             why: string;
             /**
              * Code
-             * @description needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；回给模型的是后端那一句（`adopt.NEEDS_AUTHOR`），不看 why。
+             * @description needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；挪时间点那一类是会让在场区间颠倒、要作者确认。回给模型的是后端那一句（按条目的类挑，`adopt.needs_author_why`），不看 why。
              */
             code?: "needs_author" | null;
         };

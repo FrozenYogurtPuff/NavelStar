@@ -59,6 +59,10 @@ SWAP_LINE = "「{title}」的在场区间改成从「{start}」到「{end}」"
 # 登场时间，挪完以后不再颠倒、原样再存能存。~~照 `card_existence_impact` 那一套确认了就照写~~：那一套不动区间，照做以后仍然颠倒（卡任何时刻
 # 都不出场、原样再存被拒），单子停下来问了。
 INVERTED_AFTER_CONFIRM = "swap"
+# AI（decide_proposals）和全自动替身替作者按 time.point.move 的「应用」被 409 挡下、前端那只手报 needs_author 时，回给模型的那一句（`adopt.needs_author_why`，
+# CONTROL 11-06：fe 报 structure「留下的」1）。~~照 H1 回「作者在提议之后改过这一处，要作者自己看过点「覆盖应用」」~~：挪时间点挡下它的不是这件事，
+# 卡上也没有「覆盖应用」。同 `contracts/structure-ops.json` 的 `timeMove.aiHandWhy`。
+INVERTED_NEEDS_AUTHOR = "挪这个时间点会让几张卡的在场区间颠倒（登场时间排到退场时间后面），要作者自己确认；这一条没有写进作品，留给作者"
 
 
 class CardExistenceInverted(PackageError):
