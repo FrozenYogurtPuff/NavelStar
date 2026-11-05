@@ -230,11 +230,11 @@ def test_with_now_empty_style_examples_cut_by_chapter_order_or_take_the_whole_bo
     work = _spoiler_in_c8(seeded)
     in_c3 = agent_module.find_style_examples_tool(_ctx(seeded, work, None, {"kind": "chapter", "id": "c3"}), name="沈砚", limit=5)
     # 变异点：此刻空着照旧当故事开始之前，一条都不给。
-    assert in_c3["found"] is True and [hit["chapter_id"] for hit in in_c3["hits"]][0] == "c3"
+    assert in_c3["found"] is True and in_c3["hits"][0]["chapter_id"] == "c3"
     assert {hit["chapter_id"] for hit in in_c3["hits"]} <= {"c1", "c2", "c3"}
     assert in_c3["cut_note"].startswith("此刻空着：按章的先后，只从作者所在那一章和它前面的章里取，近的在前")
     anywhere = agent_module.find_style_examples_tool(_ctx(seeded, work, None, WHOLE_BOOK), name="沈砚", limit=5)
-    assert [hit["chapter_id"] for hit in anywhere["hits"]][0] == "c8"
+    assert anywhere["hits"][0]["chapter_id"] == "c8"
     assert anywhere["cut_note"] == "此刻空着、作者也不在哪一章：全书都取，书里靠后的在前"
 
 
