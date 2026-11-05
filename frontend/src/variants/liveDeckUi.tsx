@@ -54,7 +54,7 @@ export function useLiveDeckUi(): LiveDeckUi {
 
 export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
   const session = useSession();
-  /** 多选开着没有。开着时卡上每一行左边一个选择框，胶囊上的 ✓ ✕ 继续抽卡作用于选中的那几条。 */
+  /** 多选开着没有。开着时卡上每一行左边一个选择框，胶囊上的 ✓、放弃（垃圾箱）、继续抽卡作用于选中的那几条。 */
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<DeckDialog>(null);

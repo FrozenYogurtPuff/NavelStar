@@ -255,7 +255,7 @@ type Harness = {
   /** `settleWork` 被调了几次（推出去并等落定）。 */
   flushes: number;
   /**
-   * 「让 agent 按新原文重出」/「继续抽卡」（~~「在此基础上继续修改」~~）交出去的那几句话，连**基于哪一条**
+   * 「使用新版重做」/「继续抽卡」（~~「在此基础上继续修改」~~）交出去的那几句话，连**基于哪一条**
    * 一起记（两处并成同一条路之后，`itemId` 是这条路上新多出来的那一格）。
    */
   asked: { itemId: string; text: string }[];
@@ -1035,15 +1035,15 @@ describe("面板 · 已变的那一档留着三条出路", () => {
     ]);
 
   it("offers all three ways out, not just apply-or-lose-it", async () => {
-    // 判据 4。少掉「让 agent 按新原文重出」，作者就只剩「照旧原文硬写进去」和
+    // 判据 4。少掉「使用新版重做」，作者就只剩「照旧原文硬写进去」和
     // 「白丢一条提议」两条——那正是这一档要避免的二选一。
     drifted();
     mount({ c1: "开头改过甲乙丙结尾。" });
 
     expect(await screen.findByText("原文已变")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "仍然应用" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "覆盖应用" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "放弃" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "让 agent 按新原文重出" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "使用新版重做" })).toBeTruthy();
   });
 
   it("asks again by talking, and carries the new wording along", async () => {
@@ -1058,7 +1058,7 @@ describe("面板 · 已变的那一档留着三条出路", () => {
     const sent = drifted();
     const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
+    fireEvent.click(await screen.findByRole("button", { name: "使用新版重做" }));
     fireEvent.click(screen.getByRole("button", { name: "继续抽卡" }));
 
     expect(seen.asked).toHaveLength(1);
@@ -1077,7 +1077,7 @@ describe("面板 · 已变的那一档留着三条出路", () => {
     drifted();
     const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
+    fireEvent.click(await screen.findByRole("button", { name: "使用新版重做" }));
     fireEvent.change(screen.getByLabelText("继续抽卡"), {
       target: { value: "太直白了" },
     });
@@ -1315,8 +1315,8 @@ describe("面板 · 动手之前先留一个回得去的点", () => {
   it("still points in a set whose only settled item was superseded from another set", async () => {
     // 「已打过点」的凭据只能是**本 set 内由采纳留下的**那一份。`superseded` 不是：
     // `change_set.py` 的 `_group` 按 `{thread_id, kind, target}` 算，**不含 set_id**
-    // （docstring 自己写着 cross-change-set），而变更集是按轮建的。所以「让 agent 按
-    // 新原文重出」必然造出同 group、不同 set 的条目；采纳第一轮那条，会把第二轮
+    // （docstring 自己写着 cross-change-set），而变更集是按轮建的。所以「使用新版重做」
+    // 必然造出同 group、不同 set 的条目；采纳第一轮那条，会把第二轮
     // set 里的同组条目连带置成 `superseded`——那个 set 从来没有打过点。
     //
     // 这条钉的就是那个后果：作者的正文被改了，而他要回去的那一刻不存在。
@@ -1954,7 +1954,7 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
     // 中间那一版不该出现在这一行上：它既不是作者现在有的，也不是他将会得到的。
     expect(screen.queryByText("丁戊己")).toBeNull();
     // §4.6：合并那一行自己不摆任何采纳按钮——那会造出一个「一次点掉两条」的新粒度。
-    for (const name of ["应用", "仍然应用", "放弃", "连同它依赖的那几条一起采纳"]) {
+    for (const name of ["应用", "覆盖应用", "放弃", "连同它依赖的那几条一起采纳"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
   });
@@ -2118,12 +2118,12 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
     // 作者在 A2 这一条上按下的那个「把它写进作品」的按钮。判定对着作者的作品算时
-    // 它是「应用」；改成对着合并视图算，同一个动作会挪到「仍然应用」那一档
+    // 它是「应用」；改成对着合并视图算，同一个动作会挪到「覆盖应用」那一档
     //（合并视图里这一段已经不是 `base.text` 那一版了，判定于是说「已变」）。
     // 两档都认，变异才没法靠换一句措辞从这条断言底下溜走。
     const adopt =
       within(rows[1]).queryByRole("button", { name: "应用" }) ??
-      within(rows[1]).getByRole("button", { name: "仍然应用" });
+      within(rows[1]).getByRole("button", { name: "覆盖应用" });
     fireEvent.click(adopt);
 
     await waitFor(() =>
@@ -2898,7 +2898,7 @@ describe("面板 · 结构族摆出来的样子", () => {
 
     // ~~「已经变过 · 标题」~~ → 按钮旁一句极短的「原文已变」（CONTROL 2026-09-23），三条出路照旧。
     expect(await screen.findByText("原文已变")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "让 agent 按新原文重出" }));
+    fireEvent.click(screen.getByRole("button", { name: "使用新版重做" }));
     // 框里那颗发送按钮作者 10-11 起叫「继续抽卡」（~~「送出去」~~）。
     fireEvent.click(screen.getByRole("button", { name: "继续抽卡" }));
 

@@ -150,13 +150,14 @@ function Progress({
         {selecting && (
           <TogglePill
             label="全选"
+            glyph="checkboxAll"
             on={allOn}
             disabled={selectable.length === 0 || running}
             // 亮着再点 = 全不选（作者 09-26：「全选点亮后再点是取消全选（全不选）」）。
             onClick={() => onPick(allOn ? new Set() : new Set(selectable))}
           />
         )}
-        <TogglePill label="多选" on={selecting} disabled={running} onClick={onSelecting} />
+        <TogglePill label="多选" glyph="checkbox" on={selecting} disabled={running} onClick={onSelecting} />
       </div>
       <ol data-live-queue="" className="mt-2 max-h-56 space-y-0.5 overflow-y-auto">
         {rows.map((row, index) => {
@@ -233,11 +234,14 @@ function Progress({
 /** 「多选」「全选」：点亮 / 熄灭的开关（`aria-pressed`）。 */
 function TogglePill({
   label,
+  glyph,
   on,
   disabled,
   onClick,
 }: {
   label: string;
+  /** 字前面那颗图标（`ui.tsx` 的 `Glyph`，`aria-hidden`；作者 11-05「类似的按钮……也添加对应的icon」）。名字照旧是 `label`。 */
+  glyph: string;
   on: boolean;
   disabled: boolean;
   onClick: () => void;
@@ -248,12 +252,13 @@ function TogglePill({
       aria-pressed={on}
       disabled={disabled}
       onClick={onClick}
-      className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] leading-4 transition disabled:opacity-40 ${
+      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] leading-4 transition disabled:opacity-40 ${
         on
           ? "border-[#c9a46e] bg-[#f3e6cf] text-[#6b4a1e]"
           : "border-[#e0d6ca] bg-white text-[#7a6f65] hover:bg-[#f7f3ec]"
       }`}
     >
+      <Glyph name={glyph} />
       {label}
     </button>
   );

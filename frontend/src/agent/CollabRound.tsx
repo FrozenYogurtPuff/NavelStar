@@ -2220,17 +2220,32 @@ function flashRing(element: HTMLElement) {
   );
 }
 
+/** 跳到一张卡：卡顶照常离可视区顶多少；为了让整张卡放进来，最少留多少（`scrollIntoPane`）。 */
+const REVEAL_TOP = 80;
+const REVEAL_TIGHT = 8;
+
 /**
  * 滚的是离它最近的那个纵向滚动的祖先（侧栏那一个滚动容器，`UnifiedSidebar`），不用 `scrollIntoView`——它会把每一层
  * 可滚的祖先都滚一遍。直接写 `scrollTop`，不用平滑滚动：平滑滚动靠逐帧推进，窗口不在前台时那几帧不来，实测停在
  * 原地（原型上量到的）。
  *
  * `onlyIfOff`：已经在那儿（差不到 1px，滚到底够不着的也算）就不写——`holdInPane` 每量一次都来一遍，没挪的时候别一直写。
+ *
+ * 卡顶照旧落在可视区顶下 80px（上面留一截，看得见它是哪一轮的）；**这样摆底边会出界、而整张卡放得下时，上面少留一点，让整张卡都在视野里**
+ * （上面最少留 8px）。~~一律顶下 80px~~：提议卡的按钮带上图标、「原文已变」单占一行以后（作者 11-05），套在一轮里的窄卡按钮折成两三行，
+ * 卡高了，跳过去以后最下面那一行按钮被切在可视区外面（e2e `reroll-follow.spec.ts`「胶囊 ✓ 之后跳到下一条」量的就是整张卡在不在里面）。
+ * 卡比可视区还高的，照旧顶下 80px。
  */
 function scrollIntoPane(element: HTMLElement, pane = scrollPaneOf(element), onlyIfOff = false) {
   if (pane === null) return;
-  const top = element.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
-  const target = Math.max(0, top - 80);
+  const box = element.getBoundingClientRect();
+  const top = box.top - pane.getBoundingClientRect().top + pane.scrollTop;
+  let want = top - REVEAL_TOP;
+  if (box.height + 2 * REVEAL_TIGHT <= pane.clientHeight) {
+    const bottomIn = top + box.height + REVEAL_TIGHT - pane.clientHeight;
+    if (bottomIn > want) want = Math.min(bottomIn, top - REVEAL_TIGHT);
+  }
+  const target = Math.max(0, want);
   if (onlyIfOff && Math.abs(Math.min(target, pane.scrollHeight - pane.clientHeight) - pane.scrollTop) < 1) return;
   pane.scrollTop = target;
 }

@@ -930,9 +930,9 @@ function beatPlace(beatId: string, work: WorkText): LivePlace | null {
  * 单子 order-fe-preview-lock 第 3 条那张表）：
  *
  * - 拆章 / 合章：判定比的是整份 `ChapterStructure`，里面有整章正文（`manuscriptStructure.ts` 的 `CHAPTER_ROW_KEYS`）——敲一个字就
- *   `drifted`，连「仍然应用」都不给（`changeList.ts` 的 `structureVerdict`）。
+ *   `drifted`，连「覆盖应用」都不给（`changeList.ts` 的 `structureVerdict`）。
  * - 拆节拍 / 合节拍：比的是那一章的 `BeatStructure`，里面是这一章每一拍的范围，而范围跟着打字挪（`session.tsx` 的 `setDraftText`）。同上。
- * - 改节拍范围：那一拍自己的范围跟着打字挪、提议里那两个数不挪，在那一拍前面 / 里面打字就「已经变过 · 范围」，只剩「仍然应用」，按下去
+ * - 改节拍范围：那一拍自己的范围跟着打字挪、提议里那两个数不挪，在那一拍前面 / 里面打字就「已经变过 · 范围」，只剩「覆盖应用」，按下去
  *   写的是对着打字之前的正文算的两个数（`assessBeatRange`）。
  * - 新添带范围的节拍：同一个毛病，提议里那两个数不跟着挪。挪过来的相邻那一拍压上去就「原文已变」（`assessBeatAdd`）；没压上更糟：「应用」
  *   还在，落下去的那一段已经不是提议那一段字。没定范围的不看正文，不锁。

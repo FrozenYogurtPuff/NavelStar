@@ -1309,24 +1309,24 @@ describe("预览拆章 / 合章 / 节拍范围这几类时正文先不能打字�
  * 第 3 条那张表左边那一格（「预览时在这一章正文打字，卡上还有没有『应用』」）**是量出来的，不是读出来的**：从会话那一头打一个字
  * （`setDraftText`，正文 `onTextChange` 调的就是它，节拍范围跟着挪也在它里面），再拿屏幕上那一份去判。打在这一章的最前面：后面每一拍都跟着挪。
  *
- * 「应用」= `ready`；「仍然应用」= `drifted` 还给采纳；「没有」= 一颗采纳的钮都没有（`ChangeListPanel` 那几支）。
+ * 「应用」= `ready`；「覆盖应用」= `drifted` 还给采纳；「没有」= 一颗采纳的钮都没有（`ChangeListPanel` 那几支）。
  */
 describe("第 3 条那张表：预览时在它动到的那一章最前面打一个字，卡上还剩什么", () => {
-  const button = (one: ChangeItemView): "应用" | "仍然应用" | "没有" => {
+  const button = (one: ChangeItemView): "应用" | "覆盖应用" | "没有" => {
     const verdict = assess(one, workTextOf(session().planWork, session().drafts));
     if (verdict.outcome === "ready") return "应用";
-    if (verdict.outcome === "drifted" && verdict.apply !== null) return "仍然应用";
+    if (verdict.outcome === "drifted" && verdict.apply !== null) return "覆盖应用";
     return "没有";
   };
 
-  const rows: readonly [string, () => ChangeItemView, string, "应用" | "仍然应用" | "没有", (() => void)?][] = [
+  const rows: readonly [string, () => ChangeItemView, string, "应用" | "覆盖应用" | "没有", (() => void)?][] = [
     ["拆章", splitChapterItem, "c3", "没有"],
     ["合章（打在第一章）", mergeChapterItem, "c4", "没有"],
     ["合章（打在第二章）", mergeChapterItem, "c5", "没有"],
     ["拆节拍", beatSplitItem, "c3", "没有"],
     ["合节拍", beatMergeItem, "c3", "没有"],
-    ["改节拍范围", () => beatRangeItem, "c3", "仍然应用"],
-    ["新添带范围的节拍（紧挨着前一拍：挪过来的那一拍压上去）", () => beatAddItem(), "c3", "仍然应用", clearB6],
+    ["改节拍范围", () => beatRangeItem, "c3", "覆盖应用"],
+    ["新添带范围的节拍（紧挨着前一拍：挪过来的那一拍压上去）", () => beatAddItem(), "c3", "覆盖应用", clearB6],
     ["新添没定范围的节拍", () => beatAddItem(null), "c3", "应用", clearB6],
     ["改章名", () => renameItem, "c3", "应用"],
     ["挪章", () => moveItem, "c3", "应用"],

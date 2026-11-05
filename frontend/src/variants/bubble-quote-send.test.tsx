@@ -11,7 +11,7 @@ import { VariantA } from "./VariantA";
  * 气泡引用块的发送那一半，走真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩（同 `live-panel-deck.test.tsx`），
  * 判据落在**真的出到线上的那一份** `forwardedProps.quote` 上（作者 10-11）：
  *
- * - 卡那一路——卡上「继续抽卡」写一句 / 不写字、「让 agent 按新原文重出」不写字直接发出去、live 面板上的「继续抽卡」、多选「继续抽卡」逐条
+ * - 卡那一路——卡上「继续抽卡」写一句 / 不写字、「使用新版重做」不写字直接发出去、live 面板上的「继续抽卡」、多选「继续抽卡」逐条
  *   （~~「在此基础上修改」、✎~~，作者 10-11 改名）：都带这一张卡，
  *   字是那张卡头上显示的那个标题（`data-card-title`）；
  * - 方向那一路——点 AI 给的方向、「其他：我自己说」：都带那一块方向（工具调用 id、几个标题连起来）；
@@ -56,7 +56,7 @@ const SETS: ChangeSetView[] = [
   { id: "s3", threadId: "chapter:c3", roundId: "r3", createdAt: "2026-09-06T00:00:00Z", status: "pending" },
 ];
 
-/** 三轮三条，互不重叠。`drifted`：第 2 条那一段在它提议之后被改过（「原文已变」，卡上才有「让 agent 按新原文重出」）。 */
+/** 三轮三条，互不重叠。`drifted`：第 2 条那一段在它提议之后被改过（「原文已变」，卡上才有「使用新版重做」）。 */
 function three(drifted = false): ChangeItemView[] {
   const was = chapterText.replace("外面仿得再像", "外面仿得再真");
   if (was === chapterText) throw new Error("fixture broken: 第 3 章里没有「外面仿得再像」");
@@ -240,12 +240,12 @@ describe("气泡引用块 · 卡那一路（都经 onRefine）", () => {
     await waitFor(() => expect(liveQuotes()).toEqual([`卡片：${title}`]));
   });
 
-  it("「让 agent 按新原文重出」不写字直接发出去：同样带这张卡", async () => {
+  it("「使用新版重做」不写字直接发出去：同样带这张卡", async () => {
     const calls = stub(three(true));
     open();
     await cardsShown();
 
-    fireEvent.click(await within(card("b")).findByRole("button", { name: "让 agent 按新原文重出" }));
+    fireEvent.click(await within(card("b")).findByRole("button", { name: "使用新版重做" }));
     await act(async () => undefined);
     // 卡头上那个标题先记下：发出去以后卡组翻到「正在生成」那一页（单子 order-fe-reroll-version-deck 第 4 条），那张卡的标题就不在屏幕上了。
     const quoted = cardQuote("b");

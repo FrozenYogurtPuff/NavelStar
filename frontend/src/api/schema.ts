@@ -2526,7 +2526,7 @@ export interface components {
              * Code
              * @description 没采纳成时是哪一种；采纳成了是 null。
              */
-            code: ("missing" | "other_thread" | "not_pending" | "not_on_backend" | "locked" | "readonly" | "migration_busy" | "package_switched" | "target_missing" | "ambiguous" | "unrecognised" | "stale" | "no_point" | "write_failed" | "record_failed") | null;
+            code: ("missing" | "other_thread" | "not_pending" | "not_on_backend" | "locked" | "readonly" | "migration_busy" | "package_switched" | "target_missing" | "ambiguous" | "unrecognised" | "stale" | "needs_author" | "no_point" | "write_failed" | "record_failed") | null;
             /**
              * Why
              * @description 没采纳成时给作者看的那一句；采纳成了是 null。
@@ -2539,7 +2539,7 @@ export interface components {
          * AdoptSeen
          * @description 作者按下「应用」那一刻卡上是哪一种（设计 2.2）：后端照它重判，取代前端的 `applyNow`。
          *
-         *     后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「仍然应用」），这里是 `ready` 就不写、回 `stale`；
+         *     后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「覆盖应用」），这里是 `ready` 就不写、回 `stale`；
          *     `ambiguous` 只在这里也是 `ambiguous`、带着作者指的第几处、而且那一章正文的指纹没变时，照那一处写。
          */
         AdoptSeen: {
@@ -2912,6 +2912,11 @@ export interface components {
             itemId: string;
             /** Why */
             why: string;
+            /**
+             * Code
+             * @description needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；回给模型的是后端那一句（`adopt.NEEDS_AUTHOR`），不看 why。
+             */
+            code?: "needs_author" | null;
         };
         /**
          * AiDecisionReport
