@@ -67,6 +67,16 @@ NEEDS_AUTHOR = "作者在提议之后改过这一处，要作者自己看过点�
 """给作者 / 模型看的那几句。`NEEDS_AUTHOR` 同 `contracts/no-overwrite.json` 的 `needsAuthor.why`（AI、替身替作者采纳时「原文已变」的那一句，作者 11-03 定 D-1）。`STALE` 同前端 `ChangeListPanel.tsx` 的 `STALE_SENTENCE`、`READONLY` 同 `lockView.ts` 的
 `GLOBAL_LOCK_PROPOSAL_TITLE`，卡上照旧说的就是这一句。"""
 
+
+def needs_author_why(kind: str | None) -> str:
+    """AI / 替身替作者按「应用」被挡下、前端那只手报 needs_author 时回给模型的那一句，按条目的类挑（CONTROL 11-06）：挪时间点那一类是
+    `timeline.INVERTED_NEEDS_AUTHOR`（会让在场区间颠倒、要作者确认）；别的类照旧 H1 那一句 `NEEDS_AUTHOR`。"""
+    if kind == "time.point.move":
+        from .timeline import INVERTED_NEEDS_AUTHOR
+
+        return INVERTED_NEEDS_AUTHOR
+    return NEEDS_AUTHOR
+
 TARGET_NOUNS: dict[str, str] = {
     "chapter.remove": "这一章", "beat.remove": "这个节拍", "time.point.remove": "这个时间点", "plan.node.remove": "这个计划节点",
     "relation.remove": "这条关系", "card.remove": "这张概念卡", "plan.node.ref.remove": "这一段对应正文",

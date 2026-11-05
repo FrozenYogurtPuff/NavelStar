@@ -48,7 +48,8 @@
       "line": "「{title}」的在场区间改成从「{start}」到「{end}」",
       "lineNote": "作者确认框上每一张会颠倒的卡说一句对调以后的样子（fe 用）：{title} 是卡的名字（同 cards[].title），{start} 是这张卡现在的退场时间那一个时间点的名字、{end} 是现在的登场时间那一个的名字——对调以后就是从 {start} 到 {end}。几张就几句，用「；」连（同 409 的 detail）。"
     },
-    "aiHand": "AI（decide_proposals）和全自动替身替作者按 time.point.move 的「应用」：一律不带 confirmInverted；收到 409 card_existence_inverts 就照 H1 报没成，code 是 needs_author（contracts/no-overwrite.json 的 needsAuthor / miss）。作者自己在卡上按「应用」时弹同一个确认。",
+    "aiHand": "AI（decide_proposals）和全自动替身替作者按 time.point.move 的「应用」：一律不带 confirmInverted；收到 409 card_existence_inverts 就照 H1 报没成，code 是 needs_author（contracts/no-overwrite.json 的 miss，路由、格子同那一份）。回给模型的那一句是 aiHandWhy，~~H1 的 needsAuthor.why（作者在提议之后改过这一处……「覆盖应用」）~~——挪时间点挡下它的不是这件事、卡上也没有「覆盖应用」（CONTROL 11-06）；别的类照旧 needsAuthor.why。作者自己在卡上按「应用」时弹同一个确认。",
+    "aiHandWhy": "挪这个时间点会让几张卡的在场区间颠倒（登场时间排到退场时间后面），要作者自己确认；这一条没有写进作品，留给作者",
     "application": {
       "kind": "timePointMove",
       "field": "swapped",

@@ -12,7 +12,7 @@ from typing import Any, get_args
 
 from fastapi.testclient import TestClient
 
-from backend import agent_tools, change_set, timeline
+from backend import adopt, agent_tools, change_set, timeline
 from backend.app import TimeNodeLocation, create_app
 from backend.change_set import get_item
 from backend.response_models import CardExistenceInvertedRefusal
@@ -110,3 +110,12 @@ def test_a_merge_proposal_carries_the_preview_cells_in_the_contract(seeded: Path
     assert set(preview) == set(MERGE["preview"]["keys"])
     assert preview["droppedTimePoints"], "样例书 c1、c2 钉的时间点不一样，得有一个会去掉"
     assert all(set(one) == set(MERGE["preview"]["droppedTimePoint"]) for one in preview["droppedTimePoints"])
+
+
+def test_the_sentence_the_ai_hand_gets_for_a_time_move_is_the_one_in_the_contract() -> None:
+    """AI / 替身替作者按 time.point.move 的「应用」被挡下、报 needs_author：回给模型的那一句等于合同 timeMove.aiHandWhy（按条目的类挑的那个函数真挑出来的）；
+    别的类照旧 no-overwrite.json 的 needsAuthor.why。"""
+    assert timeline.INVERTED_NEEDS_AUTHOR == TIME["aiHandWhy"]
+    assert adopt.needs_author_why("time.point.move") == TIME["aiHandWhy"]
+    h1 = json.loads((ROOT / "contracts" / "no-overwrite.json").read_text(encoding="utf-8"))["needsAuthor"]["why"]
+    assert adopt.needs_author_why("time.point.rename") == h1 and adopt.needs_author_why(None) == h1
