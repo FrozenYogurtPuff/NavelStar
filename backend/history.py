@@ -702,12 +702,16 @@ def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
         raise
     except (sqlite3.DatabaseError, OSError) as exc:
         raise InvalidSnapshotError(f"history snapshot is damaged: {version_id}") from exc
-    # This must complete before touching the authoritative database.
-    before = before_restore(package)
     db = package_db_path(package)
     replacement = db.with_name(f".{db.name}.{secrets.token_hex(8)}.tmp")
     try:
+        # 先把要还原的那一份拷进私有的临时文件，再存「还原前」那一份（EXP-BATCH2 单 6 · M7）。~~先 `before_restore` 再拷~~：存「还原前」那一下
+        # 照规矩清理（`create_version` → `_cleanup`），要还原的是 8–30 天前、不是那一天最晚的那一份（或 30 天以上、不是那一周最晚的），而且之后
+        # 没存过新的，清理当场把它删了，拷的时候 FileNotFoundError → 500，它也从列表里没了。~~清理豁免这一次还原的目标~~：清理规则就得多一种例外，
+        # 下一次清理照样删它；拷在前面，规则一条不改，照规矩该留的照留、该清的照清。
         shutil.copyfile(snapshot, replacement)
+        # This must complete before touching the authoritative database.
+        before = before_restore(package)
         # The snapshot is a VACUUM INTO file (rollback-journal mode). Switch it to WAL while it is
         # still private: requests arriving together right after the swap would otherwise race each
         # other to switch it, and the loser gets "database is locked" (`make_wal`).
