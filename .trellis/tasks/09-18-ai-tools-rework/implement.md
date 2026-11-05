@@ -3147,3 +3147,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：f6a2c2a gate-7 PASS（ruff 0 / mypy 0·231 / pytest 4468 / verify 304·7756 / e2e 597）。刀：H1 前端 7/7（11-05 同 sha 重打）、后端 6/6；RESTORE 5/5。
   - 合后：8000 WatchFiles 自己重载了（worker 18:25:55 起），OpenAPI 里有 `needs_author`；5174 发的 ChangeListPanel 里有「覆盖应用」；/work、5174/、5174/api/work 200。
   - 没做（交下一轮）：别的提示（「接在前几步后面」「有 N 处一样，指一处」「等同一处的前一步」）还和按钮同行；全自动替身判不了名单外的原文已变、不会告诉作者（fe 建议 auto-step 体加 needsAuthor）；删节拍撤回照新位置放回；卡上提前说撤不了（前端读墓碑 coveredText）。
+- **11-05 合入 `907e8c7`（be dd6af95 + merge main 1ac183c，单子 order-be-handoff-restore-import，EXP-BATCH2 单 6 · M6 / M7 / M8）**：作者 11-03 批，11-05 看过结论「合」。只动后端，不改表。
+  - M6 交接单卡在「正在写」：进程里记谁在写（`handoff_store._claims`，`start_writing` / `start_recording` 提交前占、收尾放）；读 / 改交接单之前 `_heal`：库里「正在写」、这个进程里没人占的回「待批准」，`lastError`「上次写的时候程序退出了，这一段没加入提议列表。」。批准后立刻停止：`/agent/chat` 回包换成 `_ClosingStreamingResponse`（生成器在自己的任务里跑，掐断就取消、在原 Context 里关、收尾放回待批准）；`dispatch` 薄壳，开场出错也放回。~~`start_writing` 挪进 settle_approval 的 try~~：那一段没有 await，停不进去，110 秒是生成器没人关。
+  - M7 还原自动存档：先把目标复制进私有临时文件再 `before_restore`，清理删掉目标也照样还原。
+  - M8 单本导入：挪走旧书之前照 `_check_books` 查 schema 比程序新 / 没有 work 行，422 带屏幕上的话，旧书逐字节不动。
+  - 门槛 @907e8c7 PASS（ruff 0 / mypy 0·232 / pytest 4475 / verify 304·7756 / e2e 597）；刀 7/7（K2 一律复位多红 20 条，同一后果）。
+  - 合后：8000 WatchFiles 认到 handoff_store / history / package_transfer 等改动，worker 20:28:38 重起；/work、5174/api/work 200。和 be-auto-stop f36202f 在 agent.py 冲突，be 并 main 解（STOP REMERGE）。
