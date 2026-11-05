@@ -13,7 +13,7 @@ import { disposeAllWorlds, proposeToolRounds, startSampleWorld, type World } fro
  *    → 采纳 → 书里 n6 挂到 n3 底下、时间换了 → 撤回 → 书里回到原样。
  * 2. 跨线连子树 + 改标题：原位小签「将挪到 北衙旧案 · 顶层」，绿影在北衙旧案那一块、说「连同 1 个子节点」；标题逐字 → 采纳 → 书里 n3、
  *    n4 都到了北衙旧案（子节点跟着换线）、n1 改了名 → 撤回 → 回到原样。
- * 3. 作者在提议之后又挪过那个节点：卡上「原文已变」照给采纳（「仍然应用」），落到提议那一处；采纳之后作者再挪一下 → 撤不回。
+ * 3. 作者在提议之后又挪过那个节点：卡上「原文已变」照给采纳（「覆盖应用」），落到提议那一处；采纳之后作者再挪一下 → 撤不回。
  *
  * 不拦网络（README 第 1 条）。样例书《巡夜录》：主线 = 1 沈砚入巡夜司（1.1 名册第三十七行、1.1.1 墨点是谁点的）、2 青绫私信（2.1 南市
  * 放火）、3 当众揭穿（时间：结案前夜）；北衙旧案 = 1 北衙抄档旧事、2 核心诡计 · 青绫辨伪。截图 `.tmp/plan-node-proposals/`。
@@ -234,7 +234,7 @@ test("作者在提议之后又挪过它：卡上「原文已变」照给采纳�
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const card = sidebar(page).locator('li[data-card-kind="plan.node.move"]');
   await expect(card.getByText("原文已变")).toBeVisible({ timeout: 60_000 });
-  await card.getByRole("button", { name: "仍然应用", exact: true }).click();
+  await card.getByRole("button", { name: "覆盖应用", exact: true }).click();
   await expect.poll(() => nodeOnDisk("n6")).toMatchObject({ lineId: "l1", parentId: "n3", position: 1 });
   await expect(card.getByRole("button", { name: "撤回", exact: true })).toBeVisible();
 

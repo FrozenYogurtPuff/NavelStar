@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type WheelEvent } from "react";
 import type { ChangeItemView } from "../api/writes";
 import type { VersionDrawing } from "../types";
-import { SideArrow } from "../ui";
+import { Chevron, Glyph, SideArrow } from "../ui";
 import { ChangeLine } from "./ChangeLine";
 import type { Round } from "./rounds";
 import { isLaterVersion, rootOf, type VersionVoice } from "./versionFamilies";
@@ -316,7 +316,8 @@ function Said({ text, live, open, onToggle }: { text: string; live: boolean; ope
         <span className="text-[11px] font-medium leading-5 text-[#8d8277]">AI 说</span>
         {live && <span role="status" aria-label="还在生成" data-version-voice-live="" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8b5716] motion-reduce:animate-none" />}
         {onToggle !== null && text.length > 60 && (
-          <button type="button" data-version-voice-toggle="" className="text-[11px] text-[#8b5716] underline-offset-2 hover:underline" onClick={onToggle}>
+          <button type="button" data-version-voice-toggle="" className="inline-flex items-center gap-0.5 text-[11px] text-[#8b5716] underline-offset-2 hover:underline" onClick={onToggle}>
+            <Chevron open={open} className="!h-[1em] !w-[1em]" />
             {open ? "收起" : "展开"}
           </button>
         )}
@@ -368,10 +369,13 @@ function DrawingPage({
               没抽出来：{why}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <button type="button" className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]" onClick={onRedraw}>
+              {/* 图标（作者 11-05）：再来一版是重试、丢掉是垃圾箱，同卡上「继续抽卡」「放弃」那两颗。 */}
+              <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]" onClick={onRedraw}>
+                <Glyph name="reroll" />
                 再抽一次
               </button>
-              <button type="button" className="rounded px-1 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e]" onClick={onDrop}>
+              <button type="button" className="inline-flex items-center gap-1 rounded px-1 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e]" onClick={onDrop}>
+                <Glyph name="trash" />
                 放弃这一页
               </button>
             </div>
@@ -399,7 +403,8 @@ export function VersionStub({ item, head }: { item: ChangeItemView; head: Change
       <span>
         版本 {item.versionNumber} 已经收进{ordinal === null ? "前面" : `第 ${ordinal} 轮`}那张卡
       </span>
-      <button type="button" data-version-show={item.id} className="text-[#8b5716] underline-offset-2 hover:underline" onClick={() => thread.showVersion(rootOf(item), item.id)}>
+      <button type="button" data-version-show={item.id} className="inline-flex items-center gap-1 text-[#8b5716] underline-offset-2 hover:underline" onClick={() => thread.showVersion(rootOf(item), item.id)}>
+        <Glyph name="jump" />
         看这一版
       </button>
     </div>

@@ -35,12 +35,14 @@ from backend.change_set import (
     update_status,
 )
 from backend.response_models import ChangeItemView
-from backend.storage import load_work
+from backend.storage import closed_after, load_work
 
 
 def _work_revision(package: Path) -> tuple[int, dict[str, object]]:
     work = load_work(package)
-    with sqlite3.connect(package / "work.sqlite3") as conn:
+    # 读完就关（`closed_after`）：~~`with sqlite3.connect(...)`~~ 只提交不关，连接活到循环 GC；GC 落在「拍书目录字节」和「比字节」之间，最后一条连接
+    # 一关、SQLite 删掉 -wal / -shm，前后字节就对不上（be-sec1 全量 pytest 偶发红过一次，CONTROL 11-03 定改）。
+    with closed_after(sqlite3.connect(package / "work.sqlite3")) as conn:
         revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
     return revision, work
 
@@ -349,9 +351,11 @@ def test_manuscript_paragraph_contract_matches_backend_splitter() -> None:
             {"replace_from": 1, "replace_to": 2, "head": "第一段现在的开头足够长，"},
             "替换后的正文。",
             "text.replace",
+            # 替换 / 删除第 N–M 段的另记这几段每一段的原文（`paragraph_texts`，作者 11-03 定 D-1）；插入那一种不记。
             {
                 "chapter_id": "c1", "anchor": "", "replace_from": 1,
                 "replace_to": 2, "head": "第一段现在的开头足够长，",
+                "paragraph_texts": ["第一段现在的开头足够长，后面继续。", "第二段现在的开头足够长，后面继续。"],
             },
         ),
         (
@@ -361,6 +365,7 @@ def test_manuscript_paragraph_contract_matches_backend_splitter() -> None:
             {
                 "chapter_id": "c1", "anchor": "", "delete_from": 2,
                 "delete_to": 3, "head": "第二段现在的开头足够长，",
+                "paragraph_texts": ["第二段现在的开头足够长，后面继续。", "第三段现在的开头足够长。"],
             },
         ),
     ],
@@ -426,9 +431,13 @@ def test_text_proposal_rejects_stale_or_out_of_range_paragraph_address_without_a
         replace_from=1, replace_to=2, head="旧的第一个前缀",
     )
     assert stale["error"] == "invalid_target"
+    # 开头对不上（段号挪了）也给这几段现在的全文（作者 11-03 定 D-1）：~~只说现在的开头、叫它先重读~~，AI 照抄那个开头再提一次，旧稿的改写就记到
+    # 另一段字上了。开头那半句不动（`writer.author_reason` 照它认）。
     assert stale["message"] == (
         "第 1 段现在开头是『第一段现在的开头足够长，』，"
-        "和你给的『旧的第一个前缀』不一样，先重读这一章"
+        "和你给的『旧的第一个前缀』不一样，没记。第 1–2 段现在是：\n"
+        "[1] 第一段现在的开头足够长，后面继续。\n[2] 第二段现在的开头足够长，后面继续。\n"
+        "照现在的这几段重写再提一次（段号、head 照上面的），或者先重读这一章"
     )
     assert len(list_items(seeded)) == before
 

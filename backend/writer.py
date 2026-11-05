@@ -36,6 +36,7 @@ from typing import Any
 from . import settings as _settings
 from .agent_tools import (
     PARAGRAPH_MARKER,
+    PARAGRAPH_TEXTS,
     TEXT_PROPOSAL_HEAD_LENGTH,
     TextAddress,
     _addressable_paragraphs,
@@ -483,6 +484,8 @@ def author_reason(message: str, *, written: bool) -> str:
 # - **改了**：没找到，第 N 段还在、和留底的还像（`SIMILAR_RATIO`；没留底的不比，当它改了）→ 按段号覆盖；
 # - **删了**：没找到也不像，或者这一章已经不到 N 段 → 插回原来的位置（第 N−1 段后面，段数不够就是章末），replace 也不删任何一段，后面的整体后移。
 # 第 a 段没动、是这一章不到 b 段了：换到最后一段为止（`SHORTENED_NOTE`，这一句是 be 照作者那几句的口气补的）。
+# 段号、head 都对得上的 replace_range 也拿整份留底逐段比第 a 到 b 段（`_changed_inside`，作者 11-03 定 D-1）：中间有一段改过，照「改了」那一支按段号
+# 覆盖、加 `CHANGED_NOTE`（说改过的第一段）。
 SIMILAR_RATIO = 0.5
 MOVED_NOTE = "原第 {old} 段现为第 {new} 段，请注意核对。"
 CHANGED_NOTE = "第 {old} 段此前已改动，请注意核对。"
@@ -549,13 +552,29 @@ def _placed(handoff: Handoff, paragraphs: Sequence[str]) -> tuple[Handoff, str]:
             DELETED_NOTE.format(old=old))
 
 
+def _changed_inside(handoff: Handoff, addressed: TextAddress) -> str:
+    """段号、`head` 都对得上的 replace_range：起草时留的底（`target_text`，第 a 到 b 段）逐段比现在的这几段（`addressed` 记下的原文那一格），
+    有一段不一样就是作者在起草之后改过它——照「改了」那一支（`CHANGED_NOTE`）按段号覆盖、理由末尾加那一句，说的是改过的第一段（作者 11-03 定
+    D-1）。~~开头对上就不比 `target_text`~~：作者只改了中间那一段、开头没动，正文模型照旧稿写的那几段就悄悄盖掉了他的字。没留底的老交接单、
+    插入那一种（不换掉哪一段）照旧不比。"""
+    now = addressed.target.get(PARAGRAPH_TEXTS)
+    if handoff.action != "replace_range" or handoff.target_text is None or not isinstance(now, list):
+        return ""
+    start = int(handoff.from_paragraph or 1)
+    pairs = list(zip(handoff.target_text, now, strict=False))
+    changed = next((start + at for at, (old, new) in enumerate(pairs) if old != new), None)
+    if changed is None and len(handoff.target_text) != len(now):
+        changed = start + len(pairs)
+    return "" if changed is None else CHANGED_NOTE.format(old=changed)
+
+
 def placed_on_book(package: str, thread_id: str, handoff: Handoff) -> tuple[Handoff, str] | dict[str, str]:
     """正文模型那一路的写在哪（作者批准、开写之前、记成提议、作者点「加入提议列表」）：对着现在的书（叠着这条对话里还没采纳的提议）放好的那一份交接单
     （段号、`head` 都是现在的；判成删了的 replace 换成 insert_after）和理由末尾那一句（对得上是原样、空串）。只管 insert_after / replace_range。章找不到抛
     `InvalidTarget`（同 `text_address`）；形状不对（没给 head、范围倒了……）回报错那一格。"""
     addressed = _text_address(package, thread_id, handoff)
     if not isinstance(addressed, dict):
-        return handoff, ""
+        return handoff, _changed_inside(handoff, addressed)
     if not _placeable(handoff):
         return addressed
     return _placed(handoff, _merged_paragraphs(package, thread_id, str(handoff.chapter_id)) or [])

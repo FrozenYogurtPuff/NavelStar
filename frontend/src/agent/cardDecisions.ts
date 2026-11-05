@@ -22,7 +22,7 @@ export type CardDecision =
     }
   /**
    * 「继续抽卡」（作者 2026-10-11：「改一改」和「在此基础上修改」合并成它）：`text` 是作者写的那句话，可以是空串——空串发
-   * `REROLL_DEFAULT`；`lead` 是「按新原文重出」那一句由头。
+   * `REROLL_DEFAULT`；`lead` 是「使用新版重做」那一句由头。
    */
   | { kind: "revise"; text: string; lead: string }
   | { kind: "undo" }
@@ -84,7 +84,7 @@ export type CardHands = {
 };
 
 /**
- * **批阅一条提议的唯一入口。** 卡上的「应用 / 仍然应用 / 放弃 / 继续抽卡 / 撤回 / 连同它依赖的那几条一起采纳」和
+ * **批阅一条提议的唯一入口。** 卡上的「应用 / 覆盖应用 / 放弃 / 继续抽卡 / 撤回 / 连同它依赖的那几条一起采纳」和
  * 胶囊上的「应用 / 放弃 / 继续抽卡 / 撤销」都调它。
  *
  * 它薄到只剩一个分派，是故意的：要守的不是这几行，是「两处调的是同一个函数」这件事本身
@@ -158,6 +158,12 @@ export type LiveDeckHandle = {
    * `lockOfItem`，一处判）。没锁是 `null`。
    */
   lockedTitle: string | null;
+  /**
+   * 这一条的「应用」就是卡上那颗「覆盖应用」（判成原文已变、照旧给了 `apply`）时是卡上那一句，别的时候 `null`（EXP-BATCH2 单 2 · H1 (c)）。替 AI 按的那只手
+   * （`aiDecisions.ts`）看到它就不按，报回去 `needs_author`——作者在提议之后改过这一处，要他自己看过点「覆盖应用」。作者在卡上、胶囊上按照旧。
+   * 早先写下的夹具不带它，就当不是。
+   */
+  needsAuthor?: string | null;
   /** 放弃这一条。`onEnd`（可选）：落定那一下回一次成没成（自动模式的替身放弃，`rejectForAi`）。胶囊、面板、卡上都不传，照旧。 */
   reject: ((onEnd?: (end: AdoptEnd) => void) => void) | null;
   revise: ((text: string) => void) | null;

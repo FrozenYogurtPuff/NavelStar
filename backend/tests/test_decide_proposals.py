@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 
 import backend.agent as agent_module
 from backend import ai_decisions
+from backend.adopt import NEEDS_AUTHOR
 from backend.app import create_app
 from backend.change_set import append_item, get_item, reject_if_pending, update_status
 from backend.storage import load_work
@@ -274,6 +275,32 @@ def test_a_miss_the_frontend_reports_comes_back_with_its_reason(
                                     "message": "没采纳成：卡上那一段对不上了"}
     item = get_item(seeded, item_id)
     assert item is not None and item["status"] == "pending"
+
+
+def test_a_drifted_miss_the_frontend_reports_comes_back_with_the_backend_sentence(
+    seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """前端那只手（名单外的类）对着「原文已变」没按「覆盖应用」，带 `code: needs_author` 报上来：回给模型的是后端那一句（作者 11-03 定 D-1），
+    不是前端写的那一句。认不出的 code 422。"""
+    item_id = _propose(seeded)
+    answered: list[Any] = []
+
+    def frontend(call: str) -> None:
+        response = client.post(f"/agent/threads/{THREAD}/decisions/{call}",
+                               json={"itemId": item_id, "why": "卡上写的别的话", "code": "needs_author"})
+        answered.append((response.status_code, response.json()))
+
+    worker = _when_waiting(frontend)
+    _say(client, monkeypatch, [[_decide((item_id, "adopt"))]])
+    worker.join(5)
+    assert answered == [(200, {"accepted": True})]
+    [result] = _results(seeded)
+    assert result["results"][0]["outcome"] == "not_adopted"
+    assert result["results"][0]["message"] == f"没采纳成：{NEEDS_AUTHOR}"
+    item = get_item(seeded, item_id)
+    assert item is not None and item["status"] == "pending"
+    bad = client.post(f"/agent/threads/{THREAD}/decisions/call-gone", json={"itemId": item_id, "why": "x", "code": "drifted"})
+    assert bad.status_code == 422
 
 
 def test_nobody_executing_within_the_wait_is_not_adopted(

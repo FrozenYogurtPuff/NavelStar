@@ -1,0 +1,21 @@
+{
+  "why": "AI 改稿不盖作者后来写的字（EXP-BATCH2 单 2 · H1，作者 11-03 定 D-1「照建议」）：前后端接这一单用的几样名字和形状。后端 test_no_overwrite_contract.py 钉住后端那几处等于这里，前端那一半照这里认。",
+  "paragraphTexts": {
+    "key": "paragraph_texts",
+    "on": "text.replace 里按段号定址的那两种：target 带 replace_from / replace_to，或 delete_from / delete_to。插入（after_paragraph）、抄原文当锚点（anchor）的老写法不带；这一格出现之前记下的老条目也不带。",
+    "shape": "字符串数组，第 from 到第 to 段（含两端）每一段一个、按先后，长度 = to - from + 1；每一段是整段原文，不带 read_chapter 行首的段号标记（[N] ），不带换行。",
+    "coordinates": "和同一条的 head、段号是同一套：记下那一刻 AI 看到的那一章（书 + 这条对话里排在它前面的待定提议）；同一家的新一版换算到不叠这一家的那一份上（agent_tools.family_free_target），段号、head、这一格一起换。head 就是这一格第一段的开头。",
+    "missing": "没有这一格（老条目、插入、锚点）：照旧只拿 head 认，不许崩。",
+    "judge": "采纳时（前端那一半）：要落进去的那一份正文里第 from 到第 to 段和这一格逐段比，有一段不一样就是「原文已变」（drifted），照旧带 apply（卡上保留「覆盖应用」），卡上写明第几段在提议之后改过（作者 11-03 定 D-1；~~对不上没有 apply~~：作者明说不做更严格的「不给应用」，needs_author 那一句本身就叫作者点「覆盖应用」）。「覆盖应用」落到哪几段（按这一格找回原来那几段的新位置、找不回照段号）：落点前端定。"
+  },
+  "needsAuthor": {
+    "code": "needs_author",
+    "why": "作者在提议之后改过这一处，要作者自己看过点「覆盖应用」",
+    "when": "AI（decide_proposals）和全自动替身替作者采纳时，判成「原文已变」（drifted）的一律不写，回这个 code 和这一句。作者自己在卡上按「覆盖应用」那一路照旧写。后端那一路是 POST /change-items/adopt 回包、adopt_items 结局里的 code / why；前端那只手（不在 adopt-on-backend.json 里的类）照下面 miss 那一格报。"
+  },
+  "miss": {
+    "route": "POST /agent/threads/{thread_id}/decisions/{call_id}",
+    "body": "{itemId, why, code}：code 可不带（null），带的话只认 needs_author。带 needs_author 时后端不看 why，回给模型的是 needsAuthor.why 那一句（why 照旧必填，填卡上那一句就行）。",
+    "code": "needs_author"
+  }
+}

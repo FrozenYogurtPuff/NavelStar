@@ -28,7 +28,7 @@ const contract = JSON.parse(casesRaw) as Contract;
 /** 已经搬到后端的类：两边共读的那份名单（`contracts/adopt-on-backend.json`，后端登记表的键等于它）。 */
 const MOVED = (JSON.parse(movedRaw) as { kinds: string[] }).kinds;
 
-/** 采纳不了的那几种（`ChangeVerdict` 里不给「应用」、也不给「仍然应用」的）。 */
+/** 采纳不了的那几种（`ChangeVerdict` 里不给「应用」、也不给「覆盖应用」的）。 */
 const REFUSED = new Set(["missing", "ambiguous", "unrecognised"]);
 
 describe("采纳对拍的覆盖（contracts/adopt-cases.json）", () => {

@@ -63,7 +63,8 @@ AMBIGUOUS = "同一处有几处一样的字，要作者在卡上选是哪一处"
 UNRECOGNISED = "这一条提议的内容认不出来，没法采纳"
 NO_POINT = "「应用变更前」那个历史点没存上，这一条没有写进作品"
 WRITE_FAILED = "写进作品那一步没成，书没动"
-"""给作者 / 模型看的那几句。`STALE` 同前端 `ChangeListPanel.tsx` 的 `STALE_SENTENCE`、`READONLY` 同 `lockView.ts` 的
+NEEDS_AUTHOR = "作者在提议之后改过这一处，要作者自己看过点「覆盖应用」"
+"""给作者 / 模型看的那几句。`NEEDS_AUTHOR` 同 `contracts/no-overwrite.json` 的 `needsAuthor.why`（AI、替身替作者采纳时「原文已变」的那一句，作者 11-03 定 D-1）。`STALE` 同前端 `ChangeListPanel.tsx` 的 `STALE_SENTENCE`、`READONLY` 同 `lockView.ts` 的
 `GLOBAL_LOCK_PROPOSAL_TITLE`，卡上照旧说的就是这一句。"""
 
 TARGET_NOUNS: dict[str, str] = {
@@ -177,14 +178,14 @@ ADOPT_KINDS: dict[str, AdoptKind] = {
 
 @dataclass
 class AdoptOne:
-    """一条的结局。`public()` 是 HTTP 回包里那一条（`AdoptResult`）；`drifted`、`impact` 只给进程里那两路（回给模型的那一句）。"""
+    """一条的结局。`public()` 是 HTTP 回包里那一条（`AdoptResult`）；`impact` 只给进程里那两路（回给模型的那一句）。~~`drifted`~~：作者 11-03 定 D-1 起
+    那两路不写「原文已变」的（`_writes`），回给模型的那一句不用再说「照现在的原文写了」。"""
 
     item_id: str
     outcome: Literal["adopted", "refused"]
     code: str | None = None
     why: str | None = None
     item: dict[str, Any] | None = None
-    drifted: bool = False
     impact: dict[str, int] = field(default_factory=dict)
 
     def public(self) -> dict[str, Any]:
@@ -336,8 +337,10 @@ def _writes(verdict: Mapping[str, Any], seen: Mapping[str, Any] | None, by: By, 
     """判定 + 按下那一刻看到的 → 写不写（设计 2.2 那张表）。回（写不写，没写时的 code，那一句）。
 
     - 后端此刻判成 `ready`：写。
-    - `drifted`：AI 和替身照写（同现在替 AI 按的那只手，CONTROL 11-01 定第 5 条）；作者按的那一路只在按下那一刻也是 `drifted` 时写（对着「原文
-      已变」按的「仍然应用」），按下那一刻是 `ready` 就回 `stale`。
+    - `drifted`：作者按的那一路只在按下那一刻也是 `drifted` 时写（对着「原文已变」按的「覆盖应用」），按下那一刻是 `ready` 就回 `stale`。
+      AI 和替身**不写**，回 `needs_author`（`NEEDS_AUTHOR`）：作者 11-03 定 D-1：AI 和替身替作者采纳时，「原文已变」的一律不写，回给作者。
+      ~~AI 和替身照写（同现在替 AI 按的那只手，CONTROL 11-01 定第 5 条）~~：作者在提议之后改过的那几格，被 AI 一句「已采纳」悄悄盖掉了。
+      两条路都由这一道挡（`test_adopt.py` 的模块探针钉着），不在 `decide_proposals`、`auto_step` 各写一份。
     - `ambiguous`：不写。作者在卡上选了第几处（`seen.occurrence` + `textHash`）照那一处写的那一支，跟正文两类一起在第 4 批接上——第 1 批的类
       判不出 `ambiguous`。
     - 别的：不写，说为什么。
@@ -347,7 +350,7 @@ def _writes(verdict: Mapping[str, Any], seen: Mapping[str, Any] | None, by: By, 
         return True, None, None
     if outcome == "drifted":
         if by != "author":
-            return True, None, None
+            return False, "needs_author", NEEDS_AUTHOR
         seen_outcome = "ready" if seen is None else seen.get("outcome", "ready")
         return (True, None, None) if seen_outcome == "drifted" else (False, "stale", STALE)
     if outcome == "ambiguous":
@@ -421,7 +424,6 @@ def adopt_items(
                 one.code, one.why = code, why
                 break
             apply = verdict["apply"]
-            one.drifted = verdict["outcome"] == "drifted"
             if not session_done:
                 _session_point(package)
                 session_done = True

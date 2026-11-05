@@ -930,7 +930,7 @@ describe("目录里点一行 = 进这条对话（2026-09-16）", () => {
     await waitFor(() =>
       expect(within(sidebar()).getAllByRole("button", { name: "放弃" }).length).toBeGreaterThan(0),
     );
-    expect(within(sidebar()).getAllByRole("button", { name: /^(应用|仍然应用)$/ }).length).toBeGreaterThan(0);
+    expect(within(sidebar()).getAllByRole("button", { name: /^(应用|覆盖应用)$/ }).length).toBeGreaterThan(0);
   });
 });
 

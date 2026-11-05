@@ -356,6 +356,48 @@ const drawnGlyphs: Record<string, ReactNode> = {
     </svg>
   ),
   /*
+   * 「放弃」（提议卡上那一颗、live 胶囊上那一颗和多选那一颗；作者 11-05：「放弃加上垃圾箱icon」）。~~胶囊上是字符 `✕`~~。画的是各家
+   * 「删除」那只垃圾桶：一道桶盖、盖上一个提手、往下略收的桶身、桶身里两道竖纹。和同一排的「继续抽卡」（`reroll`，一整个环）、「撤销」
+   * （`undo`，往左的钩）一眼分得开。描边、`currentColor`、`1em` 见方，粗细同 `reroll`（1.4）。
+   */
+  trash: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="trash" className="h-[1em] w-[1em]">
+      <path d="M2.8 4.4h10.4" />
+      <path d="M6.2 4.4V3.1a.9.9 0 0 1 .9-.9h1.8a.9.9 0 0 1 .9.9v1.3" />
+      <path d="M4.3 4.4l.7 8.5a1.1 1.1 0 0 0 1.1 1h3.8a1.1 1.1 0 0 0 1.1-1l.7-8.5" />
+      <path d="M6.7 6.9v4.4M9.3 6.9v4.4" />
+    </svg>
+  ),
+  /*
+   * 「看那一版」「看这一版」（提议卡上被替掉的那一条、版本卡组里收进前面那张卡的那一版；作者 11-05：「检查这个类似的按钮，没有加icon的……也添加
+   * 对应的icon」）：去别处看那一处，同卡头右上角那颗 ↗（「在正文里看这一处」，那一颗是字符 `arrow`）。这里画：字符会进按钮的 `textContent`，
+   * 按字找按钮的地方就多一个字。一道斜线、右上角一个直角。描边、`currentColor`、`1em` 见方，粗细同 `reroll`（1.4）。
+   */
+  jump: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="jump" className="h-[1em] w-[1em]">
+      <path d="M4.6 11.4 11.2 4.8" />
+      <path d="M6.2 4.6h5.2v5.2" />
+    </svg>
+  ),
+  /*
+   * 协作栏 live 那张卡上「多选」「全选」那两颗（`variants/LiveProgressCard.tsx`；作者 11-05 同上）。「多选」是一个勾上的方框（打开以后每一行前面
+   * 出一个选择框）；「全选」是两个叠着的勾选框。~~全选用 ✓✓（`checkAll`）~~：那一颗在胶囊上是「连同前面的一起同意」，借来作全选，作者会以为
+   * 点下去就采纳了。描边、`currentColor`、`1em` 见方，粗细同 `reroll`（1.4）。
+   */
+  checkbox: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="checkbox" className="h-[1em] w-[1em]">
+      <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="2" />
+      <path d="M5.3 8.2l1.9 1.9 3.6-4.1" />
+    </svg>
+  ),
+  checkboxAll: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="checkbox-all" className="h-[1em] w-[1em]">
+      <path d="M5.4 2.4h6.6a1.6 1.6 0 0 1 1.6 1.6v6.6" />
+      <rect x="2.4" y="5" width="8.6" height="8.6" rx="1.6" />
+      <path d="M4.6 9.4l1.6 1.6 2.9-3.3" />
+    </svg>
+  ),
+  /*
    * 协作栏和中间那一块之间那条线上的「交换」（`variants/ResizeHandle.tsx` 的 `CollabBoundary`；作者 2026-10-01：「中部再添加一个交换icon
    * 按钮」）。上一道往右、下一道往左，⇄。字符 ⇄ 在不同字体里箭头大小、两道的间距差得远，有的字体里两道挤成一团；画：描边、
    * `currentColor`、`1em` 见方，粗细同 `floatWindow`（1.4）。
