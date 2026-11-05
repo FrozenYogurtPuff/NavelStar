@@ -1,15 +1,18 @@
 /**
- * 正文编辑区（`PlainTextManuscript`）里「第几个字」的那一套口径：DOM 里的一个点 ⇄ 正文那串字里的偏移。
+ * 正文编辑区（`PlainTextManuscript`）里「第几个字」的那一套口径：DOM 里的一个点 ⇄ 正文那串字里的偏移，**和存下去的那串字本身**（`editorText`）。
  *
- * **只有一套，跟存下去的字同一个规矩**：存的字是 `innerText`（`normalizeEditorText`），偏移就按 `innerText` 的规矩数——块（`<div>`、`<p>`）
- * 前后要的换行、`<br>` 的那个换行都算进去（HTML 规范「rendered text collection steps」那一段：块前后各要 1 个换行、`<p>` 要 2 个，连着的几处合成
- * 最多的那一个数，开头、末尾的不算）。
+ * **只有一套**：存的字（`normalizeEditorText`）和偏移是同一份 layout 数出来的。数法照 `innerText` 那一套——块（`<div>`、`<p>`）前后要的换行、`<br>`
+ * 的那个换行都算进去（HTML 规范「rendered text collection steps」那一段：块前后各要 1 个换行、`<p>` 要 2 个，连着的几处合成最多的那一个数，开头、末尾
+ * 的不算），**只差一处：照屏幕上的样子**（单子 order-fe-editor-r 第一条）。紧跟在一处强制换行（`<br>`、`pre-wrap` 里字里的 `\n`）后面的块边界，那几个
+ * 「要换行」少算一个：那一行已经被它换掉了，块边界在屏幕上不再多出一行。Chromium 回车造出来的空行是 `<div><br></div>`，`innerText` 在那里数 3 个换行
+ * （块前 1 + `<br>` 1 + 块后 1），屏幕上只空一行——~~存字取 `innerText`~~：章末回车两次再打字存成 `\n\n\n新的一段`、带空行的字每粘一次多一个，刷新以后
+ * 屏幕上空两行（exp 11-04 R1）。现在那里数 2 个，同重铺以后的样子（`renderEditorText` 铺 `\n\n` 也是空一行）。
  *
  * ~~`Range#toString()` 数偏移~~（「和回车包的 `<div>` 无关」）：它只数文本节点，块和块之间一个字都不算；Chromium 每按一次回车把新的一段包进
  * 一个 `<div>`，`innerText` 在那里多一个换行，这一次打开里按过几次回车，后面的偏移就少算几格——引给 AI 的「当前选区」、工具栏「粘贴」、
  * 查找高亮、节拍范围全跟着偏（exp 11-03 在真 Chromium 里复跑过：打三段，选「丑寅」，引用栏是「段子」）。
  *
- * jsdom 没有 `innerText`（存的字退回 `textContent`，块和块之间同样一个字不算），那里照 `textContent` 数，两边照样是同一个口径。
+ * jsdom 没有 `innerText`、也不排版：那里只数文本节点（存的字同 `textContent`，块和块之间一个字不算），存字和偏移照样是同一个口径。
  *
  * 段距、缩进那两种占位（`data-paragraph-gap` / `data-paragraph-indent`）不含字，一个字都不算。
  */
@@ -31,6 +34,8 @@ type Layout = {
   readonly innerEnd: ReadonlyMap<Node, number>;
   readonly outerStart: ReadonlyMap<Node, number>;
   readonly length: number;
+  /** 正文那串字（存下去的就是它，`editorText`）。`text.length === length`。 */
+  readonly text: string;
 };
 
 const isSpacer = (element: Element): boolean =>
@@ -85,11 +90,14 @@ function buildLayout(root: HTMLElement): Layout {
   root.childNodes.forEach(visit);
   innerEnd.set(root, items.length);
 
-  // 连着的几处「要换行」合成一处（最多的那个数），开头、末尾的不算；空的文本节点不隔开它们。
+  // 连着的几处「要换行」合成一处（最多的那个数），开头、末尾的不算；空的文本节点不隔开它们。紧跟在一处强制换行（`<br>`、字里的 `\n`）后面的那一处
+  // 少算一个：那一行已经由它换掉了（见文件头「屏幕上的样子」）。
   const gaps = new Array<number>(items.length + 1);
+  const pieces: string[] = [];
   let at = 0;
   let pending = 0;
   let started = false;
+  let afterForcedBreak = false;
   items.forEach((item, index) => {
     if (item.kind === "required") {
       gaps[index] = at;
@@ -101,18 +109,25 @@ function buildLayout(root: HTMLElement): Layout {
       gaps[index] = -1;
       return;
     }
-    if (started) at += pending;
+    if (started) {
+      const breaks = afterForcedBreak ? Math.max(0, pending - 1) : pending;
+      if (breaks > 0) pieces.push("\n".repeat(breaks));
+      at += breaks;
+    }
     pending = 0;
     started = true;
     gaps[index] = at;
     at += length;
+    const text = item.kind === "br" ? "\n" : item.node.data;
+    pieces.push(text);
+    afterForcedBreak = text.endsWith("\n");
   });
   gaps[items.length] = at;
   // 空文本节点前面那个间隙 = 它后面那个（它一个字不占）。
   for (let index = items.length - 1; index >= 0; index -= 1) {
     if (gaps[index] === -1) gaps[index] = gaps[index + 1];
   }
-  return { gaps, items, textAt, innerStart, innerEnd, outerStart, length: at };
+  return { gaps, items, textAt, innerStart, innerEnd, outerStart, length: at, text: pieces.join("") };
 }
 
 const layouts = new WeakMap<HTMLElement, { observer: MutationObserver | null; layout: Layout | null }>();
@@ -139,7 +154,12 @@ function layoutOf(root: HTMLElement): Layout {
   return entry.layout;
 }
 
-/** 正文那串字有多长（同 `normalizeEditorText(root).length`）。 */
+/** 正文那串字（`PlainTextManuscript` 的 `normalizeEditorText` 存的就是它）：和下面几个偏移换算是同一份 layout 数出来的。 */
+export function editorText(root: HTMLElement): string {
+  return layoutOf(root).text;
+}
+
+/** 正文那串字有多长（同 `editorText(root).length`）。 */
 export function editorTextLength(root: HTMLElement): number {
   return layoutOf(root).length;
 }
