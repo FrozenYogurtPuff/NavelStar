@@ -5,8 +5,8 @@
 
 - 一（T4）：拆 c3（b6 挪走）后，整章引用盖住两半、「从 b6 到章尾」不反、只盖它原来盖的那些字；合 c2 + c3（保留 c3）后，原来整个 c2、整个 c3 的
   两条引用只盖原来那一章那一截。
-- 二（T6）：k3、rel1 在场 t1 → t3，把 t1 挪到 sf3 最后（t5 后面）：问出来是这两张；不确认 409、书逐行不变；只确认一张也 409；全确认才挪。不会颠倒
-  的直接挪。AI 那只手（扮前端：不带确认去挪，拿 409 报 needs_author）——不挪，回给模型的是 needs_author 那一句。
+- 二（T6）：k3、rel1 在场 t1 → t3，把 t1 挪到 sf3 最后（t5 后面）：问出来是这两张；不确认 409（那一句说清确认后对调成什么样）、书逐行不变；只确认
+  一张也 409；全确认才挪，那两张登场 / 退场对调、不再颠倒、原样再存一次区间能存（作者 11-05 定 ③ 起止对调）。不会颠倒的直接挪。AI 那只手（扮前端：不带确认去挪，拿 409 报 needs_author）——不挪，回给模型的是 needs_author 那一句。
 - 三（P3）：合 c1 + c2（保留 c1）：交界是两段、c2 的章纲接在 c1 后面、提议的预览说出会去掉 t2、写进书的那一份和预览一样；左边本来以换行结尾的不多补。
 """
 from __future__ import annotations
@@ -141,12 +141,14 @@ def test_a_move_that_would_invert_existence_is_named_and_refused_until_confirmed
     assert asked.status_code == 200, asked.text
     assert asked.json() == {"invertedCards": expected}
     book = _dump(seeded)
+    times = {one["id"]: one["title"] for one in _work(client)["timeNodes"]}
     # 不确认：409、书一行不动（变异点：挪时间点不查颠倒，这里 200、t1 挪过去了）。
     refused = client.put("/time-nodes/t1/location", json=INVERTING)
     assert refused.status_code == 409, refused.text
+    swapped = "；".join(f"「{card['title']}」的在场区间改成从「{times['t3']}」到「{times['t1']}」" for card in expected)
     assert refused.json() == {
         "error": "card_existence_inverts",
-        "detail": f"挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：「青绫纸」、「{expected[1]['title']}」。要挪先确认。",
+        "detail": f"挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：「青绫纸」、「{expected[1]['title']}」。要挪先确认；确认后{swapped}。",
         "cards": expected,
     }
     assert _dump(seeded) == book
@@ -157,8 +159,16 @@ def test_a_move_that_would_invert_existence_is_named_and_refused_until_confirmed
     # 全确认：挪了。
     confirmed = client.put("/time-nodes/t1/location", json={**INVERTING, "confirmInverted": ["k3", "rel1"]})
     assert confirmed.status_code == 200, confirmed.text
-    t1 = next(one for one in _work(client)["timeNodes"] if one["id"] == "t1")
+    work = _work(client)
+    t1 = next(one for one in work["timeNodes"] if one["id"] == "t1")
     assert (t1["parentId"], t1["position"]) == ("sf3", 3)
+    # 确认以后那两张登场 / 退场对调：从 t3 到 t1，不再颠倒（变异点：确认后不对调，这里还是 t1 → t3）。
+    bounds = {card["id"]: (card["existsFrom"], card["existsUntil"]) for card in [*work["concepts"], *work["relations"]] if card["id"] in {"k3", "rel1"}}
+    assert bounds == {"k3": ("t3", "t1"), "rel1": ("t3", "t1")}
+    # 原样再存一次区间能存（原来颠倒的时候这里 422「start must not follow its end」）。
+    for kind, card_id in (("concept", "k3"), ("relation", "rel1")):
+        again = client.patch(f"/cards/{kind}/{card_id}/existence", json={"existsFrom": "t3", "existsUntil": "t1"})
+        assert again.status_code == 200, again.text
 
 
 def test_a_move_that_inverts_nothing_goes_straight_through(seeded: Path, client: TestClient) -> None:

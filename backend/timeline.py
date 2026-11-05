@@ -52,19 +52,30 @@ class TimeNodeConstraintError(PackageError):
 
 
 # 挪时间点会让设定卡的在场区间颠倒（EXP-BATCH3 单 10 · T6）：409 `card_existence_inverts` 的那一句（{names} 是那几张卡，屏幕上的名字）。
-INVERTED_DETAIL = "挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：{names}。要挪先确认。"
-# 作者确认以后那几张卡的在场区间怎么办：作者还没定（CONTROL 11-05 去问，选项见合同 `timeMove.afterConfirm.options`），定了改这一格、合同跟着改。
-# ~~照 `card_existence_impact` 那一套确认了就照写~~：那一套不动区间，照做以后仍然颠倒（卡任何时刻都不出场、原样再存被拒），单子要停下来问。
-INVERTED_AFTER_CONFIRM = "undecided"
+# {swaps} 是确认以后每一张卡对调成什么样（`SWAP_LINE` 一张一句、用「；」连）。
+INVERTED_DETAIL = "挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：{names}。要挪先确认；确认后{swaps}。"
+SWAP_LINE = "「{title}」的在场区间改成从「{start}」到「{end}」"
+# 作者确认以后那几张卡的在场区间怎么办：作者 11-05 定 ③ 起止对调（合同 `timeMove.afterConfirm`）——登场时间换成原来的退场时间、退场时间换成原来的
+# 登场时间，挪完以后不再颠倒、原样再存能存。~~照 `card_existence_impact` 那一套确认了就照写~~：那一套不动区间，照做以后仍然颠倒（卡任何时刻
+# 都不出场、原样再存被拒），单子停下来问了。
+INVERTED_AFTER_CONFIRM = "swap"
 
 
 class CardExistenceInverted(PackageError):
     """挪这个时间点会让几张卡的在场区间颠倒（登场时间排到退场时间后面），作者没确认它们（`confirm_inverted` 没盖住）：书不动，接口回 409
     `card_existence_inverts`，带那几张卡（`cards`：`[{kind, id, title}]`）。"""
 
-    def __init__(self, cards: list[dict[str, str]]) -> None:
-        super().__init__(INVERTED_DETAIL.format(names="、".join(f"「{card['title']}」" for card in cards)))
-        self.cards = cards
+    def __init__(self, cards: list[dict[str, Any]]) -> None:
+        super().__init__(INVERTED_DETAIL.format(
+            names="、".join(f"「{card['title']}」" for card in cards),
+            swaps="；".join(SWAP_LINE.format(title=card["title"], start=card["untilTitle"], end=card["fromTitle"]) for card in cards),
+        ))
+        self.cards = [_public(card) for card in cards]
+
+
+def _public(card: dict[str, Any]) -> dict[str, str]:
+    """给接口的那一份（`InvertedCard`）：`{kind, id, title}`。"""
+    return {"kind": card["kind"], "id": card["id"], "title": card["title"]}
 
 
 class TimeNodeRegroupMismatch(PackageError):
@@ -219,14 +230,16 @@ def _bounded_cards(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return cards
 
 
-def _inverted(conn: sqlite3.Connection, before: dict[str, int]) -> list[dict[str, str]]:
-    """照库里现在的先后，登场时间排到退场时间后面、`before`（挪之前那一份先后）里不是这样的那几张卡：`[{kind, id, title}]`。"""
+def _inverted(conn: sqlite3.Connection, before: dict[str, int]) -> list[dict[str, Any]]:
+    """照库里现在的先后，登场时间排到退场时间后面、`before`（挪之前那一份先后）里不是这样的那几张卡：`{kind, id, title, from, until,
+    fromTitle, untilTitle}`（后两格是那两个时间点屏幕上的名字，说对调成什么样用；给接口的那一份见 `_public`）。"""
     after = _ranks(conn)
+    titles = {row["id"]: row["title"] for row in conn.execute("SELECT id, title FROM time_node")}
 
     def inverted(ranks: dict[str, int], card: dict[str, Any]) -> bool:
         return card["from"] in ranks and card["until"] in ranks and ranks[card["from"]] > ranks[card["until"]]
 
-    return [{"kind": card["kind"], "id": card["id"], "title": card["title"]}
+    return [{**card, "fromTitle": titles.get(card["from"], ""), "untilTitle": titles.get(card["until"], "")}
             for card in _bounded_cards(conn) if inverted(after, card) and not inverted(before, card)]
 
 
@@ -269,16 +282,18 @@ def location_impact(
         try:
             before = _ranks(conn)
             _apply_location(conn, node_id, parent_id, ordered_sibling_ids)
-            return {"invertedCards": _inverted(conn, before)}
+            return {"invertedCards": [_public(card) for card in _inverted(conn, before)]}
         finally:
             conn.rollback()
 
 
-def _settle_inverted(conn: sqlite3.Connection, cards: list[dict[str, str]]) -> None:
-    """作者确认了挪、那几张卡的在场区间怎么办（`INVERTED_AFTER_CONFIRM`）。作者还没定（`undecided`）：先不动，留着颠倒——定了照那一种改这里，
-    合同 `timeMove.afterConfirm` 跟着。"""
-    if INVERTED_AFTER_CONFIRM != "undecided":
-        raise NotImplementedError(f"在场区间颠倒以后的处理还没接上：{INVERTED_AFTER_CONFIRM}")
+def _settle_inverted(conn: sqlite3.Connection, cards: list[dict[str, Any]]) -> None:
+    """作者确认了挪：那几张卡的登场、退场对调（`INVERTED_AFTER_CONFIRM` = swap，作者 11-05 定），挪完以后不再颠倒。同一个写事务里，挪不成就一起回滚。"""
+    if INVERTED_AFTER_CONFIRM != "swap":
+        raise NotImplementedError(f"在场区间颠倒以后的处理没接上：{INVERTED_AFTER_CONFIRM}")
+    for card in cards:
+        table = "concept" if card["kind"] == "concept" else "relation"
+        conn.execute(f"UPDATE {table} SET exists_from=?, exists_until=? WHERE id=?", (card["until"], card["from"], card["id"]))
 
 
 def relocate_time_node(

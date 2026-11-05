@@ -33,18 +33,20 @@
         "detail",
         "cards"
       ],
-      "detail": "挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：{names}。要挪先确认。",
-      "detailNote": "{names} 是那几张卡的名字，每张「」括起来、用「、」连。cards 的格子同 impact.card。"
+      "detail": "挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：{names}。要挪先确认；确认后{swaps}。",
+      "detailNote": "{names} 是那几张卡的名字，每张「」括起来、用「、」连；{swaps} 是确认以后每一张对调成什么样，一张一句（afterConfirm.line）、用「；」连。cards 的格子同 impact.card。"
     },
     "afterConfirm": {
-      "value": "undecided",
+      "value": "swap",
       "options": [
         "keep",
         "clear_moved_end",
         "swap",
         "refuse"
       ],
-      "optionsNote": "keep：区间不动（留着颠倒，作者自己去改卡）；clear_moved_end：挪的是哪一头的点就清掉那一头；swap：登场、退场对调；refuse：不给确认，有会颠倒的卡就拒挪。作者还没定（CONTROL 11-05 去问），定了这一格改成那一种，后端 timeline.INVERTED_AFTER_CONFIRM 跟着。"
+      "optionsNote": "作者 11-05 定 swap（③ 起止对调）：确认以后那几张卡的登场时间换成原来的退场时间、退场时间换成原来的登场时间，挪完以后不再颠倒、原样再存一次区间能存。另外三种是当时问作者时列的：keep 区间不动、clear_moved_end 清掉挪的那一头、refuse 不给确认。",
+      "line": "「{title}」的在场区间改成从「{start}」到「{end}」",
+      "lineNote": "作者确认框上每一张会颠倒的卡说一句对调以后的样子（fe 用）：{title} 是卡的名字（同 cards[].title），{start} 是这张卡现在的退场时间那一个时间点的名字、{end} 是现在的登场时间那一个的名字——对调以后就是从 {start} 到 {end}。几张就几句，用「；」连（同 409 的 detail）。"
     },
     "aiHand": "AI（decide_proposals）和全自动替身替作者按 time.point.move 的「应用」：一律不带 confirmInverted；收到 409 card_existence_inverts 就照 H1 报没成，code 是 needs_author（contracts/no-overwrite.json 的 needsAuthor / miss）。作者自己在卡上按「应用」时弹同一个确认。"
   },

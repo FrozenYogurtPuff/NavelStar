@@ -60,14 +60,17 @@ def test_the_move_takes_the_confirm_field_and_refuses_with_the_shape_in_the_cont
     assert set(schema["properties"]) == set(refusal["fields"])
     assert get_args(CardExistenceInvertedRefusal.model_fields["error"].annotation) == (refusal["error"],)
     assert timeline.INVERTED_DETAIL == refusal["detail"]
-    exc = timeline.CardExistenceInverted([{"kind": "concept", "id": "k1", "title": "青绫纸"}])
-    assert str(exc) == refusal["detail"].format(names="「青绫纸」")
+    assert timeline.SWAP_LINE == TIME["afterConfirm"]["line"]
+    exc = timeline.CardExistenceInverted([{"kind": "concept", "id": "k3", "title": "青绫纸", "fromTitle": "甲", "untilTitle": "乙"}])
+    swaps = TIME["afterConfirm"]["line"].format(title="青绫纸", start="乙", end="甲")
+    assert str(exc) == refusal["detail"].format(names="「青绫纸」", swaps=swaps)
+    assert exc.cards == [{"kind": "concept", "id": "k3", "title": "青绫纸"}]
 
 
 def test_what_happens_after_the_confirm_is_the_one_in_the_contract() -> None:
     after = TIME["afterConfirm"]
     assert timeline.INVERTED_AFTER_CONFIRM == after["value"]
-    assert after["value"] in [*after["options"], "undecided"]
+    assert after["value"] in after["options"]
 
 
 def test_a_real_merge_joins_text_and_outlines_with_the_joiners_in_the_contract(seeded: Path) -> None:
