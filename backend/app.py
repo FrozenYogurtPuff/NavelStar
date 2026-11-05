@@ -1295,7 +1295,7 @@ class ChangePayloadBody(StrictRequest):
 class AdoptSeen(StrictRequest):
     """作者按下「应用」那一刻卡上是哪一种（设计 2.2）：后端照它重判，取代前端的 `applyNow`。
 
-    后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「仍然应用」），这里是 `ready` 就不写、回 `stale`；
+    后端此刻判成 `ready` 照写；`drifted` 只在这里也是 `drifted` 时写（作者对着「原文已变」按的「覆盖应用」），这里是 `ready` 就不写、回 `stale`；
     `ambiguous` 只在这里也是 `ambiguous`、带着作者指的第几处、而且那一章正文的指纹没变时，照那一处写。"""
     outcome: Literal["ready", "drifted", "ambiguous"]
     occurrence: int | None = Field(default=None, ge=0, strict=True, description="ambiguous：作者指的是同一章里第几处（从 0 数，按在正文里的先后）。")
@@ -1313,7 +1313,7 @@ class AiDecisionMissBody(StrictRequest):
     """AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。"""
     itemId: str = Field(min_length=1)
     why: str = Field(min_length=1)
-    code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「仍然应用」（作者 11-03 定 D-1）；回给模型的是后端那一句（`adopt.NEEDS_AUTHOR`），不看 why。")
+    code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；回给模型的是后端那一句（`adopt.NEEDS_AUTHOR`），不看 why。")
 
 
 class AutoStepBody(StrictRequest):

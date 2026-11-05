@@ -63,7 +63,7 @@ AMBIGUOUS = "同一处有几处一样的字，要作者在卡上选是哪一处"
 UNRECOGNISED = "这一条提议的内容认不出来，没法采纳"
 NO_POINT = "「应用变更前」那个历史点没存上，这一条没有写进作品"
 WRITE_FAILED = "写进作品那一步没成，书没动"
-NEEDS_AUTHOR = "作者在提议之后改过这一处，要作者自己看过点「仍然应用」"
+NEEDS_AUTHOR = "作者在提议之后改过这一处，要作者自己看过点「覆盖应用」"
 """给作者 / 模型看的那几句。`NEEDS_AUTHOR` 同 `contracts/no-overwrite.json` 的 `needsAuthor.why`（AI、替身替作者采纳时「原文已变」的那一句，作者 11-03 定 D-1）。`STALE` 同前端 `ChangeListPanel.tsx` 的 `STALE_SENTENCE`、`READONLY` 同 `lockView.ts` 的
 `GLOBAL_LOCK_PROPOSAL_TITLE`，卡上照旧说的就是这一句。"""
 
@@ -337,7 +337,7 @@ def _writes(verdict: Mapping[str, Any], seen: Mapping[str, Any] | None, by: By, 
     """判定 + 按下那一刻看到的 → 写不写（设计 2.2 那张表）。回（写不写，没写时的 code，那一句）。
 
     - 后端此刻判成 `ready`：写。
-    - `drifted`：作者按的那一路只在按下那一刻也是 `drifted` 时写（对着「原文已变」按的「仍然应用」），按下那一刻是 `ready` 就回 `stale`。
+    - `drifted`：作者按的那一路只在按下那一刻也是 `drifted` 时写（对着「原文已变」按的「覆盖应用」），按下那一刻是 `ready` 就回 `stale`。
       AI 和替身**不写**，回 `needs_author`（`NEEDS_AUTHOR`）：作者 11-03 定 D-1：AI 和替身替作者采纳时，「原文已变」的一律不写，回给作者。
       ~~AI 和替身照写（同现在替 AI 按的那只手，CONTROL 11-01 定第 5 条）~~：作者在提议之后改过的那几格，被 AI 一句「已采纳」悄悄盖掉了。
       两条路都由这一道挡（`test_adopt.py` 的模块探针钉着），不在 `decide_proposals`、`auto_step` 各写一份。

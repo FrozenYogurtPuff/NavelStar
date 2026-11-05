@@ -277,7 +277,7 @@ def test_ai_does_not_adopt_a_drifted_one_and_says_the_author_has_to_look(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """作者 11-03 定 D-1：AI 替作者采纳时「原文已变」的不写，回 `needs_author` 那一句，模型原样收到；书一个字不动、条目照旧待处理。之后作者自己对着
-    「原文已变」按「仍然应用」照写。~~AI 那一路照写，回给模型那一句说「原文已变，照现在的原文写了」（CONTROL 11-01 定第 5 条）~~。"""
+    「原文已变」按「覆盖应用」照写。~~AI 那一路照写，回给模型那一句说「原文已变，照现在的原文写了」（CONTROL 11-01 定第 5 条）~~。"""
     first, before = _drift_relation(client, seeded)
     _say(client, monkeypatch, [_decide((first, "adopt"))])
     [one] = _decided(seeded)
@@ -294,7 +294,7 @@ def test_ai_does_not_adopt_a_drifted_one_and_says_the_author_has_to_look(
 def test_the_stand_in_does_not_adopt_a_drifted_one_either(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """替身（`by="auto"`）同 AI：「原文已变」的不写、回 `needs_author`；之后作者按「仍然应用」照写。没改过的照旧采纳（`test_auto_step_calls_adopt_items…`）。"""
+    """替身（`by="auto"`）同 AI：「原文已变」的不写、回 `needs_author`；之后作者按「覆盖应用」照写。没改过的照旧采纳（`test_auto_step_calls_adopt_items…`）。"""
     _say(client, monkeypatch, ["先说一句。"])  # 这条对话得先有一轮
     first, before = _drift_relation(client, seeded)
     result = _stand_in_adopts(client, monkeypatch, first)

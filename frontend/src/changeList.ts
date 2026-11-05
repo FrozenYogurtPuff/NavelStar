@@ -1086,10 +1086,10 @@ export type ChangeVerdict =
   /**
    * 原文已变 / 已经变过：并排 diff，三条路。`changedField` 是「变的是哪一项」。
    *
-   * **`apply` 为 `null` = 这一档不给采纳**（面板不摆「仍然应用」）。今天是拆 / 合四类这样（`design.md §6.1.8`
+   * **`apply` 为 `null` = 这一档不给采纳**（面板不摆「覆盖应用」）。今天是拆 / 合四类这样（`design.md §6.1.8`
    * 第 2 条；S7 接拆章 / 拆节拍时只有那两类，S8 合章 / 合节拍接上之后是四类）：后端的拆分入口不比结构，照提议那一刻的
    * `offset` 切下去，切在哪儿都不报错；合并入口同样现取现算、不比 base，还相邻就照现在的正文拼起来；而采纳绑定只比意图
-   * 字段、写完才比——拦得住的地方只有这一道判定。别的类照旧给：它们「仍然应用」撞上的是服务端的校验，或者本来就是
+   * 字段、写完才比——拦得住的地方只有这一道判定。别的类照旧给：它们「覆盖应用」撞上的是服务端的校验，或者本来就是
    * 作者看过之后的决定。
    */
   | {
@@ -1104,8 +1104,8 @@ export type ChangeVerdict =
        */
       why?: string;
       /**
-       * 「原文已变」后面跟的那一句（记着原文的段号提议，`paragraphDriftNote`，EXP-BATCH2 单 2 · H1）：哪几段在提议之后变了、按「仍然应用」会换掉
-       * 现在的哪几段。和 `apply` 一起出现（卡上照旧摆「仍然应用」）。别的类没有这一格。
+       * 「原文已变」后面跟的那一句（记着原文的段号提议，`paragraphDriftNote`，EXP-BATCH2 单 2 · H1）：哪几段在提议之后变了、按「覆盖应用」会换掉
+       * 现在的哪几段。和 `apply` 一起出现（卡上照旧摆「覆盖应用」）。别的类没有这一格。
        */
       note?: string;
     }
@@ -1235,8 +1235,8 @@ export function paragraphTargets(target: Record<string, unknown>): ParagraphSpan
 /**
  * 段号落到某一份正文上的结果。`[start, end)` 是要被顶掉的那一截。
  *
- * `drift`：记着那几段原文（`paragraph_texts`）、而现在第 N–M 段和它对不上时那一句——哪几段在提议之后变了、按「仍然应用」会换掉现在的哪几段
- * （`paragraphDriftNote`）。这时 `[start, end)` 是「仍然应用」落的那几段（`relocateParagraphs`），live 画的也是它。对得上、或者没记原文的老条目没有这一格。
+ * `drift`：记着那几段原文（`paragraph_texts`）、而现在第 N–M 段和它对不上时那一句——哪几段在提议之后变了、按「覆盖应用」会换掉现在的哪几段
+ * （`paragraphDriftNote`）。这时 `[start, end)` 是「覆盖应用」落的那几段（`relocateParagraphs`），live 画的也是它。对得上、或者没记原文的老条目没有这一格。
  */
 export type ParagraphLanding =
   | { at: "found"; start: number; end: number; drift?: string }
@@ -1353,7 +1353,7 @@ export function paragraphTexts(target: Record<string, unknown>, span: ParagraphS
 
 /**
  * 记着原文的那一路（合同 `paragraphTexts.judge`，作者 11-03 定 D-1）：现在的第 N–M 段和原文逐段比，**一段不差**才是照原样落；有一段不一样就是
- * 「原文已变」，照旧给落点（卡上「仍然应用」）——落在 `relocateParagraphs` 找回的那几段上，找不回照段号，段号也越界就没有落点。
+ * 「原文已变」，照旧给落点（卡上「覆盖应用」）——落在 `relocateParagraphs` 找回的那几段上，找不回照段号，段号也越界就没有落点。
  */
 function landByTexts(
   current: string,
@@ -1436,7 +1436,7 @@ function alignParagraphs(was: readonly string[], now: readonly string[]): Paragr
 /**
  * 「原文已变」那一档卡上那一句（作者 11-03 定 D-1：卡上写明第几段在提议之后改过）。前半句说变了什么，段号是**提议里的段号**（同卡上「替换第
  * 2–3 段」）：「第 3 段在提议之后改过」「第 2、3 段之间多了一段」「第 3 段在提议之后删掉了」；原文一个字没动、只是挪了位置的说「这几段没改过，
- * 现在在第 4–5 段」。后半句说按「仍然应用」会换掉（删掉）**现在的**哪几段，作者后来改的字、多出来的段落在里面的要点出来。
+ * 现在在第 4–5 段」。后半句说按「覆盖应用」会换掉（删掉）**现在的**哪几段，作者后来改的字、多出来的段落在里面的要点出来。
  *
  * 一段对一段地比：同一个空当里原文少了几段、现在多了几段，按先后配成「改过」，配不上的算多了 / 删掉了。
  */
@@ -1496,7 +1496,7 @@ export function paragraphDriftNote(
   const extra = added.reduce((sum, one) => sum + one.count, 0);
   if (extra > 0) along.push(`多出来的那${extra === 1 ? "一段" : ` ${extra} 段`}`);
   const tail = along.length === 0 ? "" : `，${along.join("和")}也会一起${verb}`;
-  return `${what.join("；")}。按「仍然应用」会${verb}现在的${where}${tail}。`;
+  return `${what.join("；")}。按「覆盖应用」会${verb}现在的${where}${tail}。`;
 }
 
 /**
@@ -1784,7 +1784,7 @@ function assessText(
  * - 切得出来、校验头也对上 → `ready`，`apply` 是换完之后的整章；
  * - 校验头对不上、或者段号越界 → **`drifted`**（卡上那句「原文已变」），作者手动处理。
  * - 记着那几段原文（`paragraph_texts`，EXP-BATCH2 单 2 · H1）的：第 N–M 段逐段对上才是 `ready`（不再只看校验头）；对不上是 `drifted`、**带
- *   `apply`**（作者 11-03 定 D-1：卡上照旧「仍然应用」），落点和卡上那一句见 `landByTexts`。找不回、段号也越界的照旧没有 `apply`。
+ *   `apply`**（作者 11-03 定 D-1：卡上照旧「覆盖应用」），落点和卡上那一句见 `landByTexts`。找不回、段号也越界的照旧没有 `apply`。
  *
  * **不许有第四种**：尤其不许在越界时截断到最后一段、或者在校验头对不上时照旧应用。
  * 那两种都会改掉另一段字，而屏幕上看着像成功了——这一路最要紧的就是这一句。
@@ -1819,7 +1819,7 @@ function assessParagraphSpan(
   const replaced = current.slice(0, start) + text + current.slice(end);
   const apply: ChangeApply = { to: "chapter", chapterId, text: replaced };
   /*
-    记着原文、现在对不上（`landed.drift`）：「原文已变」，照旧给 `apply`（卡上「仍然应用」，作者 11-03 定 D-1：~~对不上不给应用~~），落在
+    记着原文、现在对不上（`landed.drift`）：「原文已变」，照旧给 `apply`（卡上「覆盖应用」，作者 11-03 定 D-1：~~对不上不给应用~~），落在
     `relocateParagraphs` 找回的那几段上；卡上那一句（`note`）说哪几段变了、按下去换掉哪几段。替 AI 按的那只手不按它（`aiDecisions.ts`）。
   */
   if (landed.drift !== undefined) {
@@ -10358,7 +10358,7 @@ export function proposalsInCardOrder<T extends { id: string; position: number }>
  * 不进各处的待处理计数（合成卡状态句、历史红点、live 面板）。
  *
  * 不算失败的：
- * - 原文已变（`drifted`）：还能「仍然应用 / 让 agent 按新原文重出」。
+ * - 原文已变（`drifted`）：还能「覆盖应用 / 使用新版重做」。
  * - 目标不止一处（`ambiguous`）：作者指一处就能用（「就用这一处」）。~~CONTROL 的读法把它也算进失败~~——那会把一条作者一下就能
  *   用上的路关掉，和「无法被利用」对不上，这一处照作者的原话读。
  * - 「同一处」里接在前一步后面的那一步：它单独判「找不到」，是在**等**前一步（「连同它依赖的那几条一起采纳」）。按变更集（一轮

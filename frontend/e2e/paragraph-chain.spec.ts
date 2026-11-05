@@ -139,8 +139,8 @@ test("第二块接在第一块后面：卡上不是「原文已变」，点「�
   await expect(two.getByText("接在上一步后面")).toBeVisible();
   await expect(two.getByRole("button", { name: TOGETHER })).toBeVisible();
   await expect(two.getByText("原文已变")).toHaveCount(0);
-  await expect(two.getByRole("button", { name: "让 agent 按新原文重出" })).toHaveCount(0);
-  await expect(two.getByRole("button", { name: "仍然应用" })).toHaveCount(0);
+  await expect(two.getByRole("button", { name: "使用新版重做" })).toHaveCount(0);
+  await expect(two.getByRole("button", { name: "覆盖应用" })).toHaveCount(0);
   await shoot(two, page, "1-second-card.png");
 
   await two.getByRole("button", { name: TOGETHER }).click();

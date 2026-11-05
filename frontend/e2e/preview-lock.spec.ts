@@ -13,7 +13,7 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  * order-fe-preview-lock）。真浏览器、样例书（`startSampleWorld`），一轮里 AI 提一条（`proposeToolRounds`），点卡头 ↗ 进预览：
  *
  * - 拆章 / 合章 / 改节拍范围：在第 3 章最前面点一下、打两个字——正文一个字没变、包里那一章没变、卡上「应用」还在（没锁的话拆章、合章
- *   那一条一颗采纳的钮都不剩，改范围只剩「仍然应用」）、正文上方那一句在；点「退出 live mode」，同一处再打就存进去了。
+ *   那一条一颗采纳的钮都不剩，改范围只剩「覆盖应用」）、正文上方那一句在；点「退出 live mode」，同一处再打就存进去了。
  * - 反面：改章名预览时同一处打字照样存进去，卡上「应用」也还在（作者同一句话：「改章名、挪章、删章预览时照样能写」）。
  *
  * 截图（拆章那一条锁着时整屏一张、状态行放大一张）在仓库根的 `.tmp/fe-preview-lock/`。
@@ -98,7 +98,7 @@ async function typeAtStart(page: Page, editor: Locator) {
   await page.keyboard.type("字字");
 }
 
-/** 那一轮里这一类的卡上那颗「应用」（只认这一个名字：「仍然应用」不算）。 */
+/** 那一轮里这一类的卡上那颗「应用」（只认这一个名字：「覆盖应用」不算）。 */
 const adoptOn = (sidebar: Locator, kind: string): Locator =>
   sidebar.locator(`li[data-card-kind="${kind}"]`).first().getByRole("button", { name: "应用", exact: true });
 

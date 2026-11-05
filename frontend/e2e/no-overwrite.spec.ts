@@ -11,10 +11,10 @@ import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
  * 真后端、真浏览器，不拦网络（README 第 1 条）。AI 那一条走产品的 `propose_text_change`（先 `read_chapter`，再 `replace_range` 第 2–3 段，`proposeToolRounds` 真跑 `/agent/chat`），
  * 后端记下那两段原文（`paragraph_texts`）。之后作者在正文里动第 2–3 段、存下：
  *
- * 1. 改了第 3 段 → 卡上「原文已变」+ 那一句（第 3 段在提议之后改过、按「仍然应用」会换掉哪几段）+「仍然应用」。作者说「可以，采纳吧」，照作者的话拍板的确定模型
+ * 1. 改了第 3 段 → 卡上「原文已变」+ 那一句（第 3 段在提议之后改过、按「覆盖应用」会换掉哪几段）+「覆盖应用」。作者说「可以，采纳吧」，照作者的话拍板的确定模型
  *    （`startDecideWorld`）调 `decide_proposals` 采纳它 → 替 AI 按的那只手不按 → 正文没变、卡还在；报回去那一笔带 `needs_author`（只听不拦，记下来最后断）、
  *    模型说的是合同里那一句。
- * 2. 在第 2、3 段之间加了一段 → 卡上点出多了一段、会换掉现在的第 2–4 段 → 作者自己按「仍然应用」：换掉的正好是卡上说的那几段（多出来的那一段也换掉，原来的第 3 段
+ * 2. 在第 2、3 段之间加了一段 → 卡上点出多了一段、会换掉现在的第 2–4 段 → 作者自己按「覆盖应用」：换掉的正好是卡上说的那几段（多出来的那一段也换掉，原来的第 3 段
  *    不会留在改写后面）。
  *
  * 截图（单子要的两张）在仓库的 `.tmp/fe-h1-shots/`：改了一段的卡、插了一段的卡。
@@ -124,7 +124,7 @@ async function shoot(target: Locator, name: string) {
 
 const disk = (world: World) => readChapterTextFromDisk(world.packagePath, "青绫纸");
 
-test("改了第 3 段：卡上原文已变 + 那一句 +「仍然应用」；作者说「可以，采纳吧」→ AI 不替他按，报回去带 needs_author，模型说合同那一句，正文没变、卡还在", async ({
+test("改了第 3 段：卡上原文已变 + 那一句 +「覆盖应用」；作者说「可以，采纳吧」→ AI 不替他按，报回去带 needs_author，模型说合同那一句，正文没变、卡还在", async ({
   page,
   world,
 }) => {
@@ -140,9 +140,9 @@ test("改了第 3 段：卡上原文已变 + 那一句 +「仍然应用」；作
 
   await expect(card(page)).toContainText("原文已变", { timeout: 15_000 });
   await expect(card(page).locator("[data-card-drift-note]")).toHaveText(
-    "第 3 段在提议之后改过。按「仍然应用」会换掉现在的第 2–3 段，改过的字也会一起换掉。",
+    "第 3 段在提议之后改过。按「覆盖应用」会换掉现在的第 2–3 段，改过的字也会一起换掉。",
   );
-  await expect(card(page).getByRole("button", { name: "仍然应用", exact: true })).toBeVisible();
+  await expect(card(page).getByRole("button", { name: "覆盖应用", exact: true })).toBeVisible();
   await shoot(card(page), "edited-paragraph-card.png");
 
   const before = disk(world);
@@ -158,18 +158,18 @@ test("改了第 3 段：卡上原文已变 + 那一句 +「仍然应用」；作
   const reply = sidebar(page).locator('article[data-round-index="1"]');
   await expect(reply).toContainText(/已采纳「|没采纳/, { timeout: 45_000 });
 
-  // 正文没变（作者添的那一句还在、AI 的改写没进来），卡还在、还是「仍然应用」。先放空一拍：写入链是异步出门的。
+  // 正文没变（作者添的那一句还在、AI 的改写没进来），卡还在、还是「覆盖应用」。先放空一拍：写入链是异步出门的。
   await page.waitForTimeout(1_000);
   expect(disk(world)).toBe(before);
   expect(disk(world)).not.toContain(REWRITE);
-  await expect(card(page).getByRole("button", { name: "仍然应用", exact: true })).toBeVisible();
+  await expect(card(page).getByRole("button", { name: "覆盖应用", exact: true })).toBeVisible();
   await expect(card(page)).not.toContainText("已采纳");
   // 记账放最后：报回去那一笔带合同里的 code；模型拿到的是合同里那一句（后端认 code、不看 why），原样说出来。
   expect(misses.map((one) => one.code)).toEqual([CONTRACT.needsAuthor.code]);
   await expect(reply).toContainText(CONTRACT.needsAuthor.why);
 });
 
-test("在第 2、3 段之间加了一段：卡上点出多了一段、会换掉现在的第 2–4 段；作者按「仍然应用」→ 换掉的正好是那几段，原来的第 3 段不留在改写后面", async ({
+test("在第 2、3 段之间加了一段：卡上点出多了一段、会换掉现在的第 2–4 段；作者按「覆盖应用」→ 换掉的正好是那几段，原来的第 3 段不留在改写后面", async ({
   page,
   world,
 }) => {
@@ -186,11 +186,11 @@ test("在第 2、3 段之间加了一段：卡上点出多了一段、会换掉�
 
   await expect(card(page)).toContainText("原文已变", { timeout: 15_000 });
   await expect(card(page).locator("[data-card-drift-note]")).toHaveText(
-    "第 2、3 段之间多了一段。按「仍然应用」会换掉现在的第 2–4 段，多出来的那一段也会一起换掉。",
+    "第 2、3 段之间多了一段。按「覆盖应用」会换掉现在的第 2–4 段，多出来的那一段也会一起换掉。",
   );
   await shoot(card(page), "inserted-paragraph-card.png");
 
-  await card(page).getByRole("button", { name: "仍然应用", exact: true }).click();
+  await card(page).getByRole("button", { name: "覆盖应用", exact: true }).click();
   await expect(card(page)).toContainText("已采纳", { timeout: 15_000 });
   await expect.poll(() => disk(world), { timeout: 15_000 }).toContain(REWRITE);
   const after = disk(world);

@@ -542,7 +542,7 @@ export type Session = {
    */
   liveReveal: { itemId: string; requestId: number } | null;
   /**
-   * 作者在**对话里那张提议卡**上按了「应用」（「仍然应用」「就用这一处」同）或者「放弃」。预览开着、这一处在这一次的队列里，
+   * 作者在**对话里那张提议卡**上按了「应用」（「覆盖应用」「就用这一处」同）或者「放弃」。预览开着、这一处在这一次的队列里，
    * 就照胶囊上的 ✓ ✕ 走（`afterDecision`）：记下来之后跳到下一条待处理的，一条都不剩才停下（作者 2026-10-11：「点击对话中的那个卡片上的
    * 应用或者拒绝不会自动跳转，行为不一致」）。别的时候什么都不做。按下去那一下调，在动手之前（同胶囊）。
    */
@@ -638,7 +638,7 @@ export type Session = {
    */
   noteLiveSettling: (itemId: string, kind: "adopt" | "reject" | null) => void;
   /**
-   * 「让 agent 按新原文重出」拟好、还没送进对话的那句话，`null` = 没有人在等着说。
+   * 「使用新版重做」拟好、还没送进对话的那句话，`null` = 没有人在等着说。
    * 见 `PendingAskTarget`——那里写了它为什么非上到这一层不可。
    *
    * **和 `changePreview` 是一对**，而这一对的理由 2026-09-09 只换了半句：拟话的口子
@@ -730,10 +730,10 @@ export type Session = {
    * 只在那一行（`CollabTab`），别处不许再合第二次。
    *
    * **为什么住在会话上而不是协作那一格自己手里。** 它得活过换页：作者在故事计划页的一条新对话里
-   * 点「让 agent 按新原文重出」，`askAgainAt` 会 `setSurface("write")`，而换页是把整页卸掉换上另
+   * 点「使用新版重做」，`askAgainAt` 会 `setSurface("write")`，而换页是把整页卸掉换上另
    * 一页（`Workbench` 那个三元）——`pendingAsk` 带着「这句话是对着哪条对话拟的」过去，收话那一头
    * 要还认得它。放在 `CollabTab` 的 state 里就是换页那一下重铸一枚新 id，那句话从此对不上任何人，
-   * 一条请求都不会出去（`VariantAWrite.test.tsx`「在计划页上点『让 agent 按新原文重出』，那句话跨
+   * 一条请求都不会出去（`VariantAWrite.test.tsx`「在计划页上点『使用新版重做』，那句话跨
    * 过一次换页进了对话」抓到的就是这个）。
    */
   draftThread: ThreadPin | null;
@@ -971,7 +971,7 @@ export type Session = {
    */
   liveCursorItemId: string | null;
   /**
-   * 点提议卡上的「让 agent 按新原文重出」：拟好的那句话交上来，作者被带到创作页的
+   * 点提议卡上的「使用新版重做」：拟好的那句话交上来，作者被带到创作页的
    * 「协作」那一段，话在那里发出去。
    *
    * 上一版这里写的是「清单三个页面都挂，落点却只有创作页上那一个」。清单那一格
@@ -9491,7 +9491,7 @@ function SessionState({
         else liveSettlingRef.current.set(itemId, kind);
       },
       /**
-       * 「让 agent 按新原文重出」拟好的那句话，交到创作页的「协作」那一段去。
+       * 「使用新版重做」拟好的那句话，交到创作页的「协作」那一段去。
        *
        * **这条路和 `toggleChangePreview` 是一对**，而这一对上一版都写着「今天是空操作」：
        * 当时的理由是「清单三个页面都挂，而它的两个出口落点都只在创作页上」，撤掉清单
@@ -9513,7 +9513,7 @@ function SessionState({
         const requestId = ++pendingAskSequenceRef.current;
         askForRef.current.set(requestId, target.derivedFromItemId);
         setPendingAsk({ ...target, requestId });
-        // 继续抽卡：卡组马上多一页「正在生成」（单子第 4 条）。别的路拟的话（按新原文重出、方向）没有这一页。
+        // 继续抽卡：卡组马上多一页「正在生成」（单子第 4 条）。别的路拟的话（使用新版重做、方向）没有这一页。
         const from = target.derivedFromItemId;
         if (from !== null) {
           setVersionDrawings((was) => ({

@@ -280,7 +280,7 @@ def test_a_miss_the_frontend_reports_comes_back_with_its_reason(
 def test_a_drifted_miss_the_frontend_reports_comes_back_with_the_backend_sentence(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """前端那只手（名单外的类）对着「原文已变」没按「仍然应用」，带 `code: needs_author` 报上来：回给模型的是后端那一句（作者 11-03 定 D-1），
+    """前端那只手（名单外的类）对着「原文已变」没按「覆盖应用」，带 `code: needs_author` 报上来：回给模型的是后端那一句（作者 11-03 定 D-1），
     不是前端写的那一句。认不出的 code 422。"""
     item_id = _propose(seeded)
     answered: list[Any] = []

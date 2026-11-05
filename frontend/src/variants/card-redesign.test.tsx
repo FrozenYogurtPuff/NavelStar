@@ -210,13 +210,13 @@ describe("单张提议卡", () => {
     expect(within(one).getByRole("button", { name: "放弃" })).toBeInTheDocument();
   });
 
-  it("原文已变（drifted）不算失败：状态待处理，按钮旁一句「原文已变」，照旧能「仍然应用」", async () => {
+  it("原文已变（drifted）不算失败：状态待处理，按钮旁一句「原文已变」，照旧能「覆盖应用」", async () => {
     // 提议那一刻这一段是另一个样子（作者后来改过同一段）：判定是 drifted。
     const earlier = chapter3.replace("沈砚站在巡夜司廊下", "沈砚站在廊下");
     const one = await oneCard(prose("d", 0, "被潮气浸透一角", "被雨气浸透了半边", "雨下了一夜。", earlier));
     expect(within(one).getByText("原文已变")).toBeInTheDocument();
     expect(one.querySelector("[data-status-badge]")?.textContent).toBe("待处理");
-    expect(within(one).getByRole("button", { name: "仍然应用" })).toBeInTheDocument();
+    expect(within(one).getByRole("button", { name: "覆盖应用" })).toBeInTheDocument();
     expect(one).not.toHaveAttribute("data-dim");
   });
 });

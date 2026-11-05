@@ -669,7 +669,7 @@ def offer_directions_tool(
 # - **采纳，类在 `contracts/adopt-on-backend.json` 里的**（采纳搬到后端，作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」；设计
 #   `docs/ai-decide/design-adopt-on-backend.md` 4.2 / 5.6）：工具里直接 `adopt.adopt_items(by="ai")`——判、打点、写书、记账一趟做完，不等前端、
 #   不要 `canDecide`。回给模型那一句带上后果（删章连带几个节拍、几段对应正文，删之前现算）；`drifted` 不写，回「没采纳：作者在提议之后改过这一处，
-#   要作者自己看过点「仍然应用」」（`adopt.NEEDS_AUTHOR`，作者 11-03 定 D-1；~~照写并说「原文已变，照现在的原文写了」，CONTROL 11-01 定第 5 条~~）。
+#   要作者自己看过点「覆盖应用」」（`adopt.NEEDS_AUTHOR`，作者 11-03 定 D-1；~~照写并说「原文已变，照现在的原文写了」，CONTROL 11-01 定第 5 条~~）。
 # - **采纳，别的类**（过渡期，第 2 批起逐批搬走）：后端不落作品。前端在这一次调用还没返回时就看得到它和参数（AG-UI 先流完 `TOOL_CALL_END`
 #   才执行工具），照作者点「应用」那条路写进作品、记成 `adopted`；这里等库里那一条变成 `adopted`（成了），或前端报上来没成（`ai_decisions`），
 #   或 30 秒到了。**库里不是 `adopted` 就不回「已采纳」。**

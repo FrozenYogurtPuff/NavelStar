@@ -4091,7 +4091,7 @@ describe("变更清单接进 MarginPanel", () => {
   });
 
   /**
-   * 判据 4。「让 agent 按新原文重出」拟好的那句话必须真的进了这条脉络。
+   * 判据 4。「使用新版重做」拟好的那句话必须真的进了这条脉络。
    *
    * 这一条钉的是**送出去了没有**，不是「切过去了没有」。上一版切是切过去了，话在
    * 交接处被静默丢掉——两者在屏幕上长得一模一样，只有出到线上的那一次请求分得开。
@@ -4112,7 +4112,7 @@ describe("变更清单接进 MarginPanel", () => {
    * 这一条剩下的判据一个字没减，而且它本来就是主的那一半：拟好的那句话有没有**逐字**
    * 出到线上。发一句空话、发一句「请重提」、或者干脆不发，三种都会红。
    */
-  it("「让 agent 按新原文重出」把拟好的那句话送进了对话", async () => {
+  it("「使用新版重做」把拟好的那句话送进了对话", async () => {
     const anchor = "浆色也对不上";
     const drifted = "外面仿得再像";
     const current = paragraphWith("c3", anchor);
@@ -4126,7 +4126,7 @@ describe("变更清单接进 MarginPanel", () => {
     ]);
     openWrite();
 
-    const reask = await screen.findByRole("button", { name: "让 agent 按新原文重出" });
+    const reask = await screen.findByRole("button", { name: "使用新版重做" });
     // 前提：这一条确实落在「原文已变」那一档，三条出路是那一档才有的。
     expect(screen.getByText("原文已变")).toBeInTheDocument();
 
@@ -4827,7 +4827,7 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     ).toBeInTheDocument();
   });
 
-  it("在计划页上点「让 agent 按新原文重出」，那句话跨过一次换页进了对话", async () => {
+  it("在计划页上点「使用新版重做」，那句话跨过一次换页进了对话", async () => {
     /*
      * 「原文已变」那一档的搭法照 `变更清单接进 MarginPanel` 判据 4：锚点还在（不是
      * missing），但那一段里别处已经和 agent 提议时看到的那份不一样了，三条出路才会
@@ -4843,7 +4843,7 @@ describe("协作与正在参考 · 三个页面都挂", () => {
       changeItem({ base: { exists: true, chapter_id: "c3", text: was } }),
     ]);
     const session = openWriteWithSession();
-    await screen.findByRole("button", { name: "让 agent 按新原文重出" });
+    await screen.findByRole("button", { name: "使用新版重做" });
 
     goToSurface("故事计划");
     /*
@@ -4859,7 +4859,7 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     expect(screen.queryByLabelText("章节正文")).toBeNull();
 
     const reask = await screen.findByRole("button", {
-      name: "让 agent 按新原文重出",
+      name: "使用新版重做",
     });
     expect(screen.getByText("原文已变")).toBeInTheDocument();
 
