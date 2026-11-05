@@ -1087,6 +1087,28 @@ class CardExistenceImpact(ResponseModel):
     snapshots_outside_range: int = Field(description="Number of card snapshots that would become inactive outside the proposed existence range.")
 
 
+class InvertedCard(ResponseModel):
+    """挪了以后在场区间会颠倒的一张卡（EXP-BATCH3 单 10 · T6）：`title` 是屏幕上的名字（关系卡是「A → B」/「A — B」）。"""
+
+    kind: Literal["concept", "relation"]
+    id: str
+    title: str
+
+
+class TimeNodeLocationImpact(ResponseModel):
+    """`GET /time-nodes/{node_id}/location-impact`：照这一份最终先后挪以后在场区间会颠倒的卡，不会颠倒是空的。"""
+
+    inverted_cards: list[InvertedCard]
+
+
+class CardExistenceInvertedRefusal(ResponseModel):
+    """`PUT /time-nodes/{node_id}/location` 的 409：会颠倒的卡没被 `confirmInverted` 全盖住，书不动。`detail` 是给作者看的那一句。"""
+
+    error: Literal["card_existence_inverts"]
+    detail: str
+    cards: list[InvertedCard]
+
+
 LockKind = Literal["volume", "chapter", "beat", "story_line", "plan_node", "time_point", "card", "card_version", "material"]
 
 

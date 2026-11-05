@@ -92,6 +92,11 @@ def text_ref_row(row: Mapping[str, Any], *, for_storage: bool = False) -> dict[s
     }
 
 
+# 合章时两章之间补的那一个换行、被并那几章的章纲接在保留那一章后面用的分隔（EXP-BATCH4 P3；合同 contracts/structure-ops.json 的 chapterMerge）。
+MERGE_TEXT_JOINER = "\n"
+MERGE_OUTLINE_JOINER = "\n"
+
+
 def utf16_len(text: str) -> int:
     """Offsets belong to the frontend: supplementary characters occupy two units."""
     return len(text.encode("utf-16-le")) // 2
@@ -226,6 +231,11 @@ def plan_chapter_split(structure: dict[str, Any], offset: int, new_chapter_id: s
         for end in ("from", "to"):
             if ref[f"{end}BeatId"] in moved_ids:
                 ref[f"{end}ChapterId"] = new_chapter_id
+        # 「到章尾」那一端（to 是这一章、没有节拍）：章尾现在是新章的章尾，跟着去（EXP-BATCH3 单 10 · T4）。~~只挪落在挪走的节拍上的那一端~~：整章引用
+        # 拆完丢了后半章；「从挪走的那一拍到章尾」成了 (新章, 那一拍) → (这一章, 章尾)，头尾反了，前端两头取并集、盖到从没引用过的字。「从章首」那一端
+        # （from 是这一章、没有节拍）照旧留在前半章。
+        if ref["toChapterId"] == current["id"] and ref["toBeatId"] is None:
+            ref["toChapterId"] = new_chapter_id
     return after
 
 
@@ -663,10 +673,11 @@ def merge_chapters(package_path: str, chapter_ids: list[str], keep_id: str) -> d
                 for beat in planned["beats"]
             ],
         )
+        # 节拍那两格也写：「章首 / 章尾」那一端会锚到那一章的第一拍 / 最后一拍（`plan_chapter_merge`，EXP-BATCH3 单 10 · T4）。
         conn.executemany(
-            "UPDATE text_ref SET from_chapter_id=?, to_chapter_id=? WHERE id=?",
+            "UPDATE text_ref SET from_chapter_id=?, from_beat_id=?, to_chapter_id=?, to_beat_id=? WHERE id=?",
             [
-                (ref["fromChapterId"], ref["toChapterId"], ref["id"])
+                (ref["fromChapterId"], ref["fromBeatId"], ref["toChapterId"], ref["toBeatId"], ref["id"])
                 for ref in planned["textRefs"]
             ],
         )
@@ -690,6 +701,18 @@ def merge_chapters(package_path: str, chapter_ids: list[str], keep_id: str) -> d
         return {"revision": revision, "before": before, "after": after}
 
 
+def chapter_merge_plan(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
+    """合章的计划和给预览的那几格，同一份（EXP-BATCH4 P3）：`{after, droppedTimePoints}`。`after` 是合完的结构（`merge_chapters` 照它写、写完
+    拿它比，所以只有结构那几格）；`droppedTimePoints` 是会去掉的钉的时间点——不保留的那几章钉着、和保留那一章不一样的那几个（保留那一章没钉的，
+    别的章钉的也算去掉），`[{chapterId, timePointId}]`，按章的先后。提议的预览（`propose_chapter_merge` 的 `preview`）照它放。"""
+    after = plan_chapter_merge(structure, chapter_ids, keep_id)
+    kept_time = after["chapters"][0]["timePointId"]
+    dropped = [{"chapterId": row["id"], "timePointId": row["timePointId"]}
+               for row in _selected(structure["chapters"], chapter_ids, "chapter")
+               if row["id"] != keep_id and row["timePointId"] is not None and row["timePointId"] != kept_time]
+    return {"after": after, "droppedTimePoints": dropped}
+
+
 def plan_chapter_merge(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
     if len(chapter_ids) < 2:
         raise StructureRuleError("too_few")
@@ -703,12 +726,24 @@ def plan_chapter_merge(structure: dict[str, Any], chapter_ids: list[str], keep_i
         raise StructureRuleError("keep_not_in_group")
     after = deepcopy(structure)
     kept = deepcopy(next(row for row in chosen if row["id"] == keep_id))
-    kept["text"] = "".join(row["text"] for row in chosen)
+    # 正文（EXP-BATCH4 P3）：~~直接拼~~——样例书的章都不以换行结尾，上一章最后一段和下一章第一段粘成一段。拼到这一章时，已经拼起来的那一截不空、
+    # 不以换行结尾，这一章也不空，中间补一个换行（交界成了两段）；本来就以换行结尾的不多补。`starts` 是每一章在合出来的正文里从哪儿起（UTF-16）。
+    text = ""
+    starts: dict[str, int] = {}
+    for chapter in chosen:
+        if text and chapter["text"] and not text.endswith("\n"):
+            text += MERGE_TEXT_JOINER
+        starts[chapter["id"]] = utf16_len(text)
+        text += chapter["text"]
+    kept["text"] = text
+    # 章纲：~~只留保留那一章的~~（被并那几章的直接没了）。保留那一章的在前，被并的按章的先后接在后面，中间一个换行；空的不接。
+    outlines = [kept["outline"], *(row["outline"] for row in chosen if row["id"] != keep_id)]
+    kept["outline"] = MERGE_OUTLINE_JOINER.join(outline for outline in outlines if outline.strip())
     kept["position"] = at
     after["chapters"] = [kept]
     after["siblings"][at:at + len(chapter_ids)] = [keep_id]
     beats = []
-    offset = 0
+    ranged: dict[str, list[dict[str, Any]]] = {}
     for chapter in chosen:
         for original in sorted(structure["beats"], key=lambda row: row["position"]):
             if original["chapterId"] != chapter["id"]:
@@ -716,16 +751,25 @@ def plan_chapter_merge(structure: dict[str, Any], chapter_ids: list[str], keep_i
             beat = deepcopy(original)
             beat["chapterId"] = keep_id
             if beat["rangeStart"] is not None:
-                beat["rangeStart"] += offset
-                beat["rangeEnd"] += offset
+                beat["rangeStart"] += starts[chapter["id"]]
+                beat["rangeEnd"] += starts[chapter["id"]]
+                ranged.setdefault(chapter["id"], []).append(beat)
             beats.append(beat)
-        offset += utf16_len(chapter["text"])
     _renumber(beats)
     after["beats"] = beats
+    # 引用（EXP-BATCH3 单 10 · T4，合章那一面）：一端落在参与的某一章上、没有节拍（「从章首」/「到章尾」）的，那一章在这一组里不是开头（from）/
+    # 不是结尾（to）时，「章首 / 章尾」到了合出来那一章中间——锚到那一章的第一拍 / 最后一拍（有范围的），只盖原来那一章那一截。~~一律改成保留那一章~~：
+    # 变成从合出来那一章的头 / 到它的尾，盖住别的章的字。那一章一拍有范围的都没有：没有可锚的，照旧。
+    edge = {"from": chosen[0]["id"], "to": chosen[-1]["id"]}
     for ref in after["textRefs"]:
         for end in ("from", "to"):
-            if ref[f"{end}ChapterId"] in chapter_ids:
-                ref[f"{end}ChapterId"] = keep_id
+            chapter_id = ref[f"{end}ChapterId"]
+            if chapter_id not in chapter_ids:
+                continue
+            anchors = ranged.get(chapter_id, [])
+            if ref[f"{end}BeatId"] is None and chapter_id != edge[end] and anchors:
+                ref[f"{end}BeatId"] = anchors[0 if end == "from" else -1]["id"]
+            ref[f"{end}ChapterId"] = keep_id
     return after
 
 
