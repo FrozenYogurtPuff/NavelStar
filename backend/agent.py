@@ -307,6 +307,11 @@ class AgentDeps:
     work_marks: Any = field(default=None, repr=False)
     # 这一轮开场带全文的那几档守则（`forwardedProps.ruleScopes`，作者在哪一页，`rule_scopes`）；`None` = 前端没说，每一条都带了全文。
     rule_scopes: tuple[str, ...] | None = None
+    # 这一轮作者在上下文清单里勾着的守则（`forwardedProps.includedRuleIds`，单子 order-be-unticked-rules，`contracts/context-ticks.json`）；
+    # `None` = 前端没说，每一条启用的都当勾着。工具返回里附的、正文模型那一份放的守则都只认它（`rule_is_ticked`）。
+    included_rule_ids: frozenset[str] | None = None
+    # 守则以外每一条带没带进开场（`forwardedProps.contextIncluded`，条目 id → 布尔）；`None` = 前端没说。`read_context_list` 照它报 `included`。
+    context_included: dict[str, bool] | None = None
     # 这一轮已经在工具返回里附过那一段的几档（同一档只附一次），和已经附过全文的那几条守则的 id（一条一轮全文最多一次，CONTROL 10-22）。
     rule_sections_attached: set[str] = field(default_factory=set, repr=False)
     rules_attached: set[str] = field(default_factory=set, repr=False)
@@ -3056,6 +3061,35 @@ def _rule_scopes(payload: dict[str, Any]) -> tuple[str, ...] | None:
         raise ValueError(f"forwardedProps.ruleScopes must be a list of rule scopes: {exc}") from exc
 
 
+# 作者在上下文里取消勾选的不给 AI（单子 order-be-unticked-rules，`contracts/context-ticks.json`）：前端每一轮带的那两格的名字。
+INCLUDED_RULE_IDS_KEY = "includedRuleIds"
+CONTEXT_INCLUDED_KEY = "contextIncluded"
+
+
+def _included_rule_ids(payload: dict[str, Any]) -> frozenset[str] | None:
+    """这一轮作者在上下文清单里勾着的守则 id（`forwardedProps.includedRuleIds`）。没带是 `None`（老前端、curl、夹具直接打：每一条启用的都当勾着）；
+    `[]` 是一条都没勾。带了就得是字符串数组，不是就抛 `ValueError`（整轮 422）。书里没有的 id 不管。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or INCLUDED_RULE_IDS_KEY not in forwarded:
+        return None
+    value = forwarded[INCLUDED_RULE_IDS_KEY]
+    if not isinstance(value, list) or not all(isinstance(one, str) for one in value):
+        raise ValueError(f"forwardedProps.{INCLUDED_RULE_IDS_KEY} must be a list of writing rule ids")
+    return frozenset(value)
+
+
+def _context_included(payload: dict[str, Any]) -> dict[str, bool] | None:
+    """守则以外每一条带没带进这一轮的开场（`forwardedProps.contextIncluded`，条目 id → 布尔）。没带是 `None`（照后端自己算的）。带了就得是「字符串 →
+    布尔」的对象，不是就抛 `ValueError`（整轮 422）。`rule:…` 的键不看（守则只认 `includedRuleIds`）。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or CONTEXT_INCLUDED_KEY not in forwarded:
+        return None
+    value = forwarded[CONTEXT_INCLUDED_KEY]
+    if not isinstance(value, dict) or not all(isinstance(key, str) and isinstance(one, bool) for key, one in value.items()):
+        raise ValueError(f"forwardedProps.{CONTEXT_INCLUDED_KEY} must be an object of context entry id to boolean")
+    return {key: one for key, one in value.items() if not key.startswith("rule:")}
+
+
 def _approve_handoff(payload: dict[str, Any]) -> dict[str, Any] | None:
     """作者这一轮点的是「批准交接单」（`forwardedProps.approveHandoff`，作者 10-26 再改：交接分两段）：`{id, version}`。没带是 `None`。带了就得恰好是这两格：
     `id` 非空字符串，`version` 是从 1 起的整数（布尔不算）；不是就抛 `ValueError`（整轮 422）——同 `auto`，带了一个坏的不当没带。"""
@@ -4031,6 +4065,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         auto_mark = _auto_mark(payload)
         approve_ask = _approve_handoff(payload)
         rule_scopes = _rule_scopes(payload)
+        included_rule_ids = _included_rule_ids(payload)
+        context_included = _context_included(payload)
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
         )
@@ -4065,6 +4101,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         package=package, thread_id=thread_id, round_id=round_id,
         can_decide=can_decide, still_open=package_still_open(request),
         global_lock=global_lock, mode=mode, rule_scopes=rule_scopes, work_marks=work_marks,
+        included_rule_ids=included_rule_ids, context_included=context_included,
         # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。
         user_message=user_message, context_text=context_text, chat_model=model,
     )

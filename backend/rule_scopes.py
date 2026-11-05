@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 RULE_SCOPES: tuple[str, ...] = ("text", "outline", "plan", "setting")
@@ -60,6 +60,12 @@ def scope_label(scope: Sequence[str]) -> str:
 # 出现一次（CONTROL 10-22）：前面别的档那一段已经附过全文的，后面那一段只列一行开头、标「前面已附」——那一段照样知道它也要照做。
 
 BRIEF_HEAD_LIMIT = 24
+
+
+def rule_is_ticked(rule: Mapping[str, Any], included_rule_ids: Collection[str] | None) -> bool:
+    """作者这一轮在上下文清单里勾没勾这一条（`forwardedProps.includedRuleIds`，单子 order-be-unticked-rules，`contracts/context-ticks.json`）。
+    `None` = 前端没说（老前端、curl、夹具直接打）：都当勾着。"""
+    return included_rule_ids is None or str(rule.get("id")) in included_rule_ids
 
 
 def rule_in_full(scope: Sequence[str], rule_scopes: Sequence[str] | None) -> bool:
