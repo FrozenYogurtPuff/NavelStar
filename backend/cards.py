@@ -84,7 +84,8 @@ def _require_time_point(conn: sqlite3.Connection, time_point_id: str) -> None:
         raise CardConstraintError("card time reference must name a time point")
 
 
-def _point_rank(conn: sqlite3.Connection, time_point_id: str) -> int:
+def point_order(conn: sqlite3.Connection) -> list[str]:
+    """这本书里的时间点按时间轴先后（树的前序，分组不算；同 `projection.point_ranks`）。挪时间点前后各量一次，比在场区间颠没颠倒（`timeline`）。"""
     rows = conn.execute(
         """
         WITH RECURSIVE ordered(id, parent_id, position, path) AS (
@@ -99,8 +100,12 @@ def _point_rank(conn: sqlite3.Connection, time_point_id: str) -> int:
         WHERE time_node.kind='point' ORDER BY path, id
         """
     ).fetchall()
+    return [str(row["id"]) for row in rows]
+
+
+def _point_rank(conn: sqlite3.Connection, time_point_id: str) -> int:
     try:
-        return [row["id"] for row in rows].index(time_point_id)
+        return point_order(conn).index(time_point_id)
     except ValueError as exc:
         raise CardConstraintError("card time reference must name a time point") from exc
 

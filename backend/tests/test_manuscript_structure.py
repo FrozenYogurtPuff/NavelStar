@@ -742,7 +742,8 @@ def test_chapter_merge_route_writes_plan(seeded: Path) -> None:
     body = response.json()
     actual = _get_work(client)
     after_chapters = {chapter["id"]: chapter for chapter in actual["chapters"]}
-    assert after_chapters["c2"]["text"] == c1["text"] + c2["text"]
+    # c1 不以换行结尾：两章之间补一个换行（EXP-BATCH4 P3）。~~c1 + c2 直接拼~~：c1 最后一段和 c2 第一段粘成一段。
+    assert after_chapters["c2"]["text"] == c1["text"] + "\n" + c2["text"]
     assert after_chapters["c2"]["version"] == c2["version"] + 1
     assert "c1" not in after_chapters
     beats = [
@@ -754,7 +755,7 @@ def test_chapter_merge_route_writes_plan(seeded: Path) -> None:
     assert [(chapter_id, beat["id"], beat["position"], beat.get("range")) for chapter_id, beat in beats] == [
         ("c2", "b1", 0, {"start": 0, "end": 3}),
         ("c2", "b2", 1, None),
-        ("c2", "b3", 2, {"start": utf16_len(c1["text"]), "end": utf16_len(c1["text"]) + 2}),
+        ("c2", "b3", 2, {"start": utf16_len(c1["text"]) + 1, "end": utf16_len(c1["text"]) + 1 + 2}),
     ]
     references = {ref["id"]: ref for node in actual["nodes"] for ref in node["textRefs"]}
     assert references["ref-n7-1"]["from"]["chapterId"] == "c2"
@@ -939,9 +940,10 @@ def test_chapter_split_moves_text_beats_and_refs() -> None:
         beat("u", "c", 1, None, None),
         beat("b", NEW, 0, 0, 2),
     ]
+    # r2「从 b 到章尾」：章尾跟着去新章（EXP-BATCH3 单 10 · T4）。~~to 留在 (c, None)~~：头尾反了。
     assert after["textRefs"] == [
         {**ref(), "toChapterId": NEW},
-        {**ref(), "id": "r2", "fromBeatId": "b", "fromChapterId": NEW, "toBeatId": None},
+        {**ref(), "id": "r2", "fromBeatId": "b", "fromChapterId": NEW, "toBeatId": None, "toChapterId": NEW},
     ]
 
 
@@ -955,15 +957,18 @@ def test_chapter_merge_shifts_beat_ranges_and_refs() -> None:
     after = plan_chapter_merge(before, ["c", "d"], "d")
     assert before == saved
     assert after["siblings"] == ["prev", "d", "next"]
-    assert after["chapters"] == [{**chapter("d", 1), "text": "甲\n乙\n丙"}]
+    # c 本来以换行结尾，不多补；c 的章纲接在保留的 d 后面（EXP-BATCH4 P3）。
+    assert after["chapters"] == [{**chapter("d", 1), "text": "甲\n乙\n丙", "outline": "纲d\n纲c"}]
     assert after["beats"] == [
         beat("a", "d", 0, 0, 2),
         beat("u", "d", 1, None, None),
         beat("b", "d", 2, 2, 4),
         beat("dbeat", "d", 3, 4, 5),
     ]
+    # r2 到 c 章尾那一端：c 在这一组里不是结尾，锚到 c 最后一拍有范围的 b（EXP-BATCH3 单 10 · T4，合章那一面）。~~只换章 id~~：成了到合出来那一章的章尾。
     assert after["textRefs"] == [
-        {**r, "fromChapterId": "d", "toChapterId": "d"} for r in saved["textRefs"]
+        {**saved["textRefs"][0], "fromChapterId": "d", "toChapterId": "d"},
+        {**saved["textRefs"][1], "fromChapterId": "d", "toChapterId": "d", "toBeatId": "b"},
     ]
 
 

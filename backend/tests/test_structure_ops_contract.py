@@ -70,6 +70,18 @@ def test_what_happens_after_the_confirm_is_the_one_in_the_contract() -> None:
     assert after["value"] in [*after["options"], "undecided"]
 
 
+def test_a_real_merge_joins_text_and_outlines_with_the_joiners_in_the_contract(seeded: Path) -> None:
+    """真合一次 c1 + c2（两章都不以换行结尾、都有章纲）：合出来的正文、章纲照合同那两格接。"""
+    client = TestClient(create_app(seeded))
+    for chapter_id in ("c1", "c2"):
+        assert client.put(f"/chapters/{chapter_id}/outline", json={"text": f"{chapter_id} 的章纲"}).status_code == 200
+    chapters = {one["id"]: one for one in client.get("/work").json()["chapters"]}
+    assert client.post("/chapters/merge", json={"chapterIds": ["c1", "c2"], "keepChapterId": "c1"}).status_code == 200
+    kept = next(one for one in client.get("/work").json()["chapters"] if one["id"] == "c1")
+    assert kept["text"] == chapters["c1"]["text"] + MERGE["textJoiner"] + chapters["c2"]["text"]
+    assert kept["outline"] == "c1 的章纲" + MERGE["outlineJoiner"] + "c2 的章纲"
+
+
 def test_a_merge_proposal_carries_the_preview_cells_in_the_contract(seeded: Path) -> None:
     """真记一条合章提议（c1 钉 t1、c2 钉 t2，保留 c1）：预览那几格、会去掉的时间点那一格的样子同合同。"""
     result = agent_tools.propose_chapter_merge(str(seeded), "structure-contract", "round-1", ["c1", "c2"], "c1", "r")

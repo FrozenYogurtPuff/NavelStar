@@ -4,10 +4,19 @@
     "impact": {
       "method": "get",
       "path": "/time-nodes/{node_id}/location-impact",
-      "query": ["parentId", "orderedSiblingIds"],
+      "query": [
+        "parentId",
+        "orderedSiblingIds"
+      ],
       "queryNote": "同 PUT …/location 体里那两格：parentId 是挪到哪一层（不带 = 最上层），orderedSiblingIds 是那一层挪完以后的完整先后（重复带：?orderedSiblingIds=a&orderedSiblingIds=b）。只问、不写。",
-      "response": ["invertedCards"],
-      "card": ["kind", "id", "title"],
+      "response": [
+        "invertedCards"
+      ],
+      "card": [
+        "kind",
+        "id",
+        "title"
+      ],
       "cardNote": "挪完以后登场时间排到退场时间后面、挪之前不是这样的那几张卡；kind 是 concept / relation，title 是屏幕上的名字（关系卡是「A → B」，没方向的是「A — B」）。不会颠倒是 []。"
     },
     "move": {
@@ -19,13 +28,22 @@
     "refusal": {
       "status": 409,
       "error": "card_existence_inverts",
-      "fields": ["error", "detail", "cards"],
+      "fields": [
+        "error",
+        "detail",
+        "cards"
+      ],
       "detail": "挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：{names}。要挪先确认。",
       "detailNote": "{names} 是那几张卡的名字，每张「」括起来、用「、」连。cards 的格子同 impact.card。"
     },
     "afterConfirm": {
       "value": "undecided",
-      "options": ["keep", "clear_moved_end", "swap", "refuse"],
+      "options": [
+        "keep",
+        "clear_moved_end",
+        "swap",
+        "refuse"
+      ],
       "optionsNote": "keep：区间不动（留着颠倒，作者自己去改卡）；clear_moved_end：挪的是哪一头的点就清掉那一头；swap：登场、退场对调；refuse：不给确认，有会颠倒的卡就拒挪。作者还没定（CONTROL 11-05 去问），定了这一格改成那一种，后端 timeline.INVERTED_AFTER_CONFIRM 跟着。"
     },
     "aiHand": "AI（decide_proposals）和全自动替身替作者按 time.point.move 的「应用」：一律不带 confirmInverted；收到 409 card_existence_inverts 就照 H1 报没成，code 是 needs_author（contracts/no-overwrite.json 的 needsAuthor / miss）。作者自己在卡上按「应用」时弹同一个确认。"
@@ -33,11 +51,20 @@
   "chapterMerge": {
     "preview": {
       "where": "chapter.merge 提议的 payload.preview（POST /chapters/merge 的回包不变，还是 {revision, before, after}）",
-      "keys": ["before", "after", "droppedTimePoints"],
-      "droppedTimePoint": ["chapterId", "timePointId"],
+      "keys": [
+        "before",
+        "after",
+        "droppedTimePoints"
+      ],
+      "droppedTimePoint": [
+        "chapterId",
+        "timePointId"
+      ],
       "droppedNote": "会去掉的钉的时间点：不保留的那几章钉着、和保留那一章不一样的那几个（保留那一章没钉的，别的章钉的也算去掉），按章的先后。这一格出现之前记下的老提议没有它。",
       "afterNote": "合出来的正文、章纲就是 after.chapters[0] 的 text / outline（同 merge_chapters 写进书里的那一份）。"
     },
+    "textJoiner": "\n",
+    "outlineJoiner": "\n",
     "text": "左边那一段（按章的先后已经拼起来的那一截）不空、不以换行结尾，右边那一章也不空：两章之间补一个换行（\n，交界成了两段）；本来就以换行结尾的不多补。",
     "outline": "保留那一章的章纲在前，被并的按章的先后接在后面，中间一个换行（\n）；空的不接。",
     "timePoint": "保留那一章钉的照留，别的进 droppedTimePoints。"
