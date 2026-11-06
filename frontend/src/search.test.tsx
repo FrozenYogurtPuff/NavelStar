@@ -643,7 +643,8 @@ describe("全书搜索 · 设定里的字（单 21 · B4）", () => {
   });
 
   it("同一张卡同一刻两格字段都中：两条的身份不一样（hitKey 带 fieldId），画出来两条都在、不重复", async () => {
-    expect(hitKey(realm)).not.toBe(hitKey(camp));
+    // soft：这一句红了也要走到下面画出来那一段（刀「hitKey 不带 fieldId」要两处都红，不许这一句挡住后面那一道）。
+    expect.soft(hitKey(realm)).not.toBe(hitKey(camp));
     const duplicate = vi.spyOn(console, "error").mockImplementation(() => undefined);
     stubSearch((q) => json(200, found(q, [realm, camp])));
     openSearch();
