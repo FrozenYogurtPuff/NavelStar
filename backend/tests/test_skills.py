@@ -732,8 +732,8 @@ def test_with_no_usable_skill_the_section_is_absent(root: Path, seeded: Path, mo
 
 
 def test_writing_rules_are_described_one_way_everywhere() -> None:
-    """「别两套说法」：系统提示开头那段、规矩那段、read_writing_rules 的说明都说写作守则是常驻技能、每一轮整段带在开场清单里，
-    没有一处还在说「动笔前先读」。"""
+    """「别两套说法」：系统提示开头那段、规矩那段、read_writing_rules 的说明都说写作守则是常驻技能、作者这一轮在上下文里勾着的那几条带在
+    开场清单里（~~每一轮整段带在开场清单里~~：作者取消勾选的那一条这一轮不带，单子 order-be-unticked-rules），没有一处还在说「动笔前先读」。"""
     agent_module._agent = None
     agent = agent_module._get_agent()
     prompts = "\n".join(agent._system_prompts)
@@ -742,7 +742,8 @@ def test_writing_rules_are_described_one_way_everywhere() -> None:
         assert "常驻技能" in text
         assert "动笔前先读写作守则" not in text and "动笔之前先查全书写作守则" not in text and "动笔之前先读" not in text
     assert "写作守则：作者给全书定的规矩，如人称、用词、禁忌，动笔前先读。" not in prompts
-    assert "每一轮已整段带在开场清单里" in prompts and "每一轮已整段带在开场清单里" in described
+    assert "作者这一轮在上下文里勾着的那几条带在开场清单里" in prompts and "作者这一轮在上下文里勾着的那几条带在开场清单里" in described
+    assert "整段带在开场清单" not in prompts and "整段带在开场清单" not in described
     assert "read_skill" in described
 
 

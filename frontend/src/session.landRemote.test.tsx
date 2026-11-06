@@ -375,6 +375,52 @@ describe("卡上「应用」名单里的那几类（adoptRemote）", () => {
     expect(session().frozenChapters).toEqual({});
     expect(session().planWork.chapters.some((one) => one.id === "c3")).toBe(true);
   });
+
+  /*
+    作者自己点「应用」回包丢了（EXP-BATCH5 单 23 · R3，单子 order-fe-auto-stop 第 3 条；合同 `contracts/auto-stop.json` 的 `authorApplyLost`）：请求发出去了、
+    后端可能已经写了书，回包没到（连不上、换网）——`adoptRemote` 回 `sent: false`、不是被拒。~~只看 `run.adopted`~~：那一章删了、屏幕上还在，接着写保存回
+    404，等满宽限期挂失败横条。
+  */
+  it("发出去了、回包丢了（连不上）：交回没回话那一句（不是被拒），收这一趟时照样接一次书——后端已经删了的那一章屏幕上跟着没了", async () => {
+    const spy = backend((url, method) => {
+      if (url === "/api/change-items/adopt") throw new TypeError("Failed to fetch");
+      return workAnswer(withoutC3)(url, method);
+    });
+    const session = live(work);
+    const run = session().openRemoteRun();
+    let end: Awaited<ReturnType<Session["adoptRemote"]>> | null = null;
+    await act(async () => {
+      end = await session().adoptRemote(run, "i1", { outcome: "ready" }, ["c3"], null);
+    });
+    expect(end).toEqual({ sent: false, failure: expect.any(String) as unknown });
+    expect(run.adopted).toBe(0);
+    await act(async () => {
+      await session().closeRemoteRun(run);
+    });
+    expect(traffic(spy).filter((call) => call.method === "GET" && call.url === "/api/work")).toHaveLength(1);
+    expect(session().planWork.chapters.some((one) => one.id === "c3")).toBe(false);
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("被拒（有改动没存上，根本没发出去）不算回包丢了：收的时候不读书", async () => {
+    const spy = backend((url, method) => {
+      if (method === "PUT" && url === "/api/chapters/c1/text") return { status: 500, body: { error: "http_500", detail: "boom" } };
+      return workAnswer(withoutC3)(url, method);
+    });
+    const session = live(work);
+    act(() => {
+      session().setDraftText("c1", "没存上的一句。");
+    });
+    const run = session().openRemoteRun();
+    await act(async () => {
+      await session().adoptRemote(run, "i1", { outcome: "ready" }, ["c3"], null);
+    });
+    await act(async () => {
+      await session().closeRemoteRun(run);
+    });
+    expect(traffic(spy).some((call) => call.url === "/api/change-items/adopt")).toBe(false);
+    expect(traffic(spy).some((call) => call.url === "/api/work")).toBe(false);
+  });
 });
 
 /*

@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 RULE_SCOPES: tuple[str, ...] = ("text", "outline", "plan", "setting")
@@ -62,6 +62,12 @@ def scope_label(scope: Sequence[str]) -> str:
 BRIEF_HEAD_LIMIT = 24
 
 
+def rule_is_ticked(rule: Mapping[str, Any], included_rule_ids: Collection[str] | None) -> bool:
+    """作者这一轮在上下文清单里勾没勾这一条（`forwardedProps.includedRuleIds`，单子 order-be-unticked-rules，`contracts/context-ticks.json`）。
+    `None` = 前端没说（老前端、curl、夹具直接打）：都当勾着。"""
+    return included_rule_ids is None or str(rule.get("id")) in included_rule_ids
+
+
 def rule_in_full(scope: Sequence[str], rule_scopes: Sequence[str] | None) -> bool:
     """这一条在这一轮开场清单里带不带全文。"""
     return rule_scopes is None or not scope or any(one in rule_scopes for one in scope)
@@ -92,12 +98,16 @@ def rule_entry(rule: Mapping[str, Any], rule_scopes: Sequence[str] | None) -> di
     }
 
 
-def attached_rules(rules: Iterable[Mapping[str, Any]], scope: str, rule_scopes: Sequence[str] | None) -> list[Mapping[str, Any]]:
-    """写 `scope` 那一类内容时要附上全文的守则：启用的、范围里有这一档的、这一轮开场里只列了一行的。按书里的先后。"""
+def attached_rules(rules: Iterable[Mapping[str, Any]], scope: str, rule_scopes: Sequence[str] | None,
+                   included_rule_ids: Collection[str] | None = None) -> list[Mapping[str, Any]]:
+    """写 `scope` 那一类内容时要附上全文的守则：启用的、范围里有这一档的、这一轮开场里只列了一行的、作者这一轮在上下文里勾着的
+    （`rule_is_ticked`，单子 order-be-unticked-rules：~~取消勾选的照样附、还说「开场清单里只列了开头」~~——它在开场里根本没列）。按书里的先后。
+    附上的每一条都是开场里列了开头的那种，`attached_rules_text` 抬头那一句照实。"""
     if rule_scopes is None:
         return []
     return [rule for rule in rules
-            if rule.get("enabled") and scope in rule_scope(rule) and not rule_in_full(rule_scope(rule), rule_scopes)]
+            if rule.get("enabled") and scope in rule_scope(rule) and not rule_in_full(rule_scope(rule), rule_scopes)
+            and rule_is_ticked(rule, included_rule_ids)]
 
 
 def attached_rules_text(scope: str, rules: Sequence[Mapping[str, Any]], given: Iterable[str] = ()) -> str:

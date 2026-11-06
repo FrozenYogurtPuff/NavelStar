@@ -1387,11 +1387,44 @@ const endedHeading =
  * `list`.
  */
 export function renderContextList(list: ContextList): string {
+  return renderContextSend(list).text;
+}
+
+/**
+ * 这一轮发出去的那份上下文清单（EXP-BATCH4 单 16 · I2，单子 order-fe-unticked-rules；合同 `contracts/context-ticks.json`）：
+ *
+ * - `text`：送出去的那段字（`forwardedProps.contextText`，就是 `renderContextList` 那一份）；
+ * - `includedRuleIds`：「写作守则」那一段勾着的每一条的**守则 id**（`detail.ruleId`，不是条目 id `rule:…`），按清单先后；一条都没勾是 `[]`；
+ * - `contextIncluded`：守则以外每一条的条目 id → 它带没带进开场。
+ *
+ * **三样是同一遍算出来的**，收不收一条只有一个判断（`sentEntry`：`included && available`）：后端照后两格定写入工具返回里附哪几条守则、正文模型那一份放
+ * 哪几条、`read_context_list` 报的 `included`，和开场里真带了什么必须是同一份——两处各算一遍，作者勾掉一条之后一处跟上了、一处还是旧的，模型就又照着
+ * 一条作者关掉的守则写。发的那一处（`VariantAWrite` → `CollabThread`）只调这一个函数，三样一起交下去。
+ */
+export type ContextSend = {
+  text: string;
+  includedRuleIds: string[];
+  contextIncluded: Record<string, boolean>;
+};
+
+/** 这一条进不进开场：勾着、而且发得出去（同 `entrySignatures`、`sendableCount` 的口径）。 */
+const sentEntry = (entry: ContextEntry): boolean => entry.included && entry.available;
+
+export function renderContextSend(list: ContextList): ContextSend {
+  const includedRuleIds: string[] = [];
+  const contextIncluded: Record<string, boolean> = {};
+  for (const section of list.sections) {
+    for (const entry of section.entries) {
+      if (section.id === "rule") {
+        if (sentEntry(entry) && entry.detail.kind === "rule") includedRuleIds.push(entry.detail.ruleId);
+        continue;
+      }
+      contextIncluded[entry.id] = sentEntry(entry);
+    }
+  }
   const blocks = list.sections.flatMap((section) => {
     // ~~`if (section.id === "recap") return [];`~~：前情提要那一格撤了（2026-09-23），这份文字里本来就没有它。
-    const entries = section.entries.filter(
-      (entry) => entry.included && entry.available,
-    );
+    const entries = section.entries.filter(sentEntry);
     if (entries.length === 0) return [];
     if (section.id !== "setting") {
       return [
@@ -1407,7 +1440,7 @@ export function renderContextList(list: ContextList): string {
         )}`,
     );
   });
-  return blocks.join("\n\n");
+  return { text: blocks.join("\n\n"), includedRuleIds, contextIncluded };
 }
 
 /**

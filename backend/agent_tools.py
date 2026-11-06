@@ -42,7 +42,7 @@ from .change_set import (
     resolve_target,
 )
 from .change_transform import TransformSkip, transform
-from .context_list import build_context_list
+from .context_list import StoryTimes, apply_ticks, build_context_list
 from .locks import (
     ORIGIN_VERSION,
     LockState,
@@ -55,9 +55,9 @@ from .manuscript_structure import (
     StructureRuleError,
     capture_beat_structure,
     capture_chapter_structure,
+    chapter_merge_plan,
     plan_beat_merge,
     plan_beat_split,
-    plan_chapter_merge,
     plan_chapter_split,
     utf16_len,
 )
@@ -71,7 +71,14 @@ from .projection import (
     standing_at,
     version_at,
 )
-from .rule_scopes import RuleScopeError, normalize_scope, rule_head, rule_scope, scope_label
+from .rule_scopes import (
+    RuleScopeError,
+    normalize_scope,
+    rule_head,
+    rule_is_ticked,
+    rule_scope,
+    scope_label,
+)
 from .skills import writing_rules_skill
 from .storage import (
     NotFoundError,
@@ -82,6 +89,7 @@ from .storage import (
     normalize_chapter_title,
     open_package,
 )
+from .story_position import UNTIMED_TITLE, StoryClock
 from .structural_change import merge as merge_structural
 
 
@@ -113,6 +121,29 @@ def _now(work: Mapping[str, Any], now_time_id: str | None) -> dict[str, Any]:
     return {"now": _time_shape(work, now_time_id)}
 
 
+def _story_time_shape(work: Mapping[str, Any], time_id: str | None) -> dict[str, Any]:
+    """一章、一条引用推出来的故事时间（`story_position`，同此刻那一套推法）：推不出来说「未标注」，~~「初始」~~——「初始」是故事开始之前那一刻，
+    推不出来不等于在那一刻（单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I1）。"""
+    if time_id is None:
+        return {"id": None, "title": UNTIMED_TITLE, "order": None}
+    return _time_shape(work, time_id)
+
+
+def _ref_story_time(times: StoryTimes, ref: Mapping[str, Any]) -> str | None:
+    """一条引用的故事时间：引用自己钉了时间点就是它（那一套推法里最先看的就是计划引用），没钉就照那一套推它开头那一处（节拍或章）。"""
+    own = _time_id(ref, "timePointId", "time_point_id")
+    if own is not None:
+        return own
+    start = ref.get("from", ref.get("from_"))
+    if not isinstance(start, Mapping):
+        return None
+    chapter_id = _time_id(start, "chapterId", "chapter_id")
+    if chapter_id is None:
+        return None
+    value = times.at({"chapterId": chapter_id, "beatId": _time_id(start, "beatId", "beat_id")})["id"]
+    return None if value is None else str(value)
+
+
 def _time_id(value: Mapping[str, Any], *keys: str) -> str | None:
     for key in keys:
         if key in value:
@@ -129,7 +160,7 @@ def _text_ref_chapter_id(ref: Mapping[str, Any], side: str) -> str | None:
 
 
 def _plan_node_message(
-    work: Mapping[str, Any], node: Mapping[str, Any], now_time_id: str | None,
+    work: Mapping[str, Any], node: Mapping[str, Any], now_time_id: str | None, clock: StoryClock | None = None,
 ) -> str:
     refs = node.get("textRefs", node.get("text_refs", [])) or []
     if refs:
@@ -144,15 +175,25 @@ def _plan_node_message(
             if chapter_id is not None
         }
         chapters = _items(work, "chapters")
-        titles = [
-            str(chapter.get("title") or chapter.get("id"))
-            for chapter in chapters
-            if chapter.get("id") in referenced_ids
-        ]
+        # 写进的那几章按此刻分两半（单子 order-be-no-spoilers）：故事时间（同此刻那一套推法）在此刻之后的那几章，正文里写了也还没发生。
+        # ~~一律「已经写进正文」~~：此刻 t3 时，挂在 t4、t5 的对质、认纸也被说成已经写进、已经发生。
+        clock = clock if clock is not None else StoryClock(work)
+        now_rank = clock.rank(now_time_id)
+        titles: list[str] = []
+        later: list[str] = []
+        for chapter in chapters:
+            if chapter.get("id") not in referenced_ids:
+                continue
+            title = str(chapter.get("title") or chapter.get("id"))
+            (later if clock.rank(clock.time_of(str(chapter.get("id")))) > now_rank else titles).append(title)
         existing_ids = {chapter.get("id") for chapter in chapters}
         if referenced_ids - existing_ids:
             titles.append("已删除的章")
-        return f"已经写进正文：{'、'.join(dict.fromkeys(titles))}"
+        written = f"已经写进正文：{'、'.join(dict.fromkeys(titles))}" if titles else ""
+        if not later:
+            return written
+        after = f"此刻之后的章里写到：{'、'.join(dict.fromkeys(later))}（那几章在此刻之后，正文里写了也还没发生，不当成已经发生的事）"
+        return f"{written}；{after}" if written else after
 
     node_time_id = _time_id(node, "timePointId", "time_point_id")
     if node_time_id is None:
@@ -350,11 +391,13 @@ def _catalog_entry(kind: str, item: Mapping[str, Any], work: Mapping[str, Any]) 
 
 def _catalog(
     work: Mapping[str, Any], kinds: Sequence[str], query: str,
+    keep: Callable[[str, Mapping[str, Any]], bool] | None = None,
 ) -> tuple[list[dict[str, Any]], int, int, bool]:
+    """`keep`：只列它说留的（设定卡：读的那一刻已经登场的，单子 order-be-no-spoilers）；不给全列。"""
     all_items: list[dict[str, Any]] = []
     for kind in kinds:
         key = {"concept": "concepts", "relation": "relations"}.get(kind, kind)
-        all_items.extend(_catalog_entry(kind, item, work) for item in _items(work, key))
+        all_items.extend(_catalog_entry(kind, item, work) for item in _items(work, key) if keep is None or keep(kind, item))
     matches = [item for item in all_items
                if query and (query in str(item.get("id", "")) or query in str(item.get("title", "")))]
     selected = matches or all_items
@@ -372,15 +415,22 @@ def _catalog_note(total: int, query: str, matched: int, truncated: bool) -> str:
 def _not_found(
     message: str, work: Mapping[str, Any], now_time_id: str | None,
     catalog_kinds: Sequence[str] = (), query: str = "",
+    keep: Callable[[str, Mapping[str, Any]], bool] | None = None, hidden_note: str = "",
 ) -> dict[str, Any]:
+    """`keep` / `hidden_note`：候选只列 `keep` 留下的；被它拿掉的有几个、和查的字相关的有几个，照 `hidden_note`（带 `{count}`）说一句。"""
     result = {**_now(work, now_time_id), "found": False, "message": f"查不到：{message}"}
     if catalog_kinds:
-        candidates, total, matched, truncated = _catalog(work, catalog_kinds, query)
+        candidates, total, matched, truncated = _catalog(work, catalog_kinds, query, keep)
         result["candidates"] = candidates
         result["candidates_total"] = total
         result["candidates_note"] = _catalog_note(total, query, matched, truncated)
         if matched:
             result["candidates_matched"] = matched
+        if keep is not None and hidden_note:
+            _, every, every_matched, _ = _catalog(work, catalog_kinds, query)
+            hidden = (every_matched - matched) if every_matched else (every - total)
+            if hidden > 0:
+                result["candidates_hidden_note"] = hidden_note.format(count=hidden)
     return result
 
 
@@ -1277,6 +1327,7 @@ def search_text(
     total = len(matches)
     hits: list[dict[str, Any]] = []
     split: dict[str, tuple[list[str], list[tuple[int, int]]]] = {}
+    clock = StoryClock(work)
     for chapter_id, number, _ in matches[:selected_limit]:
         chapter = by_id[chapter_id]
         if chapter_id not in split:
@@ -1287,7 +1338,8 @@ def search_text(
         hits.append({
             "chapter_id": chapter_id,
             "chapter_title": chapter.get("title", ""),
-            "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
+            # 这一章的故事时间同此刻那一套推法（单子 order-be-no-spoilers）：~~只看章自己钉的、没钉就是「初始」~~。
+            "time": _story_time_shape(work, clock.time_of(chapter_id)),
             "beat": _beat_for_span(chapter, spans[index]),
             "paragraph_no": number,
             "read_from": max(0, index - 1),
@@ -1631,7 +1683,8 @@ def read_chapter(
         "chapter_title": chapter.get("title", ""),
         **locks.mark("chapter", resolved_chapter_id),
         "outline": str(chapter.get("outline", "")),
-        "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
+        # 同此刻那一套推法（单子 order-be-no-spoilers）：~~只看章自己钉的、没钉就是「初始」~~。
+        "time": _story_time_shape(work, StoryClock(work).time_of(resolved_chapter_id)),
         # 每一条行首带它的真段号（`mark_paragraph`，算上 `paragraph_range` 的起点；叠着待定提议时是叠完那一份的）：AI 照它说段号，不自己数。
         "paragraph_range": range_value, "total": len(paragraphs),
         "paragraphs": [mark_paragraph((range_value or {"start": 0})["start"] + index + 1, text) for index, text in enumerate(selected)],
@@ -1727,15 +1780,22 @@ def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) ->
     return normalized
 
 
+# 照作者这一轮勾没勾改清单的那一个函数挪到了 `context_list.apply_ticks`（BINT：交接包现算的那一份也要用，别写两份）。
+
+
 def read_context_list(
     work: Mapping[str, Any], chapter_id: str | None, beat_id: str | None = None,
     selection: str | None = None, at: str | None = None,
     now_time_id: str | None = None, *, package: str | None = None, rule_scopes: Sequence[str] | None = None,
+    included_rule_ids: Collection[str] | None = None, context_included: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
     """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。
 
     ``rule_scopes``：这一轮开场带全文的那几档守则（``forwardedProps.ruleScopes``，作者在哪一页）。和开场一样：对不上的守则只给开头
     （``_tool_context_list_shape``）；不给是每一条都给全文。
+
+    ``included_rule_ids`` / ``context_included``：作者这一轮在上下文里勾没勾（``forwardedProps.includedRuleIds`` / ``contextIncluded``）：
+    ``included`` 照它报（``context_list.apply_ticks``）；不给是照后端自己算的。
 
     ``chapter_id`` 为 ``None`` 是整本书（书里还没有章时协作钉在整本书上，2026-10-01）：跟着「这一章」走的那几段空着，
     守则、设定、资料照常（``build_context_list``）。给了章 id（或准确的章名，同 ``read_chapter`` 的认法）却认不出，
@@ -1772,15 +1832,25 @@ def read_context_list(
         focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
         if selection is not None:
             focus["selection"] = selection
-        result = _tool_context_list_shape(build_context_list(work, focus, None, _rule_options(rule_scopes)), work)
+        result = _tool_context_list_shape(
+            apply_ticks(build_context_list(work, focus, None, _rule_options(rule_scopes)), included_rule_ids, context_included), work,
+        )
         result["now"] = _time_shape(work, now_time_id)
+        result["at"] = _time_shape(work, None)
         return result
     final_focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
     if selection is not None:
         final_focus["selection"] = selection
-    return _tool_context_list_shape(
-        build_context_list(work, final_focus, None if at == "origin" else at, _rule_options(rule_scopes)), work
+    shaped = _tool_context_list_shape(
+        apply_ticks(build_context_list(work, final_focus, None if at == "origin" else at, _rule_options(rule_scopes)),
+                    included_rule_ids, context_included),
+        work,
     )
+    # 清单照读的那一刻算（`build_context_list` 的 now 那一格就是它）；回给模型的 now 是真的此刻、at 是读的那一刻（单子 order-be-no-spoilers，
+    # 同 read_timeline / read_card）。~~按 at 读别的时刻时把那一刻报成此刻~~。
+    shaped["now"] = _time_shape(work, now_time_id)
+    shaped["at"] = _time_shape(work, None if at == "origin" else at)
+    return shaped
 
 
 def read_card_versions(
@@ -1884,7 +1954,12 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
             issues.append({"kind": kind, "target": {"id": cid, "name": title}, "message": "此刻尚未登场" if kind == "not_yet_present" else "此刻已经退场", "evidence": {"text": term, "start": pos, "end": pos + len(term)}})
     return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
 
-def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
+# 作者这一轮在上下文里勾没勾这一条（单子 order-be-unticked-rules，`contracts/context-ticks.json` 的 `readRules`）：read_writing_rules 每条多的那一格。
+WRITING_RULE_INCLUDED = "included"
+
+
+def read_writing_rules(work: Mapping[str, Any], at: str | None = None,
+                       included_rule_ids: Collection[str] | None = None) -> dict[str, Any]:
     """读取全书的写作守则：启用的在 ``rules``，停用的在 ``disabled``；at 只为工具合同保留，不参与筛选。
 
     ``rules`` 从技能注册表的写作守则那一项取（``skills.writing_rules_skill``），和 ``read_skill`` 读「写作守则」、上下文清单里
@@ -1894,12 +1969,16 @@ def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[s
     ``enabled`` 是假，按 ``created_at, id``（同书里的先后）。``version`` 照旧只看启用的那几条。
 
     ``scope`` / ``scope_label``（作者 10-21 使用意见第 8 条，``rule_scopes``）：每条的适用范围，四档的键（空 = 全部）和对作者说的那几个字。
+
+    ``included``（单子 order-be-unticked-rules，CONTROL 11-06 定）：照旧回全部启用的（管守则用的，要看得见全部），每条带作者这一轮在上下文里勾没勾
+    （``includedRuleIds``，``rule_is_ticked``；不带那一格的老请求一律真）；停用的不进开场清单，一律假。
     """
     def shaped(rule: Mapping[str, Any], enabled: bool) -> dict[str, Any]:
         scope = rule_scope(rule)
         return {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": enabled,
                 "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt"),
-                "scope": scope, "scope_label": scope_label(scope)}
+                "scope": scope, "scope_label": scope_label(scope),
+                WRITING_RULE_INCLUDED: enabled and rule_is_ticked(rule, included_rule_ids)}
 
     every = list(work.get("writingRules", []) or [])
     rules = [shaped(rule, True) for rule in writing_rules_skill(every).rules]
@@ -1909,11 +1988,24 @@ def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[s
     ]
     return {"rules": rules, "disabled": disabled, "at": at, "version": max((r.get("updated_at") or "" for r in rules), default=None)}
 
+_SAME_AS_AT: Any = object()
+
+
 def read_setting_card(
-    work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
-    package: str | None = None, thread_id: str | None = None,
+    work: Mapping[str, Any], title_or_id: str, at_time_id: str | None,
+    package: str | None = None, thread_id: str | None = None, *, now_time_id: Any = _SAME_AS_AT,
 ) -> dict[str, Any]:
-    """Read one concept or relation as projected at the requested story time."""
+    """Read one concept or relation as projected at the requested story time.
+
+    单子 order-be-no-spoilers（EXP-BATCH4 单 15 · I3）：`at_time_id` 是读的那一刻，`now_time_id` 是真的此刻（不给就当读的就是此刻）。
+    - 回包 `now` 是真的此刻、`at` 是读的那一刻（同 `read_timeline`）；~~读别的时刻时把那一刻报成「此刻」~~。读的那一刻在此刻之后，`message` 说一句
+      那时的样子正文里还没发生。
+    - 概念卡的 `relations` 只列读的那一刻已经有的（还没开始的不列、说一句有几条；每条带 `state`）；找不到时的候选也只列那一刻已经登场的卡。
+      ~~关系不按时刻、候选全列~~：此刻 t1 读沈砚，t3 才有的「怀疑」、t1 还没登场的程录事都给了模型。理由见报告：读卡就是读那一刻的样子，要看以后的
+      按以后的时刻读（`at`）；只是不列、不瞒有几条，免得模型以为没有、又提一张一样的卡。
+    """
+    now_id = at_time_id if now_time_id is _SAME_AS_AT else now_time_id
+
     def label(kind: str, card: Mapping[str, Any]) -> str:
         return _card_title(work, kind, card)
 
@@ -1923,22 +2015,28 @@ def read_setting_card(
     if not matches:
         matches = [(kind, card) for kind, card in cards if label(kind, card) == title_or_id]
     if len(matches) > 1:
-        return _ambiguous(
+        ambiguous = _ambiguous(
             f"设定卡「{title_or_id}」",
-            [{"id": card["id"], "kind": kind, "title": label(kind, card)} for kind, card in matches],
+            [{"id": card["id"], "kind": kind, "title": label(kind, card), "state": standing_at(work, card, at_time_id)}
+             for kind, card in matches],
             work,
-            now_time_id,
+            now_id,
             view,
         )
+        return {**ambiguous, "at": _time_shape(work, at_time_id)}
+    at_shape = _time_shape(work, at_time_id)
     if not matches:
-        missing_result = _not_found(f"设定卡「{title_or_id}」", work, now_time_id,
-                                    ("concept", "relation"), title_or_id)
+        missing_result = _not_found(f"设定卡「{title_or_id}」", work, now_id,
+                                    ("concept", "relation"), title_or_id,
+                                    keep=lambda _kind, item: standing_at(work, item, at_time_id) != "not-yet",
+                                    hidden_note=f"另有 {{count}} 张卡在「{at_shape['title']}」还没登场，没列；要看就按它登场之后的时间点读（at）")
+        missing_result["at"] = at_shape
         missing_result["view"] = view
         return missing_result
     match = matches[0]
     kind, card = match
-    projected = project(work, card, now_time_id)
-    written = version_at(work, card, now_time_id)
+    projected = project(work, card, at_time_id)
+    written = version_at(work, card, at_time_id)
     title = label(kind, card)
     exists_from = _time_shape_from(work, card, "existsFrom", "exists_from")
     exists_until = _time_shape_from(work, card, "existsUntil", "exists_until")
@@ -1951,18 +2049,25 @@ def read_setting_card(
                          "excerpt_truncated": truncated})
     # 锁定（作者 10-21）：整张卡锁着的带上「定版，只读」。各版的标记在 `read_card_versions` 里：`read_card` 只有 include 了 versions
     # 才回各版，回的是那一份（这里的 versions 在 `read_card` 里要么拿掉、要么被它换掉）。
-    result: dict[str, Any] = {**_now(work, now_time_id), "found": True, "id": card["id"], "kind": kind,
+    result: dict[str, Any] = {**_now(work, now_id), "at": at_shape, "found": True, "id": card["id"], "kind": kind,
                                "title": title, **LockState(work).mark("card", card["id"]),
                                "card_type": card.get("type", ""), "state": projected["state"],
                                "exists_from": exists_from, "exists_until": exists_until,
                                "written_at": _time_shape(work, written["as_of"]),
                                "text": written["text"], "versions": versions,
                                # 那一刻的字段值（C2）：字段名 → 值的文字，每个字段各自取那一刻之前（含）最近的一次。
-                               "fields": card_fields_for_reader(work, kind, card, now_time_id)}
+                               "fields": card_fields_for_reader(work, kind, card, at_time_id)}
+    # 读的就是此刻：照旧说「此刻」；读的是别的时刻：说那一刻，~~也说「此刻」~~。
+    moment = "此刻" if at_time_id == now_id else f"「{at_shape['title']}」"
+    notes: list[str] = []
     if projected["state"] == "not-yet":
-        result["message"] = f"此刻尚未出现；它在 {exists_from['title']} 出现"
+        notes.append(f"{moment}尚未出现；它在 {exists_from['title']} 出现")
     elif projected["state"] == "ended":
-        result["message"] = "此刻已经结束"
+        notes.append(f"{moment}已经结束")
+    if point_rank(work, at_time_id) > point_rank(work, now_id):
+        notes.append(f"这是按「{at_shape['title']}」读的，在此刻「{_time_shape(work, now_id)['title']}」之后：那时的样子正文里还没发生，不当成已经发生的事")
+    if notes:
+        result["message"] = "；".join(notes)
     if kind == "relation":
         result["value"] = card.get("value", "")
         result["aId"] = card.get("aId", card.get("a_id"))
@@ -1972,13 +2077,20 @@ def read_setting_card(
         result["b_title"] = concepts.get(result["bId"], "已失效的概念")
     else:
         related = []
+        later = 0
         for relation in _items(work, "relations"):
             if card.get("id") in (relation.get("aId", relation.get("a_id")), relation.get("bId", relation.get("b_id"))):
-                related.append({"id": relation.get("id"), "title": _card_title(work, "relation", relation)})
+                state = standing_at(work, relation, at_time_id)
+                if state == "not-yet":
+                    later += 1
+                    continue
+                related.append({"id": relation.get("id"), "title": _card_title(work, "relation", relation), "state": state})
         related, total, _, _ = _bounded(related)
         result["relations"] = related
         result["relations_total"] = total
         result["relations_note"] = _bounded_note(total, len(related))
+        if later:
+            result["relations_later_note"] = f"另有 {later} 条关系在「{at_shape['title']}」还没有，没列；要看就按它开始之后的时间点读（at）"
     result["view"] = view
     return result
 
@@ -2005,10 +2117,11 @@ def read_plan_node(
     if not matches:
         matches = [item for item in nodes if item.get("title") == title_or_id]
     if len(matches) > 1:
+        clock = StoryClock(work)
         return _ambiguous(
             f"计划节点「{title_or_id}」",
             [{"id": item["id"], "title": item.get("title", ""), **_plan_node_time(work, item),
-              "message": _plan_node_message(work, item, now_time_id)} for item in matches],
+              "message": _plan_node_message(work, item, now_time_id, clock)} for item in matches],
             work,
             now_time_id,
             view,
@@ -2023,6 +2136,8 @@ def read_plan_node(
     parents = {item.get("id"): item for item in nodes}
     refs = []
     chapters = {str(item.get("id")): item for item in _items(work, "chapters")}
+    # 每条引用的故事时间同此刻那一套推法（单子 order-be-no-spoilers）；~~只看引用自己钉的、没钉就是「初始」~~。
+    story_times = StoryTimes(work)
     for ref in node.get("textRefs", node.get("text_refs", [])):
         shaped_ref = copy.deepcopy(ref)
         for endpoint_key in ("from", "to", "from_", "to_"):
@@ -2038,7 +2153,7 @@ def read_plan_node(
             )
             if beat_id is not None:
                 endpoint["beatTitle"] = beat.get("title", "") if beat is not None else ""
-        refs.append({**shaped_ref, "time_point": _time_shape_from(work, ref, "timePointId", "time_point_id")})
+        refs.append({**shaped_ref, "time_point": _story_time_shape(work, _ref_story_time(story_times, ref))})
     parent_id = node.get("parentId", node.get("parent_id"))
     children = sorted(
         (item for item in nodes if item.get("parentId", item.get("parent_id")) == node["id"]),
@@ -2588,12 +2703,14 @@ def propose_chapter_merge(package: str, thread_id: str, round_id: str, chapter_i
     conn = connect(package)
     try:
         before = capture_chapter_structure(conn, chapter_ids)
-        after = plan_chapter_merge(before, chapter_ids, keep_chapter_id)
+        planned = chapter_merge_plan(before, chapter_ids, keep_chapter_id)
     except (StructureRuleError, NotFoundError) as exc:
         raise _merge_error(exc) from None
     finally:
         conn.close()
-    payload = {"chapterIds": chapter_ids, "keepChapterId": keep_chapter_id, "preview": {"before": before, "after": after}}
+    # 预览多一格会去掉的钉的时间点（EXP-BATCH4 P3，卡上写明去掉哪一个；合同 contracts/structure-ops.json）。这一格出现之前记下的老提议没有它。
+    payload = {"chapterIds": chapter_ids, "keepChapterId": keep_chapter_id,
+               "preview": {"before": before, "after": planned["after"], "droppedTimePoints": planned["droppedTimePoints"]}}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.merge", target={"chapterIds": chapter_ids}, payload=payload, rationale=rationale, base=before)
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 

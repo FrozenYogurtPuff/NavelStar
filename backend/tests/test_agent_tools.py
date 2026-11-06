@@ -151,7 +151,8 @@ def test_read_context_list_omitted_at_uses_current_projection_and_entries(seeded
             for entry in section["entries"]
         }
 
-    assert omitted["now"] == {"id": "t5", "title": "结案前夜"}
+    # 回包的 now 是真的此刻、at 是读的那一刻（单子 order-be-no-spoilers；同 read_timeline / read_card 的 `_time_shape`，带 order）；不填 at 就是此刻。
+    assert omitted["now"] == omitted["at"] == {"id": "t5", "title": "结案前夜", "order": 6}
     assert entries(omitted) == entries(explicit)
     assert ("关联设定与关系", "程录事") in entries(omitted)
     assert ("关联设定与关系", "沈砚 →怀疑→ 程录事") in entries(omitted)
@@ -1086,9 +1087,10 @@ def test_read_writing_rules_returns_enabled_rules_only_across_threads() -> None:
         {"id": "r2", "text": "停用", "enabled": False, "sourceChangeItemId": "x", "updatedAt": "3"},
     ]}
     from backend.agent_tools import read_writing_rules
-    # 适用范围（作者 10-21 使用意见第 8 条）：每条多两格，没有范围的是全部。
+    # 适用范围（作者 10-21 使用意见第 8 条）：每条多两格，没有范围的是全部。`included`（单子 order-be-unticked-rules）：没说这一轮勾没勾
+    # （不带 includedRuleIds）一律勾着。
     assert read_writing_rules(work, "t9")["rules"] == [
-        {"id": "r1", "text": "短句", "enabled": True, "source": None, "updated_at": "2", "scope": [], "scope_label": "全部"},
+        {"id": "r1", "text": "短句", "enabled": True, "source": None, "updated_at": "2", "scope": [], "scope_label": "全部", "included": True},
     ]
 
 

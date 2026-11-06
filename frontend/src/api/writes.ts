@@ -2522,11 +2522,82 @@ export function patchTimeNode(
  * that parent's complete new sibling order travel together, which keeps it
  * idempotent all the same.
  */
-export function relocateTimeNode(
+export async function relocateTimeNode(
   nodeId: string,
   body: TimeNodeLocationBody,
-): Promise<WriteResult> {
-  return send(`/time-nodes/${id(nodeId)}/location`, "PUT", body);
+): Promise<TimeMoveResult> {
+  const path = `/time-nodes/${id(nodeId)}/location`;
+  const sent = await attempt(path, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  /*
+    409 `card_existence_inverts`（合同 `contracts/structure-ops.json` 的 `timeMove.refusal`，EXP-BATCH3 单 10 · T6）：会颠倒的卡没被 `confirmInverted`
+    全盖住，书一个字没动。回包里 `cards` 点名那几张——会话那一层照它再问作者一次（问完 impact 到挪之间别处改了）。别的回话照 `send` 那一套认。
+  */
+  if (sent.ok && sent.response.status === 409) {
+    const payload: unknown = await sent.response.clone().json().catch(() => null);
+    const cards = isRecord(payload) && payload.error === TIME_MOVE_INVERTS ? invertedCardsOf(payload.cards) : null;
+    if (cards !== null) {
+      return {
+        ok: false,
+        failure: { kind: TIME_MOVE_INVERTS, detail: stringField(payload, "detail") ?? "" },
+        inverted: cards,
+      };
+    }
+  }
+  const answered = await answeredOf(sent);
+  if (!answered.ok) return answered;
+  const revision = revisionOf(answered.payload);
+  if (revision === null) {
+    return { ok: false, failure: { kind: "invalid_response", detail: "写入响应里没有 revision。" } };
+  }
+  return { ok: true, revision };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 挪了以后在场区间会颠倒的一张卡（合同 `timeMove.impact.card`）：`title` 是屏幕上的名字（关系卡「A → B」/「A — B」）。 */
+export type InvertedCard = components["schemas"]["InvertedCard"];
+
+/** 挪时间点被拒那一种 409 的 `error`（合同 `timeMove.refusal.error`）。 */
+export const TIME_MOVE_INVERTS = "card_existence_inverts";
+
+/** 挪时间点那一笔的回话：多一种「会颠倒、没全确认」，带着回包点名的那几张卡。 */
+export type TimeMoveResult = WriteResult | { ok: false; failure: WriteFailure; inverted: readonly InvertedCard[] };
+
+function invertedCardOf(value: unknown): InvertedCard | null {
+  if (!isRecord(value)) return null;
+  const { kind, id: cardId, title } = value;
+  if ((kind !== "concept" && kind !== "relation") || typeof cardId !== "string" || typeof title !== "string") return null;
+  return { kind, id: cardId, title };
+}
+
+function invertedCardsOf(value: unknown): InvertedCard[] | null {
+  if (!Array.isArray(value)) return null;
+  const cards = value.map(invertedCardOf);
+  return cards.every((card): card is InvertedCard => card !== null) ? cards : null;
+}
+
+/**
+ * 照这一份最终先后挪了以后，在场区间会颠倒的那几张卡（`GET /time-nodes/{id}/location-impact`，合同 `timeMove.impact`）：只问、不写。
+ * 参数同 `PUT …/location` 体里那两格：`parentId` 不带 = 最上层，`orderedSiblingIds` 重复带（`?orderedSiblingIds=a&orderedSiblingIds=b`）。
+ */
+export async function fetchTimeMoveImpact(
+  nodeId: string,
+  place: { parentId: string | null; orderedSiblingIds: readonly string[] },
+): Promise<Fetched<readonly InvertedCard[]>> {
+  const query = new URLSearchParams();
+  if (place.parentId !== null) query.set("parentId", place.parentId);
+  for (const sibling of place.orderedSiblingIds) query.append("orderedSiblingIds", sibling);
+  const suffix = query.toString();
+  const answered = await request(`/time-nodes/${id(nodeId)}/location-impact${suffix === "" ? "" : `?${suffix}`}`, "GET");
+  if (!answered.ok) return answered;
+  const cards = isRecord(answered.payload) ? invertedCardsOf(answered.payload.invertedCards) : null;
+  if (cards === null) return { ok: false, failure: { kind: "invalid_response", detail: "挪时间点预检的响应形状不对。" } };
+  return { ok: true, value: cards };
 }
 
 /**

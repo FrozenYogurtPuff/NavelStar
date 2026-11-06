@@ -177,6 +177,12 @@ export type QueueWriteJob = {
    * 一辈子放不开。所以它在 `submit` 的 `finally` 里调，那是四种收场唯一的汇合处。
    */
   settled?: () => void;
+  /**
+   * 这一种失败**调用方自己向作者交代**（挪时间点碰上「会颠倒」那一种 409：再弹一次确认框，EXP-BATCH3 单 10 · T6）：照样回滚、照样算一次
+   * 失败（`settle` 交回 `false`，采纳那条路不记已采纳），但**不挂横条、顶栏那颗点不变红**——那一句由确认框说，横条再说一遍「没存上」是两处
+   * 说法不一，而且书本来就没动（后端拒的时候一个字没写）。回 `false` 照常那一套。不给 = 一律照常。
+   */
+  answered?: (failure: WriteFailure) => boolean;
 };
 
 export type WriteQueue = {
@@ -644,6 +650,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     confirm: () => void,
     keepPending?: () => void,
     settled?: () => void,
+    answered?: (failure: WriteFailure) => boolean,
   ) => {
     const at = epoch;
     outstanding += 1;
@@ -663,6 +670,12 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         // **只有这一处**决定 confirm 跑不跑。守卫写成两份的话，删掉其中一份
         // 测试照样绿——那种测试看起来在守、实际什么都没守住。
         if (!result.ok) {
+          // 调用方自己交代的那一种（`QueueWriteJob.answered`）：回滚、记一次失败，不挂横条、不改顶栏那颗点。
+          if (answered?.(result.failure) === true) {
+            failures += 1;
+            rollBack();
+            return;
+          }
           handleFailure(result.failure, describe, mode, slot, keepPending);
           return;
         }
@@ -807,7 +820,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     register: register as WriteQueue["register"],
     write: (job) => {
       // 多片：失败时所有槽一起回滚，所以不绑在某一槽上。
-      submit(job.describe, "rollback", null, job.send, () => job.confirm(), undefined, job.settled);
+      submit(job.describe, "rollback", null, job.send, () => job.confirm(), undefined, job.settled, job.answered);
     },
     flush: flushPending,
     settle,

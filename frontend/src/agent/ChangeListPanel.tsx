@@ -38,6 +38,7 @@ import {
   kindBadges,
   type ProposalFamily,
   settledShow,
+  type SwappedCard,
   type TombstoneRead,
   type UndoApply,
   type UndoWork,
@@ -63,6 +64,7 @@ import type { Work } from "../types";
 import {
   decideCard,
   REROLL_DEFAULT,
+  type AdoptBy,
   type AdoptEnd,
   type CardDecision,
   type CardHands,
@@ -151,6 +153,11 @@ export type ApplyEcho = {
    * `receipt.structure`），不自己拼。
    */
   structure?: (change: { before: Structure; after: Structure }) => void;
+  /**
+   * 挪时间点那一类落地之后当场对调了在场区间的那几张卡（EXP-BATCH3 单 10 · T6，`TimeMoveHost` 交回来的）：采纳记录记下它（`applicationOf` 的
+   * `receipt.swapped`，合同 `timeMove.application`），撤回时照它认「对调回去」的那几张、不再弹框。
+   */
+  swapped?: (cards: readonly SwappedCard[]) => void;
 };
 
 /**
@@ -216,7 +223,7 @@ export type ChangeListPanelProps = {
    * 和 `false` 一样到此为止——不等落定、不发 PATCH / `…/revert`——另在卡上说为什么（`refusedSentence`）。**不许把它当
    * `true`**：链上挂着别的一笔时，`settleWork` 等的是那一笔，它落地就兑现 `true`，一个字没写也记成已采纳。
    */
-  applyToWork: (apply: UndoApply, echo: ApplyEcho) => Promise<boolean | WriteRefusal>;
+  applyToWork: (apply: UndoApply, echo: ApplyEcho, by?: AdoptBy) => Promise<boolean | WriteRefusal>;
   /**
    * 撤回判定要看的整张作品（`changeList.ts` 的 `UndoWork`）：整组兄弟的先后、有没有孩子、钉在时刻上的东西——`work`
    * 是逐个对象查一眼的那一份，回答不了这些。采纳也拿它算采纳记录：按下那一刻一份、写落定之后一份（§4.4.2）。
@@ -2308,7 +2315,16 @@ function LiveDeckSlot({
             decideCard(actions.hands, item, {
               kind: "adoptTogether",
               itemIds,
-              onEnd: (end) => onEnd(end.stop === null ? { ok: true } : { ok: false, why: end.stop.why }),
+              onEnd: (end) =>
+                onEnd(
+                  end.stop === null
+                    ? { ok: true }
+                    : end.stop.code === undefined
+                      ? { ok: false, why: end.stop.why }
+                      : { ok: false, why: end.stop.why, code: end.stop.code },
+                ),
+              // 带 `onEnd` 的就是替 AI 按的那只手（见上）：写进作品那一步要问作者的，它不问（挪时间点会颠倒，EXP-BATCH3 单 10 · T6）。
+              by: "ai",
             });
           },
     unsaved,
@@ -2740,9 +2756,10 @@ type Echoed = {
   created: string | null;
   restored: "restored" | "modified" | null;
   structure: { before: Structure; after: Structure } | null;
+  swapped: readonly SwappedCard[] | null;
 };
 
-const NO_ECHO: Echoed = { created: null, restored: null, structure: null };
+const NO_ECHO: Echoed = { created: null, restored: null, structure: null, swapped: null };
 
 /*
   ~~读清单的全局序号（`readSequence` / `nextRead`）住在这里~~：搬到了 `changeListReads.ts`——清单改成同一条对话共用一趟读，
@@ -2894,11 +2911,11 @@ export function ChangeListPanel({
    * 采纳整条（写落定、记状态、重读）没有一个 promise 可等——`settleWork` 只管到写落定那一步，所以这里补一个：`adopt`
    * 走到任何一个终点都叫一次 `finish`，等着的那一步才知道该往下走还是就此停下。
    */
-  const landed = useRef<((ok: boolean, why?: string) => void) | null>(null);
+  const landed = useRef<((ok: boolean, why?: string, code?: "needs_author") => void) | null>(null);
   /** 「一起采纳」停在哪儿（`ItemActions.togetherStop`）。 */
   const [togetherStop, setTogetherStop] = useState<{ card: string; text: string } | null>(null);
   /** `why`：没走成时「一起采纳」停下那句话里的理由（会话那一层一笔没写时有，见 `adopt`）；没给就是那句通用的。 */
-  const finish = (ok: boolean, why?: string) => {
+  const finish = (ok: boolean, why?: string, code?: "needs_author") => {
     // 采纳走到任何一个终点，预览都该熄掉——成了，那份「改完之后的样子」已经是正文
     // 本身，再摆一份逐字着色就是拿它和它自己比；没成，屏幕上留着一份**没有发生**的
     // 正文，那比什么都不显示更糟。挂在 `finish` 上是因为它恰好就是「所有终点」的
@@ -2907,7 +2924,7 @@ export function ChangeListPanel({
     setAdopting(null);
     const resolve = landed.current;
     landed.current = null;
-    if (resolve !== null) resolve(ok, why);
+    if (resolve !== null) resolve(ok, why, code);
   };
   /**
    * 这一条已经有结论了（后端 409 `not_pending`：「已经有结论了（已采纳）」，CONTROL 11-02 转 be 那一笔起凡是改待处理条目的写都拿采纳锁、只认待处理）：
@@ -2934,7 +2951,7 @@ export function ChangeListPanel({
     workGeneration,
     applyToWork,
     settleWork,
-    adopt: (_i: ChangeItemView, _a: ChangeApply, _b?: readonly string[], _r?: RemoteRun) => {},
+    adopt: (_i: ChangeItemView, _a: ChangeApply, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy) => {},
   });
 
   /**
@@ -3374,7 +3391,14 @@ export function ChangeListPanel({
    * 把 `failed` 清掉，这一刻之后的落定就会报「全成了」，骑着它记 `adopted` 等于拿别人的成功给
    * 这一笔担保。见 `STRANDED`。
    */
-  const adopt = (item: ChangeItemView, apply: ChangeApply, batch: readonly string[] = [item.id], run?: RemoteRun) => {
+  const adopt = (
+    item: ChangeItemView,
+    apply: ChangeApply,
+    batch: readonly string[] = [item.id],
+    run?: RemoteRun,
+    /** 谁按的（`CardDecision` 的 `adoptTogether.by`）：替 AI 按的那只手，写进作品那一步要问作者的不问（`applyToWork` 第三格）。 */
+    by: AdoptBy = "author",
+  ) => {
     /*
       作者在 diff 上改的字还没存上（`proposalEdits.ts`）：不采纳。卡上、胶囊上那颗「应用」这时本来就按不下去（`unsavedEdits`），这一道是兜底——
       照条目现在那一份写进书，写的就不是作者看到的那一份。
@@ -3433,6 +3457,9 @@ export function ChangeListPanel({
         structure: (change) => {
           echoed.current.structure = change;
         },
+        swapped: (cards) => {
+          echoed.current.swapped = cards;
+        },
       };
       // 写进作品这一步现在可能要问作者一句（收窄登场区间那道门）。作者按取消，
       // 作品一个字没动，采纳就该当场停下：不 flush、不记 `adopted`、条目留
@@ -3442,7 +3469,7 @@ export function ChangeListPanel({
       let applied: boolean | WriteRefusal;
       try {
         // 最新那一次渲染的接线层（槽号、整组先后照此刻的作品算），同撤回那条路。~~按下那一刻那次渲染的闭包~~。
-        applied = await latest.current.applyToWork(writing, echo);
+        applied = await latest.current.applyToWork(writing, echo, by);
       } catch {
         applied = ADOPT_THREW;
       }
@@ -3453,7 +3480,7 @@ export function ChangeListPanel({
       // 会话那一层一笔没写（fe-frozen）：同上当场停下，**不等落定**——链上挂着的是别人的那一笔，它落地说明不了这一条；卡上说为什么。
       if (applied !== true) {
         setRefused((prev) => ({ ...prev, [item.id]: refusedSentence(applied, "应用") }));
-        finish(false, applied.wait ? `${applied.why}，等它存好再应用` : applied.why);
+        finish(false, applied.wait ? `${applied.why}，等它存好再应用` : applied.why, applied.code);
         return;
       }
       const settling = settleWork();
@@ -3517,6 +3544,7 @@ export function ChangeListPanel({
     const application = applicationOf(awaiting.apply, awaiting.before, undoWork, {
       createdId: echoed.current.created,
       structure: echoed.current.structure,
+      swapped: echoed.current.swapped,
     });
     void (async () => {
       const patched = await setChangeItemStatus(awaiting.itemId, "adopted", { application: application ?? undefined });
@@ -3942,6 +3970,8 @@ export function ChangeListPanel({
      * 是把停下那一句接过去自己说。
      */
     watch?: ((end: TogetherEnd) => void) | null,
+    /** 谁在按（`CardDecision` 的 `adoptTogether.by`），逐条交给 `adopt`。 */
+    by: AdoptBy = "author",
   ) => {
     // 点下去的是最后那一条（它自己）；停下那句话挂在它的卡上。
     const card = itemIds[itemIds.length - 1];
@@ -3953,10 +3983,11 @@ export function ChangeListPanel({
       live 面板的多选「✓」带着 `onEnd` 来（作者 2026-09-26）：停下那句话由面板说（它知道「选中的第几条」），不挂在最后那一条的卡上
       ——那一条多半只是选中的最后一条，不是「点下去的那一条」。
     */
-    const stop = (index: number, why: string) => {
-      if (onEnd !== undefined) onEnd({ written, stop: { index, why } });
+    const stop = (index: number, why: string, code?: "needs_author") => {
+      const halted = code === undefined ? { index, why } : { index, why, code };
+      if (onEnd !== undefined) onEnd({ written, stop: halted });
       else setTogetherStop({ card, text: togetherStopped(index + 1, itemIds.length, why) });
-      watch?.({ written, stop: { index, why } });
+      watch?.({ written, stop: halted });
     };
     void (async () => {
       /*
@@ -3971,9 +4002,9 @@ export function ChangeListPanel({
         run = null;
         await remote.close(held);
       };
-      const halt = async (index: number, why: string) => {
+      const halt = async (index: number, why: string, code?: "needs_author") => {
         await land();
-        stop(index, why);
+        stop(index, why, code);
       };
       for (const [index, itemId] of itemIds.entries()) {
         const one = Object.values(latest.current.itemsBySet)
@@ -3993,12 +4024,12 @@ export function ChangeListPanel({
         if (apply === null) return halt(index, headline(verdict));
         if (onBackend && run === null && remote !== undefined) run = remote.open();
         const carried = onBackend ? (run ?? undefined) : undefined;
-        const outcome = await new Promise<{ ok: boolean; why?: string }>((resolve) => {
-          landed.current = (ok, why) => resolve({ ok, why });
+        const outcome = await new Promise<{ ok: boolean; why?: string; code?: "needs_author" }>((resolve) => {
+          landed.current = (ok, why, code) => resolve({ ok, why, code });
           // 这一步起还没走的那几条：这一步要是打了「应用变更前」那个点（这个变更集头一回），名字说的是这一趟接下来要写的全部。
-          latest.current.adopt(one, apply, itemIds.slice(index), carried);
+          latest.current.adopt(one, apply, itemIds.slice(index), carried, by);
         });
-        if (!outcome.ok) return halt(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳");
+        if (!outcome.ok) return halt(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳", outcome.code);
         written.push(itemId);
         // 写成一条报一次：胶囊下面「正在应用 3 / 7」照它走（作者 2026-09-28）。
         onStep?.(written.length);
@@ -4086,7 +4117,8 @@ export function ChangeListPanel({
     discard,
     revise: refine === null ? null : refine.submit,
     undo,
-    adoptTogether,
+    // 第四格是谁在按（`CardHands.adoptTogether`），不是 live 那一声（`watch`）：这一双是没包的那只手，那一声不叫。
+    adoptTogether: (itemIds, onEnd, onStep, by) => adoptTogether(itemIds, onEnd, onStep, null, by),
   };
   const actions: ItemActions = {
     adopt,
@@ -4114,7 +4146,8 @@ export function ChangeListPanel({
         onCardDecided?.(item.id, "rejected");
         discard(item, onEnd);
       },
-      adoptTogether: (itemIds, onEnd, onStep) => adoptTogether(itemIds, onEnd, onStep, onCardTogether?.(itemIds) ?? null),
+      adoptTogether: (itemIds, onEnd, onStep, by) =>
+        adoptTogether(itemIds, onEnd, onStep, onCardTogether?.(itemIds) ?? null, by),
     },
     liveDeck: liveDeck ?? null,
     reveal: onRevealItem ?? null,

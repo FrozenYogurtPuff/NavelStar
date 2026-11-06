@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
 from .aggregate import cascade_registry
-from .cards import card_ids_referencing_time_nodes
+from .cards import card_ids_referencing_time_nodes, point_order
 from .storage import PackageError, closed_after, open_package
 
 
@@ -49,6 +49,37 @@ class TimeNodeNotFoundError(PackageError):
 
 class TimeNodeConstraintError(PackageError):
     """The request violates a time-node domain invariant."""
+
+
+# 挪时间点会让设定卡的在场区间颠倒（EXP-BATCH3 单 10 · T6）：409 `card_existence_inverts` 的那一句（{names} 是那几张卡，屏幕上的名字）。
+# {swaps} 是确认以后每一张卡对调成什么样（`SWAP_LINE` 一张一句、用「；」连）。
+INVERTED_DETAIL = "挪了以后，这几张卡的登场时间会排到退场时间后面（在场区间颠倒）：{names}。要挪先确认；确认后{swaps}。"
+SWAP_LINE = "「{title}」的在场区间改成从「{start}」到「{end}」"
+# 作者确认以后那几张卡的在场区间怎么办：作者 11-05 定 ③ 起止对调（合同 `timeMove.afterConfirm`）——登场时间换成原来的退场时间、退场时间换成原来的
+# 登场时间，挪完以后不再颠倒、原样再存能存。~~照 `card_existence_impact` 那一套确认了就照写~~：那一套不动区间，照做以后仍然颠倒（卡任何时刻
+# 都不出场、原样再存被拒），单子停下来问了。
+INVERTED_AFTER_CONFIRM = "swap"
+# AI（decide_proposals）和全自动替身替作者按 time.point.move 的「应用」被 409 挡下、前端那只手报 needs_author 时，回给模型的那一句（`adopt.needs_author_why`，
+# CONTROL 11-06：fe 报 structure「留下的」1）。~~照 H1 回「作者在提议之后改过这一处，要作者自己看过点「覆盖应用」」~~：挪时间点挡下它的不是这件事，
+# 卡上也没有「覆盖应用」。同 `contracts/structure-ops.json` 的 `timeMove.aiHandWhy`。
+INVERTED_NEEDS_AUTHOR = "挪这个时间点会让几张卡的在场区间颠倒（登场时间排到退场时间后面），要作者自己确认；这一条没有写进作品，留给作者"
+
+
+class CardExistenceInverted(PackageError):
+    """挪这个时间点会让几张卡的在场区间颠倒（登场时间排到退场时间后面），作者没确认它们（`confirm_inverted` 没盖住）：书不动，接口回 409
+    `card_existence_inverts`，带那几张卡（`cards`：`[{kind, id, title}]`）。"""
+
+    def __init__(self, cards: list[dict[str, Any]]) -> None:
+        super().__init__(INVERTED_DETAIL.format(
+            names="、".join(f"「{card['title']}」" for card in cards),
+            swaps="；".join(SWAP_LINE.format(title=card["title"], start=card["untilTitle"], end=card["fromTitle"]) for card in cards),
+        ))
+        self.cards = [_public(card) for card in cards]
+
+
+def _public(card: dict[str, Any]) -> dict[str, str]:
+    """给接口的那一份（`InvertedCard`）：`{kind, id, title}`。"""
+    return {"kind": card["kind"], "id": card["id"], "title": card["title"]}
 
 
 class TimeNodeRegroupMismatch(PackageError):
@@ -179,36 +210,118 @@ def update_time_node(
     return {"revision": revision}
 
 
+def _ranks(conn: sqlite3.Connection) -> dict[str, int]:
+    return {point_id: rank for rank, point_id in enumerate(point_order(conn))}
+
+
+def _bounded_cards(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """登场、退场时间都定了的设定卡（概念卡在前、关系卡在后，各按 id）：`{kind, id, title, from, until}`，`title` 是屏幕上的名字。"""
+    names = {row["id"]: row["title"] for row in conn.execute("SELECT id, title FROM concept")}
+    cards: list[dict[str, Any]] = [
+        {"kind": "concept", "id": row["id"], "title": row["title"], "from": row["exists_from"], "until": row["exists_until"]}
+        for row in conn.execute(
+            "SELECT id, title, exists_from, exists_until FROM concept "
+            "WHERE exists_from IS NOT NULL AND exists_until IS NOT NULL ORDER BY id"
+        )
+    ]
+    for row in conn.execute(
+        "SELECT id, a_id, b_id, directed, exists_from, exists_until FROM relation "
+        "WHERE exists_from IS NOT NULL AND exists_until IS NOT NULL ORDER BY id"
+    ):
+        arrow = "→" if row["directed"] else "—"
+        cards.append({"kind": "relation", "id": row["id"], "title": f"{names.get(row['a_id'], '')} {arrow} {names.get(row['b_id'], '')}",
+                      "from": row["exists_from"], "until": row["exists_until"]})
+    return cards
+
+
+def _inverted(conn: sqlite3.Connection, before: dict[str, int]) -> list[dict[str, Any]]:
+    """照库里现在的先后，登场时间排到退场时间后面、`before`（挪之前那一份先后）里不是这样的那几张卡：`{kind, id, title, from, until,
+    fromTitle, untilTitle}`（后两格是那两个时间点屏幕上的名字，说对调成什么样用；给接口的那一份见 `_public`）。"""
+    after = _ranks(conn)
+    titles = {row["id"]: row["title"] for row in conn.execute("SELECT id, title FROM time_node")}
+
+    def inverted(ranks: dict[str, int], card: dict[str, Any]) -> bool:
+        return card["from"] in ranks and card["until"] in ranks and ranks[card["from"]] > ranks[card["until"]]
+
+    return [{**card, "fromTitle": titles.get(card["from"], ""), "untilTitle": titles.get(card["until"], "")}
+            for card in _bounded_cards(conn) if inverted(after, card) and not inverted(before, card)]
+
+
+def _apply_location(conn: sqlite3.Connection, node_id: str, parent_id: str | None, ordered_sibling_ids: list[str]) -> None:
+    """照目标那一层的完整最终先后挪（不打 revision）：`relocate_time_node` 照它写，`location_impact` 照它算完回滚。"""
+    if len(ordered_sibling_ids) != len(set(ordered_sibling_ids)):
+        raise TimeNodeConstraintError("ordered sibling ids must be unique")
+    node = _node(conn, node_id)
+    _validate_parent(conn, parent_id)
+    if parent_id in set(time_subtree_ids(conn, node_id)):
+        raise TimeNodeConstraintError("time node cannot be moved into its own subtree")
+
+    old_parent = node["parent_id"]
+    old_order = [row["id"] for row in _siblings(conn, old_parent) if row["id"] != node_id]
+    target_existing = [row["id"] for row in _siblings(conn, parent_id) if row["id"] != node_id]
+    expected = set(target_existing) | {node_id}
+    if set(ordered_sibling_ids) != expected or len(ordered_sibling_ids) != len(expected):
+        raise TimeNodeConstraintError(
+            "ordered sibling ids must be the complete target sibling group"
+        )
+
+    affected = list(dict.fromkeys([*old_order, *target_existing, node_id]))
+    _park(conn, affected)
+    if old_parent != parent_id:
+        _write_order(conn, old_parent, old_order)
+    _write_order(conn, parent_id, ordered_sibling_ids)
+
+
+def location_impact(
+    package_path: str | Path,
+    node_id: str,
+    *,
+    parent_id: str | None,
+    ordered_sibling_ids: list[str],
+) -> dict[str, list[dict[str, str]]]:
+    """照这一份最终先后挪这个时间点以后，在场区间会颠倒的那几张卡（`GET /time-nodes/{id}/location-impact`，EXP-BATCH3 单 10 · T6）：
+    `{invertedCards: [{kind, id, title}]}`，不会颠倒的是空的。只问、不写：同 `relocate_time_node` 那一套在一个事务里挪了、量了、回滚。"""
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN")
+        try:
+            before = _ranks(conn)
+            _apply_location(conn, node_id, parent_id, ordered_sibling_ids)
+            return {"invertedCards": [_public(card) for card in _inverted(conn, before)]}
+        finally:
+            conn.rollback()
+
+
+def _settle_inverted(conn: sqlite3.Connection, cards: list[dict[str, Any]]) -> None:
+    """作者确认了挪：那几张卡的登场、退场对调（`INVERTED_AFTER_CONFIRM` = swap，作者 11-05 定），挪完以后不再颠倒。同一个写事务里，挪不成就一起回滚。"""
+    if INVERTED_AFTER_CONFIRM != "swap":
+        raise NotImplementedError(f"在场区间颠倒以后的处理没接上：{INVERTED_AFTER_CONFIRM}")
+    for card in cards:
+        table = "concept" if card["kind"] == "concept" else "relation"
+        conn.execute(f"UPDATE {table} SET exists_from=?, exists_until=? WHERE id=?", (card["until"], card["from"], card["id"]))
+
+
 def relocate_time_node(
     package_path: str | Path,
     node_id: str,
     *,
     parent_id: str | None,
     ordered_sibling_ids: list[str],
+    confirm_inverted: Sequence[str] | None = None,
 ) -> dict[str, int]:
-    """Move a node using the target sibling group's complete final order."""
-    if len(ordered_sibling_ids) != len(set(ordered_sibling_ids)):
-        raise TimeNodeConstraintError("ordered sibling ids must be unique")
+    """Move a node using the target sibling group's complete final order.
+
+    `confirm_inverted`：作者确认过、挪了以后在场区间会颠倒的那几张卡的 id（EXP-BATCH3 单 10 · T6）。~~挪了不查~~：设定卡的登场时间被挪到退场时间
+    后面，那张卡任何时刻都不出场（AI 也照这个认），原样再存一次区间被拒。会颠倒的没被它全盖住就不挪（事务回滚、书不动）、抛
+    `CardExistenceInverted`，带会颠倒的全部那几张（前端一次确认全）。"""
+    confirmed = set(confirm_inverted or ())
     with _write_package(package_path) as conn:
-        node = _node(conn, node_id)
-        _validate_parent(conn, parent_id)
-        if parent_id in set(time_subtree_ids(conn, node_id)):
-            raise TimeNodeConstraintError("time node cannot be moved into its own subtree")
-
-        old_parent = node["parent_id"]
-        old_order = [row["id"] for row in _siblings(conn, old_parent) if row["id"] != node_id]
-        target_existing = [row["id"] for row in _siblings(conn, parent_id) if row["id"] != node_id]
-        expected = set(target_existing) | {node_id}
-        if set(ordered_sibling_ids) != expected or len(ordered_sibling_ids) != len(expected):
-            raise TimeNodeConstraintError(
-                "ordered sibling ids must be the complete target sibling group"
-            )
-
-        affected = list(dict.fromkeys([*old_order, *target_existing, node_id]))
-        _park(conn, affected)
-        if old_parent != parent_id:
-            _write_order(conn, old_parent, old_order)
-        _write_order(conn, parent_id, ordered_sibling_ids)
+        before = _ranks(conn)
+        _apply_location(conn, node_id, parent_id, ordered_sibling_ids)
+        inverted = _inverted(conn, before)
+        if any(card["id"] not in confirmed for card in inverted):
+            raise CardExistenceInverted(inverted)
+        if inverted:
+            _settle_inverted(conn, inverted)
         revision = _bump_revision(conn)
     return {"revision": revision}
 

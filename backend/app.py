@@ -206,6 +206,7 @@ from .response_models import (
     CardCategoryDeleted,
     CardCategoryFieldsImpact,
     CardExistenceImpact,
+    CardExistenceInvertedRefusal,
     CascadeDeletionResponse,
     ChangeItemView,
     ChangeSetView,
@@ -250,6 +251,7 @@ from .response_models import (
     StoryLineDeleteImpact,
     StoryLineFieldsImpact,
     TextRefDeletionResponse,
+    TimeNodeLocationImpact,
     TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
@@ -297,6 +299,7 @@ from .storage import (
 )
 from .take_back import take_back_chapter
 from .timeline import (
+    CardExistenceInverted,
     DuplicateTimeNodeError,
     TimeNodeConstraintError,
     TimeNodeNotFoundError,
@@ -304,6 +307,7 @@ from .timeline import (
     create_time_node,
     delete_time_node,
     dissolve_folder,
+    location_impact,
     regroup_folder,
     relocate_time_node,
     time_node_impact,
@@ -429,6 +433,9 @@ class ChapterLocation(StrictRequest):
 class TimeNodeLocation(StrictRequest):
     parentId: str | None
     orderedSiblingIds: list[str]
+    # 作者确认过、挪了以后在场区间会颠倒的那几张卡的 id（EXP-BATCH3 单 10 · T6，`GET …/location-impact` / 409 点名的那几张）：会颠倒的没被它
+    # 全盖住就 409、书不动。不带 = 一张都没确认（老前端、AI / 替身替作者按的那只手一律不带）。
+    confirmInverted: list[str] | None = None
 
 
 class TimeNodeRegroup(StrictRequest):
@@ -1088,6 +1095,35 @@ class AutoStepStop(ResponseModel):
     reason: str
 
 
+class AutoStepAuthorStopped(ResponseModel):
+    """作者点了停止（`POST …/auto-step/stop`，单子 order-be-auto-stop）：这一步停在半路。`reason` 是给人看的一句（`auto_stop.STOPPED_REASON`）。
+
+    这一步的 `decisions` 只留停下生效之前已经写进书的那几条；拍了没做的挪进 `dropped`（`why` 是 `auto_stop.STOPPED_WHY`），条目照旧待处理。
+    替身自己说停是 `stop`，不是这一种。"""
+
+    kind: Literal["author_stopped"]
+    reason: str
+
+
+class AutoStepStopResponse(ResponseModel):
+    """`POST /agent/threads/{thread_id}/auto-step/stop` 的回包：`stopped` 恒为 `true`；`adopted` 是停下那一刻在后端跑着的那一步停下生效之前
+    已经写进书的条目 id（按写的先后），没有在跑的是 `[]`。"""
+
+    stopped: Literal[True]
+    adopted: list[str]
+
+
+class AgentRunSettled(ResponseModel):
+    """`GET /agent/threads/{thread_id}/runs/{run_id}/settled` 的回包：等这一轮（前端发出去时带的 AG-UI runId）在后端收完——连同作者停下时
+    还在线程里写书的那一笔（`decide_proposals`）——再回。`settled` 是 `false`：等满 `agent.RUN_SETTLE_SECONDS` 秒它还在跑（另一个标签页那一轮
+    真的还在跑）。`adopted`：这一轮 AI 照作者的话采纳成了的条目 id（`decide_proposals` 结果里 `outcome` 是 `adopted` 的，按先后）；这一轮没存下
+    （什么都没跑出来就停了）、不在这条对话里是 `[]`。"""
+
+    run_id: str
+    settled: bool
+    adopted: list[str]
+
+
 class AutoStepError(ResponseModel):
     """替身那一次调用出错：`code` / `message` 同「出错说人话」那几类（`run_errors`，认不出的两格都是 `null`），`detail` 是打过码的原文。"""
 
@@ -1103,7 +1139,7 @@ class AutoStepResponse(ResponseModel):
     step: int
     decisions: list[AutoStepDecision]
     dropped: list[AutoStepDropped]
-    next: Annotated[AutoStepSay | AutoStepStop, Field(discriminator="kind")]
+    next: Annotated[AutoStepSay | AutoStepStop | AutoStepAuthorStopped, Field(discriminator="kind")]
 
 
 class AutoStepFailure(ResponseModel):
@@ -1123,7 +1159,7 @@ class AgentAutoStep(ResponseModel):
     goal: str
     decisions: list[AutoStepDecision]
     dropped: list[AutoStepDropped]
-    next: Annotated[AutoStepSay | AutoStepStop, Field(discriminator="kind")] | None
+    next: Annotated[AutoStepSay | AutoStepStop | AutoStepAuthorStopped, Field(discriminator="kind")] | None
     error: AutoStepError | None
     created_at: str
 
@@ -1324,7 +1360,7 @@ class AiDecisionMissBody(StrictRequest):
     """AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。"""
     itemId: str = Field(min_length=1)
     why: str = Field(min_length=1)
-    code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；回给模型的是后端那一句（`adopt.NEEDS_AUTHOR`），不看 why。")
+    code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；挪时间点那一类是会让在场区间颠倒、要作者确认。回给模型的是后端那一句（按条目的类挑，`adopt.needs_author_why`），不看 why。")
 
 
 class AutoStepBody(StrictRequest):
@@ -1341,6 +1377,11 @@ class AutoStepBody(StrictRequest):
         if not self.goal.strip():
             raise ValueError("goal must not be blank")
         return self
+
+
+class AutoStepStopBody(StrictRequest):
+    """作者点了停止（单子 order-be-auto-stop）：停的是哪一次全自动（同 `auto-step` 体里的 `runId`）。"""
+    runId: str = Field(min_length=1, max_length=_agent.AUTO_RUN_ID_LIMIT)
 
 
 class PackageGenerationConflict(Exception):
@@ -1401,7 +1442,8 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
+        # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
@@ -1978,33 +2020,27 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             if body.apiKey is None and not same_base and not keyless:
                 return {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
             request_key = None if keyless else (body.apiKey if body.apiKey is not None else saved_key)
-            from .settings import list_anthropic_models, profile_protocol
+            from .settings import MODEL_LIST_NOT_A_LIST, list_anthropic_models, profile_protocol
             protocol = body.protocol or profile_protocol(saved_provider)
             if protocol == "anthropic":
                 # Anthropic 协议：`GET {根}/v1/models`，带 `x-api-key`（无需 key 的不带）和 `anthropic-version`。
                 try:
                     models = await list_anthropic_models(body.baseUrl, request_key if isinstance(request_key, str) else None)
                 except TypeError:
-                    return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
+                    return {"models": [], "error": "model_list_failed", "reason": MODEL_LIST_NOT_A_LIST}
             else:
                 client = AsyncOpenAI(base_url=body.baseUrl, api_key=safe_api_key(request_key), timeout=10.0, max_retries=0)
                 result = await client.models.list()
                 if not isinstance(result.data, list):
-                    return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
+                    return {"models": [], "error": "model_list_failed", "reason": MODEL_LIST_NOT_A_LIST}
                 models = [item.id for item in result.data]
             from .settings import save_available_models
             save_available_models(models, body.baseUrl, body.profileId)
             return {"models": models}
         except Exception as exc:  # noqa: BLE001 - provider SDK errors vary by transport
-            text = str(exc)
-            lowered = text.lower()
-            if "401" in text or "unauthorized" in lowered:
-                reason = "服务商拒绝了请求（401）"
-            elif "timeout" in lowered or "timed out" in lowered:
-                reason = "连接服务商超时"
-            else:
-                reason = "无法连接服务商，请检查域名和 Base URL"
-            return {"models": [], "error": "model_list_failed", "reason": reason}
+            # 按状态码说（单子 order-be-request-shape I7，`settings.model_list_failure_reason`）；~~除了 401 和超时一律「无法连接」~~。
+            from .settings import model_list_failure_reason
+            return {"models": [], "error": "model_list_failed", "reason": model_list_failure_reason(exc)}
 
     @app.put("/settings/agent", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_agent_settings(body: AgentSettingsBody, package: str | None = None) -> dict[str, Any]:
@@ -2363,10 +2399,16 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     async def post_ai_decision_miss(
         thread_id: str, call_id: str, body: AiDecisionMissBody, package: str | None = None,
     ) -> dict[str, Any]:
-        from .adopt import NEEDS_AUTHOR
+        from .adopt import needs_author_why
         from .ai_decisions import report_miss
+        from .change_set import get_item
         selected = selected_package(package)
-        why = NEEDS_AUTHOR if body.code == "needs_author" else body.why
+        if body.code == "needs_author":
+            # 回给模型的那一句按条目的类挑（CONTROL 11-06）：挪时间点那一类说清是在场区间颠倒、要作者确认，~~一律 H1 那一句~~。
+            item = get_item(selected, body.itemId)
+            why = needs_author_why(None if item is None else str(item.get("kind")))
+        else:
+            why = body.why
         return {"accepted": report_miss(str(selected), thread_id, call_id, body.itemId, why)}
 
     # 自动模式（作者 10-21）：每一轮正常收尾，前端来问「替作者走下一步」——还待处理的那几条怎么拍板、接下来作者说什么或停下（`auto_step`）。
@@ -2401,6 +2443,35 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return JSONResponse(status_code=503, content={"error": exc.error, "detail": exc.detail})
         except AutoStepFailed as exc:
             return JSONResponse(status_code=502, content={"error": "auto_step_failed", **exc.failure})
+
+    # 全自动模式里作者点了停止（单子 order-be-auto-stop，EXP-BATCH5 单 23 · R3）：前端掐断 `auto-step` 那一次请求，后端不会因为断开停下
+    # （uvicorn h11 只置 disconnected、BaseHTTPMiddleware 不听断开），所以前端另发这一条明说。记下这一次全自动（`thread_id` + `runId`）停了；
+    # 这一次有一步正在后端跑的，等它收完再回（`auto_stop.stop`），`adopted` 是那一步停下生效之前已经写进书的条目 id；没有在跑的马上回 `[]`。
+    # 之后同一个 `runId` 再来问 `auto-step`：不问模型、照停下了记一行回包（`next.kind` 是 `author_stopped`）。只记在进程里：进程重启了就忘了，
+    # 在路上的那一步跟着进程一起没了。
+    @app.post(
+        "/agent/threads/{thread_id}/auto-step/stop", response_model=None,
+        responses={200: {"model": AutoStepStopResponse}},
+    )
+    async def post_auto_step_stop(thread_id: str, body: AutoStepStopBody, package: str | None = None) -> dict[str, Any]:
+        from .auto_stop import stop
+        selected = selected_package(package)
+        package_db_path(selected)
+        return {"stopped": True, "adopted": await stop(str(selected), thread_id, body.runId)}
+
+    # 等这一轮在后端收完（单子 order-be-auto-stop 第二条）：聊天里点「停止回复」恰好落在 `decide_proposals` 正在线程里写书那一下，书改了、流里
+    # 那次工具结果没到前端。前端停下以后按这一轮发出去时带的 AG-UI runId 来问这一条：这一轮还在跑（连同那一笔还在线程里写）就等它收完，最多
+    # `agent.RUN_SETTLE_SECONDS` 秒；回 `adopted`（这一轮 AI 采纳成了的条目 id），前端照它接一次书。没有这条对话的协作库 404（同 `…/meta`）。
+    @app.get(
+        "/agent/threads/{thread_id}/runs/{run_id}/settled", response_model=None,
+        responses={200: {"model": AgentRunSettled}},
+    )
+    async def get_agent_run_settled(thread_id: str, run_id: str, package: str | None = None) -> dict[str, Any]:
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="thread not found")
+        return await _agent.wait_run_settled(str(selected), thread_id, run_id)
 
     # 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）。只动协作库：已采纳进书里的改动留在书里；规矩写在
     # `collab.delete_round` 上头。不在 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是给作者看的那句话。
@@ -3218,15 +3289,37 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             selected_package(package), node_id, title=body.title, description=body.description
         )
 
-    @app.put("/time-nodes/{node_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
+    # 挪时间点会让设定卡的在场区间颠倒（EXP-BATCH3 单 10 · T6）：会颠倒、作者没确认（`confirmInverted` 没盖住）的，409 `card_existence_inverts`
+    # 带那几张卡，书不动；挪之前前端先问 `GET …/location-impact`。
+    @app.put(
+        "/time-nodes/{node_id}/location", response_model=None,
+        responses={200: {"model": RevisionResponse}, 409: {"model": CardExistenceInvertedRefusal}},
+    )
     def put_time_node_location(
         node_id: str, body: TimeNodeLocation, package: str | None = None
-    ) -> dict[str, int]:
-        return relocate_time_node(
-            selected_package(package),
-            node_id,
-            parent_id=body.parentId,
-            ordered_sibling_ids=body.orderedSiblingIds,
+    ) -> Any:
+        try:
+            return relocate_time_node(
+                selected_package(package),
+                node_id,
+                parent_id=body.parentId,
+                ordered_sibling_ids=body.orderedSiblingIds,
+                confirm_inverted=body.confirmInverted,
+            )
+        except CardExistenceInverted as exc:
+            return JSONResponse(status_code=409, content={"error": "card_existence_inverts", "detail": str(exc), "cards": exc.cards})
+
+    # 照这一份最终先后（同 `PUT …/location` 的两格）挪以后，在场区间会颠倒的那几张卡（EXP-BATCH3 单 10 · T6，照 `…/existence-impact` 那一种只问
+    # 不写）：前端挪之前问，有就弹确认，作者确认了才带 `confirmInverted` 去挪。`parentId` 不带 = 最上层。
+    @app.get(
+        "/time-nodes/{node_id}/location-impact", response_model=None,
+        responses={200: {"model": TimeNodeLocationImpact}},
+    )
+    def get_time_node_location_impact(
+        node_id: str, orderedSiblingIds: Annotated[list[str], Query()], parentId: str | None = None, package: str | None = None,
+    ) -> dict[str, Any]:
+        return location_impact(
+            selected_package(package), node_id, parent_id=parentId, ordered_sibling_ids=orderedSiblingIds,
         )
 
     @app.post("/time-nodes/{node_id}/dissolve", response_model=None, responses={200: {"model": RevisionResponse}})

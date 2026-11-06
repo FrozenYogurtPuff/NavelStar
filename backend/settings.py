@@ -931,7 +931,8 @@ def mark_cache_breakpoints(
     2. **这一轮那一段之前的最后一条**：上一轮为止的历史末尾（「这一轮那一段」= 这一轮会变的开场 + 作者这一轮的话；挪过之后两样合成
        一条 user，挪不动时作者那句是原话，认法同 `round_instructions_last`）。下一轮这一条还在原处，前缀从它往前整份读缓存；同一轮里工具来回的那几次请求，前缀也是这一份。
 
-    **不打在这一轮那一段上**：它每一轮都变，打在那里等于每一轮写一份下一轮用不上的缓存。第一轮没有历史，第 2 处落在开场盘点那一条上
+    **不打在这一轮那一段上**：它每一轮都变，打在那里等于每一轮写一份下一轮用不上的缓存。第一轮没有历史：开场盘点和第一轮作者那一条合成了一条
+    （`opening_with_first_words`，单子 order-be-request-shape I5），它带着这一轮那一段，第 2 处没有地方落、落回第 1 处，只打一个；~~第 2 处落在开场盘点那一条上~~
     （`agent.opening_inventory`，新对话第一轮作者那句前面，以后每一轮逐字在原处）；它前面连盘点都没有时落回第 1 处，只打一个。
     认不出作者这一轮的话就只打第 1 处。
     """
@@ -1141,7 +1142,7 @@ class EffortRetryModel(OpenAIChatModel):
                             model_settings: Any = None) -> Any:
         mapped = await super()._map_messages(messages, model_request_parameters, model_settings=model_settings)
         parts = self._get_instruction_parts(messages, model_request_parameters)
-        moved = round_instructions_last(mapped, list(messages), parts, self.profile)
+        moved = opening_with_first_words(round_instructions_last(mapped, list(messages), parts, self.profile))
         if not self._sends_cache_control():
             return moved
         return mark_cache_breakpoints(moved, list(messages), parts, self.profile, self._cache_ttl())
@@ -1233,6 +1234,37 @@ ROUND_TEXT_LEAD = "本轮开场（系统附上的，不是作者的话）"
 
 AUTHOR_WORDS_LEAD = "作者这一轮的话："
 """OpenAI 兼容那条路上本轮那一段和作者这一轮的话合成一条 user（`round_instructions_last`）：作者原话前面单起的那一行（CONTROL 10-12）。"""
+
+OPENING_LEAD = "开场盘点（系统附上的，不是作者的话）"
+"""开场盘点那一条的开头（`agent.opening_inventory`）。OpenAI 兼容那条路上照它认出那一条，和紧跟着的作者那一条合成一条（`opening_with_first_words`）。"""
+
+
+def opening_with_first_words(openai_messages: list[Any]) -> list[Any]:
+    """开场盘点那一条和紧跟着的作者第一轮那一条合成一条 user（单子 order-be-request-shape，EXP-BATCH4 单 17 · I5）：盘点在前、一字不改，空一行，
+    后面是作者那一条——第一轮挪过本轮那一段的（开头是 `ROUND_TEXT_LEAD`，作者原话前面已经有 `AUTHOR_WORDS_LEAD` 那一行）原样接上；重放的
+    （以后每一轮历史里的第一轮）是作者原话，前面补单起的一行 `AUTHOR_WORDS_LEAD`。
+
+    ~~两条挨着的 user~~：本轮那一段 10-12 修过同一个形状（`round_instructions_last` 那一段写着原因：new-api 转 Claude 用一个空格把相邻的 user
+    字符串拼起来、`deepseek-reasoner` 对挨着的 user 回 400），开场这一对漏了——拼起来以后作者第一句话落进「开场盘点（系统附上的，不是作者的话）」
+    那一条里，之后每一轮都这样。用字符串不用内容块列表（同 `round_instructions_last`）。只在发出去的这一串里合：存的照旧是盘点（`thread.opening_text`）
+    和作者原话（`round.user_message`）两样。作者那一条不是一段纯文字（带图之类）就不合。"""
+    out: list[Any] = []
+    at = 0
+    while at < len(openai_messages):
+        one = openai_messages[at]
+        after = openai_messages[at + 1] if at + 1 < len(openai_messages) else None
+        if (isinstance(one, dict) and one.get("role") == "user" and isinstance(one.get("content"), str)
+                and one["content"].startswith(OPENING_LEAD) and isinstance(after, dict) and after.get("role") == "user"
+                and isinstance(after.get("content"), str)):
+            words = after["content"]
+            if not words.startswith(ROUND_TEXT_LEAD):
+                words = f"{AUTHOR_WORDS_LEAD}\n{words}"
+            out.append({**after, "content": f"{one['content']}\n\n{words}"})
+            at += 2
+            continue
+        out.append(one)
+        at += 1
+    return out
 
 _UNCACHEABLE_BLOCKS = frozenset({"thinking", "redacted_thinking"})
 """Anthropic 不许在思考块上直接打 `cache_control`：往前找挂得上的那一块时跳过它们。"""
@@ -1464,6 +1496,55 @@ def _http_client() -> Any:
     return httpx2.AsyncClient(timeout=10.0)
 
 
+class ModelListStatusError(RuntimeError):
+    """拉模型列表时服务商回了非 2xx：带着状态码（`model_list_failure_reason` 照它翻成人话）。"""
+
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"{status_code} model list failed")
+        self.status_code = status_code
+
+
+MODEL_LIST_NOT_A_LIST = "服务商返回的不是模型列表"
+MODEL_LIST_CANNOT_CONNECT = "无法连接服务商，请检查域名和 Base URL"
+MODEL_LIST_TIMEOUT = "连接服务商超时"
+MODEL_LIST_REFUSED = "服务商拒绝了请求（401）"
+
+
+def model_list_failure_reason(exc: BaseException) -> str:
+    """拉模型列表没成，面板上原样显示的那一句（`POST /settings/provider/models` 的 `reason`；单子 order-be-request-shape，EXP-BATCH4 单 17 · I7）。
+    按状态码说：401 拒绝、403 这个密钥没有权限、404 这个服务商不提供模型列表（可以手动添加）、429 请求太多、5xx 服务商那边出错、别的 4xx 不接受；
+    超时说超时；**真连不上**（连接错误）才说「无法连接服务商，请检查域名和 Base URL」；回的不是模型列表照说。~~除了 401 和超时一律「无法连接」~~：
+    中转不提供 /models、回 404 也这么说，作者去改地址，一改地址密钥就清掉，好好的档案改坏了。屏幕上的字：按钮叫「获取模型列表」，
+    手动添加那一格叫「手动添加模型名」。"""
+    import openai
+
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        if status == 401:
+            return MODEL_LIST_REFUSED
+        if status == 403:
+            return "服务商不让这个密钥获取模型列表（403）：可能是密钥没有这个权限、或者被限制了；可以手动添加模型名"
+        if status == 404:
+            return "这个服务商不提供模型列表（404），可以手动添加模型名"
+        if status == 429:
+            return "服务商说请求太多了（429），过一会儿再获取"
+        if status >= 500:
+            return f"服务商那边出错了（{status}），过一会儿再获取"
+        return f"服务商不接受获取模型列表的请求（{status}），可以手动添加模型名"
+    text = str(exc)
+    lowered = text.lower()
+    if isinstance(exc, (openai.APITimeoutError, httpx2.TimeoutException)) or "timeout" in lowered or "timed out" in lowered:
+        return MODEL_LIST_TIMEOUT
+    if isinstance(exc, (openai.APIConnectionError, httpx2.TransportError)) or "connect" in lowered or "name or service" in lowered:
+        return MODEL_LIST_CANNOT_CONNECT
+    if "401" in text or "unauthorized" in lowered:
+        return MODEL_LIST_REFUSED
+    if isinstance(exc, (TypeError, ValueError, AttributeError, openai.APIResponseValidationError)):
+        # SDK 收到网页之类（不是 JSON、或者 JSON 里没有模型那一格）时抛的就是这几种。
+        return MODEL_LIST_NOT_A_LIST
+    return "获取模型列表时出错了，服务商回的东西认不出来；可以手动添加模型名"
+
+
 async def list_anthropic_models(base_url: str, api_key: str | None) -> list[str]:
     """Anthropic 协议那一档的模型列表：`GET {根}/v1/models`，带 `x-api-key`（无需 key 的档不带）和 `anthropic-version` 头。一页最多
     1000 个，`has_more` 就接着翻（最多翻 10 页）。回非 2xx 就抛，错误里带状态码（调用处照它翻成人话）。"""
@@ -1477,8 +1558,11 @@ async def list_anthropic_models(base_url: str, api_key: str | None) -> list[str]
             params = {"limit": "1000", **({"after_id": after} if after else {})}
             response = await client.get(f"{anthropic_base_url(base_url)}/v1/models", headers=headers, params=params)
             if response.status_code >= 400:
-                raise RuntimeError(f"{response.status_code} model list failed")
-            body = response.json()
+                raise ModelListStatusError(response.status_code)
+            try:
+                body = response.json()
+            except ValueError as exc:
+                raise TypeError("服务商返回的不是模型列表") from exc
             data = body.get("data") if isinstance(body, dict) else None
             if not isinstance(data, list):
                 raise TypeError("服务商返回的不是模型列表")
