@@ -68,13 +68,53 @@ NEEDS_AUTHOR = "作者在提议之后改过这一处，要作者自己看过点�
 `GLOBAL_LOCK_PROPOSAL_TITLE`，卡上照旧说的就是这一句。"""
 
 
-def needs_author_why(kind: str | None) -> str:
+FIELDS_NEEDS_AUTHOR = "采纳这一条会清掉作者在{count}上填过的值（{detail}），要作者自己确认；这一条没有写进作品，留给作者"
+"""改故事线节点模板 / 分类字段表的那一条，AI / 替身替作者按「应用」会清掉作者填的值、被挡下时回给模型的那一句（EXP-BATCH4 P2，同合同
+`contracts/field-drop.json` 的 `aiHand.why`）。`{count}` 是「2 张卡」/「3 个节点」，`{detail}` 逐格：「「境界」2 张、「阵营」的选项「正派」1 张」/
+「「方向」3 个节点」。"""
+
+FIELDS_KINDS = frozenset({"card_category.settings", "story_line.settings"})
+
+
+def _fields_drop_why(package: str | Path, item: Mapping[str, Any]) -> str | None:
+    """`card_category.settings` / `story_line.settings` 那一条照**现在的书**再算一遍：采纳会清掉作者填的值就回 `FIELDS_NEEDS_AUTHOR`，不会（那只手
+    报 needs_author 是因为原文已变那一种）回 None。算法就是采纳那一刻后端 409 用的那一个（`card_categories.fields_impact`、
+    `plan.story_line_fields_impact`）。字段表本身已经不合规矩、目标不见了：回 None（照旧 H1 那一句）。"""
+    payload, target = item.get("payload"), item.get("target")
+    if not isinstance(payload, Mapping) or not isinstance(target, Mapping) or not isinstance(payload.get("fields"), list):
+        return None
+    try:
+        if item.get("kind") == "card_category.settings":
+            from .card_categories import fields_impact
+
+            impact = fields_impact(package, str(target.get("id")), payload["fields"])
+            count, unit = int(impact["cards"]), "张卡"
+            parts = [f"「{one['name']}」{one['cards']} 张" for one in impact["fields"]]
+            parts += [f"「{one['fieldName']}」的选项「{one['label']}」{one['cards']} 张" for one in impact["options"]]
+            detail = "、".join(parts)
+        else:
+            from .field_templates import impact_words
+            from .plan import story_line_fields_impact
+
+            impact = story_line_fields_impact(package, str(target.get("id")), payload["fields"])
+            count, unit, detail = int(impact["nodes"]), "个节点", impact_words(impact)
+    except (PackageError, ValueError, TypeError, KeyError):
+        return None
+    return FIELDS_NEEDS_AUTHOR.format(count=f" {count} {unit}", detail=detail) if count else None
+
+
+def needs_author_why(kind: str | None, package: str | Path | None = None, item: Mapping[str, Any] | None = None) -> str:
     """AI / 替身替作者按「应用」被挡下、前端那只手报 needs_author 时回给模型的那一句，按条目的类挑（CONTROL 11-06）：挪时间点那一类是
-    `timeline.INVERTED_NEEDS_AUTHOR`（会让在场区间颠倒、要作者确认）；别的类照旧 H1 那一句 `NEEDS_AUTHOR`。"""
+    `timeline.INVERTED_NEEDS_AUTHOR`（会让在场区间颠倒、要作者确认）；改故事线节点模板 / 分类字段表那两类、照现在的书采纳会清掉作者填的值的，
+    是 `FIELDS_NEEDS_AUTHOR`（P2：那只手不带 `dropValues`、后端 409 挡下，不替作者确认）；别的照旧 H1 那一句 `NEEDS_AUTHOR`。"""
     if kind == "time.point.move":
         from .timeline import INVERTED_NEEDS_AUTHOR
 
         return INVERTED_NEEDS_AUTHOR
+    if kind in FIELDS_KINDS and package is not None and item is not None:
+        why = _fields_drop_why(package, item)
+        if why is not None:
+            return why
     return NEEDS_AUTHOR
 
 TARGET_NOUNS: dict[str, str] = {

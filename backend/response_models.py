@@ -376,6 +376,15 @@ class CardCategoryFieldsImpact(ResponseModel):
     options: list[FieldImpactOption]
 
 
+class CardCategoryDeleteImpact(ResponseModel):
+    """删这个分类会怎样（删分类确认框用，EXP-BATCH3 单 11 · T9，`contracts/field-drop.json` 的 `categoryDelete`）。只数现在用着这个分类的卡。"""
+
+    cards: int = Field(description="会变成未分类的卡有几张。")
+    value_cards: int = Field(description="其中卡上填着这个分类字段值的有几张（各时间点的历史一起算）。")
+    value_cells: int = Field(description="一共几格值会一起清掉：一张卡一个字段算一格。")
+    fields: list[FieldImpactField] = Field(description="逐个列有值的字段、各几张；没有值是 []。")
+
+
 class WritingRule(ResponseModel):
     id: str
     text: str

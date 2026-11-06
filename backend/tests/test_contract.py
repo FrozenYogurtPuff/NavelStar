@@ -404,6 +404,7 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/card-categories/order"): ("RevisionResponse", {"revision"}),
         # 字段表换掉会清掉几张卡上的值（只算不写，C2）；卡上从某一刻起改几格字段值。
         ("post", "/card-categories/{category_id}/fields-impact"): ("CardCategoryFieldsImpact", {"cards", "fields", "options"}),
+        ("get", "/card-categories/{category_id}/delete-impact"): ("CardCategoryDeleteImpact", {"cards", "valueCards", "valueCells", "fields"}),
         ("post", "/story-lines/{line_id}/fields-impact"): ("StoryLineFieldsImpact", {"nodes", "fields", "options"}),
         ("put", "/cards/{kind}/{card_id}/field-values"): ("RevisionResponse", {"revision"}),
         ("put", "/cards/{kind}/{card_id}/text"):  ("RevisionResponse", {"revision"}),

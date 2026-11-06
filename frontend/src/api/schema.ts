@@ -1559,6 +1559,26 @@ export interface paths {
         patch: operations["patch_card_category_card_categories__category_id__patch"];
         trace?: never;
     };
+    "/card-categories/{category_id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Card Category Delete Impact
+         * @description 删这个分类会怎样：几张卡会变成未分类，其中几张卡上的几格字段值会一起清掉（只算，不写）。删分类确认框用。
+         */
+        get: operations["get_card_category_delete_impact_card_categories__category_id__delete_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cards/{kind}/{card_id}/text": {
         parameters: {
             query?: never;
@@ -3383,6 +3403,32 @@ export interface components {
             revision: number;
             /** Id */
             id: string;
+        };
+        /**
+         * CardCategoryDeleteImpact
+         * @description 删这个分类会怎样（删分类确认框用，EXP-BATCH3 单 11 · T9，`contracts/field-drop.json` 的 `categoryDelete`）。只数现在用着这个分类的卡。
+         */
+        CardCategoryDeleteImpact: {
+            /**
+             * Cards
+             * @description 会变成未分类的卡有几张。
+             */
+            cards: number;
+            /**
+             * Valuecards
+             * @description 其中卡上填着这个分类字段值的有几张（各时间点的历史一起算）。
+             */
+            valueCards: number;
+            /**
+             * Valuecells
+             * @description 一共几格值会一起清掉：一张卡一个字段算一格。
+             */
+            valueCells: number;
+            /**
+             * Fields
+             * @description 逐个列有值的字段、各几张；没有值是 []。
+             */
+            fields: components["schemas"]["FieldImpactField"][];
         };
         /** CardCategoryDeleted */
         CardCategoryDeleted: {
@@ -9694,6 +9740,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_card_category_delete_impact_card_categories__category_id__delete_impact_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardCategoryDeleteImpact"];
                 };
             };
             /** @description Validation Error */

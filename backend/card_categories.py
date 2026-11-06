@@ -306,7 +306,12 @@ def fields_impact(package_path: str | Path, category_id: str, fields: Sequence[M
 
 
 def _drop_values(conn: sqlite3.Connection, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
-    """删掉的字段：它在所有卡上、所有时间点的值一起删。删掉的选项：单选那一行删；多选从值里去掉那一项，去空了的那一行也删。"""
+    """删掉的字段：它在所有卡上、所有时间点的值一起删。删掉的选项：多选从值里去掉那一项；那一格因此空了（单选就是那一项、多选只剩它）——
+    最初那一份那一行删掉（没填），**某个时间点那一行写成这一格的空值**（单选 null、多选 []）。
+
+    同 `cards._set_field_value` 的规矩：时间点那一行写空 = 从这一刻起清掉，没有那一行 = 接着用前面的值。~~时间点那一行也删~~：删掉以后那一刻起
+    读回的是更早的值——境界初始「金丹」、t5「元婴」，删掉「元婴」这个选项、作者确认「一起清掉」以后 t5 起读成「金丹」，作者明明改走了的值又成了
+    当下的事实，AI 也照它读（EXP-BATCH3 单 11 · T8）。前端 `fieldTemplates.ts` 同一个规矩（合同 `contracts/field-drop.json` 的 `optionDrop`）。"""
     removed_fields, removed_options = field_templates.removal(old, new)
     for field in removed_fields:
         conn.execute("DELETE FROM card_field_value WHERE field_id=?", (str(field["id"]),))
@@ -318,14 +323,22 @@ def _drop_values(conn: sqlite3.Connection, old: list[dict[str, Any]], new: list[
         for row in rows:
             value = json.loads(row["value_json"])
             key = (row["card_id"], row["card_kind"], field_id, row["time_point_id"])
-            if value == option_id or (isinstance(value, list) and value == [option_id]):
+            if not (value == option_id or (isinstance(value, list) and option_id in value)):
+                continue
+            kept = [item for item in value if item != option_id] if isinstance(value, list) else []
+            if kept:
+                conn.execute(
+                    "UPDATE card_field_value SET value_json=? WHERE card_id=? AND card_kind=? AND field_id=? AND time_point_id=?",
+                    (json.dumps(kept, ensure_ascii=False), *key),
+                )
+            elif row["time_point_id"] == "":
                 conn.execute(
                     "DELETE FROM card_field_value WHERE card_id=? AND card_kind=? AND field_id=? AND time_point_id=?", key
                 )
-            elif isinstance(value, list) and option_id in value:
+            else:
                 conn.execute(
                     "UPDATE card_field_value SET value_json=? WHERE card_id=? AND card_kind=? AND field_id=? AND time_point_id=?",
-                    (json.dumps([item for item in value if item != option_id], ensure_ascii=False), *key),
+                    (json.dumps(field_templates.empty_value(field), ensure_ascii=False), *key),
                 )
 
 
@@ -372,6 +385,32 @@ def update_category(package_path: str | Path, category_id: str, changes: dict[st
             conn.execute("UPDATE card_category SET fields=? WHERE id=?", (field_templates.dumps(new_fields), category_id))
         revision = _bump_revision(conn)
     return {"revision": revision}
+
+
+def delete_impact(package_path: str | Path, category_id: str) -> dict[str, Any]:
+    """`GET /card-categories/{id}/delete-impact`：删这个分类，几张卡会变成未分类（`cards`），其中几张卡上填着这个分类的字段值（`valueCards`）、
+    一共几格（`valueCells`：一张卡一个字段算一格，各时间点的历史算在那一格里），`fields` 逐个列有值的字段、各几张。删分类确认框用
+    （EXP-BATCH3 单 11 · T9，作者定「和删单个字段时那一句一样」）。
+
+    ~~确认框只说「N 张卡会变成未分类」~~：删了以后那几张卡上的值还挂在旧字段 id 下，界面、AI 都够不着，同名重建再挪回去也是空的——作者看来
+    就是清掉了。值本身不删（撤回 AI 删分类那一条时照原 id 建回来，值还是它自己的，见 `_require_fresh_field_ids` 的 `restoring`）。
+
+    只数**现在用着这个分类**的卡：`_card_keys_with_value`（`_fields_impact` 的那一份）连早先换走了分类、值还藏着的卡也数，那些卡不会「变成未分类」，
+    「其中几张」不能比「几张会变成未分类」还多。"""
+    with open_package(package_path) as conn:
+        row = _require_category(conn, category_id)
+        kind = _kind(str(row["kind"]))
+        members = {str(found[0]) for found in conn.execute(f"SELECT id FROM {kind} WHERE type=?", (str(row["name"]),))}
+        listed: list[dict[str, Any]] = []
+        holders: set[str] = set()
+        cells = 0
+        for field in field_templates.loads(row["fields"]):
+            keys = {card_id for card_kind, card_id in _card_keys_with_value(conn, str(field["id"])) if card_kind == kind and card_id in members}
+            if keys:
+                listed.append({"id": field["id"], "name": field["name"], "cards": len(keys)})
+                holders |= keys
+                cells += len(keys)
+        return {"cards": len(members), "valueCards": len(holders), "valueCells": cells, "fields": listed}
 
 
 def delete_category(package_path: str | Path, category_id: str) -> dict[str, int]:
