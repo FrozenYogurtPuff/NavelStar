@@ -39,17 +39,8 @@ def _time_nodes(work: Work) -> list[Item]:
             if n.get('kind')=='folder': visit(n['id'])
     return out
 
-def _point_ranks(work: Work) -> dict[str, int]:
-    return {n['id']: i for i, n in enumerate(n for n in _time_nodes(work) if n.get('kind') == 'point')}
-
-
-def _rank(work: Work, value: str | None) -> int:
-    return -1 if value is None else _point_ranks(work).get(value, -1)
-
-
-def _time_title(work: Work, value: str | None) -> str:
-    if value is None:return '初始'
-    return next((str(n.get('title','')) for n in _time_nodes(work) if n.get('id')==value and n.get('kind')=='point'),'未知时点')
+# ~~`_point_ranks` / `_rank(work, value)` / `_time_title(work, value)`~~：每调一次都把整条时间轴重排一遍，清单里每排一张卡调好几次。判法原样搬进
+# `_Points`（一次调用量一遍，单子 order-be-tool-caps）。
 def _narrative(work: Work) -> tuple[dict[str, int], dict[str, tuple[int, int]], dict[str, int]]:
     index={}; spans={}; order={}; known={v['id'] for v in _items(work,'volumes')}
     cs=[c for v in _items(work,'volumes') for c in _items(work,'chapters') if c.get('volumeId')==v['id']]
@@ -75,17 +66,9 @@ def _chapter_label(
     name = chapter.get('title', '') or '未命名'
     return ' '.join(part for part in (number, name) if part)
 
-def _nindex(work: Work, p: Mapping[str, Any]) -> int:
-    i,_,_=_narrative(work); return i.get(f"{p['chapterId']}:{p['beatId']}" if p.get('beatId') else p['chapterId'],-1)
-def _span_covers(work: Work, ref: Mapping[str, Any], p: Mapping[str, Any]) -> bool:
-    i,s,_=_narrative(work)
-    def endpoint(x: Mapping[str, Any]) -> tuple[int, int] | None:
-        if x.get('beatId'):
-            z=i.get(f"{x['chapterId']}:{x['beatId']}"); return None if z is None else (z,z)
-        chapter_id = x.get('chapterId')
-        return s.get(chapter_id) if isinstance(chapter_id, str) else None
-    a,b=endpoint(ref['from']),endpoint(ref['to']); at=_nindex(work,p)
-    return a is not None and b is not None and min(a[0],b[0])<=at<=max(a[1],b[1])
+# ~~`_nindex(work, p)` / `_span_covers(work, ref, p)`~~：每调一次都把全书的叙事先后（`_narrative`）重建一遍，清单里每一章各调两次——608 章的书看最后
+# 一章要 86 秒（EXP-BATCH2 单 3 · M5，单子 order-be-tool-caps）。叙事先后一次调用只建一份（`StoryTimes.slot` / `StoryTimes.index` / `spans`），
+# 同前端 `model.ts` 的 `orderCache`；引用盖不盖得住同 `StoryTimes.refs`。
 def _node(work: Work, nid: str) -> Item | None: return next((n for n in _items(work,'nodes') if n.get('id')==nid),None)
 def _ancestors(work: Work, node: Mapping[str, Any]) -> list[Item]:
     out=[]; seen={node.get('id')}; parent=node.get('parentId')
@@ -106,14 +89,15 @@ class StoryTimes:
 
     def __init__(self, work: Work) -> None:
         self.work = work
-        self.index, self.spans, _ = _narrative(work)
+        # 叙事先后一次建好（同前端 `orderCache`）：`index` 是每一处（章、章:节拍）的位次，`spans` 是每一章连同节拍占的那一段，`order` 是第几章（0 起）。
+        self.index, self.spans, self.order = _narrative(work)
         self.chapters: dict[Any, Item] = {}
         for chapter in _items(work, 'chapters'):
             self.chapters.setdefault(chapter['id'], chapter)
         self.nodes: dict[Any, Item] = {}
         for node in _items(work, 'nodes'):
             self.nodes.setdefault(node.get('id'), node)
-        # 每条引用和它盖住的那一段（叙事先后里的两头）；两头有一头对不上的哪儿都不盖（同 `_span_covers`）。两头不是 `from` / `to` 的（老形状、手搭的
+        # 每条引用和它盖住的那一段（叙事先后里的两头）；两头有一头对不上的哪儿都不盖（~~同 `_span_covers`~~，它删了，判法照旧）。两头不是 `from` / `to` 的（老形状、手搭的
         # 夹具）也哪儿都不盖：~~按 `r['from']` 取~~，读计划节点、读章现在也推时间，一条认不出的引用不该让整次读崩掉。
         self.refs: list[tuple[Item, Item, str, int, int]] = []
         for n in _items(work, 'nodes'):
@@ -249,8 +233,29 @@ def _occ(t: str, n: str) -> int:
         out+=1;p+=len(n)
     return out
 def _hits(c: Mapping[str, str], t: str) -> int: return 0 if not t.strip() else _occ(c['selection'],t)*6+_occ(c['plan'],t)*4+_occ(c['passage'],t)*3
-def _card_entry(work: Work, c: Mapping[str, Any], kind: str, moments: list[str | None], now: str | None, reason: str) -> Item:
-    ordered=sorted(set(moments),key=lambda x:_rank(work,x)); past=[i for i,x in enumerate(ordered) if x!=now and _rank(work,x)<_rank(work,now)]; future=[i for i,x in enumerate(ordered) if x!=now and _rank(work,x)>=_rank(work,now)]; words=['']*len(ordered)
+
+
+class _Points:
+    """一次调用里时间点的先后和名字只量一遍：`rank` 同 `_rank`、`title` 同 `_time_title`（那两个每调一次都把整条时间轴重排一遍）。"""
+
+    def __init__(self, work: Work) -> None:
+        nodes = _time_nodes(work)
+        self.ranks = {n['id']: i for i, n in enumerate(n for n in nodes if n.get('kind') == 'point')}
+        self.titles: dict[Any, str] = {}
+        for n in nodes:
+            if n.get('kind') == 'point':
+                self.titles.setdefault(n.get('id'), str(n.get('title', '')))
+
+    def rank(self, value: str | None) -> int:
+        return -1 if value is None else self.ranks.get(value, -1)
+
+    def title(self, value: str | None) -> str:
+        return '初始' if value is None else self.titles.get(value, '未知时点')
+
+
+def _card_entry(work: Work, c: Mapping[str, Any], kind: str, moments: list[str | None], now: str | None, reason: str, points: _Points) -> Item:
+    rank=points.rank
+    ordered=sorted(set(moments),key=rank); past=[i for i,x in enumerate(ordered) if x!=now and rank(x)<rank(now)]; future=[i for i,x in enumerate(ordered) if x!=now and rank(x)>=rank(now)]; words=['']*len(ordered)
     for p,i in enumerate(past):words[i]='先前' if len(past)==1 else ('稍后' if p==len(past)-1 else '更早')
     for i,x in enumerate(ordered):
         if x==now: words[i]='此刻'
@@ -260,13 +265,13 @@ def _card_entry(work: Work, c: Mapping[str, Any], kind: str, moments: list[str |
     # 卡上的字段值（C2）：每个版本那一刻的值拼成一行（`field_templates.summary_line`），一格都没填就不带这个键——黄金合同里的老用例一个字不动。
     fields=next((list(x.get('fields') or []) for x in _items(work,'cardCategories') if x.get('kind')==kind and x.get('name')==c.get('type') and c.get('type')),[])
     for i,at in enumerate(ordered):
-        v=version_at(work,c,at); labelled=len(ordered)>1 or at!=now; version={'at':at,'asOf':v['as_of'],'order':words[i] if labelled else '','name':_time_title(work,at) if labelled else '','text':v['text']}
+        v=version_at(work,c,at); labelled=len(ordered)>1 or at!=now; version={'at':at,'asOf':v['as_of'],'order':words[i] if labelled else '','name':points.title(at) if labelled else '','text':v['text']}
         line=summary_line(fields,field_values_at(work,c,fields,at)) if fields else ''
         if line: version['fields']=line
         vs.append(version)
     label=c.get('title','') if kind=='concept' else _relation_title(work,c)
     send_label=label if kind=='concept' else _relation_send_title(work,c)
-    return {'id':f'card:{c["id"]}','section':'setting','title':label,'sendTitle':send_label,'badge':'◷ '+'+'.join(_time_title(work,v['asOf']) for v in vs),'included':True,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'card','cardId':c['id'],'cardKind':kind,'standing':project(work,c,now).get('state'),'moments':ordered,'versions':vs}}
+    return {'id':f'card:{c["id"]}','section':'setting','title':label,'sendTitle':send_label,'badge':'◷ '+'+'.join(points.title(v['asOf']) for v in vs),'included':True,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'card','cardId':c['id'],'cardKind':kind,'standing':project(work,c,now).get('state'),'moments':ordered,'versions':vs}}
 def _tail_of(chapter: Mapping[str, Any], paragraphs: int) -> dict[str, Any]:
     """一章的结尾几段（同前端 `contextList.ts` 的 `cutTail`）：正文、字数、带了几段，和第一段在这一章里的段号（`first`）。分段同 read_chapter。"""
     from .agent_tools import _paragraph_ranges
@@ -288,8 +293,11 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
     再拿那个不存在的落点去算故事时间~~：前者是编出来的一章，后者在 ``chapterId`` 为 ``None`` 时直接抛
     （``None + ''``）。前端 ``contextList.ts`` 的 ``selectionSection`` 同一条规矩；黄金合同十二条都落在真有的章上。
     """
-    opt=options or {}; budget=opt.get('wordBudget',BUDGET); cap=opt.get('cap',CAP); at=focus['at']; ch=next((c for c in _items(work,'chapters') if c['id']==at.get('chapterId')),None); beat=next((b for b in (ch or {}).get('beats',[]) if b['id']==at.get('beatId')),None) if at.get('beatId') else None; sel=focus.get('selection',''); _,_,chapter_order=_narrative(work); chapter_label=_chapter_label(work,ch['id'],chapter_order) if ch else ''; where=f'{chapter_label} ·「{beat["title"]}」这一节拍' if ch and beat else chapter_label
-    story: dict[str, Any] = _current_story_time(work, at) if ch else {'id': None, 'conflicts': []}
+    # 叙事先后、故事时间（引用、顺延）、时间点的先后和名字，这一次调用各建一份（单子 order-be-tool-caps，EXP-BATCH2 单 3 · M5；同前端 `orderCache` /
+    # `carriedCache`）。~~每看一章都重建一遍全书次序（`_nindex`）、每排一张卡都重排一遍时间轴（`_rank`）~~：608 章的书看最后一章要 86 秒，线程里跑、停止也停不下。
+    times=StoryTimes(work); points=_Points(work)
+    opt=options or {}; budget=opt.get('wordBudget',BUDGET); cap=opt.get('cap',CAP); at=focus['at']; ch=next((c for c in _items(work,'chapters') if c['id']==at.get('chapterId')),None); beat=next((b for b in (ch or {}).get('beats',[]) if b['id']==at.get('beatId')),None) if at.get('beatId') else None; sel=focus.get('selection',''); chapter_order=times.order; chapter_label=_chapter_label(work,ch['id'],chapter_order) if ch else ''; where=f'{chapter_label} ·「{beat["title"]}」这一节拍' if ch and beat else chapter_label
+    story: dict[str, Any] = times.at(at) if ch else {'id': None, 'conflicts': []}
     ids=[x['nodeId'] for x in story['conflicts']] if story['conflicts'] else ([story['sourceNodeId']] if story.get('sourceNodeId') else []); chain: list[Mapping[str, Any]]=[]
     for nid in ids:
         node = _node(work, nid)
@@ -330,7 +338,7 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
         whole=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); words=whole if piece is None else piece['words']; label=_chapter_label(work,c['id'],chapter_order)
         return {'id':f'text:{c["id"]}','section':'text','title':f'{label}（当前章）' if current else label,'sendTitle':label,'badge':f'{words} 字' if piece is None else f'结尾 {piece["count"]} 段 · {words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text','') if piece is None else piece['text'],'current':current,'beatTitle':beat.get('title') if current and beat else None,'firstParagraph':1 if piece is None else piece['first']}}
     if ch:
-        te.append(ce(ch,True,True,'当前章')); spent=ch.get('wordCount',0) or manuscript_character_count(ch.get('text','')); here=_nindex(work,{'chapterId':ch['id'],'beatId':None}); earlier=sorted([( _nindex(work,{'chapterId':c['id'],'beatId':None}),c) for c in _items(work,'chapters') if 0<=_nindex(work,{'chapterId':c['id'],'beatId':None})<here and c.get('text','').strip()],reverse=True); listed=0
+        te.append(ce(ch,True,True,'当前章')); spent=ch.get('wordCount',0) or manuscript_character_count(ch.get('text','')); here=times.slot({'chapterId':ch['id'],'beatId':None}); earlier=sorted([(times.slot({'chapterId':c['id'],'beatId':None}),c) for c in _items(work,'chapters') if 0<=times.slot({'chapterId':c['id'],'beatId':None})<here and c.get('text','').strip()],reverse=True); listed=0
         for _,c in earlier:
             piece=None if tail is None else _tail_of(c,int(tail))
             listed+=1; w=(c.get('wordCount',0) or manuscript_character_count(c.get('text',''))) if piece is None else piece['words']
@@ -366,10 +374,10 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
     for score, _, kind, card in selected_cards + turning:
         own=(now_id is not None and now_id in card.get('snapshots',{}) and project(work,card,now_id).get('state')=='active'); moments=[now_id]
         if own:
-            prior=[x for x in card.get('snapshots',{}) if _rank(work,x)<_rank(work,now_id)]
-            moments=[max(prior,key=lambda x:_rank(work,x)) if prior else None,now_id]
-        entries.append(_card_entry(work,card,kind,moments,now_id,'此刻正在改变' if len(moments)>1 else '此刻成立'))
-    sections.append({'id':'setting','title':'关联设定与关系','hint':f'{len(entries)} 项','more':max(0,len(cards)-len(entries)),'entries':entries}); ms=sorted(_items(work,'materials'),key=lambda x:x.get('position',0)); ms.sort(key=lambda m:(-(_hits(corpus,m.get('title',''))+sum(_hits(corpus,p) for p in __import__('re').split(r'[、,，/／\s]+',m.get('useWhen','')) if len(p)>=2)),m.get('position',0))); ms=ms[:cap]; me=[{'id':f'material:{m["id"]}','section':'material','title':m['title'],'sendTitle':m['title'],'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':f'用于{m["useWhen"]}' if m.get('useWhen') else '','detail':{'kind':'material','materialId':m['id'],'useWhen':m.get('useWhen',''),'body':m.get('body','')}} for m in ms]; sections.append({'id':'material','title':'关联参考资料','hint':f'{len(me)} 项','more':max(0,len(_items(work,'materials'))-len(me)),'entries':me}); return {'now':{'id':now_id,'title':_time_title(work,now_id)},'focus':at,'sections':sections}
+            prior=[x for x in card.get('snapshots',{}) if points.rank(x)<points.rank(now_id)]
+            moments=[max(prior,key=points.rank) if prior else None,now_id]
+        entries.append(_card_entry(work,card,kind,moments,now_id,'此刻正在改变' if len(moments)>1 else '此刻成立',points))
+    sections.append({'id':'setting','title':'关联设定与关系','hint':f'{len(entries)} 项','more':max(0,len(cards)-len(entries)),'entries':entries}); ms=sorted(_items(work,'materials'),key=lambda x:x.get('position',0)); ms.sort(key=lambda m:(-(_hits(corpus,m.get('title',''))+sum(_hits(corpus,p) for p in __import__('re').split(r'[、,，/／\s]+',m.get('useWhen','')) if len(p)>=2)),m.get('position',0))); ms=ms[:cap]; me=[{'id':f'material:{m["id"]}','section':'material','title':m['title'],'sendTitle':m['title'],'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':f'用于{m["useWhen"]}' if m.get('useWhen') else '','detail':{'kind':'material','materialId':m['id'],'useWhen':m.get('useWhen',''),'body':m.get('body','')}} for m in ms]; sections.append({'id':'material','title':'关联参考资料','hint':f'{len(me)} 项','more':max(0,len(_items(work,'materials'))-len(me)),'entries':me}); return {'now':{'id':now_id,'title':points.title(now_id)},'focus':at,'sections':sections}
 
 
 # ---------------------------------------------------------------------------
