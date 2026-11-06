@@ -23,6 +23,7 @@ import {
   previewRows,
   previewTally,
   promoteLabel,
+  skippedVolumesSentence,
   PROMOTE_CHAPTER,
   PROMOTE_VOLUME,
   TXT_CHOOSE_EXPLANATION,
@@ -160,6 +161,7 @@ function Tree({
       {rows.map((row, index) => (
         <li
           key={`${row.level}:${row.line ?? index}`}
+          data-level={row.level}
           className={`flex items-baseline gap-2 rounded-lg px-2 py-1.5 ${
             row.level === "volume" ? "bg-[#f0ece6]" : "pl-5"
           }`}
@@ -201,13 +203,16 @@ function Preview({
   preview,
   overrides,
   onVerdict,
+  bookHasVolumes,
 }: {
   preview: ManuscriptPreview;
   overrides: ManuscriptDraft["overrides"];
   onVerdict: (line: number, verdict: LineVerdict | null) => void;
+  bookHasVolumes: boolean;
 }) {
   const missed = hasMissedLines(preview);
   const ignored = ignoredPromotions(preview, overrides);
+  const skipped = skippedVolumesSentence(preview, bookHasVolumes);
   return (
     <>
       {/* 总账。K 不为 0 时换一种底色——这是作者能发现「漏切了」的唯一一处。 */}
@@ -219,6 +224,15 @@ function Preview({
       >
         {previewTally(preview)}
       </p>
+      {/* 这一次稿子里的卷不建（EXP-BATCH3 单 8 · T2）：摆在那棵树上面——树上没有卷那几行，作者先读到为什么。不是 `status`：上面那句总账才是。 */}
+      {skipped !== null && (
+        <p
+          data-skipped-volumes=""
+          className="mt-2 rounded-lg border border-[#e1d8ce] px-3 py-2 text-[13px] leading-6 text-[#5c554e]"
+        >
+          {skipped}
+        </p>
+      )}
       <div className="mt-4 grid gap-5 md:grid-cols-2">
         <div>
           <div className="mb-2 text-[12px] font-semibold tracking-wide text-[#8d8277]">
@@ -258,12 +272,18 @@ function Preview({
 
 export function TxtImportPanel({
   existingChapters,
+  existingVolumes,
   onClose,
   onImported,
   liveLocked = false,
 }: {
   /** 作品里现在有多少章。只用来把「这是追加」说清楚。 */
   existingChapters: number;
+  /**
+   * 作品里现在有几卷。只用来挑稿子里的卷这一次不建时说哪一句（`skippedVolumesSentence`：一卷都没有 / 有卷）；建不建是后端定的，
+   * 前端不拿它判。
+   */
+  existingVolumes: number;
   onClose: () => void;
   /**
    * 导入成功之后。**调用点必须把整个应用的状态换掉**——磁盘上已经多了几卷几章，
@@ -446,6 +466,7 @@ export function TxtImportPanel({
                   preview={preview}
                   overrides={draft.overrides}
                   onVerdict={verdict}
+                  bookHasVolumes={existingVolumes > 0}
                 />
               )}
             </div>
