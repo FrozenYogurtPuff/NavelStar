@@ -154,6 +154,14 @@ function layoutOf(root: HTMLElement): Layout {
   return entry.layout;
 }
 
+/**
+ * 此刻这一份口径的「戳」：DOM 从上一次取到现在一点没动（`layoutOf` 没重建，连属性都没改过），就是同一个对象。只给「DOM 没变就不用再算一遍」的调用方
+ * 比较用（`PlainTextManuscript` 的 `markBlockGaps`），里面是什么不透露。
+ */
+export function editorLayoutStamp(root: HTMLElement): object {
+  return layoutOf(root);
+}
+
 /** 正文那串字（`PlainTextManuscript` 的 `normalizeEditorText` 存的就是它）：和下面几个偏移换算是同一份 layout 数出来的。 */
 export function editorText(root: HTMLElement): string {
   return layoutOf(root).text;
