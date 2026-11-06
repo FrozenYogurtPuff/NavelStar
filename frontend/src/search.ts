@@ -127,6 +127,12 @@ export type ShownHit = {
   timePointId: string | null;
   path: string;
   excerpt: string;
+  /**
+   * `field` 是 `fieldValue`（字段值）时是哪一格字段、它叫什么（EXP-BATCH4 单 21 · B4，be 5374f8a）：`fieldId` 是模板里那一格的 id（改名不变），
+   * `fieldName` 是搜的那一刻模板里的名字。别的命中不带这两格。
+   */
+  fieldId?: string | null;
+  fieldName?: string | null;
 };
 
 /** 六种命中在作者眼里各叫什么。 */
@@ -157,13 +163,34 @@ const FIELD_LABELS: Record<SearchHitKind, Record<string, string>> = {
   chapter: { title: "章名", text: "正文", outline: "章纲" },
   volume: { title: "卷名", outline: "卷纲" },
   planNode: { title: "节点名", body: "正文" },
-  concept: { title: "卡名", description: "说明", snapshot: "说明" },
-  relation: { description: "说明", snapshot: "说明" },
+  // 「别名」同设定卡编辑区那几格（`TensedEditor` 的「别名 N」），「关系的值」同关系那一格（`RelationValueInline`）。字段值（`fieldValue`）不在这张表里：
+  // 叫那一格字段自己的名字（`hitFieldLabel`）。EXP-BATCH4 单 21 · B4。
+  concept: { title: "卡名", description: "说明", snapshot: "说明", aliases: "别名" },
+  relation: { description: "说明", snapshot: "说明", aliases: "别名", value: "关系的值" },
   material: { title: "参考资料名", useWhen: "什么时候用", body: "正文" },
 };
 
-export function hitFieldLabel(kind: SearchHitKind, field: string): string {
-  return FIELD_LABELS[kind][field] ?? field;
+/** 字段值那一条没带字段名时（后端说总会带；带不了就不编一个）叫什么。 */
+const UNNAMED_FIELD = "字段";
+
+/**
+ * 命中落在哪一格上，作者眼里叫什么。字段值（`fieldValue`，卡的分类字段、计划节点的模板字段）叫那一格字段的名字（`hit.fieldName`，「境界」）——
+ * ~~原样画成英文 `fieldValue`~~（EXP-BATCH4 单 21 · B4）。
+ */
+export function hitFieldLabel(hit: Pick<ShownHit, "kind" | "field" | "fieldName">): string {
+  if (hit.field === "fieldValue") return hit.fieldName ?? UNNAMED_FIELD;
+  return FIELD_LABELS[hit.kind][hit.field] ?? hit.field;
+}
+
+/** 「初始」那一份：同世界观页时刻那一栏、选时刻那一格的叫法。 */
+export const INITIAL_MOMENT = "初始";
+
+/**
+ * 卡上的字段值最初那一份（`timePointId` 是 `null`）：随时间变的那一格在「初始」那一份上的值，不是「此刻的值」。画出来写「初始」，点过去世界观页
+ * 停在「初始」（`jumpToHit` 拨 `setWorldTimeId(null)`）。计划节点的字段值不随时间，照旧不写（EXP-BATCH4 单 21 · B4）。
+ */
+function isInitialCardValue(hit: ShownHit): boolean {
+  return hit.field === "fieldValue" && hit.timePointId === null && (hit.kind === "concept" || hit.kind === "relation");
 }
 
 /**
@@ -173,6 +200,7 @@ export function hitFieldLabel(kind: SearchHitKind, field: string): string {
  * 没有名字（那一刻可能刚被删掉），别把 id 摆到作者眼前。
  */
 export function hitMomentTitle(work: Work, hit: ShownHit): string | null {
+  if (isInitialCardValue(hit)) return INITIAL_MOMENT;
   if (hit.timePointId === null) return null;
   return timeNodeById(work, hit.timePointId)?.title ?? null;
 }
@@ -185,23 +213,24 @@ export function hitMomentTitle(work: Work, hit: ShownHit): string | null {
  */
 export function hitActionLabel(work: Work, hit: ShownHit): string {
   const moment = hitMomentTitle(work, hit);
-  const when =
-    hit.timePointId === null
+  const when = isInitialCardValue(hit)
+    ? `在「${INITIAL_MOMENT}」那一份`
+    : hit.timePointId === null
       ? ""
       : moment === null
         ? "在某一刻"
         : `在「${moment}」那一刻`;
-  return `打开${hitKindLabel(hit.kind)}「${hit.title}」${when}的${hitFieldLabel(hit.kind, hit.field)}`;
+  return `打开${hitKindLabel(hit.kind)}「${hit.title}」${when}的${hitFieldLabel(hit)}`;
 }
 
 /**
  * 一条命中在列表里的身份。
  *
  * 光有 `id` 不够：同一章的章名、正文、章纲是三条，同一张卡的多份快照也是好几条，
- * 它们的 `id` 完全一样。
+ * 它们的 `id` 完全一样。同一张卡同一刻两格字段值都中也是两条，`field` 都是 `fieldValue`，要带上是哪一格（`fieldId`，EXP-BATCH4 单 21 · B4）。
  */
 export function hitKey(hit: ShownHit): string {
-  return `${hit.kind}:${hit.id}:${hit.field}:${hit.timePointId ?? ""}`;
+  return `${hit.kind}:${hit.id}:${hit.field}:${hit.fieldId ?? ""}:${hit.timePointId ?? ""}`;
 }
 
 /**
@@ -262,8 +291,9 @@ function holds(work: Work, hit: ShownHit): boolean {
  *
  * **`setWorldTimeId(hit.timePointId)` 不是顺手加的。** 命中落在某一份快照上时，那
  * 段字只在那一刻的版本里；不拨过去，作者点开卡看见的是此刻那一版，上面根本没有他
- * 刚搜到的那句话。命中不在快照上时 `timePointId` 是 `null`，拨成 `null` 就是「跟着
- * 此刻走」，正是该有的默认。
+ * 刚搜到的那句话。命中不在快照上时 `timePointId` 是 `null`：拨成 `null` 是停在「初始」那一份（`session.setWorldTimeId`：`null` 是「初始」，
+ * 等于此刻那一刻时才回到跟着此刻）——卡的说明、字段值最初那一份都在那里。~~拨成 `null` 就是「跟着此刻走」~~：读 `session.tsx` 的
+ * `worldTimeOverride`，`undefined` 才是跟着此刻，`null` 是「初始」（EXP-BATCH4 单 21 · B4 核的）。
  *
  * 卡与计划节点这两条路的次序照 `VariantAWrite` 里 `jumpToCard` / `jumpToPlan` ——
  * 那两处是同一件事的既有写法，第二种写法就是第二套要各自维护的规矩。

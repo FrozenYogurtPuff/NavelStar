@@ -9,6 +9,8 @@ import {
   SEARCH_TRUNCATED_NOTICE,
   hitActionLabel,
   hitFieldLabel,
+  hitKey,
+  hitMomentTitle,
   jumpToHit,
   searchFailureMessage,
 } from "./search";
@@ -439,7 +441,9 @@ describe("全书搜索 · 点一条去哪里", () => {
     expect(session.setWorldTimeId).toHaveBeenCalledWith("t3");
   });
 
-  it("关系：同一条路，命中不在快照上就把时间拨回此刻", () => {
+  // ~~命中不在快照上就把时间拨回此刻~~：`setWorldTimeId(null)` 是停在「初始」那一份（`session.tsx` 的 `worldTimeOverride`：`undefined` 才是跟着此刻），
+  // 不在快照上的说明就在那一份上（EXP-BATCH4 单 21 · B4 核的）。
+  it("关系：同一条路，命中不在快照上就拨到「初始」那一份", () => {
     const session = roads();
 
     expect(
@@ -570,8 +574,8 @@ describe("全书搜索 · 那几句话怎么说", () => {
   it("认不出来的字段照抄后端那个英文名，不编、也不含糊成「其他」", () => {
     // 后端哪天多搜一个字段，作者至少看得见它叫什么，而不是看见几行长得一模一样的
     // 结果。
-    expect(hitFieldLabel("chapter", "text")).toBe("正文");
-    expect(hitFieldLabel("chapter", "footnote")).toBe("footnote");
+    expect(hitFieldLabel({ kind: "chapter", field: "text" })).toBe("正文");
+    expect(hitFieldLabel({ kind: "chapter", field: "footnote" })).toBe("footnote");
   });
 
   it("那一刻已经被删掉时说「在某一刻」，不把 id 摆到作者眼前", () => {
@@ -617,3 +621,86 @@ function hitOf(patch: Partial<SearchHit> & Pick<SearchHit, "kind" | "id">): Sear
     ...patch,
   };
 }
+
+/**
+ * 搜得到设定里的字（EXP-BATCH4 单 21 · B4，be 5374f8a）：命中多三种——设定卡 / 关系卡的 `aliases`（别名）和 `fieldValue`（分类字段表里的一格），
+ * 关系卡的 `value`（关系的值），计划节点的 `fieldValue`（所在线节点模板里的一格）；`fieldValue` 带 `fieldId` / `fieldName`。
+ * ~~原样画成英文~~：叫法用屏幕上已有的；同一张卡同一刻两格字段都中是两条；卡的字段值最初那一份写「初始」。真后端那一路在 `e2e/search-fields.spec.ts`。
+ */
+describe("全书搜索 · 设定里的字（单 21 · B4）", () => {
+  const realm = hitOf({ kind: "concept", id: "k1", title: "沈砚", field: "fieldValue", fieldId: "f-realm", fieldName: "境界", timePointId: "t3" });
+  const camp = hitOf({ kind: "concept", id: "k1", title: "沈砚", field: "fieldValue", fieldId: "f-camp", fieldName: "阵营", timePointId: "t3" });
+
+  it("叫法：别名、关系的值、字段值叫那一格字段的名字（不是英文）；字段值没带名字叫「字段」", () => {
+    expect(hitFieldLabel({ kind: "concept", field: "aliases" })).toBe("别名");
+    expect(hitFieldLabel({ kind: "relation", field: "aliases" })).toBe("别名");
+    expect(hitFieldLabel({ kind: "relation", field: "value" })).toBe("关系的值");
+    expect(hitFieldLabel(realm)).toBe("境界");
+    expect(hitFieldLabel({ kind: "planNode", field: "fieldValue", fieldName: "阶段" })).toBe("阶段");
+    expect(hitFieldLabel({ kind: "relation", field: "fieldValue", fieldName: "信任" })).toBe("信任");
+    expect(hitFieldLabel({ kind: "concept", field: "fieldValue", fieldName: null })).toBe("字段");
+    expect(hitActionLabel(work, realm)).toBe("打开设定「沈砚」在「青绫抵司」那一刻的境界");
+  });
+
+  it("同一张卡同一刻两格字段都中：两条的身份不一样（hitKey 带 fieldId），画出来两条都在、不重复", async () => {
+    expect(hitKey(realm)).not.toBe(hitKey(camp));
+    const duplicate = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stubSearch((q) => json(200, found(q, [realm, camp])));
+    openSearch();
+    typeQuery("金丹");
+    const list = await screen.findByRole("list", { name: "搜索结果" });
+    expect(hitLabels(list)).toEqual([
+      "打开设定「沈砚」在「青绫抵司」那一刻的境界",
+      "打开设定「沈砚」在「青绫抵司」那一刻的阵营",
+    ]);
+    // 同一个 key 的两条 React 会喊「same key」，再搜一次时可能少画一条或者画重。
+    typeQuery("金丹 ");
+    await waitFor(() => expect(hitLabels(screen.getByRole("list", { name: "搜索结果" }))).toHaveLength(2));
+    expect(duplicate.mock.calls.flat().some((one) => String(one).includes("same key"))).toBe(false);
+  });
+
+  it("卡的字段值最初那一份（timePointId 是 null）写「初始」，点过去世界观页停在「初始」；计划节点的字段值不随时间、照旧不写", () => {
+    const initial = hitOf({ kind: "concept", id: "k1", title: "沈砚", field: "fieldValue", fieldId: "f-realm", fieldName: "境界", timePointId: null });
+    expect(hitMomentTitle(work, initial)).toBe("初始");
+    expect(hitActionLabel(work, initial)).toBe("打开设定「沈砚」在「初始」那一份的境界");
+    const relationInitial = hitOf({ kind: "relation", id: "rel1", title: "师徒", field: "fieldValue", fieldName: "信任", timePointId: null });
+    expect(hitActionLabel(work, relationInitial)).toBe("打开关系「师徒」在「初始」那一份的信任");
+    const node = hitOf({ kind: "planNode", id: "n2", title: "名册第三十七行", field: "fieldValue", fieldName: "阶段", timePointId: null });
+    expect(hitMomentTitle(work, node)).toBeNull();
+    expect(hitActionLabel(work, node)).toBe("打开计划节点「名册第三十七行」的阶段");
+    // 别的格子不在某一刻时照旧不写（说明、别名）。
+    expect(hitMomentTitle(work, hitOf({ kind: "concept", id: "k1", field: "aliases" }))).toBeNull();
+    expect(hitMomentTitle(work, hitOf({ kind: "concept", id: "k1", field: "description" }))).toBeNull();
+
+    const setWorldTimeId = vi.fn();
+    const session = {
+      planWork: work,
+      openWritingAt: vi.fn(),
+      openOutlineAt: vi.fn(),
+      setSurface: vi.fn(),
+      setPlanPane: vi.fn(),
+      setLineId: vi.fn(),
+      setPlanFocus: vi.fn(),
+      setNodeId: vi.fn(),
+      setWorldPane: vi.fn(),
+      setSettingView: vi.fn(),
+      setConceptId: vi.fn(),
+      setRelationId: vi.fn(),
+      setMaterialId: vi.fn(),
+      setWorldTimeId,
+    };
+    expect(jumpToHit(session, initial)).toBe(true);
+    expect(setWorldTimeId).toHaveBeenCalledWith(null);
+  });
+
+  it("画出来那一行：字段值那一条写字段名、最初那一份带「◷ 初始」", async () => {
+    const initial = hitOf({ kind: "concept", id: "k1", title: "沈砚", field: "fieldValue", fieldId: "f-realm", fieldName: "境界", timePointId: null, excerpt: "金丹" });
+    stubSearch((q) => json(200, found(q, [initial])));
+    openSearch();
+    typeQuery("金丹");
+    const row = await screen.findByRole("button", { name: "打开设定「沈砚」在「初始」那一份的境界" });
+    expect(row).toHaveTextContent("境界");
+    expect(row).toHaveTextContent("◷ 初始");
+    expect(row).not.toHaveTextContent("fieldValue");
+  });
+});
