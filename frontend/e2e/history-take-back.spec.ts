@@ -55,6 +55,17 @@ async function openHistory(page: Page): Promise<Locator> {
   return history;
 }
 
+/**
+ * 关掉「历史版本」：按 Esc 直到它关上。面板在存 / 拿回的路上不收 Esc（那句回执还没说完，`handleKey` 里 `busy` 那一道）——「存好了。」画出来的时候
+ * 后面那一次重读还在路上，满负载时那一下 Esc 被吞掉（11-06 门槛 gate-1、打刀的对照都这样红过：`toBeHidden` 等满 20 秒）。关上了就停，不多按。
+ */
+async function closeHistory(page: Page, history: Locator) {
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(history).toBeHidden({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+}
+
 /** 手动保存一份，名字照给的写。 */
 async function saveManual(history: Locator, label: string) {
   await history.locator("header").getByRole("button", { name: "手动保存" }).click();
@@ -157,8 +168,7 @@ test("「青绫纸」开头写三段再拿回存的那一份：三个节拍盖�
 
   let history = await openHistory(page);
   await saveManual(history, LABEL);
-  await page.keyboard.press("Escape");
-  await expect(history).toBeHidden();
+  await closeHistory(page, history);
 
   // 开头另起三段（exp 第四批 B2 那个场景）：先在最前面回车空出一行、挪上去再写——字落在「雨停」前面、不归它，节拍跟着往后挪，盖的字照旧。
   // ~~光标放在第一段开头直接打~~：打进去的字落在「雨停」的第一段里，那一拍把它吞进去、照旧从 0 开始。
@@ -209,8 +219,7 @@ test("「青绫纸」开头写三段再拿回存的那一份：三个节拍盖�
   expect(after.beats.find((beat) => beat.id === LATER_BEAT)).toEqual({ id: LATER_BEAT, title: "新开头", words: null });
 
   // 屏幕：关掉面板，章树里那一拍还在、不报字数（没落位）；三拍照旧报。
-  await page.keyboard.press("Escape");
-  await expect(history).toBeHidden();
+  await closeHistory(page, history);
   await expect(beatRow(page, LATER_BEAT)).toBeVisible();
   await expect(beatCount(page, LATER_BEAT)).toHaveCount(0);
   for (const id of ["b4", "b5", "b6"]) await expect(beatCount(page, id)).toBeVisible();
@@ -234,8 +243,7 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
   const saved = coveredOnDisk(world);
   let history = await openHistory(page);
   await saveManual(history, LABEL);
-  await page.keyboard.press("Escape");
-  await expect(history).toBeHidden();
+  await closeHistory(page, history);
 
   const words = "这一句还没存进去。";
   const release = holdWriteLock(world);
@@ -269,6 +277,6 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
   await page.waitForTimeout(7_000);
   expect(readChapterTextFromDisk(world.packagePath, CHAPTER)).toBe(saved.text);
   expect(coveredOnDisk(world).beats).toEqual(saved.beats);
-  await page.keyboard.press("Escape");
+  await closeHistory(page, history);
   await expect(editor(page)).not.toContainText(words);
 });
