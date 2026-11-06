@@ -296,6 +296,32 @@ describe("设定卡分类 · 改设置（card_category.settings）", () => {
     expect(verdict.apply).toEqual({ to: "cardCategorySettings", id: "cat-person", fields: [REALM_LIAN_ONLY, TAGS_A_ONLY] });
   });
 
+  /**
+   * EXP-BATCH4 P2（exp `impact_stale.probe.test.ts` 那个场景）：「采纳后 会清掉 …」那一句按现在的书现算（`WorkText.settingsDropImpact`，接线层问
+   * `POST …/fields-impact`），~~照提议那一刻的 `base.impact`~~——作者在提议之后填的值，卡上要说得出来；还没问回来先不说那一句（不拿冻住的数顶上）。
+   */
+  it("字段表：「采纳后 会清掉 …」照按现在的书现算的那一份说（提议之后作者填的值也在里面）；还没问回来先不说，不拿提议那一刻的数顶上", () => {
+    const frozen = fieldsCategoryItem({ base: { ...fieldsCategoryItem().base, impact: { cards: 0, fields: [], options: [] } } });
+    const asked: unknown[] = [];
+    const live = {
+      cards: 2,
+      fields: [{ id: "f-side", name: "阵营", cards: 2 }],
+      options: [{ fieldId: "f-realm", fieldName: "境界", optionId: "o-jin", label: "金丹", cards: 1 }],
+    };
+    const now = { ...categoryWork(), settingsDropImpact: (kind: string, id: string, fields: readonly unknown[]) => (asked.push([kind, id, fields]), live) };
+    expect(structural(assess(frozen, now)).after.impact).toEqual({
+      label: "采纳后",
+      value: "会清掉 2 张卡上的值：「阵营」2 张卡、「境界」的选项「金丹」1 张卡",
+    });
+    // 问的是这一条提议的那一份字段表。
+    expect(asked[0]).toEqual(["card_category.settings", "cat-person", [REALM_LIAN_ONLY, TAGS_A_ONLY]]);
+    // 还没问回来（`undefined`）、问不到（`null`）：不说那一句，哪怕提议那一刻记着会清掉。
+    for (const pending of [undefined, null]) {
+      const loading = { ...categoryWork(), settingsDropImpact: () => pending };
+      expect(structural(assess(fieldsCategoryItem(), loading)).after.impact).toBeUndefined();
+    }
+  });
+
   it("字段表：新加的字段只摆新的（绿），没变的不摆；一样都没变就整份各一行", () => {
     const added = fieldsCategoryItem({ payload: { fields: [REALM, SIDE, TAGS, GRADE] }, base: { ...fieldsCategoryItem().base, impact: { cards: 0, fields: [], options: [] } } });
     expect(structural(assess(added, categoryWork()))).toEqual({

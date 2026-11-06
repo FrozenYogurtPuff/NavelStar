@@ -823,6 +823,41 @@ export function patchCardCategory(categoryId: string, body: CardCategoryPatchBod
   return send(`/card-categories/${id(categoryId)}`, "PATCH", body);
 }
 
+/**
+ * 改字段表 / 节点模板会清掉值、又没带 `dropValues: true` 时后端回的那一种 409 的 `error`（合同 `contracts/field-drop.json` 的 `adoption.refusal`）。
+ * 回包带 `impact`（同 `fields-impact` 那一路的数），书一个字没动。
+ */
+export const FIELD_VALUES_WOULD_DROP = "field_values_would_drop";
+
+/** 换字段表 / 节点模板那一笔的回话：多一种「会清掉值、没带确认」，带着回包里的 `impact`（会话那一层照它问作者，`askDrop`）。 */
+export type FieldsDropResult<Impact> = WriteResult | { ok: false; failure: WriteFailure; impact: Impact };
+
+async function patchFields<Impact>(path: string, body: unknown, isImpact: (value: unknown) => value is Impact): Promise<FieldsDropResult<Impact>> {
+  const sent = await attempt(path, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  // 409 `field_values_would_drop`：拿出 `impact`，交给会话那一层再问作者一次（EXP-BATCH4 P2）。别的回话照 `send` 那一套认。
+  if (sent.ok && sent.response.status === 409) {
+    const payload: unknown = await sent.response.clone().json().catch(() => null);
+    const impact = isRecord(payload) && payload.error === FIELD_VALUES_WOULD_DROP ? payload.impact : undefined;
+    if (impact !== undefined && isImpact(impact)) {
+      return { ok: false, failure: { kind: FIELD_VALUES_WOULD_DROP, detail: stringField(payload, "detail") ?? "" }, impact };
+    }
+  }
+  const answered = await answeredOf(sent);
+  if (!answered.ok) return answered;
+  const revision = revisionOf(answered.payload);
+  if (revision === null) return { ok: false, failure: { kind: "invalid_response", detail: "写入响应里没有 revision。" } };
+  return { ok: true, revision };
+}
+
+/** `PATCH /card-categories/{id}` 换字段表那一笔（`fields`，可带 `dropValues`）：会清掉卡上的值又没带确认，回 409 带 `impact`（`FieldsDropResult`）。 */
+export function patchCardCategoryFields(categoryId: string, body: CardCategoryPatchBody): Promise<FieldsDropResult<CardCategoryFieldsImpact>> {
+  return patchFields(`/card-categories/${id(categoryId)}`, body, isCardCategoryFieldsImpact);
+}
+
 /** `DELETE /card-categories/{id}` → `{ revision, cleared }`：用它的卡改成未分类，`cleared` 是改了几张。 */
 export async function deleteCardCategory(
   categoryId: string,
@@ -857,6 +892,31 @@ export async function fetchCardCategoryFieldsImpact(
 
 export type CardCategoryFieldsImpactBody =
   Body<"post_card_category_fields_impact_card_categories__category_id__fields_impact_post">;
+
+/**
+ * 删这个分类会怎样（EXP-BATCH3 单 11 · T9，合同 `contracts/field-drop.json` 的 `categoryDelete.impact`）：会变成未分类的卡几张（`cards`），其中几张卡上填着
+ * 这个分类的字段值（`valueCards`，各时间点的历史一起算）、一共几格（`valueCells`），逐个列有值的字段（`fields`）。~~删分类的确认框只说「N 张卡会变成未分类」~~：
+ * 删了以后卡上的值还挂在旧字段下，界面、AI 都够不着，同名重建再挪回去也是空的。只算不写。
+ */
+export type CardCategoryDeleteImpact = components["schemas"]["CardCategoryDeleteImpact"];
+
+function isCardCategoryDeleteImpact(value: unknown): value is CardCategoryDeleteImpact {
+  const fields = field(value, "fields");
+  return (
+    typeof field(value, "cards") === "number" &&
+    typeof field(value, "valueCards") === "number" &&
+    typeof field(value, "valueCells") === "number" &&
+    Array.isArray(fields) &&
+    fields.every(
+      (one) => typeof field(one, "id") === "string" && typeof field(one, "name") === "string" && typeof field(one, "cards") === "number",
+    )
+  );
+}
+
+export async function fetchCardCategoryDeleteImpact(categoryId: string): Promise<Fetched<CardCategoryDeleteImpact>> {
+  const answered = await request(`/card-categories/${id(categoryId)}/delete-impact`, "GET");
+  return checked(answered, isCardCategoryDeleteImpact, "删分类预检");
+}
 
 /** `PUT /card-categories/order`：一类分类在清单里的先后（整份 id）。 */
 export function putCardCategoryOrder(body: CardCategoryOrderBody): Promise<WriteResult> {
@@ -1928,6 +1988,11 @@ export function updateStoryLine(
   body: StoryLinePatchBody,
 ): Promise<WriteResult> {
   return send(`/story-lines/${id(lineId)}`, "PATCH", body);
+}
+
+/** `PATCH /story-lines/{id}` 换节点模板那一笔（`fields`，可带 `dropValues`）：会清掉节点上的值又没带确认，回 409 带 `impact`（同 `patchCardCategoryFields`）。 */
+export function patchStoryLineFields(lineId: string, body: StoryLinePatchBody): Promise<FieldsDropResult<StoryLineFieldsImpact>> {
+  return patchFields(`/story-lines/${id(lineId)}`, body, isStoryLineFieldsImpact);
 }
 
 /**

@@ -217,8 +217,12 @@ export function fieldsLeftBehind(values: FieldValueMap, oldFields: readonly Fiel
 }
 
 /**
- * 字段表换掉之后卡上的值（确认了「一起清掉」之后本地跟着清的那一份，后端 `card_categories._drop_values` 同一条规矩）：删掉的字段，
- * 它的值整格删；删掉的选项，单选那一刻那一格删、多选去掉那一项（去空了那一刻那一格也删）。
+ * 字段表换掉之后卡上的值（确认了「一起清掉」之后本地跟着清的那一份，后端 `card_categories._drop_values` 同一条规矩，合同 `contracts/field-drop.json`
+ * 的 `optionDrop`）：删掉的字段，它的值整格删；删掉的选项，多选去掉那一项，那一格因此空了（单选就是那一项）——**最初那一份那一行删掉**（没填），
+ * **某个时间点那一行写成这一格的空值**（单选 `null`、多选 `[]`）。
+ *
+ * ~~时间点那一行也删~~（EXP-BATCH3 单 11 · T8）：卡上一格的规矩是「时间点那一行写空 = 从这一刻起清掉，没有那一行 = 接着用前面的值」——删掉那一行，那一刻起
+ * 读回更早的值（境界初始「金丹」、某一刻「元婴」，删掉「元婴」这个选项以后那一刻起读成「金丹」）。
  */
 export function droppedFieldValues(values: FieldValueMap, oldFields: readonly FieldDef[], newFields: readonly FieldDef[]): FieldValueMap {
   const kept = new Map(newFields.map((field) => [field.id, field]));
@@ -232,12 +236,19 @@ export function droppedFieldValues(values: FieldValueMap, oldFields: readonly Fi
     const gone = new Set(field.options.map((option) => option.id).filter((id) => !after.options.some((option) => option.id === id)));
     if (gone.size === 0 || next[field.id] === undefined) continue;
     const history: Record<string, FieldValue> = {};
+    /** 那一格空了：最初那一份（`at === ""`）那一行删，某个时间点那一行写空值。 */
+    const emptied = (at: string, empty: FieldValue) => {
+      if (at !== "") history[at] = empty;
+    };
     for (const [at, value] of Object.entries(next[field.id])) {
-      if (typeof value === "string" && gone.has(value)) continue;
+      if (typeof value === "string" && gone.has(value)) {
+        emptied(at, null);
+        continue;
+      }
       if (Array.isArray(value) && value.some((item) => gone.has(item))) {
         const left = value.filter((item) => !gone.has(item));
-        if (left.length === 0) continue;
-        history[at] = left;
+        if (left.length === 0) emptied(at, []);
+        else history[at] = left;
         continue;
       }
       history[at] = value;

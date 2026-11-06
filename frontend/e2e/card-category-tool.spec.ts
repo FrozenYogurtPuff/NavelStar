@@ -182,7 +182,13 @@ test("改字段表（删掉一个有值的字段）：卡上说清会清掉的�
   const card = await openCard(page, "card_category.settings");
   await expect(card).toContainText("清掉");
   await card.screenshot({ path: resolve(SHOTS, "3-fields-card.png"), animations: "disabled" });
-  await adopt(card);
+  // ~~卡上说清了会清掉的值，点「应用」就是确认（前端自己带 `dropValues: true`）~~（EXP-BATCH4 P2）：不带发，后端说会清掉值就先问（同作者自己在分类编辑里删有值的字段
+  // 那一个框），点「删掉」才清。取消那一种、提议之后才填的值在 `field-drop.spec.ts`。
+  await card.getByRole("button", { name: "应用", exact: true }).click();
+  const asked = page.getByRole("alertdialog", { name: "删掉有值的字段" });
+  await expect(asked).toContainText("1 张卡上有这一格的值，删掉会一起清掉：「身份」1 张");
+  await asked.getByRole("button", { name: "删掉", exact: true }).click();
+  await expect(card.locator("[data-settled-tag]")).toHaveText("已采纳", { timeout: 30_000 });
   await expect.poll(async () => (await category(page, world, "人物"))?.fields).toEqual([]);
   await expect.poll(async () => (await conceptOf(page, world, "k1"))?.fieldValues?.[IDENTITY] ?? null).toBeNull();
 

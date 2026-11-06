@@ -131,6 +131,11 @@ export type SlotWriteJob<T> = {
   failureMode?: FailureMode;
   /** 同 `QueueWriteJob.settled`：四种收场都会调（`session.tsx` 分类清单那几样写入数「还有几笔没落定」）。 */
   settled?: () => void;
+  /**
+   * 同 `QueueWriteJob.answered`：这一种失败调用方自己向作者交代过了（换字段表会清掉值、作者在框上点了取消，EXP-BATCH4 P2）——照样回滚、算一次失败，
+   * 不挂横条。不给 = 一律照常。
+   */
+  answered?: (failure: WriteFailure) => boolean;
 };
 
 export type SlotPatchJob<T, M> = {
@@ -876,6 +881,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         },
         undefined,
         job.settled,
+        job.answered,
       );
     };
 

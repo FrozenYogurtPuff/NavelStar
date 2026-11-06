@@ -161,10 +161,13 @@ test("分类那一段：新建、写模板、改名（卡一起改名）、挪�
   await grip.press("ArrowDown");
   await expect.poll(() => names(page, world, "concept")).toEqual(["势力", "角色", "物件", "地点", "法器"]);
 
-  // 删除：先问「N 张卡会变成未分类」（物件只有青绫纸一张）；确认了分类没了、青绫纸未分类。
+  // 删除：先问「N 张卡会变成未分类」（物件只有青绫纸一张）；确认了分类没了、青绫纸未分类。EXP-BATCH3 单 11 · T9 起先问后端（`delete-impact`）、问在应用里那个框上
+  // （~~原生确认框~~：等不了那一问，也截不了图）；青绫纸上没填字段值，照旧那一句（有值的那一句在 `field-drop.spec.ts`）。
   await categoryRow(page, "概念", "物件").click();
   await main(page).getByRole("button", { name: "删除这个分类" }).click();
-  await expect.poll(() => said.join("\n")).toContain("1 张卡会变成未分类");
+  const asked = page.getByRole("alertdialog", { name: "删除分类" });
+  await expect(asked).toContainText("删除分类「物件」？1 张卡会变成未分类。");
+  await asked.getByRole("button", { name: "删除", exact: true }).click();
   await expect.poll(() => names(page, world, "concept")).toEqual(["势力", "角色", "地点", "法器"]);
   expect((await conceptOf(page, world, "k3"))?.type).toBe("");
   await expect(page.locator('[data-uncategorized="concept"] [data-category-count]')).toHaveText("1 张");
