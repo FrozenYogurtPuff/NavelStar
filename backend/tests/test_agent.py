@@ -2245,7 +2245,9 @@ def test_t7_read_card_appearances_distinguishes_no_hits_from_missing_card() -> N
     context = cast(Any, SimpleNamespace(deps=deps))
     no_hits = agent_module.read_card_tool(context, "card", "t2", ["appearances"], None)["appearances"]
     missing = agent_module.read_card_tool(context, "missing", "t2", ["appearances"], None)["appearances"]
-    assert no_hits == {"found": False, "card_id": "card", "title": "目标", "hits": []}
+    # 封顶那几格（单子 order-be-tool-caps）：一处都没有时 total 0、不截、没有 first / latest。
+    assert no_hits == {"found": False, "card_id": "card", "title": "目标", "total": 0, "before_now_count": 0, "after_now_count": 0,
+                       "first": None, "latest": None, "hits": [], "truncated": False}
     assert missing == {"found": False, "reason": "找不到这张设定卡"}
 
 

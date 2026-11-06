@@ -967,8 +967,19 @@ def read_skill_tool(
     return ctx.deps.call("read_skill", {"skill": skill, "path": path}, result)
 
 
+# `read_card` 的出场一次最多列几处（同 `lookup_name` 的 `name_index.OCCURRENCE_LIMIT`），每处的摘录前后各带几个字。
+APPEARANCE_LIMIT = 30
+APPEARANCE_EXCERPT_RADIUS = 40
+
+
 def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
-    """按故事时间列出设定卡的每次出场；每条带 status（before_now / after_now）。此刻之后会标 after_now，不许当成已经发生的事来用。"""
+    """按故事时间列出设定卡的出场；每条带 status（before_now / after_now）。此刻之后会标 after_now，不许当成已经发生的事来用。
+
+    最多列 `APPEARANCE_LIMIT` 处（按故事里的先后取前面的），`total` 是一共几处、`truncated` / `truncation_note` 说还有多少、别的章怎么看——
+    同 `lookup_name` 那一套（单子 order-be-tool-caps，EXP-BATCH2 单 3 · H6；~~加一格 offset 翻页~~：模型那一侧的参数前端几张表要跟着认，
+    这一单只动后端，见报告）。`first` / `latest`（此刻之前最早 / 最近那一次）按全部出场算，不是按列出来的这几处：回包顶上那两格总给；落在列出来的
+    那几处里的照旧标 `first` / `latest`。~~每一处都带摘录、不设上限，去重逐条比~~：400 章、1.6 万处的书一调要好几秒，回包 346 万字，那一轮后面
+    每一步都把它再发一遍，长篇主角一调就超上下文。现在去重用集合，摘录只给列出来的和 first / latest。"""
     at = resolve_at_alias(ctx.deps.now_time_id if at is None else at, ctx.deps.now_time_id)
     card = next((c for c in ctx.deps.work.get("concepts", []) if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title), None)
     if card is None:
@@ -983,11 +994,13 @@ def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, 
     # （CONTROL 11-06 定 SPOIL「留下的」②；~~只看故事时间~~）。读的是别的时刻、或者作者不在哪一章：只看故事时间。
     author_chapter = focus_chapter(ctx.deps.focus)
     cut = clock.cut(ctx.deps.now_time_id, author_chapter) if author_chapter is not None and selected_time == ctx.deps.now_time_id else None
-    hits: list[dict[str, Any]] = []
-    for chapter in ctx.deps.work.get("chapters", []):
+    # 先只记位置：（章在 chapters 里的下标、位置、第几次、哪个叫法、此刻之后没有）。同一处被几个叫法都找到时留先找到的那个（叫法按卡名、别名的次序）。
+    chapters = list(ctx.deps.work.get("chapters", []))
+    places: list[tuple[int, int, int, str, bool]] = []
+    taken: set[tuple[str, int]] = set()
+    for index, chapter in enumerate(chapters):
         chapter_id = str(chapter.get("id"))
         later = not cut.allows(chapter_id) if cut is not None else clock.rank(clock.time_of(chapter_id)) > selected_rank
-        status = "after_now" if later else "before_now"
         text = str(chapter.get("text", ""))
         for term in terms:
             if not term:
@@ -999,17 +1012,42 @@ def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, 
                 if pos < 0:
                     break
                 occurrence += 1
-                hit_key = (str(chapter.get("id")), pos)
-                if not any((existing["chapter_id"], existing["position"]) == hit_key for existing in hits):
-                    hits.append({"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "occurrence": occurrence, "term": term, "status": status, "excerpt": text[max(0, pos-40):pos+len(term)+40]})
+                if (chapter_id, pos) not in taken:
+                    taken.add((chapter_id, pos))
+                    places.append((index, pos, occurrence, term, later))
                 start = pos + len(term)
-    # 按故事时间排，同一个时间点上按书里的先后（`StoryClock.keys`）。
-    hits.sort(key=lambda hit: (clock.nearness_key(hit["chapter_id"]), hit["position"]))
-    before_hits = [hit for hit in hits if hit["status"] == "before_now"]
-    if before_hits:
-        before_hits[0]["first"] = True
-        before_hits[-1]["latest"] = True
-    return {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits}
+    # 按故事时间排，同一个时间点上按书里的先后（`StoryClock.keys`）。一章的位置只量一次。
+    nearness = [clock.nearness_key(str(chapter.get("id"))) for chapter in chapters]
+    places.sort(key=lambda place: (nearness[place[0]], place[1]))
+    before = [number for number, place in enumerate(places) if not place[4]]
+    first, latest = (before[0], before[-1]) if before else (None, None)
+
+    def hit(number: int) -> dict[str, Any]:
+        index, pos, occurrence, term, later = places[number]
+        chapter = chapters[index]
+        text = str(chapter.get("text", ""))
+        shown: dict[str, Any] = {"chapter_id": str(chapter.get("id")), "chapter_title": chapter.get("title", ""), "position": pos, "occurrence": occurrence,
+                                 "term": term, "status": "after_now" if later else "before_now",
+                                 "excerpt": text[max(0, pos - APPEARANCE_EXCERPT_RADIUS):pos + len(term) + APPEARANCE_EXCERPT_RADIUS]}
+        if number == first:
+            shown["first"] = True
+        if number == latest:
+            shown["latest"] = True
+        return shown
+
+    total = len(places)
+    shown_count = min(total, APPEARANCE_LIMIT)
+    result: dict[str, Any] = {
+        "found": bool(places), "card_id": str(card.get("id")), "title": card.get("title", ""),
+        "total": total, "before_now_count": len(before), "after_now_count": total - len(before),
+        "first": hit(first) if first is not None else None, "latest": hit(latest) if latest is not None else None,
+        "hits": [hit(number) for number in range(shown_count)], "truncated": total > shown_count,
+    }
+    if total > shown_count:
+        result["truncation_note"] = (f"一共 {total} 处（此刻之前 {len(before)} 处、之后 {total - len(before)} 处），这里按故事里的先后给前 {shown_count} 处；"
+                                     "此刻之前最早、最近那一次在 first / latest（按全部出场算）。要看别的章里的出场，"
+                                     "用 search_manuscript 搜这个名字（别名另搜），chapter_ids 填那几章。")
+    return result
 
 
 
@@ -1881,7 +1919,7 @@ def read_card_tool(
     ctx: RunContext[AgentDeps],
     id: Annotated[str, Field(description="设定卡 id（概念卡或关系卡）；给不出 id 时可以给准确的卡名。")],
     at: Annotated[str, Field(description='按哪一刻读：时间点 id、"now"（此刻）或 "origin"（故事开始之前）。设定卡随时间变化，同一张卡不同时刻的描述可能不同。')],
-    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description="要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版；appearances 在正文里出场的位置（此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名。")] = None,
+    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description=f"要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版；appearances 在正文里出场的位置（按故事里的先后，最多列 {APPEARANCE_LIMIT} 处；total 是一共几处，first / latest 是此刻之前最早 / 最近那一次，按全部出场算；此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名。")] = None,
     version_at_ids: Annotated[list[str] | None, Field(description="include 含 versions 时，只看这几个时间点的版本（时间点 id 列表）；不填看全部。")] = None,
 ) -> dict[str, Any]:
     """读一张设定卡：某一刻的描述、分类（关系卡另有线上的字）、历次改版、正文出场、别名，按 include 组合。回包 now 是此刻、at 是读的那一刻；读的那一刻还没有的关系、还没登场的卡（找不到时的候选）不列，只说有几条——要看按以后的时刻读。按此刻之后的时刻读到的样子正文里还没发生。"""

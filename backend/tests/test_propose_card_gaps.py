@@ -370,8 +370,9 @@ def test_mentions_count_matches_what_read_card_reports(seeded: Path) -> None:
     work = load_work(seeded)
     ctx = _ctx(seeded, "mentions")
     ctx.deps.work = work
-    hits = agent_module._read_appearances_result(ctx, "k1", "origin")["hits"]
-    assert concept_mentions(work, _concept(seeded, "k1")) == len(hits) > 0
+    appearances = agent_module._read_appearances_result(ctx, "k1", "origin")
+    # 比 `total`（一共几处）：~~`len(hits)`~~——单子 order-be-tool-caps 起 hits 一页最多 30 处。样例书上不到 30 处，这一页就是全部。
+    assert concept_mentions(work, _concept(seeded, "k1")) == appearances["total"] == len(appearances["hits"]) > 0
 
 
 # ---------------------------------------------------------------------------

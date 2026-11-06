@@ -198,8 +198,8 @@ def search_work(
 def concept_mentions(work: Mapping[str, Any], concept: Mapping[str, Any]) -> int:
     """一张概念卡在正文里出场几处：名字和每个别名逐个在各章正文里找，按（章，位置）去重。
 
-    同 `read_card` 的 appearances（`agent._read_appearances_result`）那一份的算法，数出来就是它回的条数：删卡那一句「正文里还有 N 处出场」
-    （E 单，CONTROL 定）和 AI 读卡读到的对得上。
+    同 `read_card` 的 appearances（`agent._read_appearances_result`）那一份的算法，数出来就是它回的 `total`（一共几处；~~它回的条数~~——单子
+    order-be-tool-caps 起 `hits` 一页最多 30 处）：删卡那一句「正文里还有 N 处出场」（E 单，CONTROL 定）和 AI 读卡读到的对得上。
     """
     terms = [str(concept.get("title", ""))] + [str(alias) for alias in concept.get("aliases") or []]
     seen: set[tuple[str, int]] = set()
