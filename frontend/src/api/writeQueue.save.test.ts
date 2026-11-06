@@ -302,7 +302,7 @@ describe("R5：打字那一笔回「找不到」就扔掉，字交出去", () =>
   const NODE = { scope: "计划树", subject: "青绫私信", action: "update" } as const;
   const gone: WriteResult = { ok: false, failure: { kind: "not_found", detail: "plan node not found" } };
 
-  it("keep 那一笔回 404：不放回合并器、不自动重试、失焦再冲也不发；unsaved 是 false、settle 没东西可等；横条说一次；字交给 onGone", async () => {
+  it("keep 那一笔回 404：不放回合并器、不自动重试、失焦再冲也不发；unsaved 是 false、settle 没东西可等；横条说一次；字交给 onGone；顶栏回到「已保存」", async () => {
     const handed: { key: string; label: string; text: string }[] = [];
     const h = harness({ onGone: (one) => handed.push(one) });
     const node = cell("旧摘要");
@@ -336,7 +336,8 @@ describe("R5：打字那一笔回「找不到」就扔掉，字交出去", () =>
     // 本地那一格不动（接过书的话那一项已经拿掉了；没接的话字还在格子里）。
     expect(node.state.local).toBe("旧摘要补的一句。");
     expect(node.state.restores).toBe(0);
-    expect(h.status.at(-1)).toBe("error");
+    // 顶栏那颗点照「书里该存的都存了」算（作者 11-06 定 B）：~~红着的「未保存」等下一笔存成~~。
+    expect(h.status.at(-1)).toBe("saved");
   });
 
   it("扔掉的那一笔不算失败：在 settle 里冲出去回 404，settle 照样兑现 true（导出那一道不被一笔存不进去的字拦住）", async () => {

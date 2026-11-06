@@ -626,6 +626,12 @@ describe("AI / 替身让后端采纳成了的那几条：接书之前先记成�
  */
 describe("R5（单 25）：打字的格子指着的东西被后端删了——那一笔回 404 就扔掉，字摆出来", () => {
   const notFound = { status: 404, body: { error: "not_found", detail: "gone" } };
+  /** 关页那一下浏览器问不问：发一次 `beforeunload`，看会话那一层拦没拦（`preventDefault`）。 */
+  const leavingAsks = (): boolean => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
   const cases: { name: string; method: string; path: string; edit: (session: Session) => void; scope: string; text: string }[] = [
     { name: "计划节点摘要", method: "PATCH", path: "/api/plan-nodes/n3", edit: (s) => s.updateNode("n3", { body: "补的一句。" }), scope: "计划树", text: "补的一句。" },
     {
@@ -648,7 +654,7 @@ describe("R5（单 25）：打字的格子指着的东西被后端删了——�
   ];
 
   for (const one of cases) {
-    it(`${one.name}：那一笔回 404——扔掉、不再发，字进 heldGone，横条说一次，settleWrites 没东西可等；「知道了」收那一块`, async () => {
+    it(`${one.name}：那一笔回 404——扔掉、不再发，字进 heldGone，横条说一次，settleWrites 没东西可等、顶栏「已保存」；那一块在时关页问，「知道了」收了以后不问`, async () => {
       const spy = backend((url, method) => (method === one.method && url === one.path ? notFound : undefined));
       const session = live(work);
       act(() => one.edit(session()));
@@ -659,6 +665,9 @@ describe("R5（单 25）：打字的格子指着的东西被后端删了——�
       expect(held.text).toBe(one.text);
       expect(session().writeError).toContain("已经不在书里了");
       expect(session().settleWrites()).toBeNull();
+      // 顶栏那颗点回到「已保存」；那一块还在时关页问一声，「知道了」以后不问（作者 11-06 定 B）。
+      await waitFor(() => expect(session().saveStatus).toBe("saved"));
+      expect(leavingAsks()).toBe(true);
       // 失焦再冲一次：合并器里没有它了，一笔都不再发。
       act(() => session().flushAllWrites());
       await act(async () => {
@@ -667,6 +676,7 @@ describe("R5（单 25）：打字的格子指着的东西被后端删了——�
       expect(traffic(spy).filter((call) => call.url === one.path)).toHaveLength(1);
       act(() => session().dismissHeldGone(held.key));
       expect(session().heldGone).toEqual([]);
+      expect(leavingAsks()).toBe(false);
     });
   }
 

@@ -3931,6 +3931,9 @@ function SessionState({
   const [heldRemoved, setHeldRemoved] = useState<readonly HeldRemoved[]>([]);
   /** 见 `Session.heldGone`。 */
   const [heldGone, setHeldGone] = useState<readonly GoneWrite[]>([]);
+  /** 关页那一问（`beforeunload`，挂一次、读 ref）读的那一份：那一块还在就问（作者 11-06 定 B）。 */
+  const heldGoneRef = useRef(heldGone);
+  heldGoneRef.current = heldGone;
   /** 见 `Session.adoptedAhead`。 */
   const [adoptedAhead, setAdoptedAhead] = useState<ReadonlySet<string>>(() => new Set());
   /** 记进 `adoptedAhead`。只碰 setter，`decideForAuto`（依赖表是空的）拿到哪一次渲染的这一份都一样。 */
@@ -9136,8 +9139,13 @@ function SessionState({
     那里没有这一问，留底照样在，下次打开照样能找回。
   */
   useEffect(() => {
+    /*
+      外壳上那一块「没存进去的字」还在（`heldGone`：打字那一笔指着的东西不在书里了，扔掉、字摆出来，EXP-BATCH7 单 25 · R5）也问一声——那几个字只在这一页
+      的内存里，关了就没了；作者点了那一块的「知道了」就不问（作者 11-06 定 B）。~~只看写入链 `unsaved`~~：扔掉的那一笔不算没存上（存不进去了），
+      写入链那一侧是假的，那一块里的字照样会跟着页一起没。
+    */
     const ask = (event: BeforeUnloadEvent) => {
-      if (leaseRef.current === "elsewhere" || catchingUpRef.current || !queue.unsaved()) return;
+      if (leaseRef.current === "elsewhere" || catchingUpRef.current || (!queue.unsaved() && heldGoneRef.current.length === 0)) return;
       backupNowRef.current();
       event.preventDefault();
       event.returnValue = "";

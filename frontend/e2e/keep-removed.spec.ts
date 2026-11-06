@@ -13,7 +13,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * 走的是同一条路（写入链合并器里 keep 那一种回 `not_found`）。
  *
  * ~~4afe2f1：横条收不掉（「重试保存」又 404；「知道了」后焦点一离开又发一次、又回来）、关页一直问、导出整书被拦「没有导出：有改动没保存成功……」~~。
- * 现在：横条说一次、没有「重试保存」；字摆在横条下面那一块里能复制走；焦点离开不再发；关页不问；导出整书照常导出。
+ * 现在：横条说一次、没有「重试保存」、顶栏「已保存」；字摆在横条下面那一块里能复制走；焦点离开不再发；导出整书照常导出；那一块在时关页问一声、「知道了」以后不问（作者 11-06 定 B）。
  *
  * 截图在 `.tmp/keep-removed/`：横条和那一块字（新字，要作者看）。
  */
@@ -60,7 +60,7 @@ async function openNodeBody(page: Page): Promise<Locator> {
   return details.getByRole("textbox", { name: "摘要", exact: true });
 }
 
-test("计划节点摘要里补一句、那一刻它已经被后端删掉：横条说一次、没有「重试保存」；字摆在下面能复制走；焦点离开不再发；导出整书照常导出；关页不问", async ({
+test("计划节点摘要里补一句、那一刻它已经被后端删掉：横条说一次、没有「重试保存」、顶栏「已保存」；字摆在下面能复制走；焦点离开不再发；导出整书照常导出；那一块在时关页问一声，「知道了」以后不问", async ({
   page,
   world,
 }) => {
@@ -96,6 +96,8 @@ test("计划节点摘要里补一句、那一刻它已经被后端删掉：横�
   const held = page.locator("[data-held-gone]");
   await expect.soft(held.locator("[data-held-text]")).toHaveText(`${node.body}${words}`);
   await expect.soft(held.getByRole("button", { name: "复制没存进去的字" })).toBeVisible();
+  // 顶栏那颗点照「书里该存的都存了」算（作者 11-06 定 B）：~~红着的「未保存」等下一笔存成~~。截图里那颗点是绿的。
+  await expect.soft(page.getByTestId("save-status")).toHaveText("已保存");
   await shoot(page, "gone-banner-and-text.png");
 
   // 横条上「知道了」（焦点跟着离开摘要框）：合并器里没有它了，不再发、横条不回来（~~又发一次、又 404、横条又回来~~）。
@@ -115,13 +117,24 @@ test("计划节点摘要里补一句、那一刻它已经被后端删掉：横�
   expect.soft(exported?.suggestedFilename() ?? "导出被拦了，没有下载", "导出整书").toMatch(/\.txt$/);
   await expect.soft(page.getByText(/^没有导出：/)).toHaveCount(0);
 
-  // 关页不问（~~beforeunload 一直问~~）：问了的话这一页关不掉。
-  let asked = false;
+  /*
+    关页（作者 11-06 定 B）：那一块「没存进去的字」还在时问一声（同 M1 那个浏览器框；那几个字只在这一页的内存里）——选「留下」，这一页还在；
+    点了那一块的「知道了」以后不问，页关得掉。~~一直不问~~（4afe2f1 是一直问、c173410 是一直不问）。
+  */
+  const asked: string[] = [];
   page.on("dialog", (dialog) => {
-    asked = true;
+    asked.push(dialog.type());
     void dialog.dismiss();
   });
   await page.close({ runBeforeUnload: true });
+  await expect.poll(() => asked.length > 0 || page.isClosed()).toBe(true);
+  expect(asked, "那一块还在、关页没问").toEqual(["beforeunload"]);
+  expect(page.isClosed()).toBe(false);
+  // 点那一块自己的「知道了」（刀那一轮这一块可能根本没有：没有就跳过，下面关页那一句照样问得出来）。
+  const dismissHeld = held.getByRole("button", { name: "知道了" });
+  if (await dismissHeld.isVisible()) await dismissHeld.click();
+  await expect.soft(held).toHaveCount(0);
+  await page.close({ runBeforeUnload: true });
   await expect.poll(() => page.isClosed()).toBe(true);
-  expect(asked).toBe(false);
+  expect(asked, "「知道了」以后关页又问了").toEqual(["beforeunload"]);
 });

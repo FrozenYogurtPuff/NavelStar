@@ -741,7 +741,9 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    *   `settle` 一直交回 `false`（导出 / 导入 / 还原 / 切书全被拦，`library.ts` 的 `settleBeforeLeaving`），失焦又发一次、横条又回来。
    * - **不算进 `failures`**：`settle` 问的是「等的那几笔还有没有能存、没存上的」，这一笔没有能存进去的地方了（字交给 `gone` 摆出来）。算进去的话，
    *   作者刚打完字就点导出、导出前那一道冲出这一笔，导出就被「先把它保存好再导出」拦一次，可它保存不好。
-   * - 横条照挂一次、顶栏那颗点照样变红（`failed`）：这一笔确实没进书。下一笔存成了，横条和点一起收（同 `handleSuccess`）；字那一块作者点「知道了」才收。
+   * - 横条照挂一次。**顶栏那颗点照「书里该存的都存了」算**（作者 11-06 定 B）：不标 `failed`、不改成 `error`——链空了、合并器空了、别处也没挂着
+   *   失败，`submit` 收尾那一句照常说「已保存」。~~点照样变红到下一笔存成~~：那几个字没有能存进去的地方了，红着的「未保存」等的是一笔永远不会来的存成。
+   *   那几个字关页前怎么问在会话那一层（`heldGone` 还在就问，`session.tsx` 的 `beforeunload`）。字那一块作者点「知道了」才收。
    * - 本地状态不动：屏幕上那一格要是还在（没接书、那一项还画着），字留在格子里；接过书的话那一项已经拿掉了，字在 `gone` 交出去的那一份里。
    *
    * 只认 keep 那一种：回滚那一种回 404 照旧回滚（`handleFailure`）。连不上、忙、5xx 照旧放回合并器、自己重试。
@@ -749,9 +751,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
   const handleGone = (describe: WriteDescription, gone: GoneWrite) => {
     const held = gone.text.trim() !== "";
     if (held) handlersRef.current.onGone?.(gone);
-    failed = true;
     handlersRef.current.onFailure(goneSentence(describe, held), pending.size > 0);
-    status("error");
   };
 
   const handleSuccess = (
