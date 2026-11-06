@@ -3164,3 +3164,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛 @e89e8e9 PASS（ruff 0 / mypy 0·235 / pytest 4484 / verify 307·7784 / e2e 606）；前端刀 9/9（e89e8e9 重打，和 74ea4df 逐刀一样），后端刀 9/9 + 合后 K6/K7 重打。
   - 合后：8000 WatchFiles 认到改动、worker 09:18:15 重起，OpenAPI 里有 `auto-step/stop`；/work、5174/api/work 200。
   - 留（低）：换对话时那一轮的收场；撤回回包丢了；「应用」回包丢了以后卡上那句不刷新。
+- **11-06 合入 `4fd924c`（单 10 + 单 16 一起；fe-structure 915da80 + merge main 25bf2ea + merge fe-rules 271626b，作者 11-06「都合」）**：
+  - 单 10（EXP-BATCH3 T4 / T6 + EXP-BATCH4 P3；be-structure ed471b2 / b718b1f / 07d040a + fe a4c7afc / 00f4d46）：拆章 / 合章后「到章尾」那一端跟着走；挪时间点会让卡的在场区间颠倒先问作者（`GET /time-nodes/{id}/location-impact`、PUT 带 `confirmInverted`、没确认 409 `card_existence_inverts`），确认后起止对调（作者 11-05 选③），AI / 替身不替作者确认、回模型的那一句按类挑（`aiHandWhy`）；采纳记录带 `swapped`，卡上撤回那一次挪等于当初对调的那几张就不再弹框（时间轴本身没有 ⌘Z，CONTROL 定不补）。合章补换行、章纲接上、卡上写会去掉的时间点、live 预览照合出来那一份画（只读，状态行照「打字会让它作废」那一句）。确认框按钮「取消」「仍然挪」，作者看过截图合。
+  - 单 16（EXP-BATCH4 I2；be-rules 1380308 / 5e9e397 / 4e490cf + fe 271626b）：前端每一轮带 `forwardedProps.includedRuleIds` / `contextIncluded`（`renderContextSend` 一次算出三样）；写入工具附的守则、正文模型那一份守则、`read_context_list` 的 included 都照它；`read_writing_rules` / `read_skill` 照旧回全部、每条标作者这一轮勾没勾。
+  - 门槛 @4fd924c gate-int PASS（ruff 0 / mypy 0·239 / pytest 4526 / verify 314·7820 / e2e 614）。刀：单 10 后端 11 + 补的两小笔各 3–5、前端 14；单 16 后端 6 + 12、前端 8。合并后两单各自的文件逐字比、差出来的 68 块都归得上单 23 / 另一单。
+  - 合后：8000 worker 10:05:52 重起（WatchFiles 认到 writer.py 等），OpenAPI 有 `location-impact`；5174 发的 changeList.ts 有 `droppedTimePoints`；/work、5174/api/work 200。
