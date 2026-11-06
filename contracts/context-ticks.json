@@ -1,0 +1,41 @@
+{
+  "why": "作者在上下文里取消勾选的东西不给 AI（EXP-BATCH4 单 16 · I2，作者 11-03「按建议派」；单子 order-be-unticked-rules，前端那一半另一单）。前端每一轮把这一轮发出去的那份上下文清单里勾没勾告诉后端，后端照它定：写入工具返回里附哪几条守则、正文模型那一份放哪几条守则、read_context_list 报的 included。后端 test_context_ticks_contract.py 拿代码真解析、真跑出来的东西比这里，前端那一半照这里认。",
+  "request": {
+    "path": "/agent/chat",
+    "in": "forwardedProps",
+    "note": "同 ruleScopes：后端按「键在不在」判，没有就整格不带（不是带 null）。"
+  },
+  "includedRuleIds": {
+    "field": "includedRuleIds",
+    "shape": "字符串数组：这一轮发出去的那份上下文清单里「写作守则」那一段勾着的每一条的守则 id（条目的 detail.ruleId，不是条目 id rule:…），按清单的先后。",
+    "omitted": "不带（老前端、curl、夹具直接打）：每一条启用的守则都当勾着，同加这一格之前。",
+    "empty": "[]：一条都没勾。",
+    "unknown": "书里没有的、停用了的 id 不管。",
+    "invalid": "带了却不是字符串数组：整轮 422，detail 里写 forwardedProps.includedRuleIds。"
+  },
+  "contextIncluded": {
+    "field": "contextIncluded",
+    "shape": "对象：键是这一轮发出去的那份上下文清单里守则以外每一条的条目 id（同 context-list-golden.json 里 entries[].id），值是它带没带进开场（included && available，同 renderContextList 收不收它）。",
+    "omitted": "不带：read_context_list 里守则以外的每一条照后端自己算的，同加这一格之前。",
+    "rules": "守则那几条只看 includedRuleIds；这里有 rule:… 的键也不看。",
+    "invalid": "带了却不是「字符串 → 布尔」的对象：整轮 422，detail 里写 forwardedProps.contextIncluded。"
+  },
+  "effects": {
+    "attachedRules": "写那一类内容的工具调用成功时，附在返回里的守则（writing_rules 那一格）只附勾着的；没勾的不附。附上的每一条都是开场清单里只列了开头的那种，抬头「开场清单里只列了开头，这里是全文」照旧。",
+    "writerRules": "正文模型那一份【写正文的守则】只放勾着的：照批准交接单那一轮的 includedRuleIds（同一份里【这一轮的开场清单】也是批准那一轮发的），两块对得上。",
+    "readContextList": "read_context_list 重算的清单：没勾的守则 included: false；守则以外的条目 id 在 contextIncluded 里的照它，不在的照后端自己算的。"
+  },
+  "readRules": {
+    "why": "管守则用的那两条读工具照旧回全部启用的（要看得见全部），每条说清作者这一轮勾没勾（CONTROL 11-06 定）。",
+    "readWritingRules": {
+      "field": "included",
+      "note": "read_writing_rules 的 rules（启用的）每条多这一格：作者这一轮在上下文里勾没勾（照 includedRuleIds；不带那一格的老请求一律 true）。disabled（停用的）每条也有这一格，一律 false（停用的不进开场清单）。"
+    },
+    "readSkill": {
+      "mark": "（作者这一轮在上下文里没勾，这一轮不用照做）",
+      "note": "read_skill 读「写作守则」照旧回全部启用的那几条（body，一条一行，同开场清单那一行）；作者这一轮没勾的那一行在「id · 」后面加这一句。不带 includedRuleIds：一行都不加，同之前一字不差。"
+    },
+    "sentence": "作者这一轮在上下文里勾着的那几条带在开场清单里",
+    "sentenceNote": "read_writing_rules 的说明、系统提示里讲 read_writing_rules 的那一句都这么说（~~每一轮已整段带在开场清单里~~）；系统提示开头讲写作守则那一句同一个意思。"
+  }
+}

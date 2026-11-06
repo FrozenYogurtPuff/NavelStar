@@ -68,6 +68,12 @@ export type RunParams = {
    */
   ruleScopes?: readonly RuleScope[];
   /**
+   * 这一轮清单里勾没勾（EXP-BATCH4 单 16 · I2，合同 `contracts/context-ticks.json`）：勾着的守则 id、守则以外每一条带没带。**和 `contextText` 出自同一次算**
+   * （`contextList.ts` 的 `renderContextSend`），发的时候照它填 `forwardedProps.includedRuleIds` / `contextIncluded`。不传 = 两格都不带（后端当每一条
+   * 守则都勾着、守则以外照它自己算的，同加这两格之前）。
+   */
+  ticks?: ContextTicks;
+  /**
    * 只管这一轮、只在按下发送那一下写一次的那几样（`SendOnce`）。
    *
    * **和上面几格不是同一种活法。** 那几格每次渲染都从 props 抄一遍当下的值；这一格只在**真的按下发送的那一下**由
@@ -79,6 +85,27 @@ export type RunParams = {
    */
   once: SendOnce;
 };
+
+/** `RunParams.ticks`：`ContextSend` 里除了那段字以外的两格。 */
+export type ContextTicks = {
+  readonly includedRuleIds: readonly string[];
+  readonly contextIncluded: Readonly<Record<string, boolean>>;
+};
+
+/**
+ * 发之前自己核一遍形状（合同 `includedRuleIds.invalid` / `contextIncluded.invalid`：带了却不是字符串数组 / 「字符串 → 布尔」的对象，后端整轮 422）。
+ * 对不上就两格都不带、这一轮照发（后端照不带时那一套），说一句——不能为了这两格把作者这一轮打掉。
+ */
+export function ticksFit(ticks: ContextTicks): boolean {
+  return (
+    Array.isArray(ticks.includedRuleIds) &&
+    ticks.includedRuleIds.every((one) => typeof one === "string") &&
+    typeof ticks.contextIncluded === "object" &&
+    ticks.contextIncluded !== null &&
+    !Array.isArray(ticks.contextIncluded) &&
+    Object.values(ticks.contextIncluded).every((one) => typeof one === "boolean")
+  );
+}
 
 /** 只管这一轮的那几样（`RunParams.once`）。普通输入框发的一轮就是 `NO_SEND_ONCE`。 */
 export type SendOnce = {
@@ -101,6 +128,15 @@ export type SendOnce = {
    */
   readonly approveHandoff?: { readonly id: string; readonly version: number } | null;
 };
+
+function ticksFields(ticks: ContextTicks | undefined): { includedRuleIds?: string[]; contextIncluded?: Record<string, boolean> } {
+  if (ticks === undefined) return {};
+  if (!ticksFit(ticks)) {
+    console.warn("这一轮清单里勾没勾的形状不对，两格都不带（后端照不带时那一套）", ticks);
+    return {};
+  }
+  return { includedRuleIds: [...ticks.includedRuleIds], contextIncluded: { ...ticks.contextIncluded } };
+}
 
 export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null, auto: null };
 
@@ -135,7 +171,7 @@ export class NavelStarAgent extends HttpAgent {
 
   protected override requestInit(input: RunAgentInput): RequestInit {
     this.onRun?.(input.runId);
-    const { threadId, focus, nowTimeId, contextText, includeRecap, ruleScopes, once } = this.params;
+    const { threadId, focus, nowTimeId, contextText, includeRecap, ruleScopes, ticks, once } = this.params;
     const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
     const auto = once.auto ?? null;
     const approveHandoff = once.approveHandoff ?? null;
@@ -177,6 +213,12 @@ export class NavelStarAgent extends HttpAgent {
           canDecide: true,
           // 同下：没有就整格不带（后端按「键在不在」判，不带是每一条守则都带了全文）。
           ...(ruleScopes === undefined ? {} : { ruleScopes: [...ruleScopes] }),
+          /*
+            这一轮清单里勾没勾（EXP-BATCH4 单 16 · I2）：勾着的守则 id（一条都没勾是 `[]`，**不是不带**——不带后端当每一条都勾着）、守则以外每一条带没带。
+            后端照它定写入工具返回里附哪几条守则、正文模型那一份放哪几条、`read_context_list` 报的 `included`。交接单批准那一轮、自动模式替作者发的那几轮
+            走的都是这一处，一样带。形状对不上就两格都不带（`ticksFit`）。
+          */
+          ...ticksFields(ticks),
           ...(derivedFromItemId === null ? {} : { derivedFromItemId }),
           /*
             同上：没有就整格不带。后端那一侧同样按「键在不在」判。点了 AI 给的方向带 `chosenDirectionId`；「其他：我自己说」带
