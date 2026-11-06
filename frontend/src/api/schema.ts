@@ -990,6 +990,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/history/{version_id}/chapters/{chapter_id}/take-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Chapter Take Back
+         * @description 「只拿回这一章」：先存「还原前」，再把这一章的正文和节拍一趟换回那一份的样子（规矩见 `take_back.py` 文件头）。
+         */
+        post: operations["post_chapter_take_back_history__version_id__chapters__chapter_id__take_back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/history/{version_id}/restore": {
         parameters: {
             query?: never;
@@ -3655,6 +3675,24 @@ export interface components {
             before: components["schemas"]["ChapterStructure"];
             after: components["schemas"]["ChapterStructure"];
         };
+        /**
+         * ChapterTakeBackResponse
+         * @description 「只拿回这一章」（`take_back.take_back_chapter`）：正文和节拍一趟写回那一份的样子。
+         */
+        ChapterTakeBackResponse: {
+            /** Revision */
+            revision: number;
+            /**
+             * Beforerestoreid
+             * @description 拿回之前先存的那一份「还原前」的 id（同整本还原）。
+             */
+            beforeRestoreId: string;
+            /**
+             * Unplacedbeatids
+             * @description 这一次变成没落位的节拍（拿回之前在正文里有范围、之后没有了）：那一份之后才建、圈的字在那一份里没有了或者那几段那时归别的节拍。按节拍的先后。
+             */
+            unplacedBeatIds: string[];
+        };
         /** Cleared */
         Cleared: {
             /** Plannodes */
@@ -4096,7 +4134,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "material" | "note" | "noteFolder" | "writingRule";
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
             /** Id */
             id: string;
             /** Name */
@@ -4109,7 +4147,7 @@ export interface components {
              */
             change: "added" | "deleted" | "changed";
             /** Fields */
-            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order")[];
+            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope")[];
             /** Plus */
             plus: number | null;
             /** Minus */
@@ -4128,7 +4166,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "material" | "note" | "noteFolder" | "writingRule";
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
             /** Id */
             id: string;
             /** Name */
@@ -4215,7 +4253,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order";
+            field: "title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope";
             /** Timepointid */
             timePointId: string | null;
             /** Timepointname */
@@ -4268,7 +4306,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "material" | "note" | "noteFolder" | "writingRule";
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
             /** Added */
             added: number;
             /** Deleted */
@@ -8095,7 +8133,7 @@ export interface operations {
                 from: string;
                 /** @description 一份的 id，或 current */
                 to: string;
-                kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "material" | "note" | "noteFolder" | "writingRule";
+                kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
                 id: string;
                 package?: string | null;
             };
@@ -8282,6 +8320,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChapterHistoryDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_chapter_take_back_history__version_id__chapters__chapter_id__take_back_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                version_id: string;
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterTakeBackResponse"];
                 };
             };
             /** @description Validation Error */

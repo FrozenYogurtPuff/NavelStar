@@ -26,7 +26,7 @@ import {
 
 /**
  * 「改了什么」判断层的测试（H2b）。每一条都要能红：摘要那一行逐字断言（单子：「拿一份带多类改动的回包，逐字断言那一行」），
- * 类名表是 `Record<HistoryKind, string>`（后端加一类 typecheck 红），这里再用一份把十四类全摆上的摘要钉住运行时那一半。
+ * 类名表是 `Record<HistoryKind, string>`（后端加一类 typecheck 红），这里再用一份把十五类全摆上的摘要钉住运行时那一半。
  */
 
 const summary = (over: Partial<HistorySummary> = {}): HistorySummary => ({
@@ -64,14 +64,15 @@ describe("摘要那一行", () => {
     expect(line).toEqual({ text: "书名 1 · 3 章 · +1,240 / −86 字 · 设定卡 2 · 计划节点 1", faint: false });
   });
 
-  it("十四类都摆上：每一类都有自己的词，一个 undefined 都不许漏（类名表少一类这里红）", () => {
+  // 十四 → 十五：分类（`cardCategory`，EXP-BATCH3 单 12 · T7）。
+  it("十五类都摆上：每一类都有自己的词，一个 undefined 都不许漏（类名表少一类这里红）", () => {
     const kinds = Object.keys(KIND_WORD) as HistoryKind[];
-    expect(kinds).toHaveLength(14);
+    expect(kinds).toHaveLength(15);
     const line = summaryLine(
       summary({ counts: kinds.map((kind) => count(kind, 0, 0, 1)), plus: 3, minus: 1 }),
     );
     expect(line.text).toBe(
-      "书名 1 · 1 章 · +3 / −1 字 · 卷 1 · 章纲 1 · 节拍 1 · 故事线 1 · 计划节点 1 · 时间点 1 · 设定卡 1 · 关系卡 1 · 参考资料 1 · 笔记 1 · 文件夹 1 · 写作守则 1",
+      "书名 1 · 1 章 · +3 / −1 字 · 卷 1 · 章纲 1 · 节拍 1 · 故事线 1 · 计划节点 1 · 时间点 1 · 设定卡 1 · 关系卡 1 · 分类 1 · 参考资料 1 · 笔记 1 · 文件夹 1 · 写作守则 1",
     );
     expect(line.text).not.toContain("undefined");
   });

@@ -1121,6 +1121,7 @@ const HISTORY_KINDS: Record<HistoryKind, true> = {
   timeNode: true,
   concept: true,
   relation: true,
+  cardCategory: true,
   material: true,
   note: true,
   noteFolder: true,
@@ -1150,6 +1151,11 @@ const HISTORY_FIELDS: Record<HistoryFieldName, true> = {
   textRefs: true,
   location: true,
   order: true,
+  // EXP-BATCH3 单 12 · T7（后端 order-be-history）：卡 / 节点上的字段值、分类的字段表和故事线的节点模板、分类的正文模板、守则的适用范围。
+  fieldValues: true,
+  fields: true,
+  template: true,
+  scope: true,
 };
 
 const SUMMARY_STATUSES: Record<HistorySummary["status"], true> = {
