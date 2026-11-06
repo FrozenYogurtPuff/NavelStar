@@ -239,7 +239,7 @@ function HitRow<T extends ShownHit>({
           {hit.title}
         </span>
         <span className="shrink-0 text-[11px] text-[#a2978d]">
-          {hitFieldLabel(hit.kind, hit.field)}
+          {hitFieldLabel(hit)}
         </span>
         {moment !== null && (
           <span className="shrink-0 text-[11px] text-[#a2978d]">
