@@ -222,6 +222,9 @@ test("P2：提议之后作者在 n1、n2 上填了值 → 卡上说得出会清�
   const card = cardOf(page, itemId);
   // 按现在的书现算（~~提议那一刻的 0 个节点，卡上什么都不说~~）。
   await expect(card).toContainText("会清掉 2 个节点上的值：「方向」的选项「支线」2 个节点", { timeout: 15_000 });
+  // 卡缺省折着，那一句截成「会清掉…」：截图前展开，整句看得见。
+  const expand = card.getByRole("button", { name: "展开" });
+  if (await expand.count()) await expand.click();
   await shoot(card, "p2-card-live-impact.png");
 
   await card.getByRole("button", { name: "应用", exact: true }).click();
