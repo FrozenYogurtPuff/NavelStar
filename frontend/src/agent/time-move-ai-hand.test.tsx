@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { UndoApply, UndoWork } from "../changeList";
 import { work } from "../fixture";
+import type { Work } from "../types";
 import type { WriteRefusal } from "../session";
 import { workTextOf } from "../variants/VariantAWrite";
 import { adoptForAi, NEEDS_AUTHOR } from "./aiDecisions";
@@ -76,7 +77,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open() {
+function open(book: Work = work) {
   const seen: AdoptBy[] = [];
   const applyToWork = vi.fn(async (_apply: UndoApply, _echo: ApplyEcho, by: AdoptBy = "author") => {
     seen.push(by);
@@ -87,7 +88,7 @@ function open() {
     <ChangeListPanel
       threadId="chapter:c3"
       onlyItemId="m1"
-      work={workTextOf(work, {})}
+      work={workTextOf(book, {})}
       undoWork={NO_UNDO_WORK}
       timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
       applyToWork={applyToWork}
@@ -137,6 +138,27 @@ describe("挪时间点会颠倒：替 AI 按的那只手不替作者确认、报
       now: () => Date.now(),
     });
     expect(reported).toEqual([["m1", NEEDS, NEEDS_AUTHOR]]);
+  });
+
+  /*
+    H1 跟进单（order-fe-standin-needs-author）起「会不会颠倒」本地也判得出（`needsAuthorOf`，全自动替身问下一步时带上）。CONTROL 11-07：**那只手照旧按下去**，
+    由接线层那道门挡、卡上照旧挂那一句，不在按之前就报（~~同原文已变那样提前报~~：卡上就不挂那一句了）。这一份书里青绫纸（k3）真的会颠倒（入司夜 → 名册被点）。
+  */
+  it("本地也判得出会颠倒（青绫纸在场 入司夜 → 名册被点）：那只手照旧按下去、接线层收到「ai」，卡上挂那一句，报回去带 needs_author", async () => {
+    stub([MOVE_ITEM]);
+    const ranged: Work = { ...work, concepts: work.concepts.map((card) => (card.id === "k3" ? { ...card, existsFrom: "t1", existsUntil: "t2" } : card)) };
+    const { seen, handles } = open(ranged);
+    await registered(handles);
+    const reported: [string, string, string | undefined][] = [];
+    await adoptForAi(["m1"], {
+      deckOf: (itemId) => handles.get(itemId) ?? null,
+      report: (itemId, why, code) => reported.push([itemId, why, code]),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now(),
+    });
+    expect(seen).toEqual(["ai"]);
+    expect(reported).toEqual([["m1", NEEDS, NEEDS_AUTHOR]]);
+    await screen.findByText(`${NEEDS}，这一条没有写进作品、也没有记成已采纳。`);
   });
 
   it("作者自己在卡上按「应用」：接线层收到「author」（那道门照常问作者）", async () => {

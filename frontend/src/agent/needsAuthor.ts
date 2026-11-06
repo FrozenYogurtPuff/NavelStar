@@ -10,9 +10,10 @@ import type { CardDecision } from "./cardDecisions";
 /**
  * 替作者按「应用」的那只手（`aiDecisions.ts`：`decide_proposals`、全自动替身）碰上这一条会不会挡下、报 `needs_author`——**一处判**（H1 跟进单
  * order-fe-standin-needs-author）。两处读它：
- * - 面板的 `deckFacts`（`ChangeListPanel.tsx`）→ 登记给那只手的 `LiveDeckHandle.needsAuthor`：那只手看到它就不按、报回去；
  * - 全自动替身问下一步之前（`needsAuthorMarks` → `requestAutoStep` 的 `needsAuthor`，合同 `contracts/no-overwrite.json` 的 `autoStep.needsAuthor`）：
- *   替身拍板之前就知道这几条要作者自己定，那一步说给作者听。~~只有拍了 adopt、被那只手挡回来，下一步才知道~~。
+ *   三种都带，替身拍板之前就知道这几条要作者自己定，那一步说给作者听。~~只有拍了 adopt、被那只手挡回来，下一步才知道~~。
+ * - 面板的 `deckFacts`（`ChangeListPanel.tsx`）→ 登记给那只手的 `LiveDeckHandle.needsAuthor`（那只手看到它就不按、报回去）：**只取原文已变那一种**
+ *   （CONTROL 11-07）。另两种那只手照旧按下去、由写的那一步那两道挡，卡上照旧挂「……，这一条没有写进作品、也没有记成已采纳。」。
  *
  * 按 `item + work + 链` 算，**不看卡画没画出来**（协作栏收着、那一轮切到「过程」、合成那一行折着的那几条也算得出）。三种：
  * - 原文已变（EXP-BATCH2 单 2 · H1）：「应用」就是卡上那颗「覆盖应用」——卡上那一句（段号的是 `paragraphDriftNote`，别的是「已经变过 · …」那种 `headline`）；
@@ -20,8 +21,8 @@ import type { CardDecision } from "./cardDecisions";
  * - 改分类的字段表 / 故事线的节点模板会清掉作者填的值（单 11）：`settingsDropImpact.ts` 的 `aiDropWhy`，同上（按现在的书现算的那一份，
  *   `WorkText.settingsDropImpact`；还没问回来、问不到的先不说）。
  *
- * 不是一道闸：真去写的那一下照旧各自挡（颠倒问后端 `TimeMoveHost`、清值问后端 `aiDropRefusal`、名单里的类后端 `adopt._writes`）。这里漏了、过期了，
- * 那只手照样被挡，书不会被盖。锁着的（`lockOfItem`）、此刻没有「应用」的（等着前面那几块、前面那一块拒绝了、判不了）不算——那只手报的是另一句。
+ * 不是一道闸：真去写的那一下照旧各自挡（颠倒问后端 `TimeMoveHost`、清值问后端 `aiDropRefusal`、名单里的类后端 `adopt._writes`；原文已变是面板那一格）。
+ * 这里漏了、过期了，替身拍了 adopt 那只手照样挡，书不会被盖。锁着的（`lockOfItem`）、此刻没有「应用」的（等着前面那几块、前面那一块拒绝了、判不了）不算——那只手报的是另一句。
  * 作者改的字还没存上（面板才知道的 `unsavedEdits`）在面板那一层另判，不在这里。
  */
 export function needsAuthorOf(

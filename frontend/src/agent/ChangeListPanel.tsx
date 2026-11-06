@@ -2132,11 +2132,16 @@ export function deckFacts(
   const plain = plainAdoptOf(item, chain, verdict);
   const adopt: CardDecision | null = together ?? (plain === null ? null : { kind: "adopt", apply: plain });
   /*
-    替 AI 按的那只手会挡下、报 `needs_author` 的那几种（`aiDecisions.ts`）：值是卡上那一句（合同 `miss.body`：why 照旧必填，填卡上那一句）。作者自己在卡上、
-    胶囊上按，照旧。**和全自动替身问下一步时带的那一格同一处判**（`needsAuthorOf`，H1 跟进单 order-fe-standin-needs-author）：原文已变（「覆盖应用」，
-    EXP-BATCH2 单 2 · H1 (c)）、挪时间点会颠倒（单 10）、会清掉作者填的值（单 11）。~~只认原文已变~~：后两种那只手照旧要按下去、走到写的那一步才被挡。
+    这一下「应用」就是卡上那颗「覆盖应用」（判成原文已变、还给了 `apply`）：替 AI 按的那只手不按它（`aiDecisions.ts`，EXP-BATCH2 单 2 · H1 (c)），
+    报回去 `needs_author`。值是卡上那一句（合同 `miss.body`：why 照旧必填，填卡上那一句）。作者自己在卡上、胶囊上按，照旧。
+
+    判的是和全自动替身问下一步时带的那一格同一个函数（`needsAuthorOf`，H1 跟进单 order-fe-standin-needs-author），**这里只取原文已变那一种**（CONTROL 11-07）：
+    挪时间点会颠倒（单 10）、会清掉作者填的值（单 11）那只手照旧按下去，由写的那一步那两道挡（`TimeMoveHost`、`aiDropRefusal`），卡上照旧挂
+    「……，这一条没有写进作品、也没有记成已采纳。」——作者看过的样子不动。~~三种都在按之前就报~~：那两种卡上就不挂那一句了。原文已变没有写的那一步那一道
+    （「覆盖应用」就是照它写），只能在按之前挡。
   */
-  const needsAuthor = adopt?.kind === "adopt" ? needsAuthorOf(item, work, chain, verdict) : null;
+  const needsAuthor =
+    adopt?.kind === "adopt" && verdict.outcome === "drifted" ? needsAuthorOf(item, work, chain, verdict) : null;
   /*
     作者改的字还没存上：胶囊上的「应用」同卡上那颗一起按不下去（见 `ItemActions.unsavedEdits`）——此刻没有可应用的（`adopt: null`），存上了就有的
     那一种记一笔 `unsaved`，胶囊照它摆一颗灰的、说为什么。~~直接 `adopt: null`、胶囊上不摆~~（CONTROL 10-16：一边打字一边忽隐忽现）。

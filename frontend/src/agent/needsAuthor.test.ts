@@ -10,7 +10,8 @@ import { needsAuthorMarks, needsAuthorOf } from "./needsAuthor";
 
 /**
  * 替作者按的那只手会挡下、报 `needs_author` 的那几种，一处判（H1 跟进单 order-fe-standin-needs-author，`needsAuthor.ts`）：原文已变、挪时间点会颠倒、
- * 会清掉作者填的值三种各自说卡上那一句；面板的 `deckFacts`（登记给那只手的那一格）和它判的一样；超过合同上限照合同截。
+ * 会清掉作者填的值三种各自说卡上那一句；面板的 `deckFacts`（登记给那只手的那一格）读的是同一个函数、只取原文已变那一种（CONTROL 11-07：另两种那只手照旧
+ * 按下去、由写的那一步挡，卡上照旧挂那一句——那一路在 `time-move-ai-hand.test.tsx`、e2e `structure-ops` / `field-drop`）；超过合同上限照合同截。
  *
  * `WorkText` 是接线层真搭的那一份（`workTextOf`），书照 fixture 改几处；会清掉值那一种的后端回包由 `settingsDropImpact` 那一格给（同接线层问回来的形状）。
  * 请求体里带没带这一格、带的是什么，在 `variants/standin-needs-author.test.tsx`（真组合、网络桩）。
@@ -124,7 +125,7 @@ describe("needsAuthorOf：三种各说卡上那一句", () => {
   });
 });
 
-describe("面板的 deckFacts（登记给那只手的那一格）和 needsAuthorOf 判的一样", () => {
+describe("面板的 deckFacts（登记给那只手的那一格）：同一个函数，只取原文已变那一种", () => {
   const actions = (chains: ReturnType<typeof planChains>, unsaved: readonly string[] = []) =>
     ({
       chains,
@@ -133,23 +134,25 @@ describe("面板的 deckFacts（登记给那只手的那一格）和 needsAuthor
       supersededBy: () => null,
     }) as unknown as Parameters<typeof deckFacts>[2];
 
-  const cases: { name: string; one: ChangeItemView; wt: WorkText; says: boolean }[] = [
-    { name: "原文已变", one: drifted(), wt: text(work), says: true },
-    { name: "照原样能替换", one: ready(), wt: text(work), says: false },
-    { name: "挪了会颠倒", one: move(), wt: text(ranged), says: true },
-    { name: "挪了不颠倒", one: move(), wt: text(work), says: false },
-    { name: "会清值", one: dropFields(), wt: text(realm, DROPS), says: true },
-    { name: "不清值", one: dropFields(), wt: text(realm, NO_DROP), says: false },
-    { name: "清值还没问回来", one: dropFields(), wt: text(realm, undefined), says: false },
-    { name: "原文已变但章锁着", one: drifted(), wt: text({ ...work, locks: [{ kind: "chapter", id: "c3", versionKey: null }] }), says: false },
-    { name: "已采纳", one: { ...drifted(), status: "adopted" }, wt: text(work), says: false },
+  /** `request`：请求那一格带不带（`needsAuthorOf`）；`hand`：那只手按之前就报（`deckFacts`）。 */
+  const cases: { name: string; one: ChangeItemView; wt: WorkText; request: boolean; hand: boolean }[] = [
+    { name: "原文已变：两处都说，说的是同一句", one: drifted(), wt: text(work), request: true, hand: true },
+    { name: "照原样能替换：两处都不说", one: ready(), wt: text(work), request: false, hand: false },
+    { name: "挪了会颠倒：请求带，那只手不提前报（按下去由 TimeMoveHost 挡、卡上挂那一句）", one: move(), wt: text(ranged), request: true, hand: false },
+    { name: "挪了不颠倒：两处都不说", one: move(), wt: text(work), request: false, hand: false },
+    { name: "会清值：请求带，那只手不提前报（按下去由 aiDropRefusal 挡、卡上挂那一句）", one: dropFields(), wt: text(realm, DROPS), request: true, hand: false },
+    { name: "不清值：两处都不说", one: dropFields(), wt: text(realm, NO_DROP), request: false, hand: false },
+    { name: "清值还没问回来：两处都不说", one: dropFields(), wt: text(realm, undefined), request: false, hand: false },
+    { name: "原文已变但章锁着：两处都不说", one: drifted(), wt: text({ ...work, locks: [{ kind: "chapter", id: "c3", versionKey: null }] }), request: false, hand: false },
+    { name: "已采纳：两处都不说", one: { ...drifted(), status: "adopted" }, wt: text(work), request: false, hand: false },
   ];
-  for (const { name, one, wt, says } of cases) {
+  for (const { name, one, wt, request, hand } of cases) {
     it(name, () => {
       const chains = planChains([one], wt);
+      const asked = needsAuthorOf(one, wt, chains.get(one.id));
       const panel = deckFacts(one, wt, actions(chains), undefined).needsAuthor;
-      expect(panel).toBe(needsAuthorOf(one, wt, chains.get(one.id)));
-      expect(panel !== null).toBe(says);
+      expect(asked !== null).toBe(request);
+      expect(panel).toBe(hand ? asked : null);
     });
   }
 

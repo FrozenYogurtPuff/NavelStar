@@ -197,6 +197,8 @@ test("AI 提「挪时间点」会颠倒：作者按「应用」弹同一个框�
   expect(await range(world, "k3")).toEqual({ existsFrom: "t1", existsUntil: "t2" });
   expect(((await api(world, "GET", `/change-items/${itemId}`)) as { status: string }).status).toBe("pending");
   await expect(cardOf(page, itemId).getByRole("button", { name: "应用", exact: true })).toBeEnabled();
+  // 那只手按下去了、由那道门挡（CONTROL 11-07：不在按之前就报）：卡上挂那一句。
+  await expect.soft(cardOf(page, itemId)).toContainText("的在场区间会颠倒，要作者自己确认，这一条没有写进作品、也没有记成已采纳。");
   // 记账放最后：报回去那一笔带 needs_author（合同 `timeMove.aiHand`）。
   expect(misses.map((one) => one.code)).toEqual(["needs_author"]);
 });

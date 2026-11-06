@@ -268,6 +268,8 @@ test("P2：同一个场景，作者说「可以，采纳吧」→ AI 不替作�
   expect(await lineOptions(world)).toEqual(["主线", "支线"]);
   expect(await itemStatus(world, itemId)).toBe("pending");
   await expect(cardOf(page, itemId).getByRole("button", { name: "应用", exact: true })).toBeEnabled();
+  // 那只手按下去了、由写的那一步挡（`aiDropRefusal`，CONTROL 11-07：不在按之前就报）：卡上挂那一句。
+  await expect.soft(cardOf(page, itemId)).toContainText("要作者自己确认；这一条没有写进作品，留给作者，这一条没有写进作品、也没有记成已采纳。");
   // 记账放最后：报回去那一笔带 needs_author（合同 `aiHand`）。
   expect(misses.map((one) => one.code)).toEqual(["needs_author"]);
 });
