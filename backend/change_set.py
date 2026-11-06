@@ -2655,7 +2655,10 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         return {"exists": True, "parent_id": node.get("parentId"), "after_id": after_id}
     if kind == "time.point.remove":
         node = next((n for n in work.get("timeNodes", []) if n.get("id") == target.get("id")), None)
-        return {"exists": node is not None, "title": node.get("title") if node else None}
+        # `isGroup`：删的是不是文件夹（单 18 fe 报的后端那一处，合同 `contracts/proposal-payloads.json` 的 `bases`）。~~只记 {exists, title}~~：采纳以后
+        # 文件夹没了，前端只能问现在的书，类名从「时间分组删除」退回「时间点删除」。这一格之前记下的老条目没有它，读的那一侧照旧问书。
+        return {"exists": node is not None, "title": node.get("title") if node else None,
+                "isGroup": node is not None and node.get("kind") == "folder"}
     if kind == "card.existence":
         actual_kind, card = resolve_target(work, target.get("id"))
         if actual_kind == "plan.node": raise InvalidTarget("card existence target must be a card")

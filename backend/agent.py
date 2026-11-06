@@ -739,6 +739,8 @@ REMOVED_NOUNS: dict[str, str] = {
 def _adopted_line(kind: str, title: str, impact: dict[str, int]) -> str:
     """后端采纳成了，回给模型的那一句（单子 order-be-adopt-b1 第 5 条）：删了什么、连带删掉什么（删之前现算，同删除影响框）、能撤回；
     连带的数是 0 的不说。~~`drifted` 的再说一句「原文已变，照现在的原文写了」~~：作者 11-03 定 D-1 起 AI 不写「原文已变」的（`adopt._writes`）。"""
+    if kind == "time.point.remove":
+        return _time_removed_line(title, impact)
     if kind == "plan.node.ref.remove":
         what = f"删掉了计划节点「{title}」的一段对应正文"
     else:
@@ -752,6 +754,28 @@ def _adopted_line(kind: str, title: str, impact: dict[str, int]) -> str:
     notes = (["连带 " + "、".join(parts)] if parts else []) + (["正文不动"] if kind == "beat.remove" else [])
     line = f"已采纳：{what}（{'；'.join([*notes, '能撤回'])}）"
     return line
+
+
+def _time_removed_line(title: str, impact: dict[str, int]) -> str:
+    """删时间点 / 连内容删文件夹采纳成了回给模型的那一句（单 18 fe 报的后端那一处）：连带的数同作者自己删时框里那几句（`adopt._time_point_impact`，
+    前端 `timeDelete.ts` 的 `timeDeleteEffects` / `timeDeleteMembers`），0 的不说。~~只说「删掉了时间点「X」（能撤回）」~~：后端删了整棵子树、
+    那几刻的快照和字段值，清了登场 / 退场和计划节点、对应正文、章上钉的时间，模型一个都不知道，跟作者说的也就少了。"""
+    group = bool(impact.get("isGroup"))
+    at = "这几刻" if group else "这一刻"
+    members = [f"{count} {unit}" for count, unit in ((impact.get("points", 0), "个时间点"), (impact.get("folders", 0), "个文件夹")) if count]
+    cleared = [text for count, text in (
+        (impact.get("planNodes", 0), f"{impact.get('planNodes', 0)} 个计划节点的对应时间"),
+        (impact.get("textRefs", 0), f"{impact.get('textRefs', 0)} 处对应正文的对应时间"),
+        (impact.get("chapters", 0), f"{impact.get('chapters', 0)} 个章节钉住的时间点"),
+        (impact.get("bounds", 0), f"{impact.get('bounds', 0)} 张设定/关系卡的登场或退场时间"),
+    ) if count]
+    removed = [text for count, text in (
+        (impact.get("snapshots", 0), f"{impact.get('snapshots', 0)} 张设定/关系卡在{at}的快照"),
+        (impact.get("values", 0), f"{impact.get('valueCards', 0)} 张设定/关系卡在{at}写的 {impact.get('values', 0)} 格字段值"),
+    ) if count]
+    notes = ([f"里面 {'、'.join(members)}一起删了"] if members else []) + (["连带清空 " + "、".join(cleared)] if cleared else []) + (
+        ["连带删掉 " + "、".join(removed)] if removed else [])
+    return f"已采纳：删掉了{'时间分组' if group else '时间点'}「{title}」（{'；'.join([*notes, '能撤回'])}）"
 
 
 class DecisionArg(BaseModel):

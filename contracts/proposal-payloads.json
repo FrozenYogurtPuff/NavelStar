@@ -70,5 +70,12 @@
     "writing.rule.edit": {"always": ["ruleId", "before", "after"], "nullable": [], "omittable": []},
     "writing.rule.remove": {"always": ["ruleId"], "nullable": [], "omittable": []},
     "work.title": {"always": ["title"], "nullable": [], "omittable": []}
+  },
+  "bases": {
+    "why": "提议记下那一刻的 base（change_set.proposal_base）里，前后端约好要读的几格。只写约好了的那几类；别的类的 base 照旧不进这份合同。always 是新记的条目恒在的键；since 说哪几格是后来加的、之前记下的老条目没有（读的那一侧照旧，不许崩）。",
+    "time.point.remove": {
+      "always": ["exists", "title", "isGroup"],
+      "since": {"isGroup": "单 18（H1 跟进单 order-be-standin-needs-author 顺带那一处）：删的是不是文件夹，true / false。之前记下的老条目没有这一格：前端照旧问现在的书（文件夹已经删了就只能叫「时间点删除」）。"}
+    }
   }
 }
