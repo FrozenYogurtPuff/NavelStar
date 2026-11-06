@@ -617,3 +617,93 @@ describe("AI / 替身让后端采纳成了的那几条：接书之前先记成�
     expect([...session().adoptedAhead]).toEqual(["i1"]);
   });
 });
+
+/**
+ * R5（EXP-BATCH7 单 25，单 4 M2 带来的回归）：打字的格子（计划节点、设定卡、关系、时间点……）指着的东西被后端删了，那一笔回 404。~~放回合并器等重发~~：
+ * 横条收不掉、关页一直问、导出 / 导入 / 还原 / 切书全被拦。现在写入链扔掉它（`writeQueue.ts` 的 `handleGone`），字进 `heldGone`（外壳上那一块，能复制走），
+ * `settleWrites` 没东西可等。四类走的是同一条路（合并器里 keep 那一种回 `not_found`），各打一条；再加一条真那一路：AI 在后端删了、接书拿掉了那一项，
+ * 压在防抖里的那一笔冲出去回 404。
+ */
+describe("R5（单 25）：打字的格子指着的东西被后端删了——那一笔回 404 就扔掉，字摆出来", () => {
+  const notFound = { status: 404, body: { error: "not_found", detail: "gone" } };
+  /** 关页那一下浏览器问不问：发一次 `beforeunload`，看会话那一层拦没拦（`preventDefault`）。 */
+  const leavingAsks = (): boolean => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const cases: { name: string; method: string; path: string; edit: (session: Session) => void; scope: string; text: string }[] = [
+    { name: "计划节点摘要", method: "PATCH", path: "/api/plan-nodes/n3", edit: (s) => s.updateNode("n3", { body: "补的一句。" }), scope: "计划树", text: "补的一句。" },
+    {
+      name: "设定卡正文",
+      method: "PUT",
+      path: "/api/cards/concept/k1/text",
+      edit: (s) => s.writeCardText("concept", "k1", null, "沈砚补的一句。"),
+      scope: "设定卡",
+      text: "沈砚补的一句。",
+    },
+    {
+      name: "关系卡正文",
+      method: "PUT",
+      path: "/api/cards/relation/rel1/text",
+      edit: (s) => s.writeCardText("relation", "rel1", null, "两人之间补的一句。"),
+      scope: "关系卡",
+      text: "两人之间补的一句。",
+    },
+    { name: "时间点名字", method: "PATCH", path: "/api/time-nodes/t1", edit: (s) => s.updateTimeNode("t1", { title: "入司那一夜" }), scope: "时间轴", text: "入司那一夜" },
+  ];
+
+  for (const one of cases) {
+    it(`${one.name}：那一笔回 404——扔掉、不再发，字进 heldGone，横条说一次，settleWrites 没东西可等、顶栏「已保存」；那一块在时关页问，「知道了」收了以后不问`, async () => {
+      const spy = backend((url, method) => (method === one.method && url === one.path ? notFound : undefined));
+      const session = live(work);
+      act(() => one.edit(session()));
+      act(() => session().flushAllWrites());
+      await waitFor(() => expect(session().heldGone).toHaveLength(1));
+      const [held] = session().heldGone;
+      expect(held.label.startsWith(`${one.scope}「`), held.label).toBe(true);
+      expect(held.text).toBe(one.text);
+      expect(session().writeError).toContain("已经不在书里了");
+      expect(session().settleWrites()).toBeNull();
+      // 顶栏那颗点回到「已保存」；那一块还在时关页问一声，「知道了」以后不问（作者 11-06 定 B）。
+      await waitFor(() => expect(session().saveStatus).toBe("saved"));
+      expect(leavingAsks()).toBe(true);
+      // 失焦再冲一次：合并器里没有它了，一笔都不再发。
+      act(() => session().flushAllWrites());
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0));
+      });
+      expect(traffic(spy).filter((call) => call.url === one.path)).toHaveLength(1);
+      act(() => session().dismissHeldGone(held.key));
+      expect(session().heldGone).toEqual([]);
+      expect(leavingAsks()).toBe(false);
+    });
+  }
+
+  it("真那一路：AI 在后端删了作者正在打字的那个节点、接书拿掉了它，压在防抖里的那一笔冲出去回 404——字摆出来，settleWrites 没东西可等", async () => {
+    const withoutN3: Work = {
+      ...work,
+      revision: work.revision + 1,
+      nodes: work.nodes.filter((node) => node.id !== "n3" && node.parentId !== "n3"),
+    };
+    backend((url, method) => (method === "PATCH" && url === "/api/plan-nodes/n3" ? notFound : workAnswer(withoutN3)(url, method)));
+    const session = live(work);
+    act(() => session().updateNode("n3", { body: "AI 删之前补的一句。" }));
+    expect(await land(session)).toBe(true);
+    expect(session().planWork.nodes.some((node) => node.id === "n3")).toBe(false);
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().heldGone.map((one) => one.text)).toEqual(["AI 删之前补的一句。"]));
+    expect(session().settleWrites()).toBeNull();
+  });
+
+  it("连不上照旧：不扔、不进 heldGone，字留着等重发", async () => {
+    backend((url, method) => (method === "PATCH" && url === "/api/plan-nodes/n3" ? { status: 503, body: { error: "write_busy", detail: "busy" } } : undefined));
+    const session = live(work);
+    act(() => session().updateNode("n3", { body: "忙的时候补的。" }));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(session().heldGone).toEqual([]);
+    expect(session().writeError).toContain("正忙着存别的东西");
+    expect(session().writeError).not.toContain("已经不在书里了");
+  });
+});

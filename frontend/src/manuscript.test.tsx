@@ -779,10 +779,12 @@ describe("节拍 · 结构性变更", () => {
    * `renameBeat` 错标一个 `failureMode: "keep"` 也全绿。
    */
   // EXP-BATCH2 单 4 · M2（作者 11-03 定 D-3）：节拍名是作者打的字，存不上留在屏幕上、等重试（~~改名没成就把名字改回来~~）。
+  // 存不上用的是一次被拒（422）：~~404「no such beat」~~——EXP-BATCH7 单 25 · R5 起，打字那一笔回「找不到」是另一件事（那一拍不在书里了：扔掉、字摆出来，
+  // `session.landRemote.test.tsx` 的 R5 那一组），不再是「字留着等重发」。
   it("改名没成：名字留在屏幕上，横条说字还在、没存进去", async () => {
     const calls = stubPackage((call) =>
       call.method === "PATCH" && call.url.endsWith("/beats/b5")
-        ? json(404, { error: "not_found", detail: "no such beat" })
+        ? json(422, { error: "invalid_request", detail: "title too long" })
         : null,
     );
     const session = open();
@@ -791,7 +793,7 @@ describe("节拍 · 结构性变更", () => {
     expect(beatsOf(session)[1].title).toBe("改不进去的名字");
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    await waitFor(() => expect(session().writeError).toContain("no such beat"));
+    await waitFor(() => expect(session().writeError).toContain("title too long"));
     expect(beatsOf(session)[1].title).toBe("改不进去的名字");
     expect(beatsOf(session)[1].title).not.toBe(before);
     expect(session().writeError).toContain("你写的字还在");

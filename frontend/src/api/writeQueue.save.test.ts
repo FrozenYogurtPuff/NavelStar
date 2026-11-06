@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useWriteQueue, WRITE_DELAY, type WriteQueue, type WriteQueueHandlers, type WriteStatus } from "./writeQueue";
+import { typedTextOf, useWriteQueue, WRITE_DELAY, type WriteQueue, type WriteQueueHandlers, type WriteStatus } from "./writeQueue";
 import type { WriteResult } from "./writes";
 
 /**
@@ -290,5 +290,126 @@ describe("H5：这一页只能看时一笔不发", () => {
     expect(h.failures.filter((one) => one !== null)).toEqual([]);
     expect(h.status).not.toContain("error");
     expect(await (settled as unknown as Promise<boolean>)).toBe(false);
+  });
+});
+
+/**
+ * 打字那一笔指着的东西被后端删了（EXP-BATCH7 单 25 · R5，单 4 M2 带来的回归）：~~keep 那一笔回 404 照旧放回合并器~~——横条收不掉、`unsaved()` 一直真
+ * （关页一直问）、`settle` 一直 `false`（导出 / 导入 / 还原 / 切书全被拦）、失焦又发一次。现在扔掉：不放回、不重试、不算还有没存上的；横条说一次，字交给
+ * `onGone`。连不上、忙照旧留着等重发（上面 M1 那两条）；回滚那一种回 404 照旧回滚。
+ */
+describe("R5：打字那一笔回「找不到」就扔掉，字交出去", () => {
+  const NODE = { scope: "计划树", subject: "青绫私信", action: "update" } as const;
+  const gone: WriteResult = { ok: false, failure: { kind: "not_found", detail: "plan node not found" } };
+
+  it("keep 那一笔回 404：不放回合并器、不自动重试、失焦再冲也不发；unsaved 是 false、settle 没东西可等；横条说一次；字交给 onGone；顶栏回到「已保存」", async () => {
+    const handed: { key: string; label: string; text: string }[] = [];
+    const h = harness({ onGone: (one) => handed.push(one) });
+    const node = cell("旧摘要");
+    const slot = h.queue().register(node.spec);
+    const send = vi.fn(async () => gone);
+    node.state.local = "旧摘要补的一句。";
+    act(() =>
+      slot.patch<{ body: string }>({
+        key: "n3",
+        merge: () => ({ body: "旧摘要补的一句。" }),
+        send,
+        confirm: (_held, merged) => merged.body,
+        describe: NODE,
+        failureMode: "keep",
+      }),
+    );
+    await flushTimers(WRITE_DELAY);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(h.queue().unsaved()).toBe(false);
+    expect(h.queue().settle()).toBeNull();
+    await flushTimers(61_000);
+    act(() => h.queue().flush());
+    act(() => h.queue().retry());
+    await flushTimers(WRITE_DELAY);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(h.failures).toEqual([
+      // 不缀「服务说：…」（CONTROL 11-06：后端那句是英文，漏到屏幕上；为什么前面已经说清了）。
+      "计划树「青绫私信」已经不在书里了（可能刚被 AI 或在别处删掉），最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。",
+    ]);
+    expect(handed).toEqual([{ key: expect.stringMatching(/ n3$/), label: "计划树「青绫私信」", text: "旧摘要补的一句。" }]);
+    // 本地那一格不动（接过书的话那一项已经拿掉了；没接的话字还在格子里）。
+    expect(node.state.local).toBe("旧摘要补的一句。");
+    expect(node.state.restores).toBe(0);
+    // 顶栏那颗点照「书里该存的都存了」算（作者 11-06 定 B）：~~红着的「未保存」等下一笔存成~~。
+    expect(h.status.at(-1)).toBe("saved");
+  });
+
+  it("扔掉的那一笔不算失败：在 settle 里冲出去回 404，settle 照样兑现 true（导出那一道不被一笔存不进去的字拦住）", async () => {
+    const h = harness();
+    const node = cell("旧");
+    const slot = h.queue().register(node.spec);
+    act(() =>
+      slot.patch<{ body: string }>({ key: "n3", merge: () => ({ body: "新" }), send: async () => gone, confirm: (held) => held, describe: NODE, failureMode: "keep" }),
+    );
+    let settled: Promise<boolean> | null = null;
+    act(() => {
+      settled = h.queue().settle();
+    });
+    await flushTimers(0);
+    expect(await settled).toBe(true);
+  });
+
+  it("把一格清空的那一笔回 404：没有字可交，onGone 不叫，横条不说「字留在下面」", async () => {
+    const handed: unknown[] = [];
+    const h = harness({ onGone: (one) => handed.push(one) });
+    const slot = h.queue().register(cell("旧").spec);
+    act(() =>
+      slot.patch<{ body: string }>({ key: "n3", merge: () => ({ body: "" }), send: async () => gone, confirm: (held) => held, describe: NODE, failureMode: "keep" }),
+    );
+    await flushTimers(WRITE_DELAY);
+    expect(handed).toEqual([]);
+    expect(h.failures).toEqual(["计划树「青绫私信」已经不在书里了（可能刚被 AI 或在别处删掉），这一笔存不进去，不再重试。"]);
+  });
+
+  it("连不上照旧不扔：留在合并器里、自己再试、存上（同 M1）；onGone 不叫", async () => {
+    const handed: unknown[] = [];
+    const h = harness({ onGone: (one) => handed.push(one) });
+    const slot = h.queue().register(cell("旧").spec);
+    let reachable = false;
+    const send = vi.fn(async () => (reachable ? ok(3) : down));
+    act(() =>
+      slot.patch<{ body: string }>({ key: "n3", merge: () => ({ body: "新" }), send, confirm: (held) => held, describe: NODE, failureMode: "keep" }),
+    );
+    await flushTimers(WRITE_DELAY);
+    expect(h.queue().unsaved()).toBe(true);
+    reachable = true;
+    await flushTimers(2_000);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(h.queue().unsaved()).toBe(false);
+    expect(handed).toEqual([]);
+  });
+
+  it("回滚那一种回 404 照旧回滚、不交字", async () => {
+    const handed: unknown[] = [];
+    const h = harness({ onGone: (one) => handed.push(one) });
+    const node = cell("旧");
+    const slot = h.queue().register(node.spec);
+    node.state.local = "新";
+    act(() =>
+      slot.patch<{ body: string }>({ key: "n3:once", merge: () => ({ body: "新" }), send: async () => gone, confirm: (held) => held, describe: NODE, failureMode: "rollback" }),
+    );
+    await flushTimers(WRITE_DELAY);
+    expect(node.state.local).toBe("旧");
+    expect(handed).toEqual([]);
+    expect(h.failures.at(-1)).toContain("的改动没能存进包里，刚才的改动已经还原。");
+  });
+});
+
+describe("R5：typedTextOf 从打字那几格的请求体里取作者打的字", () => {
+  it("字符串那几格；id 那几格不要；别名那种数组用「、」接；空的不要；几格之间空一行", () => {
+    expect(typedTextOf({ body: "摘要" })).toBe("摘要");
+    expect(typedTextOf({ title: "标题", body: "摘要" })).toBe("标题\n\n摘要");
+    expect(typedTextOf({ timePointId: "t1", text: "那时候的样子" })).toBe("那时候的样子");
+    expect(typedTextOf({ aliases: ["小沈", "沈大人"] })).toBe("小沈、沈大人");
+    expect(typedTextOf({ title: "", description: "  " })).toBe("");
+    expect(typedTextOf("一整段")).toBe("一整段");
+    expect(typedTextOf(null)).toBe("");
+    expect(typedTextOf({ fieldValues: { a: "x" } })).toBe("");
   });
 });
