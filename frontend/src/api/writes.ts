@@ -1082,6 +1082,34 @@ export async function restoreHistoryVersion(
   return checked(answered, isRestoreResponse, "还原");
 }
 
+/**
+ * 「只拿回这一章」（EXP-BATCH4 B2，合同 `contracts/history-take-back.json` 的 `takeBack`）：一趟做完——后端先读那一份里的这一章，再存「还原前」，
+ * 再在一个写事务里写正文（`chapter.version` +1，同改正文）和这一章每个节拍的范围、「跟着往下写」。~~前端两步（`POST /history` 存「还原前」→
+ * `PUT /chapters/{id}/text`）~~：那一路不经节拍，拿回以后节拍停在新稿的位置上。
+ *
+ * 回的 `revision` 是作品修订号（同别的写）；`unplacedBeatIds` 是这一次变成没落位的节拍，按先后，没有是 `[]`。成功以后照旧整份重读
+ * （`session.reloadWork()`）：正文、节拍、`chapter.version` 在服务端都换了。404：那一份 / 那一份里的这一章 / 现在的这一章不在了，什么都没写。
+ */
+export type ChapterTakeBackResponse = components["schemas"]["ChapterTakeBackResponse"];
+
+function isTakeBackResponse(value: unknown): value is ChapterTakeBackResponse {
+  const unplaced = field(value, "unplacedBeatIds");
+  return (
+    typeof field(value, "revision") === "number" &&
+    typeof field(value, "beforeRestoreId") === "string" &&
+    Array.isArray(unplaced) &&
+    unplaced.every((one) => typeof one === "string")
+  );
+}
+
+export async function takeBackChapter(
+  versionId: string,
+  chapterId: string,
+): Promise<Fetched<ChapterTakeBackResponse>> {
+  const answered = await request(`/history/${id(versionId)}/chapters/${id(chapterId)}/take-back`, "POST");
+  return checked(answered, isTakeBackResponse, "拿回这一章");
+}
+
 // ---------------------------------------------------------------------------
 // 历史版本：改了什么（后端 H1，2026-09-30）
 // ---------------------------------------------------------------------------
@@ -1130,6 +1158,7 @@ const HISTORY_KINDS: Record<HistoryKind, true> = {
   timeNode: true,
   concept: true,
   relation: true,
+  cardCategory: true,
   material: true,
   note: true,
   noteFolder: true,
@@ -1159,6 +1188,11 @@ const HISTORY_FIELDS: Record<HistoryFieldName, true> = {
   textRefs: true,
   location: true,
   order: true,
+  // EXP-BATCH3 单 12 · T7（后端 order-be-history）：卡 / 节点上的字段值、分类的字段表和故事线的节点模板、分类的正文模板、守则的适用范围。
+  fieldValues: true,
+  fields: true,
+  template: true,
+  scope: true,
 };
 
 const SUMMARY_STATUSES: Record<HistorySummary["status"], true> = {

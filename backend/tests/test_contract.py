@@ -286,6 +286,10 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/history/{version_id}/restore-impact"): (
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
         ),
+        # 「只拿回这一章」（EXP-BATCH4 B2）：正文和节拍一趟写回那一份的样子。
+        ("post", "/history/{version_id}/chapters/{chapter_id}/take-back"): (
+            "ChapterTakeBackResponse", {"revision", "beforeRestoreId", "unplacedBeatIds"}
+        ),
         ("post", "/volumes"): ("RevisionResponse", {"revision"}),
         ("patch", "/volumes/{volume_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/volumes/order"): ("RevisionResponse", {"revision"}),
