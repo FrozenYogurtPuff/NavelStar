@@ -90,6 +90,8 @@ test("计划节点摘要里补一句、那一刻它已经被后端删掉：横�
   */
   const alert = page.getByRole("alert");
   await expect.soft(alert).toContainText(`计划树「${NODE}」已经不在书里了`);
+  // 不缀后端那句英文（~~「服务说：no such plan node」~~，CONTROL 11-06）。
+  await expect.soft(alert).not.toContainText("服务说");
   await expect.soft(alert.getByRole("button", { name: "重试保存" })).toHaveCount(0);
   const held = page.locator("[data-held-gone]");
   await expect.soft(held.locator("[data-held-text]")).toHaveText(`${node.body}${words}`);

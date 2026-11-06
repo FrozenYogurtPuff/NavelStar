@@ -329,7 +329,8 @@ describe("R5：打字那一笔回「找不到」就扔掉，字交出去", () =>
     await flushTimers(WRITE_DELAY);
     expect(send).toHaveBeenCalledTimes(1);
     expect(h.failures).toEqual([
-      "计划树「青绫私信」已经不在书里了（可能刚被 AI 或在别处删掉），最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。服务说：plan node not found",
+      // 不缀「服务说：…」（CONTROL 11-06：后端那句是英文，漏到屏幕上；为什么前面已经说清了）。
+      "计划树「青绫私信」已经不在书里了（可能刚被 AI 或在别处删掉），最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。",
     ]);
     expect(handed).toEqual([{ key: expect.stringMatching(/ n3$/), label: "计划树「青绫私信」", text: "旧摘要补的一句。" }]);
     // 本地那一格不动（接过书的话那一项已经拿掉了；没接的话字还在格子里）。
@@ -362,7 +363,7 @@ describe("R5：打字那一笔回「找不到」就扔掉，字交出去", () =>
     );
     await flushTimers(WRITE_DELAY);
     expect(handed).toEqual([]);
-    expect(h.failures).toEqual(["计划树「青绫私信」已经不在书里了（可能刚被 AI 或在别处删掉），这一笔存不进去，不再重试。服务说：plan node not found"]);
+    expect(h.failures).toEqual(["计划树「青绫私信」已经不在书里了（可能刚被 AI 或在别处删掉），这一笔存不进去，不再重试。"]);
   });
 
   it("连不上照旧不扔：留在合并器里、自己再试、存上（同 M1）；onGone 不叫", async () => {

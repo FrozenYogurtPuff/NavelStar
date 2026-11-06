@@ -444,14 +444,17 @@ export function failureSentence(
 
 /**
  * 打字那一笔回「找不到」、被扔掉时横条上那一句（`WriteQueueHandlers.onGone`，EXP-BATCH7 单 25 · R5）。同样说三件事：哪一样（`subjectOf`）· 现在什么
- * 状态（存不进去、不再重试；字在横条下面那一块里）· 为什么（不在书里了，服务那句缀在后面）。~~「还没存进包里——你写的字还在，没有丢……建议重新载入」~~：
+ * 状态（存不进去、不再重试；字在横条下面那一块里）· 为什么（不在书里了）。~~「还没存进包里——你写的字还在，没有丢……建议重新载入」~~：
  * 那一笔会一直留着等重发，可它指着的东西已经没了，重发、重新载入都存不回去；接书以后那一项从屏幕上也拿掉了，「字还在」也不对。
+ *
+ * **不缀「服务说：…」**（CONTROL 11-06）：~~服务那句缀在后面~~——后端那句是英文（「no such plan node」），漏到屏幕上；这一种为什么，前面那句已经说清了
+ * （不在书里了）。别的失败照旧缀（`reasonOf`：那几种只有服务说得出是哪一个对象、为什么）。
  */
-export function goneSentence(describe: WriteDescription, failure: WriteFailure, held: boolean): string {
+export function goneSentence(describe: WriteDescription, held: boolean): string {
   const what = `${subjectOf(describe)}已经不在书里了（可能刚被 AI 或在别处删掉），`;
   // 那一笔是把一格清空（没有字可交）：不说「字留在下面」。
   const state = held ? "最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。" : "这一笔存不进去，不再重试。";
-  return `${what}${state}${serviceSaid(failure.detail)}`;
+  return `${what}${state}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -743,11 +746,11 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    *
    * 只认 keep 那一种：回滚那一种回 404 照旧回滚（`handleFailure`）。连不上、忙、5xx 照旧放回合并器、自己重试。
    */
-  const handleGone = (failure: WriteFailure, describe: WriteDescription, gone: GoneWrite) => {
+  const handleGone = (describe: WriteDescription, gone: GoneWrite) => {
     const held = gone.text.trim() !== "";
     if (held) handlersRef.current.onGone?.(gone);
     failed = true;
-    handlersRef.current.onFailure(goneSentence(describe, failure, held), pending.size > 0);
+    handlersRef.current.onFailure(goneSentence(describe, held), pending.size > 0);
     status("error");
   };
 
@@ -857,7 +860,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           }
           // 打字那一笔指着的东西不在书里了（EXP-BATCH7 单 25 · R5）：扔掉，不等重发。
           if (gone !== undefined && result.failure.kind === "not_found") {
-            handleGone(result.failure, describe, gone());
+            handleGone(describe, gone());
             return;
           }
           handleFailure(result.failure, describe, mode, slot, keepPending);
