@@ -13,8 +13,9 @@ import { expect, test } from "./fixtures";
  * 1. 书里已有两章、都没分卷，再导一份带「第一卷」的稿子：这一次不建卷，预览在那棵树上面说一句（书里一卷都没有，是 `allLoose` 那一句），
  *    树上没有卷那一行；导进去以后新章接在原有那两章后面、都不分卷——同按钮「把这 2 章接在现有的 2 章后面」。
  * 2. 空书导一份第一卷之前有楔子的稿子：预览里楔子画在「风起」下面第一个；导进去以后顺序和预览一样（~~楔子存成不分卷、跑到全书最后~~）。
+ * 3. 书里既有卷、又有「未分卷」的章，再导一份带卷的：同样不建卷，说的是 `mixed` 那一句（和第一种不一样）；新章接在「未分卷」那几章后面。
  *
- * 截图在 `.tmp/import-placement/`：两种情形的预览（第一种那一句是新字，要作者看）。
+ * 截图在 `.tmp/import-placement/`：三种情形的预览（第一、三种那两句是新字，要作者看）。
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/import-placement");
@@ -36,6 +37,16 @@ const PROLOGUE_FIRST = [
 ].join("\n");
 
 const ALL_LOOSE = "书里原有的章都没有分卷，这一次的 1 卷不建，2 章接在它们后面；要分卷，导入以后在卷章页里建。";
+const MIXED = "书里有的章在「未分卷」里，这一次的 1 卷不建，2 章接在「未分卷」那几章后面；要分卷，导入以后在卷章页里建。";
+
+/** 第三种情形的书：先导一份带卷的（建「旧卷」），再导一份没有卷的（照旧不分卷、接在最后）——书里就既有卷、又有「未分卷」的章。 */
+const OLD_WITH_VOLUME = "第一卷 旧卷\n第一章 旧一\n旧正文一。\n第二章 旧二\n旧正文二。";
+const LATER_LOOSE = "第一章 散一\n散正文一。\n第二章 散二\n散正文二。";
+
+async function seed(request: APIRequestContext, baseURL: string, text: string, filename: string) {
+  const answered = await request.post(`${baseURL}/api/import/manuscript`, { data: { text, filename, overrides: {} } });
+  expect(answered.ok(), await answered.text()).toBe(true);
+}
 
 type Row = [string | null, string];
 
@@ -87,8 +98,7 @@ test("书里两章都没分卷、导一份带「第一卷」的：预览上说�
   world,
 }) => {
   // 书里先有两章、都没分卷（照产品那一路导进去：稿子里没有卷）。
-  const seeded = await request.post(`${world.baseURL}/api/import/manuscript`, { data: { text: OLD_LOOSE, filename: "旧稿.txt", overrides: {} } });
-  expect(seeded.ok(), await seeded.text()).toBe(true);
+  await seed(request, world.baseURL, OLD_LOOSE, "旧稿.txt");
   expect(await bookOrder(request, world.baseURL)).toEqual([
     [null, "旧一"],
     [null, "旧二"],
@@ -143,4 +153,42 @@ test("空书导一份第一卷之前有楔子的：预览里楔子在「风起�
   await panel.getByRole("button", { name: "把这 4 章导进来" }).click();
   await expect(page.getByText(/已经接进来 2 卷 4 章/)).toBeVisible();
   expect(await bookOrder(request, world.baseURL)).toEqual(drawn);
+});
+
+test("书里既有卷、又有「未分卷」的章，导一份带卷的：同样不建卷，说的是 mixed 那一句（和书里一卷都没有那一句不一样）；新章接在「未分卷」那几章后面", async ({
+  page,
+  request,
+  world,
+}) => {
+  await seed(request, world.baseURL, OLD_WITH_VOLUME, "旧稿.txt");
+  await seed(request, world.baseURL, LATER_LOOSE, "散稿.txt");
+  // 前提：书里真的既有卷、又有「未分卷」的章。
+  expect(await bookOrder(request, world.baseURL)).toEqual([
+    ["旧卷", "旧一"],
+    ["旧卷", "旧二"],
+    [null, "散一"],
+    [null, "散二"],
+  ]);
+
+  const panel = await openImport(page, NEW_WITH_VOLUME, "新稿.txt");
+  const tree = panel.getByRole("list", { name: "认出来的卷和章" });
+  await expect(tree.getByText("新三", { exact: true })).toBeVisible();
+  await expect(panel.getByText(MIXED, { exact: true })).toBeVisible();
+  await expect(panel.getByText(ALL_LOOSE, { exact: true })).toHaveCount(0);
+  expect(await drawnOrder(tree)).toEqual([
+    [null, "新三"],
+    [null, "新四"],
+  ]);
+  await shoot(panel, "3-mixed-book-preview.png");
+
+  await panel.getByRole("button", { name: "把这 2 章接在现有的 4 章后面" }).click();
+  await expect(page.getByText(/已经接进来 0 卷 2 章/)).toBeVisible();
+  expect(await bookOrder(request, world.baseURL)).toEqual([
+    ["旧卷", "旧一"],
+    ["旧卷", "旧二"],
+    [null, "散一"],
+    [null, "散二"],
+    [null, "新三"],
+    [null, "新四"],
+  ]);
 });

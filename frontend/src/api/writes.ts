@@ -3375,8 +3375,10 @@ function isManuscriptImported(value: unknown): value is ManuscriptImported {
 }
 
 /**
- * 切一遍看看。**只读**——后端这条路由就是 `split_manuscript(body.text,
- * body.overrides, filename=...)` 一句，一个字节都不落盘。
+ * 切一遍看看，**照导进去以后的样子摆**。**只读**，一个字节都不落盘：后端拆一遍（同一份稿子拆过就从预览缓存里拿），再看一眼开着的那本书
+ * 有没有「未分卷」的章，交给 `txt_import.place_in_book` 摆（导入用的是同一个），回包多一格 `skippedVolumes`（EXP-BATCH3 单 8 · T2）。
+ * 不带 `package` 就是开着的那本书，同导入那一条；一本书都没开时当空书摆。~~就是 `split_manuscript(body.text, body.overrides,
+ * filename=...)` 一句~~：T2 起要读书里的章，同一份稿子在不同的书里摆出来不一样。
  *
  * `draft` **整份发出去**，不在这里挑字段重拼一份：挑的那一下就是两条路分家的地方，
  * 而下面 `importManuscript` 发的是同一个对象。
