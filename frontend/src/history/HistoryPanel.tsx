@@ -18,7 +18,7 @@ import {
   listHistoryVersions,
   renameHistoryVersion,
   restoreHistoryVersion,
-  saveChapterText,
+  takeBackChapter,
   type ChapterHistoryDetail,
   type Fetched,
   type HistoryCurrent,
@@ -32,7 +32,7 @@ import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
 import {
   chapterRestoreConfirmView,
-  chapterRestoreOutcomeMessage,
+  chapterTakeBackOutcomeMessage,
   chapterTakeBackView,
 } from "./chapterVersions";
 import { ChangeSection } from "./ChangeSection";
@@ -738,9 +738,10 @@ export function HistoryPanel({
   /** 屏幕上某一章此刻的正文，**草稿优先**；这一章不在书里了是 `null`。确认框要数「现在的多少字会被覆盖」。 */
   chapterText?: (chapterId: string) => string | null;
   /**
-   * 「只拿回这一章」成功之后。**调用点必须把本地那一份换掉**（`session.reloadWork()`）：这里发的是一次
-   * `PUT /chapters/{id}/text`，服务端的正文变了，而屏幕上那一份、草稿、写入队列的已确认值都还停在换之前——不换，作者下一
-   * 个字会把刚拿回来的东西再覆盖掉。面板不关，回执（`message`）就在面板里；调用点只在读不回来、整页重载的兜底路上用它。
+   * 「只拿回这一章」成功之后（也包括回 200 却读不懂回包的那一种：说不准拿回了没有）。**调用点必须把本地那一份换掉**（`session.reloadWork()`）：
+   * 这里发的是一次 `POST /history/{v}/chapters/{id}/take-back`（~~`PUT /chapters/{id}/text`~~，EXP-BATCH4 B2），服务端的正文和节拍都变了，而屏幕上那一份、
+   * 草稿、写入队列的已确认值都还停在换之前——不换，作者下一个字会把刚拿回来的东西再覆盖掉。面板不关，回执（`message`）就在面板里；调用点只在读不回来、
+   * 整页重载的兜底路上用它。
    */
   onChapterRestored?: (message: string) => void;
   /**
@@ -764,7 +765,8 @@ export function HistoryPanel({
     屏幕和写入链换成还原出来的那一份，那几笔没存上的字跟着没了，「还原前」那一份里也没有它们。
   */
   const session = useOptionalSession();
-  const [restoreBlocked, setRestoreBlocked] = useState(false);
+  /** 被拦下的是哪一样（整书还原 / 只拿回这一章，EXP-BATCH4 B2 同一道）；没拦是 `null`。 */
+  const [blockedVerb, setBlockedVerb] = useState<"还原" | "拿回" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   /** 每做成一次改动加一：详情里那几节（清单、那一份里的这一章）照它重读。 */
@@ -932,7 +934,7 @@ export function HistoryPanel({
         retryable: () => session.retryWrite !== null,
       });
       if (leave === "stop") {
-        setRestoreBlocked(true);
+        setBlockedVerb("还原");
         setConfirming(null);
         setBusy(false);
         return;
@@ -1013,35 +1015,60 @@ export function HistoryPanel({
     setBusy(false);
   };
 
-  const takeBack = async (
-    version: HistoryRow,
-    target: ChapterRef,
-    text: string,
-  ) => {
+  /** 这个节拍现在叫什么（拿回之前那一份书里的；拿回不改名字）。屏幕上那一份里找不到是 `null`，回执就只说个数。 */
+  const beatTitle = (beatId: string): string | null => {
+    for (const chapter of session?.bookWork.chapters ?? []) {
+      for (const beat of chapter.beats) if (beat.id === beatId) return beat.title;
+    }
+    return null;
+  };
+
+  const takeBack = async (version: HistoryRow, target: ChapterRef) => {
     if (busy || liveLocked) return;
     setBusy(true);
     /*
-      两步（理由在 `chapterVersions.ts` 的文件头）：**先存一份「还原前」**（`POST /history`，标签后端给），存下了才写这一章
-      的正文——存不下来就不写，稿子一个字不动。写是一次普通的正文修改（`PUT /chapters/{id}/text`），只写这一章。
+      后端一趟（EXP-BATCH4 B2，`takeBackChapter`；理由在 `chapterVersions.ts` 的文件头）：先读那一份里的这一章、再存「还原前」、再一个写事务里写正文
+      和节拍。~~两步：前端先 `POST /history` 存「还原前」，存下了再 `PUT /chapters/{id}/text`~~——那一路不经节拍，拿回以后节拍停在新稿的位置上。
+
+      **发之前先冲写入链**（同整本还原那一道）：这一条不经写入链，这一章（或者别处）还有没落盘的字 / 节拍改动的话，排在后面的那一笔会在拿回之后
+      发出去、把拿回来的盖掉。冲不掉（有一笔存失败挂着）就拦住，话同 B8 拦导入 / 还原那一句（`blockedBefore("拿回")`）。
     */
-    const saved = await createHistoryVersion(null, "before-restore");
-    const written = saved.ok ? await saveChapterText(target.id, { text }) : null;
-    // 存下了就多了一份：列表当场重读；写成了，回执点名它在列表里叫什么（同整本还原）。
-    const list = saved.ok ? await listHistoryVersions() : null;
-    if (list !== null) setLoad(list);
-    const done = written !== null && written.ok;
-    const before =
-      done && saved.ok && list !== null && list.ok
-        ? (list.value.find((row) => row.id === saved.value.id) ?? null)
-        : null;
-    const message = chapterRestoreOutcomeMessage(saved, written, version, before, now);
+    if (session !== null) {
+      const leave = await settleBeforeLeaving({
+        flushAllWrites: session.flushAllWrites,
+        settleWrites: session.settleWrites,
+        retryable: () => session.retryWrite !== null,
+      });
+      if (leave === "stop") {
+        setBlockedVerb("拿回");
+        setConfirming(null);
+        setBusy(false);
+        return;
+      }
+    }
+    const result = await takeBackChapter(version.id, target.id);
+    // 回 200 却读不懂回包：后端可能已经拿回了，照成功那样整份重读，屏幕上才是书里的样子（回执那句也这么说）。
+    const maybeWritten = result.ok || result.failure.kind === "invalid_response";
+    // 名字在重读之前取：拿回以后节拍的名字不变，但重读会把这一份书整个换掉。
+    const unplaced = result.ok ? result.value.unplacedBeatIds.map(beatTitle) : [];
+    let before: HistoryRow | null = null;
+    if (result.ok) {
+      // 拿回之前存的那一份「还原前」：列表当场重读，回执点名它在列表里叫什么（同整本还原）。
+      const list = await listHistoryVersions();
+      setLoad(list);
+      before = list.ok ? (list.value.find((row) => row.id === result.value.beforeRestoreId) ?? null) : null;
+    } else {
+      // 失败里有一种是「那一份刚被自动清理掉了」（404），列表因此已经过期（同整本还原）。
+      await reload();
+    }
+    const message = chapterTakeBackOutcomeMessage(result, version, before, unplaced, now);
     setNotice(message);
     // 「还原前」那一份是自动的：按着「手动保存」「本章」时它不一定在列表里，回执点名的那一行就找不到了（同整本还原）。
-    if (done) setFilter("all");
+    if (result.ok) setFilter("all");
     setConfirming(null);
     setBusy(false);
-    if (done) onChapterRestored(message);
-    if (saved.ok) {
+    if (maybeWritten) onChapterRestored(message);
+    if (maybeWritten) {
       setGeneration((held) => held + 1);
       await reloadCurrent();
     }
@@ -1239,12 +1266,12 @@ export function HistoryPanel({
             {notice}
           </p>
         )}
-        {restoreBlocked && session !== null && session.saveStatus === "error" && (
+        {blockedVerb !== null && session !== null && session.saveStatus === "error" && (
           <LeaveBlockedNotice
             className="mx-6 my-2 shrink-0"
-            message={blockedBefore("还原")}
+            message={blockedBefore(blockedVerb)}
             retryWrite={session.retryWrite}
-            onDismiss={() => setRestoreBlocked(false)}
+            onDismiss={() => setBlockedVerb(null)}
           />
         )}
 
@@ -1451,7 +1478,7 @@ export function HistoryPanel({
               action={{
                 text: busy ? "正在换回…" : "拿回这一章",
                 disabled: busy || liveLocked,
-                onClick: () => void takeBack(confirming.version, confirming.chapter, confirming.text),
+                onClick: () => void takeBack(confirming.version, confirming.chapter),
               }}
             >
               <p className="text-[12px] text-[#a1968b]">{confirming.chapter.label}</p>

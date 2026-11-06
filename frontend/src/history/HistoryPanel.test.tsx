@@ -24,6 +24,16 @@ import type { HistoryRow } from "./versions";
 // 每一格右上角那颗「复制」（单子 order-fe-copy-everywhere 第 6 条）调的是全应用那一个复制函数：换成 `vi.fn`，问交进去的是什么字。
 vi.mock("../copy", () => ({ copyText: vi.fn(async () => true) }));
 
+/**
+ * 面板外面的会话（`useOptionalSession`）。缺省 `null`，同这一组测试一直以来的样子（不挂 `SessionProvider`）；「只拿回这一章」发之前先冲写入链那几条
+ * （EXP-BATCH4 B2）换成一份只有那几格的假会话（`sessionStub.current`），问面板在什么时候调了它们、发没发拿回那一条。
+ */
+const sessionStub = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("../session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../session")>()),
+  useOptionalSession: () => sessionStub.current,
+}));
+
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
 
 const json = (status: number, body: unknown) =>
@@ -65,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  sessionStub.current = null;
   // 单栏那几条把窗口改窄了；jsdom 的缺省是 1024。
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
 });
@@ -206,6 +217,18 @@ function service(
       );
     }
     if (call.method === "PUT" && /\/chapters\/[^/]+\/text$/.test(path)) return json(200, { revision: 7 });
+    // 「只拿回这一章」（EXP-BATCH4 B2，同后端 `take_back.take_back_chapter`）：一趟做完，列表多出它先存的那一份「还原前」，回包带它的 id。
+    if (call.method === "POST" && /\/history\/[^/]+\/chapters\/[^/]+\/take-back$/.test(path)) {
+      const created: HistoryVersion = {
+        id: `new-${rows.length}`,
+        source: "before-restore",
+        label: "还原前",
+        packageTitle: "列表行上的旧作品名",
+        createdAt: new Date().toISOString(),
+      };
+      rows.unshift({ ...created, summary: summaryOf({ baseId: rows[0]?.id ?? null }) });
+      return json(200, { revision: 7, beforeRestoreId: created.id, unplacedBeatIds: [] });
+    }
     if (call.url.includes("/restore-impact")) {
       return json(200, {
         packageTitle: "快照里的真作品名",
@@ -1710,11 +1733,12 @@ describe("本章（原「本章历史」）", () => {
    * 从前：拿回这一章 › 确认之后真的走 saveChapterText，body 里装的是那一份的正文。另加单子的判据：**只写这一章的正文**——
    * 别的章一个请求都不发；成功之后把回执交给调用点（它换本地状态），面板不关。
    *
-   * CONTROL 2026-09-30 返修：**写之前先存一份「还原前」**（`POST /history`，`source: "before-restore"`，标签后端给）——
-   * 先后要断言，不只是「两笔都发了」：先写后存，存下的就是拿回之后的样子，救不回被覆盖的字。列表当场多出那一份，回执点名它
+   * CONTROL 2026-09-30 返修：**写之前先存一份「还原前」**——~~前端先 `POST /history`（`source: "before-restore"`）、再 `PUT /chapters/c3/text`，先后要断言~~：
+   * EXP-BATCH4 B2 起后端一趟做完（`POST /history/{v}/chapters/{id}/take-back`：先读、再存「还原前」、再写正文和节拍），先存后写守在
+   * `backend/tests/test_take_back.py`；这里断的是**只发这一条**（两步那一路不经节拍，拿回以后节拍停在新稿的位置上）。列表当场多出那一份，回执点名它
    * （名字 · 时分，和列表那一行上画的对得上）；按着「本章」时切回「全部」（同整本还原：那一份不一定在「本章」里）。
    */
-  it("只拿回这一章：确认（焦点默认在「取消」）之后先 POST /history 存一份「还原前」、再 PUT /chapters/c3/text；列表多出那一份、回执点名它；别的章一个请求都不发", async () => {
+  it("只拿回这一章：确认（焦点默认在「取消」）之后只发一条 POST /history/a1/chapters/c3/take-back（~~先 POST /history、再 PUT 正文~~）；列表多出那一份「还原前」、回执点名它；别的章一个请求都不发", async () => {
     const onChapterRestored = vi.fn();
     const onClose = vi.fn();
     const calls = service();
@@ -1733,13 +1757,11 @@ describe("本章（原「本章历史」）", () => {
 
     await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
     const writes = calls.filter((call) => call.method !== "GET");
-    // 先存、再写，就这两笔，顺序不许反。
+    // 就这一条：拿回哪一份（a1，「应用变更前」）的哪一章（c3），不带请求体（正文、节拍由后端照那一份写）。
     expect(writes.map((call) => [call.method, new URL(call.url, "http://test").pathname])).toEqual([
-      ["POST", "/api/history"],
-      ["PUT", "/api/chapters/c3/text"],
+      ["POST", "/api/history/a1/chapters/c3/take-back"],
     ]);
-    expect(writes[0].body).toEqual({ source: "before-restore" });
-    expect(writes[1].body).toEqual({ text: "那时的正文。" });
+    expect(writes[0].body ?? null).toBeNull();
 
     // 列表多出那一份「还原前」（「当前」下面第一行），筛选回到「全部」。
     await waitFor(() => expect(rowIds()[1]).toBe("new-2"));
@@ -1756,13 +1778,13 @@ describe("本章（原「本章历史」）", () => {
   });
 
   /**
-   * CONTROL 2026-09-30 返修：**先存的那一份没存下，就不拿回**——不发 `PUT`、稿子一个字不动、说原因（同整本还原：存不下来
-   * 不动作品）。拿回不再有「覆盖之前的样子」这一道兜底，写下去就回不来了。
+   * CONTROL 2026-09-30 返修：**先存的那一份没存下，就不拿回**（同整本还原：存不下来不动作品）。~~前端先存、存不下来不发 `PUT`~~：B2 起这一步在
+   * 后端那一趟里，存「还原前」失败回 5xx、一个字没写（合同 `takeBack.errors`）；前端分不出是哪一步，两种都说「这一章一个字都没动」。
    */
-  it("先存的那一份没存下：不发 PUT、稿子不动、说原因，也不通知外面去换本地状态", async () => {
+  it("那一趟回 5xx（存「还原前」失败之类）：说原因、说这一章一个字都没动，不通知外面去换本地状态；只发过那一条", async () => {
     const onChapterRestored = vi.fn();
     const calls = service((call) =>
-      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/history")
+      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/take-back")
         ? json(500, { error: "invalid_package", detail: "history index unwritable" })
         : null,
     );
@@ -1774,11 +1796,153 @@ describe("本章（原「本章历史」）", () => {
     fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
 
     const status = await within(panel()).findByRole("status");
-    expect(status.textContent).toMatch(/^没能先把现在的样子存一份：.+。这一章一个字都没动。$/);
+    expect(status.textContent).toMatch(/^没能拿回：.+。这一章一个字都没动。$/);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(calls.filter((call) => call.method !== "GET").map((call) => call.method)).toEqual(["POST"]);
+    expect(calls.filter((call) => call.method !== "GET").map((call) => new URL(call.url, "http://test").pathname)).toEqual([
+      "/api/history/a1/chapters/c3/take-back",
+    ]);
     expect(onChapterRestored).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: "拿回这一章确认" })).not.toBeInTheDocument();
+  });
+
+  it("那一趟回 404（那一份、那一份里的这一章、现在的这一章不在了）：说不在了、一个字都没动，列表重读，不通知外面去换本地状态", async () => {
+    const onChapterRestored = vi.fn();
+    const calls = service((call) =>
+      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/take-back")
+        ? json(404, { error: "not_found", detail: "this chapter is not in that history version" })
+        : null,
+    );
+    open({ chapter, onChapterRestored });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    const listReads = () => calls.filter((call) => call.method === "GET" && new URL(call.url, "http://test").pathname === "/api/history").length;
+    const readsBefore = listReads();
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
+
+    expect(await within(panel()).findByRole("status")).toHaveTextContent("没能拿回：那一份或者这一章已经不在了。这一章一个字都没动。");
+    await waitFor(() => expect(listReads()).toBeGreaterThan(readsBefore));
+    expect(onChapterRestored).not.toHaveBeenCalled();
+  });
+
+  it("拿回以后有节拍没落位（`unplacedBeatIds`）：回执后面接一句，说有几个节拍那时还没有它圈的字", async () => {
+    const onChapterRestored = vi.fn();
+    service((call) =>
+      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/take-back")
+        ? json(200, { revision: 7, beforeRestoreId: "before-x", unplacedBeatIds: ["b8", "b9"] })
+        : null,
+    );
+    open({ chapter, onChapterRestored });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
+
+    await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
+    // 面板外面没有会话（这一组测试不挂），叫不出名字：只说个数。点名那一种在 chapterVersions.test、e2e history-take-back。
+    const message = "已拿回「应用变更前」里的这一章。拿回之前的样子也存下来了，可以再换回去。有 2 个节拍那时还没有它们圈的字，没有落位。";
+    expect(within(panel()).getByRole("status")).toHaveTextContent(message);
+    expect(onChapterRestored).toHaveBeenCalledWith(message);
+  });
+
+  it("那一趟回 200 却读不懂回包：不说「一个字都没动」（可能已经拿回了），照样通知外面整份重读", async () => {
+    const onChapterRestored = vi.fn();
+    service((call) =>
+      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/take-back")
+        ? json(200, { revision: 7 })
+        : null,
+    );
+    open({ chapter, onChapterRestored });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
+
+    await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
+    const status = within(panel()).getByRole("status");
+    expect(status.textContent).toMatch(/^拿回那一下的回包读不懂（.+），说不准拿回了没有；屏幕上已经照书里现在的样子重读。$/);
+    expect(status.textContent).not.toContain("一个字都没动");
+  });
+
+  /** 拿回那几条要的会话格子：冲写入链那三样（同整本还原那一道 `settleBeforeLeaving`）、节拍名字从 `bookWork` 取。 */
+  function fakeSession(
+    over: {
+      settle?: () => Promise<boolean> | null;
+      retryWrite?: (() => void) | null;
+      saveStatus?: string;
+      beats?: { id: string; title: string }[];
+    } = {},
+  ) {
+    const session = {
+      flushAllWrites: vi.fn(),
+      settleWrites: vi.fn(over.settle ?? (() => null)),
+      retryWrite: over.retryWrite ?? null,
+      saveStatus: over.saveStatus ?? "saved",
+      bookWork: { chapters: [{ id: "c3", beats: over.beats ?? [] }] },
+    };
+    sessionStub.current = session;
+    return session;
+  }
+
+  const takeBacksIn = (calls: Call[]) => calls.filter((call) => call.method === "POST" && call.url.includes("/take-back"));
+
+  async function confirmTakeBack() {
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
+  }
+
+  /**
+   * 拿回那一条不经写入链（EXP-BATCH4 B2，合同 `takeBack.frontendNotes` 第 2 条）：这一章还有没落盘的字 / 节拍改动的话，排在后面的那一笔会在拿回之后
+   * 发出去、把拿回来的盖掉。所以**先冲写入链、等它落定，才发**。
+   */
+  it("发之前先冲写入链：先 flushAllWrites，settleWrites 落定之前拿回那一条不发；落定了才发", async () => {
+    let settle: (ok: boolean) => void = () => undefined;
+    const session = fakeSession({ settle: () => new Promise<boolean>((resolve) => (settle = resolve)) });
+    const calls = service();
+    open({ chapter });
+    await confirmTakeBack();
+
+    await waitFor(() => expect(session.settleWrites).toHaveBeenCalledTimes(1));
+    expect(session.flushAllWrites).toHaveBeenCalledTimes(1);
+    expect(session.flushAllWrites.mock.invocationCallOrder[0]).toBeLessThan(session.settleWrites.mock.invocationCallOrder[0]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(takeBacksIn(calls)).toHaveLength(0);
+    settle(true);
+    await waitFor(() => expect(takeBacksIn(calls)).toHaveLength(1));
+  });
+
+  it("冲不掉（有一笔存失败挂着、能重试）：拦住，说「没有拿回：…」（同 B8 拦导入 / 还原那一句的判断），拿回那一条不发", async () => {
+    fakeSession({ settle: async () => false, retryWrite: () => undefined, saveStatus: "error" });
+    const calls = service();
+    open({ chapter });
+    await confirmTakeBack();
+
+    expect(
+      await within(panel()).findByText(
+        "没有拿回：有改动没保存成功。先把它保存好再拿回——现在拿回，那一笔会被盖掉，「还原前」那一份里也没有它。",
+      ),
+    ).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(takeBacksIn(calls)).toHaveLength(0);
+    expect(screen.queryByRole("dialog", { name: "拿回这一章确认" })).not.toBeInTheDocument();
+  });
+
+  it("有节拍没落位、会话里叫得出它的名字：回执里点名", async () => {
+    fakeSession({ beats: [{ id: "b9", title: "雨夜" }] });
+    service((call) =>
+      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/take-back")
+        ? json(200, { revision: 7, beforeRestoreId: "before-x", unplacedBeatIds: ["b9"] })
+        : null,
+    );
+    open({ chapter });
+    await confirmTakeBack();
+    expect(await within(panel()).findByRole("status")).toHaveTextContent("节拍「雨夜」那时还没有它圈的字，没有落位。");
   });
 
   // 从前：拿回这一章 › 不确认就一个字都不动。返修之后多一句：也不先存那一份——一个请求都不发。
@@ -1796,21 +1960,7 @@ describe("本章（原「本章历史」）", () => {
     expect(onChapterRestored).not.toHaveBeenCalled();
   });
 
-  // 从前：拿回这一章 › 没换成时说清一个字都没动，也不通知外面去换本地状态
-  it("没换成时说清一个字都没动，也不通知外面去换本地状态", async () => {
-    const onChapterRestored = vi.fn();
-    service((call) =>
-      call.method === "PUT" ? json(500, { error: "invalid_package", detail: "写不进去" }) : null,
-    );
-    open({ chapter, onChapterRestored });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
-    expect(await within(panel()).findByRole("status")).toHaveTextContent("这一章一个字都没动");
-    expect(onChapterRestored).not.toHaveBeenCalled();
-  });
+  // 从前：拿回这一章 › 没换成时说清一个字都没动，也不通知外面去换本地状态。~~`PUT` 回 500~~：B2 起只有那一趟，守在上面「回 5xx」「回 404」两条。
 
   it("不在「本章」那一档时，详情里点开的是哪一章，底部的「只拿回这一章」就跟哪一章", async () => {
     const calls = service(() => null, [manual, auto], {
@@ -1839,10 +1989,10 @@ describe("本章（原「本章历史」）", () => {
     fireEvent.click(detailPane().getByRole("button", { name: /第7章 夜渡/ }));
     fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
-    await waitFor(() => expect(calls.some((call) => call.method === "PUT")).toBe(true));
-    expect(calls.filter((call) => call.method === "PUT").map((call) => new URL(call.url, "http://test").pathname)).toEqual([
-      "/api/chapters/c7/text",
-    ]);
+    // 写去哪一章看拿回那一条的路径（~~`PUT /chapters/c7/text`~~，B2）。
+    const takeBacks = () => calls.filter((call) => call.method === "POST" && call.url.includes("/take-back"));
+    await waitFor(() => expect(takeBacks().length).toBe(1));
+    expect(takeBacks().map((call) => new URL(call.url, "http://test").pathname)).toEqual(["/api/history/a1/chapters/c7/take-back"]);
   });
 
   /**
@@ -1888,10 +2038,10 @@ describe("本章（原「本章历史」）", () => {
     await waitFor(async () => expect(await takeBackLabel()).toBe("第7章 夜渡"));
     fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
-    await waitFor(() => expect(calls.some((call) => call.method === "PUT")).toBe(true));
-    expect(calls.filter((call) => call.method === "PUT").map((call) => new URL(call.url, "http://test").pathname)).toEqual([
-      "/api/chapters/c7/text",
-    ]);
+    // 写去哪一章看拿回那一条的路径（~~`PUT /chapters/c7/text`~~，B2）。
+    const takeBacks = () => calls.filter((call) => call.method === "POST" && call.url.includes("/take-back"));
+    await waitFor(() => expect(takeBacks().length).toBe(1));
+    expect(takeBacks().map((call) => new URL(call.url, "http://test").pathname)).toEqual(["/api/history/a1/chapters/c7/take-back"]);
   });
 
   /**

@@ -1,4 +1,4 @@
-import type { ChapterHistoryDetail, Fetched, HistorySource, HistoryVersion, WriteResult } from "../api/writes";
+import type { ChapterHistoryDetail, ChapterTakeBackResponse, Fetched, HistorySource } from "../api/writes";
 import { manuscriptCharacterCount } from "../manuscript";
 import { listedAs, reasonOf, versionTitle } from "./versions";
 
@@ -15,18 +15,25 @@ import { listedAs, reasonOf, versionTitle } from "./versions";
  *     从前那份前端 `diffChars` 过 4000² 就整段标删整段标加，长章不能这样）；
  *  3. **把这一章拿回来** → 留在这里：面板上那颗「只拿回这一章」。
  *
- * ## 「拿回这一章」为什么不是一个新端点
+ * ## 「拿回这一章」走后端一趟（EXP-BATCH4 B2，CONTROL 11-06）
  *
- * 它就是**一次普通的正文修改**：取回那一份的 `text`，拿 `saveChapterText` 原样写回去。这不是省事，是这件事本来的形状——
- * 专门开一条 `POST /chapters/{id}/history/{v}/restore` 会绕开正文那条路：它不经过写入队列、不经过 `chapter.version`。
- * **只写这一章**：别的章一个请求都不发。
+ * ~~它就是一次普通的正文修改：取回那一份的 `text`，拿 `saveChapterText` 原样写回去；专门开一条端点会绕开正文那条路~~——正文那条路
+ * 不管节拍：拿回以后节拍停在新稿的位置上（exp 第四批 B2：「青绫纸」开头写三段再拿回，「雨停」从下一段中间开始），引到它们的计划节点、
+ * 按节拍给 AI 的上下文都跟着指错；旧稿更短时节拍越界。现在一条 `POST /history/{v}/chapters/{id}/take-back`（`writes.ts` 的
+ * `takeBackChapter`），后端先读那一份里的这一章、再存「还原前」、再在一个写事务里写正文（`chapter.version` +1，同改正文）和这一章每个节拍
+ * 的范围（那一份里有的回那时的范围；之后建的跟着字走、字没了就没落位；之后删的不回来；挪到别章的不动——合同 `contracts/history-take-back.json`）。
+ * **只写这一章**。
+ *
+ * 它不经写入链：发之前这一章还有没落盘的正文 / 节拍改动，排在后面的那一笔会把拿回的盖掉。所以先冲写入链，冲不掉就拦住（`HistoryPanel`
+ * 的 `takeBack`，同整本还原那一道 `settleBeforeLeaving`）。
  *
  * ## 写之前先存一份「还原前」（CONTROL 2026-09-30）
  *
  * ~~走正文那条路，这一次覆盖自己也会进历史（下一次 `session` / `before-*` 存档会照到它），所以作者换错了还能再换回来~~——
- * 这句不成立：照到的是覆盖**之后**的样子；覆盖**之前**、当天第一份存档之后写进这一章的字，不在任何一份里。所以拿回分两步：
- * 先 `POST /history`（`source: "before-restore"`，标签后端给「还原前」，和整本还原打的是同一种），存下了才写正文；存不下来
- * 就不写，稿子一个字不动（同整本还原：存不下来不动作品）。回执点名那一份在列表里叫什么（`chapterRestoreOutcomeMessage`）。
+ * 这句不成立：照到的是覆盖**之后**的样子；覆盖**之前**、当天第一份存档之后写进这一章的字，不在任何一份里。所以拿回之前先存一份
+ * 「还原前」（标签后端给，和整本还原打的是同一种），存下了才写；存不下来就不写，稿子一个字不动（同整本还原：存不下来不动作品）。
+ * ~~前端先 `POST /history`（`source: "before-restore"`）、再 `PUT` 正文~~：B2 起这一步在后端那一趟里，回包带它的 id（`beforeRestoreId`）。
+ * 回执点名那一份在列表里叫什么（`chapterTakeBackOutcomeMessage`）。
  */
 
 // ---------------------------------------------------------------------------
@@ -131,7 +138,8 @@ export function chapterRestoreConfirmView(
  * 「不是单向门」那一句。
  *
  * 它成立的原因是文件头写的那一步：**写正文之前先存一份「还原前」**，存不下来就不写。**这句话和那一步绑死**——哪天有人把
- * 那一步拿掉（或者存档失败了照样写），这句话就是假的（变异「不先存档」「存档失败照拿」各有测试红）。
+ * 那一步拿掉（或者存档失败了照样写），这句话就是假的。B2 起那一步在后端 `take_back.take_back_chapter` 里（先读、再存、再写），守它的是
+ * `backend/tests/test_take_back.py`；~~前端变异「不先存档」「存档失败照拿」~~：前端不再存档，没有那两种变异可打。
  *
  * ~~「换回去和你自己改一次正文没有区别：这一下本身也会留在历史里，之后还能再换回来。」~~——前半句说的是「这一下」会进
  * 以后的存档，那救不回被覆盖掉的字；「之后还能再换回来」直到先存一份才是真的（CONTROL 2026-09-30）。
@@ -139,28 +147,46 @@ export function chapterRestoreConfirmView(
 export const CHAPTER_RESTORE_REASSURANCE = "拿回之前会先把现在的样子存一份「还原前」，之后还能再换回来。";
 
 /**
- * 拿回之后跟作者说什么。两步各有各的结果：`saved` 是先存的那一份「还原前」（`POST /history`），`written` 是写正文那一下
- * （`PUT /chapters/{id}/text`；存档失败时没有这一下，是 `null`）。
- *
- * 成功那句照整本还原那句的样子（`restoreOutcomeMessage`）：说拿回的是哪一份，再点名「还原前」那一份在列表里叫什么——
- * `beforeRestore` 是写完之后重读列表、按 `saved` 的 id 找回来的那一行，找不回来（重读失败）就退回不点名的那一句。
+ * 拿回以后有节拍没落位时，回执里多的那一句（`unplacedBeatIds` 不空；建议字见 be 的 `report-be-history.md`「新出现的屏幕字」末尾）。那一份之后才建的节拍，
+ * 它圈的字在那一份里没有了（或者那几段那时归别的节拍），拿回以后范围空着，节拍列表里画成没落位。`titles` 是这几个节拍现在的名字，按先后；
+ * 有一个找不到名字（屏幕上那一份里没有它）就只说个数，不点名。
  */
-export function chapterRestoreOutcomeMessage(
-  saved: Fetched<HistoryVersion>,
-  written: WriteResult | null,
+export function unplacedBeatsSentence(titles: readonly (string | null)[]): string {
+  if (titles.length === 0) return "";
+  const named = titles.every((title) => title !== null && title !== "");
+  if (titles.length === 1) return named ? `节拍「${titles[0]}」那时还没有它圈的字，没有落位。` : "有 1 个节拍那时还没有它圈的字，没有落位。";
+  const names = named ? `：${titles.map((title) => `「${title}」`).join("")}` : "";
+  return `有 ${titles.length} 个节拍那时还没有它们圈的字，没有落位${names}。`;
+}
+
+/**
+ * 拿回之后跟作者说什么（后端一趟，`takeBackChapter`）。~~两步各有各的结果：先存的那一份「还原前」（`POST /history`）、写正文那一下
+ * （`PUT /chapters/{id}/text`）~~——B2 起一趟做完，失败时分不出是哪一步（合同 `takeBack.frontendNotes` 第 3 条）：
+ *  - 404（那一份 / 那一份里的这一章 / 现在的这一章不在了）：说不在了，一个字没写；
+ *  - 别的失败（存「还原前」失败的 5xx、连不上……）：「这一章一个字都没动」；
+ *  - 回 200 但回包读不懂（`invalid_response`）：**不说「一个字都没动」**——后端可能已经拿回了，说不准；调用点照成功那样整份重读。
+ *
+ * 成功那句照整本还原那句的样子（`restoreOutcomeMessage`）：说拿回的是哪一份，再点名「还原前」那一份在列表里叫什么——`beforeRestore` 是
+ * 拿回之后重读列表、按 `beforeRestoreId` 找回来的那一行，找不回来（重读失败）就退回不点名的那一句。有节拍没落位，后面接一句（`unplacedBeatsSentence`）。
+ */
+export function chapterTakeBackOutcomeMessage(
+  result: Fetched<ChapterTakeBackResponse>,
   restored: { source: HistorySource; label: string },
   beforeRestore: { createdAt: string; source: HistorySource; label: string } | null,
+  unplacedTitles: readonly (string | null)[],
   now: Date,
 ): string {
-  if (!saved.ok) {
-    return `没能先把现在的样子存一份：${reasonOf(saved.failure)}。这一章一个字都没动。`;
-  }
-  if (written === null || !written.ok) {
-    if (written !== null && written.failure.kind === "not_found") return "这一章已经不在了，没能拿回。";
-    const reason = written === null ? "" : `：${reasonOf(written.failure)}`;
-    return `没能拿回${reason}。这一章一个字都没动。`;
+  if (!result.ok) {
+    if (result.failure.kind === "not_found") return "没能拿回：那一份或者这一章已经不在了。这一章一个字都没动。";
+    if (result.failure.kind === "invalid_response") {
+      return `拿回那一下的回包读不懂（${reasonOf(result.failure)}），说不准拿回了没有；屏幕上已经照书里现在的样子重读。`;
+    }
+    return `没能拿回：${reasonOf(result.failure)}。这一章一个字都没动。`;
   }
   const target = `已拿回「${versionTitle(restored)}」里的这一章`;
-  if (beforeRestore === null) return `${target}。拿回之前的样子也存下来了，可以再换回去。`;
-  return `${target}，拿回之前的样子存在${listedAs(beforeRestore, now)}。`;
+  const said =
+    beforeRestore === null
+      ? `${target}。拿回之前的样子也存下来了，可以再换回去。`
+      : `${target}，拿回之前的样子存在${listedAs(beforeRestore, now)}。`;
+  return `${said}${unplacedBeatsSentence(unplacedTitles)}`;
 }

@@ -1,0 +1,274 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdir } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { readBeatsFromDisk, readChapterTextFromDisk } from "./lib/db";
+import { startSampleWorld, type World } from "./lib/world";
+
+/**
+ * 「只拿回这一章」走后端一趟（EXP-BATCH4 B2 前端那一半，单子 order-fe-history-takeback；后端 be-history 3276d62，合同 `contracts/history-take-back.json`）。
+ *
+ * ~~前端两步：`POST /history` 存「还原前」→ `PUT /chapters/{id}/text`~~——那一路不经节拍：exp 第四批的场景，「青绫纸」开头写三段再拿回存的那一份，正文回去了，
+ * 节拍还停在新稿的位置上（「雨停」从下一段中间开始）。现在一条 `POST /history/{v}/chapters/{id}/take-back`，正文和节拍一趟写回那一份的样子。
+ *
+ * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络（README 第 1 条）。样例书第 3 章「青绫纸」三拍：b4 雨停、b5 未拆的信、b6 南市火光。
+ * 「那一份之后才建的节拍」照后端的路由直接建（`POST /chapters/c3/beats`，准备场景用，同 `beat-delete.spec.ts` 直接问后端），建完重新打开页面。
+ * 截图放 `.tmp/history-take-back/`：回执那一句、没落位的那一拍。
+ */
+const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/history-take-back");
+const CHAPTER = "青绫纸";
+const LABEL = "开头写三段之前";
+
+const test = base.extend<{ world: World }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
+const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const beatRow = (page: Page, id: string): Locator => page.locator(`[data-beat-row="${id}"]`);
+const CHARACTER_COUNT_RULE = "按字符数：去掉空格和换行，标点也算。";
+/** 章树里节拍那一行报的字数（`characterCount > 0` 才画那一格：没落位的节拍不报）。 */
+const beatCount = (page: Page, id: string): Locator => beatRow(page, id).locator(`button[title="${CHARACTER_COUNT_RULE}"]`);
+
+async function openChapter3(page: Page) {
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText(CHAPTER, { exact: true }).click();
+  await expect(beatRow(page, "b4")).toBeVisible();
+}
+
+async function openHistory(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "查看历史版本" }).click();
+  const history = page.getByRole("dialog", { name: "历史版本" });
+  await expect(history).toBeVisible();
+  return history;
+}
+
+/** 手动保存一份，名字照给的写。 */
+async function saveManual(history: Locator, label: string) {
+  await history.locator("header").getByRole("button", { name: "手动保存" }).click();
+  const name = history.getByRole("textbox", { name: "这一份叫什么" });
+  await name.fill(label);
+  await name.press("Enter");
+  await expect(history.getByRole("status")).toHaveText("存好了。");
+}
+
+/**
+ * 在面板里选中那一份、按「只拿回这一章」（「本章」那一档，跟的是第 3 章）、确认。「当前」那一行的名字里也可能带着那一份的名字（「和「…」一样」），排开它。
+ */
+async function takeBack(page: Page, history: Locator) {
+  await history.getByRole("group", { name: "筛选" }).getByRole("button", { name: `本章 · 第3章 ${CHAPTER}` }).click();
+  await history.getByRole("option").filter({ hasText: LABEL }).filter({ hasNotText: "当前" }).click();
+  await history.getByRole("button", { name: "只拿回这一章" }).click();
+  const confirm = page.getByRole("dialog", { name: "拿回这一章确认" });
+  await confirm.getByRole("button", { name: "拿回这一章" }).click();
+  await expect(confirm).toBeHidden();
+}
+
+/** 磁盘上这一章此刻的正文，和每个节拍盖的字（范围是 UTF-16 下标，同 JS 的 `slice`）；没落位是 `null`。 */
+function coveredOnDisk(world: World): { text: string; beats: { id: string; title: string; words: string | null }[] } {
+  const text = readChapterTextFromDisk(world.packagePath, CHAPTER);
+  const beats = readBeatsFromDisk(world.packagePath, CHAPTER).map((beat) => ({
+    id: beat.id,
+    title: beat.title,
+    words: beat.rangeStart === null || beat.rangeEnd === null ? null : text.slice(beat.rangeStart, beat.rangeEnd),
+  }));
+  return { text, beats };
+}
+
+/** 光标放到这一章最前面、焦点进正文。 */
+async function caretAtStart(page: Page) {
+  await editor(page).evaluate((root) => {
+    (root as HTMLElement).focus();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const first = walker.nextNode();
+    if (first === null) getSelection()!.collapse(root, 0);
+    else getSelection()!.collapse(first, 0);
+  });
+}
+
+/** 光标放到这一章末尾、焦点进正文。 */
+async function caretAtEnd(page: Page) {
+  await editor(page).evaluate((root) => {
+    (root as HTMLElement).focus();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) last = node as Text;
+    if (last === null) getSelection()!.collapse(root, 0);
+    else getSelection()!.collapse(last, last.data.length);
+  });
+}
+
+/** 测试自己的一条连接占住写锁（同 `save-reliability.spec.ts`、后端 `test_plan.py`）：这期间产品的写存不上。 */
+function holdWriteLock(world: World): () => void {
+  const db = new DatabaseSync(join(world.packagePath, "work.sqlite3"), { timeout: 5_000 });
+  db.exec("BEGIN IMMEDIATE");
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    db.exec("ROLLBACK");
+    db.close();
+  };
+}
+
+/**
+ * 存那一份之前先在这一章末尾补一句、等它落盘：今天第一笔写，后端先打一份「当天第一次改动前」，存下的那一份和它比改了这一章，「本章」那一档里才有它
+ * （「本章」只列和上一份比改了这一章的那几份；一笔不写就存，那一份不在那一档里）。
+ */
+async function touchChapter(page: Page, world: World) {
+  const before = readChapterTextFromDisk(world.packagePath, CHAPTER);
+  await caretAtEnd(page);
+  await page.keyboard.insertText("存这一份之前补的一句。");
+  await expect.poll(() => readChapterTextFromDisk(world.packagePath, CHAPTER), { timeout: 15_000 }).toBe(`${before}存这一份之前补的一句。`);
+  await expect(saveStatus(page)).toHaveText("已保存");
+}
+
+/** 那一份之后才建的那一拍的 id（后端要 ULID）。 */
+const LATER_BEAT = "01JCB0H7X5Q2M8N4R6T9V3W1YZ";
+
+async function shoot(page: Page, name: string) {
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+}
+
+test("「青绫纸」开头写三段再拿回存的那一份：三个节拍盖的字和存那一份时一模一样；之后建的那一拍字没了——回执里说它没落位、章树那一行不报字数、磁盘上范围空着", async ({
+  page,
+  world,
+}) => {
+  test.setTimeout(150_000);
+  await page.goto("/");
+  await openChapter3(page);
+  await touchChapter(page, world);
+  const saved = coveredOnDisk(world);
+  expect(saved.beats.map((beat) => beat.id)).toEqual(["b4", "b5", "b6"]);
+  expect(saved.beats.every((beat) => beat.words !== null && beat.words.length > 0)).toBe(true);
+
+  let history = await openHistory(page);
+  await saveManual(history, LABEL);
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+
+  // 开头另起三段（exp 第四批 B2 那个场景）：先在最前面回车空出一行、挪上去再写——字落在「雨停」前面、不归它，节拍跟着往后挪，盖的字照旧。
+  // ~~光标放在第一段开头直接打~~：打进去的字落在「雨停」的第一段里，那一拍把它吞进去、照旧从 0 开始。
+  await caretAtStart(page);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.insertText("新开头一。");
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("新开头二。");
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("新开头三。");
+  await expect
+    .poll(() => {
+      const now = readChapterTextFromDisk(world.packagePath, CHAPTER);
+      return now.startsWith("新开头一。") && now.includes("新开头三。") && now.endsWith(saved.text);
+    }, { timeout: 15_000 })
+    .toBe(true);
+  await expect(saveStatus(page)).toHaveText("已保存");
+  const written = readChapterTextFromDisk(world.packagePath, CHAPTER);
+  const prefix = written.slice(0, written.length - saved.text.length);
+  expect(coveredOnDisk(world).beats).toEqual(saved.beats);
+
+  // 那一份之后才建的一拍，圈住新写的三段：那一份里没有这几个字，拿回以后它该没落位。
+  const created = await fetch(`${world.backendBase}/chapters/c3/beats`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: LATER_BEAT, position: 3, title: "新开头", range: { start: 0, end: prefix.trimEnd().length } }),
+  });
+  expect(created.ok, await created.clone().text()).toBe(true);
+  expect(coveredOnDisk(world).beats.find((beat) => beat.id === LATER_BEAT)?.words).toBe(prefix.trimEnd());
+  await page.reload();
+  await openChapter3(page);
+  await expect(beatCount(page, LATER_BEAT)).toBeVisible();
+
+  history = await openHistory(page);
+  await takeBack(page, history);
+
+  // 回执：拿回的是哪一份、「还原前」存在哪一行，再说那一拍没落位。
+  const status = history.getByRole("status");
+  await expect(status).toContainText(`已拿回「${LABEL}」里的这一章，拿回之前的样子存在「还原前 · `);
+  await expect(status).toContainText("节拍「新开头」那时还没有它圈的字，没有落位。");
+  await shoot(page, "take-back-receipt.png");
+
+  // 磁盘：正文是那一份的；三拍盖的字和存那一份时一模一样；后建的那一拍还在、范围空着。
+  const after = coveredOnDisk(world);
+  expect(after.text).toBe(saved.text);
+  expect(after.beats.filter((beat) => beat.id !== LATER_BEAT)).toEqual(saved.beats);
+  expect(after.beats.find((beat) => beat.id === LATER_BEAT)).toEqual({ id: LATER_BEAT, title: "新开头", words: null });
+
+  // 屏幕：关掉面板，章树里那一拍还在、不报字数（没落位）；三拍照旧报。
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  await expect(beatRow(page, LATER_BEAT)).toBeVisible();
+  await expect(beatCount(page, LATER_BEAT)).toHaveCount(0);
+  for (const id of ["b4", "b5", "b6"]) await expect(beatCount(page, id)).toBeVisible();
+  await expect(editor(page)).not.toContainText("新开头一。");
+  await beatRow(page, LATER_BEAT).scrollIntoViewIfNeeded();
+  await shoot(page, "take-back-unplaced-beat.png");
+});
+
+test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂着）：拦住、一条不发，说「没有拿回：…」；存上以后再拿回，拿回来的那一份不被那一笔盖掉", async ({
+  page,
+  world,
+}) => {
+  test.setTimeout(150_000);
+  const takeBacks: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/take-back")) takeBacks.push(request.url());
+  });
+  await page.goto("/");
+  await openChapter3(page);
+  await touchChapter(page, world);
+  const saved = coveredOnDisk(world);
+  let history = await openHistory(page);
+  await saveManual(history, LABEL);
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+
+  const words = "这一句还没存进去。";
+  const release = holdWriteLock(world);
+  try {
+    await caretAtEnd(page);
+    await page.keyboard.insertText(words);
+    // 正文这一路撞上写锁回 500（不是 503 write_busy，记给 be 的低项），横条说没存进包里；存失败挂着、过一会儿自己再试。
+    await expect(page.getByRole("alert")).toContainText(`正文「第3章 ${CHAPTER}」还没存进包里`, { timeout: 20_000 });
+
+    history = await openHistory(page);
+    await takeBack(page, history);
+    await expect(
+      history.getByText("没有拿回：有改动没保存成功。先把它保存好再拿回——现在拿回，那一笔会被盖掉，「还原前」那一份里也没有它。"),
+    ).toBeVisible();
+    // 放空一拍再数：拿回那一条一个都没发，磁盘上还是存那一份时的样子。
+    await page.waitForTimeout(1_000);
+    expect(takeBacks).toEqual([]);
+    expect(readChapterTextFromDisk(world.packagePath, CHAPTER)).toBe(saved.text);
+  } finally {
+    release();
+  }
+
+  // 放开写锁：照横条上那颗「重试保存」存上，再拿回。
+  await history.getByRole("button", { name: "重试保存" }).click();
+  await expect.poll(() => readChapterTextFromDisk(world.packagePath, CHAPTER), { timeout: 15_000 }).toBe(`${saved.text}${words}`);
+  await takeBack(page, history);
+  await expect(history.getByRole("status")).toContainText(`已拿回「${LABEL}」里的这一章`);
+  expect(takeBacks).toHaveLength(1);
+  expect(readChapterTextFromDisk(world.packagePath, CHAPTER)).toBe(saved.text);
+  // 自动重试那几拍（2、4 秒……）都过去：没有哪一笔排在后面把拿回来的盖掉；屏幕上也是拿回来的那一份。
+  await page.waitForTimeout(7_000);
+  expect(readChapterTextFromDisk(world.packagePath, CHAPTER)).toBe(saved.text);
+  expect(coveredOnDisk(world).beats).toEqual(saved.beats);
+  await page.keyboard.press("Escape");
+  await expect(editor(page)).not.toContainText(words);
+});

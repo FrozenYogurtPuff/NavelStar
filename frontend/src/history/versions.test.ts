@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type {
+  ChapterTakeBackResponse,
   Fetched,
   HistoryChangeDetail,
   HistoryComparison,
@@ -15,7 +16,7 @@ import type {
 import { work as sampleWork } from "../fixture";
 import {
   chapterRestoreConfirmView,
-  chapterRestoreOutcomeMessage,
+  chapterTakeBackOutcomeMessage,
   chapterTakeBackView,
 } from "./chapterVersions";
 import {
@@ -770,18 +771,25 @@ function changeSentences(): string[] {
       ] as const
     ).map((view) => ("message" in view ? view.message : "")),
     ...Object.values(chapterRestoreConfirmView("那一份", "现在", "今天 01:20")),
-    // 拿回这一章的五种结局：写成了（点名 / 找不回那一行）、这一章不在了、写失败、先存的那一份就没存下。
+    // 拿回这一章的几种结局（EXP-BATCH4 B2 起后端一趟）：拿回了（点名 / 找不回那一行；有节拍没落位，点名 / 只说个数）、不在了（404）、没拿回、
+    // 回包读不懂。~~先存的那一份就没存下 / 写失败~~：一趟做完，分不出是哪一步。
     ...(() => {
       const takenFrom = version({ id: "m1", source: "manual", label: "开工那一版" });
       const before = version({ id: "b1", source: "before-restore", label: "还原前", createdAt: at(2026, 9, 30, 8, 40) });
-      const saved: Fetched<HistoryVersion> = { ok: true, value: before };
+      const done = (unplacedBeatIds: string[]): Fetched<ChapterTakeBackResponse> => ({
+        ok: true,
+        value: { revision: 1, beforeRestoreId: "b1", unplacedBeatIds },
+      });
       const today = new Date(2026, 8, 30, 9, 0);
       return [
-        chapterRestoreOutcomeMessage(saved, { ok: true, revision: 1 }, takenFrom, before, today),
-        chapterRestoreOutcomeMessage(saved, { ok: true, revision: 1 }, takenFrom, null, today),
-        chapterRestoreOutcomeMessage(saved, { ok: false, failure: failure("not_found") }, takenFrom, null, today),
-        chapterRestoreOutcomeMessage(saved, { ok: false, failure: failure("unreachable") }, takenFrom, null, today),
-        chapterRestoreOutcomeMessage(failed<HistoryVersion>("unreachable"), null, takenFrom, null, today),
+        chapterTakeBackOutcomeMessage(done([]), takenFrom, before, [], today),
+        chapterTakeBackOutcomeMessage(done([]), takenFrom, null, [], today),
+        chapterTakeBackOutcomeMessage(done(["b9"]), takenFrom, before, ["雨夜"], today),
+        chapterTakeBackOutcomeMessage(done(["b8", "b9"]), takenFrom, before, ["雨夜", null], today),
+        chapterTakeBackOutcomeMessage(done(["b8", "b9"]), takenFrom, before, ["雨夜", "追兵"], today),
+        chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("not_found"), takenFrom, null, [], today),
+        chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("unreachable"), takenFrom, null, [], today),
+        chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("invalid_response"), takenFrom, null, [], today),
       ];
     })(),
   ];
