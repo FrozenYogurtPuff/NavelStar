@@ -474,7 +474,8 @@ describe("SessionProvider · 改了设定描述，刷新之后还在", () => {
   });
 
   it("puts the package's own version back when the write does not land", async () => {
-    // 回滚只有槽会做，变更函数里一行回滚代码都没有——这条测的是那件事的结果。
+    // 回滚只有槽会做，变更函数里一行回滚代码都没有——这条测的是那件事的结果。走的是采纳那一路（`"rollback"`，EXP-BATCH2 单 4 · M2）：作者自己打的
+    // 设定描述存不上留在屏幕上（D-3），~~不传就回滚~~。
     packageServer(onePackage("包里那一份"));
     vi.stubGlobal(
       "fetch",
@@ -491,7 +492,7 @@ describe("SessionProvider · 改了设定描述，刷新之后还在", () => {
 
     const held = await opened();
     act(() => {
-      held.session().writeCardText("concept", "k1", null, "没存住的那份");
+      held.session().writeCardText("concept", "k1", null, "没存住的那份", "rollback");
     });
     expect(held.session().planWork.concepts[0].description).toBe("没存住的那份");
 

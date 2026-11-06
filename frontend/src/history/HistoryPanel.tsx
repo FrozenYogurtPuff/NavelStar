@@ -25,7 +25,9 @@ import {
   type HistoryRestoreImpact,
   type HistoryRestoreResponse,
 } from "../api/writes";
-import { useLiveLock } from "../session";
+import { useLiveLock, useOptionalSession } from "../session";
+import { blockedBefore, settleBeforeLeaving } from "../packages/library";
+import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
 import {
@@ -757,6 +759,12 @@ export function HistoryPanel({
   const [detailOpen, setDetailOpen] = useState(false);
   const [naming, setNaming] = useState<Naming | null>(null);
   const [busy, setBusy] = useState(false);
+  /*
+    整书还原之前先等存完（EXP-BATCH4 B8，作者 11-03「先拦住」，同切换书那一道 `settleBeforeLeaving` / 那一句 `blockedBefore`）：~~照样还原~~——还原以后
+    屏幕和写入链换成还原出来的那一份，那几笔没存上的字跟着没了，「还原前」那一份里也没有它们。
+  */
+  const session = useOptionalSession();
+  const [restoreBlocked, setRestoreBlocked] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   /** 每做成一次改动加一：详情里那几节（清单、那一份里的这一章）照它重读。 */
@@ -917,6 +925,19 @@ export function HistoryPanel({
   const restore = async (version: HistoryRow) => {
     if (busy || liveLocked) return;
     setBusy(true);
+    if (session !== null) {
+      const leave = await settleBeforeLeaving({
+        flushAllWrites: session.flushAllWrites,
+        settleWrites: session.settleWrites,
+        retryable: () => session.retryWrite !== null,
+      });
+      if (leave === "stop") {
+        setRestoreBlocked(true);
+        setConfirming(null);
+        setBusy(false);
+        return;
+      }
+    }
     const result = await restoreHistoryVersion(version.id);
     if (!result.ok) {
       setNotice(restoreOutcomeMessage(result, version, null, now));
@@ -1217,6 +1238,14 @@ export function HistoryPanel({
           >
             {notice}
           </p>
+        )}
+        {restoreBlocked && session !== null && session.saveStatus === "error" && (
+          <LeaveBlockedNotice
+            className="mx-6 my-2 shrink-0"
+            message={blockedBefore("还原")}
+            retryWrite={session.retryWrite}
+            onDismiss={() => setRestoreBlocked(false)}
+          />
         )}
 
         <div className="flex min-h-0 flex-1">

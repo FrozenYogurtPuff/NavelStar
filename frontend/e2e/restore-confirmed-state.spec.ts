@@ -179,6 +179,10 @@ async function restoreTo(page: Page, label: string) {
 }
 
 test("还原前那批发不出去的字，还原之后不会再钻进包里", async ({ page, world }) => {
+  /*
+    EXP-BATCH2 单 4 起：后端回来以后那一批会自己存上（M1 自动重试），还原之前也先等存完（B8）——所以那一批落在「还原前」那一份里，
+    ~~一直挂在链上到还原那一刻~~。这条问的还是同一件事：还原出来的那个包里没有它们，之后也不会再被谁发进去。
+  */
   const manuscript = await parkAFailedParagraph(page, world);
 
   // 后端起回来。同一个端口、同一个包、同一份 env——起回来的这一个和刚才停掉的那
@@ -228,12 +232,29 @@ test("还原把还原前那次失败的痕迹收起来，链手上那份已确�
   world,
 }) => {
   const RENAMED = "暂定的名字";
+  const BEFORE_RESTORE = "还原前改的名字";
+  const renameWork = async (title: string) => {
+    await page.getByRole("banner").getByRole("button", { name: "给作品起名" }).click();
+    await page.getByRole("textbox", { name: "作品名" }).fill(title);
+    await page.getByRole("textbox", { name: "作品名" }).press("Enter");
+  };
 
   await parkAFailedParagraph(page, world);
   await world.startBackend();
 
-  // 还原之前，那道痕迹在屏幕上。
-  await expect(page.getByRole("alert")).toContainText(MANUSCRIPT_KEPT);
+  /*
+    ~~还原之前，那道痕迹（停着的那一段正文）在屏幕上~~：EXP-BATCH2 单 4 起后端回来那一段自己就存上了（M1 自动重试），而挂着一笔还能重发的失败时
+    整书还原是拦下的（B8，同切换书那一道）——「还原时还挂着一段没存上的正文」这条路不再有。还原前能挂着的只剩已经退回的那一种失败：先等那一段
+    存上，再关后端改一次作品名（立刻发出、失败回滚），起回后端——那道痕迹（横条那句话、顶栏的「未保存」）还在屏幕上，还原照常放行
+    （`leaveGate`：按下之前就挂着、已经退回的那种放行）。还原要收起来的就是它。
+  */
+  await expect(page.getByRole("alert")).toBeHidden({ timeout: 45_000 });
+  await expect(saveStatus(page)).toHaveText("已保存");
+  await world.stopBackend();
+  await renameWork(BEFORE_RESTORE);
+  await expect(page.getByRole("alert")).toContainText(titleRolledBack(BEFORE_RESTORE));
+  await world.startBackend();
+  await expect(page.getByRole("alert")).toContainText(titleRolledBack(BEFORE_RESTORE));
 
   await restoreTo(page, LABEL);
 
@@ -260,9 +281,7 @@ test("还原把还原前那次失败的痕迹收起来，链手上那份已确�
    */
   await world.stopBackend();
 
-  await page.getByRole("banner").getByRole("button", { name: "给作品起名" }).click();
-  await page.getByRole("textbox", { name: "作品名" }).fill(RENAMED);
-  await page.getByRole("textbox", { name: "作品名" }).press("Enter");
+  await renameWork(RENAMED);
 
   const notice = page.getByRole("alert");
   await expect(notice).toContainText(titleRolledBack(RENAMED));

@@ -708,15 +708,23 @@ describe("时间轴 · 失败之后屏幕不许撒谎", () => {
     expect(session().saveStatus).toBe("error");
   });
 
-  it("改名没存住就把名字放回去——时刻的标题是结构对象的属性，不是留在屏幕上的字", async () => {
+  // EXP-BATCH2 单 4 · M2（作者 11-03 定 D-3）：时刻标题是作者打的字，存不上留在屏幕上、等重试（~~改名没存住就把名字放回去~~）；采纳那一路（`"rollback"`）照旧放回去。
+  it("改名没存住：名字留在屏幕上、横条说字还在；采纳那一路改的照旧放回去", async () => {
     const calls = stubPackage({
       fail: (call) => (call.method === "PATCH" ? refused("nope") : null),
     });
     const session = open();
     act(() => session().updateTimeNode("t1", { title: "入司夜 · 改" }));
     await waitFor(() => expect(of(calls, "PATCH")).toHaveLength(1));
-    await waitFor(() => expect(timeNodeOf(session, "t1")?.title).toBe("入司夜"));
-    expect(session().writeError).toContain("还原");
+    await waitFor(() => expect(session().writeError).not.toBeNull());
+    expect(timeNodeOf(session, "t1")?.title).toBe("入司夜 · 改");
+    expect(session().writeError).toContain("你写的字还在");
+
+    // 防抖到点时合并器里压着的那一笔（t1 的名字）也一起重发，所以不数 PATCH，等那一句。
+    act(() => session().updateTimeNode("t0", { description: "采纳改的" }, "rollback"));
+    await waitFor(() => expect(session().writeError).toContain("还原"));
+    expect(timeNodeOf(session, "t0")?.description).not.toBe("采纳改的");
+    expect(timeNodeOf(session, "t1")?.title).toBe("入司夜 · 改");
   });
 
   it("移动没存住，位置整组回到原样", async () => {

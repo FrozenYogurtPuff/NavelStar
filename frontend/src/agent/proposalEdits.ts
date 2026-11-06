@@ -274,7 +274,7 @@ export function dropProposalEdit(itemId: string): void {
   notify();
 }
 
-async function run(itemId: string): Promise<boolean> {
+async function run(itemId: string, leaving = false): Promise<boolean> {
   const save = saves.get(itemId);
   const held = known.get(itemId);
   if (save === undefined || held === undefined) return true;
@@ -295,7 +295,12 @@ async function run(itemId: string): Promise<boolean> {
   save.state = { of: "saving" };
   notify();
   const flight = (async () => {
-    const result = back ? await resetChangeItemPayload(itemId) : await setChangeItemPayload(itemId, draft);
+    // 关页那一下补发的（`flushOnLeave`）带 keepalive：页面没了请求照样发完（EXP-BATCH2 单 4 · L4；~~不带，页面一关就掐了~~）。
+    // 平常那一趟照旧两个参数（停手才存那一趟不需要 keepalive，keepalive 的请求体还有 64 KB 的上限）。
+    const keep = { keepalive: true };
+    const result = back
+      ? await (leaving ? resetChangeItemPayload(itemId, keep) : resetChangeItemPayload(itemId))
+      : await (leaving ? setChangeItemPayload(itemId, draft, keep) : setChangeItemPayload(itemId, draft));
     const now = saves.get(itemId);
     if (!result.ok) {
       if (now !== undefined) now.state = { of: "failed", failure: failureSentence(result.failure) };
@@ -352,7 +357,7 @@ export const unsavedProposalEdits = unsavedIds;
 
 /** 离开页面（刷新、关窗）之前把没存的那几笔补发出去：停手还没到就刷新，最后几个字不丢。 */
 export function flushOnLeave(): void {
-  for (const itemId of [...saves.keys()]) void run(itemId);
+  for (const itemId of [...saves.keys()]) void run(itemId, true);
 }
 
 if (typeof window !== "undefined") window.addEventListener("pagehide", flushOnLeave);

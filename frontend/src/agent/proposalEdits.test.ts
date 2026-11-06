@@ -51,6 +51,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("关页那一下（pagehide）补发", () => {
+  // EXP-BATCH2 单 4 · L4：~~不带 keepalive，页面一关请求就掐了~~。平常停手才存那一趟照旧两个参数。
+  it("还没到停手就关页：当场补发一趟，带 keepalive；恢复原稿那一趟也带", async () => {
+    // i2 是作者改过的那一条：AI 原稿在 `originalPayload`，现在这一份是改过的。
+    const ai = item().payload as Record<string, unknown>;
+    const mine = { materialId: "m1", before: { body: "旧" }, after: { title: "唐代巡夜", body: "作者改过的。" } };
+    edits.rememberProposals("t1", [item(), item({ id: "i2", versionRootId: "i2", editedByAuthor: true, originalPayload: ai, payload: mine })]);
+    vi.mocked(writes.setChangeItemPayload).mockImplementation(async (_id, payload) => ({ ok: true, value: item({ payload, editedByAuthor: true }) }));
+    vi.mocked(writes.resetChangeItemPayload).mockImplementation(async (id) => ({ ok: true, value: item({ id, versionRootId: id }) }));
+    edits.editProposalText("i1", ["after", "body"], "夜漏尽，关页前。", () => undefined);
+    // i2 整份改回 AI 原稿：走恢复原稿那一趟。
+    edits.editProposal("i2", ai, () => undefined);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.mocked(writes.setChangeItemPayload).mock.calls).toEqual([
+      ["i1", { materialId: "m1", before: { body: "旧" }, after: { title: "唐代巡夜", body: "夜漏尽，关页前。" } }, { keepalive: true }],
+    ]);
+    expect(vi.mocked(writes.resetChangeItemPayload).mock.calls).toEqual([["i2", { keepalive: true }]]);
+  });
+});
+
 describe("在 diff 上改的字怎么存", () => {
   it("停手才存、只发一次：打了三下，停手之后一趟 PATCH，带的是最后那一份；存上了叫一声", async () => {
     edits.rememberProposals("t1", [item()]);
