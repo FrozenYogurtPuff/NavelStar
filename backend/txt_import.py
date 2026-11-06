@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from bisect import bisect_left
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -149,11 +150,12 @@ class ManuscriptPreviewCache:
                 text = entry.text
                 self._entries.move_to_end(resolved_hash)
 
-            return resolved_hash, split_manuscript(
-                text,
-                overrides,
-                filename=filename or "未命名.txt",
-            )
+        # 拆章放在锁外（T11）：锁只管缓存那张表，`text` 是不可变的 str；~~拿着锁拆~~，一份长稿子拆着的时候别的预览全排在后面。
+        return resolved_hash, split_manuscript(
+            text,
+            overrides,
+            filename=filename or "未命名.txt",
+        )
 
 
 def _number(value: str) -> int | None:
@@ -367,25 +369,29 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
         units = Counter(c.get("unit") for c in accepted if c["kind"] == kind and c["number"] is not None)
         if units:
             main_unit[kind] = units.most_common(1)[0][0]
+    # 前后邻居：同一种（章 / 卷）、带号、单位是全书主用的那种；章还要在同一卷里（它前面有几个卷标题）。这一圈里 `accepted` 不增不减、
+    # 也不改 kind（否掉的只打标记，下一个照样拿它当邻居），所以「第几卷」「每一组里有谁」一次算好，邻居用二分找。
+    # ~~每一步现数 accepted[:j] 里有几个卷~~：卷首卷尾那一章往前往后扫过别的卷时每一步都从头数一遍，4000 章 / 40 卷要 46 秒（T11）。
+    volume_index: list[int] = []
+    seen_volumes = 0
+    for y in accepted:
+        volume_index.append(seen_volumes)
+        if y["kind"] == "volume":
+            seen_volumes += 1
+    groups: dict[tuple[str, int | None], list[int]] = {}
+    for j, y in enumerate(accepted):
+        kind_j = y["kind"]
+        if kind_j in main_unit and y["number"] is not None and y.get("unit") == main_unit[kind_j]:
+            groups.setdefault((kind_j, volume_index[j] if kind_j == "chapter" else None), []).append(j)
     for i, c in enumerate(accepted):
         if c["number"] is None: continue
-        def volume_of(j: int) -> int:
-            return sum(1 for y in accepted[:j] if y["kind"] == "volume")
-
-        here = volume_of(i) if c["kind"] == "chapter" else None
-
-        def same(j: int, scope: int | None = here) -> bool:
-            return scope is None or volume_of(j) == scope
-
-        this_kind: str = c["kind"]
-
-        def in_sequence(j: int, kind: str = this_kind) -> bool:
-            y = accepted[j]
-            return y["kind"] == kind and y["number"] is not None and y.get("unit") == main_unit[kind] and same(j)
-        prev = next((accepted[j] for j in range(i - 1, -1, -1) if in_sequence(j)), None)
-        nxt = next((accepted[j] for j in range(i + 1, len(accepted)) if in_sequence(j)), None)
         if c["line"] in overrides and overrides[c["line"]] in {"volume", "chapter"}:
             continue
+        group = groups.get((c["kind"], volume_index[i] if c["kind"] == "chapter" else None), [])
+        at = bisect_left(group, i)
+        prev = accepted[group[at - 1]] if at > 0 else None
+        after = at + 1 if at < len(group) and group[at] == i else at
+        nxt = accepted[group[after]] if after < len(group) else None
         if prev and nxt and c["number"] <= prev["number"] < nxt["number"]:
             c["accepted"] = False; c["reason"] = "编号回退后又接回原序列，视为正文引用"; rejected.append(c)
     accepted = [c for c in accepted if c.get("accepted")]
