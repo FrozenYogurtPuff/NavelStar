@@ -79,28 +79,33 @@ test("计划节点摘要里补一句、那一刻它已经被后端删掉：横�
   expect(removed.ok(), await removed.text()).toBe(true);
   await appendTo(page, body, words);
 
+  /*
+    下面关页之前那几句都是 `expect.soft`：**每一句都要能单独红**，前面一句红了不许挡住后面的（去掉修法那一刀要红在「导出不拦」「关页不问」，
+    横条那一句先红就停在那儿的话，那两句根本没走到）。最后关页那一句是硬的。
+  */
   const alert = page.getByRole("alert");
-  await expect(alert).toContainText(`计划树「${NODE}」已经不在书里了`);
-  await expect(alert.getByRole("button", { name: "重试保存" })).toHaveCount(0);
+  await expect.soft(alert).toContainText(`计划树「${NODE}」已经不在书里了`);
+  await expect.soft(alert.getByRole("button", { name: "重试保存" })).toHaveCount(0);
   const held = page.locator("[data-held-gone]");
-  await expect(held.locator("[data-held-text]")).toHaveText(`${node.body}${words}`);
-  await expect(held.getByRole("button", { name: "复制没存进去的字" })).toBeVisible();
+  await expect.soft(held.locator("[data-held-text]")).toHaveText(`${node.body}${words}`);
+  await expect.soft(held.getByRole("button", { name: "复制没存进去的字" })).toBeVisible();
   await shoot(page, "gone-banner-and-text.png");
 
   // 横条上「知道了」（焦点跟着离开摘要框）：合并器里没有它了，不再发、横条不回来（~~又发一次、又 404、横条又回来~~）。
   await alert.getByRole("button", { name: "知道了" }).click();
   await page.waitForLoadState("networkidle");
-  expect(patches).toHaveLength(1);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect.soft(patches, "失焦以后又发了一次").toHaveLength(1);
+  await expect.soft(page.getByRole("alert")).toHaveCount(0);
   // 字那一块作者点它自己的「知道了」才收。
-  await expect(held).toBeVisible();
+  await expect.soft(held).toBeVisible();
 
-  // 导出整书照常导出（~~「没有导出：有改动没保存成功。先把它保存好再导出……」~~）。
-  const downloading = page.waitForEvent("download");
+  // 导出整书照常导出（~~「没有导出：有改动没保存成功。先把它保存好再导出……」~~）。被拦就没有下载：等 15 秒记一笔，接着往下走到关页那一句。
+  const downloading = page.waitForEvent("download", { timeout: 15_000 }).catch(() => null);
   await page.getByRole("button", { name: "作品菜单" }).click();
   await page.getByRole("button", { name: "导出整书", exact: true }).click();
-  expect((await downloading).suggestedFilename()).toMatch(/\.txt$/);
-  await expect(page.getByText(/^没有导出：/)).toHaveCount(0);
+  const exported = await downloading;
+  expect.soft(exported?.suggestedFilename() ?? "导出被拦了，没有下载", "导出整书").toMatch(/\.txt$/);
+  await expect.soft(page.getByText(/^没有导出：/)).toHaveCount(0);
 
   // 关页不问（~~beforeunload 一直问~~）：问了的话这一页关不掉。
   let asked = false;
