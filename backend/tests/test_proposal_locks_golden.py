@@ -17,6 +17,7 @@ from backend.locks import (
     item_lock_message,
     lock_json,
     proposal_lock_message,
+    text_occurrence_locks,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +50,23 @@ def test_the_message_matches_the_shared_golden(case: dict[str, Any]) -> None:
     assert proposal_lock_message(work, case["kind"], case["target"], case["payload"]) == case["message"]
     item = {"kind": case["kind"], "target": case["target"], "payload": case["payload"]}
     assert item_lock_message(work, item) == case["message"]
+    # 锚点在章里不止一处的那几条：每一处锁没锁、各是哪一句（前端照它灰「就用这一处」）。别的用例没有这一格，后端交回 None（EXP-BATCH4 单 19 · P4）。
+    assert text_occurrence_locks(work, case["kind"], case["target"]) == case.get("occurrences")
+
+
+def test_the_ambiguous_anchor_cases_cover_both_outcomes_and_a_partly_locked_one() -> None:
+    """不止一处的那几条里：有整条挡的、有放行的，放行的里面有一部分锁着的（前端要灰的就是这一种）。"""
+    ambiguous = [case for case in CASES if case.get("occurrences") is not None]
+    assert any(case["message"] is not None for case in ambiguous)
+    assert any(case["message"] is None and any(one["message"] is not None for one in case["occurrences"]) for case in ambiguous)
+    for case in ambiguous:
+        rows = case["occurrences"]
+        assert len(rows) > 1
+        assert [one["index"] for one in rows] == list(range(len(rows)))
+        # 整条挡 ⇔ 每一处都锁着；挡的话那一句是第一处的。
+        assert (case["message"] is not None) == all(one["message"] is not None for one in rows)
+        if case["message"] is not None:
+            assert case["message"] == rows[0]["message"]
 
 
 def test_the_lock_tree_matches_the_shared_golden() -> None:
