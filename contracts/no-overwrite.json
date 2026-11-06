@@ -17,5 +17,18 @@
     "route": "POST /agent/threads/{thread_id}/decisions/{call_id}",
     "body": "{itemId, why, code}：code 可不带（null），带的话只认 needs_author。带 needs_author 时后端不看 why，回给模型的是 needsAuthor.why 那一句（why 照旧必填，填卡上那一句就行）。",
     "code": "needs_author"
+  },
+  "autoStep": {
+    "needsAuthor": {
+      "route": "POST /agent/threads/{thread_id}/auto-step",
+      "key": "needsAuthor",
+      "item": ["itemId", "why"],
+      "maxItems": 200,
+      "maxWhy": 500,
+      "optional": "可以不带（不给这一格或给 null）：老请求照旧，简报只有后端自己判的那几条。给空数组同不带。",
+      "when": "全自动替身问下一步之前，这一刻这条对话待处理的提议里，前端判成「要作者自己定」的那几条：替作者按的那只手会挡下、报 needs_author 的都算——原文已变（H1）、挪了会让在场区间颠倒（单 10）、会清掉作者填的值（单 11）。itemId 是条目 id，why 是卡上那一句（替身说给作者时说得出是哪一处）。",
+      "merge": "后端 auto_step.pending_proposals 并进去：只能加标、不能去标。后端自己判成要作者定的，这一格不带也照旧要作者定；这一格里有的，标成要作者定，简报那一条挂上那一行、带上 why。不在这条对话待处理清单里的 id 不认（不报错，当没有）；同一个 id 来几次只认第一次的 why。",
+      "notAGate": "这一格只让替身拍板之前知道、告诉作者；挡还是原来那几道（后端 adopt._writes、前端那只手）。漏了、过期了，替身拍了 adopt 也照样被挡，书不会被盖。"
+    }
   }
 }
