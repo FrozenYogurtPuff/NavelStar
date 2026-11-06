@@ -243,6 +243,12 @@ def test_context_list_tool_flattens_focus_arguments() -> None:
         strip_added_names(result)
         return result
 
+    # 回给模型的 now 是真的此刻（这里没给，是初始）、at 是读的那一刻（就是清单照着算的那一刻，同 build_context_list 的 now）：单子
+    # order-be-no-spoilers，~~读别的时刻时把那一刻报成此刻~~。这两格单独比，别的照旧逐格一样。
+    assert actual.pop("now") == {"id": "origin", "title": "初始", "order": 0}
+    at = actual.pop("at")
+    built_at = expected.pop("now")
+    assert (at["id"], at["title"]) == (built_at["id"], built_at["title"])
     assert without_entry_ids(actual) == without_entry_ids(expected)
 
 

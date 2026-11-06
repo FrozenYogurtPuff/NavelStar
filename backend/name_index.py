@@ -42,6 +42,7 @@ from pydantic import BaseModel, Field
 from . import organizer_store
 from .organizer import ChapterText, read_book
 from .storage import PackageError, _open_connection, closed_after, package_db_path
+from .story_position import StoryCut
 
 INSTRUCTIONS_PATH = Path(__file__).with_name("name_grouping_instructions.md")
 
@@ -342,8 +343,12 @@ def _place(place: Place) -> dict[str, Any]:
             "read_from": place.paragraph_no - 1, "read_to": place.paragraph_no}
 
 
-def lookup(names: NameView, name: str) -> dict[str, Any]:
-    """`lookup_name` 的回包。"""
+def lookup(names: NameView, name: str, cut: StoryCut | None = None) -> dict[str, Any]:
+    """`lookup_name` 的回包。
+
+    `cut`（此刻，`story_position.StoryCut`；单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I4）：`first` / `last` 和列出的出现只算到此刻为止（此刻之前、
+    含此刻所在那一章），`first` / `last` 按故事里的先后；此刻之后的章里的只说有几处（`later_count`），不列。~~`last` 是全书最后一次~~：说明写的是
+    「最近一次出现」。`count` / `chapter_count` 照旧是全书的。不给 `cut`（接口那一路）和之前一字不差。"""
     entity = names.entity_of(name)
     if entity is None:
         similar = names.similar(name)
@@ -351,21 +356,26 @@ def lookup(names: NameView, name: str) -> dict[str, Any]:
                 "message": f"名字表里没有「{name.strip()}」" + (f"；字面相近的有：{'、'.join(similar)}" if similar else ""),
                 "similar": similar, "usage_note": USAGE_NOTE}
     places = names.places.get(entity.id, [])
+    seen = places if cut is None else [place for place in places if cut.allows(place.chapter_id)]
+    story = seen if cut is None else sorted(seen, key=lambda place: (cut.nearness(place.chapter_id), place.paragraph_no))
     texts = {chapter.id: chapter.paragraphs for chapter in names.snapshot.book}
     result: dict[str, Any] = {
         "found": True, "query": name,
         "name": {"id": entity.id, "canonical": entity.canonical, "aliases": entity.aliases, "kind": entity.kind,
                  "has_card": entity.card_id is not None, "card_id": entity.card_id},
         "count": len(places), "chapter_count": len({place.chapter_id for place in places}),
-        "first": _place(places[0]) if places else None,
-        "last": _place(places[-1]) if places else None,
+        "first": _place(story[0]) if story else None,
+        "last": _place(story[-1]) if story else None,
         "occurrences": [{**_place(place), "excerpt": texts[place.chapter_id][place.paragraph_no - 1][:EXCERPT_LENGTH]}
-                        for place in places[:OCCURRENCE_LIMIT]],
-        "truncated": len(places) > OCCURRENCE_LIMIT,
+                        for place in seen[:OCCURRENCE_LIMIT]],
+        "truncated": len(seen) > OCCURRENCE_LIMIT,
         "usage_note": USAGE_NOTE,
     }
-    if len(places) > OCCURRENCE_LIMIT:
-        result["truncation_note"] = f"一共 {len(places)} 处，这里按书序给前 {OCCURRENCE_LIMIT} 处；最近一次在 last。"
+    if len(seen) > OCCURRENCE_LIMIT:
+        result["truncation_note"] = f"一共 {len(seen)} 处，这里按书序给前 {OCCURRENCE_LIMIT} 处；最近一次在 last。"
+    if cut is not None and len(seen) < len(places):
+        result["later_count"] = len(places) - len(seen)
+        result["later_note"] = (f"此刻之后的章里还有 {len(places) - len(seen)} 处，没列；first / last 和这里列的只算到此刻为止（此刻之后的事还没发生）。")
     if not places:
         result["occurrence_note"] = "正文里按字面没找到它（一个字的叫法不算）。"
     if entity.card_id is None and len(places) >= NO_CARD_HINT_MIN:

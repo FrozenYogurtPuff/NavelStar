@@ -44,6 +44,7 @@ from .agent_tools import (
     chapter_add_title,
     head_matches,
     mark_paragraph,
+    numbered_text,
     propose_chapter_add,
     propose_text_change,
     text_address,
@@ -63,6 +64,7 @@ from .run_errors import (
     run_error_code,
 )
 from .skills import read_skill
+from .story_position import StoryClock, StoryCut
 from .style_examples import find_style_examples
 
 _LOG = logging.getLogger("uvicorn.error")
@@ -879,7 +881,10 @@ def around_text(handoff: Handoff, book: Mapping[str, Any], merged: Mapping[str, 
         rest = int(handoff.to_paragraph or cut + 1)
         replaced = paragraphs[cut:rest]
     marker = f"{handoff.chapter_id} · " if handoff.chapter_id else ""
-    if text == str(book_chapter.get("text", "")) and text.strip() and text in context_text and marker and marker in context_text:
+    # 开场清单里的正文每段行首带段号（`[N] `，前端 `numberedText`，10-27 起）：拿带段号的那一份去找（`numbered_text`，同前端对拍 golden 的
+    # `numberedCase`）。~~拿原文直接找~~：多段的章永远对不上，整章已经在开场里照样又附一遍（单子 order-be-request-shape，EXP-BATCH4 单 17 · I8）。
+    if (text == str(book_chapter.get("text", "")) and text.strip() and numbered_text(text, 1) in context_text
+            and marker and marker in context_text):
         return f"写的这一章就是开场清单里的当前章 {_chapter_name(chapter)}，以开场清单那一份为准，这里不重复附。{where_text(handoff, book)}。"
     start = _tail(paragraphs[:cut], AROUND_BEFORE_PARAGRAPHS, AROUND_BEFORE_CHARS)
     end = rest + _head(paragraphs[rest:], AROUND_AFTER_PARAGRAPHS, AROUND_AFTER_CHARS)
@@ -934,11 +939,12 @@ def refs_text(handoff: Handoff, merged: Mapping[str, Any]) -> str | None:
     return "\n\n".join(blocks) or None
 
 
-def style_text(package: str, characters: Sequence[str]) -> str | None:
-    """说话的样子：`characters` 里的人各找他以前的对白（`find_style_examples`），轮着取，一共最多 `STYLE_EXAMPLES_LIMIT` 条。找不到的人不带。"""
+def style_text(package: str, characters: Sequence[str], cut: StoryCut | None = None) -> str | None:
+    """说话的样子：`characters` 里的人各找他以前的对白（`find_style_examples`），轮着取，一共最多 `STYLE_EXAMPLES_LIMIT` 条。找不到的人不带。
+    `cut`：交接单写的那个位置（`style_cut`），只从它之前的章里取、近的在前（单子 order-be-no-spoilers）。"""
     found: list[tuple[str, list[Mapping[str, Any]]]] = []
     for name in dict.fromkeys(one.strip() for one in characters if one.strip()):
-        result = find_style_examples(package, name=name, kind="dialogue", limit=STYLE_EXAMPLES_LIMIT)
+        result = find_style_examples(package, name=name, kind="dialogue", limit=STYLE_EXAMPLES_LIMIT, cut=cut)
         hits = [hit for hit in result.get("hits") or [] if isinstance(hit, Mapping)] if "error" not in result else []
         if hits:
             found.append((name, hits))
@@ -950,6 +956,17 @@ def style_text(package: str, characters: Sequence[str]) -> str | None:
                 picked.append(f"「{name}」第 {hit.get('chapter_number')} 章《{hit.get('chapter_title')}》第 {hit.get('paragraph_no')} 段一带：\n"
                               f"{hit.get('excerpt', '')}")
     return "\n\n".join(picked) or None
+
+
+def style_cut(handoff: Handoff, merged: Mapping[str, Any]) -> StoryCut:
+    """交接单写的那个位置（单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I4，作者 11-03 定「正文模型那一路按交接单写的位置算」）：改写、插段是写的那一章
+    （它的故事时间同此刻那一套推法、它在书里的位置）；新的一章是接在它后面的那一章再往后半格（`_previous_chapter`；排在全书最前面就一章都不取）。
+    `merged` 是书叠上这条对话里还没采纳的提议（同「写的位置前后」那一块），接在一章待定的新章后面也认得。"""
+    clock = StoryClock(merged)
+    if handoff.action == "new_chapter":
+        previous = _previous_chapter(merged, handoff)
+        return clock.cut_at_chapter(None if previous is None else str(previous.get("id")), after=True)
+    return clock.cut_at_chapter(handoff.chapter_id)
 
 
 def author_words_text(words: Sequence[Mapping[str, Any]]) -> str | None:
@@ -973,21 +990,75 @@ def pending_text(handoffs: Sequence[Mapping[str, Any]], book: Mapping[str, Any])
     return "\n".join(blocks)
 
 
+# 交接单写的那一处不是作者点「开始撰写」时所在的那一章、照那一处现算的清单（`target_opening`）头上那一行。
+TARGET_OPENING_LEAD = "这一份是照交接单写的那一处（{chapter}）现算的上下文清单，不是作者点「开始撰写」时所在那一页的；守则另见【写正文的守则】。"
+
+
+def target_chapter(handoff: Handoff, book: Mapping[str, Any]) -> str | None:
+    """交接单写的那一章：改写、插段是写的那一章；新的一章是它接在后面的那一章（`_previous_chapter`；排在全书最前面就没有）。"""
+    if handoff.action != "new_chapter":
+        return None if handoff.chapter_id is None else str(handoff.chapter_id)
+    previous = _previous_chapter(book, handoff)
+    return None if previous is None else str(previous.get("id"))
+
+
+def target_opening(handoff: Handoff, book: Mapping[str, Any], context_text: str, focus: Mapping[str, Any] | None,
+                   context_included: Mapping[str, bool] | None = None) -> str:
+    """交接包里【这一轮的开场清单】那一块（单子 order-be-request-shape，EXP-BATCH4 单 17 · I6）：照交接单写的那一处。
+
+    - 作者就在写的那一章（批准那一轮的焦点是那一章；新的一章是它接在后面的那一章）点的「开始撰写」：前端发来的那一份就是那一处的（作者勾过、
+      加过的都在），原样用。
+    - 在别处点的（对话可以跨章，卡片在哪一章都点得到）：~~照样用发送那一刻的清单~~——在第 8 章点批准写第 3 章，第 8 章此刻的卡和正文进了写
+      第 3 章的那一份。照写的那一处现算一份（`context_list.build_context_list`，和前端对拍的那一份，焦点是那一章、时刻是那一章的故事时间——
+      同此刻那一套推法），拼成字（`render_context_list`，同前端），头上一行说清是怎么来的。**守则那一段不放**：交接包里另有【写正文的守则】，
+      勾没勾照批准那一轮作者勾的（单 16），不在这里另算一份。作者手动加的、只有前端才拼的那几块（选区邻近、节拍进度、此刻在场的人）这一份里没有。
+      **作者这一轮取消勾的照样不给**（BINT，CONTROL 11-06）：`context_included` 是批准那一轮前端发的 `contextIncluded`，现算的那一份里同 id 的条目
+      照它（`context_list.apply_ticks`）；~~现算的一律照后端自己算的~~——作者在第 8 章取消勾了一张卡、批准写第 3 章，那张卡又进了正文模型那一份。
+      作者那一份里没有的条目（只在写的那一处才有的）照后端算的。「关联正文」那一段不照它（`PAGE_TICKED_SECTIONS`）：那几章的勾是照作者那一章往前数
+      字数预算勾的，第 3 章自己在第 8 章那一份里可能正好「超出字数预算」。
+    - 没有焦点（直接调、测试）或者没有写的那一章（新的一章排在全书最前面）：原样用。"""
+    from .context_list import (
+        PAGE_TICKED_SECTIONS,
+        _current_story_time,
+        apply_ticks,
+        build_context_list,
+        render_context_list,
+    )
+
+    target = target_chapter(handoff, book)
+    if focus is None or target is None:
+        return context_text
+    if focus.get("kind") == "chapter" and str(focus.get("id")) == target:
+        return context_text
+    chapter = next((one for one in book.get("chapters") or [] if str(one.get("id")) == target), None)
+    if chapter is None:
+        return context_text
+    at = {"chapterId": target, "beatId": None}
+    listing = dict(build_context_list(book, {"at": at}, _current_story_time(book, at)["id"]))
+    listing = apply_ticks(listing, None, context_included, page_sections=PAGE_TICKED_SECTIONS)
+    listing["sections"] = [section for section in listing.get("sections", []) if section.get("id") != "rule"]
+    rendered = render_context_list(listing)
+    return f"{TARGET_OPENING_LEAD.format(chapter=_chapter_name(chapter).strip())}\n{rendered}" if rendered else ""
+
+
 def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mapping[str, Any], book: Mapping[str, Any],
-                  context_text: str, author_words: Sequence[Mapping[str, Any]],
-                  included_rule_ids: Collection[str] | None = None) -> Package:
+                  context_text: str, author_words: Sequence[Mapping[str, Any]], focus: Mapping[str, Any] | None = None,
+                  included_rule_ids: Collection[str] | None = None, context_included: Mapping[str, bool] | None = None) -> Package:
     """拼交接包（调研报告第三节那张表的先后，外加作者 10-26 改的交接笔记，排在交接单后面）。`work` 是这一轮的作品（守则读它），`book` 是
     现读的书（「写在哪」的章名照它说），前后文和要照应的前文叠上这条对话里还没采纳的提议现读（`_merged_work`；段号是叠完那一份的）。空着的块不带。
-    `context_text`、`included_rule_ids` 都是批准那一轮前端发的（开场清单原样、那一刻勾着的守则）：【写正文的守则】只放勾着的，和【这一轮的开场清单】
-    对得上（单子 order-be-unticked-rules）。"""
+    `context_text`、`focus`、`included_rule_ids`、`context_included` 都是批准那一轮前端发的（开场清单、那一轮的焦点、那一刻勾着的守则、守则以外每一条
+    勾没勾）：【这一轮的开场清单】照交接单写的那一处（`target_opening`：写的就是那一章原样用，别处现算、不带守则那一段、作者取消勾的照样不给，
+    单子 order-be-request-shape + BINT），【写正文的守则】只放勾着的（单子 order-be-unticked-rules）——守则只从这一块来，两块对得上。"""
     merged, _ = _merged_work(book, package, thread_id)
+    # 开场清单照交接单写的那一处（`target_opening`；`focus` 是批准那一轮的焦点，不给就照旧原样用；现算的那一份照 `context_included` 去掉作者取消勾的）。
+    opening = target_opening(handoff, book, context_text, focus, context_included)
     blocks = [Block(INSTRUCTIONS_LABEL, INSTRUCTIONS), *_skill_blocks()]
     optional: list[tuple[str, str | None]] = [
         (RULES_LABEL, text_rules(work.get("writingRules") or [], included_rule_ids)),
-        (OPENING_LABEL, context_text.strip() or None),
-        (AROUND_LABEL, around_text(handoff, book, merged, context_text)),
+        (OPENING_LABEL, opening.strip() or None),
+        (AROUND_LABEL, around_text(handoff, book, merged, opening)),
         (REFS_LABEL, refs_text(handoff, merged)),
-        (STYLE_LABEL, style_text(package, handoff.characters)),
+        (STYLE_LABEL, style_text(package, handoff.characters, style_cut(handoff, merged))),
         (FORM_LABEL, form_text(handoff, where_text(handoff, book))),
         (NOTES_LABEL, notes_text(handoff)),
         (AUTHOR_LABEL, author_words_text(author_words)),
