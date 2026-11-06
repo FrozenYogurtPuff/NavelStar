@@ -3215,3 +3215,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 作者定 B：扔掉以后顶栏回「已保存」；那一块字还在时关页问一次，「知道了」以后不问。正文 / 章纲 / 节拍现成的 `unlessRemoved` 兜底不动；连不上 / 忙照旧留着自动重试。
   - e2e keep-removed：soft 断言照缺省等、整条 300 秒（CONTROL：别单写短上限）。
   - 门槛 @a44c553 gate-4 PASS（ruff 0 / mypy 0·253 / pytest 4625 / verify 321·7885 / e2e 635）。刀 5/5。
+- **11-07 合入 `85bcc14`（单 3 AI 工具上限与提速；be b4623a2 + 三次 merge main，EXP-BATCH2 H6 / M5）**：作者 11-07「合」。只动后端，不改表，没有新屏幕字。
+  - H6：`read_card` 出场最多列 30 处、回 total、提示用 `search_manuscript` 搜其余（同 `lookup_name` 那一套，不加翻页参数）；去重用集合；first / latest 按全部算。
+  - M5：`read_context_list` 一次调用只建一次叙事先后（照前端 orderCache / carriedCache）；测试里数建了几次（要求 1 次）。
+  - 对拍：43 本书 36909 份清单逐字一样；出场 35730 种情形和老的前 30 条一样。
+  - 门槛 @85bcc14 gate-3 PASS（ruff 0 / mypy 0·254 / pytest 4629 / verify 321·7885 / e2e 635）。刀 4/4。
+  - 留（前端低）：stepDescription 出场那一行只画截下来的，看不出一共几处。
