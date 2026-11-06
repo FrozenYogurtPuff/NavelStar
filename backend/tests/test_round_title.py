@@ -19,6 +19,9 @@ from backend.tests.test_opening_inventory import _main, _model, _round
 def _round_opening(messages: list[dict[str, Any]]) -> list[str]:
     """这一轮那条 user 消息里「本轮开场」那一段，一行一项（不含开头那一句、不含作者原话）。"""
     said = str(messages[-1]["content"])
+    # 第 1 轮那一条前面是开场盘点（合成了一条，单子 order-be-request-shape I5）：从「本轮开场」起。
+    if said.startswith(settings_module.OPENING_LEAD):
+        said = said[said.index(f"\n\n{settings_module.ROUND_TEXT_LEAD}") + 2:]
     assert said.startswith(settings_module.ROUND_TEXT_LEAD), said
     opening = said[len(settings_module.ROUND_TEXT_LEAD):].split(f"\n\n{settings_module.AUTHOR_WORDS_LEAD}\n")[0]
     return opening.strip("\n").split("\n")

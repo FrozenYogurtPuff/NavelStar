@@ -177,6 +177,7 @@ from .rule_scopes import (
 )
 from .run_errors import EMPTY_REPLY, RUN_ERROR_SENTENCES, run_error_code
 from .settings import (
+    OPENING_LEAD,
     REASONING_EFFORTS,
     chat_selection,
     live_stream_sink,
@@ -2360,6 +2361,8 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     package = await asyncio.to_thread(
         writer_module.build_package, where["handoff"], package=deps.package, thread_id=deps.thread_id, work=deps.work,
         book=where["book"], context_text=deps.context_text, author_words=author_words,
+        # 开场清单照交接单写的那一处（单子 order-be-request-shape I6，`writer.target_opening`）：批准那一轮的焦点不是那一章就照那一处现算。
+        focus=deps.focus,
     )
     live_event = _live_usage_event_class()
 
@@ -3328,7 +3331,7 @@ def _focus_line(focus: dict[str, Any], work: dict[str, Any]) -> str:
 
 
 # 开场盘点那一条的开头。测试和 `collab` 都不认它——认的是 `thread.opening_text` 那一格；它只是让模型一眼看出这一条是谁说的。
-OPENING_LEAD = "开场盘点（系统附上的，不是作者的话）"
+# 开场盘点那一条的开头：定在 `settings.OPENING_LEAD`（OpenAI 兼容那条路上照它认出那一条、和作者第一轮那一条合成一条，`opening_with_first_words`），这里照用。
 
 
 def opening_inventory(work: dict[str, Any]) -> str:

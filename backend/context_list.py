@@ -370,3 +370,141 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
             moments=[max(prior,key=lambda x:_rank(work,x)) if prior else None,now_id]
         entries.append(_card_entry(work,card,kind,moments,now_id,'此刻正在改变' if len(moments)>1 else '此刻成立'))
     sections.append({'id':'setting','title':'关联设定与关系','hint':f'{len(entries)} 项','more':max(0,len(cards)-len(entries)),'entries':entries}); ms=sorted(_items(work,'materials'),key=lambda x:x.get('position',0)); ms.sort(key=lambda m:(-(_hits(corpus,m.get('title',''))+sum(_hits(corpus,p) for p in __import__('re').split(r'[、,，/／\s]+',m.get('useWhen','')) if len(p)>=2)),m.get('position',0))); ms=ms[:cap]; me=[{'id':f'material:{m["id"]}','section':'material','title':m['title'],'sendTitle':m['title'],'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':f'用于{m["useWhen"]}' if m.get('useWhen') else '','detail':{'kind':'material','materialId':m['id'],'useWhen':m.get('useWhen',''),'body':m.get('body','')}} for m in ms]; sections.append({'id':'material','title':'关联参考资料','hint':f'{len(me)} 项','more':max(0,len(_items(work,'materials'))-len(me)),'entries':me}); return {'now':{'id':now_id,'title':_time_title(work,now_id)},'focus':at,'sections':sections}
+
+
+# ---------------------------------------------------------------------------
+# 清单拼成送出去的那一串字（前端 `contextList.ts` 的 `renderContextList` / `renderEntry` / `joinBlocks` / `focusIds` 照搬；单子
+# order-be-request-shape，EXP-BATCH4 单 17 · I6）。前端那一份是作者面板上确认过、随这一轮发来的（`forwardedProps.contextText`）；这一份只给
+# 正文模型那一路用：交接单写的那一处不是作者点「开始撰写」时所在的那一章时，照写的那一处现算一份清单（`build_context_list`）再拼成字
+# （`writer.target_opening`）。抬头、条目的写法和前端一字不差，前端改了这里跟着改。
+# ---------------------------------------------------------------------------
+
+SEND_HEADINGS: dict[str, str] = {
+    'rule': '【写作守则 —— 全书通用，每一条都要照做】',
+    'selection': '【正在写的位置】',
+    'plan': '【这一段的安排 —— 是尚未写进正文的计划，不是已发生的正文】',
+    'text': '【正文】',
+    'setting': '【设定与关系】',
+    'material': '【参考资料】',
+    'note': '【笔记】',
+    'passage': '【选区邻近 —— 光标 / 选区所在那一段和前后几段的原文，按段给，接着往下写时要接得上】',
+    'beats': '【这一章的节拍进度 —— 写没写、写了多少】',
+    'cast': '【此刻在场的人 —— 按此刻这一刻算】',
+}
+NOT_YET_HEADING = '【以下尚未在正文中发生 —— 可以埋伏笔、可以让读者隐约察觉，但不得写成已经发生的事，也不得让角色知道】'
+ENDED_HEADING = '【以下已经不再成立 —— 是先前的样子，供对照，不要当作现状】'
+
+
+def _join_blocks(blocks: list[str]) -> str:
+    """两块里有一块不止一行就空一行，两条单行之间不空（前端 `joinBlocks`）。"""
+    text = ''
+    for index, block in enumerate(blocks):
+        if index == 0:
+            text = block
+            continue
+        gap = '\n\n' if '\n' in block or '\n' in blocks[index - 1] else '\n'
+        text = f'{text}{gap}{block}'
+    return text
+
+
+def _focus_ids(focus: Mapping[str, Any]) -> str:
+    return f"章 {focus.get('chapterId')}" if focus.get('beatId') is None else f"章 {focus.get('chapterId')} · 节拍 {focus.get('beatId')}"
+
+
+def _render_entry(entry: Mapping[str, Any], focus: Mapping[str, Any]) -> str:
+    """一条（前端 `renderEntry`）。"""
+    from .agent_tools import numbered_text
+    from .rule_scopes import rule_head, scope_label
+
+    lines: list[str] = []
+    detail = entry.get('detail', {})
+    kind = detail.get('kind')
+    send_title = str(entry.get('sendTitle', ''))
+    if kind == 'rule':
+        if detail.get('scope') is None:
+            lines.append(f"{detail.get('ruleId')} · {detail.get('text', '')}")
+        elif detail.get('brief'):
+            lines.append(f"{detail.get('ruleId')} · （只对{scope_label(detail['scope'])}，写到这一类内容时会附上全文）{rule_head(str(detail.get('text', '')))}")
+        else:
+            lines.append(f"{detail.get('ruleId')} · （只对{scope_label(detail['scope'])}）{detail.get('text', '')}")
+    elif kind == 'selection':
+        lines.append(_focus_ids(focus))
+        lines.append(str(detail.get('where', '')))
+        if str(detail.get('text', '')).strip():
+            lines.append(f"选区：{detail.get('text')}")
+    elif kind == 'plan':
+        fields = f"【{detail['fields']}】" if detail.get('fields') is not None else ''
+        lines.append(f"{detail.get('nodeId')} · {send_title}{fields}")
+        if str(detail.get('body', '')).strip():
+            lines.append(str(detail['body']))
+    elif kind == 'chapter':
+        mark = ''
+        if detail.get('current'):
+            if detail.get('beatTitle'):
+                mark = (f"（当前章，选区在 {focus.get('beatId')}「{detail['beatTitle']}」）" if focus.get('beatId')
+                        else f"（当前章，选区在「{detail['beatTitle']}」）")
+            else:
+                mark = '（当前章）'
+        lines.append(f"{detail.get('chapterId')} · {send_title}{mark}")
+        if str(detail.get('text', '')).strip():
+            lines.append(numbered_text(str(detail['text']), int(detail.get('firstParagraph', 1))))
+    elif kind == 'brief':
+        lines.append(send_title)
+        if str(detail.get('text', '')).strip():
+            lines.append(str(detail['text']))
+    elif kind == 'card':
+        versions = list(detail.get('versions', []))
+
+        def fields_of(version: Mapping[str, Any] | None) -> str:
+            return f"【{version['fields']}】" if version is not None and version.get('fields') is not None else ''
+
+        if not any(version.get('order', '') != '' for version in versions):
+            first = versions[0] if versions else None
+            lines.append(f"{detail.get('cardId')} · {send_title}{fields_of(first)} —— {(first or {}).get('text', '')}")
+        else:
+            lines.append(f"{detail.get('cardId')} · {send_title}")
+            lines.extend(f"  {version.get('order')}（{version.get('name')}）{fields_of(version)}—— {version.get('text')}" for version in versions)
+    elif kind == 'material':
+        lines.append(f"{detail.get('materialId')} · {send_title} —— {detail.get('body', '')}")
+    elif kind == 'outline':
+        owner = detail.get('volumeId') if detail.get('scope') == 'volume' else detail.get('chapterId')
+        lines.append(f"{owner} · {send_title} —— {detail.get('body', '')}")
+    elif kind == 'beat':
+        lines.append(_focus_ids({'chapterId': detail.get('chapterId'), 'beatId': detail.get('beatId')}))
+        lines.append(send_title)
+        if str(detail.get('text', '')).strip():
+            lines.append(str(detail['text']))
+    elif kind == 'line':
+        lines.append(f"{detail.get('lineId')} · {send_title}")
+        lines.extend(f"{node.get('id')} · {node.get('label')}" for node in detail.get('nodes', []))
+    elif kind in ('time', 'note'):
+        owner = detail.get('timeNodeId') if kind == 'time' else detail.get('noteId')
+        lines.append(f"{owner} · {send_title}")
+        if str(detail.get('body', '')).strip():
+            lines.append(str(detail['body']))
+    if str(entry.get('note', '')).strip():
+        lines.append(f"  作者说明：{entry['note']}")
+    return '\n'.join(lines)
+
+
+def render_context_list(listing: Mapping[str, Any]) -> str:
+    """清单送出去的那一串字（前端 `renderContextList`）：只收勾着、给得出的；设定那一段按此刻在不在场分三组，空的组不出抬头。"""
+    focus = listing.get('focus') or {}
+    blocks: list[str] = []
+    for section in listing.get('sections', []):
+        entries = [entry for entry in section.get('entries', []) if entry.get('included') and entry.get('available')]
+        if not entries:
+            continue
+        if section.get('id') != 'setting':
+            blocks.append(f"{SEND_HEADINGS.get(str(section.get('id')), '')}\n{_join_blocks([_render_entry(entry, focus) for entry in entries])}")
+            continue
+
+        def standing(entry: Mapping[str, Any]) -> str:
+            detail = entry.get('detail', {})
+            return str(detail.get('standing')) if detail.get('kind') == 'card' else 'active'
+
+        for heading, wanted in ((SEND_HEADINGS['setting'], 'active'), (NOT_YET_HEADING, 'not-yet'), (ENDED_HEADING, 'ended')):
+            group = [entry for entry in entries if standing(entry) == wanted]
+            if group:
+                blocks.append(f"{heading}\n{_join_blocks([_render_entry(entry, focus) for entry in group])}")
+    return '\n\n'.join(blocks)
