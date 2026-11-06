@@ -2911,6 +2911,8 @@ function CollabTab({
         onAiDecision={session.noteAiDecision}
         // 名单里的类 AI 在后端采纳成了：把新的书接进来（采纳搬到后端，4.2 第 3 步）。
         onAiAdopted={(_threadId, _callId, itemIds) => session.landAiAdoptions(itemIds)}
+        // 作者点了停止以后接一次书（单子 order-fe-auto-stop）：全自动停下、聊天停下等这一轮收完、重新挂上时停下的那一轮。
+        onLandAfterStop={session.landAfterStop}
         // 自动模式的替身这一步怎么拍板（作者 10-21）：同 AI 采纳那只没包的手、同一条队（`session.decideForAuto`）。
         onAutoDecisions={session.decideForAuto}
         /*

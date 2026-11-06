@@ -77,9 +77,15 @@ export type AutoDecision = {
 };
 /** 后端滤掉的那几条（不在清单里、锁着、全局锁定中、重复……），各带一句为什么。 */
 export type AutoDropped = { readonly itemId: string; readonly why: string };
+/**
+ * 作者点了停止的那一步（合同 `contracts/auto-stop.json` 的 `stoppedStep.nextKind`，单子 order-fe-auto-stop）：后端停下以后照这一种记一行、回包。
+ * 替身自己说停是 `stop`，不是这一种。
+ */
+export const AUTHOR_STOPPED = "author_stopped";
 export type AutoNext =
   | { readonly kind: "say"; readonly text: string; readonly chosenDirectionId: string | null }
-  | { readonly kind: "stop"; readonly reason: string };
+  | { readonly kind: "stop"; readonly reason: string }
+  | { readonly kind: typeof AUTHOR_STOPPED; readonly reason: string };
 /** 替身出错时后端记下的那一格（同 502 回包的三格）。 */
 export type AutoStepError = { readonly code: string | null; readonly message: string | null; readonly detail: string | null };
 
@@ -155,6 +161,7 @@ function parseDropped(value: unknown): AutoDropped[] {
 function parseNext(value: unknown): AutoNext | null {
   if (!isRecord(value)) return null;
   if (value.kind === "stop") return { kind: "stop", reason: typeof value.reason === "string" ? value.reason : "" };
+  if (value.kind === AUTHOR_STOPPED) return { kind: AUTHOR_STOPPED, reason: typeof value.reason === "string" ? value.reason : "" };
   if (value.kind === "say" && typeof value.text === "string" && value.text.trim() !== "") {
     return { kind: "say", text: value.text, chosenDirectionId: stringOrNull(value.chosenDirectionId) };
   }

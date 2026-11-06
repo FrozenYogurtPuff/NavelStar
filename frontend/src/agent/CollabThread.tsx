@@ -87,9 +87,12 @@ import {
 import type { RuleScope } from "../ruleScopes";
 import type { ForcedSkill } from "./forcedSkills";
 import type { RoundMeta } from "./roundUsage";
-import { adoptedByAi, waitingAdoptions } from "./aiDecisions";
+import { adoptedByAi, adoptedInStoppedRounds, waitingAdoptions } from "./aiDecisions";
+import { landStoppedRound, stopAutoRun } from "./autoStop";
+import type { StoppedLanding } from "../session";
 import { createHistoryVersion } from "../api/writes";
 import {
+  AUTHOR_STOPPED,
   AUTO_PLACEHOLDER,
   AUTO_RUNNING_TITLE,
   AUTO_SEND_BLOCKED,
@@ -374,6 +377,12 @@ export type CollabThreadProps = {
    */
   onAiAdopted?: (threadId: string, callId: string, itemIds: readonly string[]) => void;
   /**
+   * 作者点了停止以后接一次书（EXP-BATCH5 单 23 · R3，单子 order-fe-auto-stop；`autoStop.ts`）：全自动停下（stop 回了照 `adopted` 接、没回来也接）、聊天停下
+   * 等这一轮在后端收完（`settled`）、重新挂上时读回来的停下了的那几轮（`adoptedInStoppedRounds`）。听的那一头是 `session.landAfterStop`。**这一格卸了以后
+   * 照样叫**：会话还在，书要接上。不传 = 没人接（只挂这一格的那些测试）。
+   */
+  onLandAfterStop?: (adopted: readonly string[], how: StoppedLanding) => unknown;
+  /**
    * 自动模式的替身这一步怎么拍板（作者 10-21，`autoMode.ts`）：交给会话照那只没包的手去做（`session.decideForAuto`），交回结局。不传 = 没人做，
    * 替身拍的那几条都算没动（只单独挂这一格的那些测试）。
    */
@@ -569,6 +578,7 @@ function PinnedThread({
   onCollabActivity,
   onAiDecision,
   onAiAdopted,
+  onLandAfterStop,
   onAutoDecisions,
   onRoundEnd,
   onLatestRound,
@@ -618,8 +628,17 @@ function PinnedThread({
   onAiDecisionRef.current = onAiDecision;
   /** 已经报过的 AI 采纳结果（`onAiAdopted`）；`null` = 还没读过一次——头一次读到的那几次是历史，记下不报。 */
   const aiLanded = useRef<Set<string> | null>(null);
+  /** 同上那几次里的条目（连头一次读到的历史）：聊天停下以后等这一轮收完，后端说采纳了的里头这几条已经接过（`landStoppedRound`）。 */
+  const aiLandedItems = useRef(new Set<string>());
   const onAiAdoptedRef = useRef(onAiAdopted);
   onAiAdoptedRef.current = onAiAdopted;
+  const onLandAfterStopRef = useRef(onLandAfterStop);
+  onLandAfterStopRef.current = onLandAfterStop;
+  /** 停下以后接书那只手（`autoStop.ts`）：叫到的那一刻取最新那一份；这一格卸了也照样叫（会话还在）。 */
+  const landAfterStop = useCallback(
+    (adopted: readonly string[], how: StoppedLanding) => onLandAfterStopRef.current?.(adopted, how),
+    [],
+  );
   /** 这一格是哪条对话（`PinnedThread` 按它做 key，一个实例只有一条）；订阅回调里读它，不进那个 effect 的依赖。 */
   const threadIdRef = useRef(threadId);
   threadIdRef.current = threadId;
@@ -816,6 +835,17 @@ function PinnedThread({
     };
   }, [threadId]);
 
+  /*
+    重新挂上这条对话（单子 order-fe-auto-stop 第 2 条）：读回来的那几轮里停下了的（`ended: "stopped"`）、AI 采纳成了的，**不当历史**，接一次书。作者停在
+    `decide_proposals` 写书那一下、这一格那时候已经卸了，那一笔是停下以后才补记进这一轮的，书改了、这一头没接过（`adoptedInStoppedRounds`）。接过的
+    再接一次是空跑；只接书、不记成已采纳（那几条可能早就撤回了）。
+  */
+  useEffect(() => {
+    if (stored?.kind !== "ok") return;
+    const missed = adoptedInStoppedRounds(stored.rounds);
+    if (missed.length > 0) void landAfterStop(missed, { always: false, ahead: false });
+  }, [stored, landAfterStop]);
+
   /**
    * 探一次「这本书现在能不能说话」。
    *
@@ -870,10 +900,12 @@ function PinnedThread({
       const adopted = adoptedByAi(state.messages);
       if (aiLanded.current === null) {
         aiLanded.current = new Set(adopted.map((one) => one.callId));
+        for (const done of adopted) done.itemIds.forEach((itemId) => aiLandedItems.current.add(itemId));
       } else {
         for (const done of adopted) {
           if (aiLanded.current.has(done.callId)) continue;
           aiLanded.current.add(done.callId);
+          done.itemIds.forEach((itemId) => aiLandedItems.current.add(itemId));
           onAiAdoptedRef.current?.(threadIdRef.current, done.callId, done.itemIds);
         }
       }
@@ -1523,6 +1555,14 @@ function PinnedThread({
       setContextRevision((value) => value + 1);
     }
     void runtime.thread.cancelRun();
+    /*
+      等这一轮在后端收完再接书（单子 order-fe-auto-stop 第 2 条，`autoStop.ts`）：停在 `decide_proposals` 写书那一下，那一笔在线程里照样写完，结果没流到
+      这一头、`onAiAdopted` 不会来。按这一轮发出去时带的 AG-UI runId 问；还没拼请求（没有 runId）就是这一轮没到后端，没什么要等。
+    */
+    const runId = at >= 0 ? sentRunIds.current[at] : null;
+    if (runId !== null && runId !== undefined) {
+      void landStoppedRound(threadIdRef.current, runId, () => aiLandedItems.current, landAfterStop);
+    }
   };
 
   /*
@@ -1567,21 +1607,35 @@ function PinnedThread({
   const roundsRef = useRef<readonly Round[]>(rounds);
   roundsRef.current = rounds;
 
-  /** 停下：记为什么、开关回到关着、点不了的那几颗放开。替身那一次还在路上就掐掉。 */
-  const finishAuto = useCallback((end: AutoEnd) => {
+  /**
+   * 作者停下这一次全自动（单子 order-fe-auto-stop 第 1 条，`autoStop.ts`）：告诉后端（`auto-step/stop`，带这一次的 `runId`）、等它回包、一律接一次书。
+   * ~~只掐断在路上的那一次 `auto-step`~~：后端不会因为断开停下，替身那一次照跑完、照把名单里的删除写进书。
+   */
+  const stopOnBackend = useCallback(
+    (runId: string) => void stopAutoRun(threadIdRef.current, runId, landAfterStop),
+    [landAfterStop],
+  );
+
+  /**
+   * 停下：记为什么、开关回到关着、点不了的那几颗放开。替身那一次还在路上就掐掉；作者停的（`stopped`）另告诉后端（`stopOnBackend`）——后端自己说
+   * 已经停了的那一下（`backendKnows`，回包是 `author_stopped`）不用再说：那一步的回包到了，写进书的那几条照回包接过了。
+   */
+  const finishAuto = useCallback((end: AutoEnd, backendKnows = false) => {
     const run = autoRef.current;
     if (run === null) return;
     run.cancelled = true;
     run.abort?.abort();
     autoRef.current = null;
     setAutoRunning(false);
+    // 替身说停、到了最大步数、出错停下的那几种：后端那一步已经回完了，没有在跑的。
+    if (end.kind === "stopped" && !backendKnows) stopOnBackend(run.runId);
     if (!alive.current) return;
     setAutoActive(false);
     setAutoOn(false);
     setAutoEnd(end);
-  }, []);
+  }, [stopOnBackend]);
 
-  /** 这一格卸了（换了一条对话、关了页面）：圈子跟着停，不自己接着跑（单子第 6 条）。 */
+  /** 这一格卸了（换了一条对话、关了页面）：圈子跟着停，不自己接着跑（单子第 6 条）；同作者停下，也告诉后端（`stopOnBackend`）。 */
   useEffect(
     () => () => {
       const run = autoRef.current;
@@ -1590,8 +1644,9 @@ function PinnedThread({
       run.abort?.abort();
       autoRef.current = null;
       setAutoRunning(false);
+      stopOnBackend(run.runId);
     },
-    [],
+    [stopOnBackend],
   );
 
   /**
@@ -1639,6 +1694,11 @@ function PinnedThread({
     if (autoRef.current !== run || run.cancelled) return;
     if (reply.next.kind === "stop") {
       finishAuto({ kind: "done", reason: reply.next.reason, step, tally });
+      return;
+    }
+    // 后端说这一次已经被作者停下了（合同 `stoppedStep`：停下以后同一个 runId 又来问的那一下）：照作者停下收，不用再发 stop。
+    if (reply.next.kind === AUTHOR_STOPPED) {
+      finishAuto({ kind: "stopped" }, true);
       return;
     }
     // 再说话：这一步的结局先记上（气泡一画出来那一行就在），再发。

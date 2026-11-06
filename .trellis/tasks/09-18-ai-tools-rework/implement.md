@@ -3158,3 +3158,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - R2 外面改两处：`textChangePlaces`（现成 `diffText` 切成几处）+ `mapThroughChanges`，光标（`mapSelection`）和组字（`mergeTyping`）同一个换算。
   - 门槛：ea92a96 gate-1 PASS；合 main 后 3b8ffd0 gate-2 PASS（ruff 0 / mypy 0·232 / pytest 4475 / verify 305·7766 / e2e 603）。刀 4/4（k4 只红 vitest：e2e 组字那几条外面只改一处）。
   - 合后：5174 200，发的 PlainTextManuscript 里有 `markBlockGaps`。只动前端，8000 不用动。
+- **11-06 合入 `e89e8e9`（单 23：全自动模式点「停止」要停得住；be f36202f / 7a2b4a5 + fe 6f68601 + 两次 merge main，单子 order-be-auto-stop / order-fe-auto-stop，EXP-BATCH5 单 23 · R3）**：exp 审 355586f 第五轮，作者 11-05 批，11-06「都合」。adopt-b1 带来的回归。不改表。
+  - 后端：`POST /agent/threads/{id}/auto-step/stop {runId}`（等在跑的那一步收完再回 `{stopped, adopted}`，最多 60 秒）；`run_auto_step` 一进来 / 模型回来后 / 每写一条前（接 `adopt_items` 的 `still_open`）三处看停没停，模型那一次能取消就取消；停下的那一步 `next.kind = author_stopped`「点了停止」，没做的进 dropped「点了停止，这一条没做」。聊天停下：`GET …/runs/{run_id}/settled` 等这一轮连同线程里那一笔 `decide_proposals` 写完。和单 6 的 `_ClosingStreamingResponse` 合在 `finish()`（7a2b4a5）。
+  - 前端：停止发 stop、**一律接一次书**（堵「停在回包路上那一下」，`adopted` 只用来记采纳）；stop 没回来 2 秒后再问一次再兜底接；聊天停止回复后按 runId 问 settled 再接；重新挂上时「已停止」那几轮里 AI 采纳的也接；「应用」回包丢了接书。屏幕上没有新字。
+  - 门槛 @e89e8e9 PASS（ruff 0 / mypy 0·235 / pytest 4484 / verify 307·7784 / e2e 606）；前端刀 9/9（e89e8e9 重打，和 74ea4df 逐刀一样），后端刀 9/9 + 合后 K6/K7 重打。
+  - 合后：8000 WatchFiles 认到改动、worker 09:18:15 重起，OpenAPI 里有 `auto-step/stop`；/work、5174/api/work 200。
+  - 留（低）：换对话时那一轮的收场；撤回回包丢了；「应用」回包丢了以后卡上那句不刷新。

@@ -507,6 +507,108 @@ export async function requestAutoStep(
   return { kind: "ok", reply };
 }
 
+/*
+  停下以后让后端收手、告诉前端它写完了什么（EXP-BATCH5 单 23 · R3，单子 order-fe-auto-stop；合同 `contracts/auto-stop.json`，前端这一侧对拍在
+  `autoStop.contract.test.ts`）。前端掐断请求，后端不会因为断开停下（uvicorn 那一层只记一下断开、接口照跑完），所以要另发一次明说。
+*/
+
+/** 等后端答 stop 最多几秒（合同 `stop.waitSeconds`）：这一次有一步正在后端跑的，stop 等它收完再回，等满了照已经写进书的回。 */
+export const AUTO_STOP_WAIT_SECONDS = 60;
+/** 等这一轮在后端收完最多几秒（合同 `settled.waitSeconds`）：等满了回 `settled: false`。 */
+export const RUN_SETTLE_WAIT_SECONDS = 30;
+/** 后端那一头等满以后、回包走到这里之前再多给几秒；再不回就当没回来（换网、连接挂死）。 */
+const ANSWER_MARGIN_MS = 15_000;
+
+/** 全自动模式里点停止：`POST /agent/threads/{threadId}/auto-step/stop`（合同 `stop.path`）。 */
+export function autoStopUrl(threadId: string): string {
+  return `${agentThreadUrl(threadId)}/auto-step/stop`;
+}
+
+/** stop 的体（合同 `stop.body`）：这一次全自动的 id，同 `auto-step` 体里那一个。 */
+export function autoStopBody(runId: string): { runId: string } {
+  return { runId };
+}
+
+/** 聊天停下以后等这一轮收完：`GET /agent/threads/{threadId}/runs/{runId}/settled`（合同 `settled.path`），`runId` 是这一轮发出去时带的 AG-UI runId。 */
+export function runSettledUrl(threadId: string, runId: string): string {
+  return `${agentThreadUrl(threadId)}/runs/${encodeURIComponent(runId)}/settled`;
+}
+
+const isIdList = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === "string");
+
+/** stop 回包（合同 `stop.response`：`stopped` 恒为 `true`、`adopted` 是停下生效之前已经写进书的条目 id）；认不出是 `null`。 */
+export function parseAutoStopReply(body: unknown): { adopted: string[] } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { stopped, adopted } = body as Record<string, unknown>;
+  return stopped === true && isIdList(adopted) ? { adopted: [...adopted] } : null;
+}
+
+/** settled 回包（合同 `settled.response`：`runId`、`settled`、`adopted` 是这一轮 AI 采纳成了的条目 id）；认不出是 `null`。 */
+export function parseRunSettled(body: unknown): { runId: string; settled: boolean; adopted: string[] } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { runId, settled, adopted } = body as Record<string, unknown>;
+  return typeof runId === "string" && typeof settled === "boolean" && isIdList(adopted) ? { runId, settled, adopted: [...adopted] } : null;
+}
+
+/** 那两条的结局：认出回包了；没回来（连不上、换网、不是 2xx、等过了头、回包认不出），`detail` 是为什么（只进日志）。 */
+export type StopAnswer<T> = { kind: "ok"; value: T } | { kind: "failed"; detail: string };
+
+async function askWithin<T>(
+  url: string,
+  init: RequestInit,
+  waitMs: number,
+  parse: (body: unknown) => T | null,
+  baseFetch: typeof fetch,
+): Promise<StopAnswer<T>> {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), waitMs);
+  try {
+    const response = await baseFetch(url, { ...init, signal: timeout.signal });
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok) return { kind: "failed", detail: `${response.status} ${JSON.stringify(payload)}` };
+    const value = parse(payload);
+    return value === null ? { kind: "failed", detail: `回包认不出：${JSON.stringify(payload)}` } : { kind: "ok", value };
+  } catch (error) {
+    return { kind: "failed", detail: timeout.signal.aborted ? `等了 ${waitMs} 毫秒没回来` : error instanceof Error ? error.message : String(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 全自动模式里作者点了停止（合同 `stop`）：后端记下这一次停了；这一次有一步正在后端跑的，写完手上那一条就收手，stop 等它收完才回。交回停下生效之前
+ * 已经写进书的那几条。`keepalive`：关页面那一下（这一格跟着卸掉，`CollabThread` 卸载时也发它）也送得到，后端照样收手。
+ */
+export function requestAutoStop(threadId: string, runId: string, baseFetch: typeof fetch = fetch): Promise<StopAnswer<{ adopted: string[] }>> {
+  return askWithin(
+    autoStopUrl(threadId),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(autoStopBody(runId)),
+      keepalive: true,
+    },
+    AUTO_STOP_WAIT_SECONDS * 1000 + ANSWER_MARGIN_MS,
+    parseAutoStopReply,
+    baseFetch,
+  );
+}
+
+/** 聊天里点了「停止回复」以后，等这一轮在后端收完（合同 `settled`）：连同作者停下时还在线程里写书的那一笔 `decide_proposals`。 */
+export function waitRunSettled(
+  threadId: string,
+  runId: string,
+  baseFetch: typeof fetch = fetch,
+): Promise<StopAnswer<{ runId: string; settled: boolean; adopted: string[] }>> {
+  return askWithin(
+    runSettledUrl(threadId, runId),
+    { method: "GET", headers: { Accept: "application/json" } },
+    RUN_SETTLE_WAIT_SECONDS * 1000 + ANSWER_MARGIN_MS,
+    parseRunSettled,
+    baseFetch,
+  );
+}
+
 export const AGENT_THREADS_URL = `${API_BASE}/agent/threads`;
 
 /** 目录里的一条脉络。`focus` 是从服务端那个自由形状的 `focus` 里认出来的。 */
