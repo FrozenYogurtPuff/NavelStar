@@ -26,7 +26,7 @@ import {
 } from "./liveShadow";
 import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
-import { editorOffsetOf, editorPointAt, editorText, editorTextLength } from "./editorOffsets";
+import { editorLayoutStamp, editorOffsetOf, editorPointAt, editorText, editorTextLength } from "./editorOffsets";
 import { mapSelection, mergeTyping, plainText, textChangeSpan } from "./textChange";
 import {
   BACKGROUNDS,
@@ -1070,16 +1070,32 @@ function normalizeEditorText(root: HTMLElement): string {
  * （单子 order-fe-editor-r 第一条：刷新前后两段的间距要一样）。
  *
  * 跟着存下去的那串字判（同一把尺），每交一次字（`commitEditorText`）对一遍；和上一次一样就不碰，DOM 不动。
+ *
+ * **先把每个 `<div>` 的字头都问完，再一起改属性**（EXP-BATCH6 单 24 · R4）：~~问一个、改一个~~——改属性是一次 DOM 变动，`editorOffsets` 的那份
+ * layout 跟着作废，问下一个 `<div>` 时整章重建一遍（每个元素 `getComputedStyle`）；标几个就重建几遍，一次粘几百段空行隔开的字卡到改之前的三四倍。
+ * 一起问的时候 DOM 没动过，几百个问的都是同一份 layout；`data-tight` 只管段距、不改 `display`，先问后改得到的字头和问一个改一个一样。
+ *
+ * **DOM 从上一次对完到现在一点没动，就不再对一遍**（同单 24）：一次粘几百段，Chromium 把每一小步的 `input` 攒到整条命令做完才一起派——600 段空行
+ * 隔开的字是 1800 个，个个看到的都是已经铺满的那一份 DOM，~~每一个都把 1200 个 `<div>` 的字头问一遍~~（一次 0.4 ms，合起来比改之前取 `innerText`
+ * 那一套还多 0.3 s）。「一点没动」认 `editorLayoutStamp`：那份口径连属性一起听，谁改了哪个 `<div>` 的 `data-tight`、动了哪一处字，它都作废换新的。
  */
+const blockGapsMarkedAt = new WeakMap<HTMLElement, object>();
+
 function markBlockGaps(editor: HTMLElement, text: string): void {
-  let gapAt: Set<number> | null = null;
-  for (const child of editor.children) {
-    if (child.tagName !== "DIV") continue;
-    gapAt ??= new Set(paragraphGapOffsets(text));
-    const start = editorOffsetOf(editor, child, 0);
-    const tight = start === null || !gapAt.has(start - 1);
-    if (tight !== child.hasAttribute("data-tight")) child.toggleAttribute("data-tight", tight);
+  if (blockGapsMarkedAt.get(editor) === editorLayoutStamp(editor)) return;
+  const blocks = [...editor.children].filter((child) => child.tagName === "DIV");
+  if (blocks.length > 0) {
+    const gapAt = new Set(paragraphGapOffsets(text));
+    const tight = blocks.map((child) => {
+      const start = editorOffsetOf(editor, child, 0);
+      return start === null || !gapAt.has(start - 1);
+    });
+    blocks.forEach((child, index) => {
+      if (tight[index] !== child.hasAttribute("data-tight")) child.toggleAttribute("data-tight", tight[index]);
+    });
   }
+  // 改完属性那一下口径作废：记的是改完以后那一份，下一次交字时 DOM 没再动就直接回。
+  blockGapsMarkedAt.set(editor, editorLayoutStamp(editor));
 }
 
 /*
