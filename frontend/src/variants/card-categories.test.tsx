@@ -326,13 +326,27 @@ describe("设定卡分类 · 分类那一段", () => {
     expect(server.log.filter((one) => one.path.startsWith("/card-categories"))).toEqual([]);
   });
 
-  it("删除：确认「N 张卡会变成未分类」；确认了分类没了、那几张卡变成未分类", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  /**
+   * 删分类（EXP-BATCH3 单 11 · T9）：~~`window.confirm` 只说「N 张卡会变成未分类」~~——先问后端删了会怎样（`GET …/delete-impact`），再弹应用里那个框
+   * （同删有值的字段那一个），话照合同 `categoryDelete.confirm`；这两张人物卡上没填字段值，照旧那一句。取消一笔不发。有值的那一句在 e2e `field-drop.spec.ts`
+   * 和 `fieldDrop.contract.test.ts`。
+   */
+  it("删除：先问 delete-impact，框里说「N 张卡会变成未分类」；取消一笔不发；确认了分类没了、那几张卡变成未分类", async () => {
+    const confirm = vi.spyOn(window, "confirm");
     const { server } = open();
     fireEvent.click(segment("分类"));
     fireEvent.click(categoryRow("概念", "人物"));
     fireEvent.click(within(worldMain()).getByRole("button", { name: "删除这个分类" }));
-    expect(confirm.mock.calls[0][0]).toContain("2 张卡会变成未分类");
+    const asked = await screen.findByRole("alertdialog", { name: "删除分类" });
+    expect(asked).toHaveTextContent("删除分类「人物」？2 张卡会变成未分类。");
+    fireEvent.click(within(asked).getByRole("button", { name: "取消" }));
+    await settle();
+    // 假后端只记写：问 delete-impact 是读，取消以后一笔写都没发。
+    expect(server.log.filter((one) => one.path.startsWith("/card-categories"))).toEqual([]);
+    expect(server.names("concept")).toEqual(["人物", "势力", "物件", "地点"]);
+    fireEvent.click(within(worldMain()).getByRole("button", { name: "删除这个分类" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "删除分类" })).getByRole("button", { name: "删除" }));
+    expect(confirm).not.toHaveBeenCalled();
     await settle();
     expect(server.names("concept")).toEqual(["势力", "物件", "地点"]);
     expect(server.concept("k1")?.type).toBe("");

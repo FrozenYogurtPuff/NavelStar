@@ -3827,7 +3827,9 @@ describe("改故事线的设置（story_line.settings，第 47 类）· 判定",
     expect(templateTitle(mintPreset(FIELD_TEMPLATE_PRESETS[1], (() => { let n = 0; return () => `x${(n += 1)}`; })()))).toBe("期待账");
   });
 
-  it("换模板会清掉值：最后一行「采纳后 会清掉 N 个节点上的值：……」，数是提议那一刻算好的（base.impact）", () => {
+  // 这里不给 `settingsDropImpact`（现算那一格，EXP-BATCH4 P2），走的是缺了才照 `base.impact` 那一支；产品接线层一定给、照现在的书现算，
+  // 守在 `cardCategoryChanges.test`「现算」那一条和 `agent/change-apply.test`「换模板会清掉值」。
+  it("换模板会清掉值：最后一行「采纳后 会清掉 N 个节点上的值：……」；没给现算那一格（早先的夹具）才照提议那一刻的 base.impact", () => {
     const impact = {
       nodes: 3,
       fields: [{ id: "f-dir", name: "方向", nodes: 3 }],

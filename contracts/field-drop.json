@@ -1,0 +1,78 @@
+{
+  "why": "设定字段清值的几处规矩（EXP-BATCH3 单 11 · T8 / T9 + EXP-BATCH4 P2，作者 11-03 批；单子 order-be-fields，前端那一半另一单）。后端 test_field_drop_contract.py 拿代码真跑出来的东西比这里，前端那一半照这里认。",
+  "optionDrop": {
+    "rule": "删掉一个选项（作者在确认框上点了「一起清掉」、或采纳时带了 dropValues）：值里有这一项的那几行——多选去掉这一项还剩别的，照写剩下的；那一格因此空了：最初那一份那一行删掉（没填），某个时间点那一行写成这一格的空值。删掉整个字段：它的所有行删掉。",
+    "initialRow": "delete",
+    "timePointRow": "empty",
+    "emptyValue": {
+      "text": "",
+      "single": null,
+      "multi": []
+    },
+    "note": "同卡上写一格的规矩（cards._set_field_value）：时间点那一行写空 = 从这一刻起清掉，没有那一行 = 接着用前面的值。~~时间点那一行也删~~：删掉以后那一刻起读回更早的值（境界初始「金丹」、t5「元婴」，删掉「元婴」这个选项以后 t5 起读成「金丹」）。前端 fieldTemplates.ts 本地跟着清的那一份同这一条。"
+  },
+  "categoryDelete": {
+    "impact": {
+      "method": "get",
+      "path": "/card-categories/{category_id}/delete-impact",
+      "response": [
+        "cards",
+        "valueCards",
+        "valueCells",
+        "fields"
+      ],
+      "field": [
+        "id",
+        "name",
+        "cards"
+      ],
+      "note": "只算，不写。cards 是会变成未分类的卡（现在用着这个分类的）；valueCards 是其中卡上填着这个分类字段值的张数（各时间点的历史一起算）；valueCells 是一共几格（一张卡一个字段算一格）；fields 逐个列有值的字段、各几张，没有值是 []。只数现在用着这个分类的卡：早先换走了分类、值还藏着的卡不算。"
+    },
+    "confirm": {
+      "withValues": "删除分类「{name}」？{cards} 张卡会变成未分类，其中 {valueCards} 张卡上的 {valueCells} 格字段值会一起清掉：{fields}。",
+      "fieldPart": "「{name}」{cards} 张",
+      "fieldJoin": "、",
+      "withoutValues": "删除分类「{name}」？{cards} 张卡会变成未分类。",
+      "withoutCards": "删除分类「{name}」？",
+      "note": "valueCells 为 0 用 withoutValues（cards 也为 0 用 withoutCards，同现在那一句），数都照这一路回的。~~只说「N 张卡会变成未分类」~~：删了以后卡上的值还挂在旧字段下，界面、AI 都够不着，同名重建再挪回去也是空的。值本身不删（撤回 AI 删分类那一条照原 id 建回来，值还是它自己的）。"
+    }
+  },
+  "settingsImpact": {
+    "kinds": {
+      "card_category.settings": {
+        "method": "post",
+        "path": "/card-categories/{category_id}/fields-impact",
+        "count": "cards"
+      },
+      "story_line.settings": {
+        "method": "post",
+        "path": "/story-lines/{line_id}/fields-impact",
+        "count": "nodes"
+      }
+    },
+    "body": "{\"fields\": 这一条提议的 payload.fields}",
+    "note": "卡上「采纳后会清掉 N … 上的值」那一句按现在的书现算：拿这一条提议的 payload.fields 调这一路（只算不写），回的就是采纳那一刻后端判 409 用的同一个函数算的数（提议时记进 base.impact 的也是它）。~~读 base.impact~~（提议那一刻冻住的：作者之后又填了值，卡上照样不提醒）。字段表已经不合规矩（作者后来换了字段类型之类）这一路 422，采纳也会 422。"
+  },
+  "adoption": {
+    "rule": "采纳 card_category.settings / story_line.settings 里改字段表、节点模板的那一条：前端不再自动带 dropValues: true。会清掉值就 409 field_values_would_drop（带 impact，同上面那一路的数、书一个字没动），作者在确认框上点「一起清掉」再带 dropValues: true 重发；同作者自己在设置里改字段表那一套。",
+    "refusal": {
+      "status": 409,
+      "error": "field_values_would_drop",
+      "fields": [
+        "error",
+        "detail",
+        "impact"
+      ]
+    },
+    "confirmField": "dropValues"
+  },
+  "aiHand": {
+    "kinds": [
+      "card_category.settings",
+      "story_line.settings"
+    ],
+    "rule": "AI（decide_proposals）和全自动替身替作者按「应用」：一律不带 dropValues；收到 409 field_values_would_drop 就照 H1 报没成，code 是 needs_author（路由、格子同 contracts/no-overwrite.json 的 miss）。回给模型的那一句后端照现在的书再算：采纳会清掉作者填的值是 why，不会（那只手是因为原文已变才报的）照旧 needsAuthor.why。这两类不归后端采纳（不在 contracts/adopt-on-backend.json 的 kinds 里），写那一下走的就是 PATCH /card-categories/{id}、PATCH /story-lines/{id}，那里的 409 谁按都拦得住。",
+    "why": "采纳这一条会清掉作者在{count}上填过的值（{detail}），要作者自己确认；这一条没有写进作品，留给作者",
+    "whyNote": "{count} 是「 2 张卡」/「 3 个节点」（前面带一个空格）；{detail} 逐格：分类是「「境界」2 张、「阵营」的选项「正派」1 张」，节点是「「方向」3 个节点、「作用」的选项「爽点」1 个节点」。"
+  }
+}

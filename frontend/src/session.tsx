@@ -105,8 +105,12 @@ import {
   type MaterialPatch,
   type WritingRulePatch,
   type WriteResult,
+  type WriteFailure,
   createCardCategory as createCardCategoryWrite,
   patchCardCategory,
+  patchCardCategoryFields,
+  patchStoryLineFields as patchStoryLineFieldsWrite,
+  FIELD_VALUES_WOULD_DROP,
   deleteCardCategory as deleteCardCategoryWrite,
   putCardCategoryOrder,
   reportAiDecisionMiss,
@@ -1303,7 +1307,15 @@ export type Session = {
    * 「一起清掉」才带 `dropValues: true` 发；不带又有值要清，后端回 409，这一笔不落。确认了：本地节点上的值照同一条规矩跟着清
    * （`droppedNodeValues`，全书的节点都算——字段 id 全书唯一）。字段表不合规矩（`templateProblem`）、改了类型，在这一侧就挡下。
    */
-  setStoryLineFields: (lineId: string, fields: FieldDef[], options?: { dropValues?: boolean }) => WriteRefusal | undefined;
+  /*
+   * `askDrop`（EXP-BATCH4 P2，采纳 AI「改故事线的设置」、作者在按的那一路）：不带 `dropValues` 发，后端 409 会清掉节点上的值就拿回包的数问它，确认了再带上
+   * 重发、取消就回滚不挂横条。~~采纳那一路照提议卡上那一句自己带 `dropValues`~~：那一句是提议那一刻的数，作者之后填的值谁都没问就清掉了。
+   */
+  setStoryLineFields: (
+    lineId: string,
+    fields: FieldDef[],
+    options?: { dropValues?: boolean; askDrop?: (impact: StoryLineFieldsImpact) => Promise<boolean> },
+  ) => WriteRefusal | undefined;
   checkStoryLineFields: (lineId: string, fields: FieldDef[]) => Promise<Fetched<StoryLineFieldsImpact>>;
   reorderStoryLines: (orderedIds: readonly string[]) => void;
   addVolume: (spec: { id: string; position: number; title: string; outline: string }) => void;
@@ -1604,7 +1616,15 @@ export type Session = {
    * 作者点了「一起清掉」才带 `dropValues: true` 发；不带又有值要清，后端回 409，这一笔不落。确认了：本地卡上的值照同一条规矩跟着清
    * （`droppedFieldValues`）。字段表不合规矩（`templateProblem`）在这一侧就挡下，交回为什么、不发。
    */
-  setCardCategoryFields: (id: string, fields: FieldDef[], options?: { dropValues?: boolean }) => WriteRefusal | undefined;
+  /*
+   * `askDrop`（EXP-BATCH4 P2，采纳 AI「改分类的设置」、作者在按的那一路）：不带 `dropValues` 发，后端 409 会清掉卡上的值就拿回包的数问它，确认了再带上
+   * 重发、取消就回滚不挂横条（同 `setStoryLineFields`）。
+   */
+  setCardCategoryFields: (
+    id: string,
+    fields: FieldDef[],
+    options?: { dropValues?: boolean; askDrop?: (impact: CardCategoryFieldsImpact) => Promise<boolean> },
+  ) => WriteRefusal | undefined;
   checkCardCategoryFields: (id: string, fields: FieldDef[]) => Promise<Fetched<CardCategoryFieldsImpact>>;
   /** 交回 `WriteRefusal`（D）：那个分类已经不在了，一笔不写（采纳「分类删除」要知道）。 */
   deleteCardCategory: (id: string) => WriteRefusal | undefined;
@@ -4504,7 +4524,14 @@ function SessionState({
    * 落定之后整份读回来（失败了，屏幕上乐观改过的那一份由读回来的盖掉）。读在 `settled` 里发：四种收场都走那一处（失败回滚时排在后面的
    * 那几笔压根不发，`send` 里那一句就轮不到它们），先把「还有几笔没落定」减掉再读（`categoryUnsettledRef`）。
    */
-  const categoryWrite = (send: () => Promise<WriteResult>, confirm: (held: CardState) => CardState, subject: string, action: WriteAction) => {
+  const categoryWrite = (
+    send: () => Promise<WriteResult>,
+    confirm: (held: CardState) => CardState,
+    subject: string,
+    action: WriteAction,
+    /** 这一种失败调用方自己向作者交代过（`SlotWriteJob.answered`，作者在「一起清掉」那个框上点了取消）：照样回滚，不挂横条。 */
+    answered?: (failure: WriteFailure) => boolean,
+  ) => {
     categoryUnsettledRef.current += 1;
     cards.write({
       send,
@@ -4514,6 +4541,7 @@ function SessionState({
         categoryUnsettledRef.current -= 1;
         refreshCardCategories();
       },
+      ...(answered === undefined ? {} : { answered }),
     });
   };
 
@@ -4639,7 +4667,11 @@ function SessionState({
 
   const checkCardCategoryFields = (id: string, fields: FieldDef[]) => fetchCardCategoryFieldsImpact(id, normalizeTemplate(fields));
 
-  const setCardCategoryFields = (id: string, fields: FieldDef[], options?: { dropValues?: boolean }): WriteRefusal | undefined => {
+  const setCardCategoryFields = (
+    id: string,
+    fields: FieldDef[],
+    options?: { dropValues?: boolean; askDrop?: (impact: CardCategoryFieldsImpact) => Promise<boolean> },
+  ): WriteRefusal | undefined => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
     if (category === undefined) return refuse("这个分类已经不在了。");
     const problem = templateProblem(fields);
@@ -4650,19 +4682,38 @@ function SessionState({
     if (next.some((field) => before.some((old) => old.id === field.id && old.type !== field.type))) {
       return refuse("字段的类型不能直接改：删掉这个字段再加一个新的。");
     }
-    const dropValues = options?.dropValues === true;
-    queue.flush();
-    setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, fields: next } : one)));
-    if (dropValues) {
+    const askDrop = options?.askDrop;
+    /** 这一笔带不带「一起清掉」：调用方确认过了一开始就带；`askDrop` 那一路后端 409、作者在框上点了「一起清掉」以后才带。 */
+    let dropping = options?.dropValues === true;
+    const dropLocally = () => {
       const now = withDroppedValues({ concepts: conceptsRef.current, relations: relationsRef.current }, category.kind, before, next);
       setConcepts(now.concepts);
       setRelations(now.relations);
-    }
+    };
+    queue.flush();
+    setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, fields: next } : one)));
+    if (dropping) dropLocally();
     categoryWrite(
-      () => patchCardCategory(id, dropValues ? { fields: next, dropValues: true } : { fields: next }),
-      (held) => (dropValues ? withDroppedValues(held, category.kind, before, next) : held),
+      async () => {
+        let result = await patchCardCategoryFields(id, dropping ? { fields: next, dropValues: true } : { fields: next });
+        /*
+          采纳 AI「改分类的设置」那一路（EXP-BATCH4 P2，合同 `contracts/field-drop.json` 的 `adoption`）：~~照提议卡上那一句自己带 `dropValues: true`~~——
+          那一句是提议那一刻算的，作者之后填的值照样被清掉、谁都没问。现在不带发，后端说会清掉值（409 `field_values_would_drop`，书一个字没动）就照回包的数
+          问作者（同作者自己在分类编辑里删有值的字段那一个框）：确认了本地卡上的值照同一条规矩清、带上再发一次；取消就照样回滚、不挂横条（`answered`），
+          一格不清。这一趟写挂在链上等作者回话——框是整屏的，作者这时候打不了别的字（同挪时间点 `askAgain`）。
+        */
+        if (!result.ok && "impact" in result && askDrop !== undefined) {
+          if (!(await askDrop(result.impact))) return result;
+          dropping = true;
+          dropLocally();
+          result = await patchCardCategoryFields(id, { fields: next, dropValues: true });
+        }
+        return result;
+      },
+      (held) => (dropping ? withDroppedValues(held, category.kind, before, next) : held),
       category.name,
       "update",
+      askDrop === undefined ? undefined : (failure) => failure.kind === FIELD_VALUES_WOULD_DROP,
     );
     return undefined;
   };
@@ -6168,7 +6219,7 @@ function SessionState({
   const setStoryLineFields = (
     targetLineId: string,
     fields: FieldDef[],
-    options?: { dropValues?: boolean },
+    options?: { dropValues?: boolean; askDrop?: (impact: StoryLineFieldsImpact) => Promise<boolean> },
   ): WriteRefusal | undefined => {
     const line = storyLinesRef.current.find((one) => one.id === targetLineId);
     if (line === undefined) return refuse("这条故事线已经不在了");
@@ -6187,6 +6238,33 @@ function SessionState({
     const send = () =>
       updateStoryLineWrite(targetLineId, dropValues ? { fields: next, dropValues: true } : { fields: next });
     const describe = { scope: "故事线", subject: line.title, action: "update" } as const;
+    const askDrop = options?.askDrop;
+    if (!dropValues && askDrop !== undefined) {
+      /*
+        采纳 AI「改故事线的设置」那一路（EXP-BATCH4 P2，同 `setCardCategoryFields` 那一段）：不带 `dropValues` 发，后端 409 会清掉节点上的值就照回包的数
+        问作者；确认了本地节点上的值照同一条规矩清、带上再发一次，取消就照样回滚、不挂横条。会动到两个槽（模板、节点上的值），同下面那一路走 `queue.write`。
+      */
+      let dropping = false;
+      queue.write({
+        send: async () => {
+          let result = await patchStoryLineFieldsWrite(targetLineId, { fields: next });
+          if (!result.ok && "impact" in result) {
+            if (!(await askDrop(result.impact))) return result;
+            dropping = true;
+            setPlanNodes(withDroppedNodeValues(nodesRef.current, before, next));
+            result = await patchStoryLineFieldsWrite(targetLineId, { fields: next, dropValues: true });
+          }
+          return result;
+        },
+        confirm: () => {
+          storyLineSlot.amend((held) => held.map((one) => (one.id === targetLineId ? { ...one, fields: next } : one)));
+          if (dropping) planSlot.amend((held) => withDroppedNodeValues(held, before, next).map(copyPlanNode));
+        },
+        answered: (failure) => failure.kind === FIELD_VALUES_WOULD_DROP,
+        describe,
+      });
+      return undefined;
+    }
     if (!dropValues) {
       storyLineSlot.write({
         send,

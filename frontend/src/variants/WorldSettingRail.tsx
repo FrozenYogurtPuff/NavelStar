@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { CardCategoryFieldsImpact } from "../api/writes";
+import { fetchCardCategoryDeleteImpact, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
 import { setAppearance, useWorldNowOnly } from "../appearance";
 import { liveCategoryAddOf, liveCategoryChanges, type LiveCategoryAdd, type LiveCategoryChange } from "../cardCategoryLive";
 import { DIFF_SIDE, markClass } from "../diff";
@@ -904,12 +904,23 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
     });
   };
 
+  /**
+   * 删分类（EXP-BATCH3 单 11 · T9）：先问后端删了会怎样（`GET …/delete-impact`：几张卡变成未分类、其中几张卡上的几格字段值会一起清掉——各时间点的历史
+   * 一起算，前端看不全），再弹框问作者（`categoryDeleteMessage`，同删有值的字段那一个框）。~~`window.confirm` 只说「N 张卡会变成未分类」~~：删了以后卡上的值
+   * 还挂在旧字段下，界面、AI 都够不着，同名重建再挪回去也是空的；原生框也等不了这一问。没问到就不删、旁边说一句。
+   */
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleteNote, setDeleteNote] = useState<string | null>(null);
   const remove = () => {
     if (locked) return;
-    const also = count > 0 ? `${count} 张卡会变成未分类。` : "";
-    if (!window.confirm(`删除分类「${category.name}」？${also}`)) return;
-    session.deleteCardCategory(category.id);
-    session.setCardCategoryId(null);
+    setDeleteNote(null);
+    void fetchCardCategoryDeleteImpact(category.id).then((answer) => {
+      if (!answer.ok) {
+        setDeleteNote("没问到删掉这个分类会清掉几格值，先没删。");
+        return;
+      }
+      setDeleting(categoryDeleteMessage(category.name, answer.value));
+    });
   };
 
   const openCard = (id: string) => {
@@ -1115,6 +1126,24 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
         >
           删除这个分类
         </button>
+        {deleteNote !== null && (
+          <p role="status" className="mt-2 text-[12px] leading-5 text-[#a66060]">
+            {deleteNote}
+          </p>
+        )}
+        {deleting !== null && (
+          <ConfirmDeleteDialog
+            title="删除分类"
+            message={deleting}
+            onCancel={() => setDeleting(null)}
+            onConfirm={() => {
+              setDeleting(null);
+              if (locked) return;
+              session.deleteCardCategory(category.id);
+              session.setCardCategoryId(null);
+            }}
+          />
+        )}
       </div>
     </div>
   );
@@ -1155,6 +1184,20 @@ export function fieldDropMessage(impact: CardCategoryFieldsImpact): string {
     ...impact.options.map((one) => `「${one.fieldName}」的选项「${one.label}」${one.cards} 张`),
   ];
   return `${impact.cards} 张卡上有这一格的值，删掉会一起清掉${parts.length > 0 ? `：${parts.join("、")}` : ""}。`;
+}
+
+/**
+ * 删分类那一问（EXP-BATCH3 单 11 · T9，合同 `contracts/field-drop.json` 的 `categoryDelete.confirm` 那三句；数都照 `GET …/delete-impact` 回的）：卡上填着
+ * 这个分类的字段值（`valueCells > 0`），说清几张卡的几格会一起清掉、逐个字段；没有值照旧那一句；一张卡都没用它就只问删不删。
+ * ~~只说「N 张卡会变成未分类」~~：删了以后卡上的值还挂在旧字段下，界面、AI 都够不着，同名重建再挪回去也是空的。
+ */
+export function categoryDeleteMessage(name: string, impact: CardCategoryDeleteImpact): string {
+  if (impact.valueCells > 0) {
+    const fields = impact.fields.map((one) => `「${one.name}」${one.cards} 张`).join("、");
+    return `删除分类「${name}」？${impact.cards} 张卡会变成未分类，其中 ${impact.valueCards} 张卡上的 ${impact.valueCells} 格字段值会一起清掉：${fields}。`;
+  }
+  if (impact.cards > 0) return `删除分类「${name}」？${impact.cards} 张卡会变成未分类。`;
+  return `删除分类「${name}」？`;
 }
 
 export function EmptyCategoryPane() {
