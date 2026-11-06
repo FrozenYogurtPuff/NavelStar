@@ -136,6 +136,7 @@ import {
 import {
   useWriteQueue,
   type FailureMode,
+  type GoneWrite,
   type Slot,
   type WriteAction,
   type WriteStatus,
@@ -826,6 +827,13 @@ export type Session = {
    */
   heldRemoved: readonly HeldRemoved[];
   dismissHeldRemoved: (id: string) => void;
+  /**
+   * 打字那一笔回「找不到」被扔掉时作者打的字（EXP-BATCH7 单 25 · R5，`writeQueue.ts` 的 `onGone`）：计划节点、设定卡、关系、时间点……那几格指着的东西
+   * 已经不在书里了（AI / 全自动在后端删掉了作者正在打字的那一项，或者别处删了）。挂在外壳上（每一页都看得见：打字的地方在故事计划、世界观，不在创作页），
+   * 字能选中、能复制走，作者点「知道了」才收（`dismissHeldGone`）。同一格又扔一次换成新的那一份。重新载入这本书之前一直在。
+   */
+  heldGone: readonly GoneWrite[];
+  dismissHeldGone: (key: string) => void;
   /**
    * 正在被拆 / 合（或撤回拆 / 合）的那几章，章 id → 抬头那一行提示（「正在拆这一章…」）。请求从冲刷完到落地（或失败）
    * 这段时间这几章**冻结**：正文、章纲、节拍的改动一律不响应（CONTROL 2026-09-17 裁决）。创作页据此把正文设成只读、
@@ -3901,6 +3909,8 @@ function SessionState({
   const [heldDrafts, setHeldDrafts] = useState<Record<string, true>>({});
   /** 见 `Session.heldRemoved`。 */
   const [heldRemoved, setHeldRemoved] = useState<readonly HeldRemoved[]>([]);
+  /** 见 `Session.heldGone`。 */
+  const [heldGone, setHeldGone] = useState<readonly GoneWrite[]>([]);
   /** 见 `Session.adoptedAhead`。 */
   const [adoptedAhead, setAdoptedAhead] = useState<ReadonlySet<string>>(() => new Set());
   /** 记进 `adoptedAhead`。只碰 setter，`decideForAuto`（依赖表是空的）拿到哪一次渲染的这一份都一样。 */
@@ -4749,6 +4759,8 @@ function SessionState({
       setWriteRetryable(retryable);
     },
     canSend: () => leaseRef.current !== "elsewhere" && !catchingUpRef.current,
+    // 打字那一笔指着的东西不在书里了（单 25 · R5）：字摆到外壳上那一块（`Session.heldGone`）。
+    onGone: (gone) => setHeldGone((current) => [...current.filter((one) => one.key !== gone.key), gone]),
   });
 
   /**
@@ -9406,6 +9418,8 @@ function SessionState({
 
   /** 见 `Session.dismissHeldRemoved`。 */
   const dismissHeldRemoved = (id: string) => setHeldRemoved((current) => current.filter((one) => one.id !== id));
+  /** 见 `Session.dismissHeldGone`。 */
+  const dismissHeldGone = (key: string) => setHeldGone((current) => current.filter((one) => one.key !== key));
 
   /**
    * 见 `Session.settleWrites`。顺手记下这一刻各章被动过几次：落定成了，这一刻之前的字就都在包里了——AI 那一路接书时拿它当「往返途中」的起点
@@ -9690,6 +9704,8 @@ function SessionState({
       heldDrafts,
       heldRemoved,
       dismissHeldRemoved,
+      heldGone,
+      dismissHeldGone,
       frozenChapters,
       workGeneration,
       outlineTarget,
@@ -10839,6 +10855,8 @@ function SessionState({
       heldDrafts,
       // 后端删掉的那几样上没存的字（10.2）：漏掉它，抬头那一句要等下一次别的变动才出来。
       heldRemoved,
+      // 打字那一笔回「找不到」扔掉时的字（单 25 · R5）：漏掉它，外壳上那一块要等下一次别的变动才出来。
+      heldGone,
       frozenChapters,
       // 后端说采纳成了、清单还没读到的那几条：漏掉它，卡要等下一次别的变动才照已采纳画，中间照旧闪「失败」。
       adoptedAhead,

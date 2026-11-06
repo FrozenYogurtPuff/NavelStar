@@ -591,10 +591,12 @@ describe("资料 · editing reaches the package", () => {
 
 describe("资料 · when the write does not land", () => {
   // EXP-BATCH2 单 4 · M2（作者 11-03 定 D-3）：资料正文是作者打的字，存不上留在屏幕上、等重试（~~puts the text back and says so~~）。
+  // 存不上用的是一次被拒（422）：~~404「no such material」~~——EXP-BATCH7 单 25 · R5 起，打字那一笔回「找不到」是另一件事（那张资料不在书里了：扔掉、
+  // 字摆出来，`session.landRemote.test.tsx` 的 R5 那一组），不再是「字留着等重发」。
   it("keeps the typed text on screen and says it is not saved, instead of letting it look saved", async () => {
     const calls = stubService((call) =>
       call.method === "PATCH"
-        ? json(404, { error: "not_found", detail: "no such material" })
+        ? json(422, { error: "invalid_request", detail: "body too long" })
         : accepted(),
     );
     openMaterials();
@@ -603,7 +605,7 @@ describe("资料 · when the write does not land", () => {
     fireEvent.blur(body());
 
     await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no such material"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("body too long"));
     expect(body()).toHaveValue("存不下去的改动");
     expect(body()).not.toHaveValue(original);
     expect(screen.getByRole("alert").textContent).toContain("你写的字还在");

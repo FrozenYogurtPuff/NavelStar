@@ -1,0 +1,114 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { readPlanNodeFromDisk } from "./lib/db";
+import { startSampleWorld, type World } from "./lib/world";
+
+/**
+ * 打字那一笔指着的东西被后端删了（EXP-BATCH7 单 25 · R5，单 4 37b37d8 M2 带来的回归；exp 探针 `exp-batch6-evidence/r/probe-keep-404.mjs`）。
+ *
+ * 探针那个场景：样例书「故事计划 → 故事线」点开「青绫私信」，在「摘要」末尾补一句；那一笔发出去时后端已经删了这个节点（探针按住那一笔、从后端删掉、
+ * 再放过去，顶替 AI 删）。这里不拦网络：**先**从后端删掉（这一页不知道，同 AI 在后端删、这一页还没接书那一刻），**再**补那一句——那一笔照样回 404，
+ * 走的是同一条路（写入链合并器里 keep 那一种回 `not_found`）。
+ *
+ * ~~4afe2f1：横条收不掉（「重试保存」又 404；「知道了」后焦点一离开又发一次、又回来）、关页一直问、导出整书被拦「没有导出：有改动没保存成功……」~~。
+ * 现在：横条说一次、没有「重试保存」；字摆在横条下面那一块里能复制走；焦点离开不再发；关页不问；导出整书照常导出。
+ *
+ * 截图在 `.tmp/keep-removed/`：横条和那一块字（新字，要作者看）。
+ */
+
+const test = base.extend<{ world: World }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/keep-removed");
+const NODE = "青绫私信";
+
+async function shoot(page: Page, name: string) {
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+}
+
+/** 输入框 / 文本框：光标放到最后，打一句（同 `save-reliability.spec.ts`）。 */
+async function appendTo(page: Page, box: Locator, words: string) {
+  await box.click();
+  await box.evaluate((field: HTMLTextAreaElement | HTMLInputElement) => field.setSelectionRange(field.value.length, field.value.length));
+  await page.keyboard.insertText(words);
+}
+
+/** 故事计划 · 故事线：点大纲里「主线」第 2 个节点（「青绫私信」），详情里那一格「摘要」（同 `save-reliability.spec.ts`）。 */
+async function openNodeBody(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await page.getByRole("button", { name: "故事线", exact: true }).click();
+  const pane = page.locator('[data-pane-fit="故事线"]');
+  await pane.getByRole("tree", { name: "故事线大纲" }).getByRole("region", { name: "主线", exact: true }).getByRole("textbox", { name: "2 标题", exact: true }).click();
+  const details = pane.locator("[data-plan-details]");
+  await expect(details.getByRole("textbox", { name: "节点标题" })).toHaveValue(NODE);
+  return details.getByRole("textbox", { name: "摘要", exact: true });
+}
+
+test("计划节点摘要里补一句、那一刻它已经被后端删掉：横条说一次、没有「重试保存」；字摆在下面能复制走；焦点离开不再发；导出整书照常导出；关页不问", async ({
+  page,
+  world,
+}) => {
+  test.setTimeout(120_000);
+  const words = "删掉以后补的一句。";
+  await page.goto("/");
+  const body = await openNodeBody(page);
+  const node = readPlanNodeFromDisk(world.packagePath, NODE);
+  const patches: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && new URL(request.url()).pathname === `/api/plan-nodes/${node.id}`) patches.push(request.url());
+  });
+
+  // 后端删掉它（同 AI 采纳「删计划节点」那一笔：带墓碑）。这一页不知道。
+  const removed = await page.request.delete(`${world.baseURL}/api/plan-nodes/${node.id}?tombstone=1`);
+  expect(removed.ok(), await removed.text()).toBe(true);
+  await appendTo(page, body, words);
+
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText(`计划树「${NODE}」已经不在书里了`);
+  await expect(alert.getByRole("button", { name: "重试保存" })).toHaveCount(0);
+  const held = page.locator("[data-held-gone]");
+  await expect(held.locator("[data-held-text]")).toHaveText(`${node.body}${words}`);
+  await expect(held.getByRole("button", { name: "复制没存进去的字" })).toBeVisible();
+  await shoot(page, "gone-banner-and-text.png");
+
+  // 横条上「知道了」（焦点跟着离开摘要框）：合并器里没有它了，不再发、横条不回来（~~又发一次、又 404、横条又回来~~）。
+  await alert.getByRole("button", { name: "知道了" }).click();
+  await page.waitForLoadState("networkidle");
+  expect(patches).toHaveLength(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // 字那一块作者点它自己的「知道了」才收。
+  await expect(held).toBeVisible();
+
+  // 导出整书照常导出（~~「没有导出：有改动没保存成功。先把它保存好再导出……」~~）。
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "作品菜单" }).click();
+  await page.getByRole("button", { name: "导出整书", exact: true }).click();
+  expect((await downloading).suggestedFilename()).toMatch(/\.txt$/);
+  await expect(page.getByText(/^没有导出：/)).toHaveCount(0);
+
+  // 关页不问（~~beforeunload 一直问~~）：问了的话这一页关不掉。
+  let asked = false;
+  page.on("dialog", (dialog) => {
+    asked = true;
+    void dialog.dismiss();
+  });
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => page.isClosed()).toBe(true);
+  expect(asked).toBe(false);
+});

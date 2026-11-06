@@ -53,6 +53,7 @@ import { LiveBar } from "./LiveHead";
 import { LiveDeckUiProvider } from "./liveDeckUi";
 import { ExistenceHost } from "./ExistenceHost";
 import { TimeMoveHost } from "./TimeMoveHost";
+import { HeldGoneNotices } from "./HeldRemoved";
 import {
   DocumentEditorMode,
   FullscreenIcon,
@@ -1606,6 +1607,12 @@ function WriteErrorNotice() {
   );
 }
 
+/** 打字那一笔回「找不到」扔掉时作者打的字（EXP-BATCH7 单 25 · R5）：摆在失败横条下面，横条那一句说「字留在下面」。见 `HeldGoneNotices`。 */
+function HeldGoneNoticeSlot() {
+  const session = useSession();
+  return <HeldGoneNotices held={session.heldGone} onDismiss={session.dismissHeldGone} />;
+}
+
 /** 同一本书在另一个页面里开着时顶上那一句（EXP-BATCH2 单 4 · H5，作者 11-03 定 D-2）。 */
 export const BOOK_ELSEWHERE = "这本书在另一个页面里开着，这一页只能看。关掉那一页，这里就能接着写。";
 
@@ -2278,6 +2285,7 @@ function Workbench() {
       <BookElsewhereNotice />
       <DraftRecoveryNotice />
       <WriteErrorNotice />
+      <HeldGoneNoticeSlot />
       {/*
         ~~live mode 那枚导航胶囊**挂在这里，三页外面只挂一份**——和底栏同一个道理（`CollabDock.tsx`）；摆在 `TopBar` 底下、各页自己那一屏
         上头，2026-09-20 起按窗宽分档（`≥1280` 浮，窄了占一行）~~——**2026-10-05 撤掉**，~~这里不再挂任何 live 的东西~~。作者原话：「live mode

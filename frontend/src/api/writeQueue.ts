@@ -90,7 +90,39 @@ export type WriteQueueHandlers = {
    * 不变红**——那一页顶上那一句已经说了为什么。不给 = 一律能写。
    */
   canSend?: () => boolean;
+  /**
+   * 打字那一笔（keep）回「找不到」（`not_found`，EXP-BATCH7 单 25 · R5）：它指着的那一样已经不在书里了（AI / 全自动在后端删掉了作者正在打字的那一项，
+   * 或者别处删了），这一笔再发多少次都是 404。链把它**扔掉**（不放回合并器、不等重发、不算「还有没存上的」），横条说一次（`goneSentence`），
+   * 作者打的字交到这里，由调用方摆出来给作者看一眼、能复制走（`GoneWrite`）。~~放回合并器等重发~~（单 4 M2 带来的）：横条收不掉、关页一直问、
+   * 导出 / 导入 / 还原 / 切书全被拦，只有刷新能解开。不给 = 照样扔，字不交出去。
+   */
+  onGone?: (gone: GoneWrite) => void;
 };
+
+/**
+ * 扔掉的那一笔里作者打的字（`WriteQueueHandlers.onGone`）。`key` 是合并器里那一项的键（同一格又扔一次就换成新的那一份），`label` 是横条上说它的那个名字
+ * （「计划树「青绫私信」」），`text` 是那一笔要写进去的字（`typedTextOf`）。
+ */
+export type GoneWrite = { key: string; label: string; text: string };
+
+/**
+ * 合并器里那一笔要写进去的字，给作者看的那一份（`GoneWrite.text`）。打字那几格的请求体都是「几格字」：`{body}`、`{description}`、`{title, body}`、
+ * `{timePointId, text}`、`{aliases: [...]}`……这里不按哪一格认，取请求体里**字符串那几格**（别名那种字符串数组用「、」接起来），跳过 id 那几格
+ * （`id`、`…Id`：`timePointId` 是时刻的 id，不是作者打的字），空的不要，几格之间空一行。不是对象、也不是字符串的交回空串。
+ */
+export function typedTextOf(merged: unknown): string {
+  if (typeof merged === "string") return merged;
+  if (merged === null || typeof merged !== "object" || Array.isArray(merged)) return "";
+  return Object.entries(merged as Record<string, unknown>)
+    .filter(([key]) => key !== "id" && !key.endsWith("Id"))
+    .flatMap(([, value]) => {
+      if (typeof value === "string") return [value];
+      if (Array.isArray(value) && value.every((one) => typeof one === "string")) return [value.join("、")];
+      return [];
+    })
+    .filter((text) => text.trim() !== "")
+    .join("\n\n");
+}
 
 /** 一片的登记：它当下长什么样、怎么放回去、载入时是什么。 */
 export type SlotSpec<T> = {
@@ -405,6 +437,18 @@ export function failureSentence(
   return `${stateClauseOf(describe, outcome)}原因：${reasonOf(failure)}`;
 }
 
+/**
+ * 打字那一笔回「找不到」、被扔掉时横条上那一句（`WriteQueueHandlers.onGone`，EXP-BATCH7 单 25 · R5）。同样说三件事：哪一样（`subjectOf`）· 现在什么
+ * 状态（存不进去、不再重试；字在横条下面那一块里）· 为什么（不在书里了，服务那句缀在后面）。~~「还没存进包里——你写的字还在，没有丢……建议重新载入」~~：
+ * 那一笔会一直留着等重发，可它指着的东西已经没了，重发、重新载入都存不回去；接书以后那一项从屏幕上也拿掉了，「字还在」也不对。
+ */
+export function goneSentence(describe: WriteDescription, failure: WriteFailure, held: boolean): string {
+  const what = `${subjectOf(describe)}已经不在书里了（可能刚被 AI 或在别处删掉），`;
+  // 那一笔是把一格清空（没有字可交）：不说「字留在下面」。
+  const state = held ? "最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。" : "这一笔存不进去，不再重试。";
+  return `${what}${state}${serviceSaid(failure.detail)}`;
+}
+
 // ---------------------------------------------------------------------------
 // 链
 // ---------------------------------------------------------------------------
@@ -682,6 +726,26 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     status("error");
   };
 
+  /**
+   * 打字那一笔（keep）回「找不到」（`WriteQueueHandlers.onGone`，EXP-BATCH7 单 25 · R5）：扔掉。
+   *
+   * - **不放回合并器、不标 `keepFailed`、不排重试**：它指着的那一样已经不在书里了，再发是同一个 404。留着它，`unsaved()` 一直是真（关页一直问）、
+   *   `settle` 一直交回 `false`（导出 / 导入 / 还原 / 切书全被拦，`library.ts` 的 `settleBeforeLeaving`），失焦又发一次、横条又回来。
+   * - **不算进 `failures`**：`settle` 问的是「等的那几笔还有没有能存、没存上的」，这一笔没有能存进去的地方了（字交给 `gone` 摆出来）。算进去的话，
+   *   作者刚打完字就点导出、导出前那一道冲出这一笔，导出就被「先把它保存好再导出」拦一次，可它保存不好。
+   * - 横条照挂一次、顶栏那颗点照样变红（`failed`）：这一笔确实没进书。下一笔存成了，横条和点一起收（同 `handleSuccess`）；字那一块作者点「知道了」才收。
+   * - 本地状态不动：屏幕上那一格要是还在（没接书、那一项还画着），字留在格子里；接过书的话那一项已经拿掉了，字在 `gone` 交出去的那一份里。
+   *
+   * 只认 keep 那一种：回滚那一种回 404 照旧回滚（`handleFailure`）。连不上、忙、5xx 照旧放回合并器、自己重试。
+   */
+  const handleGone = (failure: WriteFailure, describe: WriteDescription, gone: GoneWrite) => {
+    const held = gone.text.trim() !== "";
+    if (held) handlersRef.current.onGone?.(gone);
+    failed = true;
+    handlersRef.current.onFailure(goneSentence(describe, failure, held), pending.size > 0);
+    status("error");
+  };
+
   const handleSuccess = (
     revision: number,
     slot: SlotState<unknown> | null,
@@ -753,6 +817,8 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     keepPending?: () => void,
     settled?: () => void,
     answered?: (failure: WriteFailure) => boolean,
+    /** 打字那一笔（keep）回「找不到」时扔掉、把字交出去（`handleGone`）：交回那一笔的字。只有合并器那一路给。 */
+    gone?: () => GoneWrite,
   ) => {
     const at = epoch;
     outstanding += 1;
@@ -782,6 +848,11 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           if (answered?.(result.failure) === true) {
             failures += 1;
             rollBack();
+            return;
+          }
+          // 打字那一笔指着的东西不在书里了（EXP-BATCH7 单 25 · R5）：扔掉，不等重发。
+          if (gone !== undefined && result.failure.kind === "not_found") {
+            handleGone(result.failure, describe, gone());
             return;
           }
           handleFailure(result.failure, describe, mode, slot, keepPending);
@@ -837,6 +908,10 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           // ~~新的在就扔掉旧的~~——两版各管一半（正文 / 只改范围）时，扔掉旧的就把没存上的正文扔了。
           putBack(key, item);
         },
+        undefined,
+        undefined,
+        // 打字那一笔回「找不到」：扔掉，字交出去（`handleGone`）。回滚那一种不给，照旧回滚。
+        item.mode === "keep" ? () => ({ key, label: subjectOf(item.describe), text: typedTextOf(merged) }) : undefined,
       );
     }
   };
