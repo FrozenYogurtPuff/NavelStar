@@ -5,12 +5,14 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type ReactNode,
   type RefObject,
   type SetStateAction,
 } from "react";
 import { createPortal } from "react-dom";
+import { settingsDropImpacts } from "../settingsDropImpact";
 import { useDraftHistory } from "../draftHistory";
 import { plainText } from "../textChange";
 import { FindReplaceBar } from "../FindReplaceBar";
@@ -63,6 +65,15 @@ import {
 } from "../session";
 // 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
 import type { VolumeDissolvePlan } from "../session";
+// 采纳 AI 改字段表 / 节点模板（EXP-BATCH4 P2）：会清掉值先问作者（同设置里删有值的字段那一个框），替 AI 按的那只手回 needs_author。单独几行，理由同上。
+import type { WriteRefusal } from "../session";
+import type { FieldDef } from "../types";
+import { fetchCardCategoryFieldsImpact, fetchStoryLineFieldsImpact } from "../api/writes";
+import { normalizeTemplate } from "../fieldTemplates";
+import { aiDropWhy, dropsAny } from "../settingsDropImpact";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { fieldDropMessage } from "./WorldSettingRail";
+import { nodeDropMessage } from "../outline/StoryLineSettings";
 import { HISTORY_WORD, STATUS_WORD } from "../statusWords";
 import { RECALLED_MOVED_NOTE } from "./LiveHead";
 import type { Volume } from "../types";
@@ -174,7 +185,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey, cardValuesDropped, categoryNameOf, failedProposals, nodeValuesDropped, ruleHead, sameSpotRuns } from "../changeList";
+import { cardDescriptionKey, categoryNameOf, failedProposals, ruleHead, sameSpotRuns } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import { lockStateOf } from "../lockTouches";
 import { LockToggle, lockLookOf } from "./LockToggle";
@@ -3270,7 +3281,13 @@ export function lockWorkOf(planWork: Work, chapters: Readonly<Record<string, str
  *
  * `drafts` 优先于已存的正文：判定比的是**作者眼前**那一份。
  */
-export function workTextOf(planWork: Work, drafts: Record<string, string>, globalLock = false): WorkText {
+export function workTextOf(
+  planWork: Work,
+  drafts: Record<string, string>,
+  globalLock = false,
+  /** 「采纳后 会清掉 …」那一句按现在的书现算的那一份（EXP-BATCH4 P2，`settingsDropImpact.ts`）；不给就照提议那一刻的 `base.impact`（`WorkText` 那一格）。 */
+  settingsDropImpact?: WorkText["settingsDropImpact"],
+): WorkText {
     const chapters: Record<string, string> = {};
     planWork.chapters.forEach((item) => {
       chapters[item.id] = drafts[item.id] ?? item.text;
@@ -3523,6 +3540,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>, globa
       lockState: lockStateOf(lockWorkOf(planWork, chapters)),
       // 全局锁定（作者 10-21「全局锁定（只读模式）」）开着：每一条都那样（同一处判，`lockOfItem`）。
       globalLock,
+      ...(settingsDropImpact === undefined ? {} : { settingsDropImpact }),
     };
 }
 
@@ -3627,6 +3645,43 @@ function ChangeListTab({
   const existenceGate = useExistenceGate();
   // 挪时间点那道门（EXP-BATCH3 单 10 · T6）：AI「挪时间点」卡上按「应用」同作者自己拖那一下，会颠倒的先问。
   const timeMoveGate = useTimeMoveGate();
+  /*
+    「一起清掉」那一问（EXP-BATCH4 P2，合同 `contracts/field-drop.json` 的 `adoption`）：采纳 AI 改分类字段表 / 故事线节点模板时，后端说会清掉作者填的值（409，
+    书一个字没动），照回包的数问作者——同作者自己在设置里删有值的字段那一个框、那一句（`fieldDropMessage` / `nodeDropMessage`）。上一问还悬着又来一问：
+    上一个结成「取消」（同 `TimeMoveHost`）。
+  */
+  const [askingDrop, setAskingDrop] = useState<{ message: string; settle: (ok: boolean) => void } | null>(null);
+  const askDropOf = useCallback(
+    (message: string) =>
+      new Promise<boolean>((settle) => {
+        setAskingDrop((held) => {
+          held?.settle(false);
+          return { message, settle };
+        });
+      }),
+    [],
+  );
+  const answerDrop = (ok: boolean) => {
+    if (askingDrop === null) return;
+    setAskingDrop(null);
+    askingDrop.settle(ok);
+  };
+  /**
+   * 替 AI 按的那只手（`by === "ai"`，`decide_proposals`、全自动替身）碰上换字段表 / 节点模板：不替作者确认（合同 `aiHand`）。先把压着的那几笔推出去、等它们落定
+   * （后端是对着盘上那一份算的），再问按现在的书会不会清掉值；会就回 `needs_author`（`aiDropWhy`），一笔不发。问不到就照样不带 `dropValues` 发——会清值的话
+   * 后端 409，一格不清。
+   */
+  const aiDropRefusal = async (
+    kind: "card_category.settings" | "story_line.settings",
+    id: string,
+    fields: FieldDef[],
+  ): Promise<WriteRefusal | null> => {
+    await session.settleWrites();
+    const body = normalizeTemplate(fields);
+    const answer = kind === "card_category.settings" ? await fetchCardCategoryFieldsImpact(id, body) : await fetchStoryLineFieldsImpact(id, body);
+    if (!answer.ok || !dropsAny(answer.value)) return null;
+    return { why: aiDropWhy(answer.value), wait: false, code: "needs_author" };
+  };
   // ~~`const { chapter } = useChapter(); const focus = chapterFocus(chapter?.id ?? null);`~~——两样这一格都没读（2026-10-01 撤，
   // 焦点多了整本书那一种，留着一个没人读的旧写法只会让下一个人以为卡跟着章走）。
   // 页边提议卡读的是**正在说的那一条**的清单：由画它的那一格（`CollabTab`）递下来，不各自从焦点
@@ -3685,7 +3740,17 @@ function ChangeListTab({
   };
 
   const globalLock = session.globalLock;
-  const work = useMemo<WorkText>(() => workTextOf(planWork, drafts, globalLock), [planWork, drafts, globalLock]);
+  /*
+    「改分类的设置」「改故事线的设置」卡上那一句「采纳后 会清掉 …」按现在的书现算（EXP-BATCH4 P2，`settingsDropImpact.ts`）：判定那一层读到哪一条就问哪一条，
+    按这一份书（`planWork`）认，书一变就重问；问回来加一（`dropImpactsVersion`），卡面跟着重算。~~照提议那一刻的 `base.impact`~~：作者提议之后填的值卡上不提。
+  */
+  const dropImpacts = useMemo(() => settingsDropImpacts(), []);
+  const dropImpactsVersion = useSyncExternalStore(dropImpacts.subscribe, dropImpacts.version);
+  const work = useMemo<WorkText>(
+    () => workTextOf(planWork, drafts, globalLock, (kind, id, fields) => dropImpacts.read(kind, id, fields, planWork)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 问回来那一下（`dropImpactsVersion`）也要重算
+    [planWork, drafts, globalLock, dropImpacts, dropImpactsVersion],
+  );
 
   // 撤回判定（与采纳记录）要看的整张表（`undoWorkOf`）。章正文就是上面那一份——屏幕上的字，含还没存下去的草稿。
   const undoWork = useMemo<UndoWork>(() => undoWorkOf(planWork, work.chapters), [work, planWork]);
@@ -3973,6 +4038,7 @@ function ChangeListTab({
   }
 
   return (
+    <>
     <ChangeListPanel
       threadId={threadId}
       onlyItemId={onlyItemId}
@@ -4670,15 +4736,23 @@ function ChangeListTab({
         }
         /*
           改故事线的设置（`story_line.settings`，C2 B 步）：作用描述走 `setStoryLineDescription`，节点模板走 `setStoryLineFields`——作者在线的
-          设置里改走的那两条。换模板要清掉节点上的值（删了有值的字段 / 选项）就带 `dropValues`：提议卡上说清了会清掉几处，作者点采纳就是
-          确认（同作者自己在设置里点「一起清掉」）。清不清掉只问 `nodeValuesDropped` 一份（采纳记录的 `droppedValues` 也是它算的）。
+          设置里改走的那两条。~~换模板要清掉节点上的值就带 `dropValues`：提议卡上说清了会清掉几处，作者点采纳就是确认~~（EXP-BATCH4 P2）——卡上那一句
+          是提议那一刻算的，作者之后填的值谁都没问就清掉了。现在不带：后端说会清掉值（409），作者在按就照回包的数问它（`askDrop`，同作者自己在线的设置里
+          删有值的字段那一个框），取消就不清；替 AI 按的那只手不替作者确认——先问按现在的书会不会清值，会就回 `needs_author`（合同 `aiHand`），一笔不发。
         */
         if (apply.to === "storyLineSettings") {
           const line = planWork.lines.find((one) => one.id === apply.id);
           if (line === undefined) return { why: "这条故事线已经不在了", wait: false };
           if (apply.fields !== undefined) {
-            const drops = Object.keys(nodeValuesDropped(planWork.nodes, line.fields, apply.fields)).length > 0;
-            const refused = session.setStoryLineFields(apply.id, apply.fields, drops ? { dropValues: true } : undefined);
+            if (by === "ai") {
+              const held = await aiDropRefusal("story_line.settings", apply.id, apply.fields);
+              if (held !== null) return held;
+            }
+            const refused = session.setStoryLineFields(
+              apply.id,
+              apply.fields,
+              by === "author" ? { askDrop: (impact) => askDropOf(nodeDropMessage(impact)) } : undefined,
+            );
             if (refused !== undefined) return refused;
           }
           if (apply.description !== undefined) return session.setStoryLineDescription(apply.id, apply.description, "rollback") ?? true;
@@ -4784,17 +4858,23 @@ function ChangeListTab({
         }
         /*
           改分类的设置（`card_category.settings`）：描述走 `setCardCategoryDescription`、正文模板走 `setCardCategoryTemplate`、字段表走
-          `setCardCategoryFields`——作者在分类编辑那一块改走的那三条。换字段表要清掉卡上的值（删了有值的字段 / 选项）就带 `dropValues`：提议卡上说清了
-          会清掉几张卡上的值，作者点采纳就是确认（同作者自己在分类编辑里点「删掉」）。清不清掉只问 `cardValuesDropped` 一份（采纳记录的
-          `droppedValues` 也是它算的）。
+          `setCardCategoryFields`——作者在分类编辑那一块改走的那三条。~~换字段表要清掉卡上的值就带 `dropValues`：提议卡上说清了会清掉几张卡上的值，
+          作者点采纳就是确认~~（EXP-BATCH4 P2，同上面故事线那一段）：不带发，后端 409 会清掉值就问作者（`askDrop`，同分类编辑里删有值的字段那一个框），
+          取消就不清；替 AI 按的那只手先问，会清值就回 `needs_author`，一笔不发。
         */
         if (apply.to === "cardCategorySettings") {
           const category = planWork.cardCategories.find((one) => one.id === apply.id);
           if (category === undefined) return { why: "这个分类已经不在了", wait: false };
           if (apply.fields !== undefined) {
-            const cards = category.kind === "concept" ? planWork.concepts : planWork.relations;
-            const drops = cardValuesDropped(cards, category.kind, category.fields, apply.fields).length > 0;
-            const refused = session.setCardCategoryFields(apply.id, apply.fields, drops ? { dropValues: true } : undefined);
+            if (by === "ai") {
+              const held = await aiDropRefusal("card_category.settings", apply.id, apply.fields);
+              if (held !== null) return held;
+            }
+            const refused = session.setCardCategoryFields(
+              apply.id,
+              apply.fields,
+              by === "author" ? { askDrop: (impact) => askDropOf(fieldDropMessage(impact)) } : undefined,
+            );
             if (refused !== undefined) return refused;
           }
           if (apply.description !== undefined) return session.setCardCategoryDescription(apply.id, apply.description, "rollback") ?? true;
@@ -4954,6 +5034,17 @@ function ChangeListTab({
       activity={session.collabActivity + session.changeDecisionCount}
       onDecision={session.noteChangeDecision}
     />
+    {/* 采纳 AI 改字段表 / 节点模板、后端说会清掉作者填的值（EXP-BATCH4 P2）：同作者自己在设置里删有值的字段那一个框；取消一格不清，这一条留待处理。 */}
+    {askingDrop !== null && (
+      <ConfirmDeleteDialog
+        title="删掉有值的字段"
+        confirmLabel="删掉"
+        message={askingDrop.message}
+        onCancel={() => answerDrop(false)}
+        onConfirm={() => answerDrop(true)}
+      />
+    )}
+    </>
   );
 }
 

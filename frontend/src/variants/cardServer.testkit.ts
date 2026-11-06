@@ -335,6 +335,20 @@ export function stubCardServer(work: Work) {
       if (was === undefined) return json(404, { detail: "category not found" });
       return json(200, fieldsImpact(was.fields, (body.fields ?? []) as FieldDef[]));
     }
+    // 删分类预检（EXP-BATCH3 单 11 · T9，合同 `contracts/field-drop.json` 的 `categoryDelete.impact`）：只数现在用着这个分类的卡；一张卡一个字段算一格；逐个列有值的字段。
+    if (method === "GET" && (hit = /^\/card-categories\/([^/]+)\/delete-impact$/.exec(path)) !== null) {
+      const was = categories.find((one) => one.id === decodeURIComponent(hit![1]));
+      if (was === undefined) return json(404, { detail: "category not found" });
+      const using = (was.kind === "concept" ? concepts : relations).filter((card) => card.type === was.name);
+      const filled = (card: (typeof using)[number], fieldId: string) =>
+        Object.values(card.fieldValues[fieldId] ?? {}).some((value) => !isEmptyValue(value));
+      const fields = was.fields
+        .map((field) => ({ id: field.id, name: field.name, cards: using.filter((card) => filled(card, field.id)).length }))
+        .filter((one) => one.cards > 0);
+      const valueCards = using.filter((card) => was.fields.some((field) => filled(card, field.id))).length;
+      const valueCells = fields.reduce((sum, one) => sum + one.cards, 0);
+      return json(200, { cards: using.length, valueCards, valueCells, fields });
+    }
     if (method === "DELETE" && (hit = /^\/card-categories\/([^/]+)$/.exec(path)) !== null) {
       const id = decodeURIComponent(hit[1]);
       const was = categories.find((one) => one.id === id);

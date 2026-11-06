@@ -248,6 +248,14 @@ export type WorkText = {
    * 卡面上「连带删掉几张、各是哪几张」照提议那一刻记下的写（`conceptRemoveFace`），不问它。
    */
   conceptRelations?: (conceptId: string) => readonly string[];
+  /**
+   * 「把这个分类的字段表 / 这条线的节点模板换成 `fields`，按现在的书会清掉多少值」（EXP-BATCH4 P2，合同 `contracts/field-drop.json` 的 `settingsImpact`）：
+   * 「改分类的设置」「改故事线的设置」卡上那一句「采纳后 会清掉 N … 上的值」照它说。回的是 `POST …/fields-impact` 原样的回包（同提议时记进 `base.impact`
+   * 的那一种形状，采纳那一刻后端判 409 用的同一个函数算的），还没问回来是 `undefined`、问不到是 `null`——这两种都先不说那一句。这一层问不了后端，
+   * 接线层（`workTextOf`，`settingsDropImpact.ts`）问好了交过来。~~读 `base.impact`~~：那是提议那一刻冻住的，作者之后又填的值卡上不提。
+   * **可缺，缺了才照 `base.impact` 说**：这一格是 P2 补的，早先写下的夹具没有它；接线层一定给。
+   */
+  settingsDropImpact?: (kind: "card_category.settings" | "story_line.settings", id: string, fields: readonly FieldDef[]) => unknown;
 };
 
 /**
@@ -864,7 +872,8 @@ export type ChangeApply =
    * 改一条故事线的设置（`story_line.settings`，第 47 类，C2 B 步）：作用描述、节点模板（整份字段表，带 id）。一条只改其中一样（提议里
    * 记的就是一样），两样的键都可缺，缺的意思是「这一样不动」。原样是 payload：后端采纳绑定比 `application.after == payload`。
    *
-   * 换模板会清掉节点上的值（删掉的字段、删掉的选项）时，接线层带 `dropValues` 发——提议卡上说清了会清掉几处，作者点采纳就是确认。
+   * 换模板会清掉节点上的值（删掉的字段、删掉的选项）时，~~接线层带 `dropValues` 发——提议卡上说清了会清掉几处，作者点采纳就是确认~~（EXP-BATCH4 P2）：
+   * 接线层不带发，后端 409 会清掉值就照回包的数问作者（同作者自己在设置里删有值的字段那一个框），替 AI 按的那只手回 `needs_author`。
    */
   | { to: "storyLineSettings"; id: string; description?: string; fields?: FieldDef[] }
   | { to: "storyLineRename"; id: string; title: string }
@@ -905,8 +914,8 @@ export type ChangeApply =
   | { to: "cardCategoryRemove"; id: string }
   /**
    * 改分类的描述 / 正文模板 / 字段表，一条只改一样（提议里记的就是一样），缺的意思是「这一样不动」。原样是 payload：后端采纳绑定比
-   * `application.after == payload`。换字段表会清掉卡上的值（删掉的字段、删掉的选项）时，接线层带 `dropValues` 发——卡上说清了会清掉几张卡上
-   * 的值，作者点采纳就是确认（同 `storyLineSettings`）。
+   * `application.after == payload`。换字段表会清掉卡上的值（删掉的字段、删掉的选项）时，~~接线层带 `dropValues` 发——卡上说清了会清掉几张卡上
+   * 的值，作者点采纳就是确认~~（EXP-BATCH4 P2，同 `storyLineSettings`）：接线层不带发，后端 409 就问作者，替 AI 按的那只手回 `needs_author`。
    */
   | { to: "cardCategorySettings"; id: string; description?: string; template?: string; fields?: FieldDef[] }
   /*
@@ -4930,11 +4939,28 @@ export const LINE_TEMPLATE_DROPS = (impact: LineValuesImpact): string => {
   return `会清掉 ${impact.nodes} 个节点上的值${parts.length === 0 ? "" : `：${parts.join("、")}`}`;
 };
 
-/** 那一句挂在「改完之后」那一侧的最后一行（`采纳后`），只有换模板、真的会清掉值的时候才有。 */
-function impactFaces(base: Record<string, unknown>): Fields {
-  const impact = impactOf(base["impact"]);
+/**
+ * 那一句挂在「改完之后」那一侧的最后一行（`采纳后`），只有换模板、真的会清掉值的时候才有。`value` 是按现在的书现算的那一份（`dropImpactOf`），
+ * ~~提议那一刻的 `base.impact`~~（EXP-BATCH4 P2）。
+ */
+function impactFaces(value: unknown): Fields {
+  const impact = impactOf(value);
   if (impact === null || impact.nodes <= 0) return {};
   return { impact: { label: "采纳后", value: LINE_TEMPLATE_DROPS(impact) } };
+}
+
+/**
+ * 「采纳后 会清掉 …」那一句照哪一份数说（EXP-BATCH4 P2，合同 `settingsImpact`）：按现在的书现算的那一份（`WorkText.settingsDropImpact`，接线层问
+ * `POST …/fields-impact`）；接线层没给这一格（早先写下的夹具）才照提议那一刻的 `base.impact`。
+ */
+function dropImpactOf(
+  work: WorkText,
+  kind: "card_category.settings" | "story_line.settings",
+  id: string,
+  fields: readonly FieldDef[],
+  base: Record<string, unknown>,
+): unknown {
+  return work.settingsDropImpact === undefined ? base["impact"] : work.settingsDropImpact(kind, id, fields);
 }
 
 /**
@@ -4947,7 +4973,8 @@ function impactFaces(base: Record<string, unknown>): Fields {
  * - **落不下去 → `missing`**：线不在了、提议那一刻就不在；新模板里有一格和现在模板里同 id 却换了类型（后端 422，作者那一侧也不许改类型）。
  * - **只比要改的那一样**（现值 vs `base` 里那一样）→ `drifted`（「已经变过 · 作用描述 / 节点模板」），照给采纳，同 `card.fields`。
  * - 卡上：作用描述旧 → 新；节点模板「旧模板名 → 新模板名」、字段那一行旧 → 新（只摆真的会变的那几行）；换模板会清掉值时最后一行
- *   「采纳后 会清掉 N 个节点上的值：……」——作者点采纳就是确认，接线层据此带 `dropValues`。
+ *   「采纳后 会清掉 N 个节点上的值：……」——按现在的书现算（`WorkText.settingsDropImpact`，EXP-BATCH4 P2）。~~作者点采纳就是确认，接线层据此带
+ *   `dropValues`~~：那一句曾是提议那一刻的数，作者之后填的值谁都没问就清掉了；采纳时后端 409 会清掉值，接线层照回包问作者。
  */
 function assessStoryLineSettings(
   target: Record<string, unknown>,
@@ -4961,7 +4988,7 @@ function assessStoryLineSettings(
   if (id === null || id === "" || settings === null) return { outcome: "unrecognised", kind };
 
   const after = lineSettingsFaces(settings);
-  const impact = settings.fields === undefined ? {} : impactFaces(base);
+  const impact = settings.fields === undefined ? {} : impactFaces(dropImpactOf(work, kind, id, settings.fields, base));
   const line = work.storyLine(id);
   const current = { description: line?.description ?? "", fields: line?.fields ?? [] };
   const retyped = (settings.fields ?? []).some((field) =>
@@ -7145,9 +7172,9 @@ export const CATEGORY_FIELDS_DROPS = (impact: CategoryValuesImpact): string => {
   return `会清掉 ${impact.cards} 张卡上的值${parts.length === 0 ? "" : `：${parts.join("、")}`}`;
 };
 
-/** 那一句挂在「改完之后」那一侧的最后一行（`采纳后`，同 `impactFaces`），只有换字段表、真的会清掉值的时候才有。 */
-function categoryImpactFaces(base: Record<string, unknown>): Fields {
-  const impact = categoryImpactOf(base["impact"]);
+/** 那一句挂在「改完之后」那一侧的最后一行（`采纳后`，同 `impactFaces`），只有换字段表、真的会清掉值的时候才有。`value` 同 `impactFaces`（现算的那一份）。 */
+function categoryImpactFaces(value: unknown): Fields {
+  const impact = categoryImpactOf(value);
   if (impact === null || impact.cards <= 0) return {};
   return { impact: { label: "采纳后", value: CATEGORY_FIELDS_DROPS(impact) } };
 }
@@ -7331,7 +7358,7 @@ function assessCardCategoryRemove(
  *
  * - **描述、正文模板**是一段字，detail 走文本那一形（`textDetail`，同 `chapter.outline`）：卡上逐字的淡红淡绿，正文模板常常是好几段。
  * - **字段表**一个字段一行（`categoryFieldsFaces`）：加了 / 删了 / 改了哪几个字段和选项；会清掉值时最后一行「采纳后 会清掉 N 张卡上的值：……」
- *   ——作者点采纳就是确认，接线层据此带 `dropValues`。
+ *   ——按现在的书现算（同 `assessStoryLineSettings`）；~~作者点采纳就是确认，接线层据此带 `dropValues`~~（EXP-BATCH4 P2）：采纳时后端 409 就问作者。
  * - **落不下去 → `missing`**：分类不在了、提议那一刻就不在；新字段表里有一格和现在同 id 却换了类型（后端 422，作者那一侧也不许改类型）。
  * - **只比要改的那一样**（现值 vs `base` 里那一样）→ `drifted`（「已经变过 · 描述 / 正文模板 / 字段」），照给采纳，同 `story_line.settings`。
  */
@@ -7367,7 +7394,7 @@ function assessCardCategorySettings(
     };
   }
   const fields = settings.fields ?? [];
-  const impact = categoryImpactFaces(base);
+  const impact = categoryImpactFaces(dropImpactOf(work, kind, id, fields, base));
   const then = templateSide(base["fields"]) ?? [];
   const current = category?.fields ?? [];
   const retyped = fields.some((field) => current.some((one) => one.id === field.id && one.type !== field.type));
