@@ -218,8 +218,8 @@ test("同一本书开三页，第一页后来建了一章、在里面打的字�
   await expect(elsewhere(second)).toHaveText(ELSEWHERE);
   await expect(elsewhere(third)).toHaveText(ELSEWHERE);
 
-  // 第一页建一章「雨夜」（后两页打开时没有它），落了库再在里面打字；这时测试占着写锁，这一笔存不上，留底写进浏览器。~~等「忙」那一句~~：正文这一路
-  // （`manuscript.save_chapter_text`）撞上写锁回的是 500「database is locked」、不是 503 write_busy（后端的事，报给 CONTROL 了）；这里只要它存不上。
+  // 第一页建一章「雨夜」（后两页打开时没有它），落了库再在里面打字；这时测试占着写锁，这一笔存不上，留底写进浏览器。正文这一路撞上写锁等 1 秒回 503
+  // `write_busy`（单 7 · L6；~~回的是 500「database is locked」~~），前端按「忙」挂着自己再试；这里只要它存不上（锁在这一段里一直占着），不等「重试保存」那颗。
   const known = readChapterPlacesFromDisk(world.packagePath);
   await first.getByRole("button", { name: "在「卷一 · 青绫」末尾添加章", exact: true }).click();
   const name = first.getByRole("textbox", { name: "第7章章名", exact: true });

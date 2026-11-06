@@ -250,7 +250,7 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
   try {
     await caretAtEnd(page);
     await page.keyboard.insertText(words);
-    // 正文这一路撞上写锁回 500（不是 503 write_busy，记给 be 的低项），横条说没存进包里；存失败挂着、过一会儿自己再试。
+    // 正文这一路撞上写锁，等 1 秒回 503 `write_busy`（单 7 · L6；~~回 500，不是 503 write_busy~~）：横条说没存进包里；前端写队列按「忙」挂着、过一会儿自己再试（2、4、8 秒退避）。
     await expect(page.getByRole("alert")).toContainText(`正文「第3章 ${CHAPTER}」还没存进包里`, { timeout: 20_000 });
 
     history = await openHistory(page);
@@ -266,9 +266,23 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
     release();
   }
 
-  // 放开写锁：照横条上那颗「重试保存」存上，再拿回。
-  await history.getByRole("button", { name: "重试保存" }).click();
-  await expect.poll(() => readChapterTextFromDisk(world.packagePath, CHAPTER), { timeout: 15_000 }).toBe(`${saved.text}${words}`);
+  /*
+    放开写锁以后那一笔存上，再拿回。两条路都走得通，哪一条先到不一定：前端写队列按「忙」自己再试（单 7 · L6 起撞写锁 1 秒就回 503 `write_busy`），
+    先存上了横条和「重试保存」跟着没了；还没轮到它再试时「重试保存」还在，点一下。~~只等「重试保存」去点~~：自动重试先存上的那几次等它等到超时
+    （be-low 390a828 上十次红六次，be 报告 l7b「六」）。所以：「重试保存」在就点，盘上存上了就往下——等的是盘上那一笔，不是那颗按钮。
+  */
+  const retry = history.getByRole("button", { name: "重试保存" });
+  await expect
+    .poll(
+      async () => {
+        const onDisk = readChapterTextFromDisk(world.packagePath, CHAPTER);
+        // 还没存上、按钮还在：点一下（点的那一下它可能刚好没了——自动重试先到——那就算了，接着等盘上）。
+        if (onDisk !== `${saved.text}${words}` && (await retry.isVisible())) await retry.click({ timeout: 2_000 }).catch(() => undefined);
+        return onDisk;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(`${saved.text}${words}`);
   await takeBack(page, history);
   await expect(history.getByRole("status")).toContainText(`已拿回「${LABEL}」里的这一章`);
   expect(takeBacks).toHaveLength(1);
