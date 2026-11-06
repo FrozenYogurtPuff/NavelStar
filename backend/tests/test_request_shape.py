@@ -122,8 +122,11 @@ C8_OPENING = f"【正在写的位置】\n章 c8\n第8章 认纸\n\n【正文】\
 C3_OPENING = "【正在写的位置】\n章 c3\n第3章 青绫纸（作者在 c3 点的，前端发来的那一份）"
 
 
-def _approve_from(seeded: Path, monkeypatch: pytest.MonkeyPatch, focus_chapter: str, opening: str) -> str:
-    """第 1 轮在 c3 起草一张写 c3 的交接单；第 2 轮作者在 `focus_chapter` 那一章批准（前端发来那一章的开场清单 `opening`）。交回正文模型那一份的字。"""
+def _approve_from(seeded: Path, monkeypatch: pytest.MonkeyPatch, focus_chapter: str, opening: str,
+                  ticks: dict[str, bool] | None = None) -> str:
+    """第 1 轮在 c3 起草一张写 c3 的交接单；第 2 轮作者在 `focus_chapter` 那一章批准（前端发来那一章的开场清单 `opening`）。交回正文模型那一份的字。
+
+    `ticks`：批准那一轮的 `forwardedProps.contextIncluded`（作者在那一页的清单里守则以外每一条勾没勾，单 16）；不给就不带那一格。"""
     client = TestClient(create_app(seeded))
     assert client.put("/chapters/c8/text", json={"text": C8_MARK}).status_code == 200
     assert client.put("/cards/concept/k1/text", json={"timePointId": "t5", "text": T5_MARK}).status_code == 200
@@ -138,6 +141,8 @@ def _approve_from(seeded: Path, monkeypatch: pytest.MonkeyPatch, focus_chapter: 
 
     def post(run: str, words: str, focus: str, context: str, approve: dict[str, Any] | None = None) -> None:
         forwarded: dict[str, Any] = {"contextText": context, **({"approveHandoff": approve} if approve else {})}
+        if approve and ticks is not None:
+            forwarded["contextIncluded"] = ticks
         response = client.post("/agent/chat", headers={"x-agent-thread-id": thread, "x-agent-focus": json.dumps({"kind": "chapter", "id": focus})}, json={
             "threadId": thread, "runId": run, "messages": [{"id": f"m-{run}", "role": "user", "content": words}],
             "tools": [], "context": [], "forwardedProps": forwarded})
@@ -168,6 +173,41 @@ def test_approving_a_handoff_for_c3_from_c8_gives_the_writer_c3s_list(seeded: Pa
 
 def test_approving_a_handoff_for_c3_from_c3_keeps_the_list_the_frontend_sent(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sent = _approve_from(seeded, monkeypatch, "c3", C3_OPENING)
+    assert _opening_block(sent) == C3_OPENING
+
+
+# —— BINT（单 16 × 单 17，CONTROL 11-06）：现算的那一份里，作者这一轮取消勾的照样不给 ——
+
+
+def _card(seeded: Path, card_id: str) -> dict[str, Any]:
+    return next(card for card in load_work(seeded)["concepts"] if card["id"] == card_id)
+
+
+def test_a_card_unticked_on_c8_stays_out_of_the_list_worked_out_for_c3(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = _approve_from(seeded, monkeypatch, "c8", C8_OPENING, ticks={"card:k1": False, "card:k2": True})
+    opening = _opening_block(sent)
+    assert opening.startswith("这一份是照交接单写的那一处（c3《青绫纸》）现算的上下文清单"), opening
+    # 变异点：现算的那一份不看 contextIncluded，k1 照后端自己算的又勾上了（作者在第 8 章取消了它）。
+    assert _card(seeded, "k1")["snapshots"]["t3"][:16] not in opening, opening
+    # 作者勾着的照样在；作者那一份里没有的条目（k4 这些只在第 3 章的清单里才有的）照后端算的，也在。
+    assert f"k2 · {_card(seeded, 'k2')['title']}" in opening and f"k4 · {_card(seeded, 'k4')['title']}" in opening, opening
+
+
+def test_the_chapters_ticked_by_c8s_word_budget_do_not_drop_c3_or_the_chapter_before_it(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 第 8 章那一份里，往前数字数预算数到第 3 章正好超了：text:c3、text:c2 是没勾的——那不是作者勾的，是那一章的预算。
+    sent = _approve_from(seeded, monkeypatch, "c8", C8_OPENING, ticks={"text:c3": False, "text:c2": False})
+    opening = _opening_block(sent)
+    # 变异点：「关联正文」也照作者那一页的勾，第 3 章自己、它前一章都从正文模型那一份里掉了。
+    assert "c3 · 第3章 青绫纸（当前章）" in opening and "\nc2 · " in opening, opening
+
+
+def test_approving_from_c3_with_a_card_unticked_still_sends_the_frontends_list_as_it_is(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 在写的那一章点的：前端发来的那一份已经照作者勾的拼好了，原样用，contextIncluded 不再动它。
+    sent = _approve_from(seeded, monkeypatch, "c3", C3_OPENING, ticks={"card:k1": False})
     assert _opening_block(sent) == C3_OPENING
 
 

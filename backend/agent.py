@@ -2373,6 +2373,8 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
         focus=deps.focus,
         # 守则照批准这一轮作者勾着的放（同 `context_text` 也是这一轮发的），单子 order-be-unticked-rules。
         included_rule_ids=deps.included_rule_ids,
+        # 现算的那一份开场清单里，作者这一轮取消勾的照样不给（BINT，`writer.target_opening`）。
+        context_included=deps.context_included,
     )
     live_event = _live_usage_event_class()
 

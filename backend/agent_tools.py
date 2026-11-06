@@ -42,7 +42,7 @@ from .change_set import (
     resolve_target,
 )
 from .change_transform import TransformSkip, transform
-from .context_list import StoryTimes, build_context_list
+from .context_list import StoryTimes, apply_ticks, build_context_list
 from .locks import (
     ORIGIN_VERSION,
     LockState,
@@ -1780,25 +1780,7 @@ def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) ->
     return normalized
 
 
-def _ticked(listing: dict[str, Any], included_rule_ids: Collection[str] | None,
-            context_included: Mapping[str, bool] | None) -> dict[str, Any]:
-    """后端重算的那一份清单照作者这一轮勾没勾报 ``included``（单子 order-be-unticked-rules，``contracts/context-ticks.json``）：守则照
-    ``includedRuleIds``（没勾的 ``false``）；守则以外的条目 id 在 ``contextIncluded`` 里的照它，不在的照后端自己算的。~~一律 ``included: true``~~：
-    作者取消勾选的也报成带进了开场。「关联正文」那一段的「约 N 字」跟着改过的勾重数。两格都没带（老前端）原样交回。"""
-    if included_rule_ids is None and context_included is None:
-        return listing
-    for section in listing.get("sections", []):
-        entries = section.get("entries", [])
-        for entry in entries:
-            detail = entry.get("detail", {})
-            if detail.get("kind") == "rule":
-                if included_rule_ids is not None:
-                    entry["included"] = str(detail.get("ruleId")) in included_rule_ids
-            elif context_included is not None and entry.get("id") in context_included:
-                entry["included"] = context_included[str(entry["id"])]
-        if section.get("id") == "text":
-            section["hint"] = f"约 {sum(int(entry['detail'].get('words', 0)) for entry in entries if entry['included'])} 字"
-    return listing
+# 照作者这一轮勾没勾改清单的那一个函数挪到了 `context_list.apply_ticks`（BINT：交接包现算的那一份也要用，别写两份）。
 
 
 def read_context_list(
@@ -1813,7 +1795,7 @@ def read_context_list(
     （``_tool_context_list_shape``）；不给是每一条都给全文。
 
     ``included_rule_ids`` / ``context_included``：作者这一轮在上下文里勾没勾（``forwardedProps.includedRuleIds`` / ``contextIncluded``）：
-    ``included`` 照它报（``_ticked``）；不给是照后端自己算的。
+    ``included`` 照它报（``context_list.apply_ticks``）；不给是照后端自己算的。
 
     ``chapter_id`` 为 ``None`` 是整本书（书里还没有章时协作钉在整本书上，2026-10-01）：跟着「这一章」走的那几段空着，
     守则、设定、资料照常（``build_context_list``）。给了章 id（或准确的章名，同 ``read_chapter`` 的认法）却认不出，
@@ -1851,7 +1833,7 @@ def read_context_list(
         if selection is not None:
             focus["selection"] = selection
         result = _tool_context_list_shape(
-            _ticked(build_context_list(work, focus, None, _rule_options(rule_scopes)), included_rule_ids, context_included), work,
+            apply_ticks(build_context_list(work, focus, None, _rule_options(rule_scopes)), included_rule_ids, context_included), work,
         )
         result["now"] = _time_shape(work, now_time_id)
         result["at"] = _time_shape(work, None)
@@ -1860,8 +1842,8 @@ def read_context_list(
     if selection is not None:
         final_focus["selection"] = selection
     shaped = _tool_context_list_shape(
-        _ticked(build_context_list(work, final_focus, None if at == "origin" else at, _rule_options(rule_scopes)),
-                included_rule_ids, context_included),
+        apply_ticks(build_context_list(work, final_focus, None if at == "origin" else at, _rule_options(rule_scopes)),
+                    included_rule_ids, context_included),
         work,
     )
     # 清单照读的那一刻算（`build_context_list` 的 now 那一格就是它）；回给模型的 now 是真的此刻、at 是读的那一刻（单子 order-be-no-spoilers，

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from .field_templates import summary_line
@@ -485,6 +485,37 @@ def _render_entry(entry: Mapping[str, Any], focus: Mapping[str, Any]) -> str:
     if str(entry.get('note', '')).strip():
         lines.append(f"  作者说明：{entry['note']}")
     return '\n'.join(lines)
+
+
+# 勾没勾跟着焦点走的那几段：「关联正文」是从焦点那一章往前数字数预算勾的（`build_context_list` 的 `te`，前端 `textSection` 同），换一处焦点，
+# 同一章的勾就不是作者勾的了（在第 8 章那一份里第 3 章可能正好「超出字数预算」没勾）。
+PAGE_TICKED_SECTIONS = frozenset({'text'})
+
+
+def apply_ticks(listing: dict[str, Any], included_rule_ids: Collection[str] | None,
+                context_included: Mapping[str, bool] | None, *, page_sections: Collection[str] = ()) -> dict[str, Any]:
+    """后端重算的那一份清单照作者这一轮勾没勾改 ``included``（单子 order-be-unticked-rules，``contracts/context-ticks.json``）：守则照
+    ``includedRuleIds``（没勾的 ``false``）；守则以外的条目 id 在 ``contextIncluded`` 里的照它，不在的照后端自己算的。~~一律 ``included: true``~~：
+    作者取消勾选的也报成带进了开场。「关联正文」那一段的「约 N 字」跟着改过的勾重数。两格都没带（老前端）原样交回。
+
+    ``page_sections``：这几段不照 ``contextIncluded``、照后端自己算的。``read_context_list`` 不给（它报的是作者发出去的那一份里有没有）；
+    交接包照交接单写的那一处现算开场清单（``writer.target_opening``，BINT）给 ``PAGE_TICKED_SECTIONS``：作者在别的章发的那一份里，
+    「关联正文」的勾是照那一章的字数预算勾的。原来在 ``agent_tools._ticked``，挪到这里两处共用。"""
+    if included_rule_ids is None and context_included is None:
+        return listing
+    for section in listing.get('sections', []):
+        entries = section.get('entries', [])
+        follows_author = section.get('id') not in page_sections
+        for entry in entries:
+            detail = entry.get('detail', {})
+            if detail.get('kind') == 'rule':
+                if included_rule_ids is not None:
+                    entry['included'] = str(detail.get('ruleId')) in included_rule_ids
+            elif follows_author and context_included is not None and entry.get('id') in context_included:
+                entry['included'] = context_included[str(entry['id'])]
+        if section.get('id') == 'text':
+            section['hint'] = f"约 {sum(int(entry['detail'].get('words', 0)) for entry in entries if entry['included'])} 字"
+    return listing
 
 
 def render_context_list(listing: Mapping[str, Any]) -> str:

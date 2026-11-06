@@ -1002,7 +1002,8 @@ def target_chapter(handoff: Handoff, book: Mapping[str, Any]) -> str | None:
     return None if previous is None else str(previous.get("id"))
 
 
-def target_opening(handoff: Handoff, book: Mapping[str, Any], context_text: str, focus: Mapping[str, Any] | None) -> str:
+def target_opening(handoff: Handoff, book: Mapping[str, Any], context_text: str, focus: Mapping[str, Any] | None,
+                   context_included: Mapping[str, bool] | None = None) -> str:
     """交接包里【这一轮的开场清单】那一块（单子 order-be-request-shape，EXP-BATCH4 单 17 · I6）：照交接单写的那一处。
 
     - 作者就在写的那一章（批准那一轮的焦点是那一章；新的一章是它接在后面的那一章）点的「开始撰写」：前端发来的那一份就是那一处的（作者勾过、
@@ -1011,8 +1012,18 @@ def target_opening(handoff: Handoff, book: Mapping[str, Any], context_text: str,
       第 3 章的那一份。照写的那一处现算一份（`context_list.build_context_list`，和前端对拍的那一份，焦点是那一章、时刻是那一章的故事时间——
       同此刻那一套推法），拼成字（`render_context_list`，同前端），头上一行说清是怎么来的。**守则那一段不放**：交接包里另有【写正文的守则】，
       勾没勾照批准那一轮作者勾的（单 16），不在这里另算一份。作者手动加的、只有前端才拼的那几块（选区邻近、节拍进度、此刻在场的人）这一份里没有。
+      **作者这一轮取消勾的照样不给**（BINT，CONTROL 11-06）：`context_included` 是批准那一轮前端发的 `contextIncluded`，现算的那一份里同 id 的条目
+      照它（`context_list.apply_ticks`）；~~现算的一律照后端自己算的~~——作者在第 8 章取消勾了一张卡、批准写第 3 章，那张卡又进了正文模型那一份。
+      作者那一份里没有的条目（只在写的那一处才有的）照后端算的。「关联正文」那一段不照它（`PAGE_TICKED_SECTIONS`）：那几章的勾是照作者那一章往前数
+      字数预算勾的，第 3 章自己在第 8 章那一份里可能正好「超出字数预算」。
     - 没有焦点（直接调、测试）或者没有写的那一章（新的一章排在全书最前面）：原样用。"""
-    from .context_list import _current_story_time, build_context_list, render_context_list
+    from .context_list import (
+        PAGE_TICKED_SECTIONS,
+        _current_story_time,
+        apply_ticks,
+        build_context_list,
+        render_context_list,
+    )
 
     target = target_chapter(handoff, book)
     if focus is None or target is None:
@@ -1024,6 +1035,7 @@ def target_opening(handoff: Handoff, book: Mapping[str, Any], context_text: str,
         return context_text
     at = {"chapterId": target, "beatId": None}
     listing = dict(build_context_list(book, {"at": at}, _current_story_time(book, at)["id"]))
+    listing = apply_ticks(listing, None, context_included, page_sections=PAGE_TICKED_SECTIONS)
     listing["sections"] = [section for section in listing.get("sections", []) if section.get("id") != "rule"]
     rendered = render_context_list(listing)
     return f"{TARGET_OPENING_LEAD.format(chapter=_chapter_name(chapter).strip())}\n{rendered}" if rendered else ""
@@ -1031,15 +1043,15 @@ def target_opening(handoff: Handoff, book: Mapping[str, Any], context_text: str,
 
 def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mapping[str, Any], book: Mapping[str, Any],
                   context_text: str, author_words: Sequence[Mapping[str, Any]], focus: Mapping[str, Any] | None = None,
-                  included_rule_ids: Collection[str] | None = None) -> Package:
+                  included_rule_ids: Collection[str] | None = None, context_included: Mapping[str, bool] | None = None) -> Package:
     """拼交接包（调研报告第三节那张表的先后，外加作者 10-26 改的交接笔记，排在交接单后面）。`work` 是这一轮的作品（守则读它），`book` 是
     现读的书（「写在哪」的章名照它说），前后文和要照应的前文叠上这条对话里还没采纳的提议现读（`_merged_work`；段号是叠完那一份的）。空着的块不带。
-    `context_text`、`focus`、`included_rule_ids` 都是批准那一轮前端发的（开场清单、那一轮的焦点、那一刻勾着的守则）：【这一轮的开场清单】照交接单写的
-    那一处（`target_opening`：写的就是那一章原样用，别处现算、不带守则那一段，单子 order-be-request-shape），【写正文的守则】只放勾着的
-    （单子 order-be-unticked-rules）——守则只从这一块来，两块对得上。"""
+    `context_text`、`focus`、`included_rule_ids`、`context_included` 都是批准那一轮前端发的（开场清单、那一轮的焦点、那一刻勾着的守则、守则以外每一条
+    勾没勾）：【这一轮的开场清单】照交接单写的那一处（`target_opening`：写的就是那一章原样用，别处现算、不带守则那一段、作者取消勾的照样不给，
+    单子 order-be-request-shape + BINT），【写正文的守则】只放勾着的（单子 order-be-unticked-rules）——守则只从这一块来，两块对得上。"""
     merged, _ = _merged_work(book, package, thread_id)
-    # 开场清单照交接单写的那一处（`target_opening`；`focus` 是批准那一轮的焦点，不给就照旧原样用）。
-    opening = target_opening(handoff, book, context_text, focus)
+    # 开场清单照交接单写的那一处（`target_opening`；`focus` 是批准那一轮的焦点，不给就照旧原样用；现算的那一份照 `context_included` 去掉作者取消勾的）。
+    opening = target_opening(handoff, book, context_text, focus, context_included)
     blocks = [Block(INSTRUCTIONS_LABEL, INSTRUCTIONS), *_skill_blocks()]
     optional: list[tuple[str, str | None]] = [
         (RULES_LABEL, text_rules(work.get("writingRules") or [], included_rule_ids)),
