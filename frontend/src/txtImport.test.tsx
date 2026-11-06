@@ -114,6 +114,8 @@ const PREVIEW = {
   volumes: [{ title: "卷一 · 起夜", line: 1, chapters: [CH1, CH2] }],
   chapters: [CH1, CH2],
   rejected: [{ line: 6, text: "楔子", reason: REASON, kind: "chapter" as const }],
+  // 现在的后端每一次都发这一格（dc17872，EXP-BATCH3 单 8 · T2），这一卷建，所以是空的。老回包没有它的那一支见「判据七」。
+  skippedVolumes: [],
 };
 
 /** 作者把第 6 行提为章之后：3 章，一行都不剩。 */
@@ -121,6 +123,7 @@ const PREVIEW_PROMOTED = {
   volumes: [{ title: "卷一 · 起夜", line: 1, chapters: [CH1, CH2, CH3] }],
   chapters: [CH1, CH2, CH3],
   rejected: [],
+  skippedVolumes: [],
 };
 
 /** `POST /import/manuscript` 成功回的三个数。 */
@@ -214,17 +217,17 @@ afterEach(() => {
 // 点到底
 // ---------------------------------------------------------------------------
 
-function openWorld() {
+function openWorld(book: typeof work = work) {
   render(
-    <SessionProvider work={work} initialSurface="world">
+    <SessionProvider work={book} initialSurface="world">
       <VariantA />
     </SessionProvider>,
   );
 }
 
 /** 从顶栏一路点到面板开着为止。 */
-async function openTxtPanel() {
-  openWorld();
+async function openTxtPanel(book: typeof work = work) {
+  openWorld(book);
   fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
   fireEvent.click(screen.getByRole("button", { name: TXT_IMPORT_ACTION }));
   return await screen.findByRole("dialog", { name: TXT_IMPORT_ACTION });
@@ -244,9 +247,9 @@ function choose(panel: HTMLElement, file: File) {
  * 送出去的那一格必须跟着变，而缺省那一份（`青绫记.txt`）让「写死一个串」在这一族
  * 里没有落脚点——两处断言的名字不是同一个。
  */
-async function reachThePreview(answers: Answers = {}, file = chosen(MANUSCRIPT)) {
+async function reachThePreview(answers: Answers = {}, file = chosen(MANUSCRIPT), book: typeof work = work) {
   const stub = stubTxt(answers);
-  const panel = await openTxtPanel();
+  const panel = await openTxtPanel(book);
   choose(panel, file);
   await screen.findByText("第一章 起夜");
   return { ...stub, panel };
@@ -727,5 +730,79 @@ describe("判据六 · 文件名", () => {
     expect(await within(panel).findByText("我的小说")).toBeInTheDocument();
     expect(within(panel).queryByText(/响应形状不对/)).toBeNull();
     expect(within(panel).queryByRole("button", { name: /降为正文/ })).toBeNull();
+  });
+});
+
+/**
+ * **这一次稿子里的卷不建时，树上面说一句**（EXP-BATCH3 单 8 · T2，作者 11-06 定「甲」；合同 `contracts/txt-import-placement.json`）。
+ *
+ * 书里已有「未分卷」的章、再导一份带卷的稿子：后端这一次不建卷，章全部接在「未分卷」那几章后面，回包 `volumes` 是空的、稿子里认出来的
+ * 卷名在 `skippedVolumes`。树上不画卷那几行是回包本来就没有——不说这一句，作者看见的是自己稿子里的「卷一」凭空没了。说哪一句看书里现在
+ * 有没有卷：一卷都没有是 `allLoose`，有卷是 `mixed`（两句的原文由 `txtImportPlacement.contract.test` 对着合同钉）。真后端那两种情形在
+ * `e2e/import-placement.spec.ts`。
+ */
+describe("判据七 · 这一次不建的卷", () => {
+  const loose = (chapter: typeof CH1) => ({ ...chapter, volumeIndex: null });
+  /** 稿子里两卷三章；书里已有「未分卷」的章，这一次卷不建、三章都不分卷。 */
+  const SKIPPED = {
+    volumes: [],
+    chapters: [loose(CH1), loose(CH2), loose(CH3)],
+    rejected: [],
+    skippedVolumes: [
+      { line: 1, title: "卷一 · 起夜" },
+      { line: 6, title: "卷二 · 天明" },
+    ],
+  };
+  /** 书里一卷都没有、章全在「未分卷」里。 */
+  const LOOSE_BOOK: typeof work = { ...work, volumes: [], chapters: work.chapters.map((chapter) => ({ ...chapter, volumeId: null })) };
+  const ALL_LOOSE = "书里原有的章都没有分卷，这一次的 2 卷不建，3 章接在它们后面；要分卷，导入以后在卷章页里建。";
+  const MIXED = "书里有的章在「未分卷」里，这一次的 2 卷不建，3 章接在「未分卷」那几章后面；要分卷，导入以后在卷章页里建。";
+  const sentence = (panel: HTMLElement) => panel.querySelector("[data-skipped-volumes]");
+
+  it("书里一卷都没有：那棵树上面说 allLoose 那一句——卷数是跳过了几卷、章数是这一次几章；树上没有卷那几行", async () => {
+    const { panel } = await reachThePreview({ onPreview: () => json(200, SKIPPED) }, chosen(MANUSCRIPT), LOOSE_BOOK);
+
+    const said = within(panel).getByText(ALL_LOOSE);
+    expect(sentence(panel)).toBe(said);
+    const tree = within(panel).getByRole("list", { name: "认出来的卷和章" });
+    // 摆在树上面：作者先读到为什么，再看那棵没有卷的树。
+    expect(said.compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(tree).queryByText("卷一 · 起夜")).toBeNull();
+    expect(within(tree).getByText("楔子")).toBeInTheDocument();
+    expect(within(panel).queryByText(MIXED)).toBeNull();
+  });
+
+  it("书里有卷（有的章在「未分卷」里）：说 mixed 那一句", async () => {
+    expect(work.volumes.length).toBeGreaterThan(0);
+    const { panel } = await reachThePreview({ onPreview: () => json(200, SKIPPED) });
+
+    expect(within(panel).getByText(MIXED)).toBeInTheDocument();
+    expect(within(panel).queryByText(ALL_LOOSE)).toBeNull();
+  });
+
+  it("这一次的卷照建（skippedVolumes 是空的）：不说那一句", async () => {
+    const { panel } = await reachThePreview({}, chosen(MANUSCRIPT), LOOSE_BOOK);
+
+    expect(within(panel).getByText("卷一 · 起夜")).toBeInTheDocument();
+    expect(sentence(panel)).toBeNull();
+  });
+
+  it("老后端没发这一格：照旧——不说那一句，树照样画", async () => {
+    const { skippedVolumes: _dropped, ...old } = PREVIEW;
+    const { panel } = await reachThePreview({ onPreview: () => json(200, old) }, chosen(MANUSCRIPT), LOOSE_BOOK);
+
+    expect(within(panel).getByText("认出 1 卷 2 章，另有 1 行像标题但没认。")).toBeInTheDocument();
+    expect(sentence(panel)).toBeNull();
+    expect(within(panel).queryByText(/响应形状不对/)).toBeNull();
+  });
+
+  it("带了这一格、有一条认不得：当整份读不懂，不悄悄少说几卷", async () => {
+    stubTxt({ onPreview: () => json(200, { ...SKIPPED, skippedVolumes: [{ line: 1, title: "卷一 · 起夜" }, { line: 6 }] }) });
+    const panel = await openTxtPanel(LOOSE_BOOK);
+
+    choose(panel, chosen(MANUSCRIPT));
+
+    expect(await within(panel).findByText(/稿子预览的响应形状不对/)).toBeInTheDocument();
+    expect(sentence(panel)).toBeNull();
   });
 });

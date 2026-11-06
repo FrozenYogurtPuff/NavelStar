@@ -200,7 +200,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview Manuscript */
+        /**
+         * Preview Manuscript
+         * @description 拆一份稿子给作者看，**照导进去以后的样子摆**（T2，`txt_import.place_in_book`，同导入那一份）：要看一眼书里现在有没有「未分卷」的章，
+         *     所以和导入一样认开着的那本书（`package` 不给就是它）；一本书都没开时当空书摆。只读，不写。
+         */
         post: operations["preview_manuscript_import_manuscript_preview_post"];
         delete?: never;
         options?: never;
@@ -5903,6 +5907,13 @@ export interface components {
             /** Rulecount */
             ruleCount: number | null;
         };
+        /** SkippedVolume */
+        SkippedVolume: {
+            /** Line */
+            line: number;
+            /** Title */
+            title: string;
+        };
         /** StoryLine */
         StoryLine: {
             /** Id */
@@ -6176,12 +6187,19 @@ export interface components {
         TxtImportResponse: {
             /** Revision */
             revision: number;
-            /** Volumes */
+            /**
+             * Volumes
+             * @description 这一次真建了几卷（书里已有「未分卷」的章、这一次不建卷时是 0）。
+             */
             volumes: number;
             /** Chapters */
             chapters: number;
         };
-        /** TxtPreviewResponse */
+        /**
+         * TxtPreviewResponse
+         * @description 拆好的卷章照导进去以后的样子摆好（`txt_import.place_in_book`，T2，`contracts/txt-import-placement.json`）：第一卷之前的章已经放进
+         *     第一卷；书里已有「未分卷」的章时这一次不建卷，`volumes` 是空的、稿子里的卷标题在 `skippedVolumes`。
+         */
         TxtPreviewResponse: {
             /** Texthash */
             textHash: string;
@@ -6197,6 +6215,11 @@ export interface components {
             rejected: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Skippedvolumes
+             * @description 稿子里认出来、但这一次不建的卷（书里已有「未分卷」的章）；没有是 []。
+             */
+            skippedVolumes: components["schemas"]["SkippedVolume"][];
         };
         /**
          * UndoResponse
@@ -6836,7 +6859,9 @@ export interface operations {
     };
     preview_manuscript_import_manuscript_preview_post: {
         parameters: {
-            query?: never;
+            query?: {
+                package?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
