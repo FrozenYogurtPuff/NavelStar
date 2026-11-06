@@ -36,7 +36,8 @@ _TITLE_PAIRS = {
 _TITLE_SINGLE_DECOR = " \t:：.．、·-—－_"
 _UNITS_CHAPTER = "章回节话"
 _UNITS_VOLUME = "卷部集篇"
-_SPECIAL = "楔子|序章|序幕|引子|尾声|终章|后记|番外|外传|序言|前言|序"
+# 长的写在前面：「番外篇」要整个认成关键字（T1：~~「番外篇 中秋」认成「番外」+「篇 中秋」~~）。
+_SPECIAL = "楔子|序章|序幕|引子|尾声|终章|后记|番外篇|番外|外传|序言|前言|序"
 _NUM = r"[0-9０-９零〇一二两三四五六七八九十百千万]+"
 # 一行超过这么多字就不自动当标题（仍进 rejected，作者可以手动认）。明写了「第N章 / 第N卷」的行
 # 放宽：连载标题常带「（五千字双更求月票）」这种尾巴，作者 09-26 那本书的真标题最长 37 字。
@@ -233,32 +234,37 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
         ("chapter", rf"^第\s*({_NUM})\s*[{_UNITS_CHAPTER}](.*)$"),
         ("volume", rf"^第\s*({_NUM})\s*[{_UNITS_VOLUME}](.*)$"),
         ("volume", rf"^[{_UNITS_VOLUME}]\s*({_NUM})(.*)$"),
-        ("special", rf"^({_SPECIAL})\s*({_NUM})?(.*)$"),
+        # 关键字后面那一截空白单独拿出来（T1）：~~`\s*` 直接接号~~，「楔子 风起」的空格被吃掉，「风起」就成了紧贴关键字的那种写法（弱、
+        # 全书一处不认），它是第一个标题时前面那段整段不导入。隔没隔开看关键字紧后面那一个字，同「楔子：风起」「番外一 中秋」。
+        ("special", rf"^({_SPECIAL})(\s*)({_NUM})?(.*)$"),
         ("chapter_fallback", rf"^({_NUM})(.*)$"),
     ]
     for kind, pattern in patterns:
         match = re.match(pattern, line)
         if not match:
             continue
-        number_text = match.group(1) if kind != "special" else (match.group(2) or "")
+        number_text = match.group(1) if kind != "special" else (match.group(3) or "")
         number = _number(number_text) if number_text else None
-        rest = match.group(2) if kind != "special" else match.group(3)
+        rest = match.group(2) if kind != "special" else match.group(4)
         if kind == "special" and match.group(1) in {"序言", "前言", "序"}:
             strong = False
         elif kind == "chapter" and not number or kind == "chapter" and pattern.endswith("(.*)$") and line[:1].isdigit() and not re.match(rf"^({_NUM})[.．、·\-—－_ \t]", line):
             continue
         else:
-            strong = not rest or rest[0].isspace() or rest[0] in ":：.．、·-—－_（(【[「『《〈\"'"
+            strong = (kind == "special" and match.group(2) != "") or not rest or rest[0].isspace() or rest[0] in ":：.．、·-—－_（(【[「『《〈\"'"
         stripped_rest = _strip_title_decorations(rest)
         title = (
             stripped_rest
             if kind == "chapter" and stripped_rest
+            # 特殊标题整行就是章名（T1，CONTROL 待定、先照 TXT PLAN 甲）：章树、正文页每一章前面会自动加「第 N 章」，~~只留后半截「风起」「中秋」~~
+            # 就看不出它是楔子、番外。只写「楔子」「尾声」的照旧是「楔子」「尾声」。
+            else line if kind == "special"
             else (normalize_chapter_title(line) if kind == "chapter" and line.startswith("第") else (stripped_rest or line))
         )
         shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
         unit_match = (re.match(rf"^第\s*{_NUM}\s*([{_UNITS_CHAPTER}{_UNITS_VOLUME}])", line)
                       or re.match(rf"^([{_UNITS_VOLUME}])\s*{_NUM}", line))
-        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind in {"special", "chapter_fallback"} else kind, "number": number, "title": title, "strong": strong, "shape": shape, "unit": unit_match.group(1) if unit_match else None, "explicit_chapter": kind == "chapter", "fallback_chapter": kind == "chapter_fallback", "length_limit": length_limit}
+        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind in {"special", "chapter_fallback"} else kind, "number": number, "title": title, "strong": strong, "shape": shape, "unit": unit_match.group(1) if unit_match else None, "explicit_chapter": kind == "chapter", "fallback_chapter": kind == "chapter_fallback", "special": kind == "special", "length_limit": length_limit}
     return None
 
 
@@ -275,6 +281,42 @@ def _body(lines: list[str]) -> str:
     while out and not out[0]: out.pop(0)
     while out and not out[-1]: out.pop()
     return "\n".join(out)
+
+
+HEAD_NOTICE = "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来"
+TOC_REASON = "开头的目录：这一行后面又原样出现了一次，不当章导入"
+
+
+def _reject_table_of_contents(
+    accepted: list[dict[str, Any]], lines: list[str], overrides: Mapping[int, str], rejected: list[dict[str, Any]],
+) -> None:
+    """开头的目录整块不认（T10）：~~目录每一行都认、变成 N 个空章~~（网上下的 TXT 开头多半有一份）。
+
+    认法：从第一个还认着的标题起，一串**下面一个字都没有**的标题（卷、章都算）；这一串的第一行后面又原样出现了，而且从那里起又原样
+    接着这一串——那这一串就是目录，整块进「像标题但没认的行」。只是开头几个空章、后面没再出现的照旧是章（作者先列的占位）。
+    作者在这一串里手动提过哪一行的，整块不动。"""
+    live = [c for c in accepted if c.get("accepted")]
+
+    def empty_after(index: int) -> bool:
+        end = live[index + 1]["line"] - 1 if index + 1 < len(live) else len(lines)
+        return not any(_normal_line(raw) for raw in lines[live[index]["line"]: end])
+
+    run = 0
+    while run < len(live) - 1 and empty_after(run):
+        run += 1
+    if run < 2:
+        return
+    texts = [c["text"] for c in live]
+    again = next((j for j in range(1, len(live)) if texts[j] == texts[0]), None)
+    if again is None:
+        return
+    size = min(again, run)
+    if size < 2 or texts[:size] != texts[again: again + size]:
+        return
+    if any(overrides.get(c["line"]) in {"volume", "chapter"} for c in live[:size]):
+        return
+    for c in live[:size]:
+        c["accepted"] = False; c["reason"] = TOC_REASON; rejected.append(c)
 
 
 def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, filename: str = "未命名.txt") -> dict[str, Any]:
@@ -381,10 +423,13 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
     groups: dict[tuple[str, int | None], list[int]] = {}
     for j, y in enumerate(accepted):
         kind_j = y["kind"]
-        if kind_j in main_unit and y["number"] is not None and y.get("unit") == main_unit[kind_j]:
+        # 特殊标题（楔子、番外一……）自成一串，不当别人的邻居（T10）。
+        if kind_j in main_unit and y["number"] is not None and y.get("unit") == main_unit[kind_j] and not y.get("special"):
             groups.setdefault((kind_j, volume_index[j] if kind_j == "chapter" else None), []).append(j)
     for i, c in enumerate(accepted):
         if c["number"] is None: continue
+        # 特殊标题不过这一道（T10）：~~「番外一」拿它自己的号去比「第N章」那一串~~，第五十章后面的「番外一 中秋」被当成引用、并进上一章。
+        if c.get("special"): continue
         if c["line"] in overrides and overrides[c["line"]] in {"volume", "chapter"}:
             continue
         group = groups.get((c["kind"], volume_index[i] if c["kind"] == "chapter" else None), [])
@@ -392,8 +437,12 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
         prev = accepted[group[at - 1]] if at > 0 else None
         after = at + 1 if at < len(group) and group[at] == i else at
         nxt = accepted[group[after]] if after < len(group) else None
-        if prev and nxt and c["number"] <= prev["number"] < nxt["number"]:
+        # 和前一个同号、有自己的标题、标题又不一样的接着认（T10）：「第十章 决战（上）/ 第十章 决战（下）」、重号笔误「第十章 乙 / 第十章 丙」。
+        # ~~同号一律当引用~~。同号同标题（同一行又出现一遍）、光写「第十章」、号往回退的照旧当正文里的引用。
+        continues = prev is not None and c["number"] == prev["number"] and c["title"] != "" and c["title"] != prev["title"]
+        if prev and nxt and c["number"] <= prev["number"] < nxt["number"] and not continues:
             c["accepted"] = False; c["reason"] = "编号回退后又接回原序列，视为正文引用"; rejected.append(c)
+    _reject_table_of_contents(accepted, lines, overrides, rejected)
     accepted = [c for c in accepted if c.get("accepted")]
     if not accepted:
         stem = filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -404,8 +453,14 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
     if first > 1:
         head_line = next((h for h in range(1, first) if _normal_line(lines[h - 1])), None)
         head = _body(lines[: first - 1])
-        if head and head_line is not None and not any(item["line"] == head_line for item in rejected):
-            rejected.append({"line": head_line, "raw": lines[head_line - 1], "text": _normal_line(lines[head_line - 1]), "accepted": False, "reason": "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来"})
+        if head and head_line is not None:
+            # 开头那一段不导入时一定说（T1）：~~那一行已经因为别的原因进了「没认的行」就不再说~~——「楔子 风起」被当成弱写法时，作者只看见
+            # 「这种写法全书只出现 1 次」（别处这一句的意思是「当正文留着」），其实整段丢了。同一行不摆两条（两套按钮），原因接在后面。
+            listed = next((item for item in rejected if item["line"] == head_line), None)
+            if listed is None:
+                rejected.append({"line": head_line, "raw": lines[head_line - 1], "text": _normal_line(lines[head_line - 1]), "accepted": False, "reason": HEAD_NOTICE})
+            elif HEAD_NOTICE not in listed["reason"]:
+                listed["reason"] = f"{listed['reason']}。{HEAD_NOTICE}"
     volumes: list[dict[str, Any]] = []; chapters: list[dict[str, Any]] = []; current_volume: dict[str, Any] | None = None
     for index, c in enumerate(accepted):
         if c["kind"] == "volume":
