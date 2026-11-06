@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gc
 import json
 import logging
 import os
@@ -1529,6 +1530,23 @@ def startup_package() -> Path | None:
     return candidate
 
 
+_startup_heap_frozen = False
+"""这个进程启动时冻过没有（`freeze_startup_heap`）：一个进程只冻一次。`uvicorn --reload` 每次重起是新进程，照样冻；测试里一个进程起很多次 app，只冻第一次。"""
+
+
+def freeze_startup_heap() -> None:
+    """启动时就有的那一大批对象（导入的库、FastAPI 应用、pydantic 模型，约 29 万个）挪出垃圾回收的范围（单 7 · L7 收尾，CONTROL 11-07 定 A）：
+    先 `gc.collect()` 把已经是垃圾的收掉，再 `gc.freeze()`。~~不冻~~：第 2 代整堆回收每一次都要把它们扫一遍，大书上每几轮一次，一次 40–50 ms，
+    期间拿着 GIL、整个服务都停着（`worker-out/l7b/report-be-l7b.md`）。冻住以后照旧靠引用计数释放，只是成了环的那几个再也不收——启动时那一批
+    基本活到进程结束，冻之前先收一遍，不把已经是垃圾的冻进去。"""
+    global _startup_heap_frozen
+    if _startup_heap_frozen:
+        return
+    gc.collect()
+    gc.freeze()
+    _startup_heap_frozen = True
+
+
 @asynccontextmanager
 async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
     """Runs at server startup, including every `uvicorn --reload` restart.
@@ -1543,6 +1561,8 @@ async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
         app.state.default_package = startup_package()
     # 后台整理器（`organizer.py`）跟着开着的那本书起停：开书起、换书换、关程序停。没指定索引模型时它什么都不读、不写。
     supervising = asyncio.create_task(app.state.organizer.run(lambda: app.state.default_package), name="organizer-supervisor")
+    # 路由、模型都装好了，开始接请求之前：启动时那一批冻住（`freeze_startup_heap`）。
+    freeze_startup_heap()
     try:
         yield
     finally:
