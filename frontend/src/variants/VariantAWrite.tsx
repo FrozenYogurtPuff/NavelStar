@@ -78,6 +78,7 @@ import { HISTORY_WORD, STATUS_WORD } from "../statusWords";
 import { RECALLED_MOVED_NOTE } from "./LiveHead";
 import type { Volume } from "../types";
 import { chapterOrderAfterDrop, planNodesAnchoredAtBeat } from "../model";
+import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
 import { noteFolderTitle } from "../noteFolders";
 import { LAYER } from "../layers";
 import { useChapterDrag } from "./chapterDrag";
@@ -3536,6 +3537,8 @@ export function workTextOf(
       categoryCardCount: (kind, name) =>
         (kind === "concept" ? planWork.concepts : planWork.relations).filter((card) => card.type === name).length,
       conceptRelations,
+      // 删时间点 / 连内容删文件夹（EXP-BATCH4 P1）：会带走什么，按这一份书现算（同作者自己在时间轴里删时那个框）。卡上那几行、时间轴影子照它说。
+      timeDelete: (id) => timeDeleteImpact(planWork, id),
       // 锁定（作者 10-21）：动到锁着的东西的那几条，「应用」灰掉、替 AI 按的那只手落空（`ChangeListPanel`）。
       lockState: lockStateOf(lockWorkOf(planWork, chapters)),
       // 全局锁定（作者 10-21「全局锁定（只读模式）」）开着：每一条都那样（同一处判，`lockOfItem`）。
@@ -4980,7 +4983,8 @@ function ChangeListTab({
       /*
         名单里的类（采纳搬到后端）卡上「应用」「撤回」走后端那一趟：落定、冻结、调后端、接书都在会话那一层。`gate` 是调后端之前问作者的那一道
         （5.4）：删章影响框，四个数照旧现算——同作者自己在章上点删除那一个框；~~`applyToWork` 的 `chapterRemove` 那一支里问~~（点先打、框后问，
-        按取消也多一个空打的点）。按取消就什么都不发。名单里别的几类卡上就把后果写清了（删概念卡连带几张关系卡、正文里几处出场），不另弹框，同老路。
+        按取消也多一个空打的点）。按取消就什么都不发。删时间点 / 连内容删文件夹（EXP-BATCH4 P1）也问：同作者自己在时间轴里删时那个框。名单里别的几类卡上就把
+        后果写清了（删概念卡连带几张关系卡、正文里几处出场），不另弹框，同老路。
       */
       remote={{
         open: session.openRemoteRun,
@@ -4988,6 +4992,15 @@ function ChangeListTab({
         close: session.closeRemoteRun,
         undo: session.undoRemote,
         gate: async (apply) => {
+          /*
+            删时间点 / 连内容删文件夹（EXP-BATCH4 P1，作者 11-03）：采纳前问作者，同作者自己在时间轴里删时那一个框、那几个数（`timeDeleteConfirmText`，
+            按这一份书现算，同卡上那几行）。~~不问~~：后端删整棵子树、那几刻的快照和字段值、清登场 / 退场、解开计划节点 / 对应正文 / 章的钉。
+            那一刻已经不在了就不问（后端判「找不到」、一个字不写）。
+          */
+          if (apply.to === "timePointRemove") {
+            const impact = timeDeleteImpact(session.planWork, apply.id);
+            return impact === undefined || window.confirm(timeDeleteConfirmText(impact));
+          }
           if (apply.to !== "chapterRemove") return true;
           const impact = await fetchChapterDeleteImpact(apply.id);
           return confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact.ok ? impact.value : null);

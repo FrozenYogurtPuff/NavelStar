@@ -45,6 +45,7 @@ import {
 } from "./model";
 // 和 `planChain.ts` 互相引用：那边只在调用时用 `assess`，这边只在调用时用 `planChains`，模块求值那一刻谁都不碰谁。
 import { planChains } from "./planChain";
+import { timeDeleteEffects, timeDeleteMembers, type TimeDeleteEffect, type TimeDeleteImpact } from "./timeDelete";
 import type {
   CardCategory,
   Chapter,
@@ -256,6 +257,13 @@ export type WorkText = {
    * **可缺，缺了才照 `base.impact` 说**：这一格是 P2 补的，早先写下的夹具没有它；接线层一定给。
    */
   settingsDropImpact?: (kind: "card_category.settings" | "story_line.settings", id: string, fields: readonly FieldDef[]) => unknown;
+  /**
+   * 「删掉这个时间点 / 连内容删掉这个文件夹，会带走什么」（EXP-BATCH4 单 18 · P1）：按现在的书现算，同作者自己在时间轴里删时那个确认框（`timeDelete.ts`
+   * 的 `timeDeleteImpact`，一把尺 `timeDeleteAccount`）。「删时间点」那张卡上的几行（`timeRemoveFace`）、时间轴影子里文件夹里那几行跟着罩红
+   * （`liveTarget.ts` 的 `cascadeOf`）照它说。这一层没有整张时间轴、计划节点、卡片表，接线层（`workTextOf`）算好了交过来。查不到回 `undefined`。
+   * **可缺，缺了卡上只写「整条 → 删除」**（P1 之前那样）：早先写下的夹具没有它；接线层一定给。
+   */
+  timeDelete?: (id: string) => TimeDeleteImpact | undefined;
 };
 
 /**
@@ -2764,10 +2772,11 @@ function assessTimePointMove(
 }
 
 /**
- * `time.point.remove` —— 删掉一条时刻。`payload` 是空的：要说的话全在 kind 里。
+ * `time.point.remove` —— 删掉一条时刻（或者连内容删掉一个文件夹：同一类，`target.id` 指着文件夹就是）。`payload` 是空的：要说的话全在 kind 里。
  *
  * 漂移比的是标题：这条提议提出之后作者给它改过名，那多半已经不是 agent 当时说的那一条
- * 了，删之前该让他看一眼。**这一单面板上不出现任何影响面数字**（那是 C-2b）。
+ * 了，删之前该让他看一眼。~~这一单面板上不出现任何影响面数字（那是 C-2b）~~——EXP-BATCH4 单 18 · P1：卡上按现在的书列全会带走什么
+ * （`timeRemoveFace`，同作者自己删时那个确认框），采纳前问作者（`remote.gate`）。判定照旧只管能不能、漂没漂。
  */
 function assessTimePointRemove(
   target: Record<string, unknown>,
@@ -2797,6 +2806,44 @@ function assessTimePointRemove(
     { to: "timePointRemove", id },
   );
 }
+
+/**
+ * 「删时间点」那张卡上要说的几件事（卡面那一支，`proposalFaces.tsx` 的 `TimeRemoveRows`；EXP-BATCH4 单 18 · P1，作者 11-03「按建议派」）：
+ *
+ * - 删的是哪一个：时间点还是文件夹（`kind`），名字（`shown`）划掉 → 删除；
+ * - 文件夹里一起删掉的那几个时间点（还有下级文件夹）逐个点名（`members`，`timeDeleteMembers`）；
+ * - 会受影响的那几样（`effects`），只摆不是 0 的——话和数同作者自己在时间轴里删时那个确认框（`timeDeleteEffects`），框里 0 的那几句也照摆。
+ *
+ * 按**现在的书**现算（`WorkText.timeDelete`）：卡挂着的时候作者又钉了几章到那一刻，卡上跟着变，采纳那一刻的框说的也是同一组数。
+ * 那一刻 / 那个文件夹已经不在（`missing`、已采纳）、接线层没给那一格（老夹具）回 `null`，卡上照通用那一路（「整条 → 删除」）。
+ * ~~「时间点删除 · 卷一 · 青绫 / 整条：卷一 · 青绫 → 删除」~~：文件夹也叫时间点、连带删掉的 7 个时刻 / 3 张卡的快照 / 6 个计划节点……一个字没提。
+ */
+export type TimeRemoveFace = {
+  kind: "point" | "folder";
+  shown: string;
+  members: string | null;
+  effects: readonly TimeDeleteEffect[];
+};
+
+export function timeRemoveFace(item: ChangeItemView, work: WorkText): TimeRemoveFace | null {
+  if (item.kind !== "time.point.remove") return null;
+  const id = str(item.target as Record<string, unknown>, "id");
+  if (id === null || id === "") return null;
+  const impact = work.timeDelete?.(id);
+  if (impact === undefined) return null;
+  return {
+    kind: impact.kind,
+    shown: impact.title,
+    members: timeDeleteMembers(impact),
+    effects: timeDeleteEffects(impact).filter((effect) => effect.count > 0),
+  };
+}
+
+/** 卡上「时间点」/「文件夹」那一格（同时间轴详情抬头那两种说法）。卡面（`TimeRemoveRows`）、复制（`proposalCopy.ts`）共用。 */
+export const TIME_REMOVE_LABEL: Readonly<Record<TimeRemoveFace["kind"], string>> = { point: "时间点", folder: "文件夹" };
+
+/** 「删时间点」那一类指着文件夹时卡上的类名（同「时间分组新增」「时间分组解散」）。~~也叫「时间点删除」~~（EXP-BATCH4 P1）。 */
+export const TIME_FOLDER_REMOVE_NAME = "时间分组删除";
 
 /**
  * `card.existence` —— 改一张卡的在场区间。
@@ -9121,7 +9168,17 @@ export function cardNameParts(
   const naming = KIND_NAMES.get(item.kind);
   if (naming === undefined) return null;
   const base = item.base as Record<string, unknown>;
-  const name = categoryNameOf(item.kind, base, (item.payload ?? {}) as Record<string, unknown>) as string;
+  /*
+    「删时间点」指着的是文件夹：卡上叫「时间分组删除」（EXP-BATCH4 P1）。提议记下的 `base` 里没有它是不是文件夹（后端只记 `{exists, title}`），只能问
+    现在的书——所以只在这里（手上有 `work`）认，`categoryNameOf`（「过程」那一步、合成一行归堆的键）照旧是这一类的总名。文件夹已经不在了（已采纳）
+    也退回总名。
+  */
+  const folder =
+    item.kind === "time.point.remove" &&
+    work.timePoint(str(item.target as Record<string, unknown>, "id") ?? "")?.kind === "folder";
+  const name = folder
+    ? TIME_FOLDER_REMOVE_NAME
+    : (categoryNameOf(item.kind, base, (item.payload ?? {}) as Record<string, unknown>) as string);
   const facts: ProposalFacts = {
     target: item.target as Record<string, unknown>,
     payload: item.payload as Record<string, unknown>,

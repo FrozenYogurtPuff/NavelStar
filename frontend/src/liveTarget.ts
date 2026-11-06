@@ -308,7 +308,8 @@ export type LivePaint =
       card?: LiveCardCells;
       /**
        * 删概念卡（`card.remove`，E 单）时外键会**连带删掉**的那几张关系卡（书里现在两端有它的，`WorkText.conceptRelations`）：列表上那几行
-       * 跟着罩红「要删掉」（`liveShadow.ts` 的 `fieldsShadow`）。别的类没有。
+       * 跟着罩红「要删掉」（`liveShadow.ts` 的 `withCascade`）。连内容删文件夹（`time.point.remove`，EXP-BATCH4 P1）是里面一起删掉的时间点和
+       * 下级文件夹（`WorkText.timeDelete`）。别的类没有。
        */
       cascade?: readonly string[];
     }
@@ -1376,8 +1377,17 @@ function cardCellsOf(apply: ChangeApply, work: WorkText): { card?: LiveCardCells
   return { card: cells };
 }
 
-/** 删概念卡（E 单）连带删掉的那几张关系卡（见 `LivePaint` 的 `cascade`）：书里现在两端有它的那几张。别的类、一张都没有就不带。 */
+/**
+ * 删概念卡（E 单）连带删掉的那几张关系卡（见 `LivePaint` 的 `cascade`）：书里现在两端有它的那几张。连内容删一个文件夹（`timePointRemove`，
+ * EXP-BATCH4 P1）连带删掉的是里面的时间点和下级文件夹（`WorkText.timeDelete`，同卡上点名的那几个）：时间轴上那几行跟着罩红「要删掉」。
+ * ~~只标文件夹那一行~~：文件夹展开着，里面那几行照常画，作者看见的是「删一个空壳」。别的类、一个都没有就不带。
+ */
 function cascadeOf(apply: ChangeApply, work: WorkText): { cascade?: readonly string[] } {
+  if (apply.to === "timePointRemove") {
+    const impact = work.timeDelete?.(apply.id);
+    const inside = impact === undefined ? [] : [...impact.points, ...impact.folders].map((one) => one.id);
+    return inside.length === 0 ? {} : { cascade: inside };
+  }
   if (apply.to !== "conceptRemove") return {};
   const ties = work.conceptRelations?.(apply.id) ?? [];
   return ties.length === 0 ? {} : { cascade: [...ties] };

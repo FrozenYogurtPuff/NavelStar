@@ -12,6 +12,7 @@ import {
   type CardChange,
 } from "../model";
 import { timeSubtreeIds } from "../model";
+import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
 import { ghostsAfter, liveFieldsOf, liveShadowOf, type LiveFaint, type LiveGhost, type LiveShadow } from "../liveShadow";
 import { liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePanesSwapped } from "../appearance";
@@ -139,8 +140,9 @@ function matchesFilter(work: Work, node: TimeNode, filter: Filter): boolean {
     case "snapshots":
       return usage.snapshots > 0;
     case "unused":
-      // 「无引用」下面就是「全部删除」：一张卡的登场 / 退场时间也是引用，删了它那一端会被清空。
-      return referenced === 0 && usage.snapshots === 0 && usage.bounds === 0;
+      // 「无引用」下面就是「全部删除」：一张卡的登场 / 退场时间也是引用，删了它那一端会被清空；卡在这一刻写的字段值也是（EXP-BATCH4 B1，
+      // ~~只带字段值的时刻算没有引用~~：「全部删除」一次清掉一批作者写在那几刻的值）。
+      return referenced === 0 && usage.snapshots === 0 && usage.values === 0 && usage.bounds === 0;
     default:
       return true;
   }
@@ -736,6 +738,8 @@ function TimelineList({
                 )}
                 <span className="shrink-0 text-[12px] text-[#b0a498]">
                   {usage.nodes + usage.textRefs}节点·{usage.snapshots}快照
+                  {/* 只有字段值写在这一刻的（EXP-BATCH4 B1）同下面登场 / 退场那一格：「无引用」不收它，行上得看得出为什么。数的是格数。 */}
+                  {usage.values > 0 ? `·${usage.values}字段值` : ""}
                   {/* 只有登场 / 退场落在这里的时刻也有人引用（「无引用」不收它），行上得看得出为什么。 */}
                   {usage.bounds > 0 ? `·${usage.bounds}登场/退场` : ""}
                 </span>
@@ -790,6 +794,9 @@ function TimelineList({
   );
 }
 
+/** 这一刻把一格字段值写成空的（从这一刻起不填）时，「＋」那一行写什么。 */
+const FIELD_CLEARED = "（清空）";
+
 /**
  * One of the three things that can happen to a card at a moment. They are the
  * same list with a different question asked of it, so they are one component
@@ -837,12 +844,30 @@ function CardGroup({
           </span>
           {diff ? (
             <span className="mt-1 block font-mono text-[12px] leading-4">
-              <span className="line-clamp-1 text-[#a37a7a]">
-                {card.before === null ? "新增" : `− ${card.before}`}
-              </span>
-              <span className="line-clamp-1 text-[#5f8a6a]">
-                ＋ {card.after}
-              </span>
+              {/* 只在这一刻写了字段值的卡（`text: false`，EXP-BATCH4 B1）描述前后一字不差，不画这两行。 */}
+              {card.text !== false && (
+                <>
+                  <span className="line-clamp-1 text-[#a37a7a]">
+                    {card.before === null ? "新增" : `− ${card.before}`}
+                  </span>
+                  <span className="line-clamp-1 text-[#5f8a6a]">
+                    ＋ {card.after}
+                  </span>
+                </>
+              )}
+              {/* 这一刻写的字段值（B1）：一格两行「− 境界：练气 / ＋ 境界：筑基」；上一刻没填的只有「＋」那一行。 */}
+              {card.fields?.map((field) => (
+                <span key={field.fieldId} data-field-change={field.name} className="block">
+                  {field.before !== "" && (
+                    <span className="line-clamp-1 text-[#a37a7a]">
+                      − {field.name}：{field.before}
+                    </span>
+                  )}
+                  <span className="line-clamp-1 text-[#5f8a6a]">
+                    ＋ {field.name}：{field.after === "" ? FIELD_CLEARED : field.after}
+                  </span>
+                </span>
+              ))}
             </span>
           ) : (
             <span className="mt-1 line-clamp-1 text-[12px] leading-4 text-[#978c82]">
@@ -892,7 +917,6 @@ function TimelineDetail({
     firstLiveMark,
   );
   const isFolder = node.kind === "folder";
-  const usage = isFolder ? null : timePointUsage(currentWork, node.id);
   const atThisTime = isFolder ? [] : planNodesAtTime(currentWork, node.id);
   const appearing = isFolder ? [] : cardsAppearingAt(currentWork, node.id);
   const ending = isFolder ? [] : cardsEndingAt(currentWork, node.id);
@@ -929,24 +953,16 @@ function TimelineDetail({
     session.setSurface("world");
   };
 
-  const confirmDeletePoint = () => {
+  /**
+   * 删之前那一个框，时间点和文件夹同一个（`timeDeleteConfirmText`，同一把尺 `timeDeleteAccount` 数的；采纳 AI 提的删也是这一个框，
+   * `VariantAWrite.tsx` 的 `remote.gate`）。~~时间点一句一句在这里拼~~、~~文件夹只问「这会清空它们的引用与快照」~~（一个数都没有）。
+   */
+  const confirmDelete = () => {
     // 闸在**确认框之前**：锁着的时候连问都不该问一句。
     if (locked) return;
-    if (!usage) return;
-    const lines = [
-      `删除「${node.title}」？`,
-      "",
-      "会受影响：",
-      `  ${usage.nodes} 个计划节点的对应时间会被清空`,
-      `  ${usage.textRefs} 处对应正文的对应时间会被清空`,
-      `  ${usage.chapters} 个章节钉住的时间点会被清空`,
-      `  ${usage.snapshots} 张设定/关系卡在这一刻的快照会被删除`,
-      // 同一把尺（`timeDeleteAccount`）数出来的另一组：删的时候这些卡的登场 / 退场时间一起清空。
-      `  ${usage.bounds} 张设定/关系卡的登场或退场时间会被清空（之后它就当作从头就在 / 一直都在）`,
-      "",
-      "初始描述不受影响。",
-    ];
-    if (window.confirm(lines.join("\n"))) {
+    const impact = timeDeleteImpact(currentWork, node.id);
+    if (impact === undefined) return;
+    if (window.confirm(timeDeleteConfirmText(impact))) {
       session.deleteTimeNode(node.id);
       session.setTimeNodeId(null);
     }
@@ -973,17 +989,7 @@ function TimelineDetail({
                 解散分组
               </TinyButton>
               <TinyButton
-                onClick={() => {
-                  if (locked) return;
-                  if (
-                    window.confirm(
-                      `连同「${node.title}」里的全部时间点一起删除？这会清空它们的引用与快照。`,
-                    )
-                  ) {
-                    session.deleteTimeNode(node.id);
-                    session.setTimeNodeId(null);
-                  }
-                }}
+                onClick={confirmDelete}
                 className="border border-[#e9caca] text-[#a66060]"
               >
                 连内容删除
@@ -991,7 +997,7 @@ function TimelineDetail({
             </div>
           ) : (
             <TinyButton
-              onClick={confirmDeletePoint}
+              onClick={confirmDelete}
               className="border border-[#e9caca] text-[#a66060]"
             >
               删除

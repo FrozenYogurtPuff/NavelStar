@@ -39,6 +39,7 @@ import {
   type ProposalFamily,
   settledShow,
   type SwappedCard,
+  timeRemoveFace,
   type TombstoneRead,
   type UndoApply,
   type UndoWork,
@@ -162,8 +163,8 @@ export type ApplyEcho = {
 
 /**
  * 名单里的类卡上「应用」「撤回」走后端那一趟（设计 `docs/ai-decide/design-adopt-on-backend.md` 4.1、5.3–5.5、第七节）：会话的 `openRemoteRun` /
- * `adoptRemote` / `closeRemoteRun` / `undoRemote`（落定、冻结、调后端、接书都在那里），外加调后端之前要问作者的那一道（`gate`：删章影响框，5.4——
- * 按取消就什么都不发，不发 adopt、不打点）。
+ * `adoptRemote` / `closeRemoteRun` / `undoRemote`（落定、冻结、调后端、接书都在那里），外加调后端之前要问作者的那一道（`gate`：删章影响框，5.4；删时间点 /
+ * 连内容删文件夹那个框，EXP-BATCH4 P1——按取消就什么都不发，不发 adopt、不打点）。
  */
 export type RemoteHands = {
   open: () => RemoteRun;
@@ -1229,6 +1230,12 @@ function Item({
    * 了（`missing`）也走这一支：名字照提议那一刻记下的写。
    */
   const removing = place === undefined && verdict.outcome !== "unrecognised" ? conceptRemoveFace(item, work) : null;
+  /**
+   * 删时间点 / 连内容删文件夹那一类（EXP-BATCH4 P1）同样自己那一支（`timeRemoveFace`）：一起删掉哪几个时间点、会受影响的那几样，按现在的书现算，
+   * 话和数同作者自己删时那个确认框。那一刻已经不在了（`missing`）就是 `null`，照通用那一路。
+   */
+  const timeRemoving =
+    place === undefined && (verdict.outcome === "ready" || verdict.outcome === "drifted") ? timeRemoveFace(item, work) : null;
   /** 修改的那个字段：收着时两行（`CardPeek`），展开是完整的前→后（`CardFaces`）。 */
   const view: CardView | null =
     place !== undefined && verdict.outcome !== "ambiguous"
@@ -1237,6 +1244,8 @@ function Item({
         ? { of: "faces", faces: { of: "existence", ends: existence } }
       : removing !== null
         ? { of: "faces", faces: { of: "conceptRemove", face: removing } }
+      : timeRemoving !== null
+        ? { of: "faces", faces: { of: "timeRemove", face: timeRemoving } }
       : shown.outcome === "ready" || shown.outcome === "drifted"
         ? {
             of: "faces",

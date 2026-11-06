@@ -1844,6 +1844,32 @@ describe("时间轴上的影子", () => {
     expect(screen.getAllByText("名册被点").length).toBeGreaterThan(0);
     expect(realTree()).toEqual(before);
   });
+
+  /**
+   * 连内容删一个文件夹（EXP-BATCH4 单 18 · P1）：里面一起删掉的每一行都罩红「要删掉」——两层里的都算（「卷一 · 青绫」直接放着入司夜、名册被点、
+   * 青绫案发，青绫案发里又放着三个）。~~只标文件夹那一行~~：展开着的文件夹里那几行照常画，看着像只删一个空壳。旁边「入司之前」那一棵不标。
+   */
+  it("连内容删文件夹：里面的时间点、下级文件夹每一行都罩红「要删掉」，别的文件夹里的不标；真实树一格没动", () => {
+    open("plan");
+    const before = realTree();
+    pick(
+      item({
+        id: "tpd2",
+        kind: "time.point.remove",
+        target: { id: "sf2" },
+        payload: {},
+        base: { exists: true, title: "卷一 · 青绫" },
+      }),
+    );
+    // 文件夹那一行、时间点那一行都是 `data-row-id` 那一格里那颗行按钮挂记号。行没画出来（文件夹收着）就是 `undefined`，同样红。
+    const mark = (id: string) => {
+      const row = document.querySelector(`[data-row-id="${id}"]`);
+      return row === null ? undefined : (row.querySelector("button[data-live-mark]")?.getAttribute("data-live-mark") ?? null);
+    };
+    for (const id of ["sf2", "t1", "t2", "sf3", "t3", "t4", "t5"]) expect(mark(id), `${id} 那一行`).toBe("removed");
+    for (const id of ["sf1", "t0", "sf4"]) expect(mark(id), `${id} 那一行`).toBeNull();
+    expect(realTree()).toEqual(before);
+  });
 });
 
 describe("时间轴 · 画着影子的时候写不出去", () => {
