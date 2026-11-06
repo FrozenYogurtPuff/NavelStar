@@ -417,7 +417,7 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
         ("get", "/search"): ("SearchResults", {"query", "truncated", "hits"}),
         # ~~`GET /search/semantic`、`POST /search/index/rebuild`、`GET /search/index`、`PUT /settings/embedding`~~：第 2f 步删了（作者 10-26 定删掉嵌入模型）。
-        ("post", "/import/manuscript/preview"): ("TxtPreviewResponse", {"textHash", "volumes", "chapters", "rejected"}),
+        ("post", "/import/manuscript/preview"): ("TxtPreviewResponse", {"textHash", "volumes", "chapters", "rejected", "skippedVolumes"}),
         ("post", "/import/manuscript"): ("TxtImportResponse", {"revision", "volumes", "chapters"}),
         ("post", "/import/manuscript/extract"): ("WordExtractResponse", {"text", "filename", "format"}),
         # 后台整理器（作者 10-26，单子 order-be-step1a-organizer）：进度、只读翻看、暂停 / 继续 / 全部重建（后三条回的都是进度）。

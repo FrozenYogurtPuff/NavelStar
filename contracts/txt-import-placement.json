@@ -1,0 +1,44 @@
+{
+  "why": "TXT / Word 导入以后章的先后和预览一样（EXP-BATCH3 单 8 · T2；作者 11-06 定 TXT PLAN「甲甲甲」；单子 order-be-txt 二，前端那一半另一单）。后端 test_txt_import_placement_contract.py 拿代码真跑出来的东西比这里，前端那一半照这里认。",
+  "rule": "导进来的章一定排在书里原有的所有章后面；预览照导进去以后的样子摆（后端 txt_import.place_in_book，预览、导入同一个）。全书的次序不动：先按卷的先后、每卷里按章的先后，「未分卷」那一组永远排最后。",
+  "placement": {
+    "beforeFirstVolume": "稿子里第一卷之前的章（楔子……）放进这一次导进来的第一卷，排在它最前面（回包里这几章的 volumeIndex 是 0，第一卷的 chapters 里排在最前）。",
+    "looseBook": "书里已有「未分卷」的章（没有卷、或卷已经不在了）、这一份稿子里有卷：这一次不建卷，章全部不分卷（volumeIndex null）、接在「未分卷」那几章后面；volumes 是 []，稿子里认出来的卷标题记在 skippedVolumes。书里既有卷、又有「未分卷」的章也算这一种。",
+    "noVolumes": "稿子里没有卷：照旧全部不分卷、接在最后（不变）。"
+  },
+  "preview": {
+    "method": "post",
+    "path": "/import/manuscript/preview",
+    "query": [
+      "package"
+    ],
+    "queryNote": "同导入那一条：不带就是开着的那本书（前端现在两条都不带，不用改）。一本书都没开时当空书摆。",
+    "response": [
+      "textHash",
+      "volumes",
+      "chapters",
+      "rejected",
+      "skippedVolumes"
+    ],
+    "skippedVolume": [
+      "line",
+      "title"
+    ],
+    "skippedNote": "这一次不建的卷：line 是稿子里那一行的行号，title 是卷名（同 volumes[].title 的认法）。没有是 []。"
+  },
+  "sentence": {
+    "allLoose": "书里原有的章都没有分卷，这一次的 {volumes} 卷不建，{chapters} 章接在它们后面；要分卷，导入以后在卷章页里建",
+    "mixed": "书里有的章在「未分卷」里，这一次的 {volumes} 卷不建，{chapters} 章接在「未分卷」那几章后面；要分卷，导入以后在卷章页里建",
+    "pick": "skippedVolumes 不空时摆在「认出来的卷和章」那棵树上面：书里一卷都没有用 allLoose，有卷用 mixed（前端手上的书 work.volumes 看得出）。{volumes} 是 skippedVolumes 的个数，{chapters} 是 chapters 的个数。卷那几行不画是回包本来就没有（volumes 是 []），树的画法不用改。"
+  },
+  "import": {
+    "method": "post",
+    "path": "/import/manuscript",
+    "response": [
+      "revision",
+      "volumes",
+      "chapters"
+    ],
+    "volumesNote": "这一次真建了几卷：书里已有「未分卷」的章、这一次不建卷时是 0（回执「已经接进来 0 卷 N 章」照实说）。"
+  }
+}
