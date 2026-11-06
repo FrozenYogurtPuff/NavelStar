@@ -28,6 +28,7 @@ import type {
   ChapterTextBody,
   ManuscriptDraft,
   ManuscriptExtracted,
+  SkippedVolume,
   MaterialCreateBody,
   MaterialPatch,
   NoteCreateBody,
@@ -512,3 +513,9 @@ type _DraftFilenameFitsTheImportWire = Assert<
  * 一格（比如 `format` 多一种），重新生成 `schema.ts` 之后这里当场编不过——不然前端那道验型会把新的一种判成「形状不对」。
  */
 type _ExtractedIsTheWire = Assert<Same<ManuscriptExtracted, components["schemas"]["WordExtractResponse"]>>;
+
+/*
+ * 预览回包里这一次不建的卷（`skippedVolumes`，EXP-BATCH3 单 8 · T2）：手写的 `SkippedVolume` 和后端的 `SkippedVolume` 逐格一样。预览回包
+ * 别的几格后端声明成不透明的 `list[dict]`、钉不住，这一格是有形状的，钉上——后端哪天给它改名或加一格，`schema.ts` 重新生成之后这里当场编不过。
+ */
+type _SkippedVolumeIsTheWire = Assert<Same<SkippedVolume, components["schemas"]["SkippedVolume"]>>;

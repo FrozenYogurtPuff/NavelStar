@@ -976,6 +976,7 @@ function TopBar() {
         createPortal(
           <TxtImportPanel
             existingChapters={session.planWork.chapters.length}
+            existingVolumes={session.planWork.volumes.length}
             onClose={() => setTxtOpen(false)}
             onImported={afterTxtImport}
             liveLocked={session.liveLocked}
