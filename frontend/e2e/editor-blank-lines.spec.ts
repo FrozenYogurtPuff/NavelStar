@@ -116,6 +116,69 @@ test("粘贴「甲\\n\\n乙」（⌘V）：存的就是「甲\\n\\n乙」，刷�
   expect(await topOf(page, "乙")).toBe(pasted);
 });
 
+/** 样例那种一段话，第 `i` 段（同 exp 第六轮量粘贴卡多久那一份 `probe-paste-perf.mjs`）。 */
+const paragraph = (i: number) => `第${i}段，夜雨打在青瓦上，巡夜司的灯笼一盏一盏亮过去，没有人说话。`;
+
+test("粘一大段空行隔开的字（200 段，⌘V）：整章 layout 不随段数一遍遍重建、data-tight 不随攒下的 input 一遍遍对；存的字一字不差，每一段都不加段距，刷新前后最后一段在同一个位置", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  // 数整章 layout 重建了几遍（EXP-BATCH6 单 24 · R4）：`editorOffsets` 的 `buildLayout` 给正文里每个元素问一次 `getComputedStyle`，
+  // 调的次数 ÷ 元素数 ≈ 重建了几遍。~~问一个 `<div>` 的字头、改一个 `data-tight`~~：改完那一下 layout 作废，下一个又整章重建，标几个就重建几遍。
+  // 再数 `data-tight` 对了几遍：`markBlockGaps` 每对一遍，给每个 `<div>` 问一次 `hasAttribute("data-tight")`。一次粘几百段，Chromium 把每一小步的
+  // `input` 攒到最后一起派（200 段空行隔开是 600 个），~~每一个都对一遍~~——DOM 没再动就不该再对。
+  await page.addInitScript(() => {
+    const original = window.getComputedStyle.bind(window);
+    let calls = 0;
+    window.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+      calls += 1;
+      return original(element, pseudo);
+    }) as typeof window.getComputedStyle;
+    const hasAttribute = Element.prototype.hasAttribute;
+    let tightChecks = 0;
+    Element.prototype.hasAttribute = function (name: string) {
+      if (name === "data-tight") tightChecks += 1;
+      return hasAttribute.call(this, name);
+    };
+    (window as unknown as { styleCalls: () => number }).styleCalls = () => calls;
+    (window as unknown as { tightChecks: () => number }).tightChecks = () => tightChecks;
+  });
+  await openWriting(page, "南市");
+  await editor(page).click();
+  const text = Array.from({ length: 200 }, (_, i) => paragraph(i + 1)).join("\n\n");
+  await page.evaluate((text) => navigator.clipboard.writeText(text), text);
+  const before = await page.evaluate(() => {
+    const counters = window as unknown as { styleCalls: () => number; tightChecks: () => number };
+    return { calls: counters.styleCalls(), checks: counters.tightChecks() };
+  });
+  await page.keyboard.press(PASTE);
+  await savedIs(page, world, "南市", text);
+  const { calls, checks, elements, blocks, tight } = await editor(page).evaluate((root, before) => {
+    const counters = window as unknown as { styleCalls: () => number; tightChecks: () => number };
+    return {
+      calls: counters.styleCalls() - before.calls,
+      checks: counters.tightChecks() - before.checks,
+      elements: root.querySelectorAll("*").length,
+      blocks: root.querySelectorAll(":scope > div").length,
+      tight: root.querySelectorAll(":scope > div[data-tight]").length,
+    };
+  }, before);
+  // 浏览器自己包的那几百个 `<div>` 还在（没重铺过）：数的就是边粘边标的那一条路。
+  expect(blocks).toBeGreaterThan(300);
+  // 空行隔开的段，重铺以后段和段之间都没有段距占位（`paragraphGapOffsets` 只认正好一个 `\n`）：浏览器包的每一个 `<div>` 都标 `data-tight`。
+  expect(tight).toBe(blocks);
+  const rebuilds = calls / elements;
+  // 数记进报告（绿的时候也看得见量到多少）：底子 38e8962 上是 238203 次 ÷ 597 个元素 ≈ 399 遍——浏览器包的每个 `<div>` 一遍。
+  test.info().annotations.push({ type: "layout-rebuilds", description: `getComputedStyle ${calls} 次、正文里 ${elements} 个元素、约 ${rebuilds.toFixed(1)} 遍` });
+  const marks = checks / blocks;
+  test.info().annotations.push({ type: "tight-marks", description: `hasAttribute("data-tight") ${checks} 次、${blocks} 个 <div>、约 ${marks.toFixed(1)} 遍` });
+  expect(rebuilds, `getComputedStyle ${calls} 次、正文里 ${elements} 个元素`).toBeLessThanOrEqual(10);
+  expect(marks, `hasAttribute("data-tight") ${checks} 次、${blocks} 个 <div>`).toBeLessThanOrEqual(5);
+  const last = paragraph(200);
+  const pasted = await topOf(page, last);
+  await reopen(page, "南市");
+  await expect(editor(page)).toContainText(last);
+  expect(await topOf(page, last)).toBe(pasted);
+});
+
 test("屏幕上连着空两行（章末回车三次）：存两行空行，刷新前后那一段在同一个位置", async ({ page, world }) => {
   test.setTimeout(90_000);
   await openWriting(page, "青绫纸");
