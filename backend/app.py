@@ -39,6 +39,7 @@ from .card_categories import (
     FieldValuesWouldDropError,
     create_category,
     delete_category,
+    delete_impact,
     fields_impact,
     load_card_categories,
     reorder_categories,
@@ -204,6 +205,7 @@ from .response_models import (
     CardCategories,
     CardCategoryCreated,
     CardCategoryDeleted,
+    CardCategoryDeleteImpact,
     CardCategoryFieldsImpact,
     CardExistenceImpact,
     CardExistenceInvertedRefusal,
@@ -2420,7 +2422,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if body.code == "needs_author":
             # 回给模型的那一句按条目的类挑（CONTROL 11-06）：挪时间点那一类说清是在场区间颠倒、要作者确认，~~一律 H1 那一句~~。
             item = get_item(selected, body.itemId)
-            why = needs_author_why(None if item is None else str(item.get("kind")))
+            # 改节点模板 / 分类字段表那两类照现在的书再算一遍会不会清掉作者填的值（P2），会就回那一句，不会照旧 H1。
+            why = needs_author_why(None if item is None else str(item.get("kind")), selected, item)
         else:
             why = body.why
         return {"accepted": report_miss(str(selected), thread_id, call_id, body.itemId, why)}
@@ -2982,6 +2985,14 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.patch("/card-categories/{category_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_card_category(category_id: str, body: CardCategoryPatch, package: str | None = None) -> dict[str, int]:
         return update_category(str(selected_package(package)), category_id, body.model_dump(exclude_unset=True))
+
+    @app.get(
+        "/card-categories/{category_id}/delete-impact", response_model=None,
+        responses={200: {"model": CardCategoryDeleteImpact}},
+    )
+    def get_card_category_delete_impact(category_id: str, package: str | None = None) -> dict[str, Any]:
+        """删这个分类会怎样：几张卡会变成未分类，其中几张卡上的几格字段值会一起清掉（只算，不写）。删分类确认框用。"""
+        return delete_impact(str(selected_package(package)), category_id)
 
     @app.delete("/card-categories/{category_id}", response_model=None, responses={200: {"model": CardCategoryDeleted}})
     def remove_card_category(category_id: str, package: str | None = None) -> dict[str, int]:

@@ -439,7 +439,12 @@ def test_deleting_an_option_with_values_needs_confirmation_and_then_clears_only_
     assert people.patch(f"/card-categories/{category['id']}", json={"fields": fields}).status_code == 409
     assert _card(people, CARD)["fieldValues"][FACTION] == {"": ZHENG, "t4": FAN}
     assert people.patch(f"/card-categories/{category['id']}", json={"fields": fields, "dropValues": True}).status_code == 200
-    assert _card(people, CARD)["fieldValues"][FACTION] == {"": ZHENG}
+    # t4 那一行写成空（单选 None），不是删掉：~~{"": ZHENG}~~ 删掉的话 t4 起读回最初的「正派」，作者在 t4 改走的那一项又成了当下的事实
+    # （EXP-BATCH3 单 11 · T8，`card_categories._drop_values`）。
+    assert _card(people, CARD)["fieldValues"][FACTION] == {"": ZHENG, "t4": None}
+    work = load_work(_package(people))
+    card = next(item for item in work["concepts"] if item["id"] == CARD)
+    assert field_values_at(work, card, fields, "t5")[FACTION] is None
 
 
 def test_removing_a_field_nobody_filled_needs_no_confirmation(people: TestClient) -> None:

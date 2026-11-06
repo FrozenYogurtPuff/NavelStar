@@ -182,13 +182,37 @@ test("改字段表（删掉一个有值的字段）：卡上说清会清掉的�
   const card = await openCard(page, "card_category.settings");
   await expect(card).toContainText("清掉");
   await card.screenshot({ path: resolve(SHOTS, "3-fields-card.png"), animations: "disabled" });
-  await adopt(card);
+  // ~~卡上说清了会清掉的值，点「应用」就是确认（前端自己带 `dropValues: true`）~~（EXP-BATCH4 P2）：不带发，后端说会清掉值就先问（同作者自己在分类编辑里删有值的字段
+  // 那一个框），点「删掉」才清。提议之后才填的值在 `field-drop.spec.ts`。
+  await card.getByRole("button", { name: "应用", exact: true }).click();
+  const asked = page.getByRole("alertdialog", { name: "删掉有值的字段" });
+  await expect(asked).toContainText("1 张卡上有这一格的值，删掉会一起清掉：「身份」1 张");
+
+  // 先点「取消」：书一个字不动、卡还待处理；页面上那份分类清单（点「应用」时先乐观换成了新字段表）照书里读回来、「身份」还在（分类那一路失败都靠读回来回滚，
+  // `refreshCardCategories`；假后端那一层答不了这一读，只守得住「读了」，所以这一段放在真后端这里）。
+  await asked.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(asked).toBeHidden();
+  await expect(card).toContainText("这一条没有写进作品、也没有记成已采纳。");
+  expect((await category(page, world, "人物"))?.fields.map((one) => one.id)).toEqual([IDENTITY]);
+  expect((await conceptOf(page, world, "k1"))?.fieldValues?.[IDENTITY]).toEqual({ "": "捕快", t1: "捕头" });
+  // 字段名在输入框里（`toContainText` 读不到输入框的值），认那一格的分组名（`FieldTemplateEditor` 的 `字段「…」`）。
+  await openCategories(page);
+  await categoryRow(page, "人物").click();
+  await expect(main(page).locator("[data-category-editor]").getByRole("group", { name: "字段「身份」", exact: true })).toBeVisible();
+  await backToWriting(page);
+
+  await card.getByRole("button", { name: "应用", exact: true }).click();
+  await expect(asked).toContainText("1 张卡上有这一格的值，删掉会一起清掉：「身份」1 张");
+  await asked.getByRole("button", { name: "删掉", exact: true }).click();
+  await expect(card.locator("[data-settled-tag]")).toHaveText("已采纳", { timeout: 30_000 });
   await expect.poll(async () => (await category(page, world, "人物"))?.fields).toEqual([]);
   await expect.poll(async () => (await conceptOf(page, world, "k1"))?.fieldValues?.[IDENTITY] ?? null).toBeNull();
 
   await openCategories(page);
   await categoryRow(page, "人物").click();
-  await expect(main(page).locator("[data-category-editor]")).not.toContainText("身份");
+  // ~~`not.toContainText("身份")`~~：字段名在输入框里，那一句怎么都是绿的。认分组名：
+  await expect(main(page).locator("[data-category-editor]")).toBeVisible();
+  await expect(main(page).locator("[data-category-editor]").getByRole("group", { name: "字段「身份」", exact: true })).toHaveCount(0);
   await backToWriting(page);
 
   // 撤回：字段回来，k1 两个时间点的值都回来（变异点：撤回不放回值，这里是 null）。

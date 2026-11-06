@@ -176,6 +176,11 @@ function stubChangeList(
      * 那样把那一条记成已采纳（带 `application`）/ 回到待处理，之后 `GET /api/work` 回后端写过之后的那一份（`book`，页面拿它接书）。
      */
     remote?: { book?: Work; application?: Record<string, unknown> };
+    /**
+     * `GET /api/card-categories` 回书里那一刻的分类清单（分类那一路写失败都靠这一读回滚，`refreshCardCategories`）。交回的要是真后端那时候的样子
+     * ——测试自己跟着写入改它，不许写死成「回滚之后该是的样子」。不给照旧：这一读读不懂，页面上的清单不换。
+     */
+    cardCategories?: () => unknown[];
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -204,6 +209,9 @@ function stubChangeList(
       }
       if (method === "GET" && new URL(url, "http://x").pathname === "/api/work" && extra.reloaded !== undefined) {
         return json(extra.reloaded);
+      }
+      if (method === "GET" && new URL(url, "http://x").pathname === "/api/card-categories" && extra.cardCategories !== undefined) {
+        return json({ cardCategories: extra.cardCategories() });
       }
       if (method !== "GET") {
         const held = extra.writeGate?.(method, url);
@@ -614,6 +622,36 @@ async function sentBody(
   const hit = wire.find((one) => one.method === method && one.url.includes(path));
   if (hit === undefined || hit.body === null) throw new Error(`${method} ${path} 没有 body`);
   return JSON.parse(hit.body) as Record<string, unknown>;
+}
+
+/** 打到这一条路径（只认路径本身，不认它下面的子路径）的每一笔写，请求体解析好、按发出去的先后。 */
+function bodiesTo(wire: Wire[], method: string, path: string): Record<string, unknown>[] {
+  return wire
+    .filter((one) => one.method === method && new URL(one.url, "http://x").pathname === `/api${path}`)
+    .map((one) => JSON.parse(one.body ?? "{}") as Record<string, unknown>);
+}
+
+/**
+ * 改字段表会清掉值的那两条，照真后端回（EXP-BATCH4 P2，合同 `contracts/field-drop.json` 的 `settingsImpact` / 采纳 409）：问
+ * `{path}/fields-impact` 回 `impact`（卡上那一句按它现算）；PATCH `{path}` 换字段表没带 `dropValues: true`，回 409
+ * `field_values_would_drop` 带同一份 `impact`、书一个字不动；带了照常回。别的写交给 `also`。
+ */
+function fieldDropReplies(
+  path: string,
+  impact: Record<string, unknown>,
+  also?: (method: string, url: string, body: unknown) => { status: number; body: unknown } | undefined,
+) {
+  return {
+    replyWrite: (method: string, url: string, body: unknown) => {
+      const at = new URL(url, "http://x").pathname;
+      if (method === "POST" && at === `/api${path}/fields-impact`) return { status: 200, body: impact };
+      const sent = (body ?? {}) as { fields?: unknown; dropValues?: boolean };
+      if (method === "PATCH" && at === `/api${path}` && sent.fields !== undefined && sent.dropValues !== true) {
+        return { status: 409, body: { error: "field_values_would_drop", detail: "confirm with dropValues", impact } };
+      }
+      return also?.(method, url, body);
+    },
+  };
 }
 
 afterEach(() => {
@@ -2810,7 +2848,7 @@ describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带
   const nodeIn = (id: string) => session().planWork.nodes.find((one) => one.id === id);
   const lineIn = (id: string) => session().planWork.lines.find((one) => one.id === id);
 
-  /** 给主线换模板：「阶段」去掉「兑现」——n1 那一格要清掉（提议那一刻算好：1 个节点）。 */
+  /** 给主线换模板：「阶段」去掉「兑现」——n1 那一格要清掉（`base.impact` 是提议那一刻冻住的 1 个节点；卡上那一句现在照 `fields-impact` 现算，见「换模板会清掉值」）。 */
   const templateItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
     structuralItem({
       kind: "story_line.settings",
@@ -2826,13 +2864,38 @@ describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带
       ...overrides,
     });
 
-  it("换模板会清掉值：卡上说清会清掉几处；采纳带 dropValues 发（作者点采纳就是确认），本地那一格跟着清；记录逐格对（droppedValues 记原来的值）", async () => {
-    const wire = openChangeList([templateItem()], {}, LINE_BOOK);
+  /** 照现在这一本书（LINE_BOOK）真会清掉的：n1 那一格「兑现」。 */
+  const LINE_DROP = { nodes: 1, fields: [], options: [{ fieldId: "f-stage", fieldName: "阶段", optionId: "o-pay", label: "兑现", nodes: 1 }] };
+
+  /*
+    ~~采纳带 dropValues 发（作者点采纳就是确认）~~（EXP-BATCH4 P2 推翻）：提议那一刻冻住的数会过时，作者按「应用」时看到的可能已经不是要清的那几格。
+    现在卡上那一句按现在的书现算（问 `fields-impact`），点「应用」不带 `dropValues` 发、后端 409 就照回包的数再问一次。`base.impact` 故意写成
+    过时的两个节点：卡上要说的是现算的一个。
+  */
+  it("换模板会清掉值：卡上照现在的书说清会清掉几处；点「应用」先不带 dropValues 发，409 就照回包问，点「删掉」才带 dropValues 重发，本地那一格跟着清；记录逐格对（droppedValues 记原来的值）", async () => {
+    const stale = templateItem({
+      base: {
+        exists: true,
+        title: "主线",
+        description: "",
+        fields: [STAGE_FIELD],
+        impact: { nodes: 2, fields: [], options: [{ fieldId: "f-stage", fieldName: "阶段", optionId: "o-pay", label: "兑现", nodes: 2 }] },
+      },
+    });
+    const wire = openChangeList([stale], fieldDropReplies("/story-lines/l1", LINE_DROP), LINE_BOOK);
     await screen.findByRole("button", { name: "应用" });
-    expect(rowOf(templateItem().rationale).textContent).toContain("会清掉 1 个节点上的值：「阶段」的选项「兑现」1 个节点");
+    await waitFor(() => expect(rowOf(stale.rationale).textContent).toContain("会清掉 1 个节点上的值：「阶段」的选项「兑现」1 个节点"));
+    expect(rowOf(stale.rationale).textContent).not.toContain("2 个节点");
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "删掉有值的字段" });
+    expect(dialog).toHaveTextContent("1 个节点上有这一格的值，删掉会一起清掉：「阶段」的选项「兑现」1 个节点。");
+    // 问的时候：只发过不带 dropValues 的那一笔（回了 409），本地那一格还在、没有记账。
+    expect(bodiesTo(wire, "PATCH", "/story-lines/l1")).toEqual([{ fields: [STAGE_BURY_ONLY] }]);
+    expect(nodeIn("n1")?.fieldValues).toEqual({ "f-stage": "o-pay" });
+    expect(wire.some((one) => one.url.includes("/change-items/i1/status"))).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "删掉" }));
     await adopted(wire, "i1");
-    expect(await sentBody(wire, "PATCH", "/story-lines/l1")).toEqual({ fields: [STAGE_BURY_ONLY], dropValues: true });
+    expect(bodiesTo(wire, "PATCH", "/story-lines/l1")).toEqual([{ fields: [STAGE_BURY_ONLY] }, { fields: [STAGE_BURY_ONLY], dropValues: true }]);
     expect(lineIn("l1")?.fields).toEqual([STAGE_BURY_ONLY]);
     expect(nodeIn("n1")?.fieldValues).toEqual({});
     expect(nodeIn("n3")?.fieldValues).toEqual({ "f-stage": "o-bury" });
@@ -5921,7 +5984,16 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
     });
   });
 
-  it("改字段表会清掉值：卡上说清会清掉几张卡；采纳带 dropValues 发，本地那几格跟着清；记录逐格记原来的值", async () => {
+  /*
+    ~~采纳带 dropValues 发~~（EXP-BATCH4 P2 推翻，理由同故事线那一条「换模板会清掉值」）：卡上那一句照现在的书现算，点「应用」先不带
+    `dropValues`，后端 409 就照回包问作者；取消一格不清、不记账，这一条留待处理。提议里冻住的 `base.impact` 只有「阵营」那一格（过时的）。
+  */
+  it("改字段表会清掉值：卡上照现在的书说清会清掉几张卡；点「应用」先问，取消一格不清、不记账、不挂横条，卡还待处理；再点、点「删掉」才带 dropValues 重发，本地那几格跟着清；记录逐格记原来的值", async () => {
+    const drop = {
+      cards: 1,
+      fields: [{ id: "f-side", name: "阵营", cards: 1 }],
+      options: [{ fieldId: "f-realm", fieldName: "境界", optionId: "o-jin", label: "金丹", cards: 1 }],
+    };
     const item = structuralItem({
       kind: "card_category.settings",
       target: { id: "cat-person", card_kind: "concept" },
@@ -5932,20 +6004,49 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
         description: "人物卡",
         template: "外貌：",
         fields: [REALM, SIDE],
-        impact: {
-          cards: 1,
-          fields: [{ id: "f-side", name: "阵营", cards: 1 }],
-          options: [{ fieldId: "f-realm", fieldName: "境界", optionId: "o-jin", label: "金丹", cards: 1 }],
-        },
+        impact: { cards: 1, fields: [{ id: "f-side", name: "阵营", cards: 1 }], options: [] },
       },
     });
-    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    /** 书里那一刻的分类清单：409 那一笔一个字不写，带 `dropValues` 那一笔成了才换（同真后端）。 */
+    let truth = CATEGORY_BOOK.cardCategories;
+    const replies = fieldDropReplies("/card-categories/cat-person", drop, (method, url, body) => {
+      const confirmed = (body ?? {}) as { dropValues?: boolean };
+      if (method === "PATCH" && new URL(url, "http://x").pathname === "/api/card-categories/cat-person" && confirmed.dropValues === true) {
+        truth = truth.map((one) => (one.id === "cat-person" ? { ...one, fields: [REALM_LIAN_ONLY] } : one));
+      }
+      return categoryReplies.replyWrite(method, url, body);
+    });
+    const wire = openChangeList([item], { ...replies, cardCategories: () => truth }, CATEGORY_BOOK);
     await screen.findByRole("button", { name: "应用" });
-    expect(rowOf(item.rationale).textContent).toContain("会清掉 1 张卡上的值：「阵营」1 张卡、「境界」的选项「金丹」1 张卡");
+    await waitFor(() => expect(rowOf(item.rationale).textContent).toContain("会清掉 1 张卡上的值：「阵营」1 张卡、「境界」的选项「金丹」1 张卡"));
+    const k1 = () => session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues;
+
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    const asked = await screen.findByRole("alertdialog", { name: "删掉有值的字段" });
+    expect(asked).toHaveTextContent("1 张卡上有这一格的值，删掉会一起清掉：「阵营」1 张、「境界」的选项「金丹」1 张。");
+    const beforeCancel = wire.length;
+    fireEvent.click(within(asked).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(rowOf(item.rationale).textContent).toContain("这一条没有写进作品、也没有记成已采纳。"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(bodiesTo(wire, "PATCH", "/card-categories/cat-person")).toEqual([{ fields: [REALM_LIAN_ONLY] }]);
+    expect(k1()).toEqual({ "f-realm": { "": "o-jin" }, "f-side": { "": "正派" } });
+    // 分类清单（点「应用」时先乐观换成了新字段表）不在写入链的槽里，失败都靠取消以后那一读回滚（`refreshCardCategories`）：读回来是书里那一刻的
+    // 「境界 + 阵营」。读回来之前卡上一度是「已经变过」（清单还是新字段表），读回来以后「应用」回来。真后端那一路同样守在 `e2e/card-category-tool.spec.ts`。
+    await waitFor(() => expect(categoryIn("cat-person")?.fields).toEqual([REALM, SIDE]));
+    expect(wire.slice(beforeCancel).some((one) => one.method === "GET" && new URL(one.url, "http://x").pathname === "/api/card-categories")).toBe(true);
+    expect(wire.some((one) => one.url.includes("/change-items/i1/status"))).toBe(false);
+    expect(screen.queryByRole("button", { name: "重试保存" })).toBeNull();
+
+    fireEvent.click(within(rowOf(item.rationale)).getByRole("button", { name: "应用" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "删掉有值的字段" })).getByRole("button", { name: "删掉" }));
     await adopted(wire, "i1");
-    expect(await sentBody(wire, "PATCH", "/card-categories/cat-person")).toEqual({ fields: [REALM_LIAN_ONLY], dropValues: true });
-    expect(session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues).toEqual({});
+    expect(bodiesTo(wire, "PATCH", "/card-categories/cat-person")).toEqual([
+      { fields: [REALM_LIAN_ONLY] },
+      { fields: [REALM_LIAN_ONLY] },
+      { fields: [REALM_LIAN_ONLY], dropValues: true },
+    ]);
+    expect(k1()).toEqual({});
+    await waitFor(() => expect(categoryIn("cat-person")?.fields).toEqual([REALM_LIAN_ONLY]));
     const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
     expect(status["application"]).toEqual({
       kind: "cardCategorySettings",
