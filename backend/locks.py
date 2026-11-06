@@ -431,8 +431,27 @@ def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _anchor_spans(text: str, anchor: str) -> list[tuple[int, int]]:
+    """锚点（抄原文改的那一句）在正文里的每一处，UTF-16 的 [起, 止)：从前往后找、不重叠，同前端 `changeList.countOccurrences`（作者「就用这一处」
+    挑的就是这几处，第 i 处就是那边的 `index` i）。"""
+    out: list[tuple[int, int]] = []
+    if not anchor:
+        return out
+    size = _utf16_len(anchor)
+    seen, offset = 0, 0
+    at = text.find(anchor)
+    while at != -1:
+        offset += _utf16_len(text[seen:at])
+        out.append((offset, offset + size))
+        seen = at
+        at = text.find(anchor, at + len(anchor))
+    return out
+
+
 def _text_spans(text: str, target: Mapping[str, Any]) -> list[tuple[int, int]]:
-    """一条正文提议改到哪几截（UTF-16）。挨着的也算：插在两段之间的，前后两段都算碰到（插进来的字归谁，要等采纳时前端重排节拍才定）。"""
+    """一条正文提议改到哪几截（UTF-16）。挨着的也算：插在两段之间的，前后两段都算碰到（插进来的字归谁，要等采纳时前端重排节拍才定）。
+
+    锚点在章里不止一处的不走这里，每一处各量（`_occurrence_spans`，EXP-BATCH4 单 19 · P4）。"""
     spans = _paragraph_spans(text)
     count = len(spans)
     after = _int(target.get("after_paragraph"))
@@ -445,24 +464,29 @@ def _text_spans(text: str, target: Mapping[str, Any]) -> list[tuple[int, int]]:
     if start is not None and end is not None:
         return [spans[number - 1] for number in range(max(start, 1), min(end, count) + 1)]
     anchor = target.get("anchor")
-    if isinstance(anchor, str) and anchor and text.count(anchor) == 1:
-        at = _utf16_len(text[: text.index(anchor)])
-        return [(at, at + _utf16_len(anchor))]
-    # 没有锚、没有段号的插入落在章末（前端 `assessTextInsert`）：最后一段，和停在章末的那一点。
+    hits = _anchor_spans(text, anchor) if isinstance(anchor, str) else []
+    if len(hits) == 1:
+        return hits
+    # 没有锚、没有段号的插入落在章末（前端 `assessTextInsert`）：最后一段，和停在章末的那一点。锚在章里找不到的（书在记下以后改过）照旧也按这里量。
     tail = _utf16_len(text)
     return [*spans[-1:], (tail, tail)]
 
 
-def _text_touches(state: LockState, target: Mapping[str, Any], payload: Mapping[str, Any]) -> list[Touch]:
-    """正文提议：章锁着就挡；只锁了节拍的，改动范围碰到任一锁着的节拍管的那一截就挡，不碰放行。"""
-    chapter_id = _s(target.get("chapter_id"))
-    if chapter_id is None:
-        return []
-    out: list[Touch] = [(LockRef("chapter", chapter_id), "edit")]
-    chapter = next((item for item in _items(state.work, "chapters") if item.get("id") == chapter_id), None)
-    if chapter is None:
-        return out
-    spans = _text_spans(str(chapter.get("text") or ""), target)
+def _occurrence_spans(text: str, target: Mapping[str, Any]) -> list[tuple[int, int]] | None:
+    """抄原文改的那一句在章里不止一处时，每一处各一截（`_anchor_spans`）；说段号的、没有锚的、锚只有一处或者一处都没有的是 None（照 `_text_spans` 量）。"""
+    start, end = _int(target.get("replace_from")), _int(target.get("replace_to"))
+    if start is None:
+        start, end = _int(target.get("delete_from")), _int(target.get("delete_to"))
+    if _int(target.get("after_paragraph")) is not None or (start is not None and end is not None):
+        return None
+    anchor = target.get("anchor")
+    hits = _anchor_spans(text, anchor) if isinstance(anchor, str) else []
+    return hits if len(hits) > 1 else None
+
+
+def _beat_touches(chapter: Mapping[str, Any], spans: list[tuple[int, int]]) -> list[Touch]:
+    """这几截碰到这一章里的哪几个节拍（放下了的，range 有起有止）。"""
+    out: list[Touch] = []
     for beat in chapter.get("beats") or []:
         rng = beat.get("range") if isinstance(beat, Mapping) else None
         if not isinstance(rng, Mapping):
@@ -473,6 +497,56 @@ def _text_touches(state: LockState, target: Mapping[str, Any], payload: Mapping[
         if any((low < stop and high > begin) or (begin == stop and low <= begin <= high) for begin, stop in spans):
             out.append((LockRef("beat", str(beat.get("id"))), "edit"))
     return out
+
+
+def _text_chapter(state: LockState, target: Mapping[str, Any]) -> tuple[str | None, Mapping[str, Any] | None]:
+    chapter_id = _s(target.get("chapter_id"))
+    if chapter_id is None:
+        return None, None
+    return chapter_id, next((item for item in _items(state.work, "chapters") if item.get("id") == chapter_id), None)
+
+
+def _text_touches(state: LockState, target: Mapping[str, Any], payload: Mapping[str, Any]) -> list[Touch]:
+    """正文提议：章锁着就挡；只锁了节拍的，改动范围碰到任一锁着的节拍管的那一截就挡，不碰放行。
+
+    抄原文改的那一句在章里不止一处（作者采纳时自己挑「就用这一处」）：每一处各量（`text_occurrence_locks`）。每一处都碰到锁着的才挡，报第一处碰到的
+    头一样（同锚点唯一时那一句）；有一处没碰到就放行，作者只能挑没锁的那几处。~~不唯一就按末段 + 章末量~~：那是给没有锚的插入的，一处在锁着的
+    节拍里照样放行、作者挑它就写进定版的字里（EXP-BATCH4 单 19 · P4）。"""
+    chapter_id, chapter = _text_chapter(state, target)
+    if chapter_id is None:
+        return []
+    out: list[Touch] = [(LockRef("chapter", chapter_id), "edit")]
+    if chapter is None:
+        return out
+    text = str(chapter.get("text") or "")
+    each = _occurrence_spans(text, target)
+    if each is None:
+        return [*out, *_beat_touches(chapter, _text_spans(text, target))]
+    per = [_beat_touches(chapter, [span]) for span in each]
+    if all(any(state.locked(ref) for ref, _ in touches) for touches in per):
+        return [*out, *per[0]]
+    return out
+
+
+def text_occurrence_locks(work: Mapping[str, Any], kind: str, target: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """正文提议抄原文改的那一句在章里不止一处时，每一处锁没锁：`[{index, start, end, message}]`，`index` 从 0 数、同前端 `countOccurrences`，
+    `start` / `end` 是 UTF-16，`message` 是这一处碰到的、锁着的头一样回的那一句（同 `LockState.message`），没锁是 None。前端照它灰掉锁着那几处的
+    「就用这一处」；合同 `contracts/proposal-locks-golden.json` 的 `occurrences` 就是它。不是正文提议、锚点不是不止一处的是 None。"""
+    if kind not in {"text.replace", "text.insert"}:
+        return None
+    state = LockState(work)
+    chapter_id, chapter = _text_chapter(state, target)
+    if chapter_id is None or chapter is None:
+        return None
+    each = _occurrence_spans(str(chapter.get("text") or ""), target)
+    if each is None:
+        return None
+    rows: list[dict[str, Any]] = []
+    for index, span in enumerate(each):
+        touches = [(LockRef("chapter", chapter_id), "edit"), *_beat_touches(chapter, [span])]
+        hit = next(((ref, how) for ref, how in touches if state.locked(ref)), None)
+        rows.append({"index": index, "start": span[0], "end": span[1], "message": None if hit is None else state.message(*hit)})
+    return rows
 
 
 # --- 计划、时间轴、卡 ------------------------------------------------------------
