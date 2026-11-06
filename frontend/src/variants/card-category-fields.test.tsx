@@ -321,7 +321,9 @@ describe("分类的字段 · 删有值的格子先确认", () => {
     await settle();
     const writes = fieldWrites(server, "cat-person");
     expect(writes.map((write) => write.body.dropValues)).toEqual([true]);
-    expect(server.concept("k5")?.fieldValues).toEqual({});
+    // k5 只在时间点 t3 填过「反派」：那一行写成这一格的空值（单选 null），从 t3 起读到的是空（EXP-BATCH3 单 11 · T8，合同 `optionDrop`）。
+    // ~~`{}`（那一行删掉）~~：删掉以后 t3 起读回更早的值。
+    expect(server.concept("k5")?.fieldValues).toEqual({ "fld-side": { t3: null } });
     expect(server.concept("k1")?.fieldValues["fld-side"]).toEqual({ "": "opt-good" });
   });
 
