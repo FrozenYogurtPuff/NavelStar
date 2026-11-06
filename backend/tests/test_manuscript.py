@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import manuscript
+from backend import manuscript, storage
 from backend.app import create_app
 from backend.collab import save_round
 from backend.storage import create_package, load_work, normalize_chapter_title
@@ -539,6 +539,9 @@ def test_overlapping_posts_serialize_behind_immediate_lock(seeded: Path, monkeyp
         original_validate(*args, **kwargs)
 
     monkeypatch.setattr(manuscript, "_validate_no_overlap", blocked_validate)
+    # 这一条测的是排队（第二笔排在第一笔的写锁后面、等它写完再校验），第一笔故意占着锁 0.4 秒往上：等锁的上限照旧放到 5 秒。~~用默认的
+    # `storage.WRITE_BUSY_TIMEOUT_SECONDS`~~（EXP-BATCH2 单 7 · L6 起是 1 秒）：满负载时那 0.4 秒拖过 1 秒，第二笔回 503 `write_busy`，红的不是排队。
+    monkeypatch.setattr(storage, "WRITE_BUSY_TIMEOUT_SECONDS", 5.0)
     first_client = _client(seeded)
     second_client = _client(seeded)
     assert first_client.put("/chapters/c4/text", json={"text": "abcdefghij"}).status_code == 200
@@ -643,6 +646,8 @@ def test_patch_overlap_is_rejected_and_existing_ranges_remain(seeded: Path) -> N
 def test_overlapping_patches_serialize_behind_immediate_lock(
     seeded: Path, monkeypatch: Any
 ) -> None:
+    # 同 `test_overlapping_posts_serialize_behind_immediate_lock`：测的是排队，等锁的上限照旧放到 5 秒。
+    monkeypatch.setattr(storage, "WRITE_BUSY_TIMEOUT_SECONDS", 5.0)
     client = _client(seeded)
     assert client.put("/chapters/c4/text", json={"text": "abcdefghij"}).status_code == 200
     for beat_id, position in ((ULID_A, 0), (ULID_B, 1)):

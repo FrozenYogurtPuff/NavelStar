@@ -1368,14 +1368,36 @@ class AiDecisionMissBody(StrictRequest):
     code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；挪时间点那一类是会让在场区间颠倒、要作者确认。回给模型的是后端那一句（按条目的类挑，`adopt.needs_author_why`），不看 why。")
 
 
+AUTO_NEEDS_AUTHOR_LIMIT = 200
+"""`AutoStepBody.needsAuthor` 最多几条（同 `AdoptBody.batch`）。同 `contracts/no-overwrite.json` 的 `autoStep.needsAuthor.maxItems`。"""
+AUTO_NEEDS_AUTHOR_WHY_LIMIT = 500
+"""那一格里每一条 `why` 最多几个字。同合同的 `autoStep.needsAuthor.maxWhy`。"""
+
+
+class AutoStepNeedsAuthor(StrictRequest):
+    """前端这一刻判成「要作者自己定」的一条：替作者按的那只手会挡下、报 `needs_author` 的（原文已变、挪了会让在场区间颠倒、会清掉作者填的值）。
+    `why` 是卡上那一句，替身说给作者时说得出是哪一处。"""
+    itemId: str = Field(min_length=1, max_length=200)
+    why: str = Field(min_length=1, max_length=AUTO_NEEDS_AUTHOR_WHY_LIMIT)
+
+
 class AutoStepBody(StrictRequest):
     """替作者走下一步（自动模式，作者 10-21）：目标、这一次自动跑的 id、这一步是第几步（从 1 起）、最多几步（`null` 不限）、开跑那一刻选择器上的
-    模型（同 `forwardedProps.agentChoice`，`null` / 不带读设置）。后端只收这几样，对话里说过什么、还待处理什么，自己从协作记录里读。"""
+    模型（同 `forwardedProps.agentChoice`，`null` / 不带读设置）。对话里说过什么、还待处理什么，后端自己从协作记录里读。
+
+    `needsAuthor`（可不带，H1 跟进单）：这一刻这条对话待处理的提议里，前端判成「要作者自己定」的那几条（`AutoStepNeedsAuthor`）。这不是协作记录里有的
+    东西，是前端对「此刻能不能照原样采纳」的判断（同 `decisions/{call_id}` 那一笔带 `code`）：后端自己判不了的那几类，替身拍板之前就知道要留给作者。
+    怎么并进简报见 `auto_step.pending_proposals`；合同 `contracts/no-overwrite.json` 的 `autoStep.needsAuthor`。"""
     goal: str = Field(min_length=1, max_length=4000)
     runId: str = Field(min_length=1, max_length=_agent.AUTO_RUN_ID_LIMIT)
     step: int = Field(ge=1, strict=True)
     maxSteps: int | None = Field(default=None, ge=1, strict=True)
     agentChoice: dict[str, Any] | None = None
+    needsAuthor: list[AutoStepNeedsAuthor] | None = Field(
+        default=None, max_length=AUTO_NEEDS_AUTHOR_LIMIT,
+        description="这一刻前端判成「要作者自己定」的那几条待处理提议：替作者按的那只手会挡下、报 needs_author 的都算。"
+                    "只能加标、不能去标：后端自己判成要作者定的，不带也照旧；不在这条对话待处理清单里的 id 不认。",
+    )
 
     @model_validator(mode="after")
     def goal_is_not_blank(self) -> AutoStepBody:
@@ -1687,6 +1709,15 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.exception_handler(WriteBusyError)
     async def write_busy_handler(_: Any, exc: WriteBusyError) -> JSONResponse:
         return JSONResponse(status_code=503, content={"error": "write_busy", "detail": str(exc)})
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def database_locked_handler(_: Any, exc: sqlite3.OperationalError) -> JSONResponse:
+        """撞上别的写入、等满 `storage.WRITE_BUSY_TIMEOUT_SECONDS` 还拿不到锁（`database is locked`）：统一回 503 `write_busy`，同 plan.py 的
+        `WriteBusyError`（EXP-BATCH2 单 7 · L6）。~~只有 plan.py 那几条翻~~：正文、卡、时间轴、墓碑、锁那几处撞上了是 500，前端当成「存不进去」。
+        别的 `OperationalError`（表坏了、磁盘满了……）照旧往外抛、500。"""
+        if "locked" not in str(exc).lower():
+            raise exc
+        return JSONResponse(status_code=503, content={"error": "write_busy", "detail": "package is busy; retry the request"})
 
     @app.exception_handler(InvalidSnapshotError)
     async def invalid_snapshot_handler(_: Any, exc: InvalidSnapshotError) -> JSONResponse:
