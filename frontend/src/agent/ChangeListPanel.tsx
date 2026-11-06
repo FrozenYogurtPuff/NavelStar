@@ -77,6 +77,7 @@ import {
 } from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
 import { AUTO_RUNNING_TITLE, useAutoRunning } from "./autoMode";
+import { useAskBlocked } from "./roundRunning";
 import { STILL_SAVING_TITLE, aiPayloadOf, dropProposalEdit, holdUntilListed, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
 import { HISTORY_WORD, inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { planChains, type PlanChain } from "../planChain";
@@ -1111,6 +1112,12 @@ function Item({
    * hook 不能跟着状态换路。
    */
   const autoRunning = useAutoRunning();
+  /*
+    会往对话里再发一轮的那两颗（「继续抽卡」「使用新版重做」，EXP-BATCH3 单 13 · U1）：有一轮还在回答时也灰掉，悬停「这一轮还没说完」那一句（`roundRunning.ts`）。
+    全自动模式在跑时照旧说 `AUTO_RUNNING_TITLE`。同上，排在下面那个分支前面。
+  */
+  const rerollBlocked = useAskBlocked("继续抽卡");
+  const redoBlocked = useAskBlocked("重做");
   // 「还等着拿主意」读的是 `awaitsDecision`；已处理的走另一个组件（同一个卡框）。
   if (!awaitsDecision(item.status)) {
     return <SettledItem item={item} work={work} actions={actions} deck={deck} />;
@@ -1414,8 +1421,8 @@ function Item({
               type="button"
               data-card-button="redo-new"
               className={REDO_NEW_BUTTON}
-              disabled={busy || actions.refine === null}
-              title={autoTitle}
+              disabled={busy || actions.refine === null || redoBlocked !== null}
+              title={redoBlocked ?? autoTitle}
               onClick={stopRow(() =>
                 actions.refine?.begin(
                   item,
@@ -1498,8 +1505,8 @@ function Item({
             type="button"
             data-card-button="reroll"
             className={CARD_ICON_BUTTON}
-            disabled={busy}
-            title={autoTitle}
+            disabled={busy || rerollBlocked !== null}
+            title={rerollBlocked ?? autoTitle}
             onClick={stopRow(() => actions.refine?.begin(item))}
           >
             <Glyph name="reroll" />
@@ -2326,6 +2333,8 @@ function Refine({
   hands: CardHands;
 }) {
   const redo = refine.lead !== "";
+  /* 框开着的时候对话里又跑起了一轮（作者在底下输入框里发了一句）：发出去那一颗同卡上那两颗一起灰（EXP-BATCH3 单 13 · U1）。框里的字留着。 */
+  const blocked = useAskBlocked("继续抽卡");
   return (
     <div className="mt-2">
       {/* 抬头（CONTROL 2026-10-11 定）：框是干什么的，一眼看得出；读屏名同一个词（下面那个输入框）。 */}
@@ -2354,7 +2363,10 @@ function Refine({
         */}
         <button
           type="button"
+          data-refine-send=""
           className={`inline-flex items-center gap-1 ${BUTTON}`}
+          disabled={blocked !== null}
+          title={blocked ?? undefined}
           onClick={stopRow(() =>
             decideCard(hands, item, { kind: "revise", text: refine.text, lead: refine.lead }),
           )}

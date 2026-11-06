@@ -120,12 +120,15 @@ type Options = {
   patch?: (body: unknown) => Response;
   /** `POST …/restore` 回什么（缺省：待批准的那一份）。 */
   restore?: () => Response;
+  /** 第 n 次真对话（不算探测）回什么；交回 `undefined` 照缺省那一轮回。 */
+  chat?: (n: number) => Response | undefined;
 };
 
 function stubBackend(options: Options = {}): Call[] {
   const calls: Call[] = [];
   const lists = options.lists ?? [[HANDOFF]];
   let read = 0;
+  let chats = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -142,6 +145,9 @@ function stubBackend(options: Options = {}): Call[] {
       if (url.includes("/agent/threads/")) return json(200, { threadId: THREAD, focus: FOCUS, rounds: options.rounds ?? [draftRound("r1", 1)] });
       if (url.includes("/agent/chat")) {
         if (body === undefined) return json(400, { detail: "request body must be non-empty JSON" });
+        chats += 1;
+        const scripted = options.chat?.(chats);
+        if (scripted !== undefined) return scripted;
         return sse([
           { type: "RUN_STARTED", threadId: THREAD, runId: "run-1" },
           { type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" },
@@ -154,6 +160,31 @@ function stubBackend(options: Options = {}): Call[] {
     }),
   );
   return calls;
+}
+
+/**
+ * 那一轮 500 时 runtime 把 `runAgent` 的拒绝漏成一条 unhandled rejection（`CollabThread.test.tsx` 的 `absorbRunRejection` 那一段写了为什么，不归这一块）。
+ * 只把那一条接住并数清楚，别的原样交还给 vitest。
+ */
+function absorbRunRejection(expected: string) {
+  const original = process.listeners("unhandledRejection");
+  const absorbed: unknown[] = [];
+  const listener = (reason: unknown, promise: Promise<unknown>) => {
+    if (reason instanceof Error && reason.message === expected) {
+      absorbed.push(reason);
+      return;
+    }
+    for (const forward of original) forward(reason, promise);
+  };
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", listener);
+  return {
+    absorbed,
+    restore() {
+      process.off("unhandledRejection", listener);
+      for (const forward of original) process.on("unhandledRejection", forward);
+    },
+  };
 }
 
 function renderThread(props: Partial<Parameters<typeof CollabThread>[0]> = {}) {
@@ -339,6 +370,39 @@ describe("开始撰写、舍弃（~~批准、不要了~~，返修 fix2 改字）
     expect(JSON.stringify(chat[0].body)).toContain(approveHandoffText(2));
     expect(await screen.findByText("批准交接单（第 2 版），开始写")).toBeInTheDocument();
   });
+
+  /*
+    EXP-BATCH3 单 13 · U6：失败的「开始撰写」那一轮点「重试」，~~只重发那句话（`send(round.question)`）——当普通聊天发、花一轮钱什么也不写~~，照原来那一次原样发：
+    同一个 `approveHandoff`。这里造的是请求一上来就没回成（后端没收下这一轮，交接单还待批准）；对话模型那一步才出错的那一种（正文已经写完）在 e2e。
+  */
+  it("失败的「开始撰写」（请求一上来就没回成）：「重试」照原来那一次发——同一句、同一个 `approveHandoff`", async () => {
+    const leak = absorbRunRejection(`HTTP 500: ${JSON.stringify({ detail: "后端那一下出错了" })}`);
+    try {
+      await approveThenRetry();
+      await waitFor(() => expect(leak.absorbed).toHaveLength(1));
+    } finally {
+      leak.restore();
+    }
+  });
+
+  async function approveThenRetry() {
+    const { calls } = await openCard({ chat: (n) => (n === 1 ? json(500, { detail: "后端那一下出错了" }) : undefined) });
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole("button", { name: "开始撰写" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const retry = await screen.findByRole("button", { name: "重试" });
+    await act(async () => {
+      fireEvent.click(retry);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(calls.filter((call) => call.url.includes("/agent/chat") && call.body !== undefined)).toHaveLength(2));
+    const chat = calls.filter((call) => call.url.includes("/agent/chat") && call.body !== undefined);
+    for (const one of chat) {
+      expect((one.body as { forwardedProps: Record<string, unknown> }).forwardedProps.approveHandoff).toEqual({ id: "h1", version: 2 });
+      expect(JSON.stringify(one.body)).toContain(approveHandoffText(2));
+    }
+  }
 
   it("普通的一轮不带 `approveHandoff`", async () => {
     const { calls } = await openCard();

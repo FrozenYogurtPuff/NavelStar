@@ -158,6 +158,12 @@ export type CollabHistoryProps = {
    */
   runningThreadId?: string | null;
   /**
+   * 此刻点不进别的对话时说的那一句（EXP-BATCH3 单 13 · U2）：有一轮还在回答、全自动模式在跑。`null`（缺省）= 点得进。列表照样能翻、能看、能筛；标「当前」
+   * 的那一行照样点得回去（它就是正在说的那一条）。~~目录里的行一直点得进~~：换一条就是换 `CollabThread` 的 `key`，runtime 连同正在跑的那一轮一起卸掉——
+   * 后端存成「已停止」、批准那一轮正文模型写到一半被停、全自动模式悄悄结束。同「＋ 新对话」的 `newThreadBlocked`。
+   */
+  enterBlocked?: string | null;
+  /**
    * 作者删掉了一整条对话（作者 10-07：「在最外部thread list中可以删除 thread」）：那条对话提的几条提议跟着没了（`itemIds`）。上层把
    * 它们从 live 队列、清单里拿掉；删的是正开着的那一条的话，换一条新的空对话。目录自己原地重读。
    */
@@ -427,6 +433,7 @@ export function CollabHistory({
   directoryMemory,
   onDirectoryMemory,
   runningThreadId = null,
+  enterBlocked = null,
   onThreadDeleted,
 }: CollabHistoryProps) {
   const [list, setList] = useState<ThreadList | null>(null);
@@ -574,6 +581,7 @@ export function CollabHistory({
       memory={directoryMemory}
       onMemory={onDirectoryMemory}
       onEnter={onEnter}
+      enterBlocked={enterBlocked}
       onBackToLive={onBackToLive}
       newThread={newThread}
     />
@@ -605,6 +613,7 @@ function Directory({
   memory,
   onMemory,
   onEnter,
+  enterBlocked,
   onBackToLive,
   newThread,
   deletable,
@@ -632,6 +641,8 @@ function Directory({
   onMemory: (memory: DirectoryMemory) => void;
   /** 点一行进那条对话（不是「当前」那一条）。 */
   onEnter: (threadId: string) => void;
+  /** 见 `CollabHistoryProps.enterBlocked`。 */
+  enterBlocked: string | null;
   onBackToLive: () => void;
   newThread: { blocked: boolean; onNew: () => void };
 }) {
@@ -729,6 +740,7 @@ function Directory({
       awaiting={awaiting.get(entry.threadId) ?? 0}
       marks={marks.get(entry.threadId) ?? []}
       when={relativeTime(entry.updatedAt, now)}
+      blocked={isCurrent(entry) ? null : enterBlocked}
       onClick={open(entry)}
       onDelete={entry !== pendingRow && deletable(entry) ? () => onDelete(entry) : undefined}
     />
@@ -859,6 +871,7 @@ function IndexRow({
   awaiting,
   marks,
   when,
+  blocked,
   onClick,
   onDelete,
 }: {
@@ -868,6 +881,8 @@ function IndexRow({
   awaiting: number;
   marks: readonly MarkState[];
   when: string | null;
+  /** 此刻点不进去时悬停说的那一句（`enterBlocked`）；点得进是 `null`。 */
+  blocked: string | null;
   onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   /**
    * 删这一整条（作者 10-07：「在最外部thread list中可以删除 thread，删除x在右上角，hover可见」）。× 是这一行的**兄弟**，不是孩子
@@ -881,10 +896,12 @@ function IndexRow({
     <button
       type="button"
       onClick={onClick}
+      disabled={blocked !== null}
+      title={blocked ?? undefined}
       aria-current={current ? "true" : undefined}
-      // 右边留出 × 的位置：「当前」、红点不被它压住。
-      className={`block w-full rounded-lg py-2 pl-2.5 pr-8 text-left transition ${
-        current ? "bg-white ring-1 ring-[#e6d8c2]" : "hover:bg-white/70"
+      // 右边留出 × 的位置：「当前」、红点不被它压住。点不进去时淡一档、不跟着悬停变底（同「＋ 新对话」按不下去那样）。
+      className={`block w-full rounded-lg py-2 pl-2.5 pr-8 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+        current ? "bg-white ring-1 ring-[#e6d8c2]" : "hover:bg-white/70 disabled:hover:bg-transparent"
       }`}
     >
       {kicker !== undefined && <span className="mb-0.5 block truncate text-[11px] text-[#a0958a]">{kicker}</span>}

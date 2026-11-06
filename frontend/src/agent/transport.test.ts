@@ -345,6 +345,21 @@ describe("失败在 fetch 这一层就被认出来", () => {
     await expect(wrapped(AGENT_CHAT_URL, {})).rejects.toThrow("Failed to fetch");
     expect(seen[0].kind).toBe("unreachable");
   });
+
+  // EXP-BATCH3 单 13 · U7：后端还没开流（响应头还没回）作者就按了停止——请求是被 abort 的，不是连不上：一句失败都不报，错照旧抛回去（这一轮只是「已停止」）。
+  it("还没开流就被停掉（signal 已经 abort）：不报「连不上本机后端」，错照旧抛回去", async () => {
+    const seen: ChatFailure[] = [];
+    const controller = new AbortController();
+    const wrapped = makeChatFetch(
+      (failure) => seen.push(failure),
+      async () => {
+        controller.abort();
+        throw new DOMException("The operation was aborted.", "AbortError");
+      },
+    );
+    await expect(wrapped(AGENT_CHAT_URL, { signal: controller.signal })).rejects.toThrow("aborted");
+    expect(seen).toEqual([]);
+  });
 });
 
 describe("模型配没配 —— 零副作用探测", () => {

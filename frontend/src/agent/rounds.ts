@@ -216,6 +216,12 @@ export type Round = {
    */
   readonly stopped?: boolean;
   /**
+   * 这一轮半路出错、没有说完（EXP-BATCH3 单 13 · U5）：气泡底下照「无响应」那一块说「这一轮没有说完」，最后一轮带「重试」。库里读回来的轮次从服务端那一轮的
+   * `ended`（`"failed"`）认；本次会话里的轮次用出错那一下记下的（`buildRounds` 的 `sentFailed`，同 `stopped`）。~~只认 `stopped`，`failed` 那一种
+   * 「气泡上有它自己的话」~~：那句话只活在本次会话里（最后一轮的 `roundFailure`），下一轮一发、一刷新就没了，截断的半句看着像说完了。没有这一格 = 没出错。
+   */
+  readonly failed?: boolean;
+  /**
    * 这一轮用了多少、用的哪个模型（作者 2026-10-15，`roundUsage.ts`）：气泡底下那一行、抬头那一行右边那一格（作者 10-16 从右上角挪过去）。库里读回来的轮次从服务端那一轮的
    * `usage` / `model` 认；本次会话里的轮次是这一轮结束后按 runId 要回来的那一份（`buildRounds` 的 `sentMeta`，同 `contextText` 按发送顺序
    * 配回），还没要回来时没有。老轮次是后端从存档推的（作者 10-16，没有耗时、TPS）；没有这一格（存档里也推不出来、还没要回来）= 不画。
@@ -532,6 +538,7 @@ export function buildRounds(
   sentStopped: readonly boolean[] = [],
   sentMeta: readonly (RoundMeta | null)[] = [],
   sentAuto: readonly (RoundAuto | null)[] = [],
+  sentFailed: readonly boolean[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -552,6 +559,7 @@ export function buildRounds(
       forcedSkills: index < sentForcedSkills.length ? sentForcedSkills[index] : [],
       quote: index < sentQuotes.length ? sentQuotes[index] : null,
       stopped: sentStopped[index] === true,
+      failed: sentFailed[index] === true,
       usage: sentMeta[index]?.usage ?? null,
       model: sentMeta[index]?.model ?? null,
       writer: sentMeta[index]?.writer ?? null,
@@ -789,8 +797,10 @@ export function parseStoredThread(payload: unknown): StoredThread {
         focus: parseFocus(record.focus),
         forcedSkills: parseForcedSkills(record.forcedSkills),
         quote: parseRoundQuote(record.quote),
-        // 只认 `"stopped"`：`"failed"`（半路出错）那一种气泡上有它自己的话；旧轮没有这一格（`null`）就是没停。
+        // 旧轮没有这一格（`null`）就是好好说完了。中途断线后端记成 `stopped`（它看到的是断开），照旧读成「已停止」。
         stopped: record.ended === "stopped",
+        // 半路出错（EXP-BATCH3 单 13 · U5）：~~只认 `"stopped"`，`"failed"` 那一种「气泡上有它自己的话」~~——那句话刷新以后就没了。
+        failed: record.ended === "failed",
         // 老轮次（这两样记下来之前存的）是 `null`：气泡上不画。
         usage: parseRoundUsage(record.usage),
         model: parseRoundModel(record.model),

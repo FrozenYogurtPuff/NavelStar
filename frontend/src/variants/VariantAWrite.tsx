@@ -147,6 +147,8 @@ import { cardQuote } from "../agent/quote";
 import { SKILL_KINDS, type SkillKind } from "../settings/panel";
 import { useFoldAnchor } from "../agent/foldAnchor";
 import { readChangeList, wroteChangeList } from "../agent/changeListReads";
+import { AUTO_RUNNING_TITLE, useAutoRunning } from "../agent/autoMode";
+import { roundRunningTitle } from "../agent/roundRunning";
 import { needsAuthorMarks, type NeedsAuthorMark } from "../agent/needsAuthor";
 import { NameDialog } from "../NameDialog";
 import { CollabHistory, DELETED_CHAPTER, type DirectoryMemory } from "../agent/CollabHistory";
@@ -2771,6 +2773,14 @@ function CollabTab({
     conversation.running ||
     (view.kind === "live" && conversation.roundCount === 0);
 
+  /**
+   * 目录里别的行点不点得进（EXP-BATCH3 单 13 · U2）：正在回答、全自动模式在跑都点不进，悬停说为什么（`CollabHistory` 的 `enterBlocked`）。理由同上面
+   * 「正在回答」那一条——换一条就是换 `CollabThread` 的 `key`，那一轮被悄悄停掉、后端存成「已停止」；批准那一轮正文模型写到一半被停；全自动模式悄悄
+   * 结束。~~点哪一行就钉哪一条~~。列表照样能翻、能看。
+   */
+  const autoRunning = useAutoRunning();
+  const enterBlocked = autoRunning ? AUTO_RUNNING_TITLE : conversation.running ? roundRunningTitle("打开别的对话") : null;
+
   /** 「＋ 新对话」：目录抬头上一颗、正在说的那一条抬头上一颗（D68），按了都回到这一条新的。 */
   const newThread = {
     blocked: newThreadBlocked,
@@ -2897,7 +2907,10 @@ function CollabTab({
           filter={historyFilter}
           onFilter={setHistoryFilter}
           lookupChapterName={lookupChapterName}
+          enterBlocked={enterBlocked}
           onEnter={(entered) => {
+            // 点不进的时候行是灰的；这里再挡一道，同「＋ 新对话」的 `onNew`（按钮没挡住的那一下照样不切）。
+            if (enterBlocked !== null) return;
             /*
               目录里点一行 = **进这条对话**（作者 2026-09-16：只读那一层「去掉吧」）。
 
@@ -3056,6 +3069,7 @@ function CollabTab({
         onPendingAskSent={onPendingAskSent}
         // 那一句那一轮的结局交回会话：live 面板多选「继续抽卡」（~~✎~~）逐条发、等前一轮回完（`session.waitForAsk`）。
         onPendingAskDone={session.notePendingAskDone}
+        onPendingAskRetry={session.notePendingAskRetry}
         // 「看这一版」（继续抽卡折成的那一行整行点、后来那几版留下的那一行）：卡组翻过去（会话里那一份，正文里的 live 跟着画它）。
         onShowVersion={session.showVersion}
         /*

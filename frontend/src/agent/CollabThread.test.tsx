@@ -1379,9 +1379,13 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
       // 走的是 `send`：发之前又等了一次写入。直接 `runtime.thread.append` 的话这里还是 1。
       expect(onFlushWrites).toHaveBeenCalledTimes(2);
       expect(chats(calls)).toHaveLength(2);
-      // 新起一轮：问句在屏幕上两处（失败那一轮、重试这一轮），失败清掉了。
+      // 新起一轮：问句在屏幕上两处（失败那一轮、重试这一轮）。~~失败清掉了~~：失败那一轮照样带着它那一句「无响应」（EXP-BATCH3 单 13 · U5：
+      // 下一轮一发就清掉，截断的半句看着像说完了），只是不再摆「重试」（重试的是最后一轮）；重试这一轮好好说完，底下没有那一块。
       expect(screen.getAllByText("沈砚是谁？")).toHaveLength(2);
-      expect(screen.queryByText("无响应")).not.toBeInTheDocument();
+      expect(screen.getAllByText("无响应")).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
+      const failedRound = screen.getByText("无响应").closest("article");
+      expect(failedRound?.textContent ?? "").not.toContain("沈砚是少年剑客。");
       await expectOneLeak(leak.absorbed);
     } finally {
       leak.restore();

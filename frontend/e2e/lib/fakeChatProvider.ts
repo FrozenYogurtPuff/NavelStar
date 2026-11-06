@@ -237,6 +237,16 @@ export type FakeChatProvider = {
   readonly writerSeen: WriterSeen[];
   /** 之后到的正文那一次吐完第一块就停在闸上（后端那一头就停在「正文模型在写」）。 */
   holdWriter(): void;
+  /**
+   * 正文那一边照出错的样子回（`{ status, body }`：那个状态码加一份 JSON 错误；`null` 还原）。拿来做「批准那一轮在正文模型开写之前就出错」（EXP-BATCH3 单 13 · U6：
+   * 失败的「开始撰写」重试）：`fail` 只换对话那一次，批准那一轮对话模型开口之前正文那一边已经写完了。出错的那几次照样记进 `writerSeen`。
+   */
+  failWriter(how: { status: number; body: unknown } | null): void;
+  /**
+   * 对话那一次（带工具的）先说 `text` 这半句、再在流里报错（OpenAI 流式那种 `data: {"error": …}`），`null` 还原。拿来做「半路出错」（EXP-BATCH3 单 13 · U5）：
+   * `fail` 是一开口就错，后端那一轮连存都不存；说了半句才错的那一轮后端存成 `ended: "failed"`。
+   */
+  breakAfter(text: string | null): void;
   /** 放闸：停着的正文那几次吐完，之后的也不再停。 */
   releaseWriter(): void;
   /** 放闸：停着的索引那几次回话，之后的也不再停。 */
@@ -338,6 +348,8 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let parallel: { calls: readonly ParallelCall[]; pieces: number } | null = null;
   let leading: { lead: string; calls: readonly ParallelCall[] } | null = null;
   let failing: ChatFailureMode | null = null;
+  let writerFailing: { status: number; body: unknown } | null = null;
+  let breaking: string | null = null;
   let saying: string | null = null;
   const waiting: (() => void)[] = [];
   let handing: HandoffPlan | null = null;
@@ -441,6 +453,11 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       request.on("close", () => {
         if (!response.writableEnded) asked.closed = true;
       });
+      if (writerFailing !== null) {
+        response.writeHead(writerFailing.status, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(writerFailing.body));
+        return;
+      }
       const name = served ?? body.model;
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       const parts = slices(plan.prose, Math.max(1, plan.pieces ?? 4));
@@ -487,6 +504,11 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       return;
     }
     response.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (breaking !== null && (body.tools ?? []).length > 0) {
+      response.write(chunk(name, { role: "assistant", content: breaking }));
+      response.end(`data: ${JSON.stringify({ error: { message: "上游半路断了", type: "server_error", code: "server_error" } })}\n\n`);
+      return;
+    }
     await pause(first);
     if (response.destroyed) return;
     // 先出字、再出卡（`leadTools`）：最后一条作者的话之后还没有工具结果，就是这一轮头一次被问。
@@ -627,6 +649,12 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     writerSeen,
     holdWriter: () => {
       holdingWriter = true;
+    },
+    failWriter: (how) => {
+      writerFailing = how;
+    },
+    breakAfter: (text) => {
+      breaking = text;
     },
     releaseWriter: () => {
       holdingWriter = false;

@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { AUTO_RUNNING_TITLE, useAutoRunning } from "../agent/autoMode";
+import { useAskBlocked } from "../agent/roundRunning";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { STILL_SAVING_TITLE, useUnsavedProposalEdits } from "../agent/proposalEdits";
 import { LOCKED_PROPOSAL_TITLE } from "../lockView";
@@ -1204,6 +1205,8 @@ function DeckButtons({
   /** ✓✓「连同前面的一起同意」（~~「一次同意到这一条」~~，10-29 改名）：范围、条数、提示都在抬头那一层算好，这里只摆。 */
   checkAll: { count: number; title: string; disabled: boolean; onClick: () => void };
 }) {
+  // 「继续抽卡」会往对话里再发一轮：有一轮还在回答时灰掉、说「这一轮还没说完」（EXP-BATCH3 单 13 · U1，`roundRunning.ts`）。全自动那一句照旧由 `DeckButton` 说。
+  const rerollBlocked = useAskBlocked("继续抽卡");
   if (batch !== null) {
     const suffix = `选中的 ${batch.count} 条`;
     const off = batch.count === 0 || batch.busy;
@@ -1219,7 +1222,13 @@ function DeckButtons({
         {/* 点一下就逐条放弃（作者 2026-10-11）。~~开理由框，理由套到选中的每一条~~。图标是垃圾箱（作者 11-05；~~字符 ✕~~），同下面那一颗。 */}
         <DeckButton label={`放弃${suffix}`} glyph={<Glyph name="trash" />} disabled={off} onClick={batch.onReject} />
         {dialog !== "revise" && (
-          <DeckButton label={`继续抽卡${suffix}`} glyph={<Glyph name="reroll" />} disabled={off} onClick={() => onDialog("revise")} />
+          <DeckButton
+            label={`继续抽卡${suffix}`}
+            title={rerollBlocked ?? undefined}
+            glyph={<Glyph name="reroll" />}
+            disabled={off || rerollBlocked !== null}
+            onClick={() => onDialog("revise")}
+          />
         )}
       </span>
     );
@@ -1290,7 +1299,13 @@ function DeckButtons({
         一整个顺时针的环（`ui.tsx` 的 `reroll`），和后面那颗「撤销」（往左的钩）一眼分得开——两颗可能同时在这一排上。
       */}
       {deck !== null && deck.revise !== null && dialog !== "revise" && (
-        <DeckButton label="继续抽卡" glyph={<Glyph name="reroll" />} disabled={locked} onClick={() => onDialog("revise")} />
+        <DeckButton
+          label="继续抽卡"
+          title={rerollBlocked ?? undefined}
+          glyph={<Glyph name="reroll" />}
+          disabled={locked || rerollBlocked !== null}
+          onClick={() => onDialog("revise")}
+        />
       )}
       {deck !== null && deck.undo !== null && (
         // 图标同正文按钮条、大纲工具栏那两颗（`ui.tsx` 的 `undo`）。~~字符 `↶`~~：作者 10-07「换个比例正常一点的」。
@@ -1345,6 +1360,8 @@ function DeckButton({
  */
 export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState("");
+  /* 框开着的时候对话里又跑起了一轮：发出去那一颗灰掉、⌘Enter 不发（EXP-BATCH3 单 13 · U1）。框里的字留着，说完了照样发得出去。 */
+  const blocked = useAskBlocked("继续抽卡");
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // 输入法选字时的键是给输入法的（`ime.ts`）：选字时按 Esc 是撤掉拼了一半的字，不是收起这个框、丢掉写好的话。
     if (imeComposing(event)) return;
@@ -1356,7 +1373,7 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
     }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      onSend(text);
+      if (blocked === null) onSend(text);
     }
   };
   return (
@@ -1377,6 +1394,9 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
         <button
           type="button"
           className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
+          data-revise-send=""
+          disabled={blocked !== null}
+          title={blocked ?? undefined}
           onClick={() => onSend(text)}
         >
           {/* 重试图标（作者 11-05：「所有的继续抽卡都加上重试icon」），同胶囊上、卡上那几颗。 */}

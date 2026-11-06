@@ -3,7 +3,8 @@ import { Chevron, Glyph } from "../ui";
 import { imeComposing } from "../ime";
 import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
-import { AUTO_RUNNING_TITLE, autoBubbleHead, useAutoRunning } from "./autoMode";
+import { autoBubbleHead } from "./autoMode";
+import { useAskBlocked } from "./roundRunning";
 import { MODE_LABEL } from "../api/aiMode";
 import {
   directionSentence,
@@ -1136,7 +1137,12 @@ function Reply({
         空段也是它吐的一段（是**实**，不是噪声，别的读者可能要数它）。这一层问的是另一
         件事——「作者眼前有没有一句人话」。
       */}
+      {/*
+        **还要真有工具段**（EXP-BATCH3 单 13 · U7）：~~一句人话都没有就说「只提了改动」~~——流还没开始就按了停止的那一轮一段都没有，说它「只提了改动」是假话
+        （它只是「已停止」，底下那一句）。
+      */}
       {!round.answerUnavailable &&
+        round.segments.some((segment) => segment.kind === "tool") &&
         !round.segments.some(
           (segment) => segment.kind === "text" && segment.text.trim() !== "",
         ) && (
@@ -1928,8 +1934,11 @@ function Directions({
   /** 「其他」那个框开着没有、里面写着什么。 */
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
-  /** 自动模式在跑：这几颗作者点不了（作者 10-21「运行期间用户不能干预」），替身点方向走的是协作栏那一格自己的路。 */
-  const autoRunning = useAutoRunning();
+  /**
+   * 这几颗作者此刻点不了的时候说的那一句（`roundRunning.ts`）：自动模式在跑（作者 10-21「运行期间用户不能干预」，替身点方向走的是协作栏那一格自己的路），
+   * 或者有一轮还在回答（EXP-BATCH3 单 13 · U1：~~只看自动模式~~——回答中点方向，两轮并行、停止只停新的那一个）。点得了是 `null`。
+   */
+  const blocked = useAskBlocked("选方向");
   const directions = directionsOf(args);
   // 认不出来（参数坏了、一条合格的都没有）就整块不画——不画半个选项，理由写在
   // `directionsOf` 上。「其他」也跟着不画：AI 没给出能选的方向，这一块就不是「挑一个」。不传 `onPick` 的那一处（历史）同样
@@ -1939,7 +1948,7 @@ function Directions({
   const quote = callId === null ? null : directionsQuote(callId, directions);
   const empty = draft.trim() === "";
   const sendOwn = () => {
-    if (empty) return;
+    if (empty || blocked !== null) return;
     setPicked({ kind: "custom", text: draft });
     setWriting(false);
     // 框清空：再点开「其他」是要另说一句（改选），不是把刚发过的那句再发一遍。
@@ -1975,8 +1984,8 @@ function Directions({
             type="button"
             data-direction={one.id}
             aria-pressed={on}
-            disabled={autoRunning}
-            title={autoRunning ? AUTO_RUNNING_TITLE : undefined}
+            disabled={blocked !== null}
+            title={blocked ?? undefined}
             onClick={() => {
               setPicked({ kind: "offered", id: one.id });
               setWriting(false);
@@ -2013,8 +2022,8 @@ function Directions({
         data-direction-own=""
         aria-pressed={ownPicked !== null}
         aria-expanded={writing}
-        disabled={autoRunning}
-        title={autoRunning ? AUTO_RUNNING_TITLE : undefined}
+        disabled={blocked !== null}
+        title={blocked ?? undefined}
         onClick={() => setWriting((open) => !open)}
         className={`block w-full rounded-xl border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
           ownPicked !== null
@@ -2043,8 +2052,9 @@ function Directions({
             <button
               type="button"
               className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
-              disabled={empty || autoRunning}
-              title={autoRunning ? AUTO_RUNNING_TITLE : undefined}
+              data-direction-own-send=""
+              disabled={empty || blocked !== null}
+              title={blocked ?? undefined}
               onClick={sendOwn}
             >
               发送

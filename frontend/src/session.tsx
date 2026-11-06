@@ -1034,6 +1034,11 @@ export type Session = {
   /** 收话那一头（`CollabThread`）报：`requestId` 那一句的那一轮结束了（或者根本没发出去）。见 `waitForAsk`。 */
   notePendingAskDone: (requestId: number, outcome: AskOutcome) => void;
   /**
+   * 收话那一头报：`requestId` 那一句的那一轮没说完、作者点了「重试」，同一号又发了一次（EXP-BATCH3 单 13 · U6）。卡组那一页回到「正在生成」，结局照旧
+   * 由 `notePendingAskDone` 报。
+   */
+  notePendingAskRetry: (requestId: number) => void;
+  /**
    * 这一条脉络刚跑完一轮：把它发出去的那一份清单记下来，盖掉上一份。见 `sentContext`。
    *
    * `chapterId` 是那一轮落在哪一章；**`null` 是整本书**（书里还没有章时协作钉在整本书上，2026-10-01）——基准只认
@@ -10145,6 +10150,15 @@ function SessionState({
             resolve,
           ]);
         }),
+      notePendingAskRetry: (requestId) => {
+        setVersionDrawings((was) => {
+          const hit = Object.values(was).find((drawing) => drawing.requestId === requestId);
+          if (hit === undefined) return was;
+          // 结局报回来时还认得是哪一条（`notePendingAskDone` 那一下删了这一号）。
+          askForRef.current.set(requestId, hit.from);
+          return { ...was, [hit.from]: { ...hit, state: "running", why: null } };
+        });
+      },
       notePendingAskDone: (requestId, outcome) => {
         setVersionDrawings((was) => {
           const hit = Object.values(was).find((drawing) => drawing.requestId === requestId);

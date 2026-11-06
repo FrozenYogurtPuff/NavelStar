@@ -286,7 +286,12 @@ export function makeChatFetch(
     try {
       response = await baseFetch(url, init);
     } catch (error) {
-      onFailure(classifyChatFailure(null, null));
+      /*
+        作者在后端开流之前就按了停止（EXP-BATCH3 单 13 · U7）：请求是被 abort 掉的，不是连不上——不报失败，这一轮只是「已停止」（同读流那一段 `watchStream`
+        认 `signal.aborted`）。~~一律「连不上本机后端」~~：后端好好的，这句把人往重启、刷新那边引。窗口平常几十到一百多毫秒，后端刚起、上一轮还在收尾时
+        （`_settle_previous_rounds`，最多 10 秒）宽得多。
+      */
+      if (init?.signal?.aborted !== true) onFailure(classifyChatFailure(null, null));
       throw error;
     }
     if (response.ok) onAccepted?.();

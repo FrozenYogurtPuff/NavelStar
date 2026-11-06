@@ -5,6 +5,7 @@ import { Chevron, Glyph, SideArrow } from "../ui";
 import { ChangeLine } from "./ChangeLine";
 import type { Round } from "./rounds";
 import { isLaterVersion, rootOf, type VersionVoice } from "./versionFamilies";
+import { useAskBlocked } from "./roundRunning";
 
 /**
  * 版本卡组（作者 10-28：「点击「继续抽卡」后……新版本直接显示在提议卡片的右侧，呈横向<>切换风格。如果有下一版本或上一版本，可以在边沿看到若隐若现的
@@ -351,6 +352,7 @@ function DrawingPage({
   onRedraw: () => void;
   onDrop: () => void;
 }) {
+  const redrawBlocked = useAskBlocked("再抽一次");
   const failed = drawing.state === "failed" || timedOut;
   const why = drawing.state === "failed" ? (drawing.why ?? "这一轮没有回完") : "这一轮没有给出新的一版";
   if (!failed && answer !== "") {
@@ -370,7 +372,18 @@ function DrawingPage({
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {/* 图标（作者 11-05）：再来一版是重试、丢掉是垃圾箱，同卡上「继续抽卡」「放弃」那两颗。 */}
-              <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]" onClick={onRedraw}>
+              {/*
+                「再抽一次」会往对话里再发一轮：全自动模式在跑、有一轮还在回答时灰掉，悬停说为什么（EXP-BATCH3 单 13 · U1，`roundRunning.ts`）。~~一直按得下去~~：
+                回答中按下去两轮并行，这一页「正在生成」还显示上一轮的话。
+              */}
+              <button
+                type="button"
+                data-version-redraw=""
+                className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40 disabled:hover:bg-white"
+                disabled={redrawBlocked !== null}
+                title={redrawBlocked ?? undefined}
+                onClick={onRedraw}
+              >
                 <Glyph name="reroll" />
                 再抽一次
               </button>

@@ -48,7 +48,8 @@ import { ChangeLine } from "./ChangeLine";
 import { RerollLine, VersionThreadContext, type VersionThread } from "./VersionDeck";
 import { railResultLine, roundOutcome } from "./collabOutcome";
 import { continuationFor } from "./continuation";
-import { classifyRunFailure, type ChatFailure } from "./errors";
+import { classifyRunFailure, UNKNOWN_FAILURE_PREFIX, UNKNOWN_FAILURE_REMEDY, type ChatFailure } from "./errors";
+import { markRoundRunning } from "./roundRunning";
 import { FailureDetail } from "./FailureDetail";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
 import { focusChapterId, type AgentFocus } from "./focus";
@@ -352,6 +353,11 @@ export type CollabThreadProps = {
    */
   onPendingAskDone?: (id: number, outcome: AskOutcome) => void;
   /**
+   * 上面那句话那一轮没说完、作者点了「重试」（EXP-BATCH3 单 13 · U6）：同一号重发一次，结局照旧报到 `onPendingAskDone`。听的那一头（卡组那一页）把那一页
+   * 放回「正在生成」。不传表示没人在听。
+   */
+  onPendingAskRetry?: (id: number) => void;
+  /**
    * 「看这一版」（继续抽卡折成的那一行整行点、后来那几版留下的那一行）：卡组翻到 `itemId` 那一版（会话里那一份，`session.showVersion`）。滚到卡组这一格自己做。
    * 不给就只滚不翻。
    */
@@ -540,6 +546,65 @@ const NO_FORCED_SKILLS: readonly ForcedSkill[] = [];
  */
 const RUN_META_WAITS = [0, 250, 500, 1000, 2000, 4000];
 
+/** `send` 的第二格：这一次带出去的、只属于这一次的那几格（`RunParams.once`）。「重试」照它原样重发（EXP-BATCH3 单 13 · U6）。 */
+export type SendForwarded = {
+  readonly derivedFromItemId?: string | null;
+  readonly direction?: DirectionPick | null;
+  readonly quote?: QuoteTarget | null;
+  /** 自动模式替作者发的这一轮（`forwardedProps.auto`）。不给 = 作者自己发的。 */
+  readonly auto?: RoundAuto | null;
+  /** 批准交接单那一轮（`forwardedProps.approveHandoff`，作者 10-26 再改）。不给 = 不是批准。 */
+  readonly approveHandoff?: { readonly id: string; readonly version: number } | null;
+  /** 拟好的那句话（`pendingAsk`）那一号：这一轮的结局报给等它的人（卡组那一页、多选逐条）。不进请求体。 */
+  readonly askId?: number;
+};
+
+/** 拟好的那句话碰上有一轮还在回答、没发出去时，报给等它的人的那一句（卡组那一页「没抽出来：……」）。 */
+export const ASK_WHILE_ANSWERING = "上一轮还没说完，这一句没有发出去";
+
+/**
+ * 库里读回来那一轮记着半路出错（`ended: "failed"`，EXP-BATCH3 单 13 · U5）：气泡底下照「无响应」那一块说。出错时那句原话后端没存，刷新以后说不出是哪一种错，
+ * 照认不出的那一种说（`UNKNOWN_FAILURE_PREFIX`）。本次会话里的那一轮下一轮发出去以后也是这一句（那一轮的原话只挂在最后一轮上）。
+ */
+export const ROUND_FAILED_EARLIER: ChatFailure = {
+  kind: "other",
+  message: `${UNKNOWN_FAILURE_PREFIX}半路出错了，当时的原话没有留下来。`,
+  remedy: UNKNOWN_FAILURE_REMEDY,
+  disablesChat: false,
+  detail: null,
+};
+
+/** 批准交接单那一轮读回来以后记着半路出错：库里没记它批的是哪一张，「重试」照普通的话发会白花一轮，所以不摆「重试」，说去哪里重来。 */
+export const APPROVAL_FAILED_EARLIER: ChatFailure = {
+  ...ROUND_FAILED_EARLIER,
+  remedy: "要接着写，在交接单上再点一次「开始撰写」。",
+};
+
+/** 批准交接单那一轮作者那句话的样子（`approveHandoffText`）：读回来的轮次只认得出这一句。 */
+const APPROVAL_QUESTION = /^批准交接单（第 \d+ 版），开始写$/;
+
+/** 没说完、又不是最后一轮那句失败挂着的那一轮（读回来的，或者本次会话里下一轮已经发出去了）气泡底下那一块说什么。 */
+function failedEarlier(round: Pick<Round, "question">): ChatFailure {
+  return APPROVAL_QUESTION.test(round.question) ? APPROVAL_FAILED_EARLIER : ROUND_FAILED_EARLIER;
+}
+
+/**
+ * 读回来那一轮「重试」照什么发（EXP-BATCH3 单 13 · U6）：库里记着的那几格能补的都补上——引用的是卡（只有「继续抽卡」那一路带卡，`quote.ts`）就是基于那一条
+ * 继续抽卡（`derivedFromItemId`），引用的是方向块就照那一个方向（选的是「其他」时 `choice` 是 `null`），自动模式那一步照旧带 `auto`。批准交接单那一轮补不回
+ * 「批的是哪一张」（`approveHandoff` 后端没记）：`null`，不摆「重试」（`APPROVAL_FAILED_EARLIER`）。
+ */
+export function storedRetry(round: Pick<Round, "question" | "quote" | "auto">): SendForwarded | null {
+  if (APPROVAL_QUESTION.test(round.question)) return null;
+  const quote = round.quote ?? null;
+  const target: QuoteTarget | null = quote === null ? null : { kind: quote.kind, targetId: quote.targetId, label: quote.label };
+  return {
+    quote: target,
+    derivedFromItemId: quote?.kind === "card" ? quote.targetId : null,
+    direction: quote?.kind === "direction" ? (quote.choice === null ? { kind: "custom" } : { kind: "offered", id: quote.choice }) : null,
+    auto: round.auto ?? null,
+  };
+}
+
 export function CollabThread(props: CollabThreadProps) {
   if (props.focus === null) {
     return (
@@ -588,6 +653,7 @@ function PinnedThread({
   pendingAsk = null,
   onPendingAskSent,
   onPendingAskDone,
+  onPendingAskRetry,
   onShowVersion,
   onCollabActivity,
   onAiDecision,
@@ -630,6 +696,8 @@ function PinnedThread({
   const askInFlight = useRef<{ id: number; started: boolean } | null>(null);
   const onPendingAskDoneRef = useRef(onPendingAskDone);
   onPendingAskDoneRef.current = onPendingAskDone;
+  const onPendingAskRetryRef = useRef(onPendingAskRetry);
+  onPendingAskRetryRef.current = onPendingAskRetry;
   /**
    * 这一轮开着没有、runtime 报过「在跑」没有、发出去那一刻对话里已经有几条（见 `onRoundEnd`）。`send` 发出去那一下开；停下、失败那一下关，
    * 报一次。
@@ -663,19 +731,44 @@ function PinnedThread({
    * 那几条读完再跳回去的名单（`session.tsx` 的 `roundArrivalsRef`）是空的。jsdom 整链复现过：流一拍到底，结束先到、三条后到，停在 3/3。
    */
   const [roundEnds, setRoundEnds] = useState(0);
+  /**
+   * 有一轮还在回答（EXP-BATCH3 单 13 · U1，`roundRunning.ts`）：发出去那一下（`roundInFlight`）到这一轮收尾、或者 runtime 报着「在跑」，说给
+   * 散在别处的那几颗「再发一轮」的按钮听（它们照它灰掉），`send` 自己也照它拒。`answeringOwner` 是这一格在那份小仓里的记号，卸掉那一下划掉。
+   */
+  const answeringOwner = useRef({});
+  const runtimeRunning = useRef(false);
+  const syncAnswering = useCallback(() => {
+    markRoundRunning(answeringOwner.current, roundInFlight.current !== null || runtimeRunning.current);
+  }, []);
   const endRound = useCallback(() => {
     if (roundInFlight.current === null) return;
     roundInFlight.current = null;
+    syncAnswering();
     setRoundEnds((count) => count + 1);
-  }, []);
+  }, [syncAnswering]);
   /**
    * 失败的同步那一份。一轮停下的那一下（下面 `read`）要当场知道这一轮失败没有；state 那一份要等下一次渲染才看得见。
    * **所有写都走下面这个 `setFailure`**，两份不许分家。
    */
   const failureRef = useRef<ChatFailure | null>(null);
+  /**
+   * 第 n 次发送那一轮半路出错时那一句（EXP-BATCH3 单 13 · U5），没出错是 `null`，同 `sentStopped` 按位置配回——下一轮发出去以后（最后一轮挂着的那句失败
+   * 收掉了）这一轮照样带着它自己那一句（`Round.failed`、气泡底下「无响应」那一块）。~~只有最后一轮挂着那一句，下一轮一发就没了~~：截断的半句看着像说完了。
+   * 库里读回来的轮次用服务端记下的 `ended: "failed"`（原话没存，`ROUND_FAILED_EARLIER`）。
+   */
+  const sentFailures = useRef<(ChatFailure | null)[]>([]);
+  /** `sentFailures` 改了要重算这一份轮次（同 `contextRevision`，那一格在下面）。 */
+  const [failedRevision, setFailedRevision] = useState(0);
   const setFailure = useCallback((next: SetStateAction<ChatFailure | null>) => {
     failureRef.current = typeof next === "function" ? next(failureRef.current) : next;
     setFailureState(failureRef.current);
+    // 这一轮（最后一次发送那一轮）没说完：那一句记在它那个位置上（先到的算，同上）。停用这一格的那种（没配模型……）不挂在哪一轮上，不记。
+    const at = sentFailures.current.length - 1;
+    const sentence = failureRef.current;
+    if (sentence !== null && sentence.disablesChat === false && at >= 0 && sentFailures.current[at] === null) {
+      sentFailures.current = sentFailures.current.map((one, index) => (index === at ? sentence : one));
+      setFailedRevision((value) => value + 1);
+    }
     /*
       这一轮失败了：也是结束（请求一上来就回 500 时 runtime 根本不进「在跑」，等「停了」等不到）。**今天这一道是冗余的第二道**：失败的
       那一轮 runtime 照样挂一条 assistant 的回复（「无响应」那一轮），`read` 里「停着 + `answeredAfter`」先认出来了——单拿掉这一句全绿，
@@ -713,8 +806,11 @@ function PinnedThread({
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
+    const owner = answeringOwner.current;
     return () => {
       alive.current = false;
+      // 这一格卸了：手上那一轮（要是还在）不归它管了，那几颗按钮不再照它灰。
+      markRoundRunning(owner, false);
       // 那一轮还没停这一格就卸了（换了一条对话）：结局报不出来了，照「没成」报，别让等它的人一直等。
       const flight = askInFlight.current;
       askInFlight.current = null;
@@ -904,6 +1000,8 @@ function PinnedThread({
       const state = runtime.thread.getState();
       setMessages(state.messages);
       setRunning(state.isRunning);
+      runtimeRunning.current = state.isRunning;
+      syncAnswering();
       /*
         AI 照作者的话要采纳的那几条（`decide_proposals`，作者 10-11）：参数到齐、后端正在等（还没有结果），当场交上去——不等这一次渲染：
         后端那一头有 30 秒的限，前端越早动手越好。认法见 `waitingAdoptions`；同一次调用只交一次。
@@ -952,7 +1050,7 @@ function PinnedThread({
     };
     read();
     return runtime.thread.subscribe(read);
-  }, [runtime]);
+  }, [runtime, syncAnswering]);
 
   /** 第 n 次发送送出的清单原文，按发送顺序——`buildRounds` 按位置配回每一轮。 */
   const sentContexts = useRef<string[]>([]);
@@ -971,6 +1069,10 @@ function PinnedThread({
   const sentStopped = useRef<boolean[]>([]);
   /** 第 n 次发送那一轮是不是自动模式替作者发的（作者 10-21），同上按位置配回——「AI 自动」气泡。库里读回来的轮次用服务端记下的 `auto`。 */
   const sentAuto = useRef<(RoundAuto | null)[]>([]);
+  /** 第 n 次发送带出去的那几格（`send` 的第二格），同上按位置配回——「重试」照它原样重发（EXP-BATCH3 单 13 · U6）。库里读回来的轮次没有这一份。 */
+  const sentForwarded = useRef<SendForwarded[]>([]);
+  /** 上一次 `send` 交回 `false` 是为什么：拟好的那句话落回框里时，报给等它的人的那一句照它说。 */
+  const sendRefusal = useRef<"waiting" | "unsaved" | "answering" | null>(null);
   /** 接续那个框正悬着。发送键按不下去——回车按两下不许开出两个框。 */
   const [deciding, setDeciding] = useState(false);
   /** 同一件事的同步那一份：两下落在同一拍里时 state 还没来得及变，靠它挡住第二下（同 `waitingRef`）。 */
@@ -996,19 +1098,20 @@ function PinnedThread({
    * 框里（`Composer` 发出去了才清框），框上面挂一句为什么、旁边一颗「重试保存」。
    */
   const send = useCallback(
-    (
-      text: string,
-      forwarded: {
-        derivedFromItemId?: string | null;
-        direction?: DirectionPick | null;
-        quote?: QuoteTarget | null;
-        /** 自动模式替作者发的这一轮（`forwardedProps.auto`）。不给 = 作者自己发的。 */
-        auto?: RoundAuto | null;
-        /** 批准交接单那一轮（`forwardedProps.approveHandoff`，作者 10-26 再改）。不给 = 不是批准。 */
-        approveHandoff?: { readonly id: string; readonly version: number } | null;
-      } = {},
-    ): boolean | Promise<boolean> => {
-      if (waitingRef.current) return false;
+    (text: string, forwarded: SendForwarded = {}): boolean | Promise<boolean> => {
+      if (waitingRef.current) {
+        sendRefusal.current = "waiting";
+        return false;
+      }
+      /*
+        有一轮还在回答：不发（EXP-BATCH3 单 13 · U1）。**兜底，不靠按钮**：那几颗「再发一轮」的按钮回答中照 `roundRunning.ts` 灰掉，可拟好的那句话
+        （`pendingAsk`）、别的入口（`askAgainAt`）不经过它们。~~只看 `waitingRef`~~：回答中再发一轮，runtime 照开第二个 run——两轮并行、停止只停
+        新的那一个、老的那一轮停不了。全自动模式替作者发的那一步排在上一轮收尾之后（`afterAutoRound`），不撞这一道。
+      */
+      if (roundInFlight.current !== null || runtime.thread.getState().isRunning) {
+        sendRefusal.current = "answering";
+        return false;
+      }
       const deliver = () => {
         setBlocked(false);
         /*
@@ -1041,10 +1144,14 @@ function PinnedThread({
         sentStopped.current = [...sentStopped.current, false];
         sentAuto.current = [...sentAuto.current, auto];
         sentRunIds.current = [...sentRunIds.current, null];
+        // 这一次带出去的那几格原样记下（EXP-BATCH3 单 13 · U6）：这一轮没说完、作者点「重试」时照它重发。
+        sentForwarded.current = [...sentForwarded.current, forwarded];
+        sentFailures.current = [...sentFailures.current, null];
         setContextRevision((value) => value + 1);
         setFailure(null);
         // 「这一轮开着」记在发出去之前：发出去那一下 runtime 就会报「开跑了」，晚记一步就漏看（同 `askInFlight`）。
         roundInFlight.current = { started: false, from: runtime.thread.getState().messages.length };
+        syncAnswering();
         runtime.thread.append(text);
         return true;
       };
@@ -1062,13 +1169,14 @@ function PinnedThread({
           if (!alive.current) return false;
           setWaiting(false);
           if (!landed) {
+            sendRefusal.current = "unsaved";
             setBlocked(true);
             return false;
           }
           return deliver();
         });
     },
-    [onFlushWrites, runtime],
+    [onFlushWrites, runtime, setFailure, syncAnswering],
   );
 
   /**
@@ -1158,15 +1266,16 @@ function PinnedThread({
         derivedFromItemId: ask.derivedFromItemId,
         direction: ask.direction,
         quote: ask.quote,
+        askId: ask.id,
       });
       onPendingAskSent?.();
-      // 没发出去（写入没存上，或者正卡在上一次的等待里）：这句话落回输入框，不许丢。上层那一份已经
+      // 没发出去（写入没存上、正卡在上一次的等待里、有一轮还在回答）：这句话落回输入框，不许丢。上层那一份已经
       // 清掉了（上一行），框就是它唯一还在的地方。框里本来有字就接在后面，不盖掉作者自己打的。
       void Promise.resolve(result).then((sent) => {
         if (sent) return;
         // 没发出去：这一号不会有一轮了，照「没成」报。
         if (askInFlight.current?.id === ask.id) askInFlight.current = null;
-        reportAsk(ask.id, { ok: false, why: "没发出去：正文的改动还没存上" });
+        reportAsk(ask.id, { ok: false, why: sendRefusal.current === "answering" ? ASK_WHILE_ANSWERING : "没发出去：正文的改动还没存上" });
         if (!alive.current) return;
         setDraft((current) => (current.trim() === "" ? ask.text : `${current}\n${ask.text}`));
       });
@@ -1186,9 +1295,18 @@ function PinnedThread({
         sentStopped.current,
         sentMeta,
         sentAuto.current,
+        sentFailures.current.map((one) => one !== null),
       ),
-    // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来（按停止那一下也加一，见 `stop`）。
-    [messages, contextRevision, sentMeta],
+    // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来（按停止那一下也加一，见 `stop`；没说完那一下见 `setFailure`）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 那几份 ref 靠这两个计数重算
+    [messages, contextRevision, sentMeta, failedRevision],
+  );
+  /** 本次会话里出过错的那几轮各自那一句（按屏幕上的 id，`sentFailures` 按位置配回）：不是最后一轮了也照它说。 */
+  const liveFailures = new Map(
+    liveRounds.flatMap((round, index) => {
+      const failed = sentFailures.current[index] ?? null;
+      return failed === null ? [] : [[round.id, failed] as const];
+    }),
   );
   const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
   /**
@@ -1380,6 +1498,39 @@ function PinnedThread({
    * 按顺序各记一笔、上一次的失败清掉——少了哪一件，理由同 `pendingAsk` 那一段。新起一轮，失败那一轮原样留着。
    */
   const roundFailure = failure !== null && failure.disablesChat === false ? failure : null;
+  /**
+   * 最后一轮没说完时那颗「重试」照什么发（EXP-BATCH3 单 13 · U6）。~~`send(round.question)`，只重发那句话~~：原来那一次的 `derivedFromItemId` / `quote` /
+   * `direction` / `approveHandoff` / `auto` 都丢了——失败的「继续抽卡」重试后不进卡组、卡组一直「没抽出来」，失败的「开始撰写」重试当普通聊天发、花一轮钱什么也不写。
+   *
+   * - 本次会话里这一轮（最后一次发送）：照发送那一刻记下的那几格原样重发（`sentForwarded`）。它是拟好的那句话（`askId`）的话同一号重发，卡组那一页先回到
+   *   「正在生成」（`onPendingAskRetry`），结局照旧报回去。
+   * - 读回来的那一轮（`ended: "failed"`，U5）：库里记着的那几格能补的补上（`storedRetry`）；批准交接单那一轮补不回，不摆。
+   */
+  const retryOf = (round: Round): (() => void) | undefined => {
+    if (round.source === "live") {
+      if (roundFailure === null) return undefined;
+      return () => {
+        const at = sentForwarded.current.length - 1;
+        const again: SendForwarded = at >= 0 ? sentForwarded.current[at] : {};
+        const askId = again.askId;
+        if (askId !== undefined) {
+          askInFlight.current = { id: askId, started: false };
+          onPendingAskRetryRef.current?.(askId);
+        }
+        void Promise.resolve(send(round.question, again)).then((sent) => {
+          if (sent || askId === undefined) return;
+          if (askInFlight.current?.id === askId) askInFlight.current = null;
+          reportAsk(askId, { ok: false, why: sendRefusal.current === "answering" ? ASK_WHILE_ANSWERING : "没发出去：正文的改动还没存上" });
+        });
+      };
+    }
+    if (round.failed !== true) return undefined;
+    const again = storedRetry(round);
+    if (again === null) return undefined;
+    return () => {
+      void send(round.question, again);
+    };
+  };
 
   /*
    * 快速跳转导航条（B4，design §5；D17–D19、D25、D26）。只在对话那一片摊着、历史没开、至少两轮时挂（D18）：「协作」
@@ -2149,7 +2300,7 @@ function PinnedThread({
                     renderProposedItem={renderProposedItem}
                     proposalGrouping={proposalGrouping}
                     onPickDirection={onPickDirection}
-                    failure={last ? roundFailure : null}
+                    failure={last && roundFailure !== null ? roundFailure : round.failed === true ? (liveFailures.get(round.id) ?? failedEarlier(round)) : null}
                     processRequest={processRequest?.index === index ? processRequest.token : null}
                     onCardOrder={onCardOrder}
                     onDelete={() => void askDeleteRound(round)}
@@ -2162,13 +2313,7 @@ function PinnedThread({
                     revealRequest={quoteReveal !== null && quoteReveal.roundId === round.id ? quoteReveal : null}
                     auto={round.auto == null ? null : { step: round.auto.step, line: autoLineOf(round.auto) }}
                     renderHandoff={renderHandoff}
-                    onRetry={
-                      last && roundFailure !== null
-                        ? () => {
-                            void send(round.question);
-                          }
-                        : undefined
-                    }
+                    onRetry={last ? retryOf(round) : undefined}
                   />
                   </Fragment>
                 );
