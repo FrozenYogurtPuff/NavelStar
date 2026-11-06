@@ -304,6 +304,21 @@ describe("卡片写入 · 失败是怎么命名的", () => {
     expect(result).toMatchObject({ ok: false, failure: { kind: "unreachable" } });
   });
 
+  // EXP-BATCH2 单 4 · L4：后端说「忙」（拿不到库的写锁）要说忙；~~502–504 一律「连不上」~~。反代那一句、什么都没答的 502 / 504 照旧是连不上。
+  it("keeps the backend's 503 write_busy as busy, not unreachable; 502 / 504 and the proxy's 503 stay unreachable", async () => {
+    capture(503, { error: "write_busy", detail: "package is busy; retry the request" });
+    expect(await patchConcept("k1", { title: "x" })).toEqual({
+      ok: false,
+      failure: { kind: "write_busy", detail: "package is busy; retry the request" },
+    });
+    for (const status of [502, 504]) {
+      capture(status, {});
+      expect(await patchConcept("k1", { title: "x" }), String(status)).toMatchObject({ ok: false, failure: { kind: "unreachable" } });
+      capture(status, { error: "bad_gateway" });
+      expect(await patchConcept("k1", { title: "x" }), `${status} with a slug`).toMatchObject({ ok: false, failure: { kind: "unreachable" } });
+    }
+  });
+
   it("calls a thrown fetch unreachable too, with the reason attached", async () => {
     vi.stubGlobal(
       "fetch",

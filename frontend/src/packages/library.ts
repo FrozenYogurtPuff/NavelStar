@@ -499,8 +499,22 @@ export const EXIT_BLOCKED =
 export const SWITCH_SAVING = "正在保存…保存好就切过去。";
 
 /** 切到另一部时保存失败：停下，留在这本书里（作者 2026-09-12：「存失败就停下、留在这本书里」）。 */
-export const SWITCH_BLOCKED =
-  "没有切换：有改动没保存成功。先把它保存好再切——现在切过去，那一笔磁盘上没有，屏幕上也不再剩下。";
+/**
+ * 有改动没保存成功、被拦下时那一句（EXP-BATCH4 B8，作者 11-03「先拦住」，和切换书一样）：切换、导入、整书还原、两种导出说的是同一句话——这一个模板，
+ * 只换做的是什么、现在做了会怎样。~~导入 / 还原 / 导出不拦~~：导入、还原以后屏幕和写入链换成新的那一份，那几笔没存上的字跟着没了、「导入前」「还原前」那一份
+ * 里也没有它们；导出照样报成功、少了它们。
+ */
+export type LeaveVerb = "切换" | "导入" | "还原" | "导出";
+const LEAVE_BLOCKED: Record<LeaveVerb, { again: string; now: string }> = {
+  切换: { again: "切", now: "现在切过去，那一笔磁盘上没有，屏幕上也不再剩下" },
+  导入: { again: "导入", now: "现在导入，那一笔会被盖掉，「导入前」那一份里也没有它" },
+  还原: { again: "还原", now: "现在还原，那一笔会被盖掉，「还原前」那一份里也没有它" },
+  导出: { again: "导出", now: "现在导出，导出的文件里没有那一笔" },
+};
+export const blockedBefore = (verb: LeaveVerb): string =>
+  `没有${verb}：有改动没保存成功。先把它保存好再${LEAVE_BLOCKED[verb].again}——${LEAVE_BLOCKED[verb].now}。`;
+
+export const SWITCH_BLOCKED = blockedBefore("切换");
 
 /**
  * 那颗重试上的字。失败横条上那一颗（`VariantA` 的 `WriteErrorNotice`）和被拦下时那两句里的那一颗
@@ -570,6 +584,21 @@ export function leaveGate({
   if (saveStatus === "saving") return "wait";
   if (saveStatus === "error" && (retryable || waited)) return "stop";
   return "go";
+}
+
+/**
+ * 导入、整书还原、两种导出按下去那一刻（EXP-BATCH4 B8）：同切换那一道——把等着的推出去、等它们落定（`settleWrites`），再问同一个 `leaveGate`。`"stop"`
+ * 就不做、照 `blockedBefore` 说为什么（带「重试保存」）；`"go"` 照做。落定之前有一笔是失败收场的，这一次就是「等过、途中失败」，一律停。
+ */
+export async function settleBeforeLeaving(hands: {
+  flushAllWrites: () => void;
+  settleWrites: () => Promise<boolean> | null;
+  retryable: () => boolean;
+}): Promise<LeaveGate> {
+  hands.flushAllWrites();
+  const settling = hands.settleWrites();
+  const settled = settling === null ? null : await settling;
+  return leaveGate({ saveStatus: settled === false ? "error" : "saved", retryable: hands.retryable(), waited: settling !== null });
 }
 
 /** 主页上打开一部失败时说什么。理由那半句和切换失败是同一套（`switchReason`）。 */

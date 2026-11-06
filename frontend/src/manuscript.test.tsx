@@ -778,7 +778,8 @@ describe("节拍 · 结构性变更", () => {
    * 的那份劳动」才配 `"keep"`，而一个改到一半的标题不是。没有这一条，给
    * `renameBeat` 错标一个 `failureMode: "keep"` 也全绿。
    */
-  it("改名没成就把名字改回来", async () => {
+  // EXP-BATCH2 单 4 · M2（作者 11-03 定 D-3）：节拍名是作者打的字，存不上留在屏幕上、等重试（~~改名没成就把名字改回来~~）。
+  it("改名没成：名字留在屏幕上，横条说字还在、没存进去", async () => {
     const calls = stubPackage((call) =>
       call.method === "PATCH" && call.url.endsWith("/beats/b5")
         ? json(404, { error: "not_found", detail: "no such beat" })
@@ -790,9 +791,11 @@ describe("节拍 · 结构性变更", () => {
     expect(beatsOf(session)[1].title).toBe("改不进去的名字");
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    await waitFor(() => expect(beatsOf(session)[1].title).toBe(before));
-    expect(session().writeError).toContain("已经还原");
-    expect(session().writeError).toContain("no such beat");
+    await waitFor(() => expect(session().writeError).toContain("no such beat"));
+    expect(beatsOf(session)[1].title).toBe("改不进去的名字");
+    expect(beatsOf(session)[1].title).not.toBe(before);
+    expect(session().writeError).toContain("你写的字还在");
+    expect(session().writeError).not.toContain("已经还原");
   });
 
   it("换色没成就换回来", async () => {

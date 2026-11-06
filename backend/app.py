@@ -2009,33 +2009,27 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             if body.apiKey is None and not same_base and not keyless:
                 return {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
             request_key = None if keyless else (body.apiKey if body.apiKey is not None else saved_key)
-            from .settings import list_anthropic_models, profile_protocol
+            from .settings import MODEL_LIST_NOT_A_LIST, list_anthropic_models, profile_protocol
             protocol = body.protocol or profile_protocol(saved_provider)
             if protocol == "anthropic":
                 # Anthropic 协议：`GET {根}/v1/models`，带 `x-api-key`（无需 key 的不带）和 `anthropic-version`。
                 try:
                     models = await list_anthropic_models(body.baseUrl, request_key if isinstance(request_key, str) else None)
                 except TypeError:
-                    return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
+                    return {"models": [], "error": "model_list_failed", "reason": MODEL_LIST_NOT_A_LIST}
             else:
                 client = AsyncOpenAI(base_url=body.baseUrl, api_key=safe_api_key(request_key), timeout=10.0, max_retries=0)
                 result = await client.models.list()
                 if not isinstance(result.data, list):
-                    return {"models": [], "error": "model_list_failed", "reason": "服务商返回的不是模型列表"}
+                    return {"models": [], "error": "model_list_failed", "reason": MODEL_LIST_NOT_A_LIST}
                 models = [item.id for item in result.data]
             from .settings import save_available_models
             save_available_models(models, body.baseUrl, body.profileId)
             return {"models": models}
         except Exception as exc:  # noqa: BLE001 - provider SDK errors vary by transport
-            text = str(exc)
-            lowered = text.lower()
-            if "401" in text or "unauthorized" in lowered:
-                reason = "服务商拒绝了请求（401）"
-            elif "timeout" in lowered or "timed out" in lowered:
-                reason = "连接服务商超时"
-            else:
-                reason = "无法连接服务商，请检查域名和 Base URL"
-            return {"models": [], "error": "model_list_failed", "reason": reason}
+            # 按状态码说（单子 order-be-request-shape I7，`settings.model_list_failure_reason`）；~~除了 401 和超时一律「无法连接」~~。
+            from .settings import model_list_failure_reason
+            return {"models": [], "error": "model_list_failed", "reason": model_list_failure_reason(exc)}
 
     @app.put("/settings/agent", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_agent_settings(body: AgentSettingsBody, package: str | None = None) -> dict[str, Any]:

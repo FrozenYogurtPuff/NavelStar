@@ -27,6 +27,7 @@ from .locks import LockState
 from .organizer import MAX_ATTEMPTS, ChapterText, chapter_text, error_sentence, state_of
 from .settings import ModelUnavailableError, organizer_selection
 from .storage import PackageError, load_chapter_summaries
+from .story_position import StoryCut
 
 STALE_PREFIX = "（这一章改过了，摘要是改之前的）"
 NO_SUMMARY = "这一章还没有摘要"
@@ -205,14 +206,30 @@ def book_map_view(work: Mapping[str, Any], package: str) -> dict[str, Any]:
     return result
 
 
-def open_threads_view(work: Mapping[str, Any], package: str, up_to_chapter: int | None, recent_resolved: int | None) -> dict[str, Any]:
-    """`read_open_threads` 的回包（`open_threads.open_threads`）。"""
+def open_threads_view(work: Mapping[str, Any], package: str, up_to_chapter: int | None, recent_resolved: int | None,
+                      cut: StoryCut | None = None) -> dict[str, Any]:
+    """`read_open_threads` 的回包（`open_threads.open_threads`）。
+
+    `cut`（此刻，`story_position.StoryCut`；单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I4）：没填 `up_to_chapter` 时按此刻截——账按书序一章一章累，
+    截到从第一章起、一路都不在此刻之后的那一章（`StoryCut.prefix`，一章都没有就是 0、一件都不算），~~不填就到账记到的那一章~~：当前章之后才埋的线
+    被报成「埋下了、还没回收」。填了章号照填的读；埋在此刻之后的那几件标 `status: after_now`。"""
     bad = [name for name, value, least in (("up_to_chapter", up_to_chapter, 1), ("recent_resolved", recent_resolved, 0))
            if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < least)]
     if bad:
         return {"error": "invalid_target", "message": "up_to_chapter 要填 1 起的章号（书序第几章），recent_resolved 要填 0 或更大的数"}
     ledger = open_threads.read_state(package, _book(work), organizer_store.read_digests(package), MAX_ATTEMPTS)
-    result = open_threads.open_threads(ledger, up_to_chapter, recent_resolved or 0)
+    reach = None if up_to_chapter is not None or cut is None else cut.prefix(str(chapter.get("id")) for chapter in work.get("chapters", []))
+    result = open_threads.open_threads(ledger, up_to_chapter if reach is None else reach, recent_resolved or 0)
+    if reach is not None:
+        result["position_note"] = (f"没填章号，按此刻算到第 {reach} 章为止（从第一章起、一路都不在此刻之后的那几章）：此刻之后才埋的事不算在里面。"
+                                   if reach else "没填章号，按此刻算：此刻之前还没有章，一件都不算。")
+        if "as_of_note" in result:
+            result["as_of_note"] = str(result["as_of_note"]).replace("你要的是", "按此刻该", 1)
+    if cut is not None:
+        for item in [*result.get("open", []), *result.get("recently_resolved", [])]:
+            opened = item.get("opened") or {}
+            if opened.get("chapter_id") is not None and not cut.allows(str(opened["chapter_id"])):
+                item["status"] = "after_now"
     if not index_model_usable():
         result["index_note"] = NO_INDEX_MODEL_LEDGER_NOTE
     return result

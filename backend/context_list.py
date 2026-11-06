@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from bisect import bisect_right
+from collections.abc import Collection, Mapping
 from typing import Any, cast
 
 from .field_templates import summary_line
@@ -93,54 +94,135 @@ def _ancestors(work: Work, node: Mapping[str, Any]) -> list[Item]:
         if not n:break
         out.append(n); seen.add(parent); parent=n.get('parentId')
     return out
-def _story_direct(work: Work, p: Mapping[str, Any]) -> str | None:
-    refs=[(n,r,'beat' if r['from'].get('beatId') or r['to'].get('beatId') else 'chapter') for n in _items(work,'nodes') for r in n.get('textRefs',[]) if _span_covers(work,r,p)]
-    for precision in ('beat','chapter'):
-        ids={r.get('timePointId') for n,r,q in refs if q==precision and r.get('timePointId')}
-        if len(ids)==1:
-            value = next(iter(ids))
+def _ref_precision(r: Mapping[str, Any]) -> str:
+    return 'beat' if r['from'].get('beatId') or r['to'].get('beatId') else 'chapter'
+
+
+class StoryTimes:
+    """「此刻」那一套故事时间的推法（计划引用 → 章标注 → 继承 → 顺延；前端 `model.ts` 的 `currentStoryTime` 同一套），一本书只量一遍：叙事先后、
+    每条引用盖住的那一段、每一处直接推出来的时间、顺延到每一处的时间各算一次。`_current_story_time` / `_story_direct` 就是它的 `at` / `direct`，
+    判法一条没改；读工具要每一章的故事时间（单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I1）也照它（`chapter_story_times`），不另写一份。
+    ~~每推一处都把叙事先后、全书的引用重算一遍~~：50 章、100 条引用的书逐章推一遍要二十多秒。"""
+
+    def __init__(self, work: Work) -> None:
+        self.work = work
+        self.index, self.spans, _ = _narrative(work)
+        self.chapters: dict[Any, Item] = {}
+        for chapter in _items(work, 'chapters'):
+            self.chapters.setdefault(chapter['id'], chapter)
+        self.nodes: dict[Any, Item] = {}
+        for node in _items(work, 'nodes'):
+            self.nodes.setdefault(node.get('id'), node)
+        # 每条引用和它盖住的那一段（叙事先后里的两头）；两头有一头对不上的哪儿都不盖（同 `_span_covers`）。两头不是 `from` / `to` 的（老形状、手搭的
+        # 夹具）也哪儿都不盖：~~按 `r['from']` 取~~，读计划节点、读章现在也推时间，一条认不出的引用不该让整次读崩掉。
+        self.refs: list[tuple[Item, Item, str, int, int]] = []
+        for n in _items(work, 'nodes'):
+            for r in n.get('textRefs', []):
+                if not isinstance(r.get('from'), Mapping) or not isinstance(r.get('to'), Mapping):
+                    continue
+                a, b = self._endpoint(r['from']), self._endpoint(r['to'])
+                if a is not None and b is not None:
+                    self.refs.append((n, r, _ref_precision(r), min(a[0], b[0]), max(a[1], b[1])))
+        self._carried: tuple[list[int], list[str | None]] | None = None
+
+    def _endpoint(self, x: Mapping[str, Any]) -> tuple[int, int] | None:
+        if x.get('beatId'):
+            z = self.index.get(f"{x['chapterId']}:{x['beatId']}")
+            return None if z is None else (z, z)
+        chapter_id = x.get('chapterId')
+        return self.spans.get(chapter_id) if isinstance(chapter_id, str) else None
+
+    def slot(self, p: Mapping[str, Any]) -> int:
+        return self.index.get(f"{p['chapterId']}:{p['beatId']}" if p.get('beatId') else p['chapterId'], -1)
+
+    def _covering(self, p: Mapping[str, Any]) -> list[tuple[Item, Item, str]]:
+        at = self.slot(p)
+        return [(n, r, q) for n, r, q, lo, hi in self.refs if lo <= at <= hi]
+
+    def _ancestors(self, node: Mapping[str, Any]) -> list[Item]:
+        out = []; seen = {node.get('id')}; parent = node.get('parentId')
+        while parent and parent not in seen:
+            n = self.nodes.get(parent)
+            if not n: break
+            out.append(n); seen.add(parent); parent = n.get('parentId')
+        return out
+
+    def direct(self, p: Mapping[str, Any]) -> str | None:
+        refs = self._covering(p)
+        for precision in ('beat', 'chapter'):
+            ids = {r.get('timePointId') for n, r, q in refs if q == precision and r.get('timePointId')}
+            if len(ids) == 1:
+                value = next(iter(ids))
+                return value if isinstance(value, str) else None
+            if len(ids) > 1: return None
+        c = self.chapters.get(p['chapterId'])
+        if c and isinstance(c.get('timePointId'), str): return str(c['timePointId'])
+        owners = {a.get('timePointId') for n, r, q in refs for a in ([n] if n.get('timePointId') else self._ancestors(n)) if a.get('timePointId')}
+        if len(owners) == 1:
+            value = next(iter(owners))
             return value if isinstance(value, str) else None
-        if len(ids)>1:return None
-    c=next((c for c in _items(work,'chapters') if c['id']==p['chapterId']),None)
-    if c and isinstance(c.get('timePointId'), str):return str(c['timePointId'])
-    owners={a.get('timePointId') for n,r,q in refs for a in ([n] if n.get('timePointId') else _ancestors(work,n) ) if a.get('timePointId')}
-    if len(owners) == 1:
-        value = next(iter(owners))
-        return value if isinstance(value, str) else None
-    return None
+        return None
+
+    def carried(self, slot: int) -> str | None:
+        """顺延：叙事先后里到 `slot`（含）为止，最后一处直接推得出来的时间。整本书顺一遍、记下每一处顺延到的，之后只查。"""
+        if self._carried is None:
+            chapters = _items(self.work, 'chapters')
+            points = [{'chapterId': c['id'], 'beatId': None} for c in chapters] + [
+                {'chapterId': c['id'], 'beatId': b['id']} for c in chapters for b in c.get('beats', [])]
+            slots: list[int] = []; values: list[str | None] = []; carried = None
+            for point in sorted(points, key=self.slot):
+                t = self.direct(point)
+                if t is not None: carried = t
+                slots.append(self.slot(point)); values.append(carried)
+            self._carried = (slots, values)
+        slots, values = self._carried
+        last = bisect_right(slots, slot)
+        return values[last - 1] if last else None
+
+    def at(self, p: Mapping[str, Any]) -> dict[str, Any]:
+        refs = self._covering(p)
+        conflicts: list[dict[str, Any]] = []
+        beat_marked = [(n, r) for n, r, q in refs if q == 'beat' and r.get('timePointId')]
+        beat_ids = {r['timePointId'] for n, r in beat_marked}
+        if len(beat_ids) == 1 and not conflicts:
+            return {'id': next(iter(beat_ids)), 'sourceNodeId': beat_marked[0][0]['id'], 'conflicts': []}
+        if len(beat_ids) > 1:
+            conflicts += [{'timePointId': r['timePointId'], 'nodeId': n['id'], 'refId': r['id']} for n, r in beat_marked]
+        c = self.chapters.get(p['chapterId'])
+        chapter_marked = [(n, r) for n, r, q in refs if q == 'chapter' and r.get('timePointId')]
+        chapter_ids = {r['timePointId'] for n, r in chapter_marked}
+        if not conflicts and len(chapter_ids) == 1:
+            return {'id': next(iter(chapter_ids)), 'sourceNodeId': chapter_marked[0][0]['id'], 'conflicts': []}
+        if len(chapter_ids) > 1:
+            conflicts += [{'timePointId': r['timePointId'], 'nodeId': n['id'], 'refId': r['id']} for n, r in chapter_marked]
+        if not conflicts and c and c.get('timePointId'):
+            return {'id': c['timePointId'], 'conflicts': []}
+        owners = []
+        for n, r, q in refs:
+            o = n if n.get('timePointId') else next((a for a in self._ancestors(n) if a.get('timePointId')), None)
+            if o: owners.append((o, r))
+        owner_ids = {o['timePointId'] for o, r in owners}
+        if not conflicts and len(owner_ids) == 1: return {'id': next(iter(owner_ids)), 'sourceNodeId': owners[0][0]['id'], 'conflicts': []}
+        if len(owner_ids) > 1:
+            existing = {(x['nodeId'], x['timePointId']) for x in conflicts}
+            conflicts += [{'timePointId': o['timePointId'], 'nodeId': o['id'], 'refId': r['id']} for o, r in owners if (o['id'], o['timePointId']) not in existing]
+        return {'id': self.carried(self.slot(p)), 'conflicts': conflicts}
+
+
+def _story_direct(work: Work, p: Mapping[str, Any]) -> str | None:
+    return StoryTimes(work).direct(p)
+
+
 def _current_story_time(work: Work, p: Mapping[str, Any]) -> dict[str, Any]:
-    refs=[(n,r,'beat' if r['from'].get('beatId') or r['to'].get('beatId') else 'chapter') for n in _items(work,'nodes') for r in n.get('textRefs',[]) if _span_covers(work,r,p)]
-    conflicts: list[dict[str, Any]] = []
-    beat_marked=[(n,r) for n,r,q in refs if q=='beat' and r.get('timePointId')]
-    beat_ids={r['timePointId'] for n,r in beat_marked}
-    if len(beat_ids)==1 and not conflicts:
-        return {'id':next(iter(beat_ids)),'sourceNodeId':beat_marked[0][0]['id'],'conflicts':[]}
-    if len(beat_ids)>1:
-        conflicts += [{'timePointId':r['timePointId'],'nodeId':n['id'],'refId':r['id']} for n,r in beat_marked]
-    c=next((c for c in _items(work,'chapters') if c['id']==p['chapterId']),None)
-    chapter_marked=[(n,r) for n,r,q in refs if q=='chapter' and r.get('timePointId')]
-    chapter_ids={r['timePointId'] for n,r in chapter_marked}
-    if not conflicts and len(chapter_ids)==1:
-        return {'id':next(iter(chapter_ids)),'sourceNodeId':chapter_marked[0][0]['id'],'conflicts':[]}
-    if len(chapter_ids)>1:
-        conflicts += [{'timePointId':r['timePointId'],'nodeId':n['id'],'refId':r['id']} for n,r in chapter_marked]
-    if not conflicts and c and c.get('timePointId'):
-        return {'id':c['timePointId'],'conflicts':[]}
-    owners=[]
-    for n,r,q in refs:
-        o=n if n.get('timePointId') else next((a for a in _ancestors(work,n) if a.get('timePointId')),None)
-        if o: owners.append((o,r))
-    owner_ids={o['timePointId'] for o,r in owners}
-    if not conflicts and len(owner_ids)==1:return {'id':next(iter(owner_ids)),'sourceNodeId':owners[0][0]['id'],'conflicts':[]}
-    if len(owner_ids)>1:
-        existing={(x['nodeId'],x['timePointId']) for x in conflicts}
-        conflicts += [{'timePointId':o['timePointId'],'nodeId':o['id'],'refId':r['id']} for o,r in owners if (o['id'],o['timePointId']) not in existing]
-    index,_,_=_narrative(work); slot=index.get(p['chapterId']+(':'+p['beatId'] if p.get('beatId') else ''),-1); carried=None
-    points=[{'chapterId':c['id'],'beatId':None} for c in _items(work,'chapters')]+[{'chapterId':c['id'],'beatId':b['id']} for c in _items(work,'chapters') for b in c.get('beats',[])]
-    for point in sorted((x for x in points if _nindex(work,x)<=slot),key=lambda x:_nindex(work,x)):
-        t=_story_direct(work,point)
-        if t is not None: carried=t
-    return {'id':carried,'conflicts':conflicts}
+    return StoryTimes(work).at(p)
+
+
+def chapter_story_times(work: Work) -> dict[str, str | None]:
+    """每一章（章那一级，不到节拍）的故事时间：同此刻那一套推法（`StoryTimes.at`），推不出来是 `None`。整本书量一遍。"""
+    times = StoryTimes(work)
+    return {str(chapter_id): times.at({'chapterId': chapter_id, 'beatId': None})['id'] for chapter_id in times.chapters}
+
+
 def _node_label(work: Work, n: Mapping[str, Any]) -> str:
     parts: list[str] = []
     cur: Mapping[str, Any] | None = n
@@ -288,3 +370,172 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
             moments=[max(prior,key=lambda x:_rank(work,x)) if prior else None,now_id]
         entries.append(_card_entry(work,card,kind,moments,now_id,'此刻正在改变' if len(moments)>1 else '此刻成立'))
     sections.append({'id':'setting','title':'关联设定与关系','hint':f'{len(entries)} 项','more':max(0,len(cards)-len(entries)),'entries':entries}); ms=sorted(_items(work,'materials'),key=lambda x:x.get('position',0)); ms.sort(key=lambda m:(-(_hits(corpus,m.get('title',''))+sum(_hits(corpus,p) for p in __import__('re').split(r'[、,，/／\s]+',m.get('useWhen','')) if len(p)>=2)),m.get('position',0))); ms=ms[:cap]; me=[{'id':f'material:{m["id"]}','section':'material','title':m['title'],'sendTitle':m['title'],'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':f'用于{m["useWhen"]}' if m.get('useWhen') else '','detail':{'kind':'material','materialId':m['id'],'useWhen':m.get('useWhen',''),'body':m.get('body','')}} for m in ms]; sections.append({'id':'material','title':'关联参考资料','hint':f'{len(me)} 项','more':max(0,len(_items(work,'materials'))-len(me)),'entries':me}); return {'now':{'id':now_id,'title':_time_title(work,now_id)},'focus':at,'sections':sections}
+
+
+# ---------------------------------------------------------------------------
+# 清单拼成送出去的那一串字（前端 `contextList.ts` 的 `renderContextList` / `renderEntry` / `joinBlocks` / `focusIds` 照搬；单子
+# order-be-request-shape，EXP-BATCH4 单 17 · I6）。前端那一份是作者面板上确认过、随这一轮发来的（`forwardedProps.contextText`）；这一份只给
+# 正文模型那一路用：交接单写的那一处不是作者点「开始撰写」时所在的那一章时，照写的那一处现算一份清单（`build_context_list`）再拼成字
+# （`writer.target_opening`）。抬头、条目的写法和前端一字不差，前端改了这里跟着改。
+# ---------------------------------------------------------------------------
+
+SEND_HEADINGS: dict[str, str] = {
+    'rule': '【写作守则 —— 全书通用，每一条都要照做】',
+    'selection': '【正在写的位置】',
+    'plan': '【这一段的安排 —— 是尚未写进正文的计划，不是已发生的正文】',
+    'text': '【正文】',
+    'setting': '【设定与关系】',
+    'material': '【参考资料】',
+    'note': '【笔记】',
+    'passage': '【选区邻近 —— 光标 / 选区所在那一段和前后几段的原文，按段给，接着往下写时要接得上】',
+    'beats': '【这一章的节拍进度 —— 写没写、写了多少】',
+    'cast': '【此刻在场的人 —— 按此刻这一刻算】',
+}
+NOT_YET_HEADING = '【以下尚未在正文中发生 —— 可以埋伏笔、可以让读者隐约察觉，但不得写成已经发生的事，也不得让角色知道】'
+ENDED_HEADING = '【以下已经不再成立 —— 是先前的样子，供对照，不要当作现状】'
+
+
+def _join_blocks(blocks: list[str]) -> str:
+    """两块里有一块不止一行就空一行，两条单行之间不空（前端 `joinBlocks`）。"""
+    text = ''
+    for index, block in enumerate(blocks):
+        if index == 0:
+            text = block
+            continue
+        gap = '\n\n' if '\n' in block or '\n' in blocks[index - 1] else '\n'
+        text = f'{text}{gap}{block}'
+    return text
+
+
+def _focus_ids(focus: Mapping[str, Any]) -> str:
+    return f"章 {focus.get('chapterId')}" if focus.get('beatId') is None else f"章 {focus.get('chapterId')} · 节拍 {focus.get('beatId')}"
+
+
+def _render_entry(entry: Mapping[str, Any], focus: Mapping[str, Any]) -> str:
+    """一条（前端 `renderEntry`）。"""
+    from .agent_tools import numbered_text
+    from .rule_scopes import rule_head, scope_label
+
+    lines: list[str] = []
+    detail = entry.get('detail', {})
+    kind = detail.get('kind')
+    send_title = str(entry.get('sendTitle', ''))
+    if kind == 'rule':
+        if detail.get('scope') is None:
+            lines.append(f"{detail.get('ruleId')} · {detail.get('text', '')}")
+        elif detail.get('brief'):
+            lines.append(f"{detail.get('ruleId')} · （只对{scope_label(detail['scope'])}，写到这一类内容时会附上全文）{rule_head(str(detail.get('text', '')))}")
+        else:
+            lines.append(f"{detail.get('ruleId')} · （只对{scope_label(detail['scope'])}）{detail.get('text', '')}")
+    elif kind == 'selection':
+        lines.append(_focus_ids(focus))
+        lines.append(str(detail.get('where', '')))
+        if str(detail.get('text', '')).strip():
+            lines.append(f"选区：{detail.get('text')}")
+    elif kind == 'plan':
+        fields = f"【{detail['fields']}】" if detail.get('fields') is not None else ''
+        lines.append(f"{detail.get('nodeId')} · {send_title}{fields}")
+        if str(detail.get('body', '')).strip():
+            lines.append(str(detail['body']))
+    elif kind == 'chapter':
+        mark = ''
+        if detail.get('current'):
+            if detail.get('beatTitle'):
+                mark = (f"（当前章，选区在 {focus.get('beatId')}「{detail['beatTitle']}」）" if focus.get('beatId')
+                        else f"（当前章，选区在「{detail['beatTitle']}」）")
+            else:
+                mark = '（当前章）'
+        lines.append(f"{detail.get('chapterId')} · {send_title}{mark}")
+        if str(detail.get('text', '')).strip():
+            lines.append(numbered_text(str(detail['text']), int(detail.get('firstParagraph', 1))))
+    elif kind == 'brief':
+        lines.append(send_title)
+        if str(detail.get('text', '')).strip():
+            lines.append(str(detail['text']))
+    elif kind == 'card':
+        versions = list(detail.get('versions', []))
+
+        def fields_of(version: Mapping[str, Any] | None) -> str:
+            return f"【{version['fields']}】" if version is not None and version.get('fields') is not None else ''
+
+        if not any(version.get('order', '') != '' for version in versions):
+            first = versions[0] if versions else None
+            lines.append(f"{detail.get('cardId')} · {send_title}{fields_of(first)} —— {(first or {}).get('text', '')}")
+        else:
+            lines.append(f"{detail.get('cardId')} · {send_title}")
+            lines.extend(f"  {version.get('order')}（{version.get('name')}）{fields_of(version)}—— {version.get('text')}" for version in versions)
+    elif kind == 'material':
+        lines.append(f"{detail.get('materialId')} · {send_title} —— {detail.get('body', '')}")
+    elif kind == 'outline':
+        owner = detail.get('volumeId') if detail.get('scope') == 'volume' else detail.get('chapterId')
+        lines.append(f"{owner} · {send_title} —— {detail.get('body', '')}")
+    elif kind == 'beat':
+        lines.append(_focus_ids({'chapterId': detail.get('chapterId'), 'beatId': detail.get('beatId')}))
+        lines.append(send_title)
+        if str(detail.get('text', '')).strip():
+            lines.append(str(detail['text']))
+    elif kind == 'line':
+        lines.append(f"{detail.get('lineId')} · {send_title}")
+        lines.extend(f"{node.get('id')} · {node.get('label')}" for node in detail.get('nodes', []))
+    elif kind in ('time', 'note'):
+        owner = detail.get('timeNodeId') if kind == 'time' else detail.get('noteId')
+        lines.append(f"{owner} · {send_title}")
+        if str(detail.get('body', '')).strip():
+            lines.append(str(detail['body']))
+    if str(entry.get('note', '')).strip():
+        lines.append(f"  作者说明：{entry['note']}")
+    return '\n'.join(lines)
+
+
+# 勾没勾跟着焦点走的那几段：「关联正文」是从焦点那一章往前数字数预算勾的（`build_context_list` 的 `te`，前端 `textSection` 同），换一处焦点，
+# 同一章的勾就不是作者勾的了（在第 8 章那一份里第 3 章可能正好「超出字数预算」没勾）。
+PAGE_TICKED_SECTIONS = frozenset({'text'})
+
+
+def apply_ticks(listing: dict[str, Any], included_rule_ids: Collection[str] | None,
+                context_included: Mapping[str, bool] | None, *, page_sections: Collection[str] = ()) -> dict[str, Any]:
+    """后端重算的那一份清单照作者这一轮勾没勾改 ``included``（单子 order-be-unticked-rules，``contracts/context-ticks.json``）：守则照
+    ``includedRuleIds``（没勾的 ``false``）；守则以外的条目 id 在 ``contextIncluded`` 里的照它，不在的照后端自己算的。~~一律 ``included: true``~~：
+    作者取消勾选的也报成带进了开场。「关联正文」那一段的「约 N 字」跟着改过的勾重数。两格都没带（老前端）原样交回。
+
+    ``page_sections``：这几段不照 ``contextIncluded``、照后端自己算的。``read_context_list`` 不给（它报的是作者发出去的那一份里有没有）；
+    交接包照交接单写的那一处现算开场清单（``writer.target_opening``，BINT）给 ``PAGE_TICKED_SECTIONS``：作者在别的章发的那一份里，
+    「关联正文」的勾是照那一章的字数预算勾的。原来在 ``agent_tools._ticked``，挪到这里两处共用。"""
+    if included_rule_ids is None and context_included is None:
+        return listing
+    for section in listing.get('sections', []):
+        entries = section.get('entries', [])
+        follows_author = section.get('id') not in page_sections
+        for entry in entries:
+            detail = entry.get('detail', {})
+            if detail.get('kind') == 'rule':
+                if included_rule_ids is not None:
+                    entry['included'] = str(detail.get('ruleId')) in included_rule_ids
+            elif follows_author and context_included is not None and entry.get('id') in context_included:
+                entry['included'] = context_included[str(entry['id'])]
+        if section.get('id') == 'text':
+            section['hint'] = f"约 {sum(int(entry['detail'].get('words', 0)) for entry in entries if entry['included'])} 字"
+    return listing
+
+
+def render_context_list(listing: Mapping[str, Any]) -> str:
+    """清单送出去的那一串字（前端 `renderContextList`）：只收勾着、给得出的；设定那一段按此刻在不在场分三组，空的组不出抬头。"""
+    focus = listing.get('focus') or {}
+    blocks: list[str] = []
+    for section in listing.get('sections', []):
+        entries = [entry for entry in section.get('entries', []) if entry.get('included') and entry.get('available')]
+        if not entries:
+            continue
+        if section.get('id') != 'setting':
+            blocks.append(f"{SEND_HEADINGS.get(str(section.get('id')), '')}\n{_join_blocks([_render_entry(entry, focus) for entry in entries])}")
+            continue
+
+        def standing(entry: Mapping[str, Any]) -> str:
+            detail = entry.get('detail', {})
+            return str(detail.get('standing')) if detail.get('kind') == 'card' else 'active'
+
+        for heading, wanted in ((SEND_HEADINGS['setting'], 'active'), (NOT_YET_HEADING, 'not-yet'), (ENDED_HEADING, 'ended')):
+            group = [entry for entry in entries if standing(entry) == wanted]
+            if group:
+                blocks.append(f"{heading}\n{_join_blocks([_render_entry(entry, focus) for entry in group])}")
+    return '\n\n'.join(blocks)

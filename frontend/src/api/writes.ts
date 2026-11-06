@@ -202,12 +202,15 @@ export async function request(
   path: string,
   method: string,
   body?: unknown,
+  /** `keepalive`：关页那一下补发的（`proposalEdits.ts` 的 `flushOnLeave`，EXP-BATCH2 单 4 · L4）——页面没了请求照样发完。 */
+  options: { keepalive?: boolean } = {},
 ): Promise<Answered> {
   return answeredOf(
     await attempt(path, {
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(options.keepalive === true ? { keepalive: true } : {}),
     }),
   );
 }
@@ -289,6 +292,8 @@ async function attempt(path: string, init: Init): Promise<Attempt> {
  * 409：…」——判据 7 明说屏幕上不许出现「409」。
  */
 const PACKAGE_SWITCHED = "package_switched";
+/** 后端拿不到库的写锁时回的 503 `{"error": "write_busy"}`（`backend/plan.py` 的 `WriteBusyError`）。只有它不当「连不上」（`failureOf`）。 */
+const WRITE_BUSY = "write_busy";
 
 /** 兜底那一路自己带的话。后端有 body 时用后端的，这句只在它没话说时顶上。 */
 const PACKAGE_SWITCHED_DETAIL =
@@ -300,12 +305,16 @@ async function failureOf(response: Response): Promise<WriteFailure> {
   // dev proxy reporting a refused connection. The read path calls that
   // `unreachable` and so does this one: the author needs to be told the
   // service is not running, not handed an ECONNREFUSED.
-  const unreachable = response.status >= 502 && response.status <= 504;
+  //
+  // **后端说「忙」的不算**（EXP-BATCH2 单 4 · L4）：503 `{"error": "write_busy"}` 是后端拿不到库的写锁，~~502–504 一律「连不上」~~——作者读到「连不上本机服务
+  // （后端没起来？）」会去重启 / 刷新，叠上关页丢字就真丢了。只认这一个：vite 反代在后端不在时回的也是 503（`backend_unreachable`，`vite.config.ts`），那个照旧是连不上。
+  // ~~回包里有 `error` 就照它认~~：那样反代那一句也成了别的，自动重试、「连不上」那句话都跟着丢了。
+  const slug = stringField(payload, "error");
+  const unreachable = slug !== WRITE_BUSY && response.status >= 502 && response.status <= 504;
   const switched = response.status === 409;
   const kind = unreachable
     ? "unreachable"
-    : (stringField(payload, "error") ??
-      (switched ? PACKAGE_SWITCHED : `http_${response.status}`));
+    : (slug ?? (switched ? PACKAGE_SWITCHED : `http_${response.status}`));
   return {
     kind,
     detail:
@@ -2808,12 +2817,14 @@ export async function setChangeItemStatus(
 export async function setChangeItemPayload(
   itemId: string,
   payload: Record<string, unknown>,
+  options: { keepalive?: boolean } = {},
 ): Promise<Fetched<ChangeItemView>> {
   const body: ChangePayloadBody = { payload };
   const answered = await request(
     `/change-items/${id(itemId)}/payload`,
     "PATCH",
     body,
+    options,
   );
   return checked(answered, isChangeItemView, "变更条目内容");
 }
@@ -2822,8 +2833,8 @@ export async function setChangeItemPayload(
  * 恢复 AI 原稿（作者 10-15 第 4 条）：payload 换回 AI 给的那一份、`originalPayload` 回 `null`、`editedByAuthor` 回 `false`。没改过照样 200、
  * 什么都不动。只对待处理的（409 `not_pending`）。在 diff 上逐处撤销撤到和 AI 原稿一模一样时也调它（后端不自动判，改回原样照样记「改过」）。
  */
-export async function resetChangeItemPayload(itemId: string): Promise<Fetched<ChangeItemView>> {
-  const answered = await request(`/change-items/${id(itemId)}/payload/reset`, "POST");
+export async function resetChangeItemPayload(itemId: string, options: { keepalive?: boolean } = {}): Promise<Fetched<ChangeItemView>> {
+  const answered = await request(`/change-items/${id(itemId)}/payload/reset`, "POST", undefined, options);
   return checked(answered, isChangeItemView, "恢复 AI 原稿");
 }
 

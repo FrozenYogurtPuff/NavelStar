@@ -23,7 +23,7 @@ import pytest
 import backend.agent as agent_module
 import backend.settings as settings_module
 from backend.history_pointers import POINTER_NOTE
-from backend.settings import AUTHOR_WORDS_LEAD, ROUND_TEXT_LEAD, app_data_dir
+from backend.settings import AUTHOR_WORDS_LEAD, OPENING_LEAD, ROUND_TEXT_LEAD, app_data_dir
 from backend.skills import SKILLS_OVERVIEW_HINT, SKILLS_RULE_HEAD, SKILLS_RULE_TAIL
 
 THREAD = "cache-thread"
@@ -121,16 +121,30 @@ def _main(requests: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
 
 def _is_round_text(message: dict[str, Any]) -> bool:
     """这一轮那一段：和作者这一轮的话合成的那一条 user，开头写明 `ROUND_TEXT_LEAD`。~~一条 system~~：转 Gemini / Claude 原生格式的中转
-    把所有 system 收回开头（作者 10-11）；~~单独一条 user~~：两条 user 挨着（CONTROL 10-12）。见 `test_cache_cross_round.py`。"""
+    把所有 system 收回开头（作者 10-11）；~~单独一条 user~~：两条 user 挨着（CONTROL 10-12）。见 `test_cache_cross_round.py`。
+    第 1 轮那一条前面还有开场盘点（合成了一条，单子 order-be-request-shape I5）：盘点开头、空一行接着「本轮开场」的也算。"""
     content = str(message.get("content"))
-    return message["role"] == "user" and content.startswith(ROUND_TEXT_LEAD) and ROUND_MARK in content
+    opens = content.startswith(ROUND_TEXT_LEAD) or (content.startswith(OPENING_LEAD) and f"\n\n{ROUND_TEXT_LEAD}" in content)
+    return message["role"] == "user" and opens and ROUND_MARK in content
 
 
 def _as_replayed(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """下一轮重放时这一串的样子：这一轮那一段不存进历史，合成的那一条换回作者原话（`round.user_message`）。"""
+    """下一轮重放时这一串的样子：这一轮那一段不存进历史，合成的那一条换回作者原话（`round.user_message`）。第 1 轮那一条重放时开场盘点还在、
+    后面是「作者这一轮的话：」那一行和原话（I5，`settings.opening_with_first_words`）。"""
     lead = f"\n\n{AUTHOR_WORDS_LEAD}\n"
-    return [{"role": "user", "content": str(message["content"]).split(lead, 1)[1]} if _is_round_text(message) else message
-            for message in messages]
+    replayed: list[dict[str, Any]] = []
+    for message in messages:
+        if not _is_round_text(message):
+            replayed.append(message)
+            continue
+        content = str(message["content"])
+        words = content.split(lead, 1)[1]
+        if content.startswith(OPENING_LEAD):
+            opening = content.split("\n\n" + ROUND_TEXT_LEAD, 1)[0]
+            replayed.append({"role": "user", "content": f"{opening}{lead}{words}"})
+        else:
+            replayed.append({"role": "user", "content": words})
+    return replayed
 
 
 CONTEXTS = ["【当前章】第3章 青绫纸（第一轮）", "【当前章】第3章 青绫纸\n【选区】雨落到第三更", "【当前章】第3章 青绫纸\n【笔记】第三轮多带的一张"]

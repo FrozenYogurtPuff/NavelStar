@@ -159,21 +159,20 @@ def test_first_round_carries_the_inventory_as_a_user_message_before_the_authors_
     _round(seeded, "inv-1", "run-1", "第1轮：看看这本书")
     [first] = _main(requests)
     [where] = _openings(first)
-    opening = first[where]
+    said = first[where]
     # 一条 user 消息（不是 system：进了历史会被 `ReinjectSystemPrompt` 剥掉），写明不是作者说的。
-    assert opening["role"] == "user"
-    assert opening["content"].startswith(LEAD)
-    # 在作者这一轮的话前面：它后面的 user 只有作者这一轮那一条，作者原话一字不差在最后。那一条前面是「本轮开场」（焦点、上下文清单……，
-    # `ROUND_TEXT_LEAD` 开头）、作者原话前面单起一行 `AUTHOR_WORDS_LEAD`（~~本轮开场是 system~~，作者 10-11；~~单独一条 user~~，
-    # CONTROL 10-12；见 `test_cache_cross_round.py`）。
-    after = [message for message in first[where + 1:] if message["role"] == "user"]
-    assert len(after) == 1
-    assert after[0]["content"].startswith(settings_module.ROUND_TEXT_LEAD)
-    assert after[0]["content"].endswith(f"\n\n{settings_module.AUTHOR_WORDS_LEAD}\n第1轮：看看这本书")
+    assert said["role"] == "user"
+    assert said["content"].startswith(LEAD)
+    # 在作者这一轮的话前面，**同一条**里（单子 order-be-request-shape I5，`settings.opening_with_first_words`；~~它后面另起一条作者这一轮的
+    # user~~：两条 user 挨着，new-api 转 Claude 用空格拼起来、作者第一句话落进盘点那一条，deepseek-reasoner 回 400）：盘点、空一行、
+    # 「本轮开场」（焦点、上下文清单……，`ROUND_TEXT_LEAD` 开头）、作者原话前面单起一行 `AUTHOR_WORDS_LEAD`、原话一字不差在最后。
+    opening, rest = said["content"].split(f"\n\n{settings_module.ROUND_TEXT_LEAD}", 1)
+    assert rest.endswith(f"\n\n{settings_module.AUTHOR_WORDS_LEAD}\n第1轮：看看这本书")
+    assert not [message for message in first[where + 1:] if message["role"] == "user"]
     # 前面只有系统提示：它是这条对话里第一条非 system 的消息。
     assert all(message["role"] == "system" for message in first[:where])
-    _says_counts(opening["content"], _counted(seeded))
-    assert "这是开这条对话时的数，书改了以工具查到的为准" in opening["content"]
+    _says_counts(opening, _counted(seeded))
+    assert opening.endswith("这是开这条对话时的数，书改了以工具查到的为准。")
 
 
 def test_later_rounds_replay_it_in_the_same_place_word_for_word_even_after_the_book_changed(
@@ -189,17 +188,18 @@ def test_later_rounds_replay_it_in_the_same_place_word_for_word_even_after_the_b
     _round(seeded, "inv-2", "run-3", "第3轮")
     first, second, third = _main(requests)
     [where] = _openings(first)
+    # 第一轮那一条：盘点、空一行、本轮那一段和作者原话（同一条，I5）。盘点那一截以后每一轮逐字一样。
+    opening = first[where]["content"].split(f"\n\n{settings_module.ROUND_TEXT_LEAD}", 1)[0]
     for later in (second, third):
-        # 同一个位置、逐字一样，只有这一条。
+        # 同一个位置，只有这一条；还是和第一轮作者那句在同一条里（重放时没有本轮那一段，原话前面单起一行「作者这一轮的话：」）。
         assert _openings(later) == [where]
-        assert later[where] == first[where]
-        # 还是挂在第一轮作者那句前面。
-        assert later[where + 1] == {"role": "user", "content": "第1轮：看看这本书"}
+        assert later[where] == {"role": "user", "content": f"{opening}\n\n{settings_module.AUTHOR_WORDS_LEAD}\n第1轮：看看这本书"}
+        assert later[where + 1]["role"] != "user"
     # 前提：书真的变了——现在重数会是另一份（不然「不跟着变」问不出东西）。
-    assert agent_module.opening_inventory(load_work(seeded)) != first[where]["content"]
-    assert "笔记 0 条" in first[where]["content"]
-    # 跟着这条对话存下来的就是第一轮那一份。
-    assert thread_opening(seeded, "inv-2") == (True, first[where]["content"])
+    assert agent_module.opening_inventory(load_work(seeded)) != opening
+    assert "笔记 0 条" in opening
+    # 跟着这条对话存下来的就是第一轮那一份（只是盘点：和作者那句合成一条只在发出去的那一串里，I5）。
+    assert thread_opening(seeded, "inv-2") == (True, opening)
 
 
 def test_a_new_thread_counts_again_at_its_own_first_round(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:

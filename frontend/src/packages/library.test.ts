@@ -3,6 +3,7 @@ import type { WriteStatus } from "../api/writeQueue";
 import type { WriteFailure } from "../api/writes";
 import { HISTORY_TITLE } from "../history/versions";
 import {
+  blockedBefore,
   canSwitchTo,
   HOME_SETTINGS_LABEL,
   EXIT_BLOCKED,
@@ -174,6 +175,15 @@ describe("离开这一部之前：等、停、走（退出和切换共用 leaveG
       expect(said).toContain("有改动没保存成功");
       expect(said).not.toContain("等它保存好");
     }
+  });
+
+  // EXP-BATCH4 B8：导入、整书还原、两种导出拦下时的话和切换书是同一句（同一个 `blockedBefore`，不另写一份），只换动作和后果；切换那一句一字没变。
+  it("导入 / 还原 / 导出被拦下时，话和切换书是同一句、只换动作和后果；切换那一句一字没变", () => {
+    expect(SWITCH_BLOCKED).toBe("没有切换：有改动没保存成功。先把它保存好再切——现在切过去，那一笔磁盘上没有，屏幕上也不再剩下。");
+    expect(blockedBefore("切换")).toBe(SWITCH_BLOCKED);
+    expect(blockedBefore("导入")).toBe("没有导入：有改动没保存成功。先把它保存好再导入——现在导入，那一笔会被盖掉，「导入前」那一份里也没有它。");
+    expect(blockedBefore("还原")).toBe("没有还原：有改动没保存成功。先把它保存好再还原——现在还原，那一笔会被盖掉，「还原前」那一份里也没有它。");
+    expect(blockedBefore("导出")).toBe("没有导出：有改动没保存成功。先把它保存好再导出——现在导出，导出的文件里没有那一笔。");
   });
 });
 

@@ -224,12 +224,17 @@ def _common_prefix(left: bytes, right: bytes) -> int:
 
 
 def _author_start(serialized: bytes, words: str) -> int:
-    """作者那句话（重放时的原话）在请求体里的位置：OpenAI 是 `"content":"…"` 那一条，Anthropic 是 `"text":"…"` 那一块。"""
+    """作者那句话（重放时的原话）在请求体里的位置：OpenAI 是 `"content":"…"` 那一条，Anthropic 是 `"text":"…"` 那一块。第一轮那句话在 OpenAI
+    那条路上和开场盘点合成了一条（单子 order-be-request-shape I5）：那一条里「作者这一轮的话：」那一行起就是它（第一轮发出去时那里是「本轮开场」）。"""
     for key in ("content", "text"):
         needle = json.dumps({key: words}, ensure_ascii=False, separators=(",", ":"))[1:-1].encode()
         if needle in serialized:
             assert serialized.count(needle) == 1, (words, serialized.count(needle))
             return serialized.index(needle)
+    merged = json.dumps(f"作者这一轮的话：\n{words}", ensure_ascii=False)[1:-1].encode()
+    if merged in serialized:
+        assert serialized.count(merged) == 1, (words, serialized.count(merged))
+        return serialized.index(merged)
     raise AssertionError(f"请求里没有作者那句话：{words}")
 
 
@@ -359,7 +364,10 @@ def test_every_round_in_the_history_turns_into_pointers_and_this_rounds_own_read
 
 
 def _deps(package: Path) -> Any:
-    deps = agent_module.AgentDeps(work=load_work(package), now_time_id=None, focus={}, package=str(package), thread_id="t", round_id="r")
+    # 此刻 t3、作者在 c3（同样例书的开场）：说话范例只从此刻之前的章里取（单子 order-be-no-spoilers），~~没有此刻~~（= 故事开始之前）时一条都没有、
+    # 回包 found: false，就没有指针可看了。
+    deps = agent_module.AgentDeps(work=load_work(package), now_time_id="t3", focus={"kind": "chapter", "id": "c3"}, package=str(package),
+                                  thread_id="t", round_id="r")
     return cast(Any, SimpleNamespace(deps=deps))
 
 

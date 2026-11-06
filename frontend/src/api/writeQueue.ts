@@ -41,8 +41,10 @@ export type WriteDescription = {
  * `"keep"`**。结构性变更——建、删、移、改属性、重排——一律 `"rollback"`：半个
  * 节点、半棵被删的子树、改了一半的顺序，都比没改更糟。
  *
- * 按这条判据全项目只有 `setDraftText` 与 `setBeatRanges` 两处允许 `"keep"`。
- * **卡片一处都没有**：每一个卡片写入都是结构性的。
+ * ~~按这条判据全项目只有 `setDraftText` 与 `setBeatRanges` 两处允许 `"keep"`。**卡片一处都没有**：每一个卡片写入都是结构性的。~~
+ * 2026-11-03 作者定 D-3（EXP-BATCH2 单 4 · M2）：正文以外那些**打字的格子**（章纲、卷纲、计划节点标题 / 正文、笔记、资料、写作守则、设定描述、各处标题）
+ * 也是「作者亲手打进去的那份劳动」，同正文一样 `"keep"`；回滚只留给结构类写入，一格失败不许动别的格（`rollBack` 跳过合并器里还压着 keep 那一种的槽）。
+ * 规格 5.1 同一天跟着改了。
  */
 export type FailureMode = "rollback" | "keep";
 
@@ -82,6 +84,12 @@ export type WriteQueueHandlers = {
    * 以外的那些）。唯一的判据是 `pending` 本身。收横条时是 `false`。
    */
   onFailure: (message: string | null, retryable: boolean) => void;
+  /**
+   * 这一页此刻能不能往书里写（EXP-BATCH2 单 4 · H5，作者 11-03 定 D-2）：同一本书在另一个页面里开着，后开的这一页只能看。`false` 时排到的每一笔一个
+   * 请求都不发：照回滚那一套把这一页的本地状态放回已确认值（屏幕上打进去的字退回去），算一次失败（`settle` 交回 `false`），**不挂横条、顶栏那颗点
+   * 不变红**——那一页顶上那一句已经说了为什么。不给 = 一律能写。
+   */
+  canSend?: () => boolean;
 };
 
 /** 一片的登记：它当下长什么样、怎么放回去、载入时是什么。 */
@@ -218,6 +226,11 @@ export type WriteQueue = {
    */
   settle: () => Promise<boolean> | null;
   /**
+   * 这一刻还有没进包的东西没有（EXP-BATCH2 单 4 · M1：关页 / 刷新之前问一声）：合并器里有、链上有在飞的、或者有哪一槽压着 keep 失败。同 `settle` 判
+   * 「没东西可等」的那三样，只是不发、不等。
+   */
+  unsaved: () => boolean;
+  /**
    * 把 keep 状态下待发的那些立刻发出去（横条上〔重试保存〕调它）。
    *
    * 与 `flush()` 实现是同一条路径，**但导出两个名字**：调用点想说的是两件事
@@ -350,10 +363,9 @@ function threwMessage(error: unknown): string {
  * （`Failed to fetch`、`connect ECONNREFUSED 127.0.0.1:8000`），说的是浏览器
  * 里发生了什么，不是包里发生了什么——把它推到作者面前，正是这份规格要防的事。
  *
- * `write_busy` 这一行**目前到不了**：`writes.ts` 的 `request()` 把 502-504
- * 一律判成 `unreachable`（那条规则是为 dev proxy 写的），而后端的 write_busy
- * 正是 503（`backend/app.py:258`）。这是规格与传输层的一处打架，已上报；这里
- * 照规格把行留着，不去私自改传输层的判定——改它会连带影响资料那一片。
+ * ~~`write_busy` 这一行**目前到不了**：`writes.ts` 的 `request()` 把 502-504
+ * 一律判成 `unreachable`……~~ EXP-BATCH2 单 4 · L4 起到得了：`writes.ts` 的 `failureOf` 先认回包里的 `error`，只有什么都没答的 502–504 才是
+ * `unreachable`；后端的 write_busy 是 503 带 `{"error": "write_busy"}`。
  */
 function reasonOf(failure: WriteFailure): string {
   switch (failure.kind) {
@@ -367,7 +379,9 @@ function reasonOf(failure: WriteFailure): string {
     case "duplicate_id":
       return `这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。${serviceSaid(failure.detail)}`;
     case "write_busy":
-      return `包正被别的写入占着，稍后再试。${serviceSaid(failure.detail)}`;
+      // 忙要说忙（EXP-BATCH2 单 4 · L4）：~~「包正被别的写入占着，稍后再试。服务说：package is busy…」~~——「包」不是屏幕上的词，后端那句是英文。说清不用刷新：
+      // 作者以为后端挂了去刷新，叠上关页丢字就真丢了（exp W10）。
+      return WRITE_BUSY_REASON;
     case LOCAL_THROW_KIND:
       // 这次服务什么都没返回——落到 default 那句「服务返回了错误」是栽赃。
       return `这一步是程序自己出错，不是服务拒绝的——这是程序的 bug，请记下当时在做什么。${programSaid(failure.detail)}`;
@@ -379,6 +393,9 @@ function reasonOf(failure: WriteFailure): string {
     }
   }
 }
+
+/** 后端说「忙」（503 `write_busy`，EXP-BATCH2 单 4 · L4）时横条上「原因」那一句。 */
+export const WRITE_BUSY_REASON = "这本书这会儿正忙着存别的东西，过一会儿再试就好，不用刷新。";
 
 export function failureSentence(
   describe: WriteDescription,
@@ -410,8 +427,17 @@ type SlotState<T> = {
    * **持有 keep 失败的槽，不参与别人触发的回滚**（规格 5.2 第 2 条）。否则一次
    * 无关的计划树写入失败，会顺手把作者刚敲的正文一起抹掉。这条不是可选优化，
    * 是「正文不回滚」这个决定能成立的前提。
+   *
+   * ~~持有 keep 失败的槽整槽不参与回滚~~（EXP-BATCH2 单 4 · M2）：章名、节点标题这些打字的格子也改成 keep 以后，同一槽里会同时有作者打的字和
+   * 结构写入（建章、挪章、删章）——整槽不动，失败的那一章就留在屏幕上。现在回滚把这一槽放回「已确认值 + 合并器里还压着的打字那几笔」
+   * （`rollBack`），整槽不动的只剩下面 `landedAhead` 那一种。
    */
   keepFailed: boolean;
+  /**
+   * 这一槽有一笔已经落了库、已确认值却没能跟上（`landed` 那一种失败：服务端点了头，之后本地抛了）。照已确认值放回去会让屏幕比磁盘还旧，所以
+   * 这一槽整槽不参与回滚（同从前的 `keepFailed`），直到下一笔成功或换世界。
+   */
+  landedAhead: boolean;
 };
 
 /**
@@ -423,6 +449,12 @@ type SlotState<T> = {
 type Pending = {
   slot: SlotState<unknown>;
   merged: unknown;
+  /**
+   * 拿一份更早的合并值再并一次（`SlotPatchJob.merge`）。失败那一笔放回合并器时，同一个 key 上要是已经有一笔更新的（作者在那期间又改了），
+   * 就拿它把失败那一笔并进去（EXP-BATCH2 单 4 · L3）：~~新的在就不放回~~——正文存失败那一瞬又拖了节拍边界，只改范围的那一笔把失败的正文顶掉、
+   * 再也不重试，顶栏还可能说「已保存」。
+   */
+  remerge: (previous: unknown) => unknown;
   send: (merged: unknown) => Promise<WriteResult>;
   confirm: (held: unknown, merged: unknown) => unknown;
   describe: WriteDescription;
@@ -508,16 +540,80 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    * 已确认值停在载入那一刻，本地怎么改都不会推进它，所以「放回已确认值」放回的
    * 不是磁盘上那份，而是作者这一整场会话之前的样子。见 `SlotSpec.live`。
    */
-  const rollBack = () => {
+  /**
+   * 排在链上、还没轮到发的打字那几笔（keep）。flush 一下合并器就清空了，这几笔只在链的闭包里；回滚把 epoch 往前推，它们轮到时就作废——
+   * 另一格一笔结构写入失败，就把这一格刚打、恰好排在后面的字也抹了（EXP-BATCH2 单 4 · M2）。回滚时把它们捞回合并器（`rescueQueued`）。
+   */
+  const queuedKeeps = new Map<symbol, { key: string; item: Pending }>();
+  const putBack = (key: string, item: Pending) => {
+    const newer = pending.get(key);
+    if (newer === undefined) pending.set(key, item);
+    else newer.merged = newer.remerge(item.merged);
+  };
+  /** 捞回来了几笔。捞回来的这几笔没失败过，照打字那样防抖后发（`rollBack` 末尾）。 */
+  const rescueQueued = (): number => {
+    const rescued = queuedKeeps.size;
+    for (const { key, item } of queuedKeeps.values()) putBack(key, item);
+    queuedKeeps.clear();
+    return rescued;
+  };
+
+  /**
+   * 回滚：一笔回滚那一种的写入失败了，屏幕放回包里的样子。
+   *
+   * **回滚只管结构类的那几笔，作者打的字不动**（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3）：~~只留 keep 失败过的那几槽、别的槽连同合并器里
+   * 还没发的字一起放回已确认值~~——别的格一笔结构写入失败，回滚顺带把这一格刚打、还没发出去的字也抹了。现在每一槽放回「已确认值 + 合并器里
+   * 还压着的打字那几笔」：结构那几笔（回滚那一种）从合并器里删掉、屏幕上退回去；打字那几笔留着、屏幕上还在、照样会发。
+   * `landedAhead` 的槽整槽不动（见那一格）。
+   *
+   * `everything`：连打字那几笔一起放回去（这一页只能看，H5：一笔都不许留着等发）。
+   */
+  const rollBack = (everything = false) => {
     epoch += 1;
+    let rescued = 0;
+    if (everything) queuedKeeps.clear();
+    else rescued = rescueQueued();
     for (const [key, item] of [...pending.entries()]) {
-      if (!item.slot.keepFailed) pending.delete(key);
+      if (everything || (!item.slot.landedAhead && item.mode !== "keep")) pending.delete(key);
     }
     if (pending.size === 0) stopTimer();
-    for (const slot of slots) {
-      if (slot.keepFailed || !slot.live) continue;
-      slot.spec.restore(slot.confirmed);
+    else if (rescued > 0) {
+      stopTimer();
+      timer = setTimeout(flushPending, WRITE_DELAY);
     }
+    for (const slot of slots) {
+      if (!slot.live || slot.landedAhead) continue;
+      let target = slot.confirmed;
+      for (const item of pending.values()) {
+        if (item.slot === slot) target = item.confirm(target, item.merged);
+      }
+      slot.spec.restore(target);
+    }
+  };
+
+  /**
+   * 存失败了自己过一会儿再试（EXP-BATCH2 单 4 · M1，作者 11-03 批）：~~要等下一次打字或点「重试保存」~~——后端回来了，作者不打字那几个字就一直
+   * 没存上。退避：2、4、8、16 秒，往后每 30 秒一次；有一笔存成了就从头算。合并器里没东西可发（回滚那一种）就不排。
+   */
+  const RETRY_DELAYS = [2_000, 4_000, 8_000, 16_000, 30_000];
+  let retryAttempt = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const stopRetry = () => {
+    if (retryTimer === null) return;
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+  /** 过一会儿自己会好的那几种：连不上、忙、5xx。~~什么失败都重试~~：404、422 这种再发一百次也一样，每 30 秒白发一次、横条一直挂着。 */
+  const transient = (failure: WriteFailure) =>
+    failure.kind === "unreachable" || failure.kind === "write_busy" || /^http_5\d\d$/.test(failure.kind);
+  const scheduleRetry = () => {
+    if (retryTimer !== null) return;
+    const wait = RETRY_DELAYS[Math.min(retryAttempt, RETRY_DELAYS.length - 1)];
+    retryAttempt += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (pending.size > 0) flushPending();
+    }, wait);
   };
 
   /**
@@ -566,7 +662,9 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       // 退到比磁盘更旧的地方，所以这一槽得躲开别人触发的回滚。
       if (slot !== null) {
         slot.keepFailed = true;
+        if (outcome === "landed") slot.landedAhead = true;
         keepPending?.();
+        if (transient(failure) && pending.size > 0) scheduleRetry();
       }
     } else {
       rollBack();
@@ -590,7 +688,11 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     confirm: () => void,
   ) => {
     confirm();
-    if (slot !== null) slot.keepFailed = false;
+    if (slot !== null) {
+      slot.keepFailed = false;
+      slot.landedAhead = false;
+    }
+    retryAttempt = 0;
     handlersRef.current.onRevision(revision);
     // 别人还挂着 keep 失败时不要收横条：那句话说的是另一片的事，还没解决。
     if (!slots.some((item) => item.keepFailed)) {
@@ -665,6 +767,12 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       let landed = false;
       try {
         if (at !== epoch) return;
+        // 同一本书在另一个页面里开着（H5）：这一页一笔都不发，照回滚那一套退回去、不挂横条（`WriteQueueHandlers.canSend`）。
+        if (handlersRef.current.canSend?.() === false) {
+          failures += 1;
+          rollBack(true);
+          return;
+        }
         const result = await run();
         if (at !== epoch) return;
         // **只有这一处**决定 confirm 跑不跑。守卫写成两份的话，删掉其中一份
@@ -710,18 +818,24 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     pending.clear();
     for (const [key, item] of queued) {
       const merged = item.merged;
+      const token = Symbol(key);
+      if (item.mode === "keep") queuedKeeps.set(token, { key, item });
       submit(
         item.describe,
         item.mode,
         item.slot,
-        () => item.send(merged),
+        () => {
+          queuedKeeps.delete(token);
+          return item.send(merged);
+        },
         () => {
           item.slot.confirmed = item.confirm(item.slot.confirmed, merged);
         },
         () => {
           // keep 失败：这一项回到合并器里等重发。**作者在这期间又敲过就不覆盖**
-          // ——那是更新的一版，重发旧的会把刚打的字倒退回去。
-          if (!pending.has(key)) pending.set(key, item);
+          // ——那是更新的一版，重发旧的会把刚打的字倒退回去。可更新的那一版要把失败的这一版并进去（`Pending.remerge`，L3）：
+          // ~~新的在就扔掉旧的~~——两版各管一半（正文 / 只改范围）时，扔掉旧的就把没存上的正文扔了。
+          putBack(key, item);
         },
       );
     }
@@ -734,6 +848,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       live,
       confirmed: spec.initial,
       keepFailed: false,
+      landedAhead: false,
     };
     slots.push(state as SlotState<unknown>);
 
@@ -770,6 +885,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       pending.set(key, {
         slot: state as SlotState<unknown>,
         merged: job.merge(previous),
+        remerge: (older) => job.merge(older as M),
         send: (merged) => job.send(merged as M),
         confirm: (held, merged) => job.confirm(held as T, merged as M),
         describe: job.describe,
@@ -824,6 +940,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     },
     flush: flushPending,
     settle,
+    unsaved: () => pending.size > 0 || outstanding > 0 || slots.some((slot) => slot.keepFailed),
     retry: flushPending,
     /**
      * 四件一起做，一个请求都不发。每一件为什么缺不得，见 `WriteQueue.resetConfirmed`。
@@ -839,10 +956,16 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       // 二：合并器清空。压在防抖里的是**旧包的内容**，让它到点自己发出去，就是拿
       // 还原前的字覆盖作者刚还原出来的包。
       pending.clear();
+      queuedKeeps.clear();
       stopTimer();
+      stopRetry();
+      retryAttempt = 0;
       // 三：所有槽的 keep 失败清掉。那次失败属于旧世界；留着它，这一槽会永远被
       // 排除在回滚之外（规格 5.2 第 2 条），从此和磁盘各走各的。
-      for (const slot of slots) slot.keepFailed = false;
+      for (const slot of slots) {
+        slot.keepFailed = false;
+        slot.landedAhead = false;
+      }
       /**
        * 四：上一次失败的痕迹收干净。**横条、顶栏那颗点、链自己记着的 `failed`
        * 是同一件事的三个说法**——留下任意一个，作者看到的就是一句讲已经不存在的
@@ -860,7 +983,9 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
   // 机器上留着一个到点要跑的回调」。
   disposeRef.current = () => {
     pending.clear();
+    queuedKeeps.clear();
     stopTimer();
+    stopRetry();
   };
 
   queueRef.current = queue;
