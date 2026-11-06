@@ -79,7 +79,9 @@ test("正文选区在 Composer 聚焦后仍可观察，并发送同一 contextTe
   )).toBe(true);
   expect(afterFocus.nativeText === "" || afterFocus.nativeText === selected).toBe(true);
 
-  const request = page.waitForRequest((item) => item.url().includes("/api/agent/chat"));
+  // 只认带请求体的那一次（11-06 两次总门槛都红在下面那一句）：`CollabThread` 在 `GET /settings/model` 回来那一下会重探一次模型（`probeModel`，空请求体），
+  // 满负载时那一次正好在这一行挂上之后才出门，~~等第一个 `/api/agent/chat`~~ 接到的就是它、不是「发送」那一次。「发送」一定带请求体，探测一定不带。
+  const request = page.waitForRequest((item) => item.url().includes("/api/agent/chat") && (item.postData() ?? "") !== "");
   await composer.fill("请保留这段选区");
   await page.getByRole("button", { name: "发送" }).click();
   const body = JSON.parse((await request).postData() ?? "{}") as {
