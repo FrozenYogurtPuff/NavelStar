@@ -1,21 +1,37 @@
 """Keyword search over the loaded work aggregate."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from . import field_templates
 from .projection import point_ranks
 
 MAX_SEARCH_RESULTS = 200
 DEFAULT_SEARCH_LIMIT = 50
+# 每一域搜哪几格、命中按什么次序出来（域序是这张表的次序，域内是每一行的次序；卡的快照、字段值按故事时间）。
+# 单子 be-search（EXP-BATCH4 单 21 · B4）补了四样：设定卡、关系卡的 `aliases`（别名）和 `fieldValue`（分类字段表里每一格的值，最初那一份
+# 和每一刻），关系卡的 `value`（关系的值，线上那个字），计划节点的 `fieldValue`（所在那条线的节点模板里每一格）。~~设定卡只搜
+# title / description / snapshot、关系只搜 description / snapshot~~：面板写着搜「设定」，「练气」「北衙门」这种只在字段值、别名里的字搜不到。
 SEARCH_FIELDS = {
     "chapter": ("title", "text", "outline"),
     "volume": ("title", "outline"),
-    "planNode": ("title", "body"),
-    "concept": ("title", "description", "snapshot"),
-    "relation": ("description", "snapshot"),
+    "planNode": ("title", "body", "fieldValue"),
+    "concept": ("title", "aliases", "description", "snapshot", "fieldValue"),
+    "relation": ("value", "aliases", "description", "snapshot", "fieldValue"),
     "material": ("title", "useWhen", "body"),
 }
+
+
+def _shown(slot: Mapping[str, Any], value: Any) -> str:
+    """一格字段值在屏幕上的字：任意值原样；单选是选项文字；多选是选项文字用「、」连起来（同 `field_templates.summary_line`）。
+    存的是选项 id——**按 id 搜不到**，作者看不见 id。认不出的选项 id 跳过（`field_templates.value_text`）。"""
+    text = field_templates.value_text(slot, value)
+    return "、".join(text) if isinstance(text, list) else (text or "")
+
+
+def _template(fields: Iterable[Any]) -> list[Mapping[str, Any]]:
+    return [slot for slot in fields if isinstance(slot, Mapping) and "id" in slot and "name" in slot]
 
 
 def _excerpt(text: str, start: int, end: int) -> str:
@@ -33,12 +49,13 @@ def _hit(
     text: str,
     query: str,
     time_point_id: str | None = None,
+    slot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     count = text.count(query)
     if not count:
         return None
     start = text.find(query)
-    return {
+    hit = {
         "kind": kind,
         "id": str(item["id"]),
         "title": title,
@@ -48,6 +65,11 @@ def _hit(
         "count": count,
         "excerpt": _excerpt(text, start, start + len(query)),
     }
+    if slot is not None:
+        # 字段值那一条才有这两格：是哪一格（id 稳定、改名不变，名字是搜的那一刻模板里的）。别的命中没有这两格（`SearchHit` 里可选）。
+        hit["fieldId"] = str(slot["id"])
+        hit["fieldName"] = str(slot["name"])
+    return hit
 
 
 def search_work(
@@ -68,8 +90,9 @@ def search_work(
         field: str,
         text: str,
         time_point_id: str | None = None,
+        slot: Mapping[str, Any] | None = None,
     ) -> None:
-        hit = _hit(kind, item, title, path, field, text, query, time_point_id)
+        hit = _hit(kind, item, title, path, field, text, query, time_point_id, slot)
         if hit is not None:
             hits.append(hit)
 
@@ -121,35 +144,52 @@ def search_work(
 
     for node in work.get("nodes", []):
         title = str(node.get("title", ""))
-        for field in SEARCH_FIELDS["planNode"]:
-            add(
-                "planNode",
-                node,
-                title,
-                plan_path(node),
-                field,
-                str(node.get(field, "")),
-            )
+        path = plan_path(node)
+        for field in ("title", "body"):
+            add("planNode", node, title, path, field, str(node.get(field, "")))
+        # 字段值不随时间（`timePointId` 是 None）；只搜所在那条线节点模板里的格子——挪到别的线上、模板里没有的那几格屏幕上不显示，也不搜。
+        line = lines.get(str(node.get("lineId"))) or {}
+        values = node.get("fieldValues") or {}
+        for slot in _template(line.get("fields") or []):
+            if str(slot["id"]) in values:
+                add("planNode", node, title, path, "fieldValue", _shown(slot, values[str(slot["id"])]), None, slot)
 
     concepts = {str(concept["id"]): concept for concept in work.get("concepts", [])}
     ranks = point_ranks(work)
+    templates = {
+        (str(item.get("kind")), str(item.get("name"))): _template(item.get("fields") or [])
+        for item in work.get("cardCategories", [])
+    }
+
+    def story_order(keys: Iterable[str]) -> list[str]:
+        return sorted(keys, key=lambda value: (ranks.get(value, float("inf")), str(value)))
+
+    def add_card_tail(kind: str, card: Mapping[str, Any], title: str) -> None:
+        """一张卡的说明、各刻快照、字段值（`SEARCH_FIELDS` 里 description 起那几格）。"""
+        add(kind, card, title, "", "description", str(card.get("description", "")))
+        snapshots = card.get("snapshots", {})
+        for time_id in story_order(snapshots):
+            add(kind, card, title, "", "snapshot", str(snapshots[time_id]), str(time_id))
+        # 字段值：只搜卡现在分类的字段表里的格子（不在里面的值留着、不显示，也不搜），按字段表的次序；每一格先最初那一份（键是空串，
+        # `timePointId` 是 None），再按故事时间各刻。某一刻存的空值（「从这一刻起清空」）是空字，搜不到。
+        name = str(card.get("type", ""))
+        stored = card.get("fieldValues") or {}
+        for slot in templates.get((kind, name), []) if name else []:
+            moments = stored.get(str(slot["id"])) or {}
+            if "" in moments:
+                add(kind, card, title, "", "fieldValue", _shown(slot, moments[""]), None, slot)
+            for time_id in story_order(key for key in moments if key != ""):
+                add(kind, card, title, "", "fieldValue", _shown(slot, moments[time_id]), str(time_id), slot)
+
+    def aliases(card: Mapping[str, Any]) -> str:
+        # 别名一张卡一条，几个别名用「、」连起来（卡上就是这么列的）；几个别名都中，`count` 是加起来的处数。
+        return "、".join(str(alias) for alias in card.get("aliases") or [])
+
     for concept in work.get("concepts", []):
         title = str(concept.get("title", ""))
-        for field in SEARCH_FIELDS["concept"][:2]:
-            add("concept", concept, title, "", field, str(concept.get(field, "")))
-        snapshots = concept.get("snapshots", {})
-        for time_id in sorted(
-            snapshots, key=lambda value: (ranks.get(value, float("inf")), str(value))
-        ):
-            add(
-                "concept",
-                concept,
-                title,
-                "",
-                "snapshot",
-                str(snapshots[time_id]),
-                str(time_id),
-            )
+        add("concept", concept, title, "", "title", title)
+        add("concept", concept, title, "", "aliases", aliases(concept))
+        add_card_tail("concept", concept, title)
 
     for relation in work.get("relations", []):
         a = concepts.get(str(relation.get("aId")), {})
@@ -158,27 +198,9 @@ def search_work(
             f"{a.get('title', relation.get('aId', ''))}"
             f" ↔ {b.get('title', relation.get('bId', ''))}"
         )
-        add(
-            "relation",
-            relation,
-            title,
-            "",
-            "description",
-            str(relation.get("description", "")),
-        )
-        snapshots = relation.get("snapshots", {})
-        for time_id in sorted(
-            snapshots, key=lambda value: (ranks.get(value, float("inf")), str(value))
-        ):
-            add(
-                "relation",
-                relation,
-                title,
-                "",
-                "snapshot",
-                str(snapshots[time_id]),
-                str(time_id),
-            )
+        add("relation", relation, title, "", "value", str(relation.get("value", "")))
+        add("relation", relation, title, "", "aliases", aliases(relation))
+        add_card_tail("relation", relation, title)
 
     for material in work.get("materials", []):
         title = str(material.get("title", ""))

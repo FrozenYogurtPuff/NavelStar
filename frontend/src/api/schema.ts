@@ -5812,7 +5812,10 @@ export interface components {
             /** Revision */
             revision: number;
         };
-        /** SearchHit */
+        /**
+         * SearchHit
+         * @description 一条命中：哪一张（`kind` + `id`）、哪一格（`field`，字段值那一条另有 `fieldId` / `fieldName`）、哪一刻（`timePointId`）。
+         */
         SearchHit: {
             /**
              * Kind
@@ -5825,14 +5828,30 @@ export interface components {
             title: string;
             /** Path */
             path: string;
-            /** Field */
+            /**
+             * Field
+             * @description 命中的那一格，每一域的取值和次序见 `backend/search.py` 的 `SEARCH_FIELDS`。单子 be-search 起多四种：设定卡 / 关系卡的 `aliases`（别名，几个用「、」连成一条）、`fieldValue`（分类字段表里的一格值），关系卡的 `value`（关系的值），计划节点的 `fieldValue`（所在那条线节点模板里的一格值）。
+             */
             field: string;
-            /** Timepointid */
+            /**
+             * Timepointid
+             * @description 哪一刻。快照、卡的字段值在某一刻那一份是那一刻的 id；卡的字段值最初那一份、计划节点的字段值（不随时间）和别的格子是 null。
+             */
             timePointId: string | null;
             /** Count */
             count: number;
             /** Excerpt */
             excerpt: string;
+            /**
+             * Fieldid
+             * @description `field` 是 `fieldValue` 时是哪一格字段（模板里的字段 id，改名不变）；别的命中不带这一格。
+             */
+            fieldId?: string | null;
+            /**
+             * Fieldname
+             * @description `field` 是 `fieldValue` 时那一格字段的名字（搜的那一刻模板里的）；别的命中不带这一格。单选 / 多选按选项文字搜，`excerpt` 截的也是选项文字。
+             */
+            fieldName?: string | null;
         };
         /** SearchResults */
         SearchResults: {
