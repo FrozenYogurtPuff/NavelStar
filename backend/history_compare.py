@@ -11,15 +11,21 @@
 | `volume` 卷 | `volume` | `title`、`outline`（卷纲）、顺序 | 卷名 |
 | `chapterOutline` 章纲 | `chapter.outline` | `outline`（空 = 没有章纲：写了第一笔算新增，清空算删掉） | 章名 |
 | `beat` 节拍 | `beat` | `title`、`color`、`range`（锚在正文上，见下）、位置（换章） | 节拍名 |
-| `storyLine` 故事线 | `story_line` | `title`、`color`、顺序 | 线名 |
-| `planNode` 计划节点 | `plan_node` + `text_ref` | `title`、`body`、`timePointId`、`textRefs`（正文引用，按先后比内容）、位置（换线 / 换父节点）、顺序 | 节点名 |
+| `storyLine` 故事线 | `story_line` | `title`、`color`、`description`（作用描述）、`fields`（节点模板）、顺序 | 线名 |
+| `planNode` 计划节点 | `plan_node` + `text_ref` | `title`、`body`、`timePointId`、`fieldValues`（节点模板里那几格的值）、`textRefs`（正文引用，按先后比内容）、位置（换线 / 换父节点）、顺序 | 节点名 |
 | `timeNode` 时间点（含时间文件夹） | `time_node` | `title`、`description`、位置（换文件夹）、顺序 | 名字 |
-| `concept` 设定卡 | `concept` + `card_snapshot` | `title`、`type`（分类）、`description`、`aliases`、`existsFrom`、`existsUntil`、`snapshots`（随时间点变的那几份描述） | 卡名 |
-| `relation` 关系卡 | `relation` + `card_snapshot` | `aId`、`bId`、`type`（分类）、`value`（线上的字）、`directed`、`description`、`aliases`、`existsFrom`、`existsUntil`、`snapshots` | 「甲 → 乙」（无向「甲 — 乙」，同 `changeList.ts` 的 `relationName`） |
+| `concept` 设定卡 | `concept` + `card_snapshot` + `card_field_value` | `title`、`type`（分类）、`description`、`aliases`、`existsFrom`、`existsUntil`、`snapshots`（随时间点变的那几份描述）、`fieldValues`（分类字段表里那几格在各个时间点的值） | 卡名 |
+| `relation` 关系卡 | `relation` + `card_snapshot` + `card_field_value` | `aId`、`bId`、`type`（分类）、`value`（线上的字）、`directed`、`description`、`aliases`、`existsFrom`、`existsUntil`、`snapshots`、`fieldValues` | 「甲 → 乙」（无向「甲 — 乙」，同 `changeList.ts` 的 `relationName`） |
+| `cardCategory` 分类（设定卡、关系卡各一串；按「`concept` / `relation`:名字」认，不按 id，见 `read_state`） | `card_category` | `title`（名字）、`description`、`template`（正文模板）、`fields`（字段表）、顺序（同一串里的先后） | 名字 |
 | `material` 参考资料 | `material` | `title`、`useWhen`、`body`、顺序 | 标题 |
 | `note` 笔记 | `note` | `body`、位置（换文件夹） | 正文第一行非空的字（同前端 `noteTitle`；空笔记给空串，界面自己叫「新笔记」） |
 | `noteFolder` 笔记文件夹 | `note_folder` | `title`、位置（换父文件夹） | 名字 |
-| `writingRule` 写作守则 | `writing_rule` | `text`、`enabled`（启用 / 停用） | 正文第一行非空的字 |
+| `writingRule` 写作守则 | `writing_rule` | `text`、`enabled`（启用 / 停用）、`scope`（适用范围） | 正文第一行非空的字 |
+
+**字段值、字段表、适用范围**（EXP-BATCH3 单 12 · T7，作者 11-03 批；~~这五样不读，面板说「和上一份没有差别」、「存一份」灰掉~~）：比的是存下的值本身
+（字段 id、选项 id、时间点 id、范围的键），给作者看的是换成字的那一份（`Item.shown`）——字段、选项改名只算分类 / 故事线那一条改了「字段」，
+用它的卡、节点不跟着报「改了」。卡上只比、只列**现在的分类字段表里有的**那几格：换分类时旧字段的值留着、不显示（`cards.carry_field_values`），
+作者看不见它们，就不算。节点只比模板里的、填了的那几格（空值同没填）。
 
 **不比的**（纯记账或派生，作者看不见它们自己变）：`work.revision`、`work.schema_version`、`chapter.version`、`schema_migration`、
 `chapter_summary`（AI 摘要缓存）、`tombstone`（撤回用的墓碑）、`note.created_at / updated_at`、`writing_rule.created_at /
@@ -54,6 +60,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from .field_templates import FIELD_TYPE_WORDS, is_empty, loads, loads_values, value_text
+from .rule_scopes import RULE_SCOPES, scope_label
 from .storage import (
     CURRENT_SCHEMA_VERSION,
     NotFoundError,
@@ -83,6 +91,7 @@ HistoryKind = Literal[
     "timeNode",
     "concept",
     "relation",
+    "cardCategory",
     "material",
     "note",
     "noteFolder",
@@ -111,6 +120,10 @@ HistoryField = Literal[
     "textRefs",
     "location",
     "order",
+    "fieldValues",
+    "fields",
+    "template",
+    "scope",
 ]
 ChangeKind = Literal["added", "deleted", "changed"]
 
@@ -126,6 +139,7 @@ KINDS: tuple[HistoryKind, ...] = (
     "timeNode",
     "concept",
     "relation",
+    "cardCategory",
     "material",
     "note",
     "noteFolder",
@@ -137,18 +151,27 @@ FIELDS: dict[HistoryKind, tuple[HistoryField, ...]] = {
     "volume": ("title", "outline", "order"),
     "chapterOutline": ("outline",),
     "beat": ("title", "color", "range", "location"),
-    "storyLine": ("title", "color", "order"),
-    "planNode": ("title", "body", "timePointId", "textRefs", "location", "order"),
+    "storyLine": ("title", "color", "description", "fields", "order"),
+    "planNode": ("title", "body", "timePointId", "fieldValues", "textRefs", "location", "order"),
     "timeNode": ("title", "description", "location", "order"),
-    "concept": ("title", "type", "description", "aliases", "existsFrom", "existsUntil", "snapshots"),
-    "relation": ("aId", "bId", "type", "value", "directed", "description", "aliases", "existsFrom", "existsUntil", "snapshots"),
+    "concept": ("title", "type", "description", "aliases", "existsFrom", "existsUntil", "snapshots", "fieldValues"),
+    "relation": (
+        "aId", "bId", "type", "value", "directed", "description", "aliases", "existsFrom", "existsUntil", "snapshots", "fieldValues",
+    ),
+    "cardCategory": ("title", "description", "template", "fields", "order"),
     "material": ("title", "useWhen", "body", "order"),
     "note": ("body", "location"),
     "noteFolder": ("title", "location"),
-    "writingRule": ("text", "enabled"),
+    "writingRule": ("text", "enabled", "scope"),
 }
-# 长文字格：一条的前后内容里给逐字对照（其余的并排给两边的值就够）。
-LONG_FIELDS: frozenset[HistoryField] = frozenset({"text", "outline", "body", "description", "useWhen", "snapshots"})
+# 长文字格：一条的前后内容里给逐字对照（其余的并排给两边的值就够）。字段值、字段表一格一行，也给逐字对照。
+LONG_FIELDS: frozenset[HistoryField] = frozenset(
+    {"text", "outline", "body", "description", "useWhen", "snapshots", "fieldValues", "fields", "template"}
+)
+# 字段值那一格里认不出的东西怎么写（库里只会有校验过的值，这两句是兜底）。
+UNKNOWN_TIME_POINT = "（找不到的时间点）"
+UNREADABLE_VALUE = "（认不出的值）"
+EMPTY_VALUE = "（空）"
 CURRENT = "current"
 
 _WHOLE_BOOK = ("book",)
@@ -164,7 +187,10 @@ class SnapshotUnavailable(Exception):
 
 @dataclass(frozen=True)
 class Item:
-    """一类里的一条。`values` 是要比的那几格；`group` / `rank` 管「位置 / 顺序」，`sort` 只管清单里怎么排。"""
+    """一类里的一条。`values` 是要比的那几格；`group` / `rank` 管「位置 / 顺序」，`sort` 只管清单里怎么排。
+
+    `shown`：比的是存下的值、给作者看的是另一份字的那几格（字段值、字段表、适用范围），那一份字。
+    """
 
     id: str
     name: str
@@ -173,6 +199,7 @@ class Item:
     rank: tuple[int, str] | None = None
     sort: tuple[Any, ...] = ()
     number: int | None = None
+    shown: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -228,6 +255,66 @@ def _preorder(rows: list[tuple[str, str | None]]) -> list[str]:
         stack.append((node_id, 0))
     ordered.extend(node_id for node_id, _ in rows if node_id not in seen)
     return ordered
+
+
+def _template_text(fields: list[dict[str, Any]]) -> str:
+    """字段表 / 节点模板写成字：一个字段一行，「阵营（单选：正派 / 反派）」「境界（任意值）」（同 `field_templates.describe_fields` 的写法）。"""
+    lines: list[str] = []
+    for one in fields:
+        kind = str(one.get("type", ""))
+        word = FIELD_TYPE_WORDS.get(kind, kind)
+        if kind == "text":
+            lines.append(f"{one.get('name', '')}（{word}）")
+        else:
+            labels = " / ".join(str(option.get("label", "")) for option in one.get("options", [])) or "还没有选项"
+            lines.append(f"{one.get('name', '')}（{word}：{labels}）")
+    return "\n".join(lines)
+
+
+def _value_words(template_field: dict[str, Any], value: Any) -> str:
+    """一格的值换成字：单选是选项的字、多选用顿号连起来；空的写「（空）」。"""
+    shown = value_text(template_field, value)
+    if isinstance(shown, list):
+        text = "、".join(str(one) for one in shown)
+    elif shown is None or isinstance(shown, str):
+        text = shown or ""
+    else:
+        text = UNREADABLE_VALUE
+    return text or EMPTY_VALUE
+
+
+def _field_values(
+    template: list[dict[str, Any]],
+    values: dict[tuple[str, str], Any],
+    time_names: dict[str, str],
+    time_order: dict[str, int],
+) -> tuple[dict[tuple[str, str], Any], str]:
+    """（要比的那一份, 给作者看的字）。`values` 的键是（字段 id, 时间点 id，`''` 是最初那一份）。
+
+    只留字段表里有的那几格（不在里面的作者看不见）；字按字段表的先后、同一格里最初那一份在前、再按时间轴的先后，一格一行：
+    「境界：金丹」「境界 · 青绫抵司：元婴」。
+    """
+    order = {str(one["id"]): index for index, one in enumerate(template)}
+    by_id = {str(one["id"]): one for one in template}
+    kept = {key: value for key, value in values.items() if key[0] in order}
+
+    def place(key: tuple[str, str]) -> tuple[int, int, int, str]:
+        field_id, point = key
+        return (order[field_id], 0 if point == "" else 1, time_order.get(point, len(time_order)), point)
+
+    lines: list[str] = []
+    for key in sorted(kept, key=place):
+        field_id, point = key
+        where = "" if point == "" else f" · {time_names.get(point, UNKNOWN_TIME_POINT)}"
+        lines.append(f"{by_id[field_id].get('name', '')}{where}：{_value_words(by_id[field_id], kept[key])}")
+    return kept, "\n".join(lines)
+
+
+def _json_value(raw: object) -> Any:
+    try:
+        return json.loads(str(raw))
+    except ValueError:
+        return str(raw)
 
 
 def read_state(conn: sqlite3.Connection) -> BookState:
@@ -301,14 +388,18 @@ def read_state(conn: sqlite3.Connection) -> BookState:
             group=("time", row[1]), rank=(int(row[2]), str(row[0])), sort=(time_order[str(row[0])],),
         )
 
-    lines = conn.execute("SELECT id, position, title, color FROM story_line").fetchall()
+    time_names = names["timeNode"]
+    lines = conn.execute("SELECT id, position, title, color, description, fields FROM story_line").fetchall()
     line_position = {str(row[0]): int(row[1]) for row in lines}
+    line_templates = {str(row[0]): loads(row[5]) for row in lines}
     names["storyLine"] = {str(row[0]): str(row[2]) for row in lines}
     for row in lines:
         rank = (int(row[1]), str(row[0]))
+        template = line_templates[str(row[0])]
         items["storyLine"][str(row[0])] = Item(
-            str(row[0]), str(row[2]), {"title": str(row[2]), "color": str(row[3])},
-            group=_WHOLE_BOOK, rank=rank, sort=rank,
+            str(row[0]), str(row[2]),
+            {"title": str(row[2]), "color": str(row[3]), "description": str(row[4]), "fields": template},
+            group=_WHOLE_BOOK, rank=rank, sort=rank, shown={"fields": _template_text(template)},
         )
 
     refs: dict[str, list[tuple[str | None, ...]]] = {}
@@ -318,27 +409,54 @@ def read_state(conn: sqlite3.Connection) -> BookState:
     ):
         refs.setdefault(str(row[0]), []).append(tuple(row[1:]))
     node_rows = sorted(
-        conn.execute("SELECT id, line_id, parent_id, position, title, body, time_point_id FROM plan_node").fetchall(),
+        conn.execute(
+            "SELECT id, line_id, parent_id, position, title, body, time_point_id, fields_json FROM plan_node"
+        ).fetchall(),
         key=lambda row: (line_position.get(str(row[1]), len(line_position)), int(row[3]), str(row[0])),
     )
     node_order = {node_id: index for index, node_id in enumerate(_preorder([(str(r[0]), r[2]) for r in node_rows]))}
     names["planNode"] = {str(row[0]): str(row[4]) for row in node_rows}
     for row in node_rows:
         node_id = str(row[0])
+        # 节点上的值不随时间：键里的时间点一律是「最初那一份」；空值同没填（前端清空一格可能留下空串）。
+        node_values, node_text = _field_values(
+            line_templates.get(str(row[1]), []),
+            {(str(key), ""): value for key, value in loads_values(row[7]).items() if not is_empty(value)},
+            time_names, time_order,
+        )
         items["planNode"][node_id] = Item(
             node_id, str(row[4]),
-            {"title": str(row[4]), "body": str(row[5]), "timePointId": row[6], "textRefs": tuple(refs.get(node_id, []))},
+            {
+                "title": str(row[4]), "body": str(row[5]), "timePointId": row[6], "fieldValues": node_values,
+                "textRefs": tuple(refs.get(node_id, [])),
+            },
             group=("plan", row[1], row[2]), rank=(int(row[3]), node_id), sort=(node_order[node_id],),
+            shown={"fieldValues": node_text},
         )
 
     snapshots: dict[tuple[str, str], dict[str, str]] = {}
     for row in conn.execute("SELECT card_id, card_kind, time_point_id, text FROM card_snapshot"):
         snapshots.setdefault((str(row[1]), str(row[0])), {})[str(row[2])] = str(row[3])
+    field_values: dict[tuple[str, str], dict[tuple[str, str], Any]] = {}
+    for row in conn.execute("SELECT card_id, card_kind, field_id, time_point_id, value_json FROM card_field_value"):
+        field_values.setdefault((str(row[1]), str(row[0])), {})[(str(row[2]), str(row[3]))] = _json_value(row[4])
+    category_rows = conn.execute(
+        "SELECT id, kind, name, template, position, description, fields FROM card_category"
+    ).fetchall()
+    category_templates = {(str(row[1]), str(row[2])): loads(row[6]) for row in category_rows}
+
+    def card_fields(kind: str, card_id: str, category: str) -> tuple[dict[tuple[str, str], Any], str]:
+        """卡上看得见的字段值：照卡现在的分类（分类名）那一份字段表。"""
+        return _field_values(
+            category_templates.get((kind, category), []), field_values.get((kind, card_id), {}), time_names, time_order
+        )
+
     concepts = conn.execute(
         "SELECT id, title, type, description, aliases_json, exists_from, exists_until FROM concept"
     ).fetchall()
     names["concept"] = {str(row[0]): str(row[1]) for row in concepts}
     for row in concepts:
+        card_values, card_text = card_fields("concept", str(row[0]), str(row[2]))
         items["concept"][str(row[0])] = Item(
             str(row[0]), str(row[1]),
             {
@@ -346,8 +464,9 @@ def read_state(conn: sqlite3.Connection) -> BookState:
                 "aliases": _aliases(row[4]),
                 "existsFrom": row[5], "existsUntil": row[6],
                 "snapshots": snapshots.get(("concept", str(row[0])), {}),
+                "fieldValues": card_values,
             },
-            sort=(str(row[1]), str(row[0])),
+            sort=(str(row[1]), str(row[0])), shown={"fieldValues": card_text},
         )
     for row in conn.execute(
         "SELECT id, a_id, b_id, type, directed, description, aliases_json, exists_from, exists_until, value FROM relation"
@@ -355,6 +474,7 @@ def read_state(conn: sqlite3.Connection) -> BookState:
         a_name = names["concept"].get(str(row[1]), "")
         b_name = names["concept"].get(str(row[2]), "")
         directed = bool(row[4])
+        card_values, card_text = card_fields("relation", str(row[0]), str(row[3]))
         items["relation"][str(row[0])] = Item(
             str(row[0]), f"{a_name} {'→' if directed else '—'} {b_name}",
             {
@@ -362,8 +482,25 @@ def read_state(conn: sqlite3.Connection) -> BookState:
                 "description": str(row[5]), "aliases": _aliases(row[6]),
                 "existsFrom": row[7], "existsUntil": row[8],
                 "snapshots": snapshots.get(("relation", str(row[0])), {}),
+                "fieldValues": card_values,
             },
-            sort=(a_name, b_name, str(row[9]), str(row[3]), str(row[0])),
+            sort=(a_name, b_name, str(row[9]), str(row[3]), str(row[0])), shown={"fieldValues": card_text},
+        )
+
+    # 分类：设定卡那一串在前、关系卡那一串在后，各按作者排的先后（同世界观页左栏）。「顺序」只在同一串里比。
+    # **按（哪一串, 名字）认是哪一个，不按 id**：v11 之前的存档没有分类清单，读的时候迁移现造一份（`storage.list_card_types`），id 每读一次
+    # 随机一次——按 id 比，每一个分类都成了「删掉」加「新增」。卡上本来就按名字引分类（`concept.type` 存的是名字，改名卡跟着改）。代价：
+    # 改名报成删掉一个、新增一个。
+    names["cardCategory"] = {f"{row[1]}:{row[2]}": str(row[2]) for row in category_rows}
+    for row in category_rows:
+        template = loads(row[6])
+        key = f"{row[1]}:{row[2]}"
+        rank = (int(row[4]), key)
+        items["cardCategory"][key] = Item(
+            key, str(row[2]),
+            {"title": str(row[2]), "description": str(row[5]), "template": str(row[3]), "fields": template},
+            group=("category", str(row[1])), rank=rank, sort=(0 if str(row[1]) == "concept" else 1, *rank),
+            shown={"fields": _template_text(template)},
         )
 
     for row in conn.execute("SELECT id, position, title, use_when, body FROM material"):
@@ -391,10 +528,13 @@ def read_state(conn: sqlite3.Connection) -> BookState:
             str(row[0]), first_line(str(row[1])), {"body": str(row[1])}, group=("folder", row[2]), sort=(index,)
         )
 
-    for row in conn.execute("SELECT id, text, enabled, created_at FROM writing_rule"):
+    for row in conn.execute("SELECT id, text, enabled, created_at, scope FROM writing_rule"):
+        # 适用范围：存的是四档的键（空 = 全部），比的是勾了哪几档（不管存的先后），给作者看的是「正文、大纲」/「全部」。
+        picked = set(_json_list(row[4]))
+        scope = tuple(one for one in RULE_SCOPES if one in picked)
         items["writingRule"][str(row[0])] = Item(
-            str(row[0]), first_line(str(row[1])), {"text": str(row[1]), "enabled": bool(row[2])},
-            sort=(str(row[3]), str(row[0])),
+            str(row[0]), first_line(str(row[1])), {"text": str(row[1]), "enabled": bool(row[2]), "scope": scope},
+            sort=(str(row[3]), str(row[0])), shown={"scope": scope_label(scope)},
         )
     return BookState(items=items, names=names, chapter_numbers=chapter_numbers, time_order=time_order)
 
@@ -749,6 +889,9 @@ def _value(state: BookState, kind: HistoryKind, item: Item, name: HistoryField) 
             }
             for ref in item.values["textRefs"]
         ]
+    elif name in item.shown:
+        # 字段值、字段表、适用范围：比的是存下的值，给作者看的是换成的字（`Item.shown`）。
+        value["text"] = item.shown[name]
     else:
         value["text"] = str(item.values[name])
     return value

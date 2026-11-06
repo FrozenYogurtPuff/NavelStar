@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { ChapterHistoryDetail, Fetched, HistoryVersion, WriteFailure, WriteResult } from "../api/writes";
+import type { ChapterHistoryDetail, ChapterTakeBackResponse, Fetched, WriteFailure } from "../api/writes";
 import {
   chapterRestoreConfirmView,
-  chapterRestoreOutcomeMessage,
+  chapterTakeBackOutcomeMessage,
   chapterTakeBackView,
+  unplacedBeatsSentence,
 } from "./chapterVersions";
 
 /**
@@ -171,7 +172,10 @@ describe("拿回这一章", () => {
     expect(view.reassurance).toBe("拿回之前会先把现在的样子存一份「还原前」，之后还能再换回来。");
   });
 
-  /** 拿回这一章的回执。先存的那一份「还原前」（`saved`）、写正文那一下（`written`）各有各的结果。 */
+  /**
+   * 拿回这一章的回执。~~先存的那一份「还原前」（`saved`）、写正文那一下（`written`）各有各的结果~~：EXP-BATCH4 B2 起后端一趟（`takeBackChapter`），
+   * 失败分不出是哪一步（合同 `takeBack.frontendNotes` 第 3 条）。
+   */
   describe("回执", () => {
     const takenFrom = { source: "manual" as const, label: "开工那一版" };
     const before = {
@@ -181,35 +185,54 @@ describe("拿回这一章", () => {
       packageTitle: "青绫抵司",
       createdAt: at(2026, 9, 30, 8, 40),
     };
-    const saved: Fetched<HistoryVersion> = { ok: true, value: before };
     const today = new Date(2026, 8, 30, 9, 0);
-    const done: WriteResult = { ok: true, revision: 42 };
+    const done = (unplacedBeatIds: string[] = []): Fetched<ChapterTakeBackResponse> => ({
+      ok: true,
+      value: { revision: 42, beforeRestoreId: "b1", unplacedBeatIds },
+    });
 
     it("拿回之后照整本还原那句的样子：拿回的是哪一份，拿回之前的样子存在列表里哪一行（名字 · 时分）", () => {
-      expect(chapterRestoreOutcomeMessage(saved, done, takenFrom, before, today)).toBe(
+      expect(chapterTakeBackOutcomeMessage(done(), takenFrom, before, [], today)).toBe(
         "已拿回「开工那一版」里的这一章，拿回之前的样子存在「还原前 · 08:40」。",
       );
     });
 
     it("写完重读列表没找回那一行：不点名，但照样说拿回之前的样子存下来了", () => {
-      expect(chapterRestoreOutcomeMessage(saved, done, takenFrom, null, today)).toBe(
+      expect(chapterTakeBackOutcomeMessage(done(), takenFrom, null, [], today)).toBe(
         "已拿回「开工那一版」里的这一章。拿回之前的样子也存下来了，可以再换回去。",
       );
     });
 
-    it("先存的那一份没存下：说原因，并说这一章一个字都没动（这时根本没去写）", () => {
-      expect(
-        chapterRestoreOutcomeMessage(failed<HistoryVersion>("unreachable"), null, takenFrom, null, today),
-      ).toBe("没能先把现在的样子存一份：连不上本机服务（后端没起来？）。这一章一个字都没动。");
+    it("有节拍没落位：后面接一句，点名（一个 / 几个）；有一个叫不出名字就只说个数", () => {
+      expect(chapterTakeBackOutcomeMessage(done(["b9"]), takenFrom, before, ["雨夜"], today)).toBe(
+        "已拿回「开工那一版」里的这一章，拿回之前的样子存在「还原前 · 08:40」。节拍「雨夜」那时还没有它圈的字，没有落位。",
+      );
+      expect(unplacedBeatsSentence(["雨夜", "追兵"])).toBe("有 2 个节拍那时还没有它们圈的字，没有落位：「雨夜」「追兵」。");
+      expect(unplacedBeatsSentence(["雨夜", null])).toBe("有 2 个节拍那时还没有它们圈的字，没有落位。");
+      expect(unplacedBeatsSentence([null])).toBe("有 1 个节拍那时还没有它圈的字，没有落位。");
+      expect(unplacedBeatsSentence([])).toBe("");
     });
 
-    it("存下了、写没成：说清一个字都没动；这一章已经不在了是另一句", () => {
-      const broke: WriteResult = { ok: false, failure: failure("unreachable") };
-      expect(chapterRestoreOutcomeMessage(saved, broke, takenFrom, null, today)).toBe(
+    /** ~~先存的那一份没存下 / 存下了、写没成，各一句~~：一趟做完，存「还原前」失败（5xx）、连不上都是「这一章一个字都没动」。 */
+    it("没拿回（5xx、连不上）：说原因，并说这一章一个字都没动", () => {
+      expect(chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("unreachable"), takenFrom, null, [], today)).toBe(
         "没能拿回：连不上本机服务（后端没起来？）。这一章一个字都没动。",
       );
-      const gone: WriteResult = { ok: false, failure: failure("not_found") };
-      expect(chapterRestoreOutcomeMessage(saved, gone, takenFrom, null, today)).toBe("这一章已经不在了，没能拿回。");
+      expect(chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("http_500"), takenFrom, null, [], today)).toMatch(
+        /^没能拿回：服务返回了 500：.*。这一章一个字都没动。$/,
+      );
+    });
+
+    it("404（那一份、那一份里的这一章、现在的这一章不在了）：说不在了，一个字都没动", () => {
+      expect(chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("not_found"), takenFrom, null, [], today)).toBe(
+        "没能拿回：那一份或者这一章已经不在了。这一章一个字都没动。",
+      );
+    });
+
+    it("回 200 却读不懂回包：说不准拿回了没有，不说「一个字都没动」", () => {
+      const said = chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("invalid_response"), takenFrom, null, [], today);
+      expect(said).toMatch(/^拿回那一下的回包读不懂（.*），说不准拿回了没有；屏幕上已经照书里现在的样子重读。$/);
+      expect(said).not.toContain("一个字都没动");
     });
   });
 });

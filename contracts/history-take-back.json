@@ -1,0 +1,90 @@
+{
+  "why": "历史面板看得见所有改动 + 「只拿回这一章」节拍跟着回（EXP-BATCH3 单 12 · T7 + EXP-BATCH4 B2，作者 11-03 批；单子 order-be-history，前端那一半另一单）。后端 test_history_take_back_contract.py 拿代码真跑出来的东西比这里，前端那一半照这里认。",
+  "takeBack": {
+    "method": "post",
+    "path": "/history/{version_id}/chapters/{chapter_id}/take-back",
+    "body": "没有请求体。",
+    "response": [
+      "revision",
+      "beforeRestoreId",
+      "unplacedBeatIds"
+    ],
+    "responseNote": "revision 是作品修订号（同别的写）；beforeRestoreId 是这一条自己先存的那一份「还原前」的 id（同整本还原的 beforeRestoreId）；unplacedBeatIds 是这一次变成没落位的节拍 id（拿回之前在正文里有范围、之后没有了），按节拍的先后，没有是 []。",
+    "replaces": "HistoryPanel.takeBack 里的两步：~~POST /history（source before-restore）→ PUT /chapters/{id}/text~~。换成这一条一趟做完：先读那一份里的这一章、再存「还原前」、再在一个写事务里写正文（chapter.version +1，同改正文）和这一章每个节拍的范围、「跟着往下写」。前端不再自己存「还原前」、不再自己对齐节拍。",
+    "beats": {
+      "inThatVersion": "那一份里就在这一章的节拍：范围、tailFollowing 回到那一份的样子；名字、颜色照现在的。",
+      "madeLater": "那一份之后才建的（或者后来挪进这一章的）：它圈的字在那一份里还在就跟着字走（逐字对照映过去、吸附到整段），字没了或者那几段那时归别的节拍就没落位（range 为 null）；节拍本身留着，tailFollowing 为 false。",
+      "deletedSince": "那一份里有、现在删了的：不回来。",
+      "movedAway": "那一份里在这一章、现在在别的章的：不动。",
+      "bounds": "每个范围都在拿回之后的正文里（end ≤ 正文的 UTF-16 长度）、彼此不重叠。"
+    },
+    "errors": {
+      "404": "那一份不在了（没有这个 id，或者文件没了、读不出来）/ 那一份里没有这一章 / 这一章现在不在了：都没存「还原前」、一个字没写。detail 是英文的机器话（history version does not exist: … / history snapshot is missing / history snapshot is unreadable / this chapter is not in that history version / no such chapter），前端照 not_found 说。",
+      "5xx": "存「还原前」失败（盘满之类，VACUUM INTO 出错直接 500）：这一章一个字都没动。"
+    },
+    "frontendNotes": [
+      "成功之后照旧 reloadWork()（onChapterRestored）：正文、节拍、chapter.version 在服务端都换了，屏幕上那一份、草稿、写入队列的已确认值要整份换掉。",
+      "这一条不经 saveChapterText：发之前这一章还有没落盘的正文 / 节拍改动的话，要先让它们落盘（或者丢掉），不然排在后面的那一笔会把拿回的盖掉。",
+      "回执现在分「存还原前失败」「写失败」两句；这一条一趟做完，失败时分不出是哪一步——两种都是「这一章一个字都没动」。",
+      "unplacedBeatIds 不空时可以在回执里提一句（建议字见 report-be-history.md）；不提也不错，节拍列表里本来就画得出没落位的。"
+    ]
+  },
+  "compare": {
+    "note": "GET /history、/history/current、/history/compare、/history/compare/entry 多出一类、四格。前端校验表（writes.ts 的 HISTORY_KINDS / HISTORY_FIELDS）和叫法（historyChanges.ts 的 KIND_WORD / FIELD_WORD / fieldWord）这一单已经补上（不补 typecheck 就红、回包会被当成坏的）。",
+    "newKinds": {
+      "cardCategory": {
+        "word": "分类",
+        "titleWord": "名字",
+        "id": "「concept:名字」或「relation:名字」（不是分类的 id：v11 之前的存档读的时候现造分类、id 每次都不一样；改名报成删掉一个、新增一个）",
+        "fields": [
+          "title",
+          "description",
+          "template",
+          "fields",
+          "order"
+        ]
+      }
+    },
+    "fieldsNote": "kinds 是「哪一类上有这一格 → 面板上那一格叫什么」（historyChanges.ts 的 fieldWord(kind, field)）；long 为 true 的给逐字对照（diff）。",
+    "newFields": {
+      "fieldValues": {
+        "kinds": {
+          "concept": "字段",
+          "relation": "字段",
+          "planNode": "字段"
+        },
+        "long": true,
+        "text": "一格一行，「境界：金丹」「境界 · 青绫抵司：元婴」（卡：现在的分类字段表里有的那几格，按字段表的先后，同一格最初那一份在前、再按时间轴；节点：节点模板里填了的那几格）。"
+      },
+      "fields": {
+        "kinds": {
+          "storyLine": "节点模板",
+          "cardCategory": "字段"
+        },
+        "long": true,
+        "text": "一个字段一行，「阵营（单选：正派 / 反派）」「境界（任意值）」。"
+      },
+      "template": {
+        "kinds": {
+          "cardCategory": "正文模板"
+        },
+        "long": true
+      },
+      "scope": {
+        "kinds": {
+          "writingRule": "适用范围"
+        },
+        "long": false,
+        "text": "「全部」或「正文、大纲」（同写作守则那一排小签）。"
+      },
+      "description": {
+        "kinds": {
+          "storyLine": "作用描述",
+          "cardCategory": "描述"
+        },
+        "long": true,
+        "note": "老格子，这两类新用上。"
+      }
+    }
+  }
+}

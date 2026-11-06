@@ -227,6 +227,9 @@ def test_summary_lists_every_kind_the_author_changed(tmp_path: Path) -> None:
         ("chapter", NEW_CHAPTER, "added", []),
         ("planNode", "n2", "changed", ["title"]),
         ("concept", K3, "deleted", []),
+        # K3 是「物件」这一类最后一张卡、这一类上什么都没写：删卡时这一类跟着从清单拿掉（`card_categories.prune`），
+        # 世界观左栏那一串里也没了。面板照实说（EXP-BATCH3 单 12 · T7 起分类进比较）。
+        ("cardCategory", "concept:物件", "deleted", []),
         ("note", "o1", "changed", ["location"]),
         ("writingRule", "w1", "changed", ["enabled"]),
     ]
@@ -240,6 +243,7 @@ def test_summary_lists_every_kind_the_author_changed(tmp_path: Path) -> None:
             {"kind": "chapter", "added": 1, "deleted": 0, "changed": 1},
             {"kind": "planNode", "added": 0, "deleted": 0, "changed": 1},
             {"kind": "concept", "added": 0, "deleted": 1, "changed": 0},
+            {"kind": "cardCategory", "added": 0, "deleted": 1, "changed": 0},
             {"kind": "note", "added": 0, "deleted": 0, "changed": 1},
             {"kind": "writingRule", "added": 0, "deleted": 0, "changed": 1},
         ],

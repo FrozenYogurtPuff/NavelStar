@@ -299,6 +299,7 @@ from .storage import (
     package_names,
     package_schema_version,
 )
+from .take_back import take_back_chapter
 from .timeline import (
     CardExistenceInverted,
     DuplicateTimeNodeError,
@@ -931,6 +932,16 @@ class HistoryRestoreResponse(ResponseModel):
     revision: int
     before_restore_id: str
     package_title: str
+
+
+class ChapterTakeBackResponse(ResponseModel):
+    """「只拿回这一章」（`take_back.take_back_chapter`）：正文和节拍一趟写回那一份的样子。"""
+
+    revision: int
+    before_restore_id: str = Field(description="拿回之前先存的那一份「还原前」的 id（同整本还原）。")
+    unplaced_beat_ids: list[str] = Field(
+        description="这一次变成没落位的节拍（拿回之前在正文里有范围、之后没有了）：那一份之后才建、圈的字在那一份里没有了或者那几段那时归别的节拍。按节拍的先后。"
+    )
 
 
 class AgentToolCall(ResponseModel):
@@ -2561,6 +2572,15 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         chapter_id: str, version_id: str, package: str | None = None
     ) -> dict[str, Any]:
         return get_chapter_history(str(selected_package(package)), chapter_id, version_id)
+
+    @app.post(
+        "/history/{version_id}/chapters/{chapter_id}/take-back",
+        response_model=None,
+        responses={200: {"model": ChapterTakeBackResponse}},
+    )
+    def post_chapter_take_back(version_id: str, chapter_id: str, package: str | None = None) -> dict[str, Any]:
+        """「只拿回这一章」：先存「还原前」，再把这一章的正文和节拍一趟换回那一份的样子（规矩见 `take_back.py` 文件头）。"""
+        return take_back_chapter(str(selected_package(package)), chapter_id, version_id)
 
     @app.post("/history", response_model=None, responses={200: {"model": HistoryVersion}})
     def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, Any]:

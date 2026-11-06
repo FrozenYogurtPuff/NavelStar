@@ -50,6 +50,8 @@ export const KIND_WORD: Record<HistoryKind, string> = {
   timeNode: "时间点",
   concept: "设定卡",
   relation: "关系卡",
+  // 世界观页左栏那一串分类（设定卡、关系卡各一串），同分类编辑那一块的叫法（EXP-BATCH3 单 12 · T7）。
+  cardCategory: "分类",
   material: "参考资料",
   note: "笔记",
   noteFolder: "文件夹",
@@ -85,13 +87,24 @@ const FIELD_WORD: Record<HistoryFieldName, string> = {
   textRefs: "对应正文",
   location: "位置",
   order: "顺序",
+  // EXP-BATCH3 单 12 · T7：同分类编辑那一块（名字、描述、正文模板、字段）、故事线设置（作用描述、节点模板）、写作守则那一排小签的名字。
+  // 字段值一格一行（「境界：金丹」「境界 · 青绫抵司：元婴」），字是后端换好的。
+  fieldValues: "字段",
+  fields: "字段",
+  template: "正文模板",
+  scope: "适用范围",
 };
 
-/** 一格在这一类里叫什么：纲分卷纲 / 章纲，时间点的「描述」卡片上叫「说明」，章的时间叫「故事时间」。 */
+/**
+ * 一格在这一类里叫什么：纲分卷纲 / 章纲，时间点的「描述」卡片上叫「说明」，章的时间叫「故事时间」；故事线的描述、字段表在线的设置里
+ * 叫「作用描述」「节点模板」。
+ */
 export function fieldWord(kind: HistoryKind, field: HistoryFieldName): string {
   if (field === "outline") return kind === "volume" ? "卷纲" : "章纲";
   if (field === "description" && kind === "timeNode") return "说明";
   if (field === "timePointId" && kind === "chapter") return "故事时间";
+  if (kind === "storyLine" && field === "description") return "作用描述";
+  if (kind === "storyLine" && field === "fields") return "节点模板";
   return FIELD_WORD[field];
 }
 
