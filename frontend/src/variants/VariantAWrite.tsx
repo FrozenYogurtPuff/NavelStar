@@ -186,7 +186,7 @@ import { ContinuationDialog, type ContinuationAnswer } from "../agent/Continuati
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
 import { cardDescriptionKey, categoryNameOf, failedProposals, ruleHead, sameSpotRuns } from "../changeList";
-import type { UndoApply, UndoWork, WorkText } from "../changeList";
+import type { InsertGroup, UndoApply, UndoWork, WorkText } from "../changeList";
 import { lockStateOf } from "../lockTouches";
 import { LockToggle, lockLookOf } from "./LockToggle";
 import {
@@ -3536,12 +3536,39 @@ export function workTextOf(
       categoryCardCount: (kind, name) =>
         (kind === "concept" ? planWork.concepts : planWork.relations).filter((card) => card.type === name).length,
       conceptRelations,
+      // 一组兄弟现在的先后（EXP-BATCH4 P5）：采纳「插在 X 后面」时跳过前面几张卡建出来的那几行（`afterEarlierCards`）。
+      siblingIds: (group) => siblingIdsOf(planWork, group),
       // 锁定（作者 10-21）：动到锁着的东西的那几条，「应用」灰掉、替 AI 按的那只手落空（`ChangeListPanel`）。
       lockState: lockStateOf(lockWorkOf(planWork, chapters)),
       // 全局锁定（作者 10-21「全局锁定（只读模式）」）开着：每一条都那样（同一处判，`lockOfItem`）。
       globalLock,
       ...(settingsDropImpact === undefined ? {} : { settingsDropImpact }),
     };
+}
+
+/** 按 `position` 排好的那一组的 id（`WorkText.siblingIds`，EXP-BATCH4 P5）。查不到那一组（节拍那一章不在）回 `undefined`。 */
+function siblingIdsOf(planWork: Work, group: InsertGroup): readonly string[] | undefined {
+  const ids = (rows: readonly { id: string; position: number }[]) => [...rows].sort((a, b) => a.position - b.position).map((one) => one.id);
+  switch (group.of) {
+    case "chapters":
+      return ids(planWork.chapters.filter((one) => one.volumeId === group.volumeId));
+    case "timeNodes":
+      return ids(planWork.timeNodes.filter((one) => one.parentId === group.parentId));
+    case "planNodes":
+      return ids(planWork.nodes.filter((one) => one.lineId === group.lineId && one.parentId === group.parentId));
+    case "materials":
+      return ids(planWork.materials);
+    case "beats": {
+      const chapter = planWork.chapters.find((one) => one.id === group.chapterId);
+      return chapter === undefined ? undefined : ids(chapter.beats);
+    }
+    case "storyLines":
+      return ids(planWork.lines);
+    case "volumes":
+      return ids(planWork.volumes);
+    case "cardCategories":
+      return ids(planWork.cardCategories.filter((one) => one.kind === group.cardKind));
+  }
 }
 
 /**

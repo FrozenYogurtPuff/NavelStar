@@ -256,7 +256,24 @@ export type WorkText = {
    * **可缺，缺了才照 `base.impact` 说**：这一格是 P2 补的，早先写下的夹具没有它；接线层一定给。
    */
   settingsDropImpact?: (kind: "card_category.settings" | "story_line.settings", id: string, fields: readonly FieldDef[]) => unknown;
+  /**
+   * 一组兄弟现在的先后（id，从前到后）：采纳「插在 X 后面」那几类时，同一个锚点后面前面几张卡建出来的那几行要跳过去（`afterEarlierCards`，
+   * EXP-BATCH4 P5）。这一层没有兄弟顺序（`model.ts` 的 `afterIdOf` 那一段），接线层（`workTextOf`）照屏幕上那一份书排好交过来。查不到那一组回
+   * `undefined`。**可缺**：早先写下的夹具没有它，缺了就照锚点紧后面（P5 之前那样）。
+   */
+  siblingIds?: (group: InsertGroup) => readonly string[] | undefined;
 };
+
+/** 「插在谁后面」那几类的一组兄弟（同一组里的才排在一起）：`siblingIds` 按它找、`insertOf` 认出一条新增落在哪一组。 */
+export type InsertGroup =
+  | { of: "chapters"; volumeId: string | null }
+  | { of: "timeNodes"; parentId: string | null }
+  | { of: "planNodes"; lineId: string; parentId: string | null }
+  | { of: "materials" }
+  | { of: "beats"; chapterId: string }
+  | { of: "storyLines" }
+  | { of: "volumes" }
+  | { of: "cardCategories"; cardKind: CardKind };
 
 /**
  * 一章现在的样子。
@@ -4511,12 +4528,19 @@ function conceptRemoveName(title: string, type: string): string {
  * 出场**（删卡不改正文）。待处理、已处理两种卡都画这一份（同 `existenceEnds`：已采纳之后卡已经不在了，照现在的书判一格都不剩）。
  *
  * 名字、分类先取书里现在那一张（作者提议之后改过名，卡上写的是现在要删的那一张），卡不在了退回 base。不是这一类、认不出 target：`null`。
+ *
+ * **待处理那张卡上，连带删掉哪几张照现在的书算**（EXP-BATCH4 P6，CONTROL 定）：按下去外键真会连删的是书里现在两端有它的那几张
+ * （`WorkText.conceptRelations`，同 live 罩红、同后端）；~~照提议那一刻的 `base.relations` 写~~——提议之后作者给它多挂了两张，卡上照旧「连带删掉 1 张」，
+ * 「仍然应用」删的是现在的 3 张。和提议那一刻不是同一组时多说一句提议时是几张（`proposedRelations`）。卡已经不在了（已采纳、`missing`）照 base 写：
+ * 那几张关系卡也跟着没了，查不到。
  */
 export type ConceptRemoveFace = {
   readonly name: string;
   /** 「沈砚（人物）」那一整串（`conceptRemoveName`）。 */
   readonly shown: string;
   readonly relations: readonly { readonly id: string; readonly line: string }[];
+  /** 名单照现在的书算、而且和提议那一刻那一组不一样时：提议那一刻是几张（`CASCADE_WAS`）。别的时候没有这一格。 */
+  readonly proposedRelations?: number;
   readonly mentions: number;
 };
 
@@ -4535,7 +4559,7 @@ export function conceptRemoveFace(item: ChangeItemView, work: WorkText): Concept
     const other = str(row, idKey);
     return other === null ? UNNAMED_CONCEPT : conceptLabel(other, work);
   };
-  const relations = rowsOf(base["relations"]).map((row, index) => {
+  const proposed = rowsOf(base["relations"]).map((row, index) => {
     const value = str(row, "value") ?? "";
     return {
       id: str(row, "id") ?? String(index),
@@ -4543,12 +4567,29 @@ export function conceptRemoveFace(item: ChangeItemView, work: WorkText): Concept
     };
   });
   const mentions = typeof base["mentions"] === "number" && base["mentions"] > 0 ? base["mentions"] : 0;
-  return { name: title === "" ? UNNAMED_CONCEPT : title, shown: conceptRemoveName(title, type), relations, mentions };
+  const face = { name: title === "" ? UNNAMED_CONCEPT : title, shown: conceptRemoveName(title, type), mentions };
+  // 待处理、卡还在、接线层给得出现在那几张：照现在的书（见抬头）。别的照 base。
+  const ties = item.status === "pending" && now !== undefined ? work.conceptRelations?.(id) : undefined;
+  if (ties === undefined) return { ...face, relations: proposed };
+  const relations = ties.map((tie) => {
+    const relation = work.relation(tie);
+    // 查不到那一张（接线层的关系卡表和连带那一格是同一份书，正常走不到）：base 里记过就照 base 写，不印 id。
+    if (relation === undefined) return proposed.find((one) => one.id === tie) ?? { id: tie, line: conceptLabel(tie, work) };
+    return {
+      id: tie,
+      line: `${conceptLabel(relation.aId, work)} — ${conceptLabel(relation.bId, work)}${relation.value === "" ? "" : `：${relation.value}`}`,
+    };
+  });
+  const listed = new Set(proposed.map((one) => one.id));
+  const same = listed.size === ties.length && ties.every((tie) => listed.has(tie));
+  return same ? { ...face, relations } : { ...face, relations, proposedRelations: proposed.length };
 }
 
 /** 卡面上「连带删掉」那一句（`data-cascade-relations`）、「正文里还有」那一句（`data-mentions`）。0 张 / 0 处那一行不写。 */
 export const CASCADE_RELATIONS = (count: number): string => `连带删掉 ${count} 张关系卡`;
 export const MENTIONS_LEFT = (count: number): string => `正文里还有 ${count} 处出场（删卡不改正文）`;
+/** 名单照现在的书算、和提议那一刻不是同一组时，「连带删掉 N 张关系卡」后面那一句（EXP-BATCH4 P6，`data-cascade-was`）。 */
+export const CASCADE_WAS = (count: number): string => `（提议时是 ${count} 张，之后变过）`;
 
 /* ==========================================================================
  * 设定卡的字段值（C2，作者 10-10）：`card.field_values`、带字段值的 `card.add`
@@ -9552,6 +9593,87 @@ export function withProposedText(
  *
  * 落点由**作者**给，不是算出来的——这条路存在的全部意义就是不替他猜。
  */
+/* ==========================================================================
+ * 同一个锚点后面挂着几条新增：采纳跟着预览走（EXP-BATCH4 P5）
+ * ========================================================================== */
+
+/**
+ * 一条「插在 X 后面」的新增：落在哪一组、排在谁后面（`null` = 那一组最前）、建出来的那一行是谁（老的 `time.point.add` 没铸 id 是 `null`）。
+ * 别的类回 `null`。
+ */
+export function insertOf(apply: ChangeApply): { group: InsertGroup; afterId: string | null; id: string | null } | null {
+  switch (apply.to) {
+    case "timePointAdd":
+      return { group: { of: "timeNodes", parentId: apply.parentId }, afterId: apply.afterId, id: apply.id };
+    case "timeFolderAdd":
+      return { group: { of: "timeNodes", parentId: apply.parentId }, afterId: apply.afterId, id: apply.folderId };
+    case "planNodeAdd":
+      return { group: { of: "planNodes", lineId: apply.lineId, parentId: apply.parentId }, afterId: apply.afterId, id: apply.id };
+    case "chapterAdd":
+      return { group: { of: "chapters", volumeId: apply.volumeId }, afterId: apply.afterId, id: apply.chapterId };
+    case "materialAdd":
+      return { group: { of: "materials" }, afterId: apply.afterId, id: apply.materialId };
+    case "beatAdd":
+      return { group: { of: "beats", chapterId: apply.chapterId }, afterId: apply.afterId, id: apply.beatId };
+    case "storyLineAdd":
+      return { group: { of: "storyLines" }, afterId: apply.afterId, id: apply.id };
+    case "volumeAdd":
+      return { group: { of: "volumes" }, afterId: apply.afterId, id: apply.volumeId };
+    case "cardCategoryAdd":
+      return { group: { of: "cardCategories", cardKind: apply.cardKind }, afterId: apply.afterId, id: apply.id };
+    default:
+      return null;
+  }
+}
+
+/** 一条采纳记录建出来的那一行（上面那几类的记录）；别的记录、记不下来的回 `null`。 */
+export function createdIdOf(application: Application | null): string | null {
+  if (application === null) return null;
+  switch (application.kind) {
+    case "timePointAdd":
+      return application.timeNodeId;
+    case "timeFolderAdd":
+      return application.folderId;
+    case "planNodeAdd":
+      return application.planNodeId;
+    case "chapterAdd":
+      return application.chapterId;
+    case "materialAdd":
+      return application.materialId;
+    case "beatAdd":
+      return application.beatId;
+    case "storyLineAdd":
+      return application.lineId;
+    case "volumeAdd":
+      return application.volumeId;
+    case "cardCategoryAdd":
+      return application.categoryId;
+    default:
+      return null;
+  }
+}
+
+/**
+ * **采纳跟着预览走**（EXP-BATCH4 P5，CONTROL 定）：同一个锚点后面挂着几条新增时，预览按卡的先后画（入司 → 甲 → 乙：AI 一前一后提甲、乙，意思就是
+ * 甲在前）。~~每一条都插在锚点紧后面~~：按卡的先后采纳（含 ✓✓、多选），乙落在锚点和甲之间，成了入司 → 乙 → 甲。
+ *
+ * 落点规矩：从锚点往后，**紧挨着的、由排在这张卡前面的那几张卡建出来的那几行**跳过去，插在它们后面；排在后面的卡建的、作者自己的行不跳（照锚点紧后面）。
+ * 所以不管作者先点哪一张都是入司 → 甲 → 乙：先点甲再点乙，乙跳过甲；先点乙再点甲，甲紧挨着锚点、乙不跳。作者把甲挪走了，甲就不再紧挨着，不跳。
+ *
+ * `earlier`：排在这张卡前面的那几张卡建出来的行（`createdIdOf`）。查不到那一组的先后（老夹具）、锚点不在那一组里：原样交回。
+ */
+export function afterEarlierCards(apply: ChangeApply, earlier: ReadonlySet<string>, work: WorkText): ChangeApply {
+  const insert = insertOf(apply);
+  if (insert === null || earlier.size === 0) return apply;
+  const siblings = work.siblingIds?.(insert.group);
+  if (siblings === undefined) return apply;
+  let at = insert.afterId === null ? -1 : siblings.indexOf(insert.afterId);
+  if (insert.afterId !== null && at === -1) return apply;
+  while (at + 1 < siblings.length && earlier.has(siblings[at + 1]) && siblings[at + 1] !== insert.id) at += 1;
+  const afterId = at === -1 ? null : siblings[at];
+  return afterId === insert.afterId ? apply : ({ ...apply, afterId } as ChangeApply);
+}
+
 export function applyAtOccurrence(
   item: ChangeItemView,
   work: WorkText,

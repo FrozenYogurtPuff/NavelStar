@@ -371,6 +371,12 @@ export type LiveTarget = {
    * （`liveMode.ts` 的 `liveTypingLock`）。
    */
   typingVoids?: readonly string[];
+  /**
+   * 在这几章的**章纲**上改字也会让它作废（EXP-BATCH4 P7）：拆章 / 合章比的整份 `ChapterStructure` 里有章纲（`manuscriptStructure.ts` 的
+   * `CHAPTER_ROW_KEYS`，合章预览带着合出来的章纲，不能从比对里拿掉）；节拍那几类比的 `BeatStructure` 不带章纲，不锁。大纲页那两处章纲编辑框照它只读
+   * （`VolumesWorkbench.tsx`）。~~只锁正文~~：在大纲页改一个字，拆 / 合章那张卡就变「原文已变」、连「应用」都没有。
+   */
+  outlineVoids?: readonly string[];
 };
 
 /** 定位不住：一句给作者看的理由，**不给目标**。 */
@@ -966,8 +972,10 @@ function chaptersTouched(apply: ChangeApply, place: LivePlace): readonly string[
   return place.page === "write" && place.chapterId !== null ? [place.chapterId] : [];
 }
 
-function typingVoidsOf(apply: ChangeApply, place: LivePlace): { typingVoids?: readonly string[] } {
-  return voidedByTyping(apply) ? { typingVoids: chaptersTouched(apply, place) } : {};
+function typingVoidsOf(apply: ChangeApply, place: LivePlace): { typingVoids?: readonly string[]; outlineVoids?: readonly string[] } {
+  if (!voidedByTyping(apply)) return {};
+  const chapters = chaptersTouched(apply, place);
+  return apply.to === "chapterSplit" || apply.to === "chapterMerge" ? { typingVoids: chapters, outlineVoids: chapters } : { typingVoids: chapters };
 }
 
 /* ==========================================================================

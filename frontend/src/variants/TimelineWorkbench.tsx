@@ -10,6 +10,7 @@ import {
   timePointUsage,
   timeTitle,
   type CardChange,
+  type TimePointUsage,
 } from "../model";
 import { timeSubtreeIds } from "../model";
 import { ghostsAfter, liveFieldsOf, liveShadowOf, type LiveFaint, type LiveGhost, type LiveShadow } from "../liveShadow";
@@ -606,7 +607,8 @@ function TimelineList({
                     }`}
                   >
                     <Caret open={open} className="text-[#a79b8d]" />
-                    <span className="min-w-0 flex-1 truncate">
+                    {/* 名字那一格挂 `data-time-name`（同时间点那一行，e2e 量它看不看得全，EXP-BATCH4 单 19 · 五）。 */}
+                    <span data-time-name="" className="min-w-0 flex-1 truncate">
                       <LiveName mark={mark} title={node.title} />
                     </span>
                     {markLabel !== undefined && (
@@ -726,7 +728,12 @@ function TimelineList({
                         : ""
                 }`}
               >
-                <span className="min-w-0 flex-1 truncate text-[14px] text-[#4f4842]">
+                {/*
+                  **名字优先，统计先让**（EXP-BATCH4 单 19 · 五）：名字按自己的宽度排（`shrink`，不 `flex-1`），右边那串统计收得比它快一千倍、
+                  收不下就省略号（悬停看全）。~~名字 `flex-1`、标签和统计都 `shrink-0`~~：标上「要删掉」、统计又长（「2节点·3快照·2登场/退场」）时，
+                  宽度全从名字里扣，「入司夜」只剩「入…」、「青绫抵司」只剩「青·」（单 18 文件夹那张截图七行）。统计让到一个字都不剩，名字才开始截。
+                */}
+                <span data-time-name="" className="min-w-0 shrink truncate text-[14px] text-[#4f4842]">
                   <LiveName mark={mark} title={node.title} />
                 </span>
                 {markLabel !== undefined && (
@@ -734,10 +741,8 @@ function TimelineList({
                     {markLabel}
                   </span>
                 )}
-                <span className="shrink-0 text-[12px] text-[#b0a498]">
-                  {usage.nodes + usage.textRefs}节点·{usage.snapshots}快照
-                  {/* 只有登场 / 退场落在这里的时刻也有人引用（「无引用」不收它），行上得看得出为什么。 */}
-                  {usage.bounds > 0 ? `·${usage.bounds}登场/退场` : ""}
+                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[12px] text-[#b0a498]">
+                  {countsOf(usage)}
                 </span>
               </button>
               {/* ~~`<LiveFields mark={mark} />`~~：同文件夹那一行——这一行显示名字和引用数，描述画在详情那一框里。 */}
@@ -788,6 +793,13 @@ function TimelineList({
       </div>
     </LeftRail>
   );
+}
+
+/**
+ * 时间点那一行右边那串统计：「2节点·3快照」，登场 / 退场落在这一刻的接着写（「无引用」不收它，行上得看得出为什么）。
+ */
+function countsOf(usage: TimePointUsage): string {
+  return `${usage.nodes + usage.textRefs}节点·${usage.snapshots}快照${usage.bounds > 0 ? `·${usage.bounds}登场/退场` : ""}`;
 }
 
 /**

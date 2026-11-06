@@ -29,6 +29,9 @@ import {
   type FoldSpot,
   type FoldStep,
   parseApplication,
+  afterEarlierCards,
+  createdIdOf,
+  insertOf,
   paragraphTargetLabel,
   proposedText,
   ACT_WORD,
@@ -2903,6 +2906,8 @@ export function ChangeListPanel({
   const [tombstones, setTombstones] = useState<Record<string, TombstoneRead | null>>({});
   /** 这一笔写进去之后接线层交回来的东西（`ApplyEcho`）。同一时刻只有一笔在等（`busyId`），一格就够。 */
   const echoed = useRef<Echoed>({ ...NO_ECHO });
+  /** 这一页里采纳成了的新增各建了哪一行（EXP-BATCH4 P5，`earlierCreated`）：条目 id → 那一行的 id。 */
+  const createdHere = useRef(new Map<string, string>());
   /** 本次挂载里已经打过点的那几把键（变更集 id；撤回是 `undo:<条目 id>`）。见 `ensurePoint` 抬头里的凭据一。 */
   const pointed = useRef<Set<string>>(new Set());
   /**
@@ -2947,6 +2952,8 @@ export function ChangeListPanel({
     work,
     undoWork,
     itemsBySet,
+    // 卡的先后（`ordered`，下面才算出来；layout effect 每次渲染换成那一份）。
+    ordered: [] as readonly ChangeItemView[],
     saveStatus,
     workGeneration,
     applyToWork,
@@ -3380,6 +3387,20 @@ export function ChangeListPanel({
   };
 
   /**
+   * 排在这张卡前面那几张卡（卡的先后，`ordered`）建出来的那几行（EXP-BATCH4 P5）：采纳记录里记的那一行（`createdIdOf`）；刚在这里采纳、清单还没
+   * 重读回来的照这里记下的（`createdHere`）。
+   */
+  const earlierCreated = (item: ChangeItemView): ReadonlySet<string> => {
+    const out = new Set<string>();
+    for (const one of latest.current.ordered) {
+      if (one.id === item.id) break;
+      const id = createdHere.current.get(one.id) ?? (one.status === "adopted" ? createdIdOf(parseApplication(one.application)) : null);
+      if (id !== null && id !== undefined) out.add(id);
+    }
+    return out;
+  };
+
+  /**
    * 采纳。**先写作品，落盘了才记 `adopted`**——清单不许撒谎。
    *
    * 写入链是乐观的，`applyToWork` 回来不等于落了盘；等的是 `settleWork` 交回来的那一下（写入链自己的落定信号），
@@ -3468,8 +3489,14 @@ export function ChangeListPanel({
       const generation = latest.current.workGeneration;
       let applied: boolean | WriteRefusal;
       try {
+        /*
+          同一个锚点后面挂着几条新增：**写进书**的那一笔跳过前面几张卡建出来的那几行（EXP-BATCH4 P5，`afterEarlierCards`），落下来的次序和预览一样。
+          **采纳记录照旧记提议里的锚点**（下面 `awaiting.apply` 是 `writing`）：后端核记录要 `afterId` 和提议那一格一样（`change_set.py` 的
+          `chapterAdd` / `planNodeAdd` / `beatAdd` 那几支），撤回删新增按 id 删、不看它落在哪。
+        */
+        const placed = afterEarlierCards(writing, earlierCreated(item), latest.current.work);
         // 最新那一次渲染的接线层（槽号、整组先后照此刻的作品算），同撤回那条路。~~按下那一刻那次渲染的闭包~~。
-        applied = await latest.current.applyToWork(writing, echo, by);
+        applied = await latest.current.applyToWork(placed, echo, by);
       } catch {
         applied = ADOPT_THREW;
       }
@@ -3546,6 +3573,9 @@ export function ChangeListPanel({
       structure: echoed.current.structure,
       swapped: echoed.current.swapped,
     });
+    // 这一条建出来的那一行（EXP-BATCH4 P5）：清单重读回来之前，后面那几张卡采纳时照它跳过去（`earlierCreated`）。
+    const created = insertOf(awaiting.apply)?.id ?? null;
+    if (created !== null) createdHere.current.set(awaiting.itemId, created);
     void (async () => {
       const patched = await setChangeItemStatus(awaiting.itemId, "adopted", { application: application ?? undefined });
       // 写进作品之后、记账之前这一条已经有了结论（AI 那一路先拍了板，后端回 409 `not_pending`）：作品是这一头改的，清单上记的是别的结论——照实说，同 `STRANDED`。
@@ -3654,7 +3684,7 @@ export function ChangeListPanel({
     layout effect 在提交里、浏览器能派发下一个事件之前就跑完，所以屏幕上看得见这颗按钮的任何时刻，这一份都已经是它那一次渲染的。
   */
   useLayoutEffect(() => {
-    latest.current = { work, undoWork, itemsBySet, saveStatus, workGeneration, applyToWork, settleWork, adopt };
+    latest.current = { work, undoWork, itemsBySet, ordered, saveStatus, workGeneration, applyToWork, settleWork, adopt };
   });
 
   const noteUndo = (itemId: string, note: UndoNote | null) =>

@@ -20,6 +20,7 @@ import { restoreScrollProbe } from "./scrollProbe";
 import { outlineLocked } from "../outline/OutlineWorkbench";
 import { VariantA } from "./VariantA";
 import { typingLockNote, workTextOf } from "./VariantAWrite";
+import { OUTLINE_LOCK_NOTE } from "./VolumesWorkbench";
 
 /**
  * Live mode · L4：章那六类在**章树和大纲页上**画出来，期间那一片写不动。
@@ -1205,7 +1206,7 @@ describe("预览拆章 / 合章 / 节拍范围这几类时正文先不能打字�
     pick(splitChapterItem());
     await settleWrites();
 
-    expect(session().typingLock).toEqual({ kind: "chapter.split", chapterIds: ["c3"] });
+    expect(session().typingLock).toEqual({ kind: "chapter.split", chapterIds: ["c3"], outlineChapterIds: ["c3"] });
     expect(writable()).toBe(false);
     expect(editor()).toHaveAttribute("aria-readonly", "true");
     expect(toolbar()).toBeNull();
@@ -1228,7 +1229,7 @@ describe("预览拆章 / 合章 / 节拍范围这几类时正文先不能打字�
     await at("c4");
     pick(mergeChapterItem());
     await settleWrites();
-    expect(session().typingLock).toEqual({ kind: "chapter.merge", chapterIds: ["c4", "c5"] });
+    expect(session().typingLock).toEqual({ kind: "chapter.merge", chapterIds: ["c4", "c5"], outlineChapterIds: ["c4", "c5"] });
     expect(writable()).toBe(false);
     expect(note("chapter.merge")).not.toBeNull();
 
@@ -1255,7 +1256,8 @@ describe("预览拆章 / 合章 / 节拍范围这几类时正文先不能打字�
       if (kind === "beat.add") clearB6();
       pick(one);
       await settleWrites();
-      expect(session().typingLock, kind).toEqual({ kind, chapterIds: ["c3"] });
+      // 节拍那几类比的结构不带章纲：章纲不锁（EXP-BATCH4 P7）。
+      expect(session().typingLock, kind).toEqual({ kind, chapterIds: ["c3"], outlineChapterIds: [] });
       expect(writable(), kind).toBe(false);
       expect(note(kind), kind).not.toBeNull();
       cleanup();
@@ -1289,6 +1291,35 @@ describe("预览拆章 / 合章 / 节拍范围这几类时正文先不能打字�
     await settleWrites();
     expect(session().liveLocked).toBe(true);
     expect(writable()).toBe(true);
+  });
+
+  /*
+    EXP-BATCH4 P7：拆 / 合章比的整份结构里有章纲（合章预览带着合出来的章纲）。~~在大纲页改章纲照样让预览作废~~（变「原文已变」、连「应用」都没有）→
+    预览时它动到的那几章的章纲也只读，说为什么；别的章照常。
+  */
+  it("P7 · 合章预览时大纲页那两章的章纲只读、说为什么，打字一笔不写、卡照旧能应用；别的章章纲照常能改", async () => {
+    open();
+    await at("c4");
+    pick(mergeChapterItem());
+    await settleWrites();
+    fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
+    fireEvent.click(screen.getByRole("button", { name: "大纲" }));
+    const box = (label: string) => screen.getByRole("textbox", { name: `章纲 · ${label}` }) as HTMLTextAreaElement;
+    const c5 = box("第5章 火班");
+    expect(c5).toHaveAttribute("readonly");
+    const before = session().planWork.chapters.find((one) => one.id === "c5")?.outline;
+    fireEvent.change(c5, { target: { value: `${before ?? ""}又补一句` } });
+    await settleWrites();
+    expect(session().planWork.chapters.find((one) => one.id === "c5")?.outline).toBe(before);
+    expect(screen.getAllByText(OUTLINE_LOCK_NOTE("chapter.merge")).length).toBeGreaterThan(0);
+    // 卡照旧能应用（判定那一层对着屏幕上那一份书）。
+    expect(assess(mergeChapterItem(), workTextOf(session().planWork, session().drafts)).outcome).toBe("ready");
+    // 别的章（第 3 章）照常能改。
+    const c3 = box("第3章 青绫纸");
+    expect(c3).not.toHaveAttribute("readonly");
+    fireEvent.change(c3, { target: { value: "第三章的章纲改一改" } });
+    await settleWrites();
+    expect(session().planWork.chapters.find((one) => one.id === "c3")?.outline).toBe("第三章的章纲改一改");
   });
 
   it("翻到别的提议就解：从拆章翻到改章名，同一章能写了", async () => {

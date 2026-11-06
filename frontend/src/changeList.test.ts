@@ -46,6 +46,7 @@ import {
   // E 单（删概念卡、改名 / 别名 / 两端 / 方向）。
   CASCADE_MOVED,
   CASCADE_RELATIONS,
+  CASCADE_WAS,
   categoryNameOf,
   conceptRemoveFace,
   kindName,
@@ -3237,7 +3238,7 @@ describe("E 单 · 删概念卡（card.remove）· 判定与卡面", () => {
     expect(assess(removeItem({ base: { ...base, relations: [] } }), book("沈砚", [])).outcome).toBe("ready");
   });
 
-  it("卡面那一支：名字（分类）、连带删掉的关系卡逐张「甲 — 乙：值」（用 base 里那一刻的名字）、正文里还有几处出场；0 张 / 0 处就是空的", () => {
+  it("卡面那一支：名字（分类）、连带删掉的关系卡逐张「甲 — 乙：值」（书里查不到那一张的照 base 里那一刻的名字）、正文里还有几处出场；0 张 / 0 处就是空的", () => {
     expect(conceptRemoveFace(removeItem(), book())).toEqual({
       name: "沈砚",
       shown: "沈砚（人物）",
@@ -3249,10 +3250,48 @@ describe("E 单 · 删概念卡（card.remove）· 判定与卡面", () => {
     });
     // 卡已经删了（已采纳之后）：名字照 base 写，不印 id。
     expect(conceptRemoveFace(removeItem(), cardFieldsWork({ concept: () => undefined }))?.shown).toBe("沈砚（人物）");
-    expect(conceptRemoveFace(removeItem({ base: { ...base, relations: [], mentions: 0 } }), book())).toMatchObject({ relations: [], mentions: 0 });
+    // 提议那一刻、现在都一张没挂（待处理那张卡照现在的书算，EXP-BATCH4 P6）。
+    expect(conceptRemoveFace(removeItem({ base: { ...base, relations: [], mentions: 0 } }), book("沈砚", []))).toMatchObject({ relations: [], mentions: 0 });
     expect(conceptRemoveFace(cardFieldsItem(), book())).toBeNull();
     expect(CASCADE_RELATIONS(2)).toBe("连带删掉 2 张关系卡");
     expect(MENTIONS_LEFT(3)).toBe("正文里还有 3 处出场（删卡不改正文）");
+  });
+
+  /*
+    EXP-BATCH4 P6（CONTROL 定）：待处理那张卡上「连带删掉 N 张关系卡」和名单照**现在的书**算——按下去外键真会连删的那几张（同 live 罩红）。
+    exp 那个场景：提议时沈砚只挂着 rel1，之后作者又挂了 rel2、rel9，现在 3 张。~~卡上照 base「连带删掉 1 张」~~，「仍然应用」删的是 3 张。
+    和提议那一刻不是同一组：多说一句提议时是几张。已采纳那张（卡已经没了）照旧照 base。
+  */
+  it("P6：提议之后关系变了——待处理那张卡上照现在的书：3 张、逐张点名（现在两端的名字、线上的字），带一句「提议时是 1 张，之后变过」；已采纳那张照 base", () => {
+    const relations: Record<string, { aId: string; bId: string; value: string }> = {
+      rel1: { aId: "k1", bId: "k2", value: "怀疑" },
+      rel2: { aId: "k3", bId: "k1", value: "" },
+      rel9: { aId: "k1", bId: "k3", value: "后来作者自己加的" },
+    };
+    const now = cardFieldsWork({
+      concept: (id) =>
+        id === "k1" ? { id, title: "沈砚", type: "人物" } : id === "k2" ? { id, title: "程录事", type: "" } : id === "k3" ? { id, title: "巡夜司", type: "" } : undefined,
+      conceptRelations: (id) => (id === "k1" ? ["rel1", "rel2", "rel9"] : []),
+      relation: (id) =>
+        relations[id] === undefined
+          ? undefined
+          : { id, type: "", directed: false, description: "", ...relations[id] },
+    });
+    const proposedOne = { ...base, relations: [base.relations[0]] };
+    const face = conceptRemoveFace(removeItem({ base: proposedOne }), now);
+    expect(face?.relations).toEqual([
+      { id: "rel1", line: "沈砚 — 程录事：怀疑" },
+      { id: "rel2", line: "巡夜司 — 沈砚" },
+      { id: "rel9", line: "沈砚 — 巡夜司：后来作者自己加的" },
+    ]);
+    expect(face?.proposedRelations).toBe(1);
+    expect(CASCADE_WAS(1)).toBe("（提议时是 1 张，之后变过）");
+    // 同一组（先后不同不算）：不多说那一句。
+    expect(conceptRemoveFace(removeItem(), cardFieldsWork({ ...now, conceptRelations: () => ["rel2", "rel1"] }))?.proposedRelations).toBeUndefined();
+    // 数一样、换了一张：也说。
+    expect(conceptRemoveFace(removeItem({ base: proposedOne }), cardFieldsWork({ ...now, conceptRelations: () => ["rel9"] }))?.proposedRelations).toBe(1);
+    // 已采纳：照 base（那几张关系卡也跟着没了）。
+    expect(conceptRemoveFace(removeItem({ base: proposedOne, status: "adopted" }), now)?.relations).toEqual([{ id: "rel1", line: "沈砚 — 程录事：怀疑" }]);
   });
 });
 

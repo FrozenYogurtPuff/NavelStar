@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   CASCADE_RELATIONS,
+  CASCADE_WAS,
   type ChangeDetail,
   type ConceptRemoveFace,
   type ExistenceEnd,
@@ -507,7 +508,11 @@ function ConceptRemoveRows({ face, faint }: { face: ConceptRemoveFace; faint: bo
       {/* 连带删掉的那几张关系卡整块是旧版那一侧（逐张红底）：显示新版时连同那一行说明一起不画。 */}
       {face.relations.length > 0 && (
         <div data-cascade-relations="" className={`${DIFF_SIDE.before} text-[13px] leading-6 ${ink}`}>
-          <p>{CASCADE_RELATIONS(face.relations.length)}：</p>
+          <p>
+            {CASCADE_RELATIONS(face.relations.length)}
+            {/* 名单照现在的书算、和提议那一刻不是同一组（EXP-BATCH4 P6）：提议时是几张。 */}
+            {face.proposedRelations !== undefined && <span data-cascade-was="">{CASCADE_WAS(face.proposedRelations)}</span>}：
+          </p>
           <ul className="mt-0.5 space-y-0.5 font-serif">
             {face.relations.map((relation) => (
               <li key={relation.id} className={`w-fit rounded px-1 ${markClass("removed", faint)}`}>
@@ -543,7 +548,9 @@ function conceptRemovePeek(face: ConceptRemoveFace, faint: boolean) {
         <span className={DIFF_SIDE.before}>
           <span className="text-[#b3a99e]"> · </span>
           <span data-cascade-relations="">
-            {CASCADE_RELATIONS(face.relations.length)}：{face.relations.map((relation) => relation.line).join("；")}
+            {CASCADE_RELATIONS(face.relations.length)}
+            {face.proposedRelations !== undefined && <span data-cascade-was="">{CASCADE_WAS(face.proposedRelations)}</span>}：
+            {face.relations.map((relation) => relation.line).join("；")}
           </span>
         </span>
       )}

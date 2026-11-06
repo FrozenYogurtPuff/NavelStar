@@ -353,6 +353,12 @@ export function VolumesSurface({
    * 别的那几格照旧是框，在上面打字存回去的是撤完那一份上的章纲（删掉的那一卷还在这一页上，写给一卷书里没有的卷）。CONTROL 10-29：撤完那一份不许写回书。
    */
   const viewingHistory = session.liveRecalled !== null;
+  /**
+   * 预览拆章 / 合章时，它动到的那几章的章纲先不能改（EXP-BATCH4 P7，`Session.typingLock.outlineChapterIds`）：拆 / 合章比的整份结构里有章纲，在这里
+   * 改一个字那张卡就变「原文已变」、连「应用」都没有。~~只锁正文~~。别的章照常改；节拍那几类预览时不锁章纲（它们不比章纲）。
+   */
+  const outlineLocked = (chapterId: string): boolean => session.typingLock?.outlineChapterIds.includes(chapterId) === true;
+  const outlineLockNote = session.typingLock === null ? "" : OUTLINE_LOCK_NOTE(session.typingLock.kind);
   /** 影子那一族收的是分层，不是单独一条。见 `session.liveLayers`。 */
   const liveLayers = session.liveLayers;
   /** 这一行现在叫什么。挪动那几类的绿影画的是同一条记录，名字跟着真实那一份走。 */
@@ -687,24 +693,33 @@ export function VolumesSurface({
         text={chapter.outline}
         editorLabel={`第${chapterNumber}章章纲`}
         placeholder="这一章要发生什么……"
-        readOnly={viewingHistory}
+        readOnly={viewingHistory || outlineLocked(chapter.id)}
         onTextChange={(text) => {
-          if (viewingHistory) return;
+          if (viewingHistory || outlineLocked(chapter.id)) return;
           session.setOutlineText("chapter", chapter.id, text);
           documentMode.markDocumentChanged();
         }}
         onBlur={documentMode.flushDocumentWrites}
         {...outlinePreview(liveOutlineOf("chapter", chapter.id), session.liveReveal?.requestId)}
-        {...(showBeatsOf(chapter)
+        {...(showBeatsOf(chapter) || outlineLocked(chapter.id)
           ? {
               aside: (
-                <OutlineBeats
-                  chapter={chapter}
-                  text={textOf(chapter)}
-                  variant="strip"
-                  shadow={beatShadowOf(chapter.id)}
-                  onPick={(beatId) => pickBeat(chapter.id, beatId)}
-                />
+                <>
+                  {outlineLocked(chapter.id) && (
+                    <p data-outline-lock="" className="text-[12px] leading-5 text-[#8b6a3e]">
+                      {outlineLockNote}
+                    </p>
+                  )}
+                  {showBeatsOf(chapter) && (
+                    <OutlineBeats
+                      chapter={chapter}
+                      text={textOf(chapter)}
+                      variant="strip"
+                      shadow={beatShadowOf(chapter.id)}
+                      onPick={(beatId) => pickBeat(chapter.id, beatId)}
+                    />
+                  )}
+                </>
               ),
             }
           : {})}
@@ -1177,9 +1192,10 @@ export function VolumesSurface({
                       ref={holdBox(`chapter:${chapter.id}`)}
                       aria-label={`章纲 · ${chapterLabel(work, chapter.id)}`}
                       value={chapter.outline}
-                      readOnly={viewingHistory}
+                      readOnly={viewingHistory || outlineLocked(chapter.id)}
                       onChange={(event) =>
                         !viewingHistory &&
+                        !outlineLocked(chapter.id) &&
                         session.setOutlineText(
                           "chapter",
                           chapter.id,
@@ -1190,6 +1206,12 @@ export function VolumesSurface({
                       placeholder="这一章要发生什么……"
                       className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
                     />
+                    )}
+                    {/* 预览拆 / 合章、这一章是它动到的那几章之一：章纲只读，说为什么（EXP-BATCH4 P7）。 */}
+                    {outlineLocked(chapter.id) && (
+                      <p data-outline-lock="" className="mt-1 text-[12px] leading-5 text-[#8b6a3e]">
+                        {outlineLockNote}
+                      </p>
                     )}
                     {showBeatsOf(chapter) && (
                       <OutlineBeats
@@ -1224,3 +1246,9 @@ export function VolumesSurface({
     </div>
   );
 }
+
+/**
+ * 预览拆章 / 合章时章纲只读，那几章章纲框旁边那一句（EXP-BATCH4 P7；同正文上方那一句的说法，`VariantAWrite.tsx` 的 `typingLockNote`）。
+ */
+export const OUTLINE_LOCK_NOTE = (kind: string): string =>
+  `这一条${kind === "chapter.merge" ? "要合并这几章" : "要拆这一章"}，改章纲会让它作废，预览时章纲先不能改。点「退出 live mode」就能接着改。`;

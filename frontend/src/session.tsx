@@ -422,8 +422,11 @@ export type LiveProgressRow = {
   versions: number;
 };
 
-/** 正文先不能打字的那一条（`Session.typingLock`）：哪一类（正文上方那一句按类说它要动什么）、动到哪几章。 */
-export type TypingLock = { kind: string; chapterIds: readonly string[] };
+/**
+ * 正文先不能打字的那一条（`Session.typingLock`）：哪一类（正文上方那一句按类说它要动什么）、动到哪几章。`outlineChapterIds`：这几章的章纲也先不能改
+ * （拆章 / 合章，EXP-BATCH4 P7，`LiveTarget.outlineVoids`）；别的类是空的。
+ */
+export type TypingLock = { kind: string; chapterIds: readonly string[]; outlineChapterIds: readonly string[] };
 
 export type Session = {
   surface: Surface;
@@ -3296,7 +3299,9 @@ function SessionState({
    */
   const typingLock = useMemo<TypingLock | null>(() => {
     const lock = liveTypingLock(live, (shot) => shot.target.typingVoids);
-    return lock === null ? null : { kind: lock.target.target.kind, chapterIds: lock.chapterIds };
+    return lock === null
+      ? null
+      : { kind: lock.target.target.kind, chapterIds: lock.chapterIds, outlineChapterIds: lock.target.target.outlineVoids ?? [] };
   }, [live]);
   /**
    * **屏幕上同时画着的那几层**：本轮已经走过的那几处（浅）+ 正看着的这一处（正常）。

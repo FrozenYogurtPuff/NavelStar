@@ -6100,3 +6100,48 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
     });
   });
 });
+
+/*
+  EXP-BATCH4 P5（CONTROL 定「采纳跟着预览走」）：两条「新添一章」都挂在卷二 c7 后面，甲在前、乙在后（各一轮）。~~乙插在 c7 紧后面、落成 c7 → 乙 → 甲~~。
+  写进书那一笔跳过前面那张卡建的那一行；**采纳记录照旧记提议里那一格锚点**：后端核记录要 `afterId` 和提议一样（`change_set.py` 的 `chapterAdd` 那一支），
+  记成跳过以后的那一章就 422、条目挂在待处理（e2e 真后端头一回就红在这里）。
+*/
+describe("采纳 · 同一个锚点后面挂着两条新添一章（EXP-BATCH4 P5）", () => {
+  const add = (id: string, chapterId: string, title: string, position: number): ChangeItemView =>
+    structuralItem({
+      id,
+      versionRootId: id,
+      variantGroup: `g-${id}`,
+      position,
+      kind: "chapter.add",
+      target: { volumeId: "v2", afterId: "c7" },
+      payload: { chapterId, volumeId: "v2", afterId: "c7", title, text: "", outline: "" },
+      base: {},
+    });
+  const statusPatch = (wire: Wire[], itemId: string) =>
+    wire.find((one) => one.method === "PATCH" && one.url.includes(`/change-items/${itemId}/status`));
+  const volumeTwo = () =>
+    session()
+      .planWork.chapters.filter((one) => one.volumeId === "v2")
+      .sort((a, b) => a.position - b.position)
+      .map((one) => one.id);
+
+  it("按卡的先后：乙写进书落在甲后面（c7 → 甲 → 乙 → c8）；两条的采纳记录都照提议记 afterId c7", async () => {
+    const wire = openChangeList([add("i1", "c9", "甲", 0), add("i2", "c10", "乙", 1)]);
+    const [first] = await screen.findAllByRole("button", { name: "应用" });
+    fireEvent.click(first);
+    await waitFor(() => expect(statusPatch(wire, "i1"), "甲没记账").toBeDefined());
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "应用" })).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(statusPatch(wire, "i2"), "乙没记账").toBeDefined());
+
+    await waitFor(() => expect(volumeTwo()).toEqual(["c7", "c9", "c10", "c8"]));
+    // 写进书：乙那一笔的槽号在甲后面（卷二那一组里第 2 号）。
+    const posts = wire.filter((one) => one.method === "POST" && new URL(one.url, "http://x").pathname === "/api/chapters");
+    expect(posts.map((one) => JSON.parse(String(one.body)).position)).toEqual([1, 2]);
+    // 记账：两条都照提议记 afterId c7（后端照提议核）。
+    for (const itemId of ["i1", "i2"]) {
+      expect(JSON.parse(String(statusPatch(wire, itemId)?.body)).application.afterId, itemId).toBe("c7");
+    }
+  });
+});

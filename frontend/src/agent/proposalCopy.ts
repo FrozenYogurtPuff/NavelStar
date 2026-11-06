@@ -1,5 +1,5 @@
 import type { ChangeItemView } from "../api/writes";
-import { CASCADE_RELATIONS, type Fields, parseApplication, paragraphTarget, REMOVED } from "../changeList";
+import { CASCADE_RELATIONS, CASCADE_WAS, type Fields, parseApplication, paragraphTarget, REMOVED } from "../changeList";
 import { NO_VALUE, type CardView } from "./proposalFaces";
 
 /**
@@ -75,7 +75,10 @@ function rowLines(view: CardView | null): string[] {
         `概念卡：${faces.face.shown}`,
         ...(faces.face.relations.length === 0
           ? []
-          : [`${CASCADE_RELATIONS(faces.face.relations.length)}：`, ...faces.face.relations.map((relation) => `· ${relation.line}`)]),
+          : [
+              `${CASCADE_RELATIONS(faces.face.relations.length)}${faces.face.proposedRelations === undefined ? "" : CASCADE_WAS(faces.face.proposedRelations)}：`,
+              ...faces.face.relations.map((relation) => `· ${relation.line}`),
+            ]),
       ];
   }
 }
