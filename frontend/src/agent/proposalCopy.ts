@@ -1,5 +1,5 @@
 import type { ChangeItemView } from "../api/writes";
-import { CASCADE_RELATIONS, CASCADE_WAS, type Fields, parseApplication, paragraphTarget, REMOVED } from "../changeList";
+import { CASCADE_RELATIONS, CASCADE_WAS, type Fields, parseApplication, paragraphTarget, REMOVED, TIME_REMOVE_LABEL } from "../changeList";
 import { NO_VALUE, type CardView } from "./proposalFaces";
 
 /**
@@ -79,6 +79,13 @@ function rowLines(view: CardView | null): string[] {
               `${CASCADE_RELATIONS(faces.face.relations.length)}${faces.face.proposedRelations === undefined ? "" : CASCADE_WAS(faces.face.proposedRelations)}：`,
               ...faces.face.relations.map((relation) => `· ${relation.line}`),
             ]),
+      ];
+    // 删时间点 / 连内容删文件夹（EXP-BATCH4 P1）：同卡上那几行——删的是哪一个、文件夹里一起删掉的、会受影响的那几样。
+    case "timeRemove":
+      return [
+        `${TIME_REMOVE_LABEL[faces.face.kind]}：${faces.face.shown}`,
+        ...(faces.face.members === null ? [] : [faces.face.members]),
+        ...faces.face.effects.map((effect) => effect.text),
       ];
   }
 }

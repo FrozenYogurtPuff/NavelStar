@@ -15,6 +15,8 @@ import {
   type StructureLine,
   type StructureUnit,
   structureWindow,
+  TIME_REMOVE_LABEL,
+  type TimeRemoveFace,
 } from "../changeList";
 import { DIFF_SIDE, cardLayout, diffParagraphs, diffText, foldPeekLead, foldUnchanged, markClass, peekParts } from "../diff";
 import { markNewlines } from "../diffMarks";
@@ -309,7 +311,9 @@ export type FacesView =
   /** 改设定卡的在场区间（`card.existence`，作者 10-15）：自己那一支（`ExistenceRows`），数据由 `changeList.ts` 的 `existenceEnds` 拼。 */
   | { of: "existence"; ends: readonly ExistenceEnd[] }
   /** 删概念卡（`card.remove`，E 单）：自己那一支（`ConceptRemoveRows`），数据由 `changeList.ts` 的 `conceptRemoveFace` 拼。 */
-  | { of: "conceptRemove"; face: ConceptRemoveFace };
+  | { of: "conceptRemove"; face: ConceptRemoveFace }
+  /** 删时间点 / 连内容删文件夹（`time.point.remove`，EXP-BATCH4 P1）：自己那一支（`TimeRemoveRows`），数据由 `changeList.ts` 的 `timeRemoveFace` 拼。 */
+  | { of: "timeRemove"; face: TimeRemoveFace };
 
 export function Faces({
   view,
@@ -344,6 +348,7 @@ export function Faces({
   }
   if (view.of === "existence") return <ExistenceRows ends={view.ends} faint={faint} />;
   if (view.of === "conceptRemove") return <ConceptRemoveRows face={view.face} faint={faint} />;
+  if (view.of === "timeRemove") return <TimeRemoveRows face={view.face} faint={faint} />;
   return <FieldRows before={view.before} after={view.after} faint={faint} />;
 }
 
@@ -479,6 +484,7 @@ function peekOf(view: CardView, faint: boolean, side: "after" | "before") {
   if (faces.of === "structure") return structurePeek(faces.after, faces.notes ?? []);
   if (faces.of === "existence") return existencePeek(faces.ends, faint);
   if (faces.of === "conceptRemove") return conceptRemovePeek(faces.face, faint);
+  if (faces.of === "timeRemove") return timeRemovePeek(faces.face, faint);
   return fieldsPeek(faces.before, faces.after, faint);
 }
 
@@ -560,6 +566,71 @@ function conceptRemovePeek(face: ConceptRemoveFace, faint: boolean) {
           <span data-mentions="">{MENTIONS_LEFT(face.mentions)}</span>
         </>
       )}
+    </>
+  );
+}
+
+/**
+ * 删时间点 / 连内容删文件夹那张卡（EXP-BATCH4 单 18 · P1，作者 11-03「按建议派」：AI 提删和作者自己删一样，卡上列全）：
+ *
+ * - 「时间点」/「文件夹」那一行：名字划掉 → 删除（同删概念卡那一行）；
+ * - 文件夹：里面一起删掉的那几个时间点逐个点名（`data-time-members`），整块是旧版那一侧；
+ * - 会受影响的那几样，一样一句（`data-time-effect`，键是哪一样），话同作者自己删时那个确认框（`timeDelete.ts`），0 的不写。
+ *
+ * 不印任何 id。数据见 `timeRemoveFace`。
+ */
+function TimeRemoveRows({ face, faint }: { face: TimeRemoveFace; faint: boolean }) {
+  const ink = faint ? "text-[#9a938c]" : "text-[#5a5149]";
+  return (
+    <div data-time-remove-face={face.kind} className="space-y-1.5">
+      <dl className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
+        <dt className="text-[12px] text-[#8b8177]">{TIME_REMOVE_LABEL[face.kind]}</dt>
+        <dd className={`break-words font-serif ${ink}`}>
+          <span className={`${DIFF_SIDE.before} text-[#a79b8d] line-through`}>{face.shown}</span>
+          <span className={`${DIFF_SIDE.pair} mx-1.5 text-[#a79b8d]`}>→</span>
+          <span className={DIFF_SIDE.after}>{REMOVED}</span>
+        </dd>
+      </dl>
+      {face.members !== null && (
+        <p data-time-members="" className={`${DIFF_SIDE.before} text-[13px] leading-6 ${ink}`}>
+          {face.members}
+        </p>
+      )}
+      {face.effects.length > 0 && (
+        <ul className={`text-[13px] leading-6 ${ink}`}>
+          {face.effects.map((effect) => (
+            <li key={effect.key} data-time-effect={effect.key}>
+              {effect.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 收着时那两行：「文件夹：~~卷一 · 青绫~~ 删除 · 里面的 5 个时间点一起删除：…… · 6 个计划节点的对应时间会被清空 · ……」，同删概念卡收着时那样
+ * **收着也说**（卡多半收着，作者点「应用」之前看见的就是这两行），放不下的在 `line-clamp` 里截掉，展开看全（`TimeRemoveRows`）。
+ */
+function timeRemovePeek(face: TimeRemoveFace, faint: boolean) {
+  return (
+    <>
+      <span className="text-[12px] text-[#8b8177]">{TIME_REMOVE_LABEL[face.kind]}：</span>
+      <span className={markClass("removed", faint)}>{face.shown}</span>
+      <span className={DIFF_SIDE.after}> {REMOVED}</span>
+      {face.members !== null && (
+        <span className={DIFF_SIDE.before}>
+          <span className="text-[#b3a99e]"> · </span>
+          <span data-time-members="">{face.members}</span>
+        </span>
+      )}
+      {face.effects.map((effect) => (
+        <span key={effect.key}>
+          <span className="text-[#b3a99e]"> · </span>
+          <span data-time-effect={effect.key}>{effect.text}</span>
+        </span>
+      ))}
     </>
   );
 }

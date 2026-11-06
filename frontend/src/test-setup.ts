@@ -10,7 +10,7 @@ import { resetModelSettingsStore } from "./settings/store";
 import { forgetChangeListReads } from "./agent/changeListReads";
 import { forgetProposalEdits } from "./agent/proposalEdits";
 import { backupKey } from "./draftBackup";
-import type { Tensed } from "./types";
+import type { Fielded, Tensed } from "./types";
 
 /**
  * `findBy*` / `waitFor` 等多久才算失败。默认 1000ms，~~这里放到 5000ms~~（09-17）→ **15000ms**（10-07）。
@@ -248,10 +248,12 @@ function deletionBody(url: string): DeletionBody | null {
     };
     collect(decodeURIComponent(timeNode[1]));
     const hit = (at: string | null): boolean => at !== null && doomed.has(at);
-    // 快照的键、登场时间、退场时间——三者任意一样指向被删的时刻，这张卡就在账上
-    // （同 `session.tsx` 的 `clearedAccount`，两边数的必须是同一件事）。
-    const touched = (card: Tensed): boolean =>
+    // 快照的键、字段值的键、登场时间、退场时间——任意一样指向被删的时刻，这张卡就在账上
+    // （同后端 `cards.py` 的 `card_ids_referencing_time_nodes`；前端 `session.tsx` 的 `clearedAccount` 数的必须是同一件事）。
+    // 字段值那一样是 EXP-BATCH4 B1 补的：~~只看快照和登场 / 退场~~，后端从来都数它。
+    const touched = (card: Tensed & Partial<Fielded>): boolean =>
       Object.keys(card.snapshots).some((at) => doomed.has(at)) ||
+      Object.values(card.fieldValues ?? {}).some((history) => Object.keys(history).some((at) => doomed.has(at))) ||
       hit(card.existsFrom) ||
       hit(card.existsUntil);
     return {

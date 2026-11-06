@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import { assess, type TimePointNow, type WorkText } from "../changeList";
 import { work } from "../fixture";
@@ -704,6 +704,9 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
     卡上「应用」调 `POST /change-items/adopt`，书写完以后页面接回来。
   */
   it("删时刻（名单里的类）：卡上「应用」交给后端（POST /change-items/adopt），页面一笔 DELETE 都不发；接书之后本地没了它", async () => {
+    // 采纳前那一个框（EXP-BATCH4 P1，同作者自己删时那一个）点确定；框里说什么、取消了怎样在文件末尾「删时间点 / 连内容删文件夹」那一组。
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    onTestFinished(() => confirm.mockRestore());
     const after: Work = { ...work, timeNodes: work.timeNodes.filter((one) => one.id !== "t4") };
     const wire = await adoptOne(
       structuralItem({
@@ -6143,5 +6146,128 @@ describe("采纳 · 同一个锚点后面挂着两条新添一章（EXP-BATCH4 P
     for (const itemId of ["i1", "i2"]) {
       expect(JSON.parse(String(statusPatch(wire, itemId)?.body)).application.afterId, itemId).toBe("c7");
     }
+  });
+});
+
+/*
+  EXP-BATCH4 单 18 · P1（作者 11-03「按建议派」）：AI 提的「删时间点 / 删文件夹」和作者自己删一样——卡上按 `timeDeleteAccount` 列全（文件夹点名里面的点，
+  ~~也叫「时间点删除」~~），采纳前走作者自己删时那一个确认框（`remote.gate`，同删章）。~~卡上只写「整条 → 删除」、采纳不问~~：后端删整棵子树、那几刻的
+  快照和字段值、清登场 / 退场、解开计划节点 / 对应正文 / 章的钉，一个字没提。
+
+  数照 exp 子代理在同一份夹具上量的（`exp-batch4-evidence/f/tp_remove.out.json` 的 sf2），不照这一单的函数抄：「卷一 · 青绫」= 里面 5 个时间点 + 1 个
+  文件夹，6 个计划节点、4 处对应正文、3 章、3 张卡的快照、3 张卡的登场 / 退场。
+*/
+describe("采纳 · 删时间点 / 连内容删文件夹（EXP-BATCH4 P1）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const removeItem = (id: string, title: string): ChangeItemView =>
+    structuralItem({ kind: "time.point.remove", target: { id }, payload: {}, base: { exists: true, title } });
+
+  /** 作者自己在时间轴里连内容删「卷一 · 青绫」时那个框（`variants/time-delete.test.tsx` 照屏幕上点出来的同一份）。 */
+  const FOLDER_CONFIRM = [
+    "连同「卷一 · 青绫」里的全部时间点一起删除？",
+    "",
+    "里面的 5 个时间点一起删除：入司夜、名册被点、青绫抵司、南市火后、结案前夜；还有 1 个文件夹：青绫案发。",
+    "",
+    "会受影响：",
+    "  6 个计划节点的对应时间会被清空",
+    "  4 处对应正文的对应时间会被清空",
+    "  3 个章节钉住的时间点会被清空",
+    "  3 张设定/关系卡在这几刻的快照会被删除",
+    "  0 张设定/关系卡在这几刻写的 0 格字段值会被删除",
+    "  3 张设定/关系卡的登场或退场时间会被清空（之后它就当作从头就在 / 一直都在）",
+    "",
+    "初始描述、初始字段值不受影响。",
+  ];
+
+  /** 卡上那几行（收着、展开都挂同一组钩子；收着时一行一个 span）。 */
+  const cardSays = () => ({
+    members: [...new Set(Array.from(document.querySelectorAll("[data-time-members]")).map((one) => one.textContent ?? ""))],
+    effects: [...new Set(Array.from(document.querySelectorAll("[data-time-effect]")).map((one) => one.textContent ?? ""))],
+  });
+
+  it("删文件夹：卡上点名里面的 5 个时间点和 1 个文件夹，会受影响的那几样一样一行（0 的不写），每一行都是作者自己删时框里那一行", async () => {
+    openChangeList([removeItem("sf2", "卷一 · 青绫")]);
+    await screen.findByRole("button", { name: "应用" });
+    const said = cardSays();
+    expect(said.members).toEqual(["里面的 5 个时间点一起删除：入司夜、名册被点、青绫抵司、南市火后、结案前夜；还有 1 个文件夹：青绫案发"]);
+    expect(said.effects).toEqual([
+      "6 个计划节点的对应时间会被清空",
+      "4 处对应正文的对应时间会被清空",
+      "3 个章节钉住的时间点会被清空",
+      "3 张设定/关系卡在这几刻的快照会被删除",
+      "3 张设定/关系卡的登场或退场时间会被清空（之后它就当作从头就在 / 一直都在）",
+    ]);
+    for (const line of said.effects) expect(FOLDER_CONFIRM).toContain(`  ${line}`);
+    // 卡上说的是「文件夹」，不是「时间点」。
+    expect(document.querySelector("[data-card-peek]")?.textContent).toMatch(/^文件夹：/);
+  });
+
+  it("删文件夹 · 采纳：先弹作者自己删时那一个框（一字不差）；按取消什么都不发、条目还待处理；按确定才交给后端", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    const after: Work = { ...work, timeNodes: work.timeNodes.filter((one) => !["sf2", "t1", "t2", "sf3", "t3", "t4", "t5"].includes(one.id)) };
+    const wire = openChangeList([removeItem("sf2", "卷一 · 青绫")], { remote: { book: after } });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(String(confirm.mock.calls[0][0]).split("\n")).toEqual(FOLDER_CONFIRM);
+
+    // 取消：面板放开，条目仍是待处理；采纳那一路一趟写都没出门（对话那一格自己那几趟 `/agent/…` 不算）。
+    await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled());
+    expect(wire.filter((one) => one.method !== "GET" && !one.url.includes("/agent/")).map((one) => `${one.method} ${one.url}`)).toEqual([]);
+    expect(session().planWork.timeNodes.some((one) => one.id === "sf2")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await adoptedOnBackend(wire);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(session().planWork.timeNodes.some((one) => one.id === "t3")).toBe(false));
+  });
+
+  it("删一个时间点（青绫抵司）· 采纳：框同作者自己删时那一个（一刻、六行）", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    openChangeList([removeItem("t3", "青绫抵司")]);
+    // 卡上说的是「时间点」，没有「里面的……」那一句。
+    await screen.findByRole("button", { name: "应用" });
+    expect(document.querySelector("[data-card-peek]")?.textContent).toMatch(/^时间点：/);
+    expect(cardSays().members).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    // 数照 exp 量的 t3：1 个计划节点、1 处对应正文、1 章、3 张卡的快照、2 张卡的登场 / 退场（`TimelineWorkbench.test.tsx` 那两条同一组）。
+    expect(String(confirm.mock.calls[0][0]).split("\n")).toEqual([
+      "删除「青绫抵司」？",
+      "",
+      "会受影响：",
+      "  1 个计划节点的对应时间会被清空",
+      "  1 处对应正文的对应时间会被清空",
+      "  1 个章节钉住的时间点会被清空",
+      "  3 张设定/关系卡在这一刻的快照会被删除",
+      "  0 张设定/关系卡在这一刻写的 0 格字段值会被删除",
+      "  2 张设定/关系卡的登场或退场时间会被清空（之后它就当作从头就在 / 一直都在）",
+      "",
+      "初始描述、初始字段值不受影响。",
+    ]);
+  });
+
+  it("B1 那种只带字段值的时间点，AI 提删时卡上、框里同样数得出那一格", async () => {
+    const FIELD = "fld-realm";
+    const realm: Work = {
+      ...work,
+      cardCategories: work.cardCategories.map((category) =>
+        category.kind === "concept" && category.name === "地点"
+          ? { ...category, fields: [{ id: FIELD, name: "境界", type: "text" as const, options: [] }] }
+          : category,
+      ),
+      timeNodes: [...work.timeNodes, { id: "t9", parentId: null, position: 99, kind: "point" as const, title: "突破之夜", description: "" }],
+      concepts: work.concepts.map((card) => (card.id === "k4" ? { ...card, fieldValues: { [FIELD]: { "": "练气", t9: "筑基" } } } : card)),
+    };
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    openChangeList([removeItem("t9", "突破之夜")], {}, realm);
+    await screen.findByRole("button", { name: "应用" });
+    expect(cardSays().effects).toEqual(["1 张设定/关系卡在这一刻写的 1 格字段值会被删除"]);
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(String(confirm.mock.calls[0][0])).toContain("\n  1 张设定/关系卡在这一刻写的 1 格字段值会被删除\n");
   });
 });

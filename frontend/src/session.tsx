@@ -8185,13 +8185,24 @@ function SessionState({
         chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId,
       ]),
     );
-    const forget = <T extends Tensed>(card: T): T => {
+    const forget = <T extends Tensed & Fielded>(card: T): T => {
       const snapshots = Object.fromEntries(
         Object.entries(card.snapshots).filter(([at]) => !doomed.has(at)),
+      );
+      /*
+        卡在这几刻写的字段值（C2）后端一起删（`cards.py` 的 `_clear_card_field_values`），这边同样清掉（EXP-BATCH4 B1）。~~只清快照~~：对账那一份
+        （`clearedAccount`）数到了这张卡、本地却还留着那几格，屏幕上读到一格盘上已经没有的值。一个字段删到一格不剩就整个拿掉（同 `GET /work`：
+        没有行就没有这个键）。
+      */
+      const fieldValues = Object.fromEntries(
+        Object.entries(card.fieldValues ?? {})
+          .map(([field, history]) => [field, Object.fromEntries(Object.entries(history).filter(([at]) => !doomed.has(at)))] as const)
+          .filter(([, history]) => Object.keys(history).length > 0),
       );
       return {
         ...card,
         snapshots,
+        fieldValues,
         existsFrom:
           card.existsFrom && doomed.has(card.existsFrom) ? null : card.existsFrom,
         existsUntil:

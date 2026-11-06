@@ -1581,6 +1581,9 @@ describe("timePointUsage", () => {
       textRefs: 0,
       chapters: 0,
       snapshots: 0,
+      // 卡在这一刻写的字段值（EXP-BATCH4 B1）：几张卡、几格。
+      valueCards: 0,
+      values: 0,
       bounds: 0,
     });
   });

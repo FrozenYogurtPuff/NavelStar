@@ -18,6 +18,7 @@ import type {
   Work,
   WorldPane,
 } from "./types";
+import { valueDisplay } from "./fieldTemplates";
 
 export function chapterOf(work: Work, id: string): Chapter {
   return work.chapters.find((chapter) => chapter.id === id) ?? work.chapters[0];
@@ -1991,15 +1992,23 @@ export function removeTimeSubtree(
  * 只数「这一刻有快照的卡」，删的时候却连「登场 / 退场时间就是这一刻」的卡一起清：样例书删「青绫抵司」，
  * 确认框说 3 张，实际清了 4 张，程录事的登场时间被清空、一个字没提（144-FE 量到，`08-25-wire-the-writes:78`）。
  *
- * 卡片分两组给：`snapshotCards` 是这几个时刻上有快照的，`boundCards` 是登场或退场时间落在这几个时刻上的；
- * 一张卡可以两组都在（rel1 在青绫抵司既有快照、又从那一刻登场）。`cards` 是两组的并集，键是 `kind:id`，
- * 就是服务端 `cleared.cards` 的形状（`backend/cards.py:364`）。
+ * 卡片分三组给：`snapshotCards` 是这几个时刻上有快照的，`valueCards` 是这几个时刻上写了字段值的（C2：`fieldValues[字段][时刻]`，
+ * 后端 `card_field_value` 那几行，删时刻一起删，`backend/cards.py` 的 `_clear_card_field_values`），`boundCards` 是登场或退场时间落在
+ * 这几个时刻上的；一张卡可以几组都在（rel1 在青绫抵司既有快照、又从那一刻登场）。`cards` 是三组的并集，键是 `kind:id`，就是服务端
+ * `cleared.cards` 的形状（`backend/cards.py` 的 `card_ids_referencing_time_nodes`，那边快照、字段值、登场 / 退场三样 UNION）。
+ *
+ * ~~两组（快照、登场 / 退场）~~（EXP-BATCH4 B1）：只带字段值的时刻在这一把尺上是「没有引用」——行上「0节点·0快照」、算进「无引用 · 全部删除」、
+ * 确认框全是 0；后端照删、回的 `cleared.cards` 多一张卡，对账对不上整笔回滚，盘上已经没了的那一行又回到屏幕上。
  */
 export type TimeDeleteAccount = {
   planNodes: string[];
   textRefs: string[];
   chapters: string[];
   snapshotCards: string[];
+  /** 这几个时刻上写了字段值的卡（`kind:id`）。 */
+  valueCards: string[];
+  /** 上面那几张卡在这几个时刻上一共写了几格（一张卡、一个字段、一个时刻算一格）。最初那一份（键是空串）不算：它不属于哪一刻。 */
+  valueCells: number;
   boundCards: string[];
   cards: string[];
 };
@@ -2011,8 +2020,14 @@ export function timeDeleteAccount(
   const hit = (at: string | null): boolean => at !== null && doomed.has(at);
   const bySnapshot = (card: Tensed): boolean =>
     Object.keys(card.snapshots).some((at) => doomed.has(at));
+  const cellsOf = (card: Tensed & Partial<Fielded>): number =>
+    Object.values(card.fieldValues ?? {}).reduce(
+      (sum, history) => sum + Object.keys(history).filter((at) => doomed.has(at)).length,
+      0,
+    );
+  const byValue = (card: Tensed & Partial<Fielded>): boolean => cellsOf(card) > 0;
   const byBound = (card: Tensed): boolean => hit(card.existsFrom) || hit(card.existsUntil);
-  const keyed = (test: (card: Tensed) => boolean): string[] => [
+  const keyed = (test: (card: Tensed & Partial<Fielded>) => boolean): string[] => [
     ...work.concepts.filter(test).map((card) => `concept:${card.id}`),
     ...work.relations.filter(test).map((card) => `relation:${card.id}`),
   ];
@@ -2025,8 +2040,10 @@ export function timeDeleteAccount(
       .filter((chapter) => hit(chapter.timePointId))
       .map((chapter) => chapter.id),
     snapshotCards: keyed(bySnapshot),
+    valueCards: keyed(byValue),
+    valueCells: [...work.concepts, ...work.relations].reduce((sum, card) => sum + cellsOf(card), 0),
     boundCards: keyed(byBound),
-    cards: keyed((card) => bySnapshot(card) || byBound(card)),
+    cards: keyed((card) => bySnapshot(card) || byValue(card) || byBound(card)),
   };
 }
 
@@ -2037,6 +2054,10 @@ export type TimePointUsage = {
   chapters: number;
   /** 这一刻上有快照的卡——删掉时这些快照会被删除。 */
   snapshots: number;
+  /** 这一刻上写了字段值的卡（EXP-BATCH4 B1）——删掉时这一刻写的那几格会被删除。 */
+  valueCards: number;
+  /** 那几张卡在这一刻写的字段值一共几格。 */
+  values: number;
   /** 登场或退场时间就是这一刻的卡——删掉时这一端会被清空，那张卡就当作从头就在 / 一直都在。 */
   bounds: number;
 };
@@ -2049,6 +2070,8 @@ export function timePointUsage(work: Work, id: string): TimePointUsage {
     textRefs: account.textRefs.length,
     chapters: account.chapters.length,
     snapshots: account.snapshotCards.length,
+    valueCards: account.valueCards.length,
+    values: account.valueCells,
     bounds: account.boundCards.length,
   };
 }
@@ -2263,7 +2286,20 @@ export type CardChange = {
   /** What the card said just before. null when it had not appeared yet. */
   before: string | null;
   after: string;
+  /**
+   * 只有「此刻改变的设定与关系」那一组带（`cardsChangingAt`）：这一刻写了描述快照没有。只在这一刻写了字段值的卡是 `false`——描述那两行
+   * 前后一字不差，不画（EXP-BATCH4 B1）。
+   */
+  text?: boolean;
+  /** 同上那一组：这一刻写的那几格字段值，各自上一刻是什么、这一刻是什么（EXP-BATCH4 B1）。没写字段值就没有这一格。 */
+  fields?: readonly FieldChange[];
 };
+
+/** 一张卡在某一刻写的一格字段值（给人看的字：单选 / 多选已经换成选项文字，`valueDisplay`；没填是空串）。 */
+export type FieldChange = { fieldId: string; name: string; before: string; after: string };
+
+/** 字段表里查不到这一格（卡换过分类、那个字段不在这一类的任何分类里）时，详情里这一格叫什么。值后端照样存着、删时刻照样删。 */
+export const FIELD_NOT_IN_CATEGORY = "（不在现在分类里的字段）";
 
 /** The concept a relation end points at, or a stand-in if it has been deleted. */
 export function conceptTitle(work: Work, id: string): string {
@@ -2362,13 +2398,15 @@ export function tensedCards(work: Work): TensedCard[] {
 function cardsAt(
   work: Work,
   timePointId: string,
-  keep: (card: Tensed) => boolean,
+  keep: (entry: TensedCard) => boolean,
+  more: (entry: TensedCard, previous: string | null) => Partial<CardChange> = () => ({}),
 ): CardChange[] {
   const previous = previousPointId(work, timePointId);
   return tensedCards(work)
     .filter((entry) => standingAt(work, entry.card, timePointId) === "active")
-    .filter((entry) => keep(entry.card))
-    .map(({ card, id, label, kind }) => {
+    .filter((entry) => keep(entry))
+    .map((entry) => {
+      const { card, id, label, kind } = entry;
       const was = project(work, card, previous);
       return {
         id,
@@ -2376,6 +2414,39 @@ function cardsAt(
         kind,
         before: was.state === "active" ? was.text : null,
         after: versionAt(work, card, timePointId).text,
+        ...more(entry, previous),
+      };
+    });
+}
+
+/**
+ * 这张卡在这一刻写的那几格字段值，各自上一刻是什么、这一刻是什么。字段名、选项文字从这一类（概念 / 关系）的分类字段表里认（字段 id 全书
+ * 唯一）；先按卡现在那个分类的字段次序排，别的接在后面。上一刻照 `fieldValueAt` 读（同卡片上按那一刻显示的那一份，最初那一份兜底）。
+ */
+function fieldsChangingAt(work: Work, entry: TensedCard, timePointId: string, previous: string | null): FieldChange[] {
+  const history = entry.card.fieldValues ?? {};
+  const categories = (work.cardCategories ?? []).filter((one) => one.kind === entry.kind);
+  const own = categories.find((one) => one.name === entry.type)?.fields ?? [];
+  const defs = [...own, ...categories.flatMap((one) => one.fields).filter((field) => !own.includes(field))];
+  const rank = (fieldId: string) => {
+    const at = defs.findIndex((field) => field.id === fieldId);
+    return at === -1 ? defs.length : at;
+  };
+  const shown = (fieldId: string, value: FieldValue | undefined): string => {
+    const def = defs.find((field) => field.id === fieldId);
+    if (def !== undefined) return valueDisplay(def, value);
+    return Array.isArray(value) ? value.join("、") : (value ?? "");
+  };
+  return Object.keys(history)
+    .filter((fieldId) => timePointId in history[fieldId])
+    .sort((a, b) => rank(a) - rank(b))
+    .map((fieldId) => {
+      const was = fieldValueAt(work, entry.card, fieldId, previous);
+      return {
+        fieldId,
+        name: defs.find((field) => field.id === fieldId)?.name ?? FIELD_NOT_IN_CATEGORY,
+        before: was.written ? shown(fieldId, was.value) : "",
+        after: shown(fieldId, history[fieldId][timePointId]),
       };
     });
 }
@@ -2384,9 +2455,23 @@ function cardsAt(
  * Cards that record a different description starting at this point, each with
  * the version it replaces — the author should be able to see what changed
  * without opening the card.
+ *
+ * 字段值也算（EXP-BATCH4 B1）：这一刻只写了字段值的卡也在这一组里，`fields` 是那几格的前后，`text` 说描述在这一刻改没改。~~只看描述快照~~：
+ * 详情说「这一刻没有设定改写」，删的时候后端连那几格一起删。**哪几张卡从删时刻那一把尺认**（`timeDeleteAccount` 的快照、字段值两组）：详情说的
+ * 「这一刻改了哪几张」和确认框说的「删了会删掉哪几张的快照 / 字段值」是同一组，不另写一份规则。
  */
 export function cardsChangingAt(work: Work, timePointId: string): CardChange[] {
-  return cardsAt(work, timePointId, (card) => timePointId in card.snapshots);
+  const account = timeDeleteAccount(work, new Set([timePointId]));
+  const written = new Set([...account.snapshotCards, ...account.valueCards]);
+  return cardsAt(
+    work,
+    timePointId,
+    (entry) => written.has(`${entry.kind}:${entry.id}`),
+    (entry, previous) => {
+      const fields = fieldsChangingAt(work, entry, timePointId, previous);
+      return { text: timePointId in entry.card.snapshots, ...(fields.length > 0 ? { fields } : {}) };
+    },
+  );
 }
 
 /**
@@ -2397,7 +2482,7 @@ export function cardsChangingAt(work: Work, timePointId: string): CardChange[] {
  * saying something here is 改变, not 新出现.
  */
 export function cardsAppearingAt(work: Work, timePointId: string): CardChange[] {
-  return cardsAt(work, timePointId, (card) => card.existsFrom === timePointId);
+  return cardsAt(work, timePointId, (entry) => entry.card.existsFrom === timePointId);
 }
 
 /**
@@ -2406,7 +2491,7 @@ export function cardsAppearingAt(work: Work, timePointId: string): CardChange[] 
  * last thing it says rather than a replacement.
  */
 export function cardsEndingAt(work: Work, timePointId: string): CardChange[] {
-  return cardsAt(work, timePointId, (card) => card.existsUntil === timePointId);
+  return cardsAt(work, timePointId, (entry) => entry.card.existsUntil === timePointId);
 }
 
 /** 「主线 · 2」 — which line a plan node is on, and where it sits. */

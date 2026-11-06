@@ -810,6 +810,9 @@ function withGhostExtras(shadow: RawShadow, paint: Extract<LiveTarget["paint"], 
  * 删概念卡（E 单）外键连带删掉的那几张关系卡（`LivePaint` 的 `cascade`）：那几行同样罩红「要删掉」——它们是这一笔的后果，不是另一条提议，
  * 不标出来作者看见的是「删一张卡」，采纳下去少的是一张卡加几条关系。**按行 id 发、不问组**，同删掉的那一行：哪一组的那一行查得到就画在哪一组上
  * （关系那一段按 a 端认组只管绿影，罩红认的是行）。已经有记号的那一行（同一层里不会有，留着是不盖掉别的）不动。
+ *
+ * 连内容删一个文件夹（EXP-BATCH4 P1）同一条：里面的时间点、下级文件夹各在自己那一层，时间轴按层问影子（`TimelineWorkbench.tsx` 的 `shadowAt`），
+ * 不问组才问得到。
  */
 function withCascade(shadow: RawShadow, cascade: readonly string[] | undefined): RawShadow {
   if (cascade === undefined || cascade.length === 0) return shadow;
