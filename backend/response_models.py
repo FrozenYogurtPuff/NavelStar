@@ -651,16 +651,25 @@ class CollaborationSettingsResponse(ResponseModel):
     # ~~live_mode_enabled: bool~~ —— 2026-10-15 起 live mode 永远开着，不回这一项。
 
 
+class SkippedVolume(ResponseModel):
+    line: int
+    title: str
+
+
 class TxtPreviewResponse(ResponseModel):
+    """拆好的卷章照导进去以后的样子摆好（`txt_import.place_in_book`，T2，`contracts/txt-import-placement.json`）：第一卷之前的章已经放进
+    第一卷；书里已有「未分卷」的章时这一次不建卷，`volumes` 是空的、稿子里的卷标题在 `skippedVolumes`。"""
+
     text_hash: str
     volumes: list[dict[str, object]]
     chapters: list[dict[str, object]]
     rejected: list[dict[str, object]]
+    skipped_volumes: list[SkippedVolume] = Field(description="稿子里认出来、但这一次不建的卷（书里已有「未分卷」的章）；没有是 []。")
 
 
 class TxtImportResponse(ResponseModel):
     revision: int
-    volumes: int
+    volumes: int = Field(description="这一次真建了几卷（书里已有「未分卷」的章、这一次不建卷时是 0）。")
     chapters: int
 
 
