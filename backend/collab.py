@@ -41,26 +41,38 @@ class RoundStillRunning(Exception):
 
 _running_lock = threading.Lock()
 _running: dict[tuple[str, str], set[str]] = {}
+# 在跑的那几轮前端发出去时带的 AG-UI runId → 这一轮的 id（`round.id` 是后端起的，前端只知道 runId；`GET …/runs/{run_id}/settled` 按它问）。
+_running_runs: dict[tuple[str, str, str], str] = {}
 
 
 def _package_key(package: str | Path) -> str:
     return str(Path(package).expanduser().resolve())
 
 
-def mark_round_running(package: str | Path, thread_id: str, round_id: str) -> None:
+def mark_round_running(package: str | Path, thread_id: str, round_id: str, run_id: str | None = None) -> None:
     with _running_lock:
         _running.setdefault((_package_key(package), thread_id), set()).add(round_id)
+        if run_id is not None:
+            _running_runs[(_package_key(package), thread_id, run_id)] = round_id
 
 
 def clear_round_running(package: str | Path, thread_id: str, round_id: str) -> None:
     with _running_lock:
         key = (_package_key(package), thread_id)
+        for run_key in [one for one, held_round in _running_runs.items() if held_round == round_id and one[:2] == key]:
+            del _running_runs[run_key]
         held = _running.get(key)
         if held is None:
             return
         held.discard(round_id)
         if not held:
             del _running[key]
+
+
+def run_running(package: str | Path, thread_id: str, run_id: str) -> bool:
+    """前端带着 `run_id` 发的那一轮还在跑吗（还没收完：连同作者停下时还在线程里写书的那一笔，见 `agent.AgentDeps.hold`）。"""
+    with _running_lock:
+        return (_package_key(package), thread_id, run_id) in _running_runs
 
 
 def running_rounds(package: str | Path, thread_id: str) -> frozenset[str]:
@@ -549,6 +561,27 @@ def load_round_meta(package: str | Path, thread_id: str, run_id: str) -> dict[st
             # 这一轮开跑时是哪一档（单子 order-be-ai-modes）：同整条对话里那一轮的 `mode`。
             "mode": _round_mode_view(conn, round_id),
         }
+
+
+def round_ai_adopted(package: str | Path, thread_id: str, run_id: str) -> list[str]:
+    """前端带着 `run_id` 发的那一轮里 AI 照作者的话采纳成了的条目 id（`decide_proposals` 每一次的结果里 `outcome` 是 `adopted` 的，按先后；
+    作者停下时还在线程里写的那一笔补记进这一轮之后也在里面）。这一轮没存下、不在这条对话里是 `[]`（`GET …/runs/{run_id}/settled`）。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return []
+    with closed_after(_connect(package)) as conn:
+        rows = conn.execute(
+            "SELECT t.result_json FROM tool_call t JOIN round r ON r.id = t.round_id JOIN round_usage u ON u.round_id = r.id "
+            "WHERE r.thread_id=? AND u.run_id=? AND t.tool_name='decide_proposals' ORDER BY t.id",
+            (thread_id, run_id),
+        ).fetchall()
+    adopted: list[str] = []
+    for row in rows:
+        result = json.loads(row["result_json"])
+        given = result.get("results") if isinstance(result, dict) else None
+        for one in given if isinstance(given, list) else []:
+            if isinstance(one, dict) and one.get("outcome") == "adopted" and isinstance(one.get("item_id"), str):
+                adopted.append(one["item_id"])
+    return adopted
 
 
 def _round_mode_view(conn: sqlite3.Connection, round_id: str) -> str | None:

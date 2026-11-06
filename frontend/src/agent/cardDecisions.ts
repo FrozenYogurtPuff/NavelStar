@@ -42,7 +42,16 @@ export type CardDecision =
       itemIds: readonly string[];
       onEnd?: (end: TogetherEnd) => void;
       onStep?: (written: number) => void;
+      /**
+       * 谁在按：替 AI 按的那只手（`decide_proposals`、全自动替身，`LiveDeckHandle.adopt` 带 `onEnd` 的那一路）是 `"ai"`，别的都是作者。写进作品那一步
+       * 要问作者的（挪时间点会让卡的在场区间颠倒，EXP-BATCH3 单 10 · T6），`"ai"` 不问、不替作者确认（合同 `structure-ops.json` 的 `timeMove.aiHand`）。
+       * 不给 = 作者。
+       */
+      by?: AdoptBy;
     };
+
+/** 谁按的「应用」：作者自己，还是替 AI 按的那只手。 */
+export type AdoptBy = "author" | "ai";
 
 /**
  * 「一起采纳」走完或停下时交回的那一份。`written` 是真写进作品、记成已采纳的那几条（按次序）；`stop` 是停在
@@ -56,14 +65,15 @@ export const REROLL_DEFAULT = "换一种写法，重新出一版。";
 
 export type TogetherEnd = {
   written: readonly string[];
-  stop: { index: number; why: string } | null;
+  /** `code`：停在要作者自己来的那一种上（替 AI 按的那只手，`needs_author`，合同 `no-overwrite.json` 的 `miss.code`）；别的停法不带。 */
+  stop: { index: number; why: string; code?: "needs_author" } | null;
 };
 
 /**
  * 单条「应用」走完或停下时交回的那一份（`LiveDeckHandle.adopt` 的 `onEnd`）：`ok` = 写进了作品、记成了已采纳；没成时 `why` 是停下那一句
  * （同「一起采纳」停下那一路交出来的 `TogetherEnd.stop.why`，卡上那一句照旧由卡说）。
  */
-export type AdoptEnd = { ok: true } | { ok: false; why: string };
+export type AdoptEnd = { ok: true } | { ok: false; why: string; code?: "needs_author" };
 
 /**
  * 真正去做这几件事的那几只手——面板顶上那一层（`ChangeListPanel` 的 `ItemActions`）持有，
@@ -80,6 +90,7 @@ export type CardHands = {
     itemIds: readonly string[],
     onEnd?: (end: TogetherEnd) => void,
     onStep?: (written: number) => void,
+    by?: AdoptBy,
   ) => void;
 };
 
@@ -109,7 +120,7 @@ export function decideCard(
       hands.undo(item);
       return;
     case "adoptTogether":
-      hands.adoptTogether(decision.itemIds, decision.onEnd, decision.onStep);
+      hands.adoptTogether(decision.itemIds, decision.onEnd, decision.onStep, decision.by);
       return;
   }
 }

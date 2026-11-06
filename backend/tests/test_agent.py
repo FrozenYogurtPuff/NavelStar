@@ -1612,7 +1612,8 @@ def test_chapter_merge_tool_payload(seeded: Path) -> None:
     assert item["base"] == payload["preview"]["before"]
     assert payload["preview"]["after"]["chapters"][0]["id"] == "c2"
     c2_beat = next(beat for beat in payload["preview"]["after"]["beats"] if beat["id"] == "b3")
-    assert c2_beat["rangeStart"] == utf16_len("𠀀第一章正文")
+    # c1 不以换行结尾，两章之间补了一个换行（EXP-BATCH4 P3），c2 那一拍往后多挪一位。~~== utf16_len(c1)~~：两章粘成一段。
+    assert c2_beat["rangeStart"] == utf16_len("𠀀第一章正文") + 1
 
 
 def test_beat_merge_tool_payload(seeded: Path) -> None:

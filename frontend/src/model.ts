@@ -60,7 +60,7 @@ const timeOrderCache = new WeakMap<Work, TimeOrder>();
  * end rather than dropped, so the order stays total and deterministic. Same
  * principle as `buildNarrativeOrder` with volume-less chapters.
  */
-export function buildTimeOrder(work: Work): TimeOrder {
+export function buildTimeOrder(work: Pick<Work, "timeNodes">): TimeOrder {
   const flat: { node: TimeNode; depth: number }[] = [];
   const points: TimeNode[] = [];
   const rankOf = new Map<string, number>();

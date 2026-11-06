@@ -25,7 +25,7 @@ import { DIFF_SIDE } from "../diff";
 import { buildWritingBrief } from "../writingBrief";
 import { useFloatLayout } from "../floatLayout";
 import { floatContextAdditions } from "../floatContext";
-import type { LiveDeckHandle } from "../agent/cardDecisions";
+import type { AdoptBy, LiveDeckHandle } from "../agent/cardDecisions";
 import {
   afterIdOf,
   chapterHeading,
@@ -72,6 +72,7 @@ import { LAYER } from "../layers";
 import { useChapterDrag } from "./chapterDrag";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
+import { useTimeMoveGate } from "./TimeMoveHost";
 import { usePicker } from "./PickerHost";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { SettingsModal } from "../settings/SettingsModal";
@@ -81,6 +82,7 @@ import {
   contextSections,
   entrySignatures,
   renderContextList,
+  renderContextSend,
   selectionQuote,
 } from "../contextList";
 import { pageRuleScopes } from "../ruleScopes";
@@ -2809,6 +2811,11 @@ function CollabTab({
     (items: readonly ChangeItemView[]) => failedProposals(items, sameSpotWork),
     [sameSpotWork],
   );
+  /*
+    这一轮发出去的那一份（EXP-BATCH4 单 16 · I2）：送出去的字、勾着的守则 id、守则以外每一条带没带，**同一次算**（`renderContextSend`）。三样都从这一个
+    值往下交，作者勾掉一条之后三样一起变；~~`contextText={renderContextList(list)}` 之外另算两格~~——两处各算一遍，迟早一处跟上了、一处还是旧的。
+  */
+  const send = renderContextSend(list);
 
   return (
     <>
@@ -2910,6 +2917,8 @@ function CollabTab({
         onAiDecision={session.noteAiDecision}
         // 名单里的类 AI 在后端采纳成了：把新的书接进来（采纳搬到后端，4.2 第 3 步）。
         onAiAdopted={(_threadId, _callId, itemIds) => session.landAiAdoptions(itemIds)}
+        // 作者点了停止以后接一次书（单子 order-fe-auto-stop）：全自动停下、聊天停下等这一轮收完、重新挂上时停下的那一轮。
+        onLandAfterStop={session.landAfterStop}
         // 自动模式的替身这一步怎么拍板（作者 10-21）：同 AI 采纳那只没包的手、同一条队（`session.decideForAuto`）。
         onAutoDecisions={session.decideForAuto}
         /*
@@ -2949,7 +2958,8 @@ function CollabTab({
         onQuoteDismiss={() => session.requestSelection("dismiss")}
         onQuoteReveal={() => session.requestSelection("reveal")}
         focus={focus}
-        contextText={renderContextList(list)}
+        contextText={send.text}
+        contextTicks={send}
         ruleScopes={list.ruleScopes}
         forcedSkills={forcedSkills}
         onForcedSkillsAccepted={(sent) => setForcedSkills((current) => current.filter((skill) => !sent.includes(skill.id)))}
@@ -3615,6 +3625,8 @@ function ChangeListTab({
     [session.versionShown, session.showVersion, session.noteVersionFamily, session.versionDrawings, session.dropVersionDrawing, session.redrawVersion],
   );
   const existenceGate = useExistenceGate();
+  // 挪时间点那道门（EXP-BATCH3 单 10 · T6）：AI「挪时间点」卡上按「应用」同作者自己拖那一下，会颠倒的先问。
+  const timeMoveGate = useTimeMoveGate();
   // ~~`const { chapter } = useChapter(); const focus = chapterFocus(chapter?.id ?? null);`~~——两样这一格都没读（2026-10-01 撤，
   // 焦点多了整本书那一种，留着一个没人读的旧写法只会让下一个人以为卡跟着章走）。
   // 页边提议卡读的是**正在说的那一条**的清单：由画它的那一格（`CollabTab`）递下来，不各自从焦点
@@ -4013,7 +4025,7 @@ function ChangeListTab({
       versions={versionDeckState}
       onRevealItem={revealItem}
       timePoint={timePoint}
-      applyToWork={async (apply: UndoApply, echo: ApplyEcho) => {
+      applyToWork={async (apply: UndoApply, echo: ApplyEcho, by: AdoptBy = "author") => {
         // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：
         // 绕过去写的那一笔不进乐观链，屏幕上的字和链手上的已确认值就分了叉。
         //
@@ -4092,12 +4104,19 @@ function ChangeListTab({
         if (apply.to === "timePointMove") {
           // 「落点还在不在」不在这一层判——见 `slotFor` 的注释：那道门在判定那一层，
           // 这一层要么算得出槽号，要么不变量已经断了。
-          return (
-            session.relocateTimeNode(
-              apply.id,
-              apply.parentId,
-              slotFor(apply.parentId, apply.afterId),
-            ) ?? true
+          //
+          // 挪之前先过问颠倒那道门（`TimeMoveHost`，同作者自己在时间轴上拖）：会让卡的在场区间颠倒的，作者在按就弹框，取消回 `false`（采纳链当场
+          // 停下、条目留待处理）；替 AI 按的那只手（`by === "ai"`）不替作者确认，回带 `needs_author` 的拒绝，一笔不发（合同 `timeMove.aiHand`）。
+          //
+          // 撤回那一次挪（`apply.swapped` 是采纳记录里记下的当场对调了的那几张）：问出来会颠倒的正好是这几张就不弹框、照它带确认（CONTROL 11-05）。
+          // 采纳那一下挪成以后对调了哪几张，交回面板记进采纳记录（`echo.swapped`）。
+          return await timeMoveGate(
+            { id: apply.id, parentId: apply.parentId, position: slotFor(apply.parentId, apply.afterId) },
+            by,
+            {
+              ...(apply.swapped === undefined ? {} : { swapped: apply.swapped }),
+              ...(echo.swapped === undefined ? {} : { onSwapped: echo.swapped }),
+            },
           );
         }
         // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
@@ -7363,6 +7382,15 @@ export function WriteSurface() {
                   {/* ~~「这一条已经采纳了」~~（作者 10-29 文案自查，CONTROL 定） */}
                   <strong className="font-medium text-[#69543a]">已采纳</strong>
                   <span>已写进稿子。淡色的是当时改动的地方。</span>
+                </>
+              ) : typingLocked && session.typingLock !== null ? (
+                /*
+                  合章（EXP-BATCH4 P3）也画在正文上了（合出来那一份，`changePreview`），可它不是一条能在上面改字的提议（`useManuscriptEdit` 只认正文那两类），
+                  而且打字会让它作废：说下面那一支同一句（为什么先不能打字、怎么接着写），~~「可以直接在上面改」~~——那一句在这里是反话。
+                */
+                <>
+                  <strong className="font-medium text-[#69543a]">预览提议</strong>
+                  <span>{typingLockNote(session.typingLock.kind)}</span>
                 </>
               ) : (
                 <>

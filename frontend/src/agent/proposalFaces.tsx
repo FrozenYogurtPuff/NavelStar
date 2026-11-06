@@ -254,12 +254,15 @@ export function StructureRows({
   after,
   unit,
   refsMoved,
+  notes = [],
   faint = false,
 }: {
   before: readonly StructureLine[] | null;
   after: readonly StructureLine[];
   unit: StructureUnit;
   refsMoved: number;
+  /** 两栏下面补的那几句（合章：章纲怎么接、会去掉哪个时间点，`StructureDetail.notes`）。 */
+  notes?: readonly string[];
   faint?: boolean;
 }) {
   const [full, setFull] = useState(false);
@@ -274,6 +277,11 @@ export function StructureRows({
       {refsMoved > 0 && (
         <p className="text-[12px] leading-5 text-[#81766d]">有 {refsMoved} 处对应正文跟着挪</p>
       )}
+      {notes.map((note) => (
+        <p key={note} data-structure-note="true" className="text-[12px] leading-5 text-[#81766d]">
+          {note}
+        </p>
+      ))}
       {clipped && (
         <button
           type="button"
@@ -328,6 +336,7 @@ export function Faces({
         after={view.after}
         unit={view.unit}
         refsMoved={view.refsMoved}
+        notes={view.notes}
         faint={faint}
       />
     );
@@ -420,7 +429,7 @@ function peekOf(view: CardView, faint: boolean, side: "after" | "before") {
   if (view.of === "missing") {
     const detail = view.detail;
     if (detail.of === "text") return detail.proposed;
-    if (detail.of === "structure") return structurePeek(detail.after);
+    if (detail.of === "structure") return structurePeek(detail.after, []);
     return fieldsPeek(null, detail.after, faint);
   }
   const faces = view.faces;
@@ -466,7 +475,7 @@ function peekOf(view: CardView, faint: boolean, side: "after" | "before") {
       ),
     );
   }
-  if (faces.of === "structure") return structurePeek(faces.after);
+  if (faces.of === "structure") return structurePeek(faces.after, faces.notes ?? []);
   if (faces.of === "existence") return existencePeek(faces.ends, faint);
   if (faces.of === "conceptRemove") return conceptRemovePeek(faces.face, faint);
   return fieldsPeek(faces.before, faces.after, faint);
@@ -595,9 +604,11 @@ function existencePeek(ends: readonly ExistenceEnd[], faint: boolean) {
   ));
 }
 
-function structurePeek(after: readonly StructureLine[]) {
+function structurePeek(after: readonly StructureLine[], notes: readonly string[]) {
   const changed = after.filter((line) => line.changed);
-  return (changed.length > 0 ? changed : after).map((line) => line.name).join("、");
+  const names = (changed.length > 0 ? changed : after).map((line) => line.name).join("、");
+  // 合章补的那几句（会去掉的时间点在前）接在章名后面：收着的卡上也看得见（EXP-BATCH4 P3）。
+  return [names, ...notes].join(" · ");
 }
 
 function fieldsPeek(before: Fields | null, after: Fields, faint: boolean) {

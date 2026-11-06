@@ -299,6 +299,11 @@ function defaultWrites(input: RequestInfo | URL, init?: RequestInit): Response {
      * `card-existence-gate.test.tsx` 抄——在这里改这个 0 会把那些测试一起改掉。
      */
     if (url.includes("/existence-impact")) return json({ snapshotsOutsideRange: 0 });
+    /**
+     * **第二条例外：挪时间点的预检**（`variants/TimeMoveHost.tsx`，EXP-BATCH3 单 10 · T6）——同上面那一条的理由：拖时间点、按「挪时间点」卡上的
+     * 「应用」现在先问一次会不会让卡的在场区间颠倒。回「一张都不会」，还原成这道门加进来之前的样子；要问那个确认框的测试自己桩 fetch。
+     */
+    if (url.includes("/location-impact")) return json({ invertedCards: [] });
     // 读走的是另一条路（`api/client.ts` + `WorkGate.tsx`）。一个没桩 fetch 却
     // 发起了读的测试，多半是无意的——说出来，别悄悄给它一个空作品。
     throw new Error(

@@ -1,5 +1,5 @@
 {
-  "why": "采纳记录每一类的键集合，前后端各一条测试钉住它等于 change_set.py 的 APPLICATION_FIELDS；legacyFields 是换过形状的那一类迁移之前的键集合（LEGACY_APPLICATION_FIELDS），照旧认得、照旧能撤",
+  "why": "采纳记录每一类的键集合，前后端各一条测试钉住它等于 change_set.py 的 APPLICATION_FIELDS；legacyFields 是换过形状的那一类迁移之前的键集合（LEGACY_APPLICATION_FIELDS），照旧认得、照旧能撤；optionalFields 是可带可不带的那几格（OPTIONAL_APPLICATION_FIELDS：带了照形状核，不带照旧，别的多余键照旧 bad_application），timePointMove.swapped 的形状见 contracts/structure-ops.json 的 timeMove.application",
   "kinds": {
     "beatAdd": {
       "fields": ["afterId", "beatId", "chapterId", "color", "kind", "rangeEnd", "rangeStart", "tailFollowing", "title"],
@@ -233,6 +233,7 @@
     },
     "timePointMove": {
       "fields": ["after", "before", "kind", "timeNodeId"],
+      "optionalFields": ["swapped"],
       "proposalKind": null
     },
     "timePointRemove": {

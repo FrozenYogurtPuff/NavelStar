@@ -514,11 +514,18 @@ const listRow = (name: RegExp) =>
  * which lands in the lower half — so these drops all mean "below". The halving
  * itself is covered by the `rowHalf` unit tests.
  */
-function dragOnto(sourceName: RegExp, targetElement: Element) {
+async function dragOnto(sourceName: RegExp, targetElement: Element) {
   const dataTransfer = transfer();
   fireEvent.dragStart(listRow(sourceName), { dataTransfer });
   fireEvent.dragOver(targetElement, { dataTransfer });
   fireEvent.drop(targetElement, { dataTransfer });
+  /*
+    放下以后先问一次会不会让卡的在场区间颠倒（`TimeMoveHost`，EXP-BATCH3 单 10 · T6；默认桩回「一张都不会」，`test-setup.ts`），问完才挪：等那一趟回来、
+    挪的那一下落到屏幕上。~~同步就挪~~。
+  */
+  await act(async () => {
+    for (let tick = 0; tick < 3; tick += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 }
 
 const plainOrder = () =>
@@ -534,22 +541,22 @@ const listOrder = () => {
 };
 
 describe("timeline dragging", () => {
-  it("moves a moment into a folder and story order follows the page", () => {
+  it("moves a moment into a folder and story order follows the page", async () => {
     openTimeline();
     const folderRow = listRow(/卷二 · 未名/).closest("div")!;
 
-    dragOnto(/三年前/, folderRow);
+    await dragOnto(/三年前/, folderRow);
 
     // 「三年前」原本在最前，拖进最后一个文件夹后就成了最晚的时刻。
     const order = listOrder();
     expect(order.at(-1)).toContain("三年前");
   });
 
-  it("keeps a folder's contents with it when the folder moves", () => {
+  it("keeps a folder's contents with it when the folder moves", async () => {
     openTimeline();
     const target = listRow(/入司之前/).closest("div")!;
 
-    dragOnto(/青绫案发/, target);
+    await dragOnto(/青绫案发/, target);
 
     const order = listOrder().map((row) => row.replace(/\d+节点.*/, "").trim());
     const at = (title: string) => order.findIndex((row) => row.includes(title));
@@ -559,16 +566,16 @@ describe("timeline dragging", () => {
     expect(at("结案前夜")).toBe(at("青绫案发") + 3);
   });
 
-  it("takes a drop anywhere on a moment's row, not just the gap above it", () => {
+  it("takes a drop anywhere on a moment's row, not just the gap above it", async () => {
     openTimeline();
     // 结案前夜 在「青绫案发」里,名册被点 在「卷一 · 青绫」里——跨层。
-    dragOnto(/结案前夜/, listRow(/名册被点/).closest("div")!);
+    await dragOnto(/结案前夜/, listRow(/名册被点/).closest("div")!);
 
     const order = plainOrder();
     expect(order[order.indexOf("名册被点") + 1]).toBe("结案前夜");
   });
 
-  it("takes the highlight only from a move the author actually made", () => {
+  it("takes the highlight only from a move the author actually made", async () => {
     openTimeline();
     const highlighted = () =>
       within(listPanel())
@@ -587,7 +594,7 @@ describe("timeline dragging", () => {
     move(/结案前夜/, 40);
     expect(highlighted()).toEqual(["结案前夜"]);
 
-    dragOnto(/结案前夜/, listRow(/名册被点/).closest("div")!);
+    await dragOnto(/结案前夜/, listRow(/名册被点/).closest("div")!);
 
     // 指针没动,列表却变了。这时候点亮任何一行都是猜的。
     expect(highlighted()).toEqual([]);
@@ -621,16 +628,16 @@ describe("timeline dragging", () => {
     expect(document.body.contains(ghost)).toBe(false);
   });
 
-  it("still refuses a moment dropped on its own row", () => {
+  it("still refuses a moment dropped on its own row", async () => {
     openTimeline();
     const before = listOrder();
 
-    dragOnto(/名册被点/, listRow(/名册被点/).closest("div")!);
+    await dragOnto(/名册被点/, listRow(/名册被点/).closest("div")!);
 
     expect(listOrder()).toEqual(before);
   });
 
-  it("gives a new empty folder an interior to drop into", () => {
+  it("gives a new empty folder an interior to drop into", async () => {
     openTimeline();
     fireEvent.click(
       within(listPanel()).getByRole("button", { name: /新建文件夹/ }),
@@ -638,7 +645,7 @@ describe("timeline dragging", () => {
 
     // 新文件夹建在根层末尾,所以它的坑是最后一个。
     const well = screen.getAllByTestId("empty-folder-well").at(-1)!;
-    dragOnto(/三年前/, well);
+    await dragOnto(/三年前/, well);
 
     // 空文件夹在屏幕上没有内部,只有它自己那一行；下方那 8px 属于下一行,
     // 落偏几个像素时刻就掉在文件夹旁边而不是里面。
@@ -647,28 +654,28 @@ describe("timeline dragging", () => {
     expect(order.at(-1)).toContain("三年前");
   });
 
-  it("takes the interior away once the folder holds something", () => {
+  it("takes the interior away once the folder holds something", async () => {
     openTimeline();
     // fixture 里只有 卷二 · 未名 是空的。
     expect(screen.getAllByTestId("empty-folder-well")).toHaveLength(1);
 
     // 名册被点 来自卷一,卷一还剩别的孩子,所以不会腾出第二个空文件夹。
-    dragOnto(/名册被点/, listRow(/卷二 · 未名/).closest("div")!);
+    await dragOnto(/名册被点/, listRow(/卷二 · 未名/).closest("div")!);
 
     expect(screen.queryAllByTestId("empty-folder-well")).toHaveLength(0);
   });
 
-  it("refuses to drop a folder inside itself", () => {
+  it("refuses to drop a folder inside itself", async () => {
     openTimeline();
     const before = listOrder();
     const inner = listRow(/青绫案发/).closest("div")!;
 
-    dragOnto(/卷一 · 青绫/, inner);
+    await dragOnto(/卷一 · 青绫/, inner);
 
     expect(listOrder()).toEqual(before);
   });
 
-  it("agrees with what the manuscript badge resolves after a move", () => {
+  it("agrees with what the manuscript badge resolves after a move", async () => {
     render(
       <SessionProvider work={work} initialSurface="plan">
         <VariantA />
@@ -677,7 +684,7 @@ describe("timeline dragging", () => {
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
 
     const folderRow = listRow(/卷二 · 未名/).closest("div")!;
-    dragOnto(/三年前/, folderRow);
+    await dragOnto(/三年前/, folderRow);
 
     // 第三章「未拆的信」这一节拍标的是三年前；它现在是最晚的时刻，
     // 徽章仍应报出同一个名字——页面顺序与解析结果是同一份数据。

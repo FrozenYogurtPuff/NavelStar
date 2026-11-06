@@ -328,6 +328,11 @@ export type LivePaint =
       after: StructureLine[];
       refsMoved: number;
       splitAt?: LiveSpan;
+      /**
+       * 合章（EXP-BATCH4 P3）：合出来那一章的正文（`StructureDetail.merged`）。正文那一块照它在留下那一章上画 diff（`session.tsx` 的 `changePreview`），
+       * 补的那个换行看得出来是两段。老提议没有。
+       */
+      merged?: { chapterId: string; text: string };
     };
 
 /**
@@ -1313,6 +1318,7 @@ function paintOf(
       after: detail.after,
       refsMoved: detail.refsMoved,
       ...splitAt(apply, work),
+      ...(detail.merged === undefined ? {} : { merged: detail.merged }),
     };
   }
 

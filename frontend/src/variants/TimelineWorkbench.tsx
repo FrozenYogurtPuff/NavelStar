@@ -16,6 +16,7 @@ import { ghostsAfter, liveFieldsOf, liveShadowOf, type LiveFaint, type LiveGhost
 import { liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
+import { useTimeMoveGate } from "./TimeMoveHost";
 import type { TimeNode, Work } from "../types";
 import { swapCellStyle, swapThroughStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
@@ -167,6 +168,8 @@ function TimelineList({
   onReveal: (id: string) => void;
 }) {
   const session = useSession();
+  // 挪时间点那道门（EXP-BATCH3 单 10 · T6）：会让卡的在场区间颠倒的，先问作者。
+  const moveGate = useTimeMoveGate();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   /**
@@ -286,31 +289,25 @@ function TimelineList({
     if (!id) return;
     // 三个放下点（行间那道缝、行本身、文件夹）都走这一条路，所以闸只要这一道。
     if (timelineLocked) return;
+    /*
+      挪之前先问会不会让卡的在场区间颠倒（`TimeMoveHost`）：会的话弹框点名那几张，作者取消就不挪——时间轴本来就还没动，原样就是「回原样」；确认了才带着
+      那几张去挪。~~直接 `session.relocateTimeNode`~~：挪完那张卡任何时刻都不出场（exp 第三批 T6）。
+    */
+    const move = (parentId: string | null, position: number) => {
+      void moveGate({ id, parentId, position }, "author");
+    };
     if (target.kind === "end") {
-      session.relocateTimeNode(
-        id,
-        null,
-        currentWork.timeNodes.filter((node) => node.parentId === null).length,
-      );
+      move(null, currentWork.timeNodes.filter((node) => node.parentId === null).length);
       return;
     }
     if (target.kind === "into") {
       if (forbidden.has(target.id)) return;
-      session.relocateTimeNode(
-        id,
-        target.id,
-        currentWork.timeNodes.filter((node) => node.parentId === target.id)
-          .length,
-      );
+      move(target.id, currentWork.timeNodes.filter((node) => node.parentId === target.id).length);
       return;
     }
     const anchor = currentWork.timeNodes.find((node) => node.id === target.id);
     if (!anchor || forbidden.has(anchor.id)) return;
-    session.relocateTimeNode(
-      id,
-      anchor.parentId,
-      target.kind === "after" ? anchor.position + 1 : anchor.position,
-    );
+    move(anchor.parentId, target.kind === "after" ? anchor.position + 1 : anchor.position);
   };
 
   const besideRow = (event: React.DragEvent, id: string): DropTarget => {
