@@ -3169,3 +3169,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 单 16（EXP-BATCH4 I2；be-rules 1380308 / 5e9e397 / 4e490cf + fe 271626b）：前端每一轮带 `forwardedProps.includedRuleIds` / `contextIncluded`（`renderContextSend` 一次算出三样）；写入工具附的守则、正文模型那一份守则、`read_context_list` 的 included 都照它；`read_writing_rules` / `read_skill` 照旧回全部、每条标作者这一轮勾没勾。
   - 门槛 @4fd924c gate-int PASS（ruff 0 / mypy 0·239 / pytest 4526 / verify 314·7820 / e2e 614）。刀：单 10 后端 11 + 补的两小笔各 3–5、前端 14；单 16 后端 6 + 12、前端 8。合并后两单各自的文件逐字比、差出来的 68 块都归得上单 23 / 另一单。
   - 合后：8000 worker 10:05:52 重起（WatchFiles 认到 writer.py 等），OpenAPI 有 `location-impact`；5174 发的 changeList.ts 有 `droppedTimePoints`；/work、5174/api/work 200。
+- **11-06 合入 `d4c68ac`（单 15 + 单 17 一起；be-spoilers b621e82 / 8859003 / 3e5973f + merge be-request 486d8a5 + merge be-rules 4e490cf 解冲突 + 补缝 38acf8f + merge main 38e8962，作者 11-06「都合」）**：只动后端，不改表，没有新的屏幕字（I7 模型列表那几句在模型面板）。
+  - 单 15（EXP-BATCH4 I1 / I3 / I4）：读工具的故事时间和此刻同一套推法（整本书量一遍、判法照搬，43 本书 1872 处新旧对拍一样），推不出来写「未标注」；read_card 不列此刻还没有的关系 / 没登场的卡（只说几条没列），按 at 读时 now 照旧是真的此刻；说话范例、lookup_name、read_open_threads 只从此刻之前取。CONTROL 定：此刻空着按作者所在章截、不在章就全书；同一时间点排在作者那章后面的出场算 after_now。
+  - 单 17（EXP-BATCH4 I5–I8）：开场盘点和第 1 轮作者的话合成一条（第 3 轮起缓存照旧稳）；正文模型那一份照交接单写的那一处现算开场清单（golden 13/13），在那一章点照旧用前端那份；模型列表按状态码各有各的话；「别重复」按段号找。
+  - 补缝（单 16 × 单 17，CONTROL 定）：现算的那一份里作者这一轮取消勾的卡 / 计划 / 资料照样不给；「关联正文」不照作者那一页的勾（字数预算勾的）。
+  - 门槛 @d4c68ac gate-int PASS（ruff 0 / mypy 0·242 / pytest 4557 / verify 314·7820 / e2e 614）。刀：单 15 9/9；单 17 4/4；合并后冲突处重打 11 把（含补缝 BK1–3）。
+  - 合后：8000 WatchFiles 认到 writer.py 等、worker 11:06:55 重起；/work、5174/api/work 200。
