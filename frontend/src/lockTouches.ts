@@ -444,8 +444,42 @@ function many(kind: LockKind, key: string): Toucher {
   };
 }
 
-/** 后端 `_text_spans`：一条正文提议改到哪几截（UTF-16）。挨着的也算：插在两段之间的，前后两段都算碰到。 */
-export function textSpans(chapterText: string, target: Row): [number, number][] {
+/**
+ * 锚点在这一章里的每一处（UTF-16 起点）：从前往后找、找到一处跳过它整段再找（不重叠），同判定那一层 `changeList.ts` 的 `countOccurrences`——卡上
+ * 列出来让作者指的那几处就是这几处，第几处对得上。
+ */
+export function anchorHits(chapterText: string, anchor: string): number[] {
+  const hits: number[] = [];
+  if (anchor === "") return hits;
+  for (let at = chapterText.indexOf(anchor); at !== -1; at = chapterText.indexOf(anchor, at + anchor.length)) hits.push(at);
+  return hits;
+}
+
+/**
+ * 锚点不止一处时每一处各改到哪一截（EXP-BATCH4 P4）。说段号的、锚点恰好一处的、没有锚点的回 `null`（照 `textSpans`）。
+ * ~~锚点不唯一就退回「末段 + 章末」量~~：那一支本来是给不带锚点的插入用的（后端 `locks.py` 那一段自己的注释），锁着的节拍里那一处照样「就用这一处」写进去。
+ */
+export function anchorChoices(chapterText: string, target: Row): [number, number][][] | null {
+  // 说段号的照段号量（同 `textSpans` 的先后：插在第几段后面、替换 / 删掉第几到第几段）。
+  let start = int(target.replace_from);
+  let end = int(target.replace_to);
+  if (start === null) {
+    start = int(target.delete_from);
+    end = int(target.delete_to);
+  }
+  if (int(target.after_paragraph) !== null || (start !== null && end !== null)) return null;
+  const anchor = target.anchor;
+  if (typeof anchor !== "string" || anchor === "") return null;
+  const hits = anchorHits(chapterText, anchor);
+  return hits.length > 1 ? hits.map((at): [number, number][] => [[at, at + anchor.length]]) : null;
+}
+
+/**
+ * 后端 `_text_spans`：一条正文提议改到哪几截（UTF-16）。挨着的也算：插在两段之间的，前后两段都算碰到。
+ *
+ * `occurrence`：锚点不止一处时作者指的第几处（卡上「就用这一处」，EXP-BATCH4 P4）——量的就是那一处。不给、或者锚点恰好一处，照原样。
+ */
+export function textSpans(chapterText: string, target: Row, occurrence?: number): [number, number][] {
   const spans = manuscriptParagraphRanges(chapterText).map((range): [number, number] => [range.from, range.to]);
   const count = spans.length;
   const after = int(target.after_paragraph);
@@ -464,9 +498,10 @@ export function textSpans(chapterText: string, target: Row): [number, number][] 
     return out;
   }
   const anchor = target.anchor;
-  if (typeof anchor === "string" && anchor && chapterText.split(anchor).length - 1 === 1) {
-    const at = chapterText.indexOf(anchor);
-    return [[at, at + anchor.length]];
+  if (typeof anchor === "string" && anchor) {
+    const hits = anchorHits(chapterText, anchor);
+    const at = hits.length === 1 ? hits[0] : occurrence === undefined ? undefined : hits[occurrence];
+    if (at !== undefined) return [[at, at + anchor.length]];
   }
   // 没有锚（或锚对不上唯一一处）、没有段号的，落在章末：最后一段，和停在章末的那一点。
   const tail = chapterText.length;
@@ -478,8 +513,39 @@ const textTouches: Toucher = (state, target) => {
   const chapterId = text(target.chapter_id);
   if (chapterId === null) return [];
   const chapter = rows(state.work, "chapters").find((item) => item.id === chapterId);
-  return textTouchesAt(state, chapterId, chapter === undefined ? [] : textSpans(pyStr(chapter.text || ""), target));
+  if (chapter === undefined) return textTouchesAt(state, chapterId, []);
+  const chapterText = pyStr(chapter.text || "");
+  /*
+    锚点不止一处（EXP-BATCH4 P4）：每一处各量一遍。**有一处没锁，整张卡就不算锁着**（作者还能指那一处，「就用这一处」那一颗各自量：`occurrenceLock`）；
+    每一处都锁着才算，报第一处碰到的那一样（同锚点唯一时锁着那样）。
+  */
+  const choices = anchorChoices(chapterText, target);
+  if (choices !== null) {
+    const each = choices.map((spans) => textTouchesAt(state, chapterId, spans));
+    return each.find((touches) => touches.every(([ref]) => !state.locked(ref))) ?? each[0];
+  }
+  return textTouchesAt(state, chapterId, textSpans(chapterText, target));
 };
+
+/**
+ * 锚点不止一处的那张卡上，作者指的第 `occurrence` 处锁没锁（EXP-BATCH4 P4：「就用这一处」那一颗、采纳兜底那一道都量它）。回法同 `itemLock`。
+ * 不是正文那两类、锚点不是不止一处：照 `itemLock`。
+ */
+export function occurrenceLock(
+  state: LockState,
+  item: { kind: string; target: unknown; payload: unknown },
+  occurrence: number,
+): { ref: LockTarget; how: LockHow; message: string } | null {
+  const target = isRow(item.target) ? item.target : {};
+  const chapterId = text(target.chapter_id);
+  const kind = pyStr(item.kind);
+  if (state.explicit.size === 0) return null;
+  if ((kind !== "text.replace" && kind !== "text.insert") || chapterId === null) return itemLock(state, item);
+  const chapter = rows(state.work, "chapters").find((one) => one.id === chapterId);
+  const chapterText = chapter === undefined ? "" : pyStr(chapter.text || "");
+  if (anchorChoices(chapterText, target) === null) return itemLock(state, item);
+  return textLockAt(state, chapterId, textSpans(chapterText, target, occurrence));
+}
 
 /**
  * 段号链上的一块（`planChain.ts` 的 `needs`）锁没锁：那几截已经换算回书里的位置（`chainLock.ts`）。回法同 `proposalLock`。

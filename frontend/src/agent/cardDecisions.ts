@@ -10,7 +10,11 @@ import type { ChangeApply } from "../changeList";
  * 胶囊那一份没加——在胶囊上点应用，作品照样改了，撤不回来。
  */
 export type CardDecision =
-  | { kind: "adopt"; apply: ChangeApply }
+  /**
+   * `occurrence`：锚点不止一处、作者在卡上指了第几处（「就用这一处」，EXP-BATCH4 P4）——采纳兜底那一道锁照那一处量（`lockOfItem` 的第四格）。
+   * 别的「应用」不带。
+   */
+  | { kind: "adopt"; apply: ChangeApply; occurrence?: number }
   /**
    * 放弃。**点一下就放弃，不带理由**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃，不再要求填写理由」）。
    * ~~`note`：作者写的那句为什么，空串 = 没写~~——那个框（`RejectNote`，作者 09-23 P2）跟着撤了；已经存下的理由卡上照旧显示。
@@ -80,7 +84,7 @@ export type AdoptEnd = { ok: true } | { ok: false; why: string; code?: "needs_au
  * 这里只按主意分派。
  */
 export type CardHands = {
-  adopt: (item: ChangeItemView, apply: ChangeApply) => void;
+  adopt: (item: ChangeItemView, apply: ChangeApply, occurrence?: number) => void;
   /** `onEnd`（可选）：落定那一下回一次成没成，同 `adopt` 那一格的 `onEnd`。 */
   discard: (item: ChangeItemView, onEnd?: (end: AdoptEnd) => void) => void;
   /** `null` = 上层没接「继续修改」这条路。 */
@@ -108,7 +112,7 @@ export function decideCard(
 ): void {
   switch (decision.kind) {
     case "adopt":
-      hands.adopt(item, decision.apply);
+      hands.adopt(item, decision.apply, decision.occurrence);
       return;
     case "reject":
       hands.discard(item, decision.onEnd);

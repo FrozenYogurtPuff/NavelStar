@@ -5,8 +5,10 @@ import effectiveRaw from "../../contracts/effective-locks-golden.json?raw";
 import goldenRaw from "../../contracts/proposal-locks-golden.json?raw";
 import { effectiveLocks, lockKey } from "./locks";
 import {
+  anchorChoices,
   itemLock,
   LockState,
+  occurrenceLock,
   lockStateOf,
   LockTree,
   PROPOSAL_TOUCH_KINDS,
@@ -29,6 +31,11 @@ type Case = {
   target: Record<string, unknown>;
   payload: Record<string, unknown>;
   message: string | null;
+  /**
+   * 锚点在章里不止一处的那几条（EXP-BATCH4 单 19 · P4，be ecab15c）：每一处各是哪一截（UTF-16）、锁没锁、锁着是哪一句（`null` = 这一处的「就用这一处」
+   * 能点）。别的用例没有这一格（读作 `null`）。
+   */
+  occurrences?: { index: number; start: number; end: number; message: string | null }[];
 };
 type TreeRow = LockRef & { name: string; parent: LockRef | null };
 type Golden = { work: Record<string, unknown[]>; tree: TreeRow[]; kinds: string[]; cases: Case[] };
@@ -58,8 +65,32 @@ describe("提议动到锁着的（contracts/proposal-locks-golden.json）", () =
       const state = new LockState(withLocks(one.locks));
       expect(proposalLock(state, one.kind, one.target, one.payload)?.message ?? null).toBe(one.message);
       expect(itemLock(state, { kind: one.kind, target: one.target, payload: one.payload })?.message ?? null).toBe(one.message);
+      /*
+        不止一处的那几条（P4）：每一处各是哪一截、这一处锁没锁、各是哪一句（卡上「就用这一处」灰不灰照它，`occurrenceLock`）。别的正文用例这一格读作 null：
+        前端也说「不是不止一处」（`anchorChoices` 回 null）。
+      */
+      if (one.kind !== "text.replace" && one.kind !== "text.insert") return;
+      const chapter = (golden.work.chapters as { id: string; text: string }[]).find((row) => row.id === one.target.chapter_id);
+      const choices = chapter === undefined ? null : anchorChoices(chapter.text, one.target);
+      const item = { kind: one.kind, target: one.target, payload: one.payload };
+      const rows =
+        choices === null
+          ? null
+          : choices.map((spans, index) => ({
+              index,
+              start: spans[0][0],
+              end: spans[0][1],
+              message: occurrenceLock(state, item, index)?.message ?? null,
+            }));
+      expect(rows).toEqual(one.occurrences ?? null);
     });
   }
+
+  it("不止一处的那几条里：有整条挡的、有放行的，放行的里面有一部分锁着的（卡上要灰的就是这一种）", () => {
+    const ambiguous = golden.cases.filter((one) => one.occurrences !== undefined);
+    expect(ambiguous.some((one) => one.message !== null)).toBe(true);
+    expect(ambiguous.some((one) => one.message === null && (one.occurrences ?? []).some((row) => row.message !== null))).toBe(true);
+  });
 
   it("回的那一样、怎么动到的：删章连带动到章里锁着的节拍", () => {
     const state = new LockState(withLocks([{ kind: "beat", id: "b3", versionKey: null }]));

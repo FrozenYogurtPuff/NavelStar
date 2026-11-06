@@ -1,5 +1,5 @@
 import type { ChangeItemView } from "./api/writes";
-import { itemLock, textLockAt, textSpans, type LockHow, type LockState, type LockTarget } from "./lockTouches";
+import { anchorChoices, itemLock, occurrenceLock, textLockAt, textSpans, type LockHow, type LockState, type LockTarget } from "./lockTouches";
 import type { PlanChain } from "./planChain";
 
 /**
@@ -55,8 +55,17 @@ const chapterOf = (item: ChangeItemView): string | null => {
  * 链上这一块（连同它前面那几块）锁没锁。`chain` 不是 `needs`（没有链、链断了）就照旧对着书量这一条自己。回法同 `itemLock`：第一处锁着的那一样和那一句，
  * 都没锁是 `null`。
  */
-export function chainedLock(state: LockState, item: ChangeItemView, chain: PlanChain | undefined): Lock | null {
-  const own = (one: ChangeItemView) => itemLock(state, { kind: one.kind, target: one.target, payload: one.payload });
+export function chainedLock(
+  state: LockState,
+  item: ChangeItemView,
+  chain: PlanChain | undefined,
+  /** 锚点不止一处时作者指的第几处（「就用这一处」那一颗、采纳兜底那一道，EXP-BATCH4 P4）：这一条自己照那一处量。不给照整张卡量。 */
+  occurrence?: number,
+): Lock | null {
+  const own = (one: ChangeItemView) =>
+    one === item && occurrence !== undefined
+      ? occurrenceLock(state, one, occurrence)
+      : itemLock(state, { kind: one.kind, target: one.target, payload: one.payload });
   if (chain === undefined || chain.of !== "needs") return own(item);
   const members = [...chain.steps.map((step) => ({ item: step.item, work: step.work })), { item, work: chain.work }];
   // 每一步改了哪一截：第 i 步落下之前是 members[i].work，落下之后是 members[i + 1].work。
@@ -68,13 +77,24 @@ export function chainedLock(state: LockState, item: ChangeItemView, chain: PlanC
       continue;
     }
     const textAt = (at: number): string => members[at].work.chapters[chapterId] ?? "";
-    let spans: Span[] = textSpans(textAt(index), member.item.target as Record<string, unknown>);
-    for (let step = index - 1; step >= 0; step -= 1) {
-      const edit = editBetween(textAt(step), textAt(step + 1));
-      spans = spans.map((span) => back(span, edit));
-    }
-    const lock = textLockAt(state, chapterId, spans);
-    if (lock !== null) return lock;
+    const target = member.item.target as Record<string, unknown>;
+    /*
+      锚点不止一处（EXP-BATCH4 P4）：这一条自己、作者指了第几处就量那一处；链上别的那几块（没人指）每一处各量一遍，**每一处都锁着才算锁着**（同
+      `lockTouches.ts` 的 `textTouches`）。~~按章末量~~。
+    */
+    const mine = member.item === item && occurrence !== undefined;
+    const choices: Span[][] = mine
+      ? [textSpans(textAt(index), target, occurrence)]
+      : (anchorChoices(textAt(index), target) ?? [textSpans(textAt(index), target)]);
+    const locks = choices.map((choice) => {
+      let spans: Span[] = choice;
+      for (let step = index - 1; step >= 0; step -= 1) {
+        const edit = editBetween(textAt(step), textAt(step + 1));
+        spans = spans.map((span) => back(span, edit));
+      }
+      return textLockAt(state, chapterId, spans);
+    });
+    if (locks.every((lock) => lock !== null)) return locks[0];
   }
   return null;
 }

@@ -782,7 +782,7 @@ type ItemRefine = {
 
 /** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
 type ItemActions = {
-  adopt: (item: ChangeItemView, apply: ChangeApply) => void;
+  adopt: (item: ChangeItemView, apply: ChangeApply, occurrence?: number) => void;
   /*
     ~~`adoptTogether` 在这里单列一只~~：「连同它依赖的那几条一起采纳」卡上那颗按钮和胶囊上的「应用」要走同一个口子
     （CONTROL 2026-09-23 C），搬进 `hands`、经 `decideCard` 分派（`{ kind: "adoptTogether" }`）。
@@ -1338,18 +1338,24 @@ function Item({
       {verdict.outcome === "ambiguous" && (
         // 目标不止一处：列出各处让作者指（**不猜**）。这是一次决定，不收进「展开」里。
         <ul className="mt-2 space-y-1.5">
-          {verdict.occurrences.map((occurrence) => (
-            <li key={occurrence.index}>
+          {verdict.occurrences.map((occurrence) => {
+            /*
+              这一处各自量锁（EXP-BATCH4 P4）：落在作者锁着的节拍 / 章里的那一处，这一颗灰掉、悬停说同锚点唯一时锁着那一句；别的那几处照样能用。
+              ~~每一处都照整张卡（末段 + 章末）量~~：锁着的节拍里那一处照样「就用这一处」写进去。
+            */
+            const hereLocked = lockOfItem(item, work, chain, occurrence.index);
+            return (
+            <li key={occurrence.index} data-occurrence={occurrence.index}>
               <Occurrence before={occurrence.before} hit={anchor} after={occurrence.after} />
               <button
                 type="button"
                 className={`inline-flex items-center gap-1 ${BUTTON} mt-1`}
-                disabled={busy || locking}
-                title={autoTitle ?? lockTitle ?? undefined}
+                disabled={busy || locking || hereLocked !== null}
+                title={autoTitle ?? lockTitle ?? hereLocked ?? undefined}
                 onClick={stopRow(() => {
                   // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义就是不替他猜。
                   const picked = applyAtOccurrence(item, work, occurrence.index);
-                  if (picked !== null) decideCard(actions.cardHands, item, { kind: "adopt", apply: picked });
+                  if (picked !== null) decideCard(actions.cardHands, item, { kind: "adopt", apply: picked, occurrence: occurrence.index });
                 })}
               >
                 {/* 采纳那一类同一颗对勾（作者 11-05：「检查这个类似的按钮，没有加icon的，比如应用，也添加对应的icon」）。 */}
@@ -1357,7 +1363,8 @@ function Item({
                 就用这一处
               </button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </>
@@ -2197,9 +2204,10 @@ function deckFacts(
  * （`chainLock.ts`；单子 order-fe-chain-lock-grey）。~~对着此刻的书直接量~~：段号是叠着前面几块数的，量错地方——不相交的节拍错灰、盖住的又不灰。
  * 真去采纳那一道（面板的 `adopt` 里兜底那一句）不给：「连同……」逐条走到它时前面几块已经落下，段号对得上书。
  */
-function lockOfItem(item: ChangeItemView, work: WorkText, chain?: PlanChain): string | null {
+function lockOfItem(item: ChangeItemView, work: WorkText, chain?: PlanChain, occurrence?: number): string | null {
   const state = work.lockState ?? null;
-  if (state !== null && chainedLock(state, item, chain) !== null) return LOCKED_PROPOSAL_TITLE;
+  // `occurrence`：锚点不止一处、作者指的第几处（EXP-BATCH4 P4）——照那一处量；不给照整张卡量（每一处都锁着才算锁着）。
+  if (state !== null && chainedLock(state, item, chain, occurrence) !== null) return LOCKED_PROPOSAL_TITLE;
   if (work.globalLock === true) return GLOBAL_LOCK_PROPOSAL_TITLE;
   return null;
 }
@@ -2958,7 +2966,7 @@ export function ChangeListPanel({
     workGeneration,
     applyToWork,
     settleWork,
-    adopt: (_i: ChangeItemView, _a: ChangeApply, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy) => {},
+    adopt: (_i: ChangeItemView, _a: ChangeApply, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy, _o?: number) => {},
   });
 
   /**
@@ -3419,6 +3427,8 @@ export function ChangeListPanel({
     run?: RemoteRun,
     /** 谁按的（`CardDecision` 的 `adoptTogether.by`）：替 AI 按的那只手，写进作品那一步要问作者的不问（`applyToWork` 第三格）。 */
     by: AdoptBy = "author",
+    /** 锚点不止一处、作者指的第几处（「就用这一处」，EXP-BATCH4 P4）：兜底那一道锁照那一处量。 */
+    occurrence?: number,
   ) => {
     /*
       作者在 diff 上改的字还没存上（`proposalEdits.ts`）：不采纳。卡上、胶囊上那颗「应用」这时本来就按不下去（`unsavedEdits`），这一道是兜底——
@@ -3435,7 +3445,8 @@ export function ChangeListPanel({
       按的那只手也拿不到入口（`deckFacts` 给 `adopt: null`）；这一道是兜底——「一次同意」「连同……一起采纳」逐条走到它、锁是刚点上的那一拍，
       都停在这里。对着最新那一份作品问（锁可能是按下去之后才点上的）。
     */
-    const lockTitle = lockOfItem(item, latest.current.work);
+    // 「就用这一处」那一路（EXP-BATCH4 P4）：量的是作者指的那一处，~~照整张卡（末段 + 章末）量~~。
+    const lockTitle = lockOfItem(item, latest.current.work, undefined, occurrence);
     if (lockTitle !== null) {
       setRefused((prev) => ({ ...prev, [item.id]: `${lockTitle}。` }));
       landed.current?.(false, lockTitle);
@@ -4142,8 +4153,11 @@ export function ChangeListPanel({
     return holder?.id ?? null;
   };
 
+  /** 卡上、胶囊上那一只「应用」：第三格是作者指的第几处（「就用这一处」，EXP-BATCH4 P4），~~直接交 `adopt`~~——它第三格是 `batch`。 */
+  const adoptOne = (item: ChangeItemView, apply: ChangeApply, occurrence?: number) =>
+    adopt(item, apply, [item.id], undefined, "author", occurrence);
   const hands: CardHands = {
-    adopt,
+    adopt: adoptOne,
     discard,
     revise: refine === null ? null : refine.submit,
     undo,
@@ -4151,7 +4165,7 @@ export function ChangeListPanel({
     adoptTogether: (itemIds, onEnd, onStep, by) => adoptTogether(itemIds, onEnd, onStep, null, by),
   };
   const actions: ItemActions = {
-    adopt,
+    adopt: adoptOne,
     togetherStop,
     failed: failedIds,
     chains,
@@ -4168,9 +4182,9 @@ export function ChangeListPanel({
     hands,
     cardHands: {
       ...hands,
-      adopt: (item, apply) => {
+      adopt: (item, apply, occurrence) => {
         onCardDecided?.(item.id, "adopted");
-        adopt(item, apply);
+        adopt(item, apply, [item.id], undefined, "author", occurrence);
       },
       discard: (item, onEnd) => {
         onCardDecided?.(item.id, "rejected");

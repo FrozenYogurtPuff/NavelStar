@@ -2,11 +2,13 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
+import { proposeTextRounds, proposeToolRounds, startDecideWorld, type World } from "./lib/world";
 
 /**
  * AI 提议卡和预览照实说（EXP-BATCH4 单 19，单子 order-fe-proposal-truth）。真后端、真浏览器、不拦网络；提议走产品那一条提议路进库（`proposeToolRounds`）。
  *
+ * - P4：AI 提「没有月亮。」→「月亮躲在云后。」（提议那一刻锚点唯一，后端只收唯一的），之后作者把第 1 章改出第二处、锁了第一处所在的节拍「夜试」。卡上两处：
+ *   第一处那颗「就用这一处」灰、悬停说锁着那一句；第二处能用、写在第二处。~~两颗都能按、选第一处就改了锁着那一拍~~。
  * - P5：两条「新添一章」都挂在第 1 章「入司」后面（甲是第 1 轮、乙是第 2 轮），预览是入司 → 甲 → 乙。~~按卡的先后采纳落成入司 → 乙 → 甲~~：按卡先后、
  *   ✓✓（「连同前面的一起同意」）、多选（「应用选中的 2 条」）、倒着点（先乙后甲），四种落下来都是入司 → 甲 → 乙；撤回甲照旧对。
  * - P6：提议删「程录事」时它只挂着一张关系卡（rel1），之后作者又给它挂了两张。卡上照现在的书：「连带删掉 3 张关系卡（提议时是 1 张，之后变过）」、三张点名；
@@ -45,7 +47,7 @@ async function api(world: World, method: string, route: string, body?: unknown):
   return response.json();
 }
 type Book = {
-  chapters: { id: string; volumeId: string | null; position: number; title: string; outline: string }[];
+  chapters: { id: string; volumeId: string | null; position: number; title: string; outline: string; text: string }[];
   relations: { id: string }[];
 };
 const book = async (world: World) => (await api(world, "GET", "/work")) as Book;
@@ -67,19 +69,47 @@ function acceptDialogs(page: Page) {
   page.on("dialog", (dialog) => void dialog.accept());
 }
 
-/** 开书、到某一章、从历史目录进这条对话，等「待处理 N 条」。 */
-async function openThread(page: Page, chapter: string, pending: number) {
+/**
+ * 开书、到某一章、从历史目录进这条对话，等「待处理 N 条」。`null`：锚点不止一处那一种不进 live 那一队（提议列表说「这段对话里没有待处理的提议」），
+ * 不等那一句，调的人自己等卡。
+ */
+async function openThread(page: Page, chapter: string, pending: number | null) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText(chapter, { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await expect(page.getByText(`待处理 ${pending} 条`, { exact: true })).toBeVisible({ timeout: 60_000 });
+  if (pending !== null) await expect(page.getByText(`待处理 ${pending} 条`, { exact: true })).toBeVisible({ timeout: 60_000 });
 }
 
 async function enterLive(page: Page, count: number) {
   await page.getByRole("button", { name: "进入 live mode" }).click();
   await expect(capsule(page).locator("[data-live-count]")).toHaveText(`1/${count}`);
 }
+
+/* ==========================================================================
+ * P4：锚点原文在章里不止一处，锁按作者指的那一处量
+ * ========================================================================== */
+
+test("P4 · 锚点两处、第一处在锁着的节拍里：第一处那颗灰、说锁着那一句；第二处能用、写在第二处，锁着那一拍一个字没动", async ({ page, world }) => {
+  test.setTimeout(150_000);
+  const [[itemId]] = await proposeTextRounds(world, { threadId: "e2e-truth-ambiguous", chapterId: "c1", rounds: [[{ exact: "没有月亮。", text: "月亮躲在云后。" }]] });
+  if (itemId === undefined) throw new Error("正文提议没记进清单");
+  // 提议之后作者改了书：第 1 章多了一处「没有月亮。」；再锁第一处所在的节拍「夜试」[0, 14)。
+  const text = "沈砚入司的那个晚上没有月亮。\n第二夜还是没有月亮。";
+  await api(world, "PUT", "/chapters/c1/text", { text });
+  await api(world, "POST", "/locks/toggle", { kind: "beat", id: "b1", versionKey: null });
+  await openThread(page, "入司", null);
+  const card = cardOf(page, itemId);
+  const here = (index: number) => card.locator(`[data-occurrence="${index}"]`).getByRole("button", { name: "就用这一处" });
+  await expect(here(1)).toBeVisible({ timeout: 60_000 });
+  await expect(here(0)).toBeDisabled();
+  await expect(here(0)).toHaveAttribute("title", "已锁定，解锁后才能应用");
+  await expect(here(1)).toBeEnabled();
+  await shoot(card, "p4-card.png");
+  await here(1).click();
+  await expect.poll(() => statusOf(world, itemId)).toBe("adopted");
+  expect((await book(world)).chapters.find((one) => one.id === "c1")?.text).toBe("沈砚入司的那个晚上没有月亮。\n第二夜还是月亮躲在云后。");
+});
 
 /* ==========================================================================
  * P5：同一个锚点后面挂着两条新添一章
