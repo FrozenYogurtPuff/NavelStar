@@ -6,6 +6,7 @@ import type {
   ManuscriptPreview,
   PreviewChapter,
   RejectedLine,
+  SkippedVolume,
   WriteFailure,
 } from "./api/writes";
 import { HISTORY_TITLE, versionTitle } from "./history/versions";
@@ -160,6 +161,30 @@ export const TXT_TREE_TITLE = "认出来的卷和章";
  */
 export function previewTally(preview: ManuscriptPreview): string {
   return `认出 ${preview.volumes.length} 卷 ${preview.chapters.length} 章，另有 ${preview.rejected.length} 行像标题但没认。`;
+}
+
+/** 这一次不建的那几卷；老回包（dc17872 之前的后端）没有这一格就是一卷都没跳过。 */
+export function skippedVolumesOf(preview: ManuscriptPreview): SkippedVolume[] {
+  return preview.skippedVolumes ?? [];
+}
+
+/**
+ * 这一次稿子里的卷不建时说的那一句（EXP-BATCH3 单 8 · T2，作者 11-06 定「甲」；合同 `contracts/txt-import-placement.json` 的 `sentence`）。
+ *
+ * 书里已有「未分卷」的章、这一份稿子带卷：后端这一次不建卷，章全部不分卷、接在「未分卷」那几章后面（`placement.looseBook`），回包
+ * `volumes` 是空的、稿子里认出来的卷名在 `skippedVolumes`。树上不画卷那几行是回包本来就没有；**不说这一句，作者看见的是自己稿子里的
+ * 「第一卷」凭空没了**。没有跳过的卷（`skippedVolumes` 空、或老后端没发这一格）就不说，回 `null`。
+ *
+ * 用哪一句看书里现在有没有卷（`bookHasVolumes`，调用点拿 `work.volumes` 算）：一卷都没有是 `allLoose`，有卷是 `mixed`。卷数是跳过了几卷，
+ * 章数是这一次导进来几章。合同那一句没有句号，屏幕上补一个（同这一层别的整句）。
+ */
+export function skippedVolumesSentence(preview: ManuscriptPreview, bookHasVolumes: boolean): string | null {
+  const volumes = skippedVolumesOf(preview).length;
+  if (volumes === 0) return null;
+  const chapters = preview.chapters.length;
+  return bookHasVolumes
+    ? `书里有的章在「未分卷」里，这一次的 ${volumes} 卷不建，${chapters} 章接在「未分卷」那几章后面；要分卷，导入以后在卷章页里建。`
+    : `书里原有的章都没有分卷，这一次的 ${volumes} 卷不建，${chapters} 章接在它们后面；要分卷，导入以后在卷章页里建。`;
 }
 
 /** K 不为 0 时那句话要显眼。由界面拿它决定摆成哪一种底色，不在这里拼样式。 */

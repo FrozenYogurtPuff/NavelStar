@@ -3355,10 +3355,21 @@ export type RejectedLine = {
   raw?: string;
 };
 
+/**
+ * 稿子里认出来、这一次却不建的一卷（EXP-BATCH3 单 8 · T2，合同 `contracts/txt-import-placement.json` 的 `preview.skippedVolume`）：书里已有
+ * 「未分卷」的章，这一次的章全部接在它们后面、不分卷，卷名记在这里。`line` 是稿子里那一行的行号。
+ */
+export type SkippedVolume = {
+  line: number;
+  title: string;
+};
+
 export type ManuscriptPreview = {
   volumes: PreviewVolume[];
   chapters: PreviewChapter[];
   rejected: RejectedLine[];
+  /** 这一次不建的卷，没有是 `[]`。**可缺**：dc17872 之前的后端不发这一格，缺了当 `[]`（`txtImport.ts` 的 `skippedVolumesOf`）。 */
+  skippedVolumes?: SkippedVolume[];
 };
 
 /** 落库回来的那三个数。`volumes` / `chapters` 是**这一次进来了多少**，不是总数。 */
@@ -3399,17 +3410,24 @@ function isRejectedLine(value: unknown): value is RejectedLine {
   );
 }
 
+function isSkippedVolume(value: unknown): value is SkippedVolume {
+  return typeof field(value, "line") === "number" && typeof field(value, "title") === "string";
+}
+
 function isManuscriptPreview(value: unknown): value is ManuscriptPreview {
   const volumes = field(value, "volumes");
   const chapters = field(value, "chapters");
   const rejected = field(value, "rejected");
+  const skipped = field(value, "skippedVolumes");
   return (
     Array.isArray(volumes) &&
     volumes.every(isPreviewVolume) &&
     Array.isArray(chapters) &&
     chapters.every(isPreviewChapter) &&
     Array.isArray(rejected) &&
-    rejected.every(isRejectedLine)
+    rejected.every(isRejectedLine) &&
+    // 缺了照旧（老后端）；带了就要每一条都认得——认不得的一条当整份读不懂，不悄悄少说几卷。
+    (skipped === undefined || (Array.isArray(skipped) && skipped.every(isSkippedVolume)))
   );
 }
 
@@ -3422,8 +3440,10 @@ function isManuscriptImported(value: unknown): value is ManuscriptImported {
 }
 
 /**
- * 切一遍看看。**只读**——后端这条路由就是 `split_manuscript(body.text,
- * body.overrides, filename=...)` 一句，一个字节都不落盘。
+ * 切一遍看看，**照导进去以后的样子摆**。**只读**，一个字节都不落盘：后端拆一遍（同一份稿子拆过就从预览缓存里拿），再看一眼开着的那本书
+ * 有没有「未分卷」的章，交给 `txt_import.place_in_book` 摆（导入用的是同一个），回包多一格 `skippedVolumes`（EXP-BATCH3 单 8 · T2）。
+ * 不带 `package` 就是开着的那本书，同导入那一条；一本书都没开时当空书摆。~~就是 `split_manuscript(body.text, body.overrides,
+ * filename=...)` 一句~~：T2 起要读书里的章，同一份稿子在不同的书里摆出来不一样。
  *
  * `draft` **整份发出去**，不在这里挑字段重拼一份：挑的那一下就是两条路分家的地方，
  * 而下面 `importManuscript` 发的是同一个对象。
