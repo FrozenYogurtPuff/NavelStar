@@ -46,6 +46,7 @@ from .context_list import StoryTimes, apply_ticks, build_context_list
 from .locks import (
     ORIGIN_VERSION,
     LockState,
+    ambiguous_anchor_note,
     item_lock_message,
     proposal_lock_message,
     unmapped_text_lock_message,
@@ -3956,9 +3957,20 @@ def propose_text_change(
         kind = "text.replace" if anchored_text else "text.insert"
         if anchored_text:
             anchored_text, occurrences = _exact_anchor(str(chapter.get("text", "")), anchored_text)
-            if occurrences != 1:
-                message = "当前正文里没有这段原文" if occurrences == 0 else "当前正文里这段原文出现了不止一次"
-                return {"error": "invalid_target", "message": f"{message}，先重读这一章"}
+            if occurrences == 0:
+                return {"error": "invalid_target", "message": "当前正文里没有这段原文，先重读这一章"}
+            if occurrences > 1:
+                # 不止一处照旧不收（要 AI 给只有一处的一句），量锁是每一处各量（EXP-BATCH4 单 19 · P4，CONTROL 11-07）：
+                # - 每一处都锁着：回锁的那一句，同锚点唯一时——走的就是 `append_item` 记之前那一道 `check_proposal`（只读锁定、锁，抛 `LockedTarget`）；
+                # - 一部分锁着：退回那句话后面说哪几处锁着、别挑（`ambiguous_anchor_note`）。~~只说「出现了不止一次」~~：AI 重读以后挑到锁着的那一处，
+                #   再挨一次退回。
+                # 同 `change_set.append_item`：记的那一刻从模块上取，和它是同一个函数。
+                from .locks import check_proposal
+
+                ambiguous = {**target, "anchor": anchored_text}
+                check_proposal(package, kind, ambiguous, {"text": new_text})
+                note = ambiguous_anchor_note(work, kind, ambiguous)
+                return {"error": "invalid_target", "message": "当前正文里这段原文出现了不止一次，先重读这一章" + ("" if note is None else f"。{note}")}
             target["anchor"] = anchored_text
     else:
         kind, paragraph_target = addressed
