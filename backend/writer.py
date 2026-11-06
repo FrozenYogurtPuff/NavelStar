@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Any
@@ -53,7 +53,7 @@ from .agent_tools import (
 from .change_set import InvalidTarget
 from .collab import round_token_usage
 from .handoff_store import TARGET_TEXT
-from .rule_scopes import rule_line, rule_scope
+from .rule_scopes import rule_is_ticked, rule_line, rule_scope
 from .run_errors import (
     CONTEXT_TOO_LONG,
     EMPTY_REPLY,
@@ -774,9 +774,12 @@ def _skill_blocks() -> list[Block]:
     return blocks
 
 
-def text_rules(rules: Sequence[Mapping[str, Any]] | None) -> str:
-    """写正文那一类守则的全文：启用的、范围是「全部」或者勾了正文的，按书里的先后，一条一行（同开场清单那一行，`rule_scopes.rule_line`）。"""
-    picked = [rule for rule in rules or [] if rule.get("enabled") and (not rule_scope(rule) or "text" in rule_scope(rule))]
+def text_rules(rules: Sequence[Mapping[str, Any]] | None, included_rule_ids: Collection[str] | None = None) -> str:
+    """写正文那一类守则的全文：启用的、范围是「全部」或者勾了正文的、作者在批准那一轮的上下文里勾着的（`rule_is_ticked`，单子
+    order-be-unticked-rules；~~全部启用的~~：同一份里【这一轮的开场清单】没有它，两块对不上），按书里的先后，一条一行（同开场清单那一行，
+    `rule_scopes.rule_line`）。`included_rule_ids` 是 `None`（前端没说）就都当勾着。"""
+    picked = [rule for rule in rules or [] if rule.get("enabled") and (not rule_scope(rule) or "text" in rule_scope(rule))
+              and rule_is_ticked(rule, included_rule_ids)]
     return "\n".join(rule_line(rule, None) for rule in picked)
 
 
@@ -1027,15 +1030,19 @@ def target_opening(handoff: Handoff, book: Mapping[str, Any], context_text: str,
 
 
 def build_package(handoff: Handoff, *, package: str, thread_id: str, work: Mapping[str, Any], book: Mapping[str, Any],
-                  context_text: str, author_words: Sequence[Mapping[str, Any]], focus: Mapping[str, Any] | None = None) -> Package:
+                  context_text: str, author_words: Sequence[Mapping[str, Any]], focus: Mapping[str, Any] | None = None,
+                  included_rule_ids: Collection[str] | None = None) -> Package:
     """拼交接包（调研报告第三节那张表的先后，外加作者 10-26 改的交接笔记，排在交接单后面）。`work` 是这一轮的作品（守则读它），`book` 是
-    现读的书（「写在哪」的章名照它说），前后文和要照应的前文叠上这条对话里还没采纳的提议现读（`_merged_work`；段号是叠完那一份的）。空着的块不带。"""
+    现读的书（「写在哪」的章名照它说），前后文和要照应的前文叠上这条对话里还没采纳的提议现读（`_merged_work`；段号是叠完那一份的）。空着的块不带。
+    `context_text`、`focus`、`included_rule_ids` 都是批准那一轮前端发的（开场清单、那一轮的焦点、那一刻勾着的守则）：【这一轮的开场清单】照交接单写的
+    那一处（`target_opening`：写的就是那一章原样用，别处现算、不带守则那一段，单子 order-be-request-shape），【写正文的守则】只放勾着的
+    （单子 order-be-unticked-rules）——守则只从这一块来，两块对得上。"""
     merged, _ = _merged_work(book, package, thread_id)
     # 开场清单照交接单写的那一处（`target_opening`；`focus` 是批准那一轮的焦点，不给就照旧原样用）。
     opening = target_opening(handoff, book, context_text, focus)
     blocks = [Block(INSTRUCTIONS_LABEL, INSTRUCTIONS), *_skill_blocks()]
     optional: list[tuple[str, str | None]] = [
-        (RULES_LABEL, text_rules(work.get("writingRules") or [])),
+        (RULES_LABEL, text_rules(work.get("writingRules") or [], included_rule_ids)),
         (OPENING_LABEL, opening.strip() or None),
         (AROUND_LABEL, around_text(handoff, book, merged, opening)),
         (REFS_LABEL, refs_text(handoff, merged)),

@@ -1087,9 +1087,10 @@ def test_read_writing_rules_returns_enabled_rules_only_across_threads() -> None:
         {"id": "r2", "text": "停用", "enabled": False, "sourceChangeItemId": "x", "updatedAt": "3"},
     ]}
     from backend.agent_tools import read_writing_rules
-    # 适用范围（作者 10-21 使用意见第 8 条）：每条多两格，没有范围的是全部。
+    # 适用范围（作者 10-21 使用意见第 8 条）：每条多两格，没有范围的是全部。`included`（单子 order-be-unticked-rules）：没说这一轮勾没勾
+    # （不带 includedRuleIds）一律勾着。
     assert read_writing_rules(work, "t9")["rules"] == [
-        {"id": "r1", "text": "短句", "enabled": True, "source": None, "updated_at": "2", "scope": [], "scope_label": "全部"},
+        {"id": "r1", "text": "短句", "enabled": True, "source": None, "updated_at": "2", "scope": [], "scope_label": "全部", "included": True},
     ]
 
 

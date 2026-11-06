@@ -71,7 +71,14 @@ from .projection import (
     standing_at,
     version_at,
 )
-from .rule_scopes import RuleScopeError, normalize_scope, rule_head, rule_scope, scope_label
+from .rule_scopes import (
+    RuleScopeError,
+    normalize_scope,
+    rule_head,
+    rule_is_ticked,
+    rule_scope,
+    scope_label,
+)
 from .skills import writing_rules_skill
 from .storage import (
     NotFoundError,
@@ -1773,15 +1780,40 @@ def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) ->
     return normalized
 
 
+def _ticked(listing: dict[str, Any], included_rule_ids: Collection[str] | None,
+            context_included: Mapping[str, bool] | None) -> dict[str, Any]:
+    """后端重算的那一份清单照作者这一轮勾没勾报 ``included``（单子 order-be-unticked-rules，``contracts/context-ticks.json``）：守则照
+    ``includedRuleIds``（没勾的 ``false``）；守则以外的条目 id 在 ``contextIncluded`` 里的照它，不在的照后端自己算的。~~一律 ``included: true``~~：
+    作者取消勾选的也报成带进了开场。「关联正文」那一段的「约 N 字」跟着改过的勾重数。两格都没带（老前端）原样交回。"""
+    if included_rule_ids is None and context_included is None:
+        return listing
+    for section in listing.get("sections", []):
+        entries = section.get("entries", [])
+        for entry in entries:
+            detail = entry.get("detail", {})
+            if detail.get("kind") == "rule":
+                if included_rule_ids is not None:
+                    entry["included"] = str(detail.get("ruleId")) in included_rule_ids
+            elif context_included is not None and entry.get("id") in context_included:
+                entry["included"] = context_included[str(entry["id"])]
+        if section.get("id") == "text":
+            section["hint"] = f"约 {sum(int(entry['detail'].get('words', 0)) for entry in entries if entry['included'])} 字"
+    return listing
+
+
 def read_context_list(
     work: Mapping[str, Any], chapter_id: str | None, beat_id: str | None = None,
     selection: str | None = None, at: str | None = None,
     now_time_id: str | None = None, *, package: str | None = None, rule_scopes: Sequence[str] | None = None,
+    included_rule_ids: Collection[str] | None = None, context_included: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
     """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。
 
     ``rule_scopes``：这一轮开场带全文的那几档守则（``forwardedProps.ruleScopes``，作者在哪一页）。和开场一样：对不上的守则只给开头
     （``_tool_context_list_shape``）；不给是每一条都给全文。
+
+    ``included_rule_ids`` / ``context_included``：作者这一轮在上下文里勾没勾（``forwardedProps.includedRuleIds`` / ``contextIncluded``）：
+    ``included`` 照它报（``_ticked``）；不给是照后端自己算的。
 
     ``chapter_id`` 为 ``None`` 是整本书（书里还没有章时协作钉在整本书上，2026-10-01）：跟着「这一章」走的那几段空着，
     守则、设定、资料照常（``build_context_list``）。给了章 id（或准确的章名，同 ``read_chapter`` 的认法）却认不出，
@@ -1818,7 +1850,9 @@ def read_context_list(
         focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
         if selection is not None:
             focus["selection"] = selection
-        result = _tool_context_list_shape(build_context_list(work, focus, None, _rule_options(rule_scopes)), work)
+        result = _tool_context_list_shape(
+            _ticked(build_context_list(work, focus, None, _rule_options(rule_scopes)), included_rule_ids, context_included), work,
+        )
         result["now"] = _time_shape(work, now_time_id)
         result["at"] = _time_shape(work, None)
         return result
@@ -1826,7 +1860,9 @@ def read_context_list(
     if selection is not None:
         final_focus["selection"] = selection
     shaped = _tool_context_list_shape(
-        build_context_list(work, final_focus, None if at == "origin" else at, _rule_options(rule_scopes)), work
+        _ticked(build_context_list(work, final_focus, None if at == "origin" else at, _rule_options(rule_scopes)),
+                included_rule_ids, context_included),
+        work,
     )
     # 清单照读的那一刻算（`build_context_list` 的 now 那一格就是它）；回给模型的 now 是真的此刻、at 是读的那一刻（单子 order-be-no-spoilers，
     # 同 read_timeline / read_card）。~~按 at 读别的时刻时把那一刻报成此刻~~。
@@ -1936,7 +1972,12 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
             issues.append({"kind": kind, "target": {"id": cid, "name": title}, "message": "此刻尚未登场" if kind == "not_yet_present" else "此刻已经退场", "evidence": {"text": term, "start": pos, "end": pos + len(term)}})
     return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
 
-def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
+# 作者这一轮在上下文里勾没勾这一条（单子 order-be-unticked-rules，`contracts/context-ticks.json` 的 `readRules`）：read_writing_rules 每条多的那一格。
+WRITING_RULE_INCLUDED = "included"
+
+
+def read_writing_rules(work: Mapping[str, Any], at: str | None = None,
+                       included_rule_ids: Collection[str] | None = None) -> dict[str, Any]:
     """读取全书的写作守则：启用的在 ``rules``，停用的在 ``disabled``；at 只为工具合同保留，不参与筛选。
 
     ``rules`` 从技能注册表的写作守则那一项取（``skills.writing_rules_skill``），和 ``read_skill`` 读「写作守则」、上下文清单里
@@ -1946,12 +1987,16 @@ def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[s
     ``enabled`` 是假，按 ``created_at, id``（同书里的先后）。``version`` 照旧只看启用的那几条。
 
     ``scope`` / ``scope_label``（作者 10-21 使用意见第 8 条，``rule_scopes``）：每条的适用范围，四档的键（空 = 全部）和对作者说的那几个字。
+
+    ``included``（单子 order-be-unticked-rules，CONTROL 11-06 定）：照旧回全部启用的（管守则用的，要看得见全部），每条带作者这一轮在上下文里勾没勾
+    （``includedRuleIds``，``rule_is_ticked``；不带那一格的老请求一律真）；停用的不进开场清单，一律假。
     """
     def shaped(rule: Mapping[str, Any], enabled: bool) -> dict[str, Any]:
         scope = rule_scope(rule)
         return {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": enabled,
                 "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt"),
-                "scope": scope, "scope_label": scope_label(scope)}
+                "scope": scope, "scope_label": scope_label(scope),
+                WRITING_RULE_INCLUDED: enabled and rule_is_ticked(rule, included_rule_ids)}
 
     every = list(work.get("writingRules", []) or [])
     rules = [shaped(rule, True) for rule in writing_rules_skill(every).rules]
