@@ -3184,3 +3184,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛 @100f36d gate-4 PASS（ruff 0 / mypy 0·242 / pytest 4557 / verify 317·7839 / e2e 622）。刀 24/24（f4c338b）。合 main 两次逐字比，差出来的块都归得上单 10 / 16 / 23。
   - 合后：只动前端，5174 发的有 draftBackup.ts；5174/、5174/api/work 200。
   - 留给 be（低）：正文撞写锁回 500 不是 503 write_busy。
+- **11-06 合入 `23b45ea`（单 24 粘贴大段不卡；fe 000ff45 + merge main 61ce91e，单子 order-fe-paste-perf，EXP-BATCH6 R4，单 22 bda5787 带来的回归）**：作者 11-06「合」。只动前端。
+  - `markBlockGaps` 先问完所有 `<div>` 的字头再一起改 `data-tight`（不再每改一个属性就让 `editorOffsets` 整章重建一遍）；DOM 一点没动就不再对（认 layout 对象，`editorLayoutStamp`）。观察器规矩没改。
+  - 600 段空行隔开粘贴（同一套量法各 3 次）：355586f 1.37–1.42 s → 38e8962 4.00–4.16 s → 23b45ea 0.96–0.98 s；一个换行隔开 0.44 → 0.35 s。
+  - 门槛 @23b45ea PASS（ruff 0 / mypy 0·242 / pytest 4557 / verify 317·7839 / e2e 623）。刀 3/3（去掉修法红在数重建 ≤10；不标红在 blank-lines 三条；DOM 没动照样对红在数对几遍 ≤5）。
