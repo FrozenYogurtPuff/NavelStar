@@ -12,7 +12,7 @@ import {
   type SetStateAction,
 } from "react";
 import { createPortal } from "react-dom";
-import { settingsDropImpacts } from "../settingsDropImpact";
+import { settingsDropImpacts, type SettingsDropImpacts } from "../settingsDropImpact";
 import { useDraftHistory } from "../draftHistory";
 import { plainText } from "../textChange";
 import { FindReplaceBar } from "../FindReplaceBar";
@@ -79,6 +79,7 @@ import { RECALLED_MOVED_NOTE } from "./LiveHead";
 import type { Volume } from "../types";
 import { chapterOrderAfterDrop, planNodesAnchoredAtBeat } from "../model";
 import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
+import { invertedAfterMove } from "../timeMove";
 import { noteFolderTitle } from "../noteFolders";
 import { LAYER } from "../layers";
 import { useChapterDrag } from "./chapterDrag";
@@ -145,7 +146,8 @@ import { SKILL_PICKERS, withForcedSkill, type ForcedSkill } from "../agent/force
 import { cardQuote } from "../agent/quote";
 import { SKILL_KINDS, type SkillKind } from "../settings/panel";
 import { useFoldAnchor } from "../agent/foldAnchor";
-import { wroteChangeList } from "../agent/changeListReads";
+import { readChangeList, wroteChangeList } from "../agent/changeListReads";
+import { needsAuthorMarks, type NeedsAuthorMark } from "../agent/needsAuthor";
 import { NameDialog } from "../NameDialog";
 import { CollabHistory, DELETED_CHAPTER, type DirectoryMemory } from "../agent/CollabHistory";
 import { CollabPane, type LiveLanding, type PaneView } from "../agent/CollabPane";
@@ -186,7 +188,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey, categoryNameOf, failedProposals, ruleHead, sameSpotRuns } from "../changeList";
+import { cardDescriptionKey, categoryNameOf, failedProposals, proposalsInCardOrder, ruleHead, sameSpotRuns } from "../changeList";
 import type { InsertGroup, UndoApply, UndoWork, WorkText } from "../changeList";
 import { lockStateOf } from "../lockTouches";
 import { LockToggle, lockLookOf } from "./LockToggle";
@@ -2325,6 +2327,25 @@ function CollabTab({
   const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
   /*
+    全自动替身问下一步之前要作者自己定的那几条（H1 跟进单 order-fe-standin-needs-author，`autoNeedsAuthorMarks`）：照问的那一刻的会话算（隔着几拍才问，
+    读 ref 里最新那一份）。会清掉值那一种问后端的数单独记一份（卡上那一份在 `ChangeListTab` 里、卡没画出来时不在）。
+  */
+  const standinDrops = useMemo(() => settingsDropImpacts(), []);
+  const standinNow = useRef<() => StandinNow>(() => {
+    throw new Error("standinNow 还没接上");
+  });
+  standinNow.current = () => ({
+    book: session.bookWork,
+    drafts: session.drafts,
+    globalLock: session.globalLock,
+    cardOrder: session.cardOrder,
+    version: session.collabActivity + session.changeDecisionCount,
+  });
+  const autoNeedsAuthor = useCallback(
+    (threadId: string, signal: AbortSignal) => autoNeedsAuthorMarks(threadId, signal, () => standinNow.current(), standinDrops),
+    [standinDrops],
+  );
+  /*
     光标所在那一章；书里一章都没有就是整本书（作者 2026-10-01：「刚创建的书为什么不显示协作框……包括没有章节的时候」）。
     ~~`chapterFocus(chapter?.id ?? null)`，没有章就是 `null`~~——`null` 一路挡到底：铸不出新对话的 id、发问和
     「＋ 新对话」都被挡住，新建的书三个页面都协作不了。
@@ -2933,6 +2954,8 @@ function CollabTab({
         onLandAfterStop={session.landAfterStop}
         // 自动模式的替身这一步怎么拍板（作者 10-21）：同 AI 采纳那只没包的手、同一条队（`session.decideForAuto`）。
         onAutoDecisions={session.decideForAuto}
+        // 替身问下一步之前先算要作者自己定的那几条，跟着问出去（H1 跟进单）：替身拍板之前就知道、那一步告诉作者。
+        autoNeedsAuthor={autoNeedsAuthor}
         /*
          * 作者 2026-09-12 定了两句，都是「发了就是要看回答」：「发了就自动收起历史」、「发了
          * 就自动摊开『协作』」。只管输入框那一条路——摊开历史、折起「协作」这两个动作本身
@@ -3541,12 +3564,64 @@ export function workTextOf(
       siblingIds: (group) => siblingIdsOf(planWork, group),
       // 删时间点 / 连内容删文件夹（EXP-BATCH4 P1）：会带走什么，按这一份书现算（同作者自己在时间轴里删时那个框）。卡上那几行、时间轴影子照它说。
       timeDelete: (id) => timeDeleteImpact(planWork, id),
+      // 挪时间点会让哪几张卡的在场区间颠倒（单 10 那一种）：全自动替身拍板之前先说给它听（H1 跟进单，`agent/needsAuthor.ts`）。真去挪的那一下照旧问后端。
+      timeMoveInverts: (id, parentId, afterId) => invertedAfterMove(planWork, id, parentId, afterId),
       // 锁定（作者 10-21）：动到锁着的东西的那几条，「应用」灰掉、替 AI 按的那只手落空（`ChangeListPanel`）。
       lockState: lockStateOf(lockWorkOf(planWork, chapters)),
       // 全局锁定（作者 10-21「全局锁定（只读模式）」）开着：每一条都那样（同一处判，`lockOfItem`）。
       globalLock,
       ...(settingsDropImpact === undefined ? {} : { settingsDropImpact }),
     };
+}
+
+/** `autoNeedsAuthorMarks` 每一次算的时候读的那一刻（会话那几格，照最新的读）。 */
+export type StandinNow = {
+  book: Work;
+  drafts: Record<string, string>;
+  globalLock: boolean;
+  cardOrder: ReadonlyMap<string, number>;
+  /** 卡上那个 `activity`（协作活动 + 做了决定）：读清单要反映到第几次动静（`changeListReads.ts`）。 */
+  version: number;
+};
+
+/**
+ * 全自动替身问下一步之前，这条对话这一刻待处理的提议里替作者按的那只手会挡下、报 `needs_author` 的那几条（H1 跟进单 order-fe-standin-needs-author，
+ * `CollabThread` 的 `autoNeedsAuthor` → `requestAutoStep` 的 `needsAuthor`）。**不看卡画没画出来**：读这条对话的清单（同卡读的那一份，
+ * `readChangeList`）、按卡的先后排（`proposalsInCardOrder`，同面板的 `ordered`），照屏幕上那一份书搭 `WorkText`（`workTextOf`，同面板那一份），
+ * 逐条 `needsAuthorMarks`。
+ *
+ * 会清掉作者填的值那一种要问后端（`settingsDropImpacts`，同卡上那一句）：还没问回来的那几条等它问回来再算一遍（问不到的当没有）——卡没画出来就
+ * 从没人问过。作者半路停下（`signal`）就不等了，照手上那一份交。读清单读不回来交空的（照旧问，不带这一格）。
+ */
+export async function autoNeedsAuthorMarks(
+  threadId: string,
+  signal: AbortSignal,
+  now: () => StandinNow,
+  drops: SettingsDropImpacts,
+): Promise<readonly NeedsAuthorMark[]> {
+  const read = await readChangeList(threadId, { since: now().version });
+  if (!read.ok) return [];
+  const ordered = proposalsInCardOrder(read.sets, read.items, now().cardOrder);
+  for (;;) {
+    const at = now();
+    let asking = false;
+    const work = workTextOf(at.book, at.drafts, at.globalLock, (kind, id, fields) => {
+      const value = drops.read(kind, id, fields, at.book);
+      if (value === undefined) asking = true;
+      return value;
+    });
+    const marks = needsAuthorMarks(ordered, work);
+    if (!asking || signal.aborted) return marks;
+    await new Promise<void>((done) => {
+      const finish = () => {
+        off();
+        signal.removeEventListener("abort", finish);
+        done();
+      };
+      const off = drops.subscribe(finish);
+      signal.addEventListener("abort", finish);
+    });
+  }
 }
 
 /** 按 `position` 排好的那一组的 id（`WorkText.siblingIds`，EXP-BATCH4 P5）。查不到那一组（节拍那一章不在）回 `undefined`。 */

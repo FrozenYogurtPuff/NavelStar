@@ -1,5 +1,5 @@
 import type { LockState } from "./lockTouches";
-import type { ChangeItemView } from "./api/writes";
+import type { ChangeItemView, InvertedCard } from "./api/writes";
 import { looksLikeId } from "./idLike";
 import { isScopeList, scopeLabel, type RuleScope } from "./ruleScopes";
 import { NOT_APPLIED, pendingNamesOf } from "./pendingNames";
@@ -270,6 +270,12 @@ export type WorkText = {
    * **可缺，缺了卡上只写「整条 → 删除」**（P1 之前那样）：早先写下的夹具没有它；接线层一定给。
    */
   timeDelete?: (id: string) => TimeDeleteImpact | undefined;
+  /**
+   * 「把时间点 `id` 挪到 `parentId` 底下、排在 `afterId` 后面，会让哪几张卡的在场区间颠倒」（EXP-BATCH3 单 10 那一种，H1 跟进单
+   * order-fe-standin-needs-author）：全自动替身拍板之前先说给它听这一条要作者自己定（`agent/needsAuthor.ts`）。按现在的书现算（`timeMove.ts` 的
+   * `invertedAfterMove`，判据同后端），接线层（`workTextOf`）给；落点算不出来回 `null`。**可缺**：缺了就不说（真去挪的那一下照旧问后端、那只手照它挡）。
+   */
+  timeMoveInverts?: (id: string, parentId: string | null, afterId: string | null) => readonly InvertedCard[] | null;
 };
 
 /** 「插在谁后面」那几类的一组兄弟（同一组里的才排在一起）：`siblingIds` 按它找、`insertOf` 认出一条新增落在哪一组。 */
@@ -2861,6 +2867,18 @@ export const TIME_REMOVE_LABEL: Readonly<Record<TimeRemoveFace["kind"], string>>
 
 /** 「删时间点」那一类指着文件夹时卡上的类名（同「时间分组新增」「时间分组解散」）。~~也叫「时间点删除」~~（EXP-BATCH4 P1）。 */
 export const TIME_FOLDER_REMOVE_NAME = "时间分组删除";
+
+/**
+ * 「删时间点」那一条删的是不是文件夹：卡的类名（`cardNameParts`）、「过程」那一步（`toolSummary.ts`）共用。
+ *
+ * 提议记下的 `base` 里有 `isGroup`（be 909fd9d 起，合同 `contracts/proposal-payloads.json` 的 `bases`）就照它——采纳以后文件夹没了也还是
+ * 「时间分组删除」。~~只能问现在的书，采纳以后退回「时间点删除」~~（单 18 报的那一处）。之前记下的老条目没有这一格：照旧问 `now`（现在的书；
+ * 手上没有书的那一层给 `() => false`，同老样子叫「时间点删除」）。
+ */
+export function timeRemoveIsGroup(base: unknown, now: () => boolean): boolean {
+  const said = base !== null && typeof base === "object" ? (base as Record<string, unknown>).isGroup : undefined;
+  return typeof said === "boolean" ? said : now();
+}
 
 /**
  * `card.existence` —— 改一张卡的在场区间。
@@ -9210,13 +9228,16 @@ export function cardNameParts(
   if (naming === undefined) return null;
   const base = item.base as Record<string, unknown>;
   /*
-    「删时间点」指着的是文件夹：卡上叫「时间分组删除」（EXP-BATCH4 P1）。提议记下的 `base` 里没有它是不是文件夹（后端只记 `{exists, title}`），只能问
-    现在的书——所以只在这里（手上有 `work`）认，`categoryNameOf`（「过程」那一步、合成一行归堆的键）照旧是这一类的总名。文件夹已经不在了（已采纳）
-    也退回总名。
+    「删时间点」指着的是文件夹：卡上叫「时间分组删除」（EXP-BATCH4 P1）。照提议记下的 `base.isGroup`（`timeRemoveIsGroup`），老条目没有那一格才问
+    现在的书。~~`base` 里没有它是不是文件夹，只能问现在的书，文件夹已经不在了（已采纳）也退回总名~~（be 909fd9d 起记了）。`categoryNameOf` 照旧是
+    这一类的总名。
   */
   const folder =
     item.kind === "time.point.remove" &&
-    work.timePoint(str(item.target as Record<string, unknown>, "id") ?? "")?.kind === "folder";
+    timeRemoveIsGroup(
+      item.base,
+      () => work.timePoint(str(item.target as Record<string, unknown>, "id") ?? "")?.kind === "folder",
+    );
   const name = folder
     ? TIME_FOLDER_REMOVE_NAME
     : (categoryNameOf(item.kind, base, (item.payload ?? {}) as Record<string, unknown>) as string);

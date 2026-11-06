@@ -85,6 +85,7 @@ import {
   type ModelProbe,
   type RunParams,
 } from "./transport";
+import type { NeedsAuthorMark } from "./needsAuthor";
 import type { RuleScope } from "../ruleScopes";
 import type { ForcedSkill } from "./forcedSkills";
 import type { RoundMeta } from "./roundUsage";
@@ -393,6 +394,12 @@ export type CollabThreadProps = {
    * 替身拍的那几条都算没动（只单独挂这一格的那些测试）。
    */
   onAutoDecisions?: (decisions: readonly AutoDecision[], cancelled: () => boolean) => Promise<AutoTally>;
+  /**
+   * 全自动替身问下一步之前，这条对话这一刻待处理的提议里替作者按的那只手会挡下、报 `needs_author` 的那几条（H1 跟进单 order-fe-standin-needs-author，
+   * `needsAuthor.ts` 的 `needsAuthorMarks`）：跟着那一次 `auto-step` 发出去（`requestAutoStep` 的 `needsAuthor`），替身拍板之前就知道。接线层
+   * （`CollabTab`）读这条对话的清单、照屏幕上那一份书算，卡没画出来的也算。不传、算不出来（读清单出错）= 不带这一格，照旧问。
+   */
+  autoNeedsAuthor?: (threadId: string, signal: AbortSignal) => Promise<readonly NeedsAuthorMark[]>;
   /*
    * ~~`onRoundStart`：新的一轮开始了（L11 补）。live 那台状态机要它来放开「作者接管了本轮」那道闸（`liveMode.ts` 的 `round`）~~——作者 2026-10-15：
    * 「live mode不自动跳转，只要用户不点击，永远停留在第一条。」没有那道闸了，这一声只有 live 在听，连同它一起拿掉。一轮的另一头（`onRoundEnd`）照旧：
@@ -587,6 +594,7 @@ function PinnedThread({
   onAiAdopted,
   onLandAfterStop,
   onAutoDecisions,
+  autoNeedsAuthor,
   onRoundEnd,
   onLatestRound,
   onProposed,
@@ -1609,6 +1617,8 @@ function PinnedThread({
   const [autoTallies, setAutoTallies] = useState<ReadonlyMap<string, AutoTally>>(() => new Map());
   const onAutoDecisionsRef = useRef(onAutoDecisions);
   onAutoDecisionsRef.current = onAutoDecisions;
+  const autoNeedsAuthorRef = useRef(autoNeedsAuthor);
+  autoNeedsAuthorRef.current = autoNeedsAuthor;
   /** 发送那一个当下的身份（它跟着 `onFlushWrites` 每次渲染换）：圈子里隔着几拍才发，读的是那一刻的。 */
   const sendRef = useRef(send);
   sendRef.current = send;
@@ -1682,7 +1692,18 @@ function PinnedThread({
     run.phase = "asking";
     const abort = new AbortController();
     run.abort = abort;
-    const outcome = await requestAutoStep(threadIdRef.current, { goal: run.goal, runId: run.runId, step, maxSteps: run.maxSteps }, abort.signal);
+    /*
+      先算这一刻要作者自己定的那几条（H1 跟进单）：替身拍板之前就知道，那一步说给作者听。算不出来（读清单出错）就照旧问，不为这一格停下——
+      它不是一道闸，那只手照旧是最后一道。
+    */
+    const threadId = threadIdRef.current;
+    const needsAuthor = await (autoNeedsAuthorRef.current?.(threadId, abort.signal) ?? Promise.resolve([])).catch(() => []);
+    if (autoRef.current !== run || run.cancelled) return;
+    const outcome = await requestAutoStep(
+      threadId,
+      { goal: run.goal, runId: run.runId, step, maxSteps: run.maxSteps, needsAuthor },
+      abort.signal,
+    );
     if (autoRef.current !== run || run.cancelled) return;
     run.abort = null;
     if (outcome.kind === "aborted") return;

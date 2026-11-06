@@ -22,7 +22,7 @@
 
 import { WRITING_RULES_SKILL_ID } from "../api/skills";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
-import { kindName, paragraphSpanLabel, type ParagraphSpan } from "../changeList";
+import { kindName, paragraphSpanLabel, TIME_FOLDER_REMOVE_NAME, timeRemoveIsGroup, type ParagraphSpan } from "../changeList";
 import { noteTitle } from "../model";
 import { isScopeList, scopeLabel } from "../ruleScopes";
 
@@ -215,6 +215,7 @@ export function toolSummary(
   lookupBeatTitle: LookupBeatTitle,
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
   nowTimeId: string | null,
+  proposed: ProposedSnapshot | null = null,
 ): string | null {
   // 一个出口：查不到名字的那几处在这里收拾（`finish`），各支不用各记一遍。
   return finish(
@@ -227,9 +228,16 @@ export function toolSummary(
       lookupBeatTitle,
       lookupPlanNodeDescendantCount,
       nowTimeId,
+      proposed,
     ),
   );
 }
+
+/**
+ * 这一步记下的那条提议（`ToolTrace.proposedItem`，提议那一刻的快照）里「过程」那一行要读的几格。只有一处用：删时间点那一支照 `base.isGroup`
+ * 说「时间分组删除」（`timeRemoveIsGroup`，同卡的类名）。没有提议（读的那几步、提议没记成）给 `null`。
+ */
+export type ProposedSnapshot = { readonly kind: string; readonly base: unknown };
 
 /** `toolSummary` 的本体（参数一模一样）。 */
 function summaryOf(
@@ -241,6 +249,7 @@ function summaryOf(
   lookupBeatTitle: LookupBeatTitle,
   lookupPlanNodeDescendantCount: LookupPlanNodeDescendantCount,
   nowTimeId: string | null,
+  proposed: ProposedSnapshot | null,
 ): string | null {
   if (!isDict(rawArgs)) return null;
 
@@ -606,8 +615,12 @@ function summaryOf(
           return proposeTimePointMoveSummary(args, lookupTimePointTitle);
         case "edit":
           return echoTimePointSummary(args, lookupTimePointTitle, `${named("time.point.rename")} · `);
-        case "remove":
-          return echoTimePointSummary(args, lookupTimePointTitle, `${named("time.point.remove")} · `);
+        case "remove": {
+          // 删的是文件夹：「时间分组删除」，同卡的类名（`timeRemoveIsGroup`：照提议记下的 `base.isGroup`）。这一层手上没有书，老条目没有那一格就照旧
+          // 「时间点删除」。~~一律「时间点删除」~~（单 18 报的那一处，be 909fd9d 起 base 里记了）。
+          const group = proposed?.kind === "time.point.remove" && timeRemoveIsGroup(proposed.base, () => false);
+          return echoTimePointSummary(args, lookupTimePointTitle, `${group ? TIME_FOLDER_REMOVE_NAME : named("time.point.remove")} · `);
+        }
         // 时间轴分组（H 单）：新建同建时间点那一句（名字、在哪、排在谁后面）；解散说是哪个分组。
         case "add_folder": {
           const title = requiredString(args, "title");

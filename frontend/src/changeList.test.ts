@@ -1365,6 +1365,24 @@ describe("结构族 · 判定摆的是字段，不是一句话", () => {
     expect(detail.after).toEqual({ removed: { label: "整条", value: "删除" } });
   });
 
+  /*
+    单 18 报的那一处（be 909fd9d：提议记下的 base 多一格 `isGroup`，合同 `contracts/proposal-payloads.json` 的 `bases`）：删文件夹那张卡叫「时间分组删除」，
+    采纳以后文件夹不在书里了也一样。~~只能问现在的书，采纳以后退回「时间点删除」~~。之前记下的老条目没有那一格：照旧问书。
+  */
+  it("删文件夹的类名照 base.isGroup：采纳以后（书里没有它了）还是「时间分组删除」；老条目（没有 isGroup）照旧问书", () => {
+    const gone = timeWork({ timePoint: timeline(POINTS.filter((one) => one.id !== "p1")) });
+    const folder = (base: Record<string, unknown>, status: ChangeItemView["status"] = "pending") =>
+      removeItem({ target: { id: "p1" }, base: { exists: true, title: "第一章", ...base }, status });
+
+    expect(cardTitle(folder({ isGroup: true }), timeWork())).toBe("时间分组删除：第一章");
+    expect(cardTitle(folder({ isGroup: true }, "adopted"), gone)).toBe("时间分组删除：第一章");
+    // base 说不是文件夹就照 base（同一个 id 现在是什么不再问）。
+    expect(cardTitle(removeItem({ base: { exists: true, title: "那一夜", isGroup: false } }), timeWork())).toBe("时间点删除：那一夜");
+    // 老条目：问现在的书——还在就是文件夹，已经删了只能叫总名。
+    expect(cardTitle(folder({}), timeWork())).toBe("时间分组删除：第一章");
+    expect(cardTitle(folder({}, "adopted"), gone)).toBe("时间点删除：第一章");
+  });
+
   it("hands 采纳 a session call, never a direct writes.ts route", () => {
     // 规格 §6.7：一条都不许绕过 `session.*`。判定层这边能守的是**形状**——
     // `apply` 里存的是 `afterId`，不是槽号：判定层没有兄弟顺序，也不许有。

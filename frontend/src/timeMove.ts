@@ -1,5 +1,5 @@
 import type { InvertedCard } from "./api/writes";
-import { buildTimeOrder } from "./model";
+import { buildTimeOrder, moveTimeNode, positionAfter } from "./model";
 import type { Concept, Relation, Tensed, TimeNode } from "./types";
 
 /**
@@ -7,8 +7,9 @@ import type { Concept, Relation, Tensed, TimeNode } from "./types";
  * `contracts/structure-ops.json` 的 `timeMove`）：前端这一侧认的几句话、怎么判一张卡颠倒、确认以后对调成什么样。
  *
  * - 判据同后端 `relocate_time_node`（合同 `timeMove.impact.cardNote`）：登场、退场时间都定了，挪之前不颠倒、挪之后登场排到退场后面。
- *   **问哪几张会颠倒照后端**（`GET …/location-impact`、409 的 `cards`），这里的判据只用在一件事上：确认以后本地把哪几张卡的起止对调
- *   （后端在同一个写事务里对调，回包只有 `{revision}`）——不另做一份「会不会颠倒」的结论给作者看。
+ *   **问哪几张会颠倒照后端**（`GET …/location-impact`、409 的 `cards`），这里的判据只用在两件事上：确认以后本地把哪几张卡的起止对调
+ *   （后端在同一个写事务里对调，回包只有 `{revision}`）；全自动替身拍板之前先说给它听（`invertedAfterMove`，H1 跟进单）——不另做一份
+ *   「会不会颠倒」的结论给作者看，真去挪的那一下照旧问后端。
  * - 确认以后：起止对调（作者 11-05 定 ③，合同 `timeMove.afterConfirm.value`）。
  */
 
@@ -87,4 +88,48 @@ export function timeMoveAsk(cards: readonly InvertedCard[], book: Book): TimeMov
  */
 export function needsAuthorWhy(cards: readonly InvertedCard[]): string {
   return `挪了以后${cards.map((card) => `「${card.title}」`).join("、")}的在场区间会颠倒，要作者自己确认`;
+}
+
+type MoveBook = {
+  timeNodes: readonly TimeNode[];
+  concepts: readonly Pick<Concept, "id" | "title" | "existsFrom" | "existsUntil">[];
+  relations: readonly Pick<Relation, "id" | "aId" | "bId" | "directed" | "existsFrom" | "existsUntil">[];
+};
+
+/**
+ * 照手上这一份书把 `id` 挪到 `parentId` 底下、排在 `afterId` 后面，会让哪几张卡的在场区间颠倒——**只用来先说给全自动替身听**（H1 跟进单
+ * order-fe-standin-needs-author：拍板之前就知道这一条要作者自己定，`agent/needsAuthor.ts`）。真去挪的那一下照旧问后端（`TimeMoveHost`，
+ * `GET …/location-impact`），替 AI 按的那只手照它挡（最后一道）。
+ *
+ * 点哪几张、什么先后、叫什么同后端 `timeline._bounded_cards` / `_inverted`：登场、退场都定了的卡，概念卡在前、关系卡在后，各按 id；关系卡叫
+ * 「甲 → 乙」（有方向）/「甲 — 乙」。落点算不出来（上级、排在后面的那一个不在那一层了、挪不过去）回 `null`：判不了，不说。
+ */
+export function invertedAfterMove(
+  book: MoveBook,
+  id: string,
+  parentId: string | null,
+  afterId: string | null,
+): readonly InvertedCard[] | null {
+  if (!book.timeNodes.some((node) => node.id === id)) return null;
+  const slot = positionAfter(book.timeNodes, parentId, afterId);
+  if (slot === null) return null;
+  const moved = moveTimeNode(book.timeNodes, id, parentId, slot);
+  // `moveTimeNode` 挪不过去（上级不是文件夹、挪进自己底下）是原样交回：判不了。
+  if (moved.find((node) => node.id === id)?.parentId !== parentId) return null;
+  const before = pointRanksOf(book.timeNodes);
+  const after = pointRanksOf(moved);
+  const byId = <T extends { id: string }>(rows: readonly T[]) => [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const names = new Map(book.concepts.map((card) => [card.id, card.title]));
+  return [
+    ...byId(book.concepts)
+      .filter((card) => invertsAfterMove(card, before, after))
+      .map((card): InvertedCard => ({ kind: "concept", id: card.id, title: card.title })),
+    ...byId(book.relations)
+      .filter((card) => invertsAfterMove(card, before, after))
+      .map((card): InvertedCard => ({
+        kind: "relation",
+        id: card.id,
+        title: `${names.get(card.aId) ?? ""} ${card.directed ? "→" : "—"} ${names.get(card.bId) ?? ""}`,
+      })),
+  ];
 }

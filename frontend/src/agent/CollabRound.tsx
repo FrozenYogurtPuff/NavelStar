@@ -1835,6 +1835,7 @@ function ToolStep({
     lookups.lookupBeatTitle,
     lookups.lookupPlanNodeDescendantCount,
     nowTimeId,
+    tool.proposedItem,
   );
   // 这一次读到了什么（D61，作者 2026-09-15 第 2 条）：摘要那一行底下再开一行。英文原名只留在提示里（`title`），不上屏。
   // 交给正文模型写那一步读的是参数加回包（交接单、笔记、谁写的、写了多少，`handoff.ts`），别的工具只看回包。

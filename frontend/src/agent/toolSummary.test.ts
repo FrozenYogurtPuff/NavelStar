@@ -1582,6 +1582,30 @@ describe("工具摘要 · propose_time_point（remove） 印的是「删哪一�
       expect(propose({ id })).toBeNull();
     }
   });
+
+  // 单 18 报的那一处（be 909fd9d：提议记下的 base 多一格 `isGroup`）：删的是文件夹，「过程」那一步同卡的类名叫「时间分组删除」。这一层手上只有
+  // 这一步记下的那条提议（`ToolTrace.proposedItem`），没有书：老条目没有那一格就照旧「时间点删除」。
+  it("这一步记下的提议 base 说是文件夹：「时间分组删除 · …」；不是、没记那一格、没有提议：照旧「时间点删除」", () => {
+    const withProposed = (base: unknown, kind = "time.point.remove"): string | null =>
+      toolSummary(
+        "propose_time_point",
+        { action: "remove", id: "t1" },
+        lookup,
+        timeLookup,
+        cardLookup,
+        beatLookup,
+        descendantLookup,
+        noNow,
+        { kind, base },
+      );
+    expect(withProposed({ exists: true, title: "雨夜之后", isGroup: true })).toBe("时间分组删除 · 雨夜之后");
+    expect(withProposed({ exists: true, title: "雨夜之后", isGroup: false })).toBe("时间点删除 · 雨夜之后");
+    expect(withProposed({ exists: true, title: "雨夜之后" })).toBe("时间点删除 · 雨夜之后");
+    expect(withProposed(null)).toBe("时间点删除 · 雨夜之后");
+    // 记下的不是这一类（不该有，防串）：不认那一格。
+    expect(withProposed({ isGroup: true }, "time.point.rename")).toBe("时间点删除 · 雨夜之后");
+    expect(propose()).toBe("时间点删除 · 雨夜之后");
+  });
 });
 
 describe("工具摘要 · propose_card（set_existence）印的是「改哪张卡的在场区间，从哪到哪」", () => {

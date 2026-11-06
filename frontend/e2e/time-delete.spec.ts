@@ -259,12 +259,25 @@ test("P1：AI 提删文件夹「卷一 · 青绫」——卡上点名里面的�
   expect((await book(world)).timeNodes.filter((one) => ["sf2", ...FOLDER_INSIDE].includes(one.id))).toHaveLength(7);
   expect(((await api(world, "GET", `/change-items/${itemId}`)) as { status: string }).status).toBe("pending");
 
+  // 「过程」那一步说「时间分组删除」，同卡的类名（be 909fd9d 起提议记下的 base 多一格 `isGroup`；~~「过程」那一步一律「时间点删除」~~）。
+  const round = sidebar(page).locator('[data-collab-view="live"] article[data-round-index="0"]');
+  const step = round.locator("li[data-step-kind]").filter({ hasText: "删除 · " });
+  await round.getByRole("tab", { name: /^过程 · / }).click();
+  await expect(step).toHaveCount(1);
+  await expect.soft(step).toContainText("时间分组删除 · ");
+  await round.getByRole("tab", { name: /^回复/ }).click();
+
   // 再按、确定：整棵删掉。
   dialogs.next(true);
   await card.getByRole("button", { name: "应用", exact: true }).click();
   await expect.poll(() => dialogs.said.length).toBe(3);
   await expect(card).toContainText("已采纳");
   expect((await book(world)).timeNodes.filter((one) => ["sf2", ...FOLDER_INSIDE].includes(one.id))).toEqual([]);
+  // 采纳以后文件夹不在书里了：记下的那一条 base 里照样说是文件夹，「过程」那一步不退回「时间点删除」（~~采纳以后只能问书、退回总名~~，单 18 报的那一处）。
+  expect(((await api(world, "GET", `/change-items/${itemId}`)) as { base: Record<string, unknown> }).base).toMatchObject({ isGroup: true });
+  await round.getByRole("tab", { name: /^过程 · / }).click();
+  await expect(step).toContainText("时间分组删除 · ");
+  await expect(step).not.toContainText("时间点删除");
 });
 
 test("P1：B1 那种只带字段值的点，AI 提删时卡上、框里同样数得出那一格；确定以后那一格跟着删", async ({ page, world }) => {

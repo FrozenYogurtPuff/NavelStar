@@ -85,8 +85,8 @@ import { useFoldAnchor } from "./foldAnchor";
 import { Chevron, Glyph } from "../ui";
 import { CopyButton, QUIET_ICON_BUTTON } from "../CopyButton";
 import { proposalCopyText } from "./proposalCopy";
-import { chainedLock } from "../chainLock";
 import { GLOBAL_LOCK_PROPOSAL_TITLE, LOCKED_PROPOSAL_TITLE } from "../lockView";
+import { chainTogetherOf, headline, lockOfItem, needsAuthorOf, plainAdoptOf } from "./needsAuthor";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 import { familyOf, outcomeNoteShown, rootOf } from "./versionFamilies";
 import { VersionDeck, VersionStub, type DeckPageInfo, type VersionDeckState } from "./VersionDeck";
@@ -493,35 +493,6 @@ export type ChangeListPanelProps = {
 };
 
 /**
- * 一条判定对应的那一句话。**措辞只在这里组装**（写入通路规格 §4.1）。
- *
- * `ready` 的措辞只说到**这一段**：它意味着「这一段可以照原样替换」，不意味着
- * 「这一章没被作者动过」。判定按自然段比，本来就没算过整章——面板替它把话说满，
- * 就是拿一句应用无从知道的事去哄作者。
- */
-function headline(verdict: ChangeVerdict): string {
-  switch (verdict.outcome) {
-    case "ready":
-      // 结构族改的不是「一段」，是一条记录的几个字段——照文本族那句说出去，作者
-      // 会去正文里找那一段。两句都只说到它真的做的那件事。
-      return verdict.detail.of === "text" ? "这一段可以照原样替换" : "这一条可以照原样应用";
-    case "missing":
-      // 说得出具体原因的那几种说那一句（时间点落在一个时间点底下，单子 fe-deferred-batch 第 4 条）。
-      return verdict.why ?? "目标已经找不到";
-    case "ambiguous":
-      return "目标不止一处";
-    case "drifted":
-      // 不给采纳、带着一句理由的那一种（删线时线下有节点、删卷时卷里有章，提议卡 fe-newkinds）：说那一句人话。
-      if (verdict.why !== undefined) return verdict.why;
-      return verdict.changedField === null
-        ? "原文已变"
-        : `已经变过 · ${verdict.changedField}`;
-    case "unrecognised":
-      return "这一条我暂时不认识";
-  }
-}
-
-/**
  * 「同一处」里接在别人后面、自己单独判「找不到」的那一步，按钮旁那一句（§4.7）。**判定本身一个字都没改**：`assess` 照样回答
  * `missing`，采纳照样对着作者当前的作品算；这里换的只是说给作者听的那一句。
  *
@@ -550,26 +521,6 @@ function togetherOf(
 ): Extract<CardDecision, { kind: "adoptTogether" }> | null {
   if (place === undefined || place.index === 0 || verdict.outcome !== "missing") return null;
   return { kind: "adoptTogether", itemIds: [...place.needs, item.id] };
-}
-
-/**
- * 挂在待定的新故事线 / 新节点上的那一条（C1 1.2）：它自己对着作者的作品判「找不到」（上级、线还不在书里），链叠得起来，「应用」就是
- * 连同链上那几条一起采纳——次序是链给的拓扑序（线先、上级先、前一个兄弟先），最后是它自己。卡上那颗按钮和胶囊上的「应用」都读这一句。
- *
- * 说段号的正文提议接在同一章前面那一块后面（`planChain.ts` 的段号链，单子 order-be-chained-paragraph-ui）：它对着作者的作品判的是
- * 「原文已变」（`drifted`，段号对着「书 + 前面那几块」算），同样认。
- */
-function chainTogetherOf(
-  item: ChangeItemView,
-  chain: PlanChain | undefined,
-  verdict: ChangeVerdict,
-): Extract<CardDecision, { kind: "adoptTogether" }> | null {
-  const waits =
-    verdict.outcome === "missing" ||
-    verdict.outcome === "unrecognised" ||
-    (verdict.outcome === "drifted" && (item.kind === "text.insert" || item.kind === "text.replace"));
-  if (chain?.of !== "needs" || !waits) return null;
-  return { kind: "adoptTogether", itemIds: [...chain.itemIds, item.id] };
 }
 
 /** 「一起采纳」停下时那句话。`at` / `total` 从 1 数，是这一串里的第几步。 */
@@ -2148,8 +2099,10 @@ function DraftIssues({ item }: { item: ChangeItemView }) {
  *   的那句话还不在正文里。接上是为了哪天它进了队，两处能做的事照旧一样。
  * - 已采纳：撤回判定说「撤得回」才给，同卡上那颗「撤回」；「作品已经改回去了、清单没记上」那一档不给。
  * - 已拒绝：同卡上那颗「撤回」（`rejectionUndoable`，作者 2026-10-11）。
+ *
+ * 导出只给 `needsAuthor.test.ts` 比对用（它和全自动替身那一格判的是不是同一份，H1 跟进单）。
  */
-function deckFacts(
+export function deckFacts(
   item: ChangeItemView,
   work: WorkText,
   actions: ItemActions,
@@ -2175,18 +2128,15 @@ function deckFacts(
     （`blocked`）同理不给：卡上那一句红字说清为什么采纳不了，没有「覆盖应用」。
   */
   const together = togetherOf(item, place, verdict) ?? chainTogetherOf(item, chain, verdict);
-  const blockedText = chain?.of === "blocked" && (item.kind === "text.insert" || item.kind === "text.replace");
-  const adopt: CardDecision | null =
-    together ??
-    ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null && !blockedText
-      ? { kind: "adopt", apply: verdict.apply }
-      : null);
+  // 照它自己的 `apply` 写一笔的那一种（等着前面那几块的、前面那一块拒绝了的正文提议不是），同 `needsAuthorOf` 读的那一份（`plainAdoptOf`）。
+  const plain = plainAdoptOf(item, chain, verdict);
+  const adopt: CardDecision | null = together ?? (plain === null ? null : { kind: "adopt", apply: plain });
   /*
-    这一下「应用」就是卡上那颗「覆盖应用」（判成原文已变、还给了 `apply`）：替 AI 按的那只手不按它（`aiDecisions.ts`，EXP-BATCH2 单 2 · H1 (c)），
-    报回去 `needs_author`。值是卡上那一句（合同 `miss.body`：why 照旧必填，填卡上那一句）。作者自己在卡上、胶囊上按，照旧。
+    替 AI 按的那只手会挡下、报 `needs_author` 的那几种（`aiDecisions.ts`）：值是卡上那一句（合同 `miss.body`：why 照旧必填，填卡上那一句）。作者自己在卡上、
+    胶囊上按，照旧。**和全自动替身问下一步时带的那一格同一处判**（`needsAuthorOf`，H1 跟进单 order-fe-standin-needs-author）：原文已变（「覆盖应用」，
+    EXP-BATCH2 单 2 · H1 (c)）、挪时间点会颠倒（单 10）、会清掉作者填的值（单 11）。~~只认原文已变~~：后两种那只手照旧要按下去、走到写的那一步才被挡。
   */
-  const needsAuthor =
-    adopt?.kind === "adopt" && verdict.outcome === "drifted" ? (verdict.note ?? headline(verdict)) : null;
+  const needsAuthor = adopt?.kind === "adopt" ? needsAuthorOf(item, work, chain, verdict) : null;
   /*
     作者改的字还没存上：胶囊上的「应用」同卡上那颗一起按不下去（见 `ItemActions.unsavedEdits`）——此刻没有可应用的（`adopt: null`），存上了就有的
     那一种记一笔 `unsaved`，胶囊照它摆一颗灰的、说为什么。~~直接 `adopt: null`、胶囊上不摆~~（CONTROL 10-16：一边打字一边忽隐忽现）。
@@ -2199,26 +2149,6 @@ function deckFacts(
   if (lockTitle !== null) return { adopt: null, undoable: false, unsaved: false, targetLocked: adopt !== null, lockedTitle: lockTitle, needsAuthor: null };
   if (actions.unsavedEdits.has(item.id)) return { adopt: null, undoable: false, unsaved: adopt !== null, targetLocked: false, lockedTitle: null, needsAuthor: null };
   return { adopt, undoable: false, unsaved: false, targetLocked: false, lockedTitle: null, needsAuthor };
-}
-
-/**
- * 锁定（作者 10-21）：这一条此刻能不能应用——不能就回「应用」上悬停那一句，能回 `null`。**两样锁一处判**（卡上、胶囊上、「一次同意」、
- * 「应用选中的 N 条」、替 AI 按的那只手、采纳那一道口子都走这里，不另写一份）：
- * - 它动到的东西锁着（「已锁定，解锁后才能应用」）：认「动到哪几样」用后端同一张表（`itemLock`，`lockTouches.ts`，和 `PROPOSAL_TOUCHES` 对拍）；
- *   正文改动碰到锁着节拍那一截才算，只锁了别的节拍不算。`work.lockState` 缺（夹具）或是 `null`（书里一把锁都没有）就是没锁。排在前面：全局锁定
- *   关掉它照样应用不了，说这一句。
- * - 只读锁定（三个模式里的那一档，作者 10-26；~~全局锁定（只读模式）开关~~，作者 10-21）时（「只读锁定中，换到「允许修改」才能应用」）：每一条都是。
- *
- * 给了 `chain`（段号链上等着前面几块的那一块，`planChain.ts` 的 `needs`）：在叠好的那一份上找它碰到的那几截、换算回书里再量，前面任一块锁着也算锁着
- * （`chainLock.ts`；单子 order-fe-chain-lock-grey）。~~对着此刻的书直接量~~：段号是叠着前面几块数的，量错地方——不相交的节拍错灰、盖住的又不灰。
- * 真去采纳那一道（面板的 `adopt` 里兜底那一句）不给：「连同……」逐条走到它时前面几块已经落下，段号对得上书。
- */
-function lockOfItem(item: ChangeItemView, work: WorkText, chain?: PlanChain, occurrence?: number): string | null {
-  const state = work.lockState ?? null;
-  // `occurrence`：锚点不止一处、作者指的第几处（EXP-BATCH4 P4）——照那一处量；不给照整张卡量（每一处都锁着才算锁着）。
-  if (state !== null && chainedLock(state, item, chain, occurrence) !== null) return LOCKED_PROPOSAL_TITLE;
-  if (work.globalLock === true) return GLOBAL_LOCK_PROPOSAL_TITLE;
-  return null;
 }
 
 /** 卡标题旁那颗小锁（作者 10-21「锁定」）：它动到的东西锁着、或者全局锁定开着，「应用」按不下去；悬停说的同「应用」上那一句。 */

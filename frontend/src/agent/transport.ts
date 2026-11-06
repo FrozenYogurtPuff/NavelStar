@@ -13,6 +13,7 @@ import {
   type ChatFailure,
 } from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
+import type { NeedsAuthorMark } from "./needsAuthor";
 import type { QuoteTarget } from "./quote";
 import { parseRoundMeta, type RoundMeta } from "./roundUsage";
 import { parseStoredThread, type StoredThread } from "./rounds";
@@ -521,19 +522,30 @@ export function autoStepFailure(status: number | null, body: unknown): { message
 /**
  * 问一次替身（`POST /agent/threads/{threadId}/auto-step`，be 那一单）：第 `step` 步该怎么拍板、说什么。模型、思考深度照这一刻选择器上那一个
  * （`chosenAgent`，同一轮对话那一格）；`signal` 是作者半路停下时掐掉它的那一下。
+ *
+ * `needsAuthor`（H1 跟进单 order-fe-standin-needs-author，合同 `contracts/no-overwrite.json` 的 `autoStep.needsAuthor`）：这一刻这条对话待处理的
+ * 提议里，替作者按的那只手会挡下、报 `needs_author` 的那几条（`needsAuthor.ts` 的 `needsAuthorMarks`，已经照合同截好）——替身拍板之前就知道，那一步
+ * 说给作者听。**空的不带这一格**（合同：给空数组同不带），老请求照旧。不是一道闸：那只手照旧是最后一道。
  */
 export async function requestAutoStep(
   threadId: string,
-  body: { goal: string; runId: string; step: number; maxSteps: number | null },
+  body: { goal: string; runId: string; step: number; maxSteps: number | null; needsAuthor?: readonly NeedsAuthorMark[] },
   signal: AbortSignal,
   baseFetch: typeof fetch = fetch,
 ): Promise<AutoStepOutcome> {
+  const { needsAuthor, ...rest } = body;
   let response: Response;
   try {
     response = await baseFetch(`${agentThreadUrl(threadId)}/auto-step`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ ...body, agentChoice: chosenAgent() }),
+      body: JSON.stringify({
+        ...rest,
+        ...(needsAuthor === undefined || needsAuthor.length === 0
+          ? {}
+          : { needsAuthor: needsAuthor.map((one) => ({ itemId: one.itemId, why: one.why })) }),
+        agentChoice: chosenAgent(),
+      }),
       signal,
     });
   } catch (error) {
