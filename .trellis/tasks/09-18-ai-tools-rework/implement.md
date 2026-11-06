@@ -3193,3 +3193,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - B2：「只拿回这一章」换成一条 `POST /history/{v}/chapters/{id}/take-back`（后端一趟：先存「还原前」、再在一个写事务里写正文和节拍）；节拍：那一份里有的回那时范围，之后建的跟字走、字没了没落位（回执点名），之后删的不回来，挪到别章的不动（CONTROL 定照 be 方案）。发之前先冲写入链，冲不掉拦住（同 B8 模板，动词「拿回」）；404 / 5xx / 回包读不懂各一句。
   - 门槛 @2156483 PASS（ruff 0 / mypy 0·246 / pytest 4581 / verify 318·7850 / e2e 625）。刀：后端 7/7，前端 5/5（按 405603a 整轮重打）。
   - 合后：8000 worker 16:04:29 重起（WatchFiles 认到改动），OpenAPI 有 take-back；/work、5174/api/work 200。
+- **11-06 合入 `8a1f6f8`（单 11 设定字段；be-fields 427b45e / 5afca24 + fe 403040d / 3e199e9 / 8a1f6f8 + merge main，EXP-BATCH3 T8 / T9 + EXP-BATCH4 P2）**：作者 11-06 看过截图「都合」。不改表。
+  - T8：删选项确认清掉时，时间点那一行写空值（单选 null、多选 []），最初那一份删；前后端同一套（合同 `contracts/field-drop.json` optionDrop）。
+  - T9：删分类先 `GET /card-categories/{id}/delete-impact`，确认框（浏览器原生框换成应用里的框）说出几张卡、几格、逐个字段。
+  - P2：AI 改故事线模板 / 分类字段表的卡上那一句用 `POST …/fields-impact` 按现在的书现算；采纳不再自动带 `dropValues`，409 `field_values_would_drop` 就先问「删掉」；AI / 替身不带 `dropValues`，409 报 `needs_author`，回模型那一句按类挑（FIELDS_NEEDS_AUTHOR）。
+  - 门槛 @8a1f6f8 PASS（ruff 0 / mypy 0·248 / pytest 4595 / verify 320·7861 / e2e 629）。刀：后端 6/6，前端 7/7。
+  - 合后：8000 重载，OpenAPI 有 delete-impact；/work、5174/api/work 200。
