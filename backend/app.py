@@ -2484,7 +2484,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
                 raise HTTPException(status_code=422, detail=str(exc).replace("forwardedProps.", "")) from exc
         try:
             return await run_auto_step(str(selected), thread_id, goal=body.goal.strip(), run_id=body.runId, step=body.step,
-                                       max_steps=body.maxSteps, choice=choice, still_open=_agent.package_still_open(request))
+                                       max_steps=body.maxSteps, choice=choice, still_open=_agent.package_still_open(request),
+                                       needs_author=[(one.itemId, one.why) for one in body.needsAuthor or ()])
         except AutoStepThreadMissing as exc:
             raise HTTPException(status_code=404, detail="thread not found") from exc
         except AutoStepModelMissing as exc:

@@ -204,6 +204,45 @@ def _plan_node_impact(package: str, work: Mapping[str, Any], apply: Mapping[str,
     return {"children": len(doomed) - 1, "textRefs": refs}
 
 
+def _time_point_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, Any]) -> dict[str, int]:
+    """删时间点 / 连内容删文件夹连带动到什么（单 18 fe 报的后端那一处）：同作者自己在时间轴里删时框里那几个数（前端 `timeDelete.ts` 的
+    `timeDeleteImpact` → `model.ts` 的 `timeDeleteAccount`，量的是整棵子树：它自己 + 里面全部；后端写的那一下是 `timeline.delete_time_node`）。
+    - `isGroup`：删的是不是文件夹（1 / 0）；`points` / `folders`：文件夹里一起删掉的时间点、下级文件夹，不含它自己；
+    - `planNodes` / `textRefs` / `chapters`：对应时间、钉着的时间点会被清空的计划节点、对应正文、章；
+    - `snapshots`：在这几刻有快照的卡；`valueCards` / `values`：在这几刻写了字段值的卡、一共几格；`bounds`：登场或退场就在这几刻的卡。"""
+    nodes = [one for one in work.get("timeNodes") or [] if isinstance(one, Mapping)]
+    root = next((one for one in nodes if one.get("id") == apply["id"]), None)
+    doomed = {str(apply["id"])}
+    grew = True
+    while grew:
+        grew = False
+        for one in nodes:
+            if one.get("parentId") in doomed and one.get("id") not in doomed:
+                doomed.add(str(one.get("id")))
+                grew = True
+    inside = [one for one in nodes if one.get("id") in doomed and one.get("id") != apply["id"]]
+    cards = [one for key in ("concepts", "relations") for one in work.get(key) or [] if isinstance(one, Mapping)]
+
+    def cells(card: Mapping[str, Any]) -> int:
+        values = card.get("fieldValues")
+        return sum(1 for history in (values.values() if isinstance(values, Mapping) else []) if isinstance(history, Mapping)
+                   for at in history if at in doomed)
+
+    plan = [one for one in work.get("nodes") or [] if isinstance(one, Mapping)]
+    return {
+        "isGroup": int(root is not None and root.get("kind") == "folder"),
+        "points": sum(1 for one in inside if one.get("kind") == "point"),
+        "folders": sum(1 for one in inside if one.get("kind") == "folder"),
+        "planNodes": sum(1 for one in plan if one.get("timePointId") in doomed),
+        "textRefs": sum(1 for one in plan for ref in one.get("textRefs") or [] if isinstance(ref, Mapping) and ref.get("timePointId") in doomed),
+        "chapters": sum(1 for one in work.get("chapters") or [] if isinstance(one, Mapping) and one.get("timePointId") in doomed),
+        "snapshots": sum(1 for card in cards if any(at in doomed for at in card.get("snapshots") or {})),
+        "valueCards": sum(1 for card in cards if cells(card)),
+        "values": sum(cells(card) for card in cards),
+        "bounds": sum(1 for card in cards if card.get("existsFrom") in doomed or card.get("existsUntil") in doomed),
+    }
+
+
 def _concept_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, Any]) -> dict[str, int]:
     """删概念卡连带删掉几张关系卡（两端有它的那几张，外键连带删）。"""
     card_id = apply["id"]
@@ -213,7 +252,7 @@ def _concept_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, A
 ADOPT_KINDS: dict[str, AdoptKind] = {
     "chapter.remove": AdoptKind(_tombstoned(_delete_chapter), _chapter_impact),
     "beat.remove": AdoptKind(_tombstoned(_delete_beat)),
-    "time.point.remove": AdoptKind(_tombstoned(_delete_time_node)),
+    "time.point.remove": AdoptKind(_tombstoned(_delete_time_node), _time_point_impact),
     "plan.node.remove": AdoptKind(_tombstoned(_delete_plan_node), _plan_node_impact),
     "relation.remove": AdoptKind(_tombstoned(_delete_relation)),
     "card.remove": AdoptKind(_tombstoned(_delete_concept), _concept_impact),
