@@ -532,6 +532,17 @@ def text_occurrence_locks(work: Mapping[str, Any], kind: str, target: Mapping[st
     """正文提议抄原文改的那一句在章里不止一处时，每一处锁没锁：`[{index, start, end, message}]`，`index` 从 0 数、同前端 `countOccurrences`，
     `start` / `end` 是 UTF-16，`message` 是这一处碰到的、锁着的头一样回的那一句（同 `LockState.message`），没锁是 None。前端照它灰掉锁着那几处的
     「就用这一处」；合同 `contracts/proposal-locks-golden.json` 的 `occurrences` 就是它。不是正文提议、锚点不是不止一处的是 None。"""
+    found = _occurrence_hits(work, kind, target)
+    if found is None:
+        return None
+    state, rows = found
+    return [{"index": index, "start": span[0], "end": span[1], "message": None if hit is None else state.message(*hit)}
+            for index, (span, hit) in enumerate(rows)]
+
+
+def _occurrence_hits(work: Mapping[str, Any], kind: str, target: Mapping[str, Any]
+                     ) -> tuple[LockState, list[tuple[tuple[int, int], Touch | None]]] | None:
+    """锚点不止一处时每一处（UTF-16 那一截）和它碰到的、锁着的头一样（章在前，再按节拍的先后；没锁是 None）。不是不止一处的是 None。"""
     if kind not in {"text.replace", "text.insert"}:
         return None
     state = LockState(work)
@@ -541,12 +552,30 @@ def text_occurrence_locks(work: Mapping[str, Any], kind: str, target: Mapping[st
     each = _occurrence_spans(str(chapter.get("text") or ""), target)
     if each is None:
         return None
-    rows: list[dict[str, Any]] = []
-    for index, span in enumerate(each):
+    rows: list[tuple[tuple[int, int], Touch | None]] = []
+    for span in each:
         touches = [(LockRef("chapter", chapter_id), "edit"), *_beat_touches(chapter, [span])]
-        hit = next(((ref, how) for ref, how in touches if state.locked(ref)), None)
-        rows.append({"index": index, "start": span[0], "end": span[1], "message": None if hit is None else state.message(*hit)})
-    return rows
+        rows.append((span, next(((ref, how) for ref, how in touches if state.locked(ref)), None)))
+    return state, rows
+
+
+def ambiguous_anchor_note(work: Mapping[str, Any], kind: str, target: Mapping[str, Any]) -> str | None:
+    """记提议那一刻抄的原文在章里不止一处（`agent_tools.propose_text_change` 照旧退回，要 AI 给只有一处的一句）、其中一部分锁着：退回那句话
+    后面加的那一句，说第几处在锁着的哪一样里、别挑它（CONTROL 11-07）。每一处都锁着的不走这里，照 `proposal_lock_message` 回锁的那一句（同锚点唯一
+    时）；一处都没锁、锚点不是不止一处的是 None。第几处从 1 数，从前往后、不重叠（同 `_anchor_spans`）。"""
+    if not work.get("locks"):
+        return None
+    found = _occurrence_hits(work, kind, target)
+    if found is None:
+        return None
+    state, rows = found
+    locked = [(number, hit[0]) for number, (_, hit) in enumerate(rows, 1) if hit is not None]
+    if not locked or len(locked) == len(rows):
+        return None
+    where = "、".join(f"第 {number} 处在『{state.name(ref)}』里" for number, ref in locked)
+    if len(locked) == 1:
+        return f"其中{where}，是作者锁定（定版）的，别挑它。"
+    return f"其中{where}，都是作者锁定（定版）的，别挑这几处。"
 
 
 # --- 计划、时间轴、卡 ------------------------------------------------------------
