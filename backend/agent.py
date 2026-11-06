@@ -339,7 +339,8 @@ class AgentDeps:
     _after_holds: list[Callable[[], None]] = field(default_factory=list, repr=False)
 
     def hold(self, future: asyncio.Future[Any]) -> None:
-        """这一轮有一笔在线程里写书（`decide_proposals`，单子 order-be-auto-stop 第二条）：它没写完，这一轮不算收完（`after_writes`）。
+        """这一轮有一笔在线程里写书（`decide_proposals`，单子 order-be-auto-stop 第二条；`write_prose` 写好的正文记进清单那一笔，`_record_written`，
+        EXP-BATCH2 单 7 · L2）：它没写完，这一轮不算收完（`after_writes`）。
 
         作者点了停止回复，这一次工具调用跟着取消，线程取消不了，那一笔照样写完、补记进这一轮；这一轮在 `collab.running_rounds` 里一直挂到那一笔
         写完：`GET …/runs/{run_id}/settled`、下一轮开跑前那一下（`_settle_previous_rounds`）、删这一轮都等得到它。"""
@@ -1063,17 +1064,25 @@ async def read_chapter_tool(
     blocked = _no_chapters(ctx, "read", chapter_id)
     if blocked is not None:
         return ctx.deps.call("read_chapter", args, blocked)
+    # 在线程里读（EXP-BATCH2 单 7 · L7）：~~直接在事件循环上读~~——叠这条对话的提议要深拷贝整本书、再查一遍锁，1.6M 字的书一次约 50 ms，这期间
+    # 整个服务（别的请求、这一轮在流的回包）都停着。
+    result = await asyncio.to_thread(_read_chapter_result, ctx.deps, chapter_id, paragraph_range)
+    return ctx.deps.call("read_chapter", args, result)
+
+
+def _read_chapter_result(deps: AgentDeps, chapter_id: str, paragraph_range: tuple[int, int] | None) -> dict[str, Any]:
+    """`read_chapter_tool` 在线程里做的那一段：叠着这条对话的提议读那一章，附摘要。"""
     result = read_chapter(
-        ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range,
-        package=ctx.deps.package, thread_id=ctx.deps.thread_id, seen=ctx.deps.seen,
+        deps.work, chapter_id, deps.now_time_id, paragraph_range,
+        package=deps.package, thread_id=deps.thread_id, seen=deps.seen,
     )
     if result.get("found"):
         # 摘要读索引层（`index_reading.summary_reader`）。~~没有或过期就用这一轮的对话模型当场现写一份、写进作品库的 `chapter_summary`~~
-        # （第 1b 步，作者 10-26）：不现写、不写那张表；过期的照样给、标出来。按已采纳的正文认（`ctx.deps.work`），同索引。
-        chapter = next((one for one in ctx.deps.work.get("chapters", []) if str(one.get("id")) == str(result["chapter_id"])), None)
-        summary = summary_reader(ctx.deps.package)(chapter) if chapter is not None else None
+        # （第 1b 步，作者 10-26）：不现写、不写那张表；过期的照样给、标出来。按已采纳的正文认（`deps.work`），同索引。
+        chapter = next((one for one in deps.work.get("chapters", []) if str(one.get("id")) == str(result["chapter_id"])), None)
+        summary = summary_reader(deps.package)(chapter) if chapter is not None else None
         result = {**result, "chapter_summary": summary if summary is not None else NO_SUMMARY}
-    return ctx.deps.call("read_chapter", args, result)
+    return result
 
 
 def lookup_name_tool(
@@ -2369,6 +2378,9 @@ class _Approval:
     # 本地替对话模型发的那一次 `write_prose` 已经发出去了（`_handoff_writing_model`）。批准那一轮是第一步就发；允许修改·连贯、全自动模式是
     # 起草成功以后的下一步发（单子 order-be-ai-modes）。
     scripted: bool = False
+    # 写好的正文正在记进清单的那一笔（`write_prose_tool` 另起的任务，`_record_written`；EXP-BATCH2 单 7 · L2）：这一轮收尾（`settle_approval`）时它还没
+    # 记完，就等它记完再看交接单。还没写到那一步是 `None`。
+    recording: asyncio.Future[Any] | None = None
 
 
 def _handoff_from_args(action: str, chapter_id: str | None, after_paragraph: int | None, from_paragraph: int | None,
@@ -2412,8 +2424,10 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     """调正文模型写这一张交接单，记成提议。调之前照样先查一遍（`dispatch` 核过，可这期间书、锁都可能变）：一个请求都不发就能回绝的当场回绝。
     `chosen`：`dispatch` 核的时候已经选好的那一个（`writer.WriterChoice`），没给就现选。
 
-    交回（回包，没记进去的正文）：正文写好了、记进清单失败（`_record_prose` 记不进去：锁着、章没了、只读）时第二格是那一份正文，回包是 `{error, message}`、
-    `message` 只是原因（`write_prose_tool` 把正文留在交接单上、换成告诉对话模型的那一句）；别的时候是 `None`（单子 order-be-keep-unrecorded-prose）。
+    交回（回包，写好的正文）：写好了是 `({writer, package}, 正文)`，正文还没记进清单——记进清单那一步归 `write_prose_tool`（`_record_written`，
+    shield 着，作者点停止打不断它；EXP-BATCH2 单 7 · L2）。没写出来（选不了正文模型、位置核不过、服务商出错、写回来是空的）是
+    `({error, message}, None)`。~~第二格是「没记进去的正文」，记进清单也在这里做（`await asyncio.to_thread(_record_prose, …)`）~~：停在记的
+    那一下，线程停不下、照样记进去，交接单却回了待批准、说「没加入提议列表」，这一轮也没有那一次调用的记录；再批准又花一次钱、多一条一样的。
     写在哪和书对不上不拦：开写之前对着现在的书放（`check_spot` 的 `follow_book`），交接包照放好的那一份拼；记的时候再放一次（`writer.record_prose`）。"""
     from . import writer as writer_module
     from .settings import ModelUnavailableError
@@ -2472,14 +2486,34 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
         return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}, None
     # 段号标记（`[N] `）照着前后文抄进了正文：~~不记、正文留在交接单上~~ 摘掉再记（`clean_prose` 摘的，单子 order-be-writer-auto-resolve；标记照旧
     # 漏不进书里，单子 order-be-paragraph-markers）。
-    recorded = await asyncio.to_thread(_record_prose, deps, handoff, prose)
+    return {"writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
+            "package": package.sizes()}, prose
+
+
+async def _record_written(deps: AgentDeps, approval: _Approval, args: dict[str, Any], written: dict[str, Any], prose: str) -> dict[str, Any]:
+    """写好的正文记进清单、收好交接单、这一次 `write_prose` 记进这一轮（`write_prose_tool` 另起任务跑它，EXP-BATCH2 单 7 · L2）。
+
+    作者点停止时那一次工具调用跟着取消，这个任务不取消：记进去了就 `finish_writing`（交接单「已经写成」、连着那一条提议），记不进去就正文留在交接单上、
+    回待批准；这一次调用都记进这一轮（这一轮已经存下去了就补记，`AgentDeps.call` 走 `record_late`）。"""
+    from . import handoff_store
+    from . import writer as writer_module
+
+    handoff_id = approval.handoff_id
+    recorded = await asyncio.to_thread(_record_prose, deps, approval.handoff, prose)
     if "error" in recorded:
         # 写的这一阵段落锁了、那一章没了、换成了只读……：记不进去，正文照样留在交接单上，~~直接丢~~（单子 order-be-keep-unrecorded-prose）。~~书改了、
         # 位置对不上~~：对着现在的书放（`writer.record_prose`），不再走这里。
-        return recorded, prose
-    return {**recorded, "prose": prose,
-            "writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
-            "package": package.sizes()}, None
+        # 告诉对话模型的那一句不带正文全文；交接单上存的是给作者看的那一句（`writer.author_reason`，单子 order-be-keep-unrecorded-prose-fix1），回给对话
+        # 模型的原因照旧。
+        reason = str(recorded["message"])
+        reason = reason if reason.endswith("。") else f"{reason}。"
+        await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id, writer_module.author_reason(reason, written=True), prose)
+        result = {"error": str(recorded["error"]), "message": UNRECORDED_LINE.format(chars=manuscript_character_count(prose), reason=reason, id=handoff_id),
+                  "handoff_id": handoff_id, "unrecorded": True}
+    else:
+        await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(recorded["item"]["id"]))
+        result = {**recorded, "prose": prose, **written}
+    return deps.call("write_prose", args, result)
 
 
 def _save_draft(deps: AgentDeps, handoff: Handoff, handoff_id: str | None) -> dict[str, Any]:
@@ -2621,25 +2655,22 @@ async def write_prose_tool(
     approval.used = True
     try:
         # 用存下的那一版原样（不是这一次调用的参数）：作者改过的字一个不差。
-        result, unrecorded = await _write_prose(ctx, approval.handoff, approval.words, approval.choice)
+        written, prose = await _write_prose(ctx, approval.handoff, approval.words, approval.choice)
     except asyncio.CancelledError:
         handoff_store.back_to_pending(deps.package, handoff_id, WRITE_STOPPED)
         raise
-    if unrecorded is not None:
-        # 写好了、没记进去（单子 order-be-keep-unrecorded-prose）：正文留在交接单上，`lastError` 是原因；告诉对话模型的那一句不带正文全文。
-        # 交接单上存的是给作者看的那一句（`writer.author_reason`，单子 order-be-keep-unrecorded-prose-fix1），回给对话模型的原因照旧。
-        reason = str(result["message"])
-        reason = reason if reason.endswith("。") else f"{reason}。"
+    if prose is None:
         await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id,
-                                writer_module.author_reason(reason, written=True), unrecorded)
-        result = {"error": str(result["error"]), "message": UNRECORDED_LINE.format(chars=manuscript_character_count(unrecorded), reason=reason, id=handoff_id),
-                  "handoff_id": handoff_id, "unrecorded": True}
-    elif "error" in result:
-        await asyncio.to_thread(handoff_store.back_to_pending, deps.package, handoff_id,
-                                writer_module.author_reason(str(result["message"]), written=False))
-    else:
-        await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(result["item"]["id"]))
-    return deps.call("write_prose", args, result)
+                                writer_module.author_reason(str(written["message"]), written=False))
+        return deps.call("write_prose", args, written)
+    # 写好了，记进清单那一下另起一个任务、`shield` 着等（EXP-BATCH2 单 7 · L2，同 `decide_proposals`）：作者这时点了停止，这一次调用跟着取消，可
+    # 线程里正在写清单的那一笔取消不了、照样记进去——交接单不能说「没加入提议列表」，这一轮也不能没有这一次调用。那个任务自己收好交接单、
+    # 把这一次调用记进这一轮；这一轮等它记完才算收完（`deps.hold`），收尾那一下也等它（`settle_approval`）。
+    recording = asyncio.ensure_future(_record_written(deps, approval, args, written, prose))
+    recording.add_done_callback(_retrieve_exception)
+    deps.hold(recording)
+    approval.recording = recording
+    return await asyncio.shield(recording)
 
 
 def _approval_toolset() -> Any:
@@ -2682,6 +2713,15 @@ def _handoff_writing_model(model: Any, deps: AgentDeps) -> Any:
                 yield stream
 
     return HandoffWritingModel(model)
+
+
+def _put_back_approved(package: str, approving: asyncio.Future[tuple[_Approval | None, str]]) -> None:
+    """`dispatch` 在线程里核批准、核到一半这一轮被取消了（EXP-BATCH2 单 7 · L7）：核完了、改成正在写的那一张放回待批准。没核过、核出错的不动。"""
+    if approving.cancelled() or approving.exception() is not None:
+        return
+    approval, _ = approving.result()
+    if approval is not None:
+        back_to_pending(package, approval.handoff_id, ROUND_ENDED_WRITING)
 
 
 def _approve(package: str, thread_id: str, round_id: str, ask: dict[str, Any], user_message: str, global_lock: bool,
@@ -4147,7 +4187,9 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     filtered["messages"] = [latest_user]
     # 先记文件记号再读：读的时候作者刚好写了一笔，记号对不上，第一次调工具前就重读（`refresh_work`）。
     work_marks = book_marks(package)
-    work = load_work(package)
+    # 读整本书、读这条对话的历史、核批准、拼开场那几段都在线程里做（EXP-BATCH2 单 7 · L7）：~~直接在事件循环上做~~——1.6M 字的书读一次约 80 ms，
+    # 这期间整个服务（别的请求、别的对话在流的回包）都停着；历史越长读得越久。
+    work = await asyncio.to_thread(load_work, package)
     # 开场盘点（`opening_inventory`）：**这条对话还没有存下过任何一轮**，这一轮就是它的第一轮——在作者那句话前面放一份盘点，跟着
     # 这条对话存下来（`save_round` 的 `opening_text`，只在建这条对话那一次写），以后每一轮由 `load_history` 原样放回第一轮作者那句
     # 话前面，位置、字一个不差。已经有过几轮的（包括这一格出现之前的旧对话）一律不再数、不补。
@@ -4217,26 +4259,34 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。
         user_message=user_message, context_text=context_text, chat_model=model,
     )
-    history = load_history(package, thread_id)
+    history = await asyncio.to_thread(load_history, package, thread_id)
     # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
     selection = chat_selection(choice)
     deps.chat_selection = selection
     # 作者点了批准交接单（作者 10-26 再改）：对话模型开口之前先核，核过了这一轮先交给正文模型写（`_approve`）；不行就不写，开场那一段说为什么。
     approval_line: str | None = None
     if approve_ask is not None:
-        deps.approval, approval_line = _approve(package, thread_id, round_id, approve_ask, user_message, global_lock, model, selection)
+        # 核位置要读整本书：在线程里核、`shield` 着等（L7）。这一下被取消（连接断了、服务在关），线程照样核完、可能已经改成正在写——核完那一下
+        # 放回待批准（`_put_back_approved`，同 `dispatch` 管的 `unsettled`），不留一张这个进程里没人在写、却占着「正在写」的交接单。
+        approving = asyncio.ensure_future(asyncio.to_thread(
+            _approve, package, thread_id, round_id, approve_ask, user_message, global_lock, model, selection))
+        try:
+            deps.approval, approval_line = await asyncio.shield(approving)
+        except asyncio.CancelledError:
+            approving.add_done_callback(functools.partial(_put_back_approved, package))
+            raise
         if deps.approval is not None:
             # 从这里到下面管 `settle_approval` 的那一段之间出了错，由 `dispatch` 放回待批准。
             unsettled.append(deps.approval.handoff_id)
     # 这条对话里还待批准的交接单，原样给对话模型看（作者 10-26 再改：作者改过的字一个不差）。
-    pending_line = pending_text(list_handoffs(package, thread_id), work)
+    pending_line = await asyncio.to_thread(lambda: pending_text(list_handoffs(package, thread_id), work))
     focus_line = _focus_line(focus, work)
-    outcome_text = _proposal_outcomes(work, package, thread_id)
+    outcome_text = await asyncio.to_thread(_proposal_outcomes, work, package, thread_id)
     # 前情提要只跟着章走：钉在整本书上（`{"kind": "work"}`，没有 id）时这里传的是空串，`_chapter_recap` 在书里找不到它、
     # 交回 `None`——没有「这一章之前」可言。~~再加一道 `focus.get("kind") != "work"`~~：和找不到那一支是同一道闸，拆哪一道
     # 都不红（变异量过），留着就是一道没人守的门。
-    recap_text = _chapter_recap(
-        work, package, str(focus.get("id", focus.get("chapterId", "")))
+    recap_text = await asyncio.to_thread(
+        _chapter_recap, work, package, str(focus.get("id", focus.get("chapterId", "")))
     ) if include_recap else None
     # 开场那几句分两段，**按「多久变一次」排**，好让服务商的提示词缓存吃得到（作者 10-05：「检查现在ai交互过程中是否设置了prompt
     # caching，如果没有请进行配置」）。几家（DeepSeek、走 OpenAI 兼容接口的几家）都按「请求开头一模一样的那一段」自动缓存，吃不吃得
@@ -4345,8 +4395,15 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
 
     def settle_approval() -> None:
         # 批准的那一张这一轮结束时还在「正在写」（还没轮到它就停了、这一轮出错了）：回到待批准，记下那句话。写成了的不动（`back_to_pending` 只认正在写的）。
-        if deps.approval is not None:
-            back_to_pending(package, deps.approval.handoff_id, ROUND_ENDED_WRITING)
+        approval = deps.approval
+        if approval is None:
+            return
+        if approval.recording is not None and not approval.recording.done():
+            # 正文写好了、正在记进清单（作者停在这一下，EXP-BATCH2 单 7 · L2）：那一笔记完自己收好交接单（`_record_written`），记完以后这一句多半什么都
+            # 不改。~~当场放回待批准~~：记进去以后 `finish_writing` 只认正在写的，交接单就停在「没写成」、连不上那一条提议。
+            approval.recording.add_done_callback(lambda _: back_to_pending(package, approval.handoff_id, ROUND_ENDED_WRITING))
+            return
+        back_to_pending(package, approval.handoff_id, ROUND_ENDED_WRITING)
     # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
     # 提议却已经一条条写进库了。
     mark_round_running(package, thread_id, round_id, request_run_id)
@@ -4388,7 +4445,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         finished = True
         settle_approval()
         # 作者停下时还有一笔在线程里写书（`decide_proposals`，`AgentDeps.hold`）：那一笔写完、补记进这一轮才划掉（单子 order-be-auto-stop）。
-        # 交接单不等它：批准的那一张当场放回待批准（上面那一句）。
+        # 交接单不等 `decide_proposals` 那一笔：批准的那一张当场放回待批准（上面那一句）；只等它自己写好的正文记进清单那一笔（`_Approval.recording`，
+        # EXP-BATCH2 单 7 · L2）。
         deps.after_writes(lambda: clear_round_running(package, thread_id, round_id))
 
     async def scoped_body():

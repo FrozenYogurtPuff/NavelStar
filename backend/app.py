@@ -1688,6 +1688,15 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     async def write_busy_handler(_: Any, exc: WriteBusyError) -> JSONResponse:
         return JSONResponse(status_code=503, content={"error": "write_busy", "detail": str(exc)})
 
+    @app.exception_handler(sqlite3.OperationalError)
+    async def database_locked_handler(_: Any, exc: sqlite3.OperationalError) -> JSONResponse:
+        """撞上别的写入、等满 `storage.WRITE_BUSY_TIMEOUT_SECONDS` 还拿不到锁（`database is locked`）：统一回 503 `write_busy`，同 plan.py 的
+        `WriteBusyError`（EXP-BATCH2 单 7 · L6）。~~只有 plan.py 那几条翻~~：正文、卡、时间轴、墓碑、锁那几处撞上了是 500，前端当成「存不进去」。
+        别的 `OperationalError`（表坏了、磁盘满了……）照旧往外抛、500。"""
+        if "locked" not in str(exc).lower():
+            raise exc
+        return JSONResponse(status_code=503, content={"error": "write_busy", "detail": "package is busy; retry the request"})
+
     @app.exception_handler(InvalidSnapshotError)
     async def invalid_snapshot_handler(_: Any, exc: InvalidSnapshotError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"error": "invalid_snapshot", "detail": str(exc)})

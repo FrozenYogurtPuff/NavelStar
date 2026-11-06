@@ -263,11 +263,16 @@ def create_version(
             "SELECT max(created_at) FROM version WHERE source <> 'manual'"
         ).fetchone()[0]
         try:
-            cleanup_at = _timestamp(datetime.fromisoformat(newest)) if newest else stamp
+            stored = _timestamp(datetime.fromisoformat(newest)) if newest else stamp
         except ValueError:
             # A damaged index timestamp must not turn the history fallback into
             # a write blocker; _cleanup already skips that malformed row.
-            cleanup_at = stamp
+            stored = stamp
+        # 清理按的「现在」不晚于真的现在（EXP-BATCH2 单 7 · L5）：~~就取库里最新那一份~~——电脑时钟快过的时候存下过一份「未来」的自动存档，之后
+        # 每存一份都拿它当现在，今天的几份全当成几周前的、清得只剩一两份，「删除……前」那 30 天也护不住。比现在还晚的那几份照旧留着（离「现在」不到
+        # 7 天）。~~不晚于这一份存档的时刻~~：给了时刻、从新往旧一份份存的（导入历史、测试），每存一份旧的就按它清，比它新的全成了「未来」、一份都不清
+        # （`test_manual_never_cleaned_and_automatic_retention`）——上面那一句要防的就是这个。
+        cleanup_at = min(stored, _timestamp())
         removed = _cleanup(conn, cleanup_at)
         conn.commit()
     except Exception:

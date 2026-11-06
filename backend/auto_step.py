@@ -306,11 +306,18 @@ async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, ste
         reset_package(token)
     if not model:
         raise AutoStepModelMissing("model_not_configured", "未配置模型；请前往项目设置配置模型")
-    thread = load_thread(package, thread_id) or {"rounds": []}
-    rounds = thread["rounds"]
-    directions = last_directions(rounds)
-    pending = pending_proposals(package, thread_id)
-    text = brief(goal=goal, step=step, max_steps=max_steps, rounds=rounds, directions=directions, pending=pending)
+    def read_step() -> tuple[list[dict[str, str]], list[dict[str, Any]], str]:
+        thread = load_thread(package, thread_id) or {"rounds": []}
+        rounds = thread["rounds"]
+        directions = last_directions(rounds)
+        pending = pending_proposals(package, thread_id)
+        return directions, pending, brief(goal=goal, step=step, max_steps=max_steps, rounds=rounds, directions=directions, pending=pending)
+
+    # 读整条对话、读整本书核待处理的那几条，在线程里做（EXP-BATCH2 单 7 · L7）：~~直接在事件循环上读~~——书大、对话长时这期间整个服务都停着。
+    directions, pending, text = await asyncio.to_thread(read_step)
+    # 读的这一阵作者点了停止：不问模型，照停下了记一行（这里到建好模型那个任务之间不再有 await，见下面那一段）。
+    if stopped():
+        return _halted([], [], {})
     stand_in = Agent(model, output_type=AutoStepOutput, instructions=instructions(), retries=0)
 
     @stand_in.output_validator
