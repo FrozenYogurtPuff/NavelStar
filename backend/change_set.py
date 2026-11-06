@@ -1021,6 +1021,30 @@ LEGACY_APPLICATION_FIELDS: dict[str, frozenset[str]] = {
 }
 
 
+# 可带可不带的那几格：带了照形状核，不带照旧（老记录）；别的多余键照旧 `bad_application`。合同 `contracts/change-applications.json` 的
+# `optionalFields`。
+# - `timePointMove.swapped`（单 10 T6 之后，CONTROL 11-05）：挪时间点时作者确认过、当场对调了登场 / 退场的那几张卡，`[{kind, id}]`（同
+#   `contracts/structure-ops.json` 的 `timeMove.application`）。撤回那一次挪时前端照它带 `confirmInverted`，挪回去再对调一次、区间回到原样。
+TIME_MOVE_SWAPPED = "swapped"
+SWAPPED_CARD_FIELDS = frozenset({"kind", "id"})
+OPTIONAL_APPLICATION_FIELDS: dict[str, frozenset[str]] = {
+    "timePointMove": frozenset({TIME_MOVE_SWAPPED}),
+}
+
+
+def _swapped_cards(value: Any) -> bool:
+    """`timePointMove.swapped`：数组，每一张恰好 `{kind, id}`，kind 是 concept / relation，id 非空，同一张不重复。空数组是这一次没对调。"""
+    if not isinstance(value, list):
+        return False
+    seen: set[tuple[str, str]] = set()
+    for card in value:
+        if not (isinstance(card, dict) and set(card) == SWAPPED_CARD_FIELDS and card["kind"] in ("concept", "relation")
+                and isinstance(card["id"], str) and card["id"]):
+            return False
+        seen.add((card["kind"], card["id"]))
+    return len(seen) == len(value)
+
+
 def _is_str(value: Any) -> bool:
     return isinstance(value, str)
 
@@ -1313,8 +1337,10 @@ def _validate_application(application: Any) -> dict[str, Any]:
     kind = application["kind"]
     if kind not in _APPLICATION_KINDS:
         raise ChangeApplicationError("bad_application")
-    legacy = set(application) == LEGACY_APPLICATION_FIELDS.get(kind)
-    if set(application) != APPLICATION_FIELDS[kind] and not legacy:
+    # 可选的那几格（`OPTIONAL_APPLICATION_FIELDS`）先拿掉，剩下的照旧恰好是新形状或老形状。
+    keys = set(application) - OPTIONAL_APPLICATION_FIELDS.get(kind, frozenset())
+    legacy = keys == LEGACY_APPLICATION_FIELDS.get(kind)
+    if keys != APPLICATION_FIELDS[kind] and not legacy:
         raise ChangeApplicationError("bad_application")
 
     # 照这一条实际的键集合（新形状或老形状）挑字符串格：老形状少几格（`storyLineRemove` 没有作用描述、模板），按新形状挑会去读不存在的键。
@@ -1326,7 +1352,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
         "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil", "position",
         "fromBeatId", "toBeatId", "timePointId", "hadOwnValues", "fields", "droppedValues", "folderId", "childIds",
-        "enabled", "sourceChangeItemId", "scope",
+        "enabled", "sourceChangeItemId", "scope", TIME_MOVE_SWAPPED,
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -1416,7 +1442,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     elif kind == "timePointMove":
         valid = _siblings(application["before"], parent=True) and _siblings(
             application["after"], parent=True
-        )
+        ) and (TIME_MOVE_SWAPPED not in application or _swapped_cards(application[TIME_MOVE_SWAPPED]))
     elif kind == "planNodeMove" and legacy:
         valid = _siblings(application["before"], parent=False) and _siblings(
             application["after"], parent=False

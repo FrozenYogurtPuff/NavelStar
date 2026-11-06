@@ -150,9 +150,11 @@ from .collab import (
     read_ai_mode,
     responded_models,
     responded_view,
+    round_ai_adopted,
     round_mode,
     round_token_usage,
     round_user_messages,
+    run_running,
     running_rounds,
     save_round,
     thread_has_tool_call,
@@ -307,6 +309,11 @@ class AgentDeps:
     work_marks: Any = field(default=None, repr=False)
     # 这一轮开场带全文的那几档守则（`forwardedProps.ruleScopes`，作者在哪一页，`rule_scopes`）；`None` = 前端没说，每一条都带了全文。
     rule_scopes: tuple[str, ...] | None = None
+    # 这一轮作者在上下文清单里勾着的守则（`forwardedProps.includedRuleIds`，单子 order-be-unticked-rules，`contracts/context-ticks.json`）；
+    # `None` = 前端没说，每一条启用的都当勾着。工具返回里附的、正文模型那一份放的守则都只认它（`rule_is_ticked`）。
+    included_rule_ids: frozenset[str] | None = None
+    # 守则以外每一条带没带进开场（`forwardedProps.contextIncluded`，条目 id → 布尔）；`None` = 前端没说。`read_context_list` 照它报 `included`。
+    context_included: dict[str, bool] | None = None
     # 这一轮已经在工具返回里附过那一段的几档（同一档只附一次），和已经附过全文的那几条守则的 id（一条一轮全文最多一次，CONTROL 10-22）。
     rule_sections_attached: set[str] = field(default_factory=set, repr=False)
     rules_attached: set[str] = field(default_factory=set, repr=False)
@@ -326,6 +333,31 @@ class AgentDeps:
     _closed: bool = field(default=False, repr=False)
     _late: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)
     _late_pending: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    # 这一轮还在线程里写书的那几笔（`hold`）和等它们写完才做的事（`after_writes`）。只在事件循环那一个线程上碰。
+    _holds: set[asyncio.Future[Any]] = field(default_factory=set, repr=False)
+    _after_holds: list[Callable[[], None]] = field(default_factory=list, repr=False)
+
+    def hold(self, future: asyncio.Future[Any]) -> None:
+        """这一轮有一笔在线程里写书（`decide_proposals`，单子 order-be-auto-stop 第二条）：它没写完，这一轮不算收完（`after_writes`）。
+
+        作者点了停止回复，这一次工具调用跟着取消，线程取消不了，那一笔照样写完、补记进这一轮；这一轮在 `collab.running_rounds` 里一直挂到那一笔
+        写完：`GET …/runs/{run_id}/settled`、下一轮开跑前那一下（`_settle_previous_rounds`）、删这一轮都等得到它。"""
+        self._holds.add(future)
+        future.add_done_callback(self._release)
+
+    def _release(self, future: asyncio.Future[Any]) -> None:
+        self._holds.discard(future)
+        if not self._holds:
+            waiting, self._after_holds = self._after_holds, []
+            for then in waiting:
+                then()
+
+    def after_writes(self, then: Callable[[], None]) -> None:
+        """这一轮在线程里写书的那几笔都写完了再做 `then`（没有在写的当场做）。"""
+        if self._holds:
+            self._after_holds.append(then)
+        else:
+            then()
 
     def refresh_work(self) -> None:
         """书在这一轮里改过（作者接着写、AI 采纳了……）：`work` 换成现在的（作者 11-03 定 D-1）。~~一轮开始读一份、只在 AI 采纳后刷新~~：作者在 AI 回答
@@ -361,10 +393,11 @@ class AgentDeps:
         return result
 
     def _attach_rules(self, scope: str, result: dict[str, Any]) -> None:
-        """写 `scope` 那一类内容的工具成功了：开场里只列了开头的那几条守则，全文附进返回（`writing_rules` 那一格）。同一轮同一档只附一次，
+        """写 `scope` 那一类内容的工具成功了：开场里只列了开头的那几条守则，全文附进返回（`writing_rules` 那一格）；作者这一轮在上下文里取消勾选的
+        不附（`included_rule_ids`，单子 order-be-unticked-rules）。同一轮同一档只附一次，
         没有要附的什么都不加（没有范围守则的书，返回一个字不变）。一条守则一轮里全文最多一次：前面别的档那一段已经附过全文的，这一段只列
         开头、标「前面已附」（CONTROL 10-22）。并行的几个写入工具在不同线程里，同一把锁。"""
-        rules = attached_rules(self.work.get("writingRules") or [], scope, self.rule_scopes)
+        rules = attached_rules(self.work.get("writingRules") or [], scope, self.rule_scopes, self.included_rule_ids)
         if not rules:
             return
         with self._lock:
@@ -524,7 +557,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 设定和参考：
 - 设定卡：概念卡（人物、地点、物件、势力……）和关系卡（两张概念卡之间的关系，线上写着值，如怀疑）；卡上可标一个分类（可带正文模板）。设定卡随故事时间变化：某一刻的描述、出场和退场的时刻都可能不同，所以读卡、改卡都要写明是哪一刻。
 - 参考资料：不随故事时间变化的写作参考，如风俗、职官制度、地图说明，每份写明什么时候该拿出来用。
-- 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：每一轮都整段带在开场清单的【写作守则】那一段里，每一条都要照做。
+- 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：作者这一轮勾着的那几条带在开场清单的【写作守则】那一段里，每一条都要照做。
 - 笔记：作者的草稿本，正文第一行是标题，可分文件夹；不是设定也不是正文，要找时用 read_note。
 
 常见的几种做法：
@@ -556,7 +589,7 @@ def _get_agent() -> Any:
             # 调整大纲那一句（作者 10-07）原在总说明「常见的几种做法」里；10-26 第 1b 步那里加了「审稿、续写读前文先看章索引」一条，总说明
             # 要守 1500 字（`test_system_prompt_overview`），这一句原样挪到这里，字一个没改。
             "调整大纲：propose_plan_node 的 indent、outdent、relocate 缩进、提级、换上级或换线，set_title、set_time 改标题、时间，edit_body 改正文；节点对上正文用 propose_text_ref。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词找正文（空格隔开几个词表示同一段里都要有），回包 mode 照实说走的是全文索引还是逐段比字面；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词找正文（空格隔开几个词表示同一段里都要有），回包 mode 照实说走的是全文索引还是逐段比字面；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类、填字段值之前先看现在有哪些分类、各自的描述、正文模板和字段，沿用已有的分类名，不另造近义的，字段名和选项文字照抄；read_writing_rules：作者这一轮在上下文里勾着的那几条带在开场清单里，要核对全书启用了哪几条、看停用了哪几条时再读（rules 是启用的，和 read_skill 读「写作守则」是同一份，每条的 included 是作者这一轮在上下文里勾没勾，没勾的这一轮不用照做；disabled 是作者停用的，不用照做），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：按人物（名字或任一种叫法）找他以前怎么说话、按场面关键词找作者写过的同类场面，当样子参照、别照抄。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             # 历史指针（第 3 步，作者 10-26）：前几轮长的读取结果重发时换成了指针（`history_pointers.py`，回包里那一句是 `POINTER_NOTE`）。
             "前几轮读过的长内容，历史里只留了位置（回包带 pointer 那一格）：要用原文就照位置重读——read_chapter 填里面的 paragraph_start / paragraph_end，搜索、查名字、找样子按 read_from / read_to 读——别凭记忆引用原文。"
@@ -689,6 +722,10 @@ ADOPT_POLL_SECONDS = 0.2
 
 DECIDE_STATUS_WORDS: dict[str, str] = ADOPT_STATUS_WORDS
 """一条已经有结论的提议，结论怎么说（同「提议结局」那一段的说法）。同 `adopt.STATUS_WORDS` 一份。"""
+# 作者点了停止回复时 `decide_proposals` 还没做完（单子 order-be-auto-stop 第二条）：等前端执行的那一条不再等；还没轮到的那几条不做。
+# 这两句只进这一轮补记的那一次结果（界面「过程」那一步），模型看不到（停掉的那一轮里没拿到结果的调用不放回历史）。
+DECIDE_HALTED = "没采纳：这一轮停了，没等作者那边执行"
+DECIDE_HALTED_SKIPPED = "这一轮停了，这一条没做"
 
 REMOVED_NOUNS: dict[str, str] = {
     "chapter.remove": "章节", "beat.remove": "节拍", "time.point.remove": "时间点", "plan.node.remove": "计划节点",
@@ -741,7 +778,7 @@ def _decided(item_id: str, title: str | None, outcome: str, message: str) -> dic
     return {"item_id": item_id, "title": title, "outcome": outcome, "message": message}
 
 
-async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str) -> tuple[bool, str]:
+async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str, halted: asyncio.Event | None = None) -> tuple[bool, str]:
     """等前端把这一条采纳下来：库里变成 `adopted` 就成；前端报了没成、作者那边先有了别的结论、到了 `ADOPT_WAIT_SECONDS` 就不成。
 
     在协程里等、每一拍去线程里读一次库（`asyncio.to_thread`，不在事件循环上碰 sqlite）：同一轮别的东西（前端那一趟写入、记账、别的请求）照常被服务；连接断了
@@ -760,12 +797,16 @@ async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str) -> tuple[
         why = ai_decisions.take_miss(deps.package, deps.thread_id, call_id, item_id)
         if why is not None:
             return False, f"没采纳成：{why}"
+        if halted is not None and halted.is_set():
+            # 作者点了停止回复（`decide_proposals_tool`）：不再等前端，库里还不是已采纳就算没采纳。
+            return False, DECIDE_HALTED
         if time.monotonic() >= deadline:
             return False, f"作者那边 {ADOPT_WAIT_SECONDS:g} 秒内没有执行，现在算没采纳"
         await asyncio.sleep(ADOPT_POLL_SECONDS)
 
 
-async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set[str], batch: list[str] | None = None) -> dict[str, Any]:
+async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set[str], batch: list[str] | None = None,
+                      halted: asyncio.Event | None = None) -> dict[str, Any]:
     """一条：找不到、不在这条对话里、认不出的 decision、已经有结论的，这一条不动、说为什么；别的照做。
 
     `batch`：这一次要采纳的那几条里从这一条起还没走的，只拿来给「应用变更前」那个点起名字（同卡上「一起采纳」）。"""
@@ -811,7 +852,7 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
         return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact))
     if not deps.can_decide:
         return _decided(item_id, title, "not_adopted", "没采纳：这一轮不是从界面上发的，作者那边没法执行")
-    adopted, why = await _await_adoption(deps, call_id, item_id)
+    adopted, why = await _await_adoption(deps, call_id, item_id, halted)
     if not adopted:
         return _decided(item_id, title, "not_adopted", why)
     # 这一轮后面那几次读、提议对着的要是采纳之后的作品（「可以，接着这个写」）：开场那一刻读的那一份换掉（同每次调工具前那一下，`refresh_work`）。
@@ -842,18 +883,51 @@ item_id 是提议的 id：提议工具回给你的 item.id，或者开场「还�
                   "message": f"一次最多 {DECIDE_LIMIT} 条，这一次给了 {len(given)} 条，一条都没动；分几次调"}
     else:
         call_id = str(getattr(ctx, "tool_call_id", None) or "")
-        # 前端可能在后端轮到某一条之前就报上来「没采纳成」：这一次调用从头到尾都收它的报告。
-        ai_decisions.open_wait(deps.package, deps.thread_id, call_id)
+        # 那几条另起一个任务做、`shield` 着等（单子 order-be-auto-stop 第二条）：作者点了停止回复，这一次调用跟着取消，可正在线程里写书的
+        # 那一条取消不了、照样写完——不能让书改了、这一轮却不知道。`halted` 一置上，`_decide_all` 写完手上那一条就收手，把拍了的那几条补记进
+        # 这一轮；这一轮等它收完才算收完（`deps.hold`）。
+        halted = asyncio.Event()
+        deciding = asyncio.ensure_future(_decide_all(deps, call_id, given, args, halted))
+        deciding.add_done_callback(_retrieve_exception)
+        deps.hold(deciding)
         try:
-            seen: set[str] = set()
-            adopting = [one.item_id.strip() for one in given if one.decision == "adopt"]
-            result = {"results": [
-                await _decide_one(deps, call_id, one, seen, adopting[adopting.index(one.item_id.strip()):] if one.decision == "adopt" else None)
-                for one in given
-            ]}
-        finally:
-            ai_decisions.close_wait(deps.package, deps.thread_id, call_id)
+            result = await asyncio.shield(deciding)
+        except asyncio.CancelledError:
+            halted.set()
+            if deciding.done() and not deciding.cancelled() and deciding.exception() is None:
+                # 刚做完、还没交回来就停了：`_decide_all` 收尾时没看见停，这里补记。
+                deps.call("decide_proposals", args, deciding.result())
+            raise
     return deps.call("decide_proposals", args, result)
+
+
+def _retrieve_exception(task: asyncio.Future[Any]) -> None:
+    """另起的那个任务出了错、等它的那一次调用又已经取消了：取一下，不留「从没取过的异常」那一句。"""
+    if not task.cancelled():
+        task.exception()
+
+
+async def _decide_all(deps: AgentDeps, call_id: str, given: list[DecisionArg], args: dict[str, Any], halted: asyncio.Event) -> dict[str, Any]:
+    """`decide_proposals` 那几条按给的先后一条一条做（`decide_proposals_tool` 另起任务跑它）。`halted`（作者点了停止回复）置上以后，手上那一条
+    做完为止，后面的不做（`DECIDE_HALTED_SKIPPED`）；收尾时看见停了，把这一次的结果补记进这一轮（`deps.call` 在这一轮存下以后走 `record_late`）。"""
+    # 前端可能在后端轮到某一条之前就报上来「没采纳成」：这一次调用从头到尾都收它的报告。
+    ai_decisions.open_wait(deps.package, deps.thread_id, call_id)
+    try:
+        seen: set[str] = set()
+        adopting = [one.item_id.strip() for one in given if one.decision == "adopt"]
+        results: list[dict[str, Any]] = []
+        for one in given:
+            if halted.is_set():
+                results.append(_decided(one.item_id.strip(), None, "skipped", DECIDE_HALTED_SKIPPED))
+                continue
+            batch = adopting[adopting.index(one.item_id.strip()):] if one.decision == "adopt" else None
+            results.append(await _decide_one(deps, call_id, one, seen, batch, halted))
+        result: dict[str, Any] = {"results": results}
+    finally:
+        ai_decisions.close_wait(deps.package, deps.thread_id, call_id)
+    if halted.is_set():
+        deps.call("decide_proposals", args, result)
+    return result
 
 
 # ~~`_block_paragraphs` / `_chapter_block_hits` / `_semantic_search_result`（语义命中换成给 AI 的形状、按意思找）~~：作者 10-26 定删掉嵌入模型
@@ -877,8 +951,8 @@ def read_writing_rules_tool(
     ctx: RunContext[AgentDeps],
     at: Annotated[str | None, Field(description="不影响结果：写作守则对全书生效，不分时刻。可以不填。")] = None,
 ) -> dict[str, Any]:
-    """读取全书的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，每一轮已整段带在开场清单里；要核对全书启用了哪几条、看停用了哪几条时再读。启用的在 rules 里，和 read_skill 读「写作守则」是同一份；停用的在 disabled 里，是作者先停掉的，不用照做；要启用一条停用的，用 propose_writing_rule 的 set_enabled。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
-    result = read_writing_rules(ctx.deps.work, at)
+    """读取全书的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，作者这一轮在上下文里勾着的那几条带在开场清单里；要核对全书启用了哪几条、看停用了哪几条时再读。启用的在 rules 里，和 read_skill 读「写作守则」是同一份，每条的 included 是作者这一轮在上下文里勾没勾，没勾的这一轮不用照做；停用的在 disabled 里，是作者先停掉的，不用照做；要启用一条停用的，用 propose_writing_rule 的 set_enabled。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
+    result = read_writing_rules(ctx.deps.work, at, ctx.deps.included_rule_ids)
     return ctx.deps.call("read_writing_rules", {"at": at}, result)
 
 
@@ -888,7 +962,7 @@ def read_skill_tool(
     path: Annotated[str | None, Field(description="不填：读这个技能的说明全文。要读这个技能文件夹里别的文件（说明里点过名的参考资料、例子）时填它在文件夹里的相对路径，如 refs/招式.md；只能是这个文件夹里面的文件。也可以读别的技能文件夹里的文件：skill 填那个技能的名字，path 填它的相对路径。")] = None,
 ) -> dict[str, Any]:
     """读一项技能的全文：作者放进技能文件夹的某一类事的做法说明（如怎么写打斗场面、怎么规划一条感情线）。这一轮要做的事和「可用技能」里哪几项的说明对得上，先读它们再照着做；对不上就别读。只读，不改作品。"""
-    result = read_skill(ctx.deps.work.get("writingRules", []), skill, path)
+    result = read_skill(ctx.deps.work.get("writingRules", []), skill, path, ctx.deps.included_rule_ids)
     return ctx.deps.call("read_skill", {"skill": skill, "path": path}, result)
 
 
@@ -1050,7 +1124,9 @@ def read_context_list_tool(
     at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
     return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at, ctx.deps.now_time_id,
-                                                                      package=ctx.deps.package, rule_scopes=ctx.deps.rule_scopes))
+                                                                      package=ctx.deps.package, rule_scopes=ctx.deps.rule_scopes,
+                                                                      included_rule_ids=ctx.deps.included_rule_ids,
+                                                                      context_included=ctx.deps.context_included))
 
 
 def read_plan_node_tool(
@@ -2347,6 +2423,8 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     package = await asyncio.to_thread(
         writer_module.build_package, where["handoff"], package=deps.package, thread_id=deps.thread_id, work=deps.work,
         book=where["book"], context_text=deps.context_text, author_words=author_words,
+        # 守则照批准这一轮作者勾着的放（同 `context_text` 也是这一轮发的），单子 order-be-unticked-rules。
+        included_rule_ids=deps.included_rule_ids,
     )
     live_event = _live_usage_event_class()
 
@@ -3056,6 +3134,35 @@ def _rule_scopes(payload: dict[str, Any]) -> tuple[str, ...] | None:
         raise ValueError(f"forwardedProps.ruleScopes must be a list of rule scopes: {exc}") from exc
 
 
+# 作者在上下文里取消勾选的不给 AI（单子 order-be-unticked-rules，`contracts/context-ticks.json`）：前端每一轮带的那两格的名字。
+INCLUDED_RULE_IDS_KEY = "includedRuleIds"
+CONTEXT_INCLUDED_KEY = "contextIncluded"
+
+
+def _included_rule_ids(payload: dict[str, Any]) -> frozenset[str] | None:
+    """这一轮作者在上下文清单里勾着的守则 id（`forwardedProps.includedRuleIds`）。没带是 `None`（老前端、curl、夹具直接打：每一条启用的都当勾着）；
+    `[]` 是一条都没勾。带了就得是字符串数组，不是就抛 `ValueError`（整轮 422）。书里没有的 id 不管。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or INCLUDED_RULE_IDS_KEY not in forwarded:
+        return None
+    value = forwarded[INCLUDED_RULE_IDS_KEY]
+    if not isinstance(value, list) or not all(isinstance(one, str) for one in value):
+        raise ValueError(f"forwardedProps.{INCLUDED_RULE_IDS_KEY} must be a list of writing rule ids")
+    return frozenset(value)
+
+
+def _context_included(payload: dict[str, Any]) -> dict[str, bool] | None:
+    """守则以外每一条带没带进这一轮的开场（`forwardedProps.contextIncluded`，条目 id → 布尔）。没带是 `None`（照后端自己算的）。带了就得是「字符串 →
+    布尔」的对象，不是就抛 `ValueError`（整轮 422）。`rule:…` 的键不看（守则只认 `includedRuleIds`）。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or CONTEXT_INCLUDED_KEY not in forwarded:
+        return None
+    value = forwarded[CONTEXT_INCLUDED_KEY]
+    if not isinstance(value, dict) or not all(isinstance(key, str) and isinstance(one, bool) for key, one in value.items()):
+        raise ValueError(f"forwardedProps.{CONTEXT_INCLUDED_KEY} must be an object of context entry id to boolean")
+    return {key: one for key, one in value.items() if not key.startswith("rule:")}
+
+
 def _approve_handoff(payload: dict[str, Any]) -> dict[str, Any] | None:
     """作者这一轮点的是「批准交接单」（`forwardedProps.approveHandoff`，作者 10-26 再改：交接分两段）：`{id, version}`。没带是 `None`。带了就得恰好是这两格：
     `id` 非空字符串，`version` 是从 1 起的整数（布尔不算）；不是就抛 `ValueError`（整轮 422）——同 `auto`，带了一个坏的不当没带。"""
@@ -3458,6 +3565,27 @@ async def _settle_previous_rounds(package: str, thread_id: str, timeout: float =
     deadline = time.monotonic() + timeout
     while running_rounds(package, thread_id) and time.monotonic() < deadline:
         await asyncio.sleep(0.05)
+
+
+# 等这一轮在后端收完最多等几秒（`GET …/runs/{run_id}/settled`，单子 order-be-auto-stop 第二条）：作者停下时还在线程里写书的那一笔平常几十毫秒；
+# 等满了还在跑的是另一个标签页那一轮真的还在跑，回 `settled: false`。
+RUN_SETTLE_SECONDS = 30.0
+
+
+async def wait_run_settled(package: str, thread_id: str, run_id: str) -> dict[str, Any]:
+    """这一轮（前端发出去时带的 AG-UI runId）在后端收完了再回：`{runId, settled, adopted}`（`AgentRunSettled`）。
+
+    「收完」= 这一轮从 `collab.running_rounds` 里划掉了：存下去了，作者停下时还在线程里写书的那一笔（`AgentDeps.hold`）也写完、补记进这一轮了。
+    `adopted` 从存下的这一轮里读（`collab.round_ai_adopted`）。等满 `RUN_SETTLE_SECONDS` 还在跑：`settled` 是 `false`，`adopted` 照此刻存下的。"""
+    deadline = time.monotonic() + RUN_SETTLE_SECONDS
+    settled = True
+    while run_running(package, thread_id, run_id):
+        if time.monotonic() >= deadline:
+            settled = False
+            break
+        await asyncio.sleep(0.05)
+    adopted = await asyncio.to_thread(round_ai_adopted, package, thread_id, run_id)
+    return {"runId": run_id, "settled": settled, "adopted": adopted}
 
 
 def _without_unanswered_calls(messages: list[Any]) -> tuple[list[Any], bool]:
@@ -4031,6 +4159,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         auto_mark = _auto_mark(payload)
         approve_ask = _approve_handoff(payload)
         rule_scopes = _rule_scopes(payload)
+        included_rule_ids = _included_rule_ids(payload)
+        context_included = _context_included(payload)
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
         )
@@ -4065,6 +4195,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         package=package, thread_id=thread_id, round_id=round_id,
         can_decide=can_decide, still_open=package_still_open(request),
         global_lock=global_lock, mode=mode, rule_scopes=rule_scopes, work_marks=work_marks,
+        included_rule_ids=included_rule_ids, context_included=context_included,
         # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。
         user_message=user_message, context_text=context_text, chat_model=model,
     )
@@ -4200,7 +4331,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
             back_to_pending(package, deps.approval.handoff_id, ROUND_ENDED_WRITING)
     # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
     # 提议却已经一条条写进库了。
-    mark_round_running(package, thread_id, round_id)
+    mark_round_running(package, thread_id, round_id, request_run_id)
     # 从这里起批准的那一张归 `settle_approval` 管（下面的 except、`finish`），`dispatch` 不再替它放回。
     unsettled.clear()
     try:
@@ -4238,7 +4369,9 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
             return
         finished = True
         settle_approval()
-        clear_round_running(package, thread_id, round_id)
+        # 作者停下时还有一笔在线程里写书（`decide_proposals`，`AgentDeps.hold`）：那一笔写完、补记进这一轮才划掉（单子 order-be-auto-stop）。
+        # 交接单不等它：批准的那一张当场放回待批准（上面那一句）。
+        deps.after_writes(lambda: clear_round_running(package, thread_id, round_id))
 
     async def scoped_body():
         # 一轮中途断掉（工具抛异常、模型报错、连接断）时 on_complete 不来。~~原来这里存 `[]`~~：清单里

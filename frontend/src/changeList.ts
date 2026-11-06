@@ -517,7 +517,17 @@ export type ChangeApply =
     }
   /** `patch` 直接就是 `session.updateTimeNode` 的第二个实参：没给的键不写。 */
   | { to: "timePointEdit"; id: string; patch: { title?: string; description?: string } }
-  | { to: "timePointMove"; id: string; parentId: string | null; afterId: string | null }
+  | {
+      to: "timePointMove";
+      id: string;
+      parentId: string | null;
+      afterId: string | null;
+      /**
+       * 撤回那一次挪时才有（`assessUndo` 照采纳记录的 `swapped` 给，EXP-BATCH3 单 10 · T6，CONTROL 11-05）：采纳那一下当场对调了哪几张卡。挪回去时
+       * 问出来会颠倒的正好是这几张，就照它带 `confirmInverted`、不再弹框（对调回去就是原来的区间）；不一样、或者老记录没有这一格，照常弹框。
+       */
+      swapped?: readonly SwappedCard[];
+    }
   | { to: "timePointRemove"; id: string }
   /** 同上，`patch` 就是 `session.setCardExistence` 的第三个实参。`null` 是「这一头不设限」。 */
   | {
@@ -1044,6 +1054,16 @@ export type StructureDetail = {
   before: StructureLine[];
   after: StructureLine[];
   refsMoved: number;
+  /**
+   * 两栏下面补的那几句小字（合章，EXP-BATCH4 P3）：章纲怎么接、会去掉哪个时间点。只有带 `preview.droppedTimePoints` 的合章提议有（那一格和新的
+   * 合法同时出现）；老提议、别的类没有，卡照旧。
+   */
+  notes?: readonly string[];
+  /**
+   * 合出来的那一章的正文（合章，`preview.after.chapters[0].text`，同 `merge_chapters` 写进书里的那一份）：live 预览在留下那一章的正文上照它画，
+   * 补的那个换行看得出来是两段。同 `notes`，只有新提议有——老提议的 `after` 是老算法（两章粘成一段），照它画就是画一份采纳时不会写下去的字。
+   */
+  merged?: { chapterId: string; text: string };
 };
 
 export type StructureUnit = "章" | "个节拍";
@@ -6466,6 +6486,7 @@ function assessChapterMerge(
   const { before, after } = preview;
   const kept = after.chapters.find((row) => row.id === intent.keepId);
   const removed = new Set(intent.ids.filter((id) => id !== intent.keepId));
+  const dropped = droppedTimePointsOf(payload);
   const detail: StructureDetail = {
     of: "structure",
     unit: "章",
@@ -6476,6 +6497,12 @@ function assessChapterMerge(
     ),
     after: chapterStructureLines(after, before, work),
     refsMoved: refsMovedBetween(before, after),
+    ...(dropped === null
+      ? {}
+      : {
+          notes: chapterMergeNotes(intent, before, kept?.outline ?? null, dropped, work),
+          ...(kept === undefined ? {} : { merged: { chapterId: kept.id, text: kept.text } }),
+        }),
   };
   if (intent.ids.some((id) => work.chapter(id) === undefined)) {
     return {
@@ -6488,6 +6515,70 @@ function assessChapterMerge(
     chapterIds: intent.ids,
     keepChapterId: intent.keepId,
   });
+}
+
+/**
+ * 合章预览里会去掉的钉住的时间点（`preview.droppedTimePoints`，合同 `contracts/structure-ops.json` 的 `chapterMerge.preview`）：不保留的那几章钉着、
+ * 和保留那一章不一样的那几个，按章的先后。**这一格出现之前记下的老提议没有它**：回 `null`（卡照旧，不许崩）；形状不对也当没有。
+ */
+function droppedTimePointsOf(payload: Record<string, unknown>): { chapterId: string; timePointId: string }[] | null {
+  const preview = payload["preview"];
+  const list = isRecord(preview) ? preview["droppedTimePoints"] : undefined;
+  if (!Array.isArray(list)) return null;
+  const rows = list.map((one) =>
+    isRecord(one) && typeof one["chapterId"] === "string" && typeof one["timePointId"] === "string"
+      ? { chapterId: one["chapterId"], timePointId: one["timePointId"] }
+      : null,
+  );
+  return rows.every((row) => row !== null) ? rows : null;
+}
+
+/** 合章卡上「会去掉的时间点」那一句（EXP-BATCH4 P3：两章钉的时间点不一样时卡上写明会去掉哪一个）。屏幕上管它叫「章节钉住的时间点」。 */
+export const DROPPED_TIME_POINTS = (named: readonly { chapter: string; point: string }[]): string =>
+  `会去掉${named.map((one) => `「${one.chapter}」钉住的时间点「${one.point}」`).join("、")}`;
+
+/**
+ * 合章卡上「章纲接在一起」那一句（EXP-BATCH4 P3）：保留那一章的章纲在前，被并的按章的先后接在后面（合同 `chapterMerge.outline`）。`names` 是章纲
+ * 不空的那几章（按接的先后）。只有一章有章纲、又不是保留的那一章时，那一份接过来。
+ */
+export const OUTLINE_JOINED = (names: readonly string[]): string =>
+  names.length === 1
+    ? `「${names[0]}」的章纲接过来`
+    : `章纲接在一起：${names.map((name) => `「${name}」`).join("、")}的按这个先后接成一份`;
+
+/**
+ * 合章卡上补的那几句（`StructureDetail.notes`）：章纲怎么接（被并的那几章有章纲才说）、会去掉哪个时间点（有才说）。名字用屏幕上的：章名照「现在」那一栏，
+ * 时间点照时间轴上那一行（查不到退回 id，同 `chapterMergeSubject`）。
+ */
+function chapterMergeNotes(
+  intent: { ids: string[]; keepId: string },
+  before: ChapterStructure,
+  keptOutline: string | null,
+  dropped: readonly { chapterId: string; timePointId: string }[],
+  work: WorkText,
+): string[] {
+  const rowOf = (id: string) => before.chapters.find((row) => row.id === id);
+  const nameOf = (id: string) => {
+    const row = rowOf(id);
+    return row === undefined ? (work.chapter(id)?.title ?? id) : chapterNameOf(row.title);
+  };
+  const outlined = (id: string) => (rowOf(id)?.outline ?? "").trim() !== "";
+  const others = intent.ids.filter((id) => id !== intent.keepId && outlined(id));
+  const notes: string[] = [];
+  // 会去掉的时间点排在前面：收着的卡只露两行（`structurePeek` 接在章名后面），这一句是作者要的「卡上写明会去掉哪一个」。
+  if (dropped.length > 0) {
+    notes.push(
+      DROPPED_TIME_POINTS(
+        dropped.map((one) => ({ chapter: nameOf(one.chapterId), point: work.timePoint(one.timePointId)?.title ?? one.timePointId })),
+      ),
+    );
+  }
+  // 被并的那几章一份章纲都没有：保留那一章的章纲原样，不说。合出来那一份和保留那一章原来那一份一样（`keptOutline`）也不说。
+  if (others.length > 0 && keptOutline !== (rowOf(intent.keepId)?.outline ?? null)) {
+    const order = outlined(intent.keepId) ? [intent.keepId, ...others] : others;
+    notes.push(OUTLINE_JOINED(order.map(nameOf)));
+  }
+  return notes;
 }
 
 /**
@@ -10567,6 +10658,11 @@ export type Application =
       timeNodeId: string;
       before: { parentId: string | null; siblings: string[] };
       after: { parentId: string | null; siblings: string[] };
+      /**
+       * 采纳那一下作者确认过、当场对调了登场 / 退场的那几张卡（合同 `contracts/structure-ops.json` 的 `timeMove.application`，`change-applications.json` 的
+       * `optionalFields`）：每张恰好 `{kind, id}`，同一张不重复。没对调就不带；这一格出现之前记下的老记录也没有它。
+       */
+      swapped?: SwappedCard[];
     }
   | PlanNodeMoveRecord
   /**
@@ -11082,7 +11178,8 @@ export function parseApplication(value: unknown): Application | null {
         isStringList(v.before.siblings) &&
         isRecord(v.after) &&
         isStringOrNull(v.after.parentId) &&
-        isStringList(v.after.siblings)
+        isStringList(v.after.siblings) &&
+        (v.swapped === undefined || isSwappedList(v.swapped))
         ? (v as Application)
         : null;
     case "planNodeMove":
@@ -11588,7 +11685,22 @@ export type ApplyReceipt = {
    * （`design.md §6.1.4`）。可缺：别的类从来没有它。
    */
   structure?: { before: Structure; after: Structure } | null;
+  /** 挪时间点那一类当场对调了哪几张卡（接线层那道门交回来的，`ApplyEcho.swapped`）。可缺：别的类、没对调的从来没有它。 */
+  swapped?: readonly SwappedCard[] | null;
 };
+
+/** 挪时间点时当场对调了在场区间的一张卡（合同 `timeMove.application.card`：恰好 `{kind, id}`，不带名字）。 */
+export type SwappedCard = { kind: "concept" | "relation"; id: string };
+
+function isSwappedList(value: unknown): value is SwappedCard[] {
+  if (!Array.isArray(value)) return false;
+  const keys = value.map((one) =>
+    isRecord(one) && Object.keys(one).length === 2 && (one.kind === "concept" || one.kind === "relation") && typeof one.id === "string"
+      ? `${one.kind}:${one.id}`
+      : null,
+  );
+  return keys.every((key) => key !== null) && new Set(keys).size === keys.length;
+}
 
 /** D42：改正文记「前文 + 新文 + 后文」，前后各最多这么多字。 */
 export const UNDO_CONTEXT = 8;
@@ -11780,11 +11892,14 @@ export function applicationOf(
     case "timePointMove": {
       const node = before.timeNodes.find((one) => one.id === apply.id);
       if (node === undefined) return null;
+      // 当场对调了的才带 `swapped`（合同：没对调的可以不带）：老形状那几条测试、没碰到颠倒的那几次挪，记录一个键都不多。
+      const swapped = receipt.swapped ?? [];
       return {
         kind: "timePointMove",
         timeNodeId: apply.id,
         before: { parentId: node.parentId, siblings: ids(timeSiblings(before.timeNodes, node.parentId)) },
         after: { parentId: apply.parentId, siblings: ids(timeSiblings(after.timeNodes, apply.parentId)) },
+        ...(swapped.length === 0 ? {} : { swapped: swapped.map((card) => ({ kind: card.kind, id: card.id })) }),
       };
     }
     case "planNodeMove": {
@@ -13110,6 +13225,8 @@ export function assessUndo(
         id,
         parentId: before.parentId,
         afterId: previousOf(before.siblings, id),
+        // 采纳那一下当场对调了哪几张卡：挪回去时照它认「对调回去」那几张，不再弹框（老记录没有这一格，照常弹）。
+        ...(application.swapped === undefined ? {} : { swapped: application.swapped }),
       });
     }
     case "planNodeMove": {

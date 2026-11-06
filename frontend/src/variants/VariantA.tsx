@@ -52,6 +52,7 @@ import { FloatWindows } from "./FloatWindows";
 import { LiveBar } from "./LiveHead";
 import { LiveDeckUiProvider } from "./liveDeckUi";
 import { ExistenceHost } from "./ExistenceHost";
+import { TimeMoveHost } from "./TimeMoveHost";
 import {
   DocumentEditorMode,
   FullscreenIcon,
@@ -2239,6 +2240,8 @@ export function VariantA() {
     // 「采纳」）都在 workbench 里，而其中一个就是从 picker 的 `onPick` 回来的。
     <PickerHost>
       <ExistenceHost>
+      {/* 挪时间点那道门（EXP-BATCH3 单 10 · T6）：拖时间点（时间轴）、AI「挪时间点」卡上按「应用」（变更清单）两个落点都在里面。 */}
+      <TimeMoveHost>
         {/*
           协作那一格在三个页面**外面**只挂一份（LB，`CollabDock.tsx`）：换页是 `Workbench` 那个三元卸掉一页挂上另一页，
           协作格要是还挂在页面里，回答到一半换页这一轮就断了。包在两道 host 里面：提议卡上的「采纳」要过登场区间那道门。
@@ -2254,6 +2257,7 @@ export function VariantA() {
         </LiveDeckUiProvider>
         {/* 挤窄糊上的那几块各叠一张「显示不下，拖宽就恢复」（作者 10-06）：一处看着全部带 `data-squeezed` 的，不由各页自己摆。 */}
         <SqueezeNotices />
+      </TimeMoveHost>
       </ExistenceHost>
     </PickerHost>
   );

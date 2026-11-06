@@ -344,6 +344,15 @@ export async function startReviseWorld(): Promise<World> {
 }
 
 /**
+ * 样书 + 产品原样的后端，只是删章那一笔（采纳那一路，`adopt.ADOPT_KINDS["chapter.remove"]`）写完第一条以后停在闸上（`backend/e2e_fixture.py` 的
+ * `_hold_after_first_chapter_remove`）：`waitForStep(1)` 等到书里已经没了那一章、还没记成已采纳，`releaseStep(1)` 放。模型照设置里选的那一档（本机的
+ * 假服务商）。全自动 / 聊天停在写书那一下（单子 order-fe-auto-stop）。
+ */
+export async function startAdoptGateWorld(): Promise<World> {
+  return startSeededWorld(true, "adopt-gate");
+}
+
+/**
  * 样书 + 照作者的话拍板的那一份确定模型（`backend/e2e_fixture.py` 的 `_decide_model`）：作者话里有「可以」「就这个」就采纳开场「还在待定的
  * 提议」那一段里第一条、有「不要」「太差」就拒绝它（`decide_proposals`），别的话在第 3 章提一处改写。AI 照作者的话采纳 / 拒绝（作者 2026-10-11）用。
  */
@@ -363,13 +372,14 @@ export async function startOrganizerWorld(): Promise<World> {
 /**
  * 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）、一步一停的轮播模型（`carousel`；流四条的是
  * `carousel4`）、每一轮都提议的模型（`revise`）、照作者的话拍板的模型（`decide`）、`PUT /settings/agent` 晚落地的产品原样（`slow-settings`）、
- * 停止回复那一份（`stop`）、索引器调快了的产品原样（`organizer`）。
+ * 停止回复那一份（`stop`）、索引器调快了的产品原样（`organizer`）、删章写完第一条停在闸上的产品原样（`adopt-gate`）。
  */
-type BackendMode = "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings" | "stop" | "organizer";
+type BackendMode =
+  | "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings" | "stop" | "organizer" | "adopt-gate";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
   const gated = mode === "gated";
-  const stepped = mode === "carousel" || mode === "carousel4" || mode === "stop";
+  const stepped = mode === "carousel" || mode === "carousel4" || mode === "stop" || mode === "adopt-gate";
   const python = resolvePython();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
   const configHome = path.join(dir, "config");
@@ -397,8 +407,8 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
       ? ["-m", "backend.e2e_fixture", "echo-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
       : stepped
         ? [
-            "-m", "backend.e2e_fixture", mode === "stop" ? "stop-server" : "carousel-server", packagePath, "--gate-dir", gateDir!,
-            ...(mode === "carousel4" ? ["--four"] : []), "--host", "127.0.0.1", "--port", String(backendPort),
+            "-m", "backend.e2e_fixture", mode === "stop" ? "stop-server" : mode === "adopt-gate" ? "adopt-gate-server" : "carousel-server", packagePath,
+            "--gate-dir", gateDir!, ...(mode === "carousel4" ? ["--four"] : []), "--host", "127.0.0.1", "--port", String(backendPort),
           ]
         : mode === "revise"
           ? ["-m", "backend.e2e_fixture", "revise-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]

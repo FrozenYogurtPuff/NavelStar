@@ -153,7 +153,7 @@ function hands(
     open: () => {
       calls.opened += 1;
       calls.order.push("open");
-      return { since: { text: {}, outline: {} }, frozen: new Set(), adopted: 0 } satisfies RemoteRun;
+      return { since: { text: {}, outline: {} }, frozen: new Set(), adopted: 0, lost: false } satisfies RemoteRun;
     },
     adopt: async (run, itemId, seen, chapters, batch) => {
       calls.adopt.push({ itemId, seen, chapters, batch });

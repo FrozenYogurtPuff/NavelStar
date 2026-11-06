@@ -233,6 +233,9 @@ function stubChangeList(
       // 版本会落到区间外 = 不弹框直接写，这几条测试问的还是「哪条路由发出去了」。
       // 那道门自己的行为（弹框、取消、算不出来）在 `card-existence-gate.test.tsx`。
       if (url.includes("/existence-impact")) return json({ snapshotsOutsideRange: 0 });
+      // 挪时间点那道门先问一次会不会让卡的在场区间颠倒（`TimeMoveHost`，EXP-BATCH3 单 10 · T6）。回「一张都不会」= 不弹框直接挪；那道门自己的行为在
+      // `variants/time-move-gate.test.tsx`。
+      if (url.includes("/location-impact")) return json({ invertedCards: [] });
       // 删章那道确认框之前的预检（`fetchChapterDeleteImpact`）。四个数故意各不相同，框上那几行认得出是它们。
       if (url.includes("/delete-impact")) return json(CHAPTER_IMPACT);
       if (url.includes("/history")) {

@@ -1,0 +1,32 @@
+{
+  "why": "全自动模式里点「停止」要停得住（EXP-BATCH5 单 23 · R3，作者 11-05 批；单子 order-be-auto-stop / 前端那一半另一单）：前端掐断 auto-step 请求，后端不会因为断开停下，前端另发 stop 明说；聊天里停在 decide_proposals 写书那一下，前端等这一轮在后端收完再接一次书。后端 test_auto_stop_contract.py 拿代码真造的回包比这里，前端那一半照这里认。",
+  "stop": {
+    "method": "post",
+    "path": "/agent/threads/{thread_id}/auto-step/stop",
+    "body": ["runId"],
+    "response": ["stopped", "adopted"],
+    "when": "作者在全自动模式里点停止就发（这一刻在跑的是聊天那一轮还是替身那一步都发）；runId 是这一次全自动的 id（同 auto-step 体里的 runId）。前端照旧掐断在路上的 auto-step 请求。",
+    "stopped": "恒为 true。",
+    "adopted": "停下那一刻在后端跑着的那一步、停下生效之前已经写进书的条目 id，按写的先后；那一步还在跑的，stop 等它收完才回（最多 waitSeconds 秒，等满了照已经写进书的回）。没有在跑的马上回 []。回包已经发出去、前端掐断时还没收到的那一步不在里面（停在回包路上那一下）：前端停下以后照样接一次书，别只看 adopted。",
+    "waitSeconds": 60
+  },
+  "stoppedStep": {
+    "nextKind": "author_stopped",
+    "reason": "点了停止",
+    "droppedWhy": "点了停止，这一条没做",
+    "where": "auto-step 回包的 next，和读对话（GET /agent/threads/{thread_id}）时 rounds[].autoSteps[].next。替身自己说停是 kind=stop，不是这一种。",
+    "decisions": "只留停下生效之前已经写进书的那几条（auto-step 回包里带 result，读对话那一份不带，同平常）；替身拍了没做的挪进 dropped，why 是 droppedWhy，条目照旧待处理。",
+    "sameRunAgain": "停下以后同一个 runId 再来问 auto-step：不问模型，照这一种记一行、回包，decisions、dropped 都是 []。"
+  },
+  "settled": {
+    "method": "get",
+    "path": "/agent/threads/{thread_id}/runs/{run_id}/settled",
+    "runId": "这一轮发出去时带的 AG-UI runId（同 GET /agent/threads/{thread_id}/runs/{run_id}/meta）。",
+    "response": ["runId", "settled", "adopted"],
+    "when": "聊天里点「停止回复」以后（全自动模式里停在聊天那一轮也是）：等这一轮在后端收完——连同作者停下时还在线程里写书的那一笔 decide_proposals——再回，前端照 adopted 接一次书。",
+    "settledField": "false：等满 waitSeconds 秒这一轮还在跑（另一个标签页那一轮真的还在跑）。",
+    "adopted": "这一轮 AI 照作者的话采纳成了的条目 id（decide_proposals 结果里 outcome 是 adopted 的，按先后）；这一轮没存下（什么都没跑出来就停了）、不在这条对话里是 []。",
+    "waitSeconds": 30
+  },
+  "authorApplyLost": "作者自己点「应用」回包丢了（adoptRemote 回 sent:false）：后端不用改，前端接一次书。"
+}

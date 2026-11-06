@@ -95,13 +95,13 @@ def test_read_tools_in_one_reply_still_run_side_by_side(seeded: Path, monkeypatc
     meet = threading.Barrier(2, timeout=5)
     outcomes: list[str] = []
 
-    def side_by_side(work: Any, at: Any) -> Any:
+    def side_by_side(work: Any, at: Any, *rest: Any) -> Any:
         try:
             meet.wait()
             outcomes.append("met")
         except threading.BrokenBarrierError:
             outcomes.append("alone")
-        return real(work, at)
+        return real(work, at, *rest)
 
     turn = 0
 

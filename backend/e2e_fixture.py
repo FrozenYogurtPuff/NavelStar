@@ -1608,6 +1608,54 @@ def _stop_main(argv: Sequence[str]) -> None:
         _agent.configured_model = previous_model
 
 
+def _hold_after_first_chapter_remove(gate_dir: str | Path) -> None:
+    """删章那一笔写进书以后停在闸上（单子 order-fe-auto-stop 的 e2e：全自动 / 聊天停在写书那一下）。
+
+    后端照产品原样跑，模型照作者在设置里选的那一档（e2e 里是本机的假服务商）；只把采纳那一路删章那一类的写（``adopt.ADOPT_KINDS["chapter.remove"]``）包一层：
+    第 1 次删章写完（书里已经没了那一章、还没记成已采纳）写 ``paused-1``、停在闸上等 ``release-1``，然后照常交回去；之后的照常。同后端
+    ``tests/test_auto_stop.py`` 的 ``_hold_after_first_write``。写在线程里（``asyncio.to_thread``），闸也在线程里等。
+    """
+    import threading
+    import time
+
+    from . import adopt as _adopt
+
+    root = Path(gate_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    real = _adopt.ADOPT_KINDS["chapter.remove"]
+    lock = threading.Lock()
+    written = 0
+
+    def write(package: str, apply: Mapping[str, Any]) -> dict[str, Any]:
+        nonlocal written
+        receipt = real.write(package, apply)
+        with lock:
+            written += 1
+            first = written == 1
+        if first:
+            (root / "paused-1").write_text("waiting", encoding="utf-8")
+            deadline = time.monotonic() + 120
+            while not (root / "release-1").is_file() and time.monotonic() < deadline:
+                time.sleep(0.05)
+        return receipt
+
+    _adopt.ADOPT_KINDS["chapter.remove"] = _adopt.AdoptKind(write, real.impact)
+
+
+def _adopt_gate_main(argv: Sequence[str]) -> None:
+    """产品原样的后端，删章那一笔写完第一条停在闸上（``_hold_after_first_chapter_remove``）。"""
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Serve a package whose first adopted chapter removal pauses after writing (auto-stop e2e)")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--gate-dir", required=True, type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    _hold_after_first_chapter_remove(args.gate_dir)
+    uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
+
+
 def _legacy_main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(description="Create a real change-set e2e fixture")
     parser.add_argument("package", type=Path)
@@ -1652,6 +1700,8 @@ def main() -> None:
         _slow_settings_main(argv[1:])
     elif argv and argv[0] == "stop-server":
         _stop_main(argv[1:])
+    elif argv and argv[0] == "adopt-gate-server":
+        _adopt_gate_main(argv[1:])
     elif argv and argv[0] == "organizer-server":
         _organizer_main(argv[1:])
     else:

@@ -88,6 +88,11 @@ def test_change_applications_contract_matches_backend() -> None:
         assert fields == sorted(fields), kind
         assert set(fields) == change_set_module.APPLICATION_FIELDS[kind]
         assert entry["proposalKind"] == change_set_module.APPLICATION_TO_PROPOSAL_KIND.get(kind)
+        # 可带可不带的那几格（`OPTIONAL_APPLICATION_FIELDS`，今天只有 timePointMove.swapped）：合同里写了几格就是几格，没写的一类没有。
+        optional = entry.get("optionalFields", [])
+        assert optional == sorted(optional), kind
+        assert set(optional) == change_set_module.OPTIONAL_APPLICATION_FIELDS.get(kind, frozenset()), kind
+    assert set(change_set_module.OPTIONAL_APPLICATION_FIELDS) <= set(kinds)
 
 
 def test_change_status_source_has_no_second_status_literal_in_app() -> None:

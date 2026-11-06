@@ -243,6 +243,10 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/agent/threads/{thread_id}/runs/{run_id}/meta"): ("AgentRoundMeta", {"usage", "model", "ended", "writer"}),
         # 自动模式：替作者走下一步（作者 10-21）——拍板了什么、滤掉了什么、下一步说什么或为什么停。
         ("post", "/agent/threads/{thread_id}/auto-step"): ("AutoStepResponse", {"runId", "step", "decisions", "dropped", "next"}),
+        # 全自动模式点了停止（单子 order-be-auto-stop）：停了没有、停下生效之前已经写进书的那几条。
+        ("post", "/agent/threads/{thread_id}/auto-step/stop"): ("AutoStepStopResponse", {"stopped", "adopted"}),
+        # 等这一轮在后端收完（同一单第二条）：收完了没有、这一轮 AI 采纳成了哪几条。
+        ("get", "/agent/threads/{thread_id}/runs/{run_id}/settled"): ("AgentRunSettled", {"runId", "settled", "adopted"}),
         ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
         ("get", "/change-sets/{set_id}/items"): (
             "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}
@@ -328,6 +332,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/time-nodes"): ("RevisionResponse", {"revision"}),
         ("patch", "/time-nodes/{node_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/time-nodes/{node_id}/location"): ("RevisionResponse", {"revision"}),
+        # 挪以后在场区间会颠倒的卡（单子 order-be-structure-ops，T6）：挪之前前端问这一条。
+        ("get", "/time-nodes/{node_id}/location-impact"): ("TimeNodeLocationImpact", {"invertedCards"}),
         ("post", "/time-nodes/{node_id}/dissolve"): ("RevisionResponse", {"revision"}),
         # 解散的反过来（H 单，10-15）：撤回 AI 提议的「解散分组」，一个事务把分组照原样放回去。
         ("post", "/time-nodes/{node_id}/regroup"): ("RevisionResponse", {"revision"}),

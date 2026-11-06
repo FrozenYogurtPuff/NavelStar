@@ -68,6 +68,12 @@ export type RunParams = {
    */
   ruleScopes?: readonly RuleScope[];
   /**
+   * 这一轮清单里勾没勾（EXP-BATCH4 单 16 · I2，合同 `contracts/context-ticks.json`）：勾着的守则 id、守则以外每一条带没带。**和 `contextText` 出自同一次算**
+   * （`contextList.ts` 的 `renderContextSend`），发的时候照它填 `forwardedProps.includedRuleIds` / `contextIncluded`。不传 = 两格都不带（后端当每一条
+   * 守则都勾着、守则以外照它自己算的，同加这两格之前）。
+   */
+  ticks?: ContextTicks;
+  /**
    * 只管这一轮、只在按下发送那一下写一次的那几样（`SendOnce`）。
    *
    * **和上面几格不是同一种活法。** 那几格每次渲染都从 props 抄一遍当下的值；这一格只在**真的按下发送的那一下**由
@@ -79,6 +85,27 @@ export type RunParams = {
    */
   once: SendOnce;
 };
+
+/** `RunParams.ticks`：`ContextSend` 里除了那段字以外的两格。 */
+export type ContextTicks = {
+  readonly includedRuleIds: readonly string[];
+  readonly contextIncluded: Readonly<Record<string, boolean>>;
+};
+
+/**
+ * 发之前自己核一遍形状（合同 `includedRuleIds.invalid` / `contextIncluded.invalid`：带了却不是字符串数组 / 「字符串 → 布尔」的对象，后端整轮 422）。
+ * 对不上就两格都不带、这一轮照发（后端照不带时那一套），说一句——不能为了这两格把作者这一轮打掉。
+ */
+export function ticksFit(ticks: ContextTicks): boolean {
+  return (
+    Array.isArray(ticks.includedRuleIds) &&
+    ticks.includedRuleIds.every((one) => typeof one === "string") &&
+    typeof ticks.contextIncluded === "object" &&
+    ticks.contextIncluded !== null &&
+    !Array.isArray(ticks.contextIncluded) &&
+    Object.values(ticks.contextIncluded).every((one) => typeof one === "boolean")
+  );
+}
 
 /** 只管这一轮的那几样（`RunParams.once`）。普通输入框发的一轮就是 `NO_SEND_ONCE`。 */
 export type SendOnce = {
@@ -101,6 +128,15 @@ export type SendOnce = {
    */
   readonly approveHandoff?: { readonly id: string; readonly version: number } | null;
 };
+
+function ticksFields(ticks: ContextTicks | undefined): { includedRuleIds?: string[]; contextIncluded?: Record<string, boolean> } {
+  if (ticks === undefined) return {};
+  if (!ticksFit(ticks)) {
+    console.warn("这一轮清单里勾没勾的形状不对，两格都不带（后端照不带时那一套）", ticks);
+    return {};
+  }
+  return { includedRuleIds: [...ticks.includedRuleIds], contextIncluded: { ...ticks.contextIncluded } };
+}
 
 export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null, auto: null };
 
@@ -135,7 +171,7 @@ export class NavelStarAgent extends HttpAgent {
 
   protected override requestInit(input: RunAgentInput): RequestInit {
     this.onRun?.(input.runId);
-    const { threadId, focus, nowTimeId, contextText, includeRecap, ruleScopes, once } = this.params;
+    const { threadId, focus, nowTimeId, contextText, includeRecap, ruleScopes, ticks, once } = this.params;
     const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
     const auto = once.auto ?? null;
     const approveHandoff = once.approveHandoff ?? null;
@@ -177,6 +213,12 @@ export class NavelStarAgent extends HttpAgent {
           canDecide: true,
           // 同下：没有就整格不带（后端按「键在不在」判，不带是每一条守则都带了全文）。
           ...(ruleScopes === undefined ? {} : { ruleScopes: [...ruleScopes] }),
+          /*
+            这一轮清单里勾没勾（EXP-BATCH4 单 16 · I2）：勾着的守则 id（一条都没勾是 `[]`，**不是不带**——不带后端当每一条都勾着）、守则以外每一条带没带。
+            后端照它定写入工具返回里附哪几条守则、正文模型那一份放哪几条、`read_context_list` 报的 `included`。交接单批准那一轮、自动模式替作者发的那几轮
+            走的都是这一处，一样带。形状对不上就两格都不带（`ticksFit`）。
+          */
+          ...ticksFields(ticks),
           ...(derivedFromItemId === null ? {} : { derivedFromItemId }),
           /*
             同上：没有就整格不带。后端那一侧同样按「键在不在」判。点了 AI 给的方向带 `chosenDirectionId`；「其他：我自己说」带
@@ -505,6 +547,108 @@ export async function requestAutoStep(
   const reply = parseAutoStepReply(payload);
   if (reply === null) return { kind: "failed", message: AUTO_STEP_UNKNOWN, detail: `回包认不出：${JSON.stringify(payload)}` };
   return { kind: "ok", reply };
+}
+
+/*
+  停下以后让后端收手、告诉前端它写完了什么（EXP-BATCH5 单 23 · R3，单子 order-fe-auto-stop；合同 `contracts/auto-stop.json`，前端这一侧对拍在
+  `autoStop.contract.test.ts`）。前端掐断请求，后端不会因为断开停下（uvicorn 那一层只记一下断开、接口照跑完），所以要另发一次明说。
+*/
+
+/** 等后端答 stop 最多几秒（合同 `stop.waitSeconds`）：这一次有一步正在后端跑的，stop 等它收完再回，等满了照已经写进书的回。 */
+export const AUTO_STOP_WAIT_SECONDS = 60;
+/** 等这一轮在后端收完最多几秒（合同 `settled.waitSeconds`）：等满了回 `settled: false`。 */
+export const RUN_SETTLE_WAIT_SECONDS = 30;
+/** 后端那一头等满以后、回包走到这里之前再多给几秒；再不回就当没回来（换网、连接挂死）。 */
+const ANSWER_MARGIN_MS = 15_000;
+
+/** 全自动模式里点停止：`POST /agent/threads/{threadId}/auto-step/stop`（合同 `stop.path`）。 */
+export function autoStopUrl(threadId: string): string {
+  return `${agentThreadUrl(threadId)}/auto-step/stop`;
+}
+
+/** stop 的体（合同 `stop.body`）：这一次全自动的 id，同 `auto-step` 体里那一个。 */
+export function autoStopBody(runId: string): { runId: string } {
+  return { runId };
+}
+
+/** 聊天停下以后等这一轮收完：`GET /agent/threads/{threadId}/runs/{runId}/settled`（合同 `settled.path`），`runId` 是这一轮发出去时带的 AG-UI runId。 */
+export function runSettledUrl(threadId: string, runId: string): string {
+  return `${agentThreadUrl(threadId)}/runs/${encodeURIComponent(runId)}/settled`;
+}
+
+const isIdList = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === "string");
+
+/** stop 回包（合同 `stop.response`：`stopped` 恒为 `true`、`adopted` 是停下生效之前已经写进书的条目 id）；认不出是 `null`。 */
+export function parseAutoStopReply(body: unknown): { adopted: string[] } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { stopped, adopted } = body as Record<string, unknown>;
+  return stopped === true && isIdList(adopted) ? { adopted: [...adopted] } : null;
+}
+
+/** settled 回包（合同 `settled.response`：`runId`、`settled`、`adopted` 是这一轮 AI 采纳成了的条目 id）；认不出是 `null`。 */
+export function parseRunSettled(body: unknown): { runId: string; settled: boolean; adopted: string[] } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { runId, settled, adopted } = body as Record<string, unknown>;
+  return typeof runId === "string" && typeof settled === "boolean" && isIdList(adopted) ? { runId, settled, adopted: [...adopted] } : null;
+}
+
+/** 那两条的结局：认出回包了；没回来（连不上、换网、不是 2xx、等过了头、回包认不出），`detail` 是为什么（只进日志）。 */
+export type StopAnswer<T> = { kind: "ok"; value: T } | { kind: "failed"; detail: string };
+
+async function askWithin<T>(
+  url: string,
+  init: RequestInit,
+  waitMs: number,
+  parse: (body: unknown) => T | null,
+  baseFetch: typeof fetch,
+): Promise<StopAnswer<T>> {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), waitMs);
+  try {
+    const response = await baseFetch(url, { ...init, signal: timeout.signal });
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok) return { kind: "failed", detail: `${response.status} ${JSON.stringify(payload)}` };
+    const value = parse(payload);
+    return value === null ? { kind: "failed", detail: `回包认不出：${JSON.stringify(payload)}` } : { kind: "ok", value };
+  } catch (error) {
+    return { kind: "failed", detail: timeout.signal.aborted ? `等了 ${waitMs} 毫秒没回来` : error instanceof Error ? error.message : String(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 全自动模式里作者点了停止（合同 `stop`）：后端记下这一次停了；这一次有一步正在后端跑的，写完手上那一条就收手，stop 等它收完才回。交回停下生效之前
+ * 已经写进书的那几条。`keepalive`：关页面那一下（这一格跟着卸掉，`CollabThread` 卸载时也发它）也送得到，后端照样收手。
+ */
+export function requestAutoStop(threadId: string, runId: string, baseFetch: typeof fetch = fetch): Promise<StopAnswer<{ adopted: string[] }>> {
+  return askWithin(
+    autoStopUrl(threadId),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(autoStopBody(runId)),
+      keepalive: true,
+    },
+    AUTO_STOP_WAIT_SECONDS * 1000 + ANSWER_MARGIN_MS,
+    parseAutoStopReply,
+    baseFetch,
+  );
+}
+
+/** 聊天里点了「停止回复」以后，等这一轮在后端收完（合同 `settled`）：连同作者停下时还在线程里写书的那一笔 `decide_proposals`。 */
+export function waitRunSettled(
+  threadId: string,
+  runId: string,
+  baseFetch: typeof fetch = fetch,
+): Promise<StopAnswer<{ runId: string; settled: boolean; adopted: string[] }>> {
+  return askWithin(
+    runSettledUrl(threadId, runId),
+    { method: "GET", headers: { Accept: "application/json" } },
+    RUN_SETTLE_WAIT_SECONDS * 1000 + ANSWER_MARGIN_MS,
+    parseRunSettled,
+    baseFetch,
+  );
 }
 
 export const AGENT_THREADS_URL = `${API_BASE}/agent/threads`;

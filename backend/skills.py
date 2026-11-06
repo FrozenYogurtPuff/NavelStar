@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal
 
-from .rule_scopes import rule_line
+from .rule_scopes import rule_is_ticked, rule_line
 from .settings import app_data_dir, disabled_skills, set_skill_disabled
 
 # 小写（作者 10-02：「应该是用小写文件夹名」）。``SKILL.md`` 那个文件名照通行写法大写，不跟着改。
@@ -131,13 +131,22 @@ def _join_blocks(blocks: list[str]) -> str:
     return text
 
 
-def writing_rules_body(rules: Sequence[Mapping[str, Any]] | None) -> str:
-    """启用的守则照发出去的样子（前端 `renderContextList` 的「写作守则」那一段，作者没勾掉、没加说明时）；一条都没有是空串。"""
+# `read_skill` 读「写作守则」时，作者这一轮在上下文里没勾的那一行在「id · 」后面加的这一句（单子 order-be-unticked-rules，CONTROL 11-06 定；
+# `contracts/context-ticks.json` 的 `readRules.readSkill.mark`）。
+UNTICKED_RULE_MARK = "（作者这一轮在上下文里没勾，这一轮不用照做）"
+
+
+def writing_rules_body(rules: Sequence[Mapping[str, Any]] | None, included_rule_ids: Collection[str] | None = None) -> str:
+    """启用的守则照发出去的样子（前端 `renderContextList` 的「写作守则」那一段，作者没勾掉、没加说明时）；一条都没有是空串。
+
+    `included_rule_ids`（作者这一轮勾着的，`forwardedProps.includedRuleIds`）：照旧列全部启用的，没勾的那一行标一句 `UNTICKED_RULE_MARK`；
+    `None`（前端没说）一行都不标，和加这一格之前一字不差。"""
     enabled = enabled_writing_rules(rules)
     if not enabled:
         return ""
     # 每一条的那一行同开场清单（`rule_scopes.rule_line`）：全部的照旧 `id · 正文`；有范围的前面标只对哪几类（这里列的是全部守则，都带全文）。
-    lines = [rule_line(rule, None) for rule in enabled]
+    lines = [rule_line(rule, None) if rule_is_ticked(rule, included_rule_ids)
+             else f"{rule['id']} · {UNTICKED_RULE_MARK}{rule_line(rule, None).split(' · ', 1)[1]}" for rule in enabled]
     return f"{WRITING_RULES_HEADING}\n{_join_blocks(lines)}"
 
 
@@ -488,7 +497,8 @@ def skills_prompt_section() -> str | None:
     """系统提示里「可用技能」那一段：启用的文件技能，每个一行「名字：说明」，外加那句规矩（`skills_rule`）。一个都没有时整段不出现。
 
     只列名字和说明，**不放正文**：文件技能是按需的，正文由 AI 自己用 ``read_skill`` 读。写作守则不在这里列（只扫文件技能）——
-    它是常驻的，每一轮已经整段带在上下文清单里（系统提示开头那段讲写作守则的那一句说的就是这个）。
+    它是常驻的，作者这一轮在上下文里勾着的那几条带在上下文清单里（系统提示开头那段讲写作守则的那一句说的就是这个；~~每一轮已经整段带在~~，
+    单子 order-be-unticked-rules）。
 
     段头 ~~「作者放进技能文件夹的做法说明」~~（派单 C6：现在大多数技能是内置的，不再都是作者放进技能文件夹的）。
     """
@@ -565,11 +575,13 @@ def _read_in_folder(skill: Skill, path: str) -> dict[str, Any]:
     return {"found": True, "name": skill.name, "body": _with_limit(content, cut)}
 
 
-def read_skill(writing_rules: Sequence[Mapping[str, Any]] | None, skill: str, path: str | None = None) -> dict[str, Any]:
+def read_skill(writing_rules: Sequence[Mapping[str, Any]] | None, skill: str, path: str | None = None,
+               included_rule_ids: Collection[str] | None = None) -> dict[str, Any]:
     """AI 工具 ``read_skill`` 的回包：``{found, name, body}`` 或 ``{found: false, message}``，不抛。
 
     不给 ``path``（或给空串）回 ``SKILL.md`` 正文（去掉开头那段）；给了回技能文件夹里那个文件的字。写作守则那一项回启用的
-    那几条照发出去的样子，和 ``read_writing_rules`` 是同一份。
+    那几条照发出去的样子，和 ``read_writing_rules`` 是同一份；作者这一轮在上下文里没勾的那一行标一句（``included_rule_ids``，
+    ``writing_rules_body``；单子 order-be-unticked-rules）。
     """
     skills = list_skills(writing_rules)
     found = _lookup(skills, skill)
@@ -582,7 +594,8 @@ def read_skill(writing_rules: Sequence[Mapping[str, Any]] | None, skill: str, pa
     if found.source == "managed":
         if path:
             return _refuse(f"「{found.name}」没有文件夹，不用 path。")
-        return {"found": True, "name": found.name, "body": found.body or "本书没有启用的写作守则。"}
+        body = found.body if included_rule_ids is None else writing_rules_body(writing_rules, included_rule_ids)
+        return {"found": True, "name": found.name, "body": body or "本书没有启用的写作守则。"}
     if path:
         return _read_in_folder(found, path)
     return {"found": True, "name": found.name, "body": _with_limit(found.body, False)}
