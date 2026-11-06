@@ -472,6 +472,46 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
         if current_volume: current_volume["chapters"].append(chapter)
     return {"volumes": volumes, "chapters": chapters, "rejected": rejected}
 
+def has_loose_chapters(conn: Any) -> bool:
+    """书里有没有「未分卷」的章（没有卷、或者卷已经不在了）。全书的次序里这一组永远排在最后（`storage._load_chapters`、前端
+    `buildNarrativeOrder`），导进来的章要是进了卷，就排到它们前面去了。"""
+    return conn.execute(
+        "SELECT 1 FROM chapter c LEFT JOIN volume v ON v.id = c.volume_id WHERE v.id IS NULL LIMIT 1"
+    ).fetchone() is not None
+
+
+def place_in_book(tree: Mapping[str, Any], *, loose_chapters: bool) -> dict[str, Any]:
+    """拆好的卷章照导进去以后的样子摆（T2，作者 11-06 定「甲甲甲」）：**导进来的章一定排在书里原有的所有章后面**，预览和导入用这同一个。
+
+    全书的次序是先按卷的先后、每卷里按章的先后，「未分卷」那一组永远排最后（不动）。所以：
+
+    - **书里已有「未分卷」的章、这一份稿子里有卷**：这一次**不建卷**，章全部不分卷、接在「未分卷」那几章后面；稿子里那几个卷标题记在
+      `skippedVolumes`（`{line, title}`），预览照它说一句。~~照旧建卷~~：新卷排在原有的「未分卷」前面，「把这 N 章接在现有的 M 章后面」成了假话。
+    - **稿子里第一卷之前还有章**（楔子……）：放进这一次导进来的**第一卷**，排在它最前面。~~存成不分卷~~：「未分卷」排最后，预览里第一个的
+      楔子导进去成了全书最后一章。
+    - 稿子里没有卷：照旧全部不分卷、接在最后，本来就对。
+
+    回一份新的（`volumes` / `chapters` / `rejected` / `skippedVolumes`），不改 `tree`（预览缓存里那一份是拆出来的原样）。"""
+    volumes = [dict(volume) for volume in tree["volumes"]]
+    chapters = [dict(chapter) for chapter in tree["chapters"]]
+    skipped: list[dict[str, Any]] = []
+    if volumes and loose_chapters:
+        skipped = [{"line": volume["line"], "title": volume["title"]} for volume in volumes]
+        volumes = []
+        for chapter in chapters:
+            chapter["volumeIndex"] = None
+    elif volumes:
+        for chapter in chapters:
+            if chapter.get("volumeIndex") is None:
+                chapter["volumeIndex"] = 0
+    for volume in volumes:
+        volume["chapters"] = []
+    for chapter in chapters:
+        if chapter.get("volumeIndex") is not None:
+            volumes[int(chapter["volumeIndex"])]["chapters"].append(chapter)
+    return {"volumes": volumes, "chapters": chapters, "rejected": tree["rejected"], "skippedVolumes": skipped}
+
+
 def import_manuscript(
     package: str | Path,
     text: str,
@@ -484,8 +524,10 @@ def import_manuscript(
         value = (int(time() * 1000) << 80) | int.from_bytes(token_bytes(10), "big")
         return "".join(alphabet[(value >> shift) & 31] for shift in range(125, -1, -5))
 
-    tree = split_manuscript(text, overrides, filename=filename or "未命名.txt")
+    split = split_manuscript(text, overrides, filename=filename or "未命名.txt")
     with _write_package(package) as conn:
+        # 摆法照写进去那一刻的书定（同预览那一份 `place_in_book`）：导进来的章一定排在原有的所有章后面（T2）。
+        tree = place_in_book(split, loose_chapters=has_loose_chapters(conn))
         volumes = conn.execute("SELECT id FROM volume ORDER BY position").fetchall()
         chapters = [tuple(row) for row in conn.execute("SELECT id, volume_id FROM chapter ORDER BY position").fetchall()]
         volume_ids: list[str] = []
@@ -511,6 +553,8 @@ def import_manuscript(
 __all__ = [
     "ManuscriptPreviewCache",
     "PreviewTextMissingError",
+    "has_loose_chapters",
     "import_manuscript",
+    "place_in_book",
     "split_manuscript",
 ]

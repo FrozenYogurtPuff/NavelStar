@@ -293,6 +293,7 @@ from .storage import (
     load_package_detail,
     load_work,
     load_writing_rules,
+    open_package,
     package_db_path,
     package_names,
     package_schema_version,
@@ -315,7 +316,9 @@ from .timeline import (
 from .txt_import import (
     ManuscriptPreviewCache,
     PreviewTextMissingError,
+    has_loose_chapters,
     import_manuscript,
+    place_in_book,
 )
 from .writing_rules import create_writing_rule, delete_writing_rule, update_writing_rule
 
@@ -1874,13 +1877,24 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return import_package(str(selected_package(package)), payload)
 
     @app.post("/import/manuscript/preview", response_model=None, responses={200: {"model": TxtPreviewResponse}})
-    def preview_manuscript(body: ManuscriptPreviewBody) -> dict[str, Any]:
-        text_hash, result = app.state.manuscript_preview_cache.preview(
+    def preview_manuscript(body: ManuscriptPreviewBody, package: str | None = None) -> dict[str, Any]:
+        """拆一份稿子给作者看，**照导进去以后的样子摆**（T2，`txt_import.place_in_book`，同导入那一份）：要看一眼书里现在有没有「未分卷」的章，
+        所以和导入一样认开着的那本书（`package` 不给就是它）；一本书都没开时当空书摆。只读，不写。"""
+        text_hash, split = app.state.manuscript_preview_cache.preview(
             text=body.text,
             text_hash=body.textHash,
             overrides=body.overrides,
             filename=body.filename,
         )
+        try:
+            selected: Path | None = selected_package(package)
+        except NoPackageSelectedError:
+            selected = None
+        loose = False
+        if selected is not None:
+            with open_package(selected) as conn:
+                loose = has_loose_chapters(conn)
+        result = place_in_book(split, loose_chapters=loose)
         # Keep chapter bodies in the in-process preview cache for import/reparse, but
         # do not send manuscript text back to the browser.  The preview only needs
         # metadata; rejected rows intentionally retain their existing shape.
