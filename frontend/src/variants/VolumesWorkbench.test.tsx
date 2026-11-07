@@ -471,6 +471,54 @@ describe("VolumesSurface · 章纲文档态", () => {
   });
 });
 
+/**
+ * EXP-BATCH4 单 20 · B6：卷纲页上章号和章树一把尺（`chapterHeading`，按卷的次序数）。~~`work.chapters.findIndex + 1`~~：新卷里第一章落在数组开头
+ * （`insertChapterAt`「一章都还没有的卷就落在数组开头」），调卷序不挪 `chapters`——两种都是会话里改的，到刷新前章卡抬头写第 9 章、按钮和全屏编辑写第 1 章。
+ * 三处一起问：章卡抬头（章树同一个 `chapterLabel`）、展开按钮、全屏编辑（抬头、编辑框、区域、退出钮）。
+ */
+describe("卷纲页的章号同章树（EXP-BATCH4 单 20 · B6）", () => {
+  function expectSameNumber(chapterId: string, number: number, title: string) {
+    const heading = document.querySelector<HTMLElement>(`[data-chapter-heading="${chapterId}"]`);
+    if (heading === null) throw new Error(`卷纲页上没有 ${chapterId} 那张章卡`);
+    expect(within(heading).getByText(`第${number}章 ${title}`)).toBeTruthy();
+    const expand = within(heading).getByRole("button", { name: `展开第${number}章全屏编辑` });
+    expect(expand.getAttribute("title")).toBe(`展开第${number}章全屏编辑`);
+    fireEvent.click(expand);
+    expect(screen.getByText(`第 ${number} 章 · 章纲`)).toBeTruthy();
+    expect(screen.getByRole("region", { name: `第${number}章章纲文档` })).toBeTruthy();
+    expect(documentEditor(number)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `退出第${number}章全屏编辑` }));
+  }
+
+  it("新增一卷、在里面加一章：卡头、展开按钮、全屏编辑都是第 9 章（~~按钮、全屏编辑说第 1 章~~）", async () => {
+    openOutlinePane();
+    let created = "";
+    await act(async () => {
+      session().addVolume({ id: "v3", position: 2, title: "卷三 · 新卷", outline: "" });
+    });
+    await act(async () => {
+      created = session().createChapter("新卷第一章", "v3");
+    });
+    // 落在数组开头（`insertChapterAt`），叙事次序上是第 9 章：两把尺在这一章上分得开。
+    expect(session().bookWork.chapters[0].id).toBe(created);
+    expectSameNumber(created, 9, "新卷第一章");
+    // 原来的第 1 章没被挤成两个「第 1 章」。
+    expect(screen.getAllByRole("button", { name: "展开第1章全屏编辑" })).toHaveLength(1);
+    expectSameNumber("c1", 1, "入司");
+  });
+
+  it("调卷序（卷二挪到卷一前面）：卷二第一章成了第 1 章，卷一第一章成了第 3 章（~~还是第 7 章、第 1 章~~）", async () => {
+    openOutlinePane();
+    await act(async () => {
+      session().reorderVolumes(["v2", "v1"]);
+    });
+    const c7 = work.chapters.find((one) => one.id === "c7");
+    if (c7 === undefined) throw new Error("样例书里没有 c7");
+    expectSameNumber("c7", 1, c7.title);
+    expectSameNumber("c1", 3, "入司");
+  });
+});
+
 describe("PlainTextManuscript · 通用化 props 的默认值", () => {
   it("未传覆盖项时仍叫章节正文，并保留原来的占位文案", () => {
     render(

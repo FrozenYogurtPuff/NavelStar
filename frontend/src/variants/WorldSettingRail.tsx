@@ -60,9 +60,13 @@ export function cardsUsing(work: Work, kind: CardKind, name: string): number {
   return cards.filter((card) => card.type === name).length;
 }
 
+/**
+ * 删概念卡前那一句确认（EXP-BATCH4 单 20 · B7）。~~「将同时失效 N 条关系。」~~：后端在同一个事务里把两端有它的关系卡**整张删掉**，连同它们的描述、
+ * 快照、字段值（`cards.py` `delete_card`）——不是「失效」。口径同提议卡上删概念卡那一句（`changeList.ts` `CASCADE_RELATIONS`：「连带删掉 N 张关系卡」）。
+ */
 export function confirmDeleteConcept(currentWork: Work, concept: Concept): boolean {
   const related = relationsOf(currentWork, concept.id);
-  const also = related.length > 0 ? `将同时失效 ${related.length} 条关系。` : "";
+  const also = related.length > 0 ? `连带删掉 ${related.length} 张关系卡（连同卡上写的内容）。` : "";
   return window.confirm(`删除「${concept.title}」？${also}`);
 }
 

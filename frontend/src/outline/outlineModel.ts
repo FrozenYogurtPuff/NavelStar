@@ -57,13 +57,63 @@ export function refusalText(reason: OutlineRefusal): string {
 
 const byPosition = (a: PlanNode, b: PlanNode) => a.position - b.position;
 
-export function findNode(draft: OutlineDraft, id: string): PlanNode | undefined {
-  return draft.nodes.find((node) => node.id === id);
+/**
+ * 一份 `nodes` 的索引（EXP-BATCH4 单 20 · B3）：按 id、按（线, 父）分好、每组按位置排好的兄弟，按父节点认的孩子（不分线，`subtreeIds` 用）。**每一份 `nodes`
+ * 只建一次**（按数组认，`WeakMap`）：大纲每一步都交回新的一份、旧的那一份不改（文件头那条规矩），所以同一份数组的索引不会过期。
+ *
+ * ~~`findNode` 线性扫、`siblingGroup` 每问一次就把全体过滤 + 排序一遍~~：`outlineRows` 每个节点问一次自己那一组和孩子那一组，`depthOf` 每一层问一次
+ * `findNode`——1.5k 个节点时一次渲染光模型就 100 ms 以上（exp `h/p4/outline-cost.out`），每打一个字都要来一遍。
+ */
+type OutlineIndex = {
+  byId: Map<string, PlanNode>;
+  groups: Map<string, PlanNode[]>;
+  byParent: Map<string, PlanNode[]>;
+};
+
+const indexes = new WeakMap<readonly PlanNode[], OutlineIndex>();
+
+const groupKey = (lineId: string, parentId: string | null) => `${lineId}\u0000${parentId ?? ""}`;
+
+function indexOf(draft: OutlineDraft): OutlineIndex {
+  const known = indexes.get(draft.nodes);
+  if (known !== undefined) return known;
+  const byId = new Map<string, PlanNode>();
+  const groups = new Map<string, PlanNode[]>();
+  const byParent = new Map<string, PlanNode[]>();
+  for (const node of draft.nodes) {
+    // 同一个 id 出现两次（不该有）时认头一个，同 `Array.find`。
+    if (!byId.has(node.id)) byId.set(node.id, node);
+    const key = groupKey(node.lineId, node.parentId);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [node]);
+    else group.push(node);
+    if (node.parentId !== null) {
+      const kids = byParent.get(node.parentId);
+      if (kids === undefined) byParent.set(node.parentId, [node]);
+      else kids.push(node);
+    }
+  }
+  // 每组按位置排（`sort` 稳定：位置一样的照数组里的先后，同原来那一句 `filter(...).sort(byPosition)`）。
+  for (const group of groups.values()) group.sort(byPosition);
+  const index = { byId, groups, byParent };
+  indexes.set(draft.nodes, index);
+  return index;
 }
 
-/** 同一组兄弟，按位置排好。`parentId` 为 `null` 就是这条线的最外层。 */
+const NO_NODES: readonly PlanNode[] = [];
+
+/** 那一组兄弟（索引里那一份，不许改）。 */
+function groupOf(draft: OutlineDraft, lineId: string, parentId: string | null): readonly PlanNode[] {
+  return indexOf(draft).groups.get(groupKey(lineId, parentId)) ?? NO_NODES;
+}
+
+export function findNode(draft: OutlineDraft, id: string): PlanNode | undefined {
+  return indexOf(draft).byId.get(id);
+}
+
+/** 同一组兄弟，按位置排好。`parentId` 为 `null` 就是这条线的最外层。交回一份新数组（调用方可以随便改）。 */
 export function siblingGroup(draft: OutlineDraft, lineId: string, parentId: string | null): PlanNode[] {
-  return draft.nodes.filter((node) => node.lineId === lineId && node.parentId === parentId).sort(byPosition);
+  return [...groupOf(draft, lineId, parentId)];
 }
 
 export function childrenIn(draft: OutlineDraft, node: PlanNode): PlanNode[] {
@@ -323,32 +373,60 @@ export function outlineRows(
   const kept = (node: PlanNode) => options.keep?.has(node.id) === true;
   const walk = (parentId: string | null, depth: number, prefix: string): OutlineRow[] => {
     const rows: OutlineRow[] = [];
-    siblingGroup(draft, lineId, parentId).forEach((node, index) => {
+    groupOf(draft, lineId, parentId).forEach((node, index) => {
       const number = prefix === "" ? String(index + 1) : `${prefix}.${index + 1}`;
-      const kids = childrenIn(draft, node);
-      const hasChildren = kids.length > 0;
+      const hasChildren = groupOf(draft, lineId, node.id).length > 0;
       if (searching) {
         const below = walk(node.id, depth + 1, number);
         const matched = matchesQuery(node, options.query) || kept(node);
         if (matched || below.length > 0) {
-          rows.push({ node, depth, number, hasChildren, collapsed: false, matched, children: below });
+          rows.push(shared({ node, depth, number, hasChildren, collapsed: false, matched, children: below }));
         }
         return;
       }
       const collapsed = hasChildren && options.collapsed.has(node.id);
-      rows.push({
-        node,
-        depth,
-        number,
-        hasChildren,
-        collapsed,
-        matched: true,
-        children: collapsed ? [] : walk(node.id, depth + 1, number),
-      });
+      rows.push(
+        shared({
+          node,
+          depth,
+          number,
+          hasChildren,
+          collapsed,
+          matched: true,
+          children: collapsed ? NO_ROWS : walk(node.id, depth + 1, number),
+        }),
+      );
     });
     return rows;
   };
   return walk(null, 0, "");
+}
+
+const NO_ROWS: OutlineRow[] = [];
+
+/**
+ * 上一次排出来、和这一次一模一样的那一行原样交回（EXP-BATCH4 单 20 · B3）：同一个节点（大纲每一步只换动过的那几个节点，别的节点对象原样）、同样的深度 /
+ * 编号 / 收没收 / 命不命中，孩子那几行也都是同一批对象——那就是同一行。界面那一行照它 `memo`（`OutlineWorkbench` 的 `OutlineRowView`）：打一个字只有那一行
+ * 和它的祖先换了新的一行对象，别的行不重画。~~每次都排一整棵新的~~：1.5k 行每打一个字全部重画。**行对象不许改**（排出来以后谁都不改它，一直如此）。
+ */
+const rowCache = new WeakMap<PlanNode, OutlineRow>();
+
+function shared(row: OutlineRow): OutlineRow {
+  const was = rowCache.get(row.node);
+  if (
+    was !== undefined &&
+    was.depth === row.depth &&
+    was.number === row.number &&
+    was.hasChildren === row.hasChildren &&
+    was.collapsed === row.collapsed &&
+    was.matched === row.matched &&
+    was.children.length === row.children.length &&
+    was.children.every((one, at) => one === row.children[at])
+  ) {
+    return was;
+  }
+  rowCache.set(row.node, row);
+  return row;
 }
 
 /** 把摆出来的树摊平成上下顺序（键盘 ↑↓、退格后光标落到上一个，都按这个顺序走）。 */
@@ -359,14 +437,14 @@ export function flattenRows(rows: readonly OutlineRow[]): OutlineRow[] {
 /** 这个节点连同它全部子孙的 id。 */
 export function subtreeIds(draft: OutlineDraft, id: string): Set<string> {
   const ids = new Set<string>([id]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const one of draft.nodes) {
-      if (one.parentId !== null && ids.has(one.parentId) && !ids.has(one.id)) {
-        ids.add(one.id);
-        grew = true;
-      }
+  const byParent = indexOf(draft).byParent;
+  // 按父节点认的孩子往下走（不分线，同原来那一圈 `parentId` 认法）；走过的不再走（数据里有环也停得下来）。
+  const queue = [id];
+  for (let at = 0; at < queue.length; at += 1) {
+    for (const kid of byParent.get(queue[at]) ?? NO_NODES) {
+      if (ids.has(kid.id)) continue;
+      ids.add(kid.id);
+      queue.push(kid.id);
     }
   }
   return ids;
@@ -585,6 +663,47 @@ export function unfoldOneLevel(draft: OutlineDraft, lineIds: readonly string[], 
   const nodes = new Set(fold.nodes);
   for (const id of parentsAtDepth(draft, lineIds, (depth) => depth === shallowest)) nodes.delete(id);
   return { nodes, lines: fold.lines };
+}
+
+/** 大纲画一次要的那一份：每条线摆出来的树、从上到下摊平的那一串（收起的线不算）、「收起一层」「展开一层」此刻能做成什么（`null` = 那两颗按不下去）。 */
+export type OutlineView = {
+  trees: Map<string, OutlineRow[]>;
+  flat: OutlineRow[];
+  foldOne: FoldState | null;
+  unfoldOne: FoldState | null;
+};
+
+/**
+ * 大纲每画一次算的那一份（EXP-BATCH4 单 20 · B3）：`OutlineWorkbench` 照 `present` + 折叠 + 搜索 `useMemo` 它，别的东西变了（选中、提示、拖动……）不重算。
+ * 打一个字 `present` 换了一份，这一份照样要重算——所以里面每一样都不许是 O(N²)：兄弟、孩子、找节点都走索引（`indexOf`），行对象能复用就复用（`shared`）。
+ * 单测量的就是这一个函数（`outlineCost.test.ts`，exp 那个 1,476 个节点的大纲，< 10 ms）。
+ */
+export function outlineView(
+  draft: OutlineDraft,
+  lineIds: readonly string[],
+  options: {
+    collapsed: ReadonlySet<string>;
+    query: string;
+    keep?: ReadonlySet<string>;
+    grouped: boolean;
+    fold: FoldState;
+    collapsedLines: ReadonlySet<string>;
+  },
+): OutlineView {
+  const searching = options.query.trim() !== "";
+  const trees = new Map(
+    lineIds.map((lineId) => [lineId, outlineRows(draft, lineId, { collapsed: options.collapsed, query: options.query, keep: options.keep })]),
+  );
+  // 屏幕上从上到下的顺序：↑↓ 走行、退格删完光标落到上一个，都按这个走。收起的线不算。
+  const flat = lineIds.flatMap((lineId) =>
+    options.grouped && options.collapsedLines.has(lineId) && !searching ? [] : flattenRows(trees.get(lineId) ?? []),
+  );
+  return {
+    trees,
+    flat,
+    foldOne: foldOneLevel(draft, lineIds, options.grouped, options.fold),
+    unfoldOne: unfoldOneLevel(draft, lineIds, options.grouped, options.fold),
+  };
 }
 
 /**

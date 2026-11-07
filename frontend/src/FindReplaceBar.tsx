@@ -82,8 +82,11 @@ export function FindReplaceBar({
   };
 
   /**
-   * 只替当前停着的那一处。替完停在原地那个序号上——它现在指的是下一处，作者按一下
-   * 「替换」就能接着替下去。
+   * 只替当前停着的那一处，替完停到**换上去的字后面**的第一处（EXP-BATCH4 单 20 · B5）：作者按一下「替换」就能接着替下去。
+   *
+   * ~~替完停在原地那个序号上——它现在指的是下一处~~：换上去的字里还找得到要找的字时（张三 → 张三丰；不区分大小写时 iphone → iPhone），原地那个序号
+   * 指的还是刚换上去的那一处——张三丰点三次成「张三丰丰丰」，iPhone 永远停在原处。从 `start + 换上去的字数` 往后找；后面一处都没有了（替的是最后一处），
+   * 照旧停在原地那个序号上（最后一处），同从前那样收尾。
    */
   const replaceCurrent = () => {
     if (index < 0) return;
@@ -96,7 +99,8 @@ export function FindReplaceBar({
     onTextChange(nextText, [edit]);
     const after = findMatchesInChapter(nextText, needle, caseSensitive);
     if (after.length === 0) return;
-    const stop = Math.min(index, after.length - 1);
+    const ahead = after.findIndex((one) => one.start >= edit.start + replacement.length);
+    const stop = ahead >= 0 ? ahead : Math.min(index, after.length - 1);
     setCursor(stop);
     onReveal(after[stop]);
   };

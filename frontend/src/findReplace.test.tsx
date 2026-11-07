@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FindReplaceBar } from "./FindReplaceBar";
@@ -288,6 +289,53 @@ describe("章内查找 · 这一条", () => {
     expect(onTextChange.mock.calls[0][1]).toEqual([
       { start: 7, end: 8, text: "雪" },
     ]);
+  });
+
+  /**
+   * EXP-BATCH4 单 20 · B5：换上去的字里还找得到要找的字时，替完停到换上去的字后面那一处（exp `h/p4/pure-probes.ts` 那两个例子）。~~停在原地那个序号上~~：
+   * 张三 → 张三丰点三次成「张三丰丰丰说完，张三走了。」；不区分大小写时 iphone → iPhone 永远停在第一处。正文照 `onTextChange` 接回来（同作者那一页）。
+   */
+  function liveBar(initial: string) {
+    const said: string[] = [];
+    function Host() {
+      const [text, setText] = useState(initial);
+      return (
+        <FindReplaceBar
+          text={text}
+          onTextChange={(next) => {
+            said.push(next);
+            setText(next);
+          }}
+          onReveal={() => {}}
+          onClose={() => {}}
+        />
+      );
+    }
+    render(<Host />);
+    return said;
+  }
+
+  it("张三 → 张三丰逐个替换两次：「张三丰说完，张三丰走了。」（~~「张三丰丰说完，张三走了。」~~），第一次替完停在第 2 处", () => {
+    const said = liveBar("张三说完，张三走了。");
+    typeInto(findField(), "张三");
+    typeInto(replaceField(), "张三丰");
+    fireEvent.click(button("替换"));
+    expect(said.at(-1)).toBe("张三丰说完，张三走了。");
+    expect(screen.getByText("第 2 / 共 2 处")).toBeTruthy();
+    fireEvent.click(button("替换"));
+    expect(said).toEqual(["张三丰说完，张三走了。", "张三丰说完，张三丰走了。"]);
+  });
+
+  it("不区分大小写 iphone → iPhone：替完走到下一处；最后一处替完照旧停在最后一处（同从前那样收尾）", () => {
+    const said = liveBar("iphone 和 iphone。");
+    typeInto(findField(), "iphone");
+    typeInto(replaceField(), "iPhone");
+    fireEvent.click(button("替换"));
+    expect(said.at(-1)).toBe("iPhone 和 iphone。");
+    expect(screen.getByText("第 2 / 共 2 处")).toBeTruthy();
+    fireEvent.click(button("替换"));
+    expect(said.at(-1)).toBe("iPhone 和 iPhone。");
+    expect(screen.getByText("第 2 / 共 2 处")).toBeTruthy();
   });
 
   /**

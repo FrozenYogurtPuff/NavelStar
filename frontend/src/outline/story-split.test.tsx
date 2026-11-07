@@ -6,16 +6,23 @@ import { SessionProvider } from "../session";
 import { STORY_LINE_DETAILS_MIN_WIDTH, STORY_LINE_DETAILS_WIDTH, STORY_LINE_OUTLINE_MIN_WIDTH, STORY_LINE_SIDE_BY_SIDE_WIDTH } from "../variants/paneFit";
 import { recordScrolls, restoreScrollProbe } from "../variants/scrollProbe";
 import { VariantA } from "../variants/VariantA";
-import * as model from "./outlineModel";
 import { STORY_SPLIT_MIN_BOTTOM, STORY_SPLIT_MIN_TOP } from "./StorySplit";
 
 /*
-  大纲那一层每画一次就按线算一遍行（`OutlineWorkbench` 里的 `treeOf` → `model.outlineRows`）。包一层探针（真实现照跑），数它被调了几次 =
-  大纲那一层画了几次。
+  大纲那一层（`OutlineWorkbench`）每画一次数一下：包一层探针（真组件照跑），数它被画了几次。
+  ~~数 `model.outlineRows` 被调了几次~~（「每画一次就按线算一遍行」）：EXP-BATCH4 单 20 · B3 起大纲那一份按 `present` + 折叠 memo
+  （`model.outlineView`，模块里头直接调 `outlineRows`、不经过这个导出），那一层重画了也不一定再算——数它就数不到「订阅了宽度、跟着重画」那一刀。
 */
-vi.mock("./outlineModel", async (importOriginal) => {
-  const real = await importOriginal<typeof import("./outlineModel")>();
-  return { ...real, outlineRows: vi.fn(real.outlineRows) };
+const outlineRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./OutlineWorkbench", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./OutlineWorkbench")>();
+  return {
+    ...real,
+    OutlineWorkbench: (props: Parameters<typeof real.OutlineWorkbench>[0]) => {
+      outlineRenders.count += 1;
+      return real.OutlineWorkbench(props);
+    },
+  };
 });
 
 /**
@@ -66,7 +73,7 @@ function drag(line: HTMLElement, axis: "x" | "y", steps: number[]) {
   fireEvent.pointerUp(line, { [key]: 500 + steps[steps.length - 1], pointerId: 1 });
 }
 
-const rowsCalls = () => vi.mocked(model.outlineRows).mock.calls.length;
+const rowsCalls = () => outlineRenders.count;
 
 describe("拖线时大纲那一层不重画", () => {
   it("左右排拖竖线：每一帧分隔那一层跟着变（CSS 变量里是新宽），大纲那一层一次都不画", () => {

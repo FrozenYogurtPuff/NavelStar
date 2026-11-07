@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ParagraphDiff } from "../diffMarks";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
-import { chapterLabel } from "../model";
+import { chapterHeading, chapterLabel } from "../model";
 import type { Chapter, Volume, Work } from "../types";
 import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
@@ -673,8 +673,11 @@ export function VolumesSurface({
     documentPane = <div className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
   } else if (openDocument?.scope === "chapter") {
     const chapter = openDocument.chapter;
-    const chapterNumber =
-      work.chapters.findIndex((one) => one.id === chapter.id) + 1;
+    /*
+      章号同章树、正文抬头一把尺（`chapterHeading`：按卷的次序数下来，EXP-BATCH4 单 20 · B6）。~~`work.chapters.findIndex + 1`~~：那是章在
+      列表里存的次序——新建一卷再在里面加一章、或者挪了卷，这里会写「第 1 章」而章树上是第 7 章。
+    */
+    const chapterNumber = chapterHeading(work, chapter.id).number;
     const outlineCount = manuscriptCharacterCount(
       chapter.outline,
       0,
@@ -1152,8 +1155,8 @@ export function VolumesSurface({
                           outlineDocumentKey("chapter", chapter.id),
                         )}
                         type="button"
-                        aria-label={`展开第${work.chapters.findIndex((one) => one.id === chapter.id) + 1}章全屏编辑`}
-                        title={`展开第${work.chapters.findIndex((one) => one.id === chapter.id) + 1}章全屏编辑`}
+                        aria-label={`展开第${chapterHeading(work, chapter.id).number}章全屏编辑`}
+                        title={`展开第${chapterHeading(work, chapter.id).number}章全屏编辑`}
                         onClick={() =>
                           documentMode.openDocument(
                             outlineDocumentKey("chapter", chapter.id),

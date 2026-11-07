@@ -1,6 +1,7 @@
 import {
   createContext,
   Fragment,
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -444,7 +445,11 @@ function LiveRefsTag({ change, className }: { change: { before: string; after: s
   );
 }
 
-function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; cascade?: boolean }) {
+/**
+ * 大纲的一行（连同它摊开着的孩子）。照行对象 `memo`（EXP-BATCH4 单 20 · B3）：`model.outlineRows` 对没变的节点交回同一个行对象（`shared`），`RowCtx` 只照画到行上的
+ * 那几样换——打一个字只有那一行和它的祖先重画。~~1.5k 行每打一个字全部重画~~（exp 真浏览器量过：每个字 0.4–0.5 秒）。
+ */
+const OutlineRowView = memo(function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; cascade?: boolean }) {
   const ctx = useRowCtx();
   const recalled = useLiveRecalled();
   const { node, depth, number, hasChildren, collapsed, matched, children } = row;
@@ -713,7 +718,7 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
       ))}
     </div>
   );
-}
+});
 
 /** 工具栏上那几颗自己画的图标：缩进、提级（字符里的 ⇥ ⇤ 在不同字体里粗细差得远）。 */
 function IndentIcon({ outward = false }: { outward?: boolean }) {
@@ -1014,17 +1019,24 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     兄弟），一次渲染里同一组只算一遍。没在 live 时 `liveShadowOf` 交回空的那一份，什么都不画。
   */
   const layers = session.liveLayers;
-  const nameOf = (id: string): string | undefined => model.findNode(present, id)?.title;
-  const shadows = new Map<string, LiveShadow>();
-  const shadowOf = (lineId: string, parentId: string | null): LiveShadow => {
-    const key = `${lineId}/${parentId ?? ""}`;
-    let found = shadows.get(key);
-    if (found === undefined) {
-      found = liveShadowOf(layers, { in: "planNodes", lineId, parentId }, nameOf);
-      shadows.set(key, found);
-    }
-    return found;
-  };
+  /*
+    没在 live 时这一份不随大纲变（影子是空的、不认名字）：打字换了 `present`，`shadowOf` 照旧是同一个，大纲每一行读的那一份（`rowCtx`）也就不跟着换
+    （EXP-BATCH4 单 20 · B3）。在 live 时照这一份大纲认名字。~~每次渲染一个新的~~。
+  */
+  const liveDraft = layers.length === 0 ? null : present;
+  const shadowOf = useMemo(() => {
+    const shadows = new Map<string, LiveShadow>();
+    const nameOf = (id: string): string | undefined => (liveDraft === null ? undefined : model.findNode(liveDraft, id)?.title);
+    return (lineId: string, parentId: string | null): LiveShadow => {
+      const key = `${lineId}/${parentId ?? ""}`;
+      let found = shadows.get(key);
+      if (found === undefined) {
+        found = liveShadowOf(layers, { in: "planNodes", lineId, parentId }, nameOf);
+        shadows.set(key, found);
+      }
+      return found;
+    };
+  }, [layers, liveDraft]);
   /*
     镜头（`cameraOf`）叠在作者的折叠上：live 正看着的那一条要看得见的那几层临时当成摊开、它那条线临时摊开，只看一条线而它在另一条线上
     就临时看它那条线。**作者那一份（`fold`、`lineFilter`）一格不改**——live 一收，屏幕回到作者自己折的样子。
@@ -1119,18 +1131,25 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const shownLines = viewLines === null ? lines : lines.filter((line) => viewLines.includes(line.id));
   /** 按线分组摆（每条线一个可折叠的顶层分组）：看全部、或者镜头临时摆着两条线的时候。只看一条线时那一条不分组。 */
   const grouped = viewLines === null || viewLines.length > 1;
-  const treeOf = (lineId: string) => model.outlineRows(present, lineId, { collapsed, query, keep: pinned });
-  const trees = new Map(shownLines.map((line) => [line.id, treeOf(line.id)]));
-  /** 屏幕上从上到下的顺序：↑↓ 走行、退格删完光标落到上一个，都按这个走。收起的线不算。 */
-  const flat = shownLines.flatMap((line) =>
-    grouped && collapsedLines.has(line.id) && !searching ? [] : model.flattenRows(trees.get(line.id) ?? []),
+  const shownKey = shownLines.map((line) => line.id).join("\u0000");
+  const shownLineIds = useMemo(() => (shownKey === "" ? [] : shownKey.split("\u0000")), [shownKey]);
+  /*
+    每条线摆出来的树、摊平的那一串（↑↓ 走行、退格删完光标落到上一个都按它走）、「收起一层」「展开一层」能做成什么，一次算好（`model.outlineView`，EXP-BATCH4
+    单 20 · B3）。~~每次渲染都把 `outlineRows`、`foldOneLevel`、`unfoldOneLevel` 全算一遍~~（只为了四颗折叠按钮按不按得下去）：1.5k 个节点每打一个字
+    光模型就 100 ms 以上。照 `present` + 折叠 + 搜索记住，别的东西变了（选中、提示、拖动……）不重算；打字换了 `present` 照样重算，靠的是模型里那几样
+    不再是 O(N²)。
+  */
+  const view = useMemo(
+    () => model.outlineView(present, shownLineIds, { collapsed, query, keep: pinned, grouped, fold, collapsedLines }),
+    [present, shownLineIds, collapsed, query, pinned, grouped, fold, collapsedLines],
   );
+  const trees = view.trees;
+  const flat = view.flat;
   const hits = searching
     ? present.nodes.filter((node) => shownLines.some((line) => line.id === node.lineId) && model.matchesQuery(node, query)).length
     : 0;
-  const shownLineIds = shownLines.map((line) => line.id);
-  const foldOne = model.foldOneLevel(present, shownLineIds, grouped, fold);
-  const unfoldOne = model.unfoldOneLevel(present, shownLineIds, grouped, fold);
+  const foldOne = view.foldOne;
+  const unfoldOne = view.unfoldOne;
   const foldControls: FoldControls = {
     foldAll: foldOne === null ? null : () => setFold(model.foldAll(present, shownLineIds, grouped, fold)),
     foldOne: foldOne === null ? null : () => setFold(foldOne),
@@ -1520,27 +1539,28 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     }
   };
 
-  const rowCtx: RowContext = {
-    work,
-    lineColor: (lineId) => present.lines.find((line) => line.id === lineId)?.color ?? "#9a8f84",
-    show,
-    searching,
-    selectedId,
-    editingSummaryId,
+  /*
+    大纲每一行读的那一份（`RowCtx`）。**只照画到行上的那几样换**（EXP-BATCH4 单 20 · B3）：选中、开着摘要的那一行、拖着的那一行、正文光标那一行、只读、
+    显示哪几格、搜没搜、线的颜色和模板、时间点 / 章节 / 卷（时间、对应正文那两枚小签照它们说）、live 那几层。~~每次渲染一个新的~~：它一换，每一行
+    （`OutlineRowView`，照行对象 `memo`）都跟着重画——1.5k 行每打一个字全部重画。按键那几只手照最新那一份调（`rowActs`）；`work` 是读的那一刻最新的
+    那一份（getter）：一行重画了就照最新的书说，没重画的那几行它们的小签只看它们自己那棵子树（子树一动行对象就换，`model.outlineRows` 的 `shared`）
+    和上面那几样。
+  */
+  const rowActs = {
     register,
     select,
-    toggle: (id) =>
+    toggle: (id: string) =>
       setFold((current) => {
         const nodes = new Set(current.nodes);
         if (nodes.has(id)) nodes.delete(id);
         else nodes.add(id);
         return { ...current, nodes };
       }),
-    onTitleChange: (id, value) => changeFields(id, { title: value }, `title:${id}`, { id, field: "title", caret: "end" }),
-    onSummaryChange: (id, value) => changeFields(id, { body: value }, `body:${id}`, { id, field: "body", caret: "end" }),
+    onTitleChange: (id: string, value: string) => changeFields(id, { title: value }, `title:${id}`, { id, field: "title", caret: "end" }),
+    onSummaryChange: (id: string, value: string) => changeFields(id, { body: value }, `body:${id}`, { id, field: "body", caret: "end" }),
     onTitleKey,
     onSummaryKey,
-    openSummary: (id) => {
+    openSummary: (id: string) => {
       select(id);
       if (blocked()) return;
       requestFocus({ id, field: "body", caret: "end" });
@@ -1548,19 +1568,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     endTyping: () => {
       if (undoRef.current.typing !== null) setUndo(endTyping(undoRef.current));
     },
-    dragId: drag?.id ?? null,
-    caretNodeId,
-    locked,
-    shadowOf,
-    valueMark: (id) => liveValueMarkOf(layers, id),
-    refsChange: (node) => (layers.length === 0 ? null : liveRefsChange(work, node, layers)),
-    lineFields: (lineId) => present.lines.find((line) => line.id === lineId)?.fields ?? [],
-    // live 里「改字段值」那一条的旧 / 新（C2 B 步，`plan.node.fields` 的 `values`）：小标签画旧的划掉、新的绿（`liveNodeFieldsChange`）。
-    fieldsChange: (node) => (layers.length === 0 ? null : liveNodeFieldsChange(layers, node.id)),
-    moveOf: (id) => (layers.length === 0 ? null : liveMoveOf(layers, id)),
-    descendantsOf: (id) => model.subtreeIds(present, id).size - 1,
-    startDrag: (row, event) => startDrag(row, event),
-    closeSummary: (id) => {
+    startDrag: (row: model.OutlineRow, event: ReactPointerEvent<HTMLElement>) => startDrag(row, event),
+    closeSummary: (id: string) => {
       // 结构变了这一行会重挂，旧的那个框失焦——那不是作者要退出；新挂上的那个框接着拿焦点，就别收。
       window.setTimeout(() => {
         const current = fields.current.get(id)?.body;
@@ -1569,6 +1578,52 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       }, 0);
     },
   };
+  const rowActsRef = useRef(rowActs);
+  rowActsRef.current = rowActs;
+  const latestWork = useRef(work);
+  latestWork.current = work;
+  const latestPresent = useRef(present);
+  latestPresent.current = present;
+  const dragId = drag?.id ?? null;
+  const lineList = present.lines;
+  const liveWork = layers.length === 0 ? null : work;
+  const rowCtx = useMemo<RowContext>(() => {
+    const acts = () => rowActsRef.current;
+    return {
+      get work() {
+        return latestWork.current;
+      },
+      lineColor: (lineId) => lineList.find((line) => line.id === lineId)?.color ?? "#9a8f84",
+      show,
+      searching,
+      selectedId,
+      editingSummaryId,
+      register: (id, field, element) => acts().register(id, field, element),
+      select: (id) => acts().select(id),
+      toggle: (id) => acts().toggle(id),
+      onTitleChange: (id, value) => acts().onTitleChange(id, value),
+      onSummaryChange: (id, value) => acts().onSummaryChange(id, value),
+      onTitleKey: (row, event) => acts().onTitleKey(row, event),
+      onSummaryKey: (row, event) => acts().onSummaryKey(row, event),
+      openSummary: (id) => acts().openSummary(id),
+      endTyping: () => acts().endTyping(),
+      dragId,
+      caretNodeId,
+      locked,
+      shadowOf,
+      valueMark: (id) => liveValueMarkOf(layers, id),
+      refsChange: (node) => (liveWork === null ? null : liveRefsChange(liveWork, node, layers)),
+      lineFields: (lineId) => lineList.find((line) => line.id === lineId)?.fields ?? [],
+      // live 里「改字段值」那一条的旧 / 新（C2 B 步，`plan.node.fields` 的 `values`）：小标签画旧的划掉、新的绿（`liveNodeFieldsChange`）。
+      fieldsChange: (node) => (layers.length === 0 ? null : liveNodeFieldsChange(layers, node.id)),
+      moveOf: (id) => (layers.length === 0 ? null : liveMoveOf(layers, id)),
+      descendantsOf: (id) => model.subtreeIds(latestPresent.current, id).size - 1,
+      startDrag: (row, event) => acts().startDrag(row, event),
+      closeSummary: (id) => acts().closeSummary(id),
+    };
+    // 时间点、章、卷：时间那一枚、对应正文那一枚小签照它们说（`timeTag` / `refsTag` 读 `work`），它们换了每一行都要重画。
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 读 `work` 走 getter，这三样只是「要重画」的记号
+  }, [show, searching, selectedId, editingSummaryId, dragId, caretNodeId, locked, shadowOf, layers, liveWork, lineList, work.timeNodes, work.chapters, work.volumes]);
 
   const edit: DetailsEdit = {
     updateNode: (nodeId, patch) =>

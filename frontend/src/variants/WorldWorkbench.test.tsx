@@ -387,9 +387,18 @@ describe("world page: deleting from the list", () => {
     removeFromList("沈砚");
 
     // 与卡内那个删除同一个口径——两处说的是同一件事，不该只有一处说得出代价。
-    expect(confirm.mock.calls[0][0]).toContain("2 条关系");
+    // EXP-BATCH4 单 20 · B7：照实说关系卡是整张删掉（同提议卡上「连带删掉 N 张关系卡」）。~~「将同时失效 2 条关系。」~~：后端连描述、快照、字段值一起删。
+    expect(confirm.mock.calls[0][0]).toBe("删除「沈砚」？连带删掉 2 张关系卡（连同卡上写的内容）。");
     // 没点确认,列表原封不动。
     expect(listed("沈砚")).toBe(true);
+    confirm.mockRestore();
+  });
+
+  it("没有关系卡的概念卡：确认框只问删不删，不提关系卡", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    openWorld();
+    removeFromList("北衙");
+    expect(confirm.mock.calls[0][0]).toBe("删除「北衙」？");
     confirm.mockRestore();
   });
 
@@ -430,8 +439,9 @@ describe("world page: deleting from the list", () => {
     // ~~先切到「关系」那一格~~：作者 10-06 起概念和关系合在「卡片」那一列里。
     removeFromList("沈砚 →隶属→ 巡夜司");
 
-    // 一条关系走了就是走了,没有别的东西跟着它一起失效。
-    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
+    // 一条关系走了就是走了,没有别的东西跟着它一起删。~~`not.toContain("条关系")`~~：B7 起概念那一句说「张关系卡」，旧词问不到了。
+    expect(confirm.mock.calls[0][0]).not.toContain("关系卡");
+    expect(confirm.mock.calls[0][0]).not.toContain("连带");
     expect(listed("沈砚 →隶属→ 巡夜司")).toBe(false);
     confirm.mockRestore();
   });
@@ -443,10 +453,10 @@ describe("world page: deleting from the list", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "仅显示此刻" }));
     // 这一列把概念与关系混在一起列出,两种都要能删,口径各按各的。
     removeFromList("沈砚 →怀疑→ 程录事");
-    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
+    expect(confirm.mock.calls[0][0]).not.toContain("关系卡");
 
     removeFromList("巡夜司");
-    expect(confirm.mock.calls[1][0]).toContain("1 条关系");
+    expect(confirm.mock.calls[1][0]).toBe("删除「巡夜司」？连带删掉 1 张关系卡（连同卡上写的内容）。");
     expect(listed("巡夜司")).toBe(false);
     confirm.mockRestore();
   });
