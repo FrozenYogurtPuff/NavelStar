@@ -1229,10 +1229,12 @@ export interface paths {
         put?: never;
         /**
          * Post Tombstone Restore
-         * @description 通用的墓碑复原口子（CONTROL 10-06）：作者自己删节点（`DELETE /plan-nodes/{id}?tombstone=1`）之后的 ⌘Z。
+         * @description 通用的墓碑复原口子（CONTROL 10-06）：作者自己删了之后的 ⌘Z——大纲上删节点（`DELETE /plan-nodes/{id}?tombstone=1`）、
+         *     设定页删概念卡（`DELETE /concepts/{id}?tombstone=1`，连带删掉的关系卡一起回来）。
          *
-         *     墓碑不存在 404；种类不是 `planNodeRemove`、已经复原过、状态对不上都是 409，`detail` 是人话。为什么先只开放这一种写在
-         *     `tombstone.GENERIC_RESTORE_KINDS` 头上。
+         *     墓碑不存在 404；409 的 `error` 分得开、`detail` 都是人话：种类不是这两种 `unsupported_kind`；已经复原过 `already_restored`；
+         *     采纳 AI 提议时删的（有提议的采纳记录指着这一份，撤回在那张提议卡上）`adopted_proposal`；状态对不上 `already_modified`。
+         *     收哪几种、为什么写在 `tombstone.GENERIC_RESTORE_KINDS` 头上。
          */
         post: operations["post_tombstone_restore_tombstones__tombstone_id__restore_post"];
         delete?: never;
