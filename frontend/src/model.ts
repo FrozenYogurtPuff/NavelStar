@@ -1614,11 +1614,25 @@ export function volumeBuckets(work: Work): VolumeBucket[] {
  * `number` 是空串的那一支**契约不变**：这一章不在这个 `work` 里，编不出号。
  * `VariantAWrite.tsx` 那边靠它决定「号是空串就整行不画」。
  */
+/**
+ * 按 id 找章，每一份 `chapters` 建一次表（EXP-BATCH2 单 5 · M4）：~~`work.chapters.find`~~——章树每一行、协作栏每一处章名都问一次，310 章的书上
+ * 画一次章树就是 310 × 310 次比较。同一个 id 出现两次（不该有）时认头一个，同 `find`。键是那个数组本身：换一份章（新建、改名、挪）就是新的一份。
+ */
+const chapterIndexes = new WeakMap<readonly Chapter[], Map<string, Chapter>>();
+function chapterIndexOf(chapters: readonly Chapter[]): Map<string, Chapter> {
+  const known = chapterIndexes.get(chapters);
+  if (known !== undefined) return known;
+  const byId = new Map<string, Chapter>();
+  for (const chapter of chapters) if (!byId.has(chapter.id)) byId.set(chapter.id, chapter);
+  chapterIndexes.set(chapters, byId);
+  return byId;
+}
+
 export function chapterHeading(
   work: Work,
   id: string,
 ): { number: string; name: string } {
-  const chapter = work.chapters.find((item) => item.id === id);
+  const chapter = chapterIndexOf(work.chapters).get(id);
   if (chapter === undefined) return { number: "", name: "已失效的章" };
   const ordinal = narrativeOrder(work).chapterOrder.get(id);
   return {

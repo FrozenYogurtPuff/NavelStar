@@ -27,7 +27,7 @@ import { emptyValue } from "../fieldTemplates";
 import { useFieldSizingFallback } from "../fieldSizingFallback";
 import { LAYER } from "../layers";
 import { landOn } from "../landing";
-import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
+import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveLayer, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph, Kicker } from "../ui";
 import { LockButton, LockToggle } from "../variants/LockToggle";
 import { lockKey } from "../locks";
@@ -35,7 +35,8 @@ import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockView } from "../lockView";
 import { collabDockCover } from "../variants/collabDockCover";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
-import { liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview, useLiveRecalled } from "../variants/liveShadowUi";
+import { liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreviewOf, useLiveRecalled, type LivePreviewSide } from "../variants/liveShadowUi";
+import { useShownDiffView } from "../variants/DiffViewPicker";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
 import { cameraOf, liveMoveOf, liveNodeAddOf, liveNodeFieldsChange, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
 import { CUSTOM_TEMPLATE, templateFieldsWords, templateTitle } from "../changeList";
@@ -168,6 +169,12 @@ type RowContext = {
    * ~~每一行一颗 `LockToggle`~~——它订阅整个会话，1,500 颗跟着作者每打一个字、每一次「保存中 / 已保存」全画一遍（真浏览器采样里打字卡那几拍的大头）。
    * 锁、点了还没落定的那几把、这一句换了，`rowCtx` 跟着换、行全画。
    */
+  /**
+   * 摘要预览那一格画 diff 用的（`LiveValuePreviewOf`）：live 那几层、改得碎的句子留哪一版。**由大纲那一层读一次递下来**（EXP-BATCH2 单 5 · M4，
+   * 接单 20 B3）：~~每一行一格 `LiveValuePreview`~~——它订阅整个会话，1,500 格跟着作者每打一个字全画一遍。
+   */
+  layers: readonly LiveLayer[];
+  previewSide: LivePreviewSide;
   lockView: (target: LockTarget) => LockView;
   lockBlocked: string | null;
   toggleLock: (target: LockTarget) => void;
@@ -703,9 +710,9 @@ const OutlineRowView = memo(function OutlineRowView({ row, cascade = false }: { 
               className={`mb-0.5 line-clamp-1 cursor-text text-[13px] leading-5 text-[#9b8f84] ${fade}`}
             >
               {/* 改摘要（`plan.node.body`）：这一行摘要预览画那一整段的 diff，从改动那一行起，行数照旧一行（同原来节点树那一行）。 */}
-              <LiveValuePreview subject={node.id} oneLine>
+              <LiveValuePreviewOf layers={ctx.layers} side={ctx.previewSide} subject={node.id} oneLine>
                 {node.body}
-              </LiveValuePreview>
+              </LiveValuePreviewOf>
             </p>
           ) : selected && ctx.show.summary && !ctx.locked ? (
             <button
@@ -1029,6 +1036,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const liveLock = useLiveLock();
   const lockBlocked = recalled ? liveLock.step("改锁定") : null;
   const lockPending = session.lockPending;
+  // 摘要预览那一格留哪一版（`RowContext.previewSide`），同 `LiveValuePreview`。
+  const previewSide: LivePreviewSide = useShownDiffView() === "old" ? "before" : "after";
 
   /*
     撤回那一叠（`undo.ts`）。最新的一份先写进 ref 再交给 React：一次按键里可能连着记两步（打完字马上回车），读渲染那一拍的会读到旧的。
@@ -1634,6 +1643,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         return latestWork.current;
       },
       recalled,
+      layers,
+      previewSide,
       lockView: (target) => lockViewOf(lockStateOf(latestWork.current), target, { pending: lockPending[lockKey(target)] }),
       lockBlocked,
       toggleLock: (target) => acts().toggleLock(target),
@@ -1667,7 +1678,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     };
     // 时间点、章、卷：时间那一枚、对应正文那一枚小签照它们说（`timeTag` / `refsTag` 读 `work`），它们换了每一行都要重画。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 读 `work` 走 getter，这三样只是「要重画」的记号
-  }, [recalled, lockBlocked, lockPending, work.locks, show, searching, selectedId, editingSummaryId, dragId, caretNodeId, locked, shadowOf, layers, liveWork, lineList, work.timeNodes, work.chapters, work.volumes]);
+  }, [recalled, previewSide, lockBlocked, lockPending, work.locks, show, searching, selectedId, editingSummaryId, dragId, caretNodeId, locked, shadowOf, layers, liveWork, lineList, work.timeNodes, work.chapters, work.volumes]);
 
   const edit: DetailsEdit = {
     updateNode: (nodeId, patch) =>

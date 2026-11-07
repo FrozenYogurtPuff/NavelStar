@@ -54,6 +54,26 @@ vi.mock("../variants/LockToggle", async (importOriginal) => {
   };
 });
 
+/*
+  摘要预览那一格（`LiveValuePreview` / `LiveValuePreviewOf`）给哪几个节点画了：大纲每一行的那一格由大纲那一层递 live 那几层（`RowContext.layers`），
+  只跟着那一行重画；~~每一行一格订阅会话的 `LiveValuePreview`~~——作者每打一个字 1,500 格全画（EXP-BATCH2 单 5，接单 20 B3）。两样都记。
+*/
+const previews = vi.hoisted(() => ({ subjects: [] as string[] }));
+vi.mock("../variants/liveShadowUi", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../variants/liveShadowUi")>();
+  return {
+    ...real,
+    LiveValuePreview: (props: Parameters<typeof real.LiveValuePreview>[0]) => {
+      previews.subjects.push(props.subject);
+      return real.LiveValuePreview(props);
+    },
+    LiveValuePreviewOf: (props: Parameters<typeof real.LiveValuePreviewOf>[0]) => {
+      previews.subjects.push(props.subject);
+      return real.LiveValuePreviewOf(props);
+    },
+  };
+});
+
 /**
  * 故事线大纲每打一个字**只重画那一行和它的上级**（EXP-BATCH4 单 20 · B3）。行是 `memo` 的、行对象按节点共享（`outlineModel.outlineView`），
  * 但行里只要还订阅着会话（~~`useLiveRecalled()`~~），作者每打一个字会话换一份，所有行照样全重画——真浏览器里 1,500 行打 5 个字，行那一层 2 秒。
@@ -83,12 +103,17 @@ describe("故事线大纲打一个字只重画那一行和它的上级（EXP-BAT
     drawn.titles.length = 0;
     glyphs.lock = 0;
     toggles.planNode = 0;
+    // 摘要预览那一格：先确认这几行平时是画着的（不然下面那一句「没有别的」问不出东西）。
+    expect(previews.subjects).toEqual(expect.arrayContaining(["n3", "n4", "n5"]));
+    previews.subjects.length = 0;
     fireEvent.change(field, { target: { value: `${was}雨` } });
     expect(new Set(drawn.titles)).toEqual(new Set([`${was}雨`, "名册第三十七行", "沈砚入巡夜司"]));
     // 每一行那颗锁：样子没变，一颗都不重画（~~订阅会话的那一层一画，里面的按钮、图标跟着全画~~）。
     expect(document.querySelectorAll('[data-lock-target^="plan_node:"]').length).toBeGreaterThan(5);
     expect(glyphs.lock).toBe(0);
     expect(toggles.planNode).toBe(0);
+    // 摘要预览那一格：只跟着那三行（1.1.1 正改着标题、选中着，不画预览；1.1、1 的那一格跟着它们的行重画），别的节点一格都不画。
+    expect(previews.subjects.filter((subject) => !["n7", "n2", "n1"].includes(subject))).toEqual([]);
 
     // 写进去、落定（合并器那一拍过去、回包回来）：落定那一下也不该把别的行重画一遍。
     drawn.titles.length = 0;

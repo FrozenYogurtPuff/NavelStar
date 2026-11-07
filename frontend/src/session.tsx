@@ -4063,22 +4063,37 @@ function SessionState({
       })),
     [volumes, outlines.volumes],
   );
-  const plannedChapters = useMemo(
-    () =>
-      chapters.map((chapter) => ({
-        ...chapter,
-        beats: beatsByChapter[chapter.id] ?? chapter.beats,
-        timePointId:
-          chapter.id in chapterTimePoints
-            ? chapterTimePoints[chapter.id]
-            : chapter.timePointId,
-        outline:
-          chapter.id in outlines.chapters
-            ? outlines.chapters[chapter.id]
-            : chapter.outline,
-      })),
-    [chapters, beatsByChapter, chapterTimePoints, outlines.chapters],
+  /*
+    **一章一章地留**（EXP-BATCH2 单 5 · M4）：拼出来的那一章，四样来源（存下的那一章、它的节拍、对应时间点、章纲草稿）一样都没换就还是上一次那个对象。
+    ~~整份重新 map~~——作者在有节拍的那一章里打字，节拍范围跟着挪（`beatsByChapter` 换一份），310 章就全换成新对象，章树每一行认成「这一章变了」全画一遍
+    （真浏览器：「长章带节拍」每个字比别的章多十几 ms）。值一模一样，只是没变的那几章不再无故换一个。
+  */
+  const plannedChapterCache = useRef(
+    new Map<string, { source: Chapter; beats: Beat[] | undefined; timePoint: string | null | undefined; outline: string | undefined; planned: Chapter }>(),
   );
+  const plannedChapters = useMemo(() => {
+    const held = plannedChapterCache.current;
+    const next = new Map<string, { source: Chapter; beats: Beat[] | undefined; timePoint: string | null | undefined; outline: string | undefined; planned: Chapter }>();
+    const planned = chapters.map((chapter) => {
+      const beats = beatsByChapter[chapter.id];
+      const timePoint = chapter.id in chapterTimePoints ? chapterTimePoints[chapter.id] : undefined;
+      const outline = chapter.id in outlines.chapters ? outlines.chapters[chapter.id] : undefined;
+      const was = held.get(chapter.id);
+      const one =
+        was !== undefined && was.source === chapter && was.beats === beats && was.timePoint === timePoint && was.outline === outline
+          ? was.planned
+          : {
+              ...chapter,
+              beats: beats ?? chapter.beats,
+              timePointId: chapter.id in chapterTimePoints ? chapterTimePoints[chapter.id] : chapter.timePointId,
+              outline: chapter.id in outlines.chapters ? outlines.chapters[chapter.id] : chapter.outline,
+            };
+      next.set(chapter.id, { source: chapter, beats, timePoint, outline, planned: one });
+      return one;
+    });
+    plannedChapterCache.current = next;
+    return planned;
+  }, [chapters, beatsByChapter, chapterTimePoints, outlines.chapters]);
   const planWork = useMemo<Work>(
     () => ({
       ...work,

@@ -1,8 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
 import { VariantA } from "./VariantA";
+
+/*
+  每一条桩的 `window.confirm` 都在这里还原（EXP-BATCH2 单 5 带的测试卫生）：~~各条末尾手动 `confirm.mockRestore()`~~——断言先红了就走不到那一句，
+  桩留着，下一条读到的 `mock.calls[0]` 是上一条那一次（单 20 打 k4 那把刀时「北衙」那一条就是这样连带红的）。
+*/
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 /**
  * 世界观页，光标停在第三章。
@@ -391,7 +399,6 @@ describe("world page: deleting from the list", () => {
     expect(confirm.mock.calls[0][0]).toBe("删除「沈砚」？连带删掉 2 张关系卡（连同卡上写的内容）。");
     // 没点确认,列表原封不动。
     expect(listed("沈砚")).toBe(true);
-    confirm.mockRestore();
   });
 
   it("没有关系卡的概念卡：确认框只问删不删，不提关系卡", () => {
@@ -399,16 +406,14 @@ describe("world page: deleting from the list", () => {
     openWorld();
     removeFromList("北衙");
     expect(confirm.mock.calls[0][0]).toBe("删除「北衙」？");
-    confirm.mockRestore();
   });
 
   it("deletes the concept once confirmed", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     openWorld();
     removeFromList("程录事");
 
     expect(listed("程录事")).toBe(false);
-    confirm.mockRestore();
   });
 
   /**
@@ -420,7 +425,7 @@ describe("world page: deleting from the list", () => {
    * 那一条走了，开着的那一条还在。少问后半句的话，「删错成开着的那一条」照样绿。
    */
   it("删的是指着的那一条 —— 开着的那一条不受影响", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     openWorld();
     // 打开的是 沈砚（`openWorld` 的落点），删的是另一条 程录事。
     expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
@@ -430,7 +435,6 @@ describe("world page: deleting from the list", () => {
     expect(listed("程录事")).toBe(false);
     expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
     expect(listed("沈砚")).toBe(true);
-    confirm.mockRestore();
   });
 
   it("does not talk about relations when what goes is a relation", () => {
@@ -443,7 +447,6 @@ describe("world page: deleting from the list", () => {
     expect(confirm.mock.calls[0][0]).not.toContain("关系卡");
     expect(confirm.mock.calls[0][0]).not.toContain("连带");
     expect(listed("沈砚 →隶属→ 巡夜司")).toBe(false);
-    confirm.mockRestore();
   });
 
   // ~~「deletes from the 此刻 list too」~~：「此刻」那一格 10-06 退成「仅显示此刻」勾选框，勾着时列的还是同一列。
@@ -458,7 +461,6 @@ describe("world page: deleting from the list", () => {
     removeFromList("巡夜司");
     expect(confirm.mock.calls[1][0]).toBe("删除「巡夜司」？连带删掉 1 张关系卡（连同卡上写的内容）。");
     expect(listed("巡夜司")).toBe(false);
-    confirm.mockRestore();
   });
 });
 
@@ -943,7 +945,7 @@ describe("世界观页 · 增删搬到最左那一列", () => {
   });
 
   it("资料：每一行自己带删除，删的是那一行 —— 开着的那一份不受影响", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     openWorld();
     fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
 
@@ -963,7 +965,6 @@ describe("世界观页 · 增删搬到最左那一列", () => {
       leftColumn().queryByRole("button", { name: `删除 ${other as string}` }),
     ).toBeNull();
     expect(screen.getByLabelText("参考资料标题")).toHaveValue(open);
-    confirm.mockRestore();
   });
 
   it("那颗删除是 **hover 才出现**的，不是一直显示", () => {

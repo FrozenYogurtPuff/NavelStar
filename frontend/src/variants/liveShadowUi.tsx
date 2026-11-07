@@ -23,7 +23,7 @@ import {
   previewPieces,
 } from "../diff";
 import { markNewlines, ParagraphDiff } from "../diffMarks";
-import { liveValueOf, type LiveFaint, type LiveGhost, type LiveRowMark } from "../liveShadow";
+import { liveValueOf, type LiveFaint, type LiveGhost, type LiveLayer, type LiveRowMark } from "../liveShadow";
 import { useOptionalSession, useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
 import { useShownDiffView } from "./DiffViewPicker";
@@ -299,7 +299,35 @@ export function LiveValuePreview({ subject, oneLine = false, children }: { subje
   const session = useSession();
   // 显示旧版时，改得碎的那几句留原句、不留改后（`peekParts` 的 `side`）：只摆改后再藏掉绿的，剩下的读不成哪一版。
   const side = useShownDiffView() === "old" ? "before" : "after";
-  const live = liveValueOf(session.liveLayers, subject);
+  return (
+    <LiveValuePreviewOf layers={session.liveLayers} side={side} subject={subject} oneLine={oneLine}>
+      {children}
+    </LiveValuePreviewOf>
+  );
+}
+
+/** 一屏几百行那几处（章树、故事线大纲）递给每一行的那几样：live 那几层、改得碎的句子留哪一版（`LiveValuePreviewOf`）。 */
+export type LivePreviewSide = "before" | "after";
+
+/**
+ * 同 `LiveValuePreview`，**live 那几层、留哪一版由调用处递**（EXP-BATCH2 单 5 · M4，EXP-BATCH4 单 20 · B3）：一屏几百行（章树每一章、故事线大纲每一个
+ * 节点）每一行都有这一格，~~每一格自己订阅会话~~——作者每打一个字会话换一份，几百格跟着全画一遍（真浏览器采样）。调用处在外面那一层读一次
+ * （`useSession().liveLayers`、`useShownDiffView()`），经它自己那一层的上下文递下来。
+ */
+export function LiveValuePreviewOf({
+  layers,
+  side,
+  subject,
+  oneLine = false,
+  children,
+}: {
+  layers: readonly LiveLayer[];
+  side: LivePreviewSide;
+  subject: string;
+  oneLine?: boolean;
+  children: ReactNode;
+}) {
+  const live = liveValueOf(layers, subject);
   if (live === null) return <>{children}</>;
   let folded = false;
   return (

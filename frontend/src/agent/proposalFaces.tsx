@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   CASCADE_RELATIONS,
@@ -421,12 +421,22 @@ export function CardFaces({
 export function CardPeek({ view, faint = false }: { view: CardView; faint?: boolean }) {
   // 显示旧版（diff 三种看法）：改得碎的那几句留原句（`peekParts` 的 `side`）。
   const side = useShownDiffView() === "old" ? "before" : "after";
+  /*
+    正文类那一截的逐字 diff 记住（同两份字、同一档、同深浅）：协作栏跟着作者每打一个字重画，~~每张卡每次重算一遍逐字 diff~~（EXP-BATCH2 单 5 · M4，
+    exp W8）。`view` 每次是新的一份，按它记等于没记；正文类那一支只读两份字，按它们记。别的几类只摆几格字，照算。
+  */
+  const text = view.of !== "missing" && view.faces.of === "text" ? view.faces : null;
+  const textPeek = useMemo(
+    () => (text === null ? null : peekOf(view, faint, side)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 正文类那一支只读这两份字
+    [text?.before, text?.after, faint, side],
+  );
   return (
     <p
       data-card-peek=""
       className={`line-clamp-2 whitespace-pre-wrap break-words font-serif text-[14px] leading-6 ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}
     >
-      {peekOf(view, faint, side)}
+      {text === null ? peekOf(view, faint, side) : textPeek}
     </p>
   );
 }

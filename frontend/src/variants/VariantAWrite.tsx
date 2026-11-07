@@ -1,12 +1,16 @@
 import {
+  createContext,
   Fragment,
+  memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type Dispatch,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
   type SetStateAction,
@@ -60,6 +64,7 @@ import {
   applyContextOverrides,
   manualChangeCount,
   useChapter,
+  useLiveLock,
   useSession,
   type Session,
 } from "../session";
@@ -92,6 +97,7 @@ import { SettingsModal } from "../settings/SettingsModal";
 import {
   assembleContextList,
   buildContextList,
+  chapterTextCount,
   contextSections,
   entrySignatures,
   renderContextList,
@@ -170,7 +176,7 @@ import { HeldRemovedNotices } from "./HeldRemoved";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
 import { imeComposing } from "../ime";
-import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf } from "../liveShadow";
+import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf, type LiveFaint, type LiveLayer, type LiveRowMark } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
 import {
   liveChangedLabel,
@@ -178,11 +184,13 @@ import {
   LiveGhostRow,
   LiveHit,
   LiveName,
-  LiveValuePreview,
+  LiveValuePreviewOf,
   liveMarkClass,
   liveMarkLabel,
   useRevealLiveItem,
+  type LivePreviewSide,
 } from "./liveShadowUi";
+import { useShownDiffView } from "./DiffViewPicker";
 import { CollabPaneSlot, useRevealItem } from "./CollabDock";
 import { LiveProgressCard } from "./LiveProgressCard";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
@@ -192,8 +200,10 @@ import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
 import { cardDescriptionKey, categoryNameOf, failedProposals, proposalsInCardOrder, ruleHead, sameSpotRuns } from "../changeList";
 import type { InsertGroup, UndoApply, UndoWork, WorkText } from "../changeList";
-import { lockStateOf } from "../lockTouches";
-import { LockToggle, lockLookOf } from "./LockToggle";
+import { lockStateOf, type LockTarget } from "../lockTouches";
+import { LockButton, LockToggle, lockLookOf } from "./LockToggle";
+import { lockKey } from "../locks";
+import { lockViewOf, type LockView } from "../lockView";
 import {
   SidebarBanner,
   UnifiedSidebar,
@@ -210,7 +220,18 @@ import {
  * 是作者一天里看得最多的一片，在一部还没写完的书上，每一行底下重复一遍他本来就
  * 知道的事，那不是提示，那是噪音。行高也跟着少一行，行数才对得上有几条纲目。
  */
-function OutlinePreview({ outline, subject }: { outline: string; subject?: string }) {
+function OutlinePreview({
+  outline,
+  subject,
+  layers,
+  side,
+}: {
+  outline: string;
+  subject?: string;
+  /** live 那几层、改得碎的句子留哪一版：由章树那一层递（`TreeRowContext`），~~这一格自己订阅会话~~（EXP-BATCH2 单 5 · M4）。 */
+  layers: readonly LiveLayer[];
+  side: LivePreviewSide;
+}) {
   /*
     `subject`：这是哪一章的章纲（章那一行给，卷抬头那一处不给）。live 正看着这一章的「改章纲」时，这一格画那一整段的 diff（`LiveValuePreview`，
     CONTROL 10-05：预览行要画）。~~卷抬头那一行的卷纲预览也画~~——卷抬头是卷名、卷纲在创作页的回声，不追（规矩在 `LiveCell` 头上）。
@@ -221,13 +242,16 @@ function OutlinePreview({ outline, subject }: { outline: string; subject?: strin
     摆了三行）。`line-clamp-1` 自己就是块级的。计划页那一行和别处那九处 `block line-clamp-*` 10-05 一并删了 `block`；同一个字面量里
     `line-clamp-*` 不许再和 `display` 那一族的类写在一起，`line-clamp-display.test.ts` 扫着全仓。
   */
-  const session = useSession();
-  const live = subject === undefined ? null : liveValueOf(session.liveLayers, subject);
+  const live = subject === undefined ? null : liveValueOf(layers, subject);
   const first = outline.split("\n")[0];
   if (live === null && first.trim() === "") return null;
   return (
     <span className={`${live === null ? "block truncate" : "line-clamp-1"} text-[12px] leading-4 text-[#a79b8d]`}>
-      {subject === undefined ? first : <LiveValuePreview subject={subject}>{first}</LiveValuePreview>}
+      {subject === undefined ? first : (
+        <LiveValuePreviewOf layers={layers} side={side} subject={subject}>
+          {first}
+        </LiveValuePreviewOf>
+      )}
     </span>
   );
 }
@@ -347,21 +371,21 @@ export function confirmDeleteBeat(title: string, anchoredNodes: number): boolean
  */
 function OutlineJump({
   scope,
-  targetId,
   title,
+  onJump,
   onDelete,
 }: {
   scope: "volume" | "chapter";
-  targetId: string;
   title: string;
+  /** ↗ 那一下（`session.openOutlineAt`）。~~这一格自己订阅会话~~：章树一章一颗，由那一层递（EXP-BATCH2 单 5 · M4）。 */
+  onJump: () => void;
   onDelete?: () => void;
 }) {
-  const session = useSession();
   const jump = (
     <button
       type="button"
       aria-label={`去故事计划改「${title}」的${scope === "volume" ? "卷纲" : "章纲"}`}
-      onClick={() => session.openOutlineAt({ scope, id: targetId })}
+      onClick={onJump}
       /*
        * 和底下那颗 × 同一套：平时是淡的，指到这一行才实（作者 2026-09-09：「这个图标
        * 也改成 hover 上去显示」，「也」指的就是旁边那颗 ×）。`focus-visible` 那一支
@@ -689,6 +713,330 @@ function ChapterNameField({
 
 /** 拖着一章停在一卷折起来的抬头上多久，那一卷自己展开（ms，见 `StructureTree` 里 `dropHead` 那一段）。 */
 const DROP_UNFOLD_MS = 600;
+
+/**
+ * 章树递给每一章那一行的那一份（`ChapterRow`，EXP-BATCH2 单 5 · M4）：点下去那几下（读章树那一层最新的那一份）、live 那几层、章纲预览留哪一版、
+ * 看历史修改时按不下去那一句、锁的样子。跟着 live、锁、在途那几把换；作者打字时一样都不换。
+ */
+type TreeRowCtx = {
+  acts: {
+    select: (id: string) => void;
+    beginDrag: (id: string, event: ReactPointerEvent<HTMLElement>) => void;
+    jump: (id: string) => void;
+    remove: (id: string) => void;
+    toggleLock: (target: LockTarget) => void;
+  };
+  layers: readonly LiveLayer[];
+  previewSide: LivePreviewSide;
+  recalled: boolean;
+  lockView: (target: LockTarget) => LockView;
+  lockBlocked: string | null;
+};
+const TreeRowContext = createContext<TreeRowCtx | null>(null);
+function useTreeRowContext(): TreeRowCtx {
+  const value = useContext(TreeRowContext);
+  if (value === null) throw new Error("ChapterRow 只在章树里画（`StructureTree` 递 `TreeRowContext`）");
+  return value;
+}
+
+/**
+ * 章树上一章那一行（EXP-BATCH2 单 5 · M4，exp W8）。**照它自己的数据 memo**：~~整棵树一个组件、每打一个字 310 行全画一遍~~（310 章 180 万字的书上
+ * 每个字 76–82 ms 脚本，真浏览器采样）。这一行要画的都由 props 递进来（号、名字、字数、当前不当前、记号……），点下去那几下、live 那几层、锁走
+ * `TreeRowContext`（章树那一层读一次，跟着那几样换）；这一行自己不订阅会话——它里面那几格（章纲预览、↗ ×、锁）也不订阅。
+ *
+ * 改名那一支、这一章的节拍那一块、排在它后面的绿影由章树那一层拼好递进来（`rename` / `beats` / `ghosts`，没有就是 `null`）：它们用着那一层的
+ * 一堆状态（改着的节拍、颜色板……），只在打开的那一章、正改名的那一章有。
+ */
+const ChapterRow = memo(function ChapterRow({
+  item,
+  number,
+  name,
+  label,
+  count,
+  current,
+  beatsFolded,
+  dragging,
+  draggable,
+  dimmed,
+  mark,
+  rename,
+  beats,
+  ghosts,
+}: {
+  item: Chapter;
+  number: string;
+  name: string;
+  /** ↗ × 那两句话里的名字（「第3章 青绫纸」，同 `chapterLabel`）。 */
+  label: string;
+  count: number;
+  current: boolean;
+  beatsFolded: boolean;
+  dragging: boolean;
+  draggable: boolean;
+  dimmed: boolean;
+  mark: (LiveRowMark & LiveFaint) | undefined;
+  rename: ReactNode;
+  beats: ReactNode;
+  ghosts: ReactNode;
+}) {
+  const ctx = useTreeRowContext();
+  const lockTarget = useMemo<LockTarget>(() => ({ kind: "chapter", id: item.id }), [item.id]);
+  const lockView = ctx.lockView(lockTarget);
+  const onLock = useCallback(() => ctx.acts.toggleLock(lockTarget), [ctx, lockTarget]);
+  const { glyph: handleGlyph, tone: handleTone } = chapterHandle(current, beatsFolded);
+  const numberCell = <ChapterNumberCell current={current} number={number} />;
+  return (
+    /* 正拖着的就是这一章：它原地留一个淡的虚影（连同它展开的节拍），跟着指针走的是底下那一行半透明的。 */
+    <div data-tree-row={item.id} data-chapter-block={item.id} className={dragging ? "opacity-40" : undefined}>
+      <div
+        data-chapter-row=""
+        data-live-mark={mark?.of}
+        // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
+        data-live-faint={mark?.faint ? "" : undefined}
+        /*
+          记号那几档**顶掉**「当前章 / 悬停」那一档，不和它拼在一起：两边都写
+          `bg-`，谁赢看的是生成的样式表里谁在后面，那不是这里说了算的。
+        */
+        /* `relative` 是给底下那一摞 ↗ × 的：它 2026-09-20 起**叠在这一行
+           上**、不再占位（见那一处的注释）。 */
+        /* 正拖着的就是这一行：它不吃悬停那一套（`group` 撤掉、悬停底色不给）。指针被捕获在它的「·」上，浏览器一路把它
+           算作「指着」，不撤的话原地那个淡虚影上一直亮着 × ↗ 和悬停底色，字数也藏着。 */
+        className={`${dragging ? "" : "group "}relative mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
+          dimmed ? "pointer-events-none opacity-35" : ""
+        } ${
+          mark !== undefined
+            ? liveMarkClass(mark)
+            : current
+              ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
+              : dragging
+                ? ""
+                : "hover:bg-white/60"
+        }`}
+      >
+        {rename !== null ? (
+          rename
+        ) : (
+        <button
+          type="button"
+          aria-expanded={current ? !beatsFolded : undefined}
+          // 点当前章：收 / 开它的节拍；点别的章：切过去（那一下照章树那一层最新的那一份做，`TreeRowContext.acts`）。
+          onClick={() => ctx.acts.select(item.id)}
+          /*
+           * `py-2` → `py-1`：作者 2026-09-09「可以适当减小显得紧凑一些」。
+           * 上下各收 4px，有纲目的那一行 53 → 45。
+           *
+           * `self-stretch` 是跟着这一收补上的，不是顺手加的：外层是
+           * `items-center`，按钮从前只有自己内容那么高（37px，行 46px），
+           * 收成 29px 之后行里上下各会多出 5.5px 点不着的死区。撑满之后
+           * 可点高度是整行的 40px——比改之前的 37px 还大一点。
+           */
+          /*
+           * 横向那几格：**`gap-2` → `gap-1.5`、`px-2.5` → `pl-2.5 pr-0.5`**
+           * （作者 2026-09-20：「标题显示出的字数太少，总字数更往右移动，缩小
+           * 字数数字与功能按钮之间的gap」）。
+           *
+           * 这一行是一笔算得出来的账，232px 的侧栏里一格挨一格：左右两头的
+           * 内边距 8 + 9、按钮自己的 `px-2.5` 20、▼/· 13、号 16、三道 `gap-2`
+           * 24、字数 20（四位数 27）、↗ × 那一摞 24、行的 `gap-1` + `pr-1` 8。
+           * 剩给标题的只有 **90px**（作者那本书四位数字数时 83px ≈ 5.9 个 14px
+           * 的字）——截图上「4 杀人与复… 3919」削到五个字就是这么来的。
+           *
+           * 动的只有**空隙**，一格东西都没少、字号行高一个没改：
+           * - 右内边距 10 → 2：标题多 8px，字数**整体右移 8px**，它和 ↗ 之间
+           *   那道空隙 14 → 6（作者要的「缩小 gap」就是这一道：10px 是按钮自己
+           *   的内边距，4px 才是行的 `gap-1`）；
+           * - 三道横向间隙 8 → 6：标题再多 6px。
+           *
+           * 合起来标题 90 → 104（四位数时 83 → 97），**多一个字**。这已经是
+           * 作者提的那个办法能挖出来的全部：再往上只能动侧栏 232px 这个宽度、
+           * 或者字数那一格的字号——两样作者都没说，别顺手改。
+           *
+           * **`pr-0.5` 不许收成 `pr-0`**：那 2px 是字数右边最后一点呼吸，收光
+           * 之后四位数会贴着按钮那一摞的左沿。
+           *
+           * 行高与 `py-1` / `self-stretch` 一个字没动（作者：「行高和行内其它
+           * 元素别动」），可点高度照旧是整行 40px，理由见上面那一段。
+           *
+           * **左内边距 2026-09-30 挪进了底下那个「·」**（`pl-2.5` → 按钮 `pl-0`、「·」那一格
+           * `pl-2.5`）：那一格是拖章的抓手，左边那 10px 要算在它的热区里。「·」离行左沿还是
+           * 10px，一个像素都没挪，上面那笔账照旧。
+           */
+          className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-lg py-1 pl-0 pr-0.5 text-left"
+        >
+          {/* ▼ 从 13px 收到 11px（作者 2026-09-14：「那个 ▼ 开关图标，小一到两号」）。只收
+              ▼ 那一支：「·」本来就只是一个点，跟着收会淡得看不见。节拍收起来时换成 ►，
+              同一个字号（见上面 `beatsFoldedFor`）。
+
+              **这一格是拖章的抓手**（作者 2026-09-30：「cursor移动到章节左侧的 · 附近时会变成可
+              移动光标」）：热区是「·」连同它左边那 10px、上下撑满这一行（`-my-1 py-1` 把按钮的上下
+              内边距也吃进来），别的地方都不是——整行都能拖的话，作者点一下章名切章时手一抖就挪了。
+              按下没挪出门槛就松手，还是这颗按钮原来那一下（切章 / 收节拍）。拖不动的时候（live、
+              冻着）不给抓手光标。 */}
+          <span
+            data-drag-handle=""
+            onPointerDown={(event) => ctx.acts.beginDrag(item.id, event)}
+            className={`-my-1 flex items-center self-stretch py-1 pl-2.5 ${draggable ? "cursor-grab" : ""} ${handleTone}`}
+          >
+            {handleGlyph}
+          </span>
+          {/* 编号与章名是两个 part，所以两个 span：编号走
+              等宽数字 + 字距，章名走正文字号。同一个 <span> 里
+              换不了字形。
+
+              号那一格**留够两位数的宽再右对齐**，否则一位数的章和两
+              位数的章，右边章名的左边缘差一个数字（作者 2026-09-10
+              报的「对不齐啊」：《巡夜录》有 11 章，第 10 行起整列往
+              右错开）。
+
+              宽度是 `2ch + 0.16em` 而不是 `2ch`：`tracking-[0.08em]`
+              在**每个**数字后面都补一格，所以两位数占的是
+              2×(1ch + 0.08em)，只留 2ch 还差那两格字距。`tabular-nums`
+              保证每个数字等宽，这笔账才算得准——别删它。
+
+              是**最小**宽度不是固定宽度：写到第 100 章那一格自己撑
+              开，撑开之后那一列一起右移，仍然是齐的。 */}
+          {numberCell}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span
+              className={`truncate text-[14px] ${
+                current
+                  ? "font-semibold text-[#2c3734]"
+                  : "text-[#645b53]"
+              }`}
+            >
+              {/* **只补名字这一半**，不走 `chapterLabel`：号已经由左
+                  边那一格单独画了（上面那个 `.number`），这里再拼一个
+                  进去就成了「3 第3章 青绫纸」。 */}
+              <LiveName
+                mark={mark}
+                title={name || UNNAMED_CHAPTER}
+              />
+            </span>
+            <OutlinePreview outline={item.outline} subject={item.id} layers={ctx.layers} side={ctx.previewSide} />
+          </span>
+          {/*
+            一个字都没有就**整格不渲染**（作者 2026-09-09：「没有字数的
+            时候不显示 -」）。不是渲染空串：空串是一个没有字的元素，屏幕上
+            看不出来，读屏器那边却还报得出一格。
+
+            正文抬头那个「0 字」不跟着改：作者反对的是**那根破折号**，不是
+            数字 0。抬头上「0 字」是一句读得出来的话；侧栏这里一根孤零零的
+            「—」不是——它旁边没有任何字说明它在说什么。
+          */}
+          {/*
+            画着影子的时候这一格让给那句短话：232px 一行里塞不下「号 + 名字 +
+            字数 + 那句话 + ↗ ×」，先被挤掉的是名字（1024 的截图上「青绫纸」
+            削成了「青...」）。这一刻要说的是这一行在被动，字数不是。
+          */}
+          {/*
+            **指到这一行时字数让位给 ↗ ×**（2026-09-20）。两样东西叠在同一
+            处，所以是一次原地交换，不是谁把谁挤走：行宽一个像素都不动。
+
+            代价照实记：指着一行的时候看不见它的字数。换来的是那 24px 不再
+            是死空间——作者报的「这个章节条目右侧空出来一块，没有顶满」就是
+            它（实测：章名被截到 100px 就出省略号，而右边还空着 34px）。
+
+            **只认 hover，~~不认 `group-focus-within`~~**（作者 2026-09-20：
+            「章节选中但是没有hover的时候，希望右侧也照样显示字数」）。
+            `focus-within` 那一版错在：点一下章那一行，行里那颗主按钮就取得
+            了焦点，于是**只要这一章是选中的，字数就一直隐着**——作者截图上
+            选中那一行右边空着，上下几行都好好显示，就是它。
+
+            那一版是为了「Tab 走到 ↗ 上时两样字别叠在一起」。这件事改成让
+            那两颗在 `focus-visible` 时自带白底（见 `OutlineJump`）：键盘走到
+            它们身上时它们盖在字数上面，读得清；而点击不会触发
+            `focus-visible`，字数照旧在。
+          */}
+          {count > 0 && mark === undefined && (
+            <span
+              title={CHARACTER_COUNT_RULE}
+              className={`text-[12px] text-[#aaa095] transition group-hover:opacity-0 ${
+                // 锁显出来时（锁着、继承来的、部分锁定）它叠在这一行最右边：字数往左让一格，不叠在一起。
+                lockView.look === "none" ? "" : "mr-6"
+              }`}
+            >
+              {count}
+            </span>
+          )}
+        </button>
+        )}
+        {/* 这个 `title` 只进两句话——↗ 的读屏文本「去故事计划改
+            「X」的章纲」，和 × 弹出来那句「删除「X」？」。两句都是一
+            行字，旁边没有号；名字为空时括号里会是空的，作者在一个删除
+            确认框上看不出自己要删的是哪一章。 */}
+        {/* 那几个色块说的是什么，用一句短话摆出来——只有颜色的话，作者看不出
+            「红」是要删掉还是被并走了。改名那一档不摆：名字上那串红绿自己就是
+            那句话。 */}
+        {liveMarkLabel(mark, ctx.recalled) !== undefined && (
+          <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
+            {liveMarkLabel(mark, ctx.recalled)}
+          </span>
+        )}
+        {/*
+          ~~↗ × 那一摞排在行里、占一格 24px 的位~~——那 24px **平时是看不见
+          的**（两颗都 `opacity-0`，指到这一行才实），于是每一行右边都有一块
+          谁也用不上的空地，而左边的章名已经在出省略号了。作者 2026-09-20：
+          「这个章节条目右侧空出来一块，没有顶满，有问题啊」。
+
+          所以改成**叠在行上**：挪出流之后那颗按钮一直铺到行的右边，章名那一
+          格跟着多拿 28px（实测 100 → 128，14px 的字多两个）。
+
+          原来不敢条件渲染的两条理由，叠加层都没有违反：
+          - 「一进一出就改行宽」——它根本不在流里，行宽从头到尾不动；
+          - 「卷、章两行的 ↗ 右缘对齐立刻作废」——`right-1` 就是卷那一行的
+            `pr-1`，右缘照旧对齐。
+
+          改名那一阵整摞不画（`renaming`）：叠在右边上会盖住 ✓，指到这一行时作者看见的是 ↗ × 而不是 ✓。
+        */}
+        {rename === null && (
+        <span className="pointer-events-none absolute inset-y-0 right-1 z-10 flex [&>*]:pointer-events-auto">
+        <OutlineJump
+          scope="chapter"
+          title={label}
+          onJump={() => ctx.acts.jump(item.id)}
+          /* 走的是**带影响预览**的那条路，不是裸 `deleteChapter(id)`：
+             作者早先裁过「补删章，先给影响预览」，这一次只是把按钮挪
+             了地方，那条裁决没跟着挪走。 */
+          // 画着影子的时候删不掉章（判据只有会话的 `liveLocked` 一个），见 `TreeRowContext.acts.remove`。
+          onDelete={() => ctx.acts.remove(item.id)}
+        />
+        {/* 锁定（作者 10-21）：这一行最右边那一格，同卷那一行。 */}
+        <LockButton
+          view={lockView}
+          targetKey={lockKey(lockTarget)}
+          blocked={ctx.lockBlocked}
+          onToggle={onLock}
+          className="ml-1 self-center"
+        />
+        </span>
+        )}
+      </div>
+      {beats}
+      {ghosts}
+    </div>
+  );
+});
+
+/** 章那一行行头那一格（「·」/ ▼ / ►）的字形与颜色（`ChapterRow` 和改名那一阵同一份）。来由写在 `ChapterRow` 用到它们的那一处。 */
+function chapterHandle(current: boolean, beatsFolded: boolean): { glyph: string; tone: string } {
+  return {
+    glyph: !current ? "·" : beatsFolded ? CARET_CLOSED : CARET_OPEN,
+    tone: current ? "text-[11px] text-[#b87819]" : "text-[13px] text-[#a79b8d]",
+  };
+}
+
+/** 章那一行号那一格（`ChapterRow` 和改名那一阵同一份）。 */
+function ChapterNumberCell({ current, number }: { current: boolean; number: string }) {
+  return (
+    <span
+      className={`shrink-0 min-w-[calc(2ch+0.16em)] text-right text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
+        current ? "text-[#8d7f6d]" : "text-[#b3a89c]"
+      }`}
+    >
+      {number}
+    </span>
+  );
+}
 
 function StructureTree({
   dimmed = false,
@@ -1045,8 +1393,69 @@ function StructureTree({
   const looseDrop = draggingId !== null && !buckets.some((bucket) => bucket.volume === null);
   const looseLit = looseDrop && dropLine?.header === UNVOLUMED_TITLE;
 
+  /*
+    章那一行（`ChapterRow`）递下去的那一份（`TreeRowContext`）：点下去那几下照这一层**最新的**那一份做（`rowActs` 记在 ref 里，递下去的是一份稳定的、
+    里面读 ref 的），live 那几层、留哪一版、看历史修改时按不下去那一句、锁的样子跟着它们自己换——作者打字时这几样都不动，310 行的 props 也一样，
+    就一行都不重画（EXP-BATCH2 单 5 · M4）。锁的样子照最新那一份书算（`latestWork`）：章挪了卷、行对象跟着换，那一行自己会重画。
+  */
+  const rowActs = {
+    select: (id: string) => {
+      // 刚按着「·」拖完松手：那一下 `click` 落在这颗按钮上（指针捕获在它里面），不是作者点了这一章。
+      if (chapterDrag.justDropped()) return;
+      // 点当前章：收 / 开它的节拍（作者 2026-09-14）。点别的章：切过去，展开着。
+      setBeatsFoldedFor((held) => (id === currentChapterId && held !== id ? id : null));
+      session.setChapterId(id);
+      session.setParagraph(null);
+      session.setBeatId(null);
+      onBeatModeClear?.();
+    },
+    beginDrag: (id: string, event: ReactPointerEvent<HTMLElement>) => chapterDrag.begin(id, event),
+    jump: (id: string) => session.openOutlineAt({ scope: "chapter", id }),
+    remove: (id: string) => {
+      // 画着影子的时候删不掉章（判据只有 `session.liveLocked` 一个）。走的是**带影响预览**的那条路，不是裸 `deleteChapter(id)`。
+      if (treeLocked) return;
+      void session.deleteChapter(id, (impact) => confirmDeleteChapter(modelChapterLabel(session.planWork, id), impact));
+    },
+    // 同 `LockToggle` 的那一下：看历史修改时按不下去；照点下去那一刻最新的书算锁着没有。
+    toggleLock: (target: LockTarget) => {
+      if (rowLockBlocked !== null) return;
+      const view = lockViewOf(lockStateOf(session.planWork), target, { pending: session.lockPending[lockKey(target)] });
+      session.toggleLock({ kind: target.kind, id: target.id, versionKey: target.versionKey ?? null }, view.locked);
+    },
+  };
+  const rowActsRef = useRef(rowActs);
+  rowActsRef.current = rowActs;
+  const latestWork = useRef(session.planWork);
+  latestWork.current = session.planWork;
+  const rowRecalled = session.liveRecalled !== null;
+  const rowLiveLock = useLiveLock();
+  const rowLockBlocked = rowRecalled ? rowLiveLock.step("改锁定") : null;
+  const rowPreviewSide: LivePreviewSide = useShownDiffView() === "old" ? "before" : "after";
+  const rowLockPending = session.lockPending;
+  const rowLocks = session.planWork.locks;
+  const rowCtx = useMemo<TreeRowCtx>(
+    () => ({
+      acts: {
+        select: (id) => rowActsRef.current.select(id),
+        beginDrag: (id, event) => rowActsRef.current.beginDrag(id, event),
+        jump: (id) => rowActsRef.current.jump(id),
+        remove: (id) => rowActsRef.current.remove(id),
+        toggleLock: (target) => rowActsRef.current.toggleLock(target),
+      },
+      layers: liveLayers,
+      previewSide: rowPreviewSide,
+      recalled: rowRecalled,
+      lockView: (target) => lockViewOf(lockStateOf(latestWork.current), target, { pending: rowLockPending[lockKey(target)] }),
+      lockBlocked: rowLockBlocked,
+    }),
+    // 锁换了（`rowLocks`）每一行的锁都可能跟着换样子：这一份要换、行全画。读书走 ref，不靠这张表。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveLayers, rowPreviewSide, rowRecalled, rowLockBlocked, rowLockPending, rowLocks],
+  );
+
   return (
-    /*
+    <TreeRowContext.Provider value={rowCtx}>
+    {/*
       宽度 ~~`w-[232px]`~~ 改成从那份程序设置里读（作者 2026-09-20 要的可拖动）。232 现在是
       `DEFAULT_APPEARANCE.leftWidth`，同一个数，只是有了第二个来源。10-12 起故事计划几页的左栏也读它、挂同一条拖动边
       （`LeftRail`：宽度、拖动边、`relative`、`data-float-rail` 都在那一层），这一栏 180 就放得下，不夹。
@@ -1056,7 +1465,7 @@ function StructureTree({
 
       `transition` 撤了：拖动时每一帧都在改宽度，留着的话栏会追着鼠标慢半拍，手感像在拉
       一根皮筋。
-    */
+    */}
     <LeftRail className="flex min-h-0 shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea]">
       <div
         className={`px-4 pt-4 transition ${
@@ -1229,7 +1638,7 @@ function StructureTree({
                   <span className="truncate text-[13px] font-semibold text-[#766b60]">
                     {bucket.title}
                   </span>
-                  <OutlinePreview outline={bucket.volume?.outline ?? ""} />
+                  <OutlinePreview outline={bucket.volume?.outline ?? ""} layers={liveLayers} side={rowPreviewSide} />
                 </span>
               </button>
               {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
@@ -1244,8 +1653,10 @@ function StructureTree({
               {bucket.volume !== null && (
                 <OutlineJump
                   scope="volume"
-                  targetId={bucket.volume.id}
                   title={bucket.volume.title}
+                  onJump={() => {
+                    if (bucket.volume !== null) session.openOutlineAt({ scope: "volume", id: bucket.volume.id });
+                  }}
                   /*
                     删卷（作者 2026-09-30）：章交给相邻那一卷、号不变，确认框说清并进哪一卷、卷纲一起没了。「未分卷」
                     那一组不是一个卷，走不到这里（`bucket.volume !== null`）。
@@ -1284,17 +1695,10 @@ function StructureTree({
                */
               /** 这一行上要画什么（没有影子就是 undefined，什么都不加）。 */
               const mark = shadow.rows[item.id];
-              /*
-                这一章那一组节拍的影子。**一章一组**：节拍的「排在谁后面」只在它自己那
-                一章里说得通，不认组的话别的章的绿影会画到这一章底下来。
-              */
-              const beatShadow = liveShadowOf(liveLayers, { in: "beats", chapterId: item.id }, nameOf);
               const itemText = session.drafts[item.id] ?? item.text;
-              const itemCount = manuscriptCharacterCount(
-                itemText,
-                0,
-                itemText.length,
-              );
+              // 按章、按这一份正文记住数过的那一个（`chapterTextCount`，同协作格的 `chapterWords`）：~~每画一次全书每章重数一遍~~——310 章 180 万字
+              // 每打一个字 8 ms 光数字数（EXP-BATCH2 单 5 · M4）。打字那一章正文换了一份才重数它。
+              const itemCount = chapterTextCount(item.id, itemText);
               /** 这一章此刻拖不拖得动（同 `chapterDrag` 的 `canDrag`）：拖不动的「·」上不给抓手光标。 */
               const draggable = !treeLocked && session.frozenChapters[item.id] === undefined;
               /**
@@ -1305,645 +1709,425 @@ function StructureTree({
                 「·」/ ▼ 那一格的字形与颜色、号那一格：主按钮和改名那一阵摆的是同样的两格，写一份，进出编辑这一行左边一个像素都不挪。
                 两格各自的来由写在主按钮里用到它们的那一处。
               */
-              const handleGlyph =
-                item.id !== currentChapterId ? "·" : beatsFoldedFor === item.id ? CARET_CLOSED : CARET_OPEN;
-              const handleTone =
-                item.id === currentChapterId ? "text-[11px] text-[#b87819]" : "text-[13px] text-[#a79b8d]";
-              const numberCell = (
-                <span
-                  className={`shrink-0 min-w-[calc(2ch+0.16em)] text-right text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
-                    item.id === currentChapterId
-                      ? "text-[#8d7f6d]"
-                      : "text-[#b3a89c]"
-                  }`}
-                >
-                  {chapterHeading(session.planWork, item.id).number}
-                </span>
-              );
-              return (
-                /* 正拖着的就是这一章：它原地留一个淡的虚影（连同它展开的节拍），跟着指针走的是底下那一行半透明的。 */
-                <div
-                  key={item.id}
-                  data-tree-row={item.id}
-                  data-chapter-block={item.id}
-                  className={draggingId === item.id ? "opacity-40" : undefined}
-                >
-                  <div
-                    data-chapter-row=""
-                    data-live-mark={mark?.of}
-                    // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
-                    data-live-faint={mark?.faint ? "" : undefined}
-                    /*
-                      记号那几档**顶掉**「当前章 / 悬停」那一档，不和它拼在一起：两边都写
-                      `bg-`，谁赢看的是生成的样式表里谁在后面，那不是这里说了算的。
-                    */
-                    /* `relative` 是给底下那一摞 ↗ × 的：它 2026-09-20 起**叠在这一行
-                       上**、不再占位（见那一处的注释）。 */
-                    /* 正拖着的就是这一行：它不吃悬停那一套（`group` 撤掉、悬停底色不给）。指针被捕获在它的「·」上，浏览器一路把它
-                       算作「指着」，不撤的话原地那个淡虚影上一直亮着 × ↗ 和悬停底色，字数也藏着。 */
-                    className={`${draggingId === item.id ? "" : "group "}relative mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
-                      dimmed ? "pointer-events-none opacity-35" : ""
-                    } ${
-                      mark !== undefined
-                        ? liveMarkClass(mark)
-                        : item.id === currentChapterId
-                          ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
-                          : draggingId === item.id
-                            ? ""
-                            : "hover:bg-white/60"
-                    }`}
-                  >
-                    {renaming ? (
-                      <ChapterNameField
-                        lead={
-                          <>
-                            {/* 只是那个记号，不是抓手：改名那一阵这一行拖不动。 */}
-                            <span aria-hidden="true" className={`-my-1 flex items-center self-stretch py-1 pl-2.5 ${handleTone}`}>
-                              {handleGlyph}
-                            </span>
-                            {numberCell}
-                          </>
-                        }
-                        label={`第${chapterHeading(session.planWork, item.id).number}章章名`}
-                        inputRef={chapterNameRef}
-                        value={chapterDraft}
-                        onChange={setChapterDraft}
-                        onConfirm={() => confirmChapterName(item.id)}
-                        onCancel={() => setRenamingChapterId(null)}
-                      />
-                    ) : (
-                    <button
-                      type="button"
-                      aria-expanded={
-                        item.id === currentChapterId ? beatsFoldedFor !== item.id : undefined
-                      }
-                      onClick={() => {
-                        // 刚按着「·」拖完松手：那一下 `click` 落在这颗按钮上（指针捕获在它里面），不是作者点了这一章。
-                        if (chapterDrag.justDropped()) return;
-                        // 点当前章：收 / 开它的节拍（作者 2026-09-14）。点别的章：切过去，展开着。
-                        setBeatsFoldedFor((held) =>
-                          item.id === currentChapterId && held !== item.id ? item.id : null,
-                        );
-                        session.setChapterId(item.id);
-                        session.setParagraph(null);
-                        session.setBeatId(null);
-                        onBeatModeClear?.();
-                      }}
-                      /*
-                       * `py-2` → `py-1`：作者 2026-09-09「可以适当减小显得紧凑一些」。
-                       * 上下各收 4px，有纲目的那一行 53 → 45。
-                       *
-                       * `self-stretch` 是跟着这一收补上的，不是顺手加的：外层是
-                       * `items-center`，按钮从前只有自己内容那么高（37px，行 46px），
-                       * 收成 29px 之后行里上下各会多出 5.5px 点不着的死区。撑满之后
-                       * 可点高度是整行的 40px——比改之前的 37px 还大一点。
-                       */
-                      /*
-                       * 横向那几格：**`gap-2` → `gap-1.5`、`px-2.5` → `pl-2.5 pr-0.5`**
-                       * （作者 2026-09-20：「标题显示出的字数太少，总字数更往右移动，缩小
-                       * 字数数字与功能按钮之间的gap」）。
-                       *
-                       * 这一行是一笔算得出来的账，232px 的侧栏里一格挨一格：左右两头的
-                       * 内边距 8 + 9、按钮自己的 `px-2.5` 20、▼/· 13、号 16、三道 `gap-2`
-                       * 24、字数 20（四位数 27）、↗ × 那一摞 24、行的 `gap-1` + `pr-1` 8。
-                       * 剩给标题的只有 **90px**（作者那本书四位数字数时 83px ≈ 5.9 个 14px
-                       * 的字）——截图上「4 杀人与复… 3919」削到五个字就是这么来的。
-                       *
-                       * 动的只有**空隙**，一格东西都没少、字号行高一个没改：
-                       * - 右内边距 10 → 2：标题多 8px，字数**整体右移 8px**，它和 ↗ 之间
-                       *   那道空隙 14 → 6（作者要的「缩小 gap」就是这一道：10px 是按钮自己
-                       *   的内边距，4px 才是行的 `gap-1`）；
-                       * - 三道横向间隙 8 → 6：标题再多 6px。
-                       *
-                       * 合起来标题 90 → 104（四位数时 83 → 97），**多一个字**。这已经是
-                       * 作者提的那个办法能挖出来的全部：再往上只能动侧栏 232px 这个宽度、
-                       * 或者字数那一格的字号——两样作者都没说，别顺手改。
-                       *
-                       * **`pr-0.5` 不许收成 `pr-0`**：那 2px 是字数右边最后一点呼吸，收光
-                       * 之后四位数会贴着按钮那一摞的左沿。
-                       *
-                       * 行高与 `py-1` / `self-stretch` 一个字没动（作者：「行高和行内其它
-                       * 元素别动」），可点高度照旧是整行 40px，理由见上面那一段。
-                       *
-                       * **左内边距 2026-09-30 挪进了底下那个「·」**（`pl-2.5` → 按钮 `pl-0`、「·」那一格
-                       * `pl-2.5`）：那一格是拖章的抓手，左边那 10px 要算在它的热区里。「·」离行左沿还是
-                       * 10px，一个像素都没挪，上面那笔账照旧。
-                       */
-                      className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-lg py-1 pl-0 pr-0.5 text-left"
-                    >
-                      {/* ▼ 从 13px 收到 11px（作者 2026-09-14：「那个 ▼ 开关图标，小一到两号」）。只收
-                          ▼ 那一支：「·」本来就只是一个点，跟着收会淡得看不见。节拍收起来时换成 ►，
-                          同一个字号（见上面 `beatsFoldedFor`）。
-
-                          **这一格是拖章的抓手**（作者 2026-09-30：「cursor移动到章节左侧的 · 附近时会变成可
-                          移动光标」）：热区是「·」连同它左边那 10px、上下撑满这一行（`-my-1 py-1` 把按钮的上下
-                          内边距也吃进来），别的地方都不是——整行都能拖的话，作者点一下章名切章时手一抖就挪了。
-                          按下没挪出门槛就松手，还是这颗按钮原来那一下（切章 / 收节拍）。拖不动的时候（live、
-                          冻着）不给抓手光标。 */}
-                      <span
-                        data-drag-handle=""
-                        onPointerDown={(event) => chapterDrag.begin(item.id, event)}
-                        className={`-my-1 flex items-center self-stretch py-1 pl-2.5 ${draggable ? "cursor-grab" : ""} ${handleTone}`}
-                      >
-                        {handleGlyph}
-                      </span>
-                      {/* 编号与章名是两个 part，所以两个 span：编号走
-                          等宽数字 + 字距，章名走正文字号。同一个 <span> 里
-                          换不了字形。
-
-                          号那一格**留够两位数的宽再右对齐**，否则一位数的章和两
-                          位数的章，右边章名的左边缘差一个数字（作者 2026-09-10
-                          报的「对不齐啊」：《巡夜录》有 11 章，第 10 行起整列往
-                          右错开）。
-
-                          宽度是 `2ch + 0.16em` 而不是 `2ch`：`tracking-[0.08em]`
-                          在**每个**数字后面都补一格，所以两位数占的是
-                          2×(1ch + 0.08em)，只留 2ch 还差那两格字距。`tabular-nums`
-                          保证每个数字等宽，这笔账才算得准——别删它。
-
-                          是**最小**宽度不是固定宽度：写到第 100 章那一格自己撑
-                          开，撑开之后那一列一起右移，仍然是齐的。 */}
-                      {numberCell}
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span
-                          className={`truncate text-[14px] ${
-                            item.id === currentChapterId
-                              ? "font-semibold text-[#2c3734]"
-                              : "text-[#645b53]"
-                          }`}
-                        >
-                          {/* **只补名字这一半**，不走 `chapterLabel`：号已经由左
-                              边那一格单独画了（上面那个 `.number`），这里再拼一个
-                              进去就成了「3 第3章 青绫纸」。 */}
-                          <LiveName
-                            mark={mark}
-                            title={
-                              chapterHeading(session.planWork, item.id).name || UNNAMED_CHAPTER
-                            }
-                          />
+              const { glyph: handleGlyph, tone: handleTone } = chapterHandle(item.id === currentChapterId, beatsFoldedFor === item.id);
+              const heading = chapterHeading(session.planWork, item.id);
+              const number = heading.number;
+              /*
+                改名那一支、这一章的节拍（只有正打开的那一章展开时有）、排在它后面的绿影：照旧在这一层拼（它们用着这一层的一堆状态），交给
+                `ChapterRow` 摆；没有的时候是 `null`，那几行（别的 300 章）的 props 一样就不重画。
+              */
+              const rename = renaming ? (
+                  <ChapterNameField
+                    lead={
+                      <>
+                        {/* 只是那个记号，不是抓手：改名那一阵这一行拖不动。 */}
+                        <span aria-hidden="true" className={`-my-1 flex items-center self-stretch py-1 pl-2.5 ${handleTone}`}>
+                          {handleGlyph}
                         </span>
-                        <OutlinePreview outline={item.outline} subject={item.id} />
-                      </span>
-                      {/*
-                        一个字都没有就**整格不渲染**（作者 2026-09-09：「没有字数的
-                        时候不显示 -」）。不是渲染空串：空串是一个没有字的元素，屏幕上
-                        看不出来，读屏器那边却还报得出一格。
-
-                        正文抬头那个「0 字」不跟着改：作者反对的是**那根破折号**，不是
-                        数字 0。抬头上「0 字」是一句读得出来的话；侧栏这里一根孤零零的
-                        「—」不是——它旁边没有任何字说明它在说什么。
-                      */}
-                      {/*
-                        画着影子的时候这一格让给那句短话：232px 一行里塞不下「号 + 名字 +
-                        字数 + 那句话 + ↗ ×」，先被挤掉的是名字（1024 的截图上「青绫纸」
-                        削成了「青...」）。这一刻要说的是这一行在被动，字数不是。
-                      */}
-                      {/*
-                        **指到这一行时字数让位给 ↗ ×**（2026-09-20）。两样东西叠在同一
-                        处，所以是一次原地交换，不是谁把谁挤走：行宽一个像素都不动。
-
-                        代价照实记：指着一行的时候看不见它的字数。换来的是那 24px 不再
-                        是死空间——作者报的「这个章节条目右侧空出来一块，没有顶满」就是
-                        它（实测：章名被截到 100px 就出省略号，而右边还空着 34px）。
-
-                        **只认 hover，~~不认 `group-focus-within`~~**（作者 2026-09-20：
-                        「章节选中但是没有hover的时候，希望右侧也照样显示字数」）。
-                        `focus-within` 那一版错在：点一下章那一行，行里那颗主按钮就取得
-                        了焦点，于是**只要这一章是选中的，字数就一直隐着**——作者截图上
-                        选中那一行右边空着，上下几行都好好显示，就是它。
-
-                        那一版是为了「Tab 走到 ↗ 上时两样字别叠在一起」。这件事改成让
-                        那两颗在 `focus-visible` 时自带白底（见 `OutlineJump`）：键盘走到
-                        它们身上时它们盖在字数上面，读得清；而点击不会触发
-                        `focus-visible`，字数照旧在。
-                      */}
-                      {itemCount > 0 && mark === undefined && (
-                        <span
-                          title={CHARACTER_COUNT_RULE}
-                          className={`text-[12px] text-[#aaa095] transition group-hover:opacity-0 ${
-                            // 锁显出来时（锁着、继承来的、部分锁定）它叠在这一行最右边：字数往左让一格，不叠在一起。
-                            lockLookOf(session, { kind: "chapter", id: item.id }) === "none" ? "" : "mr-6"
-                          }`}
-                        >
-                          {itemCount}
-                        </span>
-                      )}
-                    </button>
-                    )}
-                    {/* 这个 `title` 只进两句话——↗ 的读屏文本「去故事计划改
-                        「X」的章纲」，和 × 弹出来那句「删除「X」？」。两句都是一
-                        行字，旁边没有号；名字为空时括号里会是空的，作者在一个删除
-                        确认框上看不出自己要删的是哪一章。 */}
-                    {/* 那几个色块说的是什么，用一句短话摆出来——只有颜色的话，作者看不出
-                        「红」是要删掉还是被并走了。改名那一档不摆：名字上那串红绿自己就是
-                        那句话。 */}
-                    {liveMarkLabel(mark, session.liveRecalled !== null) !== undefined && (
-                      <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
-                        {liveMarkLabel(mark, session.liveRecalled !== null)}
-                      </span>
-                    )}
+                        <ChapterNumberCell current={item.id === currentChapterId} number={number} />
+                      </>
+                    }
+                    label={`第${number}章章名`}
+                    inputRef={chapterNameRef}
+                    value={chapterDraft}
+                    onChange={setChapterDraft}
+                    onConfirm={() => confirmChapterName(item.id)}
+                    onCancel={() => setRenamingChapterId(null)}
+                  />
+              ) : null;
+              /*
+                这一章那一组节拍的影子。**一章一组**：节拍的「排在谁后面」只在它自己那
+                一章里说得通，不认组的话别的章的绿影会画到这一章底下来。只在这一章展开着时算（别的章不画节拍）。
+              */
+              const beatShadow =
+                chapter !== null && item.id === chapter.id && beatsFoldedFor !== item.id
+                  ? liveShadowOf(liveLayers, { in: "beats", chapterId: item.id }, nameOf)
+                  : null;
+              const beats =
+                beatShadow === null || chapter === null ? null : (
+                  <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
+                    {/* 排在这一章最前面的那几拍绿影（`afterId` 为 null）。 */}
+                    {ghostsAfter(beatShadow, null).map((ghost, at) => (
+                      <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="pl-2 pr-1" />
+                    ))}
                     {/*
-                      ~~↗ × 那一摞排在行里、占一格 24px 的位~~——那 24px **平时是看不见
-                      的**（两颗都 `opacity-0`，指到这一行才实），于是每一行右边都有一块
-                      谁也用不上的空地，而左边的章名已经在出省略号了。作者 2026-09-20：
-                      「这个章节条目右侧空出来一块，没有顶满，有问题啊」。
-
-                      所以改成**叠在行上**：挪出流之后那颗按钮一直铺到行的右边，章名那一
-                      格跟着多拿 28px（实测 100 → 128，14px 的字多两个）。
-
-                      原来不敢条件渲染的两条理由，叠加层都没有违反：
-                      - 「一进一出就改行宽」——它根本不在流里，行宽从头到尾不动；
-                      - 「卷、章两行的 ↗ 右缘对齐立刻作废」——`right-1` 就是卷那一行的
-                        `pr-1`，右缘照旧对齐。
-
-                      改名那一阵整摞不画（`renaming`）：叠在右边上会盖住 ✓，指到这一行时作者看见的是 ↗ × 而不是 ✓。
+                      按正文里的次序摆（作者 2026-09-27：「章节下的节拍显示顺序调整，永远按照正文中的顺序显示，最早的文本区域显示第一个
+                      节拍，最晚的显示最后一个」）；没定范围的排在最后。只是摆的次序，存下的 `position` 不动（`beatsInTextOrder`）。
                     */}
-                    {!renaming && (
-                    <span className="pointer-events-none absolute inset-y-0 right-1 z-10 flex [&>*]:pointer-events-auto">
-                    <OutlineJump
-                      scope="chapter"
-                      targetId={item.id}
-                      title={modelChapterLabel(session.planWork, item.id)}
-                      /* 走的是**带影响预览**的那条路，不是裸 `deleteChapter(id)`：
-                         作者早先裁过「补删章，先给影响预览」，这一次只是把按钮挪
-                         了地方，那条裁决没跟着挪走。 */
-                      onDelete={() => {
-                        // 画着影子的时候删不掉章（判据只有 `session.liveLocked` 一个）。
-                        if (treeLocked) return;
-                        void session.deleteChapter(item.id, (impact) =>
-                          confirmDeleteChapter(
-                            modelChapterLabel(session.planWork, item.id),
-                            impact,
-                          ),
-                        );
-                      }}
-                    />
-                    {/* 锁定（作者 10-21）：这一行最右边那一格，同卷那一行。 */}
-                    <LockToggle target={{ kind: "chapter", id: item.id }} className="ml-1 self-center" />
-                    </span>
-                    )}
-                  </div>
-                  {chapter !== null && item.id === chapter.id && beatsFoldedFor !== item.id && (
-                    <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
-                      {/* 排在这一章最前面的那几拍绿影（`afterId` 为 null）。 */}
-                      {ghostsAfter(beatShadow, null).map((ghost, at) => (
-                        <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="pl-2 pr-1" />
-                      ))}
-                      {/*
-                        按正文里的次序摆（作者 2026-09-27：「章节下的节拍显示顺序调整，永远按照正文中的顺序显示，最早的文本区域显示第一个
-                        节拍，最晚的显示最后一个」）；没定范围的排在最后。只是摆的次序，存下的 `position` 不动（`beatsInTextOrder`）。
-                      */}
-                      {beatsInTextOrder(chapter.beats).map((beat) => {
-                        const active = session.beatId === beat.id;
-                        /** 这一拍上要画什么（没有影子就是 undefined）。 */
-                        const beatMark = beatShadow.rows[beat.id];
-                        /*
-                          改色那一条（H 单 `beat.fields`）：颜色就显示在这一行（行头那颗点），改的那一格只画 diff——那颗能点的不画，换成前后两颗
-                          （旧的淡、红圈，新的绿圈），行尾也就不再多一句「改动」。「跟着正文长」这一行不显示，照旧只靠底色和「改动」。
-                        */
-                        const colorDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "color") : undefined;
-                        /** 改名那一条（`beat.fields` 的标题）：名字那一格的前后，作者能直接在新名字上改（见下面画名字那一格）。 */
-                        const titleDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "title") : undefined;
-                        const editing = editingBeatId === beat.id;
-                        const color = beat.color;
-                        const range = beat.range;
-                        const characterCount =
-                          range === null || range === undefined
-                            ? 0
-                            : manuscriptCharacterCount(
-                                itemText,
-                                range.start,
-                                range.end,
-                              );
-                        return (
-                          <div key={beat.id}>
-                          <div
-                            /*
-                             * 右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，
-                             * 右 4px），和卷那一行同一个理由、同一个写法（见上面那一段
-                             * 「卷的右上箭头和章没有对齐」）——这一行右边那一条现在要和
-                             * 章那一行右边那一条按同样的四段拼出来，见底下那个占位。
-                             *
-                             * `hover:bg-white/60` 是作者 2026-09-09 要的（「节拍 hover
-                             * 到上面没有阴影，应该参考章的hover效果」）。**照抄章那一行
-                             * 没选中时的那一个类**，不是另调一个近似色：两行挨着，两种
-                             * 白就是两种东西。底下那个 `style` 只在选中时才写
-                             * `background`，所以没选中这一支不会被行内样式盖掉。
-                             *
-                             * ~~`hover:text-[#5a5149]`~~ 跟着删了：它从来没生效过。底下
-                             * `style` 里的 `color` 是行内样式，任何类都盖不过它——浏览器
-                             * 里指上去读到的是 `color(srgb 0.343 0.547 0.404)`（那句
-                             * `color-mix`），不是 `#5a5149`。留着就是一个没人知道还算不
-                             * 算数的类。
-                             */
-                            data-beat-row={beat.id}
-                            data-live-mark={beatMark?.of}
-                            // 浅的那几层：落点不认它（同章那一行）。
-                            data-live-faint={beatMark?.faint ? "" : undefined}
-                            className={`group/beat relative flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left text-[13px] transition ${
-                              beatMark !== undefined
-                                ? liveMarkClass(beatMark)
-                                : active
-                                  ? "z-20 font-medium opacity-100 shadow-sm"
-                                  : "text-[#958a7f] hover:bg-white/60"
-                            }`}
-                            /*
-                              有记号的时候**不写那一行 `background`**：行内样式盖得过任何
-                              类，写了的话红影绿影会被这一拍自己的颜色顶掉，屏幕上就只剩
-                              一圈边。文字颜色照旧跟着这一拍走，那是它的身份。
-                            */
+                    {beatsInTextOrder(chapter.beats).map((beat) => {
+                      const active = session.beatId === beat.id;
+                      /** 这一拍上要画什么（没有影子就是 undefined）。 */
+                      const beatMark = beatShadow.rows[beat.id];
+                      /*
+                        改色那一条（H 单 `beat.fields`）：颜色就显示在这一行（行头那颗点），改的那一格只画 diff——那颗能点的不画，换成前后两颗
+                        （旧的淡、红圈，新的绿圈），行尾也就不再多一句「改动」。「跟着正文长」这一行不显示，照旧只靠底色和「改动」。
+                      */
+                      const colorDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "color") : undefined;
+                      /** 改名那一条（`beat.fields` 的标题）：名字那一格的前后，作者能直接在新名字上改（见下面画名字那一格）。 */
+                      const titleDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "title") : undefined;
+                      const editing = editingBeatId === beat.id;
+                      const color = beat.color;
+                      const range = beat.range;
+                      const characterCount =
+                        range === null || range === undefined
+                          ? 0
+                          : manuscriptCharacterCount(
+                              itemText,
+                              range.start,
+                              range.end,
+                            );
+                      return (
+                        <div key={beat.id}>
+                        <div
+                          /*
+                           * 右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，
+                           * 右 4px），和卷那一行同一个理由、同一个写法（见上面那一段
+                           * 「卷的右上箭头和章没有对齐」）——这一行右边那一条现在要和
+                           * 章那一行右边那一条按同样的四段拼出来，见底下那个占位。
+                           *
+                           * `hover:bg-white/60` 是作者 2026-09-09 要的（「节拍 hover
+                           * 到上面没有阴影，应该参考章的hover效果」）。**照抄章那一行
+                           * 没选中时的那一个类**，不是另调一个近似色：两行挨着，两种
+                           * 白就是两种东西。底下那个 `style` 只在选中时才写
+                           * `background`，所以没选中这一支不会被行内样式盖掉。
+                           *
+                           * ~~`hover:text-[#5a5149]`~~ 跟着删了：它从来没生效过。底下
+                           * `style` 里的 `color` 是行内样式，任何类都盖不过它——浏览器
+                           * 里指上去读到的是 `color(srgb 0.343 0.547 0.404)`（那句
+                           * `color-mix`），不是 `#5a5149`。留着就是一个没人知道还算不
+                           * 算数的类。
+                           */
+                          data-beat-row={beat.id}
+                          data-live-mark={beatMark?.of}
+                          // 浅的那几层：落点不认它（同章那一行）。
+                          data-live-faint={beatMark?.faint ? "" : undefined}
+                          className={`group/beat relative flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left text-[13px] transition ${
+                            beatMark !== undefined
+                              ? liveMarkClass(beatMark)
+                              : active
+                                ? "z-20 font-medium opacity-100 shadow-sm"
+                                : "text-[#958a7f] hover:bg-white/60"
+                          }`}
+                          /*
+                            有记号的时候**不写那一行 `background`**：行内样式盖得过任何
+                            类，写了的话红影绿影会被这一拍自己的颜色顶掉，屏幕上就只剩
+                            一圈边。文字颜色照旧跟着这一拍走，那是它的身份。
+                          */
+                          style={{
+                            color: active
+                              ? color
+                              : `color-mix(in srgb, ${color} 48%, #71675e)`,
+                            ...(active && beatMark === undefined
+                              ? {
+                                  background: `color-mix(in srgb, ${color} 13%, white)`,
+                                }
+                              : {}),
+                          }}
+                          onClick={() => {
+                            if (!active) onBeatSelect?.(beat.id);
+                            setEditingBeatId(beat.id);
+                            setEditingTitle(beat.title);
+                          }}
+                        >
+                          {colorDiff !== undefined ? (
+                            <span data-live-beat-color="" className="flex shrink-0 items-center gap-1">
+                              {/* 两颗点的底色就是那两种颜色（`style`），挂不带底色的 `before` / `after`：换看法只藏另一颗，不压它的颜色。 */}
+                              <span
+                                data-diff="removed"
+                                title={`原来的颜色 ${colorDiff.before}`}
+                                className={`${DIFF_SIDE.before} h-2.5 w-2.5 rounded-full opacity-45 ring-2 ring-[#9c4c4c]/45`}
+                                style={{ background: colorDiff.before }}
+                              />
+                              <span
+                                data-diff="added"
+                                title={`改成的颜色 ${colorDiff.after}`}
+                                className={`${DIFF_SIDE.after} h-2.5 w-2.5 rounded-full ring-2 ring-[#2f6b41]/45`}
+                                style={{ background: colorDiff.after }}
+                              />
+                            </span>
+                          ) : (
+                          <button
+                            type="button"
+                            aria-label={`更改节拍「${beat.title}」颜色`}
+                            className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white/75 transition hover:scale-125"
                             style={{
-                              color: active
-                                ? color
-                                : `color-mix(in srgb, ${color} 48%, #71675e)`,
-                              ...(active && beatMark === undefined
-                                ? {
-                                    background: `color-mix(in srgb, ${color} 13%, white)`,
-                                  }
-                                : {}),
+                              background: color,
+                              boxShadow: active
+                                ? `0 0 0 2px color-mix(in srgb, ${color} 28%, transparent)`
+                                : "none",
                             }}
-                            onClick={() => {
-                              if (!active) onBeatSelect?.(beat.id);
-                              setEditingBeatId(beat.id);
-                              setEditingTitle(beat.title);
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setColorBeatId((current) =>
+                                current === beat.id ? null : beat.id,
+                              );
                             }}
-                          >
-                            {colorDiff !== undefined ? (
-                              <span data-live-beat-color="" className="flex shrink-0 items-center gap-1">
-                                {/* 两颗点的底色就是那两种颜色（`style`），挂不带底色的 `before` / `after`：换看法只藏另一颗，不压它的颜色。 */}
-                                <span
-                                  data-diff="removed"
-                                  title={`原来的颜色 ${colorDiff.before}`}
-                                  className={`${DIFF_SIDE.before} h-2.5 w-2.5 rounded-full opacity-45 ring-2 ring-[#9c4c4c]/45`}
-                                  style={{ background: colorDiff.before }}
-                                />
-                                <span
-                                  data-diff="added"
-                                  title={`改成的颜色 ${colorDiff.after}`}
-                                  className={`${DIFF_SIDE.after} h-2.5 w-2.5 rounded-full ring-2 ring-[#2f6b41]/45`}
-                                  style={{ background: colorDiff.after }}
-                                />
-                              </span>
-                            ) : (
+                          />
+                          )}
+                          {editing ? (
+                            <input
+                              ref={titleInputRef}
+                              aria-label={`节拍「${beat.title}」名称`}
+                              value={editingTitle}
+                              onChange={(event) =>
+                                setEditingTitle(event.target.value)
+                              }
+                              onClick={(event) => event.stopPropagation()}
+                              onKeyDown={(event) => {
+                                // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+                                if (imeComposing(event)) return;
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  confirmRename(beat.id);
+                                }
+                                if (event.key === "Escape") {
+                                  setEditingBeatId(null);
+                                }
+                              }}
+                              className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] font-medium outline-none"
+                            />
+                          ) : (
+                            /*
+                              截断放在**名字那一行自己身上**，不放在外面这一层：改范围
+                              那一类的引文另起一行，外层要是 `truncate`，那一行连同它一
+                              起被削掉——1440 的截图上看到的就是半句话断在「沈砚入司的」。
+                            */
+                            <span className="min-w-0 flex-1">
+                              {titleDiff !== undefined ? (
+                                /*
+                                  live 画着给这一拍改名：新名字能直接改（作者 10-16：「proposal 修改节拍标题或章名的情况下，它改了什么用户就也能在 diff
+                                  界面改什么」；`editable`，认不出 / 显示旧版 / 不是待处理就照旧只读）。节拍名在创作页只显示在这一行（正文色带不写名字），
+                                  能改的就是这一处。只有名字那一格接编辑，这一行其余的地方照旧点了选这一拍；点在名字上是落光标（`EditableLiveDiff`
+                                  拦下了点击，这一行的 `onClick` 收不到）。**不截断**：截断的格子里光标走到右边就看不见了，改名那几拍折成两行。
+                                */
+                                <span data-live-beat-title="" className="block break-words">
+                                  <LiveHit>
+                                    <LiveCharDiff before={titleDiff.before} after={titleDiff.after} oneLine editable />
+                                  </LiveHit>
+                                </span>
+                              ) : (
+                                <span className="block truncate">
+                                  <LiveName mark={beatMark} title={beat.title} />
+                                </span>
+                              )}
+                              {/*
+                                ~~`<LiveFields mark={beatMark} />`（一行「范围从「…」到「…」」）~~：行上只画它平时显示的那几格（作者 10-05，
+                                规矩在 `LiveCell` 头上）。这一行显示的是节拍名和字数，**范围平时显示在正文里**（节拍色带），改范围那一条的
+                                前后也已经画在那儿（`liveBandsOf`：旧范围红、新范围绿）。这一行只靠底色说「这一拍被动了」。
+                              */}
+                            </span>
+                          )}
+                          {/*
+                            作者 2026-09-09：「你看看，对不齐啊」——章那一行的字数
+                            右缘在 181，节拍这一行的在 215，差 34px。
+
+                            **这里不写 34。** 34 是两边各自算完之后的差，谁改了任何
+                            一边它当场就是错的。章那一行从右边缘往里数是四段：
+                            外层 `pr-1`（4）→ `OutlineJump` 的 `w-6`（24）→ 外层
+                            `gap-1`（4）→ 按钮的 `px-2.5` 右半边（10），合起来 42。
+                            这一条把**同样四段、同样的类**照原样摆一遍：行上的
+                            `pr-1`、这里的 `pr-2.5`、`gap-1`，加一个和 ↗ 同宽的
+                            `w-6` 占位。节拍没有 ↗/× 这两颗按钮，那一格就是空的——
+                            空的也得占着，不然右缘无从对齐。
+
+                            占位是 `aria-hidden` 的空 `<span>`：屏幕上什么都没有，
+                            读屏器那边也不多报一格。
+
+                            **上面这笔账 2026-09-20 起就对不上了，10-25 重算**（作者 10-25 要节拍那一行加删除按钮那一单，量出来节拍的字数右缘比章
+                            那一行的往左差 36px，在改之前的 main `8472514` 上就是这样）：那天章那一行的 ↗ × 挪成叠在行上（见章那一行「叠在行上」
+                            那一段），章名那颗按钮一直铺到行的右边，章的字数右缘离行右边只剩 6px（行的 `pr-1` 4 + 按钮的 `pr-0.5` 2），节拍这边
+                            还照四段 42px 留着那一格空地。~~`pr-2.5` + `gap-1` + `w-6` 占位~~ → 下面那一格只留 `pr-0.5`：行上 `pr-1` 4 + 2 = 6，
+                            和章那一行同样两段、同样的类。
+                            - 锁显出来时（锁着、继承来的、部分锁定）锁叠在最右边：字数往左让一格（`mr-6`），同章那一行那一句。
+                            - 指着这一行时锁（淡）和删除那颗 × 都显出来：字数让到 × 左边（`mr-11`），不叠在一起（见 × 那一段）。
+                            - 改名那一阵 ✓ 同样让开锁（`mr-6`）：改名时多半正指着这一行，锁是显着的。
+                          */}
+                          {(liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])) !== undefined && (
+                            <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
+                              {liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])}
+                            </span>
+                          )}
+                          <span className="ml-auto flex shrink-0 items-center pr-0.5">
+                          {editing ? (
                             <button
                               type="button"
-                              aria-label={`更改节拍「${beat.title}」颜色`}
-                              className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white/75 transition hover:scale-125"
-                              style={{
-                                background: color,
-                                boxShadow: active
-                                  ? `0 0 0 2px color-mix(in srgb, ${color} 28%, transparent)`
-                                  : "none",
-                              }}
+                              aria-label={`确认节拍「${beat.title}」名称`}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                setColorBeatId((current) =>
-                                  current === beat.id ? null : beat.id,
-                                );
+                                confirmRename(beat.id);
                               }}
-                            />
-                            )}
-                            {editing ? (
-                              <input
-                                ref={titleInputRef}
-                                aria-label={`节拍「${beat.title}」名称`}
-                                value={editingTitle}
-                                onChange={(event) =>
-                                  setEditingTitle(event.target.value)
-                                }
-                                onClick={(event) => event.stopPropagation()}
-                                onKeyDown={(event) => {
-                                  // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
-                                  if (imeComposing(event)) return;
-                                  if (event.key === "Enter") {
-                                    event.preventDefault();
-                                    confirmRename(beat.id);
-                                  }
-                                  if (event.key === "Escape") {
-                                    setEditingBeatId(null);
-                                  }
-                                }}
-                                className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] font-medium outline-none"
-                              />
-                            ) : (
-                              /*
-                                截断放在**名字那一行自己身上**，不放在外面这一层：改范围
-                                那一类的引文另起一行，外层要是 `truncate`，那一行连同它一
-                                起被削掉——1440 的截图上看到的就是半句话断在「沈砚入司的」。
-                              */
-                              <span className="min-w-0 flex-1">
-                                {titleDiff !== undefined ? (
-                                  /*
-                                    live 画着给这一拍改名：新名字能直接改（作者 10-16：「proposal 修改节拍标题或章名的情况下，它改了什么用户就也能在 diff
-                                    界面改什么」；`editable`，认不出 / 显示旧版 / 不是待处理就照旧只读）。节拍名在创作页只显示在这一行（正文色带不写名字），
-                                    能改的就是这一处。只有名字那一格接编辑，这一行其余的地方照旧点了选这一拍；点在名字上是落光标（`EditableLiveDiff`
-                                    拦下了点击，这一行的 `onClick` 收不到）。**不截断**：截断的格子里光标走到右边就看不见了，改名那几拍折成两行。
-                                  */
-                                  <span data-live-beat-title="" className="block break-words">
-                                    <LiveHit>
-                                      <LiveCharDiff before={titleDiff.before} after={titleDiff.after} oneLine editable />
-                                    </LiveHit>
-                                  </span>
-                                ) : (
-                                  <span className="block truncate">
-                                    <LiveName mark={beatMark} title={beat.title} />
-                                  </span>
-                                )}
-                                {/*
-                                  ~~`<LiveFields mark={beatMark} />`（一行「范围从「…」到「…」」）~~：行上只画它平时显示的那几格（作者 10-05，
-                                  规矩在 `LiveCell` 头上）。这一行显示的是节拍名和字数，**范围平时显示在正文里**（节拍色带），改范围那一条的
-                                  前后也已经画在那儿（`liveBandsOf`：旧范围红、新范围绿）。这一行只靠底色说「这一拍被动了」。
-                                */}
-                              </span>
-                            )}
-                            {/*
-                              作者 2026-09-09：「你看看，对不齐啊」——章那一行的字数
-                              右缘在 181，节拍这一行的在 215，差 34px。
+                              className="mr-6 grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
+                            >
+                              ✓
+                            </button>
+                          ) : (
+                            /*
+                              章那一行报不报数、节拍这一行报不报数，是**同一条规矩**
+                              ——上面那段注释说的「同一份文本、同一把尺」不只管数怎么
+                              算，也管什么时候不报。一个字都没有就整格不渲染。
 
-                              **这里不写 34。** 34 是两边各自算完之后的差，谁改了任何
-                              一边它当场就是错的。章那一行从右边缘往里数是四段：
-                              外层 `pr-1`（4）→ `OutlineJump` 的 `w-6`（24）→ 外层
-                              `gap-1`（4）→ 按钮的 `px-2.5` 右半边（10），合起来 42。
-                              这一条把**同样四段、同样的类**照原样摆一遍：行上的
-                              `pr-1`、这里的 `pr-2.5`、`gap-1`，加一个和 ↗ 同宽的
-                              `w-6` 占位。节拍没有 ↗/× 这两颗按钮，那一格就是空的——
-                              空的也得占着，不然右缘无从对齐。
-
-                              占位是 `aria-hidden` 的空 `<span>`：屏幕上什么都没有，
-                              读屏器那边也不多报一格。
-
-                              **上面这笔账 2026-09-20 起就对不上了，10-25 重算**（作者 10-25 要节拍那一行加删除按钮那一单，量出来节拍的字数右缘比章
-                              那一行的往左差 36px，在改之前的 main `8472514` 上就是这样）：那天章那一行的 ↗ × 挪成叠在行上（见章那一行「叠在行上」
-                              那一段），章名那颗按钮一直铺到行的右边，章的字数右缘离行右边只剩 6px（行的 `pr-1` 4 + 按钮的 `pr-0.5` 2），节拍这边
-                              还照四段 42px 留着那一格空地。~~`pr-2.5` + `gap-1` + `w-6` 占位~~ → 下面那一格只留 `pr-0.5`：行上 `pr-1` 4 + 2 = 6，
-                              和章那一行同样两段、同样的类。
-                              - 锁显出来时（锁着、继承来的、部分锁定）锁叠在最右边：字数往左让一格（`mr-6`），同章那一行那一句。
-                              - 指着这一行时锁（淡）和删除那颗 × 都显出来：字数让到 × 左边（`mr-11`），不叠在一起（见 × 那一段）。
-                              - 改名那一阵 ✓ 同样让开锁（`mr-6`）：改名时多半正指着这一行，锁是显着的。
-                            */}
-                            {(liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])) !== undefined && (
-                              <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
-                                {liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])}
-                              </span>
-                            )}
-                            <span className="ml-auto flex shrink-0 items-center pr-0.5">
-                            {editing ? (
+                              这一格的两个 0 没有分别：没有范围的节拍和有范围但一个字
+                              没写的节拍，从前印的都是同一根「—」，撤掉它没有抹掉任何
+                              今天分得开的区别。它也不是这一行唯一的点击目标——外层那个
+                              `<div>` 的 `onClick` 干的是同一件事（选中并改名）。
+                            */
+                            characterCount > 0 && (
                               <button
                                 type="button"
-                                aria-label={`确认节拍「${beat.title}」名称`}
+                                aria-label={`节拍「${beat.title}」字数 ${characterCount}`}
+                                title={CHARACTER_COUNT_RULE}
                                 onClick={(event) => {
                                   event.stopPropagation();
-                                  confirmRename(beat.id);
+                                  if (!active) onBeatSelect?.(beat.id);
+                                  setEditingBeatId(beat.id);
+                                  setEditingTitle(beat.title);
                                 }}
-                                className="mr-6 grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
+                                /*
+                                  让位（作者 10-25，照章那一行「锁显出来时字数往左让一格」那种让法，见上面那一段）：平时右缘和章那一行的字数对齐；锁显出来
+                                  时让一格（`mr-6`）；指着这一行时让到删除那颗 × 左边（`mr-11`：× 占右边 28–44px，字数右缘落在 50px）。
+                                */
+                                className={`text-[12px] tabular-nums opacity-60 transition-[margin] group-hover/beat:mr-11 ${
+                                  lockLookOf(session, { kind: "beat", id: beat.id }) === "none" ? "" : "mr-6"
+                                }`}
                               >
-                                ✓
+                                {characterCount}
                               </button>
-                            ) : (
-                              /*
-                                章那一行报不报数、节拍这一行报不报数，是**同一条规矩**
-                                ——上面那段注释说的「同一份文本、同一把尺」不只管数怎么
-                                算，也管什么时候不报。一个字都没有就整格不渲染。
+                            )
+                          )}
+                          </span>
+                          {/*
+                            锁定（作者 10-21）：同卷、章那两行，最右边那一格；落在上面那一格留出来的右边那一块里，不挤字数。没锁时指到这一行才显
+                            （`group/beat`）。
+                          */}
+                          {/*
+                            删这一拍（作者 10-25：「侧边栏节拍hover上去显示删除按钮」）：样子照章那一行那颗 ×（同一个 `Glyph`、同尺寸、同颜色、同悬停红），
+                            平时看不见，指到这一行（`group/beat`）或 Tab 停上去（`focus-visible`，自带白底，压在字数上也读得清，同 `OutlineJump`）才显。
+                            叠在锁左边：锁占右边 4–24px，× 隔 4px（同章那一行 × 和右边那一颗的间距）占 28–44px；字数指着时让到它左边（见字数那一格）。
 
-                                这一格的两个 0 没有分别：没有范围的节拍和有范围但一个字
-                                没写的节拍，从前印的都是同一根「—」，撤掉它没有抹掉任何
-                                今天分得开的区别。它也不是这一行唯一的点击目标——外层那个
-                                `<div>` 的 `onClick` 干的是同一件事（选中并改名）。
-                              */
-                              characterCount > 0 && (
-                                <button
-                                  type="button"
-                                  aria-label={`节拍「${beat.title}」字数 ${characterCount}`}
-                                  title={CHARACTER_COUNT_RULE}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    if (!active) onBeatSelect?.(beat.id);
-                                    setEditingBeatId(beat.id);
-                                    setEditingTitle(beat.title);
-                                  }}
-                                  /*
-                                    让位（作者 10-25，照章那一行「锁显出来时字数往左让一格」那种让法，见上面那一段）：平时右缘和章那一行的字数对齐；锁显出来
-                                    时让一格（`mr-6`）；指着这一行时让到删除那颗 × 左边（`mr-11`：× 占右边 28–44px，字数右缘落在 50px）。
-                                  */
-                                  className={`text-[12px] tabular-nums opacity-60 transition-[margin] group-hover/beat:mr-11 ${
-                                    lockLookOf(session, { kind: "beat", id: beat.id }) === "none" ? "" : "mr-6"
-                                  }`}
-                                >
-                                  {characterCount}
-                                </button>
-                              )
-                            )}
-                            </span>
-                            {/*
-                              锁定（作者 10-21）：同卷、章那两行，最右边那一格；落在上面那一格留出来的右边那一块里，不挤字数。没锁时指到这一行才显
-                              （`group/beat`）。
-                            */}
-                            {/*
-                              删这一拍（作者 10-25：「侧边栏节拍hover上去显示删除按钮」）：样子照章那一行那颗 ×（同一个 `Glyph`、同尺寸、同颜色、同悬停红），
-                              平时看不见，指到这一行（`group/beat`）或 Tab 停上去（`focus-visible`，自带白底，压在字数上也读得清，同 `OutlineJump`）才显。
-                              叠在锁左边：锁占右边 4–24px，× 隔 4px（同章那一行 × 和右边那一颗的间距）占 28–44px；字数指着时让到它左边（见字数那一格）。
-
-                              - 改名那一阵（显示 ✓）不画：作者正在给它起名，旁边冒一颗删除是手滑的地方。
-                              - 锁着照样能删：锁只管 AI（作者 10-21「只有用户本人通过前端能修改」），这一颗不因为锁灰掉。全局锁定、自动模式在跑也照常
-                                （10-22 CONTROL 定：跑着时正文编辑不锁，章树也一样）。
-                              - 画着影子（`treeLocked`）的时候删不掉，同删章那一句。
-                              - 先问一句（`confirmDeleteBeat`），作者自己删不带墓碑；会话当场拒了（这一章冻着之类）照写入失败那一套报。
-                            */}
-                            {!editing && (
-                              <button
-                                type="button"
-                                data-beat-delete=""
-                                aria-label={`删除节拍「${beat.title === "" ? "未命名节拍" : beat.title}」`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (treeLocked) return;
-                                  const title = beat.title === "" ? "未命名节拍" : beat.title;
-                                  if (!confirmDeleteBeat(title, planNodesAnchoredAtBeat(session.planWork, beat.id).length)) return;
-                                  const refused = session.deleteBeat(beat.id);
-                                  if (refused !== undefined) session.reportRefusal(`节拍「${title}」没有删：${refused.why}`);
-                                }}
-                                className="absolute right-7 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
-                              >
-                                <Glyph name="close" />
-                              </button>
-                            )}
-                            <LockToggle
-                              target={{ kind: "beat", id: beat.id }}
-                              reveal="group-hover/beat:opacity-60"
-                              className="absolute right-1 top-1/2 -translate-y-1/2"
-                            />
-                            {colorBeatId === beat.id && (
-                              <div
-                                className={`absolute left-1 top-8 ${LAYER.popup} w-[164px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-2.5 shadow-xl`}
-                                onClick={(event) => event.stopPropagation()}
-                              >
-                                <div className="grid grid-cols-4 gap-2">
-                                  {[
-                                    "#5b8def",
-                                    "#3cb371",
-                                    "#d49a18",
-                                    "#d4679a",
-                                    "#8a7ce6",
-                                    "#2aa8a0",
-                                    "#e07a4c",
-                                    "#6b9e3a",
-                                  ].map((preset) => (
-                                    <button
-                                      type="button"
-                                      key={preset}
-                                      aria-label={`使用颜色 ${preset}`}
-                                      className="h-6 rounded-md border-2 border-white shadow-sm transition hover:scale-110"
-                                      style={{ background: preset }}
-                                      onClick={() => {
-                                        // 画着影子的时候改不了颜色。
-                                        if (treeLocked) return;
-                                        session.setBeatColor(beat.id, preset);
-                                        setColorBeatId(null);
-                                      }}
-                                    />
-                                  ))}
-                                </div>
-                                <label className="mt-2 flex items-center justify-between text-[12px] text-[#8f8378]">
-                                  自定义颜色
-                                  <input
-                                    type="color"
-                                    aria-label="自定义节拍颜色"
-                                    value={color}
-                                    onChange={(event) => {
+                            - 改名那一阵（显示 ✓）不画：作者正在给它起名，旁边冒一颗删除是手滑的地方。
+                            - 锁着照样能删：锁只管 AI（作者 10-21「只有用户本人通过前端能修改」），这一颗不因为锁灰掉。全局锁定、自动模式在跑也照常
+                              （10-22 CONTROL 定：跑着时正文编辑不锁，章树也一样）。
+                            - 画着影子（`treeLocked`）的时候删不掉，同删章那一句。
+                            - 先问一句（`confirmDeleteBeat`），作者自己删不带墓碑；会话当场拒了（这一章冻着之类）照写入失败那一套报。
+                          */}
+                          {!editing && (
+                            <button
+                              type="button"
+                              data-beat-delete=""
+                              aria-label={`删除节拍「${beat.title === "" ? "未命名节拍" : beat.title}」`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (treeLocked) return;
+                                const title = beat.title === "" ? "未命名节拍" : beat.title;
+                                if (!confirmDeleteBeat(title, planNodesAnchoredAtBeat(session.planWork, beat.id).length)) return;
+                                const refused = session.deleteBeat(beat.id);
+                                if (refused !== undefined) session.reportRefusal(`节拍「${title}」没有删：${refused.why}`);
+                              }}
+                              className="absolute right-7 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
+                            >
+                              <Glyph name="close" />
+                            </button>
+                          )}
+                          <LockToggle
+                            target={{ kind: "beat", id: beat.id }}
+                            reveal="group-hover/beat:opacity-60"
+                            className="absolute right-1 top-1/2 -translate-y-1/2"
+                          />
+                          {colorBeatId === beat.id && (
+                            <div
+                              className={`absolute left-1 top-8 ${LAYER.popup} w-[164px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-2.5 shadow-xl`}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <div className="grid grid-cols-4 gap-2">
+                                {[
+                                  "#5b8def",
+                                  "#3cb371",
+                                  "#d49a18",
+                                  "#d4679a",
+                                  "#8a7ce6",
+                                  "#2aa8a0",
+                                  "#e07a4c",
+                                  "#6b9e3a",
+                                ].map((preset) => (
+                                  <button
+                                    type="button"
+                                    key={preset}
+                                    aria-label={`使用颜色 ${preset}`}
+                                    className="h-6 rounded-md border-2 border-white shadow-sm transition hover:scale-110"
+                                    style={{ background: preset }}
+                                    onClick={() => {
+                                      // 画着影子的时候改不了颜色。
                                       if (treeLocked) return;
-                                      session.setBeatColor(beat.id, event.target.value);
+                                      session.setBeatColor(beat.id, preset);
+                                      setColorBeatId(null);
                                     }}
-                                    className="h-6 w-10 cursor-pointer border-0 bg-transparent p-0"
                                   />
-                                </label>
+                                ))}
                               </div>
-                            )}
-                          </div>
-                          {/* 排在这一拍后面的绿影。 */}
-                          {ghostsAfter(beatShadow, beat.id).map((ghost, at) => (
-                            <LiveGhostRow
-                              key={`${ghost.title}-${at}`}
-                              ghost={ghost}
-                              indent="pl-2 pr-1"
-                            />
-                          ))}
-                          </div>
-                        );
-                      })}
-                      <AddRowField
-                        label="添加节奏"
-                        placeholder="添加节奏"
-                        confirmLabel="确认添加节奏"
-                        onAdd={addBeat}
-                      />
-                    </div>
-                  )}
-                  {/* 排在这一章后面的绿影。摆在这一章整块（含它那几拍）之后，
+                              <label className="mt-2 flex items-center justify-between text-[12px] text-[#8f8378]">
+                                自定义颜色
+                                <input
+                                  type="color"
+                                  aria-label="自定义节拍颜色"
+                                  value={color}
+                                  onChange={(event) => {
+                                    if (treeLocked) return;
+                                    session.setBeatColor(beat.id, event.target.value);
+                                  }}
+                                  className="h-6 w-10 cursor-pointer border-0 bg-transparent p-0"
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                        {/* 排在这一拍后面的绿影。 */}
+                        {ghostsAfter(beatShadow, beat.id).map((ghost, at) => (
+                          <LiveGhostRow
+                            key={`${ghost.title}-${at}`}
+                            ghost={ghost}
+                            indent="pl-2 pr-1"
+                          />
+                        ))}
+                        </div>
+                      );
+                    })}
+                    <AddRowField
+                      label="添加节奏"
+                      placeholder="添加节奏"
+                      confirmLabel="确认添加节奏"
+                      onAdd={addBeat}
+                    />
+                  </div>
+                );
+              const ghostRows = ghostsAfter(shadow, item.id);
+              const ghosts =
+                ghostRows.length === 0 ? null : (
+                  <>
+                    {/* 排在这一章后面的绿影。摆在这一章整块（含它那几拍）之后，
                       「排在谁后面」在屏幕上才对得上。 */}
-                  {ghostsAfter(shadow, item.id).map((ghost, at) => (
-                    <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-2.5" />
-                  ))}
-                </div>
+                    {ghostRows.map((ghost, at) => (
+                      <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-2.5" />
+                    ))}
+                  </>
+                );
+              return (
+                <ChapterRow
+                  key={item.id}
+                  item={item}
+                  number={number}
+                  name={heading.name}
+                  label={modelChapterLabel(session.planWork, item.id)}
+                  count={itemCount}
+                  current={item.id === currentChapterId}
+                  beatsFolded={beatsFoldedFor === item.id}
+                  dragging={draggingId === item.id}
+                  draggable={draggable}
+                  dimmed={dimmed}
+                  mark={mark}
+                  rename={rename}
+                  beats={beats}
+                  ghosts={ghosts}
+                />
               );
             })}
             {/*
@@ -2044,6 +2228,7 @@ function StructureTree({
         />
       )}
     </LeftRail>
+    </TreeRowContext.Provider>
   );
 }
 

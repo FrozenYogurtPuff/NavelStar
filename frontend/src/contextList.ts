@@ -563,10 +563,19 @@ function materialScore(material: Material, corpus: Corpus): number {
  * 自己抄一份。
  */
 export function chapterWords(chapter: Chapter): number {
-  const held = countedChapters.get(chapter.id);
-  if (held !== undefined && held.text === chapter.text) return held.words;
-  const words = manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
-  countedChapters.set(chapter.id, { text: chapter.text, words });
+  return chapterTextCount(chapter.id, chapter.text);
+}
+
+/**
+ * 这一章这一份正文有多少字（同 `chapterWords`，同一张表）。章树每一行报的字数也走它（EXP-BATCH2 单 5 · M4）：~~每画一次全书每章重数一遍~~——
+ * 310 章 180 万字的书上作者每打一个字光数字数 8 ms；正文没换（同一个字符串）就回上一次数的，打字那一章换了一份才重数它。章树数的是草稿
+ * （`drafts[id] ?? text`），协作格的清单拼进去的也是同一份草稿，两处问的是同一个字符串，不来回顶掉。
+ */
+export function chapterTextCount(chapterId: string, text: string): number {
+  const held = countedChapters.get(chapterId);
+  if (held !== undefined && held.text === text) return held.words;
+  const words = manuscriptCharacterCount(text, 0, text.length);
+  countedChapters.set(chapterId, { text, words });
   return words;
 }
 

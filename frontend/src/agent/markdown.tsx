@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { memo, useMemo, type CSSProperties, type ReactNode } from "react";
 import { mayHoldParagraphRef, ParagraphRefText } from "./paragraphLinks";
 
 /**
@@ -834,9 +834,14 @@ function renderBlock(block: Block, key: number): ReactNode {
  * 字号和颜色**由外面那一层给**：同一份渲染器要同时用在回答正文（13px，深）和思考
  * 正文（12px，浅）上，两处只差一个容器 class。所以这里只管粗细、边框、间距。
  */
-export function Markdown({ text }: { text: string }) {
-  return <>{parse(text).map((block, index) => renderBlock(block, index))}</>;
-}
+/**
+ * **同一段字不重画、不重新解析**（EXP-BATCH2 单 5 · M4，exp W8）：协作记录那几轮跟着作者每打一个字重画，~~每一轮每次重新解析一遍~~——几十轮的对话
+ * 每打一个字就是几十次解析。只吃 `text`，同一段字画出来一样。
+ */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const blocks = useMemo(() => parse(text).map((block, index) => renderBlock(block, index)), [text]);
+  return <>{blocks}</>;
+});
 
 /**
  * 一段 markdown **画出来以后**的纯文字（AI 回答底下那颗「复制」，单子 order-fe-copy-everywhere 第 4 条：「显示出来的文字，Markdown 渲染后的纯文本，段落之间
