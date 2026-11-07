@@ -1,6 +1,7 @@
 import { AGUIError } from "@ag-ui/client";
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactNode, SetStateAction } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { AskOutcome } from "../types";
 import type { DirectionPick, PickDirection } from "./directions";
 import { createPortal } from "react-dom";
@@ -1319,12 +1320,16 @@ function PinnedThread({
     [messages, contextRevision, sentMeta, failedRevision],
   );
   /** 本次会话里出过错的那几轮各自那一句（按屏幕上的 id，`sentFailures` 按位置配回）：不是最后一轮了也照它说。 */
-  const liveFailures = new Map(
+  const liveFailuresNow = new Map(
     liveRounds.flatMap((round, index) => {
       const failed = sentFailures.current[index] ?? null;
       return failed === null ? [] : [[round.id, failed] as const];
     }),
   );
+  // 哪几轮、各是哪一句都没变就还是上一份（`RoundList` 照它 memo）。
+  const liveFailuresHeld = useRef<ReadonlyMap<string, ChatFailure>>(liveFailuresNow);
+  if (!sameEntries(liveFailuresHeld.current, liveFailuresNow)) liveFailuresHeld.current = liveFailuresNow;
+  const liveFailures = liveFailuresHeld.current;
   // 没读到库里那一段：同一个空数组（`mergeRounds` 按它记上一次，每画一次一个新的 `[]` 就记不住）。
   const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : NO_STORED_ROUNDS;
   /**
@@ -1333,14 +1338,18 @@ function PinnedThread({
    */
   const [deletedRounds, setDeletedRounds] = useState<ReadonlySet<string>>(() => new Set());
   const allRounds = mergeRounds(storedRounds, liveRounds);
-  const rounds = deletedRounds.size === 0 ? allRounds : allRounds.filter((round) => !deletedRounds.has(round.id));
+  // 删过几轮：过滤出来的那一份也按这两样记（`RoundList` 照它 memo，单子 order-fe-small-leftovers 第 4 条）。
+  const rounds = useMemo(
+    () => (deletedRounds.size === 0 ? allRounds : allRounds.filter((round) => !deletedRounds.has(round.id))),
+    [allRounds, deletedRounds],
+  );
   /** 每一块方向最近那一次选的是哪一个（库里读回来的和本次发的一起按先后算，`quote.ts`）：刷新之后方向块上的记号照它标（作者 10-11）。 */
-  const marksNow = directionMarks(rounds);
+  const marksNow = useMemo(() => directionMarks(rounds), [rounds]);
   /*
     每一轮都拿这一份（`CollabRound` 的 `directionMarks`）：**内容一样就还是上一份**（EXP-BATCH3 单 14 · U3）——~~每画一次一张新表~~，流进一段回答时每一轮都认成
     换了 props、全画。
   */
-  const marksKey = JSON.stringify([...marksNow]);
+  const marksKey = useMemo(() => JSON.stringify([...marksNow]), [marksNow]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 按内容认
   const marks = useMemo(() => marksNow, [marksKey]);
   /**
@@ -1352,9 +1361,9 @@ function PinnedThread({
     () => mergeModeChanges(storedModeChanges, sessionModeChanges),
     [storedModeChanges, sessionModeChanges],
   );
-  const modeLines = modeChangesBeforeRounds(rounds, shownModeChanges);
+  const modeLines = useMemo(() => modeChangesBeforeRounds(rounds, shownModeChanges), [rounds, shownModeChanges]);
   /** 换模型、换思维链强度那一行（作者 10-27）：按相邻两轮作者选的比，画在后一轮上面、换档那一行下面（`modelChanges.ts`）。 */
-  const modelLines = modelChangesBeforeRounds(rounds);
+  const modelLines = useMemo(() => modelChangesBeforeRounds(rounds), [rounds]);
   /**
    * 气泡顶上那条引用块点中了哪一轮里的哪一处（作者 10-11）：那一轮切到「回复」、滚过去、闪一下。`token` 每点一次换一个，同一处连点两次
    * 也滚得动。只是跳过去看，不进 live、不改状态。
@@ -1556,6 +1565,17 @@ function PinnedThread({
       void send(round.question, again);
     };
   };
+  /*
+    最后一轮那颗「重试」（`RoundList` 照 props memo）：~~每画一次 `retryOf(最后一轮)` 一个新的~~——按「哪一轮、能不能重试」记一个，按下去照最新的 `retryOf`
+    （发送那一刻的那几格、`send` 都是那时候的）。
+  */
+  const retryOfLatest = useRef(retryOf);
+  retryOfLatest.current = retryOf;
+  const lastRetryable = lastRound !== null && retryOf(lastRound) !== undefined;
+  const retryLast = useMemo(
+    () => (lastRound === null || !lastRetryable ? undefined : () => retryOfLatest.current(lastRound)?.()),
+    [lastRound, lastRetryable],
+  );
 
   /*
    * 快速跳转导航条（B4，design §5；D17–D19、D25、D26）。只在对话那一片摊着、历史没开、至少两轮时挂（D18）：「协作」
@@ -1567,25 +1587,42 @@ function PinnedThread({
     （`versionVoices`）；每一条是第几轮提的；正在跑的那一句拟好的话是哪一号、AI 正说到哪儿（卡组上「正在生成」那一页）；「看这一版」翻过去、滚到卡组。
   */
   const voices = useMemo(() => versionVoices(rounds), [rounds]);
-  const ordinals = new Map(
-    rounds.flatMap((round, index) => round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [[tool.proposedItemId, index + 1] as const]))),
+  const ordinals = useMemo(
+    () =>
+      new Map(
+        rounds.flatMap((round, index) => round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [[tool.proposedItemId, index + 1] as const]))),
+      ),
+    [rounds],
   );
   const inFlight = askInFlight.current;
   const newest = rounds.length === 0 ? null : rounds[rounds.length - 1];
-  const versionThread: VersionThread = {
-    voices,
-    ordinalOf: (itemId) => ordinals.get(itemId) ?? null,
-    running: inFlight !== null && newest !== null && newest.running ? { requestId: inFlight.id, answer: newest.answer } : null,
-    showVersion: (rootId, itemId) => {
-      onShowVersion?.(rootId, itemId);
-      const list = roundListRef.current;
-      if (list !== null) revealProposedItem(list, rootId);
-    },
-  };
+  const runningAsk = inFlight !== null && newest !== null && newest.running ? { requestId: inFlight.id, answer: newest.answer } : null;
+  const onShowVersionLatest = useRef(onShowVersion);
+  onShowVersionLatest.current = onShowVersion;
+  const showVersion = useCallback((rootId: string, itemId: string) => {
+    onShowVersionLatest.current?.(rootId, itemId);
+    const list = roundListRef.current;
+    if (list !== null) revealProposedItem(list, rootId);
+  }, []);
+  /*
+    卡组那一层读的这一份**没变就还是上一份**（单子 order-fe-small-leftovers 第 4 条）：~~每画一次一个新对象~~——React 每画一次都要顺着对话里全部轮找它的消费者。
+    流着的那一句（`running.answer`）照旧每一段都换。
+  */
+  const versionThread = useMemo<VersionThread>(
+    () => ({
+      voices,
+      ordinalOf: (itemId) => ordinals.get(itemId) ?? null,
+      running: runningAsk,
+      showVersion,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `runningAsk` 按它那两格认
+    [voices, ordinals, runningAsk?.requestId, runningAsk?.answer, showVersion],
+  );
   /** 继续抽卡折成一行的那几轮里，作者点开看原样的那几轮（这一次打开里记着）。 */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  const proposedIds = rounds.map((round) =>
-    round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [tool.proposedItemId])),
+  const proposedIds = useMemo(
+    () => rounds.map((round) => round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [tool.proposedItemId]))),
+    [rounds],
   );
   const statuses = useThreadProposals(
     threadId,
@@ -1605,8 +1642,12 @@ function PinnedThread({
     **内容一样就还是上一份**（EXP-BATCH3 单 14 · U3）：每一轮都拿这一份（`CollabRound` 的 `lookups`），~~每画一次一份新的~~——流进一段回答时每一轮都认成换了 props、
     全画。它只看外面递的那几个查表（跟着书换）、这条对话里提议新铸的那几样名字（按提议、按状态认）。
   */
-  const pendingKey = JSON.stringify(
-    rounds.flatMap((round) => round.tools.flatMap((tool) => (tool.proposedItem === null ? [] : [[tool.proposedItem.id, namingStatuses?.get(tool.proposedItem.id) ?? null]]))),
+  const pendingKey = useMemo(
+    () =>
+      JSON.stringify(
+        rounds.flatMap((round) => round.tools.flatMap((tool) => (tool.proposedItem === null ? [] : [[tool.proposedItem.id, namingStatuses?.get(tool.proposedItem.id) ?? null]]))),
+      ),
+    [rounds, namingStatuses],
   );
   const lookups: RoundLookups = useMemo(
     () =>
@@ -1624,19 +1665,24 @@ function PinnedThread({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 提议那几样按 `pendingKey` 认（`rounds` 每画一次都是新的一份）
     [pendingKey, namingStatuses, lookupChapterName, lookupTimePointTitle, lookupCardLabel, lookupBeatTitle, lookupPlanNodeDescendantCount],
   );
-  const railRounds: RailRound[] = rounds.map((round, index) => {
-    const failed = index === rounds.length - 1 && roundFailure !== null;
-    const outcome = roundOutcome(proposedIds[index], (itemId) => statuses?.get(itemId));
-    return {
-      ordinal: index + 1,
-      createdAt: round.createdAt,
-      question: round.question,
-      result: railResultLine(outcome, failed),
-      steps: roundSteps(round).length,
-      pending: outcome.pending > 0,
-      failed,
-    };
-  });
+  // 跳转轨那一份按这几样记（跳转轨照 props memo，单子 order-fe-small-leftovers 第 4 条）。
+  const railRounds = useMemo<RailRound[]>(
+    () =>
+      rounds.map((round, index) => {
+        const failed = index === rounds.length - 1 && roundFailure !== null;
+        const outcome = roundOutcome(proposedIds[index], (itemId) => statuses?.get(itemId));
+        return {
+          ordinal: index + 1,
+          createdAt: round.createdAt,
+          question: round.question,
+          result: railResultLine(outcome, failed),
+          steps: roundSteps(round).length,
+          pending: outcome.pending > 0,
+          failed,
+        };
+      }),
+    [rounds, proposedIds, statuses, roundFailure],
+  );
   /*
    * 删一轮（作者 10-07：「thread里可以删除某一轮，也是删除x在右上角hover可见」）。
    *
@@ -1698,6 +1744,13 @@ function PinnedThread({
   const jumps = useRoundJumps(roundListRef, railShown);
   /** 小卡上点「过程 · N 步」：跳过去并切到「过程」。一次点击一个新令牌，同一轮连点两次也切得动。 */
   const [processRequest, setProcessRequest] = useState<{ index: number; token: number } | null>(null);
+  // 跳转轨点一下（跳转轨照 props memo）：身份不变，里面照最新的 `jumps.jump`。
+  const jumpLatest = useRef(jumps.jump);
+  jumpLatest.current = jumps.jump;
+  const onRailJump = useCallback((index: number, { process }: { process: boolean }) => {
+    if (process) setProcessRequest((was) => ({ index, token: (was?.token ?? 0) + 1 }));
+    jumpLatest.current(index);
+  }, []);
 
   /** 正文那一列给输入框留的位置。`null` 就是这一页没有，照旧画在原地。 */
   const composerSlot = useComposerSlot();
@@ -2205,7 +2258,8 @@ function PinnedThread({
   const askDeleteLatest = useRef(askDeleteRound);
   askDeleteLatest.current = askDeleteRound;
   const roundHandlers = useRef(new Map<string, { remove: () => void; quote: () => void }>());
-  const handlersOf = (roundId: string) => {
+  // 只读 ref：身份不变（`RoundList` 照它 memo）。
+  const handlersOf = useCallback((roundId: string) => {
     const held = roundHandlers.current.get(roundId);
     if (held !== undefined) return held;
     const made = {
@@ -2223,7 +2277,7 @@ function PinnedThread({
     };
     roundHandlers.current.set(roundId, made);
     return made;
-  };
+  }, []);
   // 卡的先后报上去那一下（外面给的是会话那一格，会话换一份它就换一个）：递一个稳定的、里面读最新的。`CollabRound` 自己也是读 ref 调它。
   const cardOrderLatest = useRef(onCardOrder);
   cardOrderLatest.current = onCardOrder;
@@ -2234,8 +2288,15 @@ function PinnedThread({
   */
   const plainGrouping = useRef(proposalGrouping);
   if ((plainGrouping.current === undefined) !== (proposalGrouping === undefined)) plainGrouping.current = proposalGrouping;
+  /** 这条对话里一轮都没提改动：整段（`RoundList`）都拿那一份不变的，正文打字整段跳过（单子 order-fe-small-leftovers 第 4 条）。 */
+  const anyProposes = useMemo(() => rounds.some(proposes), [rounds]);
   const autoRows = useRef(new Map<string, { readonly step: number; readonly line: string | null }>());
-  const autoOf = (round: Round): { readonly step: number; readonly line: string | null } | null => {
+  /*
+    `RoundList` 照它 memo：跟着那一行字读的那几样换（`autoLineOf`：本次会话记着的结局、读回来的那几轮、提议的状态——状态是异步读回来的），~~依赖空着、
+    只读 ref~~——那样关住的是第一次画时那一份 `autoLineOf`，提议状态读回来以后刷新的那一步统计永远是空的（`auto-mode.test.tsx`「刷新以后」两条当场红）。
+    正文打字时这三样都不变，它就不变。
+  */
+  const autoOf = useCallback((round: Round): { readonly step: number; readonly line: string | null } | null => {
     if (round.auto == null) return null;
     const line = autoLineOf(round.auto);
     const held = autoRows.current.get(round.id);
@@ -2243,7 +2304,8 @@ function PinnedThread({
     const made = { step: round.auto.step, line };
     autoRows.current.set(round.id, made);
     return made;
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `autoLineOf` 每画一次是新的，它读的就是这三样
+  }, [autoTallies, rounds, namingStatuses]);
   const composerProps = {
     // 框里的字记在哪一格（`chatDrafts.ts`）：框自己订阅那一格，打字不画这一层。
     draftBook,
@@ -2335,88 +2397,30 @@ function PinnedThread({
             <div className="flex items-start gap-1">
               <VersionThreadContext.Provider value={versionThread}>
               <div ref={roundListRef} className="min-w-0 flex-1 space-y-3">
-              {rounds.map((round, index) => {
-                const last = index === rounds.length - 1;
-                const quote = round.quote ?? null;
-                /*
-                  引用的那一处还在屏幕上（`quoteHome`）、而且这一格画得出它（卡要有 `renderProposedItem`，方向块要有 `onPickDirection`）
-                  才点得动；不然引用块照显示、点不动。
-                */
-                const quoteDrawn =
-                  quote !== null &&
-                  (quote.kind === "card" ? renderProposedItem !== undefined : onPickDirection !== undefined);
-                const home = quote === null || !quoteDrawn ? null : quoteHome(rounds, quote);
-                /*
-                  继续抽卡那一轮（单子第 5 条）：这一轮只出了某一家后来的几版，整轮收进卡组，对话里折成一行「第 2 轮 · 版本 2」（返修 fix1；~~「第 3 轮 · 继续
-                  抽卡：「…」→ 版本 2」+「看这一版」~~），点这一行翻到那一版，行尾「▾」看那一轮原样。~~新那一轮里另画一整张卡、旧卡「已有新一版 · 看新一版」~~（作者：「要把多版本重新抽卡归并成一个thread内的感觉」）。
-                */
-                const folded = renderProposedItem === undefined ? null : foldedVersions(round);
-                if (folded !== null && !unfolded.has(round.id)) {
-                  return (
-                    <Fragment key={round.id}>
-                      {(modeLines.get(index) ?? []).map((change) => (
-                        <ModeChangeLine key={`${change.at}|${change.from}|${change.to}`} change={change} />
-                      ))}
-                      {modelLines.has(index) && <ModelChangeLine text={modelLines.get(index) as string} />}
-                      <RerollLine
-                        round={round}
-                        ordinal={index + 1}
-                        versions={folded}
-                        onOpen={() => setUnfolded((was) => new Set(was).add(round.id))}
-                        onShow={(item) => versionThread.showVersion(rootOf(item), item.id)}
-                      />
-                    </Fragment>
-                  );
-                }
-                return (
-                  <Fragment key={round.id}>
-                  {folded !== null && (
-                    <button
-                      type="button"
-                      data-reroll-refold={round.id}
-                      className="text-[12px] text-[#8b5716] underline-offset-2 hover:underline"
-                      onClick={() =>
-                        setUnfolded((was) => {
-                          const next = new Set(was);
-                          next.delete(round.id);
-                          return next;
-                        })
-                      }
-                    >
-                      收起第 {index + 1} 轮
-                    </button>
-                  )}
-                  {(modeLines.get(index) ?? []).map((change) => (
-                    <ModeChangeLine key={`${change.at}|${change.from}|${change.to}`} change={change} />
-                  ))}
-                  {/* 同一处两轮之间既换了档又换了模型：换档那一行在上，换模型那一行紧挨着这一轮（单子 order-fe-model-change-line）。 */}
-                  {modelLines.has(index) && <ModelChangeLine text={modelLines.get(index) as string} />}
-                  <CollabRound
-                    round={round}
-                    ordinal={index + 1}
-                    // 第一轮、以及焦点和上一轮不同的那一轮，抬头上印钉在哪（CONTROL 2026-10-01 返修）。
-                    showFocus={showsFocusAt(rounds, index)}
-                    nowTimeId={nowTimeId}
-                    lookups={lookups}
-                    renderProposedItem={renderProposedItem}
-                    proposalGrouping={
-                      round.segments.some((segment) => segment.kind === "tool" && segment.tool.proposedItemId !== null) ? proposalGrouping : plainGrouping.current
-                    }
-                    onPickDirection={onPickDirection}
-                    failure={last && roundFailure !== null ? roundFailure : round.failed === true ? (liveFailures.get(round.id) ?? failedEarlier(round)) : null}
-                    processRequest={processRequest?.index === index ? processRequest.token : null}
-                    onCardOrder={onCardOrder === undefined ? undefined : cardOrderStable}
-                    onDelete={handlersOf(round.id).remove}
-                    directionMarks={marks}
-                    onQuote={quote === null || home === null ? undefined : handlersOf(round.id).quote}
-                    revealRequest={quoteReveal !== null && quoteReveal.roundId === round.id ? quoteReveal : null}
-                    auto={autoOf(round)}
-                    renderHandoff={renderHandoff}
-                    onRetry={last ? retryOf(round) : undefined}
-                  />
-                  </Fragment>
-                );
-              })}
+              <RoundList
+                rounds={rounds}
+                unfolded={unfolded}
+                setUnfolded={setUnfolded}
+                modeLines={modeLines}
+                modelLines={modelLines}
+                showVersion={showVersion}
+                nowTimeId={nowTimeId}
+                lookups={lookups}
+                renderProposedItem={renderProposedItem}
+                proposalGrouping={anyProposes ? proposalGrouping : plainGrouping.current}
+                plainGrouping={plainGrouping.current}
+                onPickDirection={onPickDirection}
+                roundFailure={roundFailure}
+                liveFailures={liveFailures}
+                processRequest={processRequest}
+                onCardOrder={onCardOrder === undefined ? undefined : cardOrderStable}
+                handlersOf={handlersOf}
+                marks={marks}
+                quoteReveal={quoteReveal}
+                autoOf={autoOf}
+                renderHandoff={renderHandoff}
+                retryLast={retryLast}
+              />
               </div>
               </VersionThreadContext.Provider>
               {railShown && (
@@ -2429,14 +2433,7 @@ function PinnedThread({
                   className="sticky top-0 shrink-0 self-start"
                   style={{ height: jumps.railHeight }}
                 >
-                  <JumpRail
-                    rounds={railRounds}
-                    current={jumps.current}
-                    onJump={(index, { process }) => {
-                      if (process) setProcessRequest((was) => ({ index, token: (was?.token ?? 0) + 1 }));
-                      jumps.jump(index);
-                    }}
-                  />
+                  <RoundJumpRail rounds={railRounds} current={jumps.current} onJump={onRailJump} />
                 </div>
               )}
             </div>
@@ -2655,6 +2652,163 @@ function isThenable(value: unknown): value is PromiseLike<boolean | void> {
     typeof (value as { then?: unknown }).then === "function"
   );
 }
+
+/** 两张表一样不一样：键一样、每一格是同一个值（`===`）。 */
+function sameEntries<K, V>(was: ReadonlyMap<K, V>, now: ReadonlyMap<K, V>): boolean {
+  if (was.size !== now.size) return false;
+  for (const [key, value] of now) if (!was.has(key) || was.get(key) !== value) return false;
+  return true;
+}
+
+/** 跳转轨照 props memo（单子 order-fe-small-leftovers 第 4 条）：正文打字时那一层重画，它不跟着画 153 根横线。 */
+const RoundJumpRail = memo(JumpRail);
+
+/** 这一轮提了改动没有（有提议的那几轮才用得上合并那一份，见 `RoundList` 的 `plainGrouping`）。 */
+const proposes = (round: Round): boolean => round.segments.some((segment) => segment.kind === "tool" && segment.tool.proposedItemId !== null);
+
+type RoundListProps = {
+  rounds: readonly Round[];
+  unfolded: ReadonlySet<string>;
+  setUnfolded: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  modeLines: ReturnType<typeof modeChangesBeforeRounds>;
+  modelLines: ReturnType<typeof modelChangesBeforeRounds>;
+  showVersion: VersionThread["showVersion"];
+  nowTimeId: string | null;
+  lookups: RoundLookups;
+  renderProposedItem: RenderProposedItem | undefined;
+  /** 提了改动的那几轮拿的合并那一份（跟着屏幕上的作品换）。 */
+  proposalGrouping: ProposalGrouping | undefined;
+  /** 一条都没提的那几轮拿的那一份（身份不变，见 `PinnedThread` 的 `plainGrouping`）。 */
+  plainGrouping: ProposalGrouping | undefined;
+  onPickDirection: PickDirection | undefined;
+  roundFailure: ChatFailure | null;
+  liveFailures: ReadonlyMap<string, ChatFailure>;
+  processRequest: { index: number; token: number } | null;
+  onCardOrder: ((itemIds: readonly string[]) => void) | undefined;
+  handlersOf: (roundId: string) => { remove: () => void; quote: () => void };
+  marks: ReturnType<typeof directionMarks>;
+  quoteReveal: { roundId: string; quote: QuoteTarget; token: number } | null;
+  autoOf: (round: Round) => { readonly step: number; readonly line: string | null } | null;
+  renderHandoff: RenderHandoff;
+  /** 最后一轮那颗「重试」（`retryOf` 那一份，按「哪一轮、能不能重试」记一个）。 */
+  retryLast: (() => void) | undefined;
+};
+
+/**
+ * 对话里画全部轮的那一段（EXP-BATCH3 单 14 · U3 接着收，单子 order-fe-small-leftovers 第 4 条）：**整段照 props memo**。~~写在 `PinnedThread` 里逐轮 map~~——
+ * 作者在正文里每打一个字，那一层跟着重画（上下文清单换了），153 轮的元素逐轮重新建一遍，每一个 memo 的 `CollabRound` 跳过时 React 都顺着父链往上找一遍
+ * 变了的 context（`propagateParentContextChanges`）：153 轮那一条开着，正文里每个字多出 40 ms（真浏览器开发构建，`jsxDEV` 和那一趟往上找占了大头）。
+ * 整段 memo 以后，只要这一段要画的东西没变，就只跳过这一次。递下来的每一样都是身份稳定的（见 `PinnedThread` 那几处）。
+ */
+const RoundList = memo(function RoundListBody({
+  rounds,
+  unfolded,
+  setUnfolded,
+  modeLines,
+  modelLines,
+  showVersion,
+  nowTimeId,
+  lookups,
+  renderProposedItem,
+  proposalGrouping,
+  plainGrouping,
+  onPickDirection,
+  roundFailure,
+  liveFailures,
+  processRequest,
+  onCardOrder,
+  handlersOf,
+  marks,
+  quoteReveal,
+  autoOf,
+  renderHandoff,
+  retryLast,
+}: RoundListProps) {
+  return (
+    <>
+    {rounds.map((round, index) => {
+      const last = index === rounds.length - 1;
+      const quote = round.quote ?? null;
+      /*
+        引用的那一处还在屏幕上（`quoteHome`）、而且这一格画得出它（卡要有 `renderProposedItem`，方向块要有 `onPickDirection`）
+        才点得动；不然引用块照显示、点不动。
+      */
+      const quoteDrawn =
+        quote !== null &&
+        (quote.kind === "card" ? renderProposedItem !== undefined : onPickDirection !== undefined);
+      const home = quote === null || !quoteDrawn ? null : quoteHome(rounds, quote);
+      /*
+        继续抽卡那一轮（单子第 5 条）：这一轮只出了某一家后来的几版，整轮收进卡组，对话里折成一行「第 2 轮 · 版本 2」（返修 fix1；~~「第 3 轮 · 继续
+        抽卡：「…」→ 版本 2」+「看这一版」~~），点这一行翻到那一版，行尾「▾」看那一轮原样。~~新那一轮里另画一整张卡、旧卡「已有新一版 · 看新一版」~~（作者：「要把多版本重新抽卡归并成一个thread内的感觉」）。
+      */
+      const folded = renderProposedItem === undefined ? null : foldedVersions(round);
+      if (folded !== null && !unfolded.has(round.id)) {
+        return (
+          <Fragment key={round.id}>
+            {(modeLines.get(index) ?? []).map((change) => (
+              <ModeChangeLine key={`${change.at}|${change.from}|${change.to}`} change={change} />
+            ))}
+            {modelLines.has(index) && <ModelChangeLine text={modelLines.get(index) as string} />}
+            <RerollLine
+              round={round}
+              ordinal={index + 1}
+              versions={folded}
+              onOpen={() => setUnfolded((was) => new Set(was).add(round.id))}
+              onShow={(item) => showVersion(rootOf(item), item.id)}
+            />
+          </Fragment>
+        );
+      }
+      return (
+        <Fragment key={round.id}>
+        {folded !== null && (
+          <button
+            type="button"
+            data-reroll-refold={round.id}
+            className="text-[12px] text-[#8b5716] underline-offset-2 hover:underline"
+            onClick={() =>
+              setUnfolded((was) => {
+                const next = new Set(was);
+                next.delete(round.id);
+                return next;
+              })
+            }
+          >
+            收起第 {index + 1} 轮
+          </button>
+        )}
+        {(modeLines.get(index) ?? []).map((change) => (
+          <ModeChangeLine key={`${change.at}|${change.from}|${change.to}`} change={change} />
+        ))}
+        {/* 同一处两轮之间既换了档又换了模型：换档那一行在上，换模型那一行紧挨着这一轮（单子 order-fe-model-change-line）。 */}
+        {modelLines.has(index) && <ModelChangeLine text={modelLines.get(index) as string} />}
+        <CollabRound
+          round={round}
+          ordinal={index + 1}
+          // 第一轮、以及焦点和上一轮不同的那一轮，抬头上印钉在哪（CONTROL 2026-10-01 返修）。
+          showFocus={showsFocusAt(rounds, index)}
+          nowTimeId={nowTimeId}
+          lookups={lookups}
+          renderProposedItem={renderProposedItem}
+          proposalGrouping={proposes(round) ? proposalGrouping : plainGrouping}
+          onPickDirection={onPickDirection}
+          failure={last && roundFailure !== null ? roundFailure : round.failed === true ? (liveFailures.get(round.id) ?? failedEarlier(round)) : null}
+          processRequest={processRequest?.index === index ? processRequest.token : null}
+          onCardOrder={onCardOrder}
+          onDelete={handlersOf(round.id).remove}
+          directionMarks={marks}
+          onQuote={quote === null || home === null ? undefined : handlersOf(round.id).quote}
+          revealRequest={quoteReveal !== null && quoteReveal.roundId === round.id ? quoteReveal : null}
+          auto={autoOf(round)}
+          renderHandoff={renderHandoff}
+          onRetry={last ? retryLast : undefined}
+        />
+        </Fragment>
+      );
+    })}
+    </>
+  );
+});
 
 function Composer({
   draftBook,

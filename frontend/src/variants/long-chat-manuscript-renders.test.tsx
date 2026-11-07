@@ -9,7 +9,31 @@ import { VariantA } from "./VariantA";
   每一轮画一次就印一次它抬头上的时间（`relativeTime(round.createdAt, …)`）：记下这一拍印了哪几轮的时间 = 画了哪几轮（同 `agent/long-chat-renders.test.tsx`）。
   库里读回来的那几轮各有自己的 `createdAt`。
 */
-const seen = vi.hoisted(() => ({ times: [] as string[] }));
+const seen = vi.hoisted(() => ({ times: [] as string[], listed: 0, rails: 0 }));
+/*
+  另两个探针（单子 order-fe-small-leftovers 第 4 条）：画全部轮的那一段（`RoundList`）每画一次，逐轮问一次「这一轮抬头上印不印钉在哪」（`showsFocusAt`）——数它
+  被调了几次 = 那一段画了几轮；跳转轨（`JumpRail`）画一次记一次。
+*/
+vi.mock("../agent/rounds", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../agent/rounds")>();
+  return {
+    ...real,
+    showsFocusAt: (...args: Parameters<typeof real.showsFocusAt>) => {
+      seen.listed += 1;
+      return real.showsFocusAt(...args);
+    },
+  };
+});
+vi.mock("../agent/JumpRail", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../agent/JumpRail")>();
+  return {
+    ...real,
+    JumpRail: (props: Parameters<typeof real.JumpRail>[0]) => {
+      seen.rails += 1;
+      return <real.JumpRail {...props} />;
+    },
+  };
+});
 vi.mock("../agent/collabOutcome", async (importOriginal) => {
   const real = await importOriginal<typeof import("../agent/collabOutcome")>();
   return {
@@ -107,6 +131,22 @@ describe("开着长对话在正文里打字：对话里的轮一轮都不重画�
     const typed = typeOne("灯");
     expect(session().drafts[typed.id]).toBe(typed.text);
     expect(storedDrawn()).toEqual([]);
+  });
+
+  it("打三个字：画全部轮的那一段一次都不重画（一轮都不逐轮过），跳转轨也不重画（单子 order-fe-small-leftovers 第 4 条）", async () => {
+    stub();
+    await open();
+    // 先确认探针接着：开对话那一下那一段画过、跳转轨画过。
+    expect(seen.listed).toBeGreaterThanOrEqual(STORED_TIMES.length);
+    expect(seen.rails).toBeGreaterThan(0);
+    seen.listed = 0;
+    seen.rails = 0;
+    typeOne("雨");
+    typeOne("夜");
+    const typed = typeOne("灯");
+    expect(session().drafts[typed.id]).toBe(typed.text);
+    expect(seen.listed).toBe(0);
+    expect(seen.rails).toBe(0);
   });
 
   it("对照：改一章的名字（查表查得出来的那几样变了），库里那几轮跟着重画（显示的是现在的名字）", async () => {
