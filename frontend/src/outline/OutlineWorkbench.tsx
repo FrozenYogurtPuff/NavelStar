@@ -473,8 +473,12 @@ function LiveRefsTag({ change, className }: { change: { before: string; after: s
 /**
  * 大纲的一行（连同它摊开着的孩子）。照行对象 `memo`（EXP-BATCH4 单 20 · B3）：`model.outlineRows` 对没变的节点交回同一个行对象（`shared`），`RowCtx` 只照画到行上的
  * 那几样换——打一个字只有那一行和它的祖先重画。~~1.5k 行每打一个字全部重画~~（exp 真浏览器量过：每个字 0.4–0.5 秒）。
+ *
+ * **里面那个函数不许也叫 `OutlineRowView`**（EXP-BATCH2 单 5 · M4 查出来的）：具名函数表达式的名字在它自己的函数体里指的是它自己——底下摆孩子那一句
+ * `<OutlineRowView row={child} />` 摆的就成了没 memo 的那一个，改一个带子节点的节点，它整棵子树跟着重画（真浏览器：在一幕的标题上打字，每个字画 41 行）。
+ * 叫 `OutlineRowBody`，孩子那一句才是外面这个 memo 的。
  */
-const OutlineRowView = memo(function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; cascade?: boolean }) {
+const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { row: model.OutlineRow; cascade?: boolean }) {
   const ctx = useRowCtx();
   const recalled = ctx.recalled;
   const { node, depth, number, hasChildren, collapsed, matched, children } = row;

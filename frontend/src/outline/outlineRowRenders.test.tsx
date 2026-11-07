@@ -126,6 +126,33 @@ describe("故事线大纲打一个字只重画那一行和它的上级（EXP-BAT
 });
 
 /**
+ * 改的是一个**带子节点**的节点：只重画它自己那一行（它没有上级），底下那几行一行都不画（EXP-BATCH2 单 5 · M4 查出来的）。~~孩子那几行跟着全画~~——
+ * `OutlineRowView` 里面那个函数也叫 `OutlineRowView` 时，摆孩子那一句指的是没 memo 的那一个（真浏览器：在一幕的标题上打字，每个字画 41 行）。
+ * 上面那一条在叶子（1.1.1）上打字，问不出这件事。
+ */
+describe("故事线大纲在带子节点的那一行上打字（EXP-BATCH2 单 5 · M4）", () => {
+  it("在「1 沈砚入巡夜司」的标题上打字：只画 1，1.1、1.1.1 一行都不画", () => {
+    stubPlanServer(work);
+    render(
+      <SessionProvider work={work} initialSurface="plan">
+        <OutlineWorkbench />
+      </SessionProvider>,
+    );
+    const outline = screen.getByRole("tree", { name: "故事线大纲" });
+    const field = within(within(outline).getByRole("region", { name: "主线" })).getByRole("textbox", { name: "1 标题" }) as HTMLTextAreaElement;
+    act(() => {
+      field.focus();
+    });
+    fireEvent.click(field);
+    const was = field.value;
+    drawn.titles.length = 0;
+    fireEvent.change(field, { target: { value: `${was}雨` } });
+    expect(drawn.titles).toContain(`${was}雨`);
+    expect(drawn.titles.filter((title) => title !== `${was}雨`)).toEqual([]);
+  });
+});
+
+/**
  * 那一行的锁改由大纲那一层递（`RowContext.lockView` / `toggleLock`，~~每一行一颗 `LockToggle`~~）之后，点它照旧是那一下：发一笔 `POST /locks/toggle`
  * （同 `LockToggle`：`{kind, id, versionKey: null}`），在途时就照点完的样子画（`aria-pressed`），回包到了画成自己锁着的那一种。
  */
