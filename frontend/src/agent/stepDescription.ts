@@ -162,9 +162,24 @@ function versionLines(result: Json): string | null {
   );
 }
 
-/** 出场那一截（include 里带 appearances 时）：一处一行，带最早 / 最近 / 此刻之后的记号。 */
+/**
+ * 出场那一截（include 里带 appearances 时）：先一行一共几处，再一处一行，带最早 / 最近 / 此刻之后的记号。
+ *
+ * **读 `result.appearances`**（后端 `read_card_tool`：`result["appearances"] = _read_appearances_result(...)`）。~~读顶层的 `result.hits`~~——那是 T7 R3 合并
+ * 之前 `read_appearances` 自己的回包；合成 `read_card` 起出场套在 `appearances` 底下，真回包在「过程」里一处都画不出来，只有测试喂的老形状画得出（单子
+ * order-fe-small-leftovers 第 3 条核出来的）。
+ *
+ * 一共几处照回包的 `total`（单 3：后端最多列 `APPEARANCE_LIMIT` 30 处，`truncated` 说截了没有）：截了说「出场共 N 处，列了前 M 处」，M 是回包里真列出来的那几处；
+ * 没截说「出场共 N 处」。这一截自己没找到（`found: false`：找不到这张卡、正文里一次都没出现）照 `MISSES.read_card` 那一句说。
+ */
 function appearanceLines(result: Json): string | null {
-    const hits = list(result.hits).map((hit) => {
+    if (!isObject(result.appearances)) return null;
+    const section = result.appearances;
+    if (section.found === false) return MISSES.read_card(section);
+    const listed = list(section.hits);
+    const total = typeof section.total === "number" ? section.total : null;
+    const head = total === null ? null : section.truncated === true ? `出场共 ${total} 处，列了前 ${listed.length} 处` : `出场共 ${total} 处`;
+    const hits = listed.map((hit) => {
       if (!isObject(hit)) return null;
       const chapter = str(hit.chapter_title) ?? idAsName(str(hit.chapter_id)) ?? "某一章";
       const excerpt = str(hit.excerpt);
@@ -176,7 +191,7 @@ function appearanceLines(result: Json): string | null {
       ].filter((marker): marker is string => marker !== null).join("");
       return `${markers}${chapter}：${excerpt}`;
     }).filter((line): line is string => line !== null);
-    return joined(hits);
+    return joined([head, ...hits]);
 }
 
 /**

@@ -402,8 +402,18 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
   it("过程描述 · 六个新工具都写得出描述，没有一个落回原样 JSON", () => {
     // semantic_search：backend/agent.py 的 semantic_search_tool 包装结果（~~按意思找~~ 第 2f 步删了那一档，这是删之前的老记录）。
     const semantic = { mode: "semantic", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "沈砚推门。" }], truncated: false };
-    // read_appearances：backend/agent.py 的 read_appearances_tool 包装结果。
-    const appearances = { found: true, title: "沈砚", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", excerpt: "沈砚推门。", first: true, latest: true }] };
+    // read_card(include=["appearances"])：backend/agent.py 的 read_card_tool 包装结果——出场套在 `appearances` 底下（`_read_appearances_result`）。
+    // ~~顶层就是 `{found, title, hits}`~~：那是 T7 R3 合并之前 `read_appearances` 的回包，合成 `read_card` 以后真回包里没有这个形状。
+    const appearances = {
+      appearances: {
+        found: true,
+        card_id: "c1",
+        title: "沈砚",
+        total: 1,
+        truncated: false,
+        hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", excerpt: "沈砚推门。", first: true, latest: true }],
+      },
+    };
     // read_aliases_terms：backend/agent_tools.py 的 read_aliases_terms 返回结果。
     const aliases = { found: true, title: "沈砚", aliases: ["沈大人"], terms: [{ speaker: null, addressee: { id: "c1", title: "沈砚" }, form: "沈大人", note: "伍长当面" }] };
     // check_draft：backend/agent_tools.py 的 check_draft 返回结果。
@@ -415,7 +425,7 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
 
     const cases = [
       ["search_manuscript", semantic, "第一章 入司：沈砚推门。"],
-      ["read_card", appearances, "沈砚\n最早 · 最近 · 第一章 入司：沈砚推门。"],
+      ["read_card", appearances, "出场共 1 处\n最早 · 最近 · 第一章 入司：沈砚推门。"],
       // ~~「\n任何人 叫 沈砚：沈大人（伍长当面）」~~：称谓作者 10-06 删了，老记录里带着的 `terms` 不再印。
       ["read_card", aliases, "沈砚\n别名：沈大人"],
       ["check_draft", draft, "沈砚 · 此刻尚未登场：「沈砚」"],
@@ -454,16 +464,46 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
   });
 
   it("过程描述 · 查出场 · 此刻之后的那几次标出来", () => {
-    const result = json({ found: true, title: "沈砚", hits: [
+    const result = json({ appearances: { found: true, title: "沈砚", total: 2, truncated: false, hits: [
       { chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", first: true, excerpt: "过去。" },
       { chapter_id: "c2", chapter_title: "第二章 青绫纸", status: "after_now", latest: true, excerpt: "将来。" },
-    ] });
-    expect(stepDescription("read_card", result)).toBe("沈砚\n最早 · 第一章 入司：过去。\n（此刻之后）最近 · 第二章 青绫纸：将来。");
+    ] } });
+    expect(stepDescription("read_card", result)).toBe("出场共 2 处\n最早 · 第一章 入司：过去。\n（此刻之后）最近 · 第二章 青绫纸：将来。");
   });
 
   it("过程描述 · 查出场 · 卡在但没出场，说的不是「没找到」", () => {
-    const result = json({ found: false, card_id: "c1", title: "沈砚", hits: [] });
+    const result = json({ appearances: { found: false, card_id: "c1", title: "沈砚", total: 0, hits: [], truncated: false } });
     expect(stepDescription("read_card", result)).toBe("「沈砚」在正文里一次都没有出现");
+  });
+
+  it("过程描述 · 查出场 · 找不到这张卡：照后端那一句", () => {
+    expect(stepDescription("read_card", json({ appearances: { found: false, reason: "找不到这张设定卡" } }))).toBe("找不到这张设定卡");
+  });
+
+  /*
+    单 3（AI 工具上限）：后端最多列 30 处、回包带一共几处（`total`）、`truncated`。~~只画列出来的那 30 处~~——看不出一共几处（单子 order-fe-small-leftovers
+    第 3 条）。截了说「出场共 N 处，列了前 M 处」（M 照回包里真列出来的那几处），没截说「出场共 N 处」。
+  */
+  it("过程描述 · 查出场 · 截了：先说一共几处、列了前几处", () => {
+    const hits = Array.from({ length: 30 }, (_, at) => ({ chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", excerpt: `第 ${at + 1} 处。` }));
+    const result = json({ appearances: { found: true, title: "沈砚", total: 412, before_now_count: 400, after_now_count: 12, truncated: true, truncation_note: "一共 412 处……", hits } });
+    const lines = (stepDescription("read_card", result) ?? "").split("\n");
+    expect(lines[0]).toBe("出场共 412 处，列了前 30 处");
+    expect(lines).toHaveLength(31);
+    expect(lines[30]).toBe("第一章 入司：第 30 处。");
+  });
+
+  it("过程描述 · 查出场 · 和卡面一起读：卡名只印一次，出场那一截照样先说一共几处", () => {
+    const result = json({
+      found: true,
+      title: "沈砚",
+      text: "北衙伍长。",
+      appearances: { found: true, title: "沈砚", total: 1, truncated: false, hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", excerpt: "沈砚推门。" }] },
+    });
+    const output = stepDescription("read_card", result) ?? "";
+    expect(output.split("\n")[0]).toBe("沈砚");
+    expect(output.match(/沈砚/g)?.length).toBe(2);
+    expect(output).toBe("沈砚\n北衙伍长。\n出场共 1 处\n第一章 入司：沈砚推门。");
   });
 
   it("过程描述 · 检查草稿 · 没查出问题也写一行", () => {
