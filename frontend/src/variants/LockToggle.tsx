@@ -1,4 +1,4 @@
-import type { MouseEvent, PointerEvent } from "react";
+import { memo, useCallback, useRef, type MouseEvent, type PointerEvent } from "react";
 import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockLook, type LockView } from "../lockView";
@@ -35,7 +35,25 @@ const GLYPH: Record<LockLook, string> = {
   partial: "lockPartial",
 };
 
-export function LockButton({
+/**
+ * 两次画的 `view` 是不是同一个样子（逐格比：`lockViewOf` 每次交回一个新对象）。
+ */
+const sameView = (a: LockView, b: LockView): boolean =>
+  a.look === b.look &&
+  a.locked === b.locked &&
+  a.cause === b.cause &&
+  a.count === b.count &&
+  a.full === b.full &&
+  a.pending === b.pending &&
+  a.action === b.action &&
+  a.title === b.title;
+
+/**
+ * **样子没变就不重画**（EXP-BATCH4 单 20 · B3）：故事线大纲一行一颗，1,500 行就是 1,500 颗；`LockToggle` 订阅着会话，作者每打一个字它们都跟着画一遍，
+ * 这一颗（连同里面的 `Glyph`）照样子没变也再画一遍——真浏览器采样里打字偶尔卡一下的那几拍，大头是它。`view` 逐格比，`onToggle` 比引用（`LockToggle`
+ * 交的是稳定的那一个，里头读最新的）。
+ */
+export const LockButton = memo(function LockButton({
   view,
   onToggle,
   blocked = null,
@@ -83,7 +101,14 @@ export function LockButton({
       <Glyph name={GLYPH[view.look]} className={view.look === "partial" ? "text-[0.82em]" : ""} />
     </button>
   );
-}
+}, (prev, next) =>
+  sameView(prev.view, next.view) &&
+  prev.onToggle === next.onToggle &&
+  (prev.blocked ?? null) === (next.blocked ?? null) &&
+  prev.targetKey === next.targetKey &&
+  prev.reveal === next.reveal &&
+  prev.openClass === next.openClass &&
+  prev.className === next.className);
 
 /**
  * 此刻那一样的锁是哪种样子（同 `LockToggle` 画的那一颗），给要跟着让位的调用处用：章那一行的锁叠在字数上方，锁显出来时字数往左让一格。不是
@@ -123,6 +148,13 @@ export function LockToggle({
   const pending = session.lockPending[key];
   const view = lockViewOf(state, target, { pending, folder });
   const ref = { kind: target.kind, id: target.id, versionKey: target.versionKey ?? null };
+  // 交给按钮的是稳定的那一个（`LockButton` 样子没变就不重画），点下去时读这一次画的这一份（这一颗跟着会话每次都画，这里总是最新的）。
+  const latest = useRef(() => {});
+  latest.current = () => {
+    if (blocked !== null) return;
+    session.toggleLock(ref, view.locked);
+  };
+  const onToggle = useCallback(() => latest.current(), []);
   return (
     <LockButton
       view={view}
@@ -131,10 +163,7 @@ export function LockToggle({
       openClass={openClass}
       className={className}
       blocked={blocked}
-      onToggle={() => {
-        if (blocked !== null) return;
-        session.toggleLock(ref, view.locked);
-      }}
+      onToggle={onToggle}
     />
   );
 }

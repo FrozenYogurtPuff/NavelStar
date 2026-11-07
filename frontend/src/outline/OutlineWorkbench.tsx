@@ -2,6 +2,7 @@ import {
   createContext,
   Fragment,
   memo,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -20,7 +21,7 @@ import { ulid } from "../ids";
 import { imeComposing } from "../ime";
 import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
 import { liveLockLead } from "../liveMode";
-import { useSession, type WriteRefusal } from "../session";
+import { useLiveLock, useSession, type WriteRefusal } from "../session";
 import type { FieldDef, FieldValue, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { emptyValue } from "../fieldTemplates";
 import { useFieldSizingFallback } from "../fieldSizingFallback";
@@ -28,7 +29,10 @@ import { LAYER } from "../layers";
 import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph, Kicker } from "../ui";
-import { LockToggle } from "../variants/LockToggle";
+import { LockButton, LockToggle } from "../variants/LockToggle";
+import { lockKey } from "../locks";
+import { lockStateOf, type LockTarget } from "../lockTouches";
+import { lockViewOf, type LockView } from "../lockView";
 import { collabDockCover } from "../variants/collabDockCover";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview, useLiveRecalled } from "../variants/liveShadowUi";
@@ -159,6 +163,14 @@ type RowContext = {
    * 打 5 个字，行那一层 2 秒）。
    */
   recalled: boolean;
+  /**
+   * 这一行那颗锁（同 `LockToggle` 画的那一颗）：样子（`lockViewOf`）、看历史修改时按不下去那一句、点一下。**由大纲那一层递下来**（EXP-BATCH4 单 20 · B3）：
+   * ~~每一行一颗 `LockToggle`~~——它订阅整个会话，1,500 颗跟着作者每打一个字、每一次「保存中 / 已保存」全画一遍（真浏览器采样里打字卡那几拍的大头）。
+   * 锁、点了还没落定的那几把、这一句换了，`rowCtx` 跟着换、行全画。
+   */
+  lockView: (target: LockTarget) => LockView;
+  lockBlocked: string | null;
+  toggleLock: (target: LockTarget) => void;
   lineColor: (lineId: string) => string;
   show: Show;
   searching: boolean;
@@ -459,6 +471,9 @@ const OutlineRowView = memo(function OutlineRowView({ row, cascade = false }: { 
   const ctx = useRowCtx();
   const recalled = ctx.recalled;
   const { node, depth, number, hasChildren, collapsed, matched, children } = row;
+  // 这一行那颗锁（见 `RowContext.lockView`）：对象、点一下都按节点 id 记住，按钮样子没变就不重画（`LockButton` 是 memo 的）。
+  const lockTarget = useMemo<LockTarget>(() => ({ kind: "plan_node", id: node.id }), [node.id]);
+  const onLock = useCallback(() => ctx.toggleLock(lockTarget), [ctx, lockTarget]);
   const selected = ctx.selectedId === node.id;
   // 画着影子时不开摘要框（打不进字，开着反倒把预览那一行的 diff 盖掉）。
   const editingSummary = ctx.editingSummaryId === node.id && !ctx.locked;
@@ -704,7 +719,14 @@ const OutlineRowView = memo(function OutlineRowView({ row, cascade = false }: { 
           ) : null}
         </div>
         {/* 锁定（作者 10-21）：这一行最右边，和标题第一行对齐（`mt-1`：行高 28、锁 20）。没锁时指到这一行才显。 */}
-        <LockToggle target={{ kind: "plan_node", id: node.id }} reveal="group-hover/row:opacity-60" className="mt-1 self-start" />
+        <LockButton
+          view={ctx.lockView(lockTarget)}
+          targetKey={lockKey(lockTarget)}
+          blocked={ctx.lockBlocked}
+          onToggle={onLock}
+          reveal="group-hover/row:opacity-60"
+          className="mt-1 self-start"
+        />
       </div>
       {(children.length > 0 || headGhosts.length > 0) && (
         <div role="group" className={`relative ${fade}`} style={{ paddingLeft: INDENT }}>
@@ -1003,6 +1025,10 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const locked = session.liveLocked;
   // 递给每一行（`RowContext.recalled`）：行自己不订阅会话。
   const recalled = useLiveRecalled();
+  // 每一行那颗锁（`RowContext.lockView` 那几格），同 `LockToggle`：看历史修改时按不下去、点了还没落定的那几把。
+  const liveLock = useLiveLock();
+  const lockBlocked = recalled ? liveLock.step("改锁定") : null;
+  const lockPending = session.lockPending;
 
   /*
     撤回那一叠（`undo.ts`）。最新的一份先写进 ref 再交给 React：一次按键里可能连着记两步（打完字马上回车），读渲染那一拍的会读到旧的。
@@ -1577,6 +1603,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       if (undoRef.current.typing !== null) setUndo(endTyping(undoRef.current));
     },
     startDrag: (row: model.OutlineRow, event: ReactPointerEvent<HTMLElement>) => startDrag(row, event),
+    // 同 `LockToggle` 的那一下：看历史修改时按不下去；照点下去那一刻最新的书算锁着没有。
+    toggleLock: (target: LockTarget) => {
+      if (lockBlocked !== null) return;
+      const view = lockViewOf(lockStateOf(latestWork.current), target, { pending: lockPending[lockKey(target)] });
+      session.toggleLock({ kind: target.kind, id: target.id, versionKey: target.versionKey ?? null }, view.locked);
+    },
     closeSummary: (id: string) => {
       // 结构变了这一行会重挂，旧的那个框失焦——那不是作者要退出；新挂上的那个框接着拿焦点，就别收。
       window.setTimeout(() => {
@@ -1602,6 +1634,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         return latestWork.current;
       },
       recalled,
+      lockView: (target) => lockViewOf(lockStateOf(latestWork.current), target, { pending: lockPending[lockKey(target)] }),
+      lockBlocked,
+      toggleLock: (target) => acts().toggleLock(target),
       lineColor: (lineId) => lineList.find((line) => line.id === lineId)?.color ?? "#9a8f84",
       show,
       searching,
@@ -1632,7 +1667,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     };
     // 时间点、章、卷：时间那一枚、对应正文那一枚小签照它们说（`timeTag` / `refsTag` 读 `work`），它们换了每一行都要重画。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 读 `work` 走 getter，这三样只是「要重画」的记号
-  }, [recalled, show, searching, selectedId, editingSummaryId, dragId, caretNodeId, locked, shadowOf, layers, liveWork, lineList, work.timeNodes, work.chapters, work.volumes]);
+  }, [recalled, lockBlocked, lockPending, work.locks, show, searching, selectedId, editingSummaryId, dragId, caretNodeId, locked, shadowOf, layers, liveWork, lineList, work.timeNodes, work.chapters, work.volumes]);
 
   const edit: DetailsEdit = {
     updateNode: (nodeId, patch) =>

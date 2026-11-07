@@ -22,6 +22,38 @@ vi.mock("../fieldSizingFallback", async (importOriginal) => {
   };
 });
 
+/*
+  锁那一颗里的图标（`LockButton` → `Glyph`，名字 lock / lockOpen / lockPartial）每画一次数一下：`LockToggle` 订阅着会话、每打一个字都画，
+  里面那颗按钮样子没变就不该再画（`LockButton` 是 memo 的，EXP-BATCH4 单 20 · B3）。
+*/
+const glyphs = vi.hoisted(() => ({ lock: 0 }));
+vi.mock("../ui", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../ui")>();
+  return {
+    ...real,
+    Glyph: (props: Parameters<typeof real.Glyph>[0]) => {
+      if (/^lock/.test(props.name)) glyphs.lock += 1;
+      return real.Glyph(props);
+    },
+  };
+});
+
+/*
+  订阅着会话的那一颗锁（`LockToggle`）给节点画了几次：大纲每一行那颗锁由大纲那一层递（`RowContext.lockView`），不该有一颗是它——~~每一行一颗 `LockToggle`~~
+  跟着会话每一次换（作者每打一个字、每一次「保存中 / 已保存」）1,500 颗全画（EXP-BATCH4 单 20 · B3）。
+*/
+const toggles = vi.hoisted(() => ({ planNode: 0 }));
+vi.mock("../variants/LockToggle", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../variants/LockToggle")>();
+  return {
+    ...real,
+    LockToggle: (props: Parameters<typeof real.LockToggle>[0]) => {
+      if (props.target.kind === "plan_node") toggles.planNode += 1;
+      return real.LockToggle(props);
+    },
+  };
+});
+
 /**
  * 故事线大纲每打一个字**只重画那一行和它的上级**（EXP-BATCH4 单 20 · B3）。行是 `memo` 的、行对象按节点共享（`outlineModel.outlineView`），
  * 但行里只要还订阅着会话（~~`useLiveRecalled()`~~），作者每打一个字会话换一份，所有行照样全重画——真浏览器里 1,500 行打 5 个字，行那一层 2 秒。
@@ -49,8 +81,14 @@ describe("故事线大纲打一个字只重画那一行和它的上级（EXP-BAT
     const was = field.value;
 
     drawn.titles.length = 0;
+    glyphs.lock = 0;
+    toggles.planNode = 0;
     fireEvent.change(field, { target: { value: `${was}雨` } });
     expect(new Set(drawn.titles)).toEqual(new Set([`${was}雨`, "名册第三十七行", "沈砚入巡夜司"]));
+    // 每一行那颗锁：样子没变，一颗都不重画（~~订阅会话的那一层一画，里面的按钮、图标跟着全画~~）。
+    expect(document.querySelectorAll('[data-lock-target^="plan_node:"]').length).toBeGreaterThan(5);
+    expect(glyphs.lock).toBe(0);
+    expect(toggles.planNode).toBe(0);
 
     // 写进去、落定（合并器那一拍过去、回包回来）：落定那一下也不该把别的行重画一遍。
     drawn.titles.length = 0;
@@ -59,5 +97,44 @@ describe("故事线大纲打一个字只重画那一行和它的上级（EXP-BAT
       for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
     });
     expect(drawn.titles.filter((title) => ![`${was}雨`, "名册第三十七行", "沈砚入巡夜司"].includes(title))).toEqual([]);
+  });
+});
+
+/**
+ * 那一行的锁改由大纲那一层递（`RowContext.lockView` / `toggleLock`，~~每一行一颗 `LockToggle`~~）之后，点它照旧是那一下：发一笔 `POST /locks/toggle`
+ * （同 `LockToggle`：`{kind, id, versionKey: null}`），在途时就照点完的样子画（`aria-pressed`），回包到了画成自己锁着的那一种。
+ */
+describe("故事线大纲那一行的锁（EXP-BATCH4 单 20 · B3：由大纲那一层递）", () => {
+  it("点「3 当众揭穿」那一行的锁：发一笔锁定、在途就画成锁着，落定后是自己锁着的那一种", async () => {
+    stubPlanServer(work);
+    const base = globalThis.fetch;
+    const sent: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith("/locks/toggle")) {
+          const body = JSON.parse(String(init?.body)) as { kind: string; id: string; versionKey: string | null };
+          sent.push(body);
+          return new Response(JSON.stringify({ revision: 99, locks: [body] }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return base(input, init);
+      }),
+    );
+    render(
+      <SessionProvider work={work} initialSurface="plan">
+        <OutlineWorkbench />
+      </SessionProvider>,
+    );
+    const button = () => document.querySelector<HTMLButtonElement>('[data-lock-target="plan_node:n6"]')!;
+    expect(button()).toHaveAttribute("data-lock", "none");
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button());
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    await act(async () => {
+      for (let turn = 0; turn < 12; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(sent).toEqual([{ kind: "plan_node", id: "n6", versionKey: null }]);
+    expect(button()).toHaveAttribute("data-lock", "own");
+    expect(button()).toHaveAttribute("aria-pressed", "true");
   });
 });
