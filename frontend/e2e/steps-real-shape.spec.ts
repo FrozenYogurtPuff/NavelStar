@@ -63,9 +63,16 @@ async function api(world: World, method: string, route: string, body?: unknown):
 
 type Book = { nodes: { id: string; title: string }[]; materials: { id: string; title: string }[] };
 
-/** 「过程」里那一步描述那一段的字（收着的时候截在五行，`innerText` 照样读得到全文）。 */
-const described = async (round: Locator, callId: string): Promise<string> =>
-  (await round.locator(`[data-step="${callId}"] [data-step-description]`).first().innerText()).trim();
+/**
+ * 「过程」里那一步描述那一段的字（收着的时候截在五行，`innerText` 照样读得到全文）。那一步底下什么都不写（读法交回 `null`）就是空串：先等那一步自己画出来，
+ * 再看有没有描述那一段——~~直接等描述那一段~~，读法画不出东西时等满整条测试的超时，红在哪一句都看不出。
+ */
+async function described(round: Locator, callId: string): Promise<string> {
+  const step = round.locator(`[data-step="${callId}"]`);
+  await expect(step).toBeVisible();
+  const box = step.locator("[data-step-description]");
+  return (await box.count()) === 0 ? "" : (await box.first().innerText()).trim();
+}
 
 test("一轮把常用的读工具都调一遍：「过程」里每一步要画出的那一格都在（别名、笔记、出场三处各一句）", async ({ page, world, provider }) => {
   test.setTimeout(180_000);
