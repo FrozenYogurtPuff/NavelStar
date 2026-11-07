@@ -10,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from .card_categories import ensure as ensure_category
+from .card_categories import put_back as put_back_category
 from .manuscript_structure import beat_row, chapter_row, text_ref_row, utf16_len, utf16_slice
 from .storage import LOCK_TABLE, NotFoundError, closed_after
 
@@ -723,6 +724,15 @@ def _root_node(payload: dict[str, Any]) -> dict[str, Any]:
     return next(row for row in nodes if row.get("parent_id") is None or str(row.get("parent_id")) not in node_ids)
 
 
+def _put_back_categories(conn: sqlite3.Connection, payload: dict[str, Any]) -> None:
+    """删卡那一刻被 `prune` 拿掉的分类（`cards.delete_card` 记的 `categories`，单子 order-be-category-restore）照原 id、原位置放回
+    （`card_categories.put_back`：同名的已经有了就认那一个、原 id 被占就同 `ensure` 加到最后）。同一类几个一起回来时按原来的先后从小到大放，
+    每一个才落回自己的位置。老墓碑没有这一格，一个不放（后面照旧 `ensure_category`）。"""
+    rows = sorted(payload.get("categories", []), key=lambda row: (str(row["kind"]), int(row["position"])))
+    for row in rows:
+        put_back_category(conn, row)
+
+
 def _restore_locks(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> None:
     """墓碑里记的显式锁照原样建回（`_explicit_locks`，单子 order-be-restore-checks 第三条）：种类、id、版本键、落锁的时间都照旧。老墓碑没有
     `locks`，一把不建。东西都放回来之后才建（锁表没有外键，先后只是为了读着顺）。"""
@@ -835,13 +845,17 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
     elif kind == "relationRemove":
         row = _relation_row(payload["relation"])
         _insert_rows(conn, "relation", [row])
-        # 复原也算建卡：它的分类要是已经不在清单里（删它的时候它是最后一张、模板空，被自动拿掉了），加回去。
+        # 复原也算建卡：它的分类要是已经不在清单里（删它的时候它是最后一张、模板空，被自动拿掉了），放回去——墓碑记了那一行就照原 id、
+        # 原位置（`_put_back_categories`），老墓碑没记就按名字加到最后（`ensure_category`，记了的那一个这时已经在，是空操作）。
+        _put_back_categories(conn, payload)
         ensure_category(conn, "relation", str(row.get("type", "")))
         relation_ids.add(row["id"])
         snapshots = payload["snapshots"]
         field_values = payload.get("fieldValues", [])
     elif kind == "conceptRemove":
-        # 先放回这张卡，再放回连带的关系卡（外键：关系卡的两端要先在）。分类同删关系卡那一支：已经不在清单里就加回去。
+        # 先放回这张卡，再放回连带的关系卡（外键：关系卡的两端要先在）。分类同删关系卡那一支：删的那一刻被拿掉的（这张卡的、连带关系卡的）
+        # 照原 id、原位置放回，老墓碑按名字加到最后。
+        _put_back_categories(conn, payload)
         concept = payload["concept"]
         _insert_rows(conn, "concept", [concept])
         ensure_category(conn, "concept", str(concept.get("type", "")))

@@ -6,6 +6,8 @@
 - **自动加**（`ensure`）：建卡、换分类、墓碑复原，卡上写了一个清单里没有的名字，同一个写事务里加进来（模板空，排在同一类最后）；
 - **自动删**（`prune`）：删卡、换分类让某个分类在同一类里再没有卡、且模板为空，同一个写事务里从清单拿掉。有模板的留着
   （作者原话「且该分类无预设模板」）；作者手动建的没卡没模板的分类也留着——自动删只在「它最后一张卡没了」那一刻判。
+- **撤回删卡放回原样**（`rows_named` / `put_back`，单子 order-be-category-restore）：带墓碑删卡时被自动删掉的那几个分类记进墓碑，
+  复原照原 id、原位置放回，不走 `ensure` 那样换新 id、排最后；老墓碑没记的照旧 `ensure`。
 
 套模板（`templated_on_create` / `templated_on_retype`）前后端同一条规矩，只动卡的「最初那一份」正文（`description`），不动各时刻
 快照。作者在界面上建卡 / 换分类由前端套好再写；后端只在**记 AI 的提议**时套（`agent_tools`），提议里的正文就是套好的那一份。
@@ -94,6 +96,48 @@ def prune(conn: sqlite3.Connection, kind: CardKind, name: str) -> None:
         return
     conn.execute("DELETE FROM card_category WHERE id=?", (row["id"],))
     _renumber(conn, kind)
+
+
+def rows_named(conn: sqlite3.Connection, named: Sequence[tuple[CardKind, str]]) -> list[dict[str, Any]]:
+    """这几个（种类，名字）的分类那一行，原样（`SELECT *`），按种类、先后排。删卡带墓碑时删之前读一遍，删完对着看哪几个被 `prune`
+    拿掉了（`cards.delete_card`），那几行记进墓碑（单子 order-be-category-restore）。不在清单里的（未分类）没有。"""
+    rows: list[dict[str, Any]] = []
+    for kind, name in dict.fromkeys(named):
+        row = conn.execute("SELECT * FROM card_category WHERE kind=? AND name=?", (kind, name)).fetchone()
+        if row is not None:
+            rows.append(dict(zip(row.keys(), tuple(row))))
+    return sorted(rows, key=lambda row: (str(row["kind"]), int(row["position"])))
+
+
+def put_back(conn: sqlite3.Connection, row: Mapping[str, Any]) -> str:
+    """复原删卡时，把删的那一刻被 `prune` 拿掉的那个分类放回去（单子 order-be-category-restore），回卡最后挂上的那个分类的 id。
+    ~~复原只 `ensure`~~：按名字加回来是新 id、排在最后（原来第 2 / 共 4，回来第 4），撤回不是原样。现在：
+
+    - **同一类里已经有同名的分类**（删卡之后作者又建了一个）：认那一个，它一格不动，回它的 id；不再插一个（名字在一类里唯一）。
+    - **原 id 被别的分类占了**（名字不同）：同 `ensure`，按名字加一个新的、排在最后，回新的 id。
+    - 都不是：墓碑里那一行原样插回（id、名字、模板、描述、字段表……），排回原来的第几个——现在这一类不够那么多个就排最后——
+      别的分类照现在的先后往后让一格。
+
+    几个一起放回时调用方按原来的先后从小到大调（`tombstone._put_back_categories`），后放的那一个才落在对的位置上。"""
+    kind, name, category_id = _kind(str(row["kind"])), str(row["name"]), str(row["id"])
+    same_name = conn.execute("SELECT id FROM card_category WHERE kind=? AND name=?", (kind, name)).fetchone()
+    if same_name is not None:
+        return str(same_name[0])
+    if conn.execute("SELECT 1 FROM card_category WHERE id=?", (category_id,)).fetchone() is not None:
+        ensure(conn, kind, name)
+        return str(conn.execute("SELECT id FROM card_category WHERE kind=? AND name=?", (kind, name)).fetchone()[0])
+    order = [str(item[0]) for item in conn.execute("SELECT id FROM card_category WHERE kind=? ORDER BY position, id", (kind,))]
+    order.insert(min(int(row["position"]), len(order)), category_id)
+    # 先插在这一类最后一个号后面（`UNIQUE(kind, position)` 不撞），再整类照 `order` 重新编号。墓碑里有、表里已经没有的列不插。
+    columns = [column for column in row if column in {str(info[1]) for info in conn.execute("PRAGMA table_info(card_category)")}]
+    values = {**{column: row[column] for column in columns}, "position": int(conn.execute(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM card_category WHERE kind=?", (kind,)
+    ).fetchone()[0])}
+    conn.execute(
+        f"INSERT INTO card_category({','.join(values)}) VALUES({','.join('?' for _ in values)})", list(values.values()),
+    )
+    _renumber(conn, kind, order)
+    return category_id
 
 
 def card_types(conn: sqlite3.Connection, kind: CardKind, card_ids: list[str]) -> list[str]:

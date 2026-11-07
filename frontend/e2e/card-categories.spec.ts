@@ -281,7 +281,9 @@ test("关系：分类、值两格分开写，值写在箭头上方；AI 提议�
   }
   await shoot(page, main(page), "4-relation-detail.png", 0, 400);
 
-  // 墓碑：AI 提议删 rel1 → 采纳 → 人物关系最后一张没了、模板空 → 清单里没了。
+  // 墓碑：AI 提议删 rel1 → 采纳 → 人物关系最后一张没了、模板空 → 清单里没了。先记下它这时的 id，撤回后要是同一个。
+  const relationCategoryId = (await categoriesOf(page, world)).find((one) => one.kind === "relation" && one.name === "人物关系")?.id;
+  expect(relationCategoryId).toBeTruthy();
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
@@ -292,11 +294,13 @@ test("关系：分类、值两格分开写，值写在箭头上方；AI 提议�
   await expect.poll(async () => (await relationOf(page, world, "rel1")) === undefined).toBe(true);
   await expect.poll(() => names(page, world, "relation")).toEqual(["上下级"]);
 
-  // 撤回：墓碑原样放回，分类不在清单里就加回去。
+  // 撤回：墓碑原样放回，被拿掉的分类照删之前那一行放回——同一个 id、回到原来的第 1（单子 order-be-category-restore）。~~分类不在清单里
+  // 就加回去~~：那样回来的是新 id、排到最后（「上下级」「人物关系」），不是原样。
   await sidebar.getByRole("button", { name: "撤回", exact: true }).click();
   await expect(card.getByRole("button", { name: "应用", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => relationOf(page, world, "rel1")).toMatchObject({ type: "人物关系", value: "怀疑" });
-  await expect.poll(() => names(page, world, "relation")).toEqual(["上下级", "人物关系"]);
+  await expect.poll(() => names(page, world, "relation")).toEqual(["人物关系", "上下级"]);
+  expect((await categoriesOf(page, world)).find((one) => one.kind === "relation" && one.name === "人物关系")?.id).toBe(relationCategoryId);
 });
 
 test("AI 换分类（带模板正文）、改关系的值：live 里分类标签整格换（~~逐字~~）、模板正文按段、箭头上的值逐字；采纳后书里都对，撤回回去", async ({
