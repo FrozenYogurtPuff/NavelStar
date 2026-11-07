@@ -14,6 +14,10 @@ import { startOrganizerWorld, type World } from "./lib/world";
  * - 读一条笔记：标题只印一次（~~正文整段再印一遍，第一行印两遍~~）；
  * - 出场：一处一行（摘录跨段落夹着的换行收成空格，~~一处拆成好几行~~），行数照后端交给模型的那一份（`seen[].toolResults`）。
  *
+ * be c3aea27 之后又加两句：
+ * - 带版本读一张两个时间点改过字段值的卡：印出字段在各时间点的变化（~~read_card 只抄 versions，`field_changes` 从来没交出来~~）；
+ * - 只要版本、只要别名，卡找不到：各说一句哪一样没读到、为什么（`versions_note` / `aliases_terms_note`，~~一片空白~~）。
+ *
  * 模型那一侧是本机的假服务商（`lib/fakeChatProvider.ts`）：一轮里并行调这些工具。截图在仓库根的 `.tmp/steps-real-shape/`。
  */
 
@@ -23,6 +27,8 @@ const LETTER = "沈砚没拆的那封信是谁写的";
 const ROSTER = "名册上第三十七行被谁墨点过";
 /** 笔记要合法的 ULID。 */
 const NOTE_ID = "01HZRECD0RDN0TE00000000AC0";
+/** 「人物」类新加的字段「驻地」（字段 id 也要 ULID）。 */
+const FIELD_ID = "01HZRECD0RDF1E1D0000000AB0";
 
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
   world: async ({}, use) => {
@@ -98,6 +104,15 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
   await api(world, "PATCH", "/concepts/k1", { aliases: ["沈大人", "砚哥"] });
   await api(world, "POST", "/writing-rules", { text: "对白里不用感叹号。" });
   await api(world, "POST", "/notes", { id: NOTE_ID, body: "信的来历\n青绫纸只在北衙内库里有。" });
+  // 字段值随时间变的卡：「人物」类加字段「驻地」，k1 初始「南城」、青绫抵司（t3）起「北衙」。
+  const categories = (await api(world, "GET", "/card-categories")) as { cardCategories: { id: string; kind: string; name: string; fields: unknown[] }[] };
+  const people = categories.cardCategories.find((one) => one.kind === "concept" && one.name === "人物");
+  expect(people, "样书里没有「人物」这一类").toBeDefined();
+  await api(world, "PATCH", `/card-categories/${(people as { id: string }).id}`, {
+    fields: [...(people as { fields: unknown[] }).fields, { id: FIELD_ID, name: "驻地", type: "text", options: [] }],
+  });
+  await api(world, "PUT", "/cards/concept/k1/field-values", { timePointId: null, values: { [FIELD_ID]: "南城" } });
+  await api(world, "PUT", "/cards/concept/k1/field-values", { timePointId: "t3", values: { [FIELD_ID]: "北衙" } });
   const book = (await api(world, "GET", "/work")) as Book;
   expect(book.nodes.length > 0 && book.materials.length > 0, "样书里没有计划节点 / 资料").toBe(true);
 
@@ -107,6 +122,8 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
     { id: "sr_read_note", name: "read_note", args: { title_or_id: NOTE_ID }, shows: ["信的来历", "青绫纸只在北衙内库里有。"] },
     { id: "sr_read_card_appearances", name: "read_card", args: { id: "k1", at: "now", include: ["appearances"] }, shows: ["出场共", "最早 · 入司：沈砚入司的那个晚上没有月亮。"] },
     { id: "sr_read_card_current", name: "read_card", args: { id: "k1", at: "t5" }, shows: ["沈砚", "关系：沈砚 →隶属→ 巡夜司、沈砚 →怀疑→ 程录事"] },
+    { id: "sr_read_card_field_changes", name: "read_card", args: { id: "k1", at: "now", include: ["versions"] }, shows: ["初始起：驻地：南城"] },
+    { id: "sr_read_card_missing_sections", name: "read_card", args: { id: "查无此卡", at: "now", include: ["versions", "aliases_terms"] }, shows: ["历次改动没读到："] },
     { id: "sr_read_chapter", name: "read_chapter", args: { chapter_id: "c1" }, shows: ["入司", "沈砚入司的那个晚上没有月亮。"] },
     { id: "sr_lookup_name", name: "lookup_name", args: { name: "沈砚" }, shows: ["沈砚（人物 · 有设定卡）：出现在", "叫法：沈砚、沈大人、砚哥"] },
     { id: "sr_read_book_map", name: "read_book_map", args: {}, shows: ["已做 1 段", "第 1–3 章 · 卷一 · 青绫："] },
@@ -155,6 +172,13 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
     })
     .toEqual({ head: `出场共 ${appearances.total} 处`, lines: 1 + appearances.hits.length });
 
+  // 带版本读那张卡：字段在各时间点的变化，初始那一处在前、再按时间轴（be c3aea27 起才交）。
+  await expect.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain("\n初始起：驻地：南城\n青绫抵司起：驻地：北衙");
+  // 只要版本、只要别名，卡找不到：两句都在，各带是哪一样没读到。
+  await expect
+    .poll(() => descriptionText(round, "sr_read_card_missing_sections"))
+    .toBe("历次改动没读到：设定卡「查无此卡」不存在或不唯一\n别名没读到：找不到这张设定卡");
+
   for (const call of calls) {
     const step = round.locator(`[data-step="${call.id}"]`);
     for (const piece of call.shows) await expect(step, `${call.id} 少了「${piece}」`).toContainText(piece);
@@ -162,7 +186,7 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
 
   await mkdir(SHOTS, { recursive: true });
   await page.mouse.move(2, 2);
-  for (const [index, id] of ["sr_read_card_aliases", "sr_read_note", "sr_read_card_appearances"].entries()) {
+  for (const [index, id] of ["sr_read_card_aliases", "sr_read_note", "sr_read_card_appearances", "sr_read_card_field_changes", "sr_read_card_missing_sections"].entries()) {
     const step = round.locator(`[data-step="${id}"]`);
     await step.scrollIntoViewIfNeeded();
     await step.screenshot({ path: resolve(SHOTS, `${index + 1}-${id.replace(/^sr_/, "").replace(/_/g, "-")}.png`), animations: "disabled" });

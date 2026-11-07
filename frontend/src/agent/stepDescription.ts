@@ -162,6 +162,16 @@ function versionLines(result: Json): string | null {
   );
 }
 
+/**
+ * 只要各版 / 只要别名时那一样自己没读到（卡找不到、要看的时间点查不到）：后端放在 `versions_note` / `aliases_terms_note` 那一格的那一句（be c3aea27）。
+ * 前面带上是哪一样没读到——同一张不存在的卡两样都要时两句都在，一句说「不存在或不唯一」、一句说「找不到」，不带名目分不出各是哪一样的。~~什么都不印~~：
+ * 「没这张卡 / 时间点不对」和「这张卡没有改版 / 没有别名」在「过程」里都是一片空白。卡面那一份已经说了找不到时后端不给这两格，不重复。
+ */
+function sectionMissLine(label: string, note: unknown): string | null {
+  const text = str(note);
+  return text === null ? null : `${label}没读到：${text}`;
+}
+
 /** 一段字收成一行：换行（连着两头的空白）换成一个空格。 */
 function oneLine(text: string | null): string | null {
   return text === null ? null : text.replace(/\s*\n\s*/g, " ");
@@ -456,12 +466,14 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     return joined([
       str(result.title),
       settingCardBody(result),
-      // 字段值（C2）：读的那一刻每一格的值（`fields`），带 versions 时再加各时间点的变化（`field_changes`）。
+      // 字段值（C2）：读的那一刻每一格的值（`fields`），带 versions 时再加各时间点的变化（`field_changes`，be c3aea27 起 `read_card` 才交出来，~~从前只抄 versions~~）。
       cardFieldsLine(result),
       versionLines(result),
       fieldChangeLines(result),
+      sectionMissLine("历次改动", result.versions_note),
       appearanceLines(result),
       aliasesTermsBody(result),
+      sectionMissLine("别名", result.aliases_terms_note),
     ]);
   },
 

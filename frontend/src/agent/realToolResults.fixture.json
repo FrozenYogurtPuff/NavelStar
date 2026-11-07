@@ -1,7 +1,7 @@
 {
  "_about": "「过程」那几步的真回包（单子 order-fe-steps-real-shape）：产品原样的后端（e2e 世界 startOrganizerWorld，样书，索引建好）真跑这些工具，存下这条对话记录里每一次调用的结果（GET /agent/threads/{id} 那几轮的 segments——刷新以后「过程」读的就是它）；流里那一份（TOOL_CALL_RESULT 的 content）逐条比过，一样。手改无效：要换就重录。",
- "recordedFrom": "9b18ba0c7995660bc0267ff347ebe0eb5985f3e5",
- "recordedAt": "2026-11-07T09:08:42.448Z",
+ "recordedFrom": "1624cc5724dca6ecfcfd908a56d6f9cda6519002",
+ "recordedAt": "2026-11-07T10:39:03.697Z",
  "recorder": "control-tools/worker-out/steps/tools/record-tool-results.spec.ts（拷进游离树 e2e/ 下跑，record.zsh）",
  "records": [
   {
@@ -576,10 +576,14 @@
        "as_of": "t3",
        "as_of_title": "青绫抵司"
       },
-      "fields": {}
+      "fields": {
+       "驻地": "北衙"
+      }
      }
     ],
-    "fields": {},
+    "fields": {
+     "驻地": "南城"
+    },
     "relations": [],
     "relations_total": 0,
     "relations_note": "共 0 项，全部列出",
@@ -589,6 +593,28 @@
      "applied": [],
      "skipped": []
     },
+    "field_changes": [
+     {
+      "at": {
+       "id": "origin",
+       "title": "初始",
+       "order": 0
+      },
+      "fields": {
+       "驻地": "南城"
+      }
+     },
+     {
+      "at": {
+       "id": "t3",
+       "title": "青绫抵司",
+       "order": 4
+      },
+      "fields": {
+       "驻地": "北衙"
+      }
+     }
+    ],
     "appearances": {
      "found": true,
      "card_id": "k1",
@@ -704,7 +730,9 @@
      "order": 0
     },
     "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。",
-    "fields": {},
+    "fields": {
+     "驻地": "南城"
+    },
     "relations": [],
     "relations_total": 0,
     "relations_note": "共 0 项，全部列出",
@@ -757,7 +785,31 @@
        "as_of": "t3",
        "as_of_title": "青绫抵司"
       },
-      "fields": {}
+      "fields": {
+       "驻地": "北衙"
+      }
+     }
+    ],
+    "field_changes": [
+     {
+      "at": {
+       "id": "origin",
+       "title": "初始",
+       "order": 0
+      },
+      "fields": {
+       "驻地": "南城"
+      }
+     },
+     {
+      "at": {
+       "id": "t3",
+       "title": "青绫抵司",
+       "order": 4
+      },
+      "fields": {
+       "驻地": "北衙"
+      }
      }
     ]
    }
@@ -802,7 +854,9 @@
      "order": 4
     },
     "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
-    "fields": {},
+    "fields": {
+     "驻地": "北衙"
+    },
     "message": "这是按「结案前夜」读的，在此刻「初始」之后：那时的样子正文里还没发生，不当成已经发生的事",
     "relations": [
      {
@@ -881,7 +935,8 @@
      "merged": false,
      "applied": [],
      "skipped": []
-    }
+    },
+    "field_changes": []
    }
   },
   {
@@ -934,6 +989,25 @@
      "applied": [],
      "skipped": []
     }
+   }
+  },
+  {
+   "callId": "rc_read_card_missing_sections",
+   "name": "read_card",
+   "args": {
+    "id": "查无此卡",
+    "at": "now",
+    "include": [
+     "versions",
+     "aliases_terms"
+    ]
+   },
+   "result": {
+    "versions": [],
+    "field_changes": [],
+    "versions_note": "设定卡「查无此卡」不存在或不唯一",
+    "aliases_terms": [],
+    "aliases_terms_note": "找不到这张设定卡"
    }
   },
   {
@@ -1078,7 +1152,7 @@
     "title": "信的来历",
     "body": "信的来历\n青绫纸只在北衙内库里有。",
     "folder": null,
-    "updated_at": "2026-11-07T09:08:42.145696Z",
+    "updated_at": "2026-11-07T10:39:03.397427Z",
     "time_behavior": "不随时间变化"
    }
   },
@@ -1249,16 +1323,22 @@
     "concept": {
      "categories": [
       {
-       "id": "01M6TM8RNP5BAF0GKP2JR6PFJF",
+       "id": "01M6TSE6A944GNNEQ6HW8CW2WF",
        "name": "人物",
        "description": "",
        "template": "",
-       "fields": [],
+       "fields": [
+        {
+         "name": "驻地",
+         "type": "text",
+         "options": []
+        }
+       ],
        "card_count": 2,
        "declared": true
       },
       {
-       "id": "01M6TM8RNP0ASE4RF4KPNNJSCF",
+       "id": "01M6TSE6A9TE54EHJTN69KMVC9",
        "name": "势力",
        "description": "",
        "template": "",
@@ -1267,7 +1347,7 @@
        "declared": true
       },
       {
-       "id": "01M6TM8RNPJTWPF8D4ATPD8N03",
+       "id": "01M6TSE6A9S3PT4CNB7XSPZY8A",
        "name": "物件",
        "description": "",
        "template": "",
@@ -1276,7 +1356,7 @@
        "declared": true
       },
       {
-       "id": "01M6TM8RNP5ZZJEF4QYNNKYDN5",
+       "id": "01M6TSE6A9EE2ZSWQYQFSSTEA0",
        "name": "地点",
        "description": "",
        "template": "",
@@ -1662,7 +1742,7 @@
         "reason": "全书写作守则",
         "detail": {
          "kind": "rule",
-         "ruleId": "508048da241845b8a9a10fc51d098153",
+         "ruleId": "14d09c36203f4216bb194cebeab4c075",
          "text": "对白里不用感叹号。"
         }
        }
@@ -1888,7 +1968,8 @@
            "asOf": null,
            "order": "",
            "name": "",
-           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。",
+           "fields": "驻地：南城"
           }
          ],
          "cardTitle": "沈砚"
@@ -2059,11 +2140,11 @@
    "result": {
     "rules": [
      {
-      "id": "508048da241845b8a9a10fc51d098153",
+      "id": "14d09c36203f4216bb194cebeab4c075",
       "text": "对白里不用感叹号。",
       "enabled": true,
       "source": null,
-      "updated_at": "2026-11-07T09:08:42.148778Z",
+      "updated_at": "2026-11-07T10:39:03.410971Z",
       "scope": [],
       "scope_label": "全部",
       "included": true
@@ -2071,7 +2152,7 @@
     ],
     "disabled": [],
     "at": null,
-    "version": "2026-11-07T09:08:42.148778Z"
+    "version": "2026-11-07T10:39:03.410971Z"
    }
   },
   {
@@ -2083,7 +2164,7 @@
    "result": {
     "found": true,
     "name": "写作守则",
-    "body": "【写作守则 —— 全书通用，每一条都要照做】\n508048da241845b8a9a10fc51d098153 · 对白里不用感叹号。"
+    "body": "【写作守则 —— 全书通用，每一条都要照做】\n14d09c36203f4216bb194cebeab4c075 · 对白里不用感叹号。"
    }
   },
   {
@@ -2136,8 +2217,8 @@
    "result": {
     "message": "已记入清单第 1 条",
     "item": {
-     "id": "28f7d246-5590-41d5-91e3-5e8a2df33ea4",
-     "setId": "aed4da13-96e4-4177-9819-5f62865ec609",
+     "id": "181fba12-794d-4a2e-84a4-21b5710c5717",
+     "setId": "091a33eb-c13f-4cd8-a74d-b6dde8ed2f99",
      "position": 0,
      "kind": "writing.rule.add",
      "rationale": "录真回包要一条提议",
@@ -2146,16 +2227,16 @@
      "editedByAuthor": false,
      "status": "pending",
      "target": {
-      "ruleId": "01M6TM8TQHH3NPHZAMHQH24JRQ",
+      "ruleId": "01M6TSE8XN2BTSVXPB12E0KD0E",
       "text": "对白里少用感叹号。"
      },
      "payload": {
-      "ruleId": "01M6TM8TQHH3NPHZAMHQH24JRQ",
+      "ruleId": "01M6TSE8XN2BTSVXPB12E0KD0E",
       "text": "对白里少用感叹号。"
      },
      "base": {
       "exists": false,
-      "ruleId": "01M6TM8TQHH3NPHZAMHQH24JRQ"
+      "ruleId": "01M6TSE8XN2BTSVXPB12E0KD0E"
      },
      "originalPayload": null,
      "application": null,
@@ -2163,7 +2244,7 @@
      "revertedAt": null,
      "outcomeNote": null,
      "derivedFromItemId": null,
-     "versionRootId": "28f7d246-5590-41d5-91e3-5e8a2df33ea4",
+     "versionRootId": "181fba12-794d-4a2e-84a4-21b5710c5717",
      "versionNumber": 1
     }
    }
@@ -2172,16 +2253,16 @@
    "callId": "rc_read_proposal_versions",
    "name": "read_proposal_versions",
    "args": {
-    "item_id": "28f7d246-5590-41d5-91e3-5e8a2df33ea4"
+    "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717"
    },
    "result": {
     "found": true,
-    "item_id": "28f7d246-5590-41d5-91e3-5e8a2df33ea4",
+    "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717",
     "total": 1,
     "message": "这一条只有这一版，没有别的版本。",
     "versions": [
      {
-      "item_id": "28f7d246-5590-41d5-91e3-5e8a2df33ea4",
+      "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717",
       "version": 1,
       "status": "pending",
       "outcome": "还在待定",
@@ -2204,7 +2285,7 @@
    "args": {
     "decisions": [
      {
-      "item_id": "28f7d246-5590-41d5-91e3-5e8a2df33ea4",
+      "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717",
       "decision": "reject"
      }
     ]
@@ -2212,7 +2293,7 @@
    "result": {
     "results": [
      {
-      "item_id": "28f7d246-5590-41d5-91e3-5e8a2df33ea4",
+      "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717",
       "title": "写作守则「对白里少用感叹号。」",
       "outcome": "rejected",
       "message": "已拒绝「写作守则「对白里少用感叹号。」」"

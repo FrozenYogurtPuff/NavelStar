@@ -53,6 +53,16 @@ describe("「过程」那几步对着真回包画（单子 order-fe-steps-real-s
     expect(shown[head + 1 + hits]).toBe("别名：沈大人、砚哥");
   });
 
+  it("带版本读一张两个时间点改过字段值的卡：印出字段在各时间点的变化（be c3aea27 起才交，~~read_card 只抄 versions~~）", () => {
+    expect(step("rc_read_card_versions")).toBe(
+      "青绫抵司：巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。\n初始起：驻地：南城\n青绫抵司起：驻地：北衙",
+    );
+  });
+
+  it("只要版本、只要别名，卡找不到：各说一句哪一样没读到、为什么（versions_note / aliases_terms_note，~~一片空白~~）", () => {
+    expect(step("rc_read_card_missing_sections")).toBe("历次改动没读到：设定卡「查无此卡」不存在或不唯一\n别名没读到：找不到这张设定卡");
+  });
+
   it("其余每一步要画出的那一格都在", () => {
     expect(lines("rc_read_chapter")).toEqual(["c1 · 入司", "沈砚入司的那个晚上没有月亮。"]);
     expect(lines("rc_lookup_name").slice(0, 2)).toEqual(["沈砚（人物 · 有设定卡）：出现在 4 段（2 章）", "叫法：沈砚、沈大人、砚哥"]);
@@ -63,8 +73,7 @@ describe("「过程」那几步对着真回包画（单子 order-fe-steps-real-s
     );
     expect(lines("rc_read_chapter_index")[0]).toBe("第 1–8 章：已索引 3 章、空章 5 章");
     expect(step("rc_search_manuscript")).toContain("青绫纸：信是用旧年的青绫纸封的。");
-    expect(step("rc_read_card_current")).toBe("沈砚\n巡夜司夜官。三年前曾在北衙抄档，对外从不提起。");
-    expect(step("rc_read_card_versions")).toBe("青绫抵司：巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。");
+    expect(step("rc_read_card_current")).toBe("沈砚\n巡夜司夜官。三年前曾在北衙抄档，对外从不提起。\n字段：驻地：南城");
     expect(step("rc_read_card_at_t5")).toContain("\n关系：沈砚 →隶属→ 巡夜司、沈砚 →怀疑→ 程录事");
     expect(lines("rc_read_card_relation")[0]).toBe("沈砚 →隶属→ 巡夜司");
     expect(step("rc_read_card_missing")).toBe("查不到：设定卡「查无此卡」\n候选：北衙、巡夜司、沈砚、青绫纸");
@@ -74,7 +83,7 @@ describe("「过程」那几步对着真回包画（单子 order-fe-steps-real-s
     expect(step("rc_read_note_list")).toBe("共 1 条笔记\n信的来历");
     expect(lines("rc_list_chapters")[0]).toBe("共 8 章");
     expect(lines("rc_list_story_lines")[0]).toBe("共 2 条故事线");
-    expect(lines("rc_list_card_categories")[0]).toBe("概念卡：人物（2 张）、势力（1 张）、物件（1 张）、地点（1 张）");
+    expect(lines("rc_list_card_categories")[0]).toBe("概念卡：人物（2 张，字段：驻地）、势力（1 张）、物件（1 张）、地点（1 张）");
     expect(lines("rc_read_timeline")[0]).toBe("此刻：初始");
     expect(lines("rc_read_context_list").slice(0, 2)).toEqual(["写作守则：对白里不用感叹号。", "当前选区：第3章 青绫纸"]);
     expect(step("rc_check_draft")).toBe("自检没有查出问题");
