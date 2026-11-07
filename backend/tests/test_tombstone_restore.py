@@ -5,7 +5,8 @@
 - 无请求体；成功回 `RevisionResponse`（一个事务：校验 + 复原 + revision 往前走一格，和提议卡撤回共用 `tombstone.restore_tombstone`）；
 - 墓碑不存在 404；
 - 已经复原过 409；状态对不上（id 被占、上级没了、线没了、兄弟次序变过……）409，`detail` 是人话；
-- 先只开放 `planNodeRemove`，别的种类 409「这一种不能这样复原」。
+- ~~先只开放 `planNodeRemove`~~ 收 `planNodeRemove`、`conceptRemove`（作者在设定页删卡，单子 order-be-concept-restore，那一份的判据在
+  `test_concept_restore.py`），别的种类 409「这一种不能这样复原」；采纳 AI 提议时打的墓碑一律 409 `adopted_proposal`。
 
 样例书《巡夜录》：l1「主线」n1（底下 n2，n2 底下 n7）、n3（底下 n4）、n6。
 """
