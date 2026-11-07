@@ -140,6 +140,17 @@ const storedRounds = async (world: World, threadId: string) =>
 type ThreadRow = { threadId: string; firstMessage: string | null };
 const threadsOf = async (world: World) => (await api(world, "GET", "/agent/threads")) as ThreadRow[];
 
+/**
+ * 这一页上第一条对话（后端记下的那一行）。**等它记下再读**（CONTROL 11-07 再补，be 门槛红在 U6）：~~看到「收到」就读一次 `/agent/threads`~~——屏幕上的字
+ * 是流里来的，对话那一行要到这一轮跑完、存下（`agent.on_complete` → `persist_round`）才写；存这一步慢一点（拉长 1.5 秒 5/5 红）读到的就是空的，
+ * `thread.threadId` 炸。照缺省的超时等（不另写短上限）。
+ */
+async function storedThread(world: World): Promise<ThreadRow> {
+  await expect.poll(async () => (await threadsOf(world)).length).toBeGreaterThan(0);
+  const [thread] = await threadsOf(world);
+  return thread;
+}
+
 /** 页面上发第一轮：假模型提一条「浆色也对不上」的改动、回一句。交回这条对话的 id 和那一条提议的 id。 */
 async function firstCard(page: Page, world: World, provider: FakeChatProvider): Promise<{ threadId: string; itemId: string }> {
   provider.leadTools({ lead: "", calls: [proposeAt("call-v1", "浆色怎么也仿不出来")] });
@@ -147,7 +158,9 @@ async function firstCard(page: Page, world: World, provider: FakeChatProvider): 
   await say(page, "改「浆色也对不上」");
   await expect(sidebar(page).getByText("收到（model-a）")).toHaveCount(1, { timeout: 30_000 });
   provider.leadTools(null);
-  const [thread] = await threadsOf(world);
+  const thread = await storedThread(world);
+  // 提议那一条同理：等它在后端那一份清单里了再读（~~读一次取第一个~~）。
+  await expect.poll(async () => (await itemsOf(world, thread.threadId)).length).toBeGreaterThan(0);
   const [item] = await itemsOf(world, thread.threadId);
   await expect(cardOf(page, item.id)).toBeVisible();
   return { threadId: thread.threadId, itemId: item.id };
@@ -351,7 +364,13 @@ test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、�
   provider.release();
   await expect(stop(page)).toHaveCount(0, { timeout: 30_000 });
   expect(aborted).toEqual([]);
-  await expect.poll(async () => (await storedRounds(world, mine.threadId)).at(-1)?.ended ?? "done", { timeout: 15_000 }).toBe("done");
+  // 等这一轮存下再比（CONTROL 11-07 再补）：~~`.at(-1)?.ended ?? "done"`~~——还没存下（一轮都没有）时也读成「done」，没等就过了；~~`timeout: 15_000`~~ 比缺省（20 秒）还短。
+  await expect
+    .poll(async () => {
+      const last = (await storedRounds(world, mine.threadId)).at(-1);
+      return last === undefined ? "还没存下" : (last.ended ?? "done");
+    })
+    .toBe("done");
   // 那一轮是说完的，不是被掐断的：回复整句都在（「收到（model-a）。」，句号是放闸以后才吐的那一块），后端存下的 `ended` 是空（上一句）、对话请求一个都没失败。
   // ~~看假服务商记下的 `closed`~~：Node 读完请求体就报 close，压在闸上又照常说完的那一次也记成 closed，说明不了什么。
   await expect(rounds(page).last()).toContainText("收到（model-a）。");
@@ -399,7 +418,8 @@ test("U5 · 半路出错的那一轮：刷新前有「无响应 · 这一轮没�
   await expect(failure).toContainText("无响应", { timeout: 30_000 });
   await expect(failure.getByRole("button", { name: "重试" })).toBeVisible();
   const thread = { threadId: String(sent[0].body.threadId) };
-  await expect.poll(async () => (await storedRounds(world, thread.threadId)).at(-1)?.ended ?? null, { timeout: 15_000 }).toBe("failed");
+  // ~~`timeout: 15_000`~~：比缺省（20 秒）还短，照缺省等（CONTROL 11-07 再补）。
+  await expect.poll(async () => (await storedRounds(world, thread.threadId)).at(-1)?.ended ?? null).toBe("failed");
   await shoot(rounds(page).last(), "u5-failed-live.png");
 
   await page.reload();
@@ -518,7 +538,8 @@ test("U7 · 后端还没开流就按停止：只有「已停止」，没有「�
   await openChapter(page);
   await say(page, "第一句：你好");
   await expect(sidebar(page).getByText("收到（model-a）")).toHaveCount(1, { timeout: 30_000 });
-  const [thread] = await threadsOf(world);
+  // ~~看到「收到」就读一次~~：等这一轮存下（同 `firstCard`）。
+  const thread = await storedThread(world);
 
   // 从页面外面给同一条对话打一轮、压在闸上：页面那一轮到了后端先等它收尾（最多 10 秒），响应头还没回。
   provider.hold();
@@ -541,7 +562,7 @@ test("U7 · 后端还没开流就按停止：只有「已停止」，没有「�
   await page.waitForTimeout(500);
   await stop(page).click();
   const last = rounds(page).last();
-  await expect(last.locator("[data-round-stopped]")).toHaveText("已停止", { timeout: 15_000 });
+  await expect(last.locator("[data-round-stopped]")).toHaveText("已停止");
   await page.waitForTimeout(1_000);
   await expect.soft(last).not.toContainText("连不上本机后端");
   await expect.soft(last.locator("[data-round-failure]")).toHaveCount(0);
