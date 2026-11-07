@@ -341,6 +341,9 @@ describe("U5：读回来那一轮记着半路出错（ended: failed）", () => {
     const failure = await screen.findByText("无响应");
     const block = failure.closest("[data-round-failure]");
     expect(block?.textContent ?? "").toContain("这一轮没有说完");
+    // 整句逐字（作者 11-07 定）：~~「……半路出错了，当时的原话没有留下来。」~~
+    expect(block?.textContent ?? "").toContain("这一轮没有说完：半路出错了，错误原因未知。");
+    expect(block?.textContent ?? "").not.toContain("当时的原话");
     expect(screen.getByText("先说半句，再说半句，")).toBeInTheDocument();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "重试" }));

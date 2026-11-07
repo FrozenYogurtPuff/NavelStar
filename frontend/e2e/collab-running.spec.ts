@@ -434,6 +434,8 @@ test("U5 · 半路出错的那一轮：刷新前有「无响应 · 这一轮没�
   const after = rounds(page).last().locator("[data-round-failure]");
   await expect(after).toContainText("无响应");
   await expect(after).toContainText("这一轮没有说完");
+  // 整句逐字（作者 11-07 定）：~~「……半路出错了，当时的原话没有留下来。」~~
+  await expect(after).toContainText("这一轮没有说完：半路出错了，错误原因未知。");
   await shoot(rounds(page).last(), "u5-failed-reloaded.png");
   await expect(rounds(page).last()).toContainText("先说半句，再说半句，");
   provider.breakAfter(null);

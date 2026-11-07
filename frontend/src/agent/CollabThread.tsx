@@ -568,7 +568,8 @@ export const ASK_WHILE_ANSWERING = "上一轮还没说完，这一句没有发�
  */
 export const ROUND_FAILED_EARLIER: ChatFailure = {
   kind: "other",
-  message: `${UNKNOWN_FAILURE_PREFIX}半路出错了，当时的原话没有留下来。`,
+  // 作者 11-07 定（CONTROL 转）：「这一轮没有说完：半路出错了，错误原因未知。」~~「……半路出错了，当时的原话没有留下来。」~~
+  message: `${UNKNOWN_FAILURE_PREFIX}半路出错了，错误原因未知。`,
   remedy: UNKNOWN_FAILURE_REMEDY,
   disablesChat: false,
   detail: null,
