@@ -3238,3 +3238,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - U6 测试修（fe 871c796）：`collab-running.spec.ts` helper 读后端记录前先等这一轮存下（拉长 1.5 秒 5/5 绿、旧写法 5/5 红；单跑 10/10）。
   - 门槛 @c792a8d gate-3 PASS（ruff 0 / mypy 0 / pytest 4685 / verify 330·8010 / e2e 658）。刀：单 13 8/8、单 20 12/12、crestore 5/5、catrestore 7/7。
   - 合入：quiet-8000 12:39:01 OK；8000 worker 12:39:15 重起、OpenAPI 有 `adopted_proposal`；5174 发 `worldUndo.ts`；三个地址 200。
+- **11-07 合入 `ed33073`（单 5 长书上打字不卡 + 单 20 B3 剩下那截）**：作者 11-07「合并」。只动前端，没有新屏幕字。
+  - M4（exp W8）：章树行 memo、每章字数按正文记（只重数改了的那一章）、拼章不换没变的；大纲摘要预览（`LiveValuePreview`）不订阅会话；大纲一行里摆孩子用的是 memo 的那一个（单 20 留下的同名，改名 `OutlineRowBody`）。草稿没从会话拆出去（读它的 8 个文件 18 处，判据已过）。
+  - 数（开发构建，改前改后各三次）：310 章 / 180 万字每字脚本 75–96 → 18–26 ms；按住退格最长不空闲 4.4–4.6 s → 94–106 ms；大纲 1.5k 节点每字最慢 57–70 → 35–46 ms。
+  - 门槛 @ed33073 gate-1 PASS（ruff 0 / mypy 0 / pytest 4685 / verify 331·8013 / e2e 658）。刀 5/5。
+  - 合入：只动前端，不等 8000；5174 发的 `OutlineWorkbench.tsx` 有 `OutlineRowBody`；两个地址 200。
