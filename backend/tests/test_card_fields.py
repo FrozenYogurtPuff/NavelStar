@@ -581,6 +581,28 @@ def test_read_card_through_dispatch_reads_the_new_value_now(people: TestClient, 
     assert returns[0]["fields"] == {"阵营": "正派", "境界": "金丹"}
 
 
+def test_read_card_with_versions_hands_the_model_the_field_changes(people: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """判据（单子 order-be-field-changes）：一张卡 t1 起改阵营、t3 起改境界 → `read_card` 带 versions，模型收到的回包里两处变化都在、值对；
+    不带 versions 照旧没有这一格。
+
+    ~~版本那一支只抄 versions 和锁定两格~~：`read_card_versions` 交回的 `field_changes` 从来没交给模型。"""
+    assert people.put(f"/cards/concept/{CARD}/field-values", json={"timePointId": "t1", "values": {FACTION: FAN}}).status_code == 200
+    only, both, without = _dispatch(_package(people), monkeypatch, "field-changes", [
+        ("read_card", {"id": CARD, "at": "now", "include": ["versions"]}),
+        ("read_card", {"id": CARD, "at": "now", "include": ["current", "versions"]}),
+        ("read_card", {"id": CARD, "at": "now", "include": ["current", "appearances", "aliases_terms"]}),
+    ])
+    for read in (only, both):
+        assert [(change["at"]["id"], change["fields"]) for change in read["field_changes"]] == [
+            ("origin", {"阵营": "正派", "境界": "炼气"}),
+            ("t1", {"阵营": "反派"}),
+            ("t3", {"境界": "金丹"}),
+        ]
+        assert all(change["at"]["title"] for change in read["field_changes"])
+    assert both["found"] is True and both["fields"] == {"阵营": "反派", "境界": "金丹"}
+    assert "field_changes" not in without and without["found"] is True
+
+
 def test_set_fields_with_a_choice_outside_the_options_is_refused_listing_them(people: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """判据：单选给选项外的值 → 拒、回话列合法选项（走 `agent.dispatch` 真入口）。"""
     package = _package(people)

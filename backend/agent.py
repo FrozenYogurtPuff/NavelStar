@@ -1948,11 +1948,22 @@ def propose_beat_structure_tool(
     return ctx.deps.call("propose_beat_structure", args, result)
 
 
+def _note_section_miss(result: dict[str, Any], key: str, section: dict[str, Any], said_in: str) -> None:
+    """`read_card` 里各版 / 别名那一样自己没读到（卡找不到、要看的时间点查不到）时，把它那一句放进 `key` 那一格（单子 order-be-field-changes）。
+
+    ~~只取列表、没读到就是空表~~：只要各版或只要别名时，模型分不出「没这张卡 / 这个时间点不对」和「这张卡没有改版 / 没有别名」。
+    卡面那一份（current）已经说了找不到（`found` 为假，带候选）就不再重复。格名带 `_note`，同 `relations_note` 那一套；
+    ~~照读卡那一份放进 `found` / `message`~~：带 current 时卡面找得到、只是各版里某个时间点查不到，那两格会被冲掉。
+    """
+    if section.get("found") is False and result.get("found") is not False:
+        result[key] = str(section.get(said_in) or "没读到")
+
+
 def read_card_tool(
     ctx: RunContext[AgentDeps],
     id: Annotated[str, Field(description="设定卡 id（概念卡或关系卡）；给不出 id 时可以给准确的卡名。")],
     at: Annotated[str, Field(description='按哪一刻读：时间点 id、"now"（此刻）或 "origin"（故事开始之前）。设定卡随时间变化，同一张卡不同时刻的描述可能不同。')],
-    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description=f"要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版；appearances 在正文里出场的位置（按故事里的先后，最多列 {APPEARANCE_LIMIT} 处；total 是一共几处，first / latest 是此刻之前最早 / 最近那一次，按全部出场算；此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名。")] = None,
+    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description=f"要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版，另有字段值在各时间点的变化（field_changes：每一处是那一刻起写了哪几格、写成什么，空值是从那一刻起清掉）；appearances 在正文里出场的位置（按故事里的先后，最多列 {APPEARANCE_LIMIT} 处；total 是一共几处，first / latest 是此刻之前最早 / 最近那一次，按全部出场算；此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名。")] = None,
     version_at_ids: Annotated[list[str] | None, Field(description="include 含 versions 时，只看这几个时间点的版本（时间点 id 列表）；不填看全部。")] = None,
 ) -> dict[str, Any]:
     """读一张设定卡：某一刻的描述、分类（关系卡另有线上的字）、历次改版、正文出场、别名，按 include 组合。回包 now 是此刻、at 是读的那一刻；读的那一刻还没有的关系、还没登场的卡（找不到时的候选）不列，只说有几条——要看按以后的时刻读。按此刻之后的时刻读到的样子正文里还没发生。"""
@@ -1976,15 +1987,21 @@ def read_card_tool(
         if "versions" in includes:
             read_versions = read_card_versions(ctx.deps.work, id, version_at_ids, ctx.deps.now_time_id)
             result["versions"] = read_versions.get("versions", [])
+            # 字段值在各时间点的变化（单子 order-be-field-changes）：~~只抄 versions 和锁定两格~~——`read_card_versions` 交回的
+            # `field_changes` 从来没交给模型，读各版看不到「某一刻起境界：金丹」这种变化，前端「过程」那一行也画不出。格名照它那一份。
+            result["field_changes"] = read_versions.get("field_changes", [])
             # 锁定（作者 10-21）：只读各版、没读 current 的，整张卡锁着的标记也带上（读 current 的那一份里已经有）。
             result.update({key: read_versions[key] for key in ("locked", "locked_note") if key in read_versions})
+            _note_section_miss(result, "versions_note", read_versions, "message")
         if "appearances" in includes:
             result["appearances"] = _read_appearances_result(ctx, id, at)
         if "aliases_terms" in includes:
             # 取 `aliases`（单子 order-be-aliases-terms）：~~`.get("terms", [])`~~——10-06 删称谓以后 `read_aliases_terms` 回包里没有 `terms`，
             # 这一格一直是空表，模型一个别名也拿不到（卡面那一份 `read_setting_card` 里也没有别名，带 current 也一样）。
             # 格名照旧叫 `aliases_terms`：同 versions / appearances，include 里那一样读到的就放在同名那一格。
-            result["aliases_terms"] = read_aliases_terms(ctx.deps.work, id, at, ctx.deps.now_time_id).get("aliases", [])
+            read_aliases = read_aliases_terms(ctx.deps.work, id, at, ctx.deps.now_time_id)
+            result["aliases_terms"] = read_aliases.get("aliases", [])
+            _note_section_miss(result, "aliases_terms_note", read_aliases, "reason")
     args = {"id": id, "at": at, "include": includes, "version_at_ids": version_at_ids}
     return ctx.deps.call("read_card", args, result)
 

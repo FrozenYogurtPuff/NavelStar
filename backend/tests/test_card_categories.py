@@ -801,6 +801,29 @@ def test_read_card_gives_the_model_the_cards_aliases_with_or_without_current(see
     assert both == {**current, "aliases_terms": ["阿砚", "沈巡使"]}
 
 
+def test_read_card_says_when_versions_or_aliases_could_not_be_read(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """各版 / 别名那一样自己没读到时，那一样旁边的 `_note` 说为什么（单子 order-be-field-changes「别的格」）。
+
+    ~~只取列表、没读到就是空表~~：模型分不出「没这张卡 / 时间点不对」和「没有改版 / 没有别名」。卡面那一份已经说了找不到的不重复；
+    带 current 时卡面找得到、只是各版里一个时间点查不到，卡面那几格照旧、不被冲掉。
+    """
+    only_versions, only_aliases, bad_point, current_bad_point, current_missing, fine = _dispatch(seeded, monkeypatch, "read-misses", [
+        ("read_card", {"id": "没有这张卡", "at": "now", "include": ["versions"]}),
+        ("read_card", {"id": "没有这张卡", "at": "now", "include": ["aliases_terms"]}),
+        ("read_card", {"id": "k1", "at": "now", "include": ["versions"], "version_at_ids": ["t-nowhere"]}),
+        ("read_card", {"id": "k1", "at": "now", "include": ["current", "versions"], "version_at_ids": ["t-nowhere"]}),
+        ("read_card", {"id": "没有这张卡", "at": "now", "include": ["current", "versions", "aliases_terms"]}),
+        ("read_card", {"id": "k1", "at": "now", "include": ["versions", "aliases_terms"]}),
+    ])
+    assert only_versions == {"versions": [], "field_changes": [], "versions_note": "设定卡「没有这张卡」不存在或不唯一"}
+    assert only_aliases == {"aliases_terms": [], "aliases_terms_note": "找不到这张设定卡"}
+    assert bad_point == {"versions": [], "field_changes": [], "versions_note": "查不到：时间轴上的时间点 t-nowhere"}
+    assert current_bad_point["found"] is True and current_bad_point["title"] == "沈砚" and current_bad_point["versions"] == []
+    assert current_bad_point["versions_note"] == "查不到：时间轴上的时间点 t-nowhere"
+    assert current_missing["found"] is False and "versions_note" not in current_missing and "aliases_terms_note" not in current_missing
+    assert "versions_note" not in fine and "aliases_terms_note" not in fine and fine["versions"]
+
+
 def test_read_card_shows_a_relation_with_its_value_on_the_line(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     returns = _dispatch(seeded, monkeypatch, "read-relation", [("read_card", {"id": "rel1", "at": "t5"})])
     assert (returns[0]["title"], returns[0]["card_type"], returns[0]["value"]) == ("沈砚 →怀疑→ 程录事", "", "怀疑")
