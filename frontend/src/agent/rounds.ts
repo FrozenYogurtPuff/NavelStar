@@ -605,9 +605,19 @@ export function buildRounds(
   return rounds;
 }
 
-/** 重开之后从作品包里读回来的那一段，接在本次会话产生的那些轮之前。 */
+/**
+ * 重开之后从作品包里读回来的那一段，接在本次会话产生的那些轮之前。
+ *
+ * **两段都没换就交回上一次那一个数组**（EXP-BATCH3 单 14 · U3）：~~每次一个新数组~~——跟着它算的那几样（`versionVoices` 的 `useMemo`……）从来不中，每画一次
+ * 全部重算。按库里那一段（数组本身）记上一次。
+ */
+const mergedRounds = new WeakMap<readonly Round[], { live: readonly Round[]; rounds: Round[] }>();
 export function mergeRounds(stored: readonly Round[], live: readonly Round[]): Round[] {
-  return [...stored, ...live];
+  const held = mergedRounds.get(stored);
+  if (held !== undefined && held.live === live) return held.rounds;
+  const rounds = [...stored, ...live];
+  mergedRounds.set(stored, { live, rounds });
+  return rounds;
 }
 
 /**

@@ -1,0 +1,121 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { work } from "../fixture";
+import { SessionProvider, useSession, type Session } from "../session";
+import { enterLiveThread } from "../test-setup";
+import { VariantA } from "./VariantA";
+
+/*
+  每一轮画一次就印一次它抬头上的时间（`relativeTime(round.createdAt, …)`）：记下这一拍印了哪几轮的时间 = 画了哪几轮（同 `agent/long-chat-renders.test.tsx`）。
+  库里读回来的那几轮各有自己的 `createdAt`。
+*/
+const seen = vi.hoisted(() => ({ times: [] as string[] }));
+vi.mock("../agent/collabOutcome", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../agent/collabOutcome")>();
+  return {
+    ...real,
+    relativeTime: (iso: string, now: Date) => {
+      seen.times.push(iso);
+      return real.relativeTime(iso, now);
+    },
+  };
+});
+
+const STORED_TIMES = Array.from({ length: 6 }, (_, at) => `2026-11-0${at + 1}T08:00:00.000Z`);
+const STORED = {
+  rounds: STORED_TIMES.map((createdAt, at) => ({
+    id: `srv-${at}`,
+    userMessage: `第 ${at + 1} 轮的问题`,
+    assistantText: `## 第${at}节\n\n- **要点${at}**：说明文字，带一点 \`代码\` 和 *强调*。\n`,
+    toolCalls: [],
+    ended: null,
+    createdAt,
+  })),
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function stub() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/settings/collaboration")) {
+        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) return json(STORED);
+      if (url.includes("/change-sets")) return json([]);
+      return json({ revision: 1 });
+    }),
+  );
+}
+
+let current: Session | null = null;
+function Probe() {
+  current = useSession();
+  return null;
+}
+const session = () => {
+  if (current === null) throw new Error("还没挂上");
+  return current;
+};
+const storedDrawn = () => seen.times.filter((iso) => STORED_TIMES.includes(iso));
+
+async function open() {
+  current = null;
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <Probe />
+      <VariantA />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+  await waitFor(() => expect(screen.getByText("第 6 轮的问题")).toBeInTheDocument());
+}
+
+/** 作者在正打开的那一章末尾打一个字（同编辑器那一下：`setDraftText`）。 */
+function typeOne(char: string) {
+  const id = session().chapterId;
+  if (id === null) throw new Error("没有打开的章");
+  const text = session().drafts[id] ?? session().bookWork.chapters.find((one) => one.id === id)?.text ?? "";
+  act(() => {
+    session().setDraftText(id, `${text}${char}`);
+  });
+  return { id, text: `${text}${char}` };
+}
+
+/**
+ * 开着长对话在正文里打字（EXP-BATCH3 单 14 · U3 顺带）：协作那一格每一轮照 props memo，递下去的查表（章名、节拍名、卡名……）**按名字认**、合并那一份只递给提了
+ * 改动的那几轮。~~查表依赖整本书~~——作者每打一个字它们都换身份，对话里几百轮全画一遍（153 轮那一条开着，正文里每个字约 360 ms，真浏览器开发构建）。
+ */
+describe("开着长对话在正文里打字：对话里的轮一轮都不重画（EXP-BATCH3 单 14 · U3）", () => {
+  it("打三个字：库里那几轮一轮都不重画；正文是打的字", async () => {
+    stub();
+    await open();
+    expect(storedDrawn().length).toBeGreaterThanOrEqual(STORED_TIMES.length);
+    seen.times.length = 0;
+    typeOne("雨");
+    typeOne("夜");
+    const typed = typeOne("灯");
+    expect(session().drafts[typed.id]).toBe(typed.text);
+    expect(storedDrawn()).toEqual([]);
+  });
+
+  it("对照：改一章的名字（查表查得出来的那几样变了），库里那几轮跟着重画（显示的是现在的名字）", async () => {
+    stub();
+    await open();
+    seen.times.length = 0;
+    act(() => {
+      session().renameChapter("c1", "改过名的第一章");
+    });
+    await waitFor(() => expect(storedDrawn().length).toBeGreaterThanOrEqual(STORED_TIMES.length));
+  });
+});

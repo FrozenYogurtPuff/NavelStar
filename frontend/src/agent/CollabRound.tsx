@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Chevron, Glyph } from "../ui";
 import { imeComposing } from "../ime";
 import { withoutIds } from "../contextList";
@@ -420,7 +420,12 @@ export function roundSteps(round: Round): ProcessStep[] {
 
 type RoundTab = "reply" | "process";
 
-export function CollabRound({
+/**
+ * 对话里的一轮。**照 props memo**（EXP-BATCH3 单 14 · U3）：~~一个普通的函数组件~~——长对话（exp：153 轮、每轮 5.4k 字 markdown）里每流进一段回答、每打一个字，
+ * 几百轮全画一遍。外面（`CollabThread`）递的东西照它们画出来的东西换（每一轮自己的那一轮对象、查名字那一份、交接单那一格……），流进来的那一段只换正在流的那一轮。
+ * 里面那个函数叫 `CollabRoundBody`：同名的话函数体里的名字指它自己（见 `OutlineWorkbench` 的 `OutlineRowView` 那一段）。
+ */
+export const CollabRound = memo(function CollabRoundBody({
   round,
   ordinal,
   nowTimeId,
@@ -547,7 +552,8 @@ export function CollabRound({
   const modeTag =
     roundMode === null || roundMode === "auto" || auto !== null ? null : { mode: roundMode, text: MODE_LABEL[roundMode] };
 
-  const replyText = round.running ? null : replyCopyText(round);
+  // 「复制」用的纯文字按这一轮记（EXP-BATCH3 单 14 · U3）：这一轮对象没换就不再走一遍 markdown（~~每画一次每一轮重算~~）。
+  const replyText = useMemo(() => (round.running ? null : replyCopyText(round)), [round]);
 
   return (
     <article
@@ -725,7 +731,7 @@ export function CollabRound({
       </div>
     </article>
   );
-}
+});
 
 /**
  * AI 回答底下那颗「复制」复制的字（单子 order-fe-copy-everywhere 第 4 条）：「回复」里 AI 说的那几段话，画出来的样子（`markdownPlainText`：标记吃掉、

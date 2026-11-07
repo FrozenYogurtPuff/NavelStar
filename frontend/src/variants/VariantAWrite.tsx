@@ -195,6 +195,9 @@ import { CollabPaneSlot, useRevealItem } from "./CollabDock";
 import { LiveProgressCard } from "./LiveProgressCard";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
+import { moveChatDraft, NEW_CHAT_SLOT } from "../agent/chatDrafts";
+import type { ProposalGrouping, RenderProposedItem } from "../agent/CollabRound";
+import type { PickDirection } from "../agent/directions";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
@@ -2768,19 +2771,35 @@ function CollabTab({
    * 此印「已删除的章」。空名走不到这一支——把没起名的章说成已删除，比留一片空白还糟。
    */
   const chapters = session.planWork.chapters;
+  /*
+    **按名字认，不按书认**（EXP-BATCH3 单 14 · U3）：协作那一格的每一轮照 props memo，这几个查表就是它的 props。~~依赖 `chapters` / `session.planWork`~~——作者在正文里每打
+    一个字，这两样都是新的一份，查表跟着换身份，长对话的几百轮全画一遍（153 轮那一条开着，正文里每个字约 360 ms）。查的时候照旧读**现在**的书（`namesWork`，上面
+    那段「显示的是现在的名字」不变）；身份只跟着查得出来的那几样名字换：章（连号）、节拍、卷、线、分类。
+  */
+  const namesWork = useRef(session.planWork);
+  namesWork.current = session.planWork;
+  const chapterNamesKey = JSON.stringify([
+    chapters.map((item) => [item.id, modelChapterLabel(session.planWork, item.id), item.beats.map((beat) => [beat.id, beat.title])]),
+    session.planWork.volumes.map((item) => [item.id, item.title]),
+    session.planWork.lines.map((item) => [item.id, item.title]),
+    session.planWork.cardCategories.map((item) => [item.id, item.name]),
+  ]);
   const lookupChapterName = useCallback(
-    (chapterId: string) =>
-      chapters.some((item) => item.id === chapterId)
-        ? modelChapterLabel(session.planWork, chapterId)
-        : (session.planWork.volumes.find((item) => item.id === chapterId)?.title ??
+    (chapterId: string) => {
+      const work = namesWork.current;
+      return work.chapters.some((item) => item.id === chapterId)
+        ? modelChapterLabel(work, chapterId)
+        : (work.volumes.find((item) => item.id === chapterId)?.title ??
           // 故事线（单子 fe-pending-names）：「过程」里线那几句（改名 / 挪 / 删 / 改设置）借这一张查（`toolSummary` 的 `chapterName`），
           // ~~只查章和卷~~——书里有的线也查不到，一律说成「书里没有的一条故事线」。
-          session.planWork.lines.find((item) => item.id === chapterId)?.title ??
+          work.lines.find((item) => item.id === chapterId)?.title ??
           // 设定卡的分类（D）：「过程」里分类那一句借这一条查分类名（同卷名借它，`toolSummary.ts` 的 `propose_card_category`）。分类 id 和章、卷、
           // 线的 id 是不同的 ULID，撞不上；`null` 照旧只在几样都查不到时才回。
-          session.planWork.cardCategories.find((item) => item.id === chapterId)?.name ??
-          null),
-    [chapters, session.planWork],
+          work.cardCategories.find((item) => item.id === chapterId)?.name ??
+          null);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 按名字认（`chapterNamesKey`），查的时候读 `namesWork`
+    [chapterNamesKey],
   );
   // 工具摘要里的 `{节拍标题}`。上面那三段话——查已加载的树、显示的是「现在」的
   // 名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
@@ -2790,8 +2809,9 @@ function CollabTab({
   // 哪一章的。全书节拍 id 本来就唯一（`ids.ts`），摊平找不会撞。
   const lookupBeatTitle = useCallback(
     (beatId: string) =>
-      chapters.flatMap((item) => item.beats).find((beat) => beat.id === beatId)?.title ?? null,
-    [chapters],
+      namesWork.current.chapters.flatMap((item) => item.beats).find((beat) => beat.id === beatId)?.title ?? null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 同上：节拍名在 `chapterNamesKey` 里
+    [chapterNamesKey],
   );
   // 工具摘要里的 `{时刻标题}`。上面那三段话——查已加载的树、显示的是「现在」的
   // 名字、`useCallback` 图的是身份稳定——一字不差地也管这一个。
@@ -2822,8 +2842,15 @@ function CollabTab({
   // 那四条族过滤全都只剩「查不到」一种走法，等于四段没人守的死码。
   // 真的那一份书（看历史修改时各页换成撤掉之后那一份，卡和判定照旧对着真的，fix1）。
   const planWork = session.bookWork;
+  /*
+    同上「按名字认」（EXP-BATCH3 单 14 · U3）：~~依赖整本书（`planWork`）~~——正文里每打一个字它都是新的一份。查的时候读现在的书（`cardWork`），身份跟着查得到的
+    那几张表换（卡、关系、节点、资料、笔记、笔记夹、写作规则；正文打字不动它们）。
+  */
+  const cardWork = useRef(planWork);
+  cardWork.current = planWork;
   const lookupCardLabel = useCallback<LookupCardLabel>(
     (id) => {
+      const planWork = cardWork.current;
       const concept = planWork.concepts.find((item) => item.id === id);
       if (concept !== undefined) return { kind: "concept", label: concept.title };
       const relation = planWork.relations.find((item) => item.id === id);
@@ -2847,7 +2874,8 @@ function CollabTab({
       if (rule !== undefined) return { kind: "writingRule", label: ruleHead(rule.text) };
       return null;
     },
-    [planWork],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 按那几张表认，查的时候读 `cardWork`
+    [planWork.concepts, planWork.relations, planWork.nodes, planWork.materials, planWork.notes, planWork.noteFolders, planWork.writingRules],
   );
   // 「提议删计划节点 · {标题}（带 N 个子节点）」里那个 N。上面那几段话——查已加载的
   // 树、看见的是**现在**的树形、`useCallback` 图的是身份稳定——一字不差地也管这个。
@@ -2862,11 +2890,13 @@ function CollabTab({
   // 但把它们在这里合并掉，「树还没加载」和「真的是叶子」从此就分不开了。
   const lookupPlanNodeDescendantCount = useCallback<LookupPlanNodeDescendantCount>(
     (id) => {
+      const planWork = cardWork.current;
       const node = planWork.nodes.find((item) => item.id === id);
       if (node === undefined) return null;
       return subtreeOf(planWork, node).length - 1;
     },
-    [planWork],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 子树只看节点那一张表（`subtreeOf`），查的时候读 `cardWork`
+    [planWork.nodes],
   );
   /**
    * 「上下文」卡折叠态下半段的基准：这一条脉络上一轮发出去的那一份，而且那一轮和现在**同为本章**
@@ -2953,6 +2983,12 @@ function CollabTab({
    * 没有路进到那个新对话界面（「上下文」卡只长在那里）。**在目录上它按得下去**，按下去 = 进那个
    * 还没建的新对话界面，正是作者要的第 3 条。
    */
+  /*
+    框里的字记在哪一格（`chatDrafts.ts`，EXP-BATCH3 单 14 · U4）：手上是那条还没建的新对话（没钉：`threadPin ?? draftThread` 落在草稿那一枚上）——「新对话」那一格，
+    ~~记在草稿那一枚 id 下~~：钉子不过刷新、草稿 id 刷新后重铸，记在旧 id 下的字再也对不上；钉着的（建起来的）按它自己的 id 记，切走再切回来、刷新后从历史点开都还在。
+    新对话发出第一句就钉上（`pinThreadIfUnpinned`），发的那一下框已经清了，换到它自己那一格时那一格是空的。
+  */
+  const draftSlot = pinnedThreadId ?? NEW_CHAT_SLOT;
   const newThreadBlocked =
     threadId === null ||
     conversation.running ||
@@ -2982,12 +3018,18 @@ function CollabTab({
 
         **手上这条本来就没建（`pinnedThreadId === null`）就一枚都不换**：它**就是**那条新对话，
         作者在目录上按这一颗只是要回到它。重铸一枚等于换 `CollabThread` 的 `key`——他在里面打了
-        一半的那句话（住在 `PinnedThread` 的 `draft` 里）会跟着重挂没掉，而屏幕上什么都没变，看着
+        一半的那句话（~~住在 `PinnedThread` 的 `draft` 里~~：单 14 起住在 `chatDrafts.ts`「新对话」那一格，重挂也不丢了）会跟着重挂没掉，而屏幕上什么都没变，看着
         就像这一下把字吃了。这也正是作者那句「在这个界面里再点『＋ 新对话』什么都不发生」。
       */
       if (pinnedThreadId !== null) {
+        const next = newThreadId(focus);
+        /*
+          框里没发的字**跟到新对话里**（EXP-BATCH3 单 14 · U4，CONTROL 定）：作者打了一半点「＋ 新对话」，意思就是「这句另开一条发」。~~跟着
+          `CollabThread` 的 key 一起没了~~。旧的那一条那一格清掉（挪过去，不是抄一份），挪进「新对话」那一格（新的这一条还没建，字记在那一格，见 `draftSlot`）。
+        */
+        moveChatDraft(session.bookWork.packageName, draftSlot, NEW_CHAT_SLOT);
         session.pinThread(null);
-        session.setDraftThread({ threadId: newThreadId(focus) });
+        session.setDraftThread({ threadId: next });
       }
       setView({ kind: "live" });
       land("top");
@@ -3033,6 +3075,45 @@ function CollabTab({
   const sameSpotWork = useMemo<WorkText>(
     () => workTextOf(session.bookWork, session.drafts, session.globalLock),
     [session.bookWork, session.drafts],
+  );
+  /*
+    递给 `CollabThread` 的画卡、合并、点方向那三样**身份稳定**（EXP-BATCH3 单 14 · U3）：那边每一轮（`CollabRound`）照 props memo，流进一段回答时只重画正在流的
+    那一轮——~~写在 JSX 里、每画一次换一个新的~~，等于每一轮的 props 都换了、全画。画卡那一个只看卡 id 和这条对话（卡是 `ChangeListTab`，自己订阅清单）；
+    合并那一份跟着光标停的那一条、屏幕上的作品换；点方向那一下照点下去那一刻最新的会话发（`askAgainAt` 记在 ref 里）。
+  */
+  const renderProposedItem = useCallback<RenderProposedItem>(
+    (itemId, sameSpot) => <ChangeListTab onlyItemId={itemId} sameSpot={sameSpot} threadId={threadId} />,
+    [threadId],
+  );
+  const liveCursorItemId = session.liveCursorItemId;
+  const proposalGrouping = useMemo<ProposalGrouping>(
+    () => ({
+      categoryOf: categoryNameOf,
+      renderSummary: (itemIds, headerOnly) => <ChangeListTab summaryOf={itemIds} summaryHeaderOnly={headerOnly} threadId={threadId} />,
+      activeItemId: liveCursorItemId,
+      sameSpot: {
+        runsOf: (proposals) => sameSpotRuns([...proposals], sameSpotWork),
+        renderSummary: (itemIds, headerOnly) => <ChangeListTab sameSpotOf={itemIds} summaryHeaderOnly={headerOnly} threadId={threadId} />,
+      },
+    }),
+    [threadId, liveCursorItemId, sameSpotWork],
+  );
+  const askAgainAt = useRef(session.askAgainAt);
+  askAgainAt.current = session.askAgainAt;
+  const pickDirection = useMemo<PickDirection | undefined>(
+    () =>
+      threadId === null
+        ? undefined
+        : (direction, text, quote) =>
+            askAgainAt.current({
+              threadId,
+              text,
+              derivedFromItemId: null,
+              direction,
+              // 气泡顶上「方向：……」那一条引用块（作者 10-11），由那一块交出来（`directionsQuote`）。
+              quote,
+            }),
+    [threadId],
   );
   /** 全书待处理里哪几条判成「失败」（历史红点不替它们亮）。跟着作品变才重算。 */
   const failedOf = useCallback(
@@ -3127,6 +3208,9 @@ function CollabTab({
       live={
       <CollabThread
         threadId={threadId}
+        // 框里没发出去的字记在这本书名下（`chatDrafts.ts`，同 `draftBackup.ts` 认 `packageName`，EXP-BATCH3 单 14 · U4）。
+        draftBook={session.bookWork.packageName}
+        draftSlot={draftSlot}
         // 三个模式（作者 10-26）：左下角那个下拉，整本书一个档，存在书里（会话那一格）；换档那一行要本次会话里换过的那几次。
         // 只读锁定此刻管不管用（`globalLock`，交接单「批准」照它灰）是会话算好的。~~底栏「全局锁定」开关~~（作者 10-21）。
         aiMode={session.aiMode}
@@ -3313,9 +3397,7 @@ function CollabTab({
          * 使用新版重做 / 预览这几个动作在这张卡上一个都不能少，它们没有第二
          * 个入口了。
          */
-        renderProposedItem={(itemId, sameSpot) => (
-          <ChangeListTab onlyItemId={itemId} sameSpot={sameSpot} threadId={threadId} />
-        )}
+        renderProposedItem={renderProposedItem}
         /*
           同一轮同一类的几条合成一行（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些toggle，比如新~~资料卡~~参考资料（作者 09-24 改的名）：
           A；B；C，然后有一些最基本的内容，比如依据。这个toggle展开后是现在的样子」）。
@@ -3328,19 +3410,7 @@ function CollabTab({
           同一处连着改了几次（作者 2026-09-23「可以」）另成一行，同一处赢过同类（`CollabRound` 的 `groupProposals`）。哪几串
           是同一处，拿这一轮提的那几条和屏幕上的作品（`sameSpotWork`）叠一遍（`sameSpotRuns`）。
         */
-        proposalGrouping={{
-          categoryOf: categoryNameOf,
-          renderSummary: (itemIds, headerOnly) => (
-            <ChangeListTab summaryOf={itemIds} summaryHeaderOnly={headerOnly} threadId={threadId} />
-          ),
-          activeItemId: session.liveCursorItemId,
-          sameSpot: {
-            runsOf: (proposals) => sameSpotRuns([...proposals], sameSpotWork),
-            renderSummary: (itemIds, headerOnly) => (
-              <ChangeListTab sameSpotOf={itemIds} summaryHeaderOnly={headerOnly} threadId={threadId} />
-            ),
-          },
-        }}
+        proposalGrouping={proposalGrouping}
         /*
           作者在「给方向」那一块上点定了（T8）。走的是 `pendingAsk` 那条现成的路——发消息的口子只在
           `CollabThread` 里边（裁决 Q3），这一层只负责把「要说的话」和「选的是哪一个」
@@ -3357,17 +3427,7 @@ function CollabTab({
             实际走不到：方向是某一轮回答里的一次工具调用，有那一轮就有这根脉络。这一支
             是给编译器的，也是给下一个人的说明。
           */
-          threadId === null
-            ? undefined
-            : (direction, text, quote) =>
-                session.askAgainAt({
-                  threadId,
-                  text,
-                  derivedFromItemId: null,
-                  direction,
-                  // 气泡顶上「方向：……」那一条引用块（作者 10-11），由那一块交出来（`directionsQuote`）。
-                  quote,
-                })
+          pickDirection
         }
       />
       }

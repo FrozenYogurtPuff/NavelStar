@@ -44,6 +44,7 @@ import {
 import { approveHandoffText, discardHandoff, fetchHandoffs, restoreHandoff, saveHandoff, type HandoffsLoad } from "../api/handoffs";
 import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
 import { foldedVersions, rootOf, versionVoices } from "./versionFamilies";
+import { chatDraftOf, setChatDraft, useChatDraft } from "./chatDrafts";
 import { ChangeLine } from "./ChangeLine";
 import { RerollLine, VersionThreadContext, type VersionThread } from "./VersionDeck";
 import { railResultLine, roundOutcome } from "./collabOutcome";
@@ -198,6 +199,15 @@ export type CollabThreadProps = {
    * 那一瞬间发出去的那句就进了错的那一条。
    */
   threadId: string | null;
+  /**
+   * 输入框里没发出去的字记在哪一本书名下（`agent/chatDrafts.ts`，同 `draftBackup.ts` 认 `packageName`，EXP-BATCH3 单 14 · U4）。不给 = 空串
+   * （单独挂这一格的测试）：照样一条对话一格、切走切回来还在。
+   */
+  draftBook?: string;
+  /**
+   * 这一条框里的字记在哪一格（`chatDrafts.ts`）：一般就是这一条的 id；还没建的那条新对话是「新对话」那一格（`NEW_CHAT_SLOT`，`VariantAWrite` 判）。不给 = `threadId`。
+   */
+  draftSlot?: string;
   /**
    * 「协作」那一段摊开着没有。不传 = 摊开着。
    *
@@ -606,6 +616,8 @@ export function storedRetry(round: Pick<Round, "question" | "quote" | "auto">): 
   };
 }
 
+const NO_STORED_ROUNDS: readonly Round[] = [];
+
 export function CollabThread(props: CollabThreadProps) {
   if (props.focus === null) {
     return (
@@ -685,7 +697,10 @@ function PinnedThread({
   onAiMode,
   modeChanges: sessionModeChanges = NO_MODE_CHANGES,
   globalLock = false,
+  draftBook = "",
+  draftSlot,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
+  const slot = draftSlot ?? threadId;
   const [failure, setFailureState] = useState<ChatFailure | null>(null);
   /**
    * 正在跑的那一句拟好的话（`pendingAsk`）：哪一号、它那一轮开跑了没有。那一轮一停、或者一失败就报结局（`onPendingAskDone`），
@@ -789,11 +804,11 @@ function PinnedThread({
   const [probe, setProbe] = useState<ModelProbe | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [stored, setStored] = useState<StoredThread | null>(null);
-  /**
-   * 输入框里的字。**提到这一层来管**（从前在 `Composer` 里）：写入没存上、这一句先不发的时候，别处
-   * 拟好的那句话（`pendingAsk`）也要落回框里，不许丢——那只有拿着框的这一层做得到。
-   */
-  const [draft, setDraft] = useState("");
+  /*
+    输入框里的字**不住在这一层**（EXP-BATCH3 单 14 · U3 / U4，`chatDrafts.ts`）：~~`useState` 提到这一层来管~~——框和画全部轮的是同一个组件，作者每打一个字
+    长对话的几百轮全画一遍；换一条对话（`key` 换了）字就没了。字按书、按这一条对话记在组件树外面，框自己订阅（`Composer`）；这一层要往框里落字
+    （没发出去的 `pendingAsk`）就写那一格（`setChatDraft`）。
+  */
   /** 正在等写入落定。等的这一下，发送键说「正在保存…」、按不下去，框也不许改。 */
   const [waiting, setWaiting] = useState(false);
   /** 同一件事的同步那一份：两次点击落在同一拍里时，state 还没来得及变，靠它挡住第二次。 */
@@ -1278,11 +1293,12 @@ function PinnedThread({
         if (askInFlight.current?.id === ask.id) askInFlight.current = null;
         reportAsk(ask.id, { ok: false, why: sendRefusal.current === "answering" ? ASK_WHILE_ANSWERING : "没发出去：正文的改动还没存上" });
         if (!alive.current) return;
-        setDraft((current) => (current.trim() === "" ? ask.text : `${current}\n${ask.text}`));
+        const current = chatDraftOf(draftBook, slot);
+        setChatDraft(draftBook, slot, current.trim() === "" ? ask.text : `${current}\n${ask.text}`);
       });
     }, 0);
     return () => clearTimeout(timer);
-  }, [pendingAsk, threadId, send, onPendingAskSent, reportAsk]);
+  }, [pendingAsk, threadId, draftBook, slot, send, onPendingAskSent, reportAsk]);
 
   const liveRounds = useMemo(
     () =>
@@ -1309,7 +1325,8 @@ function PinnedThread({
       return failed === null ? [] : [[round.id, failed] as const];
     }),
   );
-  const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
+  // 没读到库里那一段：同一个空数组（`mergeRounds` 按它记上一次，每画一次一个新的 `[]` 就记不住）。
+  const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : NO_STORED_ROUNDS;
   /**
    * 作者删掉的那几轮（按屏幕上的 id）：**原地藏掉，不重挂这一格**（作者 10-07 删一轮）。重挂能把库里那一份重读一遍，可它连
    * runtime、输入框里打了一半的那句话一起卸掉；后端那边删干净了，下一轮发出去的历史里本来就没有它（历史只从协作库里取）。
@@ -1318,7 +1335,14 @@ function PinnedThread({
   const allRounds = mergeRounds(storedRounds, liveRounds);
   const rounds = deletedRounds.size === 0 ? allRounds : allRounds.filter((round) => !deletedRounds.has(round.id));
   /** 每一块方向最近那一次选的是哪一个（库里读回来的和本次发的一起按先后算，`quote.ts`）：刷新之后方向块上的记号照它标（作者 10-11）。 */
-  const marks = directionMarks(rounds);
+  const marksNow = directionMarks(rounds);
+  /*
+    每一轮都拿这一份（`CollabRound` 的 `directionMarks`）：**内容一样就还是上一份**（EXP-BATCH3 单 14 · U3）——~~每画一次一张新表~~，流进一段回答时每一轮都认成
+    换了 props、全画。
+  */
+  const marksKey = JSON.stringify([...marksNow]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 按内容认
+  const marks = useMemo(() => marksNow, [marksKey]);
   /**
    * 换档那一行（三个模式，作者 10-26）：库里读回来的那一份（这条对话第一轮到最后一轮之间的）和本次会话里刚换的那几次并起来，插在两轮之间
    * （`modeChanges.ts`）。
@@ -1577,16 +1601,28 @@ function PinnedThread({
    * 每一轮都拿同一组查表。不进任何依赖数组——见 `lookupChapterName` 头上那一段。查书查不到的，再查这条对话里还待处理的提议新铸的那一样
    * （`withPendingLookups`，单子 fe-pending-names）。
    */
-  const lookups: RoundLookups = withPendingLookups(
-    {
-      lookupChapterName,
-      lookupTimePointTitle,
-      lookupCardLabel,
-      lookupBeatTitle,
-      lookupPlanNodeDescendantCount,
-    },
-    rounds,
-    namingStatuses,
+  /*
+    **内容一样就还是上一份**（EXP-BATCH3 单 14 · U3）：每一轮都拿这一份（`CollabRound` 的 `lookups`），~~每画一次一份新的~~——流进一段回答时每一轮都认成换了 props、
+    全画。它只看外面递的那几个查表（跟着书换）、这条对话里提议新铸的那几样名字（按提议、按状态认）。
+  */
+  const pendingKey = JSON.stringify(
+    rounds.flatMap((round) => round.tools.flatMap((tool) => (tool.proposedItem === null ? [] : [[tool.proposedItem.id, namingStatuses?.get(tool.proposedItem.id) ?? null]]))),
+  );
+  const lookups: RoundLookups = useMemo(
+    () =>
+      withPendingLookups(
+        {
+          lookupChapterName,
+          lookupTimePointTitle,
+          lookupCardLabel,
+          lookupBeatTitle,
+          lookupPlanNodeDescendantCount,
+        },
+        rounds,
+        namingStatuses,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 提议那几样按 `pendingKey` 认（`rounds` 每画一次都是新的一份）
+    [pendingKey, namingStatuses, lookupChapterName, lookupTimePointTitle, lookupCardLabel, lookupBeatTitle, lookupPlanNodeDescendantCount],
   );
   const railRounds: RailRound[] = rounds.map((round, index) => {
     const failed = index === rounds.length - 1 && roundFailure !== null;
@@ -2094,7 +2130,9 @@ function PinnedThread({
     order-handoff-undo-discard B 段：成了把回来的那一份换上，卡回到待批准；撤不回时 409 带的现在那一份也换上）、批准（**另发一轮**，走这一格自己的 `send`：
     这张交接单是这条对话的，批准那一轮就得发在这条对话里，不走接续规则）。
   */
-  const renderHandoff: RenderHandoff = (handoffId, roundId, toolId) => {
+  const sendLatest = useRef(send);
+  sendLatest.current = send;
+  const renderHandoffNow: RenderHandoff = (handoffId, roundId, toolId) => {
     if (handoffs === null) return <p className="mt-2 text-[12px] leading-5 text-[#a0958a]">正在读交接单…</p>;
     if (handoffs.kind === "failed") {
       return (
@@ -2125,7 +2163,8 @@ function PinnedThread({
           return result;
         }}
         onApprove={() => {
-          void send(approveHandoffText(handoff.version), { approveHandoff: { id: handoff.id, version: handoff.version } });
+          // 走 ref：这一轮不重画时卡上留着的是早先画的那一份回调（`renderHandoff` 稳定，见下面），发的时候照最新的 `send`。
+          void sendLatest.current(approveHandoffText(handoff.version), { approveHandoff: { id: handoff.id, version: handoff.version } });
         }}
         onDiscard={async () => {
           const result = await discardHandoff(threadId, handoff.id);
@@ -2145,9 +2184,70 @@ function PinnedThread({
       />
     );
   };
+  /*
+    每一轮（`CollabRound`）照 props memo（EXP-BATCH3 单 14 · U3）：流进一段回答时只重画正在流的那一轮。递下去的这几样**照它们画出来的东西换**，不是每画一次换：
+    - 交接单那一格（`renderHandoff`）：跟着交接单、哪一次是最新那一次、查名字那一份、只读锁定、这条对话里有交接单时「正在回答 / 正在保存」换；画的时候照最新那一份
+      （`renderHandoffNow` 记在 ref 里）。没有交接单的对话，开始回答、回答完那一下也不让每一轮都重画。
+    - 每一轮自己的删除、点引用块（`onDelete` / `onQuote`）：按轮 id 记一个，点下去照最新的那几轮做。
+    - 全自动那一行（`auto`）：步数和那一句一样就还是上一份。
+  */
+  const handoffKey = [...latestDraft.entries()].map(([id, at]) => `${id}@${at.roundId}/${at.toolId}#${at.ordinal}`).join("|");
+  const handoffBusy = (running || waiting) && handoffs?.kind === "ok" && handoffs.handoffs.length > 0;
+  const renderHandoffRef = useRef(renderHandoffNow);
+  renderHandoffRef.current = renderHandoffNow;
+  const renderHandoff = useCallback<RenderHandoff>(
+    (handoffId, roundId, toolId) => renderHandoffRef.current(handoffId, roundId, toolId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只是「画出来的东西会不会变」的记号，画的时候读 ref
+    [handoffs, handoffKey, lookups, globalLock, handoffBusy],
+  );
+  const latestRounds = useRef(rounds);
+  latestRounds.current = rounds;
+  const askDeleteLatest = useRef(askDeleteRound);
+  askDeleteLatest.current = askDeleteRound;
+  const roundHandlers = useRef(new Map<string, { remove: () => void; quote: () => void }>());
+  const handlersOf = (roundId: string) => {
+    const held = roundHandlers.current.get(roundId);
+    if (held !== undefined) return held;
+    const made = {
+      remove: () => {
+        const round = latestRounds.current.find((one) => one.id === roundId);
+        if (round !== undefined) void askDeleteLatest.current(round);
+      },
+      quote: () => {
+        const round = latestRounds.current.find((one) => one.id === roundId);
+        const quote = round?.quote ?? null;
+        const home = quote === null ? null : quoteHome(latestRounds.current, quote);
+        if (quote === null || home === null) return;
+        setQuoteReveal((was) => ({ roundId: home, quote, token: (was?.token ?? 0) + 1 }));
+      },
+    };
+    roundHandlers.current.set(roundId, made);
+    return made;
+  };
+  // 卡的先后报上去那一下（外面给的是会话那一格，会话换一份它就换一个）：递一个稳定的、里面读最新的。`CollabRound` 自己也是读 ref 调它。
+  const cardOrderLatest = useRef(onCardOrder);
+  cardOrderLatest.current = onCardOrder;
+  const cardOrderStable = useCallback((itemIds: readonly string[]) => cardOrderLatest.current?.(itemIds), []);
+  /*
+    合并那一份（`proposalGrouping`）跟着屏幕上的作品换（同一处那几条要拿现在的正文叠，`sameSpotRuns`）：作者在正文里每打一个字它都是新的一份。只有提了改动的那几轮
+    用得上它（`CollabRound` 拿这一轮提的那几条去叠、去合）；**一条都没提的那几轮拿同一份**（有没有给 `proposalGrouping` 跟着外面走），正文打字不画它们。
+  */
+  const plainGrouping = useRef(proposalGrouping);
+  if ((plainGrouping.current === undefined) !== (proposalGrouping === undefined)) plainGrouping.current = proposalGrouping;
+  const autoRows = useRef(new Map<string, { readonly step: number; readonly line: string | null }>());
+  const autoOf = (round: Round): { readonly step: number; readonly line: string | null } | null => {
+    if (round.auto == null) return null;
+    const line = autoLineOf(round.auto);
+    const held = autoRows.current.get(round.id);
+    if (held !== undefined && held.step === round.auto.step && held.line === line) return held;
+    const made = { step: round.auto.step, line };
+    autoRows.current.set(round.id, made);
+    return made;
+  };
   const composerProps = {
-    text: draft,
-    onTextChange: setDraft,
+    // 框里的字记在哪一格（`chatDrafts.ts`）：框自己订阅那一格，打字不画这一层。
+    draftBook,
+    draftSlot: slot,
     // 三个模式（作者 10-26）：左下角那个下拉，选「全自动模式」时旁边照旧「最大步数」那个框；跑着时下拉、框、发送灰掉，停止那一颗一直在（`autoActive`）。
     autoOn,
     maxStepsText,
@@ -2299,20 +2399,18 @@ function PinnedThread({
                     nowTimeId={nowTimeId}
                     lookups={lookups}
                     renderProposedItem={renderProposedItem}
-                    proposalGrouping={proposalGrouping}
+                    proposalGrouping={
+                      round.segments.some((segment) => segment.kind === "tool" && segment.tool.proposedItemId !== null) ? proposalGrouping : plainGrouping.current
+                    }
                     onPickDirection={onPickDirection}
                     failure={last && roundFailure !== null ? roundFailure : round.failed === true ? (liveFailures.get(round.id) ?? failedEarlier(round)) : null}
                     processRequest={processRequest?.index === index ? processRequest.token : null}
-                    onCardOrder={onCardOrder}
-                    onDelete={() => void askDeleteRound(round)}
+                    onCardOrder={onCardOrder === undefined ? undefined : cardOrderStable}
+                    onDelete={handlersOf(round.id).remove}
                     directionMarks={marks}
-                    onQuote={
-                      quote === null || home === null
-                        ? undefined
-                        : () => setQuoteReveal((was) => ({ roundId: home, quote, token: (was?.token ?? 0) + 1 }))
-                    }
+                    onQuote={quote === null || home === null ? undefined : handlersOf(round.id).quote}
                     revealRequest={quoteReveal !== null && quoteReveal.roundId === round.id ? quoteReveal : null}
-                    auto={round.auto == null ? null : { step: round.auto.step, line: autoLineOf(round.auto) }}
+                    auto={autoOf(round)}
                     renderHandoff={renderHandoff}
                     onRetry={last ? retryOf(round) : undefined}
                   />
@@ -2559,8 +2657,8 @@ function isThenable(value: unknown): value is PromiseLike<boolean | void> {
 }
 
 function Composer({
-  text,
-  onTextChange,
+  draftBook,
+  draftSlot,
   onSend,
   onStop,
   running,
@@ -2582,9 +2680,12 @@ function Composer({
   onMaxStepsText,
   autoActive = false,
 }: {
-  /** 框里的字。由 `CollabThread` 拿着——没发出去的那句话也要能落回框里（见那边的 `draft`）。 */
-  text: string;
-  onTextChange: (next: string) => void;
+  /**
+   * 框里的字记在哪一格（`chatDrafts.ts`：哪一本书、哪一条对话）。**框自己订阅那一格**（EXP-BATCH3 单 14 · U3）：~~字由 `CollabThread` 拿着、从 props 递下来~~——
+   * 那样每打一个字拿着字的那一层（连同它画的全部轮）都重画一遍。没发出去的那句话要落回框里时，那一层写同一格（`setChatDraft`）。
+   */
+  draftBook: string;
+  draftSlot: string;
   /**
    * 交回 `true` = 发出去了，框清空；`false` = 没发，字留着；承诺 = 正在等写入落定，兑现 `true` 才清空
    * （见 `CollabThread` 的 `send`）。
@@ -2608,7 +2709,7 @@ function Composer({
   /**
    * 「收起」（LB，作者 2026-09-17：「这个栏碍事的时候可以点收起收成一个浮动按钮。点击后恢复。」）。不给就不摆——
    * 侧栏最底下那个后备的白盒子没有收起可言。**收起是藏不是卸**：按下去只是外面那一层把挂点藏起来，这个组件和框里
-   * 的字都还在（字本来就住在 `CollabThread` 的 `draft` 里）。
+   * 的字都还在（字本来就住在 `chatDrafts.ts` 那一格里）。
    */
   onCollapse?: () => void;
   /**
@@ -2619,7 +2720,7 @@ function Composer({
    * 「这一下发不出去」和框上面多出来的那张告示。改形状的那一版是作者当场圈出来的那一个。
    *
    * **框里照旧能打字**。停用是「现在发不出去」，不是「不许想」：作者去设置里配好模型
-   * 回来，刚打的那半句还在（字住在 `CollabThread` 的 `draft` 里，这一支重渲染不动它）。
+   * 回来，刚打的那半句还在（字住在 `chatDrafts.ts` 那一格里，这一支重渲染不动它）。
    * 发不出去这件事由发送键自己说——它是灰的，而理由就在同一条栏里，抬眼就看得见。
    */
   disabledReason?: string | null;
@@ -2639,6 +2740,7 @@ function Composer({
   /** 自动模式正在跑：框、发送灰掉，悬停那一句；停止那一颗一直在（等替身那一下也在），按下去就是中断（`onStop`）。 */
   autoActive?: boolean;
 }) {
+  const [text, onTextChange] = useChatDraft(draftBook, draftSlot);
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
    * 它。两处各写一份迟早会分家——按钮灰着、Enter 还能发，或者反过来。

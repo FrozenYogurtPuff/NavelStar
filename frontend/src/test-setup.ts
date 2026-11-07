@@ -10,6 +10,7 @@ import { resetModelSettingsStore } from "./settings/store";
 import { forgetChangeListReads } from "./agent/changeListReads";
 import { forgetProposalEdits } from "./agent/proposalEdits";
 import { backupKey } from "./draftBackup";
+import { resetChatDraftsForTests } from "./agent/chatDrafts";
 import type { Fielded, Tensed } from "./types";
 
 /**
@@ -340,6 +341,8 @@ beforeEach(() => {
   resetFloatLayoutStore();
   // 没存上的正文留底（`draftBackup.ts`，EXP-BATCH2 单 4 · M1）也落在 localStorage 上：上一条打过字、还没存好就收场的那一份留着，下一条一开书就冒「找回」那一句。
   for (const key of Object.keys(window.localStorage)) if (key.startsWith(backupKey(""))) window.localStorage.removeItem(key);
+  // 协作栏没发出去的字（`agent/chatDrafts.ts`，EXP-BATCH3 单 14 · U4）同一个道理：模块级、落在 localStorage 上。不抹的话上一条打了没发的那句话出现在下一条的框里。
+  resetChatDraftsForTests();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
