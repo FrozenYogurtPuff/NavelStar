@@ -29,6 +29,11 @@ import type { CardCategory, Concept, FieldDef, FieldValue, Relation, Work } from
  * - `POST /concepts` / `/relations` 的 `fieldValues`（最初那一份）、`PUT /cards/{kind}/{id}/field-values {timePointId, values, unset?}`：
  *   按卡现在分类的字段表校验，不合 422；最初那一份写空值 = 删那一格，某一刻写空值留一格（从这一刻起清掉）。
  * - 换分类（PATCH 的 `type` 变了）：同名同类型的值搬过去、其余留着（`carriedFieldValues`）。
+ *
+ * **删概念卡的墓碑（EXP-BATCH4 单 20 · B7）**，照后端 `tombstone.py` 的 `conceptRemove`：
+ * - `DELETE /concepts/{id}?tombstone=1` 照常删，回包多一格 `tombstoneId`；墓碑记下那张卡、连带删掉的关系卡、删之前那一份分类清单。
+ * - `POST /tombstones/{id}/restore` → `{revision}`：卡和那几张关系卡原样放回，删卡时跟着没了的分类放回（同后端「卡、连带的关系卡、各自的描述版本、
+ *   字段值、分类」）。墓碑不在 404；复原过 409 `already_restored`；卡的 id 又被占了 / 关系卡另一头的卡没了 409 `already_modified`（`detail` 是后端那句人话）。
  */
 export type Sent = { method: string; path: string; body: unknown };
 
@@ -42,6 +47,7 @@ export function stubCardServer(work: Work) {
   let revision = work.revision;
   let made = 0;
   let failing: { match: (sent: Sent) => boolean; status: number } | null = null;
+  const tombstones = new Map<string, { concept: Concept; relations: Relation[]; categories: CardCategory[]; spent: boolean }>();
 
   const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -136,7 +142,7 @@ export function stubCardServer(work: Work) {
     );
   };
 
-  const handle = (sent: Sent): Response => {
+  const handle = (sent: Sent, query: URLSearchParams = new URLSearchParams()): Response => {
     if (failing !== null && failing.match(sent)) return json(failing.status, { error: "boom", detail: "服务那边写不进去" });
     const { method, path } = sent;
     const body = (sent.body ?? {}) as Record<string, unknown>;
@@ -182,11 +188,41 @@ export function stubCardServer(work: Work) {
       const was = concepts.find((card) => card.id === id);
       if (was === undefined) return json(404, { detail: "concept not found" });
       const gone = relations.filter((card) => card.aId === id || card.bId === id);
+      const before = clone(categories);
       concepts = concepts.filter((card) => card.id !== id);
       relations = relations.filter((card) => !gone.includes(card));
       autoRemove("concept", was.type);
       for (const relation of gone) autoRemove("relation", relation.type);
-      return ok({ deleted: [id, ...gone.map((card) => card.id)] });
+      if (query.get("tombstone") !== "1") return ok({ deleted: [id, ...gone.map((card) => card.id)] });
+      const tombstoneId = `tomb-${++made}`;
+      tombstones.set(tombstoneId, { concept: clone(was), relations: clone(gone), categories: before, spent: false });
+      return ok({ deleted: [id, ...gone.map((card) => card.id)], tombstoneId });
+    }
+    if (method === "POST" && (hit = /^\/tombstones\/([^/]+)\/restore$/.exec(path)) !== null) {
+      const held = tombstones.get(decodeURIComponent(hit[1]));
+      if (held === undefined) return json(404, { detail: "没有这一份墓碑" });
+      if (held.spent) return json(409, { error: "already_restored", detail: "这一份已经复原过了" });
+      if (concepts.some((card) => card.id === held.concept.id)) {
+        return json(409, { error: "already_modified", detail: "复原不了：这张卡的 id 已经被别的卡占了" });
+      }
+      const ends = new Set([held.concept.id, ...concepts.map((card) => card.id)]);
+      if (held.relations.some((card) => !ends.has(card.aId) || !ends.has(card.bId))) {
+        return json(409, { error: "already_modified", detail: "复原不了：连带删掉的关系卡，另一头的卡已经没了" });
+      }
+      held.spent = true;
+      concepts = [...concepts, clone(held.concept)];
+      relations = [...relations, ...clone(held.relations)];
+      const named: ["concept" | "relation", string][] = [
+        ["concept", held.concept.type],
+        ...held.relations.map((card): ["concept" | "relation", string] => ["relation", card.type]),
+      ];
+      for (const [kind, name] of named) {
+        if (name === "" || categories.some((one) => one.kind === kind && one.name === name)) continue;
+        const was = held.categories.find((one) => one.kind === kind && one.name === name);
+        if (was !== undefined) categories.push(clone(was));
+        else autoAdd(kind, name);
+      }
+      return ok();
     }
 
     /* ---- 关系卡 ---- */
@@ -381,7 +417,7 @@ export function stubCardServer(work: Work) {
     const body = init?.body === undefined || init.body === null ? undefined : JSON.parse(String(init.body));
     const sent: Sent = { method, path, body };
     if (method !== "GET") log.push(sent);
-    return handle(sent);
+    return handle(sent, url.searchParams);
   });
   vi.stubGlobal("fetch", fetchStub);
 

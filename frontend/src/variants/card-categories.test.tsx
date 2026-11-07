@@ -1373,3 +1373,138 @@ it("夹具：写入都落到了假后端上（防这一组测试其实在问默�
   setCategory("法器");
   await waitFor(() => expect(server.log.some((one) => one.path === "/concepts/k3")).toBe(true));
 });
+
+/* ==========================================================================
+ * 卡片那一列删掉的概念卡 ⌘Z 拿回来（EXP-BATCH4 单 20 · B7 后半）
+ * ========================================================================== */
+
+/**
+ * 照大纲 `deleteNode`：删的时候带墓碑（`?tombstone=1`），⌘Z / 「撤回删除」交这一笔墓碑复原（`POST /tombstones/{id}/restore`）——卡、描述、快照、
+ * 字段值、连带删掉的关系卡一起回来，放回原处。复原不了说后端那句人话、一张不放、不算写失败。这一页还有一处能 ⌘Z（换分类套模板那一句）：两样都挂着时
+ * 只撤最近那一下（`worldUndo.ts`）。真后端那一头在 `e2e/workbench-lows.spec.ts`（读盘）。
+ */
+describe("卡片那一列删掉的概念卡 ⌘Z 拿回来（EXP-BATCH4 单 20 · B7）", () => {
+  const undoKey = () => fireEvent.keyDown(document.body, { key: "z", metaKey: true });
+  const undoLine = () => document.querySelector<HTMLElement>("[data-card-undo]");
+  const deleteFromList = (title: string) => fireEvent.click(screen.getByRole("button", { name: `删除 ${title}` }));
+  const snapshot = () => JSON.parse(JSON.stringify({ concepts: session().bookWork.concepts, relations: session().bookWork.relations })) as unknown;
+  const sentUrls = () => vi.mocked(globalThis.fetch).mock.calls.map(([input, init]) => `${(init?.method ?? "GET").toUpperCase()} ${String(input)}`);
+  const restores = (server: ReturnType<typeof stubCardServer>) =>
+    server.log.filter((one) => one.method === "POST" && /^\/tombstones\/[^/]+\/restore$/.test(one.path));
+
+  it("删一张带 2 条关系的卡 → ⌘Z（删除那一笔还没落定就按）：卡、描述、快照、字段值、2 张关系卡都回来，书里也是、放回原处", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { server } = open();
+    await settle();
+    const before = snapshot();
+    const card = JSON.parse(JSON.stringify(server.concept("k1"))) as unknown;
+    const related = session().bookWork.relations.filter((one) => one.aId === "k1" || one.bId === "k1").map((one) => one.id);
+    expect(related).toHaveLength(2);
+    const relationsBefore = related.map((id) => JSON.parse(JSON.stringify(server.relation(id))) as unknown);
+
+    deleteFromList("沈砚");
+    expect(rowNames()).not.toContain("沈砚");
+    expect(undoLine()).toHaveTextContent("删掉了「沈砚」，连带 2 张关系卡。");
+    expect(within(undoLine()!).getByRole("button", { name: "撤回删除「沈砚」" })).toBeTruthy();
+    // 撤回那一笔排在删除后面：轮到它时墓碑 id 已经交回来了（`onTombstone`）。
+    undoKey();
+    await settle();
+
+    expect(sentUrls()).toContain("DELETE /api/concepts/k1?tombstone=1");
+    expect(restores(server)).toHaveLength(1);
+    expect(server.concept("k1")).toEqual(card);
+    expect(related.map((id) => server.relation(id))).toEqual(relationsBefore);
+    expect(snapshot()).toEqual(before);
+    expect(rowNames()).toContain("沈砚");
+    expect(undoLine()).toHaveTextContent("「沈砚」回来了，连同 2 张关系卡。");
+    expect(session().writeError).toBeNull();
+  });
+
+  it("复原不了（删掉之后这张卡的 id 又被占了）：说后端那句人话，一张不放、书不变，不算写失败", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { server } = open();
+    deleteFromList("沈砚");
+    await settle();
+    // 书在别处被改了：同一个 id 又建了一张（另一个窗口、别的什么）。
+    await act(async () => {
+      await fetch("/api/concepts", { method: "POST", body: JSON.stringify({ id: "k1", title: "占位", type: "" }) });
+    });
+    const after = snapshot();
+    undoKey();
+    await settle();
+    expect(restores(server)).toHaveLength(1);
+    expect(undoLine()).toHaveTextContent("复原不了：这张卡的 id 已经被别的卡占了");
+    expect(snapshot()).toEqual(after);
+    expect(server.concept("k1")?.title).toBe("占位");
+    expect(server.relation("rel1")).toBeUndefined();
+    expect(session().writeError).toBeNull();
+    // 那一步用掉了：再按一下没有东西可撤，不再发复原。
+    undoKey();
+    await settle();
+    expect(restores(server)).toHaveLength(1);
+  });
+
+  it("删除那一笔没存上（回滚了）：⌘Z 说「那次删除没有存上，卡还在。」、不发复原", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { server } = open();
+    server.fail((one) => one.method === "DELETE" && one.path === "/concepts/k1");
+    deleteFromList("沈砚");
+    await settle();
+    expect(rowNames()).toContain("沈砚");
+    undoKey();
+    await settle();
+    expect(restores(server)).toHaveLength(0);
+    expect(undoLine()).toHaveTextContent("那次删除没有存上，卡还在。");
+  });
+
+  it("一叠：先删程录事、再删北衙 → ⌘Z 先拿回北衙，再按一下拿回程录事；焦点在打字的框里按 ⌘Z 不撤", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { server } = open();
+    deleteFromList("程录事");
+    deleteFromList("北衙");
+    await settle();
+    const search = screen.getByPlaceholderText("搜索设定与参考资料");
+    search.focus();
+    fireEvent.keyDown(search, { key: "z", metaKey: true });
+    await settle();
+    expect(restores(server)).toHaveLength(0);
+    search.blur();
+    undoKey();
+    await settle();
+    expect(server.concept("k4")).toBeDefined();
+    expect(server.concept("k5")).toBeUndefined();
+    expect(within(undoLine()!).getByRole("button", { name: "撤回删除「程录事」" })).toBeTruthy();
+    undoKey();
+    await settle();
+    expect(server.concept("k5")).toBeDefined();
+    expect(restores(server)).toHaveLength(2);
+  });
+
+  it("这一页两样都能撤（换分类套模板那一句、删掉的卡）：⌘Z 只撤最近那一下，再按一下撤前一下", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const book = bookWith({ templates: { 势力: FACTION } });
+    book.concepts = book.concepts.map((one) => (one.id === "k4" ? { ...one, description: "" } : one));
+    const { server } = open(book);
+    act(() => {
+      session().setConceptId("k4");
+      session().setWorldTimeId(null);
+    });
+    setCategory("势力");
+    await settle();
+    expect(document.querySelector("[data-template-hint]")).toHaveTextContent("正文换成了『势力』的模板");
+    deleteFromList("程录事");
+    await settle();
+
+    undoKey();
+    await settle();
+    // 最近那一下是删卡：卡回来了，分类那一句照旧挂着、这张卡还是「势力」。
+    expect(server.concept("k5")).toBeDefined();
+    expect(server.concept("k4")).toMatchObject({ type: "势力", description: FACTION });
+    expect(document.querySelector("[data-template-hint]")).not.toBeNull();
+
+    undoKey();
+    await settle();
+    expect(server.concept("k4")).toMatchObject({ type: "地点", description: "" });
+    expect(restores(server)).toHaveLength(1);
+  });
+});

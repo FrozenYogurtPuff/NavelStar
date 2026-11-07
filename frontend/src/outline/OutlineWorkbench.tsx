@@ -153,6 +153,12 @@ type Show = { summary: boolean; time: boolean; refs: boolean };
 
 type RowContext = {
   work: Work;
+  /**
+   * 正看着的是不是一条已处理的卡当时的改动（`useLiveRecalled`）。**由大纲那一层读一次递下来**（EXP-BATCH4 单 20 · B3）：~~每一行自己
+   * `useLiveRecalled()`~~——那是订阅整个会话，作者每打一个字会话就换一份，1,500 行跟着全重画，行上的 `memo` 形同虚设（真浏览器采样：
+   * 打 5 个字，行那一层 2 秒）。
+   */
+  recalled: boolean;
   lineColor: (lineId: string) => string;
   show: Show;
   searching: boolean;
@@ -451,7 +457,7 @@ function LiveRefsTag({ change, className }: { change: { before: string; after: s
  */
 const OutlineRowView = memo(function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; cascade?: boolean }) {
   const ctx = useRowCtx();
-  const recalled = useLiveRecalled();
+  const recalled = ctx.recalled;
   const { node, depth, number, hasChildren, collapsed, matched, children } = row;
   const selected = ctx.selectedId === node.id;
   // 画着影子时不开摘要框（打不进字，开着反倒把预览那一行的 diff 盖掉）。
@@ -995,6 +1001,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const present = useMemo<model.OutlineDraft>(() => ({ lines: work.lines, nodes: work.nodes }), [work.lines, work.nodes]);
   const lines = model.linesInOrder(present);
   const locked = session.liveLocked;
+  // 递给每一行（`RowContext.recalled`）：行自己不订阅会话。
+  const recalled = useLiveRecalled();
 
   /*
     撤回那一叠（`undo.ts`）。最新的一份先写进 ref 再交给 React：一次按键里可能连着记两步（打完字马上回车），读渲染那一拍的会读到旧的。
@@ -1593,6 +1601,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       get work() {
         return latestWork.current;
       },
+      recalled,
       lineColor: (lineId) => lineList.find((line) => line.id === lineId)?.color ?? "#9a8f84",
       show,
       searching,
@@ -1623,7 +1632,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     };
     // 时间点、章、卷：时间那一枚、对应正文那一枚小签照它们说（`timeTag` / `refsTag` 读 `work`），它们换了每一行都要重画。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 读 `work` 走 getter，这三样只是「要重画」的记号
-  }, [show, searching, selectedId, editingSummaryId, dragId, caretNodeId, locked, shadowOf, layers, liveWork, lineList, work.timeNodes, work.chapters, work.volumes]);
+  }, [recalled, show, searching, selectedId, editingSummaryId, dragId, caretNodeId, locked, shadowOf, layers, liveWork, lineList, work.timeNodes, work.chapters, work.volumes]);
 
   const edit: DetailsEdit = {
     updateNode: (nodeId, patch) =>

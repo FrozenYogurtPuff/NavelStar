@@ -119,10 +119,16 @@ type DeletionBody = {
   /** 只有删笔记文件夹带：跟着没了的笔记、删之前那一份存档点（这个桩不打，是 `null`）。 */
   deletedNotes?: string[];
   beforeDeleteId?: string | null;
+  /** 带墓碑删（`?tombstone=1`）才有：后端记下的墓碑 id。这个桩只在删概念卡那一支回。 */
+  tombstoneId?: string;
 };
 
 function deletionBody(url: string): DeletionBody | null {
-  const concept = /\/concepts\/([^/?]+)$/.exec(url);
+  /*
+    删概念卡：作者在卡片那一列点 × 起带墓碑删（`?tombstone=1`，EXP-BATCH4 单 20 · B7）——认路径时不带查询串，带了墓碑就回一个墓碑 id（同后端回包多一格
+    `tombstoneId`）。复原（`POST /tombstones/{id}/restore`）走下面那一句默认，回 `{revision}`。只这一支这样认：别的几支带墓碑删的测试各自桩了 fetch。
+  */
+  const concept = /\/concepts\/([^/?]+)$/.exec(url.split("?")[0]);
   if (concept !== null) {
     const id = decodeURIComponent(concept[1]);
     return {
@@ -133,6 +139,7 @@ function deletionBody(url: string): DeletionBody | null {
           .filter((card) => card.aId === id || card.bId === id)
           .map((card) => card.id),
       ],
+      ...(/[?&]tombstone=1(&|$)/.test(url) ? { tombstoneId: `stub-tombstone-${id}` } : {}),
     };
   }
   const relation = /\/relations\/([^/?]+)$/.exec(url);

@@ -2555,12 +2555,13 @@ export function movePlanNode(
 }
 
 /**
- * 照一张墓碑原样复原（作者在大纲上删了节点又按 ⌘Z）。删的时候带 `?tombstone=1` 拿到墓碑 id（`deletePlanNode`），复原就交这个 id，
- * 不带请求体。成功回 revision；墓碑不在是 404；409 三种，`error` 分得开、`detail` 都是人话：`already_restored`（复原过了）、
- * `already_modified`（删掉之后那一块又被动过，复原不了原样）、`unsupported_kind`（不是计划节点那一种）。
+ * 照一张墓碑原样复原：作者在大纲上删了节点又按 ⌘Z（`deletePlanNode`），在设定页删了概念卡又按 ⌘Z（`deleteConcept`，连带删掉的关系卡一起回来；
+ * EXP-BATCH4 单 20 · B7）。删的时候带 `?tombstone=1` 拿到墓碑 id，复原就交这个 id，不带请求体。成功回 revision；墓碑不在是 404；409 四种，
+ * `error` 分得开、`detail` 都是人话：`already_restored`（复原过了）、`already_modified`（删掉之后那一块又被动过，复原不了原样）、
+ * `unsupported_kind`（不是计划节点、概念卡那两种）、`adopted_proposal`（采纳 AI 提议时删的，到那张提议卡上撤回）。
  *
  * 和提议卡撤回那条（`restoreRemovedChange`，`/change-items/{id}/restore-removed`）是同一份后端复原，只是不经过提议卡。只交作者
- * 自己在大纲上那一笔删除拿到的墓碑：AI 提议卡上的墓碑归那张卡撤回，从这里复原会绕过它（卡上照旧写着「已采纳」）。
+ * 自己删的那一笔拿到的墓碑：AI 提议卡上的墓碑归那张卡撤回，从这里复原会绕过它（卡上照旧写着「已采纳」）——后端也拦（`adopted_proposal`）。
  */
 export function restoreTombstone(tombstoneId: string): Promise<WriteResult> {
   return send(`/tombstones/${id(tombstoneId)}/restore`, "POST");

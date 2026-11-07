@@ -3,17 +3,19 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test as base } from "@playwright/test";
-import { readWorkFromDisk } from "./lib/db";
+import { readConceptSetFromDisk, readWorkFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * 工作台那几处（EXP-BATCH4 单 20）真浏览器里的两条：
+ * 工作台那几处（EXP-BATCH4 单 20）真浏览器里的几条：
  *
  * - **B6**：创作页「+ 新增卷」→ 卷上〔＋〕加一章 → 故事计划 · 大纲：章卡抬头、展开按钮、全屏编辑三处是同一个章号，和章树（大纲左边那条「卷与章」）一致。
  *   ~~按钮、全屏编辑按 `work.chapters.findIndex + 1`~~：新卷里第一章落在数组开头，那两处写「第 1 章」，抬头写第 9 章，到刷新前都错。调卷序作者在屏幕上
  *   没有入口（只有采纳 AI 提议那一路，同一个 `session.reorderVolumes`），那一半在 vitest（`VolumesWorkbench.test.tsx`「卷纲页的章号同章树」）。
  * - **B7**：删一张带 2 条关系的概念卡，确认框照实说关系卡是整张删掉；点确认以后这张卡和那 2 张关系卡都不在后端了（框里那句话不是空话）。
  *   框是浏览器原生的 `window.confirm`，不在页面截图里：话从 `dialog.message()` 原样落成一份文字，截图拍的是点删除那一刻的页面。
+ * - **B7 ⌘Z**（CONTROL 11-07 补）：删了按 ⌘Z，卡那一行、描述版本、字段值、2 张关系卡（连各自的描述版本、字段值）读盘和删之前一模一样；
+ *   复原不了的一种（删掉之后另一头那张卡也没了）说后端那句人话，盘上一个字不变。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -131,4 +133,67 @@ test("B7 删一张带 2 条关系的概念卡：确认框照实说「连带删�
   expect(said[1]).toBe(said[0]);
   await expect.poll(async () => (await book()).concepts.some((one) => one.id === "k1")).toBe(false);
   expect((await book()).relations.filter((one) => related.includes(one.id))).toEqual([]);
+});
+
+test("B7 ⌘Z：删一张带 2 条关系的卡 → ⌘Z → 卡、描述版本、字段值、2 张关系卡都回来（读盘）；复原不了的那一种说人话、书不变", async ({ page, world }) => {
+  const api = async (method: string, path: string, body: unknown) => {
+    const response = await fetch(`${world.backendBase}${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect(response.ok, `${method} ${path} → ${response.status} ${await response.clone().text()}`).toBe(true);
+  };
+  // 先给沈砚一格字段值（样例书里它没有）：⌘Z 拿回来的那一套里要有字段值可比。步子同 exp `h/br/make_book.py`。
+  const FIELD = "01JCX000000000000000000F01";
+  await api("POST", "/card-categories", { kind: "concept", name: "修士", fields: [{ id: FIELD, name: "境界", type: "text", options: [] }] });
+  await api("PATCH", "/concepts/k1", { type: "修士" });
+  await api("PUT", "/cards/concept/k1/field-values", { timePointId: null, values: { [FIELD]: "练气" } });
+  const work = (await (await fetch(`${world.backendBase}/work`)).json()) as { relations: BookCard[] };
+  const related = work.relations.filter((one) => one.aId === "k1" || one.bId === "k1").map((one) => one.id);
+  expect(related).toHaveLength(2);
+  const before = readConceptSetFromDisk(world.packagePath, "k1", related);
+  expect(before.concept).toMatchObject({ id: "k1", title: "沈砚", type: "修士" });
+  expect(before.fieldValues).toHaveLength(1);
+  expect(before.snapshots.length).toBeGreaterThan(0);
+  expect(before.relations).toHaveLength(2);
+
+  page.on("dialog", (one) => void one.accept());
+  await page.goto("/");
+  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  const row = page.locator('[data-world-list] [data-setting-row="k1"]');
+  const undoLine = page.locator("[data-card-undo]");
+  const pressUndo = async () => {
+    // 焦点不在打字的框里（在框里按是那个框自己的撤回）。
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("ControlOrMeta+z");
+  };
+
+  await row.hover();
+  await page.getByRole("button", { name: "删除 沈砚", exact: true }).click();
+  await expect(undoLine).toContainText("删掉了「沈砚」，连带 2 张关系卡。");
+  await expect.poll(() => readConceptSetFromDisk(world.packagePath, "k1", related).concept).toBeNull();
+  const gone = readConceptSetFromDisk(world.packagePath, "k1", related);
+  expect([gone.snapshots, gone.fieldValues, gone.relations, gone.relationSnapshots, gone.relationFieldValues].every((rows) => rows.length === 0)).toBe(true);
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: resolve(SHOTS, "b7-undo-after-delete.png") });
+
+  await pressUndo();
+  await expect.poll(() => readConceptSetFromDisk(world.packagePath, "k1", related)).toEqual(before);
+  await expect(undoLine).toContainText("「沈砚」回来了，连同 2 张关系卡。");
+  await expect(row).toBeVisible();
+  await page.screenshot({ path: resolve(SHOTS, "b7-undo-restored.png") });
+
+  // 复原不了的一种：再删一次，然后书在别处被改了——连带删掉的那张「沈砚 → 程录事」另一头那张卡（程录事）被删掉了。⌘Z：说后端那句人话，书一个字不变。
+  // （~~另建一张同 id 的卡~~：后端建卡只收 ULID，样例书的 k1 造不出同 id。）
+  await row.hover();
+  await page.getByRole("button", { name: "删除 沈砚", exact: true }).click();
+  await expect.poll(() => readConceptSetFromDisk(world.packagePath, "k1", related).concept).toBeNull();
+  const deleted = await fetch(`${world.backendBase}/concepts/k5`, { method: "DELETE" });
+  expect(deleted.ok).toBe(true);
+  const stuck = readConceptSetFromDisk(world.packagePath, "k1", related);
+  const stuckOther = readConceptSetFromDisk(world.packagePath, "k5", []);
+  expect(stuckOther.concept).toBeNull();
+  await pressUndo();
+  await expect(undoLine).toContainText("复原不了：连带删掉的关系卡，另一头的卡已经没了");
+  expect(readConceptSetFromDisk(world.packagePath, "k1", related)).toEqual(stuck);
+  expect(readConceptSetFromDisk(world.packagePath, "k5", []).concept).toBeNull();
+  await expect(row).toHaveCount(0);
+  await page.screenshot({ path: resolve(SHOTS, "b7-undo-refused.png") });
 });

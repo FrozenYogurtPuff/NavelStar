@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { PlanNode, StoryLine } from "../types";
+import { work as sample } from "../fixture";
+import { derivedTextRefs, derivedTimeRange } from "../model";
+import type { PlanNode, StoryLine, Work } from "../types";
 import * as model from "./outlineModel";
 
 /**
@@ -80,6 +82,26 @@ describe("故事线大纲每打一个字：模型那一部分（EXP-BATCH4 单 2
     // 同一组里的兄弟、别的幕、别的线：原样。
     for (const id of ["n3", "n5", "n41", "n492", "n1000"]) expect(rowOf(now, id), id).toBe(rowOf(was, id));
     expect(now.flat.filter((row, at) => row !== was.flat[at]).map((row) => row.node.id)).toEqual(["n0", "n1", "n2"]);
+  });
+
+  /**
+   * 每一行上那两枚小签（对应时间、对应正文）走的是全书那一层（`model.ts` 的 `derivedTimeRange` / `derivedTextRefs` → `subtreeOf` → `childrenOf`）。
+   * ~~`childrenOf` / `nodeById` 每问一次扫一遍全部节点~~：一行扫一遍全体，真浏览器采样里打 5 个字 `subtreeOf` 一项 1.1 秒。照每一份 `nodes` 建一次的索引问。
+   */
+  it("每一行的时间、对应正文小签：1,476 个节点各问一次（新的一份 nodes），最快那一次 < 10 ms", () => {
+    let nodes = bigOutline().nodes;
+    const costs: number[] = [];
+    for (const char of "开场的雨夜下着") {
+      nodes = nodes.map((one) => (one.id === "n0" ? { ...one, title: `${one.title}${char}` } : one));
+      const book: Work = { ...sample, nodes };
+      const started = performance.now();
+      for (const node of nodes) {
+        derivedTimeRange(book, node.id);
+        derivedTextRefs(book, node.id);
+      }
+      costs.push(performance.now() - started);
+    }
+    expect(Math.min(...costs), `每一次（ms）：${costs.map((one) => one.toFixed(1)).join(" / ")}`).toBeLessThan(10);
   });
 
   it("收起一层 / 展开一层照旧：全摊开时能收不能展；收起一层以后能展；展开一层回到原样", () => {

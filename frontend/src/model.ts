@@ -259,20 +259,60 @@ export function refPrecision(ref: NarrativeSpan): "beat" | "chapter" {
 // Plan tree
 // ---------------------------------------------------------------------------
 
-export function nodeById(work: Work, id: string): PlanNode | undefined {
-  return work.nodes.find((node) => node.id === id);
+/**
+ * 计划节点的索引（EXP-BATCH4 单 20 · B3）：每一份 `work.nodes` 建一次——按 id，按（线 → 上级）分好、按 `position` 排好的那几组。
+ * ~~每问一次扫一遍全部节点~~：大纲每一行的时间、对应正文小签都要走一遍它的子树（`derivedTimeRange` / `derivedTextRefs` → `subtreeOf` →
+ * `childrenOf`），一行扫一遍全体，1,500 个节点画一次就是几百万次比较（真浏览器采样：打 5 个字，`subtreeOf` 一项 1.1 秒）。
+ *
+ * 键是那个数组本身：会话里每改一个节点就换一份新数组（不原地改），旧的那份连同索引一起被回收。建好之后原地 push / 改上级的数组读到的是
+ * 旧索引——这个模块里没有那样用的，测试里搭书也是搭完才问。
+ */
+type PlanIndex = {
+  byId: Map<string, PlanNode>;
+  groups: Map<string, Map<string | null, PlanNode[]>>;
+};
+const planIndexes = new WeakMap<readonly PlanNode[], PlanIndex>();
+const NO_PLAN_NODES: readonly PlanNode[] = [];
+
+function planIndexOf(nodes: readonly PlanNode[]): PlanIndex {
+  const known = planIndexes.get(nodes);
+  if (known !== undefined) return known;
+  const byId = new Map<string, PlanNode>();
+  const groups = new Map<string, Map<string | null, PlanNode[]>>();
+  for (const node of nodes) {
+    // 同一个 id 出现两次（不该有）时认头一个，同 `Array.find`。
+    if (!byId.has(node.id)) byId.set(node.id, node);
+    let line = groups.get(node.lineId);
+    if (line === undefined) {
+      line = new Map();
+      groups.set(node.lineId, line);
+    }
+    const group = line.get(node.parentId);
+    if (group === undefined) line.set(node.parentId, [node]);
+    else group.push(node);
+  }
+  // `sort` 稳定：位置一样的照数组里的先后，同原来那一句 `filter(...).sort(...)`。
+  for (const line of groups.values()) for (const group of line.values()) group.sort((a, b) => a.position - b.position);
+  const built = { byId, groups };
+  planIndexes.set(nodes, built);
+  return built;
 }
 
+function planGroup(work: Work, lineId: string, parentId: string | null): readonly PlanNode[] {
+  return planIndexOf(work.nodes).groups.get(lineId)?.get(parentId) ?? NO_PLAN_NODES;
+}
+
+export function nodeById(work: Work, id: string): PlanNode | undefined {
+  return planIndexOf(work.nodes).byId.get(id);
+}
+
+/** 交回一份新数组（调用方可以随便改），同从前那一句 `filter(...).sort(...)`。 */
 export function childrenOf(work: Work, node: PlanNode): PlanNode[] {
-  return work.nodes
-    .filter((item) => item.lineId === node.lineId && item.parentId === node.id)
-    .sort((a, b) => a.position - b.position);
+  return [...planGroup(work, node.lineId, node.id)];
 }
 
 export function rootNodesOf(work: Work, lineId: string): PlanNode[] {
-  return work.nodes
-    .filter((node) => node.lineId === lineId && node.parentId === null)
-    .sort((a, b) => a.position - b.position);
+  return [...planGroup(work, lineId, null)];
 }
 
 function sameSiblingGroup(

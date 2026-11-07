@@ -202,6 +202,42 @@ export function readTextRefsFromDisk(packagePath: string, nodeId: string): DiskT
 }
 
 /**
+ * 磁盘上一张概念卡连带的那一整套（EXP-BATCH4 单 20 · B7：删卡、⌘Z 之后问「都回来了没有」）：卡那一行、它的描述版本（`card_snapshot`）、字段值
+ * （`card_field_value`）、两端有它的关系卡那几行，以及那几张关系卡各自的描述版本、字段值。行原样（`SELECT *`），按主键排好，前后两次读拿 `toEqual` 比。
+ * 卡不在时 `concept` 是 `null`、别的几格是空的。
+ */
+export type DiskConceptSet = {
+  readonly concept: Record<string, unknown> | null;
+  readonly snapshots: readonly Record<string, unknown>[];
+  readonly fieldValues: readonly Record<string, unknown>[];
+  readonly relations: readonly Record<string, unknown>[];
+  readonly relationSnapshots: readonly Record<string, unknown>[];
+  readonly relationFieldValues: readonly Record<string, unknown>[];
+};
+
+export function readConceptSetFromDisk(packagePath: string, conceptId: string, relationIds: readonly string[]): DiskConceptSet {
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
+  try {
+    const rows = (sql: string, ...params: string[]) => db.prepare(sql).all(...params) as Record<string, unknown>[];
+    const marks = relationIds.map(() => "?").join(",");
+    const inRelations = (sql: string) => (relationIds.length === 0 ? [] : rows(sql.replace("(?)", `(${marks})`), ...relationIds));
+    return {
+      concept: rows("SELECT * FROM concept WHERE id = ?", conceptId)[0] ?? null,
+      snapshots: rows("SELECT * FROM card_snapshot WHERE card_kind = 'concept' AND card_id = ? ORDER BY time_point_id", conceptId),
+      fieldValues: rows("SELECT * FROM card_field_value WHERE card_kind = 'concept' AND card_id = ? ORDER BY field_id, time_point_id", conceptId),
+      // 按给定的那几张 id 读（删掉之后两端就查不到它了）。
+      relations: inRelations("SELECT * FROM relation WHERE id IN (?) ORDER BY id"),
+      relationSnapshots: inRelations("SELECT * FROM card_snapshot WHERE card_kind = 'relation' AND card_id IN (?) ORDER BY card_id, time_point_id"),
+      relationFieldValues: inRelations(
+        "SELECT * FROM card_field_value WHERE card_kind = 'relation' AND card_id IN (?) ORDER BY card_id, field_id, time_point_id",
+      ),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * 磁盘上那一章的正文。用例 B 的收尾问的就是这一句：还原之后，队列该 flush 的那一轮
  * 过去了，库里躺着的到底是哪一段。
  */

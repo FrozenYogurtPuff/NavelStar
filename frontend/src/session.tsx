@@ -1557,9 +1557,22 @@ export type Session = {
   updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;
   /**
    * `option`（E 单）：要墓碑就带墓碑删（`?tombstone=1`），对账过了交回墓碑 id（同 `deleteRelation`）。~~采纳一条「概念删除」给它~~——那一类搬到了
-   * 后端（采纳搬到后端第 1 批），后端删的时候自己要墓碑；作者自己在卡片那一列点 ×、撤回「概念新增」都不给，照旧不要墓碑。
+   * 后端（采纳搬到后端第 1 批），后端删的时候自己要墓碑。作者自己在卡片那一列点 × **要**（EXP-BATCH4 单 20 · B7：⌘Z 照这一笔墓碑复原，
+   * `restoreConcept`；~~照旧不要墓碑~~）；撤回「概念新增」不给。
    */
   deleteConcept: (id: string, option?: TombstoneWrite) => void;
+  /**
+   * 撤回作者自己在设定页删的那一张概念卡（⌘Z / 「撤回」，EXP-BATCH4 单 20 · B7）：照墓碑原样复原（`POST /tombstones/{id}/restore`，连带删掉的关系卡
+   * 一起回来），`removed` 是删的那一刻手上那张卡和连带的那几张关系卡（各在清单里第几张），复原成功后原样放回。复原不了原样（409 `already_modified`：
+   * 删掉之后 id 被别的卡占了、另一头的卡没了……；`already_restored`）不算写失败、一张不放，`onOutcome("modified", 后端那句人话)`；别的失败照写入链
+   * 的规矩出横幅。同 `restorePlanNode`。
+   */
+  restoreConcept: (
+    /** 墓碑 id，或者在请求真发出去那一刻才取它的函数（删除那一笔排在前面、还没落定时，墓碑 id 要等它落定才有；取到 `null` 就是没拿到墓碑）。 */
+    tombstone: string | (() => string | null),
+    removed: RemovedConcept,
+    onOutcome?: (outcome: "restored" | "modified", detail?: string) => void,
+  ) => void;
   /**
    * 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。新建的关系未分类、线上没有字（作者 10-06 起 `type` 是分类、`value` 是线上的字）。
    *
@@ -1937,6 +1950,13 @@ type CardState = { concepts: Concept[]; relations: Relation[] };
  * 把后端记下的墓碑 id 交给 `onTombstone`（回包里没有就是 `null`）。不传就和从前一模一样。
  */
 export type TombstoneWrite = { tombstone?: boolean; onTombstone?: (tombstoneId: string | null) => void };
+
+/** 作者在设定页删掉的那一张概念卡（EXP-BATCH4 单 20 · B7）：删的那一刻手上那张卡、连带删掉的那几张关系卡，各在清单里第几张（复原后放回原处）。 */
+export type RemovedConcept = {
+  concept: Concept;
+  at: number;
+  relations: readonly { card: Relation; at: number }[];
+};
 
 /**
  * 写入口看见某个条件、**一笔都没往写入链上放**就回来了——为什么（fe-frozen，CONTROL 2026-09-25）。
@@ -4027,6 +4047,38 @@ function SessionState({
     return true;
   };
 
+  /*
+    卷、章这两格各自 memo（EXP-BATCH4 单 20 · B3）：~~在 `planWork` 里当场 map~~——那样改一个计划节点（`nodes` 变了）卷、章也跟着换一份新数组，
+    读它们的那几处认成「章变了」：故事线大纲每一行的对应正文小签照章画（`rowCtx` 认 `work.chapters`），作者在大纲上每打一个字 1,500 行全重画
+    （真浏览器采样）。值一模一样，只是不再无故换一份。
+  */
+  const plannedVolumes = useMemo(
+    () =>
+      volumes.map((volume) => ({
+        ...volume,
+        outline:
+          volume.id in outlines.volumes
+            ? outlines.volumes[volume.id]
+            : volume.outline,
+      })),
+    [volumes, outlines.volumes],
+  );
+  const plannedChapters = useMemo(
+    () =>
+      chapters.map((chapter) => ({
+        ...chapter,
+        beats: beatsByChapter[chapter.id] ?? chapter.beats,
+        timePointId:
+          chapter.id in chapterTimePoints
+            ? chapterTimePoints[chapter.id]
+            : chapter.timePointId,
+        outline:
+          chapter.id in outlines.chapters
+            ? outlines.chapters[chapter.id]
+            : chapter.outline,
+      })),
+    [chapters, beatsByChapter, chapterTimePoints, outlines.chapters],
+  );
   const planWork = useMemo<Work>(
     () => ({
       ...work,
@@ -4043,33 +4095,16 @@ function SessionState({
       noteFolders,
       writingRules,
       locks,
-      volumes: volumes.map((volume) => ({
-        ...volume,
-        outline:
-          volume.id in outlines.volumes
-            ? outlines.volumes[volume.id]
-            : volume.outline,
-      })),
-      chapters: chapters.map((chapter) => ({
-        ...chapter,
-        beats: beatsByChapter[chapter.id] ?? chapter.beats,
-        timePointId:
-          chapter.id in chapterTimePoints
-            ? chapterTimePoints[chapter.id]
-            : chapter.timePointId,
-        outline:
-          chapter.id in outlines.chapters
-            ? outlines.chapters[chapter.id]
-            : chapter.outline,
-      })),
+      volumes: plannedVolumes,
+      chapters: plannedChapters,
     }),
     [
       work,
       nodes,
       workTitle,
       storyLines,
-      chapters,
-      volumes,
+      plannedChapters,
+      plannedVolumes,
       timeNodes,
       concepts,
       relations,
@@ -4080,9 +4115,6 @@ function SessionState({
       writingRules,
       locks,
       revision,
-      chapterTimePoints,
-      beatsByChapter,
-      outlines,
     ],
   );
   /**
@@ -5064,6 +5096,59 @@ function SessionState({
         ),
       }),
       describe: { scope: "设定卡", subject: name, action: "delete" },
+    });
+  };
+
+  /**
+   * 撤回作者自己删的那一张概念卡（见类型那一处）。**不先乐观地放**：复原只在后端照墓碑做得到（删之后 id 被占了、另一头的卡没了就复原不了），
+   * 回包到了才放，失败时也就没有东西要回滚——同 `restorePlanNode`。放回去的是删的那一刻手上那几张（`removed`），各插回原来那个位置。
+   *
+   * 409 不是保存失败：删之后作品又被动过，后端一行没写。链上照「成功、什么都没变」收场（不回滚、不挂失败横条），交给调用方说一句。
+   */
+  const restoreConcept = (
+    tombstone: string | (() => string | null),
+    removed: RemovedConcept,
+    onOutcome?: (outcome: "restored" | "modified", detail?: string) => void,
+  ) => {
+    queue.flush();
+    let restored = false;
+    const relationIds = new Set(removed.relations.map((one) => one.card.id));
+    const putBack = (held: { concepts: readonly Concept[]; relations: readonly Relation[] }) => {
+      const concepts = held.concepts.filter((card) => card.id !== removed.concept.id);
+      concepts.splice(Math.min(removed.at, concepts.length), 0, copyTensed(removed.concept));
+      const relations = held.relations.filter((card) => !relationIds.has(card.id));
+      for (const one of [...removed.relations].sort((a, b) => a.at - b.at)) {
+        relations.splice(Math.min(one.at, relations.length), 0, copyTensed(one.card));
+      }
+      return { concepts, relations };
+    };
+    cards.write({
+      send: async () => {
+        // 写入链是一条一条发的：删除那一笔排在前面，轮到这里时它已经落定、墓碑 id 已经交回来了（`onTombstone`）。
+        const tombstoneId = typeof tombstone === "string" ? tombstone : tombstone();
+        if (tombstoneId === null) {
+          return { ok: false, failure: { kind: "no_tombstone", detail: "那一次删除没拿到墓碑，撤不回来。" } };
+        }
+        const answered = await restoreTombstone(tombstoneId);
+        if (!answered.ok) {
+          if (answered.failure.kind !== "already_modified" && answered.failure.kind !== "already_restored") return answered;
+          onOutcome?.("modified", answered.failure.detail);
+          return { ok: true, revision: revisionRef.current };
+        }
+        restored = true;
+        // 删卡时跟着没了的那个分类（那一类最后一张卡），后端随卡一起放回去了：读回清单（同 `restoreRemoved`）。
+        refreshCardCategories();
+        return answered;
+      },
+      confirm: (held) => {
+        if (!restored) return held;
+        const next = putBack({ concepts: conceptsRef.current, relations: relationsRef.current });
+        setConcepts(next.concepts);
+        setRelations(next.relations);
+        onOutcome?.("restored");
+        return putBack(held);
+      },
+      describe: { scope: "设定卡", subject: removed.concept.title, action: "create" },
     });
   };
 
@@ -10349,6 +10434,7 @@ function SessionState({
       insertConcept,
       updateConcept,
       deleteConcept,
+      restoreConcept,
       insertRelation,
       updateRelation,
       deleteRelation,

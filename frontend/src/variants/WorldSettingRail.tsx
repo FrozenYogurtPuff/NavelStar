@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { fetchCardCategoryDeleteImpact, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
 import { setAppearance, useWorldNowOnly } from "../appearance";
 import { liveCategoryAddOf, liveCategoryChanges, type LiveCategoryAdd, type LiveCategoryChange } from "../cardCategoryLive";
@@ -19,7 +19,7 @@ import {
 } from "../liveShadow";
 import type { LiveCardCells } from "../liveTarget";
 import { conceptTitle, fieldValuesAt, pointRank, project, relationLabel, relationsOf } from "../model";
-import { useSession, type CardKind, type HeldCategoryChange } from "../session";
+import { useSession, type CardKind, type HeldCategoryChange, type RemovedConcept } from "../session";
 import type { CardCategory, Concept, FieldDef, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
 import { LockToggle, lockLookOf } from "./LockToggle";
@@ -29,6 +29,7 @@ import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { FieldTemplateEditor } from "./FieldTemplateEditor";
 import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel, useLiveRecalled } from "./liveShadowUi";
 import { DropLine, gripClass, GripDots, reorderedIds, useRowDrag, type RowDrag } from "./rowDrag";
+import { nextUndoStamp, useWorldUndo } from "./worldUndo";
 
 /**
  * 世界观左栏「设定」那一侧（作者 10-06，order-fe-card-categories）：顶上分两段「分类 / 卡片」，取代原来的「概念 / 关系 / 此刻」三格。
@@ -86,6 +87,9 @@ const SORTS = [
 ] as const;
 
 type SortId = (typeof SORTS)[number]["id"];
+
+/** 卡片那一列删掉的一张概念卡（撤回那一叠里的一步）：领的号（`nextUndoStamp`）、删的那一刻手上那几张、这一笔删除交回的墓碑 id（落定前是 `undefined`）。 */
+type DeleteStep = { at: number; removed: RemovedConcept; tombstone: { id: string | null | undefined } };
 
 /**
  * 卡片那一列：概念、关系合在一起。
@@ -159,16 +163,75 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     }
   };
   /*
+    删掉的概念卡能 ⌘Z / 「撤回」拿回来（EXP-BATCH4 单 20 · B7，照大纲 `deleteNode`）：删的时候带墓碑（`?tombstone=1`），撤回交这一笔墓碑
+    （`session.restoreConcept`），卡、描述、快照、字段值、连带删掉的关系卡一起回来。~~不带墓碑删、没有撤回~~。一叠：后删的先撤。复原不了
+    （删掉之后 id 被占了、另一头的卡没了……）说后端那句人话、一张不放。这一叠跟着这一列：切到「分类」那一段再回来就没了（同大纲那一叠跟着大纲）。
+  */
+  const [deletes, setDeletes] = useState<readonly DeleteStep[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const top = deletes.length === 0 ? null : deletes[deletes.length - 1];
+  const undoDelete = () => {
+    if (top === null || session.liveLocked) return;
+    setDeletes((held) => held.slice(0, -1));
+    const { concept, relations } = top.removed;
+    // 删除那一笔没存上、回滚了：卡本来就还在，没有东西要复原（同大纲「那次删除没有存上，节点还在。」）。
+    if (session.bookWork.concepts.some((card) => card.id === concept.id)) {
+      setNote("那次删除没有存上，卡还在。");
+      return;
+    }
+    const tombstone = top.tombstone;
+    session.restoreConcept(() => tombstone.id ?? null, top.removed, (outcome, detail) => {
+      setNote(
+        outcome === "restored"
+          ? `「${concept.title}」回来了${relations.length > 0 ? `，连同 ${relations.length} 张关系卡` : ""}。`
+          : detail || "删掉之后这几张卡又被改过，没法原样撤回。",
+      );
+    });
+  };
+  useWorldUndo(top === null ? null : top.at, undoDelete);
+
+  /*
    * **画着影子的时候删不动**（判据只有 `session.liveLocked` 一个，同别处）。闸摆在确认框**之前**：先弹框再拦，作者会以为自己删掉了。
    */
   const remove = (row: Row) => {
     if (session.liveLocked || row.card === null) return;
     if (row.kind === "concept") {
-      if (confirmDeleteConcept(currentWork, row.card)) session.deleteConcept(row.card.id);
+      if (!confirmDeleteConcept(currentWork, row.card)) return;
+      const id = row.card.id;
+      // 删的那一刻手上那几张（真的那一份书里的样子、各在第几张）：复原成功之后原样放回原处。
+      const book = session.bookWork;
+      const at = book.concepts.findIndex((card) => card.id === id);
+      if (at < 0) return;
+      const removed: RemovedConcept = {
+        concept: book.concepts[at],
+        at,
+        relations: book.relations.flatMap((card, index) => (card.aId === id || card.bId === id ? [{ card, at: index }] : [])),
+      };
+      const tombstone: { id: string | null | undefined } = { id: undefined };
+      session.deleteConcept(id, {
+        tombstone: true,
+        onTombstone: (got) => {
+          tombstone.id = got;
+        },
+      });
+      setDeletes((held) => [...held, { at: nextUndoStamp(), removed, tombstone }]);
+      const also = removed.relations.length > 0 ? `，连带 ${removed.relations.length} 张关系卡` : "";
+      setNote(`删掉了「${removed.concept.title}」${also}。`);
     } else if (window.confirm(`删除「${relationLabel(currentWork, row.card)}」？`)) {
       session.deleteRelation(row.card.id);
     }
   };
+
+  const undoLine = (note !== null || top !== null) && (
+    <div role="status" data-card-undo="" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white/60 px-2 py-1.5 text-[12px] text-[#8b7f72]">
+      {note !== null && <span data-card-undo-note="">{note}</span>}
+      {top !== null && (
+        <button type="button" title="⌘Z" onClick={undoDelete} className="font-medium text-[#9a5a00] hover:underline">
+          撤回删除「{top.removed.concept.title}」
+        </button>
+      )}
+    </div>
+  );
 
   const draw = (row: Row) => {
     if (row.ghost !== null) {
@@ -352,6 +415,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     return (
       <>
         {controls}
+        {undoLine}
         {empty}
         {shown.map(([name, held]) => {
           const title = name === "" ? UNCATEGORIZED : name;
@@ -387,6 +451,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   return (
     <>
       {controls}
+      {undoLine}
       {empty}
       {sorted.map(draw)}
     </>
@@ -1372,22 +1437,12 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
     ~~`liveCategory`：live 正画着改这张卡的分类，分类那一格底下另起一行画前后~~——走不到了：画着那一格的前后时这颗控件根本不挂（`VariantA.tsx` 的
     `CardCategorySlot` 只画前后，作者 10-15），那一支删了（fe 留下的尾巴，D 收）。
   */
-  useEffect(() => {
-    if (!holding) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (event.key !== "z" && event.key !== "Z") return;
-      const active = document.activeElement;
-      const typing =
-        active instanceof HTMLElement &&
-        (active.isContentEditable || active.tagName === "TEXTAREA" || active.tagName === "INPUT");
-      if (typing) return;
-      event.preventDefault();
-      undoRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [holding]);
+  /*
+    ⌘Z（焦点不在打字的框里）：登记到这一页的撤回那一处（`worldUndo.ts`），~~自己往 window 上挂 keydown~~——卡片那一列删掉的卡也能 ⌘Z
+    （EXP-BATCH4 单 20 · B7），两样都挂着时只撤最近那一下。号在换了这一次分类、这一句挂上的那一刻领（换一次是新的一份 `change`）。
+  */
+  const stamp = useMemo(() => (holding ? nextUndoStamp() : null), [holding, held]);
+  useWorldUndo(stamp, () => undoRef.current());
 
   return (
     <div className="inline-flex flex-col items-start gap-1.5">
