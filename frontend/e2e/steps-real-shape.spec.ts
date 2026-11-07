@@ -1,0 +1,159 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { organizerDigest, recordAsIndexed, startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
+import { startOrganizerWorld, type World } from "./lib/world";
+
+/**
+ * 「过程」那几步对着**真回包**画（单子 order-fe-steps-real-shape 第 3 条）：产品原样的后端（索引器调快了的那一档，样书）真跑常用的那几个读工具，「过程」里每一步
+ * 要画出的那一格都在。~~只有 vitest 拿手写夹具喂~~——查出场、别名两处都是夹具比真回包多一格 / 停在老形状上，真回包在「过程」里画不出来，测试一直绿。
+ *
+ * 逐条对过真回包查出来的三处各有一句（单子第 2 条）：
+ * - 读设定卡只要别名：印出「别名：沈大人、砚哥」（~~读顶层 `aliases`~~，真回包在 `aliases_terms`）；
+ * - 读一条笔记：标题只印一次（~~正文整段再印一遍，第一行印两遍~~）；
+ * - 出场：一处一行（摘录跨段落夹着的换行收成空格，~~一处拆成好几行~~），行数照后端交给模型的那一份（`seen[].toolResults`）。
+ *
+ * 模型那一侧是本机的假服务商（`lib/fakeChatProvider.ts`）：一轮里并行调这些工具。截图在仓库根的 `.tmp/steps-real-shape/`。
+ */
+
+const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/steps-real-shape");
+const MODELS = ["tidy-mini", "model-a"];
+const LETTER = "沈砚没拆的那封信是谁写的";
+const ROSTER = "名册上第三十七行被谁墨点过";
+/** 笔记要合法的 ULID。 */
+const NOTE_ID = "01HZRECD0RDN0TE00000000AC0";
+
+const test = base.extend<{ world: World; provider: FakeChatProvider }>({
+  world: async ({}, use) => {
+    const world = await startOrganizerWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  provider: async ({}, use) => {
+    const provider = await startFakeChatProvider(MODELS);
+    try {
+      await use(provider);
+    } finally {
+      await provider.close();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+test.use({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+
+const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
+const rounds = (page: Page): Locator => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
+
+async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
+  const response = await fetch(`${world.backendBase}${route}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  expect(response.ok, `${method} ${route} → ${response.status} ${text.slice(0, 300)}`).toBe(true);
+  return text === "" ? null : JSON.parse(text);
+}
+
+type Book = { nodes: { id: string; title: string }[]; materials: { id: string; title: string }[] };
+
+/** 「过程」里那一步描述那一段的字（收着的时候截在五行，`innerText` 照样读得到全文）。 */
+const described = async (round: Locator, callId: string): Promise<string> =>
+  (await round.locator(`[data-step="${callId}"] [data-step-description]`).first().innerText()).trim();
+
+test("一轮把常用的读工具都调一遍：「过程」里每一步要画出的那一格都在（别名、笔记、出场三处各一句）", async ({ page, world, provider }) => {
+  test.setTimeout(180_000);
+  provider.organize((chapter) => ({
+    ...organizerDigest(chapter),
+    opened: chapter.title === "入司" ? [{ text: LETTER, paragraph: 1 }] : chapter.title === "名册" ? [{ text: ROSTER, paragraph: 1 }] : [],
+    resolved: chapter.title === "青绫纸" ? [{ text: LETTER, paragraph: 2 }] : [],
+  }));
+  provider.ledger(recordAsIndexed);
+  await api(world, "PUT", "/settings/provider", { profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS });
+  await api(world, "PUT", "/settings/organizer", { model: "p1:tidy-mini", reasoningEffort: null });
+  await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
+  await expect
+    .poll(
+      async () => {
+        const status = (await api(world, "GET", "/organizer/status")) as { done: number; threads: { open: number; resolved: number }; map: { pending: number; total: number } };
+        return status.done === 3 && status.threads.open === 1 && status.threads.resolved === 1 && status.map.pending === 0 && status.map.total > 0;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  await api(world, "PATCH", "/concepts/k1", { aliases: ["沈大人", "砚哥"] });
+  await api(world, "POST", "/writing-rules", { text: "对白里不用感叹号。" });
+  await api(world, "POST", "/notes", { id: NOTE_ID, body: "信的来历\n青绫纸只在北衙内库里有。" });
+  const book = (await api(world, "GET", "/work")) as Book;
+  expect(book.nodes.length > 0 && book.materials.length > 0, "样书里没有计划节点 / 资料").toBe(true);
+
+  // 每一步要画出的那一格（几样只靠后端此刻的数；数靠不住的那几样只认一截字）。
+  const calls: { id: string; name: string; args: Record<string, unknown>; shows: string[] }[] = [
+    { id: "sr_read_card_aliases", name: "read_card", args: { id: "k1", at: "now", include: ["aliases_terms"] }, shows: ["别名：沈大人、砚哥"] },
+    { id: "sr_read_note", name: "read_note", args: { title_or_id: NOTE_ID }, shows: ["信的来历", "青绫纸只在北衙内库里有。"] },
+    { id: "sr_read_card_appearances", name: "read_card", args: { id: "k1", at: "now", include: ["appearances"] }, shows: ["出场共", "最早 · 入司：沈砚入司的那个晚上没有月亮。"] },
+    { id: "sr_read_card_current", name: "read_card", args: { id: "k1", at: "t5" }, shows: ["沈砚", "关系：沈砚 →隶属→ 巡夜司、沈砚 →怀疑→ 程录事"] },
+    { id: "sr_read_chapter", name: "read_chapter", args: { chapter_id: "c1" }, shows: ["入司", "沈砚入司的那个晚上没有月亮。"] },
+    { id: "sr_lookup_name", name: "lookup_name", args: { name: "沈砚" }, shows: ["沈砚（人物 · 有设定卡）：出现在", "叫法：沈砚、沈大人、砚哥"] },
+    { id: "sr_read_book_map", name: "read_book_map", args: {}, shows: ["已做 1 段", "第 1–3 章 · 卷一 · 青绫："] },
+    { id: "sr_read_open_threads", name: "read_open_threads", args: { recent_resolved: 5 }, shows: ["开着 1 件", `${ROSTER}（名册 · 第 1 段埋下）`, "最近回收的："] },
+    { id: "sr_read_chapter_index", name: "read_chapter_index", args: {}, shows: ["已索引 3 章", "入司（已索引）："] },
+    { id: "sr_search_manuscript", name: "search_manuscript", args: { query: "信" }, shows: ["青绫纸：信是用旧年的青绫纸封的。"] },
+    { id: "sr_read_plan_node", name: "read_plan_node", args: { title_or_id: book.nodes[0].id }, shows: [book.nodes[0].title] },
+    { id: "sr_read_material", name: "read_material", args: { title_or_id: book.materials[0].id }, shows: [book.materials[0].title, "用在："] },
+    { id: "sr_list_chapters", name: "list_chapters", args: {}, shows: ["共 8 章", "卷一 · 青绫 · 入司"] },
+    { id: "sr_list_story_lines", name: "list_story_lines", args: {}, shows: ["共 2 条故事线"] },
+    { id: "sr_list_card_categories", name: "list_card_categories", args: {}, shows: ["概念卡：人物"] },
+    // 此刻跟着作品（从界面发出去是作品停在的那一刻，不是「初始」）：只认「此刻：」那一行在。
+    { id: "sr_read_timeline", name: "read_timeline", args: {}, shows: ["此刻：", "〔卷一 · 青绫〕"] },
+    { id: "sr_read_context_list", name: "read_context_list", args: { chapter_id: "c3" }, shows: ["当前选区：第3章 青绫纸", "关联设定与关系："] },
+    // 按「入司夜」查（`at`）：那时程录事还没登场。~~按此刻~~——此刻跟着作品，到了程录事登场之后就查不出来。
+    { id: "sr_check_draft", name: "check_draft", args: { chapter_id: "c1", draft_text: "程录事来了。", at: "t1" }, shows: ["程录事 · 此刻尚未登场：「程录事」"] },
+    { id: "sr_read_writing_rules", name: "read_writing_rules", args: {}, shows: ["对白里不用感叹号。"] },
+    { id: "sr_read_skill", name: "read_skill", args: { skill: "写作守则" }, shows: ["对白里不用感叹号。"] },
+    { id: "sr_find_style_examples", name: "find_style_examples", args: { name: "沈砚" }, shows: ["青绫纸："] },
+  ];
+  provider.parallelTools(calls.map(({ id, name, args }) => ({ id, name, args })), 1);
+  provider.say("都读过了。");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("把常用的读工具都调一遍");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const round = rounds(page).first();
+  await expect(round.getByText("都读过了。", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await round.getByRole("tab", { name: /^过程/ }).click();
+
+  // 读设定卡只要别名：那一步就是这一句（~~什么都不印~~）。
+  expect(await described(round, "sr_read_card_aliases")).toBe("别名：沈大人、砚哥");
+  // 读一条笔记：标题只印一次（~~第一行印两遍~~）。
+  expect(await described(round, "sr_read_note")).toBe("信的来历\n青绫纸只在北衙内库里有。");
+  // 出场：一行一共几处、一处一行——行数照后端交给模型的那一份。
+  const returned = provider.seen.flatMap((one) => one.toolResults).find((one) => one.toolCallId === "sr_read_card_appearances");
+  expect(returned, "假服务商没收到出场那一次的结果").toBeDefined();
+  const appearances = (JSON.parse((returned as { content: string }).content) as { appearances: { total: number; hits: unknown[] } }).appearances;
+  expect(appearances.hits.length).toBeGreaterThan(1);
+  const appearanceLines = (await described(round, "sr_read_card_appearances")).split("\n");
+  expect(appearanceLines[0]).toBe(`出场共 ${appearances.total} 处`);
+  expect(appearanceLines).toHaveLength(1 + appearances.hits.length);
+
+  for (const call of calls) {
+    const step = round.locator(`[data-step="${call.id}"]`);
+    for (const piece of call.shows) await expect(step, `${call.id} 少了「${piece}」`).toContainText(piece);
+  }
+
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  for (const [index, id] of ["sr_read_card_aliases", "sr_read_note", "sr_read_card_appearances"].entries()) {
+    const step = round.locator(`[data-step="${id}"]`);
+    await step.scrollIntoViewIfNeeded();
+    await step.screenshot({ path: resolve(SHOTS, `${index + 1}-${id.replace(/^sr_/, "").replace(/_/g, "-")}.png`), animations: "disabled" });
+  }
+});

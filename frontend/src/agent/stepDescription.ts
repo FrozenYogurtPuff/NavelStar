@@ -162,6 +162,24 @@ function versionLines(result: Json): string | null {
   );
 }
 
+/** 一段字收成一行：换行（连着两头的空白）换成一个空格。 */
+function oneLine(text: string | null): string | null {
+  return text === null ? null : text.replace(/\s*\n\s*/g, " ");
+}
+
+/**
+ * 笔记正文去掉标题那一行。笔记没有单独的标题：标题就是正文第一行不空的那一行（后端 `note_title`，前端 `model.ts` 的 `noteTitle`），
+ * 回包里 `body` 是整段正文。~~标题、整段正文各印一遍~~——第一行印两遍（单子 order-fe-steps-real-shape 对真回包查出来的）。第一行不是标题（老记录、
+ * 两边算法哪天分了家）就整段照印，不丢字。
+ */
+function noteBodyAfterTitle(body: unknown, title: string | null): string | null {
+  if (typeof body !== "string") return null;
+  const lines = body.split("\n");
+  const at = lines.findIndex((line) => line.trim() !== "");
+  if (at < 0 || title === null || lines[at].trim() !== title) return str(body);
+  return str(lines.slice(at + 1).join("\n"));
+}
+
 /**
  * 出场那一截（include 里带 appearances 时）：先一行一共几处，再一处一行，带最早 / 最近 / 此刻之后的记号。
  *
@@ -182,7 +200,9 @@ function appearanceLines(result: Json): string | null {
     const hits = listed.map((hit) => {
       if (!isObject(hit)) return null;
       const chapter = str(hit.chapter_title) ?? idAsName(str(hit.chapter_id)) ?? "某一章";
-      const excerpt = str(hit.excerpt);
+      // 摘录是那一处前后各 40 字（后端 `APPEARANCE_EXCERPT_RADIUS`），常常跨过段落、夹着换行：收成一个空格，一处一行。~~原样印~~——一处被拆成好几行、
+      // 和下一处挤在一起，认不出哪一行是哪一处（单子 order-fe-steps-real-shape 对真回包查出来的）。
+      const excerpt = oneLine(str(hit.excerpt));
       if (excerpt === null) return null;
       const markers = [
         hit.status === "after_now" ? "（此刻之后）" : null,
@@ -201,7 +221,13 @@ function appearanceLines(result: Json): string | null {
  * （spec-card-categories「AI 工具」）。老记录里带着的 `terms` 不再印。
  */
 function aliasesTermsBody(result: Json): string | null {
-  const aliases = list(result.aliases).map(str).filter((alias): alias is string => alias !== null);
+  /*
+    **读 `result.aliases_terms`**（后端 `read_card_tool`：`result["aliases_terms"] = read_aliases_terms(...).get("aliases", [])`，be 49c7909 起是真的别名）。~~读顶层的
+    `result.aliases`~~——那是 T7 R3 合并之前 `read_aliases_terms` 自己的回包；`read_card` 从来不发这一格（卡面那一份 `read_setting_card` 也没有别名），「过程」里
+    读设定卡那一步从来印不出别名（be ALIASES 第六节、单子 order-fe-steps-real-shape 第 1 条）。顶层那一格不留：`read_card` 的记录里一条都没有过。
+    只认字符串：10-06 以前这一格装的是称谓（`{speaker, addressee, form, note}`），作者删了称谓，老记录里带着的照旧不印；10-06 到 49c7909 之间是空表。
+  */
+  const aliases = list(result.aliases_terms).map(str).filter((alias): alias is string => alias !== null);
   return joined([
     /*
       **`message` 不在这里印**：合并成 `read_card` 之后它由卡面那一截（`settingCardBody`）
@@ -470,7 +496,8 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
       return joined([total === 0 ? "还没有笔记" : `共 ${total} 条笔记`, ...rows]);
     }
     const folder = str(result.folder);
-    return joined([str(result.title), folder === null ? null : `在：${folder}`, str(result.body)]);
+    const title = str(result.title);
+    return joined([title, folder === null ? null : `在：${folder}`, noteBodyAfterTitle(result.body, title)]);
   },
   /*
     同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：先一行「改的是谁 · 共 N 版」，再一版一行「版本 N · 结局」，作者拒的带上他的理由。

@@ -359,9 +359,14 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("read_material", result)).toBe("唐代巡夜职掌摘录\n用在：写值夜程序\n夜漏尽，街使巡行。");
   });
 
-  it("读笔记：一条是标题、在哪个文件夹、正文；列出全部是先说几条、再一条一行", () => {
+  it("读笔记：一条是标题、在哪个文件夹、正文（去掉标题那一行）；列出全部是先说几条、再一条一行", () => {
+    // 笔记没有单独的标题，标题就是正文第一行不空的那一行（后端 `note_title`），`body` 是整段正文。~~标题、整段正文各印一遍~~——第一行印两遍。
     const one = json({ found: true, title: "青绫纸的来历", folder: "旧稿 / 第一卷", body: "青绫纸的来历\n纸背有墨点。" });
-    expect(stepDescription("read_note", one)).toBe("青绫纸的来历\n在：旧稿 / 第一卷\n青绫纸的来历\n纸背有墨点。");
+    expect(stepDescription("read_note", one)).toBe("青绫纸的来历\n在：旧稿 / 第一卷\n纸背有墨点。");
+    // 只有一行（标题就是全部正文）：只印标题。前面空几行也认得出标题那一行。
+    expect(stepDescription("read_note", json({ found: true, title: "火班名单", body: "\n\n火班名单" }))).toBe("火班名单");
+    // 第一行不是标题（两边算法哪天分了家）：整段照印，不丢字。
+    expect(stepDescription("read_note", json({ found: true, title: "别的标题", body: "火班名单\n第二行" }))).toBe("别的标题\n火班名单\n第二行");
     const listed = json({
       found: true,
       notes: [
@@ -414,8 +419,9 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
         hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", excerpt: "沈砚推门。", first: true, latest: true }],
       },
     };
-    // read_aliases_terms：backend/agent_tools.py 的 read_aliases_terms 返回结果。
-    const aliases = { found: true, title: "沈砚", aliases: ["沈大人"], terms: [{ speaker: null, addressee: { id: "c1", title: "沈砚" }, form: "沈大人", note: "伍长当面" }] };
+    // read_card(include=["aliases_terms"])：backend/agent.py 的 read_card_tool 包装结果——别名在 `aliases_terms` 那一格（be 49c7909 起是真的别名）。
+    // ~~`{ found, title, aliases, terms }`~~：那是合并之前 `read_aliases_terms` 的回包，`read_card` 从来不发顶层 `aliases`。
+    const aliases = { aliases_terms: ["沈大人"] };
     // check_draft：backend/agent_tools.py 的 check_draft 返回结果。
     const draft = { chapter_id: "c1", at: "t1", issues: [{ kind: "not_yet_present", target: { id: "c1", name: "沈砚" }, message: "此刻尚未登场", evidence: { text: "沈砚" } }] };
     // read_writing_rules：backend/agent_tools.py 的 read_writing_rules 返回结果。
@@ -427,7 +433,7 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
       ["search_manuscript", semantic, "第一章 入司：沈砚推门。"],
       ["read_card", appearances, "出场共 1 处\n最早 · 最近 · 第一章 入司：沈砚推门。"],
       // ~~「\n任何人 叫 沈砚：沈大人（伍长当面）」~~：称谓作者 10-06 删了，老记录里带着的 `terms` 不再印。
-      ["read_card", aliases, "沈砚\n别名：沈大人"],
+      ["read_card", aliases, "别名：沈大人"],
       ["check_draft", draft, "沈砚 · 此刻尚未登场：「沈砚」"],
       ["read_writing_rules", rules, "少用空泛形容词。"],
       ["find_style_examples", examples, "青绫纸：灯影压在窗纸上。"],
