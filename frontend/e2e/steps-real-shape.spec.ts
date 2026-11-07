@@ -64,13 +64,14 @@ async function api(world: World, method: string, route: string, body?: unknown):
 type Book = { nodes: { id: string; title: string }[]; materials: { id: string; title: string }[] };
 
 /**
- * 「过程」里那一步描述那一段的字（收着的时候截在五行，`innerText` 照样读得到全文）。那一步底下什么都不写（读法交回 `null`）就是空串：先等那一步自己画出来，
- * 再看有没有描述那一段——~~直接等描述那一段~~，读法画不出东西时等满整条测试的超时，红在哪一句都看不出。
+ * 「过程」里那一步描述那一段此刻的字（收着的时候截在五行，`innerText` 照样读得到全文）；读法画不出东西（交回 `null`，没有描述那一段）是空串。
+ *
+ * **只拿来配 `expect.poll` 用**（会重试，读到对的为止）。眼下那一步和描述是同一次提交画出来的：没有结果的工具段整段不进段流（`rounds.ts` 的
+ * `hiddenFromAuthor`），描述照同一份结果同步算（`CollabRound` 的 `stepDescription`）。~~先等那一步画出来、再同步读一次描述~~——靠的就是这一条；
+ * 哪天结果没回来的那一步也先画出来，那一下就读到空串、偶发红（CONTROL 3e72512 指出）。重试的读法不靠它。
  */
-async function described(round: Locator, callId: string): Promise<string> {
-  const step = round.locator(`[data-step="${callId}"]`);
-  await expect(step).toBeVisible();
-  const box = step.locator("[data-step-description]");
+async function descriptionText(round: Locator, callId: string): Promise<string> {
+  const box = round.locator(`[data-step="${callId}"] [data-step-description]`);
   return (await box.count()) === 0 ? "" : (await box.first().innerText()).trim();
 }
 
@@ -139,17 +140,20 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
   await round.getByRole("tab", { name: /^过程/ }).click();
 
   // 读设定卡只要别名：那一步就是这一句（~~什么都不印~~）。
-  expect(await described(round, "sr_read_card_aliases")).toBe("别名：沈大人、砚哥");
+  await expect.poll(() => descriptionText(round, "sr_read_card_aliases")).toBe("别名：沈大人、砚哥");
   // 读一条笔记：标题只印一次（~~第一行印两遍~~）。
-  expect(await described(round, "sr_read_note")).toBe("信的来历\n青绫纸只在北衙内库里有。");
+  await expect.poll(() => descriptionText(round, "sr_read_note")).toBe("信的来历\n青绫纸只在北衙内库里有。");
   // 出场：一行一共几处、一处一行——行数照后端交给模型的那一份。
   const returned = provider.seen.flatMap((one) => one.toolResults).find((one) => one.toolCallId === "sr_read_card_appearances");
   expect(returned, "假服务商没收到出场那一次的结果").toBeDefined();
   const appearances = (JSON.parse((returned as { content: string }).content) as { appearances: { total: number; hits: unknown[] } }).appearances;
   expect(appearances.hits.length).toBeGreaterThan(1);
-  const appearanceLines = (await described(round, "sr_read_card_appearances")).split("\n");
-  expect(appearanceLines[0]).toBe(`出场共 ${appearances.total} 处`);
-  expect(appearanceLines).toHaveLength(1 + appearances.hits.length);
+  await expect
+    .poll(async () => {
+      const shown = (await descriptionText(round, "sr_read_card_appearances")).split("\n");
+      return { head: shown[0], lines: shown.length };
+    })
+    .toEqual({ head: `出场共 ${appearances.total} 处`, lines: 1 + appearances.hits.length });
 
   for (const call of calls) {
     const step = round.locator(`[data-step="${call.id}"]`);
