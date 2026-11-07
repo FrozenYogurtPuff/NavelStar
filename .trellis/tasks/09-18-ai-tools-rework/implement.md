@@ -3221,3 +3221,12 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 对拍：43 本书 36909 份清单逐字一样；出场 35730 种情形和老的前 30 条一样。
   - 门槛 @85bcc14 gate-3 PASS（ruff 0 / mypy 0·254 / pytest 4629 / verify 321·7885 / e2e 635）。刀 4/4。
   - 留（前端低）：stepDescription 出场那一行只画截下来的，看不出一共几处。
+- **11-07 合入 `7e7b0e9`（单 18 删时间点说清楚连带删什么 + 单 19 提议卡照实说 + 单 7 后端低项 + H1 跟进全自动替身知道哪几条要作者定 + 单 19 P4 后端 + L7 收尾 + take-back 测试修）**：作者 11-07「合」。不改表（`storage.py` 只加等写锁 1 秒）。
+  - 单 18（fe cd0b1b1，EXP-BATCH4 B1 / P1）：`timeDeleteAccount` 数卡片字段值（行上「N字段值」、不算无引用、详情列出、确认框多一行，删下去不再 cascade_mismatch）；AI 提删时间点 / 文件夹卡上列全连带（新 `timeDelete.ts`，和作者自己删的框同一份话同一组数），采纳前先弹同一个框，影子标出文件夹里每一行；作者自己「连内容删除」的框也列全。「有快照」筛选不改（CONTROL 定）。截图作者看过。
+  - 单 19（fe 55a756d + 84d2fc1，P4 / P5 / P6 / P7 / P8 / 单 18 挤名字）：锚点不唯一时每一处各量锁、锁着那一处「就用这一处」灰、`adopt()` 量选中那一处；同一锚点后几条新增采纳跟着预览走（不管先点哪张）；删设定卡连带关系卡照现在的书说（带「提议时是 N 张，之后变过」）；拆 / 合章预览时章纲只读；「要删掉」那几行名字优先。P8 探针 60 种不是真的，不改。截图作者看过。
+  - P4 后端（be ecab15c + f384def）：合同 `proposal-locks-golden.json` 不止一处那几条带 `occurrences`；提议时照旧不收不唯一的锚，退回那句话说哪一处锁着（CONTROL 定）。
+  - 单 7（be 42b9364，EXP-BATCH2 L2 / L5 / L6 / L7）：停在记账那一下提议、交接单、调用记录都在；清理取 min(库里最新, 现在)；写入口统一等锁 1 秒、回 503 `write_busy`；大书读 / 深拷贝挪出事件循环。L7 收尾（be 58253ec）：启动时 `gc.collect()` + `gc.freeze()`，第 2 代回收 41–46 → 3.5–6.7 ms。
+  - H1 跟进（be 1a0fa54 + 909fd9d，fe 4003a8c + 76ddd80）：`AutoStepBody.needsAuthor`（≤200 条、why ≤500 字，合同 `no-overwrite.json` `autoStep.needsAuthor`），后端只加标、现算单 10 / 单 11 那两种；前端 `needsAuthorOf` 三种都带；那只手只对原文已变提前报（单 10 / 11 卡上那句照旧，CONTROL 定）；删时间点回给模型那句带连带的数；`proposal_base` 记 `isGroup`（合同 `proposal-payloads.json` bases）。
+  - take-back 测试修（fe 7e7b0e9）：单 7 等锁 1 秒后 `history-take-back.spec.ts:231` 十次红六次（前端自动重试先存上、按钮没了），改成按钮在就点、不在等盘上存上；1 秒 / 5 秒各 10 次 0 红，刀 3/10 红。
+  - 门槛 @7e7b0e9 gate-1 PASS（ruff 0 / mypy 0 / pytest 4661 / verify 327·7983 / e2e 647）。刀：单 18 4/4、单 19 7+1、单 7 10/10、AMBIG 6/6、STANDIN be 9/9 · fe 9/9、L7B 3/3、take-back 1/1。
+  - 合入：quiet-8000 11:47:44 OK；8000 worker 11:47:54 重起、OpenAPI 有 `AutoStepNeedsAuthor`；5174 发 `timeDelete.ts`；三个地址 200。
