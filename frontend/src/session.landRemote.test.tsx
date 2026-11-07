@@ -707,3 +707,48 @@ describe("R5（单 25）：打字的格子指着的东西被后端删了——�
     expect(session().writeError).not.toContain("已经不在书里了");
   });
 });
+
+/*
+  撤回名单里的一条，回包丢了（单 23 报告「留下的」第 2 条，单子 order-fe-small-leftovers 第 1 条）：`POST /change-items/{id}/undo` 发出去了、后端可能已经撤回了
+  （删章那一条撤回 = 那一章放回书里），回包没到。~~直接交回那一句~~：放回来的那一章屏幕上要等下一次接书或刷新。同「应用」回包丢了那一套，照样接一次书。
+*/
+describe("撤回名单里的一条（undoRemote）：回包丢了", () => {
+  /** 后端撤回了删 c3 那一条以后的那一份书：c3 回来了。 */
+  const c3Back: Work = { ...work, revision: withoutC3.revision + 1 };
+
+  it("发出去了、回包丢了（连不上）：交回没回话那一句（不是被拒），照样接一次书——后端已经放回来的那一章屏幕上跟着回来", async () => {
+    const spy = backend((url, method) => {
+      if (url === "/api/change-items/i1/undo") throw new TypeError("Failed to fetch");
+      return workAnswer(c3Back)(url, method);
+    });
+    const session = live(withoutC3);
+    expect(session().planWork.chapters.some((one) => one.id === "c3")).toBe(false);
+    let end: Awaited<ReturnType<Session["undoRemote"]>> | null = null;
+    await act(async () => {
+      end = await session().undoRemote("i1", ["c1"]);
+    });
+    expect(end).toEqual({ sent: false, failure: expect.any(String) as unknown });
+    expect(traffic(spy).filter((call) => call.method === "POST" && call.url === "/api/change-items/i1/undo")).toHaveLength(1);
+    expect(traffic(spy).filter((call) => call.method === "GET" && call.url === "/api/work")).toHaveLength(1);
+    expect(session().planWork.chapters.some((one) => one.id === "c3")).toBe(true);
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("被拒（有改动没存上，根本没发出去）不算回包丢了：不读书", async () => {
+    const spy = backend((url, method) => {
+      if (method === "PUT" && url === "/api/chapters/c1/text") return { status: 500, body: { error: "http_500", detail: "boom" } };
+      return workAnswer(c3Back)(url, method);
+    });
+    const session = live(withoutC3);
+    act(() => {
+      session().setDraftText("c1", "没存上的一句。");
+    });
+    let end: Awaited<ReturnType<Session["undoRemote"]>> | null = null;
+    await act(async () => {
+      end = await session().undoRemote("i1", ["c1"]);
+    });
+    expect(end).toEqual({ sent: false, refusal: { why: UNSETTLED_BEFORE_REMOTE, wait: true } });
+    expect(traffic(spy).some((call) => call.url === "/api/change-items/i1/undo")).toBe(false);
+    expect(traffic(spy).some((call) => call.url === "/api/work")).toBe(false);
+  });
+});

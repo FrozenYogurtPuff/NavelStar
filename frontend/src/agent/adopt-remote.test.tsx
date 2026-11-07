@@ -521,3 +521,101 @@ describe("后端说采纳成了、清单还没读到（adoptedAhead）", () => {
     await waitFor(() => expect(status()).toBe("superseded"));
   });
 });
+
+/*
+  回包丢了（单 23 报告「留下的」第 2、3 条，单子 order-fe-small-leftovers 第 1、2 条）：「应用」「撤回」发出去了、后端可能已经写成了，回包没到（连不上、换网）。
+  书会话那一层照样接一次（`closeRemoteRun` / `undoRemote`，见 `session.landRemote.test.tsx`）；卡这一层重读清单，照后端那一份说。~~卡上照旧挂「没应用成」、清单不重读~~：
+  后端其实采纳成了，作者再按一次撞「已经有结论了」。这里假的那几只手先把后端那一条改成写成了的样子、再交回「没回话」。
+*/
+describe("回包丢了：卡上照后端的实情说", () => {
+  const LOST = "连不上本机后端";
+
+  it("「应用」回包丢了、后端其实采纳成了：重读清单，卡上是已采纳（没有「应用」可再按，不挂「没应用成」那一句）；书照样接了", async () => {
+    const items = [item({ id: "i1", kind: "beat.remove", target: { beatId: "b1" }, payload: { beatId: "b1" }, base: { chapterId: "c1", title: "等信" } })];
+    const sent = backend(items);
+    const { remote, calls } = hands(items, {
+      answer: (itemId) => {
+        const target = items.find((one) => one.id === itemId);
+        if (target !== undefined) target.status = "adopted";
+        return { sent: false, failure: LOST };
+      },
+    });
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(document.querySelector("[data-card-status]")?.getAttribute("data-card-status")).toBe("adopted"));
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    expect(screen.queryByText(new RegExp(LOST))).toBeNull();
+    expect(calls.closed).toBe(1);
+    // 重读的是此刻之后的那一趟（按下去以后又读了一次条目）。
+    expect(sent.filter((one) => one.url.endsWith("/items")).length).toBeGreaterThanOrEqual(2);
+    expect(oldPath(sent)).toEqual([]);
+  });
+
+  it("对照：「应用」回包丢了、后端也没采纳：照旧那一句，条目待处理、「应用」还在", async () => {
+    const items = [item({ id: "i1", kind: "beat.remove", target: { beatId: "b1" }, payload: { beatId: "b1" }, base: { chapterId: "c1", title: "等信" } })];
+    backend(items);
+    const { remote, calls } = hands(items, { answer: () => ({ sent: false, failure: LOST }) });
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText(`${LOST}，这一条没有写进作品、也没有记成已采纳。`)).toBeTruthy();
+    expect(items[0].status).toBe("pending");
+    expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
+    expect(calls.closed).toBe(1);
+  });
+
+  const stone = {
+    id: "stone-1",
+    kind: "beatRemove",
+    targetId: "b9",
+    createdAt: "2026-11-02T00:00:00Z",
+    payload: {
+      beat: { id: "b9", chapterId: "c1", position: 1, title: "敲门", rangeStart: null, rangeEnd: null, color: "", tailFollowing: false },
+      siblingsAfter: ["b1"],
+    },
+  };
+  const adoptedBeat = () =>
+    item({
+      id: "i1",
+      kind: "beat.remove",
+      status: "adopted",
+      target: { beatId: "b9" },
+      payload: { beatId: "b9" },
+      base: { chapterId: "c1", title: "敲门" },
+      application: { kind: "beatRemove", targetId: "b9", tombstoneId: "stone-1" },
+    });
+
+  it("「撤回」回包丢了、后端其实撤回了：重读清单，卡上回到待处理，不挂「撤回没有写进去」", async () => {
+    const items = [adoptedBeat()];
+    backend(items, { "stone-1": stone });
+    const { remote, calls } = hands(items, {
+      undo: (itemId) => {
+        const target = items.find((one) => one.id === itemId);
+        if (target !== undefined) target.status = "pending";
+        return { sent: false, failure: LOST };
+      },
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(calls.undo).toHaveLength(1));
+    await waitFor(() => expect(document.querySelector("[data-card-status]")?.getAttribute("data-card-status")).not.toBe("adopted"));
+    expect(screen.queryByText(new RegExp(LOST))).toBeNull();
+  });
+
+  it("对照：「撤回」回包丢了、后端也没撤回：照旧那一句，仍是已采纳", async () => {
+    const items = [adoptedBeat()];
+    backend(items, { "stone-1": stone });
+    const { remote, calls } = hands(items, { undo: () => ({ sent: false, failure: LOST }) });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount("i1", remote, calls);
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    expect(await screen.findByText(`${LOST}，撤回没有写进去。`)).toBeTruthy();
+    expect(calls.undo).toHaveLength(1);
+    expect(items[0].status).toBe("adopted");
+    expect(document.querySelector("[data-card-status]")?.getAttribute("data-card-status")).toBe("adopted");
+  });
+});

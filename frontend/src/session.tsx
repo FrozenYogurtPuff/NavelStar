@@ -1883,7 +1883,10 @@ export type Session = {
     batch: readonly string[] | null,
   ) => Promise<RemoteAdoptEnd>;
   closeRemoteRun: (run: RemoteRun) => Promise<boolean>;
-  /** 撤回名单里的一条（`POST /change-items/{id}/undo`，后端一趟做完），成了就接书。`chapters` 是要冻住的那几章。确认框调用方先问。 */
+  /**
+   * 撤回名单里的一条（`POST /change-items/{id}/undo`，后端一趟做完），成了就接书；发出去了没回话（`sent: false` 带 `failure`）也接一次（后端可能已经撤回了）。
+   * `chapters` 是要冻住的那几章。确认框调用方先问。
+   */
   undoRemote: (itemId: string, chapters: readonly string[]) => Promise<RemoteUndoEnd>;
   /**
    * AI 那一路（`decide_proposals` 的结果里有 `outcome: "adopted"`，全自动替身的回包里有后端已经做了的那几条）：后端已经把书写了，把新的那一份接进来
@@ -9615,7 +9618,15 @@ function SessionState({
     freezeChapters(chapters, "正在撤回…", "这一章正在撤回一条提议", true);
     try {
       const answered = await undoOnBackend(itemId);
-      if (!answered.ok) return { sent: false, failure: answered.failure.detail };
+      if (!answered.ok) {
+        /*
+          发出去了、没回话（连不上、换网、不是 2xx）：后端可能已经撤回了。~~直接交回那一句~~——放回来的那一章 / 那一拍屏幕上要等下一次接书或刷新（单 23
+          报告「留下的」第 2 条）。同「应用」回包丢了那一套（`RemoteRun.lost`）：照样接一次书，书和后端对得上（后端没动过的，三方合并认得出、是空跑）；
+          卡那一层重读清单、照后端那一份说（`ChangeListPanel` 的 `undo`）。
+        */
+        await landRemoteWork("author", since);
+        return { sent: false, failure: answered.failure.detail };
+      }
       if (answered.value.outcome === "reverted") await landRemoteWork("author", since);
       return { sent: true, response: answered.value };
     } finally {

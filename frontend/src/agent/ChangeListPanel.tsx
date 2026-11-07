@@ -957,7 +957,8 @@ const UNDO_LOCKED = {
 } as const;
 
 /** 名单里的那一条走完后端那一趟：成了；没成是卡上那一句（`card`）和「一起采纳」停下那半句（`why`）。 */
-type RemoteEnd = { ok: true } | { ok: false; card: string; why: string };
+/** `lost`：发出去了、回包没回来（不是被拒、不是后端说没成）——后端可能已经写成了，卡上那一句要等重读清单再定（`adoptRemotely`）。 */
+type RemoteEnd = { ok: true } | { ok: false; card: string; why: string; lost?: true };
 
 /** 后端的那一句去掉句末的句号：接在后面的那半句（「，这一条没有写进作品……」）自己带标点。 */
 const bareWhy = (why: string | null | undefined, fallback: string): string => (why ?? fallback).replace(/[。.]$/, "");
@@ -975,7 +976,7 @@ function remoteAdoptEnd(itemId: string, sent: RemoteAdoptEnd): RemoteEnd {
       return { ok: false, card: refusedSentence(refusal, "应用"), why: refusal.wait ? `${refusal.why}，等它存好再应用` : refusal.why };
     }
     const why = bareWhy(sent.failure, "后端没有回话");
-    return { ok: false, card: refusedSentence({ why, wait: false }, "应用"), why };
+    return { ok: false, card: refusedSentence({ why, wait: false }, "应用"), why, lost: true };
   }
   const result = sent.response.results.find((one) => one.itemId === itemId);
   if (result === undefined) {
@@ -2980,6 +2981,23 @@ export function ChangeListPanel({
     };
   }, [load]);
 
+  /**
+   * 回包丢了以后这一条在后端是什么样（「应用」「撤回」发出去了、没回话）：重读清单（此刻之后的那一趟，不搭别人早先发出去的），交回读回来的这一条；读不回来、
+   * 清单上没有它是 `undefined`。不叫「做了决定」——读回来才知道有没有，调用方定。
+   */
+  const readBack = async (item: ChangeItemView): Promise<ChangeItemView | undefined> => {
+    const fresh = await load(afterWrite(false));
+    if (!fresh.ok) {
+      setFailure(fresh.detail);
+      return undefined;
+    }
+    setSets(fresh.sets);
+    setItemsBySet(fresh.items);
+    setReadAt(fresh.readAt);
+    setFailure(fresh.detail);
+    return (fresh.items[item.setId] ?? []).find((one) => one.id === item.id);
+  };
+
   /** 重读。后端会连带把同组其它条目改成 `superseded`，一次 PATCH 的回音不是全部真相。 */
   const reload = async (want: Freshness) => {
     const result = await load(want);
@@ -3337,6 +3355,16 @@ export function ChangeListPanel({
         if (own) await hands.close(active);
       }
       if (!end.ok) {
+        /*
+          回包丢了（单 23 报告「留下的」第 3 条）：书照样接过了（`closeRemoteRun` 看 `RemoteRun.lost`；一趟里的那几条在那一趟收的时候接），~~卡上照旧挂「没应用成」、
+          清单不重读~~——后端可能已经采纳成了，作者再按一次撞「已经有结论了」。重读清单，照后端那一份说：采纳成了就当这一下成了（卡上是已采纳），没成照旧那一句。
+        */
+        if (end.lost === true && (await readBack(item))?.status === "adopted") {
+          pointed.current.add(item.setId);
+          onDecision?.();
+          finish(true);
+          return;
+        }
         const { card } = end;
         setRefused((prev) => ({ ...prev, [item.id]: card }));
         finish(false, end.why);
@@ -3736,6 +3764,15 @@ export function ChangeListPanel({
       if (remote !== undefined && adoptsOnBackend(now.kind)) {
         const sent = await remote.undo(item.id, undoChapters(now, tombstone));
         if (!sent.sent) {
+          /*
+            回包丢了（单 23 报告「留下的」第 2 条）：书会话那一层已经接过（`undoRemote`），后端可能已经撤回了。重读清单，照后端那一份说：回到了待处理就是撤回成了，
+            ~~卡上照旧挂「没撤回成」~~。
+          */
+          if ("failure" in sent && (await readBack(item))?.status === "pending") {
+            onDecision?.();
+            stop(null);
+            return;
+          }
           const refusal = "refusal" in sent ? sent.refusal : { why: bareWhy(sent.failure, "后端没有回话"), wait: false };
           stop({ refused: refusedSentence(refusal, "撤回") });
           return;
