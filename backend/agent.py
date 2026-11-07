@@ -1981,7 +1981,10 @@ def read_card_tool(
         if "appearances" in includes:
             result["appearances"] = _read_appearances_result(ctx, id, at)
         if "aliases_terms" in includes:
-            result["aliases_terms"] = read_aliases_terms(ctx.deps.work, id, at, ctx.deps.now_time_id).get("terms", [])
+            # 取 `aliases`（单子 order-be-aliases-terms）：~~`.get("terms", [])`~~——10-06 删称谓以后 `read_aliases_terms` 回包里没有 `terms`，
+            # 这一格一直是空表，模型一个别名也拿不到（卡面那一份 `read_setting_card` 里也没有别名，带 current 也一样）。
+            # 格名照旧叫 `aliases_terms`：同 versions / appearances，include 里那一样读到的就放在同名那一格。
+            result["aliases_terms"] = read_aliases_terms(ctx.deps.work, id, at, ctx.deps.now_time_id).get("aliases", [])
     args = {"id": id, "at": at, "include": includes, "version_at_ids": version_at_ids}
     return ctx.deps.call("read_card", args, result)
 

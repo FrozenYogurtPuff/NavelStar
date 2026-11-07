@@ -784,6 +784,23 @@ def test_check_draft_and_read_card_no_longer_speak_of_address_forms(seeded: Path
     assert "称谓" not in prompts and "称呼" not in prompts
 
 
+def test_read_card_gives_the_model_the_cards_aliases_with_or_without_current(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """只要别名时交给模型的是那张卡真的两个别名；带 current 时卡面那一份照旧，别名同样在（单子 order-be-aliases-terms）。
+
+    ~~`aliases_terms` 取 `read_aliases_terms(...)` 回包里的 `terms`~~：10-06 删称谓以后那一份只有 `aliases`，模型拿到的一直是空表。
+    """
+    client = TestClient(create_app(seeded))
+    assert client.patch("/concepts/k1", json={"aliases": ["阿砚", "沈巡使"]}).status_code == 200
+    only, both, current = _dispatch(seeded, monkeypatch, "read-aliases", [
+        ("read_card", {"id": "k1", "at": "now", "include": ["aliases_terms"]}),
+        ("read_card", {"id": "k1", "at": "now", "include": ["current", "aliases_terms"]}),
+        ("read_card", {"id": "k1", "at": "now", "include": ["current"]}),
+    ])
+    assert only == {"aliases_terms": ["阿砚", "沈巡使"]}
+    assert current["found"] is True and current["title"] == "沈砚" and "aliases_terms" not in current
+    assert both == {**current, "aliases_terms": ["阿砚", "沈巡使"]}
+
+
 def test_read_card_shows_a_relation_with_its_value_on_the_line(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     returns = _dispatch(seeded, monkeypatch, "read-relation", [("read_card", {"id": "rel1", "at": "t5"})])
     assert (returns[0]["title"], returns[0]["card_type"], returns[0]["value"]) == ("沈砚 →怀疑→ 程录事", "", "怀疑")
