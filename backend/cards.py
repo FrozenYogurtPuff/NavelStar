@@ -459,6 +459,8 @@ def delete_card(
         # 删之前记下这张卡（删概念时连带被外键删掉的那几条关系）的分类，删完看它们是不是最后一张了。
         doomed_types: list[tuple[CardKind, str]] = [(kind, name) for name in card_categories.card_types(conn, kind, [card_id])]
         doomed_types += [("relation", name) for name in card_categories.card_types(conn, "relation", related)]
+        # 带墓碑删：那几个分类删之前的样子（单子 order-be-category-restore），删完看哪几个被拿掉了，那几行记进墓碑、复原照原 id 原位置放回。
+        category_rows = card_categories.rows_named(conn, doomed_types) if tombstone_payload is not None else []
         conn.execute(
             f"DELETE FROM card_snapshot WHERE card_kind IN ('concept','relation') AND card_id IN ({marks})",
             snapshot_ids,
@@ -472,6 +474,13 @@ def delete_card(
             card_categories.prune(conn, doomed_kind, name)
         revision = _bump_revision(conn)
         if tombstone_payload is not None:
+            # 认的是删完真没了的那几个（同一个事务里看），不另写一份「会不会被拿掉」的判法。一个都没拿掉就不加这一格（同老墓碑）。
+            pruned = [
+                row for row in category_rows
+                if conn.execute("SELECT 1 FROM card_category WHERE id=?", (row["id"],)).fetchone() is None
+            ]
+            if pruned:
+                tombstone_payload["categories"] = pruned
             from .collab import _connect
             from .tombstone import save
             with closed_after(_connect(package_path)) as collab_conn:
