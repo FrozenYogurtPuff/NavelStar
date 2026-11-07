@@ -1130,7 +1130,8 @@ def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool
 # 一个事务里删：那几轮的 `round`、`tool_call`、`context_snapshot`，它们提的 `change_set` / `change_item`，以及**那几条提议的采纳记录指着的
 # 墓碑**（`tombstone` 和记「复原过了」的 `tombstone_spent`）。墓碑删掉的理由：
 # - 采纳一条删除类提议时作品里删掉的东西存在墓碑里，**唯一的用处是从那张卡上撤回**（`/change-items/{id}/restore-removed`）。卡没了，
-#   这一份就再也走不到——通用复原口子（`/tombstones/{id}/restore`）只收作者自己删的那一种，前端 ⌘Z 也只拿作者自己那一笔的墓碑。
+#   这一份就再也走不到——通用复原口子（`/tombstones/{id}/restore`）只收作者自己删的那几笔（有采纳记录指着的一律拒，`tombstone.adopted_by`），
+#   前端 ⌘Z 也只拿作者自己那一笔的墓碑。
 # - 留着就是一份没人能用的、被删掉的书稿副本，堆在协作库里。
 #
 # 别的那几条牵连，**不动**（写清楚为什么）：

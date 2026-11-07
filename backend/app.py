@@ -2795,14 +2795,18 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.post("/tombstones/{tombstone_id}/restore", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_tombstone_restore(tombstone_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
-        """通用的墓碑复原口子（CONTROL 10-06）：作者自己删节点（`DELETE /plan-nodes/{id}?tombstone=1`）之后的 ⌘Z。
+        """通用的墓碑复原口子（CONTROL 10-06）：作者自己删了之后的 ⌘Z——大纲上删节点（`DELETE /plan-nodes/{id}?tombstone=1`）、
+        设定页删概念卡（`DELETE /concepts/{id}?tombstone=1`，连带删掉的关系卡一起回来）。
 
-        墓碑不存在 404；种类不是 `planNodeRemove`、已经复原过、状态对不上都是 409，`detail` 是人话。为什么先只开放这一种写在
-        `tombstone.GENERIC_RESTORE_KINDS` 头上。
+        墓碑不存在 404；409 的 `error` 分得开、`detail` 都是人话：种类不是这两种 `unsupported_kind`；已经复原过 `already_restored`；
+        采纳 AI 提议时删的（有提议的采纳记录指着这一份，撤回在那张提议卡上）`adopted_proposal`；状态对不上 `already_modified`。
+        收哪几种、为什么写在 `tombstone.GENERIC_RESTORE_KINDS` 头上。
         """
         from .tombstone import (
+            ADOPTED_BY_PROPOSAL,
             GENERIC_RESTORE_KINDS,
             RestoreConflict,
+            adopted_by,
             get,
             is_spent,
             plain_reasons,
@@ -2817,6 +2821,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "这一种不能这样复原"})
         if is_spent(selected, tombstone_id):
             return JSONResponse(status_code=409, content={"error": "already_restored", "detail": "这一份已经复原过了"})
+        # 采纳 AI 提议时打的那一份归那张提议卡（`GENERIC_RESTORE_KINDS` 头上）：一个字不写。排在「复原过了」后面：卡上撤回过的照旧说复原过了。
+        if adopted_by(selected, tombstone_id) is not None:
+            return JSONResponse(status_code=409, content={"error": "adopted_proposal", "detail": ADOPTED_BY_PROPOSAL})
         try:
             revision, _ = restore_tombstone(selected, tombstone)
         except RestoreConflict as exc:

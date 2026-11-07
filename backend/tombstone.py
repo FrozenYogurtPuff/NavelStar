@@ -80,11 +80,16 @@ def get(package: str, tombstone_id: str) -> dict[str, Any] | None:
     return result
 
 
-# 通用复原口子（`POST /tombstones/{id}/restore`，CONTROL 10-06）先只认这一种：作者自己删节点之后的 ⌘Z（大纲那一单，删的时候带
-# `?tombstone=1`）。别的种类（时刻、关系、章、节拍、对应正文）今天只在采纳 AI 提议时打，撤回在那张提议卡上——卡的状态跟着
-# 改成「已撤回」；从这里复原会绕过那张卡，卡上照旧写着「已采纳」、再去卡上撤回撞 409。作者自己删那几种、也要 ⌘Z 的时候，
-# 再把它们放进来（卡和这里共用的是同一份复原：`restore_tombstone`）。
-GENERIC_RESTORE_KINDS: frozenset[str] = frozenset({"planNodeRemove"})
+# 通用复原口子（`POST /tombstones/{id}/restore`，CONTROL 10-06）认这几种：作者自己删了之后的 ⌘Z，删的时候带 `?tombstone=1`——
+# 大纲上删节点（`planNodeRemove`，大纲那一单）、设定页删概念卡（`conceptRemove`，连带删掉的关系卡一起回来；EXP-BATCH4 单 20 · B7，
+# 单子 order-be-concept-restore）。别的种类（时刻、关系、章、节拍、对应正文）今天只在采纳 AI 提议时打，撤回在那张提议卡上，作者
+# 自己删那几种、也要 ⌘Z 的时候再放进来（卡和这里共用的是同一份复原：`restore_tombstone`）。
+# ~~只靠前端自觉~~：这两种采纳 AI 提议时也打（删节点、删概念卡的提议），那一份归那张提议卡——从这里复原会绕过它，卡上照旧写着
+# 「已采纳」、再去卡上撤回撞 409。所以通用口子见到有采纳记录指着的墓碑一律拒（`adopted_by`），作者自己删的那几笔照收。
+GENERIC_RESTORE_KINDS: frozenset[str] = frozenset({"planNodeRemove", "conceptRemove"})
+
+# 通用口子拒「采纳 AI 提议时打的墓碑」那一句（409 `adopted_proposal` 的 `detail`）。
+ADOPTED_BY_PROPOSAL = "这一笔是采纳 AI 提议时删的，到那张提议卡上撤回"
 
 # `validate` 的原因是给日志、测试看的短语；通用口子的 409 要说人话（CONTROL 10-06）。认不出的原样带上，不编。
 _PLAIN_REASONS = {
@@ -99,6 +104,14 @@ _PLAIN_REASONS = {
     "plan node time point is missing": "它定在的时间点已经没了",
     # 第一条（exp T3）：删节拍的撤回。
     "beat text changed": "这一拍原来盖着的那段正文改过了",
+    # 删概念卡（`conceptRemove`，单子 order-be-concept-restore）：`validate_concept` 和它连带的关系卡那几条（`validate_relation`）。
+    "concept still exists": "这张卡的 id 已经被别的卡占了",
+    "concept existence time point is missing": "它的存在时间定在的时间点已经没了",
+    "snapshot time point is missing": "有一版描述记在的时间点已经没了",
+    "field value time point is missing": "有一格字段值记在的时间点已经没了",
+    "relation still exists": "连带删掉的关系卡，id 已经被别的关系卡占了",
+    "relation endpoint is missing": "连带删掉的关系卡，另一头的卡已经没了",
+    "relation existence time point is missing": "连带删掉的关系卡，存在时间定在的时间点已经没了",
 }
 
 
@@ -126,6 +139,34 @@ def is_spent(package: str | Path, tombstone_id: str) -> bool:
                 return False
             raise
     return row is not None
+
+
+def adopted_by(package: str | Path, tombstone_id: str) -> str | None:
+    """哪一条提议的采纳记录指着这一份墓碑（回那一条的 id），没有就是 None。只读：协作库里还没有提议表就是没有，不建表。
+
+    认的是采纳记录（`change_item.application_json` 的 `tombstoneId`，前端卡上「应用」那一路和后端 `adopt.adopt_items` 都记在这一格），
+    不认提议的状态：卡上撤回会把记录清掉（`change_set.revert_status`），清掉之前它就是那张卡的。读不出来的记录（坏 JSON）跳过，同
+    `collab._delete_proposals`。`LIKE` 只是先筛一遍（大小写、通配都只会多筛进来），认不认照解出来的那一格逐字比。"""
+    from .collab import _connect
+
+    with closed_after(_connect(package)) as conn:
+        try:
+            rows = conn.execute(
+                "SELECT id, application_json FROM change_item WHERE application_json LIKE ? ORDER BY id",
+                (f"%{tombstone_id}%",),
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return None
+            raise
+    for row in rows:
+        try:
+            application = json.loads(row[1])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(application, dict) and application.get("tombstoneId") == tombstone_id:
+            return str(row[0])
+    return None
 
 
 def _mark_spent(package: str | Path, tombstone_id: str) -> None:
