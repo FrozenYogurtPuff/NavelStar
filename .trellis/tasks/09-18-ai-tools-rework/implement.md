@@ -3230,3 +3230,11 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - take-back 测试修（fe 7e7b0e9）：单 7 等锁 1 秒后 `history-take-back.spec.ts:231` 十次红六次（前端自动重试先存上、按钮没了），改成按钮在就点、不在等盘上存上；1 秒 / 5 秒各 10 次 0 红，刀 3/10 红。
   - 门槛 @7e7b0e9 gate-1 PASS（ruff 0 / mypy 0 / pytest 4661 / verify 327·7983 / e2e 647）。刀：单 18 4/4、单 19 7+1、单 7 10/10、AMBIG 6/6、STANDIN be 9/9 · fe 9/9、L7B 3/3、take-back 1/1。
   - 合入：quiet-8000 11:47:44 OK；8000 worker 11:47:54 重起、OpenAPI 有 `AutoStepNeedsAuthor`；5174 发 `timeDelete.ts`；三个地址 200。
+- **11-07 合入 `c792a8d`（单 13 协作栏回答中的规矩 + 单 20 工作台四处 + 设定卡 ⌘Z / 分类撤回原位 + U6 测试修）**：作者 11-07「合」。不改表（墓碑 payload 多一格 categories）。
+  - 单 13（fe ac26bf6 + d285a58，EXP-BATCH3 U1 / U2 / U5 / U6 / U7）：回答中继续抽卡 / 使用新版重做 / 方向 / 再抽一次 / 多选都灰（悬停「这一轮还没说完，等它说完再…」），`send` 自己也拒；回答中或全自动开着时历史里别的对话点不进；读回来 `ended: failed` 那一轮画「这一轮没有说完：半路出错了，错误原因未知。」（作者 11-07 定）、最后一轮带重试（批准那一轮说去交接单再点）；重试照原来那一次原样发（继续抽卡、方向、批准、全自动那几格）；没开流就停只说「已停止」。截图作者看过。
+  - 单 20（fe d7fd14c + 2c04f0a + ce69ef3，EXP-BATCH4 B3 / B5 / B6 / B7）：大纲按 id / (线, 父) 建一次索引、行 memo、锁从大纲那一层递（1.5k 节点每字 394–597 → 多数 <50、最慢 53–68 ms，开发构建；剩下那截放进单 5）；替换后跳到换上去的字后面；卷纲页章号用 `chapterHeading`；删卡确认「删除「X」？连带删掉 N 张关系卡（连同卡上写的内容）。」，带墓碑删、⌘Z 拿回（左栏「「X」回来了，连同 N 张关系卡」，复原不了说原因）。截图作者看过。
+  - 设定卡 ⌘Z 后端（be f2d1512 + d5219b5）：通用复原收 `conceptRemove`；采纳 AI 提议打的墓碑通用口子回 409 `adopted_proposal`（`planNodeRemove` 同一个洞一起堵）；复原不了 7 种说人话。
+  - 分类撤回原位（be e1f4904 + f907c41）：删卡时被 prune 的空分类整行记进墓碑，撤回照原 id、原位置；同名已有就认那一个；老墓碑照旧。f907c41 改了 `card-categories.spec.ts:234` 的旧期望（be 只改断言，CONTROL 认）。
+  - U6 测试修（fe 871c796）：`collab-running.spec.ts` helper 读后端记录前先等这一轮存下（拉长 1.5 秒 5/5 绿、旧写法 5/5 红；单跑 10/10）。
+  - 门槛 @c792a8d gate-3 PASS（ruff 0 / mypy 0 / pytest 4685 / verify 330·8010 / e2e 658）。刀：单 13 8/8、单 20 12/12、crestore 5/5、catrestore 7/7。
+  - 合入：quiet-8000 12:39:01 OK；8000 worker 12:39:15 重起、OpenAPI 有 `adopted_proposal`；5174 发 `worldUndo.ts`；三个地址 200。
