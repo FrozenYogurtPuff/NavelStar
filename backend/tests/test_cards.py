@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
@@ -126,3 +127,85 @@ def test_deleting_card_cleans_snapshots_and_prevents_orphan_impact(seeded: Path)
     assert client.post("/concepts", json={"id": CONCEPT_ID, "title": "再次重建", "type": "人物"}).status_code == 200
     rebuilt = next(item for item in load_work(seeded)["concepts"] if item["id"] == CONCEPT_ID)
     assert rebuilt["snapshots"] == {}
+
+
+# ---------------------------------------------------------------------------
+# 卡描述写到的时间点书里没有了（EXP-BATCH8 单 26 · R6，作者 11-10）：作者停在一张卡的某个时间点上打字，AI 在后端把这个时间点删了。
+# ~~那一笔回 422 `constraint_violated`~~——前端只认 404 才把这一笔扔掉、把字摆出来，422 走通用失败：横条收不掉、重试又 422、关页一直问。
+# 现在回 404，error 名跟卡不在的 `not_found` 分开（前端要说「这个时间点不在书里了」，别说成卡不在了）。都走真路由。
+# ---------------------------------------------------------------------------
+
+CARD_TEXT_MISSING_TIME_POINT = "time_point_not_found"
+
+
+def _snapshot_rows(package: Path) -> list[tuple[str, str, str, str]]:
+    with connect(package) as conn:
+        rows = conn.execute("SELECT card_id, card_kind, time_point_id, text FROM card_snapshot ORDER BY card_id, card_kind, time_point_id")
+        return [tuple(row) for row in rows.fetchall()]
+
+
+@pytest.mark.parametrize(("kind", "card_id"), [("concept", "k1"), ("relation", "rel2")])
+def test_card_text_to_a_deleted_time_point_is_a_404_that_names_the_time_point(seeded: Path, kind: str, card_id: str) -> None:
+    """设定卡、关系卡各一条：时间点先删掉（同 exp 探针，`DELETE /time-nodes/{id}?tombstone=1`），再写那一刻的描述 → 404 + 新 error 名，一笔不写。"""
+    client = TestClient(create_app(seeded))
+    assert client.delete("/time-nodes/t3", params={"tombstone": 1}).status_code == 200
+    assert "t3" not in {node["id"] for node in client.get("/work").json()["timeNodes"]}
+    before = (client.get("/work").json()["revision"], _snapshot_rows(seeded))
+
+    response = client.put(f"/cards/{kind}/{card_id}/text", json={"timePointId": "t3", "text": "停在删掉的那一刻打的字"})
+
+    assert response.status_code == 404, response.text
+    assert response.json()["error"] == CARD_TEXT_MISSING_TIME_POINT
+    assert (client.get("/work").json()["revision"], _snapshot_rows(seeded)) == before
+
+
+def test_card_text_to_a_folder_is_still_a_constraint_violation(seeded: Path) -> None:
+    """时间点 id 在、但它是文件夹：照旧 422 `constraint_violated`（作者打字碰不上这种，是填错了，不是被删了）。"""
+    client = TestClient(create_app(seeded))
+    folder = next(node for node in client.get("/work").json()["timeNodes"] if node["id"] == "sf3")
+    assert folder["kind"] == "folder"
+    before = (client.get("/work").json()["revision"], _snapshot_rows(seeded))
+
+    response = client.put("/cards/concept/k1/text", json={"timePointId": "sf3", "text": "写进文件夹"})
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"] == "constraint_violated"
+    assert (client.get("/work").json()["revision"], _snapshot_rows(seeded)) == before
+
+
+@pytest.mark.parametrize("time_point_id", ["t3", None])
+def test_card_text_for_a_missing_card_says_the_card_is_gone_first(seeded: Path, time_point_id: str | None) -> None:
+    """卡不在 → 照旧 404 `not_found`：时间点也删掉了（两样都不在）还是说卡不在——先查卡、后查时间点；不带时间点也一样。"""
+    client = TestClient(create_app(seeded))
+    assert client.delete("/time-nodes/t3", params={"tombstone": 1}).status_code == 200
+    before = (client.get("/work").json()["revision"], _snapshot_rows(seeded))
+
+    response = client.put(f"/cards/concept/{CONCEPT_ID}/text", json={"timePointId": time_point_id, "text": "没有这张卡"})
+
+    assert response.status_code == 404, response.text
+    assert response.json()["error"] == "not_found"
+    assert (client.get("/work").json()["revision"], _snapshot_rows(seeded)) == before
+
+
+@pytest.mark.parametrize(("kind", "card_id"), [("concept", "k1"), ("relation", "rel2")])
+def test_card_text_to_a_live_time_point_still_lands(seeded: Path, kind: str, card_id: str) -> None:
+    """时间点在 → 照常写进那一刻、revision 加一（别的时间点删过也一样）。"""
+    client = TestClient(create_app(seeded))
+    assert client.delete("/time-nodes/t3", params={"tombstone": 1}).status_code == 200
+    revision = client.get("/work").json()["revision"]
+
+    response = client.put(f"/cards/{kind}/{card_id}/text", json={"timePointId": "t4", "text": "那一刻的描述"})
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"revision": revision + 1}
+    assert (card_id, kind, "t4", "那一刻的描述") in _snapshot_rows(seeded)
+
+
+def test_card_text_route_documents_both_404s(seeded: Path) -> None:
+    """OpenAPI 里这条路由的 404 写明两种 error：卡不在、时间点不在（`schema.ts` 从这里生成，前端照它分开两种）。"""
+    spec = TestClient(create_app(seeded)).get("/openapi.json").json()
+    responses = spec["paths"]["/cards/{kind}/{card_id}/text"]["put"]["responses"]
+    ref = responses["404"]["content"]["application/json"]["schema"]["$ref"]
+    schema = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]
+    assert set(schema["properties"]["error"]["enum"]) == {"not_found", CARD_TEXT_MISSING_TIME_POINT}
+    assert set(schema["required"]) == {"error", "detail"}

@@ -1141,6 +1141,14 @@ class CardExistenceInvertedRefusal(ResponseModel):
     cards: list[InvertedCard]
 
 
+class CardTextTargetMissing(ResponseModel):
+    """`PUT /cards/{kind}/{card_id}/text` 的 404（EXP-BATCH8 单 26 · R6）：`not_found` 是卡不在；`time_point_not_found` 是卡在、`timePointId`
+    那个时间点书里已经没有了（先查卡，两样都不在时说卡不在）。时间点在、但是个文件夹的不是 404，是 422 `constraint_violated`。"""
+
+    error: Literal["not_found", "time_point_not_found"]
+    detail: str
+
+
 LockKind = Literal["volume", "chapter", "beat", "story_line", "plan_node", "time_point", "card", "card_version", "material"]
 
 
