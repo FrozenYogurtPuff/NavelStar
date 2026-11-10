@@ -184,7 +184,7 @@ def test_a_quote_that_names_nothing_in_this_thread_is_dropped_and_the_round_stil
     assert [one["quote"]["label"] for one in _rounds(client)[-2:]] == ["沈砚", "两块"]
 
 
-def test_deleting_the_round_or_the_thread_takes_its_quote(
+def test_deleting_the_round_or_the_thread_keeps_its_quote(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     item_id = _card_in_thread(client, monkeypatch)
@@ -193,13 +193,17 @@ def test_deleting_the_round_or_the_thread_takes_its_quote(
     _, quoted, kept = _rounds(client)
     assert len(_quote_rows(seeded)) == 2
 
+    # ~~删一轮 / 整条，引用那一行跟着删~~——单 35 起挪进「已删除」，一样不删（撤回删除时原样回来）；协作栏里看不见那一轮。
+    rows = _quote_rows(seeded)
     delete_round(seeded, THREAD, quoted["id"])
-    assert [row[0] for row in _quote_rows(seeded)] == [kept["id"]]
+    assert _quote_rows(seeded) == rows
     thread = load_thread(seeded, THREAD)
-    assert thread is not None and [one["id"] for one in thread["rounds"]][-1] == kept["id"]
+    assert thread is not None and quoted["id"] not in [one["id"] for one in thread["rounds"]]
+    assert [one["id"] for one in thread["rounds"]][-1] == kept["id"]
 
     delete_thread(seeded, THREAD)
-    assert _quote_rows(seeded) == []
+    assert _quote_rows(seeded) == rows
+    assert load_thread(seeded, THREAD) is None
 
 
 def test_an_old_book_gets_the_table_on_open_and_its_rounds_read_back_without_a_quote(seeded: Path) -> None:
