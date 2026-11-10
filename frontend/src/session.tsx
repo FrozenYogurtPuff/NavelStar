@@ -84,6 +84,8 @@ import {
   saveVolumeOutline,
   restoreRemovedChange,
   restoreStructureChange,
+  undoChapterStructure,
+  type RestoreStructureResponse,
   mergeBeats as mergeBeatsWrite,
   mergeChapters as mergeChaptersWrite,
   splitBeat as splitBeatWrite,
@@ -143,8 +145,10 @@ import {
   type GoneWrite,
   type Slot,
   type WriteAction,
+  type WriteDescription,
   type WriteStatus,
 } from "./api/writeQueue";
+import { mergeTarget } from "./chapterSplit";
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
 import {
@@ -1715,6 +1719,21 @@ export type Session = {
     after: Structure,
     onOutcome: (outcome: "restored" | "modified") => void,
   ) => WriteRefusal | undefined;
+  /**
+   * 作者自己拆 / 合的最后那一下（EXP-BATCH10 单 29），撤回一步就撤它；没有是 `null`。撤成了、撤不回了（书在那之后被动过）、作者点「知道了」都收掉；
+   * 再拆 / 合一次换成那一次。
+   */
+  authorStructureStep: AuthorStructureStep | null;
+  /**
+   * 作者从光标处把一章拆成两章（`chapterSplit.ts` 的 `splitPointAt` 算拆点）：先等全应用的写入落定（没存上就不拆，交回为什么），核屏幕上的正文还是算拆点时
+   * 那一份（`expectText`），再走 `splitChapter` 那一条（新章 id 这里铸）。拆成了记成 `authorStructureStep`，交回那一下的回包。
+   */
+  splitChapterHere: (chapterId: string, offset: number, newTitle: string, expectText: string) => Promise<AuthorStructureResult>;
+  /** 作者把一章和同一卷里的下一章合并（留这一章，下一章的字接在后面，`chapterSplit.ts` 的 `mergeTarget`）。同 `splitChapterHere`：先等写入落定，记成 `authorStructureStep`。 */
+  mergeWithNextChapter: (chapterId: string) => Promise<AuthorStructureResult>;
+  /** 撤回 `authorStructureStep`（`/chapters/structure-undo`）。`outcome: "modified"` = 书在那之后被动过，后端一笔没写。 */
+  undoAuthorStructure: () => Promise<AuthorUndoOutcome>;
+  dismissAuthorStructureStep: () => void;
 
   /**
    * 资料 — the first slice that actually reached disk (parent design 3.4
@@ -1975,6 +1994,13 @@ export type RemovedConcept = {
  *
  * 作者自己在界面上操作时调用方照旧不看这个返回值（签名从 `void` 放宽成它，没有调用点要改）。
  */
+/** 作者自己拆 / 合的那一下（`Session.authorStructureStep`）：哪一种、后端回的那一份 `before` / `after`（撤回原样带回去）。 */
+export type AuthorStructureStep = { kind: "chapterSplit" | "chapterMerge"; change: ChapterStructureChange };
+/** `splitChapterHere` / `mergeWithNextChapter` 交回的：成了是那一下的回包；没做是为什么（给作者看）。 */
+export type AuthorStructureResult = { ok: true; change: ChapterStructureChange } | { ok: false; why: string };
+/** `undoAuthorStructure` 交回的。 */
+export type AuthorUndoOutcome = { ok: true; outcome: "restored" | "modified"; step: AuthorStructureStep } | { ok: false; why: string };
+
 export type WriteRefusal = {
   readonly why: string;
   readonly wait: boolean;
@@ -8780,6 +8806,19 @@ function SessionState({
     itemId: string,
     after: Structure,
     onOutcome: (outcome: "restored" | "modified") => void,
+  ): WriteRefusal | undefined =>
+    restoreStructureVia(after, () => restoreStructureChange(itemId), onOutcome, { scope: "变更清单", subject: "撤回", action: "update" });
+
+  /**
+   * 拆 / 合撤回的那一套（冻结参与的章 → 发 → 409 `already_modified` 不算保存失败 → 落地 `restored`，`prior` 是那一下的 `after`），**怎么发**由调用方给：
+   * 采纳记录那一条走 `restoreStructureChange`（`/change-items/{id}/restore-structure`），作者自己拆合的那一下走 `undoChapterStructure`
+   * （`/chapters/structure-undo`，EXP-BATCH10 单 29）。两条共用这一份，不抄两份。
+   */
+  const restoreStructureVia = (
+    after: Structure,
+    run: () => Promise<Fetched<RestoreStructureResponse>>,
+    onOutcome: (outcome: "restored" | "modified") => void,
+    describe: WriteDescription,
   ): WriteRefusal | undefined => {
     const participants = isChapterShaped(after) ? after.chapters.map((row) => row.id) : [after.chapterId];
     const frozen = firstFrozenRefusal(participants);
@@ -8790,7 +8829,7 @@ function SessionState({
     let restored: Structure | null = null;
     queue.write({
       send: async () => {
-        const answered = await restoreStructureChange(itemId);
+        const answered = await run();
         if (!answered.ok) {
           if (answered.failure.kind !== "already_modified") return answered;
           onOutcome("modified");
@@ -8811,8 +8850,94 @@ function SessionState({
         onOutcome("restored");
       },
       settled: () => thawChapters(participants),
-      describe: { scope: "变更清单", subject: "撤回", action: "update" },
+      describe,
     });
+  };
+
+  /*
+    作者自己拆章、合章（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」）：走采纳「拆章」「合章」提议那两条现成的路（`splitChapter` /
+    `mergeChapters`：冲写入链 → 冻结 → 发 → 回包落地），前面多一道**先等写入落定**、后面记下这一下（`authorStructureStep`），撤回一步就撤它。
+  */
+  const [authorStructureStep, setAuthorStructureStepState] = useState<AuthorStructureStep | null>(null);
+  const authorStructureStepRef = useRef<AuthorStructureStep | null>(null);
+  const setAuthorStructureStep = (step: AuthorStructureStep | null) => {
+    authorStructureStepRef.current = step;
+    setAuthorStructureStepState(step);
+  };
+
+  /**
+   * 拆 / 合之前先把全应用等着的写入推出去、**等它们落定**（`queue.settle`）：拆点是照屏幕上那一份正文算的，包里得先是这一份。~~只 `flush`（`splitChapter`
+   * 头上那一下）~~：冲出去的那一笔要是没存上（连不上、忙），它回到合并器里等重发，拆分照样发出去、切的是包里那份旧正文，之后重发的那一笔把整章正文
+   * （含拆走的那一半）存回前一章。没存上就不拆，说一句。
+   */
+  const settleBeforeStructure = async (what: string): Promise<string | null> => {
+    const settled = queue.settle();
+    if (settled !== null && !(await settled)) {
+      return `还有改动没存上（顶栏那颗点不是绿的），先不${what}：等它存好，或者按横条上的「重试保存」，再${what}。`;
+    }
+    return null;
+  };
+
+  /** 屏幕上这一章此刻的正文（草稿优先，同 `useChapter` 的 `text`）。 */
+  const chapterTextOnScreen = (chapterId: string): string | undefined =>
+    draftsRef.current[chapterId] ?? chaptersRef.current.find((one) => one.id === chapterId)?.text;
+
+  const splitChapterHere = async (chapterId: string, offset: number, newTitle: string, expectText: string): Promise<AuthorStructureResult> => {
+    const unsaved = await settleBeforeStructure("拆");
+    if (unsaved !== null) return { ok: false, why: unsaved };
+    // 冲完才发：拆点照屏幕上那一份正文算（`chapterSplit.ts` 的 `splitPointAt`），落定以后包里就是它。这一刻屏幕上要还是算拆点时那一份。
+    if (chapterTextOnScreen(chapterId) !== expectText) return { ok: false, why: "正文刚刚变过，拆点对不上了：重新点一下要拆开的地方再拆。" };
+    const got: { change: ChapterStructureChange | null } = { change: null };
+    const sent = splitChapter(chapterId, { newChapterId: ulid(), offset, newTitle }, (change) => {
+      got.change = change;
+    });
+    if (sent !== true) return { ok: false, why: sent === false ? "这一章已经不在了。" : sent.why };
+    const landed = queue.settle();
+    if (landed !== null) await landed;
+    if (got.change === null) return { ok: false, why: "没拆成，横条上说了为什么。" };
+    setAuthorStructureStep({ kind: "chapterSplit", change: got.change });
+    return { ok: true, change: got.change };
+  };
+
+  const mergeWithNextChapter = async (chapterId: string): Promise<AuthorStructureResult> => {
+    const target = mergeTarget(chaptersRef.current, chapterId);
+    if (!target.ok) return { ok: false, why: target.why };
+    const unsaved = await settleBeforeStructure("合并");
+    if (unsaved !== null) return { ok: false, why: unsaved };
+    const got: { change: ChapterStructureChange | null } = { change: null };
+    const sent = mergeChapters({ chapterIds: [chapterId, target.next.id], keepChapterId: chapterId }, (change) => {
+      got.change = change;
+    });
+    if (sent !== true) return { ok: false, why: sent === false ? "要合并的那两章里有一章已经不在了。" : sent.why };
+    const landed = queue.settle();
+    if (landed !== null) await landed;
+    if (got.change === null) return { ok: false, why: "没合成，横条上说了为什么。" };
+    setAuthorStructureStep({ kind: "chapterMerge", change: got.change });
+    return { ok: true, change: got.change };
+  };
+
+  /**
+   * 撤回作者自己拆 / 合的最后那一下（`authorStructureStep`）：`/chapters/structure-undo` 带那一下回包的 `before` / `after`。撤成了、书在那之后被动过
+   * （409 `already_modified`，后端一笔不写）都把这一步收掉——前一种撤完了，后一种撤不回原样了，不硬撤。别的失败（连不上……）照写入链的规矩挂横条，这一步留着。
+   */
+  const undoAuthorStructure = async (): Promise<AuthorUndoOutcome> => {
+    const step = authorStructureStepRef.current;
+    if (step === null) return { ok: false, why: "没有可以撤回的拆章 / 合章。" };
+    const got: { outcome: "restored" | "modified" | null } = { outcome: null };
+    const refused = restoreStructureVia(
+      step.change.after,
+      () => undoChapterStructure({ kind: step.kind, before: step.change.before, after: step.change.after }),
+      (outcome) => {
+        got.outcome = outcome;
+      },
+      { scope: "卷章", subject: step.kind === "chapterSplit" ? "撤回拆章" : "撤回合章", action: "update" },
+    );
+    if (refused !== undefined) return { ok: false, why: refused.why };
+    const landed = queue.settle();
+    if (landed !== null) await landed;
+    if (got.outcome === null) return { ok: false, why: "没撤回成，横条上说了为什么。" };
+    if (authorStructureStepRef.current === step) setAuthorStructureStep(null);
+    return { ok: true, outcome: got.outcome, step };
   };
 
   /**
@@ -10500,6 +10625,11 @@ function SessionState({
       mergeChapters,
       mergeBeats,
       restoreStructure,
+      authorStructureStep,
+      splitChapterHere,
+      mergeWithNextChapter,
+      undoAuthorStructure,
+      dismissAuthorStructureStep: () => setAuthorStructureStep(null),
       insertMaterial,
       updateMaterial,
       deleteMaterial,
@@ -11127,6 +11257,8 @@ function SessionState({
       lease,
       catchingUp,
       backupOfferList,
+      // 作者自己拆 / 合的最后一下（EXP-BATCH10 单 29）：撤回那一行跟着它出来、收掉。
+      authorStructureStep,
     ],
   );
   // 找回那一下照作者打字那条路存（`setDraftText`）；它在 value 里，留底那一段定义在前面，经 ref 调到。

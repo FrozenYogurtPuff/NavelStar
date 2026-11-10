@@ -3186,6 +3186,19 @@ export async function restoreStructureChange(itemId: string): Promise<Fetched<Re
   return checked(answered, isRestoreStructureResponse, "复原结构");
 }
 
+export type ChapterStructureUndoBody = components["schemas"]["ChapterStructureUndoBody"];
+
+/**
+ * 撤回作者自己拆 / 合的那一下（EXP-BATCH10 单 29，be 328707e `POST /chapters/structure-undo`）：不经采纳记录，`before` / `after` 原样带拆 / 合那一下
+ * 回包（`ChapterStructureChange`）里的两格（**不带 `revision`**，多带 422；合章不带 `keepChapterId`）。回包同 `restoreStructureChange`
+ * （`{revision, restored}`，`restored` 就是 `before`），验型同一个。书在那之后被动过回 409 `already_modified`（一笔不写；`detail` 是后端的英文原因，
+ * 不给作者看）；`before` / `after` 不是同一下回 422 `constraint_violated`。
+ */
+export async function undoChapterStructure(body: ChapterStructureUndoBody): Promise<Fetched<RestoreStructureResponse>> {
+  const answered = await request("/chapters/structure-undo", "POST", body);
+  return checked(answered, isRestoreStructureResponse, "撤回拆章 / 合章");
+}
+
 // ---------------------------------------------------------------------------
 // 全书搜索
 // ---------------------------------------------------------------------------
