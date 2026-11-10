@@ -710,6 +710,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}/compress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compress Agent Thread */
+        post: operations["compress_agent_thread_agent_threads__thread_id__compress_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/compress/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Agent Thread Compress */
+        post: operations["undo_agent_thread_compress_agent_threads__thread_id__compress_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Thread Summary */
+        get: operations["get_agent_thread_summary_agent_threads__thread_id__summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/threads/{thread_id}": {
         parameters: {
             query?: never;
@@ -2733,6 +2784,42 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * ActiveSummary
+         * @description 正在用的那一份摘要（单 33 第二步 ⑤）：管第 `first_round`–`last_round` 轮（显示中的轮次从 1 数），分隔线画在 `last_round_id` 那一轮后面。
+         */
+        ActiveSummary: {
+            /** Summaryid */
+            summaryId: string;
+            /** Firstround */
+            firstRound: number;
+            /** Lastround */
+            lastRound: number;
+            /** Lastroundid */
+            lastRoundId: string;
+            /**
+             * Reason
+             * @description 为什么压的：auto 过了自动线 / manual 作者点的 / too_long 一轮因为太长失败。
+             * @enum {string}
+             */
+            reason: "auto" | "manual" | "too_long";
+            /** Createdat */
+            createdAt: string;
+            /**
+             * Model
+             * @description 压的那一下用的模型名（服务商回包里说的）；不知道是 null。
+             */
+            model: string | null;
+            /**
+             * Inputtokens
+             * @description 压的那一下用了多少（同每轮气泡底下那一行）；服务商没报是 null。
+             */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+            /** Cachereadtokens */
+            cacheReadTokens: number | null;
+        };
+        /**
          * AdoptBody
          * @description 卡上「应用」那一路（`POST /change-items/adopt`）。前端逐条调，`batch` 给这一趟剩下的那几条（只拿来给「应用变更前」那个点起名字）。
          */
@@ -4122,6 +4209,18 @@ export interface components {
              */
             unplacedBeatIds: string[];
         };
+        /**
+         * ChatLines
+         * @description 三条线（单 33 第二步 ③，token）：过 `prompt` 对话底下出提示；过 `auto` 一轮说完后台自动压；压的时候留下的尾巴不超过 `control`。
+         */
+        ChatLines: {
+            /** Prompt */
+            prompt: number;
+            /** Auto */
+            auto: number;
+            /** Control */
+            control: number;
+        };
         /** Cleared */
         Cleared: {
             /** Plannodes */
@@ -4145,6 +4244,69 @@ export interface components {
             deletedRounds: number;
             /** Deleteditems */
             deletedItems: number;
+        };
+        /**
+         * CompactionAttempt
+         * @description 最近一次试压的结果（单 33 第二步：不换的那几种前端提示里说一句 `detail`）。
+         */
+        CompactionAttempt: {
+            /**
+             * Outcome
+             * @description replaced 换上了 / nothing 没什么可压 / not_shorter 没明显变短 / mismatch 条号章名对不上书 / failed 生成失败或超时 / interrupted 压的时候作者又发了一句（或一直在回答）。
+             * @enum {string}
+             */
+            outcome: "replaced" | "nothing" | "not_shorter" | "mismatch" | "failed" | "interrupted";
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "auto" | "manual" | "too_long";
+            /**
+             * Detail
+             * @description 给作者看的那一句；replaced 是 null。
+             */
+            detail: string | null;
+            /** At */
+            at: string;
+        };
+        /**
+         * CompactionRefusal
+         * @description 压缩 / 撤回压缩不行（409，单 33 第二步）：`round_running` 这条对话还在回答；`not_compressed` 现在没有压缩可撤回。
+         */
+        CompactionRefusal: {
+            /**
+             * Error
+             * @enum {string}
+             */
+            error: "round_running" | "not_compressed";
+            /** Detail */
+            detail: string;
+        };
+        /** CompactionStarted */
+        CompactionStarted: {
+            /**
+             * Status
+             * @description started 开压了；running 已经在压（不另起）。
+             * @enum {string}
+             */
+            status: "started" | "running";
+        };
+        /** CompactionState */
+        CompactionState: {
+            /**
+             * Running
+             * @description 这条对话现在在不在压（后台那一个）。正在压时「压缩」灰着；全自动在两步之间等它。
+             */
+            running: boolean;
+            /** @description 正在用的那一份；没压过、撤回了、作废了是 null。 */
+            active: components["schemas"]["ActiveSummary"] | null;
+            /** @description 最近一次试的结果；没试过是 null。 */
+            last: components["schemas"]["CompactionAttempt"] | null;
+        };
+        /** CompactionUndone */
+        CompactionUndone: {
+            /** Undone */
+            undone: boolean;
         };
         /** Concept */
         Concept: {
@@ -6568,6 +6730,10 @@ export interface components {
              * @enum {string}
              */
             limitSource: "setting" | "table" | "default" | "learned";
+            /** @description 三条线（token）：提示 / 自动 / 控制（单 33 第二步，compaction.lines_for）。 */
+            lines: components["schemas"]["ChatLines"];
+            /** @description 压缩的状态：在不在压、正在用的那一份摘要、最近一次试的结果。 */
+            compaction: components["schemas"]["CompactionState"];
         };
         /**
          * ThreadStatusRefusal
@@ -6581,6 +6747,57 @@ export interface components {
             error: "wrong_status";
             /** Detail */
             detail: string;
+        };
+        /**
+         * ThreadSummaryView
+         * @description 摘要只读能看（`GET /agent/threads/{thread_id}/summary`）：两块，和重发时那一段的全文。
+         */
+        ThreadSummaryView: {
+            /** Summaryid */
+            summaryId: string;
+            /** Firstround */
+            firstRound: number;
+            /** Lastround */
+            lastRound: number;
+            /** Lastroundid */
+            lastRoundId: string;
+            /**
+             * Reason
+             * @description 为什么压的：auto 过了自动线 / manual 作者点的 / too_long 一轮因为太长失败。
+             * @enum {string}
+             */
+            reason: "auto" | "manual" | "too_long";
+            /** Createdat */
+            createdAt: string;
+            /**
+             * Model
+             * @description 压的那一下用的模型名（服务商回包里说的）；不知道是 null。
+             */
+            model: string | null;
+            /**
+             * Inputtokens
+             * @description 压的那一下用了多少（同每轮气泡底下那一行）；服务商没报是 null。
+             */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+            /** Cachereadtokens */
+            cacheReadTokens: number | null;
+            /**
+             * Programblock
+             * @description 程序写的那一块：作者原话逐字、读过什么、提议现读、方向 / 交接单 / 全自动。
+             */
+            programBlock: string;
+            /**
+             * Aiblock
+             * @description AI 归纳的那一块。
+             */
+            aiBlock: string;
+            /**
+             * Text
+             * @description 重发时放进留下的第一轮里的那一段全文（开头那一行、两块）。
+             */
+            text: string;
         };
         /** TimeNode */
         TimeNode: {
@@ -8403,6 +8620,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadLength"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compress_agent_thread_agent_threads__thread_id__compress_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionStarted"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_agent_thread_compress_agent_threads__thread_id__compress_undo_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionUndone"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_thread_summary_agent_threads__thread_id__summary_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummaryView"];
                 };
             };
             /** @description Validation Error */
