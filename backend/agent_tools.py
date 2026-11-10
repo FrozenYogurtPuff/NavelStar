@@ -90,7 +90,7 @@ from .storage import (
     normalize_chapter_title,
     open_package,
 )
-from .story_position import UNTIMED_TITLE, StoryClock
+from .story_position import UNTIMED_TITLE, StoryClock, point_status
 from .structural_change import merge as merge_structural
 
 
@@ -1858,7 +1858,11 @@ def read_card_versions(
     work: Mapping[str, Any], title_or_id: str, at_ids: list[str] | None = None,
     now_time_id: str | None = None,
 ) -> dict[str, Any]:
-    """读取一张设定卡在指定时刻的多版本及其三态投影。"""
+    """读取一张设定卡在指定时刻的多版本及其三态投影。
+
+    每一版、`field_changes` 的每一处带 `status`：和此刻比（`story_position.point_status`，单子 order-be-versions-now，EXP-BATCH10 单 28 · R9）——
+    `before_now` / `now` / `after_now`，初始那一份算此刻之前，此刻空着 `now_unset`。~~只有 `at {id, title, order}`~~：作者给后面的时刻写了设定，
+    模型分不出哪一版是现在，拿最后那一版当现状写。"""
     matches = [(kind, card) for kind, card in _cards(work) if card.get("id") == title_or_id]
     if not matches:
         matches = [(kind, card) for kind, card in _cards(work) if card.get("title") == title_or_id]
@@ -1875,26 +1879,30 @@ def read_card_versions(
         if time_id not in nodes:
             return {"found": False, "message": f"查不到：时间轴上的时间点 {time_id}"}
     locks = LockState(work)
+    ranks = point_ranks(work)
     versions = []
     for time_id in resolved_ids:
         time_shape = _time_shape(work, None if time_id == "origin" else time_id)
         projection = project(work, card, None if time_id == "origin" else time_id)
         projection["as_of_title"] = _time_shape(work, projection.get("as_of"))["title"]
         versions.append({
-            "at": time_shape, "projection": projection,
+            "at": time_shape, "status": point_status(ranks, None if time_id == "origin" else time_id, now_time_id), "projection": projection,
             "fields": card_fields_for_reader(work, kind, card, None if time_id == "origin" else time_id),
             **locks.mark("card_version", card.get("id"), ORIGIN_VERSION if time_id == "origin" else str(time_id)),
         })
     return {
         "found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""),
         **locks.mark("card", card.get("id")), "versions": versions,
-        "field_changes": card_field_changes(work, kind, card),
+        "field_changes": card_field_changes(work, kind, card, now_time_id),
     }
 
 
-def card_field_changes(work: Mapping[str, Any], kind: str, card: Mapping[str, Any]) -> list[dict[str, Any]]:
+def card_field_changes(
+    work: Mapping[str, Any], kind: str, card: Mapping[str, Any], now_time_id: str | None = None,
+) -> list[dict[str, Any]]:
     """字段值在各时间点的变化（`read_card` 的 `include=versions`，C2）：最初那一份在前，再按时间轴先后，每一处只列在那一刻写过的
-    那几格（字段名 → 值的文字；空值 = 从这一刻起清掉）。只看它现在分类里的字段；删掉的时间点上的认不出，跳过。"""
+    那几格（字段名 → 值的文字；空值 = 从这一刻起清掉）。只看它现在分类里的字段；删掉的时间点上的认不出，跳过。
+    每一处带 `status`，同各版那一格（`point_status`）：最初那一份算此刻之前。"""
     fields = card_category_fields(work, kind, str(card.get("type", "")))
     history = card.get("fieldValues") or {}
     ranks = point_ranks(work)
@@ -1907,7 +1915,8 @@ def card_field_changes(work: Mapping[str, Any], kind: str, card: Mapping[str, An
             str(field["name"]): field_templates.value_text(field, (history.get(str(field["id"])) or {})[key])
             for field in fields if key in (history.get(str(field["id"])) or {})
         }
-        changes.append({"at": _time_shape(work, None if key == INITIAL_VALUE_KEY else key), "fields": written})
+        at_id = None if key == INITIAL_VALUE_KEY else key
+        changes.append({"at": _time_shape(work, at_id), "status": point_status(ranks, at_id, now_time_id), "fields": written})
     return changes
 
 

@@ -24,6 +24,31 @@ from .projection import point_ranks
 
 UNTIMED_TITLE = "未标注"
 
+# 一个时间点和此刻比（`point_status`）：读设定卡各版、字段变化用（单子 order-be-versions-now，EXP-BATCH10 单 28 · R9）。名字照出场那一样（`before_now` /
+# `after_now`），多两种：就在此刻那一刻、此刻空着。
+BEFORE_NOW, AT_NOW, AFTER_NOW, NOW_UNSET = "before_now", "now", "after_now", "now_unset"
+
+
+def known_rank(ranks: Mapping[str, int], time_id: str | None) -> int | None:
+    """此刻那一格的先后（`point_ranks`）：空着、或者认不出那个时间点是 `None`（此刻空着，不按故事时间截）。`StoryClock`、`point_status` 共用这一份。"""
+    return None if time_id is None or str(time_id) not in ranks else ranks[str(time_id)]
+
+
+def point_status(ranks: Mapping[str, int], time_id: str | None, now_time_id: str | None) -> str:
+    """时间点 `time_id`（`None` = 初始那一份）和此刻 `now_time_id` 比：各版、字段变化挂的都是时间点，不是章，所以只比时间轴上的先后。
+
+    - 初始那一份（故事开始时的描述、最初的字段值）：算此刻之前（`before_now`）——此刻空着也一样，它总在任何一刻之前。
+    - 此刻空着（或者认不出那个时间点）：`now_unset`，分不出发生没发生。同 `StoryCut` 此刻空着那一条，不按故事时间截、~~当成故事开始之前~~
+      （CONTROL 11-06 定 SPOIL「留下的」①）：那样每一版都成了此刻之后；当成都已经发生，最后一版就会被当成现状。
+    - 别的照时间轴先后：早于此刻 `before_now`，就是此刻 `now`，晚于此刻 `after_now`（还没发生，不当现状用）。"""
+    if time_id is None:
+        return BEFORE_NOW
+    now = known_rank(ranks, now_time_id)
+    if now is None:
+        return NOW_UNSET
+    rank = ranks.get(str(time_id), -1)
+    return BEFORE_NOW if rank < now else AT_NOW if rank == now else AFTER_NOW
+
 
 @dataclass(frozen=True)
 class StoryCut:
@@ -80,8 +105,8 @@ class StoryClock:
         return -1 if time_id is None else self.ranks.get(str(time_id), -1)
 
     def _known_rank(self, time_id: str | None) -> int | None:
-        """此刻那一格的先后：空着、或者认不出那个时间点是 `None`（只按书里的先后截）。"""
-        return None if time_id is None or str(time_id) not in self.ranks else self.ranks[str(time_id)]
+        """此刻那一格的先后：空着、或者认不出那个时间点是 `None`（只按书里的先后截）。同 `known_rank`。"""
+        return known_rank(self.ranks, time_id)
 
     def time_of(self, chapter_id: str) -> str | None:
         return self.times.get(str(chapter_id))
@@ -114,4 +139,6 @@ def focus_chapter(focus: Mapping[str, Any] | None) -> str | None:
     return None if chapter_id is None else str(chapter_id)
 
 
-__all__ = ["UNTIMED_TITLE", "StoryClock", "StoryCut", "focus_chapter"]
+__all__ = [
+    "AFTER_NOW", "AT_NOW", "BEFORE_NOW", "NOW_UNSET", "UNTIMED_TITLE", "StoryClock", "StoryCut", "focus_chapter", "known_rank", "point_status",
+]
