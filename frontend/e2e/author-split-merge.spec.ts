@@ -210,12 +210,13 @@ test("撤回合并：拆完、合回去，再点「撤回合并」一次 → 回
   await expect.poll(() => volume(page, world)).toEqual(splitState);
 });
 
-test("有没存上的字时拆：先存好再拆——作者刚在章末补的那几个字在拆完的新章里，前一章不多一个字", async ({ page, world }) => {
+test("有没存上的字时拆：那几个字还存不上就先不拆、说一句，一笔拆都不发；存上了再拆，那几个字在拆完的新章里，前一章不多一个字", async ({ page, world }) => {
   test.setTimeout(120_000);
   const before = await c3(page, world);
+  const original = await volume(page, world);
   const words = "（拆之前刚补、还没存上的一句）";
   await openChapter(page, "青绫纸");
-  // 正文那一笔先存不上（后端忙）：打的字留在写入链的合并器里等重发。
+  // 正文那一笔存不上（后端忙）：打的字留在写入链的合并器里等重发。
   let busy = true;
   await page.route("**/api/chapters/c3/text", async (route) => {
     if (route.request().method() === "PUT" && busy) {
@@ -224,22 +225,48 @@ test("有没存上的字时拆：先存好再拆——作者刚在章末补的�
     }
     await route.fallback();
   });
+  const splits: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /^\/api\/chapters\/[^/]+\/split$/.test(new URL(request.url()).pathname)) splits.push(request.url());
+  });
   const tail = before.chapter.text.slice(-6);
   await clickAfter(page, tail);
   await page.keyboard.insertText(words);
   await expect(page.getByRole("alert")).toContainText("正忙着存别的东西");
-  // 光标挪回第二、三拍之间，点拆章、起名（失焦那一下又冲一次，照样存不上）。
+  /*
+    后端还忙着就点拆、起名、确认。点「拆成两章」那一下起名框失焦，失焦那一冲（`session.tsx` 的「离开一个字段就是一次提交」）照样存不上，字回到合并器里——
+    拆之前那一道（`settleBeforeStructure`）等到的是「没存上」，不拆。~~起完名先放开 busy 再点确认~~：那样失焦那一冲先把字存好了，那一道拿掉这条也照绿
+    （刀 k3 第一轮：`worker-out/splitmerge/knife-675fad2/`；请求先后见 `probe-k3a/`）。
+  */
   await clickAfter(page, before.endOfSecond);
   await splitButton(page).click();
   const dialog = page.getByRole("dialog", { name: "从光标处拆成两章" });
   await dialog.getByRole("textbox", { name: "新章名" }).fill("火光");
-  // 后端好了，再确认：拆之前先把那一笔存好。
-  busy = false;
   await dialog.getByRole("button", { name: "拆成两章", exact: true }).click();
+  // 拆不拆，确认框都在那一下落定之后才收（`confirmSplit` 等 `splitChapterHere` 回来）：收了再数，拆那一笔要发早发了。
   await expect(dialog).toHaveCount(0);
+  await expect.soft(page.locator("[data-split-note]")).toContainText("还有改动没存上");
+  expect.soft(splits).toEqual([]);
+  expect.soft((await volume(page, world)).map((one) => one.title)).toEqual(original.map((one) => one.title));
+  // 后端好了：那一笔存上（「重试保存」在就点；自动重试先到也行——等的是书里那一笔，不是那颗按钮，同 `history-take-back.spec.ts`）。
+  busy = false;
+  const retry = page.getByRole("alert").getByRole("button", { name: "重试保存" });
+  await expect
+    .poll(
+      async () => {
+        const text = (await volume(page, world)).find((one) => one.title === "青绫纸")?.text;
+        if (text !== `${before.chapter.text}${words}` && (await retry.isVisible())) await retry.click({ timeout: 2_000 }).catch(() => undefined);
+        return text;
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(`${before.chapter.text}${words}`);
+  // 再拆：那几个字在拆出来的新章里。
+  await splitBetweenSecondAndThird(page, world, "火光");
   await expect
     .poll(async () => (await volume(page, world)).find((one) => one.title === "火光")?.text ?? "（还没有这一章）", { timeout: 30_000 })
     .toBe(`${before.chapter.text.slice(before.cut)}${words}`);
+  expect(splits).toHaveLength(1);
   // 等自动重试那一拍过去：前一章照样只有拆点前那一截（~~重发的那一笔把整章——连同拆走的后半——存回前一章~~）。
   await page.waitForTimeout(5_000);
   expect((await volume(page, world)).find((one) => one.title === "青绫纸")?.text).toBe(before.chapter.text.slice(0, before.cut));
