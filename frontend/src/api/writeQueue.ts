@@ -31,7 +31,23 @@ export type WriteDescription = {
   /** 这个对象自己的名字，有就给：「第三章」「潜入」「新资料」 */
   subject?: string;
   action: WriteAction;
+  /**
+   * 这一笔写的是这一项在某个时间点那一刻的哪一格（EXP-BATCH8 单 26 · R6）：设定卡 / 关系卡在某一刻的描述。`name` 是**写那一笔时**那个时间点叫什么
+   * （它被删了、接过书以后就从书里没了，横条照这里说），`cell` 是那一格叫什么（「描述」）。时间点不在了（`TIME_POINT_GONE`）时横条和那一块字照它说
+   * （`goneWhat`）；别的失败不读它。
+   */
+  moment?: Moment;
 };
+
+/** 见 `WriteDescription.moment`。`name` 空着 = 写那一笔时本地也查不到那个时间点叫什么。 */
+export type Moment = { name: string; cell: string };
+
+/**
+ * 后端说「这一笔写在的那个时间点不在书里了」的 error 名（EXP-BATCH8 单 26 · R6，be `order-be-card-time-gone`）：设定卡 / 关系卡在某一刻的描述
+ * （`PUT /cards/{kind}/{id}/text` 带 `timePointId`）存的时候，那个时间点（不是卡）已经被删了，回 404 带这个名字。卡不在照旧是 `not_found`
+ * （两样都不在时后端说卡不在）。~~422 `constraint_violated`~~：和「填错了」分不开，打字那一笔放回合并器一直挂着。
+ */
+export const TIME_POINT_GONE = "time_point_not_found";
 
 /**
  * 失败之后本地状态怎么办。**默认回滚，`"keep"` 是封装的一个参数，不是绕过封装
@@ -95,6 +111,8 @@ export type WriteQueueHandlers = {
    * 或者别处删了），这一笔再发多少次都是 404。链把它**扔掉**（不放回合并器、不等重发、不算「还有没存上的」），横条说一次（`goneSentence`），
    * 作者打的字交到这里，由调用方摆出来给作者看一眼、能复制走（`GoneWrite`）。~~放回合并器等重发~~（单 4 M2 带来的）：横条收不掉、关页一直问、
    * 导出 / 导入 / 还原 / 切书全被拦，只有刷新能解开。不给 = 照样扔，字不交出去。
+   *
+   * 这一笔写在的那个时间点不在了（`TIME_POINT_GONE`，EXP-BATCH8 单 26 · R6）同一套，交出来的那一份带着 `moment`（那一刻叫什么、哪一格）。
    */
   onGone?: (gone: GoneWrite) => void;
 };
@@ -103,7 +121,28 @@ export type WriteQueueHandlers = {
  * 扔掉的那一笔里作者打的字（`WriteQueueHandlers.onGone`）。`key` 是合并器里那一项的键（同一格又扔一次就换成新的那一份），`label` 是横条上说它的那个名字
  * （「计划树「青绫私信」」），`text` 是那一笔要写进去的字（`typedTextOf`）。
  */
-export type GoneWrite = { key: string; label: string; text: string };
+export type GoneWrite = {
+  key: string;
+  label: string;
+  text: string;
+  /**
+   * 不在书里的不是这一项自己，是这一笔写在的那个时间点（EXP-BATCH8 单 26 · R6，`TIME_POINT_GONE`）：那一刻叫什么、哪一格（`WriteDescription.moment`）。
+   * 不给 = 这一项自己不在了（单 25，`not_found`）。
+   */
+  moment?: Moment;
+};
+
+/**
+ * 那一笔为什么没地方存了——横条（`goneSentence`）和那一块字（`HeldGoneNotices`）共用的那半句。这一项自己不在了：「计划树「青绫私信」已经不在书里了」；
+ * 这一笔写在的那个时间点不在了（卡还在）：「设定卡「沈砚」在「青绫抵司」那一刻的描述没地方存了：「青绫抵司」这个时间点已经不在书里了」——说的是时间点，
+ * ~~「设定卡「沈砚」已经不在书里了」~~（卡还在，作者回去一看卡好好的）。
+ */
+export function goneWhat({ label, moment }: Pick<GoneWrite, "label" | "moment">): string {
+  if (moment === undefined) return `${label}已经不在书里了`;
+  return moment.name === ""
+    ? `${label}那一刻的${moment.cell}没地方存了：那个时间点已经不在书里了`
+    : `${label}在「${moment.name}」那一刻的${moment.cell}没地方存了：「${moment.name}」这个时间点已经不在书里了`;
+}
 
 /**
  * 合并器里那一笔要写进去的字，给作者看的那一份（`GoneWrite.text`）。打字那几格的请求体都是「几格字」：`{body}`、`{description}`、`{title, body}`、
@@ -410,6 +449,9 @@ function reasonOf(failure: WriteFailure): string {
       return "连不上本机服务（后端没起来？）";
     case "not_found":
       return `包里已经没有这个对象了，可能在别处被删过。建议重新载入。${serviceSaid(failure.detail)}`;
+    case TIME_POINT_GONE:
+      // 回滚那一种（采纳 / 撤回改描述，EXP-BATCH8 单 26 · R6）走到这里；打字那一种走 `goneSentence`。不缀后端那句英文（同 `goneSentence`）。
+      return "要写的那个时间点已经不在书里了（可能刚被 AI 或在别处删掉）。";
     case "invalid_request":
     case "invalid_package":
       return `服务拒绝了这次写入：${failure.detail}`;
@@ -450,11 +492,22 @@ export function failureSentence(
  * **不缀「服务说：…」**（CONTROL 11-06）：~~服务那句缀在后面~~——后端那句是英文（「no such plan node」），漏到屏幕上；这一种为什么，前面那句已经说清了
  * （不在书里了）。别的失败照旧缀（`reasonOf`：那几种只有服务说得出是哪一个对象、为什么）。
  */
-export function goneSentence(describe: WriteDescription, held: boolean): string {
-  const what = `${subjectOf(describe)}已经不在书里了（可能刚被 AI 或在别处删掉），`;
+export function goneSentence(gone: GoneWrite): string {
+  // 哪一样不在了：这一项自己，或者这一笔写在的那个时间点（单 26 · R6，`goneWhat`）。
+  const what = `${goneWhat(gone)}（可能刚被 AI 或在别处删掉），`;
   // 那一笔是把一格清空（没有字可交）：不说「字留在下面」。
-  const state = held ? "最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。" : "这一笔存不进去，不再重试。";
+  const state = gone.text.trim() !== "" ? "最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。" : "这一笔存不进去，不再重试。";
   return `${what}${state}`;
+}
+
+/**
+ * 打字那一笔回的这一种失败是不是「没地方存了」（`handleGone`）：`not_found` 是这一项自己不在了（单 25）；`TIME_POINT_GONE` 是这一笔写在的那个时间点
+ * 不在了（单 26 · R6）。别的（连不上、忙、5xx、422 填错了……）都不是，照旧放回合并器等重发。
+ */
+function goneOf(failure: WriteFailure): "item" | "moment" | null {
+  if (failure.kind === "not_found") return "item";
+  if (failure.kind === TIME_POINT_GONE) return "moment";
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -747,11 +800,13 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    * - 本地状态不动：屏幕上那一格要是还在（没接书、那一项还画着），字留在格子里；接过书的话那一项已经拿掉了，字在 `gone` 交出去的那一份里。
    *
    * 只认 keep 那一种：回滚那一种回 404 照旧回滚（`handleFailure`）。连不上、忙、5xx 照旧放回合并器、自己重试。
+   *
+   * 这一笔写在的那个时间点不在了（`TIME_POINT_GONE`，EXP-BATCH8 单 26 · R6：卡还在，作者停着的那一刻被 AI 删了）也走这里，同一套；只是横条和那一块字
+   * 说的是那个时间点（`gone.moment`，`goneWhat`）。
    */
-  const handleGone = (describe: WriteDescription, gone: GoneWrite) => {
-    const held = gone.text.trim() !== "";
-    if (held) handlersRef.current.onGone?.(gone);
-    handlersRef.current.onFailure(goneSentence(describe, held), pending.size > 0);
+  const handleGone = (gone: GoneWrite) => {
+    if (gone.text.trim() !== "") handlersRef.current.onGone?.(gone);
+    handlersRef.current.onFailure(goneSentence(gone), pending.size > 0);
   };
 
   const handleSuccess = (
@@ -825,8 +880,11 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     keepPending?: () => void,
     settled?: () => void,
     answered?: (failure: WriteFailure) => boolean,
-    /** 打字那一笔（keep）回「找不到」时扔掉、把字交出去（`handleGone`）：交回那一笔的字。只有合并器那一路给。 */
-    gone?: () => GoneWrite,
+    /**
+     * 打字那一笔（keep）回「没地方存了」时扔掉、把字交出去（`handleGone`）：交回那一笔的字。`missing` 说不在的是哪一样（`goneOf`：这一项自己 / 这一笔
+     * 写在的那个时间点）。只有合并器那一路给。
+     */
+    gone?: (missing: "item" | "moment") => GoneWrite,
   ) => {
     const at = epoch;
     outstanding += 1;
@@ -858,9 +916,10 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
             rollBack();
             return;
           }
-          // 打字那一笔指着的东西不在书里了（EXP-BATCH7 单 25 · R5）：扔掉，不等重发。
-          if (gone !== undefined && result.failure.kind === "not_found") {
-            handleGone(describe, gone());
+          // 打字那一笔指着的东西不在书里了（EXP-BATCH7 单 25 · R5），或者它写在的那个时间点不在了（EXP-BATCH8 单 26 · R6）：扔掉，不等重发。
+          const missing = goneOf(result.failure);
+          if (gone !== undefined && missing !== null) {
+            handleGone(gone(missing));
             return;
           }
           handleFailure(result.failure, describe, mode, slot, keepPending);
@@ -918,8 +977,16 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         },
         undefined,
         undefined,
-        // 打字那一笔回「找不到」：扔掉，字交出去（`handleGone`）。回滚那一种不给，照旧回滚。
-        item.mode === "keep" ? () => ({ key, label: subjectOf(item.describe), text: typedTextOf(merged) }) : undefined,
+        // 打字那一笔回「没地方存了」：扔掉，字交出去（`handleGone`）。回滚那一种不给，照旧回滚（采纳 / 撤回改描述那一笔回时间点不在了也是回滚）。
+        // 时间点不在了：那一刻叫什么用写那一笔时记下的（`describe.moment`）——接过书的话本地也已经没有它了。
+        item.mode === "keep"
+          ? (missing) => ({
+              key,
+              label: subjectOf(item.describe),
+              text: typedTextOf(merged),
+              ...(missing === "moment" ? { moment: item.describe.moment ?? { name: "", cell: "字" } } : {}),
+            })
+          : undefined,
       );
     }
   };

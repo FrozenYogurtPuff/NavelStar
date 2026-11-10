@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { CopyButton } from "../CopyButton";
-import type { GoneWrite } from "../api/writeQueue";
+import { goneWhat, type GoneWrite } from "../api/writeQueue";
 import type { HeldRemoved } from "../session";
 import { Glyph } from "../ui";
 
@@ -134,17 +134,25 @@ function HeldBeat({ held, onDismiss }: { held: Extract<HeldRemoved, { of: "beat"
  *
  * **挂在外壳上、失败横条下面**（`VariantA` 的 `HeldGoneNoticeSlot`），不跟上面那两种摆在创作页：打这几格的地方在故事计划、世界观，作者正看着那一页。
  * 横条那一句（`goneSentence`）说「字留在下面」，指的就是这一块；横条会被下一笔存成收走，这一块不会。
+ *
+ * 卡还在、这一笔写在的那个时间点不在了（EXP-BATCH8 单 26 · R6，`GoneWrite.moment`）：抬头说哪张卡、哪一刻、那个时间点不在了（`goneWhat`，同横条），
+ * ~~「设定卡「沈砚」已经不在书里了」~~。
  */
 export function HeldGoneNotices({ held, onDismiss }: { held: readonly GoneWrite[]; onDismiss: (key: string) => void }) {
   if (held.length === 0) return null;
   return (
     <div data-held-gone="" className="mx-6 mt-4 shrink-0 space-y-3 rounded-xl border border-[#ead9c0] bg-[#fdf8ef] px-4 py-3">
       {held.map((one) => (
-        <section key={one.key} role="status" aria-label={`没存进去的字：${one.label}`} data-held-gone-item={one.key}>
+        <section
+          key={one.key}
+          role="status"
+          aria-label={`没存进去的字：${one.label}${one.moment === undefined || one.moment.name === "" ? "" : `在「${one.moment.name}」那一刻的${one.moment.cell}`}`}
+          data-held-gone-item={one.key}
+        >
           <div className="flex items-start justify-between gap-4">
             <p className={NOTICE_HEAD}>
               <Glyph name="write" className="text-[#b87819]" />
-              <strong className="font-medium text-[#69543a]">{one.label}已经不在书里了</strong>
+              <strong className="font-medium text-[#69543a]">{goneWhat(one)}</strong>
               <span>你最后打的这几个字没存进去，可以选中复制走：</span>
             </p>
             <div className="flex shrink-0 items-center gap-1">

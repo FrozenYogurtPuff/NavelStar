@@ -49,6 +49,7 @@ from .card_categories import (
 from .cards import (
     CardConstraintError,
     CardKind,
+    CardTimePointGoneError,
     card_existence_impact,
     concept_delete_impact,
     create_concept,
@@ -210,6 +211,7 @@ from .response_models import (
     CardCategoryFieldsImpact,
     CardExistenceImpact,
     CardExistenceInvertedRefusal,
+    CardTextTargetMissing,
     CascadeDeletionResponse,
     ChangeItemView,
     ChangeSetView,
@@ -2979,6 +2981,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             status_code=422, content={"error": "constraint_violated", "detail": str(exc)}
         )
 
+    @app.exception_handler(CardTimePointGoneError)
+    async def card_time_point_gone_handler(_: Any, exc: CardTimePointGoneError) -> JSONResponse:
+        """卡描述要写进的那个时间点书里没有了（EXP-BATCH8 单 26 · R6）：404，error 名跟卡不在的 `not_found` 分开，前端靠它说清是哪一样不在了。"""
+        return JSONResponse(status_code=404, content={"error": "time_point_not_found", "detail": str(exc)})
+
     @app.post("/concepts", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_concept(body: ConceptCreate, package: str | None = None) -> dict[str, int]:
         return create_concept(str(selected_package(package)), body.model_dump())
@@ -3057,8 +3064,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def remove_card_category(category_id: str, package: str | None = None) -> dict[str, int]:
         return delete_category(str(selected_package(package)), category_id)
 
-    @app.put("/cards/{kind}/{card_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
+    @app.put(
+        "/cards/{kind}/{card_id}/text", response_model=None,
+        responses={200: {"model": RevisionResponse}, 404: {"model": CardTextTargetMissing}},
+    )
     def put_card_text(kind: CardKind, card_id: str, body: CardTextBody, package: str | None = None) -> dict[str, int]:
+        """写卡描述：`timePointId` 为空写最初那一份，否则整份换掉那个时间点的那一版。卡不在 404 `not_found`；卡在、那个时间点书里已经没有了
+        404 `time_point_not_found`（先查卡，两样都不在时说卡不在）；时间点是文件夹 422 `constraint_violated`。"""
         return write_card_text(str(selected_package(package)), kind, card_id, time_point_id=body.timePointId, text=body.text)
 
     @app.put("/cards/{kind}/{card_id}/field-values", response_model=None, responses={200: {"model": RevisionResponse}})
