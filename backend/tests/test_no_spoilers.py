@@ -295,8 +295,9 @@ def _versioned(seeded: Path) -> dict[str, Any]:
     assert client.patch(f"/card-categories/{category['id']}", json={"fields": fields}).status_code == 200
     for time_id, text in (("t1", "入司那夜的沈砚。"), ("t3", "青绫抵司时的沈砚。"), ("t5", LATER_VERSION)):
         assert client.put("/cards/concept/k1/text", json={"timePointId": time_id, "text": text}).status_code == 200
-    for time_id, values in ((None, {FACTION_FIELD: "巡夜司"}), ("t1", {REALM_FIELD: "炼气"}), ("t5", {REALM_FIELD: "金丹"})):
-        assert client.put("/cards/concept/k1/field-values", json={"timePointId": time_id, "values": values}).status_code == 200
+    field_writes: list[tuple[str | None, dict[str, str]]] = [(None, {FACTION_FIELD: "巡夜司"}), ("t1", {REALM_FIELD: "炼气"}), ("t5", {REALM_FIELD: "金丹"})]
+    for at_id, values in field_writes:
+        assert client.put("/cards/concept/k1/field-values", json={"timePointId": at_id, "values": values}).status_code == 200
     return load_work(seeded)
 
 
