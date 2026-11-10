@@ -252,3 +252,35 @@ def test_a_bracketed_bare_number_is_listed_as_before() -> None:
     result = split_manuscript(_chapters(range(1, 6), "【{n}】标题{n}"), filename="probe.txt")
     assert _titles(result) == ["probe"]
     assert [row["text"] for row in result["rejected"]] == [f"{n}】标题{n}" for n in range(1, 6)]
+
+
+# —— 五：章末标记（CONTROL 11-10 补，TXTHEAD2）：「第N章完」一类不当标题 ——
+
+
+@pytest.mark.parametrize("marker", [
+    "【第{n}章完】", "第{n}章完", "第{n}章（完）", "第{n}章 完结", "第{n}章【终】", "第{n}章 结束",
+], ids=["full-bracket-wan", "glued-wan", "paren-wan", "space-wanjie", "bracket-zhong", "space-jieshu"])
+def test_a_chapter_end_marker_stays_at_the_end_of_its_chapter(marker: str) -> None:
+    """每章末尾一行「第N章」后面只剩收尾字的（前三种是 CONTROL 跑过的）：~~每章后面多切出一章「完」~~。章数、章名对，那一行原样留在它那一章
+    正文末尾（不吞字），不进没认的行。变异点：不认章末标记。"""
+    text = "".join(f"第{n}章 标题{n}\n{_chapter_body(n)}\n{marker.format(n=n)}\n" for n in range(1, 4))
+    result = split_manuscript(text, filename="probe.txt")
+    assert _titles(result) == ["标题1", "标题2", "标题3"]
+    assert [chapter["text"] for chapter in result["chapters"]] == [f"{_chapter_body(n)}\n{marker.format(n=n)}" for n in range(1, 4)]
+    assert result["rejected"] == []
+
+
+def test_a_single_chapter_end_marker_is_not_listed_either() -> None:
+    """全书只有最后一章末尾一处「第3章完」：同样是章末标记，留在第 3 章末尾，~~列进没认的行（「这种写法全书只出现 1 次」）~~。"""
+    result = split_manuscript(_chapters(range(1, 4)) + "第3章完\n", filename="probe.txt")
+    assert _titles(result) == ["标题1", "标题2", "标题3"]
+    assert result["chapters"][2]["text"] == f"{_chapter_body(3)}\n第3章完"
+    assert result["rejected"] == []
+
+
+def test_a_title_that_only_starts_with_an_end_word_is_still_a_title() -> None:
+    """别误伤：收尾字后面还有字的是章名——「第2章 完美的一天」「第3章 终局」照认。变异点：收尾字后面有字也当章末标记。"""
+    result = split_manuscript("第1章 开端\n正文一。\n第2章 完美的一天\n正文二。\n第3章 终局\n正文三。\n", filename="probe.txt")
+    assert _titles(result) == ["开端", "完美的一天", "终局"]
+    assert [chapter["text"] for chapter in result["chapters"]] == ["正文一。", "正文二。", "正文三。"]
+    assert result["rejected"] == []

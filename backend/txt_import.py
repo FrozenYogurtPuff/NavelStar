@@ -56,6 +56,13 @@ _BRACKET_OPENER = {closer: opener for opener, closer in _WHOLE_LINE_WRAPS.items(
 _EXPLICIT_TOKEN = re.compile(rf"^第\s*{_NUM}\s*[{_UNITS_CHAPTER}{_UNITS_VOLUME}]$")
 # 关键字（楔子、番外……）后面隔没隔开（T1）：隔开了的是标题的写法（`strong`），紧贴着字的是正文里的长句也可能。
 _KEYWORD_SEPARATORS = ":：.．、·-—－_（(【[「『《〈\"'"
+# 章末标记（CONTROL 11-10 补）：「第N章 / 第N卷」后面只剩一个收尾字的行——「【第1章完】」「第1章完」「第1章（完）」「第1章 完结」——~~照常认成标题~~，
+# 每一章后面多切出一章「完」（三百章的书多出三百章）。认成章末标记：不当候选，留在上一章正文末尾，不进没认的行。收尾字前后的括号、空格、装饰、
+# 句末标点都不算字；后面还有别的字的（「第五章 完美的一天」「第3章 终局」）照常是章名。全书只出现一两次也一样：只有一个号加一个收尾字的，
+# 当章名用的几乎没有；按次数算的话一两处又会列进没认的行，要作者一行一行「当正文」。作者手动提为章的照旧认（`overrides` 那一条不经这里）。
+_END_WORDS = frozenset({"完", "完结", "完毕", "终", "终了", "结束"})
+_END_MARK_TRIM = " \t【】〖〗〔〕[]（）()：:·.．、-—－_~～。！!…"
+_END_MARKER = re.compile(rf"^第\s*{_NUM}\s*[{_UNITS_CHAPTER}{_UNITS_VOLUME}](.*)$")
 
 # Preview source is short-lived editing state, not authoritative user data. The cache
 # admits at most 32 MiB of UTF-8 source across 32 entries, with no single source above
@@ -260,9 +267,17 @@ def _strip_title_decorations(value: str) -> str:
         value = value[1:-1].strip(_TITLE_SINGLE_DECOR)
 
 
+def _chapter_end_marker(line: str) -> bool:
+    """这一行是章末标记（「第N章完」一类，见 `_END_WORDS` 上面那段）：「第N章 / 第N卷」后面剥掉括号、空格、装饰，只剩一个收尾字。"""
+    match = _END_MARKER.match(line)
+    return match is not None and match.group(1).strip(_END_MARK_TRIM) in _END_WORDS
+
+
 def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
     line = _normal_line(raw)
     if not line or (set(line) <= set("=-*—_~＝－·．.") and len(line) >= 3):
+        return None
+    if _chapter_end_marker(line):
         return None
     explicit_chapter_or_volume = re.match(
         rf"^第\s*{_NUM}\s*[{_UNITS_CHAPTER}{_UNITS_VOLUME}]", line
