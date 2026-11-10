@@ -37,6 +37,7 @@ import {
   chapterHeading,
   // 本文件里 `chapterLabel` 已经是那行小字的名字，进口时改个名，免得两者对撞。
   chapterLabel as modelChapterLabel,
+  normalizeChapterTitle,
   UNVOLUMED_TITLE,
   nodeById,
   nodeLabel,
@@ -71,12 +72,13 @@ import {
 // 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
 import type { VolumeDissolvePlan } from "../session";
 // 采纳 AI 改字段表 / 节点模板（EXP-BATCH4 P2）：会清掉值先问作者（同设置里删有值的字段那一个框），替 AI 按的那只手回 needs_author。单独几行，理由同上。
-import type { WriteRefusal } from "../session";
+import type { AuthorStructureStep, WriteRefusal } from "../session";
 import type { FieldDef } from "../types";
 import { fetchCardCategoryFieldsImpact, fetchStoryLineFieldsImpact } from "../api/writes";
 import { normalizeTemplate } from "../fieldTemplates";
 import { aiDropWhy, dropsAny } from "../settingsDropImpact";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { beatEdges, lastInGroupWhy, mergeTarget, splitPointAt, type SplitBeat, type SplitPoint } from "../chapterSplit";
 import { fieldDropMessage } from "./WorldSettingRail";
 import { nodeDropMessage } from "../outline/StoryLineSettings";
 import { HISTORY_WORD, STATUS_WORD } from "../statusWords";
@@ -377,12 +379,17 @@ function OutlineJump({
   title,
   onJump,
   onDelete,
+  merge,
 }: {
   scope: "volume" | "chapter";
   title: string;
   /** ↗ 那一下（`session.openOutlineAt`）。~~这一格自己订阅会话~~：章树一章一颗，由那一层递（EXP-BATCH2 单 5 · M4）。 */
   onJump: () => void;
   onDelete?: () => void;
+  /**
+   * 「和下一章合并」（EXP-BATCH10 单 29，只有章那一行给）：`blocked` 是合不了的那一句（卷里最后一章……），灰着、点了在树上头说那一句；`null` 是能合。
+   */
+  merge?: { blocked: string | null; onClick: () => void };
 }) {
   const jump = (
     <button
@@ -452,6 +459,25 @@ function OutlineJump({
       一次作废：横排之后它们在行里竖直居中，纲目把行撑高也不会把两颗拉开。
     */
     <span className="flex shrink-0 items-center gap-0.5">
+      {/*
+        「和下一章合并」（单 29）排在 × 左边，同 × 那一套：平时是淡的，指到这一行才实；键盘走到它身上也实。合不了（卷里最后一章）时灰着
+        （`aria-disabled`，不是 `disabled`——点得动，点了说为什么，悬停也说）。
+      */}
+      {merge !== undefined && (
+        <button
+          type="button"
+          data-merge-next=""
+          aria-label={`把下一章并进「${title}」`}
+          aria-disabled={merge.blocked !== null}
+          title={merge.blocked ?? "和下一章合并：下一章的字接在这一章后面"}
+          onClick={merge.onClick}
+          className={`grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none opacity-0 transition focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100 ${
+            merge.blocked !== null ? "text-[#d6ccc1]" : "text-[#bdb1a5] hover:bg-white hover:text-[#9a5a00]"
+          }`}
+        >
+          <Glyph name="mergeChapter" />
+        </button>
+      )}
       {/* × 排在 ↗ 左边：右边那一颗要和卷那一行的 ↗ 对齐。
 
           平时是淡的，指到这一行才实：删章不该是一行里第二显眼的东西。
@@ -727,6 +753,8 @@ type TreeRowCtx = {
     beginDrag: (id: string, event: ReactPointerEvent<HTMLElement>) => void;
     jump: (id: string) => void;
     remove: (id: string) => void;
+    /** 「和下一章合并」那一颗（单 29）：合得了开确认框，合不了在树上头说为什么。 */
+    merge: (id: string) => void;
     toggleLock: (target: LockTarget) => void;
   };
   layers: readonly LiveLayer[];
@@ -765,6 +793,7 @@ const ChapterRow = memo(function ChapterRow({
   rename,
   beats,
   ghosts,
+  mergeBlocked,
 }: {
   item: Chapter;
   number: string;
@@ -781,6 +810,8 @@ const ChapterRow = memo(function ChapterRow({
   rename: ReactNode;
   beats: ReactNode;
   ghosts: ReactNode;
+  /** 这一章为什么不能和下一章合并（卷里最后一章那一句）；`null` 是能合（单 29）。 */
+  mergeBlocked: string | null;
 }) {
   const ctx = useTreeRowContext();
   const lockTarget = useMemo<LockTarget>(() => ({ kind: "chapter", id: item.id }), [item.id]);
@@ -900,8 +931,14 @@ const ChapterRow = memo(function ChapterRow({
               开，撑开之后那一列一起右移，仍然是齐的。 */}
           {numberCell}
           <span className="flex min-w-0 flex-1 flex-col">
+            {/*
+              章名这一格**贴着字收窄**（`self-start max-w-full`；~~撑满 flex-1 那一格~~）：长名字照旧在那一格的右沿出省略号，短名字的盒子只有字那么宽。
+              为什么（单 29）：指到这一行时右边叠着的那一摞多了「和下一章合并」一颗、宽了 18px；没有字数的章（空章）章名那一格一直铺到右沿，
+              它的正中落进了那一摞里——「点章名」点到的是合章那一颗（e2e 点章名点的就是正中：author-split-merge 点空章「对质」红在这儿，
+              auto-stop、adopt-on-backend-auto 也点「对质」）。点的地方本来就在整行那一颗按钮里，收窄的只是这一格的盒子：切章、行高、截断都不变。
+            */}
             <span
-              className={`truncate text-[14px] ${
+              className={`max-w-full self-start truncate text-[14px] ${
                 current
                   ? "font-semibold text-[#2c3734]"
                   : "text-[#645b53]"
@@ -1002,6 +1039,7 @@ const ChapterRow = memo(function ChapterRow({
              了地方，那条裁决没跟着挪走。 */
           // 画着影子的时候删不掉章（判据只有会话的 `liveLocked` 一个），见 `TreeRowContext.acts.remove`。
           onDelete={() => ctx.acts.remove(item.id)}
+          merge={{ blocked: mergeBlocked, onClick: () => ctx.acts.merge(item.id) }}
         />
         {/* 锁定（作者 10-21）：这一行最右边那一格，同卷那一行。 */}
         <LockButton
@@ -1077,6 +1115,13 @@ function StructureTree({
    * 已有的章在左栏照旧是点一下切过去，改名在正文抬头。
    */
   const [renamingChapterId, setRenamingChapterId] = useState<string | null>(null);
+  /*
+    「和下一章合并」（EXP-BATCH10 单 29）：确认框（`mergeAsk`：哪一章、两章叫什么、留下那一章的名字）、确认了等它落定（`mergeBusy`）、合不了 / 没合成的那一句
+    （`mergeNote`，摆在「作品结构」底下、树的上头，× 收）。
+  */
+  const [mergeAsk, setMergeAsk] = useState<{ id: string; label: string; nextLabel: string; keptName: string } | null>(null);
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const [mergeNote, setMergeNote] = useState<string | null>(null);
   const [chapterDraft, setChapterDraft] = useState("");
   const chapterNameRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
@@ -1419,6 +1464,28 @@ function StructureTree({
       if (treeLocked) return;
       void session.deleteChapter(id, (impact) => confirmDeleteChapter(modelChapterLabel(session.planWork, id), impact));
     },
+    /*
+      「和下一章合并」（EXP-BATCH10 单 29）：画着影子的时候合不了（判据同删章、建章，只有 `session.liveLocked`；说一句，同那一句）。卷里最后一章：在树上头说为什么。
+      合得了：开确认框（`mergeAsk`），确认了走 `session.mergeWithNextChapter`。
+    */
+    merge: (id: string) => {
+      if (treeLocked) {
+        setMergeNote(rowLiveLock.step("合并章"));
+        return;
+      }
+      const target = mergeTarget(session.planWork.chapters, id);
+      if (!target.ok) {
+        setMergeNote(target.why);
+        return;
+      }
+      setMergeNote(null);
+      setMergeAsk({
+        id,
+        label: modelChapterLabel(session.planWork, id),
+        nextLabel: modelChapterLabel(session.planWork, target.next.id),
+        keptName: chapterHeading(session.planWork, id).name,
+      });
+    },
     // 同 `LockToggle` 的那一下：看历史修改时按不下去；照点下去那一刻最新的书算锁着没有。
     toggleLock: (target: LockTarget) => {
       if (rowLockBlocked !== null) return;
@@ -1443,6 +1510,7 @@ function StructureTree({
         beginDrag: (id, event) => rowActsRef.current.beginDrag(id, event),
         jump: (id) => rowActsRef.current.jump(id),
         remove: (id) => rowActsRef.current.remove(id),
+        merge: (id) => rowActsRef.current.merge(id),
         toggleLock: (target) => rowActsRef.current.toggleLock(target),
       },
       layers: liveLayers,
@@ -1529,6 +1597,44 @@ function StructureTree({
           + 新增卷
         </TinyButton>
       </div>
+      {/* 合不了 / 没合成的那一句（单 29）：树的上头，× 收。 */}
+      {mergeNote !== null && (
+        <div role="status" data-merge-note="" className="mx-3 mb-2 flex items-start gap-2 rounded-lg bg-white/70 px-2.5 py-1.5 text-[12px] leading-5 text-[#8a6a3c]">
+          <span className="min-w-0 flex-1">{mergeNote}</span>
+          <button type="button" aria-label="收起这一句" onClick={() => setMergeNote(null)} className="shrink-0 text-[#a99e93] hover:text-[#6f6459]">
+            ×
+          </button>
+        </div>
+      )}
+      {mergeAsk !== null && (
+        <ConfirmDeleteDialog
+          title="和下一章合并"
+          tone="plain"
+          confirmLabel="合并"
+          busy={mergeBusy}
+          message={`把「${mergeAsk.nextLabel}」并进「${mergeAsk.label}」？下一章的正文接在这一章后面，节拍、对应正文跟着过来，章纲接在后面；章名留「${mergeAsk.keptName}」。合完可以撤回一步。`}
+          onCancel={() => {
+            if (!mergeBusy) setMergeAsk(null);
+          }}
+          onConfirm={() => {
+            if (mergeBusy) return;
+            const ask = mergeAsk;
+            setMergeBusy(true);
+            void session.mergeWithNextChapter(ask.id).then((result) => {
+              setMergeBusy(false);
+              setMergeAsk(null);
+              if (!result.ok) {
+                setMergeNote(result.why);
+                return;
+              }
+              // 合完停在留下的那一章（作者可能正看着别的章：落过去看结果）。
+              session.setChapterId(ask.id);
+              session.setParagraph(null);
+              session.setBeatId(null);
+            });
+          }}
+        />
+      )}
       {/* `relative`：拖章那条插入线（`dropLine`）按树的内容定位、跟着内容一起滚。 */}
       {/* 底边 ~~`pb-6`~~ 垫到浮窗按钮上面（`RAIL_SCROLL_END`）：书长了，最后一卷的「＋ 添加章」滚到底时停在按钮上面，不被它盖住。 */}
       <div ref={treeRef} className={`relative min-h-0 flex-1 overflow-y-auto px-2 ${RAIL_SCROLL_END.tree}`}>
@@ -2130,6 +2236,7 @@ function StructureTree({
                   rename={rename}
                   beats={beats}
                   ghosts={ghosts}
+                  mergeBlocked={item.id === bucket.chapters[bucket.chapters.length - 1]?.id ? lastInGroupWhy(bucket.volume === null) : null}
                 />
               );
             })}
@@ -6165,6 +6272,20 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
 }
 
 /** What ＋添加设定 writes into the note box when the card turns at 此刻. */
+/** 正文工具条底下那一行（拆章为什么拆不了、拆 / 合完了那一句和撤回，EXP-BATCH10 单 29）：同工具条那一行的底色和左右边距，字同剪贴板那一句。 */
+const UNDER_TOOLBAR_ROW =
+  "shrink-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#ece4d9] bg-[#fffdf9] px-8 py-1.5 text-[12px] leading-5 text-[#8a6a3c]";
+const UNDER_TOOLBAR_ACTION =
+  "shrink-0 rounded-md px-2 py-0.5 font-medium text-[#9a5a00] hover:bg-[#f3e8d6] disabled:cursor-not-allowed disabled:opacity-50";
+
+/**
+ * 拆章那个起名窗抬头底下那一句（单 29）：从哪儿断开（前后几个字）、前面多少字和哪几拍留在这一章、后面多少字和哪几拍成为新的一章、能撤回。
+ */
+function splitExplanation(label: string, point: Extract<SplitPoint, { ok: true }>): string {
+  const beatsOf = (names: readonly string[]) => (names.length === 0 ? "" : `（节拍${names.map((name) => `「${name}」`).join("")}）`);
+  return `「${label}」从光标处断开（「…${point.before}｜${point.after}…」）：前面 ${point.beforeCount} 字${beatsOf(point.staying)}留在这一章；后面 ${point.afterCount} 字${beatsOf(point.moving)}成为新的一章，排在它后面。拆完可以撤回一步。`;
+}
+
 /** 抬头底下那条状态格子的外观。两支共用，别让它们长得不一样。 */
 const STATUS_ROW =
   "mt-4 flex items-center gap-2 rounded-lg bg-[#faf7f1] px-3 py-2 text-[12px] text-[#9a8c7e]";
@@ -7374,6 +7495,23 @@ export function WriteSurface() {
    */
   const revealLive = useRevealLiveItem();
 
+  /*
+    作者自己拆章（EXP-BATCH10 单 29）：灰着的拆章那一颗被点了说为什么（`splitNote`，工具条下面那一行；光标在节拍里时多两颗「挪到节拍开头 / 结尾」）、起名的那个窗
+    （`splitAsk`：点下去那一刻算好的拆点和那一刻的正文）、窗里点了「拆成两章」等它落定（`splitBusy`）。拆 / 合完了的那一句和撤回（`structureNote`）。
+    hook 摆在 `chapter === null` 那道闸前面（同上一段）。
+  */
+  const liveLock = useLiveLock();
+  const [splitNote, setSplitNote] = useState<{ chapterId: string; why: string; beat: SplitBeat | null } | null>(null);
+  const [splitAsk, setSplitAsk] = useState<{ chapterId: string; label: string; text: string; point: Extract<SplitPoint, { ok: true }> } | null>(null);
+  const [splitBusy, setSplitBusy] = useState(false);
+  const [structureNote, setStructureNote] = useState<string | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  // 光标挪了（作者照那一句挪到节拍边上、点到别处）、换了章：「为什么拆不了」那一句说的已经不是此刻，收掉。
+  const splitNoteKey = `${chapter?.id ?? ""}:${selection?.from ?? ""}:${selection?.to ?? ""}`;
+  useEffect(() => {
+    setSplitNote(null);
+  }, [splitNoteKey]);
+
   /**
    * A package with no chapters has nothing to type into: the column below is
    * built out of one chapter's text, beats and caret, and there is no honest
@@ -7526,6 +7664,83 @@ export function WriteSurface() {
    * 走的是同一条路）。不这么做的话，正文那一层因为文本从外面变了会把焦点整个清掉，
    * 作者粘完一段还得自己再点一下才能接着写。
    */
+  /*
+    作者自己拆章（EXP-BATCH10 单 29）：此刻能不能拆、拆在哪儿（`chapterSplit.ts`）。画着 AI 影子的时候不拆（同删章、建章，判据只有 `session.liveLocked`）；这一章
+    冻着（拆 / 合 / 撤回在路上）不拆。
+  */
+  const splitPoint = splitPointAt(text, selection, chapter.beats);
+  const frozenNote = session.frozenChapters[chapter.id];
+  const splitBlocked = session.liveLocked
+    ? liveLock.step("拆章")
+    : frozenNote !== undefined
+      ? `${frozenNote}好了再拆。`
+      : splitPoint.ok
+        ? null
+        : splitPoint.why;
+  const onSplitClick = () => {
+    setStructureNote(null);
+    if (splitBlocked !== null || !splitPoint.ok) {
+      setSplitNote({ chapterId: chapter.id, why: splitBlocked ?? "", beat: !splitPoint.ok && !session.liveLocked && frozenNote === undefined ? splitPoint.beat : null });
+      return;
+    }
+    setSplitNote(null);
+    setSplitAsk({ chapterId: chapter.id, label: modelChapterLabel(session.planWork, chapter.id), text, point: splitPoint });
+  };
+  const confirmSplit = async (value: string) => {
+    const ask = splitAsk;
+    if (ask === null || splitBusy) return;
+    setSplitBusy(true);
+    const result = await session.splitChapterHere(ask.chapterId, ask.point.offset, normalizeChapterTitle(value), ask.text);
+    setSplitBusy(false);
+    setSplitAsk(null);
+    if (!result.ok) {
+      setSplitNote({ chapterId: ask.chapterId, why: result.why, beat: null });
+      return;
+    }
+    // 拆完跟去新的那一章、光标落在它开头（作者看着的光标后面那一段就是它；章树上它排在原来那一章底下）。
+    const fresh = result.change.after.chapters.find((row) => row.id !== ask.chapterId);
+    if (fresh !== undefined) {
+      session.setChapterId(fresh.id);
+      session.setParagraph(null);
+      session.setBeatId(null);
+      showMatch({ start: 0, end: 0 });
+    }
+  };
+  /** 撤回那一行上那一句：刚才那一下做了什么。 */
+  const stepSentence = (step: AuthorStructureStep): string => {
+    if (step.kind === "chapterSplit") {
+      const [kept, fresh] = step.change.after.chapters;
+      return `已从光标处把「${kept?.title ?? ""}」拆成两章，后面那一段成为「${fresh?.title ?? ""}」。`;
+    }
+    const [kept, gone] = step.change.before.chapters;
+    return `已把「${gone?.title ?? ""}」并进「${kept?.title ?? ""}」。`;
+  };
+  const undoStep = async () => {
+    const step = session.authorStructureStep;
+    if (step === null || undoBusy) return;
+    setUndoBusy(true);
+    const result = await session.undoAuthorStructure();
+    setUndoBusy(false);
+    if (!result.ok) {
+      setStructureNote(result.why);
+      return;
+    }
+    const split = result.step.kind === "chapterSplit";
+    if (result.outcome === "restored") {
+      const [first, second] = split ? result.step.change.after.chapters : result.step.change.before.chapters;
+      setStructureNote(
+        split
+          ? `撤回了：「${first?.title ?? ""}」和「${second?.title ?? ""}」合回原来那一章。`
+          : `撤回了：「${second?.title ?? ""}」从「${first?.title ?? ""}」里拆回来，回到原来的位置。`,
+      );
+      return;
+    }
+    // 书在那之后被动过（409 `already_modified`，后端一笔没写）：照实说，不硬撤（单子第 3 条）。
+    setStructureNote(
+      `${split ? "拆完" : "合完"}之后这几章又改过（正文、节拍、章纲或章名），没法原样撤回；书照现在的样子留着。`,
+    );
+  };
+
   const pasteAtCaret = (raw: string) => {
     if (selection === null) return;
     // 剪贴板里的 `\r\n`、`\r` 换成 `\n`（`plainText`）：这一路不经浏览器插字，`\r` 不换就原样存进书里（单子 order-fe-editor-b2 第四条）。
@@ -7968,8 +8183,92 @@ export function WriteSurface() {
                 // 反应」那一件）：框照开、能翻能看，还原、只拿回这一章在框里按不下去（`HistoryPanel` 的 `liveLocked`）。
                 session.setVersionsOpen(true);
               }}
+              split={{ blocked: splitBlocked, onClick: onSplitClick }}
             />
           </div>
+        )}
+        {/*
+          拆章那一颗灰着被点了（单 29）：为什么拆不了，一句话；光标停在一个节拍中间时多两颗「挪到节拍开头 / 结尾」（挪过去也拆不了的那一头不给，
+          `chapterSplit.ts` 的 `beatEdges`）。光标一挪、换一章就收（`splitNoteKey`）。
+        */}
+        {splitNote !== null && splitNote.chapterId === chapter.id && (
+          <div role="status" data-split-note="" className={UNDER_TOOLBAR_ROW}>
+            {/* 那句话占剩下的地方、自己折行（`flex-1 min-w-[12em]`；~~`min-w-0` 按字长~~：话 + 两颗「挪到」一行放不下时，被挤到第二行的是最右那颗 ×）。 */}
+            <span className="min-w-[12em] flex-1">{splitNote.why}</span>
+            {splitNote.beat !== null &&
+              (() => {
+                const edges = beatEdges(text, splitNote.beat, chapter.beats);
+                return (
+                  <>
+                    {edges.start !== null && (
+                      <button type="button" className={UNDER_TOOLBAR_ACTION} onClick={() => showMatch({ start: edges.start as number, end: edges.start as number })}>
+                        挪到「{splitNote.beat.title}」开头
+                      </button>
+                    )}
+                    {edges.end !== null && (
+                      <button type="button" className={UNDER_TOOLBAR_ACTION} onClick={() => showMatch({ start: edges.end as number, end: edges.end as number })}>
+                        挪到「{splitNote.beat.title}」结尾
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+            <button type="button" aria-label="收起这一句" onClick={() => setSplitNote(null)} className="ml-auto shrink-0 text-[#a99e93] hover:text-[#6f6459]">
+              ×
+            </button>
+          </div>
+        )}
+        {/*
+          作者自己拆 / 合的最后那一下（`session.authorStructureStep`，单 29）：一句做了什么 +「撤回拆章 / 撤回合并」（一步）+「知道了」。撤回之后那一句
+          （撤回了 / 书又改过撤不回了 / 为什么没撤成）也在这一行（`structureNote`）。拆在正文这里、合在章树上，撤回都在这一行：作者拆完、合完正看着的
+          就是正文这一栏。
+        */}
+        {(session.authorStructureStep !== null || structureNote !== null) && (
+          <div role="status" data-structure-undo="" className={UNDER_TOOLBAR_ROW}>
+            {/* 同上面拆不了那一行：话占剩下的地方、自己折行，「知道了」不被挤到第二行。 */}
+            {structureNote !== null && <span className="min-w-[12em] flex-1">{structureNote}</span>}
+            {session.authorStructureStep !== null && structureNote === null && (
+              <span className="min-w-[12em] flex-1">{stepSentence(session.authorStructureStep)}</span>
+            )}
+            {session.authorStructureStep !== null && (
+              <button
+                type="button"
+                disabled={undoBusy}
+                className={UNDER_TOOLBAR_ACTION}
+                onClick={() => void undoStep()}
+              >
+                {session.authorStructureStep.kind === "chapterSplit" ? "撤回拆章" : "撤回合并"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="ml-auto shrink-0 rounded-md px-2 py-0.5 text-[12px] text-[#8a6d45] hover:bg-[#f3e8d6]"
+              onClick={() => {
+                session.dismissAuthorStructureStep();
+                setStructureNote(null);
+              }}
+            >
+              知道了
+            </button>
+          </div>
+        )}
+        {splitAsk !== null && (
+          <NameDialog
+            title="从光标处拆成两章"
+            explanation={splitExplanation(splitAsk.label, splitAsk.point)}
+            fieldLabel="新章名"
+            placeholder="新的一章叫什么"
+            confirmLabel="拆成两章"
+            showProblem
+            busy={splitBusy}
+            problem={(value) =>
+              value.trim() === "" ? "写一个章名。" : normalizeChapterTitle(value) === "" ? "只写了章号：章号是自动排的，写一个名字。" : null
+            }
+            onCancel={() => {
+              if (!splitBusy) setSplitAsk(null);
+            }}
+            onConfirm={(value) => void confirmSplit(value)}
+          />
         )}
         {finding && !previewing && !viewingHistory && !typingLocked && (
           // 抬头底下、正文上头，占一条自己的横格——**不浮在正文上**。预览的时候不

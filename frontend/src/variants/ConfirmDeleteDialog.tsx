@@ -17,6 +17,8 @@ export function ConfirmDeleteDialog({
   onCancel,
   onConfirm,
   confirmLabel = "删除",
+  tone = "danger",
+  busy = false,
 }: {
   /** 读屏名（「删除文件夹」「删除笔记」）。 */
   title: string;
@@ -25,6 +27,12 @@ export function ConfirmDeleteDialog({
   onConfirm: () => void;
   /** 右下角那颗动手的按钮上的字；删有值的字段那一问用「删掉」（C2 spec 的说法），缺省「删除」。 */
   confirmLabel?: string;
+  /**
+   * 那颗动手的按钮什么颜色：缺省红的（要毁东西）；`"plain"` 是深色、同 `NameDialog` 的确认——不毁东西、能撤回的那几问（和下一章合并，EXP-BATCH10 单 29）。
+   */
+  tone?: "danger" | "plain";
+  /** 确认之后正在做（等它落定）：那颗按不下去，免得连按两下。 */
+  busy?: boolean;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -87,8 +95,13 @@ export function ConfirmDeleteDialog({
           </button>
           <button
             type="button"
+            disabled={busy}
             onClick={onConfirm}
-            className="rounded-lg bg-[#9b4f45] px-4 py-2 text-[13px] text-white transition hover:bg-[#86433a]"
+            className={
+              tone === "plain"
+                ? "rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+                : "rounded-lg bg-[#9b4f45] px-4 py-2 text-[13px] text-white transition hover:bg-[#86433a] disabled:cursor-not-allowed disabled:opacity-60"
+            }
           >
             {confirmLabel}
           </button>

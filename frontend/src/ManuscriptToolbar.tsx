@@ -118,6 +118,7 @@ export function ManuscriptToolbar({
   onPaste,
   onOpenVersions,
   chapterText,
+  split,
 }: {
   canUndo: boolean;
   canRedo: boolean;
@@ -138,6 +139,12 @@ export function ManuscriptToolbar({
   onOpenVersions: () => void;
   /** 这一章此刻在编辑器里的全文（含没存下去的字）：没选的时候复制它，点的那一刻取。 */
   chapterText: () => string;
+  /**
+   * 「从光标处拆成两章」（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」）。不给就不画。`blocked` 是此刻拆不了的那一句（光标在节拍中间、在章首章尾、
+   * 没有光标……，`chapterSplit.ts` 的 `splitPointAt`）：按钮灰着（`aria-disabled`，不是 `disabled`——灰着也点得动，点了在这一条下面说为什么，悬停也说）；
+   * `null` 是能拆，点了开起名的那个窗。
+   */
+  split?: { blocked: string | null; onClick: () => void };
 }) {
   /**
    * 粘贴失败时的那句话（~~剪贴板那两颗~~：复制失败 10-29 起换成按钮上的 ✕）。**在这一条上原地说**，不是浮层也不是控制台：作者
@@ -245,6 +252,23 @@ export function ManuscriptToolbar({
         >
           <PasteIcon />
         </button>
+        {split !== undefined && (
+          <>
+            <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+            {/* 拆章（单 29）：对这一章做一件事，同这一条上别的几颗；摆在剪贴板那一段后面、历史版本前面。 */}
+            <button
+              type="button"
+              data-split-chapter=""
+              aria-disabled={split.blocked !== null}
+              onClick={split.onClick}
+              className={`${action} ${split.blocked !== null ? "opacity-35 hover:bg-transparent hover:ring-transparent" : ""}`}
+              aria-label="从光标处拆成两章"
+              title={split.blocked ?? "从光标处拆成两章：光标后面那一段成为新的一章"}
+            >
+              <Glyph name="splitChapter" />
+            </button>
+          </>
+        )}
         <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
         {/*
           ~~「AI 辅助 ✦」：把光标放进底栏那个输入框。~~ **2026-09-19 作者删掉了**（「工具栏上

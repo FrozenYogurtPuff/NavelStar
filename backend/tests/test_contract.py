@@ -410,6 +410,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/change-items/{item_id}/reject-versions"): ("RejectVersionsResponse", {"count", "items"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),
         ("post", "/change-items/{item_id}/restore-structure"): ("RestoreStructureResponse", {"revision", "restored"}),
+        # 作者自己拆章 / 合章之后撤回一步（EXP-BATCH10 单 29）：回包同上面那一条。
+        ("post", "/chapters/structure-undo"): ("RestoreStructureResponse", {"revision", "restored"}),
         # 采纳 / 撤回搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 3.1、第七节）：卡上「应用」那一路。
         ("post", "/change-items/adopt"): ("AdoptResponse", {"results", "stoppedAt", "revision", "historyVersionId"}),
         ("post", "/change-items/{item_id}/undo"): (

@@ -254,14 +254,15 @@ test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）�
   const toolbar = page.getByRole("toolbar", { name: "正文编辑" });
   const copy = toolbar.locator("[data-copy-button]");
   const paste = toolbar.getByRole("button", { name: "粘贴", exact: true });
-  // 名字「复制」开头的只一颗，是各处那一颗；先后：…「字」、复制、粘贴，历史版本最后。
+  // 名字「复制」开头的只一颗，是各处那一颗；先后：…「字」、复制、粘贴，历史版本最后。「从光标处拆成两章」（作者自己拆章，EXP-BATCH10 单 29）排在粘贴和历史版本之间
+  // （`ManuscriptToolbar.tsx` 那一颗，vitest `ManuscriptToolbar.test.tsx` 逐颗核的那一条同一个先后）。
   const names = await toolbar.getByRole("button").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label") ?? ""));
   expect(names.filter((name) => name.startsWith("复制"))).toEqual(["复制本章全文"]);
   await expect(copy).toHaveCount(1);
   await expect(copy).toHaveAccessibleName("复制本章全文");
   await expect(copy).toBeEnabled();
   const at = names.indexOf("排版设置");
-  expect(names.slice(at)).toEqual(["排版设置", "复制本章全文", "粘贴", "查看历史版本"]);
+  expect(names.slice(at)).toEqual(["排版设置", "复制本章全文", "粘贴", "从光标处拆成两章", "查看历史版本"]);
   // 两颗一样大、同一排（竖直中心差不过 1px），都在「字」右边；同一排别的按钮也是这么大（36px）。
   const [copyBox, pasteBox, typeBox, undoBox] = await Promise.all(
     [copy, paste, toolbar.getByRole("button", { name: "排版设置" }), toolbar.getByRole("button", { name: "撤销" })].map(async (one) => (await one.boundingBox())!),

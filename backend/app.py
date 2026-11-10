@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -217,6 +217,7 @@ from .response_models import (
     ChangeSetView,
     ChapterCascadeDeletionResponse,
     ChapterDeleteImpact,
+    ChapterStructure,
     ChapterStructureChange,
     CollabDeleteResponse,
     ConceptDeleteImpact,
@@ -255,6 +256,7 @@ from .response_models import (
     SkillSummary,
     StoryLineDeleteImpact,
     StoryLineFieldsImpact,
+    StructureAlreadyModified,
     TextRefDeletionResponse,
     TimeNodeLocationImpact,
     TombstoneView,
@@ -350,6 +352,15 @@ class ChapterSplitBody(StrictRequest):
 class ChapterMergeBody(StrictRequest):
     chapterIds: list[str]
     keepChapterId: str
+
+
+class ChapterStructureUndoBody(StrictRequest):
+    """`POST /chapters/structure-undo`（EXP-BATCH10 单 29）：撤回作者自己拆 / 合的那一下。`before` / `after` 原样带拆 / 合那一下回包
+    （`ChapterStructureChange`）里的两格。"""
+
+    kind: Literal["chapterSplit", "chapterMerge"]
+    before: ChapterStructure
+    after: ChapterStructure
 
 
 class BeatSplitBody(StrictRequest):
@@ -2979,16 +2990,21 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return JSONResponse(status_code=409, content={"error": "already_modified", "detail": plain_reasons(exc.reasons)})
         return {"revision": revision}
 
+    def restored_structure(selected: str, application: Mapping[str, Any]) -> dict[str, Any] | JSONResponse:
+        """撤回一下拆 / 合、翻成回包：下面两条路由（AI 采纳的撤回、作者自己拆合的撤回）共用这一份（EXP-BATCH10 单 29，~~派发和这两种错各写一份~~）。
+        书在那之后被动过 409 `already_modified`（`detail` 是原因那几句）；写完读回来对不上 500。"""
+        from .manuscript_structure import StructureModified, restore_structure
+
+        try:
+            return restore_structure(selected, application)
+        except RuntimeError as exc:
+            return JSONResponse(status_code=500, content={"error": "internal_server_error", "detail": str(exc)})
+        except StructureModified as exc:
+            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
+
     @app.post("/change-items/{item_id}/restore-structure", response_model=None, responses={200: {"model": RestoreStructureResponse}})
     def post_restore_structure(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from .change_set import get_item
-        from .manuscript_structure import (
-            StructureModified,
-            restore_beat_merge,
-            restore_beat_split,
-            restore_chapter_merge,
-            restore_chapter_split,
-        )
 
         selected = str(selected_package(package))
         item = get_item(selected, item_id)
@@ -3004,18 +3020,26 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         kind = application.get("kind")
         if kind not in {"chapterSplit", "beatSplit", "chapterMerge", "beatMerge"}:
             return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "unsupported_kind"})
-        try:
-            if kind == "beatSplit":
-                return restore_beat_split(selected, application)
-            if kind == "beatMerge":
-                return restore_beat_merge(selected, application)
-            if kind == "chapterMerge":
-                return restore_chapter_merge(selected, application)
-            return restore_chapter_split(selected, application)
-        except RuntimeError as exc:
-            return JSONResponse(status_code=500, content={"error": "internal_server_error", "detail": str(exc)})
-        except StructureModified as exc:
-            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
+        return restored_structure(selected, application)
+
+    # 作者自己拆章 / 合章之后撤回一步（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」）：~~只有上面那一条能撤，要一条 AI 采纳记录~~——作者自己拆合
+    # 没有采纳记录。前端把拆 / 合那一下的回包（`ChapterStructureChange`）里的 `before` / `after` 原样带回来，后端先核两份是同一下拆合的前后
+    # （`chapter_change_application`），再走上面那一份还原。路径不以 `/restore-structure` 结尾：照普通写入打「当天第一次改动前」那个点（`history_write_guard`）。
+    @app.post(
+        "/chapters/structure-undo", response_model=None,
+        responses={200: {"model": RestoreStructureResponse}, 409: {"model": StructureAlreadyModified}},
+    )
+    def post_chapter_structure_undo(body: ChapterStructureUndoBody, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        """撤回作者自己拆的一章 / 合的几章：`kind` 是 `chapterSplit`（拆）或 `chapterMerge`（合），`before` / `after` 原样带那一下回包里的两格。
+        回包同 AI 采纳的撤回（`RestoreStructureResponse`：新的 revision、还原后的那一份结构，等于 `before`）。书在那之后被动过（那几章、它们的节拍、
+        对应正文、同卷的先后，哪一样不再是 `after`）→ 409 `already_modified`，一笔不写。`before` / `after` 不是同一下拆合的前后 → 422
+        `constraint_violated`（`detail` 是 `not_this_change`），一笔不写。"""
+        from .manuscript_structure import chapter_change_application
+
+        application = chapter_change_application(
+            body.kind, body.before.model_dump(by_alias=True), body.after.model_dump(by_alias=True),
+        )
+        return restored_structure(str(selected_package(package)), application)
 
     # 采纳 / 撤回搬到后端（作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」，设计 `docs/ai-decide/design-adopt-on-backend.md` 3.1、
     # 第七节）：卡上「应用」那一路。`decide_proposals`、全自动替身在进程里直接调同一个 `adopt.adopt_items`，不走这两条路由。

@@ -90,6 +90,24 @@ const drawnGlyphs: Record<string, ReactNode> = {
     </svg>
   ),
   /*
+   * 作者自己拆章 / 合章（EXP-BATCH10 单 29）。字符里没有现成的：拆章画一页纸从中间一道虚线断成上下两截（正文工具条那一颗，「从光标处拆成两章」）；
+   * 合章画上下两截之间一个朝里的小三角（章树那一行，「和下一章合并」）。描边、`currentColor`、`1em` 见方，粗细同撤销 / 重做（1.4）。
+   */
+  splitChapter: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="split-chapter" className="h-[1em] w-[1em]">
+      <path d="M3.5 6.2V2.8h9v3.4" />
+      <path d="M3.5 9.8v3.4h9V9.8" />
+      <path d="M1.6 8h1.6M5.6 8h1.6M8.8 8h1.6M12.8 8h1.6" />
+    </svg>
+  ),
+  mergeChapter: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="merge-chapter" className="h-[1em] w-[1em]">
+      <path d="M3.5 5.2V2.4h9v2.8" />
+      <path d="M3.5 10.8v2.8h9v-2.8" />
+      <path d="M6 6.6 8 8.4l2-1.8" />
+    </svg>
+  ),
+  /*
    * 撤销 / 重做（作者 10-07：「所有undo和redo的tool icon换个比例正常一点的，现在的太丑了」）。~~字符 `↶` `↷`~~：字体里又扁又偏、
    * 坐得比旁边的图标低，大小也随字体变。画的是常见那一对弯箭头：箭头头朝外、一道横线接一个半圆弯回来——撤销头朝左、重做头朝右，
    * **左右镜像**（同一条路径，重做那一颗翻过来画，两颗永远一样大）。描边、`currentColor`、`1em` 见方、上下左右居中，粗细、圆头圆角

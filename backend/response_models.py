@@ -80,6 +80,14 @@ class RestoreStructureResponse(ResponseModel):
     restored: ChapterStructure | BeatStructure
 
 
+class StructureAlreadyModified(ResponseModel):
+    """撤回拆 / 合时书在那之后被动过（`POST /chapters/structure-undo` 的 409，EXP-BATCH10 单 29）：一笔不写。`detail` 是原因那几句
+    （「chapter structure changed」「chapter missing: …」之类，给日志看，前端不读）。"""
+
+    error: Literal["already_modified"]
+    detail: list[str]
+
+
 class BeatStructureChange(ResponseModel):
     revision: int
     before: BeatStructure
