@@ -156,14 +156,14 @@ def test_whole_threads_are_deleted_restored_archived_and_unarchived_by_talking(s
     assert _say(seeded, "other", "别的对话", "run-2")[0] == 200
     listed = lambda: {one["threadId"] for one in client.get("/agent/threads").json()}
     managed = lambda status: {one["threadId"] for one in client.get("/agent/manage/threads", params={"status": status}).json()}
-    # 先做一笔普通写入（当天那一份快照有了），再删掉那一份：下面这几下要是打了「当天第一次改动前」那个点，就量得出来（同 test_open_thread）。
+    assert client.delete(f"/agent/threads/{T}").json() == {"deletedRounds": 1, "deletedItems": 0}
+    # 删除（`DELETE /agent/threads/...`）照旧经过 `history_write_guard`（这一单之前就是），量的是下面管理那几下：先做一笔普通写入（当天那一份
+    # 快照有了），再删掉那一份——它们要是打了「当天第一次改动前」那个点，就量得出来（同 test_open_thread）。
     assert client.patch("/work", json={"title": "巡夜录"}).status_code == 200
     with sqlite3.connect(seeded / "history" / "index.sqlite3") as conn:
         conn.execute("DELETE FROM version WHERE source='session'")
         conn.commit()
     revision = client.get("/work").json()["revision"]
-
-    assert client.delete(f"/agent/threads/{T}").json() == {"deletedRounds": 1, "deletedItems": 0}
     assert T not in listed() and T in managed("deleted") and client.get(f"/agent/threads/{T}").status_code == 404
     assert client.get(f"/agent/manage/threads/{T}").json()["rounds"][0]["deleted"] is True
     assert client.post(f"/agent/manage/threads/{T}/archive").json() == {"error": "wrong_status", "detail": "只有显示中的对话能归档"}
