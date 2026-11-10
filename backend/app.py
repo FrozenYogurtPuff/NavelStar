@@ -2267,7 +2267,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return read_open_thread(str(selected_package(package)))
 
     @app.put("/agent/open-thread", response_model=None, responses={200: {"model": OpenThreadState}})
-    def put_open_thread(body: OpenThreadBody, package: str | None = None) -> dict[str, Any]:
+    def put_open_thread(body: OpenThreadBody, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """记下开着哪条对话：thread 要带 `threadId`（第一轮还没跑完、库里还没有这一条的也收，读的时候才看在不在），list / new 不带——不合 422。
         几个标签页各写各的，后写的算。交回存下的那一份。"""
         from .collab import set_open_thread
