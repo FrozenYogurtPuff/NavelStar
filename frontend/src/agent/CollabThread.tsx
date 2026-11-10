@@ -3073,8 +3073,11 @@ function Composer({
       {/*
         停在对话目录上：在这里发，会开一条新对话（单 32，作者 11-10「停在目录上时，下面输入框写清」）。~~刷新后停在目录、在下面输入框发 = 悄悄另开
         一条，框上一个字都没有~~（exp 复现）。摆在框正上方、胶囊里面：作者打字前一眼看得到，和框是同一件事。
+
+        **停用着不说**（上面那张「对话暂时停用」挂着时）：发不出去，「在这里发」不成立；而且告示 + 这一行一起把胶囊撑高，压过正文底下量好的那段空
+        （`PlainTextManuscript` 的 `pb-52`，208px），章末那一行被盖住、点不着（TSTAY gate-1 三条 e2e 红在这里：没配模型的世界里点章末那一行，焦点落不进正文）。
       */}
-      {newThreadHint && (
+      {newThreadHint && disabledReason === null && (
         <p data-new-thread-hint="" className="mb-1.5 flex items-center gap-1.5 text-[12px] leading-5 text-[#8a7f75]">
           <Glyph name="plus" className="shrink-0 text-[#a0958a]" />
           <span>{NEW_THREAD_HINT}</span>

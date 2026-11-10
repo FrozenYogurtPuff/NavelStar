@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 import { startEchoWorld, type World } from "./lib/world";
+import { backToDirectory } from "./lib/openThread";
 
 /**
  * 空书也能协作（作者 2026-10-01：「刚创建的书为什么不显示协作框，要求允许显示协作框进行协作哈，包括没有章节的时候，右侧也应该
@@ -131,8 +132,10 @@ test("空书：右栏在、发一句有回答、建第一章后同一条接着�
     [Q3, { kind: "chapter", id: chapters.chapters[0].id }],
   ]);
 
-  // 重开：从目录点回这一条（那一行的小字是「整本书」），三轮从库里读回来，抬头同一个规矩。
+  // 重开：从目录点回这一条（那一行的小字是「整本书」），三轮从库里读回来，抬头同一个规矩。单 32 起重开回到原来开着的这一条里：等开页那一下落定、
+  // 先点「历史」回目录，再看那一行（`lib/openThread.ts`）。
   await page.reload();
+  await backToDirectory(page, sidebar(page));
   const row = sidebar(page).getByRole("button", { name: new RegExp(Q1) });
   await expect(row).toBeVisible();
   await expect(row.getByText("整本书", { exact: true })).toBeVisible();
