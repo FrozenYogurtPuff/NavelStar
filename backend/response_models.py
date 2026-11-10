@@ -668,10 +668,15 @@ class ModelSettingsResponse(ResponseModel):
     writer_model_status: ModelStatus
 
 
-class CollaborationSettingsResponse(ResponseModel):
-    collab_new_thread_timeout_minutes: int
-    collab_new_thread_on_cross_chapter_timeout: bool
-    # ~~live_mode_enabled: bool~~ —— 2026-10-15 起 live mode 永远开着，不回这一项。
+# ~~class CollaborationSettingsResponse~~（`GET /settings/collaboration`）：作者 11-10 取消「跨章 + 超时另开」（EXP-BATCH13 单 32），整条路由拿掉了。
+
+
+class OpenThreadState(ResponseModel):
+    """这本书上次开着哪条对话（`GET` / `PUT /agent/open-thread`，单 32）：`kind` 是 thread（`threadId` 那一条）/ list（停在对话目录）/
+    new（一条还没说过话的新对话）；`threadId` 只有 thread 那一种有，别的是 `null`。"""
+
+    kind: Literal["thread", "list", "new"]
+    thread_id: str | None
 
 
 class SkippedVolume(ResponseModel):

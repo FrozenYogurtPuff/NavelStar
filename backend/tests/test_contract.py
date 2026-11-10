@@ -357,6 +357,9 @@ def test_write_responses_describe_contract_shapes(
         # 三个模式（作者 10-26，单子 order-be-ai-modes）：这本书是哪一档、上一次选的「允许修改」子选项、换档的时间。
         ("get", "/ai-mode"): ("AiModeState", {"mode", "editMode", "updatedAt"}),
         ("put", "/ai-mode"): ("AiModeState", {"mode", "editMode", "updatedAt"}),
+        # 这本书上次开着哪条对话（EXP-BATCH13 单 32）：同 `/ai-mode`，整本书一个。
+        ("get", "/agent/open-thread"): ("OpenThreadState", {"kind", "threadId"}),
+        ("put", "/agent/open-thread"): ("OpenThreadState", {"kind", "threadId"}),
         ("post", "/materials"): ("RevisionResponse", {"revision"}),
             ("post", "/writing-rules"): ("RevisionResponse", {"revision"}),
             ("patch", "/writing-rules/{rule_id}"): ("RevisionResponse", {"revision"}),
@@ -443,12 +446,7 @@ def test_write_responses_describe_contract_shapes(
                                                                "organizerModel", "organizerReasoningEffort", "organizerModelStatus",
                                                                # 正文模型（作者 10-26，单子 order-be-writer-model）。
                                                                "writerModel", "writerReasoningEffort", "writerModelStatus"}),
-        ("get", "/settings/collaboration"): (
-            "CollaborationSettingsResponse",
-            # ~~"liveModeEnabled"~~：2026-10-15 起 live mode 永远开着，不回了。
-            {"collabNewThreadTimeoutMinutes", "collabNewThreadOnCrossChapterTimeout"},
-        ),
-        ("put", "/settings/collaboration"): ("SettingsSavedResponse", {"saved"}),
+        # ~~("get" / "put", "/settings/collaboration")~~：作者 11-10 取消「跨章 + 超时另开」（EXP-BATCH13 单 32），整条路由拿掉了。
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/profiles/{profile_id}/enabled"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
@@ -479,8 +477,8 @@ def test_write_responses_describe_contract_shapes(
     client = TestClient(create_app(seeded))
     settings_model_keys = set(client.get("/settings/model").json())
     assert settings_model_keys == expected[("get", "/settings/model")][1]
-    collaboration_settings_keys = set(client.get("/settings/collaboration").json())
-    assert collaboration_settings_keys == expected[("get", "/settings/collaboration")][1]
+    # ~~collaboration_settings_keys = set(client.get("/settings/collaboration").json())~~：那条路由拿掉了（单 32）。
+    assert set(client.get("/agent/open-thread").json()) == expected[("get", "/agent/open-thread")][1]
 
     app_routes = {
         (method.lower(), route.path)

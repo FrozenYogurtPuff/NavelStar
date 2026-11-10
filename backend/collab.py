@@ -263,6 +263,14 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           decisions_json TEXT NOT NULL, dropped_json TEXT NOT NULL, next_json TEXT, error_json TEXT,
           created_at TEXT NOT NULL
         );
+        -- 这本书上次开着哪条对话（作者 11-10「刷新后，停在原来开着的那一条」；单子 order-be-thread-stay，EXP-BATCH13 单 32）：整本书一个，同 `ai_mode`
+        -- 至多一行（id = 1）。`kind` 是 thread（`thread_id` 那一条）/ list（停在对话目录）/ new（一条还没说过话的新对话）。没有这一行 = 停在目录。
+        -- 同 ai_mode：只加表、不升版本号。
+        CREATE TABLE IF NOT EXISTS open_thread (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          kind TEXT NOT NULL, thread_id TEXT,
+          updated_at TEXT NOT NULL
+        );
         """
     )
     conn.commit()
@@ -912,6 +920,57 @@ def read_global_lock(package: str | Path) -> bool:
     """这本书现在是不是只读锁定（`read_ai_mode` 的 `mode`）。~~`global_lock` 那一行~~：10-27 起三个模式替掉它（单子 order-be-ai-modes），
     这一格照旧跟着写、给旧版本程序看，读以 `ai_mode` 为准（旧版本后来又开关过的照它，见 `_mode_view`）。**读不建库**。"""
     return read_ai_mode(package)["mode"] == "readonly"
+
+
+# 这本书上次开着哪条对话（`open_thread`，单子 order-be-thread-stay，EXP-BATCH13 单 32）：thread（那一条）/ list（停在对话目录）/ new（一条还没说过话
+# 的新对话）。整本书一个、存在协作库：同 `ai_mode`，**不动书的 revision、不打「当天第一次改动前」那一份快照**（`app.history_write_guard` 跳过这条路由）、
+# 不进历史。几个标签页各写各的，后写的算。
+OPEN_THREAD_KINDS = ("thread", "list", "new")
+OPEN_THREAD_LIST: dict[str, Any] = {"kind": "list", "threadId": None}
+
+
+def _thread_still_there(conn: sqlite3.Connection, package: str | Path, thread_id: str) -> bool:
+    """这条对话还在：对话目录里列得出来（`thread` 那一行在——删掉最后一轮时那一行跟着删），或者它的第一轮还在跑（跑完才写 `thread` 那一行，
+    这时候刷新不该被甩回目录）。"""
+    return (conn.execute("SELECT 1 FROM thread WHERE id=?", (thread_id,)).fetchone() is not None
+            or bool(running_rounds(package, thread_id)))
+
+
+def read_open_thread(package: str | Path) -> dict[str, Any]:
+    """这本书上次开着哪条对话（`GET /agent/open-thread`）：`{kind, threadId}`，`threadId` 只有 thread 那一种有。
+    记着的那一条已经不在了（另一个标签页删了、删掉了最后一轮）→ 停在目录（`OPEN_THREAD_LIST`），不报错；这里只回、不改存着的那一行。
+    还没记过、这本书还没有协作库 → 停在目录。**读不建库**（同 `read_ai_mode`）。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return dict(OPEN_THREAD_LIST)
+    with closed_after(_connect(package)) as conn:
+        row = conn.execute("SELECT kind, thread_id FROM open_thread WHERE id = 1").fetchone()
+        if row is None or row["kind"] not in OPEN_THREAD_KINDS:
+            return dict(OPEN_THREAD_LIST)
+        if row["kind"] != "thread":
+            return {"kind": str(row["kind"]), "threadId": None}
+        thread_id = row["thread_id"]
+        if not thread_id or not _thread_still_there(conn, package, str(thread_id)):
+            return dict(OPEN_THREAD_LIST)
+        return {"kind": "thread", "threadId": str(thread_id)}
+
+
+def set_open_thread(package: str | Path, kind: str, thread_id: str | None) -> dict[str, Any]:
+    """记下开着哪条对话（`PUT /agent/open-thread`）：thread 要带 `thread_id`（还没写进库的也收——第一轮跑完才有 `thread` 那一行，前端钉上就写；
+    读的时候才看它在不在）；list / new 不带。不合这几种 `ValueError`。交回存下的那一份（同 `read_open_thread` 的形状，不另核在不在）。"""
+    if kind not in OPEN_THREAD_KINDS:
+        raise ValueError(f"kind 只能是 {' / '.join(OPEN_THREAD_KINDS)}")
+    if kind == "thread" and not thread_id:
+        raise ValueError("kind 是 thread 时要带 threadId")
+    if kind != "thread" and thread_id is not None:
+        raise ValueError("kind 是 list / new 时不带 threadId")
+    with closed_after(_connect(package)) as conn:
+        conn.execute(
+            "INSERT INTO open_thread(id, kind, thread_id, updated_at) VALUES (1, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, thread_id = excluded.thread_id, updated_at = excluded.updated_at",
+            (kind, thread_id, _now()),
+        )
+        conn.commit()
+    return {"kind": kind, "threadId": thread_id}
 
 
 def set_global_lock(package: str | Path, on: bool) -> None:

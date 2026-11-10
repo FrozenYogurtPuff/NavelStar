@@ -668,51 +668,15 @@ def save_available_models(models: list[str], base_url: str, profile_id: str) -> 
     _write(user_settings_path(), _canonical_settings(existing, profiles))
 
 
-DEFAULT_COLLAB_NEW_THREAD_TIMEOUT_MINUTES = 30
-DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT = True
+# ~~DEFAULT_COLLAB_NEW_THREAD_TIMEOUT_MINUTES = 30 / DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT = True、collaboration_settings()、
+# write_collaboration_settings()~~（「跨章超过超时时间时直接开新对话 / 先问一下」，作者 09-16 定，那时对话还属于章）——作者 2026-11-10「取消这个设定，只要
+# 用户不换对话，就应该永远在这个对话里。因为现在对话不以章节为锚定了」（EXP-BATCH13 单 32）。这两项不再读、不再回、不再写，`/settings/collaboration`
+# 整条拿掉。老设置文件里带着它们照样能读：读设置的地方本来就不认识的键不管；存别的设置时照旧原样留着（同别的不认识的键，不另做迁移）。
+LEGACY_COLLAB_THREAD_KEYS = ("collabNewThreadTimeoutMinutes", "collabNewThreadOnCrossChapterTimeout")
 # ~~DEFAULT_LIVE_MODE_ENABLED = True~~ —— 作者 2026-10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用，成为程序的默认
 # 启用项，不再支持禁用。」``liveModeEnabled`` 不再读、不再回；老设置文件里带着它（哪怕是 false）照样能读，前端 live 照样开着。
+# ~~存协作设置时顺手拿掉它~~：存协作设置那一条（单 32）没了，它同上面两个键一样原样留着。
 LEGACY_LIVE_MODE_KEY = "liveModeEnabled"
-
-
-def collaboration_settings() -> dict[str, Any]:
-    """Return author-level continuation preferences with stable defaults."""
-    settings = user_settings()
-    timeout = settings.get("collabNewThreadTimeoutMinutes")
-    cross_chapter = settings.get("collabNewThreadOnCrossChapterTimeout")
-    return {
-        # ``timeout >= 0`` is not redundant with the request model's ``ge=0``: that one
-        # rejects what is written from here on, this one covers what is already stored —
-        # a value written before the constraint existed, or one the author typed into
-        # ``settings.json`` by hand.  A stored ``-5`` is an ``int`` and not a ``bool``,
-        # so without this it would be handed straight back out.
-        "collabNewThreadTimeoutMinutes": (
-            timeout
-            if isinstance(timeout, int) and not isinstance(timeout, bool) and timeout >= 0
-            else DEFAULT_COLLAB_NEW_THREAD_TIMEOUT_MINUTES
-        ),
-        "collabNewThreadOnCrossChapterTimeout": (
-            cross_chapter
-            if isinstance(cross_chapter, bool)
-            else DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT
-        ),
-        # ~~"liveModeEnabled"~~ —— 2026-10-15 起 live mode 永远开着，这一项不回了（``LEGACY_LIVE_MODE_KEY``）。
-    }
-
-
-@_one_writer_at_a_time
-def write_collaboration_settings(
-    timeout_minutes: int, new_thread_on_cross_chapter_timeout: bool,
-) -> dict[str, bool]:
-    existing, profiles = _settings_for_write()
-    existing.update({
-        "collabNewThreadTimeoutMinutes": timeout_minutes,
-        "collabNewThreadOnCrossChapterTimeout": new_thread_on_cross_chapter_timeout,
-    })
-    # 老设置文件里的 live 开关（2026-10-15 拿掉了）：存协作这一份时顺手不再带它，不另做迁移。别处写设置照旧原样留着不认识的键。
-    existing.pop(LEGACY_LIVE_MODE_KEY, None)
-    _write(user_settings_path(), _canonical_settings(existing, profiles))
-    return {"saved": True}
 
 
 def _disabled_skill_list(raw: Any) -> list[str]:
