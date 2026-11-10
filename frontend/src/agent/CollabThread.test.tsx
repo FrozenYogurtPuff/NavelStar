@@ -2417,11 +2417,16 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
     // 等并排的 `read_card` 流完（这几拍 `decide_proposals` 一直在等、runtime 一直在更新）。
     await act(async () => new Promise((resolve) => setTimeout(resolve, 80)));
     // 变异点：拿掉「同一次只交一次」那一道（`aiDecided`），这里是好几次（read_card 流过来的每一拍 runtime 更新各一次）。
-    expect(onAiDecision.mock.calls).toEqual([[threadIdForFocus(FOCUS), "call-ai", ["item-7"]]]);
+    expect(onAiDecision.mock.calls.map((call) => call.slice(0, 3))).toEqual([[threadIdForFocus(FOCUS), "call-ai", ["item-7"]]]);
+    // 递出去的「这一次调用还在不在等」（HAND30）：结果到之前是真——听的那一头报回去后端没收下（还没登记在等），据它再报……
+    const stillWaiting = onAiDecision.mock.calls[0][3] as () => boolean;
+    expect(stillWaiting()).toBe(true);
     await act(async () => {
       release();
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
+    // ……结果到了就是假：后端已经回了，再报也是没收下，不再报。
+    expect(stillWaiting()).toBe(false);
     // 结果回来了，「过程」那一步照它写出逐条结局。
     openRoundProcess();
     await waitFor(() => expect(screen.getByText(/照你的话采纳了「沈砚」/)).toBeInTheDocument());

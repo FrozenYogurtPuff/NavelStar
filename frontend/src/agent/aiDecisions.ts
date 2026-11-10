@@ -26,6 +26,51 @@ export const AI_ADOPT_WAIT_MS = 30_000;
 /** 等登记表 / 面板空出来时，多久再看一眼。 */
 const AI_ADOPT_POLL_MS = 100;
 
+/**
+ * 报回去那一笔后端没收下（`accepted: false`、没送到）时，第几次之后隔多久再报（`reportUntilHeard`，从 0 数）：100、200、400、800 毫秒，之后每秒一次。
+ * 窗口通常是几毫秒到几百毫秒（后端开跑工具、排线程 `refresh_work`），头几下密；窗口长的时候不密集地敲。从看见那一次调用起 30 秒里最多报
+ * `AI_REPORT_MAX_SENDS` 次。
+ */
+export function reportRetryDelay(attempt: number): number {
+  return Math.min(100 * 2 ** attempt, 1_000);
+}
+
+/** 从看见那一次调用起、在 `AI_ADOPT_WAIT_MS` 里最多报几次（第一下就报、一直不收、一直在等的那一种；`reportRetryDelay` 那张表算出来的）。 */
+export const AI_REPORT_MAX_SENDS = 33;
+
+/**
+ * 把「这一条没采纳成」报给后端那一次 `decide_proposals`，**报到它收下为止**（HAND30，CONTROL 11-10 查因单）。
+ *
+ * 后端只收**正在等**的那一次调用的报告（`backend/ai_decisions.py` 的 `report_miss`：没登记在等就回 `accepted: false`、不记）。可这一头看见那一次
+ * 调用是在参数到齐（`TOOL_CALL_END`，`waitingAdoptions`）——**工具还没开跑**；后端要等工具真开跑、`_decide_all` 头上 `open_wait` 才登记，中间还隔着
+ * 每次调工具前那一下 `refresh_work`（排线程）。卡上是「覆盖应用」（`needs_author`）那一种当场就报，满负载时报在登记之前：回 `false`、被丢，后端照样
+ * 等满 30 秒，回给模型「作者那边 30 秒内没有执行」（be-cardtime gate-1 的 trace：发出 0.3 秒后报、14 毫秒回 `{"accepted":false}`，后端又等了 30.3 秒）。
+ * ~~报一次、回包不看~~。
+ *
+ * 所以：`send` 交回 `false`（没在等）或 `null`（没送到）时隔一拍（`reportRetryDelay`）再报。**三样任一就停**（CONTROL 11-10）：
+ * - 收下了（`true`）；
+ * - 这一次调用的结果到了（`stillWaiting` 交回 `false`：流里来了 `TOOL_CALL_RESULT`，后端已经回了，再报也是 `false`）——报完、睡醒各问一次，睡的那一拍里
+ *   结果到了就不再发；
+ * - 到了 `until`（调用方给：看见那一次调用那一刻 + `AI_ADOPT_WAIT_MS`。后端的 30 秒从登记在等起算，登记比看见晚，所以这里不会比后端等得久）：下一拍
+ *   会落在它后面就不睡了。
+ *
+ * 交回最后收没收下。
+ */
+export async function reportUntilHeard(
+  send: () => Promise<boolean | null>,
+  stillWaiting: () => boolean,
+  clock: { sleep: (ms: number) => Promise<void>; now: () => number },
+  until: number,
+): Promise<boolean> {
+  for (let attempt = 0; ; attempt += 1) {
+    if ((await send()) === true) return true;
+    const delay = reportRetryDelay(attempt);
+    if (!stillWaiting() || clock.now() + delay > until) return false;
+    await clock.sleep(delay);
+    if (!stillWaiting()) return false;
+  }
+}
+
 /** 一次 `decide_proposals` 里要前端去采纳的那几条（按给的先后，去重）。 */
 export type WaitingAdoption = { callId: string; itemIds: readonly string[] };
 
