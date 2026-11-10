@@ -14,8 +14,6 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.settings import (
-    LEGACY_COLLAB_THREAD_KEYS,
-    LEGACY_LIVE_MODE_KEY,
     ModelUnavailableError,
     configured_model,
     user_settings,
@@ -179,6 +177,9 @@ def test_model_settings_survive_reopening_the_app(tmp_path: Path, monkeypatch) -
 def test_old_continuation_and_live_mode_keys_in_the_settings_file_are_read_and_kept(tmp_path: Path, monkeypatch) -> None:
     """老设置文件带着「超时时间」「跨章超时直接开新对话」（单 32 拿掉的）和 live 开关（10-15 拿掉的）：读设置不报错、回包里没有它们；
     存别的设置以后这几个键原样留着（同别的不认识的键，不另做迁移）。`/settings/collaboration` 这条路由没了。变异点：照旧回那两项。"""
+    # 在这里导入、不放文件开头：换回改前的 settings.py 时只红这一条，不让整份文件收不起来。
+    from backend.settings import LEGACY_COLLAB_THREAD_KEYS, LEGACY_LIVE_MODE_KEY
+
     config = tmp_path / "config"
     config.mkdir()
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
