@@ -156,6 +156,8 @@ def test_whole_threads_are_deleted_restored_archived_and_unarchived_by_talking(s
     assert _say(seeded, "other", "别的对话", "run-2")[0] == 200
     listed = lambda: {one["threadId"] for one in client.get("/agent/threads").json()}
     managed = lambda status: {one["threadId"] for one in client.get("/agent/manage/threads", params={"status": status}).json()}
+    # 先做一笔普通写入（当天那一份快照有了），再删掉那一份：下面这几下要是打了「当天第一次改动前」那个点，就量得出来（同 test_open_thread）。
+    assert client.patch("/work", json={"title": "巡夜录"}).status_code == 200
     with sqlite3.connect(seeded / "history" / "index.sqlite3") as conn:
         conn.execute("DELETE FROM version WHERE source='session'")
         conn.commit()

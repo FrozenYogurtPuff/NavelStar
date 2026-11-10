@@ -232,7 +232,10 @@ def test_an_old_book_gets_the_table_on_open_and_its_rounds_read_back_without_a_q
     old.execute("INSERT INTO context_snapshot(round_id, context_text) VALUES ('r-old', '旧清单')")
     old.commit()
     tables = ("thread", "round", "context_snapshot", "tool_call", "round_forced_skill")
-    before = {table: old.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() for table in tables}
+    before: dict[str, tuple[list[str], list[Any]]] = {}
+    for table in tables:
+        cursor = old.execute(f"SELECT * FROM {table} ORDER BY 1")
+        before[table] = ([one[0] for one in cursor.description], cursor.fetchall())
     old.close()
 
     thread = load_thread(seeded, "t-old")
@@ -244,7 +247,9 @@ def test_an_old_book_gets_the_table_on_open_and_its_rounds_read_back_without_a_q
     try:
         assert after.execute("PRAGMA user_version").fetchone()[0] == 2
         assert after.execute("SELECT COUNT(*) FROM round_quote").fetchone()[0] == 0
-        for table, rows in before.items():
-            assert after.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall() == rows, table
+        # 原有的那几列一个字不动。~~`SELECT *` 整行比~~：单 35 起老库打开时 thread / round 还补上 status、status_at、deleted_at 三列（新列，
+        # 原有的都算显示中，见 test_collab_manage 的老库那一条）。
+        for table, (columns, rows) in before.items():
+            assert after.execute(f"SELECT {', '.join(columns)} FROM {table} ORDER BY 1").fetchall() == rows, table
     finally:
         after.close()
