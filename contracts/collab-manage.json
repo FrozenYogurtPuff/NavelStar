@@ -32,13 +32,13 @@
     "path": "/agent/manage/threads/{thread_id}",
     "response": ["threadId", "status", "statusAt", "focus", "rounds", "handoffs", "modeChanges"],
     "roundExtra": ["deleted", "deletedAt"],
-    "note": "什么状态都能读（时间线上点对话名也开这里）。rounds 是全部轮次，按原来的先后；每一轮同 GET /agent/threads/{thread_id} 那一轮，多 deleted（这一轮看不见：单删的，或者整条已删除）、deletedAt（单删那一刻，整条删的是 null）。handoffs 全带。没有这条对话 404。这一轮的提议用 GET /change-sets?threadId=…&includeDeleted=true 和 GET /change-sets/{set_id}/items?includeDeleted=true 读，每一组多 deleted。"
+    "note": "什么状态都能读（时间线上点对话名也开这里）。rounds 是全部轮次，按原来的先后；每一轮同 GET /agent/threads/{thread_id} 那一轮，多 deleted（这一轮看不见：单删的，或者整条已删除）、deletedAt（单删那一刻，整条删的是 null）。handoffs 全带。没有这条对话 404。这一轮的提议用 GET /change-sets?threadId=…&includeDeleted=true 和 GET /change-sets/{set_id}/items?includeDeleted=true 读，每一组的 deleted 标着它在不在已删除里。"
   },
   "includeDeleted": {
     "paths": ["/change-sets", "/change-sets/{set_id}/items"],
     "query": "includeDeleted=true",
     "setExtra": "deleted",
-    "note": "只有「协作对话管理」带。不带（缺省）同协作栏那一份，不带已删除的；带了全带，GET /change-sets 每一组多一格 deleted。"
+    "note": "只有「协作对话管理」带。不带（缺省）同协作栏那一份，不带已删除的；带了全带。GET /change-sets 每一组都有 deleted 这一格（缺省那一份全是 false）。"
   },
   "moves": {
     "archive": {"method": "post", "path": "/agent/manage/threads/{thread_id}/archive", "from": "shown", "to": "archived"},

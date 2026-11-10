@@ -717,7 +717,8 @@ def append_item(
 
 def list_change_sets(package: str | Path, thread_id: str | None = None, *, include_deleted: bool = False) -> list[dict[str, Any]]:
     """这条对话（不带是全书）的清单。单 35：缺省只列活着的（`collab.live_sets`：已删除的轮次、已删除的整条提的不列——协作栏、页边、历史红点
-    都读这一条）；`include_deleted`（「协作对话管理」）全列，每一组多一格 `deleted`。"""
+    都读这一条）；`include_deleted`（「协作对话管理」）全列。每一组都带 `deleted`（这一组所在那一轮 / 那一条已删除；缺省那一份全是 false）：
+    ~~只有带 `include_deleted` 才有这一格~~——声明了的格子每一行都要有（`test_response_shapes`）。"""
     conn = _open(package)
     try:
         clauses: list[str] = []
@@ -733,9 +734,7 @@ def list_change_sets(package: str | Path, thread_id: str | None = None, *, inclu
         # This exit does not pass through `_row`; it needs its own camelising.
         views = [_camel_keys(dict(row)) for row in rows]
         for view in views:
-            deleted = bool(view.pop("deleted"))
-            if include_deleted:
-                view["deleted"] = deleted
+            view["deleted"] = bool(view["deleted"])
         return views
     finally:
         conn.close()

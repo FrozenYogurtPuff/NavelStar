@@ -2832,7 +2832,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return restore_version(str(selected_package(package)), version_id)
 
     # 单 35：缺省不带已删除的轮次 / 整条里的（协作栏、页边卡、「待处理 N 条」、历史红点都读这两条）；`includeDeleted=true`（「协作对话管理」）全带，
-    # 每一组多一格 `deleted`。
+    # 每一组都带 `deleted`（缺省那一份全是 false）。
     @app.get("/change-sets", response_model=None, responses={200: {"model": list[ChangeSetView]}})
     def get_change_sets(threadId: str | None = None, includeDeleted: bool = False, package: str | None = None) -> list[dict[str, Any]]:
         from .change_set import list_change_sets

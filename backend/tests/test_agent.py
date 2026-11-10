@@ -1051,7 +1051,8 @@ def test_agent_threads_list_includes_empty_sorted_and_truncated(seeded: Path) ->
             ("B", json.dumps({"id": "c2"}), "2024-01-02", "2024-01-02"),
             ("C", json.dumps({"id": "c3"}), "2024-01-04", "2024-01-04"),
         ])
-        conn.executemany("INSERT INTO round VALUES (?, ?, ?, ?, ?, ?)", [
+        # 写明列名：单 35 起 `round` 多一列 `deleted_at`（~~按位置插 6 个值~~）。
+        conn.executemany("INSERT INTO round(id, thread_id, created_at, user_message, messages_json, focus_json) VALUES (?, ?, ?, ?, ?, ?)", [
             ("a1", "A", "2024-01-01", "最早消息" + "x" * 250, "[]", "{}"),
             ("a2", "A", "2024-01-03", "最新消息", "[]", "{}"),
             ("b1", "B", "2024-01-02", "B消息", "[]", "{}"),
