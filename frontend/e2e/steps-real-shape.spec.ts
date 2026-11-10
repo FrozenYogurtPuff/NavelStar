@@ -182,9 +182,10 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
 
   // 带版本读那张卡：字段在各时间点的变化，初始那一处在前、再按时间轴（be c3aea27 起才交）。
   await expect.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain("\n初始起：驻地：南城\n青绫抵司起：驻地：北衙");
-  // 此刻（青绫抵司）之后那一版、那一处行末带「（此刻之后）」（VNOWSTEPS，be f62f91f 起每一处带 status；~~一个字不标~~）：
-  await expect.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain(`\n结案前夜：${T5_TEXT}（此刻之后）\n`);
-  await expect.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain("\n结案前夜起：驻地：刑部（此刻之后）");
+  // 此刻（青绫抵司）之后那一版、那一处行末带「（此刻之后）」（VNOWSTEPS，be f62f91f 起每一处带 status；~~一个字不标~~）。两句都是 soft：各自能红，
+  // 前一句红了不挡后一句（刀「不读 status」要红在这两句上；~~硬断言~~时只红到前一句）。
+  await expect.soft.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain(`\n结案前夜：${T5_TEXT}（此刻之后）\n`);
+  await expect.soft.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain("\n结案前夜起：驻地：刑部（此刻之后）");
   // ……此刻那一版（青绫抵司）、此刻之前那一处（初始）不带：带的正好是那两行。
   await expect
     .poll(async () => (await descriptionText(round, "sr_read_card_field_changes")).split("\n").filter((line) => line.endsWith("（此刻之后）")))
