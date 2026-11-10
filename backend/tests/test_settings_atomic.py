@@ -284,12 +284,12 @@ def test_readers_never_see_an_empty_or_half_written_settings_file(monkeypatch: p
     _halt_mid_write(monkeypatch)
     with _ReaderThreads(_outside_reader(path)) as outside, _ReaderThreads(_in_process_reader(path)) as inside:
         for minutes in range(20):
-            settings.write_collaboration_settings(minutes, True)
+            settings.save_last_package(f"book-{minutes}.navelstar", minutes)
     assert outside.bad == []
     assert inside.bad == []
     assert sum(outside.reads) > 0
     assert sum(inside.reads) > 0
-    assert settings.collaboration_settings()["collabNewThreadTimeoutMinutes"] == 19
+    assert settings.user_settings()["lastPackage"] == "book-19.navelstar"
     assert _leftovers(path.parent) == []
 
 
@@ -307,7 +307,6 @@ def test_concurrent_saves_keep_every_field_each_of_them_changed(
     jobs += [
         lambda: settings.write_agent(book, profile_id="base", model="m1", reasoning_effort="high"),
         lambda: settings.set_skill_disabled("outline", True),
-        lambda: settings.write_collaboration_settings(45, False),
         lambda: settings.save_last_package("book.navelstar", 7),
     ]
     with _ReaderThreads(_outside_reader(path)) as outside, _ReaderThreads(_in_process_reader(path)) as inside:
@@ -324,7 +323,6 @@ def test_concurrent_saves_keep_every_field_each_of_them_changed(
     assert saved["agent"]["model"] == "m1"
     assert saved["agent"]["reasoningEffort"] == "high"
     assert saved["skills"]["disabled"] == ["outline"]
-    assert saved["collabNewThreadTimeoutMinutes"] == 45
     assert saved["lastPackage"] == "book.navelstar"
     assert json.loads((book / "settings.json").read_text(encoding="utf-8"))["agent"]["modelName"] == "m1"
     assert _leftovers(path.parent) == []
@@ -341,11 +339,11 @@ def test_on_windows_in_process_reads_never_collide_with_the_swap(monkeypatch: py
     sharing = _WindowsSharing(monkeypatch)
     with _ReaderThreads(_in_process_reader(path)) as inside:
         for minutes in range(20):
-            settings.write_collaboration_settings(minutes, True)
+            settings.save_last_package(f"book-{minutes}.navelstar", minutes)
     assert sharing.collisions == []
     assert inside.bad == []
     assert sum(inside.reads) > 0
-    assert settings.collaboration_settings()["collabNewThreadTimeoutMinutes"] == 19
+    assert settings.user_settings()["lastPackage"] == "book-19.navelstar"
 
 
 def test_on_windows_concurrent_saves_beside_in_process_reads_keep_every_field(
@@ -362,7 +360,6 @@ def test_on_windows_concurrent_saves_beside_in_process_reads_keep_every_field(
     jobs += [
         lambda: settings.write_agent(book, profile_id="base", model="m1", reasoning_effort="high"),
         lambda: settings.set_skill_disabled("outline", True),
-        lambda: settings.write_collaboration_settings(45, False),
         lambda: settings.save_last_package("book.navelstar", 7),
     ]
     with _ReaderThreads(_in_process_reader(path)) as inside:
@@ -374,7 +371,6 @@ def test_on_windows_concurrent_saves_beside_in_process_reads_keep_every_field(
     assert sorted(item["id"] for item in saved["profiles"]) == ["base", "p0", "p1", "p2", "p3"]
     assert saved["agent"]["model"] == "m1"
     assert saved["skills"]["disabled"] == ["outline"]
-    assert saved["collabNewThreadTimeoutMinutes"] == 45
     assert saved["lastPackage"] == "book.navelstar"
 
 
@@ -419,7 +415,7 @@ def test_a_read_another_process_keeps_refusing_raises_and_never_counts_as_empty(
     with pytest.raises(PermissionError):
         settings.user_settings()
     with pytest.raises(PermissionError):
-        settings.write_collaboration_settings(5, True)
+        settings.set_skill_disabled("outline", True)
     with pytest.raises(PermissionError):
         settings.write_provider("http://other/v1", "other-key", [], "other")
     sharing.deny_open(path, 0)
@@ -537,8 +533,8 @@ def test_each_save_writes_its_own_temp_file_named_after_the_process(monkeypatch:
         return os.open(file, flags, mode, **kwargs)
 
     _patch_os(monkeypatch, open=recording_open)
-    settings.write_collaboration_settings(1, True)
-    settings.write_collaboration_settings(2, True)
+    settings.set_skill_disabled("outline", True)
+    settings.set_skill_disabled("outline", False)
     assert len(opened) == 2
     assert len(set(opened)) == 2
     assert all(name.startswith(f".settings.json.{os.getpid()}.") for name in opened)
@@ -564,7 +560,7 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     "save_last_package": lambda book: settings.save_last_package("book.navelstar", 3),
     "clear_last_package": lambda book: settings.clear_last_package(),
     "save_available_models": lambda book: settings.save_available_models(["m9"], "http://base/v1", "base"),
-    "write_collaboration_settings": lambda book: settings.write_collaboration_settings(10, True),
+    # ~~write_collaboration_settings~~：作者 11-10 取消「跨章 + 超时另开」（EXP-BATCH13 单 32），这一个写入口拿掉了。
     "set_skill_disabled": lambda book: settings.set_skill_disabled("outline", True),
     "write_provider": lambda book: settings.write_provider("http://base/v1", None, ["m1"], "base"),
     "rename_provider": lambda book: settings.rename_provider("base", "改名"),

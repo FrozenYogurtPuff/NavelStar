@@ -287,24 +287,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/settings/collaboration": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Collaboration Settings */
-        get: operations["get_collaboration_settings_settings_collaboration_get"];
-        /** Put Collaboration Settings */
-        put: operations["put_collaboration_settings_settings_collaboration_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/settings/provider": {
         parameters: {
             query?: never;
@@ -643,6 +625,32 @@ export interface paths {
          * @description Dispatch an AG-UI request using server-owned conversation history.
          */
         post: operations["post_agent_chat_agent_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/open-thread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Open Thread
+         * @description 上次开着哪条对话：`kind` 是 thread（`threadId` 那一条）/ list（停在对话目录）/ new（一条还没说过话的新对话）。记着的那一条已经不在了
+         *     （删了、删掉了最后一轮）→ list，不报错；还没记过也是 list。
+         */
+        get: operations["get_open_thread_agent_open_thread_get"];
+        /**
+         * Put Open Thread
+         * @description 记下开着哪条对话：thread 要带 `threadId`（第一轮还没跑完、库里还没有这一条的也收，读的时候才看在不在），list / new 不带——不合 422。
+         *     几个标签页各写各的，后写的算。交回存下的那一份。
+         */
+        put: operations["put_open_thread_agent_open_thread_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3963,20 +3971,6 @@ export interface components {
             /** Deleteditems */
             deletedItems: number;
         };
-        /** CollaborationSettingsBody */
-        CollaborationSettingsBody: {
-            /** Collabnewthreadtimeoutminutes */
-            collabNewThreadTimeoutMinutes: number;
-            /** Collabnewthreadoncrosschaptertimeout */
-            collabNewThreadOnCrossChapterTimeout: boolean;
-        };
-        /** CollaborationSettingsResponse */
-        CollaborationSettingsResponse: {
-            /** Collabnewthreadtimeoutminutes */
-            collabNewThreadTimeoutMinutes: number;
-            /** Collabnewthreadoncrosschaptertimeout */
-            collabNewThreadOnCrossChapterTimeout: boolean;
-        };
         /** Concept */
         Concept: {
             /** Description */
@@ -5238,6 +5232,33 @@ export interface components {
             body?: string | null;
             /** Updatedat */
             updatedAt?: string | null;
+        };
+        /**
+         * OpenThreadBody
+         * @description `PUT /agent/open-thread`（单 32）：记下开着哪条对话。`kind` 是 thread（带 `threadId`）/ list（停在对话目录）/ new（一条还没说过话的新对话）。
+         */
+        OpenThreadBody: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "thread" | "list" | "new";
+            /** Threadid */
+            threadId?: string | null;
+        };
+        /**
+         * OpenThreadState
+         * @description 这本书上次开着哪条对话（`GET` / `PUT /agent/open-thread`，单 32）：`kind` 是 thread（`threadId` 那一条）/ list（停在对话目录）/
+         *     new（一条还没说过话的新对话）；`threadId` 只有 thread 那一种有，别的是 `null`。
+         */
+        OpenThreadState: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "thread" | "list" | "new";
+            /** Threadid */
+            threadId: string | null;
         };
         /**
          * OrganizerBlocked
@@ -7152,59 +7173,6 @@ export interface operations {
             };
         };
     };
-    get_collaboration_settings_settings_collaboration_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollaborationSettingsResponse"];
-                };
-            };
-        };
-    };
-    put_collaboration_settings_settings_collaboration_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CollaborationSettingsBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsSavedResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     put_provider_settings_settings_provider_put: {
         parameters: {
             query?: never;
@@ -7883,6 +7851,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_open_thread_agent_open_thread_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenThreadState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_open_thread_agent_open_thread_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenThreadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenThreadState"];
                 };
             };
             /** @description Validation Error */

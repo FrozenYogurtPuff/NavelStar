@@ -220,7 +220,6 @@ from .response_models import (
     ChapterStructure,
     ChapterStructureChange,
     CollabDeleteResponse,
-    CollaborationSettingsResponse,
     ConceptDeleteImpact,
     ConceptDeletionResponse,
     DataExportPrepared,
@@ -235,6 +234,7 @@ from .response_models import (
     LockToggleResponse,
     ModelSettingsResponse,
     NoteFolderDeletionResponse,
+    OpenThreadState,
     OrganizerChapters,
     OrganizerStatus,
     PackageListResponse,
@@ -621,18 +621,15 @@ class WriterSettingsBody(StrictRequest):
     reasoningEffort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
 
 
-class CollaborationSettingsBody(StrictRequest):
-    # ``ge=0`` and not ``ge=1``: zero means "a chapter change always starts a new
-    # conversation", a setting nothing else expresses — one minute only approximates it
-    # and the rule quietly fails during that minute.  A negative value expresses nothing
-    # at all (``elapsed >= negative`` is always true, i.e. exactly what zero does), so
-    # allowing it only leaves room for a stored "-5" nobody can explain.
-    #
-    # The read side clamps as well (``settings.collaboration_settings``): this guard
-    # covers what gets written from now on, that one covers what is already on disk.
-    collabNewThreadTimeoutMinutes: Annotated[int, Field(ge=0)]
-    collabNewThreadOnCrossChapterTimeout: bool
-    # ~~liveModeEnabled: bool~~ —— 作者 2026-10-15：「live mode永远不可禁用」，设置里那个开关拿掉了。
+# ~~class CollaborationSettingsBody~~（`PUT /settings/collaboration` 的「超时时间」「跨章超过超时时间时直接开新对话」）：作者 11-10「取消这个设定，只要用户
+# 不换对话，就应该永远在这个对话里」（EXP-BATCH13 单 32），整条路由拿掉了，见 `settings.LEGACY_COLLAB_THREAD_KEYS`。
+
+
+class OpenThreadBody(StrictRequest):
+    """`PUT /agent/open-thread`（单 32）：记下开着哪条对话。`kind` 是 thread（带 `threadId`）/ list（停在对话目录）/ new（一条还没说过话的新对话）。"""
+
+    kind: Literal["thread", "list", "new"]
+    threadId: str | None = None
 
 
 class ManuscriptImportBody(StrictRequest):
@@ -1483,10 +1480,11 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt", "/agent/open-thread") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
         # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
+        # 开着哪条对话（`/agent/open-thread`，EXP-BATCH13 单 32）：切一下对话就写一次，只进协作库、不碰书，不打「当天第一次改动前」那个点。
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
         # `/card-categories/{id}/fields-impact` only counts what a field-table change would clear (POST for the body); nothing is written.
@@ -2031,26 +2029,10 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         selected = selected_package(package) if package is not None or app.state.default_package is not None else None
         return model_view(str(selected) if selected is not None else None)
 
-    @app.get(
-        "/settings/collaboration",
-        response_model=None,
-        responses={200: {"model": CollaborationSettingsResponse}},
-    )
-    def get_collaboration_settings() -> dict[str, Any]:
-        from .settings import collaboration_settings
-        return collaboration_settings()
-
-    @app.put(
-        "/settings/collaboration",
-        response_model=None,
-        responses={200: {"model": SettingsSavedResponse}},
-    )
-    def put_collaboration_settings(body: CollaborationSettingsBody) -> dict[str, Any]:
-        from .settings import write_collaboration_settings
-        return write_collaboration_settings(
-            body.collabNewThreadTimeoutMinutes,
-            body.collabNewThreadOnCrossChapterTimeout,
-        )
+    # ~~`GET` / `PUT /settings/collaboration`~~（「超时时间（分钟）」「跨章超过超时时间时，直接开新对话」两项）：作者 11-10「取消这个设定，只要用户不换对话，
+    # 就应该永远在这个对话里。因为现在对话不以章节为锚定了」（EXP-BATCH13 单 32）。这一条里只有那两项，整条拿掉，~~留一个空壳~~：前端那一半把
+    # 读它的地方一起拿掉；还没跟上的老前端读到 404，照它原来「读不回来」那一路退回默认，行为跟从前一样。老设置文件里那两个键照样能读，见
+    # `settings.LEGACY_COLLAB_THREAD_KEYS`。
 
     @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:
@@ -2285,6 +2267,25 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
                                          now_time_id=now_time_id, focus=focus)
         except InvalidCollaborationHistoryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # 这本书上次开着哪条对话（作者 11-10「刷新后，停在原来开着的那一条」；EXP-BATCH13 单 32）：整本书一个，存在协作库（同 `/ai-mode`），刷新、重开书、
+    # 重启程序以后前端照它回到那一条。写**不动书的 revision、不打「当天第一次改动前」那一份快照**（`history_write_guard` 跳过）、不进历史。
+    @app.get("/agent/open-thread", response_model=None, responses={200: {"model": OpenThreadState}})
+    def get_open_thread(package: str | None = None) -> dict[str, Any]:
+        """上次开着哪条对话：`kind` 是 thread（`threadId` 那一条）/ list（停在对话目录）/ new（一条还没说过话的新对话）。记着的那一条已经不在了
+        （删了、删掉了最后一轮）→ list，不报错；还没记过也是 list。"""
+        from .collab import read_open_thread
+        return read_open_thread(str(selected_package(package)))
+
+    @app.put("/agent/open-thread", response_model=None, responses={200: {"model": OpenThreadState}})
+    def put_open_thread(body: OpenThreadBody, package: str | None = None) -> dict[str, Any]:
+        """记下开着哪条对话：thread 要带 `threadId`（第一轮还没跑完、库里还没有这一条的也收，读的时候才看在不在），list / new 不带——不合 422。
+        几个标签页各写各的，后写的算。交回存下的那一份。"""
+        from .collab import set_open_thread
+        try:
+            return set_open_thread(str(selected_package(package)), body.kind, body.threadId)
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"error": "invalid_request", "detail": str(exc)})
 
     @app.get("/agent/threads", response_model=None, responses={200: {"model": list[AgentThreadSummary]}})
     def list_agent_threads(package: str | None = None) -> list[dict[str, Any]]:

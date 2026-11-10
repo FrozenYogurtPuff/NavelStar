@@ -167,144 +167,42 @@ def test_model_settings_survive_reopening_the_app(tmp_path: Path, monkeypatch) -
     assert body["reasoningEffort"] == "high"
 
 
-def test_collaboration_settings_defaults_and_round_trip(tmp_path: Path, monkeypatch) -> None:
-    config = tmp_path / "config"
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
-    first = TestClient(create_app())
-    # ~~"liveModeEnabled": True~~：作者 2026-10-15「live mode永远不可禁用」，这一项不回了。
-    assert first.get("/settings/collaboration").json() == {
-        "collabNewThreadTimeoutMinutes": 30,
-        "collabNewThreadOnCrossChapterTimeout": True,
-    }
-    assert first.put(
-        "/settings/collaboration",
-        json={
-            "collabNewThreadTimeoutMinutes": 75,
-            "collabNewThreadOnCrossChapterTimeout": False,
-        },
-    ).json() == {"saved": True}
-    assert TestClient(create_app()).get("/settings/collaboration").json() == {
-        "collabNewThreadTimeoutMinutes": 75,
-        "collabNewThreadOnCrossChapterTimeout": False,
-    }
-    saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
-    assert saved["collabNewThreadTimeoutMinutes"] == 75
-    assert saved["collabNewThreadOnCrossChapterTimeout"] is False
-    assert "liveModeEnabled" not in saved
+# ~~test_collaboration_settings_defaults_and_round_trip / test_collaboration_timeout_rejects_a_negative_value /
+# test_collaboration_timeout_falls_back_when_the_stored_value_is_negative / test_collaboration_settings_follow_the_author_not_the_book /
+# test_an_old_live_mode_switch_in_the_settings_file_is_ignored_and_dropped_on_the_next_save~~：作者 2026-11-10 取消「跨章 + 超时另开」（EXP-BATCH13
+# 单 32，「只要用户不换对话，就应该永远在这个对话里」），`/settings/collaboration` 整条拿掉，这几条守的东西（缺省、往返、负数、跟着作者走、存协作
+# 设置时顺手拿掉 live 开关）都没了。还剩的那一样——老设置文件带着这些键照样能读、存别的设置不崩——下面这一条守着。
 
 
-# ~~test_collaboration_live_mode_falls_back_for_non_boolean_stored_values~~：读那一侧不再读这一项（2026-10-15），没有可以兜底的值了。
-# ~~test_writing_live_mode_preserves_other_collaboration_settings~~：请求里不再有这一格；「另两项照旧」由上面那条往返守着。
+def test_old_continuation_and_live_mode_keys_in_the_settings_file_are_read_and_kept(tmp_path: Path, monkeypatch) -> None:
+    """老设置文件带着「超时时间」「跨章超时直接开新对话」（单 32 拿掉的）和 live 开关（10-15 拿掉的）：读设置不报错、回包里没有它们；
+    存别的设置以后这几个键原样留着（同别的不认识的键，不另做迁移）。`/settings/collaboration` 这条路由没了。变异点：照旧回那两项。"""
+    # 在这里导入、不放文件开头：换回改前的 settings.py 时只红这一条，不让整份文件收不起来。
+    from backend.settings import LEGACY_COLLAB_THREAD_KEYS, LEGACY_LIVE_MODE_KEY
 
-
-def test_an_old_live_mode_switch_in_the_settings_file_is_ignored_and_dropped_on_the_next_save(
-    tmp_path: Path, monkeypatch,
-) -> None:
-    """作者 2026-10-15 拿掉了 live mode 开关。老设置文件里带着 ``liveModeEnabled: false``：照样读得起来、不回它；下一次存协作设置时不再带它。"""
     config = tmp_path / "config"
     config.mkdir()
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
-    (config / "settings.json").write_text(
-        json.dumps({"version": 3, "collabNewThreadTimeoutMinutes": 20, "liveModeEnabled": False}), encoding="utf-8",
-    )
+    legacy = {"collabNewThreadTimeoutMinutes": 20, "collabNewThreadOnCrossChapterTimeout": False, "liveModeEnabled": False}
+    assert set(legacy) == {*LEGACY_COLLAB_THREAD_KEYS, LEGACY_LIVE_MODE_KEY}
+    (config / "settings.json").write_text(json.dumps({"version": 3, **legacy}), encoding="utf-8")
     client = TestClient(create_app())
-    assert client.get("/settings/collaboration").json() == {
-        "collabNewThreadTimeoutMinutes": 20,
-        "collabNewThreadOnCrossChapterTimeout": True,
-    }
-    # 还带着那一格的老请求体是 422（`StrictRequest`），不是悄悄存下一个没人读的开关。
+
+    model = client.get("/settings/model")
+    assert model.status_code == 200, model.text
+    assert not set(legacy) & set(model.json())
+    assert client.get("/settings/collaboration").status_code == 404
+    assert client.put("/settings/collaboration", json={"collabNewThreadTimeoutMinutes": 5, "collabNewThreadOnCrossChapterTimeout": True}).status_code == 404
+
+    works = tmp_path / "books"
+    works.mkdir()
+    assert client.put("/settings/works-root", json={"worksRoot": str(works)}).status_code == 200
     assert client.put(
-        "/settings/collaboration",
-        json={"collabNewThreadTimeoutMinutes": 20, "collabNewThreadOnCrossChapterTimeout": True, "liveModeEnabled": False},
-    ).status_code == 422
-    assert client.put(
-        "/settings/collaboration",
-        json={"collabNewThreadTimeoutMinutes": 21, "collabNewThreadOnCrossChapterTimeout": True},
+        "/settings/provider", json={"profileId": "default", "baseUrl": "http://localhost/v1", "enabledModels": []},
     ).status_code == 200
     saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
-    assert saved["collabNewThreadTimeoutMinutes"] == 21
-    assert "liveModeEnabled" not in saved
-
-
-def test_collaboration_timeout_rejects_a_negative_value(tmp_path: Path, monkeypatch) -> None:
-    config = tmp_path / "config"
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
-    client = TestClient(create_app())
-    assert client.put(
-        "/settings/collaboration",
-        json={
-            "collabNewThreadTimeoutMinutes": 75,
-            "collabNewThreadOnCrossChapterTimeout": False,
-        },
-    ).status_code == 200
-
-    assert client.put(
-        "/settings/collaboration",
-        json={
-            "collabNewThreadTimeoutMinutes": -5,
-            "collabNewThreadOnCrossChapterTimeout": False,
-        },
-    ).status_code == 422
-
-    # This is the load-bearing half.  Asserting only the 422 stays green for a backend
-    # that writes the value and *then* rejects the request; asserting the default (30)
-    # cannot tell "nothing was written" from "-5 was written and the read side clamped
-    # it".  Asserting the previous good value catches both.
-    assert client.get("/settings/collaboration").json()["collabNewThreadTimeoutMinutes"] == 75
-    saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
-    assert saved["collabNewThreadTimeoutMinutes"] == 75
-
-
-def test_collaboration_timeout_falls_back_when_the_stored_value_is_negative(
-    tmp_path: Path, monkeypatch,
-) -> None:
-    """A value already on disk — written before the constraint, or typed in by hand."""
-    config = tmp_path / "config"
-    config.mkdir()
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
-    (config / "settings.json").write_text(
-        json.dumps({"version": 3, "collabNewThreadTimeoutMinutes": -5}), encoding="utf-8",
-    )
-    body = TestClient(create_app()).get("/settings/collaboration").json()
-    assert body["collabNewThreadTimeoutMinutes"] == 30
-
-
-def test_collaboration_settings_follow_the_author_not_the_book(
-    tmp_path: Path, monkeypatch,
-) -> None:
-    config = tmp_path / "config"
-    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
-    first_package = tmp_path / "first.navelstar"
-    second_package = tmp_path / "second.navelstar"
-    seed_package(first_package)
-    seed_package(second_package)
-    first = TestClient(create_app(first_package))
-    second = TestClient(create_app(second_package))
-    assert first.put(
-        "/settings/collaboration",
-        json={
-            "collabNewThreadTimeoutMinutes": 12,
-            "collabNewThreadOnCrossChapterTimeout": False,
-        },
-    ).status_code == 200
-    assert second.get("/settings/collaboration").json() == {
-        "collabNewThreadTimeoutMinutes": 12,
-        "collabNewThreadOnCrossChapterTimeout": False,
-    }
-    assert first.put(
-        "/settings/provider",
-        json={
-            "profileId": "default",
-            "baseUrl": "http://localhost/v1",
-            "enabledModels": [],
-        },
-    ).status_code == 200
-    assert second.get("/settings/collaboration").json() == {
-        "collabNewThreadTimeoutMinutes": 12,
-        "collabNewThreadOnCrossChapterTimeout": False,
-    }
-    for package in (first_package, second_package):
-        assert not (package / "settings.json").exists()
+    assert {key: saved.get(key) for key in legacy} == legacy
+    assert saved["worksRoot"] == str(works)
 
 
 def test_provider_profile_rename_only_changes_name(tmp_path: Path, monkeypatch) -> None:
