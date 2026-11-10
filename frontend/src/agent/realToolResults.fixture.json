@@ -1,8 +1,8 @@
 {
- "_about": "「过程」那几步的真回包（单子 order-fe-steps-real-shape）：产品原样的后端（e2e 世界 startOrganizerWorld，样书，索引建好）真跑这些工具，存下这条对话记录里每一次调用的结果（GET /agent/threads/{id} 那几轮的 segments——刷新以后「过程」读的就是它）；流里那一份（TOOL_CALL_RESULT 的 content）逐条比过，一样。手改无效：要换就重录。",
- "recordedFrom": "1624cc5724dca6ecfcfd908a56d6f9cda6519002",
- "recordedAt": "2026-11-07T10:39:03.697Z",
- "recorder": "control-tools/worker-out/steps/tools/record-tool-results.spec.ts（拷进游离树 e2e/ 下跑，record.zsh）",
+ "_about": "「过程」那几步的真回包（单子 order-fe-steps-real-shape；VNOWSTEPS 起另录一轮此刻定在青绫抵司的带版本读卡）：产品原样的后端（e2e 世界 startOrganizerWorld，样书，索引建好）真跑这些工具，存下这条对话记录里每一次调用的结果（GET /agent/threads/{id} 那几轮的 segments——刷新以后「过程」读的就是它）；流里那一份（TOOL_CALL_RESULT 的 content）逐条比过，一样。手改无效：要换就重录。",
+ "recordedFrom": "c53eac8d80c4052233366f39582a4f09e3115416",
+ "recordedAt": "2026-11-10T07:50:54.875Z",
+ "recorder": "control-tools/worker-out/vnowsteps/tools/record-tool-results.spec.ts（拷进游离树 e2e/ 下跑，record.zsh；make_fixture.py 转成这一份）",
  "records": [
   {
    "callId": "rc_read_chapter",
@@ -570,6 +570,7 @@
        "title": "青绫抵司",
        "order": 4
       },
+      "status": "now_unset",
       "projection": {
        "state": "active",
        "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
@@ -578,6 +579,23 @@
       },
       "fields": {
        "驻地": "北衙"
+      }
+     },
+     {
+      "at": {
+       "id": "t5",
+       "title": "结案前夜",
+       "order": 6
+      },
+      "status": "now_unset",
+      "projection": {
+       "state": "active",
+       "text": "已查明在名册上点墨的是程录事，只差当众拆穿。",
+       "as_of": "t5",
+       "as_of_title": "结案前夜"
+      },
+      "fields": {
+       "驻地": "刑部"
       }
      }
     ],
@@ -600,6 +618,7 @@
        "title": "初始",
        "order": 0
       },
+      "status": "before_now",
       "fields": {
        "驻地": "南城"
       }
@@ -610,8 +629,20 @@
        "title": "青绫抵司",
        "order": 4
       },
+      "status": "now_unset",
       "fields": {
        "驻地": "北衙"
+      }
+     },
+     {
+      "at": {
+       "id": "t5",
+       "title": "结案前夜",
+       "order": 6
+      },
+      "status": "now_unset",
+      "fields": {
+       "驻地": "刑部"
       }
      }
     ],
@@ -755,6 +786,11 @@
     ]
    },
    "result": {
+    "now": {
+     "id": "origin",
+     "title": "初始",
+     "order": 0
+    },
     "aliases_terms": [
      "沈大人",
      "砚哥"
@@ -772,6 +808,11 @@
     ]
    },
    "result": {
+    "now": {
+     "id": "origin",
+     "title": "初始",
+     "order": 0
+    },
     "versions": [
      {
       "at": {
@@ -779,6 +820,7 @@
        "title": "青绫抵司",
        "order": 4
       },
+      "status": "now_unset",
       "projection": {
        "state": "active",
        "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
@@ -787,6 +829,23 @@
       },
       "fields": {
        "驻地": "北衙"
+      }
+     },
+     {
+      "at": {
+       "id": "t5",
+       "title": "结案前夜",
+       "order": 6
+      },
+      "status": "now_unset",
+      "projection": {
+       "state": "active",
+       "text": "已查明在名册上点墨的是程录事，只差当众拆穿。",
+       "as_of": "t5",
+       "as_of_title": "结案前夜"
+      },
+      "fields": {
+       "驻地": "刑部"
       }
      }
     ],
@@ -797,6 +856,7 @@
        "title": "初始",
        "order": 0
       },
+      "status": "before_now",
       "fields": {
        "驻地": "南城"
       }
@@ -807,8 +867,20 @@
        "title": "青绫抵司",
        "order": 4
       },
+      "status": "now_unset",
       "fields": {
        "驻地": "北衙"
+      }
+     },
+     {
+      "at": {
+       "id": "t5",
+       "title": "结案前夜",
+       "order": 6
+      },
+      "status": "now_unset",
+      "fields": {
+       "驻地": "刑部"
       }
      }
     ]
@@ -849,13 +921,13 @@
      "order": 0
     },
     "written_at": {
-     "id": "t3",
-     "title": "青绫抵司",
-     "order": 4
+     "id": "t5",
+     "title": "结案前夜",
+     "order": 6
     },
-    "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
+    "text": "已查明在名册上点墨的是程录事，只差当众拆穿。",
     "fields": {
-     "驻地": "北衙"
+     "驻地": "刑部"
     },
     "message": "这是按「结案前夜」读的，在此刻「初始」之后：那时的样子正文里还没发生，不当成已经发生的事",
     "relations": [
@@ -1003,6 +1075,11 @@
     ]
    },
    "result": {
+    "now": {
+     "id": "origin",
+     "title": "初始",
+     "order": 0
+    },
     "versions": [],
     "field_changes": [],
     "versions_note": "设定卡「查无此卡」不存在或不唯一",
@@ -1152,7 +1229,7 @@
     "title": "信的来历",
     "body": "信的来历\n青绫纸只在北衙内库里有。",
     "folder": null,
-    "updated_at": "2026-11-07T10:39:03.397427Z",
+    "updated_at": "2026-11-10T07:50:54.482414Z",
     "time_behavior": "不随时间变化"
    }
   },
@@ -1323,7 +1400,7 @@
     "concept": {
      "categories": [
       {
-       "id": "01M6TSE6A944GNNEQ6HW8CW2WF",
+       "id": "01M7270FDYYQ2MC0J1H98QDQZY",
        "name": "人物",
        "description": "",
        "template": "",
@@ -1338,7 +1415,7 @@
        "declared": true
       },
       {
-       "id": "01M6TSE6A9TE54EHJTN69KMVC9",
+       "id": "01M7270FDY6T1R4WSRJJNJDT0Z",
        "name": "势力",
        "description": "",
        "template": "",
@@ -1347,7 +1424,7 @@
        "declared": true
       },
       {
-       "id": "01M6TSE6A9S3PT4CNB7XSPZY8A",
+       "id": "01M7270FDYWA8SAGXTXYCQGGH3",
        "name": "物件",
        "description": "",
        "template": "",
@@ -1356,7 +1433,7 @@
        "declared": true
       },
       {
-       "id": "01M6TSE6A9EE2ZSWQYQFSSTEA0",
+       "id": "01M7270FDY2D3KASF5K7247NS4",
        "name": "地点",
        "description": "",
        "template": "",
@@ -1657,13 +1734,19 @@
       "counts": {
        "cards_appear": 0,
        "cards_end": 0,
-       "versions": 1,
+       "versions": 2,
        "plan_nodes": 2,
        "chapters": 0
       },
       "items": {
        "chapters": [],
        "card_changes": [
+        {
+         "id": "k1",
+         "kind": "concept",
+         "title": "沈砚",
+         "change": "改版"
+        },
         {
          "id": "rel1",
          "kind": "relation",
@@ -1742,7 +1825,7 @@
         "reason": "全书写作守则",
         "detail": {
          "kind": "rule",
-         "ruleId": "14d09c36203f4216bb194cebeab4c075",
+         "ruleId": "f69684b2de4545528471869dcaf44250",
          "text": "对白里不用感叹号。"
         }
        }
@@ -2140,11 +2223,11 @@
    "result": {
     "rules": [
      {
-      "id": "14d09c36203f4216bb194cebeab4c075",
+      "id": "f69684b2de4545528471869dcaf44250",
       "text": "对白里不用感叹号。",
       "enabled": true,
       "source": null,
-      "updated_at": "2026-11-07T10:39:03.410971Z",
+      "updated_at": "2026-11-10T07:50:54.508044Z",
       "scope": [],
       "scope_label": "全部",
       "included": true
@@ -2152,7 +2235,7 @@
     ],
     "disabled": [],
     "at": null,
-    "version": "2026-11-07T10:39:03.410971Z"
+    "version": "2026-11-10T07:50:54.508044Z"
    }
   },
   {
@@ -2164,7 +2247,7 @@
    "result": {
     "found": true,
     "name": "写作守则",
-    "body": "【写作守则 —— 全书通用，每一条都要照做】\n14d09c36203f4216bb194cebeab4c075 · 对白里不用感叹号。"
+    "body": "【写作守则 —— 全书通用，每一条都要照做】\nf69684b2de4545528471869dcaf44250 · 对白里不用感叹号。"
    }
   },
   {
@@ -2217,8 +2300,8 @@
    "result": {
     "message": "已记入清单第 1 条",
     "item": {
-     "id": "181fba12-794d-4a2e-84a4-21b5710c5717",
-     "setId": "091a33eb-c13f-4cd8-a74d-b6dde8ed2f99",
+     "id": "977a2e71-0031-419a-aee2-ce2bca159e70",
+     "setId": "9e6723e6-cf7a-4fd6-9e58-4e9349253f04",
      "position": 0,
      "kind": "writing.rule.add",
      "rationale": "录真回包要一条提议",
@@ -2227,16 +2310,16 @@
      "editedByAuthor": false,
      "status": "pending",
      "target": {
-      "ruleId": "01M6TSE8XN2BTSVXPB12E0KD0E",
+      "ruleId": "01M7270HFMSQ6G8QB331YMKKSN",
       "text": "对白里少用感叹号。"
      },
      "payload": {
-      "ruleId": "01M6TSE8XN2BTSVXPB12E0KD0E",
+      "ruleId": "01M7270HFMSQ6G8QB331YMKKSN",
       "text": "对白里少用感叹号。"
      },
      "base": {
       "exists": false,
-      "ruleId": "01M6TSE8XN2BTSVXPB12E0KD0E"
+      "ruleId": "01M7270HFMSQ6G8QB331YMKKSN"
      },
      "originalPayload": null,
      "application": null,
@@ -2244,7 +2327,7 @@
      "revertedAt": null,
      "outcomeNote": null,
      "derivedFromItemId": null,
-     "versionRootId": "181fba12-794d-4a2e-84a4-21b5710c5717",
+     "versionRootId": "977a2e71-0031-419a-aee2-ce2bca159e70",
      "versionNumber": 1
     }
    }
@@ -2253,16 +2336,16 @@
    "callId": "rc_read_proposal_versions",
    "name": "read_proposal_versions",
    "args": {
-    "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717"
+    "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70"
    },
    "result": {
     "found": true,
-    "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717",
+    "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70",
     "total": 1,
     "message": "这一条只有这一版，没有别的版本。",
     "versions": [
      {
-      "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717",
+      "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70",
       "version": 1,
       "status": "pending",
       "outcome": "还在待定",
@@ -2285,7 +2368,7 @@
    "args": {
     "decisions": [
      {
-      "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717",
+      "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70",
       "decision": "reject"
      }
     ]
@@ -2293,10 +2376,99 @@
    "result": {
     "results": [
      {
-      "item_id": "181fba12-794d-4a2e-84a4-21b5710c5717",
+      "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70",
       "title": "写作守则「对白里少用感叹号。」",
       "outcome": "rejected",
       "message": "已拒绝「写作守则「对白里少用感叹号。」」"
+     }
+    ]
+   }
+  },
+  {
+   "callId": "rc_read_card_versions_now_t3",
+   "name": "read_card",
+   "args": {
+    "id": "沈砚",
+    "at": "now",
+    "include": [
+     "versions"
+    ]
+   },
+   "result": {
+    "now": {
+     "id": "t3",
+     "title": "青绫抵司",
+     "order": 4
+    },
+    "versions": [
+     {
+      "at": {
+       "id": "t3",
+       "title": "青绫抵司",
+       "order": 4
+      },
+      "status": "now",
+      "projection": {
+       "state": "active",
+       "text": "巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
+       "as_of": "t3",
+       "as_of_title": "青绫抵司"
+      },
+      "fields": {
+       "驻地": "北衙"
+      }
+     },
+     {
+      "at": {
+       "id": "t5",
+       "title": "结案前夜",
+       "order": 6
+      },
+      "status": "after_now",
+      "projection": {
+       "state": "active",
+       "text": "已查明在名册上点墨的是程录事，只差当众拆穿。",
+       "as_of": "t5",
+       "as_of_title": "结案前夜"
+      },
+      "fields": {
+       "驻地": "刑部"
+      }
+     }
+    ],
+    "field_changes": [
+     {
+      "at": {
+       "id": "origin",
+       "title": "初始",
+       "order": 0
+      },
+      "status": "before_now",
+      "fields": {
+       "驻地": "南城"
+      }
+     },
+     {
+      "at": {
+       "id": "t3",
+       "title": "青绫抵司",
+       "order": 4
+      },
+      "status": "now",
+      "fields": {
+       "驻地": "北衙"
+      }
+     },
+     {
+      "at": {
+       "id": "t5",
+       "title": "结案前夜",
+       "order": 6
+      },
+      "status": "after_now",
+      "fields": {
+       "驻地": "刑部"
+      }
      }
     ]
    }
