@@ -6,10 +6,16 @@
 
 三（T10）：编号检查把真章节当成正文里的引用——书中间的「番外一」（拿它自己的号去比「第N章」那一串）、「第十章 决战（上）/（下）」的
 （下）、重号笔误「第十章 乙 / 第十章 丙」；反过来开头的目录每一行都认、变成 N 个空章。
+
+四（EXP-BATCH9 单 27 · R7 / R8）：「番外一 中秋，月圆」「尾声 归来！」这种关键字隔开了、标题里带标点的~~连候选都不是~~（标点那一道在算隔没隔开
+之前一刀切），书中间、书末悄悄并进上一章、预览里也看不出；章号带括号的~~剥装饰时成对的括号被拆掉一半~~（「【第1章】标题1」成了「】标题1」），
+`[ ]`、（ ）打头的整本书一章都认不出。写法照 exp 两个探针（`exp-batch8-evidence/r/probe_txt_split.py`、`probe_txt_brackets.py`）。
 """
 from __future__ import annotations
 
 from typing import Any
+
+import pytest
 
 from backend.txt_import import split_manuscript
 
@@ -159,3 +165,87 @@ def test_headings_with_no_text_that_are_not_repeated_later_are_still_chapters() 
     result = split_manuscript("第一章 入司\n第二章 点卯\n第三章 夜奔\n夜奔的正文。")
     assert _titles(result) == ["入司", "点卯", "夜奔"]
     assert result["rejected"] == []
+
+
+# —— 四：带标点的番外 / 尾声 / 楔子（R7）、章号带括号（R8） ——
+
+
+def _chapter_body(n: int) -> str:
+    return "\n".join(f"这是第{n}章的正文，第{k}段。" for k in range(1, 4))
+
+
+def _chapters(numbers: range, heading: str = "第{n}章 标题{n}") -> str:
+    return "".join(f"{heading.format(n=n)}\n{_chapter_body(n)}\n" for n in numbers)
+
+
+@pytest.mark.parametrize(("text", "titles", "own"), [
+    (_chapters(range(1, 6)) + "番外一 中秋，月圆\n番外的正文。\n", ["标题1", "标题2", "标题3", "标题4", "标题5", "番外一 中秋，月圆"], "番外的正文。"),
+    (_chapters(range(1, 6)) + "尾声 归来！\n尾声的正文。\n", ["标题1", "标题2", "标题3", "标题4", "标题5", "尾声 归来！"], "尾声的正文。"),
+    ("楔子 风起，云涌\n楔子的正文。\n" + _chapters(range(1, 6)), ["楔子 风起，云涌", "标题1", "标题2", "标题3", "标题4", "标题5"], "楔子的正文。"),
+    (_chapters(range(1, 3)) + "番外 小剧场，上\n番外正文。\n" + _chapters(range(3, 5)), ["标题1", "标题2", "番外 小剧场，上", "标题3", "标题4"], "番外正文。"),
+], ids=["tail-extra-comma", "tail-epilogue-bang", "head-prologue-comma", "mid-extra-comma"])
+def test_a_separated_keyword_heading_with_punctuation_is_its_own_chapter(text: str, titles: list[str], own: str) -> None:
+    """R7：关键字后面隔开了的，标题里带逗号、感叹号也认（同「第N章 你好，世界」），自成一章；上一章的正文里没有它，它自己的正文对。
+    变异点：标点那一道照旧在算隔没隔开之前一刀切——番外、尾声并进上一章，楔子那一段整段不导入。"""
+    result = split_manuscript(text, filename="probe.txt")
+    assert _titles(result) == titles
+    special = titles.index(next(title for title in titles if not title.startswith("标题")))
+    assert result["chapters"][special]["text"] == own
+    if special > 0:
+        assert result["chapters"][special - 1]["text"] == _chapter_body(special)
+    assert result["rejected"] == []
+
+
+def test_a_keyword_glued_to_a_long_sentence_in_the_text_is_still_not_a_chapter() -> None:
+    """负例：正文里关键字紧贴着字的长句（「尾声来了，大家都散了。」）照旧是弱写法、不认——不成章、也不列进没认的行，留在它那一章的正文里。
+    变异点：放宽过头，紧贴关键字的长句也认。"""
+    text = _chapters(range(1, 3)) + "尾声来了，大家都散了。\n" + _chapters(range(3, 5))
+    result = split_manuscript(text, filename="probe.txt")
+    assert _titles(result) == ["标题1", "标题2", "标题3", "标题4"]
+    assert result["chapters"][1]["text"].endswith("尾声来了，大家都散了。")
+    assert result["rejected"] == []
+
+
+def test_a_separated_keyword_line_that_is_too_long_is_listed_not_cut() -> None:
+    """长度那道照旧：关键字隔开了、带标点、超过 30 字的不自动认，列进没认的行（作者可以提为章），不切。"""
+    long_line = "番外 " + "这一回说的是，" * 5
+    text = _chapters(range(1, 3)) + long_line + "\n番外正文。\n"
+    result = split_manuscript(text, filename="probe.txt")
+    assert _titles(result) == ["标题1", "标题2"]
+    assert [(row["text"], "太长" in row["reason"]) for row in result["rejected"]] == [(long_line.strip(), True)]
+
+
+@pytest.mark.parametrize("heading", [
+    "【第{n}章】标题{n}", "[第{n}章]标题{n}", "〔第{n}章〕标题{n}", "〖第{n}章〗标题{n}", "（第{n}章）标题{n}",
+    "【第{n}章 标题{n}】", "第{n}章【标题{n}】", "第{n}章：标题{n}", "第{n}章 标题{n}",
+], ids=["full-bracket-number", "square-number", "tortoise-number", "lenticular-number", "paren-number",
+        "full-bracket-whole", "full-bracket-title", "colon", "space"])
+def test_a_chapter_number_in_brackets_gives_the_bare_title(heading: str) -> None:
+    """R8：章号外面包了一层括号的（【】〔〕〖〗[ ]（ ）），剥掉那一层再认，章名是「标题N」、不带半个括号；对照的三种照旧对。每一章的正文对。
+    变异点：剥装饰照旧拆半对（「】标题1」「【标题1」）；[ ]、（ ）打头的照旧不认（整本一章、章名是文件名）。"""
+    result = split_manuscript(_chapters(range(1, 6), heading), filename="probe.txt")
+    assert _titles(result) == [f"标题{n}" for n in range(1, 6)]
+    assert [chapter["text"] for chapter in result["chapters"]] == [_chapter_body(n) for n in range(1, 6)]
+    assert result["rejected"] == []
+
+
+def test_a_bracketed_note_at_the_end_of_a_chapter_title_keeps_both_brackets() -> None:
+    """R8 同一处：章名尾巴上一对括号（「【二更】」）整对留着，~~结尾那半个被当成装饰剥掉、剩「标题1【二更」~~。"""
+    result = split_manuscript(_chapters(range(1, 4), "第{n}章 标题{n}【二更】"), filename="probe.txt")
+    assert _titles(result) == [f"标题{n}【二更】" for n in range(1, 4)]
+
+
+def test_a_whole_line_in_parentheses_is_still_text() -> None:
+    """负例：正文里整行包在（ ）里的「（第三章完）」不成章（只有【】〖〗〔〕整行包着的才整对剥，同从前），留在那一章的正文里。"""
+    text = _chapters(range(1, 4)).replace(_chapter_body(3), _chapter_body(3) + "\n（第三章完）")
+    result = split_manuscript(text, filename="probe.txt")
+    assert _titles(result) == ["标题1", "标题2", "标题3"]
+    assert result["chapters"][2]["text"].endswith("（第三章完）")
+
+
+def test_a_bracketed_bare_number_is_listed_as_before() -> None:
+    """单子以外的写法照旧：「【1】标题1」（括号里只有号、没有「第…章」）不认，五行照旧列进没认的行（作者可以提为章）——这一单没把它放宽，
+    也没让它从预览里消失。"""
+    result = split_manuscript(_chapters(range(1, 6), "【{n}】标题{n}"), filename="probe.txt")
+    assert _titles(result) == ["probe"]
+    assert [row["text"] for row in result["rejected"]] == [f"{n}】标题{n}" for n in range(1, 6)]
