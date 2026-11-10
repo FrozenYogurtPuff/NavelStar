@@ -45,6 +45,25 @@ _NUM = r"[0-9０-９零〇一二两三四五六七八九十百千万]+"
 _TITLE_MAX = 30
 _EXPLICIT_TITLE_MAX = 60
 
+# 剥行首行尾装饰（R8，EXP-BATCH9 单 27）：~~`_DECOR` 里的【】〖〗〔〕一个一个剥~~——成对的被拆掉一半，「第1章【标题1】」成了「【标题1」、
+# 「【第1章】标题1」成了「】标题1」。现在括号认对：整行包在一对里整对剥（同从前）；打头那一对里只有「第N章 / 第N卷」的剥掉那一对、章号后面空一格
+# 接标题（`[ ]`、（ ）也认——从前以它们打头的整行连候选都不是）；结尾那一个跟前面配成对的留着，交 `_strip_title_decorations` 认。
+_BRACKET_DECOR = "【】〖〗〔〕"
+_PLAIN_DECOR = "".join(char for char in _DECOR if char not in _BRACKET_DECOR)
+_WHOLE_LINE_WRAPS = {"【": "】", "〖": "〗", "〔": "〕"}
+_HEADING_WRAPS = {**_WHOLE_LINE_WRAPS, "[": "]", "（": "）", "(": ")"}
+_BRACKET_OPENER = {closer: opener for opener, closer in _WHOLE_LINE_WRAPS.items()}
+_EXPLICIT_TOKEN = re.compile(rf"^第\s*{_NUM}\s*[{_UNITS_CHAPTER}{_UNITS_VOLUME}]$")
+# 关键字（楔子、番外……）后面隔没隔开（T1）：隔开了的是标题的写法（`strong`），紧贴着字的是正文里的长句也可能。
+_KEYWORD_SEPARATORS = ":：.．、·-—－_（(【[「『《〈\"'"
+# 章末标记（CONTROL 11-10 补）：「第N章 / 第N卷」后面只剩一个收尾字的行——「【第1章完】」「第1章完」「第1章（完）」「第1章 完结」——~~照常认成标题~~，
+# 每一章后面多切出一章「完」（三百章的书多出三百章）。认成章末标记：不当候选，留在上一章正文末尾，不进没认的行。收尾字前后的括号、空格、装饰、
+# 句末标点都不算字；后面还有别的字的（「第五章 完美的一天」「第3章 终局」）照常是章名。全书只出现一两次也一样：只有一个号加一个收尾字的，
+# 当章名用的几乎没有；按次数算的话一两处又会列进没认的行，要作者一行一行「当正文」。作者手动提为章的照旧认（`overrides` 那一条不经这里）。
+_END_WORDS = frozenset({"完", "完结", "完毕", "终", "终了", "结束"})
+_END_MARK_TRIM = " \t【】〖〗〔〕[]（）()：:·.．、-—－_~～。！!…"
+_END_MARKER = re.compile(rf"^第\s*{_NUM}\s*[{_UNITS_CHAPTER}{_UNITS_VOLUME}](.*)$")
+
 # Preview source is short-lived editing state, not authoritative user data. The cache
 # admits at most 32 MiB of UTF-8 source across 32 entries, with no single source above
 # 8 MiB. CPython may use up to four bytes per Unicode code point, so cached source is
@@ -180,12 +199,40 @@ def _number(value: str) -> int | None:
     return total + section + number
 
 
+def _trim_decorations(line: str) -> str:
+    """剥行首行尾的装饰，认括号成对（R8，见 `_BRACKET_DECOR` 上面那段）。剥到不再变为止，同从前 `strip` 两头一起剥。"""
+    while True:
+        before = line
+        line = line.strip(_PLAIN_DECOR + _INVISIBLE + " \t")
+        whole = next((opener for opener, closer in _WHOLE_LINE_WRAPS.items() if _outer_pair_encloses(line, opener, closer)), None)
+        if whole is not None:
+            line = line[1:-1]
+            continue
+        closer = _HEADING_WRAPS.get(line[:1])
+        end = line.find(closer, 1) if closer else -1
+        if end > 0 and _EXPLICIT_TOKEN.match(line[1:end].strip()):
+            line = f"{line[1:end].strip()} {line[end + 1:]}".strip()
+            continue
+        # 剩下没配上的照从前一个一个剥：打头的那个一律剥（「【1】标题1」照旧剩「1】标题1」、照旧列进没认的行）；结尾的那个跟前面
+        # 一个配成对的留着（「第1章【标题1】」「第1章 标题1【二更】」）。
+        while line[:1] and line[0] in _BRACKET_DECOR:
+            line = line[1:]
+        while line[-1:] and line[-1] in _BRACKET_DECOR and _BRACKET_OPENER.get(line[-1], "\0") not in line[:-1]:
+            line = line[:-1]
+        if line == before:
+            return line
+
+
 def _normal_line(raw: str) -> str:
-    line = raw.strip().replace("　", " ")
-    line = line.strip(_DECOR + _INVISIBLE + " \t")
+    line = _trim_decorations(raw.strip().replace("　", " "))
     if line.startswith("正文"):
-        line = line[2:].strip().strip(_DECOR + " \t")
+        line = _trim_decorations(line[2:].strip())
     return line
+
+
+def _separated(keyword_gap: str, rest: str) -> bool:
+    """关键字（楔子、番外……、第N章、纯数字）后面隔开了没有（`strong`）：关键字和号之间有空白，或者号后面什么都没有 / 是空白 / 是分隔符。"""
+    return keyword_gap != "" or not rest or rest[0].isspace() or rest[0] in _KEYWORD_SEPARATORS
 
 
 def _outer_pair_encloses(value: str, opener: str, closer: str) -> bool:
@@ -220,14 +267,27 @@ def _strip_title_decorations(value: str) -> str:
         value = value[1:-1].strip(_TITLE_SINGLE_DECOR)
 
 
+def _chapter_end_marker(line: str) -> bool:
+    """这一行是章末标记（「第N章完」一类，见 `_END_WORDS` 上面那段）：「第N章 / 第N卷」后面剥掉括号、空格、装饰，只剩一个收尾字。"""
+    match = _END_MARKER.match(line)
+    return match is not None and match.group(1).strip(_END_MARK_TRIM) in _END_WORDS
+
+
 def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
     line = _normal_line(raw)
     if not line or (set(line) <= set("=-*—_~＝－·．.") and len(line) >= 3):
         return None
+    if _chapter_end_marker(line):
+        return None
     explicit_chapter_or_volume = re.match(
         rf"^第\s*{_NUM}\s*[{_UNITS_CHAPTER}{_UNITS_VOLUME}]", line
     ) is not None
-    if not explicit_chapter_or_volume and any(c in line for c in _PUNCT):
+    # 带标点的行（R7，EXP-BATCH9 单 27）：~~不是「第N章 / 第N卷」明写的一律不当候选~~——这一刀在算「关键字后面隔没隔开」之前，「番外一 中秋，月圆」
+    # 「尾声 归来！」连候选都不是，悄悄并进上一章、预览里也看不出。现在关键字（楔子、番外……）后面隔开了的放宽到和「第N章」一样；紧贴着字的
+    # （「尾声来了，大家都散了。」）、序 / 序言 / 前言（本来就只当弱写法）、纯数字打头的、「卷N」照旧不认。长度那道照旧。
+    special = re.match(rf"^({_SPECIAL})(\s*)({_NUM})?(.*)$", line)
+    separated_special = special is not None and special.group(1) not in {"序言", "前言", "序"} and _separated(special.group(2), special.group(4))
+    if not explicit_chapter_or_volume and not separated_special and any(c in line for c in _PUNCT):
         return None
     length_limit = _EXPLICIT_TITLE_MAX if explicit_chapter_or_volume else _TITLE_MAX
     patterns = [
@@ -251,7 +311,7 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
         elif kind == "chapter" and not number or kind == "chapter" and pattern.endswith("(.*)$") and line[:1].isdigit() and not re.match(rf"^({_NUM})[.．、·\-—－_ \t]", line):
             continue
         else:
-            strong = (kind == "special" and match.group(2) != "") or not rest or rest[0].isspace() or rest[0] in ":：.．、·-—－_（(【[「『《〈\"'"
+            strong = _separated(match.group(2) if kind == "special" else "", rest)
         stripped_rest = _strip_title_decorations(rest)
         title = (
             stripped_rest

@@ -315,6 +315,50 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("read_card", json({ found: true, title: "沈砚", fields: { 境界: "" } }))).toBe("沈砚");
   });
 
+  /*
+    各版、字段变化那一处在此刻之后（EXP-BATCH10 单 28，be f62f91f 起每一处带 `status`）：只给 `after_now` 那几行末尾加「（此刻之后）」，同出场那一截的说法
+    （CONTROL 定）。~~一个字不标~~：作者在「过程」里分不出 AI 是不是把后面时刻写的设定当成现状读了。
+  */
+  const at = (id: string, title: string) => ({ id, title });
+  const tensed = (status: string | undefined) =>
+    json({
+      found: true,
+      versions: [{ at: at("t5", "结案前夜"), projection: { text: "已查明程录事。" }, ...(status === undefined ? {} : { status }) }],
+      field_changes: [{ at: at("t5", "结案前夜"), fields: { 驻地: "刑部" }, ...(status === undefined ? {} : { status }) }],
+    });
+
+  it("读设定卡各版、字段变化：此刻之后（after_now）那一版、那一处行末带「（此刻之后）」", () => {
+    expect(stepDescription("read_card", tensed("after_now"))).toBe("结案前夜：已查明程录事。（此刻之后）\n结案前夜起：驻地：刑部（此刻之后）");
+  });
+
+  it("此刻之前（before_now）、此刻那一版（now）不画；老记录没有 status 的照旧不画", () => {
+    for (const status of ["before_now", "now", undefined]) {
+      expect(stepDescription("read_card", tensed(status)), String(status)).toBe("结案前夜：已查明程录事。\n结案前夜起：驻地：刑部");
+    }
+  });
+
+  it("此刻空着、认不出那个时间点（now_unset）：不画——说不准是不是此刻之后，不替它说", () => {
+    expect(stepDescription("read_card", tensed("now_unset"))).toBe("结案前夜：已查明程录事。\n结案前夜起：驻地：刑部");
+  });
+
+  it("一张卡几版几处混着：只有 after_now 那几行带", () => {
+    const result = json({
+      found: true,
+      versions: [
+        { at: at("t3", "青绫抵司"), projection: { text: "仍未拆信。" }, status: "now" },
+        { at: at("t5", "结案前夜"), projection: { text: "已查明程录事。" }, status: "after_now" },
+      ],
+      field_changes: [
+        { at: null, fields: { 驻地: "南城" }, status: "before_now" },
+        { at: at("t3", "青绫抵司"), fields: { 驻地: "北衙" }, status: "now" },
+        { at: at("t5", "结案前夜"), fields: { 驻地: "刑部" }, status: "after_now" },
+      ],
+    });
+    expect(stepDescription("read_card", result)).toBe(
+      ["青绫抵司：仍未拆信。", "结案前夜：已查明程录事。（此刻之后）", "初始起：驻地：南城", "青绫抵司起：驻地：北衙", "结案前夜起：驻地：刑部（此刻之后）"].join("\n"),
+    );
+  });
+
   it("读计划节点：标题、正文、子节点数", () => {
     const result = json({ found: true, title: "沈砚入巡夜司", body: "以夜试入职。", children: [{}], children_total: 3 });
     expect(stepDescription("read_plan_node", result)).toBe("沈砚入巡夜司\n以夜试入职。\n子节点 3 个");

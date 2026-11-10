@@ -18,6 +18,9 @@ import { startOrganizerWorld, type World } from "./lib/world";
  * - 带版本读一张两个时间点改过字段值的卡：印出字段在各时间点的变化（~~read_card 只抄 versions，`field_changes` 从来没交出来~~）；
  * - 只要版本、只要别名，卡找不到：各说一句哪一样没读到、为什么（`versions_note` / `aliases_terms_note`，~~一片空白~~）。
  *
+ * be f62f91f 之后（EXP-BATCH10 单 28，VNOWSTEPS）：读卡各版、字段变化每一处带 `status`，此刻之后那一版、那一处行末带「（此刻之后）」（同出场那一截的说法）；
+ * 此刻那一版、此刻之前那一处不带。这一轮从界面发出去，此刻是作品停在的青绫抵司（t3）；k1 另在结案前夜（t5）写一版描述、一格字段值。
+ *
  * 模型那一侧是本机的假服务商（`lib/fakeChatProvider.ts`）：一轮里并行调这些工具。截图在仓库根的 `.tmp/steps-real-shape/`。
  */
 
@@ -29,6 +32,8 @@ const ROSTER = "名册上第三十七行被谁墨点过";
 const NOTE_ID = "01HZRECD0RDN0TE00000000AC0";
 /** 「人物」类新加的字段「驻地」（字段 id 也要 ULID）。 */
 const FIELD_ID = "01HZRECD0RDF1E1D0000000AB0";
+/** k1 在结案前夜（t5）那一版的描述：此刻（青绫抵司）之后。 */
+const T5_TEXT = "已查明在名册上点墨的是程录事，只差当众拆穿。";
 
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
   world: async ({}, use) => {
@@ -113,6 +118,9 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
   });
   await api(world, "PUT", "/cards/concept/k1/field-values", { timePointId: null, values: { [FIELD_ID]: "南城" } });
   await api(world, "PUT", "/cards/concept/k1/field-values", { timePointId: "t3", values: { [FIELD_ID]: "北衙" } });
+  // 结案前夜（t5）再写一版描述、一格字段值：此刻（青绫抵司）之后（VNOWSTEPS）。
+  await api(world, "PUT", "/cards/concept/k1/text", { timePointId: "t5", text: T5_TEXT });
+  await api(world, "PUT", "/cards/concept/k1/field-values", { timePointId: "t5", values: { [FIELD_ID]: "刑部" } });
   const book = (await api(world, "GET", "/work")) as Book;
   expect(book.nodes.length > 0 && book.materials.length > 0, "样书里没有计划节点 / 资料").toBe(true);
 
@@ -174,6 +182,14 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
 
   // 带版本读那张卡：字段在各时间点的变化，初始那一处在前、再按时间轴（be c3aea27 起才交）。
   await expect.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain("\n初始起：驻地：南城\n青绫抵司起：驻地：北衙");
+  // 此刻（青绫抵司）之后那一版、那一处行末带「（此刻之后）」（VNOWSTEPS，be f62f91f 起每一处带 status；~~一个字不标~~）。两句都是 soft：各自能红，
+  // 前一句红了不挡后一句（刀「不读 status」要红在这两句上；~~硬断言~~时只红到前一句）。
+  await expect.soft.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain(`\n结案前夜：${T5_TEXT}（此刻之后）\n`);
+  await expect.soft.poll(() => descriptionText(round, "sr_read_card_field_changes")).toContain("\n结案前夜起：驻地：刑部（此刻之后）");
+  // ……此刻那一版（青绫抵司）、此刻之前那一处（初始）不带：带的正好是那两行。
+  await expect
+    .poll(async () => (await descriptionText(round, "sr_read_card_field_changes")).split("\n").filter((line) => line.endsWith("（此刻之后）")))
+    .toEqual([`结案前夜：${T5_TEXT}（此刻之后）`, "结案前夜起：驻地：刑部（此刻之后）"]);
   // 只要版本、只要别名，卡找不到：两句都在，各带是哪一样没读到。
   await expect
     .poll(() => descriptionText(round, "sr_read_card_missing_sections"))

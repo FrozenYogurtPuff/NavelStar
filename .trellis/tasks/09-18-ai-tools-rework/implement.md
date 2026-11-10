@@ -3256,3 +3256,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - HAND30（fe cf623e7 + 379799a + bd72742）：`no-overwrite.spec:127` 门槛上红四次的根因——前端在 TOOL_CALL_END 就报 needs_author，后端 `_decide_all` 头上 `open_wait` 在 refresh_work 之后，`ai_decisions`「只收正在等的」→ 报告被丢、白等 30 秒（闲机 10 次里 2 次）。改成 `reportUntilHeard`：没收下且调用还在等就退避再报，收下 / 结果到了 / 30 秒上限任一就停。refresh_work 拉 1.5 秒改前 5/5 红、改后 5/5 绿；127 单跑 10/10；127 记账改成「每笔带 needs_author、最后一笔收下」。
   - 门槛 @3510e1c gate-3 PASS（ruff 0 / mypy 0 / pytest 4699 / verify 8053+1 / e2e 665）。刀：单 26 be 7/7、fe 4/4、HAND30 4/4。
   - 合入：quiet-8000 17:09:40 OK；ff 17:09:51；8000 worker 17:09:51 重起、OpenAPI 有 `time_point_not_found`；5174 发的 `aiDecisions.ts` 有 `reportUntilHeard`；两个地址 200。
+- **11-10 合入 `d3d1755`（单 27 TXT / Word 导入标题切错 + 单 28 AI 读设定卡各版不剧透）**：作者 11-10 在 exp 那边说「合并」（exp 转，指 CONTROL 问的「两单都合吗」；exp 在 d3d1755 上原样复跑两单探针全对）。不改表。
+  - 单 27（be f62af26 + c28a8ea + 3e1da5a + 4ce22f2，EXP-BATCH9 R7 / R8 + CONTROL 补）：关键字隔开了的番外 / 尾声 / 楔子标题带标点也认（同「第N章」）；剥行首行尾装饰认括号成对、「第N章」外包一层【】〔〕〖〗[ ]（ ）剥掉那一层；章末「第N章完 / 完结 / 终 / 结束」一类不当标题、留在上一章末尾、不进没认的行（「第五章 完美的一天」照认）。Word 导入同一条。
+  - 单 28（be 8e90537 + f62f91f，fe 5a1d8f0 + 399f053，EXP-BATCH10 R9）：`read_card` 各版、字段变化每一处带 `status`（before_now / now / after_now / now_unset，比法在 `story_position.point_status`），回包总带 `now`；工具说明补 after_now 不当现状。「过程」里 after_now 那几行末尾「（此刻之后）」。截图作者看过。
+  - 门槛 @d3d1755 gate-4 PASS（ruff 0 / mypy 0 / pytest 4734 / verify 8058+1 / e2e 665）。刀：单 27 9/9（@4ce22f2）、单 28 be 7/7（@8e90537）、fe 2/2（@399f053）。
+  - 合入：quiet-8000 20:16:49 OK；ff 20:17:01；8000 worker 20:17:01 重起（改动在工具 / 导入里、不进 OpenAPI，以重起时刻晚于合入为准）；5174 发的 `stepDescription.ts` 有 `afterNow`；两个地址 200。
