@@ -1260,6 +1260,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chapters/structure-undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Chapter Structure Undo
+         * @description 撤回作者自己拆的一章 / 合的几章：`kind` 是 `chapterSplit`（拆）或 `chapterMerge`（合），`before` / `after` 原样带那一下回包里的两格。
+         *     回包同 AI 采纳的撤回（`RestoreStructureResponse`：新的 revision、还原后的那一份结构，等于 `before`）。书在那之后被动过（那几章、它们的节拍、
+         *     对应正文、同卷的先后，哪一样不再是 `after`）→ 409 `already_modified`，一笔不写。`before` / `after` 不是同一下拆合的前后 → 422
+         *     `constraint_violated`（`detail` 是 `not_this_change`），一笔不写。
+         */
+        post: operations["post_chapter_structure_undo_chapters_structure_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/change-items/adopt": {
         parameters: {
             query?: never;
@@ -3885,6 +3908,20 @@ export interface components {
             after: components["schemas"]["ChapterStructure"];
         };
         /**
+         * ChapterStructureUndoBody
+         * @description `POST /chapters/structure-undo`（EXP-BATCH10 单 29）：撤回作者自己拆 / 合的那一下。`before` / `after` 原样带拆 / 合那一下回包
+         *     （`ChapterStructureChange`）里的两格。
+         */
+        ChapterStructureUndoBody: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chapterSplit" | "chapterMerge";
+            before: components["schemas"]["ChapterStructure"];
+            after: components["schemas"]["ChapterStructure"];
+        };
+        /**
          * ChapterTakeBackResponse
          * @description 「只拿回这一章」（`take_back.take_back_chapter`）：正文和节拍一趟写回那一份的样子。
          */
@@ -6062,6 +6099,20 @@ export interface components {
             fields?: components["schemas"]["FieldDefBody"][] | null;
             /** Dropvalues */
             dropValues?: boolean | null;
+        };
+        /**
+         * StructureAlreadyModified
+         * @description 撤回拆 / 合时书在那之后被动过（`POST /chapters/structure-undo` 的 409，EXP-BATCH10 单 29）：一笔不写。`detail` 是原因那几句
+         *     （「chapter structure changed」「chapter missing: …」之类，给日志看，前端不读）。
+         */
+        StructureAlreadyModified: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "already_modified";
+            /** Detail */
+            detail: string[];
         };
         /** TextBody */
         TextBody: {
@@ -9097,6 +9148,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreStructureResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_chapter_structure_undo_chapters_structure_undo_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterStructureUndoBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreStructureResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StructureAlreadyModified"];
                 };
             };
             /** @description Validation Error */

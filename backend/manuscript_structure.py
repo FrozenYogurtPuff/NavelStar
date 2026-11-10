@@ -8,7 +8,7 @@ from itertools import pairwise
 from typing import Any
 
 from .plan import StructureRuleError, _validate_id
-from .storage import NotFoundError, normalize_chapter_title
+from .storage import NotFoundError, PackageError, normalize_chapter_title
 
 
 class StructureModified(Exception):
@@ -587,6 +587,54 @@ def restore_beat_merge(package_path: str, application: Mapping[str, Any]) -> dic
             raise RuntimeError("beat merge restore write mismatch")
         revision = _bump(conn)
         return {"revision": revision, "restored": restored}
+
+
+def restore_structure(package_path: str, application: Mapping[str, Any]) -> dict[str, Any]:
+    """按 `application["kind"]` 撤回一下拆 / 合（章、节拍各两种）：AI 采纳的撤回（`POST /change-items/{id}/restore-structure`）、作者自己拆合的撤回
+    （`POST /chapters/structure-undo`，EXP-BATCH10 单 29）共用这一份，~~各写一份派发~~。书在那之后被动过抛 `StructureModified`。
+    按名字现查那四个函数（不建表）：测试 monkeypatch 模块上的 `restore_chapter_split` 那几条要能打进来。"""
+    kind = application["kind"]
+    if kind == "beatSplit":
+        return restore_beat_split(package_path, application)
+    if kind == "beatMerge":
+        return restore_beat_merge(package_path, application)
+    if kind == "chapterMerge":
+        return restore_chapter_merge(package_path, application)
+    if kind == "chapterSplit":
+        return restore_chapter_split(package_path, application)
+    raise ValueError(f"not a structure change: {kind}")
+
+
+def chapter_change_application(kind: str, before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """作者自己拆章 / 合章之后撤回一步（EXP-BATCH10 单 29）：前端把拆 / 合那一下回包（`ChapterStructureChange`）里的 `before` / `after` 原样带回来，
+    这里核两份是不是同一下拆 / 合的前后，对得上就拼成 `restore_structure` 要的那一份（合章补上 `keepChapterId`，就是 `after` 里剩下的那一章）。
+
+    还原函数自己只核「书现在 == after」（`capture_chapter_structure` 整份比，章、节拍、对应正文、同卷的先后都在里面；拆出来的章不在了、合掉的章 id
+    又有了也算）；`before` 它不核，是照着写回去的——AI 那一路的 `before` 是后端采纳时自己记的，这一路是前端送来的。所以这里照 `before` 把那一下
+    再算一遍（同 `split_chapter` / `merge_chapters` 用的 `plan_chapter_split` / `plan_chapter_merge`），要和 `after` 一模一样：对不上（两份不是同一下、
+    拆合对调、哪一格改过）抛 `StructureRuleError("not_this_change")`，422，一笔不写。"""
+    try:
+        if kind == "chapterSplit":
+            if len(before["chapters"]) != 1 or len(after["chapters"]) != 2:
+                raise StructureRuleError("not_this_change")
+            kept, created = after["chapters"]
+            planned = plan_chapter_split(before, utf16_len(kept["text"]), created["id"], created["title"])
+            application = {"kind": kind, "before": before, "after": after}
+        elif kind == "chapterMerge":
+            if len(before["chapters"]) < 2 or len(after["chapters"]) != 1:
+                raise StructureRuleError("not_this_change")
+            keep_id = after["chapters"][0]["id"]
+            planned = plan_chapter_merge(before, [row["id"] for row in before["chapters"]], keep_id)
+            application = {"kind": kind, "before": before, "after": after, "keepChapterId": keep_id}
+        else:
+            raise StructureRuleError("not_this_change")
+    except (PackageError, ValueError):
+        # 算那一下时撞上的规则（偏移出界、新章 id 在拆之前就有了（`DuplicateIdError`）、合的几章不挨着、章 id 不在 `before` 里……）都是
+        # 「两份对不上」，不是这本书有什么不许。只算、不碰书，这里没有读写库会抛的错。
+        raise StructureRuleError("not_this_change") from None
+    if planned != after:
+        raise StructureRuleError("not_this_change")
+    return application
 
 
 def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_id: str, new_title: str) -> dict[str, Any]:
