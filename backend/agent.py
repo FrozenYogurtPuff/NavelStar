@@ -144,6 +144,7 @@ from .collab import (
     APPROVED_HANDOFF_STEP,
     CACHE_HIT_FIELDS,
     append_round_tool_call,
+    begin_round_on_thread,
     clear_round_running,
     load_history,
     mark_round_running,
@@ -4265,6 +4266,14 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     # 这条对话上一轮还没收尾（作者刚点了停止、那一轮正在存）：等它存完再往下——读历史、判「这条对话是不是新的」都要看见它
     # （`_settle_previous_rounds`）。
     await _settle_previous_rounds(package, thread_id)
+    # 「协作对话管理」（单 35）：往一条已删除的对话里接着说（另一个标签页刚删了它）——不开跑，~~悄悄存进一条看不见的对话~~、~~自己撤回删除~~（作者删它
+    # 多半就是要 AI 忘掉那几句）：409 `thread_deleted`，先在管理里撤回删除。已归档的接着说就回到显示中（作者 11-10「接着说就自动取消归档」）。
+    if await asyncio.to_thread(begin_round_on_thread, package, thread_id) == "deleted":
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=409, content={
+            "error": "thread_deleted",
+            "detail": "这条对话已经删除了；在「协作对话管理」里撤回删除以后再接着说",
+        })
     # The protocol normally resends the whole client-owned thread. It is not
     # authoritative here: only the newly submitted user message crosses into
     # the adapter; prior messages come exclusively from collab.sqlite3.

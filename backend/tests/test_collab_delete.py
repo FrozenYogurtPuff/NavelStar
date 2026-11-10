@@ -1,8 +1,9 @@
 """删一轮、删整条对话（作者 10-07：「历史协作可以删除单轮，或删除整个thread」；order-fe-collab-delete）。
 
 `DELETE /agent/threads/{thread_id}`、`DELETE /agent/threads/{thread_id}/rounds/{round_id}`：
-- 一个事务里删掉那几轮的 `round`、`tool_call`、`context_snapshot`，它们提的 `change_set` / `change_item`，以及那几条提议的采纳记录指着的墓碑；
-- 回 `{deletedRounds, deletedItems}`；不在 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是人话；
+- ~~一个事务里删掉那几轮的 `round`、`tool_call`、`context_snapshot`，它们提的 `change_set` / `change_item`，以及那几条提议的采纳记录指着的墓碑~~
+  ——作者 11-10「删对话不再真删」（EXP-BATCH15 单 35）：挪进「已删除」，一样不删，协作栏、AI 看不见，「协作对话管理」里撤得回（`test_collab_manage.py`）；
+- 回 `{deletedRounds, deletedItems}`（挪进已删除的轮次、提议条数）；不在、已经删了 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是人话；
 - **只动协作库**：已采纳进书里的改动留在书里，作品库的内容一行不动（比的是逻辑内容 `iterdump`，不比文件字节，理由在 `_work_dump` 上）。
 
 夹具（样例书《巡夜录》）：
@@ -127,32 +128,40 @@ def _items(package: Path) -> set[str]:
     return {str(row[0]) for row in _collab(package, "SELECT id FROM change_item")}
 
 
-def test_delete_one_round_takes_its_messages_tools_and_proposals_and_nothing_else(
+# ~~删一轮 / 删整条一行不剩（连墓碑一起）~~——作者 11-10「删对话不再真删」（EXP-BATCH15 单 35）：挪进「已删除」，一样不删；协作栏、AI 看不见，
+# 「协作对话管理」里看得见、撤得回删除，墓碑还归那张卡。下面几条照新规矩改写（原来那几个名字：
+# ~~test_delete_one_round_takes_its_messages_tools_and_proposals_and_nothing_else~~、
+# ~~test_delete_a_round_keeps_the_adopted_change_in_the_book_and_drops_only_its_own_tombstone~~、~~test_delete_a_whole_thread~~、
+# ~~test_deleting_the_last_round_deletes_the_thread~~）。
+
+
+def _rows(package: Path) -> dict[str, int]:
+    return {table: _count(package, table) for table in ("round", "tool_call", "context_snapshot", "change_set", "change_item", "tombstone", "thread")}
+
+
+def test_delete_one_round_moves_it_into_deleted_and_keeps_every_row(
     seeded: Path, client: TestClient, book: dict[str, str]
 ) -> None:
-    before = {table: _count(seeded, table, "round_id<>?", ("r2",)) for table in ("tool_call", "context_snapshot", "change_set")}
+    rows = _rows(seeded)
     response = client.delete("/agent/threads/t1/rounds/r2")
     assert response.status_code == 200, response.text
     assert response.json() == {"deletedRounds": 1, "deletedItems": 1}
 
-    # 那一轮：消息、工具调用、上下文、提议一行不剩。
-    for table in ("tool_call", "context_snapshot", "change_set"):
-        assert _count(seeded, table, "round_id=?", ("r2",)) == 0, table
-    assert _count(seeded, "round", "id=?", ("r2",)) == 0
-    assert book["C"] not in _items(seeded)
-    # 别的轮（同一条对话的 r1、别的对话的 r3）一行不少。
-    for table, count in before.items():
-        assert _count(seeded, table, "round_id<>?", ("r2",)) == count, table
-    assert {book["A"], book["B"], book["D"]} <= _items(seeded)
-    assert _count(seeded, "round", "id IN ('r1','r3')") == 2
-    # 读对话：只剩第一轮；对话清单里它还在、1 轮。
-    thread = client.get("/agent/threads/t1").json()
-    assert [one["id"] for one in thread["rounds"]] == ["r1"]
+    # 一行不少：消息、工具调用、上下文、提议都还在库里；那一轮记上删除的那一刻。
+    assert _rows(seeded) == rows
+    assert _collab(seeded, "SELECT deleted_at IS NOT NULL FROM round WHERE id='r2'") == [(1,)]
+    assert {book["A"], book["B"], book["C"], book["D"]} <= _items(seeded)
+    # 协作栏：只剩第一轮，清单里 1 轮；它提的那一条不在这条对话的提议里。管理那一路：两轮都在，r2 标已删除。
+    assert [one["id"] for one in client.get("/agent/threads/t1").json()["rounds"]] == ["r1"]
     listed = {one["threadId"]: one for one in client.get("/agent/threads").json()}
     assert listed["t1"]["roundCount"] == 1
+    assert "r2" not in {one["id"] for one in client.get("/change-sets", params={"threadId": "t1"}).json()}
+    assert book["C"] not in {one["id"] for one in client.get("/change-items").json()}
+    managed = client.get("/agent/manage/threads/t1").json()
+    assert [(one["id"], one["deleted"]) for one in managed["rounds"]] == [("r1", False), ("r2", True)]
 
 
-def test_delete_a_round_keeps_the_adopted_change_in_the_book_and_drops_only_its_own_tombstone(
+def test_delete_a_round_keeps_the_adopted_change_its_card_and_both_tombstones(
     seeded: Path, client: TestClient, book: dict[str, str]
 ) -> None:
     dump = _work_dump(seeded)
@@ -163,39 +172,48 @@ def test_delete_a_round_keeps_the_adopted_change_in_the_book_and_drops_only_its_
     assert _work_dump(seeded) == dump
     with closed_after(connect(seeded)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM plan_node WHERE id='n6'").fetchone()[0] == 0
-    # 那张卡的墓碑走不到了，删掉；作者自己删 n4 的那一份不动（大纲里 ⌘Z 还要用）。
+    # ~~那张卡的墓碑删掉~~：留着、还归那张卡（通用复原口子照旧拒它，`adopted_by`）；作者自己删 n4 的那一份也不动。
     tombstones = {str(row[0]) for row in _collab(seeded, "SELECT id FROM tombstone")}
-    assert book["adopted_tombstone"] not in tombstones
-    assert book["own_tombstone"] in tombstones
+    assert {book["adopted_tombstone"], book["own_tombstone"]} <= tombstones
+    assert client.post(f"/tombstones/{book['adopted_tombstone']}/restore").status_code == 409
     assert client.post(f"/tombstones/{book['own_tombstone']}/restore").status_code == 200
+    # 那张卡照样能从卡上撤回（删除类走 restore-removed）：n6 回来。
+    assert client.post(f"/change-items/{book['A']}/restore-removed").status_code == 200
+    with closed_after(connect(seeded)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM plan_node WHERE id='n6'").fetchone()[0] == 1
 
 
-def test_delete_a_whole_thread(seeded: Path, client: TestClient, book: dict[str, str]) -> None:
-    dump = _work_dump(seeded)
+def test_delete_a_whole_thread_moves_it_into_deleted(seeded: Path, client: TestClient, book: dict[str, str]) -> None:
+    dump, rows = _work_dump(seeded), _rows(seeded)
     response = client.delete("/agent/threads/t1")
     assert response.status_code == 200, response.text
     assert response.json() == {"deletedRounds": 2, "deletedItems": 3}
     assert "t1" not in {one["threadId"] for one in client.get("/agent/threads").json()}
     assert client.get("/agent/threads/t1").status_code == 404
-    for table in ("round", "change_set"):
-        assert _count(seeded, table, "thread_id=?", ("t1",)) == 0, table
-    assert _count(seeded, "tool_call", "round_id IN ('r1','r2')") == 0
-    assert _count(seeded, "context_snapshot", "round_id IN ('r1','r2')") == 0
-    assert _items(seeded) == {book["D"]}
-    # 别的对话一行不少；作品库内容一行没动、采纳进去的那一笔还在书里。
+    assert _rows(seeded) == rows
+    assert {one["id"] for one in client.get("/change-items").json()} == {book["D"]}
+    # 别的对话一行不少；作品库内容一行没动、采纳进去的那一笔还在书里；两份墓碑都在。
     assert [one["id"] for one in client.get("/agent/threads/t2").json()["rounds"]] == ["r3"]
     assert _work_dump(seeded) == dump
-    tombstones = {str(row[0]) for row in _collab(seeded, "SELECT id FROM tombstone")}
-    assert tombstones == {book["own_tombstone"]}
+    assert {str(row[0]) for row in _collab(seeded, "SELECT id FROM tombstone")} == {book["adopted_tombstone"], book["own_tombstone"]}
+    # 管理里是已删除，两轮都在；撤回删除回到协作栏。
+    managed = client.get("/agent/manage/threads/t1").json()
+    assert managed["status"] == "deleted" and [one["deleted"] for one in managed["rounds"]] == [True, True]
+    assert client.post("/agent/manage/threads/t1/restore").status_code == 200
+    assert [one["id"] for one in client.get("/agent/threads/t1").json()["rounds"]] == ["r1", "r2"]
+    assert {book["A"], book["B"], book["C"], book["D"]} <= {one["id"] for one in client.get("/change-items").json()}
 
 
-def test_deleting_the_last_round_deletes_the_thread(seeded: Path, client: TestClient, book: dict[str, str]) -> None:
-    # 作者 09-17：「这一个空对话就不应该出现」——0 轮的对话不留在清单里。
+def test_deleting_the_last_shown_round_moves_the_whole_thread_into_deleted(seeded: Path, client: TestClient, book: dict[str, str]) -> None:
+    # 作者 09-17：「这一个空对话就不应该出现」——0 轮的对话不留在清单里：整条挪进已删除（那一轮不单记，撤回整条连它一起回来）。
     response = client.delete("/agent/threads/t2/rounds/r3")
     assert response.status_code == 200, response.text
     assert response.json() == {"deletedRounds": 1, "deletedItems": 1}
     assert "t2" not in {one["threadId"] for one in client.get("/agent/threads").json()}
     assert client.get("/agent/threads/t2").status_code == 404
+    assert client.get("/agent/manage/threads", params={"status": "deleted"}).json()[0]["threadId"] == "t2"
+    assert client.post("/agent/manage/threads/t2/restore").status_code == 200
+    assert [one["id"] for one in client.get("/agent/threads/t2").json()["rounds"]] == ["r3"]
 
 
 def test_a_running_round_cannot_be_deleted_nor_its_thread(seeded: Path, client: TestClient, book: dict[str, str]) -> None:

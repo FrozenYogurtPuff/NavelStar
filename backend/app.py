@@ -1297,6 +1297,69 @@ class AgentThread(ResponseModel):
     mode_changes: list[AgentModeChange]
 
 
+# 「协作对话管理」（作者 11-10，EXP-BATCH15 单 35；合同 `contracts/collab-manage.json`）：显示中 / 已归档 / 已删除三种，全部对话都在。
+ThreadStatus = Literal["shown", "archived", "deleted"]
+
+
+class ManagedThreadSummary(ResponseModel):
+    """管理里的一条对话。`roundCount` 显示中的轮次、`deletedRoundCount` 单删的轮次；`firstMessage` 是最早那一轮作者的话（含已删除的那一轮）。"""
+
+    thread_id: str
+    status: ThreadStatus
+    status_at: str | None
+    focus: dict[str, Any]
+    created_at: str
+    updated_at: str
+    round_count: int
+    deleted_round_count: int
+    first_message: str | None
+
+
+class ManagedRound(AgentRound):
+    """管理里读一条对话的一轮：同协作栏那一轮，多两格。`deleted` 这一轮看不见（单删的，或者整条已删除）；`deletedAt` 单删那一刻，整条删的是 `null`。"""
+
+    deleted: bool
+    deleted_at: str | None
+
+
+class ManagedThread(ResponseModel):
+    """管理里读一条对话：全部轮次都在（已删除的也在、标出来），全部交接单都在。"""
+
+    thread_id: str
+    status: ThreadStatus
+    status_at: str | None
+    focus: dict[str, Any]
+    rounds: list[ManagedRound]
+    handoffs: list[AgentHandoff]
+    mode_changes: list[AgentModeChange]
+
+
+class ThreadStatusRefusal(ResponseModel):
+    """要换的状态跟它现在的对不上（409）：`detail` 是给作者的那一句。"""
+
+    error: Literal["wrong_status"]
+    detail: str
+
+
+class ThreadDeletedRefusal(ResponseModel):
+    """往一条已删除的对话里接着说（`POST /agent/chat`，409）：先在「协作对话管理」里撤回删除。"""
+
+    error: Literal["thread_deleted"]
+    detail: str
+
+
+class UndoCheck(ResponseModel):
+    """这一条现在撤不撤得回（`GET /change-items/{id}/undo-check`，只问不写）。`canUndo`：true 撤得回；false 撤不回——`code` / `why` 同真点「撤回」时回的
+    那一句，`reasons` 是哪几样变了、`plain` 是它们说成的一句人话（`tombstone.plain_reasons`）；`null` 是这一类不归后端撤回（`not_on_backend`），
+    照卡上原来那一路。"""
+
+    can_undo: bool | None
+    code: str | None
+    why: str | None
+    reasons: list[str]
+    plain: str | None
+
+
 class HandoffRefBody(StrictRequest):
     chapter_id: str
     paragraph_start: int
@@ -1480,10 +1543,11 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt", "/agent/open-thread") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt", "/agent/open-thread") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
         # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
+        # 「协作对话管理」（`/agent/manage/...`，单 35）：归档、撤回删除只动协作库，不打「当天第一次改动前」那个点。
         # 开着哪条对话（`/agent/open-thread`，EXP-BATCH13 单 32）：切一下对话就写一次，只进协作库、不碰书，不打「当天第一次改动前」那个点。
         # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
@@ -2247,9 +2311,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         rebuild(chosen)
         return organizer_status(chosen, app.state.organizer.worker_for(chosen))
 
-    @app.post("/agent/chat", response_model=None)
+    @app.post("/agent/chat", response_model=None, responses={409: {"model": ThreadDeletedRefusal}})
     async def post_agent_chat(request: Request, package: str | None = None) -> Any:
-        """Dispatch an AG-UI request using server-owned conversation history."""
+        """Dispatch an AG-UI request using server-owned conversation history.
+
+        往一条已删除的对话里接着说：409 `thread_deleted`，不开跑（单 35）；已归档的接着说就回到显示中。"""
         selected = selected_package(package)
         thread_id = request.headers.get("x-agent-thread-id") or request.query_params.get("threadId")
         if not thread_id:
@@ -2556,8 +2622,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=404, detail="thread not found")
         return await _agent.wait_run_settled(str(selected), thread_id, run_id)
 
-    # 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）。只动协作库：已采纳进书里的改动留在书里；规矩写在
-    # `collab.delete_round` 上头。不在 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是给作者看的那句话。
+    # 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）：单 35 起~~真删~~挪进「已删除」，一样不删，在「协作对话管理」
+    # 里找得回、撤回删除（`/agent/manage/...`）；规矩写在 `collab.delete_round` 上头。只动协作库。不在（或已经删了）404；那一轮（或这条对话里
+    # 某一轮）还在跑 409，detail 是给作者看的那句话。回包照旧 `{deletedRounds, deletedItems}`：挪进已删除的轮次、提议条数。
     @app.delete(
         "/agent/threads/{thread_id}", response_model=None,
         responses={200: {"model": CollabDeleteResponse}},
@@ -2590,6 +2657,83 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RoundStillRunning as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    # 「协作对话管理」（作者 11-10，EXP-BATCH15 单 35；合同 `contracts/collab-manage.json`）：这本书所有的协作对话——显示中、已归档、已删除——按状态筛、
+    # 按第一句搜；点进一条全部轮次都在（已删除的标出来）；归档、取消归档、撤回删除（整条 / 一轮）。没有「彻底删除」、不过期。只动协作库，不打
+    # 「当天第一次改动前」那个点（`history_write_guard` 跳过 `/agent/manage/`）。
+    @app.get("/agent/manage/threads", response_model=None, responses={200: {"model": list[ManagedThreadSummary]}})
+    def list_managed_agent_threads(
+        status: ThreadStatus | None = None, q: str | None = None, package: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """全部对话，最近说过的在前。`status` 只看那一种；`q` 按第一句搜（最早那一轮作者的话，含已删除的那一轮，不分大小写）。"""
+        from .collab import list_managed_threads
+        selected = selected_package(package)
+        package_db_path(selected)
+        return list_managed_threads(str(selected), status, q)
+
+    @app.get("/agent/manage/threads/{thread_id}", response_model=None, responses={200: {"model": ManagedThread}})
+    def get_managed_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        """读一条对话（什么状态都行，时间线上点对话名也开这里）：全部轮次，已删除的 `deleted: true`；全部交接单。没有这条对话 404。"""
+        from .handoff_store import list_handoffs
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="没有这条对话")
+        try:
+            thread = load_thread(str(selected), thread_id, include_deleted=True)
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if thread is None:
+            raise HTTPException(status_code=404, detail="没有这条对话")
+        return {**thread, "handoffs": list_handoffs(str(selected), thread_id, include_deleted=True)}
+
+    def moved_thread(selected: Path, thread_id: str, action: str) -> dict[str, Any] | JSONResponse:
+        from .collab import WrongThreadStatus, move_thread
+        try:
+            return move_thread(str(selected), thread_id, action)
+        except CollaborationNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except WrongThreadStatus as exc:
+            return JSONResponse(status_code=409, content={"error": "wrong_status", "detail": str(exc)})
+
+    @app.post(
+        "/agent/manage/threads/{thread_id}/archive", response_model=None,
+        responses={200: {"model": ManagedThreadSummary}, 409: {"model": ThreadStatusRefusal}},
+    )
+    def archive_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        """归档：显示中 → 已归档（不在协作栏列表里，内容一样不少；接着说就自动回到显示中）。不是显示中的 409 `wrong_status`。"""
+        return moved_thread(selected_package(package), thread_id, "archive")
+
+    @app.post(
+        "/agent/manage/threads/{thread_id}/unarchive", response_model=None,
+        responses={200: {"model": ManagedThreadSummary}, 409: {"model": ThreadStatusRefusal}},
+    )
+    def unarchive_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        """取消归档：已归档 → 显示中（不自动钉成开着的那一条）。不是已归档的 409。"""
+        return moved_thread(selected_package(package), thread_id, "unarchive")
+
+    @app.post(
+        "/agent/manage/threads/{thread_id}/restore", response_model=None,
+        responses={200: {"model": ManagedThreadSummary}, 409: {"model": ThreadStatusRefusal}},
+    )
+    def restore_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        """撤回删除整条：已删除 → 显示中（不自动钉）；单删过的那几轮照旧是已删除。不是已删除的 409。"""
+        return moved_thread(selected_package(package), thread_id, "restore")
+
+    @app.post(
+        "/agent/manage/threads/{thread_id}/rounds/{round_id}/restore", response_model=None,
+        responses={200: {"model": ManagedThreadSummary}, 409: {"model": ThreadStatusRefusal}},
+    )
+    def restore_agent_round(thread_id: str, round_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        """撤回删除一轮：回到原来的位置，下一轮又发给模型；这条对话整条删了的话一起回到显示中。回这一条对话。没有这一轮 404；这一轮没删 409。"""
+        from .collab import WrongThreadStatus, restore_round
+        selected = selected_package(package)
+        try:
+            return restore_round(str(selected), thread_id, round_id)
+        except CollaborationNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except WrongThreadStatus as exc:
+            return JSONResponse(status_code=409, content={"error": "wrong_status", "detail": str(exc)})
 
     @app.get("/history", response_model=list[HistoryListEntry], responses={200: {"model": list[HistoryListEntry]}})
     def get_history(
@@ -2687,15 +2831,17 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def post_history_restore(version_id: str, package: str | None = None) -> dict[str, Any]:
         return restore_version(str(selected_package(package)), version_id)
 
+    # 单 35：缺省不带已删除的轮次 / 整条里的（协作栏、页边卡、「待处理 N 条」、历史红点都读这两条）；`includeDeleted=true`（「协作对话管理」）全带，
+    # 每一组都带 `deleted`（缺省那一份全是 false）。
     @app.get("/change-sets", response_model=None, responses={200: {"model": list[ChangeSetView]}})
-    def get_change_sets(threadId: str | None = None, package: str | None = None) -> list[dict[str, Any]]:
+    def get_change_sets(threadId: str | None = None, includeDeleted: bool = False, package: str | None = None) -> list[dict[str, Any]]:
         from .change_set import list_change_sets
-        return list_change_sets(str(selected_package(package)), threadId)
+        return list_change_sets(str(selected_package(package)), threadId, include_deleted=includeDeleted)
 
     @app.get("/change-sets/{set_id}/items", response_model=None, responses={200: {"model": list[ChangeItemView]}})
-    def get_change_set_items(set_id: str, package: str | None = None) -> list[dict[str, Any]]:
+    def get_change_set_items(set_id: str, includeDeleted: bool = False, package: str | None = None) -> list[dict[str, Any]]:
         from .change_set import list_items
-        return list_items(str(selected_package(package)), set_id)
+        return list_items(str(selected_package(package)), set_id, include_deleted=includeDeleted)
 
     @app.get("/change-items", response_model=None, responses={200: {"model": list[ChangeItemView]}})
     def get_change_items(
@@ -2906,6 +3052,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return adopt_module.adopt_items(
             str(selected_package(package)), None, body.itemIds, by="author", seen=seen, batch=body.batch,
         ).public()
+
+    # 撤得回吗（单 35「协作对话管理」：已删除那几轮里已采纳的，撤不回的灰着「已无法撤回」加一句为什么）：同真点「撤回」那一份判法（`adopt._plan_undo`），
+    # 只问不写、不拿采纳锁。没有这一条也是 200（`canUndo: false`、`code: missing`）。
+    @app.get("/change-items/{item_id}/undo-check", response_model=None, responses={200: {"model": UndoCheck}})
+    def get_change_item_undo_check(item_id: str, package: str | None = None) -> dict[str, Any]:
+        from . import adopt as adopt_module
+        return adopt_module.undo_check(str(selected_package(package)), item_id)
 
     @app.post("/change-items/{item_id}/undo", response_model=None, responses={200: {"model": UndoResponse}})
     def post_change_item_undo(item_id: str, package: str | None = None) -> dict[str, Any]:

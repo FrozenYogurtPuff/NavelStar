@@ -202,6 +202,10 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 
 # This checks only declared OpenAPI shapes, not runtime response keys; 368ae4e
 # demonstrated that declaration and implementation can drift independently.
+# 「协作对话管理」列表里的一项，同归档 / 取消归档 / 撤回删除回的那一条（单 35）。
+MANAGED_SUMMARY = {"threadId", "status", "statusAt", "focus", "createdAt", "updatedAt", "roundCount", "deletedRoundCount", "firstMessage"}
+
+
 def test_write_responses_describe_contract_shapes(
     seeded: Path, tmp_path: Path, monkeypatch,
 ) -> None:
@@ -237,6 +241,14 @@ def test_write_responses_describe_contract_shapes(
         # 删整条对话 / 删一轮（作者 10-07）：删了几轮、几条提议。
         ("delete", "/agent/threads/{thread_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
         ("delete", "/agent/threads/{thread_id}/rounds/{round_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
+        # 「协作对话管理」（EXP-BATCH15 单 35，合同 contracts/collab-manage.json）。
+        ("get", "/agent/manage/threads"): ("ManagedThreadSummary", MANAGED_SUMMARY),
+        ("get", "/agent/manage/threads/{thread_id}"): ("ManagedThread", {"threadId", "status", "statusAt", "focus", "rounds", "handoffs", "modeChanges"}),
+        ("post", "/agent/manage/threads/{thread_id}/archive"): ("ManagedThreadSummary", MANAGED_SUMMARY),
+        ("post", "/agent/manage/threads/{thread_id}/unarchive"): ("ManagedThreadSummary", MANAGED_SUMMARY),
+        ("post", "/agent/manage/threads/{thread_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
+        ("post", "/agent/manage/threads/{thread_id}/rounds/{round_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
+        ("get", "/change-items/{item_id}/undo-check"): ("UndoCheck", {"canUndo", "code", "why", "reasons", "plain"}),
         # AI 照作者的话采纳的那一条，前端没采纳成：报给后端那一次 decide_proposals（作者 10-11）。
         ("post", "/agent/threads/{thread_id}/decisions/{call_id}"): ("AiDecisionReport", {"accepted"}),
         # 本次会话里刚回完的那一轮按前端的 runId 要用量和模型（作者 10-15）。
@@ -515,6 +527,7 @@ def test_write_responses_describe_contract_shapes(
             assert response_schema == {}
             continue
         if method == "get" and path in {"/history", "/chapters/{chapter_id}/history", "/change-sets", "/change-sets/{set_id}/items", "/change-items", "/agent/threads",
+                                        "/agent/manage/threads",
                                         "/agent/threads/{thread_id}/handoffs"}:
             assert response_schema["type"] == "array"
             assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"

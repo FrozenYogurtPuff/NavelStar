@@ -531,6 +531,9 @@ class ChangeSetView(ResponseModel):
     round_id: str
     created_at: str
     status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
+    # 这一组所在那一轮 / 那一条已删除（「协作对话管理」，单 35）。每一组都带；不带 `includeDeleted=true` 读的那一份本来就只有活着的，全是 false。
+    # ~~只有带 `includeDeleted=true` 读的时候才有~~：声明了的格子每一行都要有（`test_response_shapes`）。
+    deleted: bool | None = None
 
 
 class ChangeItemView(ResponseModel):

@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from . import cards as _cards  # noqa: F401  # register card aggregate loader
 from . import field_templates
-from .collab import _connect
+from .collab import _connect, live_sets
 from .plan import PlanConstraintError, validate_plan_node_landing
 from .projection import INITIAL_VALUE_KEY, field_value_at, version_at
 from .rule_scopes import RuleScopeError, normalize_scope
@@ -550,7 +550,13 @@ def family_items(package: str | Path, thread_id: str, item_id: str) -> list[dict
         if row is None or row[0] != thread_id:
             return None
         family = tuple(_lineage_of(conn, item_id))
-        rows = conn.execute(f"{_ITEM_SELECT} WHERE id IN ({','.join('?' for _ in family)})", family).fetchall()
+        # 已删除的轮次里那几版不给 AI 看（单 35，`collab.live_sets`）；第几版照旧按整家数（`_versions_of`），号不跟着变。
+        rows = conn.execute(
+            f"{_ITEM_SELECT} WHERE id IN ({','.join('?' for _ in family)}) "
+            f"AND set_id IN (SELECT s.id FROM change_set s WHERE {live_sets('s')})", family,
+        ).fetchall()
+        if item_id not in {str(row["id"]) for row in rows}:
+            return None
         return sorted(_views(conn, rows), key=lambda view: int(view["versionNumber"]))
     finally:
         conn.close()
@@ -563,7 +569,7 @@ def first_pending_after(package: str | Path, thread_id: str, item_id: str) -> st
     try:
         rows = conn.execute(
             "SELECT i.id, s.status='pending' AND i.status='pending' FROM change_item i JOIN change_set s ON s.id=i.set_id "
-            "WHERE s.thread_id=? ORDER BY s.created_at, s.rowid, i.position",
+            f"WHERE s.thread_id=? AND {live_sets('s')} ORDER BY s.created_at, s.rowid, i.position",
             (thread_id,),
         ).fetchall()
     finally:
@@ -709,17 +715,27 @@ def append_item(
         conn.close()
 
 
-def list_change_sets(package: str | Path, thread_id: str | None = None) -> list[dict[str, Any]]:
+def list_change_sets(package: str | Path, thread_id: str | None = None, *, include_deleted: bool = False) -> list[dict[str, Any]]:
+    """这条对话（不带是全书）的清单。单 35：缺省只列活着的（`collab.live_sets`：已删除的轮次、已删除的整条提的不列——协作栏、页边、历史红点
+    都读这一条）；`include_deleted`（「协作对话管理」）全列。每一组都带 `deleted`（这一组所在那一轮 / 那一条已删除；缺省那一份全是 false）：
+    ~~只有带 `include_deleted` 才有这一格~~——声明了的格子每一行都要有（`test_response_shapes`）。"""
     conn = _open(package)
     try:
-        query = "SELECT * FROM change_set"
+        clauses: list[str] = []
         args: tuple[str, ...] = ()
         if thread_id is not None:
-            query += " WHERE thread_id=?"
+            clauses.append("thread_id=?")
             args = (thread_id,)
+        live = live_sets("change_set")
+        if not include_deleted:
+            clauses.append(live)
+        query = f"SELECT *, NOT ({live}) AS deleted FROM change_set" + (f" WHERE {' AND '.join(clauses)}" if clauses else "")
         rows = conn.execute(query + " ORDER BY created_at, rowid", args).fetchall()
         # This exit does not pass through `_row`; it needs its own camelising.
-        return [_camel_keys(dict(row)) for row in rows]
+        views = [_camel_keys(dict(row)) for row in rows]
+        for view in views:
+            view["deleted"] = bool(view["deleted"])
+        return views
     finally:
         conn.close()
 
@@ -734,6 +750,7 @@ def list_thread_items(
     conn = _open(package)
     try:
         where, args = ("s.thread_id=?", (thread_id,)) if status is None else ("s.thread_id=? AND i.status=?", (thread_id, status))
+        where += f" AND {live_sets('s')}"  # 已删除的轮次里的不给 AI 看（单 35）：提议结局、待处理那一段都读这里
         rows = conn.execute(
             f"SELECT i.*, {_original_column('i')} FROM change_item i JOIN change_set s ON s.id=i.set_id "
             f"WHERE {where} ORDER BY s.created_at DESC, s.rowid DESC, i.position DESC LIMIT ?",
@@ -749,7 +766,7 @@ def count_thread_items(package: str | Path, thread_id: str, status: ChangeStatus
     conn = _open(package)
     try:
         row = conn.execute(
-            "SELECT COUNT(*) FROM change_item i JOIN change_set s ON s.id=i.set_id WHERE s.thread_id=? AND i.status=?",
+            f"SELECT COUNT(*) FROM change_item i JOIN change_set s ON s.id=i.set_id WHERE s.thread_id=? AND i.status=? AND {live_sets('s')}",
             (thread_id, status),
         ).fetchone()
         return int(row[0])
@@ -763,7 +780,7 @@ def list_items_of_kinds(package: str | Path, kinds: Sequence[str]) -> list[dict[
     try:
         rows = conn.execute(
             f"SELECT i.*, s.thread_id, {_original_column('i')} FROM change_item i JOIN change_set s ON s.id=i.set_id "
-            f"WHERE i.kind IN ({','.join('?' for _ in kinds)}) ORDER BY s.created_at, s.rowid, i.position",
+            f"WHERE i.kind IN ({','.join('?' for _ in kinds)}) AND {live_sets('s')} ORDER BY s.created_at, s.rowid, i.position",
             tuple(kinds),
         ).fetchall()
         return _views(conn, rows)
@@ -777,7 +794,7 @@ def list_pending_thread_items(package: str | Path, thread_id: str) -> list[dict[
     try:
         rows = conn.execute(
             f"SELECT i.*, {_original_column('i')} FROM change_item i JOIN change_set s ON s.id=i.set_id "
-            "WHERE s.thread_id=? AND s.status='pending' AND i.status='pending' "
+            f"WHERE s.thread_id=? AND s.status='pending' AND i.status='pending' AND {live_sets('s')} "
             "ORDER BY s.created_at, s.rowid, i.position",
             (thread_id,),
         ).fetchall()
@@ -790,7 +807,11 @@ def list_items(
     package: str | Path,
     set_id: str | None = None,
     status: ChangeStatus | None = None,
+    *,
+    include_deleted: bool = False,
 ) -> list[dict[str, Any]]:
+    """一组（不带是全书）的条目。单 35：缺省只读活着的那几组（`collab.live_sets`：页边卡、「待处理 N 条」、历史红点、全书提议清单、AI 读待处理
+    的那几处都走这里）；`include_deleted`（「协作对话管理」）全读。"""
     conn = _open(package)
     try:
         query = _ITEM_SELECT
@@ -802,6 +823,8 @@ def list_items(
         if status is not None:
             clauses.append("status=?")
             args.append(status)
+        if not include_deleted:
+            clauses.append(f"set_id IN (SELECT s.id FROM change_set s WHERE {live_sets('s')})")
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         rows = conn.execute(query + " ORDER BY set_id, position", tuple(args)).fetchall()

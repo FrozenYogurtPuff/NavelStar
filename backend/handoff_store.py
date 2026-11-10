@@ -136,11 +136,15 @@ def _with_words(row: sqlite3.Row | None, round_id: str, kind: str, text: str) ->
     return json.dumps(words, ensure_ascii=False)
 
 
-def list_handoffs(package: str | Path, thread_id: str) -> list[dict[str, Any]]:
-    """这条对话的全部交接单，按起草的先后。"""
+def list_handoffs(package: str | Path, thread_id: str, *, include_deleted: bool = False) -> list[dict[str, Any]]:
+    """这条对话的全部交接单，按起草的先后。单 35：缺省不带已删除那几轮起草的（协作栏、AI 每轮那一行「交接单」都读这里，删了就不给 AI 看）；
+    `include_deleted`（「协作对话管理」）全带。"""
+    hidden = "" if include_deleted else " AND created_round_id NOT IN (SELECT id FROM round WHERE deleted_at IS NOT NULL)"
     with closed_after(_connect(package)) as conn:
         _heal(conn, package, thread_id)
-        rows = conn.execute("SELECT * FROM handoff WHERE thread_id=? ORDER BY created_at, rowid", (thread_id,)).fetchall()
+        rows = conn.execute(
+            f"SELECT * FROM handoff WHERE thread_id=?{hidden} ORDER BY created_at, rowid", (thread_id,)
+        ).fetchall()
     return [_view(row) for row in rows]
 
 

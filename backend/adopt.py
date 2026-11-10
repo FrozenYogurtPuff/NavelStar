@@ -563,9 +563,57 @@ UNDO_NO_POINT = "「撤回变更前」那个历史点没存上，撤回没有写
 UNDO_WRITE_FAILED = "写回作品那一步没成，书没动"
 
 
+@dataclass
+class _UndoPlan:
+    """撤回判得过：要写回的那一份墓碑、这一条。"""
+
+    item: dict[str, Any]
+    tombstone: dict[str, Any]
+
+
+def _plan_undo(package: str, item_id: str) -> _UndoPlan | tuple[str, str, dict[str, Any] | None, list[str]]:
+    """撤回这一条判不判得过（不写）：过了回 `_UndoPlan`，不过回（code, why, 这一条, 原因）。`undo_item` 真撤回、`undo_check` 只问，都走这一份
+    （单 35「协作对话管理」灰着「已无法撤回」要的那一句，跟真点下去回的那一句是同一句）。已删除那几轮里的提议照样能撤：这里按 id 读，不看删没删。"""
+    from .change_set import get_item_in_thread
+
+    found = get_item_in_thread(package, item_id)
+    if found is None:
+        return "missing", MISSING, None, []
+    item, owner = found
+    if str(item["kind"]) not in ADOPT_KINDS:
+        return "not_on_backend", UNDO_NOT_ON_BACKEND, item, []
+    if item["status"] != "adopted":
+        return "not_adopted", UNDO_NOT_ADOPTED, item, []
+    application = adopt_undo.parse_application(item)
+    if application is None:
+        return "no_application", UNDO_NO_APPLICATION, item, []
+    work = load_work(package)
+    locked = _locked(package, owner, item, work)
+    if locked is not None:
+        return locked[0], locked[1], item, []
+    tombstone = tombstone_module.get(package, str(application.get("tombstoneId")))
+    with open_package(package) as conn:
+        verdict = adopt_undo.assess(item, conn, tombstone)
+    if verdict["outcome"] != "revertible" or tombstone is None:
+        return "modified", UNDO_MODIFIED, item, list(verdict["reasons"])
+    return _UndoPlan(item, tombstone)
+
+
+def undo_check(package: str | Path, item_id: str) -> dict[str, Any]:
+    """问一下这一条现在撤不撤得回（`GET /change-items/{id}/undo-check`，单 35），不写、不拿采纳锁。`canUndo`：true 撤得回；false 撤不回，`why` 是
+    那一句、`reasons` / `plain` 是哪几样变了（`tombstone.plain_reasons` 那一句人话）；`null` 是这一类不归后端撤回（`not_on_backend`），照卡上
+    原来那一路。"""
+    plan = _plan_undo(str(package), item_id)
+    if isinstance(plan, _UndoPlan):
+        return {"canUndo": True, "code": None, "why": None, "reasons": [], "plain": None}
+    code, why, _item, reasons = plan
+    return {"canUndo": None if code == "not_on_backend" else False, "code": code, "why": why, "reasons": reasons,
+            "plain": tombstone_module.plain_reasons(reasons) if reasons else None}
+
+
 def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], bool] | None = None) -> UndoOutcome:
-    """撤回一条已采纳的提议，一趟做完：读条目和记录、判（`adopt_undo.assess`）、打「撤回变更前」的点、写回、条目回到待处理（`revert_status`）。"""
-    from .change_set import get_item_in_thread, revert_status
+    """撤回一条已采纳的提议，一趟做完：读条目和记录、判（`_plan_undo` → `adopt_undo.assess`）、打「撤回变更前」的点、写回、条目回到待处理（`revert_status`）。"""
+    from .change_set import revert_status
 
     package = str(package)
 
@@ -577,26 +625,11 @@ def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], boo
         gated = _gate(still_open)
         if gated is not None:
             return refused(*gated, None)
-        found = get_item_in_thread(package, item_id)
-        if found is None:
-            return refused("missing", MISSING, None)
-        item, owner = found
-        if str(item["kind"]) not in ADOPT_KINDS:
-            return refused("not_on_backend", UNDO_NOT_ON_BACKEND, item)
-        if item["status"] != "adopted":
-            return refused("not_adopted", UNDO_NOT_ADOPTED, item)
-        application = adopt_undo.parse_application(item)
-        if application is None:
-            return refused("no_application", UNDO_NO_APPLICATION, item)
-        work = load_work(package)
-        locked = _locked(package, owner, item, work)
-        if locked is not None:
-            return refused(*locked, item)
-        tombstone = tombstone_module.get(package, str(application.get("tombstoneId")))
-        with open_package(package) as conn:
-            verdict = adopt_undo.assess(item, conn, tombstone)
-        if verdict["outcome"] != "revertible" or tombstone is None:
-            return refused("modified", UNDO_MODIFIED, item, verdict["reasons"])
+        plan = _plan_undo(package, item_id)
+        if not isinstance(plan, _UndoPlan):
+            code, why, refused_item, reasons = plan
+            return refused(code, why, refused_item, reasons)
+        item, tombstone = plan.item, plan.tombstone
         _session_point(package)
         try:
             from .history import before_revert

@@ -355,7 +355,7 @@ def test_an_auto_round_is_stored_and_read_back_and_an_author_round_is_not_marked
     assert rounds[1]["userMessage"] == SAY["text"]
 
 
-def test_deleting_rounds_and_threads_takes_the_auto_records_with_them(
+def test_deleting_rounds_and_threads_that_carry_auto_records_hides_them(
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, client = book
@@ -364,7 +364,8 @@ def test_deleting_rounds_and_threads_takes_the_auto_records_with_them(
     monkeypatch.setattr(agent_module, "configured_model", lambda *_: _chat_model())
     assert _chat(client, SAY["text"], run_id="run-auto-1", forwarded={"auto": {"runId": "auto-1", "step": 1}}).status_code == 200
     first, second = (one["id"] for one in _rounds(client))
-    # 外键：替身那一步挂在第一轮上、自动那一格挂在第二轮上，删哪一轮都得先删它们。
+    # 替身那一步挂在第一轮上、自动那一格挂在第二轮上。~~删哪一轮都得先删它们（外键）~~：单 35 起删一轮 / 整条是挪进「已删除」、一样不删，
+    # 这几行跟着留着；协作栏里看不见。
     assert client.delete(f"/agent/threads/{THREAD}/rounds/{first}").status_code == 200
     assert [one["id"] for one in _rounds(client)] == [second]
     assert client.delete(f"/agent/threads/{THREAD}").status_code == 200

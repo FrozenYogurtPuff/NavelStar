@@ -221,7 +221,7 @@ def test_the_forced_body_is_what_read_skill_gives_the_same_function_with_its_lim
     assert calls == [(None, "review")]
 
 
-def test_the_round_record_names_the_forced_skills_and_deleting_the_round_takes_them(
+def test_the_round_record_names_the_forced_skills_and_deleting_the_round_keeps_them(
     seeded: Path, skills: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     requests: list[dict[str, Any]] = []
@@ -237,12 +237,16 @@ def test_the_round_record_names_the_forced_skills_and_deleting_the_round_takes_t
     _, said = _round_text(_main(requests)[0])
     assert said.count("【技能：审稿】") == 1
 
-    # 删这一轮，记着的那几项跟着删。
+    # 删这一轮：~~记着的那几项跟着删~~——单 35 起删一轮是挪进「已删除」，一样不删（撤回删除时原样回来）；协作栏里看不见这一轮。
     import sqlite3
 
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        kept = conn.execute("SELECT COUNT(*) FROM round_forced_skill").fetchone()
     delete_round(seeded, THREAD, first["id"])
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
-        assert conn.execute("SELECT COUNT(*) FROM round_forced_skill").fetchone() == (0,)
+        assert conn.execute("SELECT COUNT(*) FROM round_forced_skill").fetchone() == kept != (0,)
+    shown = load_thread(seeded, THREAD)
+    assert shown is not None and [one["id"] for one in shown["rounds"]] == [second["id"]]
 
 
 def test_the_thread_endpoint_gives_forced_skills_per_round(seeded: Path, skills: Path, monkeypatch: pytest.MonkeyPatch) -> None:

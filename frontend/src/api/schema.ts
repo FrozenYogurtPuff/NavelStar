@@ -623,6 +623,8 @@ export interface paths {
         /**
          * Post Agent Chat
          * @description Dispatch an AG-UI request using server-owned conversation history.
+         *
+         *     往一条已删除的对话里接着说：409 `thread_deleted`，不开跑（单 35）；已归档的接着说就回到显示中。
          */
         post: operations["post_agent_chat_agent_chat_post"];
         delete?: never;
@@ -893,6 +895,126 @@ export interface paths {
         post?: never;
         /** Delete Agent Round */
         delete: operations["delete_agent_round_agent_threads__thread_id__rounds__round_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/manage/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Managed Agent Threads
+         * @description 全部对话，最近说过的在前。`status` 只看那一种；`q` 按第一句搜（最早那一轮作者的话，含已删除的那一轮，不分大小写）。
+         */
+        get: operations["list_managed_agent_threads_agent_manage_threads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/manage/threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Managed Agent Thread
+         * @description 读一条对话（什么状态都行，时间线上点对话名也开这里）：全部轮次，已删除的 `deleted: true`；全部交接单。没有这条对话 404。
+         */
+        get: operations["get_managed_agent_thread_agent_manage_threads__thread_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/manage/threads/{thread_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive Agent Thread
+         * @description 归档：显示中 → 已归档（不在协作栏列表里，内容一样不少；接着说就自动回到显示中）。不是显示中的 409 `wrong_status`。
+         */
+        post: operations["archive_agent_thread_agent_manage_threads__thread_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/manage/threads/{thread_id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unarchive Agent Thread
+         * @description 取消归档：已归档 → 显示中（不自动钉成开着的那一条）。不是已归档的 409。
+         */
+        post: operations["unarchive_agent_thread_agent_manage_threads__thread_id__unarchive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/manage/threads/{thread_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Agent Thread
+         * @description 撤回删除整条：已删除 → 显示中（不自动钉）；单删过的那几轮照旧是已删除。不是已删除的 409。
+         */
+        post: operations["restore_agent_thread_agent_manage_threads__thread_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/manage/threads/{thread_id}/rounds/{round_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Agent Round
+         * @description 撤回删除一轮：回到原来的位置，下一轮又发给模型；这条对话整条删了的话一起回到显示中。回这一条对话。没有这一轮 404；这一轮没删 409。
+         */
+        post: operations["restore_agent_round_agent_manage_threads__thread_id__rounds__round_id__restore_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1302,6 +1424,23 @@ export interface paths {
         put?: never;
         /** Post Change Items Adopt */
         post: operations["post_change_items_adopt_change_items_adopt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-items/{item_id}/undo-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Change Item Undo Check */
+        get: operations["get_change_item_undo_check_change_items__item_id__undo_check_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3717,6 +3856,8 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
+            /** Deleted */
+            deleted?: boolean | null;
         };
         /** ChangeStatusBody */
         ChangeStatusBody: {
@@ -4902,6 +5043,103 @@ export interface components {
             revision: number;
             /** Locks */
             locks: components["schemas"]["LockRef"][];
+        };
+        /**
+         * ManagedRound
+         * @description 管理里读一条对话的一轮：同协作栏那一轮，多两格。`deleted` 这一轮看不见（单删的，或者整条已删除）；`deletedAt` 单删那一刻，整条删的是 `null`。
+         */
+        ManagedRound: {
+            /** Id */
+            id: string;
+            /** Createdat */
+            createdAt: string;
+            /** Focus */
+            focus: {
+                [key: string]: unknown;
+            };
+            /** Usermessage */
+            userMessage: string;
+            /** Contexttext */
+            contextText: string;
+            /** Segments */
+            segments: components["schemas"]["AgentSegment"][];
+            /** Toolcalls */
+            toolCalls: components["schemas"]["AgentToolCall"][];
+            /** Assistanttext */
+            assistantText: string;
+            /** Assistanttextunavailable */
+            assistantTextUnavailable: boolean;
+            /** Forcedskills */
+            forcedSkills: components["schemas"]["AgentForcedSkill"][];
+            quote: components["schemas"]["AgentRoundQuote"] | null;
+            /** Ended */
+            ended: ("stopped" | "failed") | null;
+            usage: components["schemas"]["AgentRoundUsage"] | null;
+            model: components["schemas"]["AgentRoundModel"] | null;
+            writer: components["schemas"]["AgentRoundWriter"] | null;
+            auto: components["schemas"]["AgentRoundAuto"] | null;
+            /** Autosteps */
+            autoSteps: components["schemas"]["AgentAutoStep"][];
+            /** Mode */
+            mode: ("readonly" | "review" | "continuous" | "auto") | null;
+            /** Deleted */
+            deleted: boolean;
+            /** Deletedat */
+            deletedAt: string | null;
+        };
+        /**
+         * ManagedThread
+         * @description 管理里读一条对话：全部轮次都在（已删除的也在、标出来），全部交接单都在。
+         */
+        ManagedThread: {
+            /** Threadid */
+            threadId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "shown" | "archived" | "deleted";
+            /** Statusat */
+            statusAt: string | null;
+            /** Focus */
+            focus: {
+                [key: string]: unknown;
+            };
+            /** Rounds */
+            rounds: components["schemas"]["ManagedRound"][];
+            /** Handoffs */
+            handoffs: components["schemas"]["AgentHandoff"][];
+            /** Modechanges */
+            modeChanges: components["schemas"]["AgentModeChange"][];
+        };
+        /**
+         * ManagedThreadSummary
+         * @description 管理里的一条对话。`roundCount` 显示中的轮次、`deletedRoundCount` 单删的轮次；`firstMessage` 是最早那一轮作者的话（含已删除的那一轮）。
+         */
+        ManagedThreadSummary: {
+            /** Threadid */
+            threadId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "shown" | "archived" | "deleted";
+            /** Statusat */
+            statusAt: string | null;
+            /** Focus */
+            focus: {
+                [key: string]: unknown;
+            };
+            /** Createdat */
+            createdAt: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Roundcount */
+            roundCount: number;
+            /** Deletedroundcount */
+            deletedRoundCount: number;
+            /** Firstmessage */
+            firstMessage: string | null;
         };
         /** ManuscriptImportBody */
         ManuscriptImportBody: {
@@ -6205,6 +6443,19 @@ export interface components {
             /** Timepointid */
             timePointId: string | null;
         };
+        /**
+         * ThreadDeletedRefusal
+         * @description 往一条已删除的对话里接着说（`POST /agent/chat`，409）：先在「协作对话管理」里撤回删除。
+         */
+        ThreadDeletedRefusal: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "thread_deleted";
+            /** Detail */
+            detail: string;
+        };
         /** ThreadEntry */
         ThreadEntry: {
             /** Id */
@@ -6221,6 +6472,19 @@ export interface components {
             kind: "note" | "candidate" | "analysis";
             /** Text */
             text: string;
+        };
+        /**
+         * ThreadStatusRefusal
+         * @description 要换的状态跟它现在的对不上（409）：`detail` 是给作者的那一句。
+         */
+        ThreadStatusRefusal: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "wrong_status";
+            /** Detail */
+            detail: string;
         };
         /** TimeNode */
         TimeNode: {
@@ -6351,6 +6615,24 @@ export interface components {
              * @description 稿子里认出来、但这一次不建的卷（书里已有「未分卷」的章）；没有是 []。
              */
             skippedVolumes: components["schemas"]["SkippedVolume"][];
+        };
+        /**
+         * UndoCheck
+         * @description 这一条现在撤不撤得回（`GET /change-items/{id}/undo-check`，只问不写）。`canUndo`：true 撤得回；false 撤不回——`code` / `why` 同真点「撤回」时回的
+         *     那一句，`reasons` 是哪几样变了、`plain` 是它们说成的一句人话（`tombstone.plain_reasons`）；`null` 是这一类不归后端撤回（`not_on_backend`），
+         *     照卡上原来那一路。
+         */
+        UndoCheck: {
+            /** Canundo */
+            canUndo: boolean | null;
+            /** Code */
+            code: string | null;
+            /** Why */
+            why: string | null;
+            /** Reasons */
+            reasons: string[];
+            /** Plain */
+            plain: string | null;
         };
         /**
          * UndoResponse
@@ -7853,6 +8135,15 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadDeletedRefusal"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -8423,6 +8714,241 @@ export interface operations {
             };
         };
     };
+    list_managed_agent_threads_agent_manage_threads_get: {
+        parameters: {
+            query?: {
+                status?: ("shown" | "archived" | "deleted") | null;
+                q?: string | null;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedThreadSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_managed_agent_thread_agent_manage_threads__thread_id__get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedThread"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_agent_thread_agent_manage_threads__thread_id__archive_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedThreadSummary"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadStatusRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unarchive_agent_thread_agent_manage_threads__thread_id__unarchive_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedThreadSummary"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadStatusRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_agent_thread_agent_manage_threads__thread_id__restore_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedThreadSummary"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadStatusRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_agent_round_agent_manage_threads__thread_id__rounds__round_id__restore_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                round_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedThreadSummary"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadStatusRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_history_history_get: {
         parameters: {
             query?: {
@@ -8834,6 +9360,7 @@ export interface operations {
         parameters: {
             query?: {
                 threadId?: string | null;
+                includeDeleted?: boolean;
                 package?: string | null;
             };
             header?: never;
@@ -8865,6 +9392,7 @@ export interface operations {
     get_change_set_items_change_sets__set_id__items_get: {
         parameters: {
             query?: {
+                includeDeleted?: boolean;
                 package?: string | null;
             };
             header?: never;
@@ -9261,6 +9789,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdoptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_change_item_undo_check_change_items__item_id__undo_check_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoCheck"];
                 };
             };
             /** @description Validation Error */

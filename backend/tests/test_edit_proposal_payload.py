@@ -411,7 +411,7 @@ def test_rerolling_an_edited_proposal_keeps_it_pending_with_its_edit_and_origina
     assert new is not None and new["originalPayload"] is None and new["editedByAuthor"] is False
 
 
-def test_deleting_the_round_deletes_the_originals_of_its_proposals(seeded: Path, client: TestClient) -> None:
+def test_deleting_the_round_keeps_the_originals_of_its_proposals(seeded: Path, client: TestClient) -> None:
     from pydantic_ai.messages import ModelResponse, TextPart
 
     for round_id in ("r1", "r2"):
@@ -423,9 +423,11 @@ def test_deleting_the_round_deletes_the_originals_of_its_proposals(seeded: Path,
     _edit(client, gone, OUTLINE_EDITED)
     _edit(client, kept, OUTLINE_EDITED)
 
+    # ~~删这一轮，它的提议留的 AI 原稿跟着删~~——单 35 起挪进「已删除」，AI 原稿一样不删（撤回删除时原样回来）。
+    before = _originals(seeded)
     deleted = client.delete("/agent/threads/t/rounds/r1")
     assert deleted.status_code == 200, deleted.text
-    assert [row[0] for row in _originals(seeded)] == [kept]
+    assert _originals(seeded) == before and {row[0] for row in before} == {gone, kept}
 
 
 # ---------------------------------------------------------------------------
