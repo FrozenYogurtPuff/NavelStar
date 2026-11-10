@@ -408,17 +408,19 @@ def slim_line(content: Any, ledger: ReplayLedger) -> str | None:
         state = ledger.items.get(str(item["id"]))
         if state is None or state.status not in SETTLED_STATUSES:
             return None
-        lines.append(_item_line(item, state))
+        lines.append(item_line(item, state))
     return "\n".join(lines)
 
 
-def _item_line(item: Mapping[str, Any], state: ItemState) -> str:
+def item_line(item: Mapping[str, Any], state: ItemState, *, head: str = SLIM_LINE_HEAD) -> str:
+    """一条提议说成一行：`head`｜第几条｜哪一类｜改的是什么｜结局｜作者理由（有才有）｜编号｜要看原文用 read_proposal_versions。瘦身（`slim_line`）
+    和压缩摘要的程序块（`compaction.program_block`）都用它。"""
     # 结局的说法和每轮附上的「提议结局」、`read_proposal_versions` 是同一份（`agent._outcome_of`）；`agent` 自己 import 了 `collab`，用到时才拿。
     from .agent import _outcome_of
 
     current = {**item, "status": state.status, "editedByAuthor": state.edited_by_author, "outcomeNote": state.outcome_note}
     outcome, reason = _outcome_of(current)
-    fields = [SLIM_LINE_HEAD]
+    fields = [head]
     if isinstance(item.get("position"), int):
         fields.append(f"第 {item['position'] + 1} 条")
     fields += [str(item["kind"]), _slim_label(item), outcome]
@@ -507,3 +509,8 @@ def _slim_answer(part: Any, decision: tuple[str, Any]) -> Any:
         shorter = replace(part, content={"error": value})
     now = shorter.model_response() if isinstance(shorter, RetryPromptPart) else shorter.model_response_str()
     return shorter if len(now) < len(sent) else part
+
+
+# 压缩摘要那一段的开头（单 33 第二步 ⑤）：重发时放在留下的第一轮作者那句话前面（同开场盘点，`collab.load_history_rounds`）。OpenAI 兼容那条路上
+# 照它认出那一条、和紧跟着的作者那一条合成一条（`settings.opening_with_first_words`；有开场盘点时两样合成一段、开头是开场盘点那一行）。
+SUMMARY_LEAD = "压缩摘要（系统附上的，不是作者的话）"

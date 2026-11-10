@@ -30,6 +30,8 @@ from pydantic_ai.models.openai import (
 )
 from pydantic_ai.providers.openai import OpenAIProvider
 
+from .history_pointers import SUMMARY_LEAD
+
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
 
 # 一轮进行中正在流的那一次模型请求（作者 10-16：「加载的时候……能不能一直更新呢」）：`agent.dispatch` 读回包那一段挂上一个收件的（`live_stream_sink`），
@@ -1281,14 +1283,17 @@ def opening_with_first_words(openai_messages: list[Any]) -> list[Any]:
     ~~两条挨着的 user~~：本轮那一段 10-12 修过同一个形状（`round_instructions_last` 那一段写着原因：new-api 转 Claude 用一个空格把相邻的 user
     字符串拼起来、`deepseek-reasoner` 对挨着的 user 回 400），开场这一对漏了——拼起来以后作者第一句话落进「开场盘点（系统附上的，不是作者的话）」
     那一条里，之后每一轮都这样。用字符串不用内容块列表（同 `round_instructions_last`）。只在发出去的这一串里合：存的照旧是盘点（`thread.opening_text`）
-    和作者原话（`round.user_message`）两样。作者那一条不是一段纯文字（带图之类）就不合。"""
+    和作者原话（`round.user_message`）两样。作者那一条不是一段纯文字（带图之类）就不合。
+
+    压过的对话（单 33 第二步）：开场盘点后面接着压缩摘要、同一段，开头照旧是 `OPENING_LEAD`；没有开场盘点的旧对话，那一段开头是 `SUMMARY_LEAD`，
+    同样和作者那一条合成一条。"""
     out: list[Any] = []
     at = 0
     while at < len(openai_messages):
         one = openai_messages[at]
         after = openai_messages[at + 1] if at + 1 < len(openai_messages) else None
         if (isinstance(one, dict) and one.get("role") == "user" and isinstance(one.get("content"), str)
-                and one["content"].startswith(OPENING_LEAD) and isinstance(after, dict) and after.get("role") == "user"
+                and one["content"].startswith((OPENING_LEAD, SUMMARY_LEAD)) and isinstance(after, dict) and after.get("role") == "user"
                 and isinstance(after.get("content"), str)):
             words = after["content"]
             if not words.startswith(ROUND_TEXT_LEAD):
