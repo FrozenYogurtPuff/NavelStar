@@ -8042,6 +8042,9 @@ function SessionState({
         scope: cardScope(kind),
         subject: cardLabel(kind, id),
         action: "update",
+        // 写在某一刻的那一份（EXP-BATCH8 单 26 · R6）：那一刻叫什么**现在**记下。那个时间点要是被 AI 删了，那一笔回 `TIME_POINT_GONE`，横条和摆出来
+        // 的那一块字说「「青绫抵司」这个时间点已经不在书里了」——到那时接过书的话，本地时间轴里已经查不到它叫什么了。
+        ...(timeId === null ? {} : { moment: { name: timeNodeLabel(timeId), cell: "描述" } }),
       },
     });
   };
