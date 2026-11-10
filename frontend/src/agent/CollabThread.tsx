@@ -520,6 +520,11 @@ export type CollabThreadProps = {
    * 不传 = 没人接，规则退化成只在本条里说。
    */
   onStartNewThread?: (text: string) => boolean;
+  /**
+   * 重挂这一条的计数（EXP-BATCH15 单 35）：「协作对话管理」里撤回删除了这一条的一轮、恢复了整条，外面加一，这一格连 runtime 一起重挂、从库里重读
+   * （同换一条对话那一下）。正在回答时外面不加——重挂会把正在跑的那一轮停掉。
+   */
+  epoch?: number;
   /*
     ~~`onAskContinuation`：判成 `ask` 时问作者一句「接着哪条对话」（设置里那个开关关着时才会走到）~~——单 32（作者 11-10）删掉了「跨章 + 超时」
     整条，判定只剩「接着 / 另起」两种，那个框连同这个口子一起拿掉（`continuation.ts` 头上写了为什么）。
@@ -632,9 +637,10 @@ export function CollabThread(props: CollabThreadProps) {
   // （一章可以有好几条）：换了一条对话——换章、「＋ 新对话」、「接着这条说」——就连
   // runtime 一起换掉，本次攒下的那些轮不会跟着漂到别的对话上。`key` 承担的仍是这件事，
   // 认的是外面给的 `threadId`。
+  // `epoch`（单 35）：「协作对话管理」里改了这一条（撤回删除一轮、恢复整条），外面让它重挂一次、从库里重读——同换一条对话那一下。
   return (
     <PinnedThread
-      key={props.threadId}
+      key={`${props.threadId}#${props.epoch ?? 0}`}
       {...props}
       focus={props.focus}
       threadId={props.threadId}

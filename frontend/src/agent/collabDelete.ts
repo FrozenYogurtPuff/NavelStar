@@ -1,15 +1,15 @@
 import type { ChangeItemView } from "../api/writes";
 
 /**
- * 删一轮 / 删整条对话之前那一问（作者 10-07：「历史协作可以删除单轮，或删除整个thread」；CONTROL 定：删了找不回来，要问一句）。
+ * 删一轮 / 删整条对话之前那一问（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）。
  *
- * 话照 CONTROL 给的那几句，**说清会一起没的东西**，用作者看得懂的词：
- * - 删一轮：「删除这一轮？这一轮的对话和它提的 N 条改动提议会一起删掉。」
- * - 删整条：「删除这条对话？里面 M 轮对话和 N 条改动提议会一起删掉。」
- * - 有还没处理的：「其中 K 条还没处理。」
- * - 有已采纳的：「已经采纳进书里的改动不会撤回。」
+ * EXP-BATCH15 单 35（作者 11-10）起删了不再真删：挪进「已删除」，在「协作对话管理」里找得回、撤回删除，里面已采纳的那几条照旧能在卡上撤回。话就是：
+ * - 删一轮：「删除这一轮？可以在「协作对话管理」里找回。」
+ * - 删整条：「删除这条对话？可以在「协作对话管理」里找回。」
  *
- * 一条提议都没有时不说「0 条改动提议」——那半句换成只说对话（「这一轮的对话会一起删掉。」）。
+ * ~~CONTROL 定「删了找不回来，要问一句」，话说清会一起没的东西：「这一轮的对话和它提的 N 条改动提议会一起删掉。」「其中 K 条还没处理。」
+ * 「已经采纳进书里的改动不会撤回。」~~——那时删是真删、卡和墓碑一起没了；最后那半句读起来是「改动留着」，没说「以后在卡上撤不回」（R13）。现在什么都
+ * 不会一起没，数也不必报了。`counts` 那一格调用方照旧算、照旧递（不动调用点），这几句不读它。
  */
 export type DeleteCounts = {
   /** 几轮（删一轮时是 1）。 */
@@ -32,27 +32,18 @@ export function countItems(items: readonly { status: ChangeItemView["status"] | 
   };
 }
 
-function tail(counts: DeleteCounts): string {
-  return [
-    counts.pending > 0 ? `其中 ${counts.pending} 条还没处理。` : "",
-    counts.adopted > 0 ? "已经采纳进书里的改动不会撤回。" : "",
-  ].join("");
+export const DELETE_ROUND_MESSAGE = "删除这一轮？可以在「协作对话管理」里找回。";
+export const DELETE_THREAD_MESSAGE = "删除这条对话？可以在「协作对话管理」里找回。";
+
+export function deleteRoundMessage(_counts: DeleteCounts): string {
+  return DELETE_ROUND_MESSAGE;
 }
 
-export function deleteRoundMessage(counts: DeleteCounts): string {
-  const what = counts.items > 0 ? `这一轮的对话和它提的 ${counts.items} 条改动提议会一起删掉。` : "这一轮的对话会一起删掉。";
-  return `删除这一轮？${what}${tail(counts)}`;
+export function deleteThreadMessage(_counts: DeleteCounts): string {
+  return DELETE_THREAD_MESSAGE;
 }
 
-export function deleteThreadMessage(counts: DeleteCounts): string {
-  const what =
-    counts.items > 0
-      ? `里面 ${counts.rounds} 轮对话和 ${counts.items} 条改动提议会一起删掉。`
-      : `里面 ${counts.rounds} 轮对话会一起删掉。`;
-  return `删除这条对话？${what}${tail(counts)}`;
-}
-
-/** 全书提议没读回来时删整条：不报数（不猜），只说它们提的改动提议会一起删掉、已采纳的不撤回。 */
-export function deleteThreadMessageUncounted(rounds: number): string {
-  return `删除这条对话？里面 ${rounds} 轮对话和它们提的改动提议会一起删掉。已经采纳进书里的改动不会撤回。`;
+/** 全书提议没读回来时删整条：同一句（不报数，本来也不必报了）。 */
+export function deleteThreadMessageUncounted(_rounds: number): string {
+  return DELETE_THREAD_MESSAGE;
 }

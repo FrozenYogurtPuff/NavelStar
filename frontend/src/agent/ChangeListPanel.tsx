@@ -51,6 +51,7 @@ import {
 } from "../changeList";
 import type { RemoteAdoptEnd, RemoteRun, RemoteUndoEnd, WriteRefusal } from "../session";
 import type { AdoptSeen } from "../api/writes";
+import { fetchUndoCheck, type UndoCheck } from "../api/collabManage";
 import { adoptsOnBackend, chaptersTouchedBy, seenOf } from "../adoptRemote";
 import { draftIssueLine, draftIssuesOf } from "../draftIssues";
 import type { Structure } from "../manuscriptStructure";
@@ -367,6 +368,17 @@ export type ChangeListPanelProps = {
    * `null` = 不用叫。停下那一句照旧挂在这张卡上。
    */
   onCardTogether?: (itemIds: readonly string[]) => ((end: TogetherEnd) => void) | null;
+  /**
+   * 「协作对话管理」里那一份（EXP-BATCH15 单 35，作者 11-10）：
+   *
+   * - 连已删除那几轮（单删的、整条删的）提的清单一起读（`includeDeleted`，`changeListReads.ts` 另记一份）——删掉那几轮里已采纳的，在这里也能「撤回」，
+   *   撤回照这一层原来那条路走（`undo` 那五步；名单里的类照旧走后端）；
+   * - 已采纳的那几条问一遍后端撤不撤得回（`GET /change-items/{id}/undo-check`）。撤不回的「撤回」**灰着、写「已无法撤回」+ 原因**（后端那一句人话
+   *   `plain`；不归后端撤的那几类照这一层自己的判定 `undoWhy`）——~~判不过就不摆按钮、只说「已经修改，无法撤回」~~（协作栏上照旧是那样）。
+   *
+   * 协作栏那几处不给。
+   */
+  manage?: boolean;
   // ~~`onRevealSettled`：已处理的卡上「在主界面看」~~——作者 2026-09-23：已处理的卡不再进 live mode。
   /**
    * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
@@ -670,6 +682,11 @@ function RetryRow({ onRetry }: { onRetry: () => void }) {
  */
 const UNDO_MODIFIED = "已经修改，无法撤回";
 /**
+ * 「协作对话管理」里撤不了的那一条，「已无法撤回：」后面那半句的兜底（单 35：「撤回」灰着、写「已无法撤回」加一句为什么）。这一层判不过的那几支
+ * （`assessUndo` 里不带 `why` 的 `MODIFIED`）说的都是同一件事：采纳写进去的那一处后来又改过了，或者那一处（那一章、那张卡……）已经不在了。
+ */
+const UNDO_BLOCKED_WHY = "采纳之后这一处又改过了，或者已经不在了";
+/**
  * 合并那两类「撤回」旁边那一句（`design-proposal-cards.md §9.1` 第 3 条，CONTROL 定、作者可改）：改名、挪章撤回的是一件
  * 小事，合并撤回的是一整片结构，不说一句作者按下去才知道范围有多大。**只跟着按钮出现**——「已经修改，无法撤回」那一档
  * 没有按钮，说「撤回会……」就是在说一件做不了的事。
@@ -837,6 +854,10 @@ type ItemActions = {
      */
     why: (item: ChangeItemView) => string | null;
     run: (item: ChangeItemView) => void;
+    /**
+     * 「协作对话管理」里（`manage`）撤不回的那一条为什么撤不回——非 `null` 时卡上「撤回」灰着、写「已无法撤回：…」。协作栏那几处恒为 `null`。
+     */
+    blocked: (item: ChangeItemView) => string | null;
   };
 };
 
@@ -1914,6 +1935,8 @@ function SettledItem({
   const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
   /** 已拒绝的那一条撤得回（作者 2026-10-11）：不碰作品，没有判定可问，只看此刻有没有另一版采纳着它（`rejectionUndoable`）。 */
   const unreject = rejectionUndoable(item, actions);
+  /** 「协作对话管理」里撤不回的那一条：「撤回」灰着、写「已无法撤回：…」（`manage`，单 35）。 */
+  const blocked = look === null ? null : actions.undo.blocked(item);
   const reveal = actions.reveal;
   const replacedBy = item.status === "superseded" ? actions.supersededBy(item) : null;
   const show = settledShow(item, work);
@@ -2003,7 +2026,19 @@ function SettledItem({
       }
       footer={
         <>
-          {(look === "revertible" || look === "modified" || unreject) && (
+          {blocked !== null && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+              {/* 灰着、点不动（`disabled`）：撤不回的还摆一颗，作者才看得出「这里本来能撤，现在撤不了」，旁边那一句说为什么（单 35）。 */}
+              <button type="button" data-card-button="undo" className={CARD_ICON_BUTTON} disabled aria-disabled="true" title={`已无法撤回：${blocked}`}>
+                <Glyph name="undo" />
+                撤回
+              </button>
+              <p data-undo-blocked="" className="text-[12px] text-[#8f867d]">
+                已无法撤回：{blocked}
+              </p>
+            </div>
+          )}
+          {blocked === null && (look === "revertible" || look === "modified" || unreject) && (
             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
               {(look === "revertible" || unreject) && (
                 <button
@@ -2126,7 +2161,14 @@ export function deckFacts(
   if (!awaitsDecision(item.status)) {
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
-    return { adopt: null, undoable: look === "revertible" || rejectionUndoable(item, actions), unsaved: false, targetLocked: false, lockedTitle: null, needsAuthor: null };
+    return {
+      adopt: null,
+      undoable: (look === "revertible" && actions.undo.blocked(item) === null) || rejectionUndoable(item, actions),
+      unsaved: false,
+      targetLocked: false,
+      lockedTitle: null,
+      needsAuthor: null,
+    };
   }
   const verdict = assess(item, work);
   const chain = actions.chains.get(item.id);
@@ -2796,6 +2838,7 @@ export function ChangeListPanel({
   liveDeck,
   onCardDecided,
   onCardTogether,
+  manage = false,
 }: ChangeListPanelProps) {
   /*
     四种画法一次给一种（这一条 / `deckOnly` / `summaryOf` / `sameSpotOf`）。一种都不给就当场报错，在挂上的那一刻、读清单之前：
@@ -2930,7 +2973,8 @@ export function ChangeListPanel({
    * 读这条对话的清单。**同一条对话挂着的几张卡共用一趟**（`changeListReads.ts`，CONTROL 2026-09-23：一轮 37 张卡，点一下「应用」
    * 从前就是 37 趟），`want` 说要多新：听到第几次动静（`activity`），或者刚写过、要一趟此刻之后的。
    */
-  const load = useCallback((want: Freshness) => readChangeList(threadId, want), [threadId]);
+  // 「协作对话管理」里连已删除那几轮一起读（`manage`，单 35）：另记一份，不和协作栏那一份互相搭。
+  const load = useCallback((want: Freshness) => readChangeList(threadId, want, manage), [threadId, manage]);
   /** 此刻渲染着的 `activity`（异步那几条路走到一半时，闭包里那份可能已经旧了）。 */
   const activityNow = useRef(activity);
   activityNow.current = activity;
@@ -3920,6 +3964,42 @@ export function ChangeListPanel({
   };
 
   /**
+   * 「协作对话管理」里已采纳的那几条撤不撤得回（`manage`，单 35；后端 `GET /change-items/{id}/undo-check`，只问不写）。按读回来的那一趟问（`readAt` 换了
+   * 再问一遍：撤回、恢复、作者改过书之后结局可能变了）。读不回来记 `null`，照这一层自己的判定。
+   */
+  const [undoChecks, setUndoChecks] = useState<Record<string, { readAt: number; check: UndoCheck | null }>>({});
+  const undoChecksRef = useRef(undoChecks);
+  undoChecksRef.current = undoChecks;
+  useEffect(() => {
+    if (!manage) return;
+    const adopted = Object.values(itemsBySet)
+      .flat()
+      .filter((one) => one.status === "adopted" && (onlyItemId === undefined || one.id === onlyItemId));
+    const stale = adopted.filter((one) => undoChecksRef.current[one.id]?.readAt !== readAt);
+    if (stale.length === 0) return;
+    let alive = true;
+    void Promise.all(stale.map(async (one) => [one.id, await fetchUndoCheck(one.id)] as const)).then((pairs) => {
+      if (!alive) return;
+      setUndoChecks((held) => ({ ...held, ...Object.fromEntries(pairs.map(([itemId, check]) => [itemId, { readAt, check }])) }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [manage, itemsBySet, readAt, onlyItemId]);
+  /**
+   * 撤不回的那一条为什么撤不回（`manage` 里才有，协作栏恒 `null`）：这一层判不过（`undoLook` 是 `modified`）——后端也说撤不回就用它那一句人话
+   * （`plain`），否则这一层自己的理由（`undoWhy`），都没有就是 `UNDO_BLOCKED_WHY`；这一层判得过、后端说撤不回（锁着、那一卷没了……）——后端那一句。
+   * ~~都没有就是「已经修改，无法撤回」~~：卡上拼出来是「已无法撤回：已经修改，无法撤回」，「为什么」那半句又说了一遍「撤不回」。
+   */
+  const undoBlocked = (item: ChangeItemView): string | null => {
+    if (!manage || item.status !== "adopted") return null;
+    const check = undoChecks[item.id]?.check ?? null;
+    if (undoLook(item) === "modified") return (check?.canUndo === false ? check.plain : null) ?? undoWhy(item) ?? UNDO_BLOCKED_WHY;
+    if (check?.canUndo === false) return check.plain ?? check.why ?? UNDO_BLOCKED_WHY;
+    return null;
+  };
+
+  /**
    * 预览只能亮在**还是 `pending` 的那一条**上。不在清单上了要熄，还在清单上但已经
    * 收了口（放弃 / 被同组顶掉 / 过期 / 采纳）也要熄。
    *
@@ -4200,6 +4280,7 @@ export function ChangeListPanel({
       note: (itemId) => undoNotes[itemId] ?? null,
       why: undoWhy,
       run: undo,
+      blocked: undoBlocked,
     },
   };
 

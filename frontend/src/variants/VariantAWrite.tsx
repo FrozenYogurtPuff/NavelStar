@@ -160,6 +160,7 @@ import { roundRunningTitle } from "../agent/roundRunning";
 import { needsAuthorMarks, type NeedsAuthorMark } from "../agent/needsAuthor";
 import { NameDialog } from "../NameDialog";
 import { CollabHistory, type DirectoryMemory } from "../agent/CollabHistory";
+import { CollabManage, useCollabManageRequests } from "../agent/CollabManage";
 import { CollabPane, type LiveLanding, type PaneView } from "../agent/CollabPane";
 import type { ThreadFilter } from "../agent/collabOutcome";
 import type {
@@ -3123,6 +3124,18 @@ function CollabTab({
   const autoRunning = useAutoRunning();
   const enterBlocked = autoRunning ? AUTO_RUNNING_TITLE : conversation.running ? roundRunningTitle("打开别的对话") : null;
 
+  /**
+   * 「协作对话管理」开着没有、开到哪一条（EXP-BATCH15 单 35）：目录抬头那颗「管理」开到列表；别处按 thread id 开（`requestCollabManage`，单 31 时间线用）。
+   */
+  const [manage, setManage] = useState<{ threadId: string | null } | null>(null);
+  useCollabManageRequests((target) => setManage({ threadId: target }));
+  /**
+   * 在那里改过之后协作栏这一侧要重读的两样：目录（挂上时才读一遍，`key` 带上这个数换一次就重挂、重读）、正在说的那一条（撤回删除了它的一轮、恢复了它整条，
+   * 让它重挂、从库里重读——正在回答时不换，重挂会把那一轮停掉）。
+   */
+  const [manageEpoch, setManageEpoch] = useState(0);
+  const [threadEpoch, setThreadEpoch] = useState(0);
+
   /** 「＋ 新对话」：目录抬头上一颗、正在说的那一条抬头上一颗（D68），按了都回到这一条新的。 */
   const newThread = {
     blocked: newThreadBlocked,
@@ -3287,7 +3300,7 @@ function CollabTab({
             标签页、后台造出来的那一轮）换多少次页都不出现——e2e `apply-change-set` 就是这么红的。目录这一片没有 runtime、
             滚到哪儿记在外面（`directoryMemory`），重挂没有别的代价。
           */
-          key={session.surface}
+          key={`${session.surface}#${manageEpoch}`}
           // 红点不替「失败」的那几条亮（作者 2026-09-23）：判失败要作品，这一层有（同「回复」里算同一处那一份）。
           failedOf={failedOf}
           newThread={newThread}
@@ -3321,6 +3334,7 @@ function CollabTab({
           }}
           runningThreadId={conversation.running ? conversation.threadId : null}
           onThreadDeleted={(deleted, itemIds) => forgetDeleted(deleted, itemIds, deleted === pinnedThreadId)}
+          onManage={() => setManage({ threadId: null })}
           onBackToLive={() => {
             setView({ kind: "live" });
             // 回来那一下重读一遍页边提议卡的清单（CONTROL 2026-09-16）：离开的这段时间里，别处可能已经处理掉了那一条（另一个
@@ -3334,6 +3348,7 @@ function CollabTab({
       live={
       <CollabThread
         threadId={threadId}
+        epoch={threadEpoch}
         // 框里没发出去的字记在这本书名下（`chatDrafts.ts`，同 `draftBackup.ts` 认 `packageName`，EXP-BATCH3 单 14 · U4）。
         draftBook={session.bookWork.packageName}
         draftSlot={draftSlot}
@@ -3557,6 +3572,27 @@ function CollabTab({
       />
       }
     />
+    {manage !== null && (
+      <CollabManage
+        threadId={manage.threadId}
+        onClose={() => setManage(null)}
+        // 同协作栏那一张卡，只是连已删除那几轮一起读、撤不回的「撤回」灰着写原因（`manage`）。
+        renderItem={(managed, itemId) => <ChangeListTab onlyItemId={itemId} threadId={managed} manage />}
+        openBlocked={enterBlocked}
+        onOpenInSidebar={(opened) => {
+          // 同目录里点一行（`onEnter`）：钉上那一条、回到正在说的那一条、停在最底下。已归档的接着说一句，后端自己取消归档。
+          if (enterBlocked !== null) return;
+          session.pinThread({ threadId: opened });
+          setView({ kind: "live" });
+          land("bottom", opened);
+        }}
+        onChanged={(changed) => {
+          setManageEpoch((value) => value + 1);
+          if (changed === threadId && !conversation.running) setThreadEpoch((value) => value + 1);
+          session.noteCollabActivity();
+        }}
+      />
+    )}
     </>
   );
 }
@@ -3590,6 +3626,8 @@ type ChangeListTabProps = {
   onlyItemId: string;
   /** 「同一处」那一行展开之后画的一步：这一条在哪一串里。见 `ChangeListPanel` 的同名 prop。 */
   sameSpot?: readonly string[];
+  /** 「协作对话管理」里画的那一张（EXP-BATCH15 单 35）：连已删除那几轮一起读、撤不回的「撤回」灰着写原因。见 `ChangeListPanel` 的同名 prop。 */
+  manage?: boolean;
   deckOnly?: undefined;
   summaryOf?: undefined;
   sameSpotOf?: undefined;
@@ -3603,6 +3641,7 @@ type ChangeListTabProps = {
   summaryOf?: undefined;
   sameSpotOf?: undefined;
   summaryHeaderOnly?: undefined;
+  manage?: undefined;
 } | {
   threadId: string | null;
   onlyItemId?: undefined;
@@ -3616,6 +3655,7 @@ type ChangeListTabProps = {
   sameSpotOf?: undefined;
   /** 那一行展开着：只画表头（见 `ChangeListPanel` 的同名 prop）。 */
   summaryHeaderOnly?: boolean;
+  manage?: undefined;
 } | {
   threadId: string | null;
   onlyItemId?: undefined;
@@ -3626,6 +3666,7 @@ type ChangeListTabProps = {
   sameSpotOf: readonly string[];
   /** 同上。 */
   summaryHeaderOnly?: boolean;
+  manage?: undefined;
 };
 
 /**
@@ -4101,6 +4142,7 @@ function ChangeListTab({
   summaryOf,
   sameSpotOf,
   summaryHeaderOnly,
+  manage,
 }: ChangeListTabProps) {
   const session = useSession();
   /*
@@ -4522,6 +4564,7 @@ function ChangeListTab({
     <>
     <ChangeListPanel
       threadId={threadId}
+      manage={manage}
       onlyItemId={onlyItemId}
       sameSpot={sameSpot}
       deckOnly={deckOnly}

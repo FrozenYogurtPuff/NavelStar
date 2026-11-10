@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import {
+  fetchManagedThread,
+  fetchManagedThreads,
+  moveThread,
+  restoreRound,
+  type ManagedRound,
+  type ManagedThread,
+  type ManagedThreadSummary,
+  type ThreadStatus,
+} from "../api/collabManage";
+import { LAYER } from "../layers";
+import { focusables, trapTarget } from "../settings/focusTrap";
+import { Glyph } from "../ui";
+import { readChangeList } from "./changeListReads";
+import { relativeTime } from "./collabOutcome";
+
+/**
+ * 「协作对话管理」（EXP-BATCH15 单 35，作者 11-10 批；盖住 R13）。
+ *
+ * 删对话不再真删：协作栏上那颗「删除」把一轮 / 一整条挪进「已删除」，这里找得回来。这本书所有的协作对话都在这里——显示中（协作栏列表里那些）、
+ * 已归档（不在协作栏列表里，内容一样不少；在这里点开能接着说，接着说就自动取消归档）、已删除（整条，或单删的一轮）。按状态筛、按第一句搜。
+ *
+ * 点进一条：它所有的轮次都在，删掉的那几轮标「已删除」、能「撤回删除」；每一轮的提议卡都在（`renderItem`：同协作栏那一张卡，连已删除那几轮一起读，
+ * `ChangeListPanel` 的 `manage`），已采纳的能「撤回」，撤不了的「撤回」灰着、写「已无法撤回」+ 原因。
+ *
+ * **哪里都没有「彻底删除」**（作者 11-10 去掉的），也不过期。
+ *
+ * 外面怎么开它：协作栏对话目录抬头上那颗「管理」（`CollabHistory` 的 `onManage`）；按 thread id 直接开到那一条（`threadId`，单 31 时间线点对话名用）。
+ */
+
+export const COLLAB_MANAGE_TITLE = "协作对话管理";
+
+/**
+ * 按 thread id 直接开到那一条（单 35「衔接」：单 31 时间线上点对话名打开这里的那条，已删除、已归档的也能开）。单 31 还没做：留这个口子，它那一侧
+ * 调 `requestCollabManage(threadId)` 就行——挂着协作格的那一层（`CollabTab`）听着（`useCollabManageRequests`）。`null` 开到列表。
+ */
+const OPEN_EVENT = "navelstar:collab-manage";
+
+export function requestCollabManage(threadId: string | null): void {
+  window.dispatchEvent(new CustomEvent<{ threadId: string | null }>(OPEN_EVENT, { detail: { threadId } }));
+}
+
+export function useCollabManageRequests(open: (threadId: string | null) => void): void {
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    const onRequest = (event: Event) => {
+      const detail = (event as CustomEvent<{ threadId: string | null }>).detail;
+      openRef.current(detail?.threadId ?? null);
+    };
+    window.addEventListener(OPEN_EVENT, onRequest);
+    return () => window.removeEventListener(OPEN_EVENT, onRequest);
+  }, []);
+}
+
+const STATUS_LABEL: Readonly<Record<ThreadStatus, string>> = { shown: "显示中", archived: "已归档", deleted: "已删除" };
+const FILTERS: readonly { readonly status: ThreadStatus | null; readonly label: string }[] = [
+  { status: null, label: "全部" },
+  { status: "shown", label: STATUS_LABEL.shown },
+  { status: "archived", label: STATUS_LABEL.archived },
+  { status: "deleted", label: STATUS_LABEL.deleted },
+];
+
+const BUTTON = "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#3f4844] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#c9c2b8]";
+const STATUS_CHIP: Readonly<Record<ThreadStatus, string>> = {
+  shown: "bg-[#eef2ee] text-[#4f6b5c]",
+  archived: "bg-[#f2ede6] text-[#8a7a66]",
+  deleted: "bg-[#f6e9e6] text-[#9a5b4f]",
+};
+
+export type CollabManageProps = {
+  /** 开着时直接落在这一条上（时间线点对话名、或者作者在列表里点开过）；`null` 是列表。 */
+  threadId: string | null;
+  onClose: () => void;
+  /** 一条提议卡（同协作栏那一张，连已删除那几轮一起读、撤不回的灰着写原因）。 */
+  renderItem: (threadId: string, itemId: string) => ReactNode;
+  /** 「在协作栏打开」：显示中、已归档的都能开，开了关这个窗；已归档的接着说一句，后端自己取消归档。已删除的先「恢复」。 */
+  onOpenInSidebar: (threadId: string) => void;
+  /** 「在协作栏打开」此刻按不下去的理由（正在回答、全自动在跑——同协作栏目录里点别的行，`CollabHistory` 的 `enterBlocked`）；`null` 按得下去。 */
+  openBlocked: string | null;
+  /** 这里换过一条对话的状态、撤回过删除（交回是哪一条）：协作栏那一份（目录、页边卡、待处理数、正开着的就是它的话那一条）重读一遍。 */
+  onChanged: (threadId: string) => void;
+};
+
+export function CollabManage({ threadId, onClose, renderItem, onOpenInSidebar, openBlocked, onChanged }: CollabManageProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const [openId, setOpenId] = useState<string | null>(threadId);
+  useEffect(() => setOpenId(threadId), [threadId]);
+
+  // 打开时焦点落进来，关了还给开窗的那颗按钮（同 `IndexViewer` / `SettingsModal`）。
+  useEffect(() => {
+    const opener = document.activeElement;
+    const dialog = dialogRef.current;
+    if (dialog !== null) (focusables(dialog)[0] ?? dialog).focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      event.stopPropagation();
+      const dialog = dialogRef.current;
+      if (dialog === null) return;
+      const target = trapTarget(focusables(dialog), document.activeElement, event.shiftKey);
+      if (target === null) return;
+      event.preventDefault();
+      target.focus();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
+
+  return createPortal(
+    <div className={`fixed inset-0 ${LAYER.modal} flex items-center justify-center bg-[#172c2a]/35 p-6`} onClick={onClose}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={COLLAB_MANAGE_TITLE}
+        tabIndex={-1}
+        data-collab-manage=""
+        className="flex h-full max-h-[760px] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl outline-none"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e1d8ce] px-6 py-4">
+          <span className="font-serif text-[17px] font-semibold text-[#273331]">{COLLAB_MANAGE_TITLE}</span>
+          <button
+            type="button"
+            aria-label={`关闭${COLLAB_MANAGE_TITLE}`}
+            onClick={onClose}
+            className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
+          >
+            <Glyph name="close" />
+          </button>
+        </div>
+        {openId === null ? (
+          <ThreadList onOpen={setOpenId} />
+        ) : (
+          <ThreadDetail
+            threadId={openId}
+            onBack={() => setOpenId(null)}
+            renderItem={renderItem}
+            onOpenInSidebar={(id) => {
+              onOpenInSidebar(id);
+              onClose();
+            }}
+            openBlocked={openBlocked}
+            onChanged={onChanged}
+          />
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+type Load<T> = { state: "loading" } | { state: "ready"; value: T } | { state: "failed"; detail: string };
+
+/** 列表：按状态筛、按第一句搜。最近说过的在前（后端排的）。 */
+function ThreadList({ onOpen }: { onOpen: (threadId: string) => void }) {
+  const [status, setStatus] = useState<ThreadStatus | null>(null);
+  const [typed, setTyped] = useState("");
+  const [query, setQuery] = useState("");
+  const [list, setList] = useState<Load<ManagedThreadSummary[]>>({ state: "loading" });
+  // 搜那一格停手一会儿再问（不是每敲一个字问一趟）。
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(typed.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [typed]);
+  useEffect(() => {
+    let alive = true;
+    setList({ state: "loading" });
+    void fetchManagedThreads({ status, q: query }).then((answer) => {
+      if (!alive) return;
+      setList(answer.ok ? { state: "ready", value: answer.value } : { state: "failed", detail: answer.failure.detail });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [status, query]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 space-y-2 border-b border-[#ebe3d9] px-6 py-3">
+        <div role="group" aria-label="按状态筛" className="flex flex-wrap gap-1.5">
+          {FILTERS.map((one) => (
+            <button
+              key={one.label}
+              type="button"
+              aria-pressed={status === one.status}
+              onClick={() => setStatus(one.status)}
+              className={`rounded-full border px-2.5 py-0.5 text-[12px] transition ${
+                status === one.status ? "border-[#172c2a] bg-[#172c2a] text-[#f6e7b0]" : "border-[#d8cfc4] bg-white text-[#5c554e] hover:bg-[#f7f3ec]"
+              }`}
+            >
+              {one.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          aria-label="按第一句搜"
+          placeholder="按第一句搜…"
+          value={typed}
+          onChange={(event) => setTyped(event.target.value)}
+          className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2" data-collab-manage-list="">
+        {list.state === "loading" && <p className="px-3 py-2 text-[13px] text-[#8d8277]">正在读……</p>}
+        {list.state === "failed" && <p role="status" className="px-3 py-2 text-[13px] text-[#5c554e]">没能读到协作对话：{list.detail}</p>}
+        {list.state === "ready" && list.value.length === 0 && (
+          <p className="px-3 py-2 text-[13px] text-[#8d8277]">
+            {query !== "" ? `没有第一句里有「${query}」的对话。` : status === null ? "这本书还没有协作对话。" : `没有${STATUS_LABEL[status]}的对话。`}
+          </p>
+        )}
+        {list.state === "ready" &&
+          list.value.map((one) => (
+            <button
+              key={one.threadId}
+              type="button"
+              data-manage-thread={one.threadId}
+              data-manage-status={one.status}
+              onClick={() => onOpen(one.threadId)}
+              className="flex w-full flex-col gap-1 rounded-xl px-3 py-2 text-left transition hover:bg-[#f5f1eb]"
+            >
+              <span className="line-clamp-2 text-[13px] leading-5 text-[#3f4844]">{one.firstMessage ?? "（还没说过话）"}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#8d8277]">
+                <span className={`rounded-md px-1.5 py-0.5 text-[11px] ${STATUS_CHIP[one.status]}`}>{STATUS_LABEL[one.status]}</span>
+                <span>{one.roundCount} 轮</span>
+                {one.deletedRoundCount > 0 && <span>另删掉 {one.deletedRoundCount} 轮</span>}
+                <span>{relativeTime(one.updatedAt, new Date())}</span>
+              </span>
+            </button>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+/** 一条对话：它所有的轮次（删掉的标「已删除」），每一轮下面是它提的卡。 */
+function ThreadDetail({
+  threadId,
+  onBack,
+  renderItem,
+  onOpenInSidebar,
+  openBlocked,
+  onChanged,
+}: {
+  threadId: string;
+  onBack: () => void;
+  renderItem: (threadId: string, itemId: string) => ReactNode;
+  onOpenInSidebar: (threadId: string) => void;
+  openBlocked: string | null;
+  onChanged: (threadId: string) => void;
+}) {
+  const [thread, setThread] = useState<Load<ManagedThread>>({ state: "loading" });
+  /** 每一轮提了哪几条（连已删除那几轮一起读，同卡那一份：`readChangeList(…, includeDeleted)`），按提的先后。 */
+  const [itemsByRound, setItemsByRound] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+  const reload = useCallback(() => setReloadToken((value) => value + 1), []);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const [read, list] = await Promise.all([fetchManagedThread(threadId), readChangeList(threadId, { after: "now", tag: reloadToken }, true)]);
+      if (!alive) return;
+      setThread(read.ok ? { state: "ready", value: read.value } : { state: "failed", detail: read.failure.detail });
+      if (list.ok) {
+        const byRound = new Map<string, string[]>();
+        for (const set of list.sets) {
+          const items = [...(list.items[set.id] ?? [])].sort((a, b) => a.position - b.position);
+          byRound.set(set.roundId, [...(byRound.get(set.roundId) ?? []), ...items.map((one) => one.id)]);
+        }
+        setItemsByRound(byRound);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [threadId, reloadToken]);
+
+  const act = async (run: () => ReturnType<typeof moveThread>, done: string) => {
+    setBusy(true);
+    setNote(null);
+    const answer = await run();
+    setBusy(false);
+    if (!answer.ok) {
+      setNote(answer.failure.detail);
+      return;
+    }
+    setNote(done);
+    onChanged(threadId);
+    reload();
+  };
+
+  const value = thread.state === "ready" ? thread.value : null;
+  const first = useMemo(() => value?.rounds[0]?.userMessage ?? null, [value]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 space-y-2 border-b border-[#ebe3d9] px-6 py-3">
+        <button type="button" onClick={onBack} className="flex items-center gap-1 text-[12px] text-[#75695f] transition hover:text-[#3f4844]">
+          <Glyph name="back" />
+          全部对话
+        </button>
+        {value !== null && (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-md px-1.5 py-0.5 text-[11px] ${STATUS_CHIP[value.status]}`} data-manage-thread-status={value.status}>
+                {STATUS_LABEL[value.status]}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-[#3f4844]">{first ?? "（还没说过话）"}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {value.status !== "deleted" && (
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy || openBlocked !== null}
+                  title={openBlocked ?? undefined}
+                  onClick={() => onOpenInSidebar(threadId)}
+                >
+                  在协作栏打开
+                </button>
+              )}
+              {value.status === "shown" && (
+                <button type="button" className={BUTTON} disabled={busy} onClick={() => void act(() => moveThread(threadId, "archive"), "归档了：它不在协作栏的对话列表里了，内容一样不少。")}>
+                  归档
+                </button>
+              )}
+              {value.status === "archived" && (
+                <button type="button" className={BUTTON} disabled={busy} onClick={() => void act(() => moveThread(threadId, "unarchive"), "取消归档了：它回到了协作栏的对话列表。")}>
+                  取消归档
+                </button>
+              )}
+              {value.status === "deleted" && (
+                <button type="button" className={BUTTON} disabled={busy} onClick={() => void act(() => moveThread(threadId, "restore"), "恢复了：它回到了协作栏的对话列表。")}>
+                  恢复
+                </button>
+              )}
+            </div>
+            <p className="text-[12px] leading-5 text-[#8d8277]">
+              {value.status === "archived"
+                ? "已归档：不在协作栏的对话列表里。在协作栏打开、接着说一句，就自动取消归档。"
+                : value.status === "deleted"
+                  ? "已删除：不在协作栏里，也不发给 AI。恢复之后回到协作栏的对话列表（单删过的那几轮照旧是已删除）。"
+                  : "显示中：在协作栏的对话列表里。"}
+            </p>
+            {note !== null && (
+              <p role="status" className="text-[12px] leading-5 text-[#5c554e]">
+                {note}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3" data-collab-manage-rounds="">
+        {thread.state === "loading" && <p className="text-[13px] text-[#8d8277]">正在读……</p>}
+        {thread.state === "failed" && <p role="status" className="text-[13px] text-[#5c554e]">没能读到这条对话：{thread.detail}</p>}
+        {value !== null &&
+          value.rounds.map((round, index) => (
+            <RoundBlock
+              key={round.id}
+              round={round}
+              number={index + 1}
+              threadDeleted={value.status === "deleted"}
+              busy={busy}
+              itemIds={itemsByRound.get(round.id) ?? []}
+              renderItem={(itemId) => renderItem(threadId, itemId)}
+              onRestore={() => void act(() => restoreRound(threadId, round.id), "撤回删除了：那一轮回到了原来的位置。")}
+            />
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function RoundBlock({
+  round,
+  number,
+  threadDeleted,
+  busy,
+  itemIds,
+  renderItem,
+  onRestore,
+}: {
+  round: ManagedRound;
+  number: number;
+  threadDeleted: boolean;
+  busy: boolean;
+  itemIds: readonly string[];
+  renderItem: (itemId: string) => ReactNode;
+  onRestore: () => void;
+}) {
+  /** 单删的这一轮（整条已删除的那几轮也是 `deleted`，可它们跟着整条回来，不另给「撤回删除」——`deletedAt` 是单删那一刻，整条删的是 `null`）。 */
+  const deletedAlone = round.deleted && round.deletedAt !== null;
+  return (
+    <article data-manage-round={round.id} data-manage-round-deleted={round.deleted ? "true" : "false"} className={`mb-4 rounded-xl border px-4 py-3 ${round.deleted ? "border-[#ead8d2] bg-[#fbf6f4]" : "border-[#e6ddd2] bg-white"}`}>
+      <header className="flex flex-wrap items-center gap-2 text-[12px] text-[#8d8277]">
+        <span>第 {number} 轮</span>
+        <span>{relativeTime(round.createdAt, new Date())}</span>
+        {round.deleted && <span className="rounded-md bg-[#f6e9e6] px-1.5 py-0.5 text-[11px] text-[#9a5b4f]">已删除</span>}
+        {deletedAlone && (
+          <button type="button" className={`${BUTTON} ml-auto`} disabled={busy} onClick={onRestore}>
+            撤回删除
+          </button>
+        )}
+        {round.deleted && !deletedAlone && threadDeleted && <span className="ml-auto">整条恢复时一起回来</span>}
+      </header>
+      <p className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-[#3f4844]">{round.userMessage}</p>
+      <p className="mt-2 line-clamp-6 whitespace-pre-wrap text-[13px] leading-6 text-[#5c554e]">
+        {round.assistantTextUnavailable ? "（这一轮的回答没存下来。）" : round.assistantText}
+      </p>
+      {itemIds.length > 0 && (
+        <div className="mt-3 flex flex-col gap-2" data-manage-round-items="">
+          {/* 同协作栏每一轮底下那一层（`CollabRound`）：卡外面那一格带着条目 id，找卡、读屏、截图都认它。 */}
+          {itemIds.map((itemId) => (
+            <div key={itemId} data-proposed-item-id={itemId}>
+              {renderItem(itemId)}
+            </div>
+          ))}
+        </div>
+      )}
+    </article>
+  );
+}

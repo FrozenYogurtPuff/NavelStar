@@ -149,6 +149,11 @@ export type CollabHistoryProps = {
   onBackToLive: () => void;
   /** 目录抬头上那颗「＋ 新对话」（原型 D；D68）。 */
   newThread: { blocked: boolean; onNew: () => void };
+  /**
+   * 目录抬头上那颗「管理」：打开「协作对话管理」（EXP-BATCH15 单 35，作者 11-10「入口在协作栏对话列表上方」）——全部对话（显示中 / 已归档 / 已删除）、
+   * 撤回删除、归档。不给就不摆。
+   */
+  onManage?: () => void;
   /** 目录上一次滚到哪儿；`null` = 本页还没进过目录（D60：再进目录回到这里）。 */
   directoryMemory: DirectoryMemory | null;
   onDirectoryMemory: (memory: DirectoryMemory) => void;
@@ -429,6 +434,7 @@ export function CollabHistory({
   onEnter,
   onBackToLive,
   newThread,
+  onManage,
   directoryMemory,
   onDirectoryMemory,
   runningThreadId = null,
@@ -521,8 +527,9 @@ export function CollabHistory({
   */
 
   /**
-   * 删一整条（作者 10-07）：先问一句，话里说清会一起没的——几轮、几条提议、几条还没处理、有没有已经采纳进书里的（`collabDelete.ts`）。
-   * 数从这一片手上的全书提议里数；那一份没读回来就不报数，只说「它们提的改动提议会一起删掉」。
+   * 删一整条（作者 10-07）：先问一句（`collabDelete.ts`）。EXP-BATCH15 单 35 起删了挪进「已删除」、在「协作对话管理」里找得回，话就是「删除这条对话？
+   * 可以在「协作对话管理」里找回。」——~~说清会一起没的：几轮、几条提议、几条还没处理、有没有已经采纳进书里的；全书提议没读回来就不报数~~。数照旧在这里
+   * 数、照旧递下去（不动调用点），那一句不读它。
    */
   const askDelete = (entry: ThreadSummary) => {
     setDeleteNote(null);
@@ -583,6 +590,7 @@ export function CollabHistory({
       enterBlocked={enterBlocked}
       onBackToLive={onBackToLive}
       newThread={newThread}
+      onManage={onManage}
     />
     </>
   );
@@ -615,6 +623,7 @@ function Directory({
   enterBlocked,
   onBackToLive,
   newThread,
+  onManage,
   deletable,
   onDelete,
   deleteNote,
@@ -644,6 +653,7 @@ function Directory({
   enterBlocked: string | null;
   onBackToLive: () => void;
   newThread: { blocked: boolean; onNew: () => void };
+  onManage?: () => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   /*
@@ -775,6 +785,19 @@ function Directory({
             ~~这里原来有一组「按章 / 按时间」切换（`role="group" aria-label="排列方式"`）~~——B9-3 删掉，
             排法只剩按时间。守卫在 `collab-history.test.tsx`「目录只按时间排」那一条：它反过来断言这个开关不在。
           */}
+          {/* 「协作对话管理」（单 35）：全部对话（显示中 / 已归档 / 已删除）都在那里，删掉的能撤回删除。摆在「＋ 新对话」左边。 */}
+          {onManage !== undefined && (
+            <button
+              type="button"
+              // 读屏名「打开…」：~~「协作对话管理」~~ 以「协作」开头，读起来像侧栏上那条能折的「协作」标题条（`multi-thread.test.tsx` 守着那一条不许有）。
+              aria-label="打开协作对话管理"
+              title="协作对话管理：全部对话（显示中 / 已归档 / 已删除），删掉的在这里找回"
+              onClick={onManage}
+              className="ml-auto shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#75695f] transition hover:bg-[#efe7db]"
+            >
+              管理
+            </button>
+          )}
           <button
             type="button"
             disabled={newThread.blocked}

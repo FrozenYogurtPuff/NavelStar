@@ -123,13 +123,11 @@ test("删第二轮：刷新只剩第一轮、它那条待处理的没了、采�
   await rounds(page).nth(0).getByRole("button", { name: "删除这一轮" }).focus();
   await expect.poll(() => opacity(rounds(page).nth(0).getByRole("button", { name: "删除这一轮" }))).toBe("1");
 
-  // 删第 2 轮：确认框说清会一起没的。
+  // 删第 2 轮：确认框说删了在「协作对话管理」里找得回（EXP-BATCH15 单 35；~~说清会一起没的：几条提议、几条没处理、已采纳的不撤回~~）。
   await secondRound.hover();
   await roundX.click();
   const dialog = page.getByRole("alertdialog", { name: "删除这一轮" });
-  await expect(dialog).toContainText(
-    "删除这一轮？这一轮的对话和它提的 2 条改动提议会一起删掉。其中 1 条还没处理。已经采纳进书里的改动不会撤回。",
-  );
+  await expect(dialog).toContainText("删除这一轮？可以在「协作对话管理」里找回。");
   await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
   await page.mouse.move(2, 2);
   await shoot(page, dialog, "3-confirm-round.png");
@@ -159,7 +157,7 @@ test("删第二轮：刷新只剩第一轮、它那条待处理的没了、采�
   await shoot(page, row, "1-list-hover-x.png", 24);
   await threadX.click();
   const threadDialog = page.getByRole("alertdialog", { name: "删除这条对话" });
-  await expect(threadDialog).toContainText("删除这条对话？里面 1 轮对话和 1 条改动提议会一起删掉。其中 1 条还没处理。");
+  await expect(threadDialog).toContainText("删除这条对话？可以在「协作对话管理」里找回。");
   await page.mouse.move(2, 2);
   await shoot(page, threadDialog, "4-confirm-thread.png");
   await threadDialog.getByRole("button", { name: "删除" }).click();
