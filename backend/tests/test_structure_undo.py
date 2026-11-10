@@ -136,17 +136,22 @@ def test_undo_after_the_merged_chapter_was_edited_is_409_and_writes_nothing(seed
 
 def test_undo_refuses_a_before_and_after_that_are_not_one_change(seeded: Path) -> None:
     """`before` / `after` 不是同一下拆合的前后 → 422 `constraint_violated` / `not_this_change`，一笔不写。还原函数自己只核「书现在 == after」，
-    `before` 是照着写回去的，所以要先核：拆合对调、`before` 里的正文改过、两份来自两下不同的拆，都不能写进书。"""
+    `before` 是照着写回去的，所以要先核：拆合对调、`before` 里的正文 / 章纲改过、`after` 里拆出来那一章的正文改过，都不能写进书。
+    章纲那一种最要紧：书原样就是 `after`，不核的话会把一份从没有过的章纲写进书、读回来还对得上。
+    （~~`after` 里新章的标题改过~~：标题本来就是从 `after` 取的，那是「换个标题拆的那一下」，前后说得通，走到还原那一步因为书不是它回 409。）"""
     client = TestClient(create_app(seeded))
     split = _split(client)
-    tampered = {**split["before"], "chapters": [{**split["before"]["chapters"][0], "text": "别人的一章。"}]}
-    other_title = {**split["after"], "chapters": [split["after"]["chapters"][0], {**split["after"]["chapters"][1], "title": "不是这一下"}]}
+    first_before, (kept, created) = split["before"]["chapters"][0], split["after"]["chapters"]
+    other_text = {**split["before"], "chapters": [{**first_before, "text": "别人的一章。"}]}
+    other_outline = {**split["before"], "chapters": [{**first_before, "outline": "从没有过的章纲"}]}
+    other_right = {**split["after"], "chapters": [kept, {**created, "text": created["text"] + "多出来的"}]}
     book = client.get("/work").content
 
     for kind, before, after in [
         ("chapterMerge", split["before"], split["after"]),
-        ("chapterSplit", tampered, split["after"]),
-        ("chapterSplit", split["before"], other_title),
+        ("chapterSplit", other_text, split["after"]),
+        ("chapterSplit", other_outline, split["after"]),
+        ("chapterSplit", split["before"], other_right),
         ("chapterSplit", split["after"], split["before"]),
     ]:
         response = client.post(UNDO, json={"kind": kind, "before": before, "after": after})
@@ -196,4 +201,6 @@ def test_undo_route_is_in_the_openapi_with_its_answers(seeded: Path) -> None:
     assert named(body["properties"]["before"]) == named(body["properties"]["after"]) == "ChapterStructure"
     assert named(op["responses"]["200"]["content"]["application/json"]["schema"]) == "RestoreStructureResponse"
     refusal = schemas[named(op["responses"]["409"]["content"]["application/json"]["schema"])]
-    assert refusal["properties"]["error"]["enum"] == ["already_modified"]
+    error = refusal["properties"]["error"]  # 只有一个值的 Literal，pydantic 写成 `const`（有的版本另带 `enum`）
+    assert error.get("enum", [error.get("const")]) == ["already_modified"]
+    assert set(refusal["required"]) == {"error", "detail"}
