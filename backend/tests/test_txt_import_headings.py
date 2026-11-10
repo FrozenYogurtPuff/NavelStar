@@ -236,11 +236,14 @@ def test_a_bracketed_note_at_the_end_of_a_chapter_title_keeps_both_brackets() ->
 
 
 def test_a_whole_line_in_parentheses_is_still_text() -> None:
-    """负例：正文里整行包在（ ）里的「（第三章完）」不成章（只有【】〖〗〔〕整行包着的才整对剥，同从前），留在那一章的正文里。"""
-    text = _chapters(range(1, 4)).replace(_chapter_body(3), _chapter_body(3) + "\n（第三章完）")
+    """负例：每一章末尾一行「（第N章完）」（整行包在（ ）里）不成章、也不列进没认的行，留在各章正文末尾——只有【】〖〗〔〕整行包着的才整对剥，
+    同从前。变异点：（ ）整行也整对剥——剥成「第N章完」，紧贴着字的写法全书五处、照认，每一章后面多切出一章「完」。
+    （~~只放一行~~：一处的弱写法只会列进没认的行，测不出来。）"""
+    text = "".join(f"第{n}章 标题{n}\n{_chapter_body(n)}\n（第{n}章完）\n" for n in range(1, 6))
     result = split_manuscript(text, filename="probe.txt")
-    assert _titles(result) == ["标题1", "标题2", "标题3"]
-    assert result["chapters"][2]["text"].endswith("（第三章完）")
+    assert _titles(result) == [f"标题{n}" for n in range(1, 6)]
+    assert [chapter["text"] for chapter in result["chapters"]] == [f"{_chapter_body(n)}\n（第{n}章完）" for n in range(1, 6)]
+    assert result["rejected"] == []
 
 
 def test_a_bracketed_bare_number_is_listed_as_before() -> None:
