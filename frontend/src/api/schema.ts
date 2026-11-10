@@ -1613,7 +1613,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Put Card Text */
+        /**
+         * Put Card Text
+         * @description 写卡描述：`timePointId` 为空写最初那一份，否则整份换掉那个时间点的那一版。卡不在 404 `not_found`；卡在、那个时间点书里已经没有了
+         *     404 `time_point_not_found`（先查卡，两样都不在时说卡不在）；时间点是文件夹 422 `constraint_violated`。
+         */
         put: operations["put_card_text_cards__kind___card_id__text_put"];
         post?: never;
         delete?: never;
@@ -3579,6 +3583,20 @@ export interface components {
             timePointId?: string | null;
             /** Text */
             text: string;
+        };
+        /**
+         * CardTextTargetMissing
+         * @description `PUT /cards/{kind}/{card_id}/text` 的 404（EXP-BATCH8 单 26 · R6）：`not_found` 是卡不在；`time_point_not_found` 是卡在、`timePointId`
+         *     那个时间点书里已经没有了（先查卡，两样都不在时说卡不在）。时间点在、但是个文件夹的不是 404，是 422 `constraint_violated`。
+         */
+        CardTextTargetMissing: {
+            /**
+             * Error
+             * @enum {string}
+             */
+            error: "not_found" | "time_point_not_found";
+            /** Detail */
+            detail: string;
         };
         /** CascadeDeletionResponse */
         CascadeDeletionResponse: {
@@ -9949,6 +9967,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardTextTargetMissing"];
                 };
             };
             /** @description Validation Error */
