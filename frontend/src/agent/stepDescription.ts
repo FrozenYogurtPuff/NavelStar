@@ -138,18 +138,30 @@ function cardFieldsLine(result: Json): string | null {
   return line === null ? null : `字段：${line}`;
 }
 
-/** 字段值在各时间点的变化（include 里带 versions 时的 `field_changes`）：一处一行，「初始起：驻地：南城」「青绫抵司起：境界：金丹」。 */
+/** 此刻之后的那一处后面那几个字：出场那一截、各版、字段变化三处同一个说法。 */
+const AFTER_NOW = "（此刻之后）";
+
+/**
+ * 读卡各版、字段变化那一处在此刻之后（be f62f91f 起每一处带 `status`：`before_now` / `now` / `after_now` / `now_unset`，EXP-BATCH10 单 28）：行末加
+ * `AFTER_NOW`，同出场那一截的说法。CONTROL 定只画 `after_now`；此刻之前、此刻那一版、此刻空着认不出来（`now_unset`）的不画，老记录没有 `status` 的照旧不画。
+ * ~~一个字不标~~：作者在「过程」里看到后面时刻写的设定，分不出 AI 是不是当成现状读的。
+ */
+function afterNow(entry: Json): string {
+  return entry.status === "after_now" ? AFTER_NOW : "";
+}
+
+/** 字段值在各时间点的变化（include 里带 versions 时的 `field_changes`）：一处一行，「初始起：驻地：南城」「结案前夜起：境界：金丹（此刻之后）」。 */
 function fieldChangeLines(result: Json): string | null {
   return joined(
     list(result.field_changes).map((change) => {
       if (!isObject(change)) return null;
       const line = fieldValueLine(change.fields, "清掉");
-      return line === null ? null : `${titleOf(change.at) ?? "初始"}起：${line}`;
+      return line === null ? null : `${titleOf(change.at) ?? "初始"}起：${line}${afterNow(change)}`;
     }),
   );
 }
 
-/** 历次改动那一截（include 里带 versions 时）：一刻一行。 */
+/** 历次改动那一截（include 里带 versions 时）：一刻一行，此刻之后那几版行末带「（此刻之后）」。 */
 function versionLines(result: Json): string | null {
   return joined(
     list(result.versions).map((version) => {
@@ -157,7 +169,7 @@ function versionLines(result: Json): string | null {
       const at = titleOf(version.at) ?? "初始";
       const projection = isObject(version.projection) ? version.projection : {};
       const body = str(projection.text) ?? str(projection.state);
-      return body === null ? null : `${at}：${body}`;
+      return body === null ? null : `${at}：${body}${afterNow(version)}`;
     }),
   );
 }
@@ -215,7 +227,7 @@ function appearanceLines(result: Json): string | null {
       const excerpt = oneLine(str(hit.excerpt));
       if (excerpt === null) return null;
       const markers = [
-        hit.status === "after_now" ? "（此刻之后）" : null,
+        hit.status === "after_now" ? AFTER_NOW : null,
         hit.first === true ? "最早 · " : null,
         hit.latest === true ? "最近 · " : null,
       ].filter((marker): marker is string => marker !== null).join("");

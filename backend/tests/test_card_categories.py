@@ -796,7 +796,8 @@ def test_read_card_gives_the_model_the_cards_aliases_with_or_without_current(see
         ("read_card", {"id": "k1", "at": "now", "include": ["current", "aliases_terms"]}),
         ("read_card", {"id": "k1", "at": "now", "include": ["current"]}),
     ])
-    assert only == {"aliases_terms": ["阿砚", "沈巡使"]}
+    # 回包总带此刻（单子 order-be-versions-now）：~~只要别名时整份就是 `{aliases_terms}`~~，此刻同带 current 那一份。
+    assert only == {"now": current["now"], "aliases_terms": ["阿砚", "沈巡使"]}
     assert current["found"] is True and current["title"] == "沈砚" and "aliases_terms" not in current
     assert both == {**current, "aliases_terms": ["阿砚", "沈巡使"]}
 
@@ -815,9 +816,11 @@ def test_read_card_says_when_versions_or_aliases_could_not_be_read(seeded: Path,
         ("read_card", {"id": "没有这张卡", "at": "now", "include": ["current", "versions", "aliases_terms"]}),
         ("read_card", {"id": "k1", "at": "now", "include": ["versions", "aliases_terms"]}),
     ])
-    assert only_versions == {"versions": [], "field_changes": [], "versions_note": "设定卡「没有这张卡」不存在或不唯一"}
-    assert only_aliases == {"aliases_terms": [], "aliases_terms_note": "找不到这张设定卡"}
-    assert bad_point == {"versions": [], "field_changes": [], "versions_note": "查不到：时间轴上的时间点 t-nowhere"}
+    # 回包总带此刻（单子 order-be-versions-now）：~~整份只有那一样和它的 `_note`~~，此刻同带 current 那一份。
+    now = current_bad_point["now"]
+    assert only_versions == {"now": now, "versions": [], "field_changes": [], "versions_note": "设定卡「没有这张卡」不存在或不唯一"}
+    assert only_aliases == {"now": now, "aliases_terms": [], "aliases_terms_note": "找不到这张设定卡"}
+    assert bad_point == {"now": now, "versions": [], "field_changes": [], "versions_note": "查不到：时间轴上的时间点 t-nowhere"}
     assert current_bad_point["found"] is True and current_bad_point["title"] == "沈砚" and current_bad_point["versions"] == []
     assert current_bad_point["versions_note"] == "查不到：时间轴上的时间点 t-nowhere"
     assert current_missing["found"] is False and "versions_note" not in current_missing and "aliases_terms_note" not in current_missing

@@ -32,6 +32,7 @@ from .agent_tools import (
     VersionView,
     _new_ulid,
     _not_found,
+    _now,
     card_category_template,
     card_named_values,
     check_draft,
@@ -1963,17 +1964,19 @@ def read_card_tool(
     ctx: RunContext[AgentDeps],
     id: Annotated[str, Field(description="设定卡 id（概念卡或关系卡）；给不出 id 时可以给准确的卡名。")],
     at: Annotated[str, Field(description='按哪一刻读：时间点 id、"now"（此刻）或 "origin"（故事开始之前）。设定卡随时间变化，同一张卡不同时刻的描述可能不同。')],
-    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description=f"要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版，另有字段值在各时间点的变化（field_changes：每一处是那一刻起写了哪几格、写成什么，空值是从那一刻起清掉）；appearances 在正文里出场的位置（按故事里的先后，最多列 {APPEARANCE_LIMIT} 处；total 是一共几处，first / latest 是此刻之前最早 / 最近那一次，按全部出场算；此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名。")] = None,
+    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description=f"要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版，另有字段值在各时间点的变化（field_changes：每一处是那一刻起写了哪几格、写成什么，空值是从那一刻起清掉）；每一版、每一处带 status 和此刻比：before_now 此刻之前（初始那一份也算），now 就在此刻，after_now 此刻之后——还没发生，不当成现状用，now_unset 此刻空着、分不出发生没有；appearances 在正文里出场的位置（按故事里的先后，最多列 {APPEARANCE_LIMIT} 处；total 是一共几处，first / latest 是此刻之前最早 / 最近那一次，按全部出场算；此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名。")] = None,
     version_at_ids: Annotated[list[str] | None, Field(description="include 含 versions 时，只看这几个时间点的版本（时间点 id 列表）；不填看全部。")] = None,
 ) -> dict[str, Any]:
-    """读一张设定卡：某一刻的描述、分类（关系卡另有线上的字）、历次改版、正文出场、别名，按 include 组合。回包 now 是此刻、at 是读的那一刻；读的那一刻还没有的关系、还没登场的卡（找不到时的候选）不列，只说有几条——要看按以后的时刻读。按此刻之后的时刻读到的样子正文里还没发生。"""
+    """读一张设定卡：某一刻的描述、分类（关系卡另有线上的字）、历次改版、正文出场、别名，按 include 组合。回包总带 now（此刻），带 current 时 at 是读的那一刻；读的那一刻还没有的关系、还没登场的卡（找不到时的候选）不列，只说有几条——要看按以后的时刻读。按此刻之后的时刻读到的样子正文里还没发生：各版、字段变化里标 after_now 的那几处也是，不当成现状写进正文、提议。"""
     includes = ["current"] if include is None else include
     allowed = {"current", "versions", "appearances", "aliases_terms"}
     result: dict[str, Any]
     if not set(includes) <= allowed:
         result = {"error": "invalid_target", "message": "read_card include 只能包含 current、versions、appearances、aliases_terms"}
     else:
-        result = {}
+        # 此刻总给（单子 order-be-versions-now，EXP-BATCH10 单 28 · R9）：~~只有带 current 时才有（`read_setting_card` 带进来的）~~——只带 versions
+        # 时模型拿到各版却不知道此刻是哪一刻。形状同 current 那一份（`_now`），带 current 时那一份照样盖上来，是同一个。
+        result = _now(ctx.deps.work, ctx.deps.now_time_id)
         if "current" in includes:
             # "now" 换成此刻，同 propose_card（C1 派单 1.4）：~~原样传进去~~，"now" 被当成一个不存在的时间点，投影落到初始那一版。
             # "origin" 换成 None：读卡那一侧拿 None 当初始，字面的 "origin" 会被标成「⚠ 查不到这个时间点」。

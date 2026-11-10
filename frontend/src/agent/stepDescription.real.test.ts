@@ -53,10 +53,39 @@ describe("「过程」那几步对着真回包画（单子 order-fe-steps-real-s
     expect(shown[head + 1 + hits]).toBe("别名：沈大人、砚哥");
   });
 
-  it("带版本读一张两个时间点改过字段值的卡：印出字段在各时间点的变化（be c3aea27 起才交，~~read_card 只抄 versions~~）", () => {
+  it("带版本读一张几个时间点改过字段值的卡：印出字段在各时间点的变化（be c3aea27 起才交，~~read_card 只抄 versions~~）；此刻空着时挂在时间点上的是 now_unset，一行都不标", () => {
     expect(step("rc_read_card_versions")).toBe(
-      "青绫抵司：巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。\n初始起：驻地：南城\n青绫抵司起：驻地：北衙",
+      [
+        "青绫抵司：巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
+        "结案前夜：已查明在名册上点墨的是程录事，只差当众拆穿。",
+        "初始起：驻地：南城",
+        "青绫抵司起：驻地：北衙",
+        "结案前夜起：驻地：刑部",
+      ].join("\n"),
     );
+  });
+
+  /*
+    此刻定在青绫抵司（t3）那一轮的同一张卡（VNOWSTEPS，EXP-BATCH10 单 28；be f62f91f 起每一处带 status：初始 before_now、t3 now、t5 after_now）：只有此刻之后
+    那一版、那一处行末带「（此刻之后）」，同出场那一截的说法。~~一个字不标~~。
+  */
+  it("此刻在青绫抵司时带版本读那张卡：结案前夜那一版、那一处带「（此刻之后）」，青绫抵司那一版、初始 / 青绫抵司那两处不带", () => {
+    expect(step("rc_read_card_versions_now_t3")).toBe(
+      [
+        "青绫抵司：巡夜司夜官。已认出青绫纸来自北衙内库，仍未拆信。开始考虑是否越界。",
+        "结案前夜：已查明在名册上点墨的是程录事，只差当众拆穿。（此刻之后）",
+        "初始起：驻地：南城",
+        "青绫抵司起：驻地：北衙",
+        "结案前夜起：驻地：刑部（此刻之后）",
+      ].join("\n"),
+    );
+    // 夹具里四种都有（同一张卡两轮）：after_now 两处、now 两处、before_now 两处（两轮各一处初始）、now_unset 四处。
+    const statuses = (id: string) => {
+      const result = (records.find((one) => one.callId === id) as Recorded).result as { versions: { status: string }[]; field_changes: { status: string }[] };
+      return [...result.versions, ...result.field_changes].map((one) => one.status);
+    };
+    expect(statuses("rc_read_card_versions_now_t3")).toEqual(["now", "after_now", "before_now", "now", "after_now"]);
+    expect(statuses("rc_read_card_versions")).toEqual(["now_unset", "now_unset", "before_now", "now_unset", "now_unset"]);
   });
 
   it("只要版本、只要别名，卡找不到：各说一句哪一样没读到、为什么（versions_note / aliases_terms_note，~~一片空白~~）", () => {
