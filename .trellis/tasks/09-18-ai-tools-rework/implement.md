@@ -3261,3 +3261,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 单 28（be 8e90537 + f62f91f，fe 5a1d8f0 + 399f053，EXP-BATCH10 R9）：`read_card` 各版、字段变化每一处带 `status`（before_now / now / after_now / now_unset，比法在 `story_position.point_status`），回包总带 `now`；工具说明补 after_now 不当现状。「过程」里 after_now 那几行末尾「（此刻之后）」。截图作者看过。
   - 门槛 @d3d1755 gate-4 PASS（ruff 0 / mypy 0 / pytest 4734 / verify 8058+1 / e2e 665）。刀：单 27 9/9（@4ce22f2）、单 28 be 7/7（@8e90537）、fe 2/2（@399f053）。
   - 合入：quiet-8000 20:16:49 OK；ff 20:17:01；8000 worker 20:17:01 重起（改动在工具 / 导入里、不进 OpenAPI，以重起时刻晚于合入为准）；5174 发的 `stepDescription.ts` 有 `afterNow`；两个地址 200。
+- **11-11 合入 `33270a1`（单 29 作者自己拆章 / 合章 / 撤回一步）**：作者 11-11 在 exp 那边说「合」（exp 转，指 CONTROL 问的「要合吗」；exp 在 33270a1 隔离真程序里点过：节拍中间灰着、拆合撤回逐字对）。不改表。
+  - 后端（be ab14958 + b5e5617 + 328707e，EXP-BATCH10 单 29）：`POST /chapters/structure-undo {kind, before, after}`——作者自己拆 / 合的撤回，不经采纳记录；先按 before 重算核 after（422 `not_this_change`），书被动过 409 `already_modified`；和 AI 采纳那条共用 `restored_structure`。
+  - 前端（fe 675fad2 + 928d083 + 33270a1）：正文工具条「从光标处拆成两章」（确认框说前后各多少字、哪几个节拍去哪、填新章名）；光标在节拍中间灰着、给「挪到开头 / 结尾」；章首章尾先说拆不了；章树一行「和下一章合并」（卷里最后一章灰着、不跨卷）；拆前先冲写入链；拆合之后一行「撤回拆章 / 合章」。截图作者看过。
+  - 门槛 @33270a1 gate-3 PASS（ruff 0 / mypy 0 / pytest 4742 / verify 8076+1 / e2e 673）。刀：be 7/7、fe 5/5（k3 拆前不冲第一轮没咬住，928d083 改 e2e 后红在 e2e）。
+  - 合入：quiet-8000 00:08:36 OK；ff 00:08:46；8000 worker 00:08:46 重起、OpenAPI 有 `structure-undo`；5174 发 `chapterSplit.ts`；两个地址 200。
