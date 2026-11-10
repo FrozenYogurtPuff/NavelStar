@@ -338,7 +338,8 @@ describe("reportUntilHeard：报到后端收下为止", () => {
 
   it("一直不收、一直在等：退避 100 → 200 → 400 → 800 → 每秒，下一拍落在上限后面就停——30 秒里最多报 AI_REPORT_MAX_SENDS 次，不比上限多等", async () => {
     expect([0, 1, 2, 3, 4, 9].map(reportRetryDelay)).toEqual([100, 200, 400, 800, 1000, 1000]);
-    const send = vi.fn(async () => false);
+    // 兜底：报到第 AI_REPORT_MAX_SENDS + 10 下就改口收下——没有上限（刀 k3）时循环也停得下来，红在下面那几句上，不是把进程撑爆。
+    const send = vi.fn(async () => send.mock.calls.length > AI_REPORT_MAX_SENDS + 10);
     const time = clock();
     expect(await reportUntilHeard(send, () => true, time, AI_ADOPT_WAIT_MS)).toBe(false);
     expect(send).toHaveBeenCalledTimes(AI_REPORT_MAX_SENDS);
@@ -346,7 +347,8 @@ describe("reportUntilHeard：报到后端收下为止", () => {
   });
 
   it("上限照调用方给的那一刻算（看见那一次调用那一刻 + 30 秒）：已经过了就只报那一下", async () => {
-    const send = vi.fn(async () => false);
+    // 兜底同上一条。
+    const send = vi.fn(async () => send.mock.calls.length > AI_REPORT_MAX_SENDS + 10);
     const time = clock();
     expect(await reportUntilHeard(send, () => true, time, 50)).toBe(false);
     expect(send).toHaveBeenCalledTimes(1);
