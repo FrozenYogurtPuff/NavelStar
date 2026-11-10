@@ -548,9 +548,12 @@ test("设置里找不到 live mode 开关", async ({ page }) => {
   await page.getByRole("button", { name: "项目设置" }).click();
   const settings = page.getByRole("dialog").first();
   await settings.getByRole("button", { name: "协作", exact: true }).click();
-  await expect(settings.getByRole("spinbutton")).toBeVisible();
+  // 等协作那一块出了结果：读到了是「超时时间」那个数字框，读不回来是「没能读到协作设置」那一句。~~只等数字框、再数勾选框恰好 1 个~~——
+  // 后端拿掉了 `/settings/collaboration`（作者 11-10 取消「跨章 + 超时另开」，EXP-BATCH13 单 32 · be-threadstay），前端那一半拿掉这一块之前它读不回来、
+  // 没有数字框也没有勾选框。这一条守的是「设置里没有 live mode 开关」，跟那一块读没读到无关。
+  await expect(settings.getByRole("spinbutton").or(settings.getByText(/没能读到协作设置/))).toBeVisible();
   await expect(settings.getByText(/live mode/)).toHaveCount(0);
-  await expect(settings.getByRole("checkbox")).toHaveCount(1);
+  await expect(settings.getByRole("checkbox", { name: /live mode/i })).toHaveCount(0);
 });
 
 carousel("设置文件里留着旧的 `liveModeEnabled: false`：AI 一轮提议照样顺势进 live（胶囊条上色、1/1）", async ({ page, world }) => {
