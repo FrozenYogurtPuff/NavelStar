@@ -523,6 +523,8 @@ class ChangeSetView(ResponseModel):
     round_id: str
     created_at: str
     status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
+    # 只有带 `includeDeleted=true` 读的时候才有（「协作对话管理」，单 35）：这一组所在那一轮 / 那一条已删除。
+    deleted: bool | None = None
 
 
 class ChangeItemView(ResponseModel):

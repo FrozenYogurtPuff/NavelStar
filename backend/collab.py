@@ -113,10 +113,17 @@ def _connect(package: str | Path) -> sqlite3.Connection:
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "round" in tables:
         _add_column(conn, "round", "focus_json", "TEXT NOT NULL DEFAULT '{}'")
+        # 单删的一轮挪进「已删除」那一刻（作者 11-10「删对话不再真删」，EXP-BATCH15 单 35）：`NULL` = 显示中。只加一列、不升版本号；
+        # 老库补上这一列，原有的轮次都是显示中；上线之前真删掉的那几轮库里本来就没有了，不显示。
+        _add_column(conn, "round", "deleted_at", "TEXT")
     # 第 2 版（2026-10-05）：`thread.opening_text`，这条对话第一轮那一份开场盘点（`agent.opening_inventory`）。打开旧书时补上这一格，
     # 旧对话这一格是空的——它们开始的时候没有盘点，照旧聊、不补（作者定的「只放开场那一份」）。只加一列、不动别的行，一个字不丢。
     if "thread" in tables:
         _add_column(conn, "thread", "opening_text", "TEXT")
+        # 整条对话的状态（单 35）：shown（显示中）/ archived（已归档）/ deleted（已删除），`status_at` 是最近一次换状态那一刻。同上只加两列；
+        # 老库补上以后原有的对话都是显示中。
+        _add_column(conn, "thread", "status", "TEXT NOT NULL DEFAULT 'shown'")
+        _add_column(conn, "thread", "status_at", "TEXT")
     # 交接单是谁批的（单子 order-be-ai-modes：作者 / 允许修改·连贯 / 全自动模式）：只加一列，旧的几张是空的（= 还没写）。
     if "handoff" in tables:
         _add_column(conn, "handoff", "approved_by", "TEXT")
@@ -131,12 +138,14 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         """
         CREATE TABLE IF NOT EXISTS thread (
           id TEXT PRIMARY KEY, focus_json TEXT NOT NULL, created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL, opening_text TEXT
+          updated_at TEXT NOT NULL, opening_text TEXT,
+          status TEXT NOT NULL DEFAULT 'shown', status_at TEXT
         );
         CREATE TABLE IF NOT EXISTS round (
           id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES thread(id),
           created_at TEXT NOT NULL, user_message TEXT NOT NULL,
-          messages_json TEXT NOT NULL, focus_json TEXT NOT NULL
+          messages_json TEXT NOT NULL, focus_json TEXT NOT NULL,
+          deleted_at TEXT
         );
         CREATE TABLE IF NOT EXISTS context_snapshot (
           id INTEGER PRIMARY KEY AUTOINCREMENT, round_id TEXT NOT NULL REFERENCES round(id),
@@ -355,13 +364,15 @@ def _segments_projections(segments: list[dict[str, Any]]) -> tuple[list[dict[str
 
 
 def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
+    """协作栏的对话列表：只列显示中的（单 35：~~全部~~，已归档、已删除的在「协作对话管理」里，`list_managed_threads`）；轮数、第一句只算显示中的轮次。"""
     with closed_after(_connect(package)) as conn:
         rows = conn.execute("""
             SELECT t.id, t.focus_json, t.created_at, t.updated_at,
                    COUNT(r.id) AS round_count,
-                   (SELECT user_message FROM round r2 WHERE r2.thread_id=t.id
+                   (SELECT user_message FROM round r2 WHERE r2.thread_id=t.id AND r2.deleted_at IS NULL
                     ORDER BY r2.created_at, r2.rowid LIMIT 1) AS first_message
-            FROM thread t LEFT JOIN round r ON r.thread_id=t.id
+            FROM thread t LEFT JOIN round r ON r.thread_id=t.id AND r.deleted_at IS NULL
+            WHERE t.status='shown'
             GROUP BY t.id ORDER BY t.updated_at DESC, t.rowid DESC
         """).fetchall()
     return [{"threadId": row["id"], "focus": json.loads(row["focus_json"]),
@@ -598,21 +609,25 @@ def _round_mode_view(conn: sqlite3.Connection, round_id: str) -> str | None:
     return None if row is None else str(row["mode"])
 
 
-def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
-    """Return the UI projection of one collaboration thread."""
+def load_thread(package: str | Path, thread_id: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
+    """Return the UI projection of one collaboration thread.
+
+    单 35：缺省（协作栏）只带显示中的轮次，整条已删除的是 `None`（同没有）；已归档的照常读（在管理里点开、接着说）。`include_deleted`（「协作对话
+    管理」）：全部轮次都在，每一轮多 `deleted`（单删的、或者整条已删除）、`deletedAt` 两格，回包多 `status` / `statusAt`。"""
     with closed_after(_connect(package)) as conn:
         thread = conn.execute(
-            "SELECT id, focus_json FROM thread WHERE id=?", (thread_id,)
+            "SELECT id, focus_json, status, status_at FROM thread WHERE id=?", (thread_id,)
         ).fetchone()
-        if thread is None:
+        if thread is None or (thread["status"] == "deleted" and not include_deleted):
             return None
         try:
             focus = json.loads(thread["focus_json"])
             if not isinstance(focus, dict):
                 raise TypeError
             rounds = conn.execute(
-                "SELECT id, created_at, user_message, messages_json, focus_json FROM round "
-                "WHERE thread_id=? ORDER BY created_at, rowid", (thread_id,)
+                "SELECT id, created_at, user_message, messages_json, focus_json, deleted_at FROM round "
+                "WHERE thread_id=?" + ("" if include_deleted else " AND deleted_at IS NULL") + " ORDER BY created_at, rowid",
+                (thread_id,),
             ).fetchall()
             result: list[dict[str, Any]] = []
             for row in rounds:
@@ -687,6 +702,9 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     "autoSteps": auto_steps,
                     # 这一轮开跑时是哪一档（单子 order-be-ai-modes，气泡上标出来）；旧轮是 `None`。
                     "mode": _round_mode_view(conn, row["id"]),
+                    # 「协作对话管理」才带（单 35）：这一轮看不见（单删的，或者整条已删除）；`deletedAt` 是单删那一刻，整条删的是 `None`、看 `status`。
+                    **({"deleted": row["deleted_at"] is not None or thread["status"] == "deleted", "deletedAt": row["deleted_at"]}
+                       if include_deleted else {}),
                 })
             # 换档那几刻（作者 10-26「换档那一刻在对话里留一行」）：只带这条对话第一轮到最后一轮之间的，前端按时间插在气泡之间。
             mode_changes = mode_changes_between(conn, rounds[0]["created_at"], rounds[-1]["created_at"]) if rounds else []
@@ -696,7 +714,8 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
             raise InvalidCollaborationHistoryError(
                 "协作历史无法读取；请保留作品包并联系支持人员"
             ) from exc
-    return {"threadId": thread["id"], "focus": focus, "rounds": result, "modeChanges": mode_changes}
+    view = {"threadId": thread["id"], "focus": focus, "rounds": result, "modeChanges": mode_changes}
+    return {**view, "status": thread["status"], "statusAt": thread["status_at"]} if include_deleted else view
 
 
 def _auto_step_view(row: sqlite3.Row) -> dict[str, Any]:
@@ -710,12 +729,12 @@ def _auto_step_view(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def last_round_id(package: str | Path, thread_id: str) -> str | None:
-    """这条对话此刻最后一轮的 id（同 `load_thread` 的先后）；没有这条对话、一轮都没有是 `None`。"""
+    """这条对话此刻最后一轮的 id（同 `load_thread` 的先后，单 35 起只认显示中的轮次）；没有这条对话、一轮都没有是 `None`。"""
     if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
         return None
     with closed_after(_connect(package)) as conn:
         found = conn.execute(
-            "SELECT id FROM round WHERE thread_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (thread_id,)
+            "SELECT id FROM round WHERE thread_id=? AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1", (thread_id,)
         ).fetchone()
     return None if found is None else str(found["id"])
 
@@ -930,9 +949,9 @@ OPEN_THREAD_LIST: dict[str, Any] = {"kind": "list", "threadId": None}
 
 
 def _thread_still_there(conn: sqlite3.Connection, package: str | Path, thread_id: str) -> bool:
-    """这条对话还在：对话目录里列得出来（`thread` 那一行在——删掉最后一轮时那一行跟着删），或者它的第一轮还在跑（跑完才写 `thread` 那一行，
-    这时候刷新不该被甩回目录）。"""
-    return (conn.execute("SELECT 1 FROM thread WHERE id=?", (thread_id,)).fetchone() is not None
+    """这条对话还在：对话目录里列得出来（`thread` 那一行在、是显示中——单 35 起删了、归档了都算不在，恢复、取消归档不自动钉上），或者它的第一轮
+    还在跑（跑完才写 `thread` 那一行，这时候刷新不该被甩回目录）。"""
+    return (conn.execute("SELECT 1 FROM thread WHERE id=? AND status='shown'", (thread_id,)).fetchone() is not None
             or bool(running_rounds(package, thread_id)))
 
 
@@ -1020,8 +1039,9 @@ def thread_opening(package: str | Path, thread_id: str) -> tuple[bool, str | Non
 def load_history(package: str | Path, thread_id: str) -> list[Any]:
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     with closed_after(_connect(package)) as conn:
+        # 已删除的轮次不发给模型（单 35「删了就不给 AI 看」，哪怕这条对话后来接着说）：撤回删除以后才回来。开场盘点照旧放回剩下的第一轮。
         rows = conn.execute(
-            "SELECT user_message, messages_json FROM round WHERE thread_id=? ORDER BY created_at, rowid",
+            "SELECT user_message, messages_json FROM round WHERE thread_id=? AND deleted_at IS NULL ORDER BY created_at, rowid",
             (thread_id,),
         ).fetchall()
         thread = conn.execute("SELECT opening_text FROM thread WHERE id=?", (thread_id,)).fetchone()
@@ -1181,132 +1201,229 @@ def thread_has_tool_call(package: str | Path, thread_id: str, call_id: str, tool
 
 
 # ---------------------------------------------------------------------------
-# 删一轮、删整条对话（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）
+# 删一轮、删整条对话 → 挪进「已删除」；归档、撤回删除（作者 11-10，EXP-BATCH15 单 35「协作对话管理」）
 # ---------------------------------------------------------------------------
 #
-# **只动协作库**，作品库一个字不动：已经采纳进书里的改动留在书里，不撤回（CONTROL 定）——提议卡跟着这一轮没了，以后也就不能再从卡上撤回。
+# ~~真删（作者 10-07）：一个事务里删掉那几轮的 `round`、`tool_call`……它们提的 `change_set` / `change_item`，连同采纳记录指着的墓碑、
+# `change_item_original`、`adopt_point`~~——AI 提议删了一章、作者采纳了，那一下的撤回在提议卡上（墓碑归卡，`tombstone.adopted_by`）；作者清理
+# 对话列表时删掉那一轮，卡和墓碑一起没了，只剩整本还原（R13）。现在：**一样不删**，轮次记 `round.deleted_at`、整条记 `thread.status`；
+# 没有「彻底删除」、不过期（作者 11-10 去掉的）。撤回照提议卡现在那条路，墓碑还归那张卡。
 #
-# 一个事务里删：那几轮的 `round`、`tool_call`、`context_snapshot`，它们提的 `change_set` / `change_item`，以及**那几条提议的采纳记录指着的
-# 墓碑**（`tombstone` 和记「复原过了」的 `tombstone_spent`）。墓碑删掉的理由：
-# - 采纳一条删除类提议时作品里删掉的东西存在墓碑里，**唯一的用处是从那张卡上撤回**（`/change-items/{id}/restore-removed`）。卡没了，
-#   这一份就再也走不到——通用复原口子（`/tombstones/{id}/restore`）只收作者自己删的那几笔（有采纳记录指着的一律拒，`tombstone.adopted_by`），
-#   前端 ⌘Z 也只拿作者自己那一笔的墓碑。
-# - 留着就是一份没人能用的、被删掉的书稿副本，堆在协作库里。
+# 三种状态（`thread.status`）：shown（显示中，协作栏列表里）/ archived（已归档：不在协作栏列表里，内容一样不少，接着说就自动回到显示中）/
+# deleted（已删除，整条）。轮次能单删（`round.deleted_at`）。
 #
-# 别的那几条牵连，**不动**（写清楚为什么）：
-# - 别的轮里的提议 `derived_from_item_id` 指着被删的那几条：留着那个 id。`_lineage_of` 查不到那一行就停（本来就不信数据干净），这个 id
-#   只是「它当初是照哪一条改的」的记录。
-# - 别的轮里被这几条「顶掉」的（`superseded`）：不改回待处理。那是作者当时的决定（采纳了这一条、另一条就让位），删这一轮不重新替他决定；
-#   删掉的那一条要是已采纳，书里照旧是它的样子，再把对家放回待处理只会让两条改同一处的提议摞在书上。
-# - 作品库里写作守则的 `source_change_item_id`（「从哪张卡加进来的」）指着被删的那一条：作品库不动，那个 id 留着、指空。
+# **删了就不给 AI 看**（单 35「要守住」第一条）：已删除的轮次不进 `load_history`、不进提议结局、交接单那一行；它们（和已删除的整条）提的
+# 提议不进页边卡、「待处理 N 条」、历史红点、全书提议清单——判法只此一份（`live_sets`），读提议的那几处都套它。撤回删除以后都回来。
+# 已归档的照旧都在（只是不在协作栏列表里）。
 #
-# 删到一条对话**一轮都不剩**，整条一起删（作者 09-17：「这一个空对话就不应该出现」）：留一条 0 轮的对话，目录里多一行空的；而且它的
-# 开场盘点只会放回「第一轮」前面，0 轮时下一轮发出去会少了那一份（`load_history`）。整条删掉，作者在原处接着说就是一条新对话、重新盘点。
+# 删到一条对话**一个显示中的轮次都不剩**，整条挪进已删除（同从前「整条一起删」，作者 09-17「这一个空对话就不应该出现」）：那一轮本身不单记，
+# 撤回整条就连它一起回来。
+#
+# 单 33（长对话压缩）接这里：删掉 / 撤回删除的那几轮压进过摘要的话，那份摘要要作废——钩子挂在 `_rounds_visibility_changed`（现在什么都不做）。
 
-_ROUND_TABLES_DELETE_ORDER = (
-    "tool_call", "context_snapshot", "round_forced_skill", "round_quote", "round_model", "round_end", "round_usage", "round_auto",
-    "round_writer", "round_mode",
-)
-
-
-def _tables(conn: sqlite3.Connection) -> set[str]:
-    return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+THREAD_STATUSES = ("shown", "archived", "deleted")
 
 
-def _marks(count: int) -> str:
-    return ",".join("?" for _ in range(count))
+def live_sets(alias: str = "s") -> str:
+    """还活着的那几组提议（`change_set {alias}`）：所在那一轮没单删、所在那一条没整条删。已归档的算活着。读提议给协作栏、给 AI 的那几处都套它
+    （`change_set` 的列表、待处理、提议结局……），只此一份。"""
+    return (f"{alias}.round_id NOT IN (SELECT id FROM round WHERE deleted_at IS NOT NULL) "
+            f"AND {alias}.thread_id NOT IN (SELECT id FROM thread WHERE status='deleted')")
 
 
-def _delete_proposals(conn: sqlite3.Connection, tables: set[str], where: str, params: tuple[Any, ...]) -> int:
-    """删 `change_set WHERE {where}` 那几组提议（连同它们指着的墓碑），回删了几条提议。"""
+def deleted_rounds_of(conn: sqlite3.Connection, thread_id: str) -> set[str]:
+    """这条对话里看不见的那几轮：单删的；整条删了的话是全部。"""
+    row = conn.execute("SELECT status FROM thread WHERE id=?", (thread_id,)).fetchone()
+    if row is not None and row["status"] == "deleted":
+        return {str(one[0]) for one in conn.execute("SELECT id FROM round WHERE thread_id=?", (thread_id,))}
+    return {str(one[0]) for one in conn.execute("SELECT id FROM round WHERE thread_id=? AND deleted_at IS NOT NULL", (thread_id,))}
+
+
+class WrongThreadStatus(Exception):
+    """要换的状态跟它现在的状态对不上（归档一条不是显示中的、撤回删除一条没删的……）。`str(exc)` 是给作者的那一句。"""
+
+
+def _rounds_visibility_changed(conn: sqlite3.Connection, thread_id: str, round_ids: Sequence[str]) -> None:
+    """这几轮挪进 / 挪出「已删除」（整条删 / 撤回整条时是这条对话的全部）。单 33 接：压进过摘要的那一份要作废。现在什么都不做。"""
+
+
+def _live_item_count(conn: sqlite3.Connection, where: str, params: tuple[Any, ...]) -> int:
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "change_set" not in tables or "change_item" not in tables:
         return 0
-    set_ids = [str(row[0]) for row in conn.execute(f"SELECT id FROM change_set WHERE {where}", params)]
-    if not set_ids:
-        return 0
-    items = conn.execute(
-        f"SELECT id, application_json FROM change_item WHERE set_id IN ({_marks(len(set_ids))})", set_ids
-    ).fetchall()
-    tombstones: list[str] = []
-    for item in items:
-        try:
-            application = json.loads(item["application_json"]) if item["application_json"] else None
-        except (TypeError, ValueError):
-            application = None
-        tombstone = application.get("tombstoneId") if isinstance(application, dict) else None
-        if isinstance(tombstone, str) and tombstone:
-            tombstones.append(tombstone)
-    if tombstones and "tombstone" in tables:
-        conn.execute(f"DELETE FROM tombstone WHERE id IN ({_marks(len(tombstones))})", tombstones)
-    if tombstones and "tombstone_spent" in tables:
-        conn.execute(f"DELETE FROM tombstone_spent WHERE tombstone_id IN ({_marks(len(tombstones))})", tombstones)
-    if "change_item_original" in tables:
-        # 作者改过的那几条留的 AI 原稿（`change_set.change_item_original`，不写外键，所以这里自己删）。
-        conn.execute(
-            "DELETE FROM change_item_original WHERE item_id IN "
-            f"(SELECT id FROM change_item WHERE set_id IN ({_marks(len(set_ids))}))", set_ids,
-        )
-    if "adopt_point" in tables:
-        # 采纳那一路给这几组打过的「应用变更前」那个点记在哪（`change_set.adopt_point`，同上不写外键）。历史点本身留着，同删一轮不动书。
-        conn.execute(f"DELETE FROM adopt_point WHERE set_id IN ({_marks(len(set_ids))})", set_ids)
-    conn.execute(f"DELETE FROM change_item WHERE set_id IN ({_marks(len(set_ids))})", set_ids)
-    conn.execute(f"DELETE FROM change_set WHERE id IN ({_marks(len(set_ids))})", set_ids)
-    return len(items)
+    return int(conn.execute(
+        f"SELECT COUNT(*) FROM change_item i JOIN change_set s ON s.id=i.set_id WHERE {where} AND {live_sets('s')}", params,
+    ).fetchone()[0])
 
 
-def _delete_round_rows(conn: sqlite3.Connection, round_ids: list[str]) -> None:
-    if not round_ids:
-        return
-    for table in _ROUND_TABLES_DELETE_ORDER:
-        conn.execute(f"DELETE FROM {table} WHERE round_id IN ({_marks(len(round_ids))})", round_ids)
-    # 替身挂在这几轮后面的那几步（`auto_step.after_round_id` 有外键，先删它）。
-    conn.execute(f"DELETE FROM auto_step WHERE after_round_id IN ({_marks(len(round_ids))})", round_ids)
-    conn.execute(f"DELETE FROM round WHERE id IN ({_marks(len(round_ids))})", round_ids)
+def _thread_row(conn: sqlite3.Connection, thread_id: str) -> sqlite3.Row:
+    row = conn.execute("SELECT id, status FROM thread WHERE id=?", (thread_id,)).fetchone()
+    if row is None:
+        raise CollaborationNotFound("没有这条对话")
+    return row
+
+
+def _set_status(conn: sqlite3.Connection, thread_id: str, status: str) -> None:
+    conn.execute("UPDATE thread SET status=?, status_at=? WHERE id=?", (status, _now(), thread_id))
 
 
 def delete_round(package: str | Path, thread_id: str, round_id: str) -> dict[str, int]:
-    """删一轮：回 `{deletedRounds, deletedItems}`。这一轮在跑抛 `RoundStillRunning`，不在（或不是这条对话的）抛 `CollaborationNotFound`。
-    这是这条对话最后一轮的话，整条对话一起删（见上面那一段）。"""
+    """删一轮（挪进「已删除」）：回 `{deletedRounds, deletedItems}`（挪进去的轮次、提议条数）。这一轮在跑抛 `RoundStillRunning`；不在、已经删了、
+    整条已删除的抛 `CollaborationNotFound`。这是这条对话最后一个显示中的轮次的话，整条挪进已删除（见上面那一段）。"""
     if round_id in running_rounds(package, thread_id):
         raise RoundStillRunning("这一轮还在进行，等它结束再删")
     if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
         raise CollaborationNotFound("没有这一轮")
     with closed_after(_connect(package)) as conn:
-        found = conn.execute("SELECT 1 FROM round WHERE id=? AND thread_id=?", (round_id, thread_id)).fetchone()
+        conn.execute("BEGIN IMMEDIATE")
+        found = conn.execute(
+            "SELECT 1 FROM round r JOIN thread t ON t.id=r.thread_id WHERE r.id=? AND r.thread_id=? AND r.deleted_at IS NULL "
+            "AND t.status<>'deleted'", (round_id, thread_id),
+        ).fetchone()
         if found is None:
             raise CollaborationNotFound("没有这一轮")
-        tables = _tables(conn)
         others = conn.execute(
-            "SELECT COUNT(*) FROM round WHERE thread_id=? AND id<>?", (thread_id, round_id)
+            "SELECT COUNT(*) FROM round WHERE thread_id=? AND id<>? AND deleted_at IS NULL", (thread_id, round_id)
         ).fetchone()[0]
         if others == 0 and not running_rounds(package, thread_id):
-            # 最后一轮：整条对话一起删（连那几组没存下轮次的提议——跑到一半断掉、一条消息都没留下的那种）。
-            deleted_items = _delete_proposals(conn, tables, "thread_id=?", (thread_id,))
-            _delete_round_rows(conn, [round_id])
-            conn.execute("DELETE FROM handoff WHERE thread_id=?", (thread_id,))
-            conn.execute("DELETE FROM thread WHERE id=?", (thread_id,))
+            # 最后一个显示中的轮次：整条挪进已删除（连那几组没存下轮次的提议——跑到一半断掉、一条消息都没留下的那种）。
+            items = _live_item_count(conn, "s.thread_id=?", (thread_id,))
+            _set_status(conn, thread_id, "deleted")
+            _rounds_visibility_changed(conn, thread_id, [round_id])
         else:
-            deleted_items = _delete_proposals(conn, tables, "thread_id=? AND round_id=?", (thread_id, round_id))
-            _delete_round_rows(conn, [round_id])
+            items = _live_item_count(conn, "s.thread_id=? AND s.round_id=?", (thread_id, round_id))
+            conn.execute("UPDATE round SET deleted_at=? WHERE id=?", (_now(), round_id))
+            _rounds_visibility_changed(conn, thread_id, [round_id])
         conn.commit()
-    return {"deletedRounds": 1, "deletedItems": deleted_items}
+    return {"deletedRounds": 1, "deletedItems": items}
 
 
 def delete_thread(package: str | Path, thread_id: str) -> dict[str, int]:
-    """删整条对话：回 `{deletedRounds, deletedItems}`。里面有一轮在跑抛 `RoundStillRunning`，没有这条对话抛 `CollaborationNotFound`。"""
+    """删整条对话（挪进「已删除」）：回 `{deletedRounds, deletedItems}`（挪进去时显示中的轮次、提议条数）。里面有一轮在跑抛 `RoundStillRunning`；
+    没有这条对话、已经删了的抛 `CollaborationNotFound`。已归档的也能删。"""
     if running_rounds(package, thread_id):
         raise RoundStillRunning("这条对话还有一轮在进行，等它结束再删")
     if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
         raise CollaborationNotFound("没有这条对话")
     with closed_after(_connect(package)) as conn:
-        if conn.execute("SELECT 1 FROM thread WHERE id=?", (thread_id,)).fetchone() is None:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status FROM thread WHERE id=?", (thread_id,)).fetchone()
+        if row is None or row["status"] == "deleted":
             raise CollaborationNotFound("没有这条对话")
-        tables = _tables(conn)
-        round_ids = [str(row[0]) for row in conn.execute("SELECT id FROM round WHERE thread_id=?", (thread_id,))]
-        deleted_items = _delete_proposals(conn, tables, "thread_id=?", (thread_id,))
-        _delete_round_rows(conn, round_ids)
-        # 这条对话的交接单（作者 10-26 再改）跟着走：它们只在这条对话里有意义。
-        conn.execute("DELETE FROM handoff WHERE thread_id=?", (thread_id,))
-        conn.execute("DELETE FROM thread WHERE id=?", (thread_id,))
+        rounds = [str(one[0]) for one in conn.execute(
+            "SELECT id FROM round WHERE thread_id=? AND deleted_at IS NULL", (thread_id,)
+        )]
+        items = _live_item_count(conn, "s.thread_id=?", (thread_id,))
+        _set_status(conn, thread_id, "deleted")
+        _rounds_visibility_changed(conn, thread_id, rounds)
         conn.commit()
-    return {"deletedRounds": len(round_ids), "deletedItems": deleted_items}
+    return {"deletedRounds": len(rounds), "deletedItems": items}
+
+
+_STATUS_MOVES = {
+    # 动作：（要求现在是哪一种, 换成哪一种, 对不上时那一句）
+    "archive": ("shown", "archived", "只有显示中的对话能归档"),
+    "unarchive": ("archived", "shown", "这条对话没有归档"),
+    "restore": ("deleted", "shown", "这条对话没有删除"),
+}
+
+
+def move_thread(package: str | Path, thread_id: str, action: str) -> dict[str, Any]:
+    """归档（archive）/ 取消归档（unarchive）/ 撤回删除（restore）一整条：回换完的那一条（`managed_thread_summary` 的形状）。没有这条对话抛
+    `CollaborationNotFound`，状态对不上抛 `WrongThreadStatus`。撤回删除回到显示中（不自动钉成开着的那一条）；单删过的那几轮照旧是已删除。"""
+    need, to, refusal = _STATUS_MOVES[action]
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        raise CollaborationNotFound("没有这条对话")
+    with closed_after(_connect(package)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _thread_row(conn, thread_id)["status"] != need:
+            raise WrongThreadStatus(refusal)
+        _set_status(conn, thread_id, to)
+        if action == "restore":
+            _rounds_visibility_changed(conn, thread_id, [str(one[0]) for one in conn.execute(
+                "SELECT id FROM round WHERE thread_id=? AND deleted_at IS NULL", (thread_id,)
+            )])
+        conn.commit()
+        return _managed_summary(conn, thread_id)
+
+
+def restore_round(package: str | Path, thread_id: str, round_id: str) -> dict[str, Any]:
+    """撤回删除一轮：回到原来的位置（按 `created_at` 排，本来就在那儿）。这条对话整条删了的话一起回到显示中。回这一条（`managed_thread_summary`
+    的形状）。没有这一轮抛 `CollaborationNotFound`；这一轮看得见（没删、整条也没删）抛 `WrongThreadStatus`。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        raise CollaborationNotFound("没有这一轮")
+    with closed_after(_connect(package)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT r.deleted_at, t.status FROM round r JOIN thread t ON t.id=r.thread_id WHERE r.id=? AND r.thread_id=?",
+            (round_id, thread_id),
+        ).fetchone()
+        if row is None:
+            raise CollaborationNotFound("没有这一轮")
+        if row["deleted_at"] is None and row["status"] != "deleted":
+            raise WrongThreadStatus("这一轮没有删除")
+        conn.execute("UPDATE round SET deleted_at=NULL WHERE id=?", (round_id,))
+        if row["status"] == "deleted":
+            _set_status(conn, thread_id, "shown")
+        _rounds_visibility_changed(conn, thread_id, [round_id])
+        conn.commit()
+        return _managed_summary(conn, thread_id)
+
+
+_MANAGED_SELECT = """
+    SELECT t.id, t.focus_json, t.created_at, t.updated_at, t.status, t.status_at,
+           (SELECT COUNT(*) FROM round r WHERE r.thread_id=t.id AND r.deleted_at IS NULL) AS round_count,
+           (SELECT COUNT(*) FROM round r WHERE r.thread_id=t.id AND r.deleted_at IS NOT NULL) AS deleted_round_count,
+           (SELECT user_message FROM round r WHERE r.thread_id=t.id ORDER BY r.created_at, r.rowid LIMIT 1) AS first_message
+    FROM thread t
+"""
+
+
+def _managed_view(row: sqlite3.Row) -> dict[str, Any]:
+    return {"threadId": row["id"], "status": row["status"], "statusAt": row["status_at"], "focus": json.loads(row["focus_json"]),
+            "createdAt": row["created_at"], "updatedAt": row["updated_at"],
+            "roundCount": row["round_count"], "deletedRoundCount": row["deleted_round_count"],
+            "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None}
+
+
+def _managed_summary(conn: sqlite3.Connection, thread_id: str) -> dict[str, Any]:
+    return _managed_view(conn.execute(_MANAGED_SELECT + " WHERE t.id=?", (thread_id,)).fetchone())
+
+
+def list_managed_threads(package: str | Path, status: str | None = None, query: str | None = None) -> list[dict[str, Any]]:
+    """「协作对话管理」里的全部对话（显示中、已归档、已删除），最近说过的在前。`status` 只看那一种；`query` 按第一句搜（这条对话最早那一轮作者的话，
+    含已删除的那一轮——作者记得的就是它怎么开头的；不分大小写）。`roundCount` 是显示中的轮次，`deletedRoundCount` 是单删的轮次（整条删了的那一条，
+    它的轮次算在 `roundCount` 里、看 `status`）。这本书还没有协作库就是空的，**读不建库**。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return []
+    clauses, params = [], []
+    if status is not None:
+        clauses.append("t.status=?")
+        params.append(status)
+    with closed_after(_connect(package)) as conn:
+        rows = conn.execute(
+            _MANAGED_SELECT + (f" WHERE {' AND '.join(clauses)}" if clauses else "") + " ORDER BY t.updated_at DESC, t.rowid DESC",
+            params,
+        ).fetchall()
+    views = [_managed_view(row) for row in rows]
+    if query:
+        wanted = query.casefold()
+        views = [view for view in views if wanted in (view["firstMessage"] or "").casefold()]
+    return views
+
+
+def begin_round_on_thread(package: str | Path, thread_id: str) -> str | None:
+    """一轮开跑前（`agent._dispatch`）：这条对话已删除回 `"deleted"`（调用方拒绝、不开跑）；已归档的这就回到显示中（单 35「接着说就自动取消归档」）；
+    别的（显示中、还没有这一条）什么都不做、回 `None`。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return None
+    with closed_after(_connect(package)) as conn:
+        row = conn.execute("SELECT status FROM thread WHERE id=?", (thread_id,)).fetchone()
+        if row is None:
+            return None
+        if row["status"] == "deleted":
+            return "deleted"
+        if row["status"] == "archived":
+            _set_status(conn, thread_id, "shown")
+            conn.commit()
+        return None
