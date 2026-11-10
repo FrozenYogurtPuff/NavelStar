@@ -273,3 +273,96 @@ def test_an_appearance_at_the_same_time_but_after_the_authors_chapter_is_after_n
     anywhere = agent_module.read_card_tool(_ctx(seeded, work, "t3", WHOLE_BOOK), id="k1", at="now", include=["appearances"])["appearances"]["hits"]
     assert {hit["chapter_id"]: hit["status"] for hit in anywhere}["c4"] == "before_now"
     assert next(hit for hit in anywhere if hit.get("latest"))["chapter_id"] == "c4"
+
+
+# —— 四、读设定卡各版、字段变化：此刻之后的标出来，回包总带此刻（EXP-BATCH10 单 28 · R9，单子 order-be-versions-now） ——
+# ~~每一版只有 at {id, title, order}、field_changes 全部时间点都列不看此刻、只带 versions 时回包没有 now~~：作者给后面的时刻写了设定（t5「结案前夜」），
+# 模型分不出哪一版是现在，可能拿最后那一版当现状写进正文、提议。不藏（做规划时要看后面的设定），标出来；比法走 `story_position.point_status`。
+
+FACTION_FIELD, REALM_FIELD = "01JC2A00000000000000000901", "01JC2A00000000000000000902"
+LATER_VERSION = "已查明凶手，结案前夜当众拆穿。"
+
+
+def _versioned(seeded: Path) -> dict[str, Any]:
+    """沈砚 k1：t1 / t3 / t5 各一版描述；人物分类加两格字段，最初那一份写阵营、t1 起境界炼气、t5 起境界金丹。走真路由写盘、再读回来。"""
+    from fastapi.testclient import TestClient
+
+    from backend.app import create_app
+
+    client = TestClient(create_app(seeded))
+    category = next(row for row in client.get("/card-categories").json()["cardCategories"] if row["kind"] == "concept" and row["name"] == "人物")
+    fields = [{"id": FACTION_FIELD, "name": "阵营", "type": "text", "options": []}, {"id": REALM_FIELD, "name": "境界", "type": "text", "options": []}]
+    assert client.patch(f"/card-categories/{category['id']}", json={"fields": fields}).status_code == 200
+    for time_id, text in (("t1", "入司那夜的沈砚。"), ("t3", "青绫抵司时的沈砚。"), ("t5", LATER_VERSION)):
+        assert client.put("/cards/concept/k1/text", json={"timePointId": time_id, "text": text}).status_code == 200
+    for time_id, values in ((None, {FACTION_FIELD: "巡夜司"}), ("t1", {REALM_FIELD: "炼气"}), ("t5", {REALM_FIELD: "金丹"})):
+        assert client.put("/cards/concept/k1/field-values", json={"timePointId": time_id, "values": values}).status_code == 200
+    return load_work(seeded)
+
+
+def _statuses(read: dict[str, Any]) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """（各版：时间点 → 标记，字段变化：按先后（时间点, 标记））。"""
+    return ({version["at"]["id"]: version["status"] for version in read["versions"]},
+            [(change["at"]["id"], change["status"]) for change in read["field_changes"]])
+
+
+@pytest.mark.parametrize("include", [["versions"], ["current", "versions"]])
+def test_card_versions_and_field_changes_mark_after_now_and_the_reply_carries_now(seeded: Path, include: list[str]) -> None:
+    """此刻 t3、作者在 c3：t5 那一版、t5 那一处字段变化标此刻之后；t3 那一版标此刻；t1、最初那一份标此刻之前。只带 versions 也带 now，同 current 那一份。"""
+    ctx = _ctx(seeded, _versioned(seeded), "t3", {"kind": "chapter", "id": "c3"})
+    current_now = agent_module.read_card_tool(ctx, id="k1", at="now", include=["current"])["now"]
+    assert current_now["id"] == "t3"
+
+    read = agent_module.read_card_tool(ctx, id="k1", at="now", include=include)
+
+    # 变异点：只带 versions 时照旧没有 now。
+    assert read["now"] == current_now
+    versions, changes = _statuses(read)
+    # 变异点：各版照旧不标；field_changes 照旧不标。
+    assert versions == {"t1": "before_now", "t3": "now", "t5": "after_now"}
+    assert changes == [("origin", "before_now"), ("t1", "before_now"), ("t5", "after_now")]
+    later = next(version for version in read["versions"] if version["at"]["id"] == "t5")
+    assert later["projection"]["text"] == LATER_VERSION, "不藏：此刻之后那一版照样给，只是标出来"
+    assert read["field_changes"][-1]["fields"] == {"境界": "金丹"}
+
+
+def test_card_versions_picked_by_version_at_ids_are_marked_too(seeded: Path) -> None:
+    """`version_at_ids` 只看 t5：那一版照样标此刻之后；点名初始、此刻那两版：初始此刻之前、t3 就在此刻（"now" 照样换成此刻）。"""
+    ctx = _ctx(seeded, _versioned(seeded), "t3", {"kind": "chapter", "id": "c3"})
+    only_later = agent_module.read_card_tool(ctx, id="k1", at="now", include=["versions"], version_at_ids=["t5"])
+    assert [(version["at"]["id"], version["status"]) for version in only_later["versions"]] == [("t5", "after_now")]
+    named = agent_module.read_card_tool(ctx, id="k1", at="now", include=["versions"], version_at_ids=["origin", "now"])
+    assert [(version["at"]["id"], version["status"]) for version in named["versions"]] == [("origin", "before_now"), ("t3", "now")]
+
+
+@pytest.mark.parametrize("now", [None, "t-gone"])
+@pytest.mark.parametrize("focus", [{"kind": "chapter", "id": "c3"}, WHOLE_BOOK], ids=["in-c3", "whole-book"])
+def test_with_now_empty_card_versions_say_now_unset_not_after_now(seeded: Path, now: str | None, focus: dict[str, Any]) -> None:
+    """此刻空着（前端没发此刻，或者认不出那个时间点）：同 `story_position` 此刻空着那一条，不按故事时间截——挂在时间点上的各版、字段变化标 now_unset
+    （分不出发生没有），~~当成故事开始之前、一律此刻之后~~，也不当成都已经发生；最初那一份照样此刻之前。作者在不在哪一章都一样（各版挂的是时间点，不是章）。
+    回包照样带 now，同 current 那一份。"""
+    ctx = _ctx(seeded, _versioned(seeded), now, focus)
+    read = agent_module.read_card_tool(ctx, id="k1", at="now", include=["versions"])
+    assert read["now"] == agent_module.read_card_tool(ctx, id="k1", at="now", include=["current"])["now"]
+    versions, changes = _statuses(read)
+    # 变异点：另起一份比法、按 at 的 order 直接比——此刻空着时 now 写成初始（order 0），t1 / t3 / t5 全成了此刻之后。
+    assert versions == {"t1": "now_unset", "t3": "now_unset", "t5": "now_unset"}
+    assert changes == [("origin", "before_now"), ("t1", "now_unset"), ("t5", "now_unset")]
+
+
+def test_read_card_carries_now_whatever_it_includes(seeded: Path) -> None:
+    """只带出场、只带别名也带 now（同 current 那一份）。"""
+    ctx = _ctx(seeded, _versioned(seeded), "t3", {"kind": "chapter", "id": "c3"})
+    current_now = agent_module.read_card_tool(ctx, id="k1", at="now", include=["current"])["now"]
+    for include in (["appearances"], ["aliases_terms"], ["versions", "appearances", "aliases_terms"]):
+        assert agent_module.read_card_tool(ctx, id="k1", at="now", include=include)["now"] == current_now, include
+
+
+def test_read_card_tells_the_model_what_the_version_marks_mean() -> None:
+    """工具说明里写着各版、字段变化的标记是什么、此刻之后的不当现状用（模型读的就是这几句）。"""
+    agent_module._agent = None
+    tool = agent_module._get_agent()._function_toolset.tools["read_card"]
+    include = tool.function_schema.json_schema["properties"]["include"]["description"]
+    for phrase in ("before_now", "after_now", "now_unset", "不当成现状用"):
+        assert phrase in include, phrase
+    assert "回包总带 now" in tool.description and "after_now" in tool.description
