@@ -154,7 +154,6 @@ test.describe("协作对话管理（单 35）", () => {
     const row = dialog.locator(`[data-manage-thread="${thread}"]`);
     await expect(row).toBeVisible();
     await expect(row).toContainText("另删掉 1 轮");
-    await shoot(dialog, "1-manage-list.png");
     await row.click();
     const deletedRound = dialog.locator('[data-manage-round-deleted="true"]');
     await expect(deletedRound).toHaveCount(1);
@@ -176,7 +175,7 @@ test.describe("协作对话管理（单 35）", () => {
     await expect(sidebar(page).locator(`[data-proposed-item-id="${removeId}"]`)).toHaveCount(1);
   });
 
-  test("删一轮：它还待处理的那条当场不在「待处理 N 条」里、它的卡也没了（删完就不显示，不等别处重读）", async ({ page, world }) => {
+  test("删一轮：它还待处理的那条当场不在「待处理 N 条」里、它的卡也没了（删完就不显示，不等别处重读）；目录那一行的红点也不数它", async ({ page, world }) => {
     const thread = "e2e-collab-manage-e";
     const { textId } = await twoRounds(world, thread);
     await openChapter(page);
@@ -190,6 +189,10 @@ test.describe("协作对话管理（单 35）", () => {
     await expect.soft(rounds(page), "删掉的那一轮还在协作栏上").toHaveCount(1);
     await expect.soft(page.locator(`[data-proposed-item-id="${textId}"]`), "删掉那一轮的提议卡还在页面上").toHaveCount(0);
     await expect.soft(pending, "「待处理 N 条」还数着删掉那一轮的提议").toHaveText("待处理 1 条");
+    // 回到目录：那一行的红点也只数剩下那一条（红点读的是全书提议清单，后端缺省不带已删除那一轮）。
+    await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+    const badge = sidebar(page).locator(`[data-thread-row="${thread}"] span`, { hasText: "条提议没处理" }).first();
+    await expect.soft(badge, "历史红点还数着删掉那一轮的提议").toHaveText(/^1 条提议没处理$/);
   });
 
   test("删整条 → 管理里「已删除」→ 恢复 → 回到协作栏的对话列表", async ({ page, world }) => {
@@ -307,6 +310,8 @@ test.describe("协作对话管理（单 35）", () => {
       await dialog.getByRole("button", { name: filter, exact: true }).click();
       await expect(dialog.getByRole("button", { name: filter, exact: true })).toHaveAttribute("aria-pressed", "true");
       for (const one of threads) await expect(dialog.locator(`[data-manage-thread="${one}"]`)).toBeVisible();
+      // 给作者看的那张列表图在这里截：三种状态各一条（第一句一样，是夹具 `create_tool_rounds_fixture` 写死的「第 N 轮：请改这几处」）。
+      if (filter === "全部") await shoot(dialog, "1-manage-list.png");
       await nowhere(`管理列表「${filter}」`);
       for (const one of threads) {
         await dialog.locator(`[data-manage-thread="${one}"]`).click();

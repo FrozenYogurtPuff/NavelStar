@@ -9,8 +9,10 @@ import { VariantA } from "../variants/VariantA";
  * 删协作记录（作者 10-07：「历史协作可以删除单轮，或删除整个thread。在最外部thread list中可以删除 thread，删除x在右上角，hover可见；
  * thread里可以删除某一轮，也是删除x在右上角hover可见。」；order-fe-collab-delete）。
  *
- * 假后端照真后端的规矩记状态（`backend/collab.py` 的 `delete_round` / `delete_thread`）：删一轮连它提的提议一起删、删到最后一轮整条
- * 对话一起删、在跑的那一轮 409。测试问屏幕上变成了什么、发了哪几笔、live 那一队变成了什么。
+ * 假后端照真后端的规矩记状态（`backend/collab.py` 的 `delete_round` / `delete_thread`），只记协作栏读的那几条（不带 `includeDeleted`）看得见的那一面：
+ * 删一轮，它和它提的提议就不在那几条回包里了；删到最后一轮整条对话一起不在；在跑的那一轮 409。~~删一轮连它提的提议一起删~~：单 35（be 0bd2506）起
+ * 真后端是挪进「已删除」，「协作对话管理」里还找得回（那一面在 `CollabManage.test.tsx`）；从协作栏这头看和真删一样。每一组带 `deleted`（缺省那一份
+ * 全是 false），同真回包。测试问屏幕上变成了什么、发了哪几笔、live 那一队变成了什么。
  *
  * 书：「chapter:c3」两轮——ra（a1 已采纳、a2 待处理）、rb（b1 待处理）；「chapter:c1」一轮 rc（c1x 已放弃）。提议改的是第 3 章里真有的
  * 两句（live 那一队要定位得住才算数）。
@@ -67,7 +69,7 @@ function backend(options: { runningRound?: string } = {}) {
     [...threads.entries()].flatMap(([threadId, rounds]) =>
       rounds
         .filter((round) => round.itemIds.length > 0)
-        .map((round) => ({ id: round.id, threadId, roundId: round.id, createdAt: "2026-10-07T00:00:00Z", status: "pending" as const })),
+        .map((round) => ({ id: round.id, threadId, roundId: round.id, createdAt: "2026-10-07T00:00:00Z", status: "pending" as const, deleted: false })),
     );
   const sent: Sent[] = [];
   let minted = 0;
