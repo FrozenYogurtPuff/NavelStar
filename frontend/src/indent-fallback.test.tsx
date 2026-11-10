@@ -207,7 +207,8 @@ describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
     second.previousSibling!.previousSibling!.remove();
     fireEvent.input(editor);
     expect(indents(editor).map((one) => (one.nextSibling?.textContent ?? "").slice(0, 3))).toEqual(["第三段", "第四段"]);
-    expect(onTextChange).toHaveBeenLastCalledWith("第一段写得长一些。第二段。\n\n第三段。\n第四段。\n");
+    // 只比交出去的正文（第一个参数）：单 36 · R14 起编辑器还交第二个参数（改在哪儿，`editEndingAt`）。~~整个调用比~~：多一个参数，`not.toHaveBeenCalledWith` 就永远比不上、碰巧绿。
+    expect(onTextChange.mock.calls.at(-1)?.[0]).toBe("第一段写得长一些。第二段。\n\n第三段。\n第四段。\n");
   });
 
   it("diff 视图读同一份：每段开头同样一个占位，取出来的字一个不多；认 each-line 时一个都没有", () => {

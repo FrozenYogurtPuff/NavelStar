@@ -4591,7 +4591,10 @@ function ChangeListTab({
         // 要墓碑的只有采纳那七类带墓碑的删除，那七类搬到了后端（采纳搬到后端第 1 批，`adoptRemote.ts`），后端删的时候自己要墓碑。
         // 这一层剩下的删除只有撤回「新增」那一路，一律不要墓碑。
         if (apply.to === "chapter") {
-          return session.setDraftText(apply.chapterId, apply.text) ?? true;
+          // 提议知道改在哪儿（插在第几段后面、换掉了哪几段、锚点那一处、末尾追加；撤回是采纳时写进去的那一截换回去）就一起交上去（EXP-BATCH17
+          // 「单 36 补」）：插在第 N 段后面的归第 N 段所在的节拍，换掉的那几段在哪个节拍里、换进来的就留在哪个节拍里（`shiftBeatRangesAtEdits`）。
+          // ~~只交改完的整章、走掐头去尾比~~：A 最后一段后面插的一段归了 B（exp 复现）。
+          return session.setDraftText(apply.chapterId, apply.text, apply.edits, apply.edits === undefined ? undefined : "located") ?? true;
         }
         if (apply.to === "node") {
           session.updateNode(apply.nodeId, { body: apply.body }, "rollback");
@@ -7757,7 +7760,8 @@ export function WriteSurface() {
     const value = plainText(raw);
     const nextText =
       text.slice(0, selection.from) + value + text.slice(selection.to);
-    session.setDraftText(chapter.id, nextText);
+    // 贴在哪儿是确知的：选区那一截换成剪贴板里的字（单 36 · R14，节拍交界上贴的两段照位置归节拍）。
+    session.setDraftText(chapter.id, nextText, [{ start: selection.from, end: selection.to, text: value }], "located");
     const caret = selection.from + value.length;
     showMatch({ start: caret, end: caret });
   };
@@ -8357,7 +8361,8 @@ export function WriteSurface() {
               register: session.registerManuscriptScroll,
               restore: session.manuscriptRestore?.chapterId === chapter.id ? session.manuscriptRestore : null,
             }}
-            onTextChange={(next) => session.setDraftText(chapter.id, next)}
+            // 编辑器认得出改在哪儿就一起交上去（单 36 · R14）：节拍交界上回车、接着打、粘贴的那一句照位置归节拍（`shiftBeatRangesAtEdits`）。
+            onTextChange={(next, edits) => session.setDraftText(chapter.id, next, edits, edits === undefined ? undefined : "located")}
             onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
             onBeatRangesCommit={(updates, reason, activeBeatId) => {
               session.setBeatRanges(updates);

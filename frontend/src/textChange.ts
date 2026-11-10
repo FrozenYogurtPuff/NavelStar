@@ -38,6 +38,26 @@ export function textChangeSpan(before: string, after: string): TextChangeSpan | 
 }
 
 /**
+ * 作者在编辑区里改的那一下**改在哪儿**（EXP-BATCH16 单 36 · R14）：改完以后光标停在 `caret`（打字、回车、粘贴、组完字上屏，光标都停在新字后面；
+ * 退格 / 删除停在删掉的那一处），旧版里 `[start, end)` 换成了 `text`——**改动结束在光标上**。
+ *
+ * ~~只拿两版字剥公共头尾（`textChangeSpan`）~~：「第二段A。」末尾回车和「第三段B。」段首回车，改完的字一模一样，剥出来都是「在第三段段首插了一个
+ * 换行」——分不出是哪一种，节拍交界上的那一句就归错了节拍（exp 复现）。光标分得出：前一种停在新空行上，后一种停在「第三段B。」开头。
+ *
+ * 光标后面那一截字必须原样是旧版的结尾（不是的话光标不在改动末尾：拖放、浏览器自己改了别处……），否则回 `null`，调用方退回剥公共头尾那条路。
+ * 一模一样也回 `null`。
+ */
+export function editEndingAt(before: string, after: string, caret: number): { start: number; end: number; text: string } | null {
+  if (before === after || caret < 0 || caret > after.length) return null;
+  const tail = after.length - caret;
+  if (tail > before.length || before.slice(before.length - tail) !== after.slice(caret)) return null;
+  const limit = Math.min(caret, before.length - tail);
+  let start = 0;
+  while (start < limit && before.charCodeAt(start) === after.charCodeAt(start)) start += 1;
+  return { start, end: before.length - tail, text: after.slice(start, caret) };
+}
+
+/**
  * 外面那一次改字**改了哪几处**（单子 order-fe-editor-r 第二条）：旧版里 `[beforeStart, beforeEnd)` 换成新版里 `[afterStart, afterEnd)`，按先后排、互不
  * 重叠，两处之间的字两版一样。一模一样是空的。
  *

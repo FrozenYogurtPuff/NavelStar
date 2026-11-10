@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
-import { sameSpotRuns, type UndoApply, type UndoWork, type WorkText } from "../changeList";
+import { sameSpotRuns, withoutEdits, type UndoApply, type UndoWork, type WorkText } from "../changeList";
 import { markClass } from "../diff";
 import { emptyWork } from "../fixture";
 import type { Concept } from "../types";
@@ -419,7 +419,8 @@ function mount(
             seen.refused.push(apply);
             return false;
           }
-          seen.applied.push(apply);
+          // 记「写进作品的是什么」：章节正文那一种摘掉 `edits`（改在哪儿，EXP-BATCH17「单 36 补」给节拍范围用的；位置对不对在 `beatEdge.test.ts`、e2e `beat-edge`）。
+          seen.applied.push(withoutEdits(apply) ?? apply);
           seen.echoes.push(echo);
           options.onApply?.(apply, echo);
           return true;
@@ -2166,7 +2167,8 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
         undoWork={NO_UNDO_WORK}
         timePoint={NO_TIME}
         applyToWork={async (apply) => {
-          seen.applied.push(apply);
+          // 记「写进作品的是什么」：章节正文那一种摘掉 `edits`（改在哪儿，EXP-BATCH17「单 36 补」给节拍范围用的；位置对不对在 `beatEdge.test.ts`、e2e `beat-edge`）。
+          seen.applied.push(withoutEdits(apply) ?? apply);
           if (apply.to === "chapter") {
             setText((prev) => ({ ...prev, [apply.chapterId]: apply.text }));
           }
