@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * 三个模式（作者 10-26，调研 `docs/调研-正文模型与交接-20261026.md` 第十一节；单子 order-fe-ai-modes）：只读锁定 / 允许修改 › 正文需复核、连贯修改 /
@@ -268,7 +269,8 @@ test("换到「允许修改·连贯」：交接单起草了就写、卡上写「
   // 刷新、从历史目录进这条对话：读回来的一样（抬头那一档、两行换档、卡上谁批的都从库里那一份来）。
   await page.reload();
   await openChapter(page);
-  await sidebar(page).getByRole("button", { name: /先看看这一章/ }).first().click();
+  // 刷新以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /先看看这一章/ }).first());
   await expect(rounds(page)).toHaveCount(3, { timeout: 30_000 });
   await expect(rounds(page).nth(1).locator('[data-handoff-card] [data-handoff-approved-by="continuous"]')).toHaveText(
     "连贯修改",

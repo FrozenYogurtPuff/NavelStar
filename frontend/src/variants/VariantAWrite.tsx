@@ -159,9 +159,9 @@ import { AUTO_RUNNING_TITLE, useAutoRunning } from "../agent/autoMode";
 import { roundRunningTitle } from "../agent/roundRunning";
 import { needsAuthorMarks, type NeedsAuthorMark } from "../agent/needsAuthor";
 import { NameDialog } from "../NameDialog";
-import { CollabHistory, DELETED_CHAPTER, type DirectoryMemory } from "../agent/CollabHistory";
+import { CollabHistory, type DirectoryMemory } from "../agent/CollabHistory";
 import { CollabPane, type LiveLanding, type PaneView } from "../agent/CollabPane";
-import { relativeTime, type ThreadFilter } from "../agent/collabOutcome";
+import type { ThreadFilter } from "../agent/collabOutcome";
 import type {
   LookupCardLabel,
   LookupPlanNodeDescendantCount,
@@ -200,8 +200,7 @@ import { newThreadId } from "../agent/activeThread";
 import { moveChatDraft, NEW_CHAT_SLOT } from "../agent/chatDrafts";
 import type { ProposalGrouping, RenderProposedItem } from "../agent/CollabRound";
 import type { PickDirection } from "../agent/directions";
-import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
-import { ensureCollabSettings } from "../settings/collabStore";
+import { fetchOpenThread, putOpenThread, sameOpenThread, type OpenThread } from "../api/openThread";
 import { LANDING_MARGIN } from "../agent/roundTracking";
 import { cardDescriptionKey, categoryNameOf, failedProposals, proposalsInCardOrder, ruleHead, sameSpotRuns } from "../changeList";
 import type { InsertGroup, UndoApply, UndoWork, WorkText } from "../changeList";
@@ -2704,18 +2703,9 @@ function CollabTab({
     session.setDraftThreadIfAbsent({ threadId: newThreadId(focusRef.current) });
   }, [threadId, session.setDraftThreadIfAbsent]);
   /*
-    把作者那两项协作设置读回来。
-
-    **必须在这一层读。** 判定路（`CollabThread` 的 `sendFromComposer`）是**同步**读
-    `currentContinuationSettings()` 的——它是一个回调、挂不了 hook，也不许为了判一次而等一趟网络。
-    ~~只有设置面板 `CollabPanel` 挂上时才读~~：那等于「作者打开过设置」才生效，没打开过就永远停在
-    「还没读回来」、一律按默认判，而屏幕上一个字都不会说。这条路上的静默失效正是这一种。
-
-    `ensureCollabSettings` 自己记着「问过没有」，所以多挂几次也只发一趟。
+    ~~把作者那两项协作设置读回来（`ensureCollabSettings`）：判定路同步读 `currentContinuationSettings()`~~——单 32 删了那两项设置（超时时间、跨章
+    直接开新对话），判定不再读设置（`agent/continuation.ts`），`/settings/collaboration` 后端也拿掉了。
   */
-  useEffect(() => {
-    ensureCollabSettings();
-  }, []);
   /** 正在说的这一条眼下在不在回答、说过几轮——「＋ 新对话」按不按得下看它。 */
   const [conversation, setConversation] = useState<{
     running: boolean;
@@ -2792,13 +2782,16 @@ function CollabTab({
    * 还没落库的轮次都不断；输入框也不跟着视图出没（「底栏总是出现」）。
    */
   /*
-    **开页停在目录**（⑤-3c）。作者 2026-09-16：「停在历史列表上，你自己点。」2026-09-17：「打开
-    后默认显示协作消息列表。」
+    **开页回到上次开着的那一条**（EXP-BATCH13 单 32，作者 11-10「刷新后，停在原来开着的那一条」）：刷新、重开书、重启程序以后，上次开着的是一条对话
+    就回那一条里，是目录就回目录，是一条还没说过话的新对话就回新对话界面（框里没发的字在 `chatDrafts.ts`「新对话」那一格，照旧在）。记在后端协作库里
+    （`api/openThread.ts`），下面 `restoredOpen` 那一段读回来再落。
 
-    ~~这一条连同「开页 mint 一条空的钉上」挪到第二步（CONTROL 2026-09-16）~~——就是这一单。延后
-    的理由是返工量：改成目录会把 live 那一片 `hidden` 掉，而页边提议卡、「上下文」、轮次都画在
-    它里面，一批与历史无关的判据会跟着 `queryBy*` 不中。那一批这一单里逐条改成「渲染完先点进正
-    在说的那一条」（各测试文件自己的渲染帮手），**产品这一侧不为测试开任何口子**。
+    ~~**开页停在目录**（⑤-3c）。作者 2026-09-16：「停在历史列表上，你自己点。」2026-09-17：「打开后默认显示协作消息列表。」~~——作者 11-10 推翻了：
+    那时对话还属于章、换章就换对话；对话不再钉在章上以后，刷新停在目录、在下面输入框一发就是另开一条（规则一），作者以为原来那条丢了、问「为什么要
+    开一个新的对话」（exp 复现：刷新 → 停在目录 → 发第 3 句另开一条，屏幕上一个字都没说）。
+
+    **初值仍是目录**：上次开着哪条要问一趟后端，读回来之前不知道；读回来再落。~~那一批判据「渲染完先点进正在说的那一条」（各测试文件自己的渲染帮手）~~
+    照旧成立：测试里不回 `/agent/open-thread`（或回认不出的）就是「还没记过」，停在目录，**产品这一侧不为测试开任何口子**。
   */
   const [view, setView] = useState<PaneView>({ kind: "index" });
   /**
@@ -2811,6 +2804,61 @@ function CollabTab({
   const land = useCallback((kind: LiveLanding["kind"], threadId?: string) => {
     setLanding((was) => ({ kind, threadId, token: (was?.token ?? 0) + 1 }));
   }, []);
+  /*
+    **此刻开着哪条**（单 32）：目录 → `list`；正在说的那一条建起来了（钉着）→ `thread`；还没建（新对话界面）→ `new`。只从这两格推，不另记一份。
+  */
+  const openNow: OpenThread =
+    view.kind === "index"
+      ? { kind: "list", threadId: null }
+      : pinnedThreadId !== null
+        ? { kind: "thread", threadId: pinnedThreadId }
+        : { kind: "new", threadId: null };
+  const openNowRef = useRef(openNow);
+  openNowRef.current = openNow;
+  /**
+   * 上次开着哪条读回来、落完了没有（单 32）。**没落完不写**：开页那一帧手上是初值「目录」，先写回去就把记着的那一条盖掉了。
+   *
+   * 开页读一次（`fetchOpenThread`；读不到、认不出、记着的那一条已经没了，后端或这一侧都回「目录」，不报错）。**读回来之前作者自己动过**（点了目录里一行、
+   * 「＋ 新对话」、别处拟好一句送进来把这一格换到了正在说的那一条）：照作者的，读回来那一份不落——那一下比几百毫秒前记下的更新。
+   */
+  const [restoredOpen, setRestoredOpen] = useState(false);
+  /** 上一次写出去的是哪一处：同一处不重写（读回来那一份落下去以后算写过了）。 */
+  const writtenOpen = useRef<OpenThread | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    const initial = openNowRef.current;
+    void fetchOpenThread(abort.signal).then((saved) => {
+      if (abort.signal.aborted) return;
+      if (sameOpenThread(openNowRef.current, initial)) {
+        if (saved.kind === "thread" && saved.threadId !== null) {
+          session.pinThread({ threadId: saved.threadId });
+          setView({ kind: "live" });
+          // 回到那一条就停在最底下，等**这一条**读回来再落（同目录里点一行，`land("bottom", entered)`）。
+          land("bottom", saved.threadId);
+        } else if (saved.kind === "new") {
+          setView({ kind: "live" });
+        }
+        writtenOpen.current = saved;
+      }
+      setRestoredOpen(true);
+    });
+    return () => abort.abort();
+    // 开页读一次：`session.pinThread` / `land` 身份是稳的（`useCallback`），不该让它再读一遍。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /**
+   * 每切一次就写一次（**几个标签页各开各的，后切换的那一个算**，CONTROL 定）：目录 ↔ 那一条、目录里点开另一条、「＋ 新对话」、新对话发出第一句钉上、
+   * 删了正开着的那一条回目录，都走这里。写不上不说（`putOpenThread` 头上写了为什么）。
+   */
+  useEffect(() => {
+    if (!restoredOpen) return;
+    const held = writtenOpen.current;
+    if (held !== null && sameOpenThread(held, openNow)) return;
+    writtenOpen.current = openNow;
+    void putOpenThread(openNow);
+    // `openNow` 每次渲染是一份新对象：比的是它那两格。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoredOpen, openNow.kind, openNow.threadId]);
   /** 目录上一次滚到哪儿（D60：再进目录回到这里）。本页内记住，同排法与筛选。 */
   const [directoryMemory, setDirectoryMemory] = useState<DirectoryMemory | null>(null);
   /**
@@ -3036,44 +3084,10 @@ function CollabTab({
     return true;
   };
 
-  /**
-   * 「接着哪条对话」那个框（⑤；只在设置里那个开关**关着**时才走到）。
-   *
-   * 照 `ExistenceHost` 那个 gate：`await new Promise(settle => …)`，**上一问没结掉先把它
-   * `settle("cancel")`**——不结的话那个承诺永远挂在半空，而输入框在它兑现之前一直按不下去。
-   *
-   * 挂在这一层、不挂进 `PinnedThread`：换一条对话那一下它会重挂，框会跟着没。
-   */
-  const [asking, setAsking] = useState<{
-    lastChapterName: string;
-    chapterName: string;
-    when: string | null;
-  } | null>(null);
-  const pendingAnswer = useRef<((answer: ContinuationAnswer) => void) | null>(null);
-  /** 章名认不出来（那一章删了）就写「已删除的章」——和目录里那一行用同一个常量，不另写一份。 */
-  const chapterNameOr = (chapterId: string | null) =>
-    (chapterId === null ? null : lookupChapterName(chapterId)) ?? DELETED_CHAPTER;
-  const askContinuation = (ask: {
-    lastChapterId: string | null;
-    chapterId: string;
-    lastAskedAt: string | null;
-  }) =>
-    new Promise<ContinuationAnswer>((settle) => {
-      pendingAnswer.current?.("cancel");
-      pendingAnswer.current = settle;
-      setAsking({
-        lastChapterName: chapterNameOr(ask.lastChapterId),
-        chapterName: chapterNameOr(ask.chapterId),
-        // 读不出来那半句整个不说，不编一个时间（同 `relativeTime` 自己那条规矩）。
-        when: ask.lastAskedAt === null ? null : relativeTime(ask.lastAskedAt, new Date()),
-      });
-    });
-  const answerContinuation = (answer: ContinuationAnswer) => {
-    const settle = pendingAnswer.current;
-    pendingAnswer.current = null;
-    setAsking(null);
-    settle?.(answer);
-  };
+  /*
+    ~~「接着哪条对话」那个框（⑤；只在设置里那个开关**关着**时才走到）：`asking` / `askContinuation` / `answerContinuation`~~——单 32（作者 11-10）
+    删掉了「跨章 + 超时」整条，判定只剩「接着 / 另起」，不再有要问作者的那一种（`agent/continuation.ts`）。
+  */
 
   /**
    * 「＋ 新对话」按不下去的三种时候：
@@ -3235,6 +3249,11 @@ function CollabTab({
 
   return (
     <>
+    {/*
+      上次开着哪条读回来、落完了没有（单 32）：`pending` 是还在读，读回来是此刻开着的那一种。不画、不占位——给要跨过「刷新」那一下的人（e2e）认
+      「开页那一下落定了」：读回来之前屏幕上是初值「目录」，紧接着可能换到那一条里，那一拍里点目录里的一行会点空。只是把已有的状态写在 DOM 上，不改行为。
+    */}
+    <span hidden data-open-thread={restoredOpen ? openNow.kind : "pending"} />
     <CollabPane
       view={view}
       // 抬头那一行小字：钉在哪。书里还没有章时是「整本书」（`focusLabel`）。
@@ -3332,9 +3351,8 @@ function CollabTab({
           // 删的是剩下的最后一轮：后端连整条对话一起删了，回到目录（作者 10-07：删的是当前正开着的对话，回到对话清单）。
           if (threadGone) setView({ kind: "index" });
         }}
-        /* ⑤ 接续规则的两条出路：另起一条（走 `pendingAsk`）、问作者一句（上面那个框）。 */
+        /* ⑤ 接续规则判成「另起一条」那一条出路（走 `pendingAsk`）。~~另一条是问作者一句（「接着哪条对话」那个框）~~：单 32 拿掉了。 */
         onStartNewThread={startNewThreadWith}
-        onAskContinuation={askContinuation}
         // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
         onAiDecision={session.noteAiDecision}
         // 名单里的类 AI 在后端采纳成了：把新的书接进来（采纳搬到后端，4.2 第 3 步）。
@@ -3539,14 +3557,6 @@ function CollabTab({
       />
       }
     />
-    {asking !== null && (
-      <ContinuationDialog
-        lastChapterName={asking.lastChapterName}
-        chapterName={asking.chapterName}
-        when={asking.when}
-        onAnswer={answerContinuation}
-      />
-    )}
     </>
   );
 }

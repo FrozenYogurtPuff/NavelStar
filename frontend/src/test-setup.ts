@@ -3,7 +3,6 @@ import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@te
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
-import { resetCollabSettingsStore } from "./settings/collabStore";
 import { resetAppearanceStore } from "./appearance";
 import { resetFloatLayoutStore } from "./floatLayout";
 import { resetModelSettingsStore } from "./settings/store";
@@ -333,7 +332,7 @@ beforeEach(() => {
     那种绿是假的，改坏了实现也照样绿。
   */
   resetModelSettingsStore();
-  resetCollabSettingsStore();
+  // ~~`resetCollabSettingsStore()`~~：协作设置那一份（`settings/collabStore.ts`）单 32 拿掉了。
   // 排版与栏宽那一份（`appearance.ts`）落在 localStorage 上——不抹的话，一条用例调过的
   // 字号会跟到下一条里去，而下一条根本不知道自己是在 24px 上跑的。
   resetAppearanceStore();

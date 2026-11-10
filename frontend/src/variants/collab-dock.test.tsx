@@ -186,13 +186,6 @@ function stubBackend() {
       }
       if (url.endsWith("/change-sets")) return json(sets);
       if (url.endsWith("/change-items")) return json(items);
-      if (url.includes("/settings/collaboration")) {
-        return json({
-          collabNewThreadTimeoutMinutes: 60,
-          collabNewThreadOnCrossChapterTimeout: false,
-          liveModeEnabled: true,
-        });
-      }
       return json({ revision: 1 });
     }),
   );

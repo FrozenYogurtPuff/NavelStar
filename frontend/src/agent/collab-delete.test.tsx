@@ -79,9 +79,6 @@ function backend(options: { runningRound?: string } = {}) {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       sent.push({ method, url });
-      if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       if (url.includes("/agent/chat")) {
         const body = init?.body === undefined || init.body === null ? null : String(init.body);
         // 空体那一趟是探测模型配没配：回 400 = 配了。

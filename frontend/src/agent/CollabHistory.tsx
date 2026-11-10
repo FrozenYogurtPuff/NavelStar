@@ -187,9 +187,8 @@ type RowIdentity = {
 /**
  * 章删掉之后，那一行上面的小字。
  *
- * **导出给「接着哪条对话」那个框用**（`agent/ContinuationDialog.tsx` 经 `CollabTab`）：那句话里
- * 也要提「上一次说的是哪一章」，而那一章可能已经删了。两处各写一份「已删除的章」，改一次名就有
- * 一处会留在原地。~~定义在这里~~——每一轮的抬头（`CollabRound`）也要说它，挪进了 `focus.ts`，这里原样转出去。
+ * ~~**导出给「接着哪条对话」那个框用**（`agent/ContinuationDialog.tsx` 经 `CollabTab`）~~：那个框单 32 拿掉了。原来的理由照旧成立——
+ * 两处各写一份「已删除的章」，改一次名就有一处会留在原地。~~定义在这里~~——每一轮的抬头（`CollabRound`）也要说它，挪进了 `focus.ts`，这里原样转出去。
  */
 export { DELETED_CHAPTER } from "./focus";
 

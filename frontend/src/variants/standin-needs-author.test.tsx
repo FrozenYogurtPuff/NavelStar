@@ -116,9 +116,6 @@ function stub(items: ChangeItemView[], impact: unknown = { cards: 0, fields: [],
       calls.push({ method, url, body: raw === null ? null : (JSON.parse(raw) as Record<string, unknown>) });
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-      if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       if (url.endsWith("/fields-impact")) return json(impact);
       if (url.endsWith("/auto-step")) {
         const asked = JSON.parse(raw ?? "{}") as { runId: string; step: number };

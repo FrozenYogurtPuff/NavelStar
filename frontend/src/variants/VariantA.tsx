@@ -22,7 +22,6 @@ import { DataMigrationPanel } from "../packages/DataMigrationPanel";
 import { MIGRATION_TITLE } from "../packages/migration";
 import { TRANSFER_TITLE } from "../packages/transfer";
 import { SettingsModal } from "../settings/SettingsModal";
-import { ensureCollabSettings } from "../settings/collabStore";
 import { TxtImportPanel } from "../TxtImportPanel";
 import { TXT_IMPORT_ACTION } from "../txtImport";
 import {
@@ -2274,12 +2273,9 @@ export function VariantA() {
 function Workbench() {
   const session = useSession();
   /*
-    那一份协作设置（含 live mode 那个全局开关）在这里读一次就够——会话那一层只订阅、
-    不自己去读（`useCollabSettingsQuiet` 抬头写了为什么：每挂一次会话多发一条 GET）。
+    ~~那一份协作设置（含 live mode 那个全局开关）在这里读一次（`ensureCollabSettings`）~~——live mode 开关 10-15 拿掉了，剩下那两项（超时时间、
+    跨章直接开新对话）单 32 也拿掉了，`/settings/collaboration` 前后端都没有了。
   */
-  useEffect(() => {
-    ensureCollabSettings();
-  }, []);
   return (
     <div data-workbench="" className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]">
       <TopBar />

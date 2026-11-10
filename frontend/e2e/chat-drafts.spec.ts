@@ -1,13 +1,15 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * 对话框里打了一半、没发出去的字不丢（EXP-BATCH3 单 14 · U4，exp `p3_switch_thread.mjs` 的 P4a / P4b；CONTROL 定的规矩）：
  *
  * - 点「＋ 新对话」：框里的字**跟到新对话里**（作者的意思就是「这句另开一条发」），原来那一条框里不留；
  * - 从历史切到别的对话：每一条各记各的，切回来还在，切过去那一条框里不是它；
- * - 刷新：每本书每条对话没发的字记在浏览器里，还在（新对话那一格刷新后照样在框里；建起来的那一条从历史点开还在）；
+ * - 刷新：每本书每条对话没发的字记在浏览器里，还在（新对话那一格刷新后照样在框里；建起来的那一条从历史点开还在）；单 32（作者 11-10）起刷新回到原来
+ *   开着的那一条（新对话就回新对话界面），框里是那一条自己的那一句；
  * - 发出去了就清掉：发完刷新，框是空的。
  *
  * ~~字是 `PinnedThread` 的 `useState`~~：换一条对话就是换 `CollabThread` 的 `key`，那一格跟着没了，也没有存。真浏览器、产品原样的后端
@@ -98,8 +100,8 @@ async function openWrite(page: Page): Promise<void> {
 /** 从「历史」点进那一条，等它那一轮读回来。 */
 async function enter(page: Page, thread: { id: string; first: string }): Promise<void> {
   const row = sidebar(page).locator(`[data-thread-row="${thread.id}"] > button`).first();
-  if (!(await row.isVisible())) await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
-  await row.click();
+  // ~~那一行不在眼前就先点「历史」~~：刷新以后读回来之前目录先露一拍（单 32 起会回到原来开着的那一条）——等开页那一下落定再判（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), row);
   await expect(rounds(page).first()).toContainText(thread.first);
 }
 
@@ -148,19 +150,23 @@ test.describe("没发出去的字不丢（EXP-BATCH3 单 14 · U4）", () => {
     await expect(composer(page)).toHaveValue(halfB);
   });
 
-  test("打一半刷新：还在（新对话那一格在框里；建起来的那一条从历史点开还在）", async ({ page }) => {
+  test("打一半刷新：还在——刷新回到原来开着的那一条，框里是它那一句（新对话那一格、建起来的那一条都是）", async ({ page }) => {
     const halfNew = "新对话里打了一半，刷新一下";
     const halfA = "甲那一条里打了一半，刷新一下";
     await expect(rounds(page)).toHaveCount(0);
     await composer(page).fill(halfNew);
+    await page.reload();
+    await openWrite(page);
+    // 手上是那条还没建的新对话（开页停在目录上也是它那一格）：框里是它那一句。
+    await expect(rounds(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue(halfNew);
     await enter(page, THREADS.a);
     await composer(page).fill(halfA);
     await page.reload();
     await openWrite(page);
-    // 刷新后手上是那条新对话（钉子不过刷新）：框里是它那一句。
-    await expect(rounds(page)).toHaveCount(0);
-    await expect(composer(page)).toHaveValue(halfNew);
-    await enter(page, THREADS.a);
+    // ~~刷新后手上是那条新对话（钉子不过刷新）~~：单 32 起回到原来开着的甲那一条，框里是它那一句。
+    await expect(rounds(page)).toHaveCount(1);
+    await expect(rounds(page).first()).toContainText(THREADS.a.first);
     await expect(composer(page)).toHaveValue(halfA);
   });
 
@@ -170,10 +176,12 @@ test.describe("没发出去的字不丢（EXP-BATCH3 单 14 · U4）", () => {
     await sendAndSettle(page, "甲那一条接着这一句发出去", 2);
     await page.reload();
     await openWrite(page);
-    await expect(rounds(page)).toHaveCount(0);
-    await expect(composer(page)).toHaveValue("");
-    await enter(page, THREADS.a);
+    // ~~刷新后手上是那条新对话~~：单 32 起回到原来开着的甲那一条——两轮，框是空的。
     await expect(rounds(page)).toHaveCount(2);
+    await expect(composer(page)).toHaveValue("");
+    // 新对话那一格也是空的（新对话发出去的第一句清掉了）。
+    await sidebar(page).getByRole("button", { name: "＋ 新对话" }).first().click();
+    await expect(rounds(page)).toHaveCount(0);
     await expect(composer(page)).toHaveValue("");
   });
 });

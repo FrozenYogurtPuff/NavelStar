@@ -85,6 +85,7 @@ export function newThreadId(focus: AgentFocus, token: string = ulid()): string {
   `VariantAWrite` 的 `CollabTab` 里（连同「那输入框长在哪」的理由）。它们读的那一趟目录
   （`loadThreadList`）也跟着不发了：目录那一片自己会读，开页时没人再需要它。
 
-  守卫落在 `continuation-flow.test.tsx`「重开之后停在目录、什么都没钉，第一句开了一条新的」
+  单 32（作者 11-10「刷新后，停在原来开着的那一条」）以后开页回的是后端记着的那一条（`api/openThread.ts`、`CollabTab` 的 `restoredOpen`）——
+  记的是作者上次开着哪条，不是按章去认，「自动认一条」照旧没有。守卫落在 `continuation-flow.test.tsx`「后端记着的是目录……第一句不落进目录里任何一行」（~~「重开之后停在目录、什么都没钉，第一句开了一条新的」~~：单 32 作者 11-10 推翻了「重开停在目录」，重开回到上次开着的那一条，那一条改写成「后端记着的是目录」那一半）
   （§10.2）与「空对话 · 重开之后：列表里只有存下来的对话」（⑤-3d），变异 15 反着咬前一条。
 */
