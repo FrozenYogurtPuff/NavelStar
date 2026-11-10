@@ -1057,14 +1057,17 @@ def _replay_ledger(conn: sqlite3.Connection, thread_id: str) -> ReplayLedger:
                 "WHERE s.thread_id=?", (thread_id,),
             )
         }
-    # 点方向那一轮被删了：那一下就当没点过（删了就不给 AI 看，单 35）。
-    directions = {
-        str(row["target_id"]): None if row["choice"] is None else str(row["choice"])
-        for row in conn.execute(
-            "SELECT q.target_id, q.choice FROM round_quote q JOIN round r ON r.id=q.round_id "
-            "WHERE r.thread_id=? AND r.deleted_at IS NULL AND q.kind='direction'", (thread_id,),
-        )
-    }
+    # 点方向那一轮被删了：那一下就当没点过（删了就不给 AI 看，单 35）。同一次给的方向引用过几回（先点了一个，后来又「其他：我自己说」）：
+    # 按轮次先后读，点过哪个就是哪个（几回都点了的，认最后点的那个）；「其他」不盖掉点过的。按先后读，同一份库每次读出一样。
+    directions: dict[str, str | None] = {}
+    for row in conn.execute(
+        "SELECT q.target_id, q.choice FROM round_quote q JOIN round r ON r.id=q.round_id "
+        "WHERE r.thread_id=? AND r.deleted_at IS NULL AND q.kind='direction' ORDER BY r.created_at, r.rowid", (thread_id,),
+    ):
+        if row["choice"] is not None:
+            directions[str(row["target_id"])] = str(row["choice"])
+        else:
+            directions.setdefault(str(row["target_id"]), None)
     return ReplayLedger(items=items, directions=directions)
 
 
