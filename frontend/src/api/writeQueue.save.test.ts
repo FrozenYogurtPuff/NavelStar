@@ -1,6 +1,18 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { typedTextOf, useWriteQueue, WRITE_DELAY, type WriteQueue, type WriteQueueHandlers, type WriteStatus } from "./writeQueue";
+import {
+  goneWhat,
+  TIME_POINT_GONE,
+  typedTextOf,
+  useWriteQueue,
+  WRITE_DELAY,
+  type GoneWrite,
+  type Slot,
+  type WriteDescription,
+  type WriteQueue,
+  type WriteQueueHandlers,
+  type WriteStatus,
+} from "./writeQueue";
 import type { WriteResult } from "./writes";
 
 /**
@@ -398,6 +410,85 @@ describe("R5：打字那一笔回「找不到」就扔掉，字交出去", () =>
     expect(node.state.local).toBe("旧");
     expect(handed).toEqual([]);
     expect(h.failures.at(-1)).toContain("的改动没能存进包里，刚才的改动已经还原。");
+  });
+});
+
+/**
+ * 打字那一笔写在的那个时间点被后端删了（EXP-BATCH8 单 26 · R6，单 25 没盖到的一种）：卡还在，回 404 `TIME_POINT_GONE`。同 R5 扔掉、字交出去，
+ * 交出来的那一份带着那一刻（`describe.moment`），横条说的是那个时间点。422（填错了，比如指着一个文件夹）照旧放回合并器；回滚那一种照旧回滚。
+ */
+describe("R6：打字那一笔写在的那个时间点不在了（回 TIME_POINT_GONE）就扔掉，横条说时间点", () => {
+  const CARD = { scope: "设定卡", subject: "沈砚", action: "update", moment: { name: "青绫抵司", cell: "描述" } } as const;
+  const timeGone: WriteResult = { ok: false, failure: { kind: TIME_POINT_GONE, detail: "card time reference must name an existing time point" } };
+  const patchCard = (slot: Slot<string>, send: () => Promise<WriteResult>, text: string, mode: "keep" | "rollback" = "keep", describe: WriteDescription = CARD) => {
+    slot.patch<{ timePointId: string; text: string }>({
+      key: mode === "keep" ? "concept:k1:t3" : "concept:k1:t3:once",
+      merge: () => ({ timePointId: "t3", text }),
+      send,
+      confirm: (_held, merged) => merged.text,
+      describe,
+      failureMode: mode,
+    });
+  };
+
+  it("keep 那一笔回 TIME_POINT_GONE：不放回、不重试、unsaved false、settle 没东西可等；字交给 onGone 带那一刻；横条说「「青绫抵司」这个时间点已经不在书里了」", async () => {
+    const handed: GoneWrite[] = [];
+    const h = harness({ onGone: (one) => handed.push(one) });
+    const slot = h.queue().register(cell("旧").spec);
+    const send = vi.fn(async () => timeGone);
+    act(() => patchCard(slot, send, "那一刻补的一句。"));
+    await flushTimers(WRITE_DELAY);
+    expect(h.queue().unsaved()).toBe(false);
+    expect(h.queue().settle()).toBeNull();
+    await flushTimers(61_000);
+    act(() => h.queue().flush());
+    act(() => h.queue().retry());
+    await flushTimers(WRITE_DELAY);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(h.failures).toEqual([
+      "设定卡「沈砚」在「青绫抵司」那一刻的描述没地方存了：「青绫抵司」这个时间点已经不在书里了（可能刚被 AI 或在别处删掉），最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。",
+    ]);
+    expect(handed).toEqual([
+      { key: expect.stringMatching(/ concept:k1:t3$/), label: "设定卡「沈砚」", text: "那一刻补的一句。", moment: { name: "青绫抵司", cell: "描述" } },
+    ]);
+    expect(h.status.at(-1)).toBe("saved");
+  });
+
+  it("not_found（卡自己不在了）照旧说卡、不带那一刻（单 25）", async () => {
+    const handed: GoneWrite[] = [];
+    const h = harness({ onGone: (one) => handed.push(one) });
+    const slot = h.queue().register(cell("旧").spec);
+    act(() => patchCard(slot, async () => ({ ok: false, failure: { kind: "not_found", detail: "no such card" } }), "补的一句。"));
+    await flushTimers(WRITE_DELAY);
+    expect(handed.map((one) => one.moment)).toEqual([undefined]);
+    expect(h.failures).toEqual(["设定卡「沈砚」已经不在书里了（可能刚被 AI 或在别处删掉），最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。"]);
+  });
+
+  it("422（时间点在、填错了）照旧不扔：放回合并器等重发，onGone 不叫", async () => {
+    const handed: unknown[] = [];
+    const h = harness({ onGone: (one) => handed.push(one) });
+    const slot = h.queue().register(cell("旧").spec);
+    act(() => patchCard(slot, async () => ({ ok: false, failure: { kind: "constraint_violated", detail: "card time reference must name a time point" } }), "补的一句。"));
+    await flushTimers(WRITE_DELAY);
+    expect(handed).toEqual([]);
+    expect(h.queue().unsaved()).toBe(true);
+  });
+
+  it("回滚那一种（采纳 / 撤回改描述）回 TIME_POINT_GONE：照旧回滚、不交字；原因说时间点不在了，不缀后端那句英文", async () => {
+    const handed: unknown[] = [];
+    const h = harness({ onGone: (one) => handed.push(one) });
+    const card = cell("旧");
+    const slot = h.queue().register(card.spec);
+    card.state.local = "新";
+    act(() => patchCard(slot, async () => timeGone, "新", "rollback"));
+    await flushTimers(WRITE_DELAY);
+    expect(card.state.local).toBe("旧");
+    expect(handed).toEqual([]);
+    expect(h.failures.at(-1)).toBe("设定卡「沈砚」的改动没能存进包里，刚才的改动已经还原。原因：要写的那个时间点已经不在书里了（可能刚被 AI 或在别处删掉）。");
+  });
+
+  it("写那一笔时本地也查不到那一刻叫什么：不编名字，说「那个时间点已经不在书里了」", () => {
+    expect(goneWhat({ label: "设定卡「沈砚」", moment: { name: "", cell: "描述" } })).toBe("设定卡「沈砚」那一刻的描述没地方存了：那个时间点已经不在书里了");
   });
 });
 

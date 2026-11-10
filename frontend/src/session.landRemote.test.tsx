@@ -1,5 +1,6 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TIME_POINT_GONE } from "./api/writeQueue";
 import { work } from "./fixture";
 import { SessionProvider, UNSETTLED_BEFORE_REMOTE, useSession, type Session } from "./session";
 import type { Work } from "./types";
@@ -705,6 +706,95 @@ describe("R5（单 25）：打字的格子指着的东西被后端删了——�
     expect(session().heldGone).toEqual([]);
     expect(session().writeError).toContain("正忙着存别的东西");
     expect(session().writeError).not.toContain("已经不在书里了");
+  });
+});
+
+/**
+ * R6（EXP-BATCH8 单 26，单 25 没盖到的一种）：设定卡 / 关系卡在某一刻的描述正打着字，那个**时间点**（不是卡）被 AI 在后端删了。那一笔回 404
+ * `TIME_POINT_GONE`（be `order-be-card-time-gone`；~~422 `constraint_violated`~~：走通用失败、放回合并器，横条收不掉、关页一直问、导出被拦，横条上漏一句
+ * 「card time reference must name a time point」）。现在同单 25 那一条：扔掉、字进 `heldGone`，横条和那一块说的是那个时间点（名字是写那一笔时记下的）。
+ * 设定卡、关系卡走同一条（`writeCardText` → 合并器里 keep 那一种），各打一条；采纳 / 撤回改描述（`"rollback"`，`VariantAWrite.tsx` 的 `apply.to === "card"`）照旧回滚。
+ */
+describe("R6（单 26）：卡在某一刻的描述打着字，那个时间点被后端删了——那一笔回 404 就扔掉，横条说是时间点不在了", () => {
+  const timeGone = { status: 404, body: { error: TIME_POINT_GONE, detail: "card time reference must name an existing time point" } };
+  const leavingAsks = (): boolean => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const cases = [
+    { name: "设定卡", kind: "concept", id: "k1", scope: "设定卡", text: "已认出青绫纸。作者补的一句。" },
+    { name: "关系卡", kind: "relation", id: "rel1", scope: "关系卡", text: "开始怀疑名册。作者补的一句。" },
+  ] as const;
+
+  for (const one of cases) {
+    it(`${one.name}「青绫抵司」那一刻的描述：回 404 时间点不在——扔掉、不再发，字进 heldGone（带那一刻），横条说「「青绫抵司」这个时间点已经不在书里了」、没有后端那句英文；settleWrites 没东西可等；「知道了」以后关页不问`, async () => {
+      const path = `/api/cards/${one.kind}/${one.id}/text`;
+      const spy = backend((url, method) => (method === "PUT" && url === path ? timeGone : undefined));
+      const session = live(work);
+      act(() => session().writeCardText(one.kind, one.id, "t3", one.text));
+      act(() => session().flushAllWrites());
+      await waitFor(() => expect(session().heldGone).toHaveLength(1));
+      const [held] = session().heldGone;
+      expect(held.label.startsWith(`${one.scope}「`), held.label).toBe(true);
+      expect(held.text).toBe(one.text);
+      expect(held.moment).toEqual({ name: "青绫抵司", cell: "描述" });
+      expect(session().writeError).toBe(
+        `${held.label}在「青绫抵司」那一刻的描述没地方存了：「青绫抵司」这个时间点已经不在书里了（可能刚被 AI 或在别处删掉），最后打的那几个字存不进去，不再重试。字留在下面，可以复制走。`,
+      );
+      // 横条上没有「重试保存」（~~重试又 422~~）。
+      expect(session().retryWrite).toBeNull();
+      expect(session().settleWrites()).toBeNull();
+      await waitFor(() => expect(session().saveStatus).toBe("saved"));
+      act(() => session().flushAllWrites());
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0));
+      });
+      expect(traffic(spy).filter((call) => call.url === path)).toHaveLength(1);
+      expect(leavingAsks()).toBe(true);
+      act(() => session().dismissHeldGone(held.key));
+      expect(leavingAsks()).toBe(false);
+    });
+  }
+
+  it("真那一路：AI 删了时间点、接书拿掉了它，压在防抖里的那一笔冲出去回 404——横条照样说得出「青绫抵司」（写那一笔时记下的），字摆出来", async () => {
+    const withoutT3: Work = { ...work, revision: work.revision + 1, timeNodes: work.timeNodes.filter((node) => node.id !== "t3") };
+    backend((url, method) => (method === "PUT" && url === "/api/cards/concept/k1/text" ? timeGone : workAnswer(withoutT3)(url, method)));
+    const session = live(work);
+    act(() => session().writeCardText("concept", "k1", "t3", "AI 删之前补的一句。"));
+    expect(await land(session)).toBe(true);
+    expect(session().planWork.timeNodes.some((node) => node.id === "t3")).toBe(false);
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().heldGone.map((one) => one.text)).toEqual(["AI 删之前补的一句。"]));
+    expect(session().writeError).toContain("「青绫抵司」这个时间点已经不在书里了");
+    expect(session().settleWrites()).toBeNull();
+  });
+
+  it("采纳 / 撤回改描述那一种（rollback）回 404 时间点不在：照旧回滚——那一刻的描述放回原来那一份、不进 heldGone；横条说已还原、没有后端那句英文", async () => {
+    backend((url, method) => (method === "PUT" && url === "/api/cards/concept/k1/text" ? timeGone : undefined));
+    const session = live(work);
+    const before = work.concepts.find((card) => card.id === "k1")?.snapshots.t3;
+    const t3Of = () => session().planWork.concepts.find((card) => card.id === "k1")?.snapshots.t3;
+    act(() => session().writeCardText("concept", "k1", "t3", "提议里写的那一刻的描述。", "rollback"));
+    expect(t3Of()).toBe("提议里写的那一刻的描述。");
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(t3Of()).toBe(before);
+    expect(session().heldGone).toEqual([]);
+    expect(session().writeError).toContain("刚才的改动已经还原");
+    expect(session().writeError).toContain("要写的那个时间点已经不在书里了");
+    expect(session().writeError).not.toContain("card time reference");
+  });
+
+  it("时间点还在、只是忙：照旧不扔、不进 heldGone，字留着等重发", async () => {
+    backend((url, method) => (method === "PUT" && url === "/api/cards/concept/k1/text" ? { status: 503, body: { error: "write_busy", detail: "busy" } } : undefined));
+    const session = live(work);
+    act(() => session().writeCardText("concept", "k1", "t3", "忙的时候补的。"));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(session().heldGone).toEqual([]);
+    expect(session().writeError).toContain("正忙着存别的东西");
+    expect(session().writeError).not.toContain("这个时间点已经不在书里了");
   });
 });
 

@@ -224,7 +224,7 @@ import {
   type LiveSeed,
   type LiveState,
 } from "./liveMode";
-import { adoptForAi } from "./agent/aiDecisions";
+import { adoptForAi, AI_ADOPT_WAIT_MS, reportUntilHeard } from "./agent/aiDecisions";
 import { NO_TALLY, settleAutoDecisions, useAutoRunning, type AutoDecision, type AutoTally } from "./agent/autoMode";
 import type { LiveDeckHandle, TogetherEnd } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
@@ -575,9 +575,10 @@ export type Session = {
    * AI 照作者的话采纳之前的提议（`decide_proposals`，作者 2026-10-11）：对话那一格（`CollabThread`）认出后端正在等的那一次调用，把要采纳的
    * 那几条交到这里。会话按次序替 AI 按下「应用」（`agent/aiDecisions.ts` 的 `adoptForAi`）——用的是登记表里**没包的那只手**，同侧栏卡上
    * 那两颗：不走 `afterDecision`，落定之后 live 光标不跳，胶囊正停在那一条上就原位换成「已应用」（作者没按，不拽他，CONTROL 10-11）。
-   * 没成把卡上那一句报回后端那一次调用（`reportAiDecisionMiss`）。同一次调用只交一次由交的那一头管。
+   * 没成把卡上那一句报回后端那一次调用（`reportAiDecisionMiss`），报到后端收下为止：`stillWaiting` 说这一次调用还在不在等（流里还没有它的结果），
+   * 后端回 `accepted: false` 而它还在等就隔一拍再报（`reportUntilHeard`，HAND30）。不给 = 报一次。同一次调用只交一次由交的那一头管。
    */
-  noteAiDecision: (threadId: string, callId: string, itemIds: readonly string[]) => void;
+  noteAiDecision: (threadId: string, callId: string, itemIds: readonly string[], stillWaiting?: () => boolean) => void;
   /**
    * 自动模式的替身这一步怎么拍板（作者 10-21，`agent/autoMode.ts`）：协作栏那一格问完替身，把它的 `decisions` 交到这里。会话按给的先后一条一条
    * 替它按——采纳走 `adoptForAi`、放弃走 `rejectForAi`，同 `noteAiDecision` 那只没包的手、同一条队（同一个面板同一时刻只做一件）；锁着、字还没
@@ -3543,14 +3544,26 @@ function SessionState({
   /** AI 的采纳一次一次排着做：同一个面板同一时刻只做一件，几次调用挤在一起也不抢。 */
   const aiQueueRef = useRef<Promise<void>>(Promise.resolve());
   /** 见 `Session.noteAiDecision`。 */
-  const noteAiDecision = useCallback((threadId: string, callId: string, itemIds: readonly string[]) => {
+  const noteAiDecision = useCallback((threadId: string, callId: string, itemIds: readonly string[], stillWaiting: () => boolean = () => false) => {
+    // 报到后端收下为止的上限从看见这一次调用这一刻起算（`reportUntilHeard` 的 `until`）：后端的 30 秒从登记在等起算，比这一刻晚，不会比它等得久。
+    const reportUntil = Date.now() + AI_ADOPT_WAIT_MS;
     setAiAdoptingCount((count) => count + 1);
     aiQueueRef.current = aiQueueRef.current
       .then(() =>
         adoptForAi(itemIds, {
           // 没包的那只手（同侧栏卡上那两颗）：按下去那一刻再去登记表里取，理由同 `wrapLiveDeck` 头上那一段。
           deckOf: (itemId) => liveDeckOf(itemId)?.handle ?? null,
-          report: (itemId, why, code) => void reportAiDecisionMiss(threadId, callId, itemId, why, code),
+          // 报到后端收下为止（HAND30，`reportUntilHeard`）：~~报一次、回包不看~~——报在后端登记「在等」之前回 `accepted: false`，后端白等 30 秒。
+          report: (itemId, why, code) =>
+            void reportUntilHeard(
+              async () => {
+                const answered = await reportAiDecisionMiss(threadId, callId, itemId, why, code);
+                return answered.ok ? answered.value.accepted : null;
+              },
+              stillWaiting,
+              { sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)), now: () => Date.now() },
+              reportUntil,
+            ),
           sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
           now: () => Date.now(),
         }),
@@ -8042,6 +8055,9 @@ function SessionState({
         scope: cardScope(kind),
         subject: cardLabel(kind, id),
         action: "update",
+        // 写在某一刻的那一份（EXP-BATCH8 单 26 · R6）：那一刻叫什么**现在**记下。那个时间点要是被 AI 删了，那一笔回 `TIME_POINT_GONE`，横条和摆出来
+        // 的那一块字说「「青绫抵司」这个时间点已经不在书里了」——到那时接过书的话，本地时间轴里已经查不到它叫什么了。
+        ...(timeId === null ? {} : { moment: { name: timeNodeLabel(timeId), cell: "描述" } }),
       },
     });
   };

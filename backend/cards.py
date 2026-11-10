@@ -37,6 +37,12 @@ class CardConstraintError(PackageError):
     """A card write violates a card-specific invariant."""
 
 
+class CardTimePointGoneError(PackageError):
+    """卡描述要写进的那个时间点，书里已经没有了（EXP-BATCH8 单 26 · R6）：作者停在这个时间点上打字，别处（AI）把时间点删了。
+    `app.py` 回 404 `time_point_not_found`，跟卡不在的 `not_found` 分开：前端要说「这个时间点不在书里了」，别说成卡不在了。
+    时间点在、但是个文件夹的，照旧是 `CardConstraintError`（422，那是填错了，不是被删了）。"""
+
+
 @contextmanager
 def _write_package(package_path: str | Path) -> Iterator[sqlite3.Connection]:
     with open_package(package_path) as conn:
@@ -245,6 +251,11 @@ def write_card_text(
         if time_point_id is None:
             conn.execute(f"UPDATE {_table(kind)} SET description=? WHERE id=?", (text, card_id))
         else:
+            # 时间点书里没有了单独说（EXP-BATCH8 单 26 · R6）：~~一律走 `_require_time_point` 的 422 `constraint_violated`~~——前端只认 404 才把
+            # 这一笔扔掉、把字摆出来，422 走通用失败：横条收不掉、重试又 422。先查卡、后查时间点（两样都不在时说卡不在）；是文件夹的照旧 422。
+            # `_require_time_point` 不动：字段值、出场区间那几处还靠它回 422。
+            if conn.execute("SELECT 1 FROM time_node WHERE id=?", (time_point_id,)).fetchone() is None:
+                raise CardTimePointGoneError("这个时间点已经不在书里了")
             _require_time_point(conn, time_point_id)
             conn.execute(
                 """

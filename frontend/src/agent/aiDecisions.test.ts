@@ -1,5 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { adoptedByAi, adoptForAi, AI_ADOPT_WAIT_MS, CANNOT_ADOPT, NEEDS_AUTHOR, rejectForAi, waitingAdoptions, type AiAdoptHands } from "./aiDecisions";
+import {
+  adoptedByAi,
+  adoptForAi,
+  AI_ADOPT_WAIT_MS,
+  AI_REPORT_MAX_SENDS,
+  CANNOT_ADOPT,
+  NEEDS_AUTHOR,
+  rejectForAi,
+  reportRetryDelay,
+  reportUntilHeard,
+  waitingAdoptions,
+  type AiAdoptHands,
+} from "./aiDecisions";
 import { NO_TALLY, settleAutoDecisions } from "./autoMode";
 import type { AdoptEnd, LiveDeckHandle } from "./cardDecisions";
 
@@ -260,5 +272,86 @@ describe("原文已变（卡上「覆盖应用」）：替 AI 按的那只手不
     const tally = await settleAutoDecisions([{ itemId: "b", decision: "adopt" }], h, () => false);
     expect(b.pressed).toBe(0);
     expect(tally).toEqual({ ...NO_TALLY, other: 1 });
+  });
+});
+
+/**
+ * 报回去那一笔报到后端收下为止（HAND30，CONTROL 11-10 查因单）：前端在参数到齐时就看见那一次调用，后端要等工具开跑才登记「在等」；报在登记之前回
+ * `accepted: false`、被丢，后端白等 30 秒（be-cardtime gate-1 的 trace）。~~报一次、回包不看~~。三样任一就停：收下了、调用的结果到了、到了上限。
+ */
+describe("reportUntilHeard：报到后端收下为止", () => {
+  /** 假时钟：`sleep` 只往前拨，不真等；`slept` 记每一拍睡了多久。 */
+  const clock = () => {
+    let at = 0;
+    const slept: number[] = [];
+    return {
+      sleep: async (ms: number) => {
+        slept.push(ms);
+        at += ms;
+      },
+      now: () => at,
+      at: () => at,
+      slept,
+    };
+  };
+
+  it("后端还没登记在等（回 false）、这一次调用还在等：隔一拍再报（100、200……），收下了就停", async () => {
+    const answers = [false, false, true];
+    const send = vi.fn(async () => answers.shift() ?? true);
+    const time = clock();
+    expect(await reportUntilHeard(send, () => true, time, AI_ADOPT_WAIT_MS)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(time.slept).toEqual([100, 200]);
+  });
+
+  it("没送到（null）照样再报", async () => {
+    // 头一下没送到（`null`），第二下收下。~~`answers.shift() ?? true`~~：`??` 把 `null` 也换成 `true`，头一下就成了「收下了」。
+    const answers: (boolean | null)[] = [null, true];
+    const send = vi.fn(async () => (answers.length > 0 ? (answers.shift() as boolean | null) : true));
+    expect(await reportUntilHeard(send, () => true, clock(), AI_ADOPT_WAIT_MS)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("一次就收下：只报一次、不睡", async () => {
+    const send = vi.fn(async () => true);
+    const time = clock();
+    expect(await reportUntilHeard(send, () => true, time, AI_ADOPT_WAIT_MS)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(time.slept).toEqual([]);
+  });
+
+  it("这一次调用的结果已经到了（不在等）：回 false 就不再报", async () => {
+    const send = vi.fn(async () => false);
+    expect(await reportUntilHeard(send, () => false, clock(), AI_ADOPT_WAIT_MS)).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("睡的那一拍里结果到了：睡醒不再发", async () => {
+    const send = vi.fn(async () => false);
+    const time = clock();
+    // 报完那一下还在等；睡醒那一下结果到了。
+    const answers = [true, false];
+    expect(await reportUntilHeard(send, () => answers.shift() ?? false, time, AI_ADOPT_WAIT_MS)).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(time.slept).toEqual([100]);
+  });
+
+  it("一直不收、一直在等：退避 100 → 200 → 400 → 800 → 每秒，下一拍落在上限后面就停——30 秒里最多报 AI_REPORT_MAX_SENDS 次，不比上限多等", async () => {
+    expect([0, 1, 2, 3, 4, 9].map(reportRetryDelay)).toEqual([100, 200, 400, 800, 1000, 1000]);
+    // 兜底：报到第 AI_REPORT_MAX_SENDS + 10 下就改口收下——没有上限（刀 k3）时循环也停得下来，红在下面那几句上，不是把进程撑爆。
+    const send = vi.fn(async () => send.mock.calls.length > AI_REPORT_MAX_SENDS + 10);
+    const time = clock();
+    expect(await reportUntilHeard(send, () => true, time, AI_ADOPT_WAIT_MS)).toBe(false);
+    expect(send).toHaveBeenCalledTimes(AI_REPORT_MAX_SENDS);
+    expect(time.at()).toBeLessThanOrEqual(AI_ADOPT_WAIT_MS);
+  });
+
+  it("上限照调用方给的那一刻算（看见那一次调用那一刻 + 30 秒）：已经过了就只报那一下", async () => {
+    // 兜底同上一条。
+    const send = vi.fn(async () => send.mock.calls.length > AI_REPORT_MAX_SENDS + 10);
+    const time = clock();
+    expect(await reportUntilHeard(send, () => true, time, 50)).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(time.slept).toEqual([]);
   });
 });

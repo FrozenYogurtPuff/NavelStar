@@ -3250,3 +3250,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 「过程」对真回包（fe bba8fe4 + a419dad + cf715a9）：真后端录 32 次调用、21 个读法逐格对过；改了别名读 `aliases_terms`、笔记标题不印两遍、出场一处一行、字段变化和两格 _note 画出来（「历次改动没读到：…」「别名没读到：…」）。截图作者看过。
   - 门槛 @cf715a9 gate-4 PASS（ruff 0 / mypy 0 / pytest 4688 / verify 334·8034 / e2e 664）。刀：单 14 6/6、小尾巴 7/7、别名 4/4、字段变化 7/7、过程 5/5；`steps-real-shape.spec` 单跑 10/10。
   - 合入：quiet-8000 20:38:04 OK；8000 worker 20:38:16 重起（改动在工具里、不进 OpenAPI，以重起时刻晚于合入为准）；5174 发的 `stepDescription.ts` 读 `aliases_terms`；两个地址 200。
+- **11-10 合入 `3510e1c`（单 26 卡描述那个时间点被删了不再挂着 + HAND30 替 AI 按的那只手报到后端收下为止）**：作者 11-10「合并」。不改表。
+  - 单 26 后端（be 41ce070 + 194a539 + 3955437，EXP-BATCH8 R6）：`PUT /cards/{kind}/{id}/text` 卡在、时间点书里没了 → 404 `time_point_not_found`（和卡不在的 `not_found` 分开；先查卡）；时间点是文件夹照旧 422；共用的 `_require_time_point` 不动（字段值、出场区间照旧 422，3955437 守卫）。
+  - 单 26 前端（fe 9b105f6）：描述那一笔回 `time_point_not_found` 走单 25 那条（扔掉、不重试、不拦导出、字摆出来能复制），横条说「「青绫抵司」这个时间点已经不在书里了」；回滚那一种照旧回滚；设定卡 / 关系卡同一条。选做（接书记下被删的时间点）没做：error 名本身分得清。截图作者看过。
+  - HAND30（fe cf623e7 + 379799a + bd72742）：`no-overwrite.spec:127` 门槛上红四次的根因——前端在 TOOL_CALL_END 就报 needs_author，后端 `_decide_all` 头上 `open_wait` 在 refresh_work 之后，`ai_decisions`「只收正在等的」→ 报告被丢、白等 30 秒（闲机 10 次里 2 次）。改成 `reportUntilHeard`：没收下且调用还在等就退避再报，收下 / 结果到了 / 30 秒上限任一就停。refresh_work 拉 1.5 秒改前 5/5 红、改后 5/5 绿；127 单跑 10/10；127 记账改成「每笔带 needs_author、最后一笔收下」。
+  - 门槛 @3510e1c gate-3 PASS（ruff 0 / mypy 0 / pytest 4699 / verify 8053+1 / e2e 665）。刀：单 26 be 7/7、fe 4/4、HAND30 4/4。
+  - 合入：quiet-8000 17:09:40 OK；ff 17:09:51；8000 worker 17:09:51 重起、OpenAPI 有 `time_point_not_found`；5174 发的 `aiDecisions.ts` 有 `reportUntilHeard`；两个地址 200。
