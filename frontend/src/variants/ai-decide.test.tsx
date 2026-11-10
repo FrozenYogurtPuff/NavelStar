@@ -83,10 +83,14 @@ const setsOf = (items: readonly ChangeItemView[]): ChangeSetView[] =>
 
 type Call = { method: string; url: string; body: Record<string, unknown> | null };
 
-/** `refuse`：这几条记状态那一趟 PATCH 回 500——作品写进去了、状态没记上（卡上说 `STRANDED` 那一句），也就是没采纳成。 */
-function stub(items: ChangeItemView[], refuse: readonly string[] = []): Call[] {
+/**
+ * `refuse`：这几条记状态那一趟 PATCH 回 500——作品写进去了、状态没记上（卡上说 `STRANDED` 那一句），也就是没采纳成。
+ * `accept`：报「没采纳成」的第几笔（0 起）后端收不收（`{accepted}`），缺省一律收——收不下是后端那一次调用还没登记在等（HAND30）。
+ */
+function stub(items: ChangeItemView[], refuse: readonly string[] = [], accept: (nth: number) => boolean = () => true): Call[] {
   const sets = setsOf(items);
   const calls: Call[] = [];
+  let reported = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -100,7 +104,7 @@ function stub(items: ChangeItemView[], refuse: readonly string[] = []): Call[] {
       if (url.includes("/settings/collaboration")) {
         return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
       }
-      if (url.includes("/decisions/")) return json({ accepted: true });
+      if (url.includes("/decisions/")) return json({ accepted: accept(reported++) });
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
       if (url.includes("/agent/chat")) return json({ detail: "request body must be non-empty JSON" }, 400);
@@ -335,5 +339,32 @@ describe("原文已变（卡上「覆盖应用」）：AI 说「可以」也不�
       { itemId: "n", why: "已经变过 · 正文", code: "needs_author" },
     ]);
     expect(reports(calls).every((one) => one.url.includes("/decisions/call-1"))).toBe(true);
+  });
+
+  /*
+    报在后端登记「在等」之前（HAND30，be-cardtime gate-1 的 trace）：这一头在参数到齐时就看见那一次调用、当场报，后端要等工具开跑才登记，回
+    `{accepted: false}`、不记。~~报一次、回包不看~~：后端白等 30 秒，回给模型「作者那边 30 秒内没有执行」。这一次调用还在等就再报，收下了就停。
+  */
+  it("报回去那一笔后端没收下（还没登记在等）、这一次调用还在等：再报一次，收下了就停（HAND30）", async () => {
+    const calls = stub([paragraphDrift()], [], (nth) => nth > 0);
+    const session = open();
+    await listed(1);
+    act(() => session().noteAiDecision(THREAD, "call-1", ["p"], () => true));
+    await waitFor(() => expect(reports(calls)).toHaveLength(2));
+    await tick();
+    await tick();
+    expect(reports(calls)).toHaveLength(2);
+    expect(reports(calls).map((one) => one.body?.code)).toEqual(["needs_author", "needs_author"]);
+  });
+
+  it("这一次调用已经有结果了（不在等）：后端回没收下也不再报", async () => {
+    const calls = stub([paragraphDrift()], [], () => false);
+    const session = open();
+    await listed(1);
+    act(() => session().noteAiDecision(THREAD, "call-1", ["p"], () => false));
+    await waitFor(() => expect(reports(calls)).toHaveLength(1));
+    await tick();
+    await tick();
+    expect(reports(calls)).toHaveLength(1);
   });
 });

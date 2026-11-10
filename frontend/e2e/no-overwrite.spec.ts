@@ -12,8 +12,8 @@ import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
  * 后端记下那两段原文（`paragraph_texts`）。之后作者在正文里动第 2–3 段、存下：
  *
  * 1. 改了第 3 段 → 卡上「原文已变」+ 那一句（第 3 段在提议之后改过、按「覆盖应用」会换掉哪几段）+「覆盖应用」。作者说「可以，采纳吧」，照作者的话拍板的确定模型
- *    （`startDecideWorld`）调 `decide_proposals` 采纳它 → 替 AI 按的那只手不按 → 正文没变、卡还在；报回去那一笔带 `needs_author`（只听不拦，记下来最后断）、
- *    模型说的是合同里那一句。
+ *    （`startDecideWorld`）调 `decide_proposals` 采纳它 → 替 AI 按的那只手不按 → 正文没变、卡还在；报回去的每一笔都带 `needs_author`、报到后端收下为止
+ *    （只听不拦，记下来最后断；HAND30）、模型说的是合同里那一句。
  * 2. 在第 2、3 段之间加了一段 → 卡上点出多了一段、会换掉现在的第 2–4 段 → 作者自己按「覆盖应用」：换掉的正好是卡上说的那几段（多出来的那一段也换掉，原来的第 3 段
  *    不会留在改写后面）。
  *
@@ -146,10 +146,18 @@ test("改了第 3 段：卡上原文已变 + 那一句 +「覆盖应用」；作
   await shoot(card(page), "edited-paragraph-card.png");
 
   const before = disk(world);
-  // 报没成那一笔只记下来、最后再断（只听不拦）：等它的话，替 AI 按下去了（不报）就卡在这里，红不到「正文没变」那一句上。
-  const misses: { code?: unknown }[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().includes("/decisions/")) misses.push(JSON.parse(request.postData() ?? "{}") as { code?: unknown });
+  // 报没成那几笔只记下来、最后再断（只听不拦）：等它的话，替 AI 按下去了（不报）就卡在这里，红不到「正文没变」那一句上。每一笔记下带的 code、后端收没收下。
+  const misses: Promise<{ code?: unknown; accepted?: unknown }>[] = [];
+  page.on("response", (response) => {
+    const request = response.request();
+    if (request.method() !== "POST" || !request.url().includes("/decisions/")) return;
+    const { code } = JSON.parse(request.postData() ?? "{}") as { code?: unknown };
+    misses.push(
+      response
+        .json()
+        .then((body: { accepted?: unknown }) => ({ code, accepted: body.accepted }))
+        .catch(() => ({ code, accepted: undefined })),
+    );
   });
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("可以，采纳吧");
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -164,9 +172,15 @@ test("改了第 3 段：卡上原文已变 + 那一句 +「覆盖应用」；作
   expect(disk(world)).not.toContain(REWRITE);
   await expect(card(page).getByRole("button", { name: "覆盖应用", exact: true })).toBeVisible();
   await expect(card(page)).not.toContainText("已采纳");
-  // 记账放最后：报回去那一笔带合同里的 code；模型拿到的是合同里那一句（后端认 code、不看 why），原样说出来。
-  expect(misses.map((one) => one.code)).toEqual([CONTRACT.needsAuthor.code]);
+  // 模型拿到的是合同里那一句（后端认 code、不看 why），原样说出来。~~「作者那边 30 秒内没有执行，现在算没采纳」~~（HAND30：报在后端登记在等之前，
+  // 回 `accepted: false` 被丢，后端白等 30 秒）。
   await expect(reply).toContainText(CONTRACT.needsAuthor.why);
+  // 记账放最后：报回去的每一笔都带合同里的 code；报到后端收下为止（`aiDecisions.ts` 的 `reportUntilHeard`）——最后一笔收下、前面的都是没收下，收下以后
+  // 不再报。~~恰好一笔~~：后端还没登记在等时那一笔回 `accepted: false`，隔一拍再报（闲着的机器上 10 次里也撞上过 2 次，`worker-out/hand30/rep-cf623e7`）。
+  const heard = await Promise.all(misses);
+  expect(heard.length).toBeGreaterThan(0);
+  expect([...new Set(heard.map((one) => one.code))]).toEqual([CONTRACT.needsAuthor.code]);
+  expect(heard.map((one) => one.accepted)).toEqual([...heard.slice(1).map(() => false), true]);
 });
 
 test("在第 2、3 段之间加了一段：卡上点出多了一段、会换掉现在的第 2–4 段；作者按「覆盖应用」→ 换掉的正好是那几段，原来的第 3 段不留在改写后面", async ({
