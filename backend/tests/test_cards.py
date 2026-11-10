@@ -209,3 +209,20 @@ def test_card_text_route_documents_both_404s(seeded: Path) -> None:
     schema = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]
     assert set(schema["properties"]["error"]["enum"]) == {"not_found", CARD_TEXT_MISSING_TIME_POINT}
     assert set(schema["required"]) == {"error", "detail"}
+
+
+@pytest.mark.parametrize(("method", "path", "body"), [
+    ("PUT", "/cards/concept/k1/field-values", {"timePointId": "t3", "values": {"x": "y"}}),
+    ("PATCH", "/cards/concept/k1/existence", {"existsFrom": "t3"}),
+    ("PATCH", "/cards/concept/k1/existence", {"existsUntil": ""}),
+])
+def test_other_card_writes_to_a_missing_time_point_stay_422(seeded: Path, method: str, path: str, body: dict[str, object]) -> None:
+    """只有卡描述那一笔改成 404：字段值、出场区间碰上不在的时间点照旧 422 `constraint_violated`（共用的 `_require_time_point` 不动；
+    出场区间 `until` 传空串那一种，前端 `writes.ts` 那条注释写着靠它）。detail 也核：是时间点那一句，不是别的校验先拦下的。"""
+    client = TestClient(create_app(seeded))
+    assert client.delete("/time-nodes/t3", params={"tombstone": 1}).status_code == 200
+
+    response = client.request(method, path, json=body)
+
+    assert response.status_code == 422, response.text
+    assert response.json() == {"error": "constraint_violated", "detail": "card time reference must name a time point"}
