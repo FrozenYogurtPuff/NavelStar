@@ -8,19 +8,35 @@ files remain with the backup or are rebuilt respectively.
 索引器的结果（`derived/organizer.sqlite3`）是 `derived/` 里唯一跟着作品包走的（CONTROL 10-26 替作者定）：它只有字、很小，
 重做一本要几百次调用、花作者的额度；导入以后照样按正文哈希认过期，对得上的不重做、改过的过期。向量索引照旧不带。
 它坏了不挡导出也不挡导入：导出时不带、导入时不装，那边从头索引（派生的，删了能重建）。
+
+**导出时勾选带哪几样**（单 34，作者 11-10 批，合同 `contracts/export-pick.json`）：正文和设定（`work.sqlite3`）必带；协作对话（显示中、已归档的）、
+已删除的协作对话（单 35）、历史版本、索引、模型设置各一个勾（`ExportChoice`）。不带的从**导出时的副本**里去掉（`VACUUM INTO` 到临时目录那一套，
+在线的书一个字不动）：
+- 不带协作对话 / 不带已删除的：副本里的协作库删掉那几轮 / 那几条连同它们的提议、提议指着的墓碑、AI 原稿、采纳打的点、挂在那几轮上的记录、交接单、
+  替身那几步（`_strip_conversations`，照单 35 之前真删一轮那一套）；作者自己删东西留的墓碑、全局锁定、AI 模式这几样不是对话，照带。删完再
+  `VACUUM` 一遍：SQLite 删掉的行原样留在空闲页里，不 VACUUM 的话 zip 里照样翻得出那几轮的原文。
+- 不带历史：`history/` 整个不进包（索引库和每一份快照）；不带索引：`derived/organizer.sqlite3` 不进包。
+- 带模型设置：包里多一份 `model-settings.json`（这台电脑上全部档案，连 API 密钥，`settings.model_settings_for_export`）。密钥不进日志、
+  不进报错、不进回包。导入时不自动加：回包只说包里有几个档案（`modelSettings`），作者点了才调「加进来」那一条（`settings.add_imported_model_settings`，
+  不覆盖已有的）；包里那一份在这之前只放在进程里（`PendingModelSettings`），不写进书。
 """
 
 from __future__ import annotations
 
 import io
+import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import tempfile
+import threading
+import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from shutil import copyfileobj
@@ -37,6 +53,113 @@ _SQLITE_ASSETS = ("work.sqlite3", "collab.sqlite3", "history/index.sqlite3")
 _ORGANIZER_ASSET = f"{DERIVED_DIRNAME}/{ORGANIZER_FILENAME}"
 _UNSAFE_PATH = "导入产物包含非法路径"
 _LOG = logging.getLogger(__name__)
+# 勾了「包含模型设置」时包里多的那一份（见模块说明）。
+MODEL_SETTINGS_FILE = "model-settings.json"
+
+
+@dataclass(frozen=True)
+class ExportChoice:
+    """导出带哪几样（单 34）。缺省照 exp 的建议：协作对话带、已删除的不带、历史带、索引带、模型设置不带（作者看截图定）。`deleted_collab` 只在
+    `collab` 带的时候才有意思：不带协作对话就一条都不带。"""
+
+    collab: bool = True
+    deleted_collab: bool = False
+    history: bool = True
+    index: bool = True
+    model_settings: bool = False
+
+
+def _connect_copy(path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
+
+
+def _marks(count: int) -> str:
+    return ",".join("?" for _ in range(count))
+
+
+def _strip_conversations(collab: Path, *, keep_shown: bool, keep_deleted: bool) -> None:
+    """导出那一份副本（`collab`，已经 VACUUM INTO 到临时目录的那一个）里去掉不带的对话：`keep_shown` False 是全部对话都去掉（显示中、已归档、
+    已删除）；`keep_deleted` False 是去掉已删除的（单删的轮次、整条删的对话）。一起去掉的：那几轮的提议（`change_set` / `change_item`）、
+    提议的采纳记录指着的墓碑（`tombstone` / `tombstone_spent`）、AI 原稿（`change_item_original`）、采纳打的点（`adopt_point`）、所有挂着
+    `round_id` 的记录、替身挂在那几轮后面的那几步（`auto_step`）、那几轮起草的交接单（整条去掉的连同这条对话的全部，所有挂着 `thread_id` 的）。
+    删完 `VACUUM`。**只碰这一份副本**；在线的书由调用方保证一个字不动。"""
+    if keep_shown and keep_deleted:
+        return
+    with closed_after(_connect_copy(collab)) as connection:
+        tables = {str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "thread" not in tables or "round" not in tables:
+            return
+        thread_cols, round_cols = _columns(connection, "thread"), _columns(connection, "round")
+        if not keep_shown:
+            threads = [str(row[0]) for row in connection.execute("SELECT id FROM thread")]
+        else:
+            threads = [str(row[0]) for row in connection.execute("SELECT id FROM thread WHERE status='deleted'")] if "status" in thread_cols else []
+        rounds = [str(row[0]) for row in connection.execute(
+            f"SELECT id FROM round WHERE thread_id IN ({_marks(len(threads))})", threads)] if threads else []
+        if keep_shown and "deleted_at" in round_cols:
+            rounds += [str(row[0]) for row in connection.execute("SELECT id FROM round WHERE deleted_at IS NOT NULL")]
+        rounds = sorted(set(rounds))
+        if not threads and not rounds:
+            return
+        _drop_proposals(connection, tables, threads, rounds)
+        for table in sorted(tables - {"round", "thread", "change_set", "change_item"}):
+            columns = _columns(connection, table)
+            if rounds and "round_id" in columns:
+                connection.execute(f"DELETE FROM {table} WHERE round_id IN ({_marks(len(rounds))})", rounds)
+            if rounds and "after_round_id" in columns:
+                connection.execute(f"DELETE FROM {table} WHERE after_round_id IN ({_marks(len(rounds))})", rounds)
+            if rounds and "created_round_id" in columns:
+                connection.execute(f"DELETE FROM {table} WHERE created_round_id IN ({_marks(len(rounds))})", rounds)
+            if threads and "thread_id" in columns:
+                connection.execute(f"DELETE FROM {table} WHERE thread_id IN ({_marks(len(threads))})", threads)
+        if rounds:
+            connection.execute(f"DELETE FROM round WHERE id IN ({_marks(len(rounds))})", rounds)
+        if threads:
+            connection.execute(f"DELETE FROM thread WHERE id IN ({_marks(len(threads))})", threads)
+        connection.commit()
+        connection.execute("VACUUM")
+
+
+def _drop_proposals(connection: sqlite3.Connection, tables: set[str], threads: Sequence[str], rounds: Sequence[str]) -> None:
+    """去掉这几轮 / 这几条对话提的提议，连同它们指着的墓碑、AI 原稿、采纳打的点（照单 35 之前 `collab._delete_proposals` 那一套）。"""
+    if not {"change_set", "change_item"} <= tables:
+        return
+    clauses, params = [], []
+    if threads:
+        clauses.append(f"thread_id IN ({_marks(len(threads))})")
+        params += list(threads)
+    if rounds:
+        clauses.append(f"round_id IN ({_marks(len(rounds))})")
+        params += list(rounds)
+    set_ids = [str(row[0]) for row in connection.execute(f"SELECT id FROM change_set WHERE {' OR '.join(clauses)}", params)]
+    if not set_ids:
+        return
+    tombstones: list[str] = []
+    for row in connection.execute(f"SELECT application_json FROM change_item WHERE set_id IN ({_marks(len(set_ids))})", set_ids):
+        try:
+            application = json.loads(row["application_json"]) if row["application_json"] else None
+        except (TypeError, ValueError):
+            application = None
+        tombstone = application.get("tombstoneId") if isinstance(application, dict) else None
+        if isinstance(tombstone, str) and tombstone:
+            tombstones.append(tombstone)
+    if tombstones and "tombstone" in tables:
+        connection.execute(f"DELETE FROM tombstone WHERE id IN ({_marks(len(tombstones))})", tombstones)
+    if tombstones and "tombstone_spent" in tables:
+        connection.execute(f"DELETE FROM tombstone_spent WHERE tombstone_id IN ({_marks(len(tombstones))})", tombstones)
+    if "change_item_original" in tables:
+        connection.execute(
+            f"DELETE FROM change_item_original WHERE item_id IN (SELECT id FROM change_item WHERE set_id IN ({_marks(len(set_ids))}))", set_ids)
+    if "adopt_point" in tables:
+        connection.execute(f"DELETE FROM adopt_point WHERE set_id IN ({_marks(len(set_ids))})", set_ids)
+    connection.execute(f"DELETE FROM change_item WHERE set_id IN ({_marks(len(set_ids))})", set_ids)
+    connection.execute(f"DELETE FROM change_set WHERE id IN ({_marks(len(set_ids))})", set_ids)
 
 
 def _vacuum_into(source: Path, destination: Path) -> None:
@@ -48,8 +171,10 @@ def _vacuum_into(source: Path, destination: Path) -> None:
         connection.close()
 
 
-def export_package(package: str | Path) -> Path:
+def export_package(package: str | Path, choice: ExportChoice | None = None) -> Path:
     """Create a zip artifact containing all portable package assets.
+
+    `choice`（单 34）：带哪几样；不给是 `ExportChoice()` 的缺省。不带的从副本里去掉，见模块说明。
 
     SQLite assets are snapshotted with ``VACUUM INTO`` so committed WAL content
     is included. ``derived/`` is intentionally omitted because it is rebuildable —
@@ -64,25 +189,34 @@ def export_package(package: str | Path) -> Path:
     try:
         with tempfile.TemporaryDirectory(prefix="navelstar-export-assets-") as staging_name:
             staging = Path(staging_name)
+            choice = choice or ExportChoice()
             for relative in _SQLITE_ASSETS:
                 source = root / relative
+                if relative.startswith("history/") and not choice.history:
+                    continue
                 if source.is_file():
                     _vacuum_into(source, staging / relative)
+            if (staging / "collab.sqlite3").is_file():
+                _strip_conversations(staging / "collab.sqlite3", keep_shown=choice.collab, keep_deleted=choice.collab and choice.deleted_collab)
             organizer = root / _ORGANIZER_ASSET
-            if organizer.is_file():
+            if organizer.is_file() and choice.index:
                 try:
                     _vacuum_into(organizer, staging / _ORGANIZER_ASSET)
                 except sqlite3.Error as exc:
                     (staging / _ORGANIZER_ASSET).unlink(missing_ok=True)
                     _LOG.warning("export: organizer store skipped reason=%s", type(exc).__name__)
             history_dir = root / "history"
-            if history_dir.is_dir():
+            if history_dir.is_dir() and choice.history:
                 for source in history_dir.glob("*.sqlite3"):
                     if source.name == "index.sqlite3":
                         continue
                     destination = staging / "history" / source.name
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes(source.read_bytes())
+            if choice.model_settings:
+                from .settings import model_settings_for_export
+                # 里面有 API 密钥：只写进包，不进日志、不进报错。
+                (staging / MODEL_SETTINGS_FILE).write_bytes(json.dumps(model_settings_for_export(), ensure_ascii=False).encode("utf-8"))
             with zipfile.ZipFile(artifact, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 for source in staging.rglob("*"):
                     if source.is_file():
@@ -91,6 +225,96 @@ def export_package(package: str | Path) -> Path:
     except BaseException:
         artifact.unlink(missing_ok=True)
         raise
+
+
+def _file_bytes(path: Path) -> int:
+    """一个库在盘上占多少（连同还没收进主文件的 `-wal`）。"""
+    total = 0
+    for one in (path, path.with_name(path.name + "-wal")):
+        if one.is_file():
+            total += one.stat().st_size
+    return total
+
+
+def export_parts(package: str | Path) -> dict[str, Any]:
+    """导出前那一问（`GET /packages/export/parts`，单 34）：每一样多大（字节，进包之前、没压缩的大小）。
+
+    - `core`（正文和设定，必带）：作品库，加上协作库里不是对话的那一截（作者自己删东西留的墓碑、全局锁定……）；
+    - `collab` / `deletedCollab`：协作库**真做一份副本**量的——整份副本、去掉已删除以后、去掉全部对话以后各 VACUUM 一次，两两相减；
+    - `history`：`history/` 下每一个库的大小（索引 + 每一份快照）；`index`：索引库的大小；
+    - `modelSettings`：写进包的那一份有多大，另回几个档案、几个带着 API 密钥（`modelSettings`）——不回任何一格的内容。
+    只读，在线的书一个字不动。"""
+    from .settings import model_settings_for_export, model_settings_summary
+
+    root = package_db_path(package).parent
+    base = shown = full = 0
+    collab = root / "collab.sqlite3"
+    if collab.is_file():
+        with tempfile.TemporaryDirectory(prefix="navelstar-export-size-") as folder:
+            copies = {name: Path(folder) / f"{name}.sqlite3" for name in ("full", "shown", "base")}
+            _vacuum_into(collab, copies["full"])
+            shutil.copyfile(copies["full"], copies["shown"])
+            shutil.copyfile(copies["full"], copies["base"])
+            _strip_conversations(copies["shown"], keep_shown=True, keep_deleted=False)
+            _strip_conversations(copies["base"], keep_shown=False, keep_deleted=False)
+            full, shown, base = (copies[name].stat().st_size for name in ("full", "shown", "base"))
+    history = sum(_file_bytes(one) for one in (root / "history").glob("*.sqlite3")) if (root / "history").is_dir() else 0
+    settings = model_settings_for_export()
+    summary = model_settings_summary(settings)
+    default = ExportChoice()
+    parts = [
+        ("core", _file_bytes(root / "work.sqlite3") + base, True, True),
+        ("collab", max(0, shown - base), False, default.collab),
+        ("deletedCollab", max(0, full - shown), False, default.deleted_collab),
+        ("history", history, False, default.history),
+        ("index", _file_bytes(root / _ORGANIZER_ASSET), False, default.index),
+        ("modelSettings", len(json.dumps(settings, ensure_ascii=False).encode("utf-8")) if summary["profiles"] else 0, False,
+         default.model_settings),
+    ]
+    return {"parts": [{"key": key, "bytes": size, "required": required, "defaultIncluded": included} for key, size, required, included in parts],
+            "modelSettings": summary}
+
+
+class PendingModelSettings:
+    """导入的包里带着的模型设置，等作者点「加进来」（单 34）：只放在这个进程里（里面有 API 密钥，不写进书、不进日志），一份一个领取码，
+    `TTL_SECONDS` 秒以后作废，领一次就没。"""
+
+    TTL_SECONDS = 1800.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    def put(self, value: dict[str, Any]) -> str:
+        token = secrets.token_urlsafe(16)
+        now = time.monotonic()
+        with self._lock:
+            self._items = {key: item for key, item in self._items.items() if item[0] > now}
+            self._items[token] = (now + self.TTL_SECONDS, value)
+        return token
+
+    def take(self, token: str) -> dict[str, Any] | None:
+        with self._lock:
+            item = self._items.pop(token, None)
+        if item is None or item[0] <= time.monotonic():
+            return None
+        return item[1]
+
+
+def _read_model_settings(contents: Path) -> dict[str, Any] | None:
+    """包里那一份模型设置（`MODEL_SETTINGS_FILE`）；没有、读不出来、形状不对是 `None`（不挡导入；日志里只记读不出来，不记内容）。"""
+    candidate = contents / MODEL_SETTINGS_FILE
+    if not candidate.is_file():
+        return None
+    try:
+        value = json.loads(candidate.read_bytes().decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        _LOG.warning("import: model settings in the package are unreadable; ignored")
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("profiles"), list):
+        _LOG.warning("import: model settings in the package have an unknown shape; ignored")
+        return None
+    return value
 
 
 def _validate_import_staging(staging: Path) -> None:
@@ -270,6 +494,7 @@ def import_package(
     payload: bytes,
     *,
     before_import_hook: Callable[[str | Path], dict[str, Any]] = before_import,
+    keep_model_settings: Callable[[dict[str, Any]], str] | None = None,
 ) -> dict[str, Any]:
     """Save the old package, then replace it with the validated imported package.
 
@@ -277,6 +502,9 @@ def import_package(
     with the old package into its filesystem backup. The live package is rebuilt
     from portable assets only; settings are the one package-local file copied
     forward, while derived data remains solely in the backup.
+
+    包里带着模型设置（单 34）：不装进书、不加到这台电脑上；交给 `keep_model_settings` 暂存（回一个领取码），回包里 `modelSettings` 写
+    几个档案、几个带密钥、领取码（`{profiles, withKey, token}`），作者点了「加进来」才拿领取码去加。没带是 `null`。
     """
     root = package_db_path(package).parent
     # 条目名那一遍放在打导入前的点之前（单子 EXP-SEC1）：路径不合法的包，书里什么都不留。不是 zip 的照旧先打点、解包时再拒
@@ -303,6 +531,7 @@ def import_package(
             # same as a restore (`make_wal`).
             make_wal(contents / "work.sqlite3")
             incoming = _portable_import_files(contents)
+            carried = _read_model_settings(contents)
             backup = _backup_path(root)
             os.rename(root, backup)
             try:
@@ -325,11 +554,15 @@ def import_package(
                 os.rename(backup, root)
                 backup = None
                 raise
-            return {"imported": True}
+            offer = None
+            if carried is not None and keep_model_settings is not None:
+                from .settings import model_settings_summary
+                offer = {**model_settings_summary(carried), "token": keep_model_settings(carried)}
+            return {"imported": True, "modelSettings": offer}
     except PackageError:
         raise
     except OSError as exc:
         raise PackageError("导入产物覆盖失败") from exc
 
 
-__all__ = ["PackageError", "export_package", "import_package"]
+__all__ = ["ExportChoice", "PackageError", "PendingModelSettings", "export_package", "export_parts", "import_package"]

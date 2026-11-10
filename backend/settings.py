@@ -739,6 +739,86 @@ def rename_provider(profile_id: str, name: str) -> dict[str, Any]:
     return {"saved": True}
 
 
+# 导出作品包时带上的模型设置（单 34，作者 11-10 批；CONTROL 定：模型设置是这台电脑的、不是这本书的——勾上就带**这台电脑上全部档案**，连 API 密钥）。
+# 档案里只认这几格（同 `write_provider` 写的那几样），包里多出来的不收；那三个选择（对话 / 索引 / 正文模型，含思考深度）照原样带。
+_PORTABLE_PROFILE_KEYS = ("id", "name", "baseUrl", "apiKey", "enabledModels", "availableModels", "availableModelsBaseUrl", "keyless", "enabled",
+                          "protocol")
+_PORTABLE_CHOICE_KEYS = ("agent", "organizer", "writer")
+
+
+def model_settings_for_export() -> dict[str, Any]:
+    """这台电脑上的模型设置（导出作品包、勾了「包含模型设置」时写进包里的 `model-settings.json`）：全部档案（地址、模型、API 密钥……）和三个选择。
+    **里面有密钥**：只写进包，不进日志、不进回包。"""
+    user = user_settings()
+    profiles = [{key: item[key] for key in _PORTABLE_PROFILE_KEYS if key in item} for item in _profile_list(user)]
+    choices = {key: dict(user[key]) for key in _PORTABLE_CHOICE_KEYS if isinstance(user.get(key), dict)}
+    return {"version": 1, "profiles": profiles, **choices}
+
+
+def model_settings_summary(value: dict[str, Any]) -> dict[str, int]:
+    """给界面、回包看的：几个档案、其中几个带着 API 密钥。只数，不带任何一格的内容。"""
+    raw = value.get("profiles")
+    profiles: list[Any] = raw if isinstance(raw, list) else []
+    keyed = [item for item in profiles if isinstance(item, dict) and isinstance(item.get("apiKey"), str) and item["apiKey"]]
+    return {"profiles": len(profiles), "withKey": len(keyed)}
+
+
+def _portable_profile(item: Any) -> dict[str, Any] | None:
+    """包里的一个档案，只留认得的几格、类型对得上的（认不出来的整个不要）。"""
+    if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+        return None
+    out: dict[str, Any] = {"id": item["id"], "name": str(item.get("name") or "导入的档案"), "baseUrl": str(item.get("baseUrl") or ""),
+                           "apiKey": str(item.get("apiKey") or ""), "keyless": bool(item.get("keyless", False)),
+                           "enabled": bool(item.get("enabled", True))}
+    for key in ("enabledModels", "availableModels"):
+        value = item.get(key)
+        out[key] = [str(one) for one in value if isinstance(one, str)] if isinstance(value, list) else []
+    if isinstance(item.get("availableModelsBaseUrl"), str):
+        out["availableModelsBaseUrl"] = item["availableModelsBaseUrl"]
+    if item.get("protocol") in ("openai", "anthropic"):
+        out["protocol"] = item["protocol"]
+    return out
+
+
+@_one_writer_at_a_time
+def add_imported_model_settings(value: dict[str, Any]) -> dict[str, Any]:
+    """导入作品包、作者点了「把包里的模型设置加进来」（单 34）：包里的档案**加**到这台电脑上，**不覆盖**已有的——同 id 的换一个新 id（名字照旧）。
+    三个选择（对话 / 索引 / 正文模型）只在这台电脑上那一格还空着时补上（指着加进来的那一档，换过 id 的跟着换）；已经选了的不动。回
+    `{added, renamed, choices}`：加了几个档案、其中几个换了 id、补上了哪几个选择。不回任何一格的内容。"""
+    existing, profiles = _settings_for_write()
+    taken = {str(item.get("id")) for item in profiles}
+    renamed: dict[str, str] = {}
+    added = 0
+    incoming_profiles = value.get("profiles")
+    for raw in incoming_profiles if isinstance(incoming_profiles, list) else []:
+        profile = _portable_profile(raw)
+        if profile is None:
+            continue
+        if profile["id"] in taken:
+            new_id = uuid.uuid4().hex
+            renamed[profile["id"]] = new_id
+            profile["id"] = new_id
+        taken.add(profile["id"])
+        profiles.append(profile)
+        added += 1
+    chosen: list[str] = []
+    for key in _PORTABLE_CHOICE_KEYS:
+        incoming, current = value.get(key), existing.get(key)
+        if not isinstance(incoming, dict) or (isinstance(current, dict) and current.get("model")):
+            continue
+        profile_id = incoming.get("profileId")
+        if not isinstance(profile_id, str) or not incoming.get("model"):
+            continue
+        profile_id = renamed.get(profile_id, profile_id)
+        if profile_id not in taken:
+            continue
+        existing[key] = {**incoming, "profileId": profile_id}
+        chosen.append(key)
+    if added or chosen:
+        _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return {"added": added, "renamed": len(renamed), "choices": chosen}
+
+
 @_one_writer_at_a_time
 def set_profile_enabled(profile_id: str, enabled: bool) -> dict[str, Any]:
     existing, profiles = _settings_for_write()
