@@ -4652,7 +4652,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     def cleared() -> None:
         clear_round_running(package, thread_id, round_id)
         # 划掉以后看这条对话过没过自动线，过了就在后台压（单 33 第二步，`compaction.after_round`：作者看回答时做完，下一句不等）。
-        compaction_module.after_round(package, thread_id)
+        compaction_module.after_round(package, thread_id, deps.request_sizes[-1].total if deps.request_sizes else 0, selection)
 
     async def scoped_body():
         # 一轮中途断掉（工具抛异常、模型报错、连接断）时 on_complete 不来。~~原来这里存 `[]`~~：清单里

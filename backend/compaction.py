@@ -143,7 +143,7 @@ def _compact_args(args: Any) -> str:
         return ""
     shown = []
     for key, value in args.items():
-        if value is None or isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= 40):
+        if isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= 40):
             shown.append(f"{key}={value}")
     return "，".join(shown)
 
@@ -237,14 +237,19 @@ def _choice_of(package: str | Path, thread_id: str) -> dict[str, Any] | None:
     return {"model": f"{row['profile_id']}:{row['model']}", "reasoningEffort": row["reasoning_effort"]}
 
 
+def summary_model(choice: dict[str, Any] | None) -> Any:
+    """AI 那一块用的模型：这条对话最近那一轮的那一个（`_choice_of`），照 `agent.configured_model` 建（测试、e2e 换掉 `agent.configured_model` 也换得到）。"""
+    from . import agent as agent_module
+
+    return agent_module.configured_model(choice)
+
+
 async def _ai_block(package: str | Path, thread_id: str, rounds: Sequence[Sequence[Any]], numbers: Sequence[int],
                     previous: str | None) -> tuple[str, dict[str, Any], str | None]:
     """这条对话的模型归纳新压进去的那几轮：回（这一块的字，用量，模型名）。`previous` 是上一份 AI 块：在它后面补写，不改写它。"""
     from pydantic_ai import Agent
 
-    from . import agent as agent_module
-
-    model = agent_module.configured_model(_choice_of(package, thread_id))
+    model = summary_model(_choice_of(package, thread_id))
     if model is None:
         raise RuntimeError("没有能用的模型")
     first, last = numbers[0], numbers[-1]
@@ -383,8 +388,14 @@ def start(package: str | Path, thread_id: str, reason: str) -> bool:
     return True
 
 
-def after_round(package: str | Path, thread_id: str) -> None:
-    """一轮说完（划掉在跑之后）：这条对话过了自动线就在后台压（量、判、压都在那个线程里，不挡这一轮收尾）。"""
+def after_round(package: str | Path, thread_id: str, last_request_tokens: int, selection: Mapping[str, Any] | None) -> None:
+    """一轮说完（划掉在跑之后）：这条对话过了自动线就在后台压（细量、判、压都在那个线程里，不挡这一轮收尾）。先拿这一轮最后一次请求按字估的
+    （`last_request_tokens`，内存里现成的，它比下一轮第一次请求只大不小）粗看一眼：连自动线的一半都不到就不起线程、不读库。"""
+    profile_id = selection.get("profileId") if selection else None
+    model = selection.get("model") if selection else None
+    if last_request_tokens * 2 < lines_for(int(context_window(profile_id, model)["tokens"]))["auto"]:
+        return
+
     def check() -> None:
         from .context_length import thread_length
 
@@ -472,7 +483,11 @@ def earlier_rounds(package: str | Path, thread_id: str, first: int, last: int) -
                 if part.part_kind == "text":
                     texts.append(part.content)
                 elif part.part_kind == "tool-call":
-                    tools.append({"name": part.tool_name, "args": part.args_as_dict()})
+                    try:
+                        args = part.args_as_dict()
+                    except (TypeError, ValueError):  # 停在参数流到一半的那一次：参数不是一份完整的 JSON
+                        args = {}
+                    tools.append({"name": part.tool_name, "args": args})
         said = "\n".join(texts)
         if len(said) > EARLIER_TEXT_CHARS:
             said, truncated = said[:EARLIER_TEXT_CHARS], True
